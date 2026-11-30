@@ -7,7 +7,7 @@ public import Millipede.Compile.LowerLoop
 /-!
 # The memory refinement theorem for `lower`
 
-`lowerM_sound` states that, for every oracle `ω` and cost model `κ`, the memory lowering of every
+`lowerM_sound` states that, for every run setting, which fixes the cost model, the oracle and the span of memory the run may touch, the memory lowering of every
 term it accepts simulates the instrumented semantics `Exp.exec`, in every tail mode the term
 conforms to. It starts from a state whose memory represents the environment at each variable's
 address, which is the variable's own storage or the storage a reference binder points to. The Flat
@@ -15,7 +15,7 @@ run then either halts after `exit` in `exec`'s world, or reaches a state with th
 properties:
 
 * the world is exactly `exec`'s, so the events are the same for every oracle;
-* the clock has advanced by exactly `exec`'s step count, so by at most `e.cost κ`;
+* the clock has advanced by exactly `exec`'s step count, so by at most `e.cost` under the setting's cost model;
 * the destination holds bytes that represent `exec`'s value, or in a tail mode the handed-back
   references are in place;
 * every address the term may not touch is unchanged, which is everything below the watermark
@@ -39,8 +39,8 @@ method is described in doc/design/compiler.md.
 namespace Millipede.Flat
 
 /-- The memory refinement theorem, for every term that the memory lowering accepts. -/
-theorem lowerM_sound (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
-    (hp : e.memOk = true) : MSoundAt κ ω e := by
+theorem lowerM_sound (run : RunSetting) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
+    (hp : e.memOk = true) : MSoundAt run e := by
   induction e with
   | call m _ => nomatch m
   | callRef m _ _ _ => nomatch m

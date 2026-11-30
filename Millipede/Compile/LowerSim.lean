@@ -7,16 +7,17 @@ public import Millipede.Compile.LowerInv
 /-!
 # The simulation predicate of the memory refinement
 
-`MSim κ ω L s k Q prot r` says that running Flat from `s` matches the instrumented Core result `r`.
+`MSim run s k Q prot r` says that running Flat from `s` matches the instrumented Core result `r`.
 The run reaches the same world, and so the same events, with the clock advanced by exactly
 `r.steps`, and it returns to the continuation `k` with the base pointer unchanged. Its final frame
 and memory satisfy `Q` for `r.val`, and every protected address in `prot` keeps its byte. When the
 program calls `exit`, the Flat run instead stops in the same halted world, having spent at most
-`r.steps`. Every state of the run accesses memory only in the span `L`.
+`r.steps`. Every state of the run accesses memory only in the span `run.span`.
 
-`MSoundAt κ ω e` is the refinement property of one term: in every tail mode the term conforms to,
-and for every span `L` that starts at or below the base pointer and every variable's storage and
-ends above the term's memory, its lowered code satisfies `MSim`. This module also
+`MSoundAt run e` is the refinement property of one term in the run setting `run`: in every tail
+mode the term conforms to, from every state whose frame and memory satisfy the hypotheses `MHyp`
+(which place the frame and every variable's storage inside `run.span`), its lowered code satisfies
+`MSim`. This module also
 holds the composition lemmas `MSim.pre`, `MSim.bind` and `MSim.done`, and the lemmas about the
 layout and the frame relation that the cases of the proof use. The method is described in
 doc/design/compiler.md.
@@ -26,10 +27,10 @@ namespace Millipede.Flat
 
 /-- The simulation predicate, described in the module doc. `pf` marks the frame slots from `FR` on,
 which hold the slot-resident variables, that the run must not change. -/
-def MSim (κ : CostModel) (ω : Oracle) (L : Span) {α : Type} (s : State) (k : List Kont)
+def MSim (run : RunSetting) {α : Type} (s : State) (k : List Kont)
     (Q : α → Frame → Heap → Prop) (prot : Nat → Prop) (r : Out α) (pf : Nat → Prop := fun _ => False) :
     Prop :=
-  ∃ s', ReachL κ ω L s s' ∧ s'.world = r.world ∧ s'.clock ≤ s.clock + r.steps ∧
+  ∃ s', ReachL run s s' ∧ s'.world = r.world ∧ s'.clock ≤ s.clock + r.steps ∧
     (r.world.halted = true ∨
       (s'.cur = .skip ∧ s'.kont = k ∧ s'.clock = s.clock + r.steps ∧ s'.frame BP = s.frame BP ∧
         Q r.val s'.frame s'.mem ∧
@@ -202,7 +203,7 @@ the frame `shape`: the term conforms to its tail mode and obeys restraint, lawfu
 safety, the frame's layout and the destination `dest` fit below the watermark `shape.frameBytes`
 and inside the span, and the frame slots and memory represent the environment. This is proof-only
 evidence: every field is a fact about one point of a run. -/
-structure MHyp (oracle : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (span : Span)
+structure MHyp (run : RunSetting) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl)
     (shape : FrameShape) (dest : Nat) (env : Env Γ) (frame : Frame) (heap : Heap) (world : World) :
     Prop where
   /-- the term can produce its value in tail mode `tm` -/
@@ -230,31 +231,31 @@ structure MHyp (oracle : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm :
   /-- memory represents the values of the variables that live in memory -/
   envRel : MEnvRel heap shape.frameBase env shape.locations shape.slotInfo
   /-- the term is safe in this environment and world -/
-  safe : e.safe oracle .nil env world
+  safe : e.safe run.oracle .nil env world
   /-- the program has not halted -/
-  run : world.halted = false
+  notHalted : world.halted = false
   /-- the frame and the memory the term needs above it end inside the span -/
-  room : shape.frameBase + shape.frameBytes + e.memNeed ≤ span.hi
+  room : shape.frameBase + shape.frameBytes + e.memNeed ≤ run.span.hi
   /-- every slice view is used only through its elements -/
   vs : VS shape.slotInfo (e.VSafe · tm)
   /-- the frame slots represent the slot-resident variables, which the term never addresses -/
   sl : SlotHyp e tm shape.locations shape.slotInfo env frame
   /-- the frame starts inside the span -/
-  lo : span.lo ≤ shape.frameBase
+  lo : run.span.lo ≤ shape.frameBase
   /-- every variable's storage starts at or above the span's start -/
-  above : Above span.lo shape.slotInfo
+  above : Above run.span.lo shape.slotInfo
 
 /-- The refinement property of a term under the memory lowering: in every tail mode it conforms
 to, from any state whose frame and memory satisfy the hypotheses `MHyp` at a frame `shape`, the
 lowered code simulates `exec`, with every slice view used only through its elements. -/
-def MSoundAt (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
-  ∀ (tm : Tl) (L : Span) (shape : FrameShape) (d : Nat) (env : Env Γ) (k : List Kont) (f : Frame)
+def MSoundAt (run : RunSetting) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
+  ∀ (tm : Tl) (shape : FrameShape) (d : Nat) (env : Env Γ) (k : List Kont) (f : Frame)
     (h : Heap) (w : World) (c : Nat),
-    MHyp ω e tm L shape d env f h w →
-    MSim κ ω L ⟨lowerM e tm shape.locations shape.frameBytes d, k, f, h, w, c⟩ k
+    MHyp run e tm shape d env f h w →
+    MSim run ⟨lowerM e tm (shape.code d), k, f, h, w, c⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
-      (e.exec ω .nil κ .nil tm.hb env w) (SProt shape.locations shape.writable)
+      (e.exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable)
 
 /-- The static facts about a term `k` in the same context as a term `e₀`, which `e₀`'s hypotheses
 pass on to `k` when `k` runs in `e₀`'s place. The term `k` conforms to `e₀`'s tail mode, avoids
@@ -289,43 +290,43 @@ structure ArmOk {Γ : List Ty} {s u : Ty} (e₀ : Exp [] Γ u) (k : Exp [] (s ::
 
 /-- A term's refinement property, used on one bundle of hypotheses at the frame `shape`: from the
 state the hypotheses describe, the term's lowered code simulates `exec`. -/
-theorem MSoundAt.app {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
-    (ih : MSoundAt κ ω e) {tm : Tl} {L : Span} {shape : FrameShape} {d : Nat} {env : Env Γ}
-    {f : Frame} {h : Heap} {w : World} (H : MHyp ω e tm L shape d env f h w) (k : List Kont)
+theorem MSoundAt.app {run : RunSetting} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
+    (ih : MSoundAt run e) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env Γ}
+    {f : Frame} {h : Heap} {w : World} (H : MHyp run e tm shape d env f h w) (k : List Kont)
     (c : Nat) :
-    MSim κ ω L ⟨lowerM e tm shape.locations shape.frameBytes d, k, f, h, w, c⟩ k
+    MSim run ⟨lowerM e tm (shape.code d), k, f, h, w, c⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
-      (e.exec ω .nil κ .nil tm.hb env w) (SProt shape.locations shape.writable) :=
-  ih _ _ _ _ _ k _ _ _ c H
+      (e.exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) :=
+  ih _ _ _ _ k _ _ _ c H
 
 section
-variable {oracle : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {span : Span}
+variable {run : RunSetting} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl}
   {shape : FrameShape} {dest : Nat} {env : Env Γ} {frame : Frame} {heap : Heap} {world : World}
 
 /-- The frame does not wrap around `2^64`. -/
-theorem MHyp.noWrap (H : MHyp oracle e tm span shape dest env frame heap world) :
+theorem MHyp.noWrap (H : MHyp run e tm shape dest env frame heap world) :
     shape.frameBase + shape.frameBytes ≤ UInt64.size := by
   have := H.size; omega
 
 /-- The frame lies inside the span. -/
-theorem MHyp.inSpan (H : MHyp oracle e tm span shape dest env frame heap world) :
-    span.lo ≤ shape.frameBase ∧ shape.frameBase + shape.frameBytes ≤ span.hi := by
+theorem MHyp.inSpan (H : MHyp run e tm shape dest env frame heap world) :
+    run.span.lo ≤ shape.frameBase ∧ shape.frameBase + shape.frameBytes ≤ run.span.hi := by
   have := H.room; have := H.lo; omega
 
 /-- In tail mode `none` the destination holds the whole value and lies below the watermark. -/
-theorem MHyp.dn0 {e : Exp [] Γ t} (H : MHyp oracle e .none span shape dest env frame heap world) :
+theorem MHyp.dn0 {e : Exp [] Γ t} (H : MHyp run e .none shape dest env frame heap world) :
     dest + t.size ≤ shape.frameBytes :=
   H.dn
 
 /-- In tail mode `none` the destination's bytes overlap no variable's storage. -/
-theorem MHyp.away0 {e : Exp [] Γ t} (H : MHyp oracle e .none span shape dest env frame heap world) :
+theorem MHyp.away0 {e : Exp [] Γ t} (H : MHyp run e .none shape dest env frame heap world) :
     Away shape.frameBase dest t.size Γ shape.locations shape.slotInfo :=
   H.away
 
 /-- The frame lies in memory as the layout invariant says, inside the span and below `2^64`. -/
-theorem MHyp.layout (H : MHyp oracle e tm span shape dest env frame heap world) :
-    FrameLayout span Γ shape :=
+theorem MHyp.layout (H : MHyp run e tm shape dest env frame heap world) :
+    FrameLayout run.span Γ shape :=
   { lay := H.lay, startInSpan := H.lo, endInSpan := H.inSpan.2, noWrap := H.noWrap,
     above := H.above }
 
@@ -349,19 +350,19 @@ theorem wordsRel_one {t : Ty} {v : t.carrier} {f : Frame} {k : Nat} (h1 : t.slot
     exact ⟨B, hB, by rw [h1, wordsAt_one (by rw [Data.reprBytes_length hB]; exact hle)]; exact hw.symm⟩
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Span} {α β : Type} {pf : Nat → Prop}
+variable {run : RunSetting} {α β : Type} {pf : Nat → Prop}
 
 theorem MSim.of_eq {s : State} {k : List Kont} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop}
-    {r r' : Out α} (h : MSim κ ω L s k Q prot r pf) (hv : r'.val = r.val) (hw : r'.world = r.world)
-    (hs : r'.steps = r.steps) : MSim κ ω L s k Q prot r' pf := by
+    {r r' : Out α} (h : MSim run s k Q prot r pf) (hv : r'.val = r.val) (hw : r'.world = r.world)
+    (hs : r'.steps = r.steps) : MSim run s k Q prot r' pf := by
   obtain ⟨s', h1, h2, h3, h4⟩ := h
   refine ⟨s', h1, hw ▸ h2, hs ▸ h3, ?_⟩
   rw [hw, hs, hv]; exact h4
 
 theorem MSim.weaken {s : State} {k : List Kont} {Q : α → Frame → Heap → Prop} {prot prot' : Nat → Prop}
-    {pf' : Nat → Prop} {r : Out α} (h : MSim κ ω L s k Q prot r pf) (hp : ∀ a, prot' a → prot a)
+    {pf' : Nat → Prop} {r : Out α} (h : MSim run s k Q prot r pf) (hp : ∀ a, prot' a → prot a)
     (hpf : ∀ x, pf' x → pf x := by first | exact fun _ h => h | exact fun _ h => h.elim) :
-    MSim κ ω L s k Q prot' r pf' := by
+    MSim run s k Q prot' r pf' := by
   obtain ⟨s', h1, h2, h3, h4⟩ := h
   refine ⟨s', h1, h2, h3, ?_⟩
   rcases h4 with h | ⟨a, b, c, d, e, g, g'⟩
@@ -369,10 +370,10 @@ theorem MSim.weaken {s : State} {k : List Kont} {Q : α → Frame → Heap → P
   · exact Or.inr ⟨a, b, c, d, e, fun x hx => g x (hp x hx), fun x hx hp => g' x hx (hpf x hp)⟩
 
 theorem MSim.post {s : State} {k : List Kont} {Q Q' : α → Frame → Heap → Prop} {prot : Nat → Prop}
-    {r : Out α} (h : MSim κ ω L s k Q prot r pf)
+    {r : Out α} (h : MSim run s k Q prot r pf)
     (hq : ∀ f m, Q r.val f m → (∀ a, prot a → m (UInt64.ofNat a) = s.mem (UInt64.ofNat a)) →
       Q' r.val f m) :
-    MSim κ ω L s k Q' prot r pf := by
+    MSim run s k Q' prot r pf := by
   obtain ⟨s', h1, h2, h3, h4⟩ := h
   refine ⟨s', h1, h2, h3, ?_⟩
   rcases h4 with h | ⟨a, b, c, d, e, g, g'⟩
@@ -382,11 +383,11 @@ theorem MSim.post {s : State} {k : List Kont} {Q Q' : α → Frame → Heap → 
 /-- A prefix that reaches `s₀`, charging `δ`, keeping the base pointer and the protected slots, and
 changing no protected address. -/
 theorem MSim.pre {s s₀ : State} {δ : Nat} {k : List Kont} {Q : α → Frame → Heap → Prop}
-    {prot : Nat → Prop} {r : Out α} (hr : ReachL κ ω L s s₀) (hc : s₀.clock = s.clock + δ)
+    {prot : Nat → Prop} {r : Out α} (hr : ReachL run s s₀) (hc : s₀.clock = s.clock + δ)
     (hf : s₀.frame BP = s.frame BP)
     (hm : ∀ a, prot a → s₀.mem (UInt64.ofNat a) = s.mem (UInt64.ofNat a))
     (hfk : ∀ x, FR ≤ x → pf x → s₀.frame x = s.frame x)
-    (h : MSim κ ω L s₀ k Q prot r pf) : MSim κ ω L s k Q prot ⟨r.val, r.world, δ + r.steps⟩ pf := by
+    (h : MSim run s₀ k Q prot r pf) : MSim run s k Q prot ⟨r.val, r.world, δ + r.steps⟩ pf := by
   obtain ⟨s', h1, h2, h3, h4⟩ := h
   refine ⟨s', hr.trans h1, h2, by simp only; omega, ?_⟩
   rcases h4 with h | ⟨a, b, cl, d', e, g, g'⟩
@@ -400,7 +401,7 @@ are the original ones. -/
 theorem MSim.bindKF {s : State} {K k : List Kont} {c₂ : Stmt} {Q₁ : α → Frame → Heap → Prop}
     {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop} {r₁ : Out α}
     {r₂ : Out β}
-    (h₁ : MSim κ ω L s (.seq c₂ :: K) Q₁ prot₁ r₁ pf₁)
+    (h₁ : MSim run s (.seq c₂ :: K) Q₁ prot₁ r₁ pf₁)
     (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
     (hp : ∀ a, prot a → prot₁ a ∧ prot₂ a)
     (hpf : ∀ x, pf x → pf₁ x ∧ pf₂ x)
@@ -408,8 +409,8 @@ theorem MSim.bindKF {s : State} {K k : List Kont} {c₂ : Stmt} {Q₁ : α → F
       Q₁ r₁.val f₁ m₁ →
       (∀ a, prot₁ a → m₁ (UInt64.ofNat a) = s.mem (UInt64.ofNat a)) →
       r₁.world.halted = false →
-      MSim κ ω L ⟨c₂, K, f₁, m₁, r₁.world, s.clock + r₁.steps⟩ k Q prot₂ r₂ pf₂) :
-    MSim κ ω L s k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf := by
+      MSim run ⟨c₂, K, f₁, m₁, r₁.world, s.clock + r₁.steps⟩ k Q prot₂ r₂ pf₂) :
+    MSim run s k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf := by
   obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := h₁
   cases hh : r₁.world.halted with
   | true =>
@@ -422,7 +423,7 @@ theorem MSim.bindKF {s : State} {K k : List Kont} {c₂ : Stmt} {Q₁ : α → F
     simp only at hcur hk hcl hf hv hm hw₁ hfk
     subst hcur hk hcl hw₁
     obtain ⟨s₂, hr₂, hw₂, hc₂, h5⟩ := h₂ f₁ m₁ hf hfk hv hm hh
-    have hr : ReachL κ ω L s s₂ := hr₁.trans (ReachL.step' hh (by simp only [exec1]; exact hr₂))
+    have hr : ReachL run s s₂ := hr₁.trans (ReachL.step' hh (by simp only [exec1]; exact hr₂))
     refine ⟨s₂, hr, hw₂, by simp only at hc₂ ⊢; omega, ?_⟩
     rcases h5 with h | ⟨a, b, cl, d', e, g, g'⟩
     · exact Or.inl h
@@ -435,32 +436,32 @@ theorem MSim.bindKF {s : State} {K k : List Kont} {c₂ : Stmt} {Q₁ : α → F
 theorem MSim.bindK {s : State} {K k : List Kont} {c₂ : Stmt} {Q₁ : α → Frame → Heap → Prop}
     {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop} {r₁ : Out α}
     {r₂ : Out β}
-    (h₁ : MSim κ ω L s (.seq c₂ :: K) Q₁ prot₁ r₁ pf₁)
+    (h₁ : MSim run s (.seq c₂ :: K) Q₁ prot₁ r₁ pf₁)
     (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
     (hp : ∀ a, prot a → prot₁ a ∧ prot₂ a)
     (h₂ : ∀ f₁ m₁, f₁ BP = s.frame BP → Q₁ r₁.val f₁ m₁ →
       (∀ a, prot₁ a → m₁ (UInt64.ofNat a) = s.mem (UInt64.ofNat a)) →
       r₁.world.halted = false →
-      MSim κ ω L ⟨c₂, K, f₁, m₁, r₁.world, s.clock + r₁.steps⟩ k Q prot₂ r₂ pf₂)
+      MSim run ⟨c₂, K, f₁, m₁, r₁.world, s.clock + r₁.steps⟩ k Q prot₂ r₂ pf₂)
     (hpf : ∀ x, pf x → pf₁ x ∧ pf₂ x := by
       first | exact fun _ h => h.elim | exact fun _ h => ⟨h, h⟩) :
-    MSim κ ω L s k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf :=
+    MSim run s k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf :=
   MSim.bindKF h₁ hhalt hp hpf fun f₁ m₁ hf _ => h₂ f₁ m₁ hf
 
 /-- Sequencing: run `s` until it is back at `.seq c₂ :: k`, then run `c₂`. -/
 theorem MSim.bind {s : State} {k : List Kont} {c₂ : Stmt} {Q₁ : α → Frame → Heap → Prop}
     {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop} {r₁ : Out α}
     {r₂ : Out β}
-    (h₁ : MSim κ ω L s (.seq c₂ :: k) Q₁ prot₁ r₁ pf₁)
+    (h₁ : MSim run s (.seq c₂ :: k) Q₁ prot₁ r₁ pf₁)
     (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
     (hp : ∀ a, prot a → prot₁ a ∧ prot₂ a)
     (h₂ : ∀ f₁ m₁, f₁ BP = s.frame BP → Q₁ r₁.val f₁ m₁ →
       (∀ a, prot₁ a → m₁ (UInt64.ofNat a) = s.mem (UInt64.ofNat a)) →
       r₁.world.halted = false →
-      MSim κ ω L ⟨c₂, k, f₁, m₁, r₁.world, s.clock + r₁.steps⟩ k Q prot₂ r₂ pf₂)
+      MSim run ⟨c₂, k, f₁, m₁, r₁.world, s.clock + r₁.steps⟩ k Q prot₂ r₂ pf₂)
     (hpf : ∀ x, pf x → pf₁ x ∧ pf₂ x := by
       first | exact fun _ h => h.elim | exact fun _ h => ⟨h, h⟩) :
-    MSim κ ω L s k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf :=
+    MSim run s k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf :=
   MSim.bindK h₁ hhalt hp h₂ hpf
 
 /-- Sequencing, with the second part starting in a frame whose protected slots are the original
@@ -468,7 +469,7 @@ ones. -/
 theorem MSim.bindF {s : State} {k : List Kont} {c₂ : Stmt} {Q₁ : α → Frame → Heap → Prop}
     {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop} {r₁ : Out α}
     {r₂ : Out β}
-    (h₁ : MSim κ ω L s (.seq c₂ :: k) Q₁ prot₁ r₁ pf₁)
+    (h₁ : MSim run s (.seq c₂ :: k) Q₁ prot₁ r₁ pf₁)
     (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
     (hp : ∀ a, prot a → prot₁ a ∧ prot₂ a)
     (hpf : ∀ x, pf x → pf₁ x ∧ pf₂ x)
@@ -476,26 +477,26 @@ theorem MSim.bindF {s : State} {k : List Kont} {c₂ : Stmt} {Q₁ : α → Fram
       Q₁ r₁.val f₁ m₁ →
       (∀ a, prot₁ a → m₁ (UInt64.ofNat a) = s.mem (UInt64.ofNat a)) →
       r₁.world.halted = false →
-      MSim κ ω L ⟨c₂, k, f₁, m₁, r₁.world, s.clock + r₁.steps⟩ k Q prot₂ r₂ pf₂) :
-    MSim κ ω L s k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf :=
+      MSim run ⟨c₂, k, f₁, m₁, r₁.world, s.clock + r₁.steps⟩ k Q prot₂ r₂ pf₂) :
+    MSim run s k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf :=
   MSim.bindKF h₁ hhalt hp hpf h₂
 
 /-- Code with no subterm runs, and the Core step charges nothing more. -/
 theorem MSim.done {st : Stmt} {k : List Kont} {f f' : Frame} {h h' : Heap} {w : World} {c : Nat}
     {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α} (hw : w.halted = false)
-    (hr : Runs κ ω L st f h f' h')
+    (hr : Runs run st f h f' h')
     (hrw : r.world = w) (hrs : r.steps = 0) (hf : f' BP = f BP) (hv : Q r.val f' h')
     (hm : ∀ a, prot a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) :
-    MSim κ ω L ⟨st, k, f, h, w, c⟩ k Q prot r pf :=
+    MSim run ⟨st, k, f, h, w, c⟩ k Q prot r pf :=
   ⟨⟨.skip, k, f', h', w, c⟩, hr.run k w c hw, hrw.symm, by simp [hrs],
     Or.inr ⟨rfl, rfl, by simp [hrs], hf, hv, hm, fun x hx _ => hr.keep x hx⟩⟩
 
 /-- A tick, then `rest`. -/
 theorem MSim.tick {t : Tick} {rest : Stmt} {k : List Kont} {f : Frame} {h : Heap} {w : World}
     {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α} (hw : w.halted = false)
-    (hrest : MSim κ ω L ⟨rest, k, f, h, w, c + t.cost κ⟩ k Q prot r pf) :
-    MSim κ ω L ⟨.seq (.tick t) rest, k, f, h, w, c⟩ k Q prot ⟨r.val, r.world, t.cost κ + r.steps⟩ pf :=
-  MSim.pre (s₀ := ⟨rest, k, f, h, w, c + t.cost κ⟩)
+    (hrest : MSim run ⟨rest, k, f, h, w, c + t.cost run.costModel⟩ k Q prot r pf) :
+    MSim run ⟨.seq (.tick t) rest, k, f, h, w, c⟩ k Q prot ⟨r.val, r.world, t.cost run.costModel + r.steps⟩ pf :=
+  MSim.pre (s₀ := ⟨rest, k, f, h, w, c + t.cost run.costModel⟩)
     (ReachL.step' hw (by simp only [exec1]; exact ReachL.step' hw (by
       simp only [exec1]; exact ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _))))
     rfl rfl (fun _ _ => rfl) (fun _ _ _ => rfl) hrest
@@ -503,12 +504,12 @@ theorem MSim.tick {t : Tick} {rest : Stmt} {k : List Kont} {f : Frame} {h : Heap
 /-- A tick-free prefix `a` that reaches `f₁` and `h₁` and changes no protected slot, then `b`. -/
 theorem MSim.reach {a b : Stmt} {k : List Kont} {f f₁ : Frame} {h h₁ : Heap} {w : World}
     {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α} (hw : w.halted = false)
-    (ha : Reaches κ ω L a f h f₁ h₁) (hf : f₁ BP = f BP)
+    (ha : Reaches run a f h f₁ h₁) (hf : f₁ BP = f BP)
     (hm : ∀ x, prot x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x))
     (hk : ∀ x, FR ≤ x → pf x → f₁ x = f x)
-    (hb : MSim κ ω L ⟨b, k, f₁, h₁, w, c⟩ k Q prot r pf) :
-    MSim κ ω L ⟨.seq a b, k, f, h, w, c⟩ k Q prot r pf := by
-  have hr : ReachL κ ω L ⟨.seq a b, k, f, h, w, c⟩ ⟨b, k, f₁, h₁, w, c⟩ :=
+    (hb : MSim run ⟨b, k, f₁, h₁, w, c⟩ k Q prot r pf) :
+    MSim run ⟨.seq a b, k, f, h, w, c⟩ k Q prot r pf := by
+  have hr : ReachL run ⟨.seq a b, k, f, h, w, c⟩ ⟨b, k, f₁, h₁, w, c⟩ :=
     ReachL.step' hw (by
       simp only [exec1]
       exact (ha (.seq b :: k) w c hw).trans
@@ -519,17 +520,17 @@ theorem MSim.reach {a b : Stmt} {k : List Kont} {f f₁ : Frame} {h h₁ : Heap}
 /-- A tick-free prefix `a` that `Runs`, then `b`. -/
 theorem MSim.runs {a b : Stmt} {k : List Kont} {f f₁ : Frame} {h h₁ : Heap} {w : World}
     {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α} (hw : w.halted = false)
-    (ha : Runs κ ω L a f h f₁ h₁) (hf : f₁ BP = f BP)
+    (ha : Runs run a f h f₁ h₁) (hf : f₁ BP = f BP)
     (hm : ∀ x, prot x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x))
-    (hb : MSim κ ω L ⟨b, k, f₁, h₁, w, c⟩ k Q prot r pf) :
-    MSim κ ω L ⟨.seq a b, k, f, h, w, c⟩ k Q prot r pf :=
+    (hb : MSim run ⟨b, k, f₁, h₁, w, c⟩ k Q prot r pf) :
+    MSim run ⟨.seq a b, k, f, h, w, c⟩ k Q prot r pf :=
   MSim.reach hw ha.run hf hm (fun x hx _ => ha.keep x hx) hb
 
 theorem MSim.seq_intro {c₁ c₂ : Stmt} {k : List Kont} {f : Frame} {h : Heap}
     {w : World} {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α}
     (hw : w.halted = false)
-    (h₁ : MSim κ ω L ⟨c₁, .seq c₂ :: k, f, h, w, c⟩ k Q prot r pf) :
-    MSim κ ω L ⟨.seq c₁ c₂, k, f, h, w, c⟩ k Q prot r pf :=
+    (h₁ : MSim run ⟨c₁, .seq c₂ :: k, f, h, w, c⟩ k Q prot r pf) :
+    MSim run ⟨.seq c₁ c₂, k, f, h, w, c⟩ k Q prot r pf :=
   (MSim.pre (s := ⟨.seq c₁ c₂, k, f, h, w, c⟩) (s₀ := ⟨c₁, .seq c₂ :: k, f, h, w, c⟩) (δ := 0)
     (ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _)) rfl rfl
     (fun _ _ => rfl) (fun _ _ _ => rfl) h₁).of_eq rfl rfl (by simp)
@@ -537,8 +538,8 @@ theorem MSim.seq_intro {c₁ c₂ : Stmt} {k : List Kont} {f : Frame} {h : Heap}
 theorem MSim.ite {o : Operand} {t e : Stmt} {k : List Kont} {f : Frame}
     {h : Heap} {w : World} {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α}
     (hw : w.halted = false)
-    (hb : MSim κ ω L ⟨if o.eval f = 0 then e else t, k, f, h, w, c⟩ k Q prot r pf) :
-    MSim κ ω L ⟨.ite o t e, k, f, h, w, c⟩ k Q prot r pf :=
+    (hb : MSim run ⟨if o.eval f = 0 then e else t, k, f, h, w, c⟩ k Q prot r pf) :
+    MSim run ⟨.ite o t e, k, f, h, w, c⟩ k Q prot r pf :=
   (MSim.pre (s := ⟨.ite o t e, k, f, h, w, c⟩)
     (s₀ := ⟨if o.eval f = 0 then e else t, k, f, h, w, c⟩) (δ := 0)
     (ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _)) rfl rfl
@@ -547,24 +548,24 @@ theorem MSim.ite {o : Operand} {t e : Stmt} {k : List Kont} {f : Frame}
 /-- The `then` arm of a Flat `ite`. -/
 theorem MSim.ite_t {o : Operand} {t e : Stmt} {k : List Kont} {f : Frame}
     {h : Heap} {w : World} {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α}
-    (hw : w.halted = false) (ho : o.eval f ≠ 0) (hb : MSim κ ω L ⟨t, k, f, h, w, c⟩ k Q prot r pf) :
-    MSim κ ω L ⟨.ite o t e, k, f, h, w, c⟩ k Q prot r pf :=
+    (hw : w.halted = false) (ho : o.eval f ≠ 0) (hb : MSim run ⟨t, k, f, h, w, c⟩ k Q prot r pf) :
+    MSim run ⟨.ite o t e, k, f, h, w, c⟩ k Q prot r pf :=
   MSim.ite hw (by simpa [ho] using hb)
 
 /-- The `else` arm of a Flat `ite`. -/
 theorem MSim.ite_e {o : Operand} {t e : Stmt} {k : List Kont} {f : Frame}
     {h : Heap} {w : World} {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α}
-    (hw : w.halted = false) (ho : o.eval f = 0) (hb : MSim κ ω L ⟨e, k, f, h, w, c⟩ k Q prot r pf) :
-    MSim κ ω L ⟨.ite o t e, k, f, h, w, c⟩ k Q prot r pf :=
+    (hw : w.halted = false) (ho : o.eval f = 0) (hb : MSim run ⟨e, k, f, h, w, c⟩ k Q prot r pf) :
+    MSim run ⟨.ite o t e, k, f, h, w, c⟩ k Q prot r pf :=
   MSim.ite hw (by simpa [ho] using hb)
 
 /-- Code with no subterm that reaches `f'` and `h'`, writing no protected frame slot. -/
 theorem MSim.reaches_done {st : Stmt} {k : List Kont} {f f' : Frame} {h h' : Heap} {w : World}
     {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α} (hw : w.halted = false)
-    (hr : Reaches κ ω L st f h f' h') (hrw : r.world = w) (hrs : r.steps = 0) (hf : f' BP = f BP)
+    (hr : Reaches run st f h f' h') (hrw : r.world = w) (hrs : r.steps = 0) (hf : f' BP = f BP)
     (hv : Q r.val f' h') (hm : ∀ a, prot a → h' (UInt64.ofNat a) = h (UInt64.ofNat a))
     (hk : ∀ x, FR ≤ x → pf x → f' x = f x) :
-    MSim κ ω L ⟨st, k, f, h, w, c⟩ k Q prot r pf :=
+    MSim run ⟨st, k, f, h, w, c⟩ k Q prot r pf :=
   ⟨⟨.skip, k, f', h', w, c⟩, hr k w c hw, hrw.symm, by simp [hrs],
     Or.inr ⟨rfl, rfl, by simp [hrs], hf, hv, hm, hk⟩⟩
 
@@ -574,10 +575,10 @@ those of the protected variables, and the memory is unchanged. -/
 theorem MSim.tick_word {t : Tick} {X : Stmt} {k : List Kont} {f f' : Frame} {h : Heap} {w : World}
     {c K : Nat} {T : Ty} {r : Out T.carrier} {bp d : Nat} {ρ : List Loc}
     {S : List SI} {prot : Nat → Prop} (hw : w.halted = false)
-    (hX : Reaches κ ω L X f h f' h) (hrw : r.world = w) (hrs : r.steps = t.cost κ)
+    (hX : Reaches run X f h f' h) (hrw : r.world = w) (hrs : r.steps = t.cost run.costModel)
     (hf : f' BP = f BP) (hfk : ∀ x, FR ≤ x → x < K → f' x = f x) (hv : WordsRel T r.val f' K)
     (hpf : ∀ x, pf x → x < K) :
-    MSim κ ω L ⟨.seq (.tick t) X, k, f, h, w, c⟩ k (TQ (.word K) bp d ρ S T) prot r pf :=
+    MSim run ⟨.seq (.tick t) X, k, f, h, w, c⟩ k (TQ (.word K) bp d ρ S T) prot r pf :=
   (MSim.tick (r := ⟨r.val, r.world, 0⟩) hw (MSim.reaches_done hw hX (by rw [hrw]) rfl hf hv
     (fun _ _ => rfl) (fun x hx hp => hfk x hx (hpf x hp)))).of_eq rfl rfl (by simp [hrs])
 
@@ -585,10 +586,10 @@ theorem MSim.tick_word {t : Tick} {X : Stmt} {k : List Kont} {f f' : Frame} {h :
 theorem MSim.tick_done {t : Tick} {rest : Stmt} {k : List Kont} {f f' : Frame}
     {h h' : Heap} {w : World} {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α}
     (hw : w.halted = false)
-    (hr : Runs κ ω L rest f h f' h') (hrw : r.world = w) (hrs : r.steps = t.cost κ)
+    (hr : Runs run rest f h f' h') (hrw : r.world = w) (hrs : r.steps = t.cost run.costModel)
     (hf : f' BP = f BP) (hv : Q r.val f' h')
     (hm : ∀ a, prot a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) :
-    MSim κ ω L ⟨.seq (.tick t) rest, k, f, h, w, c⟩ k Q prot r pf :=
+    MSim run ⟨.seq (.tick t) rest, k, f, h, w, c⟩ k Q prot r pf :=
   (MSim.tick (r := ⟨r.val, r.world, 0⟩) hw (MSim.done hw hr (by rw [hrw]) rfl hf hv hm)).of_eq
     rfl rfl (by simp [hrs])
 

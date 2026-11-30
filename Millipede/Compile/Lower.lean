@@ -43,8 +43,9 @@ field of a slot-resident structure is read and written as its slots. A call retu
 slot-resident type as words and passes one-word parameters in its argument list.
 
 
-`lowerM e tm ρ n d` writes the value of `e` at offset `d`, which its caller allocated below the
-watermark `n`. Both branches of a conditional write the same destination, so a join needs no copy.
+`lowerM e tm pos` with `pos = ⟨ρ, n, d⟩` writes the value of `e` at offset `d`, which its caller
+allocated below the watermark `n`, in a frame whose variables lie as `ρ` says. Both branches of a
+conditional write the same destination, so a join needs no copy.
 A move is a copy, a word at a time and then the remaining bytes, and a literal is written as its
 encoded bytes.
 
@@ -1973,37 +1974,48 @@ abbrev callRefFrame {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.t
     firstFree := FR + slotsIn (rlocs body args)
     memBytes := args.frame (callConv body args) + r.size + body.memNeed }
 
-/-- The memory lowering of a term in tail mode `tm`: write its value at offset `d` from the base
-pointer, using memory from offset `n` up. -/
-def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc → Nat → Nat → Stmt
-  | _, _, .atom (t := t) a, tm, ρ, _, d =>
+/-- Where the code of a term is placed in its function's frame. This is data the compiler
+computes with, and no proof is involved. -/
+structure CodePos where
+  /-- how each variable in scope is stored -/
+  locations : List Loc
+  /-- the watermark: the frame's memory from this offset up is free -/
+  frameBytes : Nat
+  /-- the offset from the base pointer at which the term's value is written -/
+  dest : Nat
+
+/-- The memory lowering of a term in tail mode `tm`: write its value at offset `pos.dest` from the
+base pointer, using memory from offset `pos.frameBytes` up, with the variables stored as
+`pos.locations` says. -/
+def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → CodePos → Stmt
+  | _, _, .atom (t := t) a, tm, ⟨ρ, _, d⟩ =>
     .seq (.tick (.atom (tm.hb.atomW t)))
       (match tm with
        | .whole _ => .skip
        | .word k => atomSlots a ρ k t.slotN
        | _ => atomTo a ρ d)
-  | _, _, .let_ (s := s) e₁ e₂, tm, ρ, n, d =>
+  | _, _, .let_ (s := s) e₁ e₂, tm, ⟨ρ, n, d⟩ =>
     if e₂.slotBind then
       -- a slot-resident binder's value goes to its frame slots from `FR + slotsIn ρ`, computed
       -- straight into them when the bound term's tails allow it, and through memory and loads otherwise
       .seq (.tick .let_) (.seq (if e₁.Conf (.word (FR + slotsIn ρ)) then
-          lowerM e₁ (.word (FR + slotsIn ρ)) ρ (n + s.size) n
-        else .seq (lowerM e₁ .none ρ (n + s.size) n)
+          lowerM e₁ (.word (FR + slotsIn ρ)) ⟨ρ, n + s.size, n⟩
+        else .seq (lowerM e₁ .none ⟨ρ, n + s.size, n⟩)
             (ldSlots (scalarWidth s.size) (FR + slotsIn ρ) (.slot BP) n s.slotN))
-        (lowerM e₂ tm.up (.slot n (FR + slotsIn ρ) s.slotN :: ρ) (n + s.size) d))
+        (lowerM e₂ tm.up ⟨.slot n (FR + slotsIn ρ) s.slotN :: ρ, n + s.size, d⟩))
     else
-      .seq (.tick .let_) (.seq (lowerM e₁ .none ρ (n + s.size) n) (lowerM e₂ tm.up (.own n :: ρ) (n + s.size) d))
-  | _, _, .ite c e₁ e₂, tm, ρ, n, d =>
+      .seq (.tick .let_) (.seq (lowerM e₁ .none ⟨ρ, n + s.size, n⟩) (lowerM e₂ tm.up ⟨.own n :: ρ, n + s.size, d⟩))
+  | _, _, .ite c e₁ e₂, tm, ⟨ρ, n, d⟩ =>
     .seq (.tick .ite) (.seq (atomWord c ρ RT)
-      (.ite (.slot RT) (lowerM e₁ tm ρ n d) (lowerM e₂ tm ρ n d)))
-  | _, _, .prim (r := r) p args, tm, ρ, _, d =>
+      (.ite (.slot RT) (lowerM e₁ tm ⟨ρ, n, d⟩) (lowerM e₂ tm ⟨ρ, n, d⟩)))
+  | _, _, .prim (r := r) p args, tm, ⟨ρ, _, d⟩ =>
     let pc := primCode p [.slot RX, .slot RY]
     .seq (.tick pc.1) (.seq (primLoad args ρ)
       (match tm with
        | .word k => .bin pc.2.1 k pc.2.2.1 pc.2.2.2
        | _ => .seq (.bin pc.2.1 RT pc.2.2.1 pc.2.2.2)
           (.store (scalarWidth r.size) (.slot BP) (UInt64.ofNat d) (.slot RT))))
-  | _, _, .callB (ps := ps) (r := r) name body args, tm, ρ, n, d =>
+  | _, _, .callB (ps := ps) (r := r) name body args, tm, ⟨ρ, n, d⟩ =>
     -- word parameters go in the callee's frame slots `FR, …, FR + q - 1`, the others in its region at
     -- the watermark
     let callee : CalleeFrame := callFrame body
@@ -2015,24 +2027,23 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
         -- slots from `callee.firstFree`, and the return writes them to the destination slots, or to
         -- the scratch slots from `REXT` before they are stored
         .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.memBytes
-            (lowerM body (.word callee.firstFree) callee.paramLocs (callee.paramBytes + r.size)
-              callee.paramBytes) (retSlots callee.firstFree r.slotN)
+            (lowerM body (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩) (retSlots callee.firstFree r.slotN)
             (callOps body.wordParam ps) (match tm with | .word k => k | _ => REXT))
           (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
       else
         .seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
-            (lowerM body .none callee.paramLocs (callee.paramBytes + r.size) callee.paramBytes) []
+            (lowerM body .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩) []
             (callOps body.wordParam ps) 0)
           (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + callee.paramBytes) r.slotN
            | _ => copyM (n + callee.paramBytes) d r.size))))
-  | _, _, .ok (ε := ε) (α := α) a, tm, ρ, _, d =>
+  | _, _, .ok (ε := ε) (α := α) a, tm, ⟨ρ, _, d⟩ =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 1 tm ρ d)
-  | _, _, .err (ε := ε) (α := α) a, tm, ρ, _, d =>
+  | _, _, .err (ε := ε) (α := α) a, tm, ⟨ρ, _, d⟩ =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 0 tm ρ d)
-  | _, _, .match_ (ε := ε) (α := α) (t := t) s eE eO, tm, ρ, n, d =>
+  | _, _, .match_ (ε := ε) (α := α) (t := t) s eE eO, tm, ⟨ρ, n, d⟩ =>
     -- the scrutinee is at `ls`, after a literal or a reference is copied to `n`; the payload is copied
     -- to the arm's variable at `n'` or loaded into its frame slots
     let S := (Ty.result ε α).size
@@ -2046,34 +2057,34 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
       .seq (.tick (.match_ (width (.result ε α)))) (.seq (.bin .band RT (.slot k) (.imm 0xFF))
         (.ite (.slot RT)
           (slotArm eO.slotBind α (FR + slotsIn ρ) (k + 1) (s.slotNw ρ - 1) n'
-            fun l => lowerM eO tm.up (l :: ρ) (n' + α.size) d)
+            fun l => lowerM eO tm.up ⟨l :: ρ, n' + α.size, d⟩)
           (slotArm eE.slotBind ε (FR + slotsIn ρ) (k + 1) (s.slotNw ρ - 1) n'
-            fun l => lowerM eE tm.up (l :: ρ) (n' + ε.size) d)))
+            fun l => lowerM eE tm.up ⟨l :: ρ, n' + ε.size, d⟩)))
     | none =>
     .seq (.tick (.match_ (width (.result ε α)))) (.seq (scrutPre s ρ n) (.seq (.load .w8 RT (.slot BP) (UInt64.ofNat ls))
       (.ite (.slot RT)
         (memArm eO.slotBind α (FR + slotsIn ρ) BP (ls + po) n'
-          fun l => lowerM eO tm.up (l :: ρ) (n' + α.size) d)
+          fun l => lowerM eO tm.up ⟨l :: ρ, n' + α.size, d⟩)
         (memArm eE.slotBind ε (FR + slotsIn ρ) BP (ls + po) n'
-          fun l => lowerM eE tm.up (l :: ρ) (n' + ε.size) d))))
-  | _, _, .ext sig args, tm, ρ, _, d =>
+          fun l => lowerM eE tm.up ⟨l :: ρ, n' + ε.size, d⟩))))
+  | _, _, .ext sig args, tm, ⟨ρ, _, d⟩ =>
     let out := extArgs args ρ REXT
     .seq (.tick (.ext args.depth args.slices)) (.seq out.code
       (match tm with
        | .word k => .seq (.ext sig.sym sig.noreturn k out.record sig.flatC) .skip
        | _ => .seq (.ext sig.sym sig.noreturn RX out.record sig.flatC) (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX))))
-  | _, _, .extMut sig args k, tm, ρ, n, d =>
+  | _, _, .extMut sig args k, tm, ⟨ρ, n, d⟩ =>
     -- the result word goes to `n`, the continuation's variable, or to its frame slot; the slice is
     -- written in place
     let out := extArgs args ρ REXT
     .seq (.tick (.ext args.depth args.slices)) (.seq out.code
       (if k.slotBind then
         .seq (.ext sig.sym sig.noreturn (FR + slotsIn ρ) out.record sig.flatC)
-          (lowerM k tm.up (.slot n (FR + slotsIn ρ) 1 :: ρ) (n + 8) d)
+          (lowerM k tm.up ⟨.slot n (FR + slotsIn ρ) 1 :: ρ, n + 8, d⟩)
       else .seq (.ext sig.sym sig.noreturn RX out.record sig.flatC)
         (.seq (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX))
-          (lowerM k tm.up (.own n :: ρ) (n + 8) d))))
-  | _, _, .mk (ps := ps) (t := t) c args, tm, ρ, _, d =>
+          (lowerM k tm.up ⟨.own n :: ρ, n + 8, d⟩))))
+  | _, _, .mk (ps := ps) (t := t) c args, tm, ⟨ρ, _, d⟩ =>
     match tm, mkCode? c args ρ d (tm.hb.mkW ps t) with
     | .none, some code => code
     | _, _ =>
@@ -2087,7 +2098,7 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
         (match c.plan.2 with
          | some i => .store .w8 (.slot BP) (UInt64.ofNat d) (.imm (UInt64.ofNat i))
          | none => .skip))
-  | _, _, .read (t := t) p, tm, ρ, _, d =>
+  | _, _, .read (t := t) p, tm, ⟨ρ, _, d⟩ =>
     .seq (.tick (.mem p.depth (width t)))
       (match p.slotField ρ with
        | some (K, nw) =>
@@ -2100,19 +2111,19 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
          | .word k => .seq (placeAddrD p ρ).1
            (ldSlots (scalarWidth t.size) k (.slot RA) (placeAddrD p ρ).2 t.slotN)
          | _ => placeRead p ρ d)
-  | _, _, .assign (t := t) p a k, tm, ρ, n, d =>
+  | _, _, .assign (t := t) p a k, tm, ⟨ρ, n, d⟩ =>
     match p.slotOf ρ with
     | some x => .seq (.tick (.mem p.depth (width t)))
-      (.seq (atomSlots a ρ x (ρ.getD p.root default).nw) (lowerM k tm ρ n d))
+      (.seq (atomSlots a ρ x (ρ.getD p.root default).nw) (lowerM k tm ⟨ρ, n, d⟩))
     | none =>
       match p.slotField ρ with
       | some (K, nw) =>
         -- a whole-word field of a slot-resident variable: the atom's words into its slots
         .seq (.tick (.mem p.depth (width t))) (.seq (atomSlotsS a ρ K (min t.slotN nw))
-          (lowerM k tm ρ n d))
+          (lowerM k tm ⟨ρ, n, d⟩))
       | none =>
-        .seq (.tick (.mem p.depth (width t))) (.seq (assignW p a ρ n) (lowerM k tm ρ n d))
-  | _, _, .case (t := t) (p := pt) (q := qt) (u := u) s sp eP eQ, tm, ρ, n, d =>
+        .seq (.tick (.mem p.depth (width t))) (.seq (assignW p a ρ n) (lowerM k tm ⟨ρ, n, d⟩))
+  | _, _, .case (t := t) (p := pt) (q := qt) (u := u) s sp eP eQ, tm, ⟨ρ, n, d⟩ =>
     let po := payloadOff t.data.shape
     let ls := scrutLoc s ρ n
     let n' := n + t.size
@@ -2124,34 +2135,34 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
         (.seq (.bin .eq RX (.slot RT) (.imm (UInt64.ofNat sp.tag)))
         (.ite (.slot RX)
           (slotArm eP.slotBind pt (FR + slotsIn ρ) (k + 1) (s.slotNw ρ - 1) n'
-            fun l => lowerM eP tm.up (l :: ρ) (n' + pt.size) d)
+            fun l => lowerM eP tm.up ⟨l :: ρ, n' + pt.size, d⟩)
           (slotArm eQ.slotBind qt (FR + slotsIn ρ) (k + sp.restOff) (s.slotNw ρ - sp.restOff) n'
-            fun l => lowerM eQ tm.up (l :: ρ) (n' + qt.size) d))))
+            fun l => lowerM eQ tm.up ⟨l :: ρ, n' + qt.size, d⟩))))
     | none =>
     .seq (.tick (.match_ (width t))) (.seq (scrutPre s ρ n) (.seq (.load .w8 RT (.slot BP) (UInt64.ofNat ls))
       (.seq (.bin .eq RX (.slot RT) (.imm (UInt64.ofNat sp.tag)))
       (.ite (.slot RX)
         (memArm eP.slotBind pt (FR + slotsIn ρ) BP (ls + po) n'
-          fun l => lowerM eP tm.up (l :: ρ) (n' + pt.size) d)
+          fun l => lowerM eP tm.up ⟨l :: ρ, n' + pt.size, d⟩)
         (restArm sp.mode eQ.slotBind qt (FR + slotsIn ρ) sp.tag ls po n'
-          fun l => lowerM eQ tm.up (l :: ρ) (n' + qt.size) d)))))
-  | _, _, .put (t := t) p i a k, tm, ρ, n, d =>
+          fun l => lowerM eQ tm.up ⟨l :: ρ, n' + qt.size, d⟩)))))
+  | _, _, .put (t := t) p i a k, tm, ⟨ρ, n, d⟩ =>
     .seq (.tick (.mem (p.depth + 1) (width t))) (.seq (atomTo a ρ n)
       (.seq (placeAddr p ρ) (.seq (elemAddr i ρ t.size)
-        (.seq (copyB (.slot BP) n (.slot RA) 0 t.size) (lowerM k tm ρ n d)))))
-  | _, _, .take (t := t) (dflt := _) p i k, tm, ρ, n, d =>
+        (.seq (copyB (.slot BP) n (.slot RA) 0 t.size) (lowerM k tm ⟨ρ, n, d⟩)))))
+  | _, _, .take (t := t) (dflt := _) p i k, tm, ⟨ρ, n, d⟩ =>
     .seq (.tick (.mem (p.depth + 1) (width t)))
       (.seq (placeAddr p ρ) (.seq (elemAddr i ρ t.size)
-        (memArm k.slotBind t (FR + slotsIn ρ) RA 0 n fun l => lowerM k tm.up (l :: ρ) (n + t.size) d)))
-  | _, _, .borrowShr (u := u) p body k, tm, ρ, n, d =>
+        (memArm k.slotBind t (FR + slotsIn ρ) RA 0 n fun l => lowerM k tm.up ⟨l :: ρ, n + t.size, d⟩)))
+  | _, _, .borrowShr (u := u) p body k, tm, ⟨ρ, n, d⟩ =>
     .seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
-      (.seq (lowerM body .none (p.bindLoc ρ n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
-        (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d)))
-  | _, _, .borrowMut (t := t) (u := u) p body k, tm, ρ, n, d =>
+      (.seq (lowerM body .none ⟨p.bindLoc ρ n :: ρ, n + p.slotW + u.size, n + p.slotW⟩)
+        (lowerM k tm.up ⟨.own (n + p.slotW) :: ρ, n + p.slotW + u.size, d⟩)))
+  | _, _, .borrowMut (t := t) (u := u) p body k, tm, ⟨ρ, n, d⟩ =>
     .seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
-      (.seq (lowerM body (borrowTl u t) (p.bindLoc ρ n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
-        (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d)))
-  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, tm, ρ, n, d =>
+      (.seq (lowerM body (borrowTl u t) ⟨p.bindLoc ρ n :: ρ, n + p.slotW + u.size, n + p.slotW⟩)
+        (lowerM k tm.up ⟨.own (n + p.slotW) :: ρ, n + p.slotW + u.size, d⟩)))
+  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, tm, ⟨ρ, n, d⟩ =>
     -- word parameters go in the callee's frame slots from `FR`, the others in its region at the
     -- watermark, as for a plain call
     let callee : CalleeFrame := callRefFrame body args
@@ -2159,11 +2170,11 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
       (.seq (rargsPass (args.wp body) args (callConv body args) ρ n)
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
       (.seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
-          (lowerM body (callTl r args) callee.paramLocs (callee.paramBytes + r.size) callee.paramBytes)
+          (lowerM body (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩)
           [] (callOps (args.wp body) ps) 0)
-        (lowerM k tm.up (.own (n + callee.paramBytes) :: ρ) (n + callee.paramBytes + r.size) d))))
-  | _, _, .guard g, _, ρ, _, d => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
-  | _, _, .loop (s := s) N cs init c body k, tm, ρ, n, d =>
+        (lowerM k tm.up ⟨.own (n + callee.paramBytes) :: ρ, n + callee.paramBytes + r.size, d⟩))))
+  | _, _, .guard g, _, ⟨ρ, _, d⟩ => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
+  | _, _, .loop (s := s) N cs init c body k, tm, ⟨ρ, n, d⟩ =>
     -- The accumulator is at `n`, which is the continuation's variable, so nothing is copied at the
     -- exit, or in frame slots. Above it are the loop's cells: the counter at `a` or in the counter
     -- variable's frame slot, the counter variable at `a + 8`, the condition at `a + 16` or in frame
@@ -2183,14 +2194,14 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
         (.seq (cntTest lc a N)
             (.ite (.slot RX)
               (.seq (cntEnter lc a)
-                (.seq (lowerM c tmc ρ' m (a + 16))
+                (.seq (lowerM c tmc ⟨ρ', m, a + 16⟩)
                   (.seq (flagLoad tmc a)
                     (.ite (.slot RX) .skip (.tick (.iter (width s)))))))
               .skip))
         (.slot RX)
-        (.seq (.tick (.iter (width s))) (.seq (lowerM body tmb ρ' m (a + 17))
+        (.seq (.tick (.iter (width s))) (.seq (lowerM body tmb ⟨ρ', m, a + 17⟩)
           (.seq (accNext la (bodyLoc tmb a s.slotN) s.size) (cntNext lc a)))))
-        (lowerM k tm.up (la :: ρ) a d))))
+        (lowerM k tm.up ⟨la :: ρ, a, d⟩))))
 
 /-- The place has no `Slots` cell selector. -/
 def _root_.Millipede.Place.noSlot {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
@@ -2454,15 +2465,15 @@ temporary right above the root, because the step may read the old root until its
 result is then copied over the root. -/
 def stepCode (p : Program) : Stmt :=
   let S := p.State.size
-  if p.step.Conf (.whole 0) then lowerM p.step (.whole 0) [.own 0] S 0
-  else .seq (lowerM p.step .none [.own 0] (S + S) S) (copyM S 0 S)
+  if p.step.Conf (.whole 0) then lowerM p.step (.whole 0) ⟨[.own 0], S, 0⟩
+  else .seq (lowerM p.step .none ⟨[.own 0], S + S, S⟩) (copyM S 0 S)
 
 /-- The main code of a lowered program. It first sets the main activation's base pointer to the
 address of the data region, and the root lives at offset `0` from it. `init` builds the root in
 place and each step updates it. -/
 def lowerProg (p : Program) : Prog :=
   let S := p.State.size
-  ⟨.seq (.base BP) (.seq (lowerM p.init .none [] S 0) (.while .skip (.imm 1) (stepCode p))),
+  ⟨.seq (.base BP) (.seq (lowerM p.init .none ⟨[], S, 0⟩) (.while .skip (.imm 1) (stepCode p))),
     FR + max p.init.slotNeed p.step.slotNeed⟩
 
 /-- The memory lowering pass. It refuses programs outside the lowered fragment and programs whose

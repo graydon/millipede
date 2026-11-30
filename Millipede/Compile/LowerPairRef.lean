@@ -84,8 +84,8 @@ theorem pairSI_rdS (h : Heap) (T : Ty) (Ai Aj : Nat) :
   · rw [pairSI_at_ge (by omega), List.getElem?_append_right (by simp; omega), ← List.getD_eq_getElem?_getD,
       rd_length, rd_getD _ _ _ _ (by omega)]
 
-theorem pairSI_Below {T : Ty} {Ai Aj L : Nat} (hi : Ai + T.size ≤ L) (hj : Aj + T.size ≤ L) :
-    (pairSI T Ai Aj).Below (Ty.pair T T) L := by
+theorem pairSI_Below {T : Ty} {Ai Aj bound : Nat} (hi : Ai + T.size ≤ bound) (hj : Aj + T.size ≤ bound) :
+    (pairSI T Ai Aj).Below (Ty.pair T T) bound := by
   simp only [SI.Below, pairSI]
   rw [show (SI.mk Ai none (some (Ty.pair T T).size) (some (T.size, Aj))).sz (Ty.pair T T) =
     2 * T.size from pairSI_sz T Ai Aj]
@@ -134,7 +134,7 @@ theorem Lay.pushRef2 {bp n : Nat} (T : Ty) (b : Bool) {Γ : List Ty} {ρ : List 
 /-! ## Passing the reference: two addresses -/
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Span}
+variable {run : RunSetting}
 
 /-- The address code of two elements `q[i], q[j]` of a contiguous place `q`, an array or a `Slots`
 variable, puts element `i`'s address into `RA` and element `j`'s into `RB`. -/
@@ -143,28 +143,28 @@ theorem pairAddr_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Boo
     (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ S) (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)
     (hni : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
-    (hnj : ∀ m, j = .var m → (S.getD m.idx default).hole = none) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi)
-    (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) :
-    ∃ f', Runs κ ω L (pairAddrCode (placeAddr q ρ) i j ρ T.size) f h f' h ∧ f' BP = f BP ∧
+    (hnj : ∀ m, j = .var m → (S.getD m.idx default).hole = none) (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi)
+    (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
+    ∃ f', Runs run (pairAddrCode (placeAddr q ρ) i j ρ T.size) f h f' h ∧ f' BP = f BP ∧
       f' RA = UInt64.ofNat (placeA q S env + (i.denote env).toNat * T.size) ∧
       f' RB = UInt64.ofNat (placeA q S env + (j.denote env).toNat * T.size) := by
-  obtain ⟨f₁, hr₁, hb₁, ha₁, -⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) q hc hf henv hfe hl hnq
+  obtain ⟨f₁, hr₁, hb₁, ha₁, -⟩ := placeAddr_runs (run := run) q hc hf henv hfe hl hnq
     hL hnp hnL hnU hab
-  have hr₂ := Runs.mov (κ := κ) (ω := ω) (L := L) RB (.slot RA) f₁ h
+  have hr₂ := Runs.mov (run := run) RB (.slot RA) f₁ h
   let f₂ := f₁.set RB ((Operand.slot RA).eval f₁)
   have hb₂ : f₂ BP = UInt64.ofNat bp := by simp [f₂, Frame.set, hb₁, hf]
   have ha₂ : f₂ RA = UInt64.ofNat (placeA q S env) := by simp [f₂, Frame.set, ha₁]
   have hB₂ : f₂ RB = UInt64.ofNat (placeA q S env) := by simp [f₂, ha₁]
-  obtain ⟨f₃, hr₃, hb₃, ha₃, hx₃⟩ := elemAddr_runs (κ := κ) (ω := ω) (L := L) i T.size _ hb₂ ha₂
+  obtain ⟨f₃, hr₃, hb₃, ha₃, hx₃⟩ := elemAddr_runs (run := run) i T.size _ hb₂ ha₂
     henv (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hni hnL hnU hab
   have hB₃ : f₃ RB = UInt64.ofNat (placeA q S env) := (hx₃ RB (by decide) (by decide)).trans hB₂
   have hfb₃ : f₃ BP = UInt64.ofNat bp := hb₃.trans hb₂
-  have hr₄ := atomWord_usize (κ := κ) (ω := ω) (L := L) j RX hfb₃ henv
+  have hr₄ := atomWord_usize (run := run) j RX hfb₃ henv
     (hfe.keep (Runs.seq hr₁ (Runs.seq hr₂ hr₃)).keep) hl hnj hnL hnU hab
   let f₄ := f₃.set RX (j.denote env)
-  have hr₅ := Runs.bin (κ := κ) (ω := ω) (L := L) .mul RX (.slot RX) (.imm (UInt64.ofNat T.size)) f₄ h
+  have hr₅ := Runs.bin (run := run) .mul RX (.slot RX) (.imm (UInt64.ofNat T.size)) f₄ h
   let f₅ := f₄.set RX (BinOp.mul.eval ((Operand.slot RX).eval f₄) ((Operand.imm (UInt64.ofNat T.size)).eval f₄))
-  have hr₆ := Runs.bin (κ := κ) (ω := ω) (L := L) .add RB (.slot RB) (.slot RX) f₅ h
+  have hr₆ := Runs.bin (run := run) .add RB (.slot RB) (.slot RX) f₅ h
   let f₆ := f₅.set RB (BinOp.add.eval ((Operand.slot RB).eval f₅) ((Operand.slot RX).eval f₅))
   refine ⟨f₆, Runs.seq hr₁ (Runs.seq hr₂ (Runs.seq hr₃ (Runs.seq hr₄ (Runs.seq hr₅ hr₆)))),
     by simp [f₆, f₅, f₄, Frame.set, hfb₃, hf], ?_, ?_⟩
@@ -177,12 +177,12 @@ theorem pairAddr_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Boo
 /-- Storing the two addresses from `RA` and `RB` at `bp + d` and `bp + d + 8`. -/
 theorem pairStore_runs {d bp Ai Aj : Nat} {f : Frame} {h : Heap}
     (hf : f BP = UInt64.ofNat bp) (ha : f RA = UInt64.ofNat Ai) (hb : f RB = UInt64.ofNat Aj)
-    (hU : bp + d + 16 ≤ UInt64.size) (hLd : L.lo ≤ bp ∧ bp + d + 16 ≤ L.hi) :
-    ∃ h', Runs κ ω L (pairStore d) f h f h' ∧
+    (hU : bp + d + 16 ≤ UInt64.size) (hLd : run.span.lo ≤ bp ∧ bp + d + 16 ≤ run.span.hi) :
+    ∃ h', Runs run (pairStore d) f h f h' ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) 16 a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       decodeLE (rd h' (bp + d) 8) = UInt64.ofNat Ai ∧ decodeLE (rd h' (bp + d + 8) 8) = UInt64.ofNat Aj := by
-  have hst₁ := store_word (κ := κ) (ω := ω) (L := L) (m := d) (h := h) RA _ hf ha (by omega) (by omega)
-  have hst₂ := store_word (κ := κ) (ω := ω) (L := L) (m := d + 8)
+  have hst₁ := store_word (run := run) (m := d) (h := h) RA _ hf ha (by omega) (by omega)
+  have hst₂ := store_word (run := run) (m := d + 8)
     (h := wr h (bp + d) (natBytes 8 (UInt64.ofNat Ai).toNat)) RB _ hf hb (by omega) (by omega)
   refine ⟨_, Runs.seq hst₁ hst₂, fun a ha hn => ?_, ?_, ?_⟩
   · unfold InR at hn
@@ -235,9 +235,9 @@ and arguments are stated once over `PairAt`. -/
 /-- The facts about a two-element place, described above. -/
 structure PairAt {Γ : List Ty} {T : Ty} (p : Place Γ (.pair T T)) (ρ : List Loc) (S : List SI)
     (W : List Bool) (n bp : Nat) (env : Env Γ) (h : Heap) (Ai Aj : Nat) (H : Hole) : Prop where
-  code : ∀ (κ : CostModel) (ω : Oracle) (L : Span) (f : Frame), f BP = UInt64.ofNat bp →
-    FEnvRel f env ρ S → L.lo ≤ bp ∧ bp + n ≤ L.hi → bp + n ≤ UInt64.size → Above L.lo S →
-    ∃ f', Runs κ ω L (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat Ai ∧
+  code : ∀ (run : RunSetting) (f : Frame), f BP = UInt64.ofNat bp →
+    FEnvRel f env ρ S → run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi → bp + n ≤ UInt64.size → Above run.span.lo S →
+    ∃ f', Runs run (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat Ai ∧
       f' RB = UInt64.ofNat Aj
   store : ∀ d, refStore p ρ d = pairStore d
   disj : Disj Ai T.size Aj T.size
@@ -275,7 +275,7 @@ theorem pair2_at {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n
   have hbj := elem_bound (sz := T.size) hj
   have hgi := place_get (.index q i) hc hL ⟨hokq, hi⟩ henv hl hnh.2 (Or.inr rfl) hns
   have hgj := place_get (.index q j) hc hL ⟨hokq, hj⟩ henv hl hnh.2 (Or.inr rfl) hns
-  refine ⟨fun κ ω L f hf hfe hnL hnU hab => pairAddr_runs hl T q i j f h hf henv hfe hc hL
+  refine ⟨fun run f hf hfe hnL hnU hab => pairAddr_runs hl T q i j f h hf henv hfe hc hL
       (q.notPair_of_ty hl (arr_not_prod T N)) hnh.1.1 hnh.1.2.1 hnh.1.2.2 hnL hnU hab, fun _ => rfl,
     ?_, hgi.1, hgj.1, hhold.sub (by omega) (by omega), hhold.sub (by omega) (by omega), hgi.2, hgj.2,
     rfl, fun x hx => place_in q hc hL hokq henv hl hpv (by rw [hsz]; exact hx), ?_, ?_,
@@ -339,7 +339,7 @@ theorem PairAt.above (hP : PairAt p ρ S W n bp env h Ai Aj Hl) {D : Nat}
     simp only [pairSI, Option.some.injEq, Prod.mk.injEq] at e; obtain ⟨-, rfl⟩ := e
     exact hr.of_holds hP.hj⟩
 
-variable {κ : CostModel} {ω : Oracle} {L : Span}
+variable {run : RunSetting}
 
 /-- `let x := { let r = &p; body }; k` for a two-element place `p`. The binder's slot holds the
 two elements' addresses, and the body reads them in place. -/
@@ -348,19 +348,19 @@ theorem msound_borrowShr_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
     (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ ρ, p.alias? ρ = none) (hVb : body.VSafe 0 .none = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ Ai Aj Hl, PairAt p ρ S W n bp env h Ai Aj Hl)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowShr p body k) := by
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k hW16
-    (fun {tm L shape d env f h w} H => ?_) ihb ihk
+    (fun {tm shape d env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW16] at hb hbL
   have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨Ai, Aj, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .read fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
   obtain ⟨hri, hrj⟩ := hP.refsAway H.lay
-  obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := hP.code κ ω L f H.bpOk H.sl.rel (by omega) (by omega) hab
-  have hP0 : (pairSI T Ai Aj).Above L.lo := hP.above (hab.root H.lay p)
-  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (κ := κ) (ω := ω) (L := L) (d := shape.frameBytes)
+  obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := hP.code run f H.bpOk H.sl.rel (by omega) (by omega) hab
+  have hP0 : (pairSI T Ai Aj).Above run.span.lo := hP.above (hab.root H.lay p)
+  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (run := run) (d := shape.frameBytes)
     (hb₁.trans H.bpOk) ha₁ hB₁ (by omega) (by omega)
   have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
     hH₁out x (by omega) (by unfold InR; omega)
@@ -383,19 +383,19 @@ theorem msound_borrowMut_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ Ai Aj Hl, PairAt p ρ S W n bp env h Ai Aj Hl)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowMut p body k) := by
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowMut p body k) := by
   refine msound_borrowMut_of p body k hW16 hCb
-    (fun {tm L shape d env f h w} H => ?_) ihb ihk
+    (fun {tm shape d env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW16] at hb hbL
   have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨Ai, Aj, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .write fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
   obtain ⟨hri, hrj⟩ := hP.refsAway H.lay
-  obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := hP.code κ ω L f H.bpOk H.sl.rel (by omega) (by omega) hab
-  have hP0 : (pairSI T Ai Aj).Above L.lo := hP.above (hab.root H.lay p)
-  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (κ := κ) (ω := ω) (L := L) (d := shape.frameBytes)
+  obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := hP.code run f H.bpOk H.sl.rel (by omega) (by omega) hab
+  have hP0 : (pairSI T Ai Aj).Above run.span.lo := hP.above (hab.root H.lay p)
+  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (run := run) (d := shape.frameBytes)
     (hb₁.trans H.bpOk) ha₁ hB₁ (by omega) (by omega)
   have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
     hH₁out x (by omega) (by unfold InR; omega)
@@ -427,8 +427,8 @@ theorem msound_borrowMut_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
 theorem msound_borrowShr_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
     (q : Place Γ (.arr T N)) (i j : Atom Γ .usize) (body : Exp [] (Ty.pair T T :: Γ) u)
     (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowShr (.pair2 q i j) body k) :=
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowShr (.pair2 q i j) body k) :=
   msound_borrowShr_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hVb
     (fun hl henv hok hnh hL hns => ⟨_, _, _, pair2_at hl henv q i j hc hL hok hnh hns⟩) ihb ihk
 
@@ -438,8 +438,8 @@ theorem msound_borrowMut_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inh
     (q : Place Γ (.arr T N)) (i j : Atom Γ .usize) (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T)))
     (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowMut (.pair2 q i j) body k) :=
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowMut (.pair2 q i j) body k) :=
   msound_borrowMut_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb
     (fun hl henv hok hnh hL hns => ⟨_, _, _, pair2_at hl henv q i j hc hL hok hnh hns⟩) ihb ihk
 

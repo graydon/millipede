@@ -24,7 +24,7 @@ See doc/design/compiler.md.
 namespace Millipede.Flat
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Span}
+variable {run : RunSetting}
 
 theorem rd_headD {h : Heap} {A S : Nat} (hS : 1 ≤ S) : (rd h A S).headD 0 = h (UInt64.ofNat A) := by
   cases S with
@@ -42,8 +42,8 @@ theorem restCode_runs (tag ls po n' po' m qsize S bp : Nat) {f : Frame} {h : Hea
     (hf : f BP = UInt64.ofNat bp) (hS : 1 ≤ S) (hls : ls + S ≤ n')
     (hb : bp + n' + qsize ≤ UInt64.size)
     (hmode : 1 ≤ po' ∧ po' + m ≤ qsize ∧ po + m ≤ S)
-    (hbL : L.lo ≤ bp ∧ bp + n' + qsize ≤ L.hi) :
-    ∃ f' h', f' BP = f BP ∧ Runs κ ω L (restCode tag ls po n' po' m) f h f' h' ∧
+    (hbL : run.span.lo ≤ bp ∧ bp + n' + qsize ≤ run.span.hi) :
+    ∃ f' h', f' BP = f BP ∧ Runs run (restCode tag ls po n' po' m) f h f' h' ∧
       (∀ y, y < bp + n' → h' (UInt64.ofNat y) = h (UInt64.ofNat y)) ∧
       RestOk (.retag po' m) tag po qsize (rd h (bp + ls) S) (rd h' (bp + n') qsize) := by
   obtain ⟨h1, h2, h3⟩ := hmode
@@ -65,9 +65,9 @@ theorem restCode_runs (tag ls po n' po' m qsize S bp : Nat) {f : Frame} {h : Hea
   let h₄ := h.store .w8 ((Operand.slot BP).eval f₃ + UInt64.ofNat n') ((Operand.slot RT).eval f₃)
   have hh₄ : h₄ = h.store8 (UInt64.ofNat (bp + n')) v.toUInt8 := by
     simp only [h₄, eval_slot, hf₃, hv, ofNat_add_ofNat, Heap.store]
-  obtain ⟨f₅, hf₅, hr₅⟩ := payload_copy (κ := κ) (ω := ω) (L := L) (ls := ls) (po := po) (sz := m)
+  obtain ⟨f₅, hf₅, hr₅⟩ := payload_copy (run := run) (ls := ls) (po := po) (sz := m)
     (S := S) (n' := n' + po') (h := h₄) hf₃ h3 (by omega) (by omega) (by omega)
-  have hr : Runs κ ω L (restCode tag ls po n' po' m) f h f₅
+  have hr : Runs run (restCode tag ls po n' po' m) f h f₅
       (wr h₄ (bp + (n' + po')) (rd h₄ (bp + ls + po) m)) :=
     Runs.seq (Runs.load .w8 RT (.slot BP) (UInt64.ofNat ls) f h
       (acc_off (b := 1) (by omega) (by omega) hf)) (Runs.seq (Runs.bin _ _ _ _ _ _)
@@ -95,18 +95,18 @@ theorem restCode_runs (tag ls po n' po' m qsize S bp : Nat) {f : Frame} {h : Hea
 
 /-- One arm of a `case`, which is a prelude that builds the arm's variable at `n' ≥ n` followed by
 the arm. -/
-theorem case_arm {Γ : List Ty} {a u : Ty} (eA : Exp [] (a :: Γ) u) (ihA : MSoundAt κ ω eA)
+theorem case_arm {Γ : List Ty} {a u : Ty} (eA : Exp [] (a :: Γ) u) (ihA : MSoundAt run eA)
     {e₀ : Exp [] Γ u} {pre : Stmt} {tm : Tl} {n' d : Nat} {env : Env Γ} {x : a.carrier} {f₀ : Frame} {h₀ : Heap}
-    {k : List Kont} {f₁ f₂ : Frame} {h₁ h₂ : Heap} {w : World} {c : Nat} {shape : FrameShape} (H : MHyp ω e₀ tm L shape d env f₀ h₀ w) (A : ArmOk e₀ eA tm shape.writable) (hnn : shape.frameBytes ≤ n')
+    {k : List Kont} {f₁ f₂ : Frame} {h₁ h₂ : Heap} {w : World} {c : Nat} {shape : FrameShape} (H : MHyp run e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ eA tm shape.writable) (hnn : shape.frameBytes ≤ n')
     (hb : shape.frameBase + n' + (a.size + eA.memNeed) ≤ UInt64.size) (hf₁ : f₁ BP = UInt64.ofNat shape.frameBase)
-    (hr : Runs κ ω L pre f₁ h₁ f₂ h₂) (hf₂ : f₂ BP = f₁ BP)
+    (hr : Runs run pre f₁ h₁ f₂ h₂) (hf₂ : f₂ BP = f₁ BP)
     (hm : ∀ y, y < shape.frameBase + n' → h₂ (UInt64.ofNat y) = h₁ (UInt64.ofNat y))
     (hx : Data.reprBytes x (rd h₂ (shape.frameBase + n') a.size)) (henv : MEnvRel h₁ shape.frameBase env shape.locations shape.slotInfo)
-    (hfe : FEnvRel f₁ env shape.locations shape.slotInfo) (hs : eA.safe ω .nil (.cons x env) w)
-    (hbL : L.lo ≤ shape.frameBase ∧ shape.frameBase + n' + (a.size + eA.memNeed) ≤ L.hi) :
-    MSim κ ω L ⟨.seq pre (lowerM eA tm.up (.own n' :: shape.locations) (n' + a.size) d), k, f₁, h₁, w, c⟩ k
-      (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) (eA.exec ω .nil κ .nil tm.up.hb (.cons x env) w) (SProt shape.locations shape.writable) :=
-  MSim.runs H.run hr hf₂ (fun y hy => hm y (by unfold Prot at hy; omega))
+    (hfe : FEnvRel f₁ env shape.locations shape.slotInfo) (hs : eA.safe run.oracle .nil (.cons x env) w)
+    (hbL : run.span.lo ≤ shape.frameBase ∧ shape.frameBase + n' + (a.size + eA.memNeed) ≤ run.span.hi) :
+    MSim run ⟨.seq pre (lowerM eA tm.up ⟨.own n' :: shape.locations, n' + a.size, d⟩), k, f₁, h₁, w, c⟩ k
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) (eA.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons x env) w) (SProt shape.locations shape.writable) :=
+  MSim.runs H.notHalted hr hf₂ (fun y hy => hm y (by unfold Prot at hy; omega))
     (arm_step eA ihA H A x hnn (by omega) (hf₂.trans hf₁)
       (henv.above H.lay fun y hy => hm y (by omega)) (hfe.keep hr.keep) hx hs (by omega))
 
@@ -123,12 +123,12 @@ variable {Γ : List Ty} {t p q u : Ty} {s : Atom Γ t} {sp : Split t p q} {eP : 
   {eQ : Exp [] (q :: Γ) u} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
   {env : Env Γ} {f : Frame} {h : Heap} {w : World}
 
-theorem MHyp.caseP {shape : FrameShape} (H : MHyp ω (.case s sp eP eQ) tm L shape d env f h w) :
+theorem MHyp.caseP {shape : FrameShape} (H : MHyp run (.case s sp eP eQ) tm shape d env f h w) :
     ArmOk (.case s sp eP eQ) eP tm shape.writable :=
   { conf := (conf_case H.conf).1, restr := H.restr.1, lawful := H.lawful.2.1, frozen := H.frozen.1,
     avoids := fun _ _ h => h.2.1 }
 
-theorem MHyp.caseQ {shape : FrameShape} (H : MHyp ω (.case s sp eP eQ) tm L shape d env f h w) :
+theorem MHyp.caseQ {shape : FrameShape} (H : MHyp run (.case s sp eP eQ) tm shape d env f h w) :
     ArmOk (.case s sp eP eQ) eQ tm shape.writable :=
   { conf := (conf_case H.conf).2, restr := H.restr.2, lawful := H.lawful.2.2, frozen := H.frozen.2,
     avoids := fun _ _ h => h.2.2 }
@@ -139,13 +139,13 @@ end
 first word, the tested payload is in the words after it, and the rest is either the other payload,
 also after the tag's word, or the scrutinee's own words. -/
 theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p q)
-    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt κ ω eP) (ihQ : MSoundAt κ ω eQ)
+    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt run eP) (ihQ : MSoundAt run eQ)
     {tm : Tl} {d : Nat} {env : Env Γ}
-    {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape} (H : MHyp ω (.case s sp eP eQ) tm L shape d env f h w) (hso : s.slotOf shape.locations = some K) :
-    MSim κ ω L ⟨lowerM (.case s sp eP eQ) tm shape.locations shape.frameBytes d, kk, f, h, w, c⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
-      (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) ((Exp.case s sp eP eQ).exec ω .nil κ .nil tm.hb env w) (SProt shape.locations shape.writable) := by
+    {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape} (H : MHyp run (.case s sp eP eQ) tm shape d env f h w) (hso : s.slotOf shape.locations = some K) :
+    MSim run ⟨lowerM (.case s sp eP eQ) tm (shape.code d), kk, f, h, w, c⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) ((Exp.case s sp eP eQ).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, hts, hFRK, hran, hr₁, hRT⟩ :=
-    slot_scrut (κ := κ) (ω := ω) (L := L) (h := h) H.sl hso
+    slot_scrut (run := run) (h := h) H.sl hso
   simp only [lowerM, hso]
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above; have hs := H.safe
   simp only [Exp.memNeed] at hb hbL; simp only [Exp.safe] at hs
@@ -160,7 +160,7 @@ theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p 
   let f₁ := f.set RT (f K &&& 0xFF)
   let f₂ := f₁.set RX (BinOp.eq.eval ((Operand.slot RT).eval f₁)
     ((Operand.imm (UInt64.ofNat sp.tag)).eval f₁))
-  have hr₂ : Runs κ ω L (.bin .eq RX (.slot RT) (.imm (UInt64.ofNat sp.tag))) f₁ h f₂ h :=
+  have hr₂ : Runs run (.bin .eq RX (.slot RT) (.imm (UInt64.ofNat sp.tag))) f₁ h f₂ h :=
     Runs.bin _ _ _ _ _ _
   have hf₂ : f₂ BP = UInt64.ofNat shape.frameBase := by
     simp only [f₂, f₁]; rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide)]
@@ -183,12 +183,12 @@ theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p 
   | inl x =>
     obtain ⟨htag, hpx⟩ := hx.1 x hsv
     obtain ⟨hv0, hw, hn⟩ := slot_payload hts hBl hwB hpP hLp h8P hpx
-    have hA := arm_slot (L := L) (k := kk) (c := c + (Tick.match_ (width t)).cost κ)
+    have hA := arm_slot (run := run) (k := kk) (c := c + (Tick.match_ (width t)).cost run.costModel)
       (sz := t.size) (src := K + 1) (cnt := (Atom.var m).slotNw shape.locations - 1) eP ihP H H.caseP x
       (hpP.imp_right And.left) (by omega) (by simp only [Atom.slotNw, hnw]; omega) (by omega)
       hf₂ H.envRel hfe₂ hv0 (hw₂ _ _ _ (by omega) hw) (by omega) (hs.1 x hsv) (by omega)
-    exact (MSim.tick H.run (MSim.runs H.run hr₁ (hf₁.trans H.bpOk.symm) (fun _ _ => rfl)
-      (MSim.runs H.run hr₂ (hf₂.trans hf₁.symm) (fun _ _ => rfl) (MSim.ite_t H.run
+    exact (MSim.tick H.notHalted (MSim.runs H.notHalted hr₁ (hf₁.trans H.bpOk.symm) (fun _ _ => rfl)
+      (MSim.runs H.notHalted hr₂ (hf₂.trans hf₁.symm) (fun _ _ => rfl) (MSim.ite_t H.notHalted
         (by rw [hRX, ite_eq_left_of_eq_true _ _ (eq_true htag)]; decide) hA)))).of_eq
       (by simp [Exp.exec, hsv, Tl.hb_up]) (by simp [Exp.exec, hsv, Tl.hb_up]) (by simp [Exp.exec, hsv, Tick.cost, Tl.hb_up])
   | inr y =>
@@ -214,20 +214,20 @@ theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p 
         exact ⟨Or.inr hmode, by omega, by omega, fun h0 => by omega,
           fun _ => ⟨B, hqy B (by rw [hBl, hLm]) rfl, by rw [hn]; exact hwB⟩, by omega⟩
       | retag => simp [hmd] at hmode
-    have hA := arm_slot (L := L) (k := kk) (c := c + (Tick.match_ (width t)).cost κ)
+    have hA := arm_slot (run := run) (k := kk) (c := c + (Tick.match_ (width t)).cost run.costModel)
       (sz := t.size) (src := K + sp.restOff) (cnt := (Atom.var m).slotNw shape.locations - sp.restOff) eQ ihQ
       H H.caseQ y hpay hsrc hmin hqs hf₂ H.envRel hfe₂ hv0 (hw₂ _ _ _ (by omega) hw) (by omega) (hs.2 y hsv) (by omega)
-    exact (MSim.tick H.run (MSim.runs H.run hr₁ (hf₁.trans H.bpOk.symm) (fun _ _ => rfl)
-      (MSim.runs H.run hr₂ (hf₂.trans hf₁.symm) (fun _ _ => rfl) (MSim.ite_e H.run
+    exact (MSim.tick H.notHalted (MSim.runs H.notHalted hr₁ (hf₁.trans H.bpOk.symm) (fun _ _ => rfl)
+      (MSim.runs H.notHalted hr₂ (hf₂.trans hf₁.symm) (fun _ _ => rfl) (MSim.ite_e H.notHalted
         (by rw [hRX, ite_eq_right_of_eq_false _ _ (eq_false htag)]) hA)))).of_eq
       (by simp [Exp.exec, hsv, Tl.hb_up]) (by simp [Exp.exec, hsv, Tl.hb_up]) (by simp [Exp.exec, hsv, Tick.cost, Tl.hb_up])
 
 /-- The case of `case` on an enum, which tests the tag byte, then copies the payload or builds the
 rest, and runs the arm. -/
 theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p q)
-    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt κ ω eP) (ihQ : MSoundAt κ ω eQ) :
-    MSoundAt κ ω (.case s sp eP eQ) := by
-  refine fun tm L shape d env k f h w c H => ?_
+    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt run eP) (ihQ : MSoundAt run eQ) :
+    MSoundAt run (.case s sp eP eQ) := by
+  refine fun tm shape d env k f h w c H => ?_
   cases hso : s.slotOf shape.locations with
   | some K => exact case_slot s sp eP eQ ihP ihQ H hso
   | none =>
@@ -237,12 +237,12 @@ theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t 
   obtain ⟨hLp, hLs, hLm, hLx⟩ := H.lawful.1
   have hmP := Nat.le_max_left (p.size + eP.memNeed) (q.size + eQ.memNeed)
   have hmQ := Nat.le_max_right (p.size + eP.memNeed) (q.size + eQ.memNeed)
-  obtain ⟨f₁, h₁, hf₁, hfk₁, hRT, hm₁, hls, hrep, hpre⟩ := scrut_load (κ := κ) (ω := ω) (L := L) s
+  obtain ⟨f₁, h₁, hf₁, hfk₁, hRT, hm₁, hls, hrep, hpre⟩ := scrut_load (run := run) s
     H.lay (by omega) H.bpOk H.envRel H.sl.rel (s.noHole fun i H' h' => (H.hole i H' h').1) (by omega)
     (H.vs.atom s fun i h => by
       simp only [Exp.VSafe, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.1)
     (fun m e => by subst e; unfold Loc.isSlot; simp only [Atom.slotOf] at hso; rw [hso]; rfl)
-    H.above H.run hLs
+    H.above H.notHalted hLs
   have hfe₂ : ∀ v, FEnvRel (f₁.set RX v) env shape.locations shape.slotInfo := fun v =>
     H.sl.rel.keep fun x hx => (Frame.set_keep f₁ v (by decide) x hx).trans (hfk₁ x hx)
   have henv₁ := H.envRel.above H.lay hm₁
@@ -258,16 +258,16 @@ theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t 
   cases hsv : sp.split (s.denote env) with
   | inl x =>
     obtain ⟨htag, hpx⟩ := hx.1 x hsv
-    have hA := arm_in (L := L) (k := k) (c := c + (Tick.match_ (width t)).cost κ) eP ihP H H.caseP x
+    have hA := arm_in (run := run) (k := k) (c := c + (Tick.match_ (width t)).cost run.costModel) eP ihP H H.caseP x
       hLp hls hf₂' henv₁ (hfe₂ _) (by rw [rd_slice _ _ _ _ _ hLp]; exact hpx) (by omega) (hs.1 x hsv)
       (by omega)
-    exact (MSim.tick H.run (hpre hp (MSim.runs H.run (Runs.bin _ _ _ _ _ _) (hf₂'.trans hf₁.symm)
-      (fun _ _ => rfl) (MSim.ite_t H.run (by rw [hRX, ite_eq_left_of_eq_true _ _ (eq_true htag)]; decide) hA)))).of_eq
+    exact (MSim.tick H.notHalted (hpre hp (MSim.runs H.notHalted (Runs.bin _ _ _ _ _ _) (hf₂'.trans hf₁.symm)
+      (fun _ _ => rfl) (MSim.ite_t H.notHalted (by rw [hRX, ite_eq_left_of_eq_true _ _ (eq_true htag)]; decide) hA)))).of_eq
       (by simp [Exp.exec, hsv, Tl.hb_up]) (by simp [Exp.exec, hsv, Tl.hb_up]) (by simp [Exp.exec, hsv, Tick.cost, width, Ty.words, Tl.hb_up])
   | inr y =>
     obtain ⟨htag, hqy⟩ := hx.2 y hsv
-    refine (MSim.tick H.run (hpre hp (MSim.runs H.run (Runs.bin _ _ _ _ _ _) (hf₂'.trans hf₁.symm)
-      (fun _ _ => rfl) (MSim.ite_e (r := eQ.exec ω .nil κ .nil tm.up.hb (.cons y env) w) H.run
+    refine (MSim.tick H.notHalted (hpre hp (MSim.runs H.notHalted (Runs.bin _ _ _ _ _ _) (hf₂'.trans hf₁.symm)
+      (fun _ _ => rfl) (MSim.ite_e (r := eQ.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons y env) w) H.notHalted
         (by rw [hRX, ite_eq_right_of_eq_false _ _ (eq_false htag)]) ?arm)))).of_eq ?_ ?_ ?_
     rotate_left
     iterate 3 (simp [Exp.exec, hsv, Tick.cost, width, Ty.words, Tl.hb_up])
@@ -276,20 +276,20 @@ theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t 
     cases hmd : sp.mode with
     | payload =>
       rw [hmd] at hLm hqy; simp only at hLm
-      exact (arm_in (L := L) (k := k) (c := c + (Tick.match_ (width t)).cost κ) eQ ihQ H H.caseQ y
+      exact (arm_in (run := run) (k := k) (c := c + (Tick.match_ (width t)).cost run.costModel) eQ ihQ H H.caseQ y
         hLm hls hf₂' henv₁ (hfe₂ _) (by rw [rd_slice _ _ _ _ _ hLm]; exact hqy _ (slice_length_of_le (by rw [rd_length]; omega)) rfl)
         (by omega) (hs.2 y hsv) (by omega))
     | whole =>
       rw [hmd] at hLm hqy; simp only at hLm
-      exact (arm_in (L := L) (k := k) (c := c + (Tick.match_ (width t)).cost κ) eQ ihQ H H.caseQ y
+      exact (arm_in (run := run) (k := k) (c := c + (Tick.match_ (width t)).cost run.costModel) eQ ihQ H H.caseQ y
         (po := 0) (sz := t.size) (by omega) hls hf₂' henv₁ (hfe₂ _) (by rw [Nat.add_zero, hLm]; exact hqy _ (by rw [rd_length, hLm]) rfl)
         (by omega) (hs.2 y hsv) (by omega))
     | retag po' m =>
-      obtain ⟨f₃, h₃, hf₃, hr₃, hm₃, hok⟩ := restCode_runs (κ := κ) (ω := ω) (L := L)
+      obtain ⟨f₃, h₃, hf₃, hr₃, hm₃, hok⟩ := restCode_runs (run := run)
         sp.tag (scrutLoc s shape.locations shape.frameBytes) (payloadOff t.data.shape) (shape.frameBytes + t.size) po' m q.size t.size shape.frameBase (h := h₁) hf₂'
         hLs (by omega) (by omega) (by rw [hmd] at hLm; simp only at hLm; omega) (by omega)
       rw [hmd] at hqy
-      exact (case_arm (k := k) (c := c + (Tick.match_ (width t)).cost κ) eQ ihQ H H.caseQ
+      exact (case_arm (k := k) (c := c + (Tick.match_ (width t)).cost run.costModel) eQ ihQ H H.caseQ
         (Nat.le_add_right shape.frameBytes t.size) (by omega) hf₂' hr₃ hf₃ hm₃ (hqy _ (rd_length _ _ _) hok) henv₁ (hfe₂ _) (hs.2 y hsv) (by omega))
 
 end

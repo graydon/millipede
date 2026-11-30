@@ -25,20 +25,20 @@ namespace Millipede.Flat
 /-! ## Word loops -/
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Span}
+variable {run : RunSetting}
 
 /-- A word loop with `m` iterations left, from byte offset `8 j`, whose body `B` takes the heap
 from `H j` to `H (j + 1)` when `RB` holds `bp + 8 j`, changing only `RT`: it reaches `H k`, charges
 `m` ticks, and changes only `RA`, `RB`, `RX` and `RT` in the frame. -/
 theorem wordWhile_reach (k w bp : Nat) (B : Stmt) (H : Nat → Heap) (hk8 : 8 * k < UInt64.size)
     (hB : ∀ j, j < k → ∀ f : Frame, f BP = UInt64.ofNat bp → f RB = UInt64.ofNat (bp + 8 * j) →
-      ∃ f', (∀ x, x ≠ RT → f' x = f x) ∧ Reaches κ ω L B f (H j) f' (H (j + 1)))
+      ∃ f', (∀ x, x ≠ RT → f' x = f x) ∧ Reaches run B f (H j) f' (H (j + 1)))
     (K : List Kont) (wo : World) (hw : wo.halted = false) :
     ∀ (m j : Nat) (f : Frame) (c : Nat), j + m = k → f BP = UInt64.ofNat bp →
       f RA = UInt64.ofNat (8 * j) →
       ∃ f', (∀ x, x ≠ RA → x ≠ RB → x ≠ RX → x ≠ RT → f' x = f x) ∧
-        ReachL κ ω L ⟨wordWhile k w B, K, f, H j, wo, c⟩
-          ⟨.skip, K, f', H k, wo, c + m * (Tick.words w).cost κ⟩
+        ReachL run ⟨wordWhile k w B, K, f, H j, wo, c⟩
+          ⟨.skip, K, f', H k, wo, c + m * (Tick.words w).cost run.costModel⟩
   | 0, j, f, c, hj, _, hA => by
     refine ⟨f.set RX 0, fun x _ _ hx' _ => Frame.set_ne _ _ hx', ?_⟩
     have hlt : ¬ (UInt64.ofNat (8 * j) < UInt64.ofNat (8 * k)) := by
@@ -68,7 +68,7 @@ theorem wordWhile_reach (k w bp : Nat) (B : Stmt) (H : Nat → Heap) (hk8 : 8 * 
       rw [hf₂' RA (by decide)]; simp only [f₂]; rw [Frame.set_ne _ _ (by decide)]; exact hRA₁
     let f₃ := f₂'.set RA (UInt64.ofNat (8 * (j + 1)))
     obtain ⟨f', hf', hr⟩ := wordWhile_reach k w bp B H hk8 hB K wo hw m (j + 1) f₃
-      (c + (Tick.words w).cost κ) (by omega)
+      (c + (Tick.words w).cost run.costModel) (by omega)
       (by simp only [f₃]; rw [Frame.set_ne _ _ (by decide), hf₂' BP (by decide)]
           simp only [f₂]; rw [Frame.set_ne _ _ (by decide)]; exact hBP₁)
       (Frame.set_same _ _ _)
@@ -85,8 +85,8 @@ theorem wordWhile_reach (k w bp : Nat) (B : Stmt) (H : Nat → Heap) (hk8 : 8 * 
         UInt64.ofNat (8 * (j + 1)) := by
       simp only [BinOp.eval, eval_slot, eval_imm]
       rw [hRA₂, show (8 : UInt64) = UInt64.ofNat 8 from rfl, ofNat_add_ofNat, Nat.mul_succ]
-    rw [show c + (m + 1) * (Tick.words w).cost κ = c + (Tick.words w).cost κ +
-      m * (Tick.words w).cost κ by rw [Nat.succ_mul]; omega]
+    rw [show c + (m + 1) * (Tick.words w).cost run.costModel = c + (Tick.words w).cost run.costModel +
+      m * (Tick.words w).cost run.costModel by rw [Nat.succ_mul]; omega]
     refine ReachL.step' hw ?_
     simp only [exec1]
     refine ReachL.step' hw ?_
@@ -121,13 +121,13 @@ theorem wordWhile_reach (k w bp : Nat) (B : Stmt) (H : Nat → Heap) (hk8 : 8 * 
 /-- The whole word loop, followed by `b`. -/
 theorem wordLoop_reach (k w bp : Nat) (B : Stmt) (H : Nat → Heap) (hk8 : 8 * k < UInt64.size)
     (hB : ∀ j, j < k → ∀ f : Frame, f BP = UInt64.ofNat bp → f RB = UInt64.ofNat (bp + 8 * j) →
-      ∃ f', (∀ x, x ≠ RT → f' x = f x) ∧ Reaches κ ω L B f (H j) f' (H (j + 1)))
+      ∃ f', (∀ x, x ≠ RT → f' x = f x) ∧ Reaches run B f (H j) f' (H (j + 1)))
     (b : Stmt) (K : List Kont) (wo : World) (hw : wo.halted = false) (f : Frame) (c : Nat)
     (hBP : f BP = UInt64.ofNat bp) :
     ∃ f', (∀ x, x ≠ RA → x ≠ RB → x ≠ RX → x ≠ RT → f' x = f x) ∧
-      ReachL κ ω L ⟨.seq (wordLoop k w B) b, K, f, H 0, wo, c⟩
-        ⟨b, K, f', H k, wo, c + k * (Tick.words w).cost κ⟩ := by
-  obtain ⟨f', hf', hr⟩ := wordWhile_reach (κ := κ) (ω := ω) (L := L) k w bp B H hk8 hB
+      ReachL run ⟨.seq (wordLoop k w B) b, K, f, H 0, wo, c⟩
+        ⟨b, K, f', H k, wo, c + k * (Tick.words w).cost run.costModel⟩ := by
+  obtain ⟨f', hf', hr⟩ := wordWhile_reach (run := run) k w bp B H hk8 hB
     (.seq b :: K) wo hw k 0 (f.set RA 0) c (by omega)
     (by rw [Frame.set_ne _ _ (by decide)]; exact hBP) (by simp)
   refine ⟨f', fun x h1 h2 h3 h4 => by rw [hf' x h1 h2 h3 h4, Frame.set_ne _ _ h1], ?_⟩
@@ -144,16 +144,16 @@ theorem wordLoop_reach (k w bp : Nat) (B : Stmt) (H : Nat → Heap) (hk8 : 8 * k
 /-- The fill loop: it writes the word `P` `k` times from `bp + d`. -/
 theorem fillLoop_reach (d k : Nat) (P : UInt64) (w bp : Nat) (hk8 : 8 * k < UInt64.size)
     (hk : bp + d + 8 * k ≤ UInt64.size)
-    (hL : L.lo ≤ bp + d ∧ bp + d + 8 * k ≤ L.hi) (b : Stmt) (K : List Kont) (wo : World)
+    (hL : run.span.lo ≤ bp + d ∧ bp + d + 8 * k ≤ run.span.hi) (b : Stmt) (K : List Kont) (wo : World)
     (hw : wo.halted = false)
     (f : Frame) (h : Heap) (c : Nat) (hB : f BP = UInt64.ofNat bp) :
     ∃ f', (∀ x, x ≠ RA → x ≠ RB → x ≠ RX → x ≠ RT → f' x = f x) ∧
-      ReachL κ ω L ⟨.seq (fillLoop d k P w) b, K, f, h, wo, c⟩
-        ⟨b, K, f', wr h (bp + d) (reps k (natBytes 8 P.toNat)), wo, c + k * (Tick.words w).cost κ⟩ :=
+      ReachL run ⟨.seq (fillLoop d k P w) b, K, f, h, wo, c⟩
+        ⟨b, K, f', wr h (bp + d) (reps k (natBytes 8 P.toNat)), wo, c + k * (Tick.words w).cost run.costModel⟩ :=
   wordLoop_reach k w bp _ (fun j => wr h (bp + d) (reps j (natBytes 8 P.toNat))) hk8
     (fun j hj g hg hgB => by
       refine ⟨g, fun _ _ => rfl, fun K' w' c' hw' => ?_⟩
-      have hacc : AccIn L ⟨.store .w64 (.slot RB) (UInt64.ofNat d) (.imm P), K', g,
+      have hacc : AccIn run.span ⟨.store .w64 (.slot RB) (UInt64.ofNat d) (.imm P), K', g,
           wr h (bp + d) (reps j (natBytes 8 P.toNat)), w', c'⟩ := by
         simp only [AccIn, eval_slot, hgB, ofNat_add_ofNat, Width.bytes]
         exact acc_ofNat (by omega) (by omega)
@@ -168,12 +168,12 @@ theorem fillLoop_reach (d k : Nat) (P : UInt64) (w bp : Nat) (hk8 : 8 * k < UInt
 /-- The copy loop: it copies `k` words from `bp + so` to `bp + dd`, two disjoint ranges. -/
 theorem copyLoop_reach (so dd k w bp : Nat) (hk8 : 8 * k < UInt64.size)
     (hs : bp + so + 8 * k ≤ UInt64.size) (hd : bp + dd + 8 * k ≤ UInt64.size)
-    (hdisj : so + 8 * k ≤ dd ∨ dd + 8 * k ≤ so) (hsL : L.lo ≤ bp + so ∧ bp + so + 8 * k ≤ L.hi)
-    (hdL : L.lo ≤ bp + dd ∧ bp + dd + 8 * k ≤ L.hi) (b : Stmt) (K : List Kont) (wo : World)
+    (hdisj : so + 8 * k ≤ dd ∨ dd + 8 * k ≤ so) (hsL : run.span.lo ≤ bp + so ∧ bp + so + 8 * k ≤ run.span.hi)
+    (hdL : run.span.lo ≤ bp + dd ∧ bp + dd + 8 * k ≤ run.span.hi) (b : Stmt) (K : List Kont) (wo : World)
     (hw : wo.halted = false) (f : Frame) (h : Heap) (c : Nat) (hB : f BP = UInt64.ofNat bp) :
     ∃ f', (∀ x, x ≠ RA → x ≠ RB → x ≠ RX → x ≠ RT → f' x = f x) ∧
-      ReachL κ ω L ⟨.seq (copyLoop so dd k w) b, K, f, h, wo, c⟩
-        ⟨b, K, f', wr h (bp + dd) (rd h (bp + so) (8 * k)), wo, c + k * (Tick.words w).cost κ⟩ :=
+      ReachL run ⟨.seq (copyLoop so dd k w) b, K, f, h, wo, c⟩
+        ⟨b, K, f', wr h (bp + dd) (rd h (bp + so) (8 * k)), wo, c + k * (Tick.words w).cost run.costModel⟩ :=
   wordLoop_reach k w bp _ (fun j => wr h (bp + dd) (rd h (bp + so) (8 * j))) hk8
     (fun j hj g hg hgB => by
       let H := wr h (bp + dd) (rd h (bp + so) (8 * j))
@@ -181,11 +181,11 @@ theorem copyLoop_reach (so dd k w bp : Nat) (hk8 : 8 * k < UInt64.size)
       have hsrc : rd H (bp + so + 8 * j) 8 = B := rd_congr fun i hi =>
         wr_other _ _ _ _ (by omega) (by simp; omega) (by simp; omega)
       refine ⟨(g.set RT (decodeLE B)), fun x hx => Frame.set_ne _ _ hx, fun K' w' c' hw' => ?_⟩
-      have hacc₁ : AccIn L ⟨.load .w64 RT (.slot RB) (UInt64.ofNat so),
+      have hacc₁ : AccIn run.span ⟨.load .w64 RT (.slot RB) (UInt64.ofNat so),
           .seq (.store .w64 (.slot RB) (UInt64.ofNat dd) (.slot RT)) :: K', g, H, w', c'⟩ := by
         simp only [AccIn, eval_slot, hgB, ofNat_add_ofNat, Width.bytes]
         exact acc_ofNat (by omega) (by omega)
-      have hacc₂ : AccIn L ⟨.store .w64 (.slot RB) (UInt64.ofNat dd) (.slot RT), K',
+      have hacc₂ : AccIn run.span ⟨.store .w64 (.slot RB) (UInt64.ofNat dd) (.slot RT), K',
           g.set RT (decodeLE B), H, w', c'⟩ := by
         simp only [AccIn, eval_slot, Width.bytes]
         rw [Frame.set_ne _ _ (by decide), hgB, ofNat_add_ofNat]
@@ -219,27 +219,27 @@ theorem copyLoop_reach (so dd k w bp : Nat) (hk8 : 8 * k < UInt64.size)
 theorem tickLoop_msim {α : Type} {k w W : Nat} {B b : Stmt} {K : List Kont} {f : Frame}
     {h h₁ : Heap} {wo : World} {c : Nat} {Q : α → Frame → Heap → Prop} {prot pf : Nat → Prop}
     {r : Out α} (hw : wo.halted = false) (hkw : k * w ≤ W) (hrw : r.world = wo)
-    (hrs : r.steps = (Tick.ctor W).cost κ)
+    (hrs : r.steps = (Tick.ctor W).cost run.costModel)
     (hloop : ∀ c', ∃ f₁, (∀ x, x ≠ RA → x ≠ RB → x ≠ RX → x ≠ RT → f₁ x = f x) ∧
-      ReachL κ ω L ⟨.seq (wordLoop k w B) b, K, f, h, wo, c'⟩
-        ⟨b, K, f₁, h₁, wo, c' + k * (Tick.words w).cost κ⟩)
+      ReachL run ⟨.seq (wordLoop k w B) b, K, f, h, wo, c'⟩
+        ⟨b, K, f₁, h₁, wo, c' + k * (Tick.words w).cost run.costModel⟩)
     (hrest : ∀ f₁ : Frame, f₁ BP = f BP → (∀ x, FR ≤ x → f₁ x = f x) →
-      ∃ f₂ h₂, Runs κ ω L b f₁ h₁ f₂ h₂ ∧ f₂ BP = f₁ BP ∧ Q r.val f₂ h₂ ∧
+      ∃ f₂ h₂, Runs run b f₁ h₁ f₂ h₂ ∧ f₂ BP = f₁ BP ∧ Q r.val f₂ h₂ ∧
         ∀ a, prot a → h₂ (UInt64.ofNat a) = h (UInt64.ofNat a)) :
-    MSim κ ω L ⟨.seq (.tick (.ctor (W - k * w))) (.seq (wordLoop k w B) b), K, f, h, wo, c⟩
+    MSim run ⟨.seq (.tick (.ctor (W - k * w))) (.seq (wordLoop k w B) b), K, f, h, wo, c⟩
       K Q prot r pf := by
-  let c₁ := c + (Tick.ctor (W - k * w)).cost κ
+  let c₁ := c + (Tick.ctor (W - k * w)).cost run.costModel
   obtain ⟨f₁, hf₁, hr₁⟩ := hloop c₁
   have hB₁ : f₁ BP = f BP := hf₁ BP (by decide) (by decide) (by decide) (by decide)
   have hkeep : ∀ x, FR ≤ x → f₁ x = f x := fun x hx =>
     hf₁ x (by simp only [FR, RA] at *; omega) (by simp only [FR, RB] at *; omega)
       (by simp only [FR, RX] at *; omega) (by simp only [FR, RT] at *; omega)
   obtain ⟨f₂, h₂, hr₂, hB₂, hq, hm⟩ := hrest f₁ hB₁ hkeep
-  have hcl : c₁ + k * (Tick.words w).cost κ = c + r.steps := by
+  have hcl : c₁ + k * (Tick.words w).cost run.costModel = c + r.steps := by
     simp only [c₁, hrs, Tick.cost]
-    rw [← Nat.mul_assoc, Nat.add_assoc c, Nat.add_assoc κ.ctor, ← Nat.add_mul,
+    rw [← Nat.mul_assoc, Nat.add_assoc c, Nat.add_assoc run.costModel.ctor, ← Nat.add_mul,
       Nat.sub_add_cancel hkw]
-  refine ⟨⟨.skip, K, f₂, h₂, wo, c₁ + k * (Tick.words w).cost κ⟩, ?_, hrw.symm, by simp [hcl],
+  refine ⟨⟨.skip, K, f₂, h₂, wo, c₁ + k * (Tick.words w).cost run.costModel⟩, ?_, hrw.symm, by simp [hcl],
     Or.inr ⟨rfl, rfl, hcl, hB₂.trans hB₁, hq, hm,
       fun x hx _ => (hr₂.keep x hx).trans (hkeep x hx)⟩⟩
   refine ReachL.step' hw ?_
@@ -257,17 +257,17 @@ theorem fillCode_msim {α : Type} {d k w W bp : Nat} {P : UInt64} {T : List UInt
     {f : Frame} {h : Heap} {wo : World} {c : Nat} {Q : α → Frame → Heap → Prop}
     {prot pf : Nat → Prop} {r : Out α} (hw : wo.halted = false) (hB : f BP = UInt64.ofNat bp)
     (hkw : k * w ≤ W) (hk8 : 8 * k < UInt64.size) (hU : bp + d + 8 * k + T.length ≤ UInt64.size)
-    (hL : L.lo ≤ bp + d ∧ bp + d + 8 * k + T.length ≤ L.hi) (hrw : r.world = wo) (hrs : r.steps =
-    (Tick.ctor W).cost κ)
+    (hL : run.span.lo ≤ bp + d ∧ bp + d + 8 * k + T.length ≤ run.span.hi) (hrw : r.world = wo) (hrs : r.steps =
+    (Tick.ctor W).cost run.costModel)
     (hv : ∀ f', f' BP = f BP → (∀ x, FR ≤ x → f' x = f x) →
       Q r.val f' (wr h (bp + d) (reps k (natBytes 8 P.toNat) ++ T)))
     (hm : ∀ a, prot a → wr h (bp + d) (reps k (natBytes 8 P.toNat) ++ T) (UInt64.ofNat a) =
       h (UInt64.ofNat a)) :
-    MSim κ ω L ⟨.seq (.tick (.ctor (W - k * w))) (.seq (fillLoop d k P w)
+    MSim run ⟨.seq (.tick (.ctor (W - k * w))) (.seq (fillLoop d k P w)
       (writeB (.slot BP) (d + 8 * k) T)), K, f, h, wo, c⟩ K Q prot r pf := by
   refine tickLoop_msim hw hkw hrw hrs (fun c' => fillLoop_reach d k P w bp hk8 (by omega)
     (by omega) _ K wo hw f h c' hB) fun f₁ hB₁ hk => ?_
-  have hW := writeB_runs (κ := κ) (ω := ω) (L := L) (.slot BP) T (d + 8 * k) bp f₁
+  have hW := writeB_runs (run := run) (.slot BP) T (d + 8 * k) bp f₁
     (wr h (bp + d) (reps k (natBytes 8 P.toNat))) (by rw [eval_slot, hB₁, hB]) (by omega) (by omega)
   have hh : wr (wr h (bp + d) (reps k (natBytes 8 P.toNat))) (bp + (d + 8 * k)) T =
       wr h (bp + d) (reps k (natBytes 8 P.toNat) ++ T) := by

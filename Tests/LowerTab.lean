@@ -248,7 +248,7 @@ theorem clash_not_coh : ¬ clashProg.Coh clashT := by
   intro ⟨_, _, h⟩
   have h2 : (⟨"g", [Ty.u64], Ty.u64, b1⟩ : FnDef) = ⟨"g", [Ty.u64], Ty.u64, b2⟩ := h.2
   injection h2 with _ _ _ hb
-  have := congrArg (fun b => Flat.lowerM b .none [] 0 0) hb
+  have := congrArg (fun b => Flat.lowerM b .none ⟨[], 0, 0⟩) hb
   revert this; decide
 
 mp def gInit : UInt64 := 0

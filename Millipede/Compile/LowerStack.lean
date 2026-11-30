@@ -389,7 +389,7 @@ theorem mkCode?_callBytes {Γ ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Arg
 declares the scratch frame `FR` and its body's slot-resident binders, which `Exp.stackBytes`
 charges at least. -/
 theorem lowerM_callBytes {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ (tm : Tl) (ρ : List Loc) (n d : Nat), Stmt.callBytes φ (lowerM e tm ρ n d) ≤ e.stackBytes φ := by
+    ∀ (tm : Tl) (ρ : List Loc) (n d : Nat), Stmt.callBytes φ (lowerM e tm ⟨ρ, n, d⟩) ≤ e.stackBytes φ := by
   induction e <;> intro tm ρ n d
   case call => exact nomatch ‹FMem _ []›
   case callRef => exact nomatch ‹FMem _ []›
@@ -968,12 +968,12 @@ def Tl.wk (t : Ty) : Tl → Nat
 `Exp.slotNeed` more are within `m`, and so is its word destination. -/
 abbrev WithinAll {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
   ∀ (tm : Tl) (ρ : List Loc) (n d m : Nat), FR + slotsIn ρ + e.slotNeed ≤ m → SlotsBelow ρ m →
-    tm.wk t ≤ m → withinB (lowerM e tm ρ n d) m = true
+    tm.wk t ≤ m → withinB (lowerM e tm ⟨ρ, n, d⟩) m = true
 
 /-- The frame bound for a term under more binders in memory. -/
 theorem within_push {Γ : List Ty} {t s : Ty} {e : Exp [] (s :: Γ) t} (ih : WithinAll e)
     {ρ : List Loc} {m : Nat} (hm : FR + slotsIn ρ + e.slotNeed ≤ m) (hρ : SlotsBelow ρ m) :
-    ∀ (l : Loc), l.base? = none → ∀ tm n d, tm.wk t ≤ m → withinB (lowerM e tm (l :: ρ) n d) m = true :=
+    ∀ (l : Loc), l.base? = none → ∀ tm n d, tm.wk t ≤ m → withinB (lowerM e tm ⟨l :: ρ, n, d⟩) m = true :=
   fun l hl tm n d hw => ih tm _ n d m (by
     have : l.nw = 0 := by cases l <;> simp_all
     simp [this]; omega) (hρ.cons fun k hk => by rw [hl] at hk; cases hk) hw
@@ -990,8 +990,8 @@ theorem slotArm_within {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t} (ih : 
     (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + s.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) (P X : Stmt) (n' n'' d : Nat)
     (hP : FR + slotsIn ρ + s.slotN ≤ m → withinB P m = true) (hX : withinB X m = true) :
-    withinB (if e.slotBind then .seq P (lowerM e tm (.slot n' (FR + slotsIn ρ) s.slotN :: ρ) n'' d)
-      else .seq X (lowerM e tm (.own n' :: ρ) n'' d)) m = true := by
+    withinB (if e.slotBind then .seq P (lowerM e tm ⟨.slot n' (FR + slotsIn ρ) s.slotN :: ρ, n'', d⟩)
+      else .seq X (lowerM e tm ⟨.own n' :: ρ, n'', d⟩)) m = true := by
   split
   · rename_i hb; simp only [hb, ↓reduceIte] at hm
     have := Exp.slotBind_pos hb
@@ -1100,8 +1100,8 @@ theorem within_let {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp [] (s :: Γ) t) (
     have hρ' : SlotsBelow (.slot n (FR + slotsIn ρ) s.slotN :: ρ) m :=
       hρ.cons fun k hk => by simp at hk ⊢; omega
     have hi : withinB (if e₁.Conf (.word (FR + slotsIn ρ)) then
-        lowerM e₁ (.word (FR + slotsIn ρ)) ρ (n + s.size) n
-      else .seq (lowerM e₁ .none ρ (n + s.size) n)
+        lowerM e₁ (.word (FR + slotsIn ρ)) ⟨ρ, n + s.size, n⟩
+      else .seq (lowerM e₁ .none ⟨ρ, n + s.size, n⟩)
         (ldSlots (scalarWidth s.size) (FR + slotsIn ρ) (.slot BP) n s.slotN)) m = true := by
       split
       · exact ih₁ _ _ _ _ _ (by omega) hρ (by simp only [Tl.wk]; omega)
@@ -1234,7 +1234,7 @@ theorem matchArm_within {p t : Ty} {e : Exp [] (p :: Γ) t} (ih : WithinAll e) {
     (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + p.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) (n' d : Nat) :
     withinB (slotArm e.slotBind p (FR + slotsIn ρ) src cnt n'
-      fun l => lowerM e tm (l :: ρ) (n' + p.size) d) m = true := by
+      fun l => lowerM e tm ⟨l :: ρ, n' + p.size, d⟩) m = true := by
   have h1 := Nat.min_le_left p.slotN cnt; have h2 := Nat.min_le_right p.slotN cnt
   exact slotArm_within ih hm hρ tm hw _ _ n' _ d
     (fun hK => movSlots_within _ _ _ (fun j hj => by omega) fun j hj => by omega)
@@ -1246,7 +1246,7 @@ theorem memArm_within {p t : Ty} {e : Exp [] (p :: Γ) t} (ih : WithinAll e) (hm
     (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + p.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) {b : Nat} (hb : b < FR) (lp n' d : Nat) :
     withinB (memArm e.slotBind p (FR + slotsIn ρ) b lp n'
-      fun l => lowerM e tm (l :: ρ) (n' + p.size) d) m = true :=
+      fun l => lowerM e tm ⟨l :: ρ, n' + p.size, d⟩) m = true :=
   slotArm_within ih hm hρ tm hw _ _ n' _ d
     (fun hK => ldSlots_within _ b _ (by omega) _ _ fun j hj => by omega)
     (copyB_within' hm' _ _ _ _ _ hb (by decide))
@@ -1256,7 +1256,7 @@ theorem restArm_within {q t : Ty} {e : Exp [] (q :: Γ) t} (ih : WithinAll e) (h
     (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + q.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) (mode : RestMode) (tag ls po n' d : Nat) :
     withinB (restArm mode e.slotBind q (FR + slotsIn ρ) tag ls po n'
-      fun l => lowerM e tm (l :: ρ) (n' + q.size) d) m = true := by
+      fun l => lowerM e tm ⟨l :: ρ, n' + q.size, d⟩) m = true := by
   cases mode
   · exact memArm_within ih hm' hm hρ tm hw (by decide) _ _ _
   · have : e.slotNeed ≤ if e.slotBind then e.slotNeed + q.slotN else e.slotNeed := by
@@ -1477,8 +1477,8 @@ theorem within_borrow {t u v : Ty} (p : Place Γ t) {body : Exp [] (t :: Γ) u'}
     (hm : FR + slotsIn ρ + max body.slotNeed k.slotNeed ≤ m) (hρ : SlotsBelow ρ m) (tm : Tl)
     (hw : tm.wk v ≤ m) (n d : Nat) :
     withinB (.seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
-      (.seq (lowerM body tmb (p.bindLoc ρ n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
-        (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d)))) m = true := by
+      (.seq (lowerM body tmb ⟨p.bindLoc ρ n :: ρ, n + p.slotW + u.size, n + p.slotW⟩)
+        (lowerM k tm.up ⟨.own (n + p.slotW) :: ρ, n + p.slotW + u.size, d⟩)))) m = true := by
   have := Nat.le_max_left body.slotNeed k.slotNeed; have := Nat.le_max_right body.slotNeed k.slotNeed
   have hm' : FR ≤ m := by omega
   simp [withinB, borrowSet_within hm' _ hρ,

@@ -56,7 +56,7 @@ def memRun (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ
     (fuel : Nat) : List UInt8 × List Event × Nat :=
   let d := ctxSize Γ
   let bs := envBytes env
-  let s := nextN κ 0 ω fuel ⟨lowerM e .none ((paramOffs Γ 0).map .own) (d + t.size) d, [], Frame.zero,
+  let s := nextN κ 0 ω fuel ⟨lowerM e .none ⟨(paramOffs Γ 0).map .own, d + t.size, d⟩, [], Frame.zero,
     fun a => bs.getD a.toNat 0, World.init, 0⟩
   (rd s.mem d t.size, s.world.events, s.clock)
 
@@ -332,14 +332,13 @@ example : wholeY.wf = true := by decide
 example : wholeY.memOk = true := by decide
 #guard memRun κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil) 3000 = memCore κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil)
 #guard (memRun κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil) 3000).1 = Data.encodeBytes (6 : UInt64)
-#guard match lowerM wholeY .none [.own 0] 24 16 with
+#guard match lowerM wholeY .none ⟨[.own 0], 24, 16⟩ with
   | .seq (.tick _) (.seq .skip _) => true
   | _ => false
 /- The seeded bug of a binder at the lender's location plus 8 writes past `p`, and the comparison
 with the source fails. -/
-#guard (let s := nextN κ2 0 ω0 3000 ⟨.seq (lowerM wholeBody (borrowTl .unit PT) [.own 8, .own 0] 32 32)
-      (lowerM (.read (.field (.var (.there .here)) Pt.ly) : Exp [] [.unit, PT] .u64) .none
-        [.own 32, .own 0] 32 16), [], Frame.zero,
+#guard (let s := nextN κ2 0 ω0 3000 ⟨.seq (lowerM wholeBody (borrowTl .unit PT) ⟨[.own 8, .own 0], 32, 32⟩)
+      (lowerM (.read (.field (.var (.there .here)) Pt.ly) : Exp [] [.unit, PT] .u64) .none ⟨[.own 32, .own 0], 32, 16⟩), [], Frame.zero,
       fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0⟩
     rd s.mem 16 8) ≠ (memCore κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil)).1
 
@@ -383,14 +382,14 @@ def dropDisp : Stmt → Stmt
   | s => s
 /- With the seeded bug the run of `directW` writes the first field of each element, and the
 comparison with the source fails. -/
-#guard (let s := nextN κ2 0 ω0 3000 ⟨dropDisp (lowerM directW .none [.own 0] 48 32), [], Frame.zero,
+#guard (let s := nextN κ2 0 ω0 3000 ⟨dropDisp (lowerM directW .none ⟨[.own 0], 48, 32⟩), [], Frame.zero,
       fun a => (envBytes (Env.cons (t := .arr PT 2) #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).getD a.toNat 0,
       World.init, 0⟩
     rd s.mem 32 32) ≠ (memCore κ2 ω0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).1
 
 /- The same comparison fails for code lowered with the parameter at the wrong offset, that of
 its second field. -/
-#guard (let s := nextN κ2 0 ω0 3000 ⟨lowerM borrowY .none [.own 8] 32 16, [], Frame.zero,
+#guard (let s := nextN κ2 0 ω0 3000 ⟨lowerM borrowY .none ⟨[.own 8], 32, 16⟩, [], Frame.zero,
       fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0⟩
     rd s.mem 16 8) ≠ (memCore κ2 ω0 borrowY (.cons ⟨1, 2⟩ .nil)).1
 
@@ -411,7 +410,7 @@ example : sliceRead.memOk = true := by decide
     memCore κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil)
 #guard (memCore κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil)).1 = Data.encodeBytes (30 : UInt64)
 /- Lowered with the array at the wrong offset, the slice reads another element. -/
-#guard (let s := nextN κ2 0 ω0 3000 ⟨lowerM sliceRead .none [.own 8] 40 32, [], Frame.zero,
+#guard (let s := nextN κ2 0 ω0 3000 ⟨lowerM sliceRead .none ⟨[.own 8], 40, 32⟩, [], Frame.zero,
       fun a => (envBytes (Env.cons (t := .arr .u64 4) #v[10, 20, 30, 40] .nil)).getD a.toNat 0,
       World.init, 0⟩
     rd s.mem 32 8) ≠ (memCore κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil)).1

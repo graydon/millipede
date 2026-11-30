@@ -42,7 +42,7 @@ the handed-back value and that nothing else below the watermark changed.
 namespace Millipede.Flat
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Span}
+variable {run : RunSetting}
 
 /-- After the condition, load the flag into `RX`, and charge the iteration here if the condition
 failed. If it held, the body charges the iteration. -/
@@ -54,7 +54,7 @@ condition into `a + 16` or a frame slot, and its test. -/
 abbrev loopPreM {Γ : List Ty} {s : Ty} (N a : Nat) (lc : Loc) (c : Exp [] (.usize :: s :: Γ) .bool)
     (tmc : Tl) (ρ' : List Loc) (m : Nat) : Stmt :=
   .seq (cntTest lc a N)
-    (.ite (.slot RX) (.seq (cntEnter lc a) (.seq (lowerM c tmc ρ' m (a + 16)) (loopTestM s a tmc)))
+    (.ite (.slot RX) (.seq (cntEnter lc a) (.seq (lowerM c tmc ⟨ρ', m, a + 16⟩) (loopTestM s a tmc)))
       .skip)
 
 /-- After the body, move its new accumulator to the accumulator and increment the counter. -/
@@ -65,11 +65,11 @@ abbrev loopNextM (s : Ty) (a : Nat) (lc la : Loc) (tmb : Tl) : Stmt :=
 into `a + 17`, then `loopNextM`. -/
 abbrev loopBodyCM {Γ : List Ty} {t : Ty} (s : Ty) (a : Nat) (lc la : Loc)
     (body : Exp [] (.usize :: s :: Γ) t) (tmb : Tl) (ρ' : List Loc) (m : Nat) : Stmt :=
-  .seq (.tick (.iter (width s))) (.seq (lowerM body tmb ρ' m (a + 17)) (loopNextM s a lc la tmb))
+  .seq (.tick (.iter (width s))) (.seq (lowerM body tmb ⟨ρ', m, a + 17⟩) (loopNextM s a lc la tmb))
 
 theorem ReachL.seq_reach {a b : Stmt} {K : List Kont} {f f' : Frame} {h h' : Heap} {w : World}
-    {c : Nat} (hw : w.halted = false) (ha : Reaches κ ω L a f h f' h') :
-    ReachL κ ω L ⟨.seq a b, K, f, h, w, c⟩ ⟨b, K, f', h', w, c⟩ :=
+    {c : Nat} (hw : w.halted = false) (ha : Reaches run a f h f' h') :
+    ReachL run ⟨.seq a b, K, f, h, w, c⟩ ⟨b, K, f', h', w, c⟩ :=
   ReachL.step' hw (by
     simp only [exec1]
     exact (ha (.seq b :: K) w c hw).trans
@@ -78,19 +78,19 @@ theorem ReachL.seq_reach {a b : Stmt} {K : List Kont} {f f' : Frame} {h h' : Hea
 /-- Code that charges no tick at the head of a continuation `seq b`, followed by `b`. -/
 theorem MSim.reach_k {α : Type} {a b : Stmt} {k : List Kont} {f f₁ : Frame} {h h₁ : Heap}
     {w : World} {c : Nat} {Q : α → Frame → Heap → Prop} {prot pf : Nat → Prop} {r : Out α}
-    (hw : w.halted = false) (ha : Reaches κ ω L a f h f₁ h₁) (hf : f₁ BP = f BP)
+    (hw : w.halted = false) (ha : Reaches run a f h f₁ h₁) (hf : f₁ BP = f BP)
     (hm : ∀ x, prot x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x))
     (hk : ∀ x, FR ≤ x → pf x → f₁ x = f x)
-    (hb : MSim κ ω L ⟨b, k, f₁, h₁, w, c⟩ k Q prot r pf) :
-    MSim κ ω L ⟨a, .seq b :: k, f, h, w, c⟩ k Q prot r pf :=
+    (hb : MSim run ⟨b, k, f₁, h₁, w, c⟩ k Q prot r pf) :
+    MSim run ⟨a, .seq b :: k, f, h, w, c⟩ k Q prot r pf :=
   (MSim.pre (s := ⟨a, .seq b :: k, f, h, w, c⟩) (δ := 0)
     ((ha _ w c hw).trans (ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _))) rfl hf hm
     hk hb).of_eq rfl rfl (by simp)
 
 theorem ReachL.while_exit {pre body : Stmt} {o : Operand} {k : List Kont} {f f' : Frame}
-    {h h' : Heap} {w : World} {c : Nat} (hw : w.halted = false) (hp : Reaches κ ω L pre f h f' h')
+    {h h' : Heap} {w : World} {c : Nat} (hw : w.halted = false) (hp : Reaches run pre f h f' h')
     (ho : o.eval f' = 0) :
-    ReachL κ ω L ⟨.while pre o body, k, f, h, w, c⟩ ⟨.skip, k, f', h', w, c⟩ :=
+    ReachL run ⟨.while pre o body, k, f, h, w, c⟩ ⟨.skip, k, f', h', w, c⟩ :=
   ReachL.step' hw (by
     simp only [exec1]
     exact (hp _ w c hw).trans
@@ -147,8 +147,8 @@ theorem AccAt.congr {s : Ty} {la : Loc} {bp : Nat} {v : s.carrier} {f f' : Frame
 /-- The counter test: `RX := counter < N`. -/
 theorem cnt_test {lc : Loc} {bp a i N K : Nat} {f : Frame} {hh : Heap} (hlc : CntLoc lc a K)
     (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f hh i) (hN : N < UInt64.size) (hi : i ≤ N)
-    (hbL : L.lo ≤ bp ∧ bp + a + 8 ≤ L.hi) (hbU : bp + a + 8 ≤ UInt64.size) :
-    Runs κ ω L (cntTest lc a N) f hh (f.set RX (if i < N then 1 else 0)) hh := by
+    (hbL : run.span.lo ≤ bp ∧ bp + a + 8 ≤ run.span.hi) (hbU : bp + a + 8 ≤ UInt64.size) :
+    Runs run (cntTest lc a N) f hh (f.set RX (if i < N then 1 else 0)) hh := by
   have hlt : (UInt64.ofNat i < UInt64.ofNat N) ↔ i < N := ofNat_lt_ofNat hN hi
   rcases hlc with rfl | ⟨-, rfl⟩
   · simp only [CntAt] at hc
@@ -166,9 +166,9 @@ theorem cnt_test {lc : Loc} {bp a i N K : Nat} {f : Frame} {hh : Heap} (hlc : Cn
 /-- Entering an iteration makes the counter variable hold the counter. Only the counter variable's
 8 bytes in memory change. -/
 theorem cnt_enter {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
-    (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i) (hbL : L.lo ≤ bp ∧ bp + a + 16 ≤ L.hi)
+    (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i) (hbL : run.span.lo ≤ bp ∧ bp + a + 16 ≤ run.span.hi)
     (hbU : bp + a + 16 ≤ UInt64.size) :
-    ∃ f' h', Runs κ ω L (cntEnter lc a) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Runs run (cntEnter lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + (a + 8)) 8 x →
         h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       CntAt lc bp a f' h' i ∧
@@ -199,9 +199,9 @@ theorem cnt_enter {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntL
 /-- Incrementing the counter changes only the counter, which is its slot or the 8 bytes at `a`. -/
 theorem cnt_next {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
     (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i)
-    (hbL : L.lo ≤ bp ∧ bp + a + 8 ≤ L.hi)
+    (hbL : run.span.lo ≤ bp ∧ bp + a + 8 ≤ run.span.hi)
     (hbU : bp + a + 8 ≤ UInt64.size) :
-    ∃ f' h', Reaches κ ω L (cntNext lc a) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Reaches run (cntNext lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → lc.slot? ≠ some x → f' x = f x) ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + a) 8 x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       CntAt lc bp a f' h' (i + 1) := by
@@ -215,7 +215,7 @@ theorem cnt_next {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntLo
         wr h (bp + a) (natBytes 8 (UInt64.ofNat (i + 1)).toNat) (UInt64.ofNat x) =
           h (UInt64.ofNat x) :=
       fun x hx hn => wr_out (by simp; omega) hx (by simp; unfold InR at hn; omega)
-    have hr : Runs κ ω L (cntNext (.own (a + 8)) a) f h f₈
+    have hr : Runs run (cntNext (.own (a + 8)) a) f h f₈
         (wr h (bp + a) (natBytes 8 (UInt64.ofNat (i + 1)).toNat)) :=
       Runs.seq (f₁ := f.set RT (UInt64.ofNat i)) (h₁ := h)
         (Runs.congr (Runs.load _ _ _ _ _ _ (acc_off (by simp only [Width.bytes]; omega)
@@ -249,10 +249,10 @@ def BodyLoc (s : Ty) (la lb : Loc) (a : Nat) : Prop :=
 its slots or its bytes at `n`. -/
 theorem acc_next {s : Ty} {la lb : Loc} {bp n a K : Nat} {v : s.carrier} {f : Frame} {h : Heap}
     (hla : AccLoc s la n K) (hlb : BodyLoc s la lb a) (hK : FR ≤ K) (ha : a = n + s.size)
-    (hf : f BP = UInt64.ofNat bp) (hv : AccAt s lb bp f h v) (hbL : L.lo ≤ bp ∧ bp +
-    (a + 17 + s.size) ≤ L.hi)
+    (hf : f BP = UInt64.ofNat bp) (hv : AccAt s lb bp f h v) (hbL : run.span.lo ≤ bp ∧ bp +
+    (a + 17 + s.size) ≤ run.span.hi)
     (hbU : bp + (a + 17 + s.size) ≤ UInt64.size) :
-    ∃ f' h', Reaches κ ω L (accNext la lb s.size) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Reaches run (accNext la lb s.size) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → la.holds x = false → f' x = f x) ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + n) s.size x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       AccAt s la bp f' h' v := by
@@ -260,7 +260,7 @@ theorem acc_next {s : Ty} {la lb : Loc} {bp n a K : Nat} {v : s.carrier} {f : Fr
   rcases hlb with rfl | ⟨K', T, hK', rfl, hKT⟩
   · replace hv : Data.reprBytes v (rd h (bp + (a + 17)) s.size) := hv
     rcases hla with rfl | ⟨hts, rfl⟩
-    · obtain ⟨f₇, hf₇, hr₇⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot BP) (.slot BP)
+    · obtain ⟨f₇, hf₇, hr₇⟩ := copyB_runs (run := run) (.slot BP) (.slot BP)
         (by decide) (by decide) s.size (a + 17) n bp bp f h hf hf (by omega) (by omega)
         (Or.inr (by omega)) (by omega) (by omega)
       refine ⟨f₇, _, hr₇.run, hf₇ BP (by decide), fun x hx _ => hr₇.keep x hx,
@@ -268,7 +268,7 @@ theorem acc_next {s : Ty} {la lb : Loc} {bp n a K : Nat} {v : s.carrier} {f : Fr
       show Data.reprBytes v (rd (wr h (bp + n) (rd h (bp + (a + 17)) s.size)) (bp + n) s.size)
       have := rd_wr h (bp + n) (rd h (bp + (a + 17)) s.size) (by simp; omega)
       rw [rd_length] at this; rw [this]; exact hv
-    · obtain ⟨f', hr, hout, hw⟩ := ldSlots_words (κ := κ) (ω := ω) (L := L) (K := K) (b := BP)
+    · obtain ⟨f', hr, hout, hw⟩ := ldSlots_words (run := run) (K := K) (b := BP)
         (o := a + 17) hts hf (by simp only [FR, BP] at hK ⊢; omega) hv (by omega) (by omega)
       exact ⟨f', h, hr, hout BP (Or.inl (by simp only [FR, BP] at hK ⊢; omega)),
         fun x _ hx => hout x (by
@@ -278,7 +278,7 @@ theorem acc_next {s : Ty} {la lb : Loc} {bp n a K : Nat} {v : s.carrier} {f : Fr
     · simp [Loc.slot?] at hK'
     · have hKT' : K + s.slotN ≤ T := by simp only [Loc.slot?, Option.some.injEq] at hK'; omega
       obtain ⟨-, B, hB, hW⟩ := hv
-      obtain ⟨f', hr, hout, hval⟩ := movSlots_reach (κ := κ) (ω := ω) (L := L) s.slotN (x := K)
+      obtain ⟨f', hr, hout, hval⟩ := movSlots_reach (run := run) s.slotN (x := K)
         (k := T) (f := f) (h := h) (Or.inl (by omega))
       refine ⟨f', h, hr, hout BP (Or.inl (by simp only [FR, BP] at hK ⊢; omega)),
         fun x _ hx => hout x (by
@@ -289,9 +289,9 @@ theorem acc_next {s : Ty} {la lb : Loc} {bp n a K : Nat} {v : s.carrier} {f : Fr
 /-- The condition failed: charge the iteration and leave the loop. -/
 theorem ReachL.loopTest_false {s : Ty} {a : Nat} {tmc : Tl} {pre body : Stmt} {K : List Kont} {f f' : Frame}
     {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
-    (hl : Runs κ ω L (flagLoad tmc a) f h f' h) (hx : f' RX = 0) :
-    ReachL κ ω L ⟨loopTestM s a tmc, .loop pre (.slot RX) body :: K, f, h, w, clk⟩
-      ⟨.skip, K, f', h, w, clk + (Tick.iter (width s)).cost κ⟩ :=
+    (hl : Runs run (flagLoad tmc a) f h f' h) (hx : f' RX = 0) :
+    ReachL run ⟨loopTestM s a tmc, .loop pre (.slot RX) body :: K, f, h, w, clk⟩
+      ⟨.skip, K, f', h, w, clk + (Tick.iter (width s)).cost run.costModel⟩ :=
   (ReachL.seq_reach hw hl.run).trans (ReachL.step' hw (by
     simp only [exec1, eval_slot, hx, ↓reduceIte]; exact ReachL.step' hw (by
       simp only [exec1]; exact ReachL.step' hw (by
@@ -300,11 +300,11 @@ theorem ReachL.loopTest_false {s : Ty} {a : Nat} {tmc : Tl} {pre body : Stmt} {K
 /-- The condition held: enter the body, which charges the iteration. -/
 theorem ReachL.loopTest_true {s : Ty} {a : Nat} {tmc : Tl} {pre b rest : Stmt} {K : List Kont}
     {f f' : Frame} {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
-    (hl : Runs κ ω L (flagLoad tmc a) f h f' h) (hx : f' RX ≠ 0) :
-    ReachL κ ω L ⟨loopTestM s a tmc,
+    (hl : Runs run (flagLoad tmc a) f h f' h) (hx : f' RX ≠ 0) :
+    ReachL run ⟨loopTestM s a tmc,
         .loop pre (.slot RX) (.seq (.tick (.iter (width s))) (.seq b rest)) :: K, f, h, w, clk⟩
       ⟨b, .seq rest :: .seq (.while pre (.slot RX) (.seq (.tick (.iter (width s))) (.seq b rest)))
-        :: K, f', h, w, clk + (Tick.iter (width s)).cost κ⟩ :=
+        :: K, f', h, w, clk + (Tick.iter (width s)).cost run.costModel⟩ :=
   (ReachL.seq_reach hw hl.run).trans (ReachL.step' hw (by
     simp only [exec1, eval_slot, hx, ↓reduceIte]; exact ReachL.step' hw (by
       simp only [exec1, eval_slot, hx, ↓reduceIte]; exact ReachL.step' hw (by
@@ -385,14 +385,14 @@ theorem loop_prot {bp a n m o sz x : Nat} {Γ : List Ty} {s : Ty} {S : List SI} 
 variables, the simulations of the condition and the body from any iteration's environment, and how
 the body's value gives the next loop state. The body may write the counter variable only when it
 is in memory. The condition's value is in its byte or in a frame slot. -/
-structure LoopG (κ : CostModel) (ω : Oracle) (L : Span) {Γ : List Ty} {s t : Ty} (N : Nat)
+structure LoopG (run : RunSetting) {Γ : List Ty} {s t : Ty} (N : Nat)
     (c : Exp [] (.usize :: s :: Γ) .bool) (body : Exp [] (.usize :: s :: Γ) t)
     (fst : t.carrier → s.carrier) (E : t.carrier → Env Γ) (tmc tmb : Tl) (lc la : Loc) (wc : Bool)
     (bp n a : Nat) (ρ : List Loc) (S : List SI) (W Wb : List Bool) : Prop where
   lay : Lay bp n Γ ρ S W
   na : a = n + s.size
-  room : bp + (a + 17 + s.size) ≤ L.hi
-  lo : L.lo ≤ bp
+  room : bp + (a + 17 + s.size) ≤ run.span.hi
+  lo : run.span.lo ≤ bp
   size : bp + (a + 17 + s.size) ≤ UInt64.size
   hN : N < UInt64.size
   /-- The slot-resident variables, none of which is carried, keep their slots. -/
@@ -407,31 +407,31 @@ structure LoopG (κ : CostModel) (ω : Oracle) (L : Span) {Γ : List Ty} {s t : 
   condS : ∀ (i : UInt64) (st : t.carrier) (f : Frame) (h : Heap) (w : World) (K : List Kont)
     (clk : Nat), f BP = UInt64.ofNat bp → FEnvRel f (loopEnv fst E i st) (loopρ lc la ρ) (loopS bp a n S) →
     MEnvRel h bp (loopEnv fst E i st) (loopρ lc la ρ) (loopS bp a n S) →
-    c.safe ω .nil (loopEnv fst E i st) w → w.halted = false →
-    MSim κ ω L ⟨lowerM c tmc (loopρ lc la ρ) (a + 17 + s.size) (a + 16), K, f, h, w, clk⟩ K
+    c.safe run.oracle .nil (loopEnv fst E i st) w → w.halted = false →
+    MSim run ⟨lowerM c tmc ⟨loopρ lc la ρ, a + 17 + s.size, a + 16⟩, K, f, h, w, clk⟩ K
       (TQ tmc bp (a + 16) (loopρ lc la ρ) (loopS bp a n S) .bool)
       (Prot bp (a + 17 + s.size) (a + 16) (Tl.dsz .bool tmc) (.usize :: s :: Γ) (loopS bp a n S)
-        (false :: false :: noW W)) (c.exec ω .nil κ .nil .copy (loopEnv fst E i st) w)
+        (false :: false :: noW W)) (c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
       (SProt (loopρ lc la ρ) (false :: false :: noW W))
   bodyS : ∀ (i : UInt64) (st : t.carrier) (f : Frame) (h : Heap) (w : World) (K : List Kont)
     (clk : Nat), f BP = UInt64.ofNat bp → FEnvRel f (loopEnv fst E i st) (loopρ lc la ρ) (loopS bp a n S) →
     MEnvRel h bp (loopEnv fst E i st) (loopρ lc la ρ) (loopS bp a n S) →
-    body.safe ω .nil (loopEnv fst E i st) w → w.halted = false →
-    MSim κ ω L ⟨lowerM body tmb (loopρ lc la ρ) (a + 17 + s.size) (a + 17), K, f, h, w, clk⟩ K
+    body.safe run.oracle .nil (loopEnv fst E i st) w → w.halted = false →
+    MSim run ⟨lowerM body tmb ⟨loopρ lc la ρ, a + 17 + s.size, a + 17⟩, K, f, h, w, clk⟩ K
       (TQ tmb bp (a + 17) (loopρ lc la ρ) (loopS bp a n S) t)
       (Prot bp (a + 17 + s.size) (a + 17) (tmb.dsz t) (.usize :: s :: Γ) (loopS bp a n S)
-        (wc :: true :: Wb)) (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w)
+        (wc :: true :: Wb)) (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w)
       (SProt (loopρ lc la ρ) (wc :: true :: Wb))
   step : ∀ (i : UInt64) (st : t.carrier) (w : World) (f f' : Frame) (h h' : Heap),
-    MEnvRel h bp (E st) ρ S → FEnvRel f (E st) ρ S → body.safe ω .nil (loopEnv fst E i st) w →
+    MEnvRel h bp (E st) ρ S → FEnvRel f (E st) ρ S → body.safe run.oracle .nil (loopEnv fst E i st) w →
     TQ tmb bp (a + 17) (loopρ lc la ρ) (loopS bp a n S) t
-      (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w).val f' h' →
+      (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w).val f' h' →
     (∀ x, Prot bp (a + 17 + s.size) (a + 17) (tmb.dsz t) (.usize :: s :: Γ) (loopS bp a n S)
         (wc :: true :: Wb) x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) →
     (∀ x, FR ≤ x → SProt (loopρ lc la ρ) (wc :: true :: Wb) x → f' x = f x) →
-    AccAt s (bodyLoc tmb a s.slotN) bp f' h' (fst (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w).val) ∧
-      MEnvRel h' bp (E (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w).val) ρ S ∧
-      FEnvRel f' (E (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w).val) ρ S
+    AccAt s (bodyLoc tmb a s.slotN) bp f' h' (fst (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w).val) ∧
+      MEnvRel h' bp (E (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w).val) ρ S ∧
+      FEnvRel f' (E (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w).val) ρ S
 
 /-- What the loop leaves: the accumulator holds the final state's, and the memory and the frame
 represent the final state's environment. -/
@@ -441,7 +441,7 @@ abbrev LoopPost {Γ : List Ty} (s : Ty) (la : Loc) (bp : Nat) (ρ : List Loc) (S
 
 /-- The loop invariant at the loop head, with `mm` iterations left from counter `i`: the memory and
 the frame represent the environment `E st`, and they hold the counter and the accumulator. -/
-def LoopAt (κ : CostModel) (ω : Oracle) (L : Span) (κi : CostModel) {Γ : List Ty} {s t : Ty}
+def LoopAt (run : RunSetting) (κi : CostModel) {Γ : List Ty} {s t : Ty}
     (N : Nat) (c : Exp [] (.usize :: s :: Γ) .bool) (body : Exp [] (.usize :: s :: Γ) t)
     (fst : t.carrier → s.carrier) (E : t.carrier → Env Γ) (tmc tmb : Tl) (lc la : Loc)
     (bp n a : Nat) (ρ : List Loc) (S : List SI) (Wb : List Bool) (K : List Kont) (mm i : Nat) :
@@ -449,16 +449,16 @@ def LoopAt (κ : CostModel) (ω : Oracle) (L : Span) (κi : CostModel) {Γ : Lis
   ∀ (st : t.carrier) (f : Frame) (h : Heap) (w : World) (clk : Nat),
     f BP = UInt64.ofNat bp → FEnvRel f (E st) ρ S → MEnvRel h bp (E st) ρ S →
     CntAt lc bp a f h i → AccAt s la bp f h (fst st) → w.halted = false →
-    loopSafe (fun i st w => c.safe ω .nil (loopEnv fst E i st) w)
-      (fun i st w => body.safe ω .nil (loopEnv fst E i st) w)
-      (fun i st w => c.denote ω .nil (loopEnv fst E i st) w)
-      (fun i st w => body.denote ω .nil (loopEnv fst E i st) w) mm i st w →
-    MSim κ ω L ⟨.while (loopPreG N a lc la c tmc ρ) (.slot RX) (loopBodyG a lc la body tmb ρ), K, f, h,
+    loopSafe (fun i st w => c.safe run.oracle .nil (loopEnv fst E i st) w)
+      (fun i st w => body.safe run.oracle .nil (loopEnv fst E i st) w)
+      (fun i st w => c.denote run.oracle .nil (loopEnv fst E i st) w)
+      (fun i st w => body.denote run.oracle .nil (loopEnv fst E i st) w) mm i st w →
+    MSim run ⟨.while (loopPreG N a lc la c tmc ρ) (.slot RX) (loopBodyG a lc la body tmb ρ), K, f, h,
         w, clk⟩
       K (LoopPost s la bp ρ S fst E)
       (Prot bp n n s.size Γ S Wb)
-      (loopExec κi (fun i st w => c.exec ω .nil κ .nil .copy (loopEnv fst E i st) w)
-        (fun i st w => body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w) mm i st w) (SProt ρ Wb)
+      (loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+        (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm i st w) (SProt ρ Wb)
 
 namespace LoopG
 variable {Γ : List Ty} {s t : Ty} {N : Nat} {c : Exp [] (.usize :: s :: Γ) .bool}
@@ -466,7 +466,7 @@ variable {Γ : List Ty} {s t : Ty} {N : Nat} {c : Exp [] (.usize :: s :: Γ) .bo
   {lc la : Loc} {wc : Bool} {bp n a : Nat} {ρ : List Loc} {S : List SI} {W Wb : List Bool}
 
 /-- The slots of the enclosing variables are not those of the two loop variables. -/
-theorem slot_ne (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {i x : Nat}
+theorem slot_ne (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {i x : Nat}
     (hx : (ρ.getD i default).holds x = true) : la.holds x = false ∧ lc.slot? ≠ some x := by
   have := G.slots.holds i x hx
   constructor
@@ -475,36 +475,36 @@ theorem slot_ne (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W
     rcases G.lcOk with e' | ⟨-, e'⟩ <;> rw [e'] at e <;> simp at e
     rcases G.laOk with e' | ⟨_, e'⟩ <;> rw [e'] at e <;> simp at e <;> omega
 
-theorem off_le (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) :
+theorem off_le (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) :
     la.off = n := by
   rcases G.laOk with e | ⟨_, e⟩ <;> rw [e] <;> rfl
 
-theorem lc_ge (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {k : Nat}
+theorem lc_ge (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {k : Nat}
     (hk : lc.slot? = some k) : FR ≤ k := by
   rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e] at hk <;> simp [Loc.slot?] at hk; omega
 
-theorem la_ge (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {x : Nat}
+theorem la_ge (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {x : Nat}
     (hk : la.holds x = true) : FR ≤ x := by
   rcases G.laOk with e | ⟨_, e⟩ <;> rw [e] at hk <;> simp at hk; omega
 
 /-- The counter's slot is held by the counter variable. -/
-theorem lc_holds (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {k : Nat}
+theorem lc_holds (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {k : Nat}
     (hk : lc.slot? = some k) : lc.holds k = true := by
   rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e] at hk ⊢ <;> simp [show Ty.u64.slotN = 1 from rfl] at hk ⊢; omega
 
 /-- The counter's slot is not the accumulator's. -/
-theorem lc_ne_la (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {k : Nat}
+theorem lc_ne_la (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {k : Nat}
     (hk : lc.slot? = some k) : la.holds k = false := by
   rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e] at hk <;> simp at hk
   rcases G.laOk with e' | ⟨_, e'⟩ <;> rw [e'] <;> simp [e', Loc.nw] at hk ⊢; omega
 
-theorem la_ne_lc (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {x : Nat}
+theorem la_ne_lc (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {x : Nat}
     (hx : la.holds x = true) : lc.slot? ≠ some x := fun e => by
   rw [G.lc_ne_la e] at hx; cases hx
 
 /-- Once the counter variable holds the counter, the frame and the memory relate both loop
 variables. -/
-theorem rels (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {i : Nat}
+theorem rels (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {i : Nat}
     {st : t.carrier} {f : Frame} {h : Heap} (hfe : FEnvRel f (E st) ρ S) (henv : MEnvRel h bp (E st) ρ S)
     (hcnt : CntAt lc bp a f h i) (hacc : AccAt s la bp f h (fst st))
     (hcv : lc = .own (a + 8) → Data.reprBytes (UInt64.ofNat i) (rd h (bp + (a + 8)) 8)) :
@@ -533,7 +533,7 @@ theorem rels (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
 
 /-- From the loop head with counter `i < N` to the condition: the counter variable holds the
 counter, and the memory and the frame represent the iteration's environment. -/
-theorem enter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {i : Nat}
+theorem enter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {i : Nat}
     {st : t.carrier} {f : Frame} {h : Heap} {w : World} {clk : Nat} {K : List Kont}
     (hw : w.halted = false) (hf : f BP = UInt64.ofNat bp) (hfe : FEnvRel f (E st) ρ S)
     (henv : MEnvRel h bp (E st) ρ S) (hcnt : CntAt lc bp a f h i)
@@ -543,21 +543,21 @@ theorem enter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W W
       CntAt lc bp a f₃ h₃ i ∧ AccAt s la bp f₃ h₃ (fst st) ∧
       FEnvRel f₃ (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S) ∧
       MEnvRel h₃ bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S) ∧
-      ReachL κ ω L ⟨.while (loopPreG N a lc la c tmc ρ) (.slot RX) (loopBodyG a lc la body tmb ρ), K,
+      ReachL run ⟨.while (loopPreG N a lc la c tmc ρ) (.slot RX) (loopBodyG a lc la body tmb ρ), K,
           f, h, w, clk⟩
-        ⟨lowerM c tmc (loopρ lc la ρ) (a + 17 + s.size) (a + 16),
+        ⟨lowerM c tmc ⟨loopρ lc la ρ, a + 17 + s.size, a + 16⟩,
           .seq (loopTestM s a tmc) :: .loop (loopPreG N a lc la c tmc ρ) (.slot RX)
             (loopBodyG a lc la body tmb ρ) :: K, f₃, h₃, w, clk⟩ := by
   have := G.room; have := G.lo; have := G.size; have := G.na
   have hH := G.off_le
-  have hr₁ := cnt_test (κ := κ) (ω := ω) (L := L) G.lcOk hf hcnt G.hN (by omega) (by omega)
+  have hr₁ := cnt_test (run := run) G.lcOk hf hcnt G.hN (by omega) (by omega)
     (by omega)
   have hx1 : (f.set RX (if i < N then 1 else 0)) RX = 1 := by simp [Frame.set, hi]
   have hfx : (f.set RX (if i < N then 1 else 0)) BP = UInt64.ofNat bp := by
     rw [Frame.set_ne _ _ (by decide)]; exact hf
   have hkx : ∀ x, FR ≤ x → (f.set RX (if i < N then 1 else 0)) x = f x :=
     Frame.set_keep f _ (by decide)
-  obtain ⟨f₃, h₃, hr₂, hf₃, hout, hcnt₃, hcv⟩ := cnt_enter (κ := κ) (ω := ω) (L := L) G.lcOk hfx
+  obtain ⟨f₃, h₃, hr₂, hf₃, hout, hcnt₃, hcv⟩ := cnt_enter (run := run) G.lcOk hfx
     (hcnt.congr (fun _ _ => rfl) fun k hk => hkx k (G.lc_ge hk)) (by omega) (by omega)
   have hk₃ : ∀ x, FR ≤ x → f₃ x = f x := fun x hx => (hr₂.keep x hx).trans (hkx x hx)
   have hacc₃ : AccAt s la bp f₃ h₃ (fst st) :=
@@ -576,43 +576,43 @@ theorem enter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W W
 
 /-- One iteration after the condition held: the body, the new accumulator and the increment, and
 then the loop head with the next counter. -/
-theorem iter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {κi : CostModel}
+theorem iter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {κi : CostModel}
     {K : List Kont} {mm i : Nat}
-    (ih : LoopAt κ ω L κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm (i + 1)) {st : t.carrier}
+    (ih : LoopAt run κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm (i + 1)) {st : t.carrier}
     {f : Frame} {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
     (hf : f BP = UInt64.ofNat bp)
     (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S))
     (henv : MEnvRel h bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S))
     (hcnt : CntAt lc bp a f h i)
-    (hsb : body.safe ω .nil (loopEnv fst E (UInt64.ofNat i) st) w)
-    (hsr : loopSafe (fun i st w => c.safe ω .nil (loopEnv fst E i st) w)
-      (fun i st w => body.safe ω .nil (loopEnv fst E i st) w)
-      (fun i st w => c.denote ω .nil (loopEnv fst E i st) w)
-      (fun i st w => body.denote ω .nil (loopEnv fst E i st) w) mm (i + 1)
-      (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
-      (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world) :
-    MSim κ ω L ⟨lowerM body tmb (loopρ lc la ρ) (a + 17 + s.size) (a + 17),
+    (hsb : body.safe run.oracle .nil (loopEnv fst E (UInt64.ofNat i) st) w)
+    (hsr : loopSafe (fun i st w => c.safe run.oracle .nil (loopEnv fst E i st) w)
+      (fun i st w => body.safe run.oracle .nil (loopEnv fst E i st) w)
+      (fun i st w => c.denote run.oracle .nil (loopEnv fst E i st) w)
+      (fun i st w => body.denote run.oracle .nil (loopEnv fst E i st) w) mm (i + 1)
+      (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
+      (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world) :
+    MSim run ⟨lowerM body tmb ⟨loopρ lc la ρ, a + 17 + s.size, a + 17⟩,
         .seq (loopNextM s a lc la tmb) :: .seq (.while (loopPreG N a lc la c tmc ρ) (.slot RX)
           (loopBodyG a lc la body tmb ρ)) :: K, f, h, w, clk⟩ K
       (LoopPost s la bp ρ S fst E)
       (Prot bp n n s.size Γ S Wb)
-      ⟨(loopExec κi (fun i st w => c.exec ω .nil κ .nil .copy (loopEnv fst E i st) w)
-          (fun i st w => body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
-          (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
-          (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).val,
-        (loopExec κi (fun i st w => c.exec ω .nil κ .nil .copy (loopEnv fst E i st) w)
-          (fun i st w => body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
-          (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
-          (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).world,
-        (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).steps +
-        (loopExec κi (fun i st w => c.exec ω .nil κ .nil .copy (loopEnv fst E i st) w)
-          (fun i st w => body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
-          (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
-          (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).steps⟩ (SProt ρ Wb) := by
+      ⟨(loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+          (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
+          (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
+          (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).val,
+        (loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+          (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
+          (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
+          (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).world,
+        (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).steps +
+        (loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+          (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
+          (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
+          (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).steps⟩ (SProt ρ Wb) := by
   have := G.room; have := G.lo; have := G.size; have := G.na; have hH := G.off_le
   refine MSim.bindKF (G.bodyS _ st f h w _ clk hf hfe henv hsb hw)
-    (fun hh' => loopExec_halted κi _ _ (fun _ _ _ h => exec_halted ω κ c _ _ h)
-      (fun _ _ _ h => exec_halted ω κ body _ _ h) _ _ _ _ hh')
+    (fun hh' => loopExec_halted κi _ _ (fun _ _ _ h => exec_halted run.oracle run.costModel c _ _ h)
+      (fun _ _ _ h => exec_halted run.oracle run.costModel body _ _ h) _ _ _ _ hh')
     (fun x hx => ⟨loop_prot wc true (by have := hx.1; omega) hx.2.1 hx.2.2
       (by have := hx.1; omega) (by omega), hx⟩) (fun x hx => ⟨(hx.push _ _).push _ _, hx⟩)
     fun f₆ m₆ hf₆ hfk₆ hv₆ hm₆ hh₆ => ?_
@@ -624,13 +624,13 @@ theorem iter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
     fun k hk => hfk₆ k (G.lc_ge hk) ⟨0, G.lc_holds hk, by
       rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e] at hk <;> simp [Loc.slot?] at hk
       simp [G.wcOk (by rw [e]; rfl)]⟩
-  obtain ⟨f₇, m₇, hr₇, hf₇, hk₇, hm₇, hacc₇⟩ := acc_next (κ := κ) (ω := ω) (L := L)
-    (v := fst (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val) G.laOk G.lbOk (by omega) G.na
+  obtain ⟨f₇, m₇, hr₇, hf₇, hk₇, hm₇, hacc₇⟩ := acc_next (run := run)
+    (v := fst (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val) G.laOk G.lbOk (by omega) G.na
     (hf₆.trans hf) hacc₆ ⟨G.lo, G.room⟩ G.size
   have hcnt₇ : CntAt lc bp a f₇ m₇ i := hcnt₆.congr
     (fun j hj => hm₇ _ (by omega) (by unfold InR; omega))
     fun k hk => hk₇ k (G.lc_ge hk) (G.lc_ne_la hk)
-  obtain ⟨f₈, m₈, hr₈, hf₈, hk₈, hm₈, hcnt₈⟩ := cnt_next (κ := κ) (ω := ω) (L := L) G.lcOk
+  obtain ⟨f₈, m₈, hr₈, hf₈, hk₈, hm₈, hcnt₈⟩ := cnt_next (run := run) G.lcOk
     (by simp only [slotsIn_cons]; omega) (hf₇.trans (hf₆.trans hf)) hcnt₇ (by omega) (by omega)
   have hacc₈ := hacc₇.congr (fun j hj => hm₈ _ (by omega) (by unfold InR; omega))
     fun x hx => hk₈ x (G.la_ge hx) (G.la_ne_lc hx)
@@ -653,46 +653,46 @@ theorem iter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
       hcnt₈ hacc₈ hh₆ hsr)
 
 /-- After the condition, with its value `b` in its byte, either leave the loop or run the body. -/
-theorem test (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {κi : CostModel}
+theorem test (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {κi : CostModel}
     {K : List Kont} {mm i : Nat}
-    (ih : LoopAt κ ω L κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm (i + 1)) {st : t.carrier}
+    (ih : LoopAt run κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm (i + 1)) {st : t.carrier}
     {b : Bool} {f : Frame} {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
     (hf : f BP = UInt64.ofNat bp)
     (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S))
     (hv : TQ tmc bp (a + 16) (loopρ lc la ρ) (loopS bp a n S) .bool b f h)
     (henv : MEnvRel h bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S))
     (hcnt : CntAt lc bp a f h i) (hacc : AccAt s la bp f h (fst st))
-    (hsafe : b = true → body.safe ω .nil (loopEnv fst E (UInt64.ofNat i) st) w ∧
-      loopSafe (fun i st w => c.safe ω .nil (loopEnv fst E i st) w)
-        (fun i st w => body.safe ω .nil (loopEnv fst E i st) w)
-        (fun i st w => c.denote ω .nil (loopEnv fst E i st) w)
-        (fun i st w => body.denote ω .nil (loopEnv fst E i st) w) mm (i + 1)
-        (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
-        (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world) :
-    MSim κ ω L ⟨loopTestM s a tmc, .loop (loopPreG N a lc la c tmc ρ) (.slot RX)
+    (hsafe : b = true → body.safe run.oracle .nil (loopEnv fst E (UInt64.ofNat i) st) w ∧
+      loopSafe (fun i st w => c.safe run.oracle .nil (loopEnv fst E i st) w)
+        (fun i st w => body.safe run.oracle .nil (loopEnv fst E i st) w)
+        (fun i st w => c.denote run.oracle .nil (loopEnv fst E i st) w)
+        (fun i st w => body.denote run.oracle .nil (loopEnv fst E i st) w) mm (i + 1)
+        (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
+        (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world) :
+    MSim run ⟨loopTestM s a tmc, .loop (loopPreG N a lc la c tmc ρ) (.slot RX)
         (loopBodyG a lc la body tmb ρ) :: K, f, h, w, clk⟩ K
       (LoopPost s la bp ρ S fst E)
       (Prot bp n n s.size Γ S Wb)
       (if b then
-        ⟨(loopExec κi (fun i st w => c.exec ω .nil κ .nil .copy (loopEnv fst E i st) w)
-            (fun i st w => body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
-            (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
-            (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).val,
-          (loopExec κi (fun i st w => c.exec ω .nil κ .nil .copy (loopEnv fst E i st) w)
-            (fun i st w => body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
-            (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
-            (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).world,
-          (Tick.iter (width s)).cost κ + (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).steps +
-          (loopExec κi (fun i st w => c.exec ω .nil κ .nil .copy (loopEnv fst E i st) w)
-            (fun i st w => body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
-            (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
-            (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).steps⟩
-      else ⟨st, w, (Tick.iter (width s)).cost κ⟩) (SProt ρ Wb) := by
+        ⟨(loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+            (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
+            (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
+            (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).val,
+          (loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+            (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
+            (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
+            (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).world,
+          (Tick.iter (width s)).cost run.costModel + (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).steps +
+          (loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+            (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
+            (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
+            (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).steps⟩
+      else ⟨st, w, (Tick.iter (width s)).cost run.costModel⟩) (SProt ρ Wb) := by
   have := G.room; have := G.lo; have := G.size; have := G.na
   have hf₅ : (f.set RX (bword b)) BP = UInt64.ofNat bp := by
     simp only [Frame.set, show (BP = RX) = False by decide, ite_false]; exact hf
   have hk₅ := Frame.set_keep f (bword b) (show RX < FR by decide)
-  have hl8 : Runs κ ω L (flagLoad tmc a) f h (f.set RX (bword b)) h := by
+  have hl8 : Runs run (flagLoad tmc a) f h (f.set RX (bword b)) h := by
     rcases G.tmcOk with rfl | ⟨T, rfl⟩
     · have hcb : h (UInt64.ofNat (bp + (a + 16))) = UInt8.ofNat ((if b then 1 else 0) % 256) := by
         obtain ⟨_, hv⟩ := hv
@@ -705,7 +705,7 @@ theorem test (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
   cases b with
   | false =>
     have hx0 : (f.set RX (bword false)) RX = 0 := by simp [bword]
-    exact ⟨⟨.skip, K, f.set RX (bword false), h, w, clk + (Tick.iter (width s)).cost κ⟩,
+    exact ⟨⟨.skip, K, f.set RX (bword false), h, w, clk + (Tick.iter (width s)).cost run.costModel⟩,
       ReachL.loopTest_false hw hl8 hx0, rfl, by simp, Or.inr ⟨rfl, rfl, by simp, hf₅.trans hf.symm,
         ⟨hacc.congr (fun _ _ => rfl) fun x hx => hk₅ x (G.la_ge hx), henv.2.2.2.2,
           hfe.2.2.keep hk₅⟩, fun _ _ => rfl, fun x hx _ => hk₅ x hx⟩⟩
@@ -719,22 +719,22 @@ theorem test (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
       (by simp; omega)
 
 /-- One more iteration at the loop head. -/
-theorem succ (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {κi : CostModel}
-    (hκi : κi.iter = κ.iter + width s * κ.word) {K : List Kont} {mm i : Nat} (hi : i < N)
-    (ih : LoopAt κ ω L κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm (i + 1)) :
-    LoopAt κ ω L κi N c body fst E tmc tmb lc la bp n a ρ S Wb K (mm + 1) i := by
+theorem succ (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {κi : CostModel}
+    (hκi : κi.iter = run.costModel.iter + width s * run.costModel.word) {K : List Kont} {mm i : Nat} (hi : i < N)
+    (ih : LoopAt run κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm (i + 1)) :
+    LoopAt run κi N c body fst E tmc tmb lc la bp n a ρ S Wb K (mm + 1) i := by
   intro st f hh wd clk hf hfe henv hcnt hacc hwd hsafe
   have := G.room; have := G.lo; have := G.size; have := G.na; have hH := G.off_le
   obtain ⟨f₃, h₃, hf₃, hk₃, hout, hcnt₃, hacc₃, hfe₃, henv₃, hhead⟩ :=
     G.enter (K := K) (clk := clk) hwd hf hfe henv hcnt hacc hi
   have hC := G.condS _ st f₃ h₃ wd (.seq (loopTestM s a tmc) :: .loop (loopPreG N a lc la c tmc ρ) (.slot RX)
     (loopBodyG a lc la body tmb ρ) :: K) clk (hf₃.trans hf) hfe₃ henv₃ hsafe.1 hwd
-  generalize hCV : c.exec ω .nil κ .nil .copy (loopEnv fst E (UInt64.ofNat i) st) wd = rc at hC
+  generalize hCV : c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E (UInt64.ofNat i) st) wd = rc at hC
   have hsafe₂ := hsafe.2
-  simp only [← Exp.exec_val (S := .nil) (C := .nil) ω κ (hb := .copy) c,
-    ← Exp.exec_world (S := .nil) (C := .nil) ω κ (hb := .copy) c, hCV,
-    ← Exp.exec_val (S := .nil) (C := .nil) ω κ (hb := tmb.hb) body,
-    ← Exp.exec_world (S := .nil) (C := .nil) ω κ (hb := tmb.hb) body] at hsafe₂
+  simp only [← Exp.exec_val (S := .nil) (C := .nil) run.oracle run.costModel (hb := .copy) c,
+    ← Exp.exec_world (S := .nil) (C := .nil) run.oracle run.costModel (hb := .copy) c, hCV,
+    ← Exp.exec_val (S := .nil) (C := .nil) run.oracle run.costModel (hb := tmb.hb) body,
+    ← Exp.exec_world (S := .nil) (C := .nil) run.oracle run.costModel (hb := tmb.hb) body] at hsafe₂
   have hds : Tl.dsz .bool tmc ≤ 1 := by
     rcases G.tmcOk with rfl | ⟨T, rfl⟩
     · exact Nat.le_of_eq (show Ty.bool.size = 1 from rfl)
@@ -762,26 +762,26 @@ theorem succ (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
           InW.noW (W := true :: true :: W)⟩) fun x hx => hk₄ 1 x hx)
         hsafe₂)).of_eq ?_ ?_ ?_
   · intro hh'; split
-    · have hb' := exec_halted ω κ (hb := tmb.hb) body (loopEnv fst E (UInt64.ofNat i) st) _ hh'
-      rw [loopExec_halted κi _ _ (fun _ _ _ h => exec_halted ω κ c _ _ h)
-        (fun _ _ _ h => exec_halted ω κ body _ _ h) _ _ _ _ (by rw [hb']; exact hh'), hb']
+    · have hb' := exec_halted run.oracle run.costModel (hb := tmb.hb) body (loopEnv fst E (UInt64.ofNat i) st) _ hh'
+      rw [loopExec_halted κi _ _ (fun _ _ _ h => exec_halted run.oracle run.costModel c _ _ h)
+        (fun _ _ _ h => exec_halted run.oracle run.costModel body _ _ h) _ _ _ _ (by rw [hb']; exact hh'), hb']
     · rfl
   all_goals cases hcv : rc.val <;> simp [loopExec, hcv, hCV, Tick.cost, hκi] <;> omega
 
 /-- The loop invariant at the loop head, by induction on the remaining iterations. -/
-theorem head (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) (κi : CostModel)
-    (hκi : κi.iter = κ.iter + width s * κ.word) (K : List Kont) :
-    ∀ mm i, i + mm = N → LoopAt κ ω L κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm i := by
+theorem head (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) (κi : CostModel)
+    (hκi : κi.iter = run.costModel.iter + width s * run.costModel.word) (K : List Kont) :
+    ∀ mm i, i + mm = N → LoopAt run κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm i := by
   intro mm
   induction mm with
   | zero =>
     intro i hi st f hh wd clk hf hfe henv hcnt hacc hwd _
     have := G.room; have := G.lo; have := G.size; have := G.na
-    have hr₁ := cnt_test (κ := κ) (ω := ω) (L := L) G.lcOk hf hcnt G.hN (by omega) (by omega)
+    have hr₁ := cnt_test (run := run) G.lcOk hf hcnt G.hN (by omega) (by omega)
       (by omega)
     have hx0 : (f.set RX (if i < N then 1 else 0)) RX = 0 := by simp [Frame.set]; omega
     have hpre := Runs.seq hr₁ (Runs.ite_false (c := .slot RX) (e := .skip)
-      (t := .seq (cntEnter lc a) (.seq (lowerM c tmc (loopρ lc la ρ) (a + 17 + s.size) (a + 16))
+      (t := .seq (cntEnter lc a) (.seq (lowerM c tmc ⟨loopρ lc la ρ, a + 17 + s.size, a + 16⟩)
         (loopTestM s a tmc)))
       (by simpa using hx0) (Runs.skip _ _))
     exact ⟨⟨.skip, K, _, hh, wd, clk⟩, ReachL.while_exit hwd hpre.run (by simpa using hx0),
@@ -1012,7 +1012,7 @@ end
 /-! ## The loop -/
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Span}
+variable {run : RunSetting}
 
 /-- The facts about slot-resident variables inside a loop's condition, or inside its body in a tail
 mode that hands back nothing whole. The counter's variable and the accumulator are slot-resident
@@ -1057,15 +1057,15 @@ theorem cntLoc_ok (b : Bool) (ρ : List Loc) (a : Nat) : CntLoc (cntLoc b ρ a) 
 
 /-- Zeroing the counter. -/
 theorem cnt_init {lc : Loc} {bp a K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
-    (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hbL : L.lo ≤ bp ∧ bp + a + 8 ≤ L.hi)
+    (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hbL : run.span.lo ≤ bp ∧ bp + a + 8 ≤ run.span.hi)
     (hbU : bp + a + 8 ≤ UInt64.size) :
-    ∃ f' h', Reaches κ ω L (cntInit lc a) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Reaches run (cntInit lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → lc.slot? ≠ some x → f' x = f x) ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + a) 8 x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       CntAt lc bp a f' h' 0 := by
   have hKBP : BP ≠ K := by simp only [FR, BP] at hK ⊢; omega
   rcases hlc with rfl | ⟨-, rfl⟩
-  · have hst : Runs κ ω L (.store .w64 (.slot BP) (UInt64.ofNat a) (.imm 0)) f h f
+  · have hst : Runs run (.store .w64 (.slot BP) (UInt64.ofNat a) (.imm 0)) f h f
         (wr h (bp + a) (natBytes 8 (UInt64.ofNat 0).toNat)) :=
       Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (by simp only [Width.bytes]; omega) (by omega) hf))
         rfl (by simp only [eval_slot, eval_imm, hf, ofNat_add_ofNat]; rw [store64_eq]; rfl)
@@ -1083,24 +1083,24 @@ accumulator's slots. Only the accumulator and the scratch slots change. -/
 theorem acc_init {Γ : List Ty} {s : Ty} (init : Atom Γ s) {la : Loc} {ρ : List Loc} {S : List SI}
     {W : List Bool} {n bp K : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hla : AccLoc s la n K)
     (hK : FR + slotsIn ρ ≤ K) (hok : SlotsOk ρ) (hl : Lay bp n Γ ρ S W) (hbn : bp + n + s.size ≤ UInt64.size)
-    (hbL : L.lo ≤ bp ∧ bp + n + s.size ≤ L.hi) (hf : f BP = UInt64.ofNat bp)
+    (hbL : run.span.lo ≤ bp ∧ bp + n + s.size ≤ run.span.hi) (hf : f BP = UInt64.ofNat bp)
     (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ S) (hnh : ∀ m, init = .var m → (S.getD m.idx default).hole = none)
-    (hne : ∀ m, init = .var m → (S.getD m.idx default).ext = none) (hab : Above L.lo S) :
-    ∃ f' h', Reaches κ ω L (accInit la init ρ) f h f' h' ∧ f' BP = f BP ∧
+    (hne : ∀ m, init = .var m → (S.getD m.idx default).ext = none) (hab : Above run.span.lo S) :
+    ∃ f' h', Reaches run (accInit la init ρ) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → la.holds x = false → f' x = f x) ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + n) s.size x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       AccAt s la bp f' h' (init.denote env) := by
   have hKBP : BP ≠ K := by simp only [FR, BP] at hK ⊢; omega
   rcases hla with rfl | ⟨hts, rfl⟩
-  · obtain ⟨f₁, B, hf₁, hBl, hBr, hr₁⟩ := atomTo_runs (κ := κ) (ω := ω) (L := L) init (d := n) hl
+  · obtain ⟨f₁, B, hf₁, hBl, hBr, hr₁⟩ := atomTo_runs (run := run) init (d := n) hl
       (hl.away (Nat.le_refl _)) (by omega) (by omega) hf henv hfe hnh (by omega) (by omega) hne hab
     refine ⟨f₁, _, hr₁.run, hf₁ BP (by decide) (by decide), fun x hx _ => hr₁.keep x hx,
       fun x hx hn => wr_out (by omega) hx (by rw [hBl]; unfold InR at hn; omega), ?_⟩
     show Data.reprBytes _ (rd (wr h (bp + n) B) (bp + n) s.size)
     have := rd_wr h (bp + n) B (by omega)
     rw [hBl] at this; rw [this]; exact hBr
-  · obtain ⟨f', hr, hfb, hout, hw⟩ := atomSlots_reach (κ := κ) (ω := ω) (L := L) init K hts hf
+  · obtain ⟨f', hr, hfb, hout, hw⟩ := atomSlots_reach (run := run) init K hts hf
       henv hfe hl hnh hne (by omega) (by omega) hab
         (by simp only [FR, RP] at hK ⊢; omega) fun m k' _ hk' => Or.inr (by
         have := hok.range m.idx k' (Loc.base?_of_slot? hk')
@@ -1209,14 +1209,14 @@ the carried variables back in place or, carrying none, computes into frame slots
 only them and the counter variable when that is in memory. -/
 theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
     {c : Exp [] (.usize :: s :: Γ) .bool} {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))}
-    {k : Exp [] (s :: Γ) u} (ihc : MSoundAt κ ω c) (ihb : MSoundAt κ ω body) {tm : Tl}
+    {k : Exp [] (s :: Γ) u} (ihc : MSoundAt run c) (ihb : MSoundAt run body) {tm : Tl}
     {shape : FrameShape} {d : Nat} {env : Env Γ} {f₀ : Frame}
     {h₀ : Heap} {w₀ : World}
-    (H : MHyp ω (.loop N cs init c body k) tm L shape d env f₀ h₀ w₀)
+    (H : MHyp run (.loop N cs init c body k) tm shape d env f₀ h₀ w₀)
     (hN : N < UInt64.size) (hd : cs.distinct = true) (hCb : body.Conf (loopTl s cs) = true)
     {la lc : Loc} (hla : accLoc (Exp.accSlot c body k) shape.locations shape.frameBytes s.slotN = la)
     (hlc : cntLoc (Exp.cntSlot c body) (la :: shape.locations) (shape.frameBytes + s.size) = lc) :
-    LoopG κ ω L N c body Prod.fst (fun st => cs.set env st.2) (flagTl c (FR + slotsIn (lc :: la :: shape.locations)))
+    LoopG run N c body Prod.fst (fun st => cs.set env st.2) (flagTl c (FR + slotsIn (lc :: la :: shape.locations)))
       (bodyTl cs c body k (FR + slotsIn (lc :: la :: shape.locations))) lc la (!Exp.cntSlot c body) shape.frameBase shape.frameBytes
       (shape.frameBytes + s.size) shape.locations shape.slotInfo shape.writable (selW cs.idxs 0 shape.writable) := by
   have hmc := Nat.le_max_left c.memNeed body.memNeed
@@ -1315,7 +1315,7 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
     hbsc
     (fun x hx hxe => cs.exact_step hd hx _ i st.1 _ (by
       rw [Exp.exec_val]
-      exact Exp.hbx_exact ω body (x + 2) _ ((hV x hxe).2.2 (by simp [hx])) _ _ hsb))
+      exact Exp.hbx_exact run.oracle body (x + 2) _ ((hV x hxe).2.2 (by simp [hx])) _ _ hsb))
     (fun x hx hn => hm x (loop_prot _ true (by omega) (by unfold InR; omega)
       (fun h2 => hn (InW.selW h2).2) (by omega) (by omega)))
     fun j k' hk hj => hfk k' (H.sl.ok.holds j k' hk).1 ⟨j + 2, by simpa using hk, by
@@ -1327,7 +1327,7 @@ theorem MHyp.loopK {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} {in
     {c : Exp [] (.usize :: s :: Γ) .bool} {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))}
     {k : Exp [] (s :: Γ) u} {tm : Tl} {shape : FrameShape} {d : Nat}
     {env : Env Γ} {f : Frame} {h : Heap} {w : World}
-    (H : MHyp ω (.loop N cs init c body k) tm L shape d env f h w) :
+    (H : MHyp run (.loop N cs init c body k) tm shape d env f h w) :
     ArmOk (.loop N cs init c body k) k tm shape.writable :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2,
@@ -1339,9 +1339,9 @@ continuation. -/
 theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (init : Atom Γ s)
     (c : Exp [] (.usize :: s :: Γ) .bool) (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts)))
     (k : Exp [] (s :: Γ) u) (hN : N < UInt64.size) (hd : cs.distinct = true)
-    (hCb : body.Conf (loopTl s cs) = true) (ihc : MSoundAt κ ω c) (ihb : MSoundAt κ ω body)
-    (ihk : MSoundAt κ ω k) : MSoundAt κ ω (.loop N cs init c body k) := by
-  refine fun tm L shape d env kk f h w clk H => ?_
+    (hCb : body.Conf (loopTl s cs) = true) (ihc : MSoundAt run c) (ihb : MSoundAt run body)
+    (ihk : MSoundAt run k) : MSoundAt run (.loop N cs init c body k) := by
+  refine fun tm shape d env kk f h w clk H => ?_
   have hl := H.lay
   have hb := H.size; have hbL := H.room
   have hlo := H.lo; have hab := H.above; simp only [Exp.memNeed] at hb hbL
@@ -1349,10 +1349,10 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
   simp only [lowerM]
   generalize hla : accLoc (Exp.accSlot c body k) shape.locations shape.frameBytes s.slotN = la
   generalize hlc : cntLoc (Exp.cntSlot c body) (la :: shape.locations) (shape.frameBytes + s.size) = lc
-  have G := loopG_of_loop (κ := κ) ihc ihb H hN hd hCb hla hlc
+  have G := loopG_of_loop (run := run) ihc ihb H hN hd hCb hla hlc
   have hH := G.off_le
   -- the initial accumulator
-  obtain ⟨f₂, H₁, hr₂, hf₂, hk₂, hm₂, hacc₁⟩ := acc_init (κ := κ) (ω := ω) (L := L) init G.laOk
+  obtain ⟨f₂, H₁, hr₂, hf₂, hk₂, hm₂, hacc₁⟩ := acc_init (run := run) init G.laOk
     (Nat.le_refl _) H.sl.ok hl
     (by omega) (by omega) H.bpOk H.envRel H.sl.rel (init.noHole fun i H' h' => (H.hole i H' h').1)
     (H.vs.atom init fun i h => by
@@ -1360,7 +1360,7 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
   have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
     hm₂ x (by omega) (by unfold InR; omega)
   -- the counter
-  obtain ⟨f₃, H₃, hr₃, hf₃, hk₃, hm₃, hcnt⟩ := cnt_init (κ := κ) (ω := ω) (L := L) G.lcOk
+  obtain ⟨f₃, H₃, hr₃, hf₃, hk₃, hm₃, hcnt⟩ := cnt_init (run := run) G.lcOk
     (by simp only [slotsIn_cons]; omega) (hf₂.trans H.bpOk) (by omega) (by omega)
   have hacc : AccAt s la shape.frameBase f₃ H₃ (init.denote env) :=
     hacc₁.congr (fun j hj => hm₃ _ (by omega) (by unfold InR; omega))
@@ -1374,36 +1374,36 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
     exact H.envRel.above hl fun x hx => by rw [hm₃ _ (by omega) (by unfold InR; omega), hH₁o _ hx]
   have hs := H.safe
   simp only [Exp.safe] at hs
-  let κi : CostModel := { κ with iter := κ.iter + s.words * κ.word }
+  let κi : CostModel := { run.costModel with iter := run.costModel.iter + s.words * run.costModel.word }
   have hfe₁ : FEnvRel f₃ (cs.set env (cs.get env)) shape.locations shape.slotInfo := by
     rw [Carry.set_get]; exact H.sl.rel.congr hfρ₃
   have hHL := G.head κi rfl
-    (.seq (lowerM k tm.up (la :: shape.locations) (shape.frameBytes + s.size) d) :: kk)
-    N 0 (by omega) (init.denote env, cs.get env) f₃ H₃ w (clk + (Tick.loop (width s)).cost κ)
-    (hf₃.trans (hf₂.trans H.bpOk)) hfe₁ henv₂ hcnt hacc H.run hs.1
+    (.seq (lowerM k tm.up ⟨la :: shape.locations, shape.frameBytes + s.size, d⟩) :: kk)
+    N 0 (by omega) (init.denote env, cs.get env) f₃ H₃ w (clk + (Tick.loop (width s)).cost run.costModel)
+    (hf₃.trans (hf₂.trans H.bpOk)) hfe₁ henv₂ hcnt hacc H.notHalted hs.1
   -- the loop agrees with the value semantics
   rw [bodyTl_hb] at hHL
-  have hls := loopExec_sound κi (fun i st w => c.exec ω .nil κ .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-    (fun i st w => body.exec ω .nil κ .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-    (fun i st w => c.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
-    (fun i st w => body.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w) (c.cost κ .nil .copy)
-    (body.cost κ .nil (Hb.of !ts.isEmpty))
-    (fun i a w => c.exec_sound (S := .nil) (C := .nil) ω κ .copy _ w)
-    (fun i a w => body.exec_sound (S := .nil) (C := .nil) ω κ _ _ w) N 0
+  have hls := loopExec_sound κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.exec run.oracle .nil run.costModel .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => c.denote run.oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.denote run.oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w) (c.cost run.costModel .nil .copy)
+    (body.cost run.costModel .nil (Hb.of !ts.isEmpty))
+    (fun i a w => c.exec_sound (S := .nil) (C := .nil) run.oracle run.costModel .copy _ w)
+    (fun i a w => body.exec_sound (S := .nil) (C := .nil) run.oracle run.costModel _ _ w) N 0
     (init.denote env, cs.get env) w
-  generalize hR₁ : loopExec κi (fun i st w => c.exec ω .nil κ .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-    (fun i st w => body.exec ω .nil κ .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w) N 0
+  generalize hR₁ : loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.exec run.oracle .nil run.costModel .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w) N 0
     (init.denote env, cs.get env) w = r₁ at hHL hls
   have hWb : ∀ i, (selW cs.idxs 0 shape.writable).getD i false = true → shape.writable.getD i false = true := fun i h => by
     rw [getD_selW] at h; simp only [Bool.and_eq_true] at h; exact h.1
   have hbind := MSim.bindF (pf := SProt shape.locations shape.writable) (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
-    (r₂ := k.exec ω .nil κ .nil tm.up.hb (.cons r₁.val.1 (cs.set env r₁.val.2)) r₁.world) hHL
-    (fun hh => exec_halted ω κ k _ _ hh)
+    (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons r₁.val.1 (cs.set env r₁.val.2)) r₁.world) hHL
+    (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
     (fun x hx => ⟨⟨hx.1, by have := hx.1; unfold InR; omega, fun e => hx.2.2 (InW.selW e).1⟩, hx⟩)
     (fun x hx => ⟨hx.wle hWb, hx⟩)
     (fun f₅ m₄ hf₅ _ hv _ hh => by
       obtain ⟨hacc₅, henv₅, hfeK⟩ := hv
-      have hsk : k.safe ω .nil (.cons r₁.val.1 (cs.set env r₁.val.2)) r₁.world := by
+      have hsk : k.safe run.oracle .nil (.cons r₁.val.1 (cs.set env r₁.val.2)) r₁.world := by
         rw [hls.1, hls.2.1]; exact hs.2
       rcases G.laOk with e | ⟨hts, e⟩
       · subst e
@@ -1419,16 +1419,16 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
         exact .unpush (Nat.le_refl _) (ihk.app (H.pushSlot H.loopK r₁.val.1
           (Nat.le_refl _) (by omega) (by omega) (hf₅.trans (hf₃.trans (hf₂.trans H.bpOk))) henv₅ hfeK hts
           hacc₅.2 hsk hh hna0) kk _))
-  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.run
-    (MSim.reach H.run hr₂ hf₂
+  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.notHalted
+    (MSim.reach H.notHalted hr₂ hf₂
       (fun x hx => hm₂ x (by unfold Prot at hx; omega) (by unfold Prot at hx; unfold InR; omega))
       (fun x hx hp => by
         obtain ⟨i, hi, _⟩ := hp
         rw [hk₂ x hx (G.slot_ne hi).1])
-    (MSim.reach H.run hr₃ hf₃ (fun x hx => by
+    (MSim.reach H.notHalted hr₃ hf₃ (fun x hx => by
         rw [hm₃ _ (by unfold Prot at hx; omega) (by unfold InR; unfold Prot at hx; omega)])
       (fun x hx hp => by obtain ⟨i, hi, _⟩ := hp; rw [hk₃ x hx (G.slot_ne hi).2])
-      (MSim.seq_intro H.run hbind)))).of_eq ?_ ?_ ?_
+      (MSim.seq_intro H.notHalted hbind)))).of_eq ?_ ?_ ?_
   · simp only [Exp.exec, Tl.hb_up]; rw [hR₁]
   · simp only [Exp.exec, Tl.hb_up]; rw [hR₁]
   · simp only [Exp.exec, Tick.cost, Tl.hb_up]; rw [hR₁]; simp only [width, Ty.words]; omega

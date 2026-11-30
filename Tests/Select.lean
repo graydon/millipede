@@ -93,7 +93,7 @@ def x64Events (k : Nat) (ω : Oracle) (p : Program) (fuel : Nat) : Option (List 
 `lowerProg` does, so that the term's addresses are machine addresses. -/
 def linOfB {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Lin.Prog :=
   let d := ctxSize Γ
-  linearize ⟨.seq (.base BP) (lowerM e .none ((paramOffs Γ 0).map .own) (d + t.size) d),
+  linearize ⟨.seq (.base BP) (lowerM e .none ⟨(paramOffs Γ 0).map .own, d + t.size, d⟩),
     FR + e.slotNeed⟩ (d + t.size + e.memNeed)
 
 /-- Runs the x64 code of a Core term for `fuel` machine steps, with its parameters' bytes written

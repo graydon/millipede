@@ -23,15 +23,15 @@ open Tab
 /-- The memo entry of key `k` at index `g` is right for the functions `fs`. -/
 def KeyOk (T : FnTable) (k : CallKey) (g : Nat) (fs : List Tab.Fn) : Prop :=
   ∀ f, T.get? k.name = some f →
-    (hoistS (lowerM f.body k.tm k.ρ k.n k.d) fs).2 = fs ∧
-    findFn ⟨k.name, k.fr, k.n + f.body.memNeed, (hoistS (lowerM f.body k.tm k.ρ k.n k.d) fs).1,
+    (hoistS (lowerM f.body k.tm ⟨k.ρ, k.n, k.d⟩) fs).2 = fs ∧
+    findFn ⟨k.name, k.fr, k.n + f.body.memNeed, (hoistS (lowerM f.body k.tm ⟨k.ρ, k.n, k.d⟩) fs).1,
       k.ret, k.words⟩ fs = some g
 
 theorem KeyOk.mono {T : FnTable} {k : CallKey} {g : Nat} {fs fs' : List Tab.Fn} (h : KeyOk T k g fs)
     (hp : fs <+: fs') : KeyOk T k g fs' := by
   intro f hf
   obtain ⟨h1, h2⟩ := h f hf
-  have hq : (hoistS (lowerM f.body k.tm k.ρ k.n k.d) fs).2 <+: fs' := by rw [h1]; exact hp
+  have hq : (hoistS (lowerM f.body k.tm ⟨k.ρ, k.n, k.d⟩) fs).2 <+: fs' := by rw [h1]; exact hp
   rw [hoistS_ext _ hp hq]
   exact ⟨rfl, findFn_prefix _ h2 hp⟩
 
@@ -126,7 +126,7 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
     {B : Flat.Stmt} (hb : Sim T b B)
     (hm : FM.Spec (FM.NameR T fun f => f.body.memNeed) (FM.callee T k.name k.name mb) v)
     (hv : ∀ f, T.get? k.name = some f → f.body.memNeed = v)
-    (hB : ∀ f, T.get? k.name = some f → lowerM f.body k.tm k.ρ k.n k.d = B)
+    (hB : ∀ f, T.get? k.name = some f → lowerM f.body k.tm ⟨k.ρ, k.n, k.d⟩ = B)
     (args : List Operand) (hw : k.words = args.length) (dst : Nat) :
     Sim T (callM T k mb b args dst) (.call k.name k.fr (k.n + v) B k.ret args dst) := by
   intro st h
@@ -183,7 +183,7 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
     obtain ⟨hc, hf⟩ := coh_body hT h
     have hm := FM.callee_name_spec name (memNeedT_spec T hT body hc) (coh_val hf)
     have hB : ∀ tm' ρ' n' d', ∀ f, T.get? name = some f →
-        lowerM f.body tm' ρ' n' d' = lowerMA body body.sbt tm' ρ' (slotsIn ρ') n' d' := by
+        lowerM f.body tm' ⟨ρ', n', d'⟩ = lowerMA body body.sbt tm' ρ' (slotsIn ρ') n' d' := by
       intro tm' ρ' n' d' f hf
       simp only [Exp.Coh, hf] at h
       subst h; exact (lowerMA_eq _ _ _ _ _).symm
@@ -238,7 +238,7 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
     obtain ⟨hc, hf⟩ := coh_body hT h.1
     have hm := FM.callee_name_spec name (memNeedT_spec T hT body hc) (coh_val hf)
     have hB : ∀ tm' ρ' n' d', ∀ f, T.get? name = some f →
-        lowerM f.body tm' ρ' n' d' = lowerMA body body.sbt tm' ρ' (slotsIn ρ') n' d' := by
+        lowerM f.body tm' ⟨ρ', n', d'⟩ = lowerMA body body.sbt tm' ρ' (slotsIn ρ') n' d' := by
       intro tm' ρ' n' d' f hf
       have h1 := h.1
       simp only [hf] at h1
@@ -257,7 +257,7 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
 /-- The table lowering of a term, with the answers of `slotBind` computed for it, hoists its inline
 lowering. -/
 theorem lowerT_sim (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.Coh T)
-    (tm : Tl) (ρ : List Loc) (n d : Nat) : Sim T (lowerT T e tm ρ n d) (lowerM e tm ρ n d) := by
+    (tm : Tl) (ρ : List Loc) (n d : Nat) : Sim T (lowerT T e tm ρ n d) (lowerM e tm ⟨ρ, n, d⟩) := by
   rw [← lowerMA_eq]; exact lowerTA_sim T hT e h _ _ _ _ _ _
 
 end LT

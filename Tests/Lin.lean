@@ -34,7 +34,7 @@ set_option maxRecDepth 100000
 the result after them and the term's own memory above. -/
 def linOf {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Lin.Prog :=
   let d := ctxSize Γ
-  linearize ⟨lowerM e .none ((paramOffs Γ 0).map .own) (d + t.size) d, FR + e.slotNeed⟩
+  linearize ⟨lowerM e .none ⟨(paramOffs Γ 0).map .own, d + t.size, d⟩, FR + e.slotNeed⟩
     (d + t.size + e.memNeed)
 
 /-- Runs the linearized code of `e` from `main` with `env`'s bytes in memory for `fuel` Lin

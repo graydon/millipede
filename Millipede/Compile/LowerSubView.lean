@@ -363,7 +363,7 @@ theorem pair2S_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : 
   have hH := hole_none_of_dyn (p := Place.pair2S m i j) rfl hnh.2
   have hsn := slots_snd hl m
   obtain ⟨hd, hbi, hbj, hhi, hhj, hgi, hgj⟩ := pair2S_facts hl henv m i j hok hH
-  refine ⟨fun κ ω L f hf hfe hnL hnU hab => pairAddr_runs hl T
+  refine ⟨fun run f hf hfe hnL hnU hab => pairAddr_runs hl T
     (.var m) i j f h hf henv hfe rfl trivial
       ((Place.var m).notPair_of_ty hl (slots_not_prod T N)) trivial hnh.1.1 hnh.1.2 hnL hnU hab,
     fun _ => rfl, hd, hbi, hbj, hhi, hhj, hgi, hgj, rfl,
@@ -378,14 +378,14 @@ theorem pair2S_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : 
 end
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Span}
+variable {run : RunSetting}
 
 /-- `let x := { let r = &(s[i], s[j]); body }; k` for a view variable `s`. -/
 theorem msound_borrowShr_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
     (m : Mem (.slots T N) Γ) (i j : Atom Γ .usize) (body : Exp [] (Ty.pair T T :: Γ) u)
     (k : Exp [] (u :: Γ) v) (hVb : body.VSafe 0 .none = true)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowShr (.pair2S m i j) body k) :=
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowShr (.pair2S m i j) body k) :=
   msound_borrowShr_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hVb
     (fun hl henv hok hnh _ _ => ⟨_, _, _, pair2S_at hl henv m i j hok hnh⟩) ihb ihk
 
@@ -396,8 +396,8 @@ theorem msound_borrowMut_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [In
     (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T))) (k : Exp [] (u :: Γ) v)
     (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowMut (.pair2S m i j) body k) :=
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowMut (.pair2S m i j) body k) :=
   msound_borrowMut_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb
     (fun hl henv hok hnh _ _ => ⟨_, _, _, pair2S_at hl henv m i j hok hnh⟩) ihb ihk
 

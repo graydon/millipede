@@ -915,7 +915,7 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → Lis
 theorem slotsIn_cons' (l : Loc) (ρ : List Loc) : l.nw + slotsIn ρ = slotsIn (l :: ρ) := rfl
 
 theorem lowerMA_eq {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ tm ρ n d, lowerMA e e.sbt tm ρ (slotsIn ρ) n d = lowerM e tm ρ n d := by
+    ∀ tm ρ n d, lowerMA e e.sbt tm ρ (slotsIn ρ) n d = lowerM e tm ⟨ρ, n, d⟩ := by
   induction e <;> intro tm ρ n d
   all_goals try exact nomatch ‹FMem _ []›
   all_goals

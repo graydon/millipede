@@ -44,9 +44,9 @@ once over `SliceAt`. -/
 structure SliceAt {Γ : List Ty} {T : Ty} {N : Nat} (p : Place Γ (.view T N)) (len : Atom Γ .usize)
     (ρ : List Loc) (S : List SI) (W : List Bool) (n bp : Nat) (env : Env Γ) (h : Heap) (A : Nat)
     (Hl : Hole) : Prop where
-  code : ∀ (κ : CostModel) (ω : Oracle) (L : Span) (f : Frame), f BP = UInt64.ofNat bp →
-    FEnvRel f env ρ S → L.lo ≤ bp ∧ bp + n ≤ L.hi → bp + n ≤ UInt64.size → Above L.lo S →
-    ∃ f', Runs κ ω L (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat A
+  code : ∀ (run : RunSetting) (f : Frame), f BP = UInt64.ofNat bp →
+    FEnvRel f env ρ S → run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi → bp + n ≤ UInt64.size → Above run.span.lo S →
+    ∃ f', Runs run (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat A
   store : ∀ d, refStore p ρ d = .store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA)
   hle : (len.denote env).toNat ≤ N
   bound : A + (len.denote env).toNat * T.size ≤ bp + n
@@ -90,7 +90,7 @@ theorem range_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : T
   rw [hsz] at hg hhold hinq
   have hfit' : (lo.denote env).toNat * T.size + (len.denote env).toNat * T.size ≤ N * T.size := by
     rw [← Nat.add_mul]; exact Nat.mul_le_mul_right _ hfit
-  refine ⟨fun κ ω L f hf hfe hnL hnU hab => ?_, fun _ => rfl, by omega, by omega,
+  refine ⟨fun run f hf hfe hnL hnU hab => ?_, fun _ => rfl, by omega, by omega,
     hhold.sub (by omega) (by omega),
     fun m hm => vview_repr _ (by rw [rd_congr fun j hj => hm _ (by omega)]; exact hg.2) hfit,
     viewOK_of_slots (by omega) (vview_cells _ _ _ hfit),
@@ -98,9 +98,9 @@ theorem range_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : T
     fun x hx => hinq x (by simp only [InR] at hx ⊢; omega),
     holeOK_range q env _ _ _ _ hc hL hokq (hl.root q).ok hat hfit, fun _ h => h,
     fun hW hbn m v hm hfull V hV hVm => ?_⟩
-  · obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) q hc hf henv hfe hl
+  · obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (run := run) q hc hf henv hfe hl
       hnhq.1 hL (q.notPair_of_ty hl (arr_not_prod T N)) hnL hnU hab
-    obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := elemAddr_runs (κ := κ) (ω := ω) (L := L) lo T.size _
+    obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := elemAddr_runs (run := run) lo T.size _
       (hb₁.trans hf) ha₁ henv (hfe.keep hr₁.keep) hl hnh.1.2.1 hnL hnU hab
     exact ⟨f₂, Runs.seq hr₁ hr₂, hb₂.trans hb₁, ha₂⟩
   · have hrep := vunview_repr (q.get env) v (h := h) (m := m) hfit hg.2 hfull V hV hVm
@@ -119,14 +119,14 @@ theorem rangeS_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : 
         [.dyn]⟩ := by
   have hH := hole_none_of_dyn (p := Place.rangeS m lo len) rfl hnh.2
   obtain ⟨hle, hb, hhold, -, hvok⟩ := rangeS_facts hl henv m lo len hok hH
-  refine ⟨fun κ ω L f hf hfe hnL hnU hab => ?_, fun _ => rfl, hle, hb, hhold,
+  refine ⟨fun run f hf hfe hnL hnU hab => ?_, fun _ => rfl, hle, hb, hhold,
     fun m' hm => (rangeS_facts hl (henv.above hl hm) m lo len hok hH).2.2.2.1, hvok,
     fun k hk => sview_full _ hok.1 hok.2 hk, rfl, fun x hx => hhold.In hx, ?_, fun _ h => h,
     fun hW hbn m' v hm hfull V hV hVm => rangeS_set_rel hl henv hbn m lo len hok hH hW m' v hfull V
       hV hVm hm⟩
-  · obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) (.var m) rfl hf henv
+  · obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (run := run) (.var m) rfl hf henv
       hfe hl trivial trivial ((Place.var m).notPair_of_ty hl (slots_not_prod T N)) hnL hnU hab
-    obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := elemAddr_runs (κ := κ) (ω := ω) (L := L) lo T.size _
+    obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := elemAddr_runs (run := run) lo T.size _
       (hb₁.trans hf) ha₁ henv (hfe.keep hr₁.keep) hl hnh.1.1 hnL hnU hab
     exact ⟨f₂, Runs.seq hr₁ hr₂, hb₂.trans hb₁, ha₂⟩
   · intro _ _ q _ _ _ _ _ hov
@@ -135,21 +135,21 @@ theorem rangeS_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : 
 end
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Span}
+variable {run : RunSetting}
 
 /-- The code of a slice reference computes the address of the first element and stores it in the
 slot. No byte below the watermark changes, and the slot holds the address. -/
 theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp [] Γ t₀} {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
     {T : Ty} {N : Nat} {p : Place Γ (.view T N)} {len : Atom Γ .usize} {A : Nat} {Hl : Hole}
-    (H : MHyp ω e₀ tm L shape d env f h w) (hP : SliceAt p len shape.locations shape.slotInfo shape.writable shape.frameBytes shape.frameBase env h A Hl)
-    (hL : L.lo ≤ shape.frameBase ∧ shape.frameBase + shape.frameBytes + 8 ≤ L.hi) (hU : shape.frameBase + shape.frameBytes + 8 ≤ UInt64.size) :
-    ∃ f₁ f₂ H₂, Runs κ ω L (placeAddr p shape.locations) f h f₁ h ∧ f₁ BP = f BP ∧
-      Runs κ ω L (refStore p shape.locations shape.frameBytes) f₁ h f₂ H₂ ∧ f₂ BP = f BP ∧
+    (H : MHyp run e₀ tm shape d env f h w) (hP : SliceAt p len shape.locations shape.slotInfo shape.writable shape.frameBytes shape.frameBase env h A Hl)
+    (hL : run.span.lo ≤ shape.frameBase ∧ shape.frameBase + shape.frameBytes + 8 ≤ run.span.hi) (hU : shape.frameBase + shape.frameBytes + 8 ≤ UInt64.size) :
+    ∃ f₁ f₂ H₂, Runs run (placeAddr p shape.locations) f h f₁ h ∧ f₁ BP = f BP ∧
+      Runs run (refStore p shape.locations shape.frameBytes) f₁ h f₂ H₂ ∧ f₂ BP = f BP ∧
       (∀ x, x < shape.frameBase + shape.frameBytes → H₂ (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       decodeLE (rd H₂ (shape.frameBase + shape.frameBytes) 8) = UInt64.ofNat A := by
-  obtain ⟨f₁, hr₁, hb₁, ha₁⟩ := hP.code κ ω L f H.bpOk H.sl.rel (by omega) (by omega) H.above
+  obtain ⟨f₁, hr₁, hb₁, ha₁⟩ := hP.code run f H.bpOk H.sl.rel (by omega) (by omega) H.above
   have hfb₁ : f₁ BP = UInt64.ofNat shape.frameBase := hb₁.trans H.bpOk
-  have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := shape.frameBytes) hfb₁ ha₁ (by omega) (by omega)
+  have hst := store_ptr (run := run) (h := h) (n := shape.frameBytes) hfb₁ ha₁ (by omega) (by omega)
   refine ⟨f₁, _, _, hr₁, hb₁, by rw [hP.store shape.frameBytes]; exact hst, hfb₁.trans H.bpOk.symm,
     fun x hx => wr_out (by simp; omega) (by omega) (by simp; omega), ptr_bytes h shape.frameBase shape.frameBytes A (by omega)⟩
 
@@ -162,16 +162,16 @@ theorem msound_borrowShr_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (hVb : body.VSafe 0 .none = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len ρ S W n bp env h A Hl)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowShr p body k) := by
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k hW8
-    (fun {tm L shape d env f h w} H => ?_) ihb ihk
+    (fun {tm shape d env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW8] at hb hbL
   have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨A, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .read fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
-  obtain ⟨f₁, f₂, H₂, hr₁, hb₁, hst, hb₂, hH₂o, hptr⟩ := slice_ref_runs (κ := κ) (ω := ω) (L := L)
+  obtain ⟨f₁, f₂, H₂, hr₁, hb₁, hst, hb₂, hH₂o, hptr⟩ := slice_ref_runs (run := run)
     H hP (by omega) (by omega)
   have hle := hP.hle; have hbd := hP.bound; have hhold := hP.holds; have hvok := hP.vok
   generalize (len.denote env).toNat = len' at hle hbd hhold hvok
@@ -198,19 +198,19 @@ theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len ρ S W n bp env h A Hl)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowMut p body k) := by
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowMut p body k) := by
   refine msound_borrowMut_of p body k hW8 hCb
-    (fun {tm L shape d env f h w} H => ?_) ihb ihk
+    (fun {tm shape d env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW8] at hb hbL
   have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨A, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .write fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
   have hback : ∀ j, j < (len.denote env).toNat →
-      (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2.isFull j = true := by
-    rw [Exp.exec_val]; exact hb_backOk ω body hHB _ _ hP.full env w
-  obtain ⟨f₁, f₂, H₂, hr₁, hb₁, hst, hb₂, hH₂o, hptr⟩ := slice_ref_runs (κ := κ) (ω := ω) (L := L)
+      (body.exec run.oracle .nil run.costModel .nil .split (.cons (p.get env) env) w).val.2.isFull j = true := by
+    rw [Exp.exec_val]; exact hb_backOk run.oracle body hHB _ _ hP.full env w
+  obtain ⟨f₁, f₂, H₂, hr₁, hb₁, hst, hb₂, hH₂o, hptr⟩ := slice_ref_runs (run := run)
     H hP (by omega) (by omega)
   have hle := hP.hle; have hbd := hP.bound; have hhold := hP.holds; have hvok := hP.vok
   have hel := hP.elemsIn; have hpb := hP.back
@@ -242,8 +242,8 @@ theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
 theorem msound_borrowShr_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (q : Place Γ (.arr T N)) (lo len : Atom Γ .usize) (body : Exp [] (Ty.view T N :: Γ) u)
     (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowShr (.range q lo len) body k) :=
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowShr (.range q lo len) body k) :=
   msound_borrowShr_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hVb
     (fun hl henv hok hnh hL hns => ⟨_, _, range_at hl henv q lo len hc hL hok hnh hns⟩) ihb ihk
 
@@ -253,8 +253,8 @@ theorem msound_borrowMut_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (q : Place Γ (.arr T N)) (lo len : Atom Γ .usize) (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N)))
     (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowMut (.range q lo len) body k) :=
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowMut (.range q lo len) body k) :=
   msound_borrowMut_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb hHB
     (fun hl henv hok hnh hL hns => ⟨_, _, range_at hl henv q lo len hc hL hok hnh hns⟩) ihb ihk
 
@@ -263,8 +263,8 @@ address plus `lo · size`, and nothing is copied. -/
 theorem msound_borrowShr_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (m : Mem (.slots T N) Γ) (lo len : Atom Γ .usize) (body : Exp [] (Ty.view T N :: Γ) u)
     (k : Exp [] (u :: Γ) v) (hVb : body.VSafe 0 .none = true)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowShr (.rangeS m lo len) body k) :=
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowShr (.rangeS m lo len) body k) :=
   msound_borrowShr_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hVb
     (fun hl henv hok hnh _ _ => ⟨_, _, rangeS_at hl henv m lo len hok hnh⟩) ihb ihk
 
@@ -275,8 +275,8 @@ theorem msound_borrowMut_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N))) (k : Exp [] (u :: Γ) v)
     (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
-    (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.borrowMut (.rangeS m lo len) body k) :=
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    MSoundAt run (.borrowMut (.rangeS m lo len) body k) :=
   msound_borrowMut_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb hHB
     (fun hl henv hok hnh _ _ => ⟨_, _, rangeS_at hl henv m lo len hok hnh⟩) ihb ihk
 

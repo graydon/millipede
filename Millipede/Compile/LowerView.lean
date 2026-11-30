@@ -177,13 +177,13 @@ theorem holeOK_range {Γ : List Ty} {T : Ty} {N : Nat} (q : Place Γ (.arr T N))
   omega
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Span}
+variable {run : RunSetting}
 
 /-- Storing the word in slot `x` into the slot at `bp + m`. -/
 theorem store_word {m bp : Nat} {f : Frame} {h : Heap} (x : Nat) (v : UInt64)
-    (hf : f BP = UInt64.ofNat bp) (hx : f x = v) (hL : L.lo ≤ bp ∧ bp + m + 8 ≤ L.hi)
+    (hf : f BP = UInt64.ofNat bp) (hx : f x = v) (hL : run.span.lo ≤ bp ∧ bp + m + 8 ≤ run.span.hi)
     (hU : bp + m + 8 ≤ UInt64.size) :
-    Runs κ ω L (.store .w64 (.slot BP) (UInt64.ofNat m) (.slot x)) f h f
+    Runs run (.store .w64 (.slot BP) (UInt64.ofNat m) (.slot x)) f h f
       (wr h (bp + m) (natBytes 8 v.toNat)) :=
   Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (b := 8) hL (by omega) hf)) rfl (by
     simp only [eval_slot, hf, hx, ofNat_add_ofNat]; rw [store64_eq])

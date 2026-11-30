@@ -677,18 +677,7 @@ def _root_.Millipede.Exp.Restr : {Γ : List Ty} → {t : Ty} → Exp [] Γ t →
     (∀ x ∈ cs.idxs, W.getD x false = true) ∧ c.Restr (false :: false :: noW W) ∧
       body.Restr (true :: true :: selW cs.idxs 0 W) ∧ k.Restr (true :: W)
 
-/-! ## The setting of a run and the frame of a function -/
-
-/-- How one run of compiled code is judged: the cost model that prices each step, the oracle that
-answers extern calls, and the memory range the code may touch. This is data, fixed for a whole
-run. -/
-structure RunSetting where
-  /-- the cost model that prices each step of the Flat code -/
-  costModel : CostModel
-  /-- the oracle that answers extern calls -/
-  oracle : Oracle
-  /-- the addresses the run may read and write -/
-  span : Span
+/-! ## The frame of a function -/
 
 /-- The frame of a function at one point of its code: the five values that say where its
 variables live. This is data, with no proof among the fields.
@@ -706,6 +695,10 @@ structure FrameShape where
   frameBase : Nat
   /-- the size of the frame in bytes -/
   frameBytes : Nat
+
+/-- The place in this frame where the code of a term writes its value at offset `dest`. -/
+abbrev FrameShape.code (shape : FrameShape) (dest : Nat) : CodePos :=
+  { locations := shape.locations, frameBytes := shape.frameBytes, dest }
 
 /-- The frame of a function whose variables have the types `varTypes` lies in memory as the layout
 invariant says, inside `span` and below `2^64`. This is proof-only evidence: each field is a fact

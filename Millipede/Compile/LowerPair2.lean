@@ -21,7 +21,7 @@ so the array's bytes afterwards represent `vset (vset a i x) j y`.
 namespace Millipede.Flat
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Span}
+variable {run : RunSetting}
 
 theorem fieldOffset_zero (fs : List Shape) : Shape.fieldOffset fs 0 = 0 := by
   cases fs with
@@ -49,20 +49,20 @@ theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : L
     (hf : f BP = UInt64.ofNat bp) (hA : f R = UInt64.ofNat A) (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ S)
     (hl : Lay bp nn Γ ρ S W) (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
-    (hnL : L.lo ≤ bp ∧ bp + nn ≤ L.hi) (hnU : bp + nn ≤ UInt64.size) (hab : Above L.lo S)
+    (hnL : run.span.lo ≤ bp ∧ bp + nn ≤ run.span.hi) (hnU : bp + nn ≤ UInt64.size) (hab : Above run.span.lo S)
     (hRF : R < FR)
     {rest : Stmt} {P : Frame → Heap → Prop}
     (k : ∀ f₃, f₃ BP = f BP → f₃ R = UInt64.ofNat (A + (i.denote env).toNat * sz) →
       (∀ x, x ≠ R → x ≠ RX → f₃ x = f x) → FEnvRel f₃ env ρ S →
-      ∃ f' h', Runs κ ω L rest f₃ h f' h' ∧ P f' h') :
-    ∃ f' h', Runs κ ω L (.seq (atomWord i ρ RX) (.seq (.bin .mul RX (.slot RX)
+      ∃ f' h', Runs run rest f₃ h f' h' ∧ P f' h') :
+    ∃ f' h', Runs run (.seq (atomWord i ρ RX) (.seq (.bin .mul RX (.slot RX)
         (.imm (UInt64.ofNat sz))) (.seq (.bin .add R (.slot R) (.slot RX)) rest))) f h f' h' ∧
       P f' h' := by
-  have hr₁ := atomWord_usize (κ := κ) (ω := ω) i RX hf henv hfe hl hnh hnL hnU hab
+  have hr₁ := atomWord_usize (run := run) i RX hf henv hfe hl hnh hnL hnU hab
   let f₁ := f.set RX (i.denote env)
-  have hr₂ := Runs.bin (κ := κ) (ω := ω) (L := L) .mul RX (.slot RX) (.imm (UInt64.ofNat sz)) f₁ h
+  have hr₂ := Runs.bin (run := run) .mul RX (.slot RX) (.imm (UInt64.ofNat sz)) f₁ h
   let f₂ := f₁.set RX (BinOp.mul.eval ((Operand.slot RX).eval f₁) ((Operand.imm (UInt64.ofNat sz)).eval f₁))
-  have hr₃ := Runs.bin (κ := κ) (ω := ω) (L := L) .add R (.slot R) (.slot RX) f₂ h hRF
+  have hr₃ := Runs.bin (run := run) .add R (.slot R) (.slot RX) f₂ h hRF
   let f₃ := f₂.set R (BinOp.add.eval ((Operand.slot R).eval f₂) ((Operand.slot RX).eval f₂))
   obtain ⟨f', h', hr, hP⟩ := k f₃ (by simp [f₃, f₂, f₁, Frame.set, Ne.symm hRB])
     (by
@@ -82,9 +82,9 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
     (hd : Away bp d (Ty.pair t t).size Γ ρ S)
     (hdn : d + (Ty.pair t t).size ≤ n') (hb : bp + n' ≤ UInt64.size)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hns : (ρ.getD p.root default).isSlot = false) (hbL : L.lo ≤ bp ∧ bp + n' ≤ L.hi)
-    (hab : Above L.lo S) :
-    ∃ f' h', Runs κ ω L (placeRead (.pair2 p i j) ρ d) f h f' h' ∧ f' BP = f BP ∧
+    (hns : (ρ.getD p.root default).isSlot = false) (hbL : run.span.lo ≤ bp ∧ bp + n' ≤ run.span.hi)
+    (hab : Above run.span.lo S) :
+    ∃ f' h', Runs run (placeRead (.pair2 p i j) ρ d) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ (bp + d ≤ a ∧ a < bp + d + (Ty.pair t t).size) →
         h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       Data.reprBytes ((Place.pair2 p i j).get env) (rd h' (bp + d) (Ty.pair t t).size) := by
@@ -110,7 +110,7 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
     Away.place qi hd hl henv hc hL ⟨hok, hi⟩ (Or.inr rfl) h1 h2
   have hdj := disj_of_pt2 fun x h1 h2 =>
     Away.place qj hd hl henv hc hL ⟨hok, hj⟩ (Or.inr rfl) h1 h2
-  obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc hf henv hfe hl
+  obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (run := run) p hc hf henv hfe hl
     hnh.1.1 hL (p.notPair_of_ty hl (arr_not_prod t n)) hbL hb hab
   have hAi0 := placeA_above qi S env (hab.root hl qi)
   have hAj0 := placeA_above qj S env (hab.root hl qj)
@@ -121,7 +121,7 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
   clear hgi hgj
   generalize placeA qi S env = Ai at *
   generalize placeA qj S env = Aj at *
-  have hr₂ := Runs.mov (κ := κ) (ω := ω) (L := L) RB (.slot RA) f₁ h
+  have hr₂ := Runs.mov (run := run) RB (.slot RA) f₁ h
   let f₂ := f₁.set RB ((Operand.slot RA).eval f₁)
   have hb₂ : f₂ BP = UInt64.ofNat bp := by simp [f₂, Frame.set, hb₁, hf]
   have ha₂ : f₂ RA = UInt64.ofNat (placeA p S env) := by simp [f₂, Frame.set, ha₁]
@@ -133,32 +133,32 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
     wr_out (by simp; omega) hx (by simp; omega)
   have hrdj : rd H₄ (Aj) t.size = rd h (Aj) t.size :=
     rd_congr fun x hx => hH₄ _ (by omega) (by omega)
-  obtain ⟨f₆, h₆, hr, hf₆, hh₆⟩ := elemStep_runs (κ := κ) (ω := ω) (P := fun f' h' =>
+  obtain ⟨f₆, h₆, hr, hf₆, hh₆⟩ := elemStep_runs (run := run) (P := fun f' h' =>
       f' BP = UInt64.ofNat bp ∧ h' = H₆) i RA t.size (placeA p S env) (by decide) (by decide)
       hb₂ ha₂ henv (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hnh.1.2.1 hbL hb hab (by decide)
       (fun f₃ hb₃ ha₃ hx₃ hfe₃ => by
     rw [← hAi] at ha₃
     have hB₃ : f₃ RB = UInt64.ofNat (placeA p S env) := (hx₃ RB (by decide) (by decide)).trans hB₂
-    obtain ⟨f₄, hf₄, hr₄⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot RA) (.slot BP) (by decide)
+    obtain ⟨f₄, hf₄, hr₄⟩ := copyB_runs (run := run) (.slot RA) (.slot BP) (by decide)
       (by decide) t.size 0 d (Ai) bp f₃ h ha₃ (hb₃.trans hb₂) (by omega) (by omega)
       (by omega) (by omega) (by omega)
     rw [Nat.add_zero] at hr₄
     have hb₄ : f₄ BP = UInt64.ofNat bp := (hf₄ BP (by decide)).trans (hb₃.trans hb₂)
     have hB₄ : f₄ RB = UInt64.ofNat (placeA p S env) := (hf₄ RB (by decide)).trans hB₃
-    obtain ⟨f₆, h₆, hr₆, hP⟩ := elemStep_runs (κ := κ) (ω := ω) (h := H₄) (P := fun f' h' =>
+    obtain ⟨f₆, h₆, hr₆, hP⟩ := elemStep_runs (run := run) (h := H₄) (P := fun f' h' =>
         f' BP = UInt64.ofNat bp ∧ h' = H₆) j RB t.size (placeA p S env) (by decide)
         (by decide) hb₄ hB₄ (henv.wr_away hl (by omega) _
           (hd.sub (Nat.le_refl _) (by rw [rd_length]; omega)) (by rw [rd_length]; omega))
         (hfe₃.keep hr₄.keep) hl hnh.1.2.2 hbL hb hab (by decide) (fun f₅ hb₅ hB₅ _ _ => by
       rw [← hAj] at hB₅
-      obtain ⟨f₆, hf₆, hr₆⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot RB) (.slot BP) (by decide)
+      obtain ⟨f₆, hf₆, hr₆⟩ := copyB_runs (run := run) (.slot RB) (.slot BP) (by decide)
         (by decide) t.size 0 (d + sndOff t t) (Aj) bp f₅ H₄ hB₅ (hb₅.trans hb₄)
         (by omega) (by omega) (by omega) (by omega) (by omega)
       rw [Nat.add_zero] at hr₆
       exact ⟨f₆, H₆, hr₆, (hf₆ BP (by decide)).trans (hb₅.trans hb₄), rfl⟩)
     exact ⟨f₆, h₆, Runs.seq hr₄ hr₆, hP⟩)
   subst hh₆
-  have hrun : Runs κ ω L (placeRead (.pair2 p i j) ρ d) f h f₆ H₆ :=
+  have hrun : Runs run (placeRead (.pair2 p i j) ρ d) f h f₆ H₆ :=
     Runs.seq hr₁ (Runs.seq hr₂ hr)
   refine ⟨f₆, H₆, hrun, hf₆.trans hf.symm, ?_, ?_⟩
   · intro x hx hn
@@ -185,15 +185,15 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
 /-- Reading `p[i], p[j]`. -/
 theorem msound_read_pair2 {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carrier]
     (p : Place Γ (.arr t n)) (i j : Atom Γ .usize) (hc : p.contig = true) :
-    MSoundAt κ ω (.read (.pair2 p i j)) := by
-  refine .leaf fun L shape d env k f h w c H => ?_
+    MSoundAt run (.read (.pair2 p i j)) := by
+  refine .leaf fun shape d env k f h w c H => ?_
   have hdn := H.dn0; have hd := H.away0; have hb := H.noWrap; have hbL := H.inSpan
   obtain ⟨f', h', hr, hf', hout, hv⟩ :=
-    placeRead_pair2_runs (κ := κ) (ω := ω) (L := L) p i j hc H.lawful H.safe
+    placeRead_pair2_runs (run := run) p i j hc H.lawful H.safe
       ((Place.pair2 p i j).nh_of .read fun i' H' h' => H.hole i' H' h') H.lay hd hdn (by omega) H.bpOk H.envRel
       H.sl.rel (H.sl.ns_of_addr (by simp [Exp.noAddr, Place.root, Place.wordField])) (by omega)
       H.above
-  refine MSim.tick_done H.run hr rfl (by simp [Exp.exec, Tick.cost]) hf' hv ?_
+  refine MSim.tick_done H.notHalted hr rfl (by simp [Exp.exec, Tick.cost]) hf' hv ?_
   intro x hx; unfold Prot InR at hx
   exact hout x (by omega) (by omega)
 
@@ -267,8 +267,8 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hns : (ρ.getD p.root default).isSlot = false) (v : (Ty.pair t t).carrier)
     (hv : Data.reprBytes v (rd h (bp + src) (Ty.pair t t).size))
-    (hbL : L.lo ≤ bp ∧ bp + src + (Ty.pair t t).size ≤ L.hi) (hab : Above L.lo S) :
-    ∃ f' h', Runs κ ω L (placeWrite (.pair2 p i j) ρ src) f h f' h' ∧ f' BP = f BP ∧
+    (hbL : run.span.lo ≤ bp ∧ bp + src + (Ty.pair t t).size ≤ run.span.hi) (hab : Above run.span.lo S) :
+    ∃ f' h', Runs run (placeWrite (.pair2 p i j) ρ src) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ (S.getD p.root default).In p.rootTy a →
         h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       MEnvRel h' bp ((Place.pair2 p i j).set env v) ρ S := by
@@ -294,10 +294,10 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
       ¬ (placeA p S env ≤ x ∧ x < placeA p S env + N * t.size) := by
     intro x _ hn ⟨h1, h2⟩
     exact hn (place_in p hc hL hokp henv hl (extOk_parent_arr p henv hl) ⟨h1, h2⟩)
-  obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc hf henv hfe hl
+  obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (run := run) p hc hf henv hfe hl
     hnh.1.1 hL (p.notPair_of_ty hl (arr_not_prod t N)) (by omega) (by omega) hab
   have hA0 := placeA_above p S env (hab.root hl p)
-  have hr₂ := Runs.mov (κ := κ) (ω := ω) (L := L) RB (.slot RA) f₁ h
+  have hr₂ := Runs.mov (run := run) RB (.slot RA) f₁ h
   let f₂ := f₁.set RB ((Operand.slot RA).eval f₁)
   have hb₂ : f₂ BP = UInt64.ofNat bp := by simp [f₂, Frame.set, hb₁, hf]
   have ha₂ : f₂ RA = UInt64.ofNat (placeA p S env) := by simp [f₂, Frame.set, ha₁]
@@ -318,7 +318,7 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
     wr_out (by simp; omega) hx (by simp; omega)
   have hrdj : rd H₄ (bp + (src + sndOff t t)) t.size = rd h (bp + (src + sndOff t t)) t.size :=
     rd_congr fun x hx => hH₄ _ (by omega) (by omega)
-  obtain ⟨f₆, h₆, hr, hf₆, hh₆⟩ := elemStep_runs (κ := κ) (ω := ω) (L := L) (P := fun f' h' =>
+  obtain ⟨f₆, h₆, hr, hf₆, hh₆⟩ := elemStep_runs (run := run) (P := fun f' h' =>
       f' BP = UInt64.ofNat bp ∧ h' = H₆) i RA t.size (placeA p S env) (by decide) (by decide)
       hb₂ ha₂ henv (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hnh.1.2.1 (by omega) (by omega) hab
         (by decide)
@@ -326,27 +326,27 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
     rw [hAi] at ha₃
     have hB₃ : f₃ RB = UInt64.ofNat (placeA p S env) :=
       (hx₃ RB (by decide) (by decide)).trans hB₂
-    obtain ⟨f₆, h₆, hr₆, hP⟩ := elemStep_runs (κ := κ) (ω := ω) (L := L) (P := fun f' h' =>
+    obtain ⟨f₆, h₆, hr₆, hP⟩ := elemStep_runs (run := run) (P := fun f' h' =>
         f' BP = UInt64.ofNat bp ∧ h' = H₆) j RB t.size (placeA p S env) (by decide)
         (by decide) (hb₃.trans hb₂) hB₃ henv hfe₃ hl hnh.1.2.2 (by omega) (by omega) hab (by decide)
         (fun f₅ hb₅ hB₅ hx₅ _ => by
       rw [hAj] at hB₅
       have ha₅ : f₅ RA = UInt64.ofNat Ai := (hx₅ RA (by decide) (by decide)).trans ha₃
       have hb₅' : f₅ BP = UInt64.ofNat bp := hb₅.trans (hb₃.trans hb₂)
-      obtain ⟨f₄, hf₄, hr₄⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot BP) (.slot RA) (by decide)
+      obtain ⟨f₄, hf₄, hr₄⟩ := copyB_runs (run := run) (.slot BP) (.slot RA) (by decide)
         (by decide) t.size src 0 bp Ai f₅ h hb₅' ha₅ (by omega) (by omega) (Or.inr (by omega))
         (by omega) (by omega)
       rw [Nat.add_zero] at hr₄
       have hb₄ : f₄ BP = UInt64.ofNat bp := (hf₄ BP (by decide)).trans hb₅'
       have hB₄ : f₄ RB = UInt64.ofNat Aj := (hf₄ RB (by decide)).trans hB₅
-      obtain ⟨f₆, hf₆, hr₆⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot BP) (.slot RB) (by decide)
+      obtain ⟨f₆, hf₆, hr₆⟩ := copyB_runs (run := run) (.slot BP) (.slot RB) (by decide)
         (by decide) t.size (src + sndOff t t) 0 bp Aj f₄ H₄ hb₄ hB₄
         (by omega) (by omega) (Or.inr (by omega)) (by omega) (by omega)
       rw [Nat.add_zero] at hr₆
       exact ⟨f₆, H₆, Runs.seq hr₄ hr₆, (hf₆ BP (by decide)).trans hb₄, rfl⟩)
     exact ⟨f₆, h₆, hr₆, hP⟩)
   subst hh₆
-  have hrun : Runs κ ω L (placeWrite (.pair2 p i j) ρ src) f h f₆ H₆ :=
+  have hrun : Runs run (placeWrite (.pair2 p i j) ρ src) f h f₆ H₆ :=
     Runs.seq hr₁ (Runs.seq hr₂ hr)
   refine ⟨f₆, H₆, hrun, hf₆.trans hf.symm, ?_, ?_⟩
   · intro x hx hn
@@ -366,8 +366,8 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
 elements and continues. -/
 theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabited t.carrier]
     (p : Place Γ (.arr t N)) (i j : Atom Γ .usize) (a : Atom Γ (.pair t t)) (k : Exp [] Γ u)
-    (hc : p.contig = true) (ih : MSoundAt κ ω k) : MSoundAt κ ω (.assign (.pair2 p i j) a k) := by
-  refine fun tm L shape d env kk f h w c H => ?_
+    (hc : p.contig = true) (ih : MSoundAt run k) : MSoundAt run (.assign (.pair2 p i j) a k) := by
+  refine fun tm shape d env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
   have hmt := Nat.le_max_left (Ty.pair t t).size k.memNeed
@@ -375,7 +375,7 @@ theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabite
   have hnh := (Place.pair2 p i j).nh_of .write fun i' H' h' => (H.hole i' H' h').2.1
   have hns : (shape.locations.getD p.root default).isSlot = false :=
     H.sl.ns_of_addr (by simp [Exp.noAddr, Place.root, Place.isVarAt, Place.wordField])
-  obtain ⟨f₁, B, hf₁, hBl, hBr, hr₁⟩ := atomTo_runs (κ := κ) (ω := ω) (L := L) a (d := shape.frameBytes) H.lay
+  obtain ⟨f₁, B, hf₁, hBl, hBr, hr₁⟩ := atomTo_runs (run := run) a (d := shape.frameBytes) H.lay
     (H.lay.away (Nat.le_refl _)) (by omega) (by omega) H.bpOk H.envRel H.sl.rel
     (a.noHole fun i' H' h' => (H.hole i' H' h').1)
     (by omega) (by omega) (H.vs.atom a fun i h => by
@@ -386,21 +386,21 @@ theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabite
   have hfb₁ : f₁ BP = UInt64.ofNat shape.frameBase := (hf₁ BP (by decide) (by decide)).trans H.bpOk
   have hB : rd (wr h (shape.frameBase + shape.frameBytes) B) (shape.frameBase + shape.frameBytes) (Ty.pair t t).size = B := by
     have := rd_wr h (shape.frameBase + shape.frameBytes) B (by omega); rwa [hBl] at this
-  obtain ⟨f₂, H₂, hr₂, hb₂, hout₂, henv₂⟩ := placeWrite_pair2_runs (κ := κ) (ω := ω) (L := L) p i j
+  obtain ⟨f₂, H₂, hr₂, hb₂, hout₂, henv₂⟩ := placeWrite_pair2_runs (run := run) p i j
     hc H.lawful.1 H.safe.1 hnh H.lay H.restr.1 (Nat.le_refl _) (by omega) hfb₁ henv₁
     (H.sl.rel.keep hr₁.keep) hns (a.denote env) (by rw [hB]; exact hBr) (by omega) hab
   have hK := ih.app (H.cont H.assignK
     (hb₂.trans hfb₁) henv₂ ((H.sl.rel.keep fun x hx => (hr₂.keep x hx).trans (hr₁.keep x hx)).place_set
       (.pair2 p i j) hns _) H.safe.2) kk
-    (c + (Tick.mem (Place.pair2 p i j).depth (width (.pair t t))).cost κ)
+    (c + (Tick.mem (Place.pair2 p i j).depth (width (.pair t t))).cost run.costModel)
   have hlen := H.lay.length
-  have hcode : lowerM (.assign (.pair2 p i j) a k) tm shape.locations shape.frameBytes d =
+  have hcode : lowerM (.assign (.pair2 p i j) a k) tm (shape.code d) =
       .seq (.tick (.mem (Place.pair2 p i j).depth (width (.pair t t))))
-        (.seq (.seq (atomTo a shape.locations shape.frameBytes) (placeWrite (.pair2 p i j) shape.locations shape.frameBytes)) (lowerM k tm shape.locations shape.frameBytes d)) := by
+        (.seq (.seq (atomTo a shape.locations shape.frameBytes) (placeWrite (.pair2 p i j) shape.locations shape.frameBytes)) (lowerM k tm (shape.code d))) := by
     rw [← assignW_mem _ a shape.locations shape.frameBytes (Or.inl rfl)]; rfl
   rw [hcode]
-  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.run
-    (MSim.runs H.run (Runs.seq hr₁ hr₂) (hb₂.trans (hf₁ BP (by decide) (by decide)))
+  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.notHalted
+    (MSim.runs H.notHalted (Runs.seq hr₁ hr₂) (hb₂.trans (hf₁ BP (by decide) (by decide)))
       (fun x hx => ?_) hK)).of_eq rfl rfl (by simp [Exp.exec, Tick.cost])
   obtain ⟨hx1, hx2, hx3⟩ := hx
   have hxn : x < shape.frameBase + shape.frameBytes := hx1
