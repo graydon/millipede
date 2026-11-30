@@ -58,8 +58,13 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
     rw [hT] at h
     simp only at h
     have hsim := Mod.optimized_sim o t p
-    generalize Mod.optimized o t p = q at h hsim
-    obtain ⟨l, hl, h⟩ := Link.bind_ok h
+    obtain ⟨srcs, hd, h⟩ := Link.bind_ok h
+    obtain ⟨outs, ho, h⟩ := Link.bind_ok h
+    obtain ⟨bs, hb, h⟩ := Link.bind_ok h
+    cases h
+    unfold Mod.driverSplit at hd
+    generalize Mod.optimized o t p = q at hd hsim
+    obtain ⟨l, hl, hd⟩ := Link.bind_ok hd
     unfold Compile.lowerAt at hl
     cases hm : Compile.checks q with
     | false => simp [hm] at hl; cases hl
@@ -67,19 +72,18 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
       simp only [hm, Bool.true_eq_false, ↓reduceIte] at hl
       obtain ⟨fp, hfp, hl⟩ := Link.bind_ok hl
       cases hl
-      obtain ⟨srcs, hs, h⟩ := Link.bind_ok h
-      split at h
-      · rename_i hck
-        split at h
-        · rename_i hlast
-          obtain ⟨outs, ho, h⟩ := Link.bind_ok h
-          obtain ⟨bs, hb, h⟩ := Link.bind_ok h
-          cases h
+      obtain ⟨srcs', hs, hd⟩ := Link.bind_ok hd
+      by_cases hck : Mod.foldCheck ⟨Flat.hoist fp, q.memBytes⟩ (Mod.combined srcs').1
+          (Mod.privatize modOf top o.opt.noInline
+            (Mod.withExtras [] extras ⟨Flat.hoist fp, q.memBytes⟩)).origOf = true
+      · by_cases hlast : srcs'.getLast?.any (·.top.isSome) = true
+        · simp only [hck, hlast, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hd
+          subst hd
           obtain ⟨ρ, cov, hR, hin, hQ⟩ := Mod.foldCheck_spec hck
-          exact ⟨T, srcs, _, ρ, cov, outs, bs, fp, _, rfl, hsim, hm, hfp, hR, hin, hQ, hlast, ho,
+          exact ⟨T, srcs', _, ρ, cov, outs, bs, fp, _, rfl, hsim, hm, hfp, hR, hin, hQ, hlast, ho,
             hb, rfl, rfl⟩
-        · cases h
-      · cases h
+        · simp [hck, hlast, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hd
+      · simp [hck, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hd
 
 /-! ## The image of a run of the backend's passes -/
 

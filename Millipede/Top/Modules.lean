@@ -509,6 +509,23 @@ def Mod.foldCheck (l : Compile.Lowered) (Q : Lin.Prog) (origOf : String → Stri
   Lin.Renum.check Q P fold.num (fun j => decide (j < Q.funs.length) && fold.covered j) &&
     RegAlloc.wfCheck Q
 
+/-- The modules that `compileModular` splits program `p` into for target `t`: it optimises `p`,
+lowers it, adds the functions `extras`, gives each module private copies of the functions of other
+modules that it calls, splits the program with `modOf` and `top`, and refuses the split unless the
+linearized program renumbers into the program the modules make together and the last module holds
+the entry function. -/
+def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : String)
+    (extras : FnTable) (p : Program) (t : Target) : Except String (List Src) := do
+  let q := Mod.optimized o t p
+  let l ← Compile.lowerAt q
+  let cp := Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)
+  let srcs ← Mod.split (cp.modOf modOf) top "program" ⟨"", "", [], []⟩ q.memForm cp.lowered
+  unless Mod.foldCheck l (Mod.combined srcs).1 cp.origOf do
+    throw "modules: the modules' functions do not renumber the program's"
+  unless srcs.getLast?.any (·.top.isSome) do
+    throw "modules: the last module does not hold the entry function"
+  pure srcs
+
 /-- The compiler that compiles program `p` module by module, as the driver does: it runs the Core
 passes of `o`, lowers the program, adds the functions `extras`, gives each module a private copy of
 each function of another module that it calls and that `o` does not keep from the inliner, splits
@@ -518,14 +535,7 @@ holds the entry function, compiles each module and links the objects. -/
 def compileModular (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (p : Program) (t : Target) : Except String ByteArray := do
   let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
-  let q := Mod.optimized o t p
-  let l ← Compile.lowerAt q
-  let cp := Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)
-  let srcs ← Mod.split (cp.modOf modOf) top "program" ⟨"", "", [], []⟩ q.memForm cp.lowered
-  unless Mod.foldCheck l (Mod.combined srcs).1 cp.origOf do
-    throw "modules: the modules' functions do not renumber the program's"
-  unless srcs.getLast?.any (·.top.isSome) do
-    throw "modules: the last module does not hold the entry function"
+  let srcs ← Mod.driverSplit o modOf top extras p t
   let outs ← Mod.compileAll T o srcs
   let bs ← Mod.link T outs
   pure ⟨bs.toArray⟩

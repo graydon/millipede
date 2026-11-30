@@ -13,10 +13,9 @@ theorem `link_sound_compiled` holds for modules that are a split of the optimise
 module states the same conclusion for the source program, which is what a reader of `mp` source
 modules wants.
 
-`Mod.driverSplit` is the front half of `compileModular`: the modules it splits a program into,
-after the checks that `compileModular` runs on them. `compileModular_driverSplit` shows that a
-successful `compileModular` run compiles exactly these modules, and `Mod.driverSplit_spec` shows
-that they are a split (`SplitOf`) of an optimisation of the source program. `link_sound_source`
+`Mod.driverSplit` (Millipede/Top/Modules.lean) is the front half of `compileModular`: the modules
+it splits a program into, after the checks that `compileModular` runs on them. `compileModular`
+compiles exactly these modules, and `Mod.driverSplit_spec` shows that they are a split (`SplitOf`) of an optimisation of the source program. `link_sound_source`
 feeds that split to `link_sound_compiled` and carries its conclusion back to the source program
 through the optimiser's simulation (`SoundFor.of_sim`).
 -/
@@ -24,51 +23,6 @@ through the optimiser's simulation (`SoundFor.of_sim`).
 namespace Millipede
 
 open Millipede.Mod
-
-/-- The modules that `compileModular` splits program `p` into for target `t`: it optimises `p`,
-lowers it, adds the functions `extras`, gives each module private copies of the functions of other
-modules that it calls, splits the program with `modOf` and `top`, and refuses the split unless the
-linearized program renumbers into the program the modules make together and the last module holds
-the entry function. -/
-def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : String)
-    (extras : FnTable) (p : Program) (t : Target) : Except String (List Src) := do
-  let q := Mod.optimized o t p
-  let l ← Compile.lowerAt q
-  let cp := Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)
-  let srcs ← Mod.split (cp.modOf modOf) top "program" ⟨"", "", [], []⟩ q.memForm cp.lowered
-  unless Mod.foldCheck l (Mod.combined srcs).1 cp.origOf do
-    throw "modules: the modules' functions do not renumber the program's"
-  unless srcs.getLast?.any (·.top.isSome) do
-    throw "modules: the last module does not hold the entry function"
-  pure srcs
-
-/-- A successful `compileModular` run compiles and links the modules that `Mod.driverSplit` gives
-for the same arguments. The proof follows the driver's steps one bind at a time. -/
-theorem compileModular_driverSplit {o : Compile.Options} {modOf : String → String}
-    {top : String} {extras : FnTable} {p : Program} {t : Target} {b : ByteArray}
-    (h : compileModular o modOf top extras p t = .ok b) :
-    ∃ T srcs outs bs, Tgt.of? t o = some T ∧ Mod.driverSplit o modOf top extras p t = .ok srcs ∧
-      Mod.compileAll T o srcs = .ok outs ∧ Mod.link T outs = .ok bs ∧ b = ⟨bs.toArray⟩ := by
-  unfold compileModular at h
-  cases hT : Tgt.of? t o with
-  | none => rw [hT] at h; cases h
-  | some T =>
-    rw [hT] at h
-    simp only at h
-    obtain ⟨l, hl, h⟩ := Link.bind_ok h
-    obtain ⟨srcs, hs, h⟩ := Link.bind_ok h
-    split at h
-    · rename_i hck
-      split at h
-      · rename_i hlast
-        obtain ⟨outs, ho, h⟩ := Link.bind_ok h
-        obtain ⟨bs, hb, h⟩ := Link.bind_ok h
-        cases h
-        refine ⟨T, srcs, outs, bs, rfl, ?_, ho, hb, rfl⟩
-        simp only [Mod.driverSplit, hl, bind, Except.bind, hs, hck, hlast]
-        rfl
-      · cases h
-    · cases h
 
 /-- The modules that `Mod.driverSplit` gives for a safe program `p` are a split of a program that
 the optimiser's simulation relates to `p`, namely the optimised program. The proof reads the
@@ -149,8 +103,7 @@ structure LinkFacts (ps : List Part) (T : Part) (o : Compile.Options)
 
 /-- The link theorem from source to executable. Let `p` be a safe source program and let the
 modules `ps`, followed by the module `T` that holds the entry function, be the modules that
-`compileModular` splits `p` into (`Mod.driverSplit`, which a successful `compileModular` run
-compiles by `compileModular_driverSplit`), each compiled on its own. When they are linked into an
+`compileModular` splits `p` into (`Mod.driverSplit`, which `compileModular` compiles), each compiled on its own. When they are linked into an
 x64 Linux ELF file with the facts `LinkFacts` and every open call of an export returns (`hret`),
 the file has the conclusion of `compile_sound` for `p`: it loads, never gets stuck, has `p`'s
 trace, and keeps its stack and each reactor step's instructions within `p`'s bounds.
