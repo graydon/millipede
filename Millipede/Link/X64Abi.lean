@@ -17,7 +17,7 @@ its result words in `rax rdx`, and with memory changed only in its scratch memor
 may write and the stack below the return address.
 
 A signature `Sig` gives the numbers a caller and the linker need: the argument and result words,
-the stack bytes the call may use, the bytes of scratch memory from the region base, the data
+the stack bytes the call may use with its return address, the bytes of scratch memory from the region base, the data
 ranges the callee may write as a function of the argument words, and a bound on the instructions
 the call executes. The bound is a function of the call's entry, the same inputs a meaning reads,
 because a function's running time depends on its input. A meaning `Meaning` is what the call computes at the level of words: from the
@@ -68,7 +68,8 @@ an `&mut` argument lends and the module's own statics. -/
 structure Sig where
   args : Nat
   rets : Nat
-  /-- the bytes below the return address that the call, its callees included, may use -/
+  /-- the bytes of stack that the call, its callees included, may use, counted from the caller's
+  `rsp` before the call, so that the return address is the first 8 of them -/
   stack : Nat
   /-- the bytes of scratch memory from the region base that the call may use -/
   memNeed : Nat
@@ -114,10 +115,10 @@ return are the meaning's. -/
 def Sig.Owned (sg : Sig) (base : UInt64) (args : List UInt64) (a : UInt64) : Prop :=
   Memory.InRange base sg.memNeed a ∨ ∃ r ∈ sg.data args, Memory.InRange r.1 r.2 a
 
-/-- The stack bytes below the return address at `sp` that the call may use. Their contents at
-return are unspecified. -/
+/-- The stack bytes below the return address at `sp` that the call may use, which are its stack
+less the 8 bytes of the return address. Their contents at return are unspecified. -/
 def Sig.Scratch (sg : Sig) (sp a : UInt64) : Prop :=
-  Memory.InRange (sp - UInt64.ofNat sg.stack) sg.stack a
+  Memory.InRange (sp - UInt64.ofNat (sg.stack - 8)) (sg.stack - 8) a
 
 /-- Machine state `s` is at the entry of a call of the code at `m` with signature `sg` and
 argument words `args`. -/
@@ -134,9 +135,9 @@ structure Pre (sg : Sig) (m : UInt64) (args : List UInt64) (s : MState Regs) : P
   retW : ∀ i, i < 8 → s.mem.writable (s.regs.gpr .rsp + UInt64.ofNat i) = true
   /-- the stack bytes do not wrap, and the return address lies below `2^47`, the top of a Linux
   process's user addresses -/
-  top : sg.stack ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47
+  top : sg.stack ≤ (s.regs.gpr .rsp).toNat + 8 ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47
   /-- the ranges `sg.low` of the region base lie below the stack bytes -/
-  low : ∀ r ∈ sg.low (sg.baseOf s.regs args), r.1.toNat + r.2 + sg.stack ≤ (s.regs.gpr .rsp).toNat
+  low : ∀ r ∈ sg.low (sg.baseOf s.regs args), r.1.toNat + r.2 + sg.stack ≤ (s.regs.gpr .rsp).toNat + 8
   /-- the owned and the stack bytes are readable and writable -/
   rw : ∀ a, sg.Owned (sg.baseOf s.regs args) args a ∨ sg.Scratch (s.regs.gpr .rsp) a →
     s.mem.readable a = true ∧ s.mem.writable a = true

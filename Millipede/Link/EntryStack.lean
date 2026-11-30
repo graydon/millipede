@@ -9,13 +9,12 @@ public import Millipede.Link.EntryStart
 # The stack bound of the entry module
 
 A module compiled on its own bounds the stack of each of its functions by its open bound
-`needsOpen`, in which a call of an import counts the stack that the import's contract declares
-and 8 bytes more. The contract of a compiled export declares the export's own open bound, and that
-bound already counts the export's return address in its frame, so each call that crosses into
-another module counts 8 bytes that the program the modules make together does not. This module
-shows that the open bound of a function of the module at position `m` of a link exceeds the bound
-of the same function in the linked program by at most `8 * m` bytes, because every import resolves
-to an export of a module before it.
+`needsOpen`, in which a call of an import counts the stack that the import's contract declares,
+rounded up to whole words. The contract of a compiled export declares the export's own open bound,
+which is a whole number of words and counts the export's return address in its frame, as the
+program the modules make together counts it. This module shows that the open bound of every own
+function of every module of a link is within the bound of the same function in the linked program,
+because every import resolves to an export of a module before it.
 
 The theorem map:
 - `callMax_ren_le` compares the deepest callee of a function with that of its renumbered copy.
@@ -31,12 +30,12 @@ namespace Millipede.Comp.X64
 open Millipede.Mod
 
 /-- The deepest callee of a function's code under the needs `acc` is at most the deepest callee of
-its renumbered code under the needs `acc'` plus `c`, when the need of each callee under `acc` is at
-most the need of its renumbered callee under `acc'` plus `c`. -/
-theorem callMax_ren_le {acc acc' : List Nat} {π : Nat → Nat} {c : Nat} :
+its renumbered code under the needs `acc'`, when the need of each callee under `acc` is at most
+the need of its renumbered callee under `acc'`. -/
+theorem callMax_ren_le {acc acc' : List Nat} {π : Nat → Nat} :
     ∀ code : List Lin.Instr,
-      (∀ g args d, Lin.Instr.call g args d ∈ code → acc.getD g 0 ≤ acc'.getD (π g) 0 + c) →
-      Lin.callMax acc code ≤ Lin.callMax acc' (code.map (Lin.Instr.ren π)) + c
+      (∀ g args d, Lin.Instr.call g args d ∈ code → acc.getD g 0 ≤ acc'.getD (π g) 0) →
+      Lin.callMax acc code ≤ Lin.callMax acc' (code.map (Lin.Instr.ren π))
   | [], _ => Nat.zero_le _
   | i :: is, h => by
     have ih := callMax_ren_le is fun g args d hc => h g args d (List.mem_cons_of_mem _ hc)
@@ -89,26 +88,28 @@ theorem LinkOrder.of_run {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs
   · omega
 
 /-- The open bound of each own function of each module of a link is at most the bound of the same
-function in the program the modules make together, plus 8 bytes for each module before it. The
-modules lie in that program as `Layout` states, its renumbering keeps their order, every module
-reads the frame model `φ`, imports one contract per signature and calls only functions before the
-caller.
+function in the program the modules make together. The modules lie in that program as `Layout`
+states, its renumbering keeps their order, every module reads the frame model `φ`, imports one
+contract per signature, calls only functions before the caller, and has open bounds of whole words
+for its own functions.
 
 The proof is by induction over the modules and then over each module's own functions. An own
 function's bound is its frame plus its deepest callee's bound, as is its copy's in the program. A
 callee that is an own function of the module comes before the caller, so its bound is covered by
 the inner induction. A callee that is an import counts the declared stack of an export of an
-earlier module `m'` and 8 bytes; that stack is the export's own open bound, at most the program's
-bound plus `8 * m'` by the outer induction, and `8 * m' + 8 ≤ 8 * m`. -/
+earlier module `m'` rounded up to whole words; that stack is the export's own open bound, a whole
+number of words, which is at most the program's bound by the outer induction. -/
 theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat}
     (L : Layout ms Q π) (O : LinkOrder ms π) {φ : FrameModel}
     (hφ : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.φ = φ)
     (hshape : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
       imps.length = P.base ∧
-      CallsDownOpen (viewP P.out P.ps) (imps.map (Export.imp P.k))) :
+      CallsDownOpen (viewP P.out P.ps) (imps.map (Export.imp P.k)) ∧
+      ∀ j fn, P.ps.p[j]? = some fn → ∃ w,
+        (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 = 8 * (w + 1)) :
     ∀ m P imps, ms[m]? = some (P, imps) → ∀ j, j < P.ps.p.length →
       (needsOpen φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 ≤
-        (Lin.needs φ Q.funs).getD (π m (P.base + j)) 0 + 8 * m := by
+        (Lin.needs φ Q.funs).getD (π m (P.base + j)) 0 := by
   intro m
   induction m using Nat.strongRecOn with
   | _ m ihm =>
@@ -116,7 +117,7 @@ theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat
   induction j using Nat.strongRecOn with
   | _ j ihj =>
   intro hj
-  obtain ⟨hI, hcd⟩ := hshape m P imps hm
+  obtain ⟨hI, hcd, -⟩ := hshape m P imps hm
   have hI' : (imps.map (Export.imp P.k)).length = P.base := by simp [hI]
   obtain ⟨fn, hfn⟩ : ∃ fn, P.ps.p[j]? = some fn := ⟨_, List.getElem?_eq_getElem hj⟩
   have hfv : (viewP P.out P.ps).funs[P.base + j]? = some fn := (viewP_own _ _ _).trans hfn
@@ -127,12 +128,13 @@ theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat
   simp only [List.getD_eq_getElem?_getD, hO, hQ, Option.getD_some, Lin.fnNeed, Lin.Fn.renN]
   suffices Lin.callMax ((needsOpen φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).take (P.base + j))
       fn.code ≤ Lin.callMax ((Lin.needs φ Q.funs).take (π m (P.base + j)))
-        (fn.code.map (Lin.Instr.ren (π m))) + 8 * m by omega
+        (fn.code.map (Lin.Instr.ren (π m))) by omega
   refine callMax_ren_le _ fun g args d hc => ?_
   have hg : g < P.base + j := hcd (P.base + j) fn (by omega) hfv g args d hc
   simp only [List.getD_eq_getElem?_getD, List.getElem?_take, hg, ite_true]
   rcases Nat.lt_or_ge g P.base with hgb | hgb
-  · -- a call of an import: an export of an earlier module, whose declared stack is its open bound
+  · -- a call of an import: an export of an earlier module, whose declared stack is its open bound,
+    -- a whole number of words
     obtain ⟨e, he⟩ : ∃ e, imps[g]? = some e := ⟨_, List.getElem?_eq_getElem (by omega)⟩
     obtain ⟨m', P', imps', j', fn', hlt, hm', hj', -, rfl, hπ⟩ := L.imp m P imps hm g e he
     have hj'l : j' < P'.ps.p.length := (List.getElem?_eq_some_iff.1 hj').1
@@ -140,9 +142,15 @@ theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat
       (show (imps.map (Export.imp P.k))[g]? = some ((P'.exp imps' j' fn').imp P.k) by simp [he])
     have hrec := ihm m' hlt P' imps' hm' j' hj'l
     have hlt' := O m P imps m' P' imps' j j' hm hm' hj hj'l (.inl hlt)
+    obtain ⟨w, hw⟩ := (hshape m' P' imps' hm').2.2 j' fn' hj'
+    rw [hφ m' P' imps' hm'] at hw
     have hsig : ((P'.exp imps' j' fn').imp P.k).stack =
-        (needsOpen φ (imps'.map (Export.imp P'.k)) (viewP P'.out P'.ps)).getD (P'.base + j') 0 + 8 := by
-      rw [← hφ m' P' imps' hm']; rfl
+        (needsOpen φ (imps'.map (Export.imp P'.k)) (viewP P'.out P'.ps)).getD (P'.base + j') 0 := by
+      have e : (P'.exp imps' j' fn').sig.stack =
+          (needsOpen φ (imps'.map (Export.imp P'.k)) (viewP P'.out P'.ps)).getD (P'.base + j') 0 := by
+        rw [← hφ m' P' imps' hm']; rfl
+      simp only [Export.imp, e, hw]
+      omega
     simp only [List.getD_eq_getElem?_getD] at hstk hrec hsig
     rw [hπ, ite_eq_left hlt', hstk, hsig]
     omega
@@ -155,18 +163,20 @@ theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat
     omega
 
 /-- The open bound of the entry function of the module at position `t` of a link, which holds it,
-is at most the bound of the same function in the program the modules make together plus
-`8 * t` bytes, under the hypotheses of `Layout.needsOpen_le`. -/
+is at most the bound of the same function in the program the modules make together, under the
+hypotheses of `Layout.needsOpen_le`. -/
 theorem Layout.openBound_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat}
     (L : Layout ms Q π) (O : LinkOrder ms π) {φ : FrameModel}
     (hφ : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.φ = φ)
     (hshape : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
       imps.length = P.base ∧
-      CallsDownOpen (viewP P.out P.ps) (imps.map (Export.imp P.k)))
+      CallsDownOpen (viewP P.out P.ps) (imps.map (Export.imp P.k)) ∧
+      ∀ j fn, P.ps.p[j]? = some fn → ∃ w,
+        (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 = 8 * (w + 1))
     {t : Nat} {T : Part} {imps : List Export} (ht : ms[t]? = some (T, imps))
     (M : ModRun (x64Tgt T.o) T.o T.s T.out T.ps) (htop : T.s.top.isSome = true) (mm : Nat) :
     openBound T.k (Compile.x64C T.o) (T.viewM mm) imps (T.viewM mm).main ≤
-      (Lin.needs φ Q.funs).getD (π t (T.base + T.s.fns.length)) 0 + 8 * t := by
+      (Lin.needs φ Q.funs).getD (π t (T.base + T.s.fns.length)) 0 := by
   obtain ⟨fn, hfn⟩ := Part.top_fn M htop
   have h := L.needsOpen_le O hφ hshape t T imps ht T.s.fns.length
     (List.getElem?_eq_some_iff.1 hfn).1

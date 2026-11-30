@@ -15,8 +15,8 @@ side then knows of the last module, which holds the entry function: its open run
 is that program's closed run renumbered, and that program refines the source program in lock
 step. `EntryLin.of_parts` proves these facts from the link's hypotheses, and
 `EntryLin.stackBytes_le` bounds that program's stack by the source program's. The entry function's
-open bound, which the imports' contracts give, is at most that program's bound plus 8 bytes for
-each module before the last, by `SnocLink.openBound_le`.
+open bound, which the imports' contracts give, is at most that program's bound, by
+`SnocLink.openBound_le`.
 
 The machine side is stated as `EntryMachine.Statement`: an entry module of which `EntryLin` holds
 meets `EntrySound`. Millipede/Link/EntryTrace.lean proves it and concludes `link_sound_compiled`,
@@ -91,8 +91,7 @@ theorem EntryLin.stackBytes_le {p : Program} {T : Part} {imps : List Export} {Q 
 /-- The machine side of the entry module's run. An entry module of which `EntryLin` holds,
 entered at its entry function's symbol with a data region of `Q`'s size and a stack that holds the
 entry function's open bound, runs `p` when that bound is within `p`'s: it meets `EntrySound`. The
-open bound is the one that the imports' contracts let the module prove, which counts the return
-address of each call into another module twice. -/
+open bound is the one that the imports' contracts let the module prove. -/
 def EntryMachine.Statement : Prop :=
   ∀ (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) (π : Nat → Nat) (entry : String)
     (sz : Nat), EntryLin p T imps Q π → T.name T.s.fns.length = entry →
@@ -250,16 +249,13 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
 
 /-- The open bound of the entry function of the last module `T` of a link, which holds it, with
 the contracts it imports and any data region, is at most the stack bound of the program the
-modules make together plus 8 bytes for each module before `T`, when the entry function's number
-in that program is the program's entry. A call into another module counts the callee's return
-address twice, once in the callee's frame and once on top of the stack the callee's contract
-declares, and each module before `T` adds at most one such call to a chain of calls. -/
+modules make together, when the entry function's number in that program is the program's entry. -/
 theorem SnocLink.openBound_le {ps : List Part} {T : Part} {o : Compile.Options}
     (S : SnocLink ps T o) (htop : T.s.top.isSome = true)
     (hmain : linkRen (srcsOf (ps ++ [T])) ps.length (T.base + T.s.fns.length) =
       (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).main) (mm : Nat) :
     openBound T.k (Compile.x64C T.o) (T.viewM mm) (topImps ps T) (T.viewM mm).main ≤
-      (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.φ + 8 * ps.length := by
+      (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.φ := by
   have hTo : T.o = o := S.opts T (by simp)
   have h := S.layout.openBound_le (LinkOrder.of_run S.run (partsOf_self _)) (φ := T.φ)
     (fun m P imps hm => by
@@ -269,7 +265,8 @@ theorem SnocLink.openBound_le {ps : List Part} {T : Part} {o : Compile.Options}
       rw [linkMods_get, Option.map_eq_some_iff] at hm
       obtain ⟨P', hP, he⟩ := hm
       cases he
-      exact ⟨by simp, Part.callsDown (S.compiled P (List.mem_of_getElem? hP)).run (by simp) 0⟩)
+      have C := S.compiled P (List.mem_of_getElem? hP)
+      exact ⟨by simp, Part.callsDown C.run (by simp) 0, fun j fn hj => Part.open_words C.sel (by simp) hj⟩)
     (linkMods_last ps T) (S.compiled T (by simp)).run htop mm
   rw [hmain] at h
   exact h

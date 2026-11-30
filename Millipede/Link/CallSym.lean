@@ -22,7 +22,7 @@ of the Lin call's words in that way. A word that the callee does not read is the
 base instead, because the call block does not move it and the caller's region is memory the
 callee may be given. The callee enters the open semantics as `Export.imp`, which
 takes the contract's meaning of those words, its instruction bound as the cost, and its stack
-bytes with the return address as the stack. The statement asks of each callee, in `ImpOk`, what
+rounded up to whole words as the stack. The statement asks of each callee, in `ImpOk`, what
 the caller's relation needs to survive the call. The callee's symbol is the one the call block
 names, its results fit the result registers and number the Lin function's returned words, the
 locations of the argument words it reads are live at its entry, it owns only its memory need from its region base, its
@@ -64,14 +64,49 @@ theorem argWords_getElem {k : Nat} {sg : Sig} {D : UInt64} {vs : List UInt64} {j
 /-- The import that an export of another module is in the open semantics of a module with `k`
 preserved register locations: its meaning of the contract's argument words, its contract's bound
 on instructions less the part `over` that the caller's budget pays as its cost, and its contract's
-stack bytes together with the 8 bytes of its return address as its stack, which is how a Lin
-activation's stack is counted. The meaning and the bound read the region base where the contract
+stack rounded up to whole words, one word at least, as its stack. The contract's stack counts the
+return address, as a Lin activation's stack does, and the rounding makes the open bound of every
+function a whole number of words, which a compiled export declares as its own stack. The meaning and the bound read the region base where the contract
 does. For a compiled export the cost is the clock of the export's own open call, so the open
 clock counts the ticks of every call, as the source's clock does. -/
 def Export.imp (k : Nat) (e : Export) : Imp :=
   ⟨fun ω D vs => e.mean ω (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs),
     fun ω D vs h w => e.sig.cost ω (e.sig.baseOfArgs D (argWords k e.sig D vs))
-      (argWords k e.sig D vs) h w - e.over, e.sig.stack + 8⟩
+      (argWords k e.sig D vs) h w - e.over, 8 * ((e.sig.stack - 1) / 8 + 1)⟩
+
+/-- The stack of an import is a whole number of words. -/
+theorem Export.imp_stack_dvd (k : Nat) (e : Export) : 8 ∣ (e.imp k).stack := ⟨_, rfl⟩
+
+/-- The x64 open bound of every function of a module whose own functions call no C function is a
+whole number of words, when the stack of each import is. -/
+theorem needsOpen_dvd (k c : Nat) {I : List Imp} {P : Lin.Prog} (hI : ∀ im ∈ I, 8 ∣ im.stack)
+    (hcs : ∀ fn ∈ P.funs.drop I.length, ∀ ins ∈ fn.code, ins.cStack = 0) (g : Nat) :
+    8 ∣ (needsOpen (Millipede.X64.φ.words k c) I P).getD g 0 := by
+  rw [List.getD_eq_getElem?_getD]
+  cases hx : (needsOpen (Millipede.X64.φ.words k c) I P)[g]? with
+  | none => exact Nat.dvd_zero 8
+  | some x =>
+    exact needsFrom_dvd _ (fun _ => ⟨_, rfl⟩) _ _
+      (fun f hf ins hi => by rw [hcs f hf ins hi]; exact Nat.dvd_zero 8)
+      (fun y hy => by
+        obtain ⟨im, him, rfl⟩ := List.mem_map.1 hy
+        exact hI im him)
+      x (List.mem_of_getElem? hx)
+
+/-- The x64 open bound of a function of a module that is not an import is one word or more, and a
+whole number of words when the module's own functions call no C function and each import's stack
+is a whole number of words, because the function's frame holds at least the return address. -/
+theorem needsOpen_words (k c : Nat) {I : List Imp} {P : Lin.Prog} (hI : ∀ im ∈ I, 8 ∣ im.stack)
+    (hcs : ∀ fn ∈ P.funs.drop I.length, ∀ ins ∈ fn.code, ins.cStack = 0) {g : Nat} {fn : Lin.Fn}
+    (hle : I.length ≤ g) (hg : P.funs[g]? = some fn) :
+    ∃ w, (needsOpen (Millipede.X64.φ.words k c) I P).getD g 0 = 8 * (w + 1) := by
+  obtain ⟨w, hw⟩ := needsOpen_dvd k c hI hcs g
+  have hge : 8 ≤ (needsOpen (Millipede.X64.φ.words k c) I P).getD g 0 := by
+    rw [List.getD_eq_getElem?_getD, needsOpen_get _ hle hg, Option.getD_some, Lin.fnNeed]
+    have : 8 ≤ (Millipede.X64.φ.words k c).frame fn.frame := by
+      simp only [Millipede.X64.φ, FrameModel.words]; omega
+    omega
+  exact ⟨w - 1, by omega⟩
 
 /-- The meaning and the bound of export `e`, called with its number of argument words, read only
 the bytes it owns, and its meaning writes only those. -/
@@ -336,13 +371,13 @@ theorem callSym : CallSym.Statement := by
   obtain ⟨hc₁, hc₂⟩ := Sel.seqAt_append asmLaws hcode
   obtain ⟨hc₂, hc₃⟩ := Sel.seqAt_append asmLaws hc₂
   obtain ⟨hrunA, -, hpcA, hallA⟩ := Sel.Ops.run_ops (ω := ω) hO asmLaws laws t hc₁ hM.rip hM.wx hst1 hrun1
-  -- the stack: the import's stack and return address fit below the running frame
-  have hdep' : s.depth C.φ P + (e.sig.stack + 8) ≤ (needsOpen C.φ I P).getD (C.root P) 0 := by
+  -- the stack: the import's stack, its return address included, fits below the running frame
+  have hdep' : s.depth C.φ P + 8 * ((e.sig.stack - 1) / 8 + 1) ≤ (needsOpen C.φ I P).getD (C.root P) 0 := by
     have := hdep; simp only [odepth, himp] at this; exact this
   have hdl := hM.depth_le
   have hroom := Sel.matchAt_room hM
   have htop := hM.region.top
-  have hj8 : e.sig.stack + 8 ≤ 8 * j := by omega
+  have hj8 : e.sig.stack ≤ 8 * j := by omega
   obtain ⟨ag, hag, hspec⟩ := hok.holds
   have hag' : f.refAddr σ a (.sym (Sel.fnSym g)) = some ag := hag
   -- the transfer
@@ -369,7 +404,7 @@ theorem callSym : CallSym.Statement := by
     intro i h hrd
     have hi6 : i < 6 := by simp [vs, argWords_length] at h; have := hfits.1; omega
     have hil : i < e.sig.args := by simpa [vs, argWords_length] using h
-    rw [argWords_getElem, if_pos hrd, hg2 _ (argReg_ne_rsp i), ← stub_reg hi6]
+    rw [argWords_getElem, ite_eq_left hrd, hg2 _ (argReg_ne_rsp i), ← stub_reg hi6]
     have hlive := hok.reads i hil hrd
     have hq := hcov s.fn fn s.pc g args d hM.hfn hi _ hlive
     have := hargv1 (Compile.x64Args.getD i 0) (by simp only [List.length_drop, conv_k]; omega)
@@ -386,10 +421,12 @@ theorem callSym : CallSym.Statement := by
     have := hin y hy
     simp [Lin.inDataN] at this; omega
   have hscr : ∀ y, e.sig.Scratch (t₂.regs.gpr .rsp) y →
-      y.toNat = lo + (8 * (j - 1) - e.sig.stack) + (y - (t₂.regs.gpr .rsp - UInt64.ofNat e.sig.stack)).toNat ∧
-      (y - (t₂.regs.gpr .rsp - UInt64.ofNat e.sig.stack)).toNat < e.sig.stack := by
+      y.toNat = lo + (8 * (j - 1) - (e.sig.stack - 8)) +
+        (y - (t₂.regs.gpr .rsp - UInt64.ofNat (e.sig.stack - 8))).toNat ∧
+      (y - (t₂.regs.gpr .rsp - UInt64.ofNat (e.sig.stack - 8))).toNat < e.sig.stack - 8 := by
     intro y hy
-    have hb : (t₂.regs.gpr .rsp - UInt64.ofNat e.sig.stack).toNat = lo + (8 * (j - 1) - e.sig.stack) := by
+    have hb : (t₂.regs.gpr .rsp - UInt64.ofNat (e.sig.stack - 8)).toNat =
+        lo + (8 * (j - 1) - (e.sig.stack - 8)) := by
       rw [hsp2, UInt64.toNat_sub_of_le, hwaj1]
       · simp; omega
       · rw [UInt64.le_iff_toNat_le, hwaj1]; simp; omega
@@ -422,8 +459,8 @@ theorem callSym : CallSym.Statement := by
           simp only [Memory.readable, Memory.permAt, Memory.page] at this ⊢
           rw [hF.1, hF.2.1]; exact this
         · obtain ⟨h1, h2⟩ := hscr y hy
-          rw [eq_ofNat (a := y) (x := lo + ((8 * (j - 1) - e.sig.stack) + (y - (t₂.regs.gpr .rsp -
-            UInt64.ofNat e.sig.stack)).toNat)) (by omega)]
+          rw [eq_ofNat (a := y) (x := lo + ((8 * (j - 1) - (e.sig.stack - 8)) + (y - (t₂.regs.gpr .rsp -
+            UInt64.ofNat (e.sig.stack - 8))).toNat)) (by omega)]
           exact hR2.rw _ (by omega)
       apart := fun y hy ho => by
         rw [hbaseOf] at ho
@@ -448,7 +485,8 @@ theorem callSym : CallSym.Statement := by
     rw [UInt64.toNat_sub_of_le, hwaj, wa_toNat (by omega)]
     · omega
     · rw [UInt64.le_iff_toNat_le, hwaj, wa_toNat (by omega)]; omega
-  have hQ : ∀ x : MState Regs, (Sel.wa lo j - x.regs.gpr .rsp).toNat ≤ e.sig.stack + 8 → Q x :=
+  have hQ : ∀ x : MState Regs, (Sel.wa lo j - x.regs.gpr .rsp).toNat ≤ 8 * ((e.sig.stack - 1) / 8 + 1) →
+      Q x :=
     fun x hx => by
       have := toNat_sub_le (Sel.wa lo N) (Sel.wa lo j) (x.regs.gpr .rsp)
       show _ ≤ _; omega

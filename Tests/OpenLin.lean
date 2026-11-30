@@ -114,16 +114,23 @@ def openMax (I : List Imp) : Nat := maxOver (ostep κt Dt prog I ωt) (odepth φ
 -- A seeded bug: `inc` declared one byte short makes the closed run exceed the open bound.
 #guard closedMax > (needsOpen φt [linImp prog 0 (need 0 - 1)] prog).getD 2 0
 
-/-- The imports of `top` as a link of three modules declares them: `inc` alone, then `two` with
-`inc` imported, each with its own open bound as its declared stack and its return address on top,
-as `Export.imp` counts a compiled export. -/
-def asExports : List Imp :=
-  [linImp prog 0 (need 0 + 8),
-    linImp prog 1 ((needsOpen φt [linImp prog 0 (need 0 + 8)] prog).getD 1 0 + 8)]
+/-- The stack that `Export.imp` counts for a contract that declares `n` bytes: `n` rounded up to
+whole words, one word at least. -/
+def impStack (n : Nat) : Nat := 8 * ((n - 1) / 8 + 1)
 
--- Each call into another module counts the callee's return address twice, so `top`'s open bound
--- is 16 bytes over the program's: 8 bytes for each module before `top`, which is what
--- `SnocLink.openBound_le` allows, and the bound is not the program's.
-#guard (needsOpen φt asExports prog).getD 2 0 == need 2 + 16
+/-- The imports of `top` as a link of three modules declares them: `inc` alone, then `two` with
+`inc` imported, each with its own open bound as its declared stack, as `Export.imp` counts a
+compiled export, and with `extra` bytes more on each, which a correct count leaves at 0. -/
+def asExports (extra : Nat := 0) : List Imp :=
+  [linImp prog 0 (impStack (need 0) + extra),
+    linImp prog 1 (impStack ((needsOpen φt [linImp prog 0 (impStack (need 0) + extra)] prog).getD 1 0) +
+      extra)]
+
+-- A contract's stack counts the callee's return address once, as the callee's frame does, so
+-- `top`'s open bound is the program's, as `SnocLink.openBound_le` states.
+#guard (needsOpen φt (asExports) prog).getD 2 0 == need 2
+-- A seeded bug: counting the return address again on top of each declared stack makes the bound
+-- larger than the program's.
+#guard (needsOpen φt (asExports 8) prog).getD 2 0 != need 2
 
 end Millipede.Tests.OpenLin

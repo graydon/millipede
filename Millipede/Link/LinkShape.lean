@@ -138,7 +138,7 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI :
         have hst := (P.sig_stack hI hj).1
         simp only [Part.exp]
         rw [hst, Lin.fnNeed]
-        exact Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _)
+        exact Nat.le_add_right _ _
       fit := fun sg' h => by
         rw [hsame sg' h, hfr, hrets]; exact ⟨Part.frame_lt C.sel hj, hr2⟩
       entryLive := fun sg' h x hx => by

@@ -26,23 +26,6 @@ a theorem proves it or when it is listed here.
   the condition as a whole iteration. Checked after every step of four runs by `#guard`
   in Tests/HttpdAmplify.lean, which stay within 10,000 steps per byte moved and 10,000 per call,
   the kernel's declared work included.
-- That a call into another module needs no stack beyond the linked program's bound.
-  `Comp.X64.Export.imp` (Millipede/Link/CallSym.lean) counts an import's stack as its contract's
-  stack plus 8 bytes, because `Spec`'s precondition asks for the contract's stack bytes below the
-  return address, while a compiled export's contract declares its open bound, whose frame already
-  holds the return address. So `Comp.X64.link_sound_compiled` asks for the linked program's bound
-  plus 8 bytes for each module before the entry module, both in the stack (`hsz`) and within the
-  source program's bound (`hpad`), and `Comp.X64.SnocLink.openBound_le` (Millipede/Link/LinkEntry.lean)
-  proves the entry function's open bound within that; Tests/OpenLin.lean shows a three-module link
-  that needs all 16 bytes. Without `hpad` the statement would be false: an import that meets its
-  contract may use its declared stack, which is 8 bytes over its function's bound in the linked
-  program for each module crossed below it. The fix is to make `Spec`'s scratch bytes the
-  contract's stack less the return address and to drop the 8 bytes from `Export.imp`; then
-  `Layout.needsOpen_le` (Millipede/Link/EntryStack.lean) holds with no extra bytes and `hpad`
-  follows from `Comp.X64.EntryLin.stackBytes_le`. The fix needs every
-  declared stack to be a whole number of words, so that the export's stack region in
-  `Comp.X64.Part.moduleSound`, which is whole words, fits the scratch bytes exactly; a C function's
-  declared stack in an `ext` instruction is any number of bytes.
 - That compiled programs meet the two hypotheses of `X64.abi_align` (Millipede/Target/X64/AbiAlign.lean),
   that every called function that makes a call contains `ret` and that the bottom activation has the
   parity `X64.BotParity` gives (`main` without `ret`, a function entered from outside with `ret`), is

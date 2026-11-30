@@ -219,13 +219,14 @@ theorem viewP_own (out : Mod.Out) (ps : Mod.Passes) (j : Nat) :
 
 /-- An export's stack is its frame plus the largest stack of its callees, where the stack of a
 function of the module is the one computed before it and the stack of an import is the stack
-its contract declares together with its return address. -/
+its contract declares, rounded up to whole words and one word at least. -/
 theorem Part.sig_stack (P : Part) {imps : List Export} (hI : imps.length = P.base) {j : Nat}
     {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) :
     (P.sig (imps.map (Export.imp P.k)) j fn).stack =
       Lin.fnNeed P.φ ((needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).take (P.base + j)) fn ∧
     ∀ g e, imps[g]? = some e →
-      (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD g 0 = e.sig.stack + 8 := by
+      (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD g 0 =
+        8 * ((e.sig.stack - 1) / 8 + 1) := by
   refine ⟨?_, fun g e he => ?_⟩
   · have h := needsOpen_get P.φ (I := imps.map (Export.imp P.k)) (P := viewP P.out P.ps)
       (g := P.base + j) (by simp [hI]) (by rw [viewP_own]; exact hj)
@@ -335,12 +336,19 @@ structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop whe
     (Flat.BP, k + Compile.x64Args.getD (e.sig.args - 1) 0) ∈ sg.entry
   reads : ∀ sg, out.imports[g]? = some sg → ∀ j, j < e.sig.args → e.sig.reads j = true →
     k + Compile.x64Args.getD j 0 ∈ sg.live
-  stack : ∀ sg, out.imports[g]? = some sg → (Millipede.X64.φ.words k c).frame sg.frame ≤ e.sig.stack + 8
+  stack : ∀ sg, out.imports[g]? = some sg → (Millipede.X64.φ.words k c).frame sg.frame ≤ e.sig.stack
   fit : ∀ sg, out.imports[g]? = some sg → sg.frame < 2 ^ 24 ∧ sg.rets ≤ 2
   entryLive : ∀ sg, out.imports[g]? = some sg → ∀ x ∈ sg.live, k ≤ x ∧ x < k + c
   overLe : ∀ ω b vs h w, e.over ≤ e.sig.cost ω b vs h w
   pot : ∀ sg, out.imports[g]? = some sg → ∀ v, sg.pot = some v →
     (Sel.CallOps.resFuel sg.rets : Int) + e.over ≤ 1 + min k sg.frame + v + sg.rets
+
+/-- The stack that the open semantics counts for an import that can stand for a signature covers
+the frame of the signature's stub. -/
+theorem ImpShape.stack_imp {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export}
+    (h : ImpShape k c out g e) {sg : Mod.Sig} (hsg : out.imports[g]? = some sg) :
+    (Millipede.X64.φ.words k c).frame sg.frame ≤ (e.imp k).stack :=
+  Nat.le_trans (h.stack sg hsg) (by simp only [Export.imp]; omega)
 
 /-- The functions of compiled module `P` meet the contract with their open Lin meanings under the
 imports `imps`: each exported function, called by the System V call at its symbol in a context

@@ -11,8 +11,8 @@ public import Millipede.Target.X64.AbiFoot
 
 A caller outside the program calls a function of the selected program by the System V call. The
 entry state that the contract's `Pre` describes is then an entry of the run that
-`Millipede.X64.call_ext_foot` simulates, with a stack region that starts the function's stack need
-below `rsp` and ends after the return address. The end of that run gives the contract's `Post`,
+`Millipede.X64.call_ext_foot` simulates, with a stack region of the function's stack need, a whole
+number of words, that ends after the return address. The end of that run gives the contract's `Post`,
 so each function of a program compiled as a whole meets the contract, as `selectAbi` proves.
 -/
 
@@ -22,23 +22,33 @@ open Millipede.X64 (Reg Regs)
 
 /-! ## Stack needs are whole words -/
 
+/-- Code that x64 selects on Linux has no call of a C function, because the platform refuses them,
+so every instruction of it declares no C stack. -/
+theorem cStack_of_selCode {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String}
+    {Ps P : Lin.Prog} {i : Nat} {fn : Lin.Fn} {pc0 : Nat} {code : List Lin.Instr}
+    {bs : List (List Millipede.X64.SI)} {ds : List (String × List UInt8)}
+    (h : Sel.selCode (Millipede.X64.selector k c mb lvo {} ms Ps) P i fn pc0 code = .ok (bs, ds)) :
+    ∀ ins ∈ code, ins.cStack = 0 := by
+  intro ins hins
+  obtain ⟨pc, hpc⟩ := List.mem_iff_getElem?.1 hins
+  obtain ⟨_, _, _, hi, _⟩ := (Sel.selCode_spec code pc0 _ _ h).2 pc ins hpc
+  cases ins with
+  | ext sym nr x args cs =>
+    obtain ⟨rfl, -⟩ := Millipede.X64.selInstr_ext (pl := {}) rfl hi
+    rfl
+  | _ => rfl
+
 /-- An accepted x64 selection on Linux has no call of a C function, so every instruction of the
 program declares no C stack. -/
 theorem cStack_of_select {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog}
     {A : Asm.Prog Millipede.X64.arch} (hA : Millipede.X64.select k c P mb = .ok A) :
     ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0 := by
-  intro fn hfn ins hins
+  intro fn hfn
   obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hfn
-  obtain ⟨pc, hpc⟩ := List.mem_iff_getElem?.1 hins
   obtain ⟨-, -, -, hf, -⟩ := Sel.select_spec (Millipede.X64.select_ok hA)
   obtain ⟨f, -, hsf⟩ := hf g fn hg
   obtain ⟨d, hc, -⟩ := hsf.code
-  obtain ⟨_, _, _, hi, _⟩ := (Sel.selCode_spec fn.code 0 _ _ hc).2 pc ins hpc
-  cases ins with
-  | ext sym nr x args cs =>
-    obtain ⟨rfl, -⟩ := Millipede.X64.selInstr_ext (k := k) (c := c) (mb := mb) (pl := {}) rfl hi
-    rfl
-  | _ => rfl
+  exact cStack_of_selCode hc
 
 theorem callMax_dvd (acc : List Nat) (h : ∀ x ∈ acc, 8 ∣ x) :
     ∀ code : List Lin.Instr, (∀ ins ∈ code, 8 ∣ ins.cStack) → 8 ∣ Lin.callMax acc code
@@ -104,36 +114,35 @@ theorem sub_ofNat_lo {sp : UInt64} {S i : Nat} (hS : S ≤ sp.toNat) :
   simp only [UInt64.toNat_sub, UInt64.toNat_ofNat']
   omega
 
-/-- The entry state of a call of function `g` with any signature `sg` is an `ExtEntry` state with
-the stack region of `sg.stack / 8 + 1` words that ends after the return address, when the call owns
-the data region at `D` and that region lies below the call's stack bytes. -/
-theorem extEntry_of_pre {sg : Sig} {g : Nat} {D a : UInt64} (hD : σ Sel.memSym = some D)
-    {args : List UInt64} {s : MState Regs}
+/-- The entry state of a call of function `g` with a signature `sg` whose stack is `w + 1` words
+is an `ExtEntry` state with the stack region of those words, which ends after the return address,
+when the call owns the data region at `D` and that region lies below the call's stack bytes. -/
+theorem extEntry_of_pre {sg : Sig} {w g : Nat} (hw : sg.stack = 8 * (w + 1)) {D a : UInt64}
+    (hD : σ Sel.memSym = some D) {args : List UInt64} {s : MState Regs}
     (hC : A.Loaded σ s.mem ∧ s.mem.WxorX) (ha : σ (Sel.fnSym g) = some a) (hp : Pre sg a args s)
     (hown : ∀ i, i < P.mem → sg.Owned (sg.baseOf s.regs args) args (D + UInt64.ofNat i))
-    (hlow : D.toNat + P.mem + sg.stack ≤ (s.regs.gpr .rsp).toNat) :
-    Millipede.X64.ExtEntry k c mb P A σ ((s.regs.gpr .rsp).toNat - 8 * (sg.stack / 8))
-      (sg.stack / 8 + 1) g s := by
+    (hlow : D.toNat + P.mem + sg.stack ≤ (s.regs.gpr .rsp).toNat + 8) :
+    Millipede.X64.ExtEntry k c mb P A σ ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) g s := by
   have htop := hp.top
-  have h8 : 8 * (sg.stack / 8) ≤ sg.stack := Nat.mul_div_le _ _
   have hsp := (s.regs.gpr .rsp).toNat_lt
+  have hS : sg.stack - 8 = 8 * w := by omega
   refine ⟨hC.1, hC.2, by rw [hp.pc]; exact ha, ?_, ⟨fun i hi => ?_, by omega⟩, ?_, hp.running⟩
   · apply UInt64.toNat_inj.mp
     simp only [Sel.wa, UInt64.toNat_ofNat']
     rw [Nat.mod_eq_of_lt (by omega)]
     omega
-  · by_cases hiS : i < 8 * (sg.stack / 8)
-    · refine hp.rw _ (Or.inr ?_)
-      simp only [Sig.Scratch, Memory.InRange]
-      rw [show (s.regs.gpr .rsp).toNat - 8 * (sg.stack / 8) + i =
-          (s.regs.gpr .rsp).toNat - sg.stack + (sg.stack - 8 * (sg.stack / 8) + i) by omega,
-        sub_ofNat_lo htop.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
-      omega
-    · have he : UInt64.ofNat ((s.regs.gpr .rsp).toNat - 8 * (sg.stack / 8) + i) =
-          s.regs.gpr .rsp + UInt64.ofNat (i - 8 * (sg.stack / 8)) := by
+  · by_cases hiS : i < 8 * w
+    · -- a byte below the return address is a stack byte of the call
+      refine hp.rw _ (Or.inr ?_)
+      simp only [Sig.Scratch, Memory.InRange, hS]
+      rw [sub_ofNat_lo (by omega), UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+      exact hiS
+    · -- a byte of the return address
+      have he : UInt64.ofNat ((s.regs.gpr .rsp).toNat - 8 * w + i) =
+          s.regs.gpr .rsp + UInt64.ofNat (i - 8 * w) := by
         apply UInt64.toNat_inj.mp
         simp only [UInt64.toNat_add, UInt64.toNat_ofNat']
-        rw [Nat.mod_eq_of_lt (a := i - 8 * (sg.stack / 8)) (by omega)]
+        rw [Nat.mod_eq_of_lt (a := i - 8 * w) (by omega)]
         congr 1; omega
       obtain ⟨ra, hra⟩ := hp.ret
       simp only [Memory.readWord, Option.map_eq_some_iff] at hra
@@ -146,28 +155,32 @@ theorem extEntry_of_pre {sg : Sig} {g : Nat} {D a : UInt64} (hD : σ Sel.memSym 
     obtain ⟨h1, h2⟩ := hp.rw (D + UInt64.ofNat i) (Or.inl (hown i hi))
     exact ⟨h1, h2, by rw [hbase]; rfl⟩
 
+/-- The stack need of a function of a program without calls of C functions is one word or more,
+and a whole number of words, because its frame holds at least the return address. -/
+theorem needOf_words (hcs : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0) {g : Nat} {fn : Lin.Fn}
+    (hg : P.funs[g]? = some fn) : ∃ w, needOf k c P g = 8 * (w + 1) := by
+  obtain ⟨w, hw⟩ := needs_dvd k c P hcs g
+  have h := Lin.needs_get (Millipede.X64.φ.words k c) P.funs g fn hg
+  have hge : 8 ≤ needOf k c P g := by
+    simp only [needOf, List.getD_eq_getElem?_getD, h, Option.getD_some, Lin.fnNeed]
+    have : 8 ≤ (Millipede.X64.φ.words k c).frame fn.frame := by
+      simp only [Millipede.X64.φ, FrameModel.words]; omega
+    omega
+  exact ⟨w - 1, by simp only [needOf] at hw hge ⊢; omega⟩
+
 /-- The entry state of a call of function `g` under signature `linSig` is an `ExtEntry` state
-with the stack region of `needOf g / 8 + 1` words from `needOf g` bytes below `rsp`, when the
-program calls no C function. -/
-theorem extEntry_of_linSig (hcs : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0)
-    {g : Nat} {fn : Lin.Fn} {D a : UInt64} (hD : σ Sel.memSym = some D)
-    {q : Nat} {cost : Cost} {args : List UInt64} {s : MState Regs}
+with the stack region of `g`'s stack need, `w + 1` words, which ends after the return address. -/
+theorem extEntry_of_linSig {g w : Nat} (hw : needOf k c P g = 8 * (w + 1)) {fn : Lin.Fn} {D a : UInt64}
+    (hD : σ Sel.memSym = some D) {q : Nat} {cost : Cost} {args : List UInt64} {s : MState Regs}
     (hC : A.Loaded σ s.mem ∧ s.mem.WxorX) (ha : σ (Sel.fnSym g) = some a)
     (hp : Pre (linSig k c P fn g q D cost) a args s) :
-    Millipede.X64.ExtEntry k c mb P A σ ((s.regs.gpr .rsp).toNat - needOf k c P g)
-      (needOf k c P g / 8 + 1) g s := by
-  obtain ⟨w, hw⟩ := needs_dvd k c P hcs g
-  have h := extEntry_of_pre (k := k) (c := c) (mb := mb) hD hC ha hp (fun i hi => by
+    Millipede.X64.ExtEntry k c mb P A σ ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) g s :=
+  extEntry_of_pre (k := k) (c := c) (mb := mb) hw hD hC ha hp (fun i hi => by
       refine Or.inr ⟨(D, P.mem), by simp [linSig], ?_⟩
       simp only [Memory.InRange]
       rw [show D + UInt64.ofNat i - D = UInt64.ofNat i by grind, UInt64.toNat_ofNat']
       exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hi)
     (by have := hp.low (D, P.mem) (by simp [linSig]); simpa [linSig] using this)
-  have e : needOf k c P g = 8 * w := hw
-  simp only [linSig] at h
-  simp only [needOf] at e ⊢
-  rw [e] at h ⊢
-  rwa [show 8 * w / 8 = w by omega] at h ⊢
 
 end Entry
 
@@ -183,7 +196,7 @@ theorem savedRegs_eq : savedRegs = (List.range Millipede.X64.maxK).map Millipede
 
 /-- The top of the stack region of `extEntry_of_pre` is the caller's `rsp` before the call. -/
 theorem wa_top {sp : UInt64} {w : Nat} (h : 8 * w ≤ sp.toNat) (h' : sp.toNat + 8 ≤ 2 ^ 47) :
-    Sel.wa (sp.toNat - 8 * w) (8 * w / 8 + 1) = sp + 8 := by
+    Sel.wa (sp.toNat - 8 * w) (w + 1) = sp + 8 := by
   apply UInt64.toNat_inj.mp
   simp only [Sel.wa, UInt64.toNat_ofNat', UInt64.toNat_add]
   have := sp.toNat_lt
@@ -207,11 +220,12 @@ theorem selectAbi : SelectAbi.Statement := by
   intro σ D a q hD ha' hq hq6 hEA ω args s o clk hctx hp hR
   obtain ⟨f, hargs, n, s₁, hrun, hclk, hmem, hwo, hend⟩ := hR
   have hcs := cStack_of_select hA
-  obtain ⟨w, hw⟩ := needs_dvd k c P' hcs g
-  have hE := extEntry_of_linSig (mb := mb) hcs hD hctx ha' hp
+  obtain ⟨w, hw⟩ := needOf_words hcs hg
+  have hw' : (Lin.needs (Millipede.X64.φ.words k c) P'.funs).getD g 0 = 8 * (w + 1) := hw
+  have hE := extEntry_of_linSig (mb := mb) hw hD hctx ha' hp
   have htop : 8 * w ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47 := by
-    have := hp.top; simp only [linSig] at this; rwa [hw] at this
-  rw [show needOf k c P' g = 8 * w from hw] at hE
+    have := hp.top; simp only [linSig] at this; rw [hw'] at this
+    omega
   -- the frame agrees with the argument registers on the locations live at the entry
   have hfr : ∀ x, RegAlloc.Live.liveIn (RegAlloc.Live.of P') g 0 x = true →
       x < k + c ∧ f x = s.regs.gpr (Millipede.X64.loc k x) := by
@@ -227,7 +241,7 @@ theorem selectAbi : SelectAbi.Statement := by
   have hrun' : (Lin.sem Millipede.X64.κ ((Millipede.X64.conv k c mb).base σ) P').run ω
       ⟨g, 0, f, [], s.mem.bytes, s.world, 0⟩ n = some s₁ := by rw [hbase]; exact hrun
   obtain ⟨e, t, hrt, hcost, hall, hend', hfoot⟩ := Millipede.X64.call_ext_foot (κ := Millipede.X64.κ)
-    ha hk (.of_select hA) hwf (Millipede.X64.select_code hA) hb hg (by rw [hw]; omega) hv hE hfr hrun'
+    ha hk (.of_select hA) hwf (Millipede.X64.select_code hA) hb hg (by rw [hw']; omega) hv hE hfr hrun'
     (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩) 0
   have hwa := wa_top htop.1 htop.2
   have hrt : msem.run ω (s, 0) e = some t := hrt
@@ -238,7 +252,7 @@ theorem selectAbi : SelectAbi.Statement := by
   · obtain ⟨t', ht'⟩ := Option.isSome_iff_exists.1
       (Sem.run_isSome_of_le (S := msem) (ω := ω) (s := (s, 0)) hi (by rw [hrt]; rfl))
     refine ⟨t', ht', ?_⟩
-    have hb' : (Sel.wa ((s.regs.gpr .rsp).toNat - 8 * w) (8 * w / 8 + 1) - t'.1.regs.gpr .rsp).toNat ≤
+    have hb' : (Sel.wa ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) - t'.1.regs.gpr .rsp).toNat ≤
         (Lin.needs (Millipede.X64.φ.words k c) P'.funs).getD g 0 + 0 :=
       hall i hi t' ht'
     rw [hwa] at hb'
@@ -288,7 +302,7 @@ theorem selectAbi : SelectAbi.Statement := by
         have hsp := (s.regs.gpr .rsp).toNat_lt
         have hx := x.toNat_lt
         simp only [UInt64.toNat_sub, UInt64.toNat_ofNat']
-        rw [Nat.mod_eq_of_lt (a := 8 * w) (by omega)]
+        rw [Nat.mod_eq_of_lt (a := 8 * (w + 1) - 8) (by omega)]
         omega
 
 /-- Each function of a program compiled as a whole meets the contract with the meaning of its Lin

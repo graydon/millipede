@@ -143,7 +143,7 @@ theorem EntryCtx.estart {T : Part} {imps : List Export} {M : Nat} {σ : String �
     (fun g sg im hsg him => by
       obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp T.k = im := by
         simpa [List.getElem?_map] using him
-      exact (E.shape g e he).stack sg hsg) (T.viewM M).main
+      exact (E.shape g e he).stack_imp hsg) (T.viewM M).main
   have hroom := E.room
   have hsN : (T.viewM M).stackBytes (φ.words T.k (Compile.x64C T.o)) ≤ 8 * N := by
     exact Nat.le_trans hneed (Nat.le_trans hroom hN)

@@ -36,23 +36,60 @@ theorem Part.symAt_fnSym (P : Part) (σ : String → Option UInt64) (b : UInt64)
     P.symAt σ b (Sel.fnSym g) = σ (fwdOf P.s P.out (Sel.fnSym g)) := by
   simp [Part.symAt, fnSym_ne_memSym]
 
-/-- The stack region of an export's entry: the words of its stack bytes below the caller's `rsp`,
-and the return address. -/
-abbrev Part.loOf (sg : Sig) (sp : UInt64) : Nat := sp.toNat - 8 * (sg.stack / 8)
+/-- The own functions of a compiled module call no C function, because the selector refuses such
+calls on Linux. -/
+theorem Part.cStack_own {P : Part} (hs : P.Selected) {j : Nat} {fn : Lin.Fn}
+    (hj : P.ps.p[j]? = some fn) : ∀ ins ∈ fn.code, ins.cStack = 0 := by
+  have hl : P.sel.length = P.ps.p.length := (length_mapM_ok hs).trans List.length_zipIdx
+  obtain ⟨r, hr⟩ : ∃ r, P.sel[j]? = some r := ⟨_, List.getElem?_eq_getElem (by
+    have := (List.getElem?_eq_some_iff.1 hj).1; omega)⟩
+  obtain ⟨x, hx, hf⟩ := mapM_ok_get hs j r hr
+  simp only [List.getElem?_zipIdx, hj, Option.map_some, Option.some.injEq] at hx
+  subst hx
+  -- the module's selection of the function is the view's, whose instructions refuse C calls
+  have hf' : Sel.selFn (P.selV 0) (P.viewM 0) (P.base + j) fn = .ok r := by
+    rw [Part.selFn_own P 0 hj]; exact hf
+  unfold Sel.selFn at hf'
+  split at hf'
+  · simp only [bind, Except.bind] at hf'
+    split at hf'
+    · cases hf'
+    · rename_i q hq
+      exact cStack_of_selCode hq
+  · cases hf'
+
+/-- The open bound of an own function of a compiled module is one word or more and a whole number
+of words, under any imports whose number is the module's. -/
+theorem Part.open_words {P : Part} (hs : P.Selected) {imps : List Export} (hI : imps.length = P.base)
+    {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) :
+    ∃ w, (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 =
+      8 * (w + 1) := by
+  have hdrop : (viewP P.out P.ps).funs.drop (imps.map (Export.imp P.k)).length = P.ps.p := by
+    simp [viewP, view, hI]
+  refine needsOpen_words P.k (Compile.x64C P.o)
+    (fun im him => by
+      obtain ⟨e, -, rfl⟩ := List.mem_map.1 him
+      exact Export.imp_stack_dvd P.k e)
+    (fun f hf => by
+      rw [hdrop] at hf
+      obtain ⟨j', hj'⟩ := List.mem_iff_getElem?.1 hf
+      exact Part.cStack_own hs hj')
+    (by simp [hI]) (by rw [viewP_own]; exact hj)
 
 /-- A caller's entry of export `j` of a compiled module whose code is loaded is an entry of the
 view's selected program, with the data region at the region base the caller passes and the stack
-region of the export's stack bytes, when no own function has a `base` instruction and each import
-has an address. -/
-theorem Part.extEntry {P : Part} (hs : P.Selected) (hnb : P.NoBase) {I : List Imp} {j : Nat}
-    {fn : Lin.Fn} {σ : String → Option UInt64} {a : UInt64} {args : List UInt64}
+region of the export's stack of `w + 1` words, which ends after the return address, when no own
+function has a `base` instruction and each import has an address. -/
+theorem Part.extEntry {P : Part} (hs : P.Selected) (hnb : P.NoBase) {I : List Imp} {j w : Nat}
+    {fn : Lin.Fn} (hw : (P.sig I j fn).stack = 8 * (w + 1)) {σ : String → Option UInt64} {a : UInt64}
+    {args : List UInt64}
     {s : MState Millipede.X64.Regs} (hl : P.asm.Loaded σ s.mem) (hwx : s.mem.WxorX)
     (himp : ∀ g, g < P.base → ∃ a, σ (fwdOf P.s P.out (Sel.fnSym g)) = some a)
     (ha : σ (P.name j) = some a) (hp : Pre (P.sig I j fn) a args s) (mb : Sel.Flags) :
     Millipede.X64.ExtEntry P.k (Compile.x64C P.o) mb (P.viewM (P.memAt j)) (P.selProg (P.memAt j))
-      (P.symAt σ ((P.sig I j fn).baseOf s.regs args)) (Part.loOf (P.sig I j fn) (s.regs.gpr .rsp))
-      ((P.sig I j fn).stack / 8 + 1) (P.base + j) s := by
-  refine extEntry_of_pre (D := (P.sig I j fn).baseOf s.regs args) (by simp [Part.symAt])
+      (P.symAt σ ((P.sig I j fn).baseOf s.regs args)) ((s.regs.gpr .rsp).toNat - 8 * w)
+      (w + 1) (P.base + j) s := by
+  refine extEntry_of_pre hw (D := (P.sig I j fn).baseOf s.regs args) (by simp [Part.symAt])
     ⟨P.selProg_loaded hs hnb hl himp _ _, hwx⟩ (by rw [Part.symAt_fnSym]; exact ha) hp
     (fun i hi => Or.inl ?_) ?_
   · show ((P.sig I j fn).baseOf s.regs args + UInt64.ofNat i - (P.sig I j fn).baseOf s.regs args).toNat <
@@ -173,10 +210,10 @@ noncomputable def Part.cgOf (P : Part) (Ct : Sel.Cert) (j : Nat) : Nat :=
       (Sel.abiSaveList P.k (P.viewM (P.memAt j)) fn).length + ((Ct (P.base + j) 0).getD 0).toNat + 2
   | none => 0
 
-/-- An address at or above the stack region of `S / 8` words below `sp`, and outside the `S` stack
-bytes below `sp`, is at or above `sp`. -/
+/-- An address at or above `sp - S`, and outside the `S` stack bytes below `sp`, is at or above
+`sp`. -/
 theorem out_scratch {sp a : UInt64} {S : Nat} (hS : S ≤ sp.toNat)
-    (hns : ¬ Memory.InRange (sp - UInt64.ofNat S) S a) (hlo : sp.toNat - 8 * (S / 8) ≤ a.toNat) :
+    (hns : ¬ Memory.InRange (sp - UInt64.ofNat S) S a) (hlo : sp.toNat - S ≤ a.toNat) :
     sp.toNat ≤ a.toNat := by
   refine Nat.le_of_not_lt fun hlt => hns ?_
   have hsp := sp.toNat_lt
@@ -231,9 +268,11 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
   have hS : sg.stack =
       (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 := by
     rw [← hsgdef]; rfl
+  obtain ⟨w, hw⟩ := Part.open_words hs hI hj
+  have hsw : sg.stack = 8 * (w + 1) := hS.trans hw
   have hmemN : sg.memNeed = P.memAt j := by rw [← hsgdef]; rfl
   have hdata : ∀ vs, sg.data vs = [] := by rw [← hsgdef]; exact fun _ => rfl
-  have hE := Part.extEntry hs (Part.noBase M ht) (hl _ hc).1 (hl _ hc).2 ?himp ha' (hsgdef ▸ hp) P.o.selX64
+  have hE := Part.extEntry hs (Part.noBase M ht) (hsgdef ▸ hsw) (hl _ hc).1 (hl _ hc).2 ?himp ha' (hsgdef ▸ hp) P.o.selX64
   case himp =>
     intro g hg'
     obtain ⟨e, he⟩ : ∃ e, imps[g]? = some e := ⟨_, List.getElem?_eq_getElem (by omega)⟩
@@ -243,7 +282,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
   generalize hbdef : sg.baseOf s.regs args = b at hrun hmem hE ⊢
   have hbarg : b = args.getD (P.ar j - 1) 0 := by rw [← hbdef, ← hsgdef]; rfl
   have htop := hp.top
-  have hlowb : b.toNat + P.memAt j + sg.stack ≤ (s.regs.gpr .rsp).toNat := by
+  have hlowb : b.toNat + P.memAt j + sg.stack ≤ (s.regs.gpr .rsp).toNat + 8 := by
     have := hp.low (b, P.memAt j) (by rw [hbdef, ← hsgdef]; exact List.mem_singleton_self _)
     simpa using this
   have hD : P.symAt σ b Sel.memSym = some b := by simp [Part.symAt]
@@ -256,9 +295,9 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     (fun g sg hsg => by obtain ⟨e, -, hsh⟩ := hsgOf g sg hsg; exact hsh.entryLive sg hsg) (P.memAt j)
   -- the open run's hypotheses
   have H : OpenHyp P.k (Compile.x64C P.o) P.o.selX64 (P.viewM (P.memAt j)) (P.selProg (P.memAt j))
-      (P.symAt σ b) (Part.loOf sg (s.regs.gpr .rsp)) (sg.stack / 8 + 1) (.fixed P.ps.lv) Ctx imps
+      (P.symAt σ b) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (.fixed P.ps.lv) Ctx imps
       Millipede.X64.κ P.ps.pot.get (.ext (P.base + j)
-      (Sel.word s.mem (Part.loOf sg (s.regs.gpr .rsp)) (sg.stack / 8 + 1 - 1))
+      (Sel.word s.mem ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1 - 1))
       (fun x => s.regs.gpr (preg x))) :=
     { abi := ha
       kc := Part.kc hs hne
@@ -281,8 +320,8 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
       need := P.needs_le_open (by simp [hI]) (fun g sg im hsg him => by
         obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp P.k = im := by
           simpa [List.getElem?_map] using him
-        exact (hshape g e he).stack sg hsg) _
-      top := by have := hp.align; have := Nat.mul_div_le sg.stack 8; simp only [Part.loOf]; omega
+        exact (hshape g e he).stack_imp hsg) _
+      top := by have := hp.align; omega
       callees := Part.calleesReturn M _
       bot := Part.ownReturns M ht hj _
       own := by show imps.length ≤ P.base + j; rw [hI]; omega
@@ -329,12 +368,8 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     simpa [Sel.calleeFn, hg] using hex.1.1) hg hv hE hD
     (hre _ _ hc) hfr hinv hrun' (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩) 0
   have hrt : msem.run ω (s, 0) e = some t := hrt
-  have h8 : 8 * (sg.stack / 8) ≤ sg.stack := Nat.mul_div_le _ _
-  have hwa : Sel.wa (Part.loOf sg (s.regs.gpr .rsp)) (sg.stack / 8 + 1) = s.regs.gpr .rsp + 8 := by
-    apply UInt64.toNat_inj.mp
-    simp only [Sel.wa, UInt64.toNat_ofNat', UInt64.toNat_add, Part.loOf]
-    rw [Nat.mod_eq_of_lt (by omega), show (8 : UInt64).toNat = 8 from rfl, Nat.mod_eq_of_lt (by omega)]
-    omega
+  have hwa : Sel.wa ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) = s.regs.gpr .rsp + 8 :=
+    wa_top (by omega) htop.2
   refine ⟨e, t.1, t.2, hrt, ?_, fun i hi => ?_, ?_⟩
   · have := Int.self_le_toNat v
     rw [hcg]
@@ -398,8 +433,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
         have hnb : ¬ Memory.InRange b (P.memAt j) x := fun hin =>
           hno (Or.inl (by rw [hbdef, hmemN]; exact hin))
         refine hfoot' x hnb (Classical.or_iff_not_imp_left.2 fun hlo => ?_)
-        have := out_scratch htop.1 hns (by simp only [Part.loOf] at hlo; omega)
-        simp only [Part.loOf]
+        have := out_scratch (S := sg.stack - 8) (by omega) hns (by omega)
         omega
 
 /-- A compiled module without the entry function whose open calls return meets its contract as a

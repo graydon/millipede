@@ -422,12 +422,8 @@ The hypotheses fall into four classes.
   resolve (`hres`, `hT`), signatures that agree (`hag`), distinct exported names (`hnd`), the
   modules' code and a data region of the size the link evaluates among the program `A` that the
   objects `objs` assemble (`hfuns`, `hdata`, `hreg`), the entry symbol at `T`'s entry function
-  (`hname`, `hmain`), a stack of at least the linked program's bound plus 8 bytes for each module
-  before `T` (`hsz`), and the linker and the ELF writer's runs (`hA`, `hk`, `hw`).
-- The stack bound: the linked program's bound plus 8 bytes for each module before `T` is within
-  `p`'s bound (`hpad`). The imports' contracts count the return address of a call into another
-  module twice, so the entry module's proved stack is up to that much larger than the linked
-  program's.
+  (`hname`, `hmain`), a stack of at least the linked program's bound (`hsz`), and the linker and
+  the ELF writer's runs (`hA`, `hk`, `hw`).
 - Assumption: every open call of an export returns (`hret`). -/
 theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
@@ -445,9 +441,7 @@ theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compi
       ∀ d ∈ M.asm.data, d ∈ A.data)
     (hreg : (Sel.memSym, (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem) ∈ A.bss)
     (hname : T.name T.s.fns.length = entry) (hmain : ∃ f ∈ T.asm.funs, f.name = entry)
-    (hsz : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.φ + 8 * ps.length ≤ sz)
-    (hpad : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.φ + 8 * ps.length ≤
-      p.stackBytes x64Linux.φ)
+    (hsz : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.φ ≤ sz)
     (hA : Asm.ObjectsOf Millipede.X64.asm A objs)
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs)
@@ -457,6 +451,6 @@ theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compi
   have hb := (SnocLink.of C ho hres hT hag hnd).openBound_le htop E.main
     (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem
   exact link_sound_entry C ht ho hres hT hag hfuns hdata hreg hmain hA hk hw hret
-    (entryMachine _ _ _ _ _ _ _ E hname (Nat.le_trans hb hsz) (Nat.le_trans hb hpad))
+    (entryMachine _ _ _ _ _ _ _ E hname (Nat.le_trans hb hsz) (Nat.le_trans hb E.stackBytes_le))
 
 end Millipede.Comp.X64
