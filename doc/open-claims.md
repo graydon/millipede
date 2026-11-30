@@ -101,8 +101,9 @@ and the `other` stages of scripts/run-tests.sh back into `Millipede`, `Tests` an
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `Δ` have a meaning, a safety
 condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them and the lowering does
 not accept them. `mp def f` emits `f.lexp`, which calls by signature, next to `f.exp`, but only `f.close_eq` and
-`f.lexp_named` are stated of it: its meaning, safety, `wfOk`, flows and costs are stated of `f.exp`, and every program
-that `mp program` builds uses `callB` and `callRefB` at `Δ = []`. A program over a library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed
+`f.lexp_named` are stated of it: its meaning, safety, `wfOk`, flows and costs are stated of `f.exp`. `mp program p`
+builds the library program `p.libProg` and proves `p.libProg.closed = p`, but the compiler is given `p`, whose calls
+carry bodies, and lowers its table of closed bodies. A program over a library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed
 program, in which each call by signature carries its callee's body, and its stack and step bounds are the closed
 program's. Inlining reads a
 callee's body from the library and proves meaning, safety and steps (`Exp.inlineL`, Millipede/Opt/LibInline.lean),
@@ -175,9 +176,8 @@ Surface and tooling:
 - A program not made by `mp program` or `mp_entry%` has no table of named functions, so it is
   lowered and optimised with each callee's body at every call site. Inside a generic definition, a
   call whose argument is neither a natural number nor closed has no key for that argument in its
-  site's name, so `mp program` leaves the name out of the table and the frontend lowers it at each
-  call site. That a table name carries one body is proved by the kernel's check of `p.coh`, which
-  grows linearly in the number of functions, not of the naming. After `inline` without a following
+  site's name, and when two instances then share a name `mp program` builds no library and no
+  table, so the frontend lowers every call of that program at its site. After `inline` without a following
   `fold`, a program in which `fold` would change an inlined body's call sites is lowered at each.
 - A generic function is lowered only at the instances the program reaches, so a client that reaches
   a new instance recompiles the module that defines the function. The link of modules leaves out the

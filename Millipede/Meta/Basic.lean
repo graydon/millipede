@@ -618,21 +618,19 @@ named with the hygiene context of the command, which is a hash of the command's 
 of a function's body would otherwise change the binder names in the public statements of its
 contract and Lake would rebuild every importer. Binder names do not matter to the kernel. -/
 partial def eraseBinderScopes (e : Expr) : Expr :=
-  (go e).run' {}
-where
-  go (e : Expr) : StateM (Std.HashMap ExprStructEq Expr) Expr := do
-    if e.approxDepth == 0 then return e
-    if let some r := (← get)[(e : ExprStructEq)]? then return r
-    let r ← match e with
-      | .forallE n d b bi => return .forallE n.eraseMacroScopes (← go d) (← go b) bi
-      | .lam n d b bi => return .lam n.eraseMacroScopes (← go d) (← go b) bi
-      | .letE n t v b nd => return .letE n.eraseMacroScopes (← go t) (← go v) (← go b) nd
-      | .app f a => return .app (← go f) (← go a)
-      | .mdata m b => return .mdata m (← go b)
-      | .proj s i b => return .proj s i (← go b)
-      | e => return e
-    modify (·.insert e r)
-    return r
+  -- `Expr.replace` visits a shared subterm once. A binder whose name has macro scopes is rebuilt
+  -- with its parts erased by a fresh walk, and such binders sit only in small types.
+  e.replace fun
+    | .forallE n d b bi =>
+      if n.hasMacroScopes then some (.forallE n.eraseMacroScopes (eraseBinderScopes d)
+        (eraseBinderScopes b) bi) else none
+    | .lam n d b bi =>
+      if n.hasMacroScopes then some (.lam n.eraseMacroScopes (eraseBinderScopes d)
+        (eraseBinderScopes b) bi) else none
+    | .letE n t v b nd =>
+      if n.hasMacroScopes then some (.letE n.eraseMacroScopes (eraseBinderScopes t)
+        (eraseBinderScopes v) (eraseBinderScopes b) nd) else none
+    | _ => none
 
 register_option mp.selftest.binderScopes : Bool := {
   defValue := false

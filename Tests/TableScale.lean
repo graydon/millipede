@@ -10,11 +10,12 @@ meta import Millipede.Meta.MpDef
 
 `mp program` proves the names of its table distinct, `p.distinct`, and the program's call sites
 coherent with the table, `p.coh`. The kernel checks the names from their code points, at a cost
-that grows with the length of the names and linearly in their number. This suite elaborates a
+that grows with the length of the names and with one comparison of numbers per pair of names. This suite elaborates a
 chain of 40 functions with names of about sixty characters, one of them with a character outside
 ASCII, under a heartbeat limit that a check comparing the names as strings exceeds, because the
 kernel compares two strings by decoding their bytes. It also checks that the certificate rejects
-a repeated name and keys out of order, and that a list of code points spells its string.
+a repeated name, in any position, and accepts distinct names in any order, and that a list of code
+points spells its string.
 -/
 
 namespace Millipede.Tests.TableScale.AModuleNameOfSomeLength
@@ -25,11 +26,13 @@ set_option mp.autoSafe false
 set_option mp.normalForm false
 set_option Elab.async false
 
--- the certificate rejects a repeated name and keys out of order, and spells a string
-example : codesSorted [[104, 105], [104, 105]] = false := by decide
-example : codesSorted [[105], [104]] = false := by decide
-example : codesSorted [[104], [105, 104]] = true := by decide
-example : codesSorted [[0xd800]] = false := by decide
+-- the certificate rejects a repeated name, also apart, accepts names in any order, rejects a
+-- surrogate, and spells a string
+example : codesDistinct [[104, 105], [104, 105]] = false := by decide
+example : codesDistinct [[104, 105], [106], [104, 105]] = false := by decide
+example : codesDistinct [[105], [104]] = true := by decide
+example : codesDistinct [[104], [105, 104]] = true := by decide
+example : codesDistinct [[0xd800]] = false := by decide
 example : String.ofCodes [104, 0x3b1] = "hα" := rfl
 
 /-- The first function of the chain, whose name has a character outside ASCII. -/

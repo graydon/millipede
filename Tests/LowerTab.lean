@@ -255,7 +255,7 @@ mp def gStep (s : &mut UInt64) : Unit := do
 #guard_msgs (info) in
 mp program gProg (root : UInt64) init gInit step gStep
 
-#guard (gProg.fnTable.map (·.name)).filter (siteBase · == gTriName) =
+#guard ((gProg.fnTable.map (·.name)).filter (siteBase · == gTriName)).mergeSort =
   [gTriName ++ "$4", gTriName ++ "$9"]
 #guard gProg.fnTable.length = 7
 #guard sameTab gProg.fnTable gProg

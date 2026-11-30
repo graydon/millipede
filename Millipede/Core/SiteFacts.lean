@@ -202,14 +202,8 @@ def FnTable.Coh (T : FnTable) : Prop := ∀ n f, T.get? n = some f → f.body.Co
 def Program.Coh (p : Program) (T : FnTable) : Prop :=
   T.Coh ∧ p.init.Coh T ∧ p.step.Coh T
 
-/-! ## Proofs of coherence site by site
-
-`mp program` proves `Program.Coh` one call site at a time. `Exp.calls` lists the call sites of a
-term in the order of `Exp.sites`, without entering callee bodies, each as the function it calls. A
-site is right for the table when the table's function of its name is the site's, or when the name
-is not in the table and the site's body is coherent. -/
-
-/-- The call sites of a term, each as the function it calls, in the order of `Exp.sites`. -/
+/-- The call sites of a term, each as the function it calls, in the order of `Exp.sites`, without
+entering callee bodies. -/
 def Exp.calls : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → List FnDef
   | _, _, .let_ e₁ e₂ => e₁.calls ++ e₂.calls
   | _, _, .ite _ e₁ e₂ => e₁.calls ++ e₂.calls
@@ -228,38 +222,6 @@ def Exp.calls : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → List FnDef
   | _, _, .callRef m _ _ => nomatch m
   | _, _, .loop _ _ _ c body k => c.calls ++ body.calls ++ k.calls
   | _, _, _ => []
-
-/-- A call site is right for the table: the table's function of its name is the site's, or the
-name is not in the table and the site's body is coherent. -/
-def FnTable.SiteOk (T : FnTable) (f : FnDef) : Prop :=
-  T.get? f.name = some f ∨ (T.get? f.name = none ∧ f.body.Coh T)
-
-/-- Every site of a list is right, as a chain of conjunctions that a list of proofs fills. -/
-def FnTable.CallsOk (T : FnTable) : List FnDef → Prop
-  | [] => True
-  | f :: fs => T.SiteOk f ∧ T.CallsOk fs
-
-theorem FnTable.callsOk_append (T : FnTable) :
-    ∀ (l₁ l₂ : List FnDef), T.CallsOk (l₁ ++ l₂) ↔ T.CallsOk l₁ ∧ T.CallsOk l₂
-  | [], _ => by simp [FnTable.CallsOk]
-  | f :: l₁, l₂ => by simp [FnTable.CallsOk, FnTable.callsOk_append T l₁ l₂, and_assoc]
-
-theorem FnTable.siteOk_coh {T : FnTable} {name : String} {ps : List Ty} {r : Ty} {body : Exp [] ps r}
-    (h : T.SiteOk ⟨name, ps, r, body⟩) :
-    match T.get? name with | some f => f = ⟨name, ps, r, body⟩ | none => body.Coh T := by
-  rcases h with h | ⟨h, hb⟩ <;> simp only [h]; exact hb
-
-/-- A term whose call sites are right for the table is coherent. -/
-theorem Exp.coh_of_calls (T : FnTable) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
-    (h : T.CallsOk e.calls) : e.Coh T := by
-  induction e <;>
-    simp only [Exp.calls, Exp.Coh, FnTable.callsOk_append, FnTable.CallsOk, and_true] at h ⊢
-  all_goals first
-    | exact nomatch ‹FMem _ []›
-    | trivial
-    | exact FnTable.siteOk_coh h
-    | exact ⟨FnTable.siteOk_coh h.1, by simp_all⟩
-    | simp_all
 
 /-- The names of the table's functions are pairwise different, so a function's name finds that
 function. -/
@@ -283,9 +245,8 @@ theorem FnTable.get?_of_mem (T : FnTable) (h : T.Distinct) (f : FnDef) (hf : f �
 The kernel compares two strings by decoding their bytes, which is slow, so `mp program` proves the
 names of its table distinct from their code points. It spells each name as a list of numbers, and
 the kernel checks that the name is the string of those code points, that each number is the code
-point of a character, and that a key computed from each list increases along the table. The key
-of a string's code points is a function of the string, so strictly increasing keys make the names
-distinct. The functions on lists of numbers apply the recursor of `List` directly, which the
+point of a character, and that the keys computed from the lists are pairwise different. The key
+of a string's code points is a function of the string, so different keys make the names distinct. The functions on lists of numbers apply the recursor of `List` directly, which the
 kernel evaluates without the auxiliary terms of structural recursion. -/
 
 /-- Whether a number is the code point of a character: below `0x110000` and not a surrogate. -/
@@ -311,11 +272,19 @@ theorem charsOfCodes_eq : ∀ l : List Nat, charsOfCodes l = l.map Char.ofNat
 /-- The string whose characters have the code points of a list. -/
 noncomputable def String.ofCodes (l : List Nat) : String := String.ofList (charsOfCodes l)
 
-/-- Every list holds code points of characters, and the keys of neighbouring lists increase. -/
-noncomputable def codesSorted : List (List Nat) → Bool
-  | a :: b :: r => codesValid a && Nat.blt (codesKey a) (codesKey b) && codesSorted (b :: r)
-  | [a] => codesValid a
-  | [] => true
+/-- The keys of a list of lists of code points. -/
+noncomputable def codesKeys (cs : List (List Nat)) : List Nat :=
+  @List.rec (List Nat) (fun _ => List Nat) [] (fun c _ ks => codesKey c :: ks) cs
+
+/-- Whether a number differs from every number of a list. -/
+noncomputable def keyFresh (k : Nat) (l : List Nat) : Bool :=
+  @List.rec Nat (fun _ => Bool) true (fun n _ v => !(Nat.beq k n) && v) l
+
+/-- Every list holds code points of characters, and the keys of the lists are pairwise
+different. -/
+noncomputable def codesDistinct (cs : List (List Nat)) : Bool :=
+  @List.rec (List Nat) (fun _ => Bool) true
+    (fun c r v => codesValid c && keyFresh (codesKey c) (codesKeys r) && v) cs
 
 theorem codeValid_toNat {n : Nat} (h : codeValid n = true) : (Char.ofNat n).toNat = n := by
   have hv : n.isValidChar := by
@@ -335,53 +304,41 @@ theorem codesKey_ofCodes : ∀ {l : List Nat}, codesValid l = true →
     change Nat.add (Nat.mul (codesKey _) _) _ = Nat.add (Nat.mul (codesKey _) _) _
     rw [ih, codeValid_toNat h'.1]
 
-theorem codesSorted_pairwise : ∀ {cs : List (List Nat)}, codesSorted cs = true →
-    (cs.Pairwise fun a b => codesKey a < codesKey b) ∧ ∀ a ∈ cs, codesValid a = true
-  | [], _ => by simp
-  | [a], h => by simpa [codesSorted] using h
-  | a :: b :: r, h => by
-    simp only [codesSorted, Bool.and_eq_true, Nat.blt_eq] at h
-    obtain ⟨hp, hv⟩ := codesSorted_pairwise h.2
-    refine ⟨List.Pairwise.cons (fun x hx => ?_) hp, fun x hx => ?_⟩
-    · rcases List.mem_cons.1 hx with rfl | hx
-      · exact h.1.2
-      · exact Nat.lt_trans h.1.2 (List.rel_of_pairwise_cons hp hx)
-    · rcases List.mem_cons.1 hx with rfl | hx
-      · exact h.1.1
-      · exact hv x hx
+theorem keyFresh_iff {k : Nat} : ∀ {l : List Nat}, keyFresh k l = true ↔ ∀ n ∈ l, k ≠ n
+  | [] => by simp [keyFresh]
+  | n :: l => by
+    change (!(Nat.beq k n) && keyFresh k l) = true ↔ _
+    have : Nat.beq k n = (k == n) := rfl
+    simp [keyFresh_iff (l := l), this]
 
-/-- A table whose names are the strings of lists of code points that `codesSorted` accepts has
+theorem codesKeys_eq : ∀ cs : List (List Nat), codesKeys cs = cs.map codesKey
+  | [] => rfl
+  | c :: cs => congrArg (codesKey c :: ·) (codesKeys_eq cs)
+
+theorem codesDistinct_pairwise : ∀ {cs : List (List Nat)}, codesDistinct cs = true →
+    (cs.Pairwise fun a b => codesKey a ≠ codesKey b) ∧ ∀ a ∈ cs, codesValid a = true
+  | [], _ => by simp
+  | c :: r, h => by
+    have h' : (codesValid c && keyFresh (codesKey c) (codesKeys r)) && codesDistinct r = true := h
+    simp only [Bool.and_eq_true, keyFresh_iff, codesKeys_eq, List.mem_map] at h'
+    obtain ⟨hp, hv⟩ := codesDistinct_pairwise h'.2
+    refine ⟨List.Pairwise.cons (fun x hx => h'.1.2 _ ⟨x, hx, rfl⟩) hp, fun x hx => ?_⟩
+    rcases List.mem_cons.1 hx with rfl | hx
+    · exact h'.1.1
+    · exact hv x hx
+
+/-- A table whose names are the strings of lists of code points that `codesDistinct` accepts has
 distinct names. -/
 theorem FnTable.distinct_of_codes (T : FnTable) (cs : List (List Nat))
-    (hn : T.map (·.name) = cs.map String.ofCodes) (hc : codesSorted cs = true) : T.Distinct := by
-  obtain ⟨hp, hv⟩ := codesSorted_pairwise hc
+    (hn : T.map (·.name) = cs.map String.ofCodes) (hc : codesDistinct cs = true) : T.Distinct := by
+  obtain ⟨hp, hv⟩ := codesDistinct_pairwise hc
   have hs : (cs.map String.ofCodes).Pairwise (· ≠ ·) := by
     rw [List.pairwise_map]
-    refine hp.imp_of_mem fun {a b} ha hb hlt heq => ?_
+    refine hp.imp_of_mem fun {a b} ha hb hne heq => hne ?_
     have := congrArg (fun s => codesKey (s.toList.map Char.toNat)) heq
-    simp only [codesKey_ofCodes (hv a ha), codesKey_ofCodes (hv b hb)] at this
-    omega
+    simpa only [codesKey_ofCodes (hv a ha), codesKey_ofCodes (hv b hb)] using this
   rw [← hn, List.pairwise_map] at hs
   exact hs
-
-/-- Every function of a list is coherent with the table, as a chain of conjunctions. -/
-def FnTable.AllCoh (T : FnTable) : FnTable → Prop
-  | [] => True
-  | f :: fs => f.body.Coh T ∧ T.AllCoh fs
-
-theorem FnTable.coh_of_all (T : FnTable) (h : T.AllCoh T) : T.Coh := by
-  intro n f hf
-  have hm : f ∈ T := List.mem_of_find?_eq_some hf
-  suffices ∀ L : FnTable, T.AllCoh L → ∀ f ∈ L, f.body.Coh T from this T h f hm
-  intro L hL
-  induction L with
-  | nil => intro f hf; cases hf
-  | cons g L ih =>
-    intro f hf
-    rcases List.mem_cons.1 hf with rfl | hf
-    · exact hL.1
-    · exact ih hL.2 f hf
-
 
 /-- What the compiler's frontend is given to lower each named function of a program once: the
 table of the functions, the proof that the program's call sites agree with it, and the proof that

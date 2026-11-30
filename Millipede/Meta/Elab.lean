@@ -4235,28 +4235,6 @@ def andProof (ps : Array Expr) : MetaM Expr := do
     t := mkApp2 (mkConst ``And) tq t
   return p
 
-/-- The call sites of an emitted Core term, each as the `FnDef` term of the function it calls, in
-the order of `Exp.calls`, or `none` for a term of a form the walk does not know. -/
-partial def siteCalls (e : Expr) (acc : Array Expr := #[]) : Option (Array Expr) := do
-  let args := e.getAppArgs
-  match e.getAppFn.constName? with
-  | some ``Exp.atom | some ``Exp.prim | some ``Exp.ok | some ``Exp.err | some ``Exp.ext
-  | some ``Exp.mk | some ``Exp.read | some ``Exp.guard => pure acc
-  | some ``Exp.let_ | some ``Exp.ite => siteCalls args[5]! (← siteCalls args[4]! acc)
-  | some ``Exp.callB => pure (acc.push (mkApp4 (mkConst ``FnDef.mk) args[4]! args[2]! args[3]! args[5]!))
-  | some ``Exp.match_ => siteCalls args[7]! (← siteCalls args[6]! acc)
-  | some ``Exp.extMut => siteCalls args[5]! acc
-  | some ``Exp.assign => siteCalls args[6]! acc
-  | some ``Exp.case => siteCalls args[9]! (← siteCalls args[8]! acc)
-  | some ``Exp.put | some ``Exp.take => siteCalls args[8]! acc
-  | some ``Exp.borrowShr | some ``Exp.borrowMut =>
-    siteCalls args[7]! (← siteCalls args[6]! acc)
-  | some ``Exp.callRefB =>
-    siteCalls args[10]! (acc.push (mkApp4 (mkConst ``FnDef.mk) args[6]! args[2]!
-      (mkApp2 (mkConst ``Ty.pair) args[4]! (mkApp (mkConst ``Ty.tup) args[3]!)) args[8]!))
-  | some ``Exp.loop => siteCalls args[10]! (← siteCalls args[9]! (← siteCalls args[8]! acc))
-  | _ => none
-
 /-- Whether `c` is the term `g.exp` of a function `g` that has a closure. -/
 def isFnExp (env : Environment) (c : Name) : Bool :=
   c.isStr && c.getString! == "exp" && env.contains (c.getPrefix ++ `closure)
@@ -4276,197 +4254,253 @@ def fnTermOf (e : Expr) : MetaM (Option (Name × Array Expr)) := do
   let .const c _ := v.getAppFn | return none
   return if isFnExp (← getEnv) c then some (c.getPrefix, v.getAppArgs) else none
 
-/-- The callees of the function `g` at the arguments `args`, each as the `FnDef` term of its
-site, read from the closure `g.closure`, whose value is in `g`'s interface. -/
-def closureCalls (g : Name) (args : Array Expr) : MetaM (Option (Array Expr)) := do
+/-- A call site as `mp program` reads it: the string its name stands for, the name's term, the
+callee's signature and the callee's term. -/
+structure LibSite where
+  str : String
+  name : Expr
+  sig : Expr
+  body : Expr
+  deriving Inhabited
+
+/-- A function that a program reaches, as an entry of the program's library: its call site, the
+function `g` and the arguments `a…` of its term `g.exp a…`, the callee list of `g.lexp a…` and the
+strings of its callees' names, in the order of the list. -/
+structure LibFn where
+  site : LibSite
+  fn : Name
+  args : Array Expr
+  delta : Expr
+  callees : Array String
+  deriving Inhabited
+
+/-- The state of the walk over closures: the entries in the order they are placed, callees first,
+and the position of each name. -/
+structure LibWalk where
+  fns : Array LibFn := #[]
+  pos : Std.HashMap String Nat := {}
+
+/-- The members of the closure of the function `g` at the arguments `args`, each as a call site,
+with the closure's callee list. The closure's value is in `g`'s interface. -/
+def closureSites (g : Name) (args : Array Expr) : MetaM (Option (Expr × Array LibSite)) := do
   let some v := ((← getEnv).find? (g ++ `closure)).bind (·.value?) | return none
-  let mut K := v.beta args
+  let K0 := v.beta args
+  let delta := if K0.isAppOfArity ``Closure.cons 5 then K0.getArg! 1 |> fun tl =>
+      mkApp3 (mkConst ``List.cons [1]) (mkConst ``FSig) (K0.getArg! 0) tl
+    else mkApp (mkConst ``List.nil [1]) (mkConst ``FSig)
+  let mut K := K0
   let mut acc := #[]
   while K.isAppOfArity ``Closure.cons 5 do
-    let s := K.getArg! 0
-    unless s.isAppOfArity ``FSig.mk 3 do return none
-    acc := acc.push (mkApp4 (mkConst ``FnDef.mk) (K.getArg! 2) (s.getArg! 0) (s.getArg! 1) (K.getArg! 3))
+    let some str ← siteNameStr? (K.getArg! 2) | return none
+    acc := acc.push { str, name := K.getArg! 2, sig := K.getArg! 0, body := K.getArg! 3 }
     K := K.getArg! 4
   unless K.isConstOf ``Closure.nil do return none
-  return some acc
+  return some (delta, acc)
 
-/-- The call sites of a Core term, each as the `FnDef` term of the function it calls: the sites of
-a term that `siteCalls` walks, such as the wrapper of a program's `step`, or the members of the
-closure of a function's term `g.exp a…`. No body is read. -/
-def termCalls (e : Expr) : MetaM (Option (Array Expr)) := do
-  if let some fs := siteCalls e then return some fs
-  if let some fs := siteCalls (← whnfToFn e) then return some fs
-  let some (g, args) ← fnTermOf e | return none
-  closureCalls g args
+/-- Places the function of a call site in the library after its callees, unless it is there
+already. It fails when a term has a form the walk does not know, and when two sites of one name
+carry different functions. -/
+partial def libVisit (site : LibSite) : StateT LibWalk (OptionT MetaM) Unit := do
+  if let some i := (← get).pos[site.str]? then
+    let b := (← get).fns[i]!.site.body
+    -- Two sites of one instance may differ in their proof arguments, which are equal.
+    unless b == site.body || (← withReducible <| isDefEq b site.body) do failure
+    return
+  let some (g, args) ← fnTermOf site.body | failure
+  let some (delta, members) ← closureSites g args | failure
+  for m in members do libVisit m
+  modify fun w => { fns := w.fns.push { site, fn := g, args, delta, callees := members.map (·.str) },
+                    pos := w.pos.insert site.str w.fns.size }
 
-/-- The functions that the terms `es` reach through call sites, in the order they are first
-reached, each with the string its call sites' name stands for and as an `FnDef` term under that
-string, together with the names that two different bodies carry. It is `none` when a term or a
-site name has a form the walk does not know. -/
-partial def reachedFns (es : Array Expr) : MetaM (Option (Array (String × Expr) × Std.HashSet String)) := do
-  let mut seen : Std.HashMap String Expr := {}
-  let mut order : Array (String × Expr) := #[]
-  let mut clash : Std.HashSet String := {}
-  -- The functions walked so far, so that a function reached again is not walked again.
-  let mut walked : Std.HashSet Expr := {}
-  let mut work : List Expr := []
-  for e in es.reverse do
-    let some fs ← termCalls e | return none
-    work := fs.toList ++ work
-  while true do
-    match work with
-    | [] => break
-    | fd :: rest =>
-      work := rest
-      let some n ← siteNameStr? (fd.getArg! 0) | return none
-      match seen[n]? with
-      | some fd' =>
-        -- Two sites of one instance may differ in their proof arguments, which are equal.
-        if fd' != fd && !(← withReducible <| isDefEq (fd'.getArg! 3) (fd.getArg! 3)) then
-          clash := clash.insert n
-      | none =>
-        let fdl := mkApp4 (mkConst ``FnDef.mk) (mkStrLit n) (fd.getArg! 1) (fd.getArg! 2) (fd.getArg! 3)
-        seen := seen.insert n fd
-        order := order.push (n, fdl)
-      unless walked.contains fd do
-        walked := walked.insert fd
-        let some fs ← termCalls (fd.getArg! 3) | return none
-        work := fs.toList ++ work
-  return some (order, clash)
-
-/-- The proof of `e.Coh T` for a Core term `e` that `termCalls` walks. A site whose name is in the
-table carries the table's function, by its membership, and the body of a site whose name is not
-is coherent by this proof for the body. A function's term is coherent through `g.close_eq` and
-`g.lexp_named` when its closure's members are right sites. The names in `clash` are the ones not
-in the table. -/
-partial def cohProof (T : Expr) (hs : Expr) (mems : Std.HashMap String Expr)
-    (clash : Std.HashSet String) (e : Expr) : MetaM (Option Expr) := do
-  let some fs ← termCalls e | return none
-  let mut prfs : Array Expr := #[]
-  for fd in fs do
-    let some n ← siteNameStr? (fd.getArg! 0) | return none
-    let get := mkApp2 (mkConst ``FnTable.get?) T (fd.getArg! 0)
-    let A ← mkEq get (← mkAppM ``Option.some #[fd])
-    let B := mkAnd (← mkEq get (← mkAppOptM ``Option.none #[mkConst ``FnDef]))
-      (mkApp4 (mkConst ``Exp.Coh) T (fd.getArg! 1) (fd.getArg! 2) (fd.getArg! 3))
-    if clash.contains n then
-      let some hcoh ← cohProof T hs mems clash (fd.getArg! 3) | return none
-      let hnone ← mkEqRefl (← mkAppOptM ``Option.none #[mkConst ``FnDef])
-      prfs := prfs.push (mkApp3 (mkConst ``Or.inr) A B (mkApp4 (mkConst ``And.intro)
-        B.appFn!.appArg! B.appArg! hnone hcoh))
-    else
-      let some hm := mems[n]? | return none
-      -- The function is a member of the table, by a proof that the kernel checks once.
-      prfs := prfs.push (mkApp3 (mkConst ``Or.inl) A B (mkAppN (mkConst ``FnTable.get?_of_mem)
-        #[T, hs, fd, hm]))
-  let hAll ← andProof prfs
-  let e' ← if (siteCalls e).isSome then pure e else whnfToFn e
-  if (siteCalls e').isSome then
-    let .app (.app (.app _ _) Γ) t ← whnfR (← inferType e) | return none
-    return some (mkAppN (mkConst ``Exp.coh_of_calls) #[T, Γ, t, e', hAll])
-  let some (g, args) ← fnTermOf e | return none
-  let hc := mkAppN (mkConst (g ++ `close_eq)) args
-  let ty ← inferType hc
-  -- `@Eq (Exp [] ps r) (@Exp.close Δ K ps r lexp) c`
-  let lhs := ty.getArg! 1
-  unless lhs.isAppOfArity ``Exp.close 5 do return none
-  let la := lhs.getAppArgs
-  return some (mkAppN (mkConst ``Exp.coh_of_close)
-    #[T, la[0]!, la[1]!, la[2]!, la[3]!, la[4]!, ty.getArg! 2, hc,
-      mkAppN (mkConst (g ++ `lexp_named)) args, hAll])
-
+/-- The call site of a wrapper `callRefB name req (g.exp a…) args k`, such as a program's `step`. -/
+def wrapperSite (e : Expr) : MetaM (Option LibSite) := do
+  unless e.isAppOfArity ``Exp.callRefB 11 do return none
+  let a := e.getAppArgs
+  let some str ← siteNameStr? a[6]! | return none
+  let r := mkApp2 (mkConst ``Ty.pair) a[4]! (mkApp (mkConst ``Ty.tup) a[3]!)
+  return some { str, name := a[6]!, sig := mkApp3 (mkConst ``FSig.mk) a[2]! r a[7]!, body := a[8]! }
 
 register_option mp.fnTable : Bool := {
   defValue := true
-  descr := "`mp program` builds the table of the program's named functions (`p.fnTable`, \
-    `p.distinct`, `p.coh`, `p.table`), with which the frontend lowers each of them once"
+  descr := "`mp program` builds the library of the program's named functions (`p.lib`, \
+    `p.libProg`) and their table (`p.fnTable`, `p.distinct`, `p.coh`, `p.table`), with which the \
+    frontend lowers each of them once"
 }
 
-/-- The table of a program's named functions, `p.fnTable`, the theorem `p.distinct` that its names
-are distinct, the theorem `p.coh` that its call sites agree with it, and `p.table`, which bundles
-them for the frontend. The table holds every
-function that `init` and `step` reach. A call site of an instance of a generic definition names
-the instance, so two instances are two functions of the table. Inside a generic definition an
-argument of a call that is neither a natural number nor closed has no key in the site's name, and
-when two instances then share a name, that name is left out of the table and lowered at each call
-site, and a message names it. The walk reads each function's closure, which is in its module's
-interface, and never a body, and the proof of `p.coh` cites each function's `close_eq`. Nothing is
-added when a term has a form the walk does not know, and the driver's entry then builds the table
-where the program is emitted. -/
+/-- The library of a program's named functions and their table. `mp program p` places the
+by-name term `g.lexp a…` of every function that `init` and `step` reach in `p.lib`, each after its
+callees, and proves `p.lib_closure`, that the library's closure holds each function's term
+`g.exp a…`, from each function's `g.close_eq`. `p.libProg` calls the library by name, and
+`p.closed_eq` proves that its closed program is `p`. The table `p.fnTable` is the table of that
+closure, `p.distinct` proves its names distinct, `p.coh` proves the program coherent with it by
+`LibProgram.coh_of`, and `p.table` bundles them for the frontend. A call site of an instance of a
+generic definition names the instance, so two instances are two functions. Inside a generic
+definition an argument of a call that is neither a natural number nor closed has no key in the
+site's name, and when two instances then share a name the program gets no library, a message
+names it, and the frontend lowers every call at its site. The walk reads each function's closure,
+which is in its module's interface, and never a body. Nothing is added when a term has a form the
+walk does not know, and the driver's entry then builds the table where the program is emitted. -/
 def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
   unless mp.fnTable.get (← getOptions) do return
-  let some (fns, clash) ← reachedFns #[initE, stepE] | return
-  -- The table is sorted by the key of each name's code points, which `FnTable.distinct_of_codes`
-  -- compares, so that the kernel checks the names distinct without comparing strings.
-  let codes (n : String) : List Nat := n.toList.map Char.toNat
-  let key (l : List Nat) : Nat := l.foldr (fun c k => k * 0x110001 + (c + 1)) 0
-  let sorted := (fns.filter fun (n, _) => !clash.contains n).map (fun (n, e) => (key (codes n), n, e))
-    |>.qsort (fun a b => a.1 < b.1) |>.map (·.2)
-  let entries := sorted.map (·.2)
-  -- The suffixes of the table, sharing their tails, so that a function's membership is proved
-  -- from the suffix that starts with it, and each suffix's proof is checked once.
-  let fd := Lean.mkConst ``FnDef
-  let mut tails : Array Expr := #[mkApp (mkConst ``List.nil [1]) fd]
-  for e in entries.reverse do
-    tails := tails.push (mkApp3 (mkConst ``List.cons [1]) fd e tails.back!)
-  tails := tails.reverse
+  let some stepSite ← wrapperSite stepE | return
+  let initSite? ← wrapperSite initE
+  -- An `init` that is not a wrapper is a function's term, whose callees are in the library.
+  let initFn? ← if initSite?.isSome then pure none else fnTermOf initE
+  let initMembers? ← match initFn? with
+    | some (g, args) => closureSites g args
+    | none => pure none
+  if initSite?.isNone && initMembers?.isNone then return
+  let walk : StateT LibWalk (OptionT MetaM) Unit := do
+    if let some s := initSite? then libVisit s
+    if let some (_, ms) := initMembers? then for m in ms do libVisit m
+    libVisit stepSite
+  let some ((), w) ← (walk.run {}).run
+    | logInfo m!"the program has no table: its call sites name two instances of a generic \
+        definition alike, or have a form the walk does not know, so the frontend lowers every \
+        call at its site"
+      return
+  let fns := w.fns
+  let nilTy := mkApp (mkConst ``List.nil [1]) (mkConst ``Ty)
+  let n := fns.size
+  let fsig := Lean.mkConst ``FSig
+  let nilSig := mkApp (mkConst ``List.nil [1]) fsig
+  -- `pre[i]` is the list of the signatures of the entries before `i`, the newest first.
+  let mut pre : Array Expr := #[nilSig]
+  for f in fns do
+    pre := pre.push (mkApp3 (mkConst ``List.cons [1]) fsig f.site.sig pre.back!)
+  let Δ := pre[n]!
+  -- The member of entry `j` in the signatures of the entries before `i`.
+  let memAt (j i : Nat) : Expr := Id.run do
+    let s := fns[j]!.site.sig
+    let mut m := mkApp2 (mkConst ``FMem.here) s pre[j]!
+    for k in [j+1:i] do
+      m := mkApp4 (mkConst ``FMem.there) s fns[k]!.site.sig pre[k]! m
+    return m
+  -- The renaming of a callee list into the entries before `i`.
+  let renAt (delta : Expr) (callees : Array String) (i : Nat) : Option Expr := do
+    let mut tails : Array Expr := #[delta]
+    for _ in callees do
+      let tl := tails.back!
+      guard (tl.isAppOfArity ``List.cons 3)
+      tails := tails.push tl.appArg!
+    let mut ρ := mkApp (mkConst ``FRen.nil) pre[i]!
+    for k' in [0:callees.size] do
+      let k := callees.size - 1 - k'
+      let j ← w.pos[callees[k]!]?
+      ρ := mkAppN (mkConst ``FRen.cons) #[tails[k]!.appFn!.appArg!, tails[k+1]!, pre[i]!,
+        memAt j i, ρ]
+    return ρ
+  let fnC (f : LibFn) (s : Name) : Expr := mkAppN (mkConst (f.fn ++ s)) f.args
+  -- The library, its closure and the proof that the one is the other, entry by entry.
+  let mut L := mkApp (mkConst ``FLib.nil) nilSig
+  let mut K := Lean.mkConst ``Closure.nil
+  let mut h := mkApp2 (mkConst ``Eq.refl [2]) (mkApp (mkConst ``Closure) nilSig) K
+  let mut named := Lean.mkConst ``True.intro
+  for _h : i in [0:n] do
+    let f := fns[i]!
+    let some ρ := renAt f.delta f.callees i | return
+    let L' := mkAppN (mkConst ``FLib.cons) #[nilSig, pre[i]!, f.delta, L, f.site.name, f.site.sig, ρ,
+      fnC f `lexp]
+    h := mkAppN (mkConst ``FLib.closure_cons_of) #[pre[i]!, f.delta, L, K, h, f.site.name,
+      f.site.sig, ρ, fnC f `closure, mkApp2 (mkConst ``Eq.refl [2])
+        (mkApp (mkConst ``Closure) f.delta) (fnC f `closure), fnC f `lexp, fnC f `exp, fnC f `close_eq]
+    named := mkApp4 (mkConst ``And.intro) (mkApp3 (mkConst ``FLib.Named) nilSig pre[i]! L)
+      (← inferType (fnC f `lexp_named)) named (fnC f `lexp_named)
+    K := mkAppN (mkConst ``Closure.cons) #[f.site.sig, pre[i]!, f.site.name, fnC f `exp, K]
+    L := L'
+  let libName := declName ++ `lib
+  addDef libName (mkApp2 (mkConst ``FLib) nilSig Δ) L (compile := false)
+  addDocStringCore libName "The library of the program's named functions, each called by name \
+    and placed after its callees (generated by `mp program`)."
+  let lib := Lean.mkConst libName
+  let closureName := declName ++ `lib_closure
+  addThm closureName (← mkEq (mkApp2 (mkConst ``FLib.closure) Δ lib) K) h
+  addDocStringCore closureName "The closure of the library holds each function's term (generated by \
+    `mp program`)."
+  -- `init` and `step` by name.
+  let byName (e : Expr) (site : LibSite) : Expr :=
+    let a := e.getAppArgs
+    let k := a[10]!
+    let k' := if k.isAppOf ``Exp.atom then mkAppN k.getAppFn (k.getAppArgs.set! 0 Δ) else k
+    mkAppN (mkConst ``Exp.callRef) #[Δ, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!, a[7]!,
+      memAt w.pos[site.str]! n, a[9]!, k']
+  unless (stepE.getArg! 10).isAppOf ``Exp.atom do return
+  let stepL := byName stepE stepSite
+  let tru := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
+  let (initL, hi, initNamed) ← match initSite?, initFn?, initMembers? with
+    | some s, _, _ =>
+      unless (initE.getArg! 10).isAppOf ``Exp.atom do return
+      pure (byName initE s, mkApp2 (mkConst ``Eq.refl [2]) (← inferType initE) initE, tru)
+    | none, some (g, args), some (delta, ms) =>
+      let some ρ := renAt delta (ms.map (·.str)) n | return
+      let lexp := mkAppN (mkConst (g ++ `lexp)) args
+      let .app (.app (.app _ _) Γ) t ← whnfR (← inferType initE) | return
+      let initL := mkAppN (mkConst ``Exp.rename) #[delta, Δ, ρ, Γ, t, lexp]
+      let clo := mkAppN (mkConst (g ++ `closure)) args
+      let hi := mkAppN (mkConst ``Exp.close_rename_of) #[delta, Δ, K, ρ, clo,
+        mkApp2 (mkConst ``Eq.refl [2]) (mkApp (mkConst ``Closure) delta) clo, Γ, t, lexp, initE,
+        mkAppN (mkConst (g ++ `close_eq)) args]
+      let hn ← mkEqTrans (mkAppN (mkConst ``Exp.named_rename) #[delta, Δ, ρ, Γ, t, lexp])
+        (mkAppN (mkConst (g ++ `lexp_named)) args)
+      pure (initL, hi, hn)
+    | _, _, _ => return
+  let T := stepE.getArg! 5
+  let lpName := declName ++ `libProg
+  addDef lpName (mkConst ``LibProgram) (mkAppN (mkConst ``LibProgram.mk) #[Δ, lib, T, initL, stepL])
+    (compile := false)
+  addDocStringCore lpName "The program over its library, which calls each named function by name \
+    (generated by `mp program`)."
+  let P := Lean.mkConst declName
+  let lp := Lean.mkConst lpName
+  let ceName := declName ++ `closed_eq
+  let one := (stepE.getArg! 1)
+  addThm ceName (← mkEq (mkApp (mkConst ``LibProgram.closed) lp) P)
+    (mkAppN (mkConst ``LibProgram.closed_eq_of) #[Δ, lib, T, initL, stepL, K, Lean.mkConst closureName,
+      initE, stepE, hi, mkApp2 (mkConst ``Eq.refl [2]) (mkAppN (mkConst ``Exp) #[nilSig, one, T]) stepE])
+  addDocStringCore ceName "The program over the library closes to the program, so `compile_sound_lib` \
+    applies to it (generated by `mp program`)."
+  -- The table of the closure, whose names are distinct by their code points.
+  let tabT := mkApp2 (mkConst ``Closure.table) Δ K
   let tName := declName ++ `fnTable
-  addDef tName (mkConst ``FnTable) tails[0]!
+  addDef tName (mkConst ``FnTable) tabT
   addDocStringCore tName "The named functions of the program, each of which the frontend lowers \
     once (generated by `mp program`)."
-  let T := Lean.mkConst tName
-  -- The names as lists of raw numerals, which the kernel reads without unfolding `OfNat`.
+  let Tc := Lean.mkConst tName
+  let codes (s : String) : List Nat := s.toList.map Char.toNat
   let natList (l : List Expr) : Expr :=
     l.foldr (fun x e => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Nat) x e) (mkApp (mkConst ``List.nil [0]) (mkConst ``Nat))
   let lnat := mkApp (mkConst ``List [0]) (mkConst ``Nat)
-  let cs := sorted.toList.foldr (fun (n, _) e => mkApp3 (mkConst ``List.cons [0]) lnat
-    (natList ((codes n).map mkRawNatLit)) e) (mkApp (mkConst ``List.nil [0]) lnat)
+  let cs := fns.toList.foldl (fun e f => mkApp3 (mkConst ``List.cons [0]) lnat
+    (natList ((codes f.site.str).map mkRawNatLit)) e) (mkApp (mkConst ``List.nil [0]) lnat)
+  let fd := Lean.mkConst ``FnDef
   let names := mkAppN (mkConst ``List.map [1, 0]) #[fd, mkConst ``String,
-    .lam `f fd (mkApp (mkConst ``FnDef.name) (.bvar 0)) .default, T]
+    .lam `f fd (mkApp (mkConst ``FnDef.name) (.bvar 0)) .default, Tc]
   let hn := mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``List [0]) (mkConst ``String)) names
-  let (_, hc) ← decideProof (mkApp (mkConst ``codesSorted) cs)
+  let (_, hc) ← decideProof (mkApp (mkConst ``codesDistinct) cs)
   let dName := declName ++ `distinct
-  let dPrf := mkAppN (mkConst ``FnTable.distinct_of_codes) #[T, cs, hn, hc]
-  try addThm dName (mkApp (mkConst ``FnTable.Distinct) T) dPrf catch _ => return
+  try addThm dName (mkApp (mkConst ``FnTable.Distinct) Tc)
+        (mkAppN (mkConst ``FnTable.distinct_of_codes) #[Tc, cs, hn, hc])
+    catch _ => return
   addDocStringCore dName "The names of `fnTable` are distinct (generated by `mp program`)."
-  let hs := Lean.mkConst dName
-  let mut suf := mkApp2 (mkConst ``List.suffix_refl [1]) fd tails[0]!
-  let mut mems : Std.HashMap String Expr := {}
-  for _h : i in [0:entries.size] do
-    let (n, e) := sorted[i]!
-    let mem := mkAppN (mkConst ``List.IsSuffix.mem [1])
-      #[fd, tails[i]!, e, T, mkApp3 (mkConst ``List.mem_cons_self [1]) fd e tails[i+1]!, suf]
-    mems := mems.insert n mem
-    suf := mkAppN (mkConst ``List.IsSuffix.trans [1])
-      #[fd, tails[i+1]!, tails[i]!, T, mkApp3 (mkConst ``List.suffix_cons [1]) fd e tails[i+1]!, suf]
-  let mut alls : Array Expr := #[]
-  for fd in entries do
-    let some h ← cohProof T hs mems clash (fd.getArg! 3) | return
-    alls := alls.push h
-  let hAll := mkApp2 (mkConst ``FnTable.coh_of_all) T (← andProof alls)
-  let some initCoh ← cohProof T hs mems clash initE | return
-  let some stepCoh ← cohProof T hs mems clash stepE | return
-  let nil := mkApp (mkConst ``List.nil [1]) (mkConst ``Ty)
-  let P := Lean.mkConst declName
-  let stmt := mkApp2 (mkConst ``Program.Coh) P T
-  let iAnd := mkApp2 (mkConst ``And) (mkApp4 (mkConst ``Exp.Coh) T nil (mkApp (mkConst ``Program.State) P) (mkApp (mkConst ``Program.init) P))
-    (mkApp4 (mkConst ``Exp.Coh) T (mkApp3 (mkConst ``List.cons [1]) (mkConst ``Ty) (mkApp (mkConst ``Program.State) P) nil) (mkApp (mkConst ``Program.State) P) (mkApp (mkConst ``Program.step) P))
-  let prf := mkApp4 (mkConst ``And.intro) (mkApp (mkConst ``FnTable.Coh) T) iAnd hAll
-    (mkApp4 (mkConst ``And.intro) iAnd.appFn!.appArg! iAnd.appArg! initCoh stepCoh)
-  -- A program the walk got wrong keeps the inline lowering: without `p.coh` there is no
-  -- `p.table`.
-  try addThm (declName ++ `coh) stmt prf catch _ => return
-  addDocStringCore (declName ++ `coh) "The call sites of the program and of its named functions \
-    carry the bodies of `fnTable` (generated by `mp program`)."
+  let hNamed := mkAppN (mkConst ``And.intro) #[mkApp3 (mkConst ``FLib.Named) nilSig Δ L,
+    mkAnd (← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, nilTy, T, initL]) (mkConst ``Bool.true))
+      (← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, one, T, stepL]) (mkConst ``Bool.true)),
+    named, mkAppN (mkConst ``And.intro) #[
+      ← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, nilTy, T, initL]) (mkConst ``Bool.true),
+      ← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, one, T, stepL]) (mkConst ``Bool.true),
+      initNamed, tru]]
+  let cohName := declName ++ `coh
+  try addThm cohName (mkApp2 (mkConst ``Program.Coh) P Tc)
+        (mkAppN (mkConst ``LibProgram.coh_of) #[lp, K, P, Lean.mkConst closureName,
+          Lean.mkConst ceName, hNamed, Lean.mkConst dName])
+    catch _ => return
+  addDocStringCore cohName "The call sites of the program and of its named functions carry the \
+    bodies of `fnTable` (generated by `mp program`)."
   let tabName := declName ++ `table
   addDef tabName (mkApp (mkConst ``Compile.Table) P) (mkAppN (mkConst ``Compile.Table.mk)
-    #[P, T, Lean.mkConst (declName ++ `coh), hs])
+    #[P, Tc, Lean.mkConst cohName, Lean.mkConst dName])
   addDocStringCore tabName "The table of the program's named functions with its proofs, which the \
     driver's entry passes to the frontend (generated by `mp program`)."
-  unless clash.isEmpty do
-    logInfo m!"the call sites named {clash.toList} carry instances of a generic definition that \
-      differ in an argument which is not a natural number, so the frontend lowers them at each \
-      call site"
 
 /-- The proof of `Sites.All Site.Ok` for the call sites of `e`, from the theorem `thm` of each
 callee, or `none` when a callee has none. Each callee body is a constant `g.exp`, whose theorem

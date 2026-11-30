@@ -48,13 +48,14 @@ theorem FnTable.get?_self {T : FnTable} {n : String} {f : FnDef} (h : T.get? n =
 /-- A term that is in the table agrees with it. -/
 theorem Exp.coh_of_inT {T : FnTable} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} (h : e.InT T) :
     e.Coh T := by
-  refine Exp.coh_of_calls T e ?_
-  suffices ∀ l : List FnDef, (∀ f ∈ l, T.get? f.name = some f) → T.CallsOk l from this _ h
-  intro l hl
-  induction l with
-  | nil => trivial
-  | cons f l ih =>
-    exact ⟨.inl (hl f (.head _)), ih fun g hg => hl g (.tail _ hg)⟩
+  induction e <;>
+    simp only [Exp.InT, Exp.calls, Exp.Coh, List.mem_append, List.mem_cons, List.mem_singleton,
+      List.not_mem_nil, or_imp, forall_and, forall_eq, false_imp_iff, implies_true] at h ⊢
+  all_goals first
+    | exact nomatch ‹FMem _ []›
+    | (simp only [h.1]; exact ⟨rfl, by simp_all [Exp.InT]⟩)
+    | (simp only [h]; rfl)
+    | simp_all [Exp.InT]
 
 theorem FnTable.coh_of_closed {T : FnTable} (h : T.Closed) : T.Coh :=
   fun n f hf => Exp.coh_of_inT (h n f hf)

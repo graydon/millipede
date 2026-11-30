@@ -180,8 +180,10 @@ The server of Examples/Httpd declares `httpd` in Examples/Httpd/Main.lean. The t
 the compiler lowers each function once lists the functions that the program reaches, which `mp
 program` finds from each function's closure `f.closure`. The closure is in the module's interface
 and holds the site name and the term `g.exp` of each callee, and `f.close_eq` proves that the term
-`f.lexp`, which calls each callee by name, closed under it is `f.exp`. The table is therefore built
-and proved coherent without reading a body, and an edit of a body changes the interface only when
+`f.lexp`, which calls each callee by name, closed under it is `f.exp`. `mp program` places the
+`f.lexp` terms in a library, each after its callees, so the library's closure holds the `f.exp`
+terms, and the table is the table of that closure. The table is therefore built and proved
+coherent without reading a body, and an edit of a body changes the interface only when
 it changes the set of callees. Code that runs while a module is
 elaborated needs a `meta import`, which makes the importer depend on the compiled code of the
 imported module and of every module that one imports, so the importer is rebuilt after an edit of

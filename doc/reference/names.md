@@ -67,7 +67,11 @@ after the function's own result. `f.safe` exists only once the obligations are p
 | `p.events_reach` | the same for the trace, `∀ ω n, ∃ r, p.Reach … n (r, ⟨p.events ω n, p.halted ω n⟩)` |
 | `p.init` | the `init` that mints the tokens, when the given `init` takes tokens |
 | `p.noCalls` | the proof that no trace calls a symbol of a capability class `init` is not granted, when one is declared |
-| `p.fnTable` | the named functions that `init` and `step` reach, each of which the compiler lowers once |
+| `p.lib` | the library of the named functions that `init` and `step` reach, each calling its callees by name and placed after them |
+| `p.lib_closure` | the proof that the closure of `p.lib` holds each function's term `g.exp` |
+| `p.libProg` | the program over `p.lib`, whose `init` and `step` call by name |
+| `p.closed_eq` | the proof `p.libProg.closed = p`, through which `compile_sound_lib` applies to `p.libProg` |
+| `p.fnTable` | the table of the closure of `p.lib`, whose functions the compiler lowers once each |
 | `p.coh` | the proof that every call site of the program and of its named functions carries the body that `p.fnTable` gives its name |
 | `p.distinct` | the proof that the names of `p.fnTable` are distinct |
 | `p.table` | `p.fnTable`, `p.distinct` and `p.coh` together, which the compiler's frontend reads |

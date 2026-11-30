@@ -13,14 +13,15 @@ callee signatures, and the closure `f.closure` gives one closed body and symbol 
 term `f.exp`, which the frontend lowers, is `f.lexp.close f.closure`, so its call sites carry the
 callees' terms.
 
-A table of named functions agrees with the call sites of a closed term when it agrees with every
-member of the closure. `Closure.AllOk T K` states that for each member of `K`, and
-`Exp.close_coh` derives `Exp.Coh` of a closed term from it, so `mp program` proves its table
-coherent from the closures of the reached functions without reading a body.
+`mp program` places the by-name terms of the functions that its `init` and `step` reach in a
+library, each after its callees, and proves that the library's closure holds the `exp` terms, by
+`FLib.closure_cons_of` and each function's `f.close_eq`. The table of that closure lists each
+function's symbol and closed body. When the library's bodies call only by name and the table's
+names are distinct, every call site of a closed body carries the table's function of its name, so
+the table is coherent, by `FLib.table_coh`, and so is the program, by `LibProgram.coh_of`.
 
 A term that closes to `f.exp` means, under the meaning of the closure's bodies, what `f.exp` means,
-by `Exp.denote_of_close`. A library of by-name terms has the closure of the `exp` terms when each
-entry closes to its function's `exp` term, by `FLib.closure_cons_of`.
+by `Exp.denote_of_close`.
 -/
 
 namespace Millipede
@@ -43,36 +44,109 @@ def Exp.named {Δ : List FSig} : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t →
   | _, _, .loop _ _ _ c b k => c.named && b.named && k.named
   | _, _, _ => true
 
-/-- Evidence: every member of the closure is a site that is right for the table, as a chain of
-conjunctions that a list of proofs fills. -/
-def Closure.AllOk (T : FnTable) : {Δ : List FSig} → Closure Δ → Prop
-  | _, .nil => True
-  | _, .cons (s := s) n b K => T.SiteOk ⟨n, s.ps, s.r, b⟩ ∧ Closure.AllOk T K
+/-- Moving a term to a larger callee list keeps whether it calls only by name. -/
+@[simp] theorem Exp.named_rename {Δ Δ' : List FSig} (ρ : FRen Δ Δ') {Γ : List Ty} {t : Ty}
+    (e : Exp Δ Γ t) : (e.rename ρ).named = e.named := by
+  induction e <;> simp only [Exp.rename, Exp.named, *]
 
-/-- Every member of a closure that is right for the table is a right site. -/
-theorem Closure.AllOk.get {T : FnTable} {Δ : List FSig} {K : Closure Δ} (h : K.AllOk T)
-    {s : FSig} (m : FMem s Δ) : T.SiteOk ⟨K.name m, s.ps, s.r, K.body m⟩ := by
+/-- A term moved along a renaming closes, under a closure, as the term closes under the closure
+read back along the renaming. -/
+theorem Exp.close_rename {Δ Δ' : List FSig} (ρ : FRen Δ Δ') (K : Closure Δ') {Γ : List Ty}
+    {t : Ty} (e : Exp Δ Γ t) : (e.rename ρ).close K = e.close (K.pull ρ) := by
+  induction e <;> simp only [Exp.rename, Exp.close, Closure.pull_name, Closure.pull_body, *]
+
+/-- A term that closes to `c` under the closure `Kf`, moved along a renaming under which `Kc` reads
+back as `Kf`, closes to `c` under `Kc`. This is how `mp program` closes an `init` that is a
+function's by-name term. -/
+theorem Exp.close_rename_of {Δ Δ' : List FSig} {Kc : Closure Δ'} (ρ : FRen Δ Δ') {Kf : Closure Δ}
+    (hρ : Kc.pull ρ = Kf) {Γ : List Ty} {t : Ty} {e : Exp Δ Γ t} {c : Exp [] Γ t}
+    (hc : e.close Kf = c) : (e.rename ρ).close Kc = c := by
+  rw [Exp.close_rename, hρ, hc]
+
+/-- The table of a closure: each member's symbol, signature and closed body, in the order of the
+members. -/
+def Closure.table : {Δ : List FSig} → Closure Δ → FnTable
+  | _, .nil => []
+  | _, .cons (s := s) n b K => ⟨n, s.ps, s.r, b⟩ :: K.table
+
+/-- Every member of a closure is in its table. -/
+theorem Closure.mem_table {Δ : List FSig} (K : Closure Δ) {s : FSig} (m : FMem s Δ) :
+    (⟨K.name m, s.ps, s.r, K.body m⟩ : FnDef) ∈ K.table := by
   induction K with
   | nil => cases m
   | cons n b K ih => cases m with
-    | here => exact h.1
-    | there m => exact ih h.2 m
+    | here => exact List.mem_cons_self
+    | there m => exact List.mem_cons_of_mem _ (ih m)
 
-/-- A term that calls only by name, closed under a closure whose members are right for the table,
-is coherent with the table. -/
-theorem Exp.close_coh {T : FnTable} {Δ : List FSig} {K : Closure Δ} (hK : K.AllOk T)
+/-- Evidence: the table finds every member of the closure by its symbol. -/
+def Closure.Found (T : FnTable) {Δ : List FSig} (K : Closure Δ) : Prop :=
+  ∀ ⦃s : FSig⦄ (m : FMem s Δ), T.get? (K.name m) = some ⟨K.name m, s.ps, s.r, K.body m⟩
+
+/-- A table of distinct names that holds every member of a closure finds each of them. -/
+theorem Closure.found_of_mem {T : FnTable} (hT : T.Distinct) {Δ : List FSig} {K : Closure Δ}
+    (h : ∀ ⦃s : FSig⦄ (m : FMem s Δ), (⟨K.name m, s.ps, s.r, K.body m⟩ : FnDef) ∈ T) :
+    K.Found T :=
+  fun _ m => FnTable.get?_of_mem T hT _ (h m)
+
+/-- A term that calls only by name, closed under a closure that the table finds, is coherent with
+the table. -/
+theorem Exp.close_coh {T : FnTable} {Δ : List FSig} {K : Closure Δ} (hK : K.Found T)
     {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (he : e.named = true) : (e.close K).Coh T := by
   induction e <;> simp only [Exp.named, Bool.and_eq_true, Bool.false_eq_true] at he <;>
-    simp only [Exp.close, Exp.Coh, *, and_self, and_true]
-  case call m args => exact FnTable.siteOk_coh (hK.get m)
-  case callRef m args k ih => exact FnTable.siteOk_coh (hK.get m)
+    simp only [Exp.close, Exp.Coh, hK _, *, and_self]
 
-/-- A function's closed term is coherent with the table when its closure's members are right for
-the table: the form in which `mp program` cites `f.close_eq` and `f.lexp_named`. -/
-theorem Exp.coh_of_close {T : FnTable} {Δ : List FSig} {K : Closure Δ} {ps : List Ty} {r : Ty}
-    {e : Exp Δ ps r} {c : Exp [] ps r} (hc : e.close K = c) (he : e.named = true)
-    (hK : K.AllOk T) : c.Coh T :=
-  hc ▸ Exp.close_coh hK e he
+/-- Evidence: every body of a library calls only by name. -/
+def FLib.Named {Δi : List FSig} : {Δ : List FSig} → FLib Δi Δ → Prop
+  | _, .nil => True
+  | _, .cons L _ _ _ b => L.Named ∧ b.named = true
+
+/-- Every function of the closure of a library whose bodies call only by name is coherent with a
+table of distinct names that holds them all. -/
+theorem FLib.closure_coh {T : FnTable} (hT : T.Distinct) {Δ : List FSig} (L : FLib [] Δ)
+    (hn : L.Named) (hsub : ∀ f ∈ L.closure.table, f ∈ T) :
+    ∀ f ∈ L.closure.table, f.body.Coh T := by
+  induction L with
+  | nil => intro f hf; cases hf
+  | cons L n s ρ b ih =>
+    have hL : ∀ f ∈ L.closure.table, f ∈ T := fun f hf => hsub f (List.mem_cons_of_mem _ hf)
+    intro f hf
+    rcases List.mem_cons.1 hf with rfl | hf
+    · refine Exp.close_coh (Closure.found_of_mem hT fun _ m => ?_) b hn.2
+      rw [Closure.pull_name, Closure.pull_body]
+      exact hL _ (Closure.mem_table _ _)
+    · exact ih hn.1 hL f hf
+
+/-- The table of the closure of a library is coherent when the library's bodies call only by name
+and the table's names are distinct. -/
+theorem FLib.table_coh {Δ : List FSig} (L : FLib [] Δ) (hn : L.Named)
+    (hd : L.closure.table.Distinct) : L.closure.table.Coh :=
+  fun _ f hf => L.closure_coh hd hn (fun _ h => h) f (List.mem_of_find?_eq_some hf)
+
+/-- Evidence: a library program's library, `init` and `step` call only by name. -/
+def LibProgram.Named (p : LibProgram) : Prop :=
+  p.lib.Named ∧ p.init.named = true ∧ p.step.named = true
+
+/-- A library program that calls only by name, whose library has the closure `Kc` and whose closed
+program is `q`, makes `q` coherent with the table of `Kc` when the table's names are distinct.
+This is how `mp program` proves its table coherent. -/
+theorem LibProgram.coh_of {p : LibProgram} {Kc : Closure p.Δ} {q : Program}
+    (hK : p.lib.closure = Kc) (hq : p.closed = q) (hn : p.Named) (hd : Kc.table.Distinct) :
+    q.Coh Kc.table := by
+  subst hK hq
+  have hf : p.lib.closure.Found p.lib.closure.table :=
+    Closure.found_of_mem hd fun _ m => Closure.mem_table _ m
+  exact ⟨FLib.table_coh p.lib hn.1 hd, Exp.close_coh hf p.init hn.2.1,
+    Exp.close_coh hf p.step hn.2.2⟩
+
+/-- The closed program of a library program whose library has the closure `Kc` has the closed
+forms of `init` and `step` under `Kc`. This is how `mp program` proves that its library program
+closes to the program. -/
+theorem LibProgram.closed_eq_of {Δ : List FSig} {lib : FLib [] Δ} {State : Ty}
+    {init : Exp Δ [] State} {step : Exp Δ [State] State} {Kc : Closure Δ} (hK : lib.closure = Kc)
+    {init' : Exp [] [] State} {step' : Exp [] [State] State} (hi : init.close Kc = init')
+    (hs : step.close Kc = step') :
+    (LibProgram.mk Δ lib State init step).closed = ⟨State, init', step'⟩ := by
+  simp only [LibProgram.closed, hK, hi, hs]
 
 /-- A term that closes to `c` means under the meaning of the closure's bodies what `c` means: the
 form in which a fact about `f.exp` carries to `f.lexp` through `f.close_eq`. -/

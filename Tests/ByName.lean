@@ -16,6 +16,10 @@ function's `close_eq`, the closure whose bodies are the three `exp` terms.
 
 The seeded bug `closure-name` gives every callee of the closure the name `_`, so the closed term
 differs from `f.exp` at each call site, and the kernel rejects `f.close_eq`.
+
+`mp program prog` places the by-name terms of the functions that its `init` and `step` reach in a
+library, each after its callees, and its table lists them newest first. The library program
+`prog.libProg` closes to `prog`.
 -/
 
 namespace Millipede.Tests.ByName
@@ -59,6 +63,46 @@ theorem lib_closure : lib.closure = .cons "Millipede.Tests.ByName.twice" twice.e
     sigBump .nil rfl bumpBy.close_eq
   FLib.closure_cons_of (Kf := twice.closure) h2 "Millipede.Tests.ByName.twice" sigTwice
     (.cons .here (.cons (.there .here) .nil)) rfl twice.close_eq
+
+/-! ## The library of a program -/
+
+mp def pInit : UInt64 := sub1 7
+
+mp def pStep (s : &mut UInt64) : Unit := do
+  s := twice s
+  let _ := bumpBy (&mut s) 1
+  ()
+
+mp program prog (root : UInt64) init pInit step pStep
+
+-- the library holds `pStep` after its callees `twice`, `bumpBy` and `sub1`, and `pInit` is `init`
+example : prog.fnTable.map (·.name) = ["Millipede.Tests.ByName.pStep",
+    "Millipede.Tests.ByName.twice", "Millipede.Tests.ByName.bumpBy",
+    "Millipede.Tests.ByName.sub1"] := by decide
+example : prog.libProg.closed = prog := prog.closed_eq
+example : Compile.Table prog := prog.table
+
+/-- A `step` with one callee, under an `init` that calls nothing. -/
+mp def rInit (s : &mut UInt64) : Unit := do
+  s := sub1 s
+  ()
+
+mp def rStart : UInt64 := 3
+
+mp program progR (root : UInt64) init rStart step rInit
+
+example : progR.fnTable.length = 2 := by decide
+example : progR.libProg.closed = progR := progR.closed_eq
+
+/-- An `init` with a precondition is a reference function, which the library holds and the
+program's `init` calls by name. -/
+mp def qInit requires True : UInt64 := sub1 4
+
+mp program progQ (root : UInt64) init qInit step rInit
+
+example : progQ.fnTable.map (·.name) = ["Millipede.Tests.ByName.rInit",
+    "Millipede.Tests.ByName.qInit", "Millipede.Tests.ByName.sub1"] := by decide
+example : progQ.libProg.closed = progQ := progQ.closed_eq
 
 /--
 error: the kernel rejected the generated theorem `Millipede.Tests.ByName.twiceM.close_eq`; its error follows
