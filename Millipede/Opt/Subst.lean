@@ -25,6 +25,13 @@ image denotes, in the new environment, the variable's value in the old one, and 
 that a variable written through its image `x` is the only one whose image reads `x`, so the
 relation survives every write. Costs, slots and stack are not proved unchanged, because the
 passes check them when they are applied.
+
+## Theorem map
+
+`Exp.subst_denote` and `Exp.subst_safe` are the headline theorems. They are proved by
+induction on the term, with the lemmas for atoms, places, arguments, extern arguments and carried
+variables (`Atom.subst_denote`, `Place.subst_get`, `Place.subst_set` and their kin), and with
+`Rel.lift` and `Inj.lift` under a binder and `Rel.set` after a write.
 -/
 
 namespace Millipede.Opt
@@ -34,10 +41,14 @@ open Millipede
 /-- A substitution, which maps each variable of `Γ` to an atom of `Δ` where it is read, and to a
 variable of `Δ` where a variable is required, at the root of a place or for a loop-carried
 variable. A map that gives `none` means that the variable must not occur there, and where both
-maps give a result they agree. -/
+maps give a result they agree. This is a mix: `f` and `g` are data the passes compute with, and
+`fg` is a proof. -/
 structure Sub (Γ Δ : List Ty) where
+  /-- the atom that replaces a variable where it is read -/
   f : {t : Ty} → Mem t Γ → Option (Atom Δ t)
+  /-- the variable that replaces a variable where a variable is required -/
   g : {t : Ty} → Mem t Γ → Option (Mem t Δ)
+  /-- where `g` gives a variable, `f` gives that variable as an atom -/
   fg : ∀ {t : Ty} (m : Mem t Γ) (x : Mem t Δ), g m = some x → f m = some (.var x)
 
 namespace Sub

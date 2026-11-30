@@ -40,7 +40,14 @@ The analyser treats each kind of term as follows.
 The loop body's hand-back tuple is read component by component from its tail constructor.
 `Exp.TailsOk`, part of the hypothesis `Exp.LoopsOk` of the soundness theorem, says that this
 constructor builds the tuple of its arguments, and `rfl` proves it for the terms that `mp def`
-emits. The obligations are described in doc/design/obligations.md.
+emits.
+
+## Theorem map
+
+This file holds the analyser and no theorems. Its soundness theorem is `Exp.an_sound` in
+Sound.lean, which `Exp.safe_of_safeBy` and `Exp.safe_of_relax` apply to the decision procedure
+`Exp.safeBy` and to the relaxed term. The obligations are described in
+doc/design/obligations.md.
 -/
 
 namespace Millipede.Analysis
@@ -217,11 +224,13 @@ def argsAVals (A : AEnv Γ) {Δ : List Ty} : {ps : List Ty} → Args Γ ps → L
 
 /-! ## Results -/
 
-/-- The analysis of a term, which records whether its obligations are certified, its value, and
-the components of a hand-back tuple. -/
+/-- The analysis of a term. This is data the analyser returns. -/
 structure Res (Γ : List Ty) where
+  /-- whether every obligation of the term is certified -/
   ok : Bool
+  /-- the description of the term's value -/
   v : AVal Γ := {}
+  /-- for a loop body, the descriptions of the components of the tuple it hands back -/
   cs : List (AVal Γ) := []
 
 /-- Leave a binder. -/
@@ -245,12 +254,18 @@ def WAtom.idx0 : WAtom Γ → Bool
 
 
 /-- A candidate description of one component of a loop's state at every iteration `j`, which says
-that a word lies in `[lo, hi]` and is at most `c0 + d · j`, and that a byte lies in `b`. -/
+that a word lies in `[lo, hi]` and is at most `c0 + d · j`, and that a byte lies in `b`. This is
+data the loop analysis computes with. -/
 structure Cand where
+  /-- the least value of the word -/
   lo : Nat
+  /-- the greatest value of the word -/
   hi : Nat
+  /-- the word's bound at iteration 0 -/
   c0 : Nat
+  /-- the most the word's bound grows per iteration -/
   d : Nat
+  /-- the interval of the byte -/
   b : Itv
 
 namespace Cand
@@ -329,13 +344,18 @@ def candsInit (A : AEnv Γ) {ts : List Ty} : Carry Γ ts → List Cand → Bool
   | .nil, [] => true
   | _, _ => false
 
-/-- One attempt with candidates, holding the condition's and the body's analyses in the body
-environment and whether the candidates hold. -/
+/-- One attempt to describe a loop's state by candidates, with the results of analysing the
+condition and the body under them. This is data the loop analysis computes with. -/
 structure Attempt (Δ : List Ty) where
+  /-- the candidate for the accumulator -/
   ca : Cand
+  /-- the candidates for the carried variables, in order -/
   cc : List Cand
+  /-- whether the condition's and the body's obligations are certified -/
   ok : Bool
+  /-- whether the candidates hold initially and every iteration keeps them -/
   valid : Bool
+  /-- the descriptions of the state the body hands back -/
   outs : List (AVal Δ)
 
 /-- The attempt with the candidates `ca` for the accumulator and `cc` for the carried

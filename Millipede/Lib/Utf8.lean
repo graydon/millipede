@@ -23,6 +23,14 @@ above `0x10FFFF`, the steps of Lean's decoder, and its proof reads the bitwise a
 value as a sum of natural numbers. `decodeSpec_eq_iff`
 and `decodeSpec_len_eq_zero` state the decoder against the encoder, and `valid_none` and
 `valid_some` are the step of the validator's loop, which decodes one scalar value at a time.
+
+## Theorem map
+
+`decodeAt.spec` rests on `decodeSpec_eq`, which reads the decoder's bitwise assembly through
+`val2_eq`, `val3_eq` and `val4_eq` and the cases `ofChar?_one` to `ofChar?_four`. `validate.spec`
+rests on `valid_nil`, `valid_none` and `valid_some`, which use `decodeSpec_eq_iff` and
+`decodeSpec_len_eq_zero`. `encode.spec` rests on `enc_ofNat` and the write lemmas `writes1` to
+`writes4`.
 -/
 
 namespace Millipede.Lib.Utf8
@@ -31,9 +39,12 @@ open Millipede Millipede.Format Std.WP
 
 set_option experimental.vcgen true
 
-/-- A decoded scalar value and the length of its encoding, which is 0 when there is none. -/
+/-- A decoded scalar value and the length of its encoding. This is data, the result of
+`decodeAt`. -/
 structure Decoded where
+  /-- the scalar value, or 0 when no encoding starts at the index -/
   val : UInt64
+  /-- the length of the encoding in bytes, or 0 when there is none -/
   len : usize
 deriving Data, DecidableEq, Repr, Inhabited
 

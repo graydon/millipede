@@ -53,8 +53,18 @@ is the number of bits set, holds of `new` and is kept by every operation. Every 
 contract. `alloc` fails only when the pool is full, the key it returns is owned by the new state,
 and the obligation `live < 8` of `alloc!` is enough to need no run-time check. The pool
 implements the allocator interface as `Pool.impl : Alloc T`, so the ownership accounting proved
-once in `Millipede/Lib/Alloc.lean` applies to its keys. Arenas are described in
-doc/design/arenas.md.
+once in `Millipede/Lib/Alloc.lean` applies to its keys.
+
+## Theorem map
+
+`findFreeLoop_spec`, `findFreeLoop_run` and `findFreeLoop_found` state the free-bit search, which
+`Pool.findFree.spec` and `Pool.alloc.spec` cite. The contracts `Pool.alloc.spec`,
+`Pool.alloc!.spec`, `Pool.free.spec`, `Pool.get.spec`, `Pool.set.spec` and `Pool.getIx.spec`
+rest on the invariant's lemmas `PoolInv.put`, `PoolInv.take` and `PoolInv.write` of Bitmap.lean,
+and on `fresh` and `frame_free` for ownership. The lemmas `Pool.impl_Owns` and its kin unfold
+`Pool.impl` for the automatic attempts of a client.
+
+Arenas are described in doc/design/arenas.md.
 -/
 
 namespace Millipede.Lib
@@ -132,18 +142,23 @@ theorem findFreeLoop_found {W : Nat} (n : Nat) (top : UInt64) (bits : Vector UIn
 
 /-! ## The pool: `n` cells of `T`, a bitmap of `W` words -/
 
-/-- A pool of `n` cells of `T`: the cells, a bitmap of `W` words, the live count. -/
+/-- A pool of `n` cells of `T`. This is data, a Millipede value. -/
 structure Pool (T : Type) (n W : Nat) where
+  /-- the cells -/
   slots : Slots T n
+  /-- the bitmap of `W` words, whose bit `i` is set when cell `i` is full -/
   bits : Vector UInt64 W
+  /-- the number of full cells -/
   live : UInt64
 deriving Data
 
 /-- A key of `Pool`, which is linear through its `LinTok` field and sealed by its private
-constructor. -/
+constructor. This is data, 8 bytes at run time. -/
 structure Pool.Key (T : Type) (n W : Nat) where
   private mk ::
+  /-- the index of the key's cell -/
   idx : UInt64
+  /-- the linear token that makes the key linear -/
   tok : LinTok
 deriving Data
 
@@ -155,8 +170,9 @@ it, and only when the access's obligation that the cell is full fails, which `sa
 Programs cannot name it, so it does not forge keys. -/
 instance {T : Type} {n W : Nat} : Inhabited (Pool.Key T n W) := ⟨⟨0, ⟨⟩⟩⟩
 
-/-- A copyable index into a `Pool`. -/
+/-- A copyable index into a `Pool`. This is data. -/
 structure Pool.Ix (T : Type) (n W : Nat) where
+  /-- the cell's index -/
   idx : UInt64
 deriving Data, Repr, DecidableEq
 
@@ -569,9 +585,11 @@ abbrev Pool8.Key := Pool.Key UInt64 8 1
 /-- `Pool8` as an allocator. -/
 abbrev Pool8.impl : Alloc UInt64 := Pool.impl UInt64 8 1 (by decide) (by decide)
 
-/-- The element type of `Pool100`, which has two words. -/
+/-- The element type of `Pool100`, which has two words. This is data. -/
 structure Cell2 where
+  /-- the first word -/
   x : UInt64
+  /-- the second word -/
   y : UInt64
 deriving Data, Inhabited, Repr, DecidableEq
 

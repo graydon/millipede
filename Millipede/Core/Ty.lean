@@ -263,10 +263,23 @@ theorem sumRepr_sumBytes (vs : List Shape) (i : Nat) (p : List UInt8) (P : List 
     unfold sumBytes
     rw [slice_append_mid' (by simp; omega) rfl]; exact hP
 
-/-- The tags of a sum with at most `2^64` variants are determined by their bytes. -/
+/-- The bytes `bs` represent variant `tag` of a sum with variants `vs`, with a payload of `len`
+bytes that `payload` describes. This is proof-only evidence: the tag is in range and the bytes
+are the sum's representation. -/
+structure SumReading (vs : List Shape) (bs : List UInt8) (tag len : Nat)
+    (payload : List UInt8 → Prop) : Prop where
+  /-- the tag names one of the variants -/
+  inRange : tag < vs.length
+  /-- the bytes represent the sum with that tag -/
+  repr : sumRepr vs tag len payload bs
+
+/-- When the same bytes are read as two variants of a sum with at most `2^64` variants, the two
+tags are equal, because the tag bytes are the tag's bytes and those determine the tag. -/
 theorem sumRepr_tag_inj {vs : List Shape} {i j li lj : Nat} {P Q : List UInt8 → Prop}
-    {bs : List UInt8} (hi : i < vs.length) (hj : j < vs.length) (hn : vs.length ≤ 2 ^ 64)
-    (h₁ : sumRepr vs i li P bs) (h₂ : sumRepr vs j lj Q bs) : i = j := by
+    {bs : List UInt8} (hn : vs.length ≤ 2 ^ 64) (readI : SumReading vs bs i li P)
+    (readJ : SumReading vs bs j lj Q) : i = j := by
+  obtain ⟨hi, h₁⟩ := readI
+  obtain ⟨hj, h₂⟩ := readJ
   have hb : ∀ k, k < vs.length → k < 256 ^ Shape.tagBytes vs := fun k hk => by
     have := tagWidth_fits vs.length k hk hn
     simp only [Width.bits] at this
@@ -320,8 +333,8 @@ instance {ε α : Type} [Data ε] [Data α] [Data.Determinate ε] [Data.Determin
     change exceptRepr a v.val at ha; change exceptRepr b v.val at hb
     cases a <;> cases b <;> simp only [exceptRepr] at ha hb
     · exact congrArg _ (Data.reprBytes_inj ha.2 hb.2)
-    · exact absurd (sumRepr_tag_inj (by simp) (by simp) (by simp) ha hb) (by decide)
-    · exact absurd (sumRepr_tag_inj (by simp) (by simp) (by simp) ha hb) (by decide)
+    · exact absurd (sumRepr_tag_inj (by simp) ⟨by simp, ha⟩ ⟨by simp, hb⟩) (by decide)
+    · exact absurd (sumRepr_tag_inj (by simp) ⟨by simp, ha⟩ ⟨by simp, hb⟩) (by decide)
     · exact congrArg _ (Data.reprBytes_inj ha.2 hb.2)
 
 /-- Unsigned 64-bit words. -/

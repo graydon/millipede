@@ -20,6 +20,15 @@ Each pass has this property, `strength` when a division costs at least another p
 variable, and every pass keeps such a tail variable. So an applied pass, and the optimiser as a
 whole, gives a program each of whose reactor steps takes at most the steps of the source's
 (`Config.optimize_pathLe`).
+
+## Theorem map
+
+`Config.optimize_pathLe` is the headline: the optimised program's reactor steps take no more
+steps than the source's. It rests on `rounds_pathLe`, `applyAll_pathLe` and `Pass.apply_pathLe`,
+and those on `registry_pathOk`, which collects for each pass that it keeps a tail variable
+(`foldPass_keepsTail` and its kin) and that its rule takes no more steps (`foldPass_stepsOk`
+and its kin). The rule lemmas rest on `bu_stepsLe`, which lifts a rule's bound to `Exp.bu`, and
+on `Exp.subst_steps`, which says that substitution keeps the steps.
 -/
 
 namespace Millipede.Opt

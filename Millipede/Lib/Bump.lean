@@ -25,8 +25,16 @@ indices are handed out in order and not reused before `reset`. The obligation `l
 `alloc!` is enough to need no check, `get` returns `ok v` exactly for an allocated index holding
 `v`, and `reset` empties the arena. `Bump.impl` implements the allocator interface `Alloc T` with
 `reuse = false`. The invariant `BumpInv` and the list view `Slots.upTo` are in
-Millipede/Lib/Alloc.lean, beside `Alloc.KeyStack`, which rests on them. Arenas are described in
-doc/design/arenas.md.
+Millipede/Lib/Alloc.lean, beside `Alloc.KeyStack`, which rests on them.
+
+## Theorem map
+
+The contracts `Bump.alloc.spec`, `Bump.alloc!.spec`, `Bump.get.spec`, `Bump.get!.spec`,
+`Bump.free.spec` and `Bump.reset.spec` and the obligations `….safe` rest on the lemmas of
+`BumpInv` and on `fresh` and `cell_some`. The lemmas `Bump.impl_Owns` and its kin unfold
+`Bump.impl` for the automatic attempts of a client.
+
+Arenas are described in doc/design/arenas.md.
 -/
 
 namespace Millipede.Lib
@@ -37,14 +45,17 @@ set_option experimental.vcgen true
 
 /-! ## The bump arena: `n` cells of `T` -/
 
-/-- A bump arena of `n` cells of `T`. -/
+/-- A bump arena of `n` cells of `T`. This is data, a Millipede value. -/
 structure Bump (T : Type) (n : Nat) where
+  /-- the cells -/
   slots : Slots T n
+  /-- the number of cells in use, which are the first ones -/
   len : usize
 deriving Data
 
-/-- A copyable index into a `Bump T n`, whose type is the arena's brand. -/
+/-- A copyable index into a `Bump T n`, whose type is the arena's brand. This is data. -/
 structure Bump.Ix (T : Type) (n : Nat) where
+  /-- the cell's index -/
   idx : usize
 deriving Data, Repr, DecidableEq, Inhabited
 

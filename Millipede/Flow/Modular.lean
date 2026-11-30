@@ -19,6 +19,12 @@ respects, which is `Flows.mono`. `Flows.callAt` and `Flows.callRefAt` are the ca
 callee's derivation at its own context label and ceiling, and `Flows.callEAt` and
 `Flows.callRefEAt` the same for an endorser. All four are derived from the rules of the judgment,
 so `Flows.sound` covers them unchanged.
+
+## Theorem map
+
+`Flows.mono` rests on `capOk_of_capLe` and `le_join_mono`, and the four call rules
+`Flows.callAt`, `Flows.callRefAt`, `Flows.callEAt` and `Flows.callRefEAt` each apply it to the
+callee's derivation. The checker of Millipede/Meta/Label.lean uses the call rules.
 -/
 
 namespace Millipede.Flow

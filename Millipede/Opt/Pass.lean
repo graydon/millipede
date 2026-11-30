@@ -28,16 +28,28 @@ The compiler checks again on the optimised program what the lowering needs of it
 optimised pipeline refuses, the compiler falls back to the source program, so a pass never makes
 an accepted program refused. `Config` selects the passes, and with every pass off the optimiser is
 the identity.
+
+## Theorem map
+
+`Sim.refl` and `Sim.trans` make `Program.Sim` a preorder, and `Sim.events`,
+`Sim.safe`, `Sim.stepCost_le` and `Sim.stackBytes_le` carry its four clauses back to the source.
+`Pass.apply_sim` says that an applied pass is `Sim` to its input, and `applyAll_sim` and
+`rounds_sim` extend that to a list of passes and to rounds, which `Config.optimize_sim` cites.
 -/
 
 namespace Millipede.Opt
 
-/-- A Core pass and its semantic laws. -/
+/-- A Core pass and its semantic laws. This is a mix: `name`, `run`, `costOk` and `switch` are
+data the compiler uses, and `denote` and `safe` are proof-only laws. -/
 structure Pass where
+  /-- the pass's name -/
   name : String
+  /-- the rewrite of a term -/
   run : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+  /-- the rewritten term has the term's meaning -/
   denote : ∀ (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (w : World),
     (run e).denote ω .nil env w = e.denote ω .nil env w
+  /-- the rewritten term's obligations hold where the term's do -/
   safe : ∀ (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (w : World),
     e.safe ω .nil env w → (run e).safe ω .nil env w
   /-- the cost models under which the pass runs -/

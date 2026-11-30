@@ -25,7 +25,16 @@ stay full. The contracts describe cell `k < n` of the result.
   above is unchanged.
 
 The cell arithmetic is proved once in `FillInv`, `CopyInv`, `RevInv` and their step lemmas, and
-so is each contract. Slices are described in doc/design/memory.md.
+so is each contract.
+
+## Theorem map
+
+Each loop invariant has the lemmas `init`, `step` and `stop`, which the loop's proof cites at
+entry, at each iteration and at exit, and `yield` and `brk` in the form the loop's `vcgen` goals
+take. `Slice.fill.spec` rests on `FillInv`, `Slice.copy.spec` on `CopyInv`, and
+`Slice.reverse.spec` on `RevInv` with `toNat_mirror` and `half_iff` for the mirrored index.
+
+Slices are described in doc/design/memory.md.
 -/
 
 namespace Millipede.Lib

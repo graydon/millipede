@@ -29,6 +29,14 @@ passes are the following:
 * `strength` replaces the unsigned `x / 2^k` and `x % 2^k`, on words and on sizes, by `x >>> k` and
   `x &&& (2^k - 1)`, which on sizes are the word operations, because a size is a word.
 
+## Theorem map
+
+Each pass's laws rest on `Exp.subst_denote` and `Exp.subst_safe` of Subst.lean, with
+`Sub.under_rel`, `Sub.under_inj`, `Sub.args_rel` and `Sub.args_inj` for its two substitutions.
+`Exp.litVal?_denote` and `Exp.pure_world` give the laws of `fold` and `dce`, `udiv_pow2` and
+`umod_pow2` with `log2?_spec` those of `strength`, and `refBody_denote` and `refBody_safe` the
+borrow that `inline` makes of a call with references.
+
 The passes are described in doc/design/compiler.md.
 -/
 

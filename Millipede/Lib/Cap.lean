@@ -21,9 +21,11 @@ extern. A class and its extern symbols are declared with `mp capability`.
 
 namespace Millipede.Lib
 
-/-- A capability token of class `c`, sealed and linear, of size zero. -/
+/-- A capability token of class `c`, sealed and linear, of size zero. This is data that takes no
+bytes. -/
 structure Cap (c : String) where
   private mk ::
+  /-- the linear token that makes the capability linear -/
   tok : LinTok
 deriving Data
 

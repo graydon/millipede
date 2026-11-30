@@ -14,6 +14,14 @@ pass that cannot be done through the table, such as a pass other than `fold` aft
 `inline` whose call sites are not good, turns the state into the plain program, on which the
 remaining passes run as in `Config.optimize`. `Config.optimizeT_prog` proves that the program of
 the final state is `Config.optimize`'s.
+
+## Theorem map
+
+`Config.optimizeT_prog` is the headline: the table optimiser's final program is
+`Config.optimize`'s. It rests on one lemma per transition, `sweepStep_prog`, `inlStep_prog`,
+`foldStep_prog`, `stepTab_prog` and `step_prog`, and on `applyAll_prog` and `rounds_prog` for a
+list of passes and for rounds. `T1_closed` says that the table after `inline` and `fold` is
+closed.
 -/
 
 namespace Millipede.Opt
@@ -34,10 +42,14 @@ def PassKind.run : PassKind → {Γ : List Ty} → {t : Ty} → Exp [] Γ t → 
   | .fold, _, _, e => foldPass.run e
   | .inline nl, _, _, e => e.bu (inlineRule nl)
 
-/-- A registered pass with the way it is applied to a program in a table. -/
+/-- A registered pass with the way it is applied to a program in a table. This is a mix: `pass`
+and `kind` are data and `hrun` a proof. -/
 structure PassT where
+  /-- the pass -/
   pass : Pass
+  /-- how the pass is applied to a table -/
   kind : PassKind
+  /-- the table form computes the pass -/
   hrun : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), pass.run e = kind.run e
 
 /-- The registry of passes with their table forms, where `inline` leaves the callees `nl` called. -/
@@ -72,16 +84,26 @@ abbrev inlProg (nl : List String) (q : Program) : Program := (inlinePass nl).onP
 /-- A program in a table after `inline`, with what `fold` needs next: the memo of `inline`, `init`
 and `step` after `inline` with their call sites folded by `F3`, which are in `T1`, the proof that
 the call sites of every function of the table are good after `inline`, and the bounds of the
-inlined program. -/
+inlined program. This is a mix: `nl`, `tp`, `M`, `ji`, `js` and `b` are data, each value
+carrying the proof of what it equals, and `hi`, `hs` and `good` are proofs. -/
 structure InlProg (κ : CostModel) (φ : FrameModel) where
+  /-- the callees that `inline` leaves called -/
   nl : List String
+  /-- the program in its table before `inline` -/
   tp : TabProg
+  /-- the memo of `inline` over the table -/
   M : Memo tp.T (IV.Rel nl κ φ tp.T)
+  /-- `init` after `inline`, with its call sites folded by `F3` -/
   ji : {x : Exp [] [] tp.q.State // x = (tp.q.init.bu (inlineRule nl)).mapCalls F3}
+  /-- `step` after `inline`, with its call sites folded by `F3` -/
   js : {x : Exp [] [tp.q.State] tp.q.State // x = (tp.q.step.bu (inlineRule nl)).mapCalls F3}
+  /-- `init`'s call sites are in the inlined table -/
   hi : ji.1.InT (T1 nl tp.T)
+  /-- `step`'s call sites are in the inlined table -/
   hs : js.1.InT (T1 nl tp.T)
+  /-- the call sites of every function of the table are in the inlined table after `inline` -/
   good : ∀ n f, tp.T.get? n = some f → ((BI nl f.body).mapCalls F3).InT (T1 nl tp.T)
+  /-- the bounds of the inlined program -/
   b : {b : Nat × Nat × Nat // b = (inlProg nl tp.q).bounds κ φ}
 
 /-- `T1` as a list, with each body from the memo. -/

@@ -27,12 +27,13 @@ certified building blocks of the core library: the pair lenses `Lens.fst` and `L
 constructors `CtorLaw.pair`, `CtorLaw.tuple`, `CtorLaw.fill` and `CtorLaw.slotsEmpty`.
 
 For structs, `fields_slices_of_reprAt`, `fields_reprAt_frame` and `fields_reprAt_splice` state the
-two facts about a struct's bytes. `LensBytes.struct` and `LensOccs.struct` rest on them and take
+two facts about a struct's bytes, the last with the bundle `FieldReplaced`. `LensBytes.struct` and `LensOccs.struct` rest on them and take
 the facts about a lens's functions as the bundles `FieldBytes` and `FieldOccs`, and
 `LensLaw.struct` combines the two, with `LensLaw.field` as its form for `deriving Data`.
 `CtorLaw.struct`, `CtorLaw.pair` with `pair_of_slices`, and `CtorLaw.tuple` with `tup_repr`,
 `tupOffs_bound` and `tupOffs_disj` are the constructor laws. For sums, `head_of_sumRepr`,
-`Variants.reprAt_skip` and `Variants.tag_ne` feed `CtorLaw.variant` and the split laws, and the
+`Variants.reprAt_skip` and `Variants.tag_ne` feed `CtorLaw.variant` and the split laws, which take
+the facts about the sum as the bundles `SumOf`, `VariantSplit` and `BuildsVariant`, and the
 forms `CtorLaw.variantAt`, `SplitLaw.wholeAt`, `SplitLaw.unitAt` and `SplitLaw.pairAt` take the
 variant by its index, as `deriving Data` states them.
 -/
@@ -98,15 +99,24 @@ theorem fields_reprAt_frame (off : Nat) (fs : List (Field S)) (s s' : S) (bs bs'
     simp only [List.getElem_cons_zero] at h0
     rw [h0, hb _ _ hle]; exact h.1
 
+/-- The struct `s'` is `s` with field `i` replaced by a value that the bytes `vb` represent. This
+is proof-only evidence: the two facts that splicing `vb` into the bytes of `s` needs. -/
+structure FieldReplaced (fs : List (Field S)) (i : Nat) (hi : i < fs.length) (s s' : S)
+    (vb : List UInt8) : Prop where
+  /-- every field other than `i` has the same value in `s'` as in `s` -/
+  others : ∀ j (hj : j < fs.length), j ≠ i → (fs[j]).get s' = (fs[j]).get s
+  /-- the bytes `vb` represent field `i` of `s'` -/
+  newBytes : Data.reprBytes ((fs[i]).get s') vb
+
 /-- Replacing field `i`'s bytes by a representation of its new value represents the struct whose
 field `i` changed and whose other fields did not. -/
 theorem fields_reprAt_splice (off : Nat) (fs : List (Field S)) (s s' : S) (bs vb : List UInt8)
     (i : Nat) (hi : i < fs.length) (h : Fields.reprAt off fs s bs)
-    (hsame : ∀ j (hj : j < fs.length), j ≠ i → (fs[j]).get s' = (fs[j]).get s)
-    (hv : Data.reprBytes ((fs[i]).get s') vb)
+    (replaced : FieldReplaced fs i hi s s' vb)
     (hlen : Shape.prodEnd off (Fields.shapes fs) ≤ bs.length) :
     Fields.reprAt off fs s' (splice bs ((Shape.prodOffsets off (Fields.shapes fs))[i]'(by simpa [Fields.shapes] using hi))
       vb) := by
+  obtain ⟨hsame, hv⟩ := replaced
   induction fs generalizing off i with
   | nil => simp at hi
   | cons f fs ih =>
@@ -128,8 +138,8 @@ theorem fields_reprAt_splice (off : Nat) (fs : List (Field S)) (s s' : S) (bs vb
         (by simp [Fields.shapes]; simp at hi; omega)
       have hk := Shape.prodOffsets_end (alignUp off f.shape.align + f.shape.size) (Fields.shapes fs) i
         (by simp [Fields.shapes]; simp at hi; omega)
-      refine ⟨?_, ih _ i (by simp at hi; omega) h.2
-        (fun j hj hne => hsame (j + 1) (by simp; omega) (by omega)) hv hlen⟩
+      refine ⟨?_, ih _ i (by simp at hi; omega) h.2 hlen
+        (fun j hj hne => hsame (j + 1) (by simp; omega) (by omega)) hv⟩
       have h0 := hsame 0 (by simp) (by omega)
       simp only [List.getElem_cons_zero] at h0
       rw [h0, slice_splice_of_le _ _ _ _ _ (by omega) (by omega)]; exact h.1
@@ -304,7 +314,7 @@ theorem LensBytes.struct {S : Type} [inst : Data S] (fs : List (Field S))
     · show Fields.reprAt 0 fs (set x v) (splice bs (lensOffAt (@Ty.mk S (Data.struct fs)) index) vb)
       rw [hoff]
       exact fields_reprAt_splice 0 fs x (set x v) bs vb i hi hr
-        (fun j hj hne => hkeep x v j hj hne) (hset x v vb hv) hend
+        ⟨fun j hj hne => hkeep x v j hj hne, hset x v vb hv⟩ hend
 
 /-- The functions `get` and `set` with index `index` are a lawful lens of field `i` of the struct
 `Data.struct fs`, when they move the field's bytes and occupancies and `set` keeps every other
@@ -674,16 +684,46 @@ theorem Variants.tag_ne {S : Type} (pre post : List (Variant S)) (v : Variant S)
 
 /-! ## Sums: constructors -/
 
+/-- The `Data` instance `inst` of `S` is the derived sum of the variants `vs`, which cover every
+value and number at most 256, so a value's first byte is its tag. This is proof-only evidence,
+which `deriving Data` gives by `rfl` and a computed bound. -/
+structure SumOf {S : Type} (inst : Data S) (vs : List (Variant S)) : Prop where
+  /-- every value matches some variant -/
+  cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome
+  /-- the instance is the sum of `vs` -/
+  isSum : inst = Data.sum vs cover
+  /-- there are at most 256 variants, so the tag is one byte -/
+  fewVariants : vs.length ≤ 256
+
+/-- The variants `vs` are `pre`, then `v`, then `post`, so `v` is variant `i` where `i` is the
+length of `pre`. This is proof-only evidence. -/
+structure VariantSplit {S : Type} (vs pre : List (Variant S)) (v : Variant S)
+    (post : List (Variant S)) (i : Nat) : Prop where
+  /-- the variants are `pre ++ v :: post` -/
+  split : vs = pre ++ v :: post
+  /-- `v` has index `i` -/
+  index : pre.length = i
+
+/-- The function `build` makes, from its argument, a value of the variant with projection `proj`:
+no variant of `pre` matches the value and `proj` gives back the argument. This is proof-only
+evidence, which `deriving Data` gives by `rfl`. -/
+structure BuildsVariant {S : Type} {P : Ty} (pre : List (Variant S)) (proj : S → Option P.carrier)
+    (build : Env [P] → S) : Prop where
+  /-- no earlier variant matches the built value -/
+  missesEarlier : ∀ env, pre.all (fun w => (w.proj (build env)).isNone) = true
+  /-- the projection gives back the argument -/
+  projects : ∀ env, proj (build env) = some (env.get .here)
+
 /-- The law of constructor `i` of `Data.sum vs`, for at most 256 variants. Its argument is
 variant `i`'s payload, and it builds a value that no earlier variant matches. -/
-theorem CtorLaw.variant {S : Type} [inst : Data S] (vs : List (Variant S))
-    (cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome) (hinst : inst = Data.sum vs cover)
-    (hn : vs.length ≤ 256) {P : Ty} (pre post : List (Variant S)) (proj : S → Option P.carrier)
-    (hvs : vs = pre ++ (⟨proj⟩ : Variant S) :: post) (i : Nat) (hi : pre.length = i)
-    (build : Env [P] → S)
-    (hpre : ∀ env, pre.all (fun w => (w.proj (build env)).isNone) = true)
-    (hproj : ∀ env, proj (build env) = some (env.get .here)) :
+theorem CtorLaw.variant {S : Type} [inst : Data S] (vs : List (Variant S)) (sum : SumOf inst vs)
+    {P : Ty} (pre post : List (Variant S)) (proj : S → Option P.carrier) (i : Nat)
+    (pos : VariantSplit vs pre ⟨proj⟩ post i) (build : Env [P] → S)
+    (builds : BuildsVariant pre proj build) :
     CtorLaw [P] ⟨S⟩ (.variant i) build := by
+  obtain ⟨cover, hinst, hn⟩ := sum
+  obtain ⟨hvs, hi⟩ := pos
+  obtain ⟨hpre, hproj⟩ := builds
   subst hvs hinst hi
   have hp : planOf [P] (@Ty.mk S (Data.sum _ cover)) (.variant pre.length) =
       ([[Shape.payloadOffset (Variants.shapes (pre ++ (⟨proj⟩ : Variant S) :: post))]],
@@ -717,15 +757,15 @@ theorem CtorLaw.variant {S : Type} [inst : Data S] (vs : List (Variant S))
 /-- The law of a split whose rest is the value itself, the mode `whole` used for three or more
 variants. It tests variant `i` of `Data.sum vs`, for at most 256 variants, whose projection gives
 the payload of a value that no earlier variant matches, and it hands back the value otherwise. -/
-theorem SplitLaw.whole {S : Type} [inst : Data S] (vs : List (Variant S))
-    (cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome) (hinst : inst = Data.sum vs cover)
-    (hn : vs.length ≤ 256) (hk : 2 < vs.length) {P : Ty} (pre post : List (Variant S))
-    (proj : S → Option P.carrier) (hvs : vs = pre ++ (⟨proj⟩ : Variant S) :: post)
-    (i : Nat) (hi : pre.length = i) (split : S → P.carrier ⊕ S)
+theorem SplitLaw.whole {S : Type} [inst : Data S] (vs : List (Variant S)) (sum : SumOf inst vs)
+    (hk : 2 < vs.length) {P : Ty} (pre post : List (Variant S)) (proj : S → Option P.carrier)
+    (i : Nat) (pos : VariantSplit vs pre ⟨proj⟩ post i) (split : S → P.carrier ⊕ S)
     (hinl : ∀ x a, split x = .inl a →
       proj x = some a ∧ pre.all (fun w => (w.proj x).isNone) = true)
     (hinr : ∀ x b, split x = .inr b → b = x ∧ proj x = none) :
     SplitLaw ⟨S⟩ P ⟨S⟩ i split := by
+  obtain ⟨cover, hinst, hn⟩ := sum
+  obtain ⟨hvs, hi⟩ := pos
   subst hvs hinst hi
   have hmem : Data.shape P.carrier ∈ Variants.shapes (pre ++ (⟨proj⟩ : Variant S) :: post) :=
     List.mem_map_of_mem (f := Variant.shape) (List.mem_append_right _ List.mem_cons_self)
@@ -794,15 +834,15 @@ theorem SplitLaw.pair {S : Type} [inst : Data S] {P Q : Ty} (proj : S → Option
 as the last test of its chain for three or more variants. It tests variant `i` of `Data.sum vs`,
 for at most 256 variants, whose projection gives the payload of a value that no earlier variant
 matches. -/
-theorem SplitLaw.unit {S : Type} [inst : Data S] (vs : List (Variant S))
-    (cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome) (hinst : inst = Data.sum vs cover)
-    (hn : vs.length ≤ 256) {P : Ty} (pre post : List (Variant S))
-    (proj : S → Option P.carrier) (hvs : vs = pre ++ (⟨proj⟩ : Variant S) :: post)
-    (i : Nat) (hi : pre.length = i) (split : S → P.carrier ⊕ Unit)
+theorem SplitLaw.unit {S : Type} [inst : Data S] (vs : List (Variant S)) (sum : SumOf inst vs)
+    {P : Ty} (pre post : List (Variant S)) (proj : S → Option P.carrier) (i : Nat)
+    (pos : VariantSplit vs pre ⟨proj⟩ post i) (split : S → P.carrier ⊕ Unit)
     (hinl : ∀ x a, split x = .inl a →
       proj x = some a ∧ pre.all (fun w => (w.proj x).isNone) = true)
     (hinr : ∀ x b, split x = .inr b → proj x = none) :
     SplitLaw ⟨S⟩ P Ty.unit i split := by
+  obtain ⟨cover, hinst, hn⟩ := sum
+  obtain ⟨hvs, hi⟩ := pos
   subst hvs hinst hi
   have hmem : Data.shape P.carrier ∈ Variants.shapes (pre ++ (⟨proj⟩ : Variant S) :: post) :=
     List.mem_map_of_mem (f := Variant.shape) (List.mem_append_right _ List.mem_cons_self)
@@ -836,19 +876,16 @@ theorem list_split_at {α : Type 1} (vs : List α) (i : Nat) (v : α) (h : vs[i]
 
 /-- `CtorLaw.variant` with variant `i` given by `vs[i]?`. -/
 theorem CtorLaw.variantAt {S : Type} [inst : Data S] (vs : List (Variant S))
-    (cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome) (hinst : inst = Data.sum vs cover)
-    (hn : vs.length ≤ 256) {P : Ty} (i : Nat) (proj : S → Option P.carrier)
+    (sum : SumOf inst vs) {P : Ty} (i : Nat) (proj : S → Option P.carrier)
     (hvs : vs[i]? = some (⟨proj⟩ : Variant S)) (build : Env [P] → S)
-    (hpre : ∀ env, (vs.take i).all (fun w => (w.proj (build env)).isNone) = true)
-    (hproj : ∀ env, proj (build env) = some (env.get .here)) :
+    (builds : BuildsVariant (vs.take i) proj build) :
     CtorLaw [P] ⟨S⟩ (.variant i) build :=
   have h := list_split_at vs i _ hvs
-  CtorLaw.variant vs cover hinst hn _ _ proj h.1 i h.2 build hpre hproj
+  CtorLaw.variant vs sum _ _ proj i ⟨h.1, h.2⟩ build builds
 
 /-- `SplitLaw.whole` with variant `i` given by `vs[i]?`. -/
 theorem SplitLaw.wholeAt {S : Type} [inst : Data S] (vs : List (Variant S))
-    (cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome) (hinst : inst = Data.sum vs cover)
-    (hn : vs.length ≤ 256) (hk : 2 < vs.length) {P : Ty} (i : Nat)
+    (sum : SumOf inst vs) (hk : 2 < vs.length) {P : Ty} (i : Nat)
     (proj : S → Option P.carrier) (hvs : vs[i]? = some (⟨proj⟩ : Variant S))
     (split : S → P.carrier ⊕ S)
     (hinl : ∀ x a, split x = .inl a →
@@ -856,12 +893,11 @@ theorem SplitLaw.wholeAt {S : Type} [inst : Data S] (vs : List (Variant S))
     (hinr : ∀ x b, split x = .inr b → b = x ∧ proj x = none) :
     SplitLaw ⟨S⟩ P ⟨S⟩ i split :=
   have h := list_split_at vs i _ hvs
-  SplitLaw.whole vs cover hinst hn hk _ _ proj h.1 i h.2 split hinl hinr
+  SplitLaw.whole vs sum hk _ _ proj i ⟨h.1, h.2⟩ split hinl hinr
 
 /-- `SplitLaw.unit` with variant `i` given by `vs[i]?`. -/
 theorem SplitLaw.unitAt {S : Type} [inst : Data S] (vs : List (Variant S))
-    (cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome) (hinst : inst = Data.sum vs cover)
-    (hn : vs.length ≤ 256) {P : Ty} (i : Nat)
+    (sum : SumOf inst vs) {P : Ty} (i : Nat)
     (proj : S → Option P.carrier) (hvs : vs[i]? = some (⟨proj⟩ : Variant S))
     (split : S → P.carrier ⊕ Unit)
     (hinl : ∀ x a, split x = .inl a →
@@ -869,7 +905,7 @@ theorem SplitLaw.unitAt {S : Type} [inst : Data S] (vs : List (Variant S))
     (hinr : ∀ x b, split x = .inr b → proj x = none) :
     SplitLaw ⟨S⟩ P Ty.unit i split :=
   have h := list_split_at vs i _ hvs
-  SplitLaw.unit vs cover hinst hn _ _ proj h.1 i h.2 split hinl hinr
+  SplitLaw.unit vs sum _ _ proj i ⟨h.1, h.2⟩ split hinl hinr
 
 /-- `SplitLaw.pair` with the variants given by `vs[0]?` and `vs[1]?`. -/
 theorem SplitLaw.pairAt {S : Type} [inst : Data S] (vs : List (Variant S))

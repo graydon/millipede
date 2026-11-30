@@ -16,6 +16,13 @@ the constructor of that pair, `Ctor.untup`. `RArgs.oneMut?` recognises such argu
 `Exp.retail` replaces the tail constructors, and `inline` uses both at each call with references.
 An owned argument that is the root of the borrowed place is refused, because the borrow makes the
 root unreadable.
+
+## Theorem map
+
+`RArgs.oneMut?_good` says that `RArgs.oneMut?` gives a right `OneMut` (`OneMut.Good`).
+`Exp.retail_denote`, `Exp.retail_safe` and `Exp.retail_steps` say that replacing the tail
+constructors keeps the meaning, the obligations and the steps, and Rules.lean combines them into
+`refBody_denote` and `refBody_safe`.
 -/
 
 namespace Millipede.Opt
@@ -75,11 +82,16 @@ def _root_.Millipede.RArgs.ownSub (s : Ty) (x : Nat) :
   | _, _, .mut _ _ => none
 
 /-- The arguments of a call with one `&mut` argument, the place `p` of type `t`, and owned
-others, with the substitution of the callee's parameters into the body of a borrow of `p`. -/
+others, with the substitution of the callee's parameters into the body of a borrow of `p`. This
+is data with one proof, `hos`. -/
 structure OneMut (Γ ps os : List Ty) where
+  /-- the type of the borrowed place -/
   t : Ty
+  /-- the call hands back one value, of type `t` -/
   hos : os = [t]
+  /-- the place the call borrows mutably -/
   p : Place Γ t
+  /-- the substitution of the callee's parameters into the borrow's body -/
   σ : Sub ps (t :: Γ)
 
 /-- Whether values of the type are views, which have the shape of `Slots`. A view is used only
@@ -135,15 +147,22 @@ theorem _root_.Millipede.RArgs.ownSub_spec {s : Ty} {x : Nat} : ∀ {ps os : Lis
 
 /-- What `RArgs.oneMut?` gives is right: the substitution relates the parameter values to the
 borrow's environment and writes only the binder, the write-back of the call is the write of the
-place, and the place's obligations and costs are among the call's. -/
+place, and the place's obligations and costs are among the call's. This is proof-only evidence. -/
 structure OneMut.Good {ps os : List Ty} (om : OneMut Γ ps os) (args : RArgs Γ ps os) : Prop where
+  /-- a variable that a parameter is mapped to is read by no other parameter -/
   inj : om.σ.Inj
+  /-- the only variable a parameter is mapped to is the borrow's binder -/
   gz : ∀ {u : Ty} (m : Mem u ps) (x : Mem u (om.t :: Γ)), om.σ.g m = some x → x.idx = 0
+  /-- the substitution relates the parameter values to the borrow's environment -/
   rel : ∀ env, om.σ.Rel (args.denote env) (.cons (om.p.get env) env)
+  /-- the call's write-back is the write of the place -/
   back : ∀ env vs, args.writeBack env vs =
     om.p.set env (cast (congrArg (fun os => (Ty.tup os).carrier) om.hos) vs).1
+  /-- the place's obligations hold where the call's do -/
   ok : ∀ env, args.ok env → om.p.ok env
+  /-- the place is no deeper than the call's arguments -/
   depth : om.p.depth ≤ args.depth
+  /-- the call has at least one reference argument -/
   refs : 1 ≤ args.refs
 
 theorem _root_.Millipede.RArgs.oneMut?_good : ∀ {ps os : List Ty} (args : RArgs Γ ps os)

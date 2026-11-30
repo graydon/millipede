@@ -22,6 +22,13 @@ parent's without naming the parent's length. A view of a view is a single view o
 these facts compose when a callee passes on a sub-slice of its own slice. The lemmas in the form
 the automatic attempts meet are tagged `@[mp_auto]`, so a caller that only passes a sub-slice and
 states its contract with `List.drop` usually needs no proof.
+
+## Theorem map
+
+`sview_cell_eq` and `sview_full_of` give a view's cells, and `sview_pre_word` and `sview_pre_zero`
+a callee's precondition at the call. `Slots.bytes_sview` and `Slots.bytes_take` give a view's
+bytes, and `sview_sview` composes two views. `Slots.bytes_drop_cons` and
+`Slots.bytes_drop_takeWhile` take a cursor's bytes apart for a scanning loop.
 -/
 
 namespace Millipede.Format

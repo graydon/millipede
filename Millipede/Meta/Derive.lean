@@ -412,8 +412,8 @@ def deriveEnum (E : Name) (ind : InductiveVal) : CommandElabM Unit := do
       let cName := c ++ `ctor
       let kindE := mkApp (mkConst ``CtorKind.variant) (toExpr i)
       let law := mkAppN (mkConst ``Flat.CtorLaw) #[memAt.listTy ts, sTy, kindE, build]
-      let cert ← certifyOr closed law s!"Millipede.Flat.CtorLaw.variantAt _ _ rfl \
-        (Nat.le_of_ble_eq_true rfl) {i} _ rfl _ (fun _ => rfl) (fun _ => rfl)"
+      let cert ← certifyOr closed law s!"Millipede.Flat.CtorLaw.variantAt _ \
+        ⟨_, rfl, Nat.le_of_ble_eq_true rfl⟩ {i} _ rfl _ ⟨fun _ => rfl, fun _ => rfl⟩"
         s!"the constructor `{c}`"
       addDefnOver bs cName (mkApp2 (mkConst ``Ctor) (memAt.listTy ts) sTy)
         (← ctorMk #[memAt.listTy ts, sTy, toExpr (shortName E ++ "." ++ shortName c), kindE,
@@ -463,8 +463,8 @@ def deriveEnum (E : Name) (ind : InductiveVal) : CommandElabM Unit := do
       let le := "(Nat.le_of_ble_eq_true rfl)"
       let prf :=
         if pair then s!"Millipede.Flat.SplitLaw.pairAt _ _ rfl rfl _ _ rfl rfl _ {inl} {inr}"
-        else if last then s!"Millipede.Flat.SplitLaw.unitAt _ _ rfl {le} {i} _ rfl _ {inl} {inr}"
-        else s!"Millipede.Flat.SplitLaw.wholeAt _ _ rfl {le} {le} {i} _ rfl _ {inl} {inr}"
+        else if last then s!"Millipede.Flat.SplitLaw.unitAt _ ⟨_, rfl, {le}⟩ {i} _ rfl _ {inl} {inr}"
+        else s!"Millipede.Flat.SplitLaw.wholeAt _ ⟨_, rfl, {le}⟩ {le} {i} _ rfl _ {inl} {inr}"
       let cert ← certifyOr closed law prf s!"split {i} of `{E}`"
       let sName := E ++ Name.mkSimple s!"split{i}"
       addDefnOver bs sName (mkApp3 (mkConst ``Split) sTy pS.toTy qTy) (mkAppN (mkConst ``Split.mk)
@@ -502,8 +502,8 @@ def deriveEnum (E : Name) (ind : InductiveVal) : CommandElabM Unit := do
               (Lean.mkConst ``Unit.unit)
           mkLambdaFVars #[e] (mkAppN (Lean.mkConst (E ++ `casesOn) [1]) (#[motive, e] ++ alts))
         let law := mkAppN (Lean.mkConst ``Flat.SplitLaw) #[sTy, uTy, uTy, toExpr i, testFn]
-        let cert ← certifyOr closed law s!"Millipede.Flat.SplitLaw.unitAt _ _ rfl \
-          (Nat.le_of_ble_eq_true rfl) {i} _ rfl _ \
+        let cert ← certifyOr closed law s!"Millipede.Flat.SplitLaw.unitAt _ \
+          ⟨_, rfl, Nat.le_of_ble_eq_true rfl⟩ {i} _ rfl _ \
           (by intro x a h; cases x <;> cases h <;> first | rfl | exact ⟨rfl, rfl⟩) \
           (by intro x b h; cases x <;> cases h <;> rfl)" s!"test {i} of `{E}`"
         addDefnOver #[] (E ++ Name.mkSimple s!"test{i}") (mkApp3 (Lean.mkConst ``Split) sTy uTy uTy)

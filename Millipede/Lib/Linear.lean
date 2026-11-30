@@ -21,7 +21,7 @@ forged nor dropped.
 
 namespace Millipede
 
-/-- The zero-size linear token. -/
+/-- The zero-size linear token. This is data with no fields. -/
 structure LinTok where
   mk ::
 

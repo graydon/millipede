@@ -14,6 +14,11 @@ included, and then `f` at the node. A local rule is a `Pass` whose laws hold at 
 signatures, and it does not enter a callee named by its signature, whose body is not in the term. Its laws follow from `R`'s by one induction,
 since a node whose children have the same denotations and at most their obligations has the same
 denotation and at most its obligations.
+
+## Theorem map
+
+`bu_denote` and `bu_safe` give the laws of `Pass.bu R` from those of the rule, through
+`bu_denote_of` and `bu_safe_of`, which hold for any rule whose laws hold at one node.
 -/
 
 namespace Millipede.Opt

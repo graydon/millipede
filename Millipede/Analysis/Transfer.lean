@@ -12,6 +12,14 @@ sound. `anPrim_sound` says that the description of a primitive's value holds and
 obligation `Prim.ok` holds. `Place.okA_sound` and `EArgs.okA_sound` say that certified place and
 slice obligations hold. `AEnv.sat_write` and `sat_fill` describe the environment after a write or
 after an extern fills a slice.
+
+## Theorem map
+
+`anPrim_sound` rests on the interval lemmas `wAdd_mem`, `wSub_mem`, `wMul_mem` and their kin for
+words, on `AEnv.geq_sound` for a subtraction the path bounds, and on `sat_not`, `sat_and` and
+`sat_or` for booleans. `AEnv.sat_write` rests on `agree_set`, and `EArgs.fill_agree` and
+`RArgs.writeBack_agree` say which variables an extern call or a call with references may change.
+`argsAVals_sat` describes a callee's arguments. `Exp.an_sound` in Sound.lean cites all of them.
 -/
 
 namespace Millipede.Analysis

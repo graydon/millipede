@@ -20,12 +20,22 @@ compiled code's instruction count and memory addresses depend only on the source
 public indices, and a machine model that charges a division and a memory access a fixed time.
 The checker of `mp flow … constant_time` also refuses secret indices and divisors, which that
 proof would need, but no theorem covers them yet.
+
+## Theorem map
+
+`Flows.steps` is proved by induction on the derivation, like `Flows.sound`, whose agreement
+lemmas it reuses. Its loop case rests on `loop_steps`, which compares the step counts of two
+loop runs that take the same path, through `loopExec_eq`, `loopExec_val` and `loopExec_world`.
+`Outcome.and` combines two outcomes about the same pair of endorse logs, and `Exp.exec_val` and
+`Exp.exec_world` say that `Exp.exec` computes the value and world of `Exp.denote`.
 -/
 
 namespace Millipede.Flow
 
 variable {L : Type} [Lat L] {o : L} {pol : Policy L}
 
+/-- Two outcomes about the same endorse logs combine: either the logs diverged, or they are equal
+and both properties hold. -/
 theorem Outcome.and {l₁ l₂ : List Entry} {P Q : Prop} (h₁ : Outcome l₁ l₂ P)
     (h₂ : Outcome l₁ l₂ Q) : Outcome l₁ l₂ (P ∧ Q) := by
   rcases h₁ with hd | ⟨he, hp⟩
@@ -109,7 +119,7 @@ theorem loopExec_world {σ : Type} (κ : CostModel) (cE : UInt64 → σ → Worl
         (fun i a w => ((bE i a w).val, (bE i a w).world)) n i a w).2 :=
   congrArg Prod.snd (loopExec_eq κ cE bE n i a w)
 
-/-- **Constant time.** For a term with a flow derivation whose tests and loop conditions are
+/-- Constant time at the source. For a term with a flow derivation whose tests and loop conditions are
 labelled at most `b`, and an observer at `o` who sees `b`, two runs from environments and worlds
 that agree for the observer, under oracles that agree for the observer, either receive different
 values from an endorser at the same position of their endorse logs, or count the same steps of

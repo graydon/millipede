@@ -19,6 +19,12 @@ byte the call moves, and `exit` costs `exitBase`, because Millipede's memory is 
 process the kernel tears down has a size fixed by the image. A bound that depends on the
 environment, such as the size of a file the call reads, would be read from the reply recorded in the
 event, so the guarantee that counts it holds when the environment reports that bound truthfully.
+
+## Theorem map
+
+`SysCost.trace_append` and `SysCost.trace_mono` say how a trace's cost grows as events are
+appended. `SysCost.trace_le` turns a per-event bound into a bound on a trace, and
+`SysCost.std_event_le` gives the per-event bound of `std`.
 -/
 
 namespace Millipede
@@ -29,7 +35,8 @@ counts every byte of the buffers, and a call without buffers, such as `exit`, mo
 def Event.moved (e : Event) : Nat :=
   min e.result.toNat ((e.bytesIn.map List.length).sum + (e.bytesOut.map List.length).sum)
 
-/-- Declared bounds on the kernel's work for each extern symbol, in machine instructions. -/
+/-- Declared bounds on the kernel's work for each extern symbol, in machine instructions. This is
+data, part of a cost model, and trusted. -/
 structure SysCost where
   /-- the bound for an event of the symbol, or `none` when the kernel's work has no declared
   bound -/

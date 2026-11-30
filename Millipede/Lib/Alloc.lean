@@ -54,15 +54,24 @@ so a client's invariant only states `A.Holds s ks`, or `A.KeyStack s ks n` for k
 The implementations are `Pool.impl`, a bitmap pool whose cells are reused after `free`, and
 `Bump.impl`, a bump arena without reuse, each proving these contracts from its own. Clients are
 `mp def`s under `variable (A : Alloc V)`, written once, with contracts proved once against these
-fields, and compiled against either implementation. Arenas are described in
-doc/design/arenas.md.
+fields, and compiled against either implementation.
+
+## Theorem map
+
+`Holds.nil`, `Holds.push` and `Holds.pop` say how a client's held keys change at `new`, `alloc`
+and `free`. The lemmas of `BumpInv` (`empty`, `push`, `pop`, `upTo_pop`) state the bump
+invariant's steps, which Bump.lean proves its contracts from, and the lemmas of
+`Alloc.KeyStack` (`empty`, `push`, `top`, `pop`) combine the two for a client that keeps its keys
+in a `Slots` stack.
+
+Arenas are described in doc/design/arenas.md.
 -/
 
 namespace Millipede.Lib
 
 open Millipede Std.WP
 
-/-- The error of a full arena. -/
+/-- The error of a full arena. This is data with no fields. -/
 structure Full where
 deriving Data, Repr, DecidableEq
 
@@ -101,10 +110,13 @@ variable {V : Type} [Data V] (A : Alloc V)
 /-! ## The keys a client holds -/
 
 /-- The keys `ks` are held by a client of `s`, which means they are distinct, each owned, and as
-many as the cells in use. -/
+many as the cells in use. This is proof-only evidence. -/
 structure Holds (s : A.S) (ks : List A.K) : Prop where
+  /-- no key is held twice -/
   nodup : ks.Nodup
+  /-- every held key is owned in `s` -/
   owns : ∀ k ∈ ks, A.Owns s k
+  /-- there are as many held keys as cells in use -/
   used : A.used s = ks.length
 
 variable {A} {s s' : A.S} {ks : List A.K} {k : A.K}
@@ -187,10 +199,12 @@ theorem Slots.upTo_succ {T : Type} {n : Nat} (s : Slots T n) (len : Nat) (k : T)
     (h : s.cell len = some k) : Slots.upTo s (len + 1) = Slots.upTo s len ++ [k] := by
   simp [Slots.upTo, h]
 
-/-- The bump invariant, which says that `len ≤ n` and that exactly the cells below `len` are
-full. -/
+/-- The bump invariant of `n` cells of which the first `len` are in use. This is proof-only
+evidence. -/
 structure BumpInv {T : Type} {n : Nat} (slots : Slots T n) (len : UInt64) : Prop where
+  /-- the length is at most the capacity -/
   le : len.toNat ≤ n
+  /-- exactly the cells below `len` are full -/
   full_iff : ∀ i < n, (slots.cell i).isSome = decide (i < len.toNat)
 
 namespace BumpInv
@@ -265,10 +279,13 @@ end BumpInv
 
 /-- A stack of keys held from the arena `s`, kept in `Slots` as `ks` with cells `0 … n-1` full and
 the newest on top. The keys are held in the sense of `Alloc.Holds`. This is the ownership
-accounting of a client that keeps its keys this way, proved once for every implementation. -/
+accounting of a client that keeps its keys this way, proved once for every implementation. This
+is proof-only evidence. -/
 structure Alloc.KeyStack {V : Type} [Data V] {m : Nat} (A : Alloc V) (s : A.S) (ks : Slots A.K m)
     (n : UInt64) : Prop where
+  /-- the cells below `n` are full and the others empty -/
   bump : BumpInv ks n
+  /-- the keys in the cells below `n` are held -/
   holds : A.Holds s (Slots.upTo ks n.toNat)
 
 namespace Alloc.KeyStack

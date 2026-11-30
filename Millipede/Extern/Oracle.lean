@@ -16,40 +16,59 @@ its event trace. A theorem that holds for every oracle treats the oracle as an a
 `World` is the state that the semantics threads, which is the events so far and whether the
 program has exited. After `exit` the trace is frozen, so later calls record nothing and return
 `0`. This module is independent of the object language, so the machine side can import it alone.
+
+## Theorem map
+
+`World.call` performs a call for the source semantics and `World.ask` for the machine, which
+needs the raw reply. `World.ask_snd` says that both produce the same world, `World.ask_fst_nil`
+and `World.call_fst` relate the word delivered to the raw reply, and `World.call_prefix` and
+`World.call_halted` say that a call only appends to the trace and does nothing once halted.
+
 The world is described in doc/design/world.md.
 -/
 
 namespace Millipede
 
-/-- A call as the caller presents it. It holds the symbol, the word arguments in parameter order
-without the buffers, the bytes of each input buffer in parameter order, and the capacity of each
-output buffer. -/
+/-- A call as the caller presents it. This is data, the inputs of one extern call. -/
 structure Call where
+  /-- the extern's symbol -/
   sym : String
+  /-- the word arguments in parameter order, without the buffers -/
   args : List UInt64
+  /-- the bytes of each input buffer, in parameter order -/
   bytesIn : List (List UInt8)
+  /-- the capacity of each output buffer, in parameter order -/
   outCaps : List Nat := []
 deriving DecidableEq, Repr
 
-/-- The oracle's answer to a call, which is the result word and the bytes it writes into each
-output buffer, truncated to the buffer's capacity when recorded. -/
+/-- The oracle's answer to a call. This is data. -/
 structure Reply where
+  /-- the result word -/
   result : UInt64
+  /-- the bytes written into each output buffer, truncated to the buffer's capacity when
+  recorded -/
   bytesOut : List (List UInt8) := []
 deriving DecidableEq, Repr
 
-/-- One observed extern call. -/
+/-- One observed extern call, as the trace records it. This is data. -/
 structure Event where
+  /-- the extern's symbol -/
   sym : String
+  /-- the word arguments in parameter order -/
   args : List UInt64
+  /-- the bytes of each input buffer -/
   bytesIn : List (List UInt8)
+  /-- the result word -/
   result : UInt64
+  /-- the bytes written into each output buffer, at most its capacity -/
   bytesOut : List (List UInt8)
 deriving DecidableEq, Repr
 
 /-- An oracle answers each call given the history, which is all earlier events, oldest first. The
-position of a call in the trace is `history.length`. -/
+position of a call in the trace is `history.length`. This is data, a function the semantics
+consults. -/
 structure Oracle where
+  /-- the reply to a call after a history -/
   answer : List Event → Call → Reply
 
 /-- The bytes actually written, which for each output buffer of capacity `cap` are the first `cap`
@@ -68,10 +87,11 @@ def Call.event (c : Call) (r : Reply) : Event :=
   { sym := c.sym, args := c.args, bytesIn := c.bytesIn, result := r.result,
     bytesOut := fitOut c.outCaps r.bytesOut }
 
-/-- The state that the semantics threads, which is the events so far, oldest first, and whether
-`exit` has been called. -/
+/-- The state that the semantics threads. This is data. -/
 structure World where
+  /-- the events so far, oldest first -/
   events : List Event
+  /-- whether `exit` has been called -/
   halted : Bool
 deriving DecidableEq, Repr
 

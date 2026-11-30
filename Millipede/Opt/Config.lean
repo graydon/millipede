@@ -16,11 +16,17 @@ off it returns `p` itself, so `Config.none` gives the unoptimised compiler.
 `Config.parse` reads the option string of the drivers, from `MP_OPT` or `mpc --opt`. It is `all`,
 `none`, or a comma-separated list of pass names, each optionally prefixed with `-`. Names alone
 enable only those passes, and `-name` entries disable those passes and keep the rest on.
+
+## Theorem map
+
+`Config.optimize_sim` says that the optimised program is `Sim` to the source, from
+`rounds_sim` of Pass.lean, and `Config.optimize_none` that with every pass off it is the source.
+`Config.optimize_pathLe` in Steps.lean bounds its steps.
 -/
 
 namespace Millipede.Opt
 
-/-- The switches of the Core passes. -/
+/-- The switches of the Core passes. This is data, read from the command line. -/
 structure Config where
   /-- the number of rounds of the list of passes -/
   rounds : Nat := 2

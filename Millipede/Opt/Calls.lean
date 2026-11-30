@@ -19,6 +19,15 @@ The rules of `fold` and `strength` read nothing of a callee's body. The rule of 
 a callee is pure, which `Exp.pureN` takes from a function of the callee's name, and `bu_eq_of`
 covers it when that function is right at the term's call sites. A rule may drop or move call
 sites but never makes one, which `Exp.calls` states.
+
+## Theorem map
+
+`Exp.bu_eq_of` is the headline: `e.bu R` equals `(e.buNC R).mapCalls (·.bu R)` when the rule
+`Rn` that reads callee names makes no call site (`KeepsCalls`) and is right at the term's call
+sites. Each rule then gets its two lemmas, `…_mapCalls`, which commutes it with `mapCalls`, and
+`…_keeps`, which says it makes no call site, as `foldRule_keeps`, `strengthRule_keeps`,
+`dceRuleN_keeps` and `scRule_keeps`. TabPass.lean and TabInline.lean cite them to run the passes
+through a table.
 -/
 
 namespace Millipede

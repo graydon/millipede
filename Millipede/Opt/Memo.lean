@@ -21,6 +21,13 @@ its callees. `Memo.Sound` says that each entry is right for the function of its 
 `Exp.replCallsM` rebuilds a term with each call site replaced by what a handler gives, without
 entering bodies. A handler takes the value of the site's function from a memo, and the result is
 proved equal to the plain rewrite, `Exp.replCalls`.
+
+## Theorem map
+
+`Memo.look_sound` says that every entry of a built memo is right. `FnTable.coh_of_closed` and
+`Exp.inT_of_coh` relate a closed table to the terms in it, `Exp.inT_of_allIn` decides that a
+program is in its table, and `Exp.mapCalls_eq_repl` says that the memo's rewrite of the call
+sites is the plain one.
 -/
 
 namespace Millipede

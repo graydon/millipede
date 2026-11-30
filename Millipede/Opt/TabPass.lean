@@ -16,6 +16,12 @@ rewritten, so the program stays in its table.
 
 A program in a closed table of distinct names is a `TabProg`. Its step bounds and stack bound are computed
 with each callee visited once, which is what the resource guard of `Pass.apply` compares.
+
+## Theorem map
+
+`Sweep.bu_eq` says that `Sweep.top` computes `Exp.bu` with each callee's body taken from the memo,
+and `Sweep.inT_bu` and `Sweep.closed_mapDefs` that the rewritten program stays in the rewritten table.
+`foldPass_run` gives `fold` as three sweeps.
 -/
 
 namespace Millipede.Opt
@@ -49,11 +55,16 @@ theorem _root_.Millipede.Exp.inT_mapCalls {T : FnTable} (g : BodyMap) {Γ : List
 
 /-- A rule applied by one sweep, with a form `Rn w` that reads no callee body: it takes the purity
 of a callee's rewritten body from `w` of its name. The two agree at a node whose call sites `w`
-gets right. -/
+gets right. This is a mix: `R` and `Rn` are data and `keeps` and `comm` proofs. -/
 structure Sweep where
+  /-- the rule -/
   R : TermMap
+  /-- the rule given the purity of each callee by name -/
   Rn : (String → Bool) → TermMap
+  /-- `Rn` makes no call site that its input lacks -/
   keeps : ∀ w, KeepsCalls (Rn w)
+  /-- applying `R` after rewriting the callees is applying `Rn w` before, when `w` gives the
+  callees' purity -/
   comm : ∀ (w : String → Bool) {Γ : List Ty} {t : Ty} (x : Exp [] Γ t),
     (∀ f ∈ x.calls, w f.name = (f.body.bu R).pure) →
     R (x.mapCalls (·.bu R)) = (Rn w x).mapCalls (·.bu R)
@@ -155,13 +166,20 @@ end Sweep
 
 /-! ## Programs in a table -/
 
-/-- A program in a closed table of distinct names. -/
+/-- A program in a closed table of distinct names. This is a mix: `q` and `T` are data and the
+other fields proofs. -/
 structure TabProg where
+  /-- the program -/
   q : Program
+  /-- the table of its functions -/
   T : FnTable
+  /-- the table's names are distinct -/
   distinct : T.Distinct
+  /-- every call site in the table names a function of the table -/
   closed : T.Closed
+  /-- `init`'s call sites name functions of the table -/
   hi : q.init.InT T
+  /-- `step`'s call sites name functions of the table -/
   hs : q.step.InT T
 
 /-- The step bounds of `init` and `step` and the stack bound, which the resource guard

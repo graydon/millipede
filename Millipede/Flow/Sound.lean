@@ -24,6 +24,16 @@ theorem to every step of a program.
 The theorem covers the result, the extern events and the exit of a run. Every Core term
 terminates, so a run cannot leak by failing to terminate. It says nothing about the time a run
 takes or the memory it touches.
+
+## Theorem map
+
+`Flows.sound` is proved by induction on the derivation. Its cases rest on the agreement lemmas of
+the first sections (`ALab.agree`, `PRead.agree`, `PWrite.agree`, `EFill.agree` and their kin), on
+`ask_agree` and `ask_agree_high` for an extern call, on `Flows.confined` for a branch the observer
+does not see, and on `loop_agree` and `extMut_agree`. `Flows.ni` is its form for equal endorse
+logs. `Program.flow_sound` and `Program.flow_ni` apply it to every step of a program, and the
+checker of Millipede/Meta/Label.lean instantiates `Flows.sound` and `Program.flow_sound` for each
+function and program it checks.
 -/
 
 namespace Millipede.Flow
@@ -736,7 +746,7 @@ theorem extMut_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
       hf.agree he he fun hlab => absurd (lo_join.mp hlab).1 hsk⟩,
       ask_agree_high (c₁ := sig.call args e₁) (c₂ := sig.call args e₂) hw rfl _ hsk⟩
 
-/-- **Noninterference.** Two runs of a term with a flow derivation, from environments and worlds
+/-- Two runs of a term with a flow derivation, from environments and worlds
 that agree for the observer at `o` and under oracles that agree for the observer, either receive
 different values from an endorser at the same position of their endorse logs, or have equal endorse
 logs, results that agree under the derived label and worlds that agree for the observer. -/
@@ -928,7 +938,7 @@ def _root_.Millipede.Program.elog (E : List String) (p : Program) (ω : Oracle) 
   | 0 => p.init.elog E ω .nil World.init
   | n + 1 => Program.elog E p ω n ++ p.step.elog E ω (.cons (p.run ω n).1 .nil) (p.run ω n).2
 
-/-- **Noninterference of a program.** Given flow derivations for `init`, with no variables, and
+/-- Noninterference of a program. Given flow derivations for `init`, with no variables, and
 for `step`, with the root labelled `rt`, whose results have labels at most `rt`, two runs under
 oracles that agree for the observer at `o` either receive different values from an endorser at the
 same position of their endorse logs, or have equal endorse logs, roots that agree under `rt` and

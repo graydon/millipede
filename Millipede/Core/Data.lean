@@ -391,8 +391,8 @@ theorem Data.sum_determinate {S : Type} (vs : List (Variant S)) (cover)
     obtain ⟨k, hk, p, hp, hrs⟩ := Variants.reprAt_spec _ 0 vs s bs.val hs
     obtain ⟨k', hk', q, hq, hrt⟩ := Variants.reprAt_spec _ 0 vs t bs.val ht
     have hkk : k = k' := by
-      simpa using sumRepr_tag_inj (by simpa using hk) (by simpa using hk') (by simpa using hn)
-        hrs hrt
+      simpa using sumRepr_tag_inj (by simpa using hn) ⟨by simpa using hk, hrs⟩
+        ⟨by simpa using hk', hrt⟩
     subst hkk
     have := hdet _ (List.getElem_mem hk)
     have hpq : p = q := Data.reprBytes_inj hrs.2 hrt.2

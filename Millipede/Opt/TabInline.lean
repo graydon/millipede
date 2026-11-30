@@ -23,6 +23,14 @@ A call site of the inlined program is good when its body, folded by `F3`, is the
 name in `T1`. `inline` keeps a call of `g` with body `I g`, which is good by definition, and an
 inlined body has the call sites of the callee's body folded by `F3`, which are good when the
 callee's are and `T1` is stable at their names.
+
+## Theorem map
+
+`inline_bu_repl` and `inline_bu_repl'` say that `inline`'s rewrite of a term is the rewrite of
+its call sites by the memo, through `inlineRule_call` and `inlineRule_callRef` at one site.
+`Exp.costN_eq` and `Exp.stackN_eq` compute the inlined program's bounds from the memo, and
+`T1_get?`, `stab_F3` and `fix0_F3` describe the table `T1` that `fold` leaves. TabOpt.lean cites
+them.
 -/
 
 namespace Millipede.Opt
@@ -371,22 +379,35 @@ def pick (c : Nat × Nat) (b : Bool) : Nat := if b then c.2 else c.1
 /-- What the memo of `inline` holds for a function `f`: its body after `inline` with the call sites
 folded by `F3`, its body after `inline` and `F3`, whether the call sites of its body after `inline`
 are good, whether its body after `F3` is stable under `fold`, and the step and stack bounds of its
-body after `inline`, before and after `F3`. -/
+body after `inline`, before and after `F3`. This is data the memo stores, and `IV.Rel` states
+what each field is. -/
 structure IV where
+  /-- the body after `inline`, with its call sites folded by `F3` -/
   j : FnDef
+  /-- the body after `inline` and `F3` -/
   t1 : FnDef
+  /-- whether the call sites of the body after `inline` and folding are good -/
   ok : Bool
+  /-- whether the body after `inline` and `F3` is stable under `fold` -/
   stable : Bool
+  /-- the step bounds of the body after `inline`, for the two modes -/
   c0 : Nat × Nat
+  /-- the step bounds of the body after `inline` and `F3`, for the two modes -/
   c1 : Nat × Nat
+  /-- the stack bound of the function after `inline` -/
   s0 : Nat
+  /-- the stack bound of the function after `inline` and `F3` -/
   s1 : Nat
+  /-- the function after `inline` -/
   b1 : FnDef
+  /-- whether the call sites of the body after `inline` are in the inlined table -/
   ok0 : Bool
+  /-- whether `F3` leaves the body after `inline` unchanged -/
   fix0 : Bool
 
 variable (nl) in
-/-- The memo entry of `inline` is right for function `f`. -/
+/-- The memo entry `v` of `inline` is right for function `f`: each field of `v` is what `IV` says it
+is. This is proof-only evidence, with one field per field of `IV`. -/
 structure IV.Rel (κ : CostModel) (φ : FrameModel) (T : FnTable) (f : FnDef) (v : IV) : Prop where
   j : v.j = f.map (fun b => ((BI nl) b).mapCalls F3)
   t1 : v.t1 = f.map (fun b => F3 ((BI nl) b))
@@ -401,9 +422,11 @@ structure IV.Rel (κ : CostModel) (φ : FrameModel) (T : FnTable) (f : FnDef) (v
   fix0 : v.fix0 = true → F3 ((BI nl) f.body) = (BI nl) f.body
 
 variable (nl) in
-/-- A sound lookup of the memo of `inline`. -/
+/-- A sound lookup of the memo of `inline`. This is a mix: `look` is data and `sound` a proof. -/
 structure ILook (κ : CostModel) (φ : FrameModel) (T : FnTable) where
+  /-- the memo entry of a function, by name -/
   look : String → Option IV
+  /-- every entry the lookup returns is right -/
   sound : Memo.LookSound T (IV.Rel nl κ φ T) look
 
 namespace ILook

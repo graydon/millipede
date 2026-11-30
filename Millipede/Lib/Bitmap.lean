@@ -20,6 +20,13 @@ proves that the invariant is kept by the three state changes a pool makes, which
 vacant cell and setting its bit, emptying a full cell and clearing its bit, and writing a full
 cell. These proofs do not depend on the element type, the capacity or the struct that holds the
 three fields, and every concrete pool proves its contracts from them.
+
+## Theorem map
+
+`test_eq_zero_iff`, `bitw_set` and `bitw_clr` read the word operations of the arena code as bits,
+and `bm_test_iff`, `bmBit_set` and `bmBit_clr` lift them to the bitmap. The counting lemmas
+`cnt_flip_on`, `cnt_flip_off` and `cnt_all` feed the invariant's steps `PoolInv.put`,
+`PoolInv.take` and `PoolInv.write`, which Pool.lean cites.
 -/
 
 namespace Millipede.Lib
@@ -167,10 +174,12 @@ theorem cnt_all (n : Nat) (f : Nat → Bool) (h : ∀ i < n, f i = true) : cnt n
 
 /-- The pool invariant. For every cell `i < n`, bit `i` of the bitmap is set exactly when the cell
 is full, and `live` is the number of set bits below `n`, so `live` is the number of full cells
-and `live ≤ n`. -/
+and `live ≤ n`. This is proof-only evidence. -/
 structure PoolInv {T : Type} {n W : Nat} (slots : Slots T n) (bits : Vector UInt64 W)
     (live : UInt64) : Prop where
+  /-- bit `i` is set exactly when cell `i` is full -/
   bit_iff : ∀ i < n, bmBit bits i = (slots.cell i).isSome
+  /-- `live` counts the set bits below `n` -/
   live_eq : live.toNat = cnt n (bmBit bits)
 
 namespace PoolInv

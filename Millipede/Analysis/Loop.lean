@@ -14,6 +14,14 @@ invariant, indexed by the counter, through the loop driver. The candidates hold 
 `Cand.init`, and each iteration keeps them by `Cand.ok`, with the counter's value used for the
 growth bounds. From the candidates the environments of the body, `sat_bodyA`, and of the
 continuation, `sat_stateA`, are satisfied.
+
+## Theorem map
+
+`Cand.init_sat` and `candsInit_sat` say that candidates that pass `Cand.init` describe the
+initial state, and `Cand.ok_step` and `candsOk_step` that candidates that pass `Cand.ok` describe
+the next iteration's state. `sat_bodyA`, through `sat_setCands` and `sat_addUBs`, gives the
+body's environment, and `sat_stateA` the continuation's. `loopAttempt_inv` and `loopAn_sound` in
+Sound.lean combine them.
 -/
 
 namespace Millipede.Analysis

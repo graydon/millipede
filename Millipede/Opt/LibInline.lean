@@ -20,6 +20,13 @@ obligations when the call's precondition holds and every body of the library mee
 the library's static cost environment `FLib.cost`, which charges a call its callee's bound, the
 inlined term takes no more steps than the call. `FLib.inline` inlines inside every body of a
 library, and the library keeps its meaning and its safety by `FLib.map_sem` and `FLib.map_safe`.
+
+## Theorem map
+
+`inlineCall_spec` states one inlined call, from which `inlineCall_denote`, `inlineCall_safe` and
+`inlineCall_steps` follow. `Exp.inlineL_denote`, `Exp.inlineL_safe` and `Exp.inlineL_steps` lift
+them to every call site of a term through `inlineRuleL_denote` and its kin, and
+`FLib.inline_sem` and `FLib.inline_safe` to every body of a library.
 -/
 
 namespace Millipede.Opt

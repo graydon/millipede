@@ -27,7 +27,15 @@ The contracts say that `new` satisfies the invariant and that `push`, `clear`, `
 `reverse` and `append` keep it, whatever the oracle answers, since a count above the free space is
 not appended. `push` appends, `reverse` reverses the bytes held, and `append` appends
 `min src.len (cap - len)` bytes of its slice. The obligations, which say that the slices fit the
-array, are discharged under the invariant. Slices are described in doc/design/memory.md.
+array, are discharged under the invariant.
+
+## Theorem map
+
+`ByteBuf.reverse.spec` rests on `Slice.reverse.spec` and `ByteBuf.vget_vunview`, and
+`ByteBuf.append.spec` on `Slice.copy.spec` through `ByteBuf.append_post` and
+`ByteBuf.toNat_free`. The other contracts are proved by the automatic attempt.
+
+Slices are described in doc/design/memory.md.
 -/
 
 namespace Millipede.Lib
@@ -42,9 +50,11 @@ mp extern "write" ByteBuf.sysWrite (fd : UInt64) (buf : &[U8]) : UInt64
 /-- `read(fd, buf, cap)` into a mutable byte slice, which returns the count read or `-errno`. -/
 mp extern "read" ByteBuf.sysRead (fd : UInt64) (buf : &mut [U8]) : UInt64
 
-/-- A byte buffer of `cap` bytes for I/O, with the bytes and the number held. -/
+/-- A byte buffer of `cap` bytes for I/O. This is data, a Millipede value. -/
 structure ByteBuf (cap : Nat) where
+  /-- the buffer's bytes, of which the first `len` are held -/
   bytes : Arr UInt8 cap
+  /-- the number of bytes held -/
   len : usize
 deriving Data
 

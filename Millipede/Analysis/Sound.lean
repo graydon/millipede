@@ -11,6 +11,15 @@ The main theorem is `Exp.an_sound`. It says that, from an abstract environment t
 environment, the analysis of `e` describes its value and the components of a loop body's
 hand-back tuple, and that `e.safe` holds when the analysis certifies the obligations. It assumes
 `e.LoopsOk`, which says that the hand-back constructors of loop bodies are tuple constructors.
+
+## Theorem map
+
+`Exp.an_sound` concludes `SoundAt`, the four guarantees of an analysis. Its loop case uses
+`loopAn_sound`, which rests on `loopAttempt_inv` and the lemmas of Loop.lean, and
+`loopRelax_safe` for the relaxed loop. `Exp.safe_of_safeBy` and `Exp.safe_of_relax` apply it to
+the decision procedure `Exp.safeBy` from input intervals that hold (`ItvsHold`), and `mp def`
+cites these two to prove a function's obligations. `Exp.loopsOk_of_hasLoop` proves `LoopsOk` for
+a term without loops.
 -/
 
 namespace Millipede.Analysis
@@ -236,17 +245,21 @@ theorem loopRelax_safe (ω : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : C
 
 /-! ## Soundness -/
 
-/-- What the analysis of `e` from `A` guarantees in an environment that `A` describes. The value
-is described, a loop body's hand-back components are described, the certified obligations hold,
-and the relaxed term's obligations imply those of `e`. -/
-def SoundAt (deep : Bool) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (A : AEnv Γ) (env : Env Γ)
-    (w : World) : Prop :=
-  (e.an deep A).v.sat env (e.denote ω .nil env w).1 ∧
-  (∀ {s : Ty} {ts : List Ty} (ht : t = .pair s (.tup ts)), e.TailsOk ht →
+/-- What the analysis of `e` from `A` guarantees in an environment `env` that `A` describes, for a
+run from the world `w`. This is proof-only evidence. -/
+structure SoundAt (deep : Bool) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (A : AEnv Γ)
+    (env : Env Γ) (w : World) : Prop where
+  /-- the analysis describes the term's value -/
+  value : (e.an deep A).v.sat env (e.denote ω .nil env w).1
+  /-- for a loop body whose tail builds its hand-back tuple, the analysis describes the tuple's
+  components -/
+  tuple : ∀ {s : Ty} {ts : List Ty} (ht : t = .pair s (.tup ts)), e.TailsOk ht →
     TupSat env (e.an deep A).cs (s :: ts)
-      (cast (congrArg Ty.carrier ht) (e.denote ω .nil env w).1 : (Ty.pair s (Ty.tup ts)).carrier)) ∧
-  ((e.an deep A).ok = true → e.safe ω .nil env w) ∧
-  ((e.relax deep A).1.safe ω .nil env w → e.safe ω .nil env w)
+      (cast (congrArg Ty.carrier ht) (e.denote ω .nil env w).1 : (Ty.pair s (Ty.tup ts)).carrier)
+  /-- the obligations hold when the analysis certifies them -/
+  safe : (e.an deep A).ok = true → e.safe ω .nil env w
+  /-- the obligations of the relaxed term imply those of the term -/
+  relaxSafe : (e.relax deep A).1.safe ω .nil env w → e.safe ω .nil env w
 
 /-- A term that is not relaxed and whose analysis returns top, no components and `ok = false`, or
 `true` with no obligation, is trivially sound. -/
@@ -260,7 +273,12 @@ theorem Res.join_v {Γ : List Ty} {r₁ r₂ : Res Γ} {env : Env Γ} {t : Ty} {
     (h : r₁.v.sat env v ∨ r₂.v.sat env v) : (r₁.join r₂).v.sat env v :=
   h.elim AVal.sat_join_l AVal.sat_join_r
 
-/-- The analyser and the relaxation are sound. -/
+/-- The analyser and the relaxation are sound: from an abstract environment that holds, the
+analysis of `e` describes its value and a loop body's hand-back tuple, the obligations it
+certifies hold, and the relaxed term's obligations imply those of `e` (`SoundAt`). The term's
+loop bodies must build their hand-back tuples with tuple constructors (`e.LoopsOk deep`). The proof
+is by induction on `e`, with the transfer lemmas of Transfer.lean for each operation and
+`loopAn_sound` and `loopRelax_safe` for a loop. -/
 theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     ∀ (A : AEnv Γ) (env : Env Γ) (w : World), e.LoopsOk deep → A.sat env → SoundAt deep ω e A env w := by
   induction e with
@@ -270,14 +288,14 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
   | let_ e₁ e₂ ih₁ ih₂ =>
     intro A env w hL hA
     have h₁ := ih₁ A env w hL.1 hA
-    have h₂ := ih₂ _ _ (e₁.denote ω .nil env w).2 hL.2 (AEnv.sat_push hA (AVal.sat_shift.mpr h₁.1))
-    refine ⟨AVal.sat_unshift h₂.1, fun ht hT => TupSat.unshift (h₂.2.1 ht hT), fun hok => ?_,
+    have h₂ := ih₂ _ _ (e₁.denote ω .nil env w).2 hL.2 (AEnv.sat_push hA (AVal.sat_shift.mpr h₁.value))
+    refine ⟨AVal.sat_unshift h₂.value, fun ht hT => TupSat.unshift (h₂.tuple ht hT), fun hok => ?_,
       fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨h₁.2.2.1 hok.1, h₂.2.2.1 hok.2⟩
+      exact ⟨h₁.safe hok.1, h₂.safe hok.2⟩
     · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
       rw [← Exp.relax, Exp.relax_denote] at hr
-      exact ⟨h₁.2.2.2 hr.1, h₂.2.2.2 hr.2⟩
+      exact ⟨h₁.relaxSafe hr.1, h₂.relaxSafe hr.2⟩
   | ite c e₁ e₂ ih₁ ih₂ =>
     intro A env w hL hA
     rcases c with m | b
@@ -285,27 +303,27 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
       have h₁ := fun hc => ih₁ _ env w hL.1 (AEnv.sat_assumeAll hA (hb.1 hc))
       have h₂ := fun hc => ih₂ _ env w hL.2 (AEnv.sat_assumeAll hA (hb.2 hc))
       cases hc : (env.get m : Bool)
-      · refine ⟨?_, fun ht hT => ?_, fun hok => ⟨fun h' => ?_, fun _ => (h₂ hc).2.2.1 ?_⟩,
-          fun hr => ⟨fun h' => ?_, fun _ => (h₂ hc).2.2.2 ?_⟩⟩
+      · refine ⟨?_, fun ht hT => ?_, fun hok => ⟨fun h' => ?_, fun _ => (h₂ hc).safe ?_⟩,
+          fun hr => ⟨fun h' => ?_, fun _ => (h₂ hc).relaxSafe ?_⟩⟩
         · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc]
-          exact Res.join_v (.inr (h₂ hc).1)
+          exact Res.join_v (.inr (h₂ hc).value)
         · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc, Res.join]
-          exact TupSat.join_r ((h₂ hc).2.1 ht hT.2)
+          exact TupSat.join_r ((h₂ hc).tuple ht hT.2)
         all_goals simp_all [Atom.denote, Exp.an, Exp.relax, Exp.anR, Res.join, Exp.safe]
-      · refine ⟨?_, fun ht hT => ?_, fun hok => ⟨fun _ => (h₁ hc).2.2.1 ?_, fun h' => ?_⟩,
-          fun hr => ⟨fun _ => (h₁ hc).2.2.2 ?_, fun h' => ?_⟩⟩
+      · refine ⟨?_, fun ht hT => ?_, fun hok => ⟨fun _ => (h₁ hc).safe ?_, fun h' => ?_⟩,
+          fun hr => ⟨fun _ => (h₁ hc).relaxSafe ?_, fun h' => ?_⟩⟩
         · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc]
-          exact Res.join_v (.inl (h₁ hc).1)
+          exact Res.join_v (.inl (h₁ hc).value)
         · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc, Res.join]
-          exact TupSat.join_l ((h₁ hc).2.1 ht hT.1)
+          exact TupSat.join_l ((h₁ hc).tuple ht hT.1)
         all_goals simp_all [Atom.denote, Exp.an, Exp.relax, Exp.anR, Res.join, Exp.safe]
     · cases b
       · have h := ih₂ A env w hL.2 hA
-        exact ⟨h.1, fun ht hT => h.2.1 ht hT.2,
-          fun hok => ⟨fun h' => by simp [Atom.denote] at h', fun _ => h.2.2.1 hok⟩, id⟩
+        exact ⟨h.value, fun ht hT => h.tuple ht hT.2,
+          fun hok => ⟨fun h' => by simp [Atom.denote] at h', fun _ => h.safe hok⟩, id⟩
       · have h := ih₁ A env w hL.1 hA
-        exact ⟨h.1, fun ht hT => h.2.1 ht hT.1,
-          fun hok => ⟨fun _ => h.2.2.1 hok, fun h' => by simp [Atom.denote] at h'⟩, id⟩
+        exact ⟨h.value, fun ht hT => h.tuple ht hT.1,
+          fun hok => ⟨fun _ => h.safe hok, fun h' => by simp [Atom.denote] at h'⟩, id⟩
   | prim p args =>
     intro A env w _ hA
     have h := anPrim_sound hA p args
@@ -324,7 +342,7 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     | false => exact SoundAt.top rfl rfl rfl fun h => nomatch h
     | true =>
       have h := ih _ (args.denote env) w hL (argsAVals_sat hA args)
-      exact ⟨AVal.sat_plain h.1, fun _ _ => trivial, h.2.2.1, id⟩
+      exact ⟨AVal.sat_plain h.value, fun _ _ => trivial, h.safe, id⟩
   | ok a => intro A env w _ _; exact SoundAt.top rfl rfl rfl fun _ => trivial
   | err a => intro A env w _ _; exact SoundAt.top rfl rfl rfl fun _ => trivial
   | match_ s eE eO ihE ihO =>
@@ -334,12 +352,12 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     refine ⟨?_, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Exp.denote]
       cases hs : (s.denote env : Except _ _) with
-      | error e => exact Res.join_v (.inl (AVal.sat_unshift (hE e).1))
-      | ok a => exact Res.join_v (.inr (AVal.sat_unshift (hO a).1))
+      | error e => exact Res.join_v (.inl (AVal.sat_unshift (hE e).value))
+      | ok a => exact Res.join_v (.inr (AVal.sat_unshift (hO a).value))
     · simp only [Exp.an, Exp.anR, Res.join, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨fun e _ => (hE e).2.2.1 hok.1, fun a _ => (hO a).2.2.1 hok.2⟩
+      exact ⟨fun e _ => (hE e).safe hok.1, fun a _ => (hO a).safe hok.2⟩
     · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      exact ⟨fun e he => (hE e).2.2.2 (hr.1 e he), fun a ha => (hO a).2.2.2 (hr.2 a ha)⟩
+      exact ⟨fun e he => (hE e).relaxSafe (hr.1 e he), fun a ha => (hO a).relaxSafe (hr.2 a ha)⟩
   | ext sig args =>
     intro A env w _ hA
     exact SoundAt.top rfl rfl rfl fun hok => EArgs.okA_sound hA args hok
@@ -350,11 +368,11 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
       EArgs.fill_agree args env env _
     have h := ih _ _ (w.ask ω (sig.call args env) sig.noreturn).2 hL
       (AEnv.sat_killPush hA hag (w.ask ω (sig.call args env) sig.noreturn).1.result)
-    refine ⟨AVal.sat_forgetUnshift hag h.1, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
+    refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨EArgs.okA_sound hA args hok.1, h.2.2.1 hok.2⟩
+      exact ⟨EArgs.okA_sound hA args hok.1, h.safe hok.2⟩
     · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      exact ⟨hr.1, h.2.2.2 hr.2⟩
+      exact ⟨hr.1, h.relaxSafe hr.2⟩
   | mk c args =>
     intro A env w _ hA
     refine ⟨AVal.sat_top _ _, fun {s ts} ht hT => ?_, fun _ => trivial, id⟩
@@ -377,12 +395,12 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     have hag : AgreeOff [p.root] (p.set env (a.denote env)) env :=
       AgreeOff.symm (agree_set p env _)
     have h := ih _ _ w hL (AEnv.sat_write hA p (A.atomV_sat hA a))
-    refine ⟨AVal.sat_forget hag h.1, fun ht hT => TupSat.forget hag (h.2.1 ht hT), fun hok => ?_,
+    refine ⟨AVal.sat_forget hag h.value, fun ht hT => TupSat.forget hag (h.tuple ht hT), fun hok => ?_,
       fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Bool.and_eq_true] at hok
-      exact ⟨Place.okA_sound hA p hok.1, h.2.2.1 hok.2⟩
+      exact ⟨Place.okA_sound hA p hok.1, h.safe hok.2⟩
     · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      exact ⟨hr.1, h.2.2.2 hr.2⟩
+      exact ⟨hr.1, h.relaxSafe hr.2⟩
   | case s sp eP eQ ihP ihQ =>
     intro A env w hL hA
     have hP := fun x => ihP (A.push {}) (.cons x env) w hL.1 (AEnv.sat_push hA (AVal.sat_top _ _))
@@ -390,42 +408,42 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     refine ⟨?_, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Exp.denote]
       cases hs : sp.split (s.denote env) with
-      | inl x => exact Res.join_v (.inl (AVal.sat_unshift (hP x).1))
-      | inr y => exact Res.join_v (.inr (AVal.sat_unshift (hQ y).1))
+      | inl x => exact Res.join_v (.inl (AVal.sat_unshift (hP x).value))
+      | inr y => exact Res.join_v (.inr (AVal.sat_unshift (hQ y).value))
     · simp only [Exp.an, Exp.anR, Res.join, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨fun x _ => (hP x).2.2.1 hok.1, fun y _ => (hQ y).2.2.1 hok.2⟩
+      exact ⟨fun x _ => (hP x).safe hok.1, fun y _ => (hQ y).safe hok.2⟩
     · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      exact ⟨fun x hx => (hP x).2.2.2 (hr.1 x hx), fun y hy => (hQ y).2.2.2 (hr.2 y hy)⟩
+      exact ⟨fun x hx => (hP x).relaxSafe (hr.1 x hx), fun y hy => (hQ y).relaxSafe (hr.2 y hy)⟩
   | put p i a k ih =>
     intro A env w hL hA
     have hag : AgreeOff [p.root] env (p.set env (Slots.setCell (p.get env) (i.denote env).toNat
         (some (a.denote env)))) := agree_set p env _
     have h := ih _ _ w hL (AEnv.sat_kill hA hag)
-    refine ⟨AVal.sat_forget (AgreeOff.symm hag) h.1, fun _ _ => trivial,
+    refine ⟨AVal.sat_forget (AgreeOff.symm hag) h.value, fun _ _ => trivial,
       fun h => by simp [Exp.an, Exp.anR] at h, fun hr => ?_⟩
     simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-    exact ⟨hr.1, h.2.2.2 hr.2⟩
+    exact ⟨hr.1, h.relaxSafe hr.2⟩
   | take p i k ih =>
     intro A env w hL hA
     have hag : AgreeOff [p.root] env (p.set env (Slots.setCell (p.get env) (i.denote env).toNat
         none)) := agree_set p env _
     have h := ih _ _ w hL (AEnv.sat_killPush hA hag
       (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default))
-    refine ⟨AVal.sat_forgetUnshift hag h.1, fun _ _ => trivial,
+    refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial,
       fun h => by simp [Exp.an, Exp.anR] at h, fun hr => ?_⟩
     simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-    exact ⟨hr.1, h.2.2.2 hr.2⟩
+    exact ⟨hr.1, h.relaxSafe hr.2⟩
   | borrowShr p body k ihb ihk =>
     intro A env w hL hA
     have hb := ihb _ _ w hL.1 (AEnv.sat_push hA (AVal.sat_shift.mpr (Place.readV_sat hA p)))
     have hk := ihk _ _ (body.denote ω .nil (.cons (p.get env) env) w).2 hL.2
-      (AEnv.sat_push hA (AVal.sat_shift.mpr (AVal.sat_unshift hb.1)))
-    refine ⟨AVal.sat_unshift hk.1, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
+      (AEnv.sat_push hA (AVal.sat_shift.mpr (AVal.sat_unshift hb.value)))
+    refine ⟨AVal.sat_unshift hk.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨Place.okA_sound hA p hok.1.1, hb.2.2.1 hok.1.2, hk.2.2.1 hok.2⟩
+      exact ⟨Place.okA_sound hA p hok.1.1, hb.safe hok.1.2, hk.safe hok.2⟩
     · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
       rw [← Exp.relax, Exp.relax_denote] at hr
-      exact ⟨hr.1, hb.2.2.2 hr.2.1, hk.2.2.2 hr.2.2⟩
+      exact ⟨hr.1, hb.relaxSafe hr.2.1, hk.relaxSafe hr.2.2⟩
   | borrowMut p body k ihb ihk =>
     intro A env w hL hA
     have hb := ihb _ _ w hL.1 (AEnv.sat_push hA (AVal.sat_shift.mpr (Place.readV_sat hA p)))
@@ -433,12 +451,12 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
       agree_set p env _
     have hk := ihk _ _ (body.denote ω .nil (.cons (p.get env) env) w).2 hL.2
       (AEnv.sat_killPush hA hag (body.denote ω .nil (.cons (p.get env) env) w).1.1)
-    refine ⟨AVal.sat_forgetUnshift hag hk.1, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
+    refine ⟨AVal.sat_forgetUnshift hag hk.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨Place.okA_sound hA p hok.1.1, hb.2.2.1 hok.1.2, hk.2.2.1 hok.2⟩
+      exact ⟨Place.okA_sound hA p hok.1.1, hb.safe hok.1.2, hk.safe hok.2⟩
     · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
       rw [← Exp.relax, Exp.relax_denote] at hr
-      exact ⟨hr.1, hb.2.2.2 hr.2.1, hk.2.2.2 hr.2.2⟩
+      exact ⟨hr.1, hb.relaxSafe hr.2.1, hk.relaxSafe hr.2.2⟩
   | callRefB _ _ body args k _ ihk =>
     intro A env w hL hA
     have hag : AgreeOff (RArgs.mutRoots args) env
@@ -446,26 +464,26 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
       RArgs.writeBack_agree args env _
     have h := ihk _ _ (body.denote ω .nil (args.denote env) w).2 hL
       (AEnv.sat_killPush hA hag (body.denote ω .nil (args.denote env) w).1.1)
-    refine ⟨AVal.sat_forgetUnshift hag h.1, fun _ _ => trivial,
+    refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial,
       fun h => by simp [Exp.an, Exp.anR] at h, fun hr => ?_⟩
     simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-    exact ⟨hr.1, hr.2.1, hr.2.2.1, h.2.2.2 hr.2.2.2⟩
+    exact ⟨hr.1, hr.2.1, hr.2.2.1, h.relaxSafe hr.2.2.2⟩
   | guard => intro A env w _ _; exact SoundAt.top rfl rfl rfl fun _ => trivial
   | loop n cs init c body k ihc ihb ihk =>
     intro A env w hL hA
     have h := loopAn_sound ω n cs init c body k
-      (fun B env' w' hB => ⟨(ihc B env' w' hL.1 hB).1, (ihc B env' w' hL.1 hB).2.2.1⟩)
-      (fun B env' w' hB => ⟨(ihb B env' w' hL.2.1 hB).2.1 rfl hL.2.2.1,
-        (ihb B env' w' hL.2.1 hB).2.2.1⟩)
-      (fun B env' w' hB => ⟨(ihk B env' w' hL.2.2.2 hB).1, (ihk B env' w' hL.2.2.2 hB).2.2.1⟩)
+      (fun B env' w' hB => ⟨(ihc B env' w' hL.1 hB).value, (ihc B env' w' hL.1 hB).safe⟩)
+      (fun B env' w' hB => ⟨(ihb B env' w' hL.2.1 hB).tuple rfl hL.2.2.1,
+        (ihb B env' w' hL.2.1 hB).safe⟩)
+      (fun B env' w' hB => ⟨(ihk B env' w' hL.2.2.2 hB).value, (ihk B env' w' hL.2.2.2 hB).safe⟩)
       A env w hA
     have hcs : ((Exp.loop n cs init c body k).an deep A).cs = [] := by
       simp only [Exp.an, Exp.anR]; unfold loopAn; split <;> rfl
     refine ⟨h.1, fun _ _ => by rw [hcs]; trivial, h.2, loopRelax_safe ω n cs init c body k
-      (fun B env' w' hB => ⟨(ihc B env' w' hL.1 hB).1, (ihc B env' w' hL.1 hB).2.2.2⟩)
-      (fun B env' w' hB => ⟨(ihb B env' w' hL.2.1 hB).2.1 rfl hL.2.2.1,
-        (ihb B env' w' hL.2.1 hB).2.2.2⟩)
-      (fun B env' w' hB => (ihk B env' w' hL.2.2.2 hB).2.2.2) A env w hA⟩
+      (fun B env' w' hB => ⟨(ihc B env' w' hL.1 hB).value, (ihc B env' w' hL.1 hB).relaxSafe⟩)
+      (fun B env' w' hB => ⟨(ihb B env' w' hL.2.1 hB).tuple rfl hL.2.2.1,
+        (ihb B env' w' hL.2.1 hB).relaxSafe⟩)
+      (fun B env' w' hB => (ihk B env' w' hL.2.2.2 hB).relaxSafe) A env w hA⟩
 
 end Millipede.Analysis
 
@@ -514,14 +532,14 @@ constructors, which `rfl` proves for the terms of `mp def`. -/
 theorem _root_.Millipede.Exp.safe_of_safeBy {Γ : List Ty} {t : Ty} {is : List Itv} {e : Exp [] Γ t}
     (hL : e.LoopsOk deep) (h : e.safeBy deep is = true) (ω : Oracle) (env : Env Γ) (w : World)
     (hI : ItvsHold is env) : e.safe ω .nil env w :=
-  (Exp.an_sound ω e _ env w hL (AEnv.sat_ofItvs hI)).2.2.1 h
+  (Exp.an_sound ω e _ env w hL (AEnv.sat_ofItvs hI)).safe h
 
 /-- Partial certification. From input intervals that hold, the obligations of the relaxed term, in
 which the overflow obligations the analyser certifies are dropped, imply those of the term. -/
 theorem _root_.Millipede.Exp.safe_of_relax {Γ : List Ty} {t : Ty} {is : List Itv} {e e' : Exp [] Γ t}
     (hL : e.LoopsOk deep) (he : (e.relax deep (AEnv.ofItvs is)).1 = e') (ω : Oracle) (env : Env Γ)
     (w : World) (hI : ItvsHold is env) (h : e'.safe ω .nil env w) : e.safe ω .nil env w :=
-  (Exp.an_sound ω e _ env w hL (AEnv.sat_ofItvs hI)).2.2.2 (he ▸ h)
+  (Exp.an_sound ω e _ env w hL (AEnv.sat_ofItvs hI)).relaxSafe (he ▸ h)
 
 end Millipede.Analysis
 

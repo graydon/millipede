@@ -19,6 +19,12 @@ case the program's cost or stack has no bound.
 `SysCost.withC` adds the declared costs of the C externs to a table of kernel costs, so a cost
 model whose kernel table is extended this way charges each C call its declared cost per event,
 as it charges a system call the kernel's work.
+
+## Theorem map
+
+`SysCost.withC_bound_of_none` says that `withC` keeps the bound of every other symbol,
+`SysCost.withC_event` that a C call is charged its declared cost, and `SysCost.withC_bounded` that
+a C extern has a bound exactly when its declaration gives one.
 -/
 
 namespace Millipede
@@ -27,10 +33,15 @@ namespace Millipede
 and `len j x` the length of the `j`-th buffer the function reads, where `x` is the parameter's
 name in the declaration. -/
 inductive CostExp where
+  /-- the constant `n` -/
   | const (n : Nat)
+  /-- the `i`-th word argument, written `x` -/
   | word (i : Nat) (x : String)
+  /-- the length of the `j`-th input buffer, written `x.len` -/
   | len (j : Nat) (x : String)
+  /-- the sum of two costs -/
   | add (a b : CostExp)
+  /-- the product of two costs -/
   | mul (a b : CostExp)
 deriving DecidableEq, Repr
 
@@ -59,10 +70,12 @@ where
 
 end CostExp
 
-/-- What a program assumes about a C function: a bound on its instructions and its deepest stack
-use in bytes, each `none` when the declaration gives none. -/
+/-- What a program assumes about a C function. This is data, taken from the declaration and
+trusted. -/
 structure CExt where
+  /-- a bound on the function's instructions, or `none` when the declaration gives none -/
   cost : Option CostExp := none
+  /-- the function's deepest stack use in bytes, or `none` when the declaration gives none -/
   stack : Option Nat := none
 deriving DecidableEq, Repr
 

@@ -27,6 +27,12 @@ The rule never adds steps under a cost model in which a division costs at least 
 conditional at most a `let` and a primitive, a conditional and a literal at most a `let` and two
 primitives, and a word at most a `let` and a primitive. The pass runs only under such a cost model,
 which the models of the x64, arm64 and riscv64 backends are.
+
+## Theorem map
+
+`scBody_denote` and `scBody_safe` are the laws of the rule, which rest on `scPrim?_denote` and
+`scPrim?_safe` for one operator and on `Sub.skip_rel` and `Sub.skip_inj` for moving a `let` into
+an arm. `scRule_stepsLe` in Steps.lean bounds its steps.
 -/
 
 namespace Millipede.Opt

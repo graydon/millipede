@@ -28,7 +28,18 @@ The operations on environments, each with its soundness lemma, are entering a bi
 leaving one with `AVal.unshift`, forgetting the variables a write may change with `kill`, setting
 a variable with `setv`, refining by a comparison that holds with `assume`, and reading atoms with
 `atomW` and `atomV`. A literal of a type the analyser does not know is read through its bytes by
-`litV`. The obligations are described in doc/design/obligations.md.
+`litV`.
+
+## Theorem map
+
+The interval lemmas `Itv.mem_join_l`, `Itv.mem_meet` and their kin say that the interval
+operations keep a member. `AVal.sat_shift`, `AVal.sat_unshift` and `AVal.sat_forget` move a
+description across a binder or a write, and `AVal.sat_join_l` and `AVal.sat_join_r` say that a
+join describes what either side describes. For environments, `AEnv.sat_push`, `AEnv.sat_kill`,
+`AEnv.sat_setv`, `AEnv.sat_assume` and `AEnv.sat_assumeAll` are the soundness lemmas of the
+operations, and `AEnv.atomV_sat`, `AEnv.atomW_mem` and `AEnv.atomUB_holds` read an atom's
+description. Transfer.lean, Loop.lean and Sound.lean use these lemmas. The obligations are
+described in doc/design/obligations.md.
 -/
 
 namespace Millipede.Analysis
@@ -44,9 +55,12 @@ abbrev smax : Nat := 2 ^ 32 - 1
 
 /-! ## Intervals -/
 
-/-- A closed interval of naturals `[lo, hi]`, empty when `hi < lo`. -/
+/-- A closed interval of naturals `[lo, hi]`, empty when `hi < lo`. This is data the analyser
+computes with. -/
 structure Itv where
+  /-- the least member -/
   lo : Nat
+  /-- the greatest member -/
   hi : Nat
 deriving DecidableEq, Repr
 
@@ -114,16 +128,23 @@ def WAtom.denote {Γ : List Ty} : WAtom Γ → Env Γ → UInt64
 @[simp] theorem WAtom.denote_size {Γ : List Ty} (a : Atom Γ .usize) (env : Env Γ) :
     (WAtom.size a).denote env = a.denote env := rfl
 
-/-- A comparison of two word atoms. -/
+/-- A comparison `a op b` of two word atoms, a fact the analyser records about a path. This is
+data. -/
 structure Cmp (Γ : List Ty) where
+  /-- the comparison operator -/
   op : COp
+  /-- the left operand -/
   a : WAtom Γ
+  /-- the right operand -/
   b : WAtom Γ
 
-/-- An upper bound `≤ c0 + d · y`. -/
+/-- An upper bound `≤ c0 + d · y` on a word, affine in the word atom `y`. This is data. -/
 structure UB (Γ : List Ty) where
+  /-- the constant part of the bound -/
   c0 : Nat
+  /-- the growth per unit of `y` -/
   d : Nat
+  /-- the atom the bound grows with, usually a loop counter -/
   y : WAtom Γ
 
 variable {Γ : List Ty}
@@ -279,12 +300,18 @@ theorem UB.holds_agree {ks : List Nat} {env env' : Env Γ} (h : AgreeOff ks env 
 
 /-! ## Abstract values -/
 
-/-- An abstract value, as the module doc describes. The defaults are top. -/
+/-- An abstract value, the description of one value that the module doc sets out. This is data
+the analyser computes with, and its defaults are top. -/
 structure AVal (Γ : List Ty) where
+  /-- the interval of the value's `toNat` when it is a `U64` -/
   w : Itv := Itv.top
+  /-- the interval of the value's `toNat` when it is a `U8` -/
   b : Itv := Itv.top8
+  /-- the comparisons that hold when the value is the `Bool` `true` -/
   t : List (Cmp Γ) := []
+  /-- the comparisons that hold when the value is the `Bool` `false` -/
   f : List (Cmp Γ) := []
+  /-- upper bounds on the value, when it is a `U64`, affine in a variable -/
   ub : List (UB Γ) := []
 
 /-- A word type, `u64` or `usize`, holds a `UInt64`. -/
@@ -453,10 +480,12 @@ theorem litV_sat {t : Ty} (v : t.carrier) (env : Env Γ) : (litV v : AVal Γ).sa
 
 /-! ## Abstract environments -/
 
-/-- One abstract value per variable, by index with missing ones top, and the comparisons that hold
-on the current path. -/
+/-- An abstract environment, the description of the variables at one point of a term. This is data
+the analyser computes with. -/
 structure AEnv (Γ : List Ty) where
+  /-- one abstract value per variable, by de Bruijn index, with missing ones top -/
   vs : List (AVal Γ) := []
+  /-- the comparisons that hold on the current path -/
   ps : List (Cmp Γ) := []
 
 namespace AEnv

@@ -38,20 +38,38 @@ each endorser call returns, in the order of the calls. The theorem does not need
 endorser's arguments, which keeps an endorsement from lowering labels it does not name, such as
 the confidentiality of a secret given to an endorser for integrity. The checker that builds
 derivations of the judgment is Millipede/Meta/Label.lean.
+
+## Theorem map
+
+This file defines the labels and the judgment, with only the small lemmas `lo_of_le`, `lo_join`
+and `lo_bot` about what the observer sees. The judgment's theorems are `Flows.sound` and
+`Program.flow_sound` in Sound.lean, `Flows.steps` in CT.lean, and the derived call rules of
+Modular.lean.
 -/
 
 namespace Millipede.Flow
 
-/-- A join semilattice with a least element, decided by a Boolean order. -/
+/-- A join semilattice with a least element, decided by a Boolean order. This is a mix: `le`,
+`join` and `bot` are data the checker computes with, and the other fields are the laws they obey,
+proof-only. -/
 class Lat (L : Type) where
+  /-- the order, `le a b` when `a` is at most `b` -/
   le : L → L → Bool
+  /-- the least upper bound of two labels -/
   join : L → L → L
+  /-- the least label -/
   bot : L
+  /-- the order is reflexive -/
   le_refl : ∀ a, le a a = true
+  /-- the order is transitive -/
   le_trans : ∀ a b c, le a b = true → le b c = true → le a c = true
+  /-- the join is above its left operand -/
   le_join_l : ∀ a b, le a (join a b) = true
+  /-- the join is above its right operand -/
   le_join_r : ∀ a b, le b (join a b) = true
+  /-- the join is below every upper bound of the operands -/
   join_le : ∀ a b c, le a c = true → le b c = true → le (join a b) c = true
+  /-- the least label is below every label -/
   bot_le : ∀ a, le bot a = true
 
 /-- The integrity labels: data from a trusted source, and data that an adversary may choose. -/
@@ -163,27 +181,34 @@ theorem nr_of_false {sig : ExtSig} {P : Prop} (h : sig.noreturn = false) :
 /-- The premise of the extern rules about `noreturn`, when it holds outright. -/
 theorem nr_of {sig : ExtSig} {P : Prop} (h : P) : sig.noreturn = true → P := fun _ => h
 
-/-- The labels of an extern's symbol: its sink, which bounds its arguments and the context of the
-call and is the label at which an observer sees the call, its result word and the bytes it writes
-into the program's buffers. -/
+/-- The labels of an extern's symbol. This is data, part of a policy. -/
 structure ExtLab (L : Type) where
+  /-- the sink, which bounds the call's arguments and context and is the label at which an
+  observer sees the call -/
   sink : L
+  /-- the label of the result word -/
   result : L
+  /-- the label of the bytes the extern writes into the program's buffers -/
   out : L
 
 /-- An endorsement: a call of the function `fn` whose arguments have labels at most `src` returns
 results labelled `dst`, whatever the labels of the arguments were. An endorsement for integrity
 lowers `untrusted` to `trusted`, and one for confidentiality, a declassification, lowers `secret` to
 `pub`. The function is named by the declaration name of its `mp def`, and the endorsement covers
-every call site that `namesFn` says names it. -/
+every call site that `namesFn` says names it. This is data, part of a policy. -/
 structure Endorsement (L : Type) where
+  /-- the declaration name of the endorser -/
   fn : String
+  /-- the most the arguments' labels may be -/
   src : L
+  /-- the label of the results -/
   dst : L
 
-/-- A policy, which labels the externs by symbol and lists the endorsements. -/
+/-- A policy, the labels the user declares for a program's externs and endorsers. This is data. -/
 structure Policy (L : Type) where
+  /-- the labels of each extern, by symbol -/
   ext : String → ExtLab L
+  /-- the endorsements -/
   endorse : List (Endorsement L) := []
 
 /-- Whether a call site's name `name` names the function `fn`: it is `fn`, or the name of an

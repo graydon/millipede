@@ -991,11 +991,25 @@ theorem absL_cons_fresh (cur : Nat) (m : Mode) (lin : Bool) (l : List FB) :
     absL cur (FB.fresh cur m lin :: l) = BS.fresh m lin :: absL cur l := by
   simp only [List.map_cons, FB.abs_fresh]
 
-theorem eq_of_topEq {d d₁ d₂ : Nat} {s a b : St} (ha : St.Wf a) (hb : St.Wf b)
-    (h₁ : Fr d₁ (St.toList s) (St.toList a)) (h₂ : Fr d₂ (St.toList s) (St.toList b))
-    (hd₁ : d₁ ≤ d) (hd₂ : d₂ ≤ d) (h : topEq d a 0 b 0 = true) :
+/-- The state `arm` that one arm of a branch ends in: it is well formed, and it differs from the
+state `start` before the branch only in the `moved` flags of the first `armDepth` binders, at most
+`depth` of them. This is proof-only evidence. -/
+structure JoinArm (depth armDepth : Nat) (start arm : St) : Prop where
+  /-- the arm's final state is well formed -/
+  wf : St.Wf arm
+  /-- the arm changed only the flags of the first `armDepth` binders -/
+  frame : Fr armDepth (St.toList start) (St.toList arm)
+  /-- those binders are among the first `depth` -/
+  depthLe : armDepth ≤ depth
+
+/-- Two arms of a branch that start from the same state end in the same state when `topEq`
+finds their first `depth` binders equal. The arms touch only those binders, so the rest of the
+two states is the start state's. -/
+theorem eq_of_topEq {depth d₁ d₂ : Nat} {start a b : St} (armA : JoinArm depth d₁ start a)
+    (armB : JoinArm depth d₂ start b) (h : topEq depth a 0 b 0 = true) :
     St.toList a = St.toList b :=
-  Fr.eq_of_take (h₁.mono hd₁) (h₂.mono hd₂) (by simpa using topEq_spec d 0 0 ha hb h)
+  Fr.eq_of_take (armA.frame.mono armA.depthLe) (armB.frame.mono armB.depthLe)
+    (by simpa using topEq_spec depth 0 0 armA.wf armB.wf h)
 
 /-- Split a successful `Exp.chk` step in hypothesis `h` into its successful sub-steps. -/
 macro "chk_step" " at " h:ident : tactic => `(tactic|
@@ -1107,7 +1121,7 @@ theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     obtain ⟨r₀, hI₀, f₀⟩ := (c.useF_step cur hI.1 h₀).out hI
     obtain ⟨r₁, hI₁, f₁⟩ := ih₁ hI₀ (by rw [f₀.views]; exact hS.1) h₁
     obtain ⟨r₂, hI₂, f₂⟩ := ih₂ hI₀ (by rw [f₀.views]; exact hS.2) h₂
-    have e := eq_of_topEq hI₁.1 hI₂.1 f₁ f₂ (Nat.le_max_left _ _) (Nat.le_max_right _ _) hq
+    have e := eq_of_topEq ⟨hI₁.1, f₁, Nat.le_max_left _ _⟩ ⟨hI₂.1, f₂, Nat.le_max_right _ _⟩ hq
     refine ⟨?_, hI₁, f₀.trans (f₁.mono (Nat.le_max_left _ _))⟩
     simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some, r₁, r₂, e, beq_self_eq_true,
       ↓reduceIte]
@@ -1123,7 +1137,7 @@ theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     obtain ⟨-, hIE', fE⟩ := scope hI₀.1 ⟨rE, hIE₀, fE₀⟩ hpE
     obtain ⟨rO, hIO₀, fO₀⟩ := ihO hIO (by rw [eO, List.map_cons, f₀.views]; exact hS.2) hO
     obtain ⟨-, hIO', fO⟩ := scope hI₀.1 ⟨rO, hIO₀, fO₀⟩ hpO
-    have e := eq_of_topEq hIE'.1 hIO'.1 fE fO (by omega) (by omega) hq
+    have e := eq_of_topEq ⟨hIE'.1, fE, by omega⟩ ⟨hIO'.1, fO, by omega⟩ hq
     refine ⟨?_, hIE', f₀.trans (fE.mono (by omega))⟩
     rw [eE, absL_cons_fresh] at rE
     rw [eO, absL_cons_fresh] at rO
@@ -1141,7 +1155,7 @@ theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     obtain ⟨-, hIP', fP⟩ := scope hI₀.1 ⟨rP, hIP₀, fP₀⟩ hpP
     obtain ⟨rQ, hIQ₀, fQ₀⟩ := ihQ hIQ (by rw [eQ, List.map_cons, f₀.views]; exact hS.2) hQ
     obtain ⟨-, hIQ', fQ⟩ := scope hI₀.1 ⟨rQ, hIQ₀, fQ₀⟩ hpQ
-    have e := eq_of_topEq hIP'.1 hIQ'.1 fP fQ (by omega) (by omega) hq
+    have e := eq_of_topEq ⟨hIP'.1, fP, by omega⟩ ⟨hIQ'.1, fQ, by omega⟩ hq
     refine ⟨?_, hIP', f₀.trans (fP.mono (by omega))⟩
     rw [eP, absL_cons_fresh] at rP
     rw [eQ, absL_cons_fresh] at rQ
@@ -1292,7 +1306,7 @@ theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     obtain ⟨ec, hIc⟩ := push_spec (FB.fresh cur .own false) hIc₁ (Nat.le_succ cur)
     obtain ⟨rc, hIc', fc⟩ := ihc hIc (by
       rw [ec, ec₁, List.map_cons, List.map_cons, f₁.views]; exact hS.1.1) hc
-    have eqc := eq_of_topEq hIc'.1 hIc.1 fc (Fr.refl dc _) (Nat.le_refl _) (Nat.le_refl _) hq₁
+    have eqc := eq_of_topEq ⟨hIc'.1, fc, Nat.le_refl _⟩ ⟨hIc.1, Fr.refl dc _, Nat.le_refl _⟩ hq₁
     have hcw := (Carry.carryF_spec (cur + 1) false cs hI₁.1).1
     have hIcf : SInv (cur + 1) (cs.carryF (cur + 1) false s₁) :=
       ⟨hcw, cs.carryF_inv cur false hI₁.1 hI₁.2⟩
