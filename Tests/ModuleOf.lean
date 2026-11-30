@@ -23,6 +23,12 @@ A module resolves each signature it was compiled against to the contract of that
 exports before it. The suite resolves the names `echo` and `keep` among both contracts. A resolver
 that took the first contract whatever its name gives `echo` for `keep`, and the library's proof
 that a resolved import carries its name then fails before this suite runs.
+
+The answer of a module's export keeps the bytes of the open call only within the export's memory
+need from its region base, and the bytes at entry everywhere else. The suite keeps an outcome whose
+bytes are all 5 over a memory of zeros, for 8 bytes from base 16: bytes 16 and 23 are 5, and bytes
+15 and 24 are 0. A `keep` that kept the byte at the end of the range too gives 5 at byte 24, which
+the last check catches.
 -/
 
 namespace Millipede.Tests.ModuleOf
@@ -55,5 +61,10 @@ example (ω : Oracle) (h : Flat.Heap) (w : World) : ((keep.imp 0).mean ω 7 [0, 
 
 #guard (resolve [echo, keep] { (default : Mod.Sig) with name := "echo" }).name == "echo"
 #guard (resolve [echo, keep] { (default : Mod.Sig) with name := "keep" }).name == "keep"
+
+example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 16 = 5 := rfl
+example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 23 = 5 := rfl
+example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 15 = 0 := rfl
+example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 24 = 0 := rfl
 
 end Millipede.Tests.ModuleOf

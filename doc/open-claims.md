@@ -31,31 +31,32 @@ a theorem proves it or when it is listed here.
   parity `X64.BotParity` gives (`main` without `ret`, a function entered from outside with `ret`), is
   not proved, so `rsp` alignment at calls holds for compiled code only through those hypotheses.
 - `Comp.X64.OpenAbi.Statement` — Millipede/Link/ModuleOf.lean —
-  that each exported function of a module compiled on its own under `--abi` meets the x64 calling
-  contract with the meaning of its open Lin call, in which each call of an import runs the import's
-  contract. `Comp.X64.moduleSound_of_meets` proves `ModuleSound` of the module from it when every
-  open call returns. It is the module form of `SelectAbi.Statement`, which `Comp.X64.selectAbi`
-  proves, and its proof composes the simulation case of a call of an import, `Comp.X64.callSym`
-  (Millipede/Link/CallSym.lean), at each such call. That case, the cases of the other Lin steps
-  (`X64.casesP`) and the entry and exit of a call from outside (`X64.call_ext_foot`) hold for a
-  selection with any live sets the checker accepts (`X64.SelectedWith`), and a compiled module's
-  view is such a selection with the live sets its compile computed (`Comp.X64.Part.selectedWith`,
-  Millipede/Link/ModuleView.lean), given that each import's frame and returned words are within
-  x64's limits and its entry live set lies in the argument locations. The run of such a selection
-  entered from outside along the open semantics is proved (`Comp.X64.ocall_ext`,
-  Millipede/Link/OpenRun.lean) under `Comp.X64.OpenHyp` and on condition that every state of the
-  open run passes the region base as each import's last argument word and keeps its stack within
-  the open bound (`Comp.X64.OInv`). The selected program of the view is loaded wherever the
-  module's code is (`Comp.X64.Part.selProg_loaded`, Millipede/Link/ModuleLoad.lean), with each
-  import's stub, which selects to no code, at the import's address and the data region's symbol at
-  any address, when no own function has a `base` instruction (`Comp.X64.Part.NoBase`). Lowering
-  puts `base` only in the entry function, so this holds of every module but the one that holds the
-  entry, and it is not derived from the module's compile. What remains is the composition: the
-  `Pre` state of the module's code as an `ExtEntry` state of the view's selection, `ocall_ext` with
-  each field of `OpenHyp`, and the end processing of `selectAbi`. The second half of `OInv`, that
-  the module passes the region base it received as each import's last argument word, and the
-  conditions of `OpenHyp` on the certificate at each import's entry and on the entered function's
-  Lin need are not derived from the module's compile.
+  that each exported function of a module compiled on its own under `--abi`, other than the module
+  that holds the entry function, meets the x64 calling contract with the meaning of its open Lin
+  call, in which each call of an import runs the import's contract, when the contract's argument
+  words cover the locations the function reads at its entry. `Comp.X64.moduleSound_of_meets`
+  proves `ModuleSound` of the module from it when every open call returns. Its proof composes the
+  run of the view's selection entered from outside along the open semantics
+  (`Comp.X64.ocall_ext_foot`, Millipede/Link/OpenRun.lean), whose import calls are
+  `Comp.X64.callSym` (Millipede/Link/CallSym.lean). A caller's entry of an export is an entry of
+  that run (`Comp.X64.Part.extEntry`, Millipede/Link/ModuleAbi.lean), and each import that can
+  stand for a signature the module was compiled against (`Comp.X64.ImpShape`) can stand for its
+  stub in the view (`Comp.X64.Part.impOk`). Four things block the composition. First,
+  `ocall_ext_foot` keeps the bytes outside the data and stack regions only when the context holds of
+  the entry memory with write permission narrowed to those regions; `link_sound`'s context, the
+  image loaded without writable code, does, but `ModuleSound` quantifies over every stable context,
+  so it needs that closure as a hypothesis. Second, these facts of the module's compile are not
+  derived: no own function has a `base` instruction (`Comp.X64.Part.NoBase`; lowering emits `base`
+  only in the entry function), every call of an import passes a region base whose memory need lies
+  in the caller's data region (the second half of `Comp.X64.OInv`; lowering passes the caller's
+  base raised by its watermark, and a caller's memory need covers its callees'), the view is
+  well formed, the module's budget certificate accepts the view and covers every own function's
+  entry, the certificate at each import's entry pays for its result moves (`OpenHyp.cert`), and the
+  entered function's Lin need is within its open bound (`OpenHyp.need`). Third, `ImpShape.live`
+  asks that each argument word of an import be live at its entry, which fails for a function that
+  ignores a parameter or uses no memory and so never reads its region base; `callSym` needs it
+  because the call block moves only live argument words. Fourth, `X64.abi_align`'s two hypotheses,
+  below, for the view.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a
   function returning more than two words, which `moduleOf` does not export, is outside it. The
   link leaves out the objects of functions that the entry does not reach, so applying `link_sound`

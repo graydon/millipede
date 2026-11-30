@@ -178,7 +178,7 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   wf : P.Wf
   budget : Sel.budgetOk (Millipede.X64.counts k c mb (lf.live P)) κ P Ct = true
   stable : Stable Ctx
-  imps : ∀ g' e, es[g']? = some e → ImpOk P lf σ Ctx ((extC k c mb lf g ra regs).base σ) lo k g' e
+  imps : ∀ g' e, es[g']? = some e → ImpOk P lf σ Ctx lo k g' e
   /-- the certificate at an import's entry pays for the moves of its returned words after the
   call, as the import's own return block pays for them in its module -/
   cert : ∀ g' e v, es[g']? = some e → Ct g' 0 = some v →
@@ -196,12 +196,15 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   code : ∀ g', es.length ≤ g' → Sel.HasCode P g'
 
 /-- What every state of the open run gives a call of an import: its stack with the import's stack
-is within the open bound, and it passes the region base `D` as the import's last argument word. -/
+is within the open bound, and it passes as the import's last argument word a region base whose
+memory need lies in the data region at `D`. A compiled function passes its own region base raised
+by the memory it keeps, and its memory need covers the callee's. -/
 def OInv (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) (D : UInt64) (s : Lin.State) : Prop :=
   odepth (Millipede.X64.φ.words k c) P (es.map (Export.imp k)) s ≤ openBound k c P es g ∧
   ∀ fn g' args d e, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g' args d) →
     es[g']? = some e →
-    (args.map (Flat.Operand.eval s.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0 = D
+    e.InRegion D P.mem
+      ((args.map (Flat.Operand.eval s.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0)
 
 /-- The machine's stack pointer is within the open bound of `g` below the top of the stack region. -/
 def OSp (k c : Nat) (P : Lin.Prog) (es : List Export) (g lo N : Nat) (x : MState Regs) : Prop :=
@@ -257,8 +260,8 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω :
   -- the base argument and the stack depth at `u`
   have hagree := args_flex hck hu' hf hi
   have hpos := hok.pos
-  have hbase : (args.map (Flat.Operand.eval u.frame)).getD
-      (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0 = (extC k c mb lf g ra regs).base σ := by
+  have hbase : e.InRegion ((extC k c mb lf g ra regs).base σ) P.mem
+      ((args.map (Flat.Operand.eval u.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0) := by
     rw [← hagree _ (hok.live _ (by omega))]; exact hinv.2 fn₀ g' args d e hf hi he
   have himpu : impAt P (es.map (Export.imp k)) u = some (e.imp k, args, d) :=
     impAt_eq_some.2 ⟨fn₀, g', hMu.hfn, hiu, hI⟩
@@ -323,14 +326,15 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω :
 
 /-- Every state of the open run from the entry of an own function `g` satisfies `OInv` when the
 module's own functions call only functions before them and every call of an import that the run
-makes passes the region base `D` as the import's last argument word. The first holds of a compiled
-module, whose functions call only imports and functions compiled before them. -/
+makes passes a region base whose memory need lies in the data region at `D`. The first holds of a
+compiled module, whose functions call only imports and functions compiled before them. -/
 theorem oinv_of (hP : CallsDownOpen P (es.map (Export.imp k))) (hg : es.length ≤ g) {D : UInt64}
     {ω : Oracle} {fr : Flat.Frame} {h : Flat.Heap} {w : World}
     (hbase : ∀ n x, (osem κ D P (es.map (Export.imp k))).run ω (linEntry g fr h w) n = some x →
       ∀ fn g' args d e, P.funs[x.fn]? = some fn → fn.code[x.pc]? = some (.call g' args d) →
         es[g']? = some e →
-        (args.map (Flat.Operand.eval x.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0 = D) :
+        e.InRegion D P.mem
+          ((args.map (Flat.Operand.eval x.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0)) :
     ∀ n x, (osem κ D P (es.map (Export.imp k))).run ω (linEntry g fr h w) n = some x →
       OInv k c P es g D x :=
   fun n x hx => ⟨odepth_le κ D _ hP ω (by simpa using hg) fr h w n x hx, hbase n x hx⟩
@@ -580,6 +584,66 @@ theorem ocall_ext {m₀ : State}
     · show (wa lo N - x.regs.gpr .rsp).toNat ≤ _
       have hs1 : x.regs.gpr .rsp = m₁.regs.gpr .rsp := h
       rw [hs1]; exact hsp1
+
+open Millipede.X64 Sel in
+/-- `ocall_ext` with the bytes the run keeps: when the context also holds of the entry memory with
+write permission kept only on the data region and the stack region, the machine run of `ocall_ext`
+keeps every byte outside the data region and below the stack region or from the return address up,
+because the same run from the narrowed memory can store nowhere else. -/
+theorem ocall_ext_foot {m₀ : State}
+    (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g (word m₀.mem lo (N - 1))
+      (fun x => m₀.regs.gpr (preg x)))
+    {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {ω : Oracle}
+    (hE : ExtEntry k c mb P A σ lo N g m₀) {D : UInt64} (hD : σ memSym = some D)
+    (hc : Ctx (m₀.mem.restrict (footW D P.mem lo N))) {fr : Flat.Frame}
+    (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
+      x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
+    {d : Nat} {s : Lin.State}
+    (hinv : ∀ n x, (osem κ ((conv k c mb).base σ) P (es.map (Export.imp k))).run ω
+      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ n = some x → OInv k c P es g ((conv k c mb).base σ) x)
+    (hrun : (osem κ ((conv k c mb).base σ) P (es.map (Export.imp k))).run ω
+      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ d = some s)
+    (hend : s.world.halted = true ∨
+      ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
+    (cy : Nat) :
+    ∃ e t, M.run ω (m₀, cy) e = some t ∧
+      (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
+        s.clock + 8 ∧
+      RunAll ω (OSp k c P es g lo N) (m₀, cy) e ∧
+      ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
+      (t.1.world.halted = false → ∀ a : UInt64,
+        ¬ Memory.InRange D P.mem a → (a.toNat < lo ∨ lo + 8 * (N - 1) ≤ a.toNat) →
+        t.1.mem.bytes a = m₀.mem.bytes a) := by
+  have hn := Memory.restrict_narrow m₀.mem (footW D P.mem lo N)
+  obtain ⟨e, t, hr, hle, hall, hend'⟩ :=
+    ocall_ext (m₀ := { m₀ with mem := m₀.mem.restrict (footW D P.mem lo N) }) H hg hv
+      (extEntry_restrict hE hD) hc hfr hinv hrun hend cy
+  obtain ⟨m', hr', hn'⟩ := run_narrow e (p := ({ m₀ with mem := m₀.mem.restrict (footW D P.mem lo N) }, cy)) hn hr
+  have htop := hE.region.top
+  refine ⟨e, ({ t.1 with mem := m' }, t.2), hr', hle,
+    runAll_narrow (fun x y h hx => by unfold OSp at hx ⊢; rw [← h]; exact hx) hn hall
+      (by rw [hr]; rfl),
+    extEnd_narrow hn' hend', fun hh a hno ha => ?_⟩
+  show m'.bytes a = m₀.mem.bytes a
+  rw [← hn'.bytes]
+  by_cases hhi : lo + 8 * N ≤ a.toNat ∨ a.toNat < lo
+  · have hw : (m₀.mem.restrict (footW D P.mem lo N)).writable a = false := by
+      simp only [Memory.restrict_writable, footW, Bool.and_eq_false_iff, Bool.or_eq_false_iff,
+        decide_eq_false_iff_not]
+      exact Or.inr ⟨hno, by omega⟩
+    exact (run_frame e _ _ hr).2.2 a hw
+  · have hh' : s.world.halted = false := by
+      unfold ExtEnd at hend'
+      split at hend'
+      · rename_i hs; rw [hend'] at hh; rw [hh] at hs; cases hs
+      · exact Bool.eq_false_iff.mpr ‹_›
+    unfold ExtEnd at hend'
+    rw [ite_eq_right (by rw [hh']; decide)] at hend'
+    obtain ⟨-, -, -, -, -, -, -, -, hra, -⟩ := hend'
+    have hN : 1 ≤ N := by omega
+    have := word_bytes (i := a.toNat - (lo + 8 * (N - 1))) hra (by omega)
+    rwa [wa_add, show lo + 8 * (N - 1) + (a.toNat - (lo + 8 * (N - 1))) = a.toNat by omega,
+      UInt64.ofNat_toNat] at this
 
 end Driver
 

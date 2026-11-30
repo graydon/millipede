@@ -23,10 +23,12 @@ takes the contract's meaning of those words, its instruction bound as the cost, 
 bytes with the return address as the stack. The statement asks of each callee, in `ImpOk`, what
 the caller's relation needs to survive the call. The callee's symbol is the one the call block
 names, its results fit the result registers and number the Lin function's returned words, its
-argument locations are live at its entry, its owned bytes are the module's data region, its low
-ranges lie below the stack region, and its meaning and its bound read only the data region. The
-import's bound is then the same at the machine's entry of the call and at the Lin state, so the
-statement charges it at the Lin state, as the open semantics does.
+argument locations are live at its entry, it owns only its memory need from its region base, its
+low ranges lie below the end of that memory, its meaning and its bound read only the bytes it owns,
+and its meaning leaves every other byte as it was. The call passes a region base whose memory need
+lies in the caller's data region, so the import's bound is the same at the machine's entry of the
+call and at the Lin state, and the statement charges it at the Lin state, as the open semantics
+does.
 -/
 
 namespace Millipede.Comp.X64
@@ -64,27 +66,31 @@ def Export.imp (k : Nat) (e : Export) : Imp :=
     fun ω D vs => e.sig.cost ω (e.sig.baseOfArgs D (argWords k e.sig.args vs))
       (argWords k e.sig.args vs), e.sig.stack + 8⟩
 
-/-- Meaning `F` reads and writes only the `M` bytes from `D`: two memories that agree there give
-the same result words, the same world and the same bytes there. -/
-def Meaning.OnData (F : Meaning) (D : UInt64) (M : Nat) : Prop :=
-  ∀ ω b vs (h h' : Flat.Heap) w, (∀ y, Lin.inDataN D M y 1 = true → h y = h' y) →
-    (F ω b vs h w).rets = (F ω b vs h' w).rets ∧ (F ω b vs h w).world = (F ω b vs h' w).world ∧
-    ∀ y, Lin.inDataN D M y 1 = true → (F ω b vs h w).bytes y = (F ω b vs h' w).bytes y
+/-- The meaning and the bound of export `e` read only the bytes it owns, and its meaning writes
+only those. -/
+def Export.OnOwned (e : Export) : Prop :=
+  ∀ ω b vs (h h' : Flat.Heap) w, (∀ y, e.sig.Owned b vs y → h y = h' y) →
+    (e.mean ω b vs h w).rets = (e.mean ω b vs h' w).rets ∧
+    (e.mean ω b vs h w).world = (e.mean ω b vs h' w).world ∧
+    (∀ y, e.sig.Owned b vs y → (e.mean ω b vs h w).bytes y = (e.mean ω b vs h' w).bytes y) ∧
+    e.sig.cost ω b vs h w = e.sig.cost ω b vs h' w
 
-/-- Cost `c` reads only the `M` bytes from `D`: two memories that agree there give the same
-bound. -/
-def Cost.OnData (c : Cost) (D : UInt64) (M : Nat) : Prop :=
-  ∀ ω b vs (h h' : Flat.Heap) w, (∀ y, Lin.inDataN D M y 1 = true → h y = h' y) →
-    c ω b vs h w = c ω b vs h' w
+/-- The meaning of export `e` leaves every byte it does not own as it was. -/
+def Export.Keeps (e : Export) : Prop :=
+  ∀ ω b vs (h : Flat.Heap) w y, ¬ e.sig.Owned b vs y → (e.mean ω b vs h w).bytes y = h y
 
-/-- Export `e` can stand for function `g` of the selected module `P`, whose data region is at `D`
-and whose stack region starts at `lo`, with `k` preserved register locations, under the symbol
-assignment `σ`, in memories that satisfy `Ctx`. -/
-structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (σ : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64)
+/-- A call of export `e` with region base `B` uses memory inside the data region of `M` bytes at
+`D`: the callee's memory need from `B` lies in that region. -/
+def Export.InRegion (e : Export) (D : UInt64) (M : Nat) (B : UInt64) : Prop :=
+  D.toNat ≤ B.toNat ∧ B.toNat + e.sig.memNeed ≤ D.toNat + M
+
+/-- Export `e` can stand for function `g` of the selected module `P`, whose stack region starts at
+`lo`, with `k` preserved register locations, under the symbol assignment `σ`, in memories that
+satisfy `Ctx`. -/
+structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (σ : String → Option UInt64) (Ctx : Memory → Prop)
     (lo k g : Nat) (e : Export) : Prop where
-  holds : Holds σ Ctx e
-  /-- the call block of `g` calls `e`'s address -/
-  sym : σ (Sel.fnSym g) = σ e.name
+  /-- the symbol that the call block of `g` names is the address of code that meets `e`'s contract -/
+  holds : ∃ a, σ (Sel.fnSym g) = some a ∧ Spec Ctx e.sig a e.mean
   fits : e.sig.Fits
   /-- the callee takes the region base as its last argument word, as the compiler passes it -/
   pos : 0 < e.sig.args
@@ -95,18 +101,33 @@ structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (σ : String → Option UI
   is its pinned argument locations -/
   live : ∀ j, j < e.sig.args →
     RegAlloc.Live.liveIn (lf.live P) g 0 (k + Compile.x64Args.getD j 0) = true
-  /-- the callee owns the module's data region: the module and the functions it calls share one
-  region from the same base -/
-  data : ∀ vs y, Lin.inDataN D P.mem y 1 = true → e.sig.Owned D vs y
-  /-- and owns nothing else, since a compiled function's memory need lies in its caller's region
-  and it writes no data range besides -/
-  inData : ∀ vs y, e.sig.Owned D vs y → Lin.inDataN D P.mem y 1 = true
-  /-- the callee's low ranges, its module's statics, lie below the stack region, as Linux maps an
-  executable's data below every thread's stack -/
-  low : ∀ r ∈ e.sig.low, r.1.toNat + r.2 ≤ lo
-  onData : e.mean.OnData D P.mem
-  costOnData : e.sig.cost.OnData D P.mem
+  /-- the callee owns only its memory need from its region base, since a compiled function writes
+  no data range besides -/
+  noData : ∀ vs, e.sig.data vs = []
+  /-- the callee's low ranges lie below the end of its memory need, as its own region does -/
+  low : ∀ b r, r ∈ e.sig.low b → r.1.toNat + r.2 ≤ b.toNat + e.sig.memNeed
+  onOwned : e.OnOwned
+  keeps : e.Keeps
 
+
+/-- A byte that export `e` owns, called with a region base whose memory need lies in the data
+region at `D`, lies in that region, when the export owns no data range and the region ends within
+the address space. -/
+theorem owned_inData {e : Export} {D B : UInt64} {M : Nat} (hd : ∀ vs, e.sig.data vs = [])
+    (hr : e.InRegion D M B) (hM : D.toNat + M ≤ 2 ^ 64) {vs : List UInt64} {y : UInt64}
+    (h : e.sig.Owned B vs y) : Lin.inDataN D M y 1 = true := by
+  rcases h with h | ⟨r, hr', -⟩
+  · simp only [Memory.InRange, UInt64.toNat_sub] at h
+    have := y.toNat_lt; have := B.toNat_lt
+    obtain ⟨h1, h2⟩ := hr
+    simp only [Lin.inDataN, decide_eq_true_eq]
+    by_cases hyb : B.toNat ≤ y.toNat
+    · rw [show 2 ^ 64 - B.toNat + y.toNat = 2 ^ 64 + (y.toNat - B.toNat) by omega,
+        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)] at h
+      omega
+    · rw [Nat.mod_eq_of_lt (by omega)] at h
+      omega
+  · simp [hd] at hr'
 
 /-! ## Runs and stack arithmetic -/
 
@@ -208,7 +229,8 @@ checker accepts against `P`, such as those a module's compile computes from its 
 signatures, and with any bottom activation `bt`. The stack region has room for the module's open bound below its top, and each
 import can stand for its function. From a machine state related to a Lin state at a call of an
 import, with `rsp` a multiple of 16 as `X64.abi_align` proves of every call of a compiled
-program, with the data region's address as the call's last argument word and with the open stack,
+program, with a region base in the call's last argument word whose memory need lies in the data
+region, as a compiled caller passes its own base raised by the memory it keeps, and with the open stack,
 the stack of the import included, within the open bound, the following holds. The machine runs
 within the call's instruction count, the result moves of the import's words and the import's bound
 to a state related to the open semantics' next Lin state up to dead locations, where the import's
@@ -225,13 +247,14 @@ def CallSym.Statement : Prop :=
     let D := C.base σ
     let I := es.map (Export.imp k)
     (needsOpen C.φ I P).getD (C.root P) 0 ≤ 8 * N →
-    (∀ g e, es[g]? = some e → ImpOk P lf σ Ctx D lo k g e) →
+    (∀ g e, es[g]? = some e → ImpOk P lf σ Ctx lo k g e) →
     ∀ (ω : Oracle) (κ : CostModel) (s s' : Lin.State) (m : MState Regs) (t : Nat) (fn : Lin.Fn)
       (f : Asm.Fn Millipede.X64.arch) (a : UInt64) (j g : Nat) (args : List Flat.Operand) (d : Nat)
       (e : Export),
       Ctx m.mem → Sel.MatchAt C P AP σ lo N s m fn f a j → (m.regs.gpr .rsp).toNat % 16 = 0 →
       fn.code[s.pc]? = some (.call g args d) → es[g]? = some e →
-      (args.map (Flat.Operand.eval s.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0 = D →
+      e.InRegion D P.mem
+        ((args.map (Flat.Operand.eval s.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0) →
       odepth C.φ P I s ≤ (needsOpen C.φ I P).getD (C.root P) 0 →
       ostep κ D P I ω s = some s' →
       ∃ n m', (Sel.M (A := Millipede.X64.arch) Millipede.X64.linux).run ω (m, t) n = some (m', t + n) ∧
@@ -251,7 +274,9 @@ open Millipede.X64 in
 /-- `CallSym.Statement` holds. -/
 theorem callSym : CallSym.Statement := by
   intro k c mb P AP σ lo N Ctx es bt lf ha hk hCtx hsel hwf C D I hNB hImp
-  intro ω κ s s' m t fn f a j g args d e hc hM hal16 hi he hbase hdep hstep
+  intro ω κ s s' m t fn f a j g args d e hc hM hal16 hi he hreg hdep hstep
+  generalize hB : (args.map (Flat.Operand.eval s.frame)).getD
+    (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0 = B at hreg
   have hL := abiOps_laws (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf) (P := P)
     (ms := Sel.fnSym P.main) ha
   have hO := selOps_laws (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf)
@@ -303,9 +328,7 @@ theorem callSym : CallSym.Statement := by
   have htop := hM.region.top
   have hj8 : e.sig.stack + 8 ≤ 8 * j := by omega
   obtain ⟨ag, hag, hspec⟩ := hok.holds
-  have hag' : f.refAddr σ a (.sym (Sel.fnSym g)) = some ag := by
-    show σ (Sel.fnSym g) = some ag
-    rw [hok.sym]; exact hag
+  have hag' : f.refAddr σ a (.sym (Sel.fnSym g)) = some ag := hag
   -- the transfer
   obtain ⟨t₂, hst2, hrip2, hsp2, hra2, hw2, hF2, hl2, hR2, hq2, hg2⟩ :=
     step_callSym (ω := ω) (cy := t + al.length) (lo := lo) (N := N) (i := j - 1) (hmem1 ▸ hc₂) hag' hpcA
@@ -338,13 +361,15 @@ theorem callSym : CallSym.Statement := by
     simp only [Nat.zero_add] at this
     refine this.trans ?_
     simp only [conv_k, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_drop]
-  have hbaseOf : e.sig.baseOf t₂.regs = D := by
+  have hbaseOf : e.sig.baseOf t₂.regs = B := by
     have h0 := hok.pos
     have hl : e.sig.args - 1 < vs.length := by simp [vs, argWords_length]; omega
     simp only [Sig.baseOf, hok.base]
-    rw [hargv _ hl, argWords_getElem, hbase]
-  have hown : ∀ y, e.sig.Owned D vs y → y.toNat + 1 ≤ lo := fun y hy => by
-    have := hok.inData vs y hy
+    rw [hargv _ hl, argWords_getElem, hB]
+  have hin : ∀ y, e.sig.Owned B vs y → Lin.inDataN D P.mem y 1 = true :=
+    fun y hy => owned_inData hok.noData hreg (by omega) hy
+  have hown : ∀ y, e.sig.Owned B vs y → y.toNat + 1 ≤ lo := fun y hy => by
+    have := hin y hy
     simp [Lin.inDataN] at this; omega
   have hscr : ∀ y, e.sig.Scratch (t₂.regs.gpr .rsp) y →
       y.toNat = lo + (8 * (j - 1) - e.sig.stack) + (y - (t₂.regs.gpr .rsp - UInt64.ofNat e.sig.stack)).toNat ∧
@@ -364,11 +389,13 @@ theorem callSym : CallSym.Statement := by
       retW := fun i hi => by
         rw [hsp2, Sel.wa_add, Nat.add_assoc]; exact (hR2.rw _ (by omega)).2
       top := by rw [hsp2, hwaj1]; omega
-      low := fun r hr => by have := hok.low r hr; rw [hsp2, hwaj1]; omega
+      low := fun r hr => by
+        rw [hbaseOf] at hr
+        have := hok.low B r hr; have := hreg.2; rw [hsp2, hwaj1]; omega
       rw := fun y hy => by
         rcases hy with hy | hy
         · rw [hbaseOf] at hy
-          have := hok.inData vs y hy
+          have := hin y hy
           simp only [Lin.inDataN, decide_eq_true_eq] at this
           obtain ⟨i, hi, rfl⟩ : ∃ i, i < P.mem ∧ y = D + UInt64.ofNat i :=
             ⟨y.toNat - D.toNat, by omega, by
@@ -435,11 +462,11 @@ theorem callSym : CallSym.Statement := by
     exact hQ y.1 (by rw [← hsp28]; omega)
   have L123 := (L1.trans L2).trans L3
   -- the import's outcome in Lin is the machine's
-  have hbL : e.sig.baseOfArgs D vs = D := by
+  have hbL : e.sig.baseOfArgs D vs = B := by
     have h0 := hok.pos
     simp only [Sig.baseOfArgs, hok.base, List.getD_eq_getElem?_getD]
     rw [List.getElem?_eq_getElem (by simp [vs, argWords_length]; omega), Option.getD_some,
-      argWords_getElem, hbase]
+      argWords_getElem, hB]
   have hagree : ∀ y, Lin.inDataN D P.mem y 1 = true → t₂.mem.bytes y = s.mem y := by
     intro y hy
     simp only [Lin.inDataN, decide_eq_true_eq] at hy
@@ -450,10 +477,10 @@ theorem callSym : CallSym.Statement := by
     rw [hl2 _ (by omega), hmem1]
     exact (hDrel i hi).2.2
   have hw2' : t₂.world = s.world := by rw [hw2, hw1, hM.world]
-  have hon := hok.onData ω D vs t₂.mem.bytes s.mem s.world hagree
-  have hcostEq : e.sig.cost ω D vs t₂.mem.bytes t₂.world =
-      e.sig.cost ω D vs s.mem s.world := by
-    rw [hw2']; exact hok.costOnData ω D vs t₂.mem.bytes s.mem s.world hagree
+  have hon := hok.onOwned ω B vs t₂.mem.bytes s.mem s.world fun y hy => hagree y (hin y hy)
+  have hcostEq : e.sig.cost ω B vs t₂.mem.bytes t₂.world =
+      e.sig.cost ω B vs s.mem s.world := by
+    rw [hw2']; exact hon.2.2.2
   have hcnt := hL.cnt_call s.fn s.pc fn g args d gf al hgf hal'
   simp only [Sel.AbiOps.callOps, ite_eq_right hnr, List.append_nil] at hcnt
   simp only [Imp.exec, Export.imp,
@@ -467,7 +494,7 @@ theorem callSym : CallSym.Statement := by
     · rw [hpost3, hon.2.1]
   · rename_i hh
     have hP := hpost3
-    have hrun' : (e.mean ω D vs s.mem s.world).world.halted = false := by
+    have hrun' : (e.mean ω B vs s.mem s.world).world.halted = false := by
       rw [← hon.2.1]; simpa using hh
     -- the callee's return
     have hR3 : Sel.Region t₃.mem lo N := Sel.region_frame hR2 hP.frame
@@ -479,14 +506,14 @@ theorem callSym : CallSym.Statement := by
       have h1 := hP.pc
       rw [hsp2, Sel.readWord_wa hR2 (by omega), hra2] at h1
       exact (Option.some.inj h1).symm
-    have hw3 : t₃.world = (e.mean ω D vs s.mem s.world).world := hP.world.trans hon.2.1
+    have hw3 : t₃.world = (e.mean ω B vs s.mem s.world).world := hP.world.trans hon.2.1
     -- the words from the running frame up are those before the call
     have hwords : ∀ q, j ≤ q → q < N → Sel.word t₃.mem lo q = Sel.word m.mem lo q := by
       intro q h1 h2
       refine (word_congr fun i hi => ?_).trans (by rw [hq2 q h2 (by omega), hmem1])
       have hy : (Sel.wa lo q + UInt64.ofNat i).toNat = lo + 8 * q + i := by
         rw [Sel.wa_add]; simp; omega
-      have hno : ¬ e.sig.Owned D vs (Sel.wa lo q + UInt64.ofNat i) := fun ho => by
+      have hno : ¬ e.sig.Owned B vs (Sel.wa lo q + UInt64.ofNat i) := fun ho => by
         have := hown _ ho; omega
       have hns : ¬ e.sig.Scratch (t₂.regs.gpr .rsp) (Sel.wa lo q + UInt64.ofNat i) := fun hs => by
         have := hscr _ hs; omega
@@ -506,7 +533,7 @@ theorem callSym : CallSym.Statement := by
           rw [hrip3, Asm.seqSize_append]; simp only [UInt64.ofNat_add, UInt64.add_assoc])
     have hlenG : gf.ret.length = e.sig.rets := by
       obtain ⟨gf', h1, h2⟩ := hok.rets; rw [hgf] at h1; cases h1; exact h2
-    have hlenR : (e.mean ω D vs s.mem s.world).rets.length = gf.ret.length := by
+    have hlenR : (e.mean ω B vs s.mem s.world).rets.length = gf.ret.length := by
       rw [← hon.1, hP.len, hlenG]
     have hfw := (conv k c mb {} bt lf).fw_call fn _ _ _ (List.mem_of_getElem? hi)
     have hroomF : j + (conv k c mb {} bt lf).fw fn ≤ N := hM.room
@@ -534,17 +561,17 @@ theorem callSym : CallSym.Statement := by
       · rw [hL.kill_call _ _ _ y hyk hyc] at h; cases h
       · simp [RegAlloc.Live.defs, RegAlloc.retLen, hgf] at h; omega
     have hres3 : ∀ i, i < gf.ret.length →
-        t₃.regs.gpr (abiRes i) = (e.mean ω D vs s.mem s.world).rets.getD i 0 := by
+        t₃.regs.gpr (abiRes i) = (e.mean ω B vs s.mem s.world).rets.getD i 0 := by
       intro i hi
       have hi2 : i < 2 := by have := hfits.2; omega
-      have hio : i < (e.mean ω D vs t₂.mem.bytes s.world).rets.length := by rw [hon.1]; omega
+      have hio : i < (e.mean ω B vs t₂.mem.bytes s.world).rets.length := by rw [hon.1]; omega
       rw [← resReg_eq hi2, hP.rets i hio, List.getD_eq_getElem?_getD,
         List.getElem?_eq_getElem (by omega), Option.getD_some]
       simp only [hon.1]
     have hS : ∀ y, y < fn.frame → ((conv k c mb {} bt lf).kill (.call g args d) y = false ∨
         RegAlloc.Live.defs P (.call g args d) y = true) →
         Sel.locVal (conv k c mb {} bt lf) lo m₄ j y =
-          Flat.Frame.writes s.frame d (e.mean ω D vs s.mem s.world).rets y := by
+          Flat.Frame.writes s.frame d (e.mean ω B vs s.mem s.world).rets y := by
       intro y hy hky
       have hl : (if y < k + c then m.regs.gpr (loc k y) else Sel.word m.mem lo (j + y - c)) =
         s.frame y := hM.locs y hy
@@ -600,7 +627,7 @@ theorem callSym : CallSym.Statement := by
         cases this
       rw [h4, ite_eq_right hd, loc_of_lt hxk, hpregs x (by omega)]
     have hFm4 : Memory.Frame m.mem m₄.mem := hF03.trans hS₄.frame
-    have hD : Sel.DataOk (conv k c mb {} bt lf) P σ lo m₄.mem (e.mean ω D vs s.mem s.world).bytes := by
+    have hD : Sel.DataOk (conv k c mb {} bt lf) P σ lo m₄.mem (e.mean ω B vs s.mem s.world).bytes := by
       refine ⟨D, hD', hDlo, fun i hi => ?_⟩
       have h1 := hDrel i hi
       have hy : (D + UInt64.ofNat i).toNat = D.toNat + i := by
@@ -611,9 +638,12 @@ theorem callSym : CallSym.Statement := by
       · have := h1.1
         simp only [Memory.readable, Memory.permAt, Memory.page] at this ⊢
         rw [hFm4.1, hFm4.2.1]; exact this
-      · rw [hS₄.low _ (by omega), hP.owned _ (by rw [hbaseOf]; exact hok.data vs _ hin),
-          hon.2.2 _ hin]
-        rfl
+      · rw [hS₄.low _ (by omega)]
+        show _ = (e.mean ω B vs s.mem s.world).bytes (D + UInt64.ofNat i)
+        by_cases ho : e.sig.Owned B vs (D + UInt64.ofNat i)
+        · rw [hP.owned _ (by rw [hbaseOf]; exact ho), hon.2.2.1 _ ho]
+        · rw [hP.other _ (by rw [hbaseOf]; exact ho) (fun hs => by have := (hscr _ hs).1; omega),
+            hok.keeps ω B vs s.mem s.world _ ho, hagree _ hin]
     have hpc' : m₄.regs.rip = a + UInt64.ofNat (f.labelOff s.pc) +
         UInt64.ofNat (Asm.seqSize arch ((Sel.AbiOps.callOps (abiOps k c mb {}) (conv k c mb {} bt lf).c d
           gf.ret.length al).map (selOps k c mb {}).op ++ [(abiOps k c mb {}).xfer g] ++
@@ -623,9 +653,9 @@ theorem callSym : CallSym.Statement := by
       rw [Asm.seqSize_append, Asm.seqSize_append]
       simp only [UInt64.ofNat_add, UInt64.add_assoc]
     obtain ⟨s'', h1, h2⟩ := Sel.sim_leg_kill
-      (s' := ⟨s.fn, s.pc + 1, s.frame.writes d (e.mean ω D vs s.mem s.world).rets, s.stack,
-        (e.mean ω D vs s.mem s.world).bytes, (e.mean ω D vs s.mem s.world).world,
-        s.clock + e.sig.cost ω D vs s.mem s.world⟩)
+      (s' := ⟨s.fn, s.pc + 1, s.frame.writes d (e.mean ω B vs s.mem s.world).rets, s.stack,
+        (e.mean ω B vs s.mem s.world).bytes, (e.mean ω B vs s.mem s.world).world,
+        s.clock + e.sig.cost ω B vs s.mem s.world⟩)
       hM hi hsel.clobOk hC.blk (hsp₄.trans (hsp3.trans hspm.symm)) hFm4 hpc'
       (Sel.runIs_regOk hs₄ hr₄ hB3) (hS₄.world.trans hw3) hrun' rfl rfl rfl hS hsave hcw hreg hD
       (fun h => by rw [Sel.Conv.lra_call _ fn _ _ _ (List.mem_of_getElem? hi)] at h; cases h)

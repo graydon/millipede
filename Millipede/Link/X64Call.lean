@@ -104,41 +104,36 @@ theorem sub_ofNat_lo {sp : UInt64} {S i : Nat} (hS : S ≤ sp.toNat) :
   simp only [UInt64.toNat_sub, UInt64.toNat_ofNat']
   omega
 
-/-- The entry state of a call of function `g` under signature `linSig` is an `ExtEntry` state
-with the stack region of `needOf g / 8 + 1` words from `needOf g` bytes below `rsp`, when the
-program calls no C function. -/
-theorem extEntry_of_pre (hcs : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0)
-    {g : Nat} {fn : Lin.Fn} {D a : UInt64} (hD : σ Sel.memSym = some D)
-    {q : Nat} {cost : Cost} {args : List UInt64} {s : MState Regs}
-    (hC : A.Loaded σ s.mem ∧ s.mem.WxorX) (ha : σ (Sel.fnSym g) = some a)
-    (hp : Pre (linSig k c P fn g q D cost) a args s) :
-    Millipede.X64.ExtEntry k c mb P A σ ((s.regs.gpr .rsp).toNat - needOf k c P g)
-      (needOf k c P g / 8 + 1) g s := by
-  obtain ⟨w, hw⟩ := needs_dvd k c P hcs g
-  have htop : 8 * w ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47 := by
-    have := hp.top; simp only [linSig] at this; rwa [hw] at this
-  have hlow : D.toNat + P.mem + 8 * w ≤ (s.regs.gpr .rsp).toNat := by
-    have := hp.low (D, P.mem) (by simp [linSig]); simp only [linSig] at this; rwa [hw] at this
-  have hsc : ∀ b, (linSig k c P fn g q D cost).Scratch (s.regs.gpr .rsp) b ↔
-      Memory.InRange (s.regs.gpr .rsp - UInt64.ofNat (8 * w)) (8 * w) b := by
-    intro b; simp only [Sig.Scratch, linSig, hw]
-  rw [show needOf k c P g = 8 * w from hw, show 8 * w / 8 + 1 = w + 1 by omega]
+/-- The entry state of a call of function `g` with any signature `sg` is an `ExtEntry` state with
+the stack region of `sg.stack / 8 + 1` words that ends after the return address, when the call owns
+the data region at `D` and that region lies below the call's stack bytes. -/
+theorem extEntry_of_pre {sg : Sig} {g : Nat} {D a : UInt64} (hD : σ Sel.memSym = some D)
+    {args : List UInt64} {s : MState Regs}
+    (hC : A.Loaded σ s.mem ∧ s.mem.WxorX) (ha : σ (Sel.fnSym g) = some a) (hp : Pre sg a args s)
+    (hown : ∀ i, i < P.mem → sg.Owned (sg.baseOf s.regs) args (D + UInt64.ofNat i))
+    (hlow : D.toNat + P.mem + sg.stack ≤ (s.regs.gpr .rsp).toNat) :
+    Millipede.X64.ExtEntry k c mb P A σ ((s.regs.gpr .rsp).toNat - 8 * (sg.stack / 8))
+      (sg.stack / 8 + 1) g s := by
+  have htop := hp.top
+  have h8 : 8 * (sg.stack / 8) ≤ sg.stack := Nat.mul_div_le _ _
   have hsp := (s.regs.gpr .rsp).toNat_lt
   refine ⟨hC.1, hC.2, by rw [hp.pc]; exact ha, ?_, ⟨fun i hi => ?_, by omega⟩, ?_, hp.running⟩
   · apply UInt64.toNat_inj.mp
     simp only [Sel.wa, UInt64.toNat_ofNat']
     rw [Nat.mod_eq_of_lt (by omega)]
     omega
-  · by_cases hiS : i < 8 * w
-    · refine hp.rw _ (Or.inr ((hsc _).2 ?_))
-      simp only [Memory.InRange]
-      rw [sub_ofNat_lo htop.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
-      exact hiS
-    · have he : UInt64.ofNat ((s.regs.gpr .rsp).toNat - 8 * w + i) =
-          s.regs.gpr .rsp + UInt64.ofNat (i - 8 * w) := by
+  · by_cases hiS : i < 8 * (sg.stack / 8)
+    · refine hp.rw _ (Or.inr ?_)
+      simp only [Sig.Scratch, Memory.InRange]
+      rw [show (s.regs.gpr .rsp).toNat - 8 * (sg.stack / 8) + i =
+          (s.regs.gpr .rsp).toNat - sg.stack + (sg.stack - 8 * (sg.stack / 8) + i) by omega,
+        sub_ofNat_lo htop.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+      omega
+    · have he : UInt64.ofNat ((s.regs.gpr .rsp).toNat - 8 * (sg.stack / 8) + i) =
+          s.regs.gpr .rsp + UInt64.ofNat (i - 8 * (sg.stack / 8)) := by
         apply UInt64.toNat_inj.mp
         simp only [UInt64.toNat_add, UInt64.toNat_ofNat']
-        rw [Nat.mod_eq_of_lt (a := i - 8 * w) (by omega)]
+        rw [Nat.mod_eq_of_lt (a := i - 8 * (sg.stack / 8)) (by omega)]
         congr 1; omega
       obtain ⟨ra, hra⟩ := hp.ret
       simp only [Memory.readWord, Option.map_eq_some_iff] at hra
@@ -148,13 +143,31 @@ theorem extEntry_of_pre (hcs : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStac
   · refine ⟨D, hD, by omega, fun i hi => ?_⟩
     have hbase : (Millipede.X64.conv k c mb).base σ = D := by
       rw [Sel.Conv.base_of hD, Millipede.X64.conv_absData]; rfl
-    have hin : Memory.InRange D P.mem (D + UInt64.ofNat i) := by
+    obtain ⟨h1, h2⟩ := hp.rw (D + UInt64.ofNat i) (Or.inl (hown i hi))
+    exact ⟨h1, h2, by rw [hbase]; rfl⟩
+
+/-- The entry state of a call of function `g` under signature `linSig` is an `ExtEntry` state
+with the stack region of `needOf g / 8 + 1` words from `needOf g` bytes below `rsp`, when the
+program calls no C function. -/
+theorem extEntry_of_linSig (hcs : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0)
+    {g : Nat} {fn : Lin.Fn} {D a : UInt64} (hD : σ Sel.memSym = some D)
+    {q : Nat} {cost : Cost} {args : List UInt64} {s : MState Regs}
+    (hC : A.Loaded σ s.mem ∧ s.mem.WxorX) (ha : σ (Sel.fnSym g) = some a)
+    (hp : Pre (linSig k c P fn g q D cost) a args s) :
+    Millipede.X64.ExtEntry k c mb P A σ ((s.regs.gpr .rsp).toNat - needOf k c P g)
+      (needOf k c P g / 8 + 1) g s := by
+  obtain ⟨w, hw⟩ := needs_dvd k c P hcs g
+  have h := extEntry_of_pre (k := k) (c := c) (mb := mb) hD hC ha hp (fun i hi => by
+      refine Or.inr ⟨(D, P.mem), by simp [linSig], ?_⟩
       simp only [Memory.InRange]
       rw [show D + UInt64.ofNat i - D = UInt64.ofNat i by grind, UInt64.toNat_ofNat']
-      exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hi
-    obtain ⟨h1, h2⟩ := hp.rw (D + UInt64.ofNat i)
-      (Or.inl (Or.inr ⟨(D, P.mem), by simp [linSig], hin⟩))
-    exact ⟨h1, h2, by rw [hbase]; rfl⟩
+      exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hi)
+    (by have := hp.low (D, P.mem) (by simp [linSig]); simpa [linSig] using this)
+  have e : needOf k c P g = 8 * w := hw
+  simp only [linSig] at h
+  simp only [needOf] at e ⊢
+  rw [e] at h ⊢
+  rwa [show 8 * w / 8 = w by omega] at h ⊢
 
 end Entry
 
@@ -195,7 +208,7 @@ theorem selectAbi : SelectAbi.Statement := by
   obtain ⟨f, hargs, n, s₁, hrun, hclk, hmem, hwo, hend⟩ := hR
   have hcs := cStack_of_select hA
   obtain ⟨w, hw⟩ := needs_dvd k c P' hcs g
-  have hE := extEntry_of_pre (mb := mb) hcs hD hctx ha' hp
+  have hE := extEntry_of_linSig (mb := mb) hcs hD hctx ha' hp
   have htop : 8 * w ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47 := by
     have := hp.top; simp only [linSig] at this; rwa [hw] at this
   rw [show needOf k c P' g = 8 * w from hw] at hE

@@ -25,7 +25,7 @@ its argument words, when the data region is at `D`. -/
 def Sig.stub (sg : Sig) (D : UInt64) : Sig :=
   { args := sg.args - 1, rets := sg.rets, stack := sg.stack, memNeed := 0,
     data := fun vs => (D, sg.memNeed) :: sg.data (vs ++ [D]),
-    cost := fun ω _ vs h w => sg.cost ω D (vs ++ [D]) h w + 2, low := sg.low }
+    cost := fun ω _ vs h w => sg.cost ω D (vs ++ [D]) h w + 2, low := fun _ => sg.low D }
 
 /-- The meaning of the stub of a function with meaning `F` when the data region is at `D`. -/
 def stubMeaning (F : Meaning) (D : UInt64) : Meaning :=
@@ -192,7 +192,7 @@ theorem stub_spec {Ctx : Memory → Prop} {sg : Sig} {F : Meaning} {name body : 
       ret := by rw [hmem, hsp]; exact hp.ret
       retW := by rw [hmem, hsp]; exact hp.retW
       top := by rw [hsp]; exact hp.top
-      low := by rw [hsp]; exact hp.low
+      low := by rw [hbase2, hsp]; exact hp.low
       rw := fun a ha => by
         rw [hmem]
         rw [hbase2, hsp] at ha

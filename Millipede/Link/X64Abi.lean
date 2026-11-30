@@ -74,9 +74,10 @@ structure Sig where
   /-- a bound on the instructions the call executes, as a function of its entry -/
   cost : Cost
   base : Base := .r15
-  /-- address ranges that lie below the call's stack bytes at every entry, such as the module's
-  statics: Linux maps an executable's data below the stack of every thread -/
-  low : List (UInt64 × Nat) := []
+  /-- address ranges that lie below the call's stack bytes at every entry, as a function of the
+  region base, such as the module's statics or the region from the base: Linux maps an
+  executable's data below the stack of every thread -/
+  low : UInt64 → List (UInt64 × Nat) := fun _ => []
 
 /-- A signature fits the registers: at most six argument words and at most two result words. -/
 def Sig.Fits (sg : Sig) : Prop := sg.args ≤ 6 ∧ sg.rets ≤ 2
@@ -86,6 +87,10 @@ structure Outcome where
   rets : List UInt64
   bytes : UInt64 → UInt8
   world : World
+
+/-- Outcome `o` with the bytes outside the `M` bytes from `b` as they are in `h`. -/
+def Outcome.keep (o : Outcome) (b : UInt64) (M : Nat) (h : UInt64 → UInt8) : Outcome :=
+  { o with bytes := fun y => if (y - b).toNat < M then o.bytes y else h y }
 
 /-- The meaning of a function at the level of words: from the oracle, the region base, the
 argument words, the bytes of memory and the world at entry, its outcome. -/
@@ -122,8 +127,8 @@ structure Pre (sg : Sig) (m : UInt64) (args : List UInt64) (s : MState Regs) : P
   /-- the stack bytes do not wrap, and the return address lies below `2^47`, the top of a Linux
   process's user addresses -/
   top : sg.stack ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47
-  /-- the ranges `sg.low` lie below the stack bytes -/
-  low : ∀ r ∈ sg.low, r.1.toNat + r.2 + sg.stack ≤ (s.regs.gpr .rsp).toNat
+  /-- the ranges `sg.low` of the region base lie below the stack bytes -/
+  low : ∀ r ∈ sg.low (sg.baseOf s.regs), r.1.toNat + r.2 + sg.stack ≤ (s.regs.gpr .rsp).toNat
   /-- the owned and the stack bytes are readable and writable -/
   rw : ∀ a, sg.Owned (sg.baseOf s.regs) args a ∨ sg.Scratch (s.regs.gpr .rsp) a →
     s.mem.readable a = true ∧ s.mem.writable a = true

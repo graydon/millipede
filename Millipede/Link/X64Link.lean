@@ -233,7 +233,7 @@ executes within `cost`. The data region is a static of the image, so it lies bel
 def linSig (k c : Nat) (P' : Lin.Prog) (fn : Lin.Fn) (g q : Nat) (D : UInt64) (cost : Cost) : Sig :=
   { args := q, rets := fn.ret.length,
     stack := (Lin.needs (Millipede.X64.φ.words k c) P'.funs).getD g 0, memNeed := 0,
-    data := fun _ => [(D, P'.mem)], cost, base := .arg (q - 1), low := [(D, P'.mem)] }
+    data := fun _ => [(D, P'.mem)], cost, base := .arg (q - 1), low := fun _ => [(D, P'.mem)] }
 
 /-- Every location that function `g` of `P'` reads at its entry is the pinned location of one of
 the first `q` argument words. -/
