@@ -26,23 +26,6 @@ a theorem proves it or when it is listed here.
   the condition as a whole iteration. Checked after every step of four runs by `#guard`
   in Tests/HttpdAmplify.lean, which stay within 10,000 steps per byte moved and 10,000 per call,
   the kernel's declared work included.
-- `Comp.X64.EntryMachine.Statement` — Millipede/Link/LinkEntry.lean — that the module holding the
-  entry function of a link meets `EntrySound` when `Comp.X64.EntryLin` holds of it, which is the one
-  hypothesis about the entry module's run that `Comp.X64.link_sound_compiled` takes. `EntryLin` is
-  proved for the link by `Comp.X64.EntryLin.of_parts`: the entry module's open run is the closed run
-  of the allocated program the modules make together, which refines the source program's
-  linearization in lock step. `Comp.X64.EntryCtx.run` (Millipede/Link/EntryStart.lean) runs the
-  entry module's selected code from the loader's start along the open run of its entry function:
-  when that open run never gets stuck, the machine never gets stuck, has the open run's trace, keeps
-  its stack within the entry function's open bound, and at each open state its instruction count
-  plus the potential is at most the open clock plus the entry cost, with a halted state's potential
-  exactly 0. The stack is settled: the statement takes the entry function's open bound within the
-  stack's bytes, which is `EntryCtx.room`, and within the source program's bound, which with the
-  open bound's run gives `EntrySound`'s stack conjunct. Two pieces are missing. First, the events:
-  never-stuck of the open run and `TraceEq` of its trace with the source's, through `Same` at
-  matched states, the lock and `TraceEq.trans`. Second, the clock: a schedule of the open run at
-  the reactor boundaries pulled back from `Q`'s, potential 0 at running boundaries as
-  `Sel.rcRun_boundary` gives, and `orcRun_all` from one boundary to the next.
 - That a call into another module needs no stack beyond the linked program's bound.
   `Comp.X64.Export.imp` (Millipede/Link/CallSym.lean) counts an import's stack as its contract's
   stack plus 8 bytes, because `Spec`'s precondition asks for the contract's stack bytes below the

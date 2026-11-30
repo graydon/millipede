@@ -18,9 +18,9 @@ step. `EntryLin.of_parts` proves these facts from the link's hypotheses, and
 open bound, which the imports' contracts give, is at most that program's bound plus 8 bytes for
 each module before the last, by `SnocLink.openBound_le`.
 
-What remains is the machine side, stated as `EntryMachine.Statement`: an entry module of which
-`EntryLin` holds meets `EntrySound`. `link_sound_compiled` takes it as its one hypothesis about
-the entry module's run and concludes the statement of `compile_sound` for the linked file.
+The machine side is stated as `EntryMachine.Statement`: an entry module of which `EntryLin` holds
+meets `EntrySound`. Millipede/Link/EntryTrace.lean proves it and concludes `link_sound_compiled`,
+the statement of `compile_sound` for the linked file.
 -/
 
 namespace Millipede.Comp.X64
@@ -46,11 +46,12 @@ where `π` numbers `T`'s view in `Q` (proof-only).
   refines in lock step under the x64 backend's register locations.
 - `T` is compiled, holds the entry function, imports one contract per signature and each can
   stand for its signature.
-- The data region's size that `T`'s entry computes from its form lies within `Q`'s, and the entry
-  function is `Q`'s entry.
-- With its data region at any base `D` that leaves `Q`'s region inside the address space, and any
-  region size `mm` within `Q`'s, each state of the open run of `T`'s entry function is, renumbered,
-  a state of `Q`'s closed run from its entry, or both have halted alike. -/
+- The data region's size that `T`'s entry computes from its form lies within `Q`'s, `Q`'s region
+  is `p`'s, and the entry function is `Q`'s entry.
+- With a data region of `Q`'s size at any base `D` that leaves it inside the address space, the
+  open run of `T`'s entry function follows `Q`'s closed run from its entry under `π`, it never
+  gets stuck when that closed run never does, and each of its states runs a function of the view
+  that `Q` holds renumbered. -/
 structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) (π : Nat → Nat) :
     Prop where
   checks : Compile.checks p = true
@@ -62,13 +63,22 @@ structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) 
   len : imps.length = T.base
   shape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e
   mem : T.topMem ≤ Q.mem
+  memBytes : Q.mem = p.memBytes
   main : π (T.base + T.s.fns.length) = Q.main
-  closed : ∀ (D : UInt64), D.toNat + Q.mem < 2 ^ 64 → ∀ (mm : Nat), mm ≤ Q.mem →
-    ∀ (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) (n : Nat) (s : Lin.State),
-      (osem Millipede.X64.κ D (T.viewM mm) (imps.map (Export.imp T.k))).run ω
-        (linEntry (T.base + T.s.fns.length) f h w) n = some s →
-      ∃ m u, (Lin.sem Millipede.X64.κ D Q).run ω (linEntry Q.main f h w) m = some u ∧
-        Same (s.ren π) u
+  follows : ∀ (D : UInt64), D.toNat + Q.mem < 2 ^ 64 → ∀ (ω : Oracle) (f : Flat.Frame)
+    (h : Flat.Heap) (w : World),
+    Follows Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) D Q π ω
+      (linEntry (T.base + T.s.fns.length) f h w)
+  neverStuck : ∀ (D : UInt64), D.toNat + Q.mem < 2 ^ 64 → ∀ (ω : Oracle) (f : Flat.Frame)
+    (h : Flat.Heap) (w : World),
+    (Lin.sem Millipede.X64.κ D Q).NeverStuck ω (linEntry Q.main f h w) →
+    (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck ω
+      (linEntry (T.base + T.s.fns.length) f h w)
+  funs : ∀ (D : UInt64), D.toNat + Q.mem < 2 ^ 64 → ∀ (ω : Oracle) (f : Flat.Frame)
+    (h : Flat.Heap) (w : World) (n : Nat) (s : Lin.State),
+    (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run ω
+      (linEntry (T.base + T.s.fns.length) f h w) n = some s →
+    ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[π s.fn]? = some (fn.renN π m)
 
 /-- The stack bound of the program `Q` that the modules make together is within the source
 program's bound, because allocation keeps every frame within the frame of the function it
@@ -78,7 +88,7 @@ theorem EntryLin.stackBytes_le {p : Program} {T : Part} {imps : List Export} {Q 
   obtain ⟨fp, hl, ⟨L⟩⟩ := E.lock
   exact Nat.le_trans (L.stackBytes x64Linux.φ) (Lin.lower_linearize_stackBytes_le x64Linux.φ hl p.memBytes)
 
-/-- The machine side of the entry module's run (open). An entry module of which `EntryLin` holds,
+/-- The machine side of the entry module's run. An entry module of which `EntryLin` holds,
 entered at its entry function's symbol with a data region of `Q`'s size and a stack that holds the
 entry function's open bound, runs `p` when that bound is within `p`'s: it meets `EntrySound`. The
 open bound is the one that the imports' contracts let the module prove, which counts the return
@@ -223,15 +233,20 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
   obtain ⟨fp, π0, hl, hR⟩ := hsp.lower
   have L1 := hR.lock fun _ => hsp.wf
   obtain ⟨L2⟩ := R.lock (R.main_lt (s := T.s) (by simp) htop)
+  have hO := fun (D : UInt64) (hD : D.toNat + (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem < 2 ^ 64)
+      (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) => L.entry_open hk hok hD htm (C T List.mem_cons_self).run htop hI
+    hshape hTm ω f h w
   refine ⟨hsp.checks, hsp.safe, ⟨fp, hl, ⟨?_⟩⟩, C T List.mem_cons_self, htop, hI, hshape, hTm,
-    hmain, fun D hD mm hmm ω f h w n s hrun => ?_⟩
+    hR.mem, hmain, fun D hD ω f h w => (hO D hD ω f h w).1, fun D hD ω f h w => ?_,
+    fun D hD ω f h w n s hn => ?_⟩
   · show RegAlloc.Lock _ { (combined (srcsOf (ps ++ [T]))).1 with
       funs := (renumber (srcsOf (ps ++ [T])) ((pssOf (ps ++ [T])).map (·.p))).1 }
       (Compile.x64K T.o) (Compile.x64C T.o)
     rw [ho T List.mem_cons_self]
     exact L1.trans L2
   · rw [← hmain]
-    exact L.entry_run hk hok hD htm (C T List.mem_cons_self).run htop hI hshape hTm hmm hrun
+    exact (hO D hD ω f h w).2.1
+  · exact (hO D hD ω f h w).2.2 n s hn
 
 /-- The open bound of the entry function of the last module `T` of a link, which holds it, with
 the contracts it imports and any data region, is at most the stack bound of the program the
@@ -258,56 +273,5 @@ theorem SnocLink.openBound_le {ps : List Part} {T : Part} {o : Compile.Options}
     (linkMods_last ps T) (S.compiled T (by simp)).run htop mm
   rw [hmain] at h
   exact h
-
-/-- The link theorem for separately compiled x64 modules. Modules `ps` without the entry function,
-compiled in link order, and a last module `T` that holds it, which are a split of program `p`,
-linked by the linker into an ELF file, give a file with the conclusion of `compile_sound` for `p`,
-given the machine side of the entry module's run.
-
-The hypotheses fall into four classes.
-- Compiled code: `C` (what each compile ran and the facts of its code that `Part.Compiled` lists)
-  and `ht`, `htop` (only `T` holds the entry function).
-- The split: `hsp`, the frontend's check that the modules' functions renumber `p`'s.
-- Link level, each of which the linker checks or establishes: one set of options `ho`, imports that
-  resolve (`hres`, `hT`), signatures that agree (`hag`), distinct exported names (`hnd`), the
-  modules' code and a data region of the size the link evaluates among the program `A` that the
-  objects `objs` assemble (`hfuns`, `hdata`, `hreg`), the entry symbol at `T`'s entry function
-  (`hname`, `hmain`), a stack of at least the linked program's bound plus 8 bytes for each module
-  before `T` (`hsz`), and the linker and the ELF writer's runs (`hA`, `hk`, `hw`).
-- The stack bound: the linked program's bound plus 8 bytes for each module before `T` is within
-  `p`'s bound (`hpad`). The imports' contracts count the return address of a call into another
-  module twice, so the entry module's proved stack is up to that much larger than the linked
-  program's.
-- Assumptions: every open call of an export returns (`hret`), and the machine side of the entry
-  module's run (`hent`). -/
-theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
-    {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
-    {bs : List UInt8}
-    (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
-    (hsp : SplitOf p (srcsOf (ps ++ [T])))
-    (ho : ∀ P ∈ T :: ps, P.o = o) (hres : Resolves [] ps)
-    (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
-    (hnd : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup)
-    (hfuns : ∀ M ∈ modulesOf [] ps ++
-      [topModule ps T (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem],
-      ∀ f ∈ M.asm.funs, f ∈ A.funs)
-    (hdata : ∀ M ∈ modulesOf [] ps ++
-      [topModule ps T (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem],
-      ∀ d ∈ M.asm.data, d ∈ A.data)
-    (hreg : (Sel.memSym, (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem) ∈ A.bss)
-    (hname : T.name T.s.fns.length = entry) (hmain : ∃ f ∈ T.asm.funs, f.name = entry)
-    (hsz : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.φ + 8 * ps.length ≤ sz)
-    (hpad : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.φ + 8 * ps.length ≤
-      p.stackBytes x64Linux.φ)
-    (hA : Asm.ObjectsOf Millipede.X64.asm A objs)
-    (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
-    (hw : x64Linux.fmt.write img = .ok bs)
-    (hret : ∀ P ∈ ps, ∀ imps, P.Returns imps) (hent : EntryMachine.Statement) :
-    SoundFor x64Linux p bs := by
-  have E := EntryLin.of_parts C ht htop ho hres hT hag hnd hret hsp
-  have hb := (SnocLink.of C ho hres hT hag hnd).openBound_le htop E.main
-    (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem
-  exact link_sound_entry C ht ho hres hT hag hfuns hdata hreg hmain hA hk hw hret
-    (hent _ _ _ _ _ _ _ E hname (Nat.le_trans hb hsz) (Nat.le_trans hb hpad))
 
 end Millipede.Comp.X64

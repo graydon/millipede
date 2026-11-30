@@ -225,13 +225,15 @@ def Same (s t : State) : Prop :=
   t = s ∨ (s.world.halted = true ∧ t.world = s.world ∧ t.mem = s.mem ∧ t.clock = s.clock)
 
 /-- A call of an import answered by its Lin call runs, in the closed semantics, to the state the
-open semantics reaches in one step. -/
+open semantics reaches in one step. The closed run takes at least one step, and every closed state
+strictly between has the caller's activation suspended, because it runs inside the callee. -/
 theorem imp_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} {s : State}
     {fn : Lin.Fn} {g : Nat} {args : List Operand} {d : Nat} {im : Imp}
     (hw : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
     (hc : fn.code[s.pc]? = some (.call g args d))
     (ha : im.Answers κ D P ω g (args.map (Operand.eval s.frame)) s.mem s.world) :
-    ∃ m t, (Lin.sem κ D P).run ω s m = some t ∧ Same (im.exec D ω args d s) t := by
+    ∃ m t, 0 < m ∧ (Lin.sem κ D P).run ω s m = some t ∧ Same (im.exec D ω args d s) t ∧
+      ∀ i x, 0 < i → i < m → (Lin.sem κ D P).run ω s i = some x → x.stack ≠ [] := by
   obtain ⟨n, t, hr, hclk, hmem, hwo, hend⟩ := ha
   let act : Act := ⟨s.fn, s.pc + 1, s.frame, d⟩
   have h1 : Lin.step κ D P ω s =
@@ -242,8 +244,17 @@ theorem imp_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} {s
   have h2 := run_lift (act :: s.stack) s.clock n _ _ hr
   have h12 : (Lin.sem κ D P).run ω s (1 + n) = some (lift (act :: s.stack) s.clock t) := by
     rw [Sem.run_add, Sem.run_one h1]; exact h2
+  -- after the call's first step and up to the callee's end, the closed states are lifted
+  have hmid : ∀ i x, 0 < i → i ≤ 1 + n → (Lin.sem κ D P).run ω s i = some x → x.stack ≠ [] := by
+    intro i x hi hin hx
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.1
+      (Sem.run_isSome_of_le (show i - 1 ≤ n by omega) (by rw [hr]; rfl))
+    rw [show i = 1 + (i - 1) by omega, Sem.run_add, Sem.run_one h1, Option.bind_some,
+      run_lift (act :: s.stack) s.clock (i - 1) _ _ hy] at hx
+    cases hx
+    simp [lift]
   by_cases hh : t.world.halted = true
-  · refine ⟨1 + n, _, h12, .inr ⟨?_, ?_, ?_, ?_⟩⟩
+  · refine ⟨1 + n, _, by omega, h12, .inr ⟨?_, ?_, ?_, ?_⟩, fun i x hi him => hmid i x hi (by omega)⟩
     · simp only [Imp.exec]; rw [← hwo]; exact hh
     · simp [lift, Imp.exec, hwo]
     · simp [lift, Imp.exec, hmem]
@@ -255,7 +266,41 @@ theorem imp_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} {s
         (by simpa [lift] using hret) rfl]
       simp only [Lin.exec, lift, hst, List.nil_append, Imp.exec, Option.some.injEq]
       rw [← hrets, ← hmem, ← hwo, ← hclk, Nat.add_comm t.clock]
-    exact ⟨1 + n + 1, _, by rw [Sem.run_add, h12]; exact Sem.run_one h3, .inl rfl⟩
+    exact ⟨1 + n + 1, _, by omega, by rw [Sem.run_add, h12]; exact Sem.run_one h3, .inl rfl,
+      fun i x hi him => hmid i x hi (by omega)⟩
+
+/-- One step of the open run from a state `s` that the closed state `u` shows the same is matched
+by at least one closed step from `u`, to a state that shows the same as the next open state, when
+a call of an import at `s` is answered by the callee's Lin call. Every closed state strictly
+between has an activation suspended. -/
+theorem ostep_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+    {s s' u : State} (hst : Same s u)
+    (ha : ∀ fn g args d im, s.world.halted = false → P.funs[s.fn]? = some fn →
+      fn.code[s.pc]? = some (.call g args d) → I g = some im →
+      im.Answers κ D P ω g (args.map (Operand.eval s.frame)) s.mem s.world)
+    (h : ostep κ D P I ω s = some s') :
+    ∃ j u', 0 < j ∧ (Lin.sem κ D P).run ω u j = some u' ∧ Same s' u' ∧
+      ∀ i x, 0 < i → i < j → (Lin.sem κ D P).run ω u i = some x → x.stack ≠ [] := by
+  unfold ostep at h
+  split at h
+  · -- a halted state stutters in both runs
+    rename_i hw
+    cases h
+    have hu : u.world.halted = true := by
+      rcases hst with rfl | ⟨-, hw', -, -⟩
+      · exact hw
+      · rw [hw']; exact hw
+    exact ⟨1, u, Nat.one_pos, Sem.run_one (Lin.step_halted κ D P ω u hu), hst,
+      fun i x hi hi1 => absurd hi1 (by omega)⟩
+  · rename_i hw
+    obtain rfl : u = s := hst.resolve_right fun ⟨hh, _⟩ => hw hh
+    split at h
+    · rename_i im args d hi
+      cases h
+      obtain ⟨fn, g, hf, hc, hI⟩ := impAt_eq_some.1 hi
+      exact imp_closed (Bool.eq_false_iff.2 hw) hf hc
+        (ha fn g args d im (Bool.eq_false_iff.2 hw) hf hc hI)
+    · exact ⟨1, s', Nat.one_pos, Sem.run_one h, .inl rfl, fun i x hi hi1 => absurd hi1 (by omega)⟩
 
 /-- Every call of an import that the open run from `s₀` makes before step `N` has the outcome and
 the cost of the imported function's Lin call in `P`. -/
@@ -281,21 +326,9 @@ theorem orun_closed_below {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpM
     | some s =>
       simp only [hn, Option.bind_some] at h
       obtain ⟨m, t, hm, hst⟩ := orun_closed_below H n s (by omega) hn
-      change ostep κ D P I ω s = some s' at h
-      unfold ostep at h
-      split at h
-      · cases h; exact ⟨m, t, hm, hst⟩
-      · rename_i hw
-        obtain rfl : t = s := hst.resolve_right fun ⟨hh, _⟩ => hw hh
-        split at h
-        · rename_i im args d hi
-          cases h
-          obtain ⟨fn, g, hf, hc, hI⟩ := impAt_eq_some.1 hi
-          obtain ⟨m', t', hm', hs'⟩ :=
-            imp_closed (Bool.eq_false_iff.2 hw) hf hc (H n t fn g args d im (by omega) hn
-              (Bool.eq_false_iff.2 hw) hf hc hI)
-          exact ⟨m + m', t', by rw [Sem.run_add_of hm]; exact hm', hs'⟩
-        · exact ⟨m + 1, s', by rw [Sem.run_succ_right, hm]; exact h, .inl rfl⟩
+      obtain ⟨j, u', -, hj, hs', -⟩ := ostep_closed hst
+        (fun fn g args d im hw hf hc hI => H n s fn g args d im (by omega) hn hw hf hc hI) h
+      exact ⟨m + j, u', by rw [Sem.run_add_of hm]; exact hj, hs'⟩
 
 /-- The open run is the closed run. When every call of an import that it makes is answered by the
 imported function's Lin call in `P`, each state the open run from `s₀` reaches is reached by the

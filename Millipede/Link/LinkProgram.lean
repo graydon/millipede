@@ -16,8 +16,8 @@ An export of each module but the last is then a function of `Q`. `Layout.answers
 induction over the modules in link order. An export's open call answers as `Q`'s Lin call of its
 function, because its view runs in `Q` renumbered and every call of an import in the view is a
 call of an export of an earlier module, which the module's base check places inside the region.
-The last module holds the entry function, and `Layout.entry_closed` shows that each state of its
-open run is, renumbered, a state of `Q`'s closed run.
+The last module holds the entry function, and `Layout.entry_answers` shows that every call of an
+import in its open run is answered in the same way, so that its open run follows `Q`'s closed run.
 -/
 
 namespace Millipede.Comp.X64
@@ -229,34 +229,29 @@ theorem answers (L : Layout ms Q π) {k : Nat} (hk : ∀ (m : Nat) (P : Part) (i
   exact IH m' hmm P' imps' hm' (by omega) j' fnE hj' hex' _ ω _ y.mem y.world hyw
     (within_of hlo hhi hwrap hreg)
 
-/-- Each state of the open run of a function of module `t` with its region at `Q`'s base `D` is,
-renumbered, a state of `Q`'s closed run, or both have halted alike, when the module's view has a
-region inside `Q`'s and every call of an import that the run makes passes a region inside `Q`'s.
-The module is the one that holds the entry function, whose open run from its entry is then `Q`'s
-closed run from the entry. The last hypothesis is what the base check gives of this module's
-run, which `Layout.entry_run` derives. -/
-theorem entry_closed (L : Layout ms Q π) {k : Nat}
+/-- Every call of an import that the open run of a function of module `t` makes, with its region
+at `Q`'s base `D`, is answered at its renumbered callee by the Lin call of the exporter's function
+in `Q`, when every such call passes a region inside `Q`'s. The module is the one that holds the
+entry function, and the last hypothesis is what the base check gives of its run, which
+`Layout.entry_open` derives. The call is answered by `Layout.answers` at the exporter's module. -/
+theorem entry_answers (L : Layout ms Q π) {k : Nat}
     (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
     (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok) {D : UInt64}
-    (hD : D.toNat + Q.mem < 2 ^ 64) {t : Nat} {T : Part} {imps : List Export}
-    (ht : ms[t]? = some (T, imps)) (hI : imps.length = T.base) {M : Nat} (hM : M ≤ Q.mem)
-    {g : Nat} (hg : T.base ≤ g) {ω : Oracle} {f : Frame} {h : Heap} {w : World}
+    {t : Nat} {T : Part} {imps : List Export}
+    (ht : ms[t]? = some (T, imps)) (hI : imps.length = T.base) {M : Nat}
+    {g : Nat} {ω : Oracle} {f : Frame} {h : Heap} {w : World}
     (hreg : ∀ k' y fn g' args d e,
       (osem Millipede.X64.κ D (T.viewM M) (imps.map (Export.imp T.k))).run ω (linEntry g f h w) k' =
         some y → (T.viewM M).funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
       imps[g']? = some e →
       e.InRegion D Q.mem (e.sig.baseOfArgs D (argWords T.k e.sig D (args.map (Operand.eval y.frame)))))
-    {n : Nat} {s : Lin.State}
-    (hrun : (osem Millipede.X64.κ D (T.viewM M) (imps.map (Export.imp T.k))).run ω
-      (linEntry g f h w) n = some s) :
-    ∃ m u, (Lin.sem Millipede.X64.κ D Q).run ω (linEntry (π t g) f h w) m = some u ∧
-      Same (s.ren (π t)) u := by
-  have G := L.glued ht hI (M := M) (B := D) (D := D) (Nat.le_refl _) (by omega) (.inl rfl)
-  have hgI : Imp.ofList (imps.map (Export.imp T.k)) g = none := by
-    simp only [Imp.ofList_apply, List.getElem?_map, Option.map_eq_none_iff,
-      List.getElem?_eq_none_iff]
-    omega
-  refine G.orun_closed hgI hrun fun k' y fn' g' args d im hy hyw hf hc hJ => ?_
+    (hD : D.toNat + Q.mem < 2 ^ 64) :
+    ∀ k' y fn g' args d im,
+      (osem Millipede.X64.κ D (T.viewM M) (imps.map (Export.imp T.k))).run ω (linEntry g f h w) k' =
+        some y → y.world.halted = false → (T.viewM M).funs[y.fn]? = some fn →
+      fn.code[y.pc]? = some (.call g' args d) → impsAt π t T imps D (π t g') = some im →
+      im.Answers Millipede.X64.κ D Q ω (π t g') (args.map (Operand.eval y.frame)) y.mem y.world := by
+  intro k' y fn' g' args d im hy hyw hf hc hJ
   obtain ⟨g₀, e, hg₀, hπ, he, rfl⟩ := impsAt_some hJ
   have hg' : g' < T.base := by
     rcases Nat.lt_or_ge g' T.base with h' | h'

@@ -496,13 +496,14 @@ theorem Part.topMem_le {parts : List Part} {o : Compile.Options}
       exact List.mem_map.2 ⟨sg, hall sg hsg, he⟩
   · simp at hm
 
-/-- The open run of the entry function of the module `T` that holds it, with its data region at
-`Q`'s base `D`, is `Q`'s closed run renumbered: each of its states is, renumbered, a state of
-`Q`'s closed run from the entry function's number, or both have halted alike. Every module before
-`T` meets `LinkMod.Ok`, `T` imports contracts that can stand for its signatures, and the data
-region's size that `T`'s entry function computes from its form lies within `Q`'s region. The base
-check of `T` then places every import call of the run inside `Q`'s region. -/
-theorem Layout.entry_run {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat}
+/-- The open run of the entry function of the module `T` that holds it, with a data region of
+`Q`'s size at `Q`'s base `D`, follows `Q`'s closed run from the entry function's number, it never
+gets stuck when that closed run never does, and each of its states runs a function of the view
+that `Q` holds renumbered. Every module before `T` meets `LinkMod.Ok`, `T`
+imports contracts that can stand for its signatures, and the data region's size that `T`'s entry
+function computes from its form lies within `Q`'s region. The base check of `T` then places every
+import call of the run inside `Q`'s region, so `Layout.entry_answers` answers it. -/
+theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat}
     (L : Layout ms Q π) {k : Nat}
     (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
     (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok) {D : UInt64}
@@ -510,16 +511,34 @@ theorem Layout.entry_run {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat �
     (ht : ms[t]? = some (T, imps)) (M : ModRun (x64Tgt T.o) T.o T.s T.out T.ps)
     (htop : T.s.top.isSome = true) (hI : imps.length = T.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
-    (hTm : T.topMem ≤ Q.mem) {mm : Nat} (hmm : mm ≤ Q.mem) {ω : Oracle} {f : Flat.Frame}
-    {h : Flat.Heap} {w : World} {n : Nat} {s : Lin.State}
-    (hrun : (osem Millipede.X64.κ D (T.viewM mm) (imps.map (Export.imp T.k))).run ω
-      (linEntry (T.base + T.s.fns.length) f h w) n = some s) :
-    ∃ m u, (Lin.sem Millipede.X64.κ D Q).run ω
-      (linEntry (π t (T.base + T.s.fns.length)) f h w) m = some u ∧ Same (s.ren (π t)) u :=
-  L.entry_closed hk hok hD ht hI hmm (Nat.le_add_right _ _)
+    (hTm : T.topMem ≤ Q.mem) (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) :
+    Follows Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) D Q (π t) ω
+        (linEntry (T.base + T.s.fns.length) f h w) ∧
+      ((Lin.sem Millipede.X64.κ D Q).NeverStuck ω (linEntry (π t (T.base + T.s.fns.length)) f h w) →
+        (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck ω
+          (linEntry (T.base + T.s.fns.length) f h w)) ∧
+      ∀ n s, (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run ω
+        (linEntry (T.base + T.s.fns.length) f h w) n = some s →
+        ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[π t s.fn]? = some (fn.renN (π t) m) := by
+  have G := L.glued ht hI (M := Q.mem) (B := D) (D := D) (Nat.le_refl _) (Nat.le_refl _) (.inl rfl)
+  have HV := L.entry_answers hk hok ht hI (M := Q.mem) (g := T.base + T.s.fns.length) (ω := ω)
+    (f := f) (h := h) (w := w)
     (fun _ _ _ _ _ _ _ hy hf hc he => by
-      have := Part.entryInRegion M htop hI hshape (by omega) mm hy hf hc he
+      have := Part.entryInRegion M htop hI hshape (by omega) Q.mem hy hf hc he
       unfold Export.InRegion at this ⊢
-      omega) hrun
+      omega) hD
+  have hlen : (imps.map (Export.imp T.k)).length ≤ T.base + T.s.fns.length := by
+    simp [hI]
+  have hd := Part.callsDown M (I := imps.map (Export.imp T.k)) (by simp [hI]) Q.mem
+  -- the entry function is the view's function after the imports and the module's own functions
+  have hgl : T.base + T.s.fns.length < (T.viewM Q.mem).funs.length := by
+    obtain ⟨tp, htp⟩ := Option.isSome_iff_exists.1 htop
+    have hfn : (T.viewM Q.mem).funs[T.base + T.s.fns.length]? = T.ps.p[T.s.fns.length]? :=
+      viewP_own T.out T.ps _
+    have hl : T.s.fns.length < T.ps.p.length := by
+      rw [(PassFacts.of M.passes).lengths.2.2.1]; simp [Src.lin, htp]
+    exact (List.getElem?_eq_some_iff.1 (hfn.trans (List.getElem?_eq_getElem hl))).1
+  exact ⟨G.follows hlen HV, G.neverStuck rfl hd hlen hgl HV,
+    fun _ _ hn => G.orun_funs hd hlen hgl hn⟩
 
 end Millipede.Comp.X64
