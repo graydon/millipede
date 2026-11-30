@@ -189,7 +189,10 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   kc : Millipede.X64.KC k c
   sel : Millipede.X64.SelectedWith k c mb lf P A
   wf : P.Wf
-  budget : Sel.budgetOk (Millipede.X64.counts k c mb (lf.live P)) κ P Ct = true
+  /-- every certified position passes its local budget check; the run starts at `g`'s entry, so
+  the check of `main`'s entry is not needed -/
+  budget : Sel.funsOk ((Millipede.X64.counts k c mb (lf.live P)).ins P) (RegAlloc.retLen P) κ Ct 0
+    P.funs = true
   stable : Stable Ctx
   imps : ∀ g' e, es[g']? = some e → ImpOk P lf σ Ctx lo k g' e
   /-- the certificate at an import's entry pays for the moves of its returned words after the
@@ -301,7 +304,7 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω :
       ((e.imp k).exec ((extC k c mb lf g ra regs).base σ) ω args d s).world := by
     simp only [Imp.exec, humem, hwu, hmc.1]
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hp.1
-  have hb := (Sel.budgetOk_spec H.budget).2 s.fn fn₀ hf s.pc _ hi v hv
+  have hb := Sel.funsOk_local H.budget s.fn fn₀ hf s.pc _ hi v hv
   simp only [Sel.instrOk] at hb
   split at hb
   rotate_left
@@ -473,7 +476,7 @@ theorem orun_ext (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω 
         (selOps_laws (lvo := lf.live P) (lf := lf) H.kc H.sel.base) (selOps_extP H.kc platOk_linux)
         asmLaws laws H.sel.sel H.wf rfl hMu hstu hiu (fun _ _ => trivial) c₁
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hpu.1
-    have hok := (Sel.budgetOk_spec H.budget).2 u.fn fn hMu.hfn u.pc .ret hiu v
+    have hok := Sel.funsOk_local H.budget u.fn fn hMu.hfn u.pc .ret hiu v
       (by rw [hfu, hpcu]; exact hv)
     simp only [Sel.instrOk, decide_eq_true_eq] at hok
     have hpot : Sel.pot P Ct s = v := by simp [Sel.pot, hv, hst, Sel.stackPot]

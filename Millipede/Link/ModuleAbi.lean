@@ -1,7 +1,6 @@
 module
 
-public import Millipede.Link.ModuleLoad
-public import Millipede.Link.OpenRun
+public import Millipede.Link.ModuleFacts
 
 @[expose] public section
 
@@ -17,8 +16,8 @@ of the open run that `ocall_ext` simulates, and each import that can stand for a
 module was compiled against can stand for the stub of that signature in the view.
 
 The end of that run is the contract's return, so each export meets its contract, as
-`Part.abiFor_of` proves, when the module's compile has the properties that `Part.OpenFacts` and
-`Part.PassesBase` state. The view counts each import's stub by its frame where the contract counts
+`Part.abiFor_of` proves, when the module's code has the properties that `Part.OpenFacts` and
+`Part.PassesBaseM` state. The view counts each import's stub by its frame where the contract counts
 the import by its declared stack, and the first is within the second when each declared stack
 covers its stub's frame.
 -/
@@ -160,37 +159,36 @@ theorem Part.needs_le_open (P : Part) {I : List Imp} (hI : I.length = P.base)
 
 /-! ## The contract of each export -/
 
-/-- What the composition needs of a compiled module and its view's budget certificate `Ct`
-(evidence). Each field is a property of the code that a module's compile produces. The view is
-well formed and `Ct` certifies its budget, with a potential at the entry of each export and, at
-each import's stub, one that pays for the moves of the import's returned words, as the signature's
-recorded potential does. Every callee that makes a call returns, and so does each export, which
-`OpenAbi.Statement` asks of a module without the entry function. The module's own functions call
-only functions before them, none of them has a `base` instruction, and each import's frame,
-returned words and entry live set are within x64's limits, as the signature of a function its own
-module selected under the same options records. -/
-structure Part.OpenFacts (P : Part) (Ct : Sel.Cert) : Prop where
-  wf : ∀ mm, (P.viewM mm).Wf
-  budget : ∀ mm, Sel.budgetOk (Millipede.X64.counts P.k (Compile.x64C P.o) P.o.selX64 (some P.ps.lv))
-    Millipede.X64.κ (P.viewM mm) Ct = true
-  certAt : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → (Ct (P.base + j) 0).isSome = true
-  certImp : ∀ (g : Nat) (sg : Mod.Sig) (v : Int), P.out.imports[g]? = some sg → Ct g 0 = some v →
-    (Sel.CallOps.resFuel sg.rets : Int) ≤ v + sg.rets
+/-- What the composition needs of a compiled module beyond what its compile checks (proof-only
+evidence). Every callee that makes a call returns, and so does each export, which
+`OpenAbi.Statement` asks of a module without the entry function, and none of the module's own
+functions has a `base` instruction. -/
+structure Part.OpenFacts (P : Part) : Prop where
   callees : ∀ mm, Millipede.X64.CalleesReturn (P.viewM mm)
   returns : ∀ j fn mm, P.ps.p[j]? = some fn → P.exported j fn = true →
     Millipede.X64.returns (Sel.calleeFn (P.viewM mm) (P.base + j)) = true
-  callsDown : ∀ (I : List Imp) mm, I.length = P.base → CallsDownOpen (P.viewM mm) I
   noBase : P.NoBase
-  fit : ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg → sg.frame < 2 ^ 24 ∧ sg.rets ≤ 2
-  impLive : ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg → ∀ x ∈ sg.live,
-    P.k ≤ x ∧ x < P.k + Compile.x64C P.o
+
+/-- Every call of an import in an open run of an export of compiled module `P`, entered with the
+export's region base `b` in the location of its last argument word, with any meanings `I` of the
+imports, gives the import a region base whose memory need lies within the export's memory need from
+`b` (a proof-only property of the module's code). The callee's memory need is at most the
+export's, and every location that holds the callee's base slot at its entry is passed a word in
+that range. This holds of compiled code, because the compiler passes its base raised by the memory
+it keeps and the export's memory need covers the callee's. -/
+def Part.PassesBaseM (P : Part) : Prop :=
+  ∀ (I : List Imp) j fn, P.ps.p[j]? = some fn → ∀ ω (b : UInt64) fr h w n x,
+    fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b → b.toNat + P.memAt j < 2 ^ 64 →
+    (osem Millipede.X64.κ b (P.viewM (P.memAt j)) I).run ω (linEntry (P.base + j) fr h w) n = some x →
+    ∀ fn' g' args d sg, (P.viewM (P.memAt j)).funs[x.fn]? = some fn' →
+      fn'.code[x.pc]? = some (.call g' args d) → P.out.imports[g']? = some sg →
+      sg.memNeed ≤ P.memAt j ∧ ∀ L, (Flat.BP, L) ∈ sg.entry →
+        b.toNat ≤ ((args.map (Flat.Operand.eval x.frame)).getD L 0).toNat ∧
+          ((args.map (Flat.Operand.eval x.frame)).getD L 0).toNat + sg.memNeed ≤ b.toNat + P.memAt j
 
 /-- Every call of an import in an open run of an export of compiled module `P` with the imports
 `imps`, entered with the export's region base `b` in its base location, gives the import a region
-base whose memory need lies within the export's memory need from `b`. This holds when the imports
-are the exports of the signatures the module was compiled against, because the compiler passes its
-base raised by the memory it keeps, the export's memory need covers the callee's, and a callee
-that does not read its base is given `b` itself. -/
+base whose memory need lies within the export's memory need from `b`. -/
 def Part.PassesBase (P : Part) (imps : List Export) : Prop :=
   ∀ j fn, P.ps.p[j]? = some fn → ∀ ω (b : UInt64) fr h w n x,
     fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b → b.toNat + P.memAt j < 2 ^ 64 →
@@ -200,6 +198,29 @@ def Part.PassesBase (P : Part) (imps : List Export) : Prop :=
       fn'.code[x.pc]? = some (.call g' args d) → imps[g']? = some e →
       e.InRegion b (P.memAt j)
         (e.sig.baseOfArgs b (argWords P.k e.sig b (args.map (Flat.Operand.eval x.frame))))
+
+/-- A compiled module whose code passes region bases as `PassesBaseM` states passes them as its
+imports' contracts ask, for imports that can stand for its signatures: an import that reads its
+base reads it from the location where the signature's entry map holds the base slot, and one that
+does not is given the caller's base, within whose memory need its own lies. -/
+theorem Part.passesBase_of {P : Part} (G : P.PassesBaseM) {imps : List Export}
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) :
+    P.PassesBase imps := by
+  intro j fn hj ω b fr h w n x hfr hb hrun fn' g' args d e hf hc he
+  have hsh := hshape g' e he
+  obtain ⟨sg, hsg, -, -⟩ := hsh.sig
+  obtain ⟨hmem, hloc⟩ := G _ j fn hj ω b fr h w n x hfr hb hrun fn' g' args d sg hf hc hsg
+  have hm := hsh.memNeed sg hsg
+  have hlt : e.sig.args - 1 < (argWords P.k e.sig b (args.map (Flat.Operand.eval x.frame))).length := by
+    rw [argWords_length]; have := hsh.pos; omega
+  simp only [Sig.baseOfArgs, hsh.base, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt,
+    Option.getD_some, argWords_getElem hlt]
+  split
+  · rename_i hr
+    have := hloc _ (hsh.baseAt sg hsg hr)
+    rw [List.getD_eq_getElem?_getD] at this
+    unfold Export.InRegion; rw [hm]; exact this
+  · unfold Export.InRegion; rw [hm]; omega
 
 /-- The constant of export `j`'s bound under the certificate `Ct`: its entry sequence, its save
 stores, the certified potential at its entry and the eight moves of its returned words at most. -/
@@ -223,22 +244,27 @@ theorem out_scratch {sp a : UInt64} {S : Nat} (hS : S ≤ sp.toNat)
 
 open Millipede.X64 in
 /-- Each export of a compiled module meets the contract with its open Lin meaning under imports
-that can stand for its signatures, when its bound's constant is `cgOf`, the module and its imports
-have the properties of compiled code that `OpenFacts` and `PassesBase` state, and every location live
-at an export's entry is the pinned location of one of its argument words. The caller's entry is
-an entry of the view's selection with the data region at the export's region base, the imports
-meet the contracts of their stubs, and the run that `ocall_ext_foot` gives ends at the contract's
-return. -/
-theorem Part.abiFor_of {P : Part} {Ct : Sel.Cert} (ha : P.o.abi = true)
-    (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (hs : P.Selected) (F : P.OpenFacts Ct)
-    (hcg : P.cg = P.cgOf Ct)
+that can stand for its signatures, when its bound's constant is `cgOf` of the module's potentials,
+the module has the properties of compiled code that `OpenFacts` and `PassesBaseM` state, and every
+location live at an export's entry is the pinned location of one of its argument words. The
+caller's entry is an entry of the view's selection with the data region at the export's region
+base, the imports meet the contracts of their stubs, and the run that `ocall_ext_foot` gives ends
+at the contract's return. -/
+theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
+    (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (hs : P.Selected) (F : P.OpenFacts)
+    (hcg : P.cg = P.cgOf P.ps.pot.get)
     (hlive : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0)
     {imps : List Export} (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) (G : P.PassesBase imps) :
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) (G : P.PassesBaseM) :
     P.AbiFor imps := by
   intro j fn hj hex h0 h6 σ Ctx hst hre hl himps a ha'
   intro ω args s o clk hc hp hR
+  have G := Part.passesBase_of G hshape
+  have hsgOf : ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg →
+      ∃ e, imps[g]? = some e ∧ ImpShape P.k (Compile.x64C P.o) P.out g e := fun g sg hsg => by
+    have hg : g < imps.length := by rw [hI]; exact (List.getElem?_eq_some_iff.1 hsg).1
+    exact ⟨_, List.getElem?_eq_getElem hg, hshape _ _ (List.getElem?_eq_getElem hg)⟩
   obtain ⟨f, o', hargs, ⟨d, s₁, hrun, hclk, hmem, hwo, hend⟩, rfl⟩ := hR
   have hne : P.ps.p ≠ [] := by rintro h; simp [h] at hj
   have hg : (P.viewM (P.memAt j)).funs[P.base + j]? = some fn := by
@@ -269,26 +295,31 @@ theorem Part.abiFor_of {P : Part} {Ct : Sel.Cert} (ha : P.o.abi = true)
   have hD : P.symAt σ b Sel.memSym = some b := by simp [Part.symAt]
   have hbase : (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ b) = b := by
     rw [Sel.Conv.base_of hD, conv_absData]; rfl
-  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 (F.certAt j fn hj hex)
-  have hsel := Part.selectedWith M hs hne ha F.fit F.impLive (P.memAt j)
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 (by
+    simp only [Part.exported, Bool.and_eq_true] at hex; exact hex.2)
+  have hsel := Part.selectedWith M hs hne ha
+    (fun g sg hsg => by obtain ⟨e, -, hsh⟩ := hsgOf g sg hsg; exact hsh.fit sg hsg)
+    (fun g sg hsg => by obtain ⟨e, -, hsh⟩ := hsgOf g sg hsg; exact hsh.entryLive sg hsg) (P.memAt j)
   -- the open run's hypotheses
   have H : OpenHyp P.k (Compile.x64C P.o) P.o.selX64 (P.viewM (P.memAt j)) (P.selProg (P.memAt j))
       (P.symAt σ b) (Part.loOf sg (s.regs.gpr .rsp)) (sg.stack / 8 + 1) (.fixed P.ps.lv) Ctx imps
-      Millipede.X64.κ Ct (P.base + j)
+      Millipede.X64.κ P.ps.pot.get (P.base + j)
       (Sel.word s.mem (Part.loOf sg (s.regs.gpr .rsp)) (sg.stack / 8 + 1 - 1))
       (fun x => s.regs.gpr (preg x)) :=
     { abi := ha
       kc := Part.kc hs hne
       sel := hsel
-      wf := F.wf _
-      budget := by rw [hlv]; exact F.budget _
+      wf := Part.viewWf M hne _
+      budget := by rw [hlv]; exact Part.budget M _
       stable := hst
       imps := fun g e he => by
         have hg' : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
         exact Part.impOk M hne hg' (hshape g e he) (himps e (List.mem_of_getElem? he))
       cert := fun g e v he hv => by
         obtain ⟨sg', hsg', -, hrets⟩ := (hshape g e he).sig
-        rw [hrets]; exact F.certImp g sg' v hsg' hv
+        have hg' : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
+        rw [(PassFacts.of M.passes).pot_import hg' (by simpa using hsg')] at hv
+        rw [hrets]; exact (hshape g e he).pot sg' hsg' v hv
       room := by
         show (needsOpen _ _ (viewP P.out P.ps)).getD _ 0 ≤ _
         rw [← hS]; omega
@@ -333,7 +364,7 @@ theorem Part.abiFor_of {P : Part} {Ct : Sel.Cert} (ha : P.o.abi = true)
       rw [hp.len, ← hsgdef]; show P.ar j - 1 < P.ar j; omega
     rw [hargs _ hl', hbarg, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hl', Option.getD_some]
   have hsp := (s.regs.gpr .rsp).toNat_lt
-  have hinv := oinv_of (k := P.k) (c := Compile.x64C P.o) (F.callsDown _ (P.memAt j) (by simp [hI]))
+  have hinv := oinv_of (k := P.k) (c := Compile.x64C P.o) (Part.callsDown M (by simp [hI]) (P.memAt j))
     H.own (κ := Millipede.X64.κ) (ω := ω) (fr := f) (h := s.mem.bytes) (w := s.world)
     (D := (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ b)) (by
       rw [hbase]
@@ -392,7 +423,7 @@ theorem Part.abiFor_of {P : Part} {Ct : Sel.Cert} (ha : P.o.abi = true)
         have hi' : i < fn.ret.length := by simpa [hrets] using hi
         have hr2 : fn.ret.length ≤ 2 := by
           simp only [Part.exported, Bool.and_eq_true, decide_eq_true_eq] at hex
-          exact hex.1
+          exact hex.1.1
         rw [resReg_eq (by omega)]
         refine (hres i hi').trans ?_
         simp [hrets, List.getElem?_eq_getElem hi']
@@ -414,20 +445,39 @@ theorem Part.abiFor_of {P : Part} {Ct : Sel.Cert} (ha : P.o.abi = true)
         simp only [Part.loOf]
         omega
 
-/-- A compiled module without the entry function, whose functions and imports have the properties
-of compiled code that `OpenFacts` and `PassesBase` state and whose open calls return, meets its
+/-- A compiled module without the entry function, whose code has the properties that `OpenFacts`
+and `PassesBaseM` state and whose open calls return, meets its
 contract as a module with its exports' bounds given by `cgOf`, when every location live at an
 export's entry is the pinned location of one of its argument words and its exports' arguments fit
 the registers. -/
-theorem Part.moduleSound {P : Part} {Ct : Sel.Cert} (ha : P.o.abi = true)
-    (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (hs : P.Selected) (F : P.OpenFacts Ct)
-    (hcg : P.cg = P.cgOf Ct)
+theorem Part.moduleSound {P : Part} (ha : P.o.abi = true)
+    (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (hs : P.Selected) (F : P.OpenFacts)
+    (hcg : P.cg = P.cgOf P.ps.pot.get)
     (hlive : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0)
     {imps : List Export} (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) (G : P.PassesBase imps)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) (G : P.PassesBaseM)
     (har : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6)
     (hret : P.Returns imps) : ModuleSound (moduleOf P imps) :=
   moduleSound_of_meets (Part.abiFor_of ha M hs F hcg hlive hI hshape G) hs har hret
+
+/-- `OpenAbi.Statement` holds when every module that it speaks of has the properties of compiled
+code that `OpenFacts` and `PassesBaseM` state: the constants of the bounds are `cgOf` of the
+module's potentials, and `Part.abiFor_of` gives each export's contract for any imports that can
+stand for the module's signatures. -/
+theorem openAbi_of
+    (H : ∀ P : Part, P.o.abi = true → ModRun (x64Tgt P.o) P.o P.s P.out P.ps → P.Selected →
+      P.s.top = none →
+      (∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
+        ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0) →
+      (∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
+        ((Flat.BP, x) ∈ RegAlloc.mapOf P.ps.maps (P.base + j) 0 ↔
+          x = P.k + Compile.x64Args.getD (P.ar j - 1) 0)) →
+      P.OpenFacts ∧ P.PassesBaseM) : OpenAbi.Statement := by
+  intro P ha M hs ht hlive hbase
+  obtain ⟨F, G⟩ := H P ha M hs ht hlive hbase
+  exact ⟨P.cgOf P.ps.pot.get, fun imps hI hshape =>
+    Part.abiFor_of (P := { P with cg := P.cgOf P.ps.pot.get }) ha M hs
+      ⟨F.callees, F.returns, F.noBase⟩ rfl hlive hI hshape G⟩
 
 end Millipede.Comp.X64

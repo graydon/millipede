@@ -310,3 +310,4 @@ public import Millipede.Top.LibSound
 public import Millipede.Link.OpenRun
 public import Millipede.Link.ModuleLoad
 public import Millipede.Link.ModuleAbi
+public import Millipede.Link.ModuleFacts

@@ -76,9 +76,13 @@ def memAt (j : Nat) : Nat := (P.out.exports[j]?.map (·.memNeed)).getD 0
 def viewAt (j : Nat) : Lin.Prog := { viewP P.out P.ps with mem := P.memAt j }
 
 /-- Whether the module's own function `j` with code `fn` is exported: it returns at most two
-words and is not the entry function, which comes last in the module that holds it. -/
+words, it is not the entry function, which comes last in the module that holds it, and the
+module's potentials certify its entry. A function without a certified entry has no bound on the
+instructions it runs, and the budget check of a caller in another module refuses a certified call
+of it, because its signature records no potential. -/
 def exported (j : Nat) (fn : Lin.Fn) : Bool :=
-  decide (fn.ret.length ≤ 2) && !(P.s.top.isSome && j + 1 == P.ps.p.length)
+  decide (fn.ret.length ≤ 2) && !(P.s.top.isSome && j + 1 == P.ps.p.length) &&
+    (P.ps.pot.get (P.base + j) 0).isSome
 
 /-- What the open Lin call of the module's own function `j` answers, with the imports `I`: from a
 frame with the argument words in their pinned locations, the outcome and the clock with which it
@@ -277,16 +281,22 @@ theorem resolve_names {avail : List Export} {P : Part}
 /-! ## The contract of each function -/
 
 /-- Export `e` can stand for import `g` of the compiled module `out`, with `k` preserved and `c`
-caller-saved register locations: it carries the name of the signature the module was compiled
-against and returns its number of words, it fits the registers, it reads the region base from its
-last argument word, it owns only its memory need from that base, which lies below its stack, its
-meaning and bound read only the bytes it owns, its meaning leaves every other byte as it was, the
-location of each argument word it reads is live at its entry in that signature, and its stack with
-its return address covers the frame of that signature. A module's export has the properties from
-the second to the eighth by construction. The first holds when the module was compiled against the
-export's own signature, the ninth when that signature records the entry live set its own module
-computed, from which the export's signature takes the words it reads, and the last because an
-export's stack is its frame plus its callees' stacks. -/
+caller-saved register locations (a proof-only predicate). The export carries the name of the
+signature the module was compiled against and returns its number of words. It fits the registers,
+reads the region base from its last argument word and owns only its memory need from that base,
+which lies below its stack. Its meaning and bound read only the bytes it owns, and its meaning
+leaves every other byte as it was. The signature records the export's memory need, and when the
+export reads its region base, the signature's entry map holds the base slot in the location of
+that word. The location of each argument word the export reads is live at its entry in that
+signature, and its stack with its return address covers the frame of that signature. Last come
+three facts of the signature alone: its frame and returned words fit x64's limits, its entry live
+set lies in the caller-saved locations, and its recorded entry potential pays for the moves of
+its returned words.
+
+A module's export has the properties from the second to the eighth by construction. The others
+hold when the module was compiled against the export's own signature, because the export's
+signature takes its memory need, base word, words read and stack from what its own module computed
+and checked under the same options. -/
 structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop where
   sig : ∃ sg, out.imports[g]? = some sg ∧ e.name = sg.name ∧ e.sig.rets = sg.rets
   fits : e.sig.Fits
@@ -296,9 +306,16 @@ structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop whe
   low : ∀ b r, r ∈ e.sig.low b → r.1.toNat + r.2 ≤ b.toNat + e.sig.memNeed
   onOwned : e.OnOwned
   keeps : e.Keeps
+  memNeed : ∀ sg, out.imports[g]? = some sg → e.sig.memNeed = sg.memNeed
+  baseAt : ∀ sg, out.imports[g]? = some sg → e.sig.reads (e.sig.args - 1) = true →
+    (Flat.BP, k + Compile.x64Args.getD (e.sig.args - 1) 0) ∈ sg.entry
   reads : ∀ sg, out.imports[g]? = some sg → ∀ j, j < e.sig.args → e.sig.reads j = true →
     k + Compile.x64Args.getD j 0 ∈ sg.live
   stack : ∀ sg, out.imports[g]? = some sg → (Millipede.X64.φ.words k c).frame sg.frame ≤ e.sig.stack + 8
+  fit : ∀ sg, out.imports[g]? = some sg → sg.frame < 2 ^ 24 ∧ sg.rets ≤ 2
+  entryLive : ∀ sg, out.imports[g]? = some sg → ∀ x ∈ sg.live, k ≤ x ∧ x < k + c
+  pot : ∀ sg, out.imports[g]? = some sg → ∀ v, sg.pot = some v →
+    (Sel.CallOps.resFuel sg.rets : Int) ≤ v + sg.rets
 
 /-- The functions of compiled module `P` meet the contract with their open Lin meanings under the
 imports `imps`: each exported function, called by the System V call at its symbol in a context
@@ -325,12 +342,18 @@ constants, one for each function, for which `Part.Abi` holds. The module that ho
 the top module of the link, whose contract is `EntrySound`; it reads the data region's address
 with `base`, which no other function does. Without the condition on the argument words, a location
 read at entry that no argument word fills leaves the open call's outcome unconstrained, and no
-deterministic machine computes every such outcome. -/
+deterministic machine computes every such outcome. The contract reads the region base from the last
+argument word, so the statement also asks that a live location hold the base slot at entry exactly
+when it is the last word's location; otherwise the code would place its data where the contract
+does not let it. -/
 def OpenAbi.Statement : Prop :=
   ∀ P : Part, P.o.abi = true → ModRun (x64Tgt P.o) P.o P.s P.out P.ps → P.Selected →
     P.s.top = none →
     (∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0) →
+    (∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
+      ((Flat.BP, x) ∈ RegAlloc.mapOf P.ps.maps (P.base + j) 0 ↔
+        x = P.k + Compile.x64Args.getD (P.ar j - 1) 0)) →
     ∃ cg : Nat → Nat, Part.Abi { P with cg }
 
 /-- Every open call of an exported function of `P` with the imports `imps` returns: from every

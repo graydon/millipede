@@ -34,24 +34,23 @@ a theorem proves it or when it is listed here.
   that each exported function of a module compiled on its own under `--abi`, other than the module
   that holds the entry function, meets the x64 calling contract with the meaning of its open Lin
   call, in which each call of an import runs the import's contract, when the contract's argument
-  words cover the locations the function reads at its entry. `Comp.X64.Part.abiFor_of`
-  (Millipede/Link/ModuleAbi.lean) proves the contract of every export under given imports, and
-  `Comp.X64.Part.moduleSound` proves `ModuleSound` of the module, from facts of the module's
-  compile that are not derived yet. These facts are the fields of `Comp.X64.Part.OpenFacts`: the
-  view is well formed; a budget certificate accepts the view, covers each export's entry and pays at
-  each import's stub for the import's result moves; every callee that makes a call returns, and so
-  does each export, as `X64.abi_align` needs; own functions call only functions before
-  them; no own function has a `base` instruction (lowering emits `base` only in the entry
-  function); and each import's frame, returned words and entry live set are within x64's limits.
-  Every open call must also return (`Comp.X64.Part.Returns`), and the imports must satisfy
-  `Comp.X64.Part.PassesBase`: every call of an import gives it a region base whose memory need lies
-  in the caller's, as lowering passes the caller's base raised by its watermark. `PassesBase`
-  depends on which argument word of the import is its base and on the import's memory need, and
-  `Comp.X64.ImpShape` relates neither to the signature the module was compiled against, so
-  `OpenAbi.Statement`, which quantifies over every import that `ImpShape` accepts, also needs
-  `ImpShape` to state them.
+  words cover the locations the function reads at its entry and the last word's location holds the
+  base slot exactly when it is live. `Comp.X64.openAbi_of` (Millipede/Link/ModuleAbi.lean) derives
+  it from two properties of the code a module's compile produces, which are not derived yet. The
+  first is `Comp.X64.Part.OpenFacts`: every callee that makes a call contains `ret`, and so does
+  each export, as `X64.abi_align` needs, and no own function has a `base` instruction, because
+  lowering emits `base` only in the entry function; deriving it needs that fact of the front end
+  and its preservation by each pass. The second is `Comp.X64.Part.PassesBaseM`: every call of an
+  import passes, in each location that holds the import's base slot, a region base whose memory need
+  lies in the caller's, as lowering passes the caller's base raised by its watermark; deriving it
+  needs an invariant of the allocated code's runs. `Comp.X64.Part.moduleSound` proves
+  `ModuleSound` of the module from the same facts, when every open call also returns
+  (`Comp.X64.Part.Returns`) and the imports satisfy `Comp.X64.ImpShape`, which holds when they are
+  the exports of modules compiled against the same signatures under the same options; that link
+  level theorem is not stated yet.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a
-  function returning more than two words, which `moduleOf` does not export, is outside it. The
+  function returning more than two words or whose entry its module's potentials do not certify,
+  which `moduleOf` does not export, is outside it. The
   link leaves out the objects of functions that the entry does not reach, so applying `link_sound`
   to the modules also needs `moduleOf` restricted to the functions the link keeps.
 

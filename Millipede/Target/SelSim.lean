@@ -462,6 +462,24 @@ theorem funsOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert} :
     | zero => grind
     | succ k => have := funsOk_spec fs (i0 + 1) h.2 k fn (by simpa using hk); grind
 
+/-- When the local checks of every function pass, every certified position passes its local
+check. -/
+theorem funsOk_local {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert}
+    (h : funsOk (C.ins P) (RegAlloc.retLen P) κ N 0 P.funs = true) :
+    ∀ i fn, P.funs[i]? = some fn → ∀ pc ins, fn.code[pc]? = some ins → ∀ v, N i pc = some v →
+      instrOk (C.ins P) (RegAlloc.retLen P) κ N i pc fn v ins = true := by
+  intro i fn hf pc ins hi v hv
+  have h1 := funsOk_spec P.funs 0 h i fn hf
+  rw [Nat.zero_add] at h1
+  have := codeOk_spec fn.code 0 h1 pc ins hi v (by rw [Nat.zero_add]; exact hv)
+  rwa [Nat.zero_add] at this
+
+/-- The budget check passes the local checks of every function. -/
+theorem budgetOk_funs {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert}
+    (h : budgetOk C κ P N = true) : funsOk (C.ins P) (RegAlloc.retLen P) κ N 0 P.funs = true := by
+  simp only [budgetOk, Bool.and_eq_true] at h
+  exact h.2
+
 /-- When `budgetOk` holds, `main`'s first position has a certified potential `v ≤ -entry`, and
 every certified position passes its local check. -/
 theorem budgetOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert}
@@ -470,15 +488,11 @@ theorem budgetOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert}
       ∀ i fn, P.funs[i]? = some fn → ∀ pc ins, fn.code[pc]? = some ins → ∀ v, N i pc = some v →
         instrOk (C.ins P) (RegAlloc.retLen P) κ N i pc fn v ins = true := by
   simp only [budgetOk, Bool.and_eq_true] at h
-  refine ⟨?_, fun i fn hf pc ins hi v hv => ?_⟩
-  · have h1 := h.1
-    split at h1
-    · rename_i v hv; exact ⟨v, hv, by simpa using h1⟩
-    · cases h1
-  · have h1 := funsOk_spec P.funs 0 h.2 i fn hf
-    rw [Nat.zero_add] at h1
-    have := codeOk_spec fn.code 0 h1 pc ins hi v (by rw [Nat.zero_add]; exact hv)
-    rwa [Nat.zero_add] at this
+  refine ⟨?_, funsOk_local h.2⟩
+  have h1 := h.1
+  split at h1
+  · rename_i v hv; exact ⟨v, hv, by simpa using h1⟩
+  · cases h1
 
 section Pot
 variable (P : Lin.Prog) (N : Cert)
@@ -517,10 +531,10 @@ theorem pot_eq {P : Lin.Prog} {N : Cert} {s : Lin.State} {v : Int} (hv : N s.fn 
   simp [pot, hv]
 
 /-- One Lin step pays for its machine instructions out of the potential and the advance of the
-Lin clock, using only the local checks of `budgetOk`. A step that halts the world, such as an
+Lin clock, using only the local checks of the functions. A step that halts the world, such as an
 `exit`, needs no potential afterwards. -/
 theorem pot_step {C : Counts} {κ : CostModel} {D : UInt64} {P : Lin.Prog} {N : Cert}
-    (hb : budgetOk C κ P N = true) {ω : Oracle} {s s' : Lin.State} {fn : Lin.Fn}
+    (hb : funsOk (C.ins P) (RegAlloc.retLen P) κ N 0 P.funs = true) {ω : Oracle} {s s' : Lin.State} {fn : Lin.Fn}
     {ins : Lin.Instr} (hh : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
     (hi : fn.code[s.pc]? = some ins) (hp : PotOk P N s)
     (hs : Lin.exec κ D ω fn ins s = some s') :
@@ -528,7 +542,7 @@ theorem pot_step {C : Counts} {κ : CostModel} {D : UInt64} {P : Lin.Prog} {N : 
     (s'.world.halted = false → PotOk P N s' ∧
       (C.ins P s.fn s.pc fn ins : Int) + pot P N s' + s.clock ≤ pot P N s + s'.clock) := by
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hp.1
-  have hok := (budgetOk_spec hb).2 s.fn fn hf s.pc ins hi v hv
+  have hok := funsOk_local hb s.fn fn hf s.pc ins hi v hv
   have := stackPot_nonneg s.fn s.stack hp.2
   have hrl : RegAlloc.retLen P s.fn = fn.ret.length := by simp [RegAlloc.retLen, hf]
   cases ins
@@ -569,7 +583,7 @@ theorem Rc.world (hS : S.Laws) {s : Lin.State} {t : (M abi).State} {q : Int}
 plus the potential grows by at most the advance of the Lin clock. -/
 theorem rc_match_of {κ : CostModel}
     (hrun : ∀ s m, S.Match s m → s.world.halted = false ∧ m.world = s.world)
-    (hb : budgetOk S.counts κ P N = true)
+    (hb : funsOk (S.counts.ins P) (RegAlloc.retLen P) κ N 0 P.funs = true)
     {ω : Oracle} {s s' : Lin.State} {m : MState A.isa.Regs} (hM : S.Match s m) (hp : PotOk P N s)
     (hs : Lin.step κ S.D P ω s = some s') (c : Nat)
     (hstep : ∃ n m', (M abi).run ω (m, c) n = some (m', c + n) ∧
@@ -604,7 +618,7 @@ theorem rc_match {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N =
     (hs : Lin.step κ S.D P ω s = some s') (c : Nat) :
     ∃ n t' q', (M abi).run ω (m, c) n = some t' ∧ RcRun S N s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ c + pot P N s + s'.clock ∧ RunAll abi ω S.SpOk (m, c) n :=
-  rc_match_of hS.run hb hM hp hs c (hS.step ω κ s s' m c hQ hM hs)
+  rc_match_of hS.run (budgetOk_funs hb) hM hp hs c (hS.step ω κ s s' m c hQ hM hs)
 
 /-- The counted step of `rc_match`, from any states related by `Rc`. -/
 theorem rc_step {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N = true)
