@@ -84,15 +84,26 @@ def exported (j : Nat) (fn : Lin.Fn) : Bool :=
   decide (fn.ret.length ≤ 2) && !(P.s.top.isSome && j + 1 == P.ps.p.length) &&
     (P.ps.pot.get (P.base + j) 0).isSome
 
+/-- The entry of the module's own function `j` with region base `b` and argument words `vs` is one
+that a caller makes: the region base is the last argument word, and the memory need from it does
+not wrap the address space. -/
+def Fits (j : Nat) (b : UInt64) (vs : List UInt64) : Prop :=
+  b = vs.getD (P.ar j - 1) 0 ∧ b.toNat + P.memAt j < 2 ^ 64
+
 /-- What the open Lin call of the module's own function `j` answers, with the imports `I`: from a
 frame with the argument words in their pinned locations, the outcome and the clock with which it
 returns, with the data region at the region base. The outcome's bytes are the open call's within
 the function's memory need from the region base and those at entry everywhere else, which is all
-that the contract lets a caller observe. -/
+that the contract lets a caller observe. A call that halts returns no words, because the
+contract reads none from it and the outcome is then unique. An entry that no caller makes, whose
+region base is not its last argument word or whose memory need wraps, answers zero words of the
+function's number with memory and world unchanged at no cost, so that the contract's meaning
+reads only the bytes it owns at every entry. -/
 def answers (I : List Imp) (j : Nat) : Answers :=
-  fun ω b vs h w o clk => ∃ f o', ArgsAt P.k vs f ∧
+  fun ω b vs h w o clk => (P.Fits j b vs ∧ ∃ f o', ArgsAt P.k vs f ∧
     OReturns Millipede.X64.κ b (P.viewAt j) I ω (P.base + j) f h w o' clk ∧
-    o = o'.keep b (P.memAt j) h
+    (o'.world.halted = true → o'.rets = []) ∧ o = o'.keep b (P.memAt j) h) ∨
+  (¬ P.Fits j b vs ∧ o = ⟨List.replicate ((P.ps.p[j]?.map (·.ret.length)).getD 0) 0, h, w⟩ ∧ clk = 0)
 
 /-- The signature of the module's own function `j` with code `fn` and imports `I`. Its memory need
 from the region base lies below its stack, because a caller's region base points into the data
@@ -283,12 +294,19 @@ theorem resolve_names {avail : List Export} {P : Part}
 
 /-! ## The contract of each function -/
 
+/-- The meaning of export `e`, entered with its number of argument words in a running world,
+returns as many words as its signature says unless its world halts. -/
+def Export.RetsLen (e : Export) : Prop :=
+  ∀ ω b (vs : List UInt64) (h : Flat.Heap) w, vs.length = e.sig.args → w.halted = false →
+    (e.mean ω b vs h w).world.halted = false → (e.mean ω b vs h w).rets.length = e.sig.rets
+
 /-- Export `e` can stand for import `g` of the compiled module `out`, with `k` preserved and `c`
 caller-saved register locations (a proof-only predicate). The export carries the name of the
 signature the module was compiled against and returns its number of words. It fits the registers,
 reads the region base from its last argument word and owns only its memory need from that base,
 which lies below its stack. Its meaning and bound read only the bytes it owns, and its meaning
-leaves every other byte as it was. The signature records the export's memory need, and when the
+leaves every other byte as it was, and unless it halts it returns the signature's number of
+words. The signature records the export's memory need, and when the
 export reads its region base, the signature's entry map holds the base slot in the location of
 that word. The location of each argument word the export reads is live at its entry in that
 signature, and its stack with its return address covers the frame of that signature. The part of
@@ -299,8 +317,8 @@ and for the part of the export's bound beyond the entry sequence and save stores
 count of the call includes.
 
 When the module was compiled against the export's own signature under the same options, a
-module's export has every property but `onOwned` from what its own module computed and checked
-(`Part.impShape_exp`). -/
+module's export has every property but `onOwned` and `retsLen` from what its own module computed
+and checked (`Part.impShape_exp`); `retsLen` holds when the exporter's open calls return. -/
 structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop where
   sig : ∃ sg, out.imports[g]? = some sg ∧ e.name = sg.name ∧ e.sig.rets = sg.rets
   fits : e.sig.Fits
@@ -310,6 +328,7 @@ structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop whe
   low : ∀ b r, r ∈ e.sig.low b → r.1.toNat + r.2 ≤ b.toNat + e.sig.memNeed
   onOwned : e.OnOwned
   keeps : e.Keeps
+  retsLen : e.RetsLen
   memNeed : ∀ sg, out.imports[g]? = some sg → e.sig.memNeed = sg.memNeed
   baseAt : ∀ sg, out.imports[g]? = some sg → e.sig.reads (e.sig.args - 1) = true →
     (Flat.BP, k + Compile.x64Args.getD (e.sig.args - 1) 0) ∈ sg.entry

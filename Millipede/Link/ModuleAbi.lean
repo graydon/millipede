@@ -212,7 +212,14 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
       ∃ e, imps[g]? = some e ∧ ImpShape P.k (Compile.x64C P.o) P.out g e := fun g sg hsg => by
     have hg : g < imps.length := by rw [hI]; exact (List.getElem?_eq_some_iff.1 hsg).1
     exact ⟨_, List.getElem?_eq_getElem hg, hshape _ _ (List.getElem?_eq_getElem hg)⟩
-  obtain ⟨f, o', hargs, ⟨d, s₁, hrun, hclk, hmem, hwo, hend⟩, rfl⟩ := hR
+  have hfit : P.Fits j ((P.sig (imps.map (Export.imp P.k)) j fn).baseOf s.regs args) args := by
+    refine ⟨rfl, ?_⟩
+    have h1 := hp.low (_, P.memAt j) (List.mem_singleton_self _)
+    have h2 := hp.top
+    simp only at h1
+    omega
+  obtain ⟨-, f, o', hargs, ⟨d, s₁, hrun, hclk, hmem, hwo, hend⟩, -, rfl⟩ :=
+    hR.resolve_right fun h => h.1 hfit
   have hne : P.ps.p ≠ [] := by rintro h; simp [h] at hj
   have hg : (P.viewM (P.memAt j)).funs[P.base + j]? = some fn := by
     show (viewP P.out P.ps).funs[_]? = _

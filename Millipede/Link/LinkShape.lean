@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link.ModuleAbi
+public import Millipede.Link.OpenLocal
 
 @[expose] public section
 
@@ -15,12 +16,14 @@ the importing module reads. `Part.impShape_exp` proves this for one export, and
 `modulesOf_shapes` for every import of every module that `modulesOf` builds from compiled
 modules in link order.
 
-Each property but one comes from what the exporter's compile ran and checked. The remaining one
-says that the export's meaning reads only the bytes it owns. It follows from two properties of the
-export's open Lin call, which are stated as open statements: the call answers at most one outcome
-and clock, because the open semantics is deterministic and a frame's dead locations do not matter,
-and it reads only its memory need, because Lin accesses memory only within the data region and
-each import it calls reads only its own memory need inside that region.
+Most properties come from what the exporter's compile ran and checked. One says that the
+export's meaning returns the function's number of words unless it halts, which holds when the
+exporter's open calls return. Another says that the export's meaning reads only the bytes it
+owns. It follows from two properties of the export's open Lin call. The call answers at most one
+outcome and clock, because the open semantics is deterministic and the frame's dead locations do
+not matter (`Part.answersOne`). It reads only its memory need, because Lin reads memory only
+within the data region and each import it calls reads only its own memory need inside that region
+(`Part.answersLocal`).
 -/
 
 namespace Millipede.Comp.X64
@@ -55,8 +58,7 @@ theorem Part.exp_keeps (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) :
   simp only [Part.exp, Answers.mean, answerOf]
   split
   · rename_i hx
-    obtain ⟨f, o', -, -, ho⟩ := Classical.choose_spec hx
-    rw [ho]
+    rcases Classical.choose_spec hx with ⟨-, f, o', -, -, -, ho⟩ | ⟨-, ho, -⟩ <;> rw [ho]
     simp [Outcome.keep, hy']
   · rfl
 
@@ -89,12 +91,12 @@ theorem Part.name_eq {P : Part} {j : Nat} {sg : Mod.Sig}
 
 /-- Each export of a compiled module can stand for an import of another module compiled under the
 same options against the export's own signature, when the export's meaning reads only the bytes it
-owns. The signature records the frame, returned words, entry map, live set, memory need and
+owns and returns the function's number of words unless it halts. The signature records the frame, returned words, entry map, live set, memory need and
 potential that the exporter's compile computed, and the export's contract takes its stack, words
 read and region base from the same computation. -/
 theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI : imps.length = P.base)
     {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) (hex : P.exported j fn = true)
-    (hon : (P.exp imps j fn).OnOwned) {out : Mod.Out} {g : Nat} {sg : Mod.Sig}
+    (hon : (P.exp imps j fn).OnOwned) (hrl : (P.exp imps j fn).RetsLen) {out : Mod.Out} {g : Nat} {sg : Mod.Sig}
     (hg : out.imports[g]? = some sg) (hsg : P.out.exports[j]? = some sg) :
     ImpShape P.k (Compile.x64C P.o) out g (P.exp imps j fn) := by
   have M := C.run
@@ -120,6 +122,7 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI :
         subst hr; exact Nat.le_refl _
       onOwned := hon
       keeps := P.exp_keeps imps j fn
+      retsLen := hrl
       overLe := fun _ _ _ _ _ => Nat.le_add_left _ _
       memNeed := fun sg' h => by rw [hsame sg' h]; exact hmem
       baseAt := fun sg' h hr => by
@@ -205,27 +208,143 @@ theorem Part.exp_onOwned {P : Part} {imps : List Export} {j : Nat} (fn : Lin.Fn)
     simp only [answerOf, e1, e2, ↓reduceDIte]
     refine ⟨?_, ?_, ?_, ?_⟩ <;> first | trivial | exact hag' | rfl
 
-/-- The open call of each export of a compiled module without the entry function answers at most once, when its imports can
-stand for the module's signatures. The open semantics is deterministic, and a run that reaches
-`ret` with nothing suspended can take no further step, so the end of the run is unique. Two
-frames with the argument words in their pinned locations agree on every location live at the
-export's entry, and two runs related up to dead locations end with the same memory, world, clock
-and returned words, because each import reads only the argument words of locations live at its
-entry. -/
-def ExportOne.Statement : Prop :=
-  ∀ (P : Part) (imps : List Export), P.Compiled → P.s.top = none → imps.length = P.base →
-    (∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) →
-    ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → P.AnswersOne (imps.map (Export.imp P.k)) j
+/-- The meaning of an export of a compiled module returns the function's number of words unless it
+halts, when the module's open calls return. The open call that the meaning chooses returns from
+the function it entered, which is the export's own function, because a run from that entry with
+nothing suspended runs it. -/
+theorem Part.exp_retsLen {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn}
+    (hj : P.ps.p[j]? = some fn) (hex : P.exported j fn = true) (hret : P.Returns imps) :
+    (P.exp imps j fn).RetsLen := by
+  intro ω b vs h w hl hw hno
+  obtain ⟨o, clk, hx⟩ := hret j fn hj hex ω b vs h w hl hw
+  have hs := answerOf_spec (R := P.answers (imps.map (Export.imp P.k)) j) ⟨o, clk, hx⟩
+  simp only [Part.exp, Answers.mean] at hno ⊢
+  generalize answerOf (P.answers (imps.map (Export.imp P.k)) j) ω b vs h w = p at hs hno
+  rcases hs with ⟨-, f, o', -, ⟨n, s, hr, -, -, hwo, hend⟩, -, hp⟩ | ⟨-, hp, -⟩
+  rotate_left
+  · rw [hp]; simp [Part.sig, hj]
+  rw [hp] at hno ⊢
+  simp only [Outcome.keep] at hno ⊢
+  obtain ⟨fn', hst, hf, -, hrets⟩ := hend.resolve_left (by rw [hwo, hno]; simp)
+  rw [orun_root hr hst] at hf
+  have hv : (P.viewAt j).funs[P.base + j]? = some fn := by
+    show (viewP P.out P.ps).funs[_]? = _
+    rw [viewP_own]; exact hj
+  rw [hv] at hf; cases hf
+  rw [hrets]
+  simp [Part.sig]
 
-/-- The open call of each export of a compiled module without the entry function reads only its memory need from its region
-base, when its imports can stand for the module's signatures. Lin's loads, stores and extern
-calls access memory only within the data region, which is that memory need, and each import the
-call makes reads and writes only its own memory need, which `PassesBaseM` places inside the
-region, so the run from a memory that agrees there makes the same steps. -/
-def ExportLocal.Statement : Prop :=
-  ∀ (P : Part) (imps : List Export), P.Compiled → P.s.top = none → imps.length = P.base →
-    (∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) →
-    ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → P.AnswersLocal (imps.map (Export.imp P.k)) j
+/-- The open call of a compiled module's own function `j` answers at most one outcome and clock
+when the module has functions and its imports can stand for its signatures. The open semantics is
+deterministic, and a run that reaches `ret` with nothing suspended can take no further step, so
+the end of each run is unique. Two frames with the argument words in their pinned locations agree
+on every location live at the function's entry, so the two runs stay related up to dead
+locations: each import reads only the argument words of locations live at its entry and returns
+its signature's number of words. A call that halts returns no words. -/
+theorem Part.answersOne {P : Part} (C : P.Compiled) (hne : P.ps.p ≠ []) {imps : List Export}
+    (hI : imps.length = P.base)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) (j : Nat) :
+    P.AnswersOne (imps.map (Export.imp P.k)) j := by
+  intro ω b vs h w o clk o' clk' hl h₁ h₂
+  rcases h₁ with ⟨hfit, f, o₁, hA, hR₁, hh₁, ho₁⟩ | ⟨hfit, ho₁, hc₁⟩ <;>
+    rcases h₂ with ⟨hfit', f', o₂, hA', hR₂, hh₂, ho₂⟩ | ⟨hfit', ho₂, hc₂⟩
+  rotate_left
+  · exact absurd hfit hfit'
+  · exact absurd hfit' hfit
+  · exact ⟨ho₁.trans ho₂.symm, hc₁.trans hc₂.symm⟩
+  have F := PassFacts.of C.run.passes
+  have hlv : (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewAt j) = some P.ps.lv := by
+    simp only [RegAlloc.LiveFn.fixed, Part.viewAt, C.run.viewCheck hne (P.memAt j), ite_true]
+  have hIF : ImpsFlex (P.viewAt j) (.fixed P.ps.lv) (imps.map (Export.imp P.k)) := by
+    intro g im him
+    obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp P.k = im := by
+      simpa [List.getElem?_map] using him
+    have hsh := hshape g e he
+    have hg : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
+    obtain ⟨sg, hsg, -, hrets⟩ := hsh.sig
+    refine ⟨Export.imp_readsLive fun i hi hr => ?_, fun ω D vs h w hw hno => ?_⟩
+    · rw [hlv]
+      have := hsh.reads sg hsg i hi hr
+      rw [← F.live_import hg (by simpa using hsg)] at this
+      simpa [RegAlloc.Live.liveIn] using this
+    · have hst : (P.viewAt j).funs[g]? = some (stubOf sg.frame sg) := P.view_stub hg hsg
+      rw [retLen_of hst, show (stubOf sg.frame sg).ret.length = e.sig.rets by simp [stubOf, hrets]]
+      exact hsh.retsLen ω _ _ h w (argWords_length _ _ _ _) hw hno
+  have hag : ∀ x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0, f x = f' x := by
+    intro x hx
+    obtain ⟨i, hi, rfl⟩ := C.live j x hx
+    rw [hA i (by omega), hA' i (by omega)]
+  obtain ⟨hc, hb, hwo, hr⟩ := oreturns_flex hlv hIF hag hR₁ hR₂
+  have hrets : o₂.rets = o₁.rets := by
+    cases hh : o₁.world.halted
+    · exact hr hh
+    · rw [hh₁ hh, hh₂ (by rw [hwo]; exact hh)]
+  subst ho₁ ho₂
+  obtain ⟨r₁, b₁, w₁⟩ := o₁
+  obtain ⟨r₂, b₂, w₂⟩ := o₂
+  simp only at hb hwo hrets
+  subst hb hwo hrets
+  exact ⟨rfl, hc.symm⟩
+
+/-- The import of an export that owns only its memory need, reads and writes only the bytes it
+owns and keeps every other byte is local to a data region that holds that memory need. -/
+theorem Export.imp_local {k : Nat} {e : Export} (hon : e.OnOwned) (hk : e.Keeps)
+    (hnd : ∀ vs, e.sig.data vs = []) {D : UInt64} {M : Nat} {vs : List UInt64}
+    (hreg : e.InRegion D M (e.sig.baseOfArgs D (argWords k e.sig D vs))) :
+    (e.imp k).Local D M vs := by
+  intro ω h h' w hA
+  have hown : ∀ y, e.sig.Owned (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs) y →
+      Memory.InRange D M y := by
+    intro y hy
+    rcases hy with hy | ⟨r, hr, -⟩
+    · exact inRange_mono hreg.1 hreg.2 hy
+    · rw [hnd] at hr; cases hr
+  obtain ⟨e1, e2, e3, e4⟩ := hon ω _ _ h h' w (argWords_length _ _ _ _)
+    fun y hy => (hA y (hown y hy)).symm
+  refine ⟨e1.symm, e2.symm, fun y hy => ?_, by simp only [Export.imp, e4]⟩
+  by_cases ho : e.sig.Owned (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs) y
+  · exact (e3 y ho).symm
+  · simp only [Export.imp]
+    rw [hk _ _ _ _ _ _ ho, hk _ _ _ _ _ _ ho]
+    exact hA y hy
+
+/-- The open call of an export of a compiled module without the entry function reads only its
+memory need from its region base, when its imports can stand for the module's signatures. An entry that a caller makes passes the
+region base in the base location, so the base check places the memory need of each import the
+call makes inside the region, and each import, reading and writing only the bytes it owns, is
+local there. Lin's loads, stores and extern calls read only bytes of the region, because they are
+stuck outside it, and each of their writes changes a byte the same way in any memory. -/
+theorem Part.answersLocal {P : Part} (C : P.Compiled) (ht : P.s.top = none) {imps : List Export}
+    (hI : imps.length = P.base)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
+    {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) (hex : P.exported j fn = true) :
+    P.AnswersLocal (imps.map (Export.imp P.k)) j := by
+  intro ω b vs h h' w o clk hl hag hans
+  have hA : HAgree b (P.memAt j) h h' := fun y hy => (hag y hy).symm
+  rcases hans with ⟨hfit, f, o₁, hargs, hR, hh, rfl⟩ | ⟨hfit, rfl, rfl⟩
+  · have G := Part.passesBase_of (Part.passesBaseM C.run ht C.baseAt) hI hshape
+    obtain ⟨h0, -⟩ := C.ar j fn hj hex
+    have hfb : f (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b := by
+      rw [hargs (P.ar j - 1) (by omega), hfit.1, List.getD_eq_getElem?_getD,
+        List.getElem?_eq_getElem (by omega), Option.getD_some]
+    have himp : ∀ k x, (osem Millipede.X64.κ b (P.viewAt j) (imps.map (Export.imp P.k))).run ω
+        (linEntry (P.base + j) f h w) k = some x → ∀ im args d,
+        impAt (P.viewAt j) (imps.map (Export.imp P.k)) x = some (im, args, d) →
+        im.Local b (P.viewAt j).mem (args.map (Flat.Operand.eval x.frame)) := by
+      intro k x hx im args d hi
+      obtain ⟨fn', g', hf, hc, hI'⟩ := impAt_eq_some.1 hi
+      obtain ⟨e, he, rfl⟩ : ∃ e, imps[g']? = some e ∧ e.imp P.k = im := by
+        simpa [List.getElem?_map] using hI'
+      have hsh := hshape g' e he
+      exact Export.imp_local hsh.onOwned hsh.keeps hsh.noData
+        (G j fn hj ω b f h w k x hfb hfit.2 hx fn' g' args d e hf hc he)
+    obtain ⟨bytes, hR', hB⟩ := oreturns_local (extLocal _ _ _) himp hA hR
+    refine ⟨Outcome.keep ⟨o₁.rets, bytes, o₁.world⟩ b (P.memAt j) h',
+      .inl ⟨hfit, f, _, hargs, hR', hh, rfl⟩, rfl, rfl, fun y hy => ?_⟩
+    have hy' : (y - b).toNat < P.memAt j := hy
+    simp only [Outcome.keep, hy', ite_true]
+    exact hB y hy
+  · exact ⟨_, .inr ⟨hfit, rfl, rfl⟩, rfl, rfl, fun y hy => (hag y hy).symm⟩
 
 /-- The meaning of each export of a compiled module without the entry function reads only the bytes it owns and writes only
 those, when its imports can stand for the module's signatures. -/
@@ -234,11 +353,12 @@ def ExportsOnOwned : Prop :=
     (∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) →
     ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → (P.exp imps j fn).OnOwned
 
-/-- Each export's meaning reads only the bytes it owns when each export's open call answers at
+/-- Each export's meaning reads only the bytes it owns, because each export's open call answers at
 most once and reads only its memory need. -/
-theorem exportOnOwned_of (h1 : ExportOne.Statement) (h2 : ExportLocal.Statement) :
-    ExportsOnOwned := fun P imps C ht hI hsh j fn hj hex =>
-  Part.exp_onOwned fn (h1 P imps C ht hI hsh j fn hj hex) (h2 P imps C ht hI hsh j fn hj hex)
+theorem exportsOnOwned : ExportsOnOwned :=
+  fun _ _ C ht hI hsh j fn hj hex =>
+    Part.exp_onOwned fn (Part.answersOne C (by rintro h; simp [h] at hj) hI hsh j)
+      (Part.answersLocal C ht hI hsh hj hex)
 
 /-- The cost of an export of a compiled module in a caller's open semantics is the clock that the
 contract chooses for the export's own open call, because the part of its bound that the caller's
@@ -275,10 +395,11 @@ def SigsAgree (ps : List Part) : Prop :=
   ∀ P ∈ ps, ∀ P' ∈ ps, ∀ sg ∈ P.out.imports, ∀ sg' ∈ P'.out.exports, sg'.name = sg.name → sg' = sg
 
 /-- Export `e` is the export of an own function of a module among `all`, built with as many
-imports as that module has, and its meaning reads only the bytes it owns (proof-only). -/
+imports as that module has, and its meaning reads only the bytes it owns and returns the
+function's number of words unless it halts (proof-only). -/
 def ExpOf (all : List Part) (e : Export) : Prop :=
   ∃ P ∈ all, ∃ (imps : List Export) (j : Nat) (fn : Lin.Fn), P.ps.p[j]? = some fn ∧
-    P.exported j fn = true ∧ imps.length = P.base ∧ e = P.exp imps j fn ∧ e.OnOwned
+    P.exported j fn = true ∧ imps.length = P.base ∧ e = P.exp imps j fn ∧ e.OnOwned ∧ e.RetsLen
 
 /-- An export of a module among `all` that carries the name of an import signature of a module
 among `all` can stand for that import, when every module of `all` is compiled under options `o`
@@ -287,7 +408,7 @@ theorem impShape_of_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈
     (ho : ∀ P ∈ all, P.o = o) (hag : SigsAgree all) {P : Part} (hP : P ∈ all) {g : Nat}
     {sg : Mod.Sig} (hg : P.out.imports[g]? = some sg) {e : Export} (he : ExpOf all e)
     (hn : e.name = sg.name) : ImpShape P.k (Compile.x64C P.o) P.out g e := by
-  obtain ⟨P', hP', imps, j, fn, hj, hex, hI, rfl, hon⟩ := he
+  obtain ⟨P', hP', imps, j, fn, hj, hex, hI, rfl, hon, hrl⟩ := he
   have M := (C P' hP').run
   have hlen : P'.out.exports.length = P'.ps.p.length := by
     have L := (PassFacts.of M.passes).lengths
@@ -299,7 +420,7 @@ theorem impShape_of_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈
   have heq : sg' = sg := hag P hP P' hP' sg (List.mem_of_getElem? hg) sg' (List.mem_of_getElem? hsg')
     (by rw [← Part.name_eq hsg']; exact hn)
   subst heq
-  have h := Part.impShape_exp (C P' hP') hI hj hex hon hg hsg'
+  have h := Part.impShape_exp (C P' hP') hI hj hex hon hrl hg hsg'
   show ImpShape (Compile.x64K P.o) (Compile.x64C P.o) P.out g _
   rw [ho P hP, ← ho P' hP']
   exact h
@@ -307,17 +428,18 @@ theorem impShape_of_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈
 /-- Every module that `modulesOf` builds from compiled modules has, for each of its imports, a
 contract that can stand for the signature its compile read, when the modules are compiled under
 one set of options, their imports resolve, their signatures agree as the linker checks, and every
-contract among the initial `avail` is an export of one of them. Each module is the module of one
+contract among the initial `avail` is an export of one of them, and the open calls of each module
+of `ps` return. Each module is the module of one
 of the compiled modules with as many imports as that compile read. -/
 theorem modulesOf_shapes {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all, P.Compiled)
-    (ho : ∀ P ∈ all, P.o = o) (hag : SigsAgree all) (hon : ExportsOnOwned) :
+    (ho : ∀ P ∈ all, P.o = o) (hag : SigsAgree all) :
     ∀ (avail : List Export) (ps : List Part), (∀ P ∈ ps, P ∈ all) → (∀ P ∈ ps, P.s.top = none) →
-      (∀ e ∈ avail, ExpOf all e) →
+      (∀ P ∈ ps, ∀ imps, P.Returns imps) → (∀ e ∈ avail, ExpOf all e) →
       Resolves avail ps →
       ∀ M ∈ modulesOf avail ps, ∃ P ∈ ps, M = moduleOf P M.imps ∧ M.imps.length = P.base ∧
         ∀ g e, M.imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e
-  | _, [], _, _, _, _ => by simp [modulesOf]
-  | avail, P :: ps, hsub, htop, hav, ⟨hi, hr⟩ => by
+  | _, [], _, _, _, _, _ => by simp [modulesOf]
+  | avail, P :: ps, hsub, htop, hret, hav, ⟨hi, hr⟩ => by
     have hP := hsub P List.mem_cons_self
     have hshape : ∀ g e, (P.out.imports.map (resolve avail))[g]? = some e →
         ImpShape P.k (Compile.x64C P.o) P.out g e := by
@@ -331,15 +453,16 @@ theorem modulesOf_shapes {all : List Part} {o : Compile.Options} (C : ∀ P ∈ 
     simp only [modulesOf, List.mem_cons] at hM
     rcases hM with rfl | hM
     · exact ⟨P, List.mem_cons_self, rfl, hlen, hshape⟩
-    · refine (modulesOf_shapes C ho hag hon _ ps (fun Q hQ => hsub Q (List.mem_cons_of_mem _ hQ))
+    · refine (modulesOf_shapes C ho hag _ ps (fun Q hQ => hsub Q (List.mem_cons_of_mem _ hQ))
       (fun Q hQ => htop Q (List.mem_cons_of_mem _ hQ))
-        (fun e he => ?_) hr M hM).imp fun Q ⟨hQ, h⟩ => ⟨List.mem_cons_of_mem _ hQ, h⟩
+        (fun Q hQ => hret Q (List.mem_cons_of_mem _ hQ)) (fun e he => ?_) hr M hM).imp fun Q ⟨hQ, h⟩ => ⟨List.mem_cons_of_mem _ hQ, h⟩
       rcases List.mem_append.1 he with he | he
       · exact hav e he
       · simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
         obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
         have hj : P.ps.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
         exact ⟨P, hP, _, j, fn, hj, hex, hlen, rfl,
-          hon P _ (C P hP) (htop P List.mem_cons_self) hlen hshape j fn hj hex⟩
+          exportsOnOwned P _ (C P hP) (htop P List.mem_cons_self) hlen hshape j fn hj hex,
+          Part.exp_retsLen hj hex (hret P List.mem_cons_self _)⟩
 
 end Millipede.Comp.X64

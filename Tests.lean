@@ -146,6 +146,7 @@ public import Tests.OptLib
 public import Tests.X64Abi
 public import Tests.CExtern
 public import Tests.OpenLin
+public import Tests.OpenLocal
 public import Tests.ModuleOf
 public import Tests.ModuleBase
 public import Tests.LibProgram

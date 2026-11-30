@@ -40,12 +40,12 @@ theorem ordered_append : ∀ (avail : List Export) (ps : List Part) (M : Module)
 /-- Every contract available after compiled modules among `all` is an export of one of them, when
 the contracts available before are, under the conditions of `modulesOf_shapes`. -/
 theorem availOf_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all, P.Compiled)
-    (ho : ∀ P ∈ all, P.o = o) (hag : SigsAgree all) (hon : ExportsOnOwned) :
+    (ho : ∀ P ∈ all, P.o = o) (hag : SigsAgree all) :
     ∀ (avail : List Export) (ps : List Part), (∀ P ∈ ps, P ∈ all) → (∀ P ∈ ps, P.s.top = none) →
-      (∀ e ∈ avail, ExpOf all e) →
+      (∀ P ∈ ps, ∀ imps, P.Returns imps) → (∀ e ∈ avail, ExpOf all e) →
       Resolves avail ps → ∀ e ∈ availOf avail ps, ExpOf all e
-  | _, [], _, _, hav, _ => hav
-  | avail, P :: ps, hsub, htop, hav, ⟨hi, hr⟩ => by
+  | _, [], _, _, _, hav, _ => hav
+  | avail, P :: ps, hsub, htop, hret, hav, ⟨hi, hr⟩ => by
     have hP := hsub P List.mem_cons_self
     have hlen : (P.out.imports.map (resolve avail)).length = P.base := by simp
     have hshape : ∀ g e, (P.out.imports.map (resolve avail))[g]? = some e →
@@ -55,15 +55,16 @@ theorem availOf_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all
       obtain ⟨sg, hsg, rfl⟩ := he
       obtain ⟨hmem, hn⟩ := resolve_mem (hi sg (List.mem_of_getElem? hsg))
       exact impShape_of_expOf C ho hag hP hsg (hav _ hmem) hn
-    refine availOf_expOf C ho hag hon _ ps (fun Q hQ => hsub Q (List.mem_cons_of_mem _ hQ))
+    refine availOf_expOf C ho hag _ ps (fun Q hQ => hsub Q (List.mem_cons_of_mem _ hQ))
       (fun Q hQ => htop Q (List.mem_cons_of_mem _ hQ))
-      (fun e he => ?_) hr
+      (fun Q hQ => hret Q (List.mem_cons_of_mem _ hQ)) (fun e he => ?_) hr
     rcases List.mem_append.1 he with he | he
     · exact hav e he
     · simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
       obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
       have hj : P.ps.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
-      exact ⟨P, hP, _, j, fn, hj, hex, hlen, rfl, hon P _ (C P hP) (htop P List.mem_cons_self) hlen hshape j fn hj hex⟩
+      exact ⟨P, hP, _, j, fn, hj, hex, hlen, rfl, exportsOnOwned P _ (C P hP) (htop P List.mem_cons_self) hlen hshape j fn hj hex,
+        Part.exp_retsLen hj hex (hret P List.mem_cons_self _)⟩
 
 /-- The contracts that the module holding the entry function imports: for each signature it was
 compiled against, the contract of that name available after the other modules. -/
@@ -80,7 +81,8 @@ compile read, under the conditions of `modulesOf_shapes`, when each of its signa
 contract available after the other modules. -/
 theorem topImps_shape {ps : List Part} {T : Part} {o : Compile.Options}
     (C : ∀ P ∈ T :: ps, P.Compiled) (ho : ∀ P ∈ T :: ps, P.o = o) (hag : SigsAgree (T :: ps))
-    (hon : ExportsOnOwned) (ht : ∀ P ∈ ps, P.s.top = none) (hres : Resolves [] ps)
+    (ht : ∀ P ∈ ps, P.s.top = none) (hret : ∀ P ∈ ps, ∀ imps, P.Returns imps)
+    (hres : Resolves [] ps)
     (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf [] ps, e.name = sg.name) :
     (topImps ps T).length = T.base ∧
       ∀ g e, (topImps ps T)[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e := by
@@ -89,7 +91,7 @@ theorem topImps_shape {ps : List Part} {T : Part} {o : Compile.Options}
   obtain ⟨sg, hsg, rfl⟩ := he
   obtain ⟨hmem, hn⟩ := resolve_mem (hT sg (List.mem_of_getElem? hsg))
   exact impShape_of_expOf C ho hag List.mem_cons_self hsg
-    (availOf_expOf C ho hag hon [] ps (fun P hP => List.mem_cons_of_mem _ hP) ht (by simp) hres _ hmem) hn
+    (availOf_expOf C ho hag [] ps (fun P hP => List.mem_cons_of_mem _ hP) ht hret (by simp) hres _ hmem) hn
 
 /-- The link theorem for separately compiled x64 modules. Modules `ps` without the entry function,
 compiled in link order, and a last module `T` that holds it, linked by the linker into an ELF file,
@@ -103,9 +105,7 @@ The hypotheses fall into three classes.
   as the linker checks (`hag`), the modules' code among the program `A` that the objects `objs`
   assemble (`hfuns`, `hdata`), the entry symbol among `T`'s functions (`hmain`), and the linker
   and the ELF writer's runs (`hA`, `hk`, `hw`).
-- Assumptions: every open call of an export returns (`hret`), each export's open call answers at
-  most once (`ExportOne.Statement`, open) and reads only its memory need (`ExportLocal.Statement`,
-  open), and `T`'s module meets `EntrySound` for `p` with
+- Assumptions: every open call of an export returns (`hret`), and `T`'s module meets `EntrySound` for `p` with
   the contracts it imports (`hent`, open for a module with imports). -/
 theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
@@ -119,8 +119,7 @@ theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compi
     (hA : Asm.ObjectsOf Millipede.X64.asm A objs)
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs)
-    (hret : ∀ P ∈ ps, ∀ imps, P.Returns imps) (hone : ExportOne.Statement)
-    (hloc : ExportLocal.Statement)
+    (hret : ∀ P ∈ ps, ∀ imps, P.Returns imps)
     (hent : EntrySound p (topModule ps T) entry sz) :
     SoundFor x64Linux p bs := by
   have Cps : ∀ P ∈ ps, P.Compiled := fun P hP => C P (List.mem_cons_of_mem _ hP)
@@ -135,8 +134,8 @@ theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compi
     exact (resolve_mem (hT sg hsg)).1
   · rcases List.mem_append.1 hM with hM | hM
     · obtain ⟨P, hP, hMP, hI, hshape⟩ :=
-        modulesOf_shapes Cps hops hagps (exportOnOwned_of hone hloc) [] ps (fun _ h => h) ht (by simp)
-          hres M hM
+        modulesOf_shapes Cps hops hagps [] ps (fun _ h => h) ht hret
+          (by simp) hres M hM
       have CP := Cps P hP
       rw [hMP]
       exact Part.moduleSound CP.abi CP.run CP.sel (ht P hP) CP.cg CP.live hI hshape CP.baseAt

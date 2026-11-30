@@ -41,15 +41,6 @@ a theorem proves it or when it is listed here.
   which `moduleOf` does not export, is outside it. The
   link leaves out the objects of functions that the entry does not reach, so applying `link_sound`
   to the modules also needs `moduleOf` restricted to the functions the link keeps.
-- `Comp.X64.ExportOne.Statement` — Millipede/Link/LinkShape.lean — that the open call of each
-  export of a compiled module without the entry function answers at most one outcome and clock. It needs that a run reaching
-  `ret` with nothing suspended stops, and that two frames agreeing on the argument words give runs
-  related up to dead locations, which follows from the checker's live sets but is not proved for
-  the open semantics' end states.
-- `Comp.X64.ExportLocal.Statement` — Millipede/Link/LinkShape.lean — that the open call of each
-  export reads only its memory need from its region base. It needs a simulation of two open runs
-  whose memories agree on the data region, through Lin's loads, stores and extern calls and through
-  the imports' calls, whose owned bytes `PassesBaseM` places in that region.
 - `EntrySound` of a module that holds the entry function and imports others, the `hent`
   hypothesis of `Comp.X64.link_sound_compiled` (Millipede/Link/LinkCompiled.lean), is not proved
   and has no statement of its own. Its source side needs the relation of a module to the program
