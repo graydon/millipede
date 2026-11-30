@@ -41,19 +41,19 @@ def msg : List UInt8 := [104, 105, 10]
 /-- The call `write(1, "hi\n")`. -/
 def writeCall : Call := ⟨"write", [1], [msg], []⟩
 
-mp def greet ensures events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false
+mp def greet ensures events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false
     : Unit :=
   let _w := sysWrite 1 "hi\n"
   ()
 
 mp def bump (c : &mut UInt64) requires c < 3
-    ensures c' ≤ 3 ∧ events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false
+    ensures c' ≤ 3 ∧ events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false
     : Unit := do
   let _g := greet
   c := c + 1
 
 /-- The state part of `bump`, from a halted world. -/
-example : ∀ ω c, ⦃fun w => c < 3 ∧ w.halted = true⦄ bump ω c ⦃fun r _ => r.2.1 ≤ 3⦄ := bump.halt
+example : ∀ oracle c, ⦃fun w => c < 3 ∧ w.halted = true⦄ bump oracle c ⦃fun r _ => r.2.1 ≤ 3⦄ := bump.halt
 
 mp def capStep (c : &mut UInt64) requires c ≤ 3 ensures c' ≤ 3 ∧ events.length = 1 : Unit := do
   if c < 3 then bump (&mut c)
@@ -65,7 +65,7 @@ mp def capInit : UInt64 := 0
 mp program capP (root : UInt64) init capInit step capStep invariant fun c => c ≤ 3
 
 example : capP.Safe := capP.safe
-example : ∀ ω n, capP.invariant (capP.run ω n).1 := capP.inv
+example : ∀ oracle n, capP.invariant (capP.run oracle n).1 := capP.inv
 
 /-- A bound that `grind` does not see without the lemma below. -/
 def Small (c : UInt64) : Prop := c.toNat * c.toNat ≤ 9
@@ -76,7 +76,7 @@ theorem small_of_le {c : UInt64} (h : c.toNat ≤ 3) : Small c :=
 #guard_msgs (drop info) in
 set_option mp.unfoldPreds false in
 mp def bumpH (c : &mut UInt64) requires c < 3
-    ensures Small c' ∧ events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false
+    ensures Small c' ∧ events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false
     : Unit := do
   let _g := greet
   c := c + 1
@@ -87,7 +87,7 @@ info: the contract of `bumpH` holds from live worlds, but the conjuncts that nam
 -/
 #guard_msgs in
 mp prove bumpH.spec := by
-  intro ω c Q; vcgen [bumpH]
+  intro oracle c Q; vcgen [bumpH]
   all_goals (repeat' (first | (refine ⟨?_, ?_⟩) | mp_world_branch | intro _ |
     ((try simp only [binderNameHint]); vcgen [bumpH])))
   all_goals (try simp_all)
@@ -96,7 +96,7 @@ mp prove bumpH.spec := by
 example := @bumpH.live
 
 mp prove bumpH.halt := by
-  intro ω c; vcgen [bumpH]
+  intro oracle c; vcgen [bumpH]
   refine ⟨fun h => by simp_all, fun _ _ => ?_⟩
   simp only [binderNameHint]; vcgen; exact small_of_le (by grind)
 

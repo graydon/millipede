@@ -82,27 +82,27 @@ namespace X64.Win
 /-- From any start of the simulation on the Windows platform, the Windows machine running the code
 that the x64 selector selected for a lowered program never gets stuck, produces the source
 program's events, keeps its stack within the bound of the selected program and the routine's
-stack, and runs each reactor step within `p.stepSteps ω κ k` instructions, for the oracles of
+stack, and runs each reactor step within `p.stepSteps oracle costModel k` instructions, for the oracles of
 `Oracle.WinResults`, when the stack region has room for that bound. -/
 theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : KC k c)
     {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog arch}
     (hA : select k c P' mb (plat {}) = .ok A) {C : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P') (plat {})) κ P' C = true)
-    {σ : String → Option UInt64} {lo N : Nat} {s₀ : State}
-    (hI : InitP (plat {}) k c P' A σ lo N s₀)
-    (hN : P'.stackBytes (X64.φ.words k c) + sysStack ≤ 8 * N) (ω : Oracle) (hQ : ω.WinResults) :
-    let m := Machine.run x64Windows s₀ ω
-    m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧
-      m.StackWithin (P'.stackBytes (X64.φ.words k c) + sysStack) ∧
-      m.StepsWithin (p.events ω) (fun k => p.stepSteps ω κ k) := by
+    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P') (plat {})) costModel P' C = true)
+    {symTab : String → Option UInt64} {lo N : Nat} {s₀ : State}
+    (hI : InitP (plat {}) k c P' A symTab lo N s₀)
+    (hN : P'.stackBytes (X64.frameModel.words k c) + sysStack ≤ 8 * N) (oracle : Oracle) (hQ : oracle.WinResults) :
+    let m := Machine.run x64Windows s₀ oracle
+    m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧
+      m.StackWithin (P'.stackBytes (X64.frameModel.words k c) + sysStack) ∧
+      m.StepsWithin (p.events oracle) (fun k => p.stepSteps oracle costModel k) := by
   have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
-  have hS : (pkgP (plat {}) k c mb P' A σ lo N).Laws := pkgP_laws hk platOk_win hA hwf hN
-  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkgP (plat {}) k c mb _ A σ lo N) κ laws
-    hl hH L hS (pkgP_fits hA hI.1 hl) hI ω hQ
+  have hS : (pkgP (plat {}) k c mb P' A symTab lo N).Laws := pkgP_laws hk platOk_win hA hwf hN
+  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkgP (plat {}) k c mb _ A symTab lo N) costModel laws
+    hl hH L hS (pkgP_fits hA hI.1 hl) hI oracle hQ
   refine ⟨h1, h2, fun n s hn => ?_,
-    Machine.Exec.StepsWithin.of_instrs _ <| Sel.select_lower_cost (S' := pkgP (plat {}) k c mb _ A σ lo N) hl hH L hS (pkgP_fits hA hI.1 hl)
-      hb hI ω hQ⟩
+    Machine.Exec.StepsWithin.of_instrs _ <| Sel.select_lower_cost (S' := pkgP (plat {}) k c mb _ A symTab lo N) hl hH L hS (pkgP_fits hA hI.1 hl)
+      hb hI oracle hQ⟩
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show (s₀.regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ _
   rw [hI.1.sp]
@@ -136,12 +136,12 @@ def prep_lock (P : Lin.Prog) :
 theorem _root_.Millipede.compile_sound_windows (p : Program) (b : ByteArray)
     (hc : compile p x64Windows = .ok b) (hs : p.Safe) :
     ∃ s₀, x64Windows.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle, ω.WinResults →
-        let m := Machine.run x64Windows s₀ ω
+      ∀ oracle : Oracle, oracle.WinResults →
+        let m := Machine.run x64Windows s₀ oracle
         m.NeverStuck ∧
-        TraceEq m.trace (p.events ω) ∧
-        m.StackWithin (p.stackBytes x64Windows.φ) ∧
-        m.StepsWithin (p.events ω) (fun k => p.stepCost k ω x64Windows.κ) := by
+        TraceEq m.trace (p.events oracle) ∧
+        m.StackWithin (p.stackBytes x64Windows.frameModel) ∧
+        m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle x64Windows.costModel) := by
   obtain ⟨B, hB, -, q, hq, hb⟩ := Compile.compile_spec hc
   have hreg : Backend.of? x64Windows {} = some (winBackend {}) := rfl
   rw [hreg] at hB; cases hB
@@ -150,7 +150,7 @@ theorem _root_.Millipede.compile_sound_windows (p : Program) (b : ByteArray)
   have hL := checks_lawful hm
   simp only [Compile.checks, Bool.and_eq_true] at hm
   have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
-  have hst := Lin.lower_linearize_stackBytes_le x64Windows.φ hl q.memBytes
+  have hst := Lin.lower_linearize_stackBytes_le x64Windows.frameModel hl q.memBytes
   let P' := Compile.x64WinPrep {} {} (Lin.linearize fp q.memBytes)
   let L := prep_lock (Lin.linearize fp q.memBytes)
   let kc := kcUsed (Compile.x64K {}) (Compile.x64C {}) P' ({} : Compile.Options).sel (plat {})
@@ -161,22 +161,22 @@ theorem _root_.Millipede.compile_sound_windows (p : Program) (b : ByteArray)
     have e2 : Compile.x64C {} ≤ X64.maxC := by unfold Compile.x64C; decide
     exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
   have hw' : fmt.write img = .ok b.data.toList := hw
-  obtain ⟨e, he, σ, lo, N, hI0, hSN⟩ := init_win hA' ho hk (Nat.le_add_right _ _) hw'
+  obtain ⟨e, he, symTab, lo, N, hI0, hSN⟩ := init_win hA' ho hk (Nat.le_add_right _ _) hw'
   obtain ⟨fn, hfn⟩ : ∃ fn, P'.funs[P'.main]? = some fn :=
     ⟨_, List.getElem?_eq_getElem (Sel.select_spec (select_okP hA')).2.1⟩
-  refine ⟨_, fmt_load_write hw' he, fun ω hQ => ?_⟩
+  refine ⟨_, fmt_load_write hw' he, fun oracle hQ => ?_⟩
   have hb : Sel.budgetOk (counts kc.1 kc.2 ({} : Compile.Options).sel (RegAlloc.Live.of P') (plat {}))
-      κ P' (Sel.potential (counts kc.1 kc.2 ({} : Compile.Options).sel (RegAlloc.Live.of P')
-        (plat {})) κ P').get = true := by
+      costModel P' (Sel.potential (counts kc.1 kc.2 ({} : Compile.Options).sel (RegAlloc.Live.of P')
+        (plat {})) costModel P').get = true := by
     simp only [winBackend, budgetOk] at hbud; exact hbud
   obtain ⟨h1, h2, h3, h4⟩ := run_of_init hkc hl hH L hA' hb hI0
-    (Nat.le_trans (Nat.le_of_eq rfl) hSN) ω hQ
-  refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
+    (Nat.le_trans (Nat.le_of_eq rfl) hSN) oracle hQ
+  refine ⟨h1, Opt.Sim.events hq oracle ▸ h2,
     Machine.Exec.StackWithin.mono h3 (Nat.le_trans (stackBytes_win hfn)
-      (Nat.le_trans (L.stackBytes φ) (Nat.le_trans hst (Opt.Sim.stackBytes_le hq)))), ?_⟩
-  rw [← Opt.Sim.events hq ω]
-  exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost ω x64Windows.κ k)
-    (Opt.Sim.stepCost_le hq k ω)
+      (Nat.le_trans (L.stackBytes frameModel) (Nat.le_trans hst (Opt.Sim.stackBytes_le hq)))), ?_⟩
+  rw [← Opt.Sim.events hq oracle]
+  exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost oracle x64Windows.costModel k)
+    (Opt.Sim.stepCost_le hq k oracle)
 
 end X64.Win
 
@@ -187,29 +187,29 @@ open RegAlloc.A64Reg
 /-- From any start of the simulation on the macOS platform, the macOS machine running the code
 that the register selector selected for a lowered program never gets stuck, produces the source
 program's events, keeps its stack within the bound of the selected program and runs each reactor
-step within `p.stepSteps ω κ k` instructions. -/
+step within `p.stepSteps oracle costModel k` instructions. -/
 theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14)
     {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog arch}
     (hA : select k c P' mb (plat {}) = .ok A) {C : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P') (plat {})) κ P' C = true)
-    {σ : String → Option UInt64} {lo N : Nat} {s₀ : State}
-    (hI : InitP (plat {}) k c P' A σ lo N s₀) (ω : Oracle) :
-    let m := Machine.run arm64MacOS s₀ ω
-    m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧
-      m.StackWithin (P'.stackBytes (A64.φ.words k c)) ∧
-      m.StepsWithin (p.events ω) (fun k => p.stepSteps ω κ k) := by
+    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P') (plat {})) costModel P' C = true)
+    {symTab : String → Option UInt64} {lo N : Nat} {s₀ : State}
+    (hI : InitP (plat {}) k c P' A symTab lo N s₀) (oracle : Oracle) :
+    let m := Machine.run arm64MacOS s₀ oracle
+    m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧
+      m.StackWithin (P'.stackBytes (A64.frameModel.words k c)) ∧
+      m.StepsWithin (p.events oracle) (fun k => p.stepSteps oracle costModel k) := by
   have hA' := select_ok (k := k) (c := c) (mb := mb) hA
   have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
-  have hS : (pkgP (plat {}) k c mb _ A σ lo N).Laws :=
+  have hS : (pkgP (plat {}) k c mb _ A symTab lo N).Laws :=
     Sel.pkg_laws A64.asm_laws hA' hwf (casesP hk platOk hA hwf hI.1.1.bound) (fun _ h => h.1.1.world)
       (fun _ h => by
         show (Sel.wa lo N - (_ : State).regs.x 31).toNat ≤ _; rw [h.1.1.sp]; simp)
-      (entry_okP (plat {}) k c mb hk _ A σ lo N hA hI.1.1.bound)
-  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkgP (plat {}) k c mb _ A σ lo N) κ A64.laws
-    hl hH L hS (pkg_fits hA hI.1.1 _ _ _ hl) hI ω trivial
+      (entry_okP (plat {}) k c mb hk _ A symTab lo N hA hI.1.1.bound)
+  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkgP (plat {}) k c mb _ A symTab lo N) costModel A64.laws
+    hl hH L hS (pkg_fits hA hI.1.1 _ _ _ hl) hI oracle trivial
   refine ⟨h1, h2, fun n s hn => ?_,
-    Machine.Exec.StepsWithin.of_instrs _ <| Sel.select_lower_cost (S' := pkgP (plat {}) k c mb _ A σ lo N) hl hH L hS (pkg_fits hA hI.1.1 _ _ _ hl) hb hI ω trivial⟩
+    Machine.Exec.StepsWithin.of_instrs _ <| Sel.select_lower_cost (S' := pkgP (plat {}) k c mb _ A symTab lo N) hl hH L hS (pkg_fits hA hI.1.1 _ _ _ hl) hb hI oracle trivial⟩
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show (s₀.regs.x 31 - t.1.regs.x 31).toNat ≤ _
   rw [hI.1.1.sp]
@@ -246,7 +246,7 @@ theorem _root_.Millipede.compile_sound_macos : CompileSound.Statement compile ar
   have hL := checks_lawful hm
   simp only [Compile.checks, Bool.and_eq_true] at hm
   have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
-  have hst := Lin.lower_linearize_stackBytes_le arm64MacOS.φ hl q.memBytes
+  have hst := Lin.lower_linearize_stackBytes_le arm64MacOS.frameModel hl q.memBytes
   let L := prep_lock (Lin.linearize fp q.memBytes)
   let kc := kcUsed (Compile.a64K ({} : Compile.Options).noAbi) (Compile.a64C {})
     (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes)) {} (plat {})
@@ -257,21 +257,21 @@ theorem _root_.Millipede.compile_sound_macos : CompileSound.Statement compile ar
     have e2 : Compile.a64C {} ≤ 14 := by unfold Compile.a64C; decide
     exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
   have hw' : fmt.write img = .ok b.data.toList := hw
-  obtain ⟨e, he, σ, lo, N, hI0⟩ := init_mac hkc hA' ho hk hw'
-  refine ⟨_, fmt_load_write hw' he, fun ω => ?_⟩
+  obtain ⟨e, he, symTab, lo, N, hI0⟩ := init_mac hkc hA' ho hk hw'
+  refine ⟨_, fmt_load_write hw' he, fun oracle => ?_⟩
   have hb : Sel.budgetOk (counts kc.1 kc.2 {} (RegAlloc.Live.of (Compile.a64MacPrep {} {}
-      (Lin.linearize fp q.memBytes))) (plat {})) κ (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes))
+      (Lin.linearize fp q.memBytes))) (plat {})) costModel (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes))
       (Sel.potential (counts kc.1 kc.2 {} (RegAlloc.Live.of (Compile.a64MacPrep {} {}
-        (Lin.linearize fp q.memBytes))) (plat {})) κ (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes))).get
+        (Lin.linearize fp q.memBytes))) (plat {})) costModel (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes))).get
       = true := by
     simp only [macBackend, budgetOk] at hbud; exact hbud
-  obtain ⟨h1, h2, h3, h4⟩ := run_of_init hkc hl hH L hA' hb hI0 ω
-  refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
-    Machine.Exec.StackWithin.mono h3 (Nat.le_trans (L.stackBytes A64.φ)
+  obtain ⟨h1, h2, h3, h4⟩ := run_of_init hkc hl hH L hA' hb hI0 oracle
+  refine ⟨h1, Opt.Sim.events hq oracle ▸ h2,
+    Machine.Exec.StackWithin.mono h3 (Nat.le_trans (L.stackBytes A64.frameModel)
       (Nat.le_trans hst (Opt.Sim.stackBytes_le hq))), ?_⟩
-  rw [← Opt.Sim.events hq ω]
-  exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost ω arm64MacOS.κ k)
-    (Opt.Sim.stepCost_le hq k ω)
+  rw [← Opt.Sim.events hq oracle]
+  exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost oracle arm64MacOS.costModel k)
+    (Opt.Sim.stepCost_le hq k oracle)
 
 end A64.MacLib
 

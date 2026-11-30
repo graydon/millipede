@@ -26,8 +26,8 @@ namespace Millipede.Opt
 open Millipede
 
 /-- Rewrites bottom-up with `f`. -/
-def _root_.Millipede.Exp.bu {Φ : List FSig} (f : ∀ {Γ : List Ty} {t : Ty}, Exp Φ Γ t → Exp Φ Γ t) :
-    {Γ : List Ty} → {t : Ty} → Exp Φ Γ t → Exp Φ Γ t
+def _root_.Millipede.Exp.bu {Φ : List FSig} (f : ∀ {varTypes : List Ty} {t : Ty}, Exp Φ varTypes t → Exp Φ varTypes t) :
+    {varTypes : List Ty} → {t : Ty} → Exp Φ varTypes t → Exp Φ varTypes t
   | _, _, .atom a => f (.atom a)
   | _, _, .let_ e₁ e₂ => f (.let_ (e₁.bu f) (e₂.bu f))
   | _, _, .ite c e₁ e₂ => f (.ite c (e₁.bu f) (e₂.bu f))
@@ -53,14 +53,14 @@ def _root_.Millipede.Exp.bu {Φ : List FSig} (f : ∀ {Γ : List Ty} {t : Ty}, E
   | _, _, .callRef m args k => f (.callRef m args (k.bu f))
 
 section
-variable {Φ : List FSig} {S : FEnv Φ} (ω : Oracle) (f : ∀ {Γ : List Ty} {t : Ty}, Exp Φ Γ t → Exp Φ Γ t)
-  (hf : ∀ {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) (env : Env Γ) (w : World),
-    (f e).denote ω S env w = e.denote ω S env w)
+variable {Φ : List FSig} {S : FEnv Φ} (oracle : Oracle) (f : ∀ {varTypes : List Ty} {t : Ty}, Exp Φ varTypes t → Exp Φ varTypes t)
+  (hf : ∀ {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) (env : Env varTypes) (w : World),
+    (f e).denote oracle S env w = e.denote oracle S env w)
 
 include hf in
 /-- A rule that keeps the denotation at every node keeps it when applied everywhere. -/
-theorem bu_denote_of {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) :
-    ∀ (env : Env Γ) (w : World), (e.bu f).denote ω S env w = e.denote ω S env w := by
+theorem bu_denote_of {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) :
+    ∀ (env : Env varTypes) (w : World), (e.bu f).denote oracle S env w = e.denote oracle S env w := by
   induction e <;> intro env w
   all_goals rw [Exp.bu, hf]
   all_goals simp only [Exp.denote, *]
@@ -69,13 +69,13 @@ include hf in
 /-- A rule that keeps the denotation and the obligations at every node keeps them when applied
 everywhere. -/
 theorem bu_safe_of
-    (hs : ∀ {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) (env : Env Γ) (w : World),
-      e.safe ω S env w → (f e).safe ω S env w) {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) :
-    ∀ (env : Env Γ) (w : World), e.safe ω S env w → (e.bu f).safe ω S env w := by
+    (hs : ∀ {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) (env : Env varTypes) (w : World),
+      e.safe oracle S env w → (f e).safe oracle S env w) {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) :
+    ∀ (env : Env varTypes) (w : World), e.safe oracle S env w → (e.bu f).safe oracle S env w := by
   induction e <;> intro env w h
   all_goals rw [Exp.bu]
   all_goals apply hs
-  all_goals simp only [Exp.safe, bu_denote_of ω f hf] at h ⊢
+  all_goals simp only [Exp.safe, bu_denote_of oracle f hf] at h ⊢
   case loop ihc ihb ihk =>
     exact ⟨loopSafe_imp _ _ _ _ _ _ (fun _ _ _ h => ihc _ _ h) (fun _ _ _ h => ihb _ _ h) _ _ _ _
       h.1, ihk _ _ h.2⟩
@@ -83,19 +83,19 @@ theorem bu_safe_of
 
 end
 
-theorem bu_denote (R : Pass) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ (env : Env Γ) (w : World), (e.bu R.run).denote ω .nil env w = e.denote ω .nil env w :=
-  bu_denote_of ω R.run (R.denote ω) e
+theorem bu_denote (R : Pass) (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+    ∀ (env : Env varTypes) (w : World), (e.bu R.run).denote oracle .nil env w = e.denote oracle .nil env w :=
+  bu_denote_of oracle R.run (R.denote oracle) e
 
-theorem bu_safe (R : Pass) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ (env : Env Γ) (w : World), e.safe ω .nil env w → (e.bu R.run).safe ω .nil env w :=
-  bu_safe_of ω R.run (R.denote ω) (R.safe ω) e
+theorem bu_safe (R : Pass) (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+    ∀ (env : Env varTypes) (w : World), e.safe oracle .nil env w → (e.bu R.run).safe oracle .nil env w :=
+  bu_safe_of oracle R.run (R.denote oracle) (R.safe oracle) e
 
 /-- A local rule applied everywhere, bottom-up. -/
 def Pass.bu (R : Pass) : Pass where
   name := R.name
   run e := e.bu R.run
-  denote ω _ _ e := bu_denote R ω e
-  safe ω _ _ e := bu_safe R ω e
+  denote oracle _ _ e := bu_denote R oracle e
+  safe oracle _ _ e := bu_safe R oracle e
 
 end Millipede.Opt

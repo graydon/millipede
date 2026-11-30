@@ -39,7 +39,7 @@ saves `x30` in word `W` of its own frame, and the return address follows the cal
 addresses are 4-aligned and `sp` is 16-aligned. Lin's data region is at the address of `mp_mem`
 (`absData`). -/
 def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv A64.arch where
-  φ := A64.φ.words k c
+  frameModel := A64.frameModel.words k c
   next fn := fw (Sel.frameW k c fn.frame)
   last fn := fw (Sel.frameW k c fn.frame)
   retOff P i pc g args d :=
@@ -64,8 +64,8 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv A64.arch wher
   next_ge _ := Nat.le_of_lt (A64.fw_gt _)
   next_gt _ _ := A64.fw_gt _
   last_ge _ := Nat.le_of_lt (A64.fw_gt _)
-  next_le _ := by simp only [FrameModel.words, A64.φ, fw]; omega
-  last_le _ := by simp only [FrameModel.words, A64.φ, fw]; omega
+  next_le _ := by simp only [FrameModel.words, A64.frameModel, fw]; omega
+  last_le _ := by simp only [FrameModel.words, A64.frameModel, fw]; omega
   sys := pl.sys
   sys_frame := pl.sys_frame
   scr := pl.scr
@@ -151,7 +151,7 @@ theorem preg_ne_loc {k c x y : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (hx : x < 10) (
 /-! ## Runs of the blocks' pieces -/
 
 section Run
-variable {ω : Oracle}
+variable {oracle : Oracle}
 
 /-- Running `binR d n m op` sets `d` to `n op m` and changes no other register except `x9`, which
 `umod` uses. -/
@@ -159,7 +159,7 @@ theorem binR_correct (op : BinOp) {s : State} {d n m : Reg} {x y : UInt64}
     (hd : d ≠ 31) (hn : n ≠ 9) (hm : m ≠ 9)
     (hx : s.regs.getZ n = x) (hy : s.regs.getZ m = y) (hh : s.world.halted = false)
     (ha : s.regs.pc % 4 = 0) :
-    ∃ s', runA ω (binR d n m op) s = some s' ∧ s'.regs.getZ d = op.eval x y ∧
+    ∃ s', runA oracle (binR d n m op) s = some s' ∧ s'.regs.getZ d = op.eval x y ∧
       s'.regs.pc = s.regs.pc + UInt64.ofNat (4 * (binR d n m op).length) ∧
       s'.regs.x 31 = s.regs.x 31 ∧ s'.mem = s.mem ∧ s'.world = s.world ∧
       ∀ r, r ≠ d → r ≠ 9 → s'.regs.getZ r = s.regs.getZ r := by
@@ -216,13 +216,13 @@ theorem set_facts {t : State} {r : Reg} (hr : r ≠ 31) (v : UInt64) (n : Nat)
 sequence `Sel.PMove.run` says; with `Sel.PMove.seq_run` this is a parallel move. -/
 theorem run_moves : ∀ (ms : List (Reg × Reg)) {t : State}, (∀ p ∈ ms, p.1 ≠ 31) →
     t.world.halted = false → t.regs.pc % 4 = 0 →
-    ∃ t', runA ω (ms.map fun p => mv p.1 p.2) t = some t' ∧ t'.mem = t.mem ∧
+    ∃ t', runA oracle (ms.map fun p => mv p.1 p.2) t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ t'.regs.x 31 = t.regs.x 31 ∧ t'.regs.pc % 4 = 0 ∧
       ∀ r, t'.regs.getZ r = Sel.PMove.run t.regs.getZ ms r
   | [], t, _, _, ha => ⟨t, rfl, rfl, rfl, rfl, ha, fun _ => rfl⟩
   | (d, s) :: ms, t, hd, hh, ha => by
     obtain ⟨t₁, h1, m1, w1, x1, a1, g1, o1⟩ :=
-      A64.ops_run_mv (ω := ω) (r := s) (hd (d, s) (List.mem_cons_self ..)) hh ha
+      A64.ops_run_mv (oracle := oracle) (r := s) (hd (d, s) (List.mem_cons_self ..)) hh ha
     obtain ⟨t₂, h2, m2, w2, x2, a2, g2⟩ :=
       run_moves ms (fun p hp => hd p (List.mem_cons_of_mem _ hp)) (w1 ▸ hh) a1
     have he : t₁.regs.getZ = Sel.PMove.step t.regs.getZ d s := funext fun r => by
@@ -230,7 +230,7 @@ theorem run_moves : ∀ (ms : List (Reg × Reg)) {t : State}, (∀ p ∈ ms, p.1
       · subst hr; simp only [Sel.PMove.step, ite_true]; exact g1
       · simp only [Sel.PMove.step, hr, ite_false]; exact o1 r hr
     refine ⟨t₂, ?_, m2.trans m1, w2.trans w1, x2.trans x1, a2, fun r => ?_⟩
-    · show runA ω ([mv d s] ++ ms.map fun p => mv p.1 p.2) t = some t₂
+    · show runA oracle ([mv d s] ++ ms.map fun p => mv p.1 p.2) t = some t₂
       rw [runA_append]; simp only [mv] at h1 ⊢; rw [h1]; exact h2
     · rw [g2, he]; rfl
 
@@ -239,14 +239,14 @@ end Run
 /-! ## The relation at `conv k c` -/
 
 section Match
-variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
+variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch} {symTab : String → Option UInt64} {lo N : Nat}
   {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat}
 
-theorem pc4 (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) : m.regs.pc % 4 = 0 := by
+theorem pc4 (hM : Sel.MatchAt (conv k c mb pl) P AP symTab lo N s m fn f a j) : m.regs.pc % 4 = 0 := by
   have h : m.regs.pc = _ := hM.rip
   rw [h]; exact A64.aligned_add hM.ok.1 (A64.labelOff_4 f s.pc)
 
-theorem room_fw (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) :
+theorem room_fw (hM : Sel.MatchAt (conv k c mb pl) P AP symTab lo N s m fn f a j) :
     j + fw (Sel.frameW k c fn.frame) ≤ N := by
   have hfr := Sel.calleeFn_eq hM.hfn
   have hF := hM.frames
@@ -257,14 +257,14 @@ theorem room_fw (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) :
     have := (Sel.frames_le _ _ _ _ _ _ hF).2 (by simp)
     rw [hfr] at this; exact this
 
-theorem sp16 (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) : m.regs.x 31 % 16 = 0 := by
+theorem sp16 (hM : Sel.MatchAt (conv k c mb pl) P AP symTab lo N s m fn f a j) : m.regs.x 31 % 16 = 0 := by
   have hsp : m.regs.x 31 = Sel.wa lo j := hM.sp
   have := room_fw hM; have := A64.fw_gt (Sel.frameW k c fn.frame); have htop := hM.region.top
   rw [hsp]; exact A64.wa16 hM.ok.2.1 hM.ok.2.2 (by omega)
 
 /-- A location of the running frame holds its value in its register below `k` and in its slot
 otherwise. -/
-theorem loc_val (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) {y : Nat} (hy : y < fn.frame) :
+theorem loc_val (hM : Sel.MatchAt (conv k c mb pl) P AP symTab lo N s m fn f a j) {y : Nat} (hy : y < fn.frame) :
     (if y < k + c then m.regs.x (loc k y) else Sel.word m.mem lo (j + y - c)) = s.frame y :=
   hM.locs y hy
 
@@ -273,7 +273,7 @@ end Match
 /-! ## Operands -/
 
 section Operands
-variable {ω : Oracle} {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option UInt64}
+variable {oracle : Oracle} {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch} {symTab : String → Option UInt64}
   {lo N : Nat} {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat}
 
 /-- What a slot load needs of a state `t` inside the block of a related state `m` whose frame is
@@ -291,27 +291,27 @@ structure Fetch (k c lo N j : Nat) (m t : State) : Prop extends Words lo N j m t
   regs : ∀ x, x < k + c → t.regs.getZ (loc k x) = m.regs.getZ (loc k x)
 
 /-- The fetch facts at a related state itself. -/
-theorem Fetch.self (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) :
+theorem Fetch.self (hM : Sel.MatchAt (conv k c mb pl) P AP symTab lo N s m fn f a j) :
     Fetch k c lo N j m m :=
   ⟨⟨hM.region, fun _ _ _ => rfl, rfl, hM.halted, pc4 hM⟩, fun _ _ => rfl⟩
 
 /-- The value of a register location in a state that keeps its register. -/
-theorem reg_of_keep (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) (hk : k ≤ 10 ∧ c ≤ 14)
+theorem reg_of_keep (hM : Sel.MatchAt (conv k c mb pl) P AP symTab lo N s m fn f a j) (hk : k ≤ 10 ∧ c ≤ 14)
     {t : State} {y : Nat} (hy : y < fn.frame) (hyk : y < k + c)
     (h : t.regs.getZ (loc k y) = m.regs.getZ (loc k y)) : t.regs.getZ (loc k y) = s.frame y := by
   rw [h, A64.getZ_ne (loc_ne31 hk hyk)]
   have := loc_val hM hy; simp only [hyk, ite_true] at this; exact this
 
 /-- The value of a register location in a fetching state. -/
-theorem Fetch.reg (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) (hk : k ≤ 10 ∧ c ≤ 14) {t : State}
+theorem Fetch.reg (hM : Sel.MatchAt (conv k c mb pl) P AP symTab lo N s m fn f a j) (hk : k ≤ 10 ∧ c ≤ 14) {t : State}
     (hF : Fetch k c lo N j m t) {y : Nat} (hy : y < fn.frame) (hyk : y < k + c) :
     t.regs.getZ (loc k y) = s.frame y := reg_of_keep hM hk hy hyk (hF.regs y hyk)
 
 /-- Running `ldIs` loads an immediate or a slot that is not a register location. -/
-theorem run_ldIs_loc (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j)
+theorem run_ldIs_loc (hM : Sel.MatchAt (conv k c mb pl) P AP symTab lo N s m fn f a j)
     (hsm : fn.frame < maxFrame) {t : State} (hF : Words lo N j m t) {r : Reg} (hr : r ≠ 31)
     {o : Operand} (ho : Lin.OpsBelow [o] fn.frame) (hslot : ∀ y, o = .slot y → k + c ≤ y) :
-    runA ω (ldIsC c r o) t = some (t.goto (t.regs.set r (o.eval s.frame))
+    runA oracle (ldIsC c r o) t = some (t.goto (t.regs.set r (o.eval s.frame))
       (t.regs.pc + UInt64.ofNat (4 * (ldIsC c r o).length))) := by
   cases o with
   | imm w => exact A64.run_immIs hr w hF.halted hF.pc
@@ -329,11 +329,11 @@ theorem run_ldIs_loc (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a 
 
 /-- Running `ldTo` loads an operand into register `r`, which for a register location is a copy
 or nothing. -/
-theorem run_ldTo (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) (hk : k ≤ 10 ∧ c ≤ 14)
+theorem run_ldTo (hM : Sel.MatchAt (conv k c mb pl) P AP symTab lo N s m fn f a j) (hk : k ≤ 10 ∧ c ≤ 14)
     (hsm : fn.frame < maxFrame) {t : State} (hF : Words lo N j m t) {r : Reg} (hr : r ≠ 31)
     {o : Operand} (ho : Lin.OpsBelow [o] fn.frame)
     (hK : ∀ y, o = .slot y → y < k + c → t.regs.getZ (loc k y) = m.regs.getZ (loc k y)) :
-    ∃ t', runA ω (ldTo k c r o) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', runA oracle (ldTo k c r o) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       t'.regs.x 31 = t.regs.x 31 ∧ t'.regs.pc % 4 = 0 ∧ t'.regs.getZ r = o.eval s.frame ∧
       ∀ r', r' ≠ r → t'.regs.getZ r' = t.regs.getZ r' := by
   by_cases hreg : ∃ y, o = .slot y ∧ y < k + c
@@ -346,7 +346,7 @@ theorem run_ldTo (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) (
         fun _ _ => rfl⟩
     · have e : ldTo k c r (.slot y) = [mv r (loc k y)] := by simp [ldTo, hyk, he]
       rw [e]
-      obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := A64.ops_run_mv (ω := ω) (r := loc k y) hr
+      obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := A64.ops_run_mv (oracle := oracle) (r := loc k y) hr
         hF.halted hF.pc
       exact ⟨t', h1, h2, h3, h4, h5, by rw [h6, reg_of_keep hM hk hy hyk (hK y rfl hyk)]; rfl, h7⟩
   · have e : ldTo k c r o = ldIsC c r o := by
@@ -359,11 +359,11 @@ theorem run_ldTo (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) (
 
 /-- Running the code of `src` puts an operand into some register, and an operand in a register
 location needs no code. -/
-theorem run_src (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) (hk : k ≤ 10 ∧ c ≤ 14)
+theorem run_src (hM : Sel.MatchAt (conv k c mb pl) P AP symTab lo N s m fn f a j) (hk : k ≤ 10 ∧ c ≤ 14)
     (hsm : fn.frame < maxFrame) {t : State} (hF : Words lo N j m t) {r : Reg} (hr : r ≠ 31)
     {o : Operand} (ho : Lin.OpsBelow [o] fn.frame)
     (hK : ∀ y, o = .slot y → y < k + c → t.regs.getZ (loc k y) = m.regs.getZ (loc k y)) :
-    ∃ t', runA ω (src k c r o).1 t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', runA oracle (src k c r o).1 t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       t'.regs.x 31 = t.regs.x 31 ∧ t'.regs.pc % 4 = 0 ∧ t'.regs.getZ (src k c r o).2 = o.eval s.frame ∧
       ∀ r', r' ≠ r → t'.regs.getZ r' = t.regs.getZ r' := by
   by_cases hreg : ∃ y, o = .slot y ∧ y < k + c
@@ -514,7 +514,7 @@ theorem cnt_store (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (w : Flat.Width) (a :
 /-! ## The laws (`Sel.Ops.Laws`) -/
 
 section Laws
-variable {ω : Oracle}
+variable {oracle : Oracle}
 
 theorem binR_plain {d : Reg} (hd : A64.DstOk d) (n m : Reg) (op : BinOp) :
     ∀ i ∈ binR d n m op, plain i = true := by
@@ -553,15 +553,15 @@ theorem run_ldW_reg (w : Flat.Width) {A : A64.Addr} (hA : A.base ≠ 31) {t : St
     {ad : UInt64} (hd : d ≠ 31) (hR : Sel.DataRel Dm M t.mem h) (hDM : Dm.toNat + M ≤ 2 ^ 47)
     (hb : ad.toNat + w.bytes ≤ M) (hv : A.ea t.regs (size w) = Dm + ad) (hh : t.world.halted = false)
     (ha : t.regs.pc % 4 = 0) :
-    ∃ t' : State, runA ω [.ldr (size w) d A] t = some t' ∧ t'.mem = t.mem ∧
+    ∃ t' : State, runA oracle [.ldr (size w) d A] t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ t'.regs.x 31 = t.regs.x 31 ∧ t'.regs.pc % 4 = 0 ∧
       t'.regs.getZ d = h.load w ad ∧ ∀ r, r ≠ d → t'.regs.getZ r = t.regs.getZ r := by
   have hld := Sel.readWord_data hR (by omega) w ad hb
   have hd' : ¬ d = 31#5 := hd
   have hd'' : ¬ (31#5 : Reg) = d := fun e => hd e.symm
-  have e : A64.exec (linux.trap ω) (.ldr (size w) d A) 4 t =
+  have e : A64.exec (linux.trap oracle) (.ldr (size w) d A) 4 t =
       some (t.goto (t.regs.setZ d (h.load w ad)) (t.regs.pc + 4)) := by
-    rw [A64.exec_ldrA (trap := linux.trap ω) hA ha, hv, A64.size_bytes, hld]; rfl
+    rw [A64.exec_ldrA (trap := linux.trap oracle) hA ha, hv, A64.size_bytes, hld]; rfl
   exact ⟨t.goto (t.regs.setZ d (h.load w ad)) (t.regs.pc + 4), by rw [runA_cons hh rfl e]; rfl,
     rfl, rfl, by simp [hd''], A64.aligned_add4 ha,
     by simp [hd'], fun r hr => by simp [hd', hr]⟩
@@ -572,14 +572,14 @@ theorem run_stW_reg (w : Flat.Width) {A : A64.Addr} (hA : A.base ≠ 31) {t : St
     {ad v : UInt64} (hR : Sel.DataRel Dm M t.mem h) (hDM : Dm.toNat + M ≤ 2 ^ 47)
     (hb : ad.toNat + w.bytes ≤ M) (hv : A.ea t.regs (size w) = Dm + ad) (hv' : t.regs.getZ r = v)
     (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
-    ∃ t' : State, runA ω [.str (size w) r A] t = some t' ∧
+    ∃ t' : State, runA oracle [.str (size w) r A] t = some t' ∧
       Sel.DataRel Dm M t'.mem (h.store w ad v) ∧ Memory.Frame t.mem t'.mem ∧
       (∀ y, ¬ Memory.InRange (Dm + ad) w.bytes y → t'.mem.bytes y = t.mem.bytes y) ∧
       t'.world = t.world ∧ t'.regs.x 31 = t.regs.x 31 ∧ t'.regs.x = t.regs.x := by
   obtain ⟨mem', hwr, hR', hF, hout⟩ := Sel.writeWord_data hR (by omega) w ad v hb
-  have e : A64.exec (linux.trap ω) (.str (size w) r A) 4 t =
+  have e : A64.exec (linux.trap oracle) (.str (size w) r A) 4 t =
       some { t.goto t.regs (t.regs.pc + 4) with mem := mem' } := by
-    rw [A64.exec_strA (trap := linux.trap ω) hA ha, hv, A64.size_bytes, hv', hwr]
+    rw [A64.exec_strA (trap := linux.trap oracle) hA ha, hv, A64.size_bytes, hv', hwr]
     rfl
   exact ⟨{ t.goto t.regs (t.regs.pc + 4) with mem := mem' }, by rw [runA_cons hh rfl e]; rfl,
     hR', hF, hout, rfl, rfl, rfl⟩
@@ -608,7 +608,7 @@ theorem binImm_spec {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr}
 /-- `add`/`sub` of an immediate below 4096 sets `d` to `n op w` and changes no other register. -/
 theorem run_binImm {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr} (hc : binImm op d n w = some c)
     {t : State} (hd : d ≠ 31) (hn : n ≠ 31) (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
-    ∃ t', runA ω c t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧ t'.regs.x 31 = t.regs.x 31 ∧
+    ∃ t', runA oracle c t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧ t'.regs.x 31 = t.regs.x 31 ∧
       t'.regs.pc % 4 = 0 ∧ t'.regs.getZ d = op.eval (t.regs.getZ n) w ∧
       ∀ r, r ≠ d → t'.regs.getZ r = t.regs.getZ r := by
   obtain ⟨hw, ⟨sub, hop, rfl⟩ | ⟨q, hc1, hc2, hop, rfl⟩⟩ := binImm_spec hc
@@ -629,7 +629,7 @@ theorem run_binImm {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr} (hc : 
     simp only [Bool.false_eq_true, ite_false, BitVec.toNat_ofNat]
     rw [Nat.mod_eq_of_lt hw]; simp
   let v := (A64.addSub true sub (t.regs.x n) w).1
-  have e : A64.exec (linux.trap ω) (.addImm true sub false d n (BitVec.ofNat 12 w.toNat) false) 4 t =
+  have e : A64.exec (linux.trap oracle) (.addImm true sub false d n (BitVec.ofNat 12 w.toNat) false) 4 t =
       some (t.goto (t.regs.set d v) (t.regs.pc + 4)) := by
     simp only [A64.exec, ha]; rw [hv]; rfl
   have hd'' : ¬ (31#5 : Reg) = d := fun e => hd' e.symm
@@ -679,19 +679,19 @@ theorem dst_ne {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (x : Nat) : (if x < k + 
 
 /-- An instruction that `plain` accepts falls through and keeps `sp`, which is all the convention
 asks of it. -/
-theorem straightC {k c : Nat} {ω : Oracle} {i : Instr} (hp : plain i = true) :
-    Sel.StraightC (conv k c mb pl) linux ω i :=
+theorem straightC {k c : Nat} {oracle : Oracle} {i : Instr} (hp : plain i = true) :
+    Sel.StraightC (conv k c mb pl) linux oracle i :=
   ⟨straight_all (is := [i]) (by simpa using hp) i List.mem_cons_self, fun _ _ _ _ _ => trivial,
     fun _ _ h => by
       show (if pl.keepsRa then _ else 0) = (if pl.keepsRa then _ else 0)
       rw [A64.plain_x30 (n := Sel.ilen (A := arch) i) hp h]⟩
 
-theorem straightC_all {k c : Nat} {ω : Oracle} {is : List Instr} (h : ∀ i ∈ is, plain i = true) :
-    ∀ i ∈ is, Sel.StraightC (conv k c mb pl) linux ω i :=
+theorem straightC_all {k c : Nat} {oracle : Oracle} {is : List Instr} (h : ∀ i ∈ is, plain i = true) :
+    ∀ i ∈ is, Sel.StraightC (conv k c mb pl) linux oracle i :=
   fun i hi => straightC (h i hi)
 
 /-- A Linux system call writes only `x0`. -/
-theorem trap_regs {ω : Oracle} {t t' : State} (h : linux.trap ω t = some t') :
+theorem trap_regs {oracle : Oracle} {t t' : State} (h : linux.trap oracle t = some t') :
     ∃ v, t'.regs = t.regs.set 0 v := by
   unfold Abi.trap at h
   split at h
@@ -699,11 +699,11 @@ theorem trap_regs {ω : Oracle} {t t' : State} (h : linux.trap ω t = some t') :
     exact ⟨_, rfl⟩
   · cases h
 
-theorem straightC_svc {k c : Nat} {ω : Oracle} : Sel.StraightC (conv k c mb pl) linux ω (.svc 0) :=
+theorem straightC_svc {k c : Nat} {oracle : Oracle} : Sel.StraightC (conv k c mb pl) linux oracle (.svc 0) :=
   ⟨A64.straight_svc 0, fun _ _ _ _ _ => trivial, fun s s' h => by
     show (if pl.keepsRa then s'.regs.x 30 else 0) = (if pl.keepsRa then s.regs.x 30 else 0)
     congr 1
-    change A64.exec (linux.trap ω) (.svc 0) (Sel.ilen (A := arch) (.svc 0)) s = some s' at h
+    change A64.exec (linux.trap oracle) (.svc 0) (Sel.ilen (A := arch) (.svc 0)) s = some s' at h
     rw [A64.ilen_valid rfl] at h
     by_cases ha : s.regs.pc % 4 = 0
     · simp only [A64.exec, ha, ne_eq, not_true_eq_false, ite_false] at h
@@ -802,29 +802,29 @@ theorem selOps_laws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     exact run_src hM hk hsm ⟨hm ▸ hM.region, fun _ _ _ => by rw [hm], hsp, hh, ha⟩ hr.1 ho hK
   run_bin op d n m _ x y hd hnm hx hy hh ha := by
-    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := binR_correct (ω := ‹_›) op hd.1 hnm.1 hnm.2
+    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := binR_correct (oracle := ‹_›) op hd.1 hnm.1 hnm.2
       hx hy hh ha
     exact ⟨t', h1, h5, h6, h4, by show t'.regs.pc % 4 = 0; rw [h3]
                                   exact A64.aligned_add ha (Nat.mul_mod_right 4 _), h2,
       fun z hz hzd _ => h7 _ hzd (loc_ne hk hz (by decide))⟩
   binKill_add := rfl
   kill_bin _ _ _ h := by cases h
-  run_st {ω _ _ _ lo _ _ m fn _ _ j t x r _} hM hok hr hkx hx hsp hh ha hw := by
+  run_st {oracle _ _ _ lo _ _ m fn _ _ j t x r _} hM hok hr hkx hx hsp hh ha hw := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have e : stTo k c x r = stIs (x - c) r := by simp [stTo, show ¬ x < k + c by simpa using hkx]
     have hsp' : t.regs.x 31 = m.regs.x 31 := hsp
     have hkx' : k + c ≤ x := by simpa using hkx
-    obtain ⟨t', h1, h2, h3, -, h5⟩ := A64.run_stIs (ω := ω) (x := x - c) (hsp'.trans hM.sp)
+    obtain ⟨t', h1, h2, h3, -, h5⟩ := A64.run_stIs (oracle := oracle) (x := x - c) (hsp'.trans hM.sp)
       (by rw [hsp']; exact sp16 hM) (by omega) hr hh ha
       (by rw [show j + (x - c) = j + x - c by omega]; exact hw)
-    refine ⟨t', by show runA ω (stTo k c x r) t = _; rw [e]; exact h1, h2, h3, h5 31 (by decide),
+    refine ⟨t', by show runA oracle (stTo k c x r) t = _; rw [e]; exact h1, h2, h3, h5 31 (by decide),
       fun z hz => ?_⟩
     show t'.regs.getZ (loc k z) = t.regs.getZ (loc k z)
     unfold Regs.getZ
     rw [h5 _ (loc_ne hk hz (by decide))]
-  run_stReg {ω t x r} hx _ hh ha := by
+  run_stReg {oracle t x r} hx _ hh ha := by
     have hx' : x < k + c := hx
-    show ∃ t', runA ω (stTo k c x r) t = some t' ∧ _
+    show ∃ t', runA oracle (stTo k c x r) t = some t' ∧ _
     by_cases he : loc k x = r
     · have e : stTo k c x r = [] := by subst he; simp [stTo, hx']
       rw [e]
@@ -832,7 +832,7 @@ theorem selOps_laws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
         fun _ _ => rfl⟩
     · have e : stTo k c x r = [mv (loc k x) r] := by simp [stTo, hx', beq_false_of_ne he]
       rw [e]
-      obtain ⟨t', h1, h2, h3, h4, -, h6, h7⟩ := A64.ops_run_mv (ω := ω) (r := r)
+      obtain ⟨t', h1, h2, h3, h4, -, h6, h7⟩ := A64.ops_run_mv (oracle := oracle) (r := r)
         (loc_ne31 hk hx') hh ha
       exact ⟨t', h1, h2, h3, h4, h6, h7⟩
   bin_add := rfl
@@ -844,9 +844,9 @@ theorem selOps_laws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
     obtain ⟨-, ⟨-, -, rfl⟩ | ⟨-, -, -, -, rfl⟩⟩ := binImm_spec hc
     · exact Nat.one_pos
     · exact Nat.two_pos
-  run_binI {ω} op d n w c t x hc hd hn hx hh ha := by
+  run_binI {oracle} op d n w c t x hc hd hn hx hh ha := by
     obtain ⟨a, rfl⟩ := hn
-    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_binImm (ω := ω) hc hd.1 (src16_ne31 hk a) hh ha
+    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_binImm (oracle := oracle) hc hd.1 (src16_ne31 hk a) hh ha
     exact ⟨t', h1, h2, h3, h4, h5, h6.trans (by rw [← hx]; rfl), fun z _ hzd _ => h7 _ hzd⟩
 
 /-- The index register of an access is `x16` or a location's. -/
@@ -926,7 +926,7 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
   sel_store := sel_store k c
   cnt_load := cnt_load k c
   cnt_store := cnt_store k c
-  run_memX {ω P AP σ lo N s m fn f a j o off Dm L is code} hM hok ho hDm hr hen := by
+  run_memX {oracle P AP symTab lo N s m fn f a j o off Dm L is code} hM hok ho hDm hr hen := by
     rw [Sel.Conv.base_of hDm]
     simp only [conv, ite_true]
     rw [UInt64.add_comm Dm, UInt64.sub_add_cancel]
@@ -949,7 +949,7 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
     | true =>
       obtain ⟨is', rfl, hr'⟩ := A64.resolveAt_ops_append (L := (memIx k c o off).1) hr
       rw [hO.resolveAt_op] at hr'; cases hr'
-      obtain ⟨t, h1, h2, h3, h4, h5, h6, h7, h8⟩ := hO.run_ix (ω := ω) hM hok ho (ixOff off)
+      obtain ⟨t, h1, h2, h3, h4, h5, h6, h7, h8⟩ := hO.run_ix (oracle := oracle) hM hok ho (ixOff off)
       refine ⟨_, t, rfl, by simp [selOps, memX, A64.ops]; rfl, ?_, ?_, h3, h4, h5, h6, ?_, h8⟩
       · rw [memIx_eq (mb := ⟨true, jb, ab⟩) (pl := pl)]; exact h2
       · rw [memIx_eq (mb := ⟨true, jb, ab⟩) (pl := pl)]; exact h1
@@ -977,8 +977,8 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
   straight_stW _ w r _ _ := straightC_all (fun i hi => by
     rw [List.mem_singleton.1 hi]; rfl)
   stW_pos _ _ _ _ := Nat.one_pos
-  run_ldW {ω} w x o off t _ _ _ _ hR hDM hb hv hh ha := by
-    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_ldW_reg (ω := ω) w (memAd_base hk mb w o off)
+  run_ldW {oracle} w x o off t _ _ _ _ hR hDM hb hv hh ha := by
+    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_ldW_reg (oracle := oracle) w (memAd_base hk mb w o off)
       (d := (selOps k c mb pl).dst (k + c) x) (dst_ne hk x) hR hDM hb
       (by rw [memAd_ea (pl := pl) hk]; exact hv) hh ha
     exact ⟨t', h1, h2, h3, h4, h5, h6, fun z _ hz => h7 _ hz⟩
@@ -986,15 +986,15 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
     obtain ⟨-, rfl⟩ := stImm_spec hc
     exact straightC_all (by simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes])
   stI_pos _ _ _ _ c hc := by obtain ⟨-, rfl⟩ := stImm_spec hc; exact Nat.one_pos
-  run_stI {ω} w v o off c t _ _ _ _ hc hR hDM hb hv hh ha := by
+  run_stI {oracle} w v o off c t _ _ _ _ hc hR hDM hb hv hh ha := by
     obtain ⟨rfl, rfl⟩ := stImm_spec hc
-    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_stW_reg (ω := ω) (r := 31) (v := 0) w
+    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_stW_reg (oracle := oracle) (r := 31) (v := 0) w
       (memAd_base hk mb w o off) hR hDM hb (by rw [memAd_ea (pl := pl) hk]; exact hv)
       (by simp [Regs.getZ]) hh ha
     exact ⟨t', h1, h2, h3, h4, h5, h6, fun z _ => by
       show t'.regs.getZ _ = t.regs.getZ _; simp only [Regs.getZ, h7]⟩
-  run_stW {ω} w o off b t _ _ _ _ _ hR hDM hb hv hv' hh ha := by
-    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_stW_reg (ω := ω) w (memAd_base hk mb w o off)
+  run_stW {oracle} w o off b t _ _ _ _ _ hR hDM hb hv hv' hh ha := by
+    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_stW_reg (oracle := oracle) w (memAd_base hk mb w o off)
       hR hDM hb (by rw [memAd_ea (pl := pl) hk]; exact hv) hv' hh ha
     exact ⟨t', h1, h2, h3, h4, h5, h6, fun z _ => by
       show t'.regs.getZ _ = t.regs.getZ _; simp only [Regs.getZ, h7]⟩
@@ -1050,14 +1050,14 @@ location register. -/
 theorem sysCall {k c : Nat} (_hk : k ≤ 10 ∧ c ≤ 14) :
     (selOps k c mb).SysCall linux (conv k c mb) (selector k c mb lvo {} ms Ps) linuxRegs :=
   Sel.Ops.SysCall.one A64.asm_laws A64.laws (i := .svc 0) rfl (fun _ _ => rfl) rfl rfl (fun _ _ => rfl)
-    (fun _ => straightC_svc) fun ω (t : State) (t' : State) ha h => by
+    (fun _ => straightC_svc) fun oracle (t : State) (t' : State) ha h => by
     obtain ⟨v, hv⟩ := trap_regs h
     have ha' : t.regs.pc % 4 = 0 := ha
     refine ⟨t'.goto t'.regs (t.regs.pc + 4), ?_, rfl, rfl,
       by show (t'.goto t'.regs (t.regs.pc + 4)).regs.getZ 0 = t'.regs.getZ 0; simp,
       by show (t'.goto t'.regs (t.regs.pc + 4)).regs.pc % 4 = 0; simpa using A64.aligned_add4 ha',
       fun x hx hS => ?_⟩
-    · show A64.exec (linux.trap ω) (.svc 0) (Sel.ilen (A := arch) (.svc 0)) t = _
+    · show A64.exec (linux.trap oracle) (.svc 0) (Sel.ilen (A := arch) (.svc 0)) t = _
       rw [A64.ilen_valid rfl]; simp [A64.exec, ha']; erw [h]; rfl
     have h0 : loc k x ≠ 0 := fun e => hS (by show loc k x ∈ [(8 : Reg), 0, 1, 2, 0]; rw [e]; simp)
     show (t'.goto t'.regs (t.regs.pc + 4)).regs.getZ (loc k x) = t.regs.getZ (loc k x)
@@ -1108,12 +1108,12 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (hpl : PlatOk pl) :
     A64.immIs_plain (by decide) _⟩, A64.immIs_plain (by decide) _⟩)
   straight_rdFix _ x := straightC_all (List.forall_mem_append.2 ⟨A64.ldIs_plain (by decide) _, by
     simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, A64.zw]⟩)
-  run_rdPre {ω _ _ _ lo N _ m fn _ _ j t x _} hM hok hkx hx hm hsp hh hOk hwz := by
+  run_rdPre {oracle _ _ _ lo N _ m fn _ _ j t x _} hM hok hkx hx hm hsp hh hOk hwz := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have hsp' : t.regs.x 31 = m.regs.x 31 := hsp
     have hkx' : k + c ≤ x := by simpa using hkx
     have e : j + (x - c) = j + x - c := by omega
-    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := A64.ops_run_rdPre (ω := ω) (x := x - c)
+    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := A64.ops_run_rdPre (oracle := oracle) (x := x - c)
       (hsp'.trans hM.sp) (by rw [hsp']; exact sp16 hM) (by omega) hh hOk (by rw [hm, e]; exact hwz)
     rw [e] at h7
     refine ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9, fun z hz hS => ?_⟩
@@ -1122,13 +1122,13 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (hpl : PlatOk pl) :
     show t'.regs.getZ (loc k z) = t.regs.getZ (loc k z)
     unfold Regs.getZ
     rw [h10 _ (loc_ne hk hz (by decide)) (hS' 1 (by simp)) (hS' 2 (by simp)) (hS' 8 (by simp))]
-  run_rdFix {ω _ _ _ lo N _ m fn _ _ j t x} hM hok hkx hx hR hsp hh hOk := by
+  run_rdFix {oracle _ _ _ lo N _ m fn _ _ j t x} hM hok hkx hx hR hsp hh hOk := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have hsp' : t.regs.x 31 = m.regs.x 31 := hsp
     have hkx' : k + c ≤ x := by simpa using hkx
     have := room_fw hM; have := A64.fw_gt (Sel.frameW k c fn.frame)
     have := Sel.slot_lt_frameW hx hkx'
-    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := A64.ops_run_rdFix (ω := ω) (x := x - c)
+    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := A64.ops_run_rdFix (oracle := oracle) (x := x - c)
       (hsp'.trans hM.sp) (by rw [hsp']; exact sp16 hM) (by unfold maxFrame at hsm; omega)
       (by omega) hR hh hOk
     rw [show j + (x - c) = j + x - c by omega] at h6
@@ -1245,11 +1245,11 @@ theorem cond_br {swap : Bool} {op : BinOp} {cc : A64.Cond} (h : brCond swap op =
 
 /-- A `b.cond` on the opposite of the condition of a comparison, after a `cmp` of `x` with `y`,
 falls through when the comparison holds and reaches its label otherwise. -/
-theorem brRun_bcond {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {swap : Bool} {op : BinOp}
+theorem brRun_bcond {k c : Nat} {mb : Sel.Flags} {oracle : Oracle} {swap : Bool} {op : BinOp}
     {cnd : A64.Cond} (hcc : brCond swap op = some cnd) {t : State} {x y : UInt64}
     (ha : t.regs.pc % 4 = 0) (hfl : t.regs.flags = (A64.addSub true true x y).2) (r : Reg)
     (o : Operand) :
-    (selOps k c mb pl).BrStep (conv k c mb pl) linux ω
+    (selOps k c mb pl).BrStep (conv k c mb pl) linux oracle
       (fun l => .fix .cond19 (.bcond ((brCond swap op).getD .eq).invert 0) (.label l))
       (Sel.cmpVal swap op x y) t := by
   intro ρ p q l i e hri hρ hei hpc
@@ -1260,7 +1260,7 @@ theorem brRun_bcond {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {swap : Bool} {op
   obtain ⟨hcv, hbr⟩ := cond_br hcc x y
   have hp : t.regs.pc = p := hpc
   refine ⟨t.goto t.regs (if cnd.invert.holds t.regs.flags then t.regs.pc + (A64.sext imm <<< 2)
-    else t.regs.pc + 4), A64.exec_bcond (trap := linux.trap ω) (n := (A64.bytes (.bcond cnd.invert imm)).length) ha _ _,
+    else t.regs.pc + 4), A64.exec_bcond (trap := linux.trap oracle) (n := (A64.bytes (.bcond cnd.invert imm)).length) ha _ _,
     rfl, rfl, rfl, fun _ => rfl, fun _ _ => trivial, ?_, fun hv => ?_⟩
   · show (if _ then _ else _) = _
     rw [holds_invert _ hbr, hfl, hcv, hp, hreach, A64.bytes_length]
@@ -1294,50 +1294,50 @@ theorem brOps_laws {k c : Nat} {mb : Sel.Flags} :
     exact straightC_all (fun i hi => by
         obtain rfl := List.mem_singleton.1 hi
         simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, A64.zw])
-  run_cmpI {ω swap op r w c t} h hr hh ha := by
+  run_cmpI {oracle swap op r w c t} h hr hh ha := by
     simp only [brOps, Option.ite_none_right_eq_some, Option.map_eq_some_iff] at h
     obtain ⟨hw, cnd, hcc, rfl⟩ := h
     have hv : (BitVec.ofNat 12 w.toNat).toNat.toUInt64 <<< (if false = true then 12 else 0) = w := by
       simp only [Bool.false_eq_true, ite_false, BitVec.toNat_ofNat]
       rw [Nat.mod_eq_of_lt hw]; simp
-    have e : A64.exec (linux.trap ω) (.addImm true true true 31 r (BitVec.ofNat 12 w.toNat) false) 4 t =
+    have e : A64.exec (linux.trap oracle) (.addImm true true true 31 r (BitVec.ofNat 12 w.toNat) false) 4 t =
         some (State.goto t { t.regs with flags := (A64.addSub true true (t.regs.x r) w).2 }
           (t.regs.pc + 4)) := by
       simp only [A64.exec, show t.regs.pc % 4 = 0 from ha]; rw [hv]; simp [Regs.setZ]
-    refine ⟨_, (runA_cons hh rfl e).trans (A64.runA_nil ω _), rfl, rfl, A64.aligned_add4 ha,
+    refine ⟨_, (runA_cons hh rfl e).trans (A64.runA_nil oracle _), rfl, rfl, A64.aligned_add4 ha,
       fun _ _ => rfl, ?_⟩
     rw [show (selOps k c mb pl).get t.regs r = t.regs.x r from A64.getZ_ne hr.1]
     exact Sel.Ops.BrStep.run A64.laws (brRun_bcond hcc (A64.aligned_add4 ha) rfl r (.imm w))
-  run_cmpR {ω swap op r o c t} h _ hh ha _ := by
+  run_cmpR {oracle swap op r o c t} h _ hh ha _ := by
     simp only [brOps, Option.map_eq_some_iff] at h
     obtain ⟨cnd, hcc, rfl⟩ := h
-    have e : A64.exec (linux.trap ω) (.addReg true true true 31 r (src k c 17 o).2) 4 t =
+    have e : A64.exec (linux.trap oracle) (.addReg true true true 31 r (src k c 17 o).2) 4 t =
         some (State.goto t { t.regs with flags := (A64.addSub true true (t.regs.getZ r)
           (t.regs.getZ (src k c 17 o).2)).2 } (t.regs.pc + 4)) := by
       simp only [A64.exec, show t.regs.pc % 4 = 0 from ha]; rfl
-    exact ⟨_, (runA_cons hh rfl e).trans (A64.runA_nil ω _), rfl, rfl, A64.aligned_add4 ha,
+    exact ⟨_, (runA_cons hh rfl e).trans (A64.runA_nil oracle _), rfl, rfl, A64.aligned_add4 ha,
       fun _ _ => rfl, Sel.Ops.BrStep.run A64.laws (brRun_bcond (x := t.regs.getZ r)
         (y := t.regs.getZ (src k c 17 o).2) hcc (A64.aligned_add4 ha) rfl r o)⟩
-  run_jmp {ω t} ha := by
+  run_jmp {oracle t} ha := by
     intro ρ p q l i e hri hρ hei hpc
     obtain ⟨T, imm, hT, rfl, hreach⟩ := A64.resolve_b hri
     rw [hρ] at hT; cases hT
     obtain ⟨-, rfl⟩ := A64.isa_encode hei
     have hp : t.regs.pc = p := hpc
-    refine ⟨State.goto t t.regs (t.regs.pc + (A64.sext imm <<< 2)), A64.exec_b (trap := linux.trap ω) (n := (A64.bytes (.b false imm)).length) ha _,
+    refine ⟨State.goto t t.regs (t.regs.pc + (A64.sext imm <<< 2)), A64.exec_b (trap := linux.trap oracle) (n := (A64.bytes (.b false imm)).length) ha _,
       rfl, rfl, rfl, fun _ => rfl, fun _ _ => trivial, ?_, nofun⟩
     show _ + _ = _
     rw [hp, hreach]; rfl
 
 section Jumps
-variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
+variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {symTab : String → Option UInt64} {lo N : Nat}
 
 /-- The `jz o l` case, whose block puts the operand into some register and branches with
 `cbz`. -/
 theorem simJz (hsel : select k c P mb pl = .ok A) (hwf : P.Wf) :
-    Sel.StepOkAt linux (conv k c mb pl) P A σ lo N (Live.flex P) (fun i pc fn ins => instrs k c mb lvo P i pc fn ins pl)
+    Sel.StepOkAt linux (conv k c mb pl) P A symTab lo N (Live.flex P) (fun i pc fn ins => instrs k c mb lvo P i pc fn ins pl)
       fun i => ∃ c l, i = .jz c l := by
-  intro ω κ s s' (m : State) cy fn f a j ins _ hM hi ⟨o, l, hx⟩ hs
+  intro oracle costModel s s' (m : State) cy fn f a j ins _ hM hi ⟨o, l, hx⟩ hs
   subst hx
   by_cases hj : (mb.jumps && Sel.jumpSilent fn.code s.pc l) = true
   · exact (brOps_laws (k := k) (c := c)).silent A64.asm_laws (select_ok hsel) _ hM hi
@@ -1366,10 +1366,10 @@ theorem simJz (hsel : select k c P mb pl = .ok A) (hwf : P.Wf) :
   obtain ⟨e, es, he3, -, rfl⟩ := Asm.encodeAll_cons_inv he₂
   obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hcode
   have hrip : m.regs.pc = _ := hM.rip
-  obtain ⟨t1, h1, hm1, hw1, hsp1, ha1, hv1, hk1⟩ := run_src (ω := ω) hM hk hsm
+  obtain ⟨t1, h1, hm1, hw1, hsp1, ha1, hv1, hk1⟩ := run_src (oracle := oracle) hM hk hsm
     (Fetch.self hM).toWords (r := 16) (by decide) ho (fun _ _ _ => rfl)
   obtain ⟨hrun, hF, -, hpc1, hall⟩ := Sel.run_straight (A := arch) (abi := linux) A64.laws cy hM.wx he₁
-    (by rw [hM.rip]; exact hc₁) (straight_all (ω := ω) (src_plain k c (r := 16) (by decide) o)) h1
+    (by rw [hM.rip]; exact hc₁) (straight_all (oracle := oracle) (src_plain k c (r := 16) (by decide) o)) h1
   have hlen := A64.encodeAll_length he₁
   have hpc1' : t1.regs.pc = a + UInt64.ofNat (f.labelOff s.pc) + UInt64.ofNat (4 * (src k c 16 o).1.length) := by
     have hpc1x : t1.regs.pc = m.regs.pc + UInt64.ofNat c₁.length := hpc1
@@ -1382,7 +1382,7 @@ theorem simJz (hsel : select k c P mb pl = .ok A) (hwf : P.Wf) :
       rw [A64.seqSize_eq]; erw [List.length_append, List.length_map]; rfl
     rw [Sel.labelOff_succ f hC.blk, hseq, show (4 : UInt64) = UInt64.ofNat 4 from rfl,
       UInt64.add_assoc, UInt64.add_assoc, ← UInt64.ofNat_add, ← UInt64.ofNat_add]
-  have hx : A64.exec (linux.trap ω) (.cbz true false (src k c 16 o).2 imm) 4 t1 = some (t1.goto t1.regs
+  have hx : A64.exec (linux.trap oracle) (.cbz true false (src k c 16 o).2 imm) 4 t1 = some (t1.goto t1.regs
       (a + UInt64.ofNat (f.labelOff (if o.eval s.frame = 0 then l else s.pc + 1)))) := by
     simp only [A64.exec, ha1, ne_eq, not_true_eq_false, ite_false, hv1]
     rw [hpc1', hreach, hnext]

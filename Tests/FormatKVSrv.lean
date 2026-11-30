@@ -542,7 +542,7 @@ set_option mp.autoSpec false in
 input and with 1 at a malformed request. Its contract keeps the bounds `SrvInv` and is one step of
 the protocol, `StepSpec`. -/
 mp def srvStep (r : &mut Srv) requires SrvInv r
-    ensures SrvInv r' ∧ StepSpec (fmtAnswer reqFmt respFmt kvServe) ω history (view r) events
+    ensures SrvInv r' ∧ StepSpec (fmtAnswer reqFmt respFmt kvServe) oracle history (view r) events
       exited (view r') : Unit := do
   if r.eof == 0 then fill (&mut r.inb) (&mut r.inLen) (&mut r.eof)
   else if r.pos == r.inLen then
@@ -581,7 +581,7 @@ mp prove srvStep.safe := by
 
 #guard_msgs (drop info) in
 mp prove srvStep.spec := by
-  intro ω r; mp_history; rename_i hinv
+  intro oracle r; mp_history; rename_i hinv
   vcgen [srvStep]
   all_goals subst_vars
   case vc1 heof =>
@@ -639,7 +639,7 @@ mp prove srvStep.spec := by
 -- From a halted world the contract of `fill`, which is about events, says nothing of the
 -- buffer, so the bounds are proved with `fill` unfolded and the contract of the handler.
 mp prove srvStep.halt := by
-  intro ω r
+  intro oracle r
   have hpre := handle_pre (r := r)
   vcgen [srvStep, fill]
   all_goals

@@ -34,7 +34,7 @@ error: the kernel rejected the generated theorem `Millipede.Tests.FailedDefs.fSt
 error: (kernel) declaration type mismatch, 'Millipede.Tests.FailedDefs.fStep.exp_denoteM' has type
   true = true
 but it is expected to have type
-  ∀ (ω : Oracle) (s : UInt64), Exp.denoteM ω fStep.exp (Env.cons s Env.nil) = fStep ω s
+  ∀ (oracle : Oracle) (s : UInt64), Exp.denoteM oracle fStep.exp (Env.cons s Env.nil) = fStep oracle s
 -/
 #guard_msgs in
 set_option mp.selftest.badProof "exp_denoteM" in
@@ -73,7 +73,7 @@ error: the kernel rejected the generated theorem `Millipede.Tests.FailedDefs.g.s
 error: (kernel) declaration type mismatch, 'Millipede.Tests.FailedDefs.g.safe' has type
   true = true
 but it is expected to have type
-  ∀ (ω : Oracle) (w : World) (x : UInt64), ↑x < 5 → Exp.safeWf ω FEnv.nil g.exp (Env.cons x Env.nil) w
+  ∀ (oracle : Oracle) (w : World) (x : UInt64), ↑x < 5 → Exp.safeWf oracle FEnv.nil g.exp (Env.cons x Env.nil) w
 -/
 #guard_msgs in
 set_option mp.selftest.badProof "safe" in

@@ -210,13 +210,13 @@ reported at the invariant, with the components of the state named after the sour
 
 A contract may say which calls a function makes. In the `ensures` of a function that makes calls,
 `history` is the list of events before the call, `events` the events that the call appends, and
-`exited` whether the call ends by `exit`. The oracle is `ω`, and the answer to a call `c` made
-after the events `pre` of this call is `ω.answer (history ++ pre) c`. In the following function
+`exited` whether the call ends by `exit`. The oracle is `oracle`, and the answer to a call `c` made
+after the events `pre` of this call is `oracle.answer (history ++ pre) c`. In the following function
 the contract says that the call writes the greeting once, with the answer the oracle gives at
 that point, and does not exit:
 
 ```lean
-mp def greet ensures events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false
+mp def greet ensures events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false
     : Unit :=
   let _w := sysWrite 1 "hello, world\n"
   ()

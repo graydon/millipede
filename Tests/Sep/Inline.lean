@@ -33,7 +33,7 @@ def entry : Entry := mp_entry% "sep" "three modules" C.prog
 /-- The base names of the functions of the program's table after the Core passes on x64, with the
 callees `nl` left called. -/
 def namesWith (nl : List String) : List String :=
-  match Compile.lowerAt ({ Opt.Config.all with noInline := nl }.optimize x64Linux.κ x64Linux.φ
+  match Compile.lowerAt ({ Opt.Config.all with noInline := nl }.optimize x64Linux.costModel x64Linux.frameModel
       C.prog) with
   | .ok l => l.tab.funs.map (siteBase ·.name)
   | .error _ => []

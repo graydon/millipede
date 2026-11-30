@@ -39,7 +39,7 @@ method is described in doc/design/compiler.md.
 namespace Millipede.Flat
 
 /-- The memory refinement theorem, for every term that the memory lowering accepts. -/
-theorem lowerM_sound (run : RunSetting) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
+theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
     (hp : e.memOk = true) : MSoundAt run e := by
   induction e with
   | call m _ => nomatch m

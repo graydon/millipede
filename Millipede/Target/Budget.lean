@@ -89,28 +89,28 @@ def instrOk (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (N : Cert) (i p
   | _ => succOk N i (pc + 1) v (ins i pc fn instr)
 
 /-- The local checks along a code list, the first instruction at position `pc`. -/
-def codeOk (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (N : Cert) (i : Nat) (fn : Lin.Fn) :
+def codeOk (ins : InsCount) (rl : Nat → Nat) (costModel : CostModel) (N : Cert) (i : Nat) (fn : Lin.Fn) :
     Nat → List Lin.Instr → Bool
   | _, [] => true
   | pc, instr :: rest =>
     (match N i pc with
-     | some v => instrOk ins rl κ N i pc fn v instr
-     | none => true) && codeOk ins rl κ N i fn (pc + 1) rest
+     | some v => instrOk ins rl costModel N i pc fn v instr
+     | none => true) && codeOk ins rl costModel N i fn (pc + 1) rest
 
 /-- The local checks of the functions from number `i` on. -/
-def funsOk (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (N : Cert) : Nat → List Lin.Fn → Bool
+def funsOk (ins : InsCount) (rl : Nat → Nat) (costModel : CostModel) (N : Cert) : Nat → List Lin.Fn → Bool
   | _, [] => true
-  | i, fn :: fs => codeOk ins rl κ N i fn 0 fn.code && funsOk ins rl κ N (i + 1) fs
+  | i, fn :: fs => codeOk ins rl costModel N i fn 0 fn.code && funsOk ins rl costModel N (i + 1) fs
 
 variable (C : Counts)
 
 /-- The budget check of certificate `N`. `main`'s entry of `C.entry P` instructions followed by
 the potential `N main 0` fits in potential 0, and every certified position passes its local
 check. -/
-def budgetOk (κ : CostModel) (P : Lin.Prog) (N : Cert) : Bool :=
+def budgetOk (costModel : CostModel) (P : Lin.Prog) (N : Cert) : Bool :=
   (match N P.main 0 with
    | some v => decide ((C.entry P : Int) + v ≤ 0)
-   | none => false) && funsOk (C.ins P) (RegAlloc.retLen P) κ N 0 P.funs
+   | none => false) && funsOk (C.ins P) (RegAlloc.retLen P) costModel N 0 P.funs
 
 theorem natAt_frames_eq (P : Lin.Prog) : Lin.natAt P.frames = calleeFrame P := by
   funext g; simp [calleeFrame]
@@ -136,7 +136,7 @@ def Table.get (T : Table) (i pc : Nat) : Option Int := (T[i]?.bind fun r => r[pc
 
 /-- The least potential that position `pc` of function `i` needs given the table, with `none`
 standing for `-∞`. -/
-def need (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (T : Table) (i pc : Nat) (fn : Lin.Fn)
+def need (ins : InsCount) (rl : Nat → Nat) (costModel : CostModel) (T : Table) (i pc : Nat) (fn : Lin.Fn)
     (instr : Lin.Instr) : Option Int :=
   match instr with
   | .jmp l => addI (ins i pc fn instr) (T.get i l)
@@ -150,7 +150,7 @@ def need (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (T : Table) (i pc 
     | _, _ => none
   | .ret => some ((ins i pc fn instr : Int) - fn.ret.length)
   | .ext _ nr _ _ _ => if nr then some (ins i pc fn instr) else addI (ins i pc fn instr) (T.get i (pc + 1))
-  | .tick t => addI ((ins i pc fn instr : Int) - t.cost κ) (T.get i (pc + 1))
+  | .tick t => addI ((ins i pc fn instr : Int) - t.cost costModel) (T.get i (pc + 1))
   | _ => addI (ins i pc fn instr) (T.get i (pc + 1))
 
 /-- The lower bound a position gets because it follows a `call`: the result stores after the
@@ -164,42 +164,42 @@ def afterCall (rl : Nat → Nat) (code : Array Lin.Instr) (pc : Nat) : Option In
     | _ => none
 
 /-- One backward sweep over the code of function `i`, from position `pc - 1` down to 0. -/
-def sweepFn (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (i : Nat) (fn : Lin.Fn)
+def sweepFn (ins : InsCount) (rl : Nat → Nat) (costModel : CostModel) (i : Nat) (fn : Lin.Fn)
     (code : Array Lin.Instr) : Nat → Table → Table
   | 0, T => T
   | pc + 1, T =>
     let v := match code[pc]? with
       | some (.jz (.imm u) l) =>
-        if u = 0 then need ins rl κ T i pc fn (.jz (.imm u) l)
-        else match need ins rl κ T i pc fn (.jz (.imm u) l) with
+        if u = 0 then need ins rl costModel T i pc fn (.jz (.imm u) l)
+        else match need ins rl costModel T i pc fn (.jz (.imm u) l) with
           | some x => if x ≤ 0 then some 0 else some x
           | none => some 0
-      | some instr => maxI (need ins rl κ T i pc fn instr) (afterCall rl code pc)
+      | some instr => maxI (need ins rl costModel T i pc fn instr) (afterCall rl code pc)
       | none => none
-    sweepFn ins rl κ i fn code pc (T.modify i fun r => r.set! pc v)
+    sweepFn ins rl costModel i fn code pc (T.modify i fun r => r.set! pc v)
 
 /-- One sweep over the functions from number `i` on, taking callees first since they have smaller
 numbers. -/
-def sweep (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) : Nat → List Lin.Fn → Table → Table
+def sweep (ins : InsCount) (rl : Nat → Nat) (costModel : CostModel) : Nat → List Lin.Fn → Table → Table
   | _, [], T => T
-  | i, fn :: fs, T => sweep ins rl κ (i + 1) fs (sweepFn ins rl κ i fn fn.code.toArray fn.code.length T)
+  | i, fn :: fs, T => sweep ins rl costModel (i + 1) fs (sweepFn ins rl costModel i fn fn.code.toArray fn.code.length T)
 
 /-- Sweeps until nothing changes, at most `fuel` times. -/
-def iterate (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (fs : List Lin.Fn) :
+def iterate (ins : InsCount) (rl : Nat → Nat) (costModel : CostModel) (fs : List Lin.Fn) :
     Nat → Table → Table
   | 0, T => T
   | fuel + 1, T =>
-    let T' := sweep ins rl κ 0 fs T
-    if T' == T then T else iterate ins rl κ fs fuel T'
+    let T' := sweep ins rl costModel 0 fs T
+    if T' == T then T else iterate ins rl costModel fs fuel T'
 
 /-- A certificate for the budget check of the functions `fs`, the least solution of the local
 constraints, found by iterating backward sweeps from `-∞`. Positions that stay `none` are
 unconstrained. -/
-def potentialOf (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (fs : List Lin.Fn) : Table :=
-  iterate ins rl κ fs (fs.length + 64) (fs.map fun fn => Array.replicate fn.code.length none).toArray
+def potentialOf (ins : InsCount) (rl : Nat → Nat) (costModel : CostModel) (fs : List Lin.Fn) : Table :=
+  iterate ins rl costModel fs (fs.length + 64) (fs.map fun fn => Array.replicate fn.code.length none).toArray
 
-/-- A certificate for `budgetOk C κ P`. -/
-def potential (κ : CostModel) (P : Lin.Prog) : Table := potentialOf (C.ins P) (RegAlloc.retLen P) κ P.funs
+/-- A certificate for `budgetOk C costModel P`. -/
+def potential (costModel : CostModel) (P : Lin.Prog) : Table := potentialOf (C.ins P) (RegAlloc.retLen P) costModel P.funs
 
 /-! ## Counts that agree on the program
 
@@ -207,7 +207,7 @@ The check and the certificate use the counts only at the functions of the progra
 that agree there, such as counts that read tables built for the program, give the same results. -/
 
 section Congr
-variable {ins ins' : InsCount} {rl : Nat → Nat} {κ : CostModel}
+variable {ins ins' : InsCount} {rl : Nat → Nat} {costModel : CostModel}
 
 /-- `ins` and `ins'` agree on the functions `fs`, numbered from `i`. -/
 def InsAgree (ins ins' : InsCount) (i : Nat) (fs : List Lin.Fn) : Prop :=
@@ -222,29 +222,29 @@ theorem InsAgree.head {i : Nat} {fn : Lin.Fn} {fs : List Lin.Fn} (h : InsAgree i
 
 theorem codeOk_congr {N : Cert} {i : Nat} {fn : Lin.Fn}
     (h : ∀ pc instr, ins i pc fn instr = ins' i pc fn instr) :
-    ∀ pc code, codeOk ins rl κ N i fn pc code = codeOk ins' rl κ N i fn pc code
+    ∀ pc code, codeOk ins rl costModel N i fn pc code = codeOk ins' rl costModel N i fn pc code
   | _, [] => rfl
   | pc, instr :: rest => by simp only [codeOk, instrOk, h, codeOk_congr h (pc + 1) rest]
 
 theorem funsOk_congr {N : Cert} : ∀ {i : Nat} {fs : List Lin.Fn}, InsAgree ins ins' i fs →
-    funsOk ins rl κ N i fs = funsOk ins' rl κ N i fs
+    funsOk ins rl costModel N i fs = funsOk ins' rl costModel N i fs
   | _, [], _ => rfl
   | _, _ :: _, h => by simp only [funsOk, codeOk_congr h.head, funsOk_congr h.tail]
 
 theorem sweepFn_congr {i : Nat} {fn : Lin.Fn} {code : Array Lin.Instr}
     (h : ∀ pc instr, ins i pc fn instr = ins' i pc fn instr) :
-    ∀ pc T, sweepFn ins rl κ i fn code pc T = sweepFn ins' rl κ i fn code pc T
+    ∀ pc T, sweepFn ins rl costModel i fn code pc T = sweepFn ins' rl costModel i fn code pc T
   | 0, _ => rfl
   | pc + 1, T => by simp only [sweepFn, need, h, sweepFn_congr h pc]
 
 theorem sweep_congr : ∀ {i : Nat} {fs : List Lin.Fn}, InsAgree ins ins' i fs →
-    ∀ T, sweep ins rl κ i fs T = sweep ins' rl κ i fs T
+    ∀ T, sweep ins rl costModel i fs T = sweep ins' rl costModel i fs T
   | _, [], _, _ => rfl
   | _, _ :: _, h, T => by simp only [sweep, sweepFn_congr h.head, sweep_congr h.tail]
 
 theorem potentialOf_congr {fs : List Lin.Fn} (h : InsAgree ins ins' 0 fs) :
-    potentialOf ins rl κ fs = potentialOf ins' rl κ fs := by
-  suffices ∀ n T, iterate ins rl κ fs n T = iterate ins' rl κ fs n T by simp only [potentialOf, this]
+    potentialOf ins rl costModel fs = potentialOf ins' rl costModel fs := by
+  suffices ∀ n T, iterate ins rl costModel fs n T = iterate ins' rl costModel fs n T by simp only [potentialOf, this]
   intro n
   induction n with
   | zero => intro T; rfl

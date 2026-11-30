@@ -30,15 +30,15 @@ open Flat
 
 /-! ## The variables a node mentions -/
 
-def Atom.vars {Γ : List Ty} {t : Ty} : Atom Γ t → List Nat
+def Atom.vars {varTypes : List Ty} {t : Ty} : Atom varTypes t → List Nat
   | .var m => [m.idx]
   | .lit _ => []
 
-def Args.vars {Γ : List Ty} : {ps : List Ty} → Args Γ ps → List Nat
+def Args.vars {varTypes : List Ty} : {ps : List Ty} → Args varTypes ps → List Nat
   | _, .nil => []
   | _, .cons a as => a.vars ++ as.vars
 
-def Place.vars {Γ : List Ty} : {t : Ty} → Place Γ t → List Nat
+def Place.vars {varTypes : List Ty} : {t : Ty} → Place varTypes t → List Nat
   | _, .var m => [m.idx]
   | _, .field p _ => p.vars
   | _, .index (dflt := _) p j => p.vars ++ j.vars
@@ -48,46 +48,46 @@ def Place.vars {Γ : List Ty} : {t : Ty} → Place Γ t → List Nat
   | _, .rangeS m lo len => m.idx :: lo.vars ++ len.vars
   | _, .pair2S (dflt := _) m j k => m.idx :: j.vars ++ k.vars
 
-def Buf.vars {Γ : List Ty} : Buf Γ → List Nat
+def Buf.vars {varTypes : List Ty} : Buf varTypes → List Nat
   | .const _ => []
   | .slice a lo len => a.vars ++ lo.vars ++ len.vars
 
-def EArgs.vars {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → List Nat
+def EArgs.vars {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → List Nat
   | _, .nil => []
   | _, .word a as => a.vars ++ as.vars
   | _, .bufIn b as => b.vars ++ as.vars
   | _, .bufOut as => as.vars
   | _, .sliceOut a lo cap as => a.vars ++ lo.vars ++ cap.vars ++ as.vars
 
-def RArgs.vars {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → List Nat
+def RArgs.vars {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → List Nat
   | _, _, .nil => []
   | _, _, .own a as => a.vars ++ as.vars
   | _, _, .shr p as => p.vars ++ as.vars
   | _, _, .mut p as => p.vars ++ as.vars
 
 section
-variable {Γ : List Ty} {i : Nat}
+variable {varTypes : List Ty} {i : Nat}
 
-theorem Atom.isVar_of_not_mem {t : Ty} {a : Atom Γ t} (h : i ∉ a.vars) : a.isVar i = false := by
+theorem Atom.isVar_of_not_mem {t : Ty} {a : Atom varTypes t} (h : i ∉ a.vars) : a.isVar i = false := by
   cases a <;> simp only [Atom.vars, Atom.isVar, List.mem_singleton, List.not_mem_nil,
     beq_eq_false_iff_ne] at h ⊢ <;> first | rfl | exact Ne.symm h
 
-theorem Args.mentions_of_not_mem {ps : List Ty} {as : Args Γ ps} (h : i ∉ as.vars) :
+theorem Args.mentions_of_not_mem {ps : List Ty} {as : Args varTypes ps} (h : i ∉ as.vars) :
     as.mentions i = false := by
   induction as <;> simp_all [Args.vars, Args.mentions, Atom.isVar_of_not_mem]
 
-theorem Place.root_mem {t : Ty} (p : Place Γ t) : p.root ∈ p.vars := by
+theorem Place.root_mem {t : Ty} (p : Place varTypes t) : p.root ∈ p.vars := by
   induction p <;> simp_all [Place.vars, Place.root]
 
-theorem Place.root_ne_of_not_mem {t : Ty} {p : Place Γ t} (h : i ∉ p.vars) : (p.root != i) = true := by
+theorem Place.root_ne_of_not_mem {t : Ty} {p : Place varTypes t} (h : i ∉ p.vars) : (p.root != i) = true := by
   have := p.root_mem; simp only [bne_iff_ne, ne_eq]; intro he; exact h (he ▸ this)
 
-theorem Place.isVarAt_of_not_mem {t : Ty} {p : Place Γ t} (h : i ∉ p.vars) :
+theorem Place.isVarAt_of_not_mem {t : Ty} {p : Place varTypes t} (h : i ∉ p.vars) :
     p.isVarAt i = false := by
   cases p <;> simp only [Place.vars, Place.isVarAt, List.mem_singleton, beq_eq_false_iff_ne] at h ⊢
   all_goals first | rfl | exact Ne.symm h
 
-theorem Place.wordField_of_not_mem {t : Ty} {p : Place Γ t} (h : i ∉ p.vars) :
+theorem Place.wordField_of_not_mem {t : Ty} {p : Place varTypes t} (h : i ∉ p.vars) :
     p.wordField i = false := by
   unfold Place.wordField
   split
@@ -95,20 +95,20 @@ theorem Place.wordField_of_not_mem {t : Ty} {p : Place Γ t} (h : i ∉ p.vars) 
     simp only [Bool.and_eq_false_iff, beq_eq_false_iff_ne]; exact .inl (.inl (.inl (Ne.symm h)))
   · rfl
 
-theorem Place.idxMentions_of_not_mem {t : Ty} {p : Place Γ t} (h : i ∉ p.vars) :
+theorem Place.idxMentions_of_not_mem {t : Ty} {p : Place varTypes t} (h : i ∉ p.vars) :
     p.idxMentions i = false := by
   induction p <;> simp_all [Place.vars, Place.idxMentions, Atom.isVar_of_not_mem]
 
-theorem Place.VSafe_of_not_mem {t : Ty} {p : Place Γ t} (h : i ∉ p.vars) : p.VSafe i = true := by
+theorem Place.VSafe_of_not_mem {t : Ty} {p : Place varTypes t} (h : i ∉ p.vars) : p.VSafe i = true := by
   simp [Place.VSafe, Place.idxMentions_of_not_mem h, Place.isVarAt_of_not_mem h]
 
-theorem EArgs.noAddr_of_not_mem {ps : List ExtParam} {as : EArgs Γ ps} (h : i ∉ as.vars) :
+theorem EArgs.noAddr_of_not_mem {ps : List ExtParam} {as : EArgs varTypes ps} (h : i ∉ as.vars) :
     as.noAddr i = true := by
   induction as with
   | bufIn b as ih => cases b <;> simp_all [EArgs.vars, Buf.vars, EArgs.noAddr, Place.root_ne_of_not_mem]
   | _ => simp_all [EArgs.vars, EArgs.noAddr, Place.root_ne_of_not_mem]
 
-theorem EArgs.VSafe_of_not_mem {ps : List ExtParam} {as : EArgs Γ ps} (h : i ∉ as.vars) :
+theorem EArgs.VSafe_of_not_mem {ps : List ExtParam} {as : EArgs varTypes ps} (h : i ∉ as.vars) :
     as.VSafe i = true := by
   induction as with
   | bufIn b as ih =>
@@ -116,11 +116,11 @@ theorem EArgs.VSafe_of_not_mem {ps : List ExtParam} {as : EArgs Γ ps} (h : i �
       Atom.isVar_of_not_mem]
   | _ => simp_all [EArgs.vars, EArgs.VSafe, Place.VSafe_of_not_mem, Atom.isVar_of_not_mem]
 
-theorem RArgs.noAddr_of_not_mem {ps os : List Ty} {as : RArgs Γ ps os} (h : i ∉ as.vars) :
+theorem RArgs.noAddr_of_not_mem {ps os : List Ty} {as : RArgs varTypes ps os} (h : i ∉ as.vars) :
     as.noAddr i = true := by
   induction as <;> simp_all [RArgs.vars, RArgs.noAddr, Place.root_ne_of_not_mem]
 
-theorem RArgs.VSafe_of_not_mem {ps os : List Ty} {as : RArgs Γ ps os} (vok mok : Nat → Bool)
+theorem RArgs.VSafe_of_not_mem {ps os : List Ty} {as : RArgs varTypes ps os} (vok mok : Nat → Bool)
     (h : i ∉ as.vars) : ∀ j, as.VSafe i vok mok j = true := by
   induction as <;> intro j <;> simp_all [RArgs.vars, RArgs.VSafe, Place.VSafe_of_not_mem,
     Atom.isVar_of_not_mem]
@@ -177,7 +177,7 @@ def SBT.c : SBT → Nat → SBT
   | .node _ cs, k => cs.getD k (.node [] [])
 
 /-- `slotBind` at every binder of the term, outside callee bodies. -/
-def Exp.sbt : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT
+def Exp.sbt : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT
   | _, _, .let_ e₁ e₂ => .node [e₂.slotBind] [e₁.sbt, e₂.sbt]
   | _, _, .ite _ e₁ e₂ => .node [] [e₁.sbt, e₂.sbt]
   | _, _, .match_ _ eE eO => .node [eE.slotBind, eO.slotBind] [eE.sbt, eO.sbt]
@@ -217,9 +217,9 @@ def SF.scope2 (go : Array SF → Array SF × SBT) (acc : Array SF) : Array SF ×
   let r := go ((acc.push SF.one).push SF.one)
   (r.1.pop.pop, r.2)
 
-/-- The pass over a term at depth `Γ.length`, with the depth and mode of the last construct that
+/-- The pass over a term at depth `varTypes.length`, with the depth and mode of the last construct that
 sets a tail mode. It returns the entries and the tree of answers. -/
-def Exp.sbGo : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Nat → Tl → Array SF → Array SF × SBT
+def Exp.sbGo : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → Nat → Tl → Array SF → Array SF × SBT
   | _, _, .atom a, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨true, !a.isVar i, false⟩) a.vars acc, .node [] [])
   | _, _, .let_ (s := s) e₁ e₂, d, rd, rt, acc =>
@@ -309,8 +309,8 @@ def Exp.sbGo : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Nat → T
     (rk.1, .node [] [rc.2, rb.2, rk.2.1])
 
 /-- `Exp.sbt` in one pass. -/
-def Exp.sbFast {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : SBT :=
-  (e.sbGo Γ.length 0 .none (Array.replicate Γ.length SF.one)).2
+def Exp.sbFast {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : SBT :=
+  (e.sbGo varTypes.length 0 .none (Array.replicate varTypes.length SF.one)).2
 
 /-! ## The pass computes the answers -/
 
@@ -426,21 +426,21 @@ theorem tmOf_new {rd : Nat} (rt : Tl) {d : Nat} (h : rd ≤ d) : tmOf rd rt d = 
   simp [tmOf, show ¬ d + 1 ≤ rd by omega]
 
 /-- The facts that `slotBind` reads of variable `i` in term `e` reached in mode `tm`. -/
-def Exp.sf {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (i : Nat) (tm : Tl) : SF :=
+def Exp.sf {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (i : Nat) (tm : Tl) : SF :=
   ⟨e.noAddr i, e.VSafe i tm, e.fieldUse i⟩
 
-theorem SF.bit_eq {Γ : List Ty} {s t : Ty} (e : Exp [] (s :: Γ) t) :
+theorem SF.bit_eq {varTypes : List Ty} {s t : Ty} (e : Exp [] (s :: varTypes) t) :
     SF.bit s (e.sf 0 .none) = e.slotBind := by
   simp [SF.bit, Exp.sf, Exp.slotBind, Bool.and_assoc]
 
 /-- What the pass computes of a term: each entry `ℓ` joined with the facts of its variable, and the
 tree of answers. -/
-def Exp.SBSpec {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (rd : Nat) (rt : Tl) : Prop :=
-  SF.Spec Γ.length (fun acc => (e.sbGo Γ.length rd rt acc).1)
-    (fun ℓ => e.sf (Γ.length - 1 - ℓ) (tmOf rd rt ℓ)) ∧
-  ∀ acc : Array SF, acc.size = Γ.length → (e.sbGo Γ.length rd rt acc).2 = e.sbt
+def Exp.SBSpec {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (rd : Nat) (rt : Tl) : Prop :=
+  SF.Spec varTypes.length (fun acc => (e.sbGo varTypes.length rd rt acc).1)
+    (fun ℓ => e.sf (varTypes.length - 1 - ℓ) (tmOf rd rt ℓ)) ∧
+  ∀ acc : Array SF, acc.size = varTypes.length → (e.sbGo varTypes.length rd rt acc).2 = e.sbt
 
-theorem mk_VSafe_of_not_mem {Γ ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args Γ ps} {i : Nat}
+theorem mk_VSafe_of_not_mem {varTypes ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args varTypes ps} {i : Nat}
     (h : i ∉ args.vars) (tm : Tl) : (Exp.mk c args).VSafe i tm = true := by
   unfold Exp.VSafe
   split
@@ -449,44 +449,44 @@ theorem mk_VSafe_of_not_mem {Γ ps : List Ty} {t : Ty} {c : Ctor ps t} {args : A
   · simp [Args.mentions_of_not_mem h]
 
 section
-variable {Γ : List Ty} {s t : Ty}
+variable {varTypes : List Ty} {s t : Ty}
 
 /-- A scope of one binder reached along a tail. -/
-theorem Exp.SBSpec.up {e : Exp [] (s :: Γ) t} {rd : Nat} {rt : Tl} (hrd : rd ≤ Γ.length)
-    (h : ∀ rd' rt', rd' ≤ (s :: Γ).length → e.SBSpec rd' rt') :
-    SF.Spec Γ.length (fun a => (SF.scope (e.sbGo (Γ.length + 1) rd rt.up) a).1)
-      (fun ℓ => e.sf (Γ.length - 1 - ℓ + 1) (tmOf rd rt ℓ).up) ∧
-    ∀ acc : Array SF, acc.size = Γ.length →
-      (SF.scope (e.sbGo (Γ.length + 1) rd rt.up) acc).2.1 = e.sbt ∧ (SF.scope (e.sbGo (Γ.length + 1) rd rt.up) acc).2.2 = e.sf 0 .none := by
+theorem Exp.SBSpec.up {e : Exp [] (s :: varTypes) t} {rd : Nat} {rt : Tl} (hrd : rd ≤ varTypes.length)
+    (h : ∀ rd' rt', rd' ≤ (s :: varTypes).length → e.SBSpec rd' rt') :
+    SF.Spec varTypes.length (fun a => (SF.scope (e.sbGo (varTypes.length + 1) rd rt.up) a).1)
+      (fun ℓ => e.sf (varTypes.length - 1 - ℓ + 1) (tmOf rd rt ℓ).up) ∧
+    ∀ acc : Array SF, acc.size = varTypes.length →
+      (SF.scope (e.sbGo (varTypes.length + 1) rd rt.up) acc).2.1 = e.sbt ∧ (SF.scope (e.sbGo (varTypes.length + 1) rd rt.up) acc).2.2 = e.sf 0 .none := by
   obtain ⟨h₂, a₂⟩ := h rd rt.up (by simp; omega)
   simp only [List.length_cons] at h₂ a₂
   refine ⟨(SF.Spec.scope h₂).congr fun ℓ hℓ => ?_, fun acc hs => ⟨a₂ _ (by simp [hs]), ?_⟩⟩
-  · simp only [tmOf_up, show Γ.length + 1 - 1 - ℓ = Γ.length - 1 - ℓ + 1 by omega]
+  · simp only [tmOf_up, show varTypes.length + 1 - 1 - ℓ = varTypes.length - 1 - ℓ + 1 by omega]
   · rw [SF.Spec.scope_bit h₂ hs]; simp [tmOf_new _ hrd]
 
 /-- A scope of one binder in which a construct sets the tail mode. -/
-theorem Exp.SBSpec.reset {e : Exp [] (s :: Γ) t} (rt : Tl)
-    (h : ∀ rd' rt', rd' ≤ (s :: Γ).length → e.SBSpec rd' rt') :
-    SF.Spec Γ.length (fun a => (SF.scope (e.sbGo (Γ.length + 1) (Γ.length + 1) rt) a).1)
-      (fun ℓ => e.sf (Γ.length - 1 - ℓ + 1) rt) ∧
-    ∀ acc : Array SF, acc.size = Γ.length → (SF.scope (e.sbGo (Γ.length + 1) (Γ.length + 1) rt) acc).2.1 = e.sbt := by
-  obtain ⟨h₂, a₂⟩ := h (Γ.length + 1) rt (by simp)
+theorem Exp.SBSpec.reset {e : Exp [] (s :: varTypes) t} (rt : Tl)
+    (h : ∀ rd' rt', rd' ≤ (s :: varTypes).length → e.SBSpec rd' rt') :
+    SF.Spec varTypes.length (fun a => (SF.scope (e.sbGo (varTypes.length + 1) (varTypes.length + 1) rt) a).1)
+      (fun ℓ => e.sf (varTypes.length - 1 - ℓ + 1) rt) ∧
+    ∀ acc : Array SF, acc.size = varTypes.length → (SF.scope (e.sbGo (varTypes.length + 1) (varTypes.length + 1) rt) acc).2.1 = e.sbt := by
+  obtain ⟨h₂, a₂⟩ := h (varTypes.length + 1) rt (by simp)
   simp only [List.length_cons] at h₂ a₂
   refine ⟨(SF.Spec.scope h₂).congr fun ℓ hℓ => ?_, fun acc hs => a₂ _ (by simp [hs])⟩
-  simp only [tmOf_reset _ _ (show ℓ < Γ.length + 1 by omega),
-    show Γ.length + 1 - 1 - ℓ = Γ.length - 1 - ℓ + 1 by omega]
+  simp only [tmOf_reset _ _ (show ℓ < varTypes.length + 1 by omega),
+    show varTypes.length + 1 - 1 - ℓ = varTypes.length - 1 - ℓ + 1 by omega]
 
 /-- A scope of two binders in which a construct sets the tail mode. -/
-theorem Exp.SBSpec.reset2 {s₂ : Ty} {e : Exp [] (s₂ :: s :: Γ) t} (rt : Tl)
-    (h : ∀ rd' rt', rd' ≤ (s₂ :: s :: Γ).length → e.SBSpec rd' rt') :
-    SF.Spec Γ.length (fun a => (SF.scope2 (e.sbGo (Γ.length + 2) (Γ.length + 2) rt) a).1)
-      (fun ℓ => e.sf (Γ.length - 1 - ℓ + 2) rt) ∧
-    ∀ acc : Array SF, acc.size = Γ.length → (SF.scope2 (e.sbGo (Γ.length + 2) (Γ.length + 2) rt) acc).2 = e.sbt := by
-  obtain ⟨h₂, a₂⟩ := h (Γ.length + 2) rt (by simp)
+theorem Exp.SBSpec.reset2 {s₂ : Ty} {e : Exp [] (s₂ :: s :: varTypes) t} (rt : Tl)
+    (h : ∀ rd' rt', rd' ≤ (s₂ :: s :: varTypes).length → e.SBSpec rd' rt') :
+    SF.Spec varTypes.length (fun a => (SF.scope2 (e.sbGo (varTypes.length + 2) (varTypes.length + 2) rt) a).1)
+      (fun ℓ => e.sf (varTypes.length - 1 - ℓ + 2) rt) ∧
+    ∀ acc : Array SF, acc.size = varTypes.length → (SF.scope2 (e.sbGo (varTypes.length + 2) (varTypes.length + 2) rt) acc).2 = e.sbt := by
+  obtain ⟨h₂, a₂⟩ := h (varTypes.length + 2) rt (by simp)
   simp only [List.length_cons] at h₂ a₂
   refine ⟨(SF.Spec.scope2 h₂).congr fun ℓ hℓ => ?_, fun acc hs => a₂ _ (by simp [hs])⟩
-  simp only [tmOf_reset _ _ (show ℓ < Γ.length + 2 by omega),
-    show Γ.length + 2 - 1 - ℓ = Γ.length - 1 - ℓ + 2 by omega]
+  simp only [tmOf_reset _ _ (show ℓ < varTypes.length + 2 by omega),
+    show varTypes.length + 2 - 1 - ℓ = varTypes.length - 1 - ℓ + 2 by omega]
 
 end
 
@@ -505,9 +505,9 @@ macro "sf_one" : tactic => `(tactic| (
     EArgs.noAddr_of_not_mem, EArgs.VSafe_of_not_mem, RArgs.noAddr_of_not_mem,
     RArgs.VSafe_of_not_mem, mk_VSafe_of_not_mem]))
 
-theorem Exp.sbGo_spec : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (rd : Nat) (rt : Tl),
-    rd ≤ Γ.length → e.SBSpec rd rt := by
-  intro Γ t e
+theorem Exp.sbGo_spec : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (rd : Nat) (rt : Tl),
+    rd ≤ varTypes.length → e.SBSpec rd rt := by
+  intro varTypes t e
   induction e with
   | call m _ => exact nomatch m
   | callRef m _ _ _ => exact nomatch m
@@ -516,9 +516,9 @@ theorem Exp.sbGo_spec : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (rd : Nat)
     refine ⟨(SF.Spec.upd rd rt fun i hi tm => ?_).congr fun ℓ _ => ?_, fun _ _ => rfl⟩
     · simp [Atom.isVar_of_not_mem hi, SF.one]
     · sf_eq
-  | @let_ Γ s t e₁ e₂ ih₁ ih₂ =>
+  | @let_ varTypes s t e₁ e₂ ih₁ ih₂ =>
     intro rd rt hrd
-    obtain ⟨h₁, a₁⟩ := ih₁ Γ.length .none (Nat.le_refl _)
+    obtain ⟨h₁, a₁⟩ := ih₁ varTypes.length .none (Nat.le_refl _)
     obtain ⟨h₂, a₂⟩ := Exp.SBSpec.up hrd ih₂
     refine ⟨(h₁.comp h₂).congr fun ℓ hℓ => ?_, fun acc hs => ?_⟩
     · sf_eq
@@ -531,107 +531,107 @@ theorem Exp.sbGo_spec : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (rd : Nat)
     cases g
     intro rd rt _
     exact ⟨(SF.Spec.upd rd rt (by sf_one)).congr fun ℓ _ => by sf_eq, fun _ _ => rfl⟩
-  | @ite Γ t c e₁ e₂ ih₁ ih₂ =>
+  | @ite varTypes t c e₁ e₂ ih₁ ih₂ =>
     intro rd rt hrd
     obtain ⟨h₁, a₁⟩ := ih₁ rd rt hrd
     obtain ⟨h₂, a₂⟩ := ih₂ rd rt hrd
-    have U := SF.Spec.upd (d := Γ.length) rd rt
+    have U := SF.Spec.upd (d := varTypes.length) rd rt
       (loc := fun i _ => ⟨true, !c.isVar i, false⟩) (vs := c.vars) (by sf_one)
     refine ⟨((U.comp h₁).comp h₂).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
     have s₀ := (U acc hs).1
     have s₁ := (h₁ _ s₀).1
     simp only [Exp.sbGo, Exp.sbt, a₁ _ s₀, a₂ _ s₁]
-  | @match_ Γ ε α t s eE eO ihE ihO =>
+  | @match_ varTypes ε α t s eE eO ihE ihO =>
     intro rd rt hrd
     obtain ⟨hE, aE⟩ := Exp.SBSpec.up hrd ihE
     obtain ⟨hO, aO⟩ := Exp.SBSpec.up hrd ihO
-    have U := SF.Spec.upd (d := Γ.length) rd rt
+    have U := SF.Spec.upd (d := varTypes.length) rd rt
       (loc := fun i _ => ⟨!s.isVar i || Ty.slotSum ε α, !s.isVar i, false⟩) (vs := s.vars)
       (by sf_one)
     refine ⟨((U.comp hE).comp hO).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
     have s₀ := (U acc hs).1
     have s₁ := (hE _ s₀).1
     simp only [Exp.sbGo, Exp.sbt, (aE _ s₀).1, (aE _ s₀).2, (aO _ s₁).1, (aO _ s₁).2, SF.bit_eq]
-  | @extMut Γ u sig args k ih =>
+  | @extMut varTypes u sig args k ih =>
     intro rd rt hrd
     obtain ⟨h, a⟩ := Exp.SBSpec.up hrd ih
-    have U := SF.Spec.upd (d := Γ.length) rd rt
+    have U := SF.Spec.upd (d := varTypes.length) rd rt
       (loc := fun i _ => ⟨args.noAddr i, args.VSafe i, false⟩) (vs := args.vars) (by sf_one)
     refine ⟨(U.comp h).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
     have s₀ := (U acc hs).1
     simp only [Exp.sbGo, Exp.sbt, (a _ s₀).1, (a _ s₀).2, SF.bit_eq]
-  | @assign Γ t u p v k ih =>
+  | @assign varTypes t u p v k ih =>
     intro rd rt hrd
     obtain ⟨h, a⟩ := ih rd rt hrd
-    have U := SF.Spec.upd (d := Γ.length) rd rt (loc := fun i _ =>
+    have U := SF.Spec.upd (d := varTypes.length) rd rt (loc := fun i _ =>
       ⟨p.root != i || p.isVarAt i || p.wordField i, p.VSafe i && !v.isVar i, p.wordField i⟩)
       (vs := p.vars ++ v.vars) (by sf_one)
     refine ⟨(U.comp h).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
     have s₀ := (U acc hs).1
     simp only [Exp.sbGo, Exp.sbt, a _ s₀]
-  | @case Γ t pt qt u s sp eP eQ ihP ihQ =>
+  | @case varTypes t pt qt u s sp eP eQ ihP ihQ =>
     intro rd rt hrd
     obtain ⟨hP, aP⟩ := Exp.SBSpec.up hrd ihP
     obtain ⟨hQ, aQ⟩ := Exp.SBSpec.up hrd ihQ
-    have U := SF.Spec.upd (d := Γ.length) rd rt
+    have U := SF.Spec.upd (d := varTypes.length) rd rt
       (loc := fun i _ => ⟨!s.isVar i || sp.slotOk, !s.isVar i, false⟩) (vs := s.vars) (by sf_one)
     refine ⟨((U.comp hP).comp hQ).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
     have s₀ := (U acc hs).1
     have s₁ := (hP _ s₀).1
     simp only [Exp.sbGo, Exp.sbt, (aP _ s₀).1, (aP _ s₀).2, (aQ _ s₁).1, (aQ _ s₁).2, SF.bit_eq]
-  | @put Γ t n u p j v k ih =>
+  | @put varTypes t n u p j v k ih =>
     intro rd rt hrd
     obtain ⟨h, a⟩ := ih rd rt hrd
-    have U := SF.Spec.upd (d := Γ.length) rd rt (loc := fun i _ =>
+    have U := SF.Spec.upd (d := varTypes.length) rd rt (loc := fun i _ =>
       ⟨p.root != i, p.VSafe i && !j.isVar i && !v.isVar i, false⟩) (vs := p.vars ++ j.vars ++ v.vars)
       (by sf_one)
     refine ⟨(U.comp h).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
     have s₀ := (U acc hs).1
     simp only [Exp.sbGo, Exp.sbt, a _ s₀]
-  | @take Γ t n u dflt p j k ih =>
+  | @take varTypes t n u dflt p j k ih =>
     intro rd rt hrd
     obtain ⟨h, a⟩ := Exp.SBSpec.up hrd ih
-    have U := SF.Spec.upd (d := Γ.length) rd rt (loc := fun i _ =>
+    have U := SF.Spec.upd (d := varTypes.length) rd rt (loc := fun i _ =>
       ⟨p.root != i, p.VSafe i && !j.isVar i, false⟩) (vs := p.vars ++ j.vars) (by sf_one)
     refine ⟨(U.comp h).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
     have s₀ := (U acc hs).1
     simp only [Exp.sbGo, Exp.sbt, (a _ s₀).1, (a _ s₀).2, SF.bit_eq]
-  | @borrowShr Γ t u v p body k ihb ihk =>
+  | @borrowShr varTypes t u v p body k ihb ihk =>
     intro rd rt hrd
     obtain ⟨hb, ab⟩ := Exp.SBSpec.reset .none ihb
     obtain ⟨hk, ak⟩ := Exp.SBSpec.up hrd ihk
-    have U := SF.Spec.upd (d := Γ.length) rd rt (loc := fun i _ =>
+    have U := SF.Spec.upd (d := varTypes.length) rd rt (loc := fun i _ =>
       ⟨p.root != i, p.VSafe i, false⟩) (vs := p.vars) (by sf_one)
     refine ⟨((U.comp hb).comp hk).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
     have s₀ := (U acc hs).1
     have s₁ := (hb _ s₀).1
     simp only [Exp.sbGo, Exp.sbt, ab _ s₀, (ak _ s₁).1]
-  | @borrowMut Γ t u v p body k ihb ihk =>
+  | @borrowMut varTypes t u v p body k ihb ihk =>
     intro rd rt hrd
     obtain ⟨hb, ab⟩ := Exp.SBSpec.reset (borrowTl u t) ihb
     obtain ⟨hk, ak⟩ := Exp.SBSpec.up hrd ihk
-    have U := SF.Spec.upd (d := Γ.length) rd rt (loc := fun i _ =>
+    have U := SF.Spec.upd (d := varTypes.length) rd rt (loc := fun i _ =>
       ⟨p.root != i, p.VSafe i, false⟩) (vs := p.vars) (by sf_one)
     refine ⟨((U.comp hb).comp hk).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
     have s₀ := (U acc hs).1
     have s₁ := (hb _ s₀).1
     simp only [Exp.sbGo, Exp.sbt, ab _ s₀, (ak _ s₁).1]
-  | @callRefB Γ ps os r u n req body args k _ ihk =>
+  | @callRefB varTypes ps os r u n req body args k _ ihk =>
     intro rd rt hrd
     obtain ⟨hk, ak⟩ := Exp.SBSpec.up hrd ihk
-    have U := SF.Spec.upd (d := Γ.length) rd rt (loc := fun i _ => ⟨args.noAddr i,
+    have U := SF.Spec.upd (d := varTypes.length) rd rt (loc := fun i _ => ⟨args.noAddr i,
       args.VSafe i (fun j => body.VSafe j (.split r.size (args.comps r)))
         (fun j => body.VSafe j (.split r.size (args.comps r)) &&
           body.HBx j ((args.mutIdx 0).filter (j < ·))) 0, false⟩) (vs := args.vars) (by sf_one)
     refine ⟨(U.comp hk).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
     have s₀ := (U acc hs).1
     simp only [Exp.sbGo, Exp.sbt, (ak _ s₀).1]
-  | @loop Γ ts s u N cs init c body k ihc ihb ihk =>
+  | @loop varTypes ts s u N cs init c body k ihc ihb ihk =>
     intro rd rt hrd
     obtain ⟨hc, ac⟩ := Exp.SBSpec.reset2 .none ihc
     obtain ⟨hb, ab⟩ := Exp.SBSpec.reset2 (.split s.size (cs.comps s)) ihb
     obtain ⟨hk, ak⟩ := Exp.SBSpec.up hrd ihk
-    have U := SF.Spec.upd (d := Γ.length) rd rt (loc := fun i _ => ⟨true, !init.isVar i &&
+    have U := SF.Spec.upd (d := varTypes.length) rd rt (loc := fun i _ => ⟨true, !init.isVar i &&
       (!cs.idxs.contains i || body.HBx (i + 2) ((cs.after i).map (· + 2))), false⟩)
       (vs := init.vars ++ cs.idxs) (by sf_one)
     refine ⟨(((U.comp hc).comp hb).comp hk).congr fun ℓ hℓ => by
@@ -642,16 +642,16 @@ theorem Exp.sbGo_spec : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (rd : Nat)
     have s₂ := (hb _ s₁).1
     simp only [Exp.sbGo, Exp.sbt, ac _ s₀, ab _ s₁, (ak _ s₂).1]
 
-theorem Exp.sbFast_eq {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : e.sbFast = e.sbt :=
+theorem Exp.sbFast_eq {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : e.sbFast = e.sbt :=
   (e.sbGo_spec 0 .none (Nat.zero_le _)).2 _ (by simp)
 
 @[csimp] theorem Exp.sbt_eq_fast : @Exp.sbt = @Exp.sbFast := by
-  funext Γ t e; exact (Exp.sbFast_eq e).symm
+  funext varTypes t e; exact (Exp.sbFast_eq e).symm
 
 /-! ## The lowering with the answers -/
 
 /-- `Exp.slotNeed` with the answers of `slotBind` from the tree. -/
-def Exp.slotNeedA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Nat
+def Exp.slotNeedA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT → Nat
   | _, _, .let_ (s := s) e₁ e₂, an =>
     if an.b 0 then max (e₁.slotNeedA (an.c 0)) (e₂.slotNeedA (an.c 1) + s.slotN)
       else max (e₁.slotNeedA (an.c 0)) (e₂.slotNeedA (an.c 1))
@@ -679,22 +679,22 @@ def Exp.slotNeedA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Nat
       (A + k.slotNeedA (an.c 2))
   | _, _, e, _ => e.slotNeed
 
-theorem Exp.slotNeedA_eq {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : e.slotNeedA e.sbt = e.slotNeed := by
+theorem Exp.slotNeedA_eq {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : e.slotNeedA e.sbt = e.slotNeed := by
   induction e <;> simp only [Exp.slotNeedA, Exp.slotNeed, Exp.sbt, SBT.b, SBT.c, List.getD_cons_zero,
     List.getD_cons_succ, *]
 
 /-- `Exp.slotNeed` with the answers of `slotBind` computed in one pass. -/
-def Exp.slotNeedFast {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Nat := e.slotNeedA e.sbt
+def Exp.slotNeedFast {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Nat := e.slotNeedA e.sbt
 
 @[csimp] theorem Exp.slotNeed_eq_fast : @Exp.slotNeed = @Exp.slotNeedFast := by
-  funext Γ t e; exact (Exp.slotNeedA_eq e).symm
+  funext varTypes t e; exact (Exp.slotNeedA_eq e).symm
 
 namespace Flat
 
 /-- `lowerM` with the answers of `slotBind` given as the tree `an` and the number of frame slots that
 the variables in `pos.locations` take given as the last argument. With the tree `e.sbt` and the count
 `slotsIn pos.locations` the result is `lowerM e tm pos`, which `lowerMA_eq` states. -/
-def lowerMA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → CodePos → Nat → Stmt
+def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT → Tl → CodePos → Nat → Stmt
   | _, _, .atom (t := t) a, _, tm, ⟨ρ, _, d⟩, _ =>
     .seq (.tick (.atom (tm.hb.atomW t)))
       (match tm with
@@ -912,9 +912,9 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → Cod
 
 
 
-theorem slotsIn_cons' (l : Loc) (ρ : List Loc) : l.nw + slotsIn ρ = slotsIn (l :: ρ) := rfl
+theorem slotsIn_cons' (l : Loc) (locs : List Loc) : l.nw + slotsIn locs = slotsIn (l :: locs) := rfl
 
-theorem lowerMA_eq {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem lowerMA_eq {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     ∀ tm ρ n d, lowerMA e e.sbt tm ⟨ρ, n, d⟩ (slotsIn ρ) = lowerM e tm ⟨ρ, n, d⟩ := by
   induction e <;> intro tm ρ n d
   all_goals try exact nomatch ‹FMem _ []›

@@ -32,14 +32,14 @@ theorem compile_stack_tight_arm64 : CompileStack.Statement compile arm64Linux :=
 theorem Program.NoCalls.arm64 {p : Program} {S : List String} {b : ByteArray}
     (hb : compile p arm64Linux = .ok b) (hs : p.Safe) (hn : p.NoCalls S) :
     ∃ s₀, arm64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ (ω : Oracle) (n : Nat), ∀ ev ∈ (Machine.run arm64Linux s₀ ω).trace n, ev.sym ∉ S :=
+      ∀ (oracle : Oracle) (n : Nat), ∀ ev ∈ (Machine.run arm64Linux s₀ oracle).trace n, ev.sym ∉ S :=
   Program.NoCalls.machine compile_sound_arm64 hb hs hn
 
 /-- `CompilePath.Statement` for arm64 Linux and every setting of the options. -/
 theorem compileWith_path_arm64 (o : Compile.Options) :
     CompilePath.Statement (compileWith o) arm64Linux :=
   compileWith_path_of_backend o (a64Backend o) (a64Backend_laws o) rfl
-    (show arm64Linux.κ.prim ≤ arm64Linux.κ.div by decide)
+    (show arm64Linux.costModel.prim ≤ arm64Linux.costModel.div by decide)
 
 /-- `CompilePath.Statement` for `compile`, which runs every Core pass, on arm64 Linux. -/
 theorem compile_path_arm64 : CompilePath.Statement compile arm64Linux := compileWith_path_arm64 {}

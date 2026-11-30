@@ -13,7 +13,7 @@ import all Examples.Httpd.Main
 A peer that delivers one byte per `read` must not make each step of the server examine the whole
 input buffer again. This suite runs the server under an oracle that delivers a request one byte
 per `read` and accepts every `write` whole, and counts the steps that the source semantics takes
-under `X64.κ` until the server exits, plus the kernel's declared cost of the calls made. It does so for a request of 1024 bytes without a body, for
+under `X64.costModel` until the server exits, plus the kernel's declared cost of the calls made. It does so for a request of 1024 bytes without a body, for
 one whose body follows a header block of 1000 bytes, and for one whose header block is made of
 lines of 5 bytes. A fourth run delivers 37 short requests in one `read`, so that every request
 after the first waits in the buffer while those before it are answered. The suite checks that the steps stay within
@@ -83,25 +83,25 @@ def burst (input : List UInt8) : Oracle where
 `exit`, and whether after each of them the steps so far were within `A` per byte moved and `C`
 per call. It runs the steps one after another, so it takes time linear in `n`, unlike
 `Program.liveSteps`, which runs the program again for each step. -/
-def drive (p : Program) (ω : Oracle) (κ : CostModel) (A C : Nat) :
+def drive (p : Program) (oracle : Oracle) (costModel : CostModel) (A C : Nat) :
     Nat → p.State.carrier × World × Nat × Bool
-  | 0 => let r := p.init.denote ω .nil .nil World.init; (r.1, r.2, 0, true)
+  | 0 => let r := p.init.denote oracle .nil .nil World.init; (r.1, r.2, 0, true)
   | n + 1 =>
-    let (s, w, t, ok) := drive p ω κ A C n
+    let (s, w, t, ok) := drive p oracle costModel A C n
     if w.halted then (s, w, t, ok)
     else
-      let r := p.step.exec ω .nil κ .nil p.stepHb (.cons s .nil) w
+      let r := p.step.exec oracle .nil costModel .nil p.stepHb (.cons s .nil) w
       let t' := t + r.steps
       (r.val, r.world, t',
-        ok && t' + κ.sys.trace r.world.events ≤ A * bytesMoved r.world.events + C * r.world.events.length)
+        ok && t' + costModel.sys.trace r.world.events ≤ A * bytesMoved r.world.events + C * r.world.events.length)
 
 /-- Whether the steps stayed within `ampA` per byte moved and `ampC` per call after each of the
 first `n` reactor steps. -/
-def within (p : Program) (ω : Oracle) (n : Nat) : Bool := (drive p ω X64.κ ampA ampC n).2.2.2
+def within (p : Program) (oracle : Oracle) (n : Nat) : Bool := (drive p oracle X64.costModel ampA ampC n).2.2.2
 
 /-- The steps taken in the first `n` reactor steps, the bytes moved and the calls made. -/
-def totals (p : Program) (ω : Oracle) (n : Nat) : Nat × Nat × Nat :=
-  let (_, w, t, _) := drive p ω X64.κ 0 0 n
+def totals (p : Program) (oracle : Oracle) (n : Nat) : Nat × Nat × Nat :=
+  let (_, w, t, _) := drive p oracle X64.costModel 0 0 n
   (t, bytesMoved w.events, w.events.length)
 
 open Std.WP
@@ -130,22 +130,22 @@ mp program httpdOld (root : Root) init initR step stepROld
 
 
 -- `drive` counts what `Program.liveSteps` counts, on a short run.
-#guard (drive httpd (trickle request) X64.κ 0 0 12).2.2.1 == httpd.liveSteps (trickle request) X64.κ 12
+#guard (drive httpd (trickle request) X64.costModel 0 0 12).2.2.1 == httpd.liveSteps (trickle request) X64.costModel 12
 
 -- All 37 requests of the pipeline are answered.
-#guard (((drive httpd (burst pipeline) X64.κ 0 0 200).2.1.events.filter (·.sym = "write")).length ==
+#guard (((drive httpd (burst pipeline) X64.costModel 0 0 200).2.1.events.filter (·.sym = "write")).length ==
   2 * 37)
 
 -- The step that answers the first request of the pipeline takes between 9,000 and `ampA` steps
 -- for each of the request's 27 bytes, so the request's own bytes pay for it with little to spare.
 #guard (fun d => 27 * 9000 < d && d < 27 * ampA)
-  ((drive httpd (burst pipeline) X64.κ 0 0 2).2.2.1 - (drive httpd (burst pipeline) X64.κ 0 0 1).2.2.1)
+  ((drive httpd (burst pipeline) X64.costModel 0 0 2).2.2.1 - (drive httpd (burst pipeline) X64.costModel 0 0 1).2.2.1)
 
 -- Each request is answered with 200, after 1024 reads, two writes, the end of the input and `exit`.
-#guard ((drive httpd (trickle request) X64.κ 0 0 1100).2.1.events.map (·.sym)).length == 1028
-#guard ((drive httpd (trickle request) X64.κ 0 0 1100).2.1.events[1024]?.map
+#guard ((drive httpd (trickle request) X64.costModel 0 0 1100).2.1.events.map (·.sym)).length == 1028
+#guard ((drive httpd (trickle request) X64.costModel 0 0 1100).2.1.events[1024]?.map
   (·.bytesIn.headD [] |>.take 12)) == some "HTTP/1.1 200".toUTF8.toList
-#guard ((drive httpd (trickle requestBody) X64.κ 0 0 1100).2.1.events[1024]?.map
+#guard ((drive httpd (trickle requestBody) X64.costModel 0 0 1100).2.1.events[1024]?.map
   (·.bytesIn.headD [] |>.take 12)) == some "HTTP/1.1 200".toUTF8.toList
 
 -- The server stays within the bound after every step, and the seeded bug exceeds it within 300

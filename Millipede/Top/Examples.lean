@@ -76,7 +76,7 @@ def exitEvent (code : UInt64) : Event := ⟨"exit", [code], [], 0, []⟩
 /-- Writes the greeting and exits. Its contract is the two events, the write's result being the
 oracle's answer; the automatic attempt proves it. -/
 mp def helloInit
-    ensures events = [Hello.writeCall.event (ω.answer history Hello.writeCall), exitEvent 0] ∧
+    ensures events = [Hello.writeCall.event (oracle.answer history Hello.writeCall), exitEvent 0] ∧
       exited : Unit :=
   let _w := sysWrite 1 "hello, world\n"
   let _x := sysExit 0
@@ -169,15 +169,15 @@ def fill (buf d : List UInt8) : List UInt8 := d ++ buf.drop d.length
 /-- One round from the history `h` and the buffer `buf`. It returns the history after the round,
 whether the program has exited, and the buffer. The reply `r` to the read is the oracle's, and
 `d` is the bytes it delivered, at most 16. -/
-def round (ω : Oracle) (h : List Event) (buf : List UInt8) : List Event × Bool × List UInt8 :=
-  let r := ω.answer h readCall
+def round (oracle : Oracle) (h : List Event) (buf : List UInt8) : List Event × Bool × List UInt8 :=
+  let r := oracle.answer h readCall
   let d := (fitOut [16] r.bytesOut).headD []
   let h' := h ++ [readCall.event r]
   let b := fill buf d
   if r.result = 0 then (h' ++ [exitEvent 0], true, b)
   else if r.result ≤ 16 then
     let out := (b.take r.result.toNat).reverse
-    (h' ++ [(writeCall out).event (ω.answer h' (writeCall out))], false,
+    (h' ++ [(writeCall out).event (oracle.answer h' (writeCall out))], false,
       out ++ b.drop r.result.toNat)
   else (h' ++ [exitEvent 1], true, b)
 
@@ -243,9 +243,9 @@ passed to `Slice.reverse`, and writes them. Its contract is one round of `RevChu
 the history before the step: the events it appends, whether it exits, and the buffer after. The
 automatic attempt proves it, with the lemmas above. -/
 mp def revStep (r : &mut Chunk)
-    ensures history ++ events = (RevChunks.round ω history r.bytes.toList).1 ∧
-      exited = (RevChunks.round ω history r.bytes.toList).2.1 ∧
-      (exited = false → r'.bytes.toList = (RevChunks.round ω history r.bytes.toList).2.2)
+    ensures history ++ events = (RevChunks.round oracle history r.bytes.toList).1 ∧
+      exited = (RevChunks.round oracle history r.bytes.toList).2.1 ∧
+      (exited = false → r'.bytes.toList = (RevChunks.round oracle history r.bytes.toList).2.2)
     : Unit := do
   let n := sysReadInto 0 (&mut r.bytes[0...<16])
   if n == 0 then
@@ -269,11 +269,11 @@ the machine matches the source. Its obligations hold for every oracle and were d
 compiled evaluation (`CompileAccepts.Statement`), not by the kernel. -/
 theorem revProg_sound (b : ByteArray) (hc : compile revProg x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle,
-        let m := Machine.run x64Linux s₀ ω
-        m.NeverStuck ∧ TraceEq m.trace (revProg.events ω) ∧
-        m.StackWithin (revProg.stackBytes x64Linux.φ) ∧
-        m.StepsWithin (revProg.events ω) (fun k => revProg.stepCost k ω x64Linux.κ) :=
+      ∀ oracle : Oracle,
+        let m := Machine.run x64Linux s₀ oracle
+        m.NeverStuck ∧ TraceEq m.trace (revProg.events oracle) ∧
+        m.StackWithin (revProg.stackBytes x64Linux.frameModel) ∧
+        m.StepsWithin (revProg.events oracle) (fun k => revProg.stepCost k oracle x64Linux.costModel) :=
   compile_sound revProg b hc revProg.safe
 
 /-! ## Safety of the programs built without `mp program` -/
@@ -281,7 +281,7 @@ theorem revProg_sound (b : ByteArray) (hc : compile revProg x64Linux = .ok b) :
 theorem exit42.safe : exit42.Safe := Program.safe_of_total _ (by decide) (by decide)
 theorem hello.safe : hello.Safe := Program.safe_of_total _ (by decide) (by decide)
 theorem sum.safe : sum.Safe :=
-  Program.safe_of_parts _ (fun ω => sumInit.safe ω _) (fun ω _ _ => Exp.safe_of_total ω _ (by decide) _ _)
+  Program.safe_of_parts _ (fun oracle => sumInit.safe oracle _) (fun oracle _ _ => Exp.safe_of_total oracle _ (by decide) _ _)
 theorem ticks.safe : ticks.Safe := Program.safe_of_total _ (by decide) (by decide)
 theorem readcount.safe : readcount.Safe := Program.safe_of_total _ (by decide) (by decide)
 

@@ -17,8 +17,8 @@ that its event records in its buffers. The cap needs an oracle that delivers as 
 count it returns, which `Oracle.Honest` states, because otherwise a `read` could report bytes it
 never delivered.
 
-`Program.Amplification p κ A C` says that for every honest oracle, after `n` reactor steps, every
-extern called so far has a declared kernel cost in `κ.sys`, and the work done is at most `A` times
+`Program.Amplification p costModel A C` says that for every honest oracle, after `n` reactor steps, every
+extern called so far has a declared kernel cost in `costModel.sys`, and the work done is at most `A` times
 the bytes moved plus `C` times the extern calls made. The work is the steps that the source
 semantics took in the reactor steps begun before `exit`, plus the kernel's declared cost of every
 call made, so a program cannot amplify through a system call whose kernel work grows faster than
@@ -39,36 +39,36 @@ def bytesMoved (es : List Event) : Nat := (es.map Event.moved).sum
 
 /-- An oracle is honest when every reply whose result word fits in the call's output buffers
 delivers at least that many bytes into them. -/
-def Oracle.Honest (ω : Oracle) : Prop :=
-  ∀ (h : List Event) (c : Call), (ω.answer h c).result.toNat ≤ c.outCaps.sum →
-    (ω.answer h c).result.toNat ≤
-      ((fitOut c.outCaps (ω.answer h c).bytesOut).map List.length).sum
+def Oracle.Honest (oracle : Oracle) : Prop :=
+  ∀ (h : List Event) (c : Call), (oracle.answer h c).result.toNat ≤ c.outCaps.sum →
+    (oracle.answer h c).result.toNat ≤
+      ((fitOut c.outCaps (oracle.answer h c).bytesOut).map List.length).sum
 
 namespace Program
 
 /-- The steps of the reactor steps from 1 to `n` that begin before `exit`. -/
-def liveSteps (p : Program) (ω : Oracle) (κ : CostModel) : Nat → Nat
+def liveSteps (p : Program) (oracle : Oracle) (costModel : CostModel) : Nat → Nat
   | 0 => 0
-  | n + 1 => p.liveSteps ω κ n + if p.halted ω n then 0 else p.stepSteps ω κ (n + 1)
+  | n + 1 => p.liveSteps oracle costModel n + if p.halted oracle n then 0 else p.stepSteps oracle costModel (n + 1)
 
 /-- For every honest oracle and every `n`, every extern called by reactor step `n` has a declared
 kernel cost, and the reactor steps up to `n` together with the kernel's declared cost of their
 calls take at most `A` steps per byte moved and `C` steps per extern call. -/
-def Amplification (p : Program) (κ : CostModel) (A C : Nat) : Prop :=
-  ∀ ω : Oracle, ω.Honest → ∀ n,
-    (∀ e ∈ p.events ω n, κ.sys.Bounded e.sym = true) ∧
-    p.liveSteps ω κ n + κ.sys.trace (p.events ω n) ≤
-      A * bytesMoved (p.events ω n) + C * (p.events ω n).length
+def Amplification (p : Program) (costModel : CostModel) (A C : Nat) : Prop :=
+  ∀ oracle : Oracle, oracle.Honest → ∀ n,
+    (∀ e ∈ p.events oracle n, costModel.sys.Bounded e.sym = true) ∧
+    p.liveSteps oracle costModel n + costModel.sys.trace (p.events oracle n) ≤
+      A * bytesMoved (p.events oracle n) + C * (p.events oracle n).length
 
 /-- Once the program has exited, later reactor steps add no steps. -/
-theorem liveSteps_halted (p : Program) (ω : Oracle) (κ : CostModel) (n : Nat)
-    (h : p.halted ω n = true) : ∀ k, p.liveSteps ω κ (n + k) = p.liveSteps ω κ n := by
+theorem liveSteps_halted (p : Program) (oracle : Oracle) (costModel : CostModel) (n : Nat)
+    (h : p.halted oracle n = true) : ∀ k, p.liveSteps oracle costModel (n + k) = p.liveSteps oracle costModel n := by
   intro k
   induction k with
   | zero => rfl
   | succ k ih =>
-    have hk : p.halted ω (n + k) = true := by
-      have := p.events_halted ω n h k
+    have hk : p.halted oracle (n + k) = true := by
+      have := p.events_halted oracle n h k
       simp only [halted] at h ⊢
       rw [this]; exact h
     rw [← Nat.add_assoc, liveSteps, ite_eq_left hk, Nat.add_zero, ih]
@@ -79,38 +79,38 @@ begun before `exit` takes at most its moves and calls plus the drop in `Φ`, the
 up to every `n` are within `A` per byte moved and `C` per call. When moreover every extern called
 has a declared kernel cost of at most `Ck` plus `Ak` per byte moved, the work up to every `n` is
 within `A + Ak` per byte moved and `C + Ck` per call. -/
-theorem amplification_of_potential (p : Program) (κ : CostModel) (A C Ak Ck : Nat)
+theorem amplification_of_potential (p : Program) (costModel : CostModel) (A C Ak Ck : Nat)
     (Φ : p.State.carrier → Nat)
-    (hb : ∀ ω : Oracle, ω.Honest → ∀ n, ∀ e ∈ p.events ω n, κ.sys.Bounded e.sym = true)
-    (hk : ∀ e, κ.sys.event e ≤ Ck + Ak * e.moved)
-    (h0 : ∀ ω : Oracle, ω.Honest →
-      Φ (p.run ω 0).1 ≤ A * bytesMoved (p.events ω 0) + C * (p.events ω 0).length)
-    (hs : ∀ ω : Oracle, ω.Honest → ∀ k, p.halted ω k = false →
-      p.stepSteps ω κ (k + 1) + Φ (p.run ω (k + 1)).1 +
-          (A * bytesMoved (p.events ω k) + C * (p.events ω k).length) ≤
-        Φ (p.run ω k).1 + (A * bytesMoved (p.events ω (k + 1)) + C * (p.events ω (k + 1)).length)) :
-    p.Amplification κ (A + Ak) (C + Ck) := by
-  intro ω hω n
-  refine ⟨hb ω hω n, ?_⟩
-  have hK := κ.sys.trace_le hk (p.events ω n)
-  have hP : p.liveSteps ω κ n ≤ A * bytesMoved (p.events ω n) + C * (p.events ω n).length := by
+    (hb : ∀ oracle : Oracle, oracle.Honest → ∀ n, ∀ e ∈ p.events oracle n, costModel.sys.Bounded e.sym = true)
+    (hk : ∀ e, costModel.sys.event e ≤ Ck + Ak * e.moved)
+    (h0 : ∀ oracle : Oracle, oracle.Honest →
+      Φ (p.run oracle 0).1 ≤ A * bytesMoved (p.events oracle 0) + C * (p.events oracle 0).length)
+    (hs : ∀ oracle : Oracle, oracle.Honest → ∀ k, p.halted oracle k = false →
+      p.stepSteps oracle costModel (k + 1) + Φ (p.run oracle (k + 1)).1 +
+          (A * bytesMoved (p.events oracle k) + C * (p.events oracle k).length) ≤
+        Φ (p.run oracle k).1 + (A * bytesMoved (p.events oracle (k + 1)) + C * (p.events oracle (k + 1)).length)) :
+    p.Amplification costModel (A + Ak) (C + Ck) := by
+  intro oracle hω n
+  refine ⟨hb oracle hω n, ?_⟩
+  have hK := costModel.sys.trace_le hk (p.events oracle n)
+  have hP : p.liveSteps oracle costModel n ≤ A * bytesMoved (p.events oracle n) + C * (p.events oracle n).length := by
     clear hK
-    suffices h : p.liveSteps ω κ n ≤ A * bytesMoved (p.events ω n) + C * (p.events ω n).length ∧
-        (p.halted ω n = false → p.liveSteps ω κ n + Φ (p.run ω n).1 ≤
-          A * bytesMoved (p.events ω n) + C * (p.events ω n).length) from h.1
+    suffices h : p.liveSteps oracle costModel n ≤ A * bytesMoved (p.events oracle n) + C * (p.events oracle n).length ∧
+        (p.halted oracle n = false → p.liveSteps oracle costModel n + Φ (p.run oracle n).1 ≤
+          A * bytesMoved (p.events oracle n) + C * (p.events oracle n).length) from h.1
     induction n with
-    | zero => exact ⟨by simp [liveSteps], fun _ => by simpa [liveSteps] using h0 ω hω⟩
+    | zero => exact ⟨by simp [liveSteps], fun _ => by simpa [liveSteps] using h0 oracle hω⟩
     | succ n ih =>
-      cases hh : p.halted ω n with
+      cases hh : p.halted oracle n with
       | true =>
-        have he : p.events ω (n + 1) = p.events ω n := by
-          simp only [events]; rw [p.run_halted ω n hh]
-        have hh' : p.halted ω (n + 1) = true := by
-          simp only [halted] at hh ⊢; rw [p.run_halted ω n hh]; exact hh
+        have he : p.events oracle (n + 1) = p.events oracle n := by
+          simp only [events]; rw [p.run_halted oracle n hh]
+        have hh' : p.halted oracle (n + 1) = true := by
+          simp only [halted] at hh ⊢; rw [p.run_halted oracle n hh]; exact hh
         simp only [liveSteps, hh, ite_true, Nat.add_zero, he, hh']
         exact ⟨ih.1, fun h => absurd h (by simp)⟩
       | false =>
-        have := hs ω hω n hh
+        have := hs oracle hω n hh
         have := ih.2 hh
         simp only [liveSteps, hh, Bool.false_eq_true, ite_false]
         constructor

@@ -66,13 +66,13 @@ inductive End where
 deriving DecidableEq, Repr
 
 /-- Runs the open semantics of `V` without imports from `s` for at most `fuel` steps. -/
-def runEnd (V : Lin.Prog) (ω : Oracle) : Nat → Lin.State → End
+def runEnd (V : Lin.Prog) (oracle : Oracle) : Nat → Lin.State → End
   | 0, _ => .running
   | n + 1, s =>
     if s.world.halted || (s.stack.isEmpty &&
         (V.funs[s.fn]?.bind fun fn => fn.code[s.pc]?) == some .ret) then .ends
-    else match ostep Millipede.X64.κ base V ([] : List Imp) ω s with
-      | some s' => runEnd V ω n s'
+    else match ostep Millipede.X64.costModel base V ([] : List Imp) oracle s with
+      | some s' => runEnd V oracle n s'
       | none => .stuck s.pc
 
 /-- The oracle of the test runs, which `sum2` never consults. -/

@@ -331,7 +331,7 @@ mp def brStep (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
 mp program brackets (root : Br) init brInit step brStep invariant BrInv
 example : brackets.Safe := brackets.safe
 -- [/tutorial:program]
-example : ∀ ω n, BrInv (brackets.run ω n).1 := brackets.inv
+example : ∀ oracle n, BrInv (brackets.run oracle n).1 := brackets.inv
 
 /-! ## Step 10: compile; what the theorem says about this binary -/
 
@@ -342,11 +342,11 @@ example : ∀ ω n, BrInv (brackets.run ω n).1 := brackets.inv
 -- [tutorial:sound]
 theorem brackets_sound (b : ByteArray) (hc : compile brackets x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle,
-        let m := Machine.run x64Linux s₀ ω
-        m.NeverStuck ∧ TraceEq m.trace (brackets.events ω) ∧
-        m.StackWithin (brackets.stackBytes x64Linux.φ) ∧
-        m.StepsWithin (brackets.events ω) (fun k => brackets.stepCost k ω x64Linux.κ) :=
+      ∀ oracle : Oracle,
+        let m := Machine.run x64Linux s₀ oracle
+        m.NeverStuck ∧ TraceEq m.trace (brackets.events oracle) ∧
+        m.StackWithin (brackets.stackBytes x64Linux.frameModel) ∧
+        m.StepsWithin (brackets.events oracle) (fun k => brackets.stepCost k oracle x64Linux.costModel) :=
   compile_sound brackets b hc brackets.safe
 -- [/tutorial:sound]
 

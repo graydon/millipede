@@ -61,9 +61,9 @@ set_option mp.autoSpec false in
 protocol: the call `Serve.readCall` and what its reply does (`ReadStepA`). -/
 mp def fill (inb : &mut Arr UInt8 256) (inLen : &mut UInt64) (eof : &mut UInt64)
     requires inLen.toNat ≤ 256
-    ensures events = [(readCall inLen.toNat).event (ω.answer history (readCall inLen.toNat))] ∧
+    ensures events = [(readCall inLen.toNat).event (oracle.answer history (readCall inLen.toNat))] ∧
       exited = false ∧ inLen.toNat ≤ inLen'.toNat ∧ inLen'.toNat ≤ 256 ∧
-      ReadStepA (ω.answer history (readCall inLen.toNat)) inb inLen eof inb' inLen' eof' :
+      ReadStepA (oracle.answer history (readCall inLen.toNat)) inb inLen eof inb' inLen' eof' :
       Unit := do
   let n := inLen
   let k := srvRead 0 (&mut inb[n.toUsize...<256])
@@ -73,13 +73,13 @@ mp def fill (inb : &mut Arr UInt8 256) (inLen : &mut UInt64) (eof : &mut UInt64)
   eof := if stop || m == 256 then 1 else eof
 
 mp prove fill.spec := by
-  intro ω inb inLen eof; mp_history; rename_i hl
+  intro oracle inb inLen eof; mp_history; rename_i hl
   have hle : inLen ≤ 256 := UInt64.le_iff_toNat_le.mpr (by simpa using hl)
   vcgen [fill]
   all_goals subst_vars
   all_goals simp only [World.ask_mk_live, readCall_eq hl] at *
   all_goals simp only [headD_match, UInt64.toNat_sub_of_le _ _ hle, UInt64.reduceToNat] at *
-  all_goals generalize ω.answer history (readCall inLen.toNat) = a at *
+  all_goals generalize oracle.answer history (readCall inLen.toNat) = a at *
   all_goals exact ⟨_, rfl, rfl, trivial, by grind, by grind, ReadStepA.of_vwrite hl (by grind) (by grind)⟩
 
 /-- A read in the reading phase, as the step of a view: the buffer, the length and the end flag

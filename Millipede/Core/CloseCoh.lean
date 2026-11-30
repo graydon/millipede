@@ -38,7 +38,7 @@ it to the bodies of a library, and `LibProgram.coh_of` to a library program, whi
 namespace Millipede
 
 /-- Whether a term calls only by name, with no call that carries a body. -/
-def Exp.named {Δ : List FSig} : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
+def Exp.named {fnSigs : List FSig} : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
   | _, _, .let_ e₁ e₂ => e₁.named && e₂.named
   | _, _, .ite _ e₁ e₂ => e₁.named && e₂.named
   | _, _, .callB _ _ _ => false
@@ -56,33 +56,33 @@ def Exp.named {Δ : List FSig} : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t →
   | _, _, _ => true
 
 /-- Moving a term to a larger callee list keeps whether it calls only by name. -/
-@[simp] theorem Exp.named_rename {Δ Δ' : List FSig} (ρ : FRen Δ Δ') {Γ : List Ty} {t : Ty}
-    (e : Exp Δ Γ t) : (e.rename ρ).named = e.named := by
+@[simp] theorem Exp.named_rename {fnSigs fnSigs' : List FSig} (fnRen : FRen fnSigs fnSigs') {varTypes : List Ty} {t : Ty}
+    (e : Exp fnSigs varTypes t) : (e.rename fnRen).named = e.named := by
   induction e <;> simp only [Exp.rename, Exp.named, *]
 
 /-- A term moved along a renaming closes, under a closure, as the term closes under the closure
 read back along the renaming. -/
-theorem Exp.close_rename {Δ Δ' : List FSig} (ρ : FRen Δ Δ') (K : Closure Δ') {Γ : List Ty}
-    {t : Ty} (e : Exp Δ Γ t) : (e.rename ρ).close K = e.close (K.pull ρ) := by
+theorem Exp.close_rename {fnSigs fnSigs' : List FSig} (fnRen : FRen fnSigs fnSigs') (K : Closure fnSigs') {varTypes : List Ty}
+    {t : Ty} (e : Exp fnSigs varTypes t) : (e.rename fnRen).close K = e.close (K.pull fnRen) := by
   induction e <;> simp only [Exp.rename, Exp.close, Closure.pull_name, Closure.pull_body, *]
 
 /-- A term that closes to `c` under the closure `Kf`, moved along a renaming under which `Kc` reads
 back as `Kf`, closes to `c` under `Kc`. This is how `mp program` closes an `init` that is a
 function's by-name term. -/
-theorem Exp.close_rename_of {Δ Δ' : List FSig} {Kc : Closure Δ'} (ρ : FRen Δ Δ') {Kf : Closure Δ}
-    (hρ : Kc.pull ρ = Kf) {Γ : List Ty} {t : Ty} {e : Exp Δ Γ t} {c : Exp [] Γ t}
-    (hc : e.close Kf = c) : (e.rename ρ).close Kc = c := by
+theorem Exp.close_rename_of {fnSigs fnSigs' : List FSig} {Kc : Closure fnSigs'} (fnRen : FRen fnSigs fnSigs') {Kf : Closure fnSigs}
+    (hρ : Kc.pull fnRen = Kf) {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t} {c : Exp [] varTypes t}
+    (hc : e.close Kf = c) : (e.rename fnRen).close Kc = c := by
   rw [Exp.close_rename, hρ, hc]
 
 /-- The table of a closure: each member's symbol, signature and closed body, in the order of the
 members. -/
-def Closure.table : {Δ : List FSig} → Closure Δ → FnTable
+def Closure.table : {fnSigs : List FSig} → Closure fnSigs → FnTable
   | _, .nil => []
-  | _, .cons (s := s) n b K => ⟨n, s.ps, s.r, b⟩ :: K.table
+  | _, .cons (s := s) n b K => ⟨n, s.params, s.ret, b⟩ :: K.table
 
 /-- Every member of a closure is in its table. -/
-theorem Closure.mem_table {Δ : List FSig} (K : Closure Δ) {s : FSig} (m : FMem s Δ) :
-    (⟨K.name m, s.ps, s.r, K.body m⟩ : FnDef) ∈ K.table := by
+theorem Closure.mem_table {fnSigs : List FSig} (K : Closure fnSigs) {s : FSig} (m : FMem s fnSigs) :
+    (⟨K.name m, s.params, s.ret, K.body m⟩ : FnDef) ∈ K.table := by
   induction K with
   | nil => cases m
   | cons n b K ih => cases m with
@@ -90,30 +90,30 @@ theorem Closure.mem_table {Δ : List FSig} (K : Closure Δ) {s : FSig} (m : FMem
     | there m => exact List.mem_cons_of_mem _ (ih m)
 
 /-- Evidence: the table finds every member of the closure by its symbol. -/
-def Closure.Found (T : FnTable) {Δ : List FSig} (K : Closure Δ) : Prop :=
-  ∀ ⦃s : FSig⦄ (m : FMem s Δ), T.get? (K.name m) = some ⟨K.name m, s.ps, s.r, K.body m⟩
+def Closure.Found (T : FnTable) {fnSigs : List FSig} (K : Closure fnSigs) : Prop :=
+  ∀ ⦃s : FSig⦄ (m : FMem s fnSigs), T.get? (K.name m) = some ⟨K.name m, s.params, s.ret, K.body m⟩
 
 /-- A table of distinct names that holds every member of a closure finds each of them. -/
-theorem Closure.found_of_mem {T : FnTable} (hT : T.Distinct) {Δ : List FSig} {K : Closure Δ}
-    (h : ∀ ⦃s : FSig⦄ (m : FMem s Δ), (⟨K.name m, s.ps, s.r, K.body m⟩ : FnDef) ∈ T) :
+theorem Closure.found_of_mem {T : FnTable} (hT : T.Distinct) {fnSigs : List FSig} {K : Closure fnSigs}
+    (h : ∀ ⦃s : FSig⦄ (m : FMem s fnSigs), (⟨K.name m, s.params, s.ret, K.body m⟩ : FnDef) ∈ T) :
     K.Found T :=
   fun _ m => FnTable.get?_of_mem T hT _ (h m)
 
 /-- A term that calls only by name, closed under a closure that the table finds, is coherent with
 the table. -/
-theorem Exp.close_coh {T : FnTable} {Δ : List FSig} {K : Closure Δ} (hK : K.Found T)
-    {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (he : e.named = true) : (e.close K).Coh T := by
+theorem Exp.close_coh {T : FnTable} {fnSigs : List FSig} {K : Closure fnSigs} (hK : K.Found T)
+    {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (he : e.named = true) : (e.close K).Coh T := by
   induction e <;> simp only [Exp.named, Bool.and_eq_true, Bool.false_eq_true] at he <;>
     simp only [Exp.close, Exp.Coh, hK _, *, and_self]
 
 /-- Evidence: every body of a library calls only by name. -/
-def FLib.Named {Δi : List FSig} : {Δ : List FSig} → FLib Δi Δ → Prop
+def FLib.Named {Δi : List FSig} : {fnSigs : List FSig} → FLib Δi fnSigs → Prop
   | _, .nil => True
   | _, .cons L _ _ _ b => L.Named ∧ b.named = true
 
 /-- Every function of the closure of a library whose bodies call only by name is coherent with a
 table of distinct names that holds them all. -/
-theorem FLib.closure_coh {T : FnTable} (hT : T.Distinct) {Δ : List FSig} (L : FLib [] Δ)
+theorem FLib.closure_coh {T : FnTable} (hT : T.Distinct) {fnSigs : List FSig} (L : FLib [] fnSigs)
     (hn : L.Named) (hsub : ∀ f ∈ L.closure.table, f ∈ T) :
     ∀ f ∈ L.closure.table, f.body.Coh T := by
   induction L with
@@ -129,7 +129,7 @@ theorem FLib.closure_coh {T : FnTable} (hT : T.Distinct) {Δ : List FSig} (L : F
 
 /-- The table of the closure of a library is coherent when the library's bodies call only by name
 and the table's names are distinct. -/
-theorem FLib.table_coh {Δ : List FSig} (L : FLib [] Δ) (hn : L.Named)
+theorem FLib.table_coh {fnSigs : List FSig} (L : FLib [] fnSigs) (hn : L.Named)
     (hd : L.closure.table.Distinct) : L.closure.table.Coh :=
   fun _ f hf => L.closure_coh hd hn (fun _ h => h) f (List.mem_of_find?_eq_some hf)
 
@@ -140,7 +140,7 @@ def LibProgram.Named (p : LibProgram) : Prop :=
 /-- A library program that calls only by name, whose library has the closure `Kc` and whose closed
 program is `q`, makes `q` coherent with the table of `Kc` when the table's names are distinct.
 This is how `mp program` proves its table coherent. -/
-theorem LibProgram.coh_of {p : LibProgram} {Kc : Closure p.Δ} {q : Program}
+theorem LibProgram.coh_of {p : LibProgram} {Kc : Closure p.fnSigs} {q : Program}
     (hK : p.lib.closure = Kc) (hq : p.closed = q) (hn : p.Named) (hd : Kc.table.Distinct) :
     q.Coh Kc.table := by
   subst hK hq
@@ -151,7 +151,7 @@ theorem LibProgram.coh_of {p : LibProgram} {Kc : Closure p.Δ} {q : Program}
 
 /-- The closure of a library whose names are distinct by their code points has a table of
 distinct names, from the closure `Kc` that the library is proved to have. -/
-theorem FLib.distinct_of_closure {Δ : List FSig} {L : FLib [] Δ} {Kc : Closure Δ}
+theorem FLib.distinct_of_closure {fnSigs : List FSig} {L : FLib [] fnSigs} {Kc : Closure fnSigs}
     (hK : L.closure = Kc) (cs : List (List Nat))
     (hn : Kc.table.map (·.name) = cs.map String.ofCodes) (hc : codesDistinct cs = true) :
     L.closure.table.Distinct :=
@@ -184,27 +184,27 @@ theorem Compile.Lib.coh {p : Program} (l : Compile.Lib p) : l.lp.closed.Coh l.T 
 /-- The closed program of a library program whose library has the closure `Kc` has the closed
 forms of `init` and `step` under `Kc`. This is how `mp program` proves that its library program
 closes to the program. -/
-theorem LibProgram.closed_eq_of {Δ : List FSig} {lib : FLib [] Δ} {State : Ty}
-    {init : Exp Δ [] State} {step : Exp Δ [State] State} {Kc : Closure Δ} (hK : lib.closure = Kc)
+theorem LibProgram.closed_eq_of {fnSigs : List FSig} {lib : FLib [] fnSigs} {State : Ty}
+    {init : Exp fnSigs [] State} {step : Exp fnSigs [State] State} {Kc : Closure fnSigs} (hK : lib.closure = Kc)
     {init' : Exp [] [] State} {step' : Exp [] [State] State} (hi : init.close Kc = init')
     (hs : step.close Kc = step') :
-    (LibProgram.mk Δ lib State init step).closed = ⟨State, init', step'⟩ := by
+    (LibProgram.mk fnSigs lib State init step).closed = ⟨State, init', step'⟩ := by
   simp only [LibProgram.closed, hK, hi, hs]
 
 /-- A term that closes to `c` means under the meaning of the closure's bodies what `c` means: the
 form in which a fact about `f.exp` carries to `f.lexp` through `f.close_eq`. -/
-theorem Exp.denote_of_close {Δ : List FSig} {K : Closure Δ} {Γ : List Ty} {t : Ty}
-    {e : Exp Δ Γ t} {c : Exp [] Γ t} (hc : e.close K = c) (ω : Oracle) (env : Env Γ)
-    (w : World) : e.denote ω (K.sem ω) env w = c.denote ω .nil env w := by
+theorem Exp.denote_of_close {fnSigs : List FSig} {K : Closure fnSigs} {varTypes : List Ty} {t : Ty}
+    {e : Exp fnSigs varTypes t} {c : Exp [] varTypes t} (hc : e.close K = c) (oracle : Oracle) (env : Env varTypes)
+    (w : World) : e.denote oracle (K.sem oracle) env w = c.denote oracle .nil env w := by
   rw [← hc, Exp.close_denote]
 
 /-- The library whose newest entry closes, under the closures of the entries before it, to `c`
 has the closure that adds `c` to theirs. `mp program` proves the closure of its library from each
 function's `f.close_eq`, with `hρ` by computation on the concrete closures. -/
-theorem FLib.closure_cons_of {Δ Δf : List FSig} {L : FLib [] Δ} {Kc : Closure Δ}
-    (hL : L.closure = Kc) (n : String) (s : FSig) (ρ : FRen Δf Δ) {Kf : Closure Δf}
-    (hρ : Kc.pull ρ = Kf) {b : Exp Δf s.ps s.r} {c : Exp [] s.ps s.r} (hc : b.close Kf = c) :
-    (L.cons n s ρ b).closure = .cons n c Kc := by
+theorem FLib.closure_cons_of {fnSigs bodySigs : List FSig} {L : FLib [] fnSigs} {Kc : Closure fnSigs}
+    (hL : L.closure = Kc) (n : String) (s : FSig) (fnRen : FRen bodySigs fnSigs) {Kf : Closure bodySigs}
+    (hρ : Kc.pull fnRen = Kf) {b : Exp bodySigs s.params s.ret} {c : Exp [] s.params s.ret} (hc : b.close Kf = c) :
+    (L.cons n s fnRen b).closure = .cons n c Kc := by
   simp only [FLib.closure, hL, hρ, hc]
 
 end Millipede

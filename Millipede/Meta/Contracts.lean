@@ -16,12 +16,12 @@ about the parameters, which are their values at the call, about `result`, the va
 for each `&mut` parameter `p` about `p'`, its final value. `mp def` elaborates the function as it
 would without `ensures` and then generates two theorems.
 
-- `f.spec : ∀ x…, ⦃P⦄ f x… ⦃fun r => Q⦄`, or `∀ ω x…, ⦃fun _ => P⦄ f ω x… ⦃fun r _ => Q⦄` for an
+- `f.spec : ∀ x…, ⦃P⦄ f x… ⦃fun r => Q⦄`, or `∀ oracle x…, ⦃fun _ => P⦄ f oracle x… ⦃fun r _ => Q⦄` for an
   effectful `f`, tagged `@[spec]`. A caller's `vcgen` uses it at every call and never unfolds
   `f`, so its precondition becomes a verification condition there and its postcondition a
   hypothesis. `P` is the full `requires` of `f.safe`, including what every caller guarantees of
   a slice argument.
-- `f.post : ∀ x…, P → Q[(f x…).run]`, or `∀ ω w x…, P → Q[((f ω x…).run w).1]` for an effectful
+- `f.post : ∀ x…, P → Q[(f x…).run]`, or `∀ oracle w x…, P → Q[((f oracle x…).run w).1]` for an effectful
   `f`, which states the same fact about the value. The automatic attempt at a caller's
   obligations and hand proofs cite it.
 
@@ -37,9 +37,9 @@ obligation that cannot be discharged in `f.SafeGoal` and in the verification con
 
 An effectful function's `ensures` may also name `history`, the events before the call, `events`,
 the events it appends, and `exited`, whether it ends halted. Such an event contract has the goal
-`f.SpecGoal : ∀ ω x… Q, ⦃fun w => P ∧ w.halted = false ∧ ∀ r evs e, E → Q r ⟨w.events ++ evs, e⟩⦄
-f ω x… ⦃Q⦄`, about a live world. `f.spec` adds that from a halted world nothing changes
-(`Spec.EventPreH`, `fullEventSpec`), and `f.post : ∀ ω h x…, P → ∃ evs, …` is about a run from
+`f.SpecGoal : ∀ oracle x… Q, ⦃fun w => P ∧ w.halted = false ∧ ∀ r evs e, E → Q r ⟨w.events ++ evs, e⟩⦄
+f oracle x… ⦃Q⦄`, about a live world. `f.spec` adds that from a halted world nothing changes
+(`Spec.EventPreH`, `fullEventSpec`), and `f.post : ∀ oracle h x…, P → ∃ evs, …` is about a run from
 the world `⟨h, false⟩` (`Spec.runE_of_triple`). The conjuncts of `E` that name no events are its
 state part `S`, which `f.halt` proves of a run from a halted world, so `f.spec` states `P → S` of
 the result there (`Spec.EventPreS`) and a caller keeps a root invariant past a callee that may
@@ -170,7 +170,7 @@ def proveStatement (st : Expr) (n : Nat) (close : Closer) : TacticM (Option Expr
   if prf.hasMVar || prf.hasSyntheticSorry then return none
   some <$> auxTheorem st prf
 
-/-- Whether `e` is the value of a call of an `mp def`, `(g a…).run` or `(g ω a…).run w`. -/
+/-- Whether `e` is the value of a call of an `mp def`, `(g a…).run` or `(g oracle a…).run w`. -/
 def isCallRun (env : Environment) (e : Expr) : Bool :=
   let isFn (f : Expr) : Bool := match f.getAppFn.constName? with
     | some c => match lookupEntry env c with | some (.fn _) => true | _ => false
@@ -395,7 +395,7 @@ def contractOf (info : FnInfo) (ens : Syntax) : TermElabM Expr := do
         let Qr := Q.replaceFVars (#[res] ++ outs) (#[resE] ++ vals.reverse)
         let (RS, progS) := (← exprToSyntax R, ← exprToSyntax prog)
         if evs.any (Q.containsFVar ·.fvarId!) then
-          -- An event contract: `∀ Q, ⦃Spec.EventPre R E Q⦄ f ω x… ⦃Q⦄`, unfolded.
+          -- An event contract: `∀ Q, ⦃Spec.EventPre R E Q⦄ f oracle x… ⦃Q⦄`, unfolded.
           let ES ← exprToSyntax (← mkLambdaFVars (#[r] ++ evs) Qr)
           let tri ← `(∀ Q : $(← exprToSyntax α) → Millipede.World → Prop,
             ⦃fun w => $RS ∧ w.halted = false ∧
@@ -518,8 +518,8 @@ partial def eventConjuncts (e : Expr) : List Expr := match e.and? with
 
 /-- The default loop invariant of an event contract `events = t ∧ …` of a function whose loops
 run over `upto N`: the events so far are `t` with the bound `N` replaced by the number of
-iterations done. For each such `N` that `t` names it gives `fun ω x… history k => t[N := k]`,
-closed, for the invariant `fun done _ _ w => w = ⟨history ++ lam ω x… history done.length, false⟩`.
+iterations done. For each such `N` that `t` names it gives `fun oracle x… history k => t[N := k]`,
+closed, for the invariant `fun done _ _ w => w = ⟨history ++ lam oracle x… history done.length, false⟩`.
 -/
 def eventLoopInvariants (declName : Name) (specTy : Expr) : MetaM (Array Expr) := do
   let some v := ((← getEnv).find? declName).bind (·.value?) | return #[]
@@ -571,7 +571,7 @@ where
     return acc
 
 /-- `f.post` of an event contract and its proof as a function of the proof of `f.spec`:
-`∀ ω h x…, R → ∃ evs, ((f ω x…).run ⟨h, false⟩).2.events = h ++ evs ∧ E …`, by
+`∀ oracle h x…, R → ∃ evs, ((f oracle x…).run ⟨h, false⟩).2.events = h ++ evs ∧ E …`, by
 `Spec.runE_of_triple`. `none` for a contract that is not about events. -/
 def postOfEventSpec (specTy : Expr) : TermElabM (Option (Expr × Expr)) :=
   forallTelescope specTy fun args tri => do
@@ -633,7 +633,7 @@ def statePart (E : Expr) : MetaM (Option Expr) :=
     mkLambdaFVars #[r] (cs.dropLast.foldr (mkApp2 (mkConst ``And)) last)
 
 /-- The goal `f.HaltGoal` of an event contract with a state part `S` (`statePart`):
-`∀ ω x…, ⦃fun w => R ∧ w.halted = true⦄ f ω x… ⦃fun r _ => S r⦄`, that `S` holds of the result of a
+`∀ oracle x…, ⦃fun w => R ∧ w.halted = true⦄ f oracle x… ⦃fun r _ => S r⦄`, that `S` holds of the result of a
 run from a halted world. `none` for another contract. -/
 def haltGoalOf (specTy : Expr) : TermElabM (Option Expr) :=
   forallTelescope specTy fun args tri => do
@@ -834,7 +834,7 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Bool := do
       -- at the number of iterations done" (`eventLoopInvariants`), then with the contract as the
       -- loop's invariant.
       if eventLoop then do
-        let xs : Array Ident := #[mkIdent `ω] ++ info.params.map fun (x, _, _) => mkIdent x
+        let xs : Array Ident := #[mkIdent `oracle] ++ info.params.map fun (x, _, _) => mkIdent x
         let xts : Array Term := xs.map fun x => ⟨x.raw⟩
         -- `history` is the name that `mp_history` introduces, outside this quotation.
         let hist := mkIdent `history
@@ -887,7 +887,7 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Bool := do
       let f := stx[3].getId
       if mp.autoSpec.get opts then
         if eventLoop then
-          let xs := ["ω"] ++ info.params.toList.map fun (x, _, _) => x.toString.replace "." "_"
+          let xs := ["oracle"] ++ info.params.toList.map fun (x, _, _) => x.toString.replace "." "_"
           logInfoAt stx[3] m!"the contract of `{f}` was not proved automatically: a loop needs \
             an invariant (a fact about the counters done, the counters left, the carried value \
             and the world, true before and after every iteration; the contract at the carried \
@@ -897,7 +897,7 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Bool := do
             (`history`: the events before the call; the goal is `{f}.SpecGoal`){left}"
         else if (left.splitOn "⊢ ?inv").length > 1 then
           -- A loop invariant is open, so the message says so and gives the proof's shape.
-          let xs := (if info.isPure then [] else ["ω"]) ++
+          let xs := (if info.isPure then [] else ["oracle"]) ++
             info.params.toList.map fun (x, _, _) => x.toString.replace "." "_"
           let intro := if xs.isEmpty then "" else s!"intro {" ".intercalate xs}; "
           let env ← getEnv

@@ -118,7 +118,7 @@ mp prove bStep.safe := by
   mp_auto [echo_le]
 
 mp prove bStep.spec := by
-  intro ω r
+  intro oracle r
   vcgen [bStep]
   all_goals try dsimp only at *
   case vc1 hinv _ => exact hinv.1

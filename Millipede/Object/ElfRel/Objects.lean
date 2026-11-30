@@ -69,7 +69,7 @@ def objLink (p : Program) (t : Target) (o : Options := {}) : Except String (Obj 
   | none => .error ("compile: unsupported target " ++ t.name)
   | some B => do
     let (_, c) ← compileRun o p t
-    objOf B (c.optimize t.κ t.φ p)
+    objOf B (c.optimize t.costModel t.frameModel p)
 
 /-- Linking the object of `objLink` with Millipede's linker and writing the image gives the
 executable that `compileWith` returns. -/
@@ -112,7 +112,7 @@ def cPlat : X64.Plat := { cCalls := true }
 def x64BackendC (o : Options := {}) : Backend :=
   { x64Backend o with
     select := fun P => guarded (x64AbiOk o P) (X64.select (x64K o) (x64C o) P o.selX64 cPlat)
-    budgetOk := fun P => X64.budgetAt (x64K o, x64C o) X64.κ P o.selX64 cPlat }
+    budgetOk := fun P => X64.budgetAt (x64K o, x64C o) X64.costModel P o.selX64 cPlat }
 
 /-- The backend of `B` on a lowered program up to the assembler, with its linker settings. -/
 def objOfLowered (B : Backend) (l : Lowered) : Except String (Obj × Link.Config) := do

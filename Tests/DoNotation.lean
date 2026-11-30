@@ -357,9 +357,13 @@ mp def bigJoin (c : Bool) (x : UInt64) : UInt64 := do
 example : (bigJoin true 3).run = 57 := by decide
 example : (bigJoin false 3).run = 15 := by decide
 
-/-- info: cost bigJoin ≤ κ.ctor + 2 * κ.ite + 10 * κ.let_ + κ.mem + κ.place + 8 * κ.prim + κ.ref + 513 * κ.word +
-    max (2 * κ.ctor + κ.let_ + κ.mem + κ.place + κ.word) (2 * κ.ctor + κ.let_) +
-  max (2 * κ.mem + 2 * κ.place + 2 * κ.word) (κ.mem + κ.place + κ.word) -/
+/-- info: cost bigJoin ≤ costModel.ctor + 2 * costModel.ite + 10 * costModel.let_ + costModel.mem + costModel.place +
+          8 * costModel.prim +
+        costModel.ref +
+      513 * costModel.word +
+    max (2 * costModel.ctor + costModel.let_ + costModel.mem + costModel.place + costModel.word)
+      (2 * costModel.ctor + costModel.let_) +
+  max (2 * costModel.mem + 2 * costModel.place + 2 * costModel.word) (costModel.mem + costModel.place + costModel.word) -/
 #guard_msgs in
 #mp_cost bigJoin
 

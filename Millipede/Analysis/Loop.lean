@@ -28,17 +28,17 @@ namespace Millipede.Analysis
 
 open Millipede
 
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-! ## Tuples -/
 
 /-- The components of a tuple are described by `as`, where missing descriptions are top. -/
-def TupSat (env : Env Γ) : List (AVal Γ) → (ts : List Ty) → (Ty.tup ts).carrier → Prop
+def TupSat (env : Env varTypes) : List (AVal varTypes) → (ts : List Ty) → (Ty.tup ts).carrier → Prop
   | a :: as, t :: ts, v => a.sat env (t := t) (v : t.carrier × (Ty.tup ts).carrier).1 ∧
     TupSat env as ts v.2
   | _, _, _ => True
 
-theorem TupSat.head {env : Env Γ} {os : List (AVal Γ)} {t : Ty} {ts : List Ty}
+theorem TupSat.head {env : Env varTypes} {os : List (AVal varTypes)} {t : Ty} {ts : List Ty}
     {v : (Ty.tup (t :: ts)).carrier} (h : TupSat env os (t :: ts) v) :
     (os.headD {}).sat env (t := t) (v : t.carrier × (Ty.tup ts).carrier).1 ∧
       TupSat env os.tail ts v.2 := by
@@ -46,36 +46,36 @@ theorem TupSat.head {env : Env Γ} {os : List (AVal Γ)} {t : Ty} {ts : List Ty}
   | nil => exact ⟨AVal.sat_top _ _, by cases ts <;> trivial⟩
   | cons o os => exact h
 
-theorem TupSat.unshift {s : Ty} {x : s.carrier} {env : Env Γ} :
-    ∀ {os : List (AVal (s :: Γ))} {ts : List Ty} {v : (Ty.tup ts).carrier},
+theorem TupSat.unshift {s : Ty} {x : s.carrier} {env : Env varTypes} :
+    ∀ {os : List (AVal (s :: varTypes))} {ts : List Ty} {v : (Ty.tup ts).carrier},
       TupSat (.cons x env) os ts v → TupSat env (os.map AVal.unshift) ts v
   | [], _, _, _ => by simp [TupSat]
   | _ :: _, [], _, _ => trivial
   | _ :: _, _ :: _, _, h => ⟨AVal.sat_unshift h.1, TupSat.unshift h.2⟩
 
-theorem TupSat.join_l {env : Env Γ} : ∀ {os os' : List (AVal Γ)} {ts : List Ty}
+theorem TupSat.join_l {env : Env varTypes} : ∀ {os os' : List (AVal varTypes)} {ts : List Ty}
     {v : (Ty.tup ts).carrier}, TupSat env os ts v → TupSat env (List.zipWith AVal.join os os') ts v
   | [], _, _, _, _ => by simp [TupSat]
   | _ :: _, [], _, _, _ => by simp [TupSat]
   | _ :: _, _ :: _, [], _, _ => trivial
   | _ :: _, _ :: _, _ :: _, _, h => ⟨AVal.sat_join_l h.1, TupSat.join_l h.2⟩
 
-theorem TupSat.join_r {env : Env Γ} : ∀ {os os' : List (AVal Γ)} {ts : List Ty}
+theorem TupSat.join_r {env : Env varTypes} : ∀ {os os' : List (AVal varTypes)} {ts : List Ty}
     {v : (Ty.tup ts).carrier}, TupSat env os' ts v → TupSat env (List.zipWith AVal.join os os') ts v
   | [], _, _, _, _ => by simp [TupSat]
   | _ :: _, [], _, _, _ => by simp [TupSat]
   | _ :: _, _ :: _, [], _, _ => trivial
   | _ :: _, _ :: _, _ :: _, _, h => ⟨AVal.sat_join_r h.1, TupSat.join_r h.2⟩
 
-theorem TupSat.forget {ks : List Nat} {env env' : Env Γ} (he : AgreeOff ks env env') :
-    ∀ {os : List (AVal Γ)} {ts : List Ty} {v : (Ty.tup ts).carrier},
+theorem TupSat.forget {ks : List Nat} {env env' : Env varTypes} (he : AgreeOff ks env env') :
+    ∀ {os : List (AVal varTypes)} {ts : List Ty} {v : (Ty.tup ts).carrier},
       TupSat env os ts v → TupSat env' (os.map (AVal.forget ks)) ts v
   | [], _, _, _ => by simp [TupSat]
   | _ :: _, [], _, _ => trivial
   | _ :: _, _ :: _, _, h => ⟨AVal.sat_forget he h.1, TupSat.forget he h.2⟩
 
-theorem TupSat.args {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) :
-    ∀ {ps : List Ty} (args : Args Γ ps),
+theorem TupSat.args {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) :
+    ∀ {ps : List Ty} (args : Args varTypes ps),
       TupSat env (Exp.anR.argsAVals' A args) ps (Flat.tupBuild ps (args.denote env))
   | _, .nil => trivial
   | _, .cons a as => ⟨A.atomV_sat hA a, TupSat.args hA as⟩
@@ -89,19 +89,19 @@ def CandsSat (j : Nat) : List Cand → (ts : List Ty) → (Ty.tup ts).carrier �
   | _, _, _ => True
 
 /-- A candidate's description does not depend on the context. -/
-theorem Cand.atJ_ctx {Δ Δ' : List Ty} {c : Cand} {j : Nat} {e : Env Δ} {e' : Env Δ'} {t : Ty}
-    {v : t.carrier} (h : (c.atJ j : AVal Δ).sat e v) : (c.atJ j : AVal Δ').sat e' v :=
+theorem Cand.atJ_ctx {scopeTypes scopeTypes' : List Ty} {c : Cand} {j : Nat} {e : Env scopeTypes} {e' : Env scopeTypes'} {t : Ty}
+    {v : t.carrier} (h : (c.atJ j : AVal scopeTypes).sat e v) : (c.atJ j : AVal scopeTypes').sat e' v :=
   ⟨fun hh => ⟨(h.1 hh).1, by simp [Cand.atJ]⟩, h.2.1, fun _ => by simp [Cand.atJ]⟩
 
-theorem Cand.atJ_mono {Δ : List Ty} {c : Cand} {j j' : Nat} (hj : j ≤ j') {e : Env Δ} {t : Ty}
-    {v : t.carrier} (h : (c.atJ j : AVal Δ).sat e v) : (c.atJ j' : AVal Δ).sat e v := by
+theorem Cand.atJ_mono {scopeTypes : List Ty} {c : Cand} {j j' : Nat} (hj : j ≤ j') {e : Env scopeTypes} {t : Ty}
+    {v : t.carrier} (h : (c.atJ j : AVal scopeTypes).sat e v) : (c.atJ j' : AVal scopeTypes).sat e v := by
   refine ⟨fun hh => ⟨?_, by simp [Cand.atJ]⟩, h.2.1, fun _ => by simp [Cand.atJ]⟩
   have := (h.1 hh).1
   have := Nat.mul_le_mul_left c.d hj
   simp only [Cand.atJ, Itv.mem] at *; omega
 
-theorem Cand.init_sat {Δ Δ' : List Ty} {c : Cand} {a : AVal Δ} (hc : c.init a = true) {e : Env Δ}
-    {e' : Env Δ'} {t : Ty} {v : t.carrier} (h : a.sat e v) : (c.atJ 0 : AVal Δ').sat e' v := by
+theorem Cand.init_sat {scopeTypes scopeTypes' : List Ty} {c : Cand} {a : AVal scopeTypes} (hc : c.init a = true) {e : Env scopeTypes}
+    {e' : Env scopeTypes'} {t : Ty} {v : t.carrier} (h : a.sat e v) : (c.atJ 0 : AVal scopeTypes').sat e' v := by
   simp only [Cand.init, Bool.and_eq_true, decide_eq_true_eq] at hc
   refine ⟨fun hh => ⟨?_, by simp [Cand.atJ]⟩, fun hh => Itv.mem_sub hc.2 (h.2.1 hh),
     fun _ => by simp [Cand.atJ]⟩
@@ -109,9 +109,9 @@ theorem Cand.init_sat {Δ Δ' : List Ty} {c : Cand} {a : AVal Δ} (hc : c.init a
 
 /-- One iteration keeps a candidate, since the handed-back value, described by `o` in the body
 whose counter is `j`, is described at `j + 1`. -/
-theorem Cand.ok_step {Δ Δ' : List Ty} {c : Cand} {o : AVal (.usize :: Δ)} (hc : c.ok o = true)
-    {j : Nat} {e : Env Δ} {e' : Env Δ'} {t : Ty} {v : t.carrier}
-    (hj : j < 2 ^ 64) (h : o.sat (.cons (UInt64.ofNat j) e) v) : (c.atJ (j + 1) : AVal Δ').sat e' v := by
+theorem Cand.ok_step {scopeTypes scopeTypes' : List Ty} {c : Cand} {o : AVal (.usize :: scopeTypes)} (hc : c.ok o = true)
+    {j : Nat} {e : Env scopeTypes} {e' : Env scopeTypes'} {t : Ty} {v : t.carrier}
+    (hj : j < 2 ^ 64) (h : o.sat (.cons (UInt64.ofNat j) e) v) : (c.atJ (j + 1) : AVal scopeTypes').sat e' v := by
   simp only [Cand.ok, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.any_eq_true] at hc
   obtain ⟨⟨⟨hlo, hhi⟩, hb⟩, hg⟩ := hc
   refine ⟨fun hh => ⟨?_, by simp [Cand.atJ]⟩, fun hh => Itv.mem_sub hb (h.2.1 hh),
@@ -137,19 +137,19 @@ theorem Cand.ok_step {Δ Δ' : List Ty} {c : Cand} {o : AVal (.usize :: Δ)} (hc
 
 /-! ## Carried variables -/
 
-theorem Carry.set_agree {ts : List Ty} (cs : Carry Γ ts) :
-    ∀ (env : Env Γ) (vs : (Ty.tup ts).carrier), AgreeOff cs.idxs env (cs.set env vs) := by
+theorem Carry.set_agree {ts : List Ty} (cs : Carry varTypes ts) :
+    ∀ (env : Env varTypes) (vs : (Ty.tup ts).carrier), AgreeOff cs.idxs env (cs.set env vs) := by
   induction cs with
   | nil => intro env _; exact AgreeOff.refl _ _
   | cons m cs ih => intro env vs; exact AgreeOff.trans (agree_set (.var m) env vs.1) (ih _ _)
 
 /-- Each carried variable holds its component. -/
-def CarryHolds (E : Env Γ) {ts : List Ty} : Carry Γ ts → (Ty.tup ts).carrier → Prop
+def CarryHolds (E : Env varTypes) {ts : List Ty} : Carry varTypes ts → (Ty.tup ts).carrier → Prop
   | .nil, _ => True
   | .cons m cs, vs => E.get m = vs.1 ∧ CarryHolds E cs vs.2
 
-theorem Carry.holds_set {ts : List Ty} (cs : Carry Γ ts) (hd : cs.distinct = true) :
-    ∀ (env : Env Γ) (vs : (Ty.tup ts).carrier), CarryHolds (cs.set env vs) cs vs := by
+theorem Carry.holds_set {ts : List Ty} (cs : Carry varTypes ts) (hd : cs.distinct = true) :
+    ∀ (env : Env varTypes) (vs : (Ty.tup ts).carrier), CarryHolds (cs.set env vs) cs vs := by
   induction cs with
   | nil => intro _ _; trivial
   | cons m cs ih =>
@@ -159,8 +159,8 @@ theorem Carry.holds_set {ts : List Ty} (cs : Carry Γ ts) (hd : cs.distinct = tr
     show (cs.set (env.set m vs.1) vs.2).get m = vs.1
     rw [Carry.set_agree cs _ _ m (by simpa using hd.1), Env.get_set_same]
 
-theorem sat_setCands {j : Nat} {E : Env Γ} {ts : List Ty} (cs : Carry Γ ts) :
-    ∀ (cc : List Cand) (vs : (Ty.tup ts).carrier) (A : AEnv Γ), A.sat E → CarryHolds E cs vs →
+theorem sat_setCands {j : Nat} {E : Env varTypes} {ts : List Ty} (cs : Carry varTypes ts) :
+    ∀ (cc : List Cand) (vs : (Ty.tup ts).carrier) (A : AEnv varTypes), A.sat E → CarryHolds E cs vs →
       CandsSat j cc ts vs → (A.setCands j cs cc).sat E := by
   induction cs with
   | nil => intro cc _ A hA _ _; cases cc <;> exact hA
@@ -171,8 +171,8 @@ theorem sat_setCands {j : Nat} {E : Env Γ} {ts : List Ty} (cs : Carry Γ ts) :
     | cons c cc =>
       exact ih cc vs.2 _ (AEnv.sat_setv m hA (by rw [hh.1]; exact Cand.atJ_ctx hc.1)) hh.2 hc.2
 
-theorem candsInit_sat {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ts : List Ty} :
-    ∀ (cs : Carry Γ ts) (cc : List Cand), candsInit A cs cc = true → CandsSat 0 cc ts (cs.get env)
+theorem candsInit_sat {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {ts : List Ty} :
+    ∀ (cs : Carry varTypes ts) (cc : List Cand), candsInit A cs cc = true → CandsSat 0 cc ts (cs.get env)
   | .nil, [], _ => trivial
   | .cons m cs, c :: cc, h => by
     simp only [candsInit, Bool.and_eq_true] at h
@@ -185,8 +185,8 @@ theorem CandsSat.mono {j j' : Nat} (hj : j ≤ j') : ∀ {cc : List Cand} {ts : 
   | _ :: _, [], _, _ => trivial
   | _ :: _, _ :: _, _, h => ⟨Cand.atJ_mono hj h.1, CandsSat.mono hj h.2⟩
 
-theorem candsOk_step {Δ : List Ty} {j : Nat} (hj : j < 2 ^ 64) {e : Env Δ} :
-    ∀ {cc : List Cand} {ts : List Ty} {os : List (AVal (.usize :: Δ))} {vs : (Ty.tup ts).carrier},
+theorem candsOk_step {scopeTypes : List Ty} {j : Nat} (hj : j < 2 ^ 64) {e : Env scopeTypes} :
+    ∀ {cc : List Cand} {ts : List Ty} {os : List (AVal (.usize :: scopeTypes))} {vs : (Ty.tup ts).carrier},
       candsOk cc os = true → TupSat (.cons (UInt64.ofNat j) e) os ts vs →
       CandsSat (j + 1) cc ts vs
   | [], _, _, _, _, _ => trivial
@@ -198,8 +198,8 @@ theorem candsOk_step {Δ : List Ty} {j : Nat} (hj : j < 2 ^ 64) {e : Env Δ} :
 
 /-! ## The environments of the body and the continuation -/
 
-theorem sat_stateA {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {s : Ty} {ts : List Ty}
-    (cs : Carry Γ ts) (hd : cs.distinct = true) {j : Nat} {ca : Cand} {cc : List Cand}
+theorem sat_stateA {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {s : Ty} {ts : List Ty}
+    (cs : Carry varTypes ts) (hd : cs.distinct = true) {j : Nat} {ca : Cand} {cc : List Cand}
     {st : s.carrier × (Ty.tup ts).carrier} (ha : (ca.atJ j : AVal []).sat .nil st.1)
     (hc : CandsSat j cc ts st.2) :
     (stateA A cs j ca cc).sat (.cons st.1 (cs.set env st.2)) :=
@@ -207,8 +207,8 @@ theorem sat_stateA {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {s : Ty} {ts : 
     (Carry.holds_set cs hd env st.2) hc) (Cand.atJ_ctx ha)
 
 /-- Set `k` by a function of its description, when the result describes every variable at `k`. -/
-theorem AEnv.sat_setv' {Δ : List Ty} {A : AEnv Δ} {env : Env Δ} {k : Nat} {a : AVal Δ}
-    (hA : A.sat env) (ha : ∀ {t : Ty} (m : Mem t Δ), m.idx = k → a.sat env (env.get m)) :
+theorem AEnv.sat_setv' {scopeTypes : List Ty} {A : AEnv scopeTypes} {env : Env scopeTypes} {k : Nat} {a : AVal scopeTypes}
+    (hA : A.sat env) (ha : ∀ {t : Ty} (m : Mem t scopeTypes), m.idx = k → a.sat env (env.get m)) :
     (A.setv k a).sat env := by
   refine ⟨fun m' => ?_, hA.2⟩
   rw [AEnv.get_setv]
@@ -217,9 +217,9 @@ theorem AEnv.sat_setv' {Δ : List Ty} {A : AEnv Δ} {env : Env Δ} {k : Nat} {a 
   · exact hA.1 m'
 
 /-- Adding a growth bound `≤ c0 + d · counter` to variable `pos` keeps the environment satisfied. -/
-theorem sat_addUB {Δ : List Ty} {A : AEnv (.usize :: Δ)} {E : Env (.usize :: Δ)} (hA : A.sat E)
+theorem sat_addUB {scopeTypes : List Ty} {A : AEnv (.usize :: scopeTypes)} {E : Env (.usize :: scopeTypes)} (hA : A.sat E)
     {pos : Nat} {c : Cand}
-    (hb : ∀ {t : Ty} (m : Mem t (.usize :: Δ)), m.idx = pos → ∀ h : t = .u64 ∨ t = .usize,
+    (hb : ∀ {t : Ty} (m : Mem t (.usize :: scopeTypes)), m.idx = pos → ∀ h : t = .u64 ∨ t = .usize,
       (cast (Ty.wordCarrier h) (E.get m) : UInt64).toNat ≤
         c.c0 + c.d * (E.get .here : Word).toNat) :
     (A.addUB pos c).sat E := by
@@ -233,14 +233,14 @@ theorem sat_addUB {Δ : List Ty} {A : AEnv (.usize :: Δ)} {E : Env (.usize :: �
   · exact (h0.1 hh).2 u hu
 
 /-- The bound of a value described by a candidate at iteration `j`. -/
-theorem Cand.atJ_bound {Δ : List Ty} {c : Cand} {j : Nat} {e : Env Δ} {t : Ty} {v : t.carrier}
-    (h : (c.atJ j : AVal Δ).sat e v) (hh : t = .u64 ∨ t = .usize) :
+theorem Cand.atJ_bound {scopeTypes : List Ty} {c : Cand} {j : Nat} {e : Env scopeTypes} {t : Ty} {v : t.carrier}
+    (h : (c.atJ j : AVal scopeTypes).sat e v) (hh : t = .u64 ∨ t = .usize) :
     (cast (Ty.wordCarrier hh) v : UInt64).toNat ≤ c.c0 + c.d * j := by
   have := (h.1 hh).1; simp only [Cand.atJ, Itv.mem] at this; omega
 
-theorem sat_addUBs {s : Ty} {E0 : Env Γ} {x : s.carrier} {j : Nat} (hj : j < 2 ^ 64)
-    {ts : List Ty} (cs : Carry Γ ts) :
-    ∀ (cc : List Cand) (vs : (Ty.tup ts).carrier) (A : AEnv (.usize :: s :: Γ)),
+theorem sat_addUBs {s : Ty} {E0 : Env varTypes} {x : s.carrier} {j : Nat} (hj : j < 2 ^ 64)
+    {ts : List Ty} (cs : Carry varTypes ts) :
+    ∀ (cc : List Cand) (vs : (Ty.tup ts).carrier) (A : AEnv (.usize :: s :: varTypes)),
       A.sat (.cons (UInt64.ofNat j) (.cons x E0)) → CarryHolds E0 cs vs → CandsSat j cc ts vs →
       (A.addUBs cs cc).sat (.cons (UInt64.ofNat j) (.cons x E0)) := by
   induction cs with
@@ -260,8 +260,8 @@ theorem sat_addUBs {s : Ty} {E0 : Env Γ} {x : s.carrier} {j : Nat} (hj : j < 2 
         simp only [Env.get_there, Env.get_here, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hj]
         rw [hh.1]; exact Cand.atJ_bound hc.1 hh'
 
-theorem sat_bodyA {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {s : Ty} {ts : List Ty}
-    (cs : Carry Γ ts) (hd : cs.distinct = true) {n j : Nat} (hjn : j < n) (hn : n < 2 ^ 64)
+theorem sat_bodyA {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {s : Ty} {ts : List Ty}
+    (cs : Carry varTypes ts) (hd : cs.distinct = true) {n j : Nat} (hjn : j < n) (hn : n < 2 ^ 64)
     {ca : Cand} {cc : List Cand} {st : s.carrier × (Ty.tup ts).carrier}
     (ha : (ca.atJ j : AVal []).sat .nil st.1) (hc : CandsSat j cc ts st.2) :
     (bodyA n A cs ca cc).sat (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) := by

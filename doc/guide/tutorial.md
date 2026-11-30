@@ -461,16 +461,16 @@ On an x64 Linux machine, run `.lake/brackets` directly. What the proofs say abou
 -- [tutorial:sound]
 theorem brackets_sound (b : ByteArray) (hc : compile brackets x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle,
-        let m := Machine.run x64Linux s₀ ω
-        m.NeverStuck ∧ TraceEq m.trace (brackets.events ω) ∧
-        m.StackWithin (brackets.stackBytes x64Linux.φ) ∧
-        m.StepsWithin (brackets.events ω) (fun k => brackets.stepCost k ω x64Linux.κ) :=
+      ∀ oracle : Oracle,
+        let m := Machine.run x64Linux s₀ oracle
+        m.NeverStuck ∧ TraceEq m.trace (brackets.events oracle) ∧
+        m.StackWithin (brackets.stackBytes x64Linux.frameModel) ∧
+        m.StepsWithin (brackets.events oracle) (fun k => brackets.stepCost k oracle x64Linux.costModel) :=
   compile_sound brackets b hc brackets.safe
 ```
 
 If `compile` produced the bytes `b`, then the model of the ELF loader loads them. For every input
-`ω`, the machine never gets stuck, makes exactly the system calls that the source program makes,
+`oracle`, the machine never gets stuck, makes exactly the system calls that the source program makes,
 stays within the program's stack bound, and runs at most a computed number of instructions per
 step. The theorem holds of models of the x64 instructions, of Linux's `read`, `write` and `exit`,
 and of the ELF loader, which are trusted and are tested against qemu and the GNU tools. It says

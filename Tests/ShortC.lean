@@ -26,7 +26,7 @@ namespace Millipede.Tests.ShortC
 open Millipede Opt
 
 /-- The `or` and `and` primitives of a term, without entering callee bodies. -/
-def boolOps : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
+def boolOps : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
   | _, _, .let_ e₁ e₂ => boolOps e₁ + boolOps e₂
   | _, _, .ite _ e₁ e₂ => boolOps e₁ + boolOps e₂
   | _, _, .prim .or _ => 1
@@ -34,7 +34,7 @@ def boolOps : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
   | _, _, _ => 0
 
 /-- The conditionals of a term, without entering callee bodies. -/
-def ites : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
+def ites : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
   | _, _, .let_ e₁ e₂ => ites e₁ + ites e₂
   | _, _, .ite _ e₁ e₂ => 1 + ites e₁ + ites e₂
   | _, _, _ => 0
@@ -50,18 +50,18 @@ def ωc : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
 /-- The value of a term of one byte parameter on `c`. -/
 def run (e : Exp [] [.u8] .bool) (c : Nat) : Bool := (e.denote ωc .nil (.cons c.toUInt8 .nil) World.init).1
 
-/-- The steps of a term of one byte parameter on `c` under `κ`. -/
-def steps (κ : CostModel) (e : Exp [] [.u8] .bool) (c : Nat) : Nat :=
-  (e.exec ωc .nil κ .nil .copy (.cons c.toUInt8 .nil) World.init).steps
+/-- The steps of a term of one byte parameter on `c` under `costModel`. -/
+def steps (costModel : CostModel) (e : Exp [] [.u8] .bool) (c : Nat) : Nat :=
+  (e.exec ωc .nil costModel .nil .copy (.cons c.toUInt8 .nil) World.init).steps
 
 def opt : Exp [] [.u8] .bool := scPass.run tchar.exp
 
 #guard boolOps tchar.exp == 11 && ites tchar.exp == 0
 #guard boolOps opt == 0 && ites opt == 11
 #guard (List.range 256).all fun c => run opt c == run tchar.exp c
-#guard (List.range 256).all fun c => steps X64.κ opt c ≤ steps X64.κ tchar.exp c
-#guard (List.range 256).any fun c => steps X64.κ opt c < steps X64.κ tchar.exp c
-#guard opt.cost X64.κ .nil .copy ≤ tchar.exp.cost X64.κ .nil .copy
+#guard (List.range 256).all fun c => steps X64.costModel opt c ≤ steps X64.costModel tchar.exp c
+#guard (List.range 256).any fun c => steps X64.costModel opt c < steps X64.costModel tchar.exp c
+#guard opt.cost X64.costModel .nil .copy ≤ tchar.exp.cost X64.costModel .nil .copy
 
 /-! ## Operands bound before the operator -/
 
@@ -77,17 +77,17 @@ def optPick : Exp [] [.u8] .bool := scPass.run pick.exp
 
 #guard boolOps pick.exp == 2 && boolOps optPick == 0 && ites optPick == 2
 #guard (List.range 256).all fun c => run optPick c == run pick.exp c
-#guard steps X64.κ optPick 1 < steps X64.κ optPick 2
+#guard steps X64.costModel optPick 1 < steps X64.costModel optPick 2
 
 /-! ## The cost models -/
 
-#guard scCostOk X64.κ && scCostOk A64.κ && scCostOk RV64.κ && scCostOk (CostModel.const 1)
+#guard scCostOk X64.costModel && scCostOk A64.costModel && scCostOk RV64.costModel && scCostOk (CostModel.const 1)
 
 /-- A cost model whose conditional costs more than a `let` and a primitive. -/
-def κIte : CostModel := { X64.κ with ite := X64.κ.let_ + X64.κ.prim + 1 }
+def κIte : CostModel := { X64.costModel with ite := X64.costModel.let_ + X64.costModel.prim + 1 }
 
 #guard !scCostOk κIte
-#guard (Config.all.passesAt X64.κ).map (·.name) == ["inline", "fold", "dce", "strength", "shortc"]
+#guard (Config.all.passesAt X64.costModel).map (·.name) == ["inline", "fold", "dce", "strength", "shortc"]
 #guard (Config.all.passesAt κIte).map (·.name) == ["inline", "fold", "dce", "strength"]
 #guard (Config.all.off "strength").passes.map (·.name) == ["inline", "fold", "dce"]
 
@@ -113,7 +113,7 @@ mp program scProg (root : UInt64) init scInit step scStep
 
 /-- Swaps the arms of a conditional whose first arm is a literal, which in the rewritten test is
 the rewrite of `||` with its arms in the wrong order. -/
-def swapOr : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+def swapOr : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
   | _, _, .let_ e₁ e₂ => .let_ (swapOr e₁) (swapOr e₂)
   | _, _, .ite c (.atom (.lit v)) e₂ => .ite c (swapOr e₂) (.atom (.lit v))
   | _, _, .ite c e₁ e₂ => .ite c (swapOr e₁) (swapOr e₂)

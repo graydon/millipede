@@ -25,12 +25,12 @@ its argument words, when the data region is at `D`. -/
 def Sig.stub (sg : Sig) (D : UInt64) : Sig :=
   { args := sg.args - 1, rets := sg.rets, stack := sg.stack, memNeed := 0,
     data := fun vs => (D, sg.memNeed) :: sg.data (vs ++ [D]),
-    cost := fun ω _ vs h w => sg.cost ω D (vs ++ [D]) h w + 2, low := fun _ => sg.low D,
-    reads := sg.reads, pre := fun ω _ vs h w => sg.pre ω D (vs ++ [D]) h w }
+    cost := fun oracle _ vs h w => sg.cost oracle D (vs ++ [D]) h w + 2, low := fun _ => sg.low D,
+    reads := sg.reads, pre := fun oracle _ vs h w => sg.pre oracle D (vs ++ [D]) h w }
 
 /-- The meaning of the stub of a function with meaning `F` when the data region is at `D`. -/
 def stubMeaning (F : Meaning) (D : UInt64) : Meaning :=
-  fun ω _ vs h w => F ω D (vs ++ [D]) h w
+  fun oracle _ vs h w => F oracle D (vs ++ [D]) h w
 
 /-- The register in which the module compile's stub of a function with `q` word parameters puts
 the region base is the register of argument word `q`. -/
@@ -40,27 +40,27 @@ theorem stub_reg {q : Nat} (hq : q < 6) :
   | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ => rfl
 
 /-- A run counted from clock `c₀ + d` is the run counted from `c₀`, `d` ticks later. -/
-theorem run_clock {ω : Oracle} (d : Nat) : ∀ (n : Nat) (t t' : Millipede.X64.M.State),
-    Millipede.X64.M.run ω t n = some t' →
-      Millipede.X64.M.run ω (t.1, t.2 + d) n = some (t'.1, t'.2 + d)
+theorem run_clock {oracle : Oracle} (d : Nat) : ∀ (n : Nat) (t t' : Millipede.X64.M.State),
+    Millipede.X64.M.run oracle t n = some t' →
+      Millipede.X64.M.run oracle (t.1, t.2 + d) n = some (t'.1, t'.2 + d)
   | 0, _, _, h => by cases h; rfl
   | n + 1, t, t', h => by
-    change (Millipede.X64.M.step ω t).bind (fun x => Millipede.X64.M.run ω x n) = _ at h
-    change (Millipede.X64.M.step ω (t.1, t.2 + d)).bind (fun x => Millipede.X64.M.run ω x n) = _
+    change (Millipede.X64.M.step oracle t).bind (fun x => Millipede.X64.M.run oracle x n) = _ at h
+    change (Millipede.X64.M.step oracle (t.1, t.2 + d)).bind (fun x => Millipede.X64.M.run oracle x n) = _
     by_cases hh : t.1.world.halted = true
-    · have e1 : Millipede.X64.M.step ω t = some t := by simp [Millipede.X64.M, Asm.msem, hh]
-      have e2 : Millipede.X64.M.step ω (t.1, t.2 + d) = some (t.1, t.2 + d) := by
+    · have e1 : Millipede.X64.M.step oracle t = some t := by simp [Millipede.X64.M, Asm.msem, hh]
+      have e2 : Millipede.X64.M.step oracle (t.1, t.2 + d) = some (t.1, t.2 + d) := by
         simp [Millipede.X64.M, Asm.msem, hh]
       simp only [e1, e2, Option.bind_some] at h ⊢
       exact run_clock d n t t' h
-    · cases hs : Isa.step Millipede.X64.isa (Millipede.X64.linux.trap ω) t.1 with
+    · cases hs : Isa.step Millipede.X64.isa (Millipede.X64.linux.trap oracle) t.1 with
       | none =>
-        have e : Millipede.X64.M.step ω t = none := by simp [Millipede.X64.M, Asm.msem, hh, hs]
+        have e : Millipede.X64.M.step oracle t = none := by simp [Millipede.X64.M, Asm.msem, hh, hs]
         simp [e] at h
       | some x' =>
-        have e1 : Millipede.X64.M.step ω t = some (x', t.2 + 1) := by
+        have e1 : Millipede.X64.M.step oracle t = some (x', t.2 + 1) := by
           simp [Millipede.X64.M, Asm.msem, hh, hs]
-        have e2 : Millipede.X64.M.step ω (t.1, t.2 + d) = some (x', t.2 + 1 + d) := by
+        have e2 : Millipede.X64.M.step oracle (t.1, t.2 + d) = some (x', t.2 + 1 + d) := by
           simp [Millipede.X64.M, Asm.msem, hh, hs]; omega
         simp only [e1, e2] at h ⊢
         exact run_clock d n _ t' h
@@ -95,16 +95,16 @@ theorem saved_ne_argReg {r : Reg} (hr : r ∈ savedRegs) {i : Nat} (hi : i < 6) 
 /-- From the stub's address, its `lea` and `jmp` run in two machine steps to the function's
 address with the data region's address in `r`, and memory, the world and every other register
 unchanged. The state after the `lea` has `rsp` unchanged too. -/
-theorem stub_run {σ : String → Option UInt64} {name body : String} {r : Reg} (hr : r ≠ .rsp)
-    {m b D : UInt64} {ω : Oracle} {s : Millipede.X64.State}
+theorem stub_run {symTab : String → Option UInt64} {name body : String} {r : Reg} (hr : r ≠ .rsp)
+    {m b D : UInt64} {oracle : Oracle} {s : Millipede.X64.State}
     (hL : ({ funs := [Millipede.X64.cStub name body r], data := [], main := 0, bss := [] } :
-      Asm.Prog Millipede.X64.arch).Loaded σ s.mem)
-    (hm : σ name = some m) (hb : σ body = some b) (hD : σ Sel.memSym = some D)
+      Asm.Prog Millipede.X64.arch).Loaded symTab s.mem)
+    (hm : symTab name = some m) (hb : symTab body = some b) (hD : symTab Sel.memSym = some D)
     (hpc : s.regs.rip = m) (hh : s.world.halted = false) :
-    ∃ s₂ : Millipede.X64.State, Millipede.X64.M.run ω (s, 0) 2 = some (s₂, 2) ∧ s₂.mem = s.mem ∧
+    ∃ s₂ : Millipede.X64.State, Millipede.X64.M.run oracle (s, 0) 2 = some (s₂, 2) ∧ s₂.mem = s.mem ∧
       s₂.world = s.world ∧ s₂.regs.rip = b ∧ s₂.regs.gpr r = D ∧
       (∀ r', r' ≠ r → s₂.regs.gpr r' = s.regs.gpr r') ∧
-      ∀ t, Millipede.X64.M.run ω (s, 0) 1 = some t → t.1.regs.gpr .rsp = s.regs.gpr .rsp := by
+      ∀ t, Millipede.X64.M.run oracle (s, 0) 1 = some t → t.1.regs.gpr .rsp = s.regs.gpr .rsp := by
   obtain ⟨a, ha, hseq, -⟩ := Sel.fn_code Millipede.X64.asmLaws hL (List.mem_singleton_self _)
   rw [show (Millipede.X64.cStub name body r).name = name from rfl, hm] at ha
   cases ha
@@ -129,15 +129,15 @@ theorem stub_run {σ : String → Option UInt64} {name body : String} {r : Reg} 
   let s₁ : Millipede.X64.State := Millipede.X64.State.withRegs s
     { s.regs.set r ((Millipede.X64.Mem.rip d).addr s.regs (s.regs.rip + 7)) with
       rip := s.regs.rip + 7 }
-  have hst1 : Millipede.X64.M.step ω (s, 0) = some (s₁, 1) :=
-    Sel.step_exec (A := Millipede.X64.arch) Millipede.X64.linux Millipede.X64.laws (ω := ω)
+  have hst1 : Millipede.X64.M.step oracle (s, 0) = some (s₁, 1) :=
+    Sel.step_exec (A := Millipede.X64.arch) Millipede.X64.linux Millipede.X64.laws (oracle := oracle)
       (c := 0) (i := .lea r (.rip d)) hh rfl (by rw [hpc']; exact hc1)
-      (by rw [e7]; exact Millipede.X64.exec_lea (trap := Millipede.X64.linux.trap ω) _)
+      (by rw [e7]; exact Millipede.X64.exec_lea (trap := Millipede.X64.linux.trap oracle) _)
   have hadr : s.regs.rip + 7 + UInt64.ofNat (Millipede.X64.encode (.jmp j)).length +
       Millipede.X64.sext32 j = b := by
     rw [hpc, ← Millipede.X64.rel32_spec hj]; rfl
-  have hst2 : Millipede.X64.M.step ω (s₁, 1) = some (Millipede.X64.State.jump s₁ b, 2) := by
-    have := Sel.step_exec (A := Millipede.X64.arch) Millipede.X64.linux Millipede.X64.laws (ω := ω)
+  have hst2 : Millipede.X64.M.step oracle (s₁, 1) = some (Millipede.X64.State.jump s₁ b, 2) := by
+    have := Sel.step_exec (A := Millipede.X64.arch) Millipede.X64.linux Millipede.X64.laws (oracle := oracle)
       (c := 1) (s := s₁) (i := .jmp j) hh rfl
       (by show s.mem.CodeAt (s.regs.rip + 7) _; rw [hpc]; exact hc2) rfl
     rw [← hadr]; exact this
@@ -156,17 +156,17 @@ theorem stub_run {σ : String → Option UInt64} {name body : String} {r : Reg} 
 region base is its last argument word, meets the contract with `sg.stub D` and `stubMeaning F D`
 when it is loaded at `m`, the function at `b` and the data region at `D`. -/
 theorem stub_spec {Ctx : Memory → Prop} {sg : Sig} {F : Meaning} {name body : String}
-    {σ : String → Option UInt64} {m b D : UInt64}
+    {symTab : String → Option UInt64} {m b D : UInt64}
     (h0 : 0 < sg.args) (h6 : sg.args ≤ 6) (hbase : sg.base = .arg (sg.args - 1))
-    (hm : σ name = some m) (hb : σ body = some b) (hD : σ Sel.memSym = some D)
+    (hm : symTab name = some m) (hb : symTab body = some b) (hD : symTab Sel.memSym = some D)
     (hL : ∀ mem, Ctx mem →
       ({ funs := [Millipede.X64.cStub name body (argReg (sg.args - 1))], data := [], main := 0,
-         bss := [] } : Asm.Prog Millipede.X64.arch).Loaded σ mem)
+         bss := [] } : Asm.Prog Millipede.X64.arch).Loaded symTab mem)
     (H : Spec Ctx sg b F) : Spec Ctx (sg.stub D) m (stubMeaning F D) := by
-  intro ω vs s hc hp hpre
+  intro oracle vs s hc hp hpre
   have hr := argReg_ne_rsp (sg.args - 1)
   obtain ⟨s₂, hrun2, hmem, hw, hpc, hrD, hother, hmid⟩ :=
-    stub_run (ω := ω) hr (hL _ hc) hm hb hD hp.pc hp.running
+    stub_run (oracle := oracle) hr (hL _ hc) hm hb hD hp.pc hp.running
   have hsp : s₂.regs.gpr .rsp = s.regs.gpr .rsp := hother _ hr.symm
   have hvs : vs.length = sg.args - 1 := hp.len
   have hbase2 : sg.baseOf s₂.regs (vs ++ [D]) = D := by
@@ -208,11 +208,11 @@ theorem stub_spec {Ctx : Memory → Prop} {sg : Sig} {F : Meaning} {name body : 
         rw [hbase2, hsp]
         exact ⟨fun ho => (hp.retApart i hi).1 (hown _ ho), (hp.retApart i hi).2⟩
       running := by rw [hw]; exact hp.running }
-  obtain ⟨n, s', c, hrun, hcost, hstk, hpost⟩ := H ω (vs ++ [D]) s₂ (by rw [hmem]; exact hc) hp2
+  obtain ⟨n, s', c, hrun, hcost, hstk, hpost⟩ := H oracle (vs ++ [D]) s₂ (by rw [hmem]; exact hc) hp2
     (by rw [hbase2, hmem, hw]; exact hpre)
   rw [hbase2, hmem, hw] at hcost hpost
   rw [hsp] at hstk
-  have hrun' : Millipede.X64.M.run ω (s₂, 0) n = some (s', c) := hrun
+  have hrun' : Millipede.X64.M.run oracle (s₂, 0) n = some (s', c) := hrun
   have hself : (s.regs.gpr .rsp + 8 - s.regs.gpr .rsp).toNat = 8 := by
     rw [show s.regs.gpr .rsp + 8 - s.regs.gpr .rsp = 8 by grind]; rfl
   -- the function's run takes a step, so its bound covers the return address
@@ -234,22 +234,22 @@ theorem stub_spec {Ctx : Memory → Prop} {sg : Sig} {F : Meaning} {name body : 
       rw [hsp, hself] at hle
       exact hle
   refine ⟨2 + n, s', c + 2, ?_, ?_, fun i hi => ?_, ?_⟩
-  · exact (Sem.run_add_of hrun2 n).trans (run_clock (ω := ω) 2 n _ _ hrun')
-  · show c + 2 ≤ sg.cost ω D (vs ++ [D]) s.mem.bytes s.world + 2
+  · exact (Sem.run_add_of hrun2 n).trans (run_clock (oracle := oracle) 2 n _ _ hrun')
+  · show c + 2 ≤ sg.cost oracle D (vs ++ [D]) s.mem.bytes s.world + 2
     omega
   · rcases Nat.lt_or_ge i 2 with hi2 | hi2
     · rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl
       · exact ⟨_, rfl, by rw [hself]; exact h8⟩
-      · obtain ⟨t, ht⟩ : ∃ t, Millipede.X64.M.run ω (s, 0) 1 = some t := by
-          have := Sem.run_isSome_of_le (S := Millipede.X64.M) (ω := ω) (s := (s, 0))
+      · obtain ⟨t, ht⟩ : ∃ t, Millipede.X64.M.run oracle (s, 0) 1 = some t := by
+          have := Sem.run_isSome_of_le (S := Millipede.X64.M) (oracle := oracle) (s := (s, 0))
             (show 1 ≤ 2 by omega) (by rw [hrun2]; rfl)
           exact Option.isSome_iff_exists.1 this
         exact ⟨t, ht, by rw [hmid t ht, hself]; exact h8⟩
     · obtain ⟨t, ht, hle⟩ := hstk (i - 2) (by omega)
       refine ⟨(t.1, t.2 + 2), ?_, hle⟩
       rw [show i = 2 + (i - 2) by omega]
-      exact (Sem.run_add_of hrun2 (i - 2)).trans (run_clock (ω := ω) 2 (i - 2) (s₂, 0) t ht)
-  · show if (F ω D (vs ++ [D]) s.mem.bytes s.world).world.halted then _ else _
+      exact (Sem.run_add_of hrun2 (i - 2)).trans (run_clock (oracle := oracle) 2 (i - 2) (s₂, 0) t ht)
+  · show if (F oracle D (vs ++ [D]) s.mem.bytes s.world).world.halted then _ else _
     split
     · rename_i hh
       simp only [hh, ite_true] at hpost

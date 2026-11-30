@@ -306,7 +306,7 @@ structure NB where
   mode : PMode
   lin : Bool
   moved : Bool := false
-  wr : Bool
+  writable : Bool
   loans : List NLoan := []
   /-- The binder's type, for messages. -/
   ty : STy
@@ -315,7 +315,7 @@ structure NB where
 
 /-- A fresh binder, as `BS.fresh`. -/
 def NB.fresh (n : Name) (m : PMode) (t : STy) : NB :=
-  { name := n, mode := m, lin := t.linear, wr := m != .shr, ty := t }
+  { name := n, mode := m, lin := t.linear, writable := m != .shr, ty := t }
 
 /-- Whether a place is a whole view, which is a slice or a view binder itself, as
 `Place.wholeView` decides. -/
@@ -337,7 +337,7 @@ def NB.done (b : NB) : Bool := b.mode == .shr || !b.lin || b.moved
 
 /-- The parts of the state that `Exp.check` compares with `==` on `BS`. -/
 def NB.same (a b : NB) : Bool :=
-  a.mode == b.mode && a.lin == b.lin && a.moved == b.moved && a.wr == b.wr && a.view == b.view &&
+  a.mode == b.mode && a.lin == b.lin && a.moved == b.moved && a.writable == b.writable && a.view == b.view &&
     a.loans.length == b.loans.length &&
     (a.loans.zip b.loans).all fun (l, m) => l.excl == m.excl && l.path == m.path
 
@@ -381,7 +381,7 @@ def NB.access (b : NB) (path : List NSel) (a : NAcc) (ref : Syntax) : ChkM NB :=
   | .write =>
     if b.mode == .shr then
       throw (ref, s!"cannot write through the shared reference `{b.name}`")
-    if !b.wr then
+    if !b.writable then
       throw (ref, s!"cannot write `{b.name}` here: it is bound outside the current block (the \
         value of a `let`, a borrow body, a loop), so the update would not be visible after the \
         block; write it at statement level")
@@ -408,7 +408,7 @@ def stAddLoan : List NB → Name → NLoan → List NB
     else b :: stAddLoan bs n l
 
 /-- Enter a block, making every binder read-only, as `enterBlock` does. -/
-def stEnter (st : List NB) : List NB := st.map fun b => { b with wr := false }
+def stEnter (st : List NB) : List NB := st.map fun b => { b with writable := false }
 
 /-- Leave a block, returning to `orig` except for the moves, as `exitBlock` does. -/
 def stExit : List NB → List NB → List NB
@@ -422,7 +422,7 @@ def stCarry (xs : List Name) (out : Bool) : List NB → List NB
   | [] => []
   | b :: bs =>
     let c := xs.contains b.name
-    { b with wr := b.wr && c, moved := b.moved || (out && c && b.lin) } ::
+    { b with writable := b.writable && c, moved := b.moved || (out && c && b.lin) } ::
       stCarry (xs.filter (· != b.name)) out bs
 
 /-- The message for a linear binder that goes out of scope unused, with what to do with a value of
@@ -553,7 +553,7 @@ partial def AExp.check : AExp → List NB → ChkM (List NB)
   | .loop ref _ s init i acc carried c body x k, st => do
     let st ← stUseAtom st init
     let st ← carried.foldlM (fun st (y, _) => stAccess st y [] .write ref) st
-    let ci := { NB.fresh i .own .u64 with wr := false } :: { NB.fresh acc .own s with wr := false } ::
+    let ci := { NB.fresh i .own .u64 with writable := false } :: { NB.fresh acc .own s with writable := false } ::
       stEnter st
     let sc ← c.check ci
     unless sameSt sc ci do

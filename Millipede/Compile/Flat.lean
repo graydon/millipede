@@ -15,8 +15,8 @@ moves, binary operations, byte-addressed loads and stores, calls, extern calls a
 lowering keeps every Core value in memory, which is why loads and stores are byte-addressed. A call
 carries the callee's code at the call site, as in Core, so there is no recursion.
 
-The clock of a Flat run is the sum of the `κ`-weights of the ticks executed. A statement `tick t`
-costs `t.cost κ` and every other statement costs nothing. The lowering places one tick per Core
+The clock of a Flat run is the sum of the `costModel`-weights of the ticks executed. A statement `tick t`
+costs `t.cost costModel` and every other statement costs nothing. The lowering places one tick per Core
 construct, except that a large constructor written by a loop splits its tick between the
 constructor and the loop's iterations, so the Flat clock is exactly the step count of Core's
 instrumented semantics `Exp.exec`, and later passes must bound their work by the ticks they
@@ -25,9 +25,9 @@ inherit.
 The semantics is a small-step machine with an explicit continuation stack, in which a call pushes
 a `ret` continuation holding the caller's frame. It takes the address `D` of the data region as a
 parameter, which only the statement `base x` reads, so a lowered program finds its static memory
-wherever the loader places it. `next κ D ω s` is the transition, which is total. A
+wherever the loader places it. `next costModel D oracle s` is the transition, which is total. A
 state whose world has halted steps to itself, and so does a finished program, which is `skip` with
-an empty continuation. `Flat.sem κ D` is never stuck, because memory is total here and only Lin
+an empty continuation. `Flat.sem costModel D` is never stuck, because memory is total here and only Lin
 bounds it to a data region.
 
 See doc/design/compiler.md.
@@ -70,7 +70,7 @@ def BinOp.eval : BinOp → UInt64 → UInt64 → UInt64
   | .ule, x, y => if x ≤ y then 1 else 0
 
 /-- The Core construct that a tick pays for. Its weight is the matching `CostModel` field, plus
-`κ.word` per word copied for the constructs whose Core cost depends on width, where the argument is
+`costModel.word` per word copied for the constructs whose Core cost depends on width, where the argument is
 that width as `Exp.cost` charges it. -/
 inductive Tick where
   | atom (w : Nat) | let_ | ite | prim | div | loop (w : Nat) | iter (w : Nat)
@@ -91,23 +91,23 @@ inductive Tick where
   | words (w : Nat)
 deriving DecidableEq, Repr
 
-/-- The weight of a tick under `κ`. -/
-def Tick.cost (κ : CostModel) : Tick → Nat
-  | .atom w => κ.atom + w * κ.word
-  | .let_ => κ.let_
-  | .ite => κ.ite
-  | .prim => κ.prim
-  | .div => κ.div
-  | .loop w => κ.loop + w * κ.word
-  | .iter w => κ.iter + w * κ.word
-  | .call w => κ.call + w * κ.word
-  | .ctor w => κ.ctor + w * κ.word
-  | .match_ w => κ.match_ + w * κ.word
-  | .ext d r => κ.ext + κ.place * d + κ.ref * r
-  | .mem d w => κ.mem + d * κ.place + w * κ.word
-  | .ref d => κ.ref + d * κ.place
-  | .callR d r w => κ.call + d * κ.place + r * κ.ref + w * κ.word
-  | .words w => w * κ.word
+/-- The weight of a tick under `costModel`. -/
+def Tick.cost (costModel : CostModel) : Tick → Nat
+  | .atom w => costModel.atom + w * costModel.word
+  | .let_ => costModel.let_
+  | .ite => costModel.ite
+  | .prim => costModel.prim
+  | .div => costModel.div
+  | .loop w => costModel.loop + w * costModel.word
+  | .iter w => costModel.iter + w * costModel.word
+  | .call w => costModel.call + w * costModel.word
+  | .ctor w => costModel.ctor + w * costModel.word
+  | .match_ w => costModel.match_ + w * costModel.word
+  | .ext d r => costModel.ext + costModel.place * d + costModel.ref * r
+  | .mem d w => costModel.mem + d * costModel.place + w * costModel.word
+  | .ref d => costModel.ref + d * costModel.place
+  | .callR d r w => costModel.call + d * costModel.place + r * costModel.ref + w * costModel.word
+  | .words w => w * costModel.word
 
 /-- An extern argument. It is a word, an input buffer, an output buffer of `cap` bytes, or an
 output buffer in memory. An input buffer holds constant bytes or the `len` bytes of memory from
@@ -284,40 +284,40 @@ contents and the output capacities. Without an output buffer in memory the call 
 through `World.call`. With one, `outMem a cap` for a mutable slice, the oracle's raw reply from
 `World.ask` is used, so the bytes it supplies for that buffer, at most its capacity, are written
 from `a` and the result word is delivered. -/
-def extRun (ω : Oracle) (sym : String) (nr : Bool) (args : List ExtArg) (f : Frame) (h : Heap)
+def extRun (oracle : Oracle) (sym : String) (nr : Bool) (args : List ExtArg) (f : Frame) (h : Heap)
     (w : World) : UInt64 × Heap × World :=
   let c : Call := ⟨sym, extWords f args, extBytes h f args, extCaps f args⟩
   match extOutArg args with
-  | none => let r := w.call ω c nr; (r.1, h, r.2)
+  | none => let r := w.call oracle c nr; (r.1, h, r.2)
   | some (a, _) =>
-    let r := w.ask ω c nr
+    let r := w.ask oracle c nr
     (r.1.result, h.writeBytes (a.eval f) ((fitOut c.outCaps r.1.bytesOut).headD []), r.2)
 
 /-- An extern call without an output buffer in memory is `World.call`. -/
-theorem extRun_none {ω : Oracle} {sym : String} {nr : Bool} {args : List ExtArg} {f : Frame}
+theorem extRun_none {oracle : Oracle} {sym : String} {nr : Bool} {args : List ExtArg} {f : Frame}
     {h : Heap} {w : World} (hn : extOutArg args = none) :
-    extRun ω sym nr args f h w =
-      ((w.call ω ⟨sym, extWords f args, extBytes h f args, extCaps f args⟩ nr).1, h,
-        (w.call ω ⟨sym, extWords f args, extBytes h f args, extCaps f args⟩ nr).2) := by
+    extRun oracle sym nr args f h w =
+      ((w.call oracle ⟨sym, extWords f args, extBytes h f args, extCaps f args⟩ nr).1, h,
+        (w.call oracle ⟨sym, extWords f args, extBytes h f args, extCaps f args⟩ nr).2) := by
   simp [extRun, hn]
 
 /-- A running world is halted after an extern call exactly when the call is `noreturn`. -/
-theorem extRun_halted (ω : Oracle) (sym : String) (nr : Bool) (args : List ExtArg) (f : Frame)
+theorem extRun_halted (oracle : Oracle) (sym : String) (nr : Bool) (args : List ExtArg) (f : Frame)
     (h : Heap) {w : World} (hw : w.halted = false) :
-    (extRun ω sym nr args f h w).2.2.halted = nr := by
+    (extRun oracle sym nr args f h w).2.2.halted = nr := by
   unfold extRun
   split <;> cases nr <;> simp [World.call, World.ask, hw]
 
-theorem extRun_prefix (ω : Oracle) (sym : String) (nr : Bool) (args : List ExtArg) (f : Frame)
-    (h : Heap) (w : World) : w.events <+: (extRun ω sym nr args f h w).2.2.events := by
+theorem extRun_prefix (oracle : Oracle) (sym : String) (nr : Bool) (args : List ExtArg) (f : Frame)
+    (h : Heap) (w : World) : w.events <+: (extRun oracle sym nr args f h w).2.2.events := by
   unfold extRun
   split
   · exact World.call_prefix _ _ _ _
-  · show w.events <+: (w.ask ω _ nr).2.events
+  · show w.events <+: (w.ask oracle _ nr).2.events
     rw [World.ask_snd]; exact World.call_prefix _ _ _ _
 
 /-- One transition of a running state, one that has not halted, with the data region at `D`. -/
-def exec1 (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) : State :=
+def exec1 (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) : State :=
   match s.cur, s.kont with
   | .skip, [] => s
   | .skip, .seq b :: k => { s with cur := b, kont := k }
@@ -340,25 +340,25 @@ def exec1 (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) : State :=
     { s with cur := body, kont := .ret ret d s.frame :: k,
              frame := Frame.ofList (args.map (Operand.eval s.frame)) }
   | .ext sym nr x args _, _ =>
-    let r := extRun ω sym nr args s.frame s.mem s.world
+    let r := extRun oracle sym nr args s.frame s.mem s.world
     { s with cur := .skip, frame := s.frame.set x r.1, mem := r.2.1, world := r.2.2 }
-  | .tick t, _ => { s with cur := .skip, clock := s.clock + t.cost κ }
+  | .tick t, _ => { s with cur := .skip, clock := s.clock + t.cost costModel }
   | .base x, _ => { s with cur := .skip, frame := s.frame.set x D }
 
 /-- The transition function, in which a halted state stutters. -/
-def next (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) : State :=
-  if s.world.halted then s else exec1 κ D ω s
+def next (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) : State :=
+  if s.world.halted then s else exec1 costModel D oracle s
 
 /-- `n` transitions. -/
-def nextN (κ : CostModel) (D : UInt64) (ω : Oracle) : Nat → State → State
+def nextN (costModel : CostModel) (D : UInt64) (oracle : Oracle) : Nat → State → State
   | 0, s => s
-  | n + 1, s => nextN κ D ω n (next κ D ω s)
+  | n + 1, s => nextN costModel D oracle n (next costModel D oracle s)
 
-/-- Flat as a `Sem` for cost model `κ` and the data region at address `D`. Its events are the
+/-- Flat as a `Sem` for cost model `costModel` and the data region at address `D`. Its events are the
 world's, its clock is the sum of the ticks executed, and it has no stuck states. -/
-abbrev sem (κ : CostModel) (D : UInt64) : Sem where
+abbrev sem (costModel : CostModel) (D : UInt64) : Sem where
   State := State
-  step ω s := some (next κ D ω s)
+  step oracle s := some (next costModel D oracle s)
   events s := s.world.events
   clock s := s.clock
 
@@ -375,46 +375,46 @@ def Prog.init (p : Prog) : State :=
 
 /-! ## Basic laws -/
 
-theorem run_eq (κ : CostModel) (D : UInt64) (ω : Oracle) :
-    ∀ (n : Nat) (s : State), (sem κ D).run ω s n = some (nextN κ D ω n s)
+theorem run_eq (costModel : CostModel) (D : UInt64) (oracle : Oracle) :
+    ∀ (n : Nat) (s : State), (sem costModel D).run oracle s n = some (nextN costModel D oracle n s)
   | 0, _ => rfl
   | n + 1, s => by
-    rw [Sem.run_succ]; exact run_eq κ D ω n (next κ D ω s)
+    rw [Sem.run_succ]; exact run_eq costModel D oracle n (next costModel D oracle s)
 
-theorem nextN_add (κ : CostModel) (D : UInt64) (ω : Oracle) :
-    ∀ (m n : Nat) (s : State), nextN κ D ω (m + n) s = nextN κ D ω n (nextN κ D ω m s)
+theorem nextN_add (costModel : CostModel) (D : UInt64) (oracle : Oracle) :
+    ∀ (m n : Nat) (s : State), nextN costModel D oracle (m + n) s = nextN costModel D oracle n (nextN costModel D oracle m s)
   | 0, n, s => by simp [nextN]
   | m + 1, n, s => by
-    rw [Nat.add_right_comm]; exact nextN_add κ D ω m n (next κ D ω s)
+    rw [Nat.add_right_comm]; exact nextN_add costModel D oracle m n (next costModel D oracle s)
 
-theorem exec1_mono (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) :
-    s.world.events <+: (exec1 κ D ω s).world.events ∧ s.clock ≤ (exec1 κ D ω s).clock := by
+theorem exec1_mono (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) :
+    s.world.events <+: (exec1 costModel D oracle s).world.events ∧ s.clock ≤ (exec1 costModel D oracle s).clock := by
   unfold exec1
   split <;> (try split) <;> simp [extRun_prefix]
 
-theorem next_mono (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) :
-    s.world.events <+: (next κ D ω s).world.events ∧ s.clock ≤ (next κ D ω s).clock := by
+theorem next_mono (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) :
+    s.world.events <+: (next costModel D oracle s).world.events ∧ s.clock ≤ (next costModel D oracle s).clock := by
   unfold next; split
   · exact ⟨List.prefix_refl _, Nat.le_refl _⟩
-  · exact exec1_mono κ D ω s
+  · exact exec1_mono costModel D oracle s
 
 /-- Flat only extends the trace and never decreases the clock. -/
-theorem sem_mono (κ : CostModel) (D : UInt64) : (sem κ D).Mono where
-  events ω s s' h := by cases h; exact (next_mono κ D ω s).1
-  clock ω s s' h := by cases h; exact (next_mono κ D ω s).2
+theorem sem_mono (costModel : CostModel) (D : UInt64) : (sem costModel D).Mono where
+  events oracle s s' h := by cases h; exact (next_mono costModel D oracle s).1
+  clock oracle s s' h := by cases h; exact (next_mono costModel D oracle s).2
 
 /-! ## Reachability -/
 
 /-- `s'` is reachable from `s` in some number of transitions. -/
-def Reach (κ : CostModel) (D : UInt64) (ω : Oracle) (s s' : State) : Prop :=
-  ∃ n, nextN κ D ω n s = s'
+def Reach (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s s' : State) : Prop :=
+  ∃ n, nextN costModel D oracle n s = s'
 
-theorem Reach.refl {κ : CostModel} {D : UInt64} {ω : Oracle} (s : State) : Reach κ D ω s s :=
+theorem Reach.refl {costModel : CostModel} {D : UInt64} {oracle : Oracle} (s : State) : Reach costModel D oracle s s :=
   ⟨0, rfl⟩
 
 /-- One transition of a running state is `exec1`. -/
-theorem next_run {κ : CostModel} {D : UInt64} {ω : Oracle} {s : State}
-    (h : s.world.halted = false) : next κ D ω s = exec1 κ D ω s := by simp [next, h]
+theorem next_run {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s : State}
+    (h : s.world.halted = false) : next costModel D oracle s = exec1 costModel D oracle s := by simp [next, h]
 
 /-! ## Frame discipline
 

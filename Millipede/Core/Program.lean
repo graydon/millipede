@@ -16,9 +16,9 @@ root's value and hands back its updated value, and its type is `Exp [] [State] S
 container the program uses is a field of the root or lives in a frame.
 
 Each step is a bounded term, so the step is the unit of cost accounting. A program's behaviour is
-its trace of extern events, given by finite prefixes: `p.events ω n` is the trace after `init` and
+its trace of extern events, given by finite prefixes: `p.events oracle n` is the trace after `init` and
 `n` steps. The trace stops growing once `exit` has been called, by `events_halted`. The resources of a program are `stepCost`, the bound on the steps of
-one reactor step, `stackBytes φ`, the main frame and the calls, and `footprint`, the root's bytes
+one reactor step, `stackBytes frameModel`, the main frame and the calls, and `footprint`, the root's bytes
 plus the larger footprint of `init` and `step`.
 
 ## Theorem map
@@ -46,40 +46,40 @@ structure Program where
 
 namespace Program
 
-/-- The root and the world after `init` and `n` steps, under oracle `ω`. -/
-def run (p : Program) (ω : Oracle) : Nat → p.State.carrier × World
-  | 0 => p.init.denote ω .nil .nil World.init
+/-- The root and the world after `init` and `n` steps, under oracle `oracle`. -/
+def run (p : Program) (oracle : Oracle) : Nat → p.State.carrier × World
+  | 0 => p.init.denote oracle .nil .nil World.init
   | n + 1 =>
-    let s := p.run ω n
-    p.step.denote ω .nil (.cons s.1 .nil) s.2
+    let s := p.run oracle n
+    p.step.denote oracle .nil (.cons s.1 .nil) s.2
 
 /-- The event trace after `init` and `n` steps. -/
-def events (p : Program) (ω : Oracle) (n : Nat) : List Event := (p.run ω n).2.events
+def events (p : Program) (oracle : Oracle) (n : Nat) : List Event := (p.run oracle n).2.events
 
 /-- Whether the program has called `exit` by the end of reactor step `n`, where step 0 is
 `init`. -/
-def halted (p : Program) (ω : Oracle) (n : Nat) : Bool := (p.run ω n).2.halted
+def halted (p : Program) (oracle : Oracle) (n : Nat) : Bool := (p.run oracle n).2.halted
 
 /-- How the step hands back the root: in place when every tail of it is the root's variable, and
 otherwise by a copy. `init` builds the root in place. -/
 def stepHb (p : Program) : Hb := if p.step.tailVar 0 then .whole 0 else .copy
 
 /-- The static step bound for reactor step `k`, where step 0 is `init`. It does not depend on
-`ω`, which it takes only so that it has the shape of the other per-step statements. -/
-def stepCost (p : Program) (k : Nat) (_ω : Oracle) (κ : CostModel) : Nat :=
+`oracle`, which it takes only so that it has the shape of the other per-step statements. -/
+def stepCost (p : Program) (k : Nat) (_ω : Oracle) (costModel : CostModel) : Nat :=
   match k with
-  | 0 => p.init.cost κ .nil .copy
-  | _ + 1 => p.step.cost κ .nil p.stepHb
+  | 0 => p.init.cost costModel .nil .copy
+  | _ + 1 => p.step.cost costModel .nil p.stepHb
 
 /-- The steps that reactor step `k` actually takes in the instrumented semantics, where step 0 is
 `init`. -/
-def stepSteps (p : Program) (ω : Oracle) (κ : CostModel) : Nat → Nat
-  | 0 => (p.init.exec ω .nil κ .nil .copy .nil World.init).steps
-  | k + 1 => (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω k).1 .nil) (p.run ω k).2).steps
+def stepSteps (p : Program) (oracle : Oracle) (costModel : CostModel) : Nat → Nat
+  | 0 => (p.init.exec oracle .nil costModel .nil .copy .nil World.init).steps
+  | k + 1 => (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle k).1 .nil) (p.run oracle k).2).steps
 
 /-- The steps that a reactor step takes are at most its static bound. -/
-theorem stepSteps_le_stepCost (p : Program) (ω : Oracle) (κ : CostModel) (k : Nat) :
-    p.stepSteps ω κ k ≤ p.stepCost k ω κ := by
+theorem stepSteps_le_stepCost (p : Program) (oracle : Oracle) (costModel : CostModel) (k : Nat) :
+    p.stepSteps oracle costModel k ≤ p.stepCost k oracle costModel := by
   cases k <;> exact Exp.exec_steps_le _ _ _ _ _
 
 /-- The root's type. -/
@@ -93,44 +93,44 @@ def wf (p : Program) : Bool :=
 
 /-- The program's obligations hold on every run, for every oracle. -/
 def Safe (p : Program) : Prop :=
-  ∀ ω : Oracle, p.init.safe ω .nil .nil World.init ∧
-    ∀ n, p.step.safe ω .nil (.cons (p.run ω n).1 .nil) (p.run ω n).2
+  ∀ oracle : Oracle, p.init.safe oracle .nil .nil World.init ∧
+    ∀ n, p.step.safe oracle .nil (.cons (p.run oracle n).1 .nil) (p.run oracle n).2
 
 /-- A program without partial operations is `Safe`. -/
 theorem safe_of_total (p : Program) (hi : p.init.total = true) (hs : p.step.total = true) :
     p.Safe :=
-  fun ω => ⟨Exp.safe_of_total ω _ hi _ _, fun _ => Exp.safe_of_total ω _ hs _ _⟩
+  fun oracle => ⟨Exp.safe_of_total oracle _ hi _ _, fun _ => Exp.safe_of_total oracle _ hs _ _⟩
 
-/-- The stack bound of a program under frame model `φ`. `init` and `step` run in one main frame,
+/-- The stack bound of a program under frame model `frameModel`. `init` and `step` run in one main frame,
 which holds the slots of the larger of the two bodies, since the root lives in static storage.
-The frames of the calls inside `init` or `step` come on top. Since `φ` is monotone, any layout
+The frames of the calls inside `init` or `step` come on top. Since `frameModel` is monotone, any layout
 whose main frame has at most this many slots fits. -/
-def stackBytes (p : Program) (φ : FrameModel) : Nat :=
-  φ.frame (frameWords (max p.init.slotWords p.step.slotWords)) +
-    max (p.init.stackBytes φ) (p.step.stackBytes φ)
+def stackBytes (p : Program) (frameModel : FrameModel) : Nat :=
+  frameModel.frame (frameWords (max p.init.slotWords p.step.slotWords)) +
+    max (p.init.stackBytes frameModel) (p.step.stackBytes frameModel)
 
 /-- The C functions that the program calls, each once, with what the program assumes about it. -/
 def cExts (p : Program) : List (String × CExt) := (p.init.cExts ++ p.step.cExts).eraseDups
 
-/-- The program's stack bound when it has one. It is `stackBytes φ` when every C function the
+/-- The program's stack bound when it has one. It is `stackBytes frameModel` when every C function the
 program calls declares its stack, and `none` when one does not, since that function may use any
 amount of stack. -/
-def stackBound (p : Program) (φ : FrameModel) : Option Nat :=
-  if p.cExts.all (·.2.stack.isSome) then some (p.stackBytes φ) else none
+def stackBound (p : Program) (frameModel : FrameModel) : Option Nat :=
+  if p.cExts.all (·.2.stack.isSome) then some (p.stackBytes frameModel) else none
 
 /-- A stack bound that the program has is `stackBytes`. -/
-theorem stackBound_eq_some {p : Program} {φ : FrameModel} {n : Nat}
-    (h : p.stackBound φ = some n) : n = p.stackBytes φ := by
+theorem stackBound_eq_some {p : Program} {frameModel : FrameModel} {n : Nat}
+    (h : p.stackBound frameModel = some n) : n = p.stackBytes frameModel := by
   unfold stackBound at h; split at h <;> simp_all
 
 /-- A program that calls no C function has the stack bound `stackBytes`. -/
-theorem stackBound_of_nil {p : Program} (φ : FrameModel) (h : p.cExts = []) :
-    p.stackBound φ = some (p.stackBytes φ) := by
+theorem stackBound_of_nil {p : Program} (frameModel : FrameModel) (h : p.cExts = []) :
+    p.stackBound frameModel = some (p.stackBytes frameModel) := by
   simp [stackBound, h]
 
 /-- A program that calls a C function without a declared stack has no stack bound. -/
-theorem stackBound_none {p : Program} {φ : FrameModel} {s : String} {x : CExt}
-    (hm : (s, x) ∈ p.cExts) (hx : x.stack = none) : p.stackBound φ = none := by
+theorem stackBound_none {p : Program} {frameModel : FrameModel} {s : String} {x : CExt}
+    (hm : (s, x) ∈ p.cExts) (hx : x.stack = none) : p.stackBound frameModel = none := by
   have : p.cExts.all (·.2.stack.isSome) = false := by
     rw [List.all_eq_false]; exact ⟨_, hm, by simp [hx]⟩
   simp [stackBound, this]
@@ -145,13 +145,13 @@ def footprint (p : Program) : Nat :=
   p.State.size + max p.init.footprint p.step.footprint
 
 /-- After `exit`, a step changes nothing. -/
-theorem run_halted (p : Program) (ω : Oracle) (n : Nat) (h : p.halted ω n = true) :
-    (p.run ω (n + 1)).2 = (p.run ω n).2 :=
-  Exp.denote_halted ω FEnv.halts_nil _ _ _ h
+theorem run_halted (p : Program) (oracle : Oracle) (n : Nat) (h : p.halted oracle n = true) :
+    (p.run oracle (n + 1)).2 = (p.run oracle n).2 :=
+  Exp.denote_halted oracle FEnv.halts_nil _ _ _ h
 
 /-- `exit` ends the trace, since once halted the program stays halted and its trace is final. -/
-theorem events_halted (p : Program) (ω : Oracle) (n : Nat) (h : p.halted ω n = true) :
-    ∀ k, (p.run ω (n + k)).2 = (p.run ω n).2 := by
+theorem events_halted (p : Program) (oracle : Oracle) (n : Nat) (h : p.halted oracle n = true) :
+    ∀ k, (p.run oracle (n + k)).2 = (p.run oracle n).2 := by
   intro k
   induction k <;> grind [halted, run_halted]
 

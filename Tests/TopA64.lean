@@ -20,16 +20,16 @@ namespace Millipede.Tests.Top
 open Millipede Millipede.Tests.Core Millipede.Tests.Lower Millipede.Tests.Lin
 
 -- The same on arm64, with its ELF loader model, machine model, cost model and frame model.
-#guard programs.all fun (_, p) => agreesOn arm64Linux ω0 p 20000
+#guard programs.all fun (_, p) => agreesOn arm64Linux oracle0 p 20000
 #guard programs.all fun (_, p) => agreesOn arm64Linux ωc p 20000
 
-#guard !agreesOn { arm64Linux with κ := κ0 } ω0 Examples.sum 20000
+#guard !agreesOn { arm64Linux with costModel := costModel0 } oracle0 Examples.sum 20000
 
-#guard (runCompiledOn arm64Linux ω0 Examples.exit42 1000).map (·.1) = some [⟨"exit", [42], [], 0, []⟩]
-#guard (runCompiledOn arm64Linux ω0 Examples.sum 20000).map (·.1) = some [⟨"exit", [45], [], 0, []⟩]
+#guard (runCompiledOn arm64Linux oracle0 Examples.exit42 1000).map (·.1) = some [⟨"exit", [42], [], 0, []⟩]
+#guard (runCompiledOn arm64Linux oracle0 Examples.sum 20000).map (·.1) = some [⟨"exit", [45], [], 0, []⟩]
 #guard (runCompiledOn arm64Linux ωc Examples.ticks 20000).map (fun r => r.1.length) = some 5
 
-#guard agreesOn arm64Linux ω0 narrowProg 20000
+#guard agreesOn arm64Linux oracle0 narrowProg 20000
 
 example : CompileSound.Statement compile arm64Linux := compile_sound_arm64
 

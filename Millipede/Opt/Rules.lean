@@ -44,13 +44,13 @@ namespace Millipede.Opt
 
 open Millipede
 
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-! ## Three substitutions -/
 
 /-- Removes the innermost binder, which becomes the atom `h` where it is read and must not occur
 when `h` is `none`. It is never written, and the other variables move down by one. -/
-def Sub.under {s : Ty} (h : Option (Atom Γ s)) : Sub (s :: Γ) Γ where
+def Sub.under {s : Ty} (h : Option (Atom varTypes s)) : Sub (s :: varTypes) varTypes where
   f := fun {_} m => match m with
     | .here => h
     | .there m => some (.var m)
@@ -61,14 +61,14 @@ def Sub.under {s : Ty} (h : Option (Atom Γ s)) : Sub (s :: Γ) Γ where
     | here => cases hx
     | there m => cases hx; rfl
 
-theorem Sub.under_rel {s : Ty} {h : Option (Atom Γ s)} {v : s.carrier} {env : Env Γ}
+theorem Sub.under_rel {s : Ty} {h : Option (Atom varTypes s)} {v : s.carrier} {env : Env varTypes}
     (hv : ∀ a, h = some a → a.denote env = v) : (Sub.under h).Rel (.cons v env) env := by
   intro t m a ha
   cases m with
   | here => exact hv a ha
   | there m => cases ha; rfl
 
-theorem Sub.under_inj {s : Ty} {h : Option (Atom Γ s)} (hh : ∀ y, h ≠ some (.var y)) :
+theorem Sub.under_inj {s : Ty} {h : Option (Atom varTypes s)} (hh : ∀ y, h ≠ some (.var y)) :
     (Sub.under h).Inj := by
   intro t u m₁ m₂ x y h₁ h₂ he
   cases m₁ with
@@ -80,39 +80,39 @@ theorem Sub.under_inj {s : Ty} {h : Option (Atom Γ s)} (hh : ∀ y, h ≠ some 
     | there m₂ => cases h₂; simp only [Mem.idx] at he ⊢; omega
 
 /-- The atom of argument `m`. -/
-def _root_.Millipede.Args.nth : {ps : List Ty} → Args Γ ps → {t : Ty} → Mem t ps → Atom Γ t
+def _root_.Millipede.Args.nth : {ps : List Ty} → Args varTypes ps → {t : Ty} → Mem t ps → Atom varTypes t
   | _, .cons a _, _, .here => a
   | _, .cons _ as, _, .there m => as.nth m
 
-theorem _root_.Millipede.Args.nth_denote {ps : List Ty} (as : Args Γ ps) {t : Ty} (m : Mem t ps)
-    (env : Env Γ) : (as.nth m).denote env = (as.denote env).get m := by
+theorem _root_.Millipede.Args.nth_denote {ps : List Ty} (as : Args varTypes ps) {t : Ty} (m : Mem t ps)
+    (env : Env varTypes) : (as.nth m).denote env = (as.denote env).get m := by
   induction as with
   | nil => cases m
   | cons a as ih => cases m <;> simp [Args.nth, Args.denote, ih]
 
 /-- Maps a callee's parameters to the argument atoms, none of which is written. -/
-def Sub.args {ps : List Ty} (as : Args Γ ps) : Sub ps Γ where
+def Sub.args {ps : List Ty} (as : Args varTypes ps) : Sub ps varTypes where
   f := fun m => some (as.nth m)
   g := fun _ => none
   fg := fun _ _ h => by cases h
 
-theorem Sub.args_rel {ps : List Ty} (as : Args Γ ps) (env : Env Γ) :
+theorem Sub.args_rel {ps : List Ty} (as : Args varTypes ps) (env : Env varTypes) :
     (Sub.args as).Rel (as.denote env) env := by
   intro t m a ha; cases ha; exact Args.nth_denote as m env
 
-theorem Sub.args_inj {ps : List Ty} (as : Args Γ ps) : (Sub.args as).Inj := by
+theorem Sub.args_inj {ps : List Ty} (as : Args varTypes ps) : (Sub.args as).Inj := by
   intro t u m₁ m₂ x y h₁; cases h₁
 
 /-! ## Constants and purity -/
 
 /-- The values of literal arguments. -/
-def _root_.Millipede.Args.lits? : {ps : List Ty} → Args Γ ps → Option (Env ps)
+def _root_.Millipede.Args.lits? : {ps : List Ty} → Args varTypes ps → Option (Env ps)
   | _, .nil => some .nil
   | _, .cons (.lit v) as => (as.lits?).map (.cons v)
   | _, .cons (.var _) _ => none
 
-theorem _root_.Millipede.Args.lits?_denote {ps : List Ty} {as : Args Γ ps} {vs : Env ps}
-    (h : as.lits? = some vs) (env : Env Γ) : as.denote env = vs := by
+theorem _root_.Millipede.Args.lits?_denote {ps : List Ty} {as : Args varTypes ps} {vs : Env ps}
+    (h : as.lits? = some vs) (env : Env varTypes) : as.denote env = vs := by
   induction as with
   | nil => cases h; rfl
   | cons a as ih =>
@@ -133,7 +133,7 @@ def mkFolds {ps : List Ty} {t : Ty} (c : Ctor ps t) : Bool :=
 
 /-- The value of a term that is a constant, which is a literal, a primitive applied to literals,
 `ok` or `err` of a literal, or a constructor of literals that `mkFolds` admits. -/
-def _root_.Millipede.Exp.litVal? : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Option t.carrier
+def _root_.Millipede.Exp.litVal? : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Option t.carrier
   | _, _, .atom (.lit v) => some v
   | _, _, .prim p args => (args.lits?).map p.denote
   | _, _, .ok (.lit v) => some (.ok v)
@@ -141,8 +141,8 @@ def _root_.Millipede.Exp.litVal? : {Γ : List Ty} → {t : Ty} → Exp [] Γ t �
   | _, _, .mk c args => if mkFolds c then (args.lits?).map c.build else none
   | _, _, _ => none
 
-theorem _root_.Millipede.Exp.litVal?_denote {t : Ty} {e : Exp [] Γ t} {v : t.carrier}
-    (h : e.litVal? = some v) (ω : Oracle) (env : Env Γ) (w : World) : e.denote ω .nil env w = (v, w) := by
+theorem _root_.Millipede.Exp.litVal?_denote {t : Ty} {e : Exp [] varTypes t} {v : t.carrier}
+    (h : e.litVal? = some v) (oracle : Oracle) (env : Env varTypes) (w : World) : e.denote oracle .nil env w = (v, w) := by
   cases e
   case atom a => cases a <;> simp only [Exp.litVal?, Option.some.injEq, reduceCtorEq] at h; subst h; rfl
   case prim p args =>
@@ -162,7 +162,7 @@ theorem _root_.Millipede.Exp.litVal?_denote {t : Ty} {e : Exp [] Γ t} {v : t.ca
 /-- A term that calls no extern, writes nothing, so its world is unchanged, and moves no linear
 value, since every value it binds, reads, builds or passes may be copied. Dropping it therefore
 keeps the borrow checker's accounting. -/
-def _root_.Millipede.Exp.pure : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
+def _root_.Millipede.Exp.pure : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Bool
   | _, _, .atom (t := t) _ => !t.linear
   | _, _, .prim _ _ => true
   | _, _, .mk (ps := ps) (t := t) _ _ => !t.linear && ps.all (!·.linear)
@@ -173,8 +173,8 @@ def _root_.Millipede.Exp.pure : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → 
   | _, _, .case (t := t) _ _ eP eQ => !t.linear && eP.pure && eQ.pure
   | _, _, _ => false
 
-theorem _root_.Millipede.Exp.pure_world (ω : Oracle) {t : Ty} (e : Exp [] Γ t) (h : e.pure = true) :
-    ∀ (env : Env Γ) (w : World), (e.denote ω .nil env w).2 = w := by
+theorem _root_.Millipede.Exp.pure_world (oracle : Oracle) {t : Ty} (e : Exp [] varTypes t) (h : e.pure = true) :
+    ∀ (env : Env varTypes) (w : World), (e.denote oracle .nil env w).2 = w := by
   induction e <;> intro env w <;> simp only [Exp.pure, Bool.and_eq_true, reduceCtorEq] at h
   case case s sp _ _ _ _ =>
     cases hs : sp.split (s.denote env) <;>
@@ -186,32 +186,32 @@ theorem _root_.Millipede.Exp.pure_world (ω : Oracle) {t : Ty} (e : Exp [] Γ t)
 /-- The arm of a node `d` that introduces a binder whose value is the constant `v`. It is the
 continuation `k` with `v` substituted, or `d` itself when the substitution fails, so that the
 result never takes more steps than `d`. -/
-def instOr {s t : Ty} (v : s.carrier) (k : Exp [] (s :: Γ) t) (d : Exp [] Γ t) : Exp [] Γ t :=
+def instOr {s t : Ty} (v : s.carrier) (k : Exp [] (s :: varTypes) t) (d : Exp [] varTypes t) : Exp [] varTypes t :=
   (k.subst (Sub.under (some (.lit v)))).getD d
 
-theorem instOr_denote (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp [] (s :: Γ) t) (d : Exp [] Γ t)
-    (env : Env Γ) (w : World) (hd : d.denote ω .nil env w = k.denote ω .nil (.cons v env) w) :
-    (instOr v k d).denote ω .nil env w = d.denote ω .nil env w := by
+theorem instOr_denote (oracle : Oracle) {s t : Ty} (v : s.carrier) (k : Exp [] (s :: varTypes) t) (d : Exp [] varTypes t)
+    (env : Env varTypes) (w : World) (hd : d.denote oracle .nil env w = k.denote oracle .nil (.cons v env) w) :
+    (instOr v k d).denote oracle .nil env w = d.denote oracle .nil env w := by
   unfold instOr
   cases h : k.subst (Sub.under (some (.lit v))) with
   | none => rfl
   | some k' =>
     rw [hd]
-    exact Exp.subst_denote ω k _ _ (Sub.under_inj (by simp)) h _ _
+    exact Exp.subst_denote oracle k _ _ (Sub.under_inj (by simp)) h _ _
       (Sub.under_rel (by intro a ha; cases ha; rfl)) w
 
-theorem instOr_safe (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp [] (s :: Γ) t) (d : Exp [] Γ t)
-    (env : Env Γ) (w : World) (hd : d.safe ω .nil env w) (hs : k.safe ω .nil (.cons v env) w) :
-    (instOr v k d).safe ω .nil env w := by
+theorem instOr_safe (oracle : Oracle) {s t : Ty} (v : s.carrier) (k : Exp [] (s :: varTypes) t) (d : Exp [] varTypes t)
+    (env : Env varTypes) (w : World) (hd : d.safe oracle .nil env w) (hs : k.safe oracle .nil (.cons v env) w) :
+    (instOr v k d).safe oracle .nil env w := by
   unfold instOr
   cases h : k.subst (Sub.under (some (.lit v))) with
   | none => exact hd
   | some k' =>
-    exact Exp.subst_safe ω k _ _ (Sub.under_inj (by simp)) h _ _
+    exact Exp.subst_safe oracle k _ _ (Sub.under_inj (by simp)) h _ _
       (Sub.under_rel (by intro a ha; cases ha; rfl)) w hs
 
 /-- The `fold` rule at one node. -/
-def foldRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+def foldRule : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
   | _, _, .ite (.lit b) e₁ e₂ => if b then e₁ else e₂
   | _, _, .let_ e₁ e₂ => match e₁.litVal? with
     | some v => instOr v e₂ (.let_ e₁ e₂)
@@ -229,41 +229,41 @@ constant substituted into a binder's scope is folded there by the next sweep. -/
 def foldPass : Pass := (Pass.bu {
   name := "fold"
   run := foldRule
-  denote := fun ω _ _ e env w => by
+  denote := fun oracle _ _ e env w => by
     unfold foldRule; split
     · rename_i b _ _; cases b <;> rfl
     · rename_i e₁ e₂
       split
       · rename_i v hv
-        exact instOr_denote ω _ _ _ env w (by simp only [Exp.denote, Exp.litVal?_denote hv])
+        exact instOr_denote oracle _ _ _ env w (by simp only [Exp.denote, Exp.litVal?_denote hv])
       · rfl
     · rename_i r _ _
-      cases r <;> exact instOr_denote ω _ _ _ env w (by simp [Exp.denote, Atom.denote])
+      cases r <;> exact instOr_denote oracle _ _ _ env w (by simp [Exp.denote, Atom.denote])
     · rename_i v sp _ _
       split <;> rename_i h <;>
-        exact instOr_denote ω _ _ _ env w (by simp [Exp.denote, Atom.denote, h])
+        exact instOr_denote oracle _ _ _ env w (by simp [Exp.denote, Atom.denote, h])
     · rfl
-  safe := fun ω _ _ e env w hs => by
+  safe := fun oracle _ _ e env w hs => by
     revert hs; unfold foldRule; split
     · rename_i b _ _; cases b <;> simp [Exp.safe, Atom.denote]
     · rename_i e₁ e₂
       split
       · rename_i v hv
         intro hs
-        refine instOr_safe ω v e₂ _ env w hs ?_
+        refine instOr_safe oracle v e₂ _ env w hs ?_
         simp only [Exp.safe, Exp.litVal?_denote hv] at hs
         exact hs.2
       · exact id
     · rename_i r _ _
       cases r <;> intro hs <;>
-        exact instOr_safe ω _ _ _ env w hs (by simp_all [Exp.safe, Atom.denote])
+        exact instOr_safe oracle _ _ _ env w hs (by simp_all [Exp.safe, Atom.denote])
     · rename_i v sp _ _
       split <;> rename_i h <;> intro hs <;>
-        exact instOr_safe ω _ _ _ env w hs (by simp_all [Exp.safe, Atom.denote])
+        exact instOr_safe oracle _ _ _ env w hs (by simp_all [Exp.safe, Atom.denote])
     · exact id }).iter 2
 
 /-- The `dce` rule at one node. -/
-def dceRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+def dceRule : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
   | _, _, .let_ e₁ e₂ =>
     if e₁.pure then (e₂.subst (Sub.under none)).getD (.let_ e₁ e₂) else .let_ e₁ e₂
   | _, _, e => e
@@ -272,7 +272,7 @@ def dceRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
 def dcePass : Pass := Pass.bu {
   name := "dce"
   run := dceRule
-  denote := fun ω _ _ e env w => by
+  denote := fun oracle _ _ e env w => by
     unfold dceRule; split
     · rename_i e₁ e₂
       split
@@ -281,12 +281,12 @@ def dcePass : Pass := Pass.bu {
         | none => rfl
         | some k =>
           simp only [Option.getD_some, Exp.denote]
-          rw [Exp.subst_denote ω e₂ _ _ (Sub.under_inj (by simp)) h _ _
-            (Sub.under_rel (v := (e₁.denote ω .nil env w).1) (by simp)) w]
-          conv => rhs; rw [Exp.pure_world ω e₁ hp env w]
+          rw [Exp.subst_denote oracle e₂ _ _ (Sub.under_inj (by simp)) h _ _
+            (Sub.under_rel (v := (e₁.denote oracle .nil env w).1) (by simp)) w]
+          conv => rhs; rw [Exp.pure_world oracle e₁ hp env w]
       · rfl
     · rfl
-  safe := fun ω _ _ e env w hs => by
+  safe := fun oracle _ _ e env w hs => by
     revert hs; unfold dceRule; split
     · rename_i e₁ e₂
       split
@@ -295,9 +295,9 @@ def dcePass : Pass := Pass.bu {
         cases h : e₂.subst (Sub.under none) with
         | none => exact hs
         | some k =>
-          have := Exp.subst_safe ω e₂ _ _ (Sub.under_inj (by simp)) h _ _
-            (Sub.under_rel (v := (e₁.denote ω .nil env w).1) (env := env) (by simp)) _ hs.2
-          rwa [Exp.pure_world ω e₁ hp env w] at this
+          have := Exp.subst_safe oracle e₂ _ _ (Sub.under_inj (by simp)) h _ _
+            (Sub.under_rel (v := (e₁.denote oracle .nil env w).1) (env := env) (by simp)) _ hs.2
+          rwa [Exp.pure_world oracle e₁ hp env w] at this
       · exact id
     · exact id }
 
@@ -306,7 +306,7 @@ def dcePass : Pass := Pass.bu {
 /-- Every constructor in a tail position of the term, where the term's mode reaches it, has a
 first argument no wider than its value, so that handing back the other components in place never
 costs more than writing the whole value. -/
-def _root_.Millipede.Exp.mkOk {Φ : List FSig} : {Γ : List Ty} → {t : Ty} → Exp Φ Γ t → Bool
+def _root_.Millipede.Exp.mkOk {Φ : List FSig} : {varTypes : List Ty} → {t : Ty} → Exp Φ varTypes t → Bool
   | _, _, .mk (ps := ps) (t := t) _ _ => match ps with
     | p :: _ => decide (p.words ≤ t.words)
     | [] => true
@@ -326,7 +326,7 @@ def _root_.Millipede.Exp.mkOk {Φ : List FSig} : {Γ : List Ty} → {t : Ty} →
   | _, _, _ => true
 
 /-- The number of nodes of a term, without entering the bodies of callees. -/
-def _root_.Millipede.Exp.nodes {Φ : List FSig} : {Γ : List Ty} → {t : Ty} → Exp Φ Γ t → Nat
+def _root_.Millipede.Exp.nodes {Φ : List FSig} : {varTypes : List Ty} → {t : Ty} → Exp Φ varTypes t → Nat
   | _, _, .let_ e₁ e₂ => 1 + e₁.nodes + e₂.nodes
   | _, _, .ite _ e₁ e₂ => 1 + e₁.nodes + e₂.nodes
   | _, _, .match_ _ eE eO => 1 + eE.nodes + eO.nodes
@@ -349,59 +349,59 @@ abbrev INL_NODES : Nat := 256
 /-- Whether the body `b`, inlined for a call of `body` with parameters `ps` and result `r`, is
 admitted by its frame slots: it needs no more than the call's arguments and result, or no more than
 the callee's frame, which the call no longer pushes, and then it has at most `INL_NODES` nodes. -/
-def inlFits {Φ : List FSig} {Γ ps : List Ty} {r r' : Ty} (b : Exp Φ Γ r') (body : Exp Φ ps r) : Bool :=
+def inlFits {Φ : List FSig} {varTypes ps : List Ty} {r r' : Ty} (b : Exp Φ varTypes r') (body : Exp Φ ps r) : Bool :=
   decide (b.slotWords ≤ r.words + ctxWords ps) ||
     (decide (b.slotWords ≤ calleeWords body) && decide (b.nodes ≤ INL_NODES))
 
 /-- A borrow's place and body, of the borrowed type `t`, whose body hands back a pair of the result
 `r` and the final value of the binder. -/
-abbrev RefBody (Γ : List Ty) (r : Ty) := (t : Ty) × Place Γ t × Exp [] (t :: Γ) (.pair r t)
+abbrev RefBody (varTypes : List Ty) (r : Ty) := (t : Ty) × Place varTypes t × Exp [] (t :: varTypes) (.pair r t)
 
 /-- The mutable borrow of a `RefBody` with the continuation `k`. -/
-def RefBody.borrow {Γ : List Ty} {r u : Ty} : RefBody Γ r → Exp [] (r :: Γ) u → Exp [] Γ u
+def RefBody.borrow {varTypes : List Ty} {r u : Ty} : RefBody varTypes r → Exp [] (r :: varTypes) u → Exp [] varTypes u
   | ⟨_, p, b⟩, k => .borrowMut p b k
 
 /-- The borrow that replaces a call with one `&mut` argument and owned others, when the callee's
 body has its parameters substituted, its tail constructors replaced by `Exp.retail`, and
 `inlFits` admits the result. -/
-def refBody {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os) :
-    Option (RefBody Γ r) :=
-  args.oneMut?.bind fun om => (body.subst om.σ).bind fun b =>
+def refBody {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) :
+    Option (RefBody varTypes r) :=
+  args.oneMut?.bind fun om => (body.subst om.substMap).bind fun b =>
     (b.retail (congrArg (fun os => Ty.pair r (Ty.tup os)) om.hos)).bind fun b' =>
       if inlFits b' body then some ⟨om.t, om.p, b'⟩ else none
 
-theorem refBody_denote (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} {body : Exp [] ps (.pair r (.tup os))}
-    {args : RArgs Γ ps os} {rb : RefBody Γ r} (h : refBody body args = some rb) (n : String)
-    (req : Env ps → Prop) (k : Exp [] (r :: Γ) u) (env : Env Γ) (w : World) :
-    (rb.borrow k).denote ω .nil env w = (Exp.callRefB n req body args k).denote ω .nil env w := by
+theorem refBody_denote (oracle : Oracle) {varTypes ps os : List Ty} {r u : Ty} {body : Exp [] ps (.pair r (.tup os))}
+    {args : RArgs varTypes ps os} {rb : RefBody varTypes r} (h : refBody body args = some rb) (n : String)
+    (req : Env ps → Prop) (k : Exp [] (r :: varTypes) u) (env : Env varTypes) (w : World) :
+    (rb.borrow k).denote oracle .nil env w = (Exp.callRefB n req body args k).denote oracle .nil env w := by
   simp only [refBody, Option.bind_eq_some_iff] at h
   obtain ⟨om, hom, b, hb, b', hb', h⟩ := h
   split at h
   · cases h
     have g := args.oneMut?_good om hom
-    obtain ⟨t, hos, p, σ⟩ := om
+    obtain ⟨t, hos, p, substMap⟩ := om
     subst hos
     simp only [RefBody.borrow, Exp.denote]
-    rw [Exp.retail_denote ω b _ hb', Exp.subst_denote ω body σ b g.inj hb _ _ (g.rel env), g.back]
+    rw [Exp.retail_denote oracle b _ hb', Exp.subst_denote oracle body substMap b g.inj hb _ _ (g.rel env), g.back]
     rfl
   · cases h
 
-theorem refBody_safe (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} {body : Exp [] ps (.pair r (.tup os))}
-    {args : RArgs Γ ps os} {rb : RefBody Γ r} (h : refBody body args = some rb) (n : String)
-    (req : Env ps → Prop) (k : Exp [] (r :: Γ) u) (env : Env Γ) (w : World)
-    (hs : (Exp.callRefB n req body args k).safe ω .nil env w) : (rb.borrow k).safe ω .nil env w := by
+theorem refBody_safe (oracle : Oracle) {varTypes ps os : List Ty} {r u : Ty} {body : Exp [] ps (.pair r (.tup os))}
+    {args : RArgs varTypes ps os} {rb : RefBody varTypes r} (h : refBody body args = some rb) (n : String)
+    (req : Env ps → Prop) (k : Exp [] (r :: varTypes) u) (env : Env varTypes) (w : World)
+    (hs : (Exp.callRefB n req body args k).safe oracle .nil env w) : (rb.borrow k).safe oracle .nil env w := by
   simp only [refBody, Option.bind_eq_some_iff] at h
   obtain ⟨om, hom, b, hb, b', hb', h⟩ := h
   split at h
   · cases h
     have g := args.oneMut?_good om hom
-    obtain ⟨t, hos, p, σ⟩ := om
+    obtain ⟨t, hos, p, substMap⟩ := om
     subst hos
     obtain ⟨ho, hr, hbs, hk⟩ := hs
     simp only [RefBody.borrow, Exp.safe]
-    rw [Exp.retail_denote ω b _ hb', Exp.subst_denote ω body σ b g.inj hb _ _ (g.rel env)]
-    refine ⟨g.ok env ho, Exp.retail_safe ω b _ hb' _ _ ?_, ?_⟩
-    · exact Exp.subst_safe ω body σ b g.inj hb _ _ (g.rel env) w (hbs _ w hr)
+    rw [Exp.retail_denote oracle b _ hb', Exp.subst_denote oracle body substMap b g.inj hb _ _ (g.rel env)]
+    refine ⟨g.ok env ho, Exp.retail_safe oracle b _ hb' _ _ ?_, ?_⟩
+    · exact Exp.subst_safe oracle body substMap b g.inj hb _ _ (g.rel env) w (hbs _ w hr)
     · rw [g.back] at hk; simpa only [untupV, cast_eq] using hk
   · cases h
 
@@ -414,7 +414,7 @@ and the pass is kept when the program's stack and step bounds do not grow. The c
 must also pass `Exp.mkOk`, because the inlined body runs in the mode of the call site, where a
 tail constructor may hand back its components in place, while the call runs the body in the mode
 that copies its value. -/
-def inlineRule (nl : List String) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+def inlineRule (nl : List String) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
   | _, _, .callB (ps := ps) (r := r) n body args =>
     if nl.contains n then .callB n body args else
     match body.subst (Sub.args args) with
@@ -434,7 +434,7 @@ def inlineRule (nl : List String) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t 
 def inlinePass (nl : List String) : Pass := Pass.bu {
   name := "inline"
   run := inlineRule nl
-  denote := fun ω _ _ e env w => by
+  denote := fun oracle _ _ e env w => by
     unfold inlineRule; split
     · rename_i args body
       split; · rfl
@@ -444,14 +444,14 @@ def inlinePass (nl : List String) : Pass := Pass.bu {
         simp only
         split
         · rw [foldPass.denote]; simp only [Exp.denote]
-          exact Exp.subst_denote ω body _ _ (Sub.args_inj args) h _ _ (Sub.args_rel args env) w
+          exact Exp.subst_denote oracle body _ _ (Sub.args_inj args) h _ _ (Sub.args_rel args env) w
         · rfl
     · split; · rfl
       split
-      · rename_i h; exact refBody_denote ω h _ _ _ env w
+      · rename_i h; exact refBody_denote oracle h _ _ _ env w
       · rfl
     · rfl
-  safe := fun ω _ _ e env w hs => by
+  safe := fun oracle _ _ e env w hs => by
     revert hs; unfold inlineRule; split
     · rename_i args body
       split; · exact id
@@ -461,11 +461,11 @@ def inlinePass (nl : List String) : Pass := Pass.bu {
         simp only
         split
         · intro hs; apply foldPass.safe
-          exact Exp.subst_safe ω body _ _ (Sub.args_inj args) h _ _ (Sub.args_rel args env) w hs
+          exact Exp.subst_safe oracle body _ _ (Sub.args_inj args) h _ _ (Sub.args_rel args env) w hs
         · exact id
     · split; · exact id
       split
-      · rename_i h; exact refBody_safe ω h _ _ _ env w
+      · rename_i h; exact refBody_safe oracle h _ _ _ env w
       · exact id
     · exact id }
 
@@ -495,12 +495,12 @@ theorem log2?_spec {d k : UInt64} (h : log2? d = some k) : d.toNat = 2 ^ k.toNat
   · cases h
 
 /-- Recognises the arguments `x, 2^k` of a word type `t` and returns `x`, `2^k` and `k`. -/
-def pow2Args? {t : Ty} (ht : t.carrier = UInt64) : Args Γ [t, t] → Option (Atom Γ t × UInt64 × UInt64)
+def pow2Args? {t : Ty} (ht : t.carrier = UInt64) : Args varTypes [t, t] → Option (Atom varTypes t × UInt64 × UInt64)
   | .cons x (.cons a .nil) => match a with
     | .lit d => (log2? (cast ht d)).map fun k => (x, cast ht d, k)
     | .var _ => none
 
-theorem pow2Args?_spec {t : Ty} {ht : t.carrier = UInt64} {args : Args Γ [t, t]} {x : Atom Γ t}
+theorem pow2Args?_spec {t : Ty} {ht : t.carrier = UInt64} {args : Args varTypes [t, t]} {x : Atom varTypes t}
     {d k : UInt64} (h : pow2Args? ht args = some (x, d, k)) :
     args = .cons x (.cons (.lit (cast ht.symm d)) .nil) ∧ d.toNat = 2 ^ k.toNat ∧ k.toNat < 64 := by
   rcases args with _ | ⟨x', _ | ⟨a, _ | _⟩⟩
@@ -513,7 +513,7 @@ theorem pow2Args?_spec {t : Ty} {ht : t.carrier = UInt64} {args : Args Γ [t, t]
     exact ⟨by simp, log2?_spec hk⟩
 
 /-- The `strength` rule on a primitive. -/
-def strengthPrim : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ ps → Exp [] Γ r
+def strengthPrim : {ps : List Ty} → {r : Ty} → Prim ps r → Args varTypes ps → Exp [] varTypes r
   | _, _, .udiv, args => match pow2Args? rfl args with
     | some (x, _, k) => .prim .shr (.cons x (.cons (.lit k) .nil))
     | none => .prim .udiv args
@@ -535,7 +535,7 @@ def strengthPrim : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ ps → 
   | _, _, p, args => .prim p args
 
 /-- The `strength` rule at one node. -/
-def strengthRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+def strengthRule : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
   | _, _, .prim p args => strengthPrim p args
   | _, _, e => e
 
@@ -543,7 +543,7 @@ def strengthRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
 def strengthPass : Pass := Pass.bu {
   name := "strength"
   run := strengthRule
-  denote := fun ω _ _ e env w => by
+  denote := fun oracle _ _ e env w => by
     cases e <;> try rfl
     case prim args p =>
     cases p <;> try rfl
@@ -554,7 +554,7 @@ def strengthPass : Pass := Pass.bu {
         simp only [Exp.denote, Prim.denote, Args.denote, Atom.denote, Env.get_here, Env.get_there,
           cast_eq, udiv_pow2 _ _ _ hd hk', umod_pow2 _ _ _ hd]
       · rfl
-  safe := fun ω _ _ e env w hs => by
+  safe := fun oracle _ _ e env w hs => by
     cases e <;> try exact hs
     case prim args p =>
     cases p <;> try exact hs

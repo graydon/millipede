@@ -200,11 +200,11 @@ restores them before it returns, and it keeps no frame record.
 
 ## Cost and frame models
 
-Each target supplies a cost model `κ`, which gives the number of instructions allowed for each
-kind of source construct, and a frame model `φ`, which gives the bytes of stack occupied by a
+Each target supplies a cost model `costModel`, which gives the number of instructions allowed for each
+kind of source construct, and a frame model `frameModel`, which gives the bytes of stack occupied by a
 call with `w` frame slots, such as `8(w + 2)` on x64 for the slots, the return address and a
 word that the standard convention may add so that `rsp` is a multiple of 16 at every call. The
-compiler checks each program's selected code against `κ`, and the frame model enters the stack
+compiler checks each program's selected code against `costModel`, and the frame model enters the stack
 bound by a theorem. Both are described in [resources.md](resources.md).
 
 ## Object formats and loaders

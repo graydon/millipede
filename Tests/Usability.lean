@@ -65,7 +65,7 @@ mp def bStep (r : &mut UInt64) : Unit := do
 
 #guard_msgs in
 mp program bounded (root : UInt64) init bInit step bStep invariant Bounded
-example : ∀ ω n, Bounded (bounded.run ω n).1 := bounded.inv
+example : ∀ oracle n, Bounded (bounded.run oracle n).1 := bounded.inv
 
 /-! ## A callee's `requires` that is closed at the call
 

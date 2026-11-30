@@ -177,7 +177,7 @@ theorem wordAsm_laws (hW : W.Laws) : (wordAsm W).Laws where
     obtain ⟨w, -, rfl⟩ := Option.map_eq_some_iff.mp h2.symm
     simp; rfl
   spec := by
-    intro σ base N ρ lab hA off si bs rs h pre post X hpre hN hX
+    intro symTab base N ρ lab hA off si bs rs h pre post X hpre hN hX
     have hw64 := hA.wrap
     cases si with
     | op i =>
@@ -200,7 +200,7 @@ theorem wordAsm_laws (hW : W.Laws) : (wordAsm W).Laws where
           simp only [wordAsm, wordSI, hw, hf, Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
           simp only [applyRelocs, ite_true] at hX
-          cases hs : σ s with
+          cases hs : symTab s with
           | none => rw [hs] at hX; cases hX
           | some S =>
             rw [hs] at hX

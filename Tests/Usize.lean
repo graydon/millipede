@@ -91,9 +91,9 @@ Each function runs on the x64 and arm64 models, and its result bytes are the enc
 Lean function's value. The environment lists the arguments last first. -/
 
 /-- The x64 and arm64 runs give the encoding of `v`. -/
-def runsGive {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (v : t.carrier) : Bool :=
-  (x64Run 5 ω0 e env 100000).map (·.1) == some (Data.encodeBytes v) &&
-    (a64Run ω0 e env 100000).map (·.1) == some (Data.encodeBytes v)
+def runsGive {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) (v : t.carrier) : Bool :=
+  (x64Run 5 oracle0 e env 100000).map (·.1) == some (Data.encodeBytes v) &&
+    (a64Run oracle0 e env 100000).map (·.1) == some (Data.encodeBytes v)
 
 #guard runsGive mid.exp (.cons (10 : Word) (.cons (4 : Word) .nil)) ((7 : Word), ())
 #guard runsGive area.exp (.cons (40 : Word) (.cons (30 : Word) .nil)) ((4 : Word), ())
@@ -121,8 +121,8 @@ argument is a size and so at most `Word.max`. -/
 mp def halves (x : usize) : usize := x / 2 + x / 2
 
 /-- `halves.safe` assumes that its argument is well formed. -/
-example : halves.SafeGoal = ∀ ω w (x : Word), Env.wf (Γ := [.usize]) (.cons x .nil) →
-    halves.exp.safeWf ω .nil (.cons x .nil) w := rfl
+example : halves.SafeGoal = ∀ oracle w (x : Word), Env.wf (varTypes := [.usize]) (.cons x .nil) →
+    halves.exp.safeWf oracle .nil (.cons x .nil) w := rfl
 example := @halves.safe
 
 /-- `mp def` proves that each Core term keeps values well formed, and a caller cites its callee's
@@ -169,23 +169,23 @@ example : offs0.exp.WfOk := offs0.wfOk
 /-- The seeded bug: without that assumption the obligation fails on 32-bit targets, at the
 64-bit word `2^64 - 1`. -/
 example (h : Word.max = 2 ^ 32 - 1) :
-    ¬ ∀ ω w (x : Word), halves.exp.safeWf ω .nil (.cons x .nil) w := by
+    ¬ ∀ oracle w (x : Word), halves.exp.safeWf oracle .nil (.cons x .nil) w := by
   intro hall
-  have := hall ω0 World.init 0xFFFFFFFFFFFFFFFF
+  have := hall oracle0 World.init 0xFFFFFFFFFFFFFFFF
   simp [halves.exp, Exp.safeWf, Exp.denote, Prim.denote, Prim.ok, Args.denote, Atom.denote] at this
   omega
 
 /-- The obligation is exactly that the sum is at most the largest size. -/
-example (ω : Oracle) (w : World) (a b : Word) :
-    addO.exp.safe ω .nil (.cons b (.cons a .nil)) w ↔ a.toNat + b.toNat ≤ Word.max := by
+example (oracle : Oracle) (w : World) (a b : Word) :
+    addO.exp.safe oracle .nil (.cons b (.cons a .nil)) w ↔ a.toNat + b.toNat ≤ Word.max := by
   simp [addO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
 
 set_option mp.autoSafe false in
 mp def subO (a b : usize) : usize := a - b
 
 /-- A difference below zero refutes the obligation of `-`. -/
-example (ω : Oracle) (w : World) :
-    ¬ subO.exp.safe ω .nil (.cons (5 : Word) (.cons (3 : Word) .nil)) w := by
+example (oracle : Oracle) (w : World) :
+    ¬ subO.exp.safe oracle .nil (.cons (5 : Word) (.cons (3 : Word) .nil)) w := by
   simp [subO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
 
 /-! ## The largest size
@@ -215,8 +215,8 @@ example := @area64.safe
 
 /-- Without the assumption the obligation of `area17` fails on a 32-bit target, so no proof that
 is ignorant of `Word.max` exists. -/
-example (ω : Oracle) (w : World) (h : Word.max = 2 ^ 32 - 1) :
-    ¬ area17.exp.safe ω .nil (.cons (65536 : Word) .nil) w := by
+example (oracle : Oracle) (w : World) (h : Word.max = 2 ^ 32 - 1) :
+    ¬ area17.exp.safe oracle .nil (.cons (65536 : Word) .nil) w := by
   simp [area17.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote, h]
 
 -- A literal size is below `2^32`, and a larger one is a conversion with its obligation.
@@ -248,9 +248,9 @@ example : Opt.strengthPass.run (sizeDiv 6) = sizeDiv 6 := rfl
 mp def eighth (x : usize) : usize := x / 8 + x % 8
 
 -- The reduced term is cheaper on x64 and computes the same value.
-example : (Opt.strengthPass.run eighth.exp).cost X64.κ .nil .copy < eighth.exp.cost X64.κ .nil .copy := by
+example : (Opt.strengthPass.run eighth.exp).cost X64.costModel .nil .copy < eighth.exp.cost X64.costModel .nil .copy := by
   decide
-example : ((Opt.strengthPass.run eighth.exp).denote ω0 .nil (.cons (100 : Word) .nil) World.init).1.1 = 16 := by
+example : ((Opt.strengthPass.run eighth.exp).denote oracle0 .nil (.cons (100 : Word) .nil) World.init).1.1 = 16 := by
   decide +kernel
 
 /-! ## Certified size obligations

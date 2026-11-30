@@ -22,12 +22,12 @@ def CompileSound.LibStatement (compile : LibProgram → Target → Except String
     (t : Target) : Prop :=
   ∀ (p : LibProgram) (b : ByteArray), compile p t = .ok b → p.Safe →
     ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle,
-        let m := Machine.run t s₀ ω
+      ∀ oracle : Oracle,
+        let m := Machine.run t s₀ oracle
         m.NeverStuck ∧
-        TraceEq m.trace (p.events ω) ∧
-        m.StackWithin (p.closed.stackBytes t.φ) ∧
-        m.StepsWithin (p.events ω) (fun k => p.closed.stepCost k ω t.κ)
+        TraceEq m.trace (p.events oracle) ∧
+        m.StackWithin (p.closed.stackBytes t.frameModel) ∧
+        m.StepsWithin (p.events oracle) (fun k => p.closed.stepCost k oracle t.costModel)
 
 /-- A sound compiler of closed programs compiles a library program soundly through its closed
 program. -/
@@ -36,8 +36,8 @@ theorem CompileSound.Statement.lib {compile : Program → Target → Except Stri
     CompileSound.LibStatement (fun p => compile p.closed) t := by
   intro p b hc hs
   obtain ⟨s₀, hl, hm⟩ := h p.closed b hc (LibProgram.closed_safe hs)
-  refine ⟨s₀, hl, fun ω => ?_⟩
-  have := hm ω
+  refine ⟨s₀, hl, fun oracle => ?_⟩
+  have := hm oracle
   rw [LibProgram.closed_events] at this
   exact this
 

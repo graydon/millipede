@@ -26,15 +26,15 @@ open Millipede.X64 (Regs)
 
 /-- A machine run that returns to the state it started from after some steps has halted, because
 every step of a running machine counts one instruction. -/
-theorem run_self_halted {ω : Oracle} {t : Millipede.X64.M.State} {j : Nat}
-    (h : Millipede.X64.M.run ω t j = some t) (hj : 0 < j) : t.1.world.halted = true := by
+theorem run_self_halted {oracle : Oracle} {t : Millipede.X64.M.State} {j : Nat}
+    (h : Millipede.X64.M.run oracle t j = some t) (hj : 0 < j) : t.1.world.halted = true := by
   obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_lt hj
   rw [Nat.zero_add, Sem.run_succ] at h
   cases hh : t.1.world.halted with
   | true => rfl
   | false =>
     exfalso
-    cases hs : Millipede.X64.M.step ω t with
+    cases hs : Millipede.X64.M.step oracle t with
     | none => rw [hs] at h; cases h
     | some t₁ =>
       rw [hs, Option.bind_some] at h
@@ -48,17 +48,17 @@ theorem run_self_halted {ω : Oracle} {t : Millipede.X64.M.State} {j : Nat}
 
 section Entry
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
-  {σ : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn} {Ctx : Memory → Prop}
-  {es : List Export} {κ : CostModel} {Ct : Sel.Cert}
+  {symTab : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn} {Ctx : Memory → Prop}
+  {es : List Export} {costModel : CostModel} {Ct : Sel.Cert}
 
 /-- The open semantics of a module `P` with the imports `es`, with `main` at the bottom. -/
-abbrev mainSem (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (σ : String → Option UInt64)
-    (lf : RegAlloc.LiveFn) (es : List Export) (κ : CostModel) : Sem :=
-  osem κ ((oC k c mb lf .main).base σ) P (es.map (Export.imp k))
+abbrev mainSem (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (symTab : String → Option UInt64)
+    (lf : RegAlloc.LiveFn) (es : List Export) (costModel : CostModel) : Sem :=
+  osem costModel ((oC k c mb lf .main).base symTab) P (es.map (Export.imp k))
 
 /-- Related states have one world. -/
 theorem ORc.world {bt : Sel.Bottom} {s : Lin.State} {t : Millipede.X64.M.State} {q : Int}
-    (h : ORc k c mb P A σ lo N lf Ctx Ct bt s t q) : t.1.world = s.world := by
+    (h : ORc k c mb P A symTab lo N lf Ctx Ct bt s t q) : t.1.world = s.world := by
   rcases h with ⟨hM, -⟩ | ⟨-, hw, -⟩
   · exact (Sel.pkg_run _ _ hM).2
   · exact hw
@@ -70,24 +70,24 @@ and either the two are related by `ORc` with the machine's count plus the potent
 plus the open clock, the index being the silent instructions ahead, or both are still at the
 start. -/
 def ERel (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch)
-    (σ : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
-    (es : List Export) (κ : CostModel) (Ct : Sel.Cert) (ω : Oracle) (m₀ : Millipede.X64.State)
+    (symTab : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
+    (es : List Export) (costModel : CostModel) (Ct : Sel.Cert) (oracle : Oracle) (m₀ : Millipede.X64.State)
     (E : Int) (i : Nat) (s : Lin.State) (t : Millipede.X64.M.State) : Prop :=
-  (∃ n, (mainSem k c mb P σ lf es κ).run ω P.init n = some s) ∧
-  (∃ K, Millipede.X64.M.run ω (m₀, 0) K = some t ∧
-    Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux ω (OSp k c P es (botRoot P .main) lo N)
+  (∃ n, (mainSem k c mb P symTab lf es costModel).run oracle P.init n = some s) ∧
+  (∃ K, Millipede.X64.M.run oracle (m₀, 0) K = some t ∧
+    Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux oracle (OSp k c P es (botRoot P .main) lo N)
       (m₀, 0) K) ∧
-  ((∃ q, ORc k c mb P A σ lo N lf Ctx Ct .main s t q ∧ (t.2 : Int) + q ≤ E + s.clock ∧
+  ((∃ q, ORc k c mb P A symTab lo N lf Ctx Ct .main s t q ∧ (t.2 : Int) + q ≤ E + s.clock ∧
       (s.world.halted = false → i = Sel.ticksAt P s)) ∨
     (s = P.init ∧ t = (m₀, 0) ∧ Sel.ticksAt P P.init < i))
 
 /-- The start state of the entry module's machine run: the loader's start `Init` of the selected
 code with `main` at the bottom, in a memory of the context (evidence). -/
 structure EStart (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch)
-    (σ : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
-    (es : List Export) (κ : CostModel) (Ct : Sel.Cert) (m₀ : Millipede.X64.State) : Prop where
-  hyp : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct .main
-  init : Millipede.X64.Init k c P A σ lo N m₀
+    (symTab : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
+    (es : List Export) (costModel : CostModel) (Ct : Sel.Cert) (m₀ : Millipede.X64.State) : Prop where
+  hyp : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct .main
+  init : Millipede.X64.Init k c P A symTab lo N m₀
   ctx : Ctx m₀.mem
   /-- the budget certificate gives `main`'s entry a potential, as the emit check requires -/
   pot0 : (Ct P.main 0).isSome = true
@@ -95,16 +95,16 @@ structure EStart (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Milli
 open Millipede.X64 in
 /-- From the start, `main`'s entry sequence runs to a state related to `P.init` by `ORc`, within
 the open bound, with the potential of `main`'s entry. -/
-theorem EStart.entry {m₀ : State} (S : EStart k c mb P A σ lo N lf Ctx es κ Ct m₀) (ω : Oracle) :
-    ∃ m₁, M.run ω (m₀, 0) ((counts k c mb (lf.live P)).entry P) =
+theorem EStart.entry {m₀ : State} (S : EStart k c mb P A symTab lo N lf Ctx es costModel Ct m₀) (oracle : Oracle) :
+    ∃ m₁, M.run oracle (m₀, 0) ((counts k c mb (lf.live P)).entry P) =
         some (m₁, (counts k c mb (lf.live P)).entry P) ∧
-      ORc k c mb P A σ lo N lf Ctx Ct .main P.init (m₁, (counts k c mb (lf.live P)).entry P)
+      ORc k c mb P A symTab lo N lf Ctx Ct .main P.init (m₁, (counts k c mb (lf.live P)).entry P)
         (Sel.pot P Ct P.init) ∧
-      Sel.RunAll (A := arch) linux ω (OSp k c P es (botRoot P .main) lo N) (m₀, 0)
+      Sel.RunAll (A := arch) linux oracle (OSp k c P es (botRoot P .main) lo N) (m₀, 0)
         ((counts k c mb (lf.live P)).entry P) := by
   have H := S.hyp
   obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entryW (pl := {}) H.sel
-    (H.code P.main H.own) ⟨S.init, trivial, fun _ _ h => h.elim⟩ (ω := ω) 0
+    (H.code P.main H.own) ⟨S.init, trivial, fun _ _ h => h.elim⟩ (oracle := oracle) 0
   rw [Nat.zero_add] at hst
   have hF : Memory.Frame m₀.mem m₁.mem := run_frame _ _ _ hst
   have hosp : ∀ x : State, Sel.SpBound (oC k c mb lf .main) P lo N x →
@@ -119,14 +119,14 @@ theorem EStart.entry {m₀ : State} (S : EStart k c mb P A σ lo N lf Ctx es κ 
 open Millipede.X64 in
 /-- The entry module's simulation: the machine without its instruction counter simulates the open
 run of `main` from `P.init`, when every state of that run satisfies `OInv`. -/
-def entrySim {m₀ : State} (S : EStart k c mb P A σ lo N lf Ctx es κ Ct m₀) (ω : Oracle)
-    (hinv : ∀ n x, (mainSem k c mb P σ lf es κ).run ω P.init n = some x →
-      OInv k c P es (botRoot P .main) ((oC k c mb lf .main).base σ) ω x) :
-    FwdSim (mainSem k c mb P σ lf es κ) (Sel.Mu (A := arch) linux) ω where
+def entrySim {m₀ : State} (S : EStart k c mb P A symTab lo N lf Ctx es costModel Ct m₀) (oracle : Oracle)
+    (hinv : ∀ n x, (mainSem k c mb P symTab lf es costModel).run oracle P.init n = some x →
+      OInv k c P es (botRoot P .main) ((oC k c mb lf .main).base symTab) oracle x) :
+    FwdSim (mainSem k c mb P symTab lf es costModel) (Sel.Mu (A := arch) linux) oracle where
   Idx := Nat
   lt := (· < ·)
   wf := Nat.lt_wfRel.wf
-  R := ERel k c mb P A σ lo N lf Ctx es κ Ct ω m₀
+  R := ERel k c mb P A symTab lo N lf Ctx es costModel Ct oracle m₀
     ((counts k c mb (lf.live P)).entry P + Sel.pot P Ct P.init)
   factor := 0
   events_eq := by
@@ -137,25 +137,25 @@ def entrySim {m₀ : State} (S : EStart k c mb P A σ lo N lf Ctx es κ Ct m₀)
   step := by
     intro i s t s' hE hs
     obtain ⟨⟨r, hr⟩, ⟨K, hK, hKall⟩, hrel⟩ := hE
-    have hr' : (mainSem k c mb P σ lf es κ).run ω P.init (r + 1) = some s' := by
+    have hr' : (mainSem k c mb P symTab lf es costModel).run oracle P.init (r + 1) = some s' := by
       rw [Sem.run_add_of hr 1]; exact Sem.run_one hs
     have H := S.hyp
     -- a related state that has halted stutters
-    have stutter : ∀ q, ORc k c mb P A σ lo N lf Ctx Ct .main s t q → (t.2 : Int) + q ≤
+    have stutter : ∀ q, ORc k c mb P A symTab lo N lf Ctx Ct .main s t q → (t.2 : Int) + q ≤
         (counts k c mb (lf.live P)).entry P + Sel.pot P Ct P.init + s.clock → s.world.halted = true →
-        ∃ i' t' n, (Sel.Mu (A := arch) linux).run ω t n = some t' ∧
-          ERel k c mb P A σ lo N lf Ctx es κ Ct ω m₀
+        ∃ i' t' n, (Sel.Mu (A := arch) linux).run oracle t n = some t' ∧
+          ERel k c mb P A symTab lo N lf Ctx es costModel Ct oracle m₀
             ((counts k c mb (lf.live P)).entry P + Sel.pot P Ct P.init) i' s' t' ∧
-          (0 < n ∨ i' < i) ∧ (Sel.Mu (A := arch) linux).clock t' + 0 * (mainSem k c mb P σ lf es κ).clock s ≤
-            (Sel.Mu (A := arch) linux).clock t + 0 * (mainSem k c mb P σ lf es κ).clock s' := by
+          (0 < n ∨ i' < i) ∧ (Sel.Mu (A := arch) linux).clock t' + 0 * (mainSem k c mb P symTab lf es costModel).clock s ≤
+            (Sel.Mu (A := arch) linux).clock t + 0 * (mainSem k c mb P symTab lf es costModel).clock s' := by
       intro q hR hle hh
       have hss : s' = s := by
-        change ostep _ _ _ _ ω s = some s' at hs
+        change ostep _ _ _ _ oracle s = some s' at hs
         simp only [ostep, hh, ite_true, Option.some.injEq] at hs; exact hs.symm
       subst hss
       have hth : t.1.world.halted = true := by rw [hR.world]; exact hh
-      have h1 : M.run ω t 1 = some t := Sem.run_one (Sel.M_step_halted linux hth)
-      refine ⟨i, t, 1, (Sel.Mu_run (A := arch) (abi := linux) ω 1 t).trans h1, ⟨⟨r + 1, hr'⟩, ⟨K + 1, ?_, ?_⟩,
+      have h1 : M.run oracle t 1 = some t := Sem.run_one (Sel.M_step_halted linux hth)
+      refine ⟨i, t, 1, (Sel.Mu_run (A := arch) (abi := linux) oracle 1 t).trans h1, ⟨⟨r + 1, hr'⟩, ⟨K + 1, ?_, ?_⟩,
         Or.inl ⟨q, hR, hle, fun h => absurd hh (by rw [h]; decide)⟩⟩, Or.inl Nat.one_pos, by simp⟩
       · rw [Sem.run_add_of hK]; exact h1
       · have hq := hKall K (Nat.le_refl _) t hK
@@ -166,18 +166,18 @@ def entrySim {m₀ : State} (S : EStart k c mb P A σ lo N lf Ctx es κ Ct m₀)
       | false =>
         obtain ⟨n, t', q', hrun, hR', hle', hall, hprog⟩ :=
           orc_step H hR (hKall K (Nat.le_refl _) t hK) (hinv r s hr) hs
-        refine ⟨Sel.ticksAt P s', t', n, (Sel.Mu_run (A := arch) (abi := linux) ω n t).trans hrun,
+        refine ⟨Sel.ticksAt P s', t', n, (Sel.Mu_run (A := arch) (abi := linux) oracle n t).trans hrun,
           ⟨⟨r + 1, hr'⟩, ⟨K + n, by rw [Sem.run_add_of hK]; exact hrun, hKall.add hK hall⟩,
             Or.inl ⟨q', hR', by omega, fun _ => rfl⟩⟩, ?_, by simp⟩
         rw [hi hh] at *
         exact hprog hh
-    · obtain ⟨m₁, hst, hR₁, hall₁⟩ := S.entry ω
+    · obtain ⟨m₁, hst, hR₁, hall₁⟩ := S.entry oracle
       have hsp₁ : OSp k c P es (botRoot P .main) lo N m₁ :=
         hall₁ _ (Nat.le_refl _) _ hst
       obtain ⟨n, t', q', hrun, hR', hle', hall, hprog⟩ := orc_step H hR₁ hsp₁ (hinv 0 _ rfl) hs
-      have hrun' : M.run ω (m₀, 0) ((counts k c mb (lf.live P)).entry P + n) = some t' := by
+      have hrun' : M.run oracle (m₀, 0) ((counts k c mb (lf.live P)).entry P + n) = some t' := by
         rw [Sem.run_add_of hst]; exact hrun
-      refine ⟨Sel.ticksAt P s', t', _ + n, (Sel.Mu_run (A := arch) (abi := linux) ω _ (m₀, 0)).trans hrun',
+      refine ⟨Sel.ticksAt P s', t', _ + n, (Sel.Mu_run (A := arch) (abi := linux) oracle _ (m₀, 0)).trans hrun',
         ⟨⟨1, by rw [Sem.run_one hs]⟩, ⟨_, hrun', hall₁.add hst hall⟩,
           Or.inl ⟨q', hR', ?_, fun _ => rfl⟩⟩, ?_, by simp⟩
       · have h0 : (Lin.Prog.init P).clock = 0 := rfl
@@ -196,38 +196,38 @@ produces the open run's events, keeps every state's stack within the open bound 
 every state `s` of the open run there is a machine state related to `s` by `ORc` whose instruction
 count plus the potential is at most the open clock of `s` plus `main`'s entry sequence and its
 certified entry potential. -/
-theorem orun_main {m₀ : State} (S : EStart k c mb P A σ lo N lf Ctx es κ Ct m₀) (ω : Oracle)
-    (hinv : ∀ n x, (mainSem k c mb P σ lf es κ).run ω P.init n = some x →
-      OInv k c P es (botRoot P .main) ((oC k c mb lf .main).base σ) ω x)
-    (hns : (mainSem k c mb P σ lf es κ).NeverStuck ω P.init) :
-    M.NeverStuck ω (m₀, 0) ∧
-      TraceEq ((mainSem k c mb P σ lf es κ).traceAt ω P.init) (M.traceAt ω (m₀, 0)) ∧
-      (∀ n t, M.run ω (m₀, 0) n = some t → OSp k c P es (botRoot P .main) lo N t.1) ∧
-      ∀ d s, (mainSem k c mb P σ lf es κ).run ω P.init d = some s → ∃ e t q,
-        M.run ω (m₀, 0) e = some t ∧ ORc k c mb P A σ lo N lf Ctx Ct .main s t q ∧
+theorem orun_main {m₀ : State} (S : EStart k c mb P A symTab lo N lf Ctx es costModel Ct m₀) (oracle : Oracle)
+    (hinv : ∀ n x, (mainSem k c mb P symTab lf es costModel).run oracle P.init n = some x →
+      OInv k c P es (botRoot P .main) ((oC k c mb lf .main).base symTab) oracle x)
+    (hns : (mainSem k c mb P symTab lf es costModel).NeverStuck oracle P.init) :
+    M.NeverStuck oracle (m₀, 0) ∧
+      TraceEq ((mainSem k c mb P symTab lf es costModel).traceAt oracle P.init) (M.traceAt oracle (m₀, 0)) ∧
+      (∀ n t, M.run oracle (m₀, 0) n = some t → OSp k c P es (botRoot P .main) lo N t.1) ∧
+      ∀ d s, (mainSem k c mb P symTab lf es costModel).run oracle P.init d = some s → ∃ e t q,
+        M.run oracle (m₀, 0) e = some t ∧ ORc k c mb P A symTab lo N lf Ctx Ct .main s t q ∧
         (t.2 : Int) + q ≤ (counts k c mb (lf.live P)).entry P + Sel.pot P Ct P.init + s.clock := by
-  let sim := entrySim S ω hinv
+  let sim := entrySim S oracle hinv
   have h0 : sim.R (Sel.ticksAt P P.init + 1) P.init (m₀, 0) :=
     ⟨⟨0, rfl⟩, ⟨0, rfl, Sel.RunAll.zero (by
       show (Sel.wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [S.init.sp]; simp)⟩,
       Or.inr ⟨rfl, rfl, Nat.lt_succ_self _⟩⟩
-  refine ⟨fun n => (Sel.Mu_run (A := arch) (abi := linux) ω n (m₀, 0)) ▸ sim.neverStuck h0 hns n, ?_, ?_, ?_⟩
+  refine ⟨fun n => (Sel.Mu_run (A := arch) (abi := linux) oracle n (m₀, 0)) ▸ sim.neverStuck h0 hns n, ?_, ?_, ?_⟩
   · have := sim.traceEq (Sel.Mu_mono (A := arch) (abi := linux) laws) h0 hns
-    have e : (Sel.Mu (A := arch) linux).traceAt ω ((m₀, 0) : M.State) = M.traceAt ω ((m₀, 0) : M.State) :=
-      funext fun n => Sel.Mu_traceAt (A := arch) (abi := linux) ω _ n
+    have e : (Sel.Mu (A := arch) linux).traceAt oracle ((m₀, 0) : M.State) = M.traceAt oracle ((m₀, 0) : M.State) :=
+      funext fun n => Sel.Mu_traceAt (A := arch) (abi := linux) oracle _ n
     exact e ▸ this
   · intro n t ht
     obtain ⟨_, s', t', -, m, -, h₂, ⟨-, ⟨K, hK, hKall⟩, -⟩, h₄⟩ := sim.reach n _ _ _ h0 hns
-    replace h₂ : M.run ω (m₀, 0) m = some t' := (Sel.Mu_run (A := arch) (abi := linux) ω m (m₀, 0)).symm.trans h₂
+    replace h₂ : M.run oracle (m₀, 0) m = some t' := (Sel.Mu_run (A := arch) (abi := linux) oracle m (m₀, 0)).symm.trans h₂
     by_cases hnK : n ≤ K
     · exact hKall n hnK t ht
     · -- the machine has halted at `K`, so every later state is the one at `K`
-      have hm : M.run ω t' (m - K) = some t' := by
-        have := Sem.run_add (S := M) ω (m₀, 0) K (m - K)
+      have hm : M.run oracle t' (m - K) = some t' := by
+        have := Sem.run_add (S := M) oracle (m₀, 0) K (m - K)
         rw [Nat.add_sub_cancel' (by omega), h₂, hK] at this
         exact this.symm
       have hh := run_self_halted hm (by omega)
-      have hn : M.run ω (m₀, 0) n = some t' := by
+      have hn : M.run oracle (m₀, 0) n = some t' := by
         rw [show n = K + (n - K) by omega, Sem.run_add_of hK]; exact Sel.M_run_halted linux hh _
       rw [hn] at ht; cases ht
       exact hKall K (Nat.le_refl _) _ hK
@@ -235,7 +235,7 @@ theorem orun_main {m₀ : State} (S : EStart k c mb P A σ lo N lf Ctx es κ Ct 
     obtain ⟨i', t', e, he, ⟨-, ⟨K, hK, -⟩, hrel⟩, -, -, -⟩ := sim.star d h0 hd
     rcases hrel with ⟨q, hR, hle, -⟩ | ⟨rfl, rfl, -⟩
     · exact ⟨K, t', q, hK, hR, hle⟩
-    · obtain ⟨m₁, hst, hR₁, -⟩ := S.entry ω
+    · obtain ⟨m₁, hst, hR₁, -⟩ := S.entry oracle
       exact ⟨_, _, _, hst, hR₁, by simp [Lin.Prog.init]⟩
 
 end Entry

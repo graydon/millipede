@@ -32,18 +32,18 @@ open Flat (Frame Heap)
 /-- An open run that reaches a state where it neither ends nor steps has no outcome: the open
 semantics is deterministic, so every later run is stuck, and every earlier state from which the run
 ends would have to be that stuck state. -/
-theorem not_oreturns_of_stuck {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap}
-    {ω : Oracle} {g : Nat} {f : Frame} {h : Heap} {w : World} {k : Nat} {t : State}
-    (hk : (osem κ D P I).run ω (linEntry g f h w) k = some t) (hfin : ¬ OFinal P t)
-    (hstuck : ostep κ D P I ω t = none) (o : Outcome) (clk : Nat) :
-    ¬ OReturns κ D P I ω g f h w o clk := by
+theorem not_oreturns_of_stuck {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap}
+    {oracle : Oracle} {g : Nat} {f : Frame} {h : Heap} {w : World} {k : Nat} {t : State}
+    (hk : (osem costModel D P I).run oracle (linEntry g f h w) k = some t) (hfin : ¬ OFinal P t)
+    (hstuck : ostep costModel D P I oracle t = none) (o : Outcome) (clk : Nat) :
+    ¬ OReturns costModel D P I oracle g f h w o clk := by
   rintro ⟨n, s, hn, -, -, -, hend⟩
   have hs : OFinal P s := hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)
   rcases Nat.lt_or_ge k n with hlt | hle
   · -- the run would step on from the stuck state
     obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_lt hlt
     rw [show k + d + 1 = k + (d + 1) by omega, Sem.run_add_of hk, Sem.run_succ] at hn
-    change (ostep κ D P I ω t).bind _ = _ at hn
+    change (ostep costModel D P I oracle t).bind _ = _ at hn
     rw [hstuck] at hn
     cases hn
   · -- the run passes through its end `s` and stays there, so the stuck state is that end
@@ -58,11 +58,11 @@ region is the `M` bytes at `D`, when from every frame holding the argument words
 locations the open run gets stuck before it ends. Such an entry has no outcome, so `answers` holds
 of no outcome there. -/
 theorem not_dom_of_stuck {P : Part} {D : UInt64} {M : Nat} {I : List Imp} {j : Nat}
-    {ω : Oracle} {b : UInt64} {vs : List UInt64} {h : Heap} {w : World}
+    {oracle : Oracle} {b : UInt64} {vs : List UInt64} {h : Heap} {w : World}
     (hstuck : ∀ f, ArgsAt P.k vs f → ∃ k t,
-      (osem Millipede.X64.κ D (P.viewM M) I).run ω (linEntry (P.base + j) f h w) k = some t ∧
-      ¬ OFinal (P.viewM M) t ∧ ostep Millipede.X64.κ D (P.viewM M) I ω t = none) :
-    ¬ P.Dom D M I j ω b vs h w := by
+      (osem Millipede.X64.costModel D (P.viewM M) I).run oracle (linEntry (P.base + j) f h w) k = some t ∧
+      ¬ OFinal (P.viewM M) t ∧ ostep Millipede.X64.costModel D (P.viewM M) I oracle t = none) :
+    ¬ P.Dom D M I j oracle b vs h w := by
   rintro ⟨o, clk, f, o', hf, hr, -⟩
   obtain ⟨k, t, hk, hfin, hst⟩ := hstuck f hf
   exact not_oreturns_of_stuck hk hfin hst o' clk hr
@@ -73,12 +73,12 @@ pinned locations reaches its end and every call of an import that it makes meets
 precondition. The outcome is the end state's, with the returned words replaced by zeros when the
 world has halted and the memory outside the data region restored, as `answers` asks. -/
 theorem dom_of_ends {P : Part} {D : UInt64} {M : Nat} {I : List Imp} {j : Nat}
-    {ω : Oracle} {b : UInt64} {vs : List UInt64} {h : Heap} {w : World} {f : Frame} {n : Nat}
+    {oracle : Oracle} {b : UInt64} {vs : List UInt64} {h : Heap} {w : World} {f : Frame} {n : Nat}
     {s : State} (hf : ArgsAt P.k vs f)
-    (hn : (osem Millipede.X64.κ D (P.viewM M) I).run ω (linEntry (P.base + j) f h w) n = some s)
+    (hn : (osem Millipede.X64.costModel D (P.viewM M) I).run oracle (linEntry (P.base + j) f h w) n = some s)
     (hs : OFinal (P.viewM M) s)
-    (hC : CallsMeet Millipede.X64.κ D (P.viewM M) I ω (linEntry (P.base + j) f h w)) :
-    P.Dom D M I j ω b vs h w := by
+    (hC : CallsMeet Millipede.X64.costModel D (P.viewM M) I oracle (linEntry (P.base + j) f h w)) :
+    P.Dom D M I j oracle b vs h w := by
   -- the returned words: zeros when the world has halted, the `ret` operands otherwise
   let zeros : List UInt64 := List.replicate ((P.ps.p[j]?.map (·.ret.length)).getD 0) 0
   have hfin : ∃ rets : List UInt64, (s.world.halted = true → rets = zeros) ∧

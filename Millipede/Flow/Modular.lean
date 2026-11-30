@@ -55,8 +55,8 @@ variable {pol : Policy L} {cap cap' : Option L}
 
 /-- A derivation at the context label `pc` and the ceiling `cap` gives one at every lower context
 label and under every ceiling that admits what `cap` admits. -/
-theorem Flows.mono (hcap : capLe cap' cap = true) {Γ : List Ty} {t : Ty} {pc : L}
-    {Λ : LEnv L Γ} {e : Exp [] Γ t} {r : RL L t} (h : Flows pol cap pc Λ e r) :
+theorem Flows.mono (hcap : capLe cap' cap = true) {varTypes : List Ty} {t : Ty} {pc : L}
+    {Λ : LEnv L varTypes} {e : Exp [] varTypes t} {r : RL L t} (h : Flows pol cap pc Λ e r) :
     ∀ {pc' : L}, Lat.le pc' pc = true → Flows pol cap' pc' Λ e r := by
   have ok := fun {ℓ : L} (hc : capOk cap ℓ = true) => capOk_of_capLe hcap hc
   induction h with
@@ -103,8 +103,8 @@ theorem Flows.mono (hcap : capLe cap' cap = true) {Γ : List Ty} {t : Ty} {pc : 
 `Λg` of its parameters, the context label `pcg` and the ceiling `capg`. The arguments must have
 labels at most `Λg`, the caller's context label must be at most `pcg`, and the caller's ceiling
 must admit what `capg` admits. -/
-theorem Flows.callAt {Γ ps : List Ty} {t : Ty} {pc pcg : L} {capg : Option L} {Λ : LEnv L Γ}
-    {name : String} {body : Exp [] ps t} {args : Args Γ ps} {Λg : LEnv L ps} {r : RL L t}
+theorem Flows.callAt {varTypes ps : List Ty} {t : Ty} {pc pcg : L} {capg : Option L} {Λ : LEnv L varTypes}
+    {name : String} {body : Exp [] ps t} {args : Args varTypes ps} {Λg : LEnv L ps} {r : RL L t}
     (hl : pol.find name = none) (ha : ArgsEnv Λ args Λg)
     (hg : Flows pol capg pcg Λg body r) (hpc : Lat.le pc pcg = true)
     (hcap : capLe cap capg = true) : Flows pol cap pc Λ (.callB name body args) r :=
@@ -114,9 +114,9 @@ theorem Flows.callAt {Γ ps : List Ty} {t : Ty} {pc pcg : L} {capg : Option L} {
 derivation of its body at the labels `Λg` of its parameters, the context label `pcg` and the
 ceiling `capg`. The values it hands back are written to the `&mut` arguments with the labels `ro`
 that the callee's derivation gives them. -/
-theorem Flows.callRefAt {Γ ps os : List Ty} {t u : Ty} {pc pcg : L} {capg : Option L}
-    {Λ Λ' : LEnv L Γ} {name : String} {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))}
-    {args : RArgs Γ ps os} {k : Exp [] (t :: Γ) u} {Λg : LEnv L ps} {rr : RL L t}
+theorem Flows.callRefAt {varTypes ps os : List Ty} {t u : Ty} {pc pcg : L} {capg : Option L}
+    {Λ Λ' : LEnv L varTypes} {name : String} {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))}
+    {args : RArgs varTypes ps os} {k : Exp [] (t :: varTypes) u} {Λg : LEnv L ps} {rr : RL L t}
     {ro : RL L (Ty.tup os)} {r : RL L u}
     (hl : pol.find name = none) (ha : RArgsEnv Λ args Λg)
     (hg : Flows pol capg pcg Λg body (.pair rr ro)) (hpc : Lat.le pc pcg = true)
@@ -127,8 +127,8 @@ theorem Flows.callRefAt {Γ ps os : List Ty} {t u : Ty} {pc pcg : L} {capg : Opt
 
 /-- The call of an endorser, from a derivation of its body at the labels `Λg` of its parameters,
 which must lie within the endorsement's bound on arguments. -/
-theorem Flows.callEAt {Γ ps : List Ty} {t : Ty} {pc pcg : L} {capg : Option L} {Λ : LEnv L Γ}
-    {name : String} {body : Exp [] ps t} {args : Args Γ ps} {Λg : LEnv L ps} {r : RL L t}
+theorem Flows.callEAt {varTypes ps : List Ty} {t : Ty} {pc pcg : L} {capg : Option L} {Λ : LEnv L varTypes}
+    {name : String} {body : Exp [] ps t} {args : Args varTypes ps} {Λg : LEnv L ps} {r : RL L t}
     {en : Endorsement L} (hl : pol.find name = some en) (hb : Lat.le pc Lat.bot = true)
     (ha : ArgsEnv Λ args Λg) (hs : Λg.AtMost en.src) (hg : Flows pol capg pcg Λg body r)
     (hpc : Lat.le pc pcg = true) (hcap : capLe cap capg = true) :
@@ -137,9 +137,9 @@ theorem Flows.callEAt {Γ ps : List Ty} {t : Ty} {pc pcg : L} {capg : Option L} 
 
 /-- The call of an endorser with `&` or `&mut` parameters, from a derivation of its body at the
 labels `Λg` of its parameters, which must lie within the endorsement's bound on arguments. -/
-theorem Flows.callRefEAt {Γ ps os : List Ty} {t u : Ty} {pc pcg : L} {capg : Option L}
-    {Λ Λ' : LEnv L Γ} {name : String} {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))}
-    {args : RArgs Γ ps os} {k : Exp [] (t :: Γ) u} {Λg : LEnv L ps} {rb : RL L (.pair t (.tup os))}
+theorem Flows.callRefEAt {varTypes ps os : List Ty} {t u : Ty} {pc pcg : L} {capg : Option L}
+    {Λ Λ' : LEnv L varTypes} {name : String} {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))}
+    {args : RArgs varTypes ps os} {k : Exp [] (t :: varTypes) u} {Λg : LEnv L ps} {rb : RL L (.pair t (.tup os))}
     {en : Endorsement L} {r : RL L u} (hl : pol.find name = some en)
     (hb : Lat.le pc Lat.bot = true) (ha : RArgsEnv Λ args Λg) (hs : Λg.AtMost en.src)
     (hg : Flows pol capg pcg Λg body rb) (hpc : Lat.le pc pcg = true)

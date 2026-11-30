@@ -74,7 +74,7 @@ def fsize (F : Nat) : Nat := if F < 510 then 16 * ((F + 2) / 2) else 4096 * ((8 
 def fw (F : Nat) : Nat := fsize F / 8
 
 /-- The arm64 frame model, under which an activation of `w` slots takes `fsize w` bytes. -/
-def φ : FrameModel := ⟨fsize, fun h => by unfold fsize; split <;> split <;> omega⟩
+def frameModel : FrameModel := ⟨fsize, fun h => by unfold fsize; split <;> split <;> omega⟩
 
 /-- The bound on frame sizes in slots, which every frame stays below: `2,096,640` words, almost
 16 MiB. Every slot and the saved `x30` then lie at a word offset below `2^21`, which `farA`
@@ -157,7 +157,7 @@ def fnOk (fn : Lin.Fn) : Bool := fn.frame < maxFrame && fn.ret.length ≤ 14
 def entryLen (F : Nat) : Nat := (entryIs false F).length
 
 /-- The arm64 cost model, which charges machine instructions per Core construct, derived as
-`X64.κ` is (doc/phases/kappa-install.md): each weight is the most instructions the selected code
+`X64.costModel` is (doc/phases/kappa-install.md): each weight is the most instructions the selected code
 of its construct takes in any register-allocation setting, where with allocation off a Lin load
 or store of the data region is 6 or 7 instructions; the weights fitted from scripts/kappa.lean's
 programs carry a margin of 10%, rounded up. arm64 has no division guard, a one-instruction `cbz`
@@ -173,8 +173,8 @@ and two-instruction comparisons, against up to four instructions for a constant 
   and `place` 5 (4 per selector), `ref` 39 (35), `call` 18 (16), `ext` 19 (17), `ite` 10 (9),
   `ctor` 9 (8), `atom` 5 (4), `let_` 3 (2: the reactor loop's test), `match_` 0 (paid by the
   scrutinee's words); in brackets the count before the margin, for the same constructs as in
-  `X64.κ`. -/
-def κ : CostModel where
+  `X64.costModel`. -/
+def costModel : CostModel where
   atom := 5
   let_ := 3
   ite := 10

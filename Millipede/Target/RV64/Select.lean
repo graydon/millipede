@@ -355,7 +355,7 @@ def fw (W : Nat) : Nat := fsize W / 8
 def maxFrame : Nat := 250
 
 /-- The frame model, under which an activation of `w` words takes `fsize w` bytes. -/
-def φ : FrameModel := ⟨fsize, fun h => by unfold fsize; omega⟩
+def frameModel : FrameModel := ⟨fsize, fun h => by unfold fsize; omega⟩
 
 /-- `addi d, s, ±fsize W`. -/
 def frameI (sub : Bool) (d s : Reg) (W : Nat) : Instr :=

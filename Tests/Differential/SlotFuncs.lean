@@ -461,12 +461,12 @@ def refSlRet (l : List UInt64) : UInt64 :=
 
 
 /-- Whether the binder of a term's first `let` lives in slots. -/
-def topSlotBind {Γ : List Ty} {t : Ty} : Exp [] Γ t → Bool
+def topSlotBind {varTypes : List Ty} {t : Ty} : Exp [] varTypes t → Bool
   | .let_ _ e₂ => e₂.slotBind
   | _ => false
 
 /-- Whether the `err` and `ok` binders of the first `match` along the `let`s live in slots. -/
-def firstArms {Γ : List Ty} {t : Ty} : Exp [] Γ t → Option (Bool × Bool)
+def firstArms {varTypes : List Ty} {t : Ty} : Exp [] varTypes t → Option (Bool × Bool)
   | .match_ _ eE eO => some (eE.slotBind, eO.slotBind)
   | .let_ e₁ e₂ => (firstArms e₁).orElse fun _ => firstArms e₂
   | _ => none

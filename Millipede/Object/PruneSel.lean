@@ -519,14 +519,14 @@ variable {P : Lin.Prog} {keep : Nat → Bool}
 
 /-- The budget check of a kept function carries over to its copy in the pruned program, under the
 potential renumbered by `unrank`, when each of its instructions counts alike in both. -/
-theorem codeOk_keepOnly {ins ins' : Sel.InsCount} {κ : CostModel} {N : Sel.Cert}
+theorem codeOk_keepOnly {ins ins' : Sel.InsCount} {costModel : CostModel} {N : Sel.Cert}
     (hk : keepOk P keep = true) {i : Nat} {fn : Lin.Fn} (hki : keep i = true)
     (hf : P.funs[i]? = some fn)
     (hins : ∀ pc x, x ∈ fn.code →
       ins' (rank keep i) pc (fn.renN (rank keep) fn.name) (x.ren (rank keep)) = ins i pc fn x) :
     ∀ (code : List Instr) (pc : Nat), (∀ x ∈ code, x ∈ fn.code) →
-      Sel.codeOk ins (RegAlloc.retLen P) κ N i fn pc code = true →
-      Sel.codeOk ins' (RegAlloc.retLen (P.keepOnly keep)) κ
+      Sel.codeOk ins (RegAlloc.retLen P) costModel N i fn pc code = true →
+      Sel.codeOk ins' (RegAlloc.retLen (P.keepOnly keep)) costModel
         (fun k => N (unrank keep P.funs.length k)) (rank keep i) (fn.renN (rank keep) fn.name) pc
         (code.map (Instr.ren (rank keep))) = true := by
   have hi := (List.getElem?_eq_some_iff.1 hf).1
@@ -562,13 +562,13 @@ theorem codeOk_keepOnly {ins ins' : Sel.InsCount} {κ : CostModel} {N : Sel.Cert
 
 /-- The budget check of the pruned program passes under the potential renumbered by `unrank`,
 when the program's passes and the counts agree on kept functions. -/
-theorem budgetOk_keepOnly {C C' : Sel.Counts} {κ : CostModel} {N : Sel.Cert}
+theorem budgetOk_keepOnly {C C' : Sel.Counts} {costModel : CostModel} {N : Sel.Cert}
     (hk : keepOk P keep = true) (hent : C'.entry (P.keepOnly keep) = C.entry P)
     (hins : ∀ i fn, keep i = true → P.funs[i]? = some fn → ∀ pc x, x ∈ fn.code →
       C'.ins (P.keepOnly keep) (rank keep i) pc (fn.renN (rank keep) fn.name) (x.ren (rank keep)) =
         C.ins P i pc fn x)
-    (h : Sel.budgetOk C κ P N = true) :
-    Sel.budgetOk C' κ (P.keepOnly keep) (fun k => N (unrank keep P.funs.length k)) = true := by
+    (h : Sel.budgetOk C costModel P N = true) :
+    Sel.budgetOk C' costModel (P.keepOnly keep) (fun k => N (unrank keep P.funs.length k)) = true := by
   obtain ⟨hm, hml, -⟩ := Lin.keepOk_spec hk
   simp only [Sel.budgetOk, Bool.and_eq_true] at h ⊢
   refine ⟨?_, funsOk_of_codeOk 0 _ fun k fn' hk' => ?_⟩
@@ -583,8 +583,8 @@ theorem budgetOk_keepOnly {C C' : Sel.Counts} {κ : CostModel} {N : Sel.Cert}
 theorem x64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert}
     (hk : keepOk P keep = true)
     (hl : RegAlloc.Live.of P = some (RegAlloc.Live.compute P))
-    (h : Sel.budgetOk (X64.counts k c mb (RegAlloc.Live.of P)) X64.κ P N = true) :
-    Sel.budgetOk (X64.counts k c mb (RegAlloc.Live.of (P.keepOnly keep))) X64.κ (P.keepOnly keep)
+    (h : Sel.budgetOk (X64.counts k c mb (RegAlloc.Live.of P)) X64.costModel P N = true) :
+    Sel.budgetOk (X64.counts k c mb (RegAlloc.Live.of (P.keepOnly keep))) X64.costModel (P.keepOnly keep)
       (fun g => N (unrank keep P.funs.length g)) = true := by
   rw [liveOf_keepOnly hk hl]
   rw [hl] at h
@@ -606,8 +606,8 @@ theorem x64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert}
 its frames is far. -/
 theorem a64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert} (hk : keepOk P keep = true)
     (hl : RegAlloc.Live.of P = some (RegAlloc.Live.compute P)) (hfar : A64.farProg P = false)
-    (h : Sel.budgetOk (RegAlloc.A64Reg.counts k c mb (RegAlloc.Live.of P)) A64.κ P N = true) :
-    Sel.budgetOk (RegAlloc.A64Reg.counts k c mb (RegAlloc.Live.of (P.keepOnly keep))) A64.κ
+    (h : Sel.budgetOk (RegAlloc.A64Reg.counts k c mb (RegAlloc.Live.of P)) A64.costModel P N = true) :
+    Sel.budgetOk (RegAlloc.A64Reg.counts k c mb (RegAlloc.Live.of (P.keepOnly keep))) A64.costModel
       (P.keepOnly keep) (fun g => N (unrank keep P.funs.length g)) = true := by
   have hfar' : A64.farProg (P.keepOnly keep) = false := farProg_keepOnly hfar
   rw [liveOf_keepOnly hk hl]

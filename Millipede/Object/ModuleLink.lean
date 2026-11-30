@@ -27,7 +27,7 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
         Asm.assembleObj T.asm [Sel.memSym] (regionPart (regionOf (memsOf ms) form)) = .ok region ∧
         ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ++ [region]).flatMap
           fun o => o.symbols.map (·.name)).Nodup ∧
-        Link.link (T.linkCfg entrySym (stackOf (T.target.φ.words T.k T.c) (fcOf (fnsOf ms)) main))
+        Link.link (T.linkCfg entrySym (stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms)) main))
           (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ++ [region]) = .ok img) := by
   unfold linkImage at h
   simp only at h

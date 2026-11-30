@@ -95,8 +95,8 @@ theorem restCode_runs (tag ls po n' po' m qsize S bp : Nat) {f : Frame} {h : Hea
 
 /-- One arm of a `case`, which is a prelude that builds the arm's variable at `n' ≥ n` followed by
 the arm. -/
-theorem case_arm {Γ : List Ty} {a u : Ty} (eA : Exp [] (a :: Γ) u) (ihA : MSoundAt run eA)
-    {e₀ : Exp [] Γ u} {pre : Stmt} {tm : Tl} {n' d : Nat} {env : Env Γ} {x : a.carrier} {f₀ : Frame}
+theorem case_arm {varTypes : List Ty} {a u : Ty} (eA : Exp [] (a :: varTypes) u) (ihA : MSoundAt run eA)
+    {e₀ : Exp [] varTypes u} {pre : Stmt} {tm : Tl} {n' d : Nat} {env : Env varTypes} {x : a.carrier} {f₀ : Frame}
     {h₀ : Heap}
     {k : List Kont} {f₁ f₂ : Frame} {h₁ h₂ : Heap} {w : World} {c : Nat} {shape : FrameShape}
     (H : MHyp run e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ eA tm shape.writable)
@@ -111,13 +111,13 @@ theorem case_arm {Γ : List Ty} {a u : Ty} (eA : Exp [] (a :: Γ) u) (ihA : MSou
     (hs : eA.safe run.oracle .nil (.cons x env) w)
     (hbL : run.span.Covers shape.frameBase (shape.frameBase + n' + (a.size + eA.memNeed))) :
     MSim run ⟨.seq pre (lowerM eA tm.up ⟨.own n' :: shape.locations, n' + a.size, d⟩), k, f₁, h₁, w, c⟩ k
-      (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) (eA.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons x env) w) (SProt shape.locations shape.writable) :=
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable) (eA.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons x env) w) (SProt shape.locations shape.writable) :=
   MSim.runs H.notHalted hr hf₂ (fun y hy => hm y (by unfold Prot at hy; omega))
     (arm_step eA ihA H A x hnn (by omega) (hf₂.trans hf₁)
       (henv.above H.lay fun y hy => hm y (by omega)) (hfe.keep hr.keep) hx hs (by omega))
 
-theorem conf_case {Γ : List Ty} {t p q u : Ty} {s : Atom Γ t} {sp : Split t p q}
-    {eP : Exp [] (p :: Γ) u} {eQ : Exp [] (q :: Γ) u} {tm : Tl}
+theorem conf_case {varTypes : List Ty} {t p q u : Ty} {s : Atom varTypes t} {sp : Split t p q}
+    {eP : Exp [] (p :: varTypes) u} {eQ : Exp [] (q :: varTypes) u} {tm : Tl}
     (h : (Exp.case s sp eP eQ).Conf tm = true) : eP.Conf tm.up = true ∧ eQ.Conf tm.up = true := by
   cases tm with
   | none => exact ⟨eP.conf_none, eQ.conf_none⟩
@@ -125,9 +125,9 @@ theorem conf_case {Γ : List Ty} {t p q u : Ty} {s : Atom Γ t} {sp : Split t p 
   | word k => simpa [Exp.Conf] using h
 
 section
-variable {Γ : List Ty} {t p q u : Ty} {s : Atom Γ t} {sp : Split t p q} {eP : Exp [] (p :: Γ) u}
-  {eQ : Exp [] (q :: Γ) u} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
-  {env : Env Γ} {f : Frame} {h : Heap} {w : World}
+variable {varTypes : List Ty} {t p q u : Ty} {s : Atom varTypes t} {sp : Split t p q} {eP : Exp [] (p :: varTypes) u}
+  {eQ : Exp [] (q :: varTypes) u} {tm : Tl} {W : List Bool} {locs : List Loc} {S : List SI} {n d bp : Nat}
+  {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
 
 theorem MHyp.caseP {shape : FrameShape} (H : MHyp run (.case s sp eP eQ) tm shape d env f h w) :
     ArmOk (.case s sp eP eQ) eP tm shape.writable :=
@@ -144,15 +144,15 @@ end
 /-- A `case` on a slot-resident scrutinee in the slots from `K`. The tag is the low byte of its
 first word, the tested payload is in the words after it, and the rest is either the other payload,
 also after the tag's word, or the scrutinee's own words. -/
-theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p q)
-    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt run eP)
+theorem case_slot {varTypes : List Ty} {t p q u : Ty} (s : Atom varTypes t) (sp : Split t p q)
+    (eP : Exp [] (p :: varTypes) u) (eQ : Exp [] (q :: varTypes) u) (ihP : MSoundAt run eP)
     (ihQ : MSoundAt run eQ)
-    {tm : Tl} {d : Nat} {env : Env Γ}
+    {tm : Tl} {d : Nat} {env : Env varTypes}
     {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape}
     (H : MHyp run (.case s sp eP eQ) tm shape d env f h w)
     (hso : s.slotOf shape.locations = some K) :
     MSim run ⟨lowerM (.case s sp eP eQ) tm (shape.code d), kk, f, h, w, c⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
-      (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) ((Exp.case s sp eP eQ).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable) ((Exp.case s sp eP eQ).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, hts, hFRK, hran, hr₁, hRT⟩ :=
     slot_scrut (run := run) (h := h) H.sl hso
   simp only [lowerM, hso]
@@ -235,8 +235,8 @@ theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p 
 
 /-- The case of `case` on an enum, which tests the tag byte, then copies the payload or builds the
 rest, and runs the arm. -/
-theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p q)
-    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt run eP)
+theorem msound_case {varTypes : List Ty} {t p q u : Ty} (s : Atom varTypes t) (sp : Split t p q)
+    (eP : Exp [] (p :: varTypes) u) (eQ : Exp [] (q :: varTypes) u) (ihP : MSoundAt run eP)
     (ihQ : MSoundAt run eQ) :
     MSoundAt run (.case s sp eP eQ) := by
   refine fun tm shape d env k f h w c H => ?_
@@ -263,7 +263,7 @@ theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t 
   have hRX : ∀ v : UInt64, (Operand.slot RX).eval (f₁.set RX (BinOp.eq.eval ((Operand.slot RT).eval f₁)
       ((Operand.imm v).eval f₁))) = if (h₁ (UInt64.ofNat (shape.frameBase + scrutLoc s shape.locations shape.frameBytes))).toUInt64 = v then 1 else 0 := by
     intro v; simp only [eval_slot, Frame.set_same, eval_imm, BinOp.eval, hRT]
-  have hp : ∀ x, Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable x → x < shape.frameBase + shape.frameBytes := fun x hx => hx.1
+  have hp : ∀ x, Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable x → x < shape.frameBase + shape.frameBytes := fun x hx => hx.1
   have hf₂ : ∀ v, (f₁.set RX v) BP = UInt64.ofNat shape.frameBase := fun v =>
     (Frame.set_ne f₁ (x := RX) (y := BP) v (by decide)).trans hf₁
   have hf₂' := hf₂ (BinOp.eq.eval ((Operand.slot RT).eval f₁) ((Operand.imm (UInt64.ofNat sp.tag)).eval f₁))

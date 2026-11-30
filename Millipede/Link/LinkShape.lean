@@ -56,7 +56,7 @@ were: the answer keeps every byte outside the program's data region, and so does
 entry without an answer. -/
 theorem Part.exp_keeps (P : Part) (D : UInt64) (M : Nat) (imps : List Export) (j : Nat)
     (fn : Lin.Fn) : (P.exp D M imps j fn).Keeps := by
-  intro ω b vs h w y hy
+  intro oracle b vs h w y hy
   have hy' : ¬ (y - D).toNat < M := fun hlt => hy ((P.sig_owned D M _ j fn b vs y).2 hlt)
   simp only [Part.exp, Answers.mean, answerOf]
   split
@@ -99,10 +99,10 @@ chooses otherwise returns from the function it entered, which is the export's ow
 because a run from that entry with nothing suspended runs it. -/
 theorem Part.exp_retsLen {P : Part} {D : UInt64} {M : Nat} {imps : List Export} {j : Nat}
     {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) : (P.exp D M imps j fn).RetsLen := by
-  intro ω b vs h w _ _ hd
+  intro oracle b vs h w _ _ hd
   have hs := answerOf_spec (R := P.answers D M (imps.map (Export.imp P.k)) j) (Part.answers_of_dom hd)
   simp only [Part.exp, Answers.mean]
-  generalize answerOf (P.answers D M (imps.map (Export.imp P.k)) j) ω b vs h w = p at hs
+  generalize answerOf (P.answers D M (imps.map (Export.imp P.k)) j) oracle b vs h w = p at hs
   obtain ⟨f, o', -, ⟨n, s, hr, -, -, hwo, hend⟩, -, hhalt, hp⟩ := hs
   rw [hp]
   simp only [Outcome.keep]
@@ -186,17 +186,17 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat}
 region is the `M` bytes at `D`, entered with its number of argument words, answers at most one
 outcome and clock (proof-only). -/
 def Part.AnswersOne (P : Part) (D : UInt64) (M : Nat) (I : List Imp) (j : Nat) : Prop :=
-  ∀ ω b (vs : List UInt64) h w o clk o' clk', vs.length = P.ar j → P.answers D M I j ω b vs h w o clk →
-    P.answers D M I j ω b vs h w o' clk' → o = o' ∧ clk = clk'
+  ∀ oracle b (vs : List UInt64) h w o clk o' clk', vs.length = P.ar j → P.answers D M I j oracle b vs h w o clk →
+    P.answers D M I j oracle b vs h w o' clk' → o = o' ∧ clk = clk'
 
 /-- The open call of the module's own function `j` with the imports `I`, entered with its number of
 argument words, reads only the program's data region of `M` bytes at `D` (proof-only). From a
 memory that agrees with the entry memory there, it answers with the same clock, words and world
 and the same bytes there. -/
 def Part.AnswersLocal (P : Part) (D : UInt64) (M : Nat) (I : List Imp) (j : Nat) : Prop :=
-  ∀ ω b (vs : List UInt64) h h' w o clk, vs.length = P.ar j →
-    (∀ y, Memory.InRange D M y → h y = h' y) → P.answers D M I j ω b vs h w o clk →
-    ∃ o', P.answers D M I j ω b vs h' w o' clk ∧ o'.rets = o.rets ∧ o'.world = o.world ∧
+  ∀ oracle b (vs : List UInt64) h h' w o clk, vs.length = P.ar j →
+    (∀ y, Memory.InRange D M y → h y = h' y) → P.answers D M I j oracle b vs h w o clk →
+    ∃ o', P.answers D M I j oracle b vs h' w o' clk ∧ o'.rets = o.rets ∧ o'.world = o.world ∧
       ∀ y, Memory.InRange D M y → o'.bytes y = o.bytes y
 
 /-- The meaning and the bound of an export of a compiled module read only the bytes it owns, and
@@ -206,7 +206,7 @@ bytes has an answer exactly when the entry memory has one, the same one up to th
 theorem Part.exp_onOwned {P : Part} {D : UInt64} {M : Nat} {imps : List Export} {j : Nat}
     (fn : Lin.Fn) (hone : P.AnswersOne D M (imps.map (Export.imp P.k)) j)
     (hloc : P.AnswersLocal D M (imps.map (Export.imp P.k)) j) : (P.exp D M imps j fn).OnOwned := by
-  intro ω b vs h h' w hlen hag
+  intro oracle b vs h h' w hlen hag
   have hl : vs.length = P.ar j := hlen
   have hag' : ∀ y, Memory.InRange D M y → h y = h' y :=
     fun y hy => hag y ((P.sig_owned D M _ j fn b vs y).2 hy)
@@ -217,18 +217,18 @@ theorem Part.exp_onOwned {P : Part} {D : UInt64} {M : Nat} {imps : List Export} 
   unfold Part.AnswersOne at hone
   unfold Part.AnswersLocal at hloc
   generalize P.answers D M (imps.map (Export.imp P.k)) j = R at hone hloc
-  by_cases hx : ∃ o clk, R ω b vs h w o clk
+  by_cases hx : ∃ o clk, R oracle b vs h w o clk
   · have hs := answerOf_spec hx
-    obtain ⟨o', hr', hrets, hwo, hby⟩ := hloc ω b vs h h' w _ _ hl hag' hs
+    obtain ⟨o', hr', hrets, hwo, hby⟩ := hloc oracle b vs h h' w _ _ hl hag' hs
     have hs' := answerOf_spec (R := R) (h := h') ⟨_, _, hr'⟩
-    obtain ⟨h1, h2⟩ := hone ω b vs h' w _ _ _ _ hl hs' hr'
+    obtain ⟨h1, h2⟩ := hone oracle b vs h' w _ _ _ _ hl hs' hr'
     rw [h1, h2]
     exact ⟨hrets.symm, hwo.symm, fun y hy => (hby y hy).symm, rfl⟩
-  · have hx' : ¬ ∃ o clk, R ω b vs h' w o clk := fun ⟨o, clk, hr⟩ => by
-      obtain ⟨o', hr', -⟩ := hloc ω b vs h' h w o clk hl (fun y hy => (hag' y hy).symm) hr
+  · have hx' : ¬ ∃ o clk, R oracle b vs h' w o clk := fun ⟨o, clk, hr⟩ => by
+      obtain ⟨o', hr', -⟩ := hloc oracle b vs h' h w o clk hl (fun y hy => (hag' y hy).symm) hr
       exact hx ⟨o', clk, hr'⟩
-    have e1 : ¬ ∃ p : Outcome × Nat, R ω b vs h w p.1 p.2 := fun ⟨p, hp⟩ => hx ⟨p.1, p.2, hp⟩
-    have e2 : ¬ ∃ p : Outcome × Nat, R ω b vs h' w p.1 p.2 := fun ⟨p, hp⟩ => hx' ⟨p.1, p.2, hp⟩
+    have e1 : ¬ ∃ p : Outcome × Nat, R oracle b vs h w p.1 p.2 := fun ⟨p, hp⟩ => hx ⟨p.1, p.2, hp⟩
+    have e2 : ¬ ∃ p : Outcome × Nat, R oracle b vs h' w p.1 p.2 := fun ⟨p, hp⟩ => hx' ⟨p.1, p.2, hp⟩
     simp only [answerOf, e1, e2, ↓reduceDIte]
     refine ⟨?_, ?_, ?_, ?_⟩ <;> first | trivial | exact hag' | rfl
 
@@ -250,14 +250,14 @@ theorem Part.viewFlex {P : Part} (C : P.Compiled) (hne : P.ps.p ≠ []) {D : UIn
   have hsh := hshape g e he
   have hg : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
   obtain ⟨sg, hsg, -, hrets⟩ := hsh.sig
-  refine ⟨Export.imp_readsLive fun i hi hr => ?_, fun ω D vs h w hw hpre hno => ?_⟩
+  refine ⟨Export.imp_readsLive fun i hi hr => ?_, fun oracle D vs h w hw hpre hno => ?_⟩
   · rw [hlv]
     have := hsh.reads sg hsg i hi hr
     rw [← F.live_import hg (by simpa using hsg)] at this
     simpa [RegAlloc.Live.liveIn] using this
   · have hst : (P.viewM M).funs[g]? = some (stubOf sg.frame sg) := P.view_stub hg hsg
     rw [retLen_of hst, show (stubOf sg.frame sg).ret.length = e.sig.rets by simp [stubOf, hrets]]
-    exact hsh.retsLen ω _ _ h w (argWords_length _ _ _ _) hw hpre
+    exact hsh.retsLen oracle _ _ h w (argWords_length _ _ _ _) hw hpre
 
 /-- The open call of a compiled module's own function `j` answers at most one outcome and clock
 when the module has functions and its imports can stand for its signatures. The open semantics is
@@ -270,7 +270,7 @@ theorem Part.answersOne {P : Part} (C : P.Compiled) (hne : P.ps.p ≠ []) {D : U
     {imps : List Export} (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e) (j : Nat) :
     P.AnswersOne D M (imps.map (Export.imp P.k)) j := by
-  intro ω b vs h w o clk o' clk' hl h₁ h₂
+  intro oracle b vs h w o clk o' clk' hl h₁ h₂
   obtain ⟨f, o₁, hA, hR₁, hC₁, hh₁, ho₁⟩ := h₁
   obtain ⟨f', o₂, hA', hR₂, -, hh₂, ho₂⟩ := h₂
   obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
@@ -298,15 +298,15 @@ theorem Export.imp_local {k : Nat} {e : Export} (hon : e.OnOwned) (hpo : e.PreOn
     {M : Nat} {vs : List UInt64}
     (hreg : e.InRegion D M (e.sig.baseOfArgs D (argWords k e.sig D vs))) :
     (e.imp k).Local D M vs := by
-  intro ω h h' w hA
+  intro oracle h h' w hA
   have hown : ∀ y, e.sig.Owned (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs) y →
       Memory.InRange D M y := by
     intro y hy
     have := inRange_of_inDataN (i := 0) (hreg.1 _ y hy) (by omega)
     simpa using this
-  obtain ⟨e1, e2, e3, e4⟩ := hon ω _ _ h h' w (argWords_length _ _ _ _)
+  obtain ⟨e1, e2, e3, e4⟩ := hon oracle _ _ h h' w (argWords_length _ _ _ _)
     fun y hy => (hA y (hown y hy)).symm
-  have e5 := hpo ω _ _ h h' w (argWords_length _ _ _ _) fun y hy => (hA y (hown y hy)).symm
+  have e5 := hpo oracle _ _ h h' w (argWords_length _ _ _ _) fun y hy => (hA y (hown y hy)).symm
   refine ⟨e1.symm, e2.symm, fun y hy => ?_, by simp only [Export.imp, e4], e5.symm⟩
   by_cases ho : e.sig.Owned (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs) y
   · exact (e3 y ho).symm
@@ -323,10 +323,10 @@ same way in any memory. -/
 theorem Part.answersLocal {P : Part} {D : UInt64} {M : Nat} {imps : List Export}
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e) (j : Nat) :
     P.AnswersLocal D M (imps.map (Export.imp P.k)) j := by
-  intro ω b vs h h' w o clk hl hag hans
+  intro oracle b vs h h' w o clk hl hag hans
   have hA : HAgree D M h h' := fun y hy => (hag y hy).symm
   obtain ⟨f, o₁, hargs, hR, hC, hh, rfl⟩ := hans
-  have himp : ∀ k x, (osem Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k))).run ω
+  have himp : ∀ k x, (osem Millipede.X64.costModel D (P.viewM M) (imps.map (Export.imp P.k))).run oracle
       (linEntry (P.base + j) f h w) k = some x → ∀ im args d,
       impAt (P.viewM M) (imps.map (Export.imp P.k)) x = some (im, args, d) →
       im.Local D (P.viewM M).mem (args.map (Flat.Operand.eval x.frame)) := by
@@ -349,15 +349,15 @@ the region has one. -/
 theorem Part.exp_preOnOwned {P : Part} {D : UInt64} {M : Nat} {imps : List Export} {j : Nat}
     (fn : Lin.Fn) (hloc : P.AnswersLocal D M (imps.map (Export.imp P.k)) j) :
     (P.exp D M imps j fn).PreOnOwned := by
-  intro ω b vs h h' w hlen hag
+  intro oracle b vs h h' w hlen hag
   have hag' : ∀ y, Memory.InRange D M y → h y = h' y :=
     fun y hy => hag y ((P.sig_owned D M _ j fn b vs y).2 hy)
   constructor
   · rintro ⟨o, clk, hr⟩
-    obtain ⟨o', hr', -⟩ := hloc ω b vs h h' w o clk hlen hag' hr
+    obtain ⟨o', hr', -⟩ := hloc oracle b vs h h' w o clk hlen hag' hr
     exact ⟨o', clk, hr'⟩
   · rintro ⟨o, clk, hr⟩
-    obtain ⟨o', hr', -⟩ := hloc ω b vs h' h w o clk hlen (fun y hy => (hag' y hy).symm) hr
+    obtain ⟨o', hr', -⟩ := hloc oracle b vs h' h w o clk hlen (fun y hy => (hag' y hy).symm) hr
     exact ⟨o', clk, hr'⟩
 
 /-- The meaning of each export of a compiled module without the entry function reads only the bytes
@@ -380,9 +380,9 @@ theorem exportsOnOwned : ExportsOnOwned :=
 contract chooses for the export's own open call, because the part of its bound that the caller's
 budget pays is the constant of that bound. -/
 theorem Part.exp_imp_cost (P : Part) (D : UInt64) (M : Nat) (imps : List Export) (j : Nat) (fn : Lin.Fn) (k : Nat)
-    (ω : Oracle) (vs : List UInt64) (h : Flat.Heap) (w : World) :
-    ((P.exp D M imps j fn).imp k).cost ω D vs h w =
-      (answerOf (P.answers D M (imps.map (Export.imp P.k)) j) ω
+    (oracle : Oracle) (vs : List UInt64) (h : Flat.Heap) (w : World) :
+    ((P.exp D M imps j fn).imp k).cost oracle D vs h w =
+      (answerOf (P.answers D M (imps.map (Export.imp P.k)) j) oracle
         ((P.exp D M imps j fn).sig.baseOfArgs D (argWords k (P.exp D M imps j fn).sig D vs))
         (argWords k (P.exp D M imps j fn).sig D vs) h w).2 := by
   simp [Export.imp, Part.exp, Part.sig, Answers.cost]
@@ -392,14 +392,14 @@ a caller's open semantics are an outcome and the clock of that open call: the ca
 with the argument words in their pinned locations returns them, up to the bytes outside the data
 region, which the outcome takes from the entry. -/
 theorem Part.exp_imp_answers (P : Part) (D : UInt64) (M : Nat) (imps : List Export) (j : Nat) (fn : Lin.Fn) (k : Nat)
-    (ω : Oracle) (vs : List UInt64) (h : Flat.Heap) (w : World)
-    (hx : ∃ o clk, P.answers D M (imps.map (Export.imp P.k)) j ω
+    (oracle : Oracle) (vs : List UInt64) (h : Flat.Heap) (w : World)
+    (hx : ∃ o clk, P.answers D M (imps.map (Export.imp P.k)) j oracle
       ((P.exp D M imps j fn).sig.baseOfArgs D (argWords k (P.exp D M imps j fn).sig D vs))
       (argWords k (P.exp D M imps j fn).sig D vs) h w o clk) :
-    P.answers D M (imps.map (Export.imp P.k)) j ω
+    P.answers D M (imps.map (Export.imp P.k)) j oracle
       ((P.exp D M imps j fn).sig.baseOfArgs D (argWords k (P.exp D M imps j fn).sig D vs))
       (argWords k (P.exp D M imps j fn).sig D vs) h w
-      (((P.exp D M imps j fn).imp k).mean ω D vs h w) (((P.exp D M imps j fn).imp k).cost ω D vs h w) := by
+      (((P.exp D M imps j fn).imp k).mean oracle D vs h w) (((P.exp D M imps j fn).imp k).cost oracle D vs h w) := by
   rw [P.exp_imp_cost D M]
   exact answerOf_spec hx
 

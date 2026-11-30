@@ -33,7 +33,7 @@ def cmpVal (swap : Bool) (op : BinOp) (x y : UInt64) : Bool :=
   (if swap then op.eval y x else op.eval x y) != 0
 
 namespace Ops
-variable (O : Ops A) (C : Conv A) (abi : Abi A.isa) (ω : Oracle)
+variable (O : Ops A) (C : Conv A) (abi : Abi A.isa) (oracle : Oracle)
 
 /-- The jump `br` to a label, resolved where the label is at `q` and placed at the `pc` of `t`,
 executes in one step, which falls through when `v` and reaches `q` otherwise. It keeps the
@@ -43,9 +43,9 @@ def BrStep (br : Nat → A.SInstr) (v : Bool) (t : MState A.isa.Regs) : Prop :=
   ∀ {ρ : Asm.Ref → Option UInt64} {p q : UInt64} {l : Nat} {i : A.isa.Instr} {e : List UInt8},
     A.resolve ρ p (br l) = some i → ρ (.label l) = some q → A.isa.encode i = some e →
     A.isa.pc t.regs = p →
-    ∃ t', A.isa.exec (abi.trap ω) i e.length t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', A.isa.exec (abi.trap oracle) i e.length t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ (∀ r, O.get t'.regs r = O.get t.regs r) ∧
-      (∀ σ, C.regOk σ t.regs → C.regOk σ t'.regs) ∧
+      (∀ symTab, C.regOk symTab t.regs → C.regOk symTab t'.regs) ∧
       A.isa.pc t'.regs = (if v then p + UInt64.ofNat e.length else q) ∧ (v = true → O.Ok t')
 
 /-- The branch `br` to a label, resolved where the label is at `q`, encoded and placed in memory at
@@ -58,23 +58,23 @@ def BrRun (br : Nat → List A.SInstr) (v : Bool) (t : MState A.isa.Regs) : Prop
     Asm.resolveAt A ρ p (br l) = some is → Asm.encodeAll A.isa is = some code →
     t.mem.CodeAt p code → ρ (.label l) = some q → A.isa.pc t.regs = p →
     t.world.halted = false →
-    ∃ n t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp t.regs) t cy n t' ∧ 0 < n ∧
+    ∃ n t', Leg abi oracle (fun x => A.isa.sp x.regs = A.isa.sp t.regs) t cy n t' ∧ 0 < n ∧
       n ≤ (br l).length ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
-      (∀ r, O.get t'.regs r = O.get t.regs r) ∧ (∀ σ, C.regOk σ t.regs → C.regOk σ t'.regs) ∧
+      (∀ r, O.get t'.regs r = O.get t.regs r) ∧ (∀ symTab, C.regOk symTab t.regs → C.regOk symTab t'.regs) ∧
       A.isa.pc t'.regs = (if v then p + UInt64.ofNat code.length else q) ∧ (v = true → O.Ok t')
 
 /-- The comparison code `c` runs from `t` to a state from which the branch `br` decides on `v`.
 It keeps the memory, the world and every register but `r1`. -/
 def CmpRun (br : Nat → List A.SInstr) (c : List A.isa.Instr) (t : MState A.isa.Regs) (v : Bool) :
     Prop :=
-  ∃ t₁, runIs abi ω c t = some t₁ ∧ t₁.mem = t.mem ∧ t₁.world = t.world ∧ O.Ok t₁ ∧
-    (∀ r, r ≠ O.r1 → O.get t₁.regs r = O.get t.regs r) ∧ O.BrRun C abi ω br v t₁
+  ∃ t₁, runIs abi oracle c t = some t₁ ∧ t₁.mem = t.mem ∧ t₁.world = t.world ∧ O.Ok t₁ ∧
+    (∀ r, r ≠ O.r1 → O.get t₁.regs r = O.get t.regs r) ∧ O.BrRun C abi oracle br v t₁
 
-variable {O C abi ω}
+variable {O C abi oracle}
 
 /-- A branch of one instruction that steps as `BrStep` says runs as `BrRun` says. -/
 theorem BrStep.run (hil : A.isa.Laws) {br : Nat → A.SInstr} {v : Bool} {t : MState A.isa.Regs}
-    (h : O.BrStep C abi ω br v t) : O.BrRun C abi ω (fun l => [br l]) v t := by
+    (h : O.BrStep C abi oracle br v t) : O.BrRun C abi oracle (fun l => [br l]) v t := by
   intro ρ p q l is code cy hr he hcd hρ hpc hh
   obtain ⟨i, is', hri, hr', rfl⟩ := Asm.resolveAt_cons_inv hr
   cases hr'
@@ -106,54 +106,54 @@ structure Ops.BrLaws (O : Ops A) (B : BrOps A O.Reg) (abi : Abi A.isa) (C : Conv
   /-- With silent jumps on, every silent instruction has no code. -/
   sel_silent : jumps = true → ∀ P i q fn ins b d, fn.code[q]? = some ins →
     silentAt fn.code q = true → D.instr P i q fn ins = .ok (b, d) → b = []
-  straight_cmpI : ∀ ω swap op r w c, B.cmpI swap op r w = some c → ∀ i ∈ c, StraightC C abi ω i
-  straight_cmpR : ∀ ω swap op r r' c, B.cmpR swap op r r' = some c → ∀ i ∈ c, StraightC C abi ω i
-  run_cmpI : ∀ {ω swap op r w c} {t : MState A.isa.Regs}, B.cmpI swap op r w = some c →
+  straight_cmpI : ∀ oracle swap op r w c, B.cmpI swap op r w = some c → ∀ i ∈ c, StraightC C abi oracle i
+  straight_cmpR : ∀ oracle swap op r r' c, B.cmpR swap op r r' = some c → ∀ i ∈ c, StraightC C abi oracle i
+  run_cmpI : ∀ {oracle swap op r w c} {t : MState A.isa.Regs}, B.cmpI swap op r w = some c →
     O.ldOk r → t.world.halted = false → O.Ok t →
-    O.CmpRun C abi ω (B.br swap op r (.imm w)) c t (cmpVal swap op (O.get t.regs r) w)
+    O.CmpRun C abi oracle (B.br swap op r (.imm w)) c t (cmpVal swap op (O.get t.regs r) w)
   /-- `cmpR` decides the comparison with an operand that `cmpI` does not take as an immediate. -/
-  run_cmpR : ∀ {ω swap op r o c} {t : MState A.isa.Regs}, B.cmpR swap op r (O.src O.r1 o).2 = some c →
+  run_cmpR : ∀ {oracle swap op r o c} {t : MState A.isa.Regs}, B.cmpR swap op r (O.src O.r1 o).2 = some c →
     O.ldOk r → t.world.halted = false → O.Ok t → (∀ w, o = .imm w → B.cmpI swap op r w = none) →
-    O.CmpRun C abi ω (B.br swap op r o) c t
+    O.CmpRun C abi oracle (B.br swap op r o) c t
       (cmpVal swap op (O.get t.regs r) (O.get t.regs (O.src O.r1 o).2))
-  run_jmp : ∀ {ω} {t : MState A.isa.Regs}, O.Ok t → O.BrStep C abi ω B.jmp false t
+  run_jmp : ∀ {oracle} {t : MState A.isa.Regs}, O.Ok t → O.BrStep C abi oracle B.jmp false t
 
 namespace Ops
 
 variable {O : Ops A} {B : BrOps A O.Reg} {abi : Abi A.isa} {C : Conv A} {D : Selector A}
   {cnt' : Lin.Prog → Lin.Fn → Lin.Instr → Nat} {cnt : Lin.Prog → Nat → Nat → Lin.Fn → Lin.Instr → Nat}
-  {jumps : Bool} {P : Lin.Prog} {AP : Asm.Prog A} {σ : String → Option UInt64} {lo N : Nat}
+  {jumps : Bool} {P : Lin.Prog} {AP : Asm.Prog A} {symTab : String → Option UInt64} {lo N : Nat}
 
 /-- The code of the comparison of register `r` with operand `o`, from a state with the memory,
 stack pointer and the operand's register of a related state, decides on the comparison of the
 value of `r` with the value of `o`. -/
 theorem BrLaws.run_cmpWith (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt jumps)
-    {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
-    {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {swap : Bool}
+    {oracle : Oracle} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
+    {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true) {swap : Bool}
     {op : BinOp} {r : O.Reg} {o : Operand} {c : List A.isa.Instr}
     (hc : B.cmpWith swap op r o = some c) (ho : Lin.OpsBelow [o] fn.frame) (hr : r ≠ O.r1)
     (hrl : O.ldOk r)
     {t : MState A.isa.Regs} (hm : t.mem = m.mem) (hsp : A.isa.sp t.regs = A.isa.sp m.regs)
     (hh : t.world.halted = false) (hOk : O.Ok t) (hK : O.KeepsOp (C.k + C.c) o m.regs t.regs) :
-    O.CmpRun C abi ω (B.br swap op r o) c t (cmpVal swap op (O.get t.regs r) (o.eval s.frame)) ∧
-      ∀ i ∈ c, StraightC C abi ω i := by
+    O.CmpRun C abi oracle (B.br swap op r o) c t (cmpVal swap op (O.get t.regs r) (o.eval s.frame)) ∧
+      ∀ i ∈ c, StraightC C abi oracle i := by
   -- the operand in a register by `r1` and `cmpR`
   have hreg : ∀ {c'}, B.cmpR swap op r (O.src O.r1 o).2 = some c' →
       (∀ w, o = .imm w → B.cmpI swap op r w = none) →
-      O.CmpRun C abi ω (B.br swap op r o) ((O.src O.r1 o).1 ++ c') t
+      O.CmpRun C abi oracle (B.br swap op r o) ((O.src O.r1 o).1 ++ c') t
         (cmpVal swap op (O.get t.regs r) (o.eval s.frame)) ∧
-      ∀ i ∈ (O.src O.r1 o).1 ++ c', StraightC C abi ω i := fun {c'} h' hI => by
+      ∀ i ∈ (O.src O.r1 o).1 ++ c', StraightC C abi oracle i := fun {c'} h' hI => by
     obtain ⟨t₀, h0, hm0, hw0, -, hOk0, hv0, hk0⟩ :=
-      hO.run_src (ω := ω) hM hok hO.ld1 ho hm hsp hh hOk hK
-    obtain ⟨t₁, h1, hm1, hw1, hOk1, hk1, hbr⟩ := hB.run_cmpR (ω := ω) h' hrl (hw0 ▸ hh) hOk0 hI
+      hO.run_src (oracle := oracle) hM hok hO.ld1 ho hm hsp hh hOk hK
+    obtain ⟨t₁, h1, hm1, hw1, hOk1, hk1, hbr⟩ := hB.run_cmpR (oracle := oracle) h' hrl (hw0 ▸ hh) hOk0 hI
     rw [hv0, hk0 r hr] at hbr
     exact ⟨⟨t₁, by rw [runIs_append, h0, Option.bind_some, h1], hm1.trans hm0, hw1.trans hw0, hOk1,
       fun r' h => (hk1 r' h).trans (hk0 r' h), hbr⟩,
-      List.forall_mem_append.2 ⟨hO.straight_src ω _ o hO.ld1, hB.straight_cmpR ω _ _ _ _ _ h'⟩⟩
+      List.forall_mem_append.2 ⟨hO.straight_src oracle _ o hO.ld1, hB.straight_cmpR oracle _ _ _ _ _ h'⟩⟩
   have hR : (∀ w, o = .imm w → B.cmpI swap op r w = none) →
       (B.cmpR swap op r (O.src O.r1 o).2).map ((O.src O.r1 o).1 ++ ·) = some c →
-      O.CmpRun C abi ω (B.br swap op r o) c t (cmpVal swap op (O.get t.regs r) (o.eval s.frame)) ∧
-        ∀ i ∈ c, StraightC C abi ω i := by
+      O.CmpRun C abi oracle (B.br swap op r o) c t (cmpVal swap op (O.get t.regs r) (o.eval s.frame)) ∧
+        ∀ i ∈ c, StraightC C abi oracle i := by
     intro hI; rw [Option.map_eq_some_iff]; rintro ⟨c', h', rfl⟩; exact hreg h' hI
   cases o with
   | slot y => simp only [BrOps.cmpWith, hB.src, hB.r1] at hc; exact hR (fun _ e => nomatch e) hc
@@ -162,7 +162,7 @@ theorem BrLaws.run_cmpWith (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D c
     split at hc
     · rename_i c' h'
       cases hc
-      exact ⟨hB.run_cmpI h' hrl hh hOk, hB.straight_cmpI ω _ _ _ _ _ h'⟩
+      exact ⟨hB.run_cmpI h' hrl hh hOk, hB.straight_cmpI oracle _ _ _ _ _ h'⟩
     · rename_i hn
       rw [hB.src, hB.r1] at hc; exact hR (fun _ e => by cases e; exact hn) hc
 
@@ -171,17 +171,17 @@ memory, world, stack pointer and location registers of a related state, runs at 
 most one machine step per instruction and keeps all of these. It falls through to its end when the
 comparison holds and reaches the label otherwise. -/
 theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt jumps)
-    {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) {ω : Oracle} {s : Lin.State}
+    {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) {oracle : Oracle} {s : Lin.State}
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
-    (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {q : Lin.Cmp} {l : Nat}
+    (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true) {q : Lin.Cmp} {l : Nat}
     {b : List A.SInstr} (hq : B.brIs q l = some b) (ho : Lin.OpsBelow [q.a, q.b] fn.frame)
     {ρ : Asm.Ref → Option UInt64} {tgt p : UInt64} (hρ : ρ (.label l) = some tgt)
     (hc : SeqAt m.mem ρ p b) {t : MState A.isa.Regs} (cy : Nat) (hpc : A.isa.pc t.regs = p)
     (hm : t.mem = m.mem) (hw : t.world = m.world) (hsp : A.isa.sp t.regs = A.isa.sp m.regs)
-    (hOk : O.Ok t) (hK : O.Keeps (C.k + C.c) m.regs t.regs) (hR : C.regOk σ t.regs) :
-    ∃ n t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) t cy n t' ∧ 0 < n ∧
+    (hOk : O.Ok t) (hK : O.Keeps (C.k + C.c) m.regs t.regs) (hR : C.regOk symTab t.regs) :
+    ∃ n t', Leg abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) t cy n t' ∧ 0 < n ∧
       n ≤ b.length ∧ t'.mem = m.mem ∧ t'.world = m.world ∧ O.Keeps (C.k + C.c) m.regs t'.regs ∧
-      C.regOk σ t'.regs ∧ C.ra t'.regs = C.ra t.regs ∧
+      C.regOk symTab t'.regs ∧ C.ra t'.regs = C.ra t.regs ∧
       A.isa.pc t'.regs = (if q.holds s.frame then p + UInt64.ofNat (Asm.seqSize A b) else tgt) ∧
       (q.holds s.frame = true → O.Ok t') := by
   obtain ⟨op, qa, qb⟩ := q
@@ -200,15 +200,15 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
   have hh : t.world.halted = false := hw ▸ hM.halted
   -- the first operand into a register, then the comparison code
   obtain ⟨t₀, h0, hm0, hw0, hsp0, hOk0, hv0, hk0⟩ :=
-    hO.run_src (ω := ω) hM hok hO.ld0 hn hm hsp hh hOk (hK.op _)
+    hO.run_src (oracle := oracle) hM hok hO.ld0 hn hm hsp hh hOk (hK.op _)
   have hK0 : O.Keeps (C.k + C.c) m.regs t₀.regs := fun x hx => (hk0 _ (hO.ne_r0 x hx)).trans (hK x hx)
-  obtain ⟨⟨t₁, h1, hm1, hw1, hOk1, hk1, hbr⟩, hs1⟩ := hB.run_cmpWith hO (ω := ω) hM hok hcw hm'
+  obtain ⟨⟨t₁, h1, hm1, hw1, hOk1, hk1, hbr⟩, hs1⟩ := hB.run_cmpWith hO (oracle := oracle) hM hok hcw hm'
     (hO.src0_ne _) (hO.ldOk_src0 _) (hm0.trans hm) (hsp0.trans hsp) (hw0 ▸ hh) hOk0 (hK0.op _)
   rw [hv0, hv] at hbr
-  have hrun : runIs abi ω ((O.src O.r0 (if swap then qb else qa)).1 ++ c) t = some t₁ := by
+  have hrun : runIs abi oracle ((O.src O.r0 (if swap then qb else qa)).1 ++ c) t = some t₁ := by
     rw [runIs_append, h0, Option.bind_some, h1]
-  have hst : ∀ i ∈ (O.src O.r0 (if swap then qb else qa)).1 ++ c, StraightC C abi ω i :=
-    List.forall_mem_append.2 ⟨hO.straight_src ω _ _ hO.ld0, hs1⟩
+  have hst : ∀ i ∈ (O.src O.r0 (if swap then qb else qa)).1 ++ c, StraightC C abi oracle i :=
+    List.forall_mem_append.2 ⟨hO.straight_src oracle _ _ hO.ld0, hs1⟩
   -- the straight-line part of the code
   generalize (O.src O.r0 (if swap then qb else qa)).1 ++ c = L at hrun hst hc
   obtain ⟨hc₁, hc₂⟩ := seqAt_append hl hc
@@ -226,7 +226,7 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
   refine ⟨L.length + n, t₂, ?_, by omega, by simp; omega, hm2.trans (hm1.trans (hm0.trans hm)),
     hw2.trans (hw1.trans (hw0.trans hw)),
     fun x hx => (hk2 _).trans ((hk1 _ (hO.ne_r1 x hx)).trans (hK0 x hx)),
-    hR2 σ (runIs_regOk hst hrun hR),
+    hR2 symTab (runIs_regOk hst hrun hR),
     (hO.ra_keep _ _ fun r _ _ => hk2 r).trans (runIs_ra hst hrun), ?_, hOk2⟩
   · exact Leg.trans ⟨hrun₁, RunAll.mono (fun x h => h.trans hsp) hall₁⟩
       (Leg.mono (fun x h => h.trans hsp₁) hleg)
@@ -237,17 +237,17 @@ world, stack pointer and location registers of a related state, keeps all of the
 machine step per instruction. It falls through to its end when every comparison holds and reaches
 the label otherwise. -/
 theorem BrLaws.run_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt jumps)
-    {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) {ω : Oracle} {s : Lin.State}
+    {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) {oracle : Oracle} {s : Lin.State}
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
-    (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {l : Nat}
+    (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true) {l : Nat}
     {ρ : Asm.Ref → Option UInt64} {tgt : UInt64} (hρ : ρ (.label l) = some tgt) :
     ∀ (cs : List Lin.Cmp) (b : List A.SInstr) (p : UInt64) (t : MState A.isa.Regs) (cy : Nat),
       B.jcmpIs l cs = some b → SeqAt m.mem ρ p b → A.isa.pc t.regs = p → t.mem = m.mem →
       t.world = m.world → A.isa.sp t.regs = A.isa.sp m.regs → O.Ok t →
-      O.Keeps (C.k + C.c) m.regs t.regs → C.regOk σ t.regs → Lin.OpsBelow (Lin.Cmp.ops cs) fn.frame →
-      ∃ n t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) t cy n t' ∧ n ≤ b.length ∧
+      O.Keeps (C.k + C.c) m.regs t.regs → C.regOk symTab t.regs → Lin.OpsBelow (Lin.Cmp.ops cs) fn.frame →
+      ∃ n t', Leg abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) t cy n t' ∧ n ≤ b.length ∧
         (0 < n ∨ cs = []) ∧ t'.mem = m.mem ∧ t'.world = m.world ∧
-        O.Keeps (C.k + C.c) m.regs t'.regs ∧ C.regOk σ t'.regs ∧ C.ra t'.regs = C.ra t.regs ∧
+        O.Keeps (C.k + C.c) m.regs t'.regs ∧ C.regOk symTab t'.regs ∧ C.ra t'.regs = C.ra t.regs ∧
         A.isa.pc t'.regs =
           (if cs.all (Lin.Cmp.holds s.frame) then p + UInt64.ofNat (Asm.seqSize A b) else tgt)
   | [], b, p, t, cy, hb, _, hpc, hm, hw, hsp, _, hK, hR, _ => by
@@ -279,15 +279,15 @@ theorem BrLaws.run_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
 /-- A silent jump, when the selector gives every silent instruction no code, is a step of no
 machine instruction. -/
 theorem BrLaws.silent (hB : O.BrLaws B abi C D cnt jumps) {asm : Asm.Assembler A} (hl : asm.Laws)
-    (hsel : select D P = .ok AP) (F : RegAlloc.Flex P) {ω : Oracle} {κ : CostModel}
+    (hsel : select D P = .ok AP) (F : RegAlloc.Flex P) {oracle : Oracle} {costModel : CostModel}
     {s s' : Lin.State} {m : MState A.isa.Regs} {c : Nat} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
-    {j : Nat} {ins : Lin.Instr} {l K : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j)
+    {j : Nat} {ins : Lin.Instr} {l K : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hi : fn.code[s.pc]? = some ins) (hj : IsJump ins l)
-    (hsl : (jumps && jumpSilent fn.code s.pc l) = true) (hs : Lin.step κ (C.base σ) P ω s = some s') :
-    ∃ n m', (M abi).run ω (m, c) n = some (m', c + n) ∧
-      ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP σ lo N s'' m' fn f a j) ∨
+    (hsl : (jumps && jumpSilent fn.code s.pc l) = true) (hs : Lin.step costModel (C.base symTab) P oracle s = some s') :
+    ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
+      ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s'' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
-      (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi ω (SpBound C P lo N) (m, c) n ∧ n ≤ K := by
+      (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi oracle (SpBound C P lo N) (m, c) n ∧ n ≤ K := by
   obtain ⟨hj1, hj2⟩ := Bool.and_eq_true_iff.1 hsl
   obtain ⟨h1, h2, h3, h4⟩ := silent_jump hl hsel F (hB.sel_silent hj1 P) hM hi hj hj2 hs
   exact ⟨0, m, h1, Or.inl h2, fun _ => h3, h4, Nat.zero_le _⟩
@@ -302,14 +302,14 @@ structure CmpAs {O : Ops A} (B : BrOps A O.Reg) (D : Selector A)
   sel : ∀ i pc fn, D.instr P i pc fn ins = B.jcmpBlock (jumps && jumpSilent fn.code pc l) cs l
   cnt : ∀ i pc fn, cnt P i pc fn ins =
     if jumps && jumpSilent fn.code pc l then 0 else ((B.jcmpIs l cs).getD []).length
-  exec : ∀ κ D ω fn s, Lin.exec κ D ω fn ins s = Lin.exec κ D ω fn (.jcmp cs l) s
+  exec : ∀ costModel D oracle fn s, Lin.exec costModel D oracle fn ins s = Lin.exec costModel D oracle fn (.jcmp cs l) s
   wf : ∀ i fr len, ins.Wf P i fr len → Lin.OpsBelow (Lin.Cmp.ops cs) fr ∧ l < len
 
 namespace Ops
 
 variable {O : Ops A} {B : BrOps A O.Reg} {abi : Abi A.isa} {C : Conv A} {D : Selector A}
   {cnt' : Lin.Prog → Lin.Fn → Lin.Instr → Nat} {cnt : Lin.Prog → Nat → Nat → Lin.Fn → Lin.Instr → Nat}
-  {jumps : Bool} {P : Lin.Prog} {AP : Asm.Prog A} {σ : String → Option UInt64} {lo N : Nat}
+  {jumps : Bool} {P : Lin.Prog} {AP : Asm.Prog A} {symTab : String → Option UInt64} {lo N : Nat}
 
 theorem BrLaws.cmpAs_jcmp (hB : O.BrLaws B abi C D cnt jumps) (cs : List Lin.Cmp) (l : Nat) :
     CmpAs B D cnt jumps P (.jcmp cs l) cs l :=
@@ -322,7 +322,7 @@ theorem cmpAs_jz {o : Operand} {l : Nat}
     (hcnt : ∀ i pc fn, cnt P i pc fn (.jz o l) = if jumps && jumpSilent fn.code pc l then 0
       else ((B.jcmpIs l [⟨.ne, o, .imm 0⟩]).getD []).length) :
     CmpAs B D cnt jumps P (.jz o l) [⟨.ne, o, .imm 0⟩] l :=
-  ⟨.inr (.inl ⟨o, rfl⟩), hsel, hcnt, fun κ D ω fn s => Lin.exec_jz κ D ω fn o l s,
+  ⟨.inr (.inl ⟨o, rfl⟩), hsel, hcnt, fun costModel D oracle fn s => Lin.exec_jz costModel D oracle fn o l s,
     fun _ _ _ ⟨ho, hl⟩ => ⟨fun y hy => ho y (by simpa [Lin.Cmp.ops] using hy), hl⟩⟩
 
 /-- The case of an instruction selected as a `jcmp`. Its code runs each comparison and branches to
@@ -331,8 +331,8 @@ theorem BrLaws.sim_cmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
     {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) (hsel : select D P = .ok AP)
     (hwf : P.Wf) (F : RegAlloc.Flex P) {pred : Lin.Instr → Prop}
     (h : ∀ ins, pred ins → ∃ cs l, CmpAs B D cnt jumps P ins cs l) :
-    StepOkAt abi C P AP σ lo N F (cnt P) pred := by
-  intro ω κ s s' m cy fn f a j ins _ hM hi hp hs
+    StepOkAt abi C P AP symTab lo N F (cnt P) pred := by
+  intro oracle costModel s s' m cy fn f a j ins _ hM hi hp hs
   obtain ⟨cs, l, H⟩ := h ins hp
   by_cases hj : (jumps && jumpSilent fn.code s.pc l) = true
   · exact hB.silent hl hsel F hM hi H.jump hj hs
@@ -367,15 +367,15 @@ theorem BrLaws.sim_cmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
 theorem BrLaws.sim_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt jumps)
     {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) (hsel : select D P = .ok AP)
     (hwf : P.Wf) (F : RegAlloc.Flex P) :
-    StepOkAt abi C P AP σ lo N F (cnt P) fun i => ∃ cs l, i = .jcmp cs l :=
+    StepOkAt abi C P AP symTab lo N F (cnt P) fun i => ∃ cs l, i = .jcmp cs l :=
   hB.sim_cmp hO hl hil hsel hwf F fun _ ⟨cs, l, h⟩ => ⟨cs, l, h ▸ hB.cmpAs_jcmp cs l⟩
 
 /-- The case `jmp l`, whose block is one jump to the label, or nothing when the jump is silent. -/
 theorem BrLaws.sim_jmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt jumps)
     {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) (hsel : select D P = .ok AP)
     (hwf : P.Wf) (F : RegAlloc.Flex P) :
-    StepOkAt abi C P AP σ lo N F (cnt P) fun i => ∃ l, i = .jmp l := by
-  intro ω κ s s' m cy fn f a j ins _ hM hi ⟨l, he⟩ hs
+    StepOkAt abi C P AP symTab lo N F (cnt P) fun i => ∃ l, i = .jmp l := by
+  intro oracle costModel s s' m cy fn f a j ins _ hM hi ⟨l, he⟩ hs
   subst he
   by_cases hj : (jumps && jumpSilent fn.code s.pc l) = true
   · exact hB.silent hl hsel F hM hi (.inl rfl) hj hs
@@ -392,13 +392,13 @@ theorem BrLaws.sim_jmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
   cases hr'
   obtain ⟨e, es, hei, hes, rfl⟩ := Asm.encodeAll_cons_inv he
   cases hes
-  obtain ⟨t, hx, hm, hw, hsp, hk, hR, hpc, -⟩ := hB.run_jmp (ω := ω) (hO.ok_match hM) hri
+  obtain ⟨t, hx, hm, hw, hsp, hk, hR, hpc, -⟩ := hB.run_jmp (oracle := oracle) (hO.ok_match hM) hri
     (label_addr (by rw [hC.nblocks]; omega)) hei hM.rip
   rw [List.append_nil] at hcd
   have hst := step_exec abi hil (c := cy) hM.halted hei (by rw [hM.rip]; exact hcd) hx
   refine ⟨1, t, Sem.run_one hst, Or.inl ⟨_, F.refl _, fn, f, a, j, matchAt_keep hM rfl rfl rfl rfl
     rfl hm hw hsp (by show l ≤ _; omega) (by rw [hpc]; rfl)
-    (fun x hx => by rw [hO.reg_get _ _ hx, hO.reg_get _ _ hx, hk]) (hR σ hM.regOk)
+    (fun x hx => by rw [hO.reg_get _ _ hx, hO.reg_get _ _ hx, hk]) (hR symTab hM.regOk)
     (hO.ra_keep _ _ fun r _ _ => hk r)⟩,
     fun h => absurd h (by omega), RunAll.one (spBound_of_keep hM rfl) hst (spBound_of_keep hM hsp),
     by rw [hB.cnt_jmp]; simp [hj]⟩

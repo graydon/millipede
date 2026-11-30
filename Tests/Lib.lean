@@ -117,7 +117,7 @@ mp def roundTrip (p : &mut Pool8) (v : UInt64) requires p.Inv
     x +% y
   | err _ => 0
 
-example : ∀ ω w (p : Pool8) (v : UInt64), p.Inv → roundTrip.exp.safeWf ω .nil (.cons v (.cons p .nil)) w :=
+example : ∀ oracle w (p : Pool8) (v : UInt64), p.Inv → roundTrip.exp.safeWf oracle .nil (.cons v (.cons p .nil)) w :=
   roundTrip.safe
 
 set_option mp.autoSafe false in
@@ -129,13 +129,13 @@ mp def bumpAt (p : &mut Pool8) (k : &Pool8.Key) requires p.Owns k : Unit := do
   ()
 
 mp prove bumpAt.safe := by
-  intro ω w p k h
+  intro oracle w p k h
   have := Slots.lt_of_isFull h
   have := Word.le_max
   mp_safe
 
-example (ω : Oracle) (w : World) (p : Pool8) (k : Pool8.Key) (h : p.Owns k) :
-    bumpAt.exp.safe ω .nil (.cons k (.cons p .nil)) w := bumpAt.safe ω w p k h
+example (oracle : Oracle) (w : World) (p : Pool8) (k : Pool8.Key) (h : p.Owns k) :
+    bumpAt.exp.safe oracle .nil (.cons k (.cons p .nil)) w := bumpAt.safe oracle w p k h
 
 /-! ## A reactor using a pool, proved never to exhaust it
 
@@ -169,7 +169,7 @@ mp program poolProg (root : Root) init initR step stepR
 example : poolProg.Safe := poolProg.safe
 
 /-- The counter after `n` steps is `n`. -/
-example : (poolProg.run Tests.Core.ω0 5).1.total = 5 := by decide +kernel
+example : (poolProg.run Tests.Core.oracle0 5).1.total = 5 := by decide +kernel
 
 /-! ### Lowered -/
 
@@ -181,11 +181,11 @@ open Millipede.Flat Millipede.Tests.Lower in
 the bitmap, the live count and the counter. The cells' bytes are not compared, because a cell
 emptied in `Slots` keeps arbitrary bytes. -/
 def loweredRootTail (fuel : Nat) : List UInt8 :=
-  rd (nextN κ2 0 Tests.Core.ω0 fuel (lowerProg poolProg).init).mem 64 24
+  rd (nextN costModel2 0 Tests.Core.oracle0 fuel (lowerProg poolProg).init).mem 64 24
 
-#guard loweredRootTail 2100 == (Data.encodeBytes (poolProg.run Tests.Core.ω0 2).1).drop 64
+#guard loweredRootTail 2100 == (Data.encodeBytes (poolProg.run Tests.Core.oracle0 2).1).drop 64
 -- After 2100 transitions the reactor has done two steps, and its root is not that after three.
-#guard loweredRootTail 2100 != (Data.encodeBytes (poolProg.run Tests.Core.ω0 3).1).drop 64
+#guard loweredRootTail 2100 != (Data.encodeBytes (poolProg.run Tests.Core.oracle0 3).1).drop 64
 
 /-! ## Runs of the operations -/
 

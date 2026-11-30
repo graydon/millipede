@@ -142,13 +142,13 @@ def memImage (p : Program) : Option Image := do
   (Compile.backendOf x64Backend (Flat.hoist fp) p.memBytes).toOption
 
 /-- The events of a program's image run for `fuel` machine steps. -/
-def memEvents (ω : Oracle) (p : Program) (fuel : Nat) : Option (List Event) := do
+def memEvents (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List Event) := do
   let img ← memImage p
-  let s ← runImage ω img fuel
+  let s ← runImage oracle img fuel
   pure s.1.world.events
 
 #guard memEvents ωc hello 2000 == some (hello.events ωc 5)
-#guard memEvents ω0 hello 2000 == some (helloEvents ω0)
+#guard memEvents oracle0 hello 2000 == some (helloEvents oracle0)
 #guard memEvents ωc counter 30000 == some (counter.events ωc 10)
 #guard memEvents ωc resProg 60000 == some (resProg.events ωc 10)
 #guard memEvents ωc callProg 60000 == some (callProg.events ωc 10)
@@ -174,10 +174,10 @@ def memBase (p : Program) : Option UInt64 := do
   resolve (layout (Compile.linkConfig P) [obj]) [obj] 0 X64.memSym
 
 /-- The `n` machine bytes at `mp_mem + off` after `fuel` machine steps. -/
-def memBytesAt (ω : Oracle) (p : Program) (fuel off n : Nat) : Option (List UInt8) := do
+def memBytesAt (oracle : Oracle) (p : Program) (fuel off n : Nat) : Option (List UInt8) := do
   let img ← memImage p
   let D ← memBase p
-  let s ← runImage ω img fuel
+  let s ← runImage oracle img fuel
   pure (bytesFrom s.1.mem (D + UInt64.ofNat off) n)
 
 #guard (memImage ptCount).isSome
@@ -191,7 +191,7 @@ def memBytesAt (ω : Oracle) (p : Program) (fuel off n : Nat) : Option (List UIn
   some (List.replicate ptCount.memBytes 0)
 -- The machine trace is the source trace.
 #guard memEvents ωc ptCount 20000 == some (ptCount.events ωc 10)
-#guard memEvents ω0 ptCount 20000 == some (ptCount.events ω0 10)
+#guard memEvents oracle0 ptCount 20000 == some (ptCount.events oracle0 10)
 -- A short run sees a prefix of the source trace.
 #guard (memEvents ωc ptCount 600).map (·.isPrefixOf (ptCount.events ωc 10)) == some true
 -- The root's bytes at `mp_mem` are the source root's, after the run.
@@ -210,16 +210,16 @@ open Millipede.Flat Millipede.Lin Millipede.X64 Millipede.Tests.Core Millipede.T
 
 /-! ### The budget for memory programs -/
 
-/-- A cost model with lower weights than `X64.κ`. -/
-def κ1 : CostModel :=
-  { X64.κ with word := 1, mem := 1, place := 0, ctor := 1, atom := 1, ite := 1, let_ := 0 }
+/-- A cost model with lower weights than `X64.costModel`. -/
+def costModel1 : CostModel :=
+  { X64.costModel with word := 1, mem := 1, place := 0, ctor := 1, atom := 1, ite := 1, let_ := 0 }
 
--- `X64.κ` pays for the code `lower` emits, such as word copies charged `κ.word` per word, and the
+-- `X64.costModel` pays for the code `lower` emits, such as word copies charged `costModel.word` per word, and the
 -- budget check refuses the lower weights.
-#guard ptCountLin.map (fun P => budgetOk 0 0 X64.κ P) == some true
-#guard ptCountLin.map (fun P => budgetOk 0 0 κ1 P) == some false
+#guard ptCountLin.map (fun P => budgetOk 0 0 X64.costModel P) == some true
+#guard ptCountLin.map (fun P => budgetOk 0 0 costModel1 P) == some false
 
-/-- A cost model with every weight higher than those of `X64.κ` also covers the code, because the check is monotone in the
+/-- A cost model with every weight higher than those of `X64.costModel` also covers the code, because the check is monotone in the
 weights. -/
 def κMem : CostModel :=
   { atom := 64, let_ := 16, ite := 64, prim := 40, div := 48, loop := 40, iter := 16, call := 64,

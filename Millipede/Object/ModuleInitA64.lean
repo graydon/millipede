@@ -24,8 +24,8 @@ theorem a64_init {k c : Nat} {P : Lin.Prog} {A : Asm.Prog A64.arch} {D : Sel.Sel
     (hs : Sel.select D P = .ok A) (ha : Asm.ObjectsOf A64.asm (renP Asm.WSI.ren ρ A) objs)
     (hk : Link.link cfg objs = .ok img) (hpg : cfg.pageBits = 16)
     (htop : cfg.stackTop = Abi.a64LinuxStackTop) (hent : ρ (Sel.fnSym P.main) = cfg.entry)
-    (hsz : cfg.stackSize = P.stackBytes (A64.φ.words k c)) :
-    ∃ σ lo N, A64.Init P A σ lo N k c (img.init A64.linux) := by
+    (hsz : cfg.stackSize = P.stackBytes (A64.frameModel.words k c)) :
+    ∃ symTab lo N, A64.Init P A symTab lo N k c (img.init A64.linux) := by
   have st := Sel.link_start A64.asm_laws ha hk A64.linux hpg.symm htop.symm (by rw [hpg]; decide)
     (by rw [htop]; decide)
   obtain ⟨-, hml, _, hfk, -⟩ := Sel.select_spec hs
@@ -48,10 +48,10 @@ theorem a64_init {k c : Nat} {P : Lin.Prog} {A : Asm.Prog A64.arch} {D : Sel.Sel
   · rw [st.words, hpg']
     show 2 ^ 13 * _ % 2 = 0
     omega
-  · have h1 := Lin.frameBytes_le (A64.φ.words k c) P P.main
-    have h2 : P.frameBytes (A64.φ.words k c) P.main = A64.fsize (Sel.frameW k c fn.frame) := by
-      simp [Lin.Prog.frameBytes, hfn, A64.φ, FrameModel.words]
-    have h3 : P.stackBytes (A64.φ.words k c) = (Lin.needs (A64.φ.words k c) P.funs).getD P.main 0 :=
+  · have h1 := Lin.frameBytes_le (A64.frameModel.words k c) P P.main
+    have h2 : P.frameBytes (A64.frameModel.words k c) P.main = A64.fsize (Sel.frameW k c fn.frame) := by
+      simp [Lin.Prog.frameBytes, hfn, A64.frameModel, FrameModel.words]
+    have h3 : P.stackBytes (A64.frameModel.words k c) = (Lin.needs (A64.frameModel.words k c) P.funs).getD P.main 0 :=
       rfl
     have := st.size
     have := (A64.fsize_eq (Sel.frameW k c fn.frame)).symm
@@ -71,7 +71,7 @@ words is even. -/
 theorem A64.init_of_link {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} {objs : List Obj}
     {img : Image} {D : Sel.Selector arch} (hs : Sel.select D P = .ok A)
     (ha : Asm.ObjectsOf asm A objs) (hk : Link.link (Compile.linkConfigA64W k c P) objs = .ok img) :
-    ∃ σ lo N, Init P A σ lo N k c (img.init linux) :=
+    ∃ symTab lo N, Init P A symTab lo N k c (img.init linux) :=
   Mod.a64_init (ρ := id) hs (by rwa [Mod.renP_id (A := arch) fun si => Mod.a64_ren_id si]) hk rfl rfl rfl rfl
 
 end Millipede

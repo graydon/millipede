@@ -20,7 +20,7 @@ namespace Millipede.Tests.Opt
 open Millipede Opt
 
 /-- The number of nodes of a term, callee bodies included. -/
-def nodes : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
+def nodes : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
   | _, _, .let_ e₁ e₂ => 1 + nodes e₁ + nodes e₂
   | _, _, .ite _ e₁ e₂ => 1 + nodes e₁ + nodes e₂
   | _, _, .callB _ b _ => 1 + nodes b
@@ -28,9 +28,9 @@ def nodes : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
   | _, _, .loop _ _ _ c b k => 1 + nodes c + nodes b + nodes k
   | _, _, _ => 1
 
-abbrev lit (v : UInt64) {Γ : List Ty} : Atom Γ .u64 := .lit v
-abbrev v0 {Γ : List Ty} {t : Ty} : Atom (t :: Γ) t := .var .here
-abbrev v1 {Γ : List Ty} {s t : Ty} : Atom (s :: t :: Γ) t := .var (.there .here)
+abbrev lit (v : UInt64) {varTypes : List Ty} : Atom varTypes .u64 := .lit v
+abbrev v0 {varTypes : List Ty} {t : Ty} : Atom (t :: varTypes) t := .var .here
+abbrev v1 {varTypes : List Ty} {s t : Ty} : Atom (s :: t :: varTypes) t := .var (.there .here)
 
 /-! ## `fold`: `let x := 2 + 3; if x < 9 then x * x else 0` is `25` -/
 
@@ -41,12 +41,12 @@ def foldIn : Exp [] [] .u64 :=
 
 example : nodes (foldPass.run foldIn) = 1 := by decide
 example : nodes foldIn = 7 := by decide
-example (ω : Oracle) : ((foldPass.run foldIn).denote ω .nil .nil World.init).1 = 25 := rfl
-example : (foldPass.run foldIn).cost X64.κ .nil .copy < foldIn.cost X64.κ .nil .copy := by decide
-example : (foldPass.run foldIn).cost A64.κ .nil .copy < foldIn.cost A64.κ .nil .copy := by decide
+example (oracle : Oracle) : ((foldPass.run foldIn).denote oracle .nil .nil World.init).1 = 25 := rfl
+example : (foldPass.run foldIn).cost X64.costModel .nil .copy < foldIn.cost X64.costModel .nil .copy := by decide
+example : (foldPass.run foldIn).cost A64.costModel .nil .copy < foldIn.cost A64.costModel .nil .copy := by decide
 
 /-- Whether the term is a `let` of a primitive. -/
-def primLet : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
+def primLet : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Bool
   | _, _, .let_ (.prim _ _) _ => true
   | _, _, _ => false
 
@@ -56,7 +56,7 @@ def foldKeep : Exp [] [] .u64 :=
   .let_ (.prim .add (.cons (lit 2) (.cons (lit 3) .nil))) (.assign (.var .here) (lit 7) (.atom v0))
 
 example : primLet (foldPass.run foldKeep) = true := by decide
-example : (foldPass.run foldKeep).cost X64.κ .nil .copy ≤ foldKeep.cost X64.κ .nil .copy := by decide
+example : (foldPass.run foldKeep).cost X64.costModel .nil .copy ≤ foldKeep.cost X64.costModel .nil .copy := by decide
 
 /-! ## `dce`: an unused pure `let` goes; an extern call stays -/
 
@@ -74,8 +74,8 @@ def addBody : Exp [] [.u64, .u64] .u64 := .prim .add (.cons v0 (.cons v1 .nil))
 def inlineIn : Exp [] [.u64] .u64 := .callB "add" addBody (.cons v0 (.cons (lit 7) .nil))
 
 example : nodes ((inlinePass []).run inlineIn) = 1 := rfl
-example (ω : Oracle) : (((inlinePass []).run inlineIn).denote ω .nil (.cons 5 .nil) World.init).1 = 12 := rfl
-example : ((inlinePass []).run inlineIn).cost X64.κ .nil .copy < inlineIn.cost X64.κ .nil .copy := by decide
+example (oracle : Oracle) : (((inlinePass []).run inlineIn).denote oracle .nil (.cons 5 .nil) World.init).1 = 12 := rfl
+example : ((inlinePass []).run inlineIn).cost X64.costModel .nil .copy < inlineIn.cost X64.costModel .nil .copy := by decide
 
 /-- A callee that writes its parameter is not inlined, because the parameter is the root of a
 place. -/
@@ -98,9 +98,9 @@ example : nodes ((inlinePass []).run
 
 def divIn (d : UInt64) : Exp [] [.u64] .u64 := .prim .udiv (.cons v0 (.cons (lit d) .nil))
 
-example (ω : Oracle) : ((strengthPass.run (divIn 8)).denote ω .nil (.cons 100 .nil) World.init).1 = 12 := rfl
-example : (strengthPass.run (divIn 8)).cost X64.κ .nil .copy < (divIn 8).cost X64.κ .nil .copy := by decide
-example : (strengthPass.run (divIn 6)).cost X64.κ .nil .copy = (divIn 6).cost X64.κ .nil .copy := by decide
+example (oracle : Oracle) : ((strengthPass.run (divIn 8)).denote oracle .nil (.cons 100 .nil) World.init).1 = 12 := rfl
+example : (strengthPass.run (divIn 8)).cost X64.costModel .nil .copy < (divIn 8).cost X64.costModel .nil .copy := by decide
+example : (strengthPass.run (divIn 6)).cost X64.costModel .nil .copy = (divIn 6).cost X64.costModel .nil .copy := by decide
 
 /-! ## The switches -/
 
@@ -116,7 +116,7 @@ example : (strengthPass.run (divIn 6)).cost X64.κ .nil .copy = (divIn 6).cost X
 
 `let _ := write(1, ".")` in `init` is a `mov`, the `write` sequence and the store of its result
 word into the root's frame, which is 15 instructions on x64 and 17 on arm64, against
-`κ.let_ + κ.ext`. The harnesses of the differential suite reduce to runs of such calls once
+`costModel.let_ + costModel.ext`. The harnesses of the differential suite reduce to runs of such calls once
 `inline` and `fold` have evaluated their arguments. Twenty calls in a row compile, unoptimised
 and optimised, with no fallback. -/
 

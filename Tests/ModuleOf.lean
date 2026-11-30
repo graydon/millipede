@@ -63,20 +63,20 @@ def keep : Export :=
              cost := fun _ _ _ _ _ => 0, base := .r15 },
     mean := fun _ b _ h w => { rets := [b], bytes := h, world := w } }
 
-example (ω : Oracle) (h : Flat.Heap) (w : World) :
-    ((echo.imp 0).mean ω 7 [0, 0, 0, 3, 99] h w).rets = [99] := rfl
+example (oracle : Oracle) (h : Flat.Heap) (w : World) :
+    ((echo.imp 0).mean oracle 7 [0, 0, 0, 3, 99] h w).rets = [99] := rfl
 
-example (ω : Oracle) (h : Flat.Heap) (w : World) :
-    (echo.imp 0).cost ω 7 [0, 0, 0, 3, 99] h w = 101 := rfl
+example (oracle : Oracle) (h : Flat.Heap) (w : World) :
+    (echo.imp 0).cost oracle 7 [0, 0, 0, 3, 99] h w = 101 := rfl
 
-example (ω : Oracle) (h : Flat.Heap) (w : World) :
-    (echo.imp 1).cost ω 7 [0, 0, 0, 0, 3, 99] h w = 101 := rfl
+example (oracle : Oracle) (h : Flat.Heap) (w : World) :
+    (echo.imp 1).cost oracle 7 [0, 0, 0, 0, 3, 99] h w = 101 := rfl
 
-example (ω : Oracle) (h : Flat.Heap) (w : World) : ((keep.imp 0).mean ω 7 [0, 0, 0, 3] h w).rets = [7] :=
+example (oracle : Oracle) (h : Flat.Heap) (w : World) : ((keep.imp 0).mean oracle 7 [0, 0, 0, 3] h w).rets = [7] :=
   rfl
 
-example (ω : Oracle) (h : Flat.Heap) (w : World) :
-    ({ echo with over := 1 }.imp 0).cost ω 7 [0, 0, 0, 3, 99] h w = 100 := rfl
+example (oracle : Oracle) (h : Flat.Heap) (w : World) :
+    ({ echo with over := 1 }.imp 0).cost oracle 7 [0, 0, 0, 3, 99] h w = 100 := rfl
 
 def skip : Export :=
   { name := "skip",
@@ -84,8 +84,8 @@ def skip : Export :=
              cost := fun _ _ _ _ _ => 0, base := .arg 1, reads := fun i => i != 0 },
     mean := fun _ _ vs h w => { rets := [vs.getD 0 0], bytes := h, world := w } }
 
-example (ω : Oracle) (h : Flat.Heap) (w : World) :
-    ((skip.imp 0).mean ω 7 [0, 0, 0, 3, 99] h w).rets = [7] := rfl
+example (oracle : Oracle) (h : Flat.Heap) (w : World) :
+    ((skip.imp 0).mean oracle 7 [0, 0, 0, 3, 99] h w).rets = [7] := rfl
 
 #guard (resolve [echo, keep] { (default : Mod.Sig) with name := "echo" }).name == "echo"
 #guard (resolve [echo, keep] { (default : Mod.Sig) with name := "keep" }).name == "keep"

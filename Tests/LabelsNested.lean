@@ -98,11 +98,11 @@ run_cmd do
 
 /-- The theorem of the program: two runs whose oracles agree on everything but the bytes `read`
 delivers keep the same counter and the same length and end flag of the buffer. -/
-example (ω₁ ω₂ : Oracle) (hω : OAgree .trusted npol ω₁ ω₂) (n : Nat)
-    (hlog : nprog.elog [] ω₁ n = nprog.elog [] ω₂ n) :
-    (nprog.run ω₁ n).1.count = (nprog.run ω₂ n).1.count ∧
-      (nprog.run ω₁ n).1.inb.len = (nprog.run ω₂ n).1.inb.len := by
-  rcases nprog.flow_sound .trusted ω₁ ω₂ hω n with hd | ⟨_, hr, _⟩
+example (oracle₁ oracle₂ : Oracle) (hω : OAgree .trusted npol oracle₁ oracle₂) (n : Nat)
+    (hlog : nprog.elog [] oracle₁ n = nprog.elog [] oracle₂ n) :
+    (nprog.run oracle₁ n).1.count = (nprog.run oracle₂ n).1.count ∧
+      (nprog.run oracle₁ n).1.inb.len = (nprog.run oracle₂ n).1.inb.len := by
+  rcases nprog.flow_sound .trusted oracle₁ oracle₂ hω n with hd | ⟨_, hr, _⟩
   · exact absurd hlog hd.ne
   · exact ⟨hr.2.1 rfl, hr.1.2.1 rfl⟩
 

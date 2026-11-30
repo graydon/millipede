@@ -64,14 +64,14 @@ theorem Lay.paramLocs (wp : Nat → Bool) (bp' : Nat) : ∀ (ps : List Ty) (o j 
 
 /-- Each word parameter's argument has its word in its scratch slot, counting from parameter
 number `j`. -/
-def _root_.Millipede.Args.Words {Γ : List Ty} (wp : Nat → Bool) (env : Env Γ) (f : Frame) :
-    {ps : List Ty} → Args Γ ps → Nat → Prop
+def _root_.Millipede.Args.Words {varTypes : List Ty} (wp : Nat → Bool) (env : Env varTypes) (f : Frame) :
+    {ps : List Ty} → Args varTypes ps → Nat → Prop
   | _, .nil, _ => True
   | _, .cons (t := t) a as, j =>
     (wp j = true → WordRel t (a.denote env) (f (REXT + j))) ∧ Args.Words wp env f as (j + 1)
 
-theorem _root_.Millipede.Args.Words.congr {Γ : List Ty} {wp : Nat → Bool} {env : Env Γ}
-    {f f' : Frame} : ∀ {ps : List Ty} {args : Args Γ ps} {j : Nat}, args.Words wp env f j →
+theorem _root_.Millipede.Args.Words.congr {varTypes : List Ty} {wp : Nat → Bool} {env : Env varTypes}
+    {f f' : Frame} : ∀ {ps : List Ty} {args : Args varTypes ps} {j : Nat}, args.Words wp env f j →
       (∀ j', j ≤ j' → f' (REXT + j') = f (REXT + j')) → args.Words wp env f' j
   | _, .nil, _, _, _ => trivial
   | _, .cons _ _, j, h, hf => ⟨fun hw => by rw [hf j (Nat.le_refl _)]; exact h.1 hw,
@@ -81,14 +81,14 @@ theorem _root_.Millipede.Args.Words.congr {Γ : List Ty} {wp : Nat → Bool} {en
 slot `REXT + j` and copies every other argument to its offset in the callee's region at `bp + n`,
 where it is represented. Only `RT`, `RP` and the scratch slots `REXT + j'` for `j' ≥ j` change in
 the frame. -/
-theorem argsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (wp : Nat → Bool) (hl : Lay bp n Γ ρ S W) :
-    ∀ {ps : List Ty} (args : Args Γ ps) (o j : Nat) (f : Frame) (h : Heap),
+theorem argsPass_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} (wp : Nat → Bool) (hl : Lay bp n varTypes locs S W) :
+    ∀ {ps : List Ty} (args : Args varTypes ps) (o j : Nat) (f : Frame) (h : Heap),
       (∀ i, wp (j + i) = true → (ps.getD i .unit).wordTy = true ∧ REXT + j + i < FR) →
-      bp + n + o + ctxSize ps ≤ UInt64.size → f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S →
-      FEnvRel f env ρ S → args.NoHole S → run.span.Covers bp (bp + n + o + ctxSize ps) →
+      bp + n + o + ctxSize ps ≤ UInt64.size → f BP = UInt64.ofNat bp → MEnvRel h bp env locs S →
+      FEnvRel f env locs S → args.NoHole S → run.span.Covers bp (bp + n + o + ctxSize ps) →
       args.NoExt S →
-      Above run.span.lo S → ∃ f' h', Runs run (argsPass wp args ρ (n + o) j) f h f' h' ∧ f' BP = f BP ∧
+      Above run.span.lo S → ∃ f' h', Runs run (argsPass wp args locs (n + o) j) f h f' h' ∧ f' BP = f BP ∧
         (∀ x, x ≠ RT → x ≠ RP → (∀ j', j ≤ j' → x ≠ REXT + j') → f' x = f x) ∧
         (∀ a, a < UInt64.size → ¬ (bp + n + o ≤ a ∧ a < bp + n + o + ctxSize ps) →
           h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
@@ -102,7 +102,7 @@ theorem argsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Boo
     have hl' := hl.length
     -- the head: a word into `REXT + j`, or a copy to its offset
     obtain ⟨f₁, h₁, hr₁, hf₁, hk₁, hm₁, hv₁, hw₁⟩ : ∃ f₁ h₁,
-        Runs run (if wp j then atomWord a ρ (REXT + j) else atomTo a ρ (n + o)) f h f₁ h₁ ∧
+        Runs run (if wp j then atomWord a locs (REXT + j) else atomTo a locs (n + o)) f h f₁ h₁ ∧
         f₁ BP = f BP ∧ (∀ x, x ≠ RT → x ≠ RP → x ≠ REXT + j → f₁ x = f x) ∧
         (∀ a', a' < UInt64.size → ¬ (bp + n + o ≤ a' ∧ a' < bp + n + o + t.size) →
           h₁ (UInt64.ofNat a') = h (UInt64.ofNat a')) ∧
@@ -207,7 +207,7 @@ theorem InW.ownS_ge {bp' x : Nat} : ∀ {ps : List Ty} {offs : List Nat} {W : Li
   | [], _, _, h => (h : False).elim
   | _ :: _, [], _, h => (h : False).elim
 
-theorem HoleAv.none_of {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {S : List SI}
+theorem HoleAv.none_of {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {S : List SI}
     (h : ∀ i, (S.getD i default).hole = none) : HoleAv e S :=
   fun i H hH => by rw [h i] at hH; cases hH
 
@@ -231,8 +231,8 @@ theorem VS.of_none {S : List SI} {P : Nat → Bool} (h : ∀ i, (S.getD i defaul
 /-- The callee's frame represents its word parameters. The word of parameter number `j`, held in
 the caller's scratch slot `REXT + j`, is in the callee's frame slot that `paramLocs` assigns to
 it. -/
-theorem FEnvRel.params {Γ : List Ty} {env : Env Γ} (wp : Nat → Bool) (f G : Frame) :
-    ∀ {ps : List Ty} (args : Args Γ ps) (o j : Nat) {S' : List SI},
+theorem FEnvRel.params {varTypes : List Ty} {env : Env varTypes} (wp : Nat → Bool) (f G : Frame) :
+    ∀ {ps : List Ty} (args : Args varTypes ps) (o j : Nat) {S' : List SI},
       (∀ i, wp (j + i) = true → (ps.getD i .unit).wordTy = true) → args.Words wp env f j →
       (∀ i, i < (paramWords wp ps j).length →
         G (FR + i) = ((paramWords wp ps j).getD i (.imm 0)).eval f) →
@@ -304,8 +304,8 @@ def FrameShape.callee (shape : FrameShape) {ps : List Ty} {r : Ty} (body : Exp [
 the other arguments into the callee's region at the watermark `shape.frameBytes`, and puts the callee's base
 pointer in `RX`. The callee, run in its frame from there in tail mode `tmc`, then has its
 hypotheses. -/
-theorem call_entry {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args Γ ps)
-    {d : Nat} {env : Env Γ} {f : Frame}
+theorem call_entry {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args varTypes ps)
+    {d : Nat} {env : Env varTypes} {f : Frame}
     {h : Heap} {w : World} {tm : Tl} {shape : FrameShape}
     (H : MHyp run (.callB name body args) tm shape d env f h w)
     (tmc : Tl) (hCc : body.Conf tmc = true)
@@ -359,8 +359,8 @@ theorem call_entry {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps 
 then returns the words `ret` to the caller's slots `dst…`. Back in the caller's frame, `BP` and the
 slots from `FR` on are as before the call except for the returned words, and nothing below the
 watermark has changed. Then `c₂` runs. -/
-theorem call_sim {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args Γ ps)
-    (ih : MSoundAt run body) {d : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
+theorem call_sim {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args varTypes ps)
+    (ih : MSoundAt run body) {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {tm : Tl} {shape : FrameShape} (H : MHyp run (.callB name body args) tm shape d env f h w)
     (tmc : Tl) (hCc : body.Conf tmc = true)
     (hOc : tmc.Ok (allW ps) (paramLocs body.wordParam ps 0 0)) (hvc : tmc.vars = [])
@@ -408,7 +408,7 @@ theorem call_sim {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
     (MSim.runs H.notHalted hrun₂ (by rw [hf₂f, hb₁]) (fun _ _ => rfl) hstep))
 
 /-- Whether a term's tails compute into slots does not depend on the slots. -/
-theorem _root_.Millipede.Exp.conf_word {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (k k' : Nat) :
+theorem _root_.Millipede.Exp.conf_word {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (k k' : Nat) :
     e.Conf (.word k) = e.Conf (.word k') := by
   induction e
   all_goals try exact nomatch (‹FMem _ []›)
@@ -417,8 +417,8 @@ theorem _root_.Millipede.Exp.conf_word {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
 /-- The result of a call as the next code sees it, when the program has not halted. The frame
 keeps `BP` and the slots from `FR` on except the `cnt` slots from `dst`, the memory below the
 watermark is unchanged, and `R` holds. The continuation `c₂` then runs. -/
-abbrev CallCont (run : RunSetting) {Γ ps : List Ty} {r : Ty} (body : Exp [] ps r)
-    (args : Args Γ ps) (env : Env Γ) (w : World) (bp n c : Nat) (f : Frame) (h : Heap)
+abbrev CallCont (run : RunSetting) {varTypes ps : List Ty} {r : Ty} (body : Exp [] ps r)
+    (args : Args varTypes ps) (env : Env varTypes) (w : World) (bp n c : Nat) (f : Frame) (h : Heap)
     (k : List Kont) {β : Type} (Q : β → Frame → Heap → Prop) (prot pf : Nat → Prop) (r₂ : Out β)
     (c₂ : Stmt) (dst cnt : Nat) (R : Frame → Heap → Prop) : Prop :=
   ∀ (f₂ : Frame) (m₁ : Heap), f₂ BP = f BP → (∀ x, FR ≤ x → (x < dst ∨ dst + cnt ≤ x) →
@@ -453,8 +453,8 @@ theorem retSlots_eval (f : Frame) (k n : Nat) :
 
 /-- A result returned as words, from the callee's slots from `FR + q` when the callee is lowered in
 `Tl.word`, into the slots from `dst`, which are above `BP` and include no protected slot. -/
-theorem call_ret_word {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
-    (args : Args Γ ps) (ih : MSoundAt run body) {d : Nat} {env : Env Γ} {f : Frame} {h : Heap}
+theorem call_ret_word {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
+    (args : Args varTypes ps) (ih : MSoundAt run body) {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
     {w : World} {tm : Tl}
     {shape : FrameShape} (H : MHyp run (.callB name body args) tm shape d env f h w)
     (hwc : body.Conf (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0))) = true) (dst : Nat)
@@ -491,8 +491,8 @@ theorem call_ret_word {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] 
 
 /-- A result left at the callee's destination, when the callee is lowered in mode `none`, is seen
 by the next code as bytes at `shape.frameBase + shape.frameBytes + ctxSize ps`. -/
-theorem call_ret_mem {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
-    (args : Args Γ ps) (ih : MSoundAt run body) {d : Nat} {env : Env Γ} {f : Frame} {h : Heap}
+theorem call_ret_mem {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
+    (args : Args varTypes ps) (ih : MSoundAt run body) {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
     {w : World} {tm : Tl}
     {shape : FrameShape} (H : MHyp run (.callB name body args) tm shape d env f h w) {β : Type}
     {c₂ : Stmt}
@@ -519,7 +519,7 @@ theorem call_ret_mem {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] p
 callee runs there. A result that the callee computes into its slots is returned as words, into the
 destination slots or through the scratch slots from `REXT`, and any other result is copied from
 the callee's destination. -/
-theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args Γ ps)
+theorem msound_call {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args varTypes ps)
     (ih : MSoundAt run body) : MSoundAt run (.callB name body args) := by
   refine .leafW (fun shape d env k f h w c H => ?_) fun K shape d env k f h w c H => ?_
   all_goals
@@ -597,17 +597,17 @@ theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps
 def InPl (A : Nat) (places : List (Nat × Nat)) (x : Nat) : Prop := ∃ q ∈ places, A + q.1 ≤ x ∧ x < A + q.1 + q.2
 
 /-- Copying an atom to several disjoint offsets inside the destination. -/
-theorem copies_runs {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n d Sz bp : Nat} {env : Env Γ} (hl : Lay bp n Γ ρ S W)
-    (hd : Away bp d Sz Γ ρ S) (hdS : d + Sz ≤ n) (hbn : bp + n ≤ UInt64.size)
+theorem copies_runs {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n d Sz bp : Nat} {env : Env varTypes} (hl : Lay bp n varTypes locs S W)
+    (hd : Away bp d Sz varTypes locs S) (hdS : d + Sz ≤ n) (hbn : bp + n ≤ UInt64.size)
     (hnL : run.span.Covers bp (bp + n))
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hne : ∀ m, a = .var m → (S.getD m.idx default).ext = none) (hab : Above run.span.lo S) :
-    ∀ (os : List Nat) (f : Frame) (h : Heap), f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S →
-      FEnvRel f env ρ S → (∀ o ∈ os, o + t.size ≤ Sz) →
+    ∀ (os : List Nat) (f : Frame) (h : Heap), f BP = UInt64.ofNat bp → MEnvRel h bp env locs S →
+      FEnvRel f env locs S → (∀ o ∈ os, o + t.size ≤ Sz) →
       (os.map fun o => (o, t.size)).Pairwise (fun a b => Disj a.1 a.2 b.1 b.2) →
-      ∃ f' h', Runs run (os.foldr (fun o c => .seq (atomTo a ρ (d + o)) c) .skip) f h f' h' ∧
-        f' BP = f BP ∧ MEnvRel h' bp env ρ S ∧
+      ∃ f' h', Runs run (os.foldr (fun o c => .seq (atomTo a locs (d + o)) c) .skip) f h f' h' ∧
+        f' BP = f BP ∧ MEnvRel h' bp env locs S ∧
         (∀ x, x < UInt64.size → ¬ InPl (bp + d) (os.map fun o => (o, t.size)) x →
           h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
         ∀ o ∈ os, Data.reprBytes (a.denote env) (rd h' (bp + d + o) t.size)
@@ -639,35 +639,35 @@ theorem copies_runs {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S :
         rw [e1, e2]; exact hBr
       · exact hrep o' ho'
 
-theorem argsTo_nil {Γ : List Ty} (ρ : List Loc) (d : Nat) :
-    ∀ {ps : List Ty} (args : Args Γ ps), argsTo args [] ρ d = .skip
+theorem argsTo_nil {varTypes : List Ty} (locs : List Loc) (d : Nat) :
+    ∀ {ps : List Ty} (args : Args varTypes ps), argsTo args [] locs d = .skip
   | _, .nil => rfl
-  | _, .cons _ as => argsTo_nil ρ d as
+  | _, .cons _ as => argsTo_nil locs d as
 
 /-- The arguments that a plan copies, those with offsets, read no variable with an extent. -/
-def _root_.Millipede.Args.NoExtFor {Γ : List Ty} (S : List SI) :
-    {ps : List Ty} → Args Γ ps → List (List Nat) → Prop
+def _root_.Millipede.Args.NoExtFor {varTypes : List Ty} (S : List SI) :
+    {ps : List Ty} → Args varTypes ps → List (List Nat) → Prop
   | _, .cons a as, _ :: oss =>
     (∀ m, a = .var m → (S.getD m.idx default).ext = none) ∧ Args.NoExtFor S as oss
   | _, _, _ => True
 
-theorem _root_.Millipede.Args.NoExt.noExtFor {Γ : List Ty} {S : List SI} :
-    {ps : List Ty} → {as : Args Γ ps} → as.NoExt S → ∀ oss, as.NoExtFor S oss
+theorem _root_.Millipede.Args.NoExt.noExtFor {varTypes : List Ty} {S : List SI} :
+    {ps : List Ty} → {as : Args varTypes ps} → as.NoExt S → ∀ oss, as.NoExtFor S oss
   | _, .nil, _, oss => by cases oss <;> trivial
   | _, .cons _ as, h, [] => trivial
   | _, .cons _ as, h, _ :: oss => ⟨h.1, Args.NoExt.noExtFor (as := as) h.2 oss⟩
 
 /-- Copying constructor arguments to their placements. -/
-theorem argsTo_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
-    {n d Sz bp : Nat} {env : Env Γ}
-    (hl : Lay bp n Γ ρ S W) (hd : Away bp d Sz Γ ρ S) (hdS : d + Sz ≤ n)
+theorem argsTo_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool}
+    {n d Sz bp : Nat} {env : Env varTypes}
+    (hl : Lay bp n varTypes locs S W) (hd : Away bp d Sz varTypes locs S) (hdS : d + Sz ≤ n)
     (hbn : bp + n ≤ UInt64.size) (hnL : run.span.Covers bp (bp + n)) (hab : Above run.span.lo S) :
-    ∀ {ps : List Ty} (args : Args Γ ps) (oss : List (List Nat)) (f : Frame) (h : Heap),
-      f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ S → args.NoHole S →
+    ∀ {ps : List Ty} (args : Args varTypes ps) (oss : List (List Nat)) (f : Frame) (h : Heap),
+      f BP = UInt64.ofNat bp → MEnvRel h bp env locs S → FEnvRel f env locs S → args.NoHole S →
       args.NoExtFor S oss →
       (∀ q ∈ placements ps oss, q.1 + q.2 ≤ Sz) →
       (placements ps oss).Pairwise (fun a b => Disj a.1 a.2 b.1 b.2) →
-      ∃ f' h', Runs run (argsTo args oss ρ d) f h f' h' ∧ f' BP = f BP ∧
+      ∃ f' h', Runs run (argsTo args oss locs d) f h f' h' ∧ f' BP = f BP ∧
         (∀ x, x < UInt64.size → ¬ InPl (bp + d) (placements ps oss) x →
           h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
         ArgsAt oss (args.denote env) (rd h' (bp + d) Sz)
@@ -743,12 +743,12 @@ theorem patchAll_slice : ∀ (bs : List UInt8) (l : List (Nat × List UInt8)),
 
 /-! ## Constructors in a tail mode -/
 
-theorem _root_.Millipede.Mem.ofIdx : ∀ (Γ : List Ty) (i : Nat), i < Γ.length →
-    ∃ (T : Ty) (m : Mem T Γ), m.idx = i
+theorem _root_.Millipede.Mem.ofIdx : ∀ (varTypes : List Ty) (i : Nat), i < varTypes.length →
+    ∃ (T : Ty) (m : Mem T varTypes), m.idx = i
   | [], _, h => by simp at h
   | s :: _, 0, _ => ⟨s, .here, rfl⟩
-  | _ :: Γ, i + 1, h => by
-    obtain ⟨T, m, hm⟩ := Mem.ofIdx Γ i (by simp at h; omega)
+  | _ :: varTypes, i + 1, h => by
+    obtain ⟨T, m, hm⟩ := Mem.ofIdx varTypes i (by simp at h; omega)
     exact ⟨T, .there m, by simp [Mem.idx, hm]⟩
 
 theorem placements_cs : ∀ {ps : List Ty} (cs : List (Nat × Nat × Nat)),
@@ -764,14 +764,14 @@ theorem placements_cs : ∀ {ps : List Ty} (cs : List (Nat × Nat × Nat)),
 
 /-- The in-place arguments of a tail constructor are represented by bytes that agree with each
 variable's location, which is its storage or the word in its frame slot. -/
-theorem argsAt_vars {Γ : List Ty} {env : Env Γ} {h : Heap} {f : Frame} {bp : Nat} {ρ : List Loc}
-    {S : List SI} (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S) :
-    ∀ {ps : List Ty} (rest : Args Γ ps) (cs : List (Nat × Nat × Nat)),
+theorem argsAt_vars {varTypes : List Ty} {env : Env varTypes} {h : Heap} {f : Frame} {bp : Nat} {locs : List Loc}
+    {S : List SI} (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S) :
+    ∀ {ps : List Ty} (rest : Args varTypes ps) (cs : List (Nat × Nat × Nat)),
       rest.areVars (cs.map (·.1)) = true → tySizes ps = cs.map (·.2.2) →
       (∀ c ∈ cs, (S.getD c.1 default).hole = none) →
       ∃ Ls : List ((Nat × Nat × Nat) × List UInt8), Ls.map Prod.fst = cs ∧
         (∀ q ∈ Ls, q.2.length = q.1.2.2 ∧ ∀ bs, slice bs q.1.2.1 q.1.2.2 = q.2 →
-          CompAt bs f h (ρ.getD q.1.1 default) (S.getD q.1.1 default) q.1.2.1 q.1.2.2) ∧
+          CompAt bs f h (locs.getD q.1.1 default) (S.getD q.1.1 default) q.1.2.1 q.1.2.2) ∧
         ∀ bs, (∀ q ∈ Ls, slice bs q.1.2.1 q.1.2.2 = q.2) →
           ArgsAt (cs.map fun c => [c.2.1]) (rest.denote env) bs
   | [], .nil, [], _, _, _ => ⟨[], rfl, fun _ hq => absurd hq List.not_mem_nil, fun _ _ => trivial⟩
@@ -783,9 +783,9 @@ theorem argsAt_vars {Γ : List Ty} {env : Env Γ} {h : Heap} {f : Frame} {bp : N
     have hcs : c.2.2 = t.size := hs.1.symm
     -- the component's bytes: its memory representation, or the word in its slot
     obtain ⟨B, hB, hc⟩ : ∃ B : List UInt8, Data.reprBytes (env.get m) B ∧ ∀ bs,
-        slice bs c.2.1 c.2.2 = B → CompAt bs f h (ρ.getD c.1 default) (S.getD c.1 default) c.2.1 c.2.2 := by
+        slice bs c.2.1 c.2.2 = B → CompAt bs f h (locs.getD c.1 default) (S.getD c.1 default) c.2.1 c.2.2 := by
       rw [← hv.1]
-      cases hk : (ρ.getD m.idx default).slot? with
+      cases hk : (locs.getD m.idx default).slot? with
       | some k =>
         obtain ⟨_, hn, B, hB, hw⟩ := hfe.get m hk
         exact ⟨B, hB, fun bs e => by simp only [CompAt, hk]; rw [e, hn]; exact hw⟩
@@ -821,16 +821,16 @@ theorem argsAt_vars {Γ : List Ty} {env : Env Γ} {h : Heap} {f : Frame} {bp : N
 /-- What `bigVar?` found: a variable in memory whose placement splits the others' into `A` and
 `B`, and which, written at its placement, completes the arguments that `argsTo` writes when its
 offsets are left out. -/
-theorem bigVar?_spec {Γ : List Ty} {ρ : List Loc} :
-    ∀ {ps : List Ty} (args : Args Γ ps) (oss : List (List Nat)) {j o o1 sz : Nat},
-      bigVar? args oss ρ = some (j, o, o1, sz) →
-      ∃ (e : Ty) (m : Mem e Γ), e.size = sz ∧ ρ.getD m.idx default = .own o ∧ sz % 8 = 0 ∧
+theorem bigVar?_spec {varTypes : List Ty} {locs : List Loc} :
+    ∀ {ps : List Ty} (args : Args varTypes ps) (oss : List (List Nat)) {j o o1 sz : Nat},
+      bigVar? args oss locs = some (j, o, o1, sz) →
+      ∃ (e : Ty) (m : Mem e varTypes), e.size = sz ∧ locs.getD m.idx default = .own o ∧ sz % 8 = 0 ∧
         sz < UInt64.size ∧
         (∃ A B, placements ps oss = A ++ (o1, sz) :: B ∧ placements ps (oss.set j []) = A ++ B) ∧
         (∀ S, args.NoHole S → (S.getD m.idx default).hole = none) ∧
         (∀ S, args.NoExtFor S oss →
           (S.getD m.idx default).ext = none ∧ args.NoExtFor S (oss.set j [])) ∧
-        ∀ (env : Env Γ) (bs : List UInt8), ArgsAt (oss.set j []) (args.denote env) bs →
+        ∀ (env : Env varTypes) (bs : List UInt8), ArgsAt (oss.set j []) (args.denote env) bs →
           Data.reprBytes (env.get m) (slice bs o1 sz) → ArgsAt oss (args.denote env) bs
   | _, .nil, _, _, _, _, _, h => by simp [bigVar?] at h
   | _, .cons _ _, [], _, _, _, _, h => by simp [bigVar?] at h
@@ -867,7 +867,7 @@ theorem bigVar?_spec {Γ : List Ty} {ρ : List Loc} :
 /-- The case of a constructor, which copies the arguments to their placements and then writes the
 tag byte. In a tail mode it writes only the first argument, because the others are the in-place
 references. -/
-theorem msound_mk {Γ ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps) :
+theorem msound_mk {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps) :
     MSoundAt run (.mk c args) := by
   refine fun tm shape d env k f h w cl H => ?_
   have hC := H.conf; have hdn := H.dn; have hd := H.away; have hb := H.noWrap; have hbL := H.inSpan; have hab := H.above
@@ -923,7 +923,7 @@ theorem msound_mk {Γ ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps)
             have hv := (H.envRel.get m (by rw [hρ]; rfl)).1.exact (hnhm shape.slotInfo hnh) hnem1 hsn
             rw [hA] at hv
             have hq0 : o1 + e.size ≤ t.size := (hpl (o1, e.size) (by rw [hP]; simp)).1
-            have hd1 : Away shape.frameBase (d + o1) e.size Γ shape.locations shape.slotInfo := hd.sub (by omega) (by omega)
+            have hd1 : Away shape.frameBase (d + o1) e.size varTypes shape.locations shape.slotInfo := hd.sub (by omega) (by omega)
             have hdj := Away.var m hd1 hlen.1 hlen.2
             rw [SI.Out_none hsn] at hdj
             have hdj1 : Disj (d + o1) e.size o e.size := by
@@ -980,7 +980,7 @@ theorem msound_mk {Γ ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps)
       H.lay hd hdn (by omega) (by omega) H.above args c.plan.1 f h H.bpOk H.envRel H.sl.rel hnh
       ((Args.noExt H.vs args fun i h => by
         cases args <;> simpa [Exp.VSafe] using h).noExtFor _) (fun q hq => (hpl q hq).1) hpw
-    have hprot₁ : ∀ x, Prot shape.frameBase shape.frameBytes d t.size Γ shape.slotInfo shape.writable x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x) :=
+    have hprot₁ : ∀ x, Prot shape.frameBase shape.frameBytes d t.size varTypes shape.slotInfo shape.writable x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x) :=
       fun x hx => hout₁ x (by unfold Prot at hx; omega) fun ⟨q, hq, h1, h2⟩ => by
         have := (hpl q hq).1; unfold Prot InR at hx; omega
     cases htg : c.plan.2 with
@@ -1070,8 +1070,8 @@ theorem msound_mk {Γ ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps)
         intro c' hc'
         have hw' := H.tmOk c' hc'
         have hlen := H.lay.length
-        by_cases hlt : c'.1 < Γ.length
-        · obtain ⟨T, m, hm⟩ := Mem.ofIdx Γ c'.1 hlt
+        by_cases hlt : c'.1 < varTypes.length
+        · obtain ⟨T, m, hm⟩ := Mem.ofIdx varTypes c'.1 hlt
           rw [← hm] at hw' ⊢
           exact (H.lay.var m).2.2.1 hw'
         · simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (show shape.slotInfo.length ≤ c'.1 by omega)]
@@ -1184,7 +1184,7 @@ theorem slots_cell_repr {τ : Ty} {n' : Nat} (sv : Slots τ.carrier n') {j : Nat
   rw [hc'] at this
   rw [rd_slice _ _ (n' * τ.size) _ _ hjb]; exact this
 
-theorem conf_k {Γ : List Ty} {t u : Ty} {e : Exp [] Γ t} {k : Exp [] Γ u} {tm : Tl}
+theorem conf_k {varTypes : List Ty} {t u : Ty} {e : Exp [] varTypes t} {k : Exp [] varTypes u} {tm : Tl}
     (hk : ∀ tm', tm' ≠ .none → e.Conf tm' = k.Conf tm')
     (hC : e.Conf tm = true) : k.Conf tm = true := by
   cases tm with
@@ -1193,8 +1193,8 @@ theorem conf_k {Γ : List Ty} {t u : Ty} {e : Exp [] Γ t} {k : Exp [] Γ u} {tm
   | word k => rw [← hk _ (fun h => by cases h)]; exact hC
 
 /-- The case of `s.put i a; k`. -/
-theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.slots t n'))
-    (i : Atom Γ .usize) (a : Atom Γ t) (k : Exp [] Γ u) (hc : p.contig = true)
+theorem msound_put {varTypes : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place varTypes (.slots t n'))
+    (i : Atom varTypes .usize) (a : Atom varTypes t) (k : Exp [] varTypes u) (hc : p.contig = true)
     (ih : MSoundAt run k) :
     MSoundAt run (.put p i a k) := by
   refine fun tm shape d env kk f h w c H => ?_
@@ -1250,7 +1250,7 @@ theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.s
       (hr₁.keep x hx)))).place_set p hns _) (by rw [← hjj] at hsk ⊢; exact hsk)) kk
     (c + (Tick.mem (p.depth + 1) (width t)).cost run.costModel)
   have hlen := H.lay.length
-  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.notHalted
+  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable) H.notHalted
     (MSim.runs H.notHalted hr₁
     (hf₁ BP (by decide) (by decide)) (fun x hx => wr_out (by omega) (by unfold Prot at hx; omega)
       (by unfold Prot at hx; omega))
@@ -1264,8 +1264,8 @@ theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.s
     exact hK
 
 /-- The case of `let x := s.take i; k`. -/
-theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.carrier]
-    (p : Place Γ (.slots t n')) (i : Atom Γ .usize) (k : Exp [] (t :: Γ) u) (hc : p.contig = true)
+theorem msound_take {varTypes : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.carrier]
+    (p : Place varTypes (.slots t n')) (i : Atom varTypes .usize) (k : Exp [] (t :: varTypes) u) (hc : p.contig = true)
     (ih : MSoundAt run k) : MSoundAt run (.take p i k) := by
   refine fun tm shape d env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
@@ -1308,7 +1308,7 @@ theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.car
           (lowerM k tm.up ⟨.slot shape.frameBytes (FR + slotsIn shape.locations) t.slotN :: shape.locations, shape.frameBytes + t.size, d⟩)
       else .seq (copyB (.slot RA) 0 (.slot BP) shape.frameBytes t.size) (lowerM k tm.up ⟨.own shape.frameBytes :: shape.locations, shape.frameBytes + t.size, d⟩),
       kk, f₃, h, w, c + (Tick.mem (p.depth + 1) (width t)).cost run.costModel⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
-      (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable)
       (k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons ((Slots.cell (p.get env) j).getD default)
         (p.set env (Slots.setCell (p.get env) j none))) w) (SProt shape.locations shape.writable) := by
     split
@@ -1333,7 +1333,7 @@ theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.car
           ((hf₄ BP (by decide)).trans hf₃)
           (henvC.above H.lay fun y hy => wr_out (by simp; omega) (by omega) (by simp; omega))
           (hfe₃.keep hr₄.keep) hv hsk H.notHalted) kk _))
-  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.notHalted
+  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable) H.notHalted
     (MSim.runs H.notHalted hr₂ hb₂ (fun _ _ => rfl) (MSim.runs H.notHalted hr₃ hb₃ (fun _ _ => rfl)
       hrest))).of_eq ?_ ?_ ?_ <;>
     simp [Exp.exec, Tick.cost, hjj, Tl.hb_up]

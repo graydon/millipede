@@ -44,19 +44,19 @@ theorem Outcome.and {l₁ l₂ : List Entry} {P Q : Prop} (h₁ : Outcome l₁ l
     · exact .inl hd
     · exact .inr ⟨he, hp, hq⟩
 
-@[simp] theorem Exp.exec_val (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
-    (hb : Hb) (env : Env Γ) (w : World) : (e.exec ω .nil κ .nil hb env w).val = (e.denote ω .nil env w).1 :=
-  (e.exec_sound ω κ hb env w).val
+@[simp] theorem Exp.exec_val (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
+    (hb : Hb) (env : Env varTypes) (w : World) : (e.exec oracle .nil costModel .nil hb env w).val = (e.denote oracle .nil env w).1 :=
+  (e.exec_sound oracle costModel hb env w).val
 
-@[simp] theorem Exp.exec_world (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
-    (hb : Hb) (env : Env Γ) (w : World) : (e.exec ω .nil κ .nil hb env w).world = (e.denote ω .nil env w).2 :=
-  (e.exec_sound ω κ hb env w).world
+@[simp] theorem Exp.exec_world (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
+    (hb : Hb) (env : Env varTypes) (w : World) : (e.exec oracle .nil costModel .nil hb env w).world = (e.denote oracle .nil env w).2 :=
+  (e.exec_sound oracle costModel hb env w).world
 
 theorem lo_of_cap {b ℓ : L} (hb : lo o b) (h : capOk (some b) ℓ = true) : lo o ℓ :=
   lo_of_le h hb
 
 /-- Two runs of the instrumented loop driver, in step, count the same steps. -/
-theorem loop_steps {σ : Type} (R : σ → σ → Prop) (κ : CostModel)
+theorem loop_steps {σ : Type} (R : σ → σ → Prop) (costModel : CostModel)
     (cE₁ cE₂ : UInt64 → σ → World → Out Bool) (bE₁ bE₂ : UInt64 → σ → World → Out σ)
     (cl₁ cl₂ bl₁ bl₂ : UInt64 → σ → World → List Entry)
     (hc : ∀ i a₁ a₂ w₁ w₂, R a₁ a₂ → WAgree o pol w₁ w₂ →
@@ -73,7 +73,7 @@ theorem loop_steps {σ : Type} (R : σ → σ → Prop) (κ : CostModel)
           (fun i a w => ((bE₁ i a w).val, (bE₁ i a w).world)) cl₁ bl₁ n i a₁ w₁)
         (loopLog (fun i a w => ((cE₂ i a w).val, (cE₂ i a w).world))
           (fun i a w => ((bE₂ i a w).val, (bE₂ i a w).world)) cl₂ bl₂ n i a₂ w₂)
-        ((loopExec κ cE₁ bE₁ n i a₁ w₁).steps = (loopExec κ cE₂ bE₂ n i a₂ w₂).steps) := by
+        ((loopExec costModel cE₁ bE₁ n i a₁ w₁).steps = (loopExec costModel cE₂ bE₂ n i a₂ w₂).steps) := by
   intro n
   induction n with
   | zero => intro i a₁ a₂ w₁ w₂ _ _; exact .of _ rfl
@@ -90,9 +90,9 @@ theorem loop_steps {σ : Type} (R : σ → σ → Prop) (κ : CostModel)
 
 /-- Two runs of the instrumented loop driver in step agree with the plain driver on the values
 and worlds. -/
-theorem loopExec_eq {σ : Type} (κ : CostModel) (cE : UInt64 → σ → World → Out Bool)
+theorem loopExec_eq {σ : Type} (costModel : CostModel) (cE : UInt64 → σ → World → Out Bool)
     (bE : UInt64 → σ → World → Out σ) :
-    ∀ n i a w, ((loopExec κ cE bE n i a w).val, (loopExec κ cE bE n i a w).world) =
+    ∀ n i a w, ((loopExec costModel cE bE n i a w).val, (loopExec costModel cE bE n i a w).world) =
       loopDenote (fun i a w => ((cE i a w).val, (cE i a w).world))
         (fun i a w => ((bE i a w).val, (bE i a w).world)) n i a w := by
   intro n
@@ -105,31 +105,31 @@ theorem loopExec_eq {σ : Type} (κ : CostModel) (cE : UInt64 → σ → World �
     · rfl
     · exact ih _ _ _
 
-theorem loopExec_val {σ : Type} (κ : CostModel) (cE : UInt64 → σ → World → Out Bool)
+theorem loopExec_val {σ : Type} (costModel : CostModel) (cE : UInt64 → σ → World → Out Bool)
     (bE : UInt64 → σ → World → Out σ) (n i : Nat) (a : σ) (w : World) :
-    (loopExec κ cE bE n i a w).val =
+    (loopExec costModel cE bE n i a w).val =
       (loopDenote (fun i a w => ((cE i a w).val, (cE i a w).world))
         (fun i a w => ((bE i a w).val, (bE i a w).world)) n i a w).1 :=
-  congrArg Prod.fst (loopExec_eq κ cE bE n i a w)
+  congrArg Prod.fst (loopExec_eq costModel cE bE n i a w)
 
-theorem loopExec_world {σ : Type} (κ : CostModel) (cE : UInt64 → σ → World → Out Bool)
+theorem loopExec_world {σ : Type} (costModel : CostModel) (cE : UInt64 → σ → World → Out Bool)
     (bE : UInt64 → σ → World → Out σ) (n i : Nat) (a : σ) (w : World) :
-    (loopExec κ cE bE n i a w).world =
+    (loopExec costModel cE bE n i a w).world =
       (loopDenote (fun i a w => ((cE i a w).val, (cE i a w).world))
         (fun i a w => ((bE i a w).val, (bE i a w).world)) n i a w).2 :=
-  congrArg Prod.snd (loopExec_eq κ cE bE n i a w)
+  congrArg Prod.snd (loopExec_eq costModel cE bE n i a w)
 
 /-- Constant time at the source. For a term with a flow derivation whose tests and loop conditions are
 labelled at most `b`, and an observer at `o` who sees `b`, two runs from environments and worlds
 that agree for the observer, under oracles that agree for the observer, either receive different
 values from an endorser at the same position of their endorse logs, or count the same steps of
 `Exp.exec`, for every cost model and mode. -/
-theorem Flows.steps {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {b : L}
-    (hob : lo o b) (κ : CostModel) {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ}
-    {e : Exp [] Γ t} {r : RL L t} (h : Flows pol (some b) pc Λ e r) :
-    ∀ (m : Hb) {e₁ e₂ : Env Γ} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
-      Outcome (e.elog pol.endorsers ω₁ e₁ w₁) (e.elog pol.endorsers ω₂ e₂ w₂)
-        ((e.exec ω₁ .nil κ .nil m e₁ w₁).steps = (e.exec ω₂ .nil κ .nil m e₂ w₂).steps) := by
+theorem Flows.steps {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂) {b : L}
+    (hob : lo o b) (costModel : CostModel) {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes}
+    {e : Exp [] varTypes t} {r : RL L t} (h : Flows pol (some b) pc Λ e r) :
+    ∀ (m : Hb) {e₁ e₂ : Env varTypes} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
+      Outcome (e.elog pol.endorsers oracle₁ e₁ w₁) (e.elog pol.endorsers oracle₂ e₂ w₂)
+        ((e.exec oracle₁ .nil costModel .nil m e₁ w₁).steps = (e.exec oracle₂ .nil costModel .nil m e₂ w₂).steps) := by
   induction h with
   | atom | prim | ok | err | mk | mkFields | mkTup | mkPair | read | guard | ext =>
     intro m e₁ e₂ w₁ w₂ _ _; exact .of _ rfl
@@ -225,15 +225,15 @@ theorem Flows.steps {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {b :
       fun st₁ st₂ h i => .cons (RL.Agree.refl _ _) (.cons h.1 (hcw.agree he h.2))
     have hl := lo_of_cap hob hcap
     have hst := loop_steps (o := o) (pol := pol) (RL.Agree o (.pair ra rc))
-      { κ with iter := κ.iter + s.words * κ.word }
-      (fun i st w => c.exec ω₁ .nil κ .nil .copy (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-      (fun i st w => c.exec ω₂ .nil κ .nil .copy (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-      (fun i st w => body.exec ω₁ .nil κ .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-      (fun i st w => body.exec ω₂ .nil κ .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-      (fun i st w => c.elog pol.endorsers ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-      (fun i st w => c.elog pol.endorsers ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-      (fun i st w => body.elog pol.endorsers ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-      (fun i st w => body.elog pol.endorsers ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+      { costModel with iter := costModel.iter + s.words * costModel.word }
+      (fun i st w => c.exec oracle₁ .nil costModel .nil .copy (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+      (fun i st w => c.exec oracle₂ .nil costModel .nil .copy (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+      (fun i st w => body.exec oracle₁ .nil costModel .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+      (fun i st w => body.exec oracle₂ .nil costModel .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+      (fun i st w => c.elog pol.endorsers oracle₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+      (fun i st w => c.elog pol.endorsers oracle₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+      (fun i st w => body.elog pol.endorsers oracle₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+      (fun i st w => body.elog pol.endorsers oracle₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
       (fun i _ _ _ _ hR' hw' => ((ihc .copy (hR _ _ hR' i) hw').and
         (hc.sound hω (hR _ _ hR' i) hw')).mono fun ⟨hs, hv, hw''⟩ =>
           ⟨by simpa using hv hl, hs, by simpa using hw''⟩)

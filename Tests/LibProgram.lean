@@ -22,8 +22,8 @@ namespace Millipede.Tests.LibProgram
 
 open Millipede
 
-abbrev lit (v : UInt64) {Γ : List Ty} : Atom Γ .u64 := .lit v
-abbrev v0 {Γ : List Ty} {t : Ty} : Atom (t :: Γ) t := .var .here
+abbrev lit (v : UInt64) {varTypes : List Ty} : Atom varTypes .u64 := .lit v
+abbrev v0 {varTypes : List Ty} {t : Ty} : Atom (t :: varTypes) t := .var .here
 
 abbrev sig2 : FSig := ⟨[.u64, .u64], .u64, fun _ => True⟩
 abbrev sig1 : FSig := ⟨[.u64], .u64, fun _ => True⟩
@@ -41,28 +41,28 @@ def lib : FLib [] [sig1, sig2] :=
 
 /-- A program whose root starts at 50 and loses 3 in each step. -/
 def prog : LibProgram where
-  Δ := [sig1, sig2]
+  fnSigs := [sig1, sig2]
   lib := lib
   State := .u64
   init := .atom (lit 50)
   step := .let_ (.call .here (.cons v0 .nil)) (.call (.there .here) (.cons v0 (.cons (lit 1) .nil)))
 
 /-- An oracle for the kernel's evaluation. -/
-def ω₀ : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle₀ : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
 
-example : (prog.run ω₀ 4).1 = (38 : UInt64) := rfl
-example : (prog.closed.run ω₀ 4).1 = (38 : UInt64) := rfl
-example (ω : Oracle) (n : Nat) : prog.closed.run ω n = prog.run ω n := prog.closed_run ω n
+example : (prog.run oracle₀ 4).1 = (38 : UInt64) := rfl
+example : (prog.closed.run oracle₀ 4).1 = (38 : UInt64) := rfl
+example (oracle : Oracle) (n : Nat) : prog.closed.run oracle n = prog.run oracle n := prog.closed_run oracle n
 
 /-- The calls by name left in a closed term, which closing removes. -/
-def callsByName : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
+def callsByName : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
   | _, _, .let_ e₁ e₂ => callsByName e₁ + callsByName e₂
   | _, _, .callB _ b _ => callsByName b
   | _, _, .call _ _ => 1
   | _, _, _ => 0
 
 /-- The symbols of the closed step's top-level calls. -/
-def callNames : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → List String
+def callNames : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → List String
   | _, _, .let_ e₁ e₂ => callNames e₁ ++ callNames e₂
   | _, _, .callB n _ _ => [n]
   | _, _, _ => []
@@ -79,12 +79,12 @@ def badClosure : Closure [sig1, sig2] :=
 /-- The step closed under the seeded bug. -/
 def badStep : Exp [] [.u64] .u64 := prog.step.close badClosure
 
-theorem badStep_val : (badStep.denote ω₀ .nil (.cons 50 .nil) World.init).1 = (49 : UInt64) := rfl
+theorem badStep_val : (badStep.denote oracle₀ .nil (.cons 50 .nil) World.init).1 = (49 : UInt64) := rfl
 theorem closedStep_val :
-    (prog.closed.step.denote ω₀ .nil (.cons (50 : UInt64) .nil) World.init).1 = (47 : UInt64) := rfl
+    (prog.closed.step.denote oracle₀ .nil (.cons (50 : UInt64) .nil) World.init).1 = (47 : UInt64) := rfl
 
-example : (badStep.denote ω₀ .nil (.cons 50 .nil) World.init).1 ≠
-    (prog.closed.step.denote ω₀ .nil (.cons (50 : UInt64) .nil) World.init).1 := by
+example : (badStep.denote oracle₀ .nil (.cons 50 .nil) World.init).1 ≠
+    (prog.closed.step.denote oracle₀ .nil (.cons (50 : UInt64) .nil) World.init).1 := by
   rw [badStep_val, closedStep_val]; decide
 
 end Millipede.Tests.LibProgram

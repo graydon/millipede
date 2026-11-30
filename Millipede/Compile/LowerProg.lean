@@ -14,10 +14,10 @@ is `D`, which `lowerProg` reads first, so the root lives in static storage at ad
 that hands its parameter back in place copies nothing, and any other step writes its result to a
 temporary above the root, which is then copied over it.
 
-`Flat.lowerSim p ω κ` says that for every oracle and cost model, the Flat run of `lowerProg p`
+`Flat.lowerSim p oracle costModel` says that for every oracle and cost model, the Flat run of `lowerProg p`
 simulates the reactor-level source semantics with factor 1. After reactor step `j`, matched states
 have the source world and have either halted or reached the reactor loop head with the root's bytes
-at `[D, D + size)` representing `(p.run ω j).1`.
+at `[D, D + size)` representing `(p.run oracle j).1`.
 
 `Flat.lower_sound` packages this for the pipeline under the hypotheses of the memory refinement.
 The program is in the lowered fragment, obeys the block rule and the borrow discipline, has lawful
@@ -73,14 +73,14 @@ simulates the step's `exec` and leaves the root bytes representing its value. Th
 when it hands back its root. Otherwise it runs in tail mode `none` with the temporary
 `[D + size, D + 2·size)` above the root as its destination, and `copyM` copies the result over the
 root. -/
-theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p) (D : UInt64)
+theorem stepCode_sim (p : Program) (oracle : Oracle) (costModel : CostModel) (hH : MemHyp p) (D : UInt64)
     (hmem : D.toNat + p.memBytes < UInt64.size) (v : p.State.carrier) (w : World)
-    (hw : w.halted = false) (hsafe : p.step.safe ω .nil (.cons v .nil) w) (k : List Kont)
+    (hw : w.halted = false) (hsafe : p.step.safe oracle .nil (.cons v .nil) w) (k : List Kont)
     (f : Frame)
     (m : Heap) (c : Nat) (hf : f BP = D) (hv : Data.reprBytes v (rd m D.toNat p.State.size)) :
-    MSim (p.setting κ ω D hmem) ⟨stepCode p, k, f, m, w, c⟩ k
+    MSim (p.setting costModel oracle D hmem) ⟨stepCode p, k, f, m, w, c⟩ k
       (fun v _ h => Data.reprBytes v (rd h D.toNat p.State.size)) (fun _ => False)
-      (p.step.exec ω .nil κ .nil p.stepHb (.cons v .nil) w) := by
+      (p.step.exec oracle .nil costModel .nil p.stepHb (.cons v .nil) w) := by
   have hmb : D.toNat + (p.State.size + max p.init.memNeed (p.stepTmp + p.step.memNeed)) <
     UInt64.size := hmem
   have hms := Nat.le_max_right p.init.memNeed (p.stepTmp + p.step.memNeed)
@@ -100,7 +100,7 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
       ⟨⟨by simp [Loc.off, Loc.size], ⟨rfl, rfl, rfl⟩, fun _ => rfl, fun H e => by cases e⟩,
         trivial, trivial⟩
     -- the step runs in place on the root, with the root as its only variable
-    have hyp : MHyp (p.setting κ ω D hmem) p.step (.whole 0)
+    have hyp : MHyp (p.setting costModel oracle D hmem) p.step (.whole 0)
         ⟨[.own 0], [⟨D.toNat, none, none, none⟩], [true], D.toNat, p.State.size⟩ 0 (.cons v .nil) f m w :=
       { conf := hc, tmOk := rfl, restr := hH.stepRestr, lawful := hH.stepLawful
         frozen := hH.stepFrozen, hole := hhole, lay := hlay, dn := by simp [Tl.dsz]
@@ -108,7 +108,7 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
         size := by dsimp only; omega, bpOk := hfD, envRel := henv, safe := hsafe, notHalted := hw
         room := by dsimp only; simp only [Program.memBytes]; omega, vs := hvs _
         sl := SlotHyp.of_none rfl fun i => by cases i <;> rfl, lo := Nat.le_refl _, above := habove }
-    have hS := hH.stepSound (p.setting κ ω D hmem) (.whole 0)
+    have hS := hH.stepSound (p.setting costModel oracle D hmem) (.whole 0)
       ⟨[.own 0], [⟨D.toNat, none, none, none⟩], [true], D.toNat, p.State.size⟩ 0 (.cons v .nil) k f
       m w c hyp
     simp only [stepCode, hc, ↓reduceIte]
@@ -122,7 +122,7 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
       ⟨⟨by simp [Loc.off, Loc.size], ⟨rfl, rfl, rfl⟩, fun _ => rfl, fun H e => by cases e⟩,
         trivial, trivial⟩
     -- the step writes its result to the temporary above the root
-    have hyp : MHyp (p.setting κ ω D hmem) p.step .none
+    have hyp : MHyp (p.setting costModel oracle D hmem) p.step .none
         ⟨[.own 0], [⟨D.toNat, none, none, none⟩], [true], D.toNat, p.State.size + p.State.size⟩
         p.State.size (.cons v .nil) f m w :=
       { conf := p.step.conf_none, tmOk := trivial, restr := hH.stepRestr
@@ -132,7 +132,7 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
         size := by dsimp only; omega, bpOk := hfD, envRel := henv, safe := hsafe, notHalted := hw
         room := by dsimp only; simp only [Program.memBytes]; omega, vs := hvs _
         sl := SlotHyp.of_none rfl fun i => by cases i <;> rfl, lo := Nat.le_refl _, above := habove }
-    have hS := hH.stepSound (p.setting κ ω D hmem) .none
+    have hS := hH.stepSound (p.setting costModel oracle D hmem) .none
       ⟨[.own 0], [⟨D.toNat, none, none, none⟩], [true], D.toNat, p.State.size + p.State.size⟩
       p.State.size (.cons v .nil) (.seq (copyM p.State.size 0 p.State.size) :: k) f m w c
       hyp
@@ -140,15 +140,15 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
     have := (MSim.seq_intro (k := k) (Q := fun v _ h => Data.reprBytes v (rd h D.toNat p.State.size))
       (prot := fun _ => False) hw (MSim.bind hS (fun _ => rfl) (fun _ h => h.elim)
         (prot₂ := fun _ => False) (pf₂ := fun _ => False) (pf := fun _ => False)
-        (r₂ := ⟨(p.step.exec ω .nil κ .nil .copy (.cons v .nil) w).val,
-          (p.step.exec ω .nil κ .nil .copy (.cons v .nil) w).world, 0⟩) fun f₁ m₁ hf₁ hq _ hw₁ => by
-        obtain ⟨f', hf', hr⟩ := copyB_runs (run := p.setting κ ω D hmem) (.slot BP)
+        (r₂ := ⟨(p.step.exec oracle .nil costModel .nil .copy (.cons v .nil) w).val,
+          (p.step.exec oracle .nil costModel .nil .copy (.cons v .nil) w).world, 0⟩) fun f₁ m₁ hf₁ hq _ hw₁ => by
+        obtain ⟨f', hf', hr⟩ := copyB_runs (run := p.setting costModel oracle D hmem) (.slot BP)
           (.slot BP) (by simp) (by simp) p.State.size p.State.size 0 D.toNat D.toNat f₁ m₁
           (by simp [hf₁, hfD]) (by simp [hf₁, hfD]) (by omega) (by omega) (Or.inr (by omega))
           ⟨Nat.le_add_right _ _, by simp only [Program.memBytes]; omega⟩
           ⟨Nat.le_refl _, by simp only [Program.memBytes]; omega⟩
         refine MSim.done hw₁ hr rfl rfl (by rw [hf' BP (by decide)]) ?_ (fun _ h => h.elim)
-        have hq' : Data.reprBytes (p.step.exec ω .nil κ .nil .copy (.cons v .nil) w).val
+        have hq' : Data.reprBytes (p.step.exec oracle .nil costModel .nil .copy (.cons v .nil) w).val
             (rd m₁ (D.toNat + p.State.size) p.State.size) := by simpa [TQ] using hq
         have hB := rd_wr m₁ D.toNat (rd m₁ (D.toNat + p.State.size) p.State.size) (by simp; omega)
         rw [rd_length] at hB
@@ -156,18 +156,18 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
     exact this.of_eq rfl rfl (by simp)
 
 /-- The matching relation of the memory reactor simulation. -/
-def MReactorRel (p : Program) (D : UInt64) (ω : Oracle) : Nat → State → Prop
+def MReactorRel (p : Program) (D : UInt64) (oracle : Oracle) : Nat → State → Prop
   | 0, t => t = (lowerProg p).init
-  | j + 1, t => t.world = (p.run ω j).2 ∧
+  | j + 1, t => t.world = (p.run oracle j).2 ∧
     (t.world.halted = true ∨
       (t.cur = memLoop p ∧ t.kont = [] ∧ t.frame BP = D ∧
-        Data.reprBytes (p.run ω j).1 (rd t.mem D.toNat p.State.size)))
+        Data.reprBytes (p.run oracle j).1 (rd t.mem D.toNat p.State.size)))
 
-theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p) (D : UInt64)
+theorem mreactor_step (p : Program) (oracle : Oracle) (costModel : CostModel) (hH : MemHyp p) (D : UInt64)
     (hmem : D.toNat + p.memBytes < UInt64.size) (k : Nat) (t : State)
-    (hR : MReactorRel p D ω k t) :
-    ∃ t', ReachL (p.setting κ ω D hmem) (next κ (p.span D hmem).base ω t) t' ∧
-      MReactorRel p D ω (k + 1) t' ∧ t'.clock ≤ t.clock + p.stepSteps ω κ k := by
+    (hR : MReactorRel p D oracle k t) :
+    ∃ t', ReachL (p.setting costModel oracle D hmem) (next costModel (p.span D hmem).base oracle t) t' ∧
+      MReactorRel p D oracle (k + 1) t' ∧ t'.clock ≤ t.clock + p.stepSteps oracle costModel k := by
   have hmb : D.toNat + (p.State.size + max p.init.memNeed (p.stepTmp + p.step.memNeed)) <
     UInt64.size := hmem
   have hmi := Nat.le_max_left p.init.memNeed (p.stepTmp + p.step.memNeed)
@@ -176,28 +176,28 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
     simp only [MReactorRel] at hR
     subst hR
     -- `init` runs with no variables and builds the root at offset `0`
-    have hyp : MHyp (p.setting κ ω D hmem) p.init .none ⟨[], [], [], D.toNat, p.State.size⟩ 0 .nil
+    have hyp : MHyp (p.setting costModel oracle D hmem) p.init .none ⟨[], [], [], D.toNat, p.State.size⟩ 0 .nil
         (Frame.zero.set BP (p.span D hmem).base) (fun _ => 0) World.init :=
       { conf := by simp, tmOk := trivial, restr := hH.initRestr, lawful := hH.initLawful
         frozen := hH.initFrozen, hole := fun i H h => by simp at h, lay := trivial
         dn := by simp [Tl.dsz], away := trivial, size := by dsimp only; omega, bpOk := Frame.set_same ..
-        envRel := trivial, safe := (hH.safe ω).1, notHalted := rfl
+        envRel := trivial, safe := (hH.safe oracle).1, notHalted := rfl
         room := by dsimp only; simp only [Program.memBytes]; omega
         vs := fun i h => absurd (by cases i <;> rfl) h, sl := SlotHyp.of_none rfl fun _ => rfl
         lo := Nat.le_refl _, above := fun _ h => by simp at h }
-    have hS := hH.initSound (p.setting κ ω D hmem) .none ⟨[], [], [], D.toNat, p.State.size⟩ 0 .nil
+    have hS := hH.initSound (p.setting costModel oracle D hmem) .none ⟨[], [], [], D.toNat, p.State.size⟩ 0 .nil
       [.seq (memLoop p)] (Frame.zero.set BP (p.span D hmem).base) (fun _ => 0) World.init 0
       hyp
     rw [Tl.hb_none] at hS
     obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := hS
-    have hwr : (p.init.exec ω .nil κ .nil .copy .nil World.init).world = (p.run ω 0).2 := Exp.exec_world _ _ _ _ _
-    have hcost : (p.init.exec ω .nil κ .nil .copy .nil World.init).steps ≤ p.stepSteps ω κ 0 :=
+    have hwr : (p.init.exec oracle .nil costModel .nil .copy .nil World.init).world = (p.run oracle 0).2 := Exp.exec_world _ _ _ _ _
+    have hcost : (p.init.exec oracle .nil costModel .nil .copy .nil World.init).steps ≤ p.stepSteps oracle costModel 0 :=
       Nat.le_refl _
-    have hr₀ : ReachL (p.setting κ ω D hmem) (next κ (p.span D hmem).base ω (lowerProg p).init)
+    have hr₀ : ReachL (p.setting costModel oracle D hmem) (next costModel (p.span D hmem).base oracle (lowerProg p).init)
         s₁ := by
       rw [next_run rfl]; simp only [lowerProg, Prog.init, exec1]
       exact ReachL.step' rfl (ReachL.step' rfl (ReachL.step' rfl hr₁))
-    cases hh : (p.init.exec ω .nil κ .nil .copy .nil World.init).world.halted with
+    cases hh : (p.init.exec oracle .nil costModel .nil .copy .nil World.init).world.halted with
     | true =>
       refine ⟨s₁, hr₀, ⟨by rw [hw₁, hwr], Or.inl (by rw [hw₁, hh])⟩, ?_⟩
       simp only [Prog.init] at hc₁ ⊢; omega
@@ -207,42 +207,42 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
       obtain ⟨cur, kont, f₁, m₁, w₁, c₁⟩ := s₁
       simp only at hcur hk hcl hf hv hw₁
       subst hcur hk hw₁ hcl
-      refine ⟨⟨memLoop p, [], f₁, m₁, (p.init.exec ω .nil κ .nil .copy .nil World.init).world, 0 +
-          (p.init.exec ω .nil κ .nil .copy .nil World.init).steps⟩,
+      refine ⟨⟨memLoop p, [], f₁, m₁, (p.init.exec oracle .nil costModel .nil .copy .nil World.init).world, 0 +
+          (p.init.exec oracle .nil costModel .nil .copy .nil World.init).steps⟩,
         hr₀.trans (ReachL.step' hh (by simp only [exec1]; exact ReachL.refl _)),
         ⟨hwr, Or.inr ⟨rfl, rfl, by simpa using hf, ?_⟩⟩, ?_⟩
-      · show Data.reprBytes (p.init.denote ω .nil .nil World.init).1 _
-        rw [← Exp.exec_val ω κ]; simpa [TQ] using hv
+      · show Data.reprBytes (p.init.denote oracle .nil .nil World.init).1 _
+        rw [← Exp.exec_val oracle costModel]; simpa [TQ] using hv
       · simp only [Prog.init]; omega
   | succ j =>
     obtain ⟨cur, kont, f, m, w, c⟩ := t
     simp only [MReactorRel] at hR
     obtain ⟨hw, hR⟩ := hR
     subst hw
-    cases hh : (p.run ω j).2.halted with
+    cases hh : (p.run oracle j).2.halted with
     | true =>
-      refine ⟨⟨cur, kont, f, m, (p.run ω j).2, c⟩, by simp [next, hh]; exact ReachL.refl _, ?_,
+      refine ⟨⟨cur, kont, f, m, (p.run oracle j).2, c⟩, by simp [next, hh]; exact ReachL.refl _, ?_,
         Nat.le_add_right _ _⟩
       simp only [MReactorRel]
-      exact ⟨(p.run_halted ω j hh).symm, Or.inl hh⟩
+      exact ⟨(p.run_halted oracle j hh).symm, Or.inl hh⟩
     | false =>
       rcases hR with h' | ⟨hcur, hk, hf, hv⟩
       · rw [hh] at h'; cases h'
       subst hcur hk
-      have hS := stepCode_sim p ω κ hH D hmem (p.run ω j).1 (p.run ω j).2 hh ((hH.safe ω).2 j)
+      have hS := stepCode_sim p oracle costModel hH D hmem (p.run oracle j).1 (p.run oracle j).2 hh ((hH.safe oracle).2 j)
         [.seq (memLoop p)] f m c hf hv
       obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := hS
-      have hwr : (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).world =
-          (p.run ω (j + 1)).2 := Exp.exec_world _ _ _ _ _
-      have hcost : (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).steps ≤
-          p.stepSteps ω κ (j + 1) := Nat.le_refl _
-      have hr₀ : ReachL (p.setting κ ω D hmem) (next κ (p.span D hmem).base ω ⟨memLoop p, [], f, m,
-        (p.run ω j).2, c⟩) s₁ := by
+      have hwr : (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).world =
+          (p.run oracle (j + 1)).2 := Exp.exec_world _ _ _ _ _
+      have hcost : (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).steps ≤
+          p.stepSteps oracle costModel (j + 1) := Nat.le_refl _
+      have hr₀ : ReachL (p.setting costModel oracle D hmem) (next costModel (p.span D hmem).base oracle ⟨memLoop p, [], f, m,
+        (p.run oracle j).2, c⟩) s₁ := by
         have h10 : ((1 : UInt64) = 0) = False := by decide
         rw [next_run hh]; simp only [exec1]
         exact ReachL.step' hh (by
           simp only [exec1, eval_imm, h10, ↓reduceIte]; exact hr₁)
-      cases hh' : (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).world.halted with
+      cases hh' : (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).world.halted with
       | true =>
         refine ⟨s₁, hr₀, ⟨by rw [hw₁, hwr], Or.inl (by rw [hw₁, hh'])⟩, ?_⟩
         simp only at hc₁ ⊢; omega
@@ -253,22 +253,22 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
         simp only at hcur hk hcl hf' hv' hw₁
         subst hcur hk hw₁ hcl
         have hfb : f₁ BP = D := hf'.trans hf
-        refine ⟨⟨memLoop p, [], f₁, m₁, (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).world,
-            c + (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).steps⟩,
+        refine ⟨⟨memLoop p, [], f₁, m₁, (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).world,
+            c + (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).steps⟩,
           hr₀.trans (ReachL.step' hh' (by simp only [exec1]; exact ReachL.refl _)),
           ⟨hwr, Or.inr ⟨rfl, rfl, hfb, ?_⟩⟩, by simp only; omega⟩
-        show Data.reprBytes (p.step.denote ω .nil (.cons (p.run ω j).1 .nil) (p.run ω j).2).1 _
-        rw [← Exp.exec_val ω κ]
+        show Data.reprBytes (p.step.denote oracle .nil (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).1 _
+        rw [← Exp.exec_val oracle costModel]
         exact hv'
 
-/-- `lower` simulates the reactor with factor 1, for every oracle `ω` and cost model `κ`, under the
+/-- `lower` simulates the reactor with factor 1, for every oracle `oracle` and cost model `costModel`, under the
 hypotheses of the memory refinement. -/
-def lowerSim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p) (D : UInt64)
-    (hmem : D.toNat + p.memBytes < UInt64.size) : FwdSim (p.sem ω κ) (Flat.sem κ D) ω where
+def lowerSim (p : Program) (oracle : Oracle) (costModel : CostModel) (hH : MemHyp p) (D : UInt64)
+    (hmem : D.toNat + p.memBytes < UInt64.size) : FwdSim (p.sem oracle costModel) (Flat.sem costModel D) oracle where
   Idx := Unit
   lt _ _ := False
   wf := ⟨fun a => ⟨a, fun _ h => h.elim⟩⟩
-  R _ k t := MReactorRel p D ω k t
+  R _ k t := MReactorRel p D oracle k t
   factor := 1
   events_eq := by
     intro _ k t hR
@@ -278,11 +278,11 @@ def lowerSim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p) (D : U
   step := by
     intro _ k t k' hR hs
     cases hs
-    obtain ⟨t', ⟨n, hn, _⟩, hR', hc⟩ := mreactor_step p ω κ hH D hmem k t hR
+    obtain ⟨t', ⟨n, hn, _⟩, hR', hc⟩ := mreactor_step p oracle costModel hH D hmem k t hR
     rw [Program.span_base] at hn
     refine ⟨(), t', n + 1, ?_, hR', Or.inl (Nat.succ_pos _), ?_⟩
     · rw [run_eq]; exact congrArg some hn
-    · show t'.clock + 1 * p.costPrefix ω κ k ≤ t.clock + 1 * (p.costPrefix ω κ k + p.stepSteps ω κ k)
+    · show t'.clock + 1 * p.costPrefix oracle costModel k ≤ t.clock + 1 * (p.costPrefix oracle costModel k + p.stepSteps oracle costModel k)
       omega
 
 /-- A program that `lower` accepts has its static memory below `2^47` bytes. -/
@@ -304,51 +304,51 @@ program meets the hypotheses of the memory refinement, then for every address `D
 region with room for the program's memory below `2^64`, every oracle and every cost model there is
 a forward simulation with factor 1 from the reactor semantics of `p` to the Flat run of `fp`. -/
 theorem lower_sound (p : Program) (fp : Prog) (h : lower p = .ok fp) (hH : MemHyp p) (D : UInt64)
-    (hD : D.toNat + p.memBytes < UInt64.size) (ω : Oracle) (κ : CostModel) :
-    ∃ sim : FwdSim (p.sem ω κ) (Flat.sem κ D) ω, sim.factor = 1 ∧ ∃ i, sim.R i 0 fp.init := by
+    (hD : D.toNat + p.memBytes < UInt64.size) (oracle : Oracle) (costModel : CostModel) :
+    ∃ sim : FwdSim (p.sem oracle costModel) (Flat.sem costModel D) oracle, sim.factor = 1 ∧ ∃ i, sim.R i 0 fp.init := by
   unfold lower at h
   split at h
   · cases h
-    exact ⟨lowerSim p ω κ hH D hD, rfl, (), rfl⟩
+    exact ⟨lowerSim p oracle costModel hH D hD, rfl, (), rfl⟩
   · cases h
 
 /-- The Flat run of a lowered program has the same trace as the source, for every oracle. -/
 theorem lower_traceEq (p : Program) (fp : Prog) (h : lower p = .ok fp) (hH : MemHyp p)
-    (D : UInt64) (hD : D.toNat + p.memBytes < UInt64.size) (ω : Oracle) (κ : CostModel) :
-    TraceEq ((Flat.sem κ D).traceAt ω fp.init) (p.events ω) := by
-  obtain ⟨sim, _, i, hR⟩ := lower_sound p fp h hH D hD ω κ
-  have h₁ := sim.traceEq (sem_mono κ D) hR (p.sem_neverStuck ω κ ω 0)
+    (D : UInt64) (hD : D.toNat + p.memBytes < UInt64.size) (oracle : Oracle) (costModel : CostModel) :
+    TraceEq ((Flat.sem costModel D).traceAt oracle fp.init) (p.events oracle) := by
+  obtain ⟨sim, _, i, hR⟩ := lower_sound p fp h hH D hD oracle costModel
+  have h₁ := sim.traceEq (sem_mono costModel D) hR (p.sem_neverStuck oracle costModel oracle 0)
   rw [Program.sem_traceAt] at h₁
-  exact h₁.symm.trans (p.traceEq_traceAfter ω)
+  exact h₁.symm.trans (p.traceEq_traceAfter oracle)
 
 /-! ## The lowered program stays in its static memory -/
 
 /-- One transition either keeps the world or leaves the state at `skip`, since only an extern call
 changes the world. -/
-theorem exec1_world_or_skip (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) :
-    (exec1 κ D ω s).world = s.world ∨ (exec1 κ D ω s).cur = .skip := by
+theorem exec1_world_or_skip (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) :
+    (exec1 costModel D oracle s).world = s.world ∨ (exec1 costModel D oracle s).cur = .skip := by
   unfold exec1
   split <;> (try split) <;> simp
 
 /-- A halted state reached from a start that is running or finished is at `skip`. -/
-theorem nextN_halted_skip (κ : CostModel) (D : UInt64) (ω : Oracle) :
+theorem nextN_halted_skip (costModel : CostModel) (D : UInt64) (oracle : Oracle) :
     ∀ (n : Nat) (s : State), (s.world.halted = true → s.cur = .skip) →
-      ((nextN κ D ω n s).world.halted = true → (nextN κ D ω n s).cur = .skip)
+      ((nextN costModel D oracle n s).world.halted = true → (nextN costModel D oracle n s).cur = .skip)
   | 0, _, h => h
   | n + 1, s, h => by
-    refine nextN_halted_skip κ D ω n (next κ D ω s) ?_
+    refine nextN_halted_skip costModel D oracle n (next costModel D oracle s) ?_
     cases hh : s.world.halted with
     | true => simp only [next, hh, ite_true]; exact fun _ => h hh
     | false =>
       rw [next_run hh]
       intro hh'
-      rcases exec1_world_or_skip κ D ω s with e | e
+      rcases exec1_world_or_skip costModel D oracle s with e | e
       · rw [e, hh] at hh'; cases hh'
       · exact e
 
 /-- The state a matched reactor state is in makes no memory access. -/
-theorem MReactorRel.accIn (p : Program) (D : UInt64) (ω : Oracle) (M : Span) :
-    ∀ (j : Nat) (t : State), MReactorRel p D ω j t →
+theorem MReactorRel.accIn (p : Program) (D : UInt64) (oracle : Oracle) (M : Span) :
+    ∀ (j : Nat) (t : State), MReactorRel p D oracle j t →
       (t.world.halted = true → t.cur = .skip) → AccIn M t
   | 0, t, hR, _ => by simp only [MReactorRel] at hR; subst hR; trivial
   | j + 1, t, hR, hsk => by
@@ -361,32 +361,32 @@ theorem MReactorRel.accIn (p : Program) (D : UInt64) (ω : Oracle) (M : Span) :
 in `[D, D + p.memBytes)`, under the hypotheses of the memory refinement. The reactor simulation
 runs through every reachable state, because each reactor step is at least one transition, and its
 runs are bounded. -/
-theorem lowerProg_accIn (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p) (D : UInt64)
+theorem lowerProg_accIn (p : Program) (oracle : Oracle) (costModel : CostModel) (hH : MemHyp p) (D : UInt64)
     (hmem : D.toNat + p.memBytes < UInt64.size) (s : State)
-    (hs : Reach κ D ω (lowerProg p).init s) : AccIn (p.span D hmem) s := by
-  have hsk : ∀ m, (nextN κ D ω m (lowerProg p).init).world.halted = true →
-      (nextN κ D ω m (lowerProg p).init).cur = .skip :=
-    fun m => nextN_halted_skip κ D ω m _ (by intro h; cases h)
-  have key : ∀ j, ∃ N, MReactorRel p D ω j (nextN κ D ω N (lowerProg p).init) ∧ j ≤ N ∧
-      ∀ m, m < N → AccIn (p.span D hmem) (nextN κ D ω m (lowerProg p).init) := by
+    (hs : Reach costModel D oracle (lowerProg p).init s) : AccIn (p.span D hmem) s := by
+  have hsk : ∀ m, (nextN costModel D oracle m (lowerProg p).init).world.halted = true →
+      (nextN costModel D oracle m (lowerProg p).init).cur = .skip :=
+    fun m => nextN_halted_skip costModel D oracle m _ (by intro h; cases h)
+  have key : ∀ j, ∃ N, MReactorRel p D oracle j (nextN costModel D oracle N (lowerProg p).init) ∧ j ≤ N ∧
+      ∀ m, m < N → AccIn (p.span D hmem) (nextN costModel D oracle m (lowerProg p).init) := by
     intro j
     induction j with
     | zero => exact ⟨0, rfl, Nat.le_refl _, fun _ h => absurd h (Nat.not_lt_zero _)⟩
     | succ j ih =>
       obtain ⟨N, hR, hjN, hacc⟩ := ih
-      obtain ⟨t', ⟨n, hn, hacc'⟩, hR', _⟩ := mreactor_step p ω κ hH D hmem j _ hR
+      obtain ⟨t', ⟨n, hn, hacc'⟩, hR', _⟩ := mreactor_step p oracle costModel hH D hmem j _ hR
       rw [Program.span_base] at hn hacc'
-      have e : nextN κ D ω (N + (n + 1)) (lowerProg p).init = t' := by
+      have e : nextN costModel D oracle (N + (n + 1)) (lowerProg p).init = t' := by
         rw [nextN_add]; exact hn
       refine ⟨N + (n + 1), e ▸ hR', by omega, fun m hm => ?_⟩
       rcases Nat.lt_trichotomy m N with h | h | h
       · exact hacc m h
-      · subst h; exact MReactorRel.accIn p D ω _ j _ hR (hsk m)
+      · subst h; exact MReactorRel.accIn p D oracle _ j _ hR (hsk m)
       · have := hacc' (m - N - 1) (by omega)
-        rwa [show nextN κ D ω (m - N - 1) (next κ D ω (nextN κ D ω N (lowerProg p).init)) =
-            nextN κ D ω m (lowerProg p).init by
-          rw [← show nextN κ D ω (m - N - 1 + 1) (nextN κ D ω N (lowerProg p).init) =
-              nextN κ D ω (m - N - 1) (next κ D ω (nextN κ D ω N (lowerProg p).init)) from rfl,
+        rwa [show nextN costModel D oracle (m - N - 1) (next costModel D oracle (nextN costModel D oracle N (lowerProg p).init)) =
+            nextN costModel D oracle m (lowerProg p).init by
+          rw [← show nextN costModel D oracle (m - N - 1 + 1) (nextN costModel D oracle N (lowerProg p).init) =
+              nextN costModel D oracle (m - N - 1) (next costModel D oracle (nextN costModel D oracle N (lowerProg p).init)) from rfl,
 
             ← nextN_add, show N + (m - N - 1 + 1) = m by omega]] at this
   obtain ⟨m, rfl⟩ := hs

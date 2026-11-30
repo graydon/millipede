@@ -68,8 +68,8 @@ example : withX = fun p v => pure { x := v, y := p.y } := rfl
 example : (mkPt2 1 2).run = ⟨2, 1⟩ := rfl
 example : (mkPt3 1).run = ⟨1, 2⟩ := rfl
 example : (ascribed 7).run = 2 := rfl
-example (ω : Oracle) (w : World) (p : Pt) :
-    norm1.exp.denote ω .nil (.cons p .nil) w = ((norm1 p).run, w) := norm1.exp_denote ω w p
+example (oracle : Oracle) (w : World) (p : Pt) :
+    norm1.exp.denote oracle .nil (.cons p .nil) w = ((norm1 p).run, w) := norm1.exp_denote oracle w p
 example : norm1.fn.wf = true := norm1.wf
 
 /-- `let mut` and `p := v` on a field. -/
@@ -134,14 +134,14 @@ example : sumArr = fun a => forIn (upto 4) (0 : UInt64) (fun i acc =>
     pure (ForInStep.yield (acc + vget a (UInt64.ofNat i).toNat default))) := rfl
 example : (sumArr #v[1, 2, 3, 4]).run = 10 := rfl
 /-- `mp def` discharged the obligations, because the loop counter stays below 4. -/
-example (ω : Oracle) (w : World) (a : Vector UInt64 4) :
-    sumArr.exp.safe ω .nil (.cons a .nil) w := sumArr.safe ω w a
+example (oracle : Oracle) (w : World) (a : Vector UInt64 4) :
+    sumArr.exp.safe oracle .nil (.cons a .nil) w := sumArr.safe oracle w a
 
 /-- The obligation of `a[i]` is discharged from the `requires` clause. -/
 mp def getBang (a : Arr UInt64 4) (i : UInt64) requires i < 4 : UInt64 := a[i.toUsize]
 
-example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) (h : i.toNat < 4) :
-    getBang.exp.safe ω .nil (.cons i (.cons a .nil)) w := getBang.safe ω w a i h
+example (oracle : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) (h : i.toNat < 4) :
+    getBang.exp.safe oracle .nil (.cons i (.cons a .nil)) w := getBang.safe oracle w a i h
 /-- A function with `requires` returns its result paired with `()`, the empty tuple of `mut`
 values. -/
 example : (getBang #v[5, 6, 7, 8] 2).run = (7, ()) := rfl
@@ -151,9 +151,9 @@ mp def getChk (a : Arr UInt64 4) (i : usize) : Result Unit UInt64 := a[i]?
 
 example : (getChk #v[5, 6, 7, 8] 2).run = .ok 7 := rfl
 example : (getChk #v[5, 6, 7, 8] 9).run = .error () := rfl
-example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : usize) :
-    Env.wf (Γ := [.usize, ⟨Vector UInt64 4⟩]) (.cons i (.cons a .nil)) →
-    getChk.exp.safeWf ω .nil (.cons i (.cons a .nil)) w := getChk.safe ω w a i
+example (oracle : Oracle) (w : World) (a : Vector UInt64 4) (i : usize) :
+    Env.wf (varTypes := [.usize, ⟨Vector UInt64 4⟩]) (.cons i (.cons a .nil)) →
+    getChk.exp.safeWf oracle .nil (.cons i (.cons a .nil)) w := getChk.safe oracle w a i
 
 /-- An element assignment to an array that the loop carries. -/
 mp def fillArr (a : Arr UInt64 4) (v : UInt64) : Arr UInt64 4 := do
@@ -182,7 +182,8 @@ example : bump = fun p => pure ((), { x := p.x + 1, y := p.y }, ()) := rfl
 example : bump.fnRef.wf [.mut] [false] = true := bump.wf
 
 -- The cost of a function with a `mut` parameter includes building the tuple that returns it.
-/-- info: cost bump ≤ κ.ctor + 2 * κ.let_ + 2 * κ.mem + 2 * κ.place + κ.prim + 2 * κ.word -/
+/-- info: cost bump ≤ costModel.ctor + 2 * costModel.let_ + 2 * costModel.mem + 2 * costModel.place + costModel.prim +
+  2 * costModel.word -/
 #guard_msgs in
 #mp_cost bump
 
@@ -246,8 +247,8 @@ example : (sliceSet #v[1, 2, 3, 4]).run = #v[1, 9, 3, 4] := by decide
 
 /-- The slice's obligations, that it fits in the array and that its cell 0 is full, are
 discharged automatically. -/
-example (ω : Oracle) (w : World) (a0 : Vector UInt64 4) :
-    sliceSet.exp.safe ω .nil (.cons a0 .nil) w := sliceSet.safe ω w a0
+example (oracle : Oracle) (w : World) (a0 : Vector UInt64 4) :
+    sliceSet.exp.safe oracle .nil (.cons a0 .nil) w := sliceSet.safe oracle w a0
 
 /-- Six `&mut` slice borrows in sequence nest six write-backs in the goal, which is still
 discharged automatically. -/
@@ -261,8 +262,8 @@ mp def sliceSet6 (a0 : Arr UInt64 64) : UInt64 := do
   let _ := (do let r := &mut a[1...<61]; r[0] := r[0] +% 1; ())
   a[1]
 
-example (ω : Oracle) (w : World) (a0 : Vector UInt64 64) :
-    sliceSet6.exp.safe ω .nil (.cons a0 .nil) w := sliceSet6.safe ω w a0
+example (oracle : Oracle) (w : World) (a0 : Vector UInt64 64) :
+    sliceSet6.exp.safe oracle .nil (.cons a0 .nil) w := sliceSet6.safe oracle w a0
 
 -- A slice view is never assigned whole, whether it is a borrow or a slice parameter.
 /-- error: a slice view is not assigned whole: a view only gives access to its elements `r[i]` (filling a cell past its length has no storage behind it) -/
@@ -301,10 +302,10 @@ example : sliceSum.req (.cons 3 (.cons (vview #v[1, 2, 3, 4, 5, 6, 7, 8] 2 3) .n
   simp only [sliceSum.req, Env.get_here, Env.get_there]; decide
 example : ¬ sliceSum.req (.cons 4 (.cons (vview #v[1, 2, 3, 4, 5, 6, 7, 8] 2 3) .nil)) := by
   simp only [sliceSum.req, Env.get_here, Env.get_there]; decide
-example (ω : Oracle) (w : World) (s : Slots UInt64 8) (n : UInt64) (h : n.toNat ≤ 8)
+example (oracle : Oracle) (w : World) (s : Slots UInt64 8) (n : UInt64) (h : n.toNat ≤ 8)
     (hf : ∀ k, k < n.toNat → s.isFull k = true) :
-    Env.wf (Γ := [.usize, ⟨Slots UInt64 8⟩]) (.cons n (.cons s .nil)) →
-    sliceSum.exp.safeWf ω .nil (.cons n (.cons s .nil)) w := sliceSum.safe ω w s n ⟨h, hf⟩
+    Env.wf (varTypes := [.usize, ⟨Slots UInt64 8⟩]) (.cons n (.cons s .nil)) →
+    sliceSum.exp.safeWf oracle .nil (.cons n (.cons s .nil)) w := sliceSum.safe oracle w s n ⟨h, hf⟩
 
 /-- Adds `d` to the last element of a `&mut` slice, guarded by `0 < s.len`. -/
 mp def bumpLast (s : &mut [UInt64; 8]) (d : UInt64) : Unit := do
@@ -326,8 +327,8 @@ mp def sliceCaller (x k : UInt64) requires k ≤ 8 : UInt64 := do
 
 example : (sliceCaller 1 8).run.1 = (8 + 7 + 1) + (1 + 3) := by decide
 example : (sliceCaller 1 0).run.1 = (8 + 7) + (1 + 3) := by decide
-example (ω : Oracle) (w : World) (x k : UInt64) (h : k.toNat ≤ 8) :
-    sliceCaller.exp.safeWf ω .nil (.cons k (.cons x .nil)) w := sliceCaller.safe ω w x k h
+example (oracle : Oracle) (w : World) (x k : UInt64) (h : k.toNat ≤ 8) :
+    sliceCaller.exp.safeWf oracle .nil (.cons k (.cons x .nil)) w := sliceCaller.safe oracle w x k h
 
 /-- The pair borrow `(a[i], a[j])` is the place `a.pair i j`, with the obligation `i ≠ j`. -/
 mp def pairBorrow (a0 : Arr UInt64 4) (i j : UInt64)
@@ -337,9 +338,9 @@ mp def pairBorrow (a0 : Arr UInt64 4) (i j : UInt64)
   a
 
 example : (pairBorrow #v[1, 2, 3, 4] 0 3).run.1 = #v[5, 2, 3, 4] := by decide
-example (ω : Oracle) (w : World) (a0 : Vector UInt64 4) (i j : UInt64) (h : i.toNat < 4)
+example (oracle : Oracle) (w : World) (a0 : Vector UInt64 4) (i j : UInt64) (h : i.toNat < 4)
     (h' : j.toNat < 4) (hij : i ≠ j) :
-    pairBorrow.exp.safe ω .nil (.cons j (.cons i (.cons a0 .nil))) w := pairBorrow.safe ω w a0 i j ⟨h, h', hij⟩
+    pairBorrow.exp.safe oracle .nil (.cons j (.cons i (.cons a0 .nil))) w := pairBorrow.safe oracle w a0 i j ⟨h, h', hij⟩
 
 -- Without a guard, `mp def` reports the obligation that `s[1]` is full as open, because it
 -- fails when `s.len ≤ 1`.
@@ -424,8 +425,8 @@ mp def twice (a : Arr UInt64 4) (i : UInt64) requires i < 4 : UInt64 :=
   x +% x
 
 example : (twice #v[5, 6, 7, 8] 1).run = (12, ()) := rfl
-example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) (h : i.toNat < 4) :
-    twice.exp.safeWf ω .nil (.cons i (.cons a .nil)) w := twice.safe ω w a i h
+example (oracle : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) (h : i.toNat < 4) :
+    twice.exp.safeWf oracle .nil (.cons i (.cons a .nil)) w := twice.safe oracle w a i h
 
 /-! ## `Slots` -/
 
@@ -472,7 +473,7 @@ mp program ptProg (root : Pt) init initPt step stepPt
 
 example : ptProg.wf = true := ptProg.wf_eq
 example : ptProg.Safe := ptProg.safe
-example (ω : Oracle) : (ptProg.run ω 3).1 = ⟨3, 10⟩ := rfl
+example (oracle : Oracle) : (ptProg.run oracle 3).1 = ⟨3, 10⟩ := rfl
 
 /-! ## `vcgen` proofs -/
 
@@ -511,8 +512,8 @@ mp def maxArr (a : Arr UInt64 4) : UInt64 := do
   acc
 
 /-- `mp def` discharged the obligations `i < 4` for the counter. -/
-example (ω : Oracle) (w : World) (a : Vector UInt64 4) : maxArr.exp.safe ω .nil (.cons a .nil) w :=
-  maxArr.safe ω w a
+example (oracle : Oracle) (w : World) (a : Vector UInt64 4) : maxArr.exp.safe oracle .nil (.cons a .nil) w :=
+  maxArr.safe oracle w a
 
 theorem maxArr_spec (a : Vector UInt64 4) :
     ⦃True⦄ maxArr a ⦃fun r => ∀ k < 4, vget a k default ≤ r⦄ := by

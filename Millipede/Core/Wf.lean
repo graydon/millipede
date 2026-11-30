@@ -53,7 +53,7 @@ says that the fast checker accepts only terms that it accepts.
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
 /-- A selector in a place path. -/
 inductive Sel where
@@ -88,7 +88,7 @@ structure BS where
   /-- whether the binder's value has been moved out -/
   moved : Bool
   /-- may be written, by assignment or a mutable borrow, in the current block -/
-  wr : Bool
+  writable : Bool
   /-- the loans currently taken of places rooted at the binder -/
   loans : List Loan
   /-- a slice view binder, which is a pointer at the machine -/
@@ -97,7 +97,7 @@ deriving DecidableEq, Repr
 
 /-- A fresh binder. A `shr` binder is never writable. -/
 def BS.fresh (m : Mode) (lin : Bool) : BS :=
-  { mode := m, lin := lin, moved := false, wr := m != .shr, loans := [] }
+  { mode := m, lin := lin, moved := false, writable := m != .shr, loans := [] }
 
 /-- A binder may go out of scope when it is a reference, not linear, or already moved. -/
 def BS.done (b : BS) : Bool := b.mode == .shr || !b.lin || b.moved
@@ -115,7 +115,7 @@ def BS.access (b : BS) (path : List Sel) (a : Acc) : Option BS :=
   else if b.loans.any (fun l => Sel.overlap l.path path && (l.excl || a != .read)) then none
   else match a with
     | .read => some b
-    | .write => if b.wr && b.mode != .shr then some b else none
+    | .write => if b.writable && b.mode != .shr then some b else none
     | .move => if b.mode != .shr && path.isEmpty then some { b with moved := true } else none
 
 /-- Accesses `path` under binder number `k`. -/
@@ -131,7 +131,7 @@ def addLoan : List BS → Nat → Loan → List BS
   | b :: bs, k + 1, l => b :: addLoan bs k l
 
 /-- Makes every binder read-only, on entering a block. -/
-def enterBlock (st : List BS) : List BS := st.map fun b => { b with wr := false }
+def enterBlock (st : List BS) : List BS := st.map fun b => { b with writable := false }
 
 /-- The state after leaving a block or a call, which is `orig` except for which binders were
 moved. -/
@@ -145,27 +145,27 @@ def popDone : List BS → Option (List BS)
   | [] => none
 
 /-- The initial state of a context, in which every binder is owned. -/
-def initCtx (Γ : List Ty) : List BS := Γ.map fun t => BS.fresh .own t.linear
+def initCtx (varTypes : List Ty) : List BS := varTypes.map fun t => BS.fresh .own t.linear
 
 /-- Whether binder number `k` is a slice view binder. -/
 def isView (st : List BS) (k : Nat) : Bool := (st[k]?).any (·.view)
 
 /-- Uses an atom, which moves a linear variable and copies any other. -/
-def Atom.use {Γ : List Ty} {t : Ty} (st : List BS) : Atom Γ t → Option (List BS)
+def Atom.use {varTypes : List Ty} {t : Ty} (st : List BS) : Atom varTypes t → Option (List BS)
   | .var m => ctxAccess st m.idx [] (if t.linear then .move else .read)
   | .lit _ => some st
 
 /-- Uses argument atoms, left to right. -/
-def Args.use {Γ : List Ty} : {ps : List Ty} → List BS → Args Γ ps → Option (List BS)
+def Args.use {varTypes : List Ty} : {ps : List Ty} → List BS → Args varTypes ps → Option (List BS)
   | _, st, .nil => some st
   | _, st, .cons a as => do let st ← a.use st; Args.use st as
 
 
 namespace Place
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-- The root binder of a place. -/
-def root : {t : Ty} → Place Γ t → Nat
+def root : {t : Ty} → Place varTypes t → Nat
   | _, .var m => m.idx
   | _, .field p _ => p.root
   | _, .index (dflt := _) p _ => p.root
@@ -176,7 +176,7 @@ def root : {t : Ty} → Place Γ t → Nat
   | _, .pair2S (dflt := _) m _ _ => m.idx
 
 /-- The selectors from the root, outermost first. -/
-def path : {t : Ty} → Place Γ t → List Sel
+def path : {t : Ty} → Place varTypes t → List Sel
   | _, .var _ => []
   | _, .field p l => p.path ++ [.field l.index]
   | _, .index (dflt := _) p _ => p.path ++ [.dyn]
@@ -187,7 +187,7 @@ def path : {t : Ty} → Place Γ t → List Sel
   | _, .pair2S (dflt := _) _ _ _ => [.dyn]
 
 /-- Reads the index atoms of a place. -/
-def useIdx : {t : Ty} → List BS → Place Γ t → Option (List BS)
+def useIdx : {t : Ty} → List BS → Place varTypes t → Option (List BS)
   | _, st, .var _ => some st
   | _, st, .field p _ => p.useIdx st
   | _, st, .index (dflt := _) p i => do let st ← p.useIdx st; i.use st
@@ -199,14 +199,14 @@ def useIdx : {t : Ty} → List BS → Place Γ t → Option (List BS)
 
 /-- A view place, which is a slice or a view binder itself. Borrowing one or passing it by
 reference makes a view binder, and it is never assigned whole, `put` into or `take`n from. -/
-def wholeView : {t : Ty} → List BS → Place Γ t → Bool
+def wholeView : {t : Ty} → List BS → Place varTypes t → Bool
   | _, st, .var m => isView st m.idx
   | _, _, .range _ _ _ => true
   | _, _, .rangeS _ _ _ => true
   | _, _, _ => false
 
 /-- Accesses a place by reading its index atoms and then accessing its root along its path. -/
-def access {t : Ty} (st : List BS) (p : Place Γ t) (a : Acc) : Option (List BS) := do
+def access {t : Ty} (st : List BS) (p : Place varTypes t) (a : Acc) : Option (List BS) := do
   let st ← p.useIdx st
   ctxAccess st p.root p.path a
 
@@ -215,7 +215,7 @@ end Place
 /-- Uses extern argument atoms and places, where a shared slice reads its array place and a
 mutable slice writes it. The extern reads its input buffers before it writes its output buffers,
 so a call may take overlapping slices and needs no loan. -/
-def EArgs.use {Γ : List Ty} : {ps : List ExtParam} → List BS → EArgs Γ ps → Option (List BS)
+def EArgs.use {varTypes : List Ty} : {ps : List ExtParam} → List BS → EArgs varTypes ps → Option (List BS)
   | _, st, .nil => some st
   | _, st, .word a as => do let st ← a.use st; EArgs.use st as
   | _, st, .bufIn (.const _) as => EArgs.use st as
@@ -227,7 +227,7 @@ def EArgs.use {Γ : List Ty} : {ps : List ExtParam} → List BS → EArgs Γ ps 
 
 /-- The accesses of call arguments, left to right. Each `&` or `&mut` argument stays borrowed for
 the rest of the call, so overlapping arguments are rejected. -/
-def RArgs.use {Γ : List Ty} : {ps os : List Ty} → List BS → RArgs Γ ps os → Option (List BS)
+def RArgs.use {varTypes : List Ty} : {ps os : List Ty} → List BS → RArgs varTypes ps os → Option (List BS)
   | _, _, st, .nil => some st
   | _, _, st, .own a as => do let st ← a.use st; RArgs.use st as
   | _, _, st, .shr p as => do
@@ -239,7 +239,7 @@ def RArgs.use {Γ : List Ty} : {ps os : List Ty} → List BS → RArgs Γ ps os 
 
 /-- The callee's binders for the argument modes. An argument that is a view place in the caller's
 state `st` makes a view binder. -/
-def RArgs.binders {Γ : List Ty} (st : List BS) : {ps os : List Ty} → RArgs Γ ps os → List BS
+def RArgs.binders {varTypes : List Ty} (st : List BS) : {ps os : List Ty} → RArgs varTypes ps os → List BS
   | _, _, .nil => []
   | _, _, .own (t := t) _ as => BS.fresh .own t.linear :: as.binders st
   | _, _, .shr (t := t) p as =>
@@ -249,7 +249,7 @@ def RArgs.binders {Γ : List Ty} (st : List BS) : {ps os : List Ty} → RArgs Γ
 
 /-- A loop writes each of its carried variables. This is a write access to the whole binder, so
 each must be writable in the current block, not a shared reference, not moved and not lent. -/
-def Carry.use {Γ : List Ty} : {ts : List Ty} → List BS → Carry Γ ts → Option (List BS)
+def Carry.use {varTypes : List Ty} : {ts : List Ty} → List BS → Carry varTypes ts → Option (List BS)
   | _, st, .nil => some st
   | _, st, .cons m cs => do let st ← ctxAccess st m.idx [] .write; Carry.use st cs
 
@@ -257,18 +257,18 @@ def Carry.use {Γ : List Ty} : {ts : List Ty} → List BS → Carry Γ ts → Op
 read-only except for the carried ones. -/
 def carryIn (xs : List Nat) : Nat → List BS → List BS
   | _, [] => []
-  | k, b :: bs => { b with wr := b.wr && xs.contains k } :: carryIn xs (k + 1) bs
+  | k, b :: bs => { b with writable := b.writable && xs.contains k } :: carryIn xs (k + 1) bs
 
 /-- What a loop body must leave of the binders that `carryIn` gives it. Nothing is moved except
 the linear carried variables, which the body hands back. -/
 def carryOut (xs : List Nat) : Nat → List BS → List BS
   | _, [] => []
   | k, b :: bs =>
-    { b with wr := b.wr && xs.contains k, moved := b.moved || (xs.contains k && b.lin) } ::
+    { b with writable := b.writable && xs.contains k, moved := b.moved || (xs.contains k && b.lin) } ::
       carryOut xs (k + 1) bs
 
 /-- Reads the places of a guard. -/
-def Guard.use {Γ : List Ty} (st : List BS) : Guard Γ → Option (List BS)
+def Guard.use {varTypes : List Ty} (st : List BS) : Guard varTypes → Option (List BS)
   | .valid p _ => p.access st .read
 
 /-- A function body leaves every parameter `done`. -/
@@ -278,7 +278,7 @@ def checkBody (check : List BS → Option (List BS)) (bs : List BS) : Bool :=
   | none => false
 
 /-- The checker, which returns the state after `e`, or `none` on a violation. -/
-def Exp.check : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List BS → Option (List BS)
+def Exp.check : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → List BS → Option (List BS)
   | _, _, .atom a, st => a.use st
   | _, _, @Exp.let_ _ _ s _ e₁ e₂, st => do
     let s₁ ← e₁.check (enterBlock st)
@@ -363,8 +363,8 @@ def Exp.check : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List BS → Opti
     if !cs.distinct then none
     let st ← init.use st
     let st ← cs.use st
-    let ci := { BS.fresh .own false with wr := false } ::
-      { BS.fresh .own s.linear with wr := false } :: enterBlock st
+    let ci := { BS.fresh .own false with writable := false } ::
+      { BS.fresh .own s.linear with writable := false } :: enterBlock st
     let sc ← c.check ci
     let bi := BS.fresh .own false :: BS.fresh .own s.linear :: carryIn cs.idxs 0 st
     let sb ← body.check bi
@@ -375,14 +375,14 @@ def Exp.check : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List BS → Opti
 
 /-- The checker on a term, with the binders of its context owned and unconstrained at the end.
 Callers and `Fn.wf` constrain them. -/
-def Exp.wf {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) : Bool := (e.check (initCtx Γ)).isSome
+def Exp.wf {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Bool := (e.check (initCtx varTypes)).isSome
 
 /-- A function is well formed when its body passes the checker and consumes each linear
 parameter. -/
-def Fn.wf {ps : List Ty} {r : Ty} (f : Fn Δ ps r) : Bool :=
+def Fn.wf {ps : List Ty} {r : Ty} (f : Fn fnSigs ps r) : Bool :=
   checkBody f.body.check (initCtx ps)
 
-/-- The binders a callee is checked with, for parameter types `ps`, argument modes `ms` and
+/-- The binders a callee is checked with, for parameter types `params`, argument modes `ms` and
 flags `vs` that say which arguments are slice views. -/
 def refBinders : List Ty → List Mode → List Bool → List BS
   | t :: ts, m :: ms, v :: vs => { BS.fresh m t.linear with view := v } :: refBinders ts ms vs
@@ -390,7 +390,7 @@ def refBinders : List Ty → List Mode → List Bool → List BS
 
 /-- A function with reference parameters is well formed for the argument modes `ms` and the
 slice-view flags `vs`, one of each per parameter. -/
-def FnRef.wf {ps os : List Ty} {r : Ty} (f : FnRef Δ ps os r) (ms : List Mode) (vs : List Bool) :
+def FnRef.wf {ps os : List Ty} {r : Ty} (f : FnRef fnSigs ps os r) (ms : List Mode) (vs : List Bool) :
     Bool :=
   checkBody f.body.check (refBinders ps ms vs)
 

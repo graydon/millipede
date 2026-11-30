@@ -254,13 +254,13 @@ def iatBytes : List UInt8 :=
 /-- What the routine relies on in memory: the model code at `k32Base`, executable and fixed, and
 the import address table, in the import section on the page after `mp_win_end`, below `2^47` so
 that its addresses are canonical, holding the model functions' addresses and fixed. -/
-def Sys (σ : String → Option UInt64) (m : Memory) : Prop :=
+def Sys (symTab : String → Option UInt64) (m : Memory) : Prop :=
   (m.CodeAt k32Base k32Page.bytes ∧ Load.Fixed m k32Base k32Page.bytes) ∧
-    ∀ D, σ endSym = some D → (idataAt D).toNat + iatOff + iatBytes.length ≤ 2 ^ 47 ∧
+    ∀ D, symTab endSym = some D → (idataAt D).toNat + iatOff + iatBytes.length ≤ 2 ^ 47 ∧
       Load.Fixed m (idataAt D + UInt64.ofNat iatOff) iatBytes
 
-theorem Sys.frame {σ : String → Option UInt64} {m m' : Memory} (h : Sys σ m)
-    (hF : Memory.Frame m m') : Sys σ m' :=
+theorem Sys.frame {symTab : String → Option UInt64} {m m' : Memory} (h : Sys symTab m)
+    (hF : Memory.Frame m m') : Sys symTab m' :=
   ⟨⟨Load.codeAt_frame h.1.2 h.1.1 hF, h.1.2.frame hF⟩, fun D hD => ⟨(h.2 D hD).1, (h.2 D hD).2.frame hF⟩⟩
 
 /-- The bytes of stack below the deepest frame that a system call of the routine and the model code
@@ -271,8 +271,8 @@ def sysStack : Nat := 8 + 40 + 15 + 80 + 16
 
 /-- An oracle whose result words a Windows function can report through `mp_win_sys`: each is
 a count below `2^63`, or `2^64 - 1` for a failure. -/
-def _root_.Millipede.Oracle.WinResults (ω : Oracle) : Prop :=
-  ∀ h c, (ω.answer h c).result.toNat < 2 ^ 63 ∨ (ω.answer h c).result = 0 - 1
+def _root_.Millipede.Oracle.WinResults (oracle : Oracle) : Prop :=
+  ∀ h c, (oracle.answer h c).result.toNat < 2 ^ 63 ∨ (oracle.answer h c).result = 0 - 1
 
 /-- The Windows platform of the x64 selector, with the routine of settings `rt`: a system call is
 `call mp_win_sys`, the start function and the routine are added after the selected functions, and
@@ -328,14 +328,14 @@ def linkConfig (stackSize : Nat) : Link.Config :=
 
 /-- The Windows frame model, which charges each activation the routine's stack as well, so that a
 stack bound covers a system call made from the deepest frame. -/
-def φ : FrameModel := ⟨fun w => 8 * (w + 2) + sysStack, fun h => by omega⟩
+def frameModel : FrameModel := ⟨fun w => 8 * (w + 2) + sysStack, fun h => by omega⟩
 
 /-- The instructions a system call adds to its block on Windows, the steps of `sysSteps` less the
 `syscall` that the call replaces. -/
 def sysInstrs : Nat := sysSteps - 1
 
 
-/-- The Windows cost model, which is `X64.κ` with `ext` raised by `sysInstrs`. -/
-def κ : CostModel := { X64.κ with ext := X64.κ.ext + sysInstrs }
+/-- The Windows cost model, which is `X64.costModel` with `ext` raised by `sysInstrs`. -/
+def costModel : CostModel := { X64.costModel with ext := X64.costModel.ext + sysInstrs }
 
 end Millipede.X64.Win

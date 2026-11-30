@@ -29,7 +29,7 @@ theorem emit_budget {T : Tgt} {s : Src} {imps : List Sig} {ps : Passes} {exps : 
         (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p).frames
         (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p).retLens
         (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p))
-      (Lin.natAt (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p).retLens) T.κ
+      (Lin.natAt (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p).retLens) T.costModel
       ps.pot.get imps.length ps.p = true ∧
     (s.top.isSome = true → ∃ v,
       ps.pot.get (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p).main 0 = some v ∧
@@ -43,7 +43,7 @@ theorem emit_budget {T : Tgt} {s : Src} {imps : List Sig} {ps : Passes} {exps : 
         (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p).frames
         (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p).retLens
         (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p))
-      (Lin.natAt (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p).retLens) T.κ
+      (Lin.natAt (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p).retLens) T.costModel
       ps.pot.get imps.length ps.p
   · simp only [List.getElem?_toArray] at hb h
     rw [hb] at h
@@ -62,9 +62,9 @@ theorem emit_budget {T : Tgt} {s : Src} {imps : List Sig} {ps : Passes} {exps : 
     cases h
 
 /-- The checks of the functions from number `i` on give the check of each. -/
-theorem codeOk_of_funsOk {ins : Sel.InsCount} {rl : Nat → Nat} {κ : CostModel} {N : Sel.Cert} :
-    ∀ (i : Nat) (fs : List Lin.Fn), Sel.funsOk ins rl κ N i fs = true →
-      ∀ k fn, fs[k]? = some fn → Sel.codeOk ins rl κ N (i + k) fn 0 fn.code = true
+theorem codeOk_of_funsOk {ins : Sel.InsCount} {rl : Nat → Nat} {costModel : CostModel} {N : Sel.Cert} :
+    ∀ (i : Nat) (fs : List Lin.Fn), Sel.funsOk ins rl costModel N i fs = true →
+      ∀ k fn, fs[k]? = some fn → Sel.codeOk ins rl costModel N (i + k) fn 0 fn.code = true
   | _, [], _, _, _, hk => by simp at hk
   | i, fn :: fs, h, k, f, hk => by
     simp only [Sel.funsOk, Bool.and_eq_true] at h
@@ -75,10 +75,10 @@ theorem codeOk_of_funsOk {ins : Sel.InsCount} {rl : Nat → Nat} {κ : CostModel
       exact codeOk_of_funsOk (i + 1) fs h.2 k f (by simpa using hk)
 
 /-- The check of each function from number `i` on gives the check of the functions. -/
-theorem funsOk_of_codeOk {ins : Sel.InsCount} {rl : Nat → Nat} {κ : CostModel} {N : Sel.Cert} :
+theorem funsOk_of_codeOk {ins : Sel.InsCount} {rl : Nat → Nat} {costModel : CostModel} {N : Sel.Cert} :
     ∀ (i : Nat) (fs : List Lin.Fn),
-    (∀ k fn, fs[k]? = some fn → Sel.codeOk ins rl κ N (i + k) fn 0 fn.code = true) →
-    Sel.funsOk ins rl κ N i fs = true
+    (∀ k fn, fs[k]? = some fn → Sel.codeOk ins rl costModel N (i + k) fn 0 fn.code = true) →
+    Sel.funsOk ins rl costModel N i fs = true
   | _, [], _ => rfl
   | i, fn :: fs, h => by
     simp only [Sel.funsOk, Bool.and_eq_true]
@@ -193,7 +193,7 @@ theorem Run.funsOk (R : Run T o srcs outs pss) (Q0 : Lin.Prog) (ins' : Sel.InsCo
       ∀ (n : String) (x : Instr) (pc : Nat), x ∈ fn.code →
       ins' i' pc (fn.renN π n) (x.ren π) =
         T.insFast (some lv) (Sel.ticksOf V) V.frames V.retLens V i pc fn x) :
-    Sel.funsOk ins' (RegAlloc.retLen { Q0 with funs := funsP srcs pss }) T.κ (potG srcs pss) 0
+    Sel.funsOk ins' (RegAlloc.retLen { Q0 with funs := funsP srcs pss }) T.costModel (potG srcs pss) 0
       (funsP srcs pss) = true := by
   refine funsOk_of_codeOk 0 _ fun G f hG => ?_
   rw [Nat.zero_add]
@@ -305,7 +305,7 @@ theorem Run.x64_budget (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     (hmain : Q0.main + 1 = (funsP srcs pss).length) {s : Src} (hlast : srcs.getLast? = some s)
     (ht : s.top.isSome = true) :
     Sel.budgetOk (X64.counts (Compile.x64K o) (Compile.x64C o) o.selX64
-      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) X64.κ { Q0 with funs := funsP srcs pss }
+      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) X64.costModel { Q0 with funs := funsP srcs pss }
       (potG srcs pss) = true := by
   rw [R.live_of Q0 (by omega)]
   simp only [Sel.budgetOk, Bool.and_eq_true]
@@ -324,7 +324,7 @@ theorem Run.a64_budget (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     (hmain : Q0.main + 1 = (funsP srcs pss).length) {s : Src} (hlast : srcs.getLast? = some s)
     (ht : s.top.isSome = true) :
     Sel.budgetOk (RegAlloc.A64Reg.counts (Compile.a64K o) (Compile.a64C o) o.selA64
-      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) A64.κ { Q0 with funs := funsP srcs pss }
+      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) A64.costModel { Q0 with funs := funsP srcs pss }
       (potG srcs pss) = true := by
   have hfar : A64.farProg { Q0 with funs := funsP srcs pss } = false := by
     simp only [A64.farProg, List.any_eq_false, decide_eq_true_eq, Nat.not_lt]

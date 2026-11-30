@@ -27,9 +27,9 @@ namespace Millipede.Flat
 
 /-- The tail mode under a binder at location `l` is well formed when it was well formed outside.
 The binder is writable when it is slot-resident, and then it sits at the next free slot. -/
-theorem Tl.Ok.up {tm : Tl} {W : List Bool} {ρ : List Loc} (b : Bool) (l : Loc)
-    (hb : l.isSlot = true → b = true) (hl : ∀ k, l.base? = some k → k = FR + slotsIn ρ)
-    (ha : l.isAref = false) (h : tm.Ok W ρ) : tm.up.Ok (b :: W) (l :: ρ) := by
+theorem Tl.Ok.up {tm : Tl} {W : List Bool} {locs : List Loc} (b : Bool) (l : Loc)
+    (hb : l.isSlot = true → b = true) (hl : ∀ k, l.base? = some k → k = FR + slotsIn locs)
+    (ha : l.isAref = false) (h : tm.Ok W locs) : tm.up.Ok (b :: W) (l :: locs) := by
   cases tm with
   | none => trivial
   | whole x => exact h
@@ -48,11 +48,11 @@ theorem Tl.Ok.up {tm : Tl} {W : List Bool} {ρ : List Loc} (b : Bool) (l : Loc)
       exact Or.inr ⟨by have := h.2.1; omega, hb hs, ha⟩
     | succ i => simpa using h.2.2 i k' (by simpa using hi)
 
-theorem Tl.Ok.none (W : List Bool) (ρ : List Loc) : Tl.none.Ok W ρ := trivial
+theorem Tl.Ok.none (W : List Bool) (locs : List Loc) : Tl.none.Ok W locs := trivial
 
-theorem TQ.up {tm : Tl} {bp d : Nat} {ρ : List Loc} {S : List SI} {t : Ty} (l : Loc) (si : SI)
+theorem TQ.up {tm : Tl} {bp d : Nat} {locs : List Loc} {S : List SI} {t : Ty} (l : Loc) (si : SI)
     (v : t.carrier) (f : Frame) (h : Heap) :
-    TQ tm.up bp d (l :: ρ) (si :: S) t v f h ↔ TQ tm bp d ρ S t v f h := by
+    TQ tm.up bp d (l :: locs) (si :: S) t v f h ↔ TQ tm bp d locs S t v f h := by
   cases tm with
   | none => exact Iff.rfl
   | whole x => exact Iff.rfl
@@ -65,14 +65,14 @@ theorem TQ.up {tm : Tl} {bp d : Nat} {ρ : List Loc} {S : List SI} {t : Ty} (l :
     · rintro ⟨bs, h1, h2, h3⟩
       exact ⟨bs, h1, h2, fun c ⟨c', hc', e⟩ => by subst e; simpa using h3 c' hc'⟩
 
-@[simp] theorem _root_.Millipede.Exp.conf_none {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : e.Conf .none = true := by
+@[simp] theorem _root_.Millipede.Exp.conf_none {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : e.Conf .none = true := by
   cases e <;> rfl
 
 /-- Protection below `n` implies protection for code that binds a fresh writable variable at
 `n' ≥ n`. -/
-theorem Prot.push {bp n n' d sz : Nat} {Γ : List Ty} {S : List SI} {W : List Bool} (s : Ty)
-    (m : Nat) (hn : n ≤ n') {a : Nat} (ha : Prot bp n d sz Γ S W a) :
-    Prot bp (n' + m) d sz (s :: Γ) (⟨bp + n', none, none, none⟩ :: S) (true :: W) a := by
+theorem Prot.push {bp n n' d sz : Nat} {varTypes : List Ty} {S : List SI} {W : List Bool} (s : Ty)
+    (m : Nat) (hn : n ≤ n') {a : Nat} (ha : Prot bp n d sz varTypes S W a) :
+    Prot bp (n' + m) d sz (s :: varTypes) (⟨bp + n', none, none, none⟩ :: S) (true :: W) a := by
   obtain ⟨h1, h2, h3⟩ := ha
   refine ⟨by omega, h2, ?_⟩
   rintro (⟨_, h5⟩ | h5)
@@ -99,9 +99,9 @@ theorem acc_off {o bp b : Nat} (hL : run.span.Covers bp (bp + o + b))
   rw [eval_slot, hf, ofNat_add_ofNat]; exact acc_ofNat ⟨by omega, hL.2⟩ hU
 
 /-- Loading a reference slot gives the address of its value. -/
-theorem ptr_load {Γ : List Ty} {t : Ty} (m : Mem t Γ) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp o : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
-    (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) (hρ : ρ.getD m.idx default = .ref o)
+theorem ptr_load {varTypes : List Ty} {t : Ty} (m : Mem t varTypes) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp o : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (x : Nat)
+    (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) (hρ : locs.getD m.idx default = .ref o)
     (hf : f BP = UInt64.ofNat bp) (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size)
     (hx : x < FR := by decide) :
     Runs run (.load .w64 x (.slot BP) (UInt64.ofNat o)) f h
@@ -406,19 +406,19 @@ theorem word_u8 {v : UInt8} {w : UInt64} (hw : WordRel .u8 v w) : w = v.toUInt64
   have hB' : B = natBytes 1 v.toNat := hB
   rw [hB', decode_u8]
 
-/-- `atomTo a ρ d` writes bytes representing the atom's value at `bp + d`, and only `RT` and `RP`
+/-- `atomTo a locs d` writes bytes representing the atom's value at `bp + d`, and only `RT` and `RP`
 change in the frame. -/
-theorem atomTo_runs {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
-    (hl : Lay bp n Γ ρ S W) (hd : Away bp d t.size Γ ρ S)
+theorem atomTo_runs {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n d bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
+    (hl : Lay bp n varTypes locs S W) (hd : Away bp d t.size varTypes locs S)
     (hbd : bp + d + t.size ≤ UInt64.size) (hbn : bp + n ≤ UInt64.size)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hdL : run.span.Covers bp (bp + d + t.size))
     (hnL : run.span.Covers bp (bp + n)) (hne : ∀ m, a = .var m → (S.getD m.idx default).ext = none)
     (hab : Above run.span.lo S) :
     ∃ f' B, (∀ x, x ≠ RT → x ≠ RP → f' x = f x) ∧ B.length = t.size ∧
-      Data.reprBytes (a.denote env) B ∧ Runs run (atomTo a ρ d) f h f' (wr h (bp + d) B) := by
+      Data.reprBytes (a.denote env) B ∧ Runs run (atomTo a locs d) f h f' (wr h (bp + d) B) := by
   cases a with
   | var m =>
     have hsing := hl.var m
@@ -479,13 +479,13 @@ theorem atomTo_runs {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S :
 /-- Loading an atom of a one-word scalar type into any slot `x` gives a word holding its value.
 The word is the decoding of the bytes for a variable in memory, the variable's slot for a
 slot-resident one, and the `encode` bytes for a literal. -/
-theorem atomWord_word {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hl : Lay bp n Γ ρ S W) (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
+theorem atomWord_word {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (x : Nat)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hl : Lay bp n varTypes locs S W) (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hts : t.wordTy = true)
     (hab : Above run.span.lo S) :
-    ∃ v, WordRel t (a.denote env) v ∧ Reaches run (atomWord a ρ x) f h (f.set x v) h := by
+    ∃ v, WordRel t (a.denote env) v ∧ Reaches run (atomWord a locs x) f h (f.set x v) h := by
   have hw := Ty.wordTy_size hts
   have hsz : ∀ fs, t.data.shape ≠ .prod fs := by
     unfold Ty.wordTy at hts; intro fs he; rw [he] at hts; cases hts
@@ -556,66 +556,66 @@ theorem atomWord_word {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S
     exact ⟨_, ⟨_, Data.reprBytes_encode v, rfl⟩, Reaches.mov _ _ _ _⟩
 
 /-- `atomWord` into a scratch slot changes only scratch slots. -/
-theorem atomWord_runs {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hl : Lay bp n Γ ρ S W) (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
+theorem atomWord_runs {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (x : Nat)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hl : Lay bp n varTypes locs S W) (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S)
     (hts : t.wordTy = true) (wd : t.carrier → UInt64) (hwd : ∀ v w, WordRel t v w → w = wd v)
     (hx : x < FR) :
-    Runs run (atomWord a ρ x) f h (f.set x (wd (a.denote env))) h := by
+    Runs run (atomWord a locs x) f h (f.set x (wd (a.denote env))) h := by
   obtain ⟨v, hv, hr⟩ := atomWord_word (run := run) a x hf henv hfe hl hnh hnL hnU
     hts hab
   rw [← hwd _ _ hv]
   exact ⟨hr, Frame.set_keep f _ hx⟩
 
 /-- The atom's word: a `U64` atom loads its value. -/
-theorem atomWord_u64 {Γ : List Ty} (a : Atom Γ .u64) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hl : Lay bp n Γ ρ S W)
+theorem atomWord_u64 {varTypes : List Ty} (a : Atom varTypes .u64) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (x : Nat)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hl : Lay bp n varTypes locs S W)
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none) (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) (hx : x < FR := by decide) :
-    Runs run (atomWord a ρ x) f h (f.set x (a.denote env)) h :=
+    Runs run (atomWord a locs x) f h (f.set x (a.denote env)) h :=
   atomWord_runs a x hf henv hfe hl hnh hnL hnU hab rfl id (fun _ _ hw => word_u64 hw) hx
 
 /-- The atom's word: a size atom loads its value. -/
-theorem atomWord_usize {Γ : List Ty} (a : Atom Γ .usize) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hl : Lay bp n Γ ρ S W)
+theorem atomWord_usize {varTypes : List Ty} (a : Atom varTypes .usize) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (x : Nat)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hl : Lay bp n varTypes locs S W)
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none) (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) (hx : x < FR := by decide) :
-    Runs run (atomWord a ρ x) f h (f.set x (a.denote env)) h :=
+    Runs run (atomWord a locs x) f h (f.set x (a.denote env)) h :=
   atomWord_runs a x hf henv hfe hl hnh hnL hnU hab rfl id (fun _ _ hw => word_usize hw) hx
 
 /-- The atom's word: a `Bool` atom loads `1` or `0`. -/
-theorem atomWord_bool {Γ : List Ty} (a : Atom Γ .bool) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hl : Lay bp n Γ ρ S W)
+theorem atomWord_bool {varTypes : List Ty} (a : Atom varTypes .bool) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (x : Nat)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hl : Lay bp n varTypes locs S W)
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none) (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) (hx : x < FR := by decide) :
-    Runs run (atomWord a ρ x) f h (f.set x (bword (a.denote env))) h :=
+    Runs run (atomWord a locs x) f h (f.set x (bword (a.denote env))) h :=
   atomWord_runs a x hf henv hfe hl hnh hnL hnU hab rfl bword (fun _ _ hw => word_bool hw) hx
 
 /-- The atom's word: a `U8` atom loads its byte zero-extended. -/
-theorem atomWord_u8 {Γ : List Ty} (a : Atom Γ .u8) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hl : Lay bp n Γ ρ S W)
+theorem atomWord_u8 {varTypes : List Ty} (a : Atom varTypes .u8) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (x : Nat)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hl : Lay bp n varTypes locs S W)
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none) (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) (hx : x < FR := by decide) :
-    Runs run (atomWord a ρ x) f h (f.set x (a.denote env : UInt8).toUInt64) h :=
+    Runs run (atomWord a locs x) f h (f.set x (a.denote env : UInt8).toUInt64) h :=
   atomWord_runs a x hf henv hfe hl hnh hnL hnU hab rfl (fun v : UInt8 => v.toUInt64)
     (fun _ _ hw => word_u8 hw) hx
 
 theorem rp_lt {x : Nat} (h : FR ≤ x) : RP < x := by simp only [FR, RP] at h ⊢; omega
 
 /-- A slot-resident variable lies wholly below a word destination or starts at or above it. -/
-theorem Tl.Ok.word_ov {Γ : List Ty} {t : Ty} {K : Nat} {W : List Bool} {ρ : List Loc}
-    {env : Env Γ} {f : Frame} (hk : (Tl.word K).Ok W ρ) (hfe : FEnvRel f env ρ S) (m : Mem t Γ)
-    {k : Nat} (h : (ρ.getD m.idx default).slot? = some k) : K ≤ k ∨ k + t.slotN ≤ K := by
+theorem Tl.Ok.word_ov {varTypes : List Ty} {t : Ty} {K : Nat} {W : List Bool} {locs : List Loc}
+    {env : Env varTypes} {f : Frame} (hk : (Tl.word K).Ok W locs) (hfe : FEnvRel f env locs S) (m : Mem t varTypes)
+    {k : Nat} (h : (locs.getD m.idx default).slot? = some k) : K ≤ k ∨ k + t.slotN ≤ K := by
   obtain ⟨_, hn, _⟩ := hfe.get m h
   rcases hk.2.2 m.idx k (Loc.base?_of_slot? h) with h1 | ⟨h1, _⟩
   · right; omega
@@ -623,20 +623,20 @@ theorem Tl.Ok.word_ov {Γ : List Ty} {t : Ty} {K : Nat} {W : List Bool} {ρ : Li
 
 /-- A form of `atomSlots_reach` that needs only the source variable's words instead of the whole
 frame relation, and keeps every slot outside the destination except `RP`. -/
-theorem atomSlots_reach' {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
-    (hts : t.slotTy = true) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
-    (hfe : ∀ m k, a = .var m → (ρ.getD m.idx default).slot? = some k →
-      t.slotTy = true ∧ (ρ.getD m.idx default).nw = t.slotN ∧ WordsRel t (env.get m) f k)
-    (hfa : ∀ m o k, a = .var m → ρ.getD m.idx default = .aref o k →
+theorem atomSlots_reach' {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (x : Nat)
+    (hts : t.slotTy = true) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S)
+    (hfe : ∀ m k, a = .var m → (locs.getD m.idx default).slot? = some k →
+      t.slotTy = true ∧ (locs.getD m.idx default).nw = t.slotN ∧ WordsRel t (env.get m) f k)
+    (hfa : ∀ m o k, a = .var m → locs.getD m.idx default = .aref o k →
       f k = UInt64.ofNat (S.getD m.idx default).A)
-    (hl : Lay bp n Γ ρ S W)
+    (hl : Lay bp n varTypes locs S W)
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hne : ∀ m, a = .var m → (S.getD m.idx default).ext = none)
     (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S)
     (hx : RP < x)
-    (hov : ∀ m k, a = .var m → (ρ.getD m.idx default).slot? = some k → x ≤ k ∨ k + t.slotN ≤ x) :
-    ∃ f', Reaches run (atomSlots a ρ x t.slotN) f h f' h ∧ f' BP = f BP ∧
+    (hov : ∀ m k, a = .var m → (locs.getD m.idx default).slot? = some k → x ≤ k ∨ k + t.slotN ≤ x) :
+    ∃ f', Reaches run (atomSlots a locs x t.slotN) f h f' h ∧ f' BP = f BP ∧
       (∀ y, y ≠ RP → (y < x ∨ x + t.slotN ≤ y) → f' y = f y) ∧ WordsRel t (a.denote env) f' x := by
   cases a with
   | var m =>
@@ -699,16 +699,16 @@ theorem atomSlots_reach' {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
 /-- Loading the words of an atom of a slot-resident type into the slots from `x ≥ FR` makes those
 slots hold its value and leaves every other slot from `FR` on unchanged. A source variable's slots
 must start at or above `x` or lie wholly below it. -/
-theorem atomSlots_reach {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
-    (hts : t.slotTy = true) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ S) (hl : Lay bp n Γ ρ S W)
+theorem atomSlots_reach {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (x : Nat)
+    (hts : t.slotTy = true) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S)
+    (hfe : FEnvRel f env locs S) (hl : Lay bp n varTypes locs S W)
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hne : ∀ m, a = .var m → (S.getD m.idx default).ext = none)
     (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S)
     (hx : RP < x)
-    (hov : ∀ m k, a = .var m → (ρ.getD m.idx default).slot? = some k → x ≤ k ∨ k + t.slotN ≤ x) :
-    ∃ f', Reaches run (atomSlots a ρ x t.slotN) f h f' h ∧ f' BP = f BP ∧
+    (hov : ∀ m k, a = .var m → (locs.getD m.idx default).slot? = some k → x ≤ k ∨ k + t.slotN ≤ x) :
+    ∃ f', Reaches run (atomSlots a locs x t.slotN) f h f' h ∧ f' BP = f BP ∧
       (∀ y, FR ≤ y → (y < x ∨ x + t.slotN ≤ y) → f' y = f y) ∧ WordsRel t (a.denote env) f' x :=
   have ⟨f', hr, hb, hout, hw⟩ := atomSlots_reach' a x hts hf henv (fun m _ _ hk => hfe.get m hk)
     (fun _ _ _ _ hk => (hfe.aref_addr hk).2) hl hnh hne hnL hnU hab hx hov
@@ -717,25 +717,25 @@ theorem atomSlots_reach {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} 
 /-- `atomSlotsS` copies an atom through the scratch slots, for a source that straddles the
 destination. The slots from `x` then hold the atom's value and the other slots from `FR` on are
 unchanged. -/
-theorem atomSlotsS_reach {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
-    (hts : t.slotTy = true) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ S) (hl : Lay bp n Γ ρ S W)
+theorem atomSlotsS_reach {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (x : Nat)
+    (hts : t.slotTy = true) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S)
+    (hfe : FEnvRel f env locs S) (hl : Lay bp n varTypes locs S W)
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hne : ∀ m, a = .var m → (S.getD m.idx default).ext = none)
     (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S)
     (hx : FR ≤ x) :
-    ∃ f', Reaches run (atomSlotsS a ρ x t.slotN) f h f' h ∧ f' BP = f BP ∧
+    ∃ f', Reaches run (atomSlotsS a locs x t.slotN) f h f' h ∧ f' BP = f BP ∧
       (∀ y, FR ≤ y → (y < x ∨ x + t.slotN ≤ y) → f' y = f y) ∧ WordsRel t (a.denote env) f' x := by
   have hcap := Ty.slotN_le hts
   unfold atomSlotsS
-  cases ho : a.slotOf ρ with
+  cases ho : a.slotOf locs with
   | none =>
     simp only
     exact atomSlots_reach a x hts hf henv hfe hl hnh hne hnL hnU hab (rp_lt hx) fun m k e hk => by
       subst e; simp only [Atom.slotOf] at ho; rw [ho] at hk; cases hk
   | some k =>
-    have hk : ∀ m k', a = .var m → (ρ.getD m.idx default).slot? = some k' → k' = k := by
+    have hk : ∀ m k', a = .var m → (locs.getD m.idx default).slot? = some k' → k' = k := by
       intro m k' e hk'; subst e; simp only [Atom.slotOf] at ho; rw [ho] at hk'; cases hk'; rfl
     have hFRk : FR ≤ k := by
       cases a with
@@ -767,20 +767,20 @@ theorem atomSlotsS_reach {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
 
 /-- An atom conforms to tail mode `whole x` only when it is the variable `x`. The proof unfolds
 `Exp.Conf`, because `simp` over its equations is slow. -/
-theorem _root_.Millipede.Exp.conf_atom_whole {Γ : List Ty} {t : Ty} {a : Atom Γ t} {x : Nat}
+theorem _root_.Millipede.Exp.conf_atom_whole {varTypes : List Ty} {t : Ty} {a : Atom varTypes t} {x : Nat}
     (h : (Exp.atom a).Conf (.whole x) = true) : ∃ m, a = .var m ∧ m.idx = x := by
   cases a with
   | var m => exact ⟨m, rfl, beq_iff_eq.mp h⟩
   | lit v => exact absurd h Bool.false_ne_true
 
 /-- A slot-resident binder has a slot-resident type. -/
-theorem _root_.Millipede.Ty.slotTy_of_bind {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t}
+theorem _root_.Millipede.Ty.slotTy_of_bind {varTypes : List Ty} {s t : Ty} {e : Exp [] (s :: varTypes) t}
     (h : e.slotBind = true) : s.slotTy = true := by
   simp only [Exp.slotBind, Bool.and_eq_true] at h; exact h.1.1
 
 /-- An atom is copied to the destination, or in tail mode `whole x` it is the variable `x` itself,
 which is already in place. -/
-theorem msound_atom {Γ : List Ty} {t : Ty} (a : Atom Γ t) : MSoundAt run (.atom a) := by
+theorem msound_atom {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) : MSoundAt run (.atom a) := by
   refine fun tm shape d env k f h w c H => ?_
   have hb := H.size; have hbL := H.room
   have hlo := H.lo; have hab := H.above; have hdn := H.dn; have hd := H.away
@@ -815,7 +815,7 @@ theorem msound_atom {Γ : List Ty} {t : Ty} (a : Atom Γ t) : MSoundAt run (.ato
 
 /-! ## Tail modes of the constructs -/
 
-theorem conf_leaf {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} (hC : e.Conf tm = true)
+theorem conf_leaf {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl} (hC : e.Conf tm = true)
     (hl : ∀ tm', tm' ≠ Tl.none → e.Conf tm' = false) : tm = .none := by
   cases tm with
   | none => rfl
@@ -825,22 +825,22 @@ theorem conf_leaf {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} (hC : e.Co
 /-- A leaf construct that computes a one-word scalar has the refinement property when its lowered
 code simulates `exec` in tail mode `none` and in tail mode `word K`, in which it writes its word
 straight into slot `K`, since it conforms to no other tail mode. -/
-theorem MSoundAt.leafW {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
-    (H : ∀ (shape : FrameShape) (dest : Nat) (env : Env Γ) (k : List Kont)
+theorem MSoundAt.leafW {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
+    (H : ∀ (shape : FrameShape) (dest : Nat) (env : Env varTypes) (k : List Kont)
       (frame : Frame) (heap : Heap) (world : World) (clock : Nat),
       MHyp run e .none shape dest env frame heap world →
       MSim run ⟨lowerM e .none (shape.code dest), k, frame, heap, world,
           clock⟩ k
         (TQ .none shape.frameBase dest shape.locations shape.slotInfo t)
-        (Prot shape.frameBase shape.frameBytes dest t.size Γ shape.slotInfo shape.writable)
+        (Prot shape.frameBase shape.frameBytes dest t.size varTypes shape.slotInfo shape.writable)
         (e.exec run.oracle .nil run.costModel .nil .copy env world) (SProt shape.locations shape.writable))
-    (HW : ∀ (K : Nat) (shape : FrameShape) (dest : Nat) (env : Env Γ)
+    (HW : ∀ (K : Nat) (shape : FrameShape) (dest : Nat) (env : Env varTypes)
       (k : List Kont) (frame : Frame) (heap : Heap) (world : World) (clock : Nat),
       MHyp run e (.word K) shape dest env frame heap world →
       MSim run ⟨lowerM e (.word K) (shape.code dest), k, frame, heap,
           world, clock⟩ k
         (TQ (.word K) shape.frameBase dest shape.locations shape.slotInfo t)
-        (Prot shape.frameBase shape.frameBytes dest 0 Γ shape.slotInfo shape.writable)
+        (Prot shape.frameBase shape.frameBytes dest 0 varTypes shape.slotInfo shape.writable)
         (e.exec run.oracle .nil run.costModel .nil .copy env world) (SProt shape.locations shape.writable))
     (hleaf : ∀ x f0 cs, e.Conf (.whole x) = false ∧ e.Conf (.split f0 cs) = false := by
       intro x f0 cs; exact ⟨rfl, rfl⟩) : MSoundAt run e :=
@@ -853,14 +853,14 @@ theorem MSoundAt.leafW {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
 
 /-- A leaf construct, which conforms only to tail mode `none`, has the refinement property when its
 lowered code simulates `exec` in that mode. -/
-theorem MSoundAt.leaf {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
-    (H : ∀ (shape : FrameShape) (dest : Nat) (env : Env Γ) (k : List Kont)
+theorem MSoundAt.leaf {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
+    (H : ∀ (shape : FrameShape) (dest : Nat) (env : Env varTypes) (k : List Kont)
       (frame : Frame) (heap : Heap) (world : World) (clock : Nat),
       MHyp run e .none shape dest env frame heap world →
       MSim run ⟨lowerM e .none (shape.code dest), k, frame, heap, world,
           clock⟩ k
         (TQ .none shape.frameBase dest shape.locations shape.slotInfo t)
-        (Prot shape.frameBase shape.frameBytes dest t.size Γ shape.slotInfo shape.writable)
+        (Prot shape.frameBase shape.frameBytes dest t.size varTypes shape.slotInfo shape.writable)
         (e.exec run.oracle .nil run.costModel .nil .copy env world) (SProt shape.locations shape.writable))
     (hleaf : ∀ tm', tm' ≠ Tl.none → e.Conf tm' = false := by
       intro tm' h'; cases tm' <;> first | rfl | exact absurd rfl h') : MSoundAt run e :=
@@ -887,13 +887,13 @@ def FrameShape.pushSlot (shape : FrameShape) (s : Ty) (offset : Nat) : FrameShap
     frameBytes := offset + s.size }
 
 section
-variable {Γ : List Ty} {u : Ty} {e₀ : Exp [] Γ u} {tm : Tl} {shape : FrameShape}
-  {dest : Nat} {env : Env Γ} {frame₀ : Frame} {heap₀ : Heap} {world : World}
+variable {varTypes : List Ty} {u : Ty} {e₀ : Exp [] varTypes u} {tm : Tl} {shape : FrameShape}
+  {dest : Nat} {env : Env varTypes} {frame₀ : Frame} {heap₀ : Heap} {world : World}
 
 /-- The hypotheses pass from `e₀` to a continuation `k` in the same context, with environment
 `env'`, frame slots `frame` and memory `heap`. -/
-theorem MHyp.cont (H : MHyp run e₀ tm shape dest env frame₀ heap₀ world) {k : Exp [] Γ u}
-    (A : SubOk e₀ k tm shape.writable) {env' : Env Γ} {frame : Frame} {heap : Heap}
+theorem MHyp.cont (H : MHyp run e₀ tm shape dest env frame₀ heap₀ world) {k : Exp [] varTypes u}
+    (A : SubOk e₀ k tm shape.writable) {env' : Env varTypes} {frame : Frame} {heap : Heap}
     (basePtr : frame BP = UInt64.ofNat shape.frameBase)
     (heapRep : MEnvRel heap shape.frameBase env' shape.locations shape.slotInfo)
     (frameRep : FEnvRel frame env' shape.locations shape.slotInfo)
@@ -907,7 +907,7 @@ theorem MHyp.cont (H : MHyp run e₀ tm shape dest env frame₀ heap₀ world) {
 /-- The hypotheses pass from `e₀` to a term `k` under one more binder, a fresh writable variable
 at offset `offset ≥ shape.frameBytes` holding `v`, in the frame `shape.pushOwn s offset`. -/
 theorem MHyp.push (H : MHyp run e₀ tm shape dest env frame₀ heap₀ world) {s : Ty}
-    {k : Exp [] (s :: Γ) u} (A : ArmOk e₀ k tm shape.writable) {offset : Nat} {env' : Env Γ}
+    {k : Exp [] (s :: varTypes) u} (A : ArmOk e₀ k tm shape.writable) {offset : Nat} {env' : Env varTypes}
     {frame : Frame} {heap : Heap} {world' : World} (v : s.carrier)
     (above : shape.frameBytes ≤ offset)
     (noWrap : shape.frameBase + offset + s.size + k.memNeed ≤ UInt64.size)
@@ -937,7 +937,7 @@ theorem MHyp.push (H : MHyp run e₀ tm shape dest env frame₀ heap₀ world) {
 `shape.pushSlot s offset`: its value `v` is in the frame slots from `FR + slotsIn
 shape.locations`, and its bytes are reserved at offset `offset ≥ shape.frameBytes`. -/
 theorem MHyp.pushSlot (H : MHyp run e₀ tm shape dest env frame₀ heap₀ world) {s : Ty}
-    {k : Exp [] (s :: Γ) u} (A : ArmOk e₀ k tm shape.writable) {offset : Nat} {env' : Env Γ}
+    {k : Exp [] (s :: varTypes) u} (A : ArmOk e₀ k tm shape.writable) {offset : Nat} {env' : Env varTypes}
     {frame : Frame} {heap : Heap} {world' : World} (v : s.carrier)
     (above : shape.frameBytes ≤ offset)
     (noWrap : shape.frameBase + offset + s.size + k.memNeed ≤ UInt64.size)
@@ -968,45 +968,45 @@ theorem MHyp.pushSlot (H : MHyp run e₀ tm shape dest env frame₀ heap₀ worl
 end
 
 section
-variable {Γ : List Ty} {u : Ty} {e₀ : Exp [] Γ u} {tm : Tl} {W : List Bool}
-  {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
+variable {varTypes : List Ty} {u : Ty} {e₀ : Exp [] varTypes u} {tm : Tl} {W : List Bool}
+  {locs : List Loc} {S : List SI} {n d bp : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
 
 /-- A simulation under one more binder, as set up by `MHyp.push` or `MHyp.pushSlot`, is a
 simulation for the enclosing term. -/
 theorem MSim.unpush {s : State} {k : List Kont} {r : Out u.carrier} {s' : Ty}
     {n' : Nat} {l : Loc} (hnn : n ≤ n')
-    (h : MSim run s k (TQ tm.up bp d (l :: ρ) (⟨bp + n', none, none, none⟩ :: S) u)
-      (Prot bp (n' + s'.size) d (tm.up.dsz u) (s' :: Γ) (⟨bp + n', none, none, none⟩ :: S) (true :: W)) r
-      (SProt (l :: ρ) (true :: W))) :
-    MSim run s k (TQ tm bp d ρ S u) (Prot bp n d (tm.dsz u) Γ S W) r (SProt ρ W) :=
+    (h : MSim run s k (TQ tm.up bp d (l :: locs) (⟨bp + n', none, none, none⟩ :: S) u)
+      (Prot bp (n' + s'.size) d (tm.up.dsz u) (s' :: varTypes) (⟨bp + n', none, none, none⟩ :: S) (true :: W)) r
+      (SProt (l :: locs) (true :: W))) :
+    MSim run s k (TQ tm bp d locs S u) (Prot bp n d (tm.dsz u) varTypes S W) r (SProt locs W) :=
   (h.post fun _ _ hq _ => (TQ.up _ _ _ _ _).mp hq).weaken (fun a ha => by
     rw [Tl.up_dsz]; exact Prot.push s' _ hnn ha) fun x hx => hx.push l true
 
 end
 
-theorem conf_let {Γ : List Ty} {s t : Ty} {e₁ : Exp [] Γ s} {e₂ : Exp [] (s :: Γ) t} {tm : Tl}
+theorem conf_let {varTypes : List Ty} {s t : Ty} {e₁ : Exp [] varTypes s} {e₂ : Exp [] (s :: varTypes) t} {tm : Tl}
     (h : (Exp.let_ e₁ e₂).Conf tm = true) : e₂.Conf tm.up = true := by
   cases tm with
   | none => exact e₂.conf_none
   | _ => exact h
 
-theorem conf_ite {Γ : List Ty} {t : Ty} {c : Atom Γ .bool} {e₁ e₂ : Exp [] Γ t} {tm : Tl}
+theorem conf_ite {varTypes : List Ty} {t : Ty} {c : Atom varTypes .bool} {e₁ e₂ : Exp [] varTypes t} {tm : Tl}
     (h : (Exp.ite c e₁ e₂).Conf tm = true) : e₁.Conf tm = true ∧ e₂.Conf tm = true := by
   cases tm with
   | none => exact ⟨e₁.conf_none, e₂.conf_none⟩
   | _ => exact Bool.and_eq_true_iff.mp h
 
-theorem conf_match {Γ : List Ty} {ε α t : Ty} {s : Atom Γ (.result ε α)} {eE : Exp [] (ε :: Γ) t}
-    {eO : Exp [] (α :: Γ) t} {tm : Tl} (h : (Exp.match_ s eE eO).Conf tm = true) :
+theorem conf_match {varTypes : List Ty} {ε α t : Ty} {s : Atom varTypes (.result ε α)} {eE : Exp [] (ε :: varTypes) t}
+    {eO : Exp [] (α :: varTypes) t} {tm : Tl} (h : (Exp.match_ s eE eO).Conf tm = true) :
     eE.Conf tm.up = true ∧ eO.Conf tm.up = true := by
   cases tm with
   | none => exact ⟨eE.conf_none, eO.conf_none⟩
   | _ => exact Bool.and_eq_true_iff.mp h
 
 section
-variable {Γ : List Ty} {ε α t : Ty} {s : Atom Γ (.result ε α)} {eE : Exp [] (ε :: Γ) t}
-  {eO : Exp [] (α :: Γ) t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI}
-  {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
+variable {varTypes : List Ty} {ε α t : Ty} {s : Atom varTypes (.result ε α)} {eE : Exp [] (ε :: varTypes) t}
+  {eO : Exp [] (α :: varTypes) t} {tm : Tl} {W : List Bool} {locs : List Loc} {S : List SI}
+  {n d bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
 
 theorem MHyp.matchE {shape : FrameShape} (H : MHyp run (.match_ s eE eO) tm shape d env f h w) :
     ArmOk (.match_ s eE eO) eE tm shape.writable :=
@@ -1022,8 +1022,8 @@ end
 
 /-- The hypotheses pass to the branch that an `if` takes, in a frame that keeps `BP` and the slots
 from `FR` on. -/
-theorem MHyp.ite {Γ : List Ty} {t : Ty} {cnd : Atom Γ .bool} {e₁ e₂ : Exp [] Γ t} {tm : Tl}
-    {shape : FrameShape} {dest : Nat} {env : Env Γ} {frame frame' : Frame}
+theorem MHyp.ite {varTypes : List Ty} {t : Ty} {cnd : Atom varTypes .bool} {e₁ e₂ : Exp [] varTypes t} {tm : Tl}
+    {shape : FrameShape} {dest : Nat} {env : Env varTypes} {frame frame' : Frame}
     {heap : Heap} {world : World}
     (H : MHyp run (.ite cnd e₁ e₂) tm shape dest env frame heap world)
     (basePtr : frame' BP = UInt64.ofNat shape.frameBase) (keep : ∀ x, FR ≤ x → frame' x = frame x) :
@@ -1039,7 +1039,7 @@ theorem MHyp.ite {Γ : List Ty} {t : Ty} {cnd : Atom Γ .bool} {e₁ e₂ : Exp 
         avoids := fun _ _ h => h.2.1 } basePtr H.envRel (H.sl.rel.keep keep) (hs.1 hc)
 
 /-- An `if` loads its condition into `RT` and then runs the branch it selects. -/
-theorem msound_ite {Γ : List Ty} {t : Ty} (cnd : Atom Γ .bool) (e₁ e₂ : Exp [] Γ t)
+theorem msound_ite {varTypes : List Ty} {t : Ty} (cnd : Atom varTypes .bool) (e₁ e₂ : Exp [] varTypes t)
     (ih₁ : MSoundAt run e₁) (ih₂ : MSoundAt run e₂) : MSoundAt run (.ite cnd e₁ e₂) := by
   refine fun tm shape d env k f h w c H => ?_
   have hr := atomWord_bool (run := run) cnd RT H.bpOk H.envRel H.sl.rel H.lay
@@ -1081,23 +1081,23 @@ theorem bword_ne (P : Prop) [Decidable P] : (if P then (0 : UInt64) else 1) = bw
   by_cases h : P <;> simp [h, bword]
 
 /-- The arguments of a term read no variable with a hole. -/
-def _root_.Millipede.Args.NoHole {Γ : List Ty} (S : List SI) : {ps : List Ty} → Args Γ ps → Prop
+def _root_.Millipede.Args.NoHole {varTypes : List Ty} (S : List SI) : {ps : List Ty} → Args varTypes ps → Prop
   | _, .nil => True
   | _, .cons a as => (∀ m, a = .var m → (S.getD m.idx default).hole = none) ∧ Args.NoHole S as
 
-theorem _root_.Millipede.Args.noHole {Γ : List Ty} {S : List SI} : {ps : List Ty} → (as : Args Γ ps) →
+theorem _root_.Millipede.Args.noHole {varTypes : List Ty} {S : List SI} : {ps : List Ty} → (as : Args varTypes ps) →
     (∀ i H, (S.getD i default).hole = some H → as.Avoids i ⟨true, H.path⟩) → as.NoHole S
   | _, .nil, _ => trivial
   | _, .cons a as, h => ⟨a.noHole fun i H h' => (h i H h').1,
       Args.noHole as fun i H h' => (h i H h').2⟩
 
 /-- The arguments of a term read no variable with an extent, that is, no slice view. -/
-def _root_.Millipede.Args.NoExt {Γ : List Ty} (S : List SI) : {ps : List Ty} → Args Γ ps → Prop
+def _root_.Millipede.Args.NoExt {varTypes : List Ty} (S : List SI) : {ps : List Ty} → Args varTypes ps → Prop
   | _, .nil => True
   | _, .cons a as => (∀ m, a = .var m → (S.getD m.idx default).ext = none) ∧ Args.NoExt S as
 
-theorem _root_.Millipede.Args.noExt {Γ : List Ty} {S : List SI} {P : Nat → Bool} (hV : VS S P) :
-    {ps : List Ty} → (as : Args Γ ps) → (∀ i, P i = true → as.mentions i = false) → as.NoExt S
+theorem _root_.Millipede.Args.noExt {varTypes : List Ty} {S : List SI} {P : Nat → Bool} (hV : VS S P) :
+    {ps : List Ty} → (as : Args varTypes ps) → (∀ i, P i = true → as.mentions i = false) → as.NoExt S
   | _, .nil, _ => trivial
   | _, .cons a as, h => ⟨hV.atom a fun i hi => by
       have := h i hi; simp only [Args.mentions, Bool.or_eq_false_iff] at this; exact this.1,
@@ -1106,20 +1106,20 @@ theorem _root_.Millipede.Args.noExt {Γ : List Ty} {S : List SI} {P : Nat → Bo
 
 /-- The loads, the operation and the cost of a primitive, after which the operation's word holds
 the primitive's value. -/
-theorem prim_spec {Γ ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args Γ ps) {ρ : List Loc}
-    {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hl : Lay bp n Γ ρ S W)
+theorem prim_spec {varTypes ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args varTypes ps) {locs : List Loc}
+    {S : List SI} {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hl : Lay bp n varTypes locs S W)
     (hnh : args.NoHole S) (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size)
     (hab : Above run.span.lo S) :
-    ∃ f', Runs run (primLoad args ρ) f h f' h ∧ f' BP = f BP ∧
+    ∃ f', Runs run (primLoad args locs) f h f' h ∧ f' BP = f BP ∧
       (primCode p [.slot RX, .slot RY]).1.cost run.costModel = p.cost run.costModel ∧
       WordRel r (p.denote (args.denote env)) ((primCode p [.slot RX, .slot RY]).2.1.eval
         ((primCode p [.slot RX, .slot RY]).2.2.1.eval f')
         ((primCode p [.slot RX, .slot RY]).2.2.2.eval f')) := by
   have hfx : ∀ v : UInt64, (f.set RX v) BP = UInt64.ofNat bp := fun v => by
     rw [Frame.set_ne _ _ (by decide)]; exact hf
-  have hfex : ∀ v : UInt64, FEnvRel (f.set RX v) env ρ S := fun v =>
+  have hfex : ∀ v : UInt64, FEnvRel (f.set RX v) env locs S := fun v =>
     hfe.keep (Frame.set_keep f v (by decide))
   have hn : (0xFFFFFFFFFFFFFFFF : UInt64) = -1 := by decide
   cases p <;> rcases args with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
@@ -1157,11 +1157,11 @@ theorem prim_spec {Γ ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args Γ ps)
     | skip
 
 /-- The case of a primitive. -/
-theorem msound_prim {Γ ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args Γ ps) :
+theorem msound_prim {varTypes ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args varTypes ps) :
     MSoundAt run (.prim p args) := by
   refine .leafW (fun shape d env k f h w c H => ?_) fun K shape d env k f h w c H => ?_
   rotate_left
-  · obtain ⟨f', hr, hf', hcost, hst⟩ := prim_spec (run := run) p args (ρ := shape.locations) H.bpOk
+  · obtain ⟨f', hr, hf', hcost, hst⟩ := prim_spec (run := run) p args (locs := shape.locations) H.bpOk
       H.envRel H.sl.rel H.lay (Args.noHole args H.hole) H.inSpan H.noWrap H.above
     simp only [lowerM]
     have hK := H.tmOk.1
@@ -1171,7 +1171,7 @@ theorem msound_prim {Γ ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args Γ p
       ((wordsRel_one (Ty.wordTy_slotN p.wordTy)).2 (by rw [Frame.set_same]; exact hst))
       fun x hx => SProt.lt_word H.tmOk hx
   have hdn := H.dn0; have hb := H.noWrap; have hbL := H.inSpan; have hf := H.bpOk
-  obtain ⟨f', hr, hf', hcost, hst⟩ := prim_spec (run := run) p args (ρ := shape.locations) hf H.envRel
+  obtain ⟨f', hr, hf', hcost, hst⟩ := prim_spec (run := run) p args (locs := shape.locations) hf H.envRel
     H.sl.rel H.lay (Args.noHole args H.hole) hbL hb H.above
   have hwr : (scalarWidth r.size).bytes ≤ r.size := by cases p <;> decide
   have hw1 : 1 ≤ (scalarWidth r.size).bytes := by
@@ -1251,19 +1251,19 @@ theorem result_repr_inv {ε α : Ty} (r : (Ty.result ε α).carrier) (bs : List 
   refine ⟨fun v hv => ?_, fun v hv => ?_⟩ <;> subst hv <;> exact hr
 
 /-- A tag byte `v` at `d`, then an atom at the payload offset: the bytes of a `Result`. -/
-theorem tagged_runs {Γ : List Ty} {ε α p : Ty} (a : Atom Γ p) (v : UInt64) {ρ : List Loc}
-    {S : List SI} {W : List Bool} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
-    (hp : rpo ε α + p.size ≤ (Ty.result ε α).size) (hl : Lay bp n Γ ρ S W)
-    (hdn : d + (Ty.result ε α).size ≤ n) (hd : Away bp d (Ty.result ε α).size Γ ρ S)
+theorem tagged_runs {varTypes : List Ty} {ε α p : Ty} (a : Atom varTypes p) (v : UInt64) {locs : List Loc}
+    {S : List SI} {W : List Bool} {n d bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
+    (hp : rpo ε α + p.size ≤ (Ty.result ε α).size) (hl : Lay bp n varTypes locs S W)
+    (hdn : d + (Ty.result ε α).size ≤ n) (hd : Away bp d (Ty.result ε α).size varTypes locs S)
     (hb : bp + n ≤ UInt64.size) (hbL : run.span.Covers bp (bp + n)) (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
+    (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hne : ∀ m, a = .var m → (S.getD m.idx default).ext = none) (hab : Above run.span.lo S) :
     ∃ f' h', Runs run (.seq (.store .w8 (.slot BP) (UInt64.ofNat d) (.imm v))
-        (atomTo a ρ (d + rpo ε α))) f h f' h' ∧ f' BP = f BP ∧
+        (atomTo a locs (d + rpo ε α))) f h f' h' ∧ f' BP = f BP ∧
       slice (rd h' (bp + d) (Ty.result ε α).size) 0 1 = [v.toUInt8] ∧
       Data.reprBytes (a.denote env) (slice (rd h' (bp + d) (Ty.result ε α).size) (rpo ε α) p.size) ∧
-      ∀ x, Prot bp n d (Ty.result ε α).size Γ S W x → h' (UInt64.ofNat x) = h (UInt64.ofNat x) := by
+      ∀ x, Prot bp n d (Ty.result ε α).size varTypes S W x → h' (UInt64.ofNat x) = h (UInt64.ofNat x) := by
   have hp1 := rpo_ge ε α
   have hst : Runs run (.store .w8 (.slot BP) (UInt64.ofNat d) (.imm v)) f h f
       (wr h (bp + d) [v.toUInt8]) :=
@@ -1353,20 +1353,20 @@ theorem argsAt_of_words {f : Frame} {x N : Nat} : ∀ {ps : List Ty} (oss : List
 /-- `argsSlots` puts each argument's words at its place in the slots from `x`, provided each
 argument variable's slots are away from the slots written so far, which start at `x + lo`. Only the
 slots from `x + lo` below `x + N`, and `RP`, are written. -/
-theorem argsSlots_reach {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} {h : Heap} (x N : Nat) (henv : MEnvRel h bp env ρ S) (hl : Lay bp n Γ ρ S W)
+theorem argsSlots_reach {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} {h : Heap} (x N : Nat) (henv : MEnvRel h bp env locs S) (hl : Lay bp n varTypes locs S W)
     (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S)
     (hx : RP < x)
-    (hge : ∀ i k, (ρ.getD i default).slot? = some k → RP < k) :
-    ∀ {ps : List Ty} (args : Args Γ ps) (oss : List (List Nat)) (lo : Nat) (f : Frame),
-    f BP = UInt64.ofNat bp → wordsFit ps oss lo N = true → args.slotsAway ρ x N oss = true →
+    (hge : ∀ i k, (locs.getD i default).slot? = some k → RP < k) :
+    ∀ {ps : List Ty} (args : Args varTypes ps) (oss : List (List Nat)) (lo : Nat) (f : Frame),
+    f BP = UInt64.ofNat bp → wordsFit ps oss lo N = true → args.slotsAway locs x N oss = true →
     args.NoHole S → args.NoExt S →
-    (∀ {t : Ty} (m : Mem t Γ) k, args.mentions m.idx = true →
-      (ρ.getD m.idx default).slot? = some k → (x + lo ≤ k ∨ k + (ρ.getD m.idx default).nw ≤ x) →
-      t.slotTy = true ∧ (ρ.getD m.idx default).nw = t.slotN ∧ WordsRel t (env.get m) f k) →
-    (∀ {t : Ty} (m : Mem t Γ) o k, ρ.getD m.idx default = .aref o k → (x + N ≤ k ∨ k < x) →
+    (∀ {t : Ty} (m : Mem t varTypes) k, args.mentions m.idx = true →
+      (locs.getD m.idx default).slot? = some k → (x + lo ≤ k ∨ k + (locs.getD m.idx default).nw ≤ x) →
+      t.slotTy = true ∧ (locs.getD m.idx default).nw = t.slotN ∧ WordsRel t (env.get m) f k) →
+    (∀ {t : Ty} (m : Mem t varTypes) o k, locs.getD m.idx default = .aref o k → (x + N ≤ k ∨ k < x) →
       RP < k ∧ f k = UInt64.ofNat (S.getD m.idx default).A) →
-    ∃ f', Reaches run (argsSlots ρ x N args oss) f h f' h ∧ f' BP = f BP ∧
+    ∃ f', Reaches run (argsSlots locs x N args oss) f h f' h ∧ f' BP = f BP ∧
       (∀ y, y ≠ RP → (y < x + lo ∨ x + N ≤ y) → f' y = f y) ∧ ArgsW f' x oss (args.denote env)
   | _, .nil, oss, _, f, _, _, _, _, _, _, _ => by
     refine ⟨f, ?_, rfl, fun _ _ _ => rfl, ?_⟩
@@ -1401,8 +1401,8 @@ theorem argsSlots_reach {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
       obtain ⟨⟨⟨⟨hts, ho8⟩, hlo⟩, hle⟩, hfit⟩ := hfit
       have hmin : min p.slotN (N - o / 8) = p.slotN := by omega
       -- the argument's words at `x + o / 8`
-      obtain ⟨f₁, hr₁, hb₁, hout₁, hw₁⟩ : ∃ f₁, Reaches run (if p.slotTy && a.slotOf ρ !=
-            some (x + o / 8) then atomSlots a ρ (x + o / 8) (min p.slotN (N - o / 8)) else .skip)
+      obtain ⟨f₁, hr₁, hb₁, hout₁, hw₁⟩ : ∃ f₁, Reaches run (if p.slotTy && a.slotOf locs !=
+            some (x + o / 8) then atomSlots a locs (x + o / 8) (min p.slotN (N - o / 8)) else .skip)
             f h f₁ h ∧ f₁ BP = f BP ∧
           (∀ y, y ≠ RP → (y < x + o / 8 ∨ x + o / 8 + p.slotN ≤ y) → f₁ y = f y) ∧
           WordsRel p (a.denote env) f₁ (x + o / 8) := by
@@ -1410,8 +1410,8 @@ theorem argsSlots_reach {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
         split
         · rename_i hne
           -- the source's slots are away from the destination; an argument already in place is skipped
-          have hA : ∀ m k, a = .var m → (ρ.getD m.idx default).slot? = some k →
-              x + N ≤ k ∨ k + (ρ.getD m.idx default).nw ≤ x := fun m k e hk => by
+          have hA : ∀ m k, a = .var m → (locs.getD m.idx default).slot? = some k →
+              x + N ≤ k ∨ k + (locs.getD m.idx default).nw ≤ x := fun m k e hk => by
             subst e
             have h1 := haw.1
             simp only [Atom.slotOf, hk, Atom.slotNw, Bool.or_eq_true, beq_iff_eq] at h1 hne
@@ -1433,7 +1433,7 @@ theorem argsSlots_reach {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
             omega
         · rename_i heq
           simp only [bne_iff_ne, ne_eq, Decidable.not_not] at heq
-          obtain ⟨m, rfl, hk⟩ : ∃ m, a = .var m ∧ (ρ.getD m.idx default).slot? = some (x + o / 8) := by
+          obtain ⟨m, rfl, hk⟩ : ∃ m, a = .var m ∧ (locs.getD m.idx default).slot? = some (x + o / 8) := by
             cases a with
             | var m => exact ⟨m, rfl, heq⟩
             | lit v => simp [Atom.slotOf] at heq
@@ -1458,7 +1458,7 @@ theorem ArgsAt.congr {bs bs' : List UInt8} : ∀ {ps : List Ty} (oss : List (Lis
     ArgsAt oss env bs'
   | _, [], _, _, _ => by cases ‹Env _› <;> trivial
   | _, _ :: _, .nil, _, _ => trivial
-  | _, os :: oss, .cons (t := t) (Γ := ts) v env, hh, he => by
+  | _, os :: oss, .cons (t := t) (varTypes := ts) v env, hh, he => by
     obtain ⟨h1, h2⟩ := hh
     refine ⟨fun o ho => ?_, ArgsAt.congr oss env h2 fun q hq => he q ?_⟩
     · have hm : (o, t.size) ∈ placements (t :: ts) (os :: oss) := by
@@ -1468,9 +1468,9 @@ theorem ArgsAt.congr {bs bs' : List UInt8} : ∀ {ps : List Ty} (oss : List (Lis
 
 /-- No argument variable's slots meet the scratch slots from `REXT`, because every slot-resident
 variable is from `FR` on. -/
-theorem slotsAway_scratch {Γ : List Ty} {ρ : List Loc} {N : Nat} (hN : N ≤ SLOT_CAP)
-    (hge : ∀ i k, (ρ.getD i default).base? = some k → FR ≤ k) :
-    ∀ {ps : List Ty} (args : Args Γ ps) (oss : List (List Nat)), args.slotsAway ρ REXT N oss = true
+theorem slotsAway_scratch {varTypes : List Ty} {locs : List Loc} {N : Nat} (hN : N ≤ SLOT_CAP)
+    (hge : ∀ i k, (locs.getD i default).base? = some k → FR ≤ k) :
+    ∀ {ps : List Ty} (args : Args varTypes ps) (oss : List (List Nat)), args.slotsAway locs REXT N oss = true
   | _, .nil, _ => by simp [Args.slotsAway]
   | _, .cons _ _, [] => by simp [Args.slotsAway]
   | _, .cons a as, os :: oss => by
@@ -1479,9 +1479,9 @@ theorem slotsAway_scratch {Γ : List Ty} {ρ : List Loc} {N : Nat} (hN : N ≤ S
     | lit _ => rfl
     | var m =>
       simp only [Atom.slotOf, Atom.arefOf]
-      cases hk : (ρ.getD m.idx default).slot? with
+      cases hk : (locs.getD m.idx default).slot? with
       | none =>
-        cases hl : ρ.getD m.idx default <;> simp only [Option.all] <;> try rfl
+        cases hl : locs.getD m.idx default <;> simp only [Option.all] <;> try rfl
         rename_i k; have := hge m.idx k (by rw [hl]; rfl)
         simp only [Bool.or_eq_true, decide_eq_true_eq]
         left; simp only [FR, REXT, SLOT_CAP] at this hN ⊢; omega
@@ -1557,17 +1557,17 @@ theorem ctor_words {f : Frame} {x : Nat} {ps : List Ty} {oss : List (List Nat)} 
 /-- `ctorSlots` into the `N` slots from `x`, where `x` is above the scratch slot `RP`, writes the
 tag word and then the arguments' words. Only the slots from `x` below `x + N`, and `RP`, are
 written. -/
-theorem ctorSlots_reach {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List Nat) × Option Nat)
-    {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame}
+theorem ctorSlots_reach {varTypes ps : List Ty} (args : Args varTypes ps) (plan : List (List Nat) × Option Nat)
+    {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame}
     {h : Heap} (x N : Nat) (hN1 : 1 ≤ N) (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S) (hl : Lay bp n Γ ρ S W)
+    (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S) (hl : Lay bp n varTypes locs S W)
     (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S)
     (hx : RP < x)
-    (hge : ∀ i k, (ρ.getD i default).slot? = some k → RP < k)
+    (hge : ∀ i k, (locs.getD i default).slot? = some k → RP < k)
     (hfit : wordsFit ps plan.1 (if plan.2.isSome then 1 else 0) N = true)
-    (haw : args.slotsAway ρ x N plan.1 = true)
+    (haw : args.slotsAway locs x N plan.1 = true)
     (hnh : args.NoHole S) (hne : args.NoExt S) :
-    ∃ f', Reaches run (ctorSlots args plan ρ x N) f h f' h ∧ f' BP = f BP ∧
+    ∃ f', Reaches run (ctorSlots args plan locs x N) f h f' h ∧ f' BP = f BP ∧
       (∀ y, y ≠ RP → (y < x ∨ x + N ≤ y) → f' y = f y) ∧ ArgsW f' x plan.1 (args.denote env) ∧
       ∀ i, plan.2 = some i → f' x = UInt64.ofNat (i % 256) := by
   obtain ⟨os, tag⟩ := plan
@@ -1600,22 +1600,22 @@ theorem ctorSlots_reach {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List
 /-- `ctorCode` builds a constructor in the `N` slots from `k ≥ FR`, either directly or through the
 scratch slots from `REXT` followed by a move. The slots from `k` then hold `sz` bytes with the tag
 byte and the arguments at their placements, and the other slots from `FR` on are unchanged. -/
-theorem ctorCode_reach {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List Nat) × Option Nat)
-    {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame}
+theorem ctorCode_reach {varTypes ps : List Ty} (args : Args varTypes ps) (plan : List (List Nat) × Option Nat)
+    {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame}
     {h : Heap} (k N sz : Nat) (hN1 : 1 ≤ N) (hN : N ≤ SLOT_CAP) (hK : FR ≤ k)
     (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S) (hl : Lay bp n Γ ρ S W)
+    (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S) (hl : Lay bp n varTypes locs S W)
     (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S)
-    (hge : ∀ i k, (ρ.getD i default).base? = some k → FR ≤ k)
+    (hge : ∀ i k, (locs.getD i default).base? = some k → FR ≤ k)
     (hfit : wordsFit ps plan.1 (if plan.2.isSome then 1 else 0) N = true)
     (hsz : sz = 8 * N ∨ (sz = 1 ∧ N = 1 ∧ (plan.2.isSome ∨ tySizes ps = [1])))
     (hin : ∀ q ∈ placements ps plan.1, q.1 + q.2 ≤ sz)
     (hnh : args.NoHole S) (hne : args.NoExt S) :
-    ∃ f', Reaches run (ctorCode args plan ρ k N) f h f' h ∧ f' BP = f BP ∧
+    ∃ f', Reaches run (ctorCode args plan locs k N) f h f' h ∧ f' BP = f BP ∧
       (∀ y, FR ≤ y → (y < k ∨ k + N ≤ y) → f' y = f y) ∧
       ∃ B : List UInt8, B.length = sz ∧ TagAt plan.2 B ∧ ArgsAt plan.1 (args.denote env) B ∧
         WordsAt f' k B N := by
-  have hge' : ∀ i k, (ρ.getD i default).slot? = some k → RP < k := fun i k hk => by
+  have hge' : ∀ i k, (locs.getD i default).slot? = some k → RP < k := fun i k hk => by
     have := hge i k (Loc.base?_of_slot? hk); simp only [FR, RP] at this ⊢; omega
   have hFR : ∀ y, FR ≤ y → y ≠ RP := fun y hy => by simp only [FR, RP] at hy ⊢; omega
   unfold ctorCode; split
@@ -1639,10 +1639,10 @@ theorem ctorCode_reach {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List 
 /-- The case of `ok` and `err`, which `resultCode` lowers by writing the tag byte and the payload
 atom `a` at offset `rpo` to the destination. When the result is slot-resident, it is instead built
 as a constructor in the slots from `K`. -/
-theorem msound_result {Γ : List Ty} {ε α p : Ty} {e : Exp [] Γ (.result ε α)} (a : Atom Γ p)
-    (tag : Nat) (v : Env Γ → (Ty.result ε α).carrier)
-    (hcode : ∀ tm ρ n d, lowerM e tm ⟨ρ, n, d⟩ =
-      .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a tag tm ρ d))
+theorem msound_result {varTypes : List Ty} {ε α p : Ty} {e : Exp [] varTypes (.result ε α)} (a : Atom varTypes p)
+    (tag : Nat) (v : Env varTypes → (Ty.result ε α).carrier)
+    (hcode : ∀ tm locs n d, lowerM e tm ⟨locs, n, d⟩ =
+      .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a tag tm locs d))
     (hexec : ∀ env w, e.exec run.oracle .nil run.costModel .nil .copy env w = ⟨v env, w, (Tick.ctor (width (.result ε α))).cost run.costModel⟩)
     (hconf : ∀ K, e.Conf (.word K) = Ty.slotSum ε α)
     (hle : rpo ε α + p.size ≤ (Ty.result ε α).size)
@@ -1697,7 +1697,7 @@ theorem msound_result {Γ : List Ty} {ε α p : Ty} {e : Exp [] Γ (.result ε �
       ⟨B, by rw [hexec]; exact hrepr env B hBl hB0 (hBa.1 _ (List.mem_singleton_self _)), hw⟩
       fun x hx => SProt.lt_word H.tmOk hx
 
-theorem msound_ok {Γ : List Ty} {ε α : Ty} (a : Atom Γ α) :
+theorem msound_ok {varTypes : List Ty} {ε α : Ty} (a : Atom varTypes α) :
     MSoundAt run (Exp.ok (ε := ε) a) :=
   msound_result a 1 (fun env => .ok (a.denote env)) (fun _ _ _ _ => rfl)
     (fun _ _ => rfl) (fun _ => rfl) (rpo_ok ε α)
@@ -1705,7 +1705,7 @@ theorem msound_ok {Γ : List Ty} {ε α : Ty} (a : Atom Γ α) :
     (fun _ B hl ht hp => result_repr_ok _ B hl ht hp) (fun _ H => a.noHole H)
     (fun i _ h => by simpa [Exp.VSafe] using h) fun _ _ _ => ⟨rfl, rfl⟩
 
-theorem msound_err {Γ : List Ty} {ε α : Ty} (a : Atom Γ ε) :
+theorem msound_err {varTypes : List Ty} {ε α : Ty} (a : Atom varTypes ε) :
     MSoundAt run (Exp.err (α := α) a) :=
   msound_result a 0 (fun env => .error (a.denote env)) (fun _ _ _ _ => rfl)
     (fun _ _ => rfl) (fun _ => rfl) (rpo_err ε α)
@@ -1717,18 +1717,18 @@ theorem msound_err {Γ : List Ty} {ε α : Ty} (a : Atom Γ ε) :
 
 /-- A scrutinee's bytes are those of its owned variable, or, for a literal or a reference, a copy
 at the watermark. -/
-theorem scrut_spec {Γ : List Ty} {t : Ty} (s : Atom Γ t) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hl : Lay bp n Γ ρ S W)
+theorem scrut_spec {varTypes : List Ty} {t : Ty} (s : Atom varTypes t) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (hl : Lay bp n varTypes locs S W)
     (hbn : bp + n + t.size ≤ UInt64.size) (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
+    (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
     (hnh : ∀ m, s = .var m → (S.getD m.idx default).hole = none)
     (hnL : run.span.Covers bp (bp + n + t.size)) (hne : ∀ m, s = .var m →
     (S.getD m.idx default).ext = none)
-    (hns : ∀ m, s = .var m → (ρ.getD m.idx default).isSlot = false) (hab : Above run.span.lo S) :
-    ∃ f₁ h₁, Runs run (scrutPre s ρ n) f h f₁ h₁ ∧ f₁ BP = f BP ∧
+    (hns : ∀ m, s = .var m → (locs.getD m.idx default).isSlot = false) (hab : Above run.span.lo S) :
+    ∃ f₁ h₁, Runs run (scrutPre s locs n) f h f₁ h₁ ∧ f₁ BP = f BP ∧
       (∀ a, a < bp + n → h₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
-      scrutLoc s ρ n ≤ n ∧
-      Data.reprBytes (s.denote env) (rd h₁ (bp + scrutLoc s ρ n) t.size) := by
+      scrutLoc s locs n ≤ n ∧
+      Data.reprBytes (s.denote env) (rd h₁ (bp + scrutLoc s locs n) t.size) := by
   cases s with
   | var m =>
     have hsing := hl.var m
@@ -1785,24 +1785,24 @@ theorem payload_copy {ls po sz S n' bp : Nat} {f : Frame} {h : Heap} (hf : f BP 
   exact ⟨f', hf' BP (by decide), by rw [← Nat.add_assoc] at hr; exact hr⟩
 
 /-- Placing the scrutinee's bytes, then loading its tag byte into `RT`, then running `rest`. -/
-theorem scrut_load {Γ : List Ty} {t : Ty} (s : Atom Γ t) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
-    (hl : Lay bp n Γ ρ S W) (hbn : bp + n + t.size ≤ UInt64.size) (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
+theorem scrut_load {varTypes : List Ty} {t : Ty} (s : Atom varTypes t) {locs : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
+    (hl : Lay bp n varTypes locs S W) (hbn : bp + n + t.size ≤ UInt64.size) (hf : f BP = UInt64.ofNat bp)
+    (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
     (hnh : ∀ m, s = .var m → (S.getD m.idx default).hole = none)
     (hnL : run.span.Covers bp (bp + n + t.size)) (hne : ∀ m, s = .var m →
     (S.getD m.idx default).ext = none)
-    (hns : ∀ m, s = .var m → (ρ.getD m.idx default).isSlot = false) (hab : Above run.span.lo S)
+    (hns : ∀ m, s = .var m → (locs.getD m.idx default).isSlot = false) (hab : Above run.span.lo S)
     (hw : w.halted = false) (ht : 1 ≤ t.size) :
     ∃ f₁ h₁, f₁ BP = UInt64.ofNat bp ∧ (∀ x, FR ≤ x → f₁ x = f x) ∧
-      f₁ RT = (h₁ (UInt64.ofNat (bp + scrutLoc s ρ n))).toUInt64 ∧
-      (∀ a, a < bp + n → h₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧ scrutLoc s ρ n ≤ n ∧
-      Data.reprBytes (s.denote env) (rd h₁ (bp + scrutLoc s ρ n) t.size) ∧
+      f₁ RT = (h₁ (UInt64.ofNat (bp + scrutLoc s locs n))).toUInt64 ∧
+      (∀ a, a < bp + n → h₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧ scrutLoc s locs n ≤ n ∧
+      Data.reprBytes (s.denote env) (rd h₁ (bp + scrutLoc s locs n) t.size) ∧
       ∀ {α : Type} {rest : Stmt} {k : List Kont} {c : Nat} {Q : α → Frame → Heap → Prop}
         {prot pf : Nat → Prop} {r : Out α}, (∀ x, prot x → x < bp + n) →
         MSim run ⟨rest, k, f₁, h₁, w, c⟩ k Q prot r pf →
-        MSim run ⟨.seq (scrutPre s ρ n) (.seq (.load .w8 RT (.slot BP)
-          (UInt64.ofNat (scrutLoc s ρ n))) rest), k, f, h, w, c⟩ k Q prot r pf := by
+        MSim run ⟨.seq (scrutPre s locs n) (.seq (.load .w8 RT (.slot BP)
+          (UInt64.ofNat (scrutLoc s locs n))) rest), k, f, h, w, c⟩ k Q prot r pf := by
   obtain ⟨f₀, h₁, hr₁, hfb₀, hm₁, hls, hrep⟩ := scrut_spec (run := run) s hl hbn hf
     henv hfe hnh hnL hne hns hab
   have hf₀ : f₀ BP = UInt64.ofNat bp := hfb₀.trans hf
@@ -1815,8 +1815,8 @@ theorem scrut_load {Γ : List Ty} {t : Ty} (s : Atom Γ t) {ρ : List Loc} {S : 
 
 /-- An arm binds a fresh variable at `n'` holding the payload and runs the arm's code under one
 more binder, in the context given by the enclosing term's hypotheses `H`. -/
-theorem arm_step {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt run e)
-    {e₀ : Exp [] Γ t} {tm : Tl} {n' d : Nat} {env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
+theorem arm_step {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
+    {e₀ : Exp [] varTypes t} {tm : Tl} {n' d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
     {shape : FrameShape} (H : MHyp run e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ e tm shape.writable)
     {k : List Kont} {f : Frame} {h : Heap} {c : Nat} (v : p.carrier) (hnn : shape.frameBytes ≤ n')
     (hb : shape.frameBase + n' + p.size + e.memNeed ≤ UInt64.size)
@@ -1827,13 +1827,13 @@ theorem arm_step {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSound
     (hs : e.safe run.oracle .nil (.cons v env) w)
     (hbL : run.span.Covers shape.frameBase (shape.frameBase + n' + p.size + e.memNeed)) :
     MSim run ⟨lowerM e tm.up ⟨.own n' :: shape.locations, n' + p.size, d⟩, k, f, h, w, c⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
-      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) :=
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) :=
   .unpush hnn (ih.app (H.push A v hnn hb hbL hf henv hfe hv hs H.notHalted) k c)
 
 /-- A continuation under a slot-resident binder runs after code `X`, which puts the binder's value
 in the slots from `FR + slotsIn shape.locations` and keeps the slots below. -/
-theorem slot_step {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt run e)
-    {e₀ : Exp [] Γ t} {tm : Tl} {n' d : Nat} {env₀ env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
+theorem slot_step {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
+    {e₀ : Exp [] varTypes t} {tm : Tl} {n' d : Nat} {env₀ env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
     {shape : FrameShape} (H : MHyp run e₀ tm shape d env₀ f₀ h₀ w)
     (A : ArmOk e₀ e tm shape.writable)
     {k : List Kont} {X : Stmt} {f f' : Frame} {h : Heap} {c : Nat} (v : p.carrier)
@@ -1848,7 +1848,7 @@ theorem slot_step {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoun
     (hbL : run.span.Covers shape.frameBase (shape.frameBase + n' + p.size + e.memNeed)) :
     MSim run ⟨.seq X (lowerM e tm.up ⟨.slot n' (FR + slotsIn shape.locations) p.slotN :: shape.locations, n' + p.size, d⟩),
         k, f, h, w, c⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
-      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   simp only [Exp.slotBind, Bool.and_eq_true] at hsb
   have hfb : f' BP = f BP := hlo BP (by simp only [FR, BP]; omega)
   exact MSim.reach H.notHalted hX hfb (fun _ _ => rfl) (fun x _ hp => hlo x (SProt.lt H.sl.ok hp))
@@ -1857,8 +1857,8 @@ theorem slot_step {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoun
 
 /-- An arm whose variable is a copy, at `shape.frameBytes + sz`, of the payload at `ls + po`, which lies inside
 the scrutinee's `sz` bytes at `ls ≤ shape.frameBytes`. -/
-theorem copy_arm {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt run e)
-    {e₀ : Exp [] Γ t} {tm : Tl} {d : Nat} {env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
+theorem copy_arm {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
+    {e₀ : Exp [] varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
     {shape : FrameShape} (H : MHyp run e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ e tm shape.writable)
     {k : List Kont} {f : Frame} {h : Heap} {c ls po sz : Nat} (v : p.carrier)
     (hpo : po + p.size ≤ sz) (hls : ls ≤ shape.frameBytes)
@@ -1872,7 +1872,7 @@ theorem copy_arm {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSound
       (shape.frameBase + (shape.frameBytes + sz) + p.size + e.memNeed)) :
     MSim run ⟨.seq (copyM (ls + po) (shape.frameBytes + sz) p.size)
         (lowerM e tm.up ⟨.own (shape.frameBytes + sz) :: shape.locations, shape.frameBytes + sz + p.size, d⟩), k, f, h, w, c⟩ k
-      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   obtain ⟨f₂, hf₂, hr₂⟩ := payload_copy (run := run) (ls := ls) (po := po)
     (sz := p.size) (S := sz) (n' := shape.frameBytes + sz)
     (h := h) hf hpo (by omega) (by omega) (by omega)
@@ -1887,8 +1887,8 @@ theorem copy_arm {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSound
 /-- An arm whose variable is the payload at `ls + po`, inside the scrutinee's `sz` bytes at
 `ls ≤ shape.frameBytes`. The payload is loaded into the binder's frame slots when the binder is slot-resident, and
 otherwise copied to `shape.frameBytes + sz`. -/
-theorem arm_in {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt run e)
-    {e₀ : Exp [] Γ t} {tm : Tl} {d : Nat} {env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
+theorem arm_in {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
+    {e₀ : Exp [] varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
     {shape : FrameShape} (H : MHyp run e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ e tm shape.writable)
     {k : List Kont} {f : Frame} {h : Heap} {c ls po sz : Nat} (v : p.carrier)
     (hpo : po + p.size ≤ sz) (hls : ls ≤ shape.frameBytes)
@@ -1902,7 +1902,7 @@ theorem arm_in {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt
       (shape.frameBase + (shape.frameBytes + sz) + p.size + e.memNeed)) :
     MSim run ⟨memArm e.slotBind p (FR + slotsIn shape.locations) BP (ls + po) (shape.frameBytes + sz)
         fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩, k, f, h, w, c⟩ k
-      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   unfold memArm; split
   · rename_i hsb
     obtain ⟨f', hld, -, hlo, hword⟩ := load_words (run := run)
@@ -1914,8 +1914,8 @@ theorem arm_in {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt
 /-- An arm whose payload is in the frame slots from `src`, as for a slot-resident scrutinee. The
 payload is moved into the binder's slots when the binder is slot-resident, and otherwise stored to
 its memory at `shape.frameBytes + sz`, where `sz` is at least the payload's size. -/
-theorem arm_slot {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt run e)
-    {e₀ : Exp [] Γ t} {tm : Tl} {d : Nat} {env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
+theorem arm_slot {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
+    {e₀ : Exp [] varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
     {shape : FrameShape} (H : MHyp run e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ e tm shape.writable)
     {k : List Kont} {f : Frame} {h : Heap} {c src cnt sz : Nat} (v : p.carrier)
     (hpay : p.size = 0 ∨ p.slotTy = true)
@@ -1931,7 +1931,7 @@ theorem arm_slot {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSound
       (shape.frameBase + (shape.frameBytes + sz) + p.size + e.memNeed)) :
     MSim run ⟨slotArm e.slotBind p (FR + slotsIn shape.locations) src cnt (shape.frameBytes + sz)
         fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩, k, f, h, w, c⟩ k
-      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   have hdn := H.dn
   unfold slotArm; rw [hmin]; split
   · rename_i hsb
@@ -1995,12 +1995,12 @@ theorem slot_payload {t p : Ty} {po : Nat} {v : p.carrier} {B : List UInt8} {f :
 no address and whose bytes `B` are in the frame words from `K`, above the scratch slots. The
 instruction that masks the low byte of the first word into `RT` reads the tag, which is the first
 byte of `B`. -/
-theorem slot_scrut {Γ : List Ty} {t u : Ty} {e : Exp [] Γ u} {tm : Tl} {s : Atom Γ t} {ρ : List Loc}
-    {env : Env Γ} {f : Frame} {h : Heap} {K : Nat} (hsl : SlotHyp e tm ρ S env f)
-    (hso : s.slotOf ρ = some K) :
-    ∃ m : Mem t Γ, s = .var m ∧ e.noAddr m.idx = true ∧ (ρ.getD m.idx default).nw = t.slotN ∧
+theorem slot_scrut {varTypes : List Ty} {t u : Ty} {e : Exp [] varTypes u} {tm : Tl} {s : Atom varTypes t} {locs : List Loc}
+    {env : Env varTypes} {f : Frame} {h : Heap} {K : Nat} (hsl : SlotHyp e tm locs S env f)
+    (hso : s.slotOf locs = some K) :
+    ∃ m : Mem t varTypes, s = .var m ∧ e.noAddr m.idx = true ∧ (locs.getD m.idx default).nw = t.slotN ∧
       ∃ B : List UInt8, Data.reprBytes (env.get m) B ∧ B.length = t.size ∧ WordsAt f K B t.slotN ∧
-        t.slotTy = true ∧ FR ≤ K ∧ K + t.slotN ≤ FR + slotsIn ρ ∧
+        t.slotTy = true ∧ FR ≤ K ∧ K + t.slotN ≤ FR + slotsIn locs ∧
         Runs run (.bin .band RT (.slot K) (.imm 0xFF)) f h (f.set RT (f K &&& 0xFF)) h ∧
         (f.set RT (f K &&& 0xFF)) RT = (B.headD 0).toUInt64 := by
   cases s with
@@ -2024,14 +2024,14 @@ theorem slot_scrut {Γ : List Ty} {t u : Ty} {e : Exp [] Γ u} {tm : Tl} {s : At
 
 /-- A `match` on a slot-resident scrutinee in the slots from `K` reads the tag from the low byte
 of its first word and the payload from its next words. -/
-theorem match_slot {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α)) (eE : Exp [] (ε :: Γ) t)
-    (eO : Exp [] (α :: Γ) t) (ihE : MSoundAt run eE) (ihO : MSoundAt run eO) {tm : Tl}
-    {d : Nat} {env : Env Γ} {kk : List Kont}
+theorem match_slot {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.result ε α)) (eE : Exp [] (ε :: varTypes) t)
+    (eO : Exp [] (α :: varTypes) t) (ihE : MSoundAt run eE) (ihO : MSoundAt run eO) {tm : Tl}
+    {d : Nat} {env : Env varTypes} {kk : List Kont}
     {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape}
     (H : MHyp run (.match_ s eE eO) tm shape d env f h w)
     (hso : s.slotOf shape.locations = some K) :
     MSim run ⟨lowerM (.match_ s eE eO) tm (shape.code d), kk, f, h, w, c⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
-      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable) ((Exp.match_ s eE eO).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) ((Exp.match_ s eE eO).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, -, hFRK, hran, hr₁, hRT₁⟩ :=
     slot_scrut (run := run) (h := h) H.sl hso
   simp only [lowerM, hso]
@@ -2087,8 +2087,8 @@ theorem match_slot {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α)) (
 
 /-- A `match` on a `Result` tests the tag byte, copies the payload and runs the arm. A
 slot-resident scrutinee is tested and taken apart in its frame slots. -/
-theorem msound_match {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α)) (eE : Exp [] (ε :: Γ) t)
-    (eO : Exp [] (α :: Γ) t) (ihE : MSoundAt run eE) (ihO : MSoundAt run eO) :
+theorem msound_match {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.result ε α)) (eE : Exp [] (ε :: varTypes) t)
+    (eO : Exp [] (α :: varTypes) t) (ihE : MSoundAt run eE) (ihO : MSoundAt run eO) :
     MSoundAt run (.match_ s eE eO) := by
   refine fun tm shape d env k f h w c H => ?_
   cases hso : s.slotOf shape.locations with
@@ -2109,7 +2109,7 @@ theorem msound_match {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α))
   have hfe₁ := H.sl.rel.keep hfk₁
   have hinv := result_repr_inv _ _ hrep
   have henv₁ := H.envRel.above H.lay hm₁
-  have hp : ∀ x, Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable x → x < shape.frameBase + shape.frameBytes := fun x hx => hx.1
+  have hp : ∀ x, Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable x → x < shape.frameBase + shape.frameBytes := fun x hx => hx.1
   cases hsv : (s.denote env : Except ε.carrier α.carrier) with
   | error e =>
     obtain ⟨ht, hpe⟩ := hinv.2 e hsv

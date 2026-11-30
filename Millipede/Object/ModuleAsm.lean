@@ -245,29 +245,29 @@ theorem resolveAt_ren (RL : RenLaws asm ren) (ρ0 : Ref → Option UInt64) :
   | a, i :: is => by
     simp only [List.map_cons, resolveAt, RL.resolve, RL.size, resolveAt_ren RL ρ0 _ is]
 
-theorem refAddr_ren (RL : RenLaws asm ren) (f : Asm.Fn A) (σ : String → Option UInt64)
-    (base : UInt64) : (fun r => (renFn ren ρ f).refAddr σ base (r.ren ρ)) = f.refAddr (fun s => σ (ρ s)) base := by
+theorem refAddr_ren (RL : RenLaws asm ren) (f : Asm.Fn A) (symTab : String → Option UInt64)
+    (base : UInt64) : (fun r => (renFn ren ρ f).refAddr symTab base (r.ren ρ)) = f.refAddr (fun s => symTab (ρ s)) base := by
   funext r
   cases r with
   | label l =>
     simp [Fn.refAddr, Ref.ren, renFn, Fn.labelOff, seqSize_ren RL, blocksOff_ren RL]
   | sym s => rfl
 
-theorem bytes_ren (RL : RenLaws asm ren) (f : Asm.Fn A) (σ : String → Option UInt64)
-    (base : UInt64) : (renFn ren ρ f).bytes σ base = f.bytes (fun s => σ (ρ s)) base := by
+theorem bytes_ren (RL : RenLaws asm ren) (f : Asm.Fn A) (symTab : String → Option UInt64)
+    (base : UInt64) : (renFn ren ρ f).bytes symTab base = f.bytes (fun s => symTab (ρ s)) base := by
   simp only [Fn.bytes, Fn.resolve, code_ren, resolveAt_ren RL, refAddr_ren RL]
 
-/-- The renamed program is loaded under `σ` exactly when the program is loaded under `σ` after
+/-- The renamed program is loaded under `symTab` exactly when the program is loaded under `symTab` after
 the renaming. -/
-theorem loaded_ren (RL : RenLaws asm ren) {P : Asm.Prog A} {σ : String → Option UInt64}
-    {m : Memory} (h : (renP ren ρ P).Loaded σ m) : P.Loaded (fun s => σ (ρ s)) m := by
+theorem loaded_ren (RL : RenLaws asm ren) {P : Asm.Prog A} {symTab : String → Option UInt64}
+    {m : Memory} (h : (renP ren ρ P).Loaded symTab m) : P.Loaded (fun s => symTab (ρ s)) m := by
   refine ⟨fun f hf => ?_, fun d hd => ?_⟩
   · obtain ⟨a, bs, h1, h2, h3⟩ := h.1 _ (List.mem_map_of_mem hf)
     exact ⟨a, bs, h1, by rw [← bytes_ren RL]; exact h2, h3⟩
   · exact h.2 _ (List.mem_map_of_mem (f := fun d : String × List UInt8 => (ρ d.1, d.2)) hd)
 
-theorem bssAt_ren {P : Asm.Prog A} {σ : String → Option UInt64} {m : Memory}
-    (h : (renP ren ρ P).BssAt σ m) : P.BssAt (fun s => σ (ρ s)) m :=
+theorem bssAt_ren {P : Asm.Prog A} {symTab : String → Option UInt64} {m : Memory}
+    (h : (renP ren ρ P).BssAt symTab m) : P.BssAt (fun s => symTab (ρ s)) m :=
   fun _ hb => h _ (List.mem_map_of_mem (f := fun b : String × Nat => (ρ b.1, b.2)) hb)
 
 end Millipede.Mod

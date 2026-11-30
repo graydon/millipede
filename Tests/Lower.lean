@@ -36,54 +36,54 @@ open Millipede Millipede.Flat Millipede.Tests.Core
 set_option maxRecDepth 100000
 
 /-- The variable with de Bruijn index 3. -/
-abbrev v3 {t s s' s'' : Ty} {Γ : List Ty} : Atom (s'' :: s' :: s :: t :: Γ) t :=
+abbrev v3 {t s s' s'' : Ty} {varTypes : List Ty} : Atom (s'' :: s' :: s :: t :: varTypes) t :=
   .var (.there (.there (.there .here)))
 
 /-- An oracle whose answer depends on the history: 5 plus the number of earlier events. -/
 def ωc : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
 
 /-- A cost model with distinct constants, so a misplaced tick changes the clock. -/
-def κ2 : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, .std⟩
+def costModel2 : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, .std⟩
 
 /-- The bytes of an environment, in order. -/
-def envBytes : {Γ : List Ty} → Env Γ → List UInt8
+def envBytes : {varTypes : List Ty} → Env varTypes → List UInt8
   | _, .nil => []
   | _, .cons v e => Data.encodeBytes v ++ envBytes e
 
 /-- Runs the memory lowering of `e` for `fuel` transitions and returns the result's bytes, the
 events and the clock. -/
-def memRun (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ)
+def memRun (costModel : CostModel) (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes)
     (fuel : Nat) : List UInt8 × List Event × Nat :=
-  let d := ctxSize Γ
+  let d := ctxSize varTypes
   let bs := envBytes env
-  let s := nextN κ 0 ω fuel ⟨lowerM e .none ⟨(paramOffs Γ 0).map .own, d + t.size, d⟩, [], Frame.zero,
+  let s := nextN costModel 0 oracle fuel ⟨lowerM e .none ⟨(paramOffs varTypes 0).map .own, d + t.size, d⟩, [], Frame.zero,
     fun a => bs.getD a.toNat 0, World.init, 0⟩
   (rd s.mem d t.size, s.world.events, s.clock)
 
 /-- The source's counterpart of `memRun`: the encoding of the value of `denote`, the events of
 `denote` and the step count of `exec`. -/
-def memCore (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) :
+def memCore (costModel : CostModel) (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) :
     List UInt8 × List Event × Nat :=
-  let r := e.denote ω .nil env World.init
-  (Data.encodeBytes r.1, r.2.events, (e.exec ω .nil κ .nil .copy env World.init).steps)
+  let r := e.denote oracle .nil env World.init
+  (Data.encodeBytes r.1, r.2.events, (e.exec oracle .nil costModel .nil .copy env World.init).steps)
 
 /-- Whether the lowered run and the source agree. -/
-def agree (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ)
+def agree (costModel : CostModel) (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes)
     (fuel : Nat) : Bool :=
-  memRun κ ω e env fuel == memCore κ ω e env
+  memRun costModel oracle e env fuel == memCore costModel oracle e env
 
 /-! ## Straight-line code, conditionals, calls -/
 
-example : agree κ1 ω0 f_exp (.cons 7 .nil) 300 := by decide +kernel
-example : agree κ2 ω0 f_exp (.cons 11 .nil) 300 := by decide +kernel
-example : agree κ2 ω0 f_exp (.cons 4294967296 .nil) 300 := by decide +kernel
-example : (memRun κ1 ω0 f_exp (.cons 7 .nil) 300).1 = Data.encodeBytes (50 : UInt64) := by
+example : agree costModel1 oracle0 f_exp (.cons 7 .nil) 300 := by decide +kernel
+example : agree costModel2 oracle0 f_exp (.cons 11 .nil) 300 := by decide +kernel
+example : agree costModel2 oracle0 f_exp (.cons 4294967296 .nil) 300 := by decide +kernel
+example : (memRun costModel1 oracle0 f_exp (.cons 7 .nil) 300).1 = Data.encodeBytes (50 : UInt64) := by
   decide +kernel
-example : agree κ2 ω0 clampAdd.fn.body (.cons 1 (.cons 18446744073709551615 .nil)) 600 := by
+example : agree costModel2 oracle0 clampAdd.fn.body (.cons 1 (.cons 18446744073709551615 .nil)) 600 := by
   decide +kernel
-example : agree κ2 ω0 clamp3 (.cons 5 (.cons 7 (.cons 18446744073709551610 .nil))) 1000 := by
+example : agree costModel2 oracle0 clamp3 (.cons 5 (.cons 7 (.cons 18446744073709551610 .nil))) 1000 := by
   decide +kernel
-example : (memRun κ2 ω0 clamp3 (.cons 1 (.cons 2 (.cons 3 .nil))) 1000).1 =
+example : (memRun costModel2 oracle0 clamp3 (.cons 1 (.cons 2 (.cons 3 .nil))) 1000).1 =
     Data.encodeBytes (6 : UInt64) := by decide +kernel
 
 /-! ## Every primitive
@@ -100,22 +100,22 @@ def binB (p : Prim [.bool, .bool] .bool) : Exp [] [.bool, .bool] .bool :=
 /-- Flat agrees with the source on every `U64` primitive for the arguments `x y`. -/
 def primsAgree (x y : UInt64) : Bool :=
   let env : Env [.u64, .u64] := .cons y (.cons x .nil)
-  agree κ2 ω0 (binU .add) env 100 && agree κ2 ω0 (binU .sub) env 100 &&
-  agree κ2 ω0 (binU .mul) env 100 && agree κ2 ω0 (binU .udiv) env 100 &&
-  agree κ2 ω0 (binU .umod) env 100 && agree κ2 ω0 (binU .band) env 100 &&
-  agree κ2 ω0 (binU .bor) env 100 && agree κ2 ω0 (binU .bxor) env 100 &&
-  agree κ2 ω0 (binU .shl) env 100 && agree κ2 ω0 (binU .shr) env 100 &&
-  agree κ2 ω0 (binU .eq) env 100 && agree κ2 ω0 (binU .ne) env 100 &&
-  agree κ2 ω0 (binU .ult) env 100 && agree κ2 ω0 (binU .ule) env 100 &&
-  agree κ2 ω0 (binU .ugt) env 100 && agree κ2 ω0 (binU .uge) env 100 &&
-  agree κ2 ω0 (.prim .bnot (.cons v0 .nil) : Exp [] [.u64, .u64] .u64) env 100
+  agree costModel2 oracle0 (binU .add) env 100 && agree costModel2 oracle0 (binU .sub) env 100 &&
+  agree costModel2 oracle0 (binU .mul) env 100 && agree costModel2 oracle0 (binU .udiv) env 100 &&
+  agree costModel2 oracle0 (binU .umod) env 100 && agree costModel2 oracle0 (binU .band) env 100 &&
+  agree costModel2 oracle0 (binU .bor) env 100 && agree costModel2 oracle0 (binU .bxor) env 100 &&
+  agree costModel2 oracle0 (binU .shl) env 100 && agree costModel2 oracle0 (binU .shr) env 100 &&
+  agree costModel2 oracle0 (binU .eq) env 100 && agree costModel2 oracle0 (binU .ne) env 100 &&
+  agree costModel2 oracle0 (binU .ult) env 100 && agree costModel2 oracle0 (binU .ule) env 100 &&
+  agree costModel2 oracle0 (binU .ugt) env 100 && agree costModel2 oracle0 (binU .uge) env 100 &&
+  agree costModel2 oracle0 (.prim .bnot (.cons v0 .nil) : Exp [] [.u64, .u64] .u64) env 100
 
 /-- Flat agrees with the source on every `Bool` primitive for the arguments `a b`. -/
 def boolsAgree (a b : Bool) : Bool :=
   let env : Env [.bool, .bool] := .cons b (.cons a .nil)
-  agree κ2 ω0 (binB .and) env 100 && agree κ2 ω0 (binB .or) env 100 &&
-  agree κ2 ω0 (binB .beq) env 100 &&
-  agree κ2 ω0 (.prim .not (.cons v0 .nil) : Exp [] [.bool, .bool] .bool) env 100
+  agree costModel2 oracle0 (binB .and) env 100 && agree costModel2 oracle0 (binB .or) env 100 &&
+  agree costModel2 oracle0 (binB .beq) env 100 &&
+  agree costModel2 oracle0 (.prim .not (.cons v0 .nil) : Exp [] [.bool, .bool] .bool) env 100
 
 example : primsAgree 3 5 = true := by decide +kernel
 example : primsAgree 5 3 = true := by decide +kernel
@@ -128,25 +128,25 @@ example : boolsAgree false true = true := by decide +kernel
 example : boolsAgree true true = true := by decide +kernel
 example : boolsAgree false false = true := by decide +kernel
 /-- A wrong expected value is noticed. -/
-example : (memRun κ2 ω0 (binU .sub) (.cons 3 (.cons 5 .nil)) 100).1 ≠
+example : (memRun costModel2 oracle0 (binU .sub) (.cons 3 (.cons 5 .nil)) 100).1 ≠
     Data.encodeBytes (8 : UInt64) := by decide +kernel
 
 /-! ## Loops -/
 
-#guard agree κ2 ω0 (sumTo 10) .nil 4000
-#guard (memRun κ1 ω0 (sumTo 10) .nil 4000).1 = Data.encodeBytes (45 : UInt64)
-#guard agree κ2 ω0 (sumTo 0) .nil 400
-#guard agree κ2 ω0 sumWhile .nil 3000
+#guard agree costModel2 oracle0 (sumTo 10) .nil 4000
+#guard (memRun costModel1 oracle0 (sumTo 10) .nil 4000).1 = Data.encodeBytes (45 : UInt64)
+#guard agree costModel2 oracle0 (sumTo 0) .nil 400
+#guard agree costModel2 oracle0 sumWhile .nil 3000
 /- The early exit is visible in the Flat clock exactly as in `exec`. -/
-#guard (memRun κ1 ω0 sumWhile .nil 3000).2.2 = 2 + 8 * 3 + 7 * 6 + 2
+#guard (memRun costModel1 oracle0 sumWhile .nil 3000).2.2 = 2 + 8 * 3 + 7 * 6 + 2
 
 /-! ## `Result`: constructors, `match`, calls -/
 
-example : agree κ2 ω0 useDiv (.cons 3 (.cons 20 .nil)) 1000 := by decide +kernel
-example : agree κ2 ω0 useDiv (.cons 0 (.cons 20 .nil)) 1000 := by decide +kernel
-example : (memRun κ1 ω0 useDiv (.cons 3 (.cons 20 .nil)) 1000).1 = Data.encodeBytes (7 : UInt64) := by
+example : agree costModel2 oracle0 useDiv (.cons 3 (.cons 20 .nil)) 1000 := by decide +kernel
+example : agree costModel2 oracle0 useDiv (.cons 0 (.cons 20 .nil)) 1000 := by decide +kernel
+example : (memRun costModel1 oracle0 useDiv (.cons 3 (.cons 20 .nil)) 1000).1 = Data.encodeBytes (7 : UInt64) := by
   decide +kernel
-example : agree κ2 ω0 checkedDiv.fn.body (.cons 0 (.cons 9 .nil)) 1000 := by decide +kernel
+example : agree costModel2 oracle0 checkedDiv.fn.body (.cons 0 (.cons 9 .nil)) 1000 := by decide +kernel
 
 /-- A loop whose accumulator is a `Result`, in the surface syntax
 `let mut r := ok 0; for i in 0...<6 do r := match r with | err e => err e | ok a => if a < 3 then ok (a+1) else err (a+i)`. -/
@@ -156,7 +156,7 @@ def resLoop : Exp [] [] R :=
       (.let_ (bin .ult v0 (.lit 3))
         (.ite v0 (.let_ (bin .add v1 (.lit 1)) (.ok v0)) (.let_ (bin .add v1 v2) (.err v0)))))
 
-example : agree κ2 ω0 resLoop .nil 1000 := by decide +kernel
+example : agree costModel2 oracle0 resLoop .nil 1000 := by decide +kernel
 
 /-! ## Externs -/
 
@@ -166,8 +166,8 @@ def twoWrites : Exp [] [] .u64 :=
     (.let_ (.ext .write (.word v0 (.bufIn (.const [120]) .nil)))
       (bin .add v1 v0))
 
-#guard agree κ2 ωc twoWrites .nil 500
-#guard (memRun κ2 ωc twoWrites .nil 500).2.1 =
+#guard agree costModel2 ωc twoWrites .nil 500
+#guard (memRun costModel2 ωc twoWrites .nil 500).2.1 =
     [⟨"write", [1], [hiBytes], 5, []⟩, ⟨"write", [5], [[120]], 6, []⟩]
 
 /-- `exit` inside a loop, in the surface syntax
@@ -179,20 +179,20 @@ def exitLoop : Exp [] [] .u64 :=
       (.let_ (.ite v0 (.ext .exit (.word (.lit 7) .nil)) (.atom (.lit 0)))
         (.let_ (bin .add v0 (.var (.there (.there (.there (.there .here)))))) (bin .add v0 v3))))
 
-#guard (memRun κ2 ωc exitLoop .nil 3000).2.1 = (exitLoop.denote ωc .nil .nil World.init).2.events
-#guard (memRun κ2 ωc exitLoop .nil 3000).2.1 = [⟨"exit", [7], [], 0, []⟩]
-#guard (memRun κ2 ωc exitLoop .nil 3000).2.2 ≤ (exitLoop.exec ωc .nil κ2 .nil .copy .nil World.init).steps
+#guard (memRun costModel2 ωc exitLoop .nil 3000).2.1 = (exitLoop.denote ωc .nil .nil World.init).2.events
+#guard (memRun costModel2 ωc exitLoop .nil 3000).2.1 = [⟨"exit", [7], [], 0, []⟩]
+#guard (memRun costModel2 ωc exitLoop .nil 3000).2.2 ≤ (exitLoop.exec ωc .nil costModel2 .nil .copy .nil World.init).steps
 /- The Flat run does strictly less work than `exec`, which keeps going after `exit`. -/
-#guard (memRun κ2 ωc exitLoop .nil 3000).2.2 < (exitLoop.exec ωc .nil κ2 .nil .copy .nil World.init).steps
+#guard (memRun costModel2 ωc exitLoop .nil 3000).2.2 < (exitLoop.exec ωc .nil costModel2 .nil .copy .nil World.init).steps
 
 /-! ## Programs (reactors) -/
 
 /-- Runs a lowered program for `fuel` transitions and returns its events. -/
-def progEvents (κ : CostModel) (ω : Oracle) (p : Program) (fuel : Nat) : List Event :=
-  (nextN κ 0 ω fuel (lowerProg p).init).world.events
+def progEvents (costModel : CostModel) (oracle : Oracle) (p : Program) (fuel : Nat) : List Event :=
+  (nextN costModel 0 oracle fuel (lowerProg p).init).world.events
 
-example : progEvents κ2 ωc hello 40 = hello.events ωc 5 := by decide +kernel
-example : progEvents κ1 ω0 hello 40 = helloEvents ω0 := by decide +kernel
+example : progEvents costModel2 ωc hello 40 = hello.events ωc 5 := by decide +kernel
+example : progEvents costModel1 oracle0 hello 40 = helloEvents oracle0 := by decide +kernel
 
 /-- A counter: each step writes `"t"` to fd `s`, and exits with code `s` once `s = 3`. -/
 def counter : Program where
@@ -203,10 +203,10 @@ def counter : Program where
       (.let_ (bin .eq v1 (.lit 3))
         (.ite v0 (.let_ (.ext .exit (.word v2 .nil)) (.atom v0)) (bin .add v2 (.lit 1))))
 
-example : progEvents κ2 ωc counter 600 = counter.events ωc 10 := by decide +kernel
-example : (progEvents κ2 ωc counter 600).length = 5 := by decide +kernel
+example : progEvents costModel2 ωc counter 600 = counter.events ωc 10 := by decide +kernel
+example : (progEvents costModel2 ωc counter 600).length = 5 := by decide +kernel
 /-- A partial run sees a prefix of the source trace. -/
-example : progEvents κ2 ωc counter 80 = counter.events ωc 1 := by decide +kernel
+example : progEvents costModel2 ωc counter 80 = counter.events ωc 1 := by decide +kernel
 
 /-- A reactor whose state is a two-word `Result` carried across steps. -/
 def resProg : Program where
@@ -219,8 +219,8 @@ def resProg : Program where
         (.let_ (bin .ult v1 (.lit 2))
           (.ite v0 (.let_ (bin .add v2 (.lit 1)) (.ok v0)) (.err v2))))
 
-example : progEvents κ2 ωc resProg 700 = resProg.events ωc 10 := by decide +kernel
-example : (progEvents κ2 ωc resProg 700).length = 4 := by decide +kernel
+example : progEvents costModel2 ωc resProg 700 = resProg.events ωc 10 := by decide +kernel
+example : (progEvents costModel2 ωc resProg 700).length = 4 := by decide +kernel
 
 /-! ## `lower` refuses loop bounds that do not fit a word -/
 
@@ -235,40 +235,40 @@ example : (lower counter).toBool = true := by decide +kernel
 /-! ## Arrays, `Slots`, structs and enums -/
 
 /- A loop over an array with `a[i]`. -/
-#guard memRun κ2 ω0 (sumArr 4) (.cons #v[1, 2, 3, 4] .nil) 6000 =
-    memCore κ2 ω0 (sumArr 4) (.cons #v[1, 2, 3, 4] .nil)
-#guard (memRun κ2 ω0 (sumArr 4) (.cons #v[1, 2, 3, 4] .nil) 6000).1 = [10, 0, 0, 0, 0, 0, 0, 0]
+#guard memRun costModel2 oracle0 (sumArr 4) (.cons #v[1, 2, 3, 4] .nil) 6000 =
+    memCore costModel2 oracle0 (sumArr 4) (.cons #v[1, 2, 3, 4] .nil)
+#guard (memRun costModel2 oracle0 (sumArr 4) (.cons #v[1, 2, 3, 4] .nil) 6000).1 = [10, 0, 0, 0, 0, 0, 0, 0]
 /- `put` then `take` on untagged cells. -/
-#guard memRun κ2 ω0 slotsDemo (.cons (Slots.empty 2) .nil) 2000 =
-    memCore κ2 ω0 slotsDemo (.cons (Slots.empty 2) .nil)
+#guard memRun costModel2 oracle0 slotsDemo (.cons (Slots.empty 2) .nil) 2000 =
+    memCore costModel2 oracle0 slotsDemo (.cons (Slots.empty 2) .nil)
 /- An enum `match` tests the tag and reads the payload. -/
-#guard memRun κ2 ω0 runCmd (.cons .stop (.cons 5 .nil)) 1000 =
-    memCore κ2 ω0 runCmd (.cons .stop (.cons 5 .nil))
-#guard memRun κ2 ω0 runCmd (.cons (.add 3) (.cons 5 .nil)) 1000 =
-    memCore κ2 ω0 runCmd (.cons (.add 3) (.cons 5 .nil))
-#guard memRun κ2 ω0 runCmd (.cons (.mul 3) (.cons 5 .nil)) 1000 =
-    memCore κ2 ω0 runCmd (.cons (.mul 3) (.cons 5 .nil))
+#guard memRun costModel2 oracle0 runCmd (.cons .stop (.cons 5 .nil)) 1000 =
+    memCore costModel2 oracle0 runCmd (.cons .stop (.cons 5 .nil))
+#guard memRun costModel2 oracle0 runCmd (.cons (.add 3) (.cons 5 .nil)) 1000 =
+    memCore costModel2 oracle0 runCmd (.cons (.add 3) (.cons 5 .nil))
+#guard memRun costModel2 oracle0 runCmd (.cons (.mul 3) (.cons 5 .nil)) 1000 =
+    memCore costModel2 oracle0 runCmd (.cons (.mul 3) (.cons 5 .nil))
 /- Building a variant. -/
-#guard memRun κ2 ω0 (Exp.mk Cmd.addC (.cons (.lit 4) .nil) : Exp [] [] CMD) .nil 200 =
-    memCore κ2 ω0 (Exp.mk Cmd.addC (.cons (.lit 4) .nil) : Exp [] [] CMD) .nil
+#guard memRun costModel2 oracle0 (Exp.mk Cmd.addC (.cons (.lit 4) .nil) : Exp [] [] CMD) .nil 200 =
+    memCore costModel2 oracle0 (Exp.mk Cmd.addC (.cons (.lit 4) .nil) : Exp [] [] CMD) .nil
 
 /-! ## References as addresses -/
 
 /- In `bumpX(&mut p); p.x + p.y` the callee writes `p.x` through its pointer parameter into the
 caller's storage, and the caller then reads `p.x` and `p.y`. -/
-#guard memRun κ2 ω0 useBump (.cons ⟨5, 7⟩ .nil) 3000 =
-    memCore κ2 ω0 useBump (.cons ⟨5, 7⟩ .nil)
-#guard (memRun κ2 ω0 useBump (.cons ⟨5, 7⟩ .nil) 3000).1 = Data.encodeBytes (13 : UInt64)
+#guard memRun costModel2 oracle0 useBump (.cons ⟨5, 7⟩ .nil) 3000 =
+    memCore costModel2 oracle0 useBump (.cons ⟨5, 7⟩ .nil)
+#guard (memRun costModel2 oracle0 useBump (.cons ⟨5, 7⟩ .nil) 3000).1 = Data.encodeBytes (13 : UInt64)
 /- The caller does not see the stale `p.x`, which a write to a copy would leave as `5 + 7`. -/
-#guard (memRun κ2 ω0 useBump (.cons ⟨5, 7⟩ .nil) 3000).1 ≠ Data.encodeBytes (12 : UInt64)
+#guard (memRun costModel2 oracle0 useBump (.cons ⟨5, 7⟩ .nil) 3000).1 ≠ Data.encodeBytes (12 : UInt64)
 /- Two `&mut` arguments, disjoint fields of one struct, go to one callee, which swaps them in
 place. -/
-#guard memRun κ2 ω0 swapFields (.cons ⟨1, 2⟩ .nil) 3000 =
-    memCore κ2 ω0 swapFields (.cons ⟨1, 2⟩ .nil)
-#guard (memRun κ2 ω0 swapFields (.cons ⟨1, 2⟩ .nil) 3000).1 = Data.encodeBytes (⟨2, 1⟩ : Pt)
+#guard memRun costModel2 oracle0 swapFields (.cons ⟨1, 2⟩ .nil) 3000 =
+    memCore costModel2 oracle0 swapFields (.cons ⟨1, 2⟩ .nil)
+#guard (memRun costModel2 oracle0 swapFields (.cons ⟨1, 2⟩ .nil) 3000).1 = Data.encodeBytes (⟨2, 1⟩ : Pt)
 /- `&mut p.x` with `&p.y` to one callee. -/
-#guard memRun κ2 ω0 addFields (.cons ⟨1, 2⟩ .nil) 3000 =
-    memCore κ2 ω0 addFields (.cons ⟨1, 2⟩ .nil)
+#guard memRun costModel2 oracle0 addFields (.cons ⟨1, 2⟩ .nil) 3000 =
+    memCore costModel2 oracle0 addFields (.cons ⟨1, 2⟩ .nil)
 example : (Exp.memOk swapFields, Exp.memOk addFields, Exp.memOk useBump) = (true, true, true) := by
   decide
 
@@ -284,8 +284,8 @@ def borrowY : Exp [] [PT] .u64 :=
 
 example : borrowY.wf = true := by decide
 example : borrowY.memOk = true := by decide
-#guard memRun κ2 ω0 borrowY (.cons ⟨1, 2⟩ .nil) 3000 = memCore κ2 ω0 borrowY (.cons ⟨1, 2⟩ .nil)
-#guard (memRun κ2 ω0 borrowY (.cons ⟨1, 2⟩ .nil) 3000).1 = [8, 0, 0, 0, 0, 0, 0, 0]
+#guard memRun costModel2 oracle0 borrowY (.cons ⟨1, 2⟩ .nil) 3000 = memCore costModel2 oracle0 borrowY (.cons ⟨1, 2⟩ .nil)
+#guard (memRun costModel2 oracle0 borrowY (.cons ⟨1, 2⟩ .nil) 3000).1 = [8, 0, 0, 0, 0, 0, 0, 0]
 
 /-- In `{ let r = &mut p.y; r := p.x + 10 }; p.y` the body reads the lender's other field while
 the `&mut` borrow is live, which is allowed because the paths do not overlap. -/
@@ -299,8 +299,8 @@ def holeRead : Exp [] [PT] .u64 :=
 
 example : holeRead.wf = true := by decide
 example : holeRead.memOk = true := by decide
-#guard memRun κ2 ω0 holeRead (.cons ⟨3, 4⟩ .nil) 3000 = memCore κ2 ω0 holeRead (.cons ⟨3, 4⟩ .nil)
-#guard (memRun κ2 ω0 holeRead (.cons ⟨3, 4⟩ .nil) 3000).1 = Data.encodeBytes (13 : UInt64)
+#guard memRun costModel2 oracle0 holeRead (.cons ⟨3, 4⟩ .nil) 3000 = memCore costModel2 oracle0 holeRead (.cons ⟨3, 4⟩ .nil)
+#guard (memRun costModel2 oracle0 holeRead (.cons ⟨3, 4⟩ .nil) 3000).1 = Data.encodeBytes (13 : UInt64)
 /-- Reading the lent field itself inside the borrow, which the checker rejects. -/
 def holeSame : Exp [] [PT] .u64 :=
   .borrowMut (.field (.var .here) Pt.ly)
@@ -315,7 +315,7 @@ def shrX : Exp [] [PT] .u64 :=
     (.let_ (.read (.field (.var (.there .here)) Pt.ly)) (bin .add v1 v0))
     (.atom v0)
 example : shrX.wf = true := by decide
-#guard memRun κ2 ω0 shrX (.cons ⟨20, 22⟩ .nil) 2000 = memCore κ2 ω0 shrX (.cons ⟨20, 22⟩ .nil)
+#guard memRun costModel2 oracle0 shrX (.cons ⟨20, 22⟩ .nil) 2000 = memCore costModel2 oracle0 shrX (.cons ⟨20, 22⟩ .nil)
 
 /-- The body of a borrow `r` of a whole `Pt`, `r.y := r.x + 5`, which hands `r` back. -/
 def wholeBody : Exp [] [PT, PT] (.pair .unit PT) :=
@@ -330,25 +330,25 @@ def wholeY : Exp [] [PT] .u64 :=
   .borrowMut (.var .here) wholeBody (.read (.field (.var (.there .here)) Pt.ly))
 example : wholeY.wf = true := by decide
 example : wholeY.memOk = true := by decide
-#guard memRun κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil) 3000 = memCore κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil)
-#guard (memRun κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil) 3000).1 = Data.encodeBytes (6 : UInt64)
+#guard memRun costModel2 oracle0 wholeY (.cons ⟨1, 2⟩ .nil) 3000 = memCore costModel2 oracle0 wholeY (.cons ⟨1, 2⟩ .nil)
+#guard (memRun costModel2 oracle0 wholeY (.cons ⟨1, 2⟩ .nil) 3000).1 = Data.encodeBytes (6 : UInt64)
 #guard match lowerM wholeY .none ⟨[.own 0], 24, 16⟩ with
   | .seq (.tick _) (.seq .skip _) => true
   | _ => false
 /- The seeded bug of a binder at the lender's location plus 8 writes past `p`, and the comparison
 with the source fails. -/
-#guard (let s := nextN κ2 0 ω0 3000 ⟨.seq (lowerM wholeBody (borrowTl .unit PT) ⟨[.own 8, .own 0], 32, 32⟩)
+#guard (let s := nextN costModel2 0 oracle0 3000 ⟨.seq (lowerM wholeBody (borrowTl .unit PT) ⟨[.own 8, .own 0], 32, 32⟩)
       (lowerM (.read (.field (.var (.there .here)) Pt.ly) : Exp [] [.unit, PT] .u64) .none ⟨[.own 32, .own 0], 32, 16⟩), [], Frame.zero,
       fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0⟩
-    rd s.mem 16 8) ≠ (memCore κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil)).1
+    rd s.mem 16 8) ≠ (memCore costModel2 oracle0 wholeY (.cons ⟨1, 2⟩ .nil)).1
 
 /-- Writes two elements together, `a[0], a[2] := (7, 9); a`. -/
 def pair2Write : Exp [] [.arr .u64 3] (.arr .u64 3) :=
   .let_ (.mk (pairC .u64 .u64) (.cons (.lit 7) (.cons (.lit 9) .nil)))
     (.assign (.pair2 (.var (.there .here)) (.lit 0) (.lit 2)) v0 (.atom v1))
 example : pair2Write.memOk = true := by decide
-#guard memRun κ2 ω0 pair2Write (.cons #v[1, 2, 3] .nil) 2000 =
-    memCore κ2 ω0 pair2Write (.cons #v[1, 2, 3] .nil)
+#guard memRun costModel2 oracle0 pair2Write (.cons #v[1, 2, 3] .nil) 2000 =
+    memCore costModel2 oracle0 pair2Write (.cons #v[1, 2, 3] .nil)
 
 /-- An atom in a slot or a literal is stored straight at its place, the second field of
 element 1, whose offset is the displacement of the store:
@@ -359,17 +359,17 @@ def directW : Exp [] [.arr PT 2] (.arr PT 2) :=
       (.let_ (bin .add v0 (.lit 5))
         (.assign (.field (.index (.var (.there (.there .here))) (.lit 0)) Pt.ly) v0 (.atom v2))))
 example : directW.memOk = true := by decide
-#guard memRun κ2 ω0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil) 3000 =
-    memCore κ2 ω0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)
-#guard (memRun κ2 ω0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil) 3000).1 =
+#guard memRun costModel2 oracle0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil) 3000 =
+    memCore costModel2 oracle0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)
+#guard (memRun costModel2 oracle0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil) 3000).1 =
     Data.encodeBytes (#v[⟨1, 6⟩, ⟨3, 7⟩] : Vector Pt 2)
 /- Each assignment is the place's base address followed by one store, whose displacement is the
 field's offset. -/
-#guard match assignW (Γ := [.arr PT 2]) (.field (.index (.var .here) (.lit 1)) Pt.ly) (.lit 7)
+#guard match assignW (varTypes := [.arr PT 2]) (.field (.index (.var .here) (.lit 1)) Pt.ly) (.lit 7)
     [.own 0] 32 with
   | .seq _ (.seq (.store .w64 (.slot 1) o (.imm v)) .skip) => o == 8 && v == 7
   | _ => false
-#guard match assignW (Γ := [.u64, .arr PT 2]) (.field (.index (.var (.there .here)) (.lit 0)) Pt.ly)
+#guard match assignW (varTypes := [.u64, .arr PT 2]) (.field (.index (.var (.there .here)) (.lit 0)) Pt.ly)
     v0 [.slot 32 16 1, .own 0] 40 with
   | .seq _ (.seq (.store .w64 (.slot 1) o (.slot 16)) .skip) => o == 8
   | _ => false
@@ -382,16 +382,16 @@ def dropDisp : Stmt → Stmt
   | s => s
 /- With the seeded bug the run of `directW` writes the first field of each element, and the
 comparison with the source fails. -/
-#guard (let s := nextN κ2 0 ω0 3000 ⟨dropDisp (lowerM directW .none ⟨[.own 0], 48, 32⟩), [], Frame.zero,
+#guard (let s := nextN costModel2 0 oracle0 3000 ⟨dropDisp (lowerM directW .none ⟨[.own 0], 48, 32⟩), [], Frame.zero,
       fun a => (envBytes (Env.cons (t := .arr PT 2) #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).getD a.toNat 0,
       World.init, 0⟩
-    rd s.mem 32 32) ≠ (memCore κ2 ω0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).1
+    rd s.mem 32 32) ≠ (memCore costModel2 oracle0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).1
 
 /- The same comparison fails for code lowered with the parameter at the wrong offset, that of
 its second field. -/
-#guard (let s := nextN κ2 0 ω0 3000 ⟨lowerM borrowY .none ⟨[.own 8], 32, 16⟩, [], Frame.zero,
+#guard (let s := nextN costModel2 0 oracle0 3000 ⟨lowerM borrowY .none ⟨[.own 8], 32, 16⟩, [], Frame.zero,
       fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0⟩
-    rd s.mem 16 8) ≠ (memCore κ2 ω0 borrowY (.cons ⟨1, 2⟩ .nil)).1
+    rd s.mem 16 8) ≠ (memCore costModel2 oracle0 borrowY (.cons ⟨1, 2⟩ .nil)).1
 
 /-! ## Slices -/
 
@@ -399,21 +399,21 @@ its second field. -/
 the address of `a[1]` and the length 2. It is written through in place, and the array reads back
 with the element changed. -/
 example : sliceDemo.memOk = true := by decide
-#guard memRun κ2 ω0 sliceDemo (.cons #v[1, 2, 3, 4] .nil) 3000 =
-    memCore κ2 ω0 sliceDemo (.cons #v[1, 2, 3, 4] .nil)
+#guard memRun costModel2 oracle0 sliceDemo (.cons #v[1, 2, 3, 4] .nil) 3000 =
+    memCore costModel2 oracle0 sliceDemo (.cons #v[1, 2, 3, 4] .nil)
 
 /-- In `{ let r = &a[1..3]; r[1] }` element 1 of the view is element 2 of the array. -/
 def sliceRead : Exp [] [.arr .u64 4] .u64 :=
   .borrowShr (.range (.var .here) (.lit 1) (.lit 2)) (.read (.slot (.var .here) (.lit 1))) (.atom v0)
 example : sliceRead.memOk = true := by decide
-#guard memRun κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil) 3000 =
-    memCore κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil)
-#guard (memCore κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil)).1 = Data.encodeBytes (30 : UInt64)
+#guard memRun costModel2 oracle0 sliceRead (.cons #v[10, 20, 30, 40] .nil) 3000 =
+    memCore costModel2 oracle0 sliceRead (.cons #v[10, 20, 30, 40] .nil)
+#guard (memCore costModel2 oracle0 sliceRead (.cons #v[10, 20, 30, 40] .nil)).1 = Data.encodeBytes (30 : UInt64)
 /- Lowered with the array at the wrong offset, the slice reads another element. -/
-#guard (let s := nextN κ2 0 ω0 3000 ⟨lowerM sliceRead .none ⟨[.own 8], 40, 32⟩, [], Frame.zero,
+#guard (let s := nextN costModel2 0 oracle0 3000 ⟨lowerM sliceRead .none ⟨[.own 8], 40, 32⟩, [], Frame.zero,
       fun a => (envBytes (Env.cons (t := .arr .u64 4) #v[10, 20, 30, 40] .nil)).getD a.toNat 0,
       World.init, 0⟩
-    rd s.mem 32 8) ≠ (memCore κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil)).1
+    rd s.mem 32 8) ≠ (memCore costModel2 oracle0 sliceRead (.cons #v[10, 20, 30, 40] .nil)).1
 
 /-- A view copied whole is refused, because in memory a view is only its first `len` elements,
 while its `Slots` type is laid out past them. -/
@@ -443,21 +443,21 @@ def ptProg : Program where
         (.assign (.field (.var (.there (.there .here))) Pt.lx) v0 (.atom v2)))
 
 example : ptProg.wf = true := by decide
-theorem ptProg_run (ω : Oracle) : (ptProg.run ω 3).1 = (⟨3, 10⟩ : Pt) := rfl
+theorem ptProg_run (oracle : Oracle) : (ptProg.run oracle 3).1 = (⟨3, 10⟩ : Pt) := rfl
 /-- The memory is one 16-byte root, with no second copy, and the step's own memory above it. -/
 example : ptProg.memBytes = 16 + 24 := by decide
 
 /-- The root's bytes after `fuel` transitions of the lowered program. -/
-def rootAfter (κ : CostModel) (ω : Oracle) (p : Program) (fuel : Nat) : List UInt8 :=
-  rd (nextN κ 0 ω fuel (lowerProg p).init).mem 0 p.State.size
+def rootAfter (costModel : CostModel) (oracle : Oracle) (p : Program) (fuel : Nat) : List UInt8 :=
+  rd (nextN costModel 0 oracle fuel (lowerProg p).init).mem 0 p.State.size
 
 example : (lower ptProg).toBool = true := by decide +kernel
 /-- After 180 transitions the lowered program has done three steps, and the root's bytes are
 those of the source root. -/
-example : rootAfter κ2 ω0 ptProg 180 = Data.encodeBytes (ptProg.run ω0 3).1 := by decide +kernel
-example : rootAfter κ2 ω0 bumpProg 230 = Data.encodeBytes (bumpProg.run ω0 2).1 := by decide +kernel
+example : rootAfter costModel2 oracle0 ptProg 180 = Data.encodeBytes (ptProg.run oracle0 3).1 := by decide +kernel
+example : rootAfter costModel2 oracle0 bumpProg 230 = Data.encodeBytes (bumpProg.run oracle0 2).1 := by decide +kernel
 /-- The root differs from the root after two steps. -/
-example : rootAfter κ2 ω0 ptProg 180 ≠ Data.encodeBytes (ptProg.run ω0 2).1 := by decide +kernel
+example : rootAfter costModel2 oracle0 ptProg 180 ≠ Data.encodeBytes (ptProg.run oracle0 2).1 := by decide +kernel
 /-- A step that does not hand back its root in place writes its result to a temporary above the
 root, which is then copied over the root. -/
 def ptFresh : Program where
@@ -471,10 +471,10 @@ example : (lower ptFresh).toBool = true := by decide +kernel
 example : ptFresh.stepTmp = 16 := by decide
 /-- Each step swaps the fields and increments one, reading the old root while it builds the new
 one. -/
-example : rootAfter κ2 ω0 ptFresh 300 = Data.encodeBytes (ptFresh.run ω0 3).1 := by decide +kernel
-example : (ptFresh.run ω0 3).1 = (⟨12, 1⟩ : Pt) := rfl
+example : rootAfter costModel2 oracle0 ptFresh 300 = Data.encodeBytes (ptFresh.run oracle0 3).1 := by decide +kernel
+example : (ptFresh.run oracle0 3).1 = (⟨12, 1⟩ : Pt) := rfl
 /-- The root differs from the root after two steps. -/
-example : rootAfter κ2 ω0 ptFresh 300 ≠ Data.encodeBytes (ptFresh.run ω0 2).1 := by decide +kernel
+example : rootAfter costModel2 oracle0 ptFresh 300 ≠ Data.encodeBytes (ptFresh.run oracle0 2).1 := by decide +kernel
 
 /-! ## The memory refinement for one program
 
@@ -517,9 +517,9 @@ theorem ptProg_hyp : MemHyp ptProg :=
     (Program.safe_of_total _ (by decide) (by decide))
 
 /-- For every oracle and cost model, the lowered `ptProg` has exactly the source trace. -/
-example (ω : Oracle) (κ : CostModel) :
-    TraceEq ((Flat.sem κ 0).traceAt ω (lowerProg ptProg).init) (ptProg.events ω) :=
-  lower_traceEq ptProg _ ptProg_lower ptProg_hyp 0 (by simpa using lower_memBytes ptProg_lower) ω κ
+example (oracle : Oracle) (costModel : CostModel) :
+    TraceEq ((Flat.sem costModel 0).traceAt oracle (lowerProg ptProg).init) (ptProg.events oracle) :=
+  lower_traceEq ptProg _ ptProg_lower ptProg_hyp 0 (by simpa using lower_memBytes ptProg_lower) oracle costModel
 
 /-- `bumpProg`, whose step passes its root by address to a callee, is lowered. -/
 example : (lower bumpProg).toBool = true := by decide +kernel
@@ -533,9 +533,9 @@ def guardRange : Exp [] [.usize, .usize, Ty.arr .u64 4] (Ty.result .unit .unit) 
 
 #guard guardRange.memOk
 #guard [(0, 4), (1, 3), (4, 0), (2, 3), (5, 0), (18446744073709551615, 2), (3, 18446744073709551615)].all
-  fun (lo, len) => agree κ2 ω0 guardRange (.cons len (.cons lo (.cons (Vector.replicate 4 7) .nil))) 200
+  fun (lo, len) => agree costModel2 oracle0 guardRange (.cons len (.cons lo (.cons (Vector.replicate 4 7) .nil))) 200
 -- The in-range and the overflowing cases differ.
-#guard (memRun κ2 ω0 guardRange (.cons 3 (.cons 1 (.cons (Vector.replicate 4 7) .nil))) 200).1 !=
-  (memRun κ2 ω0 guardRange (.cons 2 (.cons 18446744073709551615 (.cons (Vector.replicate 4 7) .nil))) 200).1
+#guard (memRun costModel2 oracle0 guardRange (.cons 3 (.cons 1 (.cons (Vector.replicate 4 7) .nil))) 200).1 !=
+  (memRun costModel2 oracle0 guardRange (.cons 2 (.cons 18446744073709551615 (.cons (Vector.replicate 4 7) .nil))) 200).1
 
 end Millipede.Tests.Lower

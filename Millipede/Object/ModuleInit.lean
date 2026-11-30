@@ -29,8 +29,8 @@ theorem x64_init {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.a
     (hs : X64.select k c P mb = .ok A) (ha : Asm.ObjectsOf X64.asm (renP X64.SI.ren ρ A) objs)
     (hk : Link.link cfg objs = .ok img) (hpg : cfg.pageBits = 12)
     (htop : cfg.stackTop = 0x7ffffffff000) (hent : ρ (Sel.fnSym P.main) = cfg.entry)
-    (hsz : cfg.stackSize = P.stackBytes (X64.φ.words k c)) :
-    ∃ σ lo N, X64.Init k c P A σ lo N (img.init X64.linux) := by
+    (hsz : cfg.stackSize = P.stackBytes (X64.frameModel.words k c)) :
+    ∃ symTab lo N, X64.Init k c P A symTab lo N (img.init X64.linux) := by
   have st := Sel.link_start X64.asmLaws ha hk X64.linux hpg.symm htop.symm (by rw [hpg]; decide)
     (by rw [htop]; decide)
   obtain ⟨hmain, hml, _, hfk, -⟩ := Sel.select_spec (X64.select_ok hs)
@@ -42,9 +42,9 @@ theorem x64_init {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.a
     simp [renFn, hsf.name, hent]
   · exact st.top.symm
   · have hroom : Sel.frameW k c fn.frame + 1 ≤ Sel.stackWords cfg := by
-      have h1 := Lin.frameBytes_le (X64.φ.words k c) P P.main
+      have h1 := Lin.frameBytes_le (X64.frameModel.words k c) P P.main
       rw [X64.frameBytes_eq hfn] at h1
-      have h2 : P.stackBytes (X64.φ.words k c) = (Lin.needs (X64.φ.words k c) P.funs).getD P.main 0 :=
+      have h2 : P.stackBytes (X64.frameModel.words k c) = (Lin.needs (X64.frameModel.words k c) P.funs).getD P.main 0 :=
         rfl
       have := st.size
       omega
@@ -74,7 +74,7 @@ the image's stack pages. -/
 theorem X64.init_of_link {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
     {objs : List Obj} {img : Image} (hs : select k c P mb = .ok A) (ha : Asm.ObjectsOf asm A objs)
     (hk : Link.link (Compile.linkConfigW k c P) objs = .ok img) :
-    ∃ σ lo N, Init k c P A σ lo N (img.init linux) :=
+    ∃ symTab lo N, Init k c P A symTab lo N (img.init linux) :=
   Mod.x64_init (ρ := id) hs (by rwa [Mod.renP_id Mod.x64_ren_id]) hk rfl rfl rfl rfl
 
 end Millipede

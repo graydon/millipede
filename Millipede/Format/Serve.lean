@@ -99,18 +99,18 @@ theorem machine_det : P.machine.Det := AbsMachine.ofFn_det _ _ _
 
 /-- The read phase from the history `h` and the buffer `buf` holding `len` bytes: the history
 after the reads and the input. The first argument bounds the number of reads; 257 is enough. -/
-def readsN (ω : Oracle) : Nat → List Event → List UInt8 → Nat → List Event × List UInt8
+def readsN (oracle : Oracle) : Nat → List Event → List UInt8 → Nat → List Event × List UInt8
   | 0, h, buf, len => (h, buf.take len)
   | n + 1, h, buf, len =>
-    let r := ω.answer h (readCall len)
+    let r := oracle.answer h (readCall len)
     let h' := h ++ [(readCall len).event r]
     let buf' := Flat.splice buf len ((fitOut [256 - len] r.bytesOut).headD [])
     if r.result.toNat = 0 ∨ 256 - len < r.result.toNat then (h', buf.take len)
     else if len + r.result.toNat = 256 then (h', buf'.take 256)
-    else readsN ω n h' buf' (len + r.result.toNat)
+    else readsN oracle n h' buf' (len + r.result.toNat)
 
 /-- The read phase: the history after the reads, and the input. -/
-def reads (ω : Oracle) : List Event × List UInt8 := readsN ω 257 [] (List.replicate 256 0) 0
+def reads (oracle : Oracle) : List Event × List UInt8 := readsN oracle 257 [] (List.replicate 256 0) 0
 
 /-- The responses to the requests at the front of `bs` from the state `m`, and the exit status:
 0 when `bs` ends after a request, 1 at the first request that does not parse. The first argument
@@ -126,45 +126,45 @@ def answersN : Nat → P.S → List UInt8 → List (List UInt8) × UInt64
 def answers (bs : List UInt8) : List (List UInt8) × UInt64 := P.answersN bs.length P.init bs
 
 /-- The events of writing each of `rs` after the history `h`. -/
-def writes (ω : Oracle) : List Event → List (List UInt8) → List Event
+def writes (oracle : Oracle) : List Event → List (List UInt8) → List Event
   | _, [] => []
   | h, r :: rs =>
-    (writeCall r).event (ω.answer h (writeCall r)) ::
-      writes ω (h ++ [(writeCall r).event (ω.answer h (writeCall r))]) rs
+    (writeCall r).event (oracle.answer h (writeCall r)) ::
+      writes oracle (h ++ [(writeCall r).event (oracle.answer h (writeCall r))]) rs
 
-/-- The whole trace under the oracle `ω`: the reads, a `write` of each response, and `exit`. -/
-def trace (ω : Oracle) : List Event :=
-  (reads ω).1 ++ writes ω (reads ω).1 (P.answers (reads ω).2).1 ++
-    [stopEvent (exitCall (P.answers (reads ω).2).2)]
+/-- The whole trace under the oracle `oracle`: the reads, a `write` of each response, and `exit`. -/
+def trace (oracle : Oracle) : List Event :=
+  (reads oracle).1 ++ writes oracle (reads oracle).1 (P.answers (reads oracle).2).1 ++
+    [stopEvent (exitCall (P.answers (reads oracle).2).2)]
 
 /-- Every request takes at least one byte. -/
 def Shrinks : Prop := ∀ m bs m' w rest, P.answer m bs = some (m', w, rest) → rest.length < bs.length
 
-theorem readsN_runs (ω : Oracle) (f : Nat) (h : List Event) (buf : List UInt8) (len : Nat)
+theorem readsN_runs (oracle : Oracle) (f : Nat) (h : List Event) (buf : List UInt8) (len : Nat)
     (hf : 256 - len < f) :
-    ∃ as, P.machine.Runs (.reading buf len) as (.serving P.init (readsN ω f h buf len).2) ∧
-      ω.Agrees h as ∧ (readsN ω f h buf len).1 = h ++ callEvents as := by
+    ∃ as, P.machine.Runs (.reading buf len) as (.serving P.init (readsN oracle f h buf len).2) ∧
+      oracle.Agrees h as ∧ (readsN oracle f h buf len).1 = h ++ callEvents as := by
   induction f generalizing h buf len with
   | zero => omega
   | succ f ih =>
-    have hc : P.machine.call (.reading buf len) (readCall len) (ω.answer h (readCall len))
-        (P.after (.reading buf len) (ω.answer h (readCall len))) := ⟨rfl, rfl⟩
+    have hc : P.machine.call (.reading buf len) (readCall len) (oracle.answer h (readCall len))
+        (P.after (.reading buf len) (oracle.answer h (readCall len))) := ⟨rfl, rfl⟩
     simp only [readsN]
     split
-    · refine ⟨[(readCall len, ω.answer h (readCall len))], .cons hc ?_, ⟨rfl, trivial⟩, rfl⟩
+    · refine ⟨[(readCall len, oracle.answer h (readCall len))], .cons hc ?_, ⟨rfl, trivial⟩, rfl⟩
       simp only [after, *, ↓reduceIte]; exact .nil _
     split
-    · refine ⟨[(readCall len, ω.answer h (readCall len))], .cons hc ?_, ⟨rfl, trivial⟩, rfl⟩
+    · refine ⟨[(readCall len, oracle.answer h (readCall len))], .cons hc ?_, ⟨rfl, trivial⟩, rfl⟩
       simp only [after, *, ↓reduceIte]; exact .nil _
-    obtain ⟨as, hr, ha, he⟩ := ih (h ++ _) _ (len + (ω.answer h (readCall len)).result.toNat)
+    obtain ⟨as, hr, ha, he⟩ := ih (h ++ _) _ (len + (oracle.answer h (readCall len)).result.toNat)
       (by omega)
     refine ⟨_, .cons hc (by simp only [after, *, ↓reduceIte]; exact hr), ⟨rfl, ha⟩, ?_⟩
     rw [he]; simp
 
-theorem answersN_runs (hs : P.Shrinks) (ω : Oracle) (f : Nat) (m : P.S) (bs : List UInt8)
+theorem answersN_runs (hs : P.Shrinks) (oracle : Oracle) (f : Nat) (m : P.S) (bs : List UInt8)
     (h : List Event) (hf : bs.length ≤ f) :
-    ∃ as σ c, P.machine.Runs (.serving m bs) as σ ∧ ω.Agrees h as ∧ P.machine.stop σ c ∧
-      writes ω h (P.answersN f m bs).1 ++ [stopEvent (exitCall (P.answersN f m bs).2)] =
+    ∃ as symTab c, P.machine.Runs (.serving m bs) as symTab ∧ oracle.Agrees h as ∧ P.machine.stop symTab c ∧
+      writes oracle h (P.answersN f m bs).1 ++ [stopEvent (exitCall (P.answersN f m bs).2)] =
         callEvents as ++ [stopEvent c] := by
   induction f generalizing m bs h with
   | zero =>
@@ -181,19 +181,19 @@ theorem answersN_runs (hs : P.Shrinks) (ω : Oracle) (f : Nat) (m : P.S) (bs : L
       | some x =>
         obtain ⟨m', w, rest⟩ := x
         have hc : P.machine.call (.serving m (b :: bs)) (writeCall w)
-            (ω.answer h (writeCall w)) (.serving m' rest) :=
+            (oracle.answer h (writeCall w)) (.serving m' rest) :=
           ⟨by simp [next, hn], by simp [after, hn]⟩
-        obtain ⟨as, σ, c, hr, ha, hs', he⟩ :=
+        obtain ⟨as, symTab, c, hr, ha, hs', he⟩ :=
           ih m' rest (h ++ _) (by have := hs _ _ _ _ _ hn; simp at this hf; omega)
-        exact ⟨_, σ, c, .cons hc hr, ⟨rfl, ha⟩, hs', by simp [writes, he]⟩
+        exact ⟨_, symTab, c, .cons hc hr, ⟨rfl, ha⟩, hs', by simp [writes, he]⟩
 
 /-- Under every oracle the whole trace of the machine is `P.trace`. -/
-theorem trace_complete (hs : P.Shrinks) (ω : Oracle) : P.machine.Complete ω (P.trace ω) := by
-  obtain ⟨as, hr, ha, he⟩ := P.readsN_runs ω 257 [] (List.replicate 256 0) 0 (by decide)
-  obtain ⟨bs, σ, c, hr', ha', hs', he'⟩ :=
-    P.answersN_runs hs ω (reads ω).2.length P.init (reads ω).2 (reads ω).1 (Nat.le_refl _)
-  have he0 : (reads ω).1 = callEvents as := by rw [List.nil_append] at he; exact he
-  refine ⟨as ++ bs, σ, c, hr.append hr', (ω.agrees_append _ _ _).mpr ⟨ha, ?_⟩, hs', ?_⟩
+theorem trace_complete (hs : P.Shrinks) (oracle : Oracle) : P.machine.Complete oracle (P.trace oracle) := by
+  obtain ⟨as, hr, ha, he⟩ := P.readsN_runs oracle 257 [] (List.replicate 256 0) 0 (by decide)
+  obtain ⟨bs, symTab, c, hr', ha', hs', he'⟩ :=
+    P.answersN_runs hs oracle (reads oracle).2.length P.init (reads oracle).2 (reads oracle).1 (Nat.le_refl _)
+  have he0 : (reads oracle).1 = callEvents as := by rw [List.nil_append] at he; exact he
+  refine ⟨as ++ bs, symTab, c, hr.append hr', (oracle.agrees_append _ _ _).mpr ⟨ha, ?_⟩, hs', ?_⟩
   · rw [List.nil_append, ← he0]; exact ha'
   · rw [trace, answers, List.append_assoc, he', he0, callEvents_append, List.append_assoc]
 
@@ -233,16 +233,16 @@ with 0. Otherwise it answers the request at the front of the input left: when no
 exits with 1, else it writes the response, and its state and the input left become those after
 the request. -/
 def StepSpec {St : Type} (ans : St → List UInt8 → Option (St × List UInt8 × List UInt8))
-    (ω : Oracle) (h : List Event) (v : View St) (evs : List Event) (e : Bool) (v' : View St) :
+    (oracle : Oracle) (h : List Event) (v : View St) (evs : List Event) (e : Bool) (v' : View St) :
     Prop :=
   if v.eof = false then
-    evs = [(readCall v.len).event (ω.answer h (readCall v.len))] ∧ e = false ∧ v'.pos = v.pos ∧
-      v'.st = v.st ∧ ReadStep (ω.answer h (readCall v.len)) v v'
+    evs = [(readCall v.len).event (oracle.answer h (readCall v.len))] ∧ e = false ∧ v'.pos = v.pos ∧
+      v'.st = v.st ∧ ReadStep (oracle.answer h (readCall v.len)) v v'
   else if v.pos = v.len then evs = [stopEvent (exitCall 0)] ∧ e = true
   else match ans v.st v.inp with
     | none => evs = [stopEvent (exitCall 1)] ∧ e = true
     | some (st', w, rest) =>
-      evs = [(writeCall w).event (ω.answer h (writeCall w))] ∧ e = false ∧ v'.eof = v.eof ∧
+      evs = [(writeCall w).event (oracle.answer h (writeCall w))] ∧ e = false ∧ v'.eof = v.eof ∧
         v'.st = st' ∧ v'.inp = rest
 
 /-- The program's answers refine the protocol's: from related states they agree on whether a
@@ -264,17 +264,17 @@ def Stands {St : Type} (P : Proto) (Rel : St → P.S → Prop) (v : View St) : P
   | .serving m bs => v.Ok ∧ v.eof = true ∧ Rel v.st m ∧ v.inp = bs
 
 theorem read_moves {St : Type} {P : Proto} {Rel : St → P.S → Prop}
-    {ans : St → List UInt8 → Option (St × List UInt8 × List UInt8)} {ω : Oracle}
+    {ans : St → List UInt8 → Option (St × List UInt8 × List UInt8)} {oracle : Oracle}
     {h evs : List Event} {e : Bool} {v v' : View St} {buf : List UInt8} {len : Nat}
-    (hR : Stands P Rel v (.reading buf len)) (hok' : v'.Ok) (hS : StepSpec ans ω h v evs e v') :
-    0 < evs.length ∧ evs.length ≤ 1 ∧ P.machine.Moves ω h (.reading buf len) evs e
+    (hR : Stands P Rel v (.reading buf len)) (hok' : v'.Ok) (hS : StepSpec ans oracle h v evs e v') :
+    0 < evs.length ∧ evs.length ≤ 1 ∧ P.machine.Moves oracle h (.reading buf len) evs e
       (Stands P Rel v') := by
   obtain ⟨hok, heof, hpos, hst, rfl, hlen, rfl⟩ := hR
   simp only [StepSpec, heof, ite_true] at hS
   obtain ⟨rfl, rfl, hpos', hst', hbuf, hstop, hgo⟩ := hS
-  refine ⟨by simp, by simp, [(readCall v.len, ω.answer h (readCall v.len))], _,
+  refine ⟨by simp, by simp, [(readCall v.len, oracle.answer h (readCall v.len))], _,
     .cons ⟨rfl, rfl⟩ (.nil _), ⟨rfl, trivial⟩, fun _ => ⟨rfl, ?_⟩, fun h => nomatch h⟩
-  generalize ω.answer h (readCall v.len) = a at hbuf hstop hgo ⊢
+  generalize oracle.answer h (readCall v.len) = a at hbuf hstop hgo ⊢
   have hbl : v.buf.length = 256 := hok.1
   have hpre : ∀ k, k ≤ v.len → v'.buf.take k = v.buf.take k := by
     intro k hk
@@ -296,10 +296,10 @@ theorem read_moves {St : Type} {P : Proto} {Rel : St → P.S → Prop}
 
 theorem serve_moves {St : Type} {P : Proto} {Rel : St → P.S → Prop}
     {ans : St → List UInt8 → Option (St × List UInt8 × List UInt8)}
-    (href : AnswersRefine P ans Rel) {ω : Oracle}
+    (href : AnswersRefine P ans Rel) {oracle : Oracle}
     {h evs : List Event} {e : Bool} {v v' : View St} {m : P.S} {bs : List UInt8}
-    (hR : Stands P Rel v (.serving m bs)) (hok' : v'.Ok) (hS : StepSpec ans ω h v evs e v') :
-    0 < evs.length ∧ evs.length ≤ 1 ∧ P.machine.Moves ω h (.serving m bs) evs e
+    (hR : Stands P Rel v (.serving m bs)) (hok' : v'.Ok) (hS : StepSpec ans oracle h v evs e v') :
+    0 < evs.length ∧ evs.length ≤ 1 ∧ P.machine.Moves oracle h (.serving m bs) evs e
       (Stands P Rel v') := by
   obtain ⟨hok, heof, hst, rfl⟩ := hR
   simp only [StepSpec, heof, Bool.true_eq_false, ite_false] at hS
@@ -334,7 +334,7 @@ theorem serve_moves {St : Type} {P : Proto} {Rel : St → P.S → Prop}
       intro hS hr
       obtain ⟨rfl, rfl, hrel⟩ := hr
       obtain ⟨rfl, rfl, heof', hst', hrest⟩ := hS
-      refine ⟨by simp, by simp, [(writeCall w, ω.answer h (writeCall w))], _,
+      refine ⟨by simp, by simp, [(writeCall w, oracle.answer h (writeCall w))], _,
         .cons ⟨by simp [Proto.next, hne, hp], rfl⟩ (.nil _), ⟨rfl, trivial⟩, fun _ => ⟨rfl, ?_⟩,
         fun h => nomatch h⟩
       simp only [Proto.after, hp]
@@ -350,30 +350,30 @@ def simulation {St : Type} (P : Proto) {p : Program} (Inv : p.State.carrier → 
     (href : AnswersRefine P ans Rel) (hok : ∀ r, Inv r → (view r).Ok)
     {Ei : Oracle → p.State.carrier → List Event → Bool → Prop}
     {Es : Oracle → p.State.carrier → List Event → List Event → Bool → p.State.carrier → Prop}
-    (hinit : ∀ ω r evs e, Ei ω r evs e →
+    (hinit : ∀ oracle r evs e, Ei oracle r evs e →
       evs = [] ∧ e = false ∧ Inv r ∧ Stands P Rel (view r) (.reading (List.replicate 256 0) 0))
-    (hstep : ∀ ω r h evs e r', Es ω r h evs e r' → Inv r →
-      Inv r' ∧ StepSpec ans ω h (view r) evs e (view r')) :
+    (hstep : ∀ oracle r h evs e r', Es oracle r h evs e r' → Inv r →
+      Inv r' ∧ StepSpec ans oracle h (view r) evs e (view r')) :
     p.Simulation P.machine Ei Es where
-  R r σ := Inv r ∧ Stands P Rel (view r) σ
+  R r symTab := Inv r ∧ Stands P Rel (view r) symTab
   pace0 := 0
   pace := 1
-  init ω r evs e hi := by
-    obtain ⟨rfl, rfl, hI, hR⟩ := hinit ω r evs e hi
+  init oracle r evs e hi := by
+    obtain ⟨rfl, rfl, hI, hR⟩ := hinit oracle r evs e hi
     exact ⟨Nat.le_refl _, [], _, .nil _, trivial, fun _ => ⟨rfl, hI, hR⟩, fun h => nomatch h⟩
-  step ω r σ h evs e r' hR hE := by
-    obtain ⟨hI', hS⟩ := hstep ω r h evs e r' hE hR.1
-    have mono : ∀ {Q Q' : Phase P.S → Prop}, (∀ σ, Q σ → Q' σ) → ∀ {σ e},
-        P.machine.Moves ω h σ evs e Q → P.machine.Moves ω h σ evs e Q' := by
-      intro Q Q' hQ σ e ⟨as, σ', hr, ha, h1, h2⟩
-      exact ⟨as, σ', hr, ha, fun he => ⟨(h1 he).1, hQ _ (h1 he).2⟩, h2⟩
-    cases σ with
+  step oracle r symTab h evs e r' hR hE := by
+    obtain ⟨hI', hS⟩ := hstep oracle r h evs e r' hE hR.1
+    have mono : ∀ {Q Q' : Phase P.S → Prop}, (∀ symTab, Q symTab → Q' symTab) → ∀ {symTab e},
+        P.machine.Moves oracle h symTab evs e Q → P.machine.Moves oracle h symTab evs e Q' := by
+      intro Q Q' hQ symTab e ⟨as, symTab', hr, ha, h1, h2⟩
+      exact ⟨as, symTab', hr, ha, fun he => ⟨(h1 he).1, hQ _ (h1 he).2⟩, h2⟩
+    cases symTab with
     | reading buf len =>
       obtain ⟨h1, h2, hm⟩ := read_moves hR.2 (hok r' hI') hS
-      exact ⟨h1, h2, mono (fun σ h => ⟨hI', h⟩) hm⟩
+      exact ⟨h1, h2, mono (fun symTab h => ⟨hI', h⟩) hm⟩
     | serving m bs =>
       obtain ⟨h1, h2, hm⟩ := serve_moves href hR.2 (hok r' hI') hS
-      exact ⟨h1, h2, mono (fun σ h => ⟨hI', h⟩) hm⟩
+      exact ⟨h1, h2, mono (fun symTab h => ⟨hI', h⟩) hm⟩
 
 /-- A program whose step does what `StepSpec` says refines the protocol's machine, and for every
 oracle its trace after `n` steps is the first `n` events of the protocol's whole trace. -/
@@ -383,22 +383,22 @@ theorem refines_events {St : Type} (P : Proto) (hsh : P.Shrinks) {p : Program}
     (href : AnswersRefine P ans Rel) (hok : ∀ r, Inv r → (view r).Ok)
     {Ei : Oracle → p.State.carrier → List Event → Bool → Prop}
     {Es : Oracle → p.State.carrier → List Event → List Event → Bool → p.State.carrier → Prop}
-    (hinit : ∀ ω r evs e, Ei ω r evs e →
+    (hinit : ∀ oracle r evs e, Ei oracle r evs e →
       evs = [] ∧ e = false ∧ Inv r ∧ Stands P Rel (view r) (.reading (List.replicate 256 0) 0))
-    (hstep : ∀ ω r h evs e r', Es ω r h evs e r' → Inv r →
-      Inv r' ∧ StepSpec ans ω h (view r) evs e (view r'))
-    (hr : ∀ ω n, p.Reach (Ei ω) (Es ω) n (p.run ω n)) :
-    p.Refines P.machine ∧ ∀ ω n, p.events ω n = (P.trace ω).take n := by
+    (hstep : ∀ oracle r h evs e r', Es oracle r h evs e r' → Inv r →
+      Inv r' ∧ StepSpec ans oracle h (view r) evs e (view r'))
+    (hr : ∀ oracle n, p.Reach (Ei oracle) (Es oracle) n (p.run oracle n)) :
+    p.Refines P.machine ∧ ∀ oracle n, p.events oracle n = (P.trace oracle).take n := by
   let S := simulation P Inv view ans Rel href hok hinit hstep
   have href' := S.refines hr
-  refine ⟨href', fun ω n => ?_⟩
-  obtain ⟨hacc, hcomp, hlive⟩ := href' ω n
-  have hle : (p.events ω n).length ≤ n := by
-    simpa [S, simulation] using S.events_length_le hr ω n
-  have hp := (P.machine_det).prefix hacc (P.trace_complete hsh ω)
-  cases hx : p.halted ω n
+  refine ⟨href', fun oracle n => ?_⟩
+  obtain ⟨hacc, hcomp, hlive⟩ := href' oracle n
+  have hle : (p.events oracle n).length ≤ n := by
+    simpa [S, simulation] using S.events_length_le hr oracle n
+  have hp := (P.machine_det).prefix hacc (P.trace_complete hsh oracle)
+  cases hx : p.halted oracle n
   · rw [List.prefix_iff_eq_take.mp hp, Nat.le_antisymm hle (hlive hx)]
-  · have he := (P.machine_det).complete_eq (hcomp hx) (P.trace_complete hsh ω)
+  · have he := (P.machine_det).complete_eq (hcomp hx) (P.trace_complete hsh oracle)
     rw [he, List.take_of_length_le (he ▸ hle)]
 
 /-- A server whose state is the protocol's answers as the protocol does. -/

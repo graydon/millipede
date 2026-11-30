@@ -29,8 +29,8 @@ theorem hello_compiles_arm64 : (compile hello arm64Linux).toBool = true := by
 /-- `hello_runs` on arm64 Linux. -/
 theorem hello_runs_arm64 :
     ∃ b s₀, compile hello arm64Linux = .ok b ∧ arm64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle, let m := Machine.run arm64Linux s₀ ω
-        m.NeverStuck ∧ (∀ n, m.trace n <+: Hello.spec ω) ∧ ∃ n, m.trace n = Hello.spec ω := by
+      ∀ oracle : Oracle, let m := Machine.run arm64Linux s₀ oracle
+        m.NeverStuck ∧ (∀ n, m.trace n <+: Hello.spec oracle) ∧ ∃ n, m.trace n = Hello.spec oracle := by
   obtain ⟨b, hb⟩ := Except.exists_of_toBool hello_compiles_arm64
   obtain ⟨s₀, hl, h⟩ := hello_behaviour sound_compile_arm64 b hb
   exact ⟨b, s₀, hb, hl, h⟩

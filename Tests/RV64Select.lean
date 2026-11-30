@@ -29,19 +29,19 @@ open Millipede Millipede.Flat Millipede.Tests.Core Millipede.Tests.Select Millip
   Millipede.Tests.Lower Millipede.Tests.Lin
 
 /-- Runs a semantics for at most `fuel` steps, and returns the state at which it is stuck. -/
-def runStuck (S : Sem) (ω : Oracle) : S.State → Nat → S.State
+def runStuck (S : Sem) (oracle : Oracle) : S.State → Nat → S.State
   | s, 0 => s
-  | s, n + 1 => match S.step ω s with
-    | some s' => runStuck S ω s' n
+  | s, n + 1 => match S.step oracle s with
+    | some s' => runStuck S oracle s' n
     | none => s
 
 /-- The result bytes of a term under Lin, run until stuck. -/
-def linOut {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (fuel : Nat) : List UInt8 :=
+def linOut {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) (fuel : Nat) : List UInt8 :=
   let P := linOf e
   let bs := envBytes env
-  let s := runStuck (Lin.sem κ1 0 P) ω0
+  let s := runStuck (Lin.sem costModel1 0 P) oracle0
     ⟨P.main, 0, Frame.zero, [], fun a => bs.getD a.toNat 0, World.init, 0⟩ fuel
-  rd s.mem (ctxSize Γ) t.size
+  rd s.mem (ctxSize varTypes) t.size
 
 /-- A change made to the selected program, for seeding bugs. -/
 abbrev Mutation := Asm.Prog RV64.arch → Asm.Prog RV64.arch
@@ -54,14 +54,14 @@ def selFar (far : Bool) (k c : Nat) (P : Lin.Prog) : Except String (Asm.Prog RV6
 
 /-- The result bytes of a term selected for RV64 with `k` preserved and `c` caller-saved register
 locations, far when `far`, run on the model until stuck. -/
-def rvOut (far : Bool) (k c : Nat) (mu : Mutation) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
-    (env : Env Γ) (fuel : Nat) : Option (List UInt8) := do
+def rvOut (far : Bool) (k c : Nat) (mu : Mutation) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
+    (env : Env varTypes) (fuel : Nat) : Option (List UInt8) := do
   let A ← (selFar far k c (linOfB e)).toOption
   let img ← imageOf (mu A)
   let s₀ := img.init RV64.linux
   let mem ← s₀.mem.write (UInt64.ofNat bssBase) (envBytes env)
-  let s := runStuck (Asm.msem RV64.isa RV64.linux) ω0 ({ s₀ with mem := mem }, 0) fuel
-  pure (bytesFrom s.1.mem (UInt64.ofNat (bssBase + ctxSize Γ)) t.size)
+  let s := runStuck (Asm.msem RV64.isa RV64.linux) oracle0 ({ s₀ with mem := mem }, 0) fuel
+  pure (bytesFrom s.1.mem (UInt64.ofNat (bssBase + ctxSize varTypes)) t.size)
 
 /-- The machine agrees with Lin on every `U64` primitive for the arguments `x y`. -/
 def rvPrimsAgree (far : Bool) (k c : Nat) (mu : Mutation) (x y : UInt64) : Bool :=
@@ -149,7 +149,7 @@ def noDisp : Mutation := mapInstrs fun
 /-! ## Far branches -/
 
 /-- `n` additions of a constant that takes twelve instructions to build. -/
-def addChain {Γ : List Ty} : Nat → Exp [] (.u64 :: Γ) .u64
+def addChain {varTypes : List Ty} : Nat → Exp [] (.u64 :: varTypes) .u64
   | 0 => .atom v0
   | n + 1 => .let_ (bin .add v0 (.lit 0x123456789abcdef1)) (addChain n)
 

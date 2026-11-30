@@ -26,10 +26,10 @@ table, `FnTable.get?_of_mem` finds each function of a table of distinct names, a
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
 /-- `Exp.isPure` with each callee assumed pure. -/
-def Exp.isPureS : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
+def Exp.isPureS : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
   | _, _, .atom _ => true
   | _, _, .let_ e₁ e₂ => e₁.isPureS && e₂.isPureS
   | _, _, .ite _ e₁ e₂ => e₁.isPureS && e₂.isPureS
@@ -55,7 +55,7 @@ def Exp.isPureS : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
   | _, _, .loop _ _ _ c body k => c.isPureS && body.isPureS && k.isPureS
 
 /-- `Exp.total` with each callee assumed total. -/
-def Exp.totalS : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
+def Exp.totalS : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
   | _, _, .atom _ => true
   | _, _, .let_ e₁ e₂ => e₁.totalS && e₂.totalS
   | _, _, .ite _ e₁ e₂ => e₁.totalS && e₂.totalS
@@ -81,7 +81,7 @@ def Exp.totalS : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
   | _, _, .loop _ _ _ c body k => c.totalS && body.totalS && k.totalS
 
 /-- The extern symbols that `e` calls outside its callees, with repeats. -/
-def Exp.symsS : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List String
+def Exp.symsS : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → List String
   | _, _, .atom _ => []
   | _, _, .let_ e₁ e₂ => e₁.symsS ++ e₂.symsS
   | _, _, .ite _ e₁ e₂ => e₁.symsS ++ e₂.symsS
@@ -107,7 +107,7 @@ def Exp.symsS : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List String
   | _, _, .loop _ _ _ c body k => c.symsS ++ body.symsS ++ k.symsS
 
 /-- A term is pure when it is pure with its callees assumed pure and each callee is pure. -/
-theorem Exp.isPure_of_sites {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
+theorem Exp.isPure_of_sites {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ (vw : List Bool), e.isPureS = true →
       Sites.All (fun s => s.body.isPure = true) (e.sites vw) → e.isPure = true := by
   induction e <;> intro vw h hS <;>
@@ -117,7 +117,7 @@ theorem Exp.isPure_of_sites {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
 
 /-- A term has no partial operation when it has none with its callees assumed total and each
 callee has none. -/
-theorem Exp.total_of_sites {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
+theorem Exp.total_of_sites {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ (vw : List Bool), e.totalS = true →
       Sites.All (fun s => s.body.total = true) (e.sites vw) → e.total = true := by
   induction e <;> intro vw h hS <;>
@@ -127,7 +127,7 @@ theorem Exp.total_of_sites {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
 
 /-- Every extern symbol of a term is in `L` when every symbol outside its callees is and every
 symbol of each callee is. -/
-theorem Exp.syms_sub_of_sites {Γ : List Ty} {t : Ty} (L : List String) (e : Exp Δ Γ t) :
+theorem Exp.syms_sub_of_sites {varTypes : List Ty} {t : Ty} (L : List String) (e : Exp fnSigs varTypes t) :
     ∀ (vw : List Bool), (e.symsS.all L.contains) = true →
       Sites.All (fun s => (s.body.syms.all L.contains) = true) (e.sites vw) →
       (e.syms.all L.contains) = true := by
@@ -143,7 +143,7 @@ theorem syms_all_mono {l L L' : List String} (h : (l.all L.contains) = true)
   exact fun s hs => hL s (h s hs)
 
 /-- `e.NoCalls S ns` when every symbol of `e` is in `L` and no symbol of `L` is in `ns`. -/
-theorem Exp.noCalls_of_sub (hS : S.Silent) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t)
+theorem Exp.noCalls_of_sub (hS : S.Silent) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
     (ns L : List String)
     (h : (e.syms.all L.contains) = true) (hL : (L.all fun s => !ns.contains s) = true) :
     e.NoCalls S ns :=
@@ -163,11 +163,11 @@ structure FnDef where
   /-- the name that the function's call sites carry, which is its symbol -/
   name : String
   /-- the parameter types -/
-  ps : List Ty
+  params : List Ty
   /-- the result type -/
-  r : Ty
+  ret : Ty
   /-- the closed body -/
-  body : Exp [] ps r
+  body : Exp [] params ret
 
 /-- The table of named functions that the frontend is given. -/
 abbrev FnTable := List FnDef
@@ -178,7 +178,7 @@ def FnTable.get? (T : FnTable) (n : String) : Option FnDef := T.find? (·.name =
 /-- Every call site of the term whose name is in the table carries the table's function of that
 name. A call whose name is not in the table is lowered at its site, so its body must satisfy this
 too. -/
-def Exp.Coh (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Prop
+def Exp.Coh (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
   | _, _, .atom _ => True
   | _, _, .let_ e₁ e₂ => e₁.Coh T ∧ e₂.Coh T
   | _, _, .ite _ e₁ e₂ => e₁.Coh T ∧ e₂.Coh T
@@ -218,7 +218,7 @@ def Program.Coh (p : Program) (T : FnTable) : Prop :=
 
 /-- The call sites of a term, each as the function it calls, in the order of `Exp.sites`, without
 entering callee bodies. -/
-def Exp.calls : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → List FnDef
+def Exp.calls : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → List FnDef
   | _, _, .let_ e₁ e₂ => e₁.calls ++ e₂.calls
   | _, _, .ite _ e₁ e₂ => e₁.calls ++ e₂.calls
   | _, _, .callB (ps := ps) (r := r) name body _ => [⟨name, ps, r, body⟩]

@@ -76,7 +76,7 @@ def Prim.keepsWf {ps : List Ty} {r : Ty} : Prim ps r → Bool
 
 /-- The lenses of a place keep values well formed. A partial selector reads its default value
 only when the place's obligation `Place.ok` fails, so the defaults are not constrained here. -/
-def Place.WfOk {Γ : List Ty} : {t : Ty} → Place Γ t → Prop
+def Place.WfOk {varTypes : List Ty} : {t : Ty} → Place varTypes t → Prop
   | _, .var _ => True
   | _, .field p l => p.WfOk ∧ l.WfLaw
   | _, .index (dflt := _) p _ => p.WfOk
@@ -88,7 +88,7 @@ def Place.WfOk {Γ : List Ty} : {t : Ty} → Place Γ t → Prop
 
 /-- The default values of a place's partial selectors are well formed. A place written back after
 a call needs it, because its obligation `Place.ok` is known only before the call. -/
-def Place.DfltWf {Γ : List Ty} : {t : Ty} → Place Γ t → Prop
+def Place.DfltWf {varTypes : List Ty} : {t : Ty} → Place varTypes t → Prop
   | _, .var _ => True
   | _, .field p _ => p.DfltWf
   | _, .index (t := t) (dflt := _) p _ => p.DfltWf ∧ Data.wf (default : t.carrier)
@@ -99,24 +99,24 @@ def Place.DfltWf {Γ : List Ty} : {t : Ty} → Place Γ t → Prop
   | _, .pair2S (t := t) (dflt := _) _ _ _ => Data.wf (default : t.carrier)
 
 /-- The static condition of reference arguments: well-formed literals and places. -/
-def RArgs.WfOk {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Prop
+def RArgs.WfOk {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => True
   | _, _, .own a as => a.litWf ∧ as.WfOk
   | _, _, .shr p as => p.WfOk ∧ as.WfOk
   | _, _, .mut p as => p.WfOk ∧ p.DfltWf ∧ as.WfOk
 
 /-- The static condition of extern arguments: the places of the mutable slices. -/
-def EArgs.WfOk {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Prop
+def EArgs.WfOk {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Prop
   | _, .nil => True
   | _, .word _ as => as.WfOk
   | _, .bufIn _ as => as.WfOk
   | _, .bufOut as => as.WfOk
   | _, .sliceOut a _ _ as => (a.WfOk ∧ a.DfltWf) ∧ as.WfOk
 
-variable {Δ : List FSig}
+variable {fnSigs : List FSig}
 
 /-- The static condition of `Exp.denote_wf`, described in the module documentation. -/
-def Exp.WfOk : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Prop
+def Exp.WfOk : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Prop
   | _, _, .atom a => a.litWf
   | _, _, .let_ e₁ e₂ => e₁.WfOk ∧ e₂.WfOk
   | _, _, .ite _ e₁ e₂ => e₁.WfOk ∧ e₂.WfOk
@@ -145,13 +145,13 @@ def Exp.WfOk : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Prop
 
 /-- Every member of a function environment returns a well-formed value from well-formed arguments
 that satisfy its precondition. -/
-def FEnv.WfOut : {Δ : List FSig} → FEnv Δ → Prop
+def FEnv.WfOut : {fnSigs : List FSig} → FEnv fnSigs → Prop
   | _, .nil => True
   | _, @FEnv.cons s _ f S => (∀ env w, env.wf → s.req env → Data.wf (f env w).1) ∧ S.WfOut
 
 @[simp] theorem FEnv.wfOut_nil : FEnv.nil.WfOut := trivial
 
-theorem FEnv.WfOut.get {s : FSig} : {Δ : List FSig} → {S : FEnv Δ} → S.WfOut → (m : FMem s Δ) →
+theorem FEnv.WfOut.get {s : FSig} : {fnSigs : List FSig} → {S : FEnv fnSigs} → S.WfOut → (m : FMem s fnSigs) →
     ∀ env w, env.wf → s.req env → Data.wf (S.get m env w).1
   | _, .cons _ _, h, .here => h.1
   | _, .cons _ _, h, .there m => h.2.get m
@@ -269,7 +269,7 @@ theorem Data.wf_vwrite {α : Type} [Data α] {n : Nat} : (v : Vector α n) → D
 
 /-! ## Places -/
 
-theorem Place.wf_get {Γ : List Ty} {env : Env Γ} (he : env.wf) {t : Ty} (p : Place Γ t)
+theorem Place.wf_get {varTypes : List Ty} {env : Env varTypes} (he : env.wf) {t : Ty} (p : Place varTypes t)
     (hp : p.WfOk) (ho : p.ok env ∨ p.DfltWf) : Data.wf (p.get env) := by
   induction p with
   | var m => exact Env.wf_get he m
@@ -294,8 +294,8 @@ theorem Place.wf_get {Γ : List Ty} {env : Env Γ} (he : env.wf) {t : Ty} (p : P
         Data.wf_cell_getD (Env.wf_get he m) _
         fun hc => ho.elim (fun h => absurd h.2.1 (by simp [Slots.isFull, hc])) id⟩
 
-theorem Place.wf_set {Γ : List Ty} {t : Ty} (p : Place Γ t) (hp : p.WfOk) :
-    ∀ {env : Env Γ}, (p.ok env ∨ p.DfltWf) → env.wf → ∀ {v : t.carrier}, Data.wf v →
+theorem Place.wf_set {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (hp : p.WfOk) :
+    ∀ {env : Env varTypes}, (p.ok env ∨ p.DfltWf) → env.wf → ∀ {v : t.carrier}, Data.wf v →
       (p.set env v).wf := by
   induction p with
   | var m => exact fun _ he _ hv => Env.wf_set he m hv
@@ -319,15 +319,15 @@ theorem Place.wf_set {Γ : List Ty} {t : Ty} (p : Place Γ t) (hp : p.WfOk) :
     exact fun _ he _ hv => Env.wf_set he m (Data.wf_setCell (Data.wf_setCell (Env.wf_get he m) _
       (by simpa using ((Data.wf_pair _ _).1 hv).1)) _ (by simpa using ((Data.wf_pair _ _).1 hv).2))
 
-theorem RArgs.wf_denote {Γ : List Ty} {env : Env Γ} (he : env.wf) :
-    {ps os : List Ty} → (as : RArgs Γ ps os) → as.WfOk → as.ok env → (as.denote env).wf
+theorem RArgs.wf_denote {varTypes : List Ty} {env : Env varTypes} (he : env.wf) :
+    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.WfOk → as.ok env → (as.denote env).wf
   | _, _, .nil, _, _ => trivial
   | _, _, .own a as, h, ho => ⟨a.wf_denote he h.1, RArgs.wf_denote he as h.2 ho⟩
   | _, _, .shr p as, h, ho => ⟨p.wf_get he h.1 (.inl ho.1), RArgs.wf_denote he as h.2 ho.2⟩
   | _, _, .mut p as, h, ho => ⟨p.wf_get he h.1 (.inl ho.1), RArgs.wf_denote he as h.2.2 ho.2⟩
 
-theorem RArgs.wf_writeBack {Γ : List Ty} :
-    {ps os : List Ty} → (as : RArgs Γ ps os) → as.WfOk → {env : Env Γ} → env.wf →
+theorem RArgs.wf_writeBack {varTypes : List Ty} :
+    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.WfOk → {env : Env varTypes} → env.wf →
     {vs : (Ty.tup os).carrier} → Data.wf vs → (as.writeBack env vs).wf
   | _, _, .nil, _, _, he, _, _ => he
   | _, _, .own _ as, h, _, he, _, hv => RArgs.wf_writeBack as h.2 he hv
@@ -336,8 +336,8 @@ theorem RArgs.wf_writeBack {Γ : List Ty} :
     RArgs.wf_writeBack as h.2.2 (p.wf_set h.1 (.inr h.2.1) he ((Data.wf_pair _ _).1 hv).1)
       ((Data.wf_pair _ _).1 hv).2
 
-theorem EArgs.wf_fill {Γ : List Ty} :
-    {ps : List ExtParam} → (as : EArgs Γ ps) → as.WfOk → (env : Env Γ) → {env' : Env Γ} →
+theorem EArgs.wf_fill {varTypes : List Ty} :
+    {ps : List ExtParam} → (as : EArgs varTypes ps) → as.WfOk → (env : Env varTypes) → {env' : Env varTypes} →
     env'.wf → (bss : List (List UInt8)) → (as.fill env env' bss).wf
   | _, .nil, _, _, _, he, _ => he
   | _, .word _ as, h, env, _, he, bss => EArgs.wf_fill as h env he bss
@@ -370,7 +370,7 @@ theorem loopDenote_keeps {σ : Type} (P : σ → Prop) (N : Nat)
     · rename_i hc
       exact ih _ _ _ (by omega) (hb i acc w (by omega) ha hc (hs.2 hc).1) (hs.2 hc).2
 
-variable {S : FEnv Δ}
+variable {S : FEnv fnSigs}
 
 theorem Data.wf_counter {i : Nat} (h : i < Word.max + 1) :
     Data.wf (self := Ty.usize.data) (UInt64.ofNat i) := by
@@ -382,9 +382,9 @@ theorem Data.wf_counter {i : Nat} (h : i < Word.max + 1) :
 well-formed value, when every callee does. The proof is by induction on the term. Each construct
 cites the lemma for its lens, constructor, split, arguments or primitive, and a loop keeps the
 well-formedness of its accumulator and carried variables by `loopDenote_keeps`. -/
-theorem Exp.denote_wf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t)
-    (hok : e.WfOk) : ∀ (env : Env Γ) (w : World), env.wf → e.safe ω S env w →
-      Data.wf (e.denote ω S env w).1 := by
+theorem Exp.denote_wf (oracle : Oracle) (hS : S.WfOut) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (hok : e.WfOk) : ∀ (env : Env varTypes) (w : World), env.wf → e.safe oracle S env w →
+      Data.wf (e.denote oracle S env w).1 := by
   induction e with
   | atom a => exact fun env _ he _ => a.wf_denote he hok
   | let_ e₁ e₂ ih₁ ih₂ =>
@@ -469,81 +469,81 @@ theorem Exp.denote_wf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} (e : 
 They are those of `Exp.safe`, except that a call's `requires` and a callee body carried by `callB`
 are needed only for well-formed arguments. The obligations of `f.exp` are stated with them, so a
 caller does not prove that its size arguments are at most `Word.max`. -/
-def Exp.safeWf (ω : Oracle) (S : FEnv Δ) : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Env Γ → World → Prop
+def Exp.safeWf (oracle : Oracle) (S : FEnv fnSigs) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Env varTypes → World → Prop
   | _, _, .atom _, _, _ => True
   | _, _, .let_ e₁ e₂, env, w =>
-    e₁.safeWf ω S env w ∧ e₂.safeWf ω S (.cons (e₁.denote ω S env w).1 env) (e₁.denote ω S env w).2
+    e₁.safeWf oracle S env w ∧ e₂.safeWf oracle S (.cons (e₁.denote oracle S env w).1 env) (e₁.denote oracle S env w).2
   | _, _, .ite c e₁ e₂, env, w =>
-    ((c.denote env : Bool) = true → e₁.safeWf ω S env w) ∧
-    ((c.denote env : Bool) = false → e₂.safeWf ω S env w)
+    ((c.denote env : Bool) = true → e₁.safeWf oracle S env w) ∧
+    ((c.denote env : Bool) = false → e₂.safeWf oracle S env w)
   | _, _, .prim p args, env, _ => p.ok (args.denote env)
-  | _, _, .callB _ body args, env, w => (args.denote env).wf → body.safeWf ω S (args.denote env) w
+  | _, _, .callB _ body args, env, w => (args.denote env).wf → body.safeWf oracle S (args.denote env) w
   | _, _, .ok _, _, _ => True
   | _, _, .err _, _, _ => True
   | _, _, @Exp.match_ _ _ ε α _ s eE eO, env, w =>
-    (∀ e, (s.denote env : Except ε.carrier α.carrier) = .error e → eE.safeWf ω S (.cons e env) w) ∧
-    (∀ a, (s.denote env : Except ε.carrier α.carrier) = .ok a → eO.safeWf ω S (.cons a env) w)
+    (∀ e, (s.denote env : Except ε.carrier α.carrier) = .error e → eE.safeWf oracle S (.cons e env) w) ∧
+    (∀ a, (s.denote env : Except ε.carrier α.carrier) = .ok a → eO.safeWf oracle S (.cons a env) w)
   | _, _, .ext _ args, env, _ => args.ok env
   | _, _, .extMut sig args k, env, w =>
     args.ok env ∧
-      k.safeWf ω S (.cons (w.ask ω (sig.call args env) sig.noreturn).1.result
+      k.safeWf oracle S (.cons (w.ask oracle (sig.call args env) sig.noreturn).1.result
         (args.fill env env (fitOut (sig.call args env).outCaps
-          (w.ask ω (sig.call args env) sig.noreturn).1.bytesOut)))
-        (w.ask ω (sig.call args env) sig.noreturn).2
+          (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)))
+        (w.ask oracle (sig.call args env) sig.noreturn).2
   | _, _, .mk _ _, _, _ => True
   | _, _, .read p, env, _ => p.ok env
-  | _, _, .assign p a k, env, w => p.ok env ∧ k.safeWf ω S (p.set env (a.denote env)) w
+  | _, _, .assign p a k, env, w => p.ok env ∧ k.safeWf oracle S (p.set env (a.denote env)) w
   | _, _, .case s sp eP eQ, env, w =>
-    (∀ x, sp.split (s.denote env) = .inl x → eP.safeWf ω S (.cons x env) w) ∧
-    (∀ y, sp.split (s.denote env) = .inr y → eQ.safeWf ω S (.cons y env) w)
+    (∀ x, sp.split (s.denote env) = .inl x → eP.safeWf oracle S (.cons x env) w) ∧
+    (∀ y, sp.split (s.denote env) = .inr y → eQ.safeWf oracle S (.cons y env) w)
   | _, _, .put p i a k, env, w =>
     (p.ok env ∧ (p.get env : Slots _ _).isVacant (i.denote env).toNat = true) ∧
-      k.safeWf ω S (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
+      k.safeWf oracle S (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
   | _, _, .take (dflt := _) p i k, env, w =>
     (p.ok env ∧ (p.get env : Slots _ _).isFull (i.denote env).toNat = true) ∧
-      k.safeWf ω S (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
+      k.safeWf oracle S (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
         (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) w
   | _, _, .borrowShr p body k, env, w =>
-    p.ok env ∧ body.safeWf ω S (.cons (p.get env) env) w ∧
-      k.safeWf ω S (.cons (body.denote ω S (.cons (p.get env) env) w).1 env)
-        (body.denote ω S (.cons (p.get env) env) w).2
+    p.ok env ∧ body.safeWf oracle S (.cons (p.get env) env) w ∧
+      k.safeWf oracle S (.cons (body.denote oracle S (.cons (p.get env) env) w).1 env)
+        (body.denote oracle S (.cons (p.get env) env) w).2
   | _, _, .borrowMut p body k, env, w =>
-    p.ok env ∧ body.safeWf ω S (.cons (p.get env) env) w ∧
-      k.safeWf ω S (.cons (body.denote ω S (.cons (p.get env) env) w).1.1
-          (p.set env (body.denote ω S (.cons (p.get env) env) w).1.2))
-        (body.denote ω S (.cons (p.get env) env) w).2
+    p.ok env ∧ body.safeWf oracle S (.cons (p.get env) env) w ∧
+      k.safeWf oracle S (.cons (body.denote oracle S (.cons (p.get env) env) w).1.1
+          (p.set env (body.denote oracle S (.cons (p.get env) env) w).1.2))
+        (body.denote oracle S (.cons (p.get env) env) w).2
   | _, _, .callRefB _ req body args k, env, w =>
     args.ok env ∧ ((args.denote env).wf → req (args.denote env)) ∧
-      (∀ env' w', req env' → body.safeWf ω S env' w') ∧
-      k.safeWf ω S (.cons (body.denote ω S (args.denote env) w).1.1
-          (args.writeBack env (body.denote ω S (args.denote env) w).1.2))
-        (body.denote ω S (args.denote env) w).2
+      (∀ env' w', req env' → body.safeWf oracle S env' w') ∧
+      k.safeWf oracle S (.cons (body.denote oracle S (args.denote env) w).1.1
+          (args.writeBack env (body.denote oracle S (args.denote env) w).1.2))
+        (body.denote oracle S (args.denote env) w).2
   | _, _, .call (req := req) _ args, env, _ => (args.denote env).wf → req (args.denote env)
   | _, _, .callRef (req := req) m args k, env, w =>
     args.ok env ∧ ((args.denote env).wf → req (args.denote env)) ∧
-      k.safeWf ω S (.cons (S.get m (args.denote env) w).1.1
+      k.safeWf oracle S (.cons (S.get m (args.denote env) w).1.1
           (args.writeBack env (S.get m (args.denote env) w).1.2))
         (S.get m (args.denote env) w).2
   | _, _, .guard _, _, _ => True
   | _, _, .loop n cs init c body k, env, w =>
-    loopSafe (fun i st w => c.safeWf ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.safeWf ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
+    loopSafe (fun i st w => c.safeWf oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.safeWf oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => c.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
       (init.denote env, cs.get env) w ∧
-    k.safeWf ω S (.cons (loopDenote (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
+    k.safeWf oracle S (.cons (loopDenote (fun i st w => c.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+          (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
           (init.denote env, cs.get env) w).1.1
-        (cs.set env (loopDenote (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
+        (cs.set env (loopDenote (fun i st w => c.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+          (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
           (init.denote env, cs.get env) w).1.2))
-      (loopDenote (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
+      (loopDenote (fun i st w => c.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+          (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
           (init.denote env, cs.get env) w).2
 
 /-- Each obligation of `Exp.safe` implies the corresponding one of `Exp.safeWf`. -/
-theorem Exp.safeWf_of_safe (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
-    ∀ (env : Env Γ) (w : World), e.safe ω S env w → e.safeWf ω S env w := by
+theorem Exp.safeWf_of_safe (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ (env : Env varTypes) (w : World), e.safe oracle S env w → e.safeWf oracle S env w := by
   induction e with
   | loop n cs init c body k ihc ihb ihk =>
     exact fun env w hs => ⟨loopSafe_imp _ _ _ _ _ _ (fun _ _ _ => ihc _ _)
@@ -551,7 +551,7 @@ theorem Exp.safeWf_of_safe (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ 
   | _ => intro env w hs; simp only [Exp.safe, Exp.safeWf] at hs ⊢ <;> grind
 
 /-- `e` calls no function. -/
-def Exp.noCalls : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
+def Exp.noCalls : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
   | _, _, .let_ e₁ e₂ => e₁.noCalls && e₂.noCalls
   | _, _, .ite _ e₁ e₂ => e₁.noCalls && e₂.noCalls
   | _, _, .callB _ _ _ => false
@@ -570,8 +570,8 @@ def Exp.noCalls : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
   | _, _, _ => true
 
 /-- The obligations of `Exp.safeWf` are those of `Exp.safe` for a term that calls no function. -/
-theorem Exp.safe_of_safeWf_noCalls (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t)
-    (hn : e.noCalls = true) : ∀ (env : Env Γ) (w : World), e.safeWf ω S env w → e.safe ω S env w := by
+theorem Exp.safe_of_safeWf_noCalls (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (hn : e.noCalls = true) : ∀ (env : Env varTypes) (w : World), e.safeWf oracle S env w → e.safe oracle S env w := by
   induction e with
   | loop n cs init c body k ihc ihb ihk =>
     simp only [Exp.noCalls, Bool.and_eq_true] at hn
@@ -603,15 +603,15 @@ theorem loopSafe_of_inv {σ : Type} (P : σ → Prop) (N : Nat)
 /-- Under a well-formed environment, the obligations of `Exp.safeWf` imply those of `Exp.safe`
 for a term that satisfies `Exp.WfOk`, because every argument it passes is well formed by
 `Exp.denote_wf`. -/
-theorem Exp.safe_of_safeWf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t)
-    (hok : e.WfOk) : ∀ (env : Env Γ) (w : World), env.wf → e.safeWf ω S env w →
-      e.safe ω S env w := by
+theorem Exp.safe_of_safeWf (oracle : Oracle) (hS : S.WfOut) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (hok : e.WfOk) : ∀ (env : Env varTypes) (w : World), env.wf → e.safeWf oracle S env w →
+      e.safe oracle S env w := by
   induction e with
   | atom | prim | ok | err | ext | mk | read | guard => exact fun _ _ _ hs => hs
   | let_ e₁ e₂ ih₁ ih₂ =>
     intro env w he hs
     have h₁ := ih₁ hok.1 env w he hs.1
-    exact ⟨h₁, ih₂ hok.2 _ _ ⟨Exp.denote_wf ω hS e₁ hok.1 env w he h₁, he⟩ hs.2⟩
+    exact ⟨h₁, ih₂ hok.2 _ _ ⟨Exp.denote_wf oracle hS e₁ hok.1 env w he h₁, he⟩ hs.2⟩
   | ite c e₁ e₂ ih₁ ih₂ =>
     exact fun env w he hs =>
       ⟨fun h => ih₁ hok.1 env w he (hs.1 h), fun h => ih₂ hok.2 env w he (hs.2 h)⟩
@@ -650,21 +650,21 @@ theorem Exp.safe_of_safeWf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} 
     have hbe := Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1 (.inl hs.1), he⟩
     have hb := ihb hok.2.1 _ w hbe hs.2.1
     exact ⟨hs.1, hb, ihk hok.2.2 _ _
-      (Env.wf_cons _ _ |>.2 ⟨Exp.denote_wf ω hS body hok.2.1 _ w hbe hb, he⟩) hs.2.2⟩
+      (Env.wf_cons _ _ |>.2 ⟨Exp.denote_wf oracle hS body hok.2.1 _ w hbe hb, he⟩) hs.2.2⟩
   | borrowMut p body k ihb ihk =>
     intro env w he hs
     have hbe := Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1 (.inl hs.1), he⟩
     have hb := ihb hok.2.1 _ w hbe hs.2.1
-    have hv := (Data.wf_pair _ _).1 (Exp.denote_wf ω hS body hok.2.1 _ w hbe hb)
+    have hv := (Data.wf_pair _ _).1 (Exp.denote_wf oracle hS body hok.2.1 _ w hbe hb)
     exact ⟨hs.1, hb, ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hv.1, p.wf_set hok.1 (.inl hs.1) he hv.2⟩) hs.2.2⟩
   | callRefB _ req body args k ihb ihk =>
     intro env w he hs
     obtain ⟨hreq, ha, hbo, hko⟩ := hok
     have hw := args.wf_denote he ha hs.1
-    have hbody : ∀ env' w', req env' → body.safe ω S env' w' :=
+    have hbody : ∀ env' w', req env' → body.safe oracle S env' w' :=
       fun env' w' h => ihb hbo _ _ (hreq _ h) (hs.2.2.1 _ _ h)
     have hr := hs.2.1 hw
-    have hb := (Data.wf_pair _ _).1 (Exp.denote_wf ω hS body hbo _ w hw (hbody _ _ hr))
+    have hb := (Data.wf_pair _ _).1 (Exp.denote_wf oracle hS body hbo _ w hw (hbody _ _ hr))
     exact ⟨hs.1, hr, hbody,
       ihk hko _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, args.wf_writeBack ha he hb.2⟩) hs.2.2.2⟩
   | callRef m args k ihk =>
@@ -685,16 +685,16 @@ theorem Exp.safe_of_safeWf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} 
     have h0 : Data.wf (init.denote env, cs.get env) :=
       (Data.wf_pair _ _).2 ⟨init.wf_denote he hi, cs.wf_get he⟩
     have hl := loopSafe_of_inv (fun st => Data.wf st) n
-      (fun i st w => c.safe ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.safe ω S (.cons i (.cons st.1 (cs.set env st.2))) w) _ _
-      (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => c.safe oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.safe oracle S (.cons i (.cons st.1 (cs.set env st.2))) w) _ _
+      (fun i st w => c.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
       (fun i acc _ hin ha h => ihc hco _ _ (henv i acc hin ha) h)
       (fun i acc _ hin ha _ h => have hb := ihb hbo _ _ (henv i acc hin ha) h
-        ⟨hb, Exp.denote_wf ω hS body hbo _ _ (henv i acc hin ha) hb⟩)
+        ⟨hb, Exp.denote_wf oracle hS body hbo _ _ (henv i acc hin ha) hb⟩)
       n 0 _ w (by omega) h0 hs.1
     have hw := loopDenote_keeps (fun st => Data.wf st) n _ _ _ _
-      (fun i acc _ hin ha _ hbs => Exp.denote_wf ω hS body hbo _ _ (henv i acc hin ha) hbs)
+      (fun i acc _ hin ha _ hbs => Exp.denote_wf oracle hS body hbo _ _ (henv i acc hin ha) hbs)
       n 0 _ w (by omega) h0 hl
     exact ⟨hl, ihk hko _ _ (Env.wf_cons _ _ |>.2
       ⟨((Data.wf_pair _ _).1 hw).1, cs.wf_set he ((Data.wf_pair _ _).1 hw).2⟩) hs.2⟩
@@ -707,32 +707,32 @@ theorem imp_self_and {p q : Prop} : (p → p ∧ q) ↔ (p → q) :=
 
 /-- `let x := f(args); k`. The callee's body may assume well-formed arguments, so the precondition
 that the call carries is `f.requires` together with `Env.wf`. -/
-abbrev FnRef.call {Γ ps os : List Ty} {r u : Ty} (f : FnRef Δ ps os r) (args : RArgs Γ ps os)
-    (k : Exp Δ (r :: Γ) u) : Exp Δ Γ u :=
+abbrev FnRef.call {varTypes ps os : List Ty} {r u : Ty} (f : FnRef fnSigs ps os r) (args : RArgs varTypes ps os)
+    (k : Exp fnSigs (r :: varTypes) u) : Exp fnSigs varTypes u :=
   .callRefB f.name (fun env => env.wf ∧ f.requires env) f.body args k
 
 /-- A function's obligations hold at well-formed arguments that satisfy its `requires`. This is
 the goal `f.Safe` of `mp def`. -/
-def Fn.Safe {ps : List Ty} {r : Ty} (f : Fn Δ ps r) (S : Oracle → FEnv Δ) : Prop :=
-  ∀ ω env w, env.wf → f.requires env → f.body.safeWf ω (S ω) env w
+def Fn.Safe {ps : List Ty} {r : Ty} (f : Fn fnSigs ps r) (S : Oracle → FEnv fnSigs) : Prop :=
+  ∀ oracle env w, env.wf → f.requires env → f.body.safeWf oracle (S oracle) env w
 
 /-- A function with reference parameters satisfies its obligations at well-formed arguments that
 satisfy its `requires`. -/
-def FnRef.Safe {ps os : List Ty} {r : Ty} (f : FnRef Δ ps os r) (S : Oracle → FEnv Δ) :
+def FnRef.Safe {ps os : List Ty} {r : Ty} (f : FnRef fnSigs ps os r) (S : Oracle → FEnv fnSigs) :
     Prop :=
-  ∀ ω env w, env.wf → f.requires env → f.body.safeWf ω (S ω) env w
+  ∀ oracle env w, env.wf → f.requires env → f.body.safeWf oracle (S oracle) env w
 
 /-- Given `f.Safe`, the obligations of `f.call args k` are those of the argument places,
 `f.requires` of well-formed arguments, and those of `k`. -/
-theorem FnRef.safe_call {Γ ps os : List Ty} {r u : Ty} (f : FnRef Δ ps os r)
-    {Sf : Oracle → FEnv Δ} (hf : f.Safe Sf) (args : RArgs Γ ps os) (k : Exp Δ (r :: Γ) u)
-    (ω : Oracle) (env : Env Γ) (w : World) (ha : args.ok env)
+theorem FnRef.safe_call {varTypes ps os : List Ty} {r u : Ty} (f : FnRef fnSigs ps os r)
+    {Sf : Oracle → FEnv fnSigs} (hf : f.Safe Sf) (args : RArgs varTypes ps os) (k : Exp fnSigs (r :: varTypes) u)
+    (oracle : Oracle) (env : Env varTypes) (w : World) (ha : args.ok env)
     (hr : (args.denote env).wf → f.requires (args.denote env))
-    (hk : k.safeWf ω (Sf ω) (.cons (f.body.denote ω (Sf ω) (args.denote env) w).1.1
-          (args.writeBack env (f.body.denote ω (Sf ω) (args.denote env) w).1.2))
-        (f.body.denote ω (Sf ω) (args.denote env) w).2) :
-    (f.call args k).safeWf ω (Sf ω) env w :=
-  ⟨ha, fun h => ⟨h, hr h⟩, fun env' w' h => hf ω env' w' h.1 h.2, hk⟩
+    (hk : k.safeWf oracle (Sf oracle) (.cons (f.body.denote oracle (Sf oracle) (args.denote env) w).1.1
+          (args.writeBack env (f.body.denote oracle (Sf oracle) (args.denote env) w).1.2))
+        (f.body.denote oracle (Sf oracle) (args.denote env) w).2) :
+    (f.call args k).safeWf oracle (Sf oracle) env w :=
+  ⟨ha, fun h => ⟨h, hr h⟩, fun env' w' h => hf oracle env' w' h.1 h.2, hk⟩
 
 /-! ## Programs -/
 
@@ -740,29 +740,29 @@ namespace Program
 
 /-- The root after `init` and every step is well formed when the program's obligations hold up
 to that step. -/
-theorem wf_run (p : Program) (hi : p.init.WfOk) (hs : p.step.WfOk) (ω : Oracle)
-    (h0 : p.init.safe ω .nil .nil World.init)
-    (hstep : ∀ s w, Data.wf s → p.step.safe ω .nil (.cons s .nil) w) :
-    ∀ n, Data.wf (p.run ω n).1
-  | 0 => Exp.denote_wf ω FEnv.wfOut_nil _ hi _ _ trivial h0
+theorem wf_run (p : Program) (hi : p.init.WfOk) (hs : p.step.WfOk) (oracle : Oracle)
+    (h0 : p.init.safe oracle .nil .nil World.init)
+    (hstep : ∀ s w, Data.wf s → p.step.safe oracle .nil (.cons s .nil) w) :
+    ∀ n, Data.wf (p.run oracle n).1
+  | 0 => Exp.denote_wf oracle FEnv.wfOut_nil _ hi _ _ trivial h0
   | n + 1 =>
-    Exp.denote_wf ω FEnv.wfOut_nil _ hs _ _ ⟨wf_run p hi hs ω h0 hstep n, trivial⟩
-      (hstep _ _ (wf_run p hi hs ω h0 hstep n))
+    Exp.denote_wf oracle FEnv.wfOut_nil _ hs _ _ ⟨wf_run p hi hs oracle h0 hstep n, trivial⟩
+      (hstep _ _ (wf_run p hi hs oracle h0 hstep n))
 
 /-- A program is `Safe` when `init` is safe and `step` is safe on every well-formed root, since
 every root it runs on is well formed by `wf_run`. -/
 theorem safe_of_wf (p : Program) (hi : p.init.WfOk) (hs : p.step.WfOk)
-    (h0 : ∀ ω, p.init.safe ω .nil .nil World.init)
-    (hstep : ∀ ω s w, Data.wf s → p.step.safe ω .nil (.cons s .nil) w) : p.Safe :=
-  fun ω => ⟨h0 ω, fun n => hstep ω _ _ (wf_run p hi hs ω (h0 ω) (hstep ω) n)⟩
+    (h0 : ∀ oracle, p.init.safe oracle .nil .nil World.init)
+    (hstep : ∀ oracle s w, Data.wf s → p.step.safe oracle .nil (.cons s .nil) w) : p.Safe :=
+  fun oracle => ⟨h0 oracle, fun n => hstep oracle _ _ (wf_run p hi hs oracle (h0 oracle) (hstep oracle) n)⟩
 
 /-- A program is `Safe` when `init` and `step` satisfy the obligations of `Exp.safeWf`, `step` on
 every well-formed root. -/
 theorem safe_of_safeWf (p : Program) (hi : p.init.WfOk) (hs : p.step.WfOk)
-    (h0 : ∀ ω, p.init.safeWf ω .nil .nil World.init)
-    (hstep : ∀ ω s w, Data.wf s → p.step.safeWf ω .nil (.cons s .nil) w) : p.Safe :=
-  safe_of_wf p hi hs (fun ω => Exp.safe_of_safeWf ω FEnv.wfOut_nil _ hi _ _ trivial (h0 ω))
-    fun ω s w h => Exp.safe_of_safeWf ω FEnv.wfOut_nil _ hs _ _ ⟨h, trivial⟩ (hstep ω s w h)
+    (h0 : ∀ oracle, p.init.safeWf oracle .nil .nil World.init)
+    (hstep : ∀ oracle s w, Data.wf s → p.step.safeWf oracle .nil (.cons s .nil) w) : p.Safe :=
+  safe_of_wf p hi hs (fun oracle => Exp.safe_of_safeWf oracle FEnv.wfOut_nil _ hi _ _ trivial (h0 oracle))
+    fun oracle s w h => Exp.safe_of_safeWf oracle FEnv.wfOut_nil _ hs _ _ ⟨h, trivial⟩ (hstep oracle s w h)
 
 end Program
 

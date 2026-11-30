@@ -118,10 +118,10 @@ specification is reported by `mp_auto` with the error "No spec found" of `vcgen`
 open Millipede.Examples in
 /-- Plain `vcgen` proves the contract of the step of `pooltally`, an effectful caller of a pure
 callee with a `&mut` struct argument. -/
-example : ∀ (A : Lib.Alloc UInt64) (h8 : 8 ≤ A.cap) (hr : A.reuse = true) (ω : Oracle)
+example : ∀ (A : Lib.Alloc UInt64) (h8 : 8 ≤ A.cap) (hr : A.reuse = true) (oracle : Oracle)
     (r : TallyRoot A),
-    ⦃fun _ => TallyInv A r⦄ Tally.step A h8 hr ω r ⦃fun x _ => TallyInv A x.2.1⦄ := by
-  intro A h8 hr ω r
+    ⦃fun _ => TallyInv A r⦄ Tally.step A h8 hr oracle r ⦃fun x _ => TallyInv A x.2.1⦄ := by
+  intro A h8 hr oracle r
   vcgen [Tally.step]
   all_goals grind [Tally.push.post, Tally.pop.post, TallyInv, → Alloc.KeyStack.le,
     UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le]

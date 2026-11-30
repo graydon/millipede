@@ -147,17 +147,17 @@ inductive RL (L : Type) : Ty → Type 1 where
 /-- The labels of the variables of a context. -/
 inductive LEnv (L : Type) : List Ty → Type 1 where
   | nil : LEnv L []
-  | cons {t : Ty} {Γ : List Ty} : RL L t → LEnv L Γ → LEnv L (t :: Γ)
+  | cons {t : Ty} {varTypes : List Ty} : RL L t → LEnv L varTypes → LEnv L (t :: varTypes)
 
 namespace LEnv
 
 /-- The label of a variable. -/
-def get {t : Ty} : {Γ : List Ty} → LEnv L Γ → Mem t Γ → RL L t
+def get {t : Ty} : {varTypes : List Ty} → LEnv L varTypes → Mem t varTypes → RL L t
   | _, .cons r _, .here => r
   | _, .cons _ Λ, .there m => Λ.get m
 
 /-- Replaces the label of a variable. -/
-def set {t : Ty} : {Γ : List Ty} → LEnv L Γ → Mem t Γ → RL L t → LEnv L Γ
+def set {t : Ty} : {varTypes : List Ty} → LEnv L varTypes → Mem t varTypes → RL L t → LEnv L varTypes
   | _, .cons _ Λ, .here, r => .cons r Λ
   | _, .cons x Λ, .there m, r => .cons x (Λ.set m r)
 
@@ -315,301 +315,301 @@ inductive RL.Built {ps : List Ty} {t : Ty} (build : Env ps → t.carrier) (Λ : 
       RL.Built build Λ (.field l r rest)
 
 /-- `ALab Λ a r`: the atom `a` has label `r`. -/
-inductive ALab {Γ : List Ty} (Λ : LEnv L Γ) : {t : Ty} → Atom Γ t → RL L t → Prop
-  | var {t : Ty} (m : Mem t Γ) : ALab Λ (.var m) (Λ.get m)
+inductive ALab {varTypes : List Ty} (Λ : LEnv L varTypes) : {t : Ty} → Atom varTypes t → RL L t → Prop
+  | var {t : Ty} (m : Mem t varTypes) : ALab Λ (.var m) (Λ.get m)
   | lit {t : Ty} (v : t.carrier) : ALab Λ (.lit v) (.whole Lat.bot)
-  | sub {t : Ty} {a : Atom Γ t} {r r' : RL L t} : ALab Λ a r → RL.Le r r' → ALab Λ a r'
+  | sub {t : Ty} {a : Atom varTypes t} {r r' : RL L t} : ALab Λ a r → RL.Le r r' → ALab Λ a r'
 
 /-- `ArgsEnv Λ args Λ'`: the arguments `args` have the labels `Λ'`, as the callee's context. -/
-inductive ArgsEnv {Γ : List Ty} (Λ : LEnv L Γ) : {ps : List Ty} → Args Γ ps → LEnv L ps → Prop
+inductive ArgsEnv {varTypes : List Ty} (Λ : LEnv L varTypes) : {ps : List Ty} → Args varTypes ps → LEnv L ps → Prop
   | nil : ArgsEnv Λ .nil .nil
-  | cons {t : Ty} {ps : List Ty} {a : Atom Γ t} {as : Args Γ ps} {r : RL L t}
+  | cons {t : Ty} {ps : List Ty} {a : Atom varTypes t} {as : Args varTypes ps} {r : RL L t}
       {Λ' : LEnv L ps} : ALab Λ a r → ArgsEnv Λ as Λ' → ArgsEnv Λ (.cons a as) (.cons r Λ')
 
 /-- `ArgsLe Λ args ℓ`: every argument has label at most `ℓ`. -/
-inductive ArgsLe {Γ : List Ty} (Λ : LEnv L Γ) : {ps : List Ty} → Args Γ ps → L → Prop
+inductive ArgsLe {varTypes : List Ty} (Λ : LEnv L varTypes) : {ps : List Ty} → Args varTypes ps → L → Prop
   | nil {ℓ : L} : ArgsLe Λ .nil ℓ
-  | cons {t : Ty} {ps : List Ty} {a : Atom Γ t} {as : Args Γ ps} {ℓ : L} :
+  | cons {t : Ty} {ps : List Ty} {a : Atom varTypes t} {as : Args varTypes ps} {ℓ : L} :
       ALab Λ a (.whole ℓ) → ArgsLe Λ as ℓ → ArgsLe Λ (.cons a as) ℓ
 
 /-- `PRead Λ p r`: the value at the place `p` has label `r`. A field of a structure labelled field
 by field is read with its own label, and a component of a pair with the component's label. -/
-inductive PRead {Γ : List Ty} (Λ : LEnv L Γ) : {t : Ty} → Place Γ t → RL L t → Prop
-  | var {t : Ty} (m : Mem t Γ) : PRead Λ (.var m) (Λ.get m)
-  | part {s t : Ty} {p : Place Γ s} (l : Lens s t) {r : RL L s} {r' : RL L t} :
+inductive PRead {varTypes : List Ty} (Λ : LEnv L varTypes) : {t : Ty} → Place varTypes t → RL L t → Prop
+  | var {t : Ty} (m : Mem t varTypes) : PRead Λ (.var m) (Λ.get m)
+  | part {s t : Ty} {p : Place varTypes s} (l : Lens s t) {r : RL L s} {r' : RL L t} :
       PRead Λ p r → RL.GetField l r r' → PRead Λ (.field p l) r'
-  | field {s t : Ty} {p : Place Γ s} (l : Lens s t) {ℓ : L} :
+  | field {s t : Ty} {p : Place varTypes s} (l : Lens s t) {ℓ : L} :
       PRead Λ p (.whole ℓ) → PRead Λ (.field p l) (.whole ℓ)
-  | fst {a b : Ty} {p : Place Γ (.pair a b)} {r₁ : RL L a} {r₂ : RL L b} :
+  | fst {a b : Ty} {p : Place varTypes (.pair a b)} {r₁ : RL L a} {r₂ : RL L b} :
       PRead Λ p (.pair r₁ r₂) → PRead Λ (.field p (Lens.fst a b)) r₁
-  | snd {a b : Ty} {p : Place Γ (.pair a b)} {r₁ : RL L a} {r₂ : RL L b} :
+  | snd {a b : Ty} {p : Place varTypes (.pair a b)} {r₁ : RL L a} {r₂ : RL L b} :
       PRead Λ p (.pair r₁ r₂) → PRead Λ (.field p (Lens.snd a b)) r₂
-  | index {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.arr t n)}
-      {i : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
-      PRead Λ (@Place.index Γ t n dflt p i) (.whole ℓ)
-  | slot {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.slots t n)}
-      {i : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
-      PRead Λ (@Place.slot Γ t n dflt p i) (.whole ℓ)
-  | range {t : Ty} {n : Nat} {p : Place Γ (.arr t n)} {lo len : Atom Γ .usize} {ℓ : L} :
+  | index {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place varTypes (.arr t n)}
+      {i : Atom varTypes .usize} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      PRead Λ (@Place.index varTypes t n dflt p i) (.whole ℓ)
+  | slot {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place varTypes (.slots t n)}
+      {i : Atom varTypes .usize} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      PRead Λ (@Place.slot varTypes t n dflt p i) (.whole ℓ)
+  | range {t : Ty} {n : Nat} {p : Place varTypes (.arr t n)} {lo len : Atom varTypes .usize} {ℓ : L} :
       PRead Λ p (.whole ℓ) → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PRead Λ (.range p lo len) (.whole ℓ)
-  | pair2 {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.arr t n)}
-      {i j : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
-      ALab Λ j (.whole ℓ) → PRead Λ (@Place.pair2 Γ t n dflt p i j) (.whole ℓ)
-  | rangeS {t : Ty} {n : Nat} {m : Mem (.slots t n) Γ} {lo len : Atom Γ .usize} {ℓ : L} :
+  | pair2 {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place varTypes (.arr t n)}
+      {i j : Atom varTypes .usize} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      ALab Λ j (.whole ℓ) → PRead Λ (@Place.pair2 varTypes t n dflt p i j) (.whole ℓ)
+  | rangeS {t : Ty} {n : Nat} {m : Mem (.slots t n) varTypes} {lo len : Atom varTypes .usize} {ℓ : L} :
       ALab Λ (.var m) (.whole ℓ) → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PRead Λ (.rangeS m lo len) (.whole ℓ)
-  | pair2S {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {m : Mem (.slots t n) Γ}
-      {i j : Atom Γ .usize} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) → ALab Λ i (.whole ℓ) →
-      ALab Λ j (.whole ℓ) → PRead Λ (@Place.pair2S Γ t n dflt m i j) (.whole ℓ)
-  | sub {t : Ty} {p : Place Γ t} {r r' : RL L t} : PRead Λ p r → RL.Le r r' → PRead Λ p r'
+  | pair2S {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {m : Mem (.slots t n) varTypes}
+      {i j : Atom varTypes .usize} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      ALab Λ j (.whole ℓ) → PRead Λ (@Place.pair2S varTypes t n dflt m i j) (.whole ℓ)
+  | sub {t : Ty} {p : Place varTypes t} {r r' : RL L t} : PRead Λ p r → RL.Le r r' → PRead Λ p r'
 
 /-- `PCheck Λ p ℓ`: whether the obligations of the place `p` hold has label at most `ℓ`. -/
-inductive PCheck {Γ : List Ty} (Λ : LEnv L Γ) : {t : Ty} → Place Γ t → L → Prop
-  | var {t : Ty} (m : Mem t Γ) {ℓ : L} : PCheck Λ (.var m) ℓ
-  | field {s t : Ty} {p : Place Γ s} (l : Lens s t) {ℓ : L} : PCheck Λ p ℓ → PCheck Λ (.field p l) ℓ
-  | index {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.arr t n)}
-      {i : Atom Γ .usize} {ℓ : L} : PCheck Λ p ℓ → ALab Λ i (.whole ℓ) →
-      PCheck Λ (@Place.index Γ t n dflt p i) ℓ
-  | slot {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.slots t n)}
-      {i : Atom Γ .usize} {ℓ : L} : PCheck Λ p ℓ → PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
-      PCheck Λ (@Place.slot Γ t n dflt p i) ℓ
-  | range {t : Ty} {n : Nat} {p : Place Γ (.arr t n)} {lo len : Atom Γ .usize} {ℓ : L} :
+inductive PCheck {varTypes : List Ty} (Λ : LEnv L varTypes) : {t : Ty} → Place varTypes t → L → Prop
+  | var {t : Ty} (m : Mem t varTypes) {ℓ : L} : PCheck Λ (.var m) ℓ
+  | field {s t : Ty} {p : Place varTypes s} (l : Lens s t) {ℓ : L} : PCheck Λ p ℓ → PCheck Λ (.field p l) ℓ
+  | index {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place varTypes (.arr t n)}
+      {i : Atom varTypes .usize} {ℓ : L} : PCheck Λ p ℓ → ALab Λ i (.whole ℓ) →
+      PCheck Λ (@Place.index varTypes t n dflt p i) ℓ
+  | slot {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place varTypes (.slots t n)}
+      {i : Atom varTypes .usize} {ℓ : L} : PCheck Λ p ℓ → PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      PCheck Λ (@Place.slot varTypes t n dflt p i) ℓ
+  | range {t : Ty} {n : Nat} {p : Place varTypes (.arr t n)} {lo len : Atom varTypes .usize} {ℓ : L} :
       PCheck Λ p ℓ → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PCheck Λ (.range p lo len) ℓ
-  | pair2 {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.arr t n)}
-      {i j : Atom Γ .usize} {ℓ : L} : PCheck Λ p ℓ → ALab Λ i (.whole ℓ) →
-      ALab Λ j (.whole ℓ) → PCheck Λ (@Place.pair2 Γ t n dflt p i j) ℓ
-  | rangeS {t : Ty} {n : Nat} {m : Mem (.slots t n) Γ} {lo len : Atom Γ .usize} {ℓ : L} :
+  | pair2 {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place varTypes (.arr t n)}
+      {i j : Atom varTypes .usize} {ℓ : L} : PCheck Λ p ℓ → ALab Λ i (.whole ℓ) →
+      ALab Λ j (.whole ℓ) → PCheck Λ (@Place.pair2 varTypes t n dflt p i j) ℓ
+  | rangeS {t : Ty} {n : Nat} {m : Mem (.slots t n) varTypes} {lo len : Atom varTypes .usize} {ℓ : L} :
       ALab Λ (.var m) (.whole ℓ) → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PCheck Λ (.rangeS m lo len) ℓ
-  | pair2S {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {m : Mem (.slots t n) Γ}
-      {i j : Atom Γ .usize} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) → ALab Λ i (.whole ℓ) →
-      ALab Λ j (.whole ℓ) → PCheck Λ (@Place.pair2S Γ t n dflt m i j) ℓ
+  | pair2S {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {m : Mem (.slots t n) varTypes}
+      {i j : Atom varTypes .usize} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      ALab Λ j (.whole ℓ) → PCheck Λ (@Place.pair2S varTypes t n dflt m i j) ℓ
 
 /-- `PWrite Λ p r Λ'`: writing a value with label `r` at the place `p` leaves the labels `Λ'`. A
 variable, and a field of a value labelled field by field, take the label of the value written. Any
 other place keeps what it held where the write does not reach, so its variable takes a label above
 both. -/
-inductive PWrite {Γ : List Ty} : LEnv L Γ → {t : Ty} → Place Γ t → RL L t → LEnv L Γ → Prop
-  | var {Λ : LEnv L Γ} {t : Ty} (m : Mem t Γ) {r : RL L t} : PWrite Λ (.var m) r (Λ.set m r)
-  | part {Λ Λ' : LEnv L Γ} {s t : Ty} {p : Place Γ s} (l : Lens s t) {r r'' : RL L s}
+inductive PWrite {varTypes : List Ty} : LEnv L varTypes → {t : Ty} → Place varTypes t → RL L t → LEnv L varTypes → Prop
+  | var {Λ : LEnv L varTypes} {t : Ty} (m : Mem t varTypes) {r : RL L t} : PWrite Λ (.var m) r (Λ.set m r)
+  | part {Λ Λ' : LEnv L varTypes} {s t : Ty} {p : Place varTypes s} (l : Lens s t) {r r'' : RL L s}
       {r' : RL L t} : PRead Λ p r → RL.SetField l r' r r'' → PWrite Λ p r'' Λ' →
       PWrite Λ (.field p l) r' Λ'
-  | field {Λ Λ' : LEnv L Γ} {s t : Ty} {p : Place Γ s} (l : Lens s t) {ℓ : L} :
+  | field {Λ Λ' : LEnv L varTypes} {s t : Ty} {p : Place varTypes s} (l : Lens s t) {ℓ : L} :
       PRead Λ p (.whole ℓ) → PWrite Λ p (.whole ℓ) Λ' → PWrite Λ (.field p l) (.whole ℓ) Λ'
-  | fst {Λ Λ' : LEnv L Γ} {a b : Ty} {p : Place Γ (.pair a b)} {r₁ r : RL L a}
+  | fst {Λ Λ' : LEnv L varTypes} {a b : Ty} {p : Place varTypes (.pair a b)} {r₁ r : RL L a}
       {r₂ : RL L b} : PRead Λ p (.pair r₁ r₂) → PWrite Λ p (.pair r r₂) Λ' →
       PWrite Λ (.field p (Lens.fst a b)) r Λ'
-  | snd {Λ Λ' : LEnv L Γ} {a b : Ty} {p : Place Γ (.pair a b)} {r₁ : RL L a}
+  | snd {Λ Λ' : LEnv L varTypes} {a b : Ty} {p : Place varTypes (.pair a b)} {r₁ : RL L a}
       {r₂ r : RL L b} : PRead Λ p (.pair r₁ r₂) → PWrite Λ p (.pair r₁ r) Λ' →
       PWrite Λ (.field p (Lens.snd a b)) r Λ'
-  | index {Λ Λ' : LEnv L Γ} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
-      {p : Place Γ (.arr t n)} {i : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) →
+  | index {Λ Λ' : LEnv L varTypes} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
+      {p : Place varTypes (.arr t n)} {i : Atom varTypes .usize} {ℓ : L} : PRead Λ p (.whole ℓ) →
       ALab Λ i (.whole ℓ) → PWrite Λ p (.whole ℓ) Λ' →
-      PWrite Λ (@Place.index Γ t n dflt p i) (.whole ℓ) Λ'
-  | slot {Λ Λ' : LEnv L Γ} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
-      {p : Place Γ (.slots t n)} {i : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) →
+      PWrite Λ (@Place.index varTypes t n dflt p i) (.whole ℓ) Λ'
+  | slot {Λ Λ' : LEnv L varTypes} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
+      {p : Place varTypes (.slots t n)} {i : Atom varTypes .usize} {ℓ : L} : PRead Λ p (.whole ℓ) →
       ALab Λ i (.whole ℓ) → PWrite Λ p (.whole ℓ) Λ' →
-      PWrite Λ (@Place.slot Γ t n dflt p i) (.whole ℓ) Λ'
-  | range {Λ Λ' : LEnv L Γ} {t : Ty} {n : Nat} {p : Place Γ (.arr t n)} {lo len : Atom Γ .usize}
+      PWrite Λ (@Place.slot varTypes t n dflt p i) (.whole ℓ) Λ'
+  | range {Λ Λ' : LEnv L varTypes} {t : Ty} {n : Nat} {p : Place varTypes (.arr t n)} {lo len : Atom varTypes .usize}
       {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PWrite Λ p (.whole ℓ) Λ' → PWrite Λ (.range p lo len) (.whole ℓ) Λ'
-  | pair2 {Λ Λ' : LEnv L Γ} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
-      {p : Place Γ (.arr t n)} {i j : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) →
+  | pair2 {Λ Λ' : LEnv L varTypes} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
+      {p : Place varTypes (.arr t n)} {i j : Atom varTypes .usize} {ℓ : L} : PRead Λ p (.whole ℓ) →
       ALab Λ i (.whole ℓ) → ALab Λ j (.whole ℓ) → PWrite Λ p (.whole ℓ) Λ' →
-      PWrite Λ (@Place.pair2 Γ t n dflt p i j) (.whole ℓ) Λ'
-  | rangeS {Λ : LEnv L Γ} {t : Ty} {n : Nat} {m : Mem (.slots t n) Γ} {lo len : Atom Γ .usize}
+      PWrite Λ (@Place.pair2 varTypes t n dflt p i j) (.whole ℓ) Λ'
+  | rangeS {Λ : LEnv L varTypes} {t : Ty} {n : Nat} {m : Mem (.slots t n) varTypes} {lo len : Atom varTypes .usize}
       {ℓ : L} : ALab Λ (.var m) (.whole ℓ) → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PWrite Λ (.rangeS m lo len) (.whole ℓ) (Λ.set m (.whole ℓ))
-  | pair2S {Λ : LEnv L Γ} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
-      {m : Mem (.slots t n) Γ} {i j : Atom Γ .usize} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) →
+  | pair2S {Λ : LEnv L varTypes} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
+      {m : Mem (.slots t n) varTypes} {i j : Atom varTypes .usize} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) →
       ALab Λ i (.whole ℓ) → ALab Λ j (.whole ℓ) →
-      PWrite Λ (@Place.pair2S Γ t n dflt m i j) (.whole ℓ) (Λ.set m (.whole ℓ))
-  | sub {Λ Λ' : LEnv L Γ} {t : Ty} {p : Place Γ t} {r r' : RL L t} :
+      PWrite Λ (@Place.pair2S varTypes t n dflt m i j) (.whole ℓ) (Λ.set m (.whole ℓ))
+  | sub {Λ Λ' : LEnv L varTypes} {t : Ty} {p : Place varTypes t} {r r' : RL L t} :
       RL.Le r' r → PWrite Λ p r Λ' → PWrite Λ p r' Λ'
 
 /-- `RArgsEnv Λ args Λ'`: the arguments with modes `args` have the labels `Λ'`. -/
-inductive RArgsEnv {Γ : List Ty} (Λ : LEnv L Γ) :
-    {ps os : List Ty} → RArgs Γ ps os → LEnv L ps → Prop
+inductive RArgsEnv {varTypes : List Ty} (Λ : LEnv L varTypes) :
+    {ps os : List Ty} → RArgs varTypes ps os → LEnv L ps → Prop
   | nil : RArgsEnv Λ .nil .nil
-  | own {t : Ty} {ps os : List Ty} {a : Atom Γ t} {as : RArgs Γ ps os} {r : RL L t}
+  | own {t : Ty} {ps os : List Ty} {a : Atom varTypes t} {as : RArgs varTypes ps os} {r : RL L t}
       {Λ' : LEnv L ps} : ALab Λ a r → RArgsEnv Λ as Λ' → RArgsEnv Λ (.own a as) (.cons r Λ')
-  | shr {t : Ty} {ps os : List Ty} {p : Place Γ t} {as : RArgs Γ ps os} {r : RL L t}
+  | shr {t : Ty} {ps os : List Ty} {p : Place varTypes t} {as : RArgs varTypes ps os} {r : RL L t}
       {Λ' : LEnv L ps} : PRead Λ p r → RArgsEnv Λ as Λ' → RArgsEnv Λ (.shr p as) (.cons r Λ')
-  | mut {t : Ty} {ps os : List Ty} {p : Place Γ t} {as : RArgs Γ ps os} {r : RL L t}
+  | mut {t : Ty} {ps os : List Ty} {p : Place varTypes t} {as : RArgs varTypes ps os} {r : RL L t}
       {Λ' : LEnv L ps} : PRead Λ p r → RArgsEnv Λ as Λ' → RArgsEnv Λ (.mut p as) (.cons r Λ')
 
 /-- `RArgsWB Λ args r Λ'`: writing back the handed-back values, with label `r`, to the `&mut`
 argument places leaves the labels `Λ'`. -/
-inductive RArgsWB {Γ : List Ty} :
-    LEnv L Γ → {ps os : List Ty} → RArgs Γ ps os → RL L (Ty.tup os) → LEnv L Γ → Prop
-  | nil {Λ : LEnv L Γ} {r : RL L (Ty.tup [])} : RArgsWB Λ .nil r Λ
-  | own {Λ Λ' : LEnv L Γ} {t : Ty} {ps os : List Ty} {a : Atom Γ t} {as : RArgs Γ ps os}
+inductive RArgsWB {varTypes : List Ty} :
+    LEnv L varTypes → {ps os : List Ty} → RArgs varTypes ps os → RL L (Ty.tup os) → LEnv L varTypes → Prop
+  | nil {Λ : LEnv L varTypes} {r : RL L (Ty.tup [])} : RArgsWB Λ .nil r Λ
+  | own {Λ Λ' : LEnv L varTypes} {t : Ty} {ps os : List Ty} {a : Atom varTypes t} {as : RArgs varTypes ps os}
       {r : RL L (Ty.tup os)} : RArgsWB Λ as r Λ' → RArgsWB Λ (.own a as) r Λ'
-  | shr {Λ Λ' : LEnv L Γ} {t : Ty} {ps os : List Ty} {p : Place Γ t} {as : RArgs Γ ps os}
+  | shr {Λ Λ' : LEnv L varTypes} {t : Ty} {ps os : List Ty} {p : Place varTypes t} {as : RArgs varTypes ps os}
       {r : RL L (Ty.tup os)} : RArgsWB Λ as r Λ' → RArgsWB Λ (.shr p as) r Λ'
-  | mut {Λ Λ₁ Λ' : LEnv L Γ} {t : Ty} {ps os : List Ty} {p : Place Γ t} {as : RArgs Γ ps os}
+  | mut {Λ Λ₁ Λ' : LEnv L varTypes} {t : Ty} {ps os : List Ty} {p : Place varTypes t} {as : RArgs varTypes ps os}
       {r₁ : RL L t} {r₂ : RL L (Ty.tup os)} : PWrite Λ p r₁ Λ₁ → RArgsWB Λ₁ as r₂ Λ' →
       RArgsWB Λ (.mut p as) (.pair r₁ r₂) Λ'
-  | sub {Λ Λ' : LEnv L Γ} {ps os : List Ty} {as : RArgs Γ ps os} {r r' : RL L (Ty.tup os)} :
+  | sub {Λ Λ' : LEnv L varTypes} {ps os : List Ty} {as : RArgs varTypes ps os} {r r' : RL L (Ty.tup os)} :
       RL.Le r' r → RArgsWB Λ as r Λ' → RArgsWB Λ as r' Λ'
 
 /-- `EIn Λ args ℓ`: everything an extern call reads from its arguments, the words, the bytes of
 its input buffers and the capacities of its output buffers, has label at most `ℓ`. -/
-inductive EIn {Γ : List Ty} (Λ : LEnv L Γ) : {ps : List ExtParam} → EArgs Γ ps → L → Prop
+inductive EIn {varTypes : List Ty} (Λ : LEnv L varTypes) : {ps : List ExtParam} → EArgs varTypes ps → L → Prop
   | nil {ℓ : L} : EIn Λ .nil ℓ
-  | word {ps : List ExtParam} {a : Atom Γ .u64} {as : EArgs Γ ps} {ℓ : L} :
+  | word {ps : List ExtParam} {a : Atom varTypes .u64} {as : EArgs varTypes ps} {ℓ : L} :
       ALab Λ a (.whole ℓ) → EIn Λ as ℓ → EIn Λ (.word a as) ℓ
-  | bufConst {ps : List ExtParam} {bs : List UInt8} {as : EArgs Γ ps} {ℓ : L} :
+  | bufConst {ps : List ExtParam} {bs : List UInt8} {as : EArgs varTypes ps} {ℓ : L} :
       EIn Λ as ℓ → EIn Λ (.bufIn (.const bs) as) ℓ
-  | bufSlice {ps : List ExtParam} {n : Nat} {a : Place Γ (.arr .u8 n)} {lo len : Atom Γ .usize}
-      {as : EArgs Γ ps} {ℓ : L} : PRead Λ a (.whole ℓ) → ALab Λ lo (.whole ℓ) →
+  | bufSlice {ps : List ExtParam} {n : Nat} {a : Place varTypes (.arr .u8 n)} {lo len : Atom varTypes .usize}
+      {as : EArgs varTypes ps} {ℓ : L} : PRead Λ a (.whole ℓ) → ALab Λ lo (.whole ℓ) →
       ALab Λ len (.whole ℓ) → EIn Λ as ℓ → EIn Λ (.bufIn (.slice a lo len) as) ℓ
-  | bufOut {ps : List ExtParam} {cap : Nat} {as : EArgs Γ ps} {ℓ : L} :
+  | bufOut {ps : List ExtParam} {cap : Nat} {as : EArgs varTypes ps} {ℓ : L} :
       EIn Λ as ℓ → EIn Λ (.bufOut (cap := cap) as) ℓ
-  | sliceOut {ps : List ExtParam} {n : Nat} {a : Place Γ (.arr .u8 n)} {lo cap : Atom Γ .usize}
-      {as : EArgs Γ ps} {ℓ : L} : ALab Λ cap (.whole ℓ) → EIn Λ as ℓ →
+  | sliceOut {ps : List ExtParam} {n : Nat} {a : Place varTypes (.arr .u8 n)} {lo cap : Atom varTypes .usize}
+      {as : EArgs varTypes ps} {ℓ : L} : ALab Λ cap (.whole ℓ) → EIn Λ as ℓ →
       EIn Λ (.sliceOut a lo cap as) ℓ
 
 /-- `EFill Λ₀ args ℓ Λ Λ'`: writing bytes with label `ℓ` into the output slices of `args`, whose
 start indices are read under the labels `Λ₀`, takes the labels `Λ` to `Λ'`. -/
-inductive EFill {Γ : List Ty} (Λ₀ : LEnv L Γ) :
-    {ps : List ExtParam} → EArgs Γ ps → L → LEnv L Γ → LEnv L Γ → Prop
-  | nil {ℓ : L} {Λ : LEnv L Γ} : EFill Λ₀ .nil ℓ Λ Λ
-  | word {ps : List ExtParam} {a : Atom Γ .u64} {as : EArgs Γ ps} {ℓ : L} {Λ Λ' : LEnv L Γ} :
+inductive EFill {varTypes : List Ty} (Λ₀ : LEnv L varTypes) :
+    {ps : List ExtParam} → EArgs varTypes ps → L → LEnv L varTypes → LEnv L varTypes → Prop
+  | nil {ℓ : L} {Λ : LEnv L varTypes} : EFill Λ₀ .nil ℓ Λ Λ
+  | word {ps : List ExtParam} {a : Atom varTypes .u64} {as : EArgs varTypes ps} {ℓ : L} {Λ Λ' : LEnv L varTypes} :
       EFill Λ₀ as ℓ Λ Λ' → EFill Λ₀ (.word a as) ℓ Λ Λ'
-  | bufIn {ps : List ExtParam} {b : Buf Γ} {as : EArgs Γ ps} {ℓ : L} {Λ Λ' : LEnv L Γ} :
+  | bufIn {ps : List ExtParam} {b : Buf varTypes} {as : EArgs varTypes ps} {ℓ : L} {Λ Λ' : LEnv L varTypes} :
       EFill Λ₀ as ℓ Λ Λ' → EFill Λ₀ (.bufIn b as) ℓ Λ Λ'
-  | bufOut {ps : List ExtParam} {cap : Nat} {as : EArgs Γ ps} {ℓ : L} {Λ Λ' : LEnv L Γ} :
+  | bufOut {ps : List ExtParam} {cap : Nat} {as : EArgs varTypes ps} {ℓ : L} {Λ Λ' : LEnv L varTypes} :
       EFill Λ₀ as ℓ Λ Λ' → EFill Λ₀ (.bufOut (cap := cap) as) ℓ Λ Λ'
-  | sliceOut {ps : List ExtParam} {n : Nat} {a : Place Γ (.arr .u8 n)} {lo cap : Atom Γ .usize}
-      {as : EArgs Γ ps} {ℓ ℓa : L} {Λ Λ₁ Λ' : LEnv L Γ} : PRead Λ a (.whole ℓa) →
+  | sliceOut {ps : List ExtParam} {n : Nat} {a : Place varTypes (.arr .u8 n)} {lo cap : Atom varTypes .usize}
+      {as : EArgs varTypes ps} {ℓ ℓa : L} {Λ Λ₁ Λ' : LEnv L varTypes} : PRead Λ a (.whole ℓa) →
       ALab Λ₀ lo (.whole ℓa) → Lat.le ℓ ℓa = true → PWrite Λ a (.whole ℓa) Λ₁ →
       EFill Λ₀ as ℓ Λ₁ Λ' → EFill Λ₀ (.sliceOut a lo cap as) ℓ Λ Λ'
 
 /-- `CarryRead Λ cs r`: the tuple of the loop-carried variables `cs` has label `r`. -/
-inductive CarryRead {Γ : List Ty} (Λ : LEnv L Γ) :
-    {ts : List Ty} → Carry Γ ts → RL L (Ty.tup ts) → Prop
+inductive CarryRead {varTypes : List Ty} (Λ : LEnv L varTypes) :
+    {ts : List Ty} → Carry varTypes ts → RL L (Ty.tup ts) → Prop
   | nil : CarryRead Λ .nil (.whole Lat.bot)
-  | cons {t : Ty} {ts : List Ty} (m : Mem t Γ) {cs : Carry Γ ts} {r : RL L (Ty.tup ts)} :
+  | cons {t : Ty} {ts : List Ty} (m : Mem t varTypes) {cs : Carry varTypes ts} {r : RL L (Ty.tup ts)} :
       CarryRead Λ cs r → CarryRead Λ (.cons m cs) (.pair (Λ.get m) r)
-  | sub {ts : List Ty} {cs : Carry Γ ts} {r r' : RL L (Ty.tup ts)} :
+  | sub {ts : List Ty} {cs : Carry varTypes ts} {r r' : RL L (Ty.tup ts)} :
       CarryRead Λ cs r → RL.Le r r' → CarryRead Λ cs r'
 
 /-- `CarryWB Λ cs r Λ'`: storing values with label `r` in the loop-carried variables `cs` leaves the
 labels `Λ'`. -/
-inductive CarryWB {Γ : List Ty} : LEnv L Γ → {ts : List Ty} → Carry Γ ts → RL L (Ty.tup ts) →
-    LEnv L Γ → Prop
-  | nil {Λ : LEnv L Γ} {r : RL L (Ty.tup [])} : CarryWB Λ .nil r Λ
-  | cons {Λ Λ' : LEnv L Γ} {t : Ty} {ts : List Ty} (m : Mem t Γ) {cs : Carry Γ ts}
+inductive CarryWB {varTypes : List Ty} : LEnv L varTypes → {ts : List Ty} → Carry varTypes ts → RL L (Ty.tup ts) →
+    LEnv L varTypes → Prop
+  | nil {Λ : LEnv L varTypes} {r : RL L (Ty.tup [])} : CarryWB Λ .nil r Λ
+  | cons {Λ Λ' : LEnv L varTypes} {t : Ty} {ts : List Ty} (m : Mem t varTypes) {cs : Carry varTypes ts}
       {r₁ : RL L t} {r₂ : RL L (Ty.tup ts)} :
       CarryWB (Λ.set m r₁) cs r₂ Λ' → CarryWB Λ (.cons m cs) (.pair r₁ r₂) Λ'
-  | sub {Λ Λ' : LEnv L Γ} {ts : List Ty} {cs : Carry Γ ts} {r r' : RL L (Ty.tup ts)} :
+  | sub {Λ Λ' : LEnv L varTypes} {ts : List Ty} {cs : Carry varTypes ts} {r r' : RL L (Ty.tup ts)} :
       RL.Le r' r → CarryWB Λ cs r Λ' → CarryWB Λ cs r' Λ'
 
 /-- The flow judgment `Flows pol cap D pc Λ e r`, described in the module documentation. With
 `cap = some b`, every test and loop condition must have a label at most `b`. -/
-inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L Γ → Exp [] Γ t → RL L t → Prop
-  | atom {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {a : Atom Γ t} {r : RL L t} :
+inductive Flows : {varTypes : List Ty} → {t : Ty} → L → LEnv L varTypes → Exp [] varTypes t → RL L t → Prop
+  | atom {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {a : Atom varTypes t} {r : RL L t} :
       ALab Λ a r → Flows pc Λ (.atom a) r
-  | let_ {Γ : List Ty} {s t : Ty} {pc : L} {Λ : LEnv L Γ} {e₁ : Exp [] Γ s} {e₂ : Exp [] (s :: Γ) t}
+  | let_ {varTypes : List Ty} {s t : Ty} {pc : L} {Λ : LEnv L varTypes} {e₁ : Exp [] varTypes s} {e₂ : Exp [] (s :: varTypes) t}
       {r₁ : RL L s} {r₂ : RL L t} :
       Flows pc Λ e₁ r₁ → Flows pc (.cons r₁ Λ) e₂ r₂ → Flows pc Λ (.let_ e₁ e₂) r₂
-  | ite {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {c : Atom Γ .bool} {e₁ e₂ : Exp [] Γ t}
+  | ite {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {c : Atom varTypes .bool} {e₁ e₂ : Exp [] varTypes t}
       {ℓ : L} {r : RL L t} : ALab Λ c (.whole ℓ) → capOk cap ℓ = true →
       Flows (Lat.join pc ℓ) Λ e₁ r →
       Flows (Lat.join pc ℓ) Λ e₂ r → RL.Le (.whole ℓ) r → Flows pc Λ (.ite c e₁ e₂) r
-  | prim {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {p : Prim ps t} {args : Args Γ ps}
+  | prim {varTypes ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {p : Prim ps t} {args : Args varTypes ps}
       {ℓ : L} : ArgsLe Λ args ℓ → Flows pc Λ (.prim p args) (.whole ℓ)
-  | callB {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {name : String} {body : Exp [] ps t}
-      {args : Args Γ ps} {Λ' : LEnv L ps} {r : RL L t} :
+  | callB {varTypes ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {name : String} {body : Exp [] ps t}
+      {args : Args varTypes ps} {Λ' : LEnv L ps} {r : RL L t} :
       pol.find name = none → ArgsEnv Λ args Λ' → Flows pc Λ' body r →
       Flows pc Λ (.callB name body args) r
-  | callE {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {name : String} {body : Exp [] ps t}
-      {args : Args Γ ps} {Λ' : LEnv L ps} {r : RL L t} {en : Endorsement L} :
+  | callE {varTypes ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {name : String} {body : Exp [] ps t}
+      {args : Args varTypes ps} {Λ' : LEnv L ps} {r : RL L t} {en : Endorsement L} :
       pol.find name = some en → Lat.le pc Lat.bot = true → ArgsEnv Λ args Λ' →
       Λ'.AtMost en.src → Flows pc Λ' body r → Flows pc Λ (.callB name body args) (.whole en.dst)
-  | ok {Γ : List Ty} {ε α : Ty} {pc : L} {Λ : LEnv L Γ} {a : Atom Γ α} {ℓ : L} :
+  | ok {varTypes : List Ty} {ε α : Ty} {pc : L} {Λ : LEnv L varTypes} {a : Atom varTypes α} {ℓ : L} :
       ALab Λ a (.whole ℓ) → Flows pc Λ (.ok (ε := ε) a) (.whole ℓ)
-  | err {Γ : List Ty} {ε α : Ty} {pc : L} {Λ : LEnv L Γ} {a : Atom Γ ε} {ℓ : L} :
+  | err {varTypes : List Ty} {ε α : Ty} {pc : L} {Λ : LEnv L varTypes} {a : Atom varTypes ε} {ℓ : L} :
       ALab Λ a (.whole ℓ) → Flows pc Λ (.err (α := α) a) (.whole ℓ)
-  | match_ {Γ : List Ty} {ε α t : Ty} {pc : L} {Λ : LEnv L Γ} {s : Atom Γ (.result ε α)}
-      {eE : Exp [] (ε :: Γ) t} {eO : Exp [] (α :: Γ) t} {ℓ : L} {r : RL L t} :
+  | match_ {varTypes : List Ty} {ε α t : Ty} {pc : L} {Λ : LEnv L varTypes} {s : Atom varTypes (.result ε α)}
+      {eE : Exp [] (ε :: varTypes) t} {eO : Exp [] (α :: varTypes) t} {ℓ : L} {r : RL L t} :
       ALab Λ s (.whole ℓ) → capOk cap ℓ = true → Flows (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eE r →
       Flows (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eO r → RL.Le (.whole ℓ) r →
       Flows pc Λ (.match_ s eE eO) r
-  | ext {Γ : List Ty} {pc : L} {Λ : LEnv L Γ} {sig : ExtSig} {args : EArgs Γ sig.params}
+  | ext {varTypes : List Ty} {pc : L} {Λ : LEnv L varTypes} {sig : ExtSig} {args : EArgs varTypes sig.params}
       {ℓ : L} : EIn Λ args ℓ → Lat.le ℓ (pol.ext sig.sym).sink = true →
       Lat.le pc (pol.ext sig.sym).sink = true →
       (sig.noreturn = true → Lat.le pc Lat.bot = true) →
       Flows pc Λ (.ext sig args) (.whole (Lat.join (pol.ext sig.sym).sink
         (Lat.join (pol.ext sig.sym).result (pol.ext sig.sym).out)))
-  | extMut {Γ : List Ty} {u : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {sig : ExtSig}
-      {args : EArgs Γ sig.params} {k : Exp [] (.u64 :: Γ) u} {ℓ : L} {r : RL L u} :
+  | extMut {varTypes : List Ty} {u : Ty} {pc : L} {Λ Λ' : LEnv L varTypes} {sig : ExtSig}
+      {args : EArgs varTypes sig.params} {k : Exp [] (.u64 :: varTypes) u} {ℓ : L} {r : RL L u} :
       EIn Λ args ℓ → Lat.le ℓ (pol.ext sig.sym).sink = true →
       Lat.le pc (pol.ext sig.sym).sink = true →
       (sig.noreturn = true → Lat.le pc Lat.bot = true) →
       EFill Λ args (Lat.join (pol.ext sig.sym).sink (pol.ext sig.sym).out) Λ Λ' →
       Flows pc (.cons (.whole (Lat.join (pol.ext sig.sym).sink (pol.ext sig.sym).result)) Λ') k r →
       Flows pc Λ (.extMut sig args k) r
-  | mk {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {c : Ctor ps t} {args : Args Γ ps}
+  | mk {varTypes ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {c : Ctor ps t} {args : Args varTypes ps}
       {ℓ : L} : ArgsLe Λ args ℓ → Flows pc Λ (.mk c args) (.whole ℓ)
-  | mkTup {Γ : List Ty} {t : Ty} {ts : List Ty} {pc : L} {Λ : LEnv L Γ}
-      {args : Args Γ (t :: ts)} {Λ' : LEnv L (t :: ts)} :
+  | mkTup {varTypes : List Ty} {t : Ty} {ts : List Ty} {pc : L} {Λ : LEnv L varTypes}
+      {args : Args varTypes (t :: ts)} {Λ' : LEnv L (t :: ts)} :
       ArgsEnv Λ args Λ' → Flows pc Λ (.mk (Ctor.tupMk t ts) args) Λ'.toRL
-  | mkFields {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {c : Ctor ps t} {args : Args Γ ps}
+  | mkFields {varTypes ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {c : Ctor ps t} {args : Args varTypes ps}
       {Λ' : LEnv L ps} {r : RL L t} :
       ArgsEnv Λ args Λ' → RL.Built c.build Λ' r → Flows pc Λ (.mk c args) r
-  | mkPair {Γ : List Ty} {a b : Ty} {pc : L} {Λ : LEnv L Γ} {args : Args Γ [a, b]}
+  | mkPair {varTypes : List Ty} {a b : Ty} {pc : L} {Λ : LEnv L varTypes} {args : Args varTypes [a, b]}
       {r₁ : RL L a} {r₂ : RL L b} : ArgsEnv Λ args (.cons r₁ (.cons r₂ .nil)) →
       Flows pc Λ (.mk (Ctor.pairMk a b) args) (.pair r₁ r₂)
-  | read {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {p : Place Γ t} {r : RL L t} :
+  | read {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {p : Place varTypes t} {r : RL L t} :
       PRead Λ p r → Flows pc Λ (.read p) r
-  | assign {Γ : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {p : Place Γ t} {a : Atom Γ t}
-      {k : Exp [] Γ u} {r : RL L t} {r' : RL L u} :
+  | assign {varTypes : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L varTypes} {p : Place varTypes t} {a : Atom varTypes t}
+      {k : Exp [] varTypes u} {r : RL L t} {r' : RL L u} :
       ALab Λ a r → PWrite Λ p r Λ' → Flows pc Λ' k r' → Flows pc Λ (.assign p a k) r'
-  | case {Γ : List Ty} {t p q u : Ty} {pc : L} {Λ : LEnv L Γ} {s : Atom Γ t} {sp : Split t p q}
-      {eP : Exp [] (p :: Γ) u} {eQ : Exp [] (q :: Γ) u} {ℓ : L} {r : RL L u} :
+  | case {varTypes : List Ty} {t p q u : Ty} {pc : L} {Λ : LEnv L varTypes} {s : Atom varTypes t} {sp : Split t p q}
+      {eP : Exp [] (p :: varTypes) u} {eQ : Exp [] (q :: varTypes) u} {ℓ : L} {r : RL L u} :
       ALab Λ s (.whole ℓ) → capOk cap ℓ = true → Flows (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eP r →
       Flows (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eQ r → RL.Le (.whole ℓ) r →
       Flows pc Λ (.case s sp eP eQ) r
-  | put {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} {pc : L} {Λ Λ' : LEnv L Γ}
-      {p : Place Γ (.slots t n)} {i : Atom Γ .usize} {a : Atom Γ t} {k : Exp [] Γ u} {ℓ : L}
+  | put {varTypes : List Ty} {t : Ty} {n : Nat} {u : Ty} {pc : L} {Λ Λ' : LEnv L varTypes}
+      {p : Place varTypes (.slots t n)} {i : Atom varTypes .usize} {a : Atom varTypes t} {k : Exp [] varTypes u} {ℓ : L}
       {r : RL L u} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) → ALab Λ a (.whole ℓ) →
       PWrite Λ p (.whole ℓ) Λ' → Flows pc Λ' k r → Flows pc Λ (.put p i a k) r
-  | take {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} {pc : L} {Λ Λ' : LEnv L Γ}
-      {dflt : Inhabited t.carrier} {p : Place Γ (.slots t n)} {i : Atom Γ .usize}
-      {k : Exp [] (t :: Γ) u} {ℓ : L} {r : RL L u} : PRead Λ p (.whole ℓ) →
+  | take {varTypes : List Ty} {t : Ty} {n : Nat} {u : Ty} {pc : L} {Λ Λ' : LEnv L varTypes}
+      {dflt : Inhabited t.carrier} {p : Place varTypes (.slots t n)} {i : Atom varTypes .usize}
+      {k : Exp [] (t :: varTypes) u} {ℓ : L} {r : RL L u} : PRead Λ p (.whole ℓ) →
       ALab Λ i (.whole ℓ) → PWrite Λ p (.whole ℓ) Λ' → Flows pc (.cons (.whole ℓ) Λ') k r →
-      Flows pc Λ (@Exp.take [] Γ t n u dflt p i k) r
-  | borrowShr {Γ : List Ty} {t u v : Ty} {pc : L} {Λ : LEnv L Γ} {p : Place Γ t}
-      {body : Exp [] (t :: Γ) u} {k : Exp [] (u :: Γ) v} {rp : RL L t} {rb : RL L u}
+      Flows pc Λ (@Exp.take [] varTypes t n u dflt p i k) r
+  | borrowShr {varTypes : List Ty} {t u v : Ty} {pc : L} {Λ : LEnv L varTypes} {p : Place varTypes t}
+      {body : Exp [] (t :: varTypes) u} {k : Exp [] (u :: varTypes) v} {rp : RL L t} {rb : RL L u}
       {r : RL L v} : PRead Λ p rp → Flows pc (.cons rp Λ) body rb →
       Flows pc (.cons rb Λ) k r → Flows pc Λ (.borrowShr p body k) r
-  | borrowMut {Γ : List Ty} {t u v : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {p : Place Γ t}
-      {body : Exp [] (t :: Γ) (.pair u t)} {k : Exp [] (u :: Γ) v} {rp rt : RL L t} {ru : RL L u}
+  | borrowMut {varTypes : List Ty} {t u v : Ty} {pc : L} {Λ Λ' : LEnv L varTypes} {p : Place varTypes t}
+      {body : Exp [] (t :: varTypes) (.pair u t)} {k : Exp [] (u :: varTypes) v} {rp rt : RL L t} {ru : RL L u}
       {r : RL L v} : PRead Λ p rp → Flows pc (.cons rp Λ) body (.pair ru rt) →
       PWrite Λ p rt Λ' → Flows pc (.cons ru Λ') k r → Flows pc Λ (.borrowMut p body k) r
-  | callRefB {Γ ps os : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {name : String}
-      {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))} {args : RArgs Γ ps os}
-      {k : Exp [] (t :: Γ) u} {Λb : LEnv L ps} {rr : RL L t} {ro : RL L (Ty.tup os)}
+  | callRefB {varTypes ps os : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L varTypes} {name : String}
+      {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))} {args : RArgs varTypes ps os}
+      {k : Exp [] (t :: varTypes) u} {Λb : LEnv L ps} {rr : RL L t} {ro : RL L (Ty.tup os)}
       {r : RL L u} : pol.find name = none → RArgsEnv Λ args Λb →
       Flows pc Λb body (.pair rr ro) → RArgsWB Λ args ro Λ' → Flows pc (.cons rr Λ') k r →
       Flows pc Λ (.callRefB name req body args k) r
-  | callRefE {Γ ps os : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {name : String}
-      {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))} {args : RArgs Γ ps os}
-      {k : Exp [] (t :: Γ) u} {Λb : LEnv L ps} {rb : RL L (.pair t (.tup os))}
+  | callRefE {varTypes ps os : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L varTypes} {name : String}
+      {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))} {args : RArgs varTypes ps os}
+      {k : Exp [] (t :: varTypes) u} {Λb : LEnv L ps} {rb : RL L (.pair t (.tup os))}
       {en : Endorsement L} {r : RL L u} : pol.find name = some en → Lat.le pc Lat.bot = true →
       RArgsEnv Λ args Λb → Λb.AtMost en.src → Flows pc Λb body rb →
       RArgsWB Λ args (.whole en.dst) Λ' → Flows pc (.cons (.whole en.dst) Λ') k r →
       Flows pc Λ (.callRefB name req body args k) r
-  | guard {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {p : Place Γ t}
+  | guard {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {p : Place varTypes t}
       {h : p.checkable = true} {ℓ : L} :
       PCheck Λ p ℓ → Flows pc Λ (.guard (.valid p h)) (.whole ℓ)
-  | loop {Γ ts : List Ty} {s u : Ty} {pc : L} {Λ Λi : LEnv L Γ} {n : Nat} {cs : Carry Γ ts}
-      {init : Atom Γ s} {c : Exp [] (.usize :: s :: Γ) .bool}
-      {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))} {k : Exp [] (s :: Γ) u}
+  | loop {varTypes ts : List Ty} {s u : Ty} {pc : L} {Λ Λi : LEnv L varTypes} {n : Nat} {cs : Carry varTypes ts}
+      {init : Atom varTypes s} {c : Exp [] (.usize :: s :: varTypes) .bool}
+      {body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))} {k : Exp [] (s :: varTypes) u}
       {ra : RL L s} {rc0 rc : RL L (Ty.tup ts)} {ℓ : L} {r : RL L u} :
       ALab Λ init ra → CarryRead Λ cs rc0 → RL.Le rc0 rc → CarryWB Λ cs rc Λi →
       capOk cap ℓ = true →
@@ -617,7 +617,7 @@ inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L Γ → Exp [] Γ 
       Flows (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) body (.pair ra rc) →
       RL.Le (.whole ℓ) ra → RL.Le (.whole ℓ) rc → Flows pc (.cons ra Λi) k r →
       Flows pc Λ (.loop n cs init c body k) r
-  | sub {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp [] Γ t} {r r' : RL L t} :
+  | sub {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {e : Exp [] varTypes t} {r r' : RL L t} :
       Flows pc Λ e r → RL.Le r r' → Flows pc Λ e r'
 
 end Rules
@@ -642,71 +642,71 @@ def loopLog {σ : Type} (cond : UInt64 → σ → World → Bool × World)
         let b := body (UInt64.ofNat i) acc c.2
         bodyLog (UInt64.ofNat i) acc c.2 ++ loopLog cond body condLog bodyLog n (i + 1) b.1 b.2
 
-/-- The endorse log of a run of `e` under `ω`: the value returned by each call of a function named
+/-- The endorse log of a run of `e` under `oracle`: the value returned by each call of a function named
 in `E`, as `namesFn` matches it, in the order the calls return. It follows `Exp.denote` step by step. -/
-def _root_.Millipede.Exp.elog (E : List String) (ω : Oracle) :
-    {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Env Γ → World → List Entry
+def _root_.Millipede.Exp.elog (E : List String) (oracle : Oracle) :
+    {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Env varTypes → World → List Entry
   | _, _, .atom _, _, _ => []
   | _, _, .let_ e₁ e₂, env, w =>
-    e₁.elog E ω env w ++ e₂.elog E ω (.cons (e₁.denote ω .nil env w).1 env) (e₁.denote ω .nil env w).2
+    e₁.elog E oracle env w ++ e₂.elog E oracle (.cons (e₁.denote oracle .nil env w).1 env) (e₁.denote oracle .nil env w).2
   | _, _, .ite c e₁ e₂, env, w =>
     match (c.denote env : Bool) with
-    | true => e₁.elog E ω env w
-    | false => e₂.elog E ω env w
+    | true => e₁.elog E oracle env w
+    | false => e₂.elog E oracle env w
   | _, _, .prim _ _, _, _ => []
   | _, t, .callB name body args, env, w =>
-    body.elog E ω (args.denote env) w ++
-      (if E.any (namesFn · name) then [⟨t, (body.denote ω .nil (args.denote env) w).1⟩] else [])
+    body.elog E oracle (args.denote env) w ++
+      (if E.any (namesFn · name) then [⟨t, (body.denote oracle .nil (args.denote env) w).1⟩] else [])
   | _, _, .ok _, _, _ => []
   | _, _, .err _, _, _ => []
   | _, _, @Exp.match_ _ _ ε α _ s eE eO, env, w =>
     match (s.denote env : Except ε.carrier α.carrier) with
-    | .error e => eE.elog E ω (.cons e env) w
-    | .ok a => eO.elog E ω (.cons a env) w
+    | .error e => eE.elog E oracle (.cons e env) w
+    | .ok a => eO.elog E oracle (.cons a env) w
   | _, _, .ext _ _, _, _ => []
   | _, _, .extMut sig args k, env, w =>
-    k.elog E ω (.cons (w.ask ω (sig.call args env) sig.noreturn).1.result
+    k.elog E oracle (.cons (w.ask oracle (sig.call args env) sig.noreturn).1.result
       (args.fill env env (fitOut (sig.call args env).outCaps
-        (w.ask ω (sig.call args env) sig.noreturn).1.bytesOut)))
-      (w.ask ω (sig.call args env) sig.noreturn).2
+        (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)))
+      (w.ask oracle (sig.call args env) sig.noreturn).2
   | _, _, .mk _ _, _, _ => []
   | _, _, .read _, _, _ => []
-  | _, _, .assign p a k, env, w => k.elog E ω (p.set env (a.denote env)) w
+  | _, _, .assign p a k, env, w => k.elog E oracle (p.set env (a.denote env)) w
   | _, _, .case s sp eP eQ, env, w =>
     match sp.split (s.denote env) with
-    | .inl x => eP.elog E ω (.cons x env) w
-    | .inr y => eQ.elog E ω (.cons y env) w
+    | .inl x => eP.elog E oracle (.cons x env) w
+    | .inr y => eQ.elog E oracle (.cons y env) w
   | _, _, .put p i a k, env, w =>
-    k.elog E ω (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
+    k.elog E oracle (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
   | _, _, .take (dflt := _) p i k, env, w =>
-    k.elog E ω (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
+    k.elog E oracle (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
       (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) w
   | _, _, .borrowShr p body k, env, w =>
-    body.elog E ω (.cons (p.get env) env) w ++
-      k.elog E ω (.cons (body.denote ω .nil (.cons (p.get env) env) w).1 env)
-        (body.denote ω .nil (.cons (p.get env) env) w).2
+    body.elog E oracle (.cons (p.get env) env) w ++
+      k.elog E oracle (.cons (body.denote oracle .nil (.cons (p.get env) env) w).1 env)
+        (body.denote oracle .nil (.cons (p.get env) env) w).2
   | _, _, .borrowMut p body k, env, w =>
-    body.elog E ω (.cons (p.get env) env) w ++
-      k.elog E ω (.cons (body.denote ω .nil (.cons (p.get env) env) w).1.1
-        (p.set env (body.denote ω .nil (.cons (p.get env) env) w).1.2))
-        (body.denote ω .nil (.cons (p.get env) env) w).2
+    body.elog E oracle (.cons (p.get env) env) w ++
+      k.elog E oracle (.cons (body.denote oracle .nil (.cons (p.get env) env) w).1.1
+        (p.set env (body.denote oracle .nil (.cons (p.get env) env) w).1.2))
+        (body.denote oracle .nil (.cons (p.get env) env) w).2
   | _, _, @Exp.callRefB _ _ _ os r _ name _ body args k, env, w =>
-    body.elog E ω (args.denote env) w ++
-      ((if E.any (namesFn · name) then [⟨.pair r (.tup os), (body.denote ω .nil (args.denote env) w).1⟩]
+    body.elog E oracle (args.denote env) w ++
+      ((if E.any (namesFn · name) then [⟨.pair r (.tup os), (body.denote oracle .nil (args.denote env) w).1⟩]
         else []) ++
-      k.elog E ω (.cons (body.denote ω .nil (args.denote env) w).1.1
-        (args.writeBack env (body.denote ω .nil (args.denote env) w).1.2))
-        (body.denote ω .nil (args.denote env) w).2)
+      k.elog E oracle (.cons (body.denote oracle .nil (args.denote env) w).1.1
+        (args.writeBack env (body.denote oracle .nil (args.denote env) w).1.2))
+        (body.denote oracle .nil (args.denote env) w).2)
   | _, _, .guard _, _, _ => []
   | _, _, .loop n cs init c body k, env, w =>
-    loopLog (fun i st w => c.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
-        (fun i st w => body.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
-        (fun i st w => c.elog E ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-        (fun i st w => body.elog E ω (.cons i (.cons st.1 (cs.set env st.2))) w)
+    loopLog (fun i st w => c.denote oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
+        (fun i st w => body.denote oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
+        (fun i st w => c.elog E oracle (.cons i (.cons st.1 (cs.set env st.2))) w)
+        (fun i st w => body.elog E oracle (.cons i (.cons st.1 (cs.set env st.2))) w)
         n 0 (init.denote env, cs.get env) w ++
-      let r := loopDenote (fun i st w => c.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
-        (fun i st w => body.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
+      let r := loopDenote (fun i st w => c.denote oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
+        (fun i st w => body.denote oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
         n 0 (init.denote env, cs.get env) w
-      k.elog E ω (.cons r.1.1 (cs.set env r.1.2)) r.2
+      k.elog E oracle (.cons r.1.1 (cs.set env r.1.2)) r.2
 
 end Millipede.Flow

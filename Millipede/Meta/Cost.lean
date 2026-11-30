@@ -11,17 +11,17 @@ public meta import Millipede.Core.CostContract
 /-!
 # `mp cost`, a function's cost contract
 
-`mp cost f ≤ C := proof` states and proves the theorem `f.cost`: for every cost model `κ`, oracle,
+`mp cost f ≤ C := proof` states and proves the theorem `f.cost`: for every cost model `costModel`, oracle,
 world and arguments that meet `f`'s precondition, a run of `f`'s Core term takes at most `C` steps
 of the instrumented semantics `Exp.exec`. `C` may mention `f`'s parameters by name, the cost model
-`κ`, and `result`, the value that the run returns, so a contract can charge a search for the bytes
+`costModel`, and `result`, the value that the run returns, so a contract can charge a search for the bytes
 it covers rather than for the bytes it may search. A caller cites `f.cost` with
 `Exp.call_costWithin` or `Exp.callRef_steps_le` for the steps of a call.
 
 The statement is read off `f.exp_denote`, whose binders are the variables of a generic `f`, the
 oracle, the world and `f`'s parameters in the order of its Core environment.
 
-`mp_cost_static` proves a contract that is at least the static cost `(f.exp).cost κ .copy`.
+`mp_cost_static` proves a contract that is at least the static cost `(f.exp).cost costModel .copy`.
 -/
 
 namespace Millipede.Meta
@@ -38,27 +38,27 @@ def costStatement (expDenote : Name) (reqName : Name) (bound : Syntax) : TermEla
     let some iω ← xs.findIdxM? fun x => return (← inferType x).isConstOf ``Oracle
       | throwError "mp cost: `{expDenote}` has no oracle binder"
     let gens := xs.extract 0 iω
-    let ω := xs[iω]!
+    let oracle := xs[iω]!
     let w := xs[iω + 1]!
     let params := xs.extract (iω + 2) xs.size
-    -- `Exp.denote ω e env w = rhs`
+    -- `Exp.denote oracle e env w = rhs`
     let some (_, lhs, _) := body.eq? | throwError "mp cost: `{expDenote}` is not an equation"
     let args := lhs.getAppArgs
     let e := args[args.size - 3]!
     let env := args[args.size - 2]!
-    withLocalDeclD `κ (mkConst ``CostModel) fun κ => do
-      let val ← mkAppM ``Prod.fst #[← mkAppM ``Exp.denote #[ω, fenvNil, e, env, w]]
+    withLocalDeclD `costModel (mkConst ``CostModel) fun costModel => do
+      let val ← mkAppM ``Prod.fst #[← mkAppM ``Exp.denote #[oracle, fenvNil, e, env, w]]
       withLetDecl `result (← inferType val) val fun result => do
         let C ← elabTermEnsuringType bound (mkConst ``Nat)
         synthesizeSyntheticMVarsNoPostponing
         let C ← instantiateMVars C
-        let ex ← mkAppM ``Exp.exec #[ω, fenvNil, κ, mkConst ``CostEnv.nil, mkConst ``Hb.copy, e, env, w]
+        let ex ← mkAppM ``Exp.exec #[oracle, fenvNil, costModel, mkConst ``CostEnv.nil, mkConst ``Hb.copy, e, env, w]
         let steps ← mkAppM ``Out.steps #[ex]
         let le ← mkAppM ``LE.le #[steps, ← mkLetFVars #[result] C]
         let concl ← if (← getEnv).contains reqName then
             mkArrow (mkAppN (mkConst reqName) (gens.push env)) le
           else pure le
-        mkForallFVars (gens ++ #[κ, ω, w] ++ params) concl
+        mkForallFVars (gens ++ #[costModel, oracle, w] ++ params) concl
 
 @[command_elab mpCostContract] def elabMpCostContract : CommandElab := fun stx => do
   let fid := stx[3]

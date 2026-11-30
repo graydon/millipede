@@ -91,7 +91,7 @@ theorem LinkOrder.of_run {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs
 
 /-- The open bound of each own function of each module of a link is at most the bound of the same
 function in the program the modules make together. The modules lie in that program as `Layout`
-states, its renumbering keeps their order, every module reads the frame model `φ`, imports one
+states, its renumbering keeps their order, every module reads the frame model `frameModel`, imports one
 contract per signature, calls only functions before the caller, and has open bounds of whole words
 for its own functions.
 
@@ -102,16 +102,16 @@ the inner induction. A callee that is an import counts the declared stack of an 
 earlier module `m'` rounded up to whole words; that stack is the export's own open bound, a whole
 number of words, which is at most the program's bound by the outer induction. -/
 theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat}
-    (L : Layout D M ms Q π) (O : LinkOrder ms π) {φ : FrameModel}
-    (hφ : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.φ = φ)
+    (L : Layout D M ms Q π) (O : LinkOrder ms π) {frameModel : FrameModel}
+    (hφ : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.frameModel = frameModel)
     (hshape : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
       imps.length = P.base ∧
       CallsDownOpen (viewP P.out P.ps) (imps.map (Export.imp P.k)) ∧
       ∀ j fn, P.ps.p[j]? = some fn → ∃ w,
-        (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 = 8 * (w + 1)) :
+        (needsOpen P.frameModel (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 = 8 * (w + 1)) :
     ∀ m P imps, ms[m]? = some (P, imps) → ∀ j, j < P.ps.p.length →
-      (needsOpen φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 ≤
-        (Lin.needs φ Q.funs).getD (π m (P.base + j)) 0 := by
+      (needsOpen frameModel (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 ≤
+        (Lin.needs frameModel Q.funs).getD (π m (P.base + j)) 0 := by
   intro m
   induction m using Nat.strongRecOn with
   | _ m ihm =>
@@ -124,12 +124,12 @@ theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat
   obtain ⟨fn, hfn⟩ : ∃ fn, P.ps.p[j]? = some fn := ⟨_, List.getElem?_eq_getElem hj⟩
   have hfv : (viewP P.out P.ps).funs[P.base + j]? = some fn := (viewP_own _ _ _).trans hfn
   -- the open bound and the program's bound, each a frame plus a deepest callee
-  have hO := needsOpen_get φ (I := imps.map (Export.imp P.k)) (by omega) hfv
+  have hO := needsOpen_get frameModel (I := imps.map (Export.imp P.k)) (by omega) hfv
   obtain ⟨n, hQf⟩ := L.own m P imps hm j fn hfn
-  have hQ := Lin.needs_get φ Q.funs _ _ hQf
+  have hQ := Lin.needs_get frameModel Q.funs _ _ hQf
   simp only [List.getD_eq_getElem?_getD, hO, hQ, Option.getD_some, Lin.fnNeed, Lin.Fn.renN]
-  suffices Lin.callMax ((needsOpen φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).take (P.base + j))
-      fn.code ≤ Lin.callMax ((Lin.needs φ Q.funs).take (π m (P.base + j)))
+  suffices Lin.callMax ((needsOpen frameModel (imps.map (Export.imp P.k)) (viewP P.out P.ps)).take (P.base + j))
+      fn.code ≤ Lin.callMax ((Lin.needs frameModel Q.funs).take (π m (P.base + j)))
         (fn.code.map (Lin.Instr.ren (π m))) by omega
   refine callMax_ren_le _ fun g args d hc => ?_
   have hg : g < P.base + j := hcd (P.base + j) fn (by omega) hfv g args d hc
@@ -140,16 +140,16 @@ theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat
     obtain ⟨e, he⟩ : ∃ e, imps[g]? = some e := ⟨_, List.getElem?_eq_getElem (by omega)⟩
     obtain ⟨m', P', imps', j', fn', hlt, hm', hj', -, rfl, hπ⟩ := L.imp m P imps hm g e he
     have hj'l : j' < P'.ps.p.length := (List.getElem?_eq_some_iff.1 hj').1
-    have hstk := needsOpen_imp φ (viewP P.out P.ps)
+    have hstk := needsOpen_imp frameModel (viewP P.out P.ps)
       (show (imps.map (Export.imp P.k))[g]? = some ((P'.exp D M imps' j' fn').imp P.k) by simp [he])
     have hrec := ihm m' hlt P' imps' hm' j' hj'l
     have hlt' := O m P imps m' P' imps' j j' hm hm' hj hj'l (.inl hlt)
     obtain ⟨w, hw⟩ := (hshape m' P' imps' hm').2.2 j' fn' hj'
     rw [hφ m' P' imps' hm'] at hw
     have hsig : ((P'.exp D M imps' j' fn').imp P.k).stack =
-        (needsOpen φ (imps'.map (Export.imp P'.k)) (viewP P'.out P'.ps)).getD (P'.base + j') 0 := by
+        (needsOpen frameModel (imps'.map (Export.imp P'.k)) (viewP P'.out P'.ps)).getD (P'.base + j') 0 := by
       have e : (P'.exp D M imps' j' fn').sig.stack =
-          (needsOpen φ (imps'.map (Export.imp P'.k)) (viewP P'.out P'.ps)).getD (P'.base + j') 0 := by
+          (needsOpen frameModel (imps'.map (Export.imp P'.k)) (viewP P'.out P'.ps)).getD (P'.base + j') 0 := by
         rw [← hφ m' P' imps' hm']; rfl
       simp only [Export.imp, e, hw]
       omega
@@ -168,17 +168,17 @@ theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat
 is at most the bound of the same function in the program the modules make together, under the
 hypotheses of `Layout.needsOpen_le`. -/
 theorem Layout.openBound_le {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat}
-    (L : Layout D M ms Q π) (O : LinkOrder ms π) {φ : FrameModel}
-    (hφ : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.φ = φ)
+    (L : Layout D M ms Q π) (O : LinkOrder ms π) {frameModel : FrameModel}
+    (hφ : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.frameModel = frameModel)
     (hshape : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
       imps.length = P.base ∧
       CallsDownOpen (viewP P.out P.ps) (imps.map (Export.imp P.k)) ∧
       ∀ j fn, P.ps.p[j]? = some fn → ∃ w,
-        (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 = 8 * (w + 1))
+        (needsOpen P.frameModel (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 = 8 * (w + 1))
     {t : Nat} {T : Part} {imps : List Export} (ht : ms[t]? = some (T, imps))
     (M : ModRun (x64Tgt T.o) T.o T.s T.out T.ps) (htop : T.s.top.isSome = true) (mm : Nat) :
     openBound T.k (Compile.x64C T.o) (T.viewM mm) imps (T.viewM mm).main ≤
-      (Lin.needs φ Q.funs).getD (π t (T.base + T.s.fns.length)) 0 := by
+      (Lin.needs frameModel Q.funs).getD (π t (T.base + T.s.fns.length)) 0 := by
   obtain ⟨fn, hfn⟩ := Part.top_fn M htop
   have h := L.needsOpen_le O hφ hshape t T imps ht T.s.fns.length
     (List.getElem?_eq_some_iff.1 hfn).1

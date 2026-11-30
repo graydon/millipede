@@ -220,22 +220,22 @@ def patchBytes : List UInt8 → Nat → List UInt8 → List UInt8
   | _ :: bs, 0, n :: ns => n :: patchBytes bs 0 ns
   | b :: bs, off + 1, ns => b :: patchBytes bs off ns
 
-/-- Applies the relocations of section `sec`, placed at `base` with the symbols at `σ`, to its
+/-- Applies the relocations of section `sec`, placed at `base` with the symbols at `symTab`, to its
 bytes, and returns `none` when a symbol is unknown or a value is out of reach. The proofs of the
 linker and of the assembler share it. -/
-def applyRelocs (σ : String → Option UInt64) (base : UInt64) (sec : Nat) :
+def applyRelocs (symTab : String → Option UInt64) (base : UInt64) (sec : Nat) :
     List Reloc → List UInt8 → Option (List UInt8)
   | [], bs => some bs
   | r :: rs, bs =>
     if r.sec = sec then
-      match σ r.sym with
+      match symTab r.sym with
       | none => none
       | some S =>
         match r.kind.patch S (base + UInt64.ofNat r.offset) r.addend
             ((bs.drop r.offset).take r.kind.width) with
         | none => none
-        | some v => applyRelocs σ base sec rs (patchBytes bs r.offset v)
-    else applyRelocs σ base sec rs bs
+        | some v => applyRelocs symTab base sec rs (patchBytes bs r.offset v)
+    else applyRelocs symTab base sec rs bs
 
 theorem patchBytes_length : ∀ (bs : List UInt8) (off : Nat) (ns : List UInt8),
     (patchBytes bs off ns).length = bs.length
@@ -281,8 +281,8 @@ theorem patchBytes_eq (bs ns : List UInt8) (off : Nat) (h : off + ns.length ≤ 
   rw [hl, ← e] at this
   exact this
 
-theorem applyRelocs_length (σ : String → Option UInt64) (base : UInt64) (sec : Nat) :
-    ∀ (rs : List Reloc) (bs X : List UInt8), applyRelocs σ base sec rs bs = some X →
+theorem applyRelocs_length (symTab : String → Option UInt64) (base : UInt64) (sec : Nat) :
+    ∀ (rs : List Reloc) (bs X : List UInt8), applyRelocs symTab base sec rs bs = some X →
       X.length = bs.length
   | [], bs, X, h => by cases h; rfl
   | r :: rs, bs, X, h => by
@@ -292,8 +292,8 @@ theorem applyRelocs_length (σ : String → Option UInt64) (base : UInt64) (sec 
       · cases h
       · split at h
         · cases h
-        · rw [applyRelocs_length σ base sec rs _ X h, patchBytes_length]
-    · exact applyRelocs_length σ base sec rs bs X h
+        · rw [applyRelocs_length symTab base sec rs _ X h, patchBytes_length]
+    · exact applyRelocs_length symTab base sec rs bs X h
 
 /-! ### Distinct names
 

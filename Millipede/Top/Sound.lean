@@ -12,8 +12,8 @@ public import Millipede.RegAlloc.Sound
 
 `compile_sound` says that for every program that `compile` compiles for `x64Linux` and that is
 `Safe`, the bytes load, and for every oracle the machine never gets stuck, has exactly the
-source's event trace, keeps its stack within `p.stackBytes X64.φ`, and in reactor step `k` does
-at most `p.stepCost k ω X64.κ` work beyond the kernel's declared cost of its system calls. It has
+source's event trace, keeps its stack within `p.stackBytes X64.frameModel`, and in reactor step `k` does
+at most `p.stepCost k oracle X64.costModel` work beyond the kernel's declared cost of its system calls. It has
 no hypotheses.
 
 The theorem is proved once for every lawful backend by `compile_sound_of_backend`, which composes
@@ -38,7 +38,7 @@ from a lowered program `p` that meets the hypotheses of the memory refinement, t
 program `Q` that the passes before selection made, the image's stack
 size is at most the Lin bound, and the machine from the image's initial state never gets stuck,
 has the source trace, keeps its stack within the image's stack size, and runs each reactor step
-within the steps `p.stepSteps ω κ k` that the source semantics takes in it. It holds for every
+within the steps `p.stepSteps oracle costModel k` that the source semantics takes in it. It holds for every
 list of objects of the selected program. -/
 structure Backend.Laws (B : Backend) : Prop where
   load_write : ∀ img bs, B.target.fmt.write img = .ok bs →
@@ -47,10 +47,10 @@ structure Backend.Laws (B : Backend) : Prop where
     {img : Image}, Flat.lower p = .ok fp → Flat.MemHyp p →
     B.prep (Lin.linearize fp p.memBytes) = .ok Q → B.select Q = .ok A → B.budgetOk Q = true →
     Asm.ObjectsOf B.asm A objs → Link.link (B.linkConfig Q) objs = .ok img →
-    img.stackSize ≤ (Lin.linearize fp p.memBytes).stackBytes B.target.φ ∧
-    ∀ ω : Oracle, let m := Machine.run B.target (img.init B.target.abi) ω
-      m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧ m.StackWithin img.stackSize ∧
-      m.StepsWithin (p.events ω) (fun k => p.stepSteps ω B.target.κ k)
+    img.stackSize ≤ (Lin.linearize fp p.memBytes).stackBytes B.target.frameModel ∧
+    ∀ oracle : Oracle, let m := Machine.run B.target (img.init B.target.abi) oracle
+      m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin img.stackSize ∧
+      m.StepsWithin (p.events oracle) (fun k => p.stepSteps oracle B.target.costModel k)
 
 namespace Compile
 
@@ -86,7 +86,7 @@ theorem bytesOf_spec {B : Backend} {p : Program} {bs : List UInt8} (h : bytesOf 
 under `o`, run either on the source or on the result of the Core passes. -/
 theorem compile_spec {o : Options} {p : Program} {t : Target} {b : ByteArray}
     (h : compileWith o p t = .ok b) :
-    ∃ B, Backend.of? t o = some B ∧ checks p = true ∧ ∃ q, q.Sim t.κ t.φ p ∧
+    ∃ B, Backend.of? t o = some B ∧ checks p = true ∧ ∃ q, q.Sim t.costModel t.frameModel p ∧
       bytesOf B q = .ok b.data.toList := by
   unfold compileWith at h
   cases hr : compileRun o p t with
@@ -98,7 +98,7 @@ theorem compile_spec {o : Options} {p : Program} {t : Target} {b : ByteArray}
     | none => simp [compileRun, back, hB] at hr
     | some B =>
       obtain ⟨hb, hc⟩ := compileRun_spec hB hr
-      refine ⟨B, rfl, ?_, _, c.optimize_sim t.κ t.φ p, hb⟩
+      refine ⟨B, rfl, ?_, _, c.optimize_sim t.costModel t.frameModel p, hb⟩
       rcases hc with hc | rfl
       · exact hc
       · rw [Opt.Config.optimize_none] at hb
@@ -142,28 +142,28 @@ program `A`. Then any objects of `A` that link to an image the writer turns into
 conclusions of `compile_sound` for `p`, whether they are the one object of the whole program or
 the objects of a split. -/
 theorem Compile.sound_of_objects {B : Backend} (hB : B.Laws) {p q : Program}
-    (hq : q.Sim B.target.κ B.target.φ p) (hs : p.Safe) {fp : Flat.Prog} {A : Asm.Prog B.arch}
+    (hq : q.Sim B.target.costModel B.target.frameModel p) (hs : p.Safe) {fp : Flat.Prog} {A : Asm.Prog B.arch}
     {objs : List Obj} {img : Image} {bs : List UInt8} (hm : checks q = true)
     (hl : Flat.lower q = .ok fp) {Q : Lin.Prog} (hQ : B.prep (Lin.linearize fp q.memBytes) = .ok Q)
     (hA : B.select Q = .ok A) (hbud : B.budgetOk Q = true) (ho : Asm.ObjectsOf B.asm A objs)
     (hk : Link.link (B.linkConfig Q) objs = .ok img)
     (hw : B.target.fmt.write img = .ok bs) :
-    ∃ s₀, B.target.fmt.load bs = some s₀ ∧ ∀ ω : Oracle,
-      let m := Machine.run B.target s₀ ω
-      m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧ m.StackWithin (p.stackBytes B.target.φ) ∧
-        m.StepsWithin (p.events ω) (fun k => p.stepCost k ω B.target.κ) := by
+    ∃ s₀, B.target.fmt.load bs = some s₀ ∧ ∀ oracle : Oracle,
+      let m := Machine.run B.target s₀ oracle
+      m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackBytes B.target.frameModel) ∧
+        m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle B.target.costModel) := by
   have hL := checks_lawful hm
   simp only [checks, Bool.and_eq_true] at hm
   have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
-  have hst := Lin.lower_linearize_stackBytes_le B.target.φ hl q.memBytes
-  refine ⟨_, hB.load_write img _ hw, fun ω => ?_⟩
+  have hst := Lin.lower_linearize_stackBytes_le B.target.frameModel hl q.memBytes
+  refine ⟨_, hB.load_write img _ hw, fun oracle => ?_⟩
   obtain ⟨hsz, hrun⟩ := hB.run hl hH hQ hA hbud ho hk
-  obtain ⟨h1, h2, h3, h4⟩ := hrun ω
-  refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
+  obtain ⟨h1, h2, h3, h4⟩ := hrun oracle
+  refine ⟨h1, Opt.Sim.events hq oracle ▸ h2,
     h3.mono (Nat.le_trans hsz (Nat.le_trans hst (Opt.Sim.stackBytes_le hq))), ?_⟩
-  rw [← Opt.Sim.events hq ω]
-  exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost ω B.target.κ k)
-    (Opt.Sim.stepCost_le hq k ω)
+  rw [← Opt.Sim.events hq oracle]
+  exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost oracle B.target.costModel k)
+    (Opt.Sim.stepCost_le hq k oracle)
 
 /-- `compile_sound` for every lawful backend. If `B` is the backend registered for its target
 under options `o`, then `CompileSound.Statement (compileWith o) B.target` holds, for every
@@ -213,18 +213,18 @@ theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
     have hA := Compile.guarded_ok hA
     have hok : (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64).isOk = true := by
       rw [hA]; rfl
-    have hbud : X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ Q o.selX64 = true := by
+    have hbud : X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.costModel Q o.selX64 = true := by
       rw [X64.budgetOk_eq_fast, X64.budgetOkFast, X64.kcUsed_of_ok hok]; exact hbud
     unfold X64.budgetOk at hbud
     rw [X64.kcUsed_of_ok hok] at hbud
-    obtain ⟨σ, lo, N, hI⟩ := X64.init_of_link hA ho hk
+    obtain ⟨symTab, lo, N, hI⟩ := X64.init_of_link hA ho hk
     rw [Sel.link_stackSize hk]
     exact ⟨L.stackBytes _, X64.run_of_init hkc hl hH L hA hbud hI⟩
 
 /-- The compiler is sound for x64 Linux, with no hypotheses. For every program that compiles for
 `x64Linux` and is `Safe`, the bytes load, and for every oracle the machine never gets stuck, has
-exactly the source's event trace, keeps its stack within `p.stackBytes X64.φ`, and in reactor
-step `k` does at most `p.stepCost k ω X64.κ` work beyond the kernel's declared cost of its system
+exactly the source's event trace, keeps its stack within `p.stackBytes X64.frameModel`, and in reactor
+step `k` does at most `p.stepCost k oracle X64.costModel` work beyond the kernel's declared cost of its system
 calls. -/
 theorem compile_sound : CompileSound.Statement compile x64Linux :=
   compile_sound_of_backend x64Backend (x64Backend_laws {}) rfl

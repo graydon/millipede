@@ -61,10 +61,10 @@ def spRange (log : String) : Option (Nat × Nat) :=
   | s :: _ => some (s, sps.foldl min s)
 
 /-- Builds `P`, runs it under qemu expecting the exit status `code`, and checks the `rsp`
-excursion against the bound `P'.stackBytes (φ.words k c)` of the allocated program `P'` at the
-register locations used. The frame model `φ` is `X64.φ` unless the seeded test passes a smaller
+excursion against the bound `P'.stackBytes (frameModel.words k c)` of the allocated program `P'` at the
+register locations used. The frame model `frameModel` is `X64.frameModel` unless the seeded test passes a smaller
 one. -/
-def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (φ : FrameModel := X64.φ)
+def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (frameModel : FrameModel := X64.frameModel)
     (quiet := false) : IO Bool := do
   match build P0 with
   | .error e => IO.eprintln s!"{tag}: refused: {e}"; return false
@@ -80,7 +80,7 @@ def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (φ : FrameModel :=
     | none => IO.eprintln s!"{tag}: no rsp in the log"; return false
     | some (s0, lo) =>
       let kc := X64.kcUsed (Compile.x64K {}) (Compile.x64C {}) P ({} : Compile.Options).selX64
-      let bound := P.stackBytes (φ.words kc.1 kc.2)
+      let bound := P.stackBytes (frameModel.words kc.1 kc.2)
       unless s0 - lo ≤ bound || quiet do
         IO.eprintln s!"{tag}: rsp excursion {s0 - lo} bytes over the bound {bound}"
       return s0 - lo ≤ bound

@@ -70,10 +70,10 @@ theorem idataAt_eq {D : Nat} (h : D + 4111 < 2 ^ 64) :
 
 /-- The start sequence at an image's entry, as `startFn ms` placed there, jumps to the address of
 `ms`. -/
-theorem startAt_eq {img : Image} {σ : String → Option UInt64} {m : Memory}
+theorem startAt_eq {img : Image} {symTab : String → Option UInt64} {m : Memory}
     (hm : ∀ a, m.bytes a = img.byteAt a) {ms : String} {bs : List UInt8} {t : UInt64}
-    (hb : (startFn ms).bytes σ img.entry = some bs) (hc : m.CodeAt img.entry bs)
-    (ht : σ ms = some t) : startAt img = some t := by
+    (hb : (startFn ms).bytes symTab img.entry = some bs) (hc : m.CodeAt img.entry bs)
+    (ht : symTab ms = some t) : startAt img = some t := by
   obtain ⟨ins, hr, he⟩ := Option.bind_eq_some_iff.mp hb
   have hcode : (startFn ms).code = ops startIs ++ [.jmp (.sym ms)] := by
     simp [Asm.Fn.code, startFn]
@@ -292,9 +292,9 @@ theorem at_k32 (e : UInt64) {i : Nat} (hi : i < 4096) :
 set_option maxRecDepth 100000 in
 /-- The loader's memory holds what the routine relies on, when the import section is where the
 routine computes it. -/
-theorem sys {bs : List UInt8} (hw : fmt.write img = .ok bs) (e : UInt64) {σ : String → Option UInt64}
-    (hD : ∀ D, σ endSym = some D → idataAt D = UInt64.ofNat (idataVa img)) :
-    Sys σ ((loadImg img e).mem 12 windows.stackTop) := by
+theorem sys {bs : List UInt8} (hw : fmt.write img = .ok bs) (e : UInt64) {symTab : String → Option UInt64}
+    (hD : ∀ D, symTab endSym = some D → idataAt D = UInt64.ofNat (idataVa img)) :
+    Sys symTab ((loadImg img e).mem 12 windows.stackTop) := by
   have hL := k32Page_length
   refine ⟨⟨Link.codeAt_of _ _ _ fun k hk => ?_, fun i hi => ?_⟩, fun D hD' => ⟨?_, fun i hi => ?_⟩⟩
   · have hk' : k < 4096 := by rw [hL] at hk; exact Nat.lt_trans hk (by decide)
@@ -354,9 +354,9 @@ stack top and its number of words `N`, where `8 * N` covers the stack size `S`. 
 theorem init_win {k c S : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {obj : Obj}
     {img : Image} {bs : List UInt8} (hs : select k c P mb (plat {}) = .ok A)
     (ho : Asm.assemble asm (startMain A) = .ok obj) (hl : Link.link (linkConfig S) [obj] = .ok img)
-    (hS : P.stackBytes (X64.φ.words k c) ≤ S) (hw : fmt.write img = .ok bs) :
-    ∃ e, startAt (Pe.padImg img) = some e ∧ ∃ σ lo N,
-      InitP (plat {}) k c P A σ lo N ((loadImg img e).init windows) ∧ S ≤ 8 * N := by
+    (hS : P.stackBytes (X64.frameModel.words k c) ≤ S) (hw : fmt.write img = .ok bs) :
+    ∃ e, startAt (Pe.padImg img) = some e ∧ ∃ symTab lo N,
+      InitP (plat {}) k c P A symTab lo N ((loadImg img e).init windows) ∧ S ≤ 8 * N := by
   have hsel := select_okP hs
   obtain ⟨-, hml, -, hfk, hex⟩ := Sel.select_spec hsel
   have hbss : (startMain A).bss = [(Sel.memSym, P.mem), (endSym, endSize)] := Sel.select_bss hsel
@@ -411,9 +411,9 @@ theorem init_win {k c S : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arc
         show ¬ (Perm.r_.w = true ∧ Perm.r_.x = true); decide
     · rw [List.mem_singleton] at hsg; rw [hsg]
       show ¬ (Perm.rx.w = true ∧ Perm.rx.x = true); decide
-  · have h1 := Lin.frameBytes_le (X64.φ.words k c) P P.main
+  · have h1 := Lin.frameBytes_le (X64.frameModel.words k c) P P.main
     rw [X64.frameBytes_eq hfn'] at h1
-    have h2 : P.stackBytes (X64.φ.words k c) = (Lin.needs (X64.φ.words k c) P.funs).getD P.main 0 :=
+    have h2 : P.stackBytes (X64.frameModel.words k c) = (Lin.needs (X64.frameModel.words k c) P.funs).getD P.main 0 :=
       rfl
     have := st.size
     have h3 : (linkConfig S).stackSize = S + k32Stack := rfl
@@ -432,24 +432,24 @@ theorem init_win {k c S : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arc
 
 /-- A frame model that charges every frame at least `K` bytes more raises the stack bound of a
 program with a `main` by at least `K`. -/
-theorem stackBytes_add {φ φ' : FrameModel} {K : Nat} (h : ∀ F, φ.frame F + K ≤ φ'.frame F)
+theorem stackBytes_add {frameModel frameModel' : FrameModel} {K : Nat} (h : ∀ F, frameModel.frame F + K ≤ frameModel'.frame F)
     {P : Lin.Prog} {fn : Lin.Fn} (hm : P.funs[P.main]? = some fn) :
-    P.stackBytes φ + K ≤ P.stackBytes φ' := by
-  have hmono := Sel.needsFrom_mono (φ₁ := φ) (φ₂ := φ') (fun F => by have := h F; omega) P.funs
+    P.stackBytes frameModel + K ≤ P.stackBytes frameModel' := by
+  have hmono := Sel.needsFrom_mono (frameModel₁ := frameModel) (frameModel₂ := frameModel') (fun F => by have := h F; omega) P.funs
     [] [] rfl (fun _ => Nat.le_refl _)
-  have h3 := Sel.callMax_mono (acc₁ := (Lin.needs φ P.funs).take P.main)
-    (acc₂ := (Lin.needs φ' P.funs).take P.main) (fun i => by
+  have h3 := Sel.callMax_mono (acc₁ := (Lin.needs frameModel P.funs).take P.main)
+    (acc₂ := (Lin.needs frameModel' P.funs).take P.main) (fun i => by
       have := hmono i
       simp only [List.getD_eq_getElem?_getD, List.getElem?_take] at this ⊢
       split <;> simp_all [Lin.needs]) fn.code
-  simp only [Lin.Prog.stackBytes, List.getD_eq_getElem?_getD, Lin.needs_get φ P.funs P.main fn hm,
-    Lin.needs_get φ' P.funs P.main fn hm, Option.getD_some, Lin.fnNeed]
+  simp only [Lin.Prog.stackBytes, List.getD_eq_getElem?_getD, Lin.needs_get frameModel P.funs P.main fn hm,
+    Lin.needs_get frameModel' P.funs P.main fn hm, Option.getD_some, Lin.fnNeed]
   have := h fn.frame
   omega
 
 /-- On Windows every frame has the routine's `sysStack` bytes more than in x64's frame words. -/
 theorem stackBytes_win {k c : Nat} {P : Lin.Prog} {fn : Lin.Fn} (hm : P.funs[P.main]? = some fn) :
-    P.stackBytes (X64.φ.words k c) + sysStack ≤ P.stackBytes (φ.words k c) :=
+    P.stackBytes (X64.frameModel.words k c) + sysStack ≤ P.stackBytes (frameModel.words k c) :=
   stackBytes_add (fun _ => Nat.le_refl _) hm
 
 end Win

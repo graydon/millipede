@@ -60,15 +60,15 @@ theorem encodeAll_length : ∀ {is : List Instr} {code : List UInt8},
     rw [List.length_append, bytes_length, encodeAll_length hes, List.length_cons]; omega
 
 section Run
-variable {ω : Oracle}
+variable {oracle : Oracle}
 
 /-- `auipc r, hi; addi r, r, lo` puts `pc + upper hi + lo` into `r`. -/
 theorem run_auipc_addi {r : Reg} (hr : r ≠ 0) (hi : BitVec 20) (lo : BitVec 12) {t : State}
     (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
-    ∃ t', Sel.runIs (A := arch) linux ω [.auipc r hi, .opImm .addi r r lo] t = some t' ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle [.auipc r hi, .opImm .addi r r lo] t = some t' ∧
       t'.mem = t.mem ∧ t'.world = t.world ∧ t'.regs.pc % 4 = 0 ∧
       t'.regs.get r = t.regs.pc + upper hi + sext lo ∧ ∀ q, q ≠ r → t'.regs.get q = t.regs.get q := by
-  have e1 : ∀ n, exec (linux.trap ω) (.auipc r hi) n t =
+  have e1 : ∀ n, exec (linux.trap oracle) (.auipc r hi) n t =
       some (t.goto (t.regs.set r (t.regs.pc + upper hi)) (t.regs.pc + 4)) := fun n => by
     simp only [exec, ha]; rfl
   have ha1 : (t.regs.pc + 4) % 4 = 0 := pc4 ha
@@ -90,7 +90,7 @@ theorem ops_run_sym {ρ : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : Strin
       (∃ hi lo, pre = [.auipc r hi, .opImm .addi r r lo]) ∧
       ∀ (cx : List UInt8) (t : State), Asm.encodeAll isa xs = some cx →
         t.regs.pc = p + UInt64.ofNat cx.length → t.world.halted = false → t.regs.pc % 4 = 0 →
-        ∃ t', Sel.runIs (A := arch) linux ω pre t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+        ∃ t', Sel.runIs (A := arch) linux oracle pre t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
           t'.regs.pc % 4 = 0 ∧ t'.regs.get r = Dd ∧ ∀ q, q ≠ r → t'.regs.get q = t.regs.get q := by
   rw [List.append_assoc] at h
   obtain ⟨is₁, rfl, h₁⟩ := resolveAt_ops_append h
@@ -105,7 +105,7 @@ theorem ops_run_sym {ρ : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : Strin
   · subst e1 e2; exact ⟨_, _, rfl⟩
   subst e1 e2
   rw [encodeAll_length hcx] at hpc
-  obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_auipc_addi (ω := ω) hr (BitVec.ofNat 20 v)
+  obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_auipc_addi (oracle := oracle) hr (BitVec.ofNat 20 v)
     (BitVec.ofNat 12 (((Dd.toNat : Int) - (p + UInt64.ofNat (4 * xs.length) + 4).toNat + 4) % 4096).toNat) hh ha
   exact ⟨t', h1, h2, h3, h4, by rw [h5, hpc]; exact hiLo_reach hv, h6⟩
 
@@ -114,10 +114,10 @@ end Run
 /-! ## The relation at `conv k c` -/
 
 section Match
-variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
+variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch} {symTab : String → Option UInt64} {lo N : Nat}
   {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat}
 
-theorem match_pc4 (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j) : m.regs.pc % 4 = 0 := by
+theorem match_pc4 (hM : Sel.MatchAt (conv k c mb) P AP symTab lo N s m fn f a j) : m.regs.pc % 4 = 0 := by
   have h : m.regs.pc = _ := hM.rip
   rw [h]; exact aligned_add hM.ok.1 (labelOff_4 f s.pc)
 
@@ -126,7 +126,7 @@ theorem wa_off (lo j x : Nat) : Sel.wa lo j + UInt64.ofNat (8 * x) = Sel.wa lo (
 
 /-- A slot of the running frame, read through `sp` in a state with the memory and `sp` of a related
 state. -/
-theorem read_slot (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j) {t : State}
+theorem read_slot (hM : Sel.MatchAt (conv k c mb) P AP symTab lo N s m fn f a j) {t : State}
     (htm : t.mem = m.mem) (hsp : t.regs.get Reg.sp = m.regs.get Reg.sp) {y : Nat}
     (hy : y < fn.frame) (hky : k + c ≤ y) :
     t.mem.readWord (t.regs.get Reg.sp + UInt64.ofNat (8 * (y - c))) 8 = some (s.frame y) := by
@@ -148,8 +148,8 @@ theorem fnOk_iff {k c : Nat} {mb : Sel.Flags} {lvo : Option LiveSets} {far : Boo
   simp [selector, fnOk, and_assoc]
 
 section Operands
-variable {ω : Oracle} {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch}
-  {σ : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : State} {fn : Lin.Fn}
+variable {oracle : Oracle} {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch}
+  {symTab : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : State} {fn : Lin.Fn}
   {f : Asm.Fn arch} {a : UInt64} {j : Nat}
 
 /-- What an operand fetch needs of a state `t` inside the block of a related state `m`. -/
@@ -159,17 +159,17 @@ structure Fetch (m t : State) : Prop where
   halted : t.world.halted = false
   pc : t.regs.pc % 4 = 0
 
-theorem reg_of_keep (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j)
+theorem reg_of_keep (hM : Sel.MatchAt (conv k c mb) P AP symTab lo N s m fn f a j)
     {t : State} {y : Nat} (hy : y < fn.frame) (hyk : y < k + c)
     (h : t.regs.get (loc k y) = m.regs.get (loc k y)) : t.regs.get (loc k y) = s.frame y := by
   rw [h]
   have := hM.locs y hy; simp only [conv_k, conv_c, hyk, ite_true] at this; exact this
 
 /-- Loading a slot that is not a register location, or an immediate. -/
-theorem run_ldIs (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j) (hsm : fn.frame < maxFrame)
+theorem run_ldIs (hM : Sel.MatchAt (conv k c mb) P AP symTab lo N s m fn f a j) (hsm : fn.frame < maxFrame)
     {t : State} (hF : Fetch m t) {r : Reg} (hr : r ≠ 0) {o : Operand}
     (ho : Lin.OpsBelow [o] fn.frame) (hslot : ∀ y, o = .slot y → k + c ≤ y) :
-    ∃ t', Sel.runIs (A := arch) linux ω (ldIs c r o) t = some t' ∧ t'.mem = t.mem ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle (ldIs c r o) t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ t'.regs.pc % 4 = 0 ∧ t'.regs.get r = o.eval s.frame ∧
       ∀ q, q ≠ r → t'.regs.get q = t.regs.get q := by
   cases o with
@@ -180,11 +180,11 @@ theorem run_ldIs (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j) (hsm
       (read_slot hM hF.mem hF.sp hy (hslot y rfl))
 
 /-- `ldTo` loads an operand into `r`, by a copy or nothing for a register location. -/
-theorem run_ldTo (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j)
+theorem run_ldTo (hM : Sel.MatchAt (conv k c mb) P AP symTab lo N s m fn f a j)
     (hsm : fn.frame < maxFrame) {t : State} (hF : Fetch m t) {r : Reg} (hr : r ≠ 0)
     {o : Operand} (ho : Lin.OpsBelow [o] fn.frame)
     (hK : ∀ y, o = .slot y → y < k + c → t.regs.get (loc k y) = m.regs.get (loc k y)) :
-    ∃ t', Sel.runIs (A := arch) linux ω (ldTo k c r o) t = some t' ∧ t'.mem = t.mem ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle (ldTo k c r o) t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ t'.regs.pc % 4 = 0 ∧ t'.regs.get r = o.eval s.frame ∧
       ∀ q, q ≠ r → t'.regs.get q = t.regs.get q := by
   by_cases hreg : ∃ y, o = .slot y ∧ y < k + c
@@ -197,7 +197,7 @@ theorem run_ldTo (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j)
         fun _ _ => rfl⟩
     · have e : ldTo k c r (.slot y) = [mv r (loc k y)] := by simp [ldTo, hyk, he]
       rw [e]
-      obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_mv (ω := ω) (s := loc k y) hr hF.halted hF.pc
+      obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_mv (oracle := oracle) (s := loc k y) hr hF.halted hF.pc
       exact ⟨t', h1, h2, h3, h4, by rw [h5, reg_of_keep hM hy hyk (hK y rfl hyk)]; rfl, h6⟩
   · have e : ldTo k c r o = ldIs c r o := by
       cases o with
@@ -208,11 +208,11 @@ theorem run_ldTo (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j)
       subst hy; exact Nat.le_of_not_lt fun h => hreg ⟨y, rfl, h⟩
 
 /-- `src` puts an operand into some register, with no code for a register location. -/
-theorem run_src (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j)
+theorem run_src (hM : Sel.MatchAt (conv k c mb) P AP symTab lo N s m fn f a j)
     (hsm : fn.frame < maxFrame) {t : State} (hF : Fetch m t) {r : Reg} (hr : r ≠ 0)
     {o : Operand} (ho : Lin.OpsBelow [o] fn.frame)
     (hK : ∀ y, o = .slot y → y < k + c → t.regs.get (loc k y) = m.regs.get (loc k y)) :
-    ∃ t', Sel.runIs (A := arch) linux ω (src k c r o).1 t = some t' ∧ t'.mem = t.mem ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle (src k c r o).1 t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ t'.regs.pc % 4 = 0 ∧ t'.regs.get (src k c r o).2 = o.eval s.frame ∧
       ∀ q, q ≠ r → t'.regs.get q = t.regs.get q := by
   by_cases hreg : ∃ y, o = .slot y ∧ y < k + c
@@ -383,7 +383,7 @@ end Plain
 /-! ## Runs of the access instructions -/
 
 section Access
-variable {ω : Oracle}
+variable {oracle : Oracle}
 
 theorem sext_zero : sext (0 : BitVec 12) = 0 := rfl
 
@@ -396,7 +396,7 @@ theorem load_val (w : Flat.Width) (v : UInt64) : (if unsig w then v else (width 
 theorem run_load (w : Flat.Width) {t : State} {d b : Reg} {imm : BitVec 12} {v : UInt64}
     (hd : d ≠ 0) (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0)
     (hrd : t.mem.readWord (t.regs.get b + sext imm) w.bytes = some v) :
-    ∃ t', Sel.runIs (A := arch) linux ω [.load (width w) (unsig w) d b imm] t = some t' ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle [.load (width w) (unsig w) d b imm] t = some t' ∧
       t'.mem = t.mem ∧ t'.world = t.world ∧ t'.regs.pc % 4 = 0 ∧ t'.regs.get d = v ∧
       ∀ q, q ≠ d → t'.regs.get q = t.regs.get q :=
   ⟨t.goto (t.regs.set d v) (t.regs.pc + 4), runIs_one hh fun n => by
@@ -407,7 +407,7 @@ theorem run_load (w : Flat.Width) {t : State} {d b : Reg} {imm : BitVec 12} {v :
 theorem run_store (w : Flat.Width) {t : State} {r b : Reg} {imm : BitVec 12} {mem' : Memory}
     (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0)
     (hw : t.mem.writeWord (t.regs.get b + sext imm) w.bytes (t.regs.get r) = some mem') :
-    ∃ t', Sel.runIs (A := arch) linux ω [.store (width w) r b imm] t = some t' ∧ t'.mem = mem' ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle [.store (width w) r b imm] t = some t' ∧ t'.mem = mem' ∧
       t'.world = t.world ∧ t'.regs.pc % 4 = 0 ∧ ∀ q, t'.regs.get q = t.regs.get q :=
   ⟨{ t.goto t.regs (t.regs.pc + 4) with mem := mem' }, runIs_one hh fun n => by
       simp only [exec, ha, width_bytes, hw]; rfl,
@@ -542,26 +542,26 @@ theorem selOps_laws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
   ok_match hM := match_pc4 hM
   run_ld hM hok hr ho hm hsp hh ha hK := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
-    obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_ldTo (ω := ‹_›) hM hsm ⟨hm, hsp, hh, ha⟩ hr.1 ho hK
+    obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_ldTo (oracle := ‹_›) hM hsm ⟨hm, hsp, hh, ha⟩ hr.1 ho hK
     exact ⟨t', h1, h2, h3, h6 _ (Ne.symm hr.2.1.1), h4, h5, h6⟩
   run_src hM hok hr ho hm hsp hh ha hK := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
-    obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_src (ω := ‹_›) hM hsm ⟨hm, hsp, hh, ha⟩ hr.1 ho hK
+    obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_src (oracle := ‹_›) hM hsm ⟨hm, hsp, hh, ha⟩ hr.1 ho hK
     exact ⟨t', h1, h2, h3, h6 _ (Ne.symm hr.2.1.1), h4, h5, h6⟩
-  run_bin {ω} op d n m t x y hd hnm hx hy hh ha := by
+  run_bin {oracle} op d n m t x y hd hnm hx hy hh ha := by
     obtain ⟨r', h1, h2, h3⟩ := binR_val op hd.1 hd.2.2 hnm.1 hnm.2 t.regs
-    obtain ⟨t', e, hm, hw, hp, hg⟩ := run_alu (ω := ω) h1 hh ha
+    obtain ⟨t', e, hm, hw, hp, hg⟩ := run_alu (oracle := oracle) h1 hh ha
     exact ⟨t', e, hm, hw, (hg _).trans (h3 _ (Ne.symm hd.2.1.1) (by decide)), hp,
       (hg d).trans (by subst hx hy; exact h2),
       fun z hz hzd _ => (hg _).trans (h3 _ hzd (loc_ne (r := t2) hk hz (by decide)))⟩
   binKill_add := rfl
   kill_bin _ _ _ h := by cases h
-  run_binI {ω} op d n w cs t x hc hd _ hx hh ha := by
+  run_binI {oracle} op d n w cs t x hc hd _ hx hh ha := by
     obtain ⟨r', h1, h2, h3⟩ := binImm_val hd.1 hc t.regs
-    obtain ⟨t', e, hm, hw, hp, hg⟩ := run_alu (ω := ω) h1 hh ha
+    obtain ⟨t', e, hm, hw, hp, hg⟩ := run_alu (oracle := oracle) h1 hh ha
     exact ⟨t', e, hm, hw, (hg _).trans (h3 _ (Ne.symm hd.2.1.1)), hp,
       (hg d).trans (by subst hx; exact h2), fun z _ hzd _ => (hg _).trans (h3 _ hzd)⟩
-  run_st {ω _ _ _ lo _ _ m fn _ _ j t x r _} hM hok _ hkx hx hsp hh ha hw := by
+  run_st {oracle _ _ _ lo _ _ m fn _ _ j t x r _} hM hok _ hkx hx hsp hh ha hw := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have hkx' : k + c ≤ x := by simpa using hkx
     have e : stTo k c x r = [sdw r Reg.sp (x - c)] := by simp [stTo, show ¬ x < k + c by omega]
@@ -569,13 +569,13 @@ theorem selOps_laws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
       have hs : Regs.get t.regs Reg.sp = Sel.wa lo j := hsp.trans hM.sp
       rw [hs, wa_off]
       congr 1; omega
-    obtain ⟨t', h1, h2, h3, -, h5⟩ := run_sdw (ω := ω) (show x - c < 256 by unfold maxFrame at hsm; omega) hh ha
+    obtain ⟨t', h1, h2, h3, -, h5⟩ := run_sdw (oracle := oracle) (show x - c < 256 by unfold maxFrame at hsm; omega) hh ha
       (by rw [ha']; exact hw)
-    exact ⟨t', by show Sel.runIs linux ω (stTo k c x r) t = _; rw [e]; exact h1, h2, h3, h5 Reg.sp,
+    exact ⟨t', by show Sel.runIs linux oracle (stTo k c x r) t = _; rw [e]; exact h1, h2, h3, h5 Reg.sp,
       fun z _ => h5 _⟩
-  run_stReg {ω t x r} hx _ hh ha := by
+  run_stReg {oracle t x r} hx _ hh ha := by
     have hx' : x < k + c := hx
-    show ∃ t', Sel.runIs linux ω (stTo k c x r) t = some t' ∧ _
+    show ∃ t', Sel.runIs linux oracle (stTo k c x r) t = some t' ∧ _
     by_cases he : loc k x = r
     · have e : stTo k c x r = [] := by subst he; simp [stTo, hx']
       rw [e]
@@ -583,11 +583,11 @@ theorem selOps_laws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
         fun _ _ => rfl⟩
     · have e : stTo k c x r = [mv (loc k x) r] := by simp [stTo, hx', beq_false_of_ne he]
       rw [e]
-      obtain ⟨t', h1, h2, h3, -, h5, h6⟩ := run_mv (ω := ω) (s := r) (loc_ne0 hk hx') hh ha
+      obtain ⟨t', h1, h2, h3, -, h5, h6⟩ := run_mv (oracle := oracle) (s := r) (loc_ne0 hk hx') hh ha
       exact ⟨t', h1, h2, h3, h6 _ (Ne.symm (loc_nesp hk hx')), h5, h6⟩
   bin_add := rfl
-  run_sym {ω ρ p Dd ds r xs ys is} hr hD h := by
-    obtain ⟨pre, h1, h2, ⟨hi, lo, rfl⟩, h4⟩ := ops_run_sym (ω := ω) hr.1 hD h
+  run_sym {oracle ρ p Dd ds r xs ys is} hr hD h := by
+    obtain ⟨pre, h1, h2, ⟨hi, lo, rfl⟩, h4⟩ := ops_run_sym (oracle := oracle) hr.1 hD h
     refine ⟨_, h1, h2, straightC_all (by
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
       exact ⟨(plain_auipc ..).2 hr.2.1, (plain_opImm ..).2 hr.2.1⟩), fun cx t hcx hpc hh ha => ?_⟩
@@ -608,8 +608,8 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
   sel_store := sel_store k c
   cnt_load := cnt_load k c
   cnt_store := cnt_store k c
-  run_memX {ω P AP σ lo N s m fn f a j o off Dm L is code} hM hok ho hDm hr hen := by
-    have hB : (conv k c mb).base σ = Dm := by simp [Sel.Conv.base_of hDm, conv]
+  run_memX {oracle P AP symTab lo N s m fn f a j o off Dm L is code} hM hok ho hDm hr hen := by
+    have hB : (conv k c mb).base symTab = Dm := by simp [Sel.Conv.base_of hDm, conv]
     rw [hB, UInt64.add_comm Dm, UInt64.sub_add_cancel]
     obtain ⟨b, jb, ab⟩ := mb
     have hO := selOps_laws (lvo := lvo) (far := far) (mb := ⟨b, jb, ab⟩) (Ps := Ps) hk
@@ -624,12 +624,12 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
       show t.regs.get t0 + sext 0 = _
       rw [sext_zero, UInt64.add_zero]; exact h9
     | true =>
-      have hr' : Asm.resolveAt arch (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
+      have hr' : Asm.resolveAt arch (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc))
           (ops (memIx k c o off).1 ++ ops L) = some is := hr
       obtain ⟨is', rfl, h2⟩ := resolveAt_ops_append hr'
       obtain rfl := resolveAt_ops_inv h2
       obtain ⟨e1, e2⟩ := memIx_eq k c true o off
-      obtain ⟨t, h1, h2, h3, h4, h5, h6, h7, h8⟩ := hO.run_ix (ω := ω) hM hok ho (ixOff off)
+      obtain ⟨t, h1, h2, h3, h4, h5, h6, h7, h8⟩ := hO.run_ix (oracle := oracle) hM hok ho (ixOff off)
       refine ⟨_, t, rfl, by show _ = (ops (memIx k c o off).1).length; exact (List.length_map ..).symm,
         ?_, ?_, h3, h4, h5, h6, ?_, h8⟩
       · rw [e1]; exact h2
@@ -653,25 +653,25 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
     simp only [selOps, stImm] at hc; split at hc
     · cases hc; exact Nat.one_pos
     · cases hc
-  run_ldW {ω} w x o off t Dm M h ad hR hDM hb hv hh ha := by
-    obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_load (ω := ω) w
+  run_ldW {oracle} w x o off t Dm M h ad hR hDM hb hv hh ha := by
+    obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_load (oracle := oracle) w
       (dst_ne hk x (q := 0) (by decide) (by decide)) hh ha
       (by rw [show t.regs.get (memB k c mb o off) + sext (memD k c mb o off) = Dm + ad from hv]
           exact Sel.readWord_data hR (by omega) w ad hb)
     exact ⟨t', h1, h2, h3, h6 _ (Ne.symm (dst_ne hk x (q := Reg.sp) (by decide) (by decide))), h4, h5,
       fun z _ hz => h6 _ hz⟩
-  run_stW {ω} w o off b t Dm M h ad v hR hDM hb hv hv' hh ha := by
+  run_stW {oracle} w o off b t Dm M h ad v hR hDM hb hv hv' hh ha := by
     obtain ⟨mem', hwr, hR', hF, hout⟩ := Sel.writeWord_data hR (by omega) w ad v hb
-    obtain ⟨t', h1, h2, h3, -, h5⟩ := run_store (ω := ω) (r := (src k c t1 b).2) w hh ha
+    obtain ⟨t', h1, h2, h3, -, h5⟩ := run_store (oracle := oracle) (r := (src k c t1 b).2) w hh ha
       (by rw [show t.regs.get (memB k c mb o off) + sext (memD k c mb o off) = Dm + ad from hv,
             show t.regs.get (src k c t1 b).2 = v from hv']
           exact hwr)
     exact ⟨t', h1, h2 ▸ hR', h2 ▸ hF, h2 ▸ hout, h3, h5 Reg.sp, fun z _ => h5 _⟩
-  run_stI {ω} w v o off cs t Dm M h ad hc hR hDM hb hv hh ha := by
+  run_stI {oracle} w v o off cs t Dm M h ad hc hR hDM hb hv hh ha := by
     simp only [selOps, stImm] at hc; split at hc
     · rename_i hv0; cases hc; subst hv0
       obtain ⟨mem', hwr, hR', hF, hout⟩ := Sel.writeWord_data hR (by omega) w ad 0 hb
-      obtain ⟨t', h1, h2, h3, -, h5⟩ := run_store (ω := ω) (r := 0) w hh ha
+      obtain ⟨t', h1, h2, h3, -, h5⟩ := run_store (oracle := oracle) (r := 0) w hh ha
         (by rw [show t.regs.get (memB k c mb o off) + sext (memD k c mb o off) = Dm + ad from hv]
             exact hwr)
       exact ⟨t', h1, h2 ▸ hR', h2 ▸ hF, h2 ▸ hout, h3, h5 Reg.sp, fun z _ => h5 _⟩

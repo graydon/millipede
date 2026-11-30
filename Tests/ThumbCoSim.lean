@@ -195,7 +195,7 @@ def execBug (bug : Nat) (trap : State → Option State) (i : Instr) (n : Nat) (s
   | 3, .b .. | 3, .bl .. | 3, .bcond .. => (exec trap i n s).map back
   | _, i => exec trap i n s
 
-def run (bug : Nat) (ω : Oracle) : Nat → State → Option (Nat × List UInt8)
+def run (bug : Nat) (oracle : Oracle) : Nat → State → Option (Nat × List UInt8)
   | 0, _ => none
   | fuel + 1, s =>
     if s.world.halted then
@@ -204,7 +204,7 @@ def run (bug : Nat) (ω : Oracle) : Nat → State → Option (Nat × List UInt8)
       some (code.toNat % 256, out)
     else
       match decodeBug bug (s.mem.fetch s.regs.pc.toUInt64 4) with
-      | some (i, n) => (execBug bug (linux.trap ω) i n s).bind (run bug ω fuel)
+      | some (i, n) => (execBug bug (linux.trap oracle) i n s).bind (run bug oracle fuel)
       | none => none
 
 def expected (bug : Nat) (c : Case) : Except String String := do

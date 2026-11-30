@@ -76,7 +76,7 @@ open Millipede Millipede.Flat Millipede.Lin Millipede.RegAlloc Millipede.Tests.L
 
 /-- The events and clock after `fuel` Lin steps. -/
 def runLin (P : Lin.Prog) (fuel : Nat) : Option (List Event × Nat) :=
-  ((Lin.sem κ2 0 P).run ωc P.init fuel).map fun s => (s.world.events, s.clock)
+  ((Lin.sem costModel2 0 P).run ωc P.init fuel).map fun s => (s.world.events, s.clock)
 
 def progs : List Lin.Prog :=
   [linearize (lowerProg callProg) callProg.memBytes, linearize (lowerProg counter) counter.memBytes,
@@ -100,7 +100,7 @@ def accepted (k : Nat) (P : Lin.Prog) : Bool :=
 #guard progs.all (accepted 0)
 
 -- The allocation changes something, since some program's stack bound shrinks.
-#guard progs.any fun P => (allocT { k := 0 } P).stackBytes φ8 < P.stackBytes φ8
+#guard progs.any fun P => (allocT { k := 0 } P).stackBytes frameModel8 < P.stackBytes frameModel8
 
 /-! ## Seeded allocator bugs -/
 
@@ -170,10 +170,10 @@ def scrStep (P : Lin.Prog) (lvo : Option LiveSets) (s : Lin.State) : Option Lin.
   match s.stack, (P.funs[s.fn]?).bind (·.code[s.pc]?), (P.funs[s.fn]?).map (·.frame) with
   | _, some (.call g args d), some F =>
     let keep := Live.keepCall lvo s.fn s.pc F d (retLen P g) args
-    (Lin.step κ2 0 P ωc s).map fun t => match t.stack with
+    (Lin.step costModel2 0 P ωc s).map fun t => match t.stack with
       | a :: st => { t with stack := { a with frame := scramble keep a.frame } :: st }
       | [] => t
-  | _, _, _ => Lin.step κ2 0 P ωc s
+  | _, _, _ => Lin.step costModel2 0 P ωc s
 
 def runScr (P : Lin.Prog) (lvo : Option LiveSets) : Nat → Lin.State → Option Lin.State
   | 0, s => some s
@@ -228,7 +228,7 @@ def clsBug : Alloc.Classes := { cls with kill := fun _ => ([], []) }
 /-- One Lin step that scrambles, in the frame it reaches, the locations the instruction before
 that position destroys and does not define, after a fall-through or a return. -/
 def kilStep (P : Lin.Prog) (s : Lin.State) : Option Lin.State :=
-  (Lin.step κ2 0 P ωc s).map fun t =>
+  (Lin.step costModel2 0 P ωc s).map fun t =>
     let back := (t.fn == s.fn && t.pc == s.pc + 1) || t.stack.length + 1 == s.stack.length
     match back, t.pc, (P.funs[t.fn]?).bind (·.code[t.pc - 1]?) with
     | true, _ + 1, some ins =>
@@ -263,7 +263,7 @@ def clobAccepted (cl : Alloc.Classes) (P : Lin.Prog) : Bool :=
 -- The allocations with caller-saved classes pass the frame check in words, and their frames in
 -- words are no larger than the source's.
 #guard progs.all fun P => let (P', _, _) := Alloc.allocate cls P; frameOk cls.k cls.c P P'
-#guard progs.all fun P => (allocT cls P).stackBytes (φ8.words cls.k cls.c) ≤ P.stackBytes φ8
+#guard progs.all fun P => (allocT cls P).stackBytes (frameModel8.words cls.k cls.c) ≤ P.stackBytes frameModel8
 /-- A program whose functions all have frames of `F` locations. -/
 def frames (F : Nat) : Lin.Prog := mutFns progs[0]! fun fn => { fn with frame := F }
 
@@ -351,7 +351,7 @@ def saveSetBug (P : Lin.Prog) (k : Nat) (fn : Lin.Fn) : List Nat :=
 returns to or stays in, every location below `k` outside that function's save set `ss`. -/
 def keepsUnsaved (P : Lin.Prog) (k : Nat) (ss : Lin.Fn → List Nat) : Nat → Lin.State → Bool
   | 0, _ => true
-  | n + 1, s => match Lin.step κ2 0 P ωc s with
+  | n + 1, s => match Lin.step costModel2 0 P ωc s with
     | none => true
     | some t =>
       let before : Option Frame :=
@@ -390,11 +390,11 @@ def argStep (P : Lin.Prog) (k A : Nat) (chk : Bool) (s : Lin.State) : Option Lin
   | some (.call g _ d) =>
     let keep := Live.keepLive (Live.of P) s.fn s.pc d (retLen P g)
     let inArgs := fun x => decide (k ≤ x ∧ x < k + A) || (chk && !entryAt P k A g)
-    (Lin.step κ2 0 P ωc s).map fun t => match t.stack with
+    (Lin.step costModel2 0 P ωc s).map fun t => match t.stack with
       | a :: st => { t with frame := scramble inArgs t.frame,
                             stack := { a with frame := scramble keep a.frame } :: st }
       | [] => t
-  | _ => Lin.step κ2 0 P ωc s
+  | _ => Lin.step costModel2 0 P ωc s
 
 def runArg (P : Lin.Prog) (k A : Nat) (chk : Bool) : Nat → Lin.State → Option Lin.State
   | 0, s => some s

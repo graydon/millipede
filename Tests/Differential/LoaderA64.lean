@@ -77,7 +77,7 @@ def loaderA64 (dir : String) (seed : String) : IO UInt32 := do
       let cfg := Compile.linkConfigA64 P
       let lo := Link.limit cfg
       let N := Sel.stackWords cfg
-      let σ := Link.resolve (Link.layout cfg [obj]) [obj] 0
+      let symTab := Link.resolve (Link.layout cfg [obj]) [obj] 0
       let F := A64.fw ((P.funs[P.main]?).map Lin.Fn.frame |>.getD 0)
       let sp := s.regs.x 31
       IO.println s!"pc {s.regs.pc.toNat}"
@@ -87,7 +87,7 @@ def loaderA64 (dir : String) (seed : String) : IO UInt32 := do
       IO.println s!"frame {F}"
       IO.println s!"framezero {b01 ((List.range F).all fun k =>
         decodeLE (Sel.bytesFrom s.mem (sp - UInt64.ofNat (8 * (k + 1))) 8) == 0)}"
-      match σ Sel.memSym with
+      match symTab Sel.memSym with
       | none => IO.eprintln "loader-a64: no mp_mem"; return 1
       | some D =>
         IO.println s!"mem {D.toNat}"

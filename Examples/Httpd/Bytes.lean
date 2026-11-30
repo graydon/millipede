@@ -409,20 +409,20 @@ slice it is given, so the static cost of a call of `scan` is that of a search of
 whatever the bounds `lo` and `hi`. `scan.costWithin` bounds the steps of a run of `scan` by the
 static cost of the same term with its loop's count `hi - lo + 2`, for every cost model, and
 `scan.costFirst` by the count `r - lo + 2`, where `r` is the index the search returns, which is
-`scan`'s cost contract. `scanAt κ m` is the static cost of a search whose loop runs `m` times, and
-`scanOv κ m` is the cost summary that charges each search `scanAt κ m`, so a caller's bound charges
-its searches without reading `scan`'s term. Under `X64.κ` a search whose loop runs `m` times
+`scan`'s cost contract. `scanAt costModel m` is the static cost of a search whose loop runs `m` times, and
+`scanOv costModel m` is the cost summary that charges each search `scanAt costModel m`, so a caller's bound charges
+its searches without reading `scan`'s term. Under `X64.costModel` a search whose loop runs `m` times
 costs 211 steps and 1572 for each run, and a comparison of `M` bytes costs 165 steps and 1435 for
 each byte, which the server's cost proofs cite as numbers.
 -/
 
 /-- `scan` searches at most the bytes from `lo` to `hi`: a run takes at most the steps that the
 static cost charges the same term with its loop's count `hi - lo + 2`, for every cost model. -/
-theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
+theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) (oracle : Oracle)
     (want : Bool) (k : Cls) (hi lo : UInt64) (rest : Env [Ty.usize, (⟨UInt8⟩ : Ty).view N]) (w : World)
     (h : lo.toNat ≤ hi.toNat) :
-    ((scan.exp N hN).exec ω .nil κ .nil .copy (.cons want (.cons k (.cons hi (.cons lo rest)))) w).steps ≤
-      ((scan.exp N hN).withCount (hi.toNat - lo.toNat + 2)).cost κ .nil .copy := by
+    ((scan.exp N hN).exec oracle .nil costModel .nil .copy (.cons want (.cons k (.cons hi (.cons lo rest)))) w).steps ≤
+      ((scan.exp N hN).withCount (hi.toNat - lo.toNat + 2)).cost costModel .nil .copy := by
   delta scan.exp
   simp only [Exp.withCount]
   refine Exp.let_steps_le_cost _ _ _ _ _ _ _ _ ?_
@@ -452,13 +452,13 @@ theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracl
 /-- `scan` stops at its result: a run takes at most the steps that the static cost charges the same
 term with its loop's count `r - lo + 2`, where `r` is the first index from `lo` whose byte is in
 the class, or `hi`. -/
-theorem scan.costFirst (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
+theorem scan.costFirst (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) (oracle : Oracle)
     (want : Bool) (k : Cls) (hi lo sl : UInt64) (s : Slots UInt8 N) (w : World)
     (h : lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ sl.toNat) :
-    ((scan.exp N hN).exec ω .nil κ .nil .copy
+    ((scan.exp N hN).exec oracle .nil costModel .nil .copy
         (.cons want (.cons k (.cons hi (.cons lo (.cons sl (.cons s .nil)))))) w).steps ≤
       ((scan.exp N hN).withCount (firstFrom ((Format.Slots.bytes s sl.toNat).take hi.toNat)
-        lo.toNat (fun c => inCls k c == want) - lo.toNat + 2)).cost κ .nil .copy := by
+        lo.toNat (fun c => inCls k c == want) - lo.toNat + 2)).cost costModel .nil .copy := by
   delta scan.exp
   simp only [Exp.withCount]
   refine Exp.let_steps_le_cost _ _ _ _ _ _ _ _ ?_
@@ -507,46 +507,46 @@ theorem scan.costFirst (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle
     · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote]
 
 /-- `scan`'s cost contract: a run searches the bytes from `lo` up to its result. -/
-mp cost scan ≤ ((scan.exp N hN).withCount (result.1.toNat - lo.toNat + 2)).cost κ .nil .copy := by
-  intro N hN κ ω w s sl lo hi k want h
+mp cost scan ≤ ((scan.exp N hN).withCount (result.1.toNat - lo.toNat + 2)).cost costModel .nil .copy := by
+  intro N hN costModel oracle w s sl lo hi k want h
   have hp := scan.post N hN s sl lo hi k want (by simpa [scan.req] using h)
   simp only [scan.exp_denote]
   rw [← hp.2.2]
-  exact scan.costFirst N hN κ ω want k hi lo sl s w (by simp [scan.req] at h; omega)
+  exact scan.costFirst N hN costModel oracle want k hi lo sl s w (by simp [scan.req] at h; omega)
 
 /-- The static cost of a search whose loop runs `m` times, which does not depend on the
 capacity of the slice. -/
-def scanAt (κ : CostModel) (m : Nat) : Nat := ((scan.exp 0 (by decide)).withCount m).cost κ .nil .copy
+def scanAt (costModel : CostModel) (m : Nat) : Nat := ((scan.exp 0 (by decide)).withCount m).cost costModel .nil .copy
 
-theorem scanAt_eq (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (m : Nat) :
-    ((scan.exp N hN).withCount m).cost κ .nil .copy = scanAt κ m := (rfl)
+theorem scanAt_eq (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) (m : Nat) :
+    ((scan.exp N hN).withCount m).cost costModel .nil .copy = scanAt costModel m := (rfl)
 
-theorem scanAt_mono (κ : CostModel) {a b : Nat} (h : a ≤ b) : scanAt κ a ≤ scanAt κ b :=
-  Exp.withCount_cost_mono κ h .copy _
+theorem scanAt_mono (costModel : CostModel) {a b : Nat} (h : a ≤ b) : scanAt costModel a ≤ scanAt costModel b :=
+  Exp.withCount_cost_mono costModel h .copy _
 
 /-- A search charged as one whose loop runs `m` times. -/
-abbrev scanOv (κ : CostModel) (m : Nat) : CostSummary := ovAt "Httpd.scan" (scanAt κ m)
+abbrev scanOv (costModel : CostModel) (m : Nat) : CostSummary := ovAt "Httpd.scan" (scanAt costModel m)
 
 /-- The steps of a search from `lo` to `hi` are at most those of one whose loop runs
 `hi - lo + 2` times. -/
-theorem scan_steps_le (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle) (hb : Hb)
+theorem scan_steps_le (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) (oracle : Oracle) (hb : Hb)
     (want : Bool) (k : Cls) (hi lo sl : UInt64) (s : Slots UInt8 N) (w : World) {m : Nat}
     (h : lo.toNat ≤ hi.toNat) (hm : hi.toNat - lo.toNat + 2 ≤ m) (hhb : hb = .copy) :
-    ((scan.exp N hN).exec ω .nil κ .nil hb
+    ((scan.exp N hN).exec oracle .nil costModel .nil hb
         (.cons want (.cons k (.cons hi (.cons lo (.cons sl (.cons s .nil)))))) w).steps ≤
-      scanAt κ m := by
+      scanAt costModel m := by
   subst hhb
-  exact Nat.le_trans (scan.costWithin N hN κ ω want k hi lo _ w h)
-    (by rw [scanAt_eq]; exact scanAt_mono κ hm)
+  exact Nat.le_trans (scan.costWithin N hN costModel oracle want k hi lo _ w h)
+    (by rw [scanAt_eq]; exact scanAt_mono costModel hm)
 
 /-- The cost of a search grows by the same amount with each byte. -/
-theorem scanAt_lin' (κ : CostModel) (m : Nat) : scanAt κ m + m * scanAt κ 0 = scanAt κ 0 + m * scanAt κ 1 := by
+theorem scanAt_lin' (costModel : CostModel) (m : Nat) : scanAt costModel m + m * scanAt costModel 0 = scanAt costModel 0 + m * scanAt costModel 1 := by
   delta scanAt scan.exp
   simp only [Exp.withCount, Exp.cost, Nat.zero_mul, Nat.one_mul, Nat.add_zero, Nat.mul_add]
   omega
-theorem scanAt_lin (κ : CostModel) (m : Nat) : scanAt κ m = scanAt κ 0 + m * (scanAt κ 1 - scanAt κ 0) := by
-  have := scanAt_lin' κ m
-  have := scanAt_mono κ (Nat.zero_le 1)
+theorem scanAt_lin (costModel : CostModel) (m : Nat) : scanAt costModel m = scanAt costModel 0 + m * (scanAt costModel 1 - scanAt costModel 0) := by
+  have := scanAt_lin' costModel m
+  have := scanAt_mono costModel (Nat.zero_le 1)
   rw [Nat.mul_sub]
   have := Nat.mul_le_mul_left m this
   omega
@@ -556,44 +556,44 @@ theorem eqAt_mentions (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) :
     (eqAt.exp N hN M hM).mentions siteBase "Httpd.scan" = false := (rfl)
 
 /-- `eqAt` costs its static cost whatever a search is charged. -/
-@[simp] theorem eqAt_costSum (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (κ : CostModel)
+@[simp] theorem eqAt_costSum (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (costModel : CostModel)
     (c : Nat) (hb : Hb) :
-    (eqAt.exp N hN M hM).costSum κ .nil (ovAt "Httpd.scan" c) hb = (eqAt.exp N hN M hM).cost κ .nil hb :=
+    (eqAt.exp N hN M hM).costSum costModel .nil (ovAt "Httpd.scan" c) hb = (eqAt.exp N hN M hM).cost costModel .nil hb :=
   Exp.costSum_at_of_mentions _ _ _ _ _ _ (eqAt_mentions N hN M hM)
 
 
 /-- The static cost of a search is that of one whose loop runs once for each byte of the slice. -/
-theorem scan_cost (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) :
-    (scan.exp N hN).cost κ .nil .copy = scanAt κ N := (rfl)
+theorem scan_cost (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) :
+    (scan.exp N hN).cost costModel .nil .copy = scanAt costModel N := (rfl)
 
-/-- Under `X64.κ` a search whose loop runs `m` times costs 211 steps and 1572 for each run. -/
-theorem scanAt_x64 (m : Nat) : scanAt X64.κ m = 211 + 1572 * m := by
-  have h0 : scanAt X64.κ 0 = 211 := by decide
-  have h1 : scanAt X64.κ 1 = 1783 := by decide
+/-- Under `X64.costModel` a search whose loop runs `m` times costs 211 steps and 1572 for each run. -/
+theorem scanAt_x64 (m : Nat) : scanAt X64.costModel m = 211 + 1572 * m := by
+  have h0 : scanAt X64.costModel 0 = 211 := by decide
+  have h1 : scanAt X64.costModel 1 = 1783 := by decide
   rw [scanAt_lin, h0, h1, Nat.mul_comm]
 
 /-- The static cost of a comparison whose loop runs `m` times, which does not depend on the
 capacities of the two slices. -/
-def eqAtAt (κ : CostModel) (m : Nat) : Nat :=
-  ((eqAt.exp 0 (by decide) 0 (by decide)).withCount m).cost κ .nil .copy
+def eqAtAt (costModel : CostModel) (m : Nat) : Nat :=
+  ((eqAt.exp 0 (by decide) 0 (by decide)).withCount m).cost costModel .nil .copy
 
 /-- The static cost of a comparison of `M` bytes is that of one whose loop runs `M` times. -/
-theorem eqAtAt_eq (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (κ : CostModel) :
-    (eqAt.exp N hN M hM).cost κ .nil .copy = eqAtAt κ M := (rfl)
+theorem eqAtAt_eq (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (costModel : CostModel) :
+    (eqAt.exp N hN M hM).cost costModel .nil .copy = eqAtAt costModel M := (rfl)
 
 /-- The cost of a comparison grows by the same amount with each byte. -/
-theorem eqAtAt_lin (κ : CostModel) (m : Nat) : eqAtAt κ m + m * eqAtAt κ 0 = eqAtAt κ 0 + m * eqAtAt κ 1 := by
+theorem eqAtAt_lin (costModel : CostModel) (m : Nat) : eqAtAt costModel m + m * eqAtAt costModel 0 = eqAtAt costModel 0 + m * eqAtAt costModel 1 := by
   delta eqAtAt eqAt.exp
   simp only [Exp.withCount, Exp.cost, Nat.zero_mul, Nat.one_mul, Nat.add_zero, Nat.mul_add]
   omega
 
-/-- Under `X64.κ` a comparison of `M` bytes has the static cost of 165 steps and 1435 for each
+/-- Under `X64.costModel` a comparison of `M` bytes has the static cost of 165 steps and 1435 for each
 byte. -/
 theorem eqAt_cost_x64 (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) :
-    (eqAt.exp N hN M hM).cost X64.κ .nil .copy = 165 + 1435 * M := by
-  have h0 : eqAtAt X64.κ 0 = 165 := by decide
-  have h1 : eqAtAt X64.κ 1 = 1600 := by decide
-  have := eqAtAt_lin X64.κ M
+    (eqAt.exp N hN M hM).cost X64.costModel .nil .copy = 165 + 1435 * M := by
+  have h0 : eqAtAt X64.costModel 0 = 165 := by decide
+  have h1 : eqAtAt X64.costModel 1 = 1600 := by decide
+  have := eqAtAt_lin X64.costModel M
   rw [h0, h1] at this
   rw [eqAtAt_eq]
   omega

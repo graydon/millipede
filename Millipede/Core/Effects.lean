@@ -27,10 +27,10 @@ trace of a program.
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
 /-- The extern symbols that `e` calls, callees included, with repeats. -/
-def Exp.syms : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List String
+def Exp.syms : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → List String
   | _, _, .atom _ => []
   | _, _, .let_ e₁ e₂ => e₁.syms ++ e₂.syms
   | _, _, .ite _ e₁ e₂ => e₁.syms ++ e₂.syms
@@ -57,14 +57,14 @@ def Exp.syms : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List String
 
 /-- A function environment whose members append no events, so a call that names a member adds
 no extern symbol. -/
-def FEnv.Silent : {Δ : List FSig} → FEnv Δ → Prop
+def FEnv.Silent : {fnSigs : List FSig} → FEnv fnSigs → Prop
   | _, .nil => True
   | _, .cons f S => (∀ env w, (f env w).2.events = w.events) ∧ S.Silent
 
 @[simp] theorem FEnv.silent_nil : FEnv.nil.Silent := trivial
 
-theorem FEnv.Silent.get {s : FSig} : {Δ : List FSig} → {S : FEnv Δ} → S.Silent →
-    (m : FMem s Δ) → ∀ env w, (S.get m env w).2.events = w.events
+theorem FEnv.Silent.get {s : FSig} : {fnSigs : List FSig} → {S : FEnv fnSigs} → S.Silent →
+    (m : FMem s fnSigs) → ∀ env w, (S.get m env w).2.events = w.events
   | _, .cons _ _, h, .here, env, w => h.1 env w
   | _, .cons _ _, h, .there m, env, w => FEnv.Silent.get h.2 m env w
 
@@ -87,8 +87,8 @@ theorem World.Adds.mono {P Q : String → Prop} {w w' : World} (h : World.Adds P
   exact ⟨n, e, fun ev hm => hPQ _ (p ev hm)⟩
 
 /-- An extern call appends at most its own event. -/
-theorem World.call_adds (ω : Oracle) (c : Call) (nr : Bool) (w : World) :
-    World.Adds (· = c.sym) w (w.call ω c nr).2 := by
+theorem World.call_adds (oracle : Oracle) (c : Call) (nr : Bool) (w : World) :
+    World.Adds (· = c.sym) w (w.call oracle c nr).2 := by
   unfold World.call
   split
   · exact World.Adds.refl _ _
@@ -110,8 +110,8 @@ theorem loopDenote_adds {σ : Type} {P : String → Prop} (cond : UInt64 → σ 
     · exact (hc _ _ _).trans ((hb _ _ _).trans (ih _ _ _))
 
 /-- A run of `e` appends only events whose symbol is in `e.syms`, for every oracle. -/
-theorem Exp.denote_syms (ω : Oracle) (hS : S.Silent) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
-    ∀ (env : Env Γ) (w : World), World.Adds (· ∈ e.syms) w (e.denote ω S env w).2 := by
+theorem Exp.denote_syms (oracle : Oracle) (hS : S.Silent) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ (env : Env varTypes) (w : World), World.Adds (· ∈ e.syms) w (e.denote oracle S env w).2 := by
   have l {P Q : String → Prop} {w w' : World} (h : World.Adds P w w') (hPQ : ∀ s, P s → Q s) :=
     h.mono hPQ
   induction e <;> intro env w
@@ -164,35 +164,35 @@ theorem Exp.denote_syms (ω : Oracle) (hS : S.Silent) {Γ : List Ty} {t : Ty} (e
 
 /-- No run of `e`, under any oracle, from any world and environment, appends an event whose
 symbol is in `S`. -/
-def Exp.NoCalls {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (S : FEnv Δ) (ns : List String) : Prop :=
-  ∀ (ω : Oracle) (env : Env Γ) (w : World), World.Adds (· ∉ ns) w (e.denote ω S env w).2
+def Exp.NoCalls {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (S : FEnv fnSigs) (ns : List String) : Prop :=
+  ∀ (oracle : Oracle) (env : Env varTypes) (w : World), World.Adds (· ∉ ns) w (e.denote oracle S env w).2
 
 /-- `e.NoCalls S ns` when no symbol of `e` is in `ns`, which the kernel decides. -/
-theorem Exp.noCalls_of_syms (hS : S.Silent) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (ns : List String)
+theorem Exp.noCalls_of_syms (hS : S.Silent) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (ns : List String)
     (h : (e.syms.all fun s => !ns.contains s) = true) : e.NoCalls S ns := by
-  intro ω env w
-  refine (e.denote_syms ω hS env w).mono fun s hs => ?_
+  intro oracle env w
+  refine (e.denote_syms oracle hS env w).mono fun s hs => ?_
   have := List.all_eq_true.mp h s hs
   simpa using this
 
 /-- No trace of `p`, under any oracle and after any number of steps, has an event whose symbol
 is in `S`. -/
 def Program.NoCalls (p : Program) (S : List String) : Prop :=
-  ∀ (ω : Oracle) (n : Nat), ∀ ev ∈ p.events ω n, ev.sym ∉ S
+  ∀ (oracle : Oracle) (n : Nat), ∀ ev ∈ p.events oracle n, ev.sym ∉ S
 
 /-- A program calls no symbol of `S` when neither `init` nor `step` does. -/
 theorem Program.noCalls_of (p : Program) (S : List String) (hi : p.init.NoCalls .nil S)
     (hs : p.step.NoCalls .nil S) : p.NoCalls S := by
-  intro ω n
+  intro oracle n
   induction n with
   | zero =>
-    obtain ⟨new, he, hn⟩ := hi ω .nil World.init
+    obtain ⟨new, he, hn⟩ := hi oracle .nil World.init
     intro ev hm
     simp only [Program.events, Program.run] at hm
     rw [he] at hm
     exact hn ev (by simpa [World.init] using hm)
   | succ n ih =>
-    obtain ⟨new, he, hn⟩ := hs ω (.cons (p.run ω n).1 .nil) (p.run ω n).2
+    obtain ⟨new, he, hn⟩ := hs oracle (.cons (p.run oracle n).1 .nil) (p.run oracle n).2
     intro ev hm
     simp only [Program.events, Program.run] at hm ih
     rw [he, List.mem_append] at hm
@@ -202,7 +202,7 @@ theorem Program.noCalls_of (p : Program) (S : List String) (hi : p.init.NoCalls 
 
 /-- `true` if no extern call occurs in `e`, including inside the bodies of called functions. A call by name is
 not pure, because its callee's body is not part of `e`. -/
-def Exp.isPure : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
+def Exp.isPure : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
   | _, _, .atom _ => true
   | _, _, .let_ e₁ e₂ => e₁.isPure && e₂.isPure
   | _, _, .ite _ e₁ e₂ => e₁.isPure && e₂.isPure

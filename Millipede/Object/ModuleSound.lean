@@ -46,7 +46,7 @@ each private copy to the function it copies and covers only functions that exist
 theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {t : Target} {b : ByteArray}
     (h : compileModular o modOf top extras p t = .ok b) :
-    ∃ T srcs Q ρ cov outs bs fp q, Tgt.of? t o = some T ∧ q.Sim t.κ t.φ p ∧
+    ∃ T srcs Q ρ cov outs bs fp q, Tgt.of? t o = some T ∧ q.Sim t.costModel t.frameModel p ∧
       Compile.checks q = true ∧ Flat.lower q = .ok fp ∧
       Lin.Renum Q (Lin.linearize fp q.memBytes) ρ cov ∧ (∀ j, cov j = true → j < Q.funs.length) ∧
       Q.Wf ∧ srcs.getLast?.any (·.top.isSome) = true ∧ Mod.compileAll T o srcs = .ok outs ∧
@@ -89,21 +89,21 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
 
 /-- The conclusion of `compile_sound` for program `p`, target `t` and bytes `bs`. -/
 def SoundFor (t : Target) (p : Program) (bs : List UInt8) : Prop :=
-  ∃ s₀, t.fmt.load bs = some s₀ ∧ ∀ ω : Oracle,
-    let m := Machine.run t s₀ ω
-    m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧ m.StackWithin (p.stackBytes t.φ) ∧
-      m.StepsWithin (p.events ω) (fun k => p.stepCost k ω t.κ)
+  ∃ s₀, t.fmt.load bs = some s₀ ∧ ∀ oracle : Oracle,
+    let m := Machine.run t s₀ oracle
+    m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackBytes t.frameModel) ∧
+      m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
 
 /-- The conclusion of `compile_sound` for a program carries over to every program of which it is
 an optimisation. -/
-theorem SoundFor.of_sim {t : Target} {p q : Program} {bs : List UInt8} (hq : q.Sim t.κ t.φ p)
+theorem SoundFor.of_sim {t : Target} {p q : Program} {bs : List UInt8} (hq : q.Sim t.costModel t.frameModel p)
     (h : SoundFor t q bs) : SoundFor t p bs := by
   obtain ⟨s₀, hl, h⟩ := h
-  refine ⟨s₀, hl, fun ω => ?_⟩
-  obtain ⟨h1, h2, h3, h4⟩ := h ω
-  refine ⟨h1, Opt.Sim.events hq ω ▸ h2, h3.mono (Opt.Sim.stackBytes_le hq), ?_⟩
-  rw [← Opt.Sim.events hq ω]
-  exact h4.mono fun k => Opt.Sim.stepCost_le hq k ω
+  refine ⟨s₀, hl, fun oracle => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := h oracle
+  refine ⟨h1, Opt.Sim.events hq oracle ▸ h2, h3.mono (Opt.Sim.stackBytes_le hq), ?_⟩
+  rw [← Opt.Sim.events hq oracle]
+  exact h4.mono fun k => Opt.Sim.stepCost_le hq k oracle
 
 /-- On x64, any refinement of the linearized program by an allocated program whose selection and
 budget check are given, linked into an image whose start is the starting condition of the
@@ -113,18 +113,18 @@ theorem x64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
     {bs : List UInt8} (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
     (hk : X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
     (hA : X64.select k c P' mb = .ok A)
-    (hb : Sel.budgetOk (X64.counts k c mb (RegAlloc.Live.of P')) X64.κ P' N = true)
-    (hI : ∃ σ lo N0, X64.Init k c P' A σ lo N0 (img.init X64.linux))
+    (hb : Sel.budgetOk (X64.counts k c mb (RegAlloc.Live.of P')) X64.costModel P' N = true)
+    (hI : ∃ symTab lo N0, X64.Init k c P' A symTab lo N0 (img.init X64.linux))
     (hw : x64Linux.fmt.write img = .ok bs) : SoundFor x64Linux p bs := by
   have hL := checks_lawful hm
   simp only [Compile.checks, Bool.and_eq_true] at hm
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl hm.2 hL hs
-  have hst := Lin.lower_linearize_stackBytes_le x64Linux.φ hl p.memBytes
-  refine ⟨_, (Elf.x64Linux_laws X64.linux).load_write img _ hw, fun ω => ?_⟩
-  obtain ⟨σ, lo, N0, hI⟩ := hI
-  obtain ⟨h1, h2, h3, h4⟩ := X64.run_of_init hk hl hH L hA hb hI ω
+  have hst := Lin.lower_linearize_stackBytes_le x64Linux.frameModel hl p.memBytes
+  refine ⟨_, (Elf.x64Linux_laws X64.linux).load_write img _ hw, fun oracle => ?_⟩
+  obtain ⟨symTab, lo, N0, hI⟩ := hI
+  obtain ⟨h1, h2, h3, h4⟩ := X64.run_of_init hk hl hH L hA hb hI oracle
   exact ⟨h1, h2, h3.mono (Nat.le_trans (L.stackBytes _) hst),
-    h4.mono fun k => p.stepSteps_le_stepCost ω _ k⟩
+    h4.mono fun k => p.stepSteps_le_stepCost oracle _ k⟩
 
 /-! ## The statement -/
 
@@ -208,7 +208,7 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
           (Sel.fnSym ({ (combined srcs).1 with funs := funsP srcs pss }.keepOnly keep).main) =
           entrySym ∧
         Link.link (T.linkCfg entrySym (({ (combined srcs).1 with funs := funsP srcs pss }.keepOnly
-          keep).stackBytes (T.target.φ.words T.k T.c))) objs = .ok img := by
+          keep).stackBytes (T.target.frameModel.words T.k T.c))) objs = .ok img := by
   obtain ⟨hcl, hnd, hio⟩ := linkImage_ok hli
   obtain ⟨main, hmn, hkf, form, region, hform, hreg, hnames, hlink⟩ := hio (R.in_order hnd)
   rw [← R.combined_mem hform] at hreg

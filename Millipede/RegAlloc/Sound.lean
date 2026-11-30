@@ -140,9 +140,9 @@ theorem extsOk_memOk (D : UInt64) (Z : Nat) : ∀ {as as' : List ExtArg}, extsOk
   | _ :: _, [], h => by simp [extsOk] at h
 
 /-- An extern call on related arguments has the same outcome. -/
-theorem extRun_eq (ω : Oracle) (sym : String) (nr : Bool) {as as' : List ExtArg} (hp : Flat.Heap)
+theorem extRun_eq (oracle : Oracle) (sym : String) (nr : Bool) {as as' : List ExtArg} (hp : Flat.Heap)
     (w : World) (h : extsOk M as as' = true) :
-    Flat.extRun ω sym nr as' g hp w = Flat.extRun ω sym nr as f hp w := by
+    Flat.extRun oracle sym nr as' g hp w = Flat.extRun oracle sym nr as f hp w := by
   have ho := extsOk_out hA h
   unfold Flat.extRun
   rw [extsOk_words hA h, extsOk_bytes hA hp h, extsOk_caps hA h]
@@ -263,13 +263,13 @@ theorem passed_of {F : Nat → Lin.Fn → Lin.Fn → Bool}
 
 /-- A program that passed a check whose accepted functions cost no more frame and call only
 functions the original calls has a stack bound no larger than the original's. -/
-theorem Passed.stackBytes_le {F : Nat → Lin.Fn → Lin.Fn → Bool} {φ φ' : FrameModel}
+theorem Passed.stackBytes_le {F : Nat → Lin.Fn → Lin.Fn → Bool} {frameModel frameModel' : FrameModel}
     (hc : Passed P P' F)
     (hF : ∀ i fn fn', P.funs[i]? = some fn → P'.funs[i]? = some fn' → F i fn fn' = true →
-      φ'.frame fn'.frame ≤ φ.frame fn.frame ∧
+      frameModel'.frame fn'.frame ≤ frameModel.frame fn.frame ∧
       (∀ g args' d', Instr.call g args' d' ∈ fn'.code → ∃ args d, Instr.call g args d ∈ fn.code) ∧
       ∀ ins' ∈ fn'.code, 0 < ins'.cStack → ∃ ins ∈ fn.code, ins'.cStack ≤ ins.cStack) :
-    P'.stackBytes φ' ≤ P.stackBytes φ :=
+    P'.stackBytes frameModel' ≤ P.stackBytes frameModel :=
   stackBytes_le_of hc.main hc.len fun i fn fn' hf hf' => by
     obtain ⟨fn'', hf'', hok⟩ := hc.fn i fn hf
     rw [hf'] at hf''; cases hf''
@@ -350,17 +350,17 @@ theorem memOk_eq {M : LocMap} {f g : Frame} (hA : Agree M f g) (D : UInt64) (Z :
   case ext.ext => exact extsOk_memOk hA D Z h.1.2
 
 /-- A source step from related states is matched by one target step to related states. -/
-theorem step_sim (hc : Checked P P' maps) {κ : CostModel} {D : UInt64} {ω : Oracle} {s t s' : Lin.State}
-    (hR : Rel P maps s t) (hs : Lin.step κ D P ω s = some s') :
-    ∃ t', Lin.step κ D P' ω t = some t' ∧ Rel P maps s' t' := by
+theorem step_sim (hc : Checked P P' maps) {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s t s' : Lin.State}
+    (hR : Rel P maps s t) (hs : Lin.step costModel D P oracle s = some s') :
+    ∃ t', Lin.step costModel D P' oracle t = some t' ∧ Rel P maps s' t' := by
   obtain ⟨tfn, tpc, tfr, tst, tmem, tw, tclk⟩ := t
   obtain ⟨hfn, hpc, hmem, hw, hclk, hA, hS⟩ := hR
   simp only at hfn hpc hmem hw hclk hA hS
   subst hfn hpc hmem hw hclk
   cases hh : s.world.halted
   case true =>
-    rw [Lin.step_halted κ D P ω s hh] at hs; cases hs
-    exact ⟨_, Lin.step_halted κ D P' ω _ hh, ⟨rfl, rfl, rfl, rfl, rfl, hA, hS⟩⟩
+    rw [Lin.step_halted costModel D P oracle s hh] at hs; cases hs
+    exact ⟨_, Lin.step_halted costModel D P' oracle _ hh, ⟨rfl, rfl, rfl, rfl, rfl, hA, hS⟩⟩
   case false =>
   have hf : ∃ fn, P.funs[s.fn]? = some fn := by
     cases h : P.funs[s.fn]? with
@@ -456,7 +456,7 @@ theorem step_sim (hc : Checked P P' maps) {κ : CostModel} {D : UInt64} {ω : Or
     obtain ⟨⟨⟨⟨hsy, hnr⟩, -⟩, ha⟩, hd⟩ := hins
     subst hsy hnr
     refine ⟨_, rfl, ?_⟩
-    rw [extRun_eq hA ω sym nr s.mem s.world ha]
+    rw [extRun_eq hA oracle sym nr s.mem s.world ha]
     exact ⟨rfl, rfl, rfl, rfl, rfl, defOk_agree hA hd (fun _ h => by cases h), hS⟩
   case tick.tick t t' =>
     subst hex
@@ -497,9 +497,9 @@ theorem cStack_of_target {i : Nat} {fn fn' : Lin.Fn} (h : fnOk (retLen P) maps i
 /-- The allocated program's static stack bound, counted in the words of `(k, c)`, is at most the
 source's, for every frame model. -/
 theorem check_stackBytes {k c : Nat} (h : check P P' maps = true) (hF : frameOk k c P P' = true)
-    (φ : FrameModel) : P'.stackBytes (φ.words k c) ≤ P.stackBytes φ := by
+    (frameModel : FrameModel) : P'.stackBytes (frameModel.words k c) ≤ P.stackBytes frameModel := by
   exact (checked_of h).stackBytes_le fun _ _ _ hf hf' hok =>
-    ⟨φ.mono (frameOk_spec hF hf hf'), fun _ _ _ hm => call_of_target hok hm,
+    ⟨frameModel.mono (frameOk_spec hF hf hf'), fun _ _ _ hm => call_of_target hok hm,
       fun _ hm _ => cStack_of_target hok hm⟩
 
 theorem opsBelow_sound {ops : List Operand} {n : Nat} (h : opsBelow ops n = true) :

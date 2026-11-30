@@ -23,13 +23,13 @@ open Millipede
 /-- 64 bytes `A`. -/
 def costBuf : Slots UInt8 64 := Vector.replicate 64 (some 65)
 
-/-- The steps of `scan` for a CR from `lo` to `hi` in `costBuf`, under `X64.κ`. -/
+/-- The steps of `scan` for a CR from `lo` to `hi` in `costBuf`, under `X64.costModel`. -/
 def scanSteps (lo hi : UInt64) : Nat :=
-  ((scan.exp 64 (by decide)).exec ⟨fun _ _ => ⟨0, []⟩⟩ .nil X64.κ .nil .copy
+  ((scan.exp 64 (by decide)).exec ⟨fun _ _ => ⟨0, []⟩⟩ .nil X64.costModel .nil .copy
     (.cons true (.cons (Cls.byte 13) (.cons hi (.cons lo (.cons 64 (.cons costBuf .nil)))))) World.init).steps
 
-#guard scanSteps 3 40 ≤ scanAt X64.κ (40 - 3 + 2)
-#guard !(scanSteps 3 40 ≤ scanAt X64.κ 2)
-#guard 10 * scanAt X64.κ (5 - 3 + 2) < (scan.exp 64 (by decide)).cost X64.κ .nil .copy
+#guard scanSteps 3 40 ≤ scanAt X64.costModel (40 - 3 + 2)
+#guard !(scanSteps 3 40 ≤ scanAt X64.costModel 2)
+#guard 10 * scanAt X64.costModel (5 - 3 + 2) < (scan.exp 64 (by decide)).cost X64.costModel .nil .copy
 
 end Httpd

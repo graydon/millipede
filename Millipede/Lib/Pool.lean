@@ -404,7 +404,7 @@ mp prove Pool.alloc.spec := by
 /-! ### Obligations, discharged from the invariant and `requires` -/
 
 mp prove Pool.alloc.safe := by
-  intro ω w p v h
+  intro oracle w p v h
   mp_safe [Pool.alloc.exp, Pool.findFree.req, Pool.findFree.exp_denote, shr6_toNat]
     using Pool.findFree.Safe'
   all_goals rename_i hlt ht
@@ -415,7 +415,7 @@ mp prove Pool.alloc.safe := by
 /-- `alloc!` compiles to no check, because `live < n` and the invariant make the search
 succeed. -/
 mp prove Pool.alloc!.safe := by
-  intro ω w p v h
+  intro oracle w p v h
   mp_safe [Pool.alloc!.exp, Pool.findFree.req, Pool.findFree.exp_denote, shr6_toNat]
     using Pool.findFree.Safe'
   all_goals
@@ -425,26 +425,26 @@ mp prove Pool.alloc!.safe := by
   all_goals first | exact h.1.vacant_of_clear _ hf.1 hf.2 | omega
 
 mp prove Pool.free.safe := by
-  intro ω w p k h
+  intro oracle w p k h
   mp_safe [Pool.free.exp, shr6_toNat]
   all_goals have := Slots.lt_of_isFull h.2; have := Word.le_max
   all_goals have := h.1.live_pos _ h.2
   all_goals omega
 
 mp prove Pool.get.safe := by
-  intro ω w p k h
+  intro oracle w p k h
   mp_safe [Pool.get.exp]
   all_goals have := Slots.lt_of_isFull h; have := Word.le_max
   all_goals omega
 
 mp prove Pool.set.safe := by
-  intro ω w p k v h
+  intro oracle w p k v h
   mp_safe [Pool.set.exp]
   all_goals have := Slots.lt_of_isFull h; have := Word.le_max
   all_goals omega
 
 mp prove Pool.getIx.safe := by
-  intro ω w p x h
+  intro oracle w p x h
   mp_safe [Pool.getIx.exp, shr6_toNat]
   rename_i hlt ht
   exact h.full_of_set _ (Pool.lt_of_ltN (by omega) hlt) (by simpa using mt (bm_test_iff' _ _).mpr ht)

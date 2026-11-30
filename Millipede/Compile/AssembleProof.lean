@@ -104,11 +104,11 @@ theorem resolve_size {ρ : Asm.Ref → Option UInt64} {a : UInt64} {si : SI} {i 
 /-! ## One instruction -/
 
 section
-variable {σ : String → Option UInt64} {base : UInt64} {N : Nat}
+variable {symTab : String → Option UInt64} {base : UInt64} {N : Nat}
   {ρ : Asm.Ref → Option UInt64} {lab : Nat → Option Nat}
 
 
-theorem rel32_shift (hA : Agree σ base N ρ lab) {t n : Nat} (ht : t ≤ N) (hn : n ≤ N) :
+theorem rel32_shift (hA : Agree symTab base N ρ lab) {t n : Nat} (ht : t ≤ N) (hn : n ≤ N) :
     rel32 (base + UInt64.ofNat t) (base + UInt64.ofNat n) =
       rel32 (UInt64.ofNat t) (UInt64.ofNat n) := by
   have := hA.wrap
@@ -121,10 +121,10 @@ theorem rel32_shift (hA : Agree σ base N ρ lab) {t n : Nat} (ht : t ≤ N) (hn
   simp only [e]
 
 /-- For a symbol reference, the relocation patches the field to give the resolved instruction. -/
-theorem sym_case (hA : Agree σ base N ρ lab) (hdr : List UInt8) (mk : UInt32 → Instr)
+theorem sym_case (hA : Agree symTab base N ρ lab) (hdr : List UInt8) (mk : UInt32 → Instr)
     (hmk : ∀ x, encode (mk x) = hdr ++ le32 x) (s : String) (pre post : List UInt8)
     (off : Nat) (hpre : pre.length = off) (hN : off + hdr.length + 4 ≤ N) {X : List UInt8}
-    (h : applyRelocs σ base textSec [pcReloc (off + hdr.length + 4) s]
+    (h : applyRelocs symTab base textSec [pcReloc (off + hdr.length + 4) s]
       (pre ++ encode (mk 0) ++ post) = some X) :
     ∃ i, ((ρ (.sym s)).bind fun t =>
         (rel32 t (base + UInt64.ofNat off + UInt64.ofNat (hdr.length + 4))).map mk) = some i ∧
@@ -132,7 +132,7 @@ theorem sym_case (hA : Agree σ base N ρ lab) (hdr : List UInt8) (mk : UInt32 �
   have hw := hA.wrap
   simp only [applyRelocs, pcReloc, textSec, ite_true] at h
   rw [hA.sym s]
-  cases hs : σ s with
+  cases hs : symTab s with
   | none => rw [hs] at h; cases h
   | some S =>
     rw [hs] at h
@@ -174,7 +174,7 @@ theorem sym_case (hA : Agree σ base N ρ lab) (hdr : List UInt8) (mk : UInt32 �
           rw [e1]; push_cast; omega
       · cases hv
 
-theorem localRel_ok (hA : Agree σ base N ρ lab) {l n : Nat} {r : UInt32} (hn : n ≤ N)
+theorem localRel_ok (hA : Agree symTab base N ρ lab) {l n : Nat} {r : UInt32} (hn : n ≤ N)
     (h : localRel lab l n = .ok r) : (ρ (.label l)).bind (fun t => rel32 t (base + UInt64.ofNat n)) =
       some r := by
   simp only [localRel] at h
@@ -196,7 +196,7 @@ theorem except_map_eq_ok {ε α β : Type} {f : α → β} {x : Except ε α} {y
 
 /-- For a label reference, the field that `localRel` computes resolves the instruction at its
 address. -/
-theorem label_case (hA : Agree σ base N ρ lab) {l off L : Nat} (mk : UInt32 → Instr)
+theorem label_case (hA : Agree symTab base N ρ lab) {l off L : Nat} (mk : UInt32 → Instr)
     {r : UInt32} (hL : off + L ≤ N) (hr : localRel lab l (off + L) = .ok r) :
     ((ρ (.label l)).bind fun t =>
       (rel32 t (base + UInt64.ofNat off + UInt64.ofNat L)).map mk) = some (mk r) := by
@@ -206,10 +206,10 @@ theorem label_case (hA : Agree σ base N ρ lab) {l off L : Nat} (mk : UInt32 �
 
 /-- After its relocations are applied, the bytes of one instruction are the encoding of the
 instruction resolved at its address. -/
-theorem asmSI_spec (hA : Agree σ base N ρ lab) {off : Nat} {si : SI} {ins : Instr}
+theorem asmSI_spec (hA : Agree symTab base N ρ lab) {off : Nat} {si : SI} {ins : Instr}
     {rs : List Reloc} (h : asmSI lab off si = .ok (ins, rs)) (pre post : List UInt8)
     (hpre : pre.length = off) (hN : off + SI.size si ≤ N) {X : List UInt8}
-    (hX : applyRelocs σ base textSec rs (pre ++ encode ins ++ post) = some X) :
+    (hX : applyRelocs symTab base textSec rs (pre ++ encode ins ++ post) = some X) :
     ∃ i, SI.resolve ρ (base + UInt64.ofNat off) si = some i ∧ X = pre ++ encode i ++ post := by
   have hw := hA.wrap
   cases si

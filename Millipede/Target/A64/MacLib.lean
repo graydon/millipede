@@ -256,20 +256,20 @@ def SaveAt (m : Memory) (b : UInt64) : Prop :=
     ∀ i < saveSize, m.readable (b + UInt64.ofNat i) = true ∧ m.writable (b + UInt64.ofNat i) = true
 
 /-- `mp_mac_save` is at a place that `SaveAt` describes. -/
-def SaveOk (σ : String → Option UInt64) (m : Memory) : Prop :=
-  ∀ b, σ saveSym = some b → SaveAt m b
+def SaveOk (symTab : String → Option UInt64) (m : Memory) : Prop :=
+  ∀ b, symTab saveSym = some b → SaveAt m b
 
 /-- What the routine relies on in memory: the model code at `libBase`, executable and fixed, the
 GOT after the image holding the model functions' addresses, the `errno` word readable and
 writable, and `mp_mac_save` as `SaveOk` says. -/
-def Sys (σ : String → Option UInt64) (m : Memory) : Prop :=
+def Sys (symTab : String → Option UInt64) (m : Memory) : Prop :=
   (m.CodeAt libBase libPage.bytes ∧ Fixed m libBase libPage.bytes) ∧
-    (∀ e, σ endSym = some e → Fixed m (gotAt e) gotBytes) ∧
+    (∀ e, symTab endSym = some e → Fixed m (gotAt e) gotBytes) ∧
     (∀ i < 4, m.readable (errnoAddr + UInt64.ofNat i) = true ∧
-      m.writable (errnoAddr + UInt64.ofNat i) = true) ∧ SaveOk σ m
+      m.writable (errnoAddr + UInt64.ofNat i) = true) ∧ SaveOk symTab m
 
-theorem Sys.frame {σ : String → Option UInt64} {m m' : Memory} (h : Sys σ m) (hF : Memory.Frame m m') :
-    Sys σ m' := by
+theorem Sys.frame {symTab : String → Option UInt64} {m m' : Memory} (h : Sys symTab m) (hF : Memory.Frame m m') :
+    Sys symTab m' := by
   obtain ⟨⟨hc, hx⟩, hg, he, hs⟩ := h
   have hpw : ∀ a, m'.writable a = m.writable a ∧ m'.readable a = m.readable a := fun a => by
     simp [Memory.writable, Memory.readable, Memory.permAt, Memory.page, hF.1, hF.2.1]
@@ -300,8 +300,8 @@ theorem Sys.frame {σ : String → Option UInt64} {m m' : Memory} (h : Sys σ m)
     exact ⟨h1, h2, fun i hi => by rw [(hpw _).1, (hpw _).2]; exact h3 i hi⟩
 
 /-- The bytes a system call writes besides its own: `mp_mac_save` and the `errno` word. -/
-def Scr (σ : String → Option UInt64) (_lo : Nat) (_sp y : UInt64) : Prop :=
-  (∃ b, σ saveSym = some b ∧ ∃ i < saveSize, y = b + UInt64.ofNat i) ∨
+def Scr (symTab : String → Option UInt64) (_lo : Nat) (_sp y : UInt64) : Prop :=
+  (∃ b, symTab saveSym = some b ∧ ∃ i < saveSize, y = b + UInt64.ofNat i) ∨
     ∃ i < 4, y = errnoAddr + UInt64.ofNat i
 
 /-- The longest run of the routine and the model code, from `bl mp_mac_sys` to the instruction
@@ -354,7 +354,7 @@ is that of `write` or `read` (59 instructions), and the model code of `write` or
 `__error` (20), less the `svc` that `bl` replaces. -/
 def sysInstrs : Nat := 111
 
-/-- The cost model, which is `A64.κ` with `ext` raised by `sysInstrs`. -/
-def κ : CostModel := { A64.κ with ext := A64.κ.ext + sysInstrs }
+/-- The cost model, which is `A64.costModel` with `ext` raised by `sysInstrs`. -/
+def costModel : CostModel := { A64.costModel with ext := A64.costModel.ext + sysInstrs }
 
 end Millipede.A64.MacLib

@@ -95,7 +95,7 @@ mp def ioStep (b : &mut ByteBuf 16) : Unit := do
     ()
 
 mp prove ioStep.safe := by
-  intro ω w b
+  intro oracle w b
   mp_safe [ioStep.exp, ByteBuf.readFrom.exp_denote, ByteBuf.readFrom.Safe', ByteBuf.writeTo.Safe',
     rev16.Safe', ByteBuf.readFrom.req, ByteBuf.writeTo.req, rev16.req]
     using ByteBuf.readFrom.Safe', ByteBuf.writeTo.Safe', rev16.Safe'

@@ -26,7 +26,7 @@ namespace Millipede.Analysis
 
 open Millipede
 
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-! ## Words -/
 
@@ -104,7 +104,7 @@ theorem wTrunc8_mem {a : Itv} {x : UInt64} (ha : a.mem x.toNat) :
   · next h => rw [Nat.mod_eq_of_lt (by simp only [Itv.mem] at ha; omega)]; exact ha
   · exact Itv.mem_top8 (Nat.mod_lt _ (by decide))
 
-theorem AEnv.geq_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {x y : WAtom Γ}
+theorem AEnv.geq_sound {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {x y : WAtom varTypes}
     (h : A.geq x y = true) : (y.denote env).toNat ≤ (x.denote env).toNat := by
   simp only [AEnv.geq, Bool.or_eq_true, decide_eq_true_eq] at h
   have hx := A.atomW_mem hA x; have hy := A.atomW_mem hA y
@@ -114,7 +114,7 @@ theorem AEnv.geq_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {x y : WAto
   · simpa [Cmp.holds, COp.eval] using A.has_holds hA h
   · have := A.has_holds hA h; simp only [Cmp.holds, COp.eval] at this; omega
 
-theorem AEnv.addV_sat {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (x y : WAtom Γ) :
+theorem AEnv.addV_sat {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) (x y : WAtom varTypes) :
     (A.addV x y).sat env (t := .u64) (x.denote env + y.denote env) := by
   have hx := A.atomW_mem hA x; have hy := A.atomW_mem hA y
   unfold AEnv.addV; split
@@ -130,12 +130,12 @@ theorem AEnv.addV_sat {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (x y : WAtom
 
 /-! ## Booleans -/
 
-theorem sat_not {a : AVal Γ} {env : Env Γ} {v : Bool} (h : a.sat env (t := .bool) v) :
+theorem sat_not {a : AVal varTypes} {env : Env varTypes} {v : Bool} (h : a.sat env (t := .bool) v) :
     (AVal.ofBool a.f a.t).sat env (t := .bool) (!v) := by
   have h1 := AVal.sat_bool h
   refine AVal.sat_ofBool.mpr ⟨fun hv => h1.2 (by simpa using hv), fun hv => h1.1 (by simpa using hv)⟩
 
-theorem sat_and {a b : AVal Γ} {env : Env Γ} {v w : Bool} (ha : a.sat env (t := .bool) v)
+theorem sat_and {a b : AVal varTypes} {env : Env varTypes} {v w : Bool} (ha : a.sat env (t := .bool) v)
     (hb : b.sat env (t := .bool) w) :
     (AVal.ofBool (a.t ++ b.t) []).sat env (t := .bool) (v && w) := by
   have h1 := AVal.sat_bool ha; have h2 := AVal.sat_bool hb
@@ -145,7 +145,7 @@ theorem sat_and {a b : AVal Γ} {env : Env Γ} {v w : Bool} (ha : a.sat env (t :
   · exact h1.1 h.1 c hc
   · exact h2.1 h.2 c hc
 
-theorem sat_or {a b : AVal Γ} {env : Env Γ} {v w : Bool} (ha : a.sat env (t := .bool) v)
+theorem sat_or {a b : AVal varTypes} {env : Env varTypes} {v w : Bool} (ha : a.sat env (t := .bool) v)
     (hb : b.sat env (t := .bool) w) :
     (AVal.ofBool [] (a.f ++ b.f)).sat env (t := .bool) (v || w) := by
   have h1 := AVal.sat_bool ha; have h2 := AVal.sat_bool hb
@@ -159,14 +159,14 @@ theorem sat_or {a b : AVal Γ} {env : Env Γ} {v w : Bool} (ha : a.sat env (t :=
 
 /-- The description of a primitive's value holds, and a certified obligation holds. A size is
 described as the word that holds it. -/
-theorem anPrim_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty} {r : Ty}
-    (p : Prim ps r) (args : Args Γ ps) :
+theorem anPrim_sound {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {ps : List Ty} {r : Ty}
+    (p : Prim ps r) (args : Args varTypes ps) :
     (anPrim A p args).2.sat env (p.denote (args.denote env)) ∧
       ((anPrim A p args).1 = true → p.ok (args.denote env)) := by
   have hW := A.atomW_mem hA
-  have hV := fun {t : Ty} (a : Atom Γ t) => A.atomV_sat hA a
+  have hV := fun {t : Ty} (a : Atom varTypes t) => A.atomV_sat hA a
   have ofW := fun {w : Itv} {v : UInt64} (h : w.mem v.toNat) =>
-    (AVal.sat_ofW (Γ := Γ) (env := env) (ub := [])).mpr ⟨h, by simp⟩
+    (AVal.sat_ofW (varTypes := varTypes) (env := env) (ub := [])).mpr ⟨h, by simp⟩
   have hmax := Word.le_max
   cases p <;>
     rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩ <;>
@@ -234,7 +234,7 @@ theorem anPrim_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty
 
 /-! ## Places and extern arguments -/
 
-theorem Place.okA_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {t : Ty} (p : Place Γ t)
+theorem Place.okA_sound {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {t : Ty} (p : Place varTypes t)
     (h : Place.okA A p = true) : p.ok env := by
   induction p with
   | var => trivial
@@ -259,14 +259,14 @@ theorem Place.okA_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {t : Ty} (
   | rangeS => simp [Place.okA] at h
   | pair2S => simp [Place.okA] at h
 
-theorem Place.readV_sat {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {t : Ty} (p : Place Γ t) :
+theorem Place.readV_sat {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {t : Ty} (p : Place varTypes t) :
     (Place.readV A p).sat env (p.get env) := by
   cases p with
   | var m => exact hA.1 m
   | _ => exact AVal.sat_top _ _
 
-theorem EArgs.okA_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List ExtParam}
-    (as : EArgs Γ ps) (h : EArgs.okA A as = true) : as.ok env := by
+theorem EArgs.okA_sound {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {ps : List ExtParam}
+    (as : EArgs varTypes ps) (h : EArgs.okA A as = true) : as.ok env := by
   induction as with
   | nil => trivial
   | word _ _ ih => exact ih h
@@ -285,22 +285,22 @@ theorem EArgs.okA_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List
 
 /-! ## Writes -/
 
-theorem AgreeOff.trans {ks ks' : List Nat} {e₁ e₂ e₃ : Env Γ} (h₁ : AgreeOff ks e₁ e₂)
+theorem AgreeOff.trans {ks ks' : List Nat} {e₁ e₂ e₃ : Env varTypes} (h₁ : AgreeOff ks e₁ e₂)
     (h₂ : AgreeOff ks' e₂ e₃) : AgreeOff (ks ++ ks') e₁ e₃ := fun m hm => by
   simp only [List.mem_append, not_or] at hm
   rw [h₂ m hm.2, h₁ m hm.1]
 
-theorem AgreeOff.refl (ks : List Nat) (env : Env Γ) : AgreeOff ks env env := fun _ _ => rfl
+theorem AgreeOff.refl (ks : List Nat) (env : Env varTypes) : AgreeOff ks env env := fun _ _ => rfl
 
-theorem AgreeOff.symm {ks : List Nat} {e₁ e₂ : Env Γ} (h : AgreeOff ks e₁ e₂) : AgreeOff ks e₂ e₁ :=
+theorem AgreeOff.symm {ks : List Nat} {e₁ e₂ : Env varTypes} (h : AgreeOff ks e₁ e₂) : AgreeOff ks e₂ e₁ :=
   fun m hm => (h m hm).symm
 
-theorem agree_set {t : Ty} (p : Place Γ t) (env : Env Γ) (v : t.carrier) :
+theorem agree_set {t : Ty} (p : Place varTypes t) (env : Env varTypes) (v : t.carrier) :
     AgreeOff [p.root] env (p.set env v) :=
   fun m hm => Place.get_set_ne p env v m (by simpa using hm)
 
-theorem EArgs.fill_agree {ps : List ExtParam} (as : EArgs Γ ps) (env : Env Γ) :
-    ∀ (env' : Env Γ) (bss : List (List UInt8)),
+theorem EArgs.fill_agree {ps : List ExtParam} (as : EArgs varTypes ps) (env : Env varTypes) :
+    ∀ (env' : Env varTypes) (bss : List (List UInt8)),
       AgreeOff (EArgs.outRoots as) env' (as.fill env env' bss) := by
   induction as with
   | nil => intro env' _; exact AgreeOff.refl _ _
@@ -311,16 +311,16 @@ theorem EArgs.fill_agree {ps : List ExtParam} (as : EArgs Γ ps) (env : Env Γ) 
     intro env' bss
     exact AgreeOff.trans (agree_set a env' _) (ih _ _)
 
-theorem RArgs.writeBack_agree {ps os : List Ty} (as : RArgs Γ ps os) :
-    ∀ (env : Env Γ) (vs : (Ty.tup os).carrier), AgreeOff (RArgs.mutRoots as) env (as.writeBack env vs) := by
+theorem RArgs.writeBack_agree {ps os : List Ty} (as : RArgs varTypes ps os) :
+    ∀ (env : Env varTypes) (vs : (Ty.tup os).carrier), AgreeOff (RArgs.mutRoots as) env (as.writeBack env vs) := by
   induction as with
   | nil => intro env _; exact AgreeOff.refl _ _
   | own _ _ ih => intro env vs; exact ih env vs
   | shr _ _ ih => intro env vs; exact ih env vs
   | «mut» p _ ih => intro env vs; exact AgreeOff.trans (agree_set p env vs.1) (ih _ _)
 
-theorem AEnv.sat_write {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {t : Ty} (p : Place Γ t)
-    {a : AVal Γ} {v : t.carrier} (ha : a.sat env v) : (A.write p a).sat (p.set env v) := by
+theorem AEnv.sat_write {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {t : Ty} (p : Place varTypes t)
+    {a : AVal varTypes} {v : t.carrier} (ha : a.sat env v) : (A.write p a).sat (p.set env v) := by
   cases p with
   | var m =>
     have he : AgreeOff [m.idx] env (env.set m v) := agree_set (.var m) env v
@@ -331,9 +331,9 @@ theorem AEnv.sat_write {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {t : Ty} (p
 
 /-! ## Call arguments -/
 
-theorem argsAVals_get {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty}
-    (args : Args Γ ps) : ∀ {Δ : List Ty} (env' : Env Δ) {t : Ty} (m : Mem t ps),
-      ((argsAVals (Δ := Δ) A args)[m.idx]?.getD {}).sat env' ((args.denote env).get m) := by
+theorem argsAVals_get {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {ps : List Ty}
+    (args : Args varTypes ps) : ∀ {scopeTypes : List Ty} (env' : Env scopeTypes) {t : Ty} (m : Mem t ps),
+      ((argsAVals (scopeTypes := scopeTypes) A args)[m.idx]?.getD {}).sat env' ((args.denote env).get m) := by
   induction args with
   | nil => intro _ _ _ m; cases m
   | cons a as ih =>
@@ -342,8 +342,8 @@ theorem argsAVals_get {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List T
     | here => exact AVal.sat_plain (A.atomV_sat hA a)
     | there m => simpa [argsAVals, Mem.idx, Args.denote] using ih env' m
 
-theorem argsAVals_sat {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty}
-    (args : Args Γ ps) : (⟨argsAVals A args, []⟩ : AEnv ps).sat (args.denote env) :=
+theorem argsAVals_sat {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {ps : List Ty}
+    (args : Args varTypes ps) : (⟨argsAVals A args, []⟩ : AEnv ps).sat (args.denote env) :=
   ⟨fun m => argsAVals_get hA args _ m, by simp⟩
 
 end Millipede.Analysis

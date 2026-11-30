@@ -83,10 +83,10 @@ def blocksOff (A : Arch) : List (List A.SInstr) → Nat → Nat
 def Fn.labelOff (f : Fn A) (l : Nat) : Nat := seqSize A f.entry + blocksOff A f.blocks l
 
 /-- How references resolve inside function `f` placed at `base`. Labels `0 … blocks.length`
-resolve relative to `base`, and symbols resolve by `σ`. -/
-def Fn.refAddr (f : Fn A) (σ : String → Option UInt64) (base : UInt64) : Ref → Option UInt64
+resolve relative to `base`, and symbols resolve by `symTab`. -/
+def Fn.refAddr (f : Fn A) (symTab : String → Option UInt64) (base : UInt64) : Ref → Option UInt64
   | .label l => if l ≤ f.blocks.length then some (base + UInt64.ofNat (f.labelOff l)) else none
-  | .sym s => σ s
+  | .sym s => symTab s
 
 /-- Resolves a sequence of instructions placed from address `a`, by structural recursion on the
 list. -/
@@ -103,9 +103,9 @@ order. -/
 def Fn.code (f : Fn A) : List A.SInstr := f.entry ++ f.blocks.flatten
 
 /-- The resolved instructions of `f` placed at `base`. -/
-def Fn.resolve (f : Fn A) (σ : String → Option UInt64) (base : UInt64) :
+def Fn.resolve (f : Fn A) (symTab : String → Option UInt64) (base : UInt64) :
     Option (List A.isa.Instr) :=
-  resolveAt A (f.refAddr σ base) base f.code
+  resolveAt A (f.refAddr symTab base) base f.code
 
 /-- Encodes a list of ISA instructions, or gives `none` if one cannot be encoded. -/
 def encodeAll (isa : Isa) : List isa.Instr → Option (List UInt8)
@@ -116,22 +116,22 @@ def encodeAll (isa : Isa) : List isa.Instr → Option (List UInt8)
     | _, _ => none
 
 /-- The machine code of `f` placed at `base`. -/
-def Fn.bytes (f : Fn A) (σ : String → Option UInt64) (base : UInt64) : Option (List UInt8) :=
-  (f.resolve σ base).bind (encodeAll A.isa)
+def Fn.bytes (f : Fn A) (symTab : String → Option UInt64) (base : UInt64) : Option (List UInt8) :=
+  (f.resolve symTab base).bind (encodeAll A.isa)
 
-/-- The program is loaded in memory `m` under symbol assignment `σ` when every function's code
+/-- The program is loaded in memory `m` under symbol assignment `symTab` when every function's code
 sits, executable, at its symbol, and every data item sits, readable and not writable, at its
 symbol. -/
-def Prog.Loaded (P : Prog A) (σ : String → Option UInt64) (m : Memory) : Prop :=
-  (∀ f ∈ P.funs, ∃ a bs, σ f.name = some a ∧ f.bytes σ a = some bs ∧ m.CodeAt a bs) ∧
-  (∀ d ∈ P.data, ∃ a, σ d.1 = some a ∧ m.read a d.2.length = some d.2 ∧
+def Prog.Loaded (P : Prog A) (symTab : String → Option UInt64) (m : Memory) : Prop :=
+  (∀ f ∈ P.funs, ∃ a bs, symTab f.name = some a ∧ f.bytes symTab a = some bs ∧ m.CodeAt a bs) ∧
+  (∀ d ∈ P.data, ∃ a, symTab d.1 = some a ∧ m.read a d.2.length = some d.2 ∧
     ∀ i, i < d.2.length → m.writable (a + UInt64.ofNat i) = false)
 
-/-- The writable regions of `P` are in place in memory `m` under `σ` when each sits at its symbol,
+/-- The writable regions of `P` are in place in memory `m` under `symTab` when each sits at its symbol,
 readable and writable, holding zeros. A loader establishes this at the start, and the program then
 writes the regions. -/
-def Prog.BssAt (P : Prog A) (σ : String → Option UInt64) (m : Memory) : Prop :=
-  ∀ b ∈ P.bss, ∃ a, σ b.1 = some a ∧ ∀ i, i < b.2 →
+def Prog.BssAt (P : Prog A) (symTab : String → Option UInt64) (m : Memory) : Prop :=
+  ∀ b ∈ P.bss, ∃ a, symTab b.1 = some a ∧ ∀ i, i < b.2 →
     m.readable (a + UInt64.ofNat i) = true ∧ m.writable (a + UInt64.ofNat i) = true ∧
       m.bytes (a + UInt64.ofNat i) = 0
 
@@ -140,9 +140,9 @@ and the number of instructions executed. A halted machine stutters. It is defini
 `Target.sem`. -/
 def msem (isa : Isa) (abi : Abi isa) : Sem where
   State := MState isa.Regs × Nat
-  step ω s :=
+  step oracle s :=
     if s.1.world.halted then some s
-    else (isa.step (abi.trap ω) s.1).map (fun s' => (s', s.2 + 1))
+    else (isa.step (abi.trap oracle) s.1).map (fun s' => (s', s.2 + 1))
   events s := s.1.world.events
   clock s := s.2
 

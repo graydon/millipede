@@ -23,9 +23,9 @@ the term and of the code compiled from it.
 ## Terms, types, meaning
 
 A type of Core is a Lean type together with its `Data` instance, which fixes its layout in memory
-and whether it is linear. A Core term `Exp Δ Γ t` has a result of type `t`, `Γ` is the list of
-the types of its free variables, and `Δ` is a list of function signatures that a call may name
-in place of carrying its callee's body. The terms that `mp def` makes have `Δ = []`. A variable is a position in that list, counted from the most
+and whether it is linear. A Core term `Exp fnSigs varTypes t` has a result of type `t`, `varTypes` is the list of
+the types of its free variables, and `fnSigs` is a list of function signatures that a call may name
+in place of carrying its callee's body. The terms that `mp def` makes have `fnSigs = []`. A variable is a position in that list, counted from the most
 recent binder. A term that is ill-typed or that uses an unbound variable cannot be built, so the
 meaning of a term is defined for every term and theorems need no typing hypothesis.
 

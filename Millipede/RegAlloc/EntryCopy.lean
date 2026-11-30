@@ -171,7 +171,7 @@ theorem mem_preOf {i : Nat} {fn : Lin.Fn} {ins : Instr} (h : ins ∈ preOf cp (z
 /-- Instruction `ins`, run in frame `fr`, changes nothing but the position. -/
 def Keeps (fr : Frame) (ins : Instr) : Prop :=
   (∀ D M, ins.memOk D M fr = true) ∧
-    ∀ κ D ω fn (s : Lin.State), s.frame = fr → Lin.exec κ D ω fn ins s = some { s with pc := s.pc + 1 }
+    ∀ costModel D oracle fn (s : Lin.State), s.frame = fr → Lin.exec costModel D oracle fn ins s = some { s with pc := s.pc + 1 }
 
 /-- The entry instructions of function `i` change nothing but the position in a frame that is
 zero in every slot in which every call of `i` passes zero. -/
@@ -180,9 +180,9 @@ theorem keeps_pre {i : Nat} {fn : Lin.Fn} {fr : Frame}
     ∀ ins ∈ preOf cp (zerosOk P zs) zs P i fn, Keeps fr ins := by
   intro ins h
   obtain ⟨y, -, rfl | ⟨ha, rfl⟩⟩ := mem_preOf h
-  · exact ⟨fun _ _ => rfl, fun κ D ω fn s _ => by
+  · exact ⟨fun _ _ => rfl, fun costModel D oracle fn s _ => by
       simp [copyIns, Lin.exec, Flat.Operand.eval, Flat.BinOp.eval, Flat.Frame.set_self]⟩
-  · refine ⟨fun _ _ => rfl, fun κ D ω fn s hs => ?_⟩
+  · refine ⟨fun _ _ => rfl, fun costModel D oracle fn s hs => ?_⟩
     have h0 : s.frame.set y 0 = s.frame := by
       subst hs; have := Flat.Frame.set_self s.frame y; rwa [hz y ha] at this
     simp [zeroIns, Lin.exec, Flat.Operand.eval, h0]
@@ -222,30 +222,30 @@ structure Rel (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) (s t : L
   clock : t.clock = s.clock
 
 /-- The entry instructions run to their end without changing anything but the position. -/
-theorem run_pre {κ : CostModel} {D : UInt64} {ω : Oracle} {i : Nat} {fn : Lin.Fn}
+theorem run_pre {costModel : CostModel} {D : UInt64} {oracle : Oracle} {i : Nat} {fn : Lin.Fn}
     (hf : P.funs[i]? = some fn) :
     ∀ (n : Nat) (t : Lin.State), t.fn = i → t.world.halted = false →
       (∀ ins ∈ preOf cp (zerosOk P zs) zs P i fn, Keeps t.frame ins) → t.pc + n = (preOf cp (zerosOk P zs) zs P i fn).length →
-      (Lin.sem κ D (insert cp zs P)).run ω t n = some { t with pc := (preOf cp (zerosOk P zs) zs P i fn).length }
+      (Lin.sem costModel D (insert cp zs P)).run oracle t n = some { t with pc := (preOf cp (zerosOk P zs) zs P i fn).length }
   | 0, t, _, _, _, h => by cases t; simp at h; simp [Sem.run, h]
   | n + 1, t, hfn, hw, hk, h => by
     have hj : t.pc < (preOf cp (zerosOk P zs) zs P i fn).length := by omega
     have hkj := hk _ (List.getElem_mem hj)
-    have hs : Lin.step κ D (insert cp zs P) ω t = some { t with pc := t.pc + 1 } := by
+    have hs : Lin.step costModel D (insert cp zs P) oracle t = some { t with pc := t.pc + 1 } := by
       rw [Lin.step_fetch hw (by rw [funs_insert, hfn, hf]; rfl) (code_pre _ _ hj) (hkj.1 _ _)]
-      exact hkj.2 κ D ω _ t rfl
+      exact hkj.2 costModel D oracle _ t rfl
     rw [Sem.run_succ]
-    show (Lin.step κ D (insert cp zs P) ω t).bind _ = _
+    show (Lin.step costModel D (insert cp zs P) oracle t).bind _ = _
     rw [hs, Option.bind_some]; exact run_pre hf n _ hfn hw hk (by simp; omega)
 
 /-- A state at the entry of a function, with the source's frame, stack and world, runs the entry
 copies into the relation. -/
-theorem enter {κ : CostModel} {D : UInt64} {ω : Oracle} {s t : Lin.State} (hfn : t.fn = s.fn)
+theorem enter {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s t : Lin.State} (hfn : t.fn = s.fn)
     (hpc : t.pc = 0) (hspc : s.pc = 0) (hfr : t.frame = s.frame)
     (hst : StackRel cp zs P s.stack t.stack) (hm : t.mem = s.mem) (hw : t.world = s.world)
     (hc : t.clock = s.clock) (hh : s.world.halted = false)
     (hz : ∀ y, argsZero P s.fn y = true → t.frame y = 0) :
-    ∃ t', (Lin.sem κ D (insert cp zs P)).run ω t (off cp zs P s.fn) = some t' ∧ Rel cp zs P s t' := by
+    ∃ t', (Lin.sem costModel D (insert cp zs P)).run oracle t (off cp zs P s.fn) = some t' ∧ Rel cp zs P s t' := by
   cases hf : P.funs[s.fn]? with
   | none =>
     refine ⟨t, by simp [off, hf], hfn, ?_, hfr, hst, hm, hw, hc⟩
@@ -257,12 +257,12 @@ theorem enter {κ : CostModel} {D : UInt64} {ω : Oracle} {s t : Lin.State} (hfn
 
 /-- One step of `P` is matched by one step of `insert cp zs P`, and after a call also by the
 callee's entry copies. -/
-theorem step_sim {κ : CostModel} {D : UInt64} {ω : Oracle} {s t s' : Lin.State} (hR : Rel cp zs P s t)
-    (hs : Lin.step κ D P ω s = some s') :
-    ∃ t' n, 0 < n ∧ (Lin.sem κ D (insert cp zs P)).run ω t n = some t' ∧ Rel cp zs P s' t' := by
+theorem step_sim {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s t s' : Lin.State} (hR : Rel cp zs P s t)
+    (hs : Lin.step costModel D P oracle s = some s') :
+    ∃ t' n, 0 < n ∧ (Lin.sem costModel D (insert cp zs P)).run oracle t n = some t' ∧ Rel cp zs P s' t' := by
   by_cases hh : s.world.halted = true
-  · rw [Lin.step_halted κ D P ω s hh] at hs; cases hs
-    exact ⟨t, 1, Nat.one_pos, Sem.run_one (Lin.step_halted κ D _ ω t (hR.world ▸ hh)), hR⟩
+  · rw [Lin.step_halted costModel D P oracle s hh] at hs; cases hs
+    exact ⟨t, 1, Nat.one_pos, Sem.run_one (Lin.step_halted costModel D _ oracle t (hR.world ▸ hh)), hR⟩
   simp only [Bool.not_eq_true] at hh
   simp only [Lin.step, hh, Bool.false_eq_true, ite_false] at hs
   cases hf : P.funs[s.fn]? with
@@ -281,14 +281,14 @@ theorem step_sim {κ : CostModel} {D : UInt64} {ω : Oracle} {s t s' : Lin.State
   have hi' : (fnWith (preOf cp (zerosOk P zs) zs P s.fn fn) fn).code[t.pc]? =
       some (shift (preOf cp (zerosOk P zs) zs P s.fn fn).length ins) := by
     rw [hR.pc, off_of hf, code_shift, hi]; rfl
-  have ht := Lin.step_fetch (κ := κ) (D := D) (ω := ω) (hR.world ▸ hh) hf' hi'
+  have ht := Lin.step_fetch (costModel := costModel) (D := D) (oracle := oracle) (hR.world ▸ hh) hf' hi'
     (by rw [memOk_shift, hR.frame]; exact hmo)
   obtain ⟨hfn, hpc, hfr, hst, hm, hw, hc⟩ := hR
   have hoff := off_of (cp := cp) (zs := zs) hf
   cases ins with
   | call g args d =>
     simp only [shift, Lin.exec] at ht hs; cases hs
-    obtain ⟨t', hrun, hR'⟩ := enter (κ := κ) (D := D) (ω := ω)
+    obtain ⟨t', hrun, hR'⟩ := enter (costModel := costModel) (D := D) (oracle := oracle)
       (s := { s with fn := g, pc := 0, frame := Frame.ofList (args.map (Operand.eval s.frame)),
                      stack := ⟨s.fn, s.pc + 1, s.frame, d⟩ :: s.stack })
       (t := { t with fn := g, pc := 0, frame := Frame.ofList (args.map (Operand.eval t.frame)),
@@ -351,7 +351,7 @@ theorem wf (hw : P.Wf) : (insert cp zs P).Wf := by
     · exact ⟨hy, fun x hx => by simp at hx⟩
   · simpa [fnWith, Nat.add_comm] using wf_shift (m := (preOf cp (zerosOk P zs) zs P i fn).length) (hins ins hm)
 
-theorem stackBytes_le (φ : FrameModel) : (insert cp zs P).stackBytes φ ≤ P.stackBytes φ :=
+theorem stackBytes_le (frameModel : FrameModel) : (insert cp zs P).stackBytes frameModel ≤ P.stackBytes frameModel :=
   stackBytes_le_of rfl (by simp [insert]) fun i fn fn' hf hf' => by
     rw [funs_insert, hf] at hf'; cases hf'
     refine ⟨Nat.le_refl _, fun g args d hm => ?_, fun ins' hm hpos => ?_⟩
@@ -369,11 +369,11 @@ theorem stackBytes_le (φ : FrameModel) : (insert cp zs P).stackBytes φ ≤ P.s
 
 /-- The first step of `P` is matched by the entry instructions of `main` and the same instruction,
 because `main` starts in the zero frame. -/
-theorem step_init {κ : CostModel} {D : UInt64} {ω : Oracle} {s' : Lin.State}
-    (hs : Lin.step κ D P ω P.init = some s') :
-    ∃ t' n, 0 < n ∧ (Lin.sem κ D (insert cp zs P)).run ω (insert cp zs P).init n = some t' ∧
+theorem step_init {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s' : Lin.State}
+    (hs : Lin.step costModel D P oracle P.init = some s') :
+    ∃ t' n, 0 < n ∧ (Lin.sem costModel D (insert cp zs P)).run oracle (insert cp zs P).init n = some t' ∧
       Rel cp zs P s' t' := by
-  obtain ⟨t₁, h₁, hR₁⟩ := enter (cp := cp) (zs := zs) (κ := κ) (D := D) (ω := ω) (s := P.init)
+  obtain ⟨t₁, h₁, hR₁⟩ := enter (cp := cp) (zs := zs) (costModel := costModel) (D := D) (oracle := oracle) (s := P.init)
     (t := (insert cp zs P).init) rfl rfl rfl rfl trivial rfl rfl rfl rfl (fun _ _ => rfl)
   obtain ⟨t', n, hn, h', hR'⟩ := step_sim hR₁ hs
   exact ⟨t', off cp zs P P.main + n, by omega, by rw [Sem.run_add, show P.main = P.init.fn from rfl, h₁, Option.bind_some]; exact h', hR'⟩
@@ -409,7 +409,7 @@ def lock (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) : Lock P (ins
       refine ⟨rfl, _, l, by rw [show (insert cp zs P).init.fn = P.main from rfl, funs_insert, hf]; rfl, ?_⟩
       simp only [Lin.Prog.init]
       simp [hp, fnWith, hi, shift]
-  stackBytes φ := by rw [FrameModel.words_zero]; exact stackBytes_le φ
+  stackBytes frameModel := by rw [FrameModel.words_zero]; exact stackBytes_le frameModel
   wf := wf
 
 end Millipede.RegAlloc.EntryCopy

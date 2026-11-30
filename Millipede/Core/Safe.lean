@@ -7,7 +7,7 @@ public import Millipede.Core.Denote
 /-!
 # Obligations
 
-`Exp.safe ω S e env w` collects the obligations of the partial operations in `e`, structurally and
+`Exp.safe oracle S e env w` collects the obligations of the partial operations in `e`, structurally and
 along its evaluation, each evaluated in the environment and world where the operation runs. A
 place that is read, written or borrowed contributes `Place.ok`, which says that every index is in
 range, every `Slots` cell reached is full, and the two indices of a pair of elements differ. The
@@ -40,7 +40,7 @@ The design is described in doc/design/obligations.md.
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
 /-- The obligations of a loop, iteration by iteration, in the same way as `loopDenote`. -/
 def loopSafe {σ : Type} (condS : UInt64 → σ → World → Prop) (bodyS : UInt64 → σ → World → Prop)
@@ -55,83 +55,83 @@ def loopSafe {σ : Type} (condS : UInt64 → σ → World → Prop) (bodyS : UIn
           (body (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).2).1
           (body (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).2).2)
 
-/-- The obligations of `e` when evaluated in `env` from world `w` under `ω`. -/
-def Exp.safe (ω : Oracle) (S : FEnv Δ) : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Env Γ → World → Prop
+/-- The obligations of `e` when evaluated in `env` from world `w` under `oracle`. -/
+def Exp.safe (oracle : Oracle) (S : FEnv fnSigs) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Env varTypes → World → Prop
   | _, _, .atom _, _, _ => True
   | _, _, .let_ e₁ e₂, env, w =>
-    e₁.safe ω S env w ∧ e₂.safe ω S (.cons (e₁.denote ω S env w).1 env) (e₁.denote ω S env w).2
+    e₁.safe oracle S env w ∧ e₂.safe oracle S (.cons (e₁.denote oracle S env w).1 env) (e₁.denote oracle S env w).2
   | _, _, .ite c e₁ e₂, env, w =>
-    ((c.denote env : Bool) = true → e₁.safe ω S env w) ∧
-    ((c.denote env : Bool) = false → e₂.safe ω S env w)
+    ((c.denote env : Bool) = true → e₁.safe oracle S env w) ∧
+    ((c.denote env : Bool) = false → e₂.safe oracle S env w)
   | _, _, .prim p args, env, _ => p.ok (args.denote env)
-  | _, _, .callB _ body args, env, w => body.safe ω S (args.denote env) w
+  | _, _, .callB _ body args, env, w => body.safe oracle S (args.denote env) w
   | _, _, .ok _, _, _ => True
   | _, _, .err _, _, _ => True
   | _, _, @Exp.match_ _ _ ε α _ s eE eO, env, w =>
-    (∀ e, (s.denote env : Except ε.carrier α.carrier) = .error e → eE.safe ω S (.cons e env) w) ∧
-    (∀ a, (s.denote env : Except ε.carrier α.carrier) = .ok a → eO.safe ω S (.cons a env) w)
+    (∀ e, (s.denote env : Except ε.carrier α.carrier) = .error e → eE.safe oracle S (.cons e env) w) ∧
+    (∀ a, (s.denote env : Except ε.carrier α.carrier) = .ok a → eO.safe oracle S (.cons a env) w)
   | _, _, .ext _ args, env, _ => args.ok env
   | _, _, .extMut sig args k, env, w =>
     args.ok env ∧
-      k.safe ω S (.cons (w.ask ω (sig.call args env) sig.noreturn).1.result
+      k.safe oracle S (.cons (w.ask oracle (sig.call args env) sig.noreturn).1.result
         (args.fill env env (fitOut (sig.call args env).outCaps
-          (w.ask ω (sig.call args env) sig.noreturn).1.bytesOut)))
-        (w.ask ω (sig.call args env) sig.noreturn).2
+          (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)))
+        (w.ask oracle (sig.call args env) sig.noreturn).2
   | _, _, .mk _ _, _, _ => True
   | _, _, .read p, env, _ => p.ok env
-  | _, _, .assign p a k, env, w => p.ok env ∧ k.safe ω S (p.set env (a.denote env)) w
+  | _, _, .assign p a k, env, w => p.ok env ∧ k.safe oracle S (p.set env (a.denote env)) w
   | _, _, .case s sp eP eQ, env, w =>
-    (∀ x, sp.split (s.denote env) = .inl x → eP.safe ω S (.cons x env) w) ∧
-    (∀ y, sp.split (s.denote env) = .inr y → eQ.safe ω S (.cons y env) w)
+    (∀ x, sp.split (s.denote env) = .inl x → eP.safe oracle S (.cons x env) w) ∧
+    (∀ y, sp.split (s.denote env) = .inr y → eQ.safe oracle S (.cons y env) w)
   | _, _, .put p i a k, env, w =>
     (p.ok env ∧ (p.get env : Slots _ _).isVacant (i.denote env).toNat = true) ∧
-      k.safe ω S (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
+      k.safe oracle S (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
   | _, _, .take (dflt := _) p i k, env, w =>
     (p.ok env ∧ (p.get env : Slots _ _).isFull (i.denote env).toNat = true) ∧
-      k.safe ω S (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
+      k.safe oracle S (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
         (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) w
   | _, _, .borrowShr p body k, env, w =>
-    p.ok env ∧ body.safe ω S (.cons (p.get env) env) w ∧
-      k.safe ω S (.cons (body.denote ω S (.cons (p.get env) env) w).1 env)
-        (body.denote ω S (.cons (p.get env) env) w).2
+    p.ok env ∧ body.safe oracle S (.cons (p.get env) env) w ∧
+      k.safe oracle S (.cons (body.denote oracle S (.cons (p.get env) env) w).1 env)
+        (body.denote oracle S (.cons (p.get env) env) w).2
   | _, _, .borrowMut p body k, env, w =>
-    p.ok env ∧ body.safe ω S (.cons (p.get env) env) w ∧
-      k.safe ω S (.cons (body.denote ω S (.cons (p.get env) env) w).1.1
-          (p.set env (body.denote ω S (.cons (p.get env) env) w).1.2))
-        (body.denote ω S (.cons (p.get env) env) w).2
+    p.ok env ∧ body.safe oracle S (.cons (p.get env) env) w ∧
+      k.safe oracle S (.cons (body.denote oracle S (.cons (p.get env) env) w).1.1
+          (p.set env (body.denote oracle S (.cons (p.get env) env) w).1.2))
+        (body.denote oracle S (.cons (p.get env) env) w).2
   | _, _, .callRefB _ req body args k, env, w =>
-    args.ok env ∧ req (args.denote env) ∧ (∀ env' w', req env' → body.safe ω S env' w') ∧
-      k.safe ω S (.cons (body.denote ω S (args.denote env) w).1.1
-          (args.writeBack env (body.denote ω S (args.denote env) w).1.2))
-        (body.denote ω S (args.denote env) w).2
+    args.ok env ∧ req (args.denote env) ∧ (∀ env' w', req env' → body.safe oracle S env' w') ∧
+      k.safe oracle S (.cons (body.denote oracle S (args.denote env) w).1.1
+          (args.writeBack env (body.denote oracle S (args.denote env) w).1.2))
+        (body.denote oracle S (args.denote env) w).2
   | _, _, .call (req := req) _ args, env, _ => req (args.denote env)
   | _, _, .callRef (req := req) m args k, env, w =>
     args.ok env ∧ req (args.denote env) ∧
-      k.safe ω S (.cons (S.get m (args.denote env) w).1.1
+      k.safe oracle S (.cons (S.get m (args.denote env) w).1.1
           (args.writeBack env (S.get m (args.denote env) w).1.2))
         (S.get m (args.denote env) w).2
   | _, _, .guard _, _, _ => True
   | _, _, .loop n cs init c body k, env, w =>
-    loopSafe (fun i st w => c.safe ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.safe ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
+    loopSafe (fun i st w => c.safe oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.safe oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => c.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
       (init.denote env, cs.get env) w ∧
-    k.safe ω S (.cons (loopDenote (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
+    k.safe oracle S (.cons (loopDenote (fun i st w => c.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+          (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
           (init.denote env, cs.get env) w).1.1
-        (cs.set env (loopDenote (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
+        (cs.set env (loopDenote (fun i st w => c.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+          (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
           (init.denote env, cs.get env) w).1.2))
-      (loopDenote (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
+      (loopDenote (fun i st w => c.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
+          (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
           (init.denote env, cs.get env) w).2
 
 /-! ## Terms without partial operations -/
 
 /-- `e` has no partial operation, which means no partial place selector, no `put` or `take`, and
 no call with reference arguments and no call by name, whose callee has a `requires`. -/
-def Exp.total : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
+def Exp.total : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
   | _, _, .atom _ => true
   | _, _, .let_ e₁ e₂ => e₁.total && e₂.total
   | _, _, .ite _ e₁ e₂ => e₁.total && e₂.total
@@ -167,8 +167,8 @@ theorem loopSafe_of {σ : Type} (condS bodyS : UInt64 → σ → World → Prop)
 
 /-- A term without partial operations is safe in every environment and world, under every
 oracle. -/
-theorem Exp.safe_of_total (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t)
-    (h : e.total = true) : ∀ (env : Env Γ) (w : World), e.safe ω S env w := by
+theorem Exp.safe_of_total (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (h : e.total = true) : ∀ (env : Env varTypes) (w : World), e.safe oracle S env w := by
   induction e <;> intro env w
   case loop ihc ihb ihk =>
     simp only [Exp.total, Bool.and_eq_true] at h
@@ -201,13 +201,13 @@ theorem loopSafe_unit {σ : Type} (condS bodyS : UInt64 → σ × Unit → World
 
 /-- The obligations of a loop that carries nothing are those of its condition and body, iteration
 by iteration. -/
-theorem Exp.safe_loop0 (ω : Oracle) {Γ : List Ty} {s : Ty} (n : Nat) (init : Atom Γ s)
-    (c : Exp Δ (.usize :: s :: Γ) .bool) (body : Exp Δ (.usize :: s :: Γ) s) (env : Env Γ) (w : World) :
-    (Exp.loop0 n init c body).safe ω S env w ↔
-      loopSafe (fun i a w => c.safe ω S (.cons i (.cons a env)) w)
-        (fun i a w => body.safe ω S (.cons i (.cons a env)) w)
-        (fun i a w => c.denote ω S (.cons i (.cons a env)) w)
-        (fun i a w => body.denote ω S (.cons i (.cons a env)) w) n 0 (init.denote env) w := by
+theorem Exp.safe_loop0 (oracle : Oracle) {varTypes : List Ty} {s : Ty} (n : Nat) (init : Atom varTypes s)
+    (c : Exp fnSigs (.usize :: s :: varTypes) .bool) (body : Exp fnSigs (.usize :: s :: varTypes) s) (env : Env varTypes) (w : World) :
+    (Exp.loop0 n init c body).safe oracle S env w ↔
+      loopSafe (fun i a w => c.safe oracle S (.cons i (.cons a env)) w)
+        (fun i a w => body.safe oracle S (.cons i (.cons a env)) w)
+        (fun i a w => c.denote oracle S (.cons i (.cons a env)) w)
+        (fun i a w => body.denote oracle S (.cons i (.cons a env)) w) n 0 (init.denote env) w := by
   simp only [Exp.safe, Carry.get, Carry.set, and_true]
   exact loopSafe_unit _ _ _ _ _ _ (fun _ _ _ => Iff.rfl) (fun _ _ _ => Iff.rfl) _ _ _ _
 

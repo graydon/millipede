@@ -28,7 +28,7 @@ namespace Millipede.Tests.PairRef
 
 open Millipede
 
-def ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
 
 /-- Swaps the two components of the pair it gets by `&mut`. -/
 mp def swapPair (r : &mut (UInt64 × UInt64)) : Unit := do
@@ -92,8 +92,8 @@ mp def rootStep (r : &mut Arr UInt64 4) : Unit :=
 
 mp program swapProg (root : Arr UInt64 4) init rootInit step rootStep
 
-#guard (swapProg.run ω0 1).1.toList == [4, 3, 2, 1]
-#guard (swapProg.run ω0 2).1.toList == [1, 2, 3, 4]
+#guard (swapProg.run oracle0 1).1.toList == [4, 3, 2, 1]
+#guard (swapProg.run oracle0 2).1.toList == [1, 2, 3, 4]
 example : swapProg.Safe := swapProg.safe
 #guard (compile swapProg x64Linux).toBool
 

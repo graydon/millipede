@@ -8,16 +8,16 @@ public import Millipede.Extern.CExt
 /-!
 # Terms of the core language
 
-A Core term `Exp Δ Γ t` is an intrinsically typed de Bruijn term of type `t` whose free variables
-have the types `Γ`, with index 0 for the head of `Γ`, the innermost binder. Ill-typed terms and
+A Core term `Exp fnSigs varTypes t` is an intrinsically typed de Bruijn term of type `t` whose free variables
+have the types `varTypes`, with index 0 for the head of `varTypes`, the innermost binder. Ill-typed terms and
 unbound variables cannot be built. Terms are in A-normal form, so the operands of primitives,
 conditions, constructors, scrutinees and arguments are atoms. `Exp` is therefore a plain
 inductive type, and its meaning is defined by structural recursion.
 
 The scalar and control constructs are atoms, `let`, `if`, primitive application, a bounded loop,
 calls, `ok` and `err` with a `match` on the linear `Result`, and extern calls. A term
-`Exp Δ Γ t` may call the functions whose signatures `Δ` lists, naming its callee by a membership
-`FMem s Δ`, and a library `FLib` gives the bodies, each placed after the functions it calls, so
+`Exp fnSigs varTypes t` may call the functions whose signatures `fnSigs` lists, naming its callee by a membership
+`FMem s fnSigs`, and a library `FLib` gives the bodies, each placed after the functions it calls, so
 recursion cannot be written. A call by `callB` or `callRefB` contains the callee's body as a
 subterm instead. The memory constructs build values
 from atoms, read, assign and borrow places, fill and empty `Slots` cells, take one step of an
@@ -45,58 +45,58 @@ The design is described in doc/design/embedding.md.
 
 namespace Millipede
 
-/-- A typed de Bruijn index. `Mem t Γ` is a position in `Γ` that holds the type `t`. -/
+/-- A typed de Bruijn index. `Mem t varTypes` is a position in `varTypes` that holds the type `t`. -/
 inductive Mem : Ty → List Ty → Type 1 where
-  | here {t : Ty} {Γ : List Ty} : Mem t (t :: Γ)
-  | there {t s : Ty} {Γ : List Ty} : Mem t Γ → Mem t (s :: Γ)
+  | here {t : Ty} {varTypes : List Ty} : Mem t (t :: varTypes)
+  | there {t s : Ty} {varTypes : List Ty} : Mem t varTypes → Mem t (s :: varTypes)
 
 /-- The numeric de Bruijn index of a `Mem`. -/
-def Mem.idx {t : Ty} : {Γ : List Ty} → Mem t Γ → Nat
+def Mem.idx {t : Ty} : {varTypes : List Ty} → Mem t varTypes → Nat
   | _, .here => 0
   | _, .there m => m.idx + 1
 
-/-- An environment, which holds one value for each type in `Γ`. It is an inductive type, so
+/-- An environment, which holds one value for each type in `varTypes`. It is an inductive type, so
 `simp` sees through it. -/
 inductive Env : List Ty → Type 1 where
   | nil : Env []
-  | cons {t : Ty} {Γ : List Ty} : t.carrier → Env Γ → Env (t :: Γ)
+  | cons {t : Ty} {varTypes : List Ty} : t.carrier → Env varTypes → Env (t :: varTypes)
 
 /-- Look up a variable. -/
-def Env.get {t : Ty} : {Γ : List Ty} → Env Γ → Mem t Γ → t.carrier
+def Env.get {t : Ty} : {varTypes : List Ty} → Env varTypes → Mem t varTypes → t.carrier
   | _, .cons v _, .here => v
   | _, .cons _ env, .there m => env.get m
 
-@[simp] theorem Env.get_here {t : Ty} {Γ : List Ty} (v : t.carrier) (env : Env Γ) :
+@[simp] theorem Env.get_here {t : Ty} {varTypes : List Ty} (v : t.carrier) (env : Env varTypes) :
     (Env.cons v env).get .here = v := rfl
-@[simp] theorem Env.get_there {t s : Ty} {Γ : List Ty} (v : s.carrier) (env : Env Γ)
-    (m : Mem t Γ) : (Env.cons v env).get (.there m) = env.get m := rfl
+@[simp] theorem Env.get_there {t s : Ty} {varTypes : List Ty} (v : s.carrier) (env : Env varTypes)
+    (m : Mem t varTypes) : (Env.cons v env).get (.there m) = env.get m := rfl
 
 /-- The occupancies of an environment's values, in order. They exist only in proofs. -/
-def Env.occs : {Γ : List Ty} → Env Γ → List (Option (List Bool))
+def Env.occs : {varTypes : List Ty} → Env varTypes → List (Option (List Bool))
   | _, .nil => []
   | _, .cons v env => Data.occs v ++ env.occs
 
 @[simp] theorem Env.occs_nil : (Env.nil).occs = [] := rfl
-@[simp] theorem Env.occs_cons {t : Ty} {Γ : List Ty} (v : t.carrier) (env : Env Γ) :
+@[simp] theorem Env.occs_cons {t : Ty} {varTypes : List Ty} (v : t.carrier) (env : Env varTypes) :
     (Env.cons v env).occs = Data.occs v ++ env.occs := rfl
 
 /-- An atom, which is a variable or a literal. -/
-inductive Atom (Γ : List Ty) : Ty → Type 1 where
-  | var {t : Ty} : Mem t Γ → Atom Γ t
-  | lit {t : Ty} : t.carrier → Atom Γ t
+inductive Atom (varTypes : List Ty) : Ty → Type 1 where
+  | var {t : Ty} : Mem t varTypes → Atom varTypes t
+  | lit {t : Ty} : t.carrier → Atom varTypes t
 
 /-- The value of an atom. -/
-def Atom.denote {Γ : List Ty} {t : Ty} : Atom Γ t → Env Γ → t.carrier
+def Atom.denote {varTypes : List Ty} {t : Ty} : Atom varTypes t → Env varTypes → t.carrier
   | .var m, env => env.get m
   | .lit v, _ => v
 
-/-- A list of atoms, one per type in `ps`. -/
-inductive Args (Γ : List Ty) : List Ty → Type 1 where
-  | nil : Args Γ []
-  | cons {t : Ty} {ts : List Ty} : Atom Γ t → Args Γ ts → Args Γ (t :: ts)
+/-- A list of atoms, one per type in `params`. -/
+inductive Args (varTypes : List Ty) : List Ty → Type 1 where
+  | nil : Args varTypes []
+  | cons {t : Ty} {ts : List Ty} : Atom varTypes t → Args varTypes ts → Args varTypes (t :: ts)
 
 /-- The environment built from argument atoms, with the first argument at the head. -/
-def Args.denote {Γ : List Ty} : {ps : List Ty} → Args Γ ps → Env Γ → Env ps
+def Args.denote {varTypes : List Ty} : {ps : List Ty} → Args varTypes ps → Env varTypes → Env ps
   | _, .nil, _ => .nil
   | _, .cons a as, env => .cons (a.denote env) (as.denote env)
 
@@ -104,7 +104,7 @@ def Args.denote {Γ : List Ty} : {ps : List Ty} → Args Γ ps → Env Γ → En
 
 A primitive is data rather than a constructor of `Exp`. Each has a name, a cost and a total
 meaning that is exactly what the machine does, so `+`, `-` and `*` wrap, `x / 0 = 0`,
-`x % 0 = x`, and shift amounts are taken modulo 64. Operands are in the order of `ps`, so `sub`
+`x % 0 = x`, and shift amounts are taken modulo 64. Operands are in the order of `params`, so `sub`
 computes `x - y` with `x` first.
 
 The primitives `add`, `sub`, `mul` and `trunc8` wrap. Each has a twin with the suffix `Nuw`, for
@@ -362,19 +362,19 @@ structure ExtSig where
   noreturn : Bool := false
   /-- for a C function, what the program assumes about its cost and stack; `none` for a system
   call -/
-  c : Option CExt := none
+  cExt : Option CExt := none
 deriving DecidableEq, Repr
 
 /-- The stack bytes that a call of the extern uses below the caller's frame: a C function's
 declared stack, `0` when it declares none, and `0` for a system call. -/
 def ExtSig.cStack (sig : ExtSig) : Nat :=
-  match sig.c with
+  match sig.cExt with
   | some x => x.stack.getD 0
   | none => 0
 
 /-- The C function of the extern with its assumptions, as a list of at most one entry. -/
 def ExtSig.cList (sig : ExtSig) : List (String × CExt) :=
-  match sig.c with
+  match sig.cExt with
   | some x => [(sig.sym, x)]
   | none => []
 
@@ -460,7 +460,7 @@ def tupOffs : List Ty → Nat → List Nat
   | [], _ => []
   | t :: ts, o => o :: tupOffs ts (o + fieldOff (Data.shape (t.carrier × (Ty.tup ts).carrier)) 1)
 
-/-- Where a constructor of kind `kind` from `ps` into `t` puts its arguments, and its tag. -/
+/-- Where a constructor of kind `kind` from `params` into `t` puts its arguments, and its tag. -/
 def planOf (ps : List Ty) (t : Ty) (kind : CtorKind) : List (List Nat) × Option Nat :=
   match kind, t.data.shape with
   | .struct, .prod fs => ((Shape.prodOffsets 0 fs).map fun o => [o], none)
@@ -545,7 +545,7 @@ def LensLaw (s t : Ty) (index : Nat) (get : s.carrier → t.carrier)
     (set : s.carrier → t.carrier → s.carrier) : Prop :=
   LensBytes s t index get set ∧ LensOccs s t index get set
 
-/-- The law of a constructor of kind `kind` that builds `t` from `ps` with `build`. Its placements
+/-- The law of a constructor of kind `kind` that builds `t` from `params` with `build`. Its placements
 are inside the value, pairwise disjoint and after the tag byte, and any bytes that hold the
 arguments and the tag represent the built value. -/
 def CtorLaw (ps : List Ty) (t : Ty) (kind : CtorKind) (build : Env ps → t.carrier) : Prop :=
@@ -630,38 +630,38 @@ together. `rangeS` and `pair2S` are a sub-slice and a pair of elements of a view
 reference binder is a variable whose value is the referenced value. Each partial selector carries
 an `Inhabited` instance, so its meaning is total and returns `default` when its obligation
 fails. -/
-inductive Place (Γ : List Ty) : Ty → Type 1 where
-  | var {t : Ty} : Mem t Γ → Place Γ t
-  | field {s t : Ty} : Place Γ s → Lens s t → Place Γ t
+inductive Place (varTypes : List Ty) : Ty → Type 1 where
+  | var {t : Ty} : Mem t varTypes → Place varTypes t
+  | field {s t : Ty} : Place varTypes s → Lens s t → Place varTypes t
   /-- `p[i]`, with the obligation `i < n` -/
-  | index {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place Γ (.arr t n) → Atom Γ .usize → Place Γ t
+  | index {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place varTypes (.arr t n) → Atom varTypes .usize → Place varTypes t
   /-- the content of the `Slots` cell `s[i]`, with the obligation that `i < n` and the cell is
   full -/
-  | slot {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place Γ (.slots t n) → Atom Γ .usize →
-      Place Γ t
+  | slot {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place varTypes (.slots t n) → Atom varTypes .usize →
+      Place varTypes t
   /-- the slice `p[lo..lo+len]`, with the obligation `lo + len ≤ n`; it is a view of `len`
   elements, which is only borrowed or passed by reference, and its elements are its full cells -/
-  | range {t : Ty} {n : Nat} : Place Γ (.arr t n) → Atom Γ .usize → Atom Γ .usize →
-      Place Γ (.view t n)
+  | range {t : Ty} {n : Nat} : Place varTypes (.arr t n) → Atom varTypes .usize → Atom varTypes .usize →
+      Place varTypes (.view t n)
   /-- the elements `p[i]` and `p[j]` together, with the obligation that `i < n`, `j < n` and
   `i ≠ j` -/
-  | pair2 {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place Γ (.arr t n) → Atom Γ .usize →
-      Atom Γ .usize → Place Γ (.pair t t)
+  | pair2 {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place varTypes (.arr t n) → Atom varTypes .usize →
+      Atom varTypes .usize → Place varTypes (.pair t t)
   /-- the sub-slice `s[lo..lo+len]` of a slice view or `Slots` variable `s`, a view of `len`
   elements whose cell `k` is `s`'s cell `lo + k`. Its obligation is `lo + len ≤ n` with the cells
   below `lo + len` full, and since a view's full cells are its first `s.len`, this means
   `lo + len ≤ s.len`. -/
-  | rangeS {t : Ty} {n : Nat} : Mem (.slots t n) Γ → Atom Γ .usize → Atom Γ .usize →
-      Place Γ (.view t n)
+  | rangeS {t : Ty} {n : Nat} : Mem (.slots t n) varTypes → Atom varTypes .usize → Atom varTypes .usize →
+      Place varTypes (.view t n)
   /-- the cells `s[i]` and `s[j]` of a slice view or `Slots` variable together, with the
   obligation that both are full and `i ≠ j` -/
-  | pair2S {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Mem (.slots t n) Γ → Atom Γ .usize →
-      Atom Γ .usize → Place Γ (.pair t t)
+  | pair2S {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Mem (.slots t n) varTypes → Atom varTypes .usize →
+      Atom varTypes .usize → Place varTypes (.pair t t)
 
 /-- Whether a place's obligations can be decided at run time. This holds for every selector but a
 `Slots` cell, whose occupancy has no run-time representation, and the checked form
 `Guard.valid` exists only for such places. -/
-def Place.checkable {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
+def Place.checkable {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
   | _, .var _ => true
   | _, .field p _ => p.checkable
   | _, .index (dflt := _) p _ => p.checkable
@@ -671,42 +671,42 @@ def Place.checkable {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
   | _, .rangeS _ _ _ => false
   | _, .pair2S (dflt := _) _ _ _ => false
 
-/-- Call arguments with modes. `RArgs Γ ps os` has one argument per parameter in `ps`, and `os`
+/-- Call arguments with modes. `RArgs varTypes ps os` has one argument per parameter in `params`, and `os`
 lists the types of the `mut` parameters, whose updated values the callee returns in order. -/
-inductive RArgs (Γ : List Ty) : List Ty → List Ty → Type 1 where
-  | nil : RArgs Γ [] []
+inductive RArgs (varTypes : List Ty) : List Ty → List Ty → Type 1 where
+  | nil : RArgs varTypes [] []
   /-- an owned argument, moved when its type is linear and copied otherwise -/
-  | own {t : Ty} {ps os : List Ty} : Atom Γ t → RArgs Γ ps os → RArgs Γ (t :: ps) os
+  | own {t : Ty} {ps os : List Ty} : Atom varTypes t → RArgs varTypes ps os → RArgs varTypes (t :: ps) os
   /-- `&p` -/
-  | shr {t : Ty} {ps os : List Ty} : Place Γ t → RArgs Γ ps os → RArgs Γ (t :: ps) os
+  | shr {t : Ty} {ps os : List Ty} : Place varTypes t → RArgs varTypes ps os → RArgs varTypes (t :: ps) os
   /-- `&mut p` -/
-  | mut {t : Ty} {ps os : List Ty} : Place Γ t → RArgs Γ ps os → RArgs Γ (t :: ps) (t :: os)
+  | mut {t : Ty} {ps os : List Ty} : Place varTypes t → RArgs varTypes ps os → RArgs varTypes (t :: ps) (t :: os)
 
 /-- The run-time conditions that the checked forms test. There is no guard on a `Slots` cell,
 because its occupancy cannot be observed at run time. -/
-inductive Guard (Γ : List Ty) : Type 1 where
+inductive Guard (varTypes : List Ty) : Type 1 where
   /-- the obligations of a checkable place hold, so its indices are in range and distinct -/
-  | valid {t : Ty} (p : Place Γ t) (h : p.checkable = true) : Guard Γ
+  | valid {t : Ty} (p : Place varTypes t) (h : p.checkable = true) : Guard varTypes
 
 /-- A source of bytes for an input buffer, either constant bytes or the shared slice
 `a[lo..lo+len]` of a byte array, with the obligation `lo + len ≤ n`. The slice is passed as a
 pointer and a length. -/
-inductive Buf (Γ : List Ty) : Type 1 where
+inductive Buf (varTypes : List Ty) : Type 1 where
   | const (bs : List UInt8)
-  | slice {n : Nat} (a : Place Γ (.arr .u8 n)) (lo len : Atom Γ .usize)
+  | slice {n : Nat} (a : Place varTypes (.arr .u8 n)) (lo len : Atom varTypes .usize)
 
 /-- Extern arguments, matched to a parameter list. -/
-inductive EArgs (Γ : List Ty) : List ExtParam → Type 1 where
-  | nil : EArgs Γ []
-  | word {ps : List ExtParam} : Atom Γ .u64 → EArgs Γ ps → EArgs Γ (.word :: ps)
-  | bufIn {ps : List ExtParam} : Buf Γ → EArgs Γ ps → EArgs Γ (.bufIn :: ps)
-  | bufOut {ps : List ExtParam} {cap : Nat} : EArgs Γ ps → EArgs Γ (.bufOut cap :: ps)
+inductive EArgs (varTypes : List Ty) : List ExtParam → Type 1 where
+  | nil : EArgs varTypes []
+  | word {ps : List ExtParam} : Atom varTypes .u64 → EArgs varTypes ps → EArgs varTypes (.word :: ps)
+  | bufIn {ps : List ExtParam} : Buf varTypes → EArgs varTypes ps → EArgs varTypes (.bufIn :: ps)
+  | bufOut {ps : List ExtParam} {cap : Nat} : EArgs varTypes ps → EArgs varTypes (.bufOut cap :: ps)
   /-- the mutable slice `a[lo..lo+cap]` of a byte array, with the obligation `lo + cap ≤ n` -/
-  | sliceOut {ps : List ExtParam} {n : Nat} (a : Place Γ (.arr .u8 n)) (lo cap : Atom Γ .usize) :
-      EArgs Γ ps → EArgs Γ (.sliceOut :: ps)
+  | sliceOut {ps : List ExtParam} {n : Nat} (a : Place varTypes (.arr .u8 n)) (lo cap : Atom varTypes .usize) :
+      EArgs varTypes ps → EArgs varTypes (.sliceOut :: ps)
 
 /-- The arguments contain no mutable slice, as for a plain `Exp.ext` call. -/
-def EArgs.noOut {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Bool
+def EArgs.noOut {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => true
   | _, .word _ as => as.noOut
   | _, .bufIn _ as => as.noOut
@@ -717,219 +717,219 @@ def EArgs.noOut {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Bool
 a loop body may write, each as a whole variable. In the value semantics the body hands back their
 updated values with the accumulator, so they pass through the iterations, while the machine
 updates them in place. -/
-inductive Carry (Γ : List Ty) : List Ty → Type 1 where
-  | nil : Carry Γ []
-  | cons {t : Ty} {ts : List Ty} : Mem t Γ → Carry Γ ts → Carry Γ (t :: ts)
+inductive Carry (varTypes : List Ty) : List Ty → Type 1 where
+  | nil : Carry varTypes []
+  | cons {t : Ty} {ts : List Ty} : Mem t varTypes → Carry varTypes ts → Carry varTypes (t :: ts)
 
 /-- The de Bruijn indices of the carried variables, in order. -/
-def Carry.idxs {Γ : List Ty} : {ts : List Ty} → Carry Γ ts → List Nat
+def Carry.idxs {varTypes : List Ty} : {ts : List Ty} → Carry varTypes ts → List Nat
   | _, .nil => []
   | _, .cons m cs => m.idx :: cs.idxs
 
 /-- The carried variables are pairwise distinct. -/
-def Carry.distinct {Γ : List Ty} : {ts : List Ty} → Carry Γ ts → Bool
+def Carry.distinct {varTypes : List Ty} : {ts : List Ty} → Carry varTypes ts → Bool
   | _, .nil => true
   | _, .cons m cs => !cs.idxs.contains m.idx && cs.distinct
 
 /-! ## Callee signatures -/
 
 /-- The signature of a function that a term may call by name, which is its parameter types, its
-result type and its precondition `req`, which every caller must establish. This is a mix: `ps` and
-`r` are data and `req` is a proposition. -/
+result type and its precondition `req`, which every caller must establish. This is a mix: `params` and
+`ret` are data and `req` is a proposition. -/
 structure FSig where
   /-- the parameter types, index 0 first -/
-  ps : List Ty
+  params : List Ty
   /-- the result type -/
-  r : Ty
+  ret : Ty
   /-- the precondition on the arguments -/
-  req : Env ps → Prop
+  req : Env params → Prop
 
-/-- `FMem s Δ` names one member of the signature list `Δ` whose signature is `s`. -/
+/-- `FMem s fnSigs` names one member of the signature list `fnSigs` whose signature is `s`. -/
 inductive FMem : FSig → List FSig → Type 1 where
-  | here {s : FSig} {Δ : List FSig} : FMem s (s :: Δ)
-  | there {s s' : FSig} {Δ : List FSig} : FMem s Δ → FMem s (s' :: Δ)
+  | here {s : FSig} {fnSigs : List FSig} : FMem s (s :: fnSigs)
+  | there {s s' : FSig} {fnSigs : List FSig} : FMem s fnSigs → FMem s (s' :: fnSigs)
 
 /-- The position of a member, counted from the head of the list. -/
-def FMem.idx {s : FSig} : {Δ : List FSig} → FMem s Δ → Nat
+def FMem.idx {s : FSig} : {fnSigs : List FSig} → FMem s fnSigs → Nat
   | _, .here => 0
   | _, .there m => m.idx + 1
 
-/-- A renaming that sends each member of `Δ` to a member of `Δ'` with the same signature. -/
+/-- A renaming that sends each member of `fnSigs` to a member of `fnSigs'` with the same signature. -/
 inductive FRen : List FSig → List FSig → Type 1 where
-  | nil {Δ' : List FSig} : FRen [] Δ'
-  | cons {s : FSig} {Δ Δ' : List FSig} : FMem s Δ' → FRen Δ Δ' → FRen (s :: Δ) Δ'
+  | nil {fnSigs' : List FSig} : FRen [] fnSigs'
+  | cons {s : FSig} {fnSigs fnSigs' : List FSig} : FMem s fnSigs' → FRen fnSigs fnSigs' → FRen (s :: fnSigs) fnSigs'
 
 /-- The image of a member under a renaming. -/
-def FRen.get : {s : FSig} → {Δ Δ' : List FSig} → FRen Δ Δ' → FMem s Δ → FMem s Δ'
+def FRen.get : {s : FSig} → {fnSigs fnSigs' : List FSig} → FRen fnSigs fnSigs' → FMem s fnSigs → FMem s fnSigs'
   | _, _, _, .cons m _, .here => m
   | _, _, _, .cons _ ρ, .there k => ρ.get k
 
 /-- A renaming into a list extended at its head. -/
-def FRen.weaken {s' : FSig} : {Δ Δ' : List FSig} → FRen Δ Δ' → FRen Δ (s' :: Δ')
+def FRen.weaken {s' : FSig} : {fnSigs fnSigs' : List FSig} → FRen fnSigs fnSigs' → FRen fnSigs (s' :: fnSigs')
   | _, _, .nil => .nil
   | _, _, .cons m ρ => .cons (.there m) ρ.weaken
 
-/-- A function environment gives each member of `Δ` a meaning, which maps the arguments and the
+/-- A function environment gives each member of `fnSigs` a meaning, which maps the arguments and the
 world to the result and the new world. -/
 inductive FEnv : List FSig → Type 1 where
   | nil : FEnv []
-  | cons {s : FSig} {Δ : List FSig} : (Env s.ps → World → s.r.carrier × World) → FEnv Δ →
-      FEnv (s :: Δ)
+  | cons {s : FSig} {fnSigs : List FSig} : (Env s.params → World → s.ret.carrier × World) → FEnv fnSigs →
+      FEnv (s :: fnSigs)
 
 /-- The meaning of one member. -/
-def FEnv.get : {s : FSig} → {Δ : List FSig} → FEnv Δ → FMem s Δ → Env s.ps → World →
-    s.r.carrier × World
+def FEnv.get : {s : FSig} → {fnSigs : List FSig} → FEnv fnSigs → FMem s fnSigs → Env s.params → World →
+    s.ret.carrier × World
   | _, _, .cons f _, .here => f
   | _, _, .cons _ S, .there m => S.get m
 
-/-- The environment of `Δ` read through a renaming into `Δ'`. -/
-def FEnv.pull {Δ' : List FSig} (S : FEnv Δ') : {Δ : List FSig} → FRen Δ Δ' → FEnv Δ
+/-- The environment of `fnSigs` read through a renaming into `fnSigs'`. -/
+def FEnv.pull {fnSigs' : List FSig} (S : FEnv fnSigs') : {fnSigs : List FSig} → FRen fnSigs fnSigs' → FEnv fnSigs
   | _, .nil => .nil
   | _, .cons m ρ => .cons (S.get m) (S.pull ρ)
 
-@[simp] theorem FEnv.pull_get {Δ Δ' : List FSig} (S : FEnv Δ') (ρ : FRen Δ Δ') {s : FSig}
-    (m : FMem s Δ) : (S.pull ρ).get m = S.get (ρ.get m) := by
+@[simp] theorem FEnv.pull_get {fnSigs fnSigs' : List FSig} (S : FEnv fnSigs') (fnRen : FRen fnSigs fnSigs') {s : FSig}
+    (m : FMem s fnSigs) : (S.pull fnRen).get m = S.get (fnRen.get m) := by
   induction m with
-  | here => cases ρ; rfl
-  | there k ih => cases ρ; exact ih _
+  | here => cases fnRen; rfl
+  | there k ih => cases fnRen; exact ih _
 
-@[simp] theorem FEnv.pull_weaken {s' : FSig} {Δ Δ' : List FSig}
-    (f : Env s'.ps → World → s'.r.carrier × World) (S : FEnv Δ') (ρ : FRen Δ Δ') :
-    (FEnv.cons f S).pull ρ.weaken = S.pull ρ := by
-  induction ρ with
+@[simp] theorem FEnv.pull_weaken {s' : FSig} {fnSigs fnSigs' : List FSig}
+    (f : Env s'.params → World → s'.ret.carrier × World) (S : FEnv fnSigs') (fnRen : FRen fnSigs fnSigs') :
+    (FEnv.cons f S).pull fnRen.weaken = S.pull fnRen := by
+  induction fnRen with
   | nil => rfl
-  | cons m ρ ih => simp only [FRen.weaken, FEnv.pull, FEnv.get, ih]
+  | cons m fnRen ih => simp only [FRen.weaken, FEnv.pull, FEnv.get, ih]
 
-/-- A cost environment gives each member of `Δ` a bound on the cost of one call of it, which a
+/-- A cost environment gives each member of `fnSigs` a bound on the cost of one call of it, which a
 caller is charged in place of the callee's body. -/
 inductive CostEnv : List FSig → Type 1 where
   | nil : CostEnv []
-  | cons {s : FSig} {Δ : List FSig} : Nat → CostEnv Δ → CostEnv (s :: Δ)
+  | cons {s : FSig} {fnSigs : List FSig} : Nat → CostEnv fnSigs → CostEnv (s :: fnSigs)
 
 /-- The bound of one member. -/
-def CostEnv.get : {s : FSig} → {Δ : List FSig} → CostEnv Δ → FMem s Δ → Nat
+def CostEnv.get : {s : FSig} → {fnSigs : List FSig} → CostEnv fnSigs → FMem s fnSigs → Nat
   | _, _, .cons c _, .here => c
   | _, _, .cons _ C, .there m => C.get m
 
-/-- The cost environment of `Δ` read through a renaming into `Δ'`. -/
-def CostEnv.pull {Δ' : List FSig} (C : CostEnv Δ') : {Δ : List FSig} → FRen Δ Δ' → CostEnv Δ
+/-- The cost environment of `fnSigs` read through a renaming into `fnSigs'`. -/
+def CostEnv.pull {fnSigs' : List FSig} (C : CostEnv fnSigs') : {fnSigs : List FSig} → FRen fnSigs fnSigs' → CostEnv fnSigs
   | _, .nil => .nil
   | _, .cons m ρ => .cons (C.get m) (C.pull ρ)
 
 /-! ## Terms -/
 
 /-- Core terms in A-normal form. -/
-inductive Exp (Δ : List FSig) : List Ty → Ty → Type 1 where
+inductive Exp (fnSigs : List FSig) : List Ty → Ty → Type 1 where
   /-- return an atom -/
-  | atom {Γ : List Ty} {t : Ty} : Atom Γ t → Exp Δ Γ t
+  | atom {varTypes : List Ty} {t : Ty} : Atom varTypes t → Exp fnSigs varTypes t
   /-- `let x := e₁; e₂`, where `x` is index 0 in `e₂` -/
-  | let_ {Γ : List Ty} {s t : Ty} : Exp Δ Γ s → Exp Δ (s :: Γ) t → Exp Δ Γ t
+  | let_ {varTypes : List Ty} {s t : Ty} : Exp fnSigs varTypes s → Exp fnSigs (s :: varTypes) t → Exp fnSigs varTypes t
   /-- `if c then e₁ else e₂` -/
-  | ite {Γ : List Ty} {t : Ty} : Atom Γ .bool → Exp Δ Γ t → Exp Δ Γ t → Exp Δ Γ t
+  | ite {varTypes : List Ty} {t : Ty} : Atom varTypes .bool → Exp fnSigs varTypes t → Exp fnSigs varTypes t → Exp fnSigs varTypes t
   /-- primitive application -/
-  | prim {Γ ps : List Ty} {r : Ty} : Prim ps r → Args Γ ps → Exp Δ Γ r
+  | prim {varTypes ps : List Ty} {r : Ty} : Prim ps r → Args varTypes ps → Exp fnSigs varTypes r
   /-- a call of a previously defined function, whose body is a closed subterm over its
-  parameters `ps`, so there is no recursion -/
-  | callB {Γ ps : List Ty} {r : Ty} (name : String) : Exp Δ ps r → Args Γ ps → Exp Δ Γ r
+  parameters `params`, so there is no recursion -/
+  | callB {varTypes ps : List Ty} {r : Ty} (name : String) : Exp fnSigs ps r → Args varTypes ps → Exp fnSigs varTypes r
   /-- a call of the member `m` of the callee signatures, whose precondition is `req` -/
-  | call {Γ ps : List Ty} {r : Ty} {req : Env ps → Prop} (m : FMem ⟨ps, r, req⟩ Δ) :
-      Args Γ ps → Exp Δ Γ r
+  | call {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop} (m : FMem ⟨ps, r, req⟩ fnSigs) :
+      Args varTypes ps → Exp fnSigs varTypes r
   /-- `ok a : Result ε α` -/
-  | ok {Γ : List Ty} {ε α : Ty} : Atom Γ α → Exp Δ Γ (.result ε α)
+  | ok {varTypes : List Ty} {ε α : Ty} : Atom varTypes α → Exp fnSigs varTypes (.result ε α)
   /-- `err e : Result ε α` -/
-  | err {Γ : List Ty} {ε α : Ty} : Atom Γ ε → Exp Δ Γ (.result ε α)
+  | err {varTypes : List Ty} {ε α : Ty} : Atom varTypes ε → Exp fnSigs varTypes (.result ε α)
   /-- `match r with | err e => onErr | ok a => onOk`, where the payload is index 0 in each arm -/
-  | match_ {Γ : List Ty} {ε α t : Ty} : Atom Γ (.result ε α) → Exp Δ (ε :: Γ) t →
-      Exp Δ (α :: Γ) t → Exp Δ Γ t
+  | match_ {varTypes : List Ty} {ε α t : Ty} : Atom varTypes (.result ε α) → Exp fnSigs (ε :: varTypes) t →
+      Exp fnSigs (α :: varTypes) t → Exp fnSigs varTypes t
   /-- an extern call -/
-  | ext {Γ : List Ty} (sig : ExtSig) : EArgs Γ sig.params → Exp Δ Γ .u64
+  | ext {varTypes : List Ty} (sig : ExtSig) : EArgs varTypes sig.params → Exp fnSigs varTypes .u64
   /-- `let x := sig(args); k` for an extern that writes into mutable byte slices. The bytes the
   oracle supplies are written into the slices, and `x` is the raw result word, which for `read`
   is the count. -/
-  | extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) : EArgs Γ sig.params → Exp Δ (.u64 :: Γ) u →
-      Exp Δ Γ u
+  | extMut {varTypes : List Ty} {u : Ty} (sig : ExtSig) : EArgs varTypes sig.params → Exp fnSigs (.u64 :: varTypes) u →
+      Exp fnSigs varTypes u
   /-- builds a struct, an enum variant or an array from atoms -/
-  | mk {Γ ps : List Ty} {t : Ty} : Ctor ps t → Args Γ ps → Exp Δ Γ t
+  | mk {varTypes ps : List Ty} {t : Ty} : Ctor ps t → Args varTypes ps → Exp fnSigs varTypes t
   /-- copies the value of a place -/
-  | read {Γ : List Ty} {t : Ty} : Place Γ t → Exp Δ Γ t
+  | read {varTypes : List Ty} {t : Ty} : Place varTypes t → Exp fnSigs varTypes t
   /-- `p := a; k` -/
-  | assign {Γ : List Ty} {t u : Ty} : Place Γ t → Atom Γ t → Exp Δ Γ u → Exp Δ Γ u
+  | assign {varTypes : List Ty} {t u : Ty} : Place varTypes t → Atom varTypes t → Exp fnSigs varTypes u → Exp fnSigs varTypes u
   /-- `match s with | P x => onP | rest y => onQ`, one step of an exhaustive match, where the
   payload is index 0 in each arm -/
-  | case {Γ : List Ty} {t p q u : Ty} : Atom Γ t → Split t p q → Exp Δ (p :: Γ) u →
-      Exp Δ (q :: Γ) u → Exp Δ Γ u
+  | case {varTypes : List Ty} {t p q u : Ty} : Atom varTypes t → Split t p q → Exp fnSigs (p :: varTypes) u →
+      Exp fnSigs (q :: varTypes) u → Exp fnSigs varTypes u
   /-- `s.put i a; k`, which fills the empty cell `i`, with the obligation that `i < n` and the
   cell is empty -/
-  | put {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} : Place Γ (.slots t n) → Atom Γ .usize →
-      Atom Γ t → Exp Δ Γ u → Exp Δ Γ u
+  | put {varTypes : List Ty} {t : Ty} {n : Nat} {u : Ty} : Place varTypes (.slots t n) → Atom varTypes .usize →
+      Atom varTypes t → Exp fnSigs varTypes u → Exp fnSigs varTypes u
   /-- `let x := s.take i; k`, which empties the full cell `i` and owns its value, with the
   obligation that `i < n` and the cell is full -/
-  | take {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} [dflt : Inhabited t.carrier] :
-      Place Γ (.slots t n) → Atom Γ .usize → Exp Δ (t :: Γ) u → Exp Δ Γ u
+  | take {varTypes : List Ty} {t : Ty} {n : Nat} {u : Ty} [dflt : Inhabited t.carrier] :
+      Place varTypes (.slots t n) → Atom varTypes .usize → Exp fnSigs (t :: varTypes) u → Exp fnSigs varTypes u
   /-- `let x := { let r = &p; body }; k` -/
-  | borrowShr {Γ : List Ty} {t u v : Ty} : Place Γ t → Exp Δ (t :: Γ) u → Exp Δ (u :: Γ) v → Exp Δ Γ v
+  | borrowShr {varTypes : List Ty} {t u v : Ty} : Place varTypes t → Exp fnSigs (t :: varTypes) u → Exp fnSigs (u :: varTypes) v → Exp fnSigs varTypes v
   /-- `let x := { let r = &mut p; body }; k`, where `body` returns its result and the final value
   of `*r`, which is written back to `p` -/
-  | borrowMut {Γ : List Ty} {t u v : Ty} : Place Γ t → Exp Δ (t :: Γ) (.pair u t) →
-      Exp Δ (u :: Γ) v → Exp Δ Γ v
+  | borrowMut {varTypes : List Ty} {t u v : Ty} : Place varTypes t → Exp fnSigs (t :: varTypes) (.pair u t) →
+      Exp fnSigs (u :: varTypes) v → Exp fnSigs varTypes v
   /-- `let x := f(args); k` with reference arguments and the callee's `requires`, where the
   callee returns its result and the updated values of its `mut` parameters -/
-  | callRefB {Γ ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop) :
-      Exp Δ ps (.pair r (.tup os)) → RArgs Γ ps os → Exp Δ (r :: Γ) u → Exp Δ Γ u
+  | callRefB {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop) :
+      Exp fnSigs ps (.pair r (.tup os)) → RArgs varTypes ps os → Exp fnSigs (r :: varTypes) u → Exp fnSigs varTypes u
   /-- `let x := f(args); k` with reference arguments, where `f` is the member `m` of the callee
   signatures, which returns its result and the updated values of its `mut` parameters -/
-  | callRef {Γ ps os : List Ty} {r u : Ty} {req : Env ps → Prop}
-      (m : FMem ⟨ps, .pair r (.tup os), req⟩ Δ) : RArgs Γ ps os → Exp Δ (r :: Γ) u → Exp Δ Γ u
+  | callRef {varTypes ps os : List Ty} {r u : Ty} {req : Env ps → Prop}
+      (m : FMem ⟨ps, .pair r (.tup os), req⟩ fnSigs) : RArgs varTypes ps os → Exp fnSigs (r :: varTypes) u → Exp fnSigs varTypes u
   /-- the checked test of an obligation, which is `ok ()` when it holds and `err ()` otherwise -/
-  | guard {Γ : List Ty} : Guard Γ → Exp Δ Γ (.result .unit .unit)
+  | guard {varTypes : List Ty} : Guard varTypes → Exp fnSigs varTypes (.result .unit .unit)
   /-- `let x := (for i in 0...<n do (if !c then break); acc := body); k`, which may write the
   loop-carried variables `cs`. In `c` and `body`, index 0 is the counter `i : usize` and index 1
   is `acc`. The body may assign the carried variables and hands back the new accumulator with
   their values, which they hold in the next iteration and, after the loop, in `k`, where index 0
   is the final accumulator. The condition writes nothing. -/
-  | loop {Γ ts : List Ty} {s u : Ty} (n : Nat) (cs : Carry Γ ts) : Atom Γ s →
-      Exp Δ (.usize :: s :: Γ) .bool → Exp Δ (.usize :: s :: Γ) (.pair s (.tup ts)) →
-      Exp Δ (s :: Γ) u → Exp Δ Γ u
+  | loop {varTypes ts : List Ty} {s u : Ty} (n : Nat) (cs : Carry varTypes ts) : Atom varTypes s →
+      Exp fnSigs (.usize :: s :: varTypes) .bool → Exp fnSigs (.usize :: s :: varTypes) (.pair s (.tup ts)) →
+      Exp fnSigs (s :: varTypes) u → Exp fnSigs varTypes u
 
-/-- A function, with its name, parameter types `ps`, result type `r` and body. `ps` is the body's
+/-- A function, with its name, parameter types `params`, result type `ret` and body. `params` is the body's
 context, so `ps[0]` is de Bruijn index 0, and call arguments are given in the same order. `mp def`
 binds the last source parameter at index 0, so `clampAdd x y` has `ps = [y, x]`. This is a mix:
 `requires` is a proposition and the other fields are data. -/
-structure Fn (Δ : List FSig) (ps : List Ty) (r : Ty) where
+structure Fn (fnSigs : List FSig) (ps : List Ty) (r : Ty) where
   /-- the function's name, which is its symbol -/
   name : String
   /-- the body, whose context is the parameters -/
-  body : Exp Δ ps r
+  body : Exp fnSigs ps r
   /-- the precondition that callers must establish, under which the obligations of `f.body` are
   proved once -/
   requires : Env ps → Prop := fun _ => True
 
 /-- A call to `f` with argument atoms. -/
-abbrev Fn.call {Δ : List FSig} {Γ ps : List Ty} {r : Ty} (f : Fn Δ ps r) (args : Args Γ ps) : Exp Δ Γ r :=
+abbrev Fn.call {fnSigs : List FSig} {varTypes ps : List Ty} {r : Ty} (f : Fn fnSigs ps r) (args : Args varTypes ps) : Exp fnSigs varTypes r :=
   .callB f.name f.body args
 
-/-- A function with reference parameters `ps`, of which those passed `&mut` have the types `os`.
+/-- A function with reference parameters `params`, of which those passed `&mut` have the types `os`.
 The body returns the result together with the final values of the `mut` parameters, which the
 caller writes back. This is a mix: `requires` is a proposition and the other fields are data. -/
-structure FnRef (Δ : List FSig) (ps os : List Ty) (r : Ty) where
+structure FnRef (fnSigs : List FSig) (ps os : List Ty) (r : Ty) where
   /-- the function's name, which is its symbol -/
   name : String
   /-- the body, which returns the result paired with the final values of the `mut` parameters -/
-  body : Exp Δ ps (.pair r (.tup os))
+  body : Exp fnSigs ps (.pair r (.tup os))
   /-- the precondition that callers must establish -/
   requires : Env ps → Prop := fun _ => True
 
 /-- A library over imports `Δi` lists function bodies in definition order. Each body is typed
-against its own callee list `Δf` and placed by a renaming into the functions before it, so a
+against its own callee list `bodySigs` and placed by a renaming into the functions before it, so a
 function's term does not change when it is linked into a larger library. `name` is its symbol. -/
 inductive FLib (Δi : List FSig) : List FSig → Type 1 where
   | nil : FLib Δi Δi
-  | cons {Δ Δf : List FSig} (L : FLib Δi Δ) (name : String) (s : FSig) (ρ : FRen Δf Δ)
-      (body : Exp Δf s.ps s.r) : FLib Δi (s :: Δ)
+  | cons {fnSigs bodySigs : List FSig} (L : FLib Δi fnSigs) (name : String) (s : FSig) (fnRen : FRen bodySigs fnSigs)
+      (body : Exp bodySigs s.params s.ret) : FLib Δi (s :: fnSigs)
 
 /-- Linking places `B`, built over the whole of `A`, on top of `A`. -/
-def FLib.append {Δ₀ Δ₁ : List FSig} (A : FLib Δ₀ Δ₁) : {Δ₂ : List FSig} → FLib Δ₁ Δ₂ →
-    FLib Δ₀ Δ₂
+def FLib.append {fnSigs₀ fnSigs₁ : List FSig} (A : FLib fnSigs₀ fnSigs₁) : {fnSigs₂ : List FSig} → FLib fnSigs₁ fnSigs₂ →
+    FLib fnSigs₀ fnSigs₂
   | _, .nil => A
   | _, .cons B n s ρ b => .cons (A.append B) n s ρ b
 

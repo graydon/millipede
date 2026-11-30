@@ -64,12 +64,12 @@ else. -/
 
 /-- The count of the atom if its variable is marked. `ms` holds the marks by de Bruijn index,
 innermost first. -/
-def marked {Γ : List Ty} {t : Ty} (ms : List Bool) : Atom Γ t → Nat
+def marked {varTypes : List Ty} {t : Ty} (ms : List Bool) : Atom varTypes t → Nat
   | .var m => if ms.getD m.idx false then 1 else 0
   | .lit _ => 0
 
 /-- Marked indices and bounds of a place. -/
-def place {Γ : List Ty} (ms : List Bool) : {t : Ty} → Place Γ t → Nat
+def place {varTypes : List Ty} (ms : List Bool) : {t : Ty} → Place varTypes t → Nat
   | _, .var _ => 0
   | _, .field p _ => place ms p
   | _, .index (dflt := _) p i | _, .slot (dflt := _) p i => place ms p + marked ms i
@@ -79,20 +79,20 @@ def place {Γ : List Ty} (ms : List Bool) : {t : Ty} → Place Γ t → Nat
   | _, .pair2S (dflt := _) _ i j => marked ms i + marked ms j
 
 /-- Marked bounds of an extern's slice arguments. -/
-def eargs {Γ : List Ty} (ms : List Bool) : {ps : List ExtParam} → EArgs Γ ps → Nat
+def eargs {varTypes : List Ty} (ms : List Bool) : {ps : List ExtParam} → EArgs varTypes ps → Nat
   | _, .nil => 0
   | _, .word _ as | _, .bufIn (.const _) as | _, .bufOut as => eargs ms as
   | _, .bufIn (.slice a lo len) as | _, .sliceOut a lo len as =>
     place ms a + marked ms lo + marked ms len + eargs ms as
 
 /-- Marked places of a call's reference arguments. -/
-def rargs {Γ : List Ty} (ms : List Bool) : {ps os : List Ty} → RArgs Γ ps os → Nat
+def rargs {varTypes : List Ty} (ms : List Bool) : {ps os : List Ty} → RArgs varTypes ps os → Nat
   | _, _, .nil => 0
   | _, _, .own _ as => rargs ms as
   | _, _, .shr p as | _, _, .mut p as => place ms p + rargs ms as
 
 /-- The count of marked indices and bounds in `e`, and whether its value is marked. -/
-def exp {Γ : List Ty} (ms : List Bool) : {t : Ty} → Exp [] Γ t → Nat × Bool
+def exp {varTypes : List Ty} (ms : List Bool) : {t : Ty} → Exp [] varTypes t → Nat × Bool
   | _, .atom a => (0, marked ms a == 1)
   | _, .let_ e₁ e₂ => let r := exp ms e₁; let k := exp (r.2 :: ms) e₂; (r.1 + k.1, k.2)
   | _, .ite _ e₁ e₂ => ((exp ms e₁).1 + (exp ms e₂).1, (exp ms e₁).2 || (exp ms e₂).2)
@@ -114,7 +114,7 @@ def exp {Γ : List Ty} (ms : List Bool) : {t : Ty} → Exp [] Γ t → Nat × Bo
 
 /-- The count of wrapping results used as an index or a bound in `e`, its callees not
 included. -/
-def count {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Nat := (exp [] e).1
+def count {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Nat := (exp [] e).1
 
 end Millipede.Wraps
 
@@ -136,21 +136,21 @@ def cFigures (p : Program) : String :=
   (if cs.all (·.2.stack.isSome) then ""
   else s!"                  stack unbounded: no declared stack for {names (·.stack.isNone)}\n")
 
-/-- The stack line of the report for frame model `φ`, named `φn`, with the image's stack size
+/-- The stack line of the report for frame model `frameModel`, named `φn`, with the image's stack size
 `img`. -/
-def stackFigure (p : Program) (φ : FrameModel) (φn img : String) : String :=
-  match p.stackBound φ with
+def stackFigure (p : Program) (frameModel : FrameModel) (φn img : String) : String :=
+  match p.stackBound frameModel with
   | some n => s!"≤ {img}{n} bytes (p.stackBytes {φn})"
   | none => "unknown (a C function declares no stack)"
 
-/-- A function's stack bound `Exp.stack φ e` in bytes, or `unknown` when it calls a C function
+/-- A function's stack bound `Exp.stack frameModel e` in bytes, or `unknown` when it calls a C function
 that declares no stack. -/
-def stackText {Δ : List FSig} {Γ : List Ty} {t : Ty} (φ : FrameModel) (e : Exp Δ Γ t) : String :=
-  if e.cExts.all (·.2.stack.isSome) then toString (e.stack φ) else "unknown"
+def stackText {fnSigs : List FSig} {varTypes : List Ty} {t : Ty} (frameModel : FrameModel) (e : Exp fnSigs varTypes t) : String :=
+  if e.cExts.all (·.2.stack.isSome) then toString (e.stack frameModel) else "unknown"
 
 /-- The evaluated figures of a program. -/
 def programFigures (p : Program) : String :=
-  let ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+  let oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
   let cx := compile p x64Linux
   let ca := compile p arm64Linux
   let code := match cx with
@@ -168,16 +168,16 @@ def programFigures (p : Program) : String :=
   s!"  root            {p.State.size} bytes (static storage)\n" ++
   s!"  footprint       {p.footprint} bytes (root + the larger of init's and step's values)\n" ++
   s!"  data region     {p.memBytes} bytes\n" ++
-  s!"  stack           {stackFigure p X64.φ "X64.φ" (img x64Linux cx)}\n" ++
-  s!"  steps           init ≤ {p.stepCost 0 ω0 X64.κ}, each step ≤ {p.stepCost 1 ω0 X64.κ} \
-    instructions (X64.κ)\n" ++
+  s!"  stack           {stackFigure p X64.frameModel "X64.frameModel" (img x64Linux cx)}\n" ++
+  s!"  steps           init ≤ {p.stepCost 0 oracle0 X64.costModel}, each step ≤ {p.stepCost 1 oracle0 X64.costModel} \
+    instructions (X64.costModel)\n" ++
   s!"                  (a bound, not a measurement: the Core term's cost under the cost model \
-    X64.κ, which compile checks the selected code against; on the oracle answering 0 the \
-    source semantics charges init {p.stepSteps ω0 X64.κ 0}, step 1 {p.stepSteps ω0 X64.κ 1})\n" ++
+    X64.costModel, which compile checks the selected code against; on the oracle answering 0 the \
+    source semantics charges init {p.stepSteps oracle0 X64.costModel 0}, step 1 {p.stepSteps oracle0 X64.costModel 1})\n" ++
   cFigures p ++
   s!"  code            {code}\n" ++
-  s!"  arm64           stack {stackFigure p A64.φ "A64.φ" (img arm64Linux ca)}, each step ≤ \
-    {p.stepCost 1 ω0 A64.κ} instructions (A64.κ); code {codeA}"
+  s!"  arm64           stack {stackFigure p A64.frameModel "A64.frameModel" (img arm64Linux ca)}, each step ≤ \
+    {p.stepCost 1 oracle0 A64.costModel} instructions (A64.costModel); code {codeA}"
 
 unsafe def evalStringUnsafe (e : Expr) : TermElabM String :=
   evalExpr String (mkConst ``String) e
@@ -297,14 +297,14 @@ syntax (name := mpReport) "#mp_report " ident : command
       then "" else s!"; {why}"}"
   let fns' := fns.qsort (·.1.declName.toString < ·.1.declName.toString)
   unless fns'.isEmpty do
-    out := out.push "functions (stack ≤ bytes under X64.φ / A64.φ, per target; obligations; contract)"
+    out := out.push "functions (stack ≤ bytes under X64.frameModel / A64.frameModel, per target; obligations; contract)"
   for (f, fexp) in fns' do
     let stackAt (φ : Name) : TermElabM String := do
       try
         evalString (← mkAppM ``stackText #[mkConst φ, fexp])
       catch _ => pure "?"
     let stack ← liftTermElabM do
-      pure s!"x64 {← stackAt ``X64.φ}, arm64 {← stackAt ``A64.φ}"
+      pure s!"x64 {← stackAt ``X64.frameModel}, arm64 {← stackAt ``A64.frameModel}"
     -- For an operation of an interface, its safety and contract are the implementation's fields.
     let isOp := isStructure env f.declName.getPrefix
     let safe ← if isOp then pure s!"the implementation's (`{f.declName.getPrefix}` field)"

@@ -54,7 +54,7 @@ namespace Millipede.Analysis
 
 open Millipede
 
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-! ## Interval transfer functions -/
 
@@ -83,33 +83,33 @@ def wTrunc8 (a : Itv) : Itv := if a.hi < 256 then a else Itv.top8
 /-! ## Primitives -/
 
 /-- Whether `y ≤ x` is known, from the intervals or from the path. -/
-def AEnv.geq (A : AEnv Γ) (x y : WAtom Γ) : Bool :=
+def AEnv.geq (A : AEnv varTypes) (x y : WAtom varTypes) : Bool :=
   (A.atomW y).hi ≤ (A.atomW x).lo || A.has ⟨.le, y, x⟩ || A.has ⟨.lt, y, x⟩
 
 /-- The upper bounds of `x + y`, from those of either operand, when nothing wraps. -/
-def AEnv.sumUB (A : AEnv Γ) (x y : WAtom Γ) : List (UB Γ) :=
+def AEnv.sumUB (A : AEnv varTypes) (x y : WAtom varTypes) : List (UB varTypes) :=
   (A.atomUB x).map (fun u => { u with c0 := u.c0 + (A.atomW y).hi }) ++
     (A.atomUB y).map (fun u => { u with c0 := u.c0 + (A.atomW x).hi })
 
 /-- The value of `x + y`. -/
-def AEnv.addV (A : AEnv Γ) (x y : WAtom Γ) : AVal Γ :=
+def AEnv.addV (A : AEnv varTypes) (x y : WAtom varTypes) : AVal varTypes :=
   if (A.atomW x).hi + (A.atomW y).hi ≤ wmax then .ofW (wAdd (A.atomW x) (A.atomW y)) (A.sumUB x y)
   else .ofW Itv.top
 
 /-- The first argument. -/
-def _root_.Millipede.Args.a0 {t : Ty} {ps : List Ty} : Args Γ (t :: ps) → Atom Γ t
+def _root_.Millipede.Args.a0 {t : Ty} {ps : List Ty} : Args varTypes (t :: ps) → Atom varTypes t
   | .cons a _ => a
 /-- The second argument. -/
-def _root_.Millipede.Args.a1 {t u : Ty} {ps : List Ty} : Args Γ (t :: u :: ps) → Atom Γ u
+def _root_.Millipede.Args.a1 {t u : Ty} {ps : List Ty} : Args varTypes (t :: u :: ps) → Atom varTypes u
   | .cons _ (.cons b _) => b
 
-@[simp] theorem _root_.Millipede.Args.a0_cons {t : Ty} {ps : List Ty} (a : Atom Γ t)
-    (as : Args Γ ps) : (Args.cons a as).a0 = a := rfl
-@[simp] theorem _root_.Millipede.Args.a1_cons {t u : Ty} {ps : List Ty} (a : Atom Γ t)
-    (b : Atom Γ u) (as : Args Γ ps) : (Args.cons a (.cons b as)).a1 = b := rfl
+@[simp] theorem _root_.Millipede.Args.a0_cons {t : Ty} {ps : List Ty} (a : Atom varTypes t)
+    (as : Args varTypes ps) : (Args.cons a as).a0 = a := rfl
+@[simp] theorem _root_.Millipede.Args.a1_cons {t u : Ty} {ps : List Ty} (a : Atom varTypes t)
+    (b : Atom varTypes u) (as : Args varTypes ps) : (Args.cons a (.cons b as)).a1 = b := rfl
 
 /-- A primitive's analysis, which is whether its obligation is certified and its value. -/
-def anPrim (A : AEnv Γ) : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ ps → Bool × AVal Γ
+def anPrim (A : AEnv varTypes) : {ps : List Ty} → {r : Ty} → Prim ps r → Args varTypes ps → Bool × AVal varTypes
   | _, _, .add, as => (true, A.addV as.a0 as.a1)
   | _, _, .addNuw, as => ((A.atomW as.a0).hi + (A.atomW as.a1).hi ≤ wmax, A.addV as.a0 as.a1)
   | _, _, .sub, as => (true, .ofW (wSub (A.geq as.a0 as.a1) (A.atomW as.a0) (A.atomW as.a1)))
@@ -169,7 +169,7 @@ def anPrim (A : AEnv Γ) : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ
 /-! ## Places and extern arguments -/
 
 /-- Whether the place's obligations `Place.ok` are certified. -/
-def Place.okA (A : AEnv Γ) : {t : Ty} → Place Γ t → Bool
+def Place.okA (A : AEnv varTypes) : {t : Ty} → Place varTypes t → Bool
   | _, .var _ => true
   | _, .field p _ => Place.okA A p
   | _, .index (n := n) (dflt := _) p i => Place.okA A p && (A.atomW i).hi < n
@@ -182,12 +182,12 @@ def Place.okA (A : AEnv Γ) : {t : Ty} → Place Γ t → Bool
   | _, .pair2S (dflt := _) _ _ _ => false
 
 /-- The description of a place's value, which is a variable's own and top otherwise. -/
-def Place.readV (A : AEnv Γ) : {t : Ty} → Place Γ t → AVal Γ
+def Place.readV (A : AEnv varTypes) : {t : Ty} → Place varTypes t → AVal varTypes
   | _, .var m => A.get m.idx
   | _, _ => {}
 
 /-- Whether the obligations `EArgs.ok` of an extern's slice arguments are certified. -/
-def EArgs.okA (A : AEnv Γ) : {ps : List ExtParam} → EArgs Γ ps → Bool
+def EArgs.okA (A : AEnv varTypes) : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => true
   | _, .word _ as => EArgs.okA A as
   | _, .bufIn (.const _) as => EArgs.okA A as
@@ -198,13 +198,13 @@ def EArgs.okA (A : AEnv Γ) : {ps : List ExtParam} → EArgs Γ ps → Bool
     Place.okA A a && (A.atomW lo).hi + (A.atomW cap).hi ≤ n && EArgs.okA A as
 
 /-- The roots of the slices an extern writes. -/
-def EArgs.outRoots : {ps : List ExtParam} → EArgs Γ ps → List Nat
+def EArgs.outRoots : {ps : List ExtParam} → EArgs varTypes ps → List Nat
   | _, .nil => []
   | _, .word _ as | _, .bufIn _ as | _, .bufOut as => EArgs.outRoots as
   | _, .sliceOut a _ _ as => a.root :: EArgs.outRoots as
 
 /-- The roots of the `&mut` arguments of a call. -/
-def RArgs.mutRoots : {ps os : List Ty} → RArgs Γ ps os → List Nat
+def RArgs.mutRoots : {ps os : List Ty} → RArgs varTypes ps os → List Nat
   | _, _, .nil => []
   | _, _, .own _ as => RArgs.mutRoots as
   | _, _, .shr _ as => RArgs.mutRoots as
@@ -212,43 +212,43 @@ def RArgs.mutRoots : {ps os : List Ty} → RArgs Γ ps os → List Nat
 
 /-- Write the value described by `a` to the place `p`. A variable gets the description, without
 the facts that mention it, and otherwise the root is forgotten. -/
-def AEnv.write {t : Ty} (A : AEnv Γ) (p : Place Γ t) (a : AVal Γ) : AEnv Γ :=
+def AEnv.write {t : Ty} (A : AEnv varTypes) (p : Place varTypes t) (a : AVal varTypes) : AEnv varTypes :=
   match p with
   | .var m => (A.kill [m.idx]).setv m.idx (a.forget [m.idx])
   | _ => A.kill [p.root]
 
 /-- The descriptions of call arguments as the callee's environment, with the facts dropped. -/
-def argsAVals (A : AEnv Γ) {Δ : List Ty} : {ps : List Ty} → Args Γ ps → List (AVal Δ)
+def argsAVals (A : AEnv varTypes) {scopeTypes : List Ty} : {ps : List Ty} → Args varTypes ps → List (AVal scopeTypes)
   | _, .nil => []
   | _, .cons a as => (A.atomV a).plain :: argsAVals A as
 
 /-! ## Results -/
 
 /-- The analysis of a term. This is data the analyser returns. -/
-structure Res (Γ : List Ty) where
+structure Res (varTypes : List Ty) where
   /-- whether every obligation of the term is certified -/
   ok : Bool
   /-- the description of the term's value -/
-  v : AVal Γ := {}
+  v : AVal varTypes := {}
   /-- for a loop body, the descriptions of the components of the tuple it hands back -/
-  cs : List (AVal Γ) := []
+  cs : List (AVal varTypes) := []
 
 /-- Leave a binder. -/
-def Res.unshift {s : Ty} (r : Res (s :: Γ)) : Res Γ := ⟨r.ok, r.v.unshift, r.cs.map AVal.unshift⟩
+def Res.unshift {s : Ty} (r : Res (s :: varTypes)) : Res varTypes := ⟨r.ok, r.v.unshift, r.cs.map AVal.unshift⟩
 
 /-- The two arms of a branch. -/
-def Res.join (r₁ r₂ : Res Γ) : Res Γ :=
+def Res.join (r₁ r₂ : Res varTypes) : Res varTypes :=
   ⟨r₁.ok && r₂.ok, r₁.v.join r₂.v, List.zipWith AVal.join r₁.cs r₂.cs⟩
 
 /-! ## Loops -/
 
 /-- Whether a word atom is the variable with index 0, which is the loop counter in a body. -/
-def _root_.Millipede.Atom.idx0 {t : Ty} : Atom Γ t → Bool
+def _root_.Millipede.Atom.idx0 {t : Ty} : Atom varTypes t → Bool
   | .var m => m.idx == 0
   | .lit _ => false
 
 /-- Whether a word atom is the loop counter of a body, the size variable with index 0. -/
-def WAtom.idx0 : WAtom Γ → Bool
+def WAtom.idx0 : WAtom varTypes → Bool
   | .u64 _ => false
   | .size a => a.idx0
 
@@ -271,23 +271,23 @@ structure Cand where
 namespace Cand
 
 /-- The description at iteration `j`. -/
-def atJ (c : Cand) (j : Nat) : AVal Γ := { w := ⟨c.lo, min c.hi (c.c0 + c.d * j)⟩, b := c.b }
+def atJ (c : Cand) (j : Nat) : AVal varTypes := { w := ⟨c.lo, min c.hi (c.c0 + c.d * j)⟩, b := c.b }
 /-- Top. -/
 def top : Cand := ⟨0, wmax, wmax, 0, Itv.top8⟩
 /-- The candidate from the description of the initial value. -/
-def ofAVal (a : AVal Γ) : Cand := ⟨a.w.lo, a.w.hi, a.w.hi, 0, a.b⟩
+def ofAVal (a : AVal varTypes) : Cand := ⟨a.w.lo, a.w.hi, a.w.hi, 0, a.b⟩
 /-- Whether the initial value is described at iteration 0. -/
-def init (c : Cand) (a : AVal Γ) : Bool :=
+def init (c : Cand) (a : AVal varTypes) : Bool :=
   c.lo ≤ a.w.lo && a.w.hi ≤ c.hi && a.w.hi ≤ c.c0 && a.b.sub c.b
 /-- Whether the value handed back by an iteration, described by `o` in the body, whose index 0 is
 the counter, is described at the next iteration. -/
-def ok (c : Cand) (o : AVal Γ) : Bool :=
+def ok (c : Cand) (o : AVal varTypes) : Bool :=
   c.lo ≤ o.w.lo && o.w.hi ≤ c.hi && o.b.sub c.b &&
     (o.w.hi ≤ c.c0 + c.d ||
       o.ub.any fun u => u.y.idx0 && u.c0 ≤ c.c0 + c.d && u.d ≤ c.d)
 /-- The next candidate after a failed check. It is the join with the iteration's result, or, when
 the result grows by a constant `δ` per iteration, the bound `c0 + δ · j`. -/
-def widen (c : Cand) (o : AVal Γ) : Cand :=
+def widen (c : Cand) (o : AVal varTypes) : Cand :=
   if c.ok o then c else
   match o.ub.find? (fun u => u.y.idx0 && u.d == 0 && c.c0 < u.c0) with
   | some u => ⟨min c.lo o.w.lo, wmax, c.c0, u.c0 - c.c0, c.b.join o.b⟩
@@ -296,57 +296,57 @@ def widen (c : Cand) (o : AVal Γ) : Cand :=
 end Cand
 
 /-- The carried variables described by candidates at iteration `j`, after forgetting them. -/
-def AEnv.setCands (j : Nat) {ts : List Ty} (A : AEnv Γ) : Carry Γ ts → List Cand → AEnv Γ
+def AEnv.setCands (j : Nat) {ts : List Ty} (A : AEnv varTypes) : Carry varTypes ts → List Cand → AEnv varTypes
   | .cons m cs, c :: cc => AEnv.setCands j (A.setv m.idx (c.atJ j)) cs cc
   | _, _ => A
 
 /-- The candidate of each carried variable, from its current description. -/
-def candsOf (A : AEnv Γ) {ts : List Ty} : Carry Γ ts → List Cand
+def candsOf (A : AEnv varTypes) {ts : List Ty} : Carry varTypes ts → List Cand
   | .nil => []
   | .cons m cs => Cand.ofAVal (A.get m.idx) :: candsOf A cs
 
 /-- The environment of the continuation, and of an iteration `j`, with the accumulator and the
 carried variables at iteration `j`. -/
-def stateA {s : Ty} {ts : List Ty} (A : AEnv Γ) (cs : Carry Γ ts) (j : Nat) (ca : Cand)
-    (cc : List Cand) : AEnv (s :: Γ) :=
+def stateA {s : Ty} {ts : List Ty} (A : AEnv varTypes) (cs : Carry varTypes ts) (j : Nat) (ca : Cand)
+    (cc : List Cand) : AEnv (s :: varTypes) :=
   ((A.kill cs.idxs).setCands j cs cc).push (ca.atJ j)
 
 /-- Add the bound `≤ c0 + d · (variable 0)` to variable `pos`. -/
-def AEnv.addUB {Δ : List Ty} (A : AEnv (.usize :: Δ)) (pos : Nat) (c : Cand) : AEnv (.usize :: Δ) :=
+def AEnv.addUB {scopeTypes : List Ty} (A : AEnv (.usize :: scopeTypes)) (pos : Nat) (c : Cand) : AEnv (.usize :: scopeTypes) :=
   A.setv pos { A.get pos with ub := ⟨c.c0, c.d, .size (.var .here)⟩ :: (A.get pos).ub }
 
 /-- The bounds of the carried variables, which are at `idx + 2` in the body. -/
-def AEnv.addUBs {Δ : List Ty} (A : AEnv (.usize :: Δ)) {ts : List Ty} :
-    Carry Γ ts → List Cand → AEnv (.usize :: Δ)
+def AEnv.addUBs {scopeTypes : List Ty} (A : AEnv (.usize :: scopeTypes)) {ts : List Ty} :
+    Carry varTypes ts → List Cand → AEnv (.usize :: scopeTypes)
   | .cons m cs, c :: cc => AEnv.addUBs (A.addUB (m.idx + 2) c) cs cc
   | _, _ => A
 
 /-- The environment of the loop body, with the counter in `[0, n - 1]` and the state at its
 widest, at iteration `n - 1`, together with its growth bounds in the counter. -/
-def bodyA {s : Ty} {ts : List Ty} (n : Nat) (A : AEnv Γ) (cs : Carry Γ ts) (ca : Cand)
-    (cc : List Cand) : AEnv (.usize :: s :: Γ) :=
+def bodyA {s : Ty} {ts : List Ty} (n : Nat) (A : AEnv varTypes) (cs : Carry varTypes ts) (ca : Cand)
+    (cc : List Cand) : AEnv (.usize :: s :: varTypes) :=
   ((((stateA (s := s) A cs (n - 1) ca cc).push (.ofW ⟨0, n - 1⟩)).addUB 1 ca).addUBs cs cc)
 
 /-- Whether every candidate holds of the handed-back value described by `os`, where missing
 descriptions are top. -/
-def candsOk {Δ : List Ty} : List Cand → List (AVal Δ) → Bool
+def candsOk {scopeTypes : List Ty} : List Cand → List (AVal scopeTypes) → Bool
   | [], _ => true
   | c :: cc, os => c.ok (os.headD {}) && candsOk cc os.tail
 
 /-- The candidates after a failed attempt. -/
-def candsWiden {Δ : List Ty} : List Cand → List (AVal Δ) → List Cand
+def candsWiden {scopeTypes : List Ty} : List Cand → List (AVal scopeTypes) → List Cand
   | [], _ => []
   | c :: cc, os => c.widen (os.headD {}) :: candsWiden cc os.tail
 
 /-- Whether the initial values are described. -/
-def candsInit (A : AEnv Γ) {ts : List Ty} : Carry Γ ts → List Cand → Bool
+def candsInit (A : AEnv varTypes) {ts : List Ty} : Carry varTypes ts → List Cand → Bool
   | .cons m cs, c :: cc => c.init (A.get m.idx) && candsInit A cs cc
   | .nil, [] => true
   | _, _ => false
 
 /-- One attempt to describe a loop's state by candidates, with the results of analysing the
 condition and the body under them. This is data the loop analysis computes with. -/
-structure Attempt (Δ : List Ty) where
+structure Attempt (scopeTypes : List Ty) where
   /-- the candidate for the accumulator -/
   ca : Cand
   /-- the candidates for the carried variables, in order -/
@@ -356,21 +356,21 @@ structure Attempt (Δ : List Ty) where
   /-- whether the candidates hold initially and every iteration keeps them -/
   valid : Bool
   /-- the descriptions of the state the body hands back -/
-  outs : List (AVal Δ)
+  outs : List (AVal scopeTypes)
 
 /-- The attempt with the candidates `ca` for the accumulator and `cc` for the carried
 variables. -/
-def loopAttempt {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AEnv Γ) (a0 : AVal Γ)
-    (fc fb : AEnv (.usize :: s :: Γ) → Res (.usize :: s :: Γ)) (ca : Cand) (cc : List Cand) :
-    Attempt (.usize :: s :: Γ) :=
+def loopAttempt {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts) (A : AEnv varTypes) (a0 : AVal varTypes)
+    (fc fb : AEnv (.usize :: s :: varTypes) → Res (.usize :: s :: varTypes)) (ca : Cand) (cc : List Cand) :
+    Attempt (.usize :: s :: varTypes) :=
   let B := bodyA n A cs ca cc
   let rc := fc B
   let rb := fb (B.assumeAll rc.v.t)
   ⟨ca, cc, rc.ok && rb.ok, ca.init a0 && candsInit A cs cc && candsOk (ca :: cc) rb.cs, rb.cs⟩
 
 /-- Up to three attempts, with the initial values, then widened, then top. -/
-def loopPick {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AEnv Γ) (a0 : AVal Γ)
-    (fc fb : AEnv (.usize :: s :: Γ) → Res (.usize :: s :: Γ)) : Attempt (.usize :: s :: Γ) :=
+def loopPick {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts) (A : AEnv varTypes) (a0 : AVal varTypes)
+    (fc fb : AEnv (.usize :: s :: varTypes) → Res (.usize :: s :: varTypes)) : Attempt (.usize :: s :: varTypes) :=
   let at1 := loopAttempt n cs A a0 fc fb (Cand.ofAVal a0) (candsOf A cs)
   if at1.valid then at1 else
   let at2 := loopAttempt n cs A a0 fc fb ((Cand.ofAVal a0).widen (at1.outs.headD {}))
@@ -379,9 +379,9 @@ def loopPick {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AEnv Γ) 
 
 /-- The analysis of a loop `loop n cs init c body k` from `A`, given the analyses of `c`, `body`
 and `k` as functions of their environments. -/
-def loopAn {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (a0 : AVal Γ)
-    (fc fb : AEnv (.usize :: s :: Γ) → Res (.usize :: s :: Γ))
-    (fk : AEnv (s :: Γ) → Res (s :: Γ)) (A : AEnv Γ) : Res Γ :=
+def loopAn {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts) (a0 : AVal varTypes)
+    (fc fb : AEnv (.usize :: s :: varTypes) → Res (.usize :: s :: varTypes))
+    (fk : AEnv (s :: varTypes) → Res (s :: varTypes)) (A : AEnv varTypes) : Res varTypes :=
   if n < 2 ^ 64 && cs.distinct then
     let att := loopPick n cs A a0 fc fb
     let rk := fk (if att.valid then stateA A cs n att.ca att.cc else (A.kill cs.idxs).push {})
@@ -415,7 +415,7 @@ def _root_.Millipede.Prim.wrap : {ps : List Ty} → {r : Ty} → Prim ps r → P
 def _root_.Millipede.Prim.isNuw {ps : List Ty} {r : Ty} (p : Prim ps r) : Bool := !p.total
 
 /-- The number of obligated primitives of a term, not counting callee bodies. -/
-def _root_.Millipede.Exp.nuwCount : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
+def _root_.Millipede.Exp.nuwCount : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
   | _, _, .let_ e₁ e₂ => e₁.nuwCount + e₂.nuwCount
   | _, _, .ite _ e₁ e₂ => e₁.nuwCount + e₂.nuwCount
   | _, _, .prim p _ => if p.isNuw then 1 else 0
@@ -432,7 +432,7 @@ def _root_.Millipede.Exp.nuwCount : {Γ : List Ty} → {t : Ty} → Exp [] Γ t 
   | _, _, _ => 0
 
 /-- `e` unchanged, with none of its obligated primitives relaxed. -/
-def keep {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Exp [] Γ t × List Bool :=
+def keep {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Exp [] varTypes t × List Bool :=
   (e, List.replicate e.nuwCount false)
 
 /-! ## The analyser -/
@@ -443,8 +443,8 @@ their wrapping twins, together with a flag per obligated primitive of `e` in ord
 the elaborator rebuilds the relaxed term. With `deep` a call is analysed through the callee's
 body, and without it the result of a call is unknown and its obligations are not certified, which
 is how a term whose callees' bodies the kernel cannot see is analysed. -/
-def _root_.Millipede.Exp.anR (deep : Bool) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → AEnv Γ →
-    Res Γ × (Exp [] Γ t × List Bool)
+def _root_.Millipede.Exp.anR (deep : Bool) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → AEnv varTypes →
+    Res varTypes × (Exp [] varTypes t × List Bool)
   | _, _, .atom a, A => (⟨true, A.atomV a, []⟩, keep (.atom a))
   | _, _, .let_ e₁ e₂, A =>
     let r₁ := e₁.anR deep A
@@ -533,19 +533,19 @@ def _root_.Millipede.Exp.anR (deep : Bool) : {Γ : List Ty} → {t : Ty} → Exp
         (.loop n cs init c body rk.1, (keep c).2 ++ (keep body).2 ++ rk.2))
 where
   /-- The descriptions of a constructor's arguments, which are the components of a tuple. -/
-  argsAVals' {Γ : List Ty} (A : AEnv Γ) : {ps : List Ty} → Args Γ ps → List (AVal Γ)
+  argsAVals' {varTypes : List Ty} (A : AEnv varTypes) : {ps : List Ty} → Args varTypes ps → List (AVal varTypes)
     | _, .nil => []
     | _, .cons a as => A.atomV a :: argsAVals' A as
 
 /-- The analysis of `e` from `A`, the first component of `Exp.anR`. -/
-abbrev _root_.Millipede.Exp.an (deep : Bool) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (A : AEnv Γ) :
-    Res Γ :=
+abbrev _root_.Millipede.Exp.an (deep : Bool) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (A : AEnv varTypes) :
+    Res varTypes :=
   (e.anR deep A).1
 
 /-- `e` with the obligated primitives that the analyser certifies from `A` relaxed to their
 wrapping twins, and the flags, the second component of `Exp.anR`. -/
-abbrev _root_.Millipede.Exp.relax (deep : Bool) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
-    (A : AEnv Γ) : Exp [] Γ t × List Bool :=
+abbrev _root_.Millipede.Exp.relax (deep : Bool) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
+    (A : AEnv varTypes) : Exp [] varTypes t × List Bool :=
   (e.anR deep A).2
 
 /-! ## The hypothesis on hand-back constructors -/
@@ -554,7 +554,7 @@ abbrev _root_.Millipede.Exp.relax (deep : Bool) {Γ : List Ty} {t : Ty} (e : Exp
 through `let`, `if` and assignments down to a constructor of kind `tuple`, build the tuple of
 their arguments. -/
 def _root_.Millipede.Exp.TailsOk {s : Ty} {ts : List Ty} :
-    {Γ : List Ty} → {t : Ty} → Exp [] Γ t → t = .pair s (.tup ts) → Prop
+    {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → t = .pair s (.tup ts) → Prop
   | _, _, .let_ _ e₂, ht => e₂.TailsOk ht
   | _, _, .ite _ e₁ e₂, ht => e₁.TailsOk ht ∧ e₂.TailsOk ht
   | _, _, .assign _ _ k, ht => k.TailsOk ht
@@ -564,7 +564,7 @@ def _root_.Millipede.Exp.TailsOk {s : Ty} {ts : List Ty} :
   | _, _, _, _ => True
 
 /-- Every loop's body satisfies `TailsOk`, which `rfl` proves for the terms of `mp def`. -/
-def _root_.Millipede.Exp.LoopsOk (deep : Bool) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Prop
+def _root_.Millipede.Exp.LoopsOk (deep : Bool) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
   | _, _, .let_ e₁ e₂ => e₁.LoopsOk deep ∧ e₂.LoopsOk deep
   | _, _, .ite _ e₁ e₂ => e₁.LoopsOk deep ∧ e₂.LoopsOk deep
   | _, _, .callB _ body _ => cond deep (body.LoopsOk deep) True

@@ -8,19 +8,19 @@ public import Millipede.Core.Checked
 /-!
 # The abstract domain of the obligation analyser
 
-An abstract value `AVal Γ` describes one value of a term in the context `Γ` through four parts.
+An abstract value `AVal varTypes` describes one value of a term in the context `varTypes` through four parts.
 - `w : Itv` says that, if the value is a `U64`, its `toNat` lies in this interval.
 - `b : Itv` says the same for a `U8`.
-- `t` and `f`, lists of `Cmp Γ`, say for a `Bool` which comparisons hold when it is `true` or
+- `t` and `f`, lists of `Cmp varTypes`, say for a `Bool` which comparisons hold when it is `true` or
   `false`. They let the analyser refine a branch such as `if i < n then … a[i] …`.
-- `ub : List (UB Γ)` gives, for a `U64`, upper bounds `≤ c₀ + d · y` affine in a variable `y`,
+- `ub : List (UB varTypes)` gives, for a `U64`, upper bounds `≤ c₀ + d · y` affine in a variable `y`,
   which describe how a loop's state grows with its counter, as `acc := acc + x` with `x ≤ d`
   does.
 
 The meaning `AVal.sat` is stated for a value of any type, with one conjunct per scalar type under
 the hypothesis that the type is that scalar, so it needs no decision on types. A value of type
 `U64` that the analyser describes leaves the `U8` and `Bool` parts at their top, which holds of
-every value. An abstract environment `AEnv Γ` has one abstract value per variable, by de Bruijn
+every value. An abstract environment `AEnv varTypes` has one abstract value per variable, by de Bruijn
 index with missing ones top, and the comparisons known to hold on the current path. Its meaning is
 `AEnv.sat`.
 
@@ -111,63 +111,63 @@ def COp.eval : COp → Nat → Nat → Prop
   | .ne, x, y => x ≠ y
 
 /-- A word atom, which is an atom of type `u64` or of type `usize`. Both hold a `UInt64`. -/
-inductive WAtom (Γ : List Ty) where
-  | u64 (a : Atom Γ .u64)
-  | size (a : Atom Γ .usize)
+inductive WAtom (varTypes : List Ty) where
+  | u64 (a : Atom varTypes .u64)
+  | size (a : Atom varTypes .usize)
 
-instance {Γ : List Ty} : Coe (Atom Γ .u64) (WAtom Γ) := ⟨.u64⟩
-instance {Γ : List Ty} : Coe (Atom Γ .usize) (WAtom Γ) := ⟨.size⟩
+instance {varTypes : List Ty} : Coe (Atom varTypes .u64) (WAtom varTypes) := ⟨.u64⟩
+instance {varTypes : List Ty} : Coe (Atom varTypes .usize) (WAtom varTypes) := ⟨.size⟩
 
 /-- The value of a word atom. -/
-def WAtom.denote {Γ : List Ty} : WAtom Γ → Env Γ → UInt64
+def WAtom.denote {varTypes : List Ty} : WAtom varTypes → Env varTypes → UInt64
   | .u64 a, env => a.denote env
   | .size a, env => a.denote env
 
-@[simp] theorem WAtom.denote_u64 {Γ : List Ty} (a : Atom Γ .u64) (env : Env Γ) :
+@[simp] theorem WAtom.denote_u64 {varTypes : List Ty} (a : Atom varTypes .u64) (env : Env varTypes) :
     (WAtom.u64 a).denote env = a.denote env := rfl
-@[simp] theorem WAtom.denote_size {Γ : List Ty} (a : Atom Γ .usize) (env : Env Γ) :
+@[simp] theorem WAtom.denote_size {varTypes : List Ty} (a : Atom varTypes .usize) (env : Env varTypes) :
     (WAtom.size a).denote env = a.denote env := rfl
 
 /-- A comparison `a op b` of two word atoms, a fact the analyser records about a path. This is
 data. -/
-structure Cmp (Γ : List Ty) where
+structure Cmp (varTypes : List Ty) where
   /-- the comparison operator -/
   op : COp
   /-- the left operand -/
-  a : WAtom Γ
+  a : WAtom varTypes
   /-- the right operand -/
-  b : WAtom Γ
+  b : WAtom varTypes
 
 /-- An upper bound `≤ c0 + d · y` on a word, affine in the word atom `y`. This is data. -/
-structure UB (Γ : List Ty) where
+structure UB (varTypes : List Ty) where
   /-- the constant part of the bound -/
   c0 : Nat
   /-- the growth per unit of `y` -/
   d : Nat
   /-- the atom the bound grows with, usually a loop counter -/
-  y : WAtom Γ
+  y : WAtom varTypes
 
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-- The comparison holds. -/
-def Cmp.holds (c : Cmp Γ) (env : Env Γ) : Prop :=
+def Cmp.holds (c : Cmp varTypes) (env : Env varTypes) : Prop :=
   c.op.eval (c.a.denote env).toNat (c.b.denote env).toNat
 
 /-- The bound holds of `x`. -/
-def UB.holds (u : UB Γ) (x : Nat) (env : Env Γ) : Prop := x ≤ u.c0 + u.d * (u.y.denote env).toNat
+def UB.holds (u : UB varTypes) (x : Nat) (env : Env varTypes) : Prop := x ≤ u.c0 + u.d * (u.y.denote env).toNat
 
 /-! ### Atoms: identity, shifting, mentioning a variable -/
 
 /-- Syntactic equality of atoms of a type with decidable equality, comparing variables by
 index. -/
-def _root_.Millipede.Atom.beq {t : Ty} [DecidableEq t.carrier] : Atom Γ t → Atom Γ t → Bool
+def _root_.Millipede.Atom.beq {t : Ty} [DecidableEq t.carrier] : Atom varTypes t → Atom varTypes t → Bool
   | .var m, .var m' => m.idx == m'.idx
   | .lit x, .lit y => decide (x = y)
   | _, _ => false
 
 /-- Two variables with the same index have the same type and are the same. -/
-theorem _root_.Millipede.Mem.eq_of_idx {t : Ty} {Γ : List Ty} (m : Mem t Γ) :
-    ∀ {t' : Ty} (m' : Mem t' Γ), m.idx = m'.idx → t = t' ∧ HEq m m' := by
+theorem _root_.Millipede.Mem.eq_of_idx {t : Ty} {varTypes : List Ty} (m : Mem t varTypes) :
+    ∀ {t' : Ty} (m' : Mem t' varTypes), m.idx = m'.idx → t = t' ∧ HEq m m' := by
   induction m with
   | here => intro _ m' h; cases m' with
     | here => exact ⟨rfl, HEq.rfl⟩
@@ -178,51 +178,51 @@ theorem _root_.Millipede.Mem.eq_of_idx {t : Ty} {Γ : List Ty} (m : Mem t Γ) :
       obtain ⟨rfl, hh⟩ := ih m' (by simpa [Mem.idx] using h)
       exact ⟨rfl, by cases hh; rfl⟩
 
-theorem _root_.Millipede.Atom.beq_denote {t : Ty} [DecidableEq t.carrier] {a b : Atom Γ t}
-    (h : a.beq b = true) (env : Env Γ) : a.denote env = b.denote env := by
+theorem _root_.Millipede.Atom.beq_denote {t : Ty} [DecidableEq t.carrier] {a b : Atom varTypes t}
+    (h : a.beq b = true) (env : Env varTypes) : a.denote env = b.denote env := by
   cases a <;> cases b <;> simp only [Atom.beq, beq_iff_eq, decide_eq_true_eq,
     Bool.false_eq_true] at h
   · obtain ⟨-, h⟩ := Mem.eq_of_idx _ _ h; cases h; rfl
   · simp [h, Atom.denote]
 
 /-- Syntactic equality of word atoms. -/
-def WAtom.beq : WAtom Γ → WAtom Γ → Bool
+def WAtom.beq : WAtom varTypes → WAtom varTypes → Bool
   | .u64 a, .u64 b => a.beq b
   | .size a, .size b => @Atom.beq _ .usize (inferInstanceAs (DecidableEq UInt64)) a b
   | _, _ => false
 
-theorem WAtom.beq_denote {a b : WAtom Γ} (h : a.beq b = true) (env : Env Γ) :
+theorem WAtom.beq_denote {a b : WAtom varTypes} (h : a.beq b = true) (env : Env varTypes) :
     a.denote env = b.denote env := by
   cases a <;> cases b <;> simp only [WAtom.beq, Bool.false_eq_true] at h <;>
     exact Atom.beq_denote h env
 
 /-- Whether an atom is a variable with an index in `ks`. -/
-def _root_.Millipede.Atom.hits {t : Ty} (ks : List Nat) : Atom Γ t → Bool
+def _root_.Millipede.Atom.hits {t : Ty} (ks : List Nat) : Atom varTypes t → Bool
   | .var m => ks.contains m.idx
   | .lit _ => false
 
 /-- Two environments agree off the variables `ks`. -/
-def AgreeOff (ks : List Nat) (env env' : Env Γ) : Prop :=
-  ∀ {s : Ty} (m : Mem s Γ), m.idx ∉ ks → env'.get m = env.get m
+def AgreeOff (ks : List Nat) (env env' : Env varTypes) : Prop :=
+  ∀ {s : Ty} (m : Mem s varTypes), m.idx ∉ ks → env'.get m = env.get m
 
-theorem _root_.Millipede.Atom.denote_agree {t : Ty} {ks : List Nat} {env env' : Env Γ} (h : AgreeOff ks env env')
-    (a : Atom Γ t) (ha : a.hits ks = false) : a.denote env' = a.denote env := by
+theorem _root_.Millipede.Atom.denote_agree {t : Ty} {ks : List Nat} {env env' : Env varTypes} (h : AgreeOff ks env env')
+    (a : Atom varTypes t) (ha : a.hits ks = false) : a.denote env' = a.denote env := by
   cases a with
   | var m => exact h m (by simpa [Atom.hits] using ha)
   | lit => rfl
 
 /-- The variable one binder further out, or `none` for the binder itself. -/
-def _root_.Millipede.Mem.unshift : {t s : Ty} → {Γ : List Ty} → Mem t (s :: Γ) → Option (Mem t Γ)
+def _root_.Millipede.Mem.unshift : {t s : Ty} → {varTypes : List Ty} → Mem t (s :: varTypes) → Option (Mem t varTypes)
   | _, _, _, .here => none
   | _, _, _, .there m => some m
 
 /-- The atom one binder further out, or `none` for the binder itself. -/
-def _root_.Millipede.Atom.unshift {s t : Ty} : Atom (s :: Γ) t → Option (Atom Γ t)
+def _root_.Millipede.Atom.unshift {s t : Ty} : Atom (s :: varTypes) t → Option (Atom varTypes t)
   | .var m => m.unshift.map .var
   | .lit v => some (.lit v)
 
-theorem _root_.Millipede.Atom.denote_unshift {s t : Ty} {a : Atom (s :: Γ) t} {a' : Atom Γ t}
-    (h : a.unshift = some a') (x : s.carrier) (env : Env Γ) :
+theorem _root_.Millipede.Atom.denote_unshift {s t : Ty} {a : Atom (s :: varTypes) t} {a' : Atom varTypes t}
+    (h : a.unshift = some a') (x : s.carrier) (env : Env varTypes) :
     a'.denote env = a.denote (.cons x env) := by
   rcases a with m | v
   · cases m <;> simp only [Atom.unshift, Mem.unshift, Option.map_none, Option.map_some,
@@ -231,70 +231,70 @@ theorem _root_.Millipede.Atom.denote_unshift {s t : Ty} {a : Atom (s :: Γ) t} {
   · simp only [Atom.unshift, Option.some.injEq] at h; subst h; rfl
 
 /-- Whether a word atom is a variable with an index in `ks`. -/
-def WAtom.hits (ks : List Nat) : WAtom Γ → Bool
+def WAtom.hits (ks : List Nat) : WAtom varTypes → Bool
   | .u64 a => a.hits ks
   | .size a => a.hits ks
 
 /-- A word atom under one more binder. -/
-def WAtom.shift {s : Ty} : WAtom Γ → WAtom (s :: Γ)
+def WAtom.shift {s : Ty} : WAtom varTypes → WAtom (s :: varTypes)
   | .u64 a => .u64 a.shift
   | .size a => .size a.shift
 
 /-- The word atom one binder further out, or `none` for the binder itself. -/
-def WAtom.unshift {s : Ty} : WAtom (s :: Γ) → Option (WAtom Γ)
+def WAtom.unshift {s : Ty} : WAtom (s :: varTypes) → Option (WAtom varTypes)
   | .u64 a => a.unshift.map .u64
   | .size a => a.unshift.map .size
 
-@[simp] theorem WAtom.denote_shift {s : Ty} (a : WAtom Γ) (x : s.carrier) (env : Env Γ) :
+@[simp] theorem WAtom.denote_shift {s : Ty} (a : WAtom varTypes) (x : s.carrier) (env : Env varTypes) :
     a.shift.denote (.cons x env) = a.denote env := by
   cases a <;> simp [WAtom.shift, WAtom.denote]
 
-theorem WAtom.denote_agree {ks : List Nat} {env env' : Env Γ} (h : AgreeOff ks env env')
-    (a : WAtom Γ) (ha : a.hits ks = false) : a.denote env' = a.denote env := by
+theorem WAtom.denote_agree {ks : List Nat} {env env' : Env varTypes} (h : AgreeOff ks env env')
+    (a : WAtom varTypes) (ha : a.hits ks = false) : a.denote env' = a.denote env := by
   cases a <;> exact Atom.denote_agree h _ ha
 
-theorem WAtom.denote_unshift {s : Ty} {a : WAtom (s :: Γ)} {a' : WAtom Γ}
-    (h : a.unshift = some a') (x : s.carrier) (env : Env Γ) :
+theorem WAtom.denote_unshift {s : Ty} {a : WAtom (s :: varTypes)} {a' : WAtom varTypes}
+    (h : a.unshift = some a') (x : s.carrier) (env : Env varTypes) :
     a'.denote env = a.denote (.cons x env) := by
   cases a <;> simp only [WAtom.unshift, Option.map_eq_some_iff] at h <;>
     obtain ⟨b, hb, rfl⟩ := h <;> exact Atom.denote_unshift hb x env
 
 /-! ### Facts under binders and writes -/
 
-def Cmp.shift {s : Ty} (c : Cmp Γ) : Cmp (s :: Γ) := ⟨c.op, c.a.shift, c.b.shift⟩
-def UB.shift {s : Ty} (u : UB Γ) : UB (s :: Γ) := ⟨u.c0, u.d, u.y.shift⟩
-def Cmp.unshift {s : Ty} (c : Cmp (s :: Γ)) : Option (Cmp Γ) :=
+def Cmp.shift {s : Ty} (c : Cmp varTypes) : Cmp (s :: varTypes) := ⟨c.op, c.a.shift, c.b.shift⟩
+def UB.shift {s : Ty} (u : UB varTypes) : UB (s :: varTypes) := ⟨u.c0, u.d, u.y.shift⟩
+def Cmp.unshift {s : Ty} (c : Cmp (s :: varTypes)) : Option (Cmp varTypes) :=
   c.a.unshift.bind fun a => c.b.unshift.map fun b => ⟨c.op, a, b⟩
-def UB.unshift {s : Ty} (u : UB (s :: Γ)) : Option (UB Γ) := u.y.unshift.map fun y => ⟨u.c0, u.d, y⟩
-def Cmp.hits (ks : List Nat) (c : Cmp Γ) : Bool := c.a.hits ks || c.b.hits ks
-def UB.hits (ks : List Nat) (u : UB Γ) : Bool := u.y.hits ks
+def UB.unshift {s : Ty} (u : UB (s :: varTypes)) : Option (UB varTypes) := u.y.unshift.map fun y => ⟨u.c0, u.d, y⟩
+def Cmp.hits (ks : List Nat) (c : Cmp varTypes) : Bool := c.a.hits ks || c.b.hits ks
+def UB.hits (ks : List Nat) (u : UB varTypes) : Bool := u.y.hits ks
 
-@[simp] theorem Cmp.holds_shift {s : Ty} (c : Cmp Γ) (x : s.carrier) (env : Env Γ) :
+@[simp] theorem Cmp.holds_shift {s : Ty} (c : Cmp varTypes) (x : s.carrier) (env : Env varTypes) :
     c.shift.holds (.cons x env) ↔ c.holds env := by
   simp [Cmp.shift, Cmp.holds]
 
-@[simp] theorem UB.holds_shift {s : Ty} (u : UB Γ) (n : Nat) (x : s.carrier) (env : Env Γ) :
+@[simp] theorem UB.holds_shift {s : Ty} (u : UB varTypes) (n : Nat) (x : s.carrier) (env : Env varTypes) :
     u.shift.holds n (.cons x env) ↔ u.holds n env := by
   simp [UB.shift, UB.holds]
 
-theorem Cmp.holds_unshift {s : Ty} {c : Cmp (s :: Γ)} {c' : Cmp Γ} (h : c.unshift = some c')
-    {x : s.carrier} {env : Env Γ} (hc : c.holds (.cons x env)) : c'.holds env := by
+theorem Cmp.holds_unshift {s : Ty} {c : Cmp (s :: varTypes)} {c' : Cmp varTypes} (h : c.unshift = some c')
+    {x : s.carrier} {env : Env varTypes} (hc : c.holds (.cons x env)) : c'.holds env := by
   simp only [Cmp.unshift, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
   obtain ⟨a, ha, b, hb, rfl⟩ := h
   simpa [Cmp.holds, WAtom.denote_unshift ha x env, WAtom.denote_unshift hb x env] using hc
 
-theorem UB.holds_unshift {s : Ty} {u : UB (s :: Γ)} {u' : UB Γ} (h : u.unshift = some u')
-    {n : Nat} {x : s.carrier} {env : Env Γ} (hu : u.holds n (.cons x env)) : u'.holds n env := by
+theorem UB.holds_unshift {s : Ty} {u : UB (s :: varTypes)} {u' : UB varTypes} (h : u.unshift = some u')
+    {n : Nat} {x : s.carrier} {env : Env varTypes} (hu : u.holds n (.cons x env)) : u'.holds n env := by
   simp only [UB.unshift, Option.map_eq_some_iff] at h
   obtain ⟨y, hy, rfl⟩ := h
   simpa [UB.holds, WAtom.denote_unshift hy x env] using hu
 
-theorem Cmp.holds_agree {ks : List Nat} {env env' : Env Γ} (h : AgreeOff ks env env') {c : Cmp Γ}
+theorem Cmp.holds_agree {ks : List Nat} {env env' : Env varTypes} (h : AgreeOff ks env env') {c : Cmp varTypes}
     (hc : c.hits ks = false) (hh : c.holds env) : c.holds env' := by
   simp only [Cmp.hits, Bool.or_eq_false_iff] at hc
   simpa [Cmp.holds, WAtom.denote_agree h _ hc.1, WAtom.denote_agree h _ hc.2] using hh
 
-theorem UB.holds_agree {ks : List Nat} {env env' : Env Γ} (h : AgreeOff ks env env') {u : UB Γ}
+theorem UB.holds_agree {ks : List Nat} {env env' : Env varTypes} (h : AgreeOff ks env env') {u : UB varTypes}
     (hu : u.hits ks = false) {n : Nat} (hh : u.holds n env) : u.holds n env' := by
   simpa [UB.holds, WAtom.denote_agree h _ hu] using hh
 
@@ -302,17 +302,17 @@ theorem UB.holds_agree {ks : List Nat} {env env' : Env Γ} (h : AgreeOff ks env 
 
 /-- An abstract value, the description of one value that the module doc sets out. This is data
 the analyser computes with, and its defaults are top. -/
-structure AVal (Γ : List Ty) where
+structure AVal (varTypes : List Ty) where
   /-- the interval of the value's `toNat` when it is a `U64` -/
   w : Itv := Itv.top
   /-- the interval of the value's `toNat` when it is a `U8` -/
   b : Itv := Itv.top8
   /-- the comparisons that hold when the value is the `Bool` `true` -/
-  t : List (Cmp Γ) := []
+  t : List (Cmp varTypes) := []
   /-- the comparisons that hold when the value is the `Bool` `false` -/
-  f : List (Cmp Γ) := []
+  f : List (Cmp varTypes) := []
   /-- upper bounds on the value, when it is a `U64`, affine in a variable -/
-  ub : List (UB Γ) := []
+  ub : List (UB varTypes) := []
 
 /-- A word type, `u64` or `usize`, holds a `UInt64`. -/
 theorem _root_.Millipede.Ty.wordCarrier {t : Ty} (h : t = .u64 ∨ t = .usize) :
@@ -320,7 +320,7 @@ theorem _root_.Millipede.Ty.wordCarrier {t : Ty} (h : t = .u64 ∨ t = .usize) :
   rcases h with rfl | rfl <;> rfl
 
 /-- The meaning of an abstract value, for a value of any type. -/
-def AVal.sat (a : AVal Γ) (env : Env Γ) {t : Ty} (v : t.carrier) : Prop :=
+def AVal.sat (a : AVal varTypes) (env : Env varTypes) {t : Ty} (v : t.carrier) : Prop :=
   (∀ h : t = .u64 ∨ t = .usize, a.w.mem (cast (Ty.wordCarrier h) v : UInt64).toNat ∧
     ∀ u ∈ a.ub, u.holds (cast (Ty.wordCarrier h) v : UInt64).toNat env) ∧
   (∀ h : t = .u8, a.b.mem (cast (congrArg Ty.carrier h) v : UInt8).toNat) ∧
@@ -328,19 +328,19 @@ def AVal.sat (a : AVal Γ) (env : Env Γ) {t : Ty} (v : t.carrier) : Prop :=
     ((cast (congrArg Ty.carrier h) v : Bool) = false → ∀ c ∈ a.f, c.holds env))
 
 /-- A word described by an interval and bounds. -/
-def AVal.ofW (w : Itv) (ub : List (UB Γ) := []) : AVal Γ := { w, ub }
+def AVal.ofW (w : Itv) (ub : List (UB varTypes) := []) : AVal varTypes := { w, ub }
 /-- A byte described by an interval. -/
-def AVal.ofB (b : Itv) : AVal Γ := { b }
+def AVal.ofB (b : Itv) : AVal varTypes := { b }
 /-- A boolean described by what its two values imply. -/
-def AVal.ofBool (t f : List (Cmp Γ)) : AVal Γ := { t, f }
+def AVal.ofBool (t f : List (Cmp varTypes)) : AVal varTypes := { t, f }
 
-theorem AVal.sat_top (env : Env Γ) {t : Ty} (v : t.carrier) : (({} : AVal Γ)).sat env v := by
+theorem AVal.sat_top (env : Env varTypes) {t : Ty} (v : t.carrier) : (({} : AVal varTypes)).sat env v := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
   · exact ⟨Itv.mem_top (UInt64.toNat_lt _), by simp⟩
   · subst h; exact Itv.mem_top8 (UInt8.toNat_lt _)
   · subst h; simp
 
-theorem AVal.sat_ofW {w : Itv} {ub : List (UB Γ)} {env : Env Γ} {v : UInt64} :
+theorem AVal.sat_ofW {w : Itv} {ub : List (UB varTypes)} {env : Env varTypes} {v : UInt64} :
     (AVal.ofW w ub).sat env (t := .u64) v ↔ w.mem v.toNat ∧ ∀ u ∈ ub, u.holds v.toNat env := by
   constructor
   · intro h; simpa [AVal.ofW] using h.1 (.inl rfl)
@@ -349,7 +349,7 @@ theorem AVal.sat_ofW {w : Itv} {ub : List (UB Γ)} {env : Env Γ} {v : UInt64} :
     · exact Itv.mem_top8 (UInt8.toNat_lt _)
     · simp [AVal.ofW]
 
-theorem AVal.sat_ofB {b : Itv} {env : Env Γ} {v : UInt8} :
+theorem AVal.sat_ofB {b : Itv} {env : Env varTypes} {v : UInt8} :
     (AVal.ofB b).sat env (t := .u8) v ↔ b.mem v.toNat := by
   constructor
   · intro h; simpa [AVal.ofB] using h.2.1 rfl
@@ -357,7 +357,7 @@ theorem AVal.sat_ofB {b : Itv} {env : Env Γ} {v : UInt8} :
     refine ⟨fun _ => ⟨Itv.mem_top (UInt64.toNat_lt _), by simp [AVal.ofB]⟩, fun _ => by simpa [AVal.ofB] using h,
       fun _ => by simp [AVal.ofB]⟩
 
-theorem AVal.sat_ofBool {t f : List (Cmp Γ)} {env : Env Γ} {v : Bool} :
+theorem AVal.sat_ofBool {t f : List (Cmp varTypes)} {env : Env varTypes} {v : Bool} :
     (AVal.ofBool t f).sat env (t := .bool) v ↔
       (v = true → ∀ c ∈ t, c.holds env) ∧ (v = false → ∀ c ∈ f, c.holds env) := by
   constructor
@@ -367,11 +367,11 @@ theorem AVal.sat_ofBool {t f : List (Cmp Γ)} {env : Env Γ} {v : Bool} :
       fun _ => Itv.mem_top8 (UInt8.toNat_lt _), fun _ => by simpa [AVal.ofBool] using h⟩
 
 /-- The `U64` part of a description. -/
-theorem AVal.sat_w {a : AVal Γ} {env : Env Γ} {v : UInt64} (h : a.sat env (t := .u64) v) :
+theorem AVal.sat_w {a : AVal varTypes} {env : Env varTypes} {v : UInt64} (h : a.sat env (t := .u64) v) :
     a.w.mem v.toNat ∧ ∀ u ∈ a.ub, u.holds v.toNat env := by simpa using h.1 (.inl rfl)
 
 /-- The size part of a description, which is its word part. -/
-theorem AVal.sat_wS {a : AVal Γ} {env : Env Γ} {v : Word} (h : a.sat env (t := .usize) v) :
+theorem AVal.sat_wS {a : AVal varTypes} {env : Env varTypes} {v : Word} (h : a.sat env (t := .usize) v) :
     a.w.mem v.toNat ∧ ∀ u ∈ a.ub, u.holds v.toNat env := by simpa using h.1 (.inr rfl)
 
 /-- A size type is not a byte or `Bool` type, because its shape is a 64-bit word. -/
@@ -380,7 +380,7 @@ theorem _root_.Millipede.Ty.shape_w64 {t t' : Ty} (h : t = t') (ht : t.data.shap
   subst h; exact ht' ht
 
 /-- A description holds of a size exactly when it holds of the same value as a word. -/
-theorem AVal.sat_usize_iff {a : AVal Γ} {env : Env Γ} {v : UInt64} :
+theorem AVal.sat_usize_iff {a : AVal varTypes} {env : Env varTypes} {v : UInt64} :
     a.sat env (t := .usize) v ↔ a.sat env (t := .u64) v := by
   constructor
   · intro h
@@ -392,32 +392,32 @@ theorem AVal.sat_usize_iff {a : AVal Γ} {env : Env Γ} {v : UInt64} :
       fun hh => (Ty.shape_w64 hh rfl (by intro h; cases h)).elim,
       fun hh => (Ty.shape_w64 hh rfl (by intro h; cases h)).elim⟩
 
-theorem AVal.sat_b {a : AVal Γ} {env : Env Γ} {v : UInt8} (h : a.sat env (t := .u8) v) :
+theorem AVal.sat_b {a : AVal varTypes} {env : Env varTypes} {v : UInt8} (h : a.sat env (t := .u8) v) :
     a.b.mem v.toNat := by simpa using h.2.1 rfl
 
-theorem AVal.sat_bool {a : AVal Γ} {env : Env Γ} {v : Bool} (h : a.sat env (t := .bool) v) :
+theorem AVal.sat_bool {a : AVal varTypes} {env : Env varTypes} {v : Bool} (h : a.sat env (t := .bool) v) :
     (v = true → ∀ c ∈ a.t, c.holds env) ∧ (v = false → ∀ c ∈ a.f, c.holds env) := by
   simpa using h.2.2 rfl
 
 /-- Only the intervals, with the facts dropped. -/
-def AVal.plain {Γ' : List Ty} (a : AVal Γ) : AVal Γ' := { w := a.w, b := a.b }
+def AVal.plain {varTypes' : List Ty} (a : AVal varTypes) : AVal varTypes' := { w := a.w, b := a.b }
 
-theorem AVal.sat_plain {Γ' : List Ty} {a : AVal Γ} {env : Env Γ} {env' : Env Γ'} {t : Ty}
-    {v : t.carrier} (h : a.sat env v) : (a.plain : AVal Γ').sat env' v :=
+theorem AVal.sat_plain {varTypes' : List Ty} {a : AVal varTypes} {env : Env varTypes} {env' : Env varTypes'} {t : Ty}
+    {v : t.carrier} (h : a.sat env v) : (a.plain : AVal varTypes').sat env' v :=
   ⟨fun hh => ⟨(h.1 hh).1, by simp [AVal.plain]⟩, h.2.1, fun _ => by simp [AVal.plain]⟩
 
-def AVal.shift {s : Ty} (a : AVal Γ) : AVal (s :: Γ) :=
+def AVal.shift {s : Ty} (a : AVal varTypes) : AVal (s :: varTypes) :=
   { w := a.w, b := a.b, t := a.t.map Cmp.shift, f := a.f.map Cmp.shift, ub := a.ub.map UB.shift }
 
-theorem AVal.sat_shift {s : Ty} {a : AVal Γ} {x : s.carrier} {env : Env Γ} {t : Ty}
+theorem AVal.sat_shift {s : Ty} {a : AVal varTypes} {x : s.carrier} {env : Env varTypes} {t : Ty}
     {v : t.carrier} : a.shift.sat (.cons x env) v ↔ a.sat env v := by
   simp [AVal.sat, AVal.shift]
 
-def AVal.unshift {s : Ty} (a : AVal (s :: Γ)) : AVal Γ :=
+def AVal.unshift {s : Ty} (a : AVal (s :: varTypes)) : AVal varTypes :=
   { w := a.w, b := a.b, t := a.t.filterMap Cmp.unshift, f := a.f.filterMap Cmp.unshift,
     ub := a.ub.filterMap UB.unshift }
 
-theorem AVal.sat_unshift {s : Ty} {a : AVal (s :: Γ)} {x : s.carrier} {env : Env Γ} {t : Ty}
+theorem AVal.sat_unshift {s : Ty} {a : AVal (s :: varTypes)} {x : s.carrier} {env : Env varTypes} {t : Ty}
     {v : t.carrier} (h : a.sat (.cons x env) v) : a.unshift.sat env v := by
   refine ⟨fun hh => ⟨(h.1 hh).1, ?_⟩, h.2.1, fun hh => ⟨fun hv c hc => ?_, fun hv c hc => ?_⟩⟩
   · intro u hu
@@ -432,11 +432,11 @@ theorem AVal.sat_unshift {s : Ty} {a : AVal (s :: Γ)} {x : s.carrier} {env : En
     exact Cmp.holds_unshift he ((h.2.2 hh).2 hv c' hc')
 
 /-- Forget the facts that mention the variables `ks`. -/
-def AVal.forget (ks : List Nat) (a : AVal Γ) : AVal Γ :=
+def AVal.forget (ks : List Nat) (a : AVal varTypes) : AVal varTypes :=
   { a with t := a.t.filter (!·.hits ks), f := a.f.filter (!·.hits ks),
            ub := a.ub.filter (!·.hits ks) }
 
-theorem AVal.sat_forget {ks : List Nat} {env env' : Env Γ} (he : AgreeOff ks env env') {a : AVal Γ}
+theorem AVal.sat_forget {ks : List Nat} {env env' : Env varTypes} (he : AgreeOff ks env env') {a : AVal varTypes}
     {t : Ty} {v : t.carrier} (h : a.sat env v) : (a.forget ks).sat env' v := by
   refine ⟨fun hh => ⟨(h.1 hh).1, fun u hu => ?_⟩, h.2.1, fun hh => ⟨fun hv c hc => ?_, fun hv c hc => ?_⟩⟩
   · simp only [AVal.forget, List.mem_filter, Bool.not_eq_eq_eq_not, Bool.not_true] at hu
@@ -447,24 +447,24 @@ theorem AVal.sat_forget {ks : List Nat} {env env' : Env Γ} (he : AgreeOff ks en
     exact Cmp.holds_agree he hc.2 ((h.2.2 hh).2 hv c hc.1)
 
 /-- The least upper bound of two descriptions, with the facts dropped. -/
-def AVal.join (a b : AVal Γ) : AVal Γ := { w := a.w.join b.w, b := a.b.join b.b }
+def AVal.join (a b : AVal varTypes) : AVal varTypes := { w := a.w.join b.w, b := a.b.join b.b }
 
-theorem AVal.sat_join_l {a b : AVal Γ} {env : Env Γ} {t : Ty} {v : t.carrier} (h : a.sat env v) :
+theorem AVal.sat_join_l {a b : AVal varTypes} {env : Env varTypes} {t : Ty} {v : t.carrier} (h : a.sat env v) :
     (a.join b).sat env v :=
   ⟨fun hh => ⟨Itv.mem_join_l (h.1 hh).1, by simp [AVal.join]⟩, fun hh => Itv.mem_join_l (h.2.1 hh),
     fun _ => by simp [AVal.join]⟩
 
-theorem AVal.sat_join_r {a b : AVal Γ} {env : Env Γ} {t : Ty} {v : t.carrier} (h : b.sat env v) :
+theorem AVal.sat_join_r {a b : AVal varTypes} {env : Env varTypes} {t : Ty} {v : t.carrier} (h : b.sat env v) :
     (a.join b).sat env v :=
   ⟨fun hh => ⟨Itv.mem_join_r (h.1 hh).1, by simp [AVal.join]⟩, fun hh => Itv.mem_join_r (h.2.1 hh),
     fun _ => by simp [AVal.join]⟩
 
 /-- A literal of any type, read through its bytes, which gives its value for a word or a byte. -/
-def litV {t : Ty} (v : t.carrier) : AVal Γ :=
+def litV {t : Ty} (v : t.carrier) : AVal varTypes :=
   let n := natOfBytes (Data.encodeBytes v)
   { w := Itv.pt n, b := Itv.pt n }
 
-theorem litV_sat {t : Ty} (v : t.carrier) (env : Env Γ) : (litV v : AVal Γ).sat env v := by
+theorem litV_sat {t : Ty} (v : t.carrier) (env : Env varTypes) : (litV v : AVal varTypes).sat env v := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
   · refine ⟨?_, by simp [litV]⟩
     rcases h with rfl | rfl <;> simp only [litV, cast_eq]
@@ -482,26 +482,26 @@ theorem litV_sat {t : Ty} (v : t.carrier) (env : Env Γ) : (litV v : AVal Γ).sa
 
 /-- An abstract environment, the description of the variables at one point of a term. This is data
 the analyser computes with. -/
-structure AEnv (Γ : List Ty) where
+structure AEnv (varTypes : List Ty) where
   /-- one abstract value per variable, by de Bruijn index, with missing ones top -/
-  vs : List (AVal Γ) := []
+  vs : List (AVal varTypes) := []
   /-- the comparisons that hold on the current path -/
-  ps : List (Cmp Γ) := []
+  ps : List (Cmp varTypes) := []
 
 namespace AEnv
 
 /-- The description of variable `k`. -/
-def get (A : AEnv Γ) (k : Nat) : AVal Γ := A.vs[k]?.getD {}
+def get (A : AEnv varTypes) (k : Nat) : AVal varTypes := A.vs[k]?.getD {}
 
 /-- The meaning of an abstract environment. -/
-def sat (A : AEnv Γ) (env : Env Γ) : Prop :=
-  (∀ {t : Ty} (m : Mem t Γ), (A.get m.idx).sat env (env.get m)) ∧ ∀ c ∈ A.ps, c.holds env
+def sat (A : AEnv varTypes) (env : Env varTypes) : Prop :=
+  (∀ {t : Ty} (m : Mem t varTypes), (A.get m.idx).sat env (env.get m)) ∧ ∀ c ∈ A.ps, c.holds env
 
 /-- Enter a binder described by `a`. -/
-def push {s : Ty} (a : AVal (s :: Γ)) (A : AEnv Γ) : AEnv (s :: Γ) :=
+def push {s : Ty} (a : AVal (s :: varTypes)) (A : AEnv varTypes) : AEnv (s :: varTypes) :=
   ⟨a :: A.vs.map AVal.shift, A.ps.map Cmp.shift⟩
 
-theorem sat_push {s : Ty} {A : AEnv Γ} {env : Env Γ} {a : AVal (s :: Γ)} {x : s.carrier}
+theorem sat_push {s : Ty} {A : AEnv varTypes} {env : Env varTypes} {a : AVal (s :: varTypes)} {x : s.carrier}
     (hA : A.sat env) (ha : a.sat (.cons x env) x) : (A.push a).sat (.cons x env) := by
   refine ⟨fun m => ?_, fun c hc => ?_⟩
   · cases m with
@@ -518,14 +518,14 @@ theorem sat_push {s : Ty} {A : AEnv Γ} {env : Env Γ} {a : AVal (s :: Γ)} {x :
 
 /-- Forget the variables `ks`, which a write may have changed, and every fact that mentions
 them. -/
-def kill (ks : List Nat) (A : AEnv Γ) : AEnv Γ :=
+def kill (ks : List Nat) (A : AEnv varTypes) : AEnv varTypes :=
   ⟨go 0 A.vs, A.ps.filter (!·.hits ks)⟩
 where
-  go (k : Nat) : List (AVal Γ) → List (AVal Γ)
+  go (k : Nat) : List (AVal varTypes) → List (AVal varTypes)
     | [] => []
     | a :: as => (if ks.contains k then {} else a.forget ks) :: go (k + 1) as
 
-theorem kill_go_get (ks : List Nat) : ∀ (as : List (AVal Γ)) (k i : Nat),
+theorem kill_go_get (ks : List Nat) : ∀ (as : List (AVal varTypes)) (k i : Nat),
     ((kill.go ks k as)[i]?.getD {}) =
       if ks.contains (k + i) then {} else (as[i]?.getD {}).forget ks
   | [], k, i => by split <;> simp [kill.go, AVal.forget]
@@ -534,7 +534,7 @@ theorem kill_go_get (ks : List Nat) : ∀ (as : List (AVal Γ)) (k i : Nat),
     simp only [kill.go, List.getElem?_cons_succ]
     rw [kill_go_get ks as (k + 1) i, show k + 1 + i = k + (i + 1) by omega]
 
-theorem sat_kill {ks : List Nat} {A : AEnv Γ} {env env' : Env Γ} (hA : A.sat env)
+theorem sat_kill {ks : List Nat} {A : AEnv varTypes} {env env' : Env varTypes} (hA : A.sat env)
     (he : AgreeOff ks env env') : (A.kill ks).sat env' := by
   refine ⟨fun m => ?_, fun c hc => ?_⟩
   · simp only [get, kill, kill_go_get, Nat.zero_add]
@@ -547,13 +547,13 @@ theorem sat_kill {ks : List Nat} {A : AEnv Γ} {env env' : Env Γ} (hA : A.sat e
     exact Cmp.holds_agree he hc.2 (hA.2 c hc.1)
 
 /-- Replace element `k` of a list of descriptions, padding with top. -/
-def setPad : List (AVal Γ) → Nat → AVal Γ → List (AVal Γ)
+def setPad : List (AVal varTypes) → Nat → AVal varTypes → List (AVal varTypes)
   | [], 0, a => [a]
   | [], k + 1, a => {} :: setPad [] k a
   | _ :: as, 0, a => a :: as
   | b :: as, k + 1, a => b :: setPad as k a
 
-theorem setPad_get : ∀ (l : List (AVal Γ)) (k : Nat) (a : AVal Γ) (j : Nat),
+theorem setPad_get : ∀ (l : List (AVal varTypes)) (k : Nat) (a : AVal varTypes) (j : Nat),
     (setPad l k a)[j]?.getD {} = if k = j then a else l[j]?.getD {}
   | [], 0, a, 0 | _ :: _, 0, a, 0 => by simp [setPad]
   | [], 0, a, j + 1 => by simp [setPad]
@@ -564,12 +564,12 @@ theorem setPad_get : ∀ (l : List (AVal Γ)) (k : Nat) (a : AVal Γ) (j : Nat),
   | _ :: as, k + 1, a, j + 1 => by simpa [setPad] using setPad_get as k a j
 
 /-- Set the description of variable `k`. -/
-def setv (k : Nat) (a : AVal Γ) (A : AEnv Γ) : AEnv Γ := { A with vs := setPad A.vs k a }
+def setv (k : Nat) (a : AVal varTypes) (A : AEnv varTypes) : AEnv varTypes := { A with vs := setPad A.vs k a }
 
-theorem get_setv (A : AEnv Γ) (k : Nat) (a : AVal Γ) (j : Nat) :
+theorem get_setv (A : AEnv varTypes) (k : Nat) (a : AVal varTypes) (j : Nat) :
     (A.setv k a).get j = if k = j then a else A.get j := setPad_get A.vs k a j
 
-theorem sat_setv {A : AEnv Γ} {env : Env Γ} {s : Ty} (m : Mem s Γ) {a : AVal Γ} (hA : A.sat env)
+theorem sat_setv {A : AEnv varTypes} {env : Env varTypes} {s : Ty} (m : Mem s varTypes) {a : AVal varTypes} (hA : A.sat env)
     (ha : a.sat env (env.get m)) : (A.setv m.idx a).sat env := by
   refine ⟨fun m' => ?_, hA.2⟩
   rw [get_setv]
@@ -583,31 +583,31 @@ theorem sat_setv {A : AEnv Γ} {env : Env Γ} {s : Ty} (m : Mem s Γ) {a : AVal 
 /-! ### Reading atoms -/
 
 /-- The interval of a word atom. -/
-def atomW (A : AEnv Γ) : WAtom Γ → Itv
+def atomW (A : AEnv varTypes) : WAtom varTypes → Itv
   | .u64 (.var m) => (A.get m.idx).w
   | .u64 (.lit v) => Itv.pt v.toNat
   | .size (.var m) => (A.get m.idx).w
   | .size (.lit v) => Itv.pt v.toNat
 
 /-- The upper bounds of a word atom. -/
-def atomUB (A : AEnv Γ) : WAtom Γ → List (UB Γ)
+def atomUB (A : AEnv varTypes) : WAtom varTypes → List (UB varTypes)
   | .u64 (.var m) => (A.get m.idx).ub
   | .u64 (.lit _) => []
   | .size (.var m) => (A.get m.idx).ub
   | .size (.lit _) => []
 
 /-- The description of an atom of any type. -/
-def atomV {t : Ty} (A : AEnv Γ) : Atom Γ t → AVal Γ
+def atomV {t : Ty} (A : AEnv varTypes) : Atom varTypes t → AVal varTypes
   | .var m => A.get m.idx
   | .lit v => litV v
 
-theorem atomV_sat {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {t : Ty} (a : Atom Γ t) :
+theorem atomV_sat {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {t : Ty} (a : Atom varTypes t) :
     (A.atomV a).sat env (a.denote env) := by
   cases a with
   | var m => exact hA.1 m
   | lit v => exact litV_sat v env
 
-theorem atomW_mem {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (a : WAtom Γ) :
+theorem atomW_mem {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) (a : WAtom varTypes) :
     (A.atomW a).mem (a.denote env).toNat := by
   rcases a with (m | v) | (m | v)
   · exact (AVal.sat_w (hA.1 m)).1
@@ -615,7 +615,7 @@ theorem atomW_mem {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (a : WAtom Γ) :
   · exact (AVal.sat_wS (hA.1 m)).1
   · exact Itv.mem_pt _
 
-theorem atomUB_holds {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (a : WAtom Γ) :
+theorem atomUB_holds {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) (a : WAtom varTypes) :
     ∀ u ∈ A.atomUB a, u.holds (a.denote env).toNat env := by
   rcases a with (m | v) | (m | v)
   · exact (AVal.sat_w (hA.1 m)).2
@@ -624,10 +624,10 @@ theorem atomUB_holds {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (a : WAtom Γ
   · simp [atomUB]
 
 /-- Whether comparison `c` is known on the path. -/
-def has (A : AEnv Γ) (c : Cmp Γ) : Bool :=
+def has (A : AEnv varTypes) (c : Cmp varTypes) : Bool :=
   A.ps.any fun c' => c'.op == c.op && c'.a.beq c.a && c'.b.beq c.b
 
-theorem has_holds {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {c : Cmp Γ} (h : A.has c = true) :
+theorem has_holds {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {c : Cmp varTypes} (h : A.has c = true) :
     c.holds env := by
   simp only [has, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨c', hc', ⟨⟨ho, ha⟩, hb⟩⟩ := h
@@ -637,13 +637,13 @@ theorem has_holds {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {c : Cmp Γ} (h 
 /-! ### Refinement by a comparison -/
 
 /-- Narrow the interval of a word variable to `J`. A literal is left unchanged. -/
-def narrow (x : WAtom Γ) (J : Itv) (A : AEnv Γ) : AEnv Γ :=
+def narrow (x : WAtom varTypes) (J : Itv) (A : AEnv varTypes) : AEnv varTypes :=
   match x with
   | .u64 (.var m) => A.setv m.idx { A.get m.idx with w := (A.get m.idx).w.meet J }
   | .size (.var m) => A.setv m.idx { A.get m.idx with w := (A.get m.idx).w.meet J }
   | .u64 (.lit _) | .size (.lit _) => A
 
-theorem sat_narrow {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (x : WAtom Γ) {J : Itv}
+theorem sat_narrow {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) (x : WAtom varTypes) {J : Itv}
     (hJ : J.mem (x.denote env).toNat) : (A.narrow x J).sat env := by
   rcases x with (m | _) | (m | _)
   · refine sat_setv m hA ⟨fun h => ?_, (hA.1 m).2.1, (hA.1 m).2.2⟩
@@ -654,8 +654,8 @@ theorem sat_narrow {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (x : WAtom Γ) 
   · exact hA
 
 /-- Assume that `c` holds, recording it and narrowing the intervals of its variables. -/
-def assume (c : Cmp Γ) (A : AEnv Γ) : AEnv Γ :=
-  let A' : AEnv Γ := { A with ps := c :: A.ps }
+def assume (c : Cmp varTypes) (A : AEnv varTypes) : AEnv varTypes :=
+  let A' : AEnv varTypes := { A with ps := c :: A.ps }
   match c.op with
   | .lt =>
     let A1 := A'.narrow c.a ⟨0, (A.atomW c.b).hi - 1⟩
@@ -668,9 +668,9 @@ def assume (c : Cmp Γ) (A : AEnv Γ) : AEnv Γ :=
     A1.narrow c.b (A1.atomW c.a)
   | .ne => A'
 
-theorem sat_assume {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {c : Cmp Γ} (hc : c.holds env) :
+theorem sat_assume {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {c : Cmp varTypes} (hc : c.holds env) :
     (A.assume c).sat env := by
-  have hA' : ({ A with ps := c :: A.ps } : AEnv Γ).sat env :=
+  have hA' : ({ A with ps := c :: A.ps } : AEnv varTypes).sat env :=
     ⟨hA.1, by simpa using ⟨hc, hA.2⟩⟩
   rcases c with ⟨_ | _ | _ | _, a, b⟩ <;> simp only [Cmp.holds, COp.eval] at hc <;>
     simp only [assume]
@@ -690,9 +690,9 @@ theorem sat_assume {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {c : Cmp Γ} (h
   · exact hA'
 
 /-- Assume all of `cs`. -/
-def assumeAll (cs : List (Cmp Γ)) (A : AEnv Γ) : AEnv Γ := cs.foldl (fun A c => A.assume c) A
+def assumeAll (cs : List (Cmp varTypes)) (A : AEnv varTypes) : AEnv varTypes := cs.foldl (fun A c => A.assume c) A
 
-theorem sat_assumeAll {env : Env Γ} : ∀ {cs : List (Cmp Γ)} {A : AEnv Γ}, A.sat env →
+theorem sat_assumeAll {env : Env varTypes} : ∀ {cs : List (Cmp varTypes)} {A : AEnv varTypes}, A.sat env →
     (∀ c ∈ cs, c.holds env) → (A.assumeAll cs).sat env
   | [], _, hA, _ => hA
   | c :: cs, _, hA, hc => by

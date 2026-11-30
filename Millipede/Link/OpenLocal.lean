@@ -97,10 +97,10 @@ theorem store_at {h h' : Heap} {y : UInt64} (e : h' y = h y) (w : Flat.Width) (a
 agree there (proof-only). -/
 def ExtLocal (D : UInt64) (M : Nat) (P : Lin.Prog) : Prop :=
   ∀ (i : Nat) (fn : Lin.Fn), P.funs[i]? = some fn → ∀ sym nr x args c, Instr.ext sym nr x args c ∈ fn.code →
-    ∀ ω f (h h' : Heap) w, Lin.extMemOk D M f args = true → HAgree D M h h' →
-      (Flat.extRun ω sym nr args f h' w).1 = (Flat.extRun ω sym nr args f h w).1 ∧
-      (Flat.extRun ω sym nr args f h' w).2.2 = (Flat.extRun ω sym nr args f h w).2.2 ∧
-      HAgree D M (Flat.extRun ω sym nr args f h w).2.1 (Flat.extRun ω sym nr args f h' w).2.1
+    ∀ oracle f (h h' : Heap) w, Lin.extMemOk D M f args = true → HAgree D M h h' →
+      (Flat.extRun oracle sym nr args f h' w).1 = (Flat.extRun oracle sym nr args f h w).1 ∧
+      (Flat.extRun oracle sym nr args f h' w).2.2 = (Flat.extRun oracle sym nr args f h w).2.2 ∧
+      HAgree D M (Flat.extRun oracle sym nr args f h w).2.1 (Flat.extRun oracle sym nr args f h' w).2.1
 
 /-- The input buffers of an extern call that lie in the data region are read alike from heaps
 that agree there. -/
@@ -130,7 +130,7 @@ theorem writeBytes_at {y : UInt64} : ∀ (bs : List UInt8) (a : UInt64) {h h' : 
 input buffers, which lie in the region, and its write of the output buffer changes each byte the
 same way in any heap. -/
 theorem extLocal (D : UInt64) (M : Nat) (P : Lin.Prog) : ExtLocal D M P := by
-  intro _ _ _ sym nr _ args _ _ ω f h h' w hm hA
+  intro _ _ _ sym nr _ args _ _ oracle f h h' w hm hA
   have hb := extBytes_local hA f args hm
   unfold Flat.extRun
   split
@@ -143,12 +143,12 @@ world and cost from heaps that agree on the data region of `M` bytes at `D`, lea
 that agree there, and meets its precondition from one heap exactly when from the other
 (proof-only). -/
 def Imp.Local (im : Imp) (D : UInt64) (M : Nat) (vs : List UInt64) : Prop :=
-  ∀ ω (h h' : Heap) w, HAgree D M h h' →
-    (im.mean ω D vs h' w).rets = (im.mean ω D vs h w).rets ∧
-    (im.mean ω D vs h' w).world = (im.mean ω D vs h w).world ∧
-    HAgree D M (im.mean ω D vs h w).bytes (im.mean ω D vs h' w).bytes ∧
-    im.cost ω D vs h' w = im.cost ω D vs h w ∧
-    (im.pre ω D vs h' w ↔ im.pre ω D vs h w)
+  ∀ oracle (h h' : Heap) w, HAgree D M h h' →
+    (im.mean oracle D vs h' w).rets = (im.mean oracle D vs h w).rets ∧
+    (im.mean oracle D vs h' w).world = (im.mean oracle D vs h w).world ∧
+    HAgree D M (im.mean oracle D vs h w).bytes (im.mean oracle D vs h' w).bytes ∧
+    im.cost oracle D vs h' w = im.cost oracle D vs h w ∧
+    (im.pre oracle D vs h' w ↔ im.pre oracle D vs h w)
 
 /-- State `u` is state `s` with a memory that agrees with `s`'s on the data region of `M` bytes
 at `D`. -/
@@ -163,16 +163,16 @@ theorem MRel.eq {D : UInt64} {M : Nat} {s u : State} (h : MRel D M s u) :
 
 /-- An instruction whose memory access lies in the data region executes alike on two states that
 differ only in memories agreeing on the region, when its extern calls are local. -/
-theorem exec_local {κ : CostModel} {D : UInt64} {M : Nat} {ω : Oracle} {fn : Lin.Fn} {i : Instr}
+theorem exec_local {costModel : CostModel} {D : UInt64} {M : Nat} {oracle : Oracle} {fn : Lin.Fn} {i : Instr}
     {s s' : State} {m : Heap}
     (hext : ∀ sym nr x args c, i = .ext sym nr x args c →
       ∀ f (h h' : Heap) w, Lin.extMemOk D M f args = true → HAgree D M h h' →
-      (Flat.extRun ω sym nr args f h' w).1 = (Flat.extRun ω sym nr args f h w).1 ∧
-      (Flat.extRun ω sym nr args f h' w).2.2 = (Flat.extRun ω sym nr args f h w).2.2 ∧
-      HAgree D M (Flat.extRun ω sym nr args f h w).2.1 (Flat.extRun ω sym nr args f h' w).2.1)
+      (Flat.extRun oracle sym nr args f h' w).1 = (Flat.extRun oracle sym nr args f h w).1 ∧
+      (Flat.extRun oracle sym nr args f h' w).2.2 = (Flat.extRun oracle sym nr args f h w).2.2 ∧
+      HAgree D M (Flat.extRun oracle sym nr args f h w).2.1 (Flat.extRun oracle sym nr args f h' w).2.1)
     (hm : i.memOk D M s.frame = true) (hA : HAgree D M s.mem m)
-    (h : Lin.exec κ D ω fn i s = some s') :
-    ∃ u', Lin.exec κ D ω fn i { s with mem := m } = some u' ∧ MRel D M s' u' := by
+    (h : Lin.exec costModel D oracle fn i s = some s') :
+    ∃ u', Lin.exec costModel D oracle fn i { s with mem := m } = some u' ∧ MRel D M s' u' := by
   obtain ⟨fnum, pc, fr, st, mem, w, clk⟩ := s
   cases i <;> simp only [Lin.exec, Option.some.injEq] at h
   case load wd x a off =>
@@ -198,12 +198,12 @@ theorem exec_local {κ : CostModel} {D : UInt64} {M : Nat} {ω : Oracle} {fn : L
 /-- One step of the open semantics from states related by `MRel` is matched by one step to
 related states, when the extern calls of `P` are local and the import that `s` calls, if any, is
 local with the argument words it is given. -/
-theorem ostep_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem ostep_local {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {oracle : Oracle}
     (hext : ExtLocal D P.mem P) {s u s' : State}
     (himp : ∀ im args d, impAt P I s = some (im, args, d) →
       im.Local D P.mem (args.map (Operand.eval s.frame)))
-    (hR : MRel D P.mem s u) (hs : ostep κ D P I ω s = some s') :
-    ∃ u', ostep κ D P I ω u = some u' ∧ MRel D P.mem s' u' := by
+    (hR : MRel D P.mem s u) (hs : ostep costModel D P I oracle s = some s') :
+    ∃ u', ostep costModel D P I oracle u = some u' ∧ MRel D P.mem s' u' := by
   have hu := hR.eq
   have hA := hR.2.2.2.2.2.2
   generalize u.mem = m at hu hA
@@ -220,8 +220,8 @@ theorem ostep_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} 
     obtain ⟨im, args, d⟩ := x
     simp only [ostep, hw, Bool.false_eq_true, ite_false, hi, Option.some.injEq] at hs
     subst hs
-    obtain ⟨e1, e2, e3, e4, -⟩ := himp im args d hi ω s.mem m s.world hA
-    refine ⟨im.exec D ω args d { s with mem := m },
+    obtain ⟨e1, e2, e3, e4, -⟩ := himp im args d hi oracle s.mem m s.world hA
+    refine ⟨im.exec D oracle args d { s with mem := m },
       by simp only [ostep, hw, Bool.false_eq_true, ite_false, hia, hi],
       rfl, rfl, by simp only [Imp.exec, e1], rfl, by simp only [Imp.exec, e2],
       by simp only [Imp.exec, e4], e3⟩
@@ -238,7 +238,7 @@ theorem ostep_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} 
         split at hs
         · rename_i hm
           obtain ⟨u', hu', hR'⟩ := exec_local (fun sym nr x args c he f h h' w =>
-            hext s.fn fn hf sym nr x args c (he ▸ List.mem_of_getElem? hc) ω f h h' w) hm hA hs
+            hext s.fn fn hf sym nr x args c (he ▸ List.mem_of_getElem? hc) oracle f h h' w) hm hA hs
           refine ⟨u', ?_, hR'⟩
           simp only [ostep, hw, Bool.false_eq_true, ite_false, hia, hi]
           rw [Lin.step_fetch (s := { s with mem := m }) hw hf hc hm]
@@ -248,27 +248,27 @@ theorem ostep_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} 
 /-- A run of the open semantics from states related by `MRel` is matched by a run of the same
 length to related states, when the extern calls of `P` are local and every import that the first
 run calls is local with the argument words it is given. -/
-theorem orun_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem orun_local {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {oracle : Oracle}
     (hext : ExtLocal D P.mem P) :
     ∀ (n : Nat) {s u s' : State},
-      (∀ k x, (osem κ D P I).run ω s k = some x → ∀ im args d, impAt P I x = some (im, args, d) →
+      (∀ k x, (osem costModel D P I).run oracle s k = some x → ∀ im args d, impAt P I x = some (im, args, d) →
         im.Local D P.mem (args.map (Operand.eval x.frame))) →
-      MRel D P.mem s u → (osem κ D P I).run ω s n = some s' →
-      ∃ u', (osem κ D P I).run ω u n = some u' ∧ MRel D P.mem s' u'
+      MRel D P.mem s u → (osem costModel D P I).run oracle s n = some s' →
+      ∃ u', (osem costModel D P I).run oracle u n = some u' ∧ MRel D P.mem s' u'
   | 0, _, u, _, _, hR, h => by cases h; exact ⟨u, rfl, hR⟩
   | n + 1, s, u, s', himp, hR, h => by
     rw [Sem.run_succ] at h ⊢
-    cases hs : ostep κ D P I ω s with
-    | none => change (ostep κ D P I ω s).bind _ = _ at h; rw [hs] at h; cases h
+    cases hs : ostep costModel D P I oracle s with
+    | none => change (ostep costModel D P I oracle s).bind _ = _ at h; rw [hs] at h; cases h
     | some s₁ =>
-      change (ostep κ D P I ω s).bind _ = _ at h
+      change (ostep costModel D P I oracle s).bind _ = _ at h
       rw [hs, Option.bind_some] at h
       obtain ⟨u₁, hu₁, hR₁⟩ := ostep_local hext (himp 0 s rfl) hR hs
-      have hu₁' : (osem κ D P I).step ω u = some u₁ := hu₁
+      have hu₁' : (osem costModel D P I).step oracle u = some u₁ := hu₁
       rw [hu₁', Option.bind_some]
       refine orun_local hext n (fun k x hx => himp (k + 1) x ?_) hR₁ h
       rw [Sem.run_succ]
-      change (ostep κ D P I ω s).bind _ = _
+      change (ostep costModel D P I oracle s).bind _ = _
       rw [hs, Option.bind_some]; exact hx
 
 /-- The calls of imports that a run makes from a state related by `MRel` to the start of a run
@@ -276,25 +276,25 @@ that stops meet the imports' preconditions when the calls of the run that stops 
 calls of `P` and the imports that run calls are local. Up to the stop the two runs stay related,
 and related states call one import with the same argument words and world and with memories that
 agree on the region; after the stop the second run stays where it stopped. -/
-theorem callsMeet_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem callsMeet_local {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {oracle : Oracle}
     (hext : ExtLocal D P.mem P) {s u e : State} {n : Nat}
-    (himp : ∀ k x, (osem κ D P I).run ω s k = some x → ∀ im args d, impAt P I x = some (im, args, d) →
+    (himp : ∀ k x, (osem costModel D P I).run oracle s k = some x → ∀ im args d, impAt P I x = some (im, args, d) →
       im.Local D P.mem (args.map (Operand.eval x.frame)))
-    (hR : MRel D P.mem s u) (hC : CallsMeet κ D P I ω s) (hn : (osem κ D P I).run ω s n = some e)
-    (he : OFinal P e) : CallsMeet κ D P I ω u := by
+    (hR : MRel D P.mem s u) (hC : CallsMeet costModel D P I oracle s) (hn : (osem costModel D P I).run oracle s n = some e)
+    (he : OFinal P e) : CallsMeet costModel D P I oracle u := by
   -- the calls of the second run up to the stop are calls of related states
-  have hle : ∀ m y im args d, m ≤ n → (osem κ D P I).run ω u m = some y → y.world.halted = false →
-      impAt P I y = some (im, args, d) → im.pre ω D (args.map (Operand.eval y.frame)) y.mem y.world := by
+  have hle : ∀ m y im args d, m ≤ n → (osem costModel D P I).run oracle u m = some y → y.world.halted = false →
+      impAt P I y = some (im, args, d) → im.pre oracle D (args.map (Operand.eval y.frame)) y.mem y.world := by
     intro m y im args d hm hy hyw hi
     obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1
-      (Sem.run_isSome_of_le (S := osem κ D P I) hm (by rw [hn]; rfl))
+      (Sem.run_isSome_of_le (S := osem costModel D P I) hm (by rw [hn]; rfl))
     obtain ⟨y', hy', hRxy⟩ := orun_local hext m himp hR hx
     rw [hy] at hy'; cases hy'
     obtain ⟨hfn, hpc, hfr, -, hw, -, hA⟩ := hRxy
     have hix : impAt P I x = some (im, args, d) := by rw [← impAt_congr hfn hpc]; exact hi
     have hp := hC m x im args d hx (by rw [← hw]; exact hyw) hix
     rw [hfr, hw]
-    exact ((himp m x hx im args d hix ω x.mem y.mem x.world hA).2.2.2.2).2 hp
+    exact ((himp m x hx im args d hix oracle x.mem y.mem x.world hA).2.2.2.2).2 hp
   intro m y im args d hy hyw hi
   rcases Nat.le_total m n with hm | hm
   · exact hle m y im args d hm hy hyw hi
@@ -315,16 +315,16 @@ ends as the call from the entry heap does, with the same clock, world and return
 heap that agrees on the region, when the extern calls of `P` are local and every import the call
 makes is local with the argument words it is given. The calls of imports from the second heap
 meet their preconditions when those from the entry heap do. -/
-theorem oreturns_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem oreturns_local {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {oracle : Oracle}
     (hext : ExtLocal D P.mem P) {g : Nat} {f : Frame} {h h' : Heap} {w : World} {o : Outcome}
     {clk : Nat}
-    (himp : ∀ k x, (osem κ D P I).run ω (linEntry g f h w) k = some x →
+    (himp : ∀ k x, (osem costModel D P I).run oracle (linEntry g f h w) k = some x →
       ∀ im args d, impAt P I x = some (im, args, d) →
         im.Local D P.mem (args.map (Operand.eval x.frame)))
-    (hA : HAgree D P.mem h h') (hr : OReturns κ D P I ω g f h w o clk)
-    (hC : CallsMeet κ D P I ω (linEntry g f h w)) :
-    ∃ bytes, OReturns κ D P I ω g f h' w ⟨o.rets, bytes, o.world⟩ clk ∧ HAgree D P.mem o.bytes bytes ∧
-      CallsMeet κ D P I ω (linEntry g f h' w) := by
+    (hA : HAgree D P.mem h h') (hr : OReturns costModel D P I oracle g f h w o clk)
+    (hC : CallsMeet costModel D P I oracle (linEntry g f h w)) :
+    ∃ bytes, OReturns costModel D P I oracle g f h' w ⟨o.rets, bytes, o.world⟩ clk ∧ HAgree D P.mem o.bytes bytes ∧
+      CallsMeet costModel D P I oracle (linEntry g f h' w) := by
   obtain ⟨n, s, hrun, hclk, hmem, hwo, hend⟩ := hr
   obtain ⟨u, hu, hR⟩ := orun_local hext n (u := linEntry g f h' w) himp
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, hA⟩ hrun
@@ -341,10 +341,10 @@ theorem oreturns_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Im
 
 /-- A step of Lin that does not stutter fetches an instruction whose memory access lies in the
 data region and executes it. -/
-theorem step_inv {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} {s s' : State}
-    (hw : s.world.halted = false) (h : Lin.step κ D P ω s = some s') :
+theorem step_inv {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle} {s s' : State}
+    (hw : s.world.halted = false) (h : Lin.step costModel D P oracle s = some s') :
     ∃ fn i, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some i ∧ i.memOk D P.mem s.frame = true ∧
-      Lin.exec κ D ω fn i s = some s' := by
+      Lin.exec costModel D oracle fn i s = some s' := by
   unfold Lin.step at h
   simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
   split at h
@@ -400,16 +400,16 @@ theorem store_keep {h : Heap} {y : UInt64} (w : Flat.Width) (a v : UInt64)
 leaves every byte outside the region as it was (proof-only). -/
 def ExtKeeps (D : UInt64) (M : Nat) (P : Lin.Prog) : Prop :=
   ∀ (i : Nat) (fn : Lin.Fn), P.funs[i]? = some fn → ∀ sym nr x args c, Instr.ext sym nr x args c ∈ fn.code →
-    ∀ ω f (h : Heap) w, Lin.extMemOk D M f args = true →
-      HKeep D M h (Flat.extRun ω sym nr args f h w).2.1
+    ∀ oracle f (h : Heap) w, Lin.extMemOk D M f args = true →
+      HKeep D M h (Flat.extRun oracle sym nr args f h w).2.1
 
 /-- An instruction whose memory access lies in the data region leaves every byte outside the
 region as it was, when its extern call does. -/
-theorem exec_keep {κ : CostModel} {D : UInt64} {M : Nat} {ω : Oracle} {fn : Lin.Fn} {i : Instr}
+theorem exec_keep {costModel : CostModel} {D : UInt64} {M : Nat} {oracle : Oracle} {fn : Lin.Fn} {i : Instr}
     {s s' : State}
     (hext : ∀ sym nr x args c, i = .ext sym nr x args c → ∀ f (h : Heap) w,
-      Lin.extMemOk D M f args = true → HKeep D M h (Flat.extRun ω sym nr args f h w).2.1)
-    (hm : i.memOk D M s.frame = true) (h : Lin.exec κ D ω fn i s = some s') :
+      Lin.extMemOk D M f args = true → HKeep D M h (Flat.extRun oracle sym nr args f h w).2.1)
+    (hm : i.memOk D M s.frame = true) (h : Lin.exec costModel D oracle fn i s = some s') :
     HKeep D M s.mem s'.mem := by
   obtain ⟨fnum, pc, fr, st, mem, w, clk⟩ := s
   cases i <;> simp only [Lin.exec, Option.some.injEq] at h
@@ -428,11 +428,11 @@ theorem exec_keep {κ : CostModel} {D : UInt64} {M : Nat} {ω : Oracle} {fn : Li
 
 /-- One step of the open semantics leaves every byte outside the data region as it was, when the
 extern calls of `P` do and so does the import that the state calls, if any. -/
-theorem ostep_keep {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+theorem ostep_keep {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
     (hext : ExtKeeps D P.mem P) {s s' : State}
     (himp : ∀ im args d, impAt P I s = some (im, args, d) →
-      HKeep D P.mem s.mem (im.mean ω D (args.map (Operand.eval s.frame)) s.mem s.world).bytes)
-    (hs : ostep κ D P I ω s = some s') : HKeep D P.mem s.mem s'.mem := by
+      HKeep D P.mem s.mem (im.mean oracle D (args.map (Operand.eval s.frame)) s.mem s.world).bytes)
+    (hs : ostep costModel D P I oracle s = some s') : HKeep D P.mem s.mem s'.mem := by
   unfold ostep at hs
   split at hs
   · cases hs; exact fun _ _ => rfl
@@ -442,39 +442,39 @@ theorem ostep_keep {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω
     exact himp im args d hi
   obtain ⟨fn, i, hf, hi, hm, he⟩ := step_inv (Bool.eq_false_iff.2 ‹_›) hs
   exact exec_keep (fun sym nr x args c hc => hext _ fn hf sym nr x args c
-    (hc ▸ List.mem_of_getElem? hi) ω) hm he
+    (hc ▸ List.mem_of_getElem? hi) oracle) hm he
 
 /-- An open run leaves every byte outside the data region as it was, when the extern calls of
 `P` do and so does every import the run calls. -/
-theorem orun_keep {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+theorem orun_keep {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
     (hext : ExtKeeps D P.mem P) :
     ∀ (n : Nat) {s s' : State},
-      (∀ k x, (osem κ D P I).run ω s k = some x → ∀ im args d, impAt P I x = some (im, args, d) →
-        HKeep D P.mem x.mem (im.mean ω D (args.map (Operand.eval x.frame)) x.mem x.world).bytes) →
-      (osem κ D P I).run ω s n = some s' → HKeep D P.mem s.mem s'.mem
+      (∀ k x, (osem costModel D P I).run oracle s k = some x → ∀ im args d, impAt P I x = some (im, args, d) →
+        HKeep D P.mem x.mem (im.mean oracle D (args.map (Operand.eval x.frame)) x.mem x.world).bytes) →
+      (osem costModel D P I).run oracle s n = some s' → HKeep D P.mem s.mem s'.mem
   | 0, _, _, _, h => by cases h; exact fun _ _ => rfl
   | n + 1, s, s', himp, h => by
     rw [Sem.run_succ] at h
-    cases hs : ostep κ D P I ω s with
-    | none => change (ostep κ D P I ω s).bind _ = _ at h; rw [hs] at h; cases h
+    cases hs : ostep costModel D P I oracle s with
+    | none => change (ostep costModel D P I oracle s).bind _ = _ at h; rw [hs] at h; cases h
     | some s₁ =>
-      change (ostep κ D P I ω s).bind _ = _ at h
+      change (ostep costModel D P I oracle s).bind _ = _ at h
       rw [hs, Option.bind_some] at h
       refine (ostep_keep hext (himp 0 s rfl) hs).trans
         (orun_keep hext n (fun k x hx => himp (k + 1) x ?_) h)
       rw [Sem.run_succ]
-      change (ostep κ D P I ω s).bind _ = _
+      change (ostep costModel D P I oracle s).bind _ = _
       rw [hs, Option.bind_some]; exact hx
 
 /-- An open call that returns leaves every byte outside the data region as it was at entry, when
 the extern calls of `P` do and so does every import the call makes. -/
-theorem oreturns_keep {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+theorem oreturns_keep {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
     (hext : ExtKeeps D P.mem P) {g : Nat} {f : Frame} {h : Heap} {w : World} {o : Outcome}
     {clk : Nat}
-    (himp : ∀ k x, (osem κ D P I).run ω (linEntry g f h w) k = some x →
+    (himp : ∀ k x, (osem costModel D P I).run oracle (linEntry g f h w) k = some x →
       ∀ im args d, impAt P I x = some (im, args, d) →
-        HKeep D P.mem x.mem (im.mean ω D (args.map (Operand.eval x.frame)) x.mem x.world).bytes)
-    (hr : OReturns κ D P I ω g f h w o clk) : HKeep D P.mem h o.bytes := by
+        HKeep D P.mem x.mem (im.mean oracle D (args.map (Operand.eval x.frame)) x.mem x.world).bytes)
+    (hr : OReturns costModel D P I oracle g f h w o clk) : HKeep D P.mem h o.bytes := by
   obtain ⟨n, s, hrun, -, hmem, -, -⟩ := hr
   rw [← hmem]
   exact orun_keep hext n himp hrun

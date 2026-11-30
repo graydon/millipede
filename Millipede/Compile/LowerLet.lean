@@ -24,7 +24,7 @@ variable {run : RunSetting}
 
 /-- A term uses its view variables in tail mode `word k` as in mode `none`, since only the
 in-place components of a `split` mode differ. -/
-theorem _root_.Millipede.Exp.VSafe_word {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (k : Nat) :
+theorem _root_.Millipede.Exp.VSafe_word {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (k : Nat) :
     ∀ i, e.VSafe i (.word k) = e.VSafe i .none := by
   induction e
   all_goals try exact nomatch (‹FMem _ []›)
@@ -45,14 +45,14 @@ unchanged.
 The bound term computes its value straight into the slots when its tails allow, and otherwise it is
 lowered to its memory destination, the binder's bytes at the watermark, and the value is loaded
 from there. -/
-theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp [] Γ s) (ih₁ : MSoundAt run e₁)
-    {shape : FrameShape} {env : Env Γ} {f : Frame}
+theorem msim_slotInit {varTypes : List Ty} {s β : Ty} (e₁ : Exp [] varTypes s) (ih₁ : MSoundAt run e₁)
+    {shape : FrameShape} {env : Env varTypes} {f : Frame}
     {h : Heap} {w : World} {c : Nat} {rest : Stmt} {k : List Kont}
     {Q : β.carrier → Frame → Heap → Prop}
     {prot pf : Nat → Prop} {r₂ : Out β.carrier}
     (H₁ : MHyp run e₁ .none (shape.letBound s) shape.frameBytes env f h w)
     (hts : s.slotTy = true)
-    (hp : ∀ a, prot a → Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size Γ
+    (hp : ∀ a, prot a → Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size varTypes
       shape.slotInfo (noW shape.writable) a)
     (hpf : ∀ x, pf x → SProt shape.locations (noW shape.writable) x)
     (hhalt : (e₁.exec run.oracle .nil run.costModel .nil .copy env w).world.halted = true →
@@ -60,7 +60,7 @@ theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp [] Γ s) (ih₁ : M
     (h₂ : ∀ f₁ m₁, f₁ BP = f BP →
       (∀ x, FR ≤ x → x < FR + slotsIn shape.locations → f₁ x = f x) →
       WordsRel s (e₁.exec run.oracle .nil run.costModel .nil .copy env w).val f₁ (FR + slotsIn shape.locations) →
-      (∀ a, Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size Γ
+      (∀ a, Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size varTypes
         shape.slotInfo (noW shape.writable) a → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
       (e₁.exec run.oracle .nil run.costModel .nil .copy env w).world.halted = false →
       MSim run ⟨rest, k, f₁, m₁, (e₁.exec run.oracle .nil run.costModel .nil .copy env w).world,
@@ -85,7 +85,7 @@ theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp [] Γ s) (ih₁ : M
           (ldSlots (scalarWidth s.size) K (.slot BP) shape.frameBytes s.slotN),
         .seq rest :: k, f, h, w, c⟩ (.seq rest :: k)
       (fun v f' _ => WordsRel s v f' K)
-      (Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size Γ shape.slotInfo
+      (Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size varTypes shape.slotInfo
         (noW shape.writable))
       (e₁.exec run.oracle .nil run.costModel .nil .copy env w) (SProt shape.locations (noW shape.writable)) := by
     split
@@ -99,7 +99,7 @@ theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp [] Γ s) (ih₁ : M
           vs := H₁.vs.mono fun i h => by rw [Exp.VSafe_word]; exact h
           sl := H₁.sl.sub H₁.sl.rel fun i h _ => ⟨h, by simp [Tl.vars]⟩ }
       exact (ih₁.app Hw _ c).weaken
-        (fun a (ha : Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size Γ
+        (fun a (ha : Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size varTypes
             shape.slotInfo (noW shape.writable) a) => ⟨ha.1, by simp [Tl.dsz, InR], ha.2.2⟩)
     · -- the bound term writes its value to its memory destination, from which it is loaded
       exact (MSim.seq_intro H₁.notHalted (MSim.bindKF (r₂ := ⟨(e₁.exec run.oracle .nil run.costModel .nil .copy env w).val,
@@ -127,7 +127,7 @@ The bound term runs in the frame `shape.letBound s`, with its destination at the
 body then runs under one more binder, in the frame `shape.pushSlot s shape.frameBytes` or
 `shape.pushOwn s shape.frameBytes`, and `MSim.unpush` takes its simulation back to the enclosing
 frame. -/
-theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp [] (s :: Γ) t)
+theorem msound_let {varTypes : List Ty} {s t : Ty} (e₁ : Exp [] varTypes s) (e₂ : Exp [] (s :: varTypes) t)
     (ih₁ : MSoundAt run e₁) (ih₂ : MSoundAt run e₂) : MSoundAt run (.let_ e₁ e₂) := by
   intro tm shape d env k f h w c H
   have hb := H.size; have hbL := H.room
@@ -157,14 +157,14 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp []
       sl := H.sl.sub H.sl.rel fun i h _ => ⟨hna₁ i h, by simp [Tl.vars]⟩
       lo := H.lo, above := H.above }
   -- what the enclosing term protects, the bound term protects too
-  have hp : ∀ a, Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo
-      shape.writable a → Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size Γ
+  have hp : ∀ a, Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo
+      shape.writable a → Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size varTypes
         shape.slotInfo (noW shape.writable) a :=
     fun a ha => ⟨by unfold Prot at ha; omega,
       fun e => by unfold InR at e; unfold Prot at ha; omega, InW.noW⟩
   -- the bound term changes no memory of the enclosing variables
   have henv₂ : ∀ m₁ : Heap, (∀ a, Prot shape.frameBase (shape.frameBytes + s.size)
-      shape.frameBytes s.size Γ shape.slotInfo (noW shape.writable) a →
+      shape.frameBytes s.size varTypes shape.slotInfo (noW shape.writable) a →
         m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
       MEnvRel m₁ shape.frameBase env shape.locations shape.slotInfo := fun m₁ hm =>
     H.envRel.of_prot (sz := s.size) (H.lay.mono (Nat.le_add_right shape.frameBytes s.size))
@@ -180,7 +180,7 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp []
       simp only [Exp.slotBind, Bool.and_eq_true] at hsb; exact hsb.1.2
     simp only [lowerM, hsb, ↓reduceIte]
     have hbind := msim_slotInit (pf := SProt shape.locations shape.writable)
-      (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
+      (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable)
       (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo t) (k := k)
       (c := c + run.costModel.let_)
       (rest := lowerM e₂ tm.up ((shape.pushSlot s shape.frameBytes).code d))
@@ -198,7 +198,7 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp []
     simp only [lowerM, hsb, Bool.false_eq_true, ↓reduceIte]
     have h₁ := ih₁.app H₁ (.seq (lowerM e₂ tm.up ((shape.pushOwn s shape.frameBytes).code d)) :: k) (c + run.costModel.let_)
     have hbind := MSim.bindF (pf := SProt shape.locations shape.writable)
-      (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
+      (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable)
       (r₂ := e₂.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons (e₁.exec run.oracle .nil run.costModel .nil .copy env w).val env)
         (e₁.exec run.oracle .nil run.costModel .nil .copy env w).world) h₁
       (fun hh => exec_halted run.oracle run.costModel e₂ _ _ hh) (fun a ha => ⟨hp a ha, ha⟩)

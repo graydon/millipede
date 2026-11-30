@@ -479,8 +479,8 @@ theorem placements_single : ∀ (ps : List Ty) (os : List Nat), os.length = ps.l
   | _ :: _, [], h => by simp at h
 
 /-- The value of the variable at position `i`. -/
-def _root_.Millipede.Env.getI : {Γ : List Ty} → Env Γ → (i : Nat) → (hi : i < Γ.length) →
-    (Γ[i]'hi).carrier
+def _root_.Millipede.Env.getI : {varTypes : List Ty} → Env varTypes → (i : Nat) → (hi : i < varTypes.length) →
+    (varTypes[i]'hi).carrier
   | _ :: _, .cons v _, 0, _ => v
   | _ :: _, .cons _ env, i + 1, hi => env.getI i (by simp at hi; omega)
 
@@ -975,7 +975,7 @@ end Millipede.Flat
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
 /-- The constructor that builds the tuple `(a, m₁, …, mₖ)` of `Ty.tup (t :: ts)` at once. A
 function with `&mut` parameters, or a loop body, hands back such a tuple of its result `a` and the
@@ -1006,8 +1006,8 @@ def Ctor.untup {ps : List Ty} {r m : Ty} (c : Ctor ps (.pair r (.tup [m]))) : Ct
 /-- The loop `Exp.loop` with no carried variables, whose body hands back only its new
 accumulator and whose continuation returns the final accumulator. It denotes
 `for i in [0:n] do if !c then break; acc := body`, followed by `acc`. -/
-abbrev Exp.loop0 {Γ : List Ty} {s : Ty} (n : Nat) (init : Atom Γ s) (c : Exp Δ (.usize :: s :: Γ) .bool)
-    (body : Exp Δ (.usize :: s :: Γ) s) : Exp Δ Γ s :=
+abbrev Exp.loop0 {varTypes : List Ty} {s : Ty} (n : Nat) (init : Atom varTypes s) (c : Exp fnSigs (.usize :: s :: varTypes) .bool)
+    (body : Exp fnSigs (.usize :: s :: varTypes) s) : Exp fnSigs varTypes s :=
   .loop n .nil init c (.let_ body (.mk (Ctor.tupMk s []) (.cons (.var .here) .nil)))
     (.atom (.var .here))
 

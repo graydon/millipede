@@ -47,8 +47,8 @@ def idOpsFn (fn : Lin.Fn) : Lin.Fn := { fn with code := fn.code.map idOp }
 /-- The program with its identity operations as moves. -/
 def idOps (P : Prog) : Prog := { P with funs := P.funs.map idOpsFn }
 
-theorem exec_idOp (κ : CostModel) (D : UInt64) (ω : Oracle) (fn : Lin.Fn) (i : Instr) (s : Lin.State) :
-    Lin.exec κ D ω (idOpsFn fn) (idOp i) s = Lin.exec κ D ω fn i s := by
+theorem exec_idOp (costModel : CostModel) (D : UInt64) (oracle : Oracle) (fn : Lin.Fn) (i : Instr) (s : Lin.State) :
+    Lin.exec costModel D oracle (idOpsFn fn) (idOp i) s = Lin.exec costModel D oracle fn i s := by
   unfold idOp
   split
   · rename_i op x a w
@@ -65,8 +65,8 @@ theorem memOk_idOp (D : UInt64) (M : Nat) (fr : Flat.Frame) (i : Instr) :
   · rfl
 
 /-- The rewritten program steps exactly as the original from every state. -/
-theorem step_idOps (κ : CostModel) (D : UInt64) (P : Prog) (ω : Oracle) (s : Lin.State) :
-    Lin.step κ D (idOps P) ω s = Lin.step κ D P ω s := by
+theorem step_idOps (costModel : CostModel) (D : UInt64) (P : Prog) (oracle : Oracle) (s : Lin.State) :
+    Lin.step costModel D (idOps P) oracle s = Lin.step costModel D P oracle s := by
   simp only [Lin.step, idOps, List.getElem?_map]
   split
   · rfl
@@ -79,11 +79,11 @@ theorem step_idOps (κ : CostModel) (D : UInt64) (P : Prog) (ω : Oracle) (s : L
       | some i =>
         simp only [Option.map_some, memOk_idOp]
         split
-        · exact exec_idOp κ D ω fn i s
+        · exact exec_idOp costModel D oracle fn i s
         · rfl
 
 /-- The rewrite keeps every call, so its stack bound is no larger. -/
-theorem stackBytes_idOps (φ : FrameModel) (P : Prog) : (idOps P).stackBytes φ ≤ P.stackBytes φ := by
+theorem stackBytes_idOps (frameModel : FrameModel) (P : Prog) : (idOps P).stackBytes frameModel ≤ P.stackBytes frameModel := by
   refine stackBytes_le_of rfl (by simp [idOps]) fun i fn fn' hf hf' => ?_
   simp only [idOps, List.getElem?_map, hf, Option.map_some, Option.some.injEq] at hf'
   subst hf'
@@ -130,7 +130,7 @@ def Lock.idOps (P : Prog) : Lock P (idOps P) 0 0 := LockStep.lock
       subst h
       obtain ⟨fn, l, hf, hc⟩ := h2
       exact ⟨h1, idOpsFn fn, l, by simp [RegAlloc.idOps, hf], by simp [idOpsFn, hc, idOp]⟩
-    stackBytes := fun φ => by rw [FrameModel.words_zero]; exact stackBytes_idOps φ P
+    stackBytes := fun frameModel => by rw [FrameModel.words_zero]; exact stackBytes_idOps frameModel P
     wf := wf_idOps }
 
 end Millipede.RegAlloc

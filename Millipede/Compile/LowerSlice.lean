@@ -41,13 +41,13 @@ back a view whose first `len` cells are full gives the write-back. The proofs fo
 once over `SliceAt`. -/
 
 /-- The facts about a slice place, described above. -/
-structure SliceAt {Γ : List Ty} {T : Ty} {N : Nat} (p : Place Γ (.view T N)) (len : Atom Γ .usize)
-    (ρ : List Loc) (S : List SI) (W : List Bool) (n bp : Nat) (env : Env Γ) (h : Heap) (A : Nat)
+structure SliceAt {varTypes : List Ty} {T : Ty} {N : Nat} (p : Place varTypes (.view T N)) (len : Atom varTypes .usize)
+    (locs : List Loc) (S : List SI) (W : List Bool) (n bp : Nat) (env : Env varTypes) (h : Heap) (A : Nat)
     (Hl : Hole) : Prop where
   code : ∀ (run : RunSetting) (f : Frame), f BP = UInt64.ofNat bp →
-    FEnvRel f env ρ S → run.span.Covers bp (bp + n) → bp + n ≤ UInt64.size → Above run.span.lo S →
-    ∃ f', Runs run (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat A
-  store : ∀ d, refStore p ρ d = .store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA)
+    FEnvRel f env locs S → run.span.Covers bp (bp + n) → bp + n ≤ UInt64.size → Above run.span.lo S →
+    ∃ f', Runs run (placeAddr p locs) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat A
+  store : ∀ d, refStore p locs d = .store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA)
   hle : (len.denote env).toNat ≤ N
   bound : A + (len.denote env).toNat * T.size ≤ bp + n
   holds : (S.getD p.root default).Holds p.rootTy A ((len.denote env).toNat * T.size)
@@ -65,18 +65,18 @@ structure SliceAt {Γ : List Ty} {T : Ty} {N : Nat} (p : Place Γ (.view T N)) (
     (∀ k, k < (len.denote env).toNat → v.isFull k = true) → ∀ V : List UInt8,
     Data.reprBytes (α := Slots T.carrier N) v V →
     slice V 0 ((len.denote env).toNat * T.size) = rd m A ((len.denote env).toNat * T.size) →
-    MEnvRel m bp (p.set env v) ρ S
+    MEnvRel m bp (p.set env v) locs S
 
 section
-variable {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ}
+variable {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env varTypes}
   {h : Heap}
 
 /-- The slice `q[lo..lo+len]` of an array place, whose hole is the viewed elements. -/
-theorem range_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : Ty} {N : Nat}
-    (q : Place Γ (.arr T N)) (lo len : Atom Γ .usize) (hc : q.contig = true) (hL : q.Lawful)
+theorem range_at (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
+    (q : Place varTypes (.arr T N)) (lo len : Atom varTypes .usize) (hc : q.contig = true) (hL : q.Lawful)
     (hok : (Place.range q lo len).ok env) (hnh : (Place.range q lo len).NH S)
-    (hns : (ρ.getD q.root default).isSlot = false) :
-    SliceAt (.range q lo len) len ρ S W n bp env h (placeA q S env + (lo.denote env).toNat * T.size)
+    (hns : (locs.getD q.root default).isSlot = false) :
+    SliceAt (.range q lo len) len locs S W n bp env h (placeA q S env + (lo.denote env).toNat * T.size)
       ⟨placeA q S env + (lo.denote env).toNat * T.size, (len.denote env).toNat * T.size,
         q.path ++ [.dyn]⟩ := by
   obtain ⟨hokq, hfit⟩ := hok
@@ -110,10 +110,10 @@ theorem range_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : T
 
 /-- The sub-slice `s[lo..lo+len]` of a view variable, whose hole is its elements. The hole's
 guarantee holds trivially, because the path `[dyn]` overlaps every place of the variable. -/
-theorem rangeS_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : Ty} {N : Nat}
-    (m : Mem (.slots T N) Γ) (lo len : Atom Γ .usize)
+theorem rangeS_at (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
+    (m : Mem (.slots T N) varTypes) (lo len : Atom varTypes .usize)
     (hok : (Place.rangeS m lo len).ok env) (hnh : (Place.rangeS m lo len).NH S) :
-    SliceAt (.rangeS m lo len) len ρ S W n bp env h
+    SliceAt (.rangeS m lo len) len locs S W n bp env h
       ((S.getD m.idx default).A + (lo.denote env).toNat * T.size)
       ⟨(S.getD m.idx default).A + (lo.denote env).toNat * T.size, (len.denote env).toNat * T.size,
         [.dyn]⟩ := by
@@ -139,8 +139,8 @@ variable {run : RunSetting}
 
 /-- The code of a slice reference computes the address of the first element and stores it in the
 slot. No byte below the watermark changes, and the slot holds the address. -/
-theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp [] Γ t₀} {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
-    {T : Ty} {N : Nat} {p : Place Γ (.view T N)} {len : Atom Γ .usize} {A : Nat} {Hl : Hole}
+theorem slice_ref_runs {varTypes : List Ty} {t₀ : Ty} {e₀ : Exp [] varTypes t₀} {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
+    {T : Ty} {N : Nat} {p : Place varTypes (.view T N)} {len : Atom varTypes .usize} {A : Nat} {Hl : Hole}
     (H : MHyp run e₀ tm shape d env f h w) (hP : SliceAt p len shape.locations shape.slotInfo shape.writable shape.frameBytes shape.frameBase env h A Hl)
     (hL : run.span.Covers shape.frameBase (shape.frameBase + shape.frameBytes + 8))
     (hU : shape.frameBase + shape.frameBytes + 8 ≤ UInt64.size) :
@@ -156,13 +156,13 @@ theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp [] Γ t₀} {tm : 
 
 /-- `let x := { let r = &p; body }; k` for a slice place `p`. The binder's slot holds the address of
 the first element, and its storage is the viewed run of elements. -/
-theorem msound_borrowShr_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (p : Place Γ (.view T N)) (len : Atom Γ .usize) (body : Exp [] (Ty.view T N :: Γ) u)
-    (k : Exp [] (u :: Γ) v) (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o)
-    (hno : ∀ ρ, p.alias? ρ = none)
+theorem msound_borrowShr_slice {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty}
+    (p : Place varTypes (.view T N)) (len : Atom varTypes .usize) (body : Exp [] (Ty.view T N :: varTypes) u)
+    (k : Exp [] (u :: varTypes) v) (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o)
+    (hno : ∀ locs, p.alias? locs = none)
     (hVb : body.VSafe 0 .none = true)
-    (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
-      p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len ρ S W n bp env h A Hl)
+    (hP : ∀ {W locs S n bp env h}, Lay bp n varTypes locs S W → MEnvRel h bp env locs S → p.ok env → p.NH S →
+      p.Lawful → (locs.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len locs S W n bp env h A Hl)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k hW8
@@ -191,14 +191,14 @@ theorem msound_borrowShr_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
 the first element, and the body writes the viewed elements in place, as a hole of
 the lender, and hands the view back in place. When the borrow ends, all the view's cells are full
 by the hand-back condition, so the memory represents the write-back. -/
-theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (p : Place Γ (.view T N)) (len : Atom Γ .usize)
-    (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N))) (k : Exp [] (u :: Γ) v)
-    (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o) (hno : ∀ ρ, p.alias? ρ = none)
+theorem msound_borrowMut_slice {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty}
+    (p : Place varTypes (.view T N)) (len : Atom varTypes .usize)
+    (body : Exp [] (Ty.view T N :: varTypes) (.pair u (Ty.view T N))) (k : Exp [] (u :: varTypes) v)
+    (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o) (hno : ∀ locs, p.alias? locs = none)
     (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
-    (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
-      p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len ρ S W n bp env h A Hl)
+    (hP : ∀ {W locs S n bp env h}, Lay bp n varTypes locs S W → MEnvRel h bp env locs S → p.ok env → p.NH S →
+      p.Lawful → (locs.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len locs S W n bp env h A Hl)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowMut p body k) := by
   refine msound_borrowMut_of p body k hW8 hCb
@@ -216,7 +216,7 @@ theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
   have hle := hP.hle; have hbd := hP.bound; have hhold := hP.holds; have hvok := hP.vok
   have hel := hP.elemsIn; have hpb := hP.back
   generalize (len.denote env).toNat = len' at hle hbd hhold hvok hel hpb hback
-  have hrA : RefsAway shape.frameBase A (len' * T.size) Γ shape.locations :=
+  have hrA : RefsAway shape.frameBase A (len' * T.size) varTypes shape.locations :=
     H.lay.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hhold)
   obtain ⟨hlh, hvis⟩ := H.lay.lend p Hl hP.holeIn hP.holeOK H.restr.1 _ (fun x hx => hhold.In hx)
     hel (fun x hx => hrA.not_refSlot hx)
@@ -240,9 +240,9 @@ theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     hback _ hv (by rw [slice_slice _ _ _ _ _ hlN, Nat.add_zero]; exact hsc)
 
 /-- `let x := { let r = &q[lo..lo+len]; body }; k`. -/
-theorem msound_borrowShr_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (q : Place Γ (.arr T N)) (lo len : Atom Γ .usize) (body : Exp [] (Ty.view T N :: Γ) u)
-    (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
+theorem msound_borrowShr_range {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty}
+    (q : Place varTypes (.arr T N)) (lo len : Atom varTypes .usize) (body : Exp [] (Ty.view T N :: varTypes) u)
+    (k : Exp [] (u :: varTypes) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowShr (.range q lo len) body k) :=
   msound_borrowShr_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hVb
@@ -250,10 +250,10 @@ theorem msound_borrowShr_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
 
 /-- `let x := { let r = &mut q[lo..lo+len]; body }; k`. The hole of the lender covers exactly the
 viewed elements, and when the borrow ends the memory represents `vunview`. -/
-theorem msound_borrowMut_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (q : Place Γ (.arr T N)) (lo len : Atom Γ .usize)
-    (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N)))
-    (k : Exp [] (u :: Γ) v) (hc : q.contig = true)
+theorem msound_borrowMut_range {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty}
+    (q : Place varTypes (.arr T N)) (lo len : Atom varTypes .usize)
+    (body : Exp [] (Ty.view T N :: varTypes) (.pair u (Ty.view T N)))
+    (k : Exp [] (u :: varTypes) v) (hc : q.contig = true)
     (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
@@ -263,9 +263,9 @@ theorem msound_borrowMut_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
 
 /-- `let x := { let r = &s[lo..lo+len]; body }; k` for a view variable `s`. The binder holds `s`'s
 address plus `lo · size`, and nothing is copied. -/
-theorem msound_borrowShr_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (m : Mem (.slots T N) Γ) (lo len : Atom Γ .usize) (body : Exp [] (Ty.view T N :: Γ) u)
-    (k : Exp [] (u :: Γ) v) (hVb : body.VSafe 0 .none = true)
+theorem msound_borrowShr_rangeS {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty}
+    (m : Mem (.slots T N) varTypes) (lo len : Atom varTypes .usize) (body : Exp [] (Ty.view T N :: varTypes) u)
+    (k : Exp [] (u :: varTypes) v) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowShr (.rangeS m lo len) body k) :=
   msound_borrowShr_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hVb
@@ -273,9 +273,9 @@ theorem msound_borrowShr_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
 
 /-- `let x := { let r = &mut s[lo..lo+len]; body }; k` for a view variable `s`. The body writes the
 sub-slice's elements in place, and when the borrow ends the memory represents `sunview`. -/
-theorem msound_borrowMut_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (m : Mem (.slots T N) Γ) (lo len : Atom Γ .usize)
-    (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N))) (k : Exp [] (u :: Γ) v)
+theorem msound_borrowMut_rangeS {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty}
+    (m : Mem (.slots T N) varTypes) (lo len : Atom varTypes .usize)
+    (body : Exp [] (Ty.view T N :: varTypes) (.pair u (Ty.view T N))) (k : Exp [] (u :: varTypes) v)
     (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :

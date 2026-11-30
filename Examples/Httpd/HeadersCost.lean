@@ -24,24 +24,24 @@ namespace Httpd
 open Millipede
 
 /-- The steps of `parseHeaders` outside its calls of `hdrStep`, with one iteration of its loop. -/
-def phBase (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
-  ((parseHeaders.exp N hN).withCount 1).costSum κ .nil (ovAt "Httpd.hdrStep" 0) .copy
+def phBase (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) : Nat :=
+  ((parseHeaders.exp N hN).withCount 1).costSum costModel .nil (ovAt "Httpd.hdrStep" 0) .copy
 
-/-- What `hdrStep` costs under `X64.κ` besides 6151 steps for each byte of its line and CR LF. -/
+/-- What `hdrStep` costs under `X64.costModel` besides 6151 steps for each byte of its line and CR LF. -/
 def lineA (N : Nat) (hN : N < 2 ^ 32) : Nat :=
-  (hdrStep.exp N hN).costSum X64.κ .nil hdrOv .split + 6562
+  (hdrStep.exp N hN).costSum X64.costModel .nil hdrOv .split + 6562
 
-/-- What `hdrStep` costs under `X64.κ` for each byte of its line and CR LF: three passes of a
+/-- What `hdrStep` costs under `X64.costModel` for each byte of its line and CR LF: three passes of a
 search and one of a comparison. -/
 def lineB : Nat := 3 * 1572 + 1435
 
-/-- The charge of `parseHeaders` under `X64.κ` for each byte of the header block. -/
+/-- The charge of `parseHeaders` under `X64.costModel` for each byte of the header block. -/
 def phK (N : Nat) (hN : N < 2 ^ 32) : Nat :=
-  lineB + (phBase N hN X64.κ + lineA N hN + 2) / 3
+  lineB + (phBase N hN X64.costModel + lineA N hN + 2) / 3
 
-/-- `ph_base h N hN κ` adds `h : phBase N hN κ = …`, the steps of `parseHeaders` outside `hdrStep`, unfolded. -/
-macro "ph_base" h:ident N:term:max hN:term:max κ:term:max : tactic => `(tactic| (
-    have $h : Httpd.phBase $N $hN $κ = Httpd.phBase $N $hN $κ := rfl
+/-- `ph_base h N hN costModel` adds `h : phBase N hN costModel = …`, the steps of `parseHeaders` outside `hdrStep`, unfolded. -/
+macro "ph_base" h:ident N:term:max hN:term:max costModel:term:max : tactic => `(tactic| (
+    have $h : Httpd.phBase $N $hN $costModel = Httpd.phBase $N $hN $costModel := rfl
     conv at $h => rhs; simp only [Httpd.phBase, Httpd.parseHeaders.exp, Millipede.Exp.withCount,
       Millipede.Exp.costSum, Millipede.Exp.cost,
       Millipede.ovAt, Millipede.CostSummary.charge_at, Millipede.siteBase_instName, Option.getD_some, Option.getD_none, Millipede.Hb.of,
@@ -55,21 +55,21 @@ macro "ph_base" h:ident N:term:max hN:term:max κ:term:max : tactic => `(tactic|
 
 set_option maxRecDepth 20000 in
 /-- `parseHeaders` costs at most `phK` steps for each byte of the header block and a constant. -/
-theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle)
+theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (oracle : Oracle)
     (w : World) (s : Slots UInt8 N) (sl p0 hb : UInt64)
     (h1 : p0.toNat ≤ hb.toNat) (h2 : hb.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) :
-    ((parseHeaders.exp N hN).exec ω .nil X64.κ .nil .copy (.cons hb (.cons p0 (.cons sl (.cons s .nil)))) w).steps ≤
-      2 * phBase N hN X64.κ + lineA N hN + 2 * lineB +
+    ((parseHeaders.exp N hN).exec oracle .nil X64.costModel .nil .copy (.cons hb (.cons p0 (.cons sl (.cons s .nil)))) w).steps ≤
+      2 * phBase N hN X64.costModel + lineA N hN + 2 * lineB +
         phK N hN * (hb.toNat - p0.toNat) := by
   unfold parseHeaders.exp
   apply Nat.le_trans
   · apply Exp.let_steps_le
     apply Exp.let_steps_le
     apply Exp.let_steps_le
-    refine Exp.loop_steps_pot ω X64.κ _ _ _ _ _ _ _ _ _
+    refine Exp.loop_steps_pot oracle X64.costModel _ _ _ _ _ _ _ _ _
       (fun (st : UInt64 × Hd × Bool × Unit) => if st.2.2.1 = false ∧ st.2.1.status = 0 ∧ st.1.toNat ≤ hb.toNat then
-        phK N hN * (hb.toNat - st.1.toNat) + (phBase N hN X64.κ + lineA N hN + 2 * lineB)
+        phK N hN * (hb.toNat - st.1.toNat) + (phBase N hN X64.costModel + lineA N hN + 2 * lineB)
         else 0) ?_
     intro i st w hc
     obtain ⟨p, hd, done, u⟩ := st
@@ -83,8 +83,8 @@ theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle)
     obtain ⟨hst, hph⟩ := hc
     have hst' : hd.status = 0 := hst
     cost_unfold [Exp.denote, Carry.set, Carry.get, Exp.cost]
-    have hden := hdrStep.exp_denote N hN ω w s sl p hb hd false
-    generalize Exp.denote ω .nil (hdrStep.exp N hN)
+    have hden := hdrStep.exp_denote N hN oracle w s sl p hb hd false
+    generalize Exp.denote oracle .nil (hdrStep.exp N hN)
       (.cons false (.cons hd (.cons hb (.cons p (.cons sl (.cons s .nil)))))) w = R at hden ⊢
     have e1 : R.1.1 = (hdrStep N hN s sl p hb hd false).run.1 := by rw [hden]
     have e2 : R.1.2.1 = (hdrStep N hN s sl p hb hd false).run.2.1 := by rw [hden]
@@ -93,12 +93,12 @@ theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle)
     have hpost := hdrStep.post N hN s sl p hb hd false ⟨⟨hph, h2, hst', rfl⟩, h3, h4⟩
     have hres := hdrStep.res N hN s sl p hb hd false hph h2 h3 h4
     have hscan := scan.post N hN s sl p hb (.byte 13) true ⟨⟨hph, h2⟩, h3, h4⟩
-    have hcost := hdrStep.costX64 N hN ω w s sl p hb hd false hph h2 h3 h4 .split
+    have hcost := hdrStep.costX64 N hN oracle w s sl p hb hd false hph h2 h3 h4 .split
     generalize (scan N hN s sl p hb (.byte 13) true).run.fst = i at *
-    generalize (Exp.exec ω .nil X64.κ .nil Hb.split (hdrStep.exp N hN)
+    generalize (Exp.exec oracle .nil X64.costModel .nil Hb.split (hdrStep.exp N hN)
       (.cons false (.cons hd (.cons hb (.cons p (.cons sl (.cons s .nil)))))) w).steps = X at *
     have hX : X ≤ lineA N hN + lineB * (i.toNat - p.toNat + 2) := by
-      have hA : lineA N hN = (hdrStep.exp N hN).costSum X64.κ .nil hdrOv .split + 6562 := rfl
+      have hA : lineA N hN = (hdrStep.exp N hN).costSum X64.costModel .nil hdrOv .split + 6562 := rfl
       have hB : lineB = 6151 := rfl
       rw [hA, hB]
       have key : ∀ K X m : Nat, X ≤ K + 1572 * (3 * m + 12) + 1435 * m → X ≤ K + 6562 + 6151 * (m + 2) := by
@@ -108,10 +108,10 @@ theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle)
     generalize (hdrStep N hN s sl p hb hd false).run = Q at *
     obtain ⟨r, dn', hd', u'⟩ := Q
     simp only at hpost hres ⊢
-    ph_base hB N hN X64.κ
-    have hK : phK N hN = lineB + (phBase N hN X64.κ + lineA N hN + 2) / 3 := rfl
-    have hc3 : phBase N hN X64.κ + lineA N hN ≤ 3 * ((phBase N hN X64.κ + lineA N hN + 2) / 3) := by omega
-    generalize (phBase N hN X64.κ + lineA N hN + 2) / 3 = c at hK hc3
+    ph_base hB N hN X64.costModel
+    have hK : phK N hN = lineB + (phBase N hN X64.costModel + lineA N hN + 2) / 3 := rfl
+    have hc3 : phBase N hN X64.costModel + lineA N hN ≤ 3 * ((phBase N hN X64.costModel + lineA N hN + 2) / 3) := by omega
+    generalize (phBase N hN X64.costModel + lineA N hN + 2) / 3 = c at hK hc3
     have hrb := hpost.2.1
     rcases hres with hrp | ⟨hpi, hri⟩
     · subst hrp
@@ -133,9 +133,9 @@ theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle)
       split <;> omega
   · simp only [Exp.denote, Atom.denote, Env.get, Carry.get, Hd.none.exp_denote, Exp.cost,
       Args.denote]
-    ph_base hB N hN X64.κ
+    ph_base hB N hN X64.costModel
     have hn : Hd.none.run.status = 0 := rfl
-    have hc : Hd.none.exp.costSum X64.κ .nil (ovAt "Httpd.hdrStep" 0) .copy = Hd.none.exp.cost X64.κ .nil .copy :=
+    have hc : Hd.none.exp.costSum X64.costModel .nil (ovAt "Httpd.hdrStep" 0) .copy = Hd.none.exp.cost X64.costModel .nil .copy :=
       Exp.costSum_at_of_mentions _ _ _ _ _ _ rfl
     simp only [hn, hc, h1, and_self, ite_true, Millipede.Hb.up_copy, Millipede.Prim.cost,
       Millipede.Place.depth] at hB ⊢

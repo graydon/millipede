@@ -69,7 +69,7 @@ for exactly the Lin stack bound as the stack size, which the ELF writer records 
 `PT_GNU_STACK`.
 
 `x64Linux` bundles the x64 ISA model, the Linux system-call model, the static ELF64 format with its
-loader model, the cost model `X64.κ` and the frame model `X64.φ`, and `arm64Linux` does the same
+loader model, the cost model `X64.costModel` and the frame model `X64.frameModel`, and `arm64Linux` does the same
 for arm64. The soundness theorem is proved once for every lawful backend in `Top/Sound.lean`.
 `x64Windows` selects with the x64 selector on the Windows platform of `X64.Win`, and `arm64MacOS`
 with the arm64 register selector on the macOS platform of `A64.MacLib`. On both platforms a system
@@ -86,8 +86,8 @@ def x64Linux : Target where
   isa := X64.isa
   abi := X64.linux
   fmt := Elf.x64Linux X64.linux
-  κ := X64.κ
-  φ := X64.φ
+  costModel := X64.costModel
+  frameModel := X64.frameModel
 
 /-- The arm64 Linux target, which bundles the arm64 ISA model, the Linux system-call ABI and static
 ELF64 with 64 KiB layout pages. -/
@@ -96,8 +96,8 @@ def arm64Linux : Target where
   isa := A64.isa
   abi := A64.linux
   fmt := Elf.a64Linux A64.linux
-  κ := A64.κ
-  φ := A64.φ
+  costModel := A64.costModel
+  frameModel := A64.frameModel
 
 /-- The RV64 Linux target, which bundles the RV64 ISA model, the Linux system-call ABI and static
 ELF64 with 4 KiB pages. -/
@@ -106,8 +106,8 @@ def rv64Linux : Target where
   isa := RV64.isa
   abi := RV64.linux
   fmt := Elf.rv64Linux RV64.linux
-  κ := RV64.κ
-  φ := RV64.Select.φ
+  costModel := RV64.costModel
+  frameModel := RV64.Select.frameModel
 
 /-- A backend, which is what `compile` runs for one target after lowering. It holds the passes
 before selection, instruction selection into an assembly program of its symbolic layer `arch`,
@@ -122,7 +122,7 @@ structure Backend where
   program when the checker refuses the allocation -/
   prep : Lin.Prog → Except String Lin.Prog
   select : Lin.Prog → Except String (Asm.Prog arch)
-  /-- the budget check of the selected code at `target.κ` -/
+  /-- the budget check of the selected code at `target.costModel` -/
   budgetOk : Lin.Prog → Bool
   budgetMsg : String
   asm : Asm.Assembler arch
@@ -213,28 +213,28 @@ def prep (o : Options) (cl : RegAlloc.Alloc.Classes) (P : Lin.Prog) : Except Str
 /-- The linker settings for a selected x64 Lin program, which enter at `main`'s symbol and reserve
 the static stack bound. -/
 def linkConfig (P : Lin.Prog) : Link.Config :=
-  Link.Config.x64Linux (X64.fnSym P.main) (P.stackBytes X64.φ)
+  Link.Config.x64Linux (X64.fnSym P.main) (P.stackBytes X64.frameModel)
 
 /-- The linker settings for arm64, which enter at `main`'s symbol and reserve the static stack
 bound. -/
 def linkConfigA64 (P : Lin.Prog) : Link.Config :=
-  Link.Config.a64Linux (Sel.fnSym P.main) (P.stackBytes A64.φ)
+  Link.Config.a64Linux (Sel.fnSym P.main) (P.stackBytes A64.frameModel)
 
 /-- The x64 linker settings for code selected with `k` preserved and `c` caller-saved register
 locations, whose frames have no word for a caller-saved location: the stack bound under
-`X64.φ.words k c`. -/
+`X64.frameModel.words k c`. -/
 def linkConfigW (k c : Nat) (P : Lin.Prog) : Link.Config :=
-  Link.Config.x64Linux (X64.fnSym P.main) (P.stackBytes (X64.φ.words k c))
+  Link.Config.x64Linux (X64.fnSym P.main) (P.stackBytes (X64.frameModel.words k c))
 
 /-- The arm64 linker settings for code selected with `k` preserved and `c` caller-saved register
-locations: the stack bound under `A64.φ.words k c`. -/
+locations: the stack bound under `A64.frameModel.words k c`. -/
 def linkConfigA64W (k c : Nat) (P : Lin.Prog) : Link.Config :=
-  Link.Config.a64Linux (Sel.fnSym P.main) (P.stackBytes (A64.φ.words k c))
+  Link.Config.a64Linux (Sel.fnSym P.main) (P.stackBytes (A64.frameModel.words k c))
 
 /-- The RV64 linker settings for code selected with `k` preserved and `c` caller-saved register
-locations: the stack bound under `RV64.Select.φ.words k c`. -/
+locations: the stack bound under `RV64.Select.frameModel.words k c`. -/
 def linkConfigRV64W (k c : Nat) (P : Lin.Prog) : Link.Config :=
-  Link.Config.rv64Linux (Sel.fnSym P.main) (P.stackBytes (RV64.Select.φ.words k c))
+  Link.Config.rv64Linux (Sel.fnSym P.main) (P.stackBytes (RV64.Select.frameModel.words k c))
 
 /-- The checks before lowering, which are the certificates of the building blocks and the borrow
 checker. -/
@@ -280,14 +280,14 @@ theorem lowerAtT_eq {T : FnTable} {p : Program} (h : p.Coh T) : lowerAtT T p = l
   cases Flat.lower p <;> rfl
 
 /-- `lowerAt` on the program of an optimiser state. -/
-def lowerAtSt {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Except String Lowered
+def lowerAtSt {costModel : CostModel} {frameModel : FrameModel} : Opt.OptSt costModel frameModel → Except String Lowered
   | .tab tp _ => lowerAtT tp.T tp.q
   | .inl ip => match ip.tab0 with
     | some tp => lowerAtT tp.1.T tp.1.q
     | none => lowerAt (Opt.inlProg ip.nl ip.tp.q)
   | .plain q => lowerAt q
 
-theorem lowerAtSt_eq {κ : CostModel} {φ : FrameModel} (s : Opt.OptSt κ φ) :
+theorem lowerAtSt_eq {costModel : CostModel} {frameModel : FrameModel} (s : Opt.OptSt costModel frameModel) :
     lowerAtSt s = lowerAt s.prog := by
   cases s with
   | tab tp => exact lowerAtT_eq tp.coh
@@ -380,7 +380,7 @@ def Compile.x64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog 
   Compile.prep o (Compile.x64Cls o (Compile.x64C o))
 
 /-- The x64 backend, which allocates with `x64K o` preserved and `x64C o` caller-saved register
-locations, selects at those locations with `X64.select`, checks its budget at `X64.κ`, and
+locations, selects at those locations with `X64.select`, checks its budget at `X64.costModel`, and
 assembles with `X64.asm`. -/
 def x64Backend (o : Compile.Options := {}) : Backend where
   target := x64Linux
@@ -388,8 +388,8 @@ def x64Backend (o : Compile.Options := {}) : Backend where
   prep := Compile.x64Prep o
   select P := Compile.guarded (Compile.x64AbiOk o P)
     (X64.select (Compile.x64K o) (Compile.x64C o) P o.selX64)
-  budgetOk P := X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.κ P o.selX64
-  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.κ charges"
+  budgetOk P := X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.costModel P o.selX64
+  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.costModel charges"
   asm := X64.asm
   linkConfig P := Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P
 
@@ -441,7 +441,7 @@ def Compile.a64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog 
   Compile.prep o (Compile.a64Cls o (Compile.a64C o))
 
 /-- The arm64 backend, which allocates with `a64K o` preserved and `a64C o` caller-saved register
-locations, selects at those locations with `A64Reg.select`, checks its budget at `A64.κ`, and
+locations, selects at those locations with `A64Reg.select`, checks its budget at `A64.costModel`, and
 assembles with the word assembler. -/
 def a64Backend (o : Compile.Options := {}) : Backend where
   target := arm64Linux
@@ -450,7 +450,7 @@ def a64Backend (o : Compile.Options := {}) : Backend where
   select P := Compile.guarded (Compile.a64AbiOk o P)
     (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) P o.selA64)
   budgetOk P := RegAlloc.A64Reg.budgetAt (Compile.a64K o, Compile.a64C o) P o.selA64
-  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.κ charges"
+  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.costModel charges"
   asm := A64.asm
   linkConfig P := Compile.linkConfigA64W (Compile.a64K o) (Compile.a64C o) P
 
@@ -502,7 +502,7 @@ def Compile.rv64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog
   Compile.prep o (Compile.rv64Cls o (Compile.rv64C o))
 
 /-- The RV64 backend, which allocates with `rv64K o` preserved and `rv64C o` caller-saved register
-locations, selects at those locations with `RV64.Select.select`, checks its budget at `RV64.κ`,
+locations, selects at those locations with `RV64.Select.select`, checks its budget at `RV64.costModel`,
 and assembles with `RV64.asm`. -/
 def rv64Backend (o : Compile.Options := {}) : Backend where
   target := rv64Linux
@@ -511,7 +511,7 @@ def rv64Backend (o : Compile.Options := {}) : Backend where
   select P := Compile.guarded (Compile.rv64AbiOk o P)
     (RV64.Select.select (Compile.rv64K o) (Compile.rv64C o) P o.selRV64)
   budgetOk P := RV64.Select.budgetOk (Compile.rv64K o) (Compile.rv64C o) P o.selRV64
-  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model RV64.κ charges"
+  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model RV64.costModel charges"
   asm := RV64.asm
   linkConfig P := Compile.linkConfigRV64W (Compile.rv64K o) (Compile.rv64C o) P
 
@@ -523,8 +523,8 @@ def x64Windows : Target where
   isa := X64.isa
   abi := X64.Win.windows
   fmt := X64.Win.fmt
-  κ := X64.Win.κ
-  φ := X64.Win.φ
+  costModel := X64.Win.costModel
+  frameModel := X64.Win.frameModel
 
 /-- The arm64 macOS target, which bundles the arm64 ISA model, the process model
 `A64.MacLib.macos`, Mach-O with the GOT and the model of libSystem, and the cost and frame models
@@ -534,8 +534,8 @@ def arm64MacOS : Target where
   isa := A64.isa
   abi := A64.MacLib.macos
   fmt := A64.MacLib.fmt
-  κ := A64.MacLib.κ
-  φ := A64.φ
+  costModel := A64.MacLib.costModel
+  frameModel := A64.frameModel
 
 /-- The Lin passes of the x64 Windows backend: allocation at `(x64K o, x64C o)` under the
 caller-saves convention. -/
@@ -545,7 +545,7 @@ def Compile.x64WinPrep (o : Compile.Options) : Lin.Prog → Except String Lin.Pr
 /-- The x64 Windows backend with routine settings `rt`, which is the x64 backend with the
 selector's platform `X64.Win.plat rt`: a system call is `call mp_win_sys`, the start function and
 the routine follow the selected functions, the start function is the entry, the budget is checked
-at `X64.Win.κ`, and the program is linked by `X64.Win.linkConfig` with the routine's stack
+at `X64.Win.costModel`, and the program is linked by `X64.Win.linkConfig` with the routine's stack
 added. It calls under the caller-saves convention whatever `o.abi` says. -/
 def winBackend (o : Compile.Options := {}) (rt : X64.Win.Rt := {}) : Backend where
   target := x64Windows
@@ -553,8 +553,8 @@ def winBackend (o : Compile.Options := {}) (rt : X64.Win.Rt := {}) : Backend whe
   prep := Compile.x64WinPrep o
   select P := (X64.select (Compile.x64K o) (Compile.x64C o) P o.sel (X64.Win.plat rt)).map
     X64.Win.startMain
-  budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.Win.κ P o.sel (X64.Win.plat rt)
-  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.Win.κ charges"
+  budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.Win.costModel P o.sel (X64.Win.plat rt)
+  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.Win.costModel charges"
   asm := X64.asm
   linkConfig P := X64.Win.linkConfig
     ((Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P).stackSize + X64.Win.sysStack)
@@ -567,7 +567,7 @@ def Compile.a64MacPrep (o : Compile.Options) : Lin.Prog → Except String Lin.Pr
 /-- The arm64 macOS backend with routine settings `rt`, which is the arm64 backend with the
 selector's platform `A64.MacLib.plat rt`: a system call is `bl mp_mac_sys`, the routine and the
 start function follow the selected functions, the start function is the entry, the budget is
-checked at `A64.MacLib.κ`, and the program is linked by `A64.MacLib.linkConfig`. It calls under
+checked at `A64.MacLib.costModel`, and the program is linked by `A64.MacLib.linkConfig`. It calls under
 the caller-saves convention whatever `o.abi` says. -/
 def macBackend (o : Compile.Options := {}) (rt : A64.MacLib.Rt := {}) : Backend where
   target := arm64MacOS
@@ -576,8 +576,8 @@ def macBackend (o : Compile.Options := {}) (rt : A64.MacLib.Rt := {}) : Backend 
   select P := (RegAlloc.A64Reg.select (Compile.a64K o.noAbi) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).map
     A64.MacLib.startMain
   budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o.noAbi) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)
-    A64.MacLib.κ
-  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.MacLib.κ charges"
+    A64.MacLib.costModel
+  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.MacLib.costModel charges"
   asm := A64.asm
   linkConfig P := A64.MacLib.linkConfig (Compile.linkConfigA64W
     (Compile.a64K o.noAbi) (Compile.a64C o) P).stackSize
@@ -629,7 +629,7 @@ def Compile.front (o : Compile.Options) (p : Program) (t : Target) :
     ⟨[(Opt.Config.none, ⟨fun _ => Compile.lowerAt p⟩)], false⟩
   else
     ⟨(o.opt :: if o.fallback then o.opt.prefixes else []).map
-      fun c => (c, ⟨fun _ => Compile.lowerAt (c.optimize t.κ t.φ p)⟩), !o.fallback⟩
+      fun c => (c, ⟨fun _ => Compile.lowerAt (c.optimize t.costModel t.frameModel p)⟩), !o.fallback⟩
 
 /-- `Compile.front` for a program over a library. It lowers the library program's closed program,
 in which a call by name carries its callee's closed body, through the table of the library, so
@@ -646,7 +646,7 @@ def Compile.frontL (o : Compile.Options) {p : Program} (t : Target) (l : Compile
   else
     ⟨(o.opt :: if o.fallback then o.opt.prefixes else []).map
       fun c => (c, ⟨fun _ => if c.passes.isEmpty then Compile.lowerAtT T q
-        else Compile.lowerAtSt (c.optimizeT t.κ t.φ q T l.coh l.T_distinct)⟩), !o.fallback⟩
+        else Compile.lowerAtSt (c.optimizeT t.costModel t.frameModel q T l.coh l.T_distinct)⟩), !o.fallback⟩
 
 /-- The frontend over a library gives the candidates of the frontend on the closed program, so the
 library changes the time the frontend takes and never its result. -/
@@ -712,7 +712,7 @@ theorem runCands_ok {β : Type} {get : β → Except String Lowered} {B : Backen
 passes the checks before lowering unless the candidate is the source itself. -/
 theorem front_mem {o : Options} {p : Program} {t : Target} {c : Opt.Config}
     {l : Thunk (Except String Lowered)} (h : (c, l) ∈ (front o p t).cands) :
-    l.get = lowerAt (c.optimize t.κ t.φ p) ∧ (checks p = true ∨ c = Opt.Config.none) := by
+    l.get = lowerAt (c.optimize t.costModel t.frameModel p) ∧ (checks p = true ∨ c = Opt.Config.none) := by
   unfold front at h
   split at h
   · simp only [List.mem_singleton, Prod.mk.injEq] at h
@@ -729,7 +729,7 @@ the source optimised by the configuration it returns. -/
 theorem compileRun_spec {o : Options} {p : Program} {t : Target} {B : Backend}
     {bs : ByteArray} {c : Opt.Config} (hB : Backend.of? t o = some B)
     (h : compileRun o p t = .ok (bs, c)) :
-    bytesOf B (c.optimize t.κ t.φ p) = .ok bs.data.toList ∧
+    bytesOf B (c.optimize t.costModel t.frameModel p) = .ok bs.data.toList ∧
       (checks p = true ∨ c = Opt.Config.none) := by
   unfold compileRun back at h
   rw [hB] at h
@@ -746,7 +746,7 @@ theorem compileRun_spec {o : Options} {p : Program} {t : Target} {B : Backend}
 theorem compileRun_bytesOf {o : Options} {p : Program} {t : Target} {B : Backend}
     {bs : ByteArray} {c : Opt.Config} (hB : Backend.of? t o = some B)
     (h : compileRun o p t = .ok (bs, c)) :
-    bytesOf B (c.optimize t.κ t.φ p) = .ok bs.data.toList :=
+    bytesOf B (c.optimize t.costModel t.frameModel p) = .ok bs.data.toList :=
   (compileRun_spec hB h).1
 
 /-- The backend on forced candidates is the backend on the candidates it forces. -/

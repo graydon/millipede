@@ -42,8 +42,8 @@ theorem srcZ_ne15 {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (o : Operand) : (srcZ
       · exact loc_ne hk ‹_› (by decide)
       · show (16 : Reg) ≠ 15; decide
 
-theorem srcZ_straight {k c : Nat} {mb : Sel.Flags} {ω : Oracle} (o : Operand) :
-    ∀ i ∈ (srcZ k c o).1, Sel.StraightC (conv k c mb pl) linux ω i := by
+theorem srcZ_straight {k c : Nat} {mb : Sel.Flags} {oracle : Oracle} (o : Operand) :
+    ∀ i ∈ (srcZ k c o).1, Sel.StraightC (conv k c mb pl) linux oracle i := by
   unfold srcZ; split
   · simp
   · exact straightC_all (src_plain k c (by decide) _)
@@ -89,7 +89,7 @@ theorem res_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     simp only [selOps, A64.getZ_eq] at e
     refine ⟨by rw [show t'.x 31 = t.x 31 from hsp]; exact h.1, fun hf hd => ?_⟩
     simpa using e.trans (h.2 hf hd)
-  run_resPre {ω lo N jc d a fa t} hfa hok hsp hokc hN hR hh ha := by
+  run_resPre {oracle lo N jc d a fa t} hfa hok hsp hokc hN hR hh ha := by
     have htop := hR.top
     have hsp' : t.regs.x 31 = Sel.wa lo jc := hsp
     simp only [conv_k, conv_c] at hN
@@ -99,12 +99,12 @@ theorem res_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     | false =>
       exact ⟨t, rfl, rfl, rfl, rfl, ha, ⟨h16, nofun⟩, fun _ _ => rfl, fun _ _ => rfl⟩
     | true =>
-      have x1 := A64.exec_addImm (trap := linux.trap ω) (n := 4) (s := t) ha true false false 15 31
+      have x1 := A64.exec_addImm (trap := linux.trap oracle) (n := 4) (s := t) ha true false false 15 31
         (BitVec.ofNat 12 ((d - c) / 512)) true
       simp only [Bool.false_eq_true, ite_false, ite_true, A64.addSub_add] at x1
       refine ⟨State.goto t (t.regs.set 15
           (t.regs.x 31 + (BitVec.ofNat 12 ((d - c) / 512)).toNat.toUInt64 <<< 12)) (t.regs.pc + 4), by
-          show runA ω [Instr.addImm true false false 15 31 (BitVec.ofNat 12 ((d - c) / 512)) true] t = _
+          show runA oracle [Instr.addImm true false false 15 31 (BitVec.ofNat 12 ((d - c) / 512)) true] t = _
           rw [A64.runA_cons hh rfl x1]; rfl,
         rfl, rfl, by simp, by show (t.regs.pc + 4) % 4 = 0; exact A64.aligned_add4 ha,
         ⟨by simpa using h16, fun _ hq => ?_⟩, fun i hi => ?_, fun y hy => ?_⟩
@@ -120,7 +120,7 @@ theorem res_laws (hk : k ≤ 10 ∧ c ≤ 14) :
         have h31 : ¬ loc k y = 31#5 := loc_ne31 hk hy
         show Regs.getZ _ (loc k y) = Regs.getZ _ (loc k y)
         simp [h15, h31]
-  run_stR {ω lo N jc d x r fa t} hfa hok hB hsp hkx hdx hxd hx hN hR hh ha hr := by
+  run_stR {oracle lo N jc d x r fa t} hfa hok hB hsp hkx hdx hxd hx hN hR hh ha hr := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     simp only [conv_k, conv_c] at hkx hN
     have hxd' : x < d + 14 := hxd
@@ -140,13 +140,13 @@ theorem res_laws (hk : k ≤ 10 ∧ c ≤ 14) :
         simp only [resB, resBs, ite_true]
         unfold maxFrame at hsm
         rw [A64.ea_uimm (hB.2 hf (by omega)) (by omega)]; congr 1; omega
-    have x1 := A64.exec_str_x (trap := linux.trap ω) (n := 4) (d := r) (t := t) ha
+    have x1 := A64.exec_str_x (trap := linux.trap oracle) (n := 4) (d := r) (t := t) ha
       (A64.uimm_aligned _ fun _ => hB.1) (by rw [hbase]; exact hw)
     obtain ⟨mem'', hw2, -, -, hv2, hrest2⟩ := Sel.writeWord_wa hR (show jc + x - c < N by omega)
       (t.regs.getZ r)
     rw [hw] at hw2; cases hw2
     refine ⟨{ State.goto t t.regs (t.regs.pc + 4) with mem := mem' }, by
-        show runA ω [_] t = _; rw [A64.runA_cons hh rfl x1]; rfl, rfl, hF',
+        show runA oracle [_] t = _; rw [A64.runA_cons hh rfl x1]; rfl, rfl, hF',
       Sel.writeWord_wa_low hR (by omega) hw, hR', fun q hq => ?_, rfl,
       by show (t.regs.pc + 4) % 4 = 0; exact A64.aligned_add4 ha, hB, fun _ => rfl⟩
     show Sel.word mem' lo q = _
@@ -216,18 +216,18 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
   straight_stR := (res_laws (P := P) hk).straight_stR
   len_mv := (res_laws (P := P) hk).len_mv
   len_stR := (res_laws (P := P) hk).len_stR
-  run_pre {ω lo N j' gf t} hok hsp hjN hR hh ha := by
+  run_pre {oracle lo N j' gf t} hok hsp hjN hR hh ha := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have hW := Sel.frameW_le k c gf.frame
     have htop := hR.top
     have hsp' : t.regs.x 31 = Sel.wa lo (j' + fw (Sel.frameW k c gf.frame)) := hsp
     simp only [conv] at hjN
-    have x1 := A64.exec_frameI (ω := ω) ha true 17 31 (F := Sel.frameW k c gf.frame) (by omega)
+    have x1 := A64.exec_frameI (oracle := oracle) ha true 17 31 (F := Sel.frameW k c gf.frame) (by omega)
     simp only [ite_true, hsp', A64.frame_sub (lo := lo) (F := Sel.frameW k c gf.frame)
       (show fw (Sel.frameW k c gf.frame) ≤ j' + fw (Sel.frameW k c gf.frame) by omega) (by omega),
       Nat.add_sub_cancel] at x1
     refine ⟨State.goto t (t.regs.set 17 (Sel.wa lo j')) (t.regs.pc + 4), by
-        show runA ω [frameI true 17 31 (Sel.frameW k c gf.frame)] t = _
+        show runA oracle [frameI true 17 31 (Sel.frameW k c gf.frame)] t = _
         rw [A64.runA_cons hh (by unfold frameI; split <;> rfl) x1]; rfl,
       rfl, rfl, by simp, by show (t.regs.pc + 4) % 4 = 0; exact A64.aligned_add4 ha,
       ⟨by simp, by simpa using hsp', show Sel.frameW k c gf.frame < maxFrame by omega⟩,
@@ -241,11 +241,11 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     simp only [selOps, A64.getZ_eq] at e
     exact ⟨by simpa using e.trans h.1, hsp.trans h.2.1, h.2.2⟩
   rbase_keep := (res_laws (P := P) hk).rbase_keep
-  run_stC {ω lo N j' W x r t} hB hx hjN hR hh ha hr := by
+  run_stC {oracle lo N j' W x r t} hB hx hjN hR hh ha hr := by
     have hr' : @Ne Reg r 15 := hr
     obtain ⟨mem', hw, hR', hF', hv, hrest⟩ := Sel.writeWord_wa hR (show j' + x < N by omega)
       (t.regs.getZ r)
-    obtain ⟨t', h1, hm, hw', hpc, hx'⟩ := A64.run_stW (ω := ω) (b := 17) (i := j') (x := x) hr'
+    obtain ⟨t', h1, hm, hw', hpc, hx'⟩ := A64.run_stW (oracle := oracle) (b := 17) (i := j') (x := x) hr'
       (by decide) hh ha hB.1 (fun h => absurd h (by decide))
       (by have := hB.2.2; unfold maxFrame at this; omega) hw
     refine ⟨t', h1, hw', hm ▸ hF', hm ▸ Sel.writeWord_wa_low hR (by omega) hw, hm ▸ hR',
@@ -258,41 +258,41 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
       · exact hrest q hq ‹_›
     · show t'.regs.pc % 4 = 0
       rw [hpc]; exact A64.aligned_add ha (Nat.mul_mod_right 4 _)
-  run_ldC {ω lo N j' W x r t} hB hx hjN hR hh ha hr := by
-    have e := A64.run_ldAt (ω := ω) (x := x) (d := r) (b := 17) hr.1 hh ha hB.1
+  run_ldC {oracle lo N j' W x r t} hB hx hjN hR hh ha hr := by
+    have e := A64.run_ldAt (oracle := oracle) (x := x) (d := r) (b := 17) hr.1 hh ha hB.1
       (fun h => absurd h (by decide)) (by have := hB.2.2; unfold maxFrame at this; omega) hR
       (by omega)
     obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr.1 (Sel.word t.mem lo (j' + x))
       (farPre r 17 x ++ [Instr.ldr .x r (farA r 17 x)]).length ha
     exact ⟨_, e, h1, h2, h3, h4, h5, h6⟩
-  run_ldF {ω lo N j x r a fn t} hok hx hsp hokj hjN hR hh ha hr := by
+  run_ldF {oracle lo N j x r a fn t} hok hx hsp hokj hjN hR hh ha hr := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have htop := hR.top
     have hsp' : t.regs.x 31 = Sel.wa lo j := hsp
-    have e := A64.run_ldAt (ω := ω) (x := x) (d := r) (b := 31) hr.1 hh ha hsp'
+    have e := A64.run_ldAt (oracle := oracle) (x := x) (d := r) (b := 31) hr.1 hh ha hsp'
       (fun _ => by rw [hsp']; exact A64.wa16 hokj.2.1 hokj.2.2 (by omega))
       (by unfold maxFrame at hsm; omega) hR hjN
     obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr.1 (Sel.word t.mem lo (j + x))
       (farPre r 31 x ++ [Instr.ldr .x r (farA r 31 x)]).length ha
     exact ⟨_, e, h1, h2, h3, h4, h5, h6⟩
-  run_ldI {ω r w t} hr hh ha := by
-    have e := A64.run_immIs (ω := ω) hr.1 w hh ha
+  run_ldI {oracle r w t} hr hh ha := by
+    have e := A64.run_immIs (oracle := oracle) hr.1 w hh ha
     obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr.1 w (immIs r w).length ha
     exact ⟨_, e, h1, h2, h3, h4, h5, h6⟩
-  run_srcA {ω AP σ lo N s m fn f a j t o} hM hok ho hR hw hsp hh ha hK := by
+  run_srcA {oracle AP symTab lo N s m fn f a j t o} hM hok ho hR hw hsp hh ha hK := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
-    show ∃ t', runA ω (srcZ k c o).1 t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    show ∃ t', runA oracle (srcZ k c o).1 t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       t'.regs.x 31 = t.regs.x 31 ∧ t'.regs.pc % 4 = 0 ∧ t'.regs.getZ (srcZ k c o).2 = o.eval s.frame ∧
       ∀ r' : Reg, r' ≠ 16 → t'.regs.getZ r' = t.regs.getZ r'
     unfold srcZ
     split
     · exact ⟨t, rfl, rfl, rfl, rfl, ha, by simp [Operand.eval], fun _ _ => rfl⟩
-    · obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_src (ω := ω) hM hk hsm
+    · obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_src (oracle := oracle) hM hk hsm
         ⟨hR, hw, hsp, hh, ha⟩ (r := 16) (by decide) ho (fun y hy hyk => hK y hy hyk)
       exact ⟨t', h1, h2, h3, h4, h5, h6, h7⟩
   run_resPre := (res_laws (P := P) hk).run_resPre
   run_stR := (res_laws (P := P) hk).run_stR
-  run_xfer {ω lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN hR hwx hh ha := by
+  run_xfer {oracle lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN hR hwx hh ha := by
     obtain ⟨ins, code, hr, he, hcode⟩ := hc
     obtain ⟨i', rfl, h₁⟩ := A64.resolveAt_single hr
     obtain ⟨tg, imm, ht, rfl, hreach⟩ := A64.resolve_b h₁
@@ -302,7 +302,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     have ha' : t.regs.pc % 4 = 0 := ha
     simp only [conv_k, conv_c] at hFW
     simp only [conv, hFW] at hjN
-    have x6 : A64.exec (linux.trap ω) (.b true imm) 4 t =
+    have x6 : A64.exec (linux.trap oracle) (.b true imm) 4 t =
         some (State.goto t (t.regs.set 30 (t.regs.pc + 4)) ag) := by
       simp only [A64.exec, ha', ne_eq, not_true_eq_false, ite_false, ite_true]; rw [hpc', hreach]
     have st := A64.step_one (c := cy) hh heb
@@ -314,7 +314,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     · have h30 : ¬ loc k y = 30#5 := loc_ne hk hy (show Free (30 : Reg) by decide)
       show Regs.getZ _ (loc k y) = Regs.getZ _ (loc k y)
       simp [h30]
-  run_entry {ω lo N j' W F cy σ ra p ρ t} hra hc hρ hpc hfa hokp hFW hjN hR hwx hh := by
+  run_entry {oracle lo N j' W F cy symTab ra p ρ t} hra hc hρ hpc hfa hokp hFW hjN hR hwx hh := by
     obtain ⟨ie, code, hr, he, hcode⟩ := hc
     have hpc' : t.regs.pc = p := hpc
     simp only [conv_k, conv_c] at hFW
@@ -323,7 +323,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     have hev := A64.fw_even W
     obtain rfl := A64.resolveAt_ops_inv hr
     obtain ⟨t', hrun, hsp, hpc2, hw, hF, -, hlow, hR', hra', hrest, hall, hregs⟩ :=
-      A64.run_entry (ω := ω) cy (F := W) (leafRa pl F) hra.2.2 (show fw W ≤ j' + fw W by omega) hjN
+      A64.run_entry (oracle := oracle) cy (F := W) (leafRa pl F) hra.2.2 (show fw W ≤ j' + fw W by omega) hjN
         hR hra.2.1 hokp.2.1 (by have := hokp.2.2; omega) hh (by rw [hpc']; exact hfa) hwx
         he (by rw [hpc']; exact hcode)
     have hlenE : ((calls k c mb (farProg P) pl).entry ((conv k c mb pl).lra F) W).length =
@@ -348,7 +348,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     simp only [A64.getZ_eq]
     rw [hregs _ h31 (loc_ne hk hy (show Free (15 : Reg) by decide))]
   tail_ne _ _ := by simp [calls, tailIs]
-  run_tail {ω lo N j cy ra fn code t a} hok hsp hokj hjN hra he hc hwx hR hh ha _ := by
+  run_tail {oracle lo N j cy ra fn code t a} hok hsp hokj hjN hra he hc hwx hR hh ha _ := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have hWF := Sel.frameW_le k c fn.frame
     have htop := hR.top
@@ -367,7 +367,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
       have hra' : t.regs.x 30 = ra := by simpa [conv, hkr] using hra
       have he' : Asm.encodeAll isa [frameI false 31 31 (Sel.frameW k c fn.frame), .ret 30] =
           some code := by simpa [hL, calls, tailIs] using he
-      have L := A64.run_popRet (ω := ω) (F := Sel.frameW k c fn.frame)
+      have L := A64.run_popRet (oracle := oracle) (F := Sel.frameW k c fn.frame)
         (Q := Sel.SpFrom (A := arch) lo N j) (c := cy) (by unfold maxFrame at hsm ⊢; omega) hsp' hh
         ha' he' hc ⟨j, Nat.le_refl _, by omega, hsp'⟩ (fun x h => ⟨j + fw _, by omega, hjN, h⟩)
       have hlen2 : ((calls k c mb (farProg P) pl).tail true (Sel.frameW k c fn.frame)).length = 1 + 1 :=
@@ -395,7 +395,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     generalize hW : Sel.frameW k c fn.frame = W at *
     obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := Sel.encodeAll_append _ _ _ he'
     obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hc
-    have x3 := A64.run_ldAt (ω := ω) (d := 30) (b := 31) (x := W) (i := j) (by decide) hh ha' hsp'
+    have x3 := A64.run_ldAt (oracle := oracle) (d := 30) (b := 31) (x := W) (i := j) (by decide) hh ha' hsp'
       (fun _ => h16) (by unfold maxFrame at hsm; omega) hR (by omega)
     generalize ht3 : State.goto t (t.regs.set 30 (Sel.word t.mem lo (j + W))) (t.regs.pc +
       UInt64.ofNat (4 * (farPre 30 31 W ++ [Instr.ldr .x 30 (farA 30 31 W)]).length)) = t3 at x3
@@ -410,7 +410,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     have hpc3 : t3.regs.pc = t.regs.pc + UInt64.ofNat c₁.length := hpcA
     have ha3 : t3.regs.pc % 4 = 0 := by
       rw [hpc3, A64.encodeAll_length he₁]; exact A64.aligned_add ha' (Nat.mul_mod_right 4 _)
-    have L := A64.run_popRet (ω := ω) (F := W) (Q := Sel.SpFrom (A := arch) lo N j)
+    have L := A64.run_popRet (oracle := oracle) (F := W) (Q := Sel.SpFrom (A := arch) lo N j)
       (c := cy + (farPre 30 31 W ++ [Instr.ldr .x 30 (farA 30 31 W)]).length)
       (by unfold maxFrame at hsm ⊢; omega) hsp3 (by rw [hw3]; exact hh) ha3 he₂
       (by rw [hm3, hpc3]; exact hc₂) ⟨j, Nat.le_refl _, by omega, hsp3⟩

@@ -43,7 +43,7 @@ theorem _root_.Millipede.FnTable.distinct_mapDefs (g : BodyMap) (T : FnTable) :
   simp only [FnTable.Distinct, FnTable.mapDefs, List.pairwise_map, FnDef.map_name]
 
 /-- A term in `T` whose call sites are rewritten by `g` is in the table rewritten by `g`. -/
-theorem _root_.Millipede.Exp.inT_mapCalls {T : FnTable} (g : BodyMap) {Γ : List Ty} {t : Ty} {x : Exp [] Γ t}
+theorem _root_.Millipede.Exp.inT_mapCalls {T : FnTable} (g : BodyMap) {varTypes : List Ty} {t : Ty} {x : Exp [] varTypes t}
     (hx : x.InT T) : (x.mapCalls g).InT (T.mapDefs g) := by
   intro f hf
   rw [Exp.calls_mapCalls, List.mem_map] at hf
@@ -65,7 +65,7 @@ structure Sweep where
   keeps : ∀ w, KeepsCalls (Rn w)
   /-- applying `R` after rewriting the callees is applying `Rn w` before, when `w` gives the
   callees' purity -/
-  comm : ∀ (w : String → Bool) {Γ : List Ty} {t : Ty} (x : Exp [] Γ t),
+  comm : ∀ (w : String → Bool) {varTypes : List Ty} {t : Ty} (x : Exp [] varTypes t),
     (∀ f ∈ x.calls, w f.name = (f.body.bu R).pure) →
     R (x.mapCalls (·.bu R)) = (Rn w x).mapCalls (·.bu R)
 
@@ -90,7 +90,7 @@ def site {T : FnTable} (look : String → Option (FnDef × Bool)) (hl : Memo.Loo
     {x : Exp [] ps r // x = S.G b} :=
   Memo.body (·.1) S.G (fun _ _ h => h.1) look hl n b h
 
-theorem bu_eq (w : String → Bool) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
+theorem bu_eq (w : String → Bool) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
     (hw : ∀ f ∈ e.calls, w f.name = (f.body.bu S.R).pure) :
     e.bu S.R = (e.buNC (S.Rn w)).mapCalls S.G :=
   Exp.bu_eq_of S.R (S.Rn w) _ (S.keeps w) (S.comm w) e hw
@@ -98,9 +98,9 @@ theorem bu_eq (w : String → Bool) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
 /-- A term in the table rewritten by the sweep, and whether the result is pure, computed with the
 callees' values from a sound lookup that has every callee of the term. -/
 def topFast {T : FnTable} (look : String → Option (FnDef × Bool)) (hl : Memo.LookSound T S.Rel look)
-    {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (he : e.InT T)
+    {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (he : e.InT T)
     (hall : ∀ f ∈ e.calls, (look f.name).isSome = true) :
-    {x : Exp [] Γ t × Bool // x.1 = e.bu S.R ∧ x.2 = (e.bu S.R).pure} :=
+    {x : Exp [] varTypes t × Bool // x.1 = e.bu S.R ∧ x.2 = (e.bu S.R).pure} :=
   let w := pureOf look
   have hw : ∀ f ∈ e.calls, w f.name = (f.body.bu S.R).pure := fun f hf => by
     have hs := hall f hf
@@ -124,8 +124,8 @@ def topFast {T : FnTable} (look : String → Option (FnDef × Bool)) (hl : Memo.
 
 /-- `topFast` when the lookup has every callee of the term, and the plain rewrite otherwise. -/
 def top {T : FnTable} (look : String → Option (FnDef × Bool)) (hl : Memo.LookSound T S.Rel look)
-    {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (he : e.InT T) :
-    {x : Exp [] Γ t × Bool // x.1 = e.bu S.R ∧ x.2 = (e.bu S.R).pure} :=
+    {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (he : e.InT T) :
+    {x : Exp [] varTypes t × Bool // x.1 = e.bu S.R ∧ x.2 = (e.bu S.R).pure} :=
   if hall : e.calls.all (fun f => (look f.name).isSome) then
     S.topFast look hl e he fun f hf => List.all_eq_true.1 hall f hf
   else ⟨(e.bu S.R, (e.bu S.R).pure), rfl, rfl⟩
@@ -133,14 +133,14 @@ def top {T : FnTable} (look : String → Option (FnDef × Bool)) (hl : Memo.Look
 /-- The value of a function of a closed table. -/
 def maker {T : FnTable} (hC : T.Closed) : Memo.Maker T S.Rel := fun look hl f hf =>
   let x := S.top look hl f.body (hC _ _ hf)
-  ⟨(⟨f.name, f.ps, f.r, x.1.1⟩, x.1.2), by
+  ⟨(⟨f.name, f.params, f.ret, x.1.1⟩, x.1.2), by
     refine ⟨?_, x.2.2⟩
     simp only [FnDef.map, x.2.1]⟩
 
 /-- The rewritten table. -/
 def table {T : FnTable} (hs : T.Distinct) (M : Memo T S.Rel) : {T' : FnTable // T' = T.mapDefs S.G} :=
   ⟨T.attach.map fun f => (S.site M.look M.look_sound f.1.name f.1.body
-      (FnTable.get?_of_mem T hs f.1 f.2)).1 |> fun b => ⟨f.1.name, f.1.ps, f.1.r, b⟩, by
+      (FnTable.get?_of_mem T hs f.1 f.2)).1 |> fun b => ⟨f.1.name, f.1.params, f.1.ret, b⟩, by
     simp only [FnTable.mapDefs]
     conv => rhs; rw [← List.attach_map_subtype_val T]
     rw [List.map_map]
@@ -148,7 +148,7 @@ def table {T : FnTable} (hs : T.Distinct) (M : Memo T S.Rel) : {T' : FnTable // 
     simp only [Function.comp_apply, (S.site _ _ _ _ _).2]
     rfl⟩
 
-theorem inT_bu {T : FnTable} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} (he : e.InT T) :
+theorem inT_bu {T : FnTable} {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} (he : e.InT T) :
     (e.bu S.R).InT (T.mapDefs S.G) := by
   let w : String → Bool := fun n => ((T.get? n).map fun f => (f.body.bu S.R).pure).getD false
   have hw : ∀ f ∈ e.calls, w f.name = (f.body.bu S.R).pure := fun f hf => by
@@ -184,8 +184,8 @@ structure TabProg where
 
 /-- The step bounds of `init` and `step` and the stack bound, which the resource guard
 compares. -/
-def _root_.Millipede.Program.bounds (κ : CostModel) (φ : FrameModel) (q : Program) : Nat × Nat × Nat :=
-  (q.init.cost κ .nil .copy, q.step.cost κ .nil q.stepHb, q.stackBytes φ)
+def _root_.Millipede.Program.bounds (costModel : CostModel) (frameModel : FrameModel) (q : Program) : Nat × Nat × Nat :=
+  (q.init.cost costModel .nil .copy, q.step.cost costModel .nil q.stepHb, q.stackBytes frameModel)
 
 namespace TabProg
 
@@ -193,14 +193,14 @@ theorem coh (tp : TabProg) : tp.q.Coh tp.T :=
   ⟨FnTable.coh_of_closed tp.closed, Exp.coh_of_inT tp.hi, Exp.coh_of_inT tp.hs⟩
 
 /-- The bounds of the program, with each callee visited once. -/
-def bounds (κ : CostModel) (φ : FrameModel) (tp : TabProg) :
-    {b : Nat × Nat × Nat // b = tp.q.bounds κ φ} :=
-  ⟨(FM.run (tp.q.init.costT κ tp.T .copy), FM.run (tp.q.step.costT κ tp.T tp.q.stepHb),
-    tp.q.stackBytesT tp.T φ), by
+def bounds (costModel : CostModel) (frameModel : FrameModel) (tp : TabProg) :
+    {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel} :=
+  ⟨(FM.run (tp.q.init.costT costModel tp.T .copy), FM.run (tp.q.step.costT costModel tp.T tp.q.stepHb),
+    tp.q.stackBytesT tp.T frameModel), by
     simp only [Program.bounds,
-      FM.run_eq (Exp.costT_spec κ tp.T tp.coh.1 _ _ tp.coh.2.1),
-      FM.run_eq (Exp.costT_spec κ tp.T tp.coh.1 _ _ tp.coh.2.2),
-      Program.stackBytesT_eq tp.coh φ]⟩
+      FM.run_eq (Exp.costT_spec costModel tp.T tp.coh.1 _ _ tp.coh.2.1),
+      FM.run_eq (Exp.costT_spec costModel tp.T tp.coh.1 _ _ tp.coh.2.2),
+      Program.stackBytesT_eq tp.coh frameModel]⟩
 
 /-- The program rewritten by one sweep, in the rewritten table. -/
 def sweep (S : Sweep) (tp : TabProg) :
@@ -244,10 +244,10 @@ def scSweep : Sweep :=
 def dceSweep : Sweep := ⟨dceRule, dceRuleN, dceRuleN_keeps, fun w _ _ x hw => dceRule_mapCalls _ w x hw⟩
 
 /-- A term rewritten by a list of sweeps in order. -/
-def Sweep.runs (l : List Sweep) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Exp [] Γ t :=
+def Sweep.runs (l : List Sweep) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Exp [] varTypes t :=
   l.foldl (fun e S => e.bu S.R) e
 
-theorem foldPass_run {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem foldPass_run {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     foldPass.run e = Sweep.runs [foldSweep, foldSweep, foldSweep] e := rfl
 
 namespace TabProg

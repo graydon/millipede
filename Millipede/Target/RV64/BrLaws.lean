@@ -61,9 +61,9 @@ theorem cond_br {swap : Bool} {op : BinOp} (hop : op = .eq ∨ op = .ne ∨ op =
 
 /-- A branch to a label, on a condition that fails exactly when `v`, falls through when `v` and
 reaches the label otherwise. -/
-theorem brRun_branch {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : State}
+theorem brRun_branch {oracle : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : State}
     (ha : t.regs.pc % 4 = 0) (hv : cd.holds (t.regs.get a) (t.regs.get b) = !v) :
-    (selOps k c mb).BrStep (conv k c mb) linux ω
+    (selOps k c mb).BrStep (conv k c mb) linux oracle
       (fun l => .fix .rvB12 (.branch cd a b 0) (.label l)) v t := by
   intro ρ p q l i e hri hρ hei hpc
   obtain ⟨T, w, hT, hf, rfl⟩ := resolve_branch hri
@@ -74,7 +74,7 @@ theorem brRun_branch {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : Sta
   have hq4 : q % 4 = 0 := halves_aligned hf rfl (hp ▸ ha)
   refine ⟨t.goto t.regs (if v then t.regs.pc + 4 else q), ?_, rfl, rfl, rfl, fun _ => rfl,
     fun _ h => h, ?_, fun hv' => ?_⟩
-  · have x : ∀ n, exec (linux.trap ω) (.branch cd a b (BitVec.ofNat 12 w)) n t =
+  · have x : ∀ n, exec (linux.trap oracle) (.branch cd a b (BitVec.ofNat 12 w)) n t =
         some (t.goto t.regs (if v then t.regs.pc + 4 else q)) := by
       have ha' : p % 4 = 0 := hp ▸ ha
       have ha4 : (p + 4) % 4 = 0 := hp ▸ pc4 ha
@@ -86,8 +86,8 @@ theorem brRun_branch {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : Sta
     rw [hv', ite_eq_left rfl]; exact pc4 ha
 
 /-- `jal x0` to a label reaches the label and changes no register. -/
-theorem brRun_jal {ω : Oracle} {t : State} (ha : t.regs.pc % 4 = 0) :
-    (selOps k c mb).BrStep (conv k c mb) linux ω (brOps k c far).jmp false t := by
+theorem brRun_jal {oracle : Oracle} {t : State} (ha : t.regs.pc % 4 = 0) :
+    (selOps k c mb).BrStep (conv k c mb) linux oracle (brOps k c far).jmp false t := by
   intro ρ p q l i e hri hρ hei hpc
   obtain ⟨T, w, hT, hf, rfl⟩ := resolve_jal hri
   rw [hρ] at hT; cases hT
@@ -95,7 +95,7 @@ theorem brRun_jal {ω : Oracle} {t : State} (ha : t.regs.pc % 4 = 0) :
   have hp : t.regs.pc = p := hpc
   have hq : p + (sext (BitVec.ofNat 20 w) <<< 1) = q := halves_reach (by decide) hf rfl
   have hq4 : q % 4 = 0 := halves_aligned hf rfl (hp ▸ ha)
-  have x : ∀ n, exec (linux.trap ω) (.jal 0 (BitVec.ofNat 20 w)) n t = some (t.goto t.regs q) := by
+  have x : ∀ n, exec (linux.trap oracle) (.jal 0 (BitVec.ofNat 20 w)) n t = some (t.goto t.regs q) := by
     have ha' : p % 4 = 0 := hp ▸ ha
     intro n; simp [exec, State.jump, Regs.set, hp, hq, hq4, ha']
   exact ⟨_, x 4, rfl, rfl, rfl, fun _ => rfl, fun _ h => h, rfl, nofun⟩
@@ -105,9 +105,9 @@ theorem holds_invCond (cd : BrCond) (x y : UInt64) : (invCond cd).holds x y = !c
 
 /-- The far branch to a label on a condition that fails exactly when `v`: when `v` the branch on
 the opposite condition skips the `jal`, and otherwise the `jal` reaches the label. -/
-theorem brRun_far {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : State}
+theorem brRun_far {oracle : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : State}
     (ha : t.regs.pc % 4 = 0) (hv : cd.holds (t.regs.get a) (t.regs.get b) = !v) :
-    (selOps k c mb).BrRun (conv k c mb) linux ω (fun l => brTo true cd a b l) v t := by
+    (selOps k c mb).BrRun (conv k c mb) linux oracle (fun l => brTo true cd a b l) v t := by
   intro ρ p q l is code cy hr he hcd hρ hpc hh
   obtain ⟨i₁, is', hr₁, hr', rfl⟩ := Asm.resolveAt_cons_inv hr
   cases hr₁
@@ -123,13 +123,13 @@ theorem brRun_far {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : State}
   have h8 : sext 4#12 <<< 1 = 8 := by decide
   let Q : State → Prop := fun x => arch.isa.sp x.regs = arch.isa.sp t.regs
   -- the branch on the opposite condition
-  have x₁ : ∀ n, exec (linux.trap ω) (.branch (invCond cd) a b 4) n t =
+  have x₁ : ∀ n, exec (linux.trap oracle) (.branch (invCond cd) a b 4) n t =
       some (t.goto t.regs (if v then t.regs.pc + 8 else t.regs.pc + 4)) := by
     intro n
     have h8a : (t.regs.pc + 8) % 4 = 0 := aligned_add (k := 8) ha rfl
     cases v <;> simp [exec, holds_invCond, hv, State.jump, ha, pc4 ha] <;>
       exact ⟨h8 ▸ h8a, by rw [h8]⟩
-  have hst₁ := Sel.step_exec linux laws (ω := ω) (c := cy) hh he₁ (by rw [hpc]; exact hc₁)
+  have hst₁ := Sel.step_exec linux laws (oracle := oracle) (c := cy) hh he₁ (by rw [hpc]; exact hc₁)
     (x₁ (bytes (.branch (invCond cd) a b 4)).length)
   cases v
   · -- the `jal` to the label
@@ -137,9 +137,9 @@ theorem brRun_far {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : State}
         p + UInt64.ofNat (arch.size (.op (.branch (invCond cd) a b 4))) := by
       show t.regs.pc + 4 = _; rw [hp]; rfl
     obtain ⟨t₂, hx₂, hm₂, hw₂, hsp₂, hk₂, hR₂, hpc₂, -⟩ :=
-      brRun_jal (k := k) (c := c) (mb := mb) (far := true) (ω := ω)
+      brRun_jal (k := k) (c := c) (mb := mb) (far := true) (oracle := oracle)
         (t := t.goto t.regs (t.regs.pc + 4)) (pc4 ha) hr₂ hρ he₂ hp4
-    have hst₂ := Sel.step_exec linux laws (ω := ω) (c := cy + 1)
+    have hst₂ := Sel.step_exec linux laws (oracle := oracle) (c := cy + 1)
       (s := t.goto t.regs (t.regs.pc + 4)) hh he₂
       (by show t.mem.CodeAt (t.regs.pc + 4) e₂; rw [hp]; simpa [bytes_length] using hc₂) hx₂
     refine ⟨2, t₂, (Sel.Leg.one (Q := Q) hst₁ rfl rfl).trans (Sel.Leg.one (Q := Q) hst₂ rfl hsp₂),
@@ -154,25 +154,25 @@ theorem brRun_far {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : State}
 
 /-- The branch `brTo far` to a label, on a condition that fails exactly when `v`, falls through
 when `v` and reaches the label otherwise. -/
-theorem brRun_brTo {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : State}
+theorem brRun_brTo {oracle : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : State}
     (ha : t.regs.pc % 4 = 0) (hv : cd.holds (t.regs.get a) (t.regs.get b) = !v) :
-    (selOps k c mb).BrRun (conv k c mb) linux ω (fun l => brTo far cd a b l) v t := by
+    (selOps k c mb).BrRun (conv k c mb) linux oracle (fun l => brTo far cd a b l) v t := by
   cases far
   · exact Sel.Ops.BrStep.run laws (brRun_branch ha hv)
   · exact brRun_far ha hv
 
 /-- The branch of a comparison RV64 branches on, of register `r` with operand `o`, decides on the
 comparison of the value of `r` with that of the register `cmpReg` names for `o`. -/
-theorem brRun_br {ω : Oracle} {swap : Bool} {op : BinOp} {r : Reg} {o : Operand} {t : State}
+theorem brRun_br {oracle : Oracle} {swap : Bool} {op : BinOp} {r : Reg} {o : Operand} {t : State}
     (hop : op = .eq ∨ op = .ne ∨ op = .ult ∨ op = .ule) (ha : t.regs.pc % 4 = 0) :
-    (selOps k c mb).BrRun (conv k c mb) linux ω ((brOps k c far).br swap op r o)
+    (selOps k c mb).BrRun (conv k c mb) linux oracle ((brOps k c far).br swap op r o)
       (Sel.cmpVal swap op (t.regs.get r) (t.regs.get (cmpReg k c o))) t := by
   have h := cond_br (swap := swap) hop (t.regs.get r) (t.regs.get (cmpReg k c o))
   simp only [brOps]
   generalize brCond swap op = p at h ⊢
   obtain ⟨cd, fl⟩ := p
   cases fl <;> simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢ <;>
-    exact @brRun_brTo k c mb far ω _ _ _ _ t ha (by rw [h])
+    exact @brRun_brTo k c mb far oracle _ _ _ _ t ha (by rw [h])
 
 /-- RV64's jumps and branches are lawful. -/
 theorem brOps_laws {mb : Sel.Flags} :
@@ -193,17 +193,17 @@ theorem brOps_laws {mb : Sel.Flags} :
   straight_cmpR _ swap op r r' c h := by
     simp only [brOps] at h
     split at h <;> cases h; simp
-  run_cmpI {ω swap op r w c t} h hr hh ha := by
+  run_cmpI {oracle swap op r w c t} h hr hh ha := by
     simp only [brOps] at h
     split at h
     · rename_i hw
       cases h
       obtain ⟨rfl, hop⟩ := hw
-      have hb := @brRun_br k c mb far ω swap op r (.imm 0) t hop ha
+      have hb := @brRun_br k c mb far oracle swap op r (.imm 0) t hop ha
       simp only [cmpReg, Regs.get_zero] at hb
       exact ⟨t, rfl, rfl, rfl, ha, fun _ _ => rfl, hb⟩
     · cases h
-  run_cmpR {ω swap op r o c t} h _ hh ha hI := by
+  run_cmpR {oracle swap op r o c t} h _ hh ha hI := by
     simp only [brOps] at h
     split at h
     · rename_i hop
@@ -217,10 +217,10 @@ theorem brOps_laws {mb : Sel.Flags} :
             have := hI 0 rfl
             simp [brOps, hop] at this
           · simp [cmpReg, hw]
-      have hb := @brRun_br k c mb far ω swap op r o t hop ha
+      have hb := @brRun_br k c mb far oracle swap op r o t hop ha
       rw [hm] at hb
       exact ⟨t, rfl, rfl, rfl, ha, fun _ _ => rfl, hb⟩
     · cases h
-  run_jmp {ω t} ha := @brRun_jal k c mb far ω t ha
+  run_jmp {oracle t} ha := @brRun_jal k c mb far oracle t ha
 
 end Millipede.RV64.Select

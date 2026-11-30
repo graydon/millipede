@@ -26,17 +26,17 @@ namespace Millipede.Analysis
 
 open Millipede
 
-variable {Γ : List Ty} {deep : Bool}
+variable {varTypes : List Ty} {deep : Bool}
 
 /-! ## The environment of a continuation after a write and a binder -/
 
 /-- The environment after a write to the variables `ks` and a new binder, which top describes. -/
-theorem AEnv.sat_killPush {s : Ty} {ks : List Nat} {A : AEnv Γ} {env env' : Env Γ} (hA : A.sat env)
+theorem AEnv.sat_killPush {s : Ty} {ks : List Nat} {A : AEnv varTypes} {env env' : Env varTypes} (hA : A.sat env)
     (he : AgreeOff ks env env') (x : s.carrier) : ((A.kill ks).push {}).sat (.cons x env') :=
   AEnv.sat_push (AEnv.sat_kill hA he) (AVal.sat_top _ _)
 
 /-- The continuation's value, described again as before the write. -/
-theorem AVal.sat_forgetUnshift {s t : Ty} {ks : List Nat} {a : AVal (s :: Γ)} {env env' : Env Γ}
+theorem AVal.sat_forgetUnshift {s t : Ty} {ks : List Nat} {a : AVal (s :: varTypes)} {env env' : Env varTypes}
     (he : AgreeOff ks env env') {x : s.carrier} {v : t.carrier} (h : a.sat (.cons x env') v) :
     (a.unshift.forget ks).sat env v :=
   AVal.sat_forget (AgreeOff.symm he) (AVal.sat_unshift h)
@@ -48,8 +48,8 @@ def LoopInv {s : Ty} {ts : List Ty} (ca : Cand) (cc : List Cand) (j : Nat)
   (ca.atJ j : AVal []).sat .nil st.1 ∧ CandsSat j cc ts st.2
 
 /-- The chosen attempt is one of the attempts. -/
-theorem loopPick_eq {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AEnv Γ) (a0 : AVal Γ)
-    (fc fb : AEnv (.usize :: s :: Γ) → Res (.usize :: s :: Γ)) :
+theorem loopPick_eq {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts) (A : AEnv varTypes) (a0 : AVal varTypes)
+    (fc fb : AEnv (.usize :: s :: varTypes) → Res (.usize :: s :: varTypes)) :
     ∃ ca cc, loopPick n cs A a0 fc fb = loopAttempt n cs A a0 fc fb ca cc := by
   dsimp only [loopPick]
   split
@@ -61,24 +61,24 @@ theorem loopPick_eq {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AE
 /-- The invariant of a valid attempt. The candidates describe the initial state, and an iteration
 that runs, with its counter below `n`, from a described state satisfies its environments, the
 body's under the condition's facts, and hands back a state described at the next iteration. -/
-theorem loopAttempt_inv (ω : Oracle) {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts)
-    (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
-    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts)))
-    (hc : ∀ B env' w', AEnv.sat B env' → (c.an deep B).v.sat env' (c.denote ω .nil env' w').1)
+theorem loopAttempt_inv (oracle : Oracle) {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts)
+    (init : Atom varTypes s) (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts)))
+    (hc : ∀ B env' w', AEnv.sat B env' → (c.an deep B).v.sat env' (c.denote oracle .nil env' w').1)
     (hb : ∀ B env' w', AEnv.sat B env' →
-      TupSat env' (body.an deep B).cs (s :: ts) (body.denote ω .nil env' w').1)
-    {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (hn : n < 2 ^ 64) (hd : cs.distinct = true)
+      TupSat env' (body.an deep B).cs (s :: ts) (body.denote oracle .nil env' w').1)
+    {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) (hn : n < 2 ^ 64) (hd : cs.distinct = true)
     {ca : Cand} {cc : List Cand}
     (hv : (loopAttempt n cs A (A.atomV init) (fun B => c.an deep B) (fun B => body.an deep B) ca
       cc).valid = true) :
     LoopInv ca cc 0 (init.denote env, cs.get env) ∧
     ∀ j st w', j < n → LoopInv ca cc j st →
       (bodyA n A cs ca cc).sat (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) ∧
-      ((c.denote ω .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) w').1 = true →
+      ((c.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) w').1 = true →
         ((bodyA n A cs ca cc).assumeAll (c.an deep (bodyA n A cs ca cc)).v.t).sat
           (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) ∧
-        LoopInv ca cc (j + 1) (body.denote ω .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2)))
-          (c.denote ω .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) w').2).1) := by
+        LoopInv ca cc (j + 1) (body.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2)))
+          (c.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) w').2).1) := by
   simp only [loopAttempt, Bool.and_eq_true] at hv
   obtain ⟨⟨hi, hci⟩, hok⟩ := hv
   refine ⟨⟨Cand.init_sat hi (A.atomV_sat hA init), candsInit_sat hA cs cc hci⟩,
@@ -89,33 +89,33 @@ theorem loopAttempt_inv (ω : Oracle) {s : Ty} {ts : List Ty} (n : Nat) (cs : Ca
   exact ⟨hB', candsOk_step (by omega) hok (hb _ _ _ hB')⟩
 
 /-- The analysis of a loop is sound, given that of its condition, body and continuation. -/
-theorem loopAn_sound (ω : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts)
-    (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
-    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
-    (hc : ∀ B env' w', AEnv.sat B env' → (c.an deep B).v.sat env' (c.denote ω .nil env' w').1 ∧
-      ((c.an deep B).ok = true → c.safe ω .nil env' w'))
+theorem loopAn_sound (oracle : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts)
+    (init : Atom varTypes s) (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u)
+    (hc : ∀ B env' w', AEnv.sat B env' → (c.an deep B).v.sat env' (c.denote oracle .nil env' w').1 ∧
+      ((c.an deep B).ok = true → c.safe oracle .nil env' w'))
     (hb : ∀ B env' w', AEnv.sat B env' →
-      TupSat env' (body.an deep B).cs (s :: ts) (body.denote ω .nil env' w').1 ∧
-      ((body.an deep B).ok = true → body.safe ω .nil env' w'))
-    (hk : ∀ B env' w', AEnv.sat B env' → (k.an deep B).v.sat env' (k.denote ω .nil env' w').1 ∧
-      ((k.an deep B).ok = true → k.safe ω .nil env' w'))
-    (A : AEnv Γ) (env : Env Γ) (w : World) (hA : A.sat env) :
+      TupSat env' (body.an deep B).cs (s :: ts) (body.denote oracle .nil env' w').1 ∧
+      ((body.an deep B).ok = true → body.safe oracle .nil env' w'))
+    (hk : ∀ B env' w', AEnv.sat B env' → (k.an deep B).v.sat env' (k.denote oracle .nil env' w').1 ∧
+      ((k.an deep B).ok = true → k.safe oracle .nil env' w'))
+    (A : AEnv varTypes) (env : Env varTypes) (w : World) (hA : A.sat env) :
     (loopAn n cs (A.atomV init) (fun B => c.an deep B) (fun B => body.an deep B) (fun B => k.an deep B) A).v.sat
-        env ((Exp.loop n cs init c body k).denote ω .nil env w).1 ∧
+        env ((Exp.loop n cs init c body k).denote oracle .nil env w).1 ∧
       ((loopAn n cs (A.atomV init) (fun B => c.an deep B) (fun B => body.an deep B) (fun B => k.an deep B)
-        A).ok = true → (Exp.loop n cs init c body k).safe ω .nil env w) := by
+        A).ok = true → (Exp.loop n cs init c body k).safe oracle .nil env w) := by
   -- The loop's semantics.
   let cond := fun (i : UInt64) (st : s.carrier × (Ty.tup ts).carrier) (w : World) =>
-    c.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w
+    c.denote oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w
   let bodyF := fun (i : UInt64) (st : s.carrier × (Ty.tup ts).carrier) (w : World) =>
-    body.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w
+    body.denote oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w
   let r := loopDenote cond bodyF n 0 (init.denote env, cs.get env) w
-  have hden : (Exp.loop n cs init c body k).denote ω .nil env w =
-      k.denote ω .nil (.cons r.1.1 (cs.set env r.1.2)) r.2 := rfl
-  have hsafe : (Exp.loop n cs init c body k).safe ω .nil env w ↔
-      loopSafe (fun i st w => c.safe ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
-        (fun i st w => body.safe ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w) cond bodyF n 0
-        (init.denote env, cs.get env) w ∧ k.safe ω .nil (.cons r.1.1 (cs.set env r.1.2)) r.2 := Iff.rfl
+  have hden : (Exp.loop n cs init c body k).denote oracle .nil env w =
+      k.denote oracle .nil (.cons r.1.1 (cs.set env r.1.2)) r.2 := rfl
+  have hsafe : (Exp.loop n cs init c body k).safe oracle .nil env w ↔
+      loopSafe (fun i st w => c.safe oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
+        (fun i st w => body.safe oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w) cond bodyF n 0
+        (init.denote env, cs.get env) w ∧ k.safe oracle .nil (.cons r.1.1 (cs.set env r.1.2)) r.2 := Iff.rfl
   rw [hden, hsafe]
   have hagr : AgreeOff cs.idxs env (cs.set env r.1.2) := Carry.set_agree cs env r.1.2
   -- The continuation, with no information on the state.
@@ -131,7 +131,7 @@ theorem loopAn_sound (ω : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : Car
     by_cases hv : (loopAttempt n cs A (A.atomV init) (fun B => c.an deep B) (fun B => body.an deep B) ca
       cc).valid = true
     · simp only [hv, ↓reduceIte, Bool.true_and]
-      obtain ⟨hP0, hstep⟩ := loopAttempt_inv ω n cs init c body (fun B e w hB => (hc B e w hB).1)
+      obtain ⟨hP0, hstep⟩ := loopAttempt_inv oracle n cs init c body (fun B e w hB => (hc B e w hB).1)
         (fun B e w hB => (hb B e w hB).1) hA hn hd hv
       obtain ⟨j, hj, hPj⟩ := loopDenote_invJ (LoopInv ca cc) cond bodyF n 0 _ w hP0
         (fun j a w' _ hj hP hct => ((hstep j a w' (by omega) hP).2 hct).2)
@@ -163,8 +163,8 @@ theorem _root_.Millipede.Prim.denote_wrap {ps : List Ty} {r : Ty} (p : Prim ps r
   all_goals rcases env with _ | ⟨x, _ | ⟨y, _ | _⟩⟩ <;> rfl
 
 /-- The relaxed term has the same denotation. -/
-theorem _root_.Millipede.Exp.relax_denote (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ (A : AEnv Γ) (env : Env Γ) (w : World), (e.relax deep A).1.denote ω .nil env w = e.denote ω .nil env w := by
+theorem _root_.Millipede.Exp.relax_denote (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+    ∀ (A : AEnv varTypes) (env : Env varTypes) (w : World), (e.relax deep A).1.denote oracle .nil env w = e.denote oracle .nil env w := by
   induction e <;> intro A env w
   case ite c e₁ e₂ ih₁ ih₂ =>
     rcases c with m | b
@@ -204,22 +204,22 @@ theorem loopSafe_mono {σ : Type} (P : Nat → σ → Prop) (cS bS cS' bS' : UIn
 
 /-- The relaxed loop's obligations imply the loop's, given that the relaxed condition's, body's
 and continuation's do. -/
-theorem loopRelax_safe (ω : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts)
-    (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
-    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
-    (hc : ∀ B env' w', AEnv.sat B env' → (c.an deep B).v.sat env' (c.denote ω .nil env' w').1 ∧
-      ((c.relax deep B).1.safe ω .nil env' w' → c.safe ω .nil env' w'))
+theorem loopRelax_safe (oracle : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts)
+    (init : Atom varTypes s) (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u)
+    (hc : ∀ B env' w', AEnv.sat B env' → (c.an deep B).v.sat env' (c.denote oracle .nil env' w').1 ∧
+      ((c.relax deep B).1.safe oracle .nil env' w' → c.safe oracle .nil env' w'))
     (hb : ∀ B env' w', AEnv.sat B env' →
-      TupSat env' (body.an deep B).cs (s :: ts) (body.denote ω .nil env' w').1 ∧
-      ((body.relax deep B).1.safe ω .nil env' w' → body.safe ω .nil env' w'))
-    (hk : ∀ B env' w', AEnv.sat B env' → (k.relax deep B).1.safe ω .nil env' w' → k.safe ω .nil env' w')
-    (A : AEnv Γ) (env : Env Γ) (w : World) (hA : A.sat env)
-    (h : ((Exp.loop n cs init c body k).relax deep A).1.safe ω .nil env w) :
-    (Exp.loop n cs init c body k).safe ω .nil env w := by
+      TupSat env' (body.an deep B).cs (s :: ts) (body.denote oracle .nil env' w').1 ∧
+      ((body.relax deep B).1.safe oracle .nil env' w' → body.safe oracle .nil env' w'))
+    (hk : ∀ B env' w', AEnv.sat B env' → (k.relax deep B).1.safe oracle .nil env' w' → k.safe oracle .nil env' w')
+    (A : AEnv varTypes) (env : Env varTypes) (w : World) (hA : A.sat env)
+    (h : ((Exp.loop n cs init c body k).relax deep A).1.safe oracle .nil env w) :
+    (Exp.loop n cs init c body k).safe oracle .nil env w := by
   let cond := fun (i : UInt64) (st : _ × (Ty.tup _).carrier) (w : World) =>
-    c.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w
+    c.denote oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w
   let bodyF := fun (i : UInt64) (st : _ × (Ty.tup _).carrier) (w : World) =>
-    body.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w
+    body.denote oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w
   let r := loopDenote cond bodyF n 0 (init.denote env, cs.get env) w
   simp only [Exp.relax, Exp.anR] at h
   split at h
@@ -230,7 +230,7 @@ theorem loopRelax_safe (ω : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : C
       (fun B => body.an deep B)
     simp only [hpick] at h hv
     simp only [Exp.safe, Exp.relax_denote] at h
-    obtain ⟨hP0, hstep⟩ := loopAttempt_inv ω n cs init c body
+    obtain ⟨hP0, hstep⟩ := loopAttempt_inv oracle n cs init c body
       (fun B e w hB => (hc B e w hB).1) (fun B e w hB => (hb B e w hB).1) hA hn hd hv
     obtain ⟨j, hj, hPj⟩ := loopDenote_invJ (LoopInv ca cc) cond bodyF n 0 _ w hP0
       (fun j a w' _ hj hP hct => ((hstep j a w' (by omega) hP).2 hct).2)
@@ -247,29 +247,29 @@ theorem loopRelax_safe (ω : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : C
 
 /-- What the analysis of `e` from `A` guarantees in an environment `env` that `A` describes, for a
 run from the world `w`. This is proof-only evidence. -/
-structure SoundAt (deep : Bool) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (A : AEnv Γ)
-    (env : Env Γ) (w : World) : Prop where
+structure SoundAt (deep : Bool) (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (A : AEnv varTypes)
+    (env : Env varTypes) (w : World) : Prop where
   /-- the analysis describes the term's value -/
-  value : (e.an deep A).v.sat env (e.denote ω .nil env w).1
+  value : (e.an deep A).v.sat env (e.denote oracle .nil env w).1
   /-- for a loop body whose tail builds its hand-back tuple, the analysis describes the tuple's
   components -/
   tuple : ∀ {s : Ty} {ts : List Ty} (ht : t = .pair s (.tup ts)), e.TailsOk ht →
     TupSat env (e.an deep A).cs (s :: ts)
-      (cast (congrArg Ty.carrier ht) (e.denote ω .nil env w).1 : (Ty.pair s (Ty.tup ts)).carrier)
+      (cast (congrArg Ty.carrier ht) (e.denote oracle .nil env w).1 : (Ty.pair s (Ty.tup ts)).carrier)
   /-- the obligations hold when the analysis certifies them -/
-  safe : (e.an deep A).ok = true → e.safe ω .nil env w
+  safe : (e.an deep A).ok = true → e.safe oracle .nil env w
   /-- the obligations of the relaxed term imply those of the term -/
-  relaxSafe : (e.relax deep A).1.safe ω .nil env w → e.safe ω .nil env w
+  relaxSafe : (e.relax deep A).1.safe oracle .nil env w → e.safe oracle .nil env w
 
 /-- A term that is not relaxed and whose analysis returns top, no components and `ok = false`, or
 `true` with no obligation, is trivially sound. -/
-theorem SoundAt.top {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {A : AEnv Γ} {env : Env Γ}
+theorem SoundAt.top {oracle : Oracle} {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {A : AEnv varTypes} {env : Env varTypes}
     {w : World} (hv : (e.an deep A).v = {}) (hc : (e.an deep A).cs = []) (hr : (e.relax deep A).1 = e)
-    (hs : (e.an deep A).ok = true → e.safe ω .nil env w) : SoundAt deep ω e A env w :=
+    (hs : (e.an deep A).ok = true → e.safe oracle .nil env w) : SoundAt deep oracle e A env w :=
   ⟨by rw [hv]; exact AVal.sat_top _ _, fun _ _ => by rw [hc]; trivial, hs, by rw [hr]; exact id⟩
 
 /-- Two arms whose results are joined. -/
-theorem Res.join_v {Γ : List Ty} {r₁ r₂ : Res Γ} {env : Env Γ} {t : Ty} {v : t.carrier}
+theorem Res.join_v {varTypes : List Ty} {r₁ r₂ : Res varTypes} {env : Env varTypes} {t : Ty} {v : t.carrier}
     (h : r₁.v.sat env v ∨ r₂.v.sat env v) : (r₁.join r₂).v.sat env v :=
   h.elim AVal.sat_join_l AVal.sat_join_r
 
@@ -279,8 +279,8 @@ certifies hold, and the relaxed term's obligations imply those of `e` (`SoundAt`
 loop bodies must build their hand-back tuples with tuple constructors (`e.LoopsOk deep`). The proof
 is by induction on `e`, with the transfer lemmas of Transfer.lean for each operation and
 `loopAn_sound` and `loopRelax_safe` for a loop. -/
-theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ (A : AEnv Γ) (env : Env Γ) (w : World), e.LoopsOk deep → A.sat env → SoundAt deep ω e A env w := by
+theorem Exp.an_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+    ∀ (A : AEnv varTypes) (env : Env varTypes) (w : World), e.LoopsOk deep → A.sat env → SoundAt deep oracle e A env w := by
   induction e with
   | atom a =>
     intro A env w _ hA
@@ -288,7 +288,7 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
   | let_ e₁ e₂ ih₁ ih₂ =>
     intro A env w hL hA
     have h₁ := ih₁ A env w hL.1 hA
-    have h₂ := ih₂ _ _ (e₁.denote ω .nil env w).2 hL.2 (AEnv.sat_push hA (AVal.sat_shift.mpr h₁.value))
+    have h₂ := ih₂ _ _ (e₁.denote oracle .nil env w).2 hL.2 (AEnv.sat_push hA (AVal.sat_shift.mpr h₁.value))
     refine ⟨AVal.sat_unshift h₂.value, fun ht hT => TupSat.unshift (h₂.tuple ht hT), fun hok => ?_,
       fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
@@ -364,10 +364,10 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
   | extMut sig args k ih =>
     intro A env w hL hA
     have hag : AgreeOff (EArgs.outRoots args) env (args.fill env env
-        (fitOut (sig.call args env).outCaps (w.ask ω (sig.call args env) sig.noreturn).1.bytesOut)) :=
+        (fitOut (sig.call args env).outCaps (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)) :=
       EArgs.fill_agree args env env _
-    have h := ih _ _ (w.ask ω (sig.call args env) sig.noreturn).2 hL
-      (AEnv.sat_killPush hA hag (w.ask ω (sig.call args env) sig.noreturn).1.result)
+    have h := ih _ _ (w.ask oracle (sig.call args env) sig.noreturn).2 hL
+      (AEnv.sat_killPush hA hag (w.ask oracle (sig.call args env) sig.noreturn).1.result)
     refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
       exact ⟨EArgs.okA_sound hA args hok.1, h.safe hok.2⟩
@@ -381,7 +381,7 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
       have hcs : ((Exp.mk c args).an deep A).cs = Exp.anR.argsAVals' A args := by
         simp [Exp.an, Exp.anR, hk]
       rw [hcs]
-      have e : (cast (congrArg Ty.carrier ht) ((Exp.mk c args).denote ω .nil env w).1 :
+      have e : (cast (congrArg Ty.carrier ht) ((Exp.mk c args).denote oracle .nil env w).1 :
           (Ty.pair s (Ty.tup ts)).carrier) = Flat.tupBuild (s :: ts) (hps ▸ args.denote env) := hb _
       rw [e]
       subst hps; exact TupSat.args hA args
@@ -436,7 +436,7 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
   | borrowShr p body k ihb ihk =>
     intro A env w hL hA
     have hb := ihb _ _ w hL.1 (AEnv.sat_push hA (AVal.sat_shift.mpr (Place.readV_sat hA p)))
-    have hk := ihk _ _ (body.denote ω .nil (.cons (p.get env) env) w).2 hL.2
+    have hk := ihk _ _ (body.denote oracle .nil (.cons (p.get env) env) w).2 hL.2
       (AEnv.sat_push hA (AVal.sat_shift.mpr (AVal.sat_unshift hb.value)))
     refine ⟨AVal.sat_unshift hk.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
@@ -447,10 +447,10 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
   | borrowMut p body k ihb ihk =>
     intro A env w hL hA
     have hb := ihb _ _ w hL.1 (AEnv.sat_push hA (AVal.sat_shift.mpr (Place.readV_sat hA p)))
-    have hag : AgreeOff [p.root] env (p.set env (body.denote ω .nil (.cons (p.get env) env) w).1.2) :=
+    have hag : AgreeOff [p.root] env (p.set env (body.denote oracle .nil (.cons (p.get env) env) w).1.2) :=
       agree_set p env _
-    have hk := ihk _ _ (body.denote ω .nil (.cons (p.get env) env) w).2 hL.2
-      (AEnv.sat_killPush hA hag (body.denote ω .nil (.cons (p.get env) env) w).1.1)
+    have hk := ihk _ _ (body.denote oracle .nil (.cons (p.get env) env) w).2 hL.2
+      (AEnv.sat_killPush hA hag (body.denote oracle .nil (.cons (p.get env) env) w).1.1)
     refine ⟨AVal.sat_forgetUnshift hag hk.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
     · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
       exact ⟨Place.okA_sound hA p hok.1.1, hb.safe hok.1.2, hk.safe hok.2⟩
@@ -460,10 +460,10 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
   | callRefB _ _ body args k _ ihk =>
     intro A env w hL hA
     have hag : AgreeOff (RArgs.mutRoots args) env
-        (args.writeBack env (body.denote ω .nil (args.denote env) w).1.2) :=
+        (args.writeBack env (body.denote oracle .nil (args.denote env) w).1.2) :=
       RArgs.writeBack_agree args env _
-    have h := ihk _ _ (body.denote ω .nil (args.denote env) w).2 hL
-      (AEnv.sat_killPush hA hag (body.denote ω .nil (args.denote env) w).1.1)
+    have h := ihk _ _ (body.denote oracle .nil (args.denote env) w).2 hL
+      (AEnv.sat_killPush hA hag (body.denote oracle .nil (args.denote env) w).1.1)
     refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial,
       fun h => by simp [Exp.an, Exp.anR] at h, fun hr => ?_⟩
     simp only [Exp.relax, Exp.anR, Exp.safe] at hr
@@ -471,7 +471,7 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
   | guard => intro A env w _ _; exact SoundAt.top rfl rfl rfl fun _ => trivial
   | loop n cs init c body k ihc ihb ihk =>
     intro A env w hL hA
-    have h := loopAn_sound ω n cs init c body k
+    have h := loopAn_sound oracle n cs init c body k
       (fun B env' w' hB => ⟨(ihc B env' w' hL.1 hB).value, (ihc B env' w' hL.1 hB).safe⟩)
       (fun B env' w' hB => ⟨(ihb B env' w' hL.2.1 hB).tuple rfl hL.2.2.1,
         (ihb B env' w' hL.2.1 hB).safe⟩)
@@ -479,7 +479,7 @@ theorem Exp.an_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
       A env w hA
     have hcs : ((Exp.loop n cs init c body k).an deep A).cs = [] := by
       simp only [Exp.an, Exp.anR]; unfold loopAn; split <;> rfl
-    refine ⟨h.1, fun _ _ => by rw [hcs]; trivial, h.2, loopRelax_safe ω n cs init c body k
+    refine ⟨h.1, fun _ _ => by rw [hcs]; trivial, h.2, loopRelax_safe oracle n cs init c body k
       (fun B env' w' hB => ⟨(ihc B env' w' hL.1 hB).value, (ihc B env' w' hL.1 hB).relaxSafe⟩)
       (fun B env' w' hB => ⟨(ihb B env' w' hL.2.1 hB).tuple rfl hL.2.2.1,
         (ihb B env' w' hL.2.1 hB).relaxSafe⟩)
@@ -495,17 +495,17 @@ open Millipede
 
 /-- Input descriptions, one word interval per variable by index, with missing ones top. This is
 the entry point for preconditions, whose bounds on parameters become these intervals. -/
-def AEnv.ofItvs {Γ : List Ty} (is : List Itv) : AEnv Γ := ⟨is.map AVal.ofW, []⟩
+def AEnv.ofItvs {varTypes : List Ty} (is : List Itv) : AEnv varTypes := ⟨is.map AVal.ofW, []⟩
 
 /-- The intervals hold of an environment's word variables. -/
-def ItvsHold : {Γ : List Ty} → List Itv → Env Γ → Prop
+def ItvsHold : {varTypes : List Ty} → List Itv → Env varTypes → Prop
   | _, i :: is, .cons (t := t) v env =>
     (∀ h : t = .u64 ∨ t = .usize, i.mem (cast (Ty.wordCarrier h) v : UInt64).toNat) ∧ ItvsHold is env
   | _, _, _ => True
 
-theorem ofItvs_get {Γ : List Ty} : ∀ {is : List Itv} {env : Env Γ}, ItvsHold is env →
-    ∀ {t : Ty} (m : Mem t Γ) {Δ : List Ty} (e : Env Δ),
-      ((is[m.idx]?.map (AVal.ofW · [])).getD {} : AVal Δ).sat e (env.get m)
+theorem ofItvs_get {varTypes : List Ty} : ∀ {is : List Itv} {env : Env varTypes}, ItvsHold is env →
+    ∀ {t : Ty} (m : Mem t varTypes) {scopeTypes : List Ty} (e : Env scopeTypes),
+      ((is[m.idx]?.map (AVal.ofW · [])).getD {} : AVal scopeTypes).sat e (env.get m)
   | [], _, _, _, _, _, e => by simpa using AVal.sat_top e _
   | _ :: _, .nil, _, _, m, _, _ => by cases m
   | i :: is, .cons v env, hh, _, m, _, e => by
@@ -517,29 +517,29 @@ theorem ofItvs_get {Γ : List Ty} : ∀ {is : List Itv} {env : Env Γ}, ItvsHold
         fun _ => by simp [Mem.idx, AVal.ofW]⟩
     | there m => simpa [Mem.idx] using ofItvs_get hs m e
 
-theorem AEnv.sat_ofItvs {Γ : List Ty} {is : List Itv} {env : Env Γ} (h : ItvsHold is env) :
-    (AEnv.ofItvs is : AEnv Γ).sat env :=
+theorem AEnv.sat_ofItvs {varTypes : List Ty} {is : List Itv} {env : Env varTypes} (h : ItvsHold is env) :
+    (AEnv.ofItvs is : AEnv varTypes).sat env :=
   ⟨fun m => by simpa [AEnv.get, AEnv.ofItvs] using ofItvs_get h m env, by simp [AEnv.ofItvs]⟩
 
 /-- The analyser's decision procedure, which says that every obligation of `e` is certified from
 the input intervals `is`. -/
-def _root_.Millipede.Exp.safeBy (deep : Bool) {Γ : List Ty} {t : Ty} (is : List Itv) (e : Exp [] Γ t) : Bool :=
+def _root_.Millipede.Exp.safeBy (deep : Bool) {varTypes : List Ty} {t : Ty} (is : List Itv) (e : Exp [] varTypes t) : Bool :=
   (e.an deep (AEnv.ofItvs is)).ok
 
 /-- If the analyser certifies `e` from input intervals that hold, the obligations of `e` hold. The
 hypothesis `e.LoopsOk deep` says that the hand-back constructors of its loop bodies are tuple
 constructors, which `rfl` proves for the terms of `mp def`. -/
-theorem _root_.Millipede.Exp.safe_of_safeBy {Γ : List Ty} {t : Ty} {is : List Itv} {e : Exp [] Γ t}
-    (hL : e.LoopsOk deep) (h : e.safeBy deep is = true) (ω : Oracle) (env : Env Γ) (w : World)
-    (hI : ItvsHold is env) : e.safe ω .nil env w :=
-  (Exp.an_sound ω e _ env w hL (AEnv.sat_ofItvs hI)).safe h
+theorem _root_.Millipede.Exp.safe_of_safeBy {varTypes : List Ty} {t : Ty} {is : List Itv} {e : Exp [] varTypes t}
+    (hL : e.LoopsOk deep) (h : e.safeBy deep is = true) (oracle : Oracle) (env : Env varTypes) (w : World)
+    (hI : ItvsHold is env) : e.safe oracle .nil env w :=
+  (Exp.an_sound oracle e _ env w hL (AEnv.sat_ofItvs hI)).safe h
 
 /-- Partial certification. From input intervals that hold, the obligations of the relaxed term, in
 which the overflow obligations the analyser certifies are dropped, imply those of the term. -/
-theorem _root_.Millipede.Exp.safe_of_relax {Γ : List Ty} {t : Ty} {is : List Itv} {e e' : Exp [] Γ t}
-    (hL : e.LoopsOk deep) (he : (e.relax deep (AEnv.ofItvs is)).1 = e') (ω : Oracle) (env : Env Γ)
-    (w : World) (hI : ItvsHold is env) (h : e'.safe ω .nil env w) : e.safe ω .nil env w :=
-  (Exp.an_sound ω e _ env w hL (AEnv.sat_ofItvs hI)).relaxSafe (he ▸ h)
+theorem _root_.Millipede.Exp.safe_of_relax {varTypes : List Ty} {t : Ty} {is : List Itv} {e e' : Exp [] varTypes t}
+    (hL : e.LoopsOk deep) (he : (e.relax deep (AEnv.ofItvs is)).1 = e') (oracle : Oracle) (env : Env varTypes)
+    (w : World) (hI : ItvsHold is env) (h : e'.safe oracle .nil env w) : e.safe oracle .nil env w :=
+  (Exp.an_sound oracle e _ env w hL (AEnv.sat_ofItvs hI)).relaxSafe (he ▸ h)
 
 end Millipede.Analysis
 
@@ -547,20 +547,20 @@ namespace Millipede.Analysis
 
 open Millipede
 
-theorem ItvsHold.nil {Γ : List Ty} (env : Env Γ) : ItvsHold [] env := by cases env <;> trivial
+theorem ItvsHold.nil {varTypes : List Ty} (env : Env varTypes) : ItvsHold [] env := by cases env <;> trivial
 
 /-- A word parameter with an interval. -/
-theorem ItvsHold.word {Γ : List Ty} {i : Itv} {is : List Itv} {v : UInt64} {env : Env Γ}
+theorem ItvsHold.word {varTypes : List Ty} {i : Itv} {is : List Itv} {v : UInt64} {env : Env varTypes}
     (h : i.mem v.toNat) (hs : ItvsHold is env) : ItvsHold (i :: is) (Env.cons (t := .u64) v env) :=
   ⟨fun _ => by simpa using h, hs⟩
 
 /-- A size parameter with an interval. -/
-theorem ItvsHold.size {Γ : List Ty} {i : Itv} {is : List Itv} {v : Word} {env : Env Γ}
+theorem ItvsHold.size {varTypes : List Ty} {i : Itv} {is : List Itv} {v : Word} {env : Env varTypes}
     (h : i.mem v.toNat) (hs : ItvsHold is env) : ItvsHold (i :: is) (Env.cons (t := .usize) v env) :=
   ⟨fun _ => by simpa using h, hs⟩
 
 /-- A parameter without an interval. -/
-theorem ItvsHold.top {Γ : List Ty} {t : Ty} {is : List Itv} {v : t.carrier} {env : Env Γ}
+theorem ItvsHold.top {varTypes : List Ty} {t : Ty} {is : List Itv} {v : t.carrier} {env : Env varTypes}
     (hs : ItvsHold is env) : ItvsHold (Itv.top :: is) (Env.cons v env) :=
   ⟨fun _ => Itv.mem_top (UInt64.toNat_lt _), hs⟩
 
@@ -571,7 +571,7 @@ local infixl:65 " ⊕ₙ " => addC
 
 /-- The number of overflow obligations, from `…Nuw` primitives, and of other partial operations of
 a term, for reports. -/
-def _root_.Millipede.Exp.oblCount (deep : Bool) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat × Nat
+def _root_.Millipede.Exp.oblCount (deep : Bool) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat × Nat
   | _, _, .let_ e₁ e₂ => e₁.oblCount deep ⊕ₙ e₂.oblCount deep
   | _, _, .ite _ e₁ e₂ => e₁.oblCount deep ⊕ₙ e₂.oblCount deep
   | _, _, .prim p _ => (if p.total then 0 else 1, 0)
@@ -597,7 +597,7 @@ namespace Millipede.Analysis
 open Millipede
 
 /-- Whether a term has a loop, in its callees' bodies too when `deep` is set. -/
-def _root_.Millipede.Exp.hasLoop (deep : Bool) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
+def _root_.Millipede.Exp.hasLoop (deep : Bool) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Bool
   | _, _, .let_ e₁ e₂ => e₁.hasLoop deep || e₂.hasLoop deep
   | _, _, .ite _ e₁ e₂ => e₁.hasLoop deep || e₂.hasLoop deep
   | _, _, .callB _ body _ => deep && body.hasLoop deep
@@ -614,12 +614,12 @@ def _root_.Millipede.Exp.hasLoop (deep : Bool) : {Γ : List Ty} → {t : Ty} →
   | _, _, _ => false
 
 /-- A term without loops satisfies `LoopsOk`, which the kernel decides for such terms. -/
-theorem _root_.Millipede.Exp.loopsOk_of_hasLoop {deep : Bool} {Γ : List Ty} {t : Ty}
-    (e : Exp [] Γ t) (h : e.hasLoop deep = false) : e.LoopsOk deep := by
+theorem _root_.Millipede.Exp.loopsOk_of_hasLoop {deep : Bool} {varTypes : List Ty} {t : Ty}
+    (e : Exp [] varTypes t) (h : e.hasLoop deep = false) : e.LoopsOk deep := by
   induction e <;> cases deep <;> simp_all [Exp.hasLoop, Exp.LoopsOk]
 
 /-- Whether a place has a `Slots` selector, whose obligation the analyser never certifies. -/
-def _root_.Millipede.Place.opaque {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.opaque {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
   | _, .var _ => false
   | _, .field p _ => p.opaque
   | _, .index (dflt := _) p _ => p.opaque
@@ -629,7 +629,7 @@ def _root_.Millipede.Place.opaque {Γ : List Ty} : {t : Ty} → Place Γ t → B
 
 /-- Whether a term has an operation whose obligation the analyser never certifies, which is a
 `put`, a `take`, a call with references, a `Slots` place or, without `deep`, a call. -/
-def _root_.Millipede.Exp.hasOpaque (deep : Bool) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
+def _root_.Millipede.Exp.hasOpaque (deep : Bool) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Bool
   | _, _, .let_ e₁ e₂ => e₁.hasOpaque deep || e₂.hasOpaque deep
   | _, _, .ite _ e₁ e₂ => e₁.hasOpaque deep || e₂.hasOpaque deep
   | _, _, .callB _ body _ => !deep || body.hasOpaque deep
@@ -647,7 +647,7 @@ def _root_.Millipede.Exp.hasOpaque (deep : Bool) : {Γ : List Ty} → {t : Ty} �
 /-- Whether the analyser can help with a term, by a cheap syntactic test that `mp def` uses to
 skip it. The term must have overflow obligations, which the analyser may certify or relax, or no
 operation that it never certifies. -/
-def _root_.Millipede.Exp.anWorth (deep : Bool) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Bool :=
+def _root_.Millipede.Exp.anWorth (deep : Bool) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Bool :=
   e.nuwCount != 0 || !e.hasOpaque deep
 
 end Millipede.Analysis

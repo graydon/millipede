@@ -70,9 +70,9 @@ run_cmd do
     throwError "mix2.safe should not exist"
 
 /-- The obligation left, that `b` owns `k`, is false, since `b` is a fresh pool. -/
-example (ω : Oracle) : ¬ mix2.SafeGoal := fun h => by
+example (oracle : Oracle) : ¬ mix2.SafeGoal := fun h => by
   have hn := Pool.new.post UInt64 8 1 h8W h8n
-  have := h ω World.init (Pool.new UInt64 8 1 h8W h8n).run (Pool.new UInt64 8 1 h8W h8n).run 0
+  have := h oracle World.init (Pool.new UInt64 8 1 h8W h8n).run (Pool.new UInt64 8 1 h8W h8n).run 0
     ⟨hn.1, by simp [hn.2], hn.1⟩
   simp only [mix2.exp, Exp.safeWf, Pool.free.req, Pool.alloc!.exp_denote, RArgs.denote,
     RArgs.writeBack, Place.get, Place.set, Env.get_here, Env.get_there, Atom.denote] at this
@@ -108,10 +108,10 @@ run_cmd do
     throwError "stale.safe should not exist"
 
 /-- The obligation left is false, since no index is live after `reset`. -/
-example (ω : Oracle) : ¬ stale.SafeGoal := fun h => by
+example (oracle : Oracle) : ¬ stale.SafeGoal := fun h => by
   have hn := Bump.new.post UInt64 8 h8n
   have hb := Bump.alloc!.post UInt64 8 h8n (Bump.new UInt64 8 h8n).run 7 ⟨hn.1, by simp [hn.2]⟩
-  have := h ω World.init (Bump.alloc! UInt64 8 h8n (Bump.new UInt64 8 h8n).run 7).run.2.1 ⟨0⟩
+  have := h oracle World.init (Bump.alloc! UInt64 8 h8n (Bump.new UInt64 8 h8n).run 7).run.2.1 ⟨0⟩
     ⟨hb.1, by simp only [hb.2.2.2]; decide⟩
   simp only [stale.exp, Exp.safeWf, Bump.get!.req, Bump.reset.exp_denote, RArgs.denote,
     RArgs.writeBack, Place.get, Place.set, Env.get_here, Env.get_there] at this

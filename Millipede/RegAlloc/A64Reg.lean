@@ -272,7 +272,7 @@ structure Plat where
   extraFns : String → List (Asm.Fn arch) := fun _ => []
   extraBss : List (String × Nat) := []
   sys : (String → Option UInt64) → Memory → Prop := fun _ _ => True
-  sys_frame : ∀ σ m m', sys σ m → Memory.Frame m m' → sys σ m' := by intros; trivial
+  sys_frame : ∀ symTab m m', sys symTab m → Memory.Frame m m' → sys symTab m' := by intros; trivial
   scr : (String → Option UInt64) → Nat → UInt64 → UInt64 → Prop := fun _ _ _ _ => False
   /-- Whether system-call code keeps `x30`, so that a leaf function may keep its return address
   there. A system call that branches to a routine with `bl` does not. -/
@@ -675,12 +675,12 @@ abbrev selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := 
     Except String (Asm.Prog arch) :=
   Sel.selectFb (fun k c P mb => select k c P mb pl) k c P mb
 
-/-- The budget check at the counts of `kcUsed k c P` and the cost model `κ`, which is `A64.κ` on
+/-- The budget check at the counts of `kcUsed k c P` and the cost model `costModel`, which is `A64.costModel` on
 Linux. -/
-def budgetOk (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) (κ : CostModel := A64.κ) :
+def budgetOk (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) (costModel : CostModel := A64.costModel) :
     Bool :=
   let C := counts (kcUsed k c P mb pl).1 (kcUsed k c P mb pl).2 mb (Live.of P) pl
-  Sel.budgetOk C κ P (Sel.potential C κ P).get
+  Sel.budgetOk C costModel P (Sel.potential C costModel P).get
 
 /-- `selectFb` together with `kcUsed`, with each selection run once. -/
 abbrev selKc (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
@@ -700,7 +700,7 @@ theorem kcUsed_of_ok {k c : Nat} {P : Lin.Prog} {mb : Sel.Flags} {pl : Plat} (h 
 
 /-- The budget check at the register locations `kc`, with the counts of `instrsArr` on arrays built
 once. -/
-def budgetAt (kc : Nat × Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) (κ : CostModel := A64.κ) :
+def budgetAt (kc : Nat × Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) (costModel : CostModel := A64.costModel) :
     Bool :=
   let frs := P.frames
   let lvo := Live.of P
@@ -709,18 +709,18 @@ def budgetAt (kc : Nat × Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat 
   let rls := P.retLens
   let ins := fun i pc fn x => instrsArr kc.1 kc.2 mb lvo far T frs rls P i pc fn x pl
   let rl := Lin.natAt P.retLens
-  let N := (Sel.potentialOf ins rl κ P.funs).get
+  let N := (Sel.potentialOf ins rl costModel P.funs).get
   (match N P.main 0 with
    | some v => decide ((((counts kc.1 kc.2 mb lvo pl).entry P : Nat) : Int) + v ≤ 0)
-   | none => false) && Sel.funsOk ins rl κ N 0 P.funs
+   | none => false) && Sel.funsOk ins rl costModel N 0 P.funs
 
 /-- `budgetOk` through `budgetAt`, which is what the compiled code runs. -/
-def budgetOkFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) (κ : CostModel := A64.κ) :
+def budgetOkFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) (costModel : CostModel := A64.costModel) :
     Bool :=
-  budgetAt (kcUsed k c P mb pl) P mb pl κ
+  budgetAt (kcUsed k c P mb pl) P mb pl costModel
 
 @[csimp] theorem budgetOk_eq_fast : @budgetOk = @budgetOkFast := by
-  funext k c P mb pl κ
+  funext k c P mb pl costModel
   have h := instrsArr_agreeP (kcUsed k c P mb pl).1 (kcUsed k c P mb pl).2 mb (Live.of P) P pl
   simp only [budgetOk, budgetOkFast, budgetAt, Sel.budgetOk, Sel.potential, counts,
     natAt_retLens_eq, Sel.potentialOf_congr h, Sel.funsOk_congr h]

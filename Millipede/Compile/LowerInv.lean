@@ -14,7 +14,7 @@ which the structure `SI` records. A hole is the place that a variable has lent w
 lender is outside the borrow's block, so it is read-only while the hole exists. The theorem uses
 four kinds of hypothesis:
 
-* The layout `Lay bp n Γ ρ S W` says that the variables' slots lie below the watermark `n` and are
+* The layout `Lay bp n varTypes ρ S W` says that the variables' slots lie below the watermark `n` and are
   pairwise disjoint, that an owned variable's value is its slot, that a referenced value lies below
   `bp + n` and away from every reference slot, and that the storage of a writable variable overlaps
   no other variable's storage except inside that variable's hole. `HoleOK` records that a place of
@@ -269,7 +269,7 @@ theorem Loc.ptr_size {l : Loc} {o w : Nat} (h : l.ptr = some (o, w)) (t : Ty) :
 /-! ## Places: roots, offsets, alignment -/
 
 /-- The type of the root variable of a place. -/
-def _root_.Millipede.Place.rootTy {Γ : List Ty} : {t : Ty} → Place Γ t → Ty
+def _root_.Millipede.Place.rootTy {varTypes : List Ty} : {t : Ty} → Place varTypes t → Ty
   | t, .var _ => t
   | _, .field p _ => p.rootTy
   | _, .index (dflt := _) p _ => p.rootTy
@@ -280,7 +280,7 @@ def _root_.Millipede.Place.rootTy {Γ : List Ty} : {t : Ty} → Place Γ t → T
   | _, .pair2S (t := t) (n := n) (dflt := _) _ _ _ => .slots t n
 
 /-- The offset of a contiguous place inside its root variable. -/
-def _root_.Millipede.Place.off {Γ : List Ty} : {t : Ty} → Place Γ t → Env Γ → Nat
+def _root_.Millipede.Place.off {varTypes : List Ty} : {t : Ty} → Place varTypes t → Env varTypes → Nat
   | _, .var _, _ => 0
   | _, .field p l, env => p.off env + lensOff l
   | _, .index (t := t) (dflt := _) p i, env => p.off env + (i.denote env).toNat * t.size
@@ -323,7 +323,7 @@ def _root_.Millipede.Lens.Lawful {s t : Ty} (l : Lens s t) : Prop :=
   l.Aligned
 
 /-- Every lens of a place is lawful. -/
-def _root_.Millipede.Place.Lawful {Γ : List Ty} : {t : Ty} → Place Γ t → Prop
+def _root_.Millipede.Place.Lawful {varTypes : List Ty} : {t : Ty} → Place varTypes t → Prop
   | _, .var _ => True
   | _, .field p l => p.Lawful ∧ l.Lawful
   | _, .index (dflt := _) p _ => p.Lawful
@@ -334,14 +334,14 @@ def _root_.Millipede.Place.Lawful {Γ : List Ty} : {t : Ty} → Place Γ t → P
   | _, .pair2S (dflt := _) _ _ _ => True
 
 /-- The argument places of a reference call are lawful. -/
-def _root_.Millipede.RArgs.Lawful {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Prop
+def _root_.Millipede.RArgs.Lawful {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => True
   | _, _, .own _ as => as.Lawful
   | _, _, .shr p as => p.Lawful ∧ as.Lawful
   | _, _, .mut p as => p.Lawful ∧ as.Lawful
 
 /-- The array places of an extern call's slices are lawful. -/
-def _root_.Millipede.EArgs.Lawful {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Prop
+def _root_.Millipede.EArgs.Lawful {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Prop
   | _, .nil => True
   | _, .word _ as => as.Lawful
   | _, .bufIn (.const _) as => as.Lawful
@@ -350,7 +350,7 @@ def _root_.Millipede.EArgs.Lawful {Γ : List Ty} : {ps : List ExtParam} → EArg
   | _, .sliceOut a _ _ as => a.Lawful ∧ as.Lawful
 
 /-- The roots of an extern call's mutable slices are writable. -/
-def _root_.Millipede.EArgs.outW {Γ : List Ty} (W : List Bool) : {ps : List ExtParam} → EArgs Γ ps → Prop
+def _root_.Millipede.EArgs.outW {varTypes : List Ty} (W : List Bool) : {ps : List ExtParam} → EArgs varTypes ps → Prop
   | _, .nil => True
   | _, .word _ as => as.outW W
   | _, .bufIn _ as => as.outW W
@@ -382,7 +382,7 @@ def _root_.Millipede.Split.Lawful {t p q : Ty} (sp : Split t p q) : Prop :=
         Data.reprBytes b qb)
 
 /-- Every building block of a term, callees included, is lawful. -/
-def _root_.Millipede.Exp.Lawful : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Prop
+def _root_.Millipede.Exp.Lawful : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
   | _, _, .atom _ => True
   | _, _, .let_ e₁ e₂ => e₁.Lawful ∧ e₂.Lawful
   | _, _, .ite _ e₁ e₂ => e₁.Lawful ∧ e₂.Lawful
@@ -416,14 +416,14 @@ def InW : List Ty → List SI → List Bool → Nat → Prop
 
 /-- `[o, o + sz)`, relative to `bp`, is away from every slot and every value. -/
 def Away (bp o sz : Nat) : List Ty → List Loc → List SI → Prop
-  | t :: ts, l :: ρ, s :: S =>
-    Disj o sz l.off (l.size t) ∧ s.Out t (bp + o) sz ∧ Away bp o sz ts ρ S
+  | t :: ts, l :: locs, s :: S =>
+    Disj o sz l.off (l.size t) ∧ s.Out t (bp + o) sz ∧ Away bp o sz ts locs S
   | _, _, _ => True
 
 /-- A hole's guarantee: every contiguous place of the lender, in any context and environment, whose
 path does not overlap the lent path is outside the hole. -/
 def HoleOK (s : SI) (T : Ty) (H : Hole) : Prop :=
-  ∀ {Γ' : List Ty} {t' : Ty} (q : Place Γ' t') (env' : Env Γ'), q.rootTy = T →
+  ∀ {varTypes' : List Ty} {t' : Ty} (q : Place varTypes' t') (env' : Env varTypes'), q.rootTy = T →
     q.contig = true → q.Lawful → q.ok env' → Sel.overlap H.path q.path = false →
     ∀ k, k < t'.size → ¬ InR H.a H.len (s.at (q.off env' + k))
 
@@ -519,22 +519,22 @@ def Compat (bp : Nat) (t : Ty) (l : Loc) (s : SI) (w : Bool) (t' : Ty) (l' : Loc
 /-- `Compat` of one variable with every later one. -/
 def CompatAll (bp : Nat) (t : Ty) (l : Loc) (s : SI) (w : Bool) :
     List Ty → List Loc → List SI → List Bool → Prop
-  | t' :: ts, l' :: ρ, s' :: S, W =>
-    Compat bp t l s w t' l' s' (W.headD false) ∧ CompatAll bp t l s w ts ρ S W.tail
+  | t' :: ts, l' :: locs, s' :: S, W =>
+    Compat bp t l s w t' l' s' (W.headD false) ∧ CompatAll bp t l s w ts locs S W.tail
   | _, _, _, _ => True
 
 /-- The layout invariant, described in the module doc. -/
 def Lay (bp n : Nat) : List Ty → List Loc → List SI → List Bool → Prop
   | [], [], [], _ => True
-  | t :: ts, l :: ρ, s :: S, W =>
-    Single bp n t l s (W.headD false) ∧ CompatAll bp t l s (W.headD false) ts ρ S W.tail ∧
-      Lay bp n ts ρ S W.tail
+  | t :: ts, l :: locs, s :: S, W =>
+    Single bp n t l s (W.headD false) ∧ CompatAll bp t l s (W.headD false) ts locs S W.tail ∧
+      Lay bp n ts locs S W.tail
   | _, _, _, _ => False
 
 /-- The addresses that a term must not change: below the watermark, outside its destination and
 outside the storage of the variables it may write. -/
-def Prot (bp n d sz : Nat) (Γ : List Ty) (S : List SI) (W : List Bool) (a : Nat) : Prop :=
-  a < bp + n ∧ ¬ InR (bp + d) sz a ∧ ¬ InW Γ S W a
+def Prot (bp n d sz : Nat) (varTypes : List Ty) (S : List SI) (W : List Bool) (a : Nat) : Prop :=
+  a < bp + n ∧ ¬ InR (bp + d) sz a ∧ ¬ InW varTypes S W a
 
 /-! ## Representation -/
 
@@ -557,10 +557,10 @@ def PtrOk (h : Heap) (bp : Nat) (l : Loc) (s : SI) : Prop :=
 /-- Each variable in memory has its value represented at its address, and each reference slot
 holds its address. A slot-resident variable's value is in its frame slots instead, and only a
 variable of a type that can be slot-resident may be one. -/
-def MEnvRel (h : Heap) (bp : Nat) : {Γ : List Ty} → Env Γ → List Loc → List SI → Prop
+def MEnvRel (h : Heap) (bp : Nat) : {varTypes : List Ty} → Env varTypes → List Loc → List SI → Prop
   | _, .nil, _, _ => True
-  | _, .cons (t := t) v env, l :: ρ, s :: S =>
-    (l.isSlot = false ∨ t.slotTy = false → VarRel h t v s) ∧ PtrOk h bp l s ∧ MEnvRel h bp env ρ S
+  | _, .cons (t := t) v env, l :: locs, s :: S =>
+    (l.isSlot = false ∨ t.slotTy = false → VarRel h t v s) ∧ PtrOk h bp l s ∧ MEnvRel h bp env locs S
   | _, .cons _ _, _, _ => False
 
 /-! ## Slot-resident variables -/
@@ -590,20 +590,20 @@ def SlotRel (f : Frame) (t : Ty) (v : t.carrier) (s : SI) : Loc → Prop
   | _ => True
 
 /-- The frame represents the slot-resident variables, whose static facts are the list `S`. -/
-def FEnvRel (f : Frame) : {Γ : List Ty} → Env Γ → List Loc → List SI → Prop
-  | _, .nil, ρ, _ => ρ = []
-  | _, .cons (t := t) v env, l :: ρ, S => SlotRel f t v (S.headD default) l ∧ FEnvRel f env ρ S.tail
+def FEnvRel (f : Frame) : {varTypes : List Ty} → Env varTypes → List Loc → List SI → Prop
+  | _, .nil, locs, _ => locs = []
+  | _, .cons (t := t) v env, l :: locs, S => SlotRel f t v (S.headD default) l ∧ FEnvRel f env locs S.tail
   | _, .cons _ _, [], _ => False
 
 /-- The frame slots that a term must not change: those of the slot-resident variables it may not
 write, and the slot of every variable at `aref`, whose address never changes. -/
-def SProt (ρ : List Loc) (W : List Bool) (x : Nat) : Prop :=
-  ∃ i, (ρ.getD i default).holds x = true ∧
-    (W.getD i false = false ∨ (ρ.getD i default).isAref = true)
+def SProt (locs : List Loc) (W : List Bool) (x : Nat) : Prop :=
+  ∃ i, (locs.getD i default).holds x = true ∧
+    (W.getD i false = false ∨ (locs.getD i default).isAref = true)
 
 /-- The term respects every live hole's loan: it accesses no place of the lender that overlaps
 the lent place. -/
-def HoleAv {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (S : List SI) : Prop :=
+def HoleAv {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (S : List SI) : Prop :=
   ∀ i H, (S.getD i default).hole = some H → e.Avoids i ⟨true, H.path⟩
 
 /-! ## The block rule -/
@@ -621,14 +621,14 @@ abbrev noW (W : List Bool) : List Bool := W.map fun _ => false
 
 /-- The writable flags of a callee's parameters: owned and `&mut` parameters are writable,
 `&` parameters are not. -/
-def _root_.Millipede.RArgs.modeW {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → List Bool
+def _root_.Millipede.RArgs.modeW {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → List Bool
   | _, _, .nil => []
   | _, _, .own _ as => true :: as.modeW
   | _, _, .shr _ as => false :: as.modeW
   | _, _, .mut _ as => true :: as.modeW
 
 /-- The roots of the `&mut` arguments are writable. -/
-def _root_.Millipede.RArgs.mutW {Γ : List Ty} (W : List Bool) : {ps os : List Ty} → RArgs Γ ps os → Prop
+def _root_.Millipede.RArgs.mutW {varTypes : List Ty} (W : List Bool) : {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => True
   | _, _, .own _ as => as.mutW W
   | _, _, .shr _ as => as.mutW W
@@ -650,7 +650,7 @@ theorem getD_selW (xs : List Nat) :
     rw [getD_selW xs (k + 1) W j, show k + 1 + j = k + (j + 1) by omega]
 
 /-- The restraint the lowering relies on, described in the module doc. -/
-def _root_.Millipede.Exp.Restr : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → List Bool → Prop
+def _root_.Millipede.Exp.Restr : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → List Bool → Prop
   | _, _, .atom _, _ => True
   | _, _, .let_ e₁ e₂, W => e₁.Restr (noW W) ∧ e₂.Restr (true :: W)
   | _, _, .ite _ e₁ e₂, W => e₁.Restr W ∧ e₂.Restr W

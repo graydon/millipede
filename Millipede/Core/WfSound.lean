@@ -43,7 +43,7 @@ The design is described in doc/design/memory.md.
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
 /-! ## The access discipline -/
 
@@ -57,18 +57,18 @@ read otherwise, as in `Atom.use`. -/
 def atomAcc (t : Ty) : Acc := if t.linear then .move else .read
 
 /-- The atom does not access binder `k` in a way that loan `l` blocks. -/
-def Atom.Avoids {Γ : List Ty} {t : Ty} (k : Nat) (l : Loan) : Atom Γ t → Prop
+def Atom.Avoids {varTypes : List Ty} {t : Ty} (k : Nat) (l : Loan) : Atom varTypes t → Prop
   | .var m => m.idx = k → l.blocks [] (atomAcc t) = false
   | .lit _ => True
 
 /-- The argument atoms do not access binder `k` in a way that loan `l` blocks. -/
-def Args.Avoids {Γ : List Ty} (k : Nat) (l : Loan) : {ps : List Ty} → Args Γ ps → Prop
+def Args.Avoids {varTypes : List Ty} (k : Nat) (l : Loan) : {ps : List Ty} → Args varTypes ps → Prop
   | _, .nil => True
   | _, .cons a as => a.Avoids k l ∧ as.Avoids k l
 
 
 /-- The index atoms of a place avoid binder `k` under loan `l`. -/
-def Place.IdxAvoids {Γ : List Ty} (k : Nat) (l : Loan) : {t : Ty} → Place Γ t → Prop
+def Place.IdxAvoids {varTypes : List Ty} (k : Nat) (l : Loan) : {t : Ty} → Place varTypes t → Prop
   | _, .var _ => True
   | _, .field p _ => p.IdxAvoids k l
   | _, .index (dflt := _) p i => p.IdxAvoids k l ∧ i.Avoids k l
@@ -80,12 +80,12 @@ def Place.IdxAvoids {Γ : List Ty} (k : Nat) (l : Loan) : {t : Ty} → Place Γ 
 
 /-- An access of kind `a` to place `p` is not blocked by loan `l` on binder `k`, neither through
 the index atoms nor, when `p` is rooted at `k`, through its path. -/
-def Place.Avoids {Γ : List Ty} {t : Ty} (k : Nat) (l : Loan) (p : Place Γ t) (a : Acc) : Prop :=
+def Place.Avoids {varTypes : List Ty} {t : Ty} (k : Nat) (l : Loan) (p : Place varTypes t) (a : Acc) : Prop :=
   p.IdxAvoids k l ∧ (p.root = k → l.blocks p.path a = false)
 
 /-- Extern arguments avoid binder `k` under loan `l`. Their word atoms and the atoms of their
 slices count, and a shared slice reads its array place while a mutable slice writes it. -/
-def EArgs.Avoids {Γ : List Ty} (k : Nat) (l : Loan) : {ps : List ExtParam} → EArgs Γ ps → Prop
+def EArgs.Avoids {varTypes : List Ty} (k : Nat) (l : Loan) : {ps : List ExtParam} → EArgs varTypes ps → Prop
   | _, .nil => True
   | _, .word a as => a.Avoids k l ∧ as.Avoids k l
   | _, .bufIn (.const _) as => as.Avoids k l
@@ -97,7 +97,7 @@ def EArgs.Avoids {Γ : List Ty} (k : Nat) (l : Loan) : {ps : List ExtParam} → 
 
 /-- Call arguments avoid binder `k` under loan `l`. An owned argument uses its atom, `&p` reads
 `p` and `&mut p` writes it. -/
-def RArgs.Avoids {Γ : List Ty} (k : Nat) (l : Loan) : {ps os : List Ty} → RArgs Γ ps os → Prop
+def RArgs.Avoids {varTypes : List Ty} (k : Nat) (l : Loan) : {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => True
   | _, _, .own a as => a.Avoids k l ∧ as.Avoids k l
   | _, _, .shr p as => p.Avoids k l .read ∧ as.Avoids k l
@@ -105,17 +105,17 @@ def RArgs.Avoids {Γ : List Ty} (k : Nat) (l : Loan) : {ps os : List Ty} → RAr
 
 /-- The writes a loop makes to its carried variables avoid binder `k` under loan `l`. Each one
 writes a whole binder. -/
-def Carry.Avoids {Γ : List Ty} (k : Nat) (l : Loan) : {ts : List Ty} → Carry Γ ts → Prop
+def Carry.Avoids {varTypes : List Ty} (k : Nat) (l : Loan) : {ts : List Ty} → Carry varTypes ts → Prop
   | _, .nil => True
   | _, .cons m cs => (m.idx = k → l.blocks [] .write = false) ∧ cs.Avoids k l
 
 /-- The places a guard reads avoid binder `k` under loan `l`. -/
-def Guard.Avoids {Γ : List Ty} (k : Nat) (l : Loan) : Guard Γ → Prop
+def Guard.Avoids {varTypes : List Ty} (k : Nat) (l : Loan) : Guard varTypes → Prop
   | .valid p _ => p.Avoids k l .read
 
 /-- No access in `e` to binder `k` is blocked by loan `l`. The index `k` is shifted under
 binders, and callee bodies are closed terms, so they are not entered. -/
-def Exp.Avoids : {Γ : List Ty} → {t : Ty} → Nat → Loan → Exp Δ Γ t → Prop
+def Exp.Avoids : {varTypes : List Ty} → {t : Ty} → Nat → Loan → Exp fnSigs varTypes t → Prop
   | _, _, k, l, .atom a => a.Avoids k l
   | _, _, k, l, .let_ e₁ e₂ => e₁.Avoids k l ∧ e₂.Avoids (k + 1) l
   | _, _, k, l, .ite c e₁ e₂ => c.Avoids k l ∧ e₁.Avoids k l ∧ e₂.Avoids k l
@@ -147,7 +147,7 @@ def Exp.Avoids : {Γ : List Ty} → {t : Ty} → Nat → Loan → Exp Δ Γ t �
 /-- The reference arguments of a call are separated. After `&mut p`, the later arguments do not
 read, write, move or index with anything overlapping `p`, and after `&p` they do not write or
 move anything overlapping `p`. -/
-def RArgs.Sep {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Prop
+def RArgs.Sep {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => True
   | _, _, .own _ as => as.Sep
   | _, _, .shr p as => as.Avoids p.root ⟨false, p.path⟩ ∧ as.Sep
@@ -156,7 +156,7 @@ def RArgs.Sep {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Prop
 /-- The borrow discipline that the pointer lowering relies on. At every borrow inside `e`,
 callee bodies included, the body avoids the borrow's loan on the lender, and at every call with
 reference arguments the arguments are separated. -/
-def Exp.Frozen : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Prop
+def Exp.Frozen : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Prop
   | _, _, .atom _ => True
   | _, _, .let_ e₁ e₂ => e₁.Frozen ∧ e₂.Frozen
   | _, _, .ite _ e₁ e₂ => e₁.Frozen ∧ e₂.Frozen
@@ -281,13 +281,13 @@ theorem ctxAccess_blocks : ∀ {st st' : List BS} {k : Nat} {path : List Sel} {a
     obtain ⟨bs', hb, rfl⟩ := h
     exact ctxAccess_blocks hb ((hasLoan_cons_succ _ _ _ _).mp hl)
 
-theorem Atom.use_loans {Γ : List Ty} {t : Ty} {st st' : List BS} (a : Atom Γ t)
+theorem Atom.use_loans {varTypes : List Ty} {t : Ty} {st st' : List BS} (a : Atom varTypes t)
     (h : a.use st = some st') : loansOf st' = loansOf st := by
   cases a with
   | var m => exact ctxAccess_loans h
   | lit v => simp only [Atom.use, Option.some.injEq] at h; rw [h]
 
-theorem Atom.use_avoids {Γ : List Ty} {t : Ty} {st st' : List BS} (a : Atom Γ t)
+theorem Atom.use_avoids {varTypes : List Ty} {t : Ty} {st st' : List BS} (a : Atom varTypes t)
     (h : a.use st = some st') {k : Nat} {l : Loan} (hl : HasLoan st k l) : a.Avoids k l := by
   cases a with
   | var m =>
@@ -297,8 +297,8 @@ theorem Atom.use_avoids {Γ : List Ty} {t : Ty} {st st' : List BS} (a : Atom Γ 
     simpa [atomAcc] using this
   | lit v => trivial
 
-theorem Args.use_loans {Γ : List Ty} :
-    {ps : List Ty} → (st st' : List BS) → (as : Args Γ ps) → Args.use st as = some st' →
+theorem Args.use_loans {varTypes : List Ty} :
+    {ps : List Ty} → (st st' : List BS) → (as : Args varTypes ps) → Args.use st as = some st' →
       loansOf st' = loansOf st
   | _, st, st', .nil, h => by simp only [Args.use, Option.some.injEq] at h; rw [h]
   | _, st, st', .cons a as, h => by
@@ -306,8 +306,8 @@ theorem Args.use_loans {Γ : List Ty} :
     obtain ⟨s₁, h₁, h₂⟩ := h
     rw [Args.use_loans _ _ as h₂, a.use_loans h₁]
 
-theorem Args.use_avoids {Γ : List Ty} :
-    {ps : List Ty} → (st st' : List BS) → (as : Args Γ ps) → Args.use st as = some st' →
+theorem Args.use_avoids {varTypes : List Ty} :
+    {ps : List Ty} → (st st' : List BS) → (as : Args varTypes ps) → Args.use st as = some st' →
       ∀ {k : Nat} {l : Loan}, HasLoan st k l → as.Avoids k l
   | _, st, st', .nil, _ => fun _ => trivial
   | _, st, st', .cons a as, h => by
@@ -321,27 +321,27 @@ macro "useIdx_step" " at " h:ident : tactic => `(tactic|
   simp only [Place.useIdx, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq]
     at $h:ident)
 
-theorem Place.useIdx_loans {Γ : List Ty} {t : Ty} (p : Place Γ t) :
+theorem Place.useIdx_loans {varTypes : List Ty} {t : Ty} (p : Place varTypes t) :
     ∀ {st st' : List BS}, p.useIdx st = some st' → loansOf st' = loansOf st := by
   induction p <;> intro st st' h <;> useIdx_step at h
   all_goals first
     | grind [Atom.use_loans]
     | (obtain ⟨_, h1, h2⟩ := h; rw [Atom.use_loans _ h2, Atom.use_loans _ h1])
 
-theorem Place.useIdx_avoids {Γ : List Ty} {t : Ty} (p : Place Γ t) :
+theorem Place.useIdx_avoids {varTypes : List Ty} {t : Ty} (p : Place varTypes t) :
     ∀ {st st' : List BS}, p.useIdx st = some st' →
       ∀ {k : Nat} {l : Loan}, HasLoan st k l → p.IdxAvoids k l := by
   induction p <;> intro st st' h k l hl <;> useIdx_step at h
   all_goals grind [Place.IdxAvoids, Atom.use_avoids, HasLoan.of_loans, → Atom.use_loans,
     → Place.useIdx_loans]
 
-theorem Place.access_loans {Γ : List Ty} {t : Ty} (p : Place Γ t) {st st' : List BS} {a : Acc}
+theorem Place.access_loans {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {st st' : List BS} {a : Acc}
     (h : p.access st a = some st') : loansOf st' = loansOf st := by
   simp only [Place.access, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
   rw [ctxAccess_loans h₂, p.useIdx_loans h₁]
 
-theorem Place.access_avoids {Γ : List Ty} {t : Ty} (p : Place Γ t) {st st' : List BS} {a : Acc}
+theorem Place.access_avoids {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {st st' : List BS} {a : Acc}
     (h : p.access st a = some st') {k : Nat} {l : Loan} (hl : HasLoan st k l) :
     p.Avoids k l a := by
   simp only [Place.access, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -350,7 +350,7 @@ theorem Place.access_avoids {Γ : List Ty} {t : Ty} (p : Place Γ t) {st st' : L
   subst hk
   exact ctxAccess_blocks h₂ (hl.of_loans (p.useIdx_loans h₁))
 
-theorem Place.access_lt {Γ : List Ty} {t : Ty} (p : Place Γ t) {st st' : List BS} {a : Acc}
+theorem Place.access_lt {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {st st' : List BS} {a : Acc}
     (h : p.access st a = some st') : p.root < st.length := by
   simp only [Place.access, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
@@ -359,7 +359,7 @@ theorem Place.access_lt {Γ : List Ty} {t : Ty} (p : Place Γ t) {st st' : List 
 
 /-! ### Adding, entering and leaving -/
 
-theorem EArgs.use_loans {Γ : List Ty} {ps : List ExtParam} (as : EArgs Γ ps) :
+theorem EArgs.use_loans {varTypes : List Ty} {ps : List ExtParam} (as : EArgs varTypes ps) :
     ∀ (st st' : List BS), EArgs.use st as = some st' → loansOf st' = loansOf st := by
   induction as with
   | bufIn b as ih => cases b <;> intro st st' h <;> simp only [EArgs.use, Option.bind_eq_bind,
@@ -368,7 +368,7 @@ theorem EArgs.use_loans {Γ : List Ty} {ps : List ExtParam} (as : EArgs Γ ps) :
   | _ => intro st st' h; simp only [EArgs.use, Option.bind_eq_bind, Option.bind_eq_some_iff,
       Option.some.injEq] at h; grind [Atom.use_loans, Place.access_loans]
 
-theorem EArgs.use_avoids {Γ : List Ty} {ps : List ExtParam} (as : EArgs Γ ps) :
+theorem EArgs.use_avoids {varTypes : List Ty} {ps : List ExtParam} (as : EArgs varTypes ps) :
     ∀ (st st' : List BS), EArgs.use st as = some st' →
       ∀ {k : Nat} {l : Loan}, HasLoan st k l → as.Avoids k l := by
   induction as with
@@ -432,8 +432,8 @@ theorem hasLoan_addLoan : ∀ {st : List BS} {k : Nat} (l : Loan), k < st.length
     HasLoan (carryIn xs j st) k l ↔ HasLoan st k l := by
   simp only [HasLoan, loansOf_carryIn]
 
-theorem Carry.use_loans {Γ : List Ty} :
-    ∀ {ts : List Ty} {st st' : List BS} (cs : Carry Γ ts), cs.use st = some st' →
+theorem Carry.use_loans {varTypes : List Ty} :
+    ∀ {ts : List Ty} {st st' : List BS} (cs : Carry varTypes ts), cs.use st = some st' →
       loansOf st' = loansOf st
   | _, _, _, .nil, h => by simp only [Carry.use, Option.some.injEq] at h; rw [h]
   | _, _, _, .cons m cs, h => by
@@ -441,8 +441,8 @@ theorem Carry.use_loans {Γ : List Ty} :
     obtain ⟨s₁, h₁, h₂⟩ := h
     rw [Carry.use_loans cs h₂, ctxAccess_loans h₁]
 
-theorem Carry.use_avoids {Γ : List Ty} :
-    ∀ {ts : List Ty} {st st' : List BS} (cs : Carry Γ ts), cs.use st = some st' →
+theorem Carry.use_avoids {varTypes : List Ty} :
+    ∀ {ts : List Ty} {st st' : List BS} (cs : Carry varTypes ts), cs.use st = some st' →
       ∀ {k : Nat} {l : Loan}, HasLoan st k l → cs.Avoids k l
   | _, _, _, .nil, _, _, _, _ => trivial
   | _, _, _, .cons m cs, h, k, l, hl => by
@@ -476,18 +476,18 @@ theorem loansOf_popDone' {s s' : List BS} (h : popDone s = some s') :
     loansOf s' = (loansOf s).tail := by
   obtain ⟨b, rfl⟩ := loansOf_popDone h; rfl
 
-theorem RArgs.use_length {Γ : List Ty} {ps os : List Ty} (st st' : List BS) (as : RArgs Γ ps os)
+theorem RArgs.use_length {varTypes : List Ty} {ps os : List Ty} (st st' : List BS) (as : RArgs varTypes ps os)
     (h : RArgs.use st as = some st') : st'.length = st.length := by
   induction as generalizing st st' <;> simp only [RArgs.use, Option.bind_eq_bind,
     Option.bind_eq_some_iff, Option.some.injEq] at h <;>
     grind [loansOf_length, Atom.use_loans, Place.access_loans, addLoan_length]
 
 /-- The loan a borrow adds after accessing its place. -/
-theorem Place.hasLoan_access {Γ : List Ty} {t : Ty} (p : Place Γ t) {st s : List BS} {a : Acc}
+theorem Place.hasLoan_access {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {st s : List BS} {a : Acc}
     (h : p.access st a = some s) (l : Loan) : HasLoan (addLoan s p.root l) p.root l :=
   hasLoan_addLoan _ (by rw [loansOf_length (p.access_loans h)]; exact p.access_lt h)
 
-theorem RArgs.use_avoids {Γ : List Ty} {ps os : List Ty} (st st' : List BS) (as : RArgs Γ ps os)
+theorem RArgs.use_avoids {varTypes : List Ty} {ps os : List Ty} (st st' : List BS) (as : RArgs varTypes ps os)
     (h : RArgs.use st as = some st') {k : Nat} {l : Loan} (hl : HasLoan st k l) : as.Avoids k l := by
   induction as generalizing st st' <;> simp only [RArgs.use, Option.bind_eq_bind,
     Option.bind_eq_some_iff, Option.some.injEq] at h <;>
@@ -495,18 +495,18 @@ theorem RArgs.use_avoids {Γ : List Ty} {ps os : List Ty} (st st' : List BS) (as
       → Atom.use_loans, → Place.access_loans]
 
 /-- Reference arguments that the checker accepts are separated. -/
-theorem RArgs.use_sep {Γ : List Ty} {ps os : List Ty} (st st' : List BS) (as : RArgs Γ ps os)
+theorem RArgs.use_sep {varTypes : List Ty} {ps os : List Ty} (st st' : List BS) (as : RArgs varTypes ps os)
     (h : RArgs.use st as = some st') : as.Sep := by
   induction as generalizing st st' <;> simp only [RArgs.use, Option.bind_eq_bind,
     Option.bind_eq_some_iff, Option.some.injEq] at h <;>
     grind [RArgs.Sep, RArgs.use_avoids, Place.hasLoan_access]
 
-theorem Guard.use_loans {Γ : List Ty} {st st' : List BS} (g : Guard Γ)
+theorem Guard.use_loans {varTypes : List Ty} {st st' : List BS} (g : Guard varTypes)
     (h : g.use st = some st') : loansOf st' = loansOf st := by
   cases g with
   | valid p _ => exact p.access_loans h
 
-theorem Guard.use_avoids {Γ : List Ty} {st st' : List BS} (g : Guard Γ)
+theorem Guard.use_avoids {varTypes : List Ty} {st st' : List BS} (g : Guard varTypes)
     (h : g.use st = some st') {k : Nat} {l : Loan} (hl : HasLoan st k l) : g.Avoids k l := by
   cases g with
   | valid p _ => exact p.access_avoids h hl
@@ -520,7 +520,7 @@ macro "check_step" " at " h:ident : tactic => `(tactic|
 
 /-- The checker returns the loans it was given on every binder, so in particular the state keeps
 its length. -/
-theorem Exp.check_loans {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
+theorem Exp.check_loans {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ {st st' : List BS}, e.check st = some st' → loansOf st' = loansOf st := by
   induction e <;> intro st st' h <;> check_step at h
   all_goals grind [Atom.use_loans, Args.use_loans, EArgs.use_loans, Guard.use_loans,
@@ -536,7 +536,7 @@ local grind_pattern HasLoan.cons => b :: st, HasLoan st k l
 
 /-- A loan present when the checker starts on `e` blocks no access in `e`, because every access
 is checked against a state that still holds the loan. -/
-theorem Exp.check_avoids {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
+theorem Exp.check_avoids {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ {st st' : List BS}, e.check st = some st' →
       ∀ {k : Nat} {l : Loan}, HasLoan st k l → e.Avoids k l := by
   induction e <;> intro st st' h k l hl <;> check_step at h
@@ -569,7 +569,7 @@ theorem checkBody_some' {check : List BS → Option (List BS)} {bs : List BS}
 /-- Every term that the checker accepts is frozen. At each `&mut` borrow the body touches the lent
 place only through the binder, at each `&` borrow nothing overlapping is written, and the
 reference arguments of each call are separated. -/
-theorem Exp.frozen_of_check {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
+theorem Exp.frozen_of_check {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ {st st' : List BS}, e.check st = some st' → e.Frozen := by
   induction e <;> intro st st' h <;> check_step at h
   all_goals grind [Exp.Frozen, checkBody_some', RArgs.use_sep, Exp.check_avoids,
@@ -579,9 +579,9 @@ theorem Exp.frozen_of_check {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
 relies on: while a place is lent, the body touches it only through the borrow, and the reference
 arguments of every call are separated. It is `Exp.frozen_of_check` for the checker's run from the
 term's initial binders. -/
-theorem Exp.frozen_of_wf {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (h : e.wf = true) : e.Frozen := by
+theorem Exp.frozen_of_wf {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (h : e.wf = true) : e.Frozen := by
   unfold Exp.wf at h
-  cases hc : e.check (initCtx Γ) with
+  cases hc : e.check (initCtx varTypes) with
   | none => rw [hc] at h; cases h
   | some st' => exact e.frozen_of_check hc
 
@@ -591,7 +591,7 @@ theorem Exp.frozen_of_wf {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (h : e.wf = t
 theorem Sel.overlap_nil_right (π : List Sel) : Sel.overlap π [] = true := by
   cases π <;> rfl
 
-theorem Env.get_set_ne {t s : Ty} {Γ : List Ty} (env : Env Γ) (m : Mem t Γ) (m' : Mem s Γ)
+theorem Env.get_set_ne {t s : Ty} {varTypes : List Ty} (env : Env varTypes) (m : Mem t varTypes) (m' : Mem s varTypes)
     (v : t.carrier) (h : m'.idx ≠ m.idx) : (env.set m v).get m' = env.get m' := by
   induction env with
   | nil => cases m
@@ -607,8 +607,8 @@ theorem Env.get_set_ne {t s : Ty} {Γ : List Ty} (env : Env Γ) (m : Mem t Γ) (
       | there m' => exact ih m m' (fun e => h (by simp [Mem.idx, e]))
 
 /-- Writing a place changes only its root variable. -/
-theorem Place.get_set_ne {Γ : List Ty} {t s : Ty} (p : Place Γ t) (env : Env Γ) (v : t.carrier)
-    (m : Mem s Γ) (h : m.idx ≠ p.root) : (p.set env v).get m = env.get m := by
+theorem Place.get_set_ne {varTypes : List Ty} {t s : Ty} (p : Place varTypes t) (env : Env varTypes) (v : t.carrier)
+    (m : Mem s varTypes) (h : m.idx ≠ p.root) : (p.set env v).get m = env.get m := by
   induction p with
   | var m' => exact Env.get_set_ne env m' m v h
   | field p l ih => exact ih _ h
@@ -620,12 +620,12 @@ theorem Place.get_set_ne {Γ : List Ty} {t s : Ty} (p : Place Γ t) (env : Env �
   | pair2S m' => exact Env.get_set_ne env m' m _ h
 
 /-- Two environments agree on every variable except binder `k`. -/
-def EqExcept {Γ : List Ty} (k : Nat) (env env' : Env Γ) : Prop :=
-  ∀ {s : Ty} (m : Mem s Γ), m.idx ≠ k → env.get m = env'.get m
+def EqExcept {varTypes : List Ty} (k : Nat) (env env' : Env varTypes) : Prop :=
+  ∀ {s : Ty} (m : Mem s varTypes), m.idx ≠ k → env.get m = env'.get m
 
 /-- Reads a place with its index atoms evaluated in `envI` and its root's value taken from `env`,
 so that `Place.getAt env p env = p.get env`. -/
-def Place.getAt {Γ : List Ty} (envI : Env Γ) : {t : Ty} → Place Γ t → Env Γ → t.carrier
+def Place.getAt {varTypes : List Ty} (envI : Env varTypes) : {t : Ty} → Place varTypes t → Env varTypes → t.carrier
   | _, .var m, env => env.get m
   | _, .field p l, env => l.get (p.getAt envI env)
   | _, .index (dflt := _) p i, env => vget (p.getAt envI env) (i.denote envI).toNat default
@@ -643,7 +643,7 @@ def Place.getAt {Γ : List Ty} (envI : Env Γ) : {t : Ty} → Place Γ t → Env
 
 /-- Writes a place with its index atoms evaluated in `envI`, so that
 `Place.setAt env p env = p.set env`. -/
-def Place.setAt {Γ : List Ty} (envI : Env Γ) : {t : Ty} → Place Γ t → Env Γ → t.carrier → Env Γ
+def Place.setAt {varTypes : List Ty} (envI : Env varTypes) : {t : Ty} → Place varTypes t → Env varTypes → t.carrier → Env varTypes
   | _, .var m, env, v => env.set m v
   | _, .field p l, env, v => p.setAt envI env (l.set (p.getAt envI env) v)
   | _, .index (dflt := _) p i, env, v =>
@@ -661,7 +661,7 @@ def Place.setAt {Γ : List Ty} (envI : Env Γ) : {t : Ty} → Place Γ t → Env
     env.set m (((env.get m : Slots _ _).setCell (i.denote envI).toNat (some v.1)).setCell
       (j.denote envI).toNat (some v.2))
 
-theorem Place.getAt_self {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ) :
+theorem Place.getAt_self {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes) :
     p.getAt env env = p.get env := by
   induction p with
   | var => rfl
@@ -673,7 +673,7 @@ theorem Place.getAt_self {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ)
   | rangeS => rfl
   | pair2S => rfl
 
-theorem Place.setAt_self {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ) (v : t.carrier) :
+theorem Place.setAt_self {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes) (v : t.carrier) :
     p.setAt env env v = p.set env v := by
   induction p with
   | var => rfl
@@ -685,8 +685,8 @@ theorem Place.setAt_self {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ)
   | rangeS => rfl
   | pair2S => rfl
 
-theorem Atom.denote_eqExcept {Γ : List Ty} {t : Ty} {k : Nat} {π : List Sel} (a : Atom Γ t)
-    (ha : a.Avoids k ⟨true, π⟩) {env env' : Env Γ} (he : EqExcept k env env') :
+theorem Atom.denote_eqExcept {varTypes : List Ty} {t : Ty} {k : Nat} {π : List Sel} (a : Atom varTypes t)
+    (ha : a.Avoids k ⟨true, π⟩) {env env' : Env varTypes} (he : EqExcept k env env') :
     a.denote env = a.denote env' := by
   cases a with
   | var m =>
@@ -696,8 +696,8 @@ theorem Atom.denote_eqExcept {Γ : List Ty} {t : Ty} {k : Nat} {π : List Sel} (
   | lit => rfl
 
 /-- The index environment matters only through the index atoms. -/
-theorem Place.getAt_setAt_congr {Γ : List Ty} {t : Ty} {k : Nat} {π : List Sel} (p : Place Γ t)
-    (hp : p.IdxAvoids k ⟨true, π⟩) {envI envI' : Env Γ} (he : EqExcept k envI envI') :
+theorem Place.getAt_setAt_congr {varTypes : List Ty} {t : Ty} {k : Nat} {π : List Sel} (p : Place varTypes t)
+    (hp : p.IdxAvoids k ⟨true, π⟩) {envI envI' : Env varTypes} (he : EqExcept k envI envI') :
     (∀ env, p.getAt envI env = p.getAt envI' env) ∧
       (∀ env v, p.setAt envI env v = p.setAt envI' env v) := by
   induction p <;> simp only [Place.IdxAvoids] at hp
@@ -706,16 +706,16 @@ theorem Place.getAt_setAt_congr {Γ : List Ty} {t : Ty} {k : Nat} {π : List Sel
 /-- The write-backs of a call with every argument place's index atoms evaluated in `envI`, the
 environment at the call. This is what the machine does when it stores through the addresses it
 computed when it passed the arguments. -/
-def RArgs.writeBackAt {Γ : List Ty} (envI : Env Γ) :
-    {ps os : List Ty} → RArgs Γ ps os → Env Γ → (Ty.tup os).carrier → Env Γ
+def RArgs.writeBackAt {varTypes : List Ty} (envI : Env varTypes) :
+    {ps os : List Ty} → RArgs varTypes ps os → Env varTypes → (Ty.tup os).carrier → Env varTypes
   | _, _, .nil, env, _ => env
   | _, _, .own _ as, env, vs => as.writeBackAt envI env vs
   | _, _, .shr _ as, env, vs => as.writeBackAt envI env vs
   | _, _, .mut p as, env, vs => as.writeBackAt envI (p.setAt envI env vs.1) vs.2
 
-theorem RArgs.writeBackAt_congr {Γ : List Ty} {k : Nat} {π : List Sel} :
-    {ps os : List Ty} → (as : RArgs Γ ps os) → as.Avoids k ⟨true, π⟩ →
-      ∀ {envI envI' : Env Γ}, EqExcept k envI envI' →
+theorem RArgs.writeBackAt_congr {varTypes : List Ty} {k : Nat} {π : List Sel} :
+    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.Avoids k ⟨true, π⟩ →
+      ∀ {envI envI' : Env varTypes}, EqExcept k envI envI' →
       ∀ env vs, as.writeBackAt envI env vs = as.writeBackAt envI' env vs
   | _, _, .nil, _, _, _, _, _, _ => rfl
   | _, _, .own _ as, h, _, _, he, env, vs => as.writeBackAt_congr h.2 he env vs
@@ -729,9 +729,9 @@ theorem RArgs.writeBackAt_congr {Γ : List Ty} {k : Nat} {π : List Sel} :
 through the argument places as they were passed. Each argument place's index atoms evaluate, at
 the moment of its write-back, to their values at the call, so the write-backs go to the
 addresses that the machine computed once at the call. -/
-theorem RArgs.writeBack_idx {Γ : List Ty} :
-    {ps os : List Ty} → (as : RArgs Γ ps os) → as.Sep →
-      ∀ (env : Env Γ) (vs : (Ty.tup os).carrier), as.writeBack env vs = as.writeBackAt env env vs
+theorem RArgs.writeBack_idx {varTypes : List Ty} :
+    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.Sep →
+      ∀ (env : Env varTypes) (vs : (Ty.tup os).carrier), as.writeBack env vs = as.writeBackAt env env vs
   | _, _, .nil, _, _, _ => rfl
   | _, _, .own _ as, h, env, vs => RArgs.writeBack_idx as h env vs
   | _, _, .shr _ as, h, env, vs => RArgs.writeBack_idx as h.2 env vs

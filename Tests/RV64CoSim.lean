@@ -195,7 +195,7 @@ def execBug (bug : Nat) (trap : State → Option State) (i : Instr) (s : State) 
 
 /-- Run the machine until it exits, for at most `fuel` steps, and give the exit status and
 standard output, or `none` when it gets stuck. -/
-def run (bug : Nat) (ω : Oracle) : Nat → State → Option (Nat × List UInt8)
+def run (bug : Nat) (oracle : Oracle) : Nat → State → Option (Nat × List UInt8)
   | 0, _ => none
   | fuel + 1, s =>
     if s.world.halted then
@@ -204,7 +204,7 @@ def run (bug : Nat) (ω : Oracle) : Nat → State → Option (Nat × List UInt8)
       some (code.toNat % 256, out)
     else
       match decode (s.mem.fetch s.regs.pc 4) with
-      | some (i, _) => (execBug bug (linux.trap ω) i s).bind (run bug ω fuel)
+      | some (i, _) => (execBug bug (linux.trap oracle) i s).bind (run bug oracle fuel)
       | none => none
 
 /-- The expected outcome of a case: `exit N` and the output as hex, or `fault`. -/

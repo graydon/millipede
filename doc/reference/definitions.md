@@ -155,13 +155,13 @@ The `ensures` of a function that makes calls may also name three values:
 | `events` | `List Event` | the events the call appends, oldest first |
 | `exited` | `Bool` | whether the call ends by `exit` |
 
-The oracle is in scope as `ω`. The answer to a call `c` made after the events `pre` of this call
-is `ω.answer (history ++ pre) c`, and its event is `c.event` of that answer. A contract that
+The oracle is in scope as `oracle`. The answer to a call `c` made after the events `pre` of this call
+is `oracle.answer (history ++ pre) c`, and its event is `c.event` of that answer. A contract that
 names one of the three is a contract about events. `Tests/EnsuresEvents.lean` has a function
 that writes a greeting:
 
 ```lean
-mp def greet ensures events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false
+mp def greet ensures events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false
     : Unit :=
   let _w := sysWrite 1 "hello, world\n"
   ()
@@ -496,8 +496,8 @@ mp program wideProg (root : WR) init wInit step wideStep
 ```
 
 When `step` has a contract about events and `init` has one or makes no call, the command states what the contracts allow and proves that the program keeps to it. It
-defines `p.initRel ω r evs e`, the contract of `init` from the empty history, and
-`p.stepRel ω r h evs e r'`, the contract of `step` from the root `r` and the history `h` to the
+defines `p.initRel oracle r evs e`, the contract of `init` from the empty history, and
+`p.stepRel oracle r h evs e r'`, the contract of `step` from the root `r` and the history `h` to the
 root `r'`; when the contract of `step` has a precondition `R`, `p.stepRel` is `R r → E`. It
 proves `p.reach`, that the state after `n` steps is one that `Program.Reach` allows
 from these two, and `p.events_reach`, the same for the trace. A contract of `step` proved later

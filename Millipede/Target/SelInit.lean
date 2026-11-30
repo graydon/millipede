@@ -148,22 +148,22 @@ theorem link_stack {isa : Isa} (abi : Abi isa) {cfg : Link.Config} {objs : List 
 section Start
 variable {A : Asm.Arch}
 
-/-- What the loader provides every selection, where `σ` is the linker's resolution and the
+/-- What the loader provides every selection, where `symTab` is the linker's resolution and the
 stack region is `N` words from `lo`. -/
 structure LinkStart (abi : Abi A.isa) (cfg : Link.Config) (img : Image) (AP : Asm.Prog A)
-    (σ : String → Option UInt64) (lo N : Nat) : Prop where
+    (symTab : String → Option UInt64) (lo N : Nat) : Prop where
   world : (img.init abi).world = World.init
   wx : (img.init abi).mem.WxorX
-  loaded : AP.Loaded σ (img.init abi).mem
-  entry : ∀ f ∈ AP.funs, f.name = cfg.entry → σ f.name = some img.entry
+  loaded : AP.Loaded symTab (img.init abi).mem
+  entry : ∀ f ∈ AP.funs, f.name = cfg.entry → symTab f.name = some img.entry
   region : Region (img.init abi).mem lo N
   zero : ∀ k, k < N → word (img.init abi).mem lo k = 0
   top : wa lo N = abi.stackTop
   size : cfg.stackSize ≤ 8 * N
   lo_page : lo % 2 ^ abi.pageBits = 0
   words : N = 2 ^ (abi.pageBits - 3) * Link.stackPages cfg
-  bss : AP.BssAt σ (img.init abi).mem
-  below : ∀ b ∈ AP.bss, ∀ D, σ b.1 = some D → D.toNat + b.2 ≤ lo
+  bss : AP.BssAt symTab (img.init abi).mem
+  below : ∀ b ∈ AP.bss, ∀ D, symTab b.1 = some D → D.toNat + b.2 ≤ lo
 
 /-- Linking objects of a program, assembled by an assembler with laws, gives a `LinkStart` at the
 symbol assignment `Link.defAddr`, the linker's limit and `stackWords`, for a page size of at least

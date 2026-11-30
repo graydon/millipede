@@ -33,10 +33,10 @@ This file defines the fast checker and the call sites and states no theorem. `Ex
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
-/-- The fast checker's state of one binder. It is a `BS` in which the flag `wr` is replaced by
-`wd`, the depth of the deepest block in which the binder may be written. This is data, which the
+/-- The fast checker's state of one binder. It is a `BS` in which the flag `writable` is replaced by
+`writeDepth`, the depth of the deepest block in which the binder may be written. This is data, which the
 fast checker computes with. -/
 structure FB where
   /-- how the binder holds its value: owned, `&` or `&mut` -/
@@ -46,7 +46,7 @@ structure FB where
   /-- whether the binder's value has been moved out -/
   moved : Bool
   /-- the depth of the deepest block in which the binder may be written -/
-  wd : Nat
+  writeDepth : Nat
   /-- the loans currently taken of places rooted at the binder -/
   loans : List Loan
   /-- whether the binder is a slice view, which is a pointer at the machine -/
@@ -60,7 +60,7 @@ def fresh (cur : Nat) (m : Mode) (lin : Bool) : FB := ⟨m, lin, false, cur, [],
 
 /-- The `BS` that a binder stands for in a block at depth `cur`. -/
 def abs (cur : Nat) (b : FB) : BS :=
-  { mode := b.mode, lin := b.lin, moved := b.moved, wr := b.mode != .shr && decide (cur ≤ b.wd),
+  { mode := b.mode, lin := b.lin, moved := b.moved, writable := b.mode != .shr && decide (cur ≤ b.writeDepth),
     loans := b.loans, view := b.view }
 
 /-- A binder may go out of scope when it is a reference, not linear, or already moved. -/
@@ -72,7 +72,7 @@ def access (cur : Nat) (b : FB) (path : List Sel) (a : Acc) : Option FB :=
   else if b.loans.any (fun l => Sel.overlap l.path path && (l.excl || a != .read)) then none
   else match a with
     | .read => some b
-    | .write => if b.mode != .shr && decide (cur ≤ b.wd) then some b else none
+    | .write => if b.mode != .shr && decide (cur ≤ b.writeDepth) then some b else none
     | .move => if b.mode != .shr && path.isEmpty then some { b with moved := true } else none
 
 end FB
@@ -179,7 +179,7 @@ def fExit : Nat → Nat → St → St → St
 /-- Sets the write depth of binder number `k` to `w`, and when `mv` holds marks it moved if it is
 linear. This is what a loop body may do to a carried binder. -/
 def fCarry (w : Nat) (mv : Bool) (st : St) (k : Nat) : St :=
-  st.modify k fun b => { b with wd := w, moved := b.moved || (mv && b.lin) }
+  st.modify k fun b => { b with writeDepth := w, moved := b.moved || (mv && b.lin) }
 
 /-- Whether the `d` binders of `a` from number `i` on equal those of `b` from number `j` on. -/
 def topEq : Nat → St → Nat → St → Nat → Bool
@@ -187,7 +187,7 @@ def topEq : Nat → St → Nat → St → Nat → Bool
   | d + 1, a, i, b, j => a.get i == b.get j && topEq d a (i + 1) b (j + 1)
 
 /-- The initial state of a context, in which every binder is owned. -/
-def St.ofCtx (Γ : List Ty) : St := St.ofList (Γ.map fun t => FB.fresh 0 .own t.linear)
+def St.ofCtx (varTypes : List Ty) : St := St.ofList (varTypes.map fun t => FB.fresh 0 .own t.linear)
 
 /-- `refBinders` as a list of fast binder states. -/
 def fRefL : List Ty → List Mode → List Bool → List FB
@@ -199,30 +199,30 @@ def fRef (ps : List Ty) (ms : List Mode) (vs : List Bool) : St := St.ofList (fRe
 
 /-- One more than the largest de Bruijn index that an atom moves, which is 0 when it moves
 nothing. -/
-def Atom.dep {Γ : List Ty} {t : Ty} : Atom Γ t → Nat
+def Atom.dep {varTypes : List Ty} {t : Ty} : Atom varTypes t → Nat
   | .var m => if t.linear then m.idx + 1 else 0
   | .lit _ => 0
 
 /-- Uses an atom, as `Atom.use` does. -/
-def Atom.useF {Γ : List Ty} {t : Ty} (cur : Nat) (st : St) : Atom Γ t → Option St
+def Atom.useF {varTypes : List Ty} {t : Ty} (cur : Nat) (st : St) : Atom varTypes t → Option St
   | .var m => fAccess cur st m.idx [] (if t.linear then .move else .read)
   | .lit _ => some st
 
 /-- The largest `Atom.dep` of the arguments. -/
-def Args.dep {Γ : List Ty} : {ps : List Ty} → Args Γ ps → Nat
+def Args.dep {varTypes : List Ty} : {ps : List Ty} → Args varTypes ps → Nat
   | _, .nil => 0
   | _, .cons a as => max a.dep as.dep
 
 /-- Uses argument atoms, left to right. -/
-def Args.useF {Γ : List Ty} (cur : Nat) : {ps : List Ty} → St → Args Γ ps → Option St
+def Args.useF {varTypes : List Ty} (cur : Nat) : {ps : List Ty} → St → Args varTypes ps → Option St
   | _, st, .nil => some st
   | _, st, .cons a as => do let st ← a.useF cur st; Args.useF cur st as
 
 namespace Place
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-- The largest `Atom.dep` of the index atoms of a place. -/
-def dep : {t : Ty} → Place Γ t → Nat
+def dep : {t : Ty} → Place varTypes t → Nat
   | _, .var _ => 0
   | _, .field p _ => p.dep
   | _, .index (dflt := _) p i => max p.dep i.dep
@@ -233,7 +233,7 @@ def dep : {t : Ty} → Place Γ t → Nat
   | _, .pair2S (dflt := _) _ i j => max i.dep j.dep
 
 /-- Reads the index atoms of a place. -/
-def useIdxF (cur : Nat) : {t : Ty} → St → Place Γ t → Option St
+def useIdxF (cur : Nat) : {t : Ty} → St → Place varTypes t → Option St
   | _, st, .var _ => some st
   | _, st, .field p _ => p.useIdxF cur st
   | _, st, .index (dflt := _) p i => do let st ← p.useIdxF cur st; i.useF cur st
@@ -245,21 +245,21 @@ def useIdxF (cur : Nat) : {t : Ty} → St → Place Γ t → Option St
   | _, st, .pair2S (dflt := _) _ i j => do let st ← i.useF cur st; j.useF cur st
 
 /-- A view place, as `Place.wholeView` decides. -/
-def wholeViewF : {t : Ty} → St → Place Γ t → Bool
+def wholeViewF : {t : Ty} → St → Place varTypes t → Bool
   | _, st, .var m => fIsView st m.idx
   | _, _, .range _ _ _ => true
   | _, _, .rangeS _ _ _ => true
   | _, _, _ => false
 
 /-- Accesses a place, as `Place.access` does. -/
-def accessF {t : Ty} (cur : Nat) (st : St) (p : Place Γ t) (a : Acc) : Option St := do
+def accessF {t : Ty} (cur : Nat) (st : St) (p : Place varTypes t) (a : Acc) : Option St := do
   let st ← p.useIdxF cur st
   fAccess cur st p.root p.path a
 
 end Place
 
 /-- The largest `Atom.dep` of the atoms of extern arguments. -/
-def EArgs.dep {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Nat
+def EArgs.dep {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Nat
   | _, .nil => 0
   | _, .word a as => max a.dep as.dep
   | _, .bufIn (.const _) as => as.dep
@@ -268,7 +268,7 @@ def EArgs.dep {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Nat
   | _, .sliceOut a lo cap as => max (max a.dep (max lo.dep cap.dep)) as.dep
 
 /-- Uses extern arguments, as `EArgs.use` does. -/
-def EArgs.useF {Γ : List Ty} (cur : Nat) : {ps : List ExtParam} → St → EArgs Γ ps →
+def EArgs.useF {varTypes : List Ty} (cur : Nat) : {ps : List ExtParam} → St → EArgs varTypes ps →
     Option St
   | _, st, .nil => some st
   | _, st, .word a as => do let st ← a.useF cur st; EArgs.useF cur st as
@@ -283,14 +283,14 @@ def EArgs.useF {Γ : List Ty} (cur : Nat) : {ps : List ExtParam} → St → EArg
 
 /-- The largest `Atom.dep` of the atoms of call arguments and of the index atoms of their
 places. -/
-def RArgs.dep {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Nat
+def RArgs.dep {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Nat
   | _, _, .nil => 0
   | _, _, .own a as => max a.dep as.dep
   | _, _, .shr p as => max p.dep as.dep
   | _, _, .mut p as => max p.dep as.dep
 
 /-- The accesses of call arguments, as `RArgs.use` makes them. -/
-def RArgs.useF {Γ : List Ty} (cur : Nat) : {ps os : List Ty} → St → RArgs Γ ps os →
+def RArgs.useF {varTypes : List Ty} (cur : Nat) : {ps os : List Ty} → St → RArgs varTypes ps os →
     Option St
   | _, _, st, .nil => some st
   | _, _, st, .own a as => do let st ← a.useF cur st; RArgs.useF cur st as
@@ -302,47 +302,47 @@ def RArgs.useF {Γ : List Ty} (cur : Nat) : {ps os : List Ty} → St → RArgs �
     RArgs.useF cur (fAddLoan st p.root ⟨true, p.path⟩) as
 
 /-- The writes a loop makes to its carried variables, as `Carry.use` makes them. -/
-def Carry.useF {Γ : List Ty} (cur : Nat) : {ts : List Ty} → St → Carry Γ ts →
+def Carry.useF {varTypes : List Ty} (cur : Nat) : {ts : List Ty} → St → Carry varTypes ts →
     Option St
   | _, st, .nil => some st
   | _, st, .cons m cs => do let st ← fAccess cur st m.idx [] .write; Carry.useF cur st cs
 
 /-- One more than the largest index of a carried variable. -/
-def Carry.dep {Γ : List Ty} : {ts : List Ty} → Carry Γ ts → Nat
+def Carry.dep {varTypes : List Ty} : {ts : List Ty} → Carry varTypes ts → Nat
   | _, .nil => 0
   | _, .cons m cs => max (m.idx + 1) cs.dep
 
 /-- The carried binders made writable at depth `w`, and when `mv` holds the linear ones marked
 moved. -/
-def Carry.carryF {Γ : List Ty} (w : Nat) (mv : Bool) : {ts : List Ty} → Carry Γ ts → St →
+def Carry.carryF {varTypes : List Ty} (w : Nat) (mv : Bool) : {ts : List Ty} → Carry varTypes ts → St →
     St
   | _, .nil, st => st
   | _, .cons m cs, st => Carry.carryF w mv cs (fCarry w mv st m.idx)
 
 /-- Reads the places of a guard. -/
-def Guard.useF {Γ : List Ty} (cur : Nat) (st : St) : Guard Γ → Option St
+def Guard.useF {varTypes : List Ty} (cur : Nat) (st : St) : Guard varTypes → Option St
   | .valid p _ => p.accessF cur st .read
 
 /-- The largest `Atom.dep` of a guard's place. -/
-def Guard.dep {Γ : List Ty} : Guard Γ → Nat
+def Guard.dep {varTypes : List Ty} : Guard varTypes → Nat
   | .valid p _ => p.dep
 
 /-- The modes of call arguments. -/
-def RArgs.modes {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → List Mode
+def RArgs.modes {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → List Mode
   | _, _, .nil => []
   | _, _, .own _ as => .own :: as.modes
   | _, _, .shr _ as => .shr :: as.modes
   | _, _, .mut _ as => .mut :: as.modes
 
 /-- `Place.wholeView` on the view flags `vw` of the binders. -/
-def Place.wholeViewV {Γ : List Ty} {t : Ty} (vw : List Bool) : Place Γ t → Bool
+def Place.wholeViewV {varTypes : List Ty} {t : Ty} (vw : List Bool) : Place varTypes t → Bool
   | .var m => vw.getD m.idx false
   | .range _ _ _ => true
   | .rangeS _ _ _ => true
   | _ => false
 
 /-- Whether each call argument is a view place, given the view flags `vw` of the binders. -/
-def RArgs.viewFlags {Γ : List Ty} (vw : List Bool) : {ps os : List Ty} → RArgs Γ ps os → List Bool
+def RArgs.viewFlags {varTypes : List Ty} (vw : List Bool) : {ps os : List Ty} → RArgs varTypes ps os → List Bool
   | _, _, .nil => []
   | _, _, .own _ as => false :: as.viewFlags vw
   | _, _, .shr p as => p.wholeViewV vw :: as.viewFlags vw
@@ -350,7 +350,7 @@ def RArgs.viewFlags {Γ : List Ty} (vw : List Bool) : {ps os : List Ty} → RArg
 
 /-- The fast checker. It returns the state after `e` and a depth `d` such that `e` changed
 nothing but the `moved` flags of the first `d` binders, or `none` on a violation. -/
-def Exp.chk : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat → St → Option (St × Nat)
+def Exp.chk : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat → St → Option (St × Nat)
   | _, _, .atom a, cur, st => (a.useF cur st).map (·, a.dep)
   | _, _, @Exp.let_ _ _ s _ e₁ e₂, cur, st => do
     let (s₁, d₁) ← e₁.chk (cur + 1) st
@@ -459,39 +459,39 @@ def Exp.chk : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat → St → Opt
     else none
 
 /-- The fast checker on a function body, which must leave every parameter `done`. -/
-def Exp.chkBody {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (st : St) : Bool :=
+def Exp.chkBody {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (st : St) : Bool :=
   match e.chk 0 st with
   | some (s, _) => s.all FB.done
   | none => false
 
 /-- The fast checker on a term, with the binders of its context owned. -/
-def Exp.chkWf {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) : Bool := (e.chk 0 (St.ofCtx Γ)).isSome
+def Exp.chkWf {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Bool := (e.chk 0 (St.ofCtx varTypes)).isSome
 
 /-! ## Call sites -/
 
 /-- A call site: the callee's body and the binders `Exp.check` checks it with. This is data, which
 `Exp.sites` returns. -/
-structure Site (Δ : List FSig) where
+structure Site (fnSigs : List FSig) where
   /-- the callee's parameter types -/
-  ps : List Ty
+  params : List Ty
   /-- the callee's result type -/
-  r : Ty
+  ret : Ty
   /-- the callee's body -/
-  body : Exp Δ ps r
+  body : Exp fnSigs params ret
   /-- the checker's state of the callee's parameters, one binder each -/
   bs : List BS
 
 /-- The callee passes the checker with its binders and leaves each of them `done`. -/
-def Site.Ok (s : Site Δ) : Prop := checkBody s.body.check s.bs = true
+def Site.Ok (s : Site fnSigs) : Prop := checkBody s.body.check s.bs = true
 
 /-- Every site of a list satisfies `P`, as a chain of conjunctions that a list of proofs fills. -/
-def Sites.All (P : Site Δ → Prop) : List (Site Δ) → Prop
+def Sites.All (P : Site fnSigs → Prop) : List (Site fnSigs) → Prop
   | [] => True
   | s :: l => P s ∧ Sites.All P l
 
 /-- The call sites of a term in order, given the view flags `vw` of its binders. Callee bodies
 are not entered. -/
-def Exp.sites : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List Bool → List (Site Δ)
+def Exp.sites : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → List Bool → List (Site fnSigs)
   | _, _, .atom _, _ => []
   | _, _, .let_ e₁ e₂, vw => e₁.sites vw ++ e₂.sites (false :: vw)
   | _, _, .ite _ e₁ e₂, vw => e₁.sites vw ++ e₂.sites vw

@@ -31,7 +31,7 @@ open Millipede Std.WP
 
 set_option experimental.vcgen true
 
-def ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
 
 structure Pt where
   x : UInt64
@@ -202,7 +202,7 @@ mp def ptStep (r : &mut Pt) : Unit := do
 
 mp program ptProg (root : Pt) init ptInit step ptStep
 
-#guard (fun (p : Pt) => p.x == 64 && p.y == 132) (ptProg.run ω0 2).1
+#guard (fun (p : Pt) => p.x == 64 && p.y == 132) (ptProg.run oracle0 2).1
 
 /-- `mp def` discharged the obligations of the step, whose loop writes the root's fields. -/
 example : ptProg.Safe := ptProg.safe
@@ -235,7 +235,7 @@ def coreSum : Exp [] [Ty.u64] Ty.u64 :=
           (.cons (.var (.there (.there (.there (.there .here))))) .nil))))))
     (.atom (.var (.there .here)))
 
-example : coreSum.denote ω0 .nil (.cons 10 .nil) World.init = (16, World.init) := rfl
+example : coreSum.denote oracle0 .nil (.cons 10 .nil) World.init = (16, World.init) := rfl
 example : coreSum.wf = true := by decide
 example : coreSum.memOk = true := by decide
 
@@ -258,7 +258,7 @@ def coreNotInPlace : Exp [] [Ty.u64] Ty.u64 :=
 
 example : coreNotInPlace.wf = true := by decide
 example : coreNotInPlace.memOk = false := by decide
-example : coreNotInPlace.denote ω0 .nil (.cons 10 .nil) World.init = (7, World.init) := rfl
+example : coreNotInPlace.denote oracle0 .nil (.cons 10 .nil) World.init = (7, World.init) := rfl
 
 /-! ## Obligations discharged automatically
 

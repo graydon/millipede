@@ -54,12 +54,12 @@ def runToRet (P : Lin.Prog) (step : Lin.State → Option Lin.State) : Nat → Li
 
 /-- The import that is function `g` of `P`: its Lin call's outcome and ticks, with stack `st`. -/
 def linImp (P : Lin.Prog) (g st : Nat) (extra : Nat := 0) : Imp where
-  mean ω _ vs h w :=
-    match runToRet P (Lin.step κt Dt P ω) 200 (linEntry g (Flat.Frame.ofList vs) h w) with
+  mean oracle _ vs h w :=
+    match runToRet P (Lin.step κt Dt P oracle) 200 (linEntry g (Flat.Frame.ofList vs) h w) with
     | some t => ⟨((P.funs[t.fn]?).map fun fn => fn.ret.map (·.eval t.frame)).getD [], t.mem, t.world⟩
     | none => ⟨[], h, w⟩
-  cost ω _ vs h w :=
-    ((runToRet P (Lin.step κt Dt P ω) 200 (linEntry g (Flat.Frame.ofList vs) h w)).map (·.clock)).getD 0
+  cost oracle _ vs h w :=
+    ((runToRet P (Lin.step κt Dt P oracle) 200 (linEntry g (Flat.Frame.ofList vs) h w)).map (·.clock)).getD 0
       + extra
   stack := st
 

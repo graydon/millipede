@@ -40,7 +40,7 @@ mp def twice (x : UInt64) requires x < 5 ensures result = x + 2 : UInt64 :=
   let y := inc x
   inc y
 
-example : ∀ ω w (x : UInt64), x.toNat < 5 → twice.exp.safeWf ω .nil (.cons x .nil) w := twice.safe
+example : ∀ oracle w (x : UInt64), x.toNat < 5 → twice.exp.safeWf oracle .nil (.cons x .nil) w := twice.safe
 
 /-- A caller's proof through the callee's contract, in which `vcgen` does not unfold `inc`. -/
 example (x : UInt64) : ⦃x.toNat < 3⦄ twice x ⦃fun r => r.1.toNat < 6⦄ := by
@@ -68,9 +68,9 @@ mp def rd (x : UInt64) requires x < 10 ensures result ≤ x + 1 : UInt64 :=
   let c := sysRead 0
   if c < 256 then x +% 1 else x
 
-example : ∀ ω (x : UInt64), ⦃fun _ => x.toNat < 10⦄ rd ω x ⦃fun r _ => r.1.toNat ≤ x.toNat + 1⦄ :=
+example : ∀ oracle (x : UInt64), ⦃fun _ => x.toNat < 10⦄ rd oracle x ⦃fun r _ => r.1.toNat ≤ x.toNat + 1⦄ :=
   rd.spec
-example : ∀ ω w (x : UInt64), x.toNat < 10 → ((rd ω x).run w).1.1.toNat ≤ x.toNat + 1 := rd.post
+example : ∀ oracle w (x : UInt64), x.toNat < 10 → ((rd oracle x).run w).1.1.toNat ≤ x.toNat + 1 := rd.post
 
 /-! ## A contract that needs an invariant -/
 
@@ -128,8 +128,8 @@ x : UInt64
 mp def badcall (x : UInt64) : UInt64 := inc x
 
 /-- The obligation left, for `inc 20`, is false. -/
-example (ω : Oracle) : ¬ badcall.SafeGoal := fun h => by
-  have := h ω World.init 20
+example (oracle : Oracle) : ¬ badcall.SafeGoal := fun h => by
+  have := h oracle World.init 20
   simp [badcall.exp, Exp.safeWf, inc.req, RArgs.denote, Atom.denote] at this
 
 /-! ## Names that `ensures` binds
@@ -150,7 +150,7 @@ mp def primeP (p : &mut P) (p' : UInt64) ensures p'.x = p.x : Unit := ()
 /-- error: Unknown identifier `noSuchLemma.Safe'` -/
 #guard_msgs in
 example : twice.SafeGoal := by
-  intro ω w x h
+  intro oracle w x h
   mp_safe [twice.exp, inc.req] using noSuchLemma.Safe', inc.Safe' grind [inc.post]
 
 /-! ## `mp prove` chooses what to prove by its target -/

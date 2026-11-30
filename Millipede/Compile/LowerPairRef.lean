@@ -96,23 +96,23 @@ theorem pairSI_Below {T : Ty} {Ai Aj bound : Nat} (hi : Ai + T.size ≤ bound) (
 /-- A pair reference binder for the disjoint elements at `Ai` and `Aj` below the watermark, with its
 16-byte slot at `o ≥ n`. The layout extends when every pointer slot is away from both elements and,
 if the binder is writable, neither element is any variable's visible storage. -/
-theorem Lay.pushRef2 {bp n : Nat} (T : Ty) (b : Bool) {Γ : List Ty} {ρ : List Loc} {S : List SI}
-    {W : List Bool} {o m Ai Aj : Nat} (hl : Lay bp n Γ ρ S (Flat.noW W)) (ho : n ≤ o)
+theorem Lay.pushRef2 {bp n : Nat} (T : Ty) (b : Bool) {varTypes : List Ty} {locs : List Loc} {S : List SI}
+    {W : List Bool} {o m Ai Aj : Nat} (hl : Lay bp n varTypes locs S (Flat.noW W)) (ho : n ≤ o)
     (hom : o + 16 ≤ m) (hd : Disj Ai T.size Aj T.size)
     (hAi : Ai + T.size ≤ bp + n) (hAj : Aj + T.size ≤ bp + n)
-    (hri : RefsAway bp Ai T.size Γ ρ) (hrj : RefsAway bp Aj T.size Γ ρ)
-    (hw : b = true → ∀ x, (InR Ai T.size x ∨ InR Aj T.size x) → ¬ Vis bp Γ ρ S x) :
-    Lay bp m (Ty.pair T T :: Γ) (.ref2 o :: ρ) (pairSI T Ai Aj :: S) (b :: Flat.noW W) := by
+    (hri : RefsAway bp Ai T.size varTypes locs) (hrj : RefsAway bp Aj T.size varTypes locs)
+    (hw : b = true → ∀ x, (InR Ai T.size x ∨ InR Aj T.size x) → ¬ Vis bp varTypes locs S x) :
+    Lay bp m (Ty.pair T T :: varTypes) (.ref2 o :: locs) (pairSI T Ai Aj :: S) (b :: Flat.noW W) := by
   refine ⟨⟨by simp [Loc.off, Loc.size]; omega, ⟨pairSI_pair hd, pairSI_Below (by omega) (by omega),
     pairSI_Out.2 ⟨by unfold Disj; omega, by unfold Disj; omega⟩⟩, fun _ => rfl,
     fun H h => by cases h⟩, ?_, hl.mono (by omega)⟩
-  show CompatAll bp (Ty.pair T T) (.ref2 o) (pairSI T Ai Aj) b Γ ρ S (Flat.noW W)
-  induction Γ generalizing ρ S W with
+  show CompatAll bp (Ty.pair T T) (.ref2 o) (pairSI T Ai Aj) b varTypes locs S (Flat.noW W)
+  induction varTypes generalizing locs S W with
   | nil => trivial
   | cons t ts ih =>
-    cases ρ with
+    cases locs with
     | nil => trivial
-    | cons l ρ =>
+    | cons l locs =>
       cases S with
       | nil => trivial
       | cons s' S =>
@@ -138,15 +138,15 @@ variable {run : RunSetting}
 
 /-- The address code of two elements `q[i], q[j]` of a contiguous place `q`, an array or a `Slots`
 variable, puts element `i`'s address into `RA` and element `j`'s into `RB`. -/
-theorem pairAddr_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (i j : Atom Γ .usize)
-    (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ S) (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S)
+theorem pairAddr_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} (hl : Lay bp n varTypes locs S W) {t' : Ty} (T : Ty) (q : Place varTypes t') (i j : Atom varTypes .usize)
+    (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S)
+    (hfe : FEnvRel f env locs S) (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S)
     (hnq : q.IdxNH S)
     (hni : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
     (hnj : ∀ m, j = .var m → (S.getD m.idx default).hole = none) (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
-    ∃ f', Runs run (pairAddrCode (placeAddr q ρ) i j ρ T.size) f h f' h ∧ f' BP = f BP ∧
+    ∃ f', Runs run (pairAddrCode (placeAddr q locs) i j locs T.size) f h f' h ∧ f' BP = f BP ∧
       f' RA = UInt64.ofNat (placeA q S env + (i.denote env).toNat * T.size) ∧
       f' RB = UInt64.ofNat (placeA q S env + (j.denote env).toNat * T.size) := by
   obtain ⟨f₁, hr₁, hb₁, ha₁, -⟩ := placeAddr_runs (run := run) q hc hf henv hfe hl hnq
@@ -234,13 +234,13 @@ use avoids. Writing the two elements back gives the write-back of the pair. The 
 and arguments are stated once over `PairAt`. -/
 
 /-- The facts about a two-element place, described above. -/
-structure PairAt {Γ : List Ty} {T : Ty} (p : Place Γ (.pair T T)) (ρ : List Loc) (S : List SI)
-    (W : List Bool) (n bp : Nat) (env : Env Γ) (h : Heap) (Ai Aj : Nat) (H : Hole) : Prop where
+structure PairAt {varTypes : List Ty} {T : Ty} (p : Place varTypes (.pair T T)) (locs : List Loc) (S : List SI)
+    (W : List Bool) (n bp : Nat) (env : Env varTypes) (h : Heap) (Ai Aj : Nat) (H : Hole) : Prop where
   code : ∀ (run : RunSetting) (f : Frame), f BP = UInt64.ofNat bp →
-    FEnvRel f env ρ S → run.span.Covers bp (bp + n) → bp + n ≤ UInt64.size → Above run.span.lo S →
-    ∃ f', Runs run (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat Ai ∧
+    FEnvRel f env locs S → run.span.Covers bp (bp + n) → bp + n ≤ UInt64.size → Above run.span.lo S →
+    ∃ f', Runs run (placeAddr p locs) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat Ai ∧
       f' RB = UInt64.ofNat Aj
-  store : ∀ d, refStore p ρ d = pairStore d
+  store : ∀ d, refStore p locs d = pairStore d
   disj : Disj Ai T.size Aj T.size
   bi : Ai + T.size ≤ bp + n
   bj : Aj + T.size ≤ bp + n
@@ -255,16 +255,16 @@ structure PairAt {Γ : List Ty} {T : Ty} (p : Place Γ (.pair T T)) (ρ : List L
   back : W.getD p.root false = true → bp + n ≤ UInt64.size → ∀ (m : Heap) (v : (Ty.pair T T).carrier),
     (∀ x, x < bp + n → ¬ InR Ai T.size x → ¬ InR Aj T.size x → m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
     Data.reprBytes v.1 (rd m Ai T.size) → Data.reprBytes v.2 (rd m Aj T.size) →
-    MEnvRel m bp (p.set env v) ρ S
+    MEnvRel m bp (p.set env v) locs S
 
 /-- The pair `q[i], q[j]` of an array place, whose hole is the whole array. -/
-theorem pair2_at {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : Ty}
+theorem pair2_at {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} {h : Heap} (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {T : Ty}
     {N : Nat}
-    [Inhabited T.carrier] (q : Place Γ (.arr T N)) (i j : Atom Γ .usize) (hc : q.contig = true)
+    [Inhabited T.carrier] (q : Place varTypes (.arr T N)) (i j : Atom varTypes .usize) (hc : q.contig = true)
     (hL : q.Lawful) (hok : (Place.pair2 q i j).ok env) (hnh : (Place.pair2 q i j).NH S)
-    (hns : (ρ.getD q.root default).isSlot = false) :
-    PairAt (.pair2 q i j) ρ S W n bp env h
+    (hns : (locs.getD q.root default).isSlot = false) :
+    PairAt (.pair2 q i j) locs S W n bp env h
       (placeA q S env + (i.denote env).toNat * T.size) (placeA q S env + (j.denote env).toNat * T.size)
       ⟨placeA q S env, N * T.size, q.path ++ [.dyn]⟩ := by
   have hok' := hok
@@ -291,17 +291,17 @@ theorem pair2_at {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n
     rintro x (h | h) <;> unfold InR at h ⊢ <;> omega
 
 section
-variable {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ}
-  {h : Heap} {T : Ty} {p : Place Γ (.pair T T)} {Ai Aj : Nat} {Hl : Hole}
+variable {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env varTypes}
+  {h : Heap} {T : Ty} {p : Place varTypes (.pair T T)} {Ai Aj : Nat} {Hl : Hole}
 
 /-- Every pointer slot is away from the two elements. -/
-theorem PairAt.refsAway (hP : PairAt p ρ S W n bp env h Ai Aj Hl) (hl : Lay bp n Γ ρ S W) :
-    RefsAway bp Ai T.size Γ ρ ∧ RefsAway bp Aj T.size Γ ρ :=
+theorem PairAt.refsAway (hP : PairAt p locs S W n bp env h Ai Aj Hl) (hl : Lay bp n varTypes locs S W) :
+    RefsAway bp Ai T.size varTypes locs ∧ RefsAway bp Aj T.size varTypes locs :=
   ⟨hl.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hP.hi),
     hl.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hP.hj)⟩
 
 /-- The binder's value is represented by the two elements. -/
-theorem PairAt.varRel (hP : PairAt p ρ S W n bp env h Ai Aj Hl) {H₁ : Heap}
+theorem PairAt.varRel (hP : PairAt p locs S W n bp env h Ai Aj Hl) {H₁ : Heap}
     (hH₁ : ∀ x, x < bp + n → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x)) :
     VarRel H₁ (Ty.pair T T) (p.get env) (pairSI T Ai Aj) := by
   have e : p.get env = ((p.get env).1, (p.get env).2) := rfl
@@ -335,7 +335,7 @@ theorem pair_back_repr {T : Ty} {Ai Aj : Nat} {h' : Heap} (v : (Ty.pair T T).car
 
 section
 /-- The pair reference to the two elements starts at or above `D` when the root's storage does. -/
-theorem PairAt.above (hP : PairAt p ρ S W n bp env h Ai Aj Hl) {D : Nat}
+theorem PairAt.above (hP : PairAt p locs S W n bp env h Ai Aj Hl) {D : Nat}
     (hr : (S.getD p.root default).Above D) : (pairSI T Ai Aj).Above D :=
   ⟨hr.of_holds hP.hi, fun _ _ e => by
     simp only [pairSI, Option.some.injEq, Prod.mk.injEq] at e; obtain ⟨-, rfl⟩ := e
@@ -345,12 +345,12 @@ variable {run : RunSetting}
 
 /-- `let x := { let r = &p; body }; k` for a two-element place `p`. The binder's slot holds the
 two elements' addresses, and the body reads them in place. -/
-theorem msound_borrowShr_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ (.pair T T))
-    (body : Exp [] (Ty.pair T T :: Γ) u) (k : Exp [] (u :: Γ) v) (hW16 : p.slotW = 16)
-    (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ ρ, p.alias? ρ = none)
+theorem msound_borrowShr_pairG {varTypes : List Ty} {T : Ty} {u v : Ty} (p : Place varTypes (.pair T T))
+    (body : Exp [] (Ty.pair T T :: varTypes) u) (k : Exp [] (u :: varTypes) v) (hW16 : p.slotW = 16)
+    (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ locs, p.alias? locs = none)
     (hVb : body.VSafe 0 .none = true)
-    (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
-      p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ Ai Aj Hl, PairAt p ρ S W n bp env h Ai Aj Hl)
+    (hP : ∀ {W locs S n bp env h}, Lay bp n varTypes locs S W → MEnvRel h bp env locs S → p.ok env → p.NH S →
+      p.Lawful → (locs.getD p.root default).isSlot = false → ∃ Ai Aj Hl, PairAt p locs S W n bp env h Ai Aj Hl)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k hW16
@@ -379,13 +379,13 @@ theorem msound_borrowShr_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
 two elements' addresses, the body updates them in place and hands the binder back in place, and
 the lender's hole is the place's region. When the borrow ends, the memory represents the write-back
 of the pair. -/
-theorem msound_borrowMut_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ (.pair T T))
-    (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T))) (k : Exp [] (u :: Γ) v)
-    (hW16 : p.slotW = 16) (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ ρ, p.alias? ρ = none)
+theorem msound_borrowMut_pairG {varTypes : List Ty} {T : Ty} {u v : Ty} (p : Place varTypes (.pair T T))
+    (body : Exp [] (Ty.pair T T :: varTypes) (.pair u (Ty.pair T T))) (k : Exp [] (u :: varTypes) v)
+    (hW16 : p.slotW = 16) (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ locs, p.alias? locs = none)
     (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
-    (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
-      p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ Ai Aj Hl, PairAt p ρ S W n bp env h Ai Aj Hl)
+    (hP : ∀ {W locs S n bp env h}, Lay bp n varTypes locs S W → MEnvRel h bp env locs S → p.ok env → p.NH S →
+      p.Lawful → (locs.getD p.root default).isSlot = false → ∃ Ai Aj Hl, PairAt p locs S W n bp env h Ai Aj Hl)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowMut p body k) := by
   refine msound_borrowMut_of p body k hW16 hCb
@@ -427,9 +427,9 @@ theorem msound_borrowMut_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
       (pairSI_In.1 h5).elim hn1 hn2) hw1 hw2
 
 /-- `let x := { let r = &(q[i], q[j]); body }; k`. -/
-theorem msound_borrowShr_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (q : Place Γ (.arr T N)) (i j : Atom Γ .usize) (body : Exp [] (Ty.pair T T :: Γ) u)
-    (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
+theorem msound_borrowShr_pair2 {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
+    (q : Place varTypes (.arr T N)) (i j : Atom varTypes .usize) (body : Exp [] (Ty.pair T T :: varTypes) u)
+    (k : Exp [] (u :: varTypes) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowShr (.pair2 q i j) body k) :=
   msound_borrowShr_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hVb
@@ -437,10 +437,10 @@ theorem msound_borrowShr_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inh
 
 /-- `let x := { let r = &mut (q[i], q[j]); body }; k`. The lender's hole is the whole array, and
 when the borrow ends the memory represents the write-back of the pair. -/
-theorem msound_borrowMut_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (q : Place Γ (.arr T N)) (i j : Atom Γ .usize)
-    (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T)))
-    (k : Exp [] (u :: Γ) v) (hc : q.contig = true)
+theorem msound_borrowMut_pair2 {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
+    (q : Place varTypes (.arr T N)) (i j : Atom varTypes .usize)
+    (body : Exp [] (Ty.pair T T :: varTypes) (.pair u (Ty.pair T T)))
+    (k : Exp [] (u :: varTypes) v) (hc : q.contig = true)
     (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :

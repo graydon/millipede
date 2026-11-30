@@ -24,10 +24,10 @@ open Millipede
 
 /-- `InBuf.compact` stops after the bytes not yet used: a run takes at most the steps that the
 static cost charges the same term with its loop's count `len - start + 1`. -/
-theorem InBuf.compact.costWithin (cap : Nat) (hcap : cap < 2 ^ 32) (κ : CostModel) (ω : Oracle)
+theorem InBuf.compact.costWithin (cap : Nat) (hcap : cap < 2 ^ 32) (costModel : CostModel) (oracle : Oracle)
     (b : InBuf cap) (w : World) (h : b.start.toNat ≤ b.len.toNat) (hb : Hb) :
-    ((InBuf.compact.exp cap hcap).exec ω .nil κ .nil hb (.cons b .nil) w).steps ≤
-      ((InBuf.compact.exp cap hcap).withCount ((b.len - b.start).toNat + 1)).cost κ .nil hb := by
+    ((InBuf.compact.exp cap hcap).exec oracle .nil costModel .nil hb (.cons b .nil) w).steps ≤
+      ((InBuf.compact.exp cap hcap).withCount ((b.len - b.start).toNat + 1)).cost costModel .nil hb := by
   have hl := b.len.toNat_lt
   have hsub : (b.len - b.start).toNat = b.len.toNat - b.start.toNat :=
     UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr h)
@@ -51,20 +51,20 @@ theorem InBuf.compact.costWithin (cap : Nat) (hcap : cap < 2 ^ 32) (κ : CostMod
     omega
 
 /-- `InBuf.fill` compacts the bytes not yet used at most once. -/
-theorem InBuf.fill.costLe (cap : Nat) (hcap : cap < 2 ^ 32) (κ : CostModel) (ω : Oracle)
+theorem InBuf.fill.costLe (cap : Nat) (hcap : cap < 2 ^ 32) (costModel : CostModel) (oracle : Oracle)
     (b : InBuf cap) (w : World) (h : b.start.toNat ≤ b.len.toNat) :
-    ((InBuf.fill.exp cap hcap).exec ω .nil κ .nil .copy (.cons b .nil) w).steps ≤
-      (InBuf.fill.exp cap hcap).costSum κ .nil (ovAt "Httpd.InBuf.compact"
-        (((InBuf.compact.exp cap hcap).withCount ((b.len - b.start).toNat + 1)).cost κ .nil .split)) .copy := by
+    ((InBuf.fill.exp cap hcap).exec oracle .nil costModel .nil .copy (.cons b .nil) w).steps ≤
+      (InBuf.fill.exp cap hcap).costSum costModel .nil (ovAt "Httpd.InBuf.compact"
+        (((InBuf.compact.exp cap hcap).withCount ((b.len - b.start).toNat + 1)).cost costModel .nil .split)) .copy := by
   cost_unfold [InBuf.fill.exp, InBuf.compact.exp_denote]
-  have := InBuf.compact.costWithin cap hcap κ ω b w h .split
+  have := InBuf.compact.costWithin cap hcap costModel oracle b w h .split
   cost_close
 
 /-- `InBuf.fill`'s cost contract: one compaction of the bytes not yet used. -/
-mp cost InBuf.fill ≤ (InBuf.fill.exp cap hcap).costSum κ .nil (ovAt "Httpd.InBuf.compact"
-    (((InBuf.compact.exp cap hcap).withCount ((b.len - b.start).toNat + 1)).cost κ .nil .split)) .copy := by
-  intro cap hcap κ ω w b h
+mp cost InBuf.fill ≤ (InBuf.fill.exp cap hcap).costSum costModel .nil (ovAt "Httpd.InBuf.compact"
+    (((InBuf.compact.exp cap hcap).withCount ((b.len - b.start).toNat + 1)).cost costModel .nil .split)) .copy := by
+  intro cap hcap costModel oracle w b h
   simp only [InBuf.fill.req, Env.get, InBuf.Inv] at h
-  exact InBuf.fill.costLe cap hcap κ ω b w h.1
+  exact InBuf.fill.costLe cap hcap costModel oracle b w h.1
 
 end Httpd

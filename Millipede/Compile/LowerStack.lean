@@ -14,10 +14,10 @@ addressed, which it keeps in frame slots. Each activation, the main code or a ca
 Core's stack measure charges every activation `frameWords w = scratchWords + w` slots, with
 `FR = scratchWords`, and a term needs no more slots for its binders than its slot words. The
 static Lin stack bound of a lowered program is therefore within the source bound, for every frame
-model `φ`. The main theorems are the following:
+model `frameModel`. The main theorems are the following:
 
-* `lowerM_callBytes`: the Flat call measure of `lowerM e` is at most `e.stackBytes φ`;
-* `linearize_stackBytes_le`: `(linearize (lowerProg p) M).stackBytes φ ≤ p.stackBytes φ`;
+* `lowerM_callBytes`: the Flat call measure of `lowerM e` is at most `e.stackBytes frameModel`;
+* `linearize_stackBytes_le`: `(linearize (lowerProg p) M).stackBytes frameModel ≤ p.stackBytes frameModel`;
 * `lower_linearize_stackBytes_le`: the same for `lower`'s output, which is what `compile` links,
   so no stack check runs on the program.
 
@@ -30,137 +30,137 @@ namespace Millipede.Flat
 
 open Lin (Stmt.callBytes)
 
-variable (φ : FrameModel)
+variable (frameModel : FrameModel)
 
 /-! ## Straight-line helpers make no calls -/
 
 @[simp] theorem copyB_cb (sb : Operand) (so : Nat) (db : Operand) (d len : Nat) :
-    Stmt.callBytes φ (copyB sb so db d len) = 0 := by
+    Stmt.callBytes frameModel (copyB sb so db d len) = 0 := by
   induction so, d, len using copyB.induct <;>
     simp_all [copyB.eq_2, copyB.eq_3, copyB, Stmt.callBytes]
 
 @[simp] theorem writeB1_cb (db : Operand) (d : Nat) (bs : List UInt8) :
-    Stmt.callBytes φ (writeB1 db d bs) = 0 := by
+    Stmt.callBytes frameModel (writeB1 db d bs) = 0 := by
   induction bs generalizing d <;> simp_all [writeB1, Stmt.callBytes]
 
 @[simp] theorem writeB_cb (db : Operand) (d : Nat) (bs : List UInt8) :
-    Stmt.callBytes φ (writeB db d bs) = 0 := by
+    Stmt.callBytes frameModel (writeB db d bs) = 0 := by
   induction d, bs using writeB.induct <;> simp_all [writeB, Stmt.callBytes]
 
-@[simp] theorem varAddr_cb (l : Loc) (x : Nat) : Stmt.callBytes φ (varAddr l x) = 0 := by
+@[simp] theorem varAddr_cb (l : Loc) (x : Nat) : Stmt.callBytes frameModel (varAddr l x) = 0 := by
   cases l <;> rfl
 
-@[simp] theorem cntTest_cb (lc : Loc) (a N : Nat) : Stmt.callBytes φ (cntTest lc a N) = 0 := by
+@[simp] theorem cntTest_cb (lc : Loc) (a N : Nat) : Stmt.callBytes frameModel (cntTest lc a N) = 0 := by
   cases lc <;> rfl
 
-@[simp] theorem cntEnter_cb (lc : Loc) (a : Nat) : Stmt.callBytes φ (cntEnter lc a) = 0 := by
+@[simp] theorem cntEnter_cb (lc : Loc) (a : Nat) : Stmt.callBytes frameModel (cntEnter lc a) = 0 := by
   cases lc <;> rfl
 
-@[simp] theorem cntNext_cb (lc : Loc) (a : Nat) : Stmt.callBytes φ (cntNext lc a) = 0 := by
+@[simp] theorem cntNext_cb (lc : Loc) (a : Nat) : Stmt.callBytes frameModel (cntNext lc a) = 0 := by
   cases lc <;> rfl
 
-@[simp] theorem cntInit_cb (lc : Loc) (a : Nat) : Stmt.callBytes φ (cntInit lc a) = 0 := by
+@[simp] theorem cntInit_cb (lc : Loc) (a : Nat) : Stmt.callBytes frameModel (cntInit lc a) = 0 := by
   cases lc <;> rfl
 
 @[simp] theorem ldSlots_cb (w : Width) (k : Nat) (b : Operand) (o n : Nat) :
-    Stmt.callBytes φ (ldSlots w k b o n) = 0 := by
+    Stmt.callBytes frameModel (ldSlots w k b o n) = 0 := by
   induction n generalizing k o <;> simp_all [ldSlots, Stmt.callBytes]
 
 @[simp] theorem stSlots_cb (w : Width) (b : Operand) (o k n : Nat) :
-    Stmt.callBytes φ (stSlots w b o k n) = 0 := by
+    Stmt.callBytes frameModel (stSlots w b o k n) = 0 := by
   induction n generalizing k o <;> simp_all [stSlots, Stmt.callBytes]
 
-@[simp] theorem movSlots_cb (k k' n : Nat) : Stmt.callBytes φ (movSlots k k' n) = 0 := by
+@[simp] theorem movSlots_cb (k k' n : Nat) : Stmt.callBytes frameModel (movSlots k k' n) = 0 := by
   induction n generalizing k k' <;> simp_all [movSlots, Stmt.callBytes]
 
-@[simp] theorem immSlots_cb (k : Nat) (vs : List UInt64) : Stmt.callBytes φ (immSlots k vs) = 0 := by
+@[simp] theorem immSlots_cb (k : Nat) (vs : List UInt64) : Stmt.callBytes frameModel (immSlots k vs) = 0 := by
   induction vs generalizing k <;> simp_all [immSlots, Stmt.callBytes]
 
-@[simp] theorem accNext_cb (la lb : Loc) (sz : Nat) : Stmt.callBytes φ (accNext la lb sz) = 0 := by
+@[simp] theorem accNext_cb (la lb : Loc) (sz : Nat) : Stmt.callBytes frameModel (accNext la lb sz) = 0 := by
   cases la <;> cases lb <;> simp [accNext]
 
-@[simp] theorem flagLoad_cb (tmc : Tl) (a : Nat) : Stmt.callBytes φ (flagLoad tmc a) = 0 := by
+@[simp] theorem flagLoad_cb (tmc : Tl) (a : Nat) : Stmt.callBytes frameModel (flagLoad tmc a) = 0 := by
   cases tmc <;> rfl
 
-@[simp] theorem atomTo_cb {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) (d : Nat) :
-    Stmt.callBytes φ (atomTo a ρ d) = 0 := by
+@[simp] theorem atomTo_cb {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) (locs : List Loc) (d : Nat) :
+    Stmt.callBytes frameModel (atomTo a locs d) = 0 := by
   cases a <;> simp only [atomTo] <;> try split
   all_goals simp [Stmt.callBytes]
 
-@[simp] theorem atomWord_cb {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) (x : Nat) :
-    Stmt.callBytes φ (atomWord a ρ x) = 0 := by
+@[simp] theorem atomWord_cb {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) (locs : List Loc) (x : Nat) :
+    Stmt.callBytes frameModel (atomWord a locs x) = 0 := by
   cases a <;> simp only [atomWord] <;> try split
   all_goals simp [Stmt.callBytes]
 
-@[simp] theorem atomSlots_cb {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) (x cnt : Nat) :
-    Stmt.callBytes φ (atomSlots a ρ x cnt) = 0 := by
+@[simp] theorem atomSlots_cb {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) (locs : List Loc) (x cnt : Nat) :
+    Stmt.callBytes frameModel (atomSlots a locs x cnt) = 0 := by
   cases a <;> simp only [atomSlots] <;> try split
   all_goals simp [Stmt.callBytes]
 
-@[simp] theorem atomSlotsS_cb {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) (x cnt : Nat) :
-    Stmt.callBytes φ (atomSlotsS a ρ x cnt) = 0 := by
+@[simp] theorem atomSlotsS_cb {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) (locs : List Loc) (x cnt : Nat) :
+    Stmt.callBytes frameModel (atomSlotsS a locs x cnt) = 0 := by
   unfold atomSlotsS; split
   · split <;> simp [Stmt.callBytes]
   · simp
 
-@[simp] theorem argsSlots_cb {Γ : List Ty} (ρ : List Loc) (x n : Nat) : ∀ {ps : List Ty}
-    (args : Args Γ ps) (oss : List (List Nat)), Stmt.callBytes φ (argsSlots ρ x n args oss) = 0
+@[simp] theorem argsSlots_cb {varTypes : List Ty} (locs : List Loc) (x n : Nat) : ∀ {ps : List Ty}
+    (args : Args varTypes ps) (oss : List (List Nat)), Stmt.callBytes frameModel (argsSlots locs x n args oss) = 0
   | _, .nil, _ => by cases ‹List (List Nat)› <;> rfl
   | _, .cons _ _, [] => rfl
   | _, .cons _ as, _ :: oss => by
-    simp only [argsSlots, Stmt.callBytes, argsSlots_cb ρ x n as oss]; split <;> simp [Stmt.callBytes]
+    simp only [argsSlots, Stmt.callBytes, argsSlots_cb locs x n as oss]; split <;> simp [Stmt.callBytes]
 
-@[simp] theorem ctorCode_cb {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List Nat) × Option Nat)
-    (ρ : List Loc) (k n : Nat) : Stmt.callBytes φ (ctorCode args plan ρ k n) = 0 := by
+@[simp] theorem ctorCode_cb {varTypes ps : List Ty} (args : Args varTypes ps) (plan : List (List Nat) × Option Nat)
+    (locs : List Loc) (k n : Nat) : Stmt.callBytes frameModel (ctorCode args plan locs k n) = 0 := by
   unfold ctorCode ctorSlots; split <;> (try split) <;> simp [Stmt.callBytes]
 
-@[simp] theorem resultCode_cb {Γ : List Ty} {p : Ty} (ε α : Ty) (a : Atom Γ p) (tag : Nat)
-    (tm : Tl) (ρ : List Loc) (d : Nat) : Stmt.callBytes φ (resultCode ε α a tag tm ρ d) = 0 := by
+@[simp] theorem resultCode_cb {varTypes : List Ty} {p : Ty} (ε α : Ty) (a : Atom varTypes p) (tag : Nat)
+    (tm : Tl) (locs : List Loc) (d : Nat) : Stmt.callBytes frameModel (resultCode ε α a tag tm locs d) = 0 := by
   unfold resultCode; split <;> try split
   all_goals simp [Stmt.callBytes]
 
-@[simp] theorem accInit_cb {Γ : List Ty} {s : Ty} (la : Loc) (init : Atom Γ s) (ρ : List Loc) :
-    Stmt.callBytes φ (accInit la init ρ) = 0 := by
+@[simp] theorem accInit_cb {varTypes : List Ty} {s : Ty} (la : Loc) (init : Atom varTypes s) (locs : List Loc) :
+    Stmt.callBytes frameModel (accInit la init locs) = 0 := by
   cases la <;> simp [accInit]
 
-@[simp] theorem elemAddr_cb {Γ : List Ty} (i : Atom Γ .usize) (ρ : List Loc) (size : Nat) :
-    Stmt.callBytes φ (elemAddr i ρ size) = 0 := by
+@[simp] theorem elemAddr_cb {varTypes : List Ty} (i : Atom varTypes .usize) (locs : List Loc) (size : Nat) :
+    Stmt.callBytes frameModel (elemAddr i locs size) = 0 := by
   simp [elemAddr, Stmt.callBytes]
 
-@[simp] theorem placeAddr_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
-    Stmt.callBytes φ (placeAddr p ρ) = 0 := by
+@[simp] theorem placeAddr_cb {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) :
+    Stmt.callBytes frameModel (placeAddr p locs) = 0 := by
   induction p with
   | field p l ih => simp only [placeAddr]; split <;> simp_all [Stmt.callBytes]
   | _ => simp_all [placeAddr, pairAddrCode, Stmt.callBytes]
 
-@[simp] theorem placeAddrD_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
-    Stmt.callBytes φ (placeAddrD p ρ).1 = 0 := by
+@[simp] theorem placeAddrD_cb {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) :
+    Stmt.callBytes frameModel (placeAddrD p locs).1 = 0 := by
   induction p with
   | field p l ih => simp only [placeAddrD]; split <;> simp_all
   | _ => simp_all [placeAddrD, Stmt.callBytes]
 
-@[simp] theorem refStore_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (n : Nat) :
-    Stmt.callBytes φ (refStore p ρ n) = 0 := by
+@[simp] theorem refStore_cb {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) (n : Nat) :
+    Stmt.callBytes frameModel (refStore p locs n) = 0 := by
   cases p <;> simp [refStore, pairStore, Stmt.callBytes]
 
-@[simp] theorem borrowSet_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (n : Nat) :
-    Stmt.callBytes φ (borrowSet p ρ n) = 0 := by
+@[simp] theorem borrowSet_cb {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) (n : Nat) :
+    Stmt.callBytes frameModel (borrowSet p locs n) = 0 := by
   unfold borrowSet; split <;> simp [Stmt.callBytes]
 
-@[simp] theorem placeRead_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (d : Nat) :
-    Stmt.callBytes φ (placeRead p ρ d) = 0 := by
+@[simp] theorem placeRead_cb {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) (d : Nat) :
+    Stmt.callBytes frameModel (placeRead p locs d) = 0 := by
   cases p <;> simp [placeRead, Stmt.callBytes]
 
-@[simp] theorem placeWrite_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (d : Nat) :
-    Stmt.callBytes φ (placeWrite p ρ d) = 0 := by
+@[simp] theorem placeWrite_cb {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) (d : Nat) :
+    Stmt.callBytes frameModel (placeWrite p locs d) = 0 := by
   cases p <;> simp [placeWrite, Stmt.callBytes]
 
-@[simp] theorem assignW_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) (ρ : List Loc)
-    (n : Nat) : Stmt.callBytes φ (assignW p a ρ n) = 0 := by
+@[simp] theorem assignW_cb {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (a : Atom varTypes t) (locs : List Loc)
+    (n : Nat) : Stmt.callBytes frameModel (assignW p a locs n) = 0 := by
   unfold assignW; split <;> (try split) <;> simp [Stmt.callBytes]
 
-theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
-    ∀ c, placeCheck p ρ = some c → Stmt.callBytes φ c = 0 := by
+theorem placeCheck_cb {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) :
+    ∀ c, placeCheck p locs = some c → Stmt.callBytes frameModel c = 0 := by
   induction p <;> intro c hc <;> simp only [placeCheck] at hc
   all_goals first
     | (simp only [Option.some.injEq] at hc; subst hc; rfl)
@@ -171,69 +171,69 @@ theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
        · cases hc)
     | simp_all
 
-@[simp] theorem guardCode_cb {Γ : List Ty} (g : Guard Γ) (ρ : List Loc) (d : Nat) :
-    Stmt.callBytes φ (guardCode g ρ d) = 0 := by
+@[simp] theorem guardCode_cb {varTypes : List Ty} (g : Guard varTypes) (locs : List Loc) (d : Nat) :
+    Stmt.callBytes frameModel (guardCode g locs d) = 0 := by
   cases g with
   | valid p _ =>
-    cases h : placeCheck p ρ with
+    cases h : placeCheck p locs with
     | none => simp [guardCode, h, Stmt.callBytes]
-    | some c => simp [guardCode, h, Stmt.callBytes, placeCheck_cb φ p ρ c h]
+    | some c => simp [guardCode, h, Stmt.callBytes, placeCheck_cb frameModel p locs c h]
 
-@[simp] theorem primLoad_cb {Γ : List Ty} {ps : List Ty} (args : Args Γ ps) (ρ : List Loc) :
-    Stmt.callBytes φ (primLoad args ρ) = 0 := by
+@[simp] theorem primLoad_cb {varTypes : List Ty} {ps : List Ty} (args : Args varTypes ps) (locs : List Loc) :
+    Stmt.callBytes frameModel (primLoad args locs) = 0 := by
   rcases args with _ | ⟨a, _ | ⟨b, _⟩⟩ <;> simp [primLoad, Stmt.callBytes]
 
-@[simp] theorem scrutPre_cb {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) (n : Nat) :
-    Stmt.callBytes φ (scrutPre a ρ n) = 0 := by
+@[simp] theorem scrutPre_cb {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) (locs : List Loc) (n : Nat) :
+    Stmt.callBytes frameModel (scrutPre a locs n) = 0 := by
   cases a <;> simp only [scrutPre] <;> try split
   all_goals simp [Stmt.callBytes]
 
 @[simp] theorem restCode_cb (tag ls po n' po' m : Nat) :
-    Stmt.callBytes φ (restCode tag ls po n' po' m) = 0 := by
+    Stmt.callBytes frameModel (restCode tag ls po n' po' m) = 0 := by
   simp [restCode, Stmt.callBytes]
 
-@[simp] theorem extArgs_cb {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) (ρ : List Loc)
-    (x : Nat) : Stmt.callBytes φ (extArgs args ρ x).code = 0 := by
+@[simp] theorem extArgs_cb {varTypes : List Ty} {ps : List ExtParam} (args : EArgs varTypes ps) (locs : List Loc)
+    (x : Nat) : Stmt.callBytes frameModel (extArgs args locs x).code = 0 := by
   induction args generalizing x
   case bufIn b _ ih => cases b <;> simp_all [extArgs, extArgs.sliceArg, Stmt.callBytes]
   all_goals simp_all [extArgs, extArgs.sliceArg, Stmt.callBytes]
 
-@[simp] theorem argsTo_cb {Γ : List Ty} {ps : List Ty} (args : Args Γ ps) (oss : List (List Nat))
-    (ρ : List Loc) (d : Nat) : Stmt.callBytes φ (argsTo args oss ρ d) = 0 := by
+@[simp] theorem argsTo_cb {varTypes : List Ty} {ps : List Ty} (args : Args varTypes ps) (oss : List (List Nat))
+    (locs : List Loc) (d : Nat) : Stmt.callBytes frameModel (argsTo args oss locs d) = 0 := by
   induction args generalizing oss with
   | nil => rfl
   | cons a _ ih =>
     cases oss with
     | nil => simp [argsTo, ih]
     | cons os oss =>
-      have : ∀ os : List Nat, Stmt.callBytes φ
-          (os.foldr (fun o c => .seq (atomTo a ρ (d + o)) c) .skip) = 0 := by
+      have : ∀ os : List Nat, Stmt.callBytes frameModel
+          (os.foldr (fun o c => .seq (atomTo a locs (d + o)) c) .skip) = 0 := by
         intro os; induction os <;> simp_all [Stmt.callBytes]
       simp [argsTo, Stmt.callBytes, this, ih]
 
-@[simp] theorem argsPass_cb {Γ : List Ty} {ps : List Ty} (wp : Nat → Bool) (args : Args Γ ps)
-    (ρ : List Loc) (d j : Nat) : Stmt.callBytes φ (argsPass wp args ρ d j) = 0 := by
+@[simp] theorem argsPass_cb {varTypes : List Ty} {ps : List Ty} (wp : Nat → Bool) (args : Args varTypes ps)
+    (locs : List Loc) (d j : Nat) : Stmt.callBytes frameModel (argsPass wp args locs d j) = 0 := by
   induction args generalizing d j <;> simp only [argsPass, Stmt.callBytes] <;> try split
   all_goals simp_all
 
-@[simp] theorem refArg_cb {Γ : List Ty} {t : Ty} (c : Bool) (p : Place Γ t) (ρ : List Loc)
-    (d : Nat) : Stmt.callBytes φ (refArg c p ρ d) = 0 := by
+@[simp] theorem refArg_cb {varTypes : List Ty} {t : Ty} (c : Bool) (p : Place varTypes t) (locs : List Loc)
+    (d : Nat) : Stmt.callBytes frameModel (refArg c p locs d) = 0 := by
   simp only [refArg]; split <;> simp [pairStore, Stmt.callBytes]
 
-@[simp] theorem rargsCopy_cb {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
-    (cs : List Bool) (ρ : List Loc)
-    (d j : Nat) : Stmt.callBytes φ (rargsCopy wp args cs ρ d j) = 0 := by
+@[simp] theorem rargsCopy_cb {varTypes : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs varTypes ps os)
+    (cs : List Bool) (locs : List Loc)
+    (d j : Nat) : Stmt.callBytes frameModel (rargsCopy wp args cs locs d j) = 0 := by
   induction args generalizing d j cs <;> simp only [rargsCopy, Stmt.callBytes] <;> try split
   all_goals simp_all [Stmt.callBytes]
 
-@[simp] theorem rargsWords_cb {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
-    (ρ : List Loc) (j : Nat) : Stmt.callBytes φ (rargsWords wp args ρ j) = 0 := by
+@[simp] theorem rargsWords_cb {varTypes : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs varTypes ps os)
+    (locs : List Loc) (j : Nat) : Stmt.callBytes frameModel (rargsWords wp args locs j) = 0 := by
   induction args generalizing j <;> simp only [rargsWords, Stmt.callBytes] <;> try split
   all_goals simp_all [Stmt.callBytes, refWord]
 
-@[simp] theorem rargsPass_cb {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
-    (cs : List Bool) (ρ : List Loc)
-    (d : Nat) : Stmt.callBytes φ (rargsPass wp args cs ρ d) = 0 := by
+@[simp] theorem rargsPass_cb {varTypes : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs varTypes ps os)
+    (cs : List Bool) (locs : List Loc)
+    (d : Nat) : Stmt.callBytes frameModel (rargsPass wp args cs locs d) = 0 := by
   simp [rargsPass, Stmt.callBytes]
 
 /-! ## Terms -/
@@ -245,7 +245,7 @@ theorem slotN_le_slotW {t : Ty} (h : t.slotTy = true) : t.slotN ≤ t.slotW := b
     unfold Ty.slotW slotCap <;> unfold Ty.slotN at * <;> split <;> omega
 
 /-- A slot-resident binder's slots are within those that Core charges it. -/
-theorem slotBind_slotW {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t} :
+theorem slotBind_slotW {varTypes : List Ty} {s t : Ty} {e : Exp [] (s :: varTypes) t} :
     (if e.slotBind then e.slotNeed + s.slotN else e.slotNeed) ≤ s.slotW + e.slotNeed := by
   split
   · rename_i h
@@ -254,7 +254,7 @@ theorem slotBind_slotW {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t} :
   · omega
 
 /-- A term's slot-resident binders need no more frame slots than its slot words. -/
-theorem _root_.Millipede.Exp.slotNeed_le_slotWords {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem _root_.Millipede.Exp.slotNeed_le_slotWords {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     e.slotNeed ≤ e.slotWords := by
   induction e
   case let_ s _ e₁ e₂ ih₁ ih₂ =>
@@ -286,8 +286,8 @@ theorem _root_.Millipede.Exp.slotNeed_le_slotWords {Γ : List Ty} {t : Ty} (e : 
 /-- A callee's frame, `FR` scratch slots and then its slot-resident binders, is within the slots
 that Core charges its activation. -/
 theorem callee_frame_le {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
-    φ.frame (FR + body.slotNeed) ≤ φ.frame (frameWords (calleeWords body)) :=
-  φ.mono (by
+    frameModel.frame (FR + body.slotNeed) ≤ frameModel.frame (frameWords (calleeWords body)) :=
+  frameModel.mono (by
     have := body.slotNeed_le_slotWords
     simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
@@ -316,16 +316,16 @@ theorem wordParams_le {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
 /-- A callee's frame, `FR` scratch slots, its word parameters and then its slot-resident binders, is
 within the slots that Core charges its activation. -/
 theorem callee_frame_le' {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
-    φ.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + body.slotNeed) ≤
-      φ.frame (frameWords (calleeWords body)) :=
-  φ.mono (by
+    frameModel.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + body.slotNeed) ≤
+      frameModel.frame (frameWords (calleeWords body)) :=
+  frameModel.mono (by
     have := body.slotNeed_le_slotWords; have := wordParams_le body
     have := ctxSlotW_le_paramSlotW ps
     simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
 /-- A reference call's word parameters take at most the slots that Core charges its parameters. -/
-theorem slotsIn_rlocs_le {Γ : List Ty} (wp : Nat → Bool) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat),
+theorem slotsIn_rlocs_le {varTypes : List Ty} (wp : Nat → Bool) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o j : Nat),
       slotsIn (slotW wp (as.locs cs o) j) ≤ paramSlotW ps
   | _, _, .nil, _, _, _ => by simp [RArgs.locs, slotW, slotsIn]
   | _, _, .own (t := t) _ as, cs, o, j => by
@@ -342,17 +342,17 @@ theorem slotsIn_rlocs_le {Γ : List Ty} (wp : Nat → Bool) :
     · have : (refLocC (cs.headD false) o).nw = 0 := by unfold refLocC; split <;> rfl
       omega
 
-theorem rlocs_le {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
-    (args : RArgs Γ ps os) : slotsIn (rlocs body args) ≤ paramSlotW ps :=
+theorem rlocs_le {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) : slotsIn (rlocs body args) ≤ paramSlotW ps :=
   slotsIn_rlocs_le _ args _ 0 0
 
 /-- A reference call's callee frame, `FR` scratch slots, its word parameters and then its
 slot-resident binders, is within the slots that Core charges its activation. -/
-theorem callee_frame_le_r {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
-    (args : RArgs Γ ps os) :
-    φ.frame (FR + slotsIn (rlocs body args) + body.slotNeed) ≤
-      φ.frame (frameWords (calleeWords body)) :=
-  φ.mono (by
+theorem callee_frame_le_r {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) :
+    frameModel.frame (FR + slotsIn (rlocs body args) + body.slotNeed) ≤
+      frameModel.frame (frameWords (calleeWords body)) :=
+  frameModel.mono (by
     have := body.slotNeed_le_slotWords; have := rlocs_le body args
     simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
@@ -360,17 +360,17 @@ theorem callee_frame_le_r {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair
 within the slots that Core charges, which include its result's slots. -/
 theorem callee_frame_le_word {ps : List Ty} {t : Ty} (body : Exp [] ps t) {k : Nat}
     (hw : body.Conf (.word k) = true) :
-    φ.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max t.slotN body.slotNeed) ≤
-      φ.frame (frameWords (calleeWords body)) :=
-  φ.mono (by
+    frameModel.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max t.slotN body.slotNeed) ≤
+      frameModel.frame (frameWords (calleeWords body)) :=
+  frameModel.mono (by
     have := body.slotNeed_le_slotWords; have := wordParams_le body
     have := slotN_le_slotW (body.slotTy_of_word hw); have := ctxSlotW_le_paramSlotW ps
     simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
 /-- The loop code of a large constructor makes no call. -/
-theorem mkCode?_callBytes {Γ ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args Γ ps}
-    {ρ : List Loc} {d W : Nat} {code : Stmt} (h : mkCode? c args ρ d W = some code) :
-    Stmt.callBytes φ code = 0 := by
+theorem mkCode?_callBytes {varTypes ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args varTypes ps}
+    {locs : List Loc} {d W : Nat} {code : Stmt} (h : mkCode? c args locs d W = some code) :
+    Stmt.callBytes frameModel code = 0 := by
   unfold mkCode? at h
   split at h
   · rename_i hfc
@@ -390,35 +390,35 @@ theorem mkCode?_callBytes {Γ ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Arg
 /-- The Flat call measure of lowered code is within Core's stack measure. Every lowered call
 declares the scratch frame `FR` and its body's slot-resident binders, which `Exp.stackBytes`
 charges at least. -/
-theorem lowerM_callBytes {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ (tm : Tl) (ρ : List Loc) (n d : Nat), Stmt.callBytes φ (lowerM e tm ⟨ρ, n, d⟩) ≤ e.stackBytes φ := by
-  induction e <;> intro tm ρ n d
+theorem lowerM_callBytes {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+    ∀ (tm : Tl) (locs : List Loc) (n d : Nat), Stmt.callBytes frameModel (lowerM e tm ⟨locs, n, d⟩) ≤ e.stackBytes frameModel := by
+  induction e <;> intro tm locs n d
   case call => exact nomatch ‹FMem _ []›
   case callRef => exact nomatch ‹FMem _ []›
   case callB ps r _ body _ ih =>
-    have := callee_frame_le' φ body
+    have := callee_frame_le' frameModel body
     have := ih .none (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps)
     have := ih (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0)))
       (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps)
     simp only [lowerM, Exp.stackBytes]; split
     · rename_i hw
-      have := callee_frame_le_word φ body hw
+      have := callee_frame_le_word frameModel body hw
       cases tm <;> simp [Stmt.callBytes] <;> omega
     · cases tm <;> simp [Stmt.callBytes] <;> omega
   case let_ s _ e₁ e₂ ih₁ ih₂ =>
-    have h1 := ih₁ .none ρ (n + s.size) n
-    have h1' := ih₁ (.word (FR + slotsIn ρ)) ρ (n + s.size) n
+    have h1 := ih₁ .none locs (n + s.size) n
+    have h1' := ih₁ (.word (FR + slotsIn locs)) locs (n + s.size) n
     simp only [lowerM, Exp.stackBytes]
     split
-    · have h2 := ih₂ tm.up (.slot n (FR + slotsIn ρ) s.slotN :: ρ) (n + s.size) d
+    · have h2 := ih₂ tm.up (.slot n (FR + slotsIn locs) s.slotN :: locs) (n + s.size) d
       split <;> simp only [Stmt.callBytes, ldSlots_cb] <;> omega
-    · have := ih₂ tm.up (.own n :: ρ) (n + s.size) d
+    · have := ih₂ tm.up (.own n :: locs) (n + s.size) d
       simp only [Stmt.callBytes]; omega
   case callRefB ps os r u _ _ body args k ihb ihk =>
-    have := callee_frame_le_r φ body args
+    have := callee_frame_le_r frameModel body args
     have := ihb (callTl r args) (rlocs body args)
       (args.frame (callConv body args) + r.size) (args.frame (callConv body args))
-    have := ihk tm.up (.own (n + args.frame (callConv body args)) :: ρ)
+    have := ihk tm.up (.own (n + args.frame (callConv body args)) :: locs)
       (n + args.frame (callConv body args) + r.size) d
     simp [lowerM, Stmt.callBytes, Exp.stackBytes]
     omega
@@ -426,7 +426,7 @@ theorem lowerM_callBytes {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     simp only [lowerM]
     split
     · rename_i hfc
-      rw [mkCode?_callBytes φ hfc]; omega
+      rw [mkCode?_callBytes frameModel hfc]; omega
     · (repeat' split) <;> simp [Stmt.callBytes]
   all_goals (try simp [lowerM, memArm, slotArm, restArm, Stmt.callBytes, Exp.stackBytes])
   all_goals first | grind | (repeat' split) <;> simp [Stmt.callBytes] <;> grind
@@ -434,10 +434,10 @@ theorem lowerM_callBytes {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
 /-- The Flat call measure of a lowered program is within the larger of `init`'s and
 `step`'s Core stack measures. -/
 theorem lowerProg_callBytes (p : Program) :
-    Stmt.callBytes φ (lowerProg p).main ≤ max (p.init.stackBytes φ) (p.step.stackBytes φ) := by
-  have := lowerM_callBytes φ p.init .none [] p.State.size 0
-  have := lowerM_callBytes φ p.step (.whole 0) [.own 0] p.State.size 0
-  have := lowerM_callBytes φ p.step .none [.own 0] (p.State.size + p.State.size) p.State.size
+    Stmt.callBytes frameModel (lowerProg p).main ≤ max (p.init.stackBytes frameModel) (p.step.stackBytes frameModel) := by
+  have := lowerM_callBytes frameModel p.init .none [] p.State.size 0
+  have := lowerM_callBytes frameModel p.step (.whole 0) [.own 0] p.State.size 0
+  have := lowerM_callBytes frameModel p.step .none [.own 0] (p.State.size + p.State.size) p.State.size
   simp only [lowerProg, stepCode, Stmt.callBytes]
   split <;> simp [Stmt.callBytes] <;> omega
 
@@ -445,29 +445,29 @@ end Millipede.Flat
 
 namespace Millipede.Lin
 
-/-- The stack bound of the pipeline, for every frame model `φ`: the static Lin stack bound of a
+/-- The stack bound of the pipeline, for every frame model `frameModel`: the static Lin stack bound of a
 lowered and linearized program is within the source bound `Program.stackBytes`. The main
 activation and every call have the scratch frame `Flat.FR` and their slot-resident binders'
 slots, which Core charges at least. -/
-theorem linearize_stackBytes_le (φ : FrameModel) (p : Program) (M : Nat) :
-    (linearize (Flat.lowerProg p) M).stackBytes φ ≤ p.stackBytes φ := by
+theorem linearize_stackBytes_le (frameModel : FrameModel) (p : Program) (M : Nat) :
+    (linearize (Flat.lowerProg p) M).stackBytes frameModel ≤ p.stackBytes frameModel := by
   rw [linearize_stackBytes]
-  have h₁ := Flat.lowerProg_callBytes φ p
-  have h₂ : φ.frame (Flat.lowerProg p).frame ≤
-      φ.frame (frameWords (max p.init.slotWords p.step.slotWords)) := by
+  have h₁ := Flat.lowerProg_callBytes frameModel p
+  have h₂ : frameModel.frame (Flat.lowerProg p).frame ≤
+      frameModel.frame (frameWords (max p.init.slotWords p.step.slotWords)) := by
     have := p.init.slotNeed_le_slotWords; have := p.step.slotNeed_le_slotWords
-    exact φ.mono (by simp only [Flat.lowerProg, frameWords, Flat.FR, scratchWords]; omega)
+    exact frameModel.mono (by simp only [Flat.lowerProg, frameWords, Flat.FR, scratchWords]; omega)
   simp only [Program.stackBytes]
   exact Nat.add_le_add h₂ h₁
 
 /-- The pipeline up to Lin, which `compile` selects and links, has its stack bound within
-`p.stackBytes φ`. -/
-theorem lower_linearize_stackBytes_le (φ : FrameModel) {p : Program} {fp : Flat.Prog}
+`p.stackBytes frameModel`. -/
+theorem lower_linearize_stackBytes_le (frameModel : FrameModel) {p : Program} {fp : Flat.Prog}
     (hl : Flat.lower p = .ok fp) (M : Nat) :
-    (linearize fp M).stackBytes φ ≤ p.stackBytes φ := by
+    (linearize fp M).stackBytes frameModel ≤ p.stackBytes frameModel := by
   unfold Flat.lower at hl
   split at hl
-  · cases hl; exact linearize_stackBytes_le φ p _
+  · cases hl; exact linearize_stackBytes_le frameModel p _
   · cases hl
 
 end Millipede.Lin
@@ -559,20 +559,20 @@ theorem writeB_within' {m : Nat} (hm : FR ≤ m) (y d : Nat) (bs : List UInt8) (
 
 /-- The frame slots of a context's slot-resident variables are below `m`: each starts below `m`
 and ends at most at `m`. -/
-def SlotsBelow (ρ : List Loc) (m : Nat) : Prop :=
-  ∀ i k, (ρ.getD i default).base? = some k → k < m ∧ k + (ρ.getD i default).nw ≤ m
+def SlotsBelow (locs : List Loc) (m : Nat) : Prop :=
+  ∀ i k, (locs.getD i default).base? = some k → k < m ∧ k + (locs.getD i default).nw ≤ m
 
-theorem SlotsBelow.cons {ρ : List Loc} {m : Nat} {l : Loc} (h : SlotsBelow ρ m)
-    (hl : ∀ k, l.base? = some k → k < m ∧ k + l.nw ≤ m) : SlotsBelow (l :: ρ) m
+theorem SlotsBelow.cons {locs : List Loc} {m : Nat} {l : Loc} (h : SlotsBelow locs m)
+    (hl : ∀ k, l.base? = some k → k < m ∧ k + l.nw ≤ m) : SlotsBelow (l :: locs) m
   | 0, k, hk => hl k (by simpa using hk)
   | i + 1, k, hk => by simpa using h i k (by simpa using hk)
 
-theorem SlotsBelow.of_none {ρ : List Loc} {m : Nat} (h : ∀ i, (ρ.getD i default).base? = none) :
-    SlotsBelow ρ m := fun i k hk => by rw [h i] at hk; cases hk
+theorem SlotsBelow.of_none {locs : List Loc} {m : Nat} (h : ∀ i, (locs.getD i default).base? = none) :
+    SlotsBelow locs m := fun i k hk => by rw [h i] at hk; cases hk
 
 /-- A slot-resident variable's slots are all below `m`. -/
-theorem SlotsBelow.slots {ρ : List Loc} {m : Nat} (h : SlotsBelow ρ m) {i k n o : Nat}
-    (hk : ρ.getD i default = .slot o k n) : ∀ j, j < n → k + j < m := fun j hj => by
+theorem SlotsBelow.slots {locs : List Loc} {m : Nat} (h : SlotsBelow locs m) {i k n o : Nat}
+    (hk : locs.getD i default = .slot o k n) : ∀ j, j < n → k + j < m := fun j hj => by
   have := h i k (by rw [hk]; rfl); rw [hk] at this; simp only [Loc.nw_slot] at this; omega
 
 theorem varAddr_within {l : Loc} {m x : Nat} (hl : ∀ k, l.base? = some k → k < m) (hm : FR ≤ m)
@@ -652,8 +652,8 @@ include hm
 theorem regs_lt : BP < m ∧ RA < m ∧ RB < m ∧ RT < m ∧ RX < m ∧ RY < m ∧ RP < m := by
   simp only [FR, BP, RA, RB, RT, RX, RY, RP] at *; omega
 
-theorem atomTo_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} (hρ : SlotsBelow ρ m)
-    (d : Nat) : withinB (atomTo a ρ d) m = true := by
+theorem atomTo_within {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc} (hρ : SlotsBelow locs m)
+    (d : Nat) : withinB (atomTo a locs d) m = true := by
   have hr := regs_lt hm
   have hc := fun x y so d len (hx : x < FR) (hy : y < FR) =>
     withinB_mono (copyB_within x so y d len hx hy) hm
@@ -669,8 +669,8 @@ theorem atomTo_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} (h
       exact copyB_within_m hm _ _ _ _ _ (hρ x.idx k (by rw [heq]; rfl)).1 (by decide)
   | lit v => exact withinB_mono (writeB_within _ _ _ (by decide)) hm
 
-theorem atomWord_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} (hρ : SlotsBelow ρ m)
-    (x : Nat) (hx : x < m) : withinB (atomWord a ρ x) m = true := by
+theorem atomWord_within {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc} (hρ : SlotsBelow locs m)
+    (x : Nat) (hx : x < m) : withinB (atomWord a locs x) m = true := by
   have hr := regs_lt hm
   cases a with
   | var y =>
@@ -682,9 +682,9 @@ theorem atomWord_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} 
       exact (hρ y.idx k (by rw [heq]; rfl)).1
   | lit v => simp [atomWord, withinB, opsBelowB, hx]
 
-theorem atomSlots_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
-    (hρ : SlotsBelow ρ m) (x cnt : Nat) (hx : ∀ j, j < cnt → x + j < m) :
-    withinB (atomSlots a ρ x cnt) m = true := by
+theorem atomSlots_within {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc}
+    (hρ : SlotsBelow locs m) (x cnt : Nat) (hx : ∀ j, j < cnt → x + j < m) :
+    withinB (atomSlots a locs x cnt) m = true := by
   have hr := regs_lt hm
   cases a with
   | var y =>
@@ -707,9 +707,9 @@ theorem atomSlots_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
         ldSlots_within _ RP _ hr.2.2.2.2.2.2 cnt x hx⟩
   | lit v => exact immSlots_within _ x fun j hj => hx j (by rw [chunks_length] at hj; exact hj)
 
-theorem atomSlotsS_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
-    (hρ : SlotsBelow ρ m) (x cnt : Nat) (hx : ∀ j, j < cnt → x + j < m) (hc : REXT + cnt ≤ FR) :
-    withinB (atomSlotsS a ρ x cnt) m = true := by
+theorem atomSlotsS_within {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc}
+    (hρ : SlotsBelow locs m) (x cnt : Nat) (hx : ∀ j, j < cnt → x + j < m) (hc : REXT + cnt ≤ FR) :
+    withinB (atomSlotsS a locs x cnt) m = true := by
   unfold atomSlotsS; split
   · split
     · exact atomSlots_within hm a hρ x cnt hx
@@ -718,15 +718,15 @@ theorem atomSlotsS_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc
         movSlots_within _ _ _ hx fun j hj => by omega⟩
   · exact atomSlots_within hm a hρ x cnt hx
 
-theorem elemAddr_within {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} (hρ : SlotsBelow ρ m)
-    (size : Nat) : withinB (elemAddr i ρ size) m = true := by
+theorem elemAddr_within {varTypes : List Ty} (i : Atom varTypes .usize) {locs : List Loc} (hρ : SlotsBelow locs m)
+    (size : Nat) : withinB (elemAddr i locs size) m = true := by
   have hr := regs_lt hm
   simp [elemAddr, withinB, opsBelowB, atomWord_within hm i hρ, hr]
 
-theorem placeAddr_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
-    (hρ : SlotsBelow ρ m) : withinB (placeAddr p ρ) m = true := by
+theorem placeAddr_within {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {locs : List Loc}
+    (hρ : SlotsBelow locs m) : withinB (placeAddr p locs) m = true := by
   have hr := regs_lt hm
-  have hv := fun i => varAddr_within (l := ρ.getD i default) (x := RA) (fun k hk => (hρ i k hk).1) hm
+  have hv := fun i => varAddr_within (l := locs.getD i default) (x := RA) (fun k hk => (hρ i k hk).1) hm
     (by decide)
   induction p with
   | field p l ih =>
@@ -734,8 +734,8 @@ theorem placeAddr_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc
   | _ => simp_all [placeAddr, pairAddrCode, withinB, opsBelowB, elemAddr_within hm _ hρ,
     atomWord_within hm _ hρ]
 
-theorem placeAddrD_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
-    (hρ : SlotsBelow ρ m) : withinB (placeAddrD p ρ).1 m = true := by
+theorem placeAddrD_within {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {locs : List Loc}
+    (hρ : SlotsBelow locs m) : withinB (placeAddrD p locs).1 m = true := by
   induction p with
   | field p l ih =>
     simp only [placeAddrD]; split
@@ -744,35 +744,35 @@ theorem placeAddrD_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Lo
   | index p i ih | slot p i ih => simp [placeAddrD, withinB, ih, elemAddr_within hm _ hρ]
   | _ => exact placeAddr_within hm _ hρ
 
-theorem refStore_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} (_hρ : SlotsBelow ρ m)
-    (n : Nat) : withinB (refStore p ρ n) m = true := by
+theorem refStore_within {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {locs : List Loc} (_hρ : SlotsBelow locs m)
+    (n : Nat) : withinB (refStore p locs n) m = true := by
   have hr := regs_lt hm
   cases p <;> simp [refStore, pairStore, withinB, opsBelowB, hr]
 
-theorem borrowSet_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} (hρ : SlotsBelow ρ m)
-    (n : Nat) : withinB (borrowSet p ρ n) m = true := by
+theorem borrowSet_within {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {locs : List Loc} (hρ : SlotsBelow locs m)
+    (n : Nat) : withinB (borrowSet p locs n) m = true := by
   unfold borrowSet; split
   · rfl
   · simp [withinB, placeAddr_within hm _ hρ, refStore_within hm _ hρ]
 
-theorem placeRead_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
-    (hρ : SlotsBelow ρ m) (d : Nat) : withinB (placeRead p ρ d) m = true := by
+theorem placeRead_within {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {locs : List Loc}
+    (hρ : SlotsBelow locs m) (d : Nat) : withinB (placeRead p locs d) m = true := by
   have hr := regs_lt hm
   have hc := fun x y so d len (hx : x < FR) (hy : y < FR) =>
     withinB_mono (copyB_within x so y d len hx hy) hm
   cases p <;> simp [placeRead, withinB, opsBelowB, placeAddr_within hm _ hρ, hc, hr, regs_lt_FR,
     atomWord_within hm _ hρ RX hr.2.2.2.2.1, placeAddrD_within hm _ hρ]
 
-theorem placeWrite_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
-    (hρ : SlotsBelow ρ m) (d : Nat) : withinB (placeWrite p ρ d) m = true := by
+theorem placeWrite_within {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {locs : List Loc}
+    (hρ : SlotsBelow locs m) (d : Nat) : withinB (placeWrite p locs d) m = true := by
   have hr := regs_lt hm
   have hc := fun x y so d len (hx : x < FR) (hy : y < FR) =>
     withinB_mono (copyB_within x so y d len hx hy) hm
   cases p <;> simp [placeWrite, withinB, opsBelowB, placeAddr_within hm _ hρ, hc, hr, regs_lt_FR,
     atomWord_within hm _ hρ RX hr.2.2.2.2.1, placeAddrD_within hm _ hρ]
 
-theorem assignW_within {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) {ρ : List Loc}
-    (hρ : SlotsBelow ρ m) (n : Nat) : withinB (assignW p a ρ n) m = true := by
+theorem assignW_within {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (a : Atom varTypes t) {locs : List Loc}
+    (hρ : SlotsBelow locs m) (n : Nat) : withinB (assignW p a locs n) m = true := by
   have hr := regs_lt hm
   unfold assignW
   split
@@ -784,8 +784,8 @@ theorem assignW_within {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) 
   · simp [withinB, placeAddrD_within hm _ hρ, withinB_mono (writeB_within RA _ _ (by decide)) hm]
   · simp [withinB, atomTo_within hm _ hρ, placeWrite_within hm _ hρ]
 
-theorem placeCheck_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
-    (hρ : SlotsBelow ρ m) : ∀ c, placeCheck p ρ = some c → withinB c m = true := by
+theorem placeCheck_within {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {locs : List Loc}
+    (hρ : SlotsBelow locs m) : ∀ c, placeCheck p locs = some c → withinB c m = true := by
   have hr := regs_lt hm
   induction p <;> intro c hc <;> simp only [placeCheck] at hc
   all_goals first
@@ -798,28 +798,28 @@ theorem placeCheck_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Lo
        · cases hc)
     | simp_all
 
-theorem guardCode_within {Γ : List Ty} (g : Guard Γ) {ρ : List Loc} (hρ : SlotsBelow ρ m)
-    (d : Nat) : withinB (guardCode g ρ d) m = true := by
+theorem guardCode_within {varTypes : List Ty} (g : Guard varTypes) {locs : List Loc} (hρ : SlotsBelow locs m)
+    (d : Nat) : withinB (guardCode g locs d) m = true := by
   have hr := regs_lt hm
   cases g with
   | valid p _ =>
-    cases h : placeCheck p ρ with
+    cases h : placeCheck p locs with
     | none => simp [guardCode, h, withinB, opsBelowB, hr]
     | some c => simp [guardCode, h, withinB, opsBelowB, hr, placeCheck_within hm p hρ c h]
 
-theorem primLoad_within {Γ : List Ty} {ps : List Ty} (args : Args Γ ps) {ρ : List Loc}
-    (hρ : SlotsBelow ρ m) : withinB (primLoad args ρ) m = true := by
+theorem primLoad_within {varTypes : List Ty} {ps : List Ty} (args : Args varTypes ps) {locs : List Loc}
+    (hρ : SlotsBelow locs m) : withinB (primLoad args locs) m = true := by
   have hr := regs_lt hm
   rcases args with _ | ⟨a, _ | ⟨b, _⟩⟩ <;>
     simp [primLoad, withinB, atomWord_within hm _ hρ, hr]
 
-theorem scrutPre_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} (hρ : SlotsBelow ρ m)
-    (n : Nat) : withinB (scrutPre a ρ n) m = true := by
+theorem scrutPre_within {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : List Loc} (hρ : SlotsBelow locs m)
+    (n : Nat) : withinB (scrutPre a locs n) m = true := by
   cases a <;> simp only [scrutPre] <;> try split
   all_goals simp [withinB, atomTo_within hm _ hρ, withinB_mono (writeB_within BP _ _ (by decide)) hm]
 
-theorem argsTo_within {Γ : List Ty} {ps : List Ty} (args : Args Γ ps) (oss : List (List Nat))
-    {ρ : List Loc} (hρ : SlotsBelow ρ m) (d : Nat) : withinB (argsTo args oss ρ d) m = true := by
+theorem argsTo_within {varTypes : List Ty} {ps : List Ty} (args : Args varTypes ps) (oss : List (List Nat))
+    {locs : List Loc} (hρ : SlotsBelow locs m) (d : Nat) : withinB (argsTo args oss locs d) m = true := by
   induction args generalizing oss with
   | nil => rfl
   | cons a _ ih =>
@@ -827,14 +827,14 @@ theorem argsTo_within {Γ : List Ty} {ps : List Ty} (args : Args Γ ps) (oss : L
     | nil => simp [argsTo, ih]
     | cons os oss =>
       have : ∀ os : List Nat,
-          withinB (os.foldr (fun o c => .seq (atomTo a ρ (d + o)) c) .skip) m = true := by
+          withinB (os.foldr (fun o c => .seq (atomTo a locs (d + o)) c) .skip) m = true := by
         intro os; induction os <;> simp_all [withinB, atomTo_within hm _ hρ]
       simp [argsTo, withinB, this, ih]
 
-theorem argsPass_within {Γ : List Ty} {ps : List Ty} (wp : Nat → Bool) (args : Args Γ ps)
-    {ρ : List Loc} (hρ : SlotsBelow ρ m) (d j : Nat)
+theorem argsPass_within {varTypes : List Ty} {ps : List Ty} (wp : Nat → Bool) (args : Args varTypes ps)
+    {locs : List Loc} (hρ : SlotsBelow locs m) (d j : Nat)
     (hwp : ∀ i, wp (j + i) = true → REXT + j + i < FR) :
-    withinB (argsPass wp args ρ d j) m = true := by
+    withinB (argsPass wp args locs d j) m = true := by
   induction args generalizing d j with
   | nil => rfl
   | cons a as ih =>
@@ -845,21 +845,21 @@ theorem argsPass_within {Γ : List Ty} {ps : List Ty} (wp : Nat → Bool) (args 
     · exact atomWord_within hm _ hρ _ (by have := hwp 0 (by simpa using ‹wp j = true›); omega)
     · exact atomTo_within hm _ hρ _
 
-theorem refArg_within {Γ : List Ty} {t : Ty} (c : Bool) (p : Place Γ t) {ρ : List Loc}
-    (hρ : SlotsBelow ρ m) (d : Nat) : withinB (refArg c p ρ d) m = true := by
+theorem refArg_within {varTypes : List Ty} {t : Ty} (c : Bool) (p : Place varTypes t) {locs : List Loc}
+    (hρ : SlotsBelow locs m) (d : Nat) : withinB (refArg c p locs d) m = true := by
   have hr := regs_lt hm
   simp only [refArg]; split <;>
     simp [pairStore, withinB, opsBelowB, hr, placeAddr_within hm _ hρ, refStore_within hm _ hρ]
 
-theorem rargsPass_within {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
-    (cs : List Bool) {ρ : List Loc} (hρ : SlotsBelow ρ m) (d : Nat)
-    (hwp : ∀ i, wp i = true → REXT + i < FR) : withinB (rargsPass wp args cs ρ d) m = true := by
-  have hc : ∀ {ps os : List Ty} (args : RArgs Γ ps os) cs d j,
-      withinB (rargsCopy wp args cs ρ d j) m = true := by
+theorem rargsPass_within {varTypes : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs varTypes ps os)
+    (cs : List Bool) {locs : List Loc} (hρ : SlotsBelow locs m) (d : Nat)
+    (hwp : ∀ i, wp i = true → REXT + i < FR) : withinB (rargsPass wp args cs locs d) m = true := by
+  have hc : ∀ {ps os : List Ty} (args : RArgs varTypes ps os) cs d j,
+      withinB (rargsCopy wp args cs locs d j) m = true := by
     intro ps os args; induction args <;> intro cs d j <;> simp only [rargsCopy, withinB] <;>
       (try split) <;> simp_all [withinB, atomTo_within hm _ hρ, refArg_within hm _ _ hρ]
-  have hw : ∀ {ps os : List Ty} (args : RArgs Γ ps os) j,
-      withinB (rargsWords wp args ρ j) m = true := by
+  have hw : ∀ {ps os : List Ty} (args : RArgs varTypes ps os) j,
+      withinB (rargsWords wp args locs j) m = true := by
     intro ps os args; induction args <;> intro j <;> simp only [rargsWords, withinB] <;>
       (try split) <;> simp_all [withinB, refWord, placeAddr_within hm _ hρ]
     all_goals first
@@ -871,9 +871,9 @@ end
 
 /-- The extern argument code stays in the frame, and the argument operands are slots below `FR`,
 when the argument slots `x … x + wordCount - 1` are. -/
-theorem extArgs_within {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) {ρ : List Loc}
-    {m : Nat} (hm : FR ≤ m) (hρ : SlotsBelow ρ m) (x : Nat) (h : x + args.wordCount ≤ FR) :
-    withinB (extArgs args ρ x).code m = true ∧ ∀ a ∈ (extArgs args ρ x).record, extArgBelow FR a = true := by
+theorem extArgs_within {varTypes : List Ty} {ps : List ExtParam} (args : EArgs varTypes ps) {locs : List Loc}
+    {m : Nat} (hm : FR ≤ m) (hρ : SlotsBelow locs m) (x : Nat) (h : x + args.wordCount ≤ FR) :
+    withinB (extArgs args locs x).code m = true ∧ ∀ a ∈ (extArgs args locs x).record, extArgBelow FR a = true := by
   have hr := regs_lt hm
   induction args generalizing x
   case bufIn b _ ih =>
@@ -938,12 +938,12 @@ theorem withinB_seq (a b : Stmt) (n : Nat) : withinB (.seq a b) n = (withinB a n
   rfl
 
 /-- An extern call with the arguments that `extArgs` builds stays in the frame. -/
-theorem ext_within {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) {ρ : List Loc}
-    {m : Nat} (hm : FR ≤ m) (hρ : SlotsBelow ρ m)
+theorem ext_within {varTypes : List Ty} {ps : List ExtParam} (args : EArgs varTypes ps) {locs : List Loc}
+    {m : Nat} (hm : FR ≤ m) (hρ : SlotsBelow locs m)
     (sym : String) (nr : Bool) (cs : Option Nat) (h : REXT + args.wordCount ≤ FR) (x : Nat)
     (hx : x < m) :
-    withinB (extArgs args ρ REXT).code m = true ∧
-    withinB (.ext sym nr x (extArgs args ρ REXT).record cs) m = true := by
+    withinB (extArgs args locs REXT).code m = true ∧
+    withinB (.ext sym nr x (extArgs args locs REXT).record cs) m = true := by
   obtain ⟨h1, h2⟩ := extArgs_within args hm hρ REXT h
   refine ⟨h1, ?_⟩
   simp only [withinB, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq]
@@ -951,7 +951,7 @@ theorem ext_within {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) {ρ 
   have := h2 a ha
   cases a <;> simp_all [extArgBelow] <;> exact opsBelowB_mono this hm
 
-@[simp] theorem slotsIn_locs {Γ : List Ty} {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool)
+@[simp] theorem slotsIn_locs {varTypes : List Ty} {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool)
     (o : Nat) : slotsIn (as.locs cs o) = 0 := by
   induction as generalizing o cs <;> simp_all [RArgs.locs, slotsIn, refLocC] <;> split <;> rfl
 
@@ -968,32 +968,32 @@ def Tl.wk (t : Ty) : Tl → Nat
 
 /-- The frame bound of a term: its code stays within `m` frame slots when its context's slots and
 `Exp.slotNeed` more are within `m`, and so is its word destination. -/
-abbrev WithinAll {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
-  ∀ (tm : Tl) (ρ : List Loc) (n d m : Nat), FR + slotsIn ρ + e.slotNeed ≤ m → SlotsBelow ρ m →
-    tm.wk t ≤ m → withinB (lowerM e tm ⟨ρ, n, d⟩) m = true
+abbrev WithinAll {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Prop :=
+  ∀ (tm : Tl) (locs : List Loc) (n d m : Nat), FR + slotsIn locs + e.slotNeed ≤ m → SlotsBelow locs m →
+    tm.wk t ≤ m → withinB (lowerM e tm ⟨locs, n, d⟩) m = true
 
 /-- The frame bound for a term under more binders in memory. -/
-theorem within_push {Γ : List Ty} {t s : Ty} {e : Exp [] (s :: Γ) t} (ih : WithinAll e)
-    {ρ : List Loc} {m : Nat} (hm : FR + slotsIn ρ + e.slotNeed ≤ m) (hρ : SlotsBelow ρ m) :
-    ∀ (l : Loc), l.base? = none → ∀ tm n d, tm.wk t ≤ m → withinB (lowerM e tm ⟨l :: ρ, n, d⟩) m = true :=
+theorem within_push {varTypes : List Ty} {t s : Ty} {e : Exp [] (s :: varTypes) t} (ih : WithinAll e)
+    {locs : List Loc} {m : Nat} (hm : FR + slotsIn locs + e.slotNeed ≤ m) (hρ : SlotsBelow locs m) :
+    ∀ (l : Loc), l.base? = none → ∀ tm n d, tm.wk t ≤ m → withinB (lowerM e tm ⟨l :: locs, n, d⟩) m = true :=
   fun l hl tm n d hw => ih tm _ n d m (by
     have : l.nw = 0 := by cases l <;> simp_all
     simp [this]; omega) (hρ.cons fun k hk => by rw [hl] at hk; cases hk) hw
 
 /-- A slot-resident binder's type has at least one slot. -/
-theorem _root_.Millipede.Exp.slotBind_pos {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t}
+theorem _root_.Millipede.Exp.slotBind_pos {varTypes : List Ty} {s t : Ty} {e : Exp [] (s :: varTypes) t}
     (h : e.slotBind = true) : 1 ≤ s.slotN :=
   Ty.slotN_pos (by simp only [Exp.slotBind, Bool.and_eq_true] at h; exact h.1.1)
 
 /-- An arm or continuation under a fresh binder at `n'`, which is slot-resident in the slots from
-`FR + slotsIn ρ` after the code `P` that gives it its value, or in memory after `X`. -/
-theorem slotArm_within {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t} (ih : WithinAll e)
-    {ρ : List Loc} {m : Nat}
-    (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + s.slotN else e.slotNeed) ≤ m)
-    (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) (P X : Stmt) (n' n'' d : Nat)
-    (hP : FR + slotsIn ρ + s.slotN ≤ m → withinB P m = true) (hX : withinB X m = true) :
-    withinB (if e.slotBind then .seq P (lowerM e tm ⟨.slot n' (FR + slotsIn ρ) s.slotN :: ρ, n'', d⟩)
-      else .seq X (lowerM e tm ⟨.own n' :: ρ, n'', d⟩)) m = true := by
+`FR + slotsIn locs` after the code `P` that gives it its value, or in memory after `X`. -/
+theorem slotArm_within {varTypes : List Ty} {s t : Ty} {e : Exp [] (s :: varTypes) t} (ih : WithinAll e)
+    {locs : List Loc} {m : Nat}
+    (hm : FR + slotsIn locs + (if e.slotBind then e.slotNeed + s.slotN else e.slotNeed) ≤ m)
+    (hρ : SlotsBelow locs m) (tm : Tl) (hw : tm.wk t ≤ m) (P X : Stmt) (n' n'' d : Nat)
+    (hP : FR + slotsIn locs + s.slotN ≤ m → withinB P m = true) (hX : withinB X m = true) :
+    withinB (if e.slotBind then .seq P (lowerM e tm ⟨.slot n' (FR + slotsIn locs) s.slotN :: locs, n'', d⟩)
+      else .seq X (lowerM e tm ⟨.own n' :: locs, n'', d⟩)) m = true := by
   split
   · rename_i hb; simp only [hb, ↓reduceIte] at hm
     have := Exp.slotBind_pos hb
@@ -1006,10 +1006,10 @@ theorem slotArm_within {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t} (ih : 
 /-! ### The frame bound, construct by construct -/
 
 section
-variable {Γ : List Ty} {ρ : List Loc} {n d m : Nat}
+variable {varTypes : List Ty} {locs : List Loc} {n d m : Nat}
 
-theorem within_atom {t : Ty} (a : Atom Γ t) : WithinAll (.atom a) := by
-  intro tm ρ n d m hm hρ hw
+theorem within_atom {t : Ty} (a : Atom varTypes t) : WithinAll (.atom a) := by
+  intro tm locs n d m hm hρ hw
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
   simp only [lowerM]; split
   · simp [withinB]
@@ -1017,9 +1017,9 @@ theorem within_atom {t : Ty} (a : Atom Γ t) : WithinAll (.atom a) := by
     simp [withinB]; exact atomSlots_within hm' _ hρ _ _ fun j hj => by omega
   · simp [withinB, atomTo_within hm' _ hρ]
 
-theorem within_ext {sig : ExtSig} (args : EArgs Γ sig.params)
+theorem within_ext {sig : ExtSig} (args : EArgs varTypes sig.params)
     (h : (Exp.ext sig args).memOk = true) : WithinAll (.ext sig args) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq, Exp.slotNeed] at h hm
   have hm' : FR ≤ m := by omega
   have hx := fun x (hx : x < m) => Flat.ext_within args hm' hρ sig.sym sig.noreturn sig.flatC
@@ -1032,10 +1032,10 @@ theorem within_ext {sig : ExtSig} (args : EArgs Γ sig.params)
       (hx RX (regs_lt hm').2.2.2.2.1).2]
     simp [withinB, opsBelowB, regs_lt hm']
 
-theorem within_extMut {sig : ExtSig} {u : Ty} (args : EArgs Γ sig.params) (k : Exp [] (.u64 :: Γ) u)
+theorem within_extMut {sig : ExtSig} {u : Ty} (args : EArgs varTypes sig.params) (k : Exp [] (.u64 :: varTypes) u)
     (h : (Exp.extMut sig args k).memOk = true) (ih : WithinAll k) :
     WithinAll (.extMut sig args k) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq, Exp.slotNeed] at h hm
   have hm' : FR ≤ m := by split at hm <;> omega
   have hx := fun x (hx : x < m) => Flat.ext_within args hm' hρ sig.sym sig.noreturn sig.flatC
@@ -1047,13 +1047,13 @@ theorem within_extMut {sig : ExtSig} {u : Ty} (args : EArgs Γ sig.params) (k : 
         (hρ.cons fun k hk => by simp at hk ⊢; omega) (by simpa using hw)]; rfl
   · rename_i hb; simp only [hb, Bool.false_eq_true, ↓reduceIte] at hm
     rw [withinB_seq, withinB_seq, withinB_seq, withinB_seq, (hx RX (regs_lt hm').2.2.2.2.1).1,
-      (hx RX (regs_lt hm').2.2.2.2.1).2, ih tm.up (.own n :: ρ) _ d m (by simp; omega)
+      (hx RX (regs_lt hm').2.2.2.2.1).2, ih tm.up (.own n :: locs) _ d m (by simp; omega)
         (hρ.cons fun k hk => by simp at hk) (by simpa using hw)]
     simp [withinB, opsBelowB, regs_lt hm']
 
-theorem within_prim {ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args Γ ps) :
+theorem within_prim {ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args varTypes ps) :
     WithinAll (.prim p args) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
   have hb := opsBelowB_of (primCode_below p (as := [.slot RX, .slot RY]) (n := m)
     (fun x hx => by simp at hx; rcases hx with rfl | rfl <;> simp [regs_lt hm']))
@@ -1063,8 +1063,8 @@ theorem within_prim {ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args Γ ps) 
     simp [Tl.wk, Ty.wordTy_slotN p.wordTy] at hw; omega
   · simp [withinB, opsBelowB, hb, primLoad_within hm' _ hρ, regs_lt hm']
 
-theorem within_read {t : Ty} (p : Place Γ t) : WithinAll (.read p) := by
-  intro tm ρ n d m hm hρ hw
+theorem within_read {t : Ty} (p : Place varTypes t) : WithinAll (.read p) := by
+  intro tm locs n d m hm hρ hw
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
   simp only [lowerM]; split
   · rename_i K nw hsf
@@ -1087,9 +1087,9 @@ theorem within_read {t : Ty} (p : Place Γ t) : WithinAll (.read p) := by
       exact ldSlots_within _ RA _ (regs_lt hm').2.1 _ k fun j hj => by omega
     · simp [withinB, placeRead_within hm' _ hρ]
 
-theorem within_let {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp [] (s :: Γ) t) (ih₁ : WithinAll e₁)
+theorem within_let {s t : Ty} (e₁ : Exp [] varTypes s) (e₂ : Exp [] (s :: varTypes) t) (ih₁ : WithinAll e₁)
     (ih₂ : WithinAll e₂) : WithinAll (.let_ e₁ e₂) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by split at hm <;> omega
   simp only [lowerM]
@@ -1099,27 +1099,27 @@ theorem within_let {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp [] (s :: Γ) t) (
     have hpos := Exp.slotBind_pos hsb
     have hmx := Nat.le_max_left e₁.slotNeed (e₂.slotNeed + s.slotN)
     have hmy := Nat.le_max_right e₁.slotNeed (e₂.slotNeed + s.slotN)
-    have hρ' : SlotsBelow (.slot n (FR + slotsIn ρ) s.slotN :: ρ) m :=
+    have hρ' : SlotsBelow (.slot n (FR + slotsIn locs) s.slotN :: locs) m :=
       hρ.cons fun k hk => by simp at hk ⊢; omega
-    have hi : withinB (if e₁.Conf (.word (FR + slotsIn ρ)) then
-        lowerM e₁ (.word (FR + slotsIn ρ)) ⟨ρ, n + s.size, n⟩
-      else .seq (lowerM e₁ .none ⟨ρ, n + s.size, n⟩)
-        (ldSlots (scalarWidth s.size) (FR + slotsIn ρ) (.slot BP) n s.slotN)) m = true := by
+    have hi : withinB (if e₁.Conf (.word (FR + slotsIn locs)) then
+        lowerM e₁ (.word (FR + slotsIn locs)) ⟨locs, n + s.size, n⟩
+      else .seq (lowerM e₁ .none ⟨locs, n + s.size, n⟩)
+        (ldSlots (scalarWidth s.size) (FR + slotsIn locs) (.slot BP) n s.slotN)) m = true := by
       split
       · exact ih₁ _ _ _ _ _ (by omega) hρ (by simp only [Tl.wk]; omega)
-      · rw [withinB_seq, ih₁ .none ρ (n + s.size) n m (by omega) hρ (by simp),
+      · rw [withinB_seq, ih₁ .none locs (n + s.size) n m (by omega) hρ (by simp),
           ldSlots_within _ BP _ (regs_lt hm').1 _ _ fun j hj => by omega]; rfl
     rw [withinB_seq, withinB_seq, hi, ih₂ tm.up _ (n + s.size) d m (by simp; omega) hρ'
       (by simpa using hw)]; rfl
   · rename_i hsb
     simp only [hsb, Bool.false_eq_true, ↓reduceIte] at hm
-    simp [withinB, ih₁ .none ρ (n + s.size) n m (by omega) hρ (by simp),
-      ih₂ tm.up (.own n :: ρ) (n + s.size) d m (by simp; omega)
+    simp [withinB, ih₁ .none locs (n + s.size) n m (by omega) hρ (by simp),
+      ih₂ tm.up (.own n :: locs) (n + s.size) d m (by simp; omega)
         (hρ.cons fun k hk => by simp at hk) (by simpa using hw)]
 
-theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args Γ ps)
+theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args varTypes ps)
     (ih : WithinAll body) : WithinAll (.callB name body args) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
   have hwp : ∀ i, body.wordParam (0 + i) = true → REXT + 0 + i < FR := fun i hi => by
     simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true, decide_eq_true_eq] at hi
@@ -1172,8 +1172,8 @@ theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
 
 /-- A reference call's callee has its parameters' slots below `FR` plus its word parameters'
 slots. -/
-theorem SlotsBelow.rlocs {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
-    (args : RArgs Γ ps os) {m : Nat} (hm : FR + slotsIn (rlocs body args) ≤ m) :
+theorem SlotsBelow.rlocs {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) {m : Nat} (hm : FR + slotsIn (rlocs body args) ≤ m) :
     SlotsBelow (rlocs body args) m := fun i k hk => by
   have hm : FR + slotsIn (slotW (args.wp body) (args.locs (callConv body args) 0) 0) ≤ m := hm
   have hn := RArgs.locs_base? args (callConv body args) 0
@@ -1182,16 +1182,16 @@ theorem SlotsBelow.rlocs {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair 
   have h1' : ((Flat.rlocs body args).getD i default).nw = 1 := h1
   exact ⟨by omega, by omega⟩
 
-theorem RArgs.wp_lt {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
-    (args : RArgs Γ ps os) (i : Nat) (hi : args.wp body i = true) : REXT + i < FR := by
+theorem RArgs.wp_lt {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) (i : Nat) (hi : args.wp body i = true) : REXT + i < FR := by
   simp only [RArgs.wp, Exp.wordParam, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hi
   simp only [REXT, FR] at hi ⊢
   rcases hi with ⟨⟨⟨h1, -⟩, -⟩, -⟩ | ⟨⟨h1, -⟩, -⟩ <;> omega
 
 theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
-    (body : Exp [] ps (.tup (r :: os))) (args : RArgs Γ ps os) (k : Exp [] (r :: Γ) u)
+    (body : Exp [] ps (.tup (r :: os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
     (ihb : WithinAll body) (ihk : WithinAll k) : WithinAll (.callRefB name req body args k) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
   have hwp : ∀ i, args.wp body (0 + i) = true → REXT + 0 + i < FR := fun i hi => by
@@ -1210,7 +1210,7 @@ theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env p
     (FR + slotsIn (rlocs body args) + body.slotNeed) (by simp)
     (SlotsBelow.rlocs body args (by omega)) (by simp)
   have hA := rargsPass_within hm' _ args (callConv body args) hρ n fun i hi => RArgs.wp_lt body args i hi
-  have hk := ihk tm.up (.own (n + args.frame (callConv body args)) :: ρ)
+  have hk := ihk tm.up (.own (n + args.frame (callConv body args)) :: locs)
     (n + args.frame (callConv body args) + r.size) d m (by simp; omega)
     (hρ.cons fun k hk => by simp at hk) (by simpa using hw)
   simp only [lowerM, withinB, Bool.and_eq_true, decide_eq_true_eq]
@@ -1219,24 +1219,24 @@ theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env p
     | trivial | exact hA | exact hops | exact this | exact hk | omega
     | (simp [opsBelowB, regs_lt hm'] <;> omega)
 
-theorem within_ite {t : Ty} (c : Atom Γ .bool) (e₁ e₂ : Exp [] Γ t) (ih₁ : WithinAll e₁)
+theorem within_ite {t : Ty} (c : Atom varTypes .bool) (e₁ e₂ : Exp [] varTypes t) (ih₁ : WithinAll e₁)
     (ih₂ : WithinAll e₂) : WithinAll (.ite c e₁ e₂) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
   have := Nat.le_max_left e₁.slotNeed e₂.slotNeed; have := Nat.le_max_right e₁.slotNeed e₂.slotNeed
   simp [lowerM, withinB, opsBelowB, regs_lt hm', atomWord_within hm' _ hρ RT (regs_lt hm').2.2.2.1,
-    ih₁ tm ρ n d m (by omega) hρ hw, ih₂ tm ρ n d m (by omega) hρ hw]
+    ih₁ tm locs n d m (by omega) hρ hw, ih₂ tm locs n d m (by omega) hρ hw]
 
 /-- One arm of a `match` or `case` on a slot-resident scrutinee, which moves the slots from `src`
 into the binder's slots or to memory. At most `cnt` slots are moved, which keeps the bound
 syntactic. -/
-theorem matchArm_within {p t : Ty} {e : Exp [] (p :: Γ) t} (ih : WithinAll e) {src cnt : Nat}
+theorem matchArm_within {p t : Ty} {e : Exp [] (p :: varTypes) t} (ih : WithinAll e) {src cnt : Nat}
     (hk : src + cnt ≤ m) (hm' : FR ≤ m)
-    (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + p.slotN else e.slotNeed) ≤ m)
-    (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) (n' d : Nat) :
-    withinB (slotArm e.slotBind p (FR + slotsIn ρ) src cnt n'
-      fun l => lowerM e tm ⟨l :: ρ, n' + p.size, d⟩) m = true := by
+    (hm : FR + slotsIn locs + (if e.slotBind then e.slotNeed + p.slotN else e.slotNeed) ≤ m)
+    (hρ : SlotsBelow locs m) (tm : Tl) (hw : tm.wk t ≤ m) (n' d : Nat) :
+    withinB (slotArm e.slotBind p (FR + slotsIn locs) src cnt n'
+      fun l => lowerM e tm ⟨l :: locs, n' + p.size, d⟩) m = true := by
   have h1 := Nat.min_le_left p.slotN cnt; have h2 := Nat.min_le_right p.slotN cnt
   exact slotArm_within ih hm hρ tm hw _ _ n' _ d
     (fun hK => movSlots_within _ _ _ (fun j hj => by omega) fun j hj => by omega)
@@ -1244,21 +1244,21 @@ theorem matchArm_within {p t : Ty} {e : Exp [] (p :: Γ) t} (ih : WithinAll e) {
 
 /-- One arm of a `match`, `case` or `take` whose payload is in memory at `b + lp`, where `b` is a
 scratch slot. -/
-theorem memArm_within {p t : Ty} {e : Exp [] (p :: Γ) t} (ih : WithinAll e) (hm' : FR ≤ m)
-    (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + p.slotN else e.slotNeed) ≤ m)
-    (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) {b : Nat} (hb : b < FR) (lp n' d : Nat) :
-    withinB (memArm e.slotBind p (FR + slotsIn ρ) b lp n'
-      fun l => lowerM e tm ⟨l :: ρ, n' + p.size, d⟩) m = true :=
+theorem memArm_within {p t : Ty} {e : Exp [] (p :: varTypes) t} (ih : WithinAll e) (hm' : FR ≤ m)
+    (hm : FR + slotsIn locs + (if e.slotBind then e.slotNeed + p.slotN else e.slotNeed) ≤ m)
+    (hρ : SlotsBelow locs m) (tm : Tl) (hw : tm.wk t ≤ m) {b : Nat} (hb : b < FR) (lp n' d : Nat) :
+    withinB (memArm e.slotBind p (FR + slotsIn locs) b lp n'
+      fun l => lowerM e tm ⟨l :: locs, n' + p.size, d⟩) m = true :=
   slotArm_within ih hm hρ tm hw _ _ n' _ d
     (fun hK => ldSlots_within _ b _ (by omega) _ _ fun j hj => by omega)
     (copyB_within' hm' _ _ _ _ _ hb (by decide))
 
 /-- The arm of a `case` on a scrutinee in memory whose variant is not the tested one. -/
-theorem restArm_within {q t : Ty} {e : Exp [] (q :: Γ) t} (ih : WithinAll e) (hm' : FR ≤ m)
-    (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + q.slotN else e.slotNeed) ≤ m)
-    (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) (mode : RestMode) (tag ls po n' d : Nat) :
-    withinB (restArm mode e.slotBind q (FR + slotsIn ρ) tag ls po n'
-      fun l => lowerM e tm ⟨l :: ρ, n' + q.size, d⟩) m = true := by
+theorem restArm_within {q t : Ty} {e : Exp [] (q :: varTypes) t} (ih : WithinAll e) (hm' : FR ≤ m)
+    (hm : FR + slotsIn locs + (if e.slotBind then e.slotNeed + q.slotN else e.slotNeed) ≤ m)
+    (hρ : SlotsBelow locs m) (tm : Tl) (hw : tm.wk t ≤ m) (mode : RestMode) (tag ls po n' d : Nat) :
+    withinB (restArm mode e.slotBind q (FR + slotsIn locs) tag ls po n'
+      fun l => lowerM e tm ⟨l :: locs, n' + q.size, d⟩) m = true := by
   cases mode
   · exact memArm_within ih hm' hm hρ tm hw (by decide) _ _ _
   · have : e.slotNeed ≤ if e.slotBind then e.slotNeed + q.slotN else e.slotNeed := by
@@ -1267,10 +1267,10 @@ theorem restArm_within {q t : Ty} {e : Exp [] (q :: Γ) t} (ih : WithinAll e) (h
     exact within_push ih (by omega) hρ (.own _) rfl _ _ _ hw
   · exact memArm_within ih hm' hm hρ tm hw (by decide) _ _ _
 
-theorem within_match {ε α t : Ty} (sc : Atom Γ (.result ε α)) (eE : Exp [] (ε :: Γ) t)
-    (eO : Exp [] (α :: Γ) t) (ihE : WithinAll eE) (ihO : WithinAll eO) :
+theorem within_match {ε α t : Ty} (sc : Atom varTypes (.result ε α)) (eE : Exp [] (ε :: varTypes) t)
+    (eO : Exp [] (α :: varTypes) t) (ihE : WithinAll eE) (ihO : WithinAll eO) :
     WithinAll (.match_ sc eE eO) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have := Nat.le_max_left (if eE.slotBind then eE.slotNeed + ε.slotN else eE.slotNeed)
     (if eO.slotBind then eO.slotNeed + α.slotN else eO.slotNeed)
@@ -1281,29 +1281,29 @@ theorem within_match {ε α t : Ty} (sc : Atom Γ (.result ε α)) (eE : Exp [] 
   simp only [lowerM]
   split
   · rename_i k hk
-    obtain ⟨y, rfl, hy⟩ : ∃ y, sc = .var y ∧ (ρ.getD y.idx default).slot? = some k := by
+    obtain ⟨y, rfl, hy⟩ : ∃ y, sc = .var y ∧ (locs.getD y.idx default).slot? = some k := by
       cases sc with
       | var y => exact ⟨y, rfl, hk⟩
       | lit v => simp [Atom.slotOf] at hk
     have hkm := hρ y.idx k (Loc.base?_of_slot? hy)
-    have hk' : k + 1 + ((Atom.var y).slotNw ρ - 1) ≤ m := by have := hkm.2; simp only [Atom.slotNw] at *; omega
+    have hk' : k + 1 + ((Atom.var y).slotNw locs - 1) ≤ m := by have := hkm.2; simp only [Atom.slotNw] at *; omega
     have hO := matchArm_within ihO hk' hm' (by omega) hρ _ hw' (n + (Ty.result ε α).size) d
     have hE := matchArm_within ihE hk' hm' (by omega) hρ _ hw' (n + (Ty.result ε α).size) d
     simp only [withinB, hO, hE]
     simp [opsBelowB, regs_lt hm', hkm.1]
   · have hO := memArm_within ihO hm' (by omega) hρ _ hw' (b := BP) (by decide)
-      (scrutLoc sc ρ n + payloadOff (Data.shape (Except ε.carrier α.carrier)))
+      (scrutLoc sc locs n + payloadOff (Data.shape (Except ε.carrier α.carrier)))
       (n + (Ty.result ε α).size) d
     have hE := memArm_within ihE hm' (by omega) hρ _ hw' (b := BP) (by decide)
-      (scrutLoc sc ρ n + payloadOff (Data.shape (Except ε.carrier α.carrier)))
+      (scrutLoc sc locs n + payloadOff (Data.shape (Except ε.carrier α.carrier)))
       (n + (Ty.result ε α).size) d
     simp only [withinB, hO, hE]
     simp [opsBelowB, regs_lt hm', scrutPre_within hm' _ hρ]
 
 /-- The arguments' words into the `N` slots from `x`. -/
-theorem argsSlots_within {x N : Nat} (hm' : FR ≤ m) (hρ : SlotsBelow ρ m) (hx : x + N ≤ m) :
-    ∀ {ps : List Ty} (args : Args Γ ps) (oss : List (List Nat)),
-    withinB (argsSlots ρ x N args oss) m = true
+theorem argsSlots_within {x N : Nat} (hm' : FR ≤ m) (hρ : SlotsBelow locs m) (hx : x + N ≤ m) :
+    ∀ {ps : List Ty} (args : Args varTypes ps) (oss : List (List Nat)),
+    withinB (argsSlots locs x N args oss) m = true
   | _, .nil, oss => by cases oss <;> rfl
   | _, .cons _ _, [] => rfl
   | _, .cons a as, os :: oss => by
@@ -1314,10 +1314,10 @@ theorem argsSlots_within {x N : Nat} (hm' : FR ≤ m) (hρ : SlotsBelow ρ m) (h
     · rfl
 
 /-- A constructor into the `N` slots from `x`, at most `SLOT_CAP` of them. -/
-theorem ctorCode_within {ps : List Ty} (args : Args Γ ps) (plan : List (List Nat) × Option Nat)
-    {x N : Nat} (hm' : FR ≤ m) (hρ : SlotsBelow ρ m) (hN1 : 1 ≤ N) (hN : N ≤ SLOT_CAP)
-    (hx : x + N ≤ m) : withinB (ctorCode args plan ρ x N) m = true := by
-  have hS : withinB (ctorSlots args plan ρ REXT N) m = true := by
+theorem ctorCode_within {ps : List Ty} (args : Args varTypes ps) (plan : List (List Nat) × Option Nat)
+    {x N : Nat} (hm' : FR ≤ m) (hρ : SlotsBelow locs m) (hN1 : 1 ≤ N) (hN : N ≤ SLOT_CAP)
+    (hx : x + N ≤ m) : withinB (ctorCode args plan locs x N) m = true := by
+  have hS : withinB (ctorSlots args plan locs REXT N) m = true := by
     unfold ctorSlots
     rw [withinB_seq, argsSlots_within hm' hρ (by simp only [REXT, FR, SLOT_CAP] at *; omega)]
     split <;> simp [withinB, opsBelowB] <;> simp only [REXT, FR] at *; omega
@@ -1329,9 +1329,9 @@ theorem ctorCode_within {ps : List Ty} (args : Args Γ ps) (plan : List (List Na
       (fun j hj => by simp only [REXT, FR, SLOT_CAP] at *; omega)]; rfl
 
 /-- An `ok` or `err` constructor. -/
-theorem resultCode_within {p : Ty} (ε α : Ty) (a : Atom Γ p) (tag : Nat)
-    (tm : Tl) (hρ : SlotsBelow ρ m) (hm' : FR ≤ m) (hw : tm.wk (.result ε α) ≤ m) :
-    withinB (resultCode ε α a tag tm ρ d) m = true := by
+theorem resultCode_within {p : Ty} (ε α : Ty) (a : Atom varTypes p) (tag : Nat)
+    (tm : Tl) (hρ : SlotsBelow locs m) (hm' : FR ≤ m) (hw : tm.wk (.result ε α) ≤ m) :
+    withinB (resultCode ε α a tag tm locs d) m = true := by
   unfold resultCode; split
   · simp only [Tl.wk] at hw
     split
@@ -1341,20 +1341,20 @@ theorem resultCode_within {p : Ty} (ε α : Ty) (a : Atom Γ p) (tag : Nat)
     · rfl
   all_goals simp [withinB, opsBelowB, regs_lt hm', atomTo_within hm' _ hρ]
 
-theorem within_ok {ε α : Ty} (a : Atom Γ α) : WithinAll (Exp.ok (ε := ε) a) := by
-  intro tm ρ n d m hm hρ hw
+theorem within_ok {ε α : Ty} (a : Atom varTypes α) : WithinAll (Exp.ok (ε := ε) a) := by
+  intro tm locs n d m hm hρ hw
   simp only [lowerM, withinB, Bool.true_and]
   exact resultCode_within ε α a 1 tm hρ (by simp only [Exp.slotNeed] at hm; omega) hw
 
-theorem within_err {ε α : Ty} (a : Atom Γ ε) : WithinAll (Exp.err (α := α) a) := by
-  intro tm ρ n d m hm hρ hw
+theorem within_err {ε α : Ty} (a : Atom varTypes ε) : WithinAll (Exp.err (α := α) a) := by
+  intro tm locs n d m hm hρ hw
   simp only [lowerM, withinB, Bool.true_and]
   exact resultCode_within ε α a 0 tm hρ (by simp only [Exp.slotNeed] at hm; omega) hw
 
-/-- The loop code of a large constructor uses only scratch slots and slots of `ρ`. -/
-theorem mkCode?_within {ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args Γ ps}
-    {ρ : List Loc} {d W m : Nat} {code : Stmt} (hm : FR ≤ m) (hρ : SlotsBelow ρ m)
-    (h : mkCode? c args ρ d W = some code) : withinB code m = true := by
+/-- The loop code of a large constructor uses only scratch slots and slots of `locs`. -/
+theorem mkCode?_within {ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args varTypes ps}
+    {locs : List Loc} {d W m : Nat} {code : Stmt} (hm : FR ≤ m) (hρ : SlotsBelow locs m)
+    (h : mkCode? c args locs d W = some code) : withinB code m = true := by
   unfold mkCode? at h
   split at h
   · rename_i hfc
@@ -1371,9 +1371,9 @@ theorem mkCode?_within {ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args Γ p
       · simp at h
     · simp at h
 
-theorem within_mk {ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps) :
+theorem within_mk {ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps) :
     WithinAll (.mk c args) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
   cases tm
   case word k =>
@@ -1392,16 +1392,16 @@ theorem within_mk {ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps) :
     · split <;> simp [withinB, opsBelowB, regs_lt hm', argsTo_within hm' _ _ hρ]
   all_goals simp only [lowerM]; split <;> simp [withinB, opsBelowB, regs_lt hm', argsTo_within hm' _ _ hρ]
 
-theorem within_assign {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp [] Γ u) (ih : WithinAll k) :
+theorem within_assign {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t) (k : Exp [] varTypes u) (ih : WithinAll k) :
     WithinAll (.assign p a k) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
   simp only [lowerM]; split
   · rename_i x hx
     obtain ⟨y, rfl, hy⟩ := Place.slotOf_some hx
     have := hρ _ _ (Loc.base?_of_slot? hy)
-    simp [withinB, ih tm ρ n d m hm hρ hw]
+    simp [withinB, ih tm locs n d m hm hρ hw]
     have h2 := this.2
     exact atomSlots_within hm' _ hρ x _ fun j hj => by
       simp [List.getD_eq_getElem?_getD, Place.root] at hj h2 ⊢; omega
@@ -1410,18 +1410,18 @@ theorem within_assign {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp [] Γ
       obtain ⟨s, y, l, o, k, nn, rfl, hρy, -, -, hts, rfl, rfl⟩ := Place.slotField_some hsf
       have hs := hρ.slots hρy
       have hcap := Ty.slotN_le hts
-      simp [withinB, ih tm ρ n d m hm hρ hw]
+      simp [withinB, ih tm locs n d m hm hρ hw]
       exact atomSlotsS_within hm' _ hρ _ _ (fun j hj => by
         have := Nat.lt_min.mp hj
         have := hs (lensOff l / 8 + j) (by omega); omega)
         (Nat.le_trans (Nat.add_le_add_left (Nat.min_le_left _ _) _)
           (by simp only [REXT, FR, SLOT_CAP] at *; omega))
-    · simp [withinB, assignW_within hm' _ _ hρ, ih tm ρ n d m hm hρ hw]
+    · simp [withinB, assignW_within hm' _ _ hρ, ih tm locs n d m hm hρ hw]
 
-theorem within_case {t p q u : Ty} (sc : Atom Γ t) (sp : Split t p q) (eP : Exp [] (p :: Γ) u)
-    (eQ : Exp [] (q :: Γ) u) (ihP : WithinAll eP) (ihQ : WithinAll eQ) :
+theorem within_case {t p q u : Ty} (sc : Atom varTypes t) (sp : Split t p q) (eP : Exp [] (p :: varTypes) u)
+    (eQ : Exp [] (q :: varTypes) u) (ihP : WithinAll eP) (ihQ : WithinAll eQ) :
     WithinAll (.case sc sp eP eQ) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have := Nat.le_max_left (if eP.slotBind then eP.slotNeed + p.slotN else eP.slotNeed)
     (if eQ.slotBind then eQ.slotNeed + q.slotN else eQ.slotNeed)
@@ -1432,30 +1432,30 @@ theorem within_case {t p q u : Ty} (sc : Atom Γ t) (sp : Split t p q) (eP : Exp
   simp only [lowerM]
   split
   · rename_i k hk
-    obtain ⟨y, rfl, hy⟩ : ∃ y, sc = .var y ∧ (ρ.getD y.idx default).slot? = some k := by
+    obtain ⟨y, rfl, hy⟩ : ∃ y, sc = .var y ∧ (locs.getD y.idx default).slot? = some k := by
       cases sc with
       | var y => exact ⟨y, rfl, hk⟩
       | lit v => simp [Atom.slotOf] at hk
     have hkm := hρ y.idx k (Loc.base?_of_slot? hy)
     have hr : sp.restOff ≤ 1 := by unfold Split.restOff; split <;> omega
-    have hP := matchArm_within ihP (src := k + 1) (cnt := (Atom.var y).slotNw ρ - 1)
+    have hP := matchArm_within ihP (src := k + 1) (cnt := (Atom.var y).slotNw locs - 1)
       (by have := hkm.2; simp only [Atom.slotNw] at *; omega) hm' (by omega) hρ _ hw' (n + t.size) d
     have hQ := matchArm_within ihQ (src := k + sp.restOff)
-      (cnt := (Atom.var y).slotNw ρ - sp.restOff)
+      (cnt := (Atom.var y).slotNw locs - sp.restOff)
       (by have := hkm.2; simp only [Atom.slotNw] at *; omega) hm' (by omega) hρ _ hw' (n + t.size) d
     simp only [withinB, hP, hQ]
     simp [opsBelowB, regs_lt hm', hkm.1]
   have hP := memArm_within ihP hm' (by omega) hρ tm.up hw' (b := BP) (by decide)
-    (scrutLoc sc ρ n + payloadOff t.data.shape) (n + t.size) d
-  have hQ := restArm_within ihQ hm' (by omega) hρ tm.up hw' sp.mode sp.tag (scrutLoc sc ρ n)
+    (scrutLoc sc locs n + payloadOff t.data.shape) (n + t.size) d
+  have hQ := restArm_within ihQ hm' (by omega) hρ tm.up hw' sp.mode sp.tag (scrutLoc sc locs n)
     (payloadOff t.data.shape) (n + t.size) d
   simp only [withinB, hP, hQ]
   simp [opsBelowB, regs_lt hm', scrutPre_within hm' _ hρ]
 
-theorem within_take {t u : Ty} {N : Nat} {dflt : Inhabited t.carrier} (p : Place Γ (.slots t N))
-    (i : Atom Γ .usize) (k : Exp [] (t :: Γ) u) (ih : WithinAll k) :
+theorem within_take {t u : Ty} {N : Nat} {dflt : Inhabited t.carrier} (p : Place varTypes (.slots t N))
+    (i : Atom varTypes .usize) (k : Exp [] (t :: varTypes) u) (ih : WithinAll k) :
     WithinAll (Exp.take (dflt := dflt) p i k) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by split at hm <;> omega
   have hk := memArm_within ih hm' hm hρ tm.up (by simpa using hw) (b := RA) (by decide) 0 n d
@@ -1463,18 +1463,18 @@ theorem within_take {t u : Ty} {N : Nat} {dflt : Inhabited t.carrier} (p : Place
   simp only [withinB_seq, hk]
   simp [withinB, placeAddr_within hm' _ hρ, elemAddr_within hm' _ hρ]
 
-theorem within_put {t u : Ty} {N : Nat} (p : Place Γ (.slots t N))
-    (i : Atom Γ .usize) (a : Atom Γ t) (k : Exp [] Γ u) (ih : WithinAll k) :
+theorem within_put {t u : Ty} {N : Nat} (p : Place varTypes (.slots t N))
+    (i : Atom varTypes .usize) (a : Atom varTypes t) (k : Exp [] varTypes u) (ih : WithinAll k) :
     WithinAll (.put p i a k) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
   simp [lowerM, withinB, atomTo_within hm' _ hρ, placeAddr_within hm' _ hρ,
-    elemAddr_within hm' _ hρ, copyB_within' hm', regs_lt_FR, ih tm ρ n d m hm hρ hw]
+    elemAddr_within hm' _ hρ, copyB_within' hm', regs_lt_FR, ih tm locs n d m hm hρ hw]
 
 /-- A borrow `&p` or `&mut p`: the body under the reference's location, and the continuation under
 its result's. -/
-theorem within_borrow {t u v : Ty} (p : Place Γ t) {body : Exp [] (t :: Γ) u'} {k : Exp [] (u :: Γ) v}
+theorem within_borrow {t u v : Ty} (p : Place varTypes t) {body : Exp [] (t :: varTypes) u'} {k : Exp [] (u :: varTypes) v}
     {tmb : Tl} (ihb : WithinAll body) (ihk : WithinAll k) (hb : tmb.wk u' = 0)
     (hm : FR + slotsIn ρ + max body.slotNeed k.slotNeed ≤ m) (hρ : SlotsBelow ρ m) (tm : Tl)
     (hw : tm.wk v ≤ m) (n d : Nat) :
@@ -1494,11 +1494,11 @@ theorem loop_bound {B A C X Y K m : Nat} (h : B + max (A + C + max X Y) (A + K) 
   have := Nat.le_max_left X Y; have := Nat.le_max_right X Y
   omega
 
-theorem within_loop {ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (init : Atom Γ s)
-    (c : Exp [] (.usize :: s :: Γ) .bool) (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts)))
-    (k : Exp [] (s :: Γ) u) (ihc : WithinAll c) (ihb : WithinAll body) (ihk : WithinAll k) :
+theorem within_loop {ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry varTypes ts) (init : Atom varTypes s)
+    (c : Exp [] (.usize :: s :: varTypes) .bool) (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts)))
+    (k : Exp [] (s :: varTypes) u) (ihc : WithinAll c) (ihb : WithinAll body) (ihk : WithinAll k) :
     WithinAll (.loop N cs init c body k) := by
-  intro tm ρ n d m hm hρ hw
+  intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   obtain ⟨hm₁, hm₂, hm₃⟩ := loop_bound hm
   have := Nat.le_max_left 1 c.slotNeed; have := Nat.le_max_right 1 c.slotNeed
@@ -1544,7 +1544,7 @@ end
 variables in context, and `Exp.slotNeed` more for its own slot-resident binders. Every call
 declares `FR` and its body's `slotNeed`, and its body stays within them. This holds for every term
 in the lowered fragment, where extern calls take at most `FR - REXT` argument words. -/
-theorem lowerM_within {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.memOk = true) : WithinAll e := by
+theorem lowerM_within {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (h : e.memOk = true) : WithinAll e := by
   induction e <;> try (simp only [Exp.memOk, Bool.and_eq_true] at h)
   case call => exact nomatch ‹FMem _ []›
   case callRef => exact nomatch ‹FMem _ []›
@@ -1565,14 +1565,14 @@ theorem lowerM_within {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.memOk = t
   case put p i a k ih => exact within_put p i a k (ih h.2)
   case take _ _ _ dflt p i k ih => exact within_take (dflt := dflt) p i k (ih h.2)
   case borrowShr p body k ihb ihk =>
-    intro tm ρ n d m hm hρ hw
+    intro tm locs n d m hm hρ hw
     exact within_borrow p (ihb h.1.2) (ihk h.2) rfl hm hρ tm hw n d
   case borrowMut p body k ihb ihk =>
-    intro tm ρ n d m hm hρ hw
+    intro tm locs n d m hm hρ hw
     exact within_borrow p (ihb h.1.2) (ihk h.2) rfl hm hρ tm hw n d
   case callRefB name req body args k ihb ihk => exact within_callRef name req body args k (ihb h.1.2) (ihk h.2)
   case guard g =>
-    intro tm ρ n d m hm hρ hw
+    intro tm locs n d m hm hρ hw
     have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
     simp [lowerM, withinB, guardCode_within hm' _ hρ]
   case loop N cs init c body k ihc ihb ihk =>

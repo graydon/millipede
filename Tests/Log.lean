@@ -178,7 +178,7 @@ example : logProg.NoCalls Clock.syms := logProg.noCalls
 /-- The executable that `compile` makes of the program never calls the clock either. -/
 example (b : ByteArray) (h : compile logProg x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ (ω : Oracle) (n : Nat), ∀ ev ∈ (Machine.run x64Linux s₀ ω).trace n,
+      ∀ (oracle : Oracle) (n : Nat), ∀ ev ∈ (Machine.run x64Linux s₀ oracle).trace n,
         ev.sym ∉ Clock.syms :=
   Program.NoCalls.x64 h logProg.safe logProg.noCalls
 

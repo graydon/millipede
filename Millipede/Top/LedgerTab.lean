@@ -69,7 +69,7 @@ theorem FM.Spec.congr {K α : Type} [BEq K] [Hashable K] {R : K → α → Prop}
     (h : FM.Spec R x v) (e : v = w) : FM.Spec R x w := e ▸ h
 
 /-- The extern symbols of a term without repeats, with each callee of the table visited once. -/
-def Exp.externsT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM String (List String)
+def Exp.externsT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String (List String)
   | _, _, .let_ e₁ e₂ => FM.bind2 (fun x y => dedup (x ++ y)) (Exp.externsT T e₁) (Exp.externsT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 (fun x y => dedup (x ++ y)) (Exp.externsT T e₁) (Exp.externsT T e₂)
   | _, _, .callB name body _ => FM.callee T name name (Exp.externsT T body)
@@ -91,7 +91,7 @@ def Exp.externsT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t →
       (Exp.externsT T k)
   | _, _, e => FM.pure (dedup e.externs)
 
-theorem Exp.externsT_spec (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.externsT_spec (T : FnTable) (hT : T.Coh) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     e.Coh T → FM.Spec (FM.NameR T fun f => dedup f.body.externs) (e.externsT T) (dedup e.externs) := by
   induction e with
   | call m _ => nomatch m

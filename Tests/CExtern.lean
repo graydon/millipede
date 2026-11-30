@@ -106,9 +106,9 @@ mp program pLen (root : Arr UInt8 4) init mInit step lStep
 A call of `memchr` adds its declared 64 bytes to the bound, and `strlen` leaves the program
 without one. -/
 
-#guard pMem.stackBound X64.φ = some (pZero.stackBytes X64.φ + 64)
-#guard pMem.stackBound A64.φ = some (pZero.stackBytes A64.φ + 64)
-#guard pLen.stackBound X64.φ = none
+#guard pMem.stackBound X64.frameModel = some (pZero.stackBytes X64.frameModel + 64)
+#guard pMem.stackBound A64.frameModel = some (pZero.stackBytes A64.frameModel + 64)
+#guard pLen.stackBound X64.frameModel = none
 #guard pMem.cExts = [("memchr", { cost := some (.add (.const 40) (.len 0 "s")), stack := some 64 })]
 
 /-! ## The declared cost
@@ -197,15 +197,15 @@ info: program Millipede.Tests.CExtern.pLen
   footprint       28 bytes (root + the larger of init's and step's values)
   data region     20 bytes
   stack           unknown (a C function declares no stack)
-  steps           init ≤ 142, each step ≤ 146 instructions (X64.κ)
-                  (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
+  steps           init ≤ 142, each step ≤ 146 instructions (X64.costModel)
+                  (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
   C functions     strlen (cost unbounded, stack unknown) (trusted, not proved)
                   work unbounded: no declared cost for strlen
                   stack unbounded: no declared stack for strlen
   code            not compiled: select: a call of the C function strlen, which only the system linker resolves, so the program compiles only to an object
-  arm64           stack unknown (a C function declares no stack), each step ≤ 137 instructions (A64.κ); code not compiled: select: a call of the C function strlen: calls of C functions are compiled only for x64
+  arm64           stack unknown (a C function declares no stack), each step ≤ 137 instructions (A64.costModel); code not compiled: select: a call of the C function strlen: calls of C functions are compiled only for x64
 safe for sizes of bits: none proved
-functions (stack ≤ bytes under X64.φ / A64.φ, per target; obligations; contract)
+functions (stack ≤ bytes under X64.frameModel / A64.frameModel, per target; obligations; contract)
   Millipede.Tests.CExtern.lStep: stack x64 unknown, arm64 unknown; obligations open; contract none
 -/
 #guard_msgs (substring := true) in
@@ -216,9 +216,9 @@ info: program Millipede.Tests.CExtern.pMem
   root            4 bytes (static storage)
   footprint       28 bytes (root + the larger of init's and step's values)
   data region     20 bytes
-  stack           ≤ 368 bytes (p.stackBytes X64.φ)
-  steps           init ≤ 142, each step ≤ 146 instructions (X64.κ)
-                  (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
+  stack           ≤ 368 bytes (p.stackBytes X64.frameModel)
+  steps           init ≤ 142, each step ≤ 146 instructions (X64.costModel)
+                  (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
   C functions     memchr (cost 40 + s.len, stack 64 bytes) (trusted, not proved)
                   each C call adds its declared cost to the step's work
 -/

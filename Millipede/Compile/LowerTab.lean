@@ -46,7 +46,7 @@ return operands and the number of argument words a call passes. -/
 structure CallKey where
   name : String
   tm : Tl
-  ρ : List Loc
+  locs : List Loc
   n : Nat
   d : Nat
   fr : Nat
@@ -130,27 +130,27 @@ def slotArmM (sb : Bool) (p : Ty) (K src cnt n' : Nat) (rest : Loc → LM) : LM 
 
 /-- `lowerMA` into the table form, with the callees of the table lowered once per key. Every case
 follows `lowerMA`'s, with each piece of code without calls hoisted as it is. -/
-def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → CodePos → Nat → LM
-  | _, _, .let_ (s := s) e₁ e₂, an, tm, ⟨ρ, n, d⟩, sρ =>
+def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT → Tl → CodePos → Nat → LM
+  | _, _, .let_ (s := s) e₁ e₂, an, tm, ⟨locs, n, d⟩, sρ =>
     if an.b 0 then
       seqM (emitM (.tick .let_)) (seqM (if e₁.Conf (.word (FR + sρ)) then
-          lowerTA T e₁ (an.c 0) (.word (FR + sρ)) ⟨ρ, n + s.size, n⟩ sρ
-        else seqM (lowerTA T e₁ (an.c 0) .none ⟨ρ, n + s.size, n⟩ sρ)
+          lowerTA T e₁ (an.c 0) (.word (FR + sρ)) ⟨locs, n + s.size, n⟩ sρ
+        else seqM (lowerTA T e₁ (an.c 0) .none ⟨locs, n + s.size, n⟩ sρ)
             (emitM (ldSlots (scalarWidth s.size) (FR + sρ) (.slot BP) n s.slotN)))
-        (lowerTA T e₂ (an.c 1) tm.up ⟨.slot n (FR + sρ) s.slotN :: ρ, n + s.size, d⟩ (Loc.nw (.slot n (FR + sρ) s.slotN) + sρ)))
+        (lowerTA T e₂ (an.c 1) tm.up ⟨.slot n (FR + sρ) s.slotN :: locs, n + s.size, d⟩ (Loc.nw (.slot n (FR + sρ) s.slotN) + sρ)))
     else
       seqM (emitM (.tick .let_))
-        (seqM (lowerTA T e₁ (an.c 0) .none ⟨ρ, n + s.size, n⟩ sρ) (lowerTA T e₂ (an.c 1) tm.up ⟨.own n :: ρ, n + s.size, d⟩ (Loc.nw (.own n) + sρ)))
-  | _, _, .ite c e₁ e₂, an, tm, ⟨ρ, n, d⟩, sρ =>
-    seqM (emitM (.tick .ite)) (seqM (emitM (atomWord c ρ RT))
-      (iteM (.slot RT) (lowerTA T e₁ (an.c 0) tm ⟨ρ, n, d⟩ sρ) (lowerTA T e₂ (an.c 1) tm ⟨ρ, n, d⟩ sρ)))
-  | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ⟨ρ, n, d⟩, _ =>
+        (seqM (lowerTA T e₁ (an.c 0) .none ⟨locs, n + s.size, n⟩ sρ) (lowerTA T e₂ (an.c 1) tm.up ⟨.own n :: locs, n + s.size, d⟩ (Loc.nw (.own n) + sρ)))
+  | _, _, .ite c e₁ e₂, an, tm, ⟨locs, n, d⟩, sρ =>
+    seqM (emitM (.tick .ite)) (seqM (emitM (atomWord c locs RT))
+      (iteM (.slot RT) (lowerTA T e₁ (an.c 0) tm ⟨locs, n, d⟩ sρ) (lowerTA T e₂ (an.c 1) tm ⟨locs, n, d⟩ sρ)))
+  | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ⟨locs, n, d⟩, _ =>
     let callee : CalleeFrame := callFrame body
     let P := callee.paramBytes
     let ρc := callee.paramLocs
     let q := slotsIn ρc
     seqM (emitM (.tick (.call (ctxWords ps + width r))))
-      (seqM (emitM (argsPass body.wordParam args ρ n 0))
+      (seqM (emitM (argsPass body.wordParam args locs n 0))
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
       (if body.Conf (.word callee.firstFree) then
         seqM (callM T ⟨name, .word callee.firstFree, ρc, P + r.size, P,
@@ -169,124 +169,124 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT 
           (emitM (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + P) r.slotN
            | _ => copyM (n + P) d r.size)))))
-  | _, _, .match_ (ε := ε) (α := α) s eE eO, an, tm, ⟨ρ, n, d⟩, sρ =>
+  | _, _, .match_ (ε := ε) (α := α) s eE eO, an, tm, ⟨locs, n, d⟩, sρ =>
     let S := (Ty.result ε α).size
     let po := payloadOff (Data.shape (Except ε.carrier α.carrier))
-    let ls := scrutLoc s ρ n
+    let ls := scrutLoc s locs n
     let n' := n + S
-    match s.slotOf ρ with
+    match s.slotOf locs with
     | some k =>
       seqM (emitM (.tick (.match_ (width (.result ε α))))) (seqM (emitM (.bin .band RT (.slot k) (.imm 0xFF)))
         (iteM (.slot RT)
-          (slotArmM (an.b 1) α (FR + sρ) (k + 1) (s.slotNw ρ - 1) n'
-            fun l => lowerTA T eO (an.c 1) tm.up ⟨l :: ρ, n' + α.size, d⟩ (Loc.nw (l) + sρ))
-          (slotArmM (an.b 0) ε (FR + sρ) (k + 1) (s.slotNw ρ - 1) n'
-            fun l => lowerTA T eE (an.c 0) tm.up ⟨l :: ρ, n' + ε.size, d⟩ (Loc.nw (l) + sρ))))
+          (slotArmM (an.b 1) α (FR + sρ) (k + 1) (s.slotNw locs - 1) n'
+            fun l => lowerTA T eO (an.c 1) tm.up ⟨l :: locs, n' + α.size, d⟩ (Loc.nw (l) + sρ))
+          (slotArmM (an.b 0) ε (FR + sρ) (k + 1) (s.slotNw locs - 1) n'
+            fun l => lowerTA T eE (an.c 0) tm.up ⟨l :: locs, n' + ε.size, d⟩ (Loc.nw (l) + sρ))))
     | none =>
-    seqM (emitM (.tick (.match_ (width (.result ε α))))) (seqM (emitM (scrutPre s ρ n))
+    seqM (emitM (.tick (.match_ (width (.result ε α))))) (seqM (emitM (scrutPre s locs n))
       (seqM (emitM (.load .w8 RT (.slot BP) (UInt64.ofNat ls)))
       (iteM (.slot RT)
         (memArmM (an.b 1) α (FR + sρ) BP (ls + po) n'
-          fun l => lowerTA T eO (an.c 1) tm.up ⟨l :: ρ, n' + α.size, d⟩ (Loc.nw (l) + sρ))
+          fun l => lowerTA T eO (an.c 1) tm.up ⟨l :: locs, n' + α.size, d⟩ (Loc.nw (l) + sρ))
         (memArmM (an.b 0) ε (FR + sρ) BP (ls + po) n'
-          fun l => lowerTA T eE (an.c 0) tm.up ⟨l :: ρ, n' + ε.size, d⟩ (Loc.nw (l) + sρ)))))
-  | _, _, .extMut sig args k, an, tm, ⟨ρ, n, d⟩, sρ =>
-    let out := extArgs args ρ REXT
+          fun l => lowerTA T eE (an.c 0) tm.up ⟨l :: locs, n' + ε.size, d⟩ (Loc.nw (l) + sρ)))))
+  | _, _, .extMut sig args k, an, tm, ⟨locs, n, d⟩, sρ =>
+    let out := extArgs args locs REXT
     seqM (emitM (.tick (.ext args.depth args.slices))) (seqM (emitM out.code)
       (if an.b 0 then
         seqM (emitM (.ext sig.sym sig.noreturn (FR + sρ) out.record sig.flatC))
-          (lowerTA T k (an.c 0) tm.up ⟨.slot n (FR + sρ) 1 :: ρ, n + 8, d⟩ (Loc.nw (.slot n (FR + sρ) 1) + sρ))
+          (lowerTA T k (an.c 0) tm.up ⟨.slot n (FR + sρ) 1 :: locs, n + 8, d⟩ (Loc.nw (.slot n (FR + sρ) 1) + sρ))
       else seqM (emitM (.ext sig.sym sig.noreturn RX out.record sig.flatC))
         (seqM (emitM (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX)))
-          (lowerTA T k (an.c 0) tm.up ⟨.own n :: ρ, n + 8, d⟩ (Loc.nw (.own n) + sρ)))))
-  | _, _, .assign (t := t) p a k, an, tm, ⟨ρ, n, d⟩, sρ =>
-    match p.slotOf ρ with
+          (lowerTA T k (an.c 0) tm.up ⟨.own n :: locs, n + 8, d⟩ (Loc.nw (.own n) + sρ)))))
+  | _, _, .assign (t := t) p a k, an, tm, ⟨locs, n, d⟩, sρ =>
+    match p.slotOf locs with
     | some x => seqM (emitM (.tick (.mem p.depth (width t))))
-      (seqM (emitM (atomSlots a ρ x (ρ.getD p.root default).nw)) (lowerTA T k (an.c 0) tm ⟨ρ, n, d⟩ sρ))
+      (seqM (emitM (atomSlots a locs x (locs.getD p.root default).nw)) (lowerTA T k (an.c 0) tm ⟨locs, n, d⟩ sρ))
     | none =>
-      match p.slotField ρ with
+      match p.slotField locs with
       | some (K, nw) =>
-        seqM (emitM (.tick (.mem p.depth (width t)))) (seqM (emitM (atomSlotsS a ρ K (min t.slotN nw)))
-          (lowerTA T k (an.c 0) tm ⟨ρ, n, d⟩ sρ))
+        seqM (emitM (.tick (.mem p.depth (width t)))) (seqM (emitM (atomSlotsS a locs K (min t.slotN nw)))
+          (lowerTA T k (an.c 0) tm ⟨locs, n, d⟩ sρ))
       | none =>
-        seqM (emitM (.tick (.mem p.depth (width t)))) (seqM (emitM (assignW p a ρ n))
-          (lowerTA T k (an.c 0) tm ⟨ρ, n, d⟩ sρ))
-  | _, _, .case (t := t) (p := pt) (q := qt) s sp eP eQ, an, tm, ⟨ρ, n, d⟩, sρ =>
+        seqM (emitM (.tick (.mem p.depth (width t)))) (seqM (emitM (assignW p a locs n))
+          (lowerTA T k (an.c 0) tm ⟨locs, n, d⟩ sρ))
+  | _, _, .case (t := t) (p := pt) (q := qt) s sp eP eQ, an, tm, ⟨locs, n, d⟩, sρ =>
     let po := payloadOff t.data.shape
-    let ls := scrutLoc s ρ n
+    let ls := scrutLoc s locs n
     let n' := n + t.size
-    match s.slotOf ρ with
+    match s.slotOf locs with
     | some k =>
       seqM (emitM (.tick (.match_ (width t)))) (seqM (emitM (.bin .band RT (.slot k) (.imm 0xFF)))
         (seqM (emitM (.bin .eq RX (.slot RT) (.imm (UInt64.ofNat sp.tag))))
         (iteM (.slot RX)
-          (slotArmM (an.b 0) pt (FR + sρ) (k + 1) (s.slotNw ρ - 1) n'
-            fun l => lowerTA T eP (an.c 0) tm.up ⟨l :: ρ, n' + pt.size, d⟩ (Loc.nw (l) + sρ))
-          (slotArmM (an.b 1) qt (FR + sρ) (k + sp.restOff) (s.slotNw ρ - sp.restOff) n'
-            fun l => lowerTA T eQ (an.c 1) tm.up ⟨l :: ρ, n' + qt.size, d⟩ (Loc.nw (l) + sρ)))))
+          (slotArmM (an.b 0) pt (FR + sρ) (k + 1) (s.slotNw locs - 1) n'
+            fun l => lowerTA T eP (an.c 0) tm.up ⟨l :: locs, n' + pt.size, d⟩ (Loc.nw (l) + sρ))
+          (slotArmM (an.b 1) qt (FR + sρ) (k + sp.restOff) (s.slotNw locs - sp.restOff) n'
+            fun l => lowerTA T eQ (an.c 1) tm.up ⟨l :: locs, n' + qt.size, d⟩ (Loc.nw (l) + sρ)))))
     | none =>
-    seqM (emitM (.tick (.match_ (width t)))) (seqM (emitM (scrutPre s ρ n))
+    seqM (emitM (.tick (.match_ (width t)))) (seqM (emitM (scrutPre s locs n))
       (seqM (emitM (.load .w8 RT (.slot BP) (UInt64.ofNat ls)))
       (seqM (emitM (.bin .eq RX (.slot RT) (.imm (UInt64.ofNat sp.tag))))
       (iteM (.slot RX)
         (memArmM (an.b 0) pt (FR + sρ) BP (ls + po) n'
-          fun l => lowerTA T eP (an.c 0) tm.up ⟨l :: ρ, n' + pt.size, d⟩ (Loc.nw (l) + sρ))
+          fun l => lowerTA T eP (an.c 0) tm.up ⟨l :: locs, n' + pt.size, d⟩ (Loc.nw (l) + sρ))
         (restArmM sp.mode (an.b 1) qt (FR + sρ) sp.tag ls po n'
-          fun l => lowerTA T eQ (an.c 1) tm.up ⟨l :: ρ, n' + qt.size, d⟩ (Loc.nw (l) + sρ))))))
-  | _, _, .put (t := t) p i a k, an, tm, ⟨ρ, n, d⟩, sρ =>
-    seqM (emitM (.tick (.mem (p.depth + 1) (width t)))) (seqM (emitM (atomTo a ρ n))
-      (seqM (emitM (placeAddr p ρ)) (seqM (emitM (elemAddr i ρ t.size))
-        (seqM (emitM (copyB (.slot BP) n (.slot RA) 0 t.size)) (lowerTA T k (an.c 0) tm ⟨ρ, n, d⟩ sρ)))))
-  | _, _, .take (t := t) (dflt := _) p i k, an, tm, ⟨ρ, n, d⟩, sρ =>
+          fun l => lowerTA T eQ (an.c 1) tm.up ⟨l :: locs, n' + qt.size, d⟩ (Loc.nw (l) + sρ))))))
+  | _, _, .put (t := t) p i a k, an, tm, ⟨locs, n, d⟩, sρ =>
+    seqM (emitM (.tick (.mem (p.depth + 1) (width t)))) (seqM (emitM (atomTo a locs n))
+      (seqM (emitM (placeAddr p locs)) (seqM (emitM (elemAddr i locs t.size))
+        (seqM (emitM (copyB (.slot BP) n (.slot RA) 0 t.size)) (lowerTA T k (an.c 0) tm ⟨locs, n, d⟩ sρ)))))
+  | _, _, .take (t := t) (dflt := _) p i k, an, tm, ⟨locs, n, d⟩, sρ =>
     seqM (emitM (.tick (.mem (p.depth + 1) (width t))))
-      (seqM (emitM (placeAddr p ρ)) (seqM (emitM (elemAddr i ρ t.size))
-        (memArmM (an.b 0) t (FR + sρ) RA 0 n fun l => lowerTA T k (an.c 0) tm.up ⟨l :: ρ, n + t.size, d⟩ (Loc.nw (l) + sρ))))
-  | _, _, .borrowShr (u := u) p body k, an, tm, ⟨ρ, n, d⟩, sρ =>
-    seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (borrowSet p ρ n))
-      (seqM (lowerTA T body (an.c 0) .none ⟨p.bindLoc ρ n :: ρ, n + p.slotW + u.size, n + p.slotW⟩ (Loc.nw (p.bindLoc ρ n) + sρ))
-        (lowerTA T k (an.c 1) tm.up ⟨.own (n + p.slotW) :: ρ, n + p.slotW + u.size, d⟩ (Loc.nw (.own (n + p.slotW)) + sρ))))
-  | _, _, .borrowMut (t := t) (u := u) p body k, an, tm, ⟨ρ, n, d⟩, sρ =>
-    seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (borrowSet p ρ n))
-      (seqM (lowerTA T body (an.c 0) (borrowTl u t) ⟨p.bindLoc ρ n :: ρ, n + p.slotW + u.size, n + p.slotW⟩ (Loc.nw (p.bindLoc ρ n) + sρ))
-        (lowerTA T k (an.c 1) tm.up ⟨.own (n + p.slotW) :: ρ, n + p.slotW + u.size, d⟩ (Loc.nw (.own (n + p.slotW)) + sρ))))
-  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ⟨ρ, n, d⟩, sρ =>
+      (seqM (emitM (placeAddr p locs)) (seqM (emitM (elemAddr i locs t.size))
+        (memArmM (an.b 0) t (FR + sρ) RA 0 n fun l => lowerTA T k (an.c 0) tm.up ⟨l :: locs, n + t.size, d⟩ (Loc.nw (l) + sρ))))
+  | _, _, .borrowShr (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
+    seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (borrowSet p locs n))
+      (seqM (lowerTA T body (an.c 0) .none ⟨p.bindLoc locs n :: locs, n + p.slotW + u.size, n + p.slotW⟩ (Loc.nw (p.bindLoc locs n) + sρ))
+        (lowerTA T k (an.c 1) tm.up ⟨.own (n + p.slotW) :: locs, n + p.slotW + u.size, d⟩ (Loc.nw (.own (n + p.slotW)) + sρ))))
+  | _, _, .borrowMut (t := t) (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
+    seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (borrowSet p locs n))
+      (seqM (lowerTA T body (an.c 0) (borrowTl u t) ⟨p.bindLoc locs n :: locs, n + p.slotW + u.size, n + p.slotW⟩ (Loc.nw (p.bindLoc locs n) + sρ))
+        (lowerTA T k (an.c 1) tm.up ⟨.own (n + p.slotW) :: locs, n + p.slotW + u.size, d⟩ (Loc.nw (.own (n + p.slotW)) + sρ))))
+  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ⟨locs, n, d⟩, sρ =>
     let callee : CalleeFrame := callRefFrame body args
     let P := callee.paramBytes
     seqM (emitM (.tick (.callR args.depth args.refs args.ownWords)))
-      (seqM (emitM (rargsPass (args.wp body) args (callConv body args) ρ n))
+      (seqM (emitM (rargsPass (args.wp body) args (callConv body args) locs n))
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
       (seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
             callee.firstFree + body.slotNeed, [], (callOps (args.wp body) ps).length⟩
           (memNeedT T body)
           (lowerTA T body body.sbt (callTl r args) ⟨callee.paramLocs, P + r.size, P⟩ (slotsIn callee.paramLocs))
           (callOps (args.wp body) ps) 0)
-        (lowerTA T k (an.c 0) tm.up ⟨.own (n + P) :: ρ, n + P + r.size, d⟩ (Loc.nw (.own (n + P)) + sρ)))))
-  | _, _, .loop (s := s) N cs init c body k, an, tm, ⟨ρ, n, d⟩, sρ =>
+        (lowerTA T k (an.c 0) tm.up ⟨.own (n + P) :: locs, n + P + r.size, d⟩ (Loc.nw (.own (n + P)) + sρ)))))
+  | _, _, .loop (s := s) N cs init c body k, an, tm, ⟨locs, n, d⟩, sρ =>
     let a := n + s.size
     let m := a + 17 + s.size
-    let la := accLoc (Exp.accSlot c body k) ρ n s.slotN
-    let lc := cntLoc (Exp.cntSlot c body) (la :: ρ) a
-    let ρ' := lc :: la :: ρ
-    let tmc := flagTl c (FR + slotsIn ρ')
-    let tmb := bodyTl cs c body k (FR + slotsIn ρ')
-    seqM (emitM (.tick (.loop (width s)))) (seqM (emitM (accInit la init ρ))
+    let la := accLoc (Exp.accSlot c body k) locs n s.slotN
+    let lc := cntLoc (Exp.cntSlot c body) (la :: locs) a
+    let locs' := lc :: la :: locs
+    let tmc := flagTl c (FR + slotsIn locs')
+    let tmb := bodyTl cs c body k (FR + slotsIn locs')
+    seqM (emitM (.tick (.loop (width s)))) (seqM (emitM (accInit la init locs))
       (seqM (emitM (cntInit lc a))
       (seqM (whileM
         (seqM (emitM (cntTest lc a N))
             (iteM (.slot RX)
               (seqM (emitM (cntEnter lc a))
-                (seqM (lowerTA T c (an.c 0) tmc ⟨ρ', m, a + 16⟩ (slotsIn ρ'))
+                (seqM (lowerTA T c (an.c 0) tmc ⟨locs', m, a + 16⟩ (slotsIn locs'))
                   (seqM (emitM (flagLoad tmc a))
                     (emitM (.ite (.slot RX) .skip (.tick (.iter (width s))))))))
               (emitM .skip)))
         (.slot RX)
-        (seqM (emitM (.tick (.iter (width s)))) (seqM (lowerTA T body (an.c 1) tmb ⟨ρ', m, a + 17⟩ (slotsIn ρ'))
+        (seqM (emitM (.tick (.iter (width s)))) (seqM (lowerTA T body (an.c 1) tmb ⟨locs', m, a + 17⟩ (slotsIn locs'))
           (emitM (.seq (accNext la (bodyLoc tmb a s.slotN) s.size) (cntNext lc a))))))
-        (lowerTA T k (an.c 2) tm.up ⟨la :: ρ, a, d⟩ (Loc.nw (la) + sρ)))))
-  | _, _, e, an, tm, ⟨ρ, n, d⟩, sρ => emitM (lowerMA e an tm ⟨ρ, n, d⟩ sρ)
+        (lowerTA T k (an.c 2) tm.up ⟨la :: locs, a, d⟩ (Loc.nw (la) + sρ)))))
+  | _, _, e, an, tm, ⟨locs, n, d⟩, sρ => emitM (lowerMA e an tm ⟨locs, n, d⟩ sρ)
 
 /-- `lowerTA` with the answers of `slotBind` computed for the term. -/
-def lowerT (T : FnTable) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (pos : CodePos) : LM :=
+def lowerT (T : FnTable) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (tm : Tl) (pos : CodePos) : LM :=
   lowerTA T e e.sbt tm pos (slotsIn pos.locations)
 
 /-- `stepCode` into the table form. -/

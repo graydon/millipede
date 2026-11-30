@@ -9,7 +9,7 @@ public import Millipede.Top.Statement
 # Correctness of `linearize`
 
 This module proves that `linearize` is a forward simulation from Flat to Lin with factor 1. For
-every cost model `κ`, oracle `ω` and Flat program `fp`, `linearize_sim fp M ω κ` relates `fp.init`
+every cost model `costModel`, oracle `oracle` and Flat program `fp`, `linearize_sim fp M oracle costModel` relates `fp.init`
 to `(linearize fp M).init`. Related states have equal frames, memories, worlds and clocks, so the
 traces agree at every matched point and Lin takes exactly Flat's ticks.
 
@@ -29,12 +29,12 @@ step is matched by one Lin instruction, possibly preceded by jumps.
 
 Lin's `load` and `store` are stuck outside a program's data region, while Flat's are not. The
 step lemma `sim_step` therefore asks that the Flat state's access lie in the region, and
-`linSimI P ω κ Inv` is the simulation along Flat states satisfying an invariant `Inv` that is
+`linSimI P oracle costModel Inv` is the simulation along Flat states satisfying an invariant `Inv` that is
 closed under steps and implies it. `linearize_sim` instantiates `Inv` with reachability.
 
 The module also proves that linearized programs have no recursion, that they are well formed when
 every slot, jump target, argument count and result range of the Flat program fits the declared
-frames, and that the static Lin stack bound is exactly `φ.frame fp.frame` plus the Flat call
+frames, and that the static Lin stack bound is exactly `frameModel.frame fp.frame` plus the Flat call
 measure.
 
 See doc/design/compiler.md.
@@ -196,24 +196,24 @@ def Head (P : Prog) (f : Nat) : List Kont → Nat → List Act → Prop
 
 section Run
 
-variable {κ : CostModel} {D : UInt64} {P : Prog} {ω : Oracle}
+variable {costModel : CostModel} {D : UInt64} {P : Prog} {oracle : Oracle}
 
 /-- `t'` is reached from `t` in exactly `n` Lin steps. -/
-abbrev Steps (κ : CostModel) (D : UInt64) (P : Prog) (ω : Oracle) (t : State) (n : Nat) (t' : State) : Prop :=
-  (sem κ D P).run ω t n = some t'
+abbrev Steps (costModel : CostModel) (D : UInt64) (P : Prog) (oracle : Oracle) (t : State) (n : Nat) (t' : State) : Prop :=
+  (sem costModel D P).run oracle t n = some t'
 
-theorem Steps.trans {t₁ t₂ t₃ : State} {m n : Nat} (h₁ : Steps κ D P ω t₁ m t₂)
-    (h₂ : Steps κ D P ω t₂ n t₃) : Steps κ D P ω t₁ (m + n) t₃ := by
+theorem Steps.trans {t₁ t₂ t₃ : State} {m n : Nat} (h₁ : Steps costModel D P oracle t₁ m t₂)
+    (h₂ : Steps costModel D P oracle t₂ n t₃) : Steps costModel D P oracle t₁ (m + n) t₃ := by
   unfold Steps at *; rw [Sem.run_add_of h₁]; exact h₂
 
-theorem Steps.one {t t' : State} (h : step κ D P ω t = some t') : Steps κ D P ω t 1 t' :=
+theorem Steps.one {t t' : State} (h : step costModel D P oracle t = some t') : Steps costModel D P oracle t 1 t' :=
   Sem.run_one h
 
 /-- Takes the leading jumps of a matched continuation. -/
 theorem MatchK.unjmp {f : Nat} {k : List Kont} {pc : Nat} {stk : List Act}
     (h : MatchK P f k pc stk) :
     ∀ t : State, t.fn = f → t.pc = pc → t.stack = stk → t.world.halted = false →
-      ∃ n pc', Steps κ D P ω t n { t with pc := pc' } ∧ Head P f k pc' stk := by
+      ∃ n pc', Steps costModel D P oracle t n { t with pc := pc' } ∧ Head P f k pc' stk := by
   induction h with
   | stop h =>
     intro t _ hp _ _; exact ⟨0, t.pc, rfl, rfl, by rw [hp]; exact h⟩
@@ -227,14 +227,14 @@ theorem MatchK.unjmp {f : Nat} {k : List Kont} {pc : Nat} {stk : List Act}
   | @jmp f pc l k stk hc _ ih =>
     intro t hf hp hs hw
     obtain ⟨fn, hfn, hi⟩ := hc.fetch1
-    have h1 : step κ D P ω t = some { t with pc := l } := by
+    have h1 : step costModel D P oracle t = some { t with pc := l } := by
       rw [step_fetch hw (by rw [hf]; exact hfn) (by rw [hp]; exact hi) rfl]; rfl
     obtain ⟨n, pc', hn, hh⟩ := ih { t with pc := l } hf rfl hs hw
     exact ⟨1 + n, pc', (Steps.one h1).trans hn, hh⟩
 
 theorem step_single {t : State} {i : Instr} (hw : t.world.halted = false)
     (hc : CodeAt P t.fn t.pc [i]) (hm : i.memOk D P.mem t.frame = true) :
-    ∃ fn, step κ D P ω t = exec κ D ω fn i t := by
+    ∃ fn, step costModel D P oracle t = exec costModel D oracle fn i t := by
   obtain ⟨fn, hf, hi⟩ := hc.fetch1
   exact ⟨fn, step_fetch hw hf hi hm⟩
 
@@ -280,10 +280,10 @@ def MemIn (D : UInt64) (M : Nat) (s : Flat.State) : Prop :=
 /-- One Flat step is matched. From related states, Lin takes `n` steps to a state related to
 Flat's successor, and if `n = 0` the measure decreases. The Flat state's memory access, if any,
 must lie in `P`'s data region. -/
-theorem sim_step (κ : CostModel) (D : UInt64) (ω : Oracle) (P : Prog) (s : Flat.State) (t : State)
+theorem sim_step (costModel : CostModel) (D : UInt64) (oracle : Oracle) (P : Prog) (s : Flat.State) (t : State)
     (h : Rel P s t) (hmi : MemIn D P.mem s) :
-    ∃ n t', Steps κ D P ω t n t' ∧ Rel P (Flat.next κ D ω s) t' ∧
-      (0 < n ∨ measure (Flat.next κ D ω s) < measure s) := by
+    ∃ n t', Steps costModel D P oracle t n t' ∧ Rel P (Flat.next costModel D oracle s) t' ∧
+      (0 < n ∨ measure (Flat.next costModel D oracle s) < measure s) := by
   obtain ⟨cur, kont, frame, mem, world, clock⟩ := s
   obtain ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ := t
   obtain ⟨hf, hm, hw, hc, hcur, hk⟩ := h
@@ -291,7 +291,7 @@ theorem sim_step (κ : CostModel) (D : UInt64) (ω : Oracle) (P : Prog) (s : Fla
   subst hf hm hw hc
   cases hh : tworld.halted with
   | true =>
-    refine ⟨1, _, Steps.one (step_halted κ D P ω _ hh), ?_, Or.inl Nat.one_pos⟩
+    refine ⟨1, _, Steps.one (step_halted costModel D P oracle _ hh), ?_, Or.inl Nat.one_pos⟩
     simp only [Flat.next, hh, ite_true]
     exact ⟨rfl, rfl, rfl, rfl, hcur, hk⟩
   | false =>
@@ -299,15 +299,15 @@ theorem sim_step (κ : CostModel) (D : UInt64) (ω : Oracle) (P : Prog) (s : Fla
   have hv := hcur.valid
   have stepAt' : ∀ {pc' : Nat} {stk' : List Act} {i : Instr}, CodeAt P fn pc' [i] →
       i.memOk D P.mem tframe = true →
-      ∃ fnr, step κ D P ω ⟨fn, pc', tframe, stk', tmem, tworld, tclock⟩ =
-        exec κ D ω fnr i ⟨fn, pc', tframe, stk', tmem, tworld, tclock⟩ :=
+      ∃ fnr, step costModel D P oracle ⟨fn, pc', tframe, stk', tmem, tworld, tclock⟩ =
+        exec costModel D oracle fnr i ⟨fn, pc', tframe, stk', tmem, tworld, tclock⟩ :=
     fun hc hm => step_single (t := ⟨fn, _, tframe, _, tmem, tworld, tclock⟩) hh hc hm
   cases cur with
   | skip =>
     cases kont with
     | nil =>
       obtain ⟨n, pc', hn, hstk, hj⟩ := 
-        hk.unjmp (κ := κ) (D := D) (ω := ω) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
+        hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
           hh
       subst hstk
       obtain ⟨fnr, hs⟩ := stepAt' (stk' := []) hj rfl
@@ -317,13 +317,13 @@ theorem sim_step (κ : CostModel) (D : UInt64) (ω : Oracle) (P : Prog) (s : Fla
       cases k₀ with
       | seq b =>
         obtain ⟨n, pc', hn, hb, hk'⟩ := 
-          hk.unjmp (κ := κ) (D := D) (ω := ω) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
+          hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
             hh
         refine ⟨n, _, hn, ⟨rfl, rfl, rfl, rfl, hb, hk'⟩, Or.inr ?_⟩
         simp only [Flat.exec1, measure, kontSize, Stmt.size]; omega
       | loop pre c body =>
         obtain ⟨n, pc', hn, L, hpc, hW, hk'⟩ := 
-          hk.unjmp (κ := κ) (D := D) (ω := ω) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
+          hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
             hh
         obtain ⟨_, hjz, hbody, hjmp⟩ := hW.while
         rw [← hpc] at hjz
@@ -338,12 +338,12 @@ theorem sim_step (κ : CostModel) (D : UInt64) (ω : Oracle) (P : Prog) (s : Fla
           refine MatchK.jmp (l := L) (by rw [hpc]; exact hjmp) (MatchK.seq hW hk')
       | ret ops d saved =>
         obtain ⟨n, pc', hn, fnr, g, rpc, st, hfn, hret, hcode, hstk, hk'⟩ :=
-          hk.unjmp (κ := κ) (D := D) (ω := ω) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl
+          hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl
             rfl hh
         subst hstk
         obtain ⟨fn', hfn', hi⟩ := hcode.fetch1
         rw [hfn] at hfn'; cases hfn'
-        have hs := step_fetch (κ := κ) (D := D) (ω := ω) 
+        have hs := step_fetch (costModel := costModel) (D := D) (oracle := oracle) 
           (s := ⟨fn, pc', tframe, ⟨g, rpc, saved, d⟩ :: st, tmem, tworld, tclock⟩)
           hh hfn hi rfl
         refine ⟨n + 1, _, hn.trans (Steps.one (by rw [hs]; rfl)), ?_, Or.inl (Nat.succ_pos _)⟩
@@ -389,9 +389,9 @@ theorem sim_step (κ : CostModel) (D : UInt64) (ω : Oracle) (P : Prog) (s : Fla
 states that satisfy an invariant `Inv`. `Inv` must be closed under Flat steps and put every memory
 access in `P`'s data region. The index is the stuttering measure and the relation is `Rel P`
 together with `Inv`. -/
-def linSimI (P : Prog) (D : UInt64) (ω : Oracle) (κ : CostModel) (Inv : Flat.State → Prop)
-    (hinv : ∀ s, Inv s → Inv (Flat.next κ D ω s)) (hmem : ∀ s, Inv s → MemIn D P.mem s) :
-    FwdSim (Flat.sem κ D) (Lin.sem κ D P) ω where
+def linSimI (P : Prog) (D : UInt64) (oracle : Oracle) (costModel : CostModel) (Inv : Flat.State → Prop)
+    (hinv : ∀ s, Inv s → Inv (Flat.next costModel D oracle s)) (hmem : ∀ s, Inv s → MemIn D P.mem s) :
+    FwdSim (Flat.sem costModel D) (Lin.sem costModel D P) oracle where
   Idx := Nat
   lt := (· < ·)
   wf := Nat.lt_wfRel.wf
@@ -404,12 +404,12 @@ def linSimI (P : Prog) (D : UInt64) (ω : Oracle) (κ : CostModel) (Inv : Flat.S
   step := by
     intro i s t s' h hs
     cases hs
-    obtain ⟨n, t', hn, hR, hd⟩ := sim_step κ D ω P s t h.2.1 (hmem s h.2.2)
-    refine ⟨measure (Flat.next κ D ω s), t', n, hn, ⟨rfl, hR, hinv s h.2.2⟩, ?_, ?_⟩
+    obtain ⟨n, t', hn, hR, hd⟩ := sim_step costModel D oracle P s t h.2.1 (hmem s h.2.2)
+    refine ⟨measure (Flat.next costModel D oracle s), t', n, hn, ⟨rfl, hR, hinv s h.2.2⟩, ?_, ?_⟩
     · rcases hd with hd | hd
       · exact Or.inl hd
       · exact Or.inr (h.1 ▸ hd)
-    · show t'.clock + 1 * s.clock ≤ t.clock + 1 * (Flat.next κ D ω s).clock
+    · show t'.clock + 1 * s.clock ≤ t.clock + 1 * (Flat.next costModel D oracle s).clock
       rw [hR.clock, h.2.1.clock]; omega
 
 /-- The functions hoisted from `fp.main` agree with the linearization of `fp`. -/
@@ -492,22 +492,22 @@ theorem linearize_callsDown (fp : Flat.Prog) (M : Nat) : (linearize fp M).CallsD
 
 /-- The callee need of the code of a hoisted statement is the Flat call measure of the
 statement. -/
-theorem hoist_callMax (φ : FrameModel) (P : Prog) : ∀ (s : Stmt) (pc : Nat) (fs : List Flat.Tab.Fn),
+theorem hoist_callMax (frameModel : FrameModel) (P : Prog) : ∀ (s : Stmt) (pc : Nat) (fs : List Flat.Tab.Fn),
     Flat.Tab.Down fs → Agrees (hoistS s fs).2 P →
-    callMax (needs φ P.funs) (linT (hoistS s fs).1 pc) = Stmt.callBytes φ s
+    callMax (needs frameModel P.funs) (linT (hoistS s fs).1 pc) = Stmt.callBytes frameModel s
   | .seq a b, pc, fs, hd, h => by
     simp only [hoistS, linT, callMax_append, Stmt.callBytes, len_hoistS] at h ⊢
-    rw [hoist_callMax φ P a pc fs hd (h.mono (hoistS_prefix b _)),
-      hoist_callMax φ P b _ _ (Flat.Tab.hoistS_down a fs hd).1 h]
+    rw [hoist_callMax frameModel P a pc fs hd (h.mono (hoistS_prefix b _)),
+      hoist_callMax frameModel P b _ _ (Flat.Tab.hoistS_down a fs hd).1 h]
   | .ite c t e, pc, fs, hd, h => by
     simp only [hoistS, linT, callMax_append, Stmt.callBytes, len_hoistS] at h ⊢
-    rw [hoist_callMax φ P t _ fs hd (h.mono (hoistS_prefix e _)),
-      hoist_callMax φ P e _ _ (Flat.Tab.hoistS_down t fs hd).1 h]
+    rw [hoist_callMax frameModel P t _ fs hd (h.mono (hoistS_prefix e _)),
+      hoist_callMax frameModel P e _ _ (Flat.Tab.hoistS_down t fs hd).1 h]
     simp only [callMax]; omega
   | .while pre c body, pc, fs, hd, h => by
     simp only [hoistS, linT, callMax_append, Stmt.callBytes, len_hoistS] at h ⊢
-    rw [hoist_callMax φ P pre _ fs hd (h.mono (hoistS_prefix body _)),
-      hoist_callMax φ P body _ _ (Flat.Tab.hoistS_down pre fs hd).1 h]
+    rw [hoist_callMax frameModel P pre _ fs hd (h.mono (hoistS_prefix body _)),
+      hoist_callMax frameModel P body _ _ (Flat.Tab.hoistS_down pre fs hd).1 h]
     simp only [callMax]; omega
   | .call name fr mem body ret args d, _, fs, hd, h => by
     simp only [hoistS, linT, Stmt.callBytes] at h ⊢
@@ -519,9 +519,9 @@ theorem hoist_callMax (φ : FrameModel) (P : Prog) : ∀ (s : Stmt) (pc : Nat) (
       intro g' a d hm
       simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false] at hm
       exact linT_calls _ _ ha.2.1 g' a d hm
-    simp only [callMax, List.getD_eq_getElem?_getD, needs_get φ _ _ _ hg, Option.getD_some,
+    simp only [callMax, List.getD_eq_getElem?_getD, needs_get frameModel _ _ _ hg, Option.getD_some,
       fnNeed, callMax_take _ _ _ hc, hfr, hcode, callMax_append,
-      hoist_callMax φ P body 0 fs hd (h.mono (addFn_prefix _ _))]
+      hoist_callMax frameModel P body 0 fs hd (h.mono (addFn_prefix _ _))]
     omega
   | .ext .., _, _, _, _ => by simp [hoistS, linT, callMax, Stmt.callBytes]
   | .skip, _, _, _, _ | .mov .., _, _, _, _ | .bin .., _, _, _, _ | .load .., _, _, _, _
@@ -529,8 +529,8 @@ theorem hoist_callMax (φ : FrameModel) (P : Prog) : ∀ (s : Stmt) (pc : Nat) (
 
 /-- The static stack bound of a linearized program is exactly the main frame plus the Flat call
 measure, in which every callee is counted with its declared frame. -/
-theorem linearize_stackBytes (φ : FrameModel) (fp : Flat.Prog) (M : Nat) :
-    (linearize fp M).stackBytes φ = φ.frame fp.frame + Stmt.callBytes φ fp.main := by
+theorem linearize_stackBytes (frameModel : FrameModel) (fp : Flat.Prog) (M : Nat) :
+    (linearize fp M).stackBytes frameModel = frameModel.frame fp.frame + Stmt.callBytes frameModel fp.main := by
   have hd := Flat.Tab.hoistS_down fp.main [] (fun _ _ h => by simp at h)
   have hc : ∀ g' a d, Instr.call g' a d ∈
       linT (hoistS fp.main []).1 0 ++ [.jmp (Stmt.len fp.main)] → g' < (linearize fp M).main := by
@@ -538,9 +538,9 @@ theorem linearize_stackBytes (φ : FrameModel) (fp : Flat.Prog) (M : Nat) :
     simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false] at hm
     rw [linearize_main_eq]; exact linT_calls _ _ hd.2 g' a d hm
   simp only [Prog.stackBytes, List.getD_eq_getElem?_getD]
-  rw [needs_get φ _ _ _ (linearize_main fp M)]
+  rw [needs_get frameModel _ _ _ (linearize_main fp M)]
   simp only [Option.getD_some, fnNeed, callMax_take _ _ _ hc, callMax_append,
-    hoist_callMax φ _ fp.main 0 [] (fun _ _ h => by simp at h) (agrees_hoist fp M)]
+    hoist_callMax frameModel _ fp.main 0 [] (fun _ _ h => by simp at h) (agrees_hoist fp M)]
   simp only [callMax]; omega
 
 /-! ## Well-formedness of linearized code -/
@@ -646,7 +646,7 @@ The lowering `lower` keeps every Core value in byte memory at addresses
 image `linearize fp M` has that data region, so Lin's `load` and `store` outside `[D, D + M)` are
 stuck, which lets `select` keep Lin's memory in a machine region of exactly `M` bytes.
 
-`InBounds κ D ω fp M` states that every Flat state reachable from `fp.init` accesses memory only in
+`InBounds costModel D oracle fp M` states that every Flat state reachable from `fp.init` accesses memory only in
 `[D, D + M)`. Under it, `linearize_sim` is the simulation from Flat to Lin with the data region. The
 decidable check `withinB` decides `Flat.Stmt.Within`, so that the lowering can prove its code stays
 within its frames and its linearization is therefore well formed.
@@ -654,37 +654,37 @@ within its frames and its linearization is therefore well formed.
 
 /-! ## The bounds hypothesis -/
 
-/-- Every Flat state reachable from `fp.init` under `κ`, `D` and `ω` makes its memory access, if
+/-- Every Flat state reachable from `fp.init` under `costModel`, `D` and `oracle` makes its memory access, if
 any, inside `[D, D + M)`. -/
-def InBounds (κ : CostModel) (D : UInt64) (ω : Oracle) (fp : Flat.Prog) (M : Nat) : Prop :=
-  ∀ s, Flat.Reach κ D ω fp.init s → MemIn D M s
+def InBounds (costModel : CostModel) (D : UInt64) (oracle : Oracle) (fp : Flat.Prog) (M : Nat) : Prop :=
+  ∀ s, Flat.Reach costModel D oracle fp.init s → MemIn D M s
 
 /-! ## The simulation -/
 
-theorem reach_next {κ : CostModel} {D : UInt64} {ω : Oracle} {s₀ s : Flat.State} (h : Flat.Reach κ D ω s₀ s) :
-    Flat.Reach κ D ω s₀ (Flat.next κ D ω s) := by
+theorem reach_next {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s₀ s : Flat.State} (h : Flat.Reach costModel D oracle s₀ s) :
+    Flat.Reach costModel D oracle s₀ (Flat.next costModel D oracle s) := by
   obtain ⟨n, rfl⟩ := h
   exact ⟨n + 1, by rw [Flat.nextN_add]; rfl⟩
 
 /-- The forward simulation from Flat to Lin with a data region, with factor 1, along the Flat states
 reachable from `fp.init`, provided every such state accesses only `[D, D + M)`. -/
-def linearize_sim (fp : Flat.Prog) (M : Nat) (D : UInt64) (ω : Oracle) (κ : CostModel)
-    (hB : InBounds κ D ω fp M) : FwdSim (Flat.sem κ D) (Lin.sem κ D (linearize fp M)) ω :=
-  linSimI (linearize fp M) D ω κ (Flat.Reach κ D ω fp.init) (fun _ h => reach_next h)
+def linearize_sim (fp : Flat.Prog) (M : Nat) (D : UInt64) (oracle : Oracle) (costModel : CostModel)
+    (hB : InBounds costModel D oracle fp M) : FwdSim (Flat.sem costModel D) (Lin.sem costModel D (linearize fp M)) oracle :=
+  linSimI (linearize fp M) D oracle costModel (Flat.Reach costModel D oracle fp.init) (fun _ h => reach_next h)
     (fun s h => hB s h)
 
-theorem linearize_sim_init (fp : Flat.Prog) (M : Nat) (D : UInt64) (ω : Oracle) (κ : CostModel)
-    (hB : InBounds κ D ω fp M) :
-    (linearize_sim fp M D ω κ hB).R (measure fp.init) fp.init (linearize fp M).init :=
+theorem linearize_sim_init (fp : Flat.Prog) (M : Nat) (D : UInt64) (oracle : Oracle) (costModel : CostModel)
+    (hB : InBounds costModel D oracle fp M) :
+    (linearize_sim fp M D oracle costModel hB).R (measure fp.init) fp.init (linearize fp M).init :=
   ⟨rfl, rel_init fp M, Flat.Reach.refl _⟩
 
 /-- `linearize` is correct. It is a forward simulation with factor 1 from Flat to Lin with the data
 region, relating the initial states. -/
-theorem linearize_sound (fp : Flat.Prog) (M : Nat) (D : UInt64) (ω : Oracle) (κ : CostModel)
-    (hB : InBounds κ D ω fp M) :
-    ∃ sim : FwdSim (Flat.sem κ D) (Lin.sem κ D (linearize fp M)) ω, sim.factor = 1 ∧
+theorem linearize_sound (fp : Flat.Prog) (M : Nat) (D : UInt64) (oracle : Oracle) (costModel : CostModel)
+    (hB : InBounds costModel D oracle fp M) :
+    ∃ sim : FwdSim (Flat.sem costModel D) (Lin.sem costModel D (linearize fp M)) oracle, sim.factor = 1 ∧
       ∃ i, sim.R i fp.init (linearize fp M).init :=
-  ⟨linearize_sim fp M D ω κ hB, rfl, _, linearize_sim_init fp M D ω κ hB⟩
+  ⟨linearize_sim fp M D oracle costModel hB, rfl, _, linearize_sim_init fp M D oracle costModel hB⟩
 
 /-! ## A decidable frame check -/
 

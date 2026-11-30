@@ -49,7 +49,7 @@ mp program cProg (root : C) init cInit step cStep invariant fun r => r.n < 10
 example : cProg.InvInitGoal = ⦃True⦄ cInit ⦃fun r => r.n < 10⦄ := rfl
 example : cProg.InvStepGoal = ∀ r : C,
     (r.n.toNat < 10 → r.n.toNat < 10) ∧ ⦃r.n.toNat < 10⦄ cStep r ⦃fun x => x.2.1.n.toNat < 10⦄ := rfl
-example : ∀ ω n, (cProg.run ω n).1.n.toNat < 10 := cProg.inv
+example : ∀ oracle n, (cProg.run oracle n).1.n.toNat < 10 := cProg.inv
 example : cProg.Safe := cProg.safe
 
 /-! ## Effectful `init` and `step` -/
@@ -73,9 +73,9 @@ mp def eStep (r : &mut C) requires r.n < 10 : Unit := do
 
 mp program eProg (root : C) init eInit step eStep invariant fun r => r.n < 10
 
-example : eProg.InvStepGoal = ∀ ω (r : C), (r.n < 10 → r.n < 10) ∧
-    ⦃fun _ => r.n < 10⦄ eStep ω r ⦃fun x _ => x.2.1.n < 10⦄ := rfl
-example : ∀ ω n, (eProg.run ω n).1.n.toNat < 10 := eProg.inv
+example : eProg.InvStepGoal = ∀ oracle (r : C), (r.n < 10 → r.n < 10) ∧
+    ⦃fun _ => r.n < 10⦄ eStep oracle r ⦃fun x _ => x.2.1.n < 10⦄ := rfl
+example : ∀ oracle n, (eProg.run oracle n).1.n.toNat < 10 := eProg.inv
 example : eProg.Safe := eProg.safe
 
 /-! ## An invariant proved by hand: `mp prove p.inv_step` -/
@@ -104,7 +104,7 @@ mp prove twoProg.inv_step := fun r => ⟨id, by
   omega⟩
 
 example : twoProg.Safe := twoProg.safe
-example : ∀ ω n, Even64 (twoProg.run ω n).1.n := twoProg.inv
+example : ∀ oracle n, Even64 (twoProg.run oracle n).1.n := twoProg.inv
 
 /-! ## Without an invariant -/
 

@@ -45,10 +45,10 @@ theorem callees_calls (n : String) (fr : Nat) (r : List Flat.Operand) : ∀ l : 
 
 /-- The needs of two lists of functions with the same frames and callees and without C calls
 are equal. -/
-theorem needsFrom_congr (φ : FrameModel) : ∀ (fs gs : List Lin.Fn) (acc : List Nat),
+theorem needsFrom_congr (frameModel : FrameModel) : ∀ (fs gs : List Lin.Fn) (acc : List Nat),
     noCCalls fs = true → noCCalls gs = true →
     fs.map (fun f => (f.frame, callees f)) = gs.map (fun f => (f.frame, callees f)) →
-    Lin.needsFrom φ acc fs = Lin.needsFrom φ acc gs
+    Lin.needsFrom frameModel acc fs = Lin.needsFrom frameModel acc gs
   | [], [], _, _, _, _ => rfl
   | [], _ :: _, _, _, _, h => by simp at h
   | _ :: _, [], _, _, _, h => by simp at h
@@ -64,13 +64,13 @@ theorem needsFrom_congr (φ : FrameModel) : ∀ (fs gs : List Lin.Fn) (acc : Lis
       simp only [callees] at hc ⊢
       rw [hc]
     rw [hf, this]
-    exact needsFrom_congr φ fs gs _ (by simpa [noCCalls] using hfs.2)
+    exact needsFrom_congr frameModel fs gs _ (by simpa [noCCalls] using hfs.2)
       (by simpa [noCCalls] using hgs.2) hr
 
 /-- The linker's stack bound, from the frame and the callees of every function, is the program's
 stack bound. -/
-theorem stackOf_eq (φ : FrameModel) (P : Lin.Prog) (hc : noCCalls P.funs = true) :
-    stackOf φ (P.funs.map fun f => (f.frame, callees f)) P.main = P.stackBytes φ := by
+theorem stackOf_eq (frameModel : FrameModel) (P : Lin.Prog) (hc : noCCalls P.funs = true) :
+    stackOf frameModel (P.funs.map fun f => (f.frame, callees f)) P.main = P.stackBytes frameModel := by
   unfold stackOf Lin.Prog.stackBytes Lin.needs
   rw [List.map_map]
   congr 1

@@ -14,7 +14,7 @@ import all Examples.Httpd.InBuf
 The static cost of `findEnd` charges its loop for the whole capacity of the slice. Its loop stops
 at the first CR LF CR LF, so its cost contract charges the loop's count `r + 2`, where `r` is the
 index it returns, and a caller that searches only the bytes it has not searched before is charged
-for those bytes. `findAt κ m` is the static cost of a search whose loop runs `m` times, which grows
+for those bytes. `findAt costModel m` is the static cost of a search whose loop runs `m` times, which grows
 by the same amount with each byte.
 -/
 
@@ -25,11 +25,11 @@ open Millipede
 /-- `findEnd` stops at its result: a run takes at most the steps that the static cost charges the
 same term with its loop's count `r + 2`, where `r` is the index of the first CR LF CR LF or the
 length of the slice. -/
-theorem findEnd.costFirst (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
+theorem findEnd.costFirst (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) (oracle : Oracle)
     (sl : UInt64) (s : Slots UInt8 N) (w : World)
     (h : sl.toNat ≤ N ∧ ∀ k, k < sl.toNat → s.isFull k = true) :
-    ((findEnd.exp N hN).exec ω .nil κ .nil .copy (.cons sl (.cons s .nil)) w).steps ≤
-      ((findEnd.exp N hN).withCount ((findEnd N hN s sl).run.fst.toNat + 2)).cost κ .nil .copy := by
+    ((findEnd.exp N hN).exec oracle .nil costModel .nil .copy (.cons sl (.cons s .nil)) w).steps ≤
+      ((findEnd.exp N hN).withCount ((findEnd N hN s sl).run.fst.toNat + 2)).cost costModel .nil .copy := by
   have hp := findEnd.post N hN s sl h
   generalize (findEnd N hN s sl).run.fst = r at hp
   have hsl := sl.toNat_lt
@@ -95,10 +95,10 @@ theorem findEnd.costFirst (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Ora
 
 /-- `findEnd` searches at most its slice: a run takes at most the steps that the static cost charges
 the same term with its loop's count `sl + 1`, whatever the bytes. -/
-theorem findEnd.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
+theorem findEnd.costWithin (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) (oracle : Oracle)
     (sl : UInt64) (s : Slots UInt8 N) (w : World) :
-    ((findEnd.exp N hN).exec ω .nil κ .nil .copy (.cons sl (.cons s .nil)) w).steps ≤
-      ((findEnd.exp N hN).withCount (sl.toNat + 1)).cost κ .nil .copy := by
+    ((findEnd.exp N hN).exec oracle .nil costModel .nil .copy (.cons sl (.cons s .nil)) w).steps ≤
+      ((findEnd.exp N hN).withCount (sl.toNat + 1)).cost costModel .nil .copy := by
   have hsl := sl.toNat_lt
   delta findEnd.exp
   simp only [Exp.withCount]
@@ -129,25 +129,25 @@ theorem findEnd.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Or
     · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote]
 
 /-- `findEnd`'s cost contract: a run searches the slice up to its result. -/
-mp cost findEnd ≤ ((findEnd.exp N hN).withCount (result.1.toNat + 2)).cost κ .nil .copy := by
-  intro N hN κ ω w s sl h
+mp cost findEnd ≤ ((findEnd.exp N hN).withCount (result.1.toNat + 2)).cost costModel .nil .copy := by
+  intro N hN costModel oracle w s sl h
   simp only [findEnd.exp_denote]
-  exact findEnd.costFirst N hN κ ω sl s w (by simpa [findEnd.req] using h)
+  exact findEnd.costFirst N hN costModel oracle sl s w (by simpa [findEnd.req] using h)
 
 /-- The static cost of a search for the end of a header block whose loop runs `m` times, which does
 not depend on the capacity of the slice. -/
-def findAt (κ : CostModel) (m : Nat) : Nat := ((findEnd.exp 0 (by decide)).withCount m).cost κ .nil .copy
+def findAt (costModel : CostModel) (m : Nat) : Nat := ((findEnd.exp 0 (by decide)).withCount m).cost costModel .nil .copy
 
-theorem findAt_eq (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (m : Nat) :
-    ((findEnd.exp N hN).withCount m).cost κ .nil .copy = findAt κ m := (rfl)
+theorem findAt_eq (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) (m : Nat) :
+    ((findEnd.exp N hN).withCount m).cost costModel .nil .copy = findAt costModel m := (rfl)
 
 /-- The cost of a search grows by the same amount with each byte. -/
-theorem findAt_lin (κ : CostModel) (m : Nat) : findAt κ m = findAt κ 0 + m * (findAt κ 1 - findAt κ 0) := by
-  have h : findAt κ m + m * findAt κ 0 = findAt κ 0 + m * findAt κ 1 := by
+theorem findAt_lin (costModel : CostModel) (m : Nat) : findAt costModel m = findAt costModel 0 + m * (findAt costModel 1 - findAt costModel 0) := by
+  have h : findAt costModel m + m * findAt costModel 0 = findAt costModel 0 + m * findAt costModel 1 := by
     delta findAt findEnd.exp
     simp only [Exp.withCount, Exp.cost, Nat.zero_mul, Nat.one_mul, Nat.add_zero, Nat.mul_add]
     omega
-  have := Nat.mul_le_mul_left m (Exp.withCount_cost_mono (C := .nil) κ (Nat.zero_le 1) .copy (findEnd.exp 0 (by decide)))
+  have := Nat.mul_le_mul_left m (Exp.withCount_cost_mono (C := .nil) costModel (Nat.zero_le 1) .copy (findEnd.exp 0 (by decide)))
   rw [Nat.mul_sub]
   simp only [findAt] at *
   omega

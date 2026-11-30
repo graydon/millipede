@@ -102,7 +102,7 @@ def postCallees (gs : Array Syntax) : TacticM (Array PostCallee) := do
     let some gci := env.find? g | continue
     let arity ← forallTelescope gci.type fun xs _ => pure xs.size
     let nPost ← forallTelescope pci.type fun xs _ => pure xs.size
-    -- An effectful `post : ∀ ω w x…, …` has one binder more than `g ω x…`, and the call is
+    -- An effectful `post : ∀ oracle w x…, …` has one binder more than `g oracle x…`, and the call is
     -- `.run w`.
     let eff := nPost > arity && (← forallTelescope gci.type fun _ b => pure (b.isAppOf ``StateT))
     let oracle ← forallTelescope gci.type fun xs _ => do
@@ -113,8 +113,8 @@ def postCallees (gs : Array Syntax) : TacticM (Array PostCallee) := do
   return out
 
 /-- The calls of the callee `c` in `t`, each with the arguments of `c.post` before its premise.
-For a pure callee the call is `g a…`; for an effectful one it is `(g ω a…).run w`, whose `post`
-takes `ω w a…`, after the variables of a generic callee. The calls `e` with `skip e` are left out. -/
+For a pure callee the call is `g a…`; for an effectful one it is `(g oracle a…).run w`, whose `post`
+takes `oracle w a…`, after the variables of a generic callee. The calls `e` with `skip e` are left out. -/
 def postCalls (c : PostCallee) (t : Expr) (skip : Expr → Bool := fun _ => false) :
     MetaM (Array (Expr × Array Expr)) := do
   let mut out := #[]
@@ -146,7 +146,7 @@ def closedPremise (R : Expr) : TacticM (Option Expr) := do
   return none
 
 /-- `mp_inst_posts [g, …]` adds a callee's contract at each call. For every call `g a…` of a pure
-`g`, or `(g ω a…).run w` of an effectful one, in the goal or its hypotheses, it adds `g.post a…`
+`g`, or `(g oracle a…).run w` of an effectful one, in the goal or its hypotheses, it adds `g.post a…`
 as a hypothesis, with its `requires` discharged when it is closed (`closedPremise`). `grind` alone
 instantiates `g.post` only through the pattern of its conclusion, so a closed premise that it
 cannot see would keep it from using the contract. `mp_inst_posts keep [g, …]` leaves every
@@ -188,11 +188,11 @@ partial def tupleOf (ty : Expr) (ls : Array Expr) (fuel : Nat := 8) : MetaM (Exp
   return (← mkAppM ``Prod.mk #[a, b], ls)
 
 /-- The statement that the goal `g` follows from the contracts of its calls of the callees `cs`,
-with each call's value replaced by variables: `∀ Γ₀ x₁ h₁ … xₙ hₙ Γ₁, t`. Here `xᵢ` are the
+with each call's value replaced by variables: `∀ varTypes₀ x₁ h₁ … xₙ hₙ varTypes₁, t`. Here `xᵢ` are the
 components of the value of the `i`-th call, inner calls first, `hᵢ : Rᵢ → Qᵢ` is its contract at
-the variables of the calls before it, `Γ₀` is the context of `g` that mentions no call and `Γ₁`
+the variables of the calls before it, `varTypes₀` is the context of `g` that mentions no call and `varTypes₁`
 the hypotheses that do. It comes with the arguments that give back `g`, which are the context,
-the components of the calls' values and their contracts `g.post a…`, and with the size of `Γ₀`
+the components of the calls' values and their contracts `g.post a…`, and with the size of `varTypes₀`
 and the number of components of each call. It is `none` when `g` has no such call, a variable
 whose type mentions one, or a `let` variable. -/
 def postStatement (g : MVarId) (cs : Array PostCallee) :
@@ -211,15 +211,15 @@ def postStatement (g : MVarId) (cs : Array PostCallee) :
   if calls.isEmpty then return none
   calls := calls.qsort fun a b => a.1.approxDepth < b.1.approxDepth
   let mentions (e : Expr) : Bool := calls.any fun (c, _) => (e.find? (· == c)).isSome
-  let mut Γ₀ := #[]
-  let mut Γ₁ := #[]
+  let mut varTypes₀ := #[]
+  let mut varTypes₁ := #[]
   for (d, ty) in decls.zip tys do
     -- A `let` variable is not a binder that the arguments fill.
     if d.value?.isSome then return none
     if mentions ty then
       unless ← isProp ty do return none
-      Γ₁ := Γ₁.push (d, ty)
-    else Γ₀ := Γ₀.push d.toExpr
+      varTypes₁ := varTypes₁.push (d, ty)
+    else varTypes₀ := varTypes₀.push d.toExpr
   -- A call's value is `(g a…).run`, or the call itself for an effectful callee; both are replaced,
   -- at the variables of the calls before it.
   let values ← calls.mapM fun (c, _) =>
@@ -243,21 +243,21 @@ def postStatement (g : MVarId) (cs : Array PostCallee) :
     let hs ← calls.mapIdxM fun i (_, p) => do
       return (Name.mkSimple s!"hpost{i}", rep (← instantiateMVars (← inferType p)))
     withLocalDeclsDND hs fun hs => do
-      let γ := Γ₁.map fun (d, ty) => (d.userName, rep ty)
+      let γ := varTypes₁.map fun (d, ty) => (d.userName, rep ty)
       withLocalDeclsDND γ fun γ => do
         let xs := (groups.zip hs).flatMap fun (g, h) => g.push h
-        mkForallFVars (Γ₀ ++ xs ++ γ) (rep tgt)
+        mkForallFVars (varTypes₀ ++ xs ++ γ) (rep tgt)
   let st ← instantiateMVars st
   if st.hasFVar || st.hasMVar then return none
   -- The components of each call's value, and its contract.
-  let mut args := Γ₀
+  let mut args := varTypes₀
   let mut counts := #[]
   for (v, (_, p)) in values.zip calls do
     let comps ← prodComps (← inferType v)
     args := args ++ (← comps.toArray.mapM fun (_, proj) => proj v) ++ #[p]
     counts := counts.push comps.length
-  args := args ++ Γ₁.map (·.1.toExpr)
-  return some (st, args, Γ₀.size, counts)
+  args := args ++ varTypes₁.map (·.1.toExpr)
+  return some (st, args, varTypes₀.size, counts)
 
 /-- `e` with the projections of pairs reduced, `(a, b).1` to `a`, and `Id.run x` to `x`, so that a
 contract `(a, b).1 = e` is an equation for the variable `a`. -/

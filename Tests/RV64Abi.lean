@@ -31,21 +31,21 @@ def oAbi : Compile.Options := { abi := true }
 /-- Compiles `p` for RV64 Linux with options `o`, loads and runs it for at most `fuel` steps. It
 returns the final events, the instruction count, whether the machine halted, the deepest stack
 and the instruction count at each event. -/
-def runWith (o : Compile.Options) (ω : Oracle) (p : Program) (fuel : Nat) :
+def runWith (o : Compile.Options) (oracle : Oracle) (p : Program) (fuel : Nat) :
     Option (List Event × Nat × Bool × Nat × List Nat) := do
   let b ← (compileWith o p rv64Linux).toOption
   let s₀ ← rv64Linux.fmt.load b.data.toList
-  let (s, d, ats) ← runTrack rv64Linux ω (rv64Linux.isa.sp s₀.regs) fuel (s₀, 0) 0 []
+  let (s, d, ats) ← runTrack rv64Linux oracle (rv64Linux.isa.sp s₀.regs) fuel (s₀, 0) 0 []
   pure (s.1.world.events, s.2, s.1.world.halted, d, ats)
 
 /-- The check of `Tests.Top.agreesOn` under options `o`, against the source trace `ev` of the
 step at which the source halts. -/
-def agreesWith (o : Compile.Options) (ω : Oracle) (p : Program) (fuel : Nat)
-    (ev : Nat → List Event := p.events ω) : Bool :=
-  match runWith o ω p fuel, haltStep ω p 20 with
+def agreesWith (o : Compile.Options) (oracle : Oracle) (p : Program) (fuel : Nat)
+    (ev : Nat → List Event := p.events oracle) : Bool :=
+  match runWith o oracle p fuel, haltStep oracle p 20 with
   | some (ev', instrs, halted, depth, ats), some k =>
-    halted && ev' == ev k && instrs ≤ costUpTo rv64Linux.κ ω p k &&
-      eventsInBudget rv64Linux.κ ω p ats && depth ≤ p.stackBytes rv64Linux.φ
+    halted && ev' == ev k && instrs ≤ costUpTo rv64Linux.costModel oracle p k &&
+      eventsInBudget rv64Linux.costModel oracle p ats && depth ≤ p.stackBytes rv64Linux.frameModel
   | _, _ => false
 
 /-- Whether the image under the standard convention differs from the one under the caller-saves
@@ -59,7 +59,7 @@ def differs (p : Program) : Bool :=
 example : CompileSound.Statement (compileWith oAbi) rv64Linux :=
   compileWith_sound_of_backend oAbi (rv64Backend oAbi) (rv64Backend_laws oAbi) rfl
 
-#guard agreesWith oAbi ω0 callProg 20000
+#guard agreesWith oAbi oracle0 callProg 20000
 #guard agreesWith oAbi ωc callProg 20000
 #guard differs callProg
 -- The program compiles with every Core pass, without falling back.
@@ -72,7 +72,7 @@ def oAbi0 : Compile.Options := { oAbi with opt := {}, fallback := false }
 
 /-- The linearized program of `p` under options `o`, before the Lin passes. -/
 def linAt (o : Compile.Options) (p : Program) : Lin.Prog :=
-  match Compile.lowerAt (o.opt.optimize rv64Linux.κ rv64Linux.φ p) with
+  match Compile.lowerAt (o.opt.optimize rv64Linux.costModel rv64Linux.frameModel p) with
   | .ok l => Compile.pre o (Lin.linearizeTab l.tab l.memBytes)
   | .error _ => default
 
@@ -80,7 +80,7 @@ def linAt (o : Compile.Options) (p : Program) : Lin.Prog :=
 def noCopy (o : Compile.Options) : RegAlloc.Alloc.Classes :=
   { Compile.rv64Cls o (Compile.rv64C o) with entryCopy := false }
 
-#guard agreesWith oAbi0 ω0 callProg 20000
+#guard agreesWith oAbi0 oracle0 callProg 20000
 #guard agreesWith oAbi0 ωc callProg 20000
 #guard agreesWith { oAbi0 with callerFirst := none } ωc callProg 20000
 

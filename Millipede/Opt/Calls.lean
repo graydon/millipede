@@ -38,10 +38,10 @@ open Opt
 abbrev BodyMap := ∀ {ps : List Ty} {r : Ty}, Exp [] ps r → Exp [] ps r
 
 /-- A rewrite of terms in every context. -/
-abbrev TermMap := ∀ {Γ : List Ty} {t : Ty}, Exp [] Γ t → Exp [] Γ t
+abbrev TermMap := ∀ {varTypes : List Ty} {t : Ty}, Exp [] varTypes t → Exp [] varTypes t
 
 /-- Replaces the body `b` of each call site by `g b`, without entering bodies. -/
-def Exp.mapCalls (g : BodyMap) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+def Exp.mapCalls (g : BodyMap) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
   | _, _, .atom a => .atom a
   | _, _, .let_ e₁ e₂ => .let_ (e₁.mapCalls g) (e₂.mapCalls g)
   | _, _, .ite c e₁ e₂ => .ite c (e₁.mapCalls g) (e₂.mapCalls g)
@@ -65,7 +65,7 @@ def Exp.mapCalls (g : BodyMap) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t →
   | _, _, .loop n cs init c b k => .loop n cs init (c.mapCalls g) (b.mapCalls g) (k.mapCalls g)
 
 /-- `Exp.bu f` without entering the bodies of callees. -/
-def Exp.buNC (f : TermMap) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+def Exp.buNC (f : TermMap) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
   | _, _, .atom a => f (.atom a)
   | _, _, .let_ e₁ e₂ => f (.let_ (e₁.buNC f) (e₂.buNC f))
   | _, _, .ite c e₁ e₂ => f (.ite c (e₁.buNC f) (e₂.buNC f))
@@ -89,17 +89,17 @@ def Exp.buNC (f : TermMap) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp
   | _, _, .loop n cs init c b k => f (.loop n cs init (c.buNC f) (b.buNC f) (k.buNC f))
 
 /-- A call site with its body rewritten by `g`. -/
-def FnDef.map (g : BodyMap) (f : FnDef) : FnDef := ⟨f.name, f.ps, f.r, g f.body⟩
+def FnDef.map (g : BodyMap) (f : FnDef) : FnDef := ⟨f.name, f.params, f.ret, g f.body⟩
 
 @[simp] theorem FnDef.map_name (g : BodyMap) (f : FnDef) : (f.map g).name = f.name := rfl
 
-theorem Exp.mapCalls_mapCalls (g h : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.mapCalls_mapCalls (g h : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     (e.mapCalls g).mapCalls h = e.mapCalls (fun b => h (g b)) := by
   induction e
   fmem_nil
   all_goals simp only [Exp.mapCalls, *]
 
-theorem Exp.calls_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.calls_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     (e.mapCalls g).calls = e.calls.map (FnDef.map g) := by
   induction e
   fmem_nil
@@ -108,9 +108,9 @@ theorem Exp.calls_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ 
 
 /-- A rule that never makes a call site: every site of its result is a site of its input. -/
 def KeepsCalls (R : TermMap) : Prop :=
-  ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), ∀ f ∈ (R e).calls, f ∈ e.calls
+  ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t), ∀ f ∈ (R e).calls, f ∈ e.calls
 
-theorem Exp.calls_buNC {R : TermMap} (hR : KeepsCalls R) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.calls_buNC {R : TermMap} (hR : KeepsCalls R) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     ∀ f ∈ (e.buNC R).calls, f ∈ e.calls := by
   induction e
   fmem_nil
@@ -123,11 +123,11 @@ theorem Exp.calls_buNC {R : TermMap} (hR : KeepsCalls R) {Γ : List Ty} {t : Ty}
 at every node, after the bodies are rewritten, with a rule `Rn` that reads no body. The agreement
 may depend on a property `P` of the call sites. -/
 theorem Exp.bu_eq_of (R Rn : TermMap) (P : FnDef → Prop) (hRn : KeepsCalls Rn)
-    (hR : ∀ {Γ : List Ty} {t : Ty} (x : Exp [] Γ t), (∀ f ∈ x.calls, P f) →
+    (hR : ∀ {varTypes : List Ty} {t : Ty} (x : Exp [] varTypes t), (∀ f ∈ x.calls, P f) →
       R (x.mapCalls (·.bu R)) = (Rn x).mapCalls (·.bu R))
-    {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (he : ∀ f ∈ e.calls, P f) :
+    {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (he : ∀ f ∈ e.calls, P f) :
     e.bu R = (e.buNC Rn).mapCalls (·.bu R) := by
-  have hR' : ∀ {Γ : List Ty} {t : Ty} (x y : Exp [] Γ t), y = x.mapCalls (·.bu R) →
+  have hR' : ∀ {varTypes : List Ty} {t : Ty} (x y : Exp [] varTypes t), y = x.mapCalls (·.bu R) →
       (∀ f ∈ x.calls, P f) → R y = (Rn x).mapCalls (·.bu R) := fun x _ h hp => h ▸ hR x hp
   induction e with
   | callB n b args =>
@@ -174,34 +174,34 @@ theorem Exp.bu_eq_of (R Rn : TermMap) (P : FnDef → Prop) (hRn : KeepsCalls Rn)
 
 /-! ## The rules of the passes read no body -/
 
-theorem Exp.subst_mapCalls (g : BodyMap) {Γ Δ : List Ty} {t : Ty} (σ : Sub Γ Δ) (e : Exp [] Γ t) :
-    (e.mapCalls g).subst σ = (e.subst σ).map (·.mapCalls g) := by
-  induction e generalizing Δ
+theorem Exp.subst_mapCalls (g : BodyMap) {varTypes scopeTypes : List Ty} {t : Ty} (substMap : Sub varTypes scopeTypes) (e : Exp [] varTypes t) :
+    (e.mapCalls g).subst substMap = (e.subst substMap).map (·.mapCalls g) := by
+  induction e generalizing scopeTypes
   fmem_nil
   all_goals simp only [Exp.mapCalls, Exp.subst, *]
   all_goals simp [Option.bind_map, Option.map_bind, Function.comp_def, Exp.mapCalls]
 
-theorem Exp.calls_subst {Γ Δ : List Ty} {t : Ty} (σ : Sub Γ Δ) (e : Exp [] Γ t) {e' : Exp [] Δ t}
-    (h : e.subst σ = some e') : e'.calls = e.calls := by
-  induction e generalizing Δ
+theorem Exp.calls_subst {varTypes scopeTypes : List Ty} {t : Ty} (substMap : Sub varTypes scopeTypes) (e : Exp [] varTypes t) {e' : Exp [] scopeTypes t}
+    (h : e.subst substMap = some e') : e'.calls = e.calls := by
+  induction e generalizing scopeTypes
   fmem_nil
   all_goals simp only [Exp.subst, Option.bind_eq_bind, Option.bind_eq_some_iff,
     Option.some.injEq] at h
   all_goals grind [Exp.calls]
 
-theorem Exp.litVal?_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.litVal?_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     (e.mapCalls g).litVal? = e.litVal? := by
   cases e <;> try rfl
   fmem_nil
   all_goals rename_i a; cases a <;> rfl
 
-theorem instOr_mapCalls (g : BodyMap) {Γ : List Ty} {s t : Ty} (v : s.carrier) (k : Exp [] (s :: Γ) t)
-    (d : Exp [] Γ t) : instOr v (k.mapCalls g) (d.mapCalls g) = (instOr v k d).mapCalls g := by
+theorem instOr_mapCalls (g : BodyMap) {varTypes : List Ty} {s t : Ty} (v : s.carrier) (k : Exp [] (s :: varTypes) t)
+    (d : Exp [] varTypes t) : instOr v (k.mapCalls g) (d.mapCalls g) = (instOr v k d).mapCalls g := by
   unfold instOr
   rw [Exp.subst_mapCalls]
   cases k.subst _ <;> rfl
 
-theorem foldRule_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem foldRule_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     foldRule (e.mapCalls g) = (foldRule e).mapCalls g := by
   cases e with
   | let_ e₁ e₂ =>
@@ -233,7 +233,7 @@ theorem foldRule_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t
   | _ => rfl
 
 /-- The calls of `instOr v k d` are those of `k` or those of `d`. -/
-theorem instOr_calls {Γ : List Ty} {s t : Ty} (v : s.carrier) (k : Exp [] (s :: Γ) t) (d : Exp [] Γ t)
+theorem instOr_calls {varTypes : List Ty} {s t : Ty} (v : s.carrier) (k : Exp [] (s :: varTypes) t) (d : Exp [] varTypes t)
     (hd : ∀ f ∈ k.calls, f ∈ d.calls) : ∀ f ∈ (instOr v k d).calls, f ∈ d.calls := by
   unfold instOr
   cases h : k.subst _ with
@@ -241,7 +241,7 @@ theorem instOr_calls {Γ : List Ty} {s t : Ty} (v : s.carrier) (k : Exp [] (s ::
   | some k' => rw [Option.getD_some, Exp.calls_subst _ k h]; exact hd
 
 theorem foldRule_keeps : KeepsCalls foldRule := by
-  intro Γ t e f hf
+  intro varTypes t e f hf
   cases e with
   | let_ e₁ e₂ =>
     simp only [foldRule] at hf
@@ -265,34 +265,34 @@ theorem foldRule_keeps : KeepsCalls foldRule := by
   | _ => exact hf
 
 /-- `Exp.mkOk` reads no callee body. -/
-theorem Exp.mkOk_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.mkOk_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     (e.mapCalls g).mkOk = e.mkOk := by
   induction e
   fmem_nil
   all_goals simp only [Exp.mapCalls, Exp.mkOk, *]
 
-theorem strengthPrim_mapCalls (g : BodyMap) {Γ ps : List Ty} {r : Ty} (p : Prim ps r)
-    (args : Args Γ ps) : (strengthPrim p args).mapCalls g = strengthPrim p args := by
+theorem strengthPrim_mapCalls (g : BodyMap) {varTypes ps : List Ty} {r : Ty} (p : Prim ps r)
+    (args : Args varTypes ps) : (strengthPrim p args).mapCalls g = strengthPrim p args := by
   unfold strengthPrim; split <;> (try split) <;> rfl
 
-theorem strengthPrim_calls {Γ ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args Γ ps) :
+theorem strengthPrim_calls {varTypes ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args varTypes ps) :
     (strengthPrim p args).calls = [] := by
   unfold strengthPrim; split <;> (try split) <;> rfl
 
-theorem strengthRule_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem strengthRule_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     strengthRule (e.mapCalls g) = (strengthRule e).mapCalls g := by
   cases e <;> try rfl
   fmem_nil
   exact (strengthPrim_mapCalls g _ _).symm
 
 theorem strengthRule_keeps : KeepsCalls strengthRule := by
-  intro Γ t e f hf
+  intro varTypes t e f hf
   cases e <;> try exact hf
   fmem_nil
   simp [strengthRule, strengthPrim_calls] at hf
 
 /-- `Exp.pure` with the purity of each callee's body given by a function of its name. -/
-def Exp.pureN (w : String → Bool) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
+def Exp.pureN (w : String → Bool) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Bool
   | _, _, .atom (t := t) _ => !t.linear
   | _, _, .prim _ _ => true
   | _, _, .mk (ps := ps) (t := t) _ _ => !t.linear && ps.all (!·.linear)
@@ -303,7 +303,7 @@ def Exp.pureN (w : String → Bool) : {Γ : List Ty} → {t : Ty} → Exp [] Γ 
   | _, _, .case (t := t) _ _ eP eQ => !t.linear && eP.pureN w && eQ.pureN w
   | _, _, _ => false
 
-theorem Exp.pure_mapCalls (g : BodyMap) (w : String → Bool) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
+theorem Exp.pure_mapCalls (g : BodyMap) (w : String → Bool) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
     (h : ∀ f ∈ e.calls, w f.name = (g f.body).pure) : (e.mapCalls g).pure = e.pureN w := by
   induction e
   fmem_nil
@@ -311,13 +311,13 @@ theorem Exp.pure_mapCalls (g : BodyMap) (w : String → Bool) {Γ : List Ty} {t 
     or_false] at h <;> simp only [Exp.mapCalls, Exp.pure, Exp.pureN] <;> grind
 
 /-- The `dce` rule with the purity of callees given by a function of their names. -/
-def dceRuleN (w : String → Bool) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+def dceRuleN (w : String → Bool) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
   | _, _, .let_ e₁ e₂ =>
     if e₁.pureN w then (e₂.subst (Sub.under none)).getD (.let_ e₁ e₂) else .let_ e₁ e₂
   | _, _, e => e
 
 theorem dceRuleN_keeps (w : String → Bool) : KeepsCalls (dceRuleN w) := by
-  intro Γ t e f hf
+  intro varTypes t e f hf
   cases e <;> try exact hf
   fmem_nil
   rename_i e₁ e₂
@@ -328,7 +328,7 @@ theorem dceRuleN_keeps (w : String → Bool) : KeepsCalls (dceRuleN w) := by
     | some k => simp only [h, Option.getD_some, Exp.calls_subst _ _ h] at hf; simp [Exp.calls, hf]
   · exact hf
 
-theorem dceRule_mapCalls (g : BodyMap) (w : String → Bool) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
+theorem dceRule_mapCalls (g : BodyMap) (w : String → Bool) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
     (h : ∀ f ∈ e.calls, w f.name = (g f.body).pure) :
     dceRule (e.mapCalls g) = (dceRuleN w e).mapCalls g := by
   cases e <;> try rfl
@@ -343,15 +343,15 @@ theorem dceRule_mapCalls (g : BodyMap) (w : String → Bool) {Γ : List Ty} {t :
 /-! ## More facts about `mapCalls` -/
 
 theorem Exp.buNC_mapCalls (g : BodyMap) {R : TermMap}
-    (hR : ∀ {Γ : List Ty} {t : Ty} (x : Exp [] Γ t), R (x.mapCalls g) = (R x).mapCalls g)
-    {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : (e.mapCalls g).buNC R = (e.buNC R).mapCalls g := by
-  have hR' : ∀ {Γ : List Ty} {t : Ty} (x y : Exp [] Γ t), y = x.mapCalls g → R y = (R x).mapCalls g :=
+    (hR : ∀ {varTypes : List Ty} {t : Ty} (x : Exp [] varTypes t), R (x.mapCalls g) = (R x).mapCalls g)
+    {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : (e.mapCalls g).buNC R = (e.buNC R).mapCalls g := by
+  have hR' : ∀ {varTypes : List Ty} {t : Ty} (x y : Exp [] varTypes t), y = x.mapCalls g → R y = (R x).mapCalls g :=
     fun x _ h => h ▸ hR x
   induction e
   fmem_nil
   all_goals simp only [Exp.mapCalls, Exp.buNC, *] <;> exact hR' _ _ rfl
 
-theorem Exp.mapCalls_congr {g₁ g₂ : BodyMap} {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
+theorem Exp.mapCalls_congr {g₁ g₂ : BodyMap} {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
     (h : ∀ f ∈ e.calls, f.map g₁ = f.map g₂) : e.mapCalls g₁ = e.mapCalls g₂ := by
   induction e
   fmem_nil
@@ -367,18 +367,18 @@ theorem Exp.mapCalls_congr {g₁ g₂ : BodyMap} {Γ : List Ty} {t : Ty} (e : Ex
     rw [this, ihk fun f hf => h f (.inr hf)]
   all_goals grind
 
-theorem Exp.mapCalls_self {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : e.mapCalls (fun b => b) = e := by
+theorem Exp.mapCalls_self {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : e.mapCalls (fun b => b) = e := by
   induction e
   fmem_nil
   all_goals simp only [Exp.mapCalls, *]
 
-theorem Exp.slotWords_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.slotWords_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     (e.mapCalls g).slotWords = e.slotWords := by
   induction e
   fmem_nil
   all_goals simp only [Exp.mapCalls, Exp.slotWords, *]
 
-theorem Exp.tailVar_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.tailVar_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     ∀ x, (e.mapCalls g).tailVar x = e.tailVar x := by
   induction e
   fmem_nil
@@ -387,8 +387,8 @@ theorem Exp.tailVar_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] �
 
 /-! ## The rule of `shortc` reads no body -/
 
-theorem scArgs?_mapCalls (g : BodyMap) {Γ : List Ty} {s : Ty} (b : Exp [] Γ s)
-    (args : Args (s :: Γ) [.bool, .bool]) :
+theorem scArgs?_mapCalls (g : BodyMap) {varTypes : List Ty} {s : Ty} (b : Exp [] varTypes s)
+    (args : Args (s :: varTypes) [.bool, .bool]) :
     scArgs? (b.mapCalls g) args = (scArgs? b args).map fun ab => (ab.1, ab.2.mapCalls g) := by
   rcases args with _ | ⟨a, _ | ⟨y, _ | _⟩⟩
   cases y with
@@ -398,12 +398,12 @@ theorem scArgs?_mapCalls (g : BodyMap) {Γ : List Ty} {s : Ty} (b : Exp [] Γ s)
     | there => rfl
     | here => simp only [scArgs?, Option.map_map]; rfl
 
-theorem scPrim?_mapCalls (g : BodyMap) {Γ ps : List Ty} {s r : Ty} (b : Exp [] Γ s) (p : Prim ps r)
-    (args : Args (s :: Γ) ps) :
+theorem scPrim?_mapCalls (g : BodyMap) {varTypes ps : List Ty} {s r : Ty} (b : Exp [] varTypes s) (p : Prim ps r)
+    (args : Args (s :: varTypes) ps) :
     scPrim? (b.mapCalls g) p args = (scPrim? b p args).map (·.mapCalls g) := by
   cases p <;> simp only [scPrim?, scArgs?_mapCalls, Option.map_map] <;> rfl
 
-theorem scBody_mapCalls (g : BodyMap) {Γ : List Ty} {s t : Ty} (b : Exp [] Γ s) (e₂ : Exp [] (s :: Γ) t) :
+theorem scBody_mapCalls (g : BodyMap) {varTypes : List Ty} {s t : Ty} (b : Exp [] varTypes s) (e₂ : Exp [] (s :: varTypes) t) :
     scBody (b.mapCalls g) (e₂.mapCalls g) = (scBody b e₂).map (·.mapCalls g) := by
   cases e₂ <;> try rfl
   fmem_nil
@@ -423,19 +423,19 @@ theorem scBody_mapCalls (g : BodyMap) {Γ : List Ty} {s t : Ty} (b : Exp [] Γ s
     cases c.subst _ <;> try rfl
     cases x.subst _ <;> cases f.subst _ <;> rfl
 
-theorem Exp.isAtom_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.isAtom_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     (e.mapCalls g).isAtom = e.isAtom := by
   induction e
   fmem_nil
   all_goals rfl
 
-theorem Exp.scOp_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.scOp_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     (e.mapCalls g).scOp = e.scOp := by
   induction e
   fmem_nil
   all_goals simp only [Exp.mapCalls, Exp.scOp, Exp.isAtom_mapCalls, *]
 
-theorem Exp.scOp_calls {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.scOp = true) : e.calls = [] := by
+theorem Exp.scOp_calls {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (h : e.scOp = true) : e.calls = [] := by
   induction e
   fmem_nil
   all_goals simp only [Exp.scOp, Bool.and_eq_true, Bool.or_eq_true, reduceCtorEq] at h <;>
@@ -445,7 +445,7 @@ theorem Exp.scOp_calls {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.scOp = t
     exact ⟨h.1.elim (fun h => by cases e₁ <;> simp_all [Exp.isAtom, Exp.calls]) ih₁,
       h.2.elim (fun h => by cases e₂ <;> simp_all [Exp.isAtom, Exp.calls]) ih₂⟩
 
-theorem scRule_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem scRule_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     scRule (e.mapCalls g) = (scRule e).mapCalls g := by
   cases e <;> try rfl
   fmem_nil
@@ -455,8 +455,8 @@ theorem scRule_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) 
   · cases scBody e₁ e₂ <;> rfl
   · rfl
 
-theorem scPrim?_calls {Γ ps : List Ty} {s r : Ty} {b : Exp [] Γ s} {p : Prim ps r}
-    {args : Args (s :: Γ) ps} {h : Exp [] Γ r} (hh : scPrim? b p args = some h) :
+theorem scPrim?_calls {varTypes ps : List Ty} {s r : Ty} {b : Exp [] varTypes s} {p : Prim ps r}
+    {args : Args (s :: varTypes) ps} {h : Exp [] varTypes r} (hh : scPrim? b p args = some h) :
     ∀ f ∈ h.calls, f ∈ b.calls := by
   unfold scPrim? at hh
   split at hh
@@ -470,8 +470,8 @@ theorem scPrim?_calls {Γ ps : List Ty} {s r : Ty} {b : Exp [] Γ s} {p : Prim p
       f ∈ b.calls) (fun _ _ _ _ => by simp [Exp.calls])
   · cases hh
 
-theorem scBody_calls {Γ : List Ty} {s t : Ty} {b : Exp [] Γ s} (hb : b.calls = []) {e₂ : Exp [] (s :: Γ) t}
-    {e' : Exp [] Γ t} (he : scBody b e₂ = some e') : ∀ f ∈ e'.calls, f ∈ e₂.calls := by
+theorem scBody_calls {varTypes : List Ty} {s t : Ty} {b : Exp [] varTypes s} (hb : b.calls = []) {e₂ : Exp [] (s :: varTypes) t}
+    {e' : Exp [] varTypes t} (he : scBody b e₂ = some e') : ∀ f ∈ e'.calls, f ∈ e₂.calls := by
   intro f hf
   unfold scBody at he
   split at he
@@ -494,7 +494,7 @@ theorem scBody_calls {Γ : List Ty} {s t : Ty} {b : Exp [] Γ s} (hb : b.calls =
   · cases he
 
 theorem scRule_keeps : KeepsCalls scRule := by
-  intro Γ t e f hf
+  intro varTypes t e f hf
   cases e <;> try exact hf
   fmem_nil
   rename_i e₁ e₂

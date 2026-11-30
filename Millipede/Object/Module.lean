@@ -265,7 +265,7 @@ structure Tgt where
   /-- the check of the calling convention's arguments on the module's functions from a number,
   with the live sets of its view -/
   argsOk : LiveSets → Nat → List Lin.Fn → Bool
-  κ : CostModel
+  costModel : CostModel
   linkCfg : String → Nat → Link.Config
   /-- a description of the target and options, which `link` compares -/
   opts : String
@@ -334,7 +334,7 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     counts := fun lvo => X64.counts k c o.selX64 lvo
     insFast := fun lvo T frs rls V => X64.instrsArr k c o.selX64 lvo T frs rls V
     argsOk := fun lv base p => !o.abi || (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
-    κ := X64.κ
+    costModel := X64.costModel
     linkCfg := Link.Config.x64Linux
     opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches}" ++
       (if o.abi then " abi" else "")
@@ -357,7 +357,7 @@ def a64Tgt (o : Compile.Options) : Tgt :=
     counts := fun lvo => RegAlloc.A64Reg.counts k c o.selA64 lvo
     insFast := fun lvo T frs rls V => RegAlloc.A64Reg.instrsArr k c o.selA64 lvo false T frs rls V
     argsOk := fun lv base p => !o.abi || (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
-    κ := A64.κ
+    costModel := A64.costModel
     linkCfg := Link.Config.a64Linux
     opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches}" ++
       (if o.abi then " abi" else "")
@@ -424,12 +424,12 @@ def liveOwn (rl : Nat → Nat) (acc : LiveSets) : List Lin.Fn → LiveSets
 
 /-- One sweep of the potential over the module's functions from `base`, until nothing changes, at
 most `fuel` times. -/
-def potIter (ins : Sel.InsCount) (rl : Nat → Nat) (κ : CostModel) (base : Nat) (own : List Lin.Fn) :
+def potIter (ins : Sel.InsCount) (rl : Nat → Nat) (costModel : CostModel) (base : Nat) (own : List Lin.Fn) :
     Nat → Sel.Table → Sel.Table
   | 0, T => T
   | fuel + 1, T =>
-    let T' := Sel.sweep ins rl κ base own T
-    if T' == T then T else potIter ins rl κ base own fuel T'
+    let T' := Sel.sweep ins rl costModel base own T
+    if T' == T then T else potIter ins rl costModel base own fuel T'
 
 /-- The result of the passes before assembly on one module: the functions after each pass, the
 maps of the allocation, the facts of the branch pass, the slots copied at each function's entry,
@@ -556,7 +556,7 @@ def potOf (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (p : List Lin.Fn) (
   let T0 : Sel.Table := ((Array.range base).map fun g => match sigs g with
       | some s => #[s.pot]
       | none => #[]) ++ (p.map fun fn => Array.replicate fn.code.length none).toArray
-  potIter C (Lin.natAt V'.retLens) T.κ base p (p.length + 64) T0
+  potIter C (Lin.natAt V'.retLens) T.costModel base p (p.length + 64) T0
 
 /-- The passes of the backend on one module, up to the budget's potentials, with the module's
 functions `own` before any pass, where function `g` of the view passes `ws g` argument words.
@@ -740,7 +740,7 @@ def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
   let C := T.insFast lvo tk frs rls V'
   let rl' := Lin.natAt V'.retLens
   let N := ps.pot.get
-  unless Sel.funsOk C rl' T.κ N base ps.p do
+  unless Sel.funsOk C rl' T.costModel N base ps.p do
     throw s!"module {s.name}: the selected code needs more instructions per reactor step than the cost model charges"
   if s.top.isSome then
     unless (match N V'.main 0 with
@@ -785,10 +785,10 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
 
 /-! ## Linking -/
 
-/-- The stack bound of the linked program in bytes under the frame model `φ`: the needs of the
+/-- The stack bound of the linked program in bytes under the frame model `frameModel`: the needs of the
 functions whose frames and callees `fc` gives, at the entry `main`. -/
-def stackOf (φ : FrameModel) (fc : List (Nat × List Nat)) (main : Nat) : Nat :=
-  (Lin.needs φ (fc.map fun (fr, cs) => (⟨"", fr, cs.map (.call · [] 0), []⟩ : Lin.Fn))).getD main 0
+def stackOf (frameModel : FrameModel) (fc : List (Nat × List Nat)) (main : Nat) : Nat :=
+  (Lin.needs frameModel (fc.map fun (fr, cs) => (⟨"", fr, cs.map (.call · [] 0), []⟩ : Lin.Fn))).getD main 0
 
 /-- The modules of `ms` in an order in which each comes after the modules it imports from, where
 `owner n` is the module that exports the name `n`, or `none` when they import from one another in
@@ -898,7 +898,7 @@ def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
   let objs := keptObjs (keptName fns keep) oms ++ [region]
   unless Link.namesNodup (objs.flatMap fun o => o.symbols.map (·.name)) do
     throw "link: two objects define one name"
-  let stack := stackOf (T.target.φ.words T.k T.c) fc main
+  let stack := stackOf (T.target.frameModel.words T.k T.c) fc main
   Link.link (T.linkCfg entrySym stack) objs
 
 /-- Links the compiled modules and writes the executable file. -/

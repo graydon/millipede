@@ -8,9 +8,9 @@ import Millipede.Top.Examples
 import Tests
 import Tests.Differential.Main
 
-/-! # The calibration of `X64.κ`, `A64.κ` and `RV64.κ`
+/-! # The calibration of `X64.costModel`, `A64.costModel` and `RV64.costModel`
 
-Each target's cost model (`X64.κ` in Millipede/Target/X64/Select.lean, `A64.κ` in
+Each target's cost model (`X64.costModel` in Millipede/Target/X64/Select.lean, `A64.costModel` in
 Millipede/Target/A64/Select.lean) charges machine instructions per Core construct, and `compile`
 refuses a program whose selected code the charges do not cover (the target's `budgetOk`). This
 tool searches for small weights for which every test program passes that check. The programs are
@@ -56,8 +56,8 @@ def given : Option (List Nat) :=
   (unsafe unsafeIO (IO.getEnv "KAPPA")).toOption.join.map fun ks => (ks.splitOn ",").map String.toNat!
 
 /-- The target's installed cost model and frame model. -/
-def installed : CostModel := if a64 then A64.κ else if rv64 then RV64.κ else X64.κ
-def φ : FrameModel := if a64 then A64.φ else if rv64 then RV64.Select.φ else X64.φ
+def installed : CostModel := if a64 then A64.costModel else if rv64 then RV64.costModel else X64.costModel
+def frameModel : FrameModel := if a64 then A64.frameModel else if rv64 then RV64.Select.frameModel else X64.frameModel
 
 /-- The settings that the gate compiles with: the default, no preserved register locations and
 calls under the caller-saves convention (`MP_ABI=0`). `KAPPA_MODES` selects some of them by
@@ -81,16 +81,16 @@ def pmap {α β : Type} (f : α → β) (l : List α) (n : Nat := 8) : List β :
   ((List.range ((l.length + n - 1) / n)).map fun i =>
     Task.spawn fun _ => ((l.drop (i * n)).take n).map f).flatMap fun t => t.get
 
-/-- Each program in each configuration of `configs`, optimised at cost model `κ0` (`compile`
+/-- Each program in each configuration of `configs`, optimised at cost model `costModel0` (`compile`
 optimises at the cost model it then checks), linearized and allocated as `compile` does in each
 mode of `modes`. -/
-def lins (κ0 : CostModel) : List (String × Lin.Prog × Compile.Options) :=
+def lins (costModel0 : CostModel) : List (String × Lin.Prog × Compile.Options) :=
   let jobs := (List.range modes.length).flatMap fun mi => (List.range progs.length).flatMap fun pi =>
     (List.range configs.length).map fun ci => (mi, pi, ci)
   (pmap (fun ((mi, pi, ci) : Nat × Nat × Nat) =>
     match modes[mi]?, progs[pi]?, configs[ci]? with
     | some (mn, o), some (n, p), some (cn, c) =>
-     let q := c.optimize κ0 φ p
+     let q := c.optimize costModel0 frameModel p
      match Flat.lower q with
      | .ok fp => match (if a64 then Compile.a64Prep o else if rv64 then Compile.rv64Prep o else Compile.x64Prep o)
         (Lin.linearize fp q.memBytes) with
@@ -102,14 +102,14 @@ def lins (κ0 : CostModel) : List (String × Lin.Prog × Compile.Options) :=
 /-- Each program with its instruction counts as `compile` uses them, computed once: at the
 backend's register locations and selection options and its validated live sets
 (`RegAlloc.Live.of`). -/
-def countsOf (κ0 : CostModel) : List (String × Lin.Prog × Sel.Counts) :=
+def countsOf (costModel0 : CostModel) : List (String × Lin.Prog × Sel.Counts) :=
   pmap (fun (n, P, o) =>
     let lvo := RegAlloc.Live.of P
     (n, P, if a64 then RegAlloc.A64Reg.counts (Compile.a64K o) (Compile.a64C o) o.selA64 lvo
       else if rv64 then
         RV64.Select.counts (Compile.rv64K o) (Compile.rv64C o) o.selRV64 lvo
           (RV64.Select.farOf (Compile.rv64K o) (Compile.rv64C o) P o.selRV64)
-      else X64.counts (Compile.x64K o) (Compile.x64C o) o.selX64 lvo)) (lins κ0) 4
+      else X64.counts (Compile.x64K o) (Compile.x64C o) o.selX64 lvo)) (lins costModel0) 4
 
 /-- The counts `c` of program `P` read from a table built once, which the search evaluates at
 many weights, and not selected again at each evaluation. -/
@@ -124,40 +124,40 @@ def withCounts : List (String × Lin.Prog × Sel.Counts) :=
 
 /-- The target's budget check on the program as `compile` selects it, which is after the validated
 allocation (`Compile.x64Prep`, `Compile.a64Prep`), at the counts of `withCounts`. -/
-def budgetOk (κ : CostModel) (P : Lin.Prog) (c : Sel.Counts) : Bool :=
-  Sel.budgetOk c κ P (Sel.potential c κ P).get
+def budgetOk (costModel : CostModel) (P : Lin.Prog) (c : Sel.Counts) : Bool :=
+  Sel.budgetOk c costModel P (Sel.potential c costModel P).get
 
-def okWith (κ : CostModel) : List String :=
-  (pmap (fun (n, P, c) => if budgetOk κ P c then none else some n) withCounts 16).filterMap id
+def okWith (costModel : CostModel) : List String :=
+  (pmap (fun (n, P, c) => if budgetOk costModel P c then none else some n) withCounts 16).filterMap id
 
 def fields : List String :=
   ["word", "mem", "place", "ref", "ctor", "atom", "let_", "ite", "prim", "div", "call", "match_",
    "ext", "loop", "iter"]
 
-def getF (κ : CostModel) : String → Nat
-  | "atom" => κ.atom | "let_" => κ.let_ | "ite" => κ.ite | "prim" => κ.prim | "div" => κ.div
-  | "loop" => κ.loop | "iter" => κ.iter | "call" => κ.call | "ctor" => κ.ctor
-  | "match_" => κ.match_ | "ext" => κ.ext | "word" => κ.word | "place" => κ.place
-  | "mem" => κ.mem | "ref" => κ.ref | _ => 0
+def getF (costModel : CostModel) : String → Nat
+  | "atom" => costModel.atom | "let_" => costModel.let_ | "ite" => costModel.ite | "prim" => costModel.prim | "div" => costModel.div
+  | "loop" => costModel.loop | "iter" => costModel.iter | "call" => costModel.call | "ctor" => costModel.ctor
+  | "match_" => costModel.match_ | "ext" => costModel.ext | "word" => costModel.word | "place" => costModel.place
+  | "mem" => costModel.mem | "ref" => costModel.ref | _ => 0
 
-def setF (κ : CostModel) (f : String) (v : Nat) : CostModel :=
+def setF (costModel : CostModel) (f : String) (v : Nat) : CostModel :=
   match f with
-  | "atom" => { κ with atom := v } | "let_" => { κ with let_ := v } | "ite" => { κ with ite := v }
-  | "prim" => { κ with prim := v } | "div" => { κ with div := v } | "loop" => { κ with loop := v }
-  | "iter" => { κ with iter := v } | "call" => { κ with call := v } | "ctor" => { κ with ctor := v }
-  | "match_" => { κ with match_ := v } | "ext" => { κ with ext := v } | "word" => { κ with word := v }
-  | "place" => { κ with place := v } | "mem" => { κ with mem := v } | "ref" => { κ with ref := v }
-  | _ => κ
+  | "atom" => { costModel with atom := v } | "let_" => { costModel with let_ := v } | "ite" => { costModel with ite := v }
+  | "prim" => { costModel with prim := v } | "div" => { costModel with div := v } | "loop" => { costModel with loop := v }
+  | "iter" => { costModel with iter := v } | "call" => { costModel with call := v } | "ctor" => { costModel with ctor := v }
+  | "match_" => { costModel with match_ := v } | "ext" => { costModel with ext := v } | "word" => { costModel with word := v }
+  | "place" => { costModel with place := v } | "mem" => { costModel with mem := v } | "ref" => { costModel with ref := v }
+  | _ => costModel
 
-def showK (κ : CostModel) : String :=
-  ", ".intercalate (fields.map fun f => s!"{f} := {getF κ f}")
+def showK (costModel : CostModel) : String :=
+  ", ".intercalate (fields.map fun f => s!"{f} := {getF costModel f}")
 
 /-- Binary search the least value of one weight (others fixed) keeping every program covered. -/
-partial def least (κ : CostModel) (f : String) (lo hi : Nat) : Nat :=
+partial def least (costModel : CostModel) (f : String) (lo hi : Nat) : Nat :=
   if lo ≥ hi then hi
   else
     let mid := (lo + hi) / 2
-    if (okWith (setF κ f mid)).isEmpty then least κ f lo mid else least κ f (mid + 1) hi
+    if (okWith (setF costModel f mid)).isEmpty then least costModel f lo mid else least costModel f (mid + 1) hi
 
 /-- The order of the descent: the weights that loops multiply first, so that they are lowered
 before the others absorb the instructions they pay for. -/
@@ -168,38 +168,38 @@ def order : List String :=
 /-- Fifteen comma-separated weights from environment variable `v`, in the order of `fields`. -/
 def envK (v : String) : Option CostModel :=
   (unsafe unsafeIO (IO.getEnv v)).toOption.join.map fun ks =>
-    (fields.zip ((ks.splitOn ",").map String.toNat!)).foldl (fun κ (f, n) => setF κ f n) installed
+    (fields.zip ((ks.splitOn ",").map String.toNat!)).foldl (fun costModel (f, n) => setF costModel f n) installed
 
 /-- The least value of each weight in the descent: `KAPPA_FLOOR`, or 0. -/
-def floor : CostModel := (envK "KAPPA_FLOOR").getD (fields.foldl (fun κ f => setF κ f 0) installed)
+def floor : CostModel := (envK "KAPPA_FLOOR").getD (fields.foldl (fun costModel f => setF costModel f 0) installed)
 
 /-- Lower each weight in turn to the least value, not below `floor`, at which every program still
 passes, the others fixed, for `n` passes over the weights; each step is printed. -/
-def descend (κ : CostModel) : Nat → IO CostModel
-  | 0 => pure κ
+def descend (costModel : CostModel) : Nat → IO CostModel
+  | 0 => pure costModel
   | n + 1 => do
-    let mut κ := κ
+    let mut costModel := costModel
     for f in order do
-      let v := least κ f (min (getF floor f) (getF κ f)) (getF κ f)
-      let why := if v > getF floor f then s!", {v - 1} refuses {(okWith (setF κ f (v - 1))).take 4}" else ""
-      IO.println s!"  {f}: {getF κ f} → {v}{why}"
-      κ := setF κ f v
-    descend κ n
+      let v := least costModel f (min (getF floor f) (getF costModel f)) (getF costModel f)
+      let why := if v > getF floor f then s!", {v - 1} refuses {(okWith (setF costModel f (v - 1))).take 4}" else ""
+      IO.println s!"  {f}: {getF costModel f} → {v}{why}"
+      costModel := setF costModel f v
+    descend costModel n
 
 /-- Every weight raised by `m` percent, rounded up. -/
-def withMargin (m : Nat) (κ : CostModel) : CostModel :=
-  fields.foldl (fun κ f => setF κ f ((getF κ f * (100 + m) + 99) / 100)) κ
+def withMargin (m : Nat) (costModel : CostModel) : CostModel :=
+  fields.foldl (fun costModel f => setF costModel f ((getF costModel f * (100 + m) + 99) / 100)) costModel
 
 /-- The starting proportions: roughly the instructions of each construct's selected x64 code on
 its common path. -/
 def start : CostModel :=
   [("word", 3), ("mem", 3), ("place", 2), ("ref", 3), ("ctor", 3), ("atom", 3), ("let_", 1),
     ("ite", 3), ("prim", 4), ("div", 6), ("call", 15), ("match_", 3), ("ext", 8), ("loop", 4),
-    ("iter", 4)].foldl (fun κ (f, v) => setF κ f v) installed
+    ("iter", 4)].foldl (fun costModel (f, v) => setF costModel f v) installed
 
 /-- Every weight of `start` scaled to `p` percent, rounded up. -/
 def scaleS (p : Nat) : CostModel :=
-  fields.foldl (fun κ f => setF κ f ((getF start f * p + 99) / 100)) start
+  fields.foldl (fun costModel f => setF costModel f ((getF start f * p + 99) / 100)) start
 
 /-- The least percentage, from `lo` to `hi`, at which `scaleS p` covers every program. -/
 partial def leastScaleS (lo hi : Nat) : Nat :=
@@ -213,16 +213,16 @@ def calibrate : IO Unit := do
   -- `KAPPA` = fifteen comma-separated weights in the order of `fields`: check those instead, on
   -- the programs optimised at those weights
   if let some vs := given then
-    let κ := (fields.zip vs).foldl (fun κ (f, v) => setF κ f v) installed
-    let refused := (pmap (fun (n, P, c) => if budgetOk κ P (memo P c) then none else some n) (countsOf κ) 4).filterMap id
-    IO.println s!"κ ({showK κ}) refuses: {refused}"
+    let costModel := (fields.zip vs).foldl (fun costModel (f, v) => setF costModel f v) installed
+    let refused := (pmap (fun (n, P, c) => if budgetOk costModel P (memo P c) then none else some n) (countsOf costModel) 4).filterMap id
+    IO.println s!"costModel ({showK costModel}) refuses: {refused}"
     return
-  IO.println s!"installed κ ({showK installed}) refuses: {okWith installed}"
+  IO.println s!"installed costModel ({showK installed}) refuses: {okWith installed}"
   if (← IO.getEnv "KAPPA_FULL").isNone then return
   -- the starting proportions scaled until every program is covered (or `KAPPA_START`), then each
   -- weight lowered in turn to its least value
   let κs ← match envK "KAPPA_START" with
-    | some κ => pure κ
+    | some costModel => pure costModel
     | none => do
       let p := leastScaleS 1 10000
       IO.println s!"the starting weights at {p}%"

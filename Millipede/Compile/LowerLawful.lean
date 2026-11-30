@@ -37,7 +37,7 @@ theorem _root_.Millipede.Split.lawful_of_law {t p q : Ty} (sp : Split t p q)
 /-! ## The certification check `compile` runs -/
 
 /-- Every lens of a place carries a certificate of its law. -/
-def _root_.Millipede.Place.certified {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.certified {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
   | _, .var _ => true
   | _, .field p l => p.certified && l.law.isSome && l.aligned
   | _, .index (dflt := _) p _ => p.certified
@@ -48,14 +48,14 @@ def _root_.Millipede.Place.certified {Γ : List Ty} : {t : Ty} → Place Γ t �
   | _, .pair2S (dflt := _) _ _ _ => true
 
 /-- The argument places of a reference call are certified. -/
-def _root_.Millipede.RArgs.certified {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Bool
+def _root_.Millipede.RArgs.certified {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Bool
   | _, _, .nil => true
   | _, _, .own _ as => as.certified
   | _, _, .shr p as => p.certified && as.certified
   | _, _, .mut p as => p.certified && as.certified
 
 /-- The array places of an extern call's slices are certified. -/
-def _root_.Millipede.EArgs.certified {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Bool
+def _root_.Millipede.EArgs.certified {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => true
   | _, .word _ as => as.certified
   | _, .bufIn (.const _) as => as.certified
@@ -65,7 +65,7 @@ def _root_.Millipede.EArgs.certified {Γ : List Ty} : {ps : List ExtParam} → E
 
 /-- Every building block of a term, callees included, carries a certificate of its law. This is
 the check that `compile` runs. -/
-def _root_.Millipede.Exp.certified : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
+def _root_.Millipede.Exp.certified : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Bool
   | _, _, .atom _ => true
   | _, _, .let_ e₁ e₂ => e₁.certified && e₂.certified
   | _, _, .ite _ e₁ e₂ => e₁.certified && e₂.certified
@@ -90,8 +90,8 @@ def _root_.Millipede.Exp.certified : {Γ : List Ty} → {t : Ty} → Exp [] Γ t
     | .valid p _ => p.certified
   | _, _, .loop _ _ _ c body k => c.certified && body.certified && k.certified
 
-theorem _root_.Millipede.Place.lawful_of_certified {Γ : List Ty} :
-    {t : Ty} → (p : Place Γ t) → p.certified = true → p.Lawful
+theorem _root_.Millipede.Place.lawful_of_certified {varTypes : List Ty} :
+    {t : Ty} → (p : Place varTypes t) → p.certified = true → p.Lawful
   | _, .var _, _ => trivial
   | _, .field p l, h => by
     simp only [Place.certified, Bool.and_eq_true] at h
@@ -103,8 +103,8 @@ theorem _root_.Millipede.Place.lawful_of_certified {Γ : List Ty} :
   | _, .rangeS _ _ _, _ => trivial
   | _, .pair2S (dflt := _) _ _ _, _ => trivial
 
-theorem _root_.Millipede.RArgs.lawful_of_certified {Γ : List Ty} :
-    {ps os : List Ty} → (as : RArgs Γ ps os) → as.certified = true → as.Lawful
+theorem _root_.Millipede.RArgs.lawful_of_certified {varTypes : List Ty} :
+    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.certified = true → as.Lawful
   | _, _, .nil, _ => trivial
   | _, _, .own _ as, h => as.lawful_of_certified h
   | _, _, .shr p as, h => by
@@ -114,8 +114,8 @@ theorem _root_.Millipede.RArgs.lawful_of_certified {Γ : List Ty} :
     simp only [RArgs.certified, Bool.and_eq_true] at h
     exact ⟨p.lawful_of_certified h.1, as.lawful_of_certified h.2⟩
 
-theorem _root_.Millipede.EArgs.lawful_of_certified {Γ : List Ty} {ps : List ExtParam}
-    (as : EArgs Γ ps) (h : as.certified = true) : as.Lawful := by
+theorem _root_.Millipede.EArgs.lawful_of_certified {varTypes : List Ty} {ps : List ExtParam}
+    (as : EArgs varTypes ps) (h : as.certified = true) : as.Lawful := by
   induction as with
   | nil => trivial
   | word _ _ ih | bufOut _ ih => exact ih h
@@ -130,7 +130,7 @@ theorem _root_.Millipede.EArgs.lawful_of_certified {Γ : List Ty} {ps : List Ext
     exact ⟨a.lawful_of_certified h.1, ih h.2⟩
 
 /-- A certified term is lawful. -/
-theorem _root_.Millipede.Exp.lawful_of_certified {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
+theorem _root_.Millipede.Exp.lawful_of_certified {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
     (h : e.certified = true) : e.Lawful := by
   induction e with
   | call m _ => exact nomatch m

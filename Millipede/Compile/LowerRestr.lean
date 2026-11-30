@@ -24,7 +24,7 @@ namespace Millipede.Flat
 
 /-- The writable flags of a checker state: binders that are writable in the current block and
 not `&` references. -/
-def wflags (st : List BS) : List Bool := st.map fun b => b.wr && b.mode != .shr
+def wflags (st : List BS) : List Bool := st.map fun b => b.writable && b.mode != .shr
 
 /-! ## Flags order -/
 
@@ -55,15 +55,15 @@ theorem WLe.of_noW (W W' : List Bool) : WLe (noW W) W' := fun k h => by
 
 /-! ## Monotonicity of the block rule -/
 
-theorem _root_.Millipede.RArgs.mutW_mono {Γ : List Ty} {W W' : List Bool} (hW : WLe W W') :
-    {ps os : List Ty} → (as : RArgs Γ ps os) → as.mutW W → as.mutW W'
+theorem _root_.Millipede.RArgs.mutW_mono {varTypes : List Ty} {W W' : List Bool} (hW : WLe W W') :
+    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.mutW W → as.mutW W'
   | _, _, .nil, _ => trivial
   | _, _, .own _ as, h => as.mutW_mono hW h
   | _, _, .shr _ as, h => as.mutW_mono hW h
   | _, _, .mut _ as, h => ⟨hW _ h.1, as.mutW_mono hW h.2⟩
 
-theorem _root_.Millipede.EArgs.outW_mono {Γ : List Ty} {W W' : List Bool} (hW : WLe W W')
-    {ps : List ExtParam} (as : EArgs Γ ps) (h : as.outW W) : as.outW W' := by
+theorem _root_.Millipede.EArgs.outW_mono {varTypes : List Ty} {W W' : List Bool} (hW : WLe W W')
+    {ps : List ExtParam} (as : EArgs varTypes ps) (h : as.outW W) : as.outW W' := by
   induction as with
   | nil => trivial
   | word _ _ ih | bufIn _ _ ih | bufOut _ ih => exact ih h
@@ -76,7 +76,7 @@ theorem WLe.selW (xs : List Nat) (k : Nat) {W W' : List Bool} (h : WLe W W') :
   exact ⟨h j hj.1, hj.2⟩
 
 /-- The block rule is monotone in the writable flags. -/
-theorem _root_.Millipede.Exp.restr_mono {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem _root_.Millipede.Exp.restr_mono {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     ∀ {W W' : List Bool}, WLe W W' → e.Restr W → e.Restr W' := by
   induction e <;> intro W W' hW h
   case loop ihc ihb ihk =>
@@ -105,8 +105,8 @@ theorem WLeX.selW (xs : List Nat) {i : Nat} {W W' : List Bool} (h : WLeX i W W')
   simp only [Bool.and_eq_true] at hw ⊢
   exact ⟨h j hj hw.1, hw.2⟩
 
-theorem _root_.Millipede.RArgs.mutW_clr {Γ : List Ty} {W W' : List Bool} {i : Nat}
-    (hW : WLeX i W W') : {ps os : List Ty} → (as : RArgs Γ ps os) → as.noAddr i = true →
+theorem _root_.Millipede.RArgs.mutW_clr {varTypes : List Ty} {W W' : List Bool} {i : Nat}
+    (hW : WLeX i W W') : {ps os : List Ty} → (as : RArgs varTypes ps os) → as.noAddr i = true →
       as.mutW W → as.mutW W'
   | _, _, .nil, _, _ => trivial
   | _, _, .own _ as, hn, h => as.mutW_clr hW hn h
@@ -115,8 +115,8 @@ theorem _root_.Millipede.RArgs.mutW_clr {Γ : List Ty} {W W' : List Bool} {i : N
     simp only [RArgs.noAddr, Bool.and_eq_true, bne_iff_ne, ne_eq] at hn
     exact ⟨hW _ hn.1 h.1, as.mutW_clr hW hn.2 h.2⟩
 
-theorem _root_.Millipede.EArgs.outW_clr {Γ : List Ty} {W W' : List Bool} {i : Nat}
-    (hW : WLeX i W W') {ps : List ExtParam} (as : EArgs Γ ps) (hn : as.noAddr i = true)
+theorem _root_.Millipede.EArgs.outW_clr {varTypes : List Ty} {W W' : List Bool} {i : Nat}
+    (hW : WLeX i W W') {ps : List ExtParam} (as : EArgs varTypes ps) (hn : as.noAddr i = true)
     (h : as.outW W) : as.outW W' := by
   induction as with
   | nil => trivial
@@ -128,7 +128,7 @@ theorem _root_.Millipede.EArgs.outW_clr {Γ : List Ty} {W W' : List Bool} {i : N
 
 /-- A term that never writes variable `i` obeys the block rule with `i` read-only. A loop's
 slot-resident counter variable is such a variable. -/
-theorem _root_.Millipede.Exp.restr_clr {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem _root_.Millipede.Exp.restr_clr {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     ∀ {W W' : List Bool} {i : Nat}, WLeX i W W' → e.noAddr i = true → e.noAsg i = true →
       e.Restr W → e.Restr W' := by
   induction e <;> intro W W' i hW hn ha h <;>
@@ -167,7 +167,7 @@ theorem _root_.Millipede.Exp.restr_clr {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
 /-! ## The checker keeps or lowers the flags -/
 
 theorem BS.access_flags {b b' : BS} {path : List Sel} {a : Acc} (h : b.access path a = some b') :
-    b'.wr = b.wr ∧ b'.mode = b.mode := by
+    b'.writable = b.writable ∧ b'.mode = b.mode := by
   unfold BS.access at h; split at h <;> grind
 
 theorem ctxAccess_flags : ∀ {st st' : List BS} {k : Nat} {path : List Sel} {a : Acc},
@@ -206,14 +206,14 @@ theorem addLoan_flags : ∀ (st : List BS) (k : Nat) (l : Loan), wflags (addLoan
     simp only [addLoan, wflags, List.map_cons] at this ⊢
     rw [this]
 
-theorem _root_.Millipede.Atom.use_flags {Γ : List Ty} {t : Ty} {st st' : List BS} (a : Atom Γ t)
+theorem _root_.Millipede.Atom.use_flags {varTypes : List Ty} {t : Ty} {st st' : List BS} (a : Atom varTypes t)
     (h : a.use st = some st') : wflags st' = wflags st := by
   cases a with
   | var m => exact ctxAccess_flags h
   | lit v => simp only [Atom.use, Option.some.injEq] at h; rw [h]
 
-theorem _root_.Millipede.Args.use_flags {Γ : List Ty} :
-    {ps : List Ty} → (st st' : List BS) → (as : Args Γ ps) → Args.use st as = some st' →
+theorem _root_.Millipede.Args.use_flags {varTypes : List Ty} :
+    {ps : List Ty} → (st st' : List BS) → (as : Args varTypes ps) → Args.use st as = some st' →
       wflags st' = wflags st
   | _, st, st', .nil, h => by simp only [Args.use, Option.some.injEq] at h; rw [h]
   | _, st, st', .cons a as, h => by
@@ -221,28 +221,28 @@ theorem _root_.Millipede.Args.use_flags {Γ : List Ty} :
     obtain ⟨s₁, h₁, h₂⟩ := h
     rw [Args.use_flags _ _ as h₂, a.use_flags h₁]
 
-theorem _root_.Millipede.Place.useIdx_flags {Γ : List Ty} {t : Ty} (p : Place Γ t) :
+theorem _root_.Millipede.Place.useIdx_flags {varTypes : List Ty} {t : Ty} (p : Place varTypes t) :
     ∀ {st st' : List BS}, p.useIdx st = some st' → wflags st' = wflags st := by
   induction p <;> intro st st' h <;> useIdx_step at h
   all_goals first
     | grind [Atom.use_flags]
     | (obtain ⟨_, h1, h2⟩ := h; rw [Atom.use_flags _ h2, Atom.use_flags _ h1])
 
-theorem _root_.Millipede.Place.access_flags {Γ : List Ty} {t : Ty} (p : Place Γ t)
+theorem _root_.Millipede.Place.access_flags {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
     {st st' : List BS} {a : Acc} (h : p.access st a = some st') : wflags st' = wflags st := by
   simp only [Place.access, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
   rw [ctxAccess_flags h₂, p.useIdx_flags h₁]
 
 /-- A write access to a place succeeds only if its root is writable. -/
-theorem _root_.Millipede.Place.access_write {Γ : List Ty} {t : Ty} (p : Place Γ t)
+theorem _root_.Millipede.Place.access_write {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
     {st st' : List BS} (h : p.access st .write = some st') :
     (wflags st).getD p.root false = true := by
   simp only [Place.access, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
   rw [← p.useIdx_flags h₁]; exact ctxAccess_write h₂
 
-theorem _root_.Millipede.EArgs.use_flags {Γ : List Ty} {ps : List ExtParam} (as : EArgs Γ ps) :
+theorem _root_.Millipede.EArgs.use_flags {varTypes : List Ty} {ps : List ExtParam} (as : EArgs varTypes ps) :
     ∀ (st st' : List BS), EArgs.use st as = some st' →
       wflags st' = wflags st ∧ as.outW (wflags st) := by
   induction as with
@@ -252,20 +252,20 @@ theorem _root_.Millipede.EArgs.use_flags {Γ : List Ty} {ps : List ExtParam} (as
       Option.some.injEq] at h; grind [EArgs.outW, Atom.use_flags, Place.access_flags,
         Place.access_write]
 
-theorem _root_.Millipede.RArgs.use_flags {Γ : List Ty} {ps os : List Ty} (st st' : List BS)
-    (as : RArgs Γ ps os) (h : RArgs.use st as = some st') :
+theorem _root_.Millipede.RArgs.use_flags {varTypes : List Ty} {ps os : List Ty} (st st' : List BS)
+    (as : RArgs varTypes ps os) (h : RArgs.use st as = some st') :
     wflags st' = wflags st ∧ as.mutW (wflags st) := by
   induction as generalizing st st' <;> simp only [RArgs.use, Option.bind_eq_bind,
     Option.bind_eq_some_iff, Option.some.injEq] at h <;>
     grind [RArgs.mutW, Atom.use_flags, Place.access_flags, Place.access_write, addLoan_flags]
 
-theorem _root_.Millipede.Guard.use_flags {Γ : List Ty} {st st' : List BS} (g : Guard Γ)
+theorem _root_.Millipede.Guard.use_flags {varTypes : List Ty} {st st' : List BS} (g : Guard varTypes)
     (h : g.use st = some st') : wflags st' = wflags st := by
   cases g with
   | valid p _ => exact p.access_flags h
 
-theorem _root_.Millipede.Carry.use_flags {Γ : List Ty} :
-    {ts : List Ty} → (st st' : List BS) → (cs : Carry Γ ts) → cs.use st = some st' →
+theorem _root_.Millipede.Carry.use_flags {varTypes : List Ty} :
+    {ts : List Ty} → (st st' : List BS) → (cs : Carry varTypes ts) → cs.use st = some st' →
       wflags st' = wflags st ∧ ∀ x ∈ cs.idxs, (wflags st).getD x false = true
   | _, st, st', .nil, h => by
     simp only [Carry.use, Option.some.injEq] at h; rw [h]; exact ⟨rfl, by simp [Carry.idxs]⟩
@@ -284,7 +284,7 @@ theorem wflags_carryIn (xs : List Nat) :
     have ih := wflags_carryIn xs (k + 1) bs
     simp only [wflags] at ih
     simp only [carryIn, wflags, List.map_cons, Flat.selW, ih, List.cons.injEq, and_true]
-    cases b.wr <;> cases xs.contains k <;> simp
+    cases b.writable <;> cases xs.contains k <;> simp
 
 theorem WLe.fresh {m : Mode} {lin : Bool} {s : List BS} {W : List Bool} (h : WLe (wflags s) W) :
     WLe (wflags (BS.fresh m lin :: s)) (true :: W) := by
@@ -318,8 +318,8 @@ theorem WLe.bind {s s₂ st' : List BS} {W : List Bool} {m : Mode} {lin : Bool}
 theorem wflags_initCtx (ps : List Ty) : wflags (initCtx ps) = allW ps := by
   simp [wflags, initCtx, BS.fresh, allW]
 
-theorem _root_.Millipede.RArgs.binders_le {Γ : List Ty} :
-    (st : List BS) → {ps os : List Ty} → (as : RArgs Γ ps os) →
+theorem _root_.Millipede.RArgs.binders_le {varTypes : List Ty} :
+    (st : List BS) → {ps os : List Ty} → (as : RArgs varTypes ps os) →
       WLe (wflags (as.binders st)) as.modeW
   | _, _, _, .nil => WLe.nil _
   | st, _, _, .own _ as => by
@@ -343,7 +343,7 @@ theorem checkBody_some {check : List BS → Option (List BS)} {bs : List BS}
 
 /-- The checker implies the block rule, with the invariant that the checker never makes a binder
 more writable. -/
-theorem _root_.Millipede.Exp.restr_check {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem _root_.Millipede.Exp.restr_check {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     ∀ (st st' : List BS), e.check st = some st' →
       e.Restr (wflags st) ∧ WLe (wflags st') (wflags st) := by
   induction e <;> intro st st' h <;> check_step at h
@@ -398,16 +398,16 @@ theorem _root_.Millipede.Exp.restr_check {Γ : List Ty} {t : Ty} (e : Exp [] Γ 
 
 /-- The checker implies the block rule: a term that `Exp.check` accepts from state `st` writes only
 the binders that `st` marks writable. -/
-theorem _root_.Millipede.Exp.restr_of_check {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
+theorem _root_.Millipede.Exp.restr_of_check {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
     (st st' : List BS) (h : e.check st = some st') : e.Restr (wflags st) :=
   (e.restr_check st st' h).1
 
 /-- Well-formedness implies the block rule for the whole context, with every binder writable, so
 `compile` need not check `Exp.restrB` separately. -/
-theorem _root_.Millipede.Exp.restr_of_wf {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.wf = true) :
-    e.Restr (allW Γ) := by
+theorem _root_.Millipede.Exp.restr_of_wf {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (h : e.wf = true) :
+    e.Restr (allW varTypes) := by
   unfold Exp.wf at h
-  cases hc : e.check (initCtx Γ) with
+  cases hc : e.check (initCtx varTypes) with
   | none => rw [hc] at h; cases h
   | some st' =>
     have := e.restr_of_check _ _ hc

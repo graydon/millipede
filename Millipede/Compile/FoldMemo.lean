@@ -132,7 +132,7 @@ end FM
 namespace Flat
 
 /-- `Exp.memNeed` with each callee of the table visited once. -/
-def memNeedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM String Nat
+def memNeedT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String Nat
   | _, _, .let_ (s := s) e₁ e₂ => FM.bind2 (fun x y => s.size + max x y) (memNeedT T e₁) (memNeedT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 max (memNeedT T e₁) (memNeedT T e₂)
   | _, _, .callB (ps := ps) (r := r) name body _ =>
@@ -176,7 +176,7 @@ theorem coh_body {T : FnTable} (hT : T.Coh) {name : String} {ps : List Ty} {r : 
 
 /-- Proves `FM.Spec` of a fold by induction on the term, as for `memOkT_spec`. -/
 macro "fold_spec" fold:ident plain:ident hT:ident : tactic => `(tactic| (
-  intro Γ t e
+  intro varTypes t e
   induction e with
   | callB name body args ih =>
     intro h
@@ -209,7 +209,7 @@ macro "fold_spec" fold:ident plain:ident hT:ident : tactic => `(tactic| (
   | callRef m _ _ _ => exact nomatch m))
 
 
-theorem memNeedT_spec (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), e.Coh T →
+theorem memNeedT_spec (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t), e.Coh T →
     FM.Spec (FM.NameR T fun f => f.body.memNeed) (memNeedT T e) e.memNeed := by
   fold_spec memNeedT Exp.memNeed hT
 
@@ -304,7 +304,7 @@ end MemForm
 
 /-- The memory need of a term as a form over its call sites, which does not enter callee
 bodies. A call's site has offset zero, and a call by reference adds the need of its rest. -/
-def Exp.memForm : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → MemForm
+def Exp.memForm : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → MemForm
   | _, _, .let_ (s := s) e₁ e₂ => .shift s.size (.union e₁.memForm e₂.memForm)
   | _, _, .ite _ e₁ e₂ => .union e₁.memForm e₂.memForm
   | _, _, .callB name _ _ => .site name
@@ -326,7 +326,7 @@ def Exp.memForm : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → MemForm
 
 /-- `val` gives the callee of every call site of the term its memory need, the bytes from the
 callee's base pointer that the callee and its own callees use. -/
-def Exp.SiteVals (val : String → Nat) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Prop
+def Exp.SiteVals (val : String → Nat) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
   | _, _, .let_ e₁ e₂ => e₁.SiteVals val ∧ e₂.SiteVals val
   | _, _, .ite _ e₁ e₂ => e₁.SiteVals val ∧ e₂.SiteVals val
   | _, _, .callB (ps := ps) (r := r) name body _ => val name = Flat.ctxSize ps + r.size + body.memNeed
@@ -344,7 +344,7 @@ def Exp.SiteVals (val : String → Nat) : {Γ : List Ty} → {t : Ty} → Exp []
   | _, _, _ => True
 
 /-- The form of a term gives its memory need when `val` gives each callee's. -/
-theorem Exp.memForm_eval (val : String → Nat) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.memForm_eval (val : String → Nat) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     e.SiteVals val → e.memForm.eval val = e.memNeed := by
   induction e <;> intro h
   all_goals try exact nomatch ‹FMem _ []›

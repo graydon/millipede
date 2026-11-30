@@ -3346,7 +3346,7 @@ end
 
 /-! ## Emission of the de Bruijn term -/
 
-/-- `Mem t Γ` for position `k` of `ctx`. The context below each `Mem.there` is the one below the
+/-- `Mem t varTypes` for position `k` of `ctx`. The context below each `Mem.there` is the one below the
 next, with one more type in front, so the term is built from the bottom in time linear in `k`. -/
 def memExpr (ts : List STy) (k : Nat) : Expr := Id.run do
   let some t := ts[k]? | return default
@@ -3363,17 +3363,17 @@ def memExpr (ts : List STy) (k : Nat) : Expr := Id.run do
 /-- The types of a context. -/
 def Ctx.tys (ctx : Ctx) : List STy := ctx.map (·.ty)
 
-/-- The `Atom Γ t` term for a named atom. -/
+/-- The `Atom varTypes t` term for a named atom. -/
 def atomExpr (ctx : Ctx) (a : SAtom) : MetaM (Expr × STy) := do
-  let Γ := tyList ctx.tys
+  let varTypes := tyList ctx.tys
   match a with
-  | .lit t v => return (mkApp3 (mkConst ``Atom.lit) Γ t.toTy v, t)
+  | .lit t v => return (mkApp3 (mkConst ``Atom.lit) varTypes t.toTy v, t)
   | .var n _ =>
     let some k := ctx.findIdx? (·.name == n) | throwError "internal error: unbound {n}"
     let t := ctx[k]!.ty
-    return (mkApp3 (mkConst ``Atom.var) Γ t.toTy (memExpr ctx.tys k), t)
+    return (mkApp3 (mkConst ``Atom.var) varTypes t.toTy (memExpr ctx.tys k), t)
 
-/-- The `Args Γ ps` term for atoms, in the order of `ps`. -/
+/-- The `Args varTypes ps` term for atoms, in the order of `ps`. -/
 def argsExpr (ctx : Ctx) : List SAtom → MetaM (Expr × List STy)
   | [] => return (mkApp (mkConst ``Args.nil) (tyList ctx.tys), [])
   | a :: as => do
@@ -3381,7 +3381,7 @@ def argsExpr (ctx : Ctx) : List SAtom → MetaM (Expr × List STy)
     let (re, ts) ← argsExpr ctx as
     return (mkApp5 (mkConst ``Args.cons) (tyList ctx.tys) t.toTy (tyList ts) ae re, t :: ts)
 
-/-- The `Args Γ ps` term for atoms, with the parameter types `ps` given. They may differ from the
+/-- The `Args varTypes ps` term for atoms, with the parameter types `ps` given. They may differ from the
 atoms' types up to unfolding, as `Ty.tup []` differs from `Ty.unit`. -/
 def argsExprT (ctx : Ctx) : List SAtom → List STy → MetaM Expr
   | a :: as, t :: ts => do
@@ -3397,34 +3397,34 @@ def inhabitedExpr (t : STy) : MetaM Expr := do
   | none => throwError "the type {t} needs an `Inhabited` instance (the value read by a `!` \
       access when its obligation fails)"
 
-/-- The `Place Γ t` term for a named place. -/
+/-- The `Place varTypes t` term for a named place. -/
 partial def placeExpr (ctx : Ctx) (p : SPlace) : MetaM (Expr × STy) := do
-  let Γ := tyList ctx.tys
+  let varTypes := tyList ctx.tys
   match p with
   | .var n _ =>
     let some k := ctx.findIdx? (·.name == n) | throwError "internal error: unbound {n}"
     let t := ctx[k]!.ty
-    return (mkApp3 (mkConst ``Place.var) Γ t.toTy (memExpr ctx.tys k), t)
+    return (mkApp3 (mkConst ``Place.var) varTypes t.toTy (memExpr ctx.tys k), t)
   | .field q l _ t _ =>
     let (qe, s) ← placeExpr ctx q
-    return (mkApp5 (mkConst ``Place.field) Γ s.toTy t.toTy qe l, t)
+    return (mkApp5 (mkConst ``Place.field) varTypes s.toTy t.toTy qe l, t)
   | .index q i _ | .slot q i _ | .elem q i _ =>
     let (qe, s) ← placeExpr ctx q
     let some (e, n, _) := selOf s | throwError "internal error: selector on {s}"
     let (ie, _) ← atomExpr ctx i
     let c := match p with | .index .. => ``Place.index | _ => ``Place.slot
-    return (mkAppN (mkConst c) #[Γ, e.toTy, n, ← inhabitedExpr e, qe, ie], e)
+    return (mkAppN (mkConst c) #[varTypes, e.toTy, n, ← inhabitedExpr e, qe, ie], e)
   | .range q lo len _ =>
     let (qe, s) ← placeExpr ctx q
     let (le, _) ← atomExpr ctx lo
     let (ne, _) ← atomExpr ctx len
     match s, q with
     | .arr e n, _ =>
-      return (mkAppN (mkConst ``Place.range) #[Γ, e.toTy, n, qe, le, ne], .slice e n)
+      return (mkAppN (mkConst ``Place.range) #[varTypes, e.toTy, n, qe, le, ne], .slice e n)
     | .slice e n, .var x _ =>
       -- A sub-slice of a view variable.
       let some k := ctx.findIdx? (·.name == x) | throwError "internal error: unbound {x}"
-      return (mkAppN (mkConst ``Place.rangeS) #[Γ, e.toTy, n, memExpr ctx.tys k, le, ne],
+      return (mkAppN (mkConst ``Place.rangeS) #[varTypes, e.toTy, n, memExpr ctx.tys k, le, ne],
         .slice e n)
     | _, _ => throwError "internal error: range on {s}"
   | .pair2 q i j _ =>
@@ -3433,13 +3433,13 @@ partial def placeExpr (ctx : Ctx) (p : SPlace) : MetaM (Expr × STy) := do
     let (je, _) ← atomExpr ctx j
     match s, q with
     | .arr e n, _ =>
-      return (mkAppN (mkConst ``Place.pair2) #[Γ, e.toTy, n, ← inhabitedExpr e, qe, ie, je],
+      return (mkAppN (mkConst ``Place.pair2) #[varTypes, e.toTy, n, ← inhabitedExpr e, qe, ie, je],
         .pair e e)
     | .slice e n, .var x _ =>
       -- Two cells of a view variable.
       let some k := ctx.findIdx? (·.name == x) | throwError "internal error: unbound {x}"
       return (mkAppN (mkConst ``Place.pair2S)
-        #[Γ, e.toTy, n, ← inhabitedExpr e, memExpr ctx.tys k, ie, je], .pair e e)
+        #[varTypes, e.toTy, n, ← inhabitedExpr e, memExpr ctx.tys k, ie, je], .pair e e)
     | _, _ => throwError "internal error: pair2 on {s}"
 
 /-- The `List ExtParam` term. -/
@@ -3452,7 +3452,7 @@ def extParamsExpr (ps : List EPTy) : Expr :=
         | .sliceOut => mkConst ``ExtParam.sliceOut) acc)
     (mkApp (mkConst ``List.nil [0]) (mkConst ``ExtParam))
 
-/-- The `EArgs Γ ps` term. -/
+/-- The `EArgs varTypes ps` term. -/
 def eargsExpr (ctx : Ctx) : List EArg → List EPTy → MetaM Expr
   | [], _ => return mkApp (mkConst ``EArgs.nil) (tyList ctx.tys)
   | .word a :: as, _ :: ps => do
@@ -3460,47 +3460,47 @@ def eargsExpr (ctx : Ctx) : List EArg → List EPTy → MetaM Expr
     return mkApp4 (mkConst ``EArgs.word) (tyList ctx.tys) (extParamsExpr ps) ae
       (← eargsExpr ctx as ps)
   | .bytes bs :: as, _ :: ps => do
-    let Γ := tyList ctx.tys
-    return mkApp4 (mkConst ``EArgs.bufIn) Γ (extParamsExpr ps)
-      (mkApp2 (mkConst ``Buf.const) Γ (toExpr bs)) (← eargsExpr ctx as ps)
+    let varTypes := tyList ctx.tys
+    return mkApp4 (mkConst ``EArgs.bufIn) varTypes (extParamsExpr ps)
+      (mkApp2 (mkConst ``Buf.const) varTypes (toExpr bs)) (← eargsExpr ctx as ps)
   | .outByte :: as, _ :: ps => do
     return mkApp4 (mkConst ``EArgs.bufOut) (tyList ctx.tys) (extParamsExpr ps) (toExpr (1 : Nat))
       (← eargsExpr ctx as ps)
   | .slice (.range q lo len _) :: as, _ :: ps => do
-    let Γ := tyList ctx.tys
+    let varTypes := tyList ctx.tys
     let (qe, qt) ← placeExpr ctx q
     let .arr _ n := qt | throwError "internal error: slice of {qt}"
     let (le, _) ← atomExpr ctx lo
     let (ne, _) ← atomExpr ctx len
-    return mkApp4 (mkConst ``EArgs.bufIn) Γ (extParamsExpr ps)
-      (mkAppN (mkConst ``Buf.slice) #[Γ, n, qe, le, ne]) (← eargsExpr ctx as ps)
+    return mkApp4 (mkConst ``EArgs.bufIn) varTypes (extParamsExpr ps)
+      (mkAppN (mkConst ``Buf.slice) #[varTypes, n, qe, le, ne]) (← eargsExpr ctx as ps)
   | .sliceOut (.range q lo len _) :: as, _ :: ps => do
-    let Γ := tyList ctx.tys
+    let varTypes := tyList ctx.tys
     let (qe, qt) ← placeExpr ctx q
     let .arr _ n := qt | throwError "internal error: slice of {qt}"
     let (le, _) ← atomExpr ctx lo
     let (ne, _) ← atomExpr ctx len
     return mkAppN (mkConst ``EArgs.sliceOut)
-      #[Γ, extParamsExpr ps, n, qe, le, ne, ← eargsExpr ctx as ps]
+      #[varTypes, extParamsExpr ps, n, qe, le, ne, ← eargsExpr ctx as ps]
   | _ :: _, _ :: _ => throwError "internal error: an extern's slice argument is not a slice"
   | _, [] => throwError "internal error: extern arity"
 
-/-- The `RArgs Γ ps os` term, with the arguments in the callee's context order. -/
+/-- The `RArgs varTypes ps os` term, with the arguments in the callee's context order. -/
 def rargsExpr (ctx : Ctx) : List (RArg × STy) → MetaM (Expr × List STy × List STy)
   | [] => return (mkApp (mkConst ``RArgs.nil) (tyList ctx.tys), [], [])
   | (a, t) :: as => do
     let (re, ps, os) ← rargsExpr ctx as
-    let Γ := tyList ctx.tys
+    let varTypes := tyList ctx.tys
     match a with
     | .own x =>
       let (xe, _) ← atomExpr ctx x
-      return (mkAppN (mkConst ``RArgs.own) #[Γ, t.toTy, tyList ps, tyList os, xe, re], t :: ps, os)
+      return (mkAppN (mkConst ``RArgs.own) #[varTypes, t.toTy, tyList ps, tyList os, xe, re], t :: ps, os)
     | .shr p =>
       let (pe, _) ← placeExpr ctx p
-      return (mkAppN (mkConst ``RArgs.shr) #[Γ, t.toTy, tyList ps, tyList os, pe, re], t :: ps, os)
+      return (mkAppN (mkConst ``RArgs.shr) #[varTypes, t.toTy, tyList ps, tyList os, pe, re], t :: ps, os)
     | .mut p =>
       let (pe, _) ← placeExpr ctx p
-      return (mkAppN (mkConst ``RArgs.mut) #[Γ, t.toTy, tyList ps, tyList os, pe, re], t :: ps,
+      return (mkAppN (mkConst ``RArgs.mut) #[varTypes, t.toTy, tyList ps, tyList os, pe, re], t :: ps,
         t :: os)
 
 /-- The callee's context, which is its parameters with the last first, and the types of its `mut`
@@ -3550,30 +3550,30 @@ def byNameMember (sig nameE bodyE : Expr) : MetaM (Option Expr) := do
     byNameRef.set (some { b with callees := b.callees.push (sig, nameE, bodyE, id) })
     return some (.fvar id)
 
-/-- The `Exp Γ t` term for a named ANF term in context `ctx`. -/
+/-- The `Exp varTypes t` term for a named ANF term in context `ctx`. -/
 partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
   -- In an emission by name, the callee signatures are a placeholder until the end.
   let fsigNil := match ← byNameRef.get with
     | some b => Expr.fvar b.delta
     | none => fsigNil
-  let Γ := tyList ctx.tys
+  let varTypes := tyList ctx.tys
   let bind (x : Name) (t : STy) : Ctx := { name := x, ty := t } :: ctx
   match e with
   | .atom a =>
     let (ae, t) ← atomExpr ctx a
-    return (mkApp4 (mkConst ``Exp.atom) fsigNil Γ t.toTy ae, t)
+    return (mkApp4 (mkConst ``Exp.atom) fsigNil varTypes t.toTy ae, t)
   | .let_ x _ s e₁ e₂ =>
     let (e₁', _) ← emit ctx e₁
     let (e₂', t) ← emit (bind x s) e₂
-    return (mkApp6 (mkConst ``Exp.let_) fsigNil Γ s.toTy t.toTy e₁' e₂', t)
+    return (mkApp6 (mkConst ``Exp.let_) fsigNil varTypes s.toTy t.toTy e₁' e₂', t)
   | .ite _ c e₁ e₂ =>
     let (ce, _) ← atomExpr ctx c
     let (e₁', t) ← emit ctx e₁
     let (e₂', _) ← emit ctx e₂
-    return (mkApp6 (mkConst ``Exp.ite) fsigNil Γ t.toTy ce e₁' e₂', t)
+    return (mkApp6 (mkConst ``Exp.ite) fsigNil varTypes t.toTy ce e₁' e₂', t)
   | .prim p args =>
     let (ae, _) ← argsExpr ctx args
-    return (mkApp6 (mkConst ``Exp.prim) fsigNil Γ (tyList p.ins) p.out.toTy (mkConst p.con) ae, p.out)
+    return (mkApp6 (mkConst ``Exp.prim) fsigNil varTypes (tyList p.ins) p.out.toTy (mkConst p.con) ae, p.out)
   | .loop _ n s init i acc carried c b x k =>
     let accName ← if s == .unit then pure "_" else loopVarName acc
     let names := #[accName] ++ (← carried.toArray.mapM fun (z, _) => loopVarName z)
@@ -3586,11 +3586,11 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
     let ts := carried.map (·.2)
     let cse ← carried.foldrM (fun (z, t) (rest : Expr × List STy) => do
         let some j := ctx.findIdx? (·.name == z) | throwError "internal error: unbound {z}"
-        return (mkAppN (mkConst ``Carry.cons) #[Γ, t.toTy, tyList rest.2, memExpr ctx.tys j, rest.1],
+        return (mkAppN (mkConst ``Carry.cons) #[varTypes, t.toTy, tyList rest.2, memExpr ctx.tys j, rest.1],
           t :: rest.2))
-      (mkApp (mkConst ``Carry.nil) Γ, [])
+      (mkApp (mkConst ``Carry.nil) varTypes, [])
     return (mkAppN (mkConst ``Exp.loop)
-      #[fsigNil, Γ, tyList ts, s.toTy, u.toTy, n, cse.1, ie, ce, be, ke], u)
+      #[fsigNil, varTypes, tyList ts, s.toTy, u.toTy, n, cse.1, ie, ce, be, ke], u)
   | .call f args =>
     let (ae, _) ← argsExpr ctx args.reverse
     let ps := f.params.toList.reverse.map (·.2.1)
@@ -3598,64 +3598,64 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
     let req := Expr.lam `env (mkApp (mkConst ``Env) (tyList ps)) (mkConst ``True) .default
     let sig := mkApp3 (mkConst ``FSig.mk) (tyList ps) f.ret.toTy req
     if let some m ← byNameMember sig nameE (f.const `exp) then
-      return (mkAppN (mkConst ``Exp.call) #[fsigNil, Γ, tyList ps, f.ret.toTy, req, m, ae], f.ret)
+      return (mkAppN (mkConst ``Exp.call) #[fsigNil, varTypes, tyList ps, f.ret.toTy, req, m, ae], f.ret)
     return (mkAppN (mkConst ``Exp.callB)
-      #[fsigNil, Γ, tyList ps, f.ret.toTy, nameE, f.const `exp, ae],
+      #[fsigNil, varTypes, tyList ps, f.ret.toTy, nameE, f.const `exp, ae],
       f.ret)
   | .ok ε α a =>
     let (ae, _) ← atomExpr ctx a
-    return (mkApp5 (mkConst ``Exp.ok) fsigNil Γ ε.toTy α.toTy ae, .result ε α)
+    return (mkApp5 (mkConst ``Exp.ok) fsigNil varTypes ε.toTy α.toTy ae, .result ε α)
   | .err ε α a =>
     let (ae, _) ← atomExpr ctx a
-    return (mkApp5 (mkConst ``Exp.err) fsigNil Γ ε.toTy α.toTy ae, .result ε α)
+    return (mkApp5 (mkConst ``Exp.err) fsigNil varTypes ε.toTy α.toTy ae, .result ε α)
   | .match_ _ ε α s x eE y eO =>
     let (se, _) ← atomExpr ctx s
     let (eE', t) ← emit (bind x ε) eE
     let (eO', _) ← emit (bind y α) eO
-    return (mkAppN (mkConst ``Exp.match_) #[fsigNil, Γ, ε.toTy, α.toTy, t.toTy, se, eE', eO'], t)
+    return (mkAppN (mkConst ``Exp.match_) #[fsigNil, varTypes, ε.toTy, α.toTy, t.toTy, se, eE', eO'], t)
   | .ext x args =>
     let ae ← eargsExpr ctx args (x.params.toList.map (·.2))
-    return (mkApp4 (mkConst ``Exp.ext) fsigNil Γ (mkConst x.declName) ae, .u64)
+    return (mkApp4 (mkConst ``Exp.ext) fsigNil varTypes (mkConst x.declName) ae, .u64)
   | .extMut _ x args y k =>
     let ae ← eargsExpr ctx args (x.params.toList.map (·.2))
     let (ke, u) ← emit (bind y .u64) k
-    return (mkAppN (mkConst ``Exp.extMut) #[fsigNil, Γ, u.toTy, mkConst x.declName, ae, ke], u)
+    return (mkAppN (mkConst ``Exp.extMut) #[fsigNil, varTypes, u.toTy, mkConst x.declName, ae, ke], u)
   | .mk c ins out args =>
     let ae ← argsExprT ctx args ins
-    return (mkAppN (mkConst ``Exp.mk) #[fsigNil, Γ, tyList ins, out.toTy, c, ae], out)
+    return (mkAppN (mkConst ``Exp.mk) #[fsigNil, varTypes, tyList ins, out.toTy, c, ae], out)
   | .read _ p _ =>
     let (pe, t) ← placeExpr ctx p
-    return (mkApp4 (mkConst ``Exp.read) fsigNil Γ t.toTy pe, t)
+    return (mkApp4 (mkConst ``Exp.read) fsigNil varTypes t.toTy pe, t)
   | .assign _ p _ a k =>
     let (pe, t) ← placeExpr ctx p
     let (ae, _) ← atomExpr ctx a
     let (ke, u) ← emit ctx k
-    return (mkAppN (mkConst ``Exp.assign) #[fsigNil, Γ, t.toTy, u.toTy, pe, ae, ke], u)
+    return (mkAppN (mkConst ``Exp.assign) #[fsigNil, varTypes, t.toTy, u.toTy, pe, ae, ke], u)
   | .case _ s sp t pt qt x _ eP y eQ =>
     let (se, _) ← atomExpr ctx s
     let (pE, u) ← emit (bind x pt) eP
     let (qE, _) ← emit (bind y qt) eQ
-    return (mkAppN (mkConst ``Exp.case) #[fsigNil, Γ, t.toTy, pt.toTy, qt.toTy, u.toTy, se, sp, pE, qE], u)
+    return (mkAppN (mkConst ``Exp.case) #[fsigNil, varTypes, t.toTy, pt.toTy, qt.toTy, u.toTy, se, sp, pE, qE], u)
   | .put _ p i a k =>
     let (pe, st) ← placeExpr ctx p
     let .slots t n := st | throwError "internal error: put on {st}"
     let (ie, _) ← atomExpr ctx i
     let (ae, _) ← atomExpr ctx a
     let (ke, u) ← emit ctx k
-    return (mkAppN (mkConst ``Exp.put) #[fsigNil, Γ, t.toTy, n, u.toTy, pe, ie, ae, ke], u)
+    return (mkAppN (mkConst ``Exp.put) #[fsigNil, varTypes, t.toTy, n, u.toTy, pe, ie, ae, ke], u)
   | .take _ p i x _ t k =>
     let (pe, st) ← placeExpr ctx p
     let .slots _ n := st | throwError "internal error: take on {st}"
     let (ie, _) ← atomExpr ctx i
     let (ke, u) ← emit (bind x t) k
     return (mkAppN (mkConst ``Exp.take)
-      #[fsigNil, Γ, t.toTy, n, u.toTy, ← inhabitedExpr t, pe, ie, ke], u)
+      #[fsigNil, varTypes, t.toTy, n, u.toTy, ← inhabitedExpr t, pe, ie, ke], u)
   | .borrow _ excl p t r _ body u x k =>
     let (pe, _) ← placeExpr ctx p
     let (be, _) ← emit (bind r t) body
     let (ke, v) ← emit (bind x u) k
     let c := if excl then ``Exp.borrowMut else ``Exp.borrowShr
-    return (mkAppN (mkConst c) #[fsigNil, Γ, t.toTy, u.toTy, v.toTy, pe, be, ke], v)
+    return (mkAppN (mkConst c) #[fsigNil, varTypes, t.toTy, u.toTy, v.toTy, pe, be, ke], v)
   | .callRef _ f args x k =>
     let (ps, os) := f.psOs
     let (re, _, _) ← rargsExpr ctx (args.reverse.zip ps)
@@ -3666,8 +3666,8 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
       (mkApp2 (mkConst ``Ty.pair) f.ret.toTy (mkApp (mkConst ``Ty.tup) (tyList os))) req
     if let some m ← byNameMember sig nameE (f.const `exp) then
       return (mkAppN (mkConst ``Exp.callRef)
-        #[fsigNil, Γ, tyList ps, tyList os, f.ret.toTy, u.toTy, req, m, re, ke], u)
-    return (mkAppN (mkConst ``Exp.callRefB) #[fsigNil, Γ, tyList ps, tyList os, f.ret.toTy, u.toTy,
+        #[fsigNil, varTypes, tyList ps, tyList os, f.ret.toTy, u.toTy, req, m, re, ke], u)
+    return (mkAppN (mkConst ``Exp.callRefB) #[fsigNil, varTypes, tyList ps, tyList os, f.ret.toTy, u.toTy,
       nameE, req, f.const `exp, re, ke], u)
   | .guard _ g =>
     let ge ← match g with
@@ -3675,12 +3675,12 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
         let (pe, t) ← placeExpr ctx p
         -- `p.checkable = true` holds by `rfl`, since the elaborator builds guards only on
         -- checkable places.
-        pure (mkApp4 (mkConst ``Guard.valid) Γ t.toTy pe
+        pure (mkApp4 (mkConst ``Guard.valid) varTypes t.toTy pe
           (mkApp2 (mkConst ``rfl [1]) (mkConst ``Bool) (mkConst ``Bool.true)))
-    return (mkApp3 (mkConst ``Exp.guard) fsigNil Γ ge, .result .unit .unit)
+    return (mkApp3 (mkConst ``Exp.guard) fsigNil varTypes ge, .result .unit .unit)
 
 /-- The term of a named ANF term that calls by name, as `emitByName` returns it: the callee
-signatures `Δ`, the term of type `Exp Δ Γ t`, and the closure of type `Closure Δ` that holds each
+signatures `fnSigs`, the term of type `Exp fnSigs varTypes t`, and the closure of type `Closure fnSigs` that holds each
 callee's site name and term. -/
 structure ByNameTerm where
   delta : Expr
@@ -3789,15 +3789,15 @@ is the value at `m` when `m` ends in `Mem.here` within them. One step of this pr
 dsimproc_decl envGetReduce (Env.get _ _) := fun e => do
   unless e.isAppOfArity ``Env.get 4 do return .continue
   let t := e.getArg! 0
-  let mut (Γ, env, m) := (e.getArg! 1, e.getArg! 2, e.getArg! 3)
+  let mut (varTypes, env, m) := (e.getArg! 1, e.getArg! 2, e.getArg! 3)
   let mut steps := 0
   while env.isAppOfArity ``Env.cons 4 do
     if m.isAppOfArity ``Mem.here 2 then return .visit (env.getArg! 2)
     unless m.isAppOfArity ``Mem.there 4 do break
-    (Γ, env, m) := (env.getArg! 1, env.getArg! 3, m.getArg! 3)
+    (varTypes, env, m) := (env.getArg! 1, env.getArg! 3, m.getArg! 3)
     steps := steps + 1
   if steps == 0 then return .continue
-  return .visit (mkApp4 (mkConst ``Env.get) t Γ env m)
+  return .visit (mkApp4 (mkConst ``Env.get) t varTypes env m)
 
 /-- `Env.set env m v` with the leading `Env.cons` of `env` down to the binder at `m` rebuilt
 around the new value, which is what `Env.set_there` and `Env.set_here` do in as many steps as the
@@ -3806,7 +3806,7 @@ dsimproc_decl envSetReduce (Env.set _ _ _) := fun e => do
   unless e.isAppOfArity ``Env.set 5 do return .continue
   let t := e.getArg! 0
   let v := e.getArg! 4
-  let mut (Γ, env, m) := (e.getArg! 1, e.getArg! 2, e.getArg! 3)
+  let mut (varTypes, env, m) := (e.getArg! 1, e.getArg! 2, e.getArg! 3)
   -- The `Env.cons` passed on the way down, outermost first.
   let mut path : Array Expr := #[]
   let mut done := false
@@ -3817,9 +3817,9 @@ dsimproc_decl envSetReduce (Env.set _ _ _) := fun e => do
       break
     unless m.isAppOfArity ``Mem.there 4 do break
     path := path.push env
-    (Γ, env, m) := (env.getArg! 1, env.getArg! 3, m.getArg! 3)
+    (varTypes, env, m) := (env.getArg! 1, env.getArg! 3, m.getArg! 3)
   if path.isEmpty && !done then return .continue
-  let mut r := if done then env else mkApp5 (mkConst ``Env.set) t Γ env m v
+  let mut r := if done then env else mkApp5 (mkConst ``Env.set) t varTypes env m v
   for c in path.reverse do
     r := mkApp4 (mkConst ``Env.cons) (c.getArg! 0) (c.getArg! 1) (c.getArg! 2) r
   return .visit r
@@ -4370,7 +4370,7 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
   let mut pre : Array Expr := #[nilSig]
   for f in fns do
     pre := pre.push (mkApp3 (mkConst ``List.cons [1]) fsig f.site.sig pre.back!)
-  let Δ := pre[n]!
+  let fnSigs := pre[n]!
   -- The member of entry `j` in the signatures of the entries before `i`.
   let memAt (j i : Nat) : Expr := Id.run do
     let s := fns[j]!.site.sig
@@ -4411,20 +4411,20 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
     K := mkAppN (mkConst ``Closure.cons) #[f.site.sig, pre[i]!, f.site.name, fnC f `exp, K]
     L := L'
   let libName := declName ++ `lib
-  addDef libName (mkApp2 (mkConst ``FLib) nilSig Δ) L
+  addDef libName (mkApp2 (mkConst ``FLib) nilSig fnSigs) L
   addDocStringCore libName "The library of the program's named functions, each called by name \
     and placed after its callees (generated by `mp program`)."
   let lib := Lean.mkConst libName
   let closureName := declName ++ `lib_closure
-  addThm closureName (← mkEq (mkApp2 (mkConst ``FLib.closure) Δ lib) K) h
+  addThm closureName (← mkEq (mkApp2 (mkConst ``FLib.closure) fnSigs lib) K) h
   addDocStringCore closureName "The closure of the library holds each function's term (generated by \
     `mp program`)."
   -- `init` and `step` by name.
   let byName (e : Expr) (site : LibSite) : Expr :=
     let a := e.getAppArgs
     let k := a[10]!
-    let k' := if k.isAppOf ``Exp.atom then mkAppN k.getAppFn (k.getAppArgs.set! 0 Δ) else k
-    mkAppN (mkConst ``Exp.callRef) #[Δ, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!, a[7]!,
+    let k' := if k.isAppOf ``Exp.atom then mkAppN k.getAppFn (k.getAppArgs.set! 0 fnSigs) else k
+    mkAppN (mkConst ``Exp.callRef) #[fnSigs, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!, a[7]!,
       memAt w.pos[site.str]! n, a[9]!, k']
   unless (stepE.getArg! 10).isAppOf ``Exp.atom do return
   let stepL := byName stepE stepSite
@@ -4436,19 +4436,19 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
     | none, some (g, args), some (delta, ms) =>
       let some ρ := renAt delta (ms.map (·.str)) n | return
       let lexp := mkAppN (mkConst (g ++ `lexp)) args
-      let .app (.app (.app _ _) Γ) t ← whnfR (← inferType initE) | return
-      let initL := mkAppN (mkConst ``Exp.rename) #[delta, Δ, ρ, Γ, t, lexp]
+      let .app (.app (.app _ _) varTypes) t ← whnfR (← inferType initE) | return
+      let initL := mkAppN (mkConst ``Exp.rename) #[delta, fnSigs, ρ, varTypes, t, lexp]
       let clo := mkAppN (mkConst (g ++ `closure)) args
-      let hi := mkAppN (mkConst ``Exp.close_rename_of) #[delta, Δ, K, ρ, clo,
-        mkApp2 (mkConst ``Eq.refl [2]) (mkApp (mkConst ``Closure) delta) clo, Γ, t, lexp, initE,
+      let hi := mkAppN (mkConst ``Exp.close_rename_of) #[delta, fnSigs, K, ρ, clo,
+        mkApp2 (mkConst ``Eq.refl [2]) (mkApp (mkConst ``Closure) delta) clo, varTypes, t, lexp, initE,
         mkAppN (mkConst (g ++ `close_eq)) args]
-      let hn ← mkEqTrans (mkAppN (mkConst ``Exp.named_rename) #[delta, Δ, ρ, Γ, t, lexp])
+      let hn ← mkEqTrans (mkAppN (mkConst ``Exp.named_rename) #[delta, fnSigs, ρ, varTypes, t, lexp])
         (mkAppN (mkConst (g ++ `lexp_named)) args)
       pure (initL, hi, hn)
     | _, _, _ => return
   let T := stepE.getArg! 5
   let lpName := declName ++ `libProg
-  addDef lpName (mkConst ``LibProgram) (mkAppN (mkConst ``LibProgram.mk) #[Δ, lib, T, initL, stepL])
+  addDef lpName (mkConst ``LibProgram) (mkAppN (mkConst ``LibProgram.mk) #[fnSigs, lib, T, initL, stepL])
   addDocStringCore lpName "The program over its library, which calls each named function by name \
     (generated by `mp program`)."
   let P := Lean.mkConst declName
@@ -4456,12 +4456,12 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
   let ceName := declName ++ `closed_eq
   let one := (stepE.getArg! 1)
   addThm ceName (← mkEq (mkApp (mkConst ``LibProgram.closed) lp) P)
-    (mkAppN (mkConst ``LibProgram.closed_eq_of) #[Δ, lib, T, initL, stepL, K, Lean.mkConst closureName,
+    (mkAppN (mkConst ``LibProgram.closed_eq_of) #[fnSigs, lib, T, initL, stepL, K, Lean.mkConst closureName,
       initE, stepE, hi, mkApp2 (mkConst ``Eq.refl [2]) (mkAppN (mkConst ``Exp) #[nilSig, one, T]) stepE])
   addDocStringCore ceName "The program over the library closes to the program, so `compile_sound_lib` \
     applies to it (generated by `mp program`)."
   -- The library's names are distinct by their code points, and every call is by name.
-  let Tc := mkApp2 (mkConst ``Closure.table) Δ K
+  let Tc := mkApp2 (mkConst ``Closure.table) fnSigs K
   let codes (s : String) : List Nat := s.toList.map Char.toNat
   let natList (l : List Expr) : Expr :=
     l.foldr (fun x e => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Nat) x e) (mkApp (mkConst ``List.nil [0]) (mkConst ``Nat))
@@ -4474,17 +4474,17 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
   let hn := mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``List [0]) (mkConst ``String)) names
   let (_, hc) ← decideProof (mkApp (mkConst ``codesDistinct) cs)
   let dName := declName ++ `lib_distinct
-  try addThm dName (mkApp (mkConst ``FnTable.Distinct) (mkApp2 (mkConst ``Closure.table) Δ
-        (mkApp2 (mkConst ``FLib.closure) Δ lib)))
-        (mkAppN (mkConst ``FLib.distinct_of_closure) #[Δ, lib, K, Lean.mkConst closureName, cs, hn, hc])
+  try addThm dName (mkApp (mkConst ``FnTable.Distinct) (mkApp2 (mkConst ``Closure.table) fnSigs
+        (mkApp2 (mkConst ``FLib.closure) fnSigs lib)))
+        (mkAppN (mkConst ``FLib.distinct_of_closure) #[fnSigs, lib, K, Lean.mkConst closureName, cs, hn, hc])
     catch _ => return
   addDocStringCore dName "The names of the library are distinct (generated by `mp program`)."
-  let hNamed := mkAppN (mkConst ``And.intro) #[mkApp3 (mkConst ``FLib.Named) nilSig Δ L,
-    mkAnd (← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, nilTy, T, initL]) (mkConst ``Bool.true))
-      (← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, one, T, stepL]) (mkConst ``Bool.true)),
+  let hNamed := mkAppN (mkConst ``And.intro) #[mkApp3 (mkConst ``FLib.Named) nilSig fnSigs L,
+    mkAnd (← mkEq (mkAppN (mkConst ``Exp.named) #[fnSigs, nilTy, T, initL]) (mkConst ``Bool.true))
+      (← mkEq (mkAppN (mkConst ``Exp.named) #[fnSigs, one, T, stepL]) (mkConst ``Bool.true)),
     named, mkAppN (mkConst ``And.intro) #[
-      ← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, nilTy, T, initL]) (mkConst ``Bool.true),
-      ← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, one, T, stepL]) (mkConst ``Bool.true),
+      ← mkEq (mkAppN (mkConst ``Exp.named) #[fnSigs, nilTy, T, initL]) (mkConst ``Bool.true),
+      ← mkEq (mkAppN (mkConst ``Exp.named) #[fnSigs, one, T, stepL]) (mkConst ``Bool.true),
       initNamed, tru]]
   let namedName := declName ++ `lib_named
   try addThm namedName (mkApp (mkConst ``LibProgram.Named) lp) hNamed
@@ -4544,7 +4544,7 @@ def symsStmt (Γ t e : Expr) (L : List String) : MetaM Expr := do
     (mkApp4 (Lean.mkConst ``Exp.syms) fsigNil Γ t e) (← containsFn L)) (Lean.mkConst ``Bool.true)
 
 /-- A list `L` without repeats of the extern symbols that `e` can call, callees included, and the
-proof of `symsStmt Γ t e L`, where `e` is the term or a constant whose value is `v`. The kernel
+proof of `symsStmt varTypes t e L`, where `e` is the term or a constant whose value is `v`. The kernel
 decides the symbols outside the callees, and each call site takes the callee's `syms` theorem. It
 is `none` when a callee has none. -/
 def symsProof (Γ t e : Expr) (v : Expr := e) : MetaM (Option (List String × Expr)) := do
@@ -4572,7 +4572,7 @@ def symsProof (Γ t e : Expr) (v : Expr := e) : MetaM (Option (List String × Ex
   return some (L, mkAppN (Lean.mkConst ``Exp.syms_sub_of_sites)
     #[fsigNil, Γ, t, toExpr L, e, mkApp (Lean.mkConst ``List.nil [0]) (Lean.mkConst ``Bool), h, hS])
 
-/-- The statement `e.NoCalls S` and its proof from `symsStmt Γ t e L`, for the symbols `S` of
+/-- The statement `e.NoCalls S` and its proof from `symsStmt varTypes t e L`, for the symbols `S` of
 the capability classes outside `held`, as `noCallsProof` gives them. -/
 def noCallsOfSyms (what : MessageData) (ref : Syntax) (Γ t e : Expr) (held : List String)
     (L : List String) (symsPrf : Expr) : MetaM (Option (Expr × Expr)) := do
@@ -4618,18 +4618,18 @@ It fails on a state without such a component. -/
 def loopInvSlots (g : MVarId) : MetaM (Option (List MVarId)) := do
   let tgt ← whnfR (← instantiateMVars (← g.getType))
   unless tgt.isAppOfArity ``loopSafe 9 do return none
-  let σ := tgt.getArg! 0
+  let symTab := tgt.getArg! 0
   let acc := tgt.getArg! 7
-  let comps ← slotsComps σ pure
+  let comps ← slotsComps symTab pure
   if comps.isEmpty then return none
-  let P ← withLocalDeclD `st σ fun st => do
+  let P ← withLocalDeclD `st symTab fun st => do
     let conjs ← comps.mapM fun pr => do
       let a ← pr st; let b ← pr acc
       withLocalDeclD `k (mkConst ``Nat) fun k => do
         mkForallFVars #[k] (← mkEq (← mkAppM ``Slots.isFull #[a, k]) (← mkAppM ``Slots.isFull #[b, k]))
     let body := conjs.dropLast.foldr (fun c acc => mkApp2 (mkConst ``And) c acc) conjs.getLast!
     mkLambdaFVars #[st] body
-  let thm ← mkAppOptM ``loopSafe_of_inv_cond #[some σ, some P]
+  let thm ← mkAppOptM ``loopSafe_of_inv_cond #[some symTab, some P]
   return some (← g.apply thm)
 
 elab "mp_loop_inv" : tactic => Lean.Elab.Tactic.withMainContext do
@@ -4787,8 +4787,8 @@ elab "mp_loop_split" : tactic => Lean.Elab.Tactic.withMainContext do
   unless tgt.isAppOfArity ``loopSafe 9 do throwError "mp_loop_split: not a loop's obligations"
   let k ← safeLoopIdxRef.get
   let names := (← safeNamesRef.get)[k]?.getD #[]
-  let σ := tgt.getArg! 0
-  let σ' ← unfoldProd σ
+  let symTab := tgt.getArg! 0
+  let symTab' ← unfoldProd symTab
   let n := tgt.getArg! 5
   let stN ← mkFreshUserName `st
   let named (gs : List MVarId) (nIntro : Nat) (stPos : Nat) :
@@ -4796,7 +4796,7 @@ elab "mp_loop_split" : tactic => Lean.Elab.Tactic.withMainContext do
     let step := gs.getLast!
     let ns ← (List.range nIntro).mapM fun _ => mkFreshUserName `h
     let (fvs, step) ← step.introN nIntro ns
-    let step ← step.replaceLocalDeclDefEq fvs[stPos]! σ'
+    let step ← step.replaceLocalDeclDefEq fvs[stPos]! symTab'
     let step ← step.rename fvs[stPos]! stN
     let others := (← Lean.Elab.Tactic.getGoals).drop 1
     Lean.Elab.Tactic.setGoals [step]
@@ -4806,12 +4806,12 @@ elab "mp_loop_split" : tactic => Lean.Elab.Tactic.withMainContext do
     return names
   match (← safeInvsRef.get)[k]? with
   | some t =>
-    let P ← try withRef t (elabLoopInv t σ' n)
+    let P ← try withRef t (elabLoopInv t symTab' n)
       catch e =>
         safeInvErrRef.set (some (t, e.toMessageData))
         throw e
     safeLoopIdxRef.set (k + 1)
-    let gs ← g.apply (← mkAppOptM ``loopSafe_invJ #[some σ, some P])
+    let gs ← g.apply (← mkAppOptM ``loopSafe_invJ #[some symTab, some P])
     -- The start, then one iteration, `∀ j a w, i ≤ j → j < i + n → P j a → …`.
     let names ← named gs 6 1
     safeInvUsedRef.modify (·.push (k, names))
@@ -4835,12 +4835,12 @@ elab "mp_loop_lift" : tactic => Lean.Elab.Tactic.withMainContext do
   let some t := tgt.find? fun e =>
       e.isAppOfArity ``Prod.fst 3 && e.appArg!.isAppOfArity ``loopDenote 7 && !e.hasLooseBVars
     | throwError "mp_loop_lift: no loop result in the goal"
-  let σ := t.appArg!.getArg! 0
+  let symTab := t.appArg!.getArg! 0
   let abst ← kabstract tgt t
-  let P := Expr.lam `st σ abst .default
+  let P := Expr.lam `st symTab abst .default
   unless ← isTypeCorrect P do throwError "mp_loop_lift: the goal does not abstract over the loop"
   let ld := t.appArg!
-  let thm := mkAppN (mkConst ``loopDenote_inv_cond) #[σ, P, ld.getArg! 1, ld.getArg! 2, ld.getArg! 3,
+  let thm := mkAppN (mkConst ``loopDenote_inv_cond) #[symTab, P, ld.getArg! 1, ld.getArg! 2, ld.getArg! 3,
     ld.getArg! 4, ld.getArg! 5, ld.getArg! 6]
   let gs ← g.apply thm
   let gs ← gs.mapM fun g' => g'.withContext do
@@ -4864,7 +4864,7 @@ macro_rules
     `(tactic| first | assumption | exact trivial | (apply And.intro <;> mp_conj_assumption))
 
 /-- `mp_safe_close [c, …]` closes a goal about the obligations of a callee's term,
-`Exp.safeWf ω g.exp …`, by `apply c` and `mp_conj_assumption` for its hypotheses, with the
+`Exp.safeWf oracle g.exp …`, by `apply c` and `mp_conj_assumption` for its hypotheses, with the
 closers `c` named `g.Safe'` first, and
 only then with the others. A closer whose conclusion is about another callee fails to unify only
 after unfolding both callees' terms, so trying every closer at every callee's goal costs time
@@ -5314,8 +5314,8 @@ def invCandidates (loops : Array (Array String)) (muts : Array String) (req? ens
 
 /-- `f.exp_denoteM` and `f.exp_denote` of a function that calls no extern. They are derived from
 its normal-form equation `runEq : f.exp.run env = f xs` at the parameters `xs` and from
-`isPurePrf : f.exp.isPure = true`, and state `f.exp.denoteM ω env = pure (f xs).run`, for
-effectful callers, and `f.exp.denote ω env w = ((f xs).run, w)`. `expC` is the Core term at the
+`isPurePrf : f.exp.isPure = true`, and state `f.exp.denoteM oracle env = pure (f xs).run`, for
+effectful callers, and `f.exp.denote oracle env w = ((f xs).run, w)`. `expC` is the Core term at the
 variables over which the theorems are abstracted. Both `mp def` and `mp interface` use it. -/
 def addPureDenotes (declName : Name) (short : String) (expC isPurePrf runEq : Expr)
     (xs : Array Expr) : TermElabM Unit := do
@@ -5323,54 +5323,54 @@ def addPureDenotes (declName : Name) (short : String) (expC isPurePrf runEq : Ex
   let some (_, lhs, fApp) := (← instantiateMVars (← inferType runEq)).eq?
     | throwError "internal error: the normal-form equation of `{short}`"
   let ty ← whnfR (← inferType expC)
-  let (Γ, expT, env) := (ty.appFn!.appArg!, ty.appArg!, lhs.appArg!)
+  let (varTypes, expT, env) := (ty.appFn!.appArg!, ty.appArg!, lhs.appArg!)
   -- The result's carrier, expanded, as the normal form states it.
   let resTy ← instantiateMVars (← inferType fApp)
   let retCarrier := resTy.appArg!
-  withLocalDeclD `ω (mkConst ``Oracle) fun ω => do
-    let lhsM := mkApp5 (mkConst ``Exp.denoteM) ω Γ expT expC env
+  withLocalDeclD `oracle (mkConst ``Oracle) fun oracle => do
+    let lhsM := mkApp5 (mkConst ``Exp.denoteM) oracle varTypes expT expC env
     let stId := mkApp2 (mkConst ``StateT [0, 0]) (mkConst ``World) (mkConst ``Id [0])
     let pureFn := mkApp3 (mkConst ``Pure.pure [0, 0]) stId
       (← synthInstance (mkApp (mkConst ``Pure [0, 0]) stId)) retCarrier
     let runF := mkApp2 (mkConst ``Id.run [0]) retCarrier fApp
-    let p₁ := mkAppN (mkConst ``Exp.denoteM_of_isPure) #[ω, Γ, expT, expC, isPurePrf, env]
+    let p₁ := mkAppN (mkConst ``Exp.denoteM_of_isPure) #[oracle, varTypes, expT, expC, isPurePrf, env]
     let motive ← withLocalDeclD `v resTy fun v =>
       mkLambdaFVars #[v] (mkApp pureFn (mkApp2 (mkConst ``Id.run [0]) retCarrier v))
     let prfM ← mkEqTrans p₁ (← mkCongrArg motive runEq)
     let nameM := declName ++ `exp_denoteM
-    addThm nameM (← mkForallFVars (#[ω] ++ xs) (← mkEq lhsM (mkApp pureFn runF)))
-      (← mkLambdaFVars (#[ω] ++ xs) prfM)
+    addThm nameM (← mkForallFVars (#[oracle] ++ xs) (← mkEq lhsM (mkApp pureFn runF)))
+      (← mkLambdaFVars (#[oracle] ++ xs) prfM)
     addDocStringCore nameM s!"`{short}` viewed in `StateM World` (for effectful callers)."
     withLocalDeclD `w (mkConst ``World) fun w => do
-      let den := mkAppN (mkConst ``Exp.denote) #[fsigNil, ω, fenvNil, Γ, expT, expC, env, w]
+      let den := mkAppN (mkConst ``Exp.denote) #[fsigNil, oracle, fenvNil, varTypes, expT, expC, env, w]
       let rhsD ← mkAppM ``Prod.mk #[runF, w]
-      let prfD ← mkCongrFun (mkAppN (mkAppN (mkConst nameM) gvs) (#[ω] ++ xs)) w
+      let prfD ← mkCongrFun (mkAppN (mkAppN (mkConst nameM) gvs) (#[oracle] ++ xs)) w
       let dName := declName ++ `exp_denote
-      addThm dName (← mkForallFVars (#[ω, w] ++ xs) (← mkEq den rhsD))
-        (← mkLambdaFVars (#[ω, w] ++ xs) prfD)
+      addThm dName (← mkForallFVars (#[oracle, w] ++ xs) (← mkEq den rhsD))
+        (← mkLambdaFVars (#[oracle, w] ++ xs) prfD)
       addDocStringCore dName s!"The denotation of `{short}.exp` is `{short}`; \
         the world is unchanged."
 
 /-- Add `f.Safe'`, the form that callers' `mp_safe` uses as a simp lemma and a closer, which
-states `∀ ω env w, env.wf → f.req env → f.exp.safeWf ω env w`, without `f.req env` when `req?` is
-`none`. It is proved by `safeOf ω env w hw h`. Both `mp def` and `mp interface` use it. -/
+states `∀ oracle env w, env.wf → f.req env → f.exp.safeWf oracle env w`, without `f.req env` when `req?` is
+`none`. It is proved by `safeOf oracle env w hw h`. Both `mp def` and `mp interface` use it. -/
 def addSafeSimp (declName : Name) (expC : Expr) (req? : Option Expr)
     (safeOf : Expr → Expr → Expr → Expr → Expr → Expr) : TermElabM Unit := do
   let ty ← whnfR (← inferType expC)
-  let (Γ, expT) := (ty.appFn!.appArg!, ty.appArg!)
-  withLocalDeclD `ω (mkConst ``Oracle) fun ω =>
-  withLocalDeclD `env (mkApp (mkConst ``Env) Γ) fun env =>
+  let (varTypes, expT) := (ty.appFn!.appArg!, ty.appArg!)
+  withLocalDeclD `oracle (mkConst ``Oracle) fun oracle =>
+  withLocalDeclD `env (mkApp (mkConst ``Env) varTypes) fun env =>
   withLocalDeclD `w (mkConst ``World) fun w => do
-    let body := mkAppN (mkConst ``Exp.safeWf) #[fsigNil, ω, fenvNil, Γ, expT, expC, env, w]
-    withLocalDeclD `hw (mkApp2 (mkConst ``Env.wf) Γ env) fun hw => do
+    let body := mkAppN (mkConst ``Exp.safeWf) #[fsigNil, oracle, fenvNil, varTypes, expT, expC, env, w]
+    withLocalDeclD `hw (mkApp2 (mkConst ``Env.wf) varTypes env) fun hw => do
     match req? with
     | some req =>
       withLocalDeclD `h (mkApp req env) fun h => do
-        addThm (declName ++ `Safe') (← mkForallFVars #[ω, env, w, hw, h] body)
-          (← mkLambdaFVars #[ω, env, w, hw, h] (safeOf ω env w hw h))
+        addThm (declName ++ `Safe') (← mkForallFVars #[oracle, env, w, hw, h] body)
+          (← mkLambdaFVars #[oracle, env, w, hw, h] (safeOf oracle env w hw h))
     | none =>
-      addThm (declName ++ `Safe') (← mkForallFVars #[ω, env, w, hw] body)
-        (← mkLambdaFVars #[ω, env, w, hw] (safeOf ω env w hw (mkConst ``True.intro)))
+      addThm (declName ++ `Safe') (← mkForallFVars #[oracle, env, w, hw] body)
+        (← mkLambdaFVars #[oracle, env, w, hw] (safeOf oracle env w hw (mkConst ``True.intro)))
 
 /-- The pair borrows `(a[i], a[j])` and `a.pair i j` in `stx`, as source text. -/
 partial def pairBorrows (stx : Syntax) : Array String :=
@@ -5541,7 +5541,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   let isPure := body.isPure
   let isRef := params.any (·.2.2.1 != .own) || req?.isSome
   let ctx : Ctx := params.toList.reverse.map fun (x, t, _, _) => { name := x, ty := t }
-  let Γ := tyList ctx.tys
+  let varTypes := tyList ctx.tys
   let info0 : FnInfo :=
     { declName, params := params.map (fun (x, t, m, _) => (x, t, m)), ret, isPure, isRef,
       hasSafe := false, hasNf := doNf, nGen := gvs.size, genArgs := gvs, genIdx := gIdx, view?,
@@ -5549,12 +5549,12 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   let expSTy := info0.expTy
   loopNamesRef.set #[]
   let (expVal, _) ← emit ctx body
-  -- One copy of each repeated subterm, such as the context `Γ` that every node of a depth carries,
+  -- One copy of each repeated subterm, such as the context `varTypes` that every node of a depth carries,
   -- so that the kernel and `simp` compare them by pointer.
   let expVal := ShareCommon.shareCommon' expVal
   modifyEnv (loopNamesExt.addEntry · (declName, ← loopNamesRef.get))
   let expName := declName ++ `exp
-  let expTy := mkApp3 (mkConst ``Exp) fsigNil Γ info0.expTyExpr
+  let expTy := mkApp3 (mkConst ``Exp) fsigNil varTypes info0.expTyExpr
   -- An `inline` function's term is in the interface, so importers may inline it.
   addDef expName expTy expVal (expose := info0.isInline)
   addDocStringCore expName s!"The core term of `{short}` (generated by `mp def`)."
@@ -5562,7 +5562,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   -- that the term carries no callee body.
   let bn ← emitByName ctx body
   let lexpName := declName ++ `lexp
-  addDef lexpName (mkApp3 (mkConst ``Exp) bn.delta Γ info0.expTyExpr)
+  addDef lexpName (mkApp3 (mkConst ``Exp) bn.delta varTypes info0.expTyExpr)
     (ShareCommon.shareCommon' bn.term) (expose := info0.isInline) (eqns := false)
   addDocStringCore lexpName s!"The core term of `{short}` that calls each callee by name \
     (generated by `mp def`)."
@@ -5571,15 +5571,15 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   addDocStringCore closName s!"The site name and core term of each callee of `{short}` \
     (generated by `mp def`)."
   let closeE := mkAppN (mkConst ``Exp.close)
-    #[bn.delta, gcn closName, Γ, info0.expTyExpr, gcn lexpName]
-  let expTyFull := mkApp3 (mkConst ``Exp) fsigNil Γ info0.expTyExpr
+    #[bn.delta, gcn closName, varTypes, info0.expTyExpr, gcn lexpName]
+  let expTyFull := mkApp3 (mkConst ``Exp) fsigNil varTypes info0.expTyExpr
   addThm (declName ++ `close_eq) (mkApp3 (mkConst ``Eq [2]) expTyFull closeE (gcn expName))
     (mkApp2 (mkConst ``Eq.refl [2]) expTyFull (gcn expName))
   addDocStringCore (declName ++ `close_eq) s!"The term of `{short}` that calls by name, closed \
     under its callees' terms, is `{short}.exp` (generated by `mp def`)."
   let boolT := Lean.mkConst ``Bool
   addThm (declName ++ `lexp_named) (mkApp3 (mkConst ``Eq [1]) boolT
-      (mkAppN (mkConst ``Exp.named) #[bn.delta, Γ, info0.expTyExpr, gcn lexpName])
+      (mkAppN (mkConst ``Exp.named) #[bn.delta, varTypes, info0.expTyExpr, gcn lexpName])
       (mkConst ``Bool.true))
     (mkApp2 (mkConst ``Eq.refl [1]) boolT (mkConst ``Bool.true))
   addDocStringCore (declName ++ `lexp_named) s!"The term `{short}.lexp` calls only by name \
@@ -5590,16 +5590,16 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       (← grantRef.get)
     -- The extern symbols that `short` can call, as `f.syms`, which callers use in place of the
     -- body.
-    let syms? ← symsProof Γ info0.expTyExpr (mkConst expName) expVal
+    let syms? ← symsProof varTypes info0.expTyExpr (mkConst expName) expVal
     if let some (L, prf) := syms? then
-      addThm (declName ++ `syms) (← symsStmt Γ info0.expTyExpr (mkConst expName) L) prf
+      addThm (declName ++ `syms) (← symsStmt varTypes info0.expTyExpr (mkConst expName) L) prf
       addDocStringCore (declName ++ `syms) s!"The extern symbols `{short}` can call, callees \
         included (generated by `mp def`)."
     let what := m!"`{short}`"
     let (eE, sE) := (Lean.mkConst expName, Lean.mkConst (declName ++ `syms))
     let nc ← match syms? with
-      | some (L, _) => noCallsOfSyms what nameStx Γ info0.expTyExpr eE held L sE
-      | none => noCallsProof what nameStx Γ info0.expTyExpr eE held
+      | some (L, _) => noCallsOfSyms what nameStx varTypes info0.expTyExpr eE held L sE
+      | none => noCallsProof what nameStx varTypes info0.expTyExpr eE held
     if let some (ty, prf) := nc then
       addThm (declName ++ `noCalls) ty prf
       addDocStringCore (declName ++ `noCalls) s!"No run of `{short}` calls an extern symbol of a \
@@ -5607,13 +5607,13 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   else
     -- A generic function's `f.syms` holds for every value of its variables, so that a caller in
     -- another module, which does not see the body, cites it at its instance.
-    if let some (L, prf) ← symsProof Γ info0.expTyExpr (gcn expName) expVal then
-      addThm (declName ++ `syms) (← symsStmt Γ info0.expTyExpr (gcn expName) L) prf
+    if let some (L, prf) ← symsProof varTypes info0.expTyExpr (gcn expName) expVal then
+      addThm (declName ++ `syms) (← symsStmt varTypes info0.expTyExpr (gcn expName) L) prf
       addDocStringCore (declName ++ `syms) s!"The extern symbols `{short}` can call, callees \
         included (generated by `mp def`)."
   let paramDecls := params.toList.map fun (x, t, _, _) => (x, t.carrier)
   -- `requires`, as a predicate on the parameters and on environments.
-  let envTy := mkApp (mkConst ``Env) Γ
+  let envTy := mkApp (mkConst ``Env) varTypes
   let pms := params.map fun (x, t, m, _) => (x, t, m)
   let viewIdx := (List.range params.size).filter fun k => isLenParam pms (k + 1)
   -- `requires`, followed by what every caller guarantees of a slice argument `a[lo...<hi]`, which
@@ -5644,7 +5644,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       let n := params.size
       let gets := (List.range n).map fun i =>
         -- Parameter `i` in source order is at de Bruijn index `n - 1 - i`.
-        mkApp4 (mkConst ``Env.get) ctx[n - 1 - i]!.ty.toTy Γ env (memExpr ctx.tys (n - 1 - i))
+        mkApp4 (mkConst ``Env.get) ctx[n - 1 - i]!.ty.toTy varTypes env (memExpr ctx.tys (n - 1 - i))
       mkLambdaFVars #[env] (lam.beta gets.toArray).headBeta
   -- The bundle and linearity.
   let modes := params.toList.reverse.map (·.2.2.1)
@@ -5654,8 +5654,8 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       addDocStringCore reqName s!"The `requires` of `{short}`, on environments."
       let (_, os) := info0.psOs
       let fnRefName := declName ++ `fnRef
-      addDef fnRefName (mkApp4 (mkConst ``FnRef) fsigNil Γ (tyList os) ret.toTy)
-        (mkAppN (mkConst ``FnRef.mk) #[fsigNil, Γ, tyList os, ret.toTy, ← siteNameExpr declName gvs,
+      addDef fnRefName (mkApp4 (mkConst ``FnRef) fsigNil varTypes (tyList os) ret.toTy)
+        (mkAppN (mkConst ``FnRef.mk) #[fsigNil, varTypes, tyList os, ret.toTy, ← siteNameExpr declName gvs,
           gcn expName, gcn reqName])
       addDocStringCore fnRefName s!"The function bundle of `{short}` (reference parameters), \
         for callers and proofs."
@@ -5664,15 +5664,15 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       -- A slice parameter is a view binder, since every caller passes a view place for it.
       let vsE := toExpr (params.toList.reverse.map fun (_, t, m, _) =>
         m != PMode.own && t matches .slice _ _)
-      pure (fnRefName, mkAppN (mkConst ``FnRef.wf) #[fsigNil, Γ, tyList os, ret.toTy, gcn fnRefName, msE,
+      pure (fnRefName, mkAppN (mkConst ``FnRef.wf) #[fsigNil, varTypes, tyList os, ret.toTy, gcn fnRefName, msE,
         vsE])
     else do
       let fnName := declName ++ `fn
-      addDef fnName (mkApp3 (mkConst ``Fn) fsigNil Γ ret.toTy)
-        (mkAppN (mkConst ``Fn.mk) #[fsigNil, Γ, ret.toTy, toExpr short.toString, gcn expName,
+      addDef fnName (mkApp3 (mkConst ``Fn) fsigNil varTypes ret.toTy)
+        (mkAppN (mkConst ``Fn.mk) #[fsigNil, varTypes, ret.toTy, toExpr short.toString, gcn expName,
           mkLambda `_ .default envTy (mkConst ``True)])
       addDocStringCore fnName s!"The function bundle of `{short}`, for callers and the compiler."
-      pure (fnName, mkApp4 (mkConst ``Fn.wf) fsigNil Γ ret.toTy (gcn fnName))
+      pure (fnName, mkApp4 (mkConst ``Fn.wf) fsigNil varTypes ret.toTy (gcn fnName))
   -- Checked only by the kernel, in the background, since theorems are checked asynchronously.
   -- The elaborator's own checks make a rejection an internal error, so a `whnf` pre-check would
   -- only add the cost of a second evaluation.
@@ -5684,13 +5684,13 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
     | some hS =>
       if isRef then do
         let args := wfLhs.getAppArgs
-        let st := mkApp3 (mkConst ``fRef) Γ args[5]! args[6]!
-        let (_, h) ← decideProof (mkAppN (mkConst ``Exp.chkBody) #[fsigNil, Γ, info0.expTyExpr, gcn expName, st])
+        let st := mkApp3 (mkConst ``fRef) varTypes args[5]! args[6]!
+        let (_, h) ← decideProof (mkAppN (mkConst ``Exp.chkBody) #[fsigNil, varTypes, info0.expTyExpr, gcn expName, st])
         pure (some (mkAppN (mkConst ``FnRef.wf_of_chk) (args ++ #[h, hS])))
       else do
-        let (_, h) ← decideProof (mkAppN (mkConst ``Exp.chkBody) #[fsigNil, Γ, info0.expTyExpr, gcn expName,
-          mkApp (mkConst ``St.ofCtx) Γ])
-        pure (some (mkAppN (mkConst ``Fn.wf_of_chk) #[fsigNil, Γ, ret.toTy, gcn bundleName, h, hS]))
+        let (_, h) ← decideProof (mkAppN (mkConst ``Exp.chkBody) #[fsigNil, varTypes, info0.expTyExpr, gcn expName,
+          mkApp (mkConst ``St.ofCtx) varTypes])
+        pure (some (mkAppN (mkConst ``Fn.wf_of_chk) #[fsigNil, varTypes, ret.toTy, gcn bundleName, h, hS]))
     | none => pure none
   if gvs.isEmpty then addThm wfName wfProp (fast?.getD wfPrf)
   else
@@ -5725,14 +5725,14 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   let expT := info0.expTyExpr
   let expX := info0.expTyX.toTy
   -- `f` and `f.exp_run` or `f.exp_denoteM`.
-  let ωs : List (Name × Expr) := if isPure then [] else [(`ω, mkConst ``Oracle)]
+  let ωs : List (Name × Expr) := if isPure then [] else [(`oracle, mkConst ``Oracle)]
   if doNf then withLocalDeclsDND (ωs ++ paramDecls).toArray fun xs => do
     let ωv? := if isPure then none else some xs[0]!
     let pxs := if isPure then xs else xs.extract 1 xs.size
     let env := envExpr (pxs.toList.zip (params.toList.map (·.2.1)))
     let lhsOf (t e : Expr) := match ωv? with
-      | none => mkApp4 (mkConst ``Exp.run) Γ t e env
-      | some ω => mkApp5 (mkConst ``Exp.denoteM) ω Γ t e env
+      | none => mkApp4 (mkConst ``Exp.run) varTypes t e env
+      | some oracle => mkApp5 (mkConst ``Exp.denoteM) oracle varTypes t e env
     let lhs := lhsOf expT (gcn expName)
     let env1 ← getEnv
     let mut callees : Array CalleeEq := #[]
@@ -5769,18 +5769,18 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
     if isPure then
       -- `f.exp_denoteM` for effectful callers, `pure (f x y).run`, and `f.exp_denote`.
       do
-        let isPureEq ← mkEq (mkApp4 (mkConst ``Exp.isPure) fsigNil Γ expT (gcn expName))
+        let isPureEq ← mkEq (mkApp4 (mkConst ``Exp.isPure) fsigNil varTypes expT (gcn expName))
           (mkConst ``Bool.true)
         let nilB := mkApp (mkConst ``List.nil [0]) (mkConst ``Bool)
         -- The kernel evaluates the shallow fold on the body alone, and each call site takes the
         -- callee's `isPure` theorem.
         let sitesPure? ← if gvs.isEmpty then sitesProof expVal `isPure else pure none
         let pureNow ← if gvs.isEmpty then pure (Lean.mkConst ``Bool.false) else
-          withTransparency .all <| whnf (mkApp4 (mkConst ``Exp.isPure) fsigNil Γ expT (gcn expName))
+          withTransparency .all <| whnf (mkApp4 (mkConst ``Exp.isPure) fsigNil varTypes expT (gcn expName))
         let isPurePrf ← if let some hS := sitesPure? then do
-            let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.isPureS) fsigNil Γ expT (gcn expName))
+            let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.isPureS) fsigNil varTypes expT (gcn expName))
             addThm (declName ++ `isPure) isPureEq
-              (mkAppN (mkConst ``Exp.isPure_of_sites) #[fsigNil, Γ, expT, gcn expName, nilB, h, hS])
+              (mkAppN (mkConst ``Exp.isPure_of_sites) #[fsigNil, varTypes, expT, gcn expName, nilB, h, hS])
             pure (Lean.mkConst (declName ++ `isPure))
           else if gvs.isEmpty || pureNow.isConstOf ``Bool.true then do
             -- `f.isPure` for callers, which do not see the body of `f.exp`.
@@ -5812,27 +5812,27 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
 
         addPureDenotes declName short.toString (gcn expName) isPurePrf (mkAppN (gcn eqName) xs) xs
     else
-      let ω := xs[0]!
+      let oracle := xs[0]!
       withLocalDeclD `w (mkConst ``World) fun w => do
-        let den := mkAppN (mkConst ``Exp.denote) #[fsigNil, ω, fenvNil, Γ, expT, gcn expName, env, w]
+        let den := mkAppN (mkConst ``Exp.denote) #[fsigNil, oracle, fenvNil, varTypes, expT, gcn expName, env, w]
         let rhsD := mkAppN (mkConst ``StateT.run [0, 0])
           #[mkConst ``World, mkConst ``Id [0], retCarrier, fApp, w]
         let prfD := mkAppN (mkConst ``Exp.denote_of_denoteM_eq)
-          #[ω, Γ, expT, gcn expName, env, fApp, mkAppN (gcn eqName) xs, w]
+          #[oracle, varTypes, expT, gcn expName, env, fApp, mkAppN (gcn eqName) xs, w]
         let dName := declName ++ `exp_denote
-        addThm dName (← mkForallFVars (#[ω, w] ++ pxs) (← mkEq den rhsD))
-          (← mkLambdaFVars (#[ω, w] ++ pxs) prfD)
+        addThm dName (← mkForallFVars (#[oracle, w] ++ pxs) (← mkEq den rhsD))
+          (← mkLambdaFVars (#[oracle, w] ++ pxs) prfD)
         addDocStringCore dName s!"The denotation of `{short}.exp` is `{short}`."
-  addWfOk declName (mkApp4 (mkConst ``Exp.WfOk) fsigNil Γ expT (gcn expName)) expName body.callees
+  addWfOk declName (mkApp4 (mkConst ``Exp.WfOk) fsigNil varTypes expT (gcn expName)) expName body.callees
   -- The obligations, as `f.SafeGoal`, `f.safe` and `f.Safe`.
-  let goalTy ← withLocalDeclD `ω (mkConst ``Oracle) fun ω =>
+  let goalTy ← withLocalDeclD `oracle (mkConst ``Oracle) fun oracle =>
     withLocalDeclD `w (mkConst ``World) fun w =>
     withLocalDeclsDND paramDecls.toArray fun xs => do
       let env := envExpr (xs.toList.zip (params.toList.map (·.2.1)))
-      let safe := mkAppN (mkConst ``Exp.safeWf) #[fsigNil, ω, fenvNil, Γ, expX, gcn expName, env, w]
+      let safe := mkAppN (mkConst ``Exp.safeWf) #[fsigNil, oracle, fenvNil, varTypes, expX, gcn expName, env, w]
       -- The arguments are well formed, stated only when `simp` turns that into a bound by
       -- `Word.max`, so that the goal of a function without sizes keeps its binders.
-      let wf := mkApp2 (mkConst ``Env.wf) Γ env
+      let wf := mkApp2 (mkConst ``Env.wf) varTypes env
       let wfTriv ← do
         let s ← saveState
         let mv ← mkFreshExprMVar (← mkForallFVars xs wf)
@@ -5847,10 +5847,10 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       let withWf (k : Array Expr → TermElabM Expr) : TermElabM Expr :=
         if wfTriv then k #[] else withLocalDeclD `hwf wf fun hw => k #[hw]
       match hasReq with
-      | false => withWf fun hw => mkForallFVars (#[ω, w] ++ xs ++ hw) safe
+      | false => withWf fun hw => mkForallFVars (#[oracle, w] ++ xs ++ hw) safe
       | true => do
         let p ← reqOf xs
-        withLocalDeclD `h p fun h => withWf fun hw => mkForallFVars (#[ω, w] ++ xs ++ #[h] ++ hw) safe
+        withLocalDeclD `h p fun h => withWf fun hw => mkForallFVars (#[oracle, w] ++ xs ++ #[h] ++ hw) safe
   let goalName := declName ++ `SafeGoal
   addDef goalName (mkSort .zero) goalTy (compile := false)
   addDocStringCore goalName s!"The obligations of `{short}` (doc/design/obligations.md), under its \
@@ -5861,36 +5861,36 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       match ← sitesProof expVal `total with
       | none => pure none
       | some hS =>
-        let b := mkApp4 (Lean.mkConst ``Exp.totalS) fsigNil Γ expX (gcn expName)
+        let b := mkApp4 (Lean.mkConst ``Exp.totalS) fsigNil varTypes expX (gcn expName)
         if (← kernelWhnf b).isConstOf ``Bool.true then do
           let (_, h) ← decideProof b
-          let totalEq ← mkEq (mkApp4 (Lean.mkConst ``Exp.total) fsigNil Γ expX (gcn expName))
+          let totalEq ← mkEq (mkApp4 (Lean.mkConst ``Exp.total) fsigNil varTypes expX (gcn expName))
             (Lean.mkConst ``Bool.true)
           addThm (declName ++ `total) totalEq (mkAppN (Lean.mkConst ``Exp.total_of_sites)
-            #[fsigNil, Γ, expX, gcn expName, mkApp (Lean.mkConst ``List.nil [0]) (Lean.mkConst ``Bool), h,
+            #[fsigNil, varTypes, expX, gcn expName, mkApp (Lean.mkConst ``List.nil [0]) (Lean.mkConst ``Bool), h,
               hS])
           addDocStringCore (declName ++ `total) s!"`{short}` has no partial operation, callees \
             included (generated by `mp def`)."
           pure (some (Lean.mkConst (declName ++ `total)))
         else pure none
-    else pure ((·.2) <$> (← decideTrue (mkApp4 (mkConst ``Exp.total) fsigNil Γ expX (gcn expName))))
+    else pure ((·.2) <$> (← decideTrue (mkApp4 (mkConst ``Exp.total) fsigNil varTypes expX (gcn expName))))
   let totalPrf? ← do
     match totalEq? with
     | none => pure none
     | some tp =>
       some <$> forallTelescope goalTy fun ys _ => do
-        let ω := ys[0]!; let w := ys[1]!
+        let oracle := ys[0]!; let w := ys[1]!
         let pxs := ys.extract 2 (2 + params.size)
         let env := envExpr (pxs.toList.zip (params.toList.map (·.2.1)))
-        mkLambdaFVars ys (mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, ω, Γ, expX,
+        mkLambdaFVars ys (mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, oracle, varTypes, expX,
           gcn expName, env, w, mkAppN (mkConst ``Exp.safe_of_total)
-            #[fsigNil, fenvNil, ω, Γ, expX, gcn expName, tp, env, w]])
+            #[fsigNil, fenvNil, oracle, varTypes, expX, gcn expName, tp, env, w]])
   let autoSafe := mp.autoSafe.get opts
   tac64Ref.set none
   -- The verified analyser runs first, and `mp_safe` gets what it leaves. The analyser evaluates
   -- a closed term, so it does not run on a generic definition.
   let an ← if totalPrf?.isNone && autoSafe && gvs.isEmpty then
-      Analyse.analyse declName goalTy Γ expX expName params.size hasReq
+      Analyse.analyse declName goalTy varTypes expX expName params.size hasReq
     else pure .none
   let totalPrf? := totalPrf? <|> an.full?
   let (mpGoal, mpExp) := an.mpGoal goalTy expName
@@ -6459,21 +6459,21 @@ partial def reachableExps (env : Environment) (n : Name) (acc : NameSet := {}) :
   let some (.fn info) ← (resolveEntry fStx).run' 0
     | throwErrorAt fStx "`{fStx.getId}` is not an `mp def`"
   let expName := info.declName ++ `exp
-  let Γ := tyList info.psOs.1
+  let varTypes := tyList info.psOs.1
   let expT := info.expTyExpr
   let exps := (reachableExps (← getEnv) expName).toList
   -- the mode in which callers charge the body: `split` when it hands back `&mut` parameters
   let hb := Lean.mkConst (if info.isRef && !info.psOs.2.isEmpty then ``Hb.split else ``Hb.copy)
   if stx[2].getNumArgs == 2 then
-    let κ ← Term.elabTermEnsuringType stx[2][1] (mkConst ``CostModel)
+    let costModel ← Term.elabTermEnsuringType stx[2][1] (mkConst ``CostModel)
     Term.synthesizeSyntheticMVarsNoPostponing
-    let κ ← instantiateMVars κ
-    let c := mkAppN (mkConst ``Exp.cost) #[fsigNil, κ, mkConst ``CostEnv.nil, Γ, expT, hb, mkConst expName]
+    let costModel ← instantiateMVars costModel
+    let c := mkAppN (mkConst ``Exp.cost) #[fsigNil, costModel, mkConst ``CostEnv.nil, varTypes, expT, hb, mkConst expName]
     let v ← withTransparency .all <| reduce c
     logInfo m!"cost {fStx.getId} ≤ {v}"
   else
-    withLocalDeclD `κ (mkConst ``CostModel) fun κ => do
-      let c := mkAppN (mkConst ``Exp.cost) #[fsigNil, κ, mkConst ``CostEnv.nil, Γ, expT, hb, mkConst expName]
+    withLocalDeclD `costModel (mkConst ``CostModel) fun costModel => do
+      let c := mkAppN (mkConst ``Exp.cost) #[fsigNil, costModel, mkConst ``CostEnv.nil, varTypes, expT, hb, mkConst expName]
       let mut thms : SimpTheorems := {}
       for n in [``Exp.cost, ``Prim.cost, ``EArgs.cost, ``EArgs.depth, ``EArgs.slices, ``Hb.up,
           ``Hb.of, ``Hb.atomW, ``Hb.mkW] ++ exps do

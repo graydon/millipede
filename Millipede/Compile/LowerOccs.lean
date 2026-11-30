@@ -60,16 +60,16 @@ theorem win_frame {α : Type} (pre M M' post : List α) (hM : M.length = M'.leng
 /-! ## Windows of places -/
 
 section
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-- A variable followed by certified fields has its root's occupancies at its window, and a write to
 it replaces exactly those. -/
-theorem _root_.Millipede.Place.occWin_spec : ∀ {t : Ty} (p : Place Γ t) {o n : Nat},
+theorem _root_.Millipede.Place.occWin_spec : ∀ {t : Ty} (p : Place varTypes t) {o n : Nat},
     p.occWin = some (o, n) →
     n = Data.occsN t.carrier ∧
-    (∀ env : Env Γ, ∃ pre post, env.occsAt p.root = pre ++ Data.occs (p.get env) ++ post ∧
+    (∀ env : Env varTypes, ∃ pre post, env.occsAt p.root = pre ++ Data.occs (p.get env) ++ post ∧
       pre.length = o) ∧
-    (∀ (env : Env Γ) (y : t.carrier) pre post,
+    (∀ (env : Env varTypes) (y : t.carrier) pre post,
       env.occsAt p.root = pre ++ Data.occs (p.get env) ++ post → pre.length = o →
       (p.set env y).occsAt p.root = pre ++ Data.occs y ++ post)
   | _, .var m, o, n, h => by
@@ -139,7 +139,7 @@ theorem _root_.Millipede.Place.occWin_spec : ∀ {t : Ty} (p : Place Γ t) {o n 
   | _, .pair2S (dflt := _) _ _ _, _, _, h => by simp [Place.occWin] at h
 
 /-- A write changes its root's occupancies only inside its window `Place.setWin`. -/
-theorem _root_.Millipede.Place.setWin_spec : ∀ {t : Ty} (p : Place Γ t) (env : Env Γ) (y : t.carrier),
+theorem _root_.Millipede.Place.setWin_spec : ∀ {t : Ty} (p : Place varTypes t) (env : Env varTypes) (y : t.carrier),
     p.ok env → ∃ pre M M' post, env.occsAt p.root = pre ++ M ++ post ∧
       (p.set env y).occsAt p.root = pre ++ M' ++ post ∧ pre.length = p.setWin.1 ∧
       M.length = p.setWin.2 ∧ M'.length = p.setWin.2
@@ -188,9 +188,9 @@ theorem _root_.Millipede.Place.setWin_spec : ∀ {t : Ty} (p : Place Γ t) (env 
 
 /-- A place on certified fields whose window is apart from a write's keeps its occupancies across
 the write. -/
-theorem _root_.Millipede.Place.occs_get_set {t t' : Ty} (p : Place Γ t) (q : Place Γ t')
+theorem _root_.Millipede.Place.occs_get_set {t t' : Ty} (p : Place varTypes t) (q : Place varTypes t')
     (hr : q.root = p.root) {o n : Nat} (hq : q.occWin = some (o, n))
-    (hd : p.setWin.1 + p.setWin.2 ≤ o ∨ o + n ≤ p.setWin.1) (env : Env Γ) (y : t.carrier)
+    (hd : p.setWin.1 + p.setWin.2 ≤ o ∨ o + n ≤ p.setWin.1) (env : Env varTypes) (y : t.carrier)
     (hok : p.ok env) : Data.occs (q.get (p.set env y)) = Data.occs (q.get env) := by
   obtain ⟨hn, hget, -⟩ := Place.occWin_spec q hq
   obtain ⟨pre, M, M', post, he, he', hpre, hM, hM'⟩ := Place.setWin_spec p env y hok
@@ -222,9 +222,9 @@ theorem slots_isFull_of_occs {T : Ty} {k : Nat} (a b : (Ty.slots T k).carrier)
 /-- The obligations of a place survive a write on its root when every `Slots` cell it goes through
 is on certified fields apart from the write's window. Its indices do not read the root, by the
 borrow checker's separation, and its cells stay full. -/
-theorem _root_.Millipede.Place.ok_of_slotsAway {t t' : Ty} (p : Place Γ t) (env : Env Γ)
+theorem _root_.Millipede.Place.ok_of_slotsAway {t t' : Ty} (p : Place varTypes t) (env : Env varTypes)
     (y : t.carrier) {π : List Sel} (hokp : p.ok env) :
-    ∀ (q : Place Γ t'), q.root = p.root → q.slotsAway p.setWin = true →
+    ∀ (q : Place varTypes t'), q.root = p.root → q.slotsAway p.setWin = true →
       q.IdxAvoids p.root ⟨true, π⟩ → q.ok env → q.ok (p.set env y) := by
   have he : EqExcept p.root env (p.set env y) := fun m hm => (Place.get_set_ne p env y m hm).symm
   intro q

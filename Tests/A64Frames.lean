@@ -22,7 +22,7 @@ qemu-aarch64 elsewhere. A frame of
 built by hand carries no source cost.
 
 Under `qemu-aarch64 -d cpu,nochain`, which logs every translation block, the lowest `sp` seen
-must lie within the proved stack bound `P.stackBytes A64.φ` of the initial `sp`. Call chains of up
+must lie within the proved stack bound `P.stackBytes A64.frameModel` of the initial `sp`. Call chains of up
 to 200 functions, which the backend allocates, check the stack use of the saves in the same way. The
 tests were shown to catch two seeded bugs. With the far offset of `farA` off by one word, the
 100,000-slot program exits with 0 instead of 42, and with a frame measure two words short per
@@ -86,9 +86,9 @@ def chain (n F : Nat) : Lin.Prog where
 
 /-- Build `P0` with the allocation `alloc`, run it expecting the exit status `code`, natively on an
 arm64 host and in any case under qemu, and check the measured excursion of `sp` against the proved
-bound `P.stackBytes (φ.words k c)` of the allocated program `P` at the register locations used.
-The self-test passes a smaller `φ`. -/
-def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (φ : FrameModel := A64.φ)
+bound `P.stackBytes (frameModel.words k c)` of the allocated program `P` at the register locations used.
+The self-test passes a smaller `frameModel`. -/
+def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (frameModel : FrameModel := A64.frameModel)
     (quiet := false) (alloc : Lin.Prog → Lin.Prog := id) : IO Bool := do
   match build P0 alloc with
   | .error e => IO.eprintln s!"{tag}: refused: {e}"; return false
@@ -107,7 +107,7 @@ def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (φ : FrameModel :=
     | some (s0, lo) =>
       let kc := RegAlloc.A64Reg.kcUsed (Compile.a64K {}) (Compile.a64C {}) P
         ({} : Compile.Options).selA64
-      let bound := P.stackBytes (φ.words kc.1 kc.2)
+      let bound := P.stackBytes (frameModel.words kc.1 kc.2)
       unless s0 - lo ≤ bound || quiet do
         IO.eprintln s!"{tag}: sp excursion {s0 - lo} bytes over the bound {bound}"
       return s0 - lo ≤ bound
@@ -140,7 +140,7 @@ def chains : IO Bool := do
 
 /-- A seeded bug, a frame measure that charges each frame two words too few, which is one 16-byte
 unit since frame sizes round to 16. -/
-def φShort : FrameModel := ⟨fun w => A64.φ.frame (w - 2), fun h => A64.φ.mono (by omega)⟩
+def φShort : FrameModel := ⟨fun w => A64.frameModel.frame (w - 2), fun h => A64.frameModel.mono (by omega)⟩
 
 /-- With `φShort` the measured excursion of `sp` in the chains exceeds the bound, so the check of
 `chains` fails. -/

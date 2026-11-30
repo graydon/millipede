@@ -81,16 +81,16 @@ The statement is `CompileSound.Statement compile t`. In plain words, it says the
 every program `p` and byte string `b`.
 
 > If `compile p t` returns `b` and `p` is `Safe`, then the target's loader model accepts `b` and
-> produces an initial machine state `s₀`. For every oracle `ω`, the machine run from `s₀`
+> produces an initial machine state `s₀`. For every oracle `oracle`, the machine run from `s₀`
 >
 > 1. never gets stuck, so it meets no fault, undecodable instruction or unsupported system call;
 > 2. has the source's event trace, with the same extern calls in the same order with the same
 >    data, whether the run is finite or infinite;
 > 3. stays within the stack bound, so the stack pointer never goes more than
->    `p.stackBytes t.φ` bytes below where it started, and never above it;
+>    `p.stackBytes t.frameModel` bytes below where it started, and never above it;
 > 4. stays within the instruction bound of each reactor step. There are machine times
 >    `marks 0 = 0 ≤ marks 1 ≤ …` such that at `marks (k+1)` the machine's trace is exactly the
->    source's trace after reactor step `k`, and at most `p.stepCost k ω t.κ` instructions run
+>    source's trace after reactor step `k`, and at most `p.stepCost k oracle t.costModel` instructions run
 >    between `marks k` and `marks (k+1)`.
 
 An oracle answers every extern call, given the calls made so far, and the theorem holds for every
@@ -98,8 +98,8 @@ oracle, so it covers every input byte and every result. An event records one ext
 arguments, the bytes it read and wrote, and its result, never an address. A reactor is the shape
 of every program, which runs `init` once and then `step` forever.
 
-Traces are compared as limits of growing prefixes. `κ` is the target's cost model, which gives the
-number of instructions each kind of operation may take, and `φ` its frame model, which gives the
+Traces are compared as limits of growing prefixes. `costModel` is the target's cost model, which gives the
+number of instructions each kind of operation may take, and `frameModel` its frame model, which gives the
 stack bytes of a function's frame. The marks tie each instruction budget to a point in the trace,
 so a compiler cannot move work or events from one reactor step to another. After `exit`, the
 machine steps to itself without counting instructions.
@@ -196,10 +196,10 @@ try to produce behaviour that the theorems forbid.
 ### 4.1 Currently works
 
 Everything in this section is proved, for all terms and all oracles. A program is a value of the
-Lean type `Exp Γ t`, a term whose result has type `t` and whose free variables have the types
-listed in `Γ`. This is a deep embedding, in which the program is data that Lean can inspect, which
+Lean type `Exp varTypes t`, a term whose result has type `t` and whose free variables have the types
+listed in `varTypes`. This is a deep embedding, in which the program is data that Lean can inspect, which
 matters because cost, layout and linearity are properties of syntax. A variable is a typed
-position in `Γ`, so an ill-typed term cannot be built.
+position in `varTypes`, so an ill-typed term cannot be built.
 
 The operands of primitives, conditions, constructors and calls are atoms, each a variable or a
 literal, so `Exp` is one plain inductive type whose meaning is defined by structural recursion. A
@@ -220,7 +220,7 @@ proofs therefore never reason about aliasing, and the memory refinement of Secti
 updates in place through pointers give the same result.
 
 The cost semantics computes the value and the world again, and also counts the steps of the path
-taken under a cost model `κ`, which each target supplies. A reference costs the same whatever the
+taken under a cost model `costModel`, which each target supplies. A reference costs the same whatever the
 size of what it points to, because it is an address. The cost theorem says that for every oracle,
 cost model and term, the cost semantics returns what the value semantics returns, and takes at most
 a static bound computed from the syntax.
@@ -778,7 +778,7 @@ its instructions out of the potential and the tick's weight, and that the potent
 reactor step ends, so a reactor step executes at most its static cost in machine instructions.
 
 An untrusted fixed-point iteration computes the certificate, and `compile` refuses the program if
-the check fails, so each target's weights `X64.κ` and `A64.κ` are validated for each program.
+the check fails, so each target's weights `X64.costModel` and `A64.costModel` are validated for each program.
 
 The bound is sound but loose, because it charges every construct its most expensive code and every
 loop its largest count. Measured under qemu, the step bounds of the registered programs are 3.2 to
@@ -897,7 +897,7 @@ source, is slow and is not in the gate.
 | Format check, `scripts/format-check.sh` | `kvsrv` on generated request sequences against an independent reference | the formats and the server |
 | Layout check, `scripts/layout-check.sh` | Lean layouts against gcc | C-compatible layout |
 | Driver check, `scripts/mpc-check.sh` | every registered program compiled for each target and run; output, exit status and ledger checked | the whole system |
-| Model runs, `Tests/Top.lean` | programs compiled and run in both targets' Lean models; trace, instructions within `κ`, stack within `φ` | the definitions the theorems are about |
+| Model runs, `Tests/Top.lean` | programs compiled and run in both targets' Lean models; trace, instructions within `costModel`, stack within `frameModel` | the definitions the theorems are about |
 | Rejection tests, `#guard_msgs` in `Tests/` | each checker's errors next to accepted variants; forged, dropped or doubly freed keys | that the checkers reject what they should |
 | Ledger test, `Tests/Ledger.lean` | each target's ledger names evidence that exists | the ledger |
 

@@ -15,12 +15,12 @@ def CompileSound.Statement (compile : Program → Target → Except String ByteA
     (t : Target) : Prop :=
   ∀ (p : Program) (b : ByteArray), compile p t = .ok b → p.Safe →
     ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle,
-        let m := Machine.run t s₀ ω
+      ∀ oracle : Oracle,
+        let m := Machine.run t s₀ oracle
         m.NeverStuck ∧
-        TraceEq m.trace (p.events ω) ∧
-        m.StackWithin (p.stackBytes t.φ) ∧
-        m.StepsWithin (p.events ω) (fun k => p.stepCost k ω t.κ)
+        TraceEq m.trace (p.events oracle) ∧
+        m.StackWithin (p.stackBytes t.frameModel) ∧
+        m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
 ```
 
 Three theorems prove it for Millipede's compiler `compile`, with no hypotheses:
@@ -49,7 +49,7 @@ An oracle is a function that answers every extern call, given the events that ca
 It stands for everything outside the program, such as the operating system and the input. The
 statement holds for every oracle, so it covers every answer the environment can give. The oracle
 can be read as an adversary that chooses each input byte and each result knowing the events so
-far, and the theorem holds whatever it chooses. `p.events ω k` is the trace of program `p` under the oracle `ω` after reactor step
+far, and the theorem holds whatever it chooses. `p.events oracle k` is the trace of program `p` under the oracle `oracle` after reactor step
 `k`.
 
 ## Reading the statement
@@ -65,25 +65,25 @@ The first conclusion is that the bytes load. The target's loader model `t.fmt.lo
 ELF file `b` and produces a machine state `s₀`, which is the state of the process just before its
 first instruction runs.
 
-The remaining conclusions are about `Machine.run t s₀ ω`, the run of the target's machine model
-from `s₀` with the system calls answered by `ω`. Each step of the run executes one instruction.
+The remaining conclusions are about `Machine.run t s₀ oracle`, the run of the target's machine model
+from `s₀` with the system calls answered by `oracle`. Each step of the run executes one instruction.
 After the program calls `exit`, the machine stays in its final state, so every run is infinite
 unless it gets stuck. The run has four properties, which hold for every oracle:
 
 - `m.NeverStuck` says that the machine never gets stuck. It never faults, never meets an
   instruction it cannot decode, and never makes a system call that the model does not support.
-- `TraceEq m.trace (p.events ω)` says that the machine makes the same extern calls as the
+- `TraceEq m.trace (p.events oracle)` says that the machine makes the same extern calls as the
   source program, in the same order and with the same data. Both traces grow as their runs
   proceed and may be infinite, so `TraceEq` compares them as limits: every prefix of one is a
   prefix of the other.
-- `m.StackWithin (p.stackBytes t.φ)` says that the stack pointer never goes more than
-  `p.stackBytes t.φ` bytes below its initial value. The bound is a number computed from the
-  program, and `t.φ` is the target's frame model, which gives the bytes of stack that one call
+- `m.StackWithin (p.stackBytes t.frameModel)` says that the stack pointer never goes more than
+  `p.stackBytes t.frameModel` bytes below its initial value. The bound is a number computed from the
+  program, and `t.frameModel` is the target's frame model, which gives the bytes of stack that one call
   occupies.
-- `m.StepsWithin …` bounds the work of each reactor step. `p.stepCost k ω t.κ` is a
-  number computed from the source of reactor step `k`, using the target's cost model `t.κ`,
+- `m.StepsWithin …` bounds the work of each reactor step. `p.stepCost k oracle t.costModel` is a
+  number computed from the source of reactor step `k`, using the target's cost model `t.costModel`,
   which gives the instructions each source construct may take. The machine's work is the
-  instructions it executes plus the kernel's declared cost `t.κ.sys` of each system call it makes,
+  instructions it executes plus the kernel's declared cost `t.costModel.sys` of each system call it makes,
   a trusted bound that is a function of the call's event. The clause says that the
   machine run can be cut at a sequence of times, one at the end of each reactor step, so that
   at each cut the machine's trace equals the source trace after that reactor step, and the
@@ -93,7 +93,7 @@ unless it gets stuck. The run has four properties, which hold for every oracle:
   the bounds. The bound is a worst case, between 3 and 45 times the instructions that the
   registered programs run.
 
-The source trace `p.events ω` comes from the same meaning of the program that its function
+The source trace `p.events oracle` comes from the same meaning of the program that its function
 contracts describe. A property of the source trace that is proved for every oracle therefore
 also holds of the trace of the compiled code. The properties of source traces proved are
 `p.noCalls`, which `mp program` proves for the capability classes a program does not hold, and

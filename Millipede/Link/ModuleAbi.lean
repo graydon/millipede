@@ -29,12 +29,12 @@ namespace Millipede.Comp.X64
 open Millipede.Mod
 
 /-- The symbol assignment of a compiled module's view whose data region is at `b`, under the
-assignment `σ` of the module's objects. -/
-def Part.symAt (P : Part) (σ : String → Option UInt64) (b : UInt64) (s : String) : Option UInt64 :=
-  if s = Sel.memSym then some b else σ (fwdOf P.s P.out s)
+assignment `symTab` of the module's objects. -/
+def Part.symAt (P : Part) (symTab : String → Option UInt64) (b : UInt64) (s : String) : Option UInt64 :=
+  if s = Sel.memSym then some b else symTab (fwdOf P.s P.out s)
 
-theorem Part.symAt_fnSym (P : Part) (σ : String → Option UInt64) (b : UInt64) (g : Nat) :
-    P.symAt σ b (Sel.fnSym g) = σ (fwdOf P.s P.out (Sel.fnSym g)) := by
+theorem Part.symAt_fnSym (P : Part) (symTab : String → Option UInt64) (b : UInt64) (g : Nat) :
+    P.symAt symTab b (Sel.fnSym g) = symTab (fwdOf P.s P.out (Sel.fnSym g)) := by
   simp [Part.symAt, fnSym_ne_memSym]
 
 /-- The own functions of a compiled module call no C function, because the selector refuses such
@@ -63,7 +63,7 @@ theorem Part.cStack_own {P : Part} (hs : P.Selected) {j : Nat} {fn : Lin.Fn}
 of words, under any imports whose number is the module's. -/
 theorem Part.open_words {P : Part} (hs : P.Selected) {imps : List Export} (hI : imps.length = P.base)
     {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) :
-    ∃ w, (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 =
+    ∃ w, (needsOpen P.frameModel (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 =
       8 * (w + 1) := by
   have hdrop : (viewP P.out P.ps).funs.drop (imps.map (Export.imp P.k)).length = P.ps.p := by
     simp [viewP, view, hI]
@@ -83,13 +83,13 @@ the export's stack of `w + 1` words, which ends after the return address, when n
 a `base` instruction and each import has an address. -/
 theorem Part.extEntry {P : Part} (hs : P.Selected) (hnb : P.NoBase) {D : UInt64} {M : Nat}
     (hDM : D.toNat + M < 2 ^ 64) {I : List Imp} {j w : Nat}
-    {fn : Lin.Fn} (hw : (P.sig D M I j fn).stack = 8 * (w + 1)) {σ : String → Option UInt64}
+    {fn : Lin.Fn} (hw : (P.sig D M I j fn).stack = 8 * (w + 1)) {symTab : String → Option UInt64}
     {a : UInt64} {args : List UInt64}
-    {s : MState Millipede.X64.Regs} (hl : P.asm.Loaded σ s.mem) (hwx : s.mem.WxorX)
-    (himp : ∀ g, g < P.base → ∃ a, σ (fwdOf P.s P.out (Sel.fnSym g)) = some a)
-    (ha : σ (P.name j) = some a) (hp : Pre (P.sig D M I j fn) a args s) (mb : Sel.Flags) :
+    {s : MState Millipede.X64.Regs} (hl : P.asm.Loaded symTab s.mem) (hwx : s.mem.WxorX)
+    (himp : ∀ g, g < P.base → ∃ a, symTab (fwdOf P.s P.out (Sel.fnSym g)) = some a)
+    (ha : symTab (P.name j) = some a) (hp : Pre (P.sig D M I j fn) a args s) (mb : Sel.Flags) :
     Millipede.X64.ExtEntry P.k (Compile.x64C P.o) mb (P.viewM M) (P.selProg M)
-      (P.symAt σ D) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (P.base + j) s := by
+      (P.symAt symTab D) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (P.base + j) s := by
   refine extEntry_of_pre hw (D := D) (by simp [Part.symAt])
     ⟨P.selProg_loaded hs hnb hl himp _ _, hwx⟩ (by rw [Part.symAt_fnSym]; exact ha) hp
     (fun i hi => Or.inr ⟨(D, M), List.mem_singleton_self _, ?_⟩) ?_
@@ -122,10 +122,10 @@ theorem Part.view_stub (P : Part) {mm g : Nat} {sg : Mod.Sig} (hg : g < P.base)
 /-- An import that can stand for the signature of import `g` of a compiled module, and that meets
 its contract at its symbol, can stand for the stub of `g` in the module's view, under the view's
 symbol assignment with any data region. -/
-theorem Part.impOk {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) {σ : String → Option UInt64}
+theorem Part.impOk {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) {symTab : String → Option UInt64}
     {Ctx : Memory → Prop} {D : UInt64} {lo mm g RM : Nat} {e : Export} (hne : P.ps.p ≠ []) (hg : g < P.base)
-    (hsh : ImpShape D RM P.k (Compile.x64C P.o) P.out g e) (hh : Holds σ Ctx e) :
-    ImpOk (P.viewM mm) (.fixed P.ps.lv) (P.symAt σ D) Ctx lo P.k g e := by
+    (hsh : ImpShape D RM P.k (Compile.x64C P.o) P.out g e) (hh : Holds symTab Ctx e) :
+    ImpOk (P.viewM mm) (.fixed P.ps.lv) (P.symAt symTab D) Ctx lo P.k g e := by
   have F := PassFacts.of M.passes
   obtain ⟨sg, hsg, hname, hrets⟩ := hsh.sig
   have hst := P.view_stub (mm := mm) hg hsg
@@ -151,13 +151,13 @@ theorem callMax_mono {acc acc' : List Nat} (h : ∀ i, acc.getD i 0 ≤ acc'.get
     cases i <;> simp only [Lin.callMax] <;> grind
 
 /-- The needs of functions after needs that are pointwise no larger are pointwise no larger. -/
-theorem needsFrom_mono (φ : FrameModel) :
+theorem needsFrom_mono (frameModel : FrameModel) :
     ∀ (fs : List Lin.Fn) {acc acc' : List Nat}, acc.length = acc'.length →
       (∀ i, acc.getD i 0 ≤ acc'.getD i 0) →
-      ∀ i, (Lin.needsFrom φ acc fs).getD i 0 ≤ (Lin.needsFrom φ acc' fs).getD i 0
+      ∀ i, (Lin.needsFrom frameModel acc fs).getD i 0 ≤ (Lin.needsFrom frameModel acc' fs).getD i 0
   | [], _, _, _, h => h
   | f :: fs, acc, acc', hl, h => by
-    refine needsFrom_mono φ fs (by simp [hl]) fun i => ?_
+    refine needsFrom_mono frameModel fs (by simp [hl]) fun i => ?_
     have hc := callMax_mono h f.code
     simp only [List.getD_eq_getElem?_getD, List.getElem?_append, List.getElem?_singleton] at h ⊢
     rw [hl]
@@ -166,12 +166,12 @@ theorem needsFrom_mono (φ : FrameModel) :
     · split <;> simp [Lin.fnNeed] <;> omega
 
 /-- The needs of functions without code are their frames. -/
-theorem needsFrom_stubs (φ : FrameModel) :
+theorem needsFrom_stubs (frameModel : FrameModel) :
     ∀ (fs : List Lin.Fn) (acc : List Nat), (∀ f ∈ fs, f.code = []) →
-      Lin.needsFrom φ acc fs = acc ++ fs.map (φ.frame ·.frame)
+      Lin.needsFrom frameModel acc fs = acc ++ fs.map (frameModel.frame ·.frame)
   | [], _, _ => by simp [Lin.needsFrom]
   | f :: fs, acc, h => by
-    rw [Lin.needsFrom, needsFrom_stubs φ fs _ (fun g hg => h g (List.mem_cons_of_mem _ hg))]
+    rw [Lin.needsFrom, needsFrom_stubs frameModel fs _ (fun g hg => h g (List.mem_cons_of_mem _ hg))]
     simp [Lin.fnNeed, h f List.mem_cons_self, Lin.callMax]
 
 /-- The stack each own function of a compiled module's view needs, with each import's stub counted
@@ -179,15 +179,15 @@ by its frame, is within its open bound, when the declared stack of each import c
 its stub. -/
 theorem Part.needs_le_open (P : Part) {I : List Imp} (hI : I.length = P.base)
     (hst : ∀ (g : Nat) (sg : Mod.Sig) (im : Imp), P.out.imports[g]? = some sg → I[g]? = some im →
-      P.φ.frame sg.frame ≤ im.stack)
-    (i : Nat) : (Lin.needs P.φ (viewP P.out P.ps).funs).getD i 0 ≤
-      (needsOpen P.φ I (viewP P.out P.ps)).getD i 0 := by
+      P.frameModel.frame sg.frame ≤ im.stack)
+    (i : Nat) : (Lin.needs P.frameModel (viewP P.out P.ps).funs).getD i 0 ≤
+      (needsOpen P.frameModel I (viewP P.out P.ps)).getD i 0 := by
   have hdrop : (viewP P.out P.ps).funs.drop I.length = P.ps.p := by
     simp [viewP, view, hI]
   unfold needsOpen Lin.needs
   rw [hdrop]
   simp only [viewP, view]
-  rw [needsFrom_append, needsFrom_stubs P.φ (List.map _ (List.range _)) [] (by
+  rw [needsFrom_append, needsFrom_stubs P.frameModel (List.map _ (List.range _)) [] (by
     simp only [List.mem_map]
     rintro f ⟨g, -, rfl⟩
     unfold stubAt; split <;> rfl)]
@@ -240,8 +240,8 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     {imps : List Export} (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D RM P.k (Compile.x64C P.o) P.out g e) :
     P.AbiFor D RM imps := by
-  intro j fn hj hex h0 h6 σ Ctx hst hre hl himps a ha'
-  intro ω args s o clk hc hp _ hR
+  intro j fn hj hex h0 h6 symTab Ctx hst hre hl himps a ha'
+  intro oracle args s o clk hc hp _ hR
   have hsgOf : ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg →
       ∃ e, imps[g]? = some e ∧ ImpShape D RM P.k (Compile.x64C P.o) P.out g e := fun g sg hsg => by
     have hg : g < imps.length := by rw [hI]; exact (List.getElem?_eq_some_iff.1 hsg).1
@@ -256,7 +256,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
   -- the signature, the region base and the stack region
   generalize hsgdef : P.sig D RM (imps.map (Export.imp P.k)) j fn = sg at hp hrun hmem ⊢
   have hS : sg.stack =
-      (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 := by
+      (needsOpen P.frameModel (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 := by
     rw [← hsgdef]; rfl
   obtain ⟨w, hw⟩ := Part.open_words hs hI hj
   have hsw : sg.stack = 8 * (w + 1) := hS.trans hw
@@ -272,8 +272,8 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
   have hlowb : D.toNat + RM + sg.stack ≤ (s.regs.gpr .rsp).toNat + 8 := by
     have := hp.low (D, RM) (by rw [← hsgdef]; exact List.mem_singleton_self _)
     simpa using this
-  have hD : P.symAt σ D Sel.memSym = some D := by simp [Part.symAt]
-  have hbase : (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ D) = D := by
+  have hD : P.symAt symTab D Sel.memSym = some D := by simp [Part.symAt]
+  have hbase : (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt symTab D) = D := by
     rw [Sel.Conv.base_of hD, conv_absData]; rfl
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 (by
     simp only [Part.exported, Bool.and_eq_true] at hex; exact hex.2)
@@ -282,8 +282,8 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     (fun g sg hsg => by obtain ⟨e, -, hsh⟩ := hsgOf g sg hsg; exact hsh.entryLive sg hsg) RM
   -- the open run's hypotheses
   have H : OpenHyp P.k (Compile.x64C P.o) P.o.selX64 (P.viewM RM) (P.selProg RM)
-      (P.symAt σ D) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (.fixed P.ps.lv) Ctx imps
-      Millipede.X64.κ P.ps.pot.get (.ext (P.base + j)
+      (P.symAt symTab D) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (.fixed P.ps.lv) Ctx imps
+      Millipede.X64.costModel P.ps.pot.get (.ext (P.base + j)
       (Sel.word s.mem ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1 - 1))
       (fun x => s.regs.gpr (preg x))) :=
     { abi := ha
@@ -337,13 +337,13 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     refine ⟨hxk, ?_⟩
     rw [hargs i hil, ← hp.argv i hil hrd, loc, ite_eq_right_iff.2 (by omega), Nat.add_sub_cancel_left,
       stub_reg (by omega)]
-  have hrun' : (osem Millipede.X64.κ ((conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ D))
-      (P.viewM RM) (imps.map (Export.imp P.k))).run ω
+  have hrun' : (osem Millipede.X64.costModel ((conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt symTab D))
+      (P.viewM RM) (imps.map (Export.imp P.k))).run oracle
       ⟨P.base + j, 0, f, [], s.mem.bytes, s.world, 0⟩ d = some s₁ := by rw [hbase]; exact hrun
   have hsp := (s.regs.gpr .rsp).toNat_lt
   have hinv := oinv_of (k := P.k) (c := Compile.x64C P.o) (Part.callsDown M (by simp [hI]) RM)
-    H.own (κ := Millipede.X64.κ) (ω := ω) (fr := f) (h := s.mem.bytes) (w := s.world)
-    (D := (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ D)) (by
+    H.own (costModel := Millipede.X64.costModel) (oracle := oracle) (fr := f) (h := s.mem.bytes) (w := s.world)
+    (D := (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt symTab D)) (by
       rw [hbase]
       exact fun n x hx fn' g' args' d' e hf' hc' he => (hshape g' e he).region _)
     (by rw [hbase]; exact hcalls)
@@ -351,7 +351,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     simp only [Part.exported, Bool.and_eq_true, decide_eq_true_eq] at hex
     simpa [Sel.calleeFn, hg] using hex.1.1) hg hv hE hD
     (hre _ _ hc) hfr hinv hrun' (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩) 0
-  have hrt : msem.run ω (s, 0) e = some t := hrt
+  have hrt : msem.run oracle (s, 0) e = some t := hrt
   have hwa : Sel.wa ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) = s.regs.gpr .rsp + 8 :=
     wa_top (by omega) htop.2
   refine ⟨e, t.1, t.2, hrt, ?_, fun i hi => ?_, ?_⟩
@@ -363,7 +363,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     subst hclk
     omega
   · obtain ⟨t', ht'⟩ := Option.isSome_iff_exists.1
-      (Sem.run_isSome_of_le (S := msem) (ω := ω) (s := (s, 0)) hi (by rw [hrt]; rfl))
+      (Sem.run_isSome_of_le (S := msem) (oracle := oracle) (s := (s, 0)) hi (by rw [hrt]; rfl))
     refine ⟨t', ht', ?_⟩
     have hb' := hall i hi t' ht'
     unfold OSp openBound at hb'

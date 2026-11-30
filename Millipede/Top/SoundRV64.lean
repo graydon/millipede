@@ -23,29 +23,29 @@ open RV64.Select RegAlloc in
 /-- From any start of the RV64 loader, the RV64 machine running the code that the selector
 selected for a lowered program never gets stuck, produces the source program's events, keeps its
 stack within the bound of the selected program and runs each reactor step within
-`p.stepSteps ω κ k` instructions. `P'` is any lock-step refinement `L` of the linearized program,
+`p.stepSteps oracle costModel k` instructions. `P'` is any lock-step refinement `L` of the linearized program,
 and the selected code passes the budget check. -/
 theorem RV64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 12 ∧ c ≤ 10) {p : Program}
     {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     (L : Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog RV64.arch}
     (hA : select k c P' mb = .ok A) {C : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (Live.of P') (farOf k c P' mb)) RV64.κ P' C = true)
-    {σ : String → Option UInt64} {lo N : Nat} {img : Image}
-    (hI : Init P' A σ lo N k c (img.init RV64.linux)) (ω : Oracle) :
-    let m := Machine.run rv64Linux (img.init RV64.linux) ω
-    m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧
-      m.StackWithin (P'.stackBytes (φ.words k c)) ∧
-      m.StepsWithin (p.events ω) (fun k => p.stepSteps ω RV64.κ k) := by
+    (hb : Sel.budgetOk (counts k c mb (Live.of P') (farOf k c P' mb)) RV64.costModel P' C = true)
+    {symTab : String → Option UInt64} {lo N : Nat} {img : Image}
+    (hI : Init P' A symTab lo N k c (img.init RV64.linux)) (oracle : Oracle) :
+    let m := Machine.run rv64Linux (img.init RV64.linux) oracle
+    m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧
+      m.StackWithin (P'.stackBytes (frameModel.words k c)) ∧
+      m.StepsWithin (p.events oracle) (fun k => p.stepSteps oracle RV64.costModel k) := by
   have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
-  have hS : (pkg k c mb _ A σ lo N).Laws :=
+  have hS : (pkg k c mb _ A symTab lo N).Laws :=
     Sel.pkg_laws RV64.asm_laws (select_ok hA) hwf (cases hk hA hwf hI.bound) (fun _ h => h.world)
       (fun _ h => by
         show (Sel.wa lo N - (_ : RV64.State).regs.x RV64.Reg.sp).toNat ≤ _; rw [h.sp]; simp)
-      (entry_ok k c mb hk _ A σ lo N hA)
-  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N) RV64.κ RV64.laws hl hH
-    L hS (pkg_fits hA hI _ _ _ hl) hI ω trivial
+      (entry_ok k c mb hk _ A symTab lo N hA)
+  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A symTab lo N) RV64.costModel RV64.laws hl hH
+    L hS (pkg_fits hA hI _ _ _ hl) hI oracle trivial
   refine ⟨h1, h2, fun n s hn => ?_,
-    Machine.Exec.StepsWithin.of_instrs _ <| Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N) hl hH L hS (pkg_fits hA hI _ _ _ hl) hb hI ω trivial⟩
+    Machine.Exec.StepsWithin.of_instrs _ <| Sel.select_lower_cost (S' := pkg k c mb _ A symTab lo N) hl hH L hS (pkg_fits hA hI _ _ _ hl) hb hI oracle trivial⟩
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show ((img.init RV64.linux).regs.x RV64.Reg.sp - t.1.regs.x RV64.Reg.sp).toNat ≤ _
   rw [hI.sp]
@@ -68,7 +68,7 @@ theorem rv64Backend_laws (o : Compile.Options) : (rv64Backend o).Laws where
     change budgetOk (Compile.rv64K o) (Compile.rv64C o) Q o.selRV64 = true at hbud
     unfold budgetOk at hbud
     rw [kcUsed_of_ok hok] at hbud
-    obtain ⟨σ, lo, N, hI⟩ := init_of_link hk (select_ok (mb := o.selRV64) hA) ho hlk
+    obtain ⟨symTab, lo, N, hI⟩ := init_of_link hk (select_ok (mb := o.selRV64) hA) ho hlk
     rw [Sel.link_stackSize hlk]
     exact ⟨L.stackBytes _, RV64.run_of_init (mb := o.selRV64) hk hl hH L hA hbud hI⟩
 
@@ -91,6 +91,6 @@ theorem compile_stack_tight_rv64 : CompileStack.Statement compile rv64Linux :=
 /-- `CompilePath.Statement` for `compile`, which runs every Core pass, on RV64 Linux. -/
 theorem compile_path_rv64 : CompilePath.Statement compile rv64Linux :=
   compileWith_path_of_backend {} rv64Backend (rv64Backend_laws {}) rfl
-    (show rv64Linux.κ.prim ≤ rv64Linux.κ.div by decide)
+    (show rv64Linux.costModel.prim ≤ rv64Linux.costModel.div by decide)
 
 end Millipede

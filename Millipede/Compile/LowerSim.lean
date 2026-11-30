@@ -116,14 +116,14 @@ def CompAt (bs : List UInt8) (f : Frame) (h : Heap) (l : Loc) (s : SI) (off sz :
 are at the destination, and for `whole x` variable `x`'s bytes represent it. For `split`, some bytes
 `bs` that represent it hold its first component at the destination and each in-place component where
 that variable lives. For `word k` the frame slots from `k` hold it. -/
-def TQ (tm : Tl) (bp d : Nat) (ρ : List Loc) (S : List SI) (t : Ty) :
+def TQ (tm : Tl) (bp d : Nat) (locs : List Loc) (S : List SI) (t : Ty) :
     t.carrier → Frame → Heap → Prop :=
   match tm with
   | .none => fun v _ h => Data.reprBytes v (rd h (bp + d) t.size)
   | .whole x => fun v _ h => Data.reprBytes v (rd h (S.getD x default).A t.size)
   | .split f0 cs => fun v f h => ∃ bs : List UInt8, Data.reprBytes v bs ∧
       slice bs 0 f0 = rd h (bp + d) f0 ∧
-      ∀ c ∈ cs, CompAt bs f h (ρ.getD c.1 default) (S.getD c.1 default) c.2.1 c.2.2
+      ∀ c ∈ cs, CompAt bs f h (locs.getD c.1 default) (S.getD c.1 default) c.2.1 c.2.2
   | .word k => fun v f _ => WordsRel t v f k
 
 /-- A component in memory. -/
@@ -137,14 +137,14 @@ destination `k` is a frame slot from `FR` on and at most the next free one, and 
 every variable lie wholly below `k`, or wholly from `k` on when the variable is slot-resident and
 writable. Such a variable is a slot-resident binder of the term itself, dead once the value is
 written. -/
-def Tl.Ok (tm : Tl) (W : List Bool) (ρ : List Loc) : Prop :=
+def Tl.Ok (tm : Tl) (W : List Bool) (locs : List Loc) : Prop :=
   match tm with
   | .none => True
   | .whole x => W.getD x false = true
   | .split _ cs => ∀ c ∈ cs, W.getD c.1 false = true
-  | .word k => FR ≤ k ∧ k ≤ FR + slotsIn ρ ∧ ∀ i k', (ρ.getD i default).base? = some k' →
-      k' + (ρ.getD i default).nw ≤ k ∨
-        (k ≤ k' ∧ W.getD i false = true ∧ (ρ.getD i default).isAref = false)
+  | .word k => FR ≤ k ∧ k ≤ FR + slotsIn locs ∧ ∀ i k', (locs.getD i default).base? = some k' →
+      k' + (locs.getD i default).nw ≤ k ∨
+        (k ≤ k' ∧ W.getD i false = true ∧ (locs.getD i default).isAref = false)
 
 /-- Every variable with an extent, which is a slice view, satisfies `P`. -/
 def VS (S : List SI) (P : Nat → Bool) : Prop :=
@@ -179,7 +179,7 @@ theorem VS.push2 {S : List SI} {P : Nat → Bool} (si sj : SI) (hsi : si.ext = n
   | i + 2, hi => exact h i (by simpa using hi)
 
 /-- An atom that no view-variable test rejects reads no variable with an extent. -/
-theorem VS.atom {Γ : List Ty} {t : Ty} {S : List SI} {P : Nat → Bool} (a : Atom Γ t)
+theorem VS.atom {varTypes : List Ty} {t : Ty} {S : List SI} {P : Nat → Bool} (a : Atom varTypes t)
     (h : VS S P) (ha : ∀ i, P i = true → a.isVar i = false) :
     ∀ m, a = .var m → (S.getD m.idx default).ext = none := by
   intro m e
@@ -193,19 +193,19 @@ theorem VS.atom {Γ : List Ty} {t : Ty} {S : List SI} {P : Nat → Bool} (a : At
 /-- The facts about slot-resident variables: they are numbered from `FR` in binding order,
 represented by the frame, never addressed by the term, and not handed back in place by its tail
 mode. -/
-structure SlotHyp {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (ρ : List Loc) (S : List SI)
-    (env : Env Γ) (f : Frame) : Prop where
-  ok : SlotsOk ρ
-  rel : FEnvRel f env ρ S
-  na : ∀ i, (ρ.getD i default).isSlot = true → e.noAddr i = true ∧ i ∉ tm.vars
+structure SlotHyp {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (tm : Tl) (locs : List Loc) (S : List SI)
+    (env : Env varTypes) (f : Frame) : Prop where
+  ok : SlotsOk locs
+  rel : FEnvRel f env locs S
+  na : ∀ i, (locs.getD i default).isSlot = true → e.noAddr i = true ∧ i ∉ tm.vars
 
 /-- The hypotheses under which the lowered code of `e` simulates `exec`, at one point of a run in
 the frame `shape`: the term conforms to its tail mode and obeys restraint, lawfulness, borrows and
 safety, the frame's layout and the destination `dest` fit below the watermark `shape.frameBytes`
 and inside the span, and the frame slots and memory represent the environment. This is proof-only
 evidence: every field is a fact about one point of a run. -/
-structure MHyp (run : RunSetting) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl)
-    (shape : FrameShape) (dest : Nat) (env : Env Γ) (frame : Frame) (heap : Heap) (world : World) :
+structure MHyp (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (tm : Tl)
+    (shape : FrameShape) (dest : Nat) (env : Env varTypes) (frame : Frame) (heap : Heap) (world : World) :
     Prop where
   /-- the term can produce its value in tail mode `tm` -/
   conf : e.Conf tm = true
@@ -220,11 +220,11 @@ structure MHyp (run : RunSetting) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm 
   /-- every access of the term avoids every variable's hole -/
   hole : HoleAv e shape.slotInfo
   /-- the variables' storage obeys the layout invariant below the watermark -/
-  lay : Lay shape.frameBase shape.frameBytes Γ shape.locations shape.slotInfo shape.writable
+  lay : Lay shape.frameBase shape.frameBytes varTypes shape.locations shape.slotInfo shape.writable
   /-- the destination lies below the watermark -/
   dn : dest + tm.dsz t ≤ shape.frameBytes
   /-- the destination overlaps no variable's storage -/
-  away : Away shape.frameBase dest (tm.dsz t) Γ shape.locations shape.slotInfo
+  away : Away shape.frameBase dest (tm.dsz t) varTypes shape.locations shape.slotInfo
   /-- the frame and the memory the term needs above it do not wrap around `2^64` -/
   size : shape.frameBase + shape.frameBytes + e.memNeed ≤ UInt64.size
   /-- slot `BP` holds the frame base -/
@@ -249,20 +249,20 @@ structure MHyp (run : RunSetting) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm 
 /-- The refinement property of a term under the memory lowering: in every tail mode it conforms
 to, from any state whose frame and memory satisfy the hypotheses `MHyp` at a frame `shape`, the
 lowered code simulates `exec`, with every slice view used only through its elements. -/
-def MSoundAt (run : RunSetting) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
-  ∀ (tm : Tl) (shape : FrameShape) (d : Nat) (env : Env Γ) (k : List Kont) (f : Frame)
+def MSoundAt (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Prop :=
+  ∀ (tm : Tl) (shape : FrameShape) (d : Nat) (env : Env varTypes) (k : List Kont) (f : Frame)
     (h : Heap) (w : World) (c : Nat),
     MHyp run e tm shape d env f h w →
     MSim run ⟨lowerM e tm (shape.code d), k, f, h, w, c⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
-      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable)
       (e.exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable)
 
 /-- The static facts about a term `k` in the same context as a term `e₀`, which `e₀`'s hypotheses
 pass on to `k` when `k` runs in `e₀`'s place. The term `k` conforms to `e₀`'s tail mode, avoids
 every loan that `e₀` avoids and needs no more memory than `e₀`. When the last three fields are left
 out, they are proved by unfolding `e₀`'s constructor. -/
-structure SubOk {Γ : List Ty} {u : Ty} (e₀ k : Exp [] Γ u) (tm : Tl) (W : List Bool) : Prop where
+structure SubOk {varTypes : List Ty} {u : Ty} (e₀ k : Exp [] varTypes u) (tm : Tl) (W : List Bool) : Prop where
   conf : k.Conf tm = true
   restr : k.Restr W
   lawful : k.Lawful
@@ -277,7 +277,7 @@ structure SubOk {Γ : List Ty} {u : Ty} (e₀ k : Exp [] Γ u) (tm : Tl) (W : Li
 /-- The static facts about a term `k` under one more binder than a term `e₀`, as for the arm of a
 `match` or the continuation of a `let`, which `e₀`'s hypotheses pass on to `k`. When the last
 two fields are left out, they are proved by unfolding `e₀`'s constructor. -/
-structure ArmOk {Γ : List Ty} {s u : Ty} (e₀ : Exp [] Γ u) (k : Exp [] (s :: Γ) u) (tm : Tl)
+structure ArmOk {varTypes : List Ty} {s u : Ty} (e₀ : Exp [] varTypes u) (k : Exp [] (s :: varTypes) u) (tm : Tl)
     (W : List Bool) : Prop where
   conf : k.Conf tm.up = true
   restr : k.Restr (true :: W)
@@ -291,19 +291,19 @@ structure ArmOk {Γ : List Ty} {s u : Ty} (e₀ : Exp [] Γ u) (k : Exp [] (s ::
 
 /-- A term's refinement property, used on one bundle of hypotheses at the frame `shape`: from the
 state the hypotheses describe, the term's lowered code simulates `exec`. -/
-theorem MSoundAt.app {run : RunSetting} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
-    (ih : MSoundAt run e) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env Γ}
+theorem MSoundAt.app {run : RunSetting} {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
+    (ih : MSoundAt run e) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes}
     {f : Frame} {h : Heap} {w : World} (H : MHyp run e tm shape d env f h w) (k : List Kont)
     (c : Nat) :
     MSim run ⟨lowerM e tm (shape.code d), k, f, h, w, c⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
-      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable)
       (e.exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) :=
   ih _ _ _ _ k _ _ _ c H
 
 section
-variable {run : RunSetting} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl}
-  {shape : FrameShape} {dest : Nat} {env : Env Γ} {frame : Frame} {heap : Heap} {world : World}
+variable {run : RunSetting} {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl}
+  {shape : FrameShape} {dest : Nat} {env : Env varTypes} {frame : Frame} {heap : Heap} {world : World}
 
 /-- The frame does not wrap around `2^64`. -/
 theorem MHyp.noWrap (H : MHyp run e tm shape dest env frame heap world) :
@@ -316,18 +316,18 @@ theorem MHyp.inSpan (H : MHyp run e tm shape dest env frame heap world) :
   have := H.room; have := H.lo; omega
 
 /-- In tail mode `none` the destination holds the whole value and lies below the watermark. -/
-theorem MHyp.dn0 {e : Exp [] Γ t} (H : MHyp run e .none shape dest env frame heap world) :
+theorem MHyp.dn0 {e : Exp [] varTypes t} (H : MHyp run e .none shape dest env frame heap world) :
     dest + t.size ≤ shape.frameBytes :=
   H.dn
 
 /-- In tail mode `none` the destination's bytes overlap no variable's storage. -/
-theorem MHyp.away0 {e : Exp [] Γ t} (H : MHyp run e .none shape dest env frame heap world) :
-    Away shape.frameBase dest t.size Γ shape.locations shape.slotInfo :=
+theorem MHyp.away0 {e : Exp [] varTypes t} (H : MHyp run e .none shape dest env frame heap world) :
+    Away shape.frameBase dest t.size varTypes shape.locations shape.slotInfo :=
   H.away
 
 /-- The frame lies in memory as the layout invariant says, inside the span and below `2^64`. -/
 theorem MHyp.layout (H : MHyp run e tm shape dest env frame heap world) :
-    FrameLayout run.span Γ shape :=
+    FrameLayout run.span varTypes shape :=
   { lay := H.lay, startInSpan := H.lo, endInSpan := H.inSpan.2, noWrap := H.noWrap,
     above := H.above }
 
@@ -578,12 +578,12 @@ theorem MSim.reaches_done {st : Stmt} {k : List Kont} {f f' : Frame} {h h' : Hea
 reaches a frame `f'` that holds the value from `K` and keeps the slots from `FR` up to `K`, which are
 those of the protected variables, and the memory is unchanged. -/
 theorem MSim.tick_word {t : Tick} {X : Stmt} {k : List Kont} {f f' : Frame} {h : Heap} {w : World}
-    {c K : Nat} {T : Ty} {r : Out T.carrier} {bp d : Nat} {ρ : List Loc}
+    {c K : Nat} {T : Ty} {r : Out T.carrier} {bp d : Nat} {locs : List Loc}
     {S : List SI} {prot : Nat → Prop} (hw : w.halted = false)
     (hX : Reaches run X f h f' h) (hrw : r.world = w) (hrs : r.steps = t.cost run.costModel)
     (hf : f' BP = f BP) (hfk : ∀ x, FR ≤ x → x < K → f' x = f x) (hv : WordsRel T r.val f' K)
     (hpf : ∀ x, pf x → x < K) :
-    MSim run ⟨.seq (.tick t) X, k, f, h, w, c⟩ k (TQ (.word K) bp d ρ S T) prot r pf :=
+    MSim run ⟨.seq (.tick t) X, k, f, h, w, c⟩ k (TQ (.word K) bp d locs S T) prot r pf :=
   (MSim.tick (r := ⟨r.val, r.world, 0⟩) hw (MSim.reaches_done hw hX (by rw [hrw]) rfl hf hv
     (fun _ _ => rfl) (fun x hx hp => hfk x hx (hpf x hp)))).of_eq rfl rfl (by simp [hrs])
 
@@ -623,9 +623,9 @@ theorem Compat.symm {t t' : Ty} {l l' : Loc} {s s' : SI} {w w' : Bool}
   ⟨h.1.imp (fun e => by unfold Disj at *; omega) Loc.Alias.symm, h.2.2.1, h.2.1, h.2.2.2.2, h.2.2.2.1⟩
 
 theorem CompatAll.get {t : Ty} {l : Loc} {s : SI} {w : Bool} {t' : Ty} :
-    ∀ {ts : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} (m : Mem t' ts),
-    CompatAll bp t l s w ts ρ S W → ρ.length = ts.length → S.length = ts.length →
-    Compat bp t l s w t' (ρ.getD m.idx default) (S.getD m.idx default) (W.getD m.idx false)
+    ∀ {ts : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} (m : Mem t' ts),
+    CompatAll bp t l s w ts locs S W → locs.length = ts.length → S.length = ts.length →
+    Compat bp t l s w t' (locs.getD m.idx default) (S.getD m.idx default) (W.getD m.idx false)
   | _ :: _, _ :: _, _ :: _, W, .here, h, _, _ => by
     show Compat _ _ _ _ _ _ _ _ (W.getD 0 false); rw [← headD_eq_getD]; exact h.1
   | _ :: _, _ :: _, _ :: _, W, .there m, h, hρ, hS => by
@@ -634,8 +634,8 @@ theorem CompatAll.get {t : Ty} {l : Loc} {s : SI} {w : Bool} {t' : Ty} :
   | _ :: _, [], _, _, _, _, hρ, _ => by simp at hρ
   | _ :: _, _ :: _, [], _, _, _, _, hS => by simp at hS
 
-theorem Lay.length : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool},
-    Lay bp n Γ ρ S W → ρ.length = Γ.length ∧ S.length = Γ.length
+theorem Lay.length : ∀ {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool},
+    Lay bp n varTypes locs S W → locs.length = varTypes.length ∧ S.length = varTypes.length
   | [], [], [], _, _ => ⟨rfl, rfl⟩
   | _ :: _, _ :: _, _ :: _, _, hl => by
     have := Lay.length hl.2.2; simp [this.1, this.2]
@@ -645,9 +645,9 @@ theorem Lay.length : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List 
   | _ :: _, _ :: _, [], _, hl => hl.elim
 
 /-- The facts about variable `m`. -/
-theorem Lay.var : ∀ {t : Ty} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
-    (m : Mem t Γ), Lay bp n Γ ρ S W →
-    Single bp n t (ρ.getD m.idx default) (S.getD m.idx default) (W.getD m.idx false)
+theorem Lay.var : ∀ {t : Ty} {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool}
+    (m : Mem t varTypes), Lay bp n varTypes locs S W →
+    Single bp n t (locs.getD m.idx default) (S.getD m.idx default) (W.getD m.idx false)
   | _, _ :: _, _ :: _, _ :: _, W, .here, hl => by
     show Single _ _ _ _ _ (W.getD 0 false); rw [← headD_eq_getD]; exact hl.1
   | _, _ :: _, _ :: _, _ :: _, W, .there m, hl => by
@@ -657,10 +657,10 @@ theorem Lay.var : ∀ {t : Ty} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W :
   | _, _ :: _, _ :: _, [], _, _, hl => hl.elim
 
 /-- The facts about two distinct variables. -/
-theorem Lay.pair : ∀ {t t' : Ty} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
-    (m : Mem t Γ) (m' : Mem t' Γ), m.idx ≠ m'.idx → Lay bp n Γ ρ S W →
-    Compat bp t (ρ.getD m.idx default) (S.getD m.idx default) (W.getD m.idx false)
-      t' (ρ.getD m'.idx default) (S.getD m'.idx default) (W.getD m'.idx false)
+theorem Lay.pair : ∀ {t t' : Ty} {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool}
+    (m : Mem t varTypes) (m' : Mem t' varTypes), m.idx ≠ m'.idx → Lay bp n varTypes locs S W →
+    Compat bp t (locs.getD m.idx default) (S.getD m.idx default) (W.getD m.idx false)
+      t' (locs.getD m'.idx default) (S.getD m'.idx default) (W.getD m'.idx false)
   | _, _, _ :: _, _ :: _, _ :: _, W, .here, .here, hne, _ => absurd rfl hne
   | _, _, _ :: _, _ :: _, _ :: _, W, .here, .there m', _, hl => by
     have hlen := Lay.length hl.2.2
@@ -804,8 +804,8 @@ theorem Compat.noW {t t' : Ty} {l l' : Loc} {s s' : SI} {w w' : Bool}
   ⟨h.1, h.2.1, h.2.2.1, (fun e => by cases e), (fun e => by cases e)⟩
 
 theorem CompatAll.mono_noW {t : Ty} {l : Loc} {s : SI} {w : Bool} :
-    ∀ {ts : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool},
-    CompatAll bp t l s w ts ρ S W → CompatAll bp t l s false ts ρ S (noW W)
+    ∀ {ts : List Ty} {locs : List Loc} {S : List SI} {W : List Bool},
+    CompatAll bp t l s w ts locs S W → CompatAll bp t l s false ts locs S (noW W)
   | _ :: _, _ :: _, _ :: _, W, h => by
     refine ⟨by rw [noW_headD]; exact h.1.noW, ?_⟩
     rw [noW_tail]; exact CompatAll.mono_noW h.2
@@ -814,8 +814,8 @@ theorem CompatAll.mono_noW {t : Ty} {l : Loc} {s : SI} {w : Bool} :
   | _ :: _, _ :: _, [], _, _ => trivial
 
 /-- Fewer writable variables keep the layout. -/
-theorem Lay.noW : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool},
-    Lay bp n Γ ρ S W → Lay bp n Γ ρ S (noW W)
+theorem Lay.noW : ∀ {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool},
+    Lay bp n varTypes locs S W → Lay bp n varTypes locs S (noW W)
   | [], [], [], _, _ => trivial
   | _ :: _, _ :: _, _ :: _, W, hl => by
     refine ⟨by rw [noW_headD]; exact hl.1.noW, by rw [noW_headD, noW_tail]; exact hl.2.1.mono_noW,
@@ -826,9 +826,9 @@ theorem Lay.noW : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Boo
   | _ :: _, _ :: _, [], _, hl => hl.elim
 
 theorem CompatAll.congrW {t : Ty} {l : Loc} {s : SI} {w : Bool} :
-    ∀ {ts : List Ty} {ρ : List Loc} {S : List SI} {W W' : List Bool},
+    ∀ {ts : List Ty} {locs : List Loc} {S : List SI} {W W' : List Bool},
     (∀ i, W.getD i false = W'.getD i false) →
-    CompatAll bp t l s w ts ρ S W → CompatAll bp t l s w ts ρ S W'
+    CompatAll bp t l s w ts locs S W → CompatAll bp t l s w ts locs S W'
   | _ :: _, _ :: _, _ :: _, W, W', hW, h => by
     refine ⟨by rw [headD_eq_getD, ← hW 0, ← headD_eq_getD]; exact h.1, ?_⟩
     exact CompatAll.congrW (fun i => by rw [tail_getD, tail_getD, hW]) h.2
@@ -836,8 +836,8 @@ theorem CompatAll.congrW {t : Ty} {l : Loc} {s : SI} {w : Bool} :
   | _ :: _, [], _, _, _, _, _ => trivial
   | _ :: _, _ :: _, [], _, _, _, _ => trivial
 
-theorem Lay.mono {m : Nat} : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool},
-    Lay bp n Γ ρ S W → n ≤ m → Lay bp m Γ ρ S W
+theorem Lay.mono {m : Nat} : ∀ {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool},
+    Lay bp n varTypes locs S W → n ≤ m → Lay bp m varTypes locs S W
   | [], [], [], _, _, _ => trivial
   | _ :: _, _ :: _, _ :: _, _, hl, hm => ⟨hl.1.mono hm, hl.2.1, Lay.mono hl.2.2 hm⟩
   | [], _ :: _, _, _, hl, _ => hl.elim
@@ -846,8 +846,8 @@ theorem Lay.mono {m : Nat} : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI} {W
   | _ :: _, _ :: _, [], _, hl, _ => hl.elim
 
 /-- Every slot and every value lie below the watermark. -/
-theorem Lay.away {o sz : Nat} : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool},
-    Lay bp n Γ ρ S W → n ≤ o → Away bp o sz Γ ρ S
+theorem Lay.away {o sz : Nat} : ∀ {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool},
+    Lay bp n varTypes locs S W → n ≤ o → Away bp o sz varTypes locs S
   | [], [], [], _, _, _ => trivial
   | _ :: _, _ :: _, _ :: _, _, hl, ho => by
     have h1 := hl.1.slotLe
@@ -864,8 +864,8 @@ theorem SI.Out.sub {s : SI} {t : Ty} {a len a' len' : Nat} (h : s.Out t a len) (
   | none => simp only [hs] at h ⊢; omega
   | some p => obtain ⟨f, A2⟩ := p; simp only [hs] at h ⊢; omega
 
-theorem Away.sub {o sz o' sz' : Nat} : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI},
-    Away bp o sz Γ ρ S → o ≤ o' → o' + sz' ≤ o + sz → Away bp o' sz' Γ ρ S
+theorem Away.sub {o sz o' sz' : Nat} : ∀ {varTypes : List Ty} {locs : List Loc} {S : List SI},
+    Away bp o sz varTypes locs S → o ≤ o' → o' + sz' ≤ o + sz → Away bp o' sz' varTypes locs S
   | _ :: _, _ :: _, _ :: _, ha, h1, h2 =>
     ⟨by rcases ha.1 with e | e <;> unfold Disj <;> omega,
      ha.2.1.sub (by omega) (by omega), Away.sub ha.2.2 h1 h2⟩
@@ -874,9 +874,9 @@ theorem Away.sub {o sz o' sz' : Nat} : ∀ {Γ : List Ty} {ρ : List Loc} {S : L
   | _ :: _, _ :: _, [], _, _, _ => trivial
 
 /-- A destination away from all variables is away from variable `m`. -/
-theorem Away.var {o sz : Nat} : ∀ {t : Ty} {Γ : List Ty} {ρ : List Loc} {S : List SI}
-    (m : Mem t Γ), Away bp o sz Γ ρ S → ρ.length = Γ.length → S.length = Γ.length →
-    Disj o sz (ρ.getD m.idx default).off ((ρ.getD m.idx default).size t) ∧
+theorem Away.var {o sz : Nat} : ∀ {t : Ty} {varTypes : List Ty} {locs : List Loc} {S : List SI}
+    (m : Mem t varTypes), Away bp o sz varTypes locs S → locs.length = varTypes.length → S.length = varTypes.length →
+    Disj o sz (locs.getD m.idx default).off ((locs.getD m.idx default).size t) ∧
       (S.getD m.idx default).Out t (bp + o) sz
   | _, _ :: _, _ :: _, _ :: _, .here, ha, _, _ => ⟨ha.1, ha.2.1⟩
   | _, _ :: _, _ :: _, _ :: _, .there m, ha, hρ, hS => by
@@ -886,22 +886,22 @@ theorem Away.var {o sz : Nat} : ∀ {t : Ty} {Γ : List Ty} {ρ : List Loc} {S :
 
 /-- A fresh variable at an offset `o` away from every variable: owned, or slot-resident with its
 reserved bytes at `o`. -/
-theorem Lay.pushAtL (s : Ty) (b : Bool) {Γ : List Ty} {ρ : List Loc} {S : List SI}
+theorem Lay.pushAtL (s : Ty) (b : Bool) {varTypes : List Ty} {locs : List Loc} {S : List SI}
     {W : List Bool} {o m : Nat} {l : Loc} (hlo : l = .own o ∨ ∃ K w, l = .slot o K w)
-    (hl : Lay bp n Γ ρ S W) (ha : Away bp o s.size Γ ρ S)
+    (hl : Lay bp n varTypes locs S W) (ha : Away bp o s.size varTypes locs S)
     (ho : o + s.size ≤ m) (hn : n ≤ m) :
-    Lay bp m (s :: Γ) (l :: ρ) (⟨bp + o, none, none, none⟩ :: S) (b :: W) := by
+    Lay bp m (s :: varTypes) (l :: locs) (⟨bp + o, none, none, none⟩ :: S) (b :: W) := by
   have hoff : l.off = o ∧ l.size s = s.size ∧ l.ptr = none := by
     rcases hlo with rfl | ⟨K, w, rfl⟩ <;> exact ⟨rfl, rfl, rfl⟩
   refine ⟨⟨by rw [hoff.1, hoff.2.1]; omega, by rcases hlo with rfl | ⟨K, w, rfl⟩ <;> exact ⟨rfl, rfl, rfl⟩,
     fun _ => rfl, fun H h => by cases h⟩, ?_, hl.mono hn⟩
-  show CompatAll bp s l ⟨bp + o, none, none, none⟩ b Γ ρ S W
-  induction Γ generalizing ρ S W with
+  show CompatAll bp s l ⟨bp + o, none, none, none⟩ b varTypes locs S W
+  induction varTypes generalizing locs S W with
   | nil => trivial
   | cons t ts ih =>
-    cases ρ with
+    cases locs with
     | nil => trivial
-    | cons l' ρ =>
+    | cons l' locs =>
       cases S with
       | nil => trivial
       | cons s' S =>
@@ -916,46 +916,46 @@ theorem Lay.pushAtL (s : Ty) (b : Bool) {Γ : List Ty} {ρ : List Loc} {S : List
         · exfalso; rw [SI.In_mk, SI.sz_mk_none] at hx'; exact ha2.not_In hx' hx
 
 /-- A fresh owned variable at an offset `o` away from every variable. -/
-theorem Lay.pushAt (s : Ty) (b : Bool) {Γ : List Ty} {ρ : List Loc} {S : List SI}
-    {W : List Bool} {o m : Nat} (hl : Lay bp n Γ ρ S W) (ha : Away bp o s.size Γ ρ S)
+theorem Lay.pushAt (s : Ty) (b : Bool) {varTypes : List Ty} {locs : List Loc} {S : List SI}
+    {W : List Bool} {o m : Nat} (hl : Lay bp n varTypes locs S W) (ha : Away bp o s.size varTypes locs S)
     (ho : o + s.size ≤ m) (hn : n ≤ m) :
-    Lay bp m (s :: Γ) (.own o :: ρ) (⟨bp + o, none, none, none⟩ :: S) (b :: W) :=
+    Lay bp m (s :: varTypes) (.own o :: locs) (⟨bp + o, none, none, none⟩ :: S) (b :: W) :=
   Lay.pushAtL s b (Or.inl rfl) hl ha ho hn
 
 /-- A fresh owned variable at the watermark. -/
-theorem Lay.push (s : Ty) (b : Bool) {Γ : List Ty} {ρ : List Loc} {S : List SI}
-    {W : List Bool} (hl : Lay bp n Γ ρ S W) :
-    Lay bp (n + s.size) (s :: Γ) (.own n :: ρ) (⟨bp + n, none, none, none⟩ :: S) (b :: W) :=
+theorem Lay.push (s : Ty) (b : Bool) {varTypes : List Ty} {locs : List Loc} {S : List SI}
+    {W : List Bool} (hl : Lay bp n varTypes locs S W) :
+    Lay bp (n + s.size) (s :: varTypes) (.own n :: locs) (⟨bp + n, none, none, none⟩ :: S) (b :: W) :=
   Lay.pushAt s b hl (hl.away (Nat.le_refl _)) (Nat.le_refl _) (by omega)
 
 /-- A fresh slot-resident variable with its reserved bytes at the watermark. -/
-theorem Lay.pushSlot (s : Ty) (b : Bool) (K w : Nat) {Γ : List Ty} {ρ : List Loc} {S : List SI}
-    {W : List Bool} (hl : Lay bp n Γ ρ S W) :
-    Lay bp (n + s.size) (s :: Γ) (.slot n K w :: ρ) (⟨bp + n, none, none, none⟩ :: S) (b :: W) :=
+theorem Lay.pushSlot (s : Ty) (b : Bool) (K w : Nat) {varTypes : List Ty} {locs : List Loc} {S : List SI}
+    {W : List Bool} (hl : Lay bp n varTypes locs S W) :
+    Lay bp (n + s.size) (s :: varTypes) (.slot n K w :: locs) (⟨bp + n, none, none, none⟩ :: S) (b :: W) :=
   Lay.pushAtL s b (Or.inr ⟨K, w, rfl⟩) hl (hl.away (Nat.le_refl _)) (Nat.le_refl _) (by omega)
 
 /-- A destination below the watermark is away from a fresh variable at the watermark, owned or
 slot-resident. -/
-theorem Away.pushL {o sz : Nat} (s : Ty) {Γ : List Ty} {ρ : List Loc} {S : List SI} {l : Loc}
+theorem Away.pushL {o sz : Nat} (s : Ty) {varTypes : List Ty} {locs : List Loc} {S : List SI} {l : Loc}
     (hl : l.off = n ∧ l.size s = s.size)
-    (ha : Away bp o sz Γ ρ S) (ho : o + sz ≤ n) :
-    Away bp o sz (s :: Γ) (l :: ρ) (⟨bp + n, none, none, none⟩ :: S) :=
+    (ha : Away bp o sz varTypes locs S) (ho : o + sz ≤ n) :
+    Away bp o sz (s :: varTypes) (l :: locs) (⟨bp + n, none, none, none⟩ :: S) :=
   ⟨by rw [hl.1, hl.2]; exact Or.inl ho, Or.inl (by show bp + o + sz ≤ bp + n; omega), ha⟩
 
-theorem Away.push {o sz : Nat} (s : Ty) {Γ : List Ty} {ρ : List Loc} {S : List SI}
-    (ha : Away bp o sz Γ ρ S) (ho : o + sz ≤ n) :
-    Away bp o sz (s :: Γ) (.own n :: ρ) (⟨bp + n, none, none, none⟩ :: S) :=
+theorem Away.push {o sz : Nat} (s : Ty) {varTypes : List Ty} {locs : List Loc} {S : List SI}
+    (ha : Away bp o sz varTypes locs S) (ho : o + sz ≤ n) :
+    Away bp o sz (s :: varTypes) (.own n :: locs) (⟨bp + n, none, none, none⟩ :: S) :=
   Away.pushL s ⟨rfl, rfl⟩ ha ho
 
 end Layout
 
-theorem _root_.Millipede.Mem.idx_lt {t : Ty} : {Γ : List Ty} → (m : Mem t Γ) → m.idx < Γ.length
+theorem _root_.Millipede.Mem.idx_lt {t : Ty} : {varTypes : List Ty} → (m : Mem t varTypes) → m.idx < varTypes.length
   | _ :: _, .here => by simp [Mem.idx]
   | _ :: _, .there m => by simp only [Mem.idx, List.length_cons]; have := m.idx_lt; omega
 
 /-- The storage of variable `m` starts at or above `D`. -/
-theorem Above.var {D bp n : Nat} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
-    (hab : Above D S) (hl : Lay bp n Γ ρ S W) {s : Ty} (m : Mem s Γ) :
+theorem Above.var {D bp n : Nat} {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool}
+    (hab : Above D S) (hl : Lay bp n varTypes locs S W) {s : Ty} (m : Mem s varTypes) :
     (S.getD m.idx default).Above D :=
   hab.get (by rw [hl.length.2]; exact m.idx_lt)
 
@@ -1003,15 +1003,15 @@ theorem PtrOk.congr {h h' : Heap} {bp : Nat} {l : Loc} {s : SI} (hp : PtrOk h bp
 
 /-- `x` is in some variable's visible storage or in some pointer slot. -/
 def Vis (bp : Nat) : List Ty → List Loc → List SI → Nat → Prop
-  | t :: ts, l :: ρ, s :: S, x =>
+  | t :: ts, l :: locs, s :: S, x =>
     (s.In t x ∧ ¬ s.inHole x) ∨ (∃ o w, l.ptr = some (o, w) ∧ InR (bp + o) w x) ∨
-      Vis bp ts ρ S x
+      Vis bp ts locs S x
   | _, _, _, _ => False
 
 /-- The representation of the environment only depends on the visible bytes. -/
-theorem MEnvRel.congr {h h' : Heap} {bp : Nat} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc}
-    {S : List SI}, MEnvRel h bp env ρ S →
-    (∀ x, Vis bp Γ ρ S x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) → MEnvRel h' bp env ρ S
+theorem MEnvRel.congr {h h' : Heap} {bp : Nat} : ∀ {varTypes : List Ty} {env : Env varTypes} {locs : List Loc}
+    {S : List SI}, MEnvRel h bp env locs S →
+    (∀ x, Vis bp varTypes locs S x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) → MEnvRel h' bp env locs S
   | _, .nil, _, _, _, _ => trivial
   | _, .cons _ _, _l :: _ρ, _s :: _S, hr, hm =>
     ⟨fun hs => (hr.1 hs).congr fun x h1 h2 => hm x (Or.inl ⟨h1, h2⟩),
@@ -1020,8 +1020,8 @@ theorem MEnvRel.congr {h h' : Heap} {bp : Nat} : ∀ {Γ : List Ty} {env : Env �
   | _, .cons _ _, [], _, hr, _ => hr.elim
   | _, .cons _ _, _ :: _, [], hr, _ => hr.elim
 
-theorem Lay.vis_lt {bp n : Nat} : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
-    {x : Nat}, Lay bp n Γ ρ S W → Vis bp Γ ρ S x → x < bp + n
+theorem Lay.vis_lt {bp n : Nat} : ∀ {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool}
+    {x : Nat}, Lay bp n varTypes locs S W → Vis bp varTypes locs S x → x < bp + n
   | t :: _, _ :: _, _ :: _, _, x, hl, hv => by
     rcases hv with ⟨h1, _⟩ | ⟨o, w, e, h1⟩ | hv
     · exact hl.1.lt h1
@@ -1032,8 +1032,8 @@ theorem Lay.vis_lt {bp n : Nat} : ∀ {Γ : List Ty} {ρ : List Loc} {S : List S
   | _ :: _, [], _, _, _, _, hv => hv.elim
   | _ :: _, _ :: _, [], _, _, _, hv => hv.elim
 
-theorem Away.not_vis {bp o sz : Nat} : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI} {x : Nat},
-    Away bp o sz Γ ρ S → InR (bp + o) sz x → ¬ Vis bp Γ ρ S x
+theorem Away.not_vis {bp o sz : Nat} : ∀ {varTypes : List Ty} {locs : List Loc} {S : List SI} {x : Nat},
+    Away bp o sz varTypes locs S → InR (bp + o) sz x → ¬ Vis bp varTypes locs S x
   | t :: _, l :: _, _ :: _, x, ha, hx, hv => by
     rcases hv with ⟨h1, _⟩ | ⟨o', w, e, h1⟩ | hv
     · exact ha.2.1.not_In hx h1
@@ -1046,16 +1046,16 @@ theorem Away.not_vis {bp o sz : Nat} : ∀ {Γ : List Ty} {ρ : List Loc} {S : L
   | _ :: _, _ :: _, [], _, _, _, hv => hv
 
 /-- Writes at or above the watermark keep the environment. -/
-theorem MEnvRel.above {h h' : Heap} {bp n : Nat} {Γ : List Ty} {env : Env Γ} {ρ : List Loc}
-    {S : List SI} {W : List Bool} (hr : MEnvRel h bp env ρ S) (hl : Lay bp n Γ ρ S W)
-    (hm : ∀ a, a < bp + n → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) : MEnvRel h' bp env ρ S :=
+theorem MEnvRel.above {h h' : Heap} {bp n : Nat} {varTypes : List Ty} {env : Env varTypes} {locs : List Loc}
+    {S : List SI} {W : List Bool} (hr : MEnvRel h bp env locs S) (hl : Lay bp n varTypes locs S W)
+    (hm : ∀ a, a < bp + n → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) : MEnvRel h' bp env locs S :=
   hr.congr fun x hx => hm x (hl.vis_lt hx)
 
 /-- A write away from every variable keeps the environment. -/
-theorem MEnvRel.wr_away {h : Heap} {bp n d : Nat} {Γ : List Ty} {env : Env Γ} {ρ : List Loc}
-    {S : List SI} {W : List Bool} (henv : MEnvRel h bp env ρ S) (hl : Lay bp n Γ ρ S W)
-    (hbn : bp + n ≤ UInt64.size) (B : List UInt8) (ha : Away bp d B.length Γ ρ S)
-    (hb : bp + d + B.length ≤ UInt64.size) : MEnvRel (wr h (bp + d) B) bp env ρ S :=
+theorem MEnvRel.wr_away {h : Heap} {bp n d : Nat} {varTypes : List Ty} {env : Env varTypes} {locs : List Loc}
+    {S : List SI} {W : List Bool} (henv : MEnvRel h bp env locs S) (hl : Lay bp n varTypes locs S W)
+    (hbn : bp + n ≤ UInt64.size) (B : List UInt8) (ha : Away bp d B.length varTypes locs S)
+    (hb : bp + d + B.length ≤ UInt64.size) : MEnvRel (wr h (bp + d) B) bp env locs S :=
   henv.congr fun x hx => by
     have := hl.vis_lt hx
     exact wr_other h (bp + d) B x (by omega) hb (by
@@ -1064,7 +1064,7 @@ theorem MEnvRel.wr_away {h : Heap} {bp n d : Nat} {Γ : List Ty} {env : Env Γ} 
       · exact Or.inr (Nat.le_of_not_lt fun h2 => ha.not_vis ⟨by omega, by omega⟩ hx))
 
 /-- With no writable variable, a visible address is in no writable storage. -/
-theorem InW.noW : ∀ {Γ : List Ty} {S : List SI} {W : List Bool} {x : Nat}, ¬ InW Γ S (noW W) x
+theorem InW.noW : ∀ {varTypes : List Ty} {S : List SI} {W : List Bool} {x : Nat}, ¬ InW varTypes S (noW W) x
   | _ :: _, _ :: _, W, x, h => by
     rcases h with ⟨h, _⟩ | h
     · rw [noW_headD] at h; cases h
@@ -1074,20 +1074,20 @@ theorem InW.noW : ∀ {Γ : List Ty} {S : List SI} {W : List Bool} {x : Nat}, ¬
 
 /-- When no variable is writable, memory unchanged on the protected addresses is unchanged on the
 variables. -/
-theorem MEnvRel.of_prot {h h' : Heap} {bp n d sz : Nat} {Γ : List Ty} {env : Env Γ}
-    {ρ : List Loc} {S : List SI} {W W' : List Bool} (hr : MEnvRel h bp env ρ S)
-    (hl : Lay bp n Γ ρ S W') (ha : Away bp d sz Γ ρ S)
-    (hm : ∀ a, Prot bp n d sz Γ S (noW W) a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) :
-    MEnvRel h' bp env ρ S :=
+theorem MEnvRel.of_prot {h h' : Heap} {bp n d sz : Nat} {varTypes : List Ty} {env : Env varTypes}
+    {locs : List Loc} {S : List SI} {W W' : List Bool} (hr : MEnvRel h bp env locs S)
+    (hl : Lay bp n varTypes locs S W') (ha : Away bp d sz varTypes locs S)
+    (hm : ∀ a, Prot bp n d sz varTypes S (noW W) a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) :
+    MEnvRel h' bp env locs S :=
   hr.congr fun _x hx => hm _ ⟨hl.vis_lt hx, fun h1 => ha.not_vis h1 hx, InW.noW⟩
 
 /-- What the relation says of variable `m`: the representation of its value when it is in memory,
 and its reference slot. -/
-theorem MEnvRel.get' {h : Heap} {bp : Nat} {t : Ty} : ∀ {Γ : List Ty} {env : Env Γ}
-    {ρ : List Loc} {S : List SI} (m : Mem t Γ), MEnvRel h bp env ρ S →
-    ((ρ.getD m.idx default).isSlot = false ∨ t.slotTy = false →
+theorem MEnvRel.get' {h : Heap} {bp : Nat} {t : Ty} : ∀ {varTypes : List Ty} {env : Env varTypes}
+    {locs : List Loc} {S : List SI} (m : Mem t varTypes), MEnvRel h bp env locs S →
+    ((locs.getD m.idx default).isSlot = false ∨ t.slotTy = false →
       VarRel h t (env.get m) (S.getD m.idx default)) ∧
-      PtrOk h bp (ρ.getD m.idx default) (S.getD m.idx default)
+      PtrOk h bp (locs.getD m.idx default) (S.getD m.idx default)
   | _, .cons _ _, _ :: _, _ :: _, .here, hr => ⟨hr.1, hr.2.1⟩
   | _, .cons _ _, _ :: _, _ :: _, .there m, hr => by
     simpa [Mem.idx] using MEnvRel.get' m hr.2.2
@@ -1095,26 +1095,26 @@ theorem MEnvRel.get' {h : Heap} {bp : Nat} {t : Ty} : ∀ {Γ : List Ty} {env : 
   | _, .cons _ _, _ :: _, [], _, hr => hr.elim
 
 /-- The value of a variable in memory. -/
-theorem MEnvRel.get {h : Heap} {bp : Nat} {t : Ty} {Γ : List Ty} {env : Env Γ}
-    {ρ : List Loc} {S : List SI} (m : Mem t Γ) (hr : MEnvRel h bp env ρ S)
-    (hns : (ρ.getD m.idx default).isSlot = false) :
+theorem MEnvRel.get {h : Heap} {bp : Nat} {t : Ty} {varTypes : List Ty} {env : Env varTypes}
+    {locs : List Loc} {S : List SI} (m : Mem t varTypes) (hr : MEnvRel h bp env locs S)
+    (hns : (locs.getD m.idx default).isSlot = false) :
     VarRel h t (env.get m) (S.getD m.idx default) ∧
-      PtrOk h bp (ρ.getD m.idx default) (S.getD m.idx default) :=
+      PtrOk h bp (locs.getD m.idx default) (S.getD m.idx default) :=
   ⟨(hr.get' m).1 (Or.inl hns), (hr.get' m).2⟩
 
 /-- The value of a variable of a type that is never slot-resident. -/
-theorem MEnvRel.get_ty {h : Heap} {bp : Nat} {t : Ty} {Γ : List Ty} {env : Env Γ}
-    {ρ : List Loc} {S : List SI} (m : Mem t Γ) (hr : MEnvRel h bp env ρ S)
+theorem MEnvRel.get_ty {h : Heap} {bp : Nat} {t : Ty} {varTypes : List Ty} {env : Env varTypes}
+    {locs : List Loc} {S : List SI} (m : Mem t varTypes) (hr : MEnvRel h bp env locs S)
     (ht : t.slotTy = false) :
     VarRel h t (env.get m) (S.getD m.idx default) ∧
-      PtrOk h bp (ρ.getD m.idx default) (S.getD m.idx default) :=
+      PtrOk h bp (locs.getD m.idx default) (S.getD m.idx default) :=
   ⟨(hr.get' m).1 (Or.inr ht), (hr.get' m).2⟩
 
 /-- Changing a slot-resident variable's value keeps the memory relation. -/
-theorem MEnvRel.set_slot {h : Heap} {bp : Nat} {t : Ty} : ∀ {Γ : List Ty} {env : Env Γ}
-    {ρ : List Loc} {S : List SI} (m : Mem t Γ) (v : t.carrier),
-    t.slotTy = true → (ρ.getD m.idx default).isSlot = true → MEnvRel h bp env ρ S →
-    MEnvRel h bp (env.set m v) ρ S
+theorem MEnvRel.set_slot {h : Heap} {bp : Nat} {t : Ty} : ∀ {varTypes : List Ty} {env : Env varTypes}
+    {locs : List Loc} {S : List SI} (m : Mem t varTypes) (v : t.carrier),
+    t.slotTy = true → (locs.getD m.idx default).isSlot = true → MEnvRel h bp env locs S →
+    MEnvRel h bp (env.set m v) locs S
   | _, .cons _ _, _ :: _, _ :: _, .here, _, ht, hs, hr =>
     ⟨(fun h' => by simp [Mem.idx] at hs; rw [hs, ht] at h'; simp at h'), hr.2.1, hr.2.2⟩
   | _, .cons _ _, _ :: _, _ :: _, .there m, v, ht, hs, hr =>
@@ -1125,7 +1125,7 @@ theorem MEnvRel.set_slot {h : Heap} {bp : Nat} {t : Ty} : ∀ {Γ : List Ty} {en
 /-! ## Holes and atoms -/
 
 /-- An atom that respects every hole's loan reads no variable with a hole. -/
-theorem _root_.Millipede.Atom.noHole {Γ : List Ty} {t : Ty} {S : List SI} (a : Atom Γ t)
+theorem _root_.Millipede.Atom.noHole {varTypes : List Ty} {t : Ty} {S : List SI} (a : Atom varTypes t)
     (ha : ∀ i H, (S.getD i default).hole = some H → a.Avoids i ⟨true, H.path⟩) :
     ∀ m, a = .var m → (S.getD m.idx default).hole = none := by
   intro m e; subst e
@@ -1136,12 +1136,12 @@ theorem _root_.Millipede.Atom.noHole {Γ : List Ty} {t : Ty} {S : List SI} (a : 
     simp [Loan.blocks, Sel.overlap_nil_right] at this
 
 /-- `HoleAv` passes to a subterm in the same context. -/
-theorem HoleAv.sub {Γ : List Ty} {t u : Ty} {e : Exp [] Γ t} {e' : Exp [] Γ u} {S : List SI}
+theorem HoleAv.sub {varTypes : List Ty} {t u : Ty} {e : Exp [] varTypes t} {e' : Exp [] varTypes u} {S : List SI}
     (h : HoleAv e S) (he : ∀ i l, e.Avoids i l → e'.Avoids i l) : HoleAv e' S :=
   fun i H hH => he _ _ (h i H hH)
 
 /-- `HoleAv` passes to a subterm under a binder without a hole. -/
-theorem HoleAv.push {Γ : List Ty} {t u s : Ty} {e : Exp [] Γ t} {e' : Exp [] (s :: Γ) u} {S : List SI}
+theorem HoleAv.push {varTypes : List Ty} {t u s : Ty} {e : Exp [] varTypes t} {e' : Exp [] (s :: varTypes) u} {S : List SI}
     (si : SI) (hsi : si.hole = none) (h : HoleAv e S)
     (he : ∀ i l, e.Avoids i l → e'.Avoids (i + 1) l) : HoleAv e' (si :: S) := by
   intro i H hH
@@ -1150,7 +1150,7 @@ theorem HoleAv.push {Γ : List Ty} {t u s : Ty} {e : Exp [] Γ t} {e' : Exp [] (
   | succ i => exact he _ _ (h i H (by simpa using hH))
 
 /-- `HoleAv` passes to a subterm under two binders without a hole. -/
-theorem HoleAv.push2 {Γ : List Ty} {t u s₁ s₂ : Ty} {e : Exp [] Γ t} {e' : Exp [] (s₁ :: s₂ :: Γ) u}
+theorem HoleAv.push2 {varTypes : List Ty} {t u s₁ s₂ : Ty} {e : Exp [] varTypes t} {e' : Exp [] (s₁ :: s₂ :: varTypes) u}
     {S : List SI} (si sj : SI) (hsi : si.hole = none) (hsj : sj.hole = none) (h : HoleAv e S)
     (he : ∀ i l, e.Avoids i l → e'.Avoids (i + 2) l) : HoleAv e' (si :: sj :: S) := by
   intro i H hH
@@ -1182,9 +1182,9 @@ theorem WordsRel.congr {f f' : Frame} {t : Ty} {v : t.carrier} {k : Nat} (h : Wo
 
 /-! ### The frame relation -/
 
-theorem FEnvRel.get {f : Frame} {t : Ty} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}
-    (m : Mem t Γ), FEnvRel f env ρ S → ∀ {k : Nat}, (ρ.getD m.idx default).slot? = some k →
-    t.slotTy = true ∧ (ρ.getD m.idx default).nw = t.slotN ∧ WordsRel t (env.get m) f k
+theorem FEnvRel.get {f : Frame} {t : Ty} : ∀ {varTypes : List Ty} {env : Env varTypes} {locs : List Loc} {S : List SI}
+    (m : Mem t varTypes), FEnvRel f env locs S → ∀ {k : Nat}, (locs.getD m.idx default).slot? = some k →
+    t.slotTy = true ∧ (locs.getD m.idx default).nw = t.slotN ∧ WordsRel t (env.get m) f k
   | _, .cons _ _, l :: _, _, .here, hr, k, hk => by
     cases l with
     | slot o k' n =>
@@ -1194,9 +1194,9 @@ theorem FEnvRel.get {f : Frame} {t : Ty} : ∀ {Γ : List Ty} {env : Env Γ} {ρ
   | _, .cons _ _, _ :: _, _, .there m, hr, _, hk => FEnvRel.get m hr.2 (by simpa [Mem.idx] using hk)
   | _, .cons _ _, [], _, _, hr, _, _ => hr.elim
 
-theorem FEnvRel.congr {f f' : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI},
-    FEnvRel f env ρ S → (∀ i x, (ρ.getD i default).holds x = true → f' x = f x) →
-    FEnvRel f' env ρ S
+theorem FEnvRel.congr {f f' : Frame} : ∀ {varTypes : List Ty} {env : Env varTypes} {locs : List Loc} {S : List SI},
+    FEnvRel f env locs S → (∀ i x, (locs.getD i default).holds x = true → f' x = f x) →
+    FEnvRel f' env locs S
   | _, .nil, _, _, hr, _ => hr
   | _, .cons _ _, l :: _, _, hr, hm => by
     refine ⟨?_, FEnvRel.congr hr.2 fun i x hx => hm (i + 1) x (by simpa using hx)⟩
@@ -1210,8 +1210,8 @@ theorem FEnvRel.congr {f f' : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : L
   | _, .cons _ _, [], _, hr, _ => hr.elim
 
 /-- A context without slot-resident variables: any frame represents them. -/
-theorem FEnvRel.of_none {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI},
-    ρ.length = Γ.length → (∀ i, (ρ.getD i default).base? = none) → FEnvRel f env ρ S
+theorem FEnvRel.of_none {f : Frame} : ∀ {varTypes : List Ty} {env : Env varTypes} {locs : List Loc} {S : List SI},
+    locs.length = varTypes.length → (∀ i, (locs.getD i default).base? = none) → FEnvRel f env locs S
   | _, .nil, _, _, hl, _ => List.eq_nil_of_length_eq_zero hl
   | _, .cons _ _, l :: _, _, hl, hn => by
     refine ⟨?_, FEnvRel.of_none (by simpa using hl) fun i => by simpa using hn (i + 1)⟩
@@ -1219,14 +1219,14 @@ theorem FEnvRel.of_none {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : Li
     cases l <;> simp_all [SlotRel]
   | _, .cons _ _, [], _, hl, _ => by simp at hl
 
-theorem SlotsOk.holds {ρ : List Loc} (h : SlotsOk ρ) (i x : Nat)
-    (hx : (ρ.getD i default).holds x = true) : FR ≤ x ∧ x < FR + slotsIn ρ := by
+theorem SlotsOk.holds {locs : List Loc} (h : SlotsOk locs) (i x : Nat)
+    (hx : (locs.getD i default).holds x = true) : FR ≤ x ∧ x < FR + slotsIn locs := by
   obtain ⟨k, hk, h1, h2⟩ := Loc.holds_iff.1 hx
   have := h.range i k hk; omega
 
 /-- Distinct variables hold distinct slots. -/
-theorem SlotsOk.inj : ∀ {ρ : List Loc}, SlotsOk ρ → ∀ {i j x : Nat},
-    (ρ.getD i default).holds x = true → (ρ.getD j default).holds x = true → i = j
+theorem SlotsOk.inj : ∀ {locs : List Loc}, SlotsOk locs → ∀ {i j x : Nat},
+    (locs.getD i default).holds x = true → (locs.getD j default).holds x = true → i = j
   | [], _, i, _, _, hi, _ => by simp at hi
   | _ :: _, _, 0, 0, _, _, _ => rfl
   | _ :: _, h, 0, j + 1, x, hi, hj => by
@@ -1237,15 +1237,15 @@ theorem SlotsOk.inj : ∀ {ρ : List Loc}, SlotsOk ρ → ∀ {i j x : Nat},
     obtain ⟨k, hk, h1, _⟩ := Loc.holds_iff.1 hj
     have e := h.1 k (by simpa using hk)
     have := h.2.holds i x (by simpa using hi); omega
-  | _ :: ρ, h, i + 1, j + 1, x, hi, hj => by
+  | _ :: locs, h, i + 1, j + 1, x, hi, hj => by
     rw [SlotsOk.inj h.2 (i := i) (j := j) (x := x) (by simpa using hi) (by simpa using hj)]
 
-/-- The slots `FR … FR + slotsIn ρ - 1` are all held by variables. -/
-theorem SlotsOk.cover : ∀ {ρ : List Loc}, SlotsOk ρ → ∀ x, FR ≤ x → x < FR + slotsIn ρ →
-    ∃ i, (ρ.getD i default).holds x = true
+/-- The slots `FR … FR + slotsIn locs - 1` are all held by variables. -/
+theorem SlotsOk.cover : ∀ {locs : List Loc}, SlotsOk locs → ∀ x, FR ≤ x → x < FR + slotsIn locs →
+    ∃ i, (locs.getD i default).holds x = true
   | [], _, _, h1, hx => by simp only [slotsIn, Nat.add_zero] at hx; omega
-  | l :: ρ, h, x, h1, h2 => by
-    by_cases hx : x < FR + slotsIn ρ
+  | l :: locs, h, x, h1, h2 => by
+    by_cases hx : x < FR + slotsIn locs
     · obtain ⟨i, hi⟩ := SlotsOk.cover h.2 x h1 hx
       exact ⟨i + 1, by simpa using hi⟩
     · refine ⟨0, ?_⟩
@@ -1259,9 +1259,9 @@ theorem SlotsOk.cover : ∀ {ρ : List Loc}, SlotsOk ρ → ∀ x, FR ≤ x → 
       | _ => simp at h2; omega
 
 /-- A variable's slots from `k` start at or above another's first slot `x`, or lie wholly below it. -/
-theorem SlotsOk.ov {ρ : List Loc} (hok : SlotsOk ρ) {i j x k : Nat}
-    (hi : (ρ.getD i default).slot? = some x) (hni : 1 ≤ (ρ.getD i default).nw)
-    (hj : (ρ.getD j default).slot? = some k) : x ≤ k ∨ k + (ρ.getD j default).nw ≤ x := by
+theorem SlotsOk.ov {locs : List Loc} (hok : SlotsOk locs) {i j x k : Nat}
+    (hi : (locs.getD i default).slot? = some x) (hni : 1 ≤ (locs.getD i default).nw)
+    (hj : (locs.getD j default).slot? = some k) : x ≤ k ∨ k + (locs.getD j default).nw ≤ x := by
   refine Classical.byContradiction fun hc => ?_
   have e := hok.inj (i := i) (j := j) (x := x)
     (Loc.holds_iff.2 ⟨x, Loc.base?_of_slot? hi, Nat.le_refl _, by omega⟩)
@@ -1269,8 +1269,8 @@ theorem SlotsOk.ov {ρ : List Loc} (hok : SlotsOk ρ) {i j x k : Nat}
   subst e; rw [hi] at hj; cases hj; omega
 
 /-- Slot-resident variables' slots are from `FR` on. -/
-theorem FEnvRel.ge {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}, FEnvRel f env ρ S →
-    ∀ i x, (ρ.getD i default).holds x = true → FR ≤ x
+theorem FEnvRel.ge {f : Frame} : ∀ {varTypes : List Ty} {env : Env varTypes} {locs : List Loc} {S : List SI}, FEnvRel f env locs S →
+    ∀ i x, (locs.getD i default).holds x = true → FR ≤ x
   | _, .nil, [], _, _, i, x, hx => by simp at hx
   | _, .nil, _ :: _, _, hr, _, _, _ => by cases hr
   | _, .cons _ _, l :: _, _, hr, 0, x, hx => by
@@ -1282,8 +1282,8 @@ theorem FEnvRel.ge {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Lo
   | _, .cons _ _, [], _, hr, _, _, _ => hr.elim
 
 /-- The frame slot of a variable at `aref` holds its referent's address. -/
-theorem FEnvRel.aref_addr {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}
-    {i o k : Nat}, FEnvRel f env ρ S → ρ.getD i default = .aref o k →
+theorem FEnvRel.aref_addr {f : Frame} : ∀ {varTypes : List Ty} {env : Env varTypes} {locs : List Loc} {S : List SI}
+    {i o k : Nat}, FEnvRel f env locs S → locs.getD i default = .aref o k →
     FR ≤ k ∧ f k = UInt64.ofNat (S.getD i default).A
   | _, .nil, [], _, _, _, _, _, hk => by simp at hk
   | _, .nil, _ :: _, _, _, _, _, hr, _ => by cases hr
@@ -1297,16 +1297,16 @@ theorem FEnvRel.aref_addr {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : 
 
 /-- The frame represents the slot-resident variables after scratch code, which keeps every slot
 from `FR` on. -/
-theorem FEnvRel.keep {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}
-    (hr : FEnvRel f env ρ S) (hk : ∀ x, FR ≤ x → f' x = f x) : FEnvRel f' env ρ S :=
+theorem FEnvRel.keep {f f' : Frame} {varTypes : List Ty} {env : Env varTypes} {locs : List Loc} {S : List SI}
+    (hr : FEnvRel f env locs S) (hk : ∀ x, FR ≤ x → f' x = f x) : FEnvRel f' env locs S :=
   hr.congr fun i x h => hk x (hr.ge i x h)
 
 /-- The frame relation depends only on the slot-resident variables' values. -/
-theorem FEnvRel.env_congr {f : Frame} : ∀ {Γ : List Ty} {env env' : Env Γ} {ρ : List Loc} {S : List SI},
-    FEnvRel f env ρ S → (∀ {s : Ty} (m : Mem s Γ), (ρ.getD m.idx default).isSlot = true →
-      env'.get m = env.get m) → FEnvRel f env' ρ S
+theorem FEnvRel.env_congr {f : Frame} : ∀ {varTypes : List Ty} {env env' : Env varTypes} {locs : List Loc} {S : List SI},
+    FEnvRel f env locs S → (∀ {s : Ty} (m : Mem s varTypes), (locs.getD m.idx default).isSlot = true →
+      env'.get m = env.get m) → FEnvRel f env' locs S
   | _, .nil, .nil, _, _, hr, _ => hr
-  | _, .cons v env, .cons v' env', l :: ρ, _, hr, h => by
+  | _, .cons v env, .cons v' env', l :: locs, _, hr, h => by
     refine ⟨?_, FEnvRel.env_congr hr.2 fun m hm => h (.there m) (by simpa [Mem.idx] using hm)⟩
     have h1 := hr.1
     cases l with
@@ -1317,8 +1317,8 @@ theorem FEnvRel.env_congr {f : Frame} : ∀ {Γ : List Ty} {env env' : Env Γ} {
   | _, .cons _ _, .cons _ _, [], _, hr, _ => hr.elim
 
 /-- The frame relation depends on the static facts only through the addresses `A`. -/
-theorem FEnvRel.si_congr {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S S' : List SI},
-    FEnvRel f env ρ S → (∀ i, (S'.getD i default).A = (S.getD i default).A) → FEnvRel f env ρ S'
+theorem FEnvRel.si_congr {f : Frame} : ∀ {varTypes : List Ty} {env : Env varTypes} {locs : List Loc} {S S' : List SI},
+    FEnvRel f env locs S → (∀ i, (S'.getD i default).A = (S.getD i default).A) → FEnvRel f env locs S'
   | _, .nil, _, _, _, hr, _ => hr
   | _, .cons _ _, l :: _, S, S', hr, hA => ⟨by
       have h1 := hr.1
@@ -1330,19 +1330,19 @@ theorem FEnvRel.si_congr {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : L
   | _, .cons _ _, [], _, _, hr, _ => hr.elim
 
 /-- Writing a place rooted at a variable in memory keeps the frame relation. -/
-theorem FEnvRel.place_set {f : Frame} {Γ : List Ty} {t : Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}
-    (hr : FEnvRel f env ρ S) (p : Place Γ t) (hns : (ρ.getD p.root default).isSlot = false)
-    (v : t.carrier) : FEnvRel f (p.set env v) ρ S :=
+theorem FEnvRel.place_set {f : Frame} {varTypes : List Ty} {t : Ty} {env : Env varTypes} {locs : List Loc} {S : List SI}
+    (hr : FEnvRel f env locs S) (p : Place varTypes t) (hns : (locs.getD p.root default).isSlot = false)
+    (v : t.carrier) : FEnvRel f (p.set env v) locs S :=
   hr.env_congr fun m hm => Place.get_set_ne p env v m fun e => by rw [e, hns] at hm; cases hm
 
 /-- Writing a slot-resident variable's slots with its new value, which changes no other variable's
 slot. -/
-theorem FEnvRel.set_slots {f f' : Frame} {t : Ty} : ∀ {Γ : List Ty} {env : Env Γ}
-    {ρ : List Loc} {S : List SI} (m : Mem t Γ) (v : t.carrier) {k : Nat}, SlotsOk ρ →
-    (ρ.getD m.idx default).slot? = some k → WordsRel t v f' k →
-    (∀ x, FR ≤ x → (ρ.getD m.idx default).holds x = false → f' x = f x) → FEnvRel f env ρ S →
-    FEnvRel f' (env.set m v) ρ S
-  | _, .cons _ env, l :: ρ, _, .here, v, k, hok, hk, hw, hout, hr => by
+theorem FEnvRel.set_slots {f f' : Frame} {t : Ty} : ∀ {varTypes : List Ty} {env : Env varTypes}
+    {locs : List Loc} {S : List SI} (m : Mem t varTypes) (v : t.carrier) {k : Nat}, SlotsOk locs →
+    (locs.getD m.idx default).slot? = some k → WordsRel t v f' k →
+    (∀ x, FR ≤ x → (locs.getD m.idx default).holds x = false → f' x = f x) → FEnvRel f env locs S →
+    FEnvRel f' (env.set m v) locs S
+  | _, .cons _ env, l :: locs, _, .here, v, k, hok, hk, hw, hout, hr => by
     cases l with
     | slot o k' n =>
       simp only [Mem.idx, List.getD_cons_zero, Loc.slot?_slot, Option.some.injEq] at hk; subst hk
@@ -1352,8 +1352,8 @@ theorem FEnvRel.set_slots {f f' : Frame} {t : Ty} : ∀ {Γ : List Ty} {env : En
       have e := hok.1 k' rfl
       simp only [Mem.idx, List.getD_cons_zero, Loc.holds_slot]; simp; omega
     | _ => simp [Mem.idx] at hk
-  | _, .cons x env, l :: ρ, _, .there m, v, k, hok, hk, hw, hout, hr => by
-    have hk' : (ρ.getD m.idx default).slot? = some k := by simpa [Mem.idx] using hk
+  | _, .cons x env, l :: locs, _, .there m, v, k, hok, hk, hw, hout, hr => by
+    have hk' : (locs.getD m.idx default).slot? = some k := by simpa [Mem.idx] using hk
     refine ⟨?_, FEnvRel.set_slots m v hok.2 hk' hw
       (fun y hy1 hy => hout y hy1 (by simpa [Mem.idx] using hy)) hr.2⟩
     have h1 := hr.1
@@ -1363,97 +1363,97 @@ theorem FEnvRel.set_slots {f f' : Frame} {t : Ty} : ∀ {Γ : List Ty} {env : En
       have e := hok.1 k' rfl
       refine ⟨h1, h2, h3, hw'.congr fun y hy1 hy2 => hout y (by omega) ?_⟩
       have := hok.2.range m.idx k (Loc.base?_of_slot? hk')
-      cases hh : (ρ.getD m.idx default).holds y with
+      cases hh : (locs.getD m.idx default).holds y with
       | false => simpa [Mem.idx] using hh
       | true => have := hok.2.holds m.idx y hh; subst h3; omega
     | aref o k' =>
       have e := hok.1 k' rfl
       have := hok.2.range m.idx k (Loc.base?_of_slot? hk')
       refine ⟨h1.1, ?_⟩; rw [hout k' h1.1 ?_]; exact h1.2
-      cases hh : (ρ.getD m.idx default).holds k' with
+      cases hh : (locs.getD m.idx default).holds k' with
       | false => simpa [Mem.idx] using hh
       | true => have := hok.2.holds m.idx k' hh; omega
     | _ => trivial
   | _, .cons _ _, [], _, _, _, _, _, _, _, _, hr => hr.elim
 
 /-- The frame relation holds after a subterm that may write none of the slot-resident variables. -/
-theorem FEnvRel.prot {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI} {W : List Bool}
-    (hr : FEnvRel f env ρ S)
-    (hk : ∀ x, FR ≤ x → SProt ρ (noW W) x → f' x = f x) : FEnvRel f' env ρ S :=
+theorem FEnvRel.prot {f f' : Frame} {varTypes : List Ty} {env : Env varTypes} {locs : List Loc} {S : List SI} {W : List Bool}
+    (hr : FEnvRel f env locs S)
+    (hk : ∀ x, FR ≤ x → SProt locs (noW W) x → f' x = f x) : FEnvRel f' env locs S :=
   hr.congr fun i x h => hk x (hr.ge i x h) ⟨i, h, .inl (noW_getD W i)⟩
 
 /-- The frame relation holds after code that writes only scratch slots and slots from
-`FR + slotsIn ρ` on, which belong to a new binder. -/
-theorem FEnvRel.below {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}
-    (hr : FEnvRel f env ρ S) (hok : SlotsOk ρ)
-    (hk : ∀ x, FR ≤ x → x < FR + slotsIn ρ → f' x = f x) :
-    FEnvRel f' env ρ S :=
+`FR + slotsIn locs` on, which belong to a new binder. -/
+theorem FEnvRel.below {f f' : Frame} {varTypes : List Ty} {env : Env varTypes} {locs : List Loc} {S : List SI}
+    (hr : FEnvRel f env locs S) (hok : SlotsOk locs)
+    (hk : ∀ x, FR ≤ x → x < FR + slotsIn locs → f' x = f x) :
+    FEnvRel f' env locs S :=
   hr.congr fun i x h => hk x (hok.holds i x h).1 (hok.holds i x h).2
 
-theorem SProt.push {ρ : List Loc} {W : List Bool} {x : Nat} (l : Loc) (b : Bool)
-    (h : SProt ρ W x) : SProt (l :: ρ) (b :: W) x :=
+theorem SProt.push {locs : List Loc} {W : List Bool} {x : Nat} (l : Loc) (b : Bool)
+    (h : SProt locs W x) : SProt (l :: locs) (b :: W) x :=
   let ⟨i, h1, h2⟩ := h; ⟨i + 1, by simpa using h1, by simpa using h2⟩
 
 /-- A slot of a writable variable that is not at `aref` is not protected. -/
-theorem SlotsOk.sprot_ne {ρ : List Loc} {W : List Bool} {i y : Nat} (hok : SlotsOk ρ)
-    (hp : SProt ρ W y) (hm : (ρ.getD i default).holds y = true) (hW : W.getD i false = true)
-    (ha : (ρ.getD i default).isAref = false) : False := by
+theorem SlotsOk.sprot_ne {locs : List Loc} {W : List Bool} {i y : Nat} (hok : SlotsOk locs)
+    (hp : SProt locs W y) (hm : (locs.getD i default).holds y = true) (hW : W.getD i false = true)
+    (ha : (locs.getD i default).isAref = false) : False := by
   obtain ⟨j, hj, hwj⟩ := hp
   rw [hok.inj hj hm, hW, ha] at hwj; simp at hwj
 
-/-- A protected slot belongs to a slot-resident variable, so it is below `FR + slotsIn ρ`. -/
-theorem SProt.lt {ρ : List Loc} {W : List Bool} {x : Nat} (hok : SlotsOk ρ) (h : SProt ρ W x) :
-    x < FR + slotsIn ρ :=
+/-- A protected slot belongs to a slot-resident variable, so it is below `FR + slotsIn locs`. -/
+theorem SProt.lt {locs : List Loc} {W : List Bool} {x : Nat} (hok : SlotsOk locs) (h : SProt locs W x) :
+    x < FR + slotsIn locs :=
   let ⟨i, h1, _⟩ := h; (hok.holds i x h1).2
 
-theorem SlotsOk.of_none : ∀ {ρ : List Loc}, (∀ i, (ρ.getD i default).base? = none) → SlotsOk ρ
+theorem SlotsOk.of_none : ∀ {locs : List Loc}, (∀ i, (locs.getD i default).base? = none) → SlotsOk locs
   | [], _ => trivial
   | _ :: _, h => ⟨(fun k hk => by have := h 0; simp at this; rw [this] at hk; cases hk),
       SlotsOk.of_none fun i => by simpa using h (i + 1)⟩
 
 /-- A context without slot-resident variables, such as a callee's parameters. -/
-theorem SlotHyp.of_none {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc} {S : List SI}
-    {env : Env Γ} {f : Frame} (hρ : ρ.length = Γ.length)
-    (h : ∀ i, (ρ.getD i default).base? = none) : SlotHyp e tm ρ S env f :=
+theorem SlotHyp.of_none {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}
+    {env : Env varTypes} {f : Frame} (hρ : locs.length = varTypes.length)
+    (h : ∀ i, (locs.getD i default).base? = none) : SlotHyp e tm locs S env f :=
   ⟨SlotsOk.of_none h, FEnvRel.of_none hρ h, fun i hi => by
     obtain ⟨k, hk⟩ := Loc.isSlot_iff.1 hi; rw [Loc.slot?_of_base?_none (h i)] at hk; cases hk⟩
 
 /-- A variable the term addresses is in memory. -/
-theorem SlotHyp.ns_of_addr {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc} {S : List SI}
-    {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) {i : Nat} (h : e.noAddr i = false) :
-    (ρ.getD i default).isSlot = false := by
-  cases hs : (ρ.getD i default).isSlot
+theorem SlotHyp.ns_of_addr {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}
+    {env : Env varTypes} {f : Frame} (H : SlotHyp e tm locs S env f) {i : Nat} (h : e.noAddr i = false) :
+    (locs.getD i default).isSlot = false := by
+  cases hs : (locs.getD i default).isSlot
   · rfl
   · rw [(H.na i hs).1] at h; cases h
 
 /-- A variable the tail mode hands back in place is in memory. -/
-theorem SlotHyp.ns_of_tm {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc} {S : List SI}
-    {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) {i : Nat} (h : i ∈ tm.vars) :
-    (ρ.getD i default).isSlot = false := by
-  cases hs : (ρ.getD i default).isSlot
+theorem SlotHyp.ns_of_tm {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}
+    {env : Env varTypes} {f : Frame} (H : SlotHyp e tm locs S env f) {i : Nat} (h : i ∈ tm.vars) :
+    (locs.getD i default).isSlot = false := by
+  cases hs : (locs.getD i default).isSlot
   · rfl
   · exact absurd h (H.na i hs).2
 
 /-- The slot-resident variables' facts pass to a term in the same context. -/
-theorem SlotHyp.sub {Γ : List Ty} {t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] Γ t'} {tm tm' : Tl}
-    {ρ : List Loc} {S : List SI} {env env' : Env Γ} {f f' : Frame} (H : SlotHyp e tm ρ S env f)
-    {S₂ : List SI} (hrel : FEnvRel f' env' ρ S₂)
+theorem SlotHyp.sub {varTypes : List Ty} {t t' : Ty} {e : Exp [] varTypes t} {e' : Exp [] varTypes t'} {tm tm' : Tl}
+    {locs : List Loc} {S : List SI} {env env' : Env varTypes} {f f' : Frame} (H : SlotHyp e tm locs S env f)
+    {S₂ : List SI} (hrel : FEnvRel f' env' locs S₂)
     (hna : ∀ i, e.noAddr i = true → i ∉ tm.vars → e'.noAddr i = true ∧ i ∉ tm'.vars) :
-    SlotHyp e' tm' ρ S₂ env' f' :=
+    SlotHyp e' tm' locs S₂ env' f' :=
   ⟨H.ok, hrel, fun i hi => hna i (H.na i hi).1 (H.na i hi).2⟩
 
 /-- The slot-resident variables' facts pass to a term under one more binder at location `l`. The
 binder is slot-resident only in the next slots, and then not addressed by the term, and the tail
 mode `tm'` hands back in place only the binder or variables that `tm` hands back. -/
-theorem SlotHyp.pushT {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] (s :: Γ) t'} {tm : Tl}
-    {ρ : List Loc} {S : List SI} {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) (l : Loc)
-    (hl : ∀ k, l.base? = some k → k = FR + slotsIn ρ) {tm' : Tl} {v : s.carrier} {S₂ : List SI}
-    {env' : Env Γ}
-    {f' : Frame} (hrel : FEnvRel f' (.cons v env') (l :: ρ) S₂)
+theorem SlotHyp.pushT {varTypes : List Ty} {s t t' : Ty} {e : Exp [] varTypes t} {e' : Exp [] (s :: varTypes) t'} {tm : Tl}
+    {locs : List Loc} {S : List SI} {env : Env varTypes} {f : Frame} (H : SlotHyp e tm locs S env f) (l : Loc)
+    (hl : ∀ k, l.base? = some k → k = FR + slotsIn locs) {tm' : Tl} {v : s.carrier} {S₂ : List SI}
+    {env' : Env varTypes}
+    {f' : Frame} (hrel : FEnvRel f' (.cons v env') (l :: locs) S₂)
     (h0 : l.isSlot = true → e'.noAddr 0 = true ∧ 0 ∉ tm'.vars)
     (hna : ∀ i, e.noAddr i = true → e'.noAddr (i + 1) = true)
     (htm : ∀ i, i + 1 ∈ tm'.vars → i ∈ tm.vars) :
-    SlotHyp e' tm' (l :: ρ) S₂ (.cons v env') f' := by
+    SlotHyp e' tm' (l :: locs) S₂ (.cons v env') f' := by
   refine ⟨⟨hl, H.ok⟩, hrel, fun i hi => ?_⟩
   cases i with
   | zero => exact h0 (by simpa using hi)
@@ -1462,23 +1462,23 @@ theorem SlotHyp.pushT {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [
     exact ⟨hna i this.1, fun h => this.2 (htm i h)⟩
 
 /-- `SlotHyp.pushT` in the tail mode `tm.up`. -/
-theorem SlotHyp.push {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] (s :: Γ) t'} {tm : Tl}
-    {ρ : List Loc} {S : List SI} {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) (l : Loc)
-    (hl : ∀ k, l.base? = some k → k = FR + slotsIn ρ) {v : s.carrier} {S₂ : List SI} {env' : Env Γ}
+theorem SlotHyp.push {varTypes : List Ty} {s t t' : Ty} {e : Exp [] varTypes t} {e' : Exp [] (s :: varTypes) t'} {tm : Tl}
+    {locs : List Loc} {S : List SI} {env : Env varTypes} {f : Frame} (H : SlotHyp e tm locs S env f) (l : Loc)
+    (hl : ∀ k, l.base? = some k → k = FR + slotsIn locs) {v : s.carrier} {S₂ : List SI} {env' : Env varTypes}
     {f' : Frame}
-    (hrel : FEnvRel f' (.cons v env') (l :: ρ) S₂) (h0 : l.isSlot = true → e'.noAddr 0 = true)
+    (hrel : FEnvRel f' (.cons v env') (l :: locs) S₂) (h0 : l.isSlot = true → e'.noAddr 0 = true)
     (hna : ∀ i, e.noAddr i = true → e'.noAddr (i + 1) = true) :
-    SlotHyp e' tm.up (l :: ρ) S₂ (.cons v env') f' :=
+    SlotHyp e' tm.up (l :: locs) S₂ (.cons v env') f' :=
   H.pushT l hl hrel (fun h => ⟨h0 h, Tl.zero_not_mem_up tm⟩) hna fun _ h => Tl.succ_mem_up.1 h
 
 /-- A slot protected from a term is protected from a term that may write nothing. -/
-theorem SProt.noW {ρ : List Loc} {W W' : List Bool} {x : Nat} (h : SProt ρ W x) :
-    SProt ρ (noW W') x :=
+theorem SProt.noW {locs : List Loc} {W W' : List Bool} {x : Nat} (h : SProt locs W x) :
+    SProt locs (noW W') x :=
   let ⟨i, h1, _⟩ := h; ⟨i, h1, .inl (noW_getD W' i)⟩
 
 /-- A slot protected from a term is protected from one that may write less. -/
-theorem SProt.wle {ρ : List Loc} {W W' : List Bool} {x : Nat} (h : SProt ρ W x)
-    (hW : ∀ i, W'.getD i false = true → W.getD i false = true) : SProt ρ W' x := by
+theorem SProt.wle {locs : List Loc} {W W' : List Bool} {x : Nat} (h : SProt locs W x)
+    (hW : ∀ i, W'.getD i false = true → W.getD i false = true) : SProt locs W' x := by
   obtain ⟨i, h1, h2 | h2⟩ := h
   · refine ⟨i, h1, .inl ?_⟩
     cases e : W'.getD i false
@@ -1487,8 +1487,8 @@ theorem SProt.wle {ρ : List Loc} {W W' : List Bool} {x : Nat} (h : SProt ρ W x
   · exact ⟨i, h1, .inr h2⟩
 
 /-- The protected slots are below a word destination. -/
-theorem SProt.lt_word {ρ : List Loc} {W : List Bool} {k x : Nat} (hk : (Tl.word k).Ok W ρ)
-    (h : SProt ρ W x) : x < k := by
+theorem SProt.lt_word {locs : List Loc} {W : List Bool} {k x : Nat} (hk : (Tl.word k).Ok W locs)
+    (h : SProt locs W x) : x < k := by
   obtain ⟨i, hi, hw⟩ := h
   obtain ⟨k', hk', h1, h2⟩ := Loc.holds_iff.1 hi
   rcases hk.2.2 i k' hk' with h3 | ⟨_, h3, h4⟩
@@ -1497,10 +1497,10 @@ theorem SProt.lt_word {ρ : List Loc} {W : List Bool} {k x : Nat} (hk : (Tl.word
     · rw [h3] at hw; cases hw
     · rw [h4] at hw; cases hw
 
-/-- A word destination at the next free slot `FR + slotsIn ρ`: every slot-resident variable is below
+/-- A word destination at the next free slot `FR + slotsIn locs`: every slot-resident variable is below
 it. -/
-theorem Tl.Ok.word_top {ρ : List Loc} (W : List Bool) (hok : SlotsOk ρ) :
-    (Tl.word (FR + slotsIn ρ)).Ok W ρ :=
+theorem Tl.Ok.word_top {locs : List Loc} (W : List Bool) (hok : SlotsOk locs) :
+    (Tl.word (FR + slotsIn locs)).Ok W locs :=
   ⟨Nat.le_add_right _ _, Nat.le_refl _, fun i k' hk => Or.inl (hok.range i k' hk).2⟩
 
 end Slots

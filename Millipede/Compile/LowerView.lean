@@ -55,8 +55,8 @@ theorem Sel.overlap_append_dyn_right : ∀ (q p : List Sel), Sel.overlap q (p ++
     simp only [List.cons_append, Sel.overlap] at h ⊢; exact Sel.overlap_append_dyn_right q p h
 
 /-- The array place of a slice the borrow checker lets a term use is usable too. -/
-theorem _root_.Millipede.Place.NH.range {Γ : List Ty} {T : Ty} {N : Nat} {S : List SI}
-    {q : Place Γ (.arr T N)} {lo len : Atom Γ .usize} (h : (Place.range q lo len).NH S) : q.NH S :=
+theorem _root_.Millipede.Place.NH.range {varTypes : List Ty} {T : Ty} {N : Nat} {S : List SI}
+    {q : Place varTypes (.arr T N)} {lo len : Atom varTypes .usize} (h : (Place.range q lo len).NH S) : q.NH S :=
   ⟨h.1.1, fun H hH => Sel.overlap_append_dyn_right _ _ (h.2 H hH)⟩
 
 
@@ -162,12 +162,12 @@ theorem sz_view {A : Nat} {T : Ty} {N len : Nat} (hle : len ≤ N) :
 /-- The hole of a `&mut` slice `q[lo..lo+len]` of a variable is avoided by every place of the
 variable whose path does not overlap the slice's. Here `s` is the variable's run-time knowledge, the
 array's bytes are consecutive from `a`, and the hole is the viewed elements. -/
-theorem holeOK_range {Γ : List Ty} {T : Ty} {N : Nat} (q : Place Γ (.arr T N)) (env : Env Γ)
+theorem holeOK_range {varTypes : List Ty} {T : Ty} {N : Nat} (q : Place varTypes (.arr T N)) (env : Env varTypes)
     (s : SI) (a lo len : Nat) (hc : q.contig = true) (hL : q.Lawful) (hok : q.ok env)
     (hs : s.Ok q.rootTy) (hp : ∀ k, k < (Ty.arr T N).size → a + k = s.at (q.off env + k))
     (hfit : lo + len ≤ N) :
     HoleOK s q.rootTy ⟨a + lo * T.size, len * T.size, q.path ++ [.dyn]⟩ := by
-  intro Γ' t' q' env' hT hc' hL' hok' hov k hk hin
+  intro varTypes' t' q' env' hT hc' hL' hok' hov k hk hin
   have := holeOK_of_place q env s a hc hL hok hs hp q' env' hT hc' hL' hok'
     (Sel.overlap_append_dyn _ _ hov) k hk
   have hb : (lo + len) * T.size ≤ N * T.size := Nat.mul_le_mul_right _ hfit

@@ -26,18 +26,18 @@ attribute [local reducible] RV64.isa RV64.W Asm.wordArch
 
 theorem loc_of_lt {k x : Nat} (hx : x < k) : loc k x = preg x := by simp [loc, hx]
 
-theorem straight_plain {ω : Oracle} {i : Instr} (hp : Plain i) : Sel.Straight (A := arch) linux ω i :=
+theorem straight_plain {oracle : Oracle} {i : Instr} (hp : Plain i) : Sel.Straight (A := arch) linux oracle i :=
   straight_basic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1
 
 /-! ## Save and restore sequences -/
 
 /-- The stores of the preserved registers of `ss` into their words of the frame at stack word `j`
 set each of those words and keep every register and every other word. -/
-theorem run_saveIs {ω : Oracle} {lo N j : Nat} :
+theorem run_saveIs {oracle : Oracle} {lo N j : Nat} :
     ∀ (ss : List Nat) (t : State), (∀ x ∈ ss, x < 256 ∧ j + x < N) →
     t.regs.x Reg.sp = Sel.wa lo j → Sel.Region t.mem lo N →
     t.world.halted = false → t.regs.pc % 4 = 0 →
-    ∃ t', Sel.runIs (A := arch) linux ω (saveIs ss) t = some t' ∧ t'.world = t.world ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle (saveIs ss) t = some t' ∧ t'.world = t.world ∧
       (∀ q, t'.regs.get q = t.regs.get q) ∧ t'.regs.pc % 4 = 0 ∧
       Sel.Region t'.mem lo N ∧ Memory.Frame t.mem t'.mem ∧ Sel.LowSame lo t.mem t'.mem ∧
       (∀ x ∈ ss, Sel.word t'.mem lo (j + x) = t.regs.get (preg x)) ∧
@@ -47,7 +47,7 @@ theorem run_saveIs {ω : Oracle} {lo N j : Nat} :
   | x :: ss, t, hb, hsp, hR, hh, ha => by
     obtain ⟨hx, hxN⟩ := hb x List.mem_cons_self
     obtain ⟨mem', hw, hR', hF', hv, hrest⟩ := Sel.writeWord_wa hR hxN (t.regs.get (preg x))
-    obtain ⟨t₁, r1, hm1, hw1, ha1, hg1⟩ := run_sdw (ω := ω) (r := preg x) (b := Reg.sp) (x := x) hx hh ha
+    obtain ⟨t₁, r1, hm1, hw1, ha1, hg1⟩ := run_sdw (oracle := oracle) (r := preg x) (b := Reg.sp) (x := x) hx hh ha
       (by rw [← x_sp, hsp, wa_off]; exact hw)
     have hsp1 : t₁.regs.x Reg.sp = Sel.wa lo j := (x_sp _).trans ((hg1 _).trans hsp)
     obtain ⟨t', hr, hw', hg', ha', hR'', hF, hl, hv', hq⟩ := run_saveIs ss t₁
@@ -56,8 +56,8 @@ theorem run_saveIs {ω : Oracle} {lo N j : Nat} :
     refine ⟨t', ?_, hw'.trans hw1, fun q => (hg' q).trans (hg1 q), ha', hR'',
       hF'.trans (hm1 ▸ hF), (Sel.writeWord_wa_low hR hxN hw).trans (hm1 ▸ hl), fun y hy => ?_,
       fun q hq' hne => ?_⟩
-    · show Sel.runIs (A := arch) linux ω ([sdw (preg x) Reg.sp x] ++ saveIs ss) t = some t'
-      exact (Sel.runIs_append (A := arch) (abi := linux) ω [_] _ t).trans
+    · show Sel.runIs (A := arch) linux oracle ([sdw (preg x) Reg.sp x] ++ saveIs ss) t = some t'
+      exact (Sel.runIs_append (A := arch) (abi := linux) oracle [_] _ t).trans
         ((congrArg (fun o => Option.bind o _) r1).trans hr)
     · by_cases hm : y ∈ ss
       · rw [hv' y hm, hg1]
@@ -68,11 +68,11 @@ theorem run_saveIs {ω : Oracle} {lo N j : Nat} :
 
 /-- The loads of the preserved registers of `ss` from their words of the frame at stack word `j`
 set each of those registers and keep memory and every other register. -/
-theorem run_restoreIs {ω : Oracle} {k c lo N j : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
+theorem run_restoreIs {oracle : Oracle} {k c lo N j : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
     ∀ (ss : List Nat) (t : State), (∀ x ∈ ss, x < k ∧ x < 256 ∧ j + x < N) →
     t.regs.x Reg.sp = Sel.wa lo j → Sel.Region t.mem lo N →
     t.world.halted = false → t.regs.pc % 4 = 0 →
-    ∃ t', Sel.runIs (A := arch) linux ω (restoreIs ss) t = some t' ∧ t'.mem = t.mem ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle (restoreIs ss) t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ t'.regs.pc % 4 = 0 ∧
       (∀ q, (∀ x ∈ ss, q ≠ preg x) → t'.regs.get q = t.regs.get q) ∧
       ∀ x ∈ ss, t'.regs.get (preg x) = Sel.word t.mem lo (j + x)
@@ -80,7 +80,7 @@ theorem run_restoreIs {ω : Oracle} {k c lo N j : Nat} (hk : k ≤ 12 ∧ c ≤ 
   | x :: ss, t, hb, hsp, hR, hh, ha => by
     obtain ⟨hxk, hx, hxN⟩ := hb x List.mem_cons_self
     have hl : loc k x = preg x := loc_of_lt hxk
-    obtain ⟨t₁, r1, hm1, hw1, ha1, hv1, hg1⟩ := run_ldw (ω := ω) (r := preg x) (b := Reg.sp) (x := x)
+    obtain ⟨t₁, r1, hm1, hw1, ha1, hv1, hg1⟩ := run_ldw (oracle := oracle) (r := preg x) (b := Reg.sp) (x := x)
       (hl ▸ loc_ne0 hk (by omega)) hx hh ha
       (by rw [← x_sp, hsp, wa_off]; exact Sel.readWord_wa hR hxN)
     have hsp1 : t₁.regs.x Reg.sp = Sel.wa lo j :=
@@ -89,8 +89,8 @@ theorem run_restoreIs {ω : Oracle} {k c lo N j : Nat} (hk : k ≤ 12 ∧ c ≤ 
       (fun y hy => hb y (List.mem_cons_of_mem _ hy)) hsp1 (by rw [hm1]; exact hR)
       (by rw [hw1]; exact hh) ha1
     refine ⟨t', ?_, hm.trans hm1, hw.trans hw1, ha', fun q hq => ?_, fun y hy => ?_⟩
-    · show Sel.runIs (A := arch) linux ω ([ldw (preg x) Reg.sp x] ++ restoreIs ss) t = some t'
-      exact (Sel.runIs_append (A := arch) (abi := linux) ω [_] _ t).trans
+    · show Sel.runIs (A := arch) linux oracle ([ldw (preg x) Reg.sp x] ++ restoreIs ss) t = some t'
+      exact (Sel.runIs_append (A := arch) (abi := linux) oracle [_] _ t).trans
         ((congrArg (fun o => Option.bind o _) r1).trans hr)
     · rw [ho q fun z hz => hq z (List.mem_cons_of_mem _ hz), hg1 q (hq x List.mem_cons_self)]
     · by_cases hy' : y ∈ ss
@@ -198,7 +198,7 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
   straight_addrF _ _ _ hr := straight1 ((plain_addi ..).2 hr.2.1)
   run_ldF := (calls_laws₀ mb P hk).run_ldF
   run_ldI := (calls_laws₀ mb P hk).run_ldI
-  run_call {ω lo N j' g cy gf ag p σ ρ ρ' t} hc hag hent _ hpc hfa hokp hsp hgf hok hjN hR hwx hh ha _ := by
+  run_call {oracle lo N j' g cy gf ag p symTab ρ ρ' t} hc hag hent _ hpc hfa hokp hsp hgf hok hjN hR hwx hh ha _ := by
     simp only [conv_fw, conv_raW, conv_next] at hent hsp hjN ⊢
     have hsm := (fnOk_iff.1 hok).1.1
     have hWF := Sel.frameW_le k c gf.frame
@@ -221,19 +221,19 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
     have hsp' : t.regs.x Reg.sp = Sel.wa lo (j' + fw W) := hsp
     have hag4 : ag % 4 = 0 := hfa
     -- the transfer `jal ra, g`
-    obtain ⟨t₁, L₁, hpc1, hra1, hm1, hw1, hg1⟩ := run_xferT (k := k) (c := c) (mb := mb) (ω := ω)
+    obtain ⟨t₁, L₁, hpc1, hra1, hm1, hw1, hg1⟩ := run_xferT (k := k) (c := c) (mb := mb) (oracle := oracle)
       (cy := cy) (N := N) hsp' hc hag hpc' hjN hh ha
     -- the entry
     obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := Sel.encodeAll_append _ _ _ hee
     obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hecode
     have hsp1 : t₁.regs.x Reg.sp = Sel.wa lo (j' + fw W) :=
       (x_sp _).trans ((hg1 _ (by decide)).trans ((x_sp _).symm.trans hsp'))
-    obtain ⟨t₂, L₂, hpc2, hsp2, hra2, hw2, hF2, hl2, hR2, hrest2, hg2⟩ := run_entryT (ω := ω)
+    obtain ⟨t₂, L₂, hpc2, hsp2, hra2, hw2, hF2, hl2, hR2, hrest2, hg2⟩ := run_entryT (oracle := oracle)
       (cy := cy + 1) (N := N) (ρ := ρ') Lf hra1 hsp1 hW'
       ⟨entryIs Lf W, c₁, resolveAt_ops _ _, he₁, by rw [hm1]; exact hc₁⟩ hpc1 hag4 hjN
       (by rw [hm1]; exact hR) (by rw [hw1]; exact hh)
     have hwx2 : t₂.mem.WxorX := hF2.wxorx (by rw [hm1]; exact hwx)
-    obtain ⟨t₃, hr3, hw3, hg3, -, hR3, hF3, hl3, hv3, hq3⟩ := run_saveIs (ω := ω) (j := j') ss t₂
+    obtain ⟨t₃, hr3, hw3, hg3, -, hR3, hF3, hl3, hv3, hq3⟩ := run_saveIs (oracle := oracle) (j := j') ss t₂
       (fun x hx => by have := hb x hx; unfold maxFrame at hW'; omega) hsp2 hR2
       (by rw [hw2, hw1]; exact hh) (by rw [hpc2]; exact aligned_add hag4 (by omega))
     have hc₁l : c₁.length = 4 * (entryIs Lf W).length := encodeAll_length he₁
@@ -247,7 +247,7 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
       (x_sp _).trans ((hg3 _).trans ((x_sp _).symm.trans hsp2))
     have L := (L₁.trans L₂).trans
       (⟨hrun3, hall3.mono fun x hx => ⟨j', Nat.le_refl _, by omega, hx.trans hsp2⟩⟩ :
-        Sel.Leg (A := arch) linux ω (Sel.SpFrom lo N j') t₂ (cy + (1 + (entryIs Lf W).length)) _ t₃)
+        Sel.Leg (A := arch) linux oracle (Sel.SpFrom lo N j') t₂ (cy + (1 + (entryIs Lf W).length)) _ t₃)
     have hgreg : ∀ q, q ≠ Reg.sp → q ≠ Reg.ra → t₃.regs.get q = t.regs.get q := fun q h1 h2 => by
       rw [hg3, hg2 q h1, hg1 q h2]
     have hlen : (ops (entryIs Lf W ++ saveIs ss)).length = (entryIs Lf W).length + (saveIs ss).length := by
@@ -276,7 +276,7 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
     · show t₃.regs.get (loc k y) = t.regs.get (loc k y)
       exact hgreg _ (loc_nesp hk hy) (loc_ne hk hy (show Free Reg.ra by decide))
   tail_ne r _ _ := by cases r <;> simp [abiOps, abiTail, tailIs]
-  run_tail {ω lo N j g cy ra fn code t a} hg hok hsp hokj hjN hra he hc hwx hR hh ha hpcok := by
+  run_tail {oracle lo N j g cy ra fn code t a} hg hok hsp hokj hjN hra he hc hwx hR hh ha hpcok := by
     have hsm := (fnOk_iff.1 hok).1.1
     have hb : ∀ x ∈ Sel.saveList (conv k c mb) P g, x < k ∧ x < Sel.frameW k c fn.frame :=
       fun x hx => save_bound hg hx
@@ -291,7 +291,7 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
     simp only [abiOps_tail, abiOps_record hg, Bool.not_not, abiTail, conv_k] at he hra ⊢
     obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := Sel.encodeAll_append _ _ _ he
     obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hc
-    obtain ⟨t₁, hr1, hm1, hw1, ha1, ho1, hv1⟩ := run_restoreIs (ω := ω) (j := j) hk
+    obtain ⟨t₁, hr1, hm1, hw1, ha1, ho1, hv1⟩ := run_restoreIs (oracle := oracle) (j := j) hk
       (Sel.saveList (conv k c mb) P g) t
       (fun x hx => by have := hb x hx; unfold maxFrame at hW; omega) hsp' hR hh ha'
     obtain ⟨hrun1, -, -, hpc1, hall1⟩ := Sel.run_straight (A := arch) (abi := linux) laws cy hwx he₁
@@ -303,7 +303,7 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
     have hsp1 : t₁.regs.x Reg.sp = Sel.wa lo j := by
       rw [x_sp, ho1 _ (hne _ (by decide)), ← x_sp]; exact hsp'
     have hpc1' : t₁.regs.pc = t.regs.pc + UInt64.ofNat c₁.length := hpc1
-    obtain ⟨t₂, L₂, hpc2, hsp2, hm2, hw2, hg2⟩ := run_tailT (ω := ω)
+    obtain ⟨t₂, L₂, hpc2, hsp2, hm2, hw2, hg2⟩ := run_tailT (oracle := oracle)
       (cy := cy + (restoreIs (Sel.saveList (conv k c mb) P g)).length) (leafRa fn) hW hsp1 hjN
       (by
         cases hL : leafRa fn
@@ -314,7 +314,7 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
           exact hra) hal he₂ (by show t₁.mem.CodeAt t₁.regs.pc c₂; rw [hpc1', hm1]; exact hc₂) (by rw [hm1]; exact hR)
       (by rw [hw1]; exact hh) ha1
     refine ⟨t₂, by simpa using (⟨hrun1, hall1.mono fun x hx => ⟨j, Nat.le_refl _, by omega,
-        hx.trans hsp'⟩⟩ : Sel.Leg (A := arch) linux ω (Sel.SpFrom lo N j) t cy _ t₁).trans L₂,
+        hx.trans hsp'⟩⟩ : Sel.Leg (A := arch) linux oracle (Sel.SpFrom lo N j) t cy _ t₁).trans L₂,
       hpc2, hsp2, by rw [hm2, hm1], by rw [hw2, hw1], fun i hi => ?_, fun y hy => ?_,
       fun _ _ => trivial⟩
     · have hi' : i < 8 := hi

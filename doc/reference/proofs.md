@@ -167,19 +167,19 @@ tries the invariant `fun done _ _ w => w = ⟨history ++ t[N := done.length], fa
 contract is proved so; the same invariant given by hand is:
 
 ```lean
-mp def putEach2 (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
+mp def putEach2 (a : Arr UInt8 4) ensures events = byteWrites oracle history a 4 ∧ exited = false
     : Unit := do
   for i in 0...<4 do
     let _w := sysWriteS 1 (&a[i...<i+%1])
   ()
 
 mp prove putEach2.spec := by
-  intro ω a; mp_auto invariants
-  · fun done _ _ w => w = ⟨history ++ byteWrites ω history a done.length, false⟩
+  intro oracle a; mp_auto invariants
+  · fun done _ _ w => w = ⟨history ++ byteWrites oracle history a done.length, false⟩
 ```
 
 When `step` of a program has a contract about events, `mp program` derives `p.reach` and
-`p.events_reach`; when that contract has a `requires` `R`, `p.stepRel ω r h evs e r'` is
+`p.events_reach`; when that contract has a `requires` `R`, `p.stepRel oracle r h evs e r'` is
 `R r → E` (`Program.reach_of_contracts_req`).
 
 ## Loop invariants for obligations

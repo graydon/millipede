@@ -259,7 +259,7 @@ set_option mp.autoSpec false in
 input and with 1 at a malformed request. Its contract keeps the bounds `PInv` and is one step of
 the protocol, `Serve.StepSpec`. -/
 mp def pStep (r : &mut PSrv) requires PInv r
-    ensures PInv r' ∧ StepSpec (fmtAnswer preqFmt prespFmt ptServe) ω history (view r) events
+    ensures PInv r' ∧ StepSpec (fmtAnswer preqFmt prespFmt ptServe) oracle history (view r) events
       exited (view r') : Unit := do
   if r.eof == 0 then fill (&mut r.inb) (&mut r.inLen) (&mut r.eof)
   else if r.pos == r.inLen then
@@ -296,7 +296,7 @@ mp prove pStep.safe := by
 
 #guard_msgs (drop info) in
 mp prove pStep.spec := by
-  intro ω r; mp_history; rename_i hinv
+  intro oracle r; mp_history; rename_i hinv
   vcgen [pStep]
   all_goals subst_vars
   case vc1 heof =>
@@ -353,7 +353,7 @@ mp prove pStep.spec := by
 -- From a halted world the contract of `fill`, which is about events, says nothing of the
 -- buffer, so the bounds are proved with `fill` unfolded and the contract of the handler.
 mp prove pStep.halt := by
-  intro ω r
+  intro oracle r
   have hpre := handle_pre (r := r)
   vcgen [pStep, fill]
   all_goals
@@ -390,25 +390,25 @@ theorem ptProto_shrinks : ptProto.Shrinks :=
   fmtProto_shrinks (fq := preqFmt) (fr := prespFmt) (serve := ptServe) (init := (0, 0)) (by decide)
 
 /-- The server refines the protocol's machine, and for every oracle its trace after `n` steps is
-the first `n` events of `ptProto.trace ω`: the reads, a write of `Fmt.write prespFmt` of
+the first `n` events of `ptProto.trace oracle`: the reads, a write of `Fmt.write prespFmt` of
 `ptServe`'s answer to each request that `Fmt.parse preqFmt` decodes, and the exit. Its proof is
 the theorem proved once for every server over formats, from the contracts of `pInit` and
 `pStep`. -/
 theorem ptsrv_refines : ptsrv.Refines ptProto.machine ∧
-    ∀ ω n, ptsrv.events ω n = (ptProto.trace ω).take n :=
+    ∀ oracle n, ptsrv.events oracle n = (ptProto.trace oracle).take n :=
   refines_events (Ei := ptsrv.initRel) (Es := ptsrv.stepRel) ptProto ptProto_shrinks
     PInv view ptProto.answer Eq
     (AnswersRefine.eq ptProto) (fun _ h => view_ok h)
-    (fun ω r evs e hi => by
+    (fun oracle r evs e hi => by
       obtain ⟨rfl, rfl, rfl⟩ := hi
       exact ⟨rfl, rfl, pInit.post, view_ok pInit.post, rfl, rfl, rfl, rfl, by decide, rfl⟩)
-    (fun ω r h evs e r' hE hI => hE hI)
+    (fun oracle r h evs e r' hE hI => hE hI)
     ptsrv.reach
 
 /-- For every oracle, the trace of `ptsrv` after `n` steps is the first `n` events of its whole
 trace. -/
-theorem ptsrv_events (ω : Oracle) (n : Nat) : ptsrv.events ω n = (ptProto.trace ω).take n :=
-  ptsrv_refines.2 ω n
+theorem ptsrv_events (oracle : Oracle) (n : Nat) : ptsrv.events oracle n = (ptProto.trace oracle).take n :=
+  ptsrv_refines.2 oracle n
 
 /-- The refinement carried to the bytes of `compile` on x64 Linux. -/
 example (b : ByteArray) (hc : compile ptsrv x64Linux = .ok b) :=

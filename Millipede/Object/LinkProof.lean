@@ -876,18 +876,18 @@ theorem ofNat_add_add (A o k : Nat) :
     UInt64.ofNat (A + o) + UInt64.ofNat k = UInt64.ofNat A + UInt64.ofNat (o + k) := by
   simp [UInt64.ofNat_add, UInt64.add_assoc]
 
-/-- Relocations applied under a symbol assignment that extends `σ` give the same bytes. -/
-theorem applyRelocs_mono {σ σ' : String → Option UInt64}
-    (hσ : ∀ n a, σ n = some a → σ' n = some a) (base : UInt64) (sec : Nat) :
-    ∀ (rs : List Reloc) (bs X : List UInt8), applyRelocs σ base sec rs bs = some X →
-      applyRelocs σ' base sec rs bs = some X
+/-- Relocations applied under a symbol assignment that extends `symTab` give the same bytes. -/
+theorem applyRelocs_mono {symTab symTab' : String → Option UInt64}
+    (hσ : ∀ n a, symTab n = some a → symTab' n = some a) (base : UInt64) (sec : Nat) :
+    ∀ (rs : List Reloc) (bs X : List UInt8), applyRelocs symTab base sec rs bs = some X →
+      applyRelocs symTab' base sec rs bs = some X
   | [], _, _, h => h
   | r :: rs, bs, X, h => by
     simp only [applyRelocs] at h ⊢
     split at h
     · rename_i hsec
       simp only [hsec, ↓reduceIte]
-      cases hr : σ r.sym with
+      cases hr : symTab r.sym with
       | none => rw [hr] at h; cases h
       | some S =>
         rw [hr] at h
@@ -914,8 +914,8 @@ theorem link_objects (hl : asm.Laws) {P : Prog A} {objs : List Obj} (hO : Object
       (img.init abi).mem.WxorX ∧
       ∀ f ∈ P.funs, f.name = cfg.entry →
         defAddr (layout cfg objs) objs f.name = some img.entry := by
-  let σ := defAddr (layout cfg objs) objs
-  have hres : ∀ j n a, resolve (layout cfg objs) objs j n = some a → σ n = some a :=
+  let symTab := defAddr (layout cfg objs) objs
+  have hres : ∀ j n a, resolve (layout cfg objs) objs j n = some a → symTab n = some a :=
     fun _ _ _ h => resolve_defAddr hO.names h
   refine ⟨⟨?_, ?_⟩, link_wxorx abi hL hpb hst, ?_⟩
   · -- functions
@@ -928,7 +928,7 @@ theorem link_objects (hl : asm.Laws) {P : Prog A} {objs : List Obj} (hO : Object
     have hw : (UInt64.ofNat A).toNat + text'.length < 2 ^ 64 := by
       simp [UInt64.toNat_ofNat']; omega
     obtain ⟨o, code, hsym, hcode, hpre⟩ :=
-      (hlaw σ _ X hw (applyRelocs_mono (hres j) _ _ _ _ _ hX)).2 f hfQ
+      (hlaw symTab _ X hw (applyRelocs_mono (hres j) _ _ _ _ _ hX)).2 f hfQ
     obtain ⟨A', hA', hr, -⟩ := link_symbol hL ho hsym
     rw [hA0] at hA'; cases hA'
     refine ⟨UInt64.ofNat (A + o), code, hres _ _ _ hr, by rw [UInt64.ofNat_add]; exact hcode, ?_⟩

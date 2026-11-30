@@ -14,11 +14,11 @@ is evaluated for a report. The table lists the quantities.
 |---|---|
 | `size T` | the bytes a value of type `T` occupies, from its layout |
 | size expression | a capacity or loop bound: a literal, a `Nat` constant, a slice's length `s.len`, or arithmetic of these |
-| `Exp.cost κ hb e` | the steps of term `e`, under a cost model `κ`, with its value delivered in mode `hb` |
-| `Exp.stackBytes φ e` | the stack used by the calls inside `e`, under a frame model `φ` |
+| `Exp.cost costModel hb e` | the steps of term `e`, under a cost model `costModel`, with its value delivered in mode `hb` |
+| `Exp.stackBytes frameModel e` | the stack used by the calls inside `e`, under a frame model `frameModel` |
 | `Program.footprint` | the bytes of the root plus the values bound at once by `init` or `step` |
 
-A cost model `κ` holds one number for each kind of construct, such as a primitive operation, a
+A cost model `costModel` holds one number for each kind of construct, such as a primitive operation, a
 call or a loop iteration. A construct that copies a value also pays a number per 64-bit word of
 it, so copying a wide value costs in proportion to its width. Each scalar counts as one word, so a
 byte array of 64 elements counts 64. The cost of a term is computed from its syntax. A conditional
@@ -31,11 +31,11 @@ arguments, pass addresses and pay a constant per reference. A function with `&mu
 returns their final values together with its result, a mutable borrow's body returns the borrowed
 value, and a loop body returns the variables it writes together with its accumulator. The compiled
 code leaves these values where they are, so the constructor at the end of such a body pays only
-for its first component. This is the mode `split` of `Exp.cost κ hb e`. The reactor step pays no
+for its first component. This is the mode `split` of `Exp.cost costModel hb e`. The reactor step pays no
 words for handing back its root when every tail of the step is the root's variable, which is the
 mode `whole`; otherwise it is charged as a copy, mode `copy`, like `init`.
 
-A frame model `φ` gives the bytes of stack that a call with `w` frame slots occupies. The stack
+A frame model `frameModel` gives the bytes of stack that a call with `w` frame slots occupies. The stack
 bound of a term is the frame of the term itself plus the deepest chain of calls inside it, which
 is finite because there is no recursion. Each frame is charged 16 scratch slots, because the
 compiler uses that many in every frame. A binder of at most four words takes that many frame
@@ -44,8 +44,8 @@ take none, because a larger value lives in the static data region. A callee's pa
 the slots of a binder of its type and at least one, so a parameter passed by reference has a slot
 for the address of its referent.
 
-The reactor semantics counts the steps of the path a step takes, `p.stepSteps ω κ k`, and
-`p.stepCost` bounds them. `Exp.CostWithin e κ hb C` says that every run of `e` from an environment
+The reactor semantics counts the steps of the path a step takes, `p.stepSteps oracle costModel k`, and
+`p.stepCost` bounds them. `Exp.CostWithin e costModel hb C` says that every run of `e` from an environment
 `env` takes at most `C env` steps, and a call is charged its callee's contract at its arguments.
 The static cost is such a contract, and a function may be given a smaller one that depends on its
 arguments. `mp cost f ≤ C := proof` proves the cost contract `f.cost`, in which `C` may mention
@@ -53,16 +53,16 @@ the parameters of `f`, the cost model and `result`, and a caller cites it for th
 `scan` of the HTTP server has one, by the bytes from `lo` to `hi`.
 
 The kernel's work for a system call is outside the machine model, so each target's cost model
-declares it as `κ.sys`, a trusted bound for each extern symbol that is a function of the call's
+declares it as `costModel.sys`, a trusted bound for each extern symbol that is a function of the call's
 event and may have any shape. `read` and `write` cost 4,000 instructions plus 1 per byte the call
 moves, and `exit` costs 4,000, because the process the kernel tears down has a size fixed by the
 image. A symbol without a declared bound is unbounded, and the backends accept only the three
 symbols above. The machine's work is its instructions plus the declared cost of the system calls
-it has made, and `compile_sound` bounds the work of reactor step `k` by `p.stepCost k ω t.κ` plus
+it has made, and `compile_sound` bounds the work of reactor step `k` by `p.stepCost k oracle t.costModel` plus
 the declared cost of the calls that step makes.
 
 A bound on each reactor step does not stop a peer that sends one byte per `read` from buying a
-whole buffer's work per byte. `Program.Amplification p κ A C` bounds the work of a run, the
+whole buffer's work per byte. `Program.Amplification p costModel A C` bounds the work of a run, the
 program's own steps plus the kernel's declared cost of its calls, by `A` per byte its extern calls
 move plus `C` per call, and it requires every extern called to have a declared bound. So a program
 whose system calls make the kernel do more than a constant per call and per byte moved cannot meet
@@ -73,24 +73,24 @@ proved, and tests check it after every step of four runs.
 
 A caller's bound can charge its callees without reading their terms. A cost summary `σ` maps a
 call's site name to a charge, which is a function of the callee's parameter types and so of its
-size arguments, and `Exp.costSum κ σ hb e` is the static cost with each summarised call charged
+size arguments, and `Exp.costSum costModel σ hb e` is the static cost with each summarised call charged
 that number in place of its body's cost. When every summarised call stays within its charge, which
 a callee's cost contract shows, `Exp.exec_steps_le_costSum` bounds every run of `e` that meets
-its obligations by `e.costSum κ σ`. The proof of a caller's bound therefore needs only the
+its obligations by `e.costSum costModel σ`. The proof of a caller's bound therefore needs only the
 statements of its callees' contracts, so an edit of a callee's body that keeps its contract does
 not rebuild the modules that prove its callers' bounds.
 
 Theorems about the source hold for every cost model and every frame model. Each target supplies
-its own `κ` and `φ`, which turn steps into machine instructions and frames into bytes. For the
-stack, a theorem shows that the compiled code stays within the source bound for every `φ`. The
+its own `costModel` and `frameModel`, which turn steps into machine instructions and frames into bytes. For the
+stack, a theorem shows that the compiled code stays within the source bound for every `frameModel`. The
 source bound charges a frame its scratch slots and its small binders, while the compiled code also
 keeps values in registers. The compiler therefore computes a second, smaller bound from the
 selected code and asks the kernel for exactly that much stack, and a theorem shows that the
 machine stays within it and that it is at most the source bound. For instructions, the compiler
-checks each program's selected code against the target's `κ` and refuses a program that exceeds
+checks each program's selected code against the target's `costModel` and refuses a program that exceeds
 it, as described in [compiler.md](compiler.md).
 
-Each weight of `X64.κ` and `A64.κ` is the most machine instructions that the selected code of its
+Each weight of `X64.costModel` and `A64.costModel` is the most machine instructions that the selected code of its
 construct takes, in every register-allocation setting `compile` offers. Allocation off is the
 dearest: every value is then in memory, and one load or store of the data region takes 6 or 7
 instructions. The weights fitted from the test programs carry a margin of 10%. They pay for the

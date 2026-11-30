@@ -9,8 +9,8 @@ public import Millipede.Opt.ShortC
 
 `Config` has one switch per pass, all on by default, and the number of rounds for which the list
 of passes is repeated, so that a later round folds what an earlier one exposed, such as a constant
-that inlining produced. The pass `shortc` shares the switch of `strength`. `Config.optimize κ φ p`
-runs the enabled passes that admit `κ`, each applied under the resource guard. With every switch
+that inlining produced. The pass `shortc` shares the switch of `strength`. `Config.optimize costModel frameModel p`
+runs the enabled passes that admit `costModel`, each applied under the resource guard. With every switch
 off it returns `p` itself, so `Config.none` gives the unoptimised compiler.
 
 `Config.parse` reads the option string of the drivers, from `MP_OPT` or `mpc --opt`. It is `all`,
@@ -53,24 +53,24 @@ def Config.none : Config := { on := [] }
 /-- The enabled passes, in registry order. -/
 def Config.passes (o : Config) : List Pass := (registry o.noInline).filter (o.on.contains ·.switch)
 
-/-- The enabled passes that run under cost model `κ`. -/
-def Config.passesAt (o : Config) (κ : CostModel) : List Pass := o.passes.filter (·.costOk κ)
+/-- The enabled passes that run under cost model `costModel`. -/
+def Config.passesAt (o : Config) (costModel : CostModel) : List Pass := o.passes.filter (·.costOk costModel)
 
-/-- The optimiser, which runs the enabled passes that `κ` admits `o.rounds` times at cost model `κ`
-and frame model `φ`, each under the resource guard. -/
-def Config.optimize (o : Config) (κ : CostModel) (φ : FrameModel) (p : Program) : Program :=
-  if o.passes.isEmpty then p else Opt.rounds κ φ (o.passesAt κ) o.rounds p
+/-- The optimiser, which runs the enabled passes that `costModel` admits `o.rounds` times at cost model `costModel`
+and frame model `frameModel`, each under the resource guard. -/
+def Config.optimize (o : Config) (costModel : CostModel) (frameModel : FrameModel) (p : Program) : Program :=
+  if o.passes.isEmpty then p else Opt.rounds costModel frameModel (o.passesAt costModel) o.rounds p
 
 /-- The optimised program is an optimisation of the source. -/
-theorem Config.optimize_sim (o : Config) (κ : CostModel) (φ : FrameModel) (p : Program) :
-    (o.optimize κ φ p).Sim κ φ p := by
+theorem Config.optimize_sim (o : Config) (costModel : CostModel) (frameModel : FrameModel) (p : Program) :
+    (o.optimize costModel frameModel p).Sim costModel frameModel p := by
   unfold Config.optimize; split
   · exact Sim.refl p
-  · exact rounds_sim κ φ _ _ p
+  · exact rounds_sim costModel frameModel _ _ p
 
 /-- With every pass off, the optimiser is the identity. -/
-theorem Config.optimize_none (κ : CostModel) (φ : FrameModel) (p : Program) :
-    Config.none.optimize κ φ p = p := by
+theorem Config.optimize_none (costModel : CostModel) (frameModel : FrameModel) (p : Program) :
+    Config.none.optimize costModel frameModel p = p := by
   simp [Config.optimize, Config.passes, Config.none]
 
 /-- Reads an option string, which is `all`, `none`, or comma-separated pass names, where `name`

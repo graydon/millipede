@@ -9,9 +9,9 @@ public import Millipede.Target.RV64.Select
 
 `compile` selects RV64 code with `selectFb`, which tries `k` preserved and `c` caller-saved register
 locations, then `k` preserved ones only, and then slot locations only, and it checks the selected
-code against the cost model `κ` with `budgetOk` at the locations actually used.
+code against the cost model `costModel` with `budgetOk` at the locations actually used.
 
-The weights of `κ` are those of `A64.κ` but for `word` and `div`: each weight is the most
+The weights of `costModel` are those of `A64.costModel` but for `word` and `div`: each weight is the most
 instructions that the selected code of its construct takes in any register-allocation setting,
 fitted with scripts/kappa.lean over the test programs, the examples and the key-value server in
 each setting and every Core pass configuration, and rounded up after a margin of 10%. RV64 takes
@@ -30,7 +30,7 @@ test 3 and branch 2. `iter` 59, `loop` 13 (11), `prim` 36 (32: two operands thro
 `div` 39 (35: the same with the guarded `divu`), `mem` 27 (24), `place` 5 (4 per selector), `ref` 39
 (35), `call` 18 (16), `ext` 19 (17), `ite` 10 (9), `ctor` 9 (8), `atom` 5 (4), `let_` 3 (2) and
 `match_` 0, which the scrutinee's words pay; in brackets the count before the margin. -/
-def κ : CostModel where
+def costModel : CostModel where
   atom := 5
   let_ := 3
   ite := 10
@@ -65,11 +65,11 @@ abbrev selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) :
     Except String (Asm.Prog arch) :=
   Sel.selectFb (fun k c P mb => select k c P mb) k c P mb
 
-/-- The budget check at the counts of `kcUsed k c P` and the cost model `κ`. -/
+/-- The budget check at the counts of `kcUsed k c P` and the cost model `costModel`. -/
 def budgetOk (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Bool :=
   let kc := kcUsed k c P mb
   let C := counts kc.1 kc.2 mb (RegAlloc.Live.of P) (farOf kc.1 kc.2 P mb)
-  Sel.budgetOk C κ P (Sel.potential C κ P).get
+  Sel.budgetOk C costModel P (Sel.potential C costModel P).get
 
 theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) :
     (kcUsed k c P mb).1 ≤ k ∧ (kcUsed k c P mb).2 ≤ c :=

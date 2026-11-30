@@ -35,21 +35,21 @@ def oAbi : Compile.Options := { abi := true }
 /-- Compiles `p` for x64 Linux with options `o`, loads and runs it for at most `fuel` steps. It
 returns the final events, the instruction count, whether the machine halted, the deepest stack
 and the instruction count at each event. -/
-def runWith (o : Compile.Options) (ω : Oracle) (p : Program) (fuel : Nat) :
+def runWith (o : Compile.Options) (oracle : Oracle) (p : Program) (fuel : Nat) :
     Option (List Event × Nat × Bool × Nat × List Nat) := do
   let b ← (compileWith o p x64Linux).toOption
   let s₀ ← x64Linux.fmt.load b.data.toList
-  let (s, d, ats) ← runTrack x64Linux ω (x64Linux.isa.sp s₀.regs) fuel (s₀, 0) 0 []
+  let (s, d, ats) ← runTrack x64Linux oracle (x64Linux.isa.sp s₀.regs) fuel (s₀, 0) 0 []
   pure (s.1.world.events, s.2, s.1.world.halted, d, ats)
 
 /-- The check of `Tests.Top.agreesOn` under options `o`, against the source trace `ev` of the
 step at which the source halts. -/
-def agreesWith (o : Compile.Options) (ω : Oracle) (p : Program) (fuel : Nat)
-    (ev : Nat → List Event := p.events ω) : Bool :=
-  match runWith o ω p fuel, haltStep ω p 20 with
+def agreesWith (o : Compile.Options) (oracle : Oracle) (p : Program) (fuel : Nat)
+    (ev : Nat → List Event := p.events oracle) : Bool :=
+  match runWith o oracle p fuel, haltStep oracle p 20 with
   | some (ev', instrs, halted, depth, ats), some k =>
-    halted && ev' == ev k && instrs ≤ costUpTo x64Linux.κ ω p k &&
-      eventsInBudget x64Linux.κ ω p ats && depth ≤ p.stackBytes x64Linux.φ
+    halted && ev' == ev k && instrs ≤ costUpTo x64Linux.costModel oracle p k &&
+      eventsInBudget x64Linux.costModel oracle p ats && depth ≤ p.stackBytes x64Linux.frameModel
   | _, _ => false
 
 /-- Whether the image under the standard convention differs from the one under the caller-saves
@@ -63,7 +63,7 @@ def differs (p : Program) : Bool :=
 example : CompileSound.Statement (compileWith oAbi) x64Linux :=
   compileWith_sound_of_backend oAbi (x64Backend oAbi) (x64Backend_laws oAbi) rfl
 
-#guard agreesWith oAbi ω0 callProg 20000
+#guard agreesWith oAbi oracle0 callProg 20000
 #guard agreesWith oAbi ωc callProg 20000
 #guard differs callProg
 -- The program compiles with every Core pass, without falling back.
@@ -76,7 +76,7 @@ def oAbi0 : Compile.Options := { oAbi with opt := {}, fallback := false }
 
 /-- The linearized program of `p` under options `o`, before the Lin passes. -/
 def linAt (o : Compile.Options) (p : Program) : Lin.Prog :=
-  match Compile.lowerAt (o.opt.optimize x64Linux.κ x64Linux.φ p) with
+  match Compile.lowerAt (o.opt.optimize x64Linux.costModel x64Linux.frameModel p) with
   | .ok l => Compile.pre o (Lin.linearizeTab l.tab l.memBytes)
   | .error _ => default
 
@@ -86,7 +86,7 @@ def noCopy (o : Compile.Options) : RegAlloc.Alloc.Classes :=
 
 -- `clamp3` (function 1) copies its last parameter, in slot 18, and its memory address at entry.
 #guard RegAlloc.Alloc.entryCopies (Compile.x64Cls oAbi0 6) (linAt oAbi0 callProg) 1 == [18, 0]
-#guard agreesWith oAbi0 ω0 callProg 20000
+#guard agreesWith oAbi0 oracle0 callProg 20000
 #guard agreesWith oAbi0 ωc callProg 20000
 /-- Selects the allocation of `callProg` with the classes `cl` under `oAbi0`. -/
 def selWith (cl : RegAlloc.Alloc.Classes) : Bool :=
@@ -162,7 +162,7 @@ def clamp3Regs (cl : RegAlloc.Alloc.Classes) : Option (List X64.Reg) :=
 /-- The values of `rsp` before each `call` of a run of `p` compiled for x64 Linux with options
 `o`, for at most `fuel` steps. A step is a call when it lowers `rsp` by one word and leaves at
 the new `rsp` the address of an instruction that follows the step's own, its return address. -/
-def callSps (o : Compile.Options) (ω : Oracle) (p : Program) (fuel : Nat) : Option (List UInt64) := do
+def callSps (o : Compile.Options) (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List UInt64) := do
   let b ← (compileWith o p x64Linux).toOption
   let s₀ ← x64Linux.fmt.load b.data.toList
   go fuel (s₀, 0) []
@@ -171,7 +171,7 @@ where
     | 0, _, acc => some acc
     | fuel + 1, s, acc =>
       if s.1.world.halted then some acc
-      else match x64Linux.sem.step ω s with
+      else match x64Linux.sem.step oracle s with
         | none => none
         | some s' =>
           let sp := s.1.regs.gpr .rsp

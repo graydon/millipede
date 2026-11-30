@@ -156,16 +156,16 @@ number of its function, and its precondition is its domain. -/
 theorem answered_of (L : Layout D Q.mem ms Q π) {k : Nat}
     (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
     {t : Nat} {T : Part} {imps : List Export} (ht : ms[t]? = some (T, imps))
-    (hI : imps.length = T.base) {ω : Oracle}
+    (hI : imps.length = T.base) {oracle : Oracle}
     (IH : ∀ m' P' imps', m' < t → ms[m']? = some (P', imps') → ∀ j fn, P'.ps.p[j]? = some fn →
       P'.exported j fn = true → ∀ vs h w, w.halted = false →
-      ((P'.exp D Q.mem imps' j fn).imp P'.k).pre ω D vs h w →
-      ((P'.exp D Q.mem imps' j fn).imp P'.k).Answers Millipede.X64.κ D Q ω
+      ((P'.exp D Q.mem imps' j fn).imp P'.k).pre oracle D vs h w →
+      ((P'.exp D Q.mem imps' j fn).imp P'.k).Answers Millipede.X64.costModel D Q oracle
         (π m' (P'.base + j)) vs h w)
     {y : Lin.State} {g' : Nat} {args : List Operand} {im : Imp} (hyw : y.world.halted = false)
     (hJ : impsAt π t T imps (π t g') = some im)
-    (hpre : im.pre ω D (args.map (Operand.eval y.frame)) y.mem y.world) :
-    im.Answers Millipede.X64.κ D Q ω (π t g') (args.map (Operand.eval y.frame)) y.mem y.world := by
+    (hpre : im.pre oracle D (args.map (Operand.eval y.frame)) y.mem y.world) :
+    im.Answers Millipede.X64.costModel D Q oracle (π t g') (args.map (Operand.eval y.frame)) y.mem y.world := by
   obtain ⟨e, he', rfl⟩ := L.impsAt_call ht hI hJ
   obtain ⟨m', P', imps', j', fnE, hmm, hm', hj', hex', rfl, hπ'⟩ := L.imp t T imps ht g' _ he'
   have hkk : T.k = P'.k := (hk t T imps ht).trans (hk m' P' imps' hm').symm
@@ -184,18 +184,18 @@ theorem answers (L : Layout D Q.mem ms Q π) {k : Nat}
     (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
     (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok D Q.mem) :
     ∀ m P imps, ms[m]? = some (P, imps) → m + 1 < ms.length → ∀ j fn, P.ps.p[j]? = some fn →
-      P.exported j fn = true → ∀ ω vs h w, w.halted = false →
-      ((P.exp D Q.mem imps j fn).imp P.k).pre ω D vs h w →
-      ((P.exp D Q.mem imps j fn).imp P.k).Answers Millipede.X64.κ D Q ω (π m (P.base + j)) vs h w := by
+      P.exported j fn = true → ∀ oracle vs h w, w.halted = false →
+      ((P.exp D Q.mem imps j fn).imp P.k).pre oracle D vs h w →
+      ((P.exp D Q.mem imps j fn).imp P.k).Answers Millipede.X64.costModel D Q oracle (π m (P.base + j)) vs h w := by
   intro m
   induction m using Nat.strongRecOn with
   | _ m IH =>
-  intro P imps hm hlast j fn hj hex ω vs h w _ hd
+  intro P imps hm hlast j fn hj hex oracle vs h w _ hd
   have ok := hok m (P, imps) hm hlast
   refine Part.exp_linAnswers ok.compiled ok.len ok.shape hj hd (L.glued hm ok.len)
     (fun _ y _ _ _ _ _ _ hyw _ _ hJ hpre => L.answered_of hk hm ok.len
       (fun m' P' imps' hmm hm' j' fn' hj' hex' vs' h' w' hw' hd' =>
-        IH m' hmm P' imps' hm' (by omega) j' fn' hj' hex' ω vs' h' w' hw' hd') hyw hJ hpre)
+        IH m' hmm P' imps' hm' (by omega) j' fn' hj' hex' oracle vs' h' w' hw' hd') hyw hJ hpre)
 
 /-- Every call of an import that the open run of a function of module `t` makes, with `Q`'s data
 region, is answered at its renumbered callee by the Lin call of the exporter's function in `Q`,
@@ -206,20 +206,20 @@ theorem entry_answers (L : Layout D Q.mem ms Q π) {k : Nat}
     (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok D Q.mem)
     {t : Nat} {T : Part} {imps : List Export}
     (ht : ms[t]? = some (T, imps)) (hI : imps.length = T.base)
-    {g : Nat} {ω : Oracle} {f : Frame} {h : Heap} {w : World}
-    (hC : CallsMeet Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) ω (linEntry g f h w)) :
+    {g : Nat} {oracle : Oracle} {f : Frame} {h : Heap} {w : World}
+    (hC : CallsMeet Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) oracle (linEntry g f h w)) :
     ∀ k' y fn g' args d im,
-      (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run ω (linEntry g f h w) k' =
+      (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run oracle (linEntry g f h w) k' =
         some y → y.world.halted = false → (T.viewM Q.mem).funs[y.fn]? = some fn →
       fn.code[y.pc]? = some (.call g' args d) → impsAt π t T imps (π t g') = some im →
-      im.Answers Millipede.X64.κ D Q ω (π t g') (args.map (Operand.eval y.frame)) y.mem y.world := by
+      im.Answers Millipede.X64.costModel D Q oracle (π t g') (args.map (Operand.eval y.frame)) y.mem y.world := by
   intro k' y fn g' args d im hy hyw hf hc hJ
   obtain ⟨e, he, rfl⟩ := L.impsAt_call ht hI hJ
   have hpre := hC k' y (e.imp T.k) args d hy hyw
     (impAt_eq_some.2 ⟨fn, g', hf, hc, by simp [he]⟩)
   exact L.answered_of hk ht hI
     (fun m' P' imps' hmm hm' j fn hj hex vs h w hw hd => L.answers hk hok m' P' imps' hm'
-      (by have := (List.getElem?_eq_some_iff.1 ht).1; omega) j fn hj hex ω vs h w hw hd) hyw hJ hpre
+      (by have := (List.getElem?_eq_some_iff.1 ht).1; omega) j fn hj hex oracle vs h w hw hd) hyw hJ hpre
 
 end Layout
 

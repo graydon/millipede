@@ -315,10 +315,10 @@ def Loc.isAref : Loc → Bool
   | _ => false
 
 /-- The number of frame slots that the slot-resident variables of a context take, so the next one
-starts at slot `FR + slotsIn ρ`. -/
+starts at slot `FR + slotsIn locs`. -/
 def slotsIn : List Loc → Nat
   | [] => 0
-  | l :: ρ => l.nw + slotsIn ρ
+  | l :: locs => l.nw + slotsIn locs
 
 /-! ## Byte copies -/
 
@@ -411,9 +411,9 @@ def immSlots (k : Nat) : List UInt64 → Stmt
   | v :: vs => .seq (.mov k (.imm v)) (immSlots (k + 1) vs)
 
 /-- Write the value of an atom at offset `d`. -/
-def atomTo {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Stmt
-  | .var m, ρ, d =>
-    match ρ.getD m.idx default with
+def atomTo {varTypes : List Ty} {t : Ty} : Atom varTypes t → List Loc → Nat → Stmt
+  | .var m, locs, d =>
+    match locs.getD m.idx default with
     | .own o => copyM o d t.size
     | .ref o => .seq (.load .w64 RP (.slot BP) (UInt64.ofNat o)) (copyB (.slot RP) 0 (.slot BP) d t.size)
     | .ref2 o => .seq (.load .w64 RP (.slot BP) (UInt64.ofNat o)) (copyB (.slot RP) 0 (.slot BP) d t.size)
@@ -422,9 +422,9 @@ def atomTo {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Stmt
   | .lit v, _, d => writeB (.slot BP) d (Data.encodeBytes v)
 
 /-- Load a one-word scalar atom, of type `U64`, `U8` or `Bool`, into slot `x` as a word. -/
-def atomWord {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Stmt
-  | .var m, ρ, x =>
-    match ρ.getD m.idx default with
+def atomWord {varTypes : List Ty} {t : Ty} : Atom varTypes t → List Loc → Nat → Stmt
+  | .var m, locs, x =>
+    match locs.getD m.idx default with
     | .own o => .load (scalarWidth t.size) x (.slot BP) (UInt64.ofNat o)
     | .ref o => .seq (.load .w64 x (.slot BP) (UInt64.ofNat o)) (.load (scalarWidth t.size) x (.slot x) 0)
     | .ref2 o => .seq (.load .w64 x (.slot BP) (UInt64.ofNat o)) (.load (scalarWidth t.size) x (.slot x) 0)
@@ -435,9 +435,9 @@ def atomWord {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Stmt
 /-- Load the words of an atom of slot-resident type into the `cnt` slots from `x`, from memory,
 from its variable's slots, or from a literal. The caller passes `t.slotN` as `cnt`, which keeps
 the frame bound of the code syntactic. -/
-def atomSlots {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Nat → Stmt
-  | .var m, ρ, x, cnt =>
-    match ρ.getD m.idx default with
+def atomSlots {varTypes : List Ty} {t : Ty} : Atom varTypes t → List Loc → Nat → Nat → Stmt
+  | .var m, locs, x, cnt =>
+    match locs.getD m.idx default with
     | .own o => ldSlots (scalarWidth t.size) x (.slot BP) o cnt
     | .ref o => .seq (.load .w64 RP (.slot BP) (UInt64.ofNat o))
         (ldSlots (scalarWidth t.size) x (.slot RP) 0 cnt)
@@ -448,34 +448,34 @@ def atomSlots {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Nat �
   | .lit v, _, x, cnt => immSlots x (chunks (Data.encodeBytes v) cnt)
 
 /-- The first frame slot of an atom that is a slot-resident variable. -/
-def _root_.Millipede.Atom.slotOf {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) : Option Nat :=
+def _root_.Millipede.Atom.slotOf {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) (locs : List Loc) : Option Nat :=
   match a with
-  | .var m => (ρ.getD m.idx default).slot?
+  | .var m => (locs.getD m.idx default).slot?
   | .lit _ => none
 
 /-- The frame slot that holds the referent's address of an atom that is a variable at `aref`. -/
-def _root_.Millipede.Atom.arefOf {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) : Option Nat :=
+def _root_.Millipede.Atom.arefOf {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) (locs : List Loc) : Option Nat :=
   match a with
-  | .var m => match ρ.getD m.idx default with
+  | .var m => match locs.getD m.idx default with
     | .aref _ k => some k
     | _ => none
   | .lit _ => none
 
 /-- The number of frame slots of an atom's variable, which is `0` for a literal or a variable in
 memory. -/
-def _root_.Millipede.Atom.slotNw {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) : Nat :=
+def _root_.Millipede.Atom.slotNw {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) (locs : List Loc) : Nat :=
   match a with
-  | .var m => (ρ.getD m.idx default).nw
+  | .var m => (locs.getD m.idx default).nw
   | .lit _ => 0
 
 /-- Copy an atom's words to the slots from `x`. When its variable's slots straddle `x` from below,
 the copy goes through the scratch slots from `REXT`, because a forward copy would overwrite its
 later words before reading them. -/
-def atomSlotsS {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) (x cnt : Nat) : Stmt :=
-  match a.slotOf ρ with
-  | some k => if x ≤ k ∨ k + cnt ≤ x then atomSlots a ρ x cnt
-      else .seq (atomSlots a ρ REXT cnt) (movSlots x REXT cnt)
-  | none => atomSlots a ρ x cnt
+def atomSlotsS {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) (locs : List Loc) (x cnt : Nat) : Stmt :=
+  match a.slotOf locs with
+  | some k => if x ≤ k ∨ k + cnt ≤ x then atomSlots a locs x cnt
+      else .seq (atomSlots a locs REXT cnt) (movSlots x REXT cnt)
+  | none => atomSlots a locs x cnt
 
 /-! ## Layout helpers -/
 
@@ -528,15 +528,15 @@ def _root_.Millipede.Split.restOff {t p q : Ty} (sp : Split t p q) : Nat :=
 /-! ## Places -/
 
 /-- `RA := RA + i * size`, the address of element `i` of the array or `Slots` at `RA`. -/
-def elemAddr {Γ : List Ty} (i : Atom Γ .usize) (ρ : List Loc) (size : Nat) : Stmt :=
-  .seq (atomWord i ρ RX)
+def elemAddr {varTypes : List Ty} (i : Atom varTypes .usize) (locs : List Loc) (size : Nat) : Stmt :=
+  .seq (atomWord i locs RX)
     (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat size))) (.bin .add RA (.slot RA) (.slot RX)))
 
 /-- After code `b` that puts a base address in `RA`, put the address of element `i` in `RA` and
 that of element `j` in `RB`, for the pair `p[i], p[j]`. -/
-def pairAddrCode {Γ : List Ty} (b : Stmt) (i j : Atom Γ .usize) (ρ : List Loc) (size : Nat) : Stmt :=
-  .seq b (.seq (.mov RB (.slot RA)) (.seq (elemAddr i ρ size)
-    (.seq (atomWord j ρ RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat size)))
+def pairAddrCode {varTypes : List Ty} (b : Stmt) (i j : Atom varTypes .usize) (locs : List Loc) (size : Nat) : Stmt :=
+  .seq b (.seq (.mov RB (.slot RA)) (.seq (elemAddr i locs size)
+    (.seq (atomWord j locs RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat size)))
       (.bin .add RB (.slot RB) (.slot RX))))))
 
 /-- Store the two addresses in `RA`, `RB` at offsets `n`, `n + 8`. -/
@@ -545,10 +545,10 @@ def pairStore (n : Nat) : Stmt :=
     (.store .w64 (.slot BP) (UInt64.ofNat (n + 8)) (.slot RB))
 
 /-- The slot of a place that is a variable at a two-address location `Loc.ref2`. -/
-def _root_.Millipede.Place.loc2 {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) : Option Nat :=
+def _root_.Millipede.Place.loc2 {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) : Option Nat :=
   match p with
   | .var m =>
-    match ρ.getD m.idx default with
+    match locs.getD m.idx default with
     | .ref2 o => some o
     | _ => none
   | _ => none
@@ -557,56 +557,56 @@ def _root_.Millipede.Place.loc2 {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : L
 element, and for the pair `p[i], p[j]` the address of element `i` goes into `RA` and that of
 element `j` into `RB`. A field of a variable at a `Loc.ref2` location is the address its slot holds
 for that field. -/
-def placeAddr {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Stmt
-  | _, .var m, ρ => varAddr (ρ.getD m.idx default) RA
-  | _, .field p l, ρ =>
-    match p.loc2 ρ with
+def placeAddr {varTypes : List Ty} : {t : Ty} → Place varTypes t → List Loc → Stmt
+  | _, .var m, locs => varAddr (locs.getD m.idx default) RA
+  | _, .field p l, locs =>
+    match p.loc2 locs with
     | some o => .load .w64 RA (.slot BP) (UInt64.ofNat (if l.index = 0 then o else o + 8))
-    | none => .seq (placeAddr p ρ) (.bin .add RA (.slot RA) (.imm (UInt64.ofNat (lensOff l))))
-  | _, .index (t := t) (dflt := _) p i, ρ => .seq (placeAddr p ρ) (elemAddr i ρ t.size)
-  | _, .slot (t := t) (dflt := _) p i, ρ => .seq (placeAddr p ρ) (elemAddr i ρ t.size)
-  | _, .range (t := t) p lo _, ρ => .seq (placeAddr p ρ) (elemAddr lo ρ t.size)
-  | _, .pair2 (t := t) (dflt := _) p i j, ρ => pairAddrCode (placeAddr p ρ) i j ρ t.size
-  | _, .rangeS (t := t) m lo _, ρ => .seq (varAddr (ρ.getD m.idx default) RA) (elemAddr lo ρ t.size)
-  | _, .pair2S (t := t) (dflt := _) m i j, ρ =>
-    pairAddrCode (varAddr (ρ.getD m.idx default) RA) i j ρ t.size
+    | none => .seq (placeAddr p locs) (.bin .add RA (.slot RA) (.imm (UInt64.ofNat (lensOff l))))
+  | _, .index (t := t) (dflt := _) p i, locs => .seq (placeAddr p locs) (elemAddr i locs t.size)
+  | _, .slot (t := t) (dflt := _) p i, locs => .seq (placeAddr p locs) (elemAddr i locs t.size)
+  | _, .range (t := t) p lo _, locs => .seq (placeAddr p locs) (elemAddr lo locs t.size)
+  | _, .pair2 (t := t) (dflt := _) p i j, locs => pairAddrCode (placeAddr p locs) i j locs t.size
+  | _, .rangeS (t := t) m lo _, locs => .seq (varAddr (locs.getD m.idx default) RA) (elemAddr lo locs t.size)
+  | _, .pair2S (t := t) (dflt := _) m i j, locs =>
+    pairAddrCode (varAddr (locs.getD m.idx default) RA) i j locs t.size
 
 /-- The address of a place for one access, as code that puts a base address in `RA` and a
 displacement to add to it. A field adds its offset to the displacement, so an access to a field
 needs no addition of its own. -/
-def placeAddrD {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Stmt × Nat
-  | _, .var m, ρ => (placeAddr (.var m) ρ, 0)
-  | _, .field p l, ρ =>
-    match p.loc2 ρ with
-    | some _ => (placeAddr (.field p l) ρ, 0)
-    | none => ((placeAddrD p ρ).1, (placeAddrD p ρ).2 + lensOff l)
-  | _, .index (t := t) (dflt := _) p i, ρ =>
-    (.seq (placeAddrD p ρ).1 (elemAddr i ρ t.size), (placeAddrD p ρ).2)
-  | _, .slot (t := t) (dflt := _) p i, ρ =>
-    (.seq (placeAddrD p ρ).1 (elemAddr i ρ t.size), (placeAddrD p ρ).2)
-  | _, .range p lo len, ρ => (placeAddr (.range p lo len) ρ, 0)
-  | _, .pair2 (dflt := dflt) p i j, ρ => (placeAddr (.pair2 (dflt := dflt) p i j) ρ, 0)
-  | _, .rangeS m lo len, ρ => (placeAddr (.rangeS m lo len) ρ, 0)
-  | _, .pair2S (dflt := dflt) m i j, ρ => (placeAddr (.pair2S (dflt := dflt) m i j) ρ, 0)
+def placeAddrD {varTypes : List Ty} : {t : Ty} → Place varTypes t → List Loc → Stmt × Nat
+  | _, .var m, locs => (placeAddr (.var m) locs, 0)
+  | _, .field p l, locs =>
+    match p.loc2 locs with
+    | some _ => (placeAddr (.field p l) locs, 0)
+    | none => ((placeAddrD p locs).1, (placeAddrD p locs).2 + lensOff l)
+  | _, .index (t := t) (dflt := _) p i, locs =>
+    (.seq (placeAddrD p locs).1 (elemAddr i locs t.size), (placeAddrD p locs).2)
+  | _, .slot (t := t) (dflt := _) p i, locs =>
+    (.seq (placeAddrD p locs).1 (elemAddr i locs t.size), (placeAddrD p locs).2)
+  | _, .range p lo len, locs => (placeAddr (.range p lo len) locs, 0)
+  | _, .pair2 (dflt := dflt) p i j, locs => (placeAddr (.pair2 (dflt := dflt) p i j) locs, 0)
+  | _, .rangeS m lo len, locs => (placeAddr (.rangeS m lo len) locs, 0)
+  | _, .pair2S (dflt := dflt) m i j, locs => (placeAddr (.pair2S (dflt := dflt) m i j) locs, 0)
 
 /-- The size of the slot that a borrow of a place takes: one address, which for a slice is that
 of its first element, or two for the pair `p[i], p[j]`. A slice's length is not stored, because
 the code reaches a slice only through its elements and the obligations bound their indices. -/
-def _root_.Millipede.Place.slotW {Γ : List Ty} : {t : Ty} → Place Γ t → Nat
+def _root_.Millipede.Place.slotW {varTypes : List Ty} : {t : Ty} → Place varTypes t → Nat
   | _, .pair2 (dflt := _) _ _ _ => 16
   | _, .pair2S (dflt := _) _ _ _ => 16
   | _, _ => 8
 
 /-- Store the reference to a place, whose address is in `RA`, at offset `n`. The pair
 `p[i], p[j]` also stores the address of element `j` from `RB` at `n + 8`. -/
-def refStore {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Nat → Stmt
+def refStore {varTypes : List Ty} : {t : Ty} → Place varTypes t → List Loc → Nat → Stmt
   | _, .pair2 (dflt := _) _ _ _, _, n => pairStore n
   | _, .pair2S (dflt := _) _ _ _, _, n => pairStore n
   | _, _, _, n => .store .w64 (.slot BP) (UInt64.ofNat n) (.slot RA)
 
 /-- The location of a reference binder or parameter for a place whose slot is at `o`: two
 addresses for the pair `p[i], p[j]`, one otherwise. -/
-def _root_.Millipede.Place.refLoc {Γ : List Ty} {t : Ty} (p : Place Γ t) (o : Nat) : Loc :=
+def _root_.Millipede.Place.refLoc {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (o : Nat) : Loc :=
   match p with
   | .pair2 (dflt := _) _ _ _ => .ref2 o
   | .pair2S (dflt := _) _ _ _ => .ref2 o
@@ -614,10 +614,10 @@ def _root_.Millipede.Place.refLoc {Γ : List Ty} {t : Ty} (p : Place Γ t) (o : 
 
 /-- The location of the variable that the place is, when it is a whole variable that is owned in
 memory or a reference. A borrow of such a place is bound at that location. -/
-def _root_.Millipede.Place.alias? {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
+def _root_.Millipede.Place.alias? {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) :
     Option Loc :=
   match p with
-  | .var m => match ρ.getD m.idx default with
+  | .var m => match locs.getD m.idx default with
     | .own o => some (.own o)
     | .ref o => some (.ref o)
     | _ => none
@@ -627,34 +627,34 @@ def _root_.Millipede.Place.alias? {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ :
 whole variable that is owned or a reference shares the variable's location, so the binder's
 accesses are the lender's and nothing is stored when the borrow begins. Any other borrow is a
 reference whose slot is at `o`. -/
-def _root_.Millipede.Place.bindLoc {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (o : Nat) :
+def _root_.Millipede.Place.bindLoc {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) (o : Nat) :
     Loc :=
-  match p.alias? ρ with
+  match p.alias? locs with
   | some l => l
   | none => p.refLoc o
 
 /-- The code that begins a borrow: nothing when the binder shares the lender's location, and
 otherwise the place's address stored in the binder's slot at `n`. -/
-def borrowSet {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (n : Nat) : Stmt :=
-  match p.alias? ρ with
+def borrowSet {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) (n : Nat) : Stmt :=
+  match p.alias? locs with
   | some _ => .skip
-  | none => .seq (placeAddr p ρ) (refStore p ρ n)
+  | none => .seq (placeAddr p locs) (refStore p locs n)
 
 /-- The place is the pair of elements `p[i], p[j]`. -/
-def _root_.Millipede.Place.isPair2 {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.isPair2 {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
   | _, .pair2 (dflt := _) _ _ _ => true
   | _, .pair2S (dflt := _) _ _ _ => true
   | _, _ => false
 
 /-- The place is a slice. -/
-def _root_.Millipede.Place.isRange {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.isRange {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
   | _, .range _ _ _ => true
   | _, .rangeS _ _ _ => true
   | _, _ => false
 
 
 /-- The place is contiguous: it has no slice selector and is not a pair of two elements. -/
-def _root_.Millipede.Place.contig {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.contig {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
   | _, .var _ => true
   | _, .field p _ => p.contig
   | _, .index (dflt := _) p _ => p.contig
@@ -662,90 +662,90 @@ def _root_.Millipede.Place.contig {Γ : List Ty} : {t : Ty} → Place Γ t → B
   | _, _ => false
 
 /-- The place can be borrowed by one address: it is contiguous, or a slice of a contiguous place. -/
-def _root_.Millipede.Place.borrowOk {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.borrowOk {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
   | _, .range p _ _ => p.contig
   | _, .rangeS _ _ _ => true
   | _, p => p.contig
 
 /-- The place can be borrowed by reference: it is contiguous, a slice of a contiguous place, or
 the pair `p[i], p[j]` of a contiguous `p`. -/
-def _root_.Millipede.Place.refOk {Γ : List Ty} {t : Ty} (p : Place Γ t) : Bool :=
+def _root_.Millipede.Place.refOk {varTypes : List Ty} {t : Ty} (p : Place varTypes t) : Bool :=
   match p with
   | .pair2 (dflt := _) q _ _ => q.contig
   | .pair2S (dflt := _) _ _ _ => true
   | p => p.borrowOk
 
 /-- The place can be lowered: it is contiguous, or the pair `p[i], p[j]` of a contiguous `p`. -/
-def _root_.Millipede.Place.memOk {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.memOk {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
   | _, .pair2 (dflt := _) p _ _ => p.contig
   | _, p => p.contig
 
 /-- Copy the value of a place to offset `d`. -/
-def placeRead {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Nat → Stmt
-  | _, .pair2 (t := t) (dflt := _) p i j, ρ, d =>
-    .seq (placeAddr p ρ) (.seq (.mov RB (.slot RA))
-      (.seq (atomWord i ρ RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat t.size)))
+def placeRead {varTypes : List Ty} : {t : Ty} → Place varTypes t → List Loc → Nat → Stmt
+  | _, .pair2 (t := t) (dflt := _) p i j, locs, d =>
+    .seq (placeAddr p locs) (.seq (.mov RB (.slot RA))
+      (.seq (atomWord i locs RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat t.size)))
       (.seq (.bin .add RA (.slot RA) (.slot RX))
       (.seq (copyB (.slot RA) 0 (.slot BP) d t.size)
-      (.seq (atomWord j ρ RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat t.size)))
+      (.seq (atomWord j locs RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat t.size)))
       (.seq (.bin .add RB (.slot RB) (.slot RX))
         (copyB (.slot RB) 0 (.slot BP) (d + fieldOff (Data.shape (t.carrier × t.carrier)) 1) t.size)))))))))
-  | t, p, ρ, d => .seq (placeAddrD p ρ).1 (copyB (.slot RA) (placeAddrD p ρ).2 (.slot BP) d t.size)
+  | t, p, locs, d => .seq (placeAddrD p locs).1 (copyB (.slot RA) (placeAddrD p locs).2 (.slot BP) d t.size)
 
 /-- Copy the value at offset `src` into a place. For `p[i], p[j]` both element addresses are
 computed before either element is written, because an index variable may live inside the array's
 root variable, and Core evaluates both indices before the update. -/
-def placeWrite {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Nat → Stmt
-  | _, .pair2 (t := t) (dflt := _) p i j, ρ, src =>
-    .seq (placeAddr p ρ) (.seq (.mov RB (.slot RA))
-      (.seq (atomWord i ρ RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat t.size)))
+def placeWrite {varTypes : List Ty} : {t : Ty} → Place varTypes t → List Loc → Nat → Stmt
+  | _, .pair2 (t := t) (dflt := _) p i j, locs, src =>
+    .seq (placeAddr p locs) (.seq (.mov RB (.slot RA))
+      (.seq (atomWord i locs RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat t.size)))
       (.seq (.bin .add RA (.slot RA) (.slot RX))
-      (.seq (atomWord j ρ RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat t.size)))
+      (.seq (atomWord j locs RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat t.size)))
       (.seq (.bin .add RB (.slot RB) (.slot RX))
       (.seq (copyB (.slot BP) src (.slot RA) 0 t.size)
         (copyB (.slot BP) (src + fieldOff (Data.shape (t.carrier × t.carrier)) 1) (.slot RB) 0 t.size)))))))))
-  | t, p, ρ, src => .seq (placeAddrD p ρ).1 (copyB (.slot BP) src (.slot RA) (placeAddrD p ρ).2 t.size)
+  | t, p, locs, src => .seq (placeAddrD p locs).1 (copyB (.slot BP) src (.slot RA) (placeAddrD p locs).2 t.size)
 
 /-- Write an atom over a place in memory. An atom in frame slots or a literal is stored straight at
 the place's address. Any other atom, and any atom written to a pair of elements, is first copied
 to offset `n` and from there over the place, because its bytes may overlap the place's. -/
-def assignW {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) (ρ : List Loc) (n : Nat) : Stmt :=
+def assignW {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (a : Atom varTypes t) (locs : List Loc) (n : Nat) : Stmt :=
   match p.isPair2, a with
   | false, .var m =>
-    match ρ.getD m.idx default with
+    match locs.getD m.idx default with
     | .slot _ k nw =>
-      .seq (placeAddrD p ρ).1 (stSlots (scalarWidth t.size) (.slot RA) (placeAddrD p ρ).2 k nw)
-    | _ => .seq (atomTo a ρ n) (placeWrite p ρ n)
-  | false, .lit v => .seq (placeAddrD p ρ).1 (writeB (.slot RA) (placeAddrD p ρ).2 (Data.encodeBytes v))
-  | true, _ => .seq (atomTo a ρ n) (placeWrite p ρ n)
+      .seq (placeAddrD p locs).1 (stSlots (scalarWidth t.size) (.slot RA) (placeAddrD p locs).2 k nw)
+    | _ => .seq (atomTo a locs n) (placeWrite p locs n)
+  | false, .lit v => .seq (placeAddrD p locs).1 (writeB (.slot RA) (placeAddrD p locs).2 (Data.encodeBytes v))
+  | true, _ => .seq (atomTo a locs n) (placeWrite p locs n)
 
 /-- Compute `Place.check` into `RY` as `1` or `0`. The result is `none` when a selector cannot be
 checked at run time, such as a `Slots` cell, which has no tag, or when an array's length does not
 fit a word. -/
-def placeCheck {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Option Stmt
+def placeCheck {varTypes : List Ty} : {t : Ty} → Place varTypes t → List Loc → Option Stmt
   | _, .var _, _ => some (.mov RY (.imm 1))
-  | _, .field p _, ρ => placeCheck p ρ
-  | _, .index (n := n) (dflt := _) p i, ρ =>
-    if n < UInt64.size then (placeCheck p ρ).map fun c =>
-    .seq c (.seq (atomWord i ρ RX) (.seq (.bin .ult RX (.slot RX) (.imm (UInt64.ofNat n)))
+  | _, .field p _, locs => placeCheck p locs
+  | _, .index (n := n) (dflt := _) p i, locs =>
+    if n < UInt64.size then (placeCheck p locs).map fun c =>
+    .seq c (.seq (atomWord i locs RX) (.seq (.bin .ult RX (.slot RX) (.imm (UInt64.ofNat n)))
       (.bin .band RY (.slot RY) (.slot RX))))
     else none
-  | _, .pair2 (n := n) (dflt := _) p i j, ρ =>
-    if n < UInt64.size then (placeCheck p ρ).map fun c =>
-    .seq c (.seq (atomWord i ρ RX) (.seq (.bin .ult RX (.slot RX) (.imm (UInt64.ofNat n)))
+  | _, .pair2 (n := n) (dflt := _) p i j, locs =>
+    if n < UInt64.size then (placeCheck p locs).map fun c =>
+    .seq c (.seq (atomWord i locs RX) (.seq (.bin .ult RX (.slot RX) (.imm (UInt64.ofNat n)))
       (.seq (.bin .band RY (.slot RY) (.slot RX))
-      (.seq (atomWord j ρ RX) (.seq (.bin .ult RX (.slot RX) (.imm (UInt64.ofNat n)))
+      (.seq (atomWord j locs RX) (.seq (.bin .ult RX (.slot RX) (.imm (UInt64.ofNat n)))
       (.seq (.bin .band RY (.slot RY) (.slot RX))
-      (.seq (atomWord i ρ RX) (.seq (atomWord j ρ RT) (.seq (.bin .ne RX (.slot RX) (.slot RT))
+      (.seq (atomWord i locs RX) (.seq (atomWord j locs RT) (.seq (.bin .ne RX (.slot RX) (.slot RT))
         (.bin .band RY (.slot RY) (.slot RX)))))))))))
     else none
-  | _, .range (n := n) p lo len, ρ =>
+  | _, .range (n := n) p lo len, locs =>
     -- `lo + len ≤ n` without overflow: `lo ≤ n` and `len ≤ n - lo`
-    if n < UInt64.size then (placeCheck p ρ).map fun c =>
-    .seq c (.seq (atomWord lo ρ RX) (.seq (.bin .ule RT (.slot RX) (.imm (UInt64.ofNat n)))
+    if n < UInt64.size then (placeCheck p locs).map fun c =>
+    .seq c (.seq (atomWord lo locs RX) (.seq (.bin .ule RT (.slot RX) (.imm (UInt64.ofNat n)))
       (.seq (.bin .band RY (.slot RY) (.slot RT))
       (.seq (.bin .sub RX (.imm (UInt64.ofNat n)) (.slot RX))
-      (.seq (atomWord len ρ RT) (.seq (.bin .ule RX (.slot RT) (.slot RX))
+      (.seq (atomWord len locs RT) (.seq (.bin .ule RX (.slot RT) (.slot RX))
         (.bin .band RY (.slot RY) (.slot RX))))))))
     else none
   | _, _, _ => none
@@ -754,11 +754,11 @@ def placeCheck {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Option 
 
 /-- The C field of the Flat call of extern `sig`: `none` for a system call, and for a C function
 its declared stack in bytes, or `0` when the declaration gives none. -/
-def _root_.Millipede.ExtSig.flatC (sig : ExtSig) : Option Nat := sig.c.map fun x => x.stack.getD 0
+def _root_.Millipede.ExtSig.flatC (sig : ExtSig) : Option Nat := sig.cExt.map fun x => x.stack.getD 0
 
 /-- The Flat call counts the stack that Core counts at the call. -/
 @[simp] theorem _root_.Millipede.ExtSig.flatC_getD (sig : ExtSig) : sig.flatC.getD 0 = sig.cStack := by
-  unfold ExtSig.flatC ExtSig.cStack; cases sig.c <;> rfl
+  unfold ExtSig.flatC ExtSig.cStack; cases sig.cExt <;> rfl
 
 /-- What `extArgs` produces for the arguments of one extern call. This is data, the lowering's
 output. -/
@@ -771,32 +771,32 @@ structure ExtArgsOut where
 /-- Load the arguments of an extern call into `REXT, REXT + 1, …` and build its call record. A
 word takes one slot, and a slice `a[lo..lo+len]` takes two, the address of element `lo` and the
 length. -/
-def extArgs {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → List Loc → Nat → ExtArgsOut
+def extArgs {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → List Loc → Nat → ExtArgsOut
   | _, .nil, _, _ => ⟨.skip, []⟩
-  | _, .word a as, ρ, x =>
-    let rest := extArgs as ρ (x + 1)
-    ⟨.seq (atomWord a ρ x) rest.code, .word (.slot x) :: rest.record⟩
-  | _, .bufIn (.const bs) as, ρ, x =>
-    let rest := extArgs as ρ x
+  | _, .word a as, locs, x =>
+    let rest := extArgs as locs (x + 1)
+    ⟨.seq (atomWord a locs x) rest.code, .word (.slot x) :: rest.record⟩
+  | _, .bufIn (.const bs) as, locs, x =>
+    let rest := extArgs as locs x
     ⟨rest.code, .bytes bs :: rest.record⟩
-  | _, .bufIn (.slice a lo len) as, ρ, x =>
-    let rest := extArgs as ρ (x + 2)
-    ⟨.seq (sliceArg a lo len ρ x) rest.code, .mem (.slot x) (.slot (x + 1)) :: rest.record⟩
-  | _, .bufOut (cap := c) as, ρ, x =>
-    let rest := extArgs as ρ x
+  | _, .bufIn (.slice a lo len) as, locs, x =>
+    let rest := extArgs as locs (x + 2)
+    ⟨.seq (sliceArg a lo len locs x) rest.code, .mem (.slot x) (.slot (x + 1)) :: rest.record⟩
+  | _, .bufOut (cap := c) as, locs, x =>
+    let rest := extArgs as locs x
     ⟨rest.code, .out c :: rest.record⟩
-  | _, .sliceOut a lo cap as, ρ, x =>
-    let rest := extArgs as ρ (x + 2)
-    ⟨.seq (sliceArg a lo cap ρ x) rest.code, .outMem (.slot x) (.slot (x + 1)) :: rest.record⟩
+  | _, .sliceOut a lo cap as, locs, x =>
+    let rest := extArgs as locs (x + 2)
+    ⟨.seq (sliceArg a lo cap locs x) rest.code, .outMem (.slot x) (.slot (x + 1)) :: rest.record⟩
 where
   /-- The address of element `lo` of the byte array `a` into slot `x`, and the length into
   `x + 1`. -/
-  sliceArg {n : Nat} (a : Place Γ (.arr .u8 n)) (lo len : Atom Γ .usize) (ρ : List Loc) (x : Nat) :
+  sliceArg {n : Nat} (a : Place varTypes (.arr .u8 n)) (lo len : Atom varTypes .usize) (locs : List Loc) (x : Nat) :
       Stmt :=
-    .seq (placeAddr (.range a lo len) ρ) (.seq (.mov x (.slot RA)) (atomWord len ρ (x + 1)))
+    .seq (placeAddr (.range a lo len) locs) (.seq (.mov x (.slot RA)) (atomWord len locs (x + 1)))
 
 /-- The number of argument slots of an extern call, where a slice takes two. -/
-def _root_.Millipede.EArgs.wordCount {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Nat
+def _root_.Millipede.EArgs.wordCount {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Nat
   | _, .nil => 0
   | _, .word _ as => as.wordCount + 1
   | _, .bufIn (.const _) as => as.wordCount
@@ -805,7 +805,7 @@ def _root_.Millipede.EArgs.wordCount {Γ : List Ty} : {ps : List ExtParam} → E
   | _, .sliceOut _ _ _ as => as.wordCount + 2
 
 /-- The array places of the slices can be lowered, so each is contiguous. -/
-def _root_.Millipede.EArgs.memOk {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Bool
+def _root_.Millipede.EArgs.memOk {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => true
   | _, .word _ as => as.memOk
   | _, .bufIn (.const _) as => as.memOk
@@ -814,7 +814,7 @@ def _root_.Millipede.EArgs.memOk {Γ : List Ty} : {ps : List ExtParam} → EArgs
   | _, .sliceOut a _ _ as => a.contig && as.memOk
 
 /-- The call has no `bufOut` output buffer. -/
-def _root_.Millipede.EArgs.noBufOut {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Bool
+def _root_.Millipede.EArgs.noBufOut {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => true
   | _, .word _ as => as.noBufOut
   | _, .bufIn _ as => as.noBufOut
@@ -822,7 +822,7 @@ def _root_.Millipede.EArgs.noBufOut {Γ : List Ty} : {ps : List ExtParam} → EA
   | _, .sliceOut _ _ _ as => as.noBufOut
 
 /-- The only output buffer is one mutable slice, into which the machine writes the reply's bytes. -/
-def _root_.Millipede.EArgs.oneOut {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Bool
+def _root_.Millipede.EArgs.oneOut {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => false
   | _, .word _ as => as.oneOut
   | _, .bufIn _ as => as.oneOut
@@ -832,11 +832,11 @@ def _root_.Millipede.EArgs.oneOut {Γ : List Ty} : {ps : List ExtParam} → EArg
 /-! ## Constructors and calls -/
 
 /-- Copy each argument atom to its offsets, counted from `d`. -/
-def argsTo {Γ : List Ty} : {ps : List Ty} → Args Γ ps → List (List Nat) → List Loc → Nat → Stmt
+def argsTo {varTypes : List Ty} : {ps : List Ty} → Args varTypes ps → List (List Nat) → List Loc → Nat → Stmt
   | _, .nil, _, _, _ => .skip
-  | _, .cons _ as, [], ρ, d => argsTo as [] ρ d
-  | _, .cons a as, os :: oss, ρ, d =>
-    .seq (os.foldr (fun o c => .seq (atomTo a ρ (d + o)) c) .skip) (argsTo as oss ρ d)
+  | _, .cons _ as, [], locs, d => argsTo as [] locs d
+  | _, .cons a as, os :: oss, locs, d =>
+    .seq (os.foldr (fun o c => .seq (atomTo a locs (d + o)) c) .skip) (argsTo as oss locs d)
 
 /-- The smallest constructed value, in bytes, that a fill loop writes. -/
 abbrev fillMin : Nat := 64
@@ -847,7 +847,7 @@ divides 8, the elements are `s` bytes apart and fill the whole value, which is a
 bytes and below `2^64`. The loop stores the word of `8 / s` elements `k = n s / 8` times, each iteration paying
 `w = 8 / s` elements' words, the bytes after the last full word are stored one word or byte at a
 time, and the constructor's tick pays the rest of its charge `W`. -/
-def fillCode? {Γ ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps) (d W : Nat) :
+def fillCode? {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps) (d W : Nat) :
     Option Stmt :=
   match args with
   | .nil => none
@@ -872,15 +872,15 @@ def fillCode? {Γ ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps) (d 
 /-- The first argument that is a variable in the activation's memory, placed once, of at least
 `fillMin` bytes, a multiple of 8 and below `2^64`: its index, its variable's offset, its offset in
 the constructed value and its size. -/
-def bigVar? {Γ : List Ty} : {ps : List Ty} → Args Γ ps → List (List Nat) → List Loc →
+def bigVar? {varTypes : List Ty} : {ps : List Ty} → Args varTypes ps → List (List Nat) → List Loc →
     Option (Nat × Nat × Nat × Nat)
   | _, .nil, _, _ => none
   | _, .cons _ _, [], _ => none
-  | _, .cons (t := e) a as, os :: oss, ρ =>
+  | _, .cons (t := e) a as, os :: oss, locs =>
     let here : Option (Nat × Nat × Nat × Nat) :=
       match a, os with
       | .var m, [o1] =>
-        match ρ.getD m.idx default with
+        match locs.getD m.idx default with
         | .own o =>
           if e.size % 8 = 0 ∧ fillMin ≤ e.size ∧ e.size < UInt64.size then some (0, o, o1, e.size)
           else none
@@ -888,39 +888,39 @@ def bigVar? {Γ : List Ty} : {ps : List Ty} → Args Γ ps → List (List Nat) �
       | _, _ => none
     match here with
     | some r => some r
-    | none => (bigVar? as oss ρ).map fun (j, o, o1, sz) => (j + 1, o, o1, sz)
+    | none => (bigVar? as oss locs).map fun (j, o, o1, sz) => (j + 1, o, o1, sz)
 
 /-- The code of a constructor with a large argument found by `bigVar?`: a loop copies its `k`
 words, each iteration paying one word, and `argsTo` copies the other arguments. The constructor's
 tick pays the rest of its charge `W`. It is `none` for any other constructor. -/
-def copyCode? {Γ ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps) (ρ : List Loc)
+def copyCode? {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps) (locs : List Loc)
     (d W : Nat) : Option Stmt :=
   match c.plan with
   | (oss, none) =>
-    match bigVar? args oss ρ with
+    match bigVar? args oss locs with
     | some (j, o, o1, sz) =>
       if sz / 8 * 1 ≤ W then
         some (.seq (.tick (.ctor (W - sz / 8 * 1)))
-          (.seq (copyLoop o (d + o1) (sz / 8) 1) (argsTo args (oss.set j []) ρ d)))
+          (.seq (copyLoop o (d + o1) (sz / 8) 1) (argsTo args (oss.set j []) locs d)))
       else none
     | none => none
   | _ => none
 
 /-- The loop code of a large constructor, a fill or a copy, or `none`. -/
-def mkCode? {Γ ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps) (ρ : List Loc)
+def mkCode? {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps) (locs : List Loc)
     (d W : Nat) : Option Stmt :=
   match fillCode? c args d W with
   | some s => some s
-  | none => copyCode? c args ρ d W
+  | none => copyCode? c args locs d W
 
 /-- Pass the arguments of a call, parameter number `j` first. A word parameter's word goes into
 the scratch slot `REXT + j`, and any other argument is copied to its offset from `d` in the
 callee's region. -/
-def argsPass {Γ : List Ty} (wp : Nat → Bool) : {ps : List Ty} → Args Γ ps → List Loc → Nat → Nat →
+def argsPass {varTypes : List Ty} (wp : Nat → Bool) : {ps : List Ty} → Args varTypes ps → List Loc → Nat → Nat →
     Stmt
   | _, .nil, _, _, _ => .skip
-  | _, .cons (t := t) a as, ρ, d, j =>
-    .seq (if wp j then atomWord a ρ (REXT + j) else atomTo a ρ d) (argsPass wp as ρ (d + t.size) (j + 1))
+  | _, .cons (t := t) a as, locs, d, j =>
+    .seq (if wp j then atomWord a locs (REXT + j) else atomTo a locs d) (argsPass wp as locs (d + t.size) (j + 1))
 
 /-- The locations of a callee's parameters, number `j` first, from offset `o`. A word parameter
 lives in a slot of the callee's frame, numbered as `SlotsOk` requires so that the last one gets
@@ -954,8 +954,8 @@ def _root_.Millipede.Ty.pairTy (t : Ty) : Bool :=
 whose fields have one shape is two addresses, those of its fields, when `vs` says the body uses it
 only through its fields. Every other reference parameter is one address. The flags depend on the
 callee alone, so a callee is lowered once whatever places its callers pass. -/
-def _root_.Millipede.RArgs.conv {Γ : List Ty} (vs : Nat → Bool) :
-    {ps os : List Ty} → RArgs Γ ps os → Nat → List Bool
+def _root_.Millipede.RArgs.conv {varTypes : List Ty} (vs : Nat → Bool) :
+    {ps os : List Ty} → RArgs varTypes ps os → Nat → List Bool
   | _, _, .nil, _ => []
   | _, _, .own _ as, j => false :: as.conv vs (j + 1)
   | _, _, .shr (t := t) _ as, j => (t.pairTy && vs j) :: as.conv vs (j + 1)
@@ -971,15 +971,15 @@ def refW (c : Bool) : Nat := if c then 16 else 8
 /-- The callee's locations of a reference call's parameters in the convention `cs`, from offset
 `o`. An owned argument is copied into the callee's region, and a reference argument is one or two
 addresses. -/
-def _root_.Millipede.RArgs.locs {Γ : List Ty} :
-    {ps os : List Ty} → RArgs Γ ps os → List Bool → Nat → List Loc
+def _root_.Millipede.RArgs.locs {varTypes : List Ty} :
+    {ps os : List Ty} → RArgs varTypes ps os → List Bool → Nat → List Loc
   | _, _, .nil, _, _ => []
   | _, _, .own (t := t) _ as, cs, o => .own o :: as.locs cs.tail (o + t.size)
   | _, _, .shr _ as, cs, o => refLocC (cs.headD false) o :: as.locs cs.tail (o + refW (cs.headD false))
   | _, _, .mut _ as, cs, o => refLocC (cs.headD false) o :: as.locs cs.tail (o + refW (cs.headD false))
 
 /-- The size of the parameters of a reference call in the convention `cs`. -/
-def _root_.Millipede.RArgs.frame {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → List Bool → Nat
+def _root_.Millipede.RArgs.frame {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → List Bool → Nat
   | _, _, .nil, _ => 0
   | _, _, .own (t := t) _ as, cs => t.size + as.frame cs.tail
   | _, _, .shr _ as, cs => refW (cs.headD false) + as.frame cs.tail
@@ -987,52 +987,52 @@ def _root_.Millipede.RArgs.frame {Γ : List Ty} : {ps os : List Ty} → RArgs Γ
 
 /-- Pass the reference to place `p` at offset `d` in the convention `c`. When the callee takes two
 addresses and `p` is contiguous, the second is that of `p`'s second field, at half its size. -/
-def refArg {Γ : List Ty} {t : Ty} (c : Bool) (p : Place Γ t) (ρ : List Loc) (d : Nat) : Stmt :=
-  .seq (placeAddr p ρ) (if c && !p.isPair2 then
+def refArg {varTypes : List Ty} {t : Ty} (c : Bool) (p : Place varTypes t) (locs : List Loc) (d : Nat) : Stmt :=
+  .seq (placeAddr p locs) (if c && !p.isPair2 then
       .seq (.bin .add RB (.slot RA) (.imm (UInt64.ofNat (t.size / 2)))) (pairStore d)
-    else refStore p ρ d)
+    else refStore p locs d)
 
 /-- Copy a reference call's arguments in the convention `cs` to offsets from `d`, counting
 parameters from `j`. An owned atom is copied and the reference to the place of each `&` or `&mut`
 argument is stored, so the referenced value is not copied, unless `wp` marks the parameter as a
 word parameter. -/
-def rargsCopy {Γ : List Ty} (wp : Nat → Bool) :
-    {ps os : List Ty} → RArgs Γ ps os → List Bool → List Loc → Nat → Nat → Stmt
+def rargsCopy {varTypes : List Ty} (wp : Nat → Bool) :
+    {ps os : List Ty} → RArgs varTypes ps os → List Bool → List Loc → Nat → Nat → Stmt
   | _, _, .nil, _, _, _, _ => .skip
-  | _, _, .own (t := t) a as, cs, ρ, d, j =>
-    .seq (if wp j then .skip else atomTo a ρ d) (rargsCopy wp as cs.tail ρ (d + t.size) (j + 1))
-  | _, _, .shr p as, cs, ρ, d, j =>
-    .seq (if wp j then .skip else refArg (cs.headD false) p ρ d)
-      (rargsCopy wp as cs.tail ρ (d + refW (cs.headD false)) (j + 1))
-  | _, _, .mut p as, cs, ρ, d, j =>
-    .seq (if wp j then .skip else refArg (cs.headD false) p ρ d)
-      (rargsCopy wp as cs.tail ρ (d + refW (cs.headD false)) (j + 1))
+  | _, _, .own (t := t) a as, cs, locs, d, j =>
+    .seq (if wp j then .skip else atomTo a locs d) (rargsCopy wp as cs.tail locs (d + t.size) (j + 1))
+  | _, _, .shr p as, cs, locs, d, j =>
+    .seq (if wp j then .skip else refArg (cs.headD false) p locs d)
+      (rargsCopy wp as cs.tail locs (d + refW (cs.headD false)) (j + 1))
+  | _, _, .mut p as, cs, locs, d, j =>
+    .seq (if wp j then .skip else refArg (cs.headD false) p locs d)
+      (rargsCopy wp as cs.tail locs (d + refW (cs.headD false)) (j + 1))
 
 /-- Put the address of a reference argument's place in scratch slot `x`. -/
-def refWord {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (x : Nat) : Stmt :=
-  .seq (placeAddr p ρ) (.mov x (.slot RA))
+def refWord {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) (x : Nat) : Stmt :=
+  .seq (placeAddr p locs) (.mov x (.slot RA))
 
 /-- Load the word of each argument that `wp` marks, parameter `j` into scratch slot `REXT + j`:
 an owned argument's value, or a reference argument's address. -/
-def rargsWords {Γ : List Ty} (wp : Nat → Bool) :
-    {ps os : List Ty} → RArgs Γ ps os → List Loc → Nat → Stmt
+def rargsWords {varTypes : List Ty} (wp : Nat → Bool) :
+    {ps os : List Ty} → RArgs varTypes ps os → List Loc → Nat → Stmt
   | _, _, .nil, _, _ => .skip
-  | _, _, .own a as, ρ, j =>
-    .seq (if wp j then atomWord a ρ (REXT + j) else .skip) (rargsWords wp as ρ (j + 1))
-  | _, _, .shr p as, ρ, j =>
-    .seq (if wp j then refWord p ρ (REXT + j) else .skip) (rargsWords wp as ρ (j + 1))
-  | _, _, .mut p as, ρ, j =>
-    .seq (if wp j then refWord p ρ (REXT + j) else .skip) (rargsWords wp as ρ (j + 1))
+  | _, _, .own a as, locs, j =>
+    .seq (if wp j then atomWord a locs (REXT + j) else .skip) (rargsWords wp as locs (j + 1))
+  | _, _, .shr p as, locs, j =>
+    .seq (if wp j then refWord p locs (REXT + j) else .skip) (rargsWords wp as locs (j + 1))
+  | _, _, .mut p as, locs, j =>
+    .seq (if wp j then refWord p locs (REXT + j) else .skip) (rargsWords wp as locs (j + 1))
 
 /-- Pass a reference call's arguments in the convention `cs` at offsets from `d`. The arguments
 that `wp` marks are loaded into scratch slots after every other one is passed, so that the code
 passing the others leaves them in place. -/
-def rargsPass {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os) (cs : List Bool)
-    (ρ : List Loc) (d : Nat) : Stmt :=
-  .seq (rargsCopy wp args cs ρ d 0) (rargsWords wp args ρ 0)
+def rargsPass {varTypes : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs varTypes ps os) (cs : List Bool)
+    (locs : List Loc) (d : Nat) : Stmt :=
+  .seq (rargsCopy wp args cs locs d 0) (rargsWords wp args locs 0)
 
 /-- Which parameters of a reference call are owned, one flag for each. -/
-def _root_.Millipede.RArgs.owns {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → List Bool
+def _root_.Millipede.RArgs.owns {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → List Bool
   | _, _, .nil => []
   | _, _, .own _ as => true :: as.owns
   | _, _, .shr _ as => false :: as.owns
@@ -1051,7 +1051,7 @@ def slotW (wp : Nat → Bool) : List Loc → Nat → List Loc
   | l :: ls, j => (if wp j then l.toW (FR + slotsIn (slotW wp ls (j + 1))) else l) :: slotW wp ls (j + 1)
 
 /-- The parameter numbers of the `&mut` arguments, counted from `i`. -/
-def _root_.Millipede.RArgs.mutIdx {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Nat → List Nat
+def _root_.Millipede.RArgs.mutIdx {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Nat → List Nat
   | _, _, .nil, _ => []
   | _, _, .own _ as, i => as.mutIdx (i + 1)
   | _, _, .shr _ as, i => as.mutIdx (i + 1)
@@ -1110,26 +1110,26 @@ def retSlots (k n : Nat) : List Operand := (List.range n).map fun j => .slot (k 
 
 /-- The in-place components that a tail mode expects of a callee with reference parameters `args`
 returning `r`: its `&mut` parameters, at their offsets in the handed-back tuple. -/
-def _root_.Millipede.RArgs.comps {Γ : List Ty} {ps os : List Ty} (r : Ty) (as : RArgs Γ ps os) :
+def _root_.Millipede.RArgs.comps {varTypes : List Ty} {ps os : List Ty} (r : Ty) (as : RArgs varTypes ps os) :
     List (Nat × Nat × Nat) :=
   (as.mutIdx 0).zip ((tupOffs os (fieldOff (Data.shape (r.carrier × (Ty.tup os).carrier)) 1)).zip
     (os.map Ty.size))
 
 /-- The in-place components of a loop body's handed-back value: the carried variables, shifted by
 two for the counter and the accumulator, at their offsets in `pair s (tup ts)`. -/
-def _root_.Millipede.Carry.comps {Γ ts : List Ty} (s : Ty) (cs : Carry Γ ts) :
+def _root_.Millipede.Carry.comps {varTypes ts : List Ty} (s : Ty) (cs : Carry varTypes ts) :
     List (Nat × Nat × Nat) :=
   (cs.idxs.map (· + 2)).zip ((tupOffs ts (fieldOff (Data.shape (s.carrier × (Ty.tup ts).carrier)) 1)).zip
     (ts.map Ty.size))
 
 /-- The carried variables after the first occurrence of variable `i`, whose components are handed
 back after `i`'s. -/
-def _root_.Millipede.Carry.after {Γ : List Ty} (i : Nat) : {ts : List Ty} → Carry Γ ts → List Nat
+def _root_.Millipede.Carry.after {varTypes : List Ty} (i : Nat) : {ts : List Ty} → Carry varTypes ts → List Nat
   | _, .nil => []
   | _, .cons m cs => if m.idx = i then cs.idxs else cs.after i
 
 /-- The atoms are the variables `xs`, in order. -/
-def _root_.Millipede.Args.areVars {Γ : List Ty} : {ps : List Ty} → Args Γ ps → List Nat → Bool
+def _root_.Millipede.Args.areVars {varTypes : List Ty} : {ps : List Ty} → Args varTypes ps → List Nat → Bool
   | _, .nil, [] => true
   | _, .cons (.var m) as, x :: xs => m.idx == x && as.areVars xs
   | _, _, _ => false
@@ -1161,7 +1161,7 @@ whose other arguments are the in-place variables at their offsets for `split`; a
 slot-resident atom, primitive, contiguous place read, extern call, call, or constructor of
 whole-word arguments. The tails are reached through `let`, `if`, `match`, `case`, assignments,
 `put`, `take`, borrows and calls. -/
-def _root_.Millipede.Exp.Conf : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → Bool
+def _root_.Millipede.Exp.Conf : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → Bool
   | _, _, _, .none => true
   | _, _, .atom (.var m), .whole x => m.idx == x
   | _, _, .atom (t := t) _, .word _ => t.slotTy
@@ -1195,7 +1195,7 @@ def _root_.Millipede.Exp.Conf : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → 
 
 /-- A term conforms to handing back variable `x` in place exactly when every tail of it is `x`,
 which is how the cost semantics decides the reactor step's mode. -/
-theorem _root_.Millipede.Exp.conf_whole {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (x : Nat) :
+theorem _root_.Millipede.Exp.conf_whole {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (x : Nat) :
     e.Conf (.whole x) = e.tailVar x := by
   induction e generalizing x with
   | atom a => cases a <;> rfl
@@ -1204,17 +1204,17 @@ theorem _root_.Millipede.Exp.conf_whole {Γ : List Ty} {t : Ty} (e : Exp [] Γ t
 /-! ## Slice views: used only through their elements -/
 
 /-- The atom is variable number `i`. -/
-def _root_.Millipede.Atom.isVar {Γ : List Ty} {t : Ty} (i : Nat) : Atom Γ t → Bool
+def _root_.Millipede.Atom.isVar {varTypes : List Ty} {t : Ty} (i : Nat) : Atom varTypes t → Bool
   | .var m => m.idx == i
   | .lit _ => false
 
 /-- Some argument atom is variable number `i`. -/
-def _root_.Millipede.Args.mentions {Γ : List Ty} (i : Nat) : {ps : List Ty} → Args Γ ps → Bool
+def _root_.Millipede.Args.mentions {varTypes : List Ty} (i : Nat) : {ps : List Ty} → Args varTypes ps → Bool
   | _, .nil => false
   | _, .cons a as => a.isVar i || as.mentions i
 
 /-- Some word argument of an extern call is variable number `i`. -/
-def _root_.Millipede.EArgs.mentions {Γ : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs Γ ps → Bool
+def _root_.Millipede.EArgs.mentions {varTypes : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => false
   | _, .word a as => a.isVar i || as.mentions i
   | _, .bufIn _ as => as.mentions i
@@ -1222,7 +1222,7 @@ def _root_.Millipede.EArgs.mentions {Γ : List Ty} (i : Nat) : {ps : List ExtPar
   | _, .sliceOut _ _ _ as => as.mentions i
 
 /-- Some index atom of the place is variable number `i`. -/
-def _root_.Millipede.Place.idxMentions {Γ : List Ty} (i : Nat) : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.idxMentions {varTypes : List Ty} (i : Nat) : {t : Ty} → Place varTypes t → Bool
   | _, .var _ => false
   | _, .field p _ => p.idxMentions i
   | _, .index (dflt := _) p j => p.idxMentions i || j.isVar i
@@ -1233,18 +1233,18 @@ def _root_.Millipede.Place.idxMentions {Γ : List Ty} (i : Nat) : {t : Ty} → P
   | _, .pair2S (dflt := _) _ j k => j.isVar i || k.isVar i
 
 /-- The place is variable number `i` itself. -/
-def _root_.Millipede.Place.isVarAt {Γ : List Ty} (i : Nat) : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.isVarAt {varTypes : List Ty} (i : Nat) : {t : Ty} → Place varTypes t → Bool
   | _, .var m => m.idx == i
   | _, _ => false
 
 /-- At this place, view variable `i` is used through its elements only: the place is not the view
 itself, and no index atom reads it. -/
-def _root_.Millipede.Place.VSafe {Γ : List Ty} {t : Ty} (i : Nat) (p : Place Γ t) : Bool :=
+def _root_.Millipede.Place.VSafe {varTypes : List Ty} {t : Ty} (i : Nat) (p : Place varTypes t) : Bool :=
   !p.idxMentions i && !p.isVarAt i
 
 /-- The arguments of an extern call use view variable `i` through its elements only: no word
 argument is the view, and the slices' places and atoms do not read it whole. -/
-def _root_.Millipede.EArgs.VSafe {Γ : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs Γ ps → Bool
+def _root_.Millipede.EArgs.VSafe {varTypes : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => true
   | _, .word a as => !a.isVar i && as.VSafe i
   | _, .bufIn (.const _) as => as.VSafe i
@@ -1262,8 +1262,8 @@ def _root_.Millipede.Ty.isViewTy (t : Ty) : Bool :=
 exceptions. A `&` argument may be the view itself when the callee uses that parameter through its
 elements only, which `vok j` says of parameter number `j`. A `&mut` argument may be the view
 itself when moreover the callee hands it back with its occupancy unchanged, which `mok j` says. -/
-def _root_.Millipede.RArgs.VSafe {Γ : List Ty} (i : Nat) (vok mok : Nat → Bool) :
-    {ps os : List Ty} → RArgs Γ ps os → Nat → Bool
+def _root_.Millipede.RArgs.VSafe {varTypes : List Ty} (i : Nat) (vok mok : Nat → Bool) :
+    {ps os : List Ty} → RArgs varTypes ps os → Nat → Bool
   | _, _, .nil, _ => true
   | _, _, .own a as, j => !a.isVar i && as.VSafe i vok mok (j + 1)
   | _, _, .shr (t := t) p as, j =>
@@ -1282,7 +1282,7 @@ certificate `Ctor.occs`, with the view variable as its last argument. -/
 
 /-- A write at the place keeps the full cells of view variable `i` full: the place is not rooted at
 `i`, or it reaches into `i` through one of its cells first. -/
-def _root_.Millipede.Place.keeps {Γ : List Ty} (i : Nat) : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.keeps {varTypes : List Ty} (i : Nat) : {t : Ty} → Place varTypes t → Bool
   | _, .var m => m.idx != i
   | _, .field p _ => p.keeps i
   | _, .index (dflt := _) p _ => p.keeps i
@@ -1293,8 +1293,8 @@ def _root_.Millipede.Place.keeps {Γ : List Ty} (i : Nat) : {t : Ty} → Place �
   | _, .pair2S (dflt := _) _ _ _ => true
 
 /-- The `&mut` argument places keep the full cells of view variable `i` full. -/
-def _root_.Millipede.RArgs.keeps {Γ : List Ty} (i : Nat) (hb : Nat → Bool) :
-    {ps os : List Ty} → RArgs Γ ps os → Nat → Bool
+def _root_.Millipede.RArgs.keeps {varTypes : List Ty} (i : Nat) (hb : Nat → Bool) :
+    {ps os : List Ty} → RArgs varTypes ps os → Nat → Bool
   | _, _, .nil, _ => true
   | _, _, .own _ as, j => as.keeps i hb (j + 1)
   | _, _, .shr _ as, j => as.keeps i hb (j + 1)
@@ -1305,8 +1305,8 @@ def _root_.Millipede.RArgs.keeps {Γ : List Ty} (i : Nat) (hb : Nat → Bool) :
 the first `&mut` argument when it keeps `i`'s cells, as the pair `(s[a], s[b])` or a sub-slice of
 `i` does. The first argument is the one written back first, at the call's environment, where its
 obligations hold. -/
-def _root_.Millipede.RArgs.keepsX {Γ : List Ty} (i : Nat) (hb : Nat → Bool) :
-    {ps os : List Ty} → RArgs Γ ps os → Nat → Bool → Bool
+def _root_.Millipede.RArgs.keepsX {varTypes : List Ty} (i : Nat) (hb : Nat → Bool) :
+    {ps os : List Ty} → RArgs varTypes ps os → Nat → Bool → Bool
   | _, _, .nil, _, _ => true
   | _, _, .own _ as, j, s => as.keepsX i hb (j + 1) s
   | _, _, .shr _ as, j, s => as.keepsX i hb (j + 1) s
@@ -1314,7 +1314,7 @@ def _root_.Millipede.RArgs.keepsX {Γ : List Ty} (i : Nat) (hb : Nat → Bool) :
     (p.root != i || p.isVarAt i && hb j || !s && p.keeps i) && as.keepsX i hb (j + 1) true
 
 /-- No mutable slice of an extern call is rooted at variable `i`. -/
-def _root_.Millipede.EArgs.rootsNe {Γ : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs Γ ps → Bool
+def _root_.Millipede.EArgs.rootsNe {varTypes : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => true
   | _, .word _ as => as.rootsNe i
   | _, .bufIn _ as => as.rootsNe i
@@ -1322,7 +1322,7 @@ def _root_.Millipede.EArgs.rootsNe {Γ : List Ty} (i : Nat) : {ps : List ExtPara
   | _, .sliceOut a _ _ as => a.root != i && as.rootsNe i
 
 /-- The mutable slices of an extern call keep the full cells of view variable `i` full. -/
-def _root_.Millipede.EArgs.keeps {Γ : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs Γ ps → Bool
+def _root_.Millipede.EArgs.keeps {varTypes : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => true
   | _, .word _ as => as.keeps i
   | _, .bufIn _ as => as.keeps i
@@ -1330,7 +1330,7 @@ def _root_.Millipede.EArgs.keeps {Γ : List Ty} (i : Nat) : {ps : List ExtParam}
   | _, .sliceOut a _ _ as => a.keeps i && as.keeps i
 
 /-- The last arguments are the variables `ys`, in order. -/
-def _root_.Millipede.Args.endVars {Γ : List Ty} : {ps : List Ty} → Args Γ ps → List Nat → Bool
+def _root_.Millipede.Args.endVars {varTypes : List Ty} : {ps : List Ty} → Args varTypes ps → List Nat → Bool
   | _, .nil, ys => ys.isEmpty
   | _, .cons (ts := ts) a as, ys =>
     if ts.length + 1 = ys.length then
@@ -1344,7 +1344,7 @@ It strengthens `Exp.HBv` so that the view's occupancy is handed back unchanged, 
 obligations. The view is written only by assignments through its cells, whose obligation is that
 the cell is full, or by passing it on whole to a callee that meets the exact condition for that
 parameter, and no other `put`, `take`, borrow, reference argument or extern slice is rooted at it. -/
-def _root_.Millipede.Exp.HBx : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → List Nat → Bool
+def _root_.Millipede.Exp.HBx : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → List Nat → Bool
   | _, _, .let_ _ e₂, i, xs => e₂.HBx (i + 1) (xs.map (· + 1))
   | _, _, .ite _ e₁ e₂, i, xs => e₁.HBx i xs && e₂.HBx i xs
   | _, _, .match_ _ eE eO, i, xs => eE.HBx (i + 1) (xs.map (· + 1)) && eO.HBx (i + 1) (xs.map (· + 1))
@@ -1367,7 +1367,7 @@ def _root_.Millipede.Exp.HBx : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → N
 /-- The hand-back condition for view variable `i`, followed in the handed-back value by the
 in-place components `xs`. Every tail is a certified hand-back constructor whose last arguments are
 `i` and then `xs`, and every write on the way keeps `i`'s full cells full. -/
-def _root_.Millipede.Exp.HBv : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → List Nat → Bool
+def _root_.Millipede.Exp.HBv : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → List Nat → Bool
   | _, _, .let_ _ e₂, i, xs => e₂.HBv (i + 1) (xs.map (· + 1))
   | _, _, .ite _ e₁ e₂, i, xs => e₁.HBv i xs && e₂.HBv i xs
   | _, _, .match_ _ eE eO, i, xs => eE.HBv (i + 1) (xs.map (· + 1)) && eO.HBv (i + 1) (xs.map (· + 1))
@@ -1389,7 +1389,7 @@ def _root_.Millipede.Exp.HBv : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → N
 
 /-- The hand-back condition of a `&mut` slice borrow's body, where the view is variable `i` and is
 the last handed-back component. -/
-abbrev _root_.Millipede.Exp.HB {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (i : Nat) : Bool := e.HBv i []
+abbrev _root_.Millipede.Exp.HB {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (i : Nat) : Bool := e.HBv i []
 
 /-- Slice view `i` is used only through its elements in a term delivered in tail mode `tm`. The
 machine holds only a pointer and a length for the view, so the view is never copied whole, though a
@@ -1397,7 +1397,7 @@ tail constructor in a `split` mode may hand it back in place. It is never assign
 into, `take`n from or re-borrowed whole. It may be passed on whole by reference when the callee
 uses that parameter through its elements only and, for `&mut`, hands it back with its occupancy
 unchanged. -/
-def _root_.Millipede.Exp.VSafe : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Tl → Bool
+def _root_.Millipede.Exp.VSafe : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → Tl → Bool
   | _, _, .atom a, i, _ => !a.isVar i
   | _, _, .let_ e₁ e₂, i, tm => e₁.VSafe i .none && e₂.VSafe (i + 1) tm.up
   | _, _, .ite c e₁ e₂, i, tm => !c.isVar i && e₁.VSafe i tm && e₂.VSafe i tm
@@ -1436,33 +1436,33 @@ abbrev borrowTl (u t : Ty) : Tl := .split u.size [(0, fieldOff (Data.shape (u.ca
 
 /-- The tail mode of a loop body that writes carried variables: the new accumulator at the
 destination, and the carried variables handed back in place. -/
-abbrev loopTl {Γ ts : List Ty} (s : Ty) (cs : Carry Γ ts) : Tl := .split s.size (cs.comps s)
+abbrev loopTl {varTypes ts : List Ty} (s : Ty) (cs : Carry varTypes ts) : Tl := .split s.size (cs.comps s)
 
 /-- The tail mode of a callee: the result at the destination, and the `&mut` parameters handed
 back in place. -/
-abbrev callTl {Γ ps os : List Ty} (r : Ty) (as : RArgs Γ ps os) : Tl := .split r.size (as.comps r)
+abbrev callTl {varTypes ps os : List Ty} (r : Ty) (as : RArgs varTypes ps os) : Tl := .split r.size (as.comps r)
 
 /-- The calling convention of a reference call's callee, which passes as two addresses each
 reference parameter of a pair type that the body uses only through its fields. -/
-abbrev callConv {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
-    (as : RArgs Γ ps os) : List Bool :=
+abbrev callConv {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (as : RArgs varTypes ps os) : List Bool :=
   as.conv (fun j => body.VSafe j (callTl r as)) 0
 
-theorem _root_.Millipede.RArgs.mutIdx_length {Γ : List Ty} :
-    {ps os : List Ty} → (as : RArgs Γ ps os) → (i : Nat) → (as.mutIdx i).length = os.length
+theorem _root_.Millipede.RArgs.mutIdx_length {varTypes : List Ty} :
+    {ps os : List Ty} → (as : RArgs varTypes ps os) → (i : Nat) → (as.mutIdx i).length = os.length
   | _, _, .nil, _ => rfl
   | _, _, .own _ as, i => as.mutIdx_length (i + 1)
   | _, _, .shr _ as, i => as.mutIdx_length (i + 1)
   | _, _, .mut _ as, i => by simp [RArgs.mutIdx, as.mutIdx_length (i + 1)]
 
-theorem _root_.Millipede.Carry.idxs_length {Γ : List Ty} :
-    {ts : List Ty} → (cs : Carry Γ ts) → cs.idxs.length = ts.length
+theorem _root_.Millipede.Carry.idxs_length {varTypes : List Ty} :
+    {ts : List Ty} → (cs : Carry varTypes ts) → cs.idxs.length = ts.length
   | _, .nil => rfl
   | _, .cons _ cs => by simp [Carry.idxs, cs.idxs_length]
 
 /-- A callee hands back components in place, and is charged as `split`, exactly when it has
 `&mut` parameters. -/
-theorem callTl_hb {Γ ps os : List Ty} (r : Ty) (as : RArgs Γ ps os) :
+theorem callTl_hb {varTypes ps os : List Ty} (r : Ty) (as : RArgs varTypes ps os) :
     (callTl r as).hb = Hb.of !os.isEmpty := by
   have h : (as.comps r).length = os.length := by
     simp [RArgs.comps, as.mutIdx_length, tupOffs_length]
@@ -1470,7 +1470,7 @@ theorem callTl_hb {Γ ps os : List Ty} (r : Ty) (as : RArgs Γ ps os) :
 
 /-- A loop body in tail mode `split` hands back components in place exactly when the loop carries
 variables. -/
-theorem loopTl_hb {Γ ts : List Ty} (s : Ty) (cs : Carry Γ ts) :
+theorem loopTl_hb {varTypes ts : List Ty} (s : Ty) (cs : Carry varTypes ts) :
     (loopTl s cs).hb = Hb.of !ts.isEmpty := by
   have h : (cs.comps s).length = ts.length := by
     simp [Carry.comps, cs.idxs_length, tupOffs_length]
@@ -1479,25 +1479,25 @@ theorem loopTl_hb {Γ ts : List Ty} (s : Ty) (cs : Carry Γ ts) :
 /-! ## Terms -/
 
 /-- Load the one or two scalar arguments of a primitive into `RX` and `RY`. -/
-def primLoad {Γ : List Ty} : {ps : List Ty} → Args Γ ps → List Loc → Stmt
-  | _, .cons a (.cons b _), ρ => .seq (atomWord a ρ RX) (atomWord b ρ RY)
-  | _, .cons a .nil, ρ => atomWord a ρ RX
+def primLoad {varTypes : List Ty} : {ps : List Ty} → Args varTypes ps → List Loc → Stmt
+  | _, .cons a (.cons b _), locs => .seq (atomWord a locs RX) (atomWord b locs RY)
+  | _, .cons a .nil, locs => atomWord a locs RX
   | _, .nil, _ => .skip
 
 /-- The code that materialises a scrutinee: nothing for an owned variable, and a copy of its bytes
 at `n` for a literal or a reference. -/
-def scrutPre {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Stmt
-  | .var m, ρ, n =>
-    match ρ.getD m.idx default with
+def scrutPre {varTypes : List Ty} {t : Ty} : Atom varTypes t → List Loc → Nat → Stmt
+  | .var m, locs, n =>
+    match locs.getD m.idx default with
     | .own _ | .slot _ _ _ => .skip
-    | .ref _ => atomTo (.var m) ρ n
-    | .ref2 _ | .aref _ _ => atomTo (.var m) ρ n
+    | .ref _ => atomTo (.var m) locs n
+    | .ref2 _ | .aref _ _ => atomTo (.var m) locs n
   | .lit v, _, n => writeB (.slot BP) n (Data.encodeBytes v)
 
 /-- Where a scrutinee's bytes are: its variable's offset, or `n` for a literal or a reference. -/
-def scrutLoc {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Nat
-  | .var m, ρ, n =>
-    match ρ.getD m.idx default with
+def scrutLoc {varTypes : List Ty} {t : Ty} : Atom varTypes t → List Loc → Nat → Nat
+  | .var m, locs, n =>
+    match locs.getD m.idx default with
     | .own o | .slot o _ _ => o
     | .ref _ => n
     | .ref2 _ | .aref _ _ => n
@@ -1514,8 +1514,8 @@ def restCode (tag ls po n' po' m : Nat) : Stmt :=
       (copyM (ls + po) (n' + po') m))))
 
 /-- Compute a guard into the `Result Unit Unit` at `d`, whose tag byte is `1` for ok. -/
-def guardCode {Γ : List Ty} : Guard Γ → List Loc → Nat → Stmt
-  | .valid p _, ρ, d => .seq ((placeCheck p ρ).getD .skip)
+def guardCode {varTypes : List Ty} : Guard varTypes → List Loc → Nat → Stmt
+  | .valid p _, locs, d => .seq ((placeCheck p locs).getD .skip)
       (.store .w8 (.slot BP) (UInt64.ofNat d) (.slot RY))
 
 /-- The offset of the second field of a pair's shape. -/
@@ -1524,25 +1524,25 @@ abbrev sndOff (u t : Ty) : Nat := fieldOff (Data.shape (u.carrier × t.carrier))
 /-! ## Slot-resident variables -/
 
 /-- The frame slot of a place that is a slot-resident variable. -/
-def _root_.Millipede.Place.slotOf {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
+def _root_.Millipede.Place.slotOf {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) :
     Option Nat :=
   match p with
-  | .var m => (ρ.getD m.idx default).slot?
+  | .var m => (locs.getD m.idx default).slot?
   | _ => none
 
 /-- The place is a whole-word field `x.f` of variable `i`: the field is at a multiple of 8 bytes
 and of a slot-resident type of whole words, so a slot-resident `x` reads and writes it as slots. -/
-def _root_.Millipede.Place.wordField {Γ : List Ty} {t : Ty} (i : Nat) : Place Γ t → Bool
+def _root_.Millipede.Place.wordField {varTypes : List Ty} {t : Ty} (i : Nat) : Place varTypes t → Bool
   | .field (.var m) l => m.idx == i && lensOff l % 8 == 0 && t.size % 8 == 0 && t.slotTy
   | _ => false
 
 /-- The slots of a whole-word field of a slot-resident variable: its first slot, and the number of
 the variable's slots from there, which keeps the frame bound syntactic. -/
-def _root_.Millipede.Place.slotField {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
+def _root_.Millipede.Place.slotField {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) :
     Option (Nat × Nat) :=
   match p with
   | .field (.var m) l =>
-    match ρ.getD m.idx default with
+    match locs.getD m.idx default with
     | .slot _ k n => if p.wordField m.idx then some (k + lensOff l / 8, n - lensOff l / 8) else none
     | _ => none
   | _ => none
@@ -1554,7 +1554,7 @@ def Tl.vars : Tl → List Nat
   | _ => []
 
 /-- No slice of an extern call is rooted at variable `i`. -/
-def _root_.Millipede.EArgs.noAddr {Γ : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs Γ ps → Bool
+def _root_.Millipede.EArgs.noAddr {varTypes : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => true
   | _, .word _ as => as.noAddr i
   | _, .bufIn (.const _) as => as.noAddr i
@@ -1563,7 +1563,7 @@ def _root_.Millipede.EArgs.noAddr {Γ : List Ty} (i : Nat) : {ps : List ExtParam
   | _, .sliceOut a _ _ as => a.root != i && as.noAddr i
 
 /-- No reference argument of a call is rooted at variable `i`. -/
-def _root_.Millipede.RArgs.noAddr {Γ : List Ty} (i : Nat) : {ps os : List Ty} → RArgs Γ ps os → Bool
+def _root_.Millipede.RArgs.noAddr {varTypes : List Ty} (i : Nat) : {ps os : List Ty} → RArgs varTypes ps os → Bool
   | _, _, .nil => true
   | _, _, .own _ as => as.noAddr i
   | _, _, .shr p as => p.root != i && as.noAddr i
@@ -1575,7 +1575,7 @@ through a place, borrowed, passed by reference, sliced for an extern, or used by
 of a `match` or `case` that is taken apart in its slots. Its uses are then atoms, whole assignments
 and in-place hand-backs, which a frame slot serves. The test is syntactic and conservative, and
 callee bodies are not examined because they are other activations. -/
-def _root_.Millipede.Exp.noAddr : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Bool
+def _root_.Millipede.Exp.noAddr : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → Bool
   | _, _, .atom _, _ => true
   | _, _, .let_ e₁ e₂, i => e₁.noAddr i && e₂.noAddr (i + 1)
   | _, _, .ite _ e₁ e₂, i => e₁.noAddr i && e₂.noAddr i
@@ -1613,8 +1613,8 @@ abbrev ABIW : Nat := 6
 /-- Parameter `j` of a reference call is a reference that the callee may keep in a frame slot,
 because it is among the first `FR - REXT` and it is one address. Core charges every parameter at
 least one frame slot, which holds the address. -/
-def _root_.Millipede.RArgs.refCand {Γ ps os : List Ty} {r : Ty}
-    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os) (j : Nat) : Bool :=
+def _root_.Millipede.RArgs.refCand {varTypes ps os : List Ty} {r : Ty}
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (j : Nat) : Bool :=
   decide (j < FR - REXT) && !args.owns.getD j true &&
     !(callConv body args).getD j false
 
@@ -1622,8 +1622,8 @@ def _root_.Millipede.RArgs.refCand {Γ ps os : List Ty} {r : Ty}
 owned word parameters, the marked references and the address of the callee's region, and the
 references stop being marked where these would exceed the `ABIW` words of the standard calling
 conventions, so a function that read no more than `ABIW` words at entry still does. -/
-def _root_.Millipede.RArgs.refCut {Γ ps os : List Ty} {r : Ty}
-    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os) : Nat :=
+def _root_.Millipede.RArgs.refCut {varTypes ps os : List Ty} {r : Ty}
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) : Nat :=
   let own := (List.range (FR - REXT)).countP fun i => body.wordParam i && args.owns.getD i false
   ((List.range (FR - REXT)).find? fun c =>
     decide (ABIW < own + (List.range c).countP (args.refCand body) + 2)).getD (FR - REXT)
@@ -1631,20 +1631,20 @@ def _root_.Millipede.RArgs.refCut {Γ ps os : List Ty} {r : Ty}
 /-- The word parameters of a reference call: its owned parameters that the callee takes as
 words, and its reference candidates before `refCut`, whose address the callee keeps in a frame
 slot. -/
-def _root_.Millipede.RArgs.wp {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
-    (args : RArgs Γ ps os) (j : Nat) : Bool :=
+def _root_.Millipede.RArgs.wp {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) (j : Nat) : Bool :=
   (body.wordParam j && args.owns.getD j false) ||
     (decide (j < min (FR - REXT) (args.refCut body)) && !args.owns.getD j true &&
       !(callConv body args).getD j false)
 
 /-- The callee's locations of a reference call's parameters: the word parameters in frame slots,
 and the others where `RArgs.locs` puts them. -/
-abbrev rlocs {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
-    (args : RArgs Γ ps os) : List Loc :=
+abbrev rlocs {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) : List Loc :=
   slotW (args.wp body) (args.locs (callConv body args) 0) 0
 
 /-- A whole-word field of variable `i` is read or assigned in the term. -/
-def _root_.Millipede.Exp.fieldUse : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Bool
+def _root_.Millipede.Exp.fieldUse : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → Bool
   | _, _, .let_ e₁ e₂, i => e₁.fieldUse i || e₂.fieldUse (i + 1)
   | _, _, .ite _ e₁ e₂, i => e₁.fieldUse i || e₂.fieldUse i
   | _, _, .match_ _ eE eO, i => eE.fieldUse (i + 1) || eO.fieldUse (i + 1)
@@ -1664,12 +1664,12 @@ def _root_.Millipede.Exp.fieldUse : {Γ : List Ty} → {t : Ty} → Exp [] Γ t 
 `case` arm, or the continuation of `take` or `extMut`. Its type is slot-resident, `e₂` never
 addresses it, and `e₂` uses it as an atom or through a whole-word field. An unused binder stays at
 its memory destination, since a slot would cost one more load and more frame slots. -/
-def _root_.Millipede.Exp.slotBind {Γ : List Ty} {s t : Ty} (e₂ : Exp [] (s :: Γ) t) : Bool :=
+def _root_.Millipede.Exp.slotBind {varTypes : List Ty} {s t : Ty} (e₂ : Exp [] (s :: varTypes) t) : Bool :=
   s.slotTy && e₂.noAddr 0 && (!e₂.VSafe 0 .none || e₂.fieldUse 0)
 
 /-- The term makes no whole assignment `i := a` to variable `i` and carries it through no loop.
 Together with `Exp.noAddr i`, the term does not write variable `i` at all. -/
-def _root_.Millipede.Exp.noAsg : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Bool
+def _root_.Millipede.Exp.noAsg : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → Bool
   | _, _, .let_ e₁ e₂, i => e₁.noAsg i && e₂.noAsg (i + 1)
   | _, _, .ite _ e₁ e₂, i => e₁.noAsg i && e₂.noAsg i
   | _, _, .match_ _ eE eO, i => eE.noAsg (i + 1) && eO.noAsg (i + 1)
@@ -1688,26 +1688,26 @@ def _root_.Millipede.Exp.noAsg : {Γ : List Ty} → {t : Ty} → Exp [] Γ t →
 /-- A loop's counter variable, variable `0` of the condition and the body, is slot-resident:
 neither addresses it and the body does not assign it, so its frame slot is the loop's counter
 itself and no copy is made per iteration. -/
-def _root_.Millipede.Exp.cntSlot {Γ : List Ty} {s t : Ty} (c : Exp [] (.usize :: s :: Γ) .bool)
-    (body : Exp [] (.usize :: s :: Γ) t) : Bool :=
+def _root_.Millipede.Exp.cntSlot {varTypes : List Ty} {s t : Ty} (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) t) : Bool :=
   c.noAddr 0 && body.noAddr 0 && body.noAsg 0
 
 /-- A loop's accumulator, variable `1` of the condition and the body and variable `0` of the
 continuation, is slot-resident: its type is slot-resident and none of them addresses it. -/
-def _root_.Millipede.Exp.accSlot {Γ : List Ty} {s t u : Ty} (c : Exp [] (.usize :: s :: Γ) .bool)
-    (body : Exp [] (.usize :: s :: Γ) t) (k : Exp [] (s :: Γ) u) : Bool :=
+def _root_.Millipede.Exp.accSlot {varTypes : List Ty} {s t u : Ty} (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) t) (k : Exp [] (s :: varTypes) u) : Bool :=
   s.slotTy && c.noAddr 1 && body.noAddr 1 && k.noAddr 0
 
-/-- The accumulator's location: the `w` frame slots from `FR + slotsIn ρ`, with its reserved bytes
+/-- The accumulator's location: the `w` frame slots from `FR + slotsIn locs`, with its reserved bytes
 at `n`, or memory at `n`. -/
-def accLoc (b : Bool) (ρ : List Loc) (n w : Nat) : Loc :=
-  if b then .slot n (FR + slotsIn ρ) w else .own n
+def accLoc (b : Bool) (locs : List Loc) (n w : Nat) : Loc :=
+  if b then .slot n (FR + slotsIn locs) w else .own n
 
-/-- The counter variable's location: frame slot `FR + slotsIn ρ`, with its reserved bytes at
+/-- The counter variable's location: frame slot `FR + slotsIn locs`, with its reserved bytes at
 `a + 8`, or memory at `a + 8`, in which case the counter itself is the memory cell at `a` and is
 copied in each iteration. -/
-def cntLoc (b : Bool) (ρ : List Loc) (a : Nat) : Loc :=
-  if b then .slot (a + 8) (FR + slotsIn ρ) 1 else .own (a + 8)
+def cntLoc (b : Bool) (locs : List Loc) (a : Nat) : Loc :=
+  if b then .slot (a + 8) (FR + slotsIn locs) 1 else .own (a + 8)
 
 /-- The counter test `RX := counter < N`. -/
 def cntTest (lc : Loc) (a N : Nat) : Stmt :=
@@ -1748,23 +1748,23 @@ def accNext (la lb : Loc) (sz : Nat) : Stmt :=
 carried so the body's value is the new accumulator alone, and every tail of the body computes into
 slots. The value goes to the slots after the loop variables' and is moved to the accumulator's, so
 there is no store and load per iteration. -/
-def _root_.Millipede.Exp.bodyW {Γ ts : List Ty} {s u : Ty} (c : Exp [] (.usize :: s :: Γ) .bool)
-    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) : Bool :=
+def _root_.Millipede.Exp.bodyW {varTypes ts : List Ty} {s u : Ty} (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u) : Bool :=
   Exp.accSlot c body k && ts.isEmpty && decide ((Ty.pair s (.tup ts)).size = s.size) &&
     body.Conf (.word FR) &&
     -- no view the body may use is an argument of a constructor into slots
-    (List.range Γ.length).all fun i => !body.VSafe (i + 2) (.split s.size []) || body.VSafe (i + 2) .none
+    (List.range varTypes.length).all fun i => !body.VSafe (i + 2) (.split s.size []) || body.VSafe (i + 2) .none
 
 /-- The tail mode of a loop body: into the slots from `T`, or the new accumulator at the
 destination with the carried variables in place. -/
-def bodyTl {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp [] (.usize :: s :: Γ) .bool)
-    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) (T : Nat) : Tl :=
+def bodyTl {varTypes ts : List Ty} {s u : Ty} (cs : Carry varTypes ts) (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u) (T : Nat) : Tl :=
   if Exp.bodyW c body k then .word T else loopTl s cs
 
 /-- A loop body is charged as `split` exactly when the loop carries variables: a body computed
 into slots carries none. -/
-theorem bodyTl_hb {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp [] (.usize :: s :: Γ) .bool)
-    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) (T : Nat) :
+theorem bodyTl_hb {varTypes ts : List Ty} {s u : Ty} (cs : Carry varTypes ts) (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u) (T : Nat) :
     (bodyTl cs c body k T).hb = Hb.of !ts.isEmpty := by
   unfold bodyTl
   split
@@ -1782,10 +1782,10 @@ def bodyLoc (tmb : Tl) (a w : Nat) : Loc :=
 
 /-- The tail mode of a loop condition: into frame slot `T` when its tails compute into slots, and
 otherwise its byte at the destination `a + 16`. -/
-def flagTl {Γ : List Ty} (c : Exp [] Γ .bool) (T : Nat) : Tl :=
+def flagTl {varTypes : List Ty} (c : Exp [] varTypes .bool) (T : Nat) : Tl :=
   if c.Conf (.word FR) then .word T else .none
 
-theorem flagTl_hb {Γ : List Ty} (c : Exp [] Γ .bool) (T : Nat) : (flagTl c T).hb = .copy := by
+theorem flagTl_hb {varTypes : List Ty} (c : Exp [] varTypes .bool) (T : Nat) : (flagTl c T).hb = .copy := by
   unfold flagTl; split <;> rfl
 
 /-- After the condition, load the flag into `RX` from frame slot `T` or from its byte at `a + 16`. -/
@@ -1796,10 +1796,10 @@ def flagLoad (tmc : Tl) (a : Nat) : Stmt :=
 
 /-- The initial accumulator: the atom's bytes at the accumulator's bytes in memory, or its words
 in the accumulator's slots. -/
-def accInit {Γ : List Ty} {s : Ty} (la : Loc) (init : Atom Γ s) (ρ : List Loc) : Stmt :=
+def accInit {varTypes : List Ty} {s : Ty} (la : Loc) (init : Atom varTypes s) (locs : List Loc) : Stmt :=
   match la with
-  | .slot _ k n => atomSlots init ρ k n
-  | l => atomTo init ρ l.off
+  | .slot _ k n => atomSlots init locs k n
+  | l => atomTo init locs l.off
 
 /-- An arm's binder of type `p` at `n'` that takes a payload from memory at `b + o`, where `b` is a
 base slot. The payload is loaded into the binder's frame slots from `K` when it is slot-resident,
@@ -1834,56 +1834,56 @@ def slotArm (sb : Bool) (p : Ty) (K src cnt n' : Nat) (rest : Loc → Stmt) : St
 at byte `o` of the value with `o` a multiple of 8, goes into the slots from `x + o / 8`, at most
 up to the destination's last slot. An empty argument, or one whose slots already are those, needs
 no code. -/
-def argsSlots {Γ : List Ty} (ρ : List Loc) (x n : Nat) : {ps : List Ty} → Args Γ ps →
+def argsSlots {varTypes : List Ty} (locs : List Loc) (x n : Nat) : {ps : List Ty} → Args varTypes ps →
     List (List Nat) → Stmt
   | _, .cons (t := p) a as, os :: oss =>
-    .seq (if p.slotTy && a.slotOf ρ != some (x + os.headD 0 / 8) then
-        atomSlots a ρ (x + os.headD 0 / 8) (min p.slotN (n - os.headD 0 / 8)) else .skip)
-      (argsSlots ρ x n as oss)
+    .seq (if p.slotTy && a.slotOf locs != some (x + os.headD 0 / 8) then
+        atomSlots a locs (x + os.headD 0 / 8) (min p.slotN (n - os.headD 0 / 8)) else .skip)
+      (argsSlots locs x n as oss)
   | _, _, _ => .skip
 
 /-- A constructor, given its arguments and its plan, into the `n` slots from `x`: the tag byte
 zero-extended to a word, then the arguments' words. -/
-def ctorSlots {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List Nat) × Option Nat)
-    (ρ : List Loc) (x n : Nat) : Stmt :=
+def ctorSlots {varTypes ps : List Ty} (args : Args varTypes ps) (plan : List (List Nat) × Option Nat)
+    (locs : List Loc) (x n : Nat) : Stmt :=
   .seq (match plan.2 with
     | some i => .mov x (.imm (UInt64.ofNat (i % 256)))
-    | none => .skip) (argsSlots ρ x n args plan.1)
+    | none => .skip) (argsSlots locs x n args plan.1)
 
 /-- Every argument variable's slots lie wholly outside the `n` slots from `x`, or already are its
 words' place there, so computing straight into them overwrites no argument before it is read. The
 slot of an argument at `aref` lies outside them. -/
-def _root_.Millipede.Args.slotsAway {Γ : List Ty} (ρ : List Loc) (x n : Nat) :
-    {ps : List Ty} → Args Γ ps → List (List Nat) → Bool
+def _root_.Millipede.Args.slotsAway {varTypes : List Ty} (locs : List Loc) (x n : Nat) :
+    {ps : List Ty} → Args varTypes ps → List (List Nat) → Bool
   | _, .cons a as, os :: oss =>
-    (match a.slotOf ρ with
-     | some k => k == x + os.headD 0 / 8 || decide (x + n ≤ k) || decide (k + a.slotNw ρ ≤ x)
-     | none => (a.arefOf ρ).all fun k => decide (x + n ≤ k) || decide (k < x)) &&
-      as.slotsAway ρ x n oss
+    (match a.slotOf locs with
+     | some k => k == x + os.headD 0 / 8 || decide (x + n ≤ k) || decide (k + a.slotNw locs ≤ x)
+     | none => (a.arefOf locs).all fun k => decide (x + n ≤ k) || decide (k < x)) &&
+      as.slotsAway locs x n oss
   | _, _, _ => true
 
 /-- A constructor into the `n` slots from `k`: straight into them, or, when an argument's slots
 straddle them, into the scratch slots from `REXT` and then moved. -/
-def ctorCode {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List Nat) × Option Nat)
-    (ρ : List Loc) (k n : Nat) : Stmt :=
-  if args.slotsAway ρ k n plan.1 then ctorSlots args plan ρ k n
-  else .seq (ctorSlots args plan ρ REXT n) (movSlots k REXT n)
+def ctorCode {varTypes ps : List Ty} (args : Args varTypes ps) (plan : List (List Nat) × Option Nat)
+    (locs : List Loc) (k n : Nat) : Stmt :=
+  if args.slotsAway locs k n plan.1 then ctorSlots args plan locs k n
+  else .seq (ctorSlots args plan locs REXT n) (movSlots k REXT n)
 
 /-- A `Result` constructor, `ok` with tag `1` or `err` with tag `0`, with payload atom `a`. In tail
 mode `word k` it writes the tag word and the payload's words after it, and otherwise the tag byte
 and the payload at the destination. -/
-def resultCode {Γ : List Ty} {p : Ty} (ε α : Ty) (a : Atom Γ p) (tag : Nat) (tm : Tl)
-    (ρ : List Loc) (d : Nat) : Stmt :=
+def resultCode {varTypes : List Ty} {p : Ty} (ε α : Ty) (a : Atom varTypes p) (tag : Nat) (tm : Tl)
+    (locs : List Loc) (d : Nat) : Stmt :=
   match tm with
   | .word k => if Ty.slotSum ε α then ctorCode (.cons a .nil)
-      ([[payloadOff (Data.shape (Except ε.carrier α.carrier))]], some tag) ρ k (Ty.result ε α).slotN
+      ([[payloadOff (Data.shape (Except ε.carrier α.carrier))]], some tag) locs k (Ty.result ε α).slotN
     else .skip
   | _ => .seq (.store .w8 (.slot BP) (UInt64.ofNat d) (.imm (UInt64.ofNat tag)))
-      (atomTo a ρ (d + payloadOff (Data.shape (Except ε.carrier α.carrier))))
+      (atomTo a locs (d + payloadOff (Data.shape (Except ε.carrier α.carrier))))
 
 /-- The frame slots beyond `FR` that the code of a term needs for its own slot-resident binders.
 Callees are not counted, since they run in their own frames. -/
-def _root_.Millipede.Exp.slotNeed : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
+def _root_.Millipede.Exp.slotNeed : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ (s := s) e₁ e₂ => if e₂.slotBind then max e₁.slotNeed (e₂.slotNeed + s.slotN)
       else max e₁.slotNeed e₂.slotNeed
@@ -1917,7 +1917,7 @@ def _root_.Millipede.Exp.slotNeed : {Γ : List Ty} → {t : Ty} → Exp [] Γ t 
       (A + k.slotNeed)
 
 /-- The bytes that a term needs above its watermark, callees included. -/
-def _root_.Millipede.Exp.memNeed : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
+def _root_.Millipede.Exp.memNeed : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ (s := s) e₁ e₂ => s.size + max e₁.memNeed e₂.memNeed
   | _, _, .ite _ e₁ e₂ => max e₁.memNeed e₂.memNeed
@@ -1967,8 +1967,8 @@ abbrev callFrame {ps : List Ty} {r : Ty} (body : Exp [] ps r) : CalleeFrame :=
 
 /-- The callee frame of a reference call of `body` with arguments `args`, whose parameters are laid
 out by the callee's calling convention `callConv`. -/
-abbrev callRefFrame {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
-    (args : RArgs Γ ps os) : CalleeFrame :=
+abbrev callRefFrame {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) : CalleeFrame :=
   { paramLocs := rlocs body args
     paramBytes := args.frame (callConv body args)
     firstFree := FR + slotsIn (rlocs body args)
@@ -1987,7 +1987,7 @@ structure CodePos where
 /-- The memory lowering of a term in tail mode `tm`: write its value at offset `pos.dest` from the
 base pointer, using memory from offset `pos.frameBytes` up, with the variables stored as
 `pos.locations` says. -/
-def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → CodePos → Stmt
+def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → CodePos → Stmt
   | _, _, .atom (t := t) a, tm, ⟨ρ, _, d⟩ =>
     .seq (.tick (.atom (tm.hb.atomW t)))
       (match tm with
@@ -2204,7 +2204,7 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → CodePos → 
         (lowerM k tm.up ⟨la :: ρ, a, d⟩))))
 
 /-- The place has no `Slots` cell selector. -/
-def _root_.Millipede.Place.noSlot {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.noSlot {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
   | _, .var _ => true
   | _, .field p _ => p.noSlot
   | _, .index (dflt := _) p _ => p.noSlot
@@ -2217,7 +2217,7 @@ def _root_.Millipede.Place.noSlot {Γ : List Ty} : {t : Ty} → Place Γ t → B
 /-- The window of a place's occupancies within its root's. For a variable followed by certified
 field lenses only, the place's components are the root's at `[o, o + n)`. The result is `none`
 past an element or cell selector, or an uncertified lens. -/
-def _root_.Millipede.Place.occWin {Γ : List Ty} : {t : Ty} → Place Γ t → Option (Nat × Nat)
+def _root_.Millipede.Place.occWin {varTypes : List Ty} : {t : Ty} → Place varTypes t → Option (Nat × Nat)
   | _, .var (t := t) _ => some (0, Data.occsN t.carrier)
   | _, .field (s := s) (t := t) p l => match p.occWin with
     | some (o, _) => if l.law.isSome then some (o + Data.occsOff s.carrier l.index, Data.occsN t.carrier)
@@ -2228,7 +2228,7 @@ def _root_.Millipede.Place.occWin {Γ : List Ty} : {t : Ty} → Place Γ t → O
 /-- The window of the root's occupancies that a write to the place may change. It is the window of
 the place's longest prefix of certified fields, or an empty window when that prefix is followed by
 a `Slots` cell, because a write through a full cell keeps every cell's occupancy. -/
-def _root_.Millipede.Place.setWin {Γ : List Ty} : {t : Ty} → Place Γ t → Nat × Nat
+def _root_.Millipede.Place.setWin {varTypes : List Ty} : {t : Ty} → Place varTypes t → Nat × Nat
   | _, .var (t := t) _ => (0, Data.occsN t.carrier)
   | _, .field p l => ((Place.field p l).occWin).getD p.setWin
   | _, .index (dflt := _) p _ => p.setWin
@@ -2242,7 +2242,7 @@ def _root_.Millipede.Place.setWin {Γ : List Ty} : {t : Ty} → Place Γ t → N
 
 /-- Every `Slots` cell selector of the place is on a place whose occupancy window within its root's
 is apart from `w`. -/
-def _root_.Millipede.Place.slotsAway {Γ : List Ty} (w : Nat × Nat) : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.slotsAway {varTypes : List Ty} (w : Nat × Nat) : {t : Ty} → Place varTypes t → Bool
   | _, .var _ => true
   | _, .field p _ => p.slotsAway w
   | _, .index (dflt := _) p _ => p.slotsAway w
@@ -2262,8 +2262,8 @@ write-backs, which the bytes cannot show because cells have no tags. The conditi
 occupancies instead. A later argument on the root of an earlier one may go through a cell when the
 cell's `Slots` is reached from the root by certified fields only and its occupancies are apart from
 the earlier argument's write window, as for `&mut pool.count` followed by `&mut pool.slots[k]`. -/
-def _root_.Millipede.RArgs.mutOk {Γ : List Ty} (prev : List (Nat × (Nat × Nat))) :
-    {ps os : List Ty} → RArgs Γ ps os → Bool
+def _root_.Millipede.RArgs.mutOk {varTypes : List Ty} (prev : List (Nat × (Nat × Nat))) :
+    {ps os : List Ty} → RArgs varTypes ps os → Bool
   | _, _, .nil => true
   | _, _, .own _ as => as.mutOk prev
   | _, _, .shr _ as => as.mutOk prev
@@ -2272,7 +2272,7 @@ def _root_.Millipede.RArgs.mutOk {Γ : List Ty} (prev : List (Nat × (Nat × Nat
 
 /-- The places of a reference call's arguments can be lowered: each is contiguous, or a slice of a
 contiguous place. -/
-def _root_.Millipede.RArgs.memOk {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Bool
+def _root_.Millipede.RArgs.memOk {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Bool
   | _, _, .nil => true
   | _, _, .own _ as => as.memOk
   | _, _, .shr p as => p.refOk && as.memOk
@@ -2280,7 +2280,7 @@ def _root_.Millipede.RArgs.memOk {Γ : List Ty} : {ps os : List Ty} → RArgs Γ
 
 /-- The slice arguments of a reference call, as the callee's parameter number, counted from `j`,
 and whether the slice is passed `&mut`. -/
-def _root_.Millipede.RArgs.views {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Nat →
+def _root_.Millipede.RArgs.views {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Nat →
     List (Nat × Bool)
   | _, _, .nil, _ => []
   | _, _, .own _ as, j => as.views (j + 1)
@@ -2289,7 +2289,7 @@ def _root_.Millipede.RArgs.views {Γ : List Ty} : {ps os : List Ty} → RArgs Γ
 
 /-- Each argument that is the pair `p[i], p[j]` has a parameter that the convention `cs` passes as
 two addresses. -/
-def _root_.Millipede.RArgs.pairConv {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → List Bool → Bool
+def _root_.Millipede.RArgs.pairConv {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → List Bool → Bool
   | _, _, .nil, _ => true
   | _, _, .own _ as, cs => as.pairConv cs.tail
   | _, _, .shr p as, cs => (!p.isPair2 || cs.headD false) && as.pairConv cs.tail
@@ -2298,7 +2298,7 @@ def _root_.Millipede.RArgs.pairConv {Γ : List Ty} : {ps os : List Ty} → RArgs
 /-- The callee's slice parameters are views, as in a slice borrow's body. Each is used only through
 its elements, and a `&mut` one meets the hand-back condition, followed by the later `&mut`
 parameters. A parameter for the pair `p[i], p[j]` is two addresses in the callee's convention. -/
-def _root_.Millipede.RArgs.viewsOk {Γ ps os : List Ty} {r : Ty} (args : RArgs Γ ps os)
+def _root_.Millipede.RArgs.viewsOk {varTypes ps os : List Ty} {r : Ty} (args : RArgs varTypes ps os)
     (body : Exp [] ps (.pair r (.tup os))) : Bool :=
   (args.views 0).all (fun (j, m) => body.VSafe j (callTl r args) &&
     (!m || body.HBv j ((args.mutIdx 0).filter (j < ·)))) &&
@@ -2306,7 +2306,7 @@ def _root_.Millipede.RArgs.viewsOk {Γ ps os : List Ty} {r : Ty} (args : RArgs �
 
 /-- The term is in the fragment that the memory lowering handles, callees included. The module doc
 lists what is refused. -/
-def _root_.Millipede.Exp.memOk : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
+def _root_.Millipede.Exp.memOk : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Bool
   | _, _, .atom _ => true
   | _, _, .let_ e₁ e₂ => e₁.memOk && e₂.memOk
   | _, _, .ite _ e₁ e₂ => e₁.memOk && e₂.memOk
@@ -2348,7 +2348,7 @@ def _root_.Millipede.Exp.memOk : {Γ : List Ty} → {t : Ty} → Exp [] Γ t →
 `lower`'s error message, and no theorem depends on it. -/
 
 /-- The first refused argument place of a reference call. -/
-def _root_.Millipede.RArgs.memWhy {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Option String
+def _root_.Millipede.RArgs.memWhy {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Option String
   | _, _, .nil => none
   | _, _, .own _ as => as.memWhy
   | _, _, .shr p as | _, _, .mut p as =>
@@ -2357,7 +2357,7 @@ def _root_.Millipede.RArgs.memWhy {Γ : List Ty} : {ps os : List Ty} → RArgs �
         pair `p[i], p[j]`, or a slice or pair of one)"
 
 /-- The first construct of a term that the pipeline refuses, or `none`. -/
-def _root_.Millipede.Exp.memWhy : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Option String
+def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Option String
   | _, _, .atom _ => none
   | _, _, .let_ e₁ e₂ => e₁.memWhy <|> e₂.memWhy
   | _, _, .ite _ e₁ e₂ => e₁.memWhy <|> e₂.memWhy

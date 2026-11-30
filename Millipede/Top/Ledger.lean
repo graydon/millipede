@@ -18,7 +18,7 @@ The trust table is described in doc/design/trust.md.
 namespace Millipede
 
 /-- The extern symbols that a term calls, with repetitions. -/
-def Exp.externs : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → List String
+def Exp.externs : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → List String
   | _, _, .atom _ => []
   | _, _, .let_ e₁ e₂ => e₁.externs ++ e₂.externs
   | _, _, .ite _ e₁ e₂ => e₁.externs ++ e₂.externs
@@ -87,8 +87,8 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
     { thm := "Millipede.compile_sound_windows",
       hyp := "for the oracles of Oracle.WinResults only", isa := "Millipede.X64.isa",
       abi := "Millipede.X64.Win.windows", fmt := "PE32+ Millipede.X64.Win.fmt",
-      loaderFile := "Millipede/Object/Pe/Load.lean, Pe.loadSys", phi := X64.Win.φ,
-      phiName := "X64.Win.phi", kappa := X64.Win.κ, kappaName := "X64.Win.kappa", sp := "rsp",
+      loaderFile := "Millipede/Object/Pe/Load.lean, Pe.loadSys", phi := X64.Win.frameModel,
+      phiName := "X64.Win.phi", kappa := X64.Win.costModel, kappaName := "X64.Win.kappa", sp := "rsp",
       abiText := [
         "- System model Millipede.X64.Win.windows with the model of kernel32.dll (X64.Win.k32Page): the",
         "  program calls ExitProcess, GetStdHandle, WriteFile and ReadFile through the import address table",
@@ -113,8 +113,8 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
   else if t.name == arm64MacOS.name then
     { thm := "Millipede.compile_sound_macos", isa := "Millipede.A64.isa",
       abi := "Millipede.A64.MacLib.macos", fmt := "Mach-O Millipede.A64.MacLib.fmt",
-      loaderFile := "Millipede/Object/MachO/Load.lean, MachO.loadSys", phi := A64.φ,
-      phiName := "A64.phi", kappa := A64.MacLib.κ, kappaName := "A64.MacLib.kappa", sp := "sp",
+      loaderFile := "Millipede/Object/MachO/Load.lean, MachO.loadSys", phi := A64.frameModel,
+      phiName := "A64.phi", kappa := A64.MacLib.costModel, kappaName := "A64.MacLib.kappa", sp := "sp",
       abiText := [
         "- System model Millipede.A64.MacLib.macos with the model of libSystem (A64.MacLib.libPage): the program",
         "  calls write, read, _exit and __error through the GOT that dyld fills; each model function checks",
@@ -141,8 +141,8 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
   else if t.name == rv64Linux.name then
     { thm := "Millipede.compile_sound_rv64", isa := "Millipede.RV64.isa",
       abi := "Millipede.RV64.linux", fmt := "static ELF64 Millipede.Elf.rv64Linux",
-      loaderFile := "Millipede/Object/Elf/Load.lean", phi := RV64.Select.φ,
-      phiName := "RV64.Select.phi", kappa := RV64.κ, kappaName := "RV64.kappa", sp := "sp",
+      loaderFile := "Millipede/Object/Elf/Load.lean", phi := RV64.Select.frameModel,
+      phiName := "RV64.Select.phi", kappa := RV64.costModel, kappaName := "RV64.kappa", sp := "sp",
       abiText := [
         "- ABI model Millipede.RV64.linux: ecall with the number in a7: exit = 93 (a0), write = 64 (a0, a1, a2),",
         "  read = 63 (a0, a1, a2; the kernel writes the bytes the oracle supplies to [a1, a1 + a2));",
@@ -162,8 +162,8 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
   else if t.name == arm64Linux.name then
     { thm := "Millipede.compile_sound_arm64", isa := "Millipede.A64.isa",
       abi := "Millipede.A64.linux", fmt := "static ELF64 Millipede.Elf.a64Linux",
-      loaderFile := "Millipede/Object/Elf/Load.lean", phi := A64.φ,
-      phiName := "A64.phi", kappa := A64.κ, kappaName := "A64.kappa", sp := "sp",
+      loaderFile := "Millipede/Object/Elf/Load.lean", phi := A64.frameModel,
+      phiName := "A64.phi", kappa := A64.costModel, kappaName := "A64.kappa", sp := "sp",
       abiText := [
         "- ABI model Millipede.A64.linux: svc #0 with the number in x8: exit = 93 (x0), write = 64 (x0, x1, x2),",
         "  read = 63 (x0, x1, x2; the kernel writes the bytes the oracle supplies to [x1, x1 + x2));",
@@ -189,8 +189,8 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
   else
     { thm := "Millipede.compile_sound", isa := "Millipede.X64.isa",
       abi := "Millipede.X64.linux", fmt := "static ELF64 Millipede.Elf.x64Linux",
-      loaderFile := "Millipede/Object/Elf/Load.lean", phi := X64.φ,
-      phiName := "X64.phi", kappa := X64.κ, kappaName := "X64.kappa", sp := "rsp",
+      loaderFile := "Millipede/Object/Elf/Load.lean", phi := X64.frameModel,
+      phiName := "X64.phi", kappa := X64.costModel, kappaName := "X64.kappa", sp := "rsp",
       abiText := [
         "- ABI model Millipede.X64.linux: exit = syscall 60 (rdi), write = syscall 1 (rdi, rsi, rdx),",
         "  read = syscall 0 (rdi, rsi, rdx; the kernel writes the bytes the oracle supplies to [rsi, rsi + rdx));",
@@ -250,10 +250,10 @@ structure Ledger.Facts where
 answering 0. -/
 def Ledger.Facts.of (p : Program) (t : Target) : Ledger.Facts :=
   let L := LedgerTarget.of t
-  let ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+  let oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
   { externs := p.externs, memBytes := p.memBytes,
-    stack := p.stackBytes L.phi, cost0 := p.stepCost 0 ω0 L.kappa,
-    cost1 := p.stepCost 1 ω0 L.kappa }
+    stack := p.stackBytes L.phi, cost0 := p.stepCost 0 oracle0 L.kappa,
+    cost1 := p.stepCost 1 oracle0 L.kappa }
 
 /-- The stack size that the image `b` compiled for `t` asks for, as the loader model's parser reads
 it from the file. `compile_stack_tight` proves that the machine's stack stays within the stack
@@ -301,12 +301,12 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
   let comp := if dflt then "compile"
     else s!"(compileWith \{ abi := {o.abi}, regs := {o.regs}, opt := {o.opt.on} })"
   let ext := f.externs
-  let κ := L.kappa
+  let costModel := L.kappa
   let costLines : List String := [
     s!"  - instructions: reactor step 0 (init) <= {f.cost0}, every later step <= {f.cost1}",
     s!"    (for the oracle answering 0; the bound p.stepCost k omega {L.kappaName} is per oracle)",
     "    and the machine's work adds the kernel's declared cost of each system call the step makes",
-    s!"    (cost model {L.kappaName}: atom {κ.atom}, let {κ.let_}, ite {κ.ite}, prim {κ.prim}, div {κ.div}, loop {κ.loop}, iter {κ.iter}, call {κ.call}, ctor {κ.ctor}, match {κ.match_}, ext {κ.ext}, word {κ.word}, place {κ.place}, mem {κ.mem})",
+    s!"    (cost model {L.kappaName}: atom {costModel.atom}, let {costModel.let_}, ite {costModel.ite}, prim {costModel.prim}, div {costModel.div}, loop {costModel.loop}, iter {costModel.iter}, call {costModel.call}, ctor {costModel.ctor}, match {costModel.match_}, ext {costModel.ext}, word {costModel.word}, place {costModel.place}, mem {costModel.mem})",
     s!"  (compile checked the instruction budget of the selected code against {L.kappaName}.)"]
   let thm : List String := [
       "pipeline  : values in byte memory, root in static storage mp_mem: lower, linearize,",
@@ -340,7 +340,7 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     s!"externs   : {if ext.isEmpty then "none" else ", ".intercalate (ext.map fun e =>
       match cexts.lookup e with
       | some x => s!"{e} (C function, cost {x.costText}, stack {x.stackText})"
-      | none => s!"{e} (kernel {κ.sys.describe e})")}",
+      | none => s!"{e} (kernel {costModel.sys.describe e})")}",
     s!"target    : {t.name} (ISA model {L.isa}, ABI model {L.abi}, {L.fmt})",
     s!"image     : {size} bytes",
     s!"optimised : {opt} (Core passes; the theorem covers every configuration)",

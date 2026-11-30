@@ -33,12 +33,12 @@ open Millipede Millipede.Flow
 /-- The theorem of the server's flow check, stated for the response buffer and the trace: either
 `classify` returned different decisions to the two runs, or the response buffers agree and the
 traces contain the same trusted events. -/
-example (ω₁ ω₂ : Oracle) (hω : OAgree .trusted httpdPol ω₁ ω₂) (n : Nat)
-    (hlog : httpd.elog ["Httpd.classify"] ω₁ n = httpd.elog ["Httpd.classify"] ω₂ n) :
-    (httpd.run ω₁ n).1.out = (httpd.run ω₂ n).1.out ∧
-      (httpd.events ω₁ n).filterMap (Event.view .trusted httpdPol) =
-        (httpd.events ω₂ n).filterMap (Event.view .trusted httpdPol) := by
-  rcases httpd.flow_sound .trusted ω₁ ω₂ hω n with hd | ⟨_, hr, hw⟩
+example (oracle₁ oracle₂ : Oracle) (hω : OAgree .trusted httpdPol oracle₁ oracle₂) (n : Nat)
+    (hlog : httpd.elog ["Httpd.classify"] oracle₁ n = httpd.elog ["Httpd.classify"] oracle₂ n) :
+    (httpd.run oracle₁ n).1.out = (httpd.run oracle₂ n).1.out ∧
+      (httpd.events oracle₁ n).filterMap (Event.view .trusted httpdPol) =
+        (httpd.events oracle₂ n).filterMap (Event.view .trusted httpdPol) := by
+  rcases httpd.flow_sound .trusted oracle₁ oracle₂ hω n with hd | ⟨_, hr, hw⟩
   · exact absurd hlog hd.ne
   · exact ⟨hr.2.1 rfl, hw.2⟩
 

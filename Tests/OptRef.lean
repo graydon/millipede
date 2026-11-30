@@ -21,7 +21,7 @@ namespace Millipede.Tests.OptRef
 open Millipede Opt
 
 /-- The calls with references of a term, without entering callee bodies. -/
-def callRefs : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
+def callRefs : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
   | _, _, .let_ e₁ e₂ => callRefs e₁ + callRefs e₂
   | _, _, .ite _ e₁ e₂ => callRefs e₁ + callRefs e₂
   | _, _, .match_ _ e₁ e₂ => callRefs e₁ + callRefs e₂
@@ -37,7 +37,7 @@ def callRefs : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
   | _, _, _ => 0
 
 /-- The mutable borrows of a term, without entering callee bodies. -/
-def borrows : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
+def borrows : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
   | _, _, .let_ e₁ e₂ => borrows e₁ + borrows e₂
   | _, _, .ite _ e₁ e₂ => borrows e₁ + borrows e₂
   | _, _, .match_ _ e₁ e₂ => borrows e₁ + borrows e₂
@@ -69,8 +69,8 @@ mp def rStep (r : &mut UInt64) : Unit := do
 mp program refProg (root : UInt64) init rInit step rStep
 
 #guard callRefs refProg.step == 1 && borrows refProg.step == 0
-#guard callRefs (Opt.Config.all.optimize X64.κ X64.φ refProg).step == 0
-#guard borrows (Opt.Config.all.optimize X64.κ X64.φ refProg).step == 2
+#guard callRefs (Opt.Config.all.optimize X64.costModel X64.frameModel refProg).step == 0
+#guard borrows (Opt.Config.all.optimize X64.costModel X64.frameModel refProg).step == 2
 
 #guard (compileWith { opt := Opt.Config.all, fallback := false } refProg x64Linux).toBool
 #guard (compileWith { opt := Opt.Config.all, fallback := false } refProg arm64Linux).toBool

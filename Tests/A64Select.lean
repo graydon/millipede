@@ -36,18 +36,18 @@ def a64Image (P : Lin.Prog) : Option Image :=
   | .error _ => none
 
 /-- Run the arm64 code of a Core term with its parameters' bytes in the data region. -/
-def a64Run (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (fuel : Nat) :
+def a64Run (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) (fuel : Nat) :
     Option (List UInt8 × List Event) := do
   let img ← a64Image (linOfB e)
   let s₀ := img.init A64.linux
   let mem ← s₀.mem.write (UInt64.ofNat a64Bss) (envBytes env)
-  let s ← (Asm.msem A64.isa A64.linux).run ω ({ s₀ with mem := mem }, 0) fuel
-  pure (bytesFrom s.1.mem (UInt64.ofNat (a64Bss + ctxSize Γ)) t.size, s.1.world.events)
+  let s ← (Asm.msem A64.isa A64.linux).run oracle ({ s₀ with mem := mem }, 0) fuel
+  pure (bytesFrom s.1.mem (UInt64.ofNat (a64Bss + ctxSize varTypes)) t.size, s.1.world.events)
 
 /-- Events of a program compiled for arm64 and run for `fuel` machine steps. -/
-def a64Events (ω : Oracle) (p : Program) (fuel : Nat) : Option (List Event) := do
+def a64Events (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List Event) := do
   let img ← a64Image (Lin.linearize (lowerProg p) p.memBytes)
-  let s ← (Asm.msem A64.isa A64.linux).run ω (img.init A64.linux, 0) fuel
+  let s ← (Asm.msem A64.isa A64.linux).run oracle (img.init A64.linux, 0) fuel
   pure s.1.world.events
 
 -- the checks of `Tests/Select.lean` for terms, primitives and programs, on arm64

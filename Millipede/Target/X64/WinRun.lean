@@ -25,74 +25,74 @@ attribute [local reducible] isa
 
 /-- A run of `n` machine steps of the Linux machine from `s` at clock `c` to `s'`, every state of
 which satisfies `Q`, that changes memory only by stores. -/
-def Run (ω : Oracle) (Q : State → Prop) (s : State) (c n : Nat) (s' : State) : Prop :=
-  Sel.Leg (A := arch) linux ω Q s c n s' ∧ Memory.Frame s.mem s'.mem
+def Run (oracle : Oracle) (Q : State → Prop) (s : State) (c n : Nat) (s' : State) : Prop :=
+  Sel.Leg (A := arch) linux oracle Q s c n s' ∧ Memory.Frame s.mem s'.mem
 
-theorem Run.trans {ω : Oracle} {Q : State → Prop} {s s₁ s₂ : State} {c n₁ n₂ : Nat}
-    (h₁ : Run ω Q s c n₁ s₁) (h₂ : Run ω Q s₁ (c + n₁) n₂ s₂) : Run ω Q s c (n₁ + n₂) s₂ :=
+theorem Run.trans {oracle : Oracle} {Q : State → Prop} {s s₁ s₂ : State} {c n₁ n₂ : Nat}
+    (h₁ : Run oracle Q s c n₁ s₁) (h₂ : Run oracle Q s₁ (c + n₁) n₂ s₂) : Run oracle Q s c (n₁ + n₂) s₂ :=
   ⟨h₁.1.trans h₂.1, h₁.2.trans h₂.2⟩
 
-theorem Run.mono {ω : Oracle} {Q Q' : State → Prop} {s s' : State} {c n : Nat}
-    (hQ : ∀ x, Q x → Q' x) (h : Run ω Q s c n s') : Run ω Q' s c n s' :=
+theorem Run.mono {oracle : Oracle} {Q Q' : State → Prop} {s s' : State} {c n : Nat}
+    (hQ : ∀ x, Q x → Q' x) (h : Run oracle Q s c n s') : Run oracle Q' s c n s' :=
   ⟨h.1.mono hQ, h.2⟩
 
 /-- The last state of a run satisfies `Q`. -/
-theorem Run.last {ω : Oracle} {Q : State → Prop} {s s' : State} {c n : Nat} (h : Run ω Q s c n s') :
+theorem Run.last {oracle : Oracle} {Q : State → Prop} {s s' : State} {c n : Nat} (h : Run oracle Q s c n s') :
     Q s' :=
   h.1.all n (Nat.le_refl _) _ h.1.run
 
 /-- One machine step that executes the instruction encoded at `rip`, from and to states that
 satisfy `Q`, is a run. -/
-theorem run_one {ω : Oracle} {Q : State → Prop} {s s' : State} {i : Instr} (c : Nat)
+theorem run_one {oracle : Oracle} {Q : State → Prop} {s s' : State} {i : Instr} (c : Nat)
     (hh : s.world.halted = false) (hc : s.mem.CodeAt s.regs.rip (encode i))
-    (hx : exec (linux.trap ω) i (encode i).length s = some s') (hQ : Q s) (hQ' : Q s') :
-    Run ω Q s c 1 s' :=
+    (hx : exec (linux.trap oracle) i (encode i).length s = some s') (hQ : Q s) (hQ' : Q s') :
+    Run oracle Q s c 1 s' :=
   ⟨Sel.Leg.one (step_exec hh hc hx) hQ hQ',
-    (laws.exec_respects (linux.trap ω) i _ s s' (linux.trap_respects ω) hx).1⟩
+    (laws.exec_respects (linux.trap oracle) i _ s s' (linux.trap_respects oracle) hx).1⟩
 
 /-- Executes `is` from `s`, provided that the world has not halted before an instruction, that
 every instruction falls through to the next and that every state after one satisfies `q`. -/
-def go (ω : Oracle) (q : State → Bool) : List Instr → State → Option State
+def go (oracle : Oracle) (q : State → Bool) : List Instr → State → Option State
   | [], s => some s
   | i :: is, s =>
     if s.world.halted then none else
-    match exec (linux.trap ω) i (encode i).length s with
+    match exec (linux.trap oracle) i (encode i).length s with
     | some s₁ =>
-      if s₁.regs.rip = s.regs.rip + UInt64.ofNat (encode i).length ∧ q s₁ = true then go ω q is s₁
+      if s₁.regs.rip = s.regs.rip + UInt64.ofNat (encode i).length ∧ q s₁ = true then go oracle q is s₁
       else none
     | none => none
 
-@[simp] theorem go_nil (ω : Oracle) (q : State → Bool) (s : State) : go ω q [] s = some s := rfl
+@[simp] theorem go_nil (oracle : Oracle) (q : State → Bool) (s : State) : go oracle q [] s = some s := rfl
 
-theorem go_cons {ω : Oracle} {q : State → Bool} {i : Instr} {is : List Instr} {s s₁ : State}
-    (hh : s.world.halted = false) (hx : exec (linux.trap ω) i (encode i).length s = some s₁)
+theorem go_cons {oracle : Oracle} {q : State → Bool} {i : Instr} {is : List Instr} {s s₁ : State}
+    (hh : s.world.halted = false) (hx : exec (linux.trap oracle) i (encode i).length s = some s₁)
     (hpc : s₁.regs.rip = s.regs.rip + UInt64.ofNat (encode i).length) (hq : q s₁ = true) :
-    go ω q (i :: is) s = go ω q is s₁ := by
+    go oracle q (i :: is) s = go oracle q is s₁ := by
   simp only [go, hh, hx, Bool.false_eq_true, ite_false]
   exact ite_eq_left_iff.mpr fun h => absurd ⟨hpc, hq⟩ h
 
-theorem go_append (ω : Oracle) (q : State → Bool) : ∀ (xs ys : List Instr) (s : State),
-    go ω q (xs ++ ys) s = (go ω q xs s).bind (go ω q ys)
+theorem go_append (oracle : Oracle) (q : State → Bool) : ∀ (xs ys : List Instr) (s : State),
+    go oracle q (xs ++ ys) s = (go oracle q xs s).bind (go oracle q ys)
   | [], _, _ => rfl
   | x :: xs, ys, s => by
     simp only [List.cons_append, go]
     split
     · rfl
-    · cases exec (linux.trap ω) x (encode x).length s with
+    · cases exec (linux.trap oracle) x (encode x).length s with
       | none => rfl
       | some s₁ =>
         simp only
         split
-        · exact go_append ω q xs ys s₁
+        · exact go_append oracle q xs ys s₁
         · rfl
 
 /-- A stretch that `go` completes from a state that satisfies `q`, whose instructions are at
 `rip` in W^X memory, is a run of one step per instruction, every state of which satisfies `q`,
 and it ends after the stretch. -/
-theorem go_leg {ω : Oracle} {q : State → Bool} : ∀ {is : List Instr} {s s' : State} (c : Nat),
+theorem go_leg {oracle : Oracle} {q : State → Bool} : ∀ {is : List Instr} {s s' : State} (c : Nat),
     s.mem.WxorX → s.mem.CodeAt s.regs.rip (is.flatMap encode) → q s = true →
-    go ω q is s = some s' →
-    Run ω (fun x => q x = true) s c is.length s' ∧
+    go oracle q is s = some s' →
+    Run oracle (fun x => q x = true) s c is.length s' ∧
       s'.regs.rip = s.regs.rip + UInt64.ofNat (is.flatMap encode).length
   | [], s, s', c, _, _, hq, h => by
     cases h
@@ -102,7 +102,7 @@ theorem go_leg {ω : Oracle} {q : State → Bool} : ∀ {is : List Instr} {s s' 
     split at h
     · cases h
     · rename_i hh
-      cases hx : exec (linux.trap ω) i (encode i).length s with
+      cases hx : exec (linux.trap oracle) i (encode i).length s with
       | none => rw [hx] at h; cases h
       | some s₁ =>
         rw [hx] at h
@@ -123,19 +123,19 @@ theorem go_leg {ω : Oracle} {q : State → Bool} : ∀ {is : List Instr} {s s' 
 
 /-- A stretch that `go` completes from a state whose memory arose by stores from the W^X memory
 `m` that holds its code. -/
-theorem run_go {ω : Oracle} {q : State → Bool} {m : Memory} {is : List Instr} {s s' : State}
+theorem run_go {oracle : Oracle} {q : State → Bool} {m : Memory} {is : List Instr} {s s' : State}
     (c : Nat) (hwx : m.WxorX) (hF : Memory.Frame m s.mem)
-    (hc : m.CodeAt s.regs.rip (is.flatMap encode)) (hq : q s = true) (hg : go ω q is s = some s') :
-    Run ω (fun x => q x = true) s c is.length s' ∧
+    (hc : m.CodeAt s.regs.rip (is.flatMap encode)) (hq : q s = true) (hg : go oracle q is s = some s') :
+    Run oracle (fun x => q x = true) s c is.length s' ∧
       s'.regs.rip = s.regs.rip + UInt64.ofNat (is.flatMap encode).length :=
   go_leg c (hF.wxorx hwx) (Sel.codeAt_frame hwx hF _ _ hc) hq hg
 
 /-- One instruction in the same setting as `run_go`, which need not fall through. -/
-theorem run_one' {ω : Oracle} {Q : State → Prop} {m : Memory} {i : Instr} {s s' : State} (c : Nat)
+theorem run_one' {oracle : Oracle} {Q : State → Prop} {m : Memory} {i : Instr} {s s' : State} (c : Nat)
     (hwx : m.WxorX) (hF : Memory.Frame m s.mem) (hh : s.world.halted = false)
     (hc : m.CodeAt s.regs.rip (encode i))
-    (hx : exec (linux.trap ω) i (encode i).length s = some s') (hQ : Q s) (hQ' : Q s') :
-    Run ω Q s c 1 s' :=
+    (hx : exec (linux.trap oracle) i (encode i).length s = some s') (hQ : Q s) (hQ' : Q s') :
+    Run oracle Q s c 1 s' :=
   run_one c hh (Sel.codeAt_frame hwx hF _ _ hc) hx hQ hQ'
 
 /-- The bytes of `xs ++ ys` at `q` are those of `xs` at `q` and of `ys` after them. -/
@@ -323,20 +323,20 @@ theorem res_entry {ρ : Asm.Ref → Option UInt64} {a : UInt64} {is : List Instr
       show ((entryC ++ [Instr.load Reg.rax (slotMem {} 1)]).flatMap encode).length = 44 from rfl]; grind
 
 /-- What a run of the routine at `a₀` relies on: the W^X memory `m` that the run starts from holds
-the routine's code, resolved with the symbol map `σ`, and satisfies `Sys`. -/
-structure Ctx (σ : String → Option UInt64) (m : Memory) (a₀ : UInt64) : Prop where
+the routine's code, resolved with the symbol map `symTab`, and satisfies `Sys`. -/
+structure Ctx (symTab : String → Option UInt64) (m : Memory) (a₀ : UInt64) : Prop where
   wx : m.WxorX
-  sys : Sys σ m
-  entry : Sel.SeqAt (A := arch) m ((sysFn {}).refAddr σ a₀) a₀ (sysFn {}).entry
+  sys : Sys symTab m
+  entry : Sel.SeqAt (A := arch) m ((sysFn {}).refAddr symTab a₀) a₀ (sysFn {}).entry
   blocks : ∀ l b, (sysFn {}).blocks[l]? = some b →
-    Sel.SeqAt (A := arch) m ((sysFn {}).refAddr σ a₀) (a₀ + UInt64.ofNat ((sysFn {}).labelOff l)) b
+    Sel.SeqAt (A := arch) m ((sysFn {}).refAddr symTab a₀) (a₀ + UInt64.ofNat ((sysFn {}).labelOff l)) b
 
 theorem labelOff_sys : (sysFn {}).labelOff 0 = 114 ∧ (sysFn {}).labelOff 1 = 155 ∧
     (sysFn {}).labelOff 2 = 222 ∧ (sysFn {}).labelOff 3 = 233 ∧ (sysFn {}).labelOff 4 = 277 ∧
     (sysFn {}).labelOff 5 = 293 ∧ (sysFn {}).labelOff 6 = 314 := by decide
 
-theorem label_sys {σ : String → Option UInt64} {a₀ : UInt64} {l : Nat} (hl : l ≤ 7) {T : UInt64}
-    (h : (sysFn {}).refAddr σ a₀ (.label l) = some T) : T = a₀ + UInt64.ofNat ((sysFn {}).labelOff l) := by
+theorem label_sys {symTab : String → Option UInt64} {a₀ : UInt64} {l : Nat} (hl : l ≤ 7) {T : UInt64}
+    (h : (sysFn {}).refAddr symTab a₀ (.label l) = some T) : T = a₀ + UInt64.ofNat ((sysFn {}).labelOff l) := by
   rw [Sel.label_addr hl] at h; exact (Option.some.inj h).symm
 
 /-- The resolved entry of the routine. -/
@@ -346,8 +346,8 @@ def entryIs (xD x₅ x₀ : UInt32) : List Instr :=
 
 /-- The routine's entry at `a₀`: the address `D` of `mp_win_end`, the displacements of the `lea`
 of `D`, of the jump to block 5 and of the return address, block 0, and the instructions' bytes. -/
-theorem Ctx.entryCode {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx σ m a₀) :
-    ∃ D xD x₅ x₀, σ endSym = some D ∧ a₀ + 32 + sext32 xD = D ∧
+theorem Ctx.entryCode {symTab : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx symTab m a₀) :
+    ∃ D xD x₅ x₀, symTab endSym = some D ∧ a₀ + 32 + sext32 xD = D ∧
       a₀ + 59 + sext32 x₅ = a₀ + 293 ∧ a₀ + 110 + sext32 x₀ = a₀ + 114 ∧
       m.CodeAt a₀ ((entryIs xD x₅ x₀).flatMap encode) := by
   obtain ⟨is, hr, hcd⟩ := code_of_seq hc.entry
@@ -403,21 +403,21 @@ theorem sub_sub_eq (x a b : UInt64) : x - a - b = x - (a + b) := by grind
 theorem sub_sub_self (x d : UInt64) : x - (x - d) = d := by grind
 
 /-- A step of a stretch whose end satisfies `P`. -/
-theorem go_ex {ω : Oracle} {q : State → Bool} {P : State → Prop} {i : Instr} {is : List Instr}
-    {s s₁ : State} (hh : s.world.halted = false) (hx : exec (linux.trap ω) i (encode i).length s = some s₁)
+theorem go_ex {oracle : Oracle} {q : State → Bool} {P : State → Prop} {i : Instr} {is : List Instr}
+    {s s₁ : State} (hh : s.world.halted = false) (hx : exec (linux.trap oracle) i (encode i).length s = some s₁)
     (hpc : s₁.regs.rip = s.regs.rip + UInt64.ofNat (encode i).length) (hq : q s₁ = true)
-    (h : ∃ u, go ω q is s₁ = some u ∧ P u) : ∃ u, go ω q (i :: is) s = some u ∧ P u := by
+    (h : ∃ u, go oracle q is s₁ = some u ∧ P u) : ∃ u, go oracle q (i :: is) s = some u ∧ P u := by
   rw [go_cons hh hx hpc hq]; exact h
 
 /-- A `push` in a stretch whose end satisfies `P`. -/
-theorem go_push {ω : Oracle} {q : State → Bool} {P : State → Prop} {r : Reg} {is : List Instr}
+theorem go_push {oracle : Oracle} {q : State → Bool} {P : State → Prop} {r : Reg} {is : List Instr}
     {s : State} {m' : Memory} (hh : s.world.halted = false)
     (hs : store64 s.mem (s.regs.gpr .rsp - 8) (s.regs.gpr r) = some m')
     (hq : q { s with mem := m', regs := { s.regs.set .rsp (s.regs.gpr .rsp - 8) with
       rip := s.regs.rip + UInt64.ofNat (encode (.push r)).length } } = true)
-    (h : ∃ u, go ω q is { s with mem := m', regs := { s.regs.set .rsp (s.regs.gpr .rsp - 8) with
+    (h : ∃ u, go oracle q is { s with mem := m', regs := { s.regs.set .rsp (s.regs.gpr .rsp - 8) with
       rip := s.regs.rip + UInt64.ofNat (encode (.push r)).length } } = some u ∧ P u) :
-    ∃ u, go ω q (.push r :: is) s = some u ∧ P u :=
+    ∃ u, go oracle q (.push r :: is) s = some u ∧ P u :=
   go_ex hh (by simp [exec, hs]) rfl hq h
 
 /-- The registers the routine saves, in the order of their pushes. -/
@@ -430,12 +430,12 @@ def Saved (mem : Memory) (sp0 : UInt64) (r : Regs) : Prop :=
 
 /-- The entry up to the `lea` of `mp_win_end`: the five saves, the alignment of `rsp` and the
 80-byte frame. Only the saves' bytes change, below the return address at `sp0 - 8`. -/
-theorem run_entryA {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64}
-    {lo N : Nat} {sp0 : UInt64} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_entryA {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ : UInt64}
+    {lo N : Nat} {sp0 : UInt64} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀) (hsp : u.regs.gpr .rsp = sp0 - 8)
     (hR : Sel.Region u.mem lo N) (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
     (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 8 u' ∧ u'.regs.rip = a₀ + 25 ∧
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 8 u' ∧ u'.regs.rip = a₀ + 25 ∧
       u'.regs.gpr .rbp = sp0 - 16 ∧ u'.regs.gpr .rsp = frameSp sp0 ∧
       (∀ r, r ≠ .rsp → r ≠ .rbp → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = u.world ∧
       Sel.Region u'.mem lo N ∧ Saved u'.mem sp0 u.regs ∧
@@ -467,7 +467,7 @@ theorem run_entryA {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   have e2 : sext32 80 = 80 := by decide
   have st : ∀ {mm mm' : Memory} {a a' v v' : UInt64}, store64 mm a v = some mm' → a' = a → v' = v →
       store64 mm a' v' = some mm' := by intros; subst_vars; assumption
-  have hg : ∃ u', go ω (inWin sp0) entryA u = some u' ∧ u'.regs.rip = u.regs.rip + 25 ∧
+  have hg : ∃ u', go oracle (inWin sp0) entryA u = some u' ∧ u'.regs.rip = u.regs.rip + 25 ∧
       u'.regs.gpr .rbp = sp0 - 16 ∧ u'.regs.gpr .rsp = frameSp sp0 ∧
       (∀ r, r ≠ .rsp → r ≠ .rbp → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = u.world ∧
       u'.mem = m5 := by
@@ -528,8 +528,8 @@ theorem iatBytes_slot : ∀ k < 4, ∀ i < 8,
 
 /-- Import slot `k` of the routine, at `idataAt D + 80 + 8 k`, holds the address of model
 function `k`. -/
-theorem load_slot {σ : String → Option UInt64} {m : Memory} {D : UInt64} (hs : Sys σ m)
-    (hD : σ endSym = some D) {k : Nat} (hk : k < 4) :
+theorem load_slot {symTab : String → Option UInt64} {m : Memory} {D : UInt64} (hs : Sys symTab m)
+    (hD : symTab endSym = some D) {k : Nat} (hk : k < 4) :
     load64 m (idataAt D + UInt64.ofNat (80 + 8 * k)) = some (k32Addr k) := by
   obtain ⟨hb, hG⟩ := hs.2 D hD
   have hl : iatBytes.length = 32 := rfl
@@ -581,16 +581,16 @@ theorem entry_parts {m : Memory} {a₀ : UInt64} {xD x₅ x₀ : UInt32}
 
 /-- The `lea` of `mp_win_end`, the rounding of its address up to the import section and the test
 of `exit`, from the end of `run_entryA`. Only `rbx` and the flags change. -/
-theorem run_entryB {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 D : UInt64}
-    {xD : UInt32} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_entryB {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 D : UInt64}
+    {xD : UInt32} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 25) (hq : inWin sp0 u = true)
     (hcd : m.CodeAt (a₀ + UInt64.ofNat 25) (([Instr.lea .rbx (.rip xD)] ++ entryB).flatMap encode))
     (hxD : a₀ + 32 + sext32 xD = D) (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 4 u' ∧ u'.regs.rip = a₀ + UInt64.ofNat 53 ∧
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 4 u' ∧ u'.regs.rip = a₀ + UInt64.ofNat 53 ∧
       u'.regs.gpr .rbx = idataAt D ∧ (∀ r, r ≠ .rbx → u'.regs.gpr r = u.regs.gpr r) ∧
       u'.regs.flags = (Alu.eval .cmp (u.regs.gpr .rax) (sext32 60)).2 ∧ u'.mem = u.mem ∧
       u'.world = u.world := by
-  have hg : ∃ u', go ω (inWin sp0) ([Instr.lea .rbx (.rip xD)] ++ entryB) u = some u' ∧
+  have hg : ∃ u', go oracle (inWin sp0) ([Instr.lea .rbx (.rip xD)] ++ entryB) u = some u' ∧
       u'.regs.gpr .rbx = idataAt D ∧ (∀ r, r ≠ .rbx → u'.regs.gpr r = u.regs.gpr r) ∧
       u'.regs.flags = (Alu.eval .cmp (u.regs.gpr .rax) (sext32 60)).2 ∧ u'.mem = u.mem ∧
       u'.world = u.world := by
@@ -612,13 +612,13 @@ theorem run_entryB {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   refine ⟨u', hRun, by rw [hrip, hp, ofNat_add3]; rfl, hbx, hr, hfl, hm, hw⟩
 
 /-- The test of `exit`: the entry's `je` to block 5 jumps when the call number is 60. -/
-theorem run_jccE {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 v : UInt64}
-    {x₅ : UInt32} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_jccE {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 v : UInt64}
+    {x₅ : UInt32} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 53) (hq : inWin sp0 u = true)
     (hfl : u.regs.flags = (Alu.eval .cmp v (sext32 60)).2)
     (hcd : m.CodeAt (a₀ + UInt64.ofNat 53) ([Instr.jcc .e x₅].flatMap encode))
     (hx₅ : a₀ + 59 + sext32 x₅ = a₀ + 293) (c : Nat) :
-    Run ω (fun x => inWin sp0 x = true) u c 1 (u.jump (if v = 60 then a₀ + 293 else a₀ + 59)) := by
+    Run oracle (fun x => inWin sp0 x = true) u c 1 (u.jump (if v = 60 then a₀ + 293 else a₀ + 59)) := by
   have e : u.regs.rip + UInt64.ofNat (encode (.jcc .e x₅)).length = a₀ + 59 := by
     rw [hp, show (encode (.jcc .e x₅)).length = 6 from rfl, ofNat_add3]; rfl
   have hz : (v - sext32 60 == 0) = decide (v = 60) := by
@@ -632,15 +632,15 @@ theorem run_jccE {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a�
 
 /-! ## The blocks -/
 
-theorem Ctx.blockCode {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx σ m a₀)
+theorem Ctx.blockCode {symTab : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx symTab m a₀)
     (l : Nat) (hl : l < 7) :
-    ∃ is, Asm.resolveAt arch ((sysFn {}).refAddr σ a₀) (a₀ + UInt64.ofNat ((sysFn {}).labelOff l))
+    ∃ is, Asm.resolveAt arch ((sysFn {}).refAddr symTab a₀) (a₀ + UInt64.ofNat ((sysFn {}).labelOff l))
       ((sysFn {}).blocks[l]'(by simp [sysFn]; omega)) = some is ∧
       m.CodeAt (a₀ + UInt64.ofNat ((sysFn {}).labelOff l)) (is.flatMap encode) :=
   code_of_seq (hc.blocks l _ (List.getElem?_eq_getElem _))
 
 /-- Block 5, the call of `ExitProcess` through import slot 0, which returns to block 6. -/
-theorem Ctx.block5 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx σ m a₀) :
+theorem Ctx.block5 {symTab : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx symTab m a₀) :
     ∃ x, a₀ + UInt64.ofNat 293 +
         UInt64.ofNat ([Instr.movRR .rcx .rdi, .load .rax (slotMem {} 0)].flatMap encode).length + 7 +
         sext32 x = a₀ + UInt64.ofNat 314 ∧
@@ -656,14 +656,14 @@ theorem Ctx.block5 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} 
   exact ⟨x, hx, hcd⟩
 
 /-- A `load` in a stretch whose end satisfies `P`. -/
-theorem go_load {ω : Oracle} {q : State → Bool} {P : State → Prop} {d : Reg} {mm : Mem}
+theorem go_load {oracle : Oracle} {q : State → Bool} {P : State → Prop} {d : Reg} {mm : Mem}
     {is : List Instr} {s : State} {v : UInt64} (hh : s.world.halted = false)
     (hl : load64 s.mem (mm.addr s.regs (s.regs.rip + UInt64.ofNat (encode (.load d mm)).length)) = some v)
     (hq : q { s with regs := { s.regs.set d v with
       rip := s.regs.rip + UInt64.ofNat (encode (.load d mm)).length } } = true)
-    (h : ∃ u, go ω q is { s with regs := { s.regs.set d v with
+    (h : ∃ u, go oracle q is { s with regs := { s.regs.set d v with
       rip := s.regs.rip + UInt64.ofNat (encode (.load d mm)).length } } = some u ∧ P u) :
-    ∃ u, go ω q (.load d mm :: is) s = some u ∧ P u :=
+    ∃ u, go oracle q (.load d mm :: is) s = some u ∧ P u :=
   go_ex hh (by simp only [exec, hl, Option.bind_some]; rfl) rfl hq h
 
 /-- The frame's words below `frameSp sp0`. -/
@@ -682,13 +682,13 @@ theorem win_sub {sp0 : UInt64} (h : 159 ≤ sp0.toNat) {d : Nat} (hd : d ≤ 16)
 /-- Block 5, from the `je` of the entry: the argument of `ExitProcess` in `rcx`, its address from
 import slot 0 and the call through the pushed return address, which enters the model function at
 `k32Addr 0` with `rsp` 8 below the frame. -/
-theorem run_block5 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 D : UInt64}
-    {lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_block5 {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 D : UInt64}
+    {lo N : Nat} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 293)
-    (hD : σ endSym = some D) (hbx : u.regs.gpr .rbx = idataAt D)
+    (hD : symTab endSym = some D) (hbx : u.regs.gpr .rbx = idataAt D)
     (hsp : u.regs.gpr .rsp = frameSp sp0) (hR : Sel.Region u.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N) (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 6 u' ∧ u'.regs.rip = k32Addr 0 ∧
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 6 u' ∧ u'.regs.rip = k32Addr 0 ∧
       u'.regs.gpr .rsp = frameSp sp0 - 8 ∧ u'.regs.gpr .rcx = u.regs.gpr .rdi ∧
       u'.world = u.world ∧ Sel.Region u'.mem lo N := by
   obtain ⟨x, hx, hcd⟩ := hc.block5
@@ -712,7 +712,7 @@ theorem run_block5 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   have w : ∀ d : Nat, d ≤ 16 → (sp0 - (frameSp sp0 - UInt64.ofNat d)).toNat ≤ sysStack :=
     fun d hd => win_sub (by omega) hd
   have w0 : (sp0 - frameSp sp0).toNat ≤ sysStack := by simpa using w 0 (by omega)
-  have hg : ∃ u', go ω (inWin sp0) [Instr.movRR .rcx .rdi, .load .rax (slotMem {} 0),
+  have hg : ∃ u', go oracle (inWin sp0) [Instr.movRR .rcx .rdi, .load .rax (slotMem {} 0),
       .lea .r11 (.rip x), .push .r11, .push .rax] u = some u' ∧
       u'.regs.gpr .rsp = frameSp sp0 - 16 ∧ u'.regs.gpr .rcx = u.regs.gpr .rdi ∧
       u'.world = u.world ∧ u'.mem = m2 := by
@@ -745,7 +745,7 @@ theorem run_block5 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
     rw [hm₁, hsp₁, show (frameSp sp0 - 16 : UInt64) = frameSp sp0 - UInt64.ofNat 16 from rfl,
       load_at hR2 (by rw [t16]; omega) (by rw [t16]; omega), hb2]
     simp [decodeLE_natBytes8]
-  have hR₂ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 5) hc.wx (hF.trans hR₁.2)
+  have hR₂ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 5) hc.wx (hF.trans hR₁.2)
     (by rw [hw₁]; exact hh) (by rw [hpc₁, hp]; simpa using hc₂)
     (s' := u₁.withRegs { u₁.regs.set .rsp (u₁.regs.gpr .rsp + 8) with rip := k32Addr 0 })
     (by simp [exec, hld]) (by simp [inWin, hsp₁]; exact w 16 (by omega))
@@ -781,47 +781,47 @@ theorem exit_code {m : Memory} (h : m.CodeAt k32Base k32Page.bytes) :
   exact (Sel.codeAt_append _ _ _ _ hc).1
 
 /-- A `jcc` that does not jump, in a stretch whose end satisfies `P`. -/
-theorem go_jccNot {ω : Oracle} {q : State → Bool} {P : State → Prop} {cc : Cond} {x : UInt32}
+theorem go_jccNot {oracle : Oracle} {q : State → Bool} {P : State → Prop} {cc : Cond} {x : UInt32}
     {is : List Instr} {s : State} (hh : s.world.halted = false) (hc : cc.eval s.regs.flags = false)
     (hq : q (s.jump (s.regs.rip + UInt64.ofNat (encode (.jcc cc x)).length)) = true)
-    (h : ∃ u, go ω q is (s.jump (s.regs.rip + UInt64.ofNat (encode (.jcc cc x)).length)) = some u ∧ P u) :
-    ∃ u, go ω q (.jcc cc x :: is) s = some u ∧ P u :=
+    (h : ∃ u, go oracle q is (s.jump (s.regs.rip + UInt64.ofNat (encode (.jcc cc x)).length)) = some u ∧ P u) :
+    ∃ u, go oracle q (.jcc cc x :: is) s = some u ∧ P u :=
   go_ex hh (by simp [exec, hc]) rfl hq h
 
 /-- A `storeI` in a stretch whose end satisfies `P`. -/
-theorem go_storeI {ω : Oracle} {q : State → Bool} {P : State → Prop} {mm : Mem} {imm : UInt32}
+theorem go_storeI {oracle : Oracle} {q : State → Bool} {P : State → Prop} {mm : Mem} {imm : UInt32}
     {is : List Instr} {s : State} {m' : Memory} (hh : s.world.halted = false)
     (hs : store64 s.mem (mm.addr s.regs (s.regs.rip + UInt64.ofNat (encode (.storeI mm imm)).length))
       (sext32 imm) = some m')
     (hq : q { s with mem := m', regs := { s.regs with
       rip := s.regs.rip + UInt64.ofNat (encode (.storeI mm imm)).length } } = true)
-    (h : ∃ u, go ω q is { s with mem := m', regs := { s.regs with
+    (h : ∃ u, go oracle q is { s with mem := m', regs := { s.regs with
       rip := s.regs.rip + UInt64.ofNat (encode (.storeI mm imm)).length } } = some u ∧ P u) :
-    ∃ u, go ω q (.storeI mm imm :: is) s = some u ∧ P u :=
+    ∃ u, go oracle q (.storeI mm imm :: is) s = some u ∧ P u :=
   go_ex hh (by simp [exec, hs]) rfl hq h
 
 /-- A `syscall` in a stretch whose end satisfies `P`. -/
-theorem go_syscall {ω : Oracle} {q : State → Bool} {P : State → Prop} {is : List Instr}
-    {s s' : State} (hh : s.world.halted = false) (ht : linux.trap ω s = some s')
+theorem go_syscall {oracle : Oracle} {q : State → Bool} {P : State → Prop} {is : List Instr}
+    {s s' : State} (hh : s.world.halted = false) (ht : linux.trap oracle s = some s')
     (hq : q (s'.withRegs { (s'.regs.set .rcx (s.regs.rip + UInt64.ofNat (encode .syscall).length)).set
       .r11 s'.regs.flags.image with rip := s.regs.rip + UInt64.ofNat (encode .syscall).length }) = true)
-    (h : ∃ u, go ω q is (s'.withRegs { (s'.regs.set .rcx (s.regs.rip +
+    (h : ∃ u, go oracle q is (s'.withRegs { (s'.regs.set .rcx (s.regs.rip +
       UInt64.ofNat (encode .syscall).length)).set .r11 s'.regs.flags.image with
         rip := s.regs.rip + UInt64.ofNat (encode .syscall).length }) = some u ∧ P u) :
-    ∃ u, go ω q (.syscall :: is) s = some u ∧ P u :=
+    ∃ u, go oracle q (.syscall :: is) s = some u ∧ P u :=
   go_ex hh (by simp [exec, ht]) (by simp [State.withRegs]) hq h
 
 /-- The four stores of the shadow space above `rsp + 8`, in a stretch whose end satisfies `P`,
 keep `rsp` and change only the 32 bytes from `rsp + 8`. -/
-theorem go_shadow {ω : Oracle} {sp0 : UInt64} {P : State → Prop} {is : List Instr} {s : State}
+theorem go_shadow {oracle : Oracle} {sp0 : UInt64} {P : State → Prop} {is : List Instr} {s : State}
     {lo N : Nat} (hh : s.world.halted = false) (hR : Sel.Region s.mem lo N)
     (h₁ : lo ≤ (s.regs.gpr .rsp + 8).toNat) (h₂ : (s.regs.gpr .rsp + 8).toNat + 32 ≤ lo + 8 * N)
     (hq : inWin sp0 s = true)
     (h : ∀ m', Sel.Region m' lo N → Memory.Frame s.mem m' →
       Keeps s.mem m' (s.regs.gpr .rsp + 8).toNat ((s.regs.gpr .rsp + 8).toNat + 32) →
-      ∃ u, go ω (inWin sp0) is { s with mem := m', regs := { s.regs with
+      ∃ u, go oracle (inWin sp0) is { s with mem := m', regs := { s.regs with
         rip := s.regs.rip + UInt64.ofNat (shadow.flatMap encode).length } } = some u ∧ P u) :
-    ∃ u, go ω (inWin sp0) (shadow ++ is) s = some u ∧ P u := by
+    ∃ u, go oracle (inWin sp0) (shadow ++ is) s = some u ∧ P u := by
   have hT := hR.top
   generalize hb : s.regs.gpr .rsp + 8 = b at h₁ h₂ h
   have t : ∀ k : Nat, k ≤ 24 → (b + UInt64.ofNat k).toNat = b.toNat + k := fun k hk => by
@@ -861,9 +861,9 @@ theorem frameSp_mod {sp0 : UInt64} (h : 159 ≤ sp0.toNat) : (frameSp sp0).toNat
   rw [frameSp_toNat (by omega)]; omega
 
 /-- `exit` writes `0` to `rax`, keeps memory and halts the world after its event. -/
-theorem trap_exit {ω : Oracle} {u : State} (h : u.regs.gpr .rax = 60) :
-    linux.trap ω u = some ⟨u.regs.set .rax 0, u.mem,
-      (u.world.ask ω ⟨"exit", [u.regs.gpr .rdi], [], []⟩ true).2⟩ := by
+theorem trap_exit {oracle : Oracle} {u : State} (h : u.regs.gpr .rax = 60) :
+    linux.trap oracle u = some ⟨u.regs.set .rax 0, u.mem,
+      (u.world.ask oracle ⟨"exit", [u.regs.gpr .rdi], [], []⟩ true).2⟩ := by
   have e : linux.sysCall u = some (⟨"exit", [u.regs.gpr .rdi], [], []⟩, true) := by simp [linux, h]
   have e' : linux.sysOut u = [] := by simp [linux, h]
   unfold Abi.trap
@@ -876,15 +876,15 @@ theorem trap_exit {ω : Oracle} {u : State} (h : u.regs.gpr .rax = 60) :
 /-- The start of a model function, entered with `rsp` 8 below the frame: the alignment test passes
 and the four stores of the shadow space change only the 32 bytes of the frame from `frameSp sp0`.
 Afterwards `rax` is 8 and every other register is kept. -/
-theorem go_checks {ω : Oracle} {sp0 : UInt64} {P : State → Prop} {rest is : List Instr} {s : State}
+theorem go_checks {oracle : Oracle} {sp0 : UInt64} {P : State → Prop} {rest is : List Instr} {s : State}
     {lo N : Nat} (hh : s.world.halted = false) (hsp : s.regs.gpr .rsp = frameSp sp0 - 8)
     (hR : Sel.Region s.mem lo N) (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
     (h : ∀ s', s'.regs.gpr = (s.regs.set .rax 8).gpr →
       s'.regs.rip = s.regs.rip + UInt64.ofNat ((checkIs rest ++ shadow).flatMap encode).length →
       s'.world = s.world → Sel.Region s'.mem lo N → Memory.Frame s.mem s'.mem →
       Keeps s.mem s'.mem (frameSp sp0).toNat ((frameSp sp0).toNat + 32) → inWin sp0 s' = true →
-      ∃ u, go ω (inWin sp0) is s' = some u ∧ P u) :
-    ∃ u, go ω (inWin sp0) (checkIs rest ++ shadow ++ is) s = some u ∧ P u := by
+      ∃ u, go oracle (inWin sp0) is s' = some u ∧ P u) :
+    ∃ u, go oracle (inWin sp0) (checkIs rest ++ shadow ++ is) s = some u ∧ P u := by
   have hlo' : lo + 159 ≤ sp0.toNat := hlo
   have hf := frameSp_toNat (sp0 := sp0) (by omega)
   have hq : inWin sp0 s = true := by
@@ -915,20 +915,20 @@ theorem go_checks {ω : Oracle} {sp0 : UInt64} {P : State → Prop} {rest is : L
 
 /-- The model code of `ExitProcess`, entered with `rsp` 8 below the frame: its 11 instructions
 up to and including the system call `exit(rcx)`, which halts the world. -/
-theorem run_exitModel {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 : UInt64}
-    {lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_exitModel {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 : UInt64}
+    {lo N : Nat} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = k32Addr 0)
     (hsp : u.regs.gpr .rsp = frameSp sp0 - 8) (hR : Sel.Region u.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N) (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 11 u' ∧
-      u'.world = (u.world.ask ω ⟨"exit", [u.regs.gpr .rcx], [], []⟩ true).2 := by
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 11 u' ∧
+      u'.world = (u.world.ask oracle ⟨"exit", [u.regs.gpr .rcx], [], []⟩ true).2 := by
   have hlo' : lo + 159 ≤ sp0.toNat := hlo
   have hf := frameSp_toNat (sp0 := sp0) (by omega)
   have hq : inWin sp0 u = true := by
     simp only [inWin, hsp, decide_eq_true_eq]
     exact win_sub (d := 8) (by omega) (by omega)
-  have hg : ∃ u', go ω (inWin sp0) (checkIs (shadow ++ exitBody ++ [.ret]) ++ shadow ++ exitBody) u =
-      some u' ∧ u'.world = (u.world.ask ω ⟨"exit", [u.regs.gpr .rcx], [], []⟩ true).2 := by
+  have hg : ∃ u', go oracle (inWin sp0) (checkIs (shadow ++ exitBody ++ [.ret]) ++ shadow ++ exitBody) u =
+      some u' ∧ u'.world = (u.world.ask oracle ⟨"exit", [u.regs.gpr .rcx], [], []⟩ true).2 := by
     refine go_checks hh hsp hR hlo htop fun s' hg _ hw _ _ _ hq => ?_
     have hs : s'.world.halted = false := by rw [hw]; exact hh
     have hg' : ∀ r, s'.regs.gpr r = (u.regs.set .rax 8).gpr r := fun r => congrFun hg r
@@ -962,19 +962,19 @@ def gshRegs : List Reg := [.rax, .rcx, .rdx, .r8, .r9, .r10, .r11, .rsp]
 /-- The model code of `GetStdHandle`, entered with `rsp` 8 below the frame and the return address
 `R` there: its 16 instructions return the argument `rcx` in `rax`, write fixed values to the
 shadow space and the registers of `clobber`, and return to `R`. -/
-theorem run_gshModel {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 R : UInt64}
-    {lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_gshModel {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 R : UInt64}
+    {lo N : Nat} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = k32Addr 1)
     (hsp : u.regs.gpr .rsp = frameSp sp0 - 8) (hR : Sel.Region u.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
     (hret : Sel.bytesFrom u.mem (frameSp sp0 - 8) 8 = natBytes 8 R.toNat) (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 16 u' ∧ u'.regs.rip = R ∧
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 16 u' ∧ u'.regs.rip = R ∧
       u'.regs.gpr .rsp = frameSp sp0 ∧ u'.regs.gpr .rax = u.regs.gpr .rcx ∧
       (∀ r, r ∉ gshRegs → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = u.world ∧
       Sel.Region u'.mem lo N ∧ Keeps u.mem u'.mem (frameSp sp0).toNat ((frameSp sp0).toNat + 32) := by
   have hlo' : lo + 159 ≤ sp0.toNat := hlo
   have hf := frameSp_toNat (sp0 := sp0) (by omega)
-  have hg : ∃ u', go ω (inWin sp0) (checkIs (shadow ++ gshBody ++ [.ret]) ++ shadow ++ gshBody) u =
+  have hg : ∃ u', go oracle (inWin sp0) (checkIs (shadow ++ gshBody ++ [.ret]) ++ shadow ++ gshBody) u =
       some u' ∧ u'.regs.gpr .rsp = frameSp sp0 - 8 ∧ u'.regs.gpr .rax = u.regs.gpr .rcx ∧
       (∀ r, r ∉ gshRegs → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = u.world ∧
       Sel.Region u'.mem lo N ∧ Keeps u.mem u'.mem (frameSp sp0).toNat ((frameSp sp0).toNat + 32) := by
@@ -1002,7 +1002,7 @@ theorem run_gshModel {ω : Oracle} {σ : String → Option UInt64} {m : Memory} 
       load_at hR₁ (by rw [t8]; omega) (by rw [t8]; omega), hK₁.bytesFrom (by rw [t8]; omega) (by have := hR.top; rw [t8]; omega)]
     rw [show (frameSp sp0 - UInt64.ofNat 8) = frameSp sp0 - 8 from rfl, hret]
     simp [decodeLE_natBytes8]
-  have hR₂ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 15) hc.wx
+  have hR₂ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 15) hc.wx
     (hF.trans hRun.2) (by rw [hw₁]; exact hh)
     (by rw [hpc, hp]; simpa using (code_split (gsh_code hc.sys.1.1)).2)
     (s' := u₁.withRegs { u₁.regs.set .rsp (u₁.regs.gpr .rsp + 8) with rip := R })
@@ -1017,15 +1017,15 @@ theorem run_gshModel {ω : Oracle} {σ : String → Option UInt64} {m : Memory} 
 /-! ## The call of `GetStdHandle` -/
 
 /-- A `store` in a stretch whose end satisfies `P`. -/
-theorem go_store {ω : Oracle} {q : State → Bool} {P : State → Prop} {mm : Mem} {r : Reg}
+theorem go_store {oracle : Oracle} {q : State → Bool} {P : State → Prop} {mm : Mem} {r : Reg}
     {is : List Instr} {s : State} {m' : Memory} (hh : s.world.halted = false)
     (hs : store64 s.mem (mm.addr s.regs (s.regs.rip + UInt64.ofNat (encode (.store mm r)).length))
       (s.regs.gpr r) = some m')
     (hq : q { s with mem := m', regs := { s.regs with
       rip := s.regs.rip + UInt64.ofNat (encode (.store mm r)).length } } = true)
-    (h : ∃ u, go ω q is { s with mem := m', regs := { s.regs with
+    (h : ∃ u, go oracle q is { s with mem := m', regs := { s.regs with
       rip := s.regs.rip + UInt64.ofNat (encode (.store mm r)).length } } = some u ∧ P u) :
-    ∃ u, go ω q (.store mm r :: is) s = some u ∧ P u :=
+    ∃ u, go oracle q (.store mm r :: is) s = some u ∧ P u :=
   go_ex hh (by simp [exec, hs]) rfl hq h
 
 /-- The registers that the entry's call of `GetStdHandle` writes. -/
@@ -1035,17 +1035,17 @@ def callRegs : List Reg := [.rax, .rcx, .r11, .rsp]
 `rsp + 48`, `rsp + 56` and `rsp + 64`, the argument `-10 - rdi` of `GetStdHandle` in `rcx`, and the
 call of import slot 1 with the return address of block 0, which enters `GetStdHandle`'s model code
 with `rsp` 8 below the frame. -/
-theorem run_entryC {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 D : UInt64}
-    {x₀ : UInt32} {lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_entryC {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 D : UInt64}
+    {x₀ : UInt32} {lo N : Nat} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 59)
     (hcd : m.CodeAt (a₀ + UInt64.ofNat 59) ((entryC ++ [Instr.load .rax (slotMem {} 1),
       .lea .r11 (.rip x₀), .push .r11, .push .rax]).flatMap encode))
     (hcr : m.CodeAt (a₀ + UInt64.ofNat 113) ([Instr.ret].flatMap encode))
     (hx₀ : a₀ + 110 + sext32 x₀ = a₀ + 114)
-    (hD : σ endSym = some D) (hbx : u.regs.gpr .rbx = idataAt D)
+    (hD : symTab endSym = some D) (hbx : u.regs.gpr .rbx = idataAt D)
     (hsp : u.regs.gpr .rsp = frameSp sp0) (hR : Sel.Region u.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N) (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 10 u' ∧ u'.regs.rip = k32Addr 1 ∧
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 10 u' ∧ u'.regs.rip = k32Addr 1 ∧
       u'.regs.gpr .rsp = frameSp sp0 - 8 ∧ u'.regs.gpr .rcx = (0 - 10) - u.regs.gpr .rdi ∧
       (∀ r, r ∉ callRegs → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = u.world ∧
       Sel.Region u'.mem lo N ∧
@@ -1081,7 +1081,7 @@ theorem run_entryC {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
       store64 mm a' v' = some mm' := by intros; subst_vars; assumption
   have w0 : (sp0 - frameSp sp0).toNat ≤ sysStack := by
     simpa using win_sub (sp0 := sp0) (d := 0) (by omega) (by omega)
-  have hg : ∃ u', go ω (inWin sp0) (entryC ++ [Instr.load .rax (slotMem {} 1), .lea .r11 (.rip x₀),
+  have hg : ∃ u', go oracle (inWin sp0) (entryC ++ [Instr.load .rax (slotMem {} 1), .lea .r11 (.rip x₀),
       .push .r11, .push .rax]) u = some u' ∧
       u'.regs.gpr .rsp = frameSp sp0 - 16 ∧ u'.regs.gpr .rcx = (0 - 10) - u.regs.gpr .rdi ∧
       (∀ r, r ∉ callRegs → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = u.world ∧ u'.mem = m5 := by
@@ -1124,7 +1124,7 @@ theorem run_entryC {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
     rw [hm₁, hsp₁, show (frameSp sp0 - 16 : UInt64) = frameSp sp0 - UInt64.ofNat 16 from rfl,
       load_at hR5 (by rw [t16]; omega) (by rw [t16]; omega), hb5]
     simp [decodeLE_natBytes8]
-  have hR₂ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 9) hc.wx
+  have hR₂ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 9) hc.wx
     (hF.trans hRun.2) (by rw [hw₁]; exact hh)
     (by
       rw [hpc, hp, show ((entryC ++ [Instr.load .rax (slotMem {} 1), .lea .r11 (.rip x₀), .push .r11,
@@ -1163,31 +1163,31 @@ theorem run_entryC {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
 /-- The routine on `exit`: from its entry at `a₀`, with the return address at `sp0 - 8` and the
 call number 60, its 19 instructions up to the call of `ExitProcess` and the 11 of the model code
 halt the world with the event of `exit(rdi)`. -/
-theorem run_exit {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 : UInt64}
-    {lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_exit {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 : UInt64}
+    {lo N : Nat} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀) (hsp : u.regs.gpr .rsp = sp0 - 8)
     (hrax : u.regs.gpr .rax = 60) (hR : Sel.Region u.mem lo N) (hlo : lo + sysStack ≤ sp0.toNat)
     (htop : sp0.toNat ≤ lo + 8 * N) (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 30 u' ∧
-      u'.world = (u.world.ask ω ⟨"exit", [u.regs.gpr .rdi], [], []⟩ true).2 := by
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 30 u' ∧
+      u'.world = (u.world.ask oracle ⟨"exit", [u.regs.gpr .rdi], [], []⟩ true).2 := by
   obtain ⟨D, xD, x₅, x₀, hD, hxD, hx₅, -, hcd⟩ := hc.entryCode
   obtain ⟨-, hcB, hcJ, -, -⟩ := entry_parts hcd
-  obtain ⟨u₁, hR₁, hp₁, -, hsp₁, hr₁, hw₁, hRg₁, -, -⟩ := run_entryA (ω := ω) hc hF hh hp hsp hR hlo htop c
+  obtain ⟨u₁, hR₁, hp₁, -, hsp₁, hr₁, hw₁, hRg₁, -, -⟩ := run_entryA (oracle := oracle) hc hF hh hp hsp hR hlo htop c
   have hh₁ : u₁.world.halted = false := by rw [hw₁]; exact hh
-  obtain ⟨u₂, hR₂, hp₂, hbx₂, hr₂, hfl₂, hm₂, hw₂⟩ := run_entryB (ω := ω) (sp0 := sp0) hc
+  obtain ⟨u₂, hR₂, hp₂, hbx₂, hr₂, hfl₂, hm₂, hw₂⟩ := run_entryB (oracle := oracle) (sp0 := sp0) hc
     (hF.trans hR₁.2) hh₁ hp₁ hR₁.last hcB hxD (c + 8)
   have hrax₁ : u₁.regs.gpr .rax = 60 := by rw [hr₁ _ (by decide) (by decide)]; exact hrax
   have hh₂ : u₂.world.halted = false := by rw [hw₂]; exact hh₁
   have hq₂ : inWin sp0 u₂ = true := hR₂.last
-  have hJ := run_jccE (ω := ω) (v := 60) (sp0 := sp0) hc (hF.trans (hR₁.2.trans hR₂.2)) hh₂ hp₂
+  have hJ := run_jccE (oracle := oracle) (v := 60) (sp0 := sp0) hc (hF.trans (hR₁.2.trans hR₂.2)) hh₂ hp₂
     hq₂ (by rw [hfl₂, hrax₁]) hcJ hx₅ (c + 8 + 4)
   simp only [↓reduceIte] at hJ
-  obtain ⟨u₄, hR₄, hp₄, hsp₄, hcx₄, hw₄, hRg₄⟩ := run_block5 (ω := ω) (sp0 := sp0) (D := D) (lo := lo) (N := N) hc
+  obtain ⟨u₄, hR₄, hp₄, hsp₄, hcx₄, hw₄, hRg₄⟩ := run_block5 (oracle := oracle) (sp0 := sp0) (D := D) (lo := lo) (N := N) hc
     (hF.trans (hR₁.2.trans (hR₂.2.trans hJ.2))) (by simpa [State.jump] using hh₂)
     (by simp [State.jump]) hD (by simpa [State.jump] using hbx₂)
     (by simp [State.jump, hr₂ .rsp (by decide), hsp₁]) (by simpa [State.jump, hm₂] using hRg₁)
     hlo htop (c + 8 + 4 + 1)
-  obtain ⟨u₅, hR₅, hw₅⟩ := run_exitModel (ω := ω) (sp0 := sp0) (lo := lo) (N := N) hc
+  obtain ⟨u₅, hR₅, hw₅⟩ := run_exitModel (oracle := oracle) (sp0 := sp0) (lo := lo) (N := N) hc
     (hF.trans (hR₁.2.trans (hR₂.2.trans (hJ.2.trans hR₄.2))))
     (by rw [hw₄]; simpa [State.jump] using hh₂) hp₄ hsp₄ hRg₄ hlo htop (c + 8 + 4 + 1 + 6)
   refine ⟨u₅, hR₁.trans (hR₂.trans (hJ.trans (hR₄.trans hR₅))), ?_⟩
@@ -1204,7 +1204,7 @@ def block0Is : List Instr :=
     .aluRR .cmp .r8 .rax]
 
 /-- Block 0 at `a₀ + 114`, whose `jbe` jumps to block 1 at `a₀ + 155`. -/
-theorem Ctx.block0 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx σ m a₀) :
+theorem Ctx.block0 {symTab : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx symTab m a₀) :
     ∃ x, a₀ + UInt64.ofNat 114 + UInt64.ofNat (block0Is.flatMap encode).length + 6 + sext32 x =
         a₀ + UInt64.ofNat 155 ∧
       m.CodeAt (a₀ + UInt64.ofNat 114)
@@ -1242,15 +1242,15 @@ theorem be_cap {n : UInt64} (h : n.toNat < 2 ^ 31) :
 /-- Block 0, where `GetStdHandle` returns with the handle in `rax`: the handle goes to `rcx`, the
 buffer and the length saved in the frame to `rdx` and `r8`, and the `jbe` over the cap of the
 length jumps to block 1 because the length is below `2^31`. -/
-theorem run_block0 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 buf n : UInt64}
-    {lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_block0 {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 buf n : UInt64}
+    {lo N : Nat} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 114)
     (hsp : u.regs.gpr .rsp = frameSp sp0) (hR : Sel.Region u.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
     (hbuf : Sel.bytesFrom u.mem (frameSp sp0 + UInt64.ofNat 56) 8 = natBytes 8 buf.toNat)
     (hn : Sel.bytesFrom u.mem (frameSp sp0 + UInt64.ofNat 64) 8 = natBytes 8 n.toNat)
     (hn31 : n.toNat < 2 ^ 31) (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 6 u' ∧ u'.regs.rip = a₀ + UInt64.ofNat 155 ∧
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 6 u' ∧ u'.regs.rip = a₀ + UInt64.ofNat 155 ∧
       u'.regs.gpr .rcx = u.regs.gpr .rax ∧ u'.regs.gpr .rdx = buf ∧ u'.regs.gpr .r8 = n ∧
       (∀ r, r ∉ block0Regs → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = u.world ∧
       u'.mem = u.mem := by
@@ -1272,7 +1272,7 @@ theorem run_block0 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   have w0 : (sp0 - frameSp sp0).toNat ≤ sysStack := by
     simpa using win_sub (sp0 := sp0) (d := 0) (by omega) (by omega)
   have hq : inWin sp0 u = true := by simp [inWin, hsp, w0]
-  have hg : ∃ u', go ω (inWin sp0) block0Is u = some u' ∧ u'.regs.gpr .rcx = u.regs.gpr .rax ∧
+  have hg : ∃ u', go oracle (inWin sp0) block0Is u = some u' ∧ u'.regs.gpr .rcx = u.regs.gpr .rax ∧
       u'.regs.gpr .rdx = buf ∧ u'.regs.gpr .r8 = n ∧
       (∀ r, r ∉ block0Regs → u'.regs.gpr r = u.regs.gpr r) ∧
       u'.regs.flags = (Alu.eval .cmp n 0x7FFFFFFF).2 ∧ u'.world = u.world ∧ u'.mem = u.mem := by
@@ -1291,7 +1291,7 @@ theorem run_block0 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
     simp [State.withRegs, Regs.set, Alu.writes, hr]
   obtain ⟨u₁, hg, hcx₁, hdx₁, hr8₁, hr₁, hfl₁, hw₁, hm₁⟩ := hg
   obtain ⟨hRun, hpc⟩ := run_go (q := inWin sp0) c hc.wx hF (by rw [hp]; exact hc₁) hq hg
-  have hJ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .jcc .be x) (c + 5) hc.wx
+  have hJ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (i := .jcc .be x) (c + 5) hc.wx
     (hF.trans hRun.2) (by rw [hw₁]; exact hh) (by rw [hpc, hp]; simpa using hc₂)
     (s' := u₁.jump (a₀ + UInt64.ofNat 155))
     (by simp only [exec, hfl₁, be_cap hn31, ite_true, hpc, hp]; rw [← hx]; rfl) hRun.last
@@ -1305,7 +1305,7 @@ def block1Is : List Instr :=
     .load .rax (slotMem {} 2)]
 
 /-- Block 1 at `a₀ + 155`, whose `je` jumps to block 2 at `a₀ + 222`. -/
-theorem Ctx.block1 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx σ m a₀) :
+theorem Ctx.block1 {symTab : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx symTab m a₀) :
     ∃ x, a₀ + UInt64.ofNat 155 + UInt64.ofNat (block1Is.flatMap encode).length + 6 + sext32 x =
         a₀ + UInt64.ofNat 222 ∧
       m.CodeAt (a₀ + UInt64.ofNat 155)
@@ -1329,14 +1329,14 @@ theorem e_cmp (v w : UInt64) : Cond.eval (Alu.eval .cmp v w).2 .e = decide (v = 
 /-- Block 1: `r9` gets the address of the count word at `rsp + 40`, which is zeroed with the fifth
 argument at `rsp + 32`, and `rax` the address of `WriteFile` when the saved call number is 1 and
 that of `ReadFile` otherwise; the run reaches block 2 at `a₀ + 222` in 7 or 8 steps. -/
-theorem run_block1 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 D v : UInt64}
-    {lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_block1 {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 D v : UInt64}
+    {lo N : Nat} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 155)
-    (hD : σ endSym = some D) (hbx : u.regs.gpr .rbx = idataAt D)
+    (hD : symTab endSym = some D) (hbx : u.regs.gpr .rbx = idataAt D)
     (hsp : u.regs.gpr .rsp = frameSp sp0) (hR : Sel.Region u.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
     (hv : Sel.bytesFrom u.mem (frameSp sp0 + UInt64.ofNat 48) 8 = natBytes 8 v.toNat) (c : Nat) :
-    ∃ u' n, Run ω (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 8 ∧
+    ∃ u' n, Run oracle (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 8 ∧
       u'.regs.rip = a₀ + UInt64.ofNat 222 ∧
       u'.regs.gpr .rax = k32Addr (if v = 1 then 2 else 3) ∧
       u'.regs.gpr .r9 = frameSp sp0 + UInt64.ofNat 40 ∧
@@ -1374,7 +1374,7 @@ theorem run_block1 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   have w0 : (sp0 - frameSp sp0).toNat ≤ sysStack := by
     simpa using win_sub (sp0 := sp0) (d := 0) (by omega) (by omega)
   have hq : inWin sp0 u = true := by simp [inWin, hsp, w0]
-  have hg : ∃ u', go ω (inWin sp0) block1Is u = some u' ∧ u'.regs.gpr .rax = k32Addr 2 ∧
+  have hg : ∃ u', go oracle (inWin sp0) block1Is u = some u' ∧ u'.regs.gpr .rax = k32Addr 2 ∧
       u'.regs.gpr .r9 = frameSp sp0 + UInt64.ofNat 40 ∧
       (∀ r, r ≠ .rax → r ≠ .r9 → u'.regs.gpr r = u.regs.gpr r) ∧
       u'.regs.flags = (Alu.eval .cmp v (sext32 1)).2 ∧ u'.world = u.world ∧ u'.mem = m2 := by
@@ -1405,14 +1405,14 @@ theorem run_block1 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   have hj := e_cmp v (sext32 1)
   rw [show sext32 1 = 1 by decide] at hj hfl₁
   by_cases hv1 : v = 1
-  · have hJ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .jcc .e x) (c + 6) hc.wx
+  · have hJ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (i := .jcc .e x) (c + 6) hc.wx
       (hF.trans hRun.2) hh₁ (by rw [hpc, hp]; simpa using hc₂)
       (s' := u₁.jump (a₀ + UInt64.ofNat 222))
       (by simp only [exec, hfl₁, hv1, hpc, hp]; rw [← hx]; rfl) hRun.last
       hRun.last
     refine ⟨_, 7, hRun.trans hJ, by omega, by omega, rfl, by simp [State.jump, hax₁, hv1], hr9₁, hr₁,
       hw₁, hm₁ ▸ hR2, hm₁ ▸ h32, hm₁ ▸ h40, hm₁ ▸ hK⟩
-  · have hg' : ∃ u', go ω (inWin sp0) [Instr.jcc .e x, .load .rax (slotMem {} 3)] u₁ = some u' ∧
+  · have hg' : ∃ u', go oracle (inWin sp0) [Instr.jcc .e x, .load .rax (slotMem {} 3)] u₁ = some u' ∧
         u'.regs = { u₁.regs.set .rax (k32Addr 3) with
           rip := u₁.regs.rip + UInt64.ofNat ([Instr.jcc .e x, .load .rax (slotMem {} 3)].flatMap encode).length } ∧
         u'.world = u₁.world ∧ u'.mem = u₁.mem := by
@@ -1440,7 +1440,7 @@ theorem run_block1 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
 
 /-- Block 2 at `a₀ + 222`, the call of the address in `rax`, which returns to block 3 at
 `a₀ + 233`. -/
-theorem Ctx.block2 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx σ m a₀) :
+theorem Ctx.block2 {symTab : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx symTab m a₀) :
     ∃ x, a₀ + UInt64.ofNat 222 + 7 + sext32 x = a₀ + UInt64.ofNat 233 ∧
       m.CodeAt (a₀ + UInt64.ofNat 222)
         (([Instr.lea .r11 (.rip x), .push .r11, .push .rax] ++ [Instr.ret]).flatMap encode) := by
@@ -1455,12 +1455,12 @@ theorem Ctx.block2 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} 
 /-- Block 2: the call of the model function whose address is in `rax`, which enters it with the
 return address `a₀ + 233` of block 3 at `rsp`, 8 below the frame. Only `r11`, `rsp` and the
 16 bytes below the frame change. -/
-theorem run_block2 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 : UInt64}
-    {lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_block2 {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 : UInt64}
+    {lo N : Nat} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 222)
     (hsp : u.regs.gpr .rsp = frameSp sp0) (hR : Sel.Region u.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N) (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 4 u' ∧ u'.regs.rip = u.regs.gpr .rax ∧
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 4 u' ∧ u'.regs.rip = u.regs.gpr .rax ∧
       u'.regs.gpr .rsp = frameSp sp0 - 8 ∧
       (∀ r, r ≠ .rsp → r ≠ .r11 → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = u.world ∧
       Sel.Region u'.mem lo N ∧
@@ -1482,7 +1482,7 @@ theorem run_block2 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   have w : ∀ d : Nat, d ≤ 16 → (sp0 - (frameSp sp0 - UInt64.ofNat d)).toNat ≤ sysStack :=
     fun d hd => win_sub (by omega) hd
   have w0 : (sp0 - frameSp sp0).toNat ≤ sysStack := by simpa using w 0 (by omega)
-  have hg : ∃ u', go ω (inWin sp0) [Instr.lea .r11 (.rip x), .push .r11, .push .rax] u = some u' ∧
+  have hg : ∃ u', go oracle (inWin sp0) [Instr.lea .r11 (.rip x), .push .r11, .push .rax] u = some u' ∧
       u'.regs.gpr .rsp = frameSp sp0 - 16 ∧
       (∀ r, r ≠ .rsp → r ≠ .r11 → u'.regs.gpr r = u.regs.gpr r) ∧
       u'.world = u.world ∧ u'.mem = m2 := by
@@ -1504,7 +1504,7 @@ theorem run_block2 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   have hld : load64 u₁.mem (u₁.regs.gpr .rsp) = some (u.regs.gpr .rax) := by
     rw [hm₁, hsp₁, show (frameSp sp0 - 16 : UInt64) = frameSp sp0 - UInt64.ofNat 16 from rfl]
     exact load_word hR2 (by rw [t16]; omega) (by rw [t16]; omega) hb2
-  have hR₂ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 3) hc.wx
+  have hR₂ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 3) hc.wx
     (hF.trans hR₁.2) (by rw [hw₁]; exact hh) (by rw [hpc₁, hp]; simpa using hc₂)
     (s' := u₁.withRegs { u₁.regs.set .rsp (u₁.regs.gpr .rsp + 8) with rip := u.regs.gpr .rax })
     (by simp [exec, hld]) hR₁.last
@@ -1559,15 +1559,15 @@ theorem file_code {m : Memory} (h : m.CodeAt k32Base k32Page.bytes) {k : Nat} {n
   exact (Sel.codeAt_append _ _ _ _ hc).1
 
 /-- A shift by `cl` in a stretch whose end satisfies `P`, when the count is not zero. -/
-theorem go_shift {ω : Oracle} {q : State → Bool} {P : State → Prop} {op : Shift} {d : Reg}
+theorem go_shift {oracle : Oracle} {q : State → Bool} {P : State → Prop} {op : Shift} {d : Reg}
     {is : List Instr} {s : State} (hh : s.world.halted = false) (hc : s.regs.gpr .rcx &&& 63 ≠ 0)
     (hq : q (s.withRegs { s.regs.set d (op.eval (s.regs.gpr d) (s.regs.gpr .rcx &&& 63)).1 with
       flags := (op.eval (s.regs.gpr d) (s.regs.gpr .rcx &&& 63)).2,
       rip := s.regs.rip + UInt64.ofNat (encode (.shiftCL op d)).length }) = true)
-    (h : ∃ u, go ω q is (s.withRegs { s.regs.set d (op.eval (s.regs.gpr d) (s.regs.gpr .rcx &&& 63)).1 with
+    (h : ∃ u, go oracle q is (s.withRegs { s.regs.set d (op.eval (s.regs.gpr d) (s.regs.gpr .rcx &&& 63)).1 with
       flags := (op.eval (s.regs.gpr d) (s.regs.gpr .rcx &&& 63)).2,
       rip := s.regs.rip + UInt64.ofNat (encode (.shiftCL op d)).length }) = some u ∧ P u) :
-    ∃ u, go ω q (.shiftCL op d :: is) s = some u ∧ P u :=
+    ∃ u, go oracle q (.shiftCL op d :: is) s = some u ∧ P u :=
   go_ex hh (by simp only [exec, hc, ↓reduceIte]) (by simp [State.withRegs]) hq h
 
 /-- The registers that `WriteFile` or `ReadFile` writes before its system call. -/
@@ -1577,13 +1577,13 @@ def preRegs : List Reg := [.rax, .rcx, .rdx, .rsi, .rdi, .r10]
 zero fifth argument at `frameSp sp0 + 32`: the alignment test and the guard pass, and the 19
 instructions leave the call number `nr` in `rax`, the descriptor `-10 - rcx` in `rdi`, the buffer
 `rdx` in `rsi` and the low 32 bits of `r8` in `rdx`. -/
-theorem run_filePre {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 nr : UInt64}
-    {k lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hk : k32Fns[k]? = some (fileIo nr))
+theorem run_filePre {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 nr : UInt64}
+    {k lo N : Nat} {u : State} (hc : Ctx symTab m a₀) (hk : k32Fns[k]? = some (fileIo nr))
     (hF : Memory.Frame m u.mem) (hh : u.world.halted = false) (hp : u.regs.rip = k32Addr k)
     (hsp : u.regs.gpr .rsp = frameSp sp0 - 8) (hR : Sel.Region u.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
     (h32 : Sel.bytesFrom u.mem (frameSp sp0 + UInt64.ofNat 32) 8 = natBytes 8 0) (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 19 u' ∧
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 19 u' ∧
       u'.regs.rip = k32Addr k + UInt64.ofNat ((checkIs (shadow ++ fileGuard ++
         [jccOver .ne (fileTail nr)] ++ fileTail nr) ++ shadow ++
         (fileGuard ++ [jccOver .ne (fileTail nr)] ++ filePre nr)).flatMap encode).length ∧
@@ -1598,7 +1598,7 @@ theorem run_filePre {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {
     rw [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
   have ld : ∀ {mm : Memory} {a a' v : UInt64}, load64 mm a = some v → a' = a → load64 mm a' = some v := by
     intros; subst_vars; assumption
-  have hg : ∃ u', go ω (inWin sp0) (checkIs (shadow ++ fileGuard ++ [jccOver .ne (fileTail nr)] ++
+  have hg : ∃ u', go oracle (inWin sp0) (checkIs (shadow ++ fileGuard ++ [jccOver .ne (fileTail nr)] ++
         fileTail nr) ++ shadow ++ (fileGuard ++ [jccOver .ne (fileTail nr)] ++ filePre nr)) u = some u' ∧
       u'.regs.gpr .rax = nr ∧ u'.regs.gpr .rdi = (0 - 10) - u.regs.gpr .rcx ∧
       u'.regs.gpr .rsi = u.regs.gpr .rdx ∧ u'.regs.gpr .rdx = (u.regs.gpr .r8 <<< 32) >>> 32 ∧
@@ -1650,13 +1650,13 @@ theorem code_split' {m : Memory} {q : UInt64} {xs ys : List Instr} {k : Nat}
 /-- The end of a model function, entered with `rsp` 8 below the frame and the return address `R`
 there: the 6 instructions of `clobber` and the return to `R`. They keep memory, the world, `rax`
 and every register outside `gshRegs`. -/
-theorem run_clobberRet {ω : Oracle} {m : Memory} {sp0 R : UInt64} {lo N : Nat} {t : State}
+theorem run_clobberRet {oracle : Oracle} {m : Memory} {sp0 R : UInt64} {lo N : Nat} {t : State}
     (hwx : m.WxorX) (hF : Memory.Frame m t.mem) (hh : t.world.halted = false)
     (hcd : m.CodeAt t.regs.rip ((clobber ++ [Instr.ret]).flatMap encode))
     (hsp : t.regs.gpr .rsp = frameSp sp0 - 8) (hR : Sel.Region t.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
     (hret : Sel.bytesFrom t.mem (frameSp sp0 - 8) 8 = natBytes 8 R.toNat) (c : Nat) :
-    ∃ t', Run ω (fun x => inWin sp0 x = true) t c 7 t' ∧ t'.regs.rip = R ∧
+    ∃ t', Run oracle (fun x => inWin sp0 x = true) t c 7 t' ∧ t'.regs.rip = R ∧
       t'.regs.gpr .rsp = frameSp sp0 ∧ t'.regs.gpr .rax = t.regs.gpr .rax ∧
       (∀ r, r ∉ gshRegs → t'.regs.gpr r = t.regs.gpr r) ∧ t'.mem = t.mem ∧ t'.world = t.world := by
   have hlo' : lo + 159 ≤ sp0.toNat := hlo
@@ -1665,7 +1665,7 @@ theorem run_clobberRet {ω : Oracle} {m : Memory} {sp0 R : UInt64} {lo N : Nat} 
   have hq : inWin sp0 t = true := by
     simp only [inWin, hsp, decide_eq_true_eq]; exact win_sub (d := 8) (by omega) (by omega)
   obtain ⟨hc₁, hc₂⟩ := code_split hcd
-  have hg : ∃ t₁, go ω (inWin sp0) clobber t = some t₁ ∧ t₁.regs.gpr .rsp = frameSp sp0 - 8 ∧
+  have hg : ∃ t₁, go oracle (inWin sp0) clobber t = some t₁ ∧ t₁.regs.gpr .rsp = frameSp sp0 - 8 ∧
       t₁.regs.gpr .rax = t.regs.gpr .rax ∧ (∀ r, r ∉ gshRegs → t₁.regs.gpr r = t.regs.gpr r) ∧
       t₁.mem = t.mem ∧ t₁.world = t.world := by
     simp only [clobber, List.map_cons, List.map_nil]
@@ -1685,7 +1685,7 @@ theorem run_clobberRet {ω : Oracle} {m : Memory} {sp0 R : UInt64} {lo N : Nat} 
     have t8' : (frameSp sp0 - 8).toNat = (frameSp sp0).toNat - 8 := t8
     rw [hsp₁, hm₁]
     exact load_word hR (by rw [t8']; omega) (by rw [t8']; omega) hret
-  have hR₂ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 6) hwx
+  have hR₂ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 6) hwx
     (hF.trans hRun.2) (by rw [hw₁]; exact hh) (by rw [hpc]; simpa using hc₂)
     (s' := t₁.withRegs { t₁.regs.set .rsp (t₁.regs.gpr .rsp + 8) with rip := R })
     (by simp [exec, hld]) hRun.last
@@ -1699,14 +1699,14 @@ theorem run_clobberRet {ω : Oracle} {m : Memory} {sp0 R : UInt64} {lo N : Nat} 
 /-- `WriteFile` or `ReadFile` from its system call, whose result is `V`: the count `V` and the
 result 1 when `V` is non-negative as a signed word, else 0 for both; then the clobbered registers
 and the return to the address `R` at `rsp`, in at most 13 steps. -/
-theorem run_fileRest {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 R V : UInt64}
-    {lo N : Nat} {u : State} {M : Memory} {W : World} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_fileRest {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 R V : UInt64}
+    {lo N : Nat} {u : State} {M : Memory} {W : World} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hcd : m.CodeAt u.regs.rip (fileRest.flatMap encode))
     (hsp : u.regs.gpr .rsp = frameSp sp0 - 8) (hr9 : u.regs.gpr .r9 = frameSp sp0 + UInt64.ofNat 40)
     (hR : Sel.Region u.mem lo N) (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
-    (ht : linux.trap ω u = some ⟨u.regs.set .rax V, M, W⟩) (hW : W.halted = false)
+    (ht : linux.trap oracle u = some ⟨u.regs.set .rax V, M, W⟩) (hW : W.halted = false)
     (hret : Sel.bytesFrom M (frameSp sp0 - 8) 8 = natBytes 8 R.toNat) (c : Nat) :
-    ∃ u' n, Run ω (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 13 ∧ u'.regs.rip = R ∧
+    ∃ u' n, Run oracle (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 13 ∧ u'.regs.rip = R ∧
       u'.regs.gpr .rsp = frameSp sp0 ∧ u'.regs.gpr .rax = (if msb V then 0 else 1) ∧
       (∀ r, r ∉ gshRegs → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = W ∧ Sel.Region u'.mem lo N ∧
       Sel.bytesFrom u'.mem (frameSp sp0 + UInt64.ofNat 40) 8 =
@@ -1715,7 +1715,7 @@ theorem run_fileRest {ω : Oracle} {σ : String → Option UInt64} {m : Memory} 
   have hlo' : lo + 159 ≤ sp0.toNat := hlo
   have hT := hR.top
   have hf := frameSp_toNat (sp0 := sp0) (by omega)
-  have hFM : Memory.Frame u.mem M := (linux.trap_respects ω _ _ ht).1
+  have hFM : Memory.Frame u.mem M := (linux.trap_respects oracle _ _ ht).1
   have hRM := Sel.region_frame hR hFM
   have a40 : (frameSp sp0 + UInt64.ofNat 40).toNat = (frameSp sp0).toNat + 40 := by
     rw [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
@@ -1742,7 +1742,7 @@ theorem run_fileRest {ω : Oracle} {σ : String → Option UInt64} {m : Memory} 
       (u.regs.set .rax V).flags.image with rip := u.regs.rip + UInt64.ofNat (encode .syscall).length } :=
     ⟨_, rfl⟩
   have hq₁ : inWin sp0 s₁ = true := by simpa [hs₁, inWin, State.withRegs, Regs.set] using w8
-  have hg₁ : ∃ s₂, go ω (inWin sp0) [Instr.syscall, .aluRI .cmp .rax 0] u = some s₂ ∧
+  have hg₁ : ∃ s₂, go oracle (inWin sp0) [Instr.syscall, .aluRI .cmp .rax 0] u = some s₂ ∧
       s₂.regs.gpr = s₁.regs.gpr ∧ s₂.regs.flags = (Alu.eval .cmp V (sext32 0)).2 ∧
       s₂.mem = M ∧ s₂.world = W := by
     rw [go_cons hh (by rw [hs₁]; simp [exec, ht]) (by simp [hs₁, State.withRegs]) hq₁]
@@ -1764,7 +1764,7 @@ theorem run_fileRest {ω : Oracle} {σ : String → Option UInt64} {m : Memory} 
   -- the jump on the sign of the result
   obtain ⟨s₃, hs₃⟩ : ∃ s₃ : State,
       s₃ = s₂.jump (if msb V then u.regs.rip + UInt64.ofNat 37 else u.regs.rip + UInt64.ofNat 15) := ⟨_, rfl⟩
-  have hRun₂ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (c + 2) hc.wx (hF.trans hRun₁.2)
+  have hRun₂ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (c + 2) hc.wx (hF.trans hRun₁.2)
     (by rw [hw₂]; exact hW) (by rw [hpc₁']; exact hcJl) (s' := s₃)
     (by
       rw [hs₃]; simp only [exec, jccOver, hfl₂, l_cmp0, hpc₁']
@@ -1780,13 +1780,13 @@ theorem run_fileRest {ω : Oracle} {σ : String → Option UInt64} {m : Memory} 
   have e0 : sext32 0 = 0 := by decide
   -- the clobbered registers and the return, from the address of `clobber`
   have fin : ∀ (t : State) (n : Nat) (w res : UInt64) (m1 : Memory),
-      Run ω (fun x => inWin sp0 x = true) u c n t → n ≤ 6 →
+      Run oracle (fun x => inWin sp0 x = true) u c n t → n ≤ 6 →
       t.regs.rip = u.regs.rip + UInt64.ofNat 58 → t.regs.gpr .rax = res →
       (∀ r, r ∉ gshRegs → t.regs.gpr r = u.regs.gpr r) → t.regs.gpr .rsp = frameSp sp0 - 8 →
       t.mem = m1 → t.world = W → Sel.Region m1 lo N →
       Sel.bytesFrom m1 (frameSp sp0 + UInt64.ofNat 40) 8 = natBytes 8 w.toNat →
       Keeps M m1 ((frameSp sp0 + UInt64.ofNat 40).toNat) ((frameSp sp0 + UInt64.ofNat 40).toNat + 8) →
-      ∃ u' n, Run ω (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 13 ∧ u'.regs.rip = R ∧
+      ∃ u' n, Run oracle (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 13 ∧ u'.regs.rip = R ∧
         u'.regs.gpr .rsp = frameSp sp0 ∧ u'.regs.gpr .rax = res ∧
         (∀ r, r ∉ gshRegs → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = W ∧ Sel.Region u'.mem lo N ∧
         Sel.bytesFrom u'.mem (frameSp sp0 + UInt64.ofNat 40) 8 = natBytes 8 w.toNat ∧
@@ -1805,7 +1805,7 @@ theorem run_fileRest {ω : Oracle} {σ : String → Option UInt64} {m : Memory} 
     obtain ⟨m1, hst, hR1, -, hb1, hK1⟩ := store_at hRM (a := frameSp sp0 + UInt64.ofNat 40)
       (by rw [a40]; omega) (by rw [a40]; omega) V
     rw [← hm₂] at hst
-    have hg : ∃ s₄, go ω (inWin sp0) fileOk s₃ = some s₄ ∧ s₄.regs.gpr .rax = 1 ∧
+    have hg : ∃ s₄, go oracle (inWin sp0) fileOk s₃ = some s₄ ∧ s₄.regs.gpr .rax = 1 ∧
         (∀ r, r ∉ gshRegs → s₄.regs.gpr r = u.regs.gpr r) ∧ s₄.regs.gpr .rsp = frameSp sp0 - 8 ∧
         s₄.mem = m1 ∧ s₄.world = W := by
       rw [hs₃]
@@ -1822,7 +1822,7 @@ theorem run_fileRest {ω : Oracle} {σ : String → Option UInt64} {m : Memory} 
     obtain ⟨hRun₄, hpc₄⟩ := run_go (q := inWin sp0) (c + 3) hc.wx (hF.trans hRun₃.2)
       (by rw [hpc₃]; exact hcOk) hq₃ hg
     have hpc₄' : s₄.regs.rip = u.regs.rip + UInt64.ofNat 32 := by rw [hpc₄, hpc₃, ofNat_add3]; rfl
-    have hRun₅ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (c + 5) hc.wx
+    have hRun₅ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (c + 5) hc.wx
       (hF.trans (hRun₃.trans hRun₄).2) (by rw [hw₄]; exact hW) (by rw [hpc₄']; exact hcJm)
       (s' := s₄.jump (u.regs.rip + UInt64.ofNat 58))
       (by
@@ -1836,7 +1836,7 @@ theorem run_fileRest {ω : Oracle} {σ : String → Option UInt64} {m : Memory} 
     obtain ⟨m1, hst, hR1, -, hb1, hK1⟩ := store_at hRM (a := frameSp sp0 + UInt64.ofNat 40)
       (by rw [a40]; omega) (by rw [a40]; omega) 0
     rw [← hm₂] at hst
-    have hg : ∃ s₄, go ω (inWin sp0) fileBad s₃ = some s₄ ∧ s₄.regs.gpr .rax = 0 ∧
+    have hg : ∃ s₄, go oracle (inWin sp0) fileBad s₃ = some s₄ ∧ s₄.regs.gpr .rax = 0 ∧
         (∀ r, r ∉ gshRegs → s₄.regs.gpr r = u.regs.gpr r) ∧ s₄.regs.gpr .rsp = frameSp sp0 - 8 ∧
         s₄.mem = m1 ∧ s₄.world = W := by
       rw [hs₃]
@@ -1862,12 +1862,12 @@ theorem run_fileRest {ω : Oracle} {σ : String → Option UInt64} {m : Memory} 
 `write`, the bytes of the buffer. Made from a state `u` whose memory agrees with that of `t`
 outside `S`, where the buffer lies outside `S`, it has the result, the world and, up to `S`, the
 memory of the call made from `t`. -/
-theorem trap_agree {ω : Oracle} {S : UInt64 → Prop} {t u : State} {v : UInt64} {mem' : Memory}
-    {w' : World} (h : linux.trap ω t = some ⟨t.regs.set .rax v, mem', w'⟩) (hw : u.world = t.world)
+theorem trap_agree {oracle : Oracle} {S : UInt64 → Prop} {t u : State} {v : UInt64} {mem' : Memory}
+    {w' : World} (h : linux.trap oracle t = some ⟨t.regs.set .rax v, mem', w'⟩) (hw : u.world = t.world)
     (hx : ∀ r : Reg, r = .rax ∨ r = .rdi ∨ r = .rsi ∨ r = .rdx → u.regs.gpr r = t.regs.gpr r)
     (hm : Sel.Agree S t.mem u.mem)
     (hbuf : ∀ i, i < (t.regs.gpr .rdx).toNat → ¬ S (t.regs.gpr .rsi + UInt64.ofNat i)) :
-    ∃ mem'', linux.trap ω u = some ⟨u.regs.set .rax v, mem'', w'⟩ ∧ Sel.Agree S mem' mem'' := by
+    ∃ mem'', linux.trap oracle u = some ⟨u.regs.set .rax v, mem'', w'⟩ ∧ Sel.Agree S mem' mem'' := by
   have e0 := hx .rax (by simp); have e1 := hx .rdi (by simp); have e2 := hx .rsi (by simp)
   have e3 := hx .rdx (by simp)
   have hrd := hm.read (t.regs.gpr .rdx).toNat (t.regs.gpr .rsi) hbuf
@@ -1892,7 +1892,7 @@ def block3Is : List Instr :=
   [.movRI .rcx 32, .shiftCL .shl .rax, .aluRI .cmp .rax 0, .load .rax (fr 40)]
 
 /-- Block 3 at `a₀ + 233`, whose `jne` jumps to block 4 at `a₀ + 277`. -/
-theorem Ctx.block3 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx σ m a₀) :
+theorem Ctx.block3 {symTab : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx symTab m a₀) :
     ∃ x, a₀ + UInt64.ofNat 233 + UInt64.ofNat (block3Is.flatMap encode).length + 6 + sext32 x =
         a₀ + UInt64.ofNat 277 ∧
       m.CodeAt (a₀ + UInt64.ofNat 233)
@@ -1915,13 +1915,13 @@ theorem ne_cmp (v w : UInt64) : Cond.eval (Alu.eval .cmp v w).2 .ne = !decide (v
 /-- Block 3: the routine's result is the count word at `rsp + 40` when the low 32 bits of the
 model function's result in `rax` are not zero, and `2^64 - 1` otherwise. The run reaches block 4
 at `a₀ + 277` in 5 or 6 steps and changes only `rax`, `rcx` and the flags. -/
-theorem run_block3 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 cnt : UInt64}
-    {lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_block3 {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 cnt : UInt64}
+    {lo N : Nat} {u : State} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 233)
     (hsp : u.regs.gpr .rsp = frameSp sp0) (hR : Sel.Region u.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
     (hv : Sel.bytesFrom u.mem (frameSp sp0 + UInt64.ofNat 40) 8 = natBytes 8 cnt.toNat) (c : Nat) :
-    ∃ u' n, Run ω (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 6 ∧
+    ∃ u' n, Run oracle (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 6 ∧
       u'.regs.rip = a₀ + UInt64.ofNat 277 ∧
       u'.regs.gpr .rax = (if u.regs.gpr .rax <<< 32 = 0 then 0 - 1 else cnt) ∧
       (∀ r, r ≠ .rax → r ≠ .rcx → u'.regs.gpr r = u.regs.gpr r) ∧ u'.mem = u.mem ∧
@@ -1941,7 +1941,7 @@ theorem run_block3 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   obtain ⟨hcS, hc₂₃⟩ := code_split hcd
   have hsh : (Shift.eval .shl (u.regs.gpr .rax) ((32 : UInt64) &&& 63)).1 = u.regs.gpr .rax <<< 32 := by
     simp [Shift.eval]; rw [show (32 : UInt64) &&& 63 = 32 by decide]
-  have hg : ∃ s, go ω (inWin sp0) block3Is u = some s ∧ s.regs.gpr .rax = cnt ∧
+  have hg : ∃ s, go oracle (inWin sp0) block3Is u = some s ∧ s.regs.gpr .rax = cnt ∧
       s.regs.flags = (Alu.eval .cmp (Shift.eval .shl (u.regs.gpr .rax) ((32 : UInt64) &&& 63)).1
         (sext32 0)).2 ∧
       (∀ r, r ≠ .rax → r ≠ .rcx → s.regs.gpr r = u.regs.gpr r) ∧ s.mem = u.mem ∧
@@ -1963,7 +1963,7 @@ theorem run_block3 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   rw [show sext32 0 = 0 by decide] at hj hfl
   rw [hsh] at hfl
   by_cases h0 : u.regs.gpr .rax <<< 32 = 0
-  · have hg' : ∃ s', go ω (inWin sp0) [Instr.jcc .ne x, .movRI .rax (0 - 1)] s = some s' ∧
+  · have hg' : ∃ s', go oracle (inWin sp0) [Instr.jcc .ne x, .movRI .rax (0 - 1)] s = some s' ∧
         s'.regs = { s.regs.set .rax (0 - 1) with
           rip := s.regs.rip + UInt64.ofNat ([Instr.jcc .ne x, .movRI .rax (0 - 1)].flatMap encode).length } ∧
         s'.world = s.world ∧ s'.mem = s.mem := by
@@ -1980,7 +1980,7 @@ theorem run_block3 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
     rw [hr', hpc₁, hp]
     simp only [UInt64.add_assoc, ← UInt64.ofNat_add]
     rfl
-  · have hJ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .jcc .ne x) (c + 4) hc.wx
+  · have hJ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (i := .jcc .ne x) (c + 4) hc.wx
       (hF.trans hRun₁.2) hs (by rw [hpc₁, hp]; simpa using (code_split hc₂₃).1)
       (s' := s.jump (a₀ + UInt64.ofNat 277))
       (by simp only [exec, hfl, hj, h0, hpc₁, hp, decide_false, Bool.not_false, ite_true]; rw [← hx]; rfl)
@@ -1994,7 +1994,7 @@ def block4Is : List Instr :=
   [.lea .rsp (.base .rbp (0 - 32)), .pop .r10, .pop .r9, .pop .r8, .pop .rbx, .pop .rbp]
 
 /-- Block 4 is at `a₀ + 277`. -/
-theorem Ctx.block4 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx σ m a₀) :
+theorem Ctx.block4 {symTab : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx symTab m a₀) :
     m.CodeAt (a₀ + UInt64.ofNat 277) ((block4Is ++ [Instr.ret]).flatMap encode) := by
   obtain ⟨is, hr, hcd⟩ := hc.blockCode 4 (by omega)
   rw [labelOff_sys.2.2.2.2.1] at hr hcd
@@ -2004,14 +2004,14 @@ theorem Ctx.block4 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} 
   exact hcd
 
 /-- A `pop` in a stretch whose end satisfies `P`. -/
-theorem go_pop {ω : Oracle} {q : State → Bool} {P : State → Prop} {d : Reg} {is : List Instr}
+theorem go_pop {oracle : Oracle} {q : State → Bool} {P : State → Prop} {d : Reg} {is : List Instr}
     {s : State} {v : UInt64} (hh : s.world.halted = false)
     (hl : load64 s.mem (s.regs.gpr .rsp) = some v)
     (hq : q (s.withRegs { (s.regs.set .rsp (s.regs.gpr .rsp + 8)).set d v with
       rip := s.regs.rip + UInt64.ofNat (encode (.pop d)).length }) = true)
-    (h : ∃ u, go ω q is (s.withRegs { (s.regs.set .rsp (s.regs.gpr .rsp + 8)).set d v with
+    (h : ∃ u, go oracle q is (s.withRegs { (s.regs.set .rsp (s.regs.gpr .rsp + 8)).set d v with
       rip := s.regs.rip + UInt64.ofNat (encode (.pop d)).length }) = some u ∧ P u) :
-    ∃ u, go ω q (.pop d :: is) s = some u ∧ P u :=
+    ∃ u, go oracle q (.pop d :: is) s = some u ∧ P u :=
   go_ex hh (by simp only [exec, hl, Option.bind_some]) rfl hq h
 
 /-- The window holds a state whose `rsp` is at most `sysStack` bytes below `sp0`. -/
@@ -2023,13 +2023,13 @@ theorem inWin_of {sp0 : UInt64} {s : State} {d : Nat} (hs : s.regs.gpr .rsp = sp
 /-- Block 4, entered with `rbp` 16 below the caller's `rsp` `sp0`: the five saved registers are
 restored and the routine returns to the address `R` at `sp0 - 8`, with `rsp` back at `sp0`, in 7
 steps that change no memory. -/
-theorem run_block4 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 R : UInt64}
-    {lo N : Nat} {u : State} {r0 : Regs} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+theorem run_block4 {oracle : Oracle} {symTab : String → Option UInt64} {m : Memory} {a₀ sp0 R : UInt64}
+    {lo N : Nat} {u : State} {r0 : Regs} (hc : Ctx symTab m a₀) (hF : Memory.Frame m u.mem)
     (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 277)
     (hbp : u.regs.gpr .rbp = sp0 - 16) (hq : inWin sp0 u = true) (hS : Saved u.mem sp0 r0)
     (hret : Sel.bytesFrom u.mem (sp0 - 8) 8 = natBytes 8 R.toNat) (hR : Sel.Region u.mem lo N)
     (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N) (c : Nat) :
-    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 7 u' ∧ u'.regs.rip = R ∧
+    ∃ u', Run oracle (fun x => inWin sp0 x = true) u c 7 u' ∧ u'.regs.rip = R ∧
       u'.regs.gpr .rsp = sp0 ∧ (∀ r ∈ savedRegs, u'.regs.gpr r = r0.gpr r) ∧
       (∀ r, r ∉ savedRegs → r ≠ .rsp → u'.regs.gpr r = u.regs.gpr r) ∧ u'.mem = u.mem ∧
       u'.world = u.world := by
@@ -2049,7 +2049,7 @@ theorem run_block4 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   have l16 := ldk 16 (by omega) (by omega) _ (hS 0 (by omega))
   have l8 := ldk 8 (by omega) (by omega) _ hret
   have e32 : sext32 (-32) = 0 - 32 := by decide
-  have hg : ∃ u₁, go ω (inWin sp0) block4Is u = some u₁ ∧ u₁.regs.gpr .rsp = sp0 - UInt64.ofNat 8 ∧
+  have hg : ∃ u₁, go oracle (inWin sp0) block4Is u = some u₁ ∧ u₁.regs.gpr .rsp = sp0 - UInt64.ofNat 8 ∧
       (∀ r ∈ savedRegs, u₁.regs.gpr r = r0.gpr r) ∧
       (∀ r, r ∉ savedRegs → r ≠ .rsp → u₁.regs.gpr r = u.regs.gpr r) ∧ u₁.mem = u.mem ∧
       u₁.world = u.world := by
@@ -2075,7 +2075,7 @@ theorem run_block4 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a
   obtain ⟨u₁, hg, hsp₁, hs₁, hk₁, hm₁, hw₁⟩ := hg
   have hcd := hc.block4
   obtain ⟨hRun, hpc⟩ := run_go (q := inWin sp0) c hc.wx hF (by rw [hp]; exact (code_split hcd).1) hq hg
-  have hR₂ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 6) hc.wx
+  have hR₂ := run_one' (oracle := oracle) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 6) hc.wx
     (hF.trans hRun.2) (by rw [hw₁]; exact hh) (by rw [hpc, hp]; simpa using (code_split hcd).2)
     (s' := u₁.withRegs { u₁.regs.set .rsp (u₁.regs.gpr .rsp + 8) with rip := R })
     (by simp [exec, hsp₁, hm₁]; exact ⟨R, l8, rfl⟩) hRun.last

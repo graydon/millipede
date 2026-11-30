@@ -106,9 +106,9 @@ theorem goodBorrow_accepted :
 def env0 : Env [Ty.arr Ty.u64 2] := .cons (Vector.replicate 2 0) .nil
 
 /-- The handed-back view is empty, so the write-back obligation fails. -/
-theorem badBorrow_not_backOk (ω : Oracle) (w : World) :
-    ¬ slice.backOk env0 (body.denote ω .nil (.cons (slice.get env0) env0) w).1.2 := by
-  have he : (body.denote ω .nil (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 := rfl
+theorem badBorrow_not_backOk (oracle : Oracle) (w : World) :
+    ¬ slice.backOk env0 (body.denote oracle .nil (.cons (slice.get env0) env0) w).1.2 := by
+  have he : (body.denote oracle .nil (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 := rfl
   rw [he]
   intro h
   exact absurd (h 0 (by decide)) (by decide)
@@ -116,13 +116,13 @@ theorem badBorrow_not_backOk (ω : Oracle) (w : World) :
 /-- The lens write-back discards the body's write. After the borrow the source's array is still
 `[0, 0]`, while the body wrote `5` to element `0` of the view, which in memory is element `0` of
 the array. -/
-theorem badBorrow_discards (ω : Oracle) (w : World) :
-    slice.set env0 (body.denote ω .nil (.cons (slice.get env0) env0) w).1.2 = env0 ∧
-      (body.denote ω .nil (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 ∧
-      (Place.slot (Γ := [Ty.view Ty.u64 2, Ty.arr Ty.u64 2]) (.var .here) (.lit (0 : UInt64))).set
+theorem badBorrow_discards (oracle : Oracle) (w : World) :
+    slice.set env0 (body.denote oracle .nil (.cons (slice.get env0) env0) w).1.2 = env0 ∧
+      (body.denote oracle .nil (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 ∧
+      (Place.slot (varTypes := [Ty.view Ty.u64 2, Ty.arr Ty.u64 2]) (.var .here) (.lit (0 : UInt64))).set
         (.cons (slice.get env0) env0) (5 : UInt64) =
         .cons (Slots.setCell (slice.get env0) 0 (some 5)) env0 := by
-  have he : (body.denote ω .nil (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 := rfl
+  have he : (body.denote oracle .nil (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 := rfl
   rw [he]
   refine ⟨?_, rfl, rfl⟩
   show Env.cons (vunview (Vector.replicate 2 (0 : UInt64)) 0 1 (Slots.empty 2)) .nil = env0

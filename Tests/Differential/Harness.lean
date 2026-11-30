@@ -48,29 +48,29 @@ mp def readByte0 : UInt64 := Examples.sysRead 0
 mp def nextWord : UInt64 := readWord (Examples.sysRead 0)
 
 /-- `Args` in a context with one more variable. -/
-def shiftArgs {Γ : List Ty} {s : Ty} : {ps : List Ty} → Args Γ ps → Args (s :: Γ) ps
+def shiftArgs {varTypes : List Ty} {s : Ty} : {ps : List Ty} → Args varTypes ps → Args (s :: varTypes) ps
   | _, .nil => .nil
   | _, .cons a as => .cons a.shift (shiftArgs as)
 
 /-- The `n` innermost variables of the context, the innermost first. -/
-def innerArgs : (n : Nat) → (Γ : List Ty) → Args (List.replicate n Ty.u64 ++ Γ) (List.replicate n Ty.u64)
+def innerArgs : (n : Nat) → (varTypes : List Ty) → Args (List.replicate n Ty.u64 ++ varTypes) (List.replicate n Ty.u64)
   | 0, _ => .nil
-  | n + 1, Γ => .cons (.var .here) (shiftArgs (innerArgs n Γ))
+  | n + 1, varTypes => .cons (.var .here) (shiftArgs (innerArgs n varTypes))
 
 /-- `k` words read in turn and bound in the context of `body`, the last one innermost. The first
 word is read with its first byte, the variable `b0`, already read. -/
-def readWords : (k : Nat) → {Γ : List Ty} → {t : Ty} → Mem Ty.u64 Γ →
-    Exp [] (List.replicate k Ty.u64 ++ Γ) t → Exp [] Γ t
+def readWords : (k : Nat) → {varTypes : List Ty} → {t : Ty} → Mem Ty.u64 varTypes →
+    Exp [] (List.replicate k Ty.u64 ++ varTypes) t → Exp [] varTypes t
   | 0, _, _, _, body => body
   | k + 1, _, _, b0, body => readWords k b0 (.let_ (readAt k b0) body)
 where
   /-- the read bound after `k` earlier words -/
-  readAt {Γ : List Ty} : (k : Nat) → Mem Ty.u64 Γ → Exp [] (List.replicate k Ty.u64 ++ Γ) Ty.u64
+  readAt {varTypes : List Ty} : (k : Nat) → Mem Ty.u64 varTypes → Exp [] (List.replicate k Ty.u64 ++ varTypes) Ty.u64
     | 0, b0 => .callB "readWord" readWord.exp (.cons (.var b0) .nil)
     | _ + 1, _ => .callB "nextWord" nextWord.exp .nil
 
 /-- `write(1, [b])`. -/
-def writeByte {Γ : List Ty} (b : UInt8) : Exp [] Γ Ty.u64 :=
+def writeByte {varTypes : List Ty} (b : UInt8) : Exp [] varTypes Ty.u64 :=
   .ext ExtSig.write (.word (.lit (t := Ty.u64) 1) (.bufIn (.const [b]) .nil))
 
 /-- The harness step for a function `e` of `n` words, built in Core, also for functions whose
@@ -81,9 +81,9 @@ function, and writes `.` or `X`. The arguments come from standard input, so the 
 evaluate the call when the program is compiled. -/
 def wordHarness (name : String) (n : Nat) (e : Exp [] (List.replicate n Ty.u64) Ty.u64) :
     Exp [] [Ty.unit] Ty.unit :=
-  let Γ₁ : List Ty := [Ty.bool, Ty.u64, Ty.unit]
-  let body : Exp [] (List.replicate (n + 1) Ty.u64 ++ Γ₁) Ty.u64 :=
-    .let_ (.callB name e (shiftArgs (innerArgs n Γ₁)))
+  let varTypes₁ : List Ty := [Ty.bool, Ty.u64, Ty.unit]
+  let body : Exp [] (List.replicate (n + 1) Ty.u64 ++ varTypes₁) Ty.u64 :=
+    .let_ (.callB name e (shiftArgs (innerArgs n varTypes₁)))
       (.let_ (.prim .eq (.cons (.var .here) (.cons (.var (.there .here)) .nil)))
         (.ite (.var .here) (writeByte 46) (writeByte 88)))
   .let_

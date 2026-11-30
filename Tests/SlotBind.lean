@@ -32,7 +32,7 @@ namespace Millipede.Tests.SlotBind
 open Millipede Millipede.Flat Millipede.Tests.Differential
 
 /-- The tree of `slotBind` asked at each binder, as `Exp.sbt` states it. -/
-def naive : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT
+def naive : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT
   | _, _, .let_ e₁ e₂ => .node [e₂.slotBind] [naive e₁, naive e₂]
   | _, _, .ite _ e₁ e₂ => .node [] [naive e₁, naive e₂]
   | _, _, .match_ _ eE eO => .node [eE.slotBind, eO.slotBind] [naive eE, naive eO]
@@ -53,8 +53,8 @@ partial def SBT.beq : SBT → SBT → Bool
     bs == bs' && cs.length == cs'.length && (cs.zip cs').all fun (a, b) => SBT.beq a b
 
 /-- The pass and the lowering with its tree agree with `slotBind` and `Flat.lowerM` on a term. -/
-def agrees {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (ρ : List Loc) (n d : Nat) : Bool :=
-  SBT.beq e.sbFast (naive e) && lowerMA e e.sbFast tm ⟨ρ, n, d⟩ (slotsIn ρ) == lowerM e tm ⟨ρ, n, d⟩
+def agrees {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (tm : Tl) (locs : List Loc) (n d : Nat) : Bool :=
+  SBT.beq e.sbFast (naive e) && lowerMA e e.sbFast tm ⟨locs, n, d⟩ (slotsIn locs) == lowerM e tm ⟨locs, n, d⟩
 
 /-- Both bodies of a program, lowered as `lowerProg` lowers them. -/
 def agreesP (p : Program) : Bool :=
@@ -64,11 +64,11 @@ def agreesP (p : Program) : Bool :=
 #guard allFuncs.all fun f => agreesP f.program
 
 /-- A chain of `n` lets, each adding a constant to the previous binder, ending with the last. -/
-def chain : (n : Nat) → (Γ : List Ty) → Exp [] (Ty.u64 :: Γ) Ty.u64
+def chain : (n : Nat) → (varTypes : List Ty) → Exp [] (Ty.u64 :: varTypes) Ty.u64
   | 0, _ => .atom (.var .here)
-  | n + 1, Γ =>
+  | n + 1, varTypes =>
     .let_ (.prim .add (.cons (.var .here) (.cons (.lit (t := Ty.u64) (UInt64.ofNat (n % 7 + 1))) .nil)))
-      (chain n (Ty.u64 :: Γ))
+      (chain n (Ty.u64 :: varTypes))
 
 /-- A program whose step is the chain of `n` lets. -/
 def chainProg (n : Nat) : Program := ⟨Ty.u64, .atom (.lit (t := Ty.u64) 0), chain n []⟩

@@ -175,15 +175,15 @@ partial def holdsPrf (items : List (Option (Nat × Nat × Expr))) (env : Expr) :
   match items with
   | [] => return mkApp2 (mkConst ``ItvsHold.nil) (← whnf (← inferType env)).appArg! env
   | it :: rest =>
-    let .app (.app (.app (.app (.const ``Env.cons _) t) Γ') v) env' := env
+    let .app (.app (.app (.app (.const ``Env.cons _) t) varTypes') v) env' := env
       | throwError "analyser: unexpected environment {env}"
     let hs ← holdsPrf rest env'
     match it with
     | some (lo, hi, p) =>
       let itv := mkApp2 (mkConst ``Itv.mk) (mkNatLit lo) (mkNatLit hi)
       let word := if t.isConstOf ``Ty.usize then ``ItvsHold.size else ``ItvsHold.word
-      return mkAppN (mkConst word) #[Γ', itv, itvList rest, v, env', p, hs]
-    | none => return mkAppN (mkConst ``ItvsHold.top) #[Γ', t, itvList rest, v, env', hs]
+      return mkAppN (mkConst word) #[varTypes', itv, itvList rest, v, env', p, hs]
+    | none => return mkAppN (mkConst ``ItvsHold.top) #[varTypes', t, itvList rest, v, env', hs]
 
 /-- What the analyser did for a definition. -/
 inductive AnResult where
@@ -256,7 +256,7 @@ partial def relaxExpr (e : Expr) : StateM (List Bool) Expr := do
 
 /-- The analyser in `mp def`. When it certifies every obligation it declares
 `f.analysed : f.exp.safeBy is = true` and returns the proof of the goal `f.SafeGoal`, which is
-`∀ ω w x…, requires → f.exp.safeWf …`. Otherwise, when it certifies some overflow obligations, it
+`∀ oracle w x…, requires → f.exp.safeWf …`. Otherwise, when it certifies some overflow obligations, it
 declares the relaxed term `f.expR` and `f.relaxed : (f.exp.relax …).1 = f.expR`, and returns
 the goal for `mp_safe` on it. -/
 def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams : Nat)
@@ -281,7 +281,7 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
     if trace then logInfo m!"analyser: `{declName}`: could not prove `LoopsOk`"
     return .none
   forallTelescope goalTy fun ys _ => do
-    let ω := ys[0]!; let w := ys[1]!
+    let oracle := ys[0]!; let w := ys[1]!
     let xs := ys.extract 2 (2 + nParams)
     let h? := if hasReq then ys[2 + nParams]? else none
     let (bs, units) ← match h? with
@@ -327,9 +327,9 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
       addThmChecked anName prop prf
       addDocStringCore anName s!"The verified analyser certifies the obligations of `{declName}` \
         (kernel evaluation of `Exp.safeBy`)."
-      let body := mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, ω, Γ, expT, expC, env, w,
+      let body := mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, oracle, Γ, expT, expC, env, w,
         mkAppN (mkConst ``Exp.safe_of_safeBy)
-          #[dE, Γ, expT, isList, expC, hL, mkConst anName, ω, env, w, hI]]
+          #[dE, Γ, expT, isList, expC, hL, mkConst anName, oracle, env, w, hI]]
       return .full (← mkLambdaFVars ys body)
     -- Partial certification relaxes the overflow obligations it certifies.
     let aEnv := mkApp2 (mkConst ``AEnv.ofItvs) Γ isList
@@ -370,12 +370,12 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
     let goalR := goalTy.replace fun e => if e.isConstOf expName then some (mkConst expRName)
       else none
     let conv ← withLocalDeclD `p goalR fun p => do
-      let hR := mkAppN (mkConst ``Exp.safe_of_safeWf_noCalls) #[fsigNil, fenvNil, ω, Γ, expT,
+      let hR := mkAppN (mkConst ``Exp.safe_of_safeWf_noCalls) #[fsigNil, fenvNil, oracle, Γ, expT,
         mkConst expRName, mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true), env, w,
         mkAppN p ys]
-      let inner := mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, ω, Γ, expT, expC, env, w,
+      let inner := mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, oracle, Γ, expT, expC, env, w,
         mkAppN (mkConst ``Exp.safe_of_relax)
-          #[dE, Γ, expT, isList, expC, mkConst expRName, hL, mkConst relName, ω, env, w, hI, hR]]
+          #[dE, Γ, expT, isList, expC, mkConst expRName, hL, mkConst relName, oracle, env, w, hI, hR]]
       mkLambdaFVars #[p] (← mkLambdaFVars ys inner)
     return .relaxed goalR expRName conv
 where
@@ -383,7 +383,7 @@ where
   envOf (goalTy : Expr) (ys : Array Expr) : MetaM Expr := do
     let body ← instantiateForall goalTy ys
     let body ← whnfR body
-    -- The body has the form `Exp.safeWf ω S Γ t e env w`.
+    -- The body has the form `Exp.safeWf oracle S varTypes t e env w`.
     unless body.isAppOfArity ``Exp.safeWf 8 do throwError "analyser: unexpected goal {body}"
     return body.getArg! 6
 

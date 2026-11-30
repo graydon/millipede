@@ -17,12 +17,12 @@ the following declarations.
 - The goal `p.InvInitGoal`, which says that `init` establishes `I`, `⦃True⦄ f ⦃fun r => I r⦄`, and
   the goal `p.InvStepGoal`, which says that `step` is safe under `I` and keeps it,
   `∀ r, (I r → R r) ∧ ⦃I r⦄ g r ⦃fun x => I x.2.1⦄`, where `R` is the `requires` of `g`. An oracle
-  `ω` is added for an effectful `f` or `g`.
+  `oracle` is added for an effectful `f` or `g`.
 - `p.inv_init` and `p.inv_step`, the proved goals. Each goal is tried like a contract, with `vcgen`
   and `grind`, using a contract of `f` or `g` when there is one and unfolding them otherwise. If
   `g` is declared with `requires I r ensures I r'` both goals are immediate. A goal that is not
   proved is left for `mp prove p.inv_init := …` or `mp prove p.inv_step := …`.
-- `p.inv : ∀ ω n, I (p.run ω n).1` and `p.safe : p.Safe`, derived from these without a further
+- `p.inv : ∀ oracle n, I (p.run oracle n).1` and `p.safe : p.Safe`, derived from these without a further
   user proof once `f.safe` and `g.safe` are proved. The reactor induction is
   `Program.safe_of_invWf`, written once. It needs `Exp.WfOk` of `init` and `step`, which says
   that they keep values well formed and is proved by `simp`, so that `g` may assume a
@@ -59,9 +59,9 @@ def invGoals (fi fs : FnInfo) (I : Expr) : TermElabM (Expr × Expr) := do
   let initG ← match fi.isPure, fi.isRef with
     | true, false => `(⦃True⦄ $fiS ⦃fun r => $IS r⦄)
     | true, true => `(⦃True⦄ $fiS ⦃fun r => $IS r.1⦄)
-    | false, false => `(∀ ω, ⦃fun _ => True⦄ $fiS ω ⦃fun r _ => $IS r⦄)
-    | false, true => `(∀ ω, ⦃fun _ => True⦄ $fiS ω ⦃fun r _ => $IS r.1⦄)
-  -- The `requires` of `g`, from its `SafeGoal` `∀ ω w r (h : R r), …`.
+    | false, false => `(∀ oracle, ⦃fun _ => True⦄ $fiS oracle ⦃fun r _ => $IS r⦄)
+    | false, true => `(∀ oracle, ⦃fun _ => True⦄ $fiS oracle ⦃fun r _ => $IS r.1⦄)
+  -- The `requires` of `g`, from its `SafeGoal` `∀ oracle w r (h : R r), …`.
   let some sg := ((← getEnv).find? (fs.declName ++ `SafeGoal)).bind (·.value?)
     | throwError "`{fs.declName}` has no `SafeGoal`"
   let sg := sg.beta fs.genArgs
@@ -73,7 +73,7 @@ def invGoals (fi fs : FnInfo) (I : Expr) : TermElabM (Expr × Expr) := do
   let RS ← exprToSyntax R
   let fsS ← exprToSyntax (fs.const .anonymous)
   let stepG ← if fs.isPure then `(∀ r, ($IS r → $RS r) ∧ ⦃$IS r⦄ $fsS r ⦃fun x => $IS x.2.1⦄)
-    else `(∀ ω r, ($IS r → $RS r) ∧ ⦃fun _ => $IS r⦄ $fsS ω r ⦃fun x _ => $IS x.2.1⦄)
+    else `(∀ oracle r, ($IS r → $RS r) ∧ ⦃fun _ => $IS r⦄ $fsS oracle r ⦃fun x _ => $IS x.2.1⦄)
   let elab1 (s : Term) : TermElabM Expr := do
     let e ← elabTermEnsuringType s (mkSort .zero)
     synthesizeSyntheticMVarsNoPostponing
@@ -185,31 +185,31 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
       ← `(Lean.Parser.Tactic.simpLemma| $(mkCIdent (f.declName ++ `fnRef)):ident)]
   let disch ← `(tactic| (first | exact trivial | exact hw | simp [$reqIds,*, hw]))
   let initSafe ← if fi.isRef then
-      `(tactic| (refine Millipede.FnRef.safe_call $fiR $fiS _ _ ω _ _ ?_ ?_ ?_ <;>
+      `(tactic| (refine Millipede.FnRef.safe_call $fiR $fiS _ _ oracle _ _ ?_ ?_ ?_ <;>
         (intros; $disch:tactic)))
     else `(tactic| first
-      | exact ($fiS0 ω Millipede.World.init)
-      | exact ($fiS0 ω Millipede.World.init (by $disch:tactic)))
+      | exact ($fiS0 oracle Millipede.World.init)
+      | exact ($fiS0 oracle Millipede.World.init (by $disch:tactic)))
   let ii ← if hasInv then exprToSyntax (mkAppN (mkConst (declName ++ `inv_init)) gvs)
     else `(trivial)
   let si ← if hasInv then exprToSyntax (mkAppN (mkConst (declName ++ `inv_step)) gvs)
     else `(trivial)
   let initInv ← if !hasInv then `(tactic| trivial)
     else if fi.isPure then `(tactic| ($unf:tactic; have hh := Millipede.Spec.run_of_triple $ii trivial; exact hh))
-    else `(tactic| ($unf:tactic; have hh := Millipede.Spec.runM_of_triple ($ii ω) trivial Millipede.World.init; exact hh))
+    else `(tactic| ($unf:tactic; have hh := Millipede.Spec.runM_of_triple ($ii oracle) trivial Millipede.World.init; exact hh))
   let stepReq ← if !hasInv then `(tactic| $disch:tactic)
-    else if fs.isPure then `(tactic| exact ($si r).1 h) else `(tactic| exact ($si ω r).1 h)
+    else if fs.isPure then `(tactic| exact ($si r).1 h) else `(tactic| exact ($si oracle r).1 h)
   let stepInv ← if !hasInv then `(tactic| trivial)
     else if fs.isPure then `(tactic| ($unf:tactic; have hh := Millipede.Spec.run_of_triple ($si r).2 h; exact hh))
-    else `(tactic| ($unf:tactic; have hh := Millipede.Spec.runM_of_triple ($si ω r).2 h w; exact hh))
+    else `(tactic| ($unf:tactic; have hh := Millipede.Spec.runM_of_triple ($si oracle r).2 h w; exact hh))
   -- `init` and `step` keep values well formed, by their `f.wfOk` and `g.wfOk`, so `step` need
   -- only be safe on a well-formed root.
   let wfTac ← wfOkTac #[declName] #[fi.declName ++ `wfOk, fs.declName ++ `wfOk]
   let tac ← `(tactic| exact Millipede.Program.safe_of_invWf $PS (by $(⟨wfTac⟩):tactic)
     (by $(⟨wfTac⟩):tactic) $I
-    (fun ω => ⟨by $initSafe:tactic, by $initInv:tactic⟩)
-    (fun ω r w _ h => ⟨by
-      refine Millipede.FnRef.safe_call $fsR $fsS _ _ ω _ _ ?_ ?_ ?_
+    (fun oracle => ⟨by $initSafe:tactic, by $initInv:tactic⟩)
+    (fun oracle r w _ h => ⟨by
+      refine Millipede.FnRef.safe_call $fsR $fsS _ _ oracle _ _ ?_ ?_ ?_
       · exact And.intro trivial trivial
       · intro _; $stepReq:tactic
       · exact trivial, by $stepInv:tactic⟩))
@@ -218,9 +218,9 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
       let T := mkApp (mkConst ``Ty.carrier) (mkApp (mkConst ``Program.State) PE)
       pure (.lam `_ T (mkConst ``True) .default)
   let goal ← mkAppM ``And #[mkApp (mkConst ``Program.Safe) PE,
-    ← withLocalDeclD `ω (mkConst ``Oracle) fun ω => withLocalDeclD `n (mkConst ``Nat) fun n => do
-      mkForallFVars #[ω, n] (mkApp Iv (← mkAppM ``Prod.fst #[mkApp3 (mkConst ``Program.run)
-        PE ω n]))]
+    ← withLocalDeclD `oracle (mkConst ``Oracle) fun oracle => withLocalDeclD `n (mkConst ``Nat) fun n => do
+      mkForallFVars #[oracle, n] (mkApp Iv (← mkAppM ``Prod.fst #[mkApp3 (mkConst ``Program.run)
+        PE oracle n]))]
   -- The proof without knowing `Word.max`, and failing that, under each of its values.
   let res ← if hasInv || stepReqT then tryProveE goal tac else pure (.error "")
   let p? := match res with | .ok p => some p | .error _ => none
@@ -265,8 +265,8 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
     addDocStringCore (declName ++ `inv) "The root invariant holds after `init` and every step, \
       on every run."
 
-/-- The relation of an event contract `E` of `f`, as a function of its parameters `ω x…`:
-`fun ω x… r h evs e => E`, and its `requires` `R`, `fun ω x… => R`, or `none` for `True`. `none`
+/-- The relation of an event contract `E` of `f`, as a function of its parameters `oracle x…`:
+`fun oracle x… r h evs e => E`, and its `requires` `R`, `fun oracle x… => R`, or `none` for `True`. `none`
 when `f` has no event contract. -/
 def eventRel (f : FnInfo) : MetaM (Option ((Array Expr → Expr) × Option (Array Expr → Expr))) := do
   let some ci := (← getEnv).find? (f.declName ++ `spec) | return none
@@ -281,9 +281,9 @@ def eventRel (f : FnInfo) : MetaM (Option ((Array Expr → Expr) × Option (Arra
 /-- When `step` has an event contract and `init` has one or is pure, the relations they state
 and `p.reach`, which says that the program reaches only the states that they allow
 (`Program.reach_of_contracts`), and `p.events_reach`, the same for the trace.
-- `p.initRel ω r evs e`: the contract of `init` at the empty history, or for a pure `init`,
+- `p.initRel oracle r evs e`: the contract of `init` at the empty history, or for a pure `init`,
   `r` is its value and there are no events.
-- `p.stepRel ω r h evs e r'`: the contract of `step` at the root `r` before and `r'` after;
+- `p.stepRel oracle r h evs e r'`: the contract of `step` at the root `r` before and `r'` after;
   when the contract has a `requires` `R`, it is `R r → E`
   (`Program.reach_of_contracts_req`). -/
 def deriveReach (declName : Name) (fi fs : FnInfo) : TermElabM Unit := do
@@ -299,31 +299,31 @@ def deriveReach (declName : Name) (fi fs : FnInfo) : TermElabM Unit := do
   let T := fi.ret.carrier
   let evL := mkApp (Lean.mkConst ``List [.zero]) (Lean.mkConst ``Event)
   let unit := Lean.mkConst ``Unit.unit
-  -- `(fun ω r h evs e r' => E, fun ω r => R)`; `p.stepRel` is the first, or `R r → E`.
-  let (stepE, stepR) ← withLocalDeclD `ω (Lean.mkConst ``Oracle) fun ω => withLocalDeclD `r T fun r =>
+  -- `(fun oracle r h evs e r' => E, fun oracle r => R)`; `p.stepRel` is the first, or `R r → E`.
+  let (stepE, stepR) ← withLocalDeclD `oracle (Lean.mkConst ``Oracle) fun oracle => withLocalDeclD `r T fun r =>
     withLocalDeclD `h evL fun h => withLocalDeclD `evs evL fun evs =>
     withLocalDeclD `e (Lean.mkConst ``Bool) fun e => withLocalDeclD `r' T fun r' => do
       let res ← mkAppM ``Prod.mk #[unit, ← mkAppM ``Prod.mk #[r', unit]]
       -- `((), (r', ())).2.1` is `r'`.
-      let body ← Meta.transform ((Es #[ω, r]).beta #[res, h, evs, e]) (post := fun x => do
+      let body ← Meta.transform ((Es #[oracle, r]).beta #[res, h, evs, e]) (post := fun x => do
         if x.isAppOfArity ``Prod.fst 3 || x.isAppOfArity ``Prod.snd 3 then
           let y ← whnfR x
           if y != x then return .visit y
         return .done x)
-      return (← mkLambdaFVars #[ω, r, h, evs, e, r'] body,
-        ← Rs?.mapM fun Rs => mkLambdaFVars #[ω, r] (Rs #[ω, r]))
+      return (← mkLambdaFVars #[oracle, r, h, evs, e, r'] body,
+        ← Rs?.mapM fun Rs => mkLambdaFVars #[oracle, r] (Rs #[oracle, r]))
   let stepRel ← match stepR with
     | none => pure stepE
     | some R => lambdaTelescope stepE fun xs body => do
         mkLambdaFVars xs (← mkArrow ((R.beta #[xs[0]!, xs[1]!])) body)
-  let initRel ← withLocalDeclD `ω (Lean.mkConst ``Oracle) fun ω => withLocalDeclD `r T fun r =>
+  let initRel ← withLocalDeclD `oracle (Lean.mkConst ``Oracle) fun oracle => withLocalDeclD `r T fun r =>
     withLocalDeclD `evs evL fun evs => withLocalDeclD `e (Lean.mkConst ``Bool) fun e => do
       let body ← match Ei? with
-        | some Ei => pure ((Ei #[ω]).beta #[r, mkApp (Lean.mkConst ``List.nil [.zero]) (Lean.mkConst ``Event), evs, e])
+        | some Ei => pure ((Ei #[oracle]).beta #[r, mkApp (Lean.mkConst ``List.nil [.zero]) (Lean.mkConst ``Event), evs, e])
         | none => mkAppM ``And #[← mkEq r (← mkAppM ``Id.run #[fi.const .anonymous]),
             ← mkAppM ``And #[← mkEq evs (mkApp (Lean.mkConst ``List.nil [.zero]) (Lean.mkConst ``Event)),
               ← mkEq e (Lean.mkConst ``Bool.false)]]
-      mkLambdaFVars #[ω, r, evs, e] body
+      mkLambdaFVars #[oracle, r, evs, e] body
   addDef (declName ++ `initRel) (← inferType initRel) initRel (compile := false)
   addDocStringCore (declName ++ `initRel) "What `init`'s contract says of the root it builds, its \
     events and whether it exited, under the oracle."
@@ -337,49 +337,49 @@ def deriveReach (declName : Name) (fi fs : FnInfo) : TermElabM Unit := do
   let (gsPost, gsDen) := (mkCIdent (fs.declName ++ `post), mkCIdent (fs.declName ++ `exp_denote))
   let initTac ← if fi.isPure then `(tactic| exact ⟨rfl, rfl, rfl⟩)
     else `(tactic| (
-      obtain ⟨evs, he, hE⟩ := $(mkCIdent (fi.declName ++ `post)) ω []
-      have h0 : Millipede.Program.run $P ω 0 = ($gi ω).run ⟨[], false⟩ := by
+      obtain ⟨evs, he, hE⟩ := $(mkCIdent (fi.declName ++ `post)) oracle []
+      have h0 : Millipede.Program.run $P oracle 0 = ($gi oracle).run ⟨[], false⟩ := by
         rw [Millipede.Program.run, $P:ident, $(mkCIdent (fi.declName ++ `exp_denote)):ident]; rfl
       rw [h0, $iR:ident]; dsimp only; rw [he, List.nil_append]; exact hE))
-  let eqn ← `(tactic| have e : ($P).step.denote ω .nil (.cons r .nil) ⟨h, false⟩ =
-          ((($gs ω r).run ⟨h, false⟩).1.2.1, (($gs ω r).run ⟨h, false⟩).2) := by
+  let eqn ← `(tactic| have e : ($P).step.denote oracle .nil (.cons r .nil) ⟨h, false⟩ =
+          ((($gs oracle r).run ⟨h, false⟩).1.2.1, (($gs oracle r).run ⟨h, false⟩).2) := by
         simp only [$P:ident, Millipede.Exp.denote]; rw [← $gsDen:ident]; rfl)
   let tac ← match Rs? with
     | none => `(tactic| (
-      intro ω n
-      refine Millipede.Program.reach_of_contracts $P ω ($iR ω) ($sR ω) ?_ ?_ n
+      intro oracle n
+      refine Millipede.Program.reach_of_contracts $P oracle ($iR oracle) ($sR oracle) ?_ ?_ n
       · $initTac:tactic
       · intro (r : $TS) h
         $eqn:tactic
-        rw [e]; exact $gsPost ω h r))
+        rw [e]; exact $gsPost oracle h r))
     | some _ => `(tactic| (
-      intro ω n
-      refine Millipede.Program.reach_of_contracts_req $P ω ($iR ω) ($(← exprToSyntax (stepR.getD stepE)) ω)
-        ($(← exprToSyntax stepE) ω) ?_ ?_ n
+      intro oracle n
+      refine Millipede.Program.reach_of_contracts_req $P oracle ($iR oracle) ($(← exprToSyntax (stepR.getD stepE)) oracle)
+        ($(← exprToSyntax stepE) oracle) ?_ ?_ n
       · $initTac:tactic
       · intro (r : $TS) h hR
         $eqn:tactic
-        rw [e]; exact $gsPost ω h r hR))
+        rw [e]; exact $gsPost oracle h r hR))
   let PE := Lean.mkConst declName
-  let goal ← withLocalDeclD `ω (Lean.mkConst ``Oracle) fun ω => withLocalDeclD `n (Lean.mkConst ``Nat) fun n => do
-    let reach := mkAppN (Lean.mkConst ``Program.Reach) #[PE, mkApp (Lean.mkConst (declName ++ `initRel)) ω,
-      mkApp (Lean.mkConst (declName ++ `stepRel)) ω, n, ← mkAppM ``Program.run #[PE, ω, n]]
-    mkForallFVars #[ω, n] reach
+  let goal ← withLocalDeclD `oracle (Lean.mkConst ``Oracle) fun oracle => withLocalDeclD `n (Lean.mkConst ``Nat) fun n => do
+    let reach := mkAppN (Lean.mkConst ``Program.Reach) #[PE, mkApp (Lean.mkConst (declName ++ `initRel)) oracle,
+      mkApp (Lean.mkConst (declName ++ `stepRel)) oracle, n, ← mkAppM ``Program.run #[PE, oracle, n]]
+    mkForallFVars #[oracle, n] reach
   match ← tryProveE goal tac with
   | .error left => skip s!"the contracts did not give it; left:\n{left}"
   | .ok prf =>
     addThm (declName ++ `reach) goal prf
     addDocStringCore (declName ++ `reach) "For every oracle, the state after `n` steps is one that \
       the contracts of `init` and `step` allow (`Program.Reach`)."
-    let evGoal ← withLocalDeclD `ω (Lean.mkConst ``Oracle) fun ω => withLocalDeclD `n (Lean.mkConst ``Nat) fun n => do
+    let evGoal ← withLocalDeclD `oracle (Lean.mkConst ``Oracle) fun oracle => withLocalDeclD `n (Lean.mkConst ``Nat) fun n => do
       let st ← withLocalDeclD `r T fun r => do
-        let w := mkApp2 (Lean.mkConst ``World.mk) (← mkAppM ``Program.events #[PE, ω, n])
-          (← mkAppM ``Program.halted #[PE, ω, n])
+        let w := mkApp2 (Lean.mkConst ``World.mk) (← mkAppM ``Program.events #[PE, oracle, n])
+          (← mkAppM ``Program.halted #[PE, oracle, n])
         mkLambdaFVars #[r] (mkAppN (Lean.mkConst ``Program.Reach) #[PE,
-          mkApp (Lean.mkConst (declName ++ `initRel)) ω, mkApp (Lean.mkConst (declName ++ `stepRel)) ω, n,
+          mkApp (Lean.mkConst (declName ++ `initRel)) oracle, mkApp (Lean.mkConst (declName ++ `stepRel)) oracle, n,
           ← mkAppM ``Prod.mk #[r, w]])
-      mkForallFVars #[ω, n] (← mkAppM ``Exists #[st])
-    let some evPrf ← tryProve evGoal (← `(tactic| (intro ω n; exact ⟨_, $(mkCIdent (declName ++ `reach)) ω n⟩)))
+      mkForallFVars #[oracle, n] (← mkAppM ``Exists #[st])
+    let some evPrf ← tryProve evGoal (← `(tactic| (intro oracle n; exact ⟨_, $(mkCIdent (declName ++ `reach)) oracle n⟩)))
       | skip "`events_reach` failed"
     addThm (declName ++ `events_reach) evGoal evPrf
     addDocStringCore (declName ++ `events_reach) "For every oracle, the trace after `n` steps is \

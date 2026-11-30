@@ -11,9 +11,9 @@ parameter or a precondition, and some names exist only for such functions.
 
 | name | what it is |
 |---|---|
-| `f.exp` | the Core term of the function, of type `Exp [] Γ t`, which the compiler reads |
-| `f.lexp` | the Core term that calls each callee by name, of type `Exp Δ Γ t`, where `Δ` lists the callees' signatures in the order of their site names |
-| `f.closure` | the site name and the term `g.exp` of each callee in `Δ`, of type `Closure Δ`, in the module's interface |
+| `f.exp` | the Core term of the function, of type `Exp [] varTypes t`, which the compiler reads |
+| `f.lexp` | the Core term that calls each callee by name, of type `Exp fnSigs varTypes t`, where `fnSigs` lists the callees' signatures in the order of their site names |
+| `f.closure` | the site name and the term `g.exp` of each callee in `fnSigs`, of type `Closure fnSigs`, in the module's interface |
 | `f.close_eq` | the proof that `f.lexp` closed under `f.closure` is `f.exp` |
 | `f.lexp_named` | the proof that `f.lexp` calls only by name |
 | `f` | the normal form, an ordinary Lean function that computes the same result |
@@ -59,12 +59,12 @@ after the function's own result. `f.safe` exists only once the obligations are p
 | `p.invariant` | the invariant `I` |
 | `p.InvInitGoal`, `p.inv_init` | the statement that `init` establishes `I`, and its proof |
 | `p.InvStepGoal`, `p.inv_step` | the statement that `step` keeps `I`, and its proof |
-| `p.inv` | the proof that `I` holds after any number of steps, `∀ ω n, I (p.run ω n).1` |
+| `p.inv` | the proof that `I` holds after any number of steps, `∀ oracle n, I (p.run oracle n).1` |
 | `p.safe` | the proof of `p.Safe`, which the compiler needs |
 | `p.safe64`, `p.safe32` | the proof of `Word.max = 2^64 - 1 → p.Safe`, or of `Word.max = 2^32 - 1 → p.Safe`, for a program proved safe at one width of a size only |
 | `p.initRel`, `p.stepRel` | the contracts about events of `init` and `step`, as relations of the oracle, the roots, the history, the events and whether the step exited |
-| `p.reach` | the proof that the state after any number of steps is one that `p.initRel` and `p.stepRel` allow, `∀ ω n, p.Reach (p.initRel ω) (p.stepRel ω) n (p.run ω n)` |
-| `p.events_reach` | the same for the trace, `∀ ω n, ∃ r, p.Reach … n (r, ⟨p.events ω n, p.halted ω n⟩)` |
+| `p.reach` | the proof that the state after any number of steps is one that `p.initRel` and `p.stepRel` allow, `∀ oracle n, p.Reach (p.initRel oracle) (p.stepRel oracle) n (p.run oracle n)` |
+| `p.events_reach` | the same for the trace, `∀ oracle n, ∃ r, p.Reach … n (r, ⟨p.events oracle n, p.halted oracle n⟩)` |
 | `p.init` | the `init` that mints the tokens, when the given `init` takes tokens |
 | `p.noCalls` | the proof that no trace calls a symbol of a capability class `init` is not granted, when one is declared |
 | `p.lib` | the library of the named functions that `init` and `step` reach, each calling its callees by name and placed after them |

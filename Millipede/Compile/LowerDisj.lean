@@ -201,14 +201,14 @@ theorem walk_disj : ∀ (sh : Shape) (cs₁ cs₂ : List CSel) (o₁ o₂ : Nat)
 /-! ## Places as walks -/
 
 /-- The concrete selectors of a contiguous place, from the root. -/
-def _root_.Millipede.Place.csels {Γ : List Ty} : {t : Ty} → Place Γ t → Env Γ → List CSel
+def _root_.Millipede.Place.csels {varTypes : List Ty} : {t : Ty} → Place varTypes t → Env varTypes → List CSel
   | _, .var _, _ => []
   | _, .field p l, env => p.csels env ++ [.fld l.index]
   | _, .index (dflt := _) p i, env => p.csels env ++ [.elm (i.denote env).toNat]
   | _, .slot (dflt := _) p i, env => p.csels env ++ [.elm (i.denote env).toNat]
   | _, _, _ => []
 
-theorem _root_.Millipede.Place.path_csels {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ)
+theorem _root_.Millipede.Place.path_csels {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes)
     (hc : p.contig = true) : (p.csels env).map CSel.abs = p.path := by
   induction p with
   | var => rfl
@@ -222,7 +222,7 @@ theorem _root_.Millipede.Place.path_csels {Γ : List Ty} {t : Ty} (p : Place Γ 
 
 /-- A contiguous, lawful place whose obligation holds is a walk through its root's shape, to its
 offset and its type's shape. -/
-theorem _root_.Millipede.Place.walk_eq {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ)
+theorem _root_.Millipede.Place.walk_eq {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes)
     (hc : p.contig = true) (hL : p.Lawful) (hok : p.ok env) :
     walk p.rootTy.data.shape (p.csels env) = some (p.off env, t.data.shape) := by
   induction p with
@@ -259,8 +259,8 @@ theorem _root_.Millipede.Place.walk_eq {Γ : List Ty} {t : Ty} (p : Place Γ t) 
 /-- Places with non-overlapping paths are disjoint storage. Two contiguous, lawful places of root
 variables of the same type, whose obligations hold, each in its own context and environment, and
 whose paths do not overlap, occupy disjoint bytes of the root. -/
-theorem _root_.Millipede.Place.disj_of_overlap {Γ₁ Γ₂ : List Ty} {t₁ t₂ : Ty} (p : Place Γ₁ t₁)
-    (q : Place Γ₂ t₂) (env₁ : Env Γ₁) (env₂ : Env Γ₂) (hT : p.rootTy = q.rootTy)
+theorem _root_.Millipede.Place.disj_of_overlap {varTypes₁ varTypes₂ : List Ty} {t₁ t₂ : Ty} (p : Place varTypes₁ t₁)
+    (q : Place varTypes₂ t₂) (env₁ : Env varTypes₁) (env₂ : Env varTypes₂) (hT : p.rootTy = q.rootTy)
     (hc₁ : p.contig = true) (hc₂ : q.contig = true) (hL₁ : p.Lawful) (hL₂ : q.Lawful)
     (hok₁ : p.ok env₁) (hok₂ : q.ok env₂) (hov : Sel.overlap p.path q.path = false) :
     Disj (p.off env₁) t₁.size (q.off env₂) t₂.size := by
@@ -271,7 +271,7 @@ theorem _root_.Millipede.Place.disj_of_overlap {Γ₁ Γ₂ : List Ty} {t₁ t�
   exact walk_disj _ _ _ _ _ _ _ h₁ h₂ hov
 
 /-- The offset of a contiguous place is inside its root. -/
-theorem _root_.Millipede.Place.off_le {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ)
+theorem _root_.Millipede.Place.off_le {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes)
     (hc : p.contig = true) (hL : p.Lawful) (hok : p.ok env) :
     p.off env + t.size ≤ p.rootTy.size :=
   walk_le (p.walk_eq env hc hL hok)
@@ -279,11 +279,11 @@ theorem _root_.Millipede.Place.off_le {Γ : List Ty} {t : Ty} (p : Place Γ t) (
 /-- The hole of a `&mut` borrow of a contiguous place `p` of a variable is avoided by every place
 of the variable whose path does not overlap `p`'s. Here `s` is the variable's run-time knowledge
 and the place's bytes are consecutive from its address `a`. -/
-theorem holeOK_of_place {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ) (s : SI) (a : Nat)
+theorem holeOK_of_place {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes) (s : SI) (a : Nat)
     (hc : p.contig = true) (hL : p.Lawful) (hok : p.ok env) (hs : s.Ok p.rootTy)
     (hp : ∀ k, k < t.size → a + k = s.at (p.off env + k)) :
     HoleOK s p.rootTy ⟨a, t.size, p.path⟩ := by
-  intro Γ' t' q env' hT hc' hL' hok' hov k hk hin
+  intro varTypes' t' q env' hT hc' hL' hok' hov k hk hin
   have hd := Place.disj_of_overlap p q env env' hT.symm hc hc' hL hL' hok hok' hov
   have hq := q.off_le env' hc' hL' hok'
   have hpl := p.off_le env hc hL hok

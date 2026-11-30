@@ -148,7 +148,7 @@ def TrapNarrow (trap : State → Option State) : Prop :=
     ∃ m', trap { s with mem := m } = some { t with mem := m' } ∧ Narrow t.mem m'
 
 /-- The Linux handler only reads and writes memory, so it succeeds from a wider memory. -/
-theorem trapNarrow_linux (ω : Oracle) : TrapNarrow (linux.trap ω) := by
+theorem trapNarrow_linux (oracle : Oracle) : TrapNarrow (linux.trap oracle) := by
   intro s t m h ht
   have hc : linux.sysCall { s with mem := m } = linux.sysCall s := by
     simp only [linux, h.read]
@@ -217,9 +217,9 @@ theorem exec_narrow {trap : State → Option State} (ht : TrapNarrow trap) {i : 
 
 /-- A machine step from a state with a narrowed memory, with the same clock, is a machine step
 from the state with the wider memory to the same registers, world, bytes and clock. -/
-theorem step_narrow {ω : Oracle} {p q : M.State} {m : Memory} (h : Narrow p.1.mem m)
-    (hs : M.step ω p = some q) :
-    ∃ m', M.step ω ({ p.1 with mem := m }, p.2) = some ({ q.1 with mem := m' }, q.2) ∧
+theorem step_narrow {oracle : Oracle} {p q : M.State} {m : Memory} (h : Narrow p.1.mem m)
+    (hs : M.step oracle p = some q) :
+    ∃ m', M.step oracle ({ p.1 with mem := m }, p.2) = some ({ q.1 with mem := m' }, q.2) ∧
       Narrow q.1.mem m' := by
   obtain ⟨s, c⟩ := p
   obtain ⟨t, c'⟩ := q
@@ -233,7 +233,7 @@ theorem step_narrow {ω : Oracle} {p q : M.State} {m : Memory} (h : Narrow p.1.m
     rw [← h.fetch]
     split at ht₁
     next i n heq =>
-      obtain ⟨m', he, hn⟩ := exec_narrow (trapNarrow_linux ω) h ht₁
+      obtain ⟨m', he, hn⟩ := exec_narrow (trapNarrow_linux oracle) h ht₁
       refine ⟨m', ?_, hn⟩
       rw [heq]
       exact congrArg (Option.map _) he
@@ -241,9 +241,9 @@ theorem step_narrow {ω : Oracle} {p q : M.State} {m : Memory} (h : Narrow p.1.m
 
 /-- A machine run from a state with a narrowed memory is a run from the state with the wider
 memory to the same registers, world, bytes and clock. -/
-theorem run_narrow {ω : Oracle} : ∀ (n : Nat) {p q : M.State} {m : Memory},
-    Narrow p.1.mem m → M.run ω p n = some q →
-    ∃ m', M.run ω ({ p.1 with mem := m }, p.2) n = some ({ q.1 with mem := m' }, q.2) ∧
+theorem run_narrow {oracle : Oracle} : ∀ (n : Nat) {p q : M.State} {m : Memory},
+    Narrow p.1.mem m → M.run oracle p n = some q →
+    ∃ m', M.run oracle ({ p.1 with mem := m }, p.2) n = some ({ q.1 with mem := m' }, q.2) ∧
       Narrow q.1.mem m'
   | 0, p, q, m, h, hr => by cases hr; exact ⟨m, rfl, h⟩
   | n + 1, p, q, m, h, hr => by
@@ -251,14 +251,14 @@ theorem run_narrow {ω : Oracle} : ∀ (n : Nat) {p q : M.State} {m : Memory},
     obtain ⟨p₁, hs, hr⟩ := Option.bind_eq_some_iff.mp hr
     obtain ⟨m₁, hs', hn⟩ := step_narrow h hs
     obtain ⟨m', hr', hn'⟩ := run_narrow n hn hr
-    exact ⟨m', (congrArg (fun o => Option.bind o (fun s' => M.run ω s' n)) hs').trans hr', hn'⟩
+    exact ⟨m', (congrArg (fun o => Option.bind o (fun s' => M.run oracle s' n)) hs').trans hr', hn'⟩
 
 /-- A predicate of the registers that holds at every state of a run from a narrowed memory holds
 at every state of the run from the wider memory. -/
-theorem runAll_narrow {ω : Oracle} {Q : State → Prop}
+theorem runAll_narrow {oracle : Oracle} {Q : State → Prop}
     (hQ : ∀ x y : State, x.regs = y.regs → Q x → Q y) {e : Nat} {p : M.State} {m : Memory}
-    (h : Narrow p.1.mem m) (hall : RunAll ω Q p e) (hr : (M.run ω p e).isSome) :
-    RunAll ω Q ({ p.1 with mem := m }, p.2) e := by
+    (h : Narrow p.1.mem m) (hall : RunAll oracle Q p e) (hr : (M.run oracle p e).isSome) :
+    RunAll oracle Q ({ p.1 with mem := m }, p.2) e := by
   intro k hk x hx
   obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (Sem.run_isSome_of_le hk hr)
   obtain ⟨m', hy', -⟩ := run_narrow k h hy
@@ -271,7 +271,7 @@ theorem runAll_narrow {ω : Oracle} {Q : State → Prop}
 section Foot
 open Sel
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
-  {σ : String → Option UInt64} {lo N : Nat}
+  {symTab : String → Option UInt64} {lo N : Nat}
 
 /-- The addresses where the selected code of a call from outside the program may store: the data
 region of `M` bytes at `D` and the stack region of `N` words from `lo`. -/
@@ -286,9 +286,9 @@ theorem dataRel_narrow {D : UInt64} {M : Nat} {m' m : Memory} {h : Flat.Heap} (h
 /-- The entry state with write permission kept only on the data region and the stack region is
 an entry state too, because the program's code and constants are not writable anyway and the
 data region and the stack region keep their permissions. -/
-theorem extEntry_restrict {g : Nat} {m₀ : State} (hE : ExtEntry k c mb P A σ lo N g m₀) {D : UInt64}
-    (hD : σ memSym = some D) :
-    ExtEntry k c mb P A σ lo N g { m₀ with mem := m₀.mem.restrict (footW D P.mem lo N) } := by
+theorem extEntry_restrict {g : Nat} {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) {D : UInt64}
+    (hD : symTab memSym = some D) :
+    ExtEntry k c mb P A symTab lo N g { m₀ with mem := m₀.mem.restrict (footW D P.mem lo N) } := by
   have hn := Memory.restrict_narrow m₀.mem (footW D P.mem lo N)
   have htop := hE.region.top
   obtain ⟨D', hD', hle, hrel⟩ := hE.data
@@ -317,12 +317,12 @@ theorem extEntry_restrict {g : Nat} {m₀ : State} (hE : ExtEntry k c mb P A σ 
 end Foot
 
 /-- A run of the machine only stores, so it keeps every page's permissions. -/
-theorem run_frame {ω : Oracle} :
-    ∀ (n : Nat) (t t' : M.State), M.run ω t n = some t' → Memory.Frame t.1.mem t'.1.mem
+theorem run_frame {oracle : Oracle} :
+    ∀ (n : Nat) (t t' : M.State), M.run oracle t n = some t' → Memory.Frame t.1.mem t'.1.mem
   | 0, t, t', h => by cases h; exact Memory.Frame.refl _
   | n + 1, t, t', h => by
     rw [Sem.run_succ] at h
-    cases hs : M.step ω t with
+    cases hs : M.step oracle t with
     | none => rw [hs] at h; cases h
     | some t₁ =>
       rw [hs, Option.bind_some] at h
@@ -331,7 +331,7 @@ theorem run_frame {ω : Oracle} :
         split at hs
         · cases hs; exact Memory.Frame.refl _
         · obtain ⟨s', hs', rfl⟩ := Option.map_eq_some_iff.1 hs
-          exact (Abi.step_respects linux laws ω hs').1
+          exact (Abi.step_respects linux laws oracle hs').1
       exact Memory.Frame.trans h1 (run_frame n t₁ t' h)
 
 /-- Byte `i` of the bytes from `a` on is the byte at `a + i`. -/
@@ -366,13 +366,13 @@ theorem word_of_bytes {m m' : Memory} (h : m'.bytes = m.bytes) (lo k : Nat) :
 section CallFoot
 open Sel
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
-  {σ : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn}
+  {symTab : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn}
 
 /-- `ExtEnd` speaks of the registers, the world, the return-address word and the data region of
 the end state, so it holds in a wider memory with the same bytes. -/
 theorem extEnd_narrow {g : Nat} {ra : UInt64} {regs : Nat → UInt64} {s : Lin.State} {t : State}
-    {m : Memory} (hn : Narrow t.mem m) (h : ExtEnd k c mb P σ lo N g ra regs s t) :
-    ExtEnd k c mb P σ lo N g ra regs s { t with mem := m } := by
+    {m : Memory} (hn : Narrow t.mem m) (h : ExtEnd k c mb P symTab lo N g ra regs s t) :
+    ExtEnd k c mb P symTab lo N g ra regs s { t with mem := m } := by
   unfold ExtEnd at h ⊢
   split
   · rwa [ite_eq_left ‹_›] at h
@@ -389,26 +389,26 @@ stack region gives such a run: it cannot store anywhere else, the run from the r
 stores the same bytes, and the return-address word holds the return address at the end. -/
 theorem call_ext_foot (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
     (hcode : ∀ g, Sel.HasCode P g)
-    {κ : CostModel} {Ct : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (lf.live P)) κ P Ct = true)
+    {costModel : CostModel} {Ct : Sel.Cert}
+    (hb : Sel.budgetOk (counts k c mb (lf.live P)) costModel P Ct = true)
     {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn)
-    (hB : (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N) {v : Int} (hv : Ct g 0 = some v)
-    {ω : Oracle} {m₀ : State} (hE : ExtEntry k c mb P A σ lo N g m₀) {fr : Flat.Frame}
+    (hB : (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N) {v : Int} (hv : Ct g 0 = some v)
+    {oracle : Oracle} {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) {fr : Flat.Frame}
     (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
       x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
     {d : Nat} {s : Lin.State}
-    (hrun : (Lin.sem κ ((conv k c mb).base σ) P).run ω ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ d =
+    (hrun : (Lin.sem costModel ((conv k c mb).base symTab) P).run oracle ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ d =
       some s)
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
     (cy : Nat) :
-    ∃ e t, M.run ω (m₀, cy) e = some t ∧
+    ∃ e t, M.run oracle (m₀, cy) e = some t ∧
       (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
         s.clock + 8 ∧
-      RunAll ω (SpBound (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
+      RunAll oracle (SpBound (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
         (fun x => m₀.regs.gpr (preg x))) lf) P lo N) (m₀, cy) e ∧
-      ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
-      (t.1.world.halted = false → ∀ D, σ memSym = some D → ∀ a : UInt64,
+      ExtEnd k c mb P symTab lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
+      (t.1.world.halted = false → ∀ D, symTab memSym = some D → ∀ a : UInt64,
         ¬ Memory.InRange D P.mem a → (a.toNat < lo ∨ lo + 8 * (N - 1) ≤ a.toNat) →
         t.1.mem.bytes a = m₀.mem.bytes a) := by
   obtain ⟨D, hD, hDlo, -⟩ := hE.data

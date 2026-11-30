@@ -117,9 +117,9 @@ then with slot locations only (`kcUsed`).
 
 ## Resource hooks
 
-`X64.φ` charges an activation with `w` slots `8(w + 2)` bytes: its frame, its return address
+`X64.frameModel` charges an activation with `w` slots `8(w + 2)` bytes: its frame, its return address
 and the word that may pad its frame so that `rsp` is a multiple of 16 at every call.
-`X64.κ` is the x64 cost model, and `compile` checks that the selected code fits it.
+`X64.costModel` is the x64 cost model, and `compile` checks that the selected code fits it.
 
 See doc/design/compiler.md.
 -/
@@ -199,7 +199,7 @@ def linux : Abi isa where
 /-- The x64 frame model charges `w` slots, the return address and one word of padding, 8 bytes
 each. The padding lets the standard convention round a frame so that `rsp` is a multiple of 16
 at every call. -/
-def φ : FrameModel := ⟨fun w => 8 * (w + 2), fun h => by omega⟩
+def frameModel : FrameModel := ⟨fun w => 8 * (w + 2), fun h => by omega⟩
 
 /-- The x64 cost model, which charges machine instructions per Core construct. `compile` checks
 that the selected program is covered, with a potential carrying credit from one construct to the
@@ -231,7 +231,7 @@ the weights fitted from those programs carry a margin of 10%, rounded up.
   which every program of scripts/kappa.lean passes under the standard convention, plus 25%. `let_` 4: the
   reactor loop's test when a step begins with a `let` (3). `match_` 0: its tag test and branch
   are paid by the word charge of the scrutinee it copies. -/
-def κ : CostModel where
+def costModel : CostModel where
   atom := 10
   let_ := 4
   ite := 11
@@ -629,7 +629,7 @@ structure Plat where
   extraFns : String → List (Asm.Fn arch) := fun _ => []
   extraBss : List (String × Nat) := []
   sys : (String → Option UInt64) → Memory → Prop := fun _ _ => True
-  sys_frame : ∀ σ m m', sys σ m → Memory.Frame m m' → sys σ m' := by intros; trivial
+  sys_frame : ∀ symTab m m', sys symTab m → Memory.Frame m m' → sys symTab m' := by intros; trivial
   scr : (String → Option UInt64) → Nat → UInt64 → UInt64 → Prop := fun _ _ _ _ => False
   sysWin : Nat := 0
   oracleOk : Oracle → Prop := fun _ => True

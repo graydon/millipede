@@ -245,8 +245,8 @@ def emit (dir : System.FilePath) : IO UInt32 := do
   let bs ← IO.ofExcept (Elf.write Elf.Config.a64Linux 16 Abi.a64LinuxStackTop img)
   IO.FS.writeBinFile (dir / "echo.elf") ⟨bs.toArray⟩
   let L := Link.layout echoCfg [obj]
-  let σ := Link.resolve L [obj] 0
-  let addr (s : String) : Nat := ((σ s).map (·.toNat)).getD 0
+  let symTab := Link.resolve L [obj] 0
+  let addr (s : String) : Nat := ((symTab s).map (·.toNat)).getD 0
   let text := (obj.sections.headD default).bytes.length
   IO.FS.writeFile (dir / "layout.txt")
     s!"text {L.textBase} {text}\nrodata {L.roBase}\nbss {L.rwBase}\n"

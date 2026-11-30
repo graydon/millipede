@@ -32,10 +32,10 @@ open Flat (Frame Heap)
 region, leaves every byte outside the region as it was. Only `read` into memory writes, and it
 writes at most the buffer's capacity, from the buffer's address. -/
 theorem extRun_keep {sym : String} {nr : Bool} {args : List Flat.ExtArg}
-    (hs : Sel.ExtShape sym nr args) (D : UInt64) (M : Nat) (ω : Oracle) (f : Frame) (h : Heap)
+    (hs : Sel.ExtShape sym nr args) (D : UInt64) (M : Nat) (oracle : Oracle) (f : Frame) (h : Heap)
     (w : World) (hm : Lin.extMemOk D M f args = true) :
-    HKeep D M h (Flat.extRun ω sym nr args f h w).2.1 := by
-  have hnone : Flat.extOutArg args = none → HKeep D M h (Flat.extRun ω sym nr args f h w).2.1 :=
+    HKeep D M h (Flat.extRun oracle sym nr args f h w).2.1 := by
+  have hnone : Flat.extOutArg args = none → HKeep D M h (Flat.extRun oracle sym nr args f h w).2.1 :=
     fun hn _ _ => by rw [Flat.extRun_none hn]
   rcases hs with ⟨o, -, -, rfl⟩ | ⟨o, bs, -, -, rfl⟩ | ⟨o, p, l, -, -, rfl⟩ | ⟨o, -, -, rfl⟩ |
     ⟨o, p, l, -, -, rfl⟩
@@ -71,7 +71,7 @@ was: an import's stub has no code, and each own function's extern calls have sha
 selector accepts. -/
 theorem Part.extKeeps {P : Part} (hs : P.Selected) (D : UInt64) (m : Nat) :
     ExtKeeps D m (P.viewM m) := by
-  intro i fn hf sym nr x args c hin ω f h w hm
+  intro i fn hf sym nr x args c hin oracle f h w hm
   rcases Nat.lt_or_ge i P.base with hi | hi
   · have : fn.code = [] := by
       simp only [viewP, view] at hf
@@ -82,7 +82,7 @@ theorem Part.extKeeps {P : Part} (hs : P.Selected) (D : UInt64) (m : Nat) :
     rw [this] at hin; cases hin
   · obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le hi
     have hj : P.ps.p[j]? = some fn := by rw [← viewP_own]; exact hf
-    exact extRun_keep (P.extShape hs hj hin) D m ω f h w hm
+    exact extRun_keep (P.extShape hs hj hin) D m oracle f h w hm
 
 /-- Each open call of an exported function of a compiled module leaves every byte outside the
 program's data region as it was, when its imports can stand for its signatures. The function's own
@@ -91,8 +91,8 @@ into a buffer that lies in the region; and each import writes only the bytes it 
 the region. -/
 theorem Part.exportKeeps {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {imps : List Export}
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e)
-    {j : Nat} {ω : Oracle} {f : Frame} {h : Heap} {w : World} {o : Outcome} {clk : Nat}
-    (hR : OReturns Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k)) ω (P.base + j) f h w
+    {j : Nat} {oracle : Oracle} {f : Frame} {h : Heap} {w : World} {o : Outcome} {clk : Nat}
+    (hR : OReturns Millipede.X64.costModel D (P.viewM M) (imps.map (Export.imp P.k)) oracle (P.base + j) f h w
       o clk) :
     HKeep D M h o.bytes := by
   refine oreturns_keep (P.extKeeps C.sel D M) (fun k x hx im args d hi => ?_) hR
@@ -121,19 +121,19 @@ theorem Part.exp_linAnswers {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {
     (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e)
     {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn)
-    {Q : Lin.Prog} {J : ImpMap} {π : Nat → Nat} {ω : Oracle}
+    {Q : Lin.Prog} {J : ImpMap} {π : Nat → Nat} {oracle : Oracle}
     {vs : List UInt64} {h : Heap} {w : World}
-    (hd : ((P.exp D M imps j fn).imp P.k).pre ω D vs h w)
+    (hd : ((P.exp D M imps j fn).imp P.k).pre oracle D vs h w)
     (G : Glued (P.viewM M) Q (imps.map (Export.imp P.k)) J π)
     (HV : ∀ k y fn' g' args d im,
-      (osem Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k))).run ω
+      (osem Millipede.X64.costModel D (P.viewM M) (imps.map (Export.imp P.k))).run oracle
         (linEntry (P.base + j) (Frame.ofList vs) h w) k = some y →
       y.world.halted = false → (P.viewM M).funs[y.fn]? = some fn' →
       fn'.code[y.pc]? = some (.call g' args d) → J (π g') = some im →
-      im.pre ω D (args.map (Flat.Operand.eval y.frame)) y.mem y.world →
-      im.Answers Millipede.X64.κ D Q ω (π g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world) :
-    ((P.exp D M imps j fn).imp P.k).Answers Millipede.X64.κ D Q ω (π (P.base + j)) vs h w := by
-  obtain ⟨f, o', hArgs, hR, hC, -, ho⟩ := P.exp_imp_answers D M imps j fn P.k ω vs h w hd
+      im.pre oracle D (args.map (Flat.Operand.eval y.frame)) y.mem y.world →
+      im.Answers Millipede.X64.costModel D Q oracle (π g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world) :
+    ((P.exp D M imps j fn).imp P.k).Answers Millipede.X64.costModel D Q oracle (π (P.base + j)) vs h w := by
+  obtain ⟨f, o', hArgs, hR, hC, -, ho⟩ := P.exp_imp_answers D M imps j fn P.k oracle vs h w hd
   have hne : P.ps.p ≠ [] := by rintro hp; simp [hp] at hj
   obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
   have hag : ∀ x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0, f x = Frame.ofList vs x := by
@@ -146,11 +146,11 @@ theorem Part.exp_linAnswers {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {
   obtain ⟨hR', hC'⟩ := oreturns_move hlv hIF hag hR hC
   -- each call of an import in the moved run meets its precondition, so `HV` answers it
   have HV' : ∀ k y fn' g' args d im,
-      (osem Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k))).run ω
+      (osem Millipede.X64.costModel D (P.viewM M) (imps.map (Export.imp P.k))).run oracle
         (linEntry (P.base + j) (Frame.ofList vs) h w) k = some y →
       y.world.halted = false → (P.viewM M).funs[y.fn]? = some fn' →
       fn'.code[y.pc]? = some (.call g' args d) → J (π g') = some im →
-      im.Answers Millipede.X64.κ D Q ω (π g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world := by
+      im.Answers Millipede.X64.costModel D Q oracle (π g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world := by
     intro k y fn' g' args d im hy hyw hf hc hJ
     have hown := (G.orun k ⟨by simp [hI, linEntry], by simp [linEntry]⟩ hy).1.1
     have hJI : J (π g') = Imp.ofList (imps.map (Export.imp P.k)) g' :=
@@ -168,8 +168,8 @@ theorem Part.exp_linAnswers {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {
     · rfl
     · exact (hk y ‹_›).symm
   unfold Imp.Answers
-  show LinReturns _ _ _ _ _ _ _ _ (((P.exp D M imps j fn).imp P.k).mean ω D vs h w)
-    (((P.exp D M imps j fn).imp P.k).cost ω D vs h w)
+  show LinReturns _ _ _ _ _ _ _ _ (((P.exp D M imps j fn).imp P.k).mean oracle D vs h w)
+    (((P.exp D M imps j fn).imp P.k).cost oracle D vs h w)
   rw [ho, hko]
   exact hL
 

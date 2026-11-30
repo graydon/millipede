@@ -284,7 +284,7 @@ measured in [../measurements.md](../measurements.md).
 
 ## Cost and stack bounds
 
-The cost model `κ` of a target gives a number of instructions for each kind of Core construct.
+The cost model `costModel` of a target gives a number of instructions for each kind of Core construct.
 The source program's bound for a reactor step is computed from the syntax of `init` or `step`.
 A conditional costs as much as its more expensive branch, and a loop costs its full number of
 iterations, as [resources.md](resources.md) describes.
@@ -299,7 +299,7 @@ bounds the instructions of every reactor step by the steps that the source takes
 pass adds steps to a run, so this holds for every option set.
 
 The stack bound needs no check. A theorem shows, for every frame model, that the static stack
-bound of the Lin program is at most the source bound `p.stackBytes φ` described in
+bound of the Lin program is at most the source bound `p.stackBytes frameModel` described in
 [resources.md](resources.md). The linker asks for the stack bound of the selected program after
 register allocation, which the writer records in the file, and the machine stays within that
 size.

@@ -31,7 +31,7 @@ function and a program.
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
 /-! ## The states that fast states stand for -/
 
@@ -39,7 +39,7 @@ variable {Δ : List FSig} {S : FEnv Δ}
 abbrev absL (cur : Nat) (st : List FB) : List BS := st.map (FB.abs cur)
 
 /-- No binder may be written in a block deeper than `cur`. -/
-def FInv (cur : Nat) (st : List FB) : Prop := ∀ b ∈ st, b.wd ≤ cur
+def FInv (cur : Nat) (st : List FB) : Prop := ∀ b ∈ st, b.writeDepth ≤ cur
 
 @[simp] theorem FB.abs_done (cur : Nat) (b : FB) : (b.abs cur).done = b.done := rfl
 
@@ -188,7 +188,7 @@ theorem MovEq.trans {d e : Nat} {a b c : List FB} (h₁ : MovEq d a b) (h₂ : M
 theorem FInv.mono {cur cur' : Nat} {st : List FB} (h : FInv cur st) (hc : cur ≤ cur') :
     FInv cur' st := fun b hb => Nat.le_trans (h b hb) hc
 
-theorem FInv.cons {cur : Nat} {st : List FB} {b : FB} (hb : b.wd ≤ cur) (h : FInv cur st) :
+theorem FInv.cons {cur : Nat} {st : List FB} {b : FB} (hb : b.writeDepth ≤ cur) (h : FInv cur st) :
     FInv cur (b :: st) := by
   intro z hz
   simp only [List.mem_cons] at hz
@@ -212,7 +212,7 @@ theorem enter_abs {cur : Nat} {st : List FB} (h : FInv cur st) :
   right; omega
 
 theorem carryIn_get (xs : List Nat) : ∀ (n : Nat) (st : List BS) (i : Nat),
-    (carryIn xs n st)[i]? = st[i]?.map (fun b => { b with wr := b.wr && xs.contains (n + i) })
+    (carryIn xs n st)[i]? = st[i]?.map (fun b => { b with writable := b.writable && xs.contains (n + i) })
   | _, [], _ => rfl
   | n, b :: bs, 0 => by simp [carryIn]
   | n, b :: bs, i + 1 => by
@@ -220,7 +220,7 @@ theorem carryIn_get (xs : List Nat) : ∀ (n : Nat) (st : List BS) (i : Nat),
 
 theorem carryOut_get (xs : List Nat) : ∀ (n : Nat) (st : List BS) (i : Nat),
     (carryOut xs n st)[i]? = st[i]?.map fun b =>
-      { b with wr := b.wr && xs.contains (n + i), moved := b.moved || (xs.contains (n + i) && b.lin) }
+      { b with writable := b.writable && xs.contains (n + i), moved := b.moved || (xs.contains (n + i) && b.lin) }
   | _, [], _ => rfl
   | n, b :: bs, 0 => by simp [carryOut]
   | n, b :: bs, i + 1 => by
@@ -426,10 +426,10 @@ theorem map_modify_of {β : Type} (g : FB → β) (f : FB → FB) (h : ∀ x, g 
   simp only [List.getElem?_map, List.getElem?_modify]
   cases l[i]? <;> simp; split <;> simp [h]
 
-theorem FInv.of_wd {cur : Nat} {l l' : List FB} (e : l'.map FB.wd = l.map FB.wd) (h : FInv cur l) :
+theorem FInv.of_wd {cur : Nat} {l l' : List FB} (e : l'.map FB.writeDepth = l.map FB.writeDepth) (h : FInv cur l) :
     FInv cur l' := by
   intro b hb
-  have : b.wd ∈ l.map FB.wd := e ▸ List.mem_map_of_mem hb
+  have : b.writeDepth ∈ l.map FB.writeDepth := e ▸ List.mem_map_of_mem hb
   obtain ⟨c, hc, he⟩ := List.mem_map.mp this
   rw [← he]; exact h c hc
 
@@ -453,7 +453,7 @@ theorem FB.access_move {cur : Nat} {b b' : FB} {p : List Sel}
   simp at h; grind
 
 theorem FB.access_write {cur : Nat} {b b' : FB} {p : List Sel}
-    (h : b.access cur p .write = some b') : b.mode ≠ .shr ∧ cur ≤ b.wd := by
+    (h : b.access cur p .write = some b') : b.mode ≠ .shr ∧ cur ≤ b.writeDepth := by
   unfold FB.access at h
   simp at h; grind
 
@@ -482,7 +482,7 @@ theorem Step.refl (cur : Nat) {s : St} (hw : St.Wf s) : Step cur 0 s s (some (ab
 theorem fAccess_step {cur : Nat} {st st' : St} {k : Nat} {p : List Sel} {a : Acc}
     (hw : St.Wf st) (h : fAccess cur st k p a = some st') :
     Step cur (if a = .move then k + 1 else 0) st st' (ctxAccess (absL cur (St.toList st)) k p a) ∧
-      ∃ b, (St.toList st)[k]? = some b ∧ (a = .write → b.mode ≠ .shr ∧ cur ≤ b.wd) := by
+      ∃ b, (St.toList st)[k]? = some b ∧ (a = .write → b.mode ≠ .shr ∧ cur ≤ b.writeDepth) := by
   unfold fAccess at h
   rw [St.get_eq k hw] at h
   cases hb : (St.toList st)[k]? with
@@ -526,7 +526,7 @@ theorem fAddLoan_spec (cur : Nat) {st : St} (k : Nat) (l : Loan) (hw : St.Wf st)
       absL cur (St.toList (fAddLoan st k l)) = addLoan (absL cur (St.toList st)) k l ∧
       MovEq 0 (St.toList st) (St.toList (fAddLoan st k l)) ∧
       (St.toList (fAddLoan st k l)).map FB.view = (St.toList st).map FB.view ∧
-      (St.toList (fAddLoan st k l)).map FB.wd = (St.toList st).map FB.wd := by
+      (St.toList (fAddLoan st k l)).map FB.writeDepth = (St.toList st).map FB.writeDepth := by
   obtain ⟨e, hw'⟩ := St.modify_eq k (fun b => { b with loans := l :: b.loans }) hw
   refine ⟨hw', ?_, ⟨?_, ?_⟩, ?_, ?_⟩ <;> rw [fAddLoan, e]
   · rw [addLoan_eq]; exact absL_modify cur _ k _ _ fun _ => rfl
@@ -534,7 +534,7 @@ theorem fAddLoan_spec (cur : Nat) {st : St} (k : Nat) (l : Loan) (hw : St.Wf st)
   · simp only [List.drop_zero]
     exact map_modify_of FB.moved (fun b => { b with loans := l :: b.loans }) (fun _ => rfl) _ _
   · exact map_modify_of FB.view (fun b => { b with loans := l :: b.loans }) (fun _ => rfl) _ _
-  · exact map_modify_of FB.wd (fun b => { b with loans := l :: b.loans }) (fun _ => rfl) _ _
+  · exact map_modify_of FB.writeDepth (fun b => { b with loans := l :: b.loans }) (fun _ => rfl) _ _
 
 theorem fPop_spec {st st' : St} (hw : St.Wf st) (h : fPop st = some st') :
     St.Wf st' ∧ ∃ b, St.toList st = b :: St.toList st' ∧ b.done = true := by
@@ -642,7 +642,7 @@ theorem fExit_spec (c c' d : Nat) {o a : St} (ho : St.Wf o) (ha : St.Wf a)
 
 /-! ## Loops and joins -/
 
-theorem Carry.mem_idxs_lt {Γ : List Ty} : ∀ {ts : List Ty} (cs : Carry Γ ts) {i : Nat},
+theorem Carry.mem_idxs_lt {varTypes : List Ty} : ∀ {ts : List Ty} (cs : Carry varTypes ts) {i : Nat},
     i ∈ cs.idxs → i < cs.dep
   | _, .nil, _, h => by simp [Carry.idxs] at h
   | _, .cons m cs, i, h => by
@@ -652,14 +652,14 @@ theorem Carry.mem_idxs_lt {Γ : List Ty} : ∀ {ts : List Ty} (cs : Carry Γ ts)
     · omega
     · have := Carry.mem_idxs_lt cs h; omega
 
-theorem Carry.carryF_spec {Γ : List Ty} (w : Nat) (mv : Bool) : ∀ {ts : List Ty} (cs : Carry Γ ts)
+theorem Carry.carryF_spec {varTypes : List Ty} (w : Nat) (mv : Bool) : ∀ {ts : List Ty} (cs : Carry varTypes ts)
     {st : St}, St.Wf st → St.Wf (cs.carryF w mv st) ∧ ∀ i, (St.toList (cs.carryF w mv st))[i]? =
       (St.toList st)[i]?.map fun b =>
-        if i ∈ cs.idxs then { b with wd := w, moved := b.moved || (mv && b.lin) } else b
+        if i ∈ cs.idxs then { b with writeDepth := w, moved := b.moved || (mv && b.lin) } else b
   | _, .nil, st, hw => ⟨hw, fun i => by simp [Carry.carryF, Carry.idxs]⟩
   | _, .cons m cs, st, hw => by
     obtain ⟨e, hw₁⟩ := St.modify_eq m.idx
-      (fun b => { b with wd := w, moved := b.moved || (mv && b.lin) }) hw
+      (fun b => { b with writeDepth := w, moved := b.moved || (mv && b.lin) }) hw
     obtain ⟨hw₂, hg⟩ := Carry.carryF_spec w mv cs hw₁
     refine ⟨hw₂, fun i => ?_⟩
     simp only [Carry.carryF]
@@ -673,9 +673,9 @@ theorem Carry.carryF_spec {Γ : List Ty} (w : Nat) (mv : Bool) : ∀ {ts : List 
     · have h₁' : ¬ i = m.idx := fun h => h₁ h.symm
       by_cases h₂ : i ∈ cs.idxs <;> simp [h₁, h₁', h₂, Functor.map, Option.map]
 
-theorem carry_abs {Γ : List Ty} {ts : List Ty} (cs : Carry Γ ts) {cur : Nat} {st : St} (mv : Bool)
+theorem carry_abs {varTypes : List Ty} {ts : List Ty} (cs : Carry varTypes ts) {cur : Nat} {st : St} (mv : Bool)
     (hw : St.Wf st) (hI : FInv cur (St.toList st))
-    (hwr : ∀ i ∈ cs.idxs, ∀ b, (St.toList st)[i]? = some b → b.mode ≠ .shr ∧ cur ≤ b.wd) :
+    (hwr : ∀ i ∈ cs.idxs, ∀ b, (St.toList st)[i]? = some b → b.mode ≠ .shr ∧ cur ≤ b.writeDepth) :
     absL (cur + 1) (St.toList (cs.carryF (cur + 1) mv st)) =
       (if mv then carryOut cs.idxs 0 (absL cur (St.toList st))
        else carryIn cs.idxs 0 (absL cur (St.toList st))) := by
@@ -693,7 +693,7 @@ theorem carry_abs {Γ : List Ty} {ts : List Ty} (cs : Carry Γ ts) {cur : Nat} {
         simp [hi, FB.abs, this.2]
       · simp [hi, FB.abs]; omega
 
-theorem carry_fr {Γ : List Ty} {ts : List Ty} (cs : Carry Γ ts) (w : Nat) {st : St}
+theorem carry_fr {varTypes : List Ty} {ts : List Ty} (cs : Carry varTypes ts) (w : Nat) {st : St}
     (hw : St.Wf st) :
     Fr cs.dep (St.toList (cs.carryF w false st)) (St.toList (cs.carryF w true st)) := by
   have hf := (Carry.carryF_spec w false cs hw).2
@@ -711,14 +711,14 @@ theorem carry_fr {Γ : List Ty} {ts : List Ty} (cs : Carry Γ ts) (w : Nat) {st 
     · have : j ∉ cs.idxs := fun h => by have := cs.mem_idxs_lt h; omega
       simp [this]
 
-theorem Carry.carryF_views {Γ : List Ty} {ts : List Ty} (cs : Carry Γ ts) (w : Nat) (mv : Bool)
+theorem Carry.carryF_views {varTypes : List Ty} {ts : List Ty} (cs : Carry varTypes ts) (w : Nat) (mv : Bool)
     {st : St} (hw : St.Wf st) :
     (St.toList (cs.carryF w mv st)).map FB.view = (St.toList st).map FB.view := by
   apply List.ext_getElem?; intro i
   rw [List.getElem?_map, List.getElem?_map, (Carry.carryF_spec w mv cs hw).2]
   cases (St.toList st)[i]? <;> simp; split <;> rfl
 
-theorem Carry.carryF_inv {Γ : List Ty} {ts : List Ty} (cs : Carry Γ ts) (cur : Nat) (mv : Bool)
+theorem Carry.carryF_inv {varTypes : List Ty} {ts : List Ty} (cs : Carry varTypes ts) (cur : Nat) (mv : Bool)
     {st : St} (hw : St.Wf st) (hI : FInv cur (St.toList st)) :
     FInv (cur + 1) (St.toList (cs.carryF (cur + 1) mv st)) := by
   intro b hb
@@ -760,9 +760,9 @@ theorem Fr.views {d : Nat} {a b : List FB} (h : Fr d a b) : b.map FB.view = a.ma
   h.1.views
 
 section
-variable {Γ : List Ty} (cur : Nat)
+variable {varTypes : List Ty} (cur : Nat)
 
-theorem Atom.useF_step {t : Ty} {s s' : St} (a : Atom Γ t) (hw : St.Wf s)
+theorem Atom.useF_step {t : Ty} {s s' : St} (a : Atom varTypes t) (hw : St.Wf s)
     (h : a.useF cur s = some s') : Step cur a.dep s s' (a.use (absL cur (St.toList s))) := by
   cases a with
   | lit =>
@@ -775,7 +775,7 @@ theorem Atom.useF_step {t : Ty} {s s' : St} (a : Atom Γ t) (hw : St.Wf s)
     · simp only [hl, ↓reduceIte] at this ⊢; exact this
     · simp only [hl, Bool.false_eq_true, ↓reduceIte, reduceCtorEq] at this ⊢; exact this
 
-theorem Args.useF_step : ∀ {ps : List Ty} {s s' : St} (as : Args Γ ps), St.Wf s →
+theorem Args.useF_step : ∀ {ps : List Ty} {s s' : St} (as : Args varTypes ps), St.Wf s →
     as.useF cur s = some s' → Step cur as.dep s s' (as.use (absL cur (St.toList s)))
   | _, _, _, .nil, hw, h => by
     simp only [Args.useF, Option.some.injEq] at h
@@ -786,7 +786,7 @@ theorem Args.useF_step : ∀ {ps : List Ty} {s s' : St} (as : Args Γ ps), St.Wf
     have st₁ := a.useF_step cur hw h₁
     exact st₁.bind (Args.useF_step as st₁.wf h₂)
 
-theorem Place.useIdxF_step {t : Ty} {s s' : St} (p : Place Γ t) (hw : St.Wf s)
+theorem Place.useIdxF_step {t : Ty} {s s' : St} (p : Place varTypes t) (hw : St.Wf s)
     (h : p.useIdxF cur s = some s') : Step cur p.dep s s' (p.useIdx (absL cur (St.toList s))) := by
   induction p generalizing s s' <;>
     simp only [Place.useIdxF, Place.useIdx, Place.dep, Option.bind_eq_bind,
@@ -805,10 +805,10 @@ theorem Place.useIdxF_step {t : Ty} {s s' : St} (p : Place Γ t) (hw : St.Wf s)
        have st₁ := Atom.useF_step cur _ hw h₁
        exact st₁.bind (Atom.useF_step cur _ st₁.wf h₂))
 
-theorem Place.accessF_step {t : Ty} {s s' : St} (p : Place Γ t) {a : Acc} (ha : a ≠ .move)
+theorem Place.accessF_step {t : Ty} {s s' : St} (p : Place varTypes t) {a : Acc} (ha : a ≠ .move)
     (hw : St.Wf s) (h : p.accessF cur s a = some s') :
     Step cur p.dep s s' (p.access (absL cur (St.toList s)) a) ∧
-      (a = .write → ∃ b, (St.toList s')[p.root]? = some b ∧ b.mode ≠ .shr ∧ cur ≤ b.wd) := by
+      (a = .write → ∃ b, (St.toList s')[p.root]? = some b ∧ b.mode ≠ .shr ∧ cur ≤ b.writeDepth) := by
   simp only [Place.accessF, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
   have st₁ := p.useIdxF_step cur hw h₁
@@ -820,14 +820,14 @@ theorem Place.accessF_step {t : Ty} {s s' : St} (p : Place Γ t) {a : Acc} (ha :
   subst e
   exact ⟨(st₁.bind st₂).mono (by omega), fun hw' => ⟨b, hb, hwr hw'⟩⟩
 
-theorem Place.wholeViewF_eq {t : Ty} {s : St} (p : Place Γ t) (hw : St.Wf s) :
+theorem Place.wholeViewF_eq {t : Ty} {s : St} (p : Place varTypes t) (hw : St.Wf s) :
     p.wholeViewF s = p.wholeView (absL cur (St.toList s)) ∧
       p.wholeViewF s = p.wholeViewV ((St.toList s).map FB.view) := by
   cases p <;> simp only [Place.wholeViewF, Place.wholeView, Place.wholeViewV] <;>
     (try exact ⟨trivial, trivial⟩)
   exact ⟨(fIsView_eq cur hw _).1, by rw [(fIsView_eq cur hw _).2, List.getD_eq_getElem?_getD]⟩
 
-theorem EArgs.useF_step : ∀ {ps : List ExtParam} {s s' : St} (as : EArgs Γ ps), St.Wf s →
+theorem EArgs.useF_step : ∀ {ps : List ExtParam} {s s' : St} (as : EArgs varTypes ps), St.Wf s →
     as.useF cur s = some s' → Step cur as.dep s s' (as.use (absL cur (St.toList s)))
   | _, _, _, .nil, hw, h => by
     simp only [EArgs.useF, Option.some.injEq] at h
@@ -856,13 +856,13 @@ theorem EArgs.useF_step : ∀ {ps : List ExtParam} {s s' : St} (as : EArgs Γ ps
     exact (st₁.bind (st₂.bind (st₃.bind (EArgs.useF_step as st₃.wf h₄)))).mono
       (by simp [EArgs.dep]; omega)
 
-theorem Guard.useF_step {s s' : St} (g : Guard Γ) (hw : St.Wf s) (h : g.useF cur s = some s') :
+theorem Guard.useF_step {s s' : St} (g : Guard varTypes) (hw : St.Wf s) (h : g.useF cur s = some s') :
     Step cur g.dep s s' (g.use (absL cur (St.toList s))) := by
   cases g; exact (Place.accessF_step cur _ (by decide) hw h).1
 
-theorem Carry.useF_step : ∀ {ts : List Ty} {s s' : St} (cs : Carry Γ ts), St.Wf s →
+theorem Carry.useF_step : ∀ {ts : List Ty} {s s' : St} (cs : Carry varTypes ts), St.Wf s →
     cs.useF cur s = some s' → s' = s ∧ cs.use (absL cur (St.toList s)) = some (absL cur (St.toList s)) ∧
-      ∀ i ∈ cs.idxs, ∀ b, (St.toList s)[i]? = some b → b.mode ≠ .shr ∧ cur ≤ b.wd
+      ∀ i ∈ cs.idxs, ∀ b, (St.toList s)[i]? = some b → b.mode ≠ .shr ∧ cur ≤ b.writeDepth
   | _, _, _, .nil, _, h => by
     simp only [Carry.useF, Option.some.injEq] at h
     exact ⟨h.symm, rfl, by simp [Carry.idxs]⟩
@@ -884,7 +884,7 @@ theorem Carry.useF_step : ∀ {ts : List Ty} {s s' : St} (cs : Carry Γ ts), St.
       · rw [hb] at hc'; cases hc'; exact hwr rfl
       · exact hc i hi c hc'
 
-theorem RArgs.useF_spec : ∀ {ps os : List Ty} {s s' : St} (as : RArgs Γ ps os), St.Wf s →
+theorem RArgs.useF_spec : ∀ {ps os : List Ty} {s s' : St} (as : RArgs varTypes ps os), St.Wf s →
     as.useF cur s = some s' → St.Wf s' ∧
       as.use (absL cur (St.toList s)) = some (absL cur (St.toList s')) ∧
       MovEq as.dep (St.toList s) (St.toList s')
@@ -915,7 +915,7 @@ theorem RArgs.useF_spec : ∀ {ps os : List Ty} {s s' : St} (as : RArgs Γ ps os
     refine ⟨hw₂, ?_, ((st₁.fr.movEq.trans ml).trans m₂).mono (by simp [RArgs.dep])⟩
     simp only [RArgs.use, Option.bind_eq_bind, st₁.eq, Option.bind_some, ← el, e₂]
 
-theorem RArgs.binders_eq {ps os : List Ty} {s : St} (as : RArgs Γ ps os) (hw : St.Wf s) :
+theorem RArgs.binders_eq {ps os : List Ty} {s : St} (as : RArgs varTypes ps os) (hw : St.Wf s) :
     as.binders (absL cur (St.toList s)) = refBinders ps as.modes (as.viewFlags ((St.toList s).map FB.view)) := by
   induction as with
   | nil => rfl
@@ -935,8 +935,8 @@ end
 /-- The invariant of a fast state in a block at depth `cur`. -/
 def SInv (cur : Nat) (s : St) : Prop := St.Wf s ∧ FInv cur (St.toList s)
 
-theorem Sites.All.append {P : Site Δ → Prop} :
-    ∀ {l₁ l₂ : List (Site Δ)}, Sites.All P (l₁ ++ l₂) ↔ Sites.All P l₁ ∧ Sites.All P l₂
+theorem Sites.All.append {P : Site fnSigs → Prop} :
+    ∀ {l₁ l₂ : List (Site fnSigs)}, Sites.All P (l₁ ++ l₂) ↔ Sites.All P l₁ ∧ Sites.All P l₂
   | [], _ => by simp [Sites.All]
   | _ :: _, _ => by simp [Sites.All, Sites.All.append, and_assoc]
 
@@ -945,7 +945,7 @@ theorem Step.out {cur d : Nat} {s s' : St} {r : Option (List BS)} (h : Step cur 
     r = some (absL cur (St.toList s')) ∧ SInv cur s' ∧ Fr d (St.toList s) (St.toList s') :=
   ⟨h.eq, ⟨h.wf, hI.2.of_fr h.fr⟩, h.fr⟩
 
-theorem push_spec {cur : Nat} {s : St} (x : FB) (hI : SInv cur s) (hx : x.wd ≤ cur) :
+theorem push_spec {cur : Nat} {s : St} (x : FB) (hI : SInv cur s) (hx : x.writeDepth ≤ cur) :
     St.toList (St.cons x s) = x :: St.toList s ∧ SInv cur (St.cons x s) := by
   obtain ⟨e, hw⟩ := St.cons_eq x hI.1
   exact ⟨e, hw, by rw [e]; exact hI.2.cons hx⟩
@@ -1023,7 +1023,7 @@ from the state that the fast state stands for and ends in the state that the res
 the result meets `SInv`, and the term changed nothing but the `moved` flags of the first `d`
 binders. The proof is by induction on the term, and each case composes the per-operation lemmas
 of the sections above. -/
-theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
+theorem Exp.chk_sound {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ {cur : Nat} {st st' : St} {d : Nat}, SInv cur st →
       Sites.All Site.Ok (e.sites ((St.toList st).map FB.view)) → e.chk cur st = some (st', d) →
       e.check (absL cur (St.toList st)) = some (absL cur (St.toList st')) ∧ SInv cur st' ∧
@@ -1336,7 +1336,7 @@ theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     refine ⟨?_, hIk', (f₁.trans fk).mono (by omega)⟩
     have eci : absL (cur + 1) (St.toList (St.cons (FB.fresh cur .own false)
         (St.cons (FB.fresh cur .own sl.linear) s₁))) =
-        { BS.fresh .own false with wr := false } :: { BS.fresh .own sl.linear with wr := false } ::
+        { BS.fresh .own false with writable := false } :: { BS.fresh .own sl.linear with writable := false } ::
           enterBlock (absL cur (St.toList s₁)) := by
       rw [ec, ec₁, ← enter_abs hI₁.2]
       simp [FB.abs, FB.fresh, BS.fresh, absL]
@@ -1361,14 +1361,14 @@ theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
 
 /-! ## Functions and programs -/
 
-theorem St.ofList_inv (l : List FB) (h : ∀ b ∈ l, b.wd = 0) : SInv 0 (St.ofList l) := by
+theorem St.ofList_inv (l : List FB) (h : ∀ b ∈ l, b.writeDepth = 0) : SInv 0 (St.ofList l) := by
   obtain ⟨e, hw⟩ := St.ofList_eq l
   exact ⟨hw, by rw [e]; intro b hb; simp [h b hb]⟩
 
 /-- The checker accepts a body from the binders `l` when the fast checker does and the callees
 at its call sites pass the checker. -/
-theorem Exp.checkBody_of_chkBody {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (l : List FB)
-    (hl : ∀ b ∈ l, b.wd = 0) (h : e.chkBody (St.ofList l) = true)
+theorem Exp.checkBody_of_chkBody {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (l : List FB)
+    (hl : ∀ b ∈ l, b.writeDepth = 0) (h : e.chkBody (St.ofList l) = true)
     (hS : Sites.All Site.Ok (e.sites (l.map FB.view))) : checkBody e.check (absL 0 l) = true := by
   have hI := St.ofList_inv l hl
   obtain ⟨el, -⟩ := St.ofList_eq l
@@ -1385,8 +1385,8 @@ theorem Exp.checkBody_of_chkBody {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (l : 
     simpa [Function.comp_def] using h
   · cases h
 
-theorem Exp.check_of_chk {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (l : List FB)
-    (hl : ∀ b ∈ l, b.wd = 0) (h : (e.chk 0 (St.ofList l)).isSome = true)
+theorem Exp.check_of_chk {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (l : List FB)
+    (hl : ∀ b ∈ l, b.writeDepth = 0) (h : (e.chk 0 (St.ofList l)).isSome = true)
     (hS : Sites.All Site.Ok (e.sites (l.map FB.view))) : (e.check (absL 0 l)).isSome = true := by
   have hI := St.ofList_inv l hl
   obtain ⟨el, -⟩ := St.ofList_eq l
@@ -1395,19 +1395,19 @@ theorem Exp.check_of_chk {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (l : List FB)
   rw [el] at this
   rw [this]; rfl
 
-theorem St.ofCtx_list (Γ : List Ty) :
-    absL 0 (Γ.map fun x : Ty => FB.fresh 0 .own x.linear) = initCtx Γ := by
+theorem St.ofCtx_list (varTypes : List Ty) :
+    absL 0 (varTypes.map fun x : Ty => FB.fresh 0 .own x.linear) = initCtx varTypes := by
   simp [initCtx, Function.comp_def]
 
 /-- A term passes the checker when the fast checker accepts it and its callees pass. -/
-theorem Exp.wf_of_chk {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (h : e.chkWf = true)
-    (hS : Sites.All Site.Ok (e.sites (Γ.map fun _ => false))) : e.wf = true := by
-  have := e.check_of_chk (Γ.map fun x : Ty => FB.fresh 0 .own x.linear) (by simp [FB.fresh]) h
+theorem Exp.wf_of_chk {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (h : e.chkWf = true)
+    (hS : Sites.All Site.Ok (e.sites (varTypes.map fun _ => false))) : e.wf = true := by
+  have := e.check_of_chk (varTypes.map fun x : Ty => FB.fresh 0 .own x.linear) (by simp [FB.fresh]) h
     (by simpa [Function.comp_def, FB.fresh] using hS)
   rwa [St.ofCtx_list] at this
 
 /-- A function is well formed when the fast checker accepts its body and its callees pass. -/
-theorem Fn.wf_of_chk {ps : List Ty} {r : Ty} (f : Fn Δ ps r) (h : f.body.chkBody (St.ofCtx ps) = true)
+theorem Fn.wf_of_chk {ps : List Ty} {r : Ty} (f : Fn fnSigs ps r) (h : f.body.chkBody (St.ofCtx ps) = true)
     (hS : Sites.All Site.Ok (f.body.sites (ps.map fun _ => false))) : f.wf = true := by
   have := f.body.checkBody_of_chkBody (ps.map fun x : Ty => FB.fresh 0 .own x.linear)
     (by simp [FB.fresh]) h (by simpa [Function.comp_def, FB.fresh] using hS)
@@ -1423,7 +1423,7 @@ theorem fRefL_abs : ∀ (ps : List Ty) (ms : List Mode) (vs : List Bool),
   | _ :: _, _ :: _, [] => rfl
 
 theorem fRefL_wd : ∀ (ps : List Ty) (ms : List Mode) (vs : List Bool), ∀ b ∈ fRefL ps ms vs,
-    b.wd = 0
+    b.writeDepth = 0
   | t :: ts, m :: ms, v :: vs, b, hb => by
     simp only [fRefL, List.mem_cons] at hb
     rcases hb with rfl | hb
@@ -1435,15 +1435,15 @@ theorem fRefL_wd : ∀ (ps : List Ty) (ms : List Mode) (vs : List Bool), ∀ b �
 
 /-- A function with reference parameters is well formed for modes `ms` and slice-view flags
 `vs` when the fast checker accepts its body and its callees pass. -/
-theorem FnRef.wf_of_chk {ps os : List Ty} {r : Ty} (f : FnRef Δ ps os r) (ms : List Mode)
+theorem FnRef.wf_of_chk {ps os : List Ty} {r : Ty} (f : FnRef fnSigs ps os r) (ms : List Mode)
     (vs : List Bool) (h : f.body.chkBody (fRef ps ms vs) = true)
     (hS : Sites.All Site.Ok (f.body.sites ((fRefL ps ms vs).map FB.view))) : f.wf ms vs = true := by
   have := f.body.checkBody_of_chkBody (fRefL ps ms vs) (fRefL_wd ps ms vs) h hS
   rwa [fRefL_abs] at this
 
 /-- `Exp.wf` of a function body follows from `checkBody`. -/
-theorem Exp.wf_of_checkBody {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t)
-    (h : checkBody e.check (initCtx Γ) = true) : e.wf = true := by
+theorem Exp.wf_of_checkBody {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (h : checkBody e.check (initCtx varTypes) = true) : e.wf = true := by
   unfold checkBody at h
   unfold Exp.wf
   split at h

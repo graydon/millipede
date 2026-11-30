@@ -5,7 +5,7 @@ the proofs it rests on, together with the compiler backend `mpc`.
 
 | form | does |
 |---|---|
-| `#mp_cost f`, `#mp_cost f with κ` | prints the static cost bound of `f` |
+| `#mp_cost f`, `#mp_cost f with costModel` | prints the static cost bound of `f` |
 | `#mp_analyse f` | prints what the analyser certified for `f` |
 | `#mp_report X` | prints a program's figures and how each proof was made |
 | `#mp_compile p "out"`, `#mp_compile p "out" "arm64-linux"` | compiles a program to an executable file |
@@ -19,12 +19,12 @@ the proofs it rests on, together with the compiler backend `mpc`.
 
 ## #mp_cost
 
-`#mp_cost f` prints a bound on the cost of running `f` as a formula over a cost model `κ`, which
-gives the cost of each kind of operation. `#mp_cost f with κ` prints the value of the bound under
+`#mp_cost f` prints a bound on the cost of running `f` as a formula over a cost model `costModel`, which
+gives the cost of each kind of operation. `#mp_cost f with costModel` prints the value of the bound under
 the given cost model. From `Tests/MpDef.lean`:
 
 ```lean
-#mp_cost clampAdd                      -- cost clampAdd ≤ κ.atom + κ.ite + 2 * κ.let_ + 2 * κ.prim + κ.word
+#mp_cost clampAdd                      -- cost clampAdd ≤ costModel.atom + costModel.ite + 2 * costModel.let_ + 2 * costModel.prim + costModel.word
 #mp_cost clampAdd with CostModel.ones  -- cost clampAdd ≤ 7
 ```
 

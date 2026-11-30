@@ -26,16 +26,16 @@ namespace Millipede.Flat
 
 /-! ## Facts about `exec` -/
 
-theorem exec_halted (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb} (e : Exp [] Γ t)
-    (env : Env Γ) (w : World)
-    (h : w.halted = true) : (e.exec ω .nil κ .nil hb env w).world = w := by
-  rw [Exp.exec_world]; exact Exp.denote_halted ω FEnv.halts_nil e env w h
+theorem exec_halted (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty} {hb : Hb} (e : Exp [] varTypes t)
+    (env : Env varTypes) (w : World)
+    (h : w.halted = true) : (e.exec oracle .nil costModel .nil hb env w).world = w := by
+  rw [Exp.exec_world]; exact Exp.denote_halted oracle FEnv.halts_nil e env w h
 
-theorem loopExec_halted {σ : Type} (κ : CostModel) (cond : UInt64 → σ → World → Out Bool)
+theorem loopExec_halted {σ : Type} (costModel : CostModel) (cond : UInt64 → σ → World → Out Bool)
     (body : UInt64 → σ → World → Out σ)
     (hc : ∀ i a w, w.halted = true → (cond i a w).world = w)
     (hb : ∀ i a w, w.halted = true → (body i a w).world = w) :
-    ∀ m i acc w, w.halted = true → (loopExec κ cond body m i acc w).world = w
+    ∀ m i acc w, w.halted = true → (loopExec costModel cond body m i acc w).world = w
   | 0, _, _, _, _ => rfl
   | m + 1, i, acc, w, h => by
     simp only [loopExec]
@@ -43,7 +43,7 @@ theorem loopExec_halted {σ : Type} (κ : CostModel) (cond : UInt64 → σ → W
     split
     · exact h1
     · simp only
-      rw [loopExec_halted κ cond body hc hb m _ _ _ (by rw [hb _ _ _ (by rw [h1]; exact h), h1]; exact h),
+      rw [loopExec_halted costModel cond body hc hb m _ _ _ (by rw [hb _ _ _ (by rw [h1]; exact h), h1]; exact h),
         hb _ _ _ (by rw [h1]; exact h), h1]
 
 theorem ofNat_lt_ofNat {i N : Nat} (hN : N < UInt64.size) (hi : i ≤ N) :

@@ -155,12 +155,12 @@ mp program kvsrv (root : Srv) init srvInit step srvStep
 oracles that agree on everything but the bytes `read` delivers, after any number of steps either
 the parser returned different requests to the two runs, or the stores agree and the traces
 contain the same events with their trusted parts. -/
-example (ω₁ ω₂ : Oracle) (hω : OAgree .trusted kvPol ω₁ ω₂) (n : Nat)
-    (hlog : kvsrv.elog kvPol.endorsers ω₁ n = kvsrv.elog kvPol.endorsers ω₂ n) :
-    (kvsrv.run ω₁ n).1.tab = (kvsrv.run ω₂ n).1.tab ∧
-      (kvsrv.events ω₁ n).filterMap (Event.view .trusted kvPol) =
-        (kvsrv.events ω₂ n).filterMap (Event.view .trusted kvPol) := by
-  rcases kvsrv.flow_sound .trusted ω₁ ω₂ hω n with hd | ⟨_, hr, hw⟩
+example (oracle₁ oracle₂ : Oracle) (hω : OAgree .trusted kvPol oracle₁ oracle₂) (n : Nat)
+    (hlog : kvsrv.elog kvPol.endorsers oracle₁ n = kvsrv.elog kvPol.endorsers oracle₂ n) :
+    (kvsrv.run oracle₁ n).1.tab = (kvsrv.run oracle₂ n).1.tab ∧
+      (kvsrv.events oracle₁ n).filterMap (Event.view .trusted kvPol) =
+        (kvsrv.events oracle₂ n).filterMap (Event.view .trusted kvPol) := by
+  rcases kvsrv.flow_sound .trusted oracle₁ oracle₂ hω n with hd | ⟨_, hr, hw⟩
   · exact absurd hlog hd.ne
   · exact ⟨hr.2.2.2.2.1 rfl, hw.2⟩
 

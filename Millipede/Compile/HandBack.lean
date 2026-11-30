@@ -38,14 +38,14 @@ namespace Millipede
 /-! ## Occupancies -/
 
 /-- The occupancies of the value at position `i` of an environment, or `[]` past its end. -/
-def Env.occsAt : {Γ : List Ty} → Env Γ → Nat → List (Option (List Bool))
+def Env.occsAt : {varTypes : List Ty} → Env varTypes → Nat → List (Option (List Bool))
   | _, .nil, _ => []
   | _, .cons v _, 0 => Data.occs v
   | _, .cons _ env, i + 1 => env.occsAt i
 
-@[simp] theorem Env.occsAt_cons_zero {t : Ty} {Γ : List Ty} (v : t.carrier) (env : Env Γ) :
+@[simp] theorem Env.occsAt_cons_zero {t : Ty} {varTypes : List Ty} (v : t.carrier) (env : Env varTypes) :
     (Env.cons v env).occsAt 0 = Data.occs v := rfl
-@[simp] theorem Env.occsAt_cons_succ {t : Ty} {Γ : List Ty} (v : t.carrier) (env : Env Γ) (i : Nat) :
+@[simp] theorem Env.occsAt_cons_succ {t : Ty} {varTypes : List Ty} (v : t.carrier) (env : Env varTypes) (i : Nat) :
     (Env.cons v env).occsAt (i + 1) = env.occsAt i := rfl
 
 /-- The list is one component whose cells `0 … len-1` are full. -/
@@ -56,17 +56,17 @@ def OccsFull (len : Nat) (os : List (Option (List Bool))) : Prop :=
 def LastFull (len : Nat) (os : List (Option (List Bool))) : Prop :=
   ∃ pre l, os = pre ++ [some l] ∧ ∀ k, k < len → l.getD k false = true
 
-theorem Env.occsAt_get {t : Ty} : {Γ : List Ty} → (env : Env Γ) → (m : Mem t Γ) →
+theorem Env.occsAt_get {t : Ty} : {varTypes : List Ty} → (env : Env varTypes) → (m : Mem t varTypes) →
     env.occsAt m.idx = Data.occs (env.get m)
   | _, .cons _ _, .here => rfl
   | _, .cons _ env, .there m => Env.occsAt_get env m
 
-theorem Env.occsAt_set_same {t : Ty} : {Γ : List Ty} → (env : Env Γ) → (m : Mem t Γ) →
+theorem Env.occsAt_set_same {t : Ty} : {varTypes : List Ty} → (env : Env varTypes) → (m : Mem t varTypes) →
     (v : t.carrier) → (env.set m v).occsAt m.idx = Data.occs v
   | _, .cons _ _, .here, _ => rfl
   | _, .cons _ env, .there m, v => Env.occsAt_set_same env m v
 
-theorem Env.occsAt_set_ne {t : Ty} : {Γ : List Ty} → (env : Env Γ) → (m : Mem t Γ) →
+theorem Env.occsAt_set_ne {t : Ty} : {varTypes : List Ty} → (env : Env varTypes) → (m : Mem t varTypes) →
     (v : t.carrier) → (i : Nat) → m.idx ≠ i → (env.set m v).occsAt i = env.occsAt i
   | _, .cons _ _, .here, _, 0, h => absurd rfl h
   | _, .cons _ _, .here, _, _ + 1, _ => rfl
@@ -136,10 +136,10 @@ theorem OccsFull.mono {α : Type} [Data α] {n len : Nat} {s s' : Slots α n}
 /-! ## Writes that keep the view's cells full -/
 
 namespace Place
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
-theorem isVarAt_occs {i : Nat} : {t : Ty} → (p : Place Γ t) → p.isVarAt i = true →
-    ∀ (env : Env Γ) (v : t.carrier),
+theorem isVarAt_occs {i : Nat} : {t : Ty} → (p : Place varTypes t) → p.isVarAt i = true →
+    ∀ (env : Env varTypes) (v : t.carrier),
       (p.set env v).occsAt i = Data.occs v ∧ env.occsAt i = Data.occs (p.get env)
   | _, .var m, h, env, v => by
     simp only [isVarAt, beq_iff_eq] at h; subst h
@@ -153,7 +153,7 @@ theorem isVarAt_occs {i : Nat} : {t : Ty} → (p : Place Γ t) → p.isVarAt i =
   | _, .pair2S (dflt := _) _ _ _, h, _, _ => by simp [isVarAt] at h
 
 /-- A write at a place that keeps the view variable `i` leaves its cells `0 … len-1` full. -/
-theorem keeps_full {i len : Nat} {t : Ty} (p : Place Γ t) (hk : p.keeps i = true) (env : Env Γ)
+theorem keeps_full {i len : Nat} {t : Ty} (p : Place varTypes t) (hk : p.keeps i = true) (env : Env varTypes)
     (hF : OccsFull len (env.occsAt i)) (v : t.carrier) : OccsFull len ((p.set env v).occsAt i) := by
   induction p with
   | var m =>
@@ -189,16 +189,16 @@ end Place
 
 /-- The handed-back values of the `&mut` arguments that are the variable `i` itself, a view passed
 on whole, have occupancies satisfying `P`. -/
-def RArgs.WholeP {Γ : List Ty} (i : Nat) (P : List (Option (List Bool)) → Prop) :
-    {ps os : List Ty} → RArgs Γ ps os → (Ty.tup os).carrier → Prop
+def RArgs.WholeP {varTypes : List Ty} (i : Nat) (P : List (Option (List Bool)) → Prop) :
+    {ps os : List Ty} → RArgs varTypes ps os → (Ty.tup os).carrier → Prop
   | _, _, .nil, _ => True
   | _, _, .own _ as, vs => as.WholeP i P vs
   | _, _, .shr _ as, vs => as.WholeP i P vs
   | _, _, .mut p as, vs => (p.isVarAt i = true → P (Data.occs vs.1)) ∧ as.WholeP i P vs.2
 
-theorem RArgs.keeps_full {Γ : List Ty} {i len : Nat} {hb : Nat → Bool} :
-    {ps os : List Ty} → (as : RArgs Γ ps os) → (j : Nat) →
-    as.keeps i hb j = true → (env : Env Γ) → OccsFull len (env.occsAt i) →
+theorem RArgs.keeps_full {varTypes : List Ty} {i len : Nat} {hb : Nat → Bool} :
+    {ps os : List Ty} → (as : RArgs varTypes ps os) → (j : Nat) →
+    as.keeps i hb j = true → (env : Env varTypes) → OccsFull len (env.occsAt i) →
     (vs : (Ty.tup os).carrier) → as.WholeP i (OccsFull len) vs →
     OccsFull len ((as.writeBack env vs).occsAt i)
   | _, _, .nil, _, _, _, hF, _, _ => hF
@@ -211,9 +211,9 @@ theorem RArgs.keeps_full {Γ : List Ty} {i len : Nat} {hb : Nat → Bool} :
     · exact p.keeps_full hk1 env hF vs.1
     · rw [(p.isVarAt_occs hv env vs.1).1]; exact hW.1 hv
 
-theorem EArgs.keeps_full {Γ : List Ty} {i len : Nat} {ps : List ExtParam} (as : EArgs Γ ps)
-    (hk : as.keeps i = true) (env : Env Γ) :
-    ∀ (env' : Env Γ) (bss : List (List UInt8)), OccsFull len (env'.occsAt i) →
+theorem EArgs.keeps_full {varTypes : List Ty} {i len : Nat} {ps : List ExtParam} (as : EArgs varTypes ps)
+    (hk : as.keeps i = true) (env : Env varTypes) :
+    ∀ (env' : Env varTypes) (bss : List (List UInt8)), OccsFull len (env'.occsAt i) →
       OccsFull len ((as.fill env env' bss).occsAt i) := by
   induction as with
   | nil => intro _ _ hF; exact hF
@@ -223,14 +223,14 @@ theorem EArgs.keeps_full {Γ : List Ty} {i len : Nat} {ps : List ExtParam} (as :
     intro env' bss hF
     exact ih hk.2 _ _ (a.keeps_full hk.1 env' hF _)
 
-theorem Atom.occs_of_isVar {Γ : List Ty} {t : Ty} {i : Nat} (a : Atom Γ t) (h : a.isVar i = true)
-    (env : Env Γ) : Data.occs (a.denote env) = env.occsAt i := by
+theorem Atom.occs_of_isVar {varTypes : List Ty} {t : Ty} {i : Nat} (a : Atom varTypes t) (h : a.isVar i = true)
+    (env : Env varTypes) : Data.occs (a.denote env) = env.occsAt i := by
   cases a with
   | var m => simp only [Atom.isVar, beq_iff_eq] at h; subst h; exact (Env.occsAt_get env m).symm
   | lit _ => simp [Atom.isVar] at h
 
 /-- Arguments that are exactly the variables `ys` have their occupancies. -/
-theorem Args.occs_allVars {Γ : List Ty} (env : Env Γ) : {ps : List Ty} → (as : Args Γ ps) →
+theorem Args.occs_allVars {varTypes : List Ty} (env : Env varTypes) : {ps : List Ty} → (as : Args varTypes ps) →
     (ys : List Nat) → ps.length = ys.length → as.endVars ys = true →
     (as.denote env).occs = (ys.map env.occsAt).flatten
   | _, .nil, [], _, _ => rfl
@@ -241,7 +241,7 @@ theorem Args.occs_allVars {Γ : List Ty} (env : Env Γ) : {ps : List Ty} → (as
     simp only [Args.endVars, List.length_cons, hl, ↓reduceIte, Bool.and_eq_true] at h
     simp [Args.denote, a.occs_of_isVar h.1 env, Args.occs_allVars env as ys (by omega) h.2]
 
-theorem Args.occs_endVars {Γ : List Ty} (env : Env Γ) : {ps : List Ty} → (as : Args Γ ps) →
+theorem Args.occs_endVars {varTypes : List Ty} (env : Env varTypes) : {ps : List Ty} → (as : Args varTypes ps) →
     (ys : List Nat) → as.endVars ys = true →
     ∃ pre, (as.denote env).occs = pre ++ (ys.map env.occsAt).flatten
   | _, .nil, ys, h => by
@@ -256,21 +256,21 @@ theorem Args.occs_endVars {Γ : List Ty} (env : Env Γ) : {ps : List Ty} → (as
 /-! ## The number of components of variables -/
 
 /-- The number of components, as counted by `Data.occs`, of the variables `xs`. -/
-def Env.occsLen {Γ : List Ty} (env : Env Γ) (xs : List Nat) : Nat :=
+def Env.occsLen {varTypes : List Ty} (env : Env varTypes) (xs : List Nat) : Nat :=
   (xs.map fun x => (env.occsAt x).length).sum
 
-@[simp] theorem Env.occsLen_cons {t : Ty} {Γ : List Ty} (v : t.carrier) (env : Env Γ) (xs : List Nat) :
+@[simp] theorem Env.occsLen_cons {t : Ty} {varTypes : List Ty} (v : t.carrier) (env : Env varTypes) (xs : List Nat) :
     (Env.cons v env).occsLen (xs.map (· + 1)) = env.occsLen xs := by
   simp [Env.occsLen, Function.comp_def]
 
-theorem Env.occsAt_set_length {t : Ty} : {Γ : List Ty} → (env : Env Γ) → (m : Mem t Γ) →
+theorem Env.occsAt_set_length {t : Ty} : {varTypes : List Ty} → (env : Env varTypes) → (m : Mem t varTypes) →
     (v : t.carrier) → (x : Nat) → ((env.set m v).occsAt x).length = (env.occsAt x).length
   | _, .cons _ _, .here, _, 0 => Data.occs_len _ _
   | _, .cons _ _, .here, _, _ + 1 => rfl
   | _, .cons _ _, .there _, _, 0 => rfl
   | _, .cons _ env, .there m, v, x + 1 => Env.occsAt_set_length env m v x
 
-theorem Place.set_occsAt_length {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ) (x : Nat) :
+theorem Place.set_occsAt_length {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes) (x : Nat) :
     ∀ v, ((p.set env v).occsAt x).length = (env.occsAt x).length := by
   induction p with
   | var m => exact fun v => Env.occsAt_set_length env m v x
@@ -278,20 +278,20 @@ theorem Place.set_occsAt_length {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : 
   | pair2S m => exact fun _ => Env.occsAt_set_length env m _ x
   | _ => intro v; simp only [Place.set]; grind
 
-theorem Place.set_occsLen {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ) (v : t.carrier)
+theorem Place.set_occsLen {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes) (v : t.carrier)
     (xs : List Nat) : (p.set env v).occsLen xs = env.occsLen xs := by
   simp only [Env.occsLen, p.set_occsAt_length]
 
-theorem RArgs.writeBack_occsLen {Γ : List Ty} (xs : List Nat) : {ps os : List Ty} → (as : RArgs Γ ps os) →
-    (env : Env Γ) → (vs : (Ty.tup os).carrier) → (as.writeBack env vs).occsLen xs = env.occsLen xs
+theorem RArgs.writeBack_occsLen {varTypes : List Ty} (xs : List Nat) : {ps os : List Ty} → (as : RArgs varTypes ps os) →
+    (env : Env varTypes) → (vs : (Ty.tup os).carrier) → (as.writeBack env vs).occsLen xs = env.occsLen xs
   | _, _, .nil, _, _ => rfl
   | _, _, .own _ as, env, vs => RArgs.writeBack_occsLen xs as env vs
   | _, _, .shr _ as, env, vs => RArgs.writeBack_occsLen xs as env vs
   | _, _, .mut p as, env, vs => by
     simp only [RArgs.writeBack]; rw [RArgs.writeBack_occsLen xs as, p.set_occsLen]
 
-theorem EArgs.fill_occsLen {Γ : List Ty} (xs : List Nat) {ps : List ExtParam} (as : EArgs Γ ps)
-    (env : Env Γ) : ∀ (env' : Env Γ) (bss : List (List UInt8)),
+theorem EArgs.fill_occsLen {varTypes : List Ty} (xs : List Nat) {ps : List ExtParam} (as : EArgs varTypes ps)
+    (env : Env varTypes) : ∀ (env' : Env varTypes) (bss : List (List UInt8)),
       (as.fill env env' bss).occsLen xs = env'.occsLen xs := by
   induction as with
   | nil => intros; rfl
@@ -304,8 +304,8 @@ theorem EArgs.fill_occsLen {Γ : List Ty} (xs : List Nat) {ps : List ExtParam} (
 def CompFull (len P : Nat) (os : List (Option (List Bool))) : Prop :=
   ∃ pre l post, os = pre ++ some l :: post ∧ post.length = P ∧ ∀ k, k < len → l.getD k false = true
 
-theorem RArgs.mutIdx_succ {Γ : List Ty} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j : Nat),
+theorem RArgs.mutIdx_succ {varTypes : List Ty} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j : Nat),
       as.mutIdx (j + 1) = (as.mutIdx j).map (· + 1)
   | _, _, .nil, _ => rfl
   | _, _, .own _ as, j => RArgs.mutIdx_succ as (j + 1)
@@ -313,8 +313,8 @@ theorem RArgs.mutIdx_succ {Γ : List Ty} :
   | _, _, .mut _ as, j => by simp [RArgs.mutIdx, RArgs.mutIdx_succ as (j + 1)]
 
 /-- The handed-back `&mut` values have as many components as the `&mut` arguments' values. -/
-theorem RArgs.occs_length {Γ : List Ty} (env : Env Γ) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (vs : (Ty.tup os).carrier),
+theorem RArgs.occs_length {varTypes : List Ty} (env : Env varTypes) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (vs : (Ty.tup os).carrier),
       (Data.occs vs).length = (as.denote env).occsLen (as.mutIdx 0)
   | _, _, .nil, _ => rfl
   | _, _, .own _ as, vs => by
@@ -345,14 +345,14 @@ theorem compFull_split {len : Nat} {pre post : List (Option (List Bool))} {x : O
 /-! ## Views passed on whole to a callee -/
 
 /-- The `&mut` parameters, numbered from `j`, whose argument is the variable `x` itself. -/
-def RArgs.mutVarAt {Γ : List Ty} (x : Nat) : {ps os : List Ty} → RArgs Γ ps os → Nat → List Nat
+def RArgs.mutVarAt {varTypes : List Ty} (x : Nat) : {ps os : List Ty} → RArgs varTypes ps os → Nat → List Nat
   | _, _, .nil, _ => []
   | _, _, .own _ as, j => as.mutVarAt x (j + 1)
   | _, _, .shr _ as, j => as.mutVarAt x (j + 1)
   | _, _, .mut p as, j => (if p.isVarAt x then [j] else []) ++ as.mutVarAt x (j + 1)
 
-theorem RArgs.mutVarAt_succ {Γ : List Ty} (x : Nat) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j : Nat),
+theorem RArgs.mutVarAt_succ {varTypes : List Ty} (x : Nat) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j : Nat),
       as.mutVarAt x (j + 1) = (as.mutVarAt x j).map (· + 1)
   | _, _, .nil, _ => rfl
   | _, _, .own _ as, j => RArgs.mutVarAt_succ x as (j + 1)
@@ -361,8 +361,8 @@ theorem RArgs.mutVarAt_succ {Γ : List Ty} (x : Nat) :
     simp only [RArgs.mutVarAt, RArgs.mutVarAt_succ x as (j + 1), List.map_append]; split <;> simp
 
 /-- The callee's parameter for a `&mut` argument that is the variable `x` holds `x`'s value. -/
-theorem RArgs.occsAt_mutVarAt {Γ : List Ty} (env : Env Γ) (x : Nat) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j : Nat), j ∈ as.mutVarAt x 0 →
+theorem RArgs.occsAt_mutVarAt {varTypes : List Ty} (env : Env varTypes) (x : Nat) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j : Nat), j ∈ as.mutVarAt x 0 →
       (as.denote env).occsAt j = env.occsAt x
   | _, _, .nil, _, h => by simp [RArgs.mutVarAt] at h
   | _, _, .own _ as, j, h | _, _, .shr _ as, j, h => by
@@ -381,8 +381,8 @@ theorem RArgs.occsAt_mutVarAt {Γ : List Ty} (env : Env Γ) (x : Nat) :
       exact RArgs.occsAt_mutVarAt env x as j' hj'
 
 /-- A `&mut` argument that is the view itself is allowed by `keeps` only with `hb`. -/
-theorem RArgs.keeps_hb {Γ : List Ty} {x : Nat} {hb : Nat → Bool} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j j' : Nat), as.keeps x hb j = true →
+theorem RArgs.keeps_hb {varTypes : List Ty} {x : Nat} {hb : Nat → Bool} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j j' : Nat), as.keeps x hb j = true →
       j' ∈ as.mutVarAt x 0 → hb (j + j') = true
   | _, _, .nil, _, _, _, h => by simp [RArgs.mutVarAt] at h
   | _, _, .own _ as, j, j', hk, h | _, _, .shr _ as, j, j', hk, h => by
@@ -408,8 +408,8 @@ theorem RArgs.keeps_hb {Γ : List Ty} {x : Nat} {hb : Nat → Bool} :
       have := RArgs.keeps_hb as (j + 1) j'' hk.2 hj''
       rwa [show j + 1 + j'' = j + (j'' + 1) by omega] at this
 
-theorem RArgs.keepsX_hb {Γ : List Ty} {x : Nat} {hb : Nat → Bool} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j j' : Nat) (sn : Bool), as.keepsX x hb j sn = true →
+theorem RArgs.keepsX_hb {varTypes : List Ty} {x : Nat} {hb : Nat → Bool} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j j' : Nat) (sn : Bool), as.keepsX x hb j sn = true →
       j' ∈ as.mutVarAt x 0 → hb (j + j') = true
   | _, _, .nil, _, _, _, _, h => by simp [RArgs.mutVarAt] at h
   | _, _, .own _ as, j, j', sn, hk, h | _, _, .shr _ as, j, j', sn, hk, h => by
@@ -439,8 +439,8 @@ theorem RArgs.keepsX_hb {Γ : List Ty} {x : Nat} {hb : Nat → Bool} :
 /-- The handed-back values of a view passed on whole each satisfy `P`, if every component at the
 position of such an argument in the handed-back tuple's occupancies does. Here `pre` is the list
 of occupancies before it. -/
-theorem RArgs.wholeP_of {Γ : List Ty} (env : Env Γ) (i : Nat) (P : List (Option (List Bool)) → Prop) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (vs : (Ty.tup os).carrier)
+theorem RArgs.wholeP_of {varTypes : List Ty} (env : Env varTypes) (i : Nat) (P : List (Option (List Bool)) → Prop) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (vs : (Ty.tup os).carrier)
       (pre : List (Option (List Bool))),
       (∀ j ∈ as.mutVarAt i 0, ∀ A c B, pre ++ Data.occs vs = A ++ c ++ B →
         B.length = (as.denote env).occsLen ((as.mutIdx 0).filter (j < ·)) →
@@ -493,12 +493,12 @@ theorem occs_mid {A c B A' c' B' : List (Option (List Bool))} (h : A ++ c ++ B =
     (hB : B.length = B'.length) (hc : c.length = c'.length) : c = c' :=
   (List.append_inj' (List.append_inj' h hB).1 hc).2
 
-theorem Place.keeps_of_root {Γ : List Ty} {i : Nat} {t : Ty} (p : Place Γ t) (h : p.root ≠ i) :
+theorem Place.keeps_of_root {varTypes : List Ty} {i : Nat} {t : Ty} (p : Place varTypes t) (h : p.root ≠ i) :
     p.keeps i = true := by
   induction p <;> simp_all [Place.keeps, Place.root]
 
-theorem RArgs.keeps_of_keepsX {Γ : List Ty} {i : Nat} {hb : Nat → Bool} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j : Nat) (sn : Bool), as.keepsX i hb j sn = true →
+theorem RArgs.keeps_of_keepsX {varTypes : List Ty} {i : Nat} {hb : Nat → Bool} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j : Nat) (sn : Bool), as.keepsX i hb j sn = true →
       as.keeps i hb j = true
   | _, _, .nil, _, _, _ => rfl
   | _, _, .own _ as, j, sn, h | _, _, .shr _ as, j, sn, h => RArgs.keeps_of_keepsX as (j + 1) sn h
@@ -511,7 +511,7 @@ theorem RArgs.keeps_of_keepsX {Γ : List Ty} {i : Nat} {hb : Nat → Bool} :
     · exact Or.inr h2
     · exact Or.inl h3.2
 
-theorem EArgs.keeps_of_rootsNe {Γ : List Ty} {i : Nat} {ps : List ExtParam} (as : EArgs Γ ps)
+theorem EArgs.keeps_of_rootsNe {varTypes : List Ty} {i : Nat} {ps : List ExtParam} (as : EArgs varTypes ps)
     (h : as.rootsNe i = true) : as.keeps i = true := by
   induction as with
   | nil => rfl
@@ -522,39 +522,39 @@ theorem EArgs.keeps_of_rootsNe {Γ : List Ty} {i : Nat} {ps : List ExtParam} (as
 
 /-! ## Loops writing carried variables -/
 
-theorem Env.set_get_self {t : Ty} : {Γ : List Ty} → (env : Env Γ) → (m : Mem t Γ) →
+theorem Env.set_get_self {t : Ty} : {varTypes : List Ty} → (env : Env varTypes) → (m : Mem t varTypes) →
     env.set m (env.get m) = env
   | _, .cons _ _, .here => rfl
   | _, .cons x env, .there m => by simp [Env.set_get_self env m]
 
 /-- Storing the carried variables' own values changes nothing. -/
-theorem Carry.set_get {Γ : List Ty} : {ts : List Ty} → (cs : Carry Γ ts) → (env : Env Γ) →
+theorem Carry.set_get {varTypes : List Ty} : {ts : List Ty} → (cs : Carry varTypes ts) → (env : Env varTypes) →
     cs.set env (cs.get env) = env
   | _, .nil, _ => rfl
   | _, .cons m cs, env => by
     simp only [Carry.set, Carry.get]; rw [Env.set_get_self, Carry.set_get cs env]
 
-theorem Carry.set_occsAt_ne {Γ : List Ty} {i : Nat} : {ts : List Ty} → (cs : Carry Γ ts) →
-    i ∉ cs.idxs → (env : Env Γ) → (vs : (Ty.tup ts).carrier) → (cs.set env vs).occsAt i = env.occsAt i
+theorem Carry.set_occsAt_ne {varTypes : List Ty} {i : Nat} : {ts : List Ty} → (cs : Carry varTypes ts) →
+    i ∉ cs.idxs → (env : Env varTypes) → (vs : (Ty.tup ts).carrier) → (cs.set env vs).occsAt i = env.occsAt i
   | _, .nil, _, _, _ => rfl
   | _, .cons m cs, h, env, vs => by
     simp only [Carry.idxs, List.mem_cons, not_or] at h
     simp only [Carry.set]
     rw [Carry.set_occsAt_ne cs h.2, Env.occsAt_set_ne env m vs.1 i (Ne.symm h.1)]
 
-theorem Carry.set_occsAt_length {Γ : List Ty} (x : Nat) : {ts : List Ty} → (cs : Carry Γ ts) →
-    (env : Env Γ) → (vs : (Ty.tup ts).carrier) →
+theorem Carry.set_occsAt_length {varTypes : List Ty} (x : Nat) : {ts : List Ty} → (cs : Carry varTypes ts) →
+    (env : Env varTypes) → (vs : (Ty.tup ts).carrier) →
     ((cs.set env vs).occsAt x).length = (env.occsAt x).length
   | _, .nil, _, _ => rfl
   | _, .cons m cs, env, vs => by
     simp only [Carry.set]; rw [Carry.set_occsAt_length x cs, Env.occsAt_set_length]
 
-theorem Carry.set_occsLen {Γ : List Ty} {ts : List Ty} (cs : Carry Γ ts) (env : Env Γ)
+theorem Carry.set_occsLen {varTypes : List Ty} {ts : List Ty} (cs : Carry varTypes ts) (env : Env varTypes)
     (vs : (Ty.tup ts).carrier) (xs : List Nat) : (cs.set env vs).occsLen xs = env.occsLen xs := by
   simp only [Env.occsLen, Carry.set_occsAt_length]
 
 /-- The handed-back values have as many components as the carried variables' values. -/
-theorem Carry.occs_length {Γ : List Ty} (env : Env Γ) : {ts : List Ty} → (cs : Carry Γ ts) →
+theorem Carry.occs_length {varTypes : List Ty} (env : Env varTypes) : {ts : List Ty} → (cs : Carry varTypes ts) →
     (vs : (Ty.tup ts).carrier) → (Data.occs vs).length = env.occsLen cs.idxs
   | _, .nil, _ => rfl
   | _, .cons (t := t) (ts := ts') m cs, vs => by
@@ -567,8 +567,8 @@ theorem Carry.occs_length {Γ : List Ty} (env : Env Γ) : {ts : List Ty} → (cs
 
 /-- The handed-back value of a carried variable is a component of the handed-back values, followed
 by those of the carried variables after it. -/
-theorem Carry.occs_split {Γ : List Ty} {i : Nat} : {ts : List Ty} → (cs : Carry Γ ts) →
-    cs.distinct = true → i ∈ cs.idxs → (env : Env Γ) → (vs : (Ty.tup ts).carrier) →
+theorem Carry.occs_split {varTypes : List Ty} {i : Nat} : {ts : List Ty} → (cs : Carry varTypes ts) →
+    cs.distinct = true → i ∈ cs.idxs → (env : Env varTypes) → (vs : (Ty.tup ts).carrier) →
     ∃ A B, Data.occs vs = A ++ (cs.set env vs).occsAt i ++ B ∧
       B.length = env.occsLen (cs.after i)
   | _, .nil, _, h, _, _ => by simp [Carry.idxs] at h
@@ -591,12 +591,12 @@ theorem Carry.occs_split {Γ : List Ty} {i : Nat} : {ts : List Ty} → (cs : Car
       · rw [e, hAB]; simp
       · simp only [hm, ↓reduceIte]; rw [hB]; simp only [Env.occsLen, Env.occsAt_set_length]
 
-theorem Env.set_set_same {t : Ty} : {Γ : List Ty} → (env : Env Γ) → (m : Mem t Γ) →
+theorem Env.set_set_same {t : Ty} : {varTypes : List Ty} → (env : Env varTypes) → (m : Mem t varTypes) →
     (v v' : t.carrier) → (env.set m v).set m v' = env.set m v'
   | _, .cons _ _, .here, _, _ => rfl
   | _, .cons x env, .there m, v, v' => by simp [Env.set_set_same env m v v']
 
-theorem Env.set_comm {t t' : Ty} {Γ : List Ty} (env : Env Γ) (m : Mem t Γ) (m' : Mem t' Γ)
+theorem Env.set_comm {t t' : Ty} {varTypes : List Ty} (env : Env varTypes) (m : Mem t varTypes) (m' : Mem t' varTypes)
     (h : m.idx ≠ m'.idx) (v : t.carrier) (v' : t'.carrier) :
     (env.set m v).set m' v' = (env.set m' v').set m v := by
   induction env with
@@ -613,8 +613,8 @@ theorem Env.set_comm {t t' : Ty} {Γ : List Ty} (env : Env Γ) (m : Mem t Γ) (m
       | there m' =>
         simp only [Env.set_there]; rw [ih m m' (fun e => h (by simp [Mem.idx, e]))]
 
-theorem Carry.set_comm_set {Γ : List Ty} {t : Ty} (m : Mem t Γ) (v : t.carrier) :
-    {ts : List Ty} → (cs : Carry Γ ts) → m.idx ∉ cs.idxs → (env : Env Γ) →
+theorem Carry.set_comm_set {varTypes : List Ty} {t : Ty} (m : Mem t varTypes) (v : t.carrier) :
+    {ts : List Ty} → (cs : Carry varTypes ts) → m.idx ∉ cs.idxs → (env : Env varTypes) →
     (vs : (Ty.tup ts).carrier) → (cs.set env vs).set m v = cs.set (env.set m v) vs
   | _, .nil, _, _, _ => rfl
   | _, .cons m' cs, h, env, vs => by
@@ -623,8 +623,8 @@ theorem Carry.set_comm_set {Γ : List Ty} {t : Ty} (m : Mem t Γ) (v : t.carrier
     rw [Carry.set_comm_set m v cs h.2, Env.set_comm env m' m (Ne.symm h.1)]
 
 /-- Storing the carried variables twice is storing the second values. -/
-theorem Carry.set_set {Γ : List Ty} : {ts : List Ty} → (cs : Carry Γ ts) → cs.distinct = true →
-    (env : Env Γ) → (vs vs' : (Ty.tup ts).carrier) → cs.set (cs.set env vs) vs' = cs.set env vs'
+theorem Carry.set_set {varTypes : List Ty} : {ts : List Ty} → (cs : Carry varTypes ts) → cs.distinct = true →
+    (env : Env varTypes) → (vs vs' : (Ty.tup ts).carrier) → cs.set (cs.set env vs) vs' = cs.set env vs'
   | _, .nil, _, _, _, _ => rfl
   | _, .cons m cs, hd, env, vs, vs' => by
     simp only [Carry.distinct, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
@@ -663,12 +663,12 @@ theorem loopDenote_inv_safe {σ : Type} (P : σ → Prop) (condS bodyS : UInt64 
     · rename_i hc
       exact ih _ _ _ (hb _ _ _ h (hs.2 hc).1) (hs.2 hc).2
 
-theorem Env.occsLen_cons2 {t t' : Ty} {Γ : List Ty} (v : t.carrier) (v' : t'.carrier) (env : Env Γ)
+theorem Env.occsLen_cons2 {t t' : Ty} {varTypes : List Ty} (v : t.carrier) (v' : t'.carrier) (env : Env varTypes)
     (xs : List Nat) : (Env.cons v (Env.cons v' env)).occsLen (xs.map (· + 2)) = env.occsLen xs := by
   simp [Env.occsLen, Function.comp_def]
 
 /-- The exact hand-back condition implies the hand-back condition. -/
-theorem Exp.hbx_hbv {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem Exp.hbx_hbv {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     ∀ (i : Nat) (xs : List Nat), e.HBx i xs = true → e.HBv i xs = true := by
   induction e <;> intro i xs h
   case callRefB body args k ihb ihk =>
@@ -683,16 +683,16 @@ theorem Exp.hbx_hbv {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
   all_goals simp_all [Exp.HBx, Exp.HBv, bne_iff_ne, Place.keeps_of_root]
 
 /-- The statement of `Exp.hbv_sound` for one term. -/
-def Exp.HBvSound (ω : Oracle) (len : Nat) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
-  ∀ (i : Nat) (xs : List Nat), e.HBv i xs = true → ∀ (env : Env Γ) (w : World),
-    OccsFull len (env.occsAt i) → CompFull len (env.occsLen xs) (Data.occs (e.denote ω .nil env w).1)
+def Exp.HBvSound (oracle : Oracle) (len : Nat) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Prop :=
+  ∀ (i : Nat) (xs : List Nat), e.HBv i xs = true → ∀ (env : Env varTypes) (w : World),
+    OccsFull len (env.occsAt i) → CompFull len (env.occsLen xs) (Data.occs (e.denote oracle .nil env w).1)
 
 /-- `Exp.hbv_sound` for a call with reference arguments, where a view passed on whole is handed
 back full by the callee's hand-back condition. -/
-theorem Exp.hbvSound_callRef (ω : Oracle) (len : Nat) {Γ ps os : List Ty} {r u : Ty}
-    (name : String) (req : Env ps → Prop) (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os)
-    (k : Exp [] (r :: Γ) u) (ihb : body.HBvSound ω len) (ihk : k.HBvSound ω len) :
-    (Exp.callRefB name req body args k).HBvSound ω len := by
+theorem Exp.hbvSound_callRef (oracle : Oracle) (len : Nat) {varTypes ps os : List Ty} {r u : Ty}
+    (name : String) (req : Env ps → Prop) (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
+    (k : Exp [] (r :: varTypes) u) (ihb : body.HBvSound oracle len) (ihk : k.HBvSound oracle len) :
+    (Exp.callRefB name req body args k).HBvSound oracle len := by
   intro i xs h env w hF
   simp only [Exp.HBv, Bool.and_eq_true] at h
   simp only [Exp.denote]
@@ -700,7 +700,7 @@ theorem Exp.hbvSound_callRef (ω : Oracle) (len : Nat) {Γ ps os : List Ty} {r u
   refine ihk _ _ h.2 _ _ (args.keeps_full 0 h.1 env hF _ ?_)
   -- a view passed on whole is covered by the callee's hand-back condition for that parameter
   have hl1 : (env.occsAt i).length = 1 := by obtain ⟨l0, hl0, -⟩ := hF; rw [hl0]; rfl
-  refine args.wholeP_of env i _ _ (Data.occs (body.denote ω .nil (args.denote env) w).1.1)
+  refine args.wholeP_of env i _ _ (Data.occs (body.denote oracle .nil (args.denote env) w).1.1)
     fun j hj A c B he hB hc => compFull_one (A := A) (B := B) ?_ (hc.trans hl1)
   have hx := args.keeps_hb 0 j h.1 hj
   simp only [Nat.zero_add] at hx
@@ -712,11 +712,11 @@ theorem Exp.hbvSound_callRef (ω : Oracle) (len : Nat) {Γ ps os : List Ty} {r u
 
 /-- `Exp.hbv_sound` for a loop with carried variables, where the view's cells stay full through
 the iterations. -/
-theorem Exp.hbvSound_loop (ω : Oracle) (len : Nat) {Γ ts : List Ty} {s u : Ty} (n : Nat)
-    (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
-    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
-    (ihb : body.HBvSound ω len) (ihk : k.HBvSound ω len) :
-    (Exp.loop n cs init c body k).HBvSound ω len := by
+theorem Exp.hbvSound_loop (oracle : Oracle) (len : Nat) {varTypes ts : List Ty} {s u : Ty} (n : Nat)
+    (cs : Carry varTypes ts) (init : Atom varTypes s) (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u)
+    (ihb : body.HBvSound oracle len) (ihk : k.HBvSound oracle len) :
+    (Exp.loop n cs init c body k).HBvSound oracle len := by
   intro i xs h env w hF
   simp only [Exp.HBv, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     List.contains_eq_mem, decide_eq_false_iff_not] at h
@@ -733,7 +733,7 @@ theorem Exp.hbvSound_loop (ω : Oracle) (len : Nat) {Γ ts : List Ty} {s u : Ty}
   · have hb := hc.resolve_left (fun h => h hi)
     have := ihb _ _ hb (.cons j (.cons st.1 (cs.set env st.2))) w' hst
     rw [Env.occsLen_cons2, Carry.set_occsLen] at this
-    generalize body.denote ω .nil (.cons j (.cons st.1 (cs.set env st.2))) w' = r at this ⊢
+    generalize body.denote oracle .nil (.cons j (.cons st.1 (cs.set env st.2))) w' = r at this ⊢
     obtain ⟨⟨a, vs⟩, _⟩ := r
     obtain ⟨A, B, hAB, hB⟩ := cs.occs_split hd hi env vs
     rw [Data.occs_pair, hAB, ← hB] at this
@@ -745,9 +745,9 @@ theorem Exp.hbvSound_loop (ω : Oracle) (len : Nat) {Γ ts : List Ty} {s u : Ty}
 the environment, then in every world and under every oracle the value of a term satisfying
 `Exp.HBv i xs` has a component whose cells `0 … len-1` are full, followed by as many components as
 the variables `xs` have. -/
-theorem Exp.hbv_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (len : Nat) :
-    ∀ (i : Nat) (xs : List Nat), e.HBv i xs = true → ∀ (env : Env Γ) (w : World),
-      OccsFull len (env.occsAt i) → CompFull len (env.occsLen xs) (Data.occs (e.denote ω .nil env w).1) := by
+theorem Exp.hbv_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (len : Nat) :
+    ∀ (i : Nat) (xs : List Nat), e.HBv i xs = true → ∀ (env : Env varTypes) (w : World),
+      OccsFull len (env.occsAt i) → CompFull len (env.occsLen xs) (Data.occs (e.denote oracle .nil env w).1) := by
   induction e with
   | let_ _ _ _ ih₂ =>
     intro i xs h env w hF; rw [← Env.occsLen_cons _ env]; exact ih₂ _ _ h _ _ hF
@@ -808,22 +808,22 @@ theorem Exp.hbv_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (l
     rw [← p.set_occsLen env, ← Env.occsLen_cons _ (p.set env _)]
     exact ihk _ _ h.2 _ _ (p.keeps_full h.1 env hF _)
   | callRefB name req body args k ihb ihk =>
-    exact Exp.hbvSound_callRef ω len name req body args k ihb ihk
+    exact Exp.hbvSound_callRef oracle len name req body args k ihb ihk
   | extMut _ args _ ihk =>
     intro i xs h env w hF
     simp only [Exp.HBv, Bool.and_eq_true] at h
     simp only [Exp.denote]
     rw [← args.fill_occsLen xs env env, ← Env.occsLen_cons _ (args.fill env env _)]
     exact ihk _ _ h.2 _ _ (args.keeps_full h.1 env env _ hF)
-  | loop n cs init c body k _ ihb ihk => exact Exp.hbvSound_loop ω len n cs init c body k ihb ihk
+  | loop n cs init c body k _ ihb ihk => exact Exp.hbvSound_loop oracle len n cs init c body k ihb ihk
   | _ => intro i xs h; simp [Exp.HBv] at h
 
 /-- `Exp.hbv_sound` for the hand-back condition `Exp.HB`, where the view's component is the last
 one. -/
-theorem Exp.hb_sound (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (len : Nat) (i : Nat)
-    (h : e.HB i = true) (env : Env Γ) (w : World) (hF : OccsFull len (env.occsAt i)) :
-    LastFull len (Data.occs (e.denote ω .nil env w).1) := by
-  obtain ⟨pre, l, post, he, hl, hf⟩ := e.hbv_sound ω len i [] h env w hF
+theorem Exp.hb_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (len : Nat) (i : Nat)
+    (h : e.HB i = true) (env : Env varTypes) (w : World) (hF : OccsFull len (env.occsAt i)) :
+    LastFull len (Data.occs (e.denote oracle .nil env w).1) := by
+  obtain ⟨pre, l, post, he, hl, hf⟩ := e.hbv_sound oracle len i [] h env w hF
   have : post = [] := List.eq_nil_of_length_eq_zero (by simpa [Env.occsLen] using hl)
   subst this
   exact ⟨pre, l, he, hf⟩
@@ -851,11 +851,11 @@ theorem Slots.occs_setCell_full {α : Type} [Data α] {n : Nat} (s : Slots α n)
   · rfl
 
 namespace Place
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-- A write at a place that keeps the view variable `i` leaves its occupancy unchanged when the
 write's obligations hold. -/
-theorem keeps_exact {i : Nat} {t : Ty} (p : Place Γ t) (hk : p.keeps i = true) (env : Env Γ)
+theorem keeps_exact {i : Nat} {t : Ty} (p : Place varTypes t) (hk : p.keeps i = true) (env : Env varTypes)
     (hok : p.ok env) (v : t.carrier) : (p.set env v).occsAt i = env.occsAt i := by
   induction p with
   | var m =>
@@ -888,7 +888,7 @@ theorem keeps_exact {i : Nat} {t : Ty} (p : Place Γ t) (hk : p.keeps i = true) 
     · exact ih (hk.resolve_left hv) hok.1 _
 
 /-- A write at a place rooted elsewhere leaves variable `i` alone. -/
-theorem set_occsAt_ne {i : Nat} {t : Ty} (p : Place Γ t) (h : p.root ≠ i) (env : Env Γ)
+theorem set_occsAt_ne {i : Nat} {t : Ty} (p : Place varTypes t) (h : p.root ≠ i) (env : Env varTypes)
     (v : t.carrier) : (p.set env v).occsAt i = env.occsAt i := by
   induction p with
   | var m => exact Env.occsAt_set_ne env m v i h
@@ -898,9 +898,9 @@ theorem set_occsAt_ne {i : Nat} {t : Ty} (p : Place Γ t) (h : p.root ≠ i) (en
 
 end Place
 
-theorem EArgs.fill_occsAt_ne {Γ : List Ty} {i : Nat} {ps : List ExtParam} (as : EArgs Γ ps)
-    (h : as.rootsNe i = true) (env : Env Γ) :
-    ∀ (env' : Env Γ) (bss : List (List UInt8)), (as.fill env env' bss).occsAt i = env'.occsAt i := by
+theorem EArgs.fill_occsAt_ne {varTypes : List Ty} {i : Nat} {ps : List ExtParam} (as : EArgs varTypes ps)
+    (h : as.rootsNe i = true) (env : Env varTypes) :
+    ∀ (env' : Env varTypes) (bss : List (List UInt8)), (as.fill env env' bss).occsAt i = env'.occsAt i := by
   induction as with
   | nil => intro _ _; rfl
   | word _ _ ih | bufIn _ _ ih | bufOut _ ih => intro env' bss; exact ih h _ _
@@ -909,10 +909,10 @@ theorem EArgs.fill_occsAt_ne {Γ : List Ty} {i : Nat} {ps : List ExtParam} (as :
     intro env' bss
     simp only [EArgs.fill]; rw [ih h.2, a.set_occsAt_ne h.1]
 
-theorem RArgs.keepsX_exact {Γ : List Ty} {i : Nat} {hb : Nat → Bool}
+theorem RArgs.keepsX_exact {varTypes : List Ty} {i : Nat} {hb : Nat → Bool}
     {O : List (Option (List Bool))} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j : Nat) (sn : Bool), as.keepsX i hb j sn = true →
-      ∀ (env₀ env : Env Γ), (sn = false → env = env₀) → as.ok env₀ → env.occsAt i = O →
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j : Nat) (sn : Bool), as.keepsX i hb j sn = true →
+      ∀ (env₀ env : Env varTypes), (sn = false → env = env₀) → as.ok env₀ → env.occsAt i = O →
       ∀ (vs : (Ty.tup os).carrier), as.WholeP i (· = O) vs → (as.writeBack env vs).occsAt i = O
   | _, _, .nil, _, _, _, _, _, _, _, hO, _, _ => hO
   | _, _, .own _ as, j, sn, hk, env₀, env, he, hok, hO, vs, hW =>
@@ -931,15 +931,15 @@ theorem RArgs.keepsX_exact {Γ : List Ty} {i : Nat} {hb : Nat → Bool}
 
 /-- The handed-back values of a view `x` passed on whole to a callee that satisfies the exact
 hand-back condition for those parameters have the occupancies of `x`. -/
-theorem RArgs.wholeEq_of (ω : Oracle) {Γ ps os : List Ty} {r : Ty} {as : RArgs Γ ps os}
-    (env : Env Γ) (x : Nat) (body : Exp [] ps (.pair r (.tup os))) (w : World)
+theorem RArgs.wholeEq_of (oracle : Oracle) {varTypes ps os : List Ty} {r : Ty} {as : RArgs varTypes ps os}
+    (env : Env varTypes) (x : Nat) (body : Exp [] ps (.pair r (.tup os))) (w : World)
     (hx : ∀ j ∈ as.mutVarAt x 0, body.HBx j ((as.mutIdx 0).filter (j < ·)) = true)
     (hb : ∀ j, body.HBx j ((as.mutIdx 0).filter (j < ·)) = true →
-      ∃ pre post, Data.occs (body.denote ω .nil (as.denote env) w).1 =
+      ∃ pre post, Data.occs (body.denote oracle .nil (as.denote env) w).1 =
         pre ++ (as.denote env).occsAt j ++ post ∧
         post.length = (as.denote env).occsLen ((as.mutIdx 0).filter (j < ·))) :
-    as.WholeP x (· = env.occsAt x) (body.denote ω .nil (as.denote env) w).1.2 :=
-  as.wholeP_of env x _ _ (Data.occs (body.denote ω .nil (as.denote env) w).1.1)
+    as.WholeP x (· = env.occsAt x) (body.denote oracle .nil (as.denote env) w).1.2 :=
+  as.wholeP_of env x _ _ (Data.occs (body.denote oracle .nil (as.denote env) w).1.1)
     fun j hj A c B he hB hc => by
       obtain ⟨pre', post', he', hl'⟩ := hb j (hx j hj)
       rw [Data.occs_pair, he, as.occsAt_mutVarAt env x j hj] at he'
@@ -947,8 +947,8 @@ theorem RArgs.wholeEq_of (ω : Oracle) {Γ ps os : List Ty} {r : Ty} {as : RArgs
 
 /-- One iteration of a loop keeps a carried view's occupancy when its body satisfies the exact
 hand-back condition for the view, given `Exp.hbx_exact` for the body. -/
-theorem Carry.exact_step {Γ ts : List Ty} {s : Ty} (cs : Carry Γ ts) (hd : cs.distinct = true)
-    {i : Nat} (hi : i ∈ cs.idxs) (env : Env Γ) (j : UInt64) (a : s.carrier)
+theorem Carry.exact_step {varTypes ts : List Ty} {s : Ty} (cs : Carry varTypes ts) (hd : cs.distinct = true)
+    {i : Nat} (hi : i ∈ cs.idxs) (env : Env varTypes) (j : UInt64) (a : s.carrier)
     (r : (Ty.pair s (Ty.tup ts)).carrier)
     (hb : ∃ pre post,
       Data.occs r = pre ++ (Env.cons (t := .usize) j (Env.cons a env)).occsAt (i + 2) ++ post ∧
@@ -964,22 +964,22 @@ theorem Carry.exact_step {Γ ts : List Ty} {s : Ty} (cs : Carry Γ ts) (hd : cs.
     (hB.trans hp.symm) (by rw [Carry.set_occsAt_length])
 
 /-- The statement of `Exp.hbx_exact` for one term. -/
-def Exp.HBxExact (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
-  ∀ (i : Nat) (xs : List Nat), e.HBx i xs = true → ∀ (env : Env Γ) (w : World),
-    e.safe ω .nil env w → ∃ pre post, Data.occs (e.denote ω .nil env w).1 = pre ++ env.occsAt i ++ post ∧
+def Exp.HBxExact (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Prop :=
+  ∀ (i : Nat) (xs : List Nat), e.HBx i xs = true → ∀ (env : Env varTypes) (w : World),
+    e.safe oracle .nil env w → ∃ pre post, Data.occs (e.denote oracle .nil env w).1 = pre ++ env.occsAt i ++ post ∧
       post.length = env.occsLen xs
 
 /-- `Exp.hbx_exact` for a call with reference arguments. -/
-theorem Exp.hbxExact_callRef (ω : Oracle) {Γ ps os : List Ty} {r u : Ty}
-    (name : String) (req : Env ps → Prop) (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os)
-    (k : Exp [] (r :: Γ) u) (ihb : body.HBxExact ω) (ihk : k.HBxExact ω) :
-    (Exp.callRefB name req body args k).HBxExact ω := by
+theorem Exp.hbxExact_callRef (oracle : Oracle) {varTypes ps os : List Ty} {r u : Ty}
+    (name : String) (req : Env ps → Prop) (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
+    (k : Exp [] (r :: varTypes) u) (ihb : body.HBxExact oracle) (ihk : k.HBxExact oracle) :
+    (Exp.callRefB name req body args k).HBxExact oracle := by
   intro i xs h env w hs
   simp only [Exp.HBx, Bool.and_eq_true] at h
   simp only [Exp.denote]
-  have hwb : (args.writeBack env (body.denote ω .nil (args.denote env) w).1.2).occsAt i =
+  have hwb : (args.writeBack env (body.denote oracle .nil (args.denote env) w).1.2).occsAt i =
       env.occsAt i :=
-    args.keepsX_exact 0 false h.1 env env (fun _ => rfl) hs.1 rfl _ (args.wholeEq_of ω env i body w
+    args.keepsX_exact 0 false h.1 env env (fun _ => rfl) hs.1 rfl _ (args.wholeEq_of oracle env i body w
       (fun j hj => by simpa using args.keepsX_hb 0 j false h.1 hj)
       (fun j hx => ihb j _ hx (args.denote env) w (hs.2.2.1 _ _ hs.2.1)))
   rw [← args.writeBack_occsLen xs env, ← Env.occsLen_cons _ (args.writeBack env _), ← hwb,
@@ -988,11 +988,11 @@ theorem Exp.hbxExact_callRef (ω : Oracle) {Γ ps os : List Ty} {r u : Ty}
 
 /-- `Exp.hbx_exact` for a loop with carried variables, where each iteration keeps a carried view's
 occupancy. -/
-theorem Exp.hbxExact_loop (ω : Oracle) {Γ ts : List Ty} {s u : Ty} (n : Nat)
-    (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
-    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
-    (ihb : body.HBxExact ω) (ihk : k.HBxExact ω) :
-    (Exp.loop n cs init c body k).HBxExact ω := by
+theorem Exp.hbxExact_loop (oracle : Oracle) {varTypes ts : List Ty} {s u : Ty} (n : Nat)
+    (cs : Carry varTypes ts) (init : Atom varTypes s) (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u)
+    (ihb : body.HBxExact oracle) (ihk : k.HBxExact oracle) :
+    (Exp.loop n cs init c body k).HBxExact oracle := by
   intro i xs h env w hs
   simp only [Exp.HBx, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     List.contains_eq_mem, decide_eq_false_iff_not] at h
@@ -1013,9 +1013,9 @@ theorem Exp.hbxExact_loop (ω : Oracle) {Γ ts : List Ty} {s u : Ty} (n : Nat)
 /-- The exact hand-back condition is sound. In a safe term satisfying `Exp.HBx i xs`, the
 occupancies of the view variable `i` are a component of the value, followed by as many components
 as the variables `xs` have. -/
-theorem Exp.hbx_exact (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ (i : Nat) (xs : List Nat), e.HBx i xs = true → ∀ (env : Env Γ) (w : World),
-      e.safe ω .nil env w → ∃ pre post, Data.occs (e.denote ω .nil env w).1 = pre ++ env.occsAt i ++ post ∧
+theorem Exp.hbx_exact (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+    ∀ (i : Nat) (xs : List Nat), e.HBx i xs = true → ∀ (env : Env varTypes) (w : World),
+      e.safe oracle .nil env w → ∃ pre post, Data.occs (e.denote oracle .nil env w).1 = pre ++ env.occsAt i ++ post ∧
         post.length = env.occsLen xs := by
   induction e with
   | let_ _ _ _ ih₂ =>
@@ -1086,7 +1086,7 @@ theorem Exp.hbx_exact (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     rw [← p.set_occsLen env, ← Env.occsLen_cons _ (p.set env _), ← p.keeps_exact h.1 env hs.1,
       ← Env.occsAt_cons_succ _ (p.set env _)]
     exact ihk _ _ h.2 _ _ hs.2.2
-  | callRefB name req body args k ihb ihk => exact Exp.hbxExact_callRef ω name req body args k ihb ihk
+  | callRefB name req body args k ihb ihk => exact Exp.hbxExact_callRef oracle name req body args k ihb ihk
   | extMut _ args _ ihk =>
     intro i xs h env w hs
     simp only [Exp.HBx, Bool.and_eq_true] at h
@@ -1094,21 +1094,21 @@ theorem Exp.hbx_exact (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     rw [← args.fill_occsLen xs env env, ← Env.occsLen_cons _ (args.fill env env _),
       ← args.fill_occsAt_ne h.1 env env, ← Env.occsAt_cons_succ _ (args.fill env env _)]
     exact ihk _ _ h.2 _ _ hs.2
-  | loop n cs init c body k _ ihb ihk => exact Exp.hbxExact_loop ω n cs init c body k ihb ihk
+  | loop n cs init c body k _ ihb ihk => exact Exp.hbxExact_loop oracle n cs init c body k ihb ihk
   | _ => intro i xs h; simp [Exp.HBx] at h
 
 /-- The write-back obligation of a `&mut` slice borrow follows from the hand-back condition. A
 body satisfying `Exp.HB 0`, entered with a view whose cells `0 … len-1` are full, hands back a view
 whose cells `0 … len-1` are full. The entry view is `vview arr lo len` of an array range that fits,
 or `sview` of a sub-slice. -/
-theorem hb_backOk (ω : Oracle) {Γ : List Ty} {T u : Ty} {N : Nat}
-    (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N))) (hHB : body.HB 0 = true)
-    (v₀ : Slots T.carrier N) (len : Nat) (hv₀ : ∀ k, k < len → v₀.isFull k = true) (env : Env Γ)
-    (w : World) : ∀ k, k < len → (body.denote ω .nil (.cons v₀ env) w).1.2.isFull k = true := by
+theorem hb_backOk (oracle : Oracle) {varTypes : List Ty} {T u : Ty} {N : Nat}
+    (body : Exp [] (Ty.view T N :: varTypes) (.pair u (Ty.view T N))) (hHB : body.HB 0 = true)
+    (v₀ : Slots T.carrier N) (len : Nat) (hv₀ : ∀ k, k < len → v₀.isFull k = true) (env : Env varTypes)
+    (w : World) : ∀ k, k < len → (body.denote oracle .nil (.cons v₀ env) w).1.2.isFull k = true := by
   have hF : OccsFull len ((Env.cons (t := Ty.view T N) v₀ env).occsAt 0) :=
     ⟨_, Slots.occs_eq _, fun k hk => by rw [Slots.getD_occ]; exact hv₀ k hk⟩
-  obtain ⟨pre, l, he, hf⟩ := body.hb_sound ω len 0 hHB _ w hF
-  generalize body.denote ω .nil (.cons v₀ env) w = r at he
+  obtain ⟨pre, l, he, hf⟩ := body.hb_sound oracle len 0 hHB _ w hF
+  generalize body.denote oracle .nil (.cons v₀ env) w = r at he
   obtain ⟨⟨x, s⟩, _⟩ := r
   intro k hk
   have e2 : Data.occs (x, s) = Data.occs x ++ [some (s.cells.toList.map Option.isSome)] := rfl

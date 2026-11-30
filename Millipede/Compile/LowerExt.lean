@@ -83,14 +83,14 @@ theorem vwrite_toList {N : Nat} : ∀ (v : Vector UInt8 N) (lo : Nat) (bs : List
 /-! ## What the lowering of the arguments needs -/
 
 /-- An atom reads no variable with a hole. -/
-abbrev NoHoleAt {Γ : List Ty} {t : Ty} (S : List SI) (a : Atom Γ t) : Prop :=
+abbrev NoHoleAt {varTypes : List Ty} {t : Ty} (S : List SI) (a : Atom varTypes t) : Prop :=
   ∀ m, a = .var m → (S.getD m.idx default).hole = none
 
 /-- A slice argument that the lowering handles. Its array place is contiguous, lawful and valid,
 is accessed respecting every hole, and is not a view as a whole. The slice fits the array, and its
 atoms read no variable with a hole. -/
-structure SliceOk {Γ : List Ty} (ρ : List Loc) (S : List SI) (env : Env Γ) {N : Nat}
-    (a : Place Γ (.arr .u8 N)) (lo len : Atom Γ .usize) : Prop where
+structure SliceOk {varTypes : List Ty} (locs : List Loc) (S : List SI) (env : Env varTypes) {N : Nat}
+    (a : Place varTypes (.arr .u8 N)) (lo len : Atom varTypes .usize) : Prop where
   contig : a.contig = true
   lawful : a.Lawful
   ok : a.ok env
@@ -100,26 +100,26 @@ structure SliceOk {Γ : List Ty} (ρ : List Loc) (S : List SI) (env : Env Γ) {N
   lo : NoHoleAt S lo
   len : NoHoleAt S len
   /-- The array is in memory, not in frame slots. -/
-  ns : (ρ.getD a.root default).isSlot = false
+  ns : (locs.getD a.root default).isSlot = false
 
 /-- The arguments of an extern call satisfy what the lowering needs, which is `SliceOk` for each
 slice. -/
-def _root_.Millipede.EArgs.MOk {Γ : List Ty} (ρ : List Loc) (S : List SI) (env : Env Γ) :
-    {ps : List ExtParam} → EArgs Γ ps → Prop
+def _root_.Millipede.EArgs.MOk {varTypes : List Ty} (locs : List Loc) (S : List SI) (env : Env varTypes) :
+    {ps : List ExtParam} → EArgs varTypes ps → Prop
   | _, .nil => True
-  | _, .word a as => NoHoleAt S a ∧ as.MOk ρ S env
-  | _, .bufIn (.const _) as => as.MOk ρ S env
-  | _, .bufIn (.slice a lo len) as => SliceOk ρ S env a lo len ∧ as.MOk ρ S env
-  | _, .bufOut as => as.MOk ρ S env
-  | _, .sliceOut a lo cap as => SliceOk ρ S env a lo cap ∧ as.MOk ρ S env
+  | _, .word a as => NoHoleAt S a ∧ as.MOk locs S env
+  | _, .bufIn (.const _) as => as.MOk locs S env
+  | _, .bufIn (.slice a lo len) as => SliceOk locs S env a lo len ∧ as.MOk locs S env
+  | _, .bufOut as => as.MOk locs S env
+  | _, .sliceOut a lo cap as => SliceOk locs S env a lo cap ∧ as.MOk locs S env
 
 /-- The facts the term-level hypotheses give about an extern call's arguments. -/
-theorem _root_.Millipede.EArgs.mOk_of {Γ : List Ty} {ρ : List Loc} {S : List SI} {env : Env Γ}
-    {P : Nat → Bool} {ps : List ExtParam} (as : EArgs Γ ps)
+theorem _root_.Millipede.EArgs.mOk_of {varTypes : List Ty} {locs : List Loc} {S : List SI} {env : Env varTypes}
+    {P : Nat → Bool} {ps : List ExtParam} (as : EArgs varTypes ps)
     (hA : ∀ i H, (S.getD i default).hole = some H → as.Avoids i ⟨true, H.path⟩)
     (hL : as.Lawful) (hok : as.ok env) (hm : as.memOk = true) (hV : VS S P)
     (hP : ∀ i, P i = true → as.VSafe i = true)
-    (hna : ∀ i, (ρ.getD i default).isSlot = true → as.noAddr i = true) : as.MOk ρ S env := by
+    (hna : ∀ i, (locs.getD i default).isSlot = true → as.noAddr i = true) : as.MOk locs S env := by
   induction as with
   | nil => trivial
   | word a as ih =>
@@ -138,7 +138,7 @@ theorem _root_.Millipede.EArgs.mOk_of {Γ : List Ty} {ρ : List Loc} {S : List S
         ih (fun i H h => (hA i H h).2.2.2) hL.2 hok.2 hm.2 (fun i h => by
           have := hP i h; simp only [EArgs.VSafe, Bool.and_eq_true] at this; exact this.2)
           fun i h => by have := hna i h; simp only [EArgs.noAddr, Bool.and_eq_true] at this; exact this.2⟩
-      cases h : (ρ.getD a.root default).isSlot
+      cases h : (locs.getD a.root default).isSlot
       · rfl
       · have := hna _ h; simp [EArgs.noAddr] at this
   | bufOut as ih => exact ih hA hL hok hm hP fun i h => by simpa [EArgs.noAddr] using hna i h
@@ -151,14 +151,14 @@ theorem _root_.Millipede.EArgs.mOk_of {Γ : List Ty} {ρ : List Loc} {S : List S
       ih (fun i H h => (hA i H h).2.2.2) hL.2 hok.2 hm.2 (fun i h => by
         have := hP i h; simp only [EArgs.VSafe, Bool.and_eq_true] at this; exact this.2)
         fun i h => by have := hna i h; simp only [EArgs.noAddr, Bool.and_eq_true] at this; exact this.2⟩
-    cases h : (ρ.getD a.root default).isSlot
+    cases h : (locs.getD a.root default).isSlot
     · rfl
     · have := hna _ h; simp [EArgs.noAddr] at this
 
 /-- The address of the first mutable slice of an extern call, which is element `lo` of its array
 place. -/
-def _root_.Millipede.EArgs.outAddr {Γ : List Ty} (S : List SI) (env : Env Γ) :
-    {ps : List ExtParam} → EArgs Γ ps → Option Nat
+def _root_.Millipede.EArgs.outAddr {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
+    {ps : List ExtParam} → EArgs varTypes ps → Option Nat
   | _, .nil => none
   | _, .word _ as => as.outAddr S env
   | _, .bufIn _ as => as.outAddr S env
@@ -167,17 +167,17 @@ def _root_.Millipede.EArgs.outAddr {Γ : List Ty} (S : List SI) (env : Env Γ) :
 
 /-! ## The one mutable slice of `extMut` -/
 
-theorem _root_.Millipede.EArgs.fill_noOut {Γ : List Ty} {ps : List ExtParam} (as : EArgs Γ ps)
-    (h1 : as.noOut = true) (h2 : as.noBufOut = true) (env : Env Γ) :
-    ∀ (env' : Env Γ) (bss : List (List UInt8)), as.fill env env' bss = env' := by
+theorem _root_.Millipede.EArgs.fill_noOut {varTypes : List Ty} {ps : List ExtParam} (as : EArgs varTypes ps)
+    (h1 : as.noOut = true) (h2 : as.noBufOut = true) (env : Env varTypes) :
+    ∀ (env' : Env varTypes) (bss : List (List UInt8)), as.fill env env' bss = env' := by
   induction as with
   | nil => intros; rfl
   | word _ _ ih | bufIn _ _ ih => exact ih h1 h2
   | bufOut => simp [EArgs.noBufOut] at h2
   | sliceOut => simp [EArgs.noOut] at h1
 
-theorem _root_.Millipede.EArgs.outCaps_noOut {Γ : List Ty} {ps : List ExtParam} (as : EArgs Γ ps)
-    (h1 : as.noOut = true) (h2 : as.noBufOut = true) (env : Env Γ) : as.outCaps env = [] := by
+theorem _root_.Millipede.EArgs.outCaps_noOut {varTypes : List Ty} {ps : List ExtParam} (as : EArgs varTypes ps)
+    (h1 : as.noOut = true) (h2 : as.noBufOut = true) (env : Env varTypes) : as.outCaps env = [] := by
   induction as with
   | nil => rfl
   | word _ _ ih | bufIn _ _ ih => exact ih h1 h2
@@ -186,10 +186,10 @@ theorem _root_.Millipede.EArgs.outCaps_noOut {Γ : List Ty} {ps : List ExtParam}
 
 /-- The facts about the one mutable slice of an extern call whose only output buffer is a mutable
 slice. They give its address, its capacity, and what writing the reply does to the environment. -/
-theorem _root_.Millipede.EArgs.oneOut_spec {Γ : List Ty} {ρ : List Loc} {S : List SI} {env : Env Γ}
-    {W : List Bool} {ps : List ExtParam} (as : EArgs Γ ps) (h1 : as.oneOut = true)
-    (hM : as.MOk ρ S env) (hW : as.outW W) :
-    ∃ (N : Nat) (a : Place Γ (.arr .u8 N)) (lo cap : Atom Γ .usize), SliceOk ρ S env a lo cap ∧
+theorem _root_.Millipede.EArgs.oneOut_spec {varTypes : List Ty} {locs : List Loc} {S : List SI} {env : Env varTypes}
+    {W : List Bool} {ps : List ExtParam} (as : EArgs varTypes ps) (h1 : as.oneOut = true)
+    (hM : as.MOk locs S env) (hW : as.outW W) :
+    ∃ (N : Nat) (a : Place varTypes (.arr .u8 N)) (lo cap : Atom varTypes .usize), SliceOk locs S env a lo cap ∧
       W.getD a.root false = true ∧
       as.outAddr S env = some (placeA a S env + (lo.denote env).toNat) ∧
       as.outCaps env = [(cap.denote env).toNat] ∧
@@ -282,15 +282,15 @@ structure ExtArgsExit {varTypes : List Ty} (run : RunSetting) (shape : FrameShap
 
 /-- A slice argument puts the address of element `lo` in slot `x` and the length in `x + 1`, and
 only `RA`, `RX` and those two slots change. -/
-theorem sliceArg_runs (run : RunSetting) {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N))
-    (lo len : Atom Γ .usize)
-    {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
+theorem sliceArg_runs (run : RunSetting) {varTypes : List Ty} {N : Nat} (a : Place varTypes (.arr .u8 N))
+    (lo len : Atom varTypes .usize)
+    {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
     {x : Nat} (hx : RX < x) (hxF : x + 1 < FR) (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hl : Lay bp n Γ ρ S W) (hs : SliceOk ρ S env a lo len)
+    (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hl : Lay bp n varTypes locs S W) (hs : SliceOk locs S env a lo len)
     (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
-    ∃ f', Runs run (extArgs.sliceArg a lo len ρ x) f h f' h ∧
+    ∃ f', Runs run (extArgs.sliceArg a lo len locs x) f h f' h ∧
       (∀ y, y < x → y ≠ RA → y ≠ RX → f' y = f y) ∧
       f' x = UInt64.ofNat (placeA a S env + (lo.denote env).toNat) ∧
       f' (x + 1) = len.denote env ∧ placeA a S env + N ≤ bp + n ∧
@@ -506,8 +506,8 @@ theorem extArgs_runs (run : RunSetting) {varTypes : List Ty} (shape : FrameShape
 The theorems below add the extern call itself to the argument code. -/
 
 /-- Without a mutable slice, the lowered arguments have no output buffer in memory. -/
-theorem extArgs_noOut {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) (ρ : List Loc)
-    (h : args.noOut = true) : ∀ x, extOutArg (extArgs args ρ x).record = none := by
+theorem extArgs_noOut {varTypes : List Ty} {ps : List ExtParam} (args : EArgs varTypes ps) (locs : List Loc)
+    (h : args.noOut = true) : ∀ x, extOutArg (extArgs args locs x).record = none := by
   induction args with
   | nil => intro; rfl
   | word _ _ ih | bufOut _ ih => intro x; simpa [extArgs, extOutArg] using ih h _
@@ -517,13 +517,13 @@ theorem extArgs_noOut {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) (
 /-- The extern's write into a mutable slice. The bytes `bs`, at most the capacity, written from the
 address of element `lo` represent the environment where the array holds `vwrite` of them, and
 nothing outside the array's storage changes. -/
-theorem out_write_rel {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo cap : Atom Γ .usize)
-    {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {h : Heap}
-    (hs : SliceOk ρ S env a lo cap) (henv : MEnvRel h bp env ρ S) (hl : Lay bp n Γ ρ S W)
+theorem out_write_rel {varTypes : List Ty} {N : Nat} (a : Place varTypes (.arr .u8 N)) (lo cap : Atom varTypes .usize)
+    {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env varTypes} {h : Heap}
+    (hs : SliceOk locs S env a lo cap) (henv : MEnvRel h bp env locs S) (hl : Lay bp n varTypes locs S W)
     (hW : W.getD a.root false = true) (hbn : bp + n ≤ UInt64.size) (bs : List UInt8)
     (hbs : bs.length ≤ (cap.denote env).toNat) :
     MEnvRel (wr h (placeA a S env + (lo.denote env).toNat) bs) bp
-        (a.set env (vwrite (a.get env) (lo.denote env).toNat bs)) ρ S ∧
+        (a.set env (vwrite (a.get env) (lo.denote env).toNat bs)) locs S ∧
       ∀ x, x < UInt64.size → ¬ InR (placeA a S env) N x →
         wr h (placeA a S env + (lo.denote env).toNat) bs (UInt64.ofNat x) = h (UInt64.ofNat x) := by
   have hg := place_get a hs.contig hs.lawful hs.ok henv hl hs.nh.2 hs.ext hs.ns
@@ -540,15 +540,15 @@ theorem out_write_rel {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo c
       wr_other _ _ _ _ (by omega) (by omega) (by omega), rd_wr _ _ _ (by omega)]
 
 /-- With a mutable slice, the lowered arguments have an output buffer in memory. -/
-theorem extArgs_out {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) (ρ : List Loc)
-    (h : args.noOut = false) : ∀ x, ∃ o c, extOutArg (extArgs args ρ x).record = some (o, c) := by
+theorem extArgs_out {varTypes : List Ty} {ps : List ExtParam} (args : EArgs varTypes ps) (locs : List Loc)
+    (h : args.noOut = false) : ∀ x, ∃ o c, extOutArg (extArgs args locs x).record = some (o, c) := by
   induction args with
   | nil => simp [EArgs.noOut] at h
   | word _ _ ih | bufOut _ ih => intro x; simpa [extArgs, extOutArg] using ih h _
   | bufIn b _ ih => cases b <;> intro x <;> simpa [extArgs, extOutArg] using ih h _
   | sliceOut => intro x; exact ⟨_, _, rfl⟩
 
-theorem _root_.Millipede.EArgs.noOut_of_oneOut {Γ : List Ty} {ps : List ExtParam} (as : EArgs Γ ps)
+theorem _root_.Millipede.EArgs.noOut_of_oneOut {varTypes : List Ty} {ps : List ExtParam} (as : EArgs varTypes ps)
     (h : as.oneOut = true) : as.noOut = false := by
   induction as with
   | nil | bufOut => simp [EArgs.oneOut] at h
@@ -556,16 +556,16 @@ theorem _root_.Millipede.EArgs.noOut_of_oneOut {Γ : List Ty} {ps : List ExtPara
   | sliceOut => rfl
 
 /-- The tick of an extern call costs what `exec` charges for the call. -/
-theorem tick_ext_cost (costModel : CostModel) {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) :
+theorem tick_ext_cost (costModel : CostModel) {varTypes : List Ty} {ps : List ExtParam} (args : EArgs varTypes ps) :
     (Tick.ext args.depth args.slices).cost costModel = costModel.ext + args.cost costModel := by
   simp [Tick.cost, EArgs.cost, Nat.add_assoc]
 
 /-- An extern call without an output buffer, with its word into slot `x`, loads the arguments into
 `REXT…` and makes the call. The frame from `FR` on is unchanged except `x`, and the memory is
 unchanged. -/
-theorem ext_reach (run : RunSetting) {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
+theorem ext_reach (run : RunSetting) {varTypes : List Ty} (sig : ExtSig) (args : EArgs varTypes sig.params)
     (hno : args.noOut = true) (hm : args.memOk = true) (hwc : args.wordCount ≤ FR - REXT)
-    {shape : FrameShape} {d : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World} {tm : Tl}
+    {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World} {tm : Tl}
     (H : MHyp run (.ext sig args) tm shape d env f h w)
     (x : Nat) (rest : Stmt) (K : List Kont) (c : Nat) :
     let result := Exp.exec run.oracle .nil run.costModel .nil .copy (.ext sig args) env w
@@ -581,9 +581,9 @@ theorem ext_reach (run : RunSetting) {Γ : List Ty} (sig : ExtSig) (args : EArgs
       H.vs (fun i h => by simpa [Exp.VSafe] using h) fun i h => by
         simpa [Exp.noAddr] using (H.sl.na i h).1
   -- where the calling function's frame lies in memory
-  have layout : FrameLayout run.span Γ shape := H.layout
+  have layout : FrameLayout run.span varTypes shape := H.layout
   -- the argument code starts from the frame `f` and writes its words from slot `REXT`
-  let call : ArgCall Γ :=
+  let call : ArgCall varTypes :=
     { params := sig.params, args, env, heap := h, frame := f, firstSlot := REXT }
   have entry : ExtArgsEntry shape call :=
     { afterScratch := show RX < REXT by decide
@@ -613,7 +613,7 @@ theorem ext_reach (run : RunSetting) {Γ : List Ty} (sig : ExtSig) (args : EArgs
 
 /-- The case of an extern call without an output buffer, whose word goes through `RX` to the
 destination. -/
-theorem msound_ext {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
+theorem msound_ext {varTypes : List Ty} (sig : ExtSig) (args : EArgs varTypes sig.params)
     (hno : args.noOut = true) (hm : args.memOk = true) (hwc : args.wordCount ≤ FR - REXT) :
     MSoundAt run (.ext sig args) := by
   refine .leafW (fun shape d env k f h w c H => ?_) fun K shape d env k f h w c H => ?_
@@ -660,8 +660,8 @@ theorem msound_ext {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
 /-- The case of an extern call writing a mutable slice, as in `read(fd, &mut a[lo..lo+cap])`. The
 machine writes at most `cap` bytes of the reply from the address of element `lo`, which represents
 the array written with `vwrite`, and the result word is stored as the continuation's variable. -/
-theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
-    (k : Exp [] (.u64 :: Γ) u) (h1 : args.oneOut = true) (hm : args.memOk = true)
+theorem msound_extMut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs varTypes sig.params)
+    (k : Exp [] (.u64 :: varTypes) u) (h1 : args.oneOut = true) (hm : args.memOk = true)
     (hwc : args.wordCount ≤ FR - REXT)
     (ih : MSoundAt run k) : MSoundAt run (.extMut sig args k) := by
   refine fun tm shape d env kk f h w c H => ?_
@@ -679,9 +679,9 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
   -- the one mutable slice `a[lo..lo+cap]`: its address, capacity and what writing it does
   obtain ⟨N, a, lo, cap, hs, hW, hoa, hcaps, hfill⟩ := args.oneOut_spec h1 argsOk H.restr.1
   -- where the calling function's frame lies in memory
-  have layout : FrameLayout run.span Γ shape := H.layout
+  have layout : FrameLayout run.span varTypes shape := H.layout
   -- the argument code starts from the frame `f` and writes its words from slot `REXT`
-  let call : ArgCall Γ :=
+  let call : ArgCall varTypes :=
     { params := sig.params, args, env, heap := h, frame := f, firstSlot := REXT }
   have entry : ExtArgsEntry shape call :=
     { afterScratch := show RX < REXT by decide
@@ -737,7 +737,7 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
     simp only [Exp.exec, hq, hdenv, Tl.hb_up]
   rw [hexec]
   -- the bytes of the slice's array lie in a writable root, so they are not protected
-  have hprot : ∀ x, Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable x → ¬ InR (placeA a shape.slotInfo env) N x := fun x hx hin =>
+  have hprot : ∀ x, Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable x → ¬ InR (placeA a shape.slotInfo env) N x := fun x hx hin =>
     hx.2.2 (InW.place a hW (place_in a hs.contig hs.lawful hs.ok H.envRel H.lay hs.ext
       (by rwa [arr_u8_size])) H.lay.length.2)
   simp only [lowerM]

@@ -67,22 +67,22 @@ theorem Data.wf_vector_set {α : Type} [Data α] {n : Nat} {v : Vector α n} (hv
 /-! ## Environments -/
 
 /-- Every value of the environment is well formed. -/
-def Env.wf : {Γ : List Ty} → Env Γ → Prop
+def Env.wf : {varTypes : List Ty} → Env varTypes → Prop
   | _, .nil => True
   | _, .cons v env => Data.wf v ∧ env.wf
 
 @[simp] theorem Env.wf_nil : (Env.nil).wf := trivial
-@[simp] theorem Env.wf_cons {t : Ty} {Γ : List Ty} (v : t.carrier) (env : Env Γ) :
+@[simp] theorem Env.wf_cons {t : Ty} {varTypes : List Ty} (v : t.carrier) (env : Env varTypes) :
     (Env.cons v env).wf ↔ Data.wf v ∧ env.wf := Iff.rfl
 
 /-- A variable of a well-formed environment is well formed. -/
-theorem Env.wf_get {t : Ty} : {Γ : List Ty} → {env : Env Γ} → env.wf → (m : Mem t Γ) →
+theorem Env.wf_get {t : Ty} : {varTypes : List Ty} → {env : Env varTypes} → env.wf → (m : Mem t varTypes) →
     Data.wf (env.get m)
   | _, .cons _ _, h, .here => h.1
   | _, .cons _ _, h, .there m => Env.wf_get h.2 m
 
 /-- Storing a well-formed value keeps an environment well formed. -/
-theorem Env.wf_set {t : Ty} : {Γ : List Ty} → {env : Env Γ} → env.wf → (m : Mem t Γ) →
+theorem Env.wf_set {t : Ty} : {varTypes : List Ty} → {env : Env varTypes} → env.wf → (m : Mem t varTypes) →
     {v : t.carrier} → Data.wf v → (env.set m v).wf
   | _, .cons _ _, h, .here, _, hv => ⟨hv, h.2⟩
   | _, .cons _ _, h, .there m, _, hv => ⟨h.1, Env.wf_set h.2 m hv⟩
@@ -90,34 +90,34 @@ theorem Env.wf_set {t : Ty} : {Γ : List Ty} → {env : Env Γ} → env.wf → (
 /-! ## Atoms -/
 
 /-- The atom's literal, if it has one, is well formed. -/
-def Atom.litWf {Γ : List Ty} {t : Ty} : Atom Γ t → Prop
+def Atom.litWf {varTypes : List Ty} {t : Ty} : Atom varTypes t → Prop
   | .var _ => True
   | .lit v => Data.wf v
 
 /-- Every literal among the arguments is well formed. -/
-def Args.litWf {Γ : List Ty} : {ps : List Ty} → Args Γ ps → Prop
+def Args.litWf {varTypes : List Ty} : {ps : List Ty} → Args varTypes ps → Prop
   | _, .nil => True
   | _, .cons a as => a.litWf ∧ as.litWf
 
-theorem Atom.wf_denote {Γ : List Ty} {t : Ty} {env : Env Γ} (h : env.wf) :
-    (a : Atom Γ t) → a.litWf → Data.wf (a.denote env)
+theorem Atom.wf_denote {varTypes : List Ty} {t : Ty} {env : Env varTypes} (h : env.wf) :
+    (a : Atom varTypes t) → a.litWf → Data.wf (a.denote env)
   | .var m, _ => Env.wf_get h m
   | .lit _, hl => hl
 
-theorem Args.wf_denote {Γ : List Ty} {env : Env Γ} (h : env.wf) :
-    {ps : List Ty} → (as : Args Γ ps) → as.litWf → (as.denote env).wf
+theorem Args.wf_denote {varTypes : List Ty} {env : Env varTypes} (h : env.wf) :
+    {ps : List Ty} → (as : Args varTypes ps) → as.litWf → (as.denote env).wf
   | _, .nil, _ => trivial
   | _, .cons a as, hl => ⟨a.wf_denote h hl.1, Args.wf_denote h as hl.2⟩
 
 /-! ## Loop-carried variables -/
 
-theorem Carry.wf_get {Γ : List Ty} {env : Env Γ} (h : env.wf) :
-    {ts : List Ty} → (cs : Carry Γ ts) → Data.wf (cs.get env)
+theorem Carry.wf_get {varTypes : List Ty} {env : Env varTypes} (h : env.wf) :
+    {ts : List Ty} → (cs : Carry varTypes ts) → Data.wf (cs.get env)
   | _, .nil => trivial
   | _, .cons m cs => (Data.wf_pair _ _).2 ⟨Env.wf_get h m, Carry.wf_get h cs⟩
 
-theorem Carry.wf_set {Γ : List Ty} :
-    {ts : List Ty} → (cs : Carry Γ ts) → {env : Env Γ} → env.wf → {vs : (Ty.tup ts).carrier} →
+theorem Carry.wf_set {varTypes : List Ty} :
+    {ts : List Ty} → (cs : Carry varTypes ts) → {env : Env varTypes} → env.wf → {vs : (Ty.tup ts).carrier} →
     Data.wf vs → (cs.set env vs).wf
   | _, .nil, _, h, _, _ => h
   | _, .cons m cs, _, h, _, hv =>

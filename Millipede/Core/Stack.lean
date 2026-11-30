@@ -10,11 +10,11 @@ public import Millipede.Core.Cost
 This file defines two static quantities computed from the syntax of a term, the stack bound and
 the footprint.
 
-The stack bound is parameterised by a `FrameModel φ`, which gives the bytes of stack that an
+The stack bound is parameterised by a `FrameModel frameModel`, which gives the bytes of stack that an
 activation with `w` word slots uses. A value of at most `slotCap` words may live in frame slots,
 and a larger one lives in the static data region. `Exp.slotWords e` is the number of word slots
-of a frame that runs `e` with each small binder in its own slots, and `Exp.stackBytes φ e` is the
-stack used by the calls inside `e` beyond that frame. `Exp.stack φ e` is the frame of `e` together
+of a frame that runs `e` with each small binder in its own slots, and `Exp.stackBytes frameModel e` is the
+stack used by the calls inside `e` beyond that frame. `Exp.stack frameModel e` is the frame of `e` together
 with its calls. Every activation is charged `scratchWords` slots on top of its value slots.
 The compiler's stack theorem is stated with these definitions.
 
@@ -31,7 +31,7 @@ extern that is not a C function uses no stack below the caller's frame.
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
 /-- A frame-size model, which gives the bytes of stack used by one activation whose frame holds
 `w` word slots, with the return address and alignment padding included. A frame with more slots
@@ -97,7 +97,7 @@ with `Ty.slotW` slots. Binders in sequence reuse the same slots, so the count is
 deepest chain of nested binders. Intermediate results live in the scratch slots, and every other
 value lives in the static data region. Callee bodies are excluded, because they run in their own
 frames. -/
-def Exp.slotWords : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat
+def Exp.slotWords : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ (s := s) e₁ e₂ => max e₁.slotWords (s.slotW + e₂.slotWords)
   | _, _, .ite _ e₁ e₂ => max e₁.slotWords e₂.slotWords
@@ -125,7 +125,7 @@ def Exp.slotWords : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat
 
 /-- The word slots of the frame of a callee with parameters `ps`, result `r` and body `body`:
 the slots of its parameters, and its small result or its binders, whichever needs more. -/
-def calleeWords {ps : List Ty} {r : Ty} (body : Exp Δ ps r) : Nat :=
+def calleeWords {ps : List Ty} {r : Ty} (body : Exp fnSigs ps r) : Nat :=
   paramSlotW ps + max r.slotW body.slotWords
 
 /-! ## Stack -/
@@ -134,41 +134,41 @@ def calleeWords {ps : List Ty} {r : Ty} (body : Exp Δ ps r) : Nat :=
 maximum over call sites of the callee's frame plus its own calls. A call by name counts nothing,
 because its callee's body is in the library rather than in `e`. A call of a C function counts the
 stack it declares, and a system call counts nothing. -/
-def Exp.stackBytes (φ : FrameModel) : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat
+def Exp.stackBytes (frameModel : FrameModel) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
   | _, _, .atom _ => 0
-  | _, _, .let_ e₁ e₂ => max (e₁.stackBytes φ) (e₂.stackBytes φ)
-  | _, _, .ite _ e₁ e₂ => max (e₁.stackBytes φ) (e₂.stackBytes φ)
+  | _, _, .let_ e₁ e₂ => max (e₁.stackBytes frameModel) (e₂.stackBytes frameModel)
+  | _, _, .ite _ e₁ e₂ => max (e₁.stackBytes frameModel) (e₂.stackBytes frameModel)
   | _, _, .prim _ _ => 0
   | _, _, .callB _ body _ =>
-    φ.frame (frameWords (calleeWords body)) + body.stackBytes φ
+    frameModel.frame (frameWords (calleeWords body)) + body.stackBytes frameModel
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
-  | _, _, .match_ _ eE eO => max (eE.stackBytes φ) (eO.stackBytes φ)
+  | _, _, .match_ _ eE eO => max (eE.stackBytes frameModel) (eO.stackBytes frameModel)
   | _, _, .ext sig _ => sig.cStack
-  | _, _, .extMut sig _ k => max sig.cStack (k.stackBytes φ)
+  | _, _, .extMut sig _ k => max sig.cStack (k.stackBytes frameModel)
   | _, _, .mk _ _ => 0
   | _, _, .read _ => 0
-  | _, _, .assign _ _ k => k.stackBytes φ
-  | _, _, .case _ _ eP eQ => max (eP.stackBytes φ) (eQ.stackBytes φ)
-  | _, _, .put _ _ _ k => k.stackBytes φ
-  | _, _, .take (dflt := _) _ _ k => k.stackBytes φ
-  | _, _, .borrowShr _ body k => max (body.stackBytes φ) (k.stackBytes φ)
-  | _, _, .borrowMut _ body k => max (body.stackBytes φ) (k.stackBytes φ)
+  | _, _, .assign _ _ k => k.stackBytes frameModel
+  | _, _, .case _ _ eP eQ => max (eP.stackBytes frameModel) (eQ.stackBytes frameModel)
+  | _, _, .put _ _ _ k => k.stackBytes frameModel
+  | _, _, .take (dflt := _) _ _ k => k.stackBytes frameModel
+  | _, _, .borrowShr _ body k => max (body.stackBytes frameModel) (k.stackBytes frameModel)
+  | _, _, .borrowMut _ body k => max (body.stackBytes frameModel) (k.stackBytes frameModel)
   | _, _, .callRefB _ _ body _ k =>
-    max (φ.frame (frameWords (calleeWords body)) + body.stackBytes φ) (k.stackBytes φ)
+    max (frameModel.frame (frameWords (calleeWords body)) + body.stackBytes frameModel) (k.stackBytes frameModel)
   | _, _, .call _ _ => 0
-  | _, _, .callRef _ _ k => k.stackBytes φ
+  | _, _, .callRef _ _ k => k.stackBytes frameModel
   | _, _, .guard _ => 0
-  | _, _, .loop _ _ _ c body k => max (max (c.stackBytes φ) (body.stackBytes φ)) (k.stackBytes φ)
+  | _, _, .loop _ _ _ c body k => max (max (c.stackBytes frameModel) (body.stackBytes frameModel)) (k.stackBytes frameModel)
 
 /-- The static stack measure, which is the frame that runs `e`, holding its context and its
 slots, plus the calls inside it. -/
-def Exp.stack {Γ : List Ty} {t : Ty} (φ : FrameModel) (e : Exp Δ Γ t) : Nat :=
-  φ.frame (frameWords (ctxSlotW Γ + e.slotWords)) + e.stackBytes φ
+def Exp.stack {varTypes : List Ty} {t : Ty} (frameModel : FrameModel) (e : Exp fnSigs varTypes t) : Nat :=
+  frameModel.frame (frameWords (ctxSlotW varTypes + e.slotWords)) + e.stackBytes frameModel
 
 /-- The C functions that `e` calls, each with what the program assumes about it, once per call
 site. -/
-def Exp.cExts : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List (String × CExt)
+def Exp.cExts : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → List (String × CExt)
   | _, _, .let_ e₁ e₂ => e₁.cExts ++ e₂.cExts
   | _, _, .ite _ e₁ e₂ => e₁.cExts ++ e₂.cExts
   | _, _, .callB _ body _ => body.cExts
@@ -200,7 +200,7 @@ def Mode.bytes (m : Mode) (t : Ty) : Nat :=
   | _ => 16
 
 /-- The bytes of a callee's parameters, by argument mode. -/
-def RArgs.bytes {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Nat
+def RArgs.bytes {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Nat
   | _, _, .nil => 0
   | _, _, .own (t := t) _ as => t.size + as.bytes
   | _, _, .shr (t := t) _ as => Mode.bytes .shr t + as.bytes
@@ -213,7 +213,7 @@ def ctxBytes : List Ty → Nat
 
 /-- The static footprint in bytes, which counts the values bound at once while `e` runs, along
 the worst path and with nested calls included. -/
-def Exp.footprint : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat
+def Exp.footprint : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ (s := s) e₁ e₂ => max e₁.footprint (s.size + e₂.footprint)
   | _, _, .ite _ e₁ e₂ => max e₁.footprint e₂.footprint

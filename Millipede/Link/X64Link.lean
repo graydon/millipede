@@ -46,10 +46,10 @@ structure Module where
   imps : List Export
   exps : List Export
 
-/-- Function `e` sits at its symbol under `σ` and meets its contract in memories that satisfy
+/-- Function `e` sits at its symbol under `symTab` and meets its contract in memories that satisfy
 `Ctx`. -/
-def Holds (σ : String → Option UInt64) (Ctx : Memory → Prop) (e : Export) : Prop :=
-  ∃ a, σ e.name = some a ∧ Spec Ctx e.sig a e.mean
+def Holds (symTab : String → Option UInt64) (Ctx : Memory → Prop) (e : Export) : Prop :=
+  ∃ a, symTab e.name = some a ∧ Spec Ctx e.sig a e.mean
 
 /-- Module `M` meets its contract: under every symbol assignment, in every context that some
 memory satisfies, that keeps its code loaded through stores and that survives narrowing write
@@ -57,9 +57,9 @@ permission, if each import meets its contract then each export does. The last co
 proof of a module run its code in a memory writable only where the code may store, which shows
 that the code leaves every other byte as it was. -/
 def ModuleSound (M : Module) : Prop :=
-  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx → Restricts Ctx → (∃ m, Ctx m) →
-    (∀ m, Ctx m → M.asm.Loaded σ m ∧ m.WxorX) →
-    (∀ e ∈ M.imps, Holds σ Ctx e) → ∀ e ∈ M.exps, Holds σ Ctx e
+  ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx → Restricts Ctx → (∃ m, Ctx m) →
+    (∀ m, Ctx m → M.asm.Loaded symTab m ∧ m.WxorX) →
+    (∀ e ∈ M.imps, Holds symTab Ctx e) → ∀ e ∈ M.exps, Holds symTab Ctx e
 
 /-- The modules are in link order after the functions `avail`: every import of a module is among
 `avail` or exported by a module before it. -/
@@ -83,15 +83,15 @@ theorem Ordered.imp : ∀ {avail : List Export} {ms : List Module}, Ordered avai
 
 /-- Linked in order after functions that meet their contracts, modules that each meet theirs
 make every export meet its contract, in any context that keeps all their code loaded. -/
-theorem link_specs {σ : String → Option UInt64} {Ctx : Memory → Prop} (hst : Stable Ctx)
+theorem link_specs {symTab : String → Option UInt64} {Ctx : Memory → Prop} (hst : Stable Ctx)
     (hre : Restricts Ctx) (hne : ∃ m, Ctx m) :
     ∀ (ms : List Module) (avail : List Export),
-      (∀ m, Ctx m → ∀ M ∈ ms, M.asm.Loaded σ m ∧ m.WxorX) → (∀ M ∈ ms, ModuleSound M) →
-      Ordered avail ms → (∀ e ∈ avail, Holds σ Ctx e) → ∀ M ∈ ms, ∀ e ∈ M.exps, Holds σ Ctx e
+      (∀ m, Ctx m → ∀ M ∈ ms, M.asm.Loaded symTab m ∧ m.WxorX) → (∀ M ∈ ms, ModuleSound M) →
+      Ordered avail ms → (∀ e ∈ avail, Holds symTab Ctx e) → ∀ M ∈ ms, ∀ e ∈ M.exps, Holds symTab Ctx e
   | [], _, _, _, _, _ => by simp
   | M :: ms, avail, hl, hs, ⟨hi, ho⟩, ha => by
-    have hM : ∀ e ∈ M.exps, Holds σ Ctx e :=
-      hs M List.mem_cons_self σ Ctx hst hre hne (fun m h => hl m h M List.mem_cons_self)
+    have hM : ∀ e ∈ M.exps, Holds symTab Ctx e :=
+      hs M List.mem_cons_self symTab Ctx hst hre hne (fun m h => hl m h M List.mem_cons_self)
         fun e he => ha e (hi e he)
     have ih := link_specs hst hre hne ms (avail ++ M.exps)
       (fun m h N hN => hl m h N (List.mem_cons_of_mem _ hN))
@@ -103,23 +103,23 @@ theorem link_specs {σ : String → Option UInt64} {Ctx : Memory → Prop} (hst 
     · exact ih N hN
 
 /-- A program whose functions and data are among those of `P` is loaded wherever `P` is. -/
-theorem loaded_sub {A : Asm.Arch} {P Q : Asm.Prog A} {σ : String → Option UInt64} {m : Memory}
-    (h : P.Loaded σ m) (hf : ∀ f ∈ Q.funs, f ∈ P.funs) (hd : ∀ d ∈ Q.data, d ∈ P.data) :
-    Q.Loaded σ m :=
+theorem loaded_sub {A : Asm.Arch} {P Q : Asm.Prog A} {symTab : String → Option UInt64} {m : Memory}
+    (h : P.Loaded symTab m) (hf : ∀ f ∈ Q.funs, f ∈ P.funs) (hd : ∀ d ∈ Q.data, d ∈ P.data) :
+    Q.Loaded symTab m :=
   ⟨fun f hq => h.1 f (hf f hq), fun d hq => h.2 d (hd d hq)⟩
 
 /-- The loader's start for the entry module `E` with entry symbol `entry` and a stack of `stack`
 bytes: the world is empty, the registers are Linux's at entry, the stack region of words below
 the stack top is mapped and zero, and `E`'s zero-initialised regions are in place below it. -/
-structure Start (E : Module) (σ : String → Option UInt64) (entry : String) (stack : Nat)
+structure Start (E : Module) (symTab : String → Option UInt64) (entry : String) (stack : Nat)
     (s₀ : MState Regs) : Prop where
   world : s₀.world = World.init
-  regs : ∃ a, σ entry = some a ∧
+  regs : ∃ a, symTab entry = some a ∧
     s₀.regs = Millipede.X64.linux.entryRegs a Millipede.X64.linux.stackTop
   region : ∃ lo N, Sel.Region s₀.mem lo N ∧ (∀ k, k < N → Sel.word s₀.mem lo k = 0) ∧
     Sel.wa lo N = Millipede.X64.linux.stackTop ∧ stack ≤ 8 * N ∧
-    ∀ b ∈ E.asm.bss, ∀ D, σ b.1 = some D → D.toNat + b.2 ≤ lo
-  bss : E.asm.BssAt σ s₀.mem
+    ∀ b ∈ E.asm.bss, ∀ D, symTab b.1 = some D → D.toNat + b.2 ≤ lo
+  bss : E.asm.BssAt symTab s₀.mem
 
 /-- The entry module `E` runs program `p` with its data region at `D`: under every symbol
 assignment that places the region's symbol at `D`, when it places it at all, and every context that keeps its code loaded, if
@@ -127,13 +127,13 @@ its imports meet their contracts, then from every start the machine never gets s
 source's events, keeps its stack within the source's bound and runs each reactor step within the
 source's bound. The imports' contracts may name the region, which is why `D` is fixed. -/
 def EntrySound (p : Program) (E : Module) (entry : String) (stack : Nat) (D : UInt64) : Prop :=
-  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), (∀ a, σ Sel.memSym = some a → a = D) →
+  ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop), (∀ a, symTab Sel.memSym = some a → a = D) →
     Stable Ctx →
-    (∀ m, Ctx m → E.asm.Loaded σ m ∧ m.WxorX) → (∀ e ∈ E.imps, Holds σ Ctx e) →
-    ∀ s₀ : MState Regs, Ctx s₀.mem → Start E σ entry stack s₀ → ∀ ω : Oracle,
-      let m := Machine.run x64Linux s₀ ω
-      m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧ m.StackWithin (p.stackBytes x64Linux.φ) ∧
-        m.StepsWithin (p.events ω) (fun k => p.stepCost k ω x64Linux.κ)
+    (∀ m, Ctx m → E.asm.Loaded symTab m ∧ m.WxorX) → (∀ e ∈ E.imps, Holds symTab Ctx e) →
+    ∀ s₀ : MState Regs, Ctx s₀.mem → Start E symTab entry stack s₀ → ∀ oracle : Oracle,
+      let m := Machine.run x64Linux s₀ oracle
+      m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackBytes x64Linux.frameModel) ∧
+        m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle x64Linux.costModel)
 
 /-- A zero-initialised region of a linked program, at the address the linker gives its symbol,
 ends inside the address space, because the linker places it below the stack. -/
@@ -167,18 +167,18 @@ theorem link_sound {p : Program} {ms : List Module} {E : Module} {P : Asm.Prog M
     SoundFor x64Linux p bs := by
   have st := Sel.link_start Millipede.X64.asmLaws hA hk Millipede.X64.linux rfl rfl
     (by show 3 ≤ 12; decide) (by show (0x7ffffffff000 : UInt64).toNat ≤ 2 ^ 47; decide)
-  let σ := Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs
-  let Ctx : Memory → Prop := fun m => P.Loaded σ m ∧ m.WxorX
-  have hst : Stable Ctx := stable_loaded P σ
-  have hl : ∀ m, Ctx m → ∀ M ∈ ms, M.asm.Loaded σ m ∧ m.WxorX :=
+  let symTab := Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs
+  let Ctx : Memory → Prop := fun m => P.Loaded symTab m ∧ m.WxorX
+  have hst : Stable Ctx := stable_loaded P symTab
+  have hl : ∀ m, Ctx m → ∀ M ∈ ms, M.asm.Loaded symTab m ∧ m.WxorX :=
     fun m h M hM => ⟨loaded_sub h.1 (hfuns M hM) (hdata M hM), h.2⟩
-  have hall := link_specs hst (restricts_loaded P σ) ⟨_, st.loaded, st.wx⟩ ms [] hl hs ho (by simp)
+  have hall := link_specs hst (restricts_loaded P symTab) ⟨_, st.loaded, st.wx⟩ ms [] hl hs ho (by simp)
   obtain ⟨f, hf, hfn⟩ := hmain
-  refine ⟨_, (Elf.x64Linux_laws Millipede.X64.linux).load_write img _ hw, fun ω => ?_⟩
-  refine hent σ Ctx hD hst (hl · · E hE) (fun e he => ?_) _ ⟨st.loaded, st.wx⟩
+  refine ⟨_, (Elf.x64Linux_laws Millipede.X64.linux).load_write img _ hw, fun oracle => ?_⟩
+  refine hent symTab Ctx hD hst (hl · · E hE) (fun e he => ?_) _ ⟨st.loaded, st.wx⟩
     ⟨st.world, ⟨img.entry, ?_, rfl⟩,
       ⟨_, _, st.region, st.zero, st.top, st.size, fun b hb => st.below b (hbss b hb)⟩,
-      fun b hb => st.bss b (hbss b hb)⟩ ω
+      fun b hb => st.bss b (hbss b hb)⟩ oracle
   · rcases ho.imp E hE e he with h | ⟨N, hN, h⟩
     · cases h
     · exact hall N hN e h
@@ -192,22 +192,22 @@ theorem entrySound_whole {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Pr
     (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
     (hk : Millipede.X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
     (hA : Millipede.X64.select k c P' mb = .ok A)
-    (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.κ P' C = true)
+    (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.costModel P' C = true)
     (hen : ∃ f, A.funs[P'.main]? = some f ∧ f.name = entry)
-    (hsz : P'.stackBytes (Millipede.X64.φ.words k c) ≤ sz) (D : UInt64) :
+    (hsz : P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz) (D : UInt64) :
     EntrySound p ⟨A, [], []⟩ entry sz D := by
-  intro σ Ctx _ _ hld _ s₀ hc ⟨hw, ⟨a, ha, hr⟩, ⟨lo, N, hR, hz, htop, hN, hbelow⟩, hbss⟩ ω
-  have hI : Millipede.X64.Init k c P' A σ lo N s₀ :=
+  intro symTab Ctx _ _ hld _ s₀ hc ⟨hw, ⟨a, ha, hr⟩, ⟨lo, N, hR, hz, htop, hN, hbelow⟩, hbss⟩ oracle
+  have hI : Millipede.X64.Init k c P' A symTab lo N s₀ :=
     { world := hw, wx := (hld _ hc).2, loaded := (hld _ hc).1, region := hR
       entry := by
         obtain ⟨f, hf, hfn⟩ := hen
         exact ⟨f, hf, by rw [hfn, ha, hr]; rfl⟩
       sp := by rw [hr, ← htop]; rfl
       zero := fun fn hfn x hx => by
-        have h1 := Lin.frameBytes_le (Millipede.X64.φ.words k c) P' P'.main
+        have h1 := Lin.frameBytes_le (Millipede.X64.frameModel.words k c) P' P'.main
         rw [Millipede.X64.frameBytes_eq hfn] at h1
-        have h2 : P'.stackBytes (Millipede.X64.φ.words k c) =
-            (Lin.needs (Millipede.X64.φ.words k c) P'.funs).getD P'.main 0 := rfl
+        have h2 : P'.stackBytes (Millipede.X64.frameModel.words k c) =
+            (Lin.needs (Millipede.X64.frameModel.words k c) P'.funs).getD P'.main 0 := rfl
         rw [Millipede.X64.load_wa hR (by omega), hz _ (by omega)]
       bound := Nat.le_trans hsz hN
       bss := hbss
@@ -215,10 +215,10 @@ theorem entrySound_whole {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Pr
       regs0 := fun r hr' => by rw [hr]; simp [Millipede.X64.linux, hr'] }
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl
     (by simp only [Compile.checks, Bool.and_eq_true] at hm; exact hm.2) (checks_lawful hm) hs
-  have hst := Lin.lower_linearize_stackBytes_le x64Linux.φ hl p.memBytes
-  obtain ⟨h1, h2, h3, h4⟩ := Millipede.X64.run_of_init hk hl hH L hA hb hI ω
+  have hst := Lin.lower_linearize_stackBytes_le x64Linux.frameModel hl p.memBytes
+  obtain ⟨h1, h2, h3, h4⟩ := Millipede.X64.run_of_init hk hl hH L hA hb hI oracle
   exact ⟨h1, h2, h3.mono (Nat.le_trans (L.stackBytes _) hst),
-    h4.mono fun k => p.stepSteps_le_stepCost ω _ k⟩
+    h4.mono fun k => p.stepSteps_le_stepCost oracle _ k⟩
 
 /-- The link theorem in the case of one module: the whole program's selected code, linked alone
 into an ELF file, gives a file with the conclusion of `compile_sound`. -/
@@ -228,9 +228,9 @@ theorem link_sound_one {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog
     (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
     (hk : Millipede.X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
     (hA : Millipede.X64.select k c P' mb = .ok A)
-    (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.κ P' C = true)
+    (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.costModel P' C = true)
     (hen : ∃ f, A.funs[P'.main]? = some f ∧ f.name = entry)
-    (hsz : P'.stackBytes (Millipede.X64.φ.words k c) ≤ sz)
+    (hsz : P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz)
     (hO : Asm.ObjectsOf Millipede.X64.asm A objs)
     (hlk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs) : SoundFor x64Linux p bs := by
@@ -252,14 +252,14 @@ def ArgsAt (k : Nat) (vs : List UInt64) (f : Flat.Frame) : Prop :=
 their pinned locations, the outcome and the clock with which it returns, with the data region at
 `D`. -/
 def linAnswers (k : Nat) (D : UInt64) (P' : Lin.Prog) (g : Nat) : Answers :=
-  fun ω _ vs h w o clk => ∃ f, ArgsAt k vs f ∧ LinReturns Millipede.X64.κ D P' ω g f h w o clk
+  fun oracle _ vs h w o clk => ∃ f, ArgsAt k vs f ∧ LinReturns Millipede.X64.costModel D P' oracle g f h w o clk
 
 /-- The signature under which function `g` of the selected program `P'` is called with `q`
 argument words, the last of them the region base, may write the whole data region at `D`, and
 executes within `cost`. The data region is a static of the image, so it lies below the stack. -/
 def linSig (k c : Nat) (P' : Lin.Prog) (fn : Lin.Fn) (g q : Nat) (D : UInt64) (cost : Cost) : Sig :=
   { args := q, rets := fn.ret.length,
-    stack := (Lin.needs (Millipede.X64.φ.words k c) P'.funs).getD g 0, memNeed := 0,
+    stack := (Lin.needs (Millipede.X64.frameModel.words k c) P'.funs).getD g 0, memNeed := 0,
     data := fun _ => [(D, P'.mem)], cost, base := .arg (q - 1), low := fun _ => [(D, P'.mem)] }
 
 /-- Every location that function `g` of `P'` reads at its entry is the pinned location of one of
@@ -283,12 +283,12 @@ def SelectAbi.Statement : Prop :=
     mb.abi = true → Compile.checks p = true → Flat.lower p = .ok fp → p.Safe →
     Millipede.X64.KC k c → Nonempty (RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) →
     Millipede.X64.select k c P' mb = .ok A →
-    Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.κ P' C = true →
+    Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.costModel P' C = true →
     ∀ g fn, P'.funs[g]? = some fn → g ≠ P'.main → fn.ret.length ≤ 2 → (C g 0).isSome = true →
     ∃ cg : Nat,
-    ∀ (σ : String → Option UInt64) (D a : UInt64) (q : Nat), σ Sel.memSym = some D →
-    σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 → EntryArgs k P' g q →
-      Meets (fun m => A.Loaded σ m ∧ m.WxorX)
+    ∀ (symTab : String → Option UInt64) (D a : UInt64) (q : Nat), symTab Sel.memSym = some D →
+    symTab (Sel.fnSym g) = some a → 0 < q → q ≤ 6 → EntryArgs k P' g q →
+      Meets (fun m => A.Loaded symTab m ∧ m.WxorX)
         (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg)) a (linAnswers k D P' g) cg
 
 end Millipede.Comp.X64

@@ -109,54 +109,54 @@ def Call.value (c : Call) (r : Reply) : UInt64 :=
     else UInt64.ofNat (2 ^ 64 - 1)
   else r.result
 
-/-- Perform an extern call under the oracle `ω`. If the program has already exited, nothing is
+/-- Perform an extern call under the oracle `oracle`. If the program has already exited, nothing is
 recorded and the result is `0`. A `noreturn` extern such as `exit` records its event with result
 `0` without consulting the oracle, and halts the world. Otherwise the oracle answers given the
 history, the event is appended, and the program gets the call's value `Call.value`. -/
-def World.call (ω : Oracle) (c : Call) (noreturn : Bool) (w : World) : UInt64 × World :=
+def World.call (oracle : Oracle) (c : Call) (noreturn : Bool) (w : World) : UInt64 × World :=
   if w.halted then (0, w)
   else if noreturn then (0, ⟨w.events ++ [c.event ⟨0, []⟩], true⟩)
   else
-    let r := ω.answer w.events c
+    let r := oracle.answer w.events c
     (c.value r, ⟨w.events ++ [c.event r], false⟩)
 
 /-- The raw answer to a call as the machine sees it, with the result word in a register and the
 bytes written into the output buffers. It is the oracle's reply, or `⟨0, []⟩` once halted or for
 a `noreturn` call, together with the world that `World.call` produces. -/
-def World.ask (ω : Oracle) (c : Call) (noreturn : Bool) (w : World) : Reply × World :=
+def World.ask (oracle : Oracle) (c : Call) (noreturn : Bool) (w : World) : Reply × World :=
   if w.halted then (⟨0, []⟩, w)
   else if noreturn then (⟨0, []⟩, ⟨w.events ++ [c.event ⟨0, []⟩], true⟩)
   else
-    let r := ω.answer w.events c
+    let r := oracle.answer w.events c
     (r, ⟨w.events ++ [c.event r], false⟩)
 
 /-- `World.ask` and `World.call` produce the same world. -/
-@[simp] theorem World.ask_snd (ω : Oracle) (c : Call) (nr : Bool) (w : World) :
-    (w.ask ω c nr).2 = (w.call ω c nr).2 := by
+@[simp] theorem World.ask_snd (oracle : Oracle) (c : Call) (nr : Bool) (w : World) :
+    (w.ask oracle c nr).2 = (w.call oracle c nr).2 := by
   unfold World.ask World.call; split <;> (try split) <;> rfl
 
 /-- For a call without output buffers, `World.call` delivers the raw result word. -/
-theorem World.ask_fst_nil (ω : Oracle) (sym : String) (args : List UInt64)
+theorem World.ask_fst_nil (oracle : Oracle) (sym : String) (args : List UInt64)
     (bs : List (List UInt8)) (nr : Bool) (w : World) :
-    (w.ask ω ⟨sym, args, bs, []⟩ nr).1.result = (w.call ω ⟨sym, args, bs, []⟩ nr).1 := by
+    (w.ask oracle ⟨sym, args, bs, []⟩ nr).1.result = (w.call oracle ⟨sym, args, bs, []⟩ nr).1 := by
   unfold World.ask World.call; split <;> (try split) <;> rfl
 
 /-- A call that is answered delivers the value of the raw answer. -/
-theorem World.call_fst (ω : Oracle) (c : Call) (w : World) (hh : w.halted = false) :
-    (w.call ω c false).1 = c.value (w.ask ω c false).1 := by
+theorem World.call_fst (oracle : Oracle) (c : Call) (w : World) (hh : w.halted = false) :
+    (w.call oracle c false).1 = c.value (w.ask oracle c false).1 := by
   simp [World.call, World.ask, hh]
 
 /-- Calls only ever append to the trace. -/
-theorem World.call_prefix (ω : Oracle) (c : Call) (nr : Bool) (w : World) :
-    w.events <+: (w.call ω c nr).2.events := by
+theorem World.call_prefix (oracle : Oracle) (c : Call) (nr : Bool) (w : World) :
+    w.events <+: (w.call oracle c nr).2.events := by
   unfold World.call
   split
   · exact List.prefix_refl _
   · split <;> exact List.prefix_append _ _
 
 /-- Once halted, a call changes nothing and returns `0`. -/
-@[simp] theorem World.call_halted (ω : Oracle) (c : Call) (nr : Bool) (w : World)
-    (h : w.halted = true) : w.call ω c nr = (0, w) := by
+@[simp] theorem World.call_halted (oracle : Oracle) (c : Call) (nr : Bool) (w : World)
+    (h : w.halted = true) : w.call oracle c nr = (0, w) := by
   simp [World.call, h]
 
 end Millipede

@@ -32,12 +32,12 @@ open Millipede
 /-! ## Small helpers for writing terms by hand -/
 
 /-- Variable with de Bruijn index 0, 1, 2. -/
-abbrev v0 {t : Ty} {Γ : List Ty} : Atom (t :: Γ) t := .var .here
-abbrev v1 {t s : Ty} {Γ : List Ty} : Atom (s :: t :: Γ) t := .var (.there .here)
-abbrev v2 {t s s' : Ty} {Γ : List Ty} : Atom (s' :: s :: t :: Γ) t := .var (.there (.there .here))
+abbrev v0 {t : Ty} {varTypes : List Ty} : Atom (t :: varTypes) t := .var .here
+abbrev v1 {t s : Ty} {varTypes : List Ty} : Atom (s :: t :: varTypes) t := .var (.there .here)
+abbrev v2 {t s s' : Ty} {varTypes : List Ty} : Atom (s' :: s :: t :: varTypes) t := .var (.there (.there .here))
 
 /-- A binary primitive applied to two atoms. -/
-abbrev bin {Γ : List Ty} {a b r : Ty} (p : Prim [a, b] r) (x : Atom Γ a) (y : Atom Γ b) : Exp [] Γ r :=
+abbrev bin {varTypes : List Ty} {a b r : Ty} (p : Prim [a, b] r) (x : Atom varTypes a) (y : Atom varTypes b) : Exp [] varTypes r :=
   .prim p (.cons x (.cons y .nil))
 
 /-! ## A function with a branch -/
@@ -50,14 +50,14 @@ def f_exp : Exp [] [.u64] .u64 :=
     (.let_ (bin .ult v0 (.lit 100))
       (.ite v0 (bin .add v1 (.lit 1)) (.atom v1)))
 
-theorem f_exp_correct (ω : Oracle) (w : World) (x : UInt64) :
-    f_exp.denote ω .nil (.cons x .nil) w = (f x, w) := by
+theorem f_exp_correct (oracle : Oracle) (w : World) (x : UInt64) :
+    f_exp.denote oracle .nil (.cons x .nil) w = (f x, w) := by
   simp only [f_exp, f, Exp.denote, Prim.denote, Atom.denote, Args.denote, Env.get_here,
     Env.get_there]
   by_cases h : x * x < 100 <;> simp [h]
 
-example (ω : Oracle) : (f_exp.denote ω .nil (.cons 7 .nil) World.init).1 = 50 := rfl
-example (ω : Oracle) : (f_exp.denote ω .nil (.cons 11 .nil) World.init).1 = 121 := rfl
+example (oracle : Oracle) : (f_exp.denote oracle .nil (.cons 7 .nil) World.init).1 = 50 := rfl
+example (oracle : Oracle) : (f_exp.denote oracle .nil (.cons 11 .nil) World.init).1 = 121 := rfl
 
 /-! ## A saturating addition and a call
 
@@ -74,16 +74,16 @@ def clampAdd.fn : Fn [] [.u64, .u64] .u64 where
       (.let_ (bin .ult v0 v2)              -- c := s < x      ctx: [c, s, y, x]
         (.ite v0 (.atom (.lit 18446744073709551615)) (.atom v1)))
 
-theorem clampAdd.exp_denote (ω : Oracle) (w : World) (x y : UInt64) :
-    clampAdd.fn.body.denote ω .nil (.cons y (.cons x .nil)) w = (clampAdd x y, w) := by
+theorem clampAdd.exp_denote (oracle : Oracle) (w : World) (x y : UInt64) :
+    clampAdd.fn.body.denote oracle .nil (.cons y (.cons x .nil)) w = (clampAdd x y, w) := by
   simp only [clampAdd.fn, clampAdd, Exp.denote, Prim.denote, Atom.denote, Args.denote,
     Env.get_here, Env.get_there]
   by_cases h : x + y < x <;> simp [h]
 
-example (ω : Oracle) : (clampAdd.fn.body.denote ω .nil (.cons 5 (.cons 3 .nil)) World.init).1 = 8 :=
+example (oracle : Oracle) : (clampAdd.fn.body.denote oracle .nil (.cons 5 (.cons 3 .nil)) World.init).1 = 8 :=
   rfl
-example (ω : Oracle) :
-    (clampAdd.fn.body.denote ω .nil (.cons 1 (.cons 18446744073709551615 .nil)) World.init).1 =
+example (oracle : Oracle) :
+    (clampAdd.fn.body.denote oracle .nil (.cons 1 (.cons 18446744073709551615 .nil)) World.init).1 =
       18446744073709551615 := rfl
 
 /-- A caller: `clampAdd (clampAdd a b) c`, parameters `a b c` (`c` is index 0). Arguments are
@@ -92,8 +92,8 @@ def clamp3 : Exp [] [.u64, .u64, .u64] .u64 :=
   .let_ (clampAdd.fn.call (.cons v1 (.cons v2 .nil)))       -- s := clampAdd a b
     (clampAdd.fn.call (.cons v1 (.cons v0 .nil)))           -- clampAdd s c
 
-theorem clamp3_denote (ω : Oracle) (w : World) (a b c : UInt64) :
-    clamp3.denote ω .nil (.cons c (.cons b (.cons a .nil))) w = (clampAdd (clampAdd a b) c, w) := by
+theorem clamp3_denote (oracle : Oracle) (w : World) (a b c : UInt64) :
+    clamp3.denote oracle .nil (.cons c (.cons b (.cons a .nil))) w = (clampAdd (clampAdd a b) c, w) := by
   simp only [clamp3, Fn.call, Exp.denote, Args.denote, Atom.denote, Env.get_here,
     Env.get_there, clampAdd.exp_denote]
 
@@ -117,18 +117,18 @@ theorem loopDenote_sum (n : Nat) : ∀ (i : Nat) (acc : UInt64) (w : World),
     intro i acc w
     simp only [loopDenote, ih, sumModel, List.range'_succ, List.map_cons, List.foldl_cons]
 
-theorem sumTo_denote (ω : Oracle) (w : World) (n : Nat) :
-    (sumTo n).denote ω .nil .nil w = (sumModel 0 n 0, w) := by
+theorem sumTo_denote (oracle : Oracle) (w : World) (n : Nat) :
+    (sumTo n).denote oracle .nil .nil w = (sumModel 0 n 0, w) := by
   simp only [sumTo, Exp.denote_loop0, Exp.denote, Prim.denote, Atom.denote, Args.denote,
     Env.get_here, Env.get_there]
   exact loopDenote_sum n 0 0 w
 
-example (ω : Oracle) : ((sumTo 10).denote ω .nil .nil World.init).1 = 45 := rfl
+example (oracle : Oracle) : ((sumTo 10).denote oracle .nil .nil World.init).1 = 45 := rfl
 
-theorem sumTo_cost (κ : CostModel) (n : Nat) :
-    (sumTo n).cost κ .nil .copy = κ.loop + κ.word +
-      n * (κ.iter + κ.word + (κ.atom + κ.word) + (κ.let_ + (κ.let_ + κ.prim + κ.prim) + (κ.ctor + κ.word))) +
-      (κ.atom + κ.word) := by
+theorem sumTo_cost (costModel : CostModel) (n : Nat) :
+    (sumTo n).cost costModel .nil .copy = costModel.loop + costModel.word +
+      n * (costModel.iter + costModel.word + (costModel.atom + costModel.word) + (costModel.let_ + (costModel.let_ + costModel.prim + costModel.prim) + (costModel.ctor + costModel.word))) +
+      (costModel.atom + costModel.word) := by
   have h : (Ty.pair .u64 .unit).words = 1 := by decide
   simp [sumTo, Exp.cost, Prim.cost, h, Hb.atomW, Hb.mkW, Hb.of, Hb.up]
 
@@ -137,18 +137,18 @@ def sumWhile : Exp [] [] .u64 :=
   .loop0 100 (.lit 0) (bin .ult v1 (.lit 20))
     (.let_ (.prim .wordToU64 (.cons v0 .nil)) (bin .add v2 v0))
 
-example (ω : Oracle) : (sumWhile.denote ω .nil .nil World.init).1 = 21 := rfl
+example (oracle : Oracle) : (sumWhile.denote oracle .nil .nil World.init).1 = 21 := rfl
 
 /-- A cost model whose constants are all 1. Under it the instrumented run of `sumWhile` tests the
 condition 8 times and runs the body 7 times, far below the static bound of 100 iterations. -/
-def κ1 : CostModel := ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, .std⟩
+def costModel1 : CostModel := ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, .std⟩
 
 /-- An oracle that answers `0` to everything. -/
-def ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
 
-example : (sumWhile.exec ω0 .nil κ1 .nil .copy .nil World.init).steps = 2 + 8 * 3 + 7 * 6 + 2 := by
+example : (sumWhile.exec oracle0 .nil costModel1 .nil .copy .nil World.init).steps = 2 + 8 * 3 + 7 * 6 + 2 := by
   decide +kernel
-example : sumWhile.cost κ1 .nil .copy = 2 + 100 * 9 + 2 := by decide +kernel
+example : sumWhile.cost costModel1 .nil .copy = 2 + 100 * 9 + 2 := by decide +kernel
 
 /-! ## Machine-exact primitives -/
 
@@ -181,8 +181,8 @@ def useDiv : Exp [] [.u64, .u64] .u64 :=
   .let_ (checkedDiv.fn.call (.cons v0 (.cons v1 .nil)))
     (.match_ v0 (.atom v0) (bin .add v0 (.lit 1)))
 
-theorem useDiv_denote (ω : Oracle) (w : World) (x y : UInt64) :
-    useDiv.denote ω .nil (.cons y (.cons x .nil)) w = (if y = 0 then 0 else x / y + 1, w) := by
+theorem useDiv_denote (oracle : Oracle) (w : World) (x y : UInt64) :
+    useDiv.denote oracle .nil (.cons y (.cons x .nil)) w = (if y = 0 then 0 else x / y + 1, w) := by
   simp only [useDiv, checkedDiv.fn, Fn.call, Exp.denote, Prim.denote, Atom.denote, Args.denote,
     Env.get_here, Env.get_there]
   by_cases h : y = 0 <;> simp [h]
@@ -235,25 +235,25 @@ def hello : Program where
   step := .atom v0
 
 /-- The two events of `hello`; the result of `write` is whatever the oracle answered. -/
-def helloEvents (ω : Oracle) : List Event :=
-  [ ⟨"write", [1], [hiBytes], (ω.answer [] ⟨"write", [1], [hiBytes], []⟩).result, []⟩,
+def helloEvents (oracle : Oracle) : List Event :=
+  [ ⟨"write", [1], [hiBytes], (oracle.answer [] ⟨"write", [1], [hiBytes], []⟩).result, []⟩,
     ⟨"exit", [0], [], 0, []⟩ ]
 
-theorem hello_run0 (ω : Oracle) : (hello.run ω 0).2 = ⟨helloEvents ω, true⟩ := by
+theorem hello_run0 (oracle : Oracle) : (hello.run oracle 0).2 = ⟨helloEvents oracle, true⟩ := by
   simp [hello, Program.run, Exp.denote, World.call, World.init, ExtSig.call, ExtSig.write,
     ExtSig.exit, EArgs.words, EArgs.bytesIn, EArgs.outCaps, Atom.denote, Buf.denote, Call.event, fitOut,
     helloEvents]
 
 /-- For every oracle and every number of steps, the trace is exactly `write` then `exit`. -/
-theorem hello_events (ω : Oracle) (n : Nat) : hello.events ω n = helloEvents ω := by
-  have h0 : hello.halted ω 0 = true := by simp [Program.halted, hello_run0]
-  have := hello.events_halted ω 0 h0 n
+theorem hello_events (oracle : Oracle) (n : Nat) : hello.events oracle n = helloEvents oracle := by
+  have h0 : hello.halted oracle 0 = true := by simp [Program.halted, hello_run0]
+  have := hello.events_halted oracle 0 h0 n
   simp only [Nat.zero_add] at this
   simp [Program.events, this, hello_run0]
 
 example : hello.wf = true := by decide
-example (κ : CostModel) : hello.stepCost 0 ω0 κ =
-    κ.let_ + κ.ext + (κ.let_ + κ.ext + (κ.atom + 0 * κ.word)) := rfl
+example (costModel : CostModel) : hello.stepCost 0 oracle0 costModel =
+    costModel.let_ + costModel.ext + (costModel.let_ + costModel.ext + (costModel.atom + 0 * costModel.word)) := rfl
 
 /-! ## Structs, places and `&mut` -/
 
@@ -302,17 +302,17 @@ def useBump : Exp [] [PT] .u64 :=
         (bin .add v1 v0)))
 
 /-- The struct is updated through the reference: the caller sees the new `x`. -/
-theorem useBump_denote (ω : Oracle) (w : World) (p : Pt) :
-    useBump.denote ω .nil (.cons p .nil) w = (p.x + 1 + p.y, w) := rfl
+theorem useBump_denote (oracle : Oracle) (w : World) (p : Pt) :
+    useBump.denote oracle .nil (.cons p .nil) w = (p.x + 1 + p.y, w) := rfl
 
 example : bumpX.wf [.mut] [false] = true := by decide
 example : useBump.wf = true := by decide
 /-- `bumpX` has no partial operation, so it is safe under its trivial precondition. -/
-theorem bumpX_safe : bumpX.Safe (fun _ => .nil) := fun ω env w _ _ =>
-  Exp.safeWf_of_safe ω _ env w (Exp.safe_of_total ω _ (by decide) env w)
-example (ω : Oracle) (p : Pt) (w : World) : useBump.safeWf ω .nil (.cons p .nil) w :=
-  bumpX.safe_call bumpX_safe _ _ ω _ w ⟨trivial, trivial⟩ (fun _ => trivial)
-    (Exp.safeWf_of_safe ω _ _ _ (Exp.safe_of_total ω _ (by decide) _ _))
+theorem bumpX_safe : bumpX.Safe (fun _ => .nil) := fun oracle env w _ _ =>
+  Exp.safeWf_of_safe oracle _ env w (Exp.safe_of_total oracle _ (by decide) env w)
+example (oracle : Oracle) (p : Pt) (w : World) : useBump.safeWf oracle .nil (.cons p .nil) w :=
+  bumpX.safe_call bumpX_safe _ _ oracle _ w ⟨trivial, trivial⟩ (fun _ => trivial)
+    (Exp.safeWf_of_safe oracle _ _ _ (Exp.safe_of_total oracle _ (by decide) _ _))
 
 /-- A reactor whose root is a `Pt` in static storage, and each of whose steps calls
 `bumpX(&mut root)`. -/
@@ -322,13 +322,13 @@ def bumpProg : Program where
   step := bumpX.call (.mut (.var .here) .nil) (.atom v1)
 
 example : bumpProg.wf = true := by decide
-theorem bumpProg_run (ω : Oracle) : (bumpProg.run ω 3).1 = (⟨3, 10⟩ : Pt) := rfl
+theorem bumpProg_run (oracle : Oracle) : (bumpProg.run oracle 3).1 = (⟨3, 10⟩ : Pt) := rfl
 /-- The footprint is the 16-byte root, the 16-byte reference and the two locals `x` and `x'` of
 `bumpX`. -/
 example : bumpProg.footprint = 16 + 16 + 8 + 8 := by decide
 
 /-- Copying a `Pt` costs two words. -/
-example (κ : CostModel) : (Exp.read (Γ := [PT]) (.var .here)).cost κ .nil .copy = κ.mem + 2 * κ.word := by
+example (costModel : CostModel) : (Exp.read (varTypes := [PT]) (.var .here)).cost costModel .nil .copy = costModel.mem + 2 * costModel.word := by
   simp [Exp.cost, Place.depth]; rfl
 
 /-! ## Arrays: a sum loop with `a[i]` and its obligation -/
@@ -345,20 +345,20 @@ def sumArrCond (n : Nat) : Exp [] [.usize, .u64, .arr .u64 n] .bool := .atom (.l
 def sumArr (n : Nat) : Exp [] [.arr .u64 n] .u64 :=
   .loop0 n (.lit 0) (sumArrCond n) (sumArrBody n)
 
-example : ((sumArr 4).denote ω0 .nil (.cons #v[1, 2, 3, 4] .nil) World.init).1 = 10 := by
+example : ((sumArr 4).denote oracle0 .nil (.cons #v[1, 2, 3, 4] .nil) World.init).1 = 10 := by
   decide +kernel
 example : (sumArr 4).wf = true := by decide
 
 /-- The obligation of `a[i]` in the loop holds for every array and every length that a loop
 counter can index, because the counter stays below `n`. -/
-theorem sumArr_safe (n : Nat) (hn : n < 2 ^ 64) (ω : Oracle) (env : Env [.arr .u64 n])
-    (w : World) : (sumArr n).safe ω .nil env w := by
+theorem sumArr_safe (n : Nat) (hn : n < 2 ^ 64) (oracle : Oracle) (env : Env [.arr .u64 n])
+    (w : World) : (sumArr n).safe oracle .nil env w := by
   rw [sumArr, Exp.safe_loop0]
   have key : ∀ m i (acc : UInt64) (w : World), i + m = n →
-      loopSafe (fun i a w => (sumArrCond n).safe ω .nil (.cons i (.cons a env)) w)
-        (fun i a w => (sumArrBody n).safe ω .nil (.cons i (.cons a env)) w)
-        (fun i a w => (sumArrCond n).denote ω .nil (.cons i (.cons a env)) w)
-        (fun i a w => (sumArrBody n).denote ω .nil (.cons i (.cons a env)) w) m i acc w := by
+      loopSafe (fun i a w => (sumArrCond n).safe oracle .nil (.cons i (.cons a env)) w)
+        (fun i a w => (sumArrBody n).safe oracle .nil (.cons i (.cons a env)) w)
+        (fun i a w => (sumArrCond n).denote oracle .nil (.cons i (.cons a env)) w)
+        (fun i a w => (sumArrBody n).denote oracle .nil (.cons i (.cons a env)) w) m i acc w := by
     intro m
     induction m with
     | zero => intro _ _ _ _; trivial
@@ -370,18 +370,18 @@ theorem sumArr_safe (n : Nat) (hn : n < 2 ^ 64) (ω : Oracle) (env : Env [.arr .
   exact key n 0 0 w (by omega)
 
 /-- The checked form `a[i]?` is safe without any hypothesis, and is `err` out of range. -/
-example (ω : Oracle) (env : Env [.usize, .arr .u64 4]) (w : World) :
-    (Exp.readChk (Γ := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).safe ω .nil env w :=
+example (oracle : Oracle) (env : Env [.usize, .arr .u64 4]) (w : World) :
+    (Exp.readChk (varTypes := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).safe oracle .nil env w :=
   Exp.readChk_safe _ _ _ _ _
 example :
-    ((Exp.readChk (Γ := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).denote ω0 .nil
+    ((Exp.readChk (varTypes := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).denote oracle0 .nil
       (.cons 7 (.cons #v[1, 2, 3, 4] .nil)) World.init).1 = .error () := rfl
 example :
-    ((Exp.readChk (Γ := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).denote ω0 .nil
+    ((Exp.readChk (varTypes := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).denote oracle0 .nil
       (.cons 2 (.cons #v[1, 2, 3, 4] .nil)) World.init).1 = .ok 3 := rfl
 /-- The `!` read is not safe out of range. -/
-example (ω : Oracle) : ¬ (Exp.read (.index (.var (.there .here)) v0) : Exp [] [.usize, .arr .u64 4] _).safe
-    ω .nil (.cons 7 (.cons #v[1, 2, 3, 4] .nil)) World.init := by
+example (oracle : Oracle) : ¬ (Exp.read (.index (.var (.there .here)) v0) : Exp [] [.usize, .arr .u64 4] _).safe
+    oracle .nil (.cons 7 (.cons #v[1, 2, 3, 4] .nil)) World.init := by
   simp [Exp.safe, Place.ok, Atom.denote]
 
 /-! ## `Slots`: put and take -/
@@ -391,20 +391,20 @@ def slotsDemo : Exp [] [.slots .u64 2] .u64 :=
   .put (.var .here) (.lit 0) (.lit 7)
     (.take (.var .here) (.lit 0) (bin .add v0 (.lit 1)))
 
-example : (slotsDemo.denote ω0 .nil (.cons (Slots.empty 2) .nil) World.init).1 = 8 := by
+example : (slotsDemo.denote oracle0 .nil (.cons (Slots.empty 2) .nil) World.init).1 = 8 := by
   decide +kernel
 example : slotsDemo.wf = true := by decide
 
 /-- On empty slots the obligations (cell 0 vacant for `put`, then full for `take`) hold. -/
-theorem slotsDemo_safe (ω : Oracle) (w : World) :
-    slotsDemo.safe ω .nil (.cons (Slots.empty 2) .nil) w := by
+theorem slotsDemo_safe (oracle : Oracle) (w : World) :
+    slotsDemo.safe oracle .nil (.cons (Slots.empty 2) .nil) w := by
   simp only [slotsDemo, Exp.safe, Place.ok, Place.get, Place.set, Atom.denote, Env.get_here,
     Env.set_here]
   refine ⟨⟨trivial, by decide⟩, ⟨trivial, by decide⟩, trivial⟩
 
 /-- If cell 0 is already full, the obligation of `put` fails. -/
-theorem slotsDemo_unsafe (ω : Oracle) (w : World) :
-    ¬ slotsDemo.safe ω .nil (.cons ((Slots.empty 2).setCell 0 (some (1 : UInt64))) .nil) w := by
+theorem slotsDemo_unsafe (oracle : Oracle) (w : World) :
+    ¬ slotsDemo.safe oracle .nil (.cons ((Slots.empty 2).setCell 0 (some (1 : UInt64))) .nil) w := by
   simp only [slotsDemo, Exp.safe, Place.ok, Place.get, Atom.denote, Env.get_here]
   intro h
   exact absurd h.1.2 (by decide)
@@ -419,9 +419,9 @@ example : takeUse.wf = true := by decide
 
 /-- `Slots` have no checked forms. A guard needs a `checkable` place, and a `Slots` cell is not
 one, so no guard on a `Slots` cell can be built. -/
-example : (Place.slot (Γ := [.usize, .slots .u64 2]) (.var (.there .here)) v0).checkable = false :=
+example : (Place.slot (varTypes := [.usize, .slots .u64 2]) (.var (.there .here)) v0).checkable = false :=
   rfl
-example : (Place.index (Γ := [.usize, .arr .u64 2]) (.var (.there .here)) v0).checkable = true := rfl
+example : (Place.index (varTypes := [.usize, .arr .u64 2]) (.var (.there .here)) v0).checkable = true := rfl
 
 /-! ## Slice views -/
 
@@ -434,12 +434,12 @@ def sliceDemo : Exp [] [.arr .u64 4] (.arr .u64 4) :=
       (.mk (pairC .unit (.view .u64 4)) (.cons (.lit ()) (.cons v0 .nil))))
     (.atom v1)
 
-example : (sliceDemo.denote ω0 .nil (.cons #v[1, 2, 3, 4] .nil) World.init).1 = #v[1, 9, 3, 4] := by
+example : (sliceDemo.denote oracle0 .nil (.cons #v[1, 2, 3, 4] .nil) World.init).1 = #v[1, 9, 3, 4] := by
   decide +kernel
 example : sliceDemo.wf = true := by decide
 /-- Its obligations hold, since the range fits, `1 + 2 ≤ 4`, and the element is in the view,
 `0 < 2`. -/
-example (ω : Oracle) (a : Vector UInt64 4) (w : World) : sliceDemo.safe ω .nil (.cons a .nil) w := by
+example (oracle : Oracle) (a : Vector UInt64 4) (w : World) : sliceDemo.safe oracle .nil (.cons a .nil) w := by
   simp only [sliceDemo, Exp.safe, Place.ok, Place.get, Atom.denote, Env.get_here]
   exact ⟨⟨trivial, by decide⟩, ⟨⟨trivial, (vview_full_iff a _ _ _ (by decide)).mpr (by decide)⟩,
     trivial⟩, trivial⟩
@@ -455,7 +455,7 @@ def sliceOut : Exp [] [.arr .u64 4] (.arr .u64 4) :=
       (.mk (pairC .unit (.view .u64 4)) (.cons (.lit ()) (.cons v0 .nil))))
     (.atom v1)
 example : sliceOut.wf = true := by decide
-example (ω : Oracle) (w : World) : ¬ sliceOut.safe ω .nil (.cons #v[1, 2, 3, 4] .nil) w := by
+example (oracle : Oracle) (w : World) : ¬ sliceOut.safe oracle .nil (.cons #v[1, 2, 3, 4] .nil) w := by
   simp only [sliceOut, Exp.safe, Place.ok, Place.get, Atom.denote, Env.get_here]
   intro h
   exact absurd h.2.1.1.2 (by decide)
@@ -464,7 +464,7 @@ def sliceBad : Exp [] [.arr .u64 4] (.arr .u64 4) :=
   .borrowMut (.range (.var .here) (.lit 3) (.lit 2))
     (.mk (pairC .unit (.view .u64 4)) (.cons (.lit ()) (.cons v0 .nil)))
     (.atom v1)
-example (ω : Oracle) (w : World) : ¬ sliceBad.safe ω .nil (.cons #v[1, 2, 3, 4] .nil) w := by
+example (oracle : Oracle) (w : World) : ¬ sliceBad.safe oracle .nil (.cons #v[1, 2, 3, 4] .nil) w := by
   simp only [sliceBad, Exp.safe, Place.ok, Atom.denote]
   intro h
   exact absurd h.1.2 (by decide)
@@ -513,13 +513,13 @@ def fill0 : FnRef [] [.view .u64 4] [.view .u64 4] .unit where
 /-- `fill0(&mut a[1..3])`: the callee writes element `1` of the array through the view. -/
 def useFill0 : Exp [] [.arr .u64 4] (.arr .u64 4) :=
   fill0.call (.mut (.range (.var .here) (.lit 1) (.lit 2)) .nil) (.atom v1)
-example : (useFill0.denote ω0 .nil (.cons #v[1, 2, 3, 4] .nil) World.init).1 = #v[1, 0, 3, 4] := by
+example : (useFill0.denote oracle0 .nil (.cons #v[1, 2, 3, 4] .nil) World.init).1 = #v[1, 0, 3, 4] := by
   decide +kernel
 example : useFill0.wf = true := by decide
-/-- Passing a view costs a constant `κ.ref` for its address and length and one selector,
+/-- Passing a view costs a constant `costModel.ref` for its address and length and one selector,
 whatever the view's width, so nothing is charged per word of the 32-byte view. -/
-example (κ : CostModel) : useFill0.cost κ .nil .copy = κ.call + κ.place + κ.ref + fill0.body.cost κ .nil .split +
-    κ.atom + (Ty.arr .u64 4).words * κ.word := by
+example (costModel : CostModel) : useFill0.cost costModel .nil .copy = costModel.call + costModel.place + costModel.ref + fill0.body.cost costModel .nil .split +
+    costModel.atom + (Ty.arr .u64 4).words * costModel.word := by
   simp [useFill0, FnRef.call, Exp.cost, RArgs.cost, RArgs.depth, RArgs.refs, RArgs.ownWords,
     Place.depth, Hb.of, Hb.atomW]
   omega
@@ -581,11 +581,11 @@ def runCmd : Exp [] [CMD, .u64] .u64 :=
       (bin .mul (.var (.there (.there (.there .here)))) v0))
 
 example : runCmd.wf = true := by decide
-example : (runCmd.denote ω0 .nil (.cons .stop (.cons 5 .nil)) World.init).1 = 5 := by decide +kernel
-example : (runCmd.denote ω0 .nil (.cons (.add 3) (.cons 5 .nil)) World.init).1 = 8 := by decide +kernel
-example : (runCmd.denote ω0 .nil (.cons (.mul 3) (.cons 5 .nil)) World.init).1 = 15 := by
+example : (runCmd.denote oracle0 .nil (.cons .stop (.cons 5 .nil)) World.init).1 = 5 := by decide +kernel
+example : (runCmd.denote oracle0 .nil (.cons (.add 3) (.cons 5 .nil)) World.init).1 = 8 := by decide +kernel
+example : (runCmd.denote oracle0 .nil (.cons (.mul 3) (.cons 5 .nil)) World.init).1 = 15 := by
   decide +kernel
-example : ((Exp.mk Cmd.addC (.cons (.lit 4) .nil) : Exp [] [] CMD).denote ω0 .nil .nil World.init).1 =
+example : ((Exp.mk Cmd.addC (.cons (.lit 4) .nil) : Exp [] [] CMD).denote oracle0 .nil .nil World.init).1 =
     .add 4 := by decide +kernel
 
 /-! ## The borrow checker, rule by rule
@@ -614,7 +614,7 @@ example : addTo.wf [.mut, .shr] [false, false] = true := by decide
 def swapFields : Exp [] [PT] PT :=
   swap2.call (.mut (.field (.var .here) Pt.lx) (.mut (.field (.var .here) Pt.ly) .nil)) (.atom v1)
 example : swapFields.wf = true := by decide
-example : (swapFields.denote ω0 .nil (.cons ⟨1, 2⟩ .nil) World.init).1 = ⟨2, 1⟩ := by decide +kernel
+example : (swapFields.denote oracle0 .nil (.cons ⟨1, 2⟩ .nil) World.init).1 = ⟨2, 1⟩ := by decide +kernel
 /-- Two `&mut` borrows of the same field are rejected. -/
 def swapSame : Exp [] [PT] PT :=
   swap2.call (.mut (.field (.var .here) Pt.lx) (.mut (.field (.var .here) Pt.lx) .nil)) (.atom v1)
@@ -650,10 +650,10 @@ def swapPair2 : Exp [] [.usize, .usize, .arr .u64 4] (.arr .u64 4) :=
       (.mk (pairC .unit (.pair .u64 .u64)) (.cons (.lit ()) (.cons v1 .nil))))
     (.atom (.var (.there (.there (.there .here)))))
 example : swapPair2.wf = true := by decide
-example : (swapPair2.denote ω0 .nil (.cons 3 (.cons 0 (.cons #v[1, 2, 3, 4] .nil)))
+example : (swapPair2.denote oracle0 .nil (.cons 3 (.cons 0 (.cons #v[1, 2, 3, 4] .nil)))
     World.init).1 = #v[4, 2, 3, 1] := by decide +kernel
 /-- Its obligation, that `i ≠ j` and both are in range, is refuted for `i = j`. -/
-example (ω : Oracle) : ¬ swapPair2.safe ω .nil (.cons 2 (.cons 2 (.cons #v[1, 2, 3, 4] .nil)))
+example (oracle : Oracle) : ¬ swapPair2.safe oracle .nil (.cons 2 (.cons 2 (.cons #v[1, 2, 3, 4] .nil)))
     World.init := by
   simp [swapPair2, Exp.safe, Place.ok, Atom.denote]
 
@@ -700,7 +700,7 @@ example : assignInBlock.wf = false := by decide
 /-- … at statement level it is accepted, and visible to the rest of the block. -/
 def assignStmt : Exp [] [.u64] .u64 := .assign (.var .here) (.lit 5) (.atom v0)
 example : assignStmt.wf = true := by decide
-example (ω : Oracle) : (assignStmt.denote ω .nil (.cons 1 .nil) World.init).1 = 5 := rfl
+example (oracle : Oracle) : (assignStmt.denote oracle .nil (.cons 1 .nil) World.init).1 = 5 := rfl
 
 /-! ## What the checker guarantees
 
@@ -738,8 +738,8 @@ example (env : Env [PT]) (vs : (Ty.tup [.u64, .u64]).carrier) :
 example : (sumArr 4).footprint = 8 + 8 + 8 := by decide
 /-- The stack of `useBump` beyond its own frame is the frame of `bumpX`, which makes no further
 call, and that frame is charged at least the scratch slots. -/
-example (φ : FrameModel) :
-    useBump.stackBytes φ = φ.frame (frameWords (calleeWords bumpX.body)) := by
+example (frameModel : FrameModel) :
+    useBump.stackBytes frameModel = frameModel.frame (frameWords (calleeWords bumpX.body)) := by
   simp [useBump, bumpX, Exp.stackBytes]
 
 end Millipede.Tests.Core

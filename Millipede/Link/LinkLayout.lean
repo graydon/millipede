@@ -415,15 +415,15 @@ theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat �
     {t : Nat} {T : Part} {imps : List Export}
     (ht : ms[t]? = some (T, imps)) (M : ModRun (x64Tgt T.o) T.o T.s T.out T.ps)
     (htop : T.s.top.isSome = true) (hI : imps.length = T.base)
-    (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World)
-    (hC : CallsMeet Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) ω
+    (oracle : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World)
+    (hC : CallsMeet Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) oracle
       (linEntry (T.base + T.s.fns.length) f h w)) :
-    Follows Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q (π t) ω
+    Follows Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q (π t) oracle
         (linEntry (T.base + T.s.fns.length) f h w) ∧
-      ((Lin.sem Millipede.X64.κ D Q).NeverStuck ω (linEntry (π t (T.base + T.s.fns.length)) f h w) →
-        (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck ω
+      ((Lin.sem Millipede.X64.costModel D Q).NeverStuck oracle (linEntry (π t (T.base + T.s.fns.length)) f h w) →
+        (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck oracle
           (linEntry (T.base + T.s.fns.length) f h w)) ∧
-      ∀ n s, (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run ω
+      ∀ n s, (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run oracle
         (linEntry (T.base + T.s.fns.length) f h w) n = some s →
         ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[π t s.fn]? = some (fn.renN (π t) m) := by
   have G := L.glued ht hI

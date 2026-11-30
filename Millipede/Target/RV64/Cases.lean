@@ -59,7 +59,7 @@ theorem abiArgs_of_select {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.P
   · rename_i hn; simp only [ha, true_and] at hn; simpa using hn
 
 section Cases
-variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : String → Option UInt64}
+variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {symTab : String → Option UInt64}
   {lo N : Nat}
 
 /-- Every extern call the selector accepts has one of the five shapes. -/
@@ -79,8 +79,8 @@ theorem selInstr_ext {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool} {x : 
 
 /-- The cases of the RV64 selector at the convention `conv k c`. -/
 theorem cases (hk : k ≤ 12 ∧ c ≤ 10) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
-    (hB : P.stackBytes (conv k c mb).φ ≤ 8 * N) :
-    Sel.Cases (A := arch) linux (conv k c mb) P A σ lo N (Live.flex P)
+    (hB : P.stackBytes (conv k c mb).frameModel ≤ 8 * N) :
+    Sel.Cases (A := arch) linux (conv k c mb) P A symTab lo N (Live.flex P)
       ((counts k c mb (Live.of P) (farOf k c P mb)).ins P)
       (selector k c mb (Live.of P) (farOf k c P mb) P) where
   mov := ((Sel.Ops.sim_mov (selOps_laws (mb := mb) (lvo := Live.of P) hk) asm_laws laws

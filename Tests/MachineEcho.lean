@@ -77,15 +77,15 @@ def echoMachine : AbsMachine :=
 
 /-- One round of an echo server from the history `h` and the buffer `buf`: the history after it,
 whether it exited, and the buffer. On an error it exits with the status `err`. -/
-def round (err : UInt64) (ω : Oracle) (h : List Event) (buf : List UInt8) :
+def round (err : UInt64) (oracle : Oracle) (h : List Event) (buf : List UInt8) :
     List Event × Bool × List UInt8 :=
-  let r := ω.answer h readCall
+  let r := oracle.answer h readCall
   let h' := h ++ [readCall.event r]
   let b := fill buf ((fitOut [16] r.bytesOut).headD [])
   if r.result = 0 then (h' ++ [exitEvent 0], true, b)
   else if r.result ≤ 16 then
     (h' ++ [(writeCall (b.take r.result.toNat)).event
-      (ω.answer h' (writeCall (b.take r.result.toNat)))], false, b)
+      (oracle.answer h' (writeCall (b.take r.result.toNat)))], false, b)
   else (h' ++ [exitEvent err], true, b)
 
 /-- The first `n` cells of a buffer, in the form the automatic proof of `echoStep`'s contract
@@ -97,9 +97,9 @@ set_option maxRecDepth 8192 in
 /-- One step: read up to 16 bytes into the buffer, then write as many as the count says, or exit
 with 0 at the end of the input and with 1 on an error. -/
 mp def echoStep (r : &mut EBuf)
-    ensures history ++ events = (round 1 ω history r.bytes.toList).1 ∧
-      exited = (round 1 ω history r.bytes.toList).2.1 ∧
-      (exited = false → r'.bytes.toList = (round 1 ω history r.bytes.toList).2.2)
+    ensures history ++ events = (round 1 oracle history r.bytes.toList).1 ∧
+      exited = (round 1 oracle history r.bytes.toList).2.1 ∧
+      (exited = false → r'.bytes.toList = (round 1 oracle history r.bytes.toList).2.2)
     : Unit := do
   let n := sysReadInto 0 (&mut r.bytes[0...<16])
   if n == 0 then
@@ -118,9 +118,9 @@ mp program echo (root : EBuf) init echoInit step echoStep
 set_option maxRecDepth 8192 in
 /-- `echoStep` with the wrong status on an error: it exits with 0. -/
 mp def badStep (r : &mut EBuf)
-    ensures history ++ events = (round 0 ω history r.bytes.toList).1 ∧
-      exited = (round 0 ω history r.bytes.toList).2.1 ∧
-      (exited = false → r'.bytes.toList = (round 0 ω history r.bytes.toList).2.2)
+    ensures history ++ events = (round 0 oracle history r.bytes.toList).1 ∧
+      exited = (round 0 oracle history r.bytes.toList).2.1 ∧
+      (exited = false → r'.bytes.toList = (round 0 oracle history r.bytes.toList).2.2)
     : Unit := do
   let n := sysReadInto 0 (&mut r.bytes[0...<16])
   if n == 0 then
@@ -141,19 +141,19 @@ mp program badEcho (root : EBuf) init echoInit step badStep
 /-- A round, step by step on the machine: from the waiting state with the round's buffer the
 machine reads, then writes back to the waiting state or exits. The machine's status after an error
 is 1, so the round must have `err = 1`. -/
-theorem round_moves (err : UInt64) (herr : err = 1) (ω : Oracle) (h evs : List Event) (e : Bool)
-    (buf buf' : List UInt8) (he : h ++ evs = (round err ω h buf).1)
-    (hx : e = (round err ω h buf).2.1) (hb : e = false → buf' = (round err ω h buf).2.2) :
+theorem round_moves (err : UInt64) (herr : err = 1) (oracle : Oracle) (h evs : List Event) (e : Bool)
+    (buf buf' : List UInt8) (he : h ++ evs = (round err oracle h buf).1)
+    (hx : e = (round err oracle h buf).2.1) (hb : e = false → buf' = (round err oracle h buf).2.2) :
     0 < evs.length ∧ evs.length ≤ 2 ∧
-      echoMachine.Moves ω h (.ready buf) evs e (fun σ => σ = .ready buf') := by
+      echoMachine.Moves oracle h (.ready buf) evs e (fun symTab => symTab = .ready buf') := by
   simp only [round] at he hx hb
-  generalize ha : ω.answer h readCall = a at he hx hb
+  generalize ha : oracle.answer h readCall = a at he hx hb
   generalize hb' : fill buf ((fitOut [16] a.bytesOut).headD []) = b at he hx hb
   -- a read and then the exit with `code`, which the machine makes after the reply `a`
   have hstop : ∀ code, a.result = 0 ∧ code = 0 ∨ a.result ≠ 0 ∧ ¬ a.result ≤ 16 ∧ code = 1 →
       h ++ evs = h ++ [readCall.event a] ++ [exitEvent code] → e = true →
       0 < evs.length ∧ evs.length ≤ 2 ∧
-        echoMachine.Moves ω h (.ready buf) evs e (fun σ => σ = .ready buf') := by
+        echoMachine.Moves oracle h (.ready buf) evs e (fun symTab => symTab = .ready buf') := by
     intro code hcode he hx
     simp only [List.append_assoc, List.append_cancel_left_eq] at he
     subst he hx
@@ -170,7 +170,7 @@ theorem round_moves (err : UInt64) (herr : err = 1) (ω : Oracle) (h evs : List 
     have hc : echoMachine.call (.ready buf) readCall a (.owe b (b.take a.result.toNat)) :=
       ⟨rfl, by subst hb'; simp [echoAfter, h0, h16]⟩
     have hc' : echoMachine.call (.owe b (b.take a.result.toNat)) (writeCall (b.take a.result.toNat))
-        (ω.answer (h ++ [readCall.event a]) (writeCall (b.take a.result.toNat))) (.ready b) :=
+        (oracle.answer (h ++ [readCall.event a]) (writeCall (b.take a.result.toNat))) (.ready b) :=
       ⟨rfl, rfl⟩
     exact ⟨by simp, by simp, _, _, .cons hc (.cons hc' (.nil _)), ⟨ha.symm, rfl, trivial⟩,
       fun _ => ⟨rfl, by rw [hb rfl]⟩, fun h => (nomatch h)⟩
@@ -180,26 +180,26 @@ theorem round_moves (err : UInt64) (herr : err = 1) (ω : Oracle) (h evs : List 
 /-- The echo server simulates `echoMachine`: the root stands for the waiting state with the same
 buffer, and each step makes a read and then a write or the exit. -/
 def echoSim : echo.Simulation echoMachine echo.initRel echo.stepRel where
-  R r σ := σ = .ready (r : EBuf).bytes.toList
+  R r symTab := symTab = .ready (r : EBuf).bytes.toList
   pace0 := 0
   pace := 2
-  init ω r evs e hi := by
+  init oracle r evs e hi := by
     obtain ⟨rfl, rfl, rfl⟩ := hi
     exact ⟨Nat.le_refl _, [], _, .nil _, trivial, fun _ => ⟨rfl, rfl⟩, fun h => (nomatch h)⟩
-  step ω r σ h evs e r' hR hE := by
+  step oracle r symTab h evs e r' hR hE := by
     obtain ⟨he, hx, hb⟩ := hE
     subst hR
-    exact round_moves 1 rfl ω h evs e _ _ he hx hb
+    exact round_moves 1 rfl oracle h evs e _ _ he hx hb
 
 /-- The echo server refines `echoMachine`, by the theorem proved once. -/
 theorem echo_refines : echo.Refines echoMachine := echoSim.refines echo.reach
 
 /-- Under every oracle the trace of `echo` is a prefix of the machine's whole trace, whenever the
 machine has one, and has at most two events per step. -/
-theorem echo_prefix (ω : Oracle) (n : Nat) {T : List Event} (hT : echoMachine.Complete ω T) :
-    echo.events ω n <+: T ∧ (echo.events ω n).length ≤ 2 * n :=
-  ⟨(AbsMachine.ofFn_det _ _ _).prefix (echo_refines ω n).1 hT,
-    by simpa [echoSim] using echoSim.events_length_le echo.reach ω n⟩
+theorem echo_prefix (oracle : Oracle) (n : Nat) {T : List Event} (hT : echoMachine.Complete oracle T) :
+    echo.events oracle n <+: T ∧ (echo.events oracle n).length ≤ 2 * n :=
+  ⟨(AbsMachine.ofFn_det _ _ _).prefix (echo_refines oracle n).1 hT,
+    by simpa [echoSim] using echoSim.events_length_le echo.reach oracle n⟩
 
 /-- Whatever bytes a sound compiler produced for `echo`, they load, and for every oracle the
 machine never gets stuck, every trace it shows is a trace of `echoMachine`, and for every `n` it
@@ -207,9 +207,9 @@ shows `n` events or a whole trace of `echoMachine`. -/
 theorem echo_behaviour {cc : Program → Target → Except String ByteArray} {t : Target}
     (hcc : CompileSound.Statement cc t) {b : ByteArray} (hc : cc echo t = .ok b) :
     ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle, let m := Machine.run t s₀ ω
-        m.NeverStuck ∧ (∀ k, echoMachine.Accepts ω (m.trace k)) ∧
-        ∀ n, ∃ k, n ≤ (m.trace k).length ∨ echoMachine.Complete ω (m.trace k) :=
+      ∀ oracle : Oracle, let m := Machine.run t s₀ oracle
+        m.NeverStuck ∧ (∀ k, echoMachine.Accepts oracle (m.trace k)) ∧
+        ∀ n, ∃ k, n ≤ (m.trace k).length ∨ echoMachine.Complete oracle (m.trace k) :=
   echo_refines.behaviour hcc echo.safe hc
 
 /-! ## A program that does not refine the machine
@@ -224,16 +224,16 @@ is false
 -/
 #guard_msgs in
 example : badEcho.Simulation echoMachine badEcho.initRel badEcho.stepRel where
-  R r σ := σ = .ready (r : EBuf).bytes.toList
+  R r symTab := symTab = .ready (r : EBuf).bytes.toList
   pace0 := 0
   pace := 2
-  init ω r evs e hi := by
+  init oracle r evs e hi := by
     obtain ⟨rfl, rfl, rfl⟩ := hi
     exact ⟨Nat.le_refl _, [], _, .nil _, trivial, fun _ => ⟨rfl, rfl⟩, fun h => (nomatch h)⟩
-  step ω r σ h evs e r' hR hE := by
+  step oracle r symTab h evs e r' hR hE := by
     obtain ⟨he, hx, hb⟩ := hE
     subst hR
-    exact round_moves 0 (by decide) ω h evs e _ _ he hx hb
+    exact round_moves 0 (by decide) oracle h evs e _ _ he hx hb
 
 /-- The oracle that answers every call with the count 17 and no bytes, an error for a read of at
 most 16 bytes. -/

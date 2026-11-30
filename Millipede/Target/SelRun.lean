@@ -41,37 +41,37 @@ theorem ilen_of {i : A.isa.Instr} {e : List UInt8} (h : A.isa.encode i = some e)
 variable (abi : Abi A.isa)
 
 /-- One machine step executes the instruction encoded at `pc`. -/
-theorem step_exec (hl : A.isa.Laws) {ω : Oracle} {s s' : MState A.isa.Regs} {i : A.isa.Instr}
+theorem step_exec (hl : A.isa.Laws) {oracle : Oracle} {s s' : MState A.isa.Regs} {i : A.isa.Instr}
     {e : List UInt8} {c : Nat} (hh : s.world.halted = false) (he : A.isa.encode i = some e)
     (hc : s.mem.CodeAt (A.isa.pc s.regs) e)
-    (hx : A.isa.exec (abi.trap ω) i e.length s = some s') :
-    (M abi).step ω (s, c) = some (s', c + 1) := by
+    (hx : A.isa.exec (abi.trap oracle) i e.length s = some s') :
+    (M abi).step oracle (s, c) = some (s', c + 1) := by
   have hd : A.isa.fetchDecode s = some (i, e.length) := Isa.fetchDecode_codeAt hl he hc
   simp only [M, Asm.msem, hh, Bool.false_eq_true, ite_false, Isa.step, hd, hx, Option.map_some]
 
-theorem M_step_halted {ω : Oracle} {t : (M abi).State} (h : t.1.world.halted = true) :
-    (M abi).step ω t = some t := by
+theorem M_step_halted {oracle : Oracle} {t : (M abi).State} (h : t.1.world.halted = true) :
+    (M abi).step oracle t = some t := by
   simp [M, Asm.msem, h]
 
-theorem M_run_halted {ω : Oracle} {t : (M abi).State} (h : t.1.world.halted = true) :
-    ∀ k, (M abi).run ω t k = some t
+theorem M_run_halted {oracle : Oracle} {t : (M abi).State} (h : t.1.world.halted = true) :
+    ∀ k, (M abi).run oracle t k = some t
   | 0 => rfl
   | k + 1 => by rw [Sem.run_succ, M_step_halted abi h, Option.bind_some]; exact M_run_halted h k
 
 /-- The machine only extends the trace, and its instruction counter only counts up. -/
 theorem M_mono (hl : A.isa.Laws) : (M abi).Mono where
-  events ω s s' h := by
+  events oracle s s' h := by
     simp only [M, Asm.msem] at h ⊢
     split at h
     · cases h; exact List.prefix_refl _
-    · cases hs : A.isa.step (abi.trap ω) s.1 with
+    · cases hs : A.isa.step (abi.trap oracle) s.1 with
       | none => rw [hs] at h; cases h
-      | some s₁ => rw [hs] at h; cases h; exact (abi.step_respects hl ω hs).2
-  clock ω s s' h := by
+      | some s₁ => rw [hs] at h; cases h; exact (abi.step_respects hl oracle hs).2
+  clock oracle s s' h := by
     simp only [M, Asm.msem] at h ⊢
     split at h
     · cases h; exact Nat.le_refl _
-    · cases hs : A.isa.step (abi.trap ω) s.1 with
+    · cases hs : A.isa.step (abi.trap oracle) s.1 with
       | none => rw [hs] at h; cases h
       | some s₁ => rw [hs] at h; cases h; exact Nat.le_succ _
 
@@ -79,45 +79,45 @@ theorem M_mono (hl : A.isa.Laws) : (M abi).Mono where
 
 /-- Executes instructions one after the other, each with its encoded length, and fails on a
 fault or once the world has halted. -/
-def runIs (ω : Oracle) : List A.isa.Instr → MState A.isa.Regs → Option (MState A.isa.Regs)
+def runIs (oracle : Oracle) : List A.isa.Instr → MState A.isa.Regs → Option (MState A.isa.Regs)
   | [], s => some s
   | i :: is, s =>
-    if s.world.halted then none else (A.isa.exec (abi.trap ω) i (ilen i) s).bind (runIs ω is)
+    if s.world.halted then none else (A.isa.exec (abi.trap oracle) i (ilen i) s).bind (runIs oracle is)
 
-@[simp] theorem runIs_nil (ω : Oracle) (s : MState A.isa.Regs) : runIs abi ω [] s = some s := rfl
+@[simp] theorem runIs_nil (oracle : Oracle) (s : MState A.isa.Regs) : runIs abi oracle [] s = some s := rfl
 
-theorem runIs_cons {ω : Oracle} {i : A.isa.Instr} {is : List A.isa.Instr}
+theorem runIs_cons {oracle : Oracle} {i : A.isa.Instr} {is : List A.isa.Instr}
     {s s₁ : MState A.isa.Regs} (hh : s.world.halted = false)
-    (he : A.isa.exec (abi.trap ω) i (ilen i) s = some s₁) :
-    runIs abi ω (i :: is) s = runIs abi ω is s₁ := by
+    (he : A.isa.exec (abi.trap oracle) i (ilen i) s = some s₁) :
+    runIs abi oracle (i :: is) s = runIs abi oracle is s₁ := by
   simp [runIs, hh, he]
 
-theorem runIs_append (ω : Oracle) : ∀ (xs ys : List A.isa.Instr) (s : MState A.isa.Regs),
-    runIs abi ω (xs ++ ys) s = (runIs abi ω xs s).bind (runIs abi ω ys)
+theorem runIs_append (oracle : Oracle) : ∀ (xs ys : List A.isa.Instr) (s : MState A.isa.Regs),
+    runIs abi oracle (xs ++ ys) s = (runIs abi oracle xs s).bind (runIs abi oracle ys)
   | [], _, _ => rfl
   | x :: xs, ys, s => by
     simp only [List.cons_append, runIs]
     split
     · rfl
-    · cases A.isa.exec (abi.trap ω) x (ilen x) s with
+    · cases A.isa.exec (abi.trap oracle) x (ilen x) s with
       | none => rfl
-      | some s₁ => simp only [Option.bind_some]; exact runIs_append ω xs ys s₁
+      | some s₁ => simp only [Option.bind_some]; exact runIs_append oracle xs ys s₁
 
 /-- Every state of the run `t, run t 1, …, run t n` satisfies `Q`. -/
-def RunAll (ω : Oracle) (Q : MState A.isa.Regs → Prop) (t : (M abi).State) (n : Nat) : Prop :=
-  ∀ k, k ≤ n → ∀ t', (M abi).run ω t k = some t' → Q t'.1
+def RunAll (oracle : Oracle) (Q : MState A.isa.Regs → Prop) (t : (M abi).State) (n : Nat) : Prop :=
+  ∀ k, k ≤ n → ∀ t', (M abi).run oracle t k = some t' → Q t'.1
 
 variable {abi}
 
-theorem RunAll.zero {ω : Oracle} {Q : MState A.isa.Regs → Prop} {t : (M abi).State}
-    (h : Q t.1) : RunAll abi ω Q t 0 := by
+theorem RunAll.zero {oracle : Oracle} {Q : MState A.isa.Regs → Prop} {t : (M abi).State}
+    (h : Q t.1) : RunAll abi oracle Q t 0 := by
   intro k hk t' ht
   obtain rfl : k = 0 := by omega
   cases ht; exact h
 
-theorem RunAll.add {ω : Oracle} {Q : MState A.isa.Regs → Prop} {t t₁ : (M abi).State}
-    {n₁ n₂ : Nat} (h₁ : RunAll abi ω Q t n₁) (hr : (M abi).run ω t n₁ = some t₁)
-    (h₂ : RunAll abi ω Q t₁ n₂) : RunAll abi ω Q t (n₁ + n₂) := by
+theorem RunAll.add {oracle : Oracle} {Q : MState A.isa.Regs → Prop} {t t₁ : (M abi).State}
+    {n₁ n₂ : Nat} (h₁ : RunAll abi oracle Q t n₁) (hr : (M abi).run oracle t n₁ = some t₁)
+    (h₂ : RunAll abi oracle Q t₁ n₂) : RunAll abi oracle Q t (n₁ + n₂) := by
   intro k hk t' ht
   by_cases hk1 : k ≤ n₁
   · exact h₁ k hk1 t' ht
@@ -125,35 +125,35 @@ theorem RunAll.add {ω : Oracle} {Q : MState A.isa.Regs → Prop} {t t₁ : (M a
     rw [Sem.run_add_of hr] at ht
     exact h₂ d (by omega) t' ht
 
-theorem RunAll.one {ω : Oracle} {Q : MState A.isa.Regs → Prop} {t t₁ : (M abi).State}
-    (h : Q t.1) (hs : (M abi).step ω t = some t₁) (h₁ : Q t₁.1) : RunAll abi ω Q t 1 := by
+theorem RunAll.one {oracle : Oracle} {Q : MState A.isa.Regs → Prop} {t t₁ : (M abi).State}
+    (h : Q t.1) (hs : (M abi).step oracle t = some t₁) (h₁ : Q t₁.1) : RunAll abi oracle Q t 1 := by
   intro k hk t' ht
   rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hk with rfl | rfl
   · cases ht; exact h
   · rw [Sem.run_one hs] at ht; cases ht; exact h₁
 
-theorem RunAll.mono {ω : Oracle} {Q Q' : MState A.isa.Regs → Prop} {t : (M abi).State} {n : Nat}
-    (hQ : ∀ x, Q x → Q' x) (h : RunAll abi ω Q t n) : RunAll abi ω Q' t n :=
+theorem RunAll.mono {oracle : Oracle} {Q Q' : MState A.isa.Regs → Prop} {t : (M abi).State} {n : Nat}
+    (hQ : ∀ x, Q x → Q' x) (h : RunAll abi oracle Q t n) : RunAll abi oracle Q' t n :=
   fun k hk t' ht => hQ _ (h k hk t' ht)
 
 /-- A leg of a run is `n` machine steps from `s` at clock `c` to `t`, with every state in `Q`.
 The runs of a case are composed from legs with `Leg.trans`. -/
-structure Leg (abi : Abi A.isa) (ω : Oracle) (Q : MState A.isa.Regs → Prop) (s : MState A.isa.Regs) (c n : Nat)
+structure Leg (abi : Abi A.isa) (oracle : Oracle) (Q : MState A.isa.Regs → Prop) (s : MState A.isa.Regs) (c n : Nat)
     (t : MState A.isa.Regs) : Prop where
-  run : (M abi).run ω (s, c) n = some (t, c + n)
-  all : RunAll abi ω Q (s, c) n
+  run : (M abi).run oracle (s, c) n = some (t, c + n)
+  all : RunAll abi oracle Q (s, c) n
 
-theorem Leg.trans {ω : Oracle} {Q : MState A.isa.Regs → Prop} {s t u : MState A.isa.Regs}
-    {c n₁ n₂ : Nat} (h₁ : Leg abi ω Q s c n₁ t) (h₂ : Leg abi ω Q t (c + n₁) n₂ u) :
-    Leg abi ω Q s c (n₁ + n₂) u :=
+theorem Leg.trans {oracle : Oracle} {Q : MState A.isa.Regs → Prop} {s t u : MState A.isa.Regs}
+    {c n₁ n₂ : Nat} (h₁ : Leg abi oracle Q s c n₁ t) (h₂ : Leg abi oracle Q t (c + n₁) n₂ u) :
+    Leg abi oracle Q s c (n₁ + n₂) u :=
   ⟨(Sem.run_add_of h₁.run _).trans (by rw [h₂.run, Nat.add_assoc]), h₁.all.add h₁.run h₂.all⟩
 
-theorem Leg.one {ω : Oracle} {Q : MState A.isa.Regs → Prop} {s t : MState A.isa.Regs} {c : Nat}
-    (hs : (M abi).step ω (s, c) = some (t, c + 1)) (hQ : Q s) (hQ' : Q t) : Leg abi ω Q s c 1 t :=
+theorem Leg.one {oracle : Oracle} {Q : MState A.isa.Regs → Prop} {s t : MState A.isa.Regs} {c : Nat}
+    (hs : (M abi).step oracle (s, c) = some (t, c + 1)) (hQ : Q s) (hQ' : Q t) : Leg abi oracle Q s c 1 t :=
   ⟨Sem.run_one hs, RunAll.one hQ hs hQ'⟩
 
-theorem Leg.mono {ω : Oracle} {Q Q' : MState A.isa.Regs → Prop} {s t : MState A.isa.Regs}
-    {c n : Nat} (hQ : ∀ x, Q x → Q' x) (h : Leg abi ω Q s c n t) : Leg abi ω Q' s c n t :=
+theorem Leg.mono {oracle : Oracle} {Q Q' : MState A.isa.Regs → Prop} {s t : MState A.isa.Regs}
+    {c n : Nat} (hQ : ∀ x, Q x → Q' x) (h : Leg abi oracle Q s c n t) : Leg abi oracle Q' s c n t :=
   ⟨h.run, h.all.mono hQ⟩
 
 /-- Under W^X, executable bytes are not writable, so code stays in place under stores. -/
@@ -200,20 +200,20 @@ theorem codeAt_chunks {m : Memory} : ∀ (L : List (List UInt8)) (a : UInt64),
       rwa [UInt64.add_assoc, ← UInt64.ofNat_add, show 512 + 512 * n = 512 * (n + 1) by omega] at this
 
 /-- An instruction that, as executed, falls through and keeps the stack pointer. -/
-def Straight (abi : Abi A.isa) (ω : Oracle) (i : A.isa.Instr) : Prop :=
-  ∀ s s', A.isa.exec (abi.trap ω) i (ilen i) s = some s' →
+def Straight (abi : Abi A.isa) (oracle : Oracle) (i : A.isa.Instr) : Prop :=
+  ∀ s s', A.isa.exec (abi.trap oracle) i (ilen i) s = some s' →
     A.isa.pc s'.regs = A.isa.pc s.regs + UInt64.ofNat (ilen i) ∧ A.isa.sp s'.regs = A.isa.sp s.regs
 
 /-- Instructions at `pc` in W^X memory that fall through and keep `sp` run one per machine step.
 Memory changes only by stores and stays W^X, and `sp` keeps its value in every intermediate
 state. -/
-theorem run_straight (hl : A.isa.Laws) {ω : Oracle} {is : List A.isa.Instr} {code : List UInt8}
+theorem run_straight (hl : A.isa.Laws) {oracle : Oracle} {is : List A.isa.Instr} {code : List UInt8}
     {s s' : MState A.isa.Regs} (c : Nat) (hwx : s.mem.WxorX) (he : Asm.encodeAll A.isa is = some code)
-    (hc : s.mem.CodeAt (A.isa.pc s.regs) code) (hs : ∀ i ∈ is, Straight abi ω i)
-    (h : runIs abi ω is s = some s') :
-    (M abi).run ω (s, c) is.length = some (s', c + is.length) ∧ Memory.Frame s.mem s'.mem ∧
+    (hc : s.mem.CodeAt (A.isa.pc s.regs) code) (hs : ∀ i ∈ is, Straight abi oracle i)
+    (h : runIs abi oracle is s = some s') :
+    (M abi).run oracle (s, c) is.length = some (s', c + is.length) ∧ Memory.Frame s.mem s'.mem ∧
       s'.mem.WxorX ∧ A.isa.pc s'.regs = A.isa.pc s.regs + UInt64.ofNat code.length ∧
-      RunAll abi ω (fun x => A.isa.sp x.regs = A.isa.sp s.regs) (s, c) is.length := by
+      RunAll abi oracle (fun x => A.isa.sp x.regs = A.isa.sp s.regs) (s, c) is.length := by
   induction is generalizing s c code with
   | nil =>
     cases h; cases he
@@ -224,7 +224,7 @@ theorem run_straight (hl : A.isa.Laws) {ω : Oracle} {is : List A.isa.Instr} {co
     split at h
     · cases h
     · rename_i hh
-      cases hx : A.isa.exec (abi.trap ω) i (ilen i) s with
+      cases hx : A.isa.exec (abi.trap oracle) i (ilen i) s with
       | none => rw [hx] at h; cases h
       | some s₁ =>
         rw [hx, Option.bind_some] at h
@@ -232,7 +232,7 @@ theorem run_straight (hl : A.isa.Laws) {ω : Oracle} {is : List A.isa.Instr} {co
         have hlen := ilen_of (A := A) hei
         rw [hlen] at hx
         have hst := step_exec abi hl (c := c) (Bool.not_eq_true _ ▸ hh) hei hc₁ hx
-        have hresp := hl.exec_respects (abi.trap ω) i _ s s₁ (abi.trap_respects ω) hx
+        have hresp := hl.exec_respects (abi.trap oracle) i _ s s₁ (abi.trap_respects oracle) hx
         rw [← hlen] at hx
         obtain ⟨hpc, hsp₁⟩ := hs i List.mem_cons_self s s₁ hx
         rw [hlen] at hpc
@@ -320,18 +320,18 @@ theorem labelOff_succ (f : Asm.Fn A) {l : Nat} {b : List A.SInstr} (h : f.blocks
   simp only [Asm.Fn.labelOff, blocksOff_succ _ _ _ h]; omega
 
 /-- A loaded function has its entry sequence at its symbol and every block at its label. -/
-theorem fn_code (hl : asm.Laws) {P : Asm.Prog A} {σ : String → Option UInt64} {m : Memory}
-    (hL : P.Loaded σ m) {f : Asm.Fn A} (hf : f ∈ P.funs) :
-    ∃ a, σ f.name = some a ∧ SeqAt m (f.refAddr σ a) a f.entry ∧
+theorem fn_code (hl : asm.Laws) {P : Asm.Prog A} {symTab : String → Option UInt64} {m : Memory}
+    (hL : P.Loaded symTab m) {f : Asm.Fn A} (hf : f ∈ P.funs) :
+    ∃ a, symTab f.name = some a ∧ SeqAt m (f.refAddr symTab a) a f.entry ∧
       ∀ l b, f.blocks[l]? = some b →
-        SeqAt m (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff l)) b := by
+        SeqAt m (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff l)) b := by
   obtain ⟨a, bs, ha, hb, hc⟩ := hL.1 f hf
   simp only [Asm.Fn.bytes, Asm.Fn.resolve] at hb
-  cases hr : Asm.resolveAt A (f.refAddr σ a) a f.code with
+  cases hr : Asm.resolveAt A (f.refAddr symTab a) a f.code with
   | none => rw [hr] at hb; cases hb
   | some ins =>
     rw [hr, Option.bind_some] at hb
-    have hall : SeqAt m (f.refAddr σ a) a f.code := ⟨ins, bs, hr, hb, hc⟩
+    have hall : SeqAt m (f.refAddr symTab a) a f.code := ⟨ins, bs, hr, hb, hc⟩
     simp only [Asm.Fn.code] at hall
     obtain ⟨he, hbl⟩ := seqAt_append hl hall
     refine ⟨a, ha, he, fun l b hl' => ?_⟩
@@ -377,8 +377,8 @@ theorem read_frame {m m' : Memory} (hF : Memory.Frame m m') : ∀ (n : Nat) (a :
 
 /-- Stores keep a program loaded, because under W^X code is not writable and data items are
 read-only. -/
-theorem loaded_frame {P : Asm.Prog A} {σ : String → Option UInt64} {m m' : Memory}
-    (hL : P.Loaded σ m) (hwx : m.WxorX) (hF : Memory.Frame m m') : P.Loaded σ m' := by
+theorem loaded_frame {P : Asm.Prog A} {symTab : String → Option UInt64} {m m' : Memory}
+    (hL : P.Loaded symTab m) (hwx : m.WxorX) (hF : Memory.Frame m m') : P.Loaded symTab m' := by
   refine ⟨fun f hf => ?_, fun d hd => ?_⟩
   · obtain ⟨a, bs, h1, h2, h3⟩ := hL.1 f hf
     exact ⟨a, bs, h1, h2, codeAt_frame hwx hF _ _ h3⟩
@@ -388,19 +388,19 @@ theorem loaded_frame {P : Asm.Prog A} {σ : String → Option UInt64} {m m' : Me
     simpa [Memory.writable, Memory.permAt, Memory.page, hF.1, hF.2.1] using this
 
 /-- The target of a local label. -/
-theorem label_addr {f : Asm.Fn A} {σ : String → Option UInt64} {a : UInt64} {l : Nat}
+theorem label_addr {f : Asm.Fn A} {symTab : String → Option UInt64} {a : UInt64} {l : Nat}
     (hl : l ≤ f.blocks.length) :
-    f.refAddr σ a (.label l) = some (a + UInt64.ofNat (f.labelOff l)) := by
+    f.refAddr symTab a (.label l) = some (a + UInt64.ofNat (f.labelOff l)) := by
   simp [Asm.Fn.refAddr, hl]
 
 /-- A system call made from `u`, which asks for the same call with the same output buffers from the
 same world as `t` and whose memory agrees with that of `t` outside `S`, has the result word and
 the world of the call made from `t`, and its memory agrees with that call's outside `S`. -/
-theorem trap_agree {isa : Isa} (abi : Abi isa) {ω : Oracle} {S : UInt64 → Prop}
+theorem trap_agree {isa : Isa} (abi : Abi isa) {oracle : Oracle} {S : UInt64 → Prop}
     {t u : MState isa.Regs} {r : isa.Regs} {mem' : Memory} {w' : World}
-    (h : abi.trap ω t = some ⟨r, mem', w'⟩) (hc : abi.sysCall u = abi.sysCall t)
+    (h : abi.trap oracle t = some ⟨r, mem', w'⟩) (hc : abi.sysCall u = abi.sysCall t)
     (ho : abi.sysOut u = abi.sysOut t) (hw : u.world = t.world) (hm : Agree S t.mem u.mem) :
-    ∃ v mem'', r = abi.sysRet v t.regs ∧ abi.trap ω u = some ⟨abi.sysRet v u.regs, mem'', w'⟩ ∧
+    ∃ v mem'', r = abi.sysRet v t.regs ∧ abi.trap oracle u = some ⟨abi.sysRet v u.regs, mem'', w'⟩ ∧
       Agree S mem' mem'' := by
   unfold Abi.trap at h ⊢
   rw [hc, ho, hw]

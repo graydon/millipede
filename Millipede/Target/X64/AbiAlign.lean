@@ -20,7 +20,7 @@ namespace Millipede.X64
 open Sel
 
 variable {k c : Nat} {mb : Sel.Flags} {pl : Plat} {P : Lin.Prog} {A : Asm.Prog arch}
-  {σ : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn}
+  {symTab : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn}
 
 /-- A function that holds a `call` instruction. -/
 def Calls (fn : Lin.Fn) : Prop :=
@@ -51,8 +51,8 @@ number of stack words below the top `N`. -/
 theorem frames_even {bt : Sel.Bottom} (ha : mb.abi = true) (hcr : CalleesReturn P)
     (hbot : BotParity P bt) {mem : Memory} :
     ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (j : Nat) (rv : RegView) (r : UInt64),
-      Frames (conv k c mb pl bt lf) P A σ lo N mem g fr st j rv r →
-      BChain (φ.words k c) P ((conv k c mb pl bt lf).root P) g st →
+      Frames (conv k c mb pl bt lf) P A symTab lo N mem g fr st j rv r →
+      BChain (frameModel.words k c) P ((conv k c mb pl bt lf).root P) g st →
       Calls (calleeFn P g) → j ≤ N ∧ (N - j) % 2 = 0
   | [], g, fr, j, rv, r, hF, hC, hcall => by
     simp only [BChain] at hC; subst hC
@@ -85,7 +85,7 @@ bottom activation of the parity `BotParity` gives and a stack region whose top i
 is 8 above the return address, which System V puts at 8 more than a multiple of 16. -/
 theorem abi_align {bt : Sel.Bottom} (ha : mb.abi = true) (htop : (lo + 8 * N) % 16 = 0)
     (hcr : CalleesReturn P) (hbot : BotParity P bt) {s : Lin.State} {m : State} {fn : Lin.Fn}
-    {f : Asm.Fn arch} {a : UInt64} {j : Nat} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P A σ lo N s m fn f a j)
+    {f : Asm.Fn arch} {a : UInt64} {j : Nat} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P A symTab lo N s m fn f a j)
     (hcall : ∃ g args d, fn.code[s.pc]? = some (.call g args d)) :
     (m.regs.gpr .rsp).toNat % 16 = 0 := by
   obtain ⟨g, args, d, hc⟩ := hcall

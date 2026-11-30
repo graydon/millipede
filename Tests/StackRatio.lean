@@ -9,7 +9,7 @@ meta import Tests.Top
 # The stack bounds against the stack a run uses
 
 Two theorems bound the machine's stack. `compile_sound` bounds it by the source bound
-`p.stackBytes t.φ`, and `compile_stack_tight` by the stack size that the image asks for. This
+`p.stackBytes t.frameModel`, and `compile_stack_tight` by the stack size that the image asks for. This
 suite holds the second close to the stack that a run of the image that `compile` writes uses, on
 the target's machine model, for x64 and arm64 Linux. Tests/Top.lean checks that runs stay within
 the bounds, so together the suites pin the image's stack size between the stack used and
@@ -31,10 +31,10 @@ address when the array is passed by reference. -/
 abbrev Buf : Ty := .arr ⟨UInt8⟩ 1024
 
 /-- The word 7. -/
-def w7 {Γ : List Ty} : Exp [] Γ .u64 := .atom (.lit (7 : UInt64))
+def w7 {varTypes : List Ty} : Exp [] varTypes .u64 := .atom (.lit (7 : UInt64))
 
 /-- `let x := 7; x`. -/
-def oneWord {Γ : List Ty} : Exp [] Γ .u64 := .let_ w7 (.atom (.var .here))
+def oneWord {varTypes : List Ty} : Exp [] varTypes .u64 := .let_ w7 (.atom (.var .here))
 
 #guard (Exp.let_ (.atom (.lit (Vector.replicate 1024 (0 : UInt8)) : Atom [] Buf)) w7).slotWords == 0
 #guard (oneWord : Exp [] [] .u64).slotWords == 1
@@ -45,29 +45,29 @@ def oneWord {Γ : List Ty} : Exp [] Γ .u64 := .let_ w7 (.atom (.var .here))
 /-- The most that a stack bound may exceed the deepest stack of a run, as a factor. -/
 def stackFactor : Nat := 3
 
-/-- The deepest stack of a run of `p` compiled for `t` with options `o`, under the oracle `ω`. -/
-def depthWith (o : Compile.Options) (t : Target) (p : Program) (ω : Oracle := ω0) : Option Nat := do
+/-- The deepest stack of a run of `p` compiled for `t` with options `o`, under the oracle `oracle`. -/
+def depthWith (o : Compile.Options) (t : Target) (p : Program) (oracle : Oracle := oracle0) : Option Nat := do
   let b ← (compileWith o p t).toOption
   let s₀ ← t.fmt.load b.data.toList
-  let (_, d, _) ← runTrack t ω (t.isa.sp s₀.regs) 20000 (s₀, 0) 0 []
+  let (_, d, _) ← runTrack t oracle (t.isa.sp s₀.regs) 20000 (s₀, 0) 0 []
   pure d
 
 /-- Whether the stack size of the image that `compile` writes for `p` on `t` is within
 `stackFactor` times the deepest stack of its run. -/
-def imageOk (t : Target) (p : Program) (ω : Oracle := ω0) : Bool :=
-  match (compile p t).toOption.bind (imageStack t), depthWith {} t p ω with
+def imageOk (t : Target) (p : Program) (oracle : Oracle := oracle0) : Bool :=
+  match (compile p t).toOption.bind (imageStack t), depthWith {} t p oracle with
   | some n, some d => 0 < d && n ≤ stackFactor * d
   | _, _ => false
 
 /-- The programs checked, each with an oracle under which its run reaches its deepest call: those
-of Tests/Top.lean and `pooltally`, which calls the pool's functions, under `ω0`, and `revchunks`,
+of Tests/Top.lean and `pooltally`, which calls the pool's functions, under `oracle0`, and `revchunks`,
 which calls a helper loop through a slice of a buffer in its root only after a read delivers
 bytes, under `Tests.Top.ωabc`. -/
 def programs : List (Program × Oracle) :=
-  (Tests.Top.programs.map (·.2) ++ [Examples.PoolTally.prog]).map (·, ω0) ++
+  (Tests.Top.programs.map (·.2) ++ [Examples.PoolTally.prog]).map (·, oracle0) ++
     [(Examples.revProg, Tests.Top.ωabc)]
 
-#guard programs.all fun (p, ω) => imageOk x64Linux p ω
-#guard programs.all fun (p, ω) => imageOk arm64Linux p ω
+#guard programs.all fun (p, oracle) => imageOk x64Linux p oracle
+#guard programs.all fun (p, oracle) => imageOk arm64Linux p oracle
 
 end Millipede.Tests.StackRatio

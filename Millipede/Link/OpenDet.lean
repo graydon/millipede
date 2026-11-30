@@ -32,28 +32,28 @@ def OFinal (P : Lin.Prog) (s : State) : Prop :=
   s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret
 
 /-- A running state at `ret` with nothing suspended takes no step of the open semantics. -/
-theorem ostep_ret {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+theorem ostep_ret {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
     {s : State} {fn : Lin.Fn} (hw : s.world.halted = false) (hst : s.stack = [])
     (hf : P.funs[s.fn]? = some fn) (hi : fn.code[s.pc]? = some .ret) :
-    ostep κ D P I ω s = none := by
+    ostep costModel D P I oracle s = none := by
   have himp : impAt P I s = none := by simp [impAt, hf, hi]
   simp only [ostep, hw, Bool.false_eq_true, ite_false, himp]
   rw [Lin.step_fetch hw hf hi rfl]
   simp [Lin.exec, hst]
 
 /-- A halted state stays where it is for any number of steps of the open semantics. -/
-theorem orun_halted {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
-    {s : State} (hh : s.world.halted = true) : ∀ n, (osem κ D P I).run ω s n = some s
+theorem orun_halted {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {s : State} (hh : s.world.halted = true) : ∀ n, (osem costModel D P I).run oracle s n = some s
   | 0 => rfl
   | n + 1 => by
     rw [Sem.run_succ]
-    have : ostep κ D P I ω s = some s := by simp [ostep, hh]
+    have : ostep costModel D P I oracle s = some s := by simp [ostep, hh]
     simp only [this, Option.bind_some]
     exact orun_halted hh n
 
 /-- From a state where an open run stops, a further run reaches only that state. -/
-theorem orun_from_final {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
-    {s t : State} (hs : OFinal P s) {n : Nat} (h : (osem κ D P I).run ω s n = some t) : t = s := by
+theorem orun_from_final {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {s t : State} (hs : OFinal P s) {n : Nat} (h : (osem costModel D P I).run oracle s n = some t) : t = s := by
   rcases hs with hh | ⟨fn, hst, hf, hi⟩
   · rw [orun_halted hh n] at h; cases h; rfl
   · cases n with
@@ -62,15 +62,15 @@ theorem orun_from_final {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap
       by_cases hh : s.world.halted = true
       · rw [orun_halted hh] at h; cases h; rfl
       · rw [Sem.run_succ] at h
-        have : ostep κ D P I ω s = none := ostep_ret (Bool.eq_false_iff.2 hh) hst hf hi
-        change (ostep κ D P I ω s).bind _ = _ at h
+        have : ostep costModel D P I oracle s = none := ostep_ret (Bool.eq_false_iff.2 hh) hst hf hi
+        change (ostep costModel D P I oracle s).bind _ = _ at h
         rw [this] at h; cases h
 
 /-- Two runs of the open semantics from one state that both reach a state where a run stops reach
 the same state, because the semantics is deterministic and nothing steps on from such a state. -/
-theorem ofinal_unique {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
-    {x s t : State} {n m : Nat} (hn : (osem κ D P I).run ω x n = some s) (hs : OFinal P s)
-    (hm : (osem κ D P I).run ω x m = some t) (ht : OFinal P t) : t = s := by
+theorem ofinal_unique {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {x s t : State} {n m : Nat} (hn : (osem costModel D P I).run oracle x n = some s) (hs : OFinal P s)
+    (hm : (osem costModel D P I).run oracle x m = some t) (ht : OFinal P t) : t = s := by
   rcases Nat.le_total n m with hle | hle
   · obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le hle
     rw [Sem.run_add_of hn] at hm
@@ -93,8 +93,8 @@ returns as many words as function `g` of `P` returns (proof-only). A module's vi
 import a stub that returns the words of the import's signature. -/
 def ImpsFlex (P : Lin.Prog) (lf : RegAlloc.LiveFn) (I : List Imp) : Prop :=
   ∀ g im, I[g]? = some im → im.ReadsLive (lf.live P) g ∧
-    ∀ ω D vs h w, w.halted = false → im.pre ω D vs h w → (im.mean ω D vs h w).world.halted = false →
-      (im.mean ω D vs h w).rets.length = RegAlloc.retLen P g
+    ∀ oracle D vs h w, w.halted = false → im.pre oracle D vs h w → (im.mean oracle D vs h w).world.halted = false →
+      (im.mean oracle D vs h w).rets.length = RegAlloc.retLen P g
 
 /-- The import called at a state depends only on its function and position. -/
 theorem impAt_congr {P : Lin.Prog} {I : List Imp} {s u : State} (hf : u.fn = s.fn)
@@ -103,11 +103,11 @@ theorem impAt_congr {P : Lin.Prog} {I : List Imp} {s u : State} (hf : u.fn = s.f
 
 /-- One step of the open semantics from states related by `ORel` is matched by one step to
 related states, when a call of an import at the first state meets the import's precondition. -/
-theorem ostep_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
-    (hI : ImpsFlex P lf I) {ω : Oracle} {s u s' : State} (hR : ORel P lf s u)
+theorem ostep_flex {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
+    (hI : ImpsFlex P lf I) {oracle : Oracle} {s u s' : State} (hR : ORel P lf s u)
     (hpre : ∀ im args d, s.world.halted = false → impAt P I s = some (im, args, d) →
-      im.pre ω D (args.map (Operand.eval s.frame)) s.mem s.world)
-    (hs : ostep κ D P I ω s = some s') : ∃ u', ostep κ D P I ω u = some u' ∧ ORel P lf s' u' := by
+      im.pre oracle D (args.map (Operand.eval s.frame)) s.mem s.world)
+    (hs : ostep costModel D P I oracle s = some s') : ∃ u', ostep costModel D P I oracle u = some u' ∧ ORel P lf s' u' := by
   rcases hR with hR | ⟨hh, hw, hm, hc⟩
   · obtain ⟨hfu, hpcu, hwu⟩ := (RegAlloc.Live.flex P lf).same hR
     by_cases hh : s.world.halted = true
@@ -122,20 +122,20 @@ theorem ostep_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {
       obtain ⟨im, args, d⟩ := x
       simp only [ostep, hw, Bool.false_eq_true, ite_false, himp, Option.some.injEq] at hs
       subst hs
-      refine ⟨im.exec D ω args d u, by simp [ostep, hwu', hia, himp], ?_⟩
+      refine ⟨im.exec D oracle args d u, by simp [ostep, hwu', hia, himp], ?_⟩
       obtain ⟨fn, g, hf, hi, hI'⟩ := impAt_eq_some.1 himp
       have hck : ∀ lv, lf.live P = some lv → RegAlloc.check P P (RegAlloc.idMaps lv) = true :=
         fun lv h => lf.ok P lv h
       obtain ⟨hrd, hlen⟩ := hI g im hI'
       have hv := args_flex hck hR hf hi
       obtain ⟨humem, -⟩ := R_mem hR
-      obtain ⟨hmean, hcost, -⟩ := hrd ω D _ _ hv s.mem s.world
-      by_cases hho : (im.mean ω D (args.map (Operand.eval s.frame)) s.mem s.world).world.halted = true
+      obtain ⟨hmean, hcost, -⟩ := hrd oracle D _ _ hv s.mem s.world
+      by_cases hho : (im.mean oracle D (args.map (Operand.eval s.frame)) s.mem s.world).world.halted = true
       · refine .inr ⟨hho, ?_, ?_, ?_⟩ <;>
           simp only [Imp.exec, humem, hwu, hmean, hcost, (R_mem hR).2]
-      · refine .inl (imp_flex hck hR hf hi hrd D ω ?_)
+      · refine .inl (imp_flex hck hR hf hi hrd D oracle ?_)
         rw [humem, hwu, ← hmean]
-        exact hlen ω D _ s.mem s.world hw (hpre im args d hw himp) (Bool.eq_false_iff.2 hho)
+        exact hlen oracle D _ s.mem s.world hw (hpre im args d hw himp) (Bool.eq_false_iff.2 hho)
     | none =>
       simp only [ostep, hw, Bool.false_eq_true, ite_false, himp] at hs
       obtain ⟨u', hu', hR'⟩ := (RegAlloc.Live.flex P lf).step hR hs
@@ -147,21 +147,21 @@ theorem ostep_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {
 /-- A run of the open semantics from states related by `ORel` is matched by a run of the same
 length to related states, when every call of an import that the first run makes meets the
 import's precondition. -/
-theorem orun_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
-    (hI : ImpsFlex P lf I) {ω : Oracle} :
-    ∀ (n : Nat) {s u s' : State}, ORel P lf s u → CallsMeet κ D P I ω s →
-      (osem κ D P I).run ω s n = some s' →
-      ∃ u', (osem κ D P I).run ω u n = some u' ∧ ORel P lf s' u'
+theorem orun_flex {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
+    (hI : ImpsFlex P lf I) {oracle : Oracle} :
+    ∀ (n : Nat) {s u s' : State}, ORel P lf s u → CallsMeet costModel D P I oracle s →
+      (osem costModel D P I).run oracle s n = some s' →
+      ∃ u', (osem costModel D P I).run oracle u n = some u' ∧ ORel P lf s' u'
   | 0, _, u, _, hR, _, h => by cases h; exact ⟨u, rfl, hR⟩
   | n + 1, s, u, s', hR, hC, h => by
     rw [Sem.run_succ] at h ⊢
-    cases hs : ostep κ D P I ω s with
-    | none => change (ostep κ D P I ω s).bind _ = _ at h; rw [hs] at h; cases h
+    cases hs : ostep costModel D P I oracle s with
+    | none => change (ostep costModel D P I oracle s).bind _ = _ at h; rw [hs] at h; cases h
     | some s₁ =>
-      change (ostep κ D P I ω s).bind _ = _ at h
+      change (ostep costModel D P I oracle s).bind _ = _ at h
       rw [hs, Option.bind_some] at h
       obtain ⟨u₁, hu₁, hR₁⟩ := ostep_flex hI hR (fun im args d hw hi => hC 0 s im args d rfl hw hi) hs
-      have hu₁' : (osem κ D P I).step ω u = some u₁ := hu₁
+      have hu₁' : (osem costModel D P I).step oracle u = some u₁ := hu₁
       rw [hu₁', Option.bind_some]
       exact orun_flex hI n hR₁ (hC.step hs) h
 
@@ -204,13 +204,13 @@ entry end alike, when each import reads only its live argument words and returns
 number of words. The two calls end with the same clock, memory and world, and, when they do not
 halt, with the same returned words, when every call of an import that the first makes meets the
 import's precondition. -/
-theorem oreturns_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp}
+theorem oreturns_flex {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp}
     {lf : RegAlloc.LiveFn} {lv : RegAlloc.LiveSets} (hlv : lf.live P = some lv)
-    (hI : ImpsFlex P lf I) {ω : Oracle} {g : Nat} {f f' : Frame}
+    (hI : ImpsFlex P lf I) {oracle : Oracle} {g : Nat} {f f' : Frame}
     (hag : ∀ x ∈ RegAlloc.liveAt lv g 0, f x = f' x) {h : Heap} {w : World} {o o' : Outcome}
-    {clk clk' : Nat} (h1 : OReturns κ D P I ω g f h w o clk)
-    (hC : CallsMeet κ D P I ω (linEntry g f h w))
-    (h2 : OReturns κ D P I ω g f' h w o' clk') :
+    {clk clk' : Nat} (h1 : OReturns costModel D P I oracle g f h w o clk)
+    (hC : CallsMeet costModel D P I oracle (linEntry g f h w))
+    (h2 : OReturns costModel D P I oracle g f' h w o' clk') :
     clk' = clk ∧ o'.bytes = o.bytes ∧ o'.world = o.world ∧
       (o.world.halted = false → o'.rets = o.rets) := by
   obtain ⟨n, s, hr, hclk, hmem, hwo, hend⟩ := h1
@@ -250,18 +250,18 @@ theorem oreturns_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp
 that stops meet the imports' preconditions when the calls of the run that stops do. Up to the
 stop the two runs stay related, and related states call one import with the same live argument
 words, memory and world; after the stop the second run stays where it stopped. -/
-theorem callsMeet_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp}
-    {lf : RegAlloc.LiveFn} (hI : ImpsFlex P lf I) {ω : Oracle} {s u e : State} {n : Nat}
-    (hR : ORel P lf s u) (hC : CallsMeet κ D P I ω s) (hn : (osem κ D P I).run ω s n = some e)
-    (he : OFinal P e) : CallsMeet κ D P I ω u := by
+theorem callsMeet_flex {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp}
+    {lf : RegAlloc.LiveFn} (hI : ImpsFlex P lf I) {oracle : Oracle} {s u e : State} {n : Nat}
+    (hR : ORel P lf s u) (hC : CallsMeet costModel D P I oracle s) (hn : (osem costModel D P I).run oracle s n = some e)
+    (he : OFinal P e) : CallsMeet costModel D P I oracle u := by
   have hck : ∀ lv, lf.live P = some lv → RegAlloc.check P P (RegAlloc.idMaps lv) = true :=
     fun lv h => lf.ok P lv h
   -- the calls of the second run up to the stop are calls of related states
-  have hle : ∀ m y im args d, m ≤ n → (osem κ D P I).run ω u m = some y → y.world.halted = false →
-      impAt P I y = some (im, args, d) → im.pre ω D (args.map (Operand.eval y.frame)) y.mem y.world := by
+  have hle : ∀ m y im args d, m ≤ n → (osem costModel D P I).run oracle u m = some y → y.world.halted = false →
+      impAt P I y = some (im, args, d) → im.pre oracle D (args.map (Operand.eval y.frame)) y.mem y.world := by
     intro m y im args d hm hy hyw hi
     obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1
-      (Sem.run_isSome_of_le (S := osem κ D P I) hm (by rw [hn]; rfl))
+      (Sem.run_isSome_of_le (S := osem costModel D P I) hm (by rw [hn]; rfl))
     obtain ⟨y', hy', hRxy⟩ := orun_flex hI m hR hC hx
     rw [hy] at hy'; cases hy'
     rcases hRxy with hRxy | ⟨hh, hw, -, -⟩
@@ -271,7 +271,7 @@ theorem callsMeet_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Im
       have hxw : x.world.halted = false := by rw [← hwu]; exact hyw
       have hp := hC m x im args d hx hxw hix
       obtain ⟨hmem, -⟩ := R_mem hRxy
-      rw [hmem, hwu, ← ((hI g im hI').1 ω D _ _ (args_flex hck hRxy hf hc) x.mem x.world).2.2]
+      rw [hmem, hwu, ← ((hI g im hI').1 oracle D _ _ (args_flex hck hRxy hf hc) x.mem x.world).2.2]
       exact hp
     · rw [hw, hh] at hyw; cases hyw
   intro m y im args d hy hyw hi
@@ -293,8 +293,8 @@ def Bottom (root : Nat) : Nat → List Act → Prop
   | _, a :: st => Bottom root a.fn st
 
 /-- A step of the open semantics keeps the function at the bottom of the activations. -/
-theorem ostep_bottom {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
-    {root : Nat} {s s' : State} (h : ostep κ D P I ω s = some s')
+theorem ostep_bottom {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {oracle : Oracle}
+    {root : Nat} {s s' : State} (h : ostep costModel D P I oracle s = some s')
     (hb : Bottom root s.fn s.stack) : Bottom root s'.fn s'.stack := by
   unfold ostep at h
   split at h
@@ -323,10 +323,10 @@ theorem ostep_bottom {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp}
             · cases h
 
 /-- A state of an open run from the entry of `g` with nothing suspended runs `g`. -/
-theorem orun_root {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem orun_root {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {oracle : Oracle}
     {g : Nat} {f : Frame} {h : Heap} {w : World} {n : Nat} {s : State}
-    (hr : (osem κ D P I).run ω (linEntry g f h w) n = some s) (hst : s.stack = []) : s.fn = g := by
-  suffices ∀ n (x s : State), Bottom g x.fn x.stack → (osem κ D P I).run ω x n = some s →
+    (hr : (osem costModel D P I).run oracle (linEntry g f h w) n = some s) (hst : s.stack = []) : s.fn = g := by
+  suffices ∀ n (x s : State), Bottom g x.fn x.stack → (osem costModel D P I).run oracle x n = some s →
       Bottom g s.fn s.stack by
     have := this n (linEntry g f h w) s (show Bottom g g [] from rfl) hr
     rw [hst] at this; exact this
@@ -336,10 +336,10 @@ theorem orun_root {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {�
   | succ n ih =>
     intro x s hb h
     rw [Sem.run_succ] at h
-    cases hs : ostep κ D P I ω x with
-    | none => change (ostep κ D P I ω x).bind _ = _ at h; rw [hs] at h; cases h
+    cases hs : ostep costModel D P I oracle x with
+    | none => change (ostep costModel D P I oracle x).bind _ = _ at h; rw [hs] at h; cases h
     | some x₁ =>
-      change (ostep κ D P I ω x).bind _ = _ at h
+      change (ostep costModel D P I oracle x).bind _ = _ at h
       rw [hs, Option.bind_some] at h
       exact ih x₁ s (ostep_bottom hs hb) h
 

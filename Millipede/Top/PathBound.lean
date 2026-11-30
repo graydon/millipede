@@ -8,9 +8,9 @@ public import Millipede.Opt.Steps
 /-!
 # Step bounds from the steps a source run takes
 
-`compile_sound` bounds the machine instructions of reactor step `k` by `p.stepCost k ω t.κ`, the
+`compile_sound` bounds the machine instructions of reactor step `k` by `p.stepCost k oracle t.costModel`, the
 static cost of `init` or `step`, which charges every loop its full count and every branch its
-dearer arm. The steps that the source semantics actually takes in step `k`, `p.stepSteps ω t.κ k`,
+dearer arm. The steps that the source semantics actually takes in step `k`, `p.stepSteps oracle t.costModel k`,
 can be far fewer, and a bound `B` on them can be proved from contracts on the costs of the
 functions that the step calls (Millipede/Core/CostContract.lean). `CompilePath.Statement` says
 that such a bound carries to the machine: the image of a program whose steps stay within `B`
@@ -33,15 +33,15 @@ run from the loaded state executes at most `B k` instructions in reactor step `k
 def CompilePath.Statement (compile : Program → Target → Except String ByteArray)
     (t : Target) : Prop :=
   ∀ (p : Program) (b : ByteArray) (B : Nat → Nat), compile p t = .ok b → p.Safe →
-    (∀ ω k, p.stepSteps ω t.κ k ≤ B k) →
+    (∀ oracle k, p.stepSteps oracle t.costModel k ≤ B k) →
     ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle, (Machine.run t s₀ ω).StepsWithin (p.events ω) B
+      ∀ oracle : Oracle, (Machine.run t s₀ oracle).StepsWithin (p.events oracle) B
 
 /-- `CompilePath.Statement` for every lawful backend whose cost model charges a division at least
 another primitive. The image's instructions in reactor step `k` stay within the steps that the
 optimised program takes in that step, by `Backend.Laws.run`, which are at most the source's. -/
 theorem compileWith_path_of_backend (o : Compile.Options) (B : Backend) (hB : B.Laws)
-    (hreg : Backend.of? B.target o = some B) (hκ : B.target.κ.prim ≤ B.target.κ.div) :
+    (hreg : Backend.of? B.target o = some B) (hκ : B.target.costModel.prim ≤ B.target.costModel.div) :
     CompilePath.Statement (compileWith o) B.target := by
   intro p b Bd hc hs hBd
   unfold compileWith at hc
@@ -50,22 +50,22 @@ theorem compileWith_path_of_backend (o : Compile.Options) (B : Backend) (hB : B.
   | ok r =>
     rw [hr] at hc; cases hc
     obtain ⟨bs, c⟩ := r
-    have hq := c.optimize_sim B.target.κ B.target.φ p
+    have hq := c.optimize_sim B.target.costModel B.target.frameModel p
     obtain ⟨fp, Q, A, obj, img, hm, hl, hQ, hA, hbud, ho, hk, hw⟩ :=
       Compile.bytesOf_spec (Compile.compileRun_spec hreg hr).1
     have hL := checks_lawful hm
     simp only [Compile.checks, Bool.and_eq_true] at hm
     have hH := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
-    refine ⟨_, hB.load_write img _ hw, fun ω => ?_⟩
-    obtain ⟨-, -, -, h4⟩ := (hB.run hl hH hQ hA hbud (Asm.objectsOf_assemble ho) hk).2 ω
-    rw [← Opt.Sim.events hq ω]
-    exact h4.mono fun k => Nat.le_trans (c.optimize_pathLe _ _ hκ p ω k) (hBd ω k)
+    refine ⟨_, hB.load_write img _ hw, fun oracle => ?_⟩
+    obtain ⟨-, -, -, h4⟩ := (hB.run hl hH hQ hA hbud (Asm.objectsOf_assemble ho) hk).2 oracle
+    rw [← Opt.Sim.events hq oracle]
+    exact h4.mono fun k => Nat.le_trans (c.optimize_pathLe _ _ hκ p oracle k) (hBd oracle k)
 
 /-- A bound on the steps that the source semantics takes in each reactor step bounds the
 instructions of each reactor step of the image, for x64 Linux and every setting of the options. -/
 theorem compileWith_path (o : Compile.Options) : CompilePath.Statement (compileWith o) x64Linux :=
   compileWith_path_of_backend o (x64Backend o) (x64Backend_laws o) rfl
-    (show x64Linux.κ.prim ≤ x64Linux.κ.div by decide)
+    (show x64Linux.costModel.prim ≤ x64Linux.costModel.div by decide)
 
 /-- `CompilePath.Statement` for `compile`, which runs every Core pass, on x64 Linux. -/
 theorem compile_path : CompilePath.Statement compile x64Linux := compileWith_path {}

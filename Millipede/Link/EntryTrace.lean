@@ -42,13 +42,13 @@ theorem Same.world_clock {s u : Lin.State} {π : Nat → Nat} (h : Same (s.ren �
 the relation holds of each state the open run reaches and a closed state that shows the same as
 it renumbered. Each open step is matched by at least one closed step, and the two clocks are one
 at related states. -/
-def Follows.sim {κ : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
-    {Q : Lin.Prog} {π : Nat → Nat} {ω : Oracle} {s₀ : Lin.State}
-    (hF : Follows κ D P I Q π ω s₀) : FwdSim (osem κ D P I) (Lin.sem κ D Q) ω where
+def Follows.sim {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
+    {Q : Lin.Prog} {π : Nat → Nat} {oracle : Oracle} {s₀ : Lin.State}
+    (hF : Follows costModel D P I Q π oracle s₀) : FwdSim (osem costModel D P I) (Lin.sem costModel D Q) oracle where
   Idx := Unit
   lt _ _ := False
   wf := ⟨fun _ => ⟨_, fun _ h => h.elim⟩⟩
-  R _ s u := (∃ n, (osem κ D P I).run ω s₀ n = some s) ∧ Same (s.ren π) u
+  R _ s u := (∃ n, (osem costModel D P I).run oracle s₀ n = some s) ∧ Same (s.ren π) u
   factor := 1
   events_eq {_ s u} h := by
     show s.world.events = u.world.events
@@ -64,29 +64,29 @@ def Follows.sim {κ : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
 
 /-- An open run that follows a closed run from states that show the same, and never gets stuck,
 has the closed run's trace. -/
-theorem Follows.traceEq {κ : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
-    {Q : Lin.Prog} {π : Nat → Nat} {ω : Oracle} {s₀ u₀ : Lin.State}
-    (hF : Follows κ D P I Q π ω s₀) (h0 : Same (s₀.ren π) u₀)
-    (hns : (osem κ D P I).NeverStuck ω s₀) :
-    TraceEq ((osem κ D P I).traceAt ω s₀) ((Lin.sem κ D Q).traceAt ω u₀) :=
-  hF.sim.traceEq (Lin.sem_mono κ D Q) (i := ()) ⟨⟨0, rfl⟩, h0⟩ hns
+theorem Follows.traceEq {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
+    {Q : Lin.Prog} {π : Nat → Nat} {oracle : Oracle} {s₀ u₀ : Lin.State}
+    (hF : Follows costModel D P I Q π oracle s₀) (h0 : Same (s₀.ren π) u₀)
+    (hns : (osem costModel D P I).NeverStuck oracle s₀) :
+    TraceEq ((osem costModel D P I).traceAt oracle s₀) ((Lin.sem costModel D Q).traceAt oracle u₀) :=
+  hF.sim.traceEq (Lin.sem_mono costModel D Q) (i := ()) ⟨⟨0, rfl⟩, h0⟩ hns
 
 /-- The closed run of the program `Q` of an entry module's link, with its data region at `D`,
 never gets stuck and has the source program's trace. `Q` refines in lock step the linearization of
 the lowered source program, whose run has both properties. -/
 theorem EntryLin.closed_sound {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
     {π : Nat → Nat} {D' : UInt64} (E : EntryLin p T imps Q π D') {D : UInt64}
-    (hD : D.toNat + Q.mem < 2 ^ 64) (ω : Oracle) :
-    (Lin.sem Millipede.X64.κ D Q).NeverStuck ω Q.init ∧
-      TraceEq ((Lin.sem Millipede.X64.κ D Q).traceAt ω Q.init) (p.events ω) := by
+    (hD : D.toNat + Q.mem < 2 ^ 64) (oracle : Oracle) :
+    (Lin.sem Millipede.X64.costModel D Q).NeverStuck oracle Q.init ∧
+      TraceEq ((Lin.sem Millipede.X64.costModel D Q).traceAt oracle Q.init) (p.events oracle) := by
   obtain ⟨fp, hl, ⟨L⟩⟩ := E.lock
   have hm := E.checks
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl
     (by simp only [Compile.checks, Bool.and_eq_true] at hm; exact hm.2) (checks_lawful hm) E.safe
   have hD' : D.toNat + p.memBytes < UInt64.size := by rw [← E.memBytes]; exact hD
-  have hns := Lin.lower_linearize_neverStuck p fp hl hH D hD' ω Millipede.X64.κ
-  exact ⟨L.neverStuck _ D ω hns, (L.traceEq _ D ω hns).symm.trans
-    (Lin.lower_linearize_traceEq p fp hl hH D hD' ω Millipede.X64.κ)⟩
+  have hns := Lin.lower_linearize_neverStuck p fp hl hH D hD' oracle Millipede.X64.costModel
+  exact ⟨L.neverStuck _ D oracle hns, (L.traceEq _ D oracle hns).symm.trans
+    (Lin.lower_linearize_traceEq p fp hl hH D hD' oracle Millipede.X64.costModel)⟩
 
 /-- The open run of the entry module's view, with a data region of `Q`'s size at the base `D` that
 the imports' contracts name, which leaves it inside the address space, never gets stuck from the view's start and has the source
@@ -94,17 +94,17 @@ program's trace. The open run follows `Q`'s closed run from its start, which nev
 has the source program's trace by `EntryLin.closed_sound`. -/
 theorem EntryLin.events {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
     {π : Nat → Nat} {D : UInt64} (E : EntryLin p T imps Q π D) (hD : D.toNat + Q.mem < 2 ^ 64)
-    (ω : Oracle) :
-    (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck ω
+    (oracle : Oracle) :
+    (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck oracle
         (T.viewM Q.mem).init ∧
-      TraceEq ((osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).traceAt ω
-        (T.viewM Q.mem).init) (p.events ω) := by
-  obtain ⟨hnsQ, htrQ⟩ := E.closed_sound hD ω
+      TraceEq ((osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).traceAt oracle
+        (T.viewM Q.mem).init) (p.events oracle) := by
+  obtain ⟨hnsQ, htrQ⟩ := E.closed_sound hD oracle
   rw [Part.view_init E.compiled.run E.top Q.mem]
   have hQ : Q.init = linEntry Q.main Flat.Frame.zero (fun _ => 0) World.init := rfl
   rw [hQ] at hnsQ htrQ
-  have hns := E.neverStuck ω hnsQ
-  refine ⟨hns, (Follows.traceEq (E.follows ω) ?_ hns).trans htrQ⟩
+  have hns := E.neverStuck oracle hnsQ
+  refine ⟨hns, (Follows.traceEq (E.follows oracle) ?_ hns).trans htrQ⟩
   rw [← E.main]
   exact .inl (by simp [linEntry, Lin.State.ren])
 
@@ -115,14 +115,14 @@ no activation suspended or has halted. From an open state at step `n` that a clo
 an open state at some step from `n` on. The closed states that an open step skips are inside a
 call of an import, where an activation is suspended, so the closed state at `m'` is one that an
 open step reaches, or it has halted inside the call and the closed run stays there. -/
-theorem Follows.visit {κ : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
-    {Q : Lin.Prog} {π : Nat → Nat} {ω : Oracle} {s₀ u₀ : Lin.State}
-    (hF : Follows κ D P I Q π ω s₀) (hns : (osem κ D P I).NeverStuck ω s₀) (d : Nat) :
-    ∀ (n m : Nat) (s u : Lin.State), (osem κ D P I).run ω s₀ n = some s →
-      (Lin.sem κ D Q).run ω u₀ m = some u → Same (s.ren π) u →
-      ∀ (m' : Nat) (u' : Lin.State), m ≤ m' → m' ≤ m + d → (Lin.sem κ D Q).run ω u₀ m' = some u' →
+theorem Follows.visit {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
+    {Q : Lin.Prog} {π : Nat → Nat} {oracle : Oracle} {s₀ u₀ : Lin.State}
+    (hF : Follows costModel D P I Q π oracle s₀) (hns : (osem costModel D P I).NeverStuck oracle s₀) (d : Nat) :
+    ∀ (n m : Nat) (s u : Lin.State), (osem costModel D P I).run oracle s₀ n = some s →
+      (Lin.sem costModel D Q).run oracle u₀ m = some u → Same (s.ren π) u →
+      ∀ (m' : Nat) (u' : Lin.State), m ≤ m' → m' ≤ m + d → (Lin.sem costModel D Q).run oracle u₀ m' = some u' →
       (u'.stack = [] ∨ u'.world.halted = true) →
-      ∃ n' s', n ≤ n' ∧ (osem κ D P I).run ω s₀ n' = some s' ∧ Same (s'.ren π) u' := by
+      ∃ n' s', n ≤ n' ∧ (osem costModel D P I).run oracle s₀ n' = some s' ∧ Same (s'.ren π) u' := by
   induction d with
   | zero =>
     intro n m s u hn hm hst m' u' h1 h2 hm' _
@@ -134,12 +134,12 @@ theorem Follows.visit {κ : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
     by_cases he : m' = m
     · subst he; rw [hm] at hm'; cases hm'
       exact ⟨n, s, Nat.le_refl _, hn, hst⟩
-    obtain ⟨s', hs'⟩ : ∃ s', (osem κ D P I).step ω s = some s' := by
+    obtain ⟨s', hs'⟩ : ∃ s', (osem costModel D P I).step oracle s = some s' := by
       have := hns (n + 1)
       rw [Sem.run_succ_right, hn, Option.bind_some] at this
       exact Option.isSome_iff_exists.1 this
     obtain ⟨j, uj, hj, huj, hstj, hmid⟩ := hF n s s' u hn hs' hst
-    have hn1 : (osem κ D P I).run ω s₀ (n + 1) = some s' := by
+    have hn1 : (osem costModel D P I).run oracle s₀ (n + 1) = some s' := by
       rw [Sem.run_succ_right, hn]; exact hs'
     by_cases hle : m + j ≤ m'
     · -- the next aligned closed step is still at or before `m'`
@@ -147,7 +147,7 @@ theorem Follows.visit {κ : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
         (by rw [Sem.run_add_of hm]; exact huj) hstj m' u' hle (by omega) hm' hb
       exact ⟨n', s'', by omega, h', h''⟩
     · -- `m'` lies inside the call of an import, where only a halted state has an empty stack
-      have hin : (Lin.sem κ D Q).run ω u (m' - m) = some u' := by
+      have hin : (Lin.sem costModel D Q).run oracle u (m' - m) = some u' := by
         rw [← Sem.run_add_of hm, show m + (m' - m) = m' by omega]; exact hm'
       have hh : u'.world.halted = true :=
         hb.resolve_left (hmid (m' - m) u' (by omega) (by omega) hin)
@@ -159,14 +159,14 @@ theorem Follows.visit {κ : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
 
 section Boundary
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
-  {σ : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn} {Ctx : Memory → Prop}
-  {es : List Export} {κ : CostModel} {Ct : Sel.Cert} {bt : Sel.Bottom}
+  {symTab : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn} {Ctx : Memory → Prop}
+  {es : List Export} {costModel : CostModel} {Ct : Sel.Cert} {bt : Sel.Bottom}
 
 /-- At a reactor-step boundary the potential of a state related by `ORc` is `0`: a running state
 there has no activation suspended and is at the reactor loop's test `jz 1`, whose certified
 potential the budget check sets to `0`, and a halted state has potential `0`. -/
-theorem ORc.zero_of_boundary (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {s : Lin.State}
-    {t : Millipede.X64.M.State} {q : Int} (hR : ORc k c mb P A σ lo N lf Ctx Ct bt s t q)
+theorem ORc.zero_of_boundary (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt) {s : Lin.State}
+    {t : Millipede.X64.M.State} {q : Int} (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt s t q)
     (hb : s.world.halted = false → s.stack = [] ∧
       ∃ fn l, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.jz (.imm 1) l)) : q = 0 := by
   rcases hR with ⟨hM, hp, rfl, -⟩ | ⟨-, -, rfl⟩
@@ -190,24 +190,24 @@ potential is `0` at a boundary, and the open clock there is `Q`'s clock, which t
 schedule bounds. Before the first mark the entry sequence is paid by `main`'s certified entry
 potential. -/
 theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
-    {π : Nat → Nat} {σ : String → Option UInt64} {Ctx : Memory → Prop} {entry : String}
-    {sz : Nat} {s₀ : MState Regs} {D : UInt64} (E : EntryCtx T imps D Q.mem σ Ctx entry sz s₀)
-    (EL : EntryLin p T imps Q π D) (ω : Oracle) :
-    (Machine.run x64Linux s₀ ω).StepsWithin (p.events ω) (fun k => p.stepSteps ω κ k) := by
+    {π : Nat → Nat} {symTab : String → Option UInt64} {Ctx : Memory → Prop} {entry : String}
+    {sz : Nat} {s₀ : MState Regs} {D : UInt64} (E : EntryCtx T imps D Q.mem symTab Ctx entry sz s₀)
+    (EL : EntryLin p T imps Q π D) (oracle : Oracle) :
+    (Machine.run x64Linux s₀ oracle).StepsWithin (p.events oracle) (fun k => p.stepSteps oracle costModel k) := by
   have MR := EL.compiled.run
   obtain ⟨D', lo, N, hD', hDlo, hR, S, v, hv, hev⟩ := E.estart
   have hDD : D = D' := (E.region D' hD').symm
   subst hDD
   have H := S.hyp
-  have hσD : T.symAt σ D Sel.memSym = some D := by simp [Part.symAt]
-  have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D) = D := by
+  have hσD : T.symAt symTab D Sel.memSym = some D := by simp [Part.symAt]
+  have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt symTab D) = D := by
     rw [Sel.Conv.base_of hσD, conv_absData]; rfl
   have hlt : D.toNat + Q.mem < 2 ^ 64 := by have := hR.top; omega
   -- the open run of the view: never stuck, every state in `OInv`, following `Q`'s closed run
-  obtain ⟨hns, -⟩ := EL.events hlt ω
-  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (EL.calls ω)
-  have hF := EL.follows ω
-  have hfn := EL.funs ω
+  obtain ⟨hns, -⟩ := EL.events hlt oracle
+  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (EL.calls oracle)
+  have hF := EL.follows oracle
+  have hfn := EL.funs oracle
   rw [← Part.view_init MR EL.top Q.mem] at hF hfn
   have hQi : Q.init = linEntry Q.main Flat.Frame.zero (fun _ => 0) World.init := rfl
   have h00 : Same ((T.viewM Q.mem).init.ren π) Q.init := by
@@ -219,39 +219,39 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl
     (by simp only [Compile.checks, Bool.and_eq_true] at hm; exact hm.2) (checks_lawful hm) EL.safe
   have hD' : D.toNat + p.memBytes < UInt64.size := by rw [← EL.memBytes]; exact hlt
-  let sim := lockSim hH hl L hD' ω
-  obtain ⟨μ, hμ0, hμ⟩ := sim.schedule (lockSim_init hH hl L hD' ω) (p.sem_neverStuck ω κ ω 0)
+  let sim := lockSim hH hl L hD' oracle
+  obtain ⟨μ, hμ0, hμ⟩ := sim.schedule (lockSim_init hH hl L hD' oracle) (p.sem_neverStuck oracle costModel oracle 0)
   -- `Q`'s closed state after each reactor step has the source trace and is at a boundary
-  have hQb : ∀ k, ∃ u, (Lin.sem κ D Q).run ω Q.init (μ (k + 1)) = some u ∧
-      u.world.events = p.events ω k ∧ (u.world.halted = false → u.stack = [] ∧
+  have hQb : ∀ k, ∃ u, (Lin.sem costModel D Q).run oracle Q.init (μ (k + 1)) = some u ∧
+      u.world.events = p.events oracle k ∧ (u.world.halted = false → u.stack = [] ∧
         ∃ fn l, Q.funs[u.fn]? = some fn ∧ fn.code[u.pc]? = some (.jz (.imm 1) l)) := by
     intro k
     obtain ⟨-, ⟨j, s, u', hs, hu', hR'⟩, -⟩ := hμ (k + 1)
     have hs' : s = k + 1 := by
       rw [Program.sem_run, Nat.zero_add] at hs; exact (Option.some.inj hs).symm
     subst hs'
-    exact ⟨u', hu', (sim.events_eq hR').symm, lockSim_boundary hH hl L hD' ω hR'⟩
-  have hLc : ∀ k, (Lin.sem κ D Q).clockAt ω Q.init (μ (k + 1)) ≤
-      (Lin.sem κ D Q).clockAt ω Q.init (μ k) + p.stepSteps ω κ k := by
+    exact ⟨u', hu', (sim.events_eq hR').symm, lockSim_boundary hH hl L hD' oracle hR'⟩
+  have hLc : ∀ k, (Lin.sem costModel D Q).clockAt oracle Q.init (μ (k + 1)) ≤
+      (Lin.sem costModel D Q).clockAt oracle Q.init (μ k) + p.stepSteps oracle costModel k := by
     intro k
     obtain ⟨-, -, hc⟩ := hμ k
     rw [Program.sem_clockAt, Program.sem_clockAt] at hc
     have hfac : sim.factor = 1 := rfl
     rw [hfac] at hc
-    have hcp : p.costPrefix ω κ (k + 1) = p.costPrefix ω κ k + p.stepSteps ω κ k := rfl
+    have hcp : p.costPrefix oracle costModel (k + 1) = p.costPrefix oracle costModel k + p.stepSteps oracle costModel k := rfl
     omega
   -- the chain of boundary states: open step, machine step and state, potential
-  let O := osem κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))
+  let O := osem costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))
   let Pk : Nat → Nat × Nat × M.State × Int → Prop := fun k x =>
-    ∃ s u, O.run ω (T.viewM Q.mem).init x.1 = some s ∧
-      (Lin.sem κ D Q).run ω Q.init (μ k) = some u ∧ Same (s.ren π) u ∧
-      M.run ω (s₀, 0) x.2.1 = some x.2.2.1 ∧
-      ORc T.k (Compile.x64C T.o) T.o.selX64 (T.viewM Q.mem) (T.selProg Q.mem) (T.symAt σ D) lo N
+    ∃ s u, O.run oracle (T.viewM Q.mem).init x.1 = some s ∧
+      (Lin.sem costModel D Q).run oracle Q.init (μ k) = some u ∧ Same (s.ren π) u ∧
+      M.run oracle (s₀, 0) x.2.1 = some x.2.2.1 ∧
+      ORc T.k (Compile.x64C T.o) T.o.selX64 (T.viewM Q.mem) (T.selProg Q.mem) (T.symAt symTab D) lo N
         (.fixed T.ps.lv) Ctx T.ps.pot.get .main s x.2.2.1 x.2.2.2 ∧
       OSp T.k (Compile.x64C T.o) (T.viewM Q.mem) imps (botRoot (T.viewM Q.mem) .main) lo N x.2.2.1.1
   have key : ∀ k x, Pk k x → ∃ y, Pk (k + 1) y ∧ x.2.1 ≤ y.2.1 ∧
-      (y.2.2.1.2 : Int) + y.2.2.2 + (Lin.sem κ D Q).clockAt ω Q.init (μ k) ≤
-        x.2.2.1.2 + x.2.2.2 + (Lin.sem κ D Q).clockAt ω Q.init (μ (k + 1)) ∧ y.2.2.2 = 0 := by
+      (y.2.2.1.2 : Int) + y.2.2.2 + (Lin.sem costModel D Q).clockAt oracle Q.init (μ k) ≤
+        x.2.2.1.2 + x.2.2.2 + (Lin.sem costModel D Q).clockAt oracle Q.init (μ (k + 1)) ∧ y.2.2.2 = 0 := by
     intro k x ⟨s, u, hs, hu, hst, hx, hRc, hsp⟩
     obtain ⟨u', hu', -, hb⟩ := hQb k
     obtain ⟨n', s', hnn, hs', hst'⟩ := hF.visit hns (μ (k + 1) - μ k) x.1 (μ k) s u hs hu hst
@@ -259,7 +259,7 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
         cases h : u'.world.halted
         · exact .inl (hb h).1
         · exact .inr rfl)
-    have hd : O.run ω s (n' - x.1) = some s' := by
+    have hd : O.run oracle s (n' - x.1) = some s' := by
       rw [← Sem.run_add_of hs, Nat.add_sub_cancel' hnn]; exact hs'
     obtain ⟨e, t', q', hrun, hRc', hle, hall⟩ := orcRun_all H (n' - x.1) hRc hsp
       (fun n y hy => by
@@ -281,8 +281,8 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
       cases i0 <;> simp [Lin.Instr.ren] at he
       obtain ⟨rfl, rfl⟩ := he
       exact h0
-    have hc : ∀ {j : Nat} {w z : Lin.State}, (Lin.sem κ D Q).run ω Q.init j = some w →
-        Same (z.ren π) w → (Lin.sem κ D Q).clockAt ω Q.init j = z.clock := fun hw hz => by
+    have hc : ∀ {j : Nat} {w z : Lin.State}, (Lin.sem costModel D Q).run oracle Q.init j = some w →
+        Same (z.ren π) w → (Lin.sem costModel D Q).clockAt oracle Q.init j = z.clock := fun hw hz => by
       simp only [Sem.clockAt, hw]; exact hz.world_clock.2
     refine ⟨(n', x.2.1 + e, t', q'), ⟨s', u', hs', hu', hst',
       by rw [Sem.run_add_of hx]; exact hrun, hRc', hall e (Nat.le_refl _) t' hrun⟩,
@@ -290,7 +290,7 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
     rw [hc hu hst, hc hu' hst']
     exact hle
   -- the start: `main`'s entry sequence, with the potential of `main`'s entry
-  obtain ⟨m₁, hst₁, hR₁, hall₁⟩ := S.entry ω
+  obtain ⟨m₁, hst₁, hR₁, hall₁⟩ := S.entry oracle
   have hP0 : Pk 0 (0, _, (m₁, _), Sel.pot (T.viewM Q.mem) T.ps.pot.get (T.viewM Q.mem).init) :=
     ⟨_, _, rfl, by rw [hμ0]; rfl, h00, hst₁, hR₁, hall₁ _ (Nat.le_refl _) _ hst₁⟩
   have hentry0 : ((counts T.k (Compile.x64C T.o) T.o.selX64
@@ -306,18 +306,18 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
     simpa [Sel.stackPot, Lin.Prog.init] using hev
   obtain ⟨f, hentry, hspec⟩ : ∃ f : (k : Nat) → {x : Nat × Nat × M.State × Int // Pk k x},
       ((f 0).1.2.2.1.2 : Int) + (f 0).1.2.2.2 ≤ 0 ∧ ∀ k, (f k).1.2.1 ≤ (f (k + 1)).1.2.1 ∧
-      ((f (k + 1)).1.2.2.1.2 : Int) + (f (k + 1)).1.2.2.2 + (Lin.sem κ D Q).clockAt ω Q.init (μ k) ≤
-        (f k).1.2.2.1.2 + (f k).1.2.2.2 + (Lin.sem κ D Q).clockAt ω Q.init (μ (k + 1)) ∧
+      ((f (k + 1)).1.2.2.1.2 : Int) + (f (k + 1)).1.2.2.2 + (Lin.sem costModel D Q).clockAt oracle Q.init (μ k) ≤
+        (f k).1.2.2.1.2 + (f k).1.2.2.2 + (Lin.sem costModel D Q).clockAt oracle Q.init (μ (k + 1)) ∧
       (f (k + 1)).1.2.2.2 = 0 :=
     let F : (k : Nat) → {x : Nat × Nat × M.State × Int // Pk k x} := fun k =>
       @Nat.rec (fun k => {x : Nat × Nat × M.State × Int // Pk k x}) ⟨_, hP0⟩
         (fun k ih => ⟨Classical.choose (key k ih.1 ih.2), (Classical.choose_spec (key k ih.1 ih.2)).1⟩) k
     ⟨F, hentry0, fun k => (Classical.choose_spec (key k (F k).1 (F k).2)).2⟩
   -- the machine's clock at each chain state
-  have hclk : ∀ k, M.clockAt ω (s₀, 0) (f k).1.2.1 = (f k).1.2.2.1.2 := fun k => by
+  have hclk : ∀ k, M.clockAt oracle (s₀, 0) (f k).1.2.1 = (f k).1.2.2.1.2 := fun k => by
     obtain ⟨-, -, -, -, -, hx, -⟩ := (f k).2
     simp only [Sem.clockAt, hx]; rfl
-  have hL0 : (Lin.sem κ D Q).clockAt ω Q.init (μ 0) = 0 := by rw [hμ0]; rfl
+  have hL0 : (Lin.sem costModel D Q).clockAt oracle Q.init (μ 0) = 0 := by rw [hμ0]; rfl
   refine Machine.Exec.StepsWithin.of_instrs _ ⟨fun k => match k with
     | 0 => 0
     | k + 1 => (f (k + 1)).1.2.1, rfl, fun k => ⟨?_, ?_, ?_⟩⟩
@@ -327,23 +327,23 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
   · obtain ⟨s, u, -, hu, hst, hx, hRc, -⟩ := (f (k + 1)).2
     obtain ⟨u', hu', hev', -⟩ := hQb k
     rw [hu] at hu'; cases hu'
-    show M.traceAt ω (s₀, 0) (f (k + 1)).1.2.1 = _
+    show M.traceAt oracle (s₀, 0) (f (k + 1)).1.2.1 = _
     simp only [Sem.traceAt, hx]
     show (f (k + 1)).1.2.2.1.1.world.events = _
     rw [hRc.world, ← hst.world_clock.1, hev']
-  · show M.clockAt ω (s₀, 0) (f (k + 1)).1.2.1 - M.clockAt ω (s₀, 0) _ ≤ _
+  · show M.clockAt oracle (s₀, 0) (f (k + 1)).1.2.1 - M.clockAt oracle (s₀, 0) _ ≤ _
     have h1 := hLc k
     cases k with
     | zero =>
-      have h2 : ((f 1).1.2.2.1.2 : Int) + (f 1).1.2.2.2 + (Lin.sem κ D Q).clockAt ω Q.init (μ 0) ≤
-          (f 0).1.2.2.1.2 + (f 0).1.2.2.2 + (Lin.sem κ D Q).clockAt ω Q.init (μ 1) := (hspec 0).2.1
+      have h2 : ((f 1).1.2.2.1.2 : Int) + (f 1).1.2.2.2 + (Lin.sem costModel D Q).clockAt oracle Q.init (μ 0) ≤
+          (f 0).1.2.2.1.2 + (f 0).1.2.2.2 + (Lin.sem costModel D Q).clockAt oracle Q.init (μ 1) := (hspec 0).2.1
       have h3 : (f 1).1.2.2.2 = 0 := (hspec 0).2.2
       rw [hclk]
-      show _ - M.clockAt ω (s₀, 0) 0 ≤ _
+      show _ - M.clockAt oracle (s₀, 0) 0 ≤ _
       simp only [Sem.clockAt]
       show (f 1).1.2.2.1.2 - 0 ≤ _
-      have h1' : (Lin.sem κ D Q).clockAt ω Q.init (μ 1) ≤
-          (Lin.sem κ D Q).clockAt ω Q.init (μ 0) + p.stepSteps ω κ 0 := h1
+      have h1' : (Lin.sem costModel D Q).clockAt oracle Q.init (μ 1) ≤
+          (Lin.sem costModel D Q).clockAt oracle Q.init (μ 0) + p.stepSteps oracle costModel 0 := h1
       omega
     | succ k =>
       have h2 := (hspec (k + 1)).2.1
@@ -360,8 +360,8 @@ code runs along the open run of the entry function (`EntryCtx.run`), which never
 has `p`'s trace (`EntryLin.events`), and each reactor step runs within the source's steps
 (`EntryCtx.steps`). -/
 theorem entryMachine : EntryMachine.Statement := by
-  intro p T imps Q π entry sz D EL hname hroom hstack σ Ctx hreg hst hld hholds s₀ hc hS ω
-  have E : EntryCtx T imps D Q.mem σ Ctx entry sz s₀ :=
+  intro p T imps Q π entry sz D EL hname hroom hstack symTab Ctx hreg hst hld hholds s₀ hc hS oracle
+  have E : EntryCtx T imps D Q.mem symTab Ctx entry sz s₀ :=
     { compiled := EL.compiled, top := EL.top, len := EL.len, shape := EL.shape, region := hreg
       stable := hst, loaded := hld, holds := hholds, ctx := hc, start := hS, name := hname
       room := hroom, calls := EL.calls }
@@ -369,21 +369,21 @@ theorem entryMachine : EntryMachine.Statement := by
   have hDD : D = D' := (E.region D' hD').symm
   subst hDD
   have hlt : D.toNat + Q.mem < 2 ^ 64 := by have := hR.top; omega
-  have hσD : T.symAt σ D Sel.memSym = some D := by simp [Part.symAt]
-  have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D) = D := by
+  have hσD : T.symAt symTab D Sel.memSym = some D := by simp [Part.symAt]
+  have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt symTab D) = D := by
     rw [Sel.Conv.base_of hσD, conv_absData]; rfl
   -- the open run: never stuck, with `p`'s trace, every state in `OInv`
-  obtain ⟨hns, htr⟩ := EL.events hlt ω
-  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (EL.calls ω)
+  obtain ⟨hns, htr⟩ := EL.events hlt oracle
+  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (EL.calls oracle)
   rw [← hbase] at hns htr hinv
-  have hinv' : ∀ n x, (mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM Q.mem) (T.symAt σ D)
-      (.fixed T.ps.lv) imps κ).run ω (T.viewM Q.mem).init n = some x →
+  have hinv' : ∀ n x, (mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM Q.mem) (T.symAt symTab D)
+      (.fixed T.ps.lv) imps costModel).run oracle (T.viewM Q.mem).init n = some x →
       OInv T.k (Compile.x64C T.o) (T.viewM Q.mem) imps (botRoot (T.viewM Q.mem) .main)
-        ((oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D)) ω x :=
+        ((oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt symTab D)) oracle x :=
     hinv
-  obtain ⟨h1, h2, h3, -⟩ := orun_main S ω hinv' hns
+  obtain ⟨h1, h2, h3, -⟩ := orun_main S oracle hinv' hns
   refine ⟨h1, h2.symm.trans htr, fun n t hn => ?_,
-    (E.steps EL ω).mono fun k => p.stepSteps_le_stepCost ω _ k⟩
+    (E.steps EL oracle).mono fun k => p.stepSteps_le_stepCost oracle _ k⟩
   -- the stack: within the open bound below the start's stack pointer
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show (s₀.regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ _
@@ -424,7 +424,7 @@ theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compi
       ∀ d ∈ M.asm.data, d ∈ A.data)
     (hreg : (Sel.memSym, (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem) ∈ A.bss)
     (hname : T.name T.s.fns.length = entry) (hmain : ∃ f ∈ T.asm.funs, f.name = entry)
-    (hsz : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.φ ≤ sz)
+    (hsz : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.frameModel ≤ sz)
     (hA : Asm.ObjectsOf Millipede.X64.asm A objs)
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs)

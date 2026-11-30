@@ -32,16 +32,16 @@ theorem World.callM_eq (ω : Oracle) (c : Call) (nr : Bool) :
     World.callM ω c nr = (modifyGet fun w => w.call ω c nr : StateM World UInt64) := rfl
 
 /-- An extern call, whose postcondition holds of its answer and the next world. -/
-@[spec] theorem World.callM_spec (ω : Oracle) (c : Call) (nr : Bool) (Q : UInt64 → World → Prop) :
-    ⦃fun w => Q (w.call ω c nr).1 (w.call ω c nr).2⦄ World.callM ω c nr ⦃Q⦄ := by
+@[spec] theorem World.callM_spec (oracle : Oracle) (c : Call) (nr : Bool) (Q : UInt64 → World → Prop) :
+    ⦃fun w => Q (w.call oracle c nr).1 (w.call oracle c nr).2⦄ World.callM oracle c nr ⦃Q⦄ := by
   rw [World.callM_eq]; vcgen
 
 theorem World.askM_eq (ω : Oracle) (c : Call) (nr : Bool) :
     World.askM ω c nr = (modifyGet fun w => w.ask ω c nr : StateM World Reply) := rfl
 
 /-- An extern call writing a buffer, whose postcondition holds of the reply and the next world. -/
-@[spec] theorem World.askM_spec (ω : Oracle) (c : Call) (nr : Bool) (Q : Reply → World → Prop) :
-    ⦃fun w => Q (w.ask ω c nr).1 (w.ask ω c nr).2⦄ World.askM ω c nr ⦃Q⦄ := by
+@[spec] theorem World.askM_spec (oracle : Oracle) (c : Call) (nr : Bool) (Q : Reply → World → Prop) :
+    ⦃fun w => Q (w.ask oracle c nr).1 (w.ask oracle c nr).2⦄ World.askM oracle c nr ⦃Q⦄ := by
   rw [World.askM_eq]; vcgen
 
 /-- A loop of the normal form over `upto n` is `Spec.forIn_list` at `List.range n`, so its
@@ -203,48 +203,48 @@ lemmas about the delivered bytes are stated. -/
 
 /-- An extern call from a live world, as `World.call` computes it. `simp` uses these on the
 worlds that a proof of an event contract builds, whose `halted` field is a literal. -/
-@[simp] theorem World.call_mk_live (ω : Oracle) (c : Call) (h : List Event) :
-    (World.mk h false).call ω c false =
-      (c.value (ω.answer h c), ⟨h ++ [c.event (ω.answer h c)], false⟩) := rfl
+@[simp] theorem World.call_mk_live (oracle : Oracle) (c : Call) (h : List Event) :
+    (World.mk h false).call oracle c false =
+      (c.value (oracle.answer h c), ⟨h ++ [c.event (oracle.answer h c)], false⟩) := rfl
 
-@[simp] theorem World.call_mk_exit (ω : Oracle) (c : Call) (h : List Event) :
-    (World.mk h false).call ω c true = (0, ⟨h ++ [c.event ⟨0, []⟩], true⟩) := rfl
+@[simp] theorem World.call_mk_exit (oracle : Oracle) (c : Call) (h : List Event) :
+    (World.mk h false).call oracle c true = (0, ⟨h ++ [c.event ⟨0, []⟩], true⟩) := rfl
 
-@[simp] theorem World.ask_mk_live (ω : Oracle) (c : Call) (h : List Event) :
-    (World.mk h false).ask ω c false = (ω.answer h c, ⟨h ++ [c.event (ω.answer h c)], false⟩) := rfl
+@[simp] theorem World.ask_mk_live (oracle : Oracle) (c : Call) (h : List Event) :
+    (World.mk h false).ask oracle c false = (oracle.answer h c, ⟨h ++ [c.event (oracle.answer h c)], false⟩) := rfl
 
 /-- The reactor induction, proved once for every program. An invariant `I` of the root that holds
 after `init` and that `step` keeps, with both safe under it, gives `p.Safe` and `I` after every
 step, for every oracle. -/
 theorem Program.safe_of_inv (p : Program) (I : p.State.carrier → Prop)
-    (hi : ∀ ω, p.init.safe ω .nil .nil World.init ∧ I (p.init.denote ω .nil .nil World.init).1)
-    (hs : ∀ ω r w, I r →
-      p.step.safe ω .nil (.cons r .nil) w ∧ I (p.step.denote ω .nil (.cons r .nil) w).1) :
-    p.Safe ∧ ∀ ω n, I (p.run ω n).1 := by
-  have inv : ∀ ω n, I (p.run ω n).1 := fun ω n => by
+    (hi : ∀ oracle, p.init.safe oracle .nil .nil World.init ∧ I (p.init.denote oracle .nil .nil World.init).1)
+    (hs : ∀ oracle r w, I r →
+      p.step.safe oracle .nil (.cons r .nil) w ∧ I (p.step.denote oracle .nil (.cons r .nil) w).1) :
+    p.Safe ∧ ∀ oracle n, I (p.run oracle n).1 := by
+  have inv : ∀ oracle n, I (p.run oracle n).1 := fun oracle n => by
     induction n with
-    | zero => exact (hi ω).2
-    | succ n ih => exact (hs ω _ _ ih).2
-  exact ⟨fun ω => ⟨(hi ω).1, fun n => (hs ω _ _ (inv ω n)).1⟩, inv⟩
+    | zero => exact (hi oracle).2
+    | succ n ih => exact (hs oracle _ _ ih).2
+  exact ⟨fun oracle => ⟨(hi oracle).1, fun n => (hs oracle _ _ (inv oracle n)).1⟩, inv⟩
 
 /-- The reactor induction for obligations in which callees assume well-formed arguments. When
 `init` and `step` satisfy `Exp.WfOk`, every root is well formed, so `step` need only be safe on a
 well-formed root that satisfies `I`. -/
 theorem Program.safe_of_invWf (p : Program) (hi0 : p.init.WfOk) (hs0 : p.step.WfOk)
     (I : p.State.carrier → Prop)
-    (hi : ∀ ω, p.init.safeWf ω .nil .nil World.init ∧ I (p.init.denote ω .nil .nil World.init).1)
-    (hs : ∀ ω r w, Data.wf r → I r →
-      p.step.safeWf ω .nil (.cons r .nil) w ∧ I (p.step.denote ω .nil (.cons r .nil) w).1) :
-    p.Safe ∧ ∀ ω n, I (p.run ω n).1 := by
+    (hi : ∀ oracle, p.init.safeWf oracle .nil .nil World.init ∧ I (p.init.denote oracle .nil .nil World.init).1)
+    (hs : ∀ oracle r w, Data.wf r → I r →
+      p.step.safeWf oracle .nil (.cons r .nil) w ∧ I (p.step.denote oracle .nil (.cons r .nil) w).1) :
+    p.Safe ∧ ∀ oracle n, I (p.run oracle n).1 := by
   have h := p.safe_of_inv (fun r => Data.wf r ∧ I r)
-    (fun ω =>
-      have h0 := Exp.safe_of_safeWf ω FEnv.wfOut_nil _ hi0 .nil _ trivial (hi ω).1
-      ⟨h0, Exp.denote_wf ω FEnv.wfOut_nil _ hi0 .nil _ trivial h0, (hi ω).2⟩)
-    (fun ω r w hr =>
-      have h1 := Exp.safe_of_safeWf ω FEnv.wfOut_nil _ hs0 (.cons r .nil) _ ⟨hr.1, trivial⟩
-        (hs ω r w hr.1 hr.2).1
-      ⟨h1, Exp.denote_wf ω FEnv.wfOut_nil _ hs0 (.cons r .nil) _ ⟨hr.1, trivial⟩ h1, (hs ω r w hr.1 hr.2).2⟩)
-  exact ⟨h.1, fun ω n => (h.2 ω n).2⟩
+    (fun oracle =>
+      have h0 := Exp.safe_of_safeWf oracle FEnv.wfOut_nil _ hi0 .nil _ trivial (hi oracle).1
+      ⟨h0, Exp.denote_wf oracle FEnv.wfOut_nil _ hi0 .nil _ trivial h0, (hi oracle).2⟩)
+    (fun oracle r w hr =>
+      have h1 := Exp.safe_of_safeWf oracle FEnv.wfOut_nil _ hs0 (.cons r .nil) _ ⟨hr.1, trivial⟩
+        (hs oracle r w hr.1 hr.2).1
+      ⟨h1, Exp.denote_wf oracle FEnv.wfOut_nil _ hs0 (.cons r .nil) _ ⟨hr.1, trivial⟩ h1, (hs oracle r w hr.1 hr.2).2⟩)
+  exact ⟨h.1, fun oracle n => (h.2 oracle n).2⟩
 
 /-! ## Well-formedness laws of the generic lenses and constructors
 
@@ -294,12 +294,12 @@ theorem Env.elems_wf {t : Ty} : (n : Nat) → (env : Env (List.replicate n t)) �
 
 /-- The clause of `Exp.WfOk` for a call whose `requires` starts with well-formed arguments, after
 `simp` has taken the `requires` apart into one hypothesis. -/
-@[simp] theorem Env.forall_wf_imp {Γ : List Ty} (p : Env Γ → Prop) :
-    (∀ env : Env Γ, env.wf → p env → env.wf) = True := eq_true fun _ h _ => h
+@[simp] theorem Env.forall_wf_imp {varTypes : List Ty} (p : Env varTypes → Prop) :
+    (∀ env : Env varTypes, env.wf → p env → env.wf) = True := eq_true fun _ h _ => h
 
 /-- The clause of `Exp.WfOk` for a call, after `simp` has taken the `requires` apart into two
 hypotheses. -/
-@[simp] theorem Env.forall_wf_imp₂ {Γ : List Ty} (p q : Env Γ → Prop) :
-    (∀ env : Env Γ, env.wf → p env → q env → env.wf) = True := eq_true fun _ h _ _ => h
+@[simp] theorem Env.forall_wf_imp₂ {varTypes : List Ty} (p q : Env varTypes → Prop) :
+    (∀ env : Env varTypes, env.wf → p env → q env → env.wf) = True := eq_true fun _ h _ _ => h
 
 end Millipede

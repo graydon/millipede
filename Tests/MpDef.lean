@@ -28,7 +28,7 @@ namespace Millipede.Tests.MpDef
 open Millipede Std.WP
 
 /-- An oracle that always answers 0, for kernel evaluation of closed runs. -/
-def ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
 
 set_option experimental.vcgen true
 
@@ -50,17 +50,17 @@ example : clampAdd.exp =
   rfl
 
 /-- The equation between the term's meaning and the Lean function, for every oracle and world. -/
-example (ω : Oracle) (w : World) (x y : UInt64) :
-    clampAdd.exp.denote ω .nil (.cons y (.cons x .nil)) w = ((clampAdd x y).run, w) :=
-  clampAdd.exp_denote ω w x y
+example (oracle : Oracle) (w : World) (x y : UInt64) :
+    clampAdd.exp.denote oracle .nil (.cons y (.cons x .nil)) w = ((clampAdd x y).run, w) :=
+  clampAdd.exp_denote oracle w x y
 
 example : clampAdd.fn.wf = true := clampAdd.wf
 example : clampAdd.fn = ⟨"clampAdd", clampAdd.exp, fun _ => True⟩ := rfl
 
 /-- Kernel evaluation of the term gives the expected values. -/
-example (ω : Oracle) : (clampAdd.exp.denote ω .nil (.cons 4 (.cons 3 .nil)) World.init).1 = 7 := rfl
-example (ω : Oracle) :
-    (clampAdd.exp.denote ω .nil (.cons 1 (.cons 18446744073709551615 .nil)) World.init).1 =
+example (oracle : Oracle) : (clampAdd.exp.denote oracle .nil (.cons 4 (.cons 3 .nil)) World.init).1 = 7 := rfl
+example (oracle : Oracle) :
+    (clampAdd.exp.denote oracle .nil (.cons 1 (.cons 18446744073709551615 .nil)) World.init).1 =
       18446744073709551615 := rfl
 
 /-- `clampAdd` is saturating addition. -/
@@ -73,7 +73,7 @@ example (ω : Oracle) :
     simp only [UInt64.lt_iff_toNat_lt, UInt64.toNat_add, UInt64.size] at * <;> simp <;> omega
 
 -- `#mp_cost` prints the static cost bound symbolically, or as a number under a given cost model.
-/-- info: cost clampAdd ≤ κ.atom + κ.ite + 2 * κ.let_ + 2 * κ.prim + κ.word -/
+/-- info: cost clampAdd ≤ costModel.atom + costModel.ite + 2 * costModel.let_ + 2 * costModel.prim + costModel.word -/
 #guard_msgs in
 #mp_cost clampAdd
 
@@ -97,7 +97,8 @@ theorem clamp3_spec (a b c : UInt64) :
   all_goals grind
 
 -- The caller's cost includes the cost of the callees' bodies.
-/-- info: cost clamp3 ≤ 2 * κ.atom + 2 * κ.call + 2 * κ.ite + 5 * κ.let_ + 4 * κ.prim + 8 * κ.word -/
+/-- info: cost clamp3 ≤ 2 * costModel.atom + 2 * costModel.call + 2 * costModel.ite + 5 * costModel.let_ + 4 * costModel.prim +
+  8 * costModel.word -/
 #guard_msgs in
 #mp_cost clamp3
 
@@ -145,10 +146,12 @@ mp def sumTo (n : UInt64) : UInt64 := do
     acc := acc +% i
   acc
 
-example : (sumTo.exp.denote ω0 .nil (.cons 4 .nil) World.init).1 = 6 := by decide +kernel
-example : (sumTo.exp.denote ω0 .nil (.cons 100 .nil) World.init).1 = 45 := by decide +kernel
+example : (sumTo.exp.denote oracle0 .nil (.cons 4 .nil) World.init).1 = 6 := by decide +kernel
+example : (sumTo.exp.denote oracle0 .nil (.cons 100 .nil) World.init).1 = 45 := by decide +kernel
 
-/-- info: cost sumTo ≤ κ.atom + 10 * κ.ctor + 10 * κ.iter + 30 * κ.let_ + κ.loop + 40 * κ.prim + 22 * κ.word -/
+/-- info: cost sumTo ≤ costModel.atom + 10 * costModel.ctor + 10 * costModel.iter + 30 * costModel.let_ + costModel.loop +
+    40 * costModel.prim +
+  22 * costModel.word -/
 #guard_msgs in
 #mp_cost sumTo
 
@@ -160,7 +163,7 @@ mp def clampSum (x : UInt64) : UInt64 := do
     acc := if t == 0 then 1 else t
   acc
 
-example : (clampSum.exp.denote ω0 .nil (.cons 1 .nil) World.init).1 = 11 := by decide +kernel
+example : (clampSum.exp.denote oracle0 .nil (.cons 1 .nil) World.init).1 = 11 := by decide +kernel
 
 /-! ## `Result` -/
 
@@ -188,8 +191,8 @@ mp def useDiv (x y : UInt64) : UInt64 :=
   | ok q => q
   | err e => e +% 100
 
-example : (useDiv.exp.denote ω0 .nil (.cons 0 (.cons 7 .nil)) World.init).1 = 101 := by decide +kernel
-example : (useDiv.exp.denote ω0 .nil (.cons 2 (.cons 7 .nil)) World.init).1 = 3 := by decide +kernel
+example : (useDiv.exp.denote oracle0 .nil (.cons 0 (.cons 7 .nil)) World.init).1 = 101 := by decide +kernel
+example : (useDiv.exp.denote oracle0 .nil (.cons 2 (.cons 7 .nil)) World.init).1 = 3 := by decide +kernel
 
 /-- A linear parameter used once, a linear let, and a linear loop accumulator. -/
 mp def passOn (r : Result UInt64 UInt64) (b : Bool) : Result UInt64 UInt64 := do
@@ -203,7 +206,7 @@ mp def passOn (r : Result UInt64 UInt64) (b : Bool) : Result UInt64 UInt64 := do
   acc
 
 example :
-    exceptEq (passOn.exp.denote ω0 .nil (.cons true (.cons (.ok 1) .nil)) World.init).1 (.ok 4) :=
+    exceptEq (passOn.exp.denote oracle0 .nil (.cons true (.cons (.ok 1) .nil)) World.init).1 (.ok 4) :=
   by decide +kernel
 example : passOn.fn.wf = true := passOn.wf
 
@@ -222,17 +225,17 @@ mp def hello : UInt64 :=
   let _x := exit 0
   r
 
-example : hello = fun ω => (do
-    let v ← World.callM ω { sym := "write", args := [1], bytesIn := [[104, 105, 10]] } false
-    let _ ← World.callM ω { sym := "exit", args := [0], bytesIn := [] } true
+example : hello = fun oracle => (do
+    let v ← World.callM oracle { sym := "write", args := [1], bytesIn := [[104, 105, 10]] } false
+    let _ ← World.callM oracle { sym := "exit", args := [0], bytesIn := [] } true
     pure v) := rfl
 
 /-- For every oracle, `hello` produces exactly the `write` event, answered by the oracle, and the
 `exit` event, and then halts. -/
-theorem hello_world (ω : Oracle) :
-    (hello.exp.denote ω .nil .nil World.init).2 =
+theorem hello_world (oracle : Oracle) :
+    (hello.exp.denote oracle .nil .nil World.init).2 =
       ⟨[⟨"write", [1], [[104, 105, 10]],
-          (ω.answer [] ⟨"write", [1], [[104, 105, 10]], []⟩).result, []⟩,
+          (oracle.answer [] ⟨"write", [1], [[104, 105, 10]], []⟩).result, []⟩,
         ⟨"exit", [0], [], 0, []⟩], true⟩ := by
   rw [hello.exp_denote]
   simp [hello, World.callM, World.call, World.init, Call.event, fitOut, StateT.run, bind,
@@ -241,11 +244,13 @@ theorem hello_world (ω : Oracle) :
 /-- An effectful caller of a pure and an effectful function. -/
 mp def helloPlus (k : UInt64) : UInt64 := hello +% clampAdd k 1
 
-example : helloPlus = fun ω k => (do
-    let v ← hello ω
+example : helloPlus = fun oracle k => (do
+    let v ← hello oracle
     pure (v + (clampAdd k 1).run)) := rfl
 
-/-- info: cost helloPlus ≤ 2 * κ.atom + 2 * κ.call + 2 * κ.ext + κ.ite + 6 * κ.let_ + 3 * κ.prim + 6 * κ.word -/
+/-- info: cost helloPlus ≤ 2 * costModel.atom + 2 * costModel.call + 2 * costModel.ext + costModel.ite + 6 * costModel.let_ +
+    3 * costModel.prim +
+  6 * costModel.word -/
 #guard_msgs in
 #mp_cost helloPlus
 
@@ -257,14 +262,17 @@ mp def writeN (k : UInt64) : UInt64 := do
     acc := acc +% write 1 "x"
   acc
 
-example : writeN = fun ω k =>
+example : writeN = fun oracle k =>
     forIn (List.range 3) (0 : UInt64) (fun i acc =>
       if UInt64.ofNat i < k then (do
-        let x ← World.callM ω { sym := "write", args := [1], bytesIn := [[120]] } false
+        let x ← World.callM oracle { sym := "write", args := [1], bytesIn := [[120]] } false
         pure (ForInStep.yield (acc + x)))
       else pure (ForInStep.done acc)) := rfl
 
-/-- info: cost writeN ≤ κ.atom + 3 * κ.ctor + 3 * κ.ext + 3 * κ.iter + 9 * κ.let_ + κ.loop + 9 * κ.prim + 8 * κ.word -/
+/-- info: cost writeN ≤ costModel.atom + 3 * costModel.ctor + 3 * costModel.ext + 3 * costModel.iter + 9 * costModel.let_ +
+      costModel.loop +
+    9 * costModel.prim +
+  8 * costModel.word -/
 #guard_msgs in
 #mp_cost writeN
 

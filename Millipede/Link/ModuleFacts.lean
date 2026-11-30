@@ -81,7 +81,7 @@ budget check under the module's potentials, because the module's compile checked
 functions and a stub has no code. -/
 theorem Part.budget {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (mm : Nat) :
     Sel.funsOk ((Millipede.X64.counts P.k (Compile.x64C P.o) P.o.selX64 (some P.ps.lv)).ins
-      (P.viewM mm)) (RegAlloc.retLen (P.viewM mm)) Millipede.X64.κ P.ps.pot.get 0 (P.viewM mm).funs
+      (P.viewM mm)) (RegAlloc.retLen (P.viewM mm)) Millipede.X64.costModel P.ps.pot.get 0 (P.viewM mm).funs
       = true := by
   have hb := (emit_budget M.emit).1
   have hag := Millipede.X64.instrsArr_agree P.k (Compile.x64C P.o) P.o.selX64 (some P.ps.lv)

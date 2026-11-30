@@ -272,28 +272,28 @@ theorem patchArr_toList : ∀ (a : Array UInt8) (off : Nat) (ns : List UInt8),
     rw [patchArr, patchArr_toList, patchBytes_cons, Array.toList_setIfInBounds]
 
 /-- `applyRelocs` on an array. -/
-def applyRelocsArr (σ : String → Option UInt64) (base : UInt64) (sec : Nat) :
+def applyRelocsArr (symTab : String → Option UInt64) (base : UInt64) (sec : Nat) :
     List Reloc → Array UInt8 → Option (Array UInt8)
   | [], bs => some bs
   | r :: rs, bs =>
     if r.sec = sec then
-      match σ r.sym with
+      match symTab r.sym with
       | none => none
       | some S =>
         match r.kind.patch S (base + UInt64.ofNat r.offset) r.addend
             (bs.extract r.offset (r.offset + r.kind.width)).toList with
         | none => none
-        | some v => applyRelocsArr σ base sec rs (patchArr bs r.offset v)
-    else applyRelocsArr σ base sec rs bs
+        | some v => applyRelocsArr symTab base sec rs (patchArr bs r.offset v)
+    else applyRelocsArr symTab base sec rs bs
 
-theorem applyRelocsArr_toList (σ : String → Option UInt64) (base : UInt64) (sec : Nat) :
+theorem applyRelocsArr_toList (symTab : String → Option UInt64) (base : UInt64) (sec : Nat) :
     ∀ (rs : List Reloc) (a : Array UInt8),
-      (applyRelocsArr σ base sec rs a).map Array.toList = applyRelocs σ base sec rs a.toList
+      (applyRelocsArr symTab base sec rs a).map Array.toList = applyRelocs symTab base sec rs a.toList
   | [], _ => rfl
   | r :: rs, a => by
     simp only [applyRelocsArr, applyRelocs]
     split
-    · cases σ r.sym with
+    · cases symTab r.sym with
       | none => rfl
       | some S =>
         dsimp only
@@ -301,16 +301,16 @@ theorem applyRelocsArr_toList (σ : String → Option UInt64) (base : UInt64) (s
         cases r.kind.patch S (base + UInt64.ofNat r.offset) r.addend
             ((a.toList.drop r.offset).take r.kind.width) with
         | none => rfl
-        | some v => dsimp only; rw [applyRelocsArr_toList σ base sec rs, patchArr_toList]
-    · exact applyRelocsArr_toList σ base sec rs a
+        | some v => dsimp only; rw [applyRelocsArr_toList symTab base sec rs, patchArr_toList]
+    · exact applyRelocsArr_toList symTab base sec rs a
 
 /-- `applyRelocs` computed through an array, which is what the compiled code runs. -/
-def applyRelocsFast (σ : String → Option UInt64) (base : UInt64) (sec : Nat) (rs : List Reloc)
+def applyRelocsFast (symTab : String → Option UInt64) (base : UInt64) (sec : Nat) (rs : List Reloc)
     (bs : List UInt8) : Option (List UInt8) :=
-  (applyRelocsArr σ base sec rs bs.toArray).map Array.toList
+  (applyRelocsArr symTab base sec rs bs.toArray).map Array.toList
 
 @[csimp] theorem applyRelocs_eq_fast : @applyRelocs = @applyRelocsFast := by
-  funext σ base sec rs bs
+  funext symTab base sec rs bs
   simp only [applyRelocsFast, applyRelocsArr_toList]
 
 /-- The bytes of a placed section, which are its relocated bytes followed by the zero fill. -/
@@ -320,8 +320,8 @@ def content (L : Layout) (objs : List Obj) (it : Item) (a : Nat) : Option (List 
 
 /-- `content` through symbol tables, which is what the compiled code runs. -/
 def contentFast (L : Layout) (objs : List Obj) (it : Item) (a : Nat) : Option (List UInt8) :=
-  let σ := resolveWith L it.obj (localTable objs it.obj) (globalTable 0 objs)
-  (applyRelocs σ (UInt64.ofNat a) it.idx it.relocs it.sec.bytes).map
+  let symTab := resolveWith L it.obj (localTable objs it.obj) (globalTable 0 objs)
+  (applyRelocs symTab (UInt64.ofNat a) it.idx it.relocs it.sec.bytes).map
     (· ++ List.replicate it.sec.bssSize 0)
 
 @[csimp] theorem content_eq_fast : @content = @contentFast := by
@@ -379,11 +379,11 @@ def relocsOk (L : Layout) (objs : List Obj) (j : Nat) (o : Obj) : Bool :=
 code runs. -/
 def relocsOkFast (L : Layout) (objs : List Obj) (j : Nat) (o : Obj) : Bool :=
   let lens := (o.sections.map fun s => s.bytes.length).toArray
-  let σ := resolveWith L j (localTable objs j) (globalTable 0 objs)
+  let symTab := resolveWith L j (localTable objs j) (globalTable 0 objs)
   o.relocs.all fun r =>
     match lens[r.sec]? with
     | none => false
-    | some n => r.offset + r.kind.width ≤ n && (σ r.sym).isSome
+    | some n => r.offset + r.kind.width ≤ n && (symTab r.sym).isSome
 
 @[csimp] theorem relocsOk_eq_fast : @relocsOk = @relocsOkFast := by
   funext L objs j o

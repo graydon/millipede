@@ -67,15 +67,15 @@ theorem range_bword (b : Bool) (lo len : UInt64) {n : Nat} (hn : n < UInt64.size
     cases b <;> cases (decide (len ≤ UInt64.ofNat n - lo)) <;> simp [bword]
 
 /-- One bound test `i < n`, combined with `RY` by a bitwise and. -/
-theorem checkLt_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {bp n nn : Nat} {env : Env Γ}
+theorem checkLt_runs {varTypes : List Ty} (i : Atom varTypes .usize) {locs : List Loc} {S : List SI}
+    {W : List Bool} {bp n nn : Nat} {env : Env varTypes}
     {f : Frame} {h : Heap} {b : Bool} (hn : n < UInt64.size) (hf : f BP = UInt64.ofNat bp)
-    (hY : f RY = bword b) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hl : Lay bp nn Γ ρ S W)
+    (hY : f RY = bword b) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hl : Lay bp nn varTypes locs S W)
     (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
     (hnL : run.span.Covers bp (bp + nn))
     (hnU : bp + nn ≤ UInt64.size) (hab : Above run.span.lo S) :
-    ∃ f', Runs run (.seq (atomWord i ρ RX) (.seq (.bin .ult RX (.slot RX) (.imm (UInt64.ofNat n)))
+    ∃ f', Runs run (.seq (atomWord i locs RX) (.seq (.bin .ult RX (.slot RX) (.imm (UInt64.ofNat n)))
         (.bin .band RY (.slot RY) (.slot RX)))) f h f' h ∧ f' BP = f BP ∧
       f' RY = bword (b && decide ((i.denote env).toNat < n)) ∧ ∀ x, x ≠ RX → x ≠ RY → f' x = f x := by
   refine ⟨_, Runs.seq (atomWord_usize i RX hf henv hfe hl hnh hnL hnU hab) (Runs.seq
@@ -87,12 +87,12 @@ theorem checkLt_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : Li
   · intro x h1 h2; simp [Frame.set, h1, h2]
 
 /-- The run-time check of a place computes `Place.check` into `RY` and leaves memory unchanged. -/
-theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {bp nn : Nat}
-    {env : Env Γ} {h : Heap}
-    (henv : MEnvRel h bp env ρ S) (hl : Lay bp nn Γ ρ S W) (hnL : run.span.Covers bp (bp + nn))
+theorem placeCheck_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {bp nn : Nat}
+    {env : Env varTypes} {h : Heap}
+    (henv : MEnvRel h bp env locs S) (hl : Lay bp nn varTypes locs S W) (hnL : run.span.Covers bp (bp + nn))
     (hnU : bp + nn ≤ UInt64.size) (hab : Above run.span.lo S) :
-    ∀ {t : Ty} (p : Place Γ t) (c : Stmt) (f : Frame), f BP = UInt64.ofNat bp → FEnvRel f env ρ S →
-      placeCheck p ρ = some c → p.IdxNH S →
+    ∀ {t : Ty} (p : Place varTypes t) (c : Stmt) (f : Frame), f BP = UInt64.ofNat bp → FEnvRel f env locs S →
+      placeCheck p locs = some c → p.IdxNH S →
       ∃ f', Runs run c f h f' h ∧ f' BP = f BP ∧ f' RY = bword (p.check env) := by
   intro t p
   induction p with
@@ -207,8 +207,8 @@ theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
     · cases hc
 
 /-- Whether a place has a run-time check does not depend on the layout. -/
-theorem placeCheck_isSome {Γ : List Ty} (ρ ρ' : List Loc) :
-    ∀ {t : Ty} (p : Place Γ t), (placeCheck p ρ).isSome = (placeCheck p ρ').isSome := by
+theorem placeCheck_isSome {varTypes : List Ty} (locs locs' : List Loc) :
+    ∀ {t : Ty} (p : Place varTypes t), (placeCheck p locs).isSome = (placeCheck p locs').isSome := by
   intro t p
   induction p with
   | var => rfl
@@ -227,7 +227,7 @@ theorem result_unit_size : (Ty.result .unit .unit).size = 1 := by decide
 
 /-- The case of `guard (valid p)`, in which the check's bit is the tag byte of the
 `Result Unit Unit`. -/
-theorem msound_guard {Γ : List Ty} {t : Ty} (p : Place Γ t) (hck : p.checkable = true)
+theorem msound_guard {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (hck : p.checkable = true)
     (hp : (placeCheck p []).isSome = true) : MSoundAt run (.guard (.valid p hck)) := by
   refine .leaf fun shape d env k f h w c H => ?_
   have hdn := H.dn0; have hd := H.away0; have hb := H.noWrap; have hbL := H.inSpan

@@ -45,40 +45,40 @@ def stepσ : CostSummary := fun n =>
   else none
 
 /-- Every call that `stepσ` charges stays within its charge. -/
-theorem step_calls (ω : Oracle) : httpd.step.SumWithin ω .nil X64.κ .nil stepσ := by
+theorem step_calls (oracle : Oracle) : httpd.step.SumWithin oracle .nil X64.costModel .nil stepσ := by
   simp only [httpd, stepR.exp, serveNext.exp, classify.exp, Exp.SumWithin, stepσ, String.reduceEq,
     ↓reduceIte, Bool.false_eq_true, Hb.of, List.isEmpty_nil, List.isEmpty_cons, Bool.not_true,
     Bool.not_false, and_true, true_and, writeOut.steps_x64, writeLog.steps_x64, readMore.steps_x64,
     serveDec.steps_x64, findEnd.steps_x64, Dec.refuse.steps_x64, Dec.more.steps_x64,
     scan.steps_x64, parseReqLine.steps_x64, routeAt.steps_x64, implies_true]
-  exact fun env w h => parseHeaders.steps_x64 ω env w h.2
+  exact fun env w h => parseHeaders.steps_x64 oracle env w h.2
 
 /-- A reactor step of a safe program takes at most the step's static cost under a summary that
 every call stays within. Stated for every program, so that its proof does not unfold a step. -/
-theorem Program.stepSteps_le_costSum (p : Program) (hp : p.Safe) (ω : Oracle) (κ : CostModel)
-    (σ : CostSummary) (h : p.step.SumWithin ω .nil κ .nil σ) (k : Nat) :
-    p.stepSteps ω κ (k + 1) ≤ p.step.costSum κ .nil σ p.stepHb :=
-  Exp.exec_steps_le_costSum ω κ σ p.step h p.stepHb _ _ ((hp ω).2 k)
+theorem Program.stepSteps_le_costSum (p : Program) (hp : p.Safe) (oracle : Oracle) (costModel : CostModel)
+    (summary : CostSummary) (h : p.step.SumWithin oracle .nil costModel .nil summary) (k : Nat) :
+    p.stepSteps oracle costModel (k + 1) ≤ p.step.costSum costModel .nil summary p.stepHb :=
+  Exp.exec_steps_le_costSum oracle costModel summary p.step h p.stepHb _ _ ((hp oracle).2 k)
 
 /-- The step's static cost under `stepσ`. -/
-theorem step_costSum : httpd.step.costSum X64.κ .nil stepσ httpd.stepHb = 25726583 := by
+theorem step_costSum : httpd.step.costSum X64.costModel .nil stepσ httpd.stepHb = 25726583 := by
   decide +kernel
 
 /-- The server's reactor steps each take at most 100,000,000 steps of the source semantics under
-`X64.κ`, for every oracle. -/
-theorem httpd.stepBound (ω : Oracle) (k : Nat) : httpd.stepSteps ω X64.κ (k + 1) ≤ 100000000 :=
-  Nat.le_trans (Program.stepSteps_le_costSum httpd httpd.safe ω X64.κ stepσ (step_calls ω) k)
+`X64.costModel`, for every oracle. -/
+theorem httpd.stepBound (oracle : Oracle) (k : Nat) : httpd.stepSteps oracle X64.costModel (k + 1) ≤ 100000000 :=
+  Nat.le_trans (Program.stepSteps_le_costSum httpd httpd.safe oracle X64.costModel stepσ (step_calls oracle) k)
     (step_costSum ▸ (by decide))
 
 /-- On x64 Linux, the image of the server runs at most 100,000,000 instructions in each reactor
 step, and at most the static cost of `init` before the first. -/
 theorem httpd.machineBound (b : ByteArray) (hb : compile httpd x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧ ∀ ω : Oracle,
-      (Machine.run x64Linux s₀ ω).StepsWithin (httpd.events ω)
-        (fun k => if k = 0 then httpd.init.cost X64.κ .nil .copy else 100000000) :=
-  compile_path httpd b _ hb httpd.safe fun ω k => by
+    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧ ∀ oracle : Oracle,
+      (Machine.run x64Linux s₀ oracle).StepsWithin (httpd.events oracle)
+        (fun k => if k = 0 then httpd.init.cost X64.costModel .nil .copy else 100000000) :=
+  compile_path httpd b _ hb httpd.safe fun oracle k => by
     cases k with
-    | zero => exact Program.stepSteps_le_stepCost httpd ω X64.κ 0
-    | succ k => exact httpd.stepBound ω k
+    | zero => exact Program.stepSteps_le_stepCost httpd oracle X64.costModel 0
+    | succ k => exact httpd.stepBound oracle k
 
 end Httpd

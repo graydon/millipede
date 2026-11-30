@@ -180,12 +180,12 @@ the last included, at most `sg.stack` bytes below the caller's `rsp` before the 
 state within the instructions that `sg.cost` gives for that entry.
 That state is the return with the meaning's outcome or, when the meaning's world has halted, a halted state with that world. -/
 def Spec (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (F : Meaning) : Prop :=
-  ∀ (ω : Oracle) (args : List UInt64) (s : MState Regs), Ctx s.mem → Pre sg m args s →
-    sg.pre ω (sg.baseOf s.regs args) args s.mem.bytes s.world →
-    let o := F ω (sg.baseOf s.regs args) args s.mem.bytes s.world
-    ∃ n s' c, msem.run ω (s, 0) n = some (s', c) ∧
-      c ≤ sg.cost ω (sg.baseOf s.regs args) args s.mem.bytes s.world ∧
-      (∀ i, i ≤ n → ∃ t, msem.run ω (s, 0) i = some t ∧
+  ∀ (oracle : Oracle) (args : List UInt64) (s : MState Regs), Ctx s.mem → Pre sg m args s →
+    sg.pre oracle (sg.baseOf s.regs args) args s.mem.bytes s.world →
+    let o := F oracle (sg.baseOf s.regs args) args s.mem.bytes s.world
+    ∃ n s' c, msem.run oracle (s, 0) n = some (s', c) ∧
+      c ≤ sg.cost oracle (sg.baseOf s.regs args) args s.mem.bytes s.world ∧
+      (∀ i, i ≤ n → ∃ t, msem.run oracle (s, 0) i = some t ∧
         (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
       (if o.world.halted then s'.world = o.world else Post sg args s s' o)
 
@@ -198,51 +198,51 @@ in memories that satisfy `Ctx`. From every entry state that meets the signature'
 every outcome and clock that `R` relates to the entry, the machine runs as `Spec` asks, with the outcome and with the clock plus
 `cg` as the bound. -/
 def Meets (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (R : Answers) (cg : Nat) : Prop :=
-  ∀ (ω : Oracle) (args : List UInt64) (s : MState Regs) (o : Outcome) (clk : Nat), Ctx s.mem →
-    Pre sg m args s → sg.pre ω (sg.baseOf s.regs args) args s.mem.bytes s.world →
-    R ω (sg.baseOf s.regs args) args s.mem.bytes s.world o clk →
-    ∃ n s' c, msem.run ω (s, 0) n = some (s', c) ∧ c ≤ clk + cg ∧
-      (∀ i, i ≤ n → ∃ t, msem.run ω (s, 0) i = some t ∧
+  ∀ (oracle : Oracle) (args : List UInt64) (s : MState Regs) (o : Outcome) (clk : Nat), Ctx s.mem →
+    Pre sg m args s → sg.pre oracle (sg.baseOf s.regs args) args s.mem.bytes s.world →
+    R oracle (sg.baseOf s.regs args) args s.mem.bytes s.world o clk →
+    ∃ n s' c, msem.run oracle (s, 0) n = some (s', c) ∧ c ≤ clk + cg ∧
+      (∀ i, i ≤ n → ∃ t, msem.run oracle (s, 0) i = some t ∧
         (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
       (if o.world.halted then s'.world = o.world else Post sg args s s' o)
 
 open Classical in
 /-- An outcome and a clock that `R` relates to the entry, when there is one. -/
-noncomputable def answerOf (R : Answers) (ω : Oracle) (b : UInt64) (vs : List UInt64)
+noncomputable def answerOf (R : Answers) (oracle : Oracle) (b : UInt64) (vs : List UInt64)
     (h : UInt64 → UInt8) (w : World) : Outcome × Nat :=
-  if hx : ∃ p : Outcome × Nat, R ω b vs h w p.1 p.2 then Classical.choose hx else (⟨[], h, w⟩, 0)
+  if hx : ∃ p : Outcome × Nat, R oracle b vs h w p.1 p.2 then Classical.choose hx else (⟨[], h, w⟩, 0)
 
-theorem answerOf_spec {R : Answers} {ω : Oracle} {b : UInt64} {vs : List UInt64}
-    {h : UInt64 → UInt8} {w : World} (hx : ∃ o clk, R ω b vs h w o clk) :
-    R ω b vs h w (answerOf R ω b vs h w).1 (answerOf R ω b vs h w).2 := by
-  have hx' : ∃ p : Outcome × Nat, R ω b vs h w p.1 p.2 :=
+theorem answerOf_spec {R : Answers} {oracle : Oracle} {b : UInt64} {vs : List UInt64}
+    {h : UInt64 → UInt8} {w : World} (hx : ∃ o clk, R oracle b vs h w o clk) :
+    R oracle b vs h w (answerOf R oracle b vs h w).1 (answerOf R oracle b vs h w).2 := by
+  have hx' : ∃ p : Outcome × Nat, R oracle b vs h w p.1 p.2 :=
     let ⟨o, c, hr⟩ := hx; ⟨(o, c), hr⟩
   simp only [answerOf, hx', ↓reduceDIte]
   exact Classical.choose_spec hx'
 
 /-- The meaning that `R` answers. -/
 noncomputable def Answers.mean (R : Answers) : Meaning :=
-  fun ω b vs h w => (answerOf R ω b vs h w).1
+  fun oracle b vs h w => (answerOf R oracle b vs h w).1
 
 /-- The bound of `cg` instructions more than the clock that `R` answers. -/
 noncomputable def Answers.cost (R : Answers) (cg : Nat) : Cost :=
-  fun ω b vs h w => (answerOf R ω b vs h w).2 + cg
+  fun oracle b vs h w => (answerOf R oracle b vs h w).2 + cg
 
 /-- `R` answers every entry of a call of signature `sg` at `m` in a `Ctx` memory that meets the
 signature's precondition. -/
 def Answers.Total (R : Answers) (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) : Prop :=
-  ∀ ω args (s : MState Regs), Ctx s.mem → Pre sg m args s →
-    sg.pre ω (sg.baseOf s.regs args) args s.mem.bytes s.world →
-    ∃ o clk, R ω (sg.baseOf s.regs args) args s.mem.bytes s.world o clk
+  ∀ oracle args (s : MState Regs), Ctx s.mem → Pre sg m args s →
+    sg.pre oracle (sg.baseOf s.regs args) args s.mem.bytes s.world →
+    ∃ o clk, R oracle (sg.baseOf s.regs args) args s.mem.bytes s.world o clk
 
 /-- Code that computes what `R` answers meets the contract with `R`'s meaning, when `R` answers
 every entry and the signature's bound is `R`'s clock plus `cg`. -/
 theorem Meets.spec {Ctx : Memory → Prop} {sg : Sig} {m : UInt64} {R : Answers} {cg : Nat}
     (h : Meets Ctx sg m R cg) (hc : sg.cost = R.cost cg) (ht : R.Total Ctx sg m) :
     Spec Ctx sg m R.mean := by
-  intro ω args s hs hp hpre
+  intro oracle args s hs hp hpre
   obtain ⟨n, s', c, hr, hle, hst, hpost⟩ :=
-    h ω args s _ _ hs hp hpre (answerOf_spec (ht ω args s hs hp hpre))
+    h oracle args s _ _ hs hp hpre (answerOf_spec (ht oracle args s hs hp hpre))
   exact ⟨n, s', c, hr, by rw [hc]; exact hle, hst, hpost⟩
 
 /-- A memory property survives the stores of a call. -/
@@ -251,12 +251,12 @@ def Stable (Ctx : Memory → Prop) : Prop := ∀ m m', Memory.Frame m m' → Ctx
 /-- A meet of a contract holds in every smaller context. -/
 theorem Spec.mono_ctx {Ctx Ctx' : Memory → Prop} {sg : Sig} {m : UInt64} {F : Meaning}
     (h : Spec Ctx sg m F) (hc : ∀ x, Ctx' x → Ctx x) : Spec Ctx' sg m F :=
-  fun ω args s hs hp => h ω args s (hc _ hs) hp
+  fun oracle args s hs hp => h oracle args s (hc _ hs) hp
 
 /-- Programs loaded in a memory without pages both writable and executable stay loaded through
 stores. -/
-theorem stable_loaded (P : Asm.Prog Millipede.X64.arch) (σ : String → Option UInt64) :
-    Stable fun m => P.Loaded σ m ∧ m.WxorX :=
+theorem stable_loaded (P : Asm.Prog Millipede.X64.arch) (symTab : String → Option UInt64) :
+    Stable fun m => P.Loaded symTab m ∧ m.WxorX :=
   fun _ _ hF ⟨hL, hw⟩ => ⟨Sel.loaded_frame hL hw hF, hF.wxorx hw⟩
 
 /-- A memory property survives narrowing write permission to any set of addresses. The context
@@ -266,8 +266,8 @@ permission and only takes write permission away. -/
 def Restricts (Ctx : Memory → Prop) : Prop := ∀ m W, Ctx m → Ctx (m.restrict W)
 
 /-- The context of a linked image survives narrowing write permission. -/
-theorem restricts_loaded (P : Asm.Prog Millipede.X64.arch) (σ : String → Option UInt64) :
-    Restricts fun m => P.Loaded σ m ∧ m.WxorX := by
+theorem restricts_loaded (P : Asm.Prog Millipede.X64.arch) (symTab : String → Option UInt64) :
+    Restricts fun m => P.Loaded symTab m ∧ m.WxorX := by
   intro m W ⟨hL, hwx⟩
   have hn := Memory.restrict_narrow m W
   refine ⟨⟨fun f hf => ?_, fun d hd => ?_⟩, Memory.restrict_wx hwx W⟩

@@ -212,7 +212,7 @@ partial def STy.carrier : STy → Expr
 /-- The size literal `v`, which is the word numeral `v`, because a size is a word. -/
 def wordLit (v : Nat) : Expr := toExpr (UInt64.ofNat v)
 
-/-- The empty list of callee signatures, the `Δ` of every term the elaborator builds. -/
+/-- The empty list of callee signatures, the `fnSigs` of every term the elaborator builds. -/
 def fsigNil : Expr := mkApp (mkConst ``List.nil [1]) (mkConst ``FSig)
 
 /-- The empty function environment, which every emitted denotation and obligation is stated in. -/

@@ -76,12 +76,12 @@ example : (T : Type) → [inst : Data T] → [Data.Copy T] → [Inhabited T] →
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat),
     (get.fnRef T n).wf [.own, .shr] [false, false] = true := @get.wf
 /-- The obligations are discharged once, from `i < n`, for every `n`. -/
-example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (ω : Oracle) (w : World)
+example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (oracle : Oracle) (w : World)
     (a : Vector T n) (i : UInt64), i.toNat < n →
-    Env.wf (Γ := [.usize, ⟨Vector T n⟩]) (.cons i (.cons a .nil)) →
-    Exp.safeWf ω FEnv.nil (get.exp T n) (.cons i (.cons a .nil)) w := @get.safe
-example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (ω : Oracle) (w : World)
-    (a : Vector T n) (v : T), Exp.safe ω FEnv.nil (fill.exp T n) (.cons v (.cons a .nil)) w := @fill.safe
+    Env.wf (varTypes := [.usize, ⟨Vector T n⟩]) (.cons i (.cons a .nil)) →
+    Exp.safeWf oracle FEnv.nil (get.exp T n) (.cons i (.cons a .nil)) w := @get.safe
+example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (oracle : Oracle) (w : World)
+    (a : Vector T n) (v : T), Exp.safe oracle FEnv.nil (fill.exp T n) (.cons v (.cons a .nil)) w := @fill.safe
 /-- The contract holds once for every `T` and `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (a : Vector T n)
     (i : UInt64), ⦃i.toNat < n⦄ get2 T n a i ⦃fun r => r.1 = vget a i.toNat default⦄ :=
@@ -232,8 +232,8 @@ example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (_ : n <
       r.2.1.len.toNat = b.len.toNat + 1⦄ := @GBump.alloc!.spec
 /-- Its obligations are discharged once for every `T` and `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
-    (ω : Oracle) (w : World) (b : GBump T n) (v : T), GBump.Inv T n b ∧ b.len.toNat < n →
-    Exp.safe ω FEnv.nil (GBump.alloc!.exp T n hn) (.cons v (.cons b .nil)) w := @GBump.alloc!.safe
+    (oracle : Oracle) (w : World) (b : GBump T n) (v : T), GBump.Inv T n b ∧ b.len.toNat < n →
+    Exp.safe oracle FEnv.nil (GBump.alloc!.exp T n hn) (.cons v (.cons b .nil)) w := @GBump.alloc!.safe
 /-- The equation between the Core term and the normal form holds once for every `T` and `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
     (b : GBump T n) (v : T),
@@ -292,11 +292,11 @@ mp program gProg4 (root : GBump UInt64 4 × UInt64) init gInit4 step gStep4
 /-- The compiler's soundness theorem applies to the instance as it is. -/
 example (b : ByteArray) (hc : compile gProg x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle,
-        let m := Machine.run x64Linux s₀ ω
-        m.NeverStuck ∧ TraceEq m.trace (gProg.events ω) ∧
-        m.StackWithin (gProg.stackBytes x64Linux.φ) ∧
-        m.StepsWithin (gProg.events ω) (fun k => gProg.stepCost k ω x64Linux.κ) :=
+      ∀ oracle : Oracle,
+        let m := Machine.run x64Linux s₀ oracle
+        m.NeverStuck ∧ TraceEq m.trace (gProg.events oracle) ∧
+        m.StackWithin (gProg.stackBytes x64Linux.frameModel) ∧
+        m.StepsWithin (gProg.events oracle) (fun k => gProg.stepCost k oracle x64Linux.costModel) :=
   compile_sound gProg b hc gProg.safe
 
 /-! ### Inference from the context -/

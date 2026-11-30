@@ -100,8 +100,8 @@ asks the kernel for, which the compiler computes from the selected code after re
 allocation; it is at most `p.stackBytes`, and measured it is 1.0 to 1.5 times the stack used.
 
 `compile` checks the instruction budget of each program and refuses one whose selected code
-exceeds it, and the proof of the instruction clause uses that check. The weights of `X64.κ` and
-`A64.κ` are counts of each target's selected code, with a margin of 10% on those taken from the
+exceeds it, and the proof of the instruction clause uses that check. The weights of `X64.costModel` and
+`A64.costModel` are counts of each target's selected code, with a margin of 10% on those taken from the
 test programs; scripts/kappa.lean checks that no test program is refused.
 scripts/bound-check.sh compares the bounds of registered programs with runs under qemu-x86_64 and
 qemu-aarch64, which execute the bytes independently of the Lean models.

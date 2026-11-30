@@ -31,9 +31,9 @@ open Millipede.X64 (Regs)
 /-- An import whose meaning, bound and precondition read only the argument words of the locations
 live at the entry of function `g` under the live sets `lvo`. -/
 def Imp.ReadsLive (im : Imp) (lvo : Option RegAlloc.LiveSets) (g : Nat) : Prop :=
-  ∀ ω D (vs vs' : List UInt64), (∀ x, RegAlloc.Live.liveIn lvo g 0 x = true → vs.getD x 0 = vs'.getD x 0) →
-    ∀ h w, im.mean ω D vs h w = im.mean ω D vs' h w ∧ im.cost ω D vs h w = im.cost ω D vs' h w ∧
-      (im.pre ω D vs h w ↔ im.pre ω D vs' h w)
+  ∀ oracle D (vs vs' : List UInt64), (∀ x, RegAlloc.Live.liveIn lvo g 0 x = true → vs.getD x 0 = vs'.getD x 0) →
+    ∀ h w, im.mean oracle D vs h w = im.mean oracle D vs' h w ∧ im.cost oracle D vs h w = im.cost oracle D vs' h w ∧
+      (im.pre oracle D vs h w ↔ im.pre oracle D vs' h w)
 
 /-- Lin words that agree on the locations live at the entry of function `g` give the same
 contract argument words to a callee of signature `sg`, when the location of each argument word
@@ -55,7 +55,7 @@ theorem Export.imp_readsLive {k g : Nat} {lvo : Option RegAlloc.LiveSets} {e : E
     (hlive : ∀ j, j < e.sig.args → e.sig.reads j = true →
       RegAlloc.Live.liveIn lvo g 0 (k + Compile.x64Args.getD j 0) = true) :
     (e.imp k).ReadsLive lvo g := by
-  intro ω D vs vs' hv h w
+  intro oracle D vs vs' hv h w
   have ha := argWords_live hlive hv D
   simp only [Export.imp, ha]
   exact ⟨trivial, trivial, trivial⟩
@@ -95,10 +95,10 @@ theorem imp_flex {P : Lin.Prog} {lvo : Option RegAlloc.LiveSets}
     (hck : ∀ lv, lvo = some lv → RegAlloc.check P P (RegAlloc.idMaps lv) = true)
     {s u : Lin.State} (hR : RegAlloc.Live.R P lvo s u) {fn : Lin.Fn} (hf : P.funs[s.fn]? = some fn)
     {g d : Nat} {args : List Flat.Operand} (hi : fn.code[s.pc]? = some (.call g args d))
-    {im : Imp} (hrd : im.ReadsLive lvo g) (D : UInt64) (ω : Oracle)
-    (hlen : (im.mean ω D (args.map (Flat.Operand.eval u.frame)) u.mem u.world).rets.length =
+    {im : Imp} (hrd : im.ReadsLive lvo g) (D : UInt64) (oracle : Oracle)
+    (hlen : (im.mean oracle D (args.map (Flat.Operand.eval u.frame)) u.mem u.world).rets.length =
       RegAlloc.retLen P g) :
-    RegAlloc.Live.R P lvo (im.exec D ω args d s) (im.exec D ω args d u) := by
+    RegAlloc.Live.R P lvo (im.exec D oracle args d s) (im.exec D oracle args d u) := by
   have hv := args_flex hck hR hf hi
   cases lvo with
   | none =>
@@ -115,7 +115,7 @@ theorem imp_flex {P : Lin.Prog} {lvo : Option RegAlloc.LiveSets}
     rw [hi] at hi'; cases hi'
     simp only [RegAlloc.instrOk, Bool.and_eq_true, beq_iff_eq] at hins
     have hA := hR.frame
-    obtain ⟨hm, hc', -⟩ := hrd ω D _ _ hv s.mem s.world
+    obtain ⟨hm, hc', -⟩ := hrd oracle D _ _ hv s.mem s.world
     have hfn := hR.fn; have hpc := hR.pc; have hmem := hR.mem; have hw := hR.world
     have hclk := hR.clock
     refine ⟨hfn, by simp [Imp.exec, hpc], ?_, ?_, ?_, ?_, ?_⟩
@@ -136,7 +136,7 @@ theorem R_mem {P : Lin.Prog} {lvo : Option RegAlloc.LiveSets} {s u : Lin.State}
 
 /-- Two Lin states related up to dead locations have the same stack depth. -/
 theorem depth_flex {P : Lin.Prog} {lvo : Option RegAlloc.LiveSets} {s u : Lin.State}
-    (hR : RegAlloc.Live.R P lvo s u) (φ : FrameModel) : u.depth φ P = s.depth φ P := by
+    (hR : RegAlloc.Live.R P lvo s u) (frameModel : FrameModel) : u.depth frameModel P = s.depth frameModel P := by
   cases lvo with
   | none => simp only [RegAlloc.Live.R] at hR; subst hR; rfl
   | some lv =>
@@ -155,9 +155,9 @@ theorem depth_flex {P : Lin.Prog} {lvo : Option RegAlloc.LiveSets} {s u : Lin.St
     unfold Lin.State.depth
     rw [hR.fn]
     congr 1
-    have e1 : u.stack.map (fun a => P.frameBytes φ a.fn) = (u.stack.map (·.fn)).map (P.frameBytes φ) := by
+    have e1 : u.stack.map (fun a => P.frameBytes frameModel a.fn) = (u.stack.map (·.fn)).map (P.frameBytes frameModel) := by
       simp [Function.comp_def]
-    have e2 : s.stack.map (fun a => P.frameBytes φ a.fn) = (s.stack.map (·.fn)).map (P.frameBytes φ) := by
+    have e2 : s.stack.map (fun a => P.frameBytes frameModel a.fn) = (s.stack.map (·.fn)).map (P.frameBytes frameModel) := by
       simp [Function.comp_def]
     rw [e1, e2, h]
 
@@ -165,8 +165,8 @@ theorem depth_flex {P : Lin.Prog} {lvo : Option RegAlloc.LiveSets} {s u : Lin.St
 
 section Driver
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
-  {σ : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn} {Ctx : Memory → Prop}
-  {es : List Export} {κ : CostModel} {Ct : Sel.Cert} {g : Nat} {ra : UInt64} {regs : Nat → UInt64}
+  {symTab : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn} {Ctx : Memory → Prop}
+  {es : List Export} {costModel : CostModel} {Ct : Sel.Cert} {g : Nat} {ra : UInt64} {regs : Nat → UInt64}
   {bt : Sel.Bottom}
 
 /-- The x64 convention below an outside caller of function `g` that left return address `ra` and
@@ -192,7 +192,7 @@ def botRoot (P : Lin.Prog) : Sel.Bottom → Nat
 
 /-- The open stack bound of function `g` of `P` with the imports `es`. -/
 abbrev openBound (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) : Nat :=
-  (needsOpen (Millipede.X64.φ.words k c) (es.map (Export.imp k)) P).getD g 0
+  (needsOpen (Millipede.X64.frameModel.words k c) (es.map (Export.imp k)) P).getD g 0
 
 /-- What the open run of a selected module below the bottom activation `bt` needs (evidence). The
 bottom activation runs function `botRoot P bt`: `main` when the loader started the program, or the
@@ -203,18 +203,18 @@ for the open bound and for the bottom function's Lin need, the top of the stack 
 to 16 bytes, every callee that makes a call returns, and the bottom function returns exactly when
 an outside caller entered it. -/
 structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch)
-    (σ : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
-    (es : List Export) (κ : CostModel) (Ct : Sel.Cert) (bt : Sel.Bottom) : Prop where
+    (symTab : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
+    (es : List Export) (costModel : CostModel) (Ct : Sel.Cert) (bt : Sel.Bottom) : Prop where
   abi : mb.abi = true
   kc : Millipede.X64.KC k c
   sel : Millipede.X64.SelectedWith k c mb lf P A
   wf : P.Wf
   /-- every certified position passes its local budget check; the run starts at `g`'s entry, so
   the check of `main`'s entry is not needed -/
-  budget : Sel.funsOk ((Millipede.X64.counts k c mb (lf.live P)).ins P) (RegAlloc.retLen P) κ Ct 0
+  budget : Sel.funsOk ((Millipede.X64.counts k c mb (lf.live P)).ins P) (RegAlloc.retLen P) costModel Ct 0
     P.funs = true
   stable : Stable Ctx
-  imps : ∀ g' e, es[g']? = some e → ImpOk P lf σ Ctx lo k g' e
+  imps : ∀ g' e, es[g']? = some e → ImpOk P lf symTab Ctx lo k g' e
   /-- the certificate at an import's entry pays for the moves of its returned words after the
   call and for the part `over` of its bound beyond the entry sequence and save stores that the
   call's count includes: the potential that a compiled export's signature records covers its
@@ -224,7 +224,7 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   room : openBound k c P es (botRoot P bt) ≤ 8 * N
   /-- the bottom function's Lin need, with each import counted as its stub, is within the open
   bound -/
-  need : (Lin.needs (Millipede.X64.φ.words k c) P.funs).getD (botRoot P bt) 0 ≤
+  need : (Lin.needs (Millipede.X64.frameModel.words k c) P.funs).getD (botRoot P bt) 0 ≤
     openBound k c P es (botRoot P bt)
   top : (lo + 8 * N) % 16 = 0
   callees : Millipede.X64.CalleesReturn P
@@ -235,18 +235,18 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   the imports' stubs have none -/
   code : ∀ g', es.length ≤ g' → Sel.HasCode P g'
 
-/-- What every state of the open run gives a call of an import under oracle `ω`: its stack with the
+/-- What every state of the open run gives a call of an import under oracle `oracle`: its stack with the
 import's stack is within the open bound, the bytes the import owns lie in the data region at `D`, as
 an import from a module of the same program owns that program's region, and a call in a running
 world meets the import's precondition. -/
-def OInv (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) (D : UInt64) (ω : Oracle)
+def OInv (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) (D : UInt64) (oracle : Oracle)
     (s : Lin.State) : Prop :=
-  odepth (Millipede.X64.φ.words k c) P (es.map (Export.imp k)) s ≤ openBound k c P es g ∧
+  odepth (Millipede.X64.frameModel.words k c) P (es.map (Export.imp k)) s ≤ openBound k c P es g ∧
   (∀ fn g' args d e, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g' args d) →
     es[g']? = some e →
     e.InRegion D P.mem (e.sig.baseOfArgs D (argWords k e.sig D (args.map (Flat.Operand.eval s.frame))))) ∧
   ∀ im args d, s.world.halted = false → impAt P (es.map (Export.imp k)) s = some (im, args, d) →
-    im.pre ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world
+    im.pre oracle D (args.map (Flat.Operand.eval s.frame)) s.mem s.world
 
 /-- The machine's stack pointer is within the open bound of `g` below the top of the stack region. -/
 def OSp (k c : Nat) (P : Lin.Prog) (es : List Export) (g lo N : Nat) (x : MState Regs) : Prop :=
@@ -255,10 +255,10 @@ def OSp (k c : Nat) (P : Lin.Prog) (es : List Export) (g lo N : Nat) (x : MState
 /-- The relation of the open driver: a running state related to the machine's with its potential
 and a memory in the context, or halted states with one world and potential 0. -/
 def ORc (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch)
-    (σ : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
+    (symTab : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
     (Ct : Sel.Cert) (bt : Sel.Bottom)
     (s : Lin.State) (t : Millipede.X64.M.State) (q : Int) : Prop :=
-  ((Millipede.X64.extPkg k c mb P A σ lo N bt lf).Match s t.1 ∧ Sel.PotOk P Ct s ∧
+  ((Millipede.X64.extPkg k c mb P A symTab lo N bt lf).Match s t.1 ∧ Sel.PotOk P Ct s ∧
       q = Sel.pot P Ct s ∧ Ctx t.1.mem) ∨
     (s.world.halted = true ∧ t.1.world = s.world ∧ q = 0)
 
@@ -270,16 +270,16 @@ open Millipede.X64 in
 /-- A call of an import from a related state is matched by the call block, the callee and the
 result moves, to a state related to the open semantics' next state, and the machine clock plus the
 potential grows by at most the advance of the Lin clock. -/
-theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracle}
+theorem orc_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt) {oracle : Oracle}
     {s s' : Lin.State} {m : State} (cy : Nat)
-    (hM : (extPkg k c mb P A σ lo N bt lf).Match s m) (hp : Sel.PotOk P Ct s)
-    (hc : Ctx m.mem) (hinv : OInv k c P es (botRoot P bt) ((oC k c mb lf bt).base σ) ω s)
+    (hM : (extPkg k c mb P A symTab lo N bt lf).Match s m) (hp : Sel.PotOk P Ct s)
+    (hc : Ctx m.mem) (hinv : OInv k c P es (botRoot P bt) ((oC k c mb lf bt).base symTab) oracle s)
     {im : Imp} {args : List Flat.Operand} {d : Nat}
     (himp : impAt P (es.map (Export.imp k)) s = some (im, args, d))
-    (hs : ostep κ ((oC k c mb lf bt).base σ) P (es.map (Export.imp k)) ω s = some s') :
-    ∃ n t' q', M.run ω (m, cy) n = some t' ∧ 0 < n ∧ ORc k c mb P A σ lo N lf Ctx Ct bt s' t' q' ∧
+    (hs : ostep costModel ((oC k c mb lf bt).base symTab) P (es.map (Export.imp k)) oracle s = some s') :
+    ∃ n t' q', M.run oracle (m, cy) n = some t' ∧ 0 < n ∧ ORc k c mb P A symTab lo N lf Ctx Ct bt s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ cy + Sel.pot P Ct s + s'.clock ∧
-      Sel.RunAll (A := arch) linux ω (OSp k c P es (botRoot P bt) lo N) (m, cy) n := by
+      Sel.RunAll (A := arch) linux oracle (OSp k c P es (botRoot P bt) lo N) (m, cy) n := by
   obtain ⟨u, hu, fn₀, f₀, a₀, j₀, hMu⟩ := hM
   obtain ⟨hfu, hpcu, hwu⟩ := ((oC k c mb lf bt).flex P).same hu
   have hrun : s.world.halted = false := by rw [← hwu]; exact hMu.run
@@ -300,11 +300,11 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracle
   have hu' : RegAlloc.Live.R P (lf.live P) s u := hu
   -- the base argument and the stack depth at `u`
   have hagree := args_flex hck hu' hf hi
-  have hbase : e.InRegion ((oC k c mb lf bt).base σ) P.mem
-      (e.sig.baseOfArgs ((oC k c mb lf bt).base σ) (argWords k e.sig
-        ((oC k c mb lf bt).base σ) (args.map (Flat.Operand.eval u.frame)))) := by
+  have hbase : e.InRegion ((oC k c mb lf bt).base symTab) P.mem
+      (e.sig.baseOfArgs ((oC k c mb lf bt).base symTab) (argWords k e.sig
+        ((oC k c mb lf bt).base symTab) (args.map (Flat.Operand.eval u.frame)))) := by
     rw [← argWords_live hok.reads hagree]; exact hinv.2.1 fn₀ g' args d e hf hi he
-  have hpre : (e.imp k).pre ω ((oC k c mb lf bt).base σ) (args.map (Flat.Operand.eval u.frame))
+  have hpre : (e.imp k).pre oracle ((oC k c mb lf bt).base symTab) (args.map (Flat.Operand.eval u.frame))
       u.mem u.world := by
     have h := hinv.2.2 (e.imp k) args d hrun himp
     obtain ⟨humem, -⟩ := R_mem hu'
@@ -312,27 +312,27 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracle
     rw [← argWords_live hok.reads hagree, humem, hwu]; exact h
   have himpu : impAt P (es.map (Export.imp k)) u = some (e.imp k, args, d) :=
     impAt_eq_some.2 ⟨fn₀, g', hMu.hfn, hiu, hI⟩
-  have hdep : odepth (oC k c mb lf bt).φ P (es.map (Export.imp k)) u ≤
-      (needsOpen (oC k c mb lf bt).φ (es.map (Export.imp k)) P).getD
+  have hdep : odepth (oC k c mb lf bt).frameModel P (es.map (Export.imp k)) u ≤
+      (needsOpen (oC k c mb lf bt).frameModel (es.map (Export.imp k)) P).getD
         ((oC k c mb lf bt).root P) 0 := by
     have h := hinv.1
     simp only [odepth, himp, himpu] at h ⊢
     rw [depth_flex hu']; exact h
   have hal := abi_align (bt := bt) H.abi H.top H.callees H.bot hMu ⟨g', args, d, hiu⟩
-  have hstepu : ostep κ ((oC k c mb lf bt).base σ) P (es.map (Export.imp k)) ω u =
-      some ((e.imp k).exec ((oC k c mb lf bt).base σ) ω args d u) := by
+  have hstepu : ostep costModel ((oC k c mb lf bt).base symTab) P (es.map (Export.imp k)) oracle u =
+      some ((e.imp k).exec ((oC k c mb lf bt).base symTab) oracle args d u) := by
     simp only [ostep, hMu.run, Bool.false_eq_true, ite_false, himpu]
-  obtain ⟨n, m', hrunm, hpos, hn, hout, hall⟩ := callSym k c mb P A σ lo N Ctx es bt lf
-    H.abi H.kc H.stable H.sel H.wf H.room H.imps ω κ u _ m cy fn₀ f₀ a₀ j₀ g' args d e hc hMu hal
+  obtain ⟨n, m', hrunm, hpos, hn, hout, hall⟩ := callSym k c mb P A symTab lo N Ctx es bt lf
+    H.abi H.kc H.stable H.sel H.wf H.room H.imps oracle costModel u _ m cy fn₀ f₀ a₀ j₀ g' args d e hc hMu hal
     hiu he hbase hpre hdep hstepu
   obtain ⟨humem, -⟩ := R_mem hu'
-  have hmc := hrd ω ((oC k c mb lf bt).base σ) _ _ hagree s.mem s.world
-  have hcost : (e.imp k).cost ω ((oC k c mb lf bt).base σ)
+  have hmc := hrd oracle ((oC k c mb lf bt).base symTab) _ _ hagree s.mem s.world
+  have hcost : (e.imp k).cost oracle ((oC k c mb lf bt).base symTab)
       (args.map (Flat.Operand.eval u.frame)) u.mem u.world =
-      (e.imp k).cost ω ((oC k c mb lf bt).base σ)
+      (e.imp k).cost oracle ((oC k c mb lf bt).base symTab)
       (args.map (Flat.Operand.eval s.frame)) s.mem s.world := by rw [humem, hwu, hmc.2.1]
-  have hworld : ((e.imp k).exec ((oC k c mb lf bt).base σ) ω args d u).world =
-      ((e.imp k).exec ((oC k c mb lf bt).base σ) ω args d s).world := by
+  have hworld : ((e.imp k).exec ((oC k c mb lf bt).base symTab) oracle args d u).world =
+      ((e.imp k).exec ((oC k c mb lf bt).base symTab) oracle args d s).world := by
     simp only [Imp.exec, humem, hwu, hmc.1]
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hp.1
   have hb := Sel.funsOk_local H.budget s.fn fn₀ hf s.pc _ hi v hv
@@ -350,21 +350,21 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracle
   rw [hrl] at hb
   generalize hmk : min k (Sel.calleeFrame P g') = mk at hn hcert
   have hn' : (n : Int) + mk ≤ ((counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) : Int) +
-      (Sel.CallOps.resFuel e.sig.rets : Int) + ((e.imp k).cost ω ((oC k c mb lf bt).base σ)
+      (Sel.CallOps.resFuel e.sig.rets : Int) + ((e.imp k).cost oracle ((oC k c mb lf bt).base symTab)
         (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) + e.over - 1 := by
     have hn2 : n + (1 + mk) ≤ (counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) +
-        Sel.CallOps.resFuel e.sig.rets + (e.imp k).cost ω ((oC k c mb lf bt).base σ)
+        Sel.CallOps.resFuel e.sig.rets + (e.imp k).cost oracle ((oC k c mb lf bt).base symTab)
           (args.map (Flat.Operand.eval u.frame)) u.mem u.world + e.over := hn
     rw [← hcost]; omega
-  have hclk : ((e.imp k).exec ((oC k c mb lf bt).base σ) ω args d s).clock =
-      s.clock + (e.imp k).cost ω ((oC k c mb lf bt).base σ)
+  have hclk : ((e.imp k).exec ((oC k c mb lf bt).base symTab) oracle args d s).clock =
+      s.clock + (e.imp k).cost oracle ((oC k c mb lf bt).base symTab)
         (args.map (Flat.Operand.eval s.frame)) s.mem s.world := rfl
   have hFr := run_frame n _ _ hrunm
   rcases hout with ⟨⟨s'', hR'', fn', f', a', j', hM''⟩, hlen⟩ | ⟨hh, hwm, hnh⟩
   · have hR1 : RegAlloc.Live.R P (lf.live P)
-        ((e.imp k).exec ((oC k c mb lf bt).base σ) ω args d s)
-        ((e.imp k).exec ((oC k c mb lf bt).base σ) ω args d u) :=
-      imp_flex hck hu' hf hi hrd _ ω (by rw [hlen, hrl])
+        ((e.imp k).exec ((oC k c mb lf bt).base symTab) oracle args d s)
+        ((e.imp k).exec ((oC k c mb lf bt).base symTab) oracle args d u) :=
+      imp_flex hck hu' hf hi hrd _ oracle (by rw [hlen, hrl])
     refine ⟨n, (m', cy + n), w + Sel.stackPot P Ct s.fn s.stack, hrunm, hpos,
       Or.inl ⟨⟨s'', ((oC k c mb lf bt).flex P).trans hR1 hR'', fn', f', a', j', hM''⟩,
         ⟨by simp [Imp.exec, hw], hp.2⟩, by simp [Sel.pot, Imp.exec, hw], H.stable _ _ hFr hc⟩,
@@ -375,10 +375,10 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracle
       hall.mono fun x hx => hx⟩
     rw [hfu, hpcu] at hnh
     have hnh' : (n : Int) + mk ≤ ((counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) : Int) +
-        ((e.imp k).cost ω ((oC k c mb lf bt).base σ)
+        ((e.imp k).cost oracle ((oC k c mb lf bt).base symTab)
           (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) + e.over - 1 := by
       have hn2 : n + (1 + mk) ≤ (counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) +
-          (e.imp k).cost ω ((oC k c mb lf bt).base σ)
+          (e.imp k).cost oracle ((oC k c mb lf bt).base symTab)
             (args.map (Flat.Operand.eval u.frame)) u.mem u.world + e.over := by
         rw [← hmk]; exact hnh
       rw [← hcost]; omega
@@ -392,20 +392,20 @@ makes calls an import whose owned bytes lie in the data region at `D`, and every
 the import's precondition. The first holds of a compiled module, whose functions call only
 imports and functions compiled before them. -/
 theorem oinv_of (hP : CallsDownOpen P (es.map (Export.imp k))) (hg : es.length ≤ g) {D : UInt64}
-    {ω : Oracle} {fr : Flat.Frame} {h : Flat.Heap} {w : World}
-    (hbase : ∀ n x, (osem κ D P (es.map (Export.imp k))).run ω (linEntry g fr h w) n = some x →
+    {oracle : Oracle} {fr : Flat.Frame} {h : Flat.Heap} {w : World}
+    (hbase : ∀ n x, (osem costModel D P (es.map (Export.imp k))).run oracle (linEntry g fr h w) n = some x →
       ∀ fn g' args d e, P.funs[x.fn]? = some fn → fn.code[x.pc]? = some (.call g' args d) →
         es[g']? = some e →
         e.InRegion D P.mem (e.sig.baseOfArgs D (argWords k e.sig D (args.map (Flat.Operand.eval x.frame)))))
-    (hpre : CallsMeet κ D P (es.map (Export.imp k)) ω (linEntry g fr h w)) :
-    ∀ n x, (osem κ D P (es.map (Export.imp k))).run ω (linEntry g fr h w) n = some x →
-      OInv k c P es g D ω x :=
-  fun n x hx => ⟨odepth_le κ D _ hP ω (by simpa using hg) fr h w n x hx, hbase n x hx,
+    (hpre : CallsMeet costModel D P (es.map (Export.imp k)) oracle (linEntry g fr h w)) :
+    ∀ n x, (osem costModel D P (es.map (Export.imp k))).run oracle (linEntry g fr h w) n = some x →
+      OInv k c P es g D oracle x :=
+  fun n x hx => ⟨odepth_le costModel D _ hP oracle (by simpa using hg) fr h w n x hx, hbase n x hx,
     fun im args d hw hi => hpre n x im args d hx hw hi⟩
 
 /-- At a state where the open semantics calls no import, a call of the module calls one of the
 module's own functions, which has code. -/
-theorem OpenHyp.callsCode (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {s : Lin.State}
+theorem OpenHyp.callsCode (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt) {s : Lin.State}
     (h : impAt P (es.map (Export.imp k)) s = none) : Sel.CallsCode P s := by
   intro fn g' args d hf hi
   refine H.code g' (Nat.not_lt.1 fun hlt => ?_)
@@ -418,13 +418,13 @@ related by `ORc`. The machine clock plus the potential grows by at most the adva
 clock, and every machine state of the steps is within the open bound. From a running state the
 machine runs at least one instruction, or the open step is a silent instruction that brings the
 next tick closer. -/
-theorem orc_step (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracle}
-    {s s' : Lin.State} {t : M.State} {q : Int} (hR : ORc k c mb P A σ lo N lf Ctx Ct bt s t q)
-    (hsp : OSp k c P es (botRoot P bt) lo N t.1) (hinv : OInv k c P es (botRoot P bt) ((oC k c mb lf bt).base σ) ω s)
-    (hs : ostep κ ((oC k c mb lf bt).base σ) P (es.map (Export.imp k)) ω s = some s') :
-    ∃ n t' q', M.run ω t n = some t' ∧ ORc k c mb P A σ lo N lf Ctx Ct bt s' t' q' ∧
+theorem orc_step (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt) {oracle : Oracle}
+    {s s' : Lin.State} {t : M.State} {q : Int} (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt s t q)
+    (hsp : OSp k c P es (botRoot P bt) lo N t.1) (hinv : OInv k c P es (botRoot P bt) ((oC k c mb lf bt).base symTab) oracle s)
+    (hs : ostep costModel ((oC k c mb lf bt).base symTab) P (es.map (Export.imp k)) oracle s = some s') :
+    ∃ n t' q', M.run oracle t n = some t' ∧ ORc k c mb P A symTab lo N lf Ctx Ct bt s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
-      Sel.RunAll (A := arch) linux ω (OSp k c P es (botRoot P bt) lo N) t n ∧
+      Sel.RunAll (A := arch) linux oracle (OSp k c P es (botRoot P bt) lo N) t n ∧
       (s.world.halted = false → 0 < n ∨ Sel.ticksAt P s' < Sel.ticksAt P s) := by
   obtain ⟨m, cy⟩ := t
   rcases hR with ⟨hM, hp, rfl, hc⟩ | ⟨hh, hw, hq⟩
@@ -437,16 +437,16 @@ theorem orc_step (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracl
     | none =>
       simp only [ostep, hrun, Bool.false_eq_true, ite_false, himp] at hs
       have hB : (conv k c mb {} bt lf).need P ≤ 8 * N := by
-        show (Lin.needs (φ.words k c) P.funs).getD (botRoot P bt) 0 ≤ 8 * N
+        show (Lin.needs (frameModel.words k c) P.funs).getD (botRoot P bt) 0 ≤ 8 * N
         have := H.need; have := H.room; omega
       obtain ⟨n, t', q', hrun', hR', hle, hall, hn0⟩ := Sel.rc_match_of Sel.pkg_run H.budget hM hp hs cy
-        (extPkg_step H.kc H.sel H.wf hB ω κ s s' m cy hM hs (H.callsCode himp))
+        (extPkg_step H.kc H.sel H.wf hB oracle costModel s s' m cy hM hs (H.callsCode himp))
       refine ⟨n, t', q', hrun', ?_, hle, hall.mono fun x hx => ?_, fun _ => ?_⟩
       · rcases hR' with ⟨hM', hp', hq'⟩ | ⟨hh', hw', hq'⟩
         · exact Or.inl ⟨hM', hp', hq', H.stable _ _ (run_frame n _ _ hrun') hc⟩
         · exact Or.inr ⟨hh', hw', hq'⟩
       · have h1 : (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤
-            (Lin.needs (φ.words k c) P.funs).getD (botRoot P bt) 0 + 0 := hx
+            (Lin.needs (frameModel.words k c) P.funs).getD (botRoot P bt) 0 + 0 := hx
         have := H.need
         show _ ≤ _; omega
       · rcases Nat.eq_zero_or_pos n with h | h
@@ -463,15 +463,15 @@ open Millipede.X64 in
 satisfies `OInv`, are matched by machine steps to states related by `ORc`. The machine clock plus
 the potential grows by at most the advance of the Lin clock, and every machine state of the run is
 within the open bound. -/
-theorem orcRun_all (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracle} :
+theorem orcRun_all (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt) {oracle : Oracle} :
     ∀ (d : Nat) {s s' : Lin.State} {t : M.State} {q : Int},
-      ORc k c mb P A σ lo N lf Ctx Ct bt s t q → OSp k c P es (botRoot P bt) lo N t.1 →
-      (∀ n x, (osem κ ((oC k c mb lf bt).base σ) P (es.map (Export.imp k))).run ω s n = some x →
-        OInv k c P es (botRoot P bt) ((oC k c mb lf bt).base σ) ω x) →
-      (osem κ ((oC k c mb lf bt).base σ) P (es.map (Export.imp k))).run ω s d = some s' →
-      ∃ e t' q', M.run ω t e = some t' ∧ ORc k c mb P A σ lo N lf Ctx Ct bt s' t' q' ∧
+      ORc k c mb P A symTab lo N lf Ctx Ct bt s t q → OSp k c P es (botRoot P bt) lo N t.1 →
+      (∀ n x, (osem costModel ((oC k c mb lf bt).base symTab) P (es.map (Export.imp k))).run oracle s n = some x →
+        OInv k c P es (botRoot P bt) ((oC k c mb lf bt).base symTab) oracle x) →
+      (osem costModel ((oC k c mb lf bt).base symTab) P (es.map (Export.imp k))).run oracle s d = some s' →
+      ∃ e t' q', M.run oracle t e = some t' ∧ ORc k c mb P A symTab lo N lf Ctx Ct bt s' t' q' ∧
         (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
-        Sel.RunAll (A := arch) linux ω (OSp k c P es (botRoot P bt) lo N) t e
+        Sel.RunAll (A := arch) linux oracle (OSp k c P es (botRoot P bt) lo N) t e
   | 0, s, s', t, q, hR, hsp, _, h => by
     cases h
     exact ⟨0, t, q, rfl, hR, by omega, Sel.RunAll.zero hsp⟩
@@ -487,10 +487,10 @@ theorem orcRun_all (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Ora
 
 open Millipede.X64 in
 /-- A machine state within the stack bound of the backend's package is within the open bound. -/
-theorem OpenHyp.osp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) :
+theorem OpenHyp.osp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt) :
     ∀ x : State, Sel.SpBound (oC k c mb lf bt) P lo N x → OSp k c P es (botRoot P bt) lo N x :=
   fun x hx => by
-    have h1 : (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤ (Lin.needs (φ.words k c) P.funs).getD (botRoot P bt) 0 + 0 := hx
+    have h1 : (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤ (Lin.needs (frameModel.words k c) P.funs).getD (botRoot P bt) 0 + 0 := hx
     have := H.need
     show _ ≤ _; omega
 
@@ -503,23 +503,23 @@ reaches `ret` with no activation suspended, or to a halted world when it halts. 
 run is within the open bound, and the machine executes at most the open clock's advance plus the
 starting potential and two. The function the caller entered returns at most two words, as
 every exported function does. -/
-theorem orun_ext (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct (.ext g ra regs))
-    (hrets : (Sel.calleeFn P g).ret.length ≤ 2) {ω : Oracle}
+theorem orun_ext (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g ra regs))
+    (hrets : (Sel.calleeFn P g).ret.length ≤ 2) {oracle : Oracle}
     {s₀ u₀ s : Lin.State} {d : Nat} {m : State} {fn₀ : Lin.Fn} {f₀ : Asm.Fn arch} {a₀ : UInt64}
     {j₀ : Nat} (hu₀ : ((extC k c mb lf g ra regs).flex P).R s₀ u₀)
-    (hM : MatchAt (bt := .ext g ra regs) (lf := lf) k c mb {} P A σ lo N u₀ m fn₀ f₀ a₀ j₀)
+    (hM : MatchAt (bt := .ext g ra regs) (lf := lf) k c mb {} P A symTab lo N u₀ m fn₀ f₀ a₀ j₀)
     (hp : Sel.PotOk P Ct s₀) (hc : Ctx m.mem) (hsp : OSp k c P es g lo N m)
-    (hinv : ∀ n x, (osem κ ((extC k c mb lf g ra regs).base σ) P (es.map (Export.imp k))).run ω s₀ n =
-      some x → OInv k c P es g ((extC k c mb lf g ra regs).base σ) ω x)
-    (hrun : (osem κ ((extC k c mb lf g ra regs).base σ) P (es.map (Export.imp k))).run ω s₀ d = some s)
+    (hinv : ∀ n x, (osem costModel ((extC k c mb lf g ra regs).base symTab) P (es.map (Export.imp k))).run oracle s₀ n =
+      some x → OInv k c P es g ((extC k c mb lf g ra regs).base symTab) oracle x)
+    (hrun : (osem costModel ((extC k c mb lf g ra regs).base symTab) P (es.map (Export.imp k))).run oracle s₀ d = some s)
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
     (cy : Nat) :
-    ∃ e t, M.run ω (m, cy) e = some t ∧
+    ∃ e t, M.run oracle (m, cy) e = some t ∧
       (t.2 : Int) + s₀.clock ≤ cy + Sel.pot P Ct s₀ + s.clock + 2 ∧
-      RunAll ω (OSp k c P es g lo N) (m, cy) e ∧
-      ExtEnd k c mb P σ lo N g ra regs s t.1 := by
-  have hM' : ORc k c mb P A σ lo N lf Ctx Ct (.ext g ra regs) s₀ (m, cy) (Sel.pot P Ct s₀) :=
+      RunAll oracle (OSp k c P es g lo N) (m, cy) e ∧
+      ExtEnd k c mb P symTab lo N g ra regs s t.1 := by
+  have hM' : ORc k c mb P A symTab lo N lf Ctx Ct (.ext g ra regs) s₀ (m, cy) (Sel.pot P Ct s₀) :=
     Or.inl ⟨⟨u₀, hu₀, fn₀, f₀, a₀, j₀, hM⟩, hp, rfl, hc⟩
   obtain ⟨e, ⟨m₁, c₁⟩, q₁, hrun₁, hR₁, hle₁, hall₁⟩ := orcRun_all H d hM' hsp hinv hrun
   rcases hR₁ with ⟨⟨u, hu, fn, f, a, j, hMu⟩, hpu, rfl, -⟩ | ⟨hh, hw, hq1⟩
@@ -595,28 +595,28 @@ end that `ExtEnd` describes. Every state of the run is within the open bound, an
 executes at most `g`'s entry sequence, the certified potential of `g`'s entry, the open clock and
 two more instructions. -/
 theorem ocall_ext {m₀ : State}
-    (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct (.ext g (word m₀.mem lo (N - 1))
+    (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g (word m₀.mem lo (N - 1))
       (fun x => m₀.regs.gpr (preg x))))
-    (hrets : (Sel.calleeFn P g).ret.length ≤ 2) {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {ω : Oracle}
-    (hE : ExtEntry k c mb P A σ lo N g m₀) (hc : Ctx m₀.mem) {fr : Flat.Frame}
+    (hrets : (Sel.calleeFn P g).ret.length ≤ 2) {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {oracle : Oracle}
+    (hE : ExtEntry k c mb P A symTab lo N g m₀) (hc : Ctx m₀.mem) {fr : Flat.Frame}
     (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
       x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
     {d : Nat} {s : Lin.State}
-    (hinv : ∀ n x, (osem κ ((conv k c mb).base σ) P (es.map (Export.imp k))).run ω
-      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ n = some x → OInv k c P es g ((conv k c mb).base σ) ω x)
-    (hrun : (osem κ ((conv k c mb).base σ) P (es.map (Export.imp k))).run ω
+    (hinv : ∀ n x, (osem costModel ((conv k c mb).base symTab) P (es.map (Export.imp k))).run oracle
+      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ n = some x → OInv k c P es g ((conv k c mb).base symTab) oracle x)
+    (hrun : (osem costModel ((conv k c mb).base symTab) P (es.map (Export.imp k))).run oracle
       ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ d = some s)
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
     (cy : Nat) :
-    ∃ e t, M.run ω (m₀, cy) e = some t ∧
+    ∃ e t, M.run oracle (m₀, cy) e = some t ∧
       (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
         s.clock + 2 ∧
-      RunAll ω (OSp k c P es g lo N) (m₀, cy) e ∧
-      ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 := by
-  have hB : (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N := by
+      RunAll oracle (OSp k c P es g lo N) (m₀, cy) e ∧
+      ExtEnd k c mb P symTab lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 := by
+  have hB : (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N := by
     have := H.need; have := H.room; simp only [botRoot] at *; omega
-  obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt H.abi H.sel hg (H.code g H.own fn hg) hB hE (ω := ω) cy
+  obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt H.abi H.sel hg (H.code g H.own fn hg) hB hE (oracle := oracle) cy
   -- the open entry from `fr` and from the frame the machine holds differ only in dead locations
   have hu : ((extC k c mb lf g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))).flex P).R
       ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩
@@ -648,7 +648,7 @@ theorem ocall_ext {m₀ : State}
     rcases hx with h | h
     · show (wa lo N - x.regs.gpr .rsp).toNat ≤ _
       rw [h, hE.sp]
-      have h1 := Lin.frameBytes_le (φ.words k c) P g
+      have h1 := Lin.frameBytes_le (frameModel.words k c) P g
       rw [frameBytes_eq hg] at h1
       have htop := hE.region.top
       have hN : 1 ≤ N := by omega
@@ -672,26 +672,26 @@ write permission kept only on the data region and the stack region, the machine 
 keeps every byte outside the data region and below the stack region or from the return address up,
 because the same run from the narrowed memory can store nowhere else. -/
 theorem ocall_ext_foot {m₀ : State}
-    (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct (.ext g (word m₀.mem lo (N - 1))
+    (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g (word m₀.mem lo (N - 1))
       (fun x => m₀.regs.gpr (preg x))))
-    (hrets : (Sel.calleeFn P g).ret.length ≤ 2) {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {ω : Oracle}
-    (hE : ExtEntry k c mb P A σ lo N g m₀) {D : UInt64} (hD : σ memSym = some D)
+    (hrets : (Sel.calleeFn P g).ret.length ≤ 2) {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {oracle : Oracle}
+    (hE : ExtEntry k c mb P A symTab lo N g m₀) {D : UInt64} (hD : symTab memSym = some D)
     (hc : Ctx (m₀.mem.restrict (footW D P.mem lo N))) {fr : Flat.Frame}
     (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
       x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
     {d : Nat} {s : Lin.State}
-    (hinv : ∀ n x, (osem κ ((conv k c mb).base σ) P (es.map (Export.imp k))).run ω
-      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ n = some x → OInv k c P es g ((conv k c mb).base σ) ω x)
-    (hrun : (osem κ ((conv k c mb).base σ) P (es.map (Export.imp k))).run ω
+    (hinv : ∀ n x, (osem costModel ((conv k c mb).base symTab) P (es.map (Export.imp k))).run oracle
+      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ n = some x → OInv k c P es g ((conv k c mb).base symTab) oracle x)
+    (hrun : (osem costModel ((conv k c mb).base symTab) P (es.map (Export.imp k))).run oracle
       ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ d = some s)
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
     (cy : Nat) :
-    ∃ e t, M.run ω (m₀, cy) e = some t ∧
+    ∃ e t, M.run oracle (m₀, cy) e = some t ∧
       (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
         s.clock + 2 ∧
-      RunAll ω (OSp k c P es g lo N) (m₀, cy) e ∧
-      ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
+      RunAll oracle (OSp k c P es g lo N) (m₀, cy) e ∧
+      ExtEnd k c mb P symTab lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
       (t.1.world.halted = false → ∀ a : UInt64,
         ¬ Memory.InRange D P.mem a → (a.toNat < lo ∨ lo + 8 * (N - 1) ≤ a.toNat) →
         t.1.mem.bytes a = m₀.mem.bytes a) := by

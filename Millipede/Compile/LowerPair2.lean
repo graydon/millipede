@@ -43,19 +43,19 @@ theorem fst_le (u t : Ty) : u.size ≤ (Ty.pair u t).size := by
   rw [fieldOffset_zero, Nat.zero_add] at this; exact this
 
 /-- Advance the address register `R` to element `i` by `R += i * sz`, then run `rest`. -/
-theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : List SI}
-    {W : List Bool} {bp nn : Nat} {env : Env Γ}
+theorem elemStep_runs {varTypes : List Ty} (i : Atom varTypes .usize) {locs : List Loc} {S : List SI}
+    {W : List Bool} {bp nn : Nat} {env : Env varTypes}
     {f : Frame} {h : Heap} (R sz A : Nat) (hRX : R ≠ RX) (hRB : R ≠ BP)
-    (hf : f BP = UInt64.ofNat bp) (hA : f R = UInt64.ofNat A) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ S)
-    (hl : Lay bp nn Γ ρ S W) (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
+    (hf : f BP = UInt64.ofNat bp) (hA : f R = UInt64.ofNat A) (henv : MEnvRel h bp env locs S)
+    (hfe : FEnvRel f env locs S)
+    (hl : Lay bp nn varTypes locs S W) (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
     (hnL : run.span.Covers bp (bp + nn)) (hnU : bp + nn ≤ UInt64.size) (hab : Above run.span.lo S)
     (hRF : R < FR)
     {rest : Stmt} {P : Frame → Heap → Prop}
     (k : ∀ f₃, f₃ BP = f BP → f₃ R = UInt64.ofNat (A + (i.denote env).toNat * sz) →
-      (∀ x, x ≠ R → x ≠ RX → f₃ x = f x) → FEnvRel f₃ env ρ S →
+      (∀ x, x ≠ R → x ≠ RX → f₃ x = f x) → FEnvRel f₃ env locs S →
       ∃ f' h', Runs run rest f₃ h f' h' ∧ P f' h') :
-    ∃ f' h', Runs run (.seq (atomWord i ρ RX) (.seq (.bin .mul RX (.slot RX)
+    ∃ f' h', Runs run (.seq (atomWord i locs RX) (.seq (.bin .mul RX (.slot RX)
         (.imm (UInt64.ofNat sz))) (.seq (.bin .add R (.slot R) (.slot RX)) rest))) f h f' h' ∧
       P f' h' := by
   have hr₁ := atomWord_usize (run := run) i RX hf henv hfe hl hnh hnL hnU hab
@@ -74,17 +74,17 @@ theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : L
 
 /-- The code that reads `p[i], p[j]` to a destination `d` away from the variables writes only the
 destination, with bytes that represent the pair of elements. -/
-theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carrier]
-    (p : Place Γ (.arr t n)) (i j : Atom Γ .usize) {ρ : List Loc} {S : List SI} {W : List Bool}
-    {n' d bp : Nat} {env : Env Γ}
+theorem placeRead_pair2_runs {varTypes : List Ty} {t : Ty} {n : Nat} [Inhabited t.carrier]
+    (p : Place varTypes (.arr t n)) (i j : Atom varTypes .usize) {locs : List Loc} {S : List SI} {W : List Bool}
+    {n' d bp : Nat} {env : Env varTypes}
     {f : Frame} {h : Heap} (hc : p.contig = true) (hL : p.Lawful)
-    (hs : (Place.pair2 p i j).ok env) (hnh : (Place.pair2 p i j).NH S) (hl : Lay bp n' Γ ρ S W)
-    (hd : Away bp d (Ty.pair t t).size Γ ρ S)
+    (hs : (Place.pair2 p i j).ok env) (hnh : (Place.pair2 p i j).NH S) (hl : Lay bp n' varTypes locs S W)
+    (hd : Away bp d (Ty.pair t t).size varTypes locs S)
     (hdn : d + (Ty.pair t t).size ≤ n') (hb : bp + n' ≤ UInt64.size)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hns : (ρ.getD p.root default).isSlot = false) (hbL : run.span.Covers bp (bp + n'))
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hns : (locs.getD p.root default).isSlot = false) (hbL : run.span.Covers bp (bp + n'))
     (hab : Above run.span.lo S) :
-    ∃ f' h', Runs run (placeRead (.pair2 p i j) ρ d) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Runs run (placeRead (.pair2 p i j) locs d) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ (bp + d ≤ a ∧ a < bp + d + (Ty.pair t t).size) →
         h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       Data.reprBytes ((Place.pair2 p i j).get env) (rd h' (bp + d) (Ty.pair t t).size) := by
@@ -97,8 +97,8 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
       (Data.shape t.carrier).align
     rw [alignUp_zero, Nat.zero_add]; exact le_alignUp _ _ (Shape.align_pos _)
   let PS := (Ty.pair t t).size
-  let qi : Place Γ t := .index p i
-  let qj : Place Γ t := .index p j
+  let qi : Place varTypes t := .index p i
+  let qj : Place varTypes t := .index p j
   have hgi := place_get qi hc hL ⟨hok, hi⟩ henv hl hnh.2 (Or.inr rfl) hns
   have hgj := place_get qj hc hL ⟨hok, hj⟩ henv hl hnh.2 (Or.inr rfl) hns
   have hAi : placeA qi S env = placeA p S env + (i.denote env).toNat * t.size := by
@@ -158,7 +158,7 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
       exact ⟨f₆, H₆, hr₆, (hf₆ BP (by decide)).trans (hb₅.trans hb₄), rfl⟩)
     exact ⟨f₆, h₆, Runs.seq hr₄ hr₆, hP⟩)
   subst hh₆
-  have hrun : Runs run (placeRead (.pair2 p i j) ρ d) f h f₆ H₆ :=
+  have hrun : Runs run (placeRead (.pair2 p i j) locs d) f h f₆ H₆ :=
     Runs.seq hr₁ (Runs.seq hr₂ hr)
   refine ⟨f₆, H₆, hrun, hf₆.trans hf.symm, ?_, ?_⟩
   · intro x hx hn
@@ -183,8 +183,8 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
       rw [e2, hrdj]; exact hgj2
 
 /-- Reading `p[i], p[j]`. -/
-theorem msound_read_pair2 {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carrier]
-    (p : Place Γ (.arr t n)) (i j : Atom Γ .usize) (hc : p.contig = true) :
+theorem msound_read_pair2 {varTypes : List Ty} {t : Ty} {n : Nat} [Inhabited t.carrier]
+    (p : Place varTypes (.arr t n)) (i j : Atom varTypes .usize) (hc : p.contig = true) :
     MSoundAt run (.read (.pair2 p i j)) := by
   refine .leaf fun shape d env k f h w c H => ?_
   have hdn := H.dn0; have hd := H.away0; have hb := H.noWrap; have hbL := H.inSpan
@@ -206,12 +206,12 @@ theorem elem_bound {k N sz : Nat} (hk : k < N) : k * sz + sz ≤ N * sz := by
 
 /-- Writing `p[i], p[j]`: bytes that represent the two components, written over the two elements
 and nowhere else, represent the environment in which the place holds the pair. -/
-theorem place_set_pair2 {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.carrier]
-    (p : Place Γ (.arr t N)) (i j : Atom Γ .usize) {ρ : List Loc} {S : List SI} {W : List Bool}
-    {n bp : Nat} {env : Env Γ}
+theorem place_set_pair2 {varTypes : List Ty} {t : Ty} {N : Nat} [Inhabited t.carrier]
+    (p : Place varTypes (.arr t N)) (i j : Atom varTypes .usize) {locs : List Loc} {S : List SI} {W : List Bool}
+    {n bp : Nat} {env : Env varTypes}
     {h : Heap} (hc : p.contig = true) (hL : p.Lawful) (hok : (Place.pair2 p i j).ok env)
-    (henv : MEnvRel h bp env ρ S) (hl : Lay bp n Γ ρ S W) (hW : W.getD p.root false = true)
-    (hns : (ρ.getD p.root default).isSlot = false)
+    (henv : MEnvRel h bp env locs S) (hl : Lay bp n varTypes locs S W) (hW : W.getD p.root false = true)
+    (hns : (locs.getD p.root default).isSlot = false)
     (hbn : bp + n ≤ UInt64.size) (h' : Heap)
     (v : (Ty.pair t t).carrier)
     (hout : ∀ a, a < bp + n →
@@ -222,13 +222,13 @@ theorem place_set_pair2 {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.carrier]
       h' (UInt64.ofNat a) = h (UInt64.ofNat a))
     (hvi : Data.reprBytes v.1 (rd h' (placeA p S env + (i.denote env).toNat * t.size) t.size))
     (hvj : Data.reprBytes v.2 (rd h' (placeA p S env + (j.denote env).toNat * t.size) t.size)) :
-    MEnvRel h' bp ((Place.pair2 p i j).set env v) ρ S := by
+    MEnvRel h' bp ((Place.pair2 p i j).set env v) locs S := by
   simp only [Place.ok] at hok
   obtain ⟨hok, hi, hj, hij⟩ := hok
   have hg := place_get p hc hL hok henv hl (fun H hH => by
     rw [(hl.root p).2.2.1 hW] at hH; cases hH) (extOk_parent_arr p henv hl) hns
   show MEnvRel h' bp (p.set env (vset (vset (p.get env) (i.denote env).toNat v.1)
-    (j.denote env).toNat v.2)) ρ S
+    (j.denote env).toNat v.2)) locs S
   generalize (i.denote env).toNat = a at *
   generalize (j.denote env).toNat = b at *
   have hsz : (Ty.arr t N).size = N * t.size := rfl
@@ -257,21 +257,21 @@ theorem place_set_pair2 {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.carrier]
 
 /-- The code that writes `p[i], p[j]` from a source above the watermark changes only the two
 elements, and the result represents the environment in which the place holds the source's pair. -/
-theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.carrier]
-    (p : Place Γ (.arr t N)) (i j : Atom Γ .usize) {ρ : List Loc} {S : List SI} {W : List Bool}
+theorem placeWrite_pair2_runs {varTypes : List Ty} {t : Ty} {N : Nat} [Inhabited t.carrier]
+    (p : Place varTypes (.arr t N)) (i j : Atom varTypes .usize) {locs : List Loc} {S : List SI} {W : List Bool}
     {n src bp : Nat}
-    {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true) (hL : p.Lawful)
-    (hok : (Place.pair2 p i j).ok env) (hnh : (Place.pair2 p i j).NH S) (hl : Lay bp n Γ ρ S W)
+    {env : Env varTypes} {f : Frame} {h : Heap} (hc : p.contig = true) (hL : p.Lawful)
+    (hok : (Place.pair2 p i j).ok env) (hnh : (Place.pair2 p i j).NH S) (hl : Lay bp n varTypes locs S W)
     (hW : W.getD p.root false = true) (hsrc : n ≤ src)
     (hb : bp + src + (Ty.pair t t).size ≤ UInt64.size) (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hns : (ρ.getD p.root default).isSlot = false) (v : (Ty.pair t t).carrier)
+    (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hns : (locs.getD p.root default).isSlot = false) (v : (Ty.pair t t).carrier)
     (hv : Data.reprBytes v (rd h (bp + src) (Ty.pair t t).size))
     (hbL : run.span.Covers bp (bp + src + (Ty.pair t t).size)) (hab : Above run.span.lo S) :
-    ∃ f' h', Runs run (placeWrite (.pair2 p i j) ρ src) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Runs run (placeWrite (.pair2 p i j) locs src) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ (S.getD p.root default).In p.rootTy a →
         h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
-      MEnvRel h' bp ((Place.pair2 p i j).set env v) ρ S := by
+      MEnvRel h' bp ((Place.pair2 p i j).set env v) locs S := by
   have hok' := hok
   simp only [Place.ok] at hok'
   obtain ⟨hokp, hi, hj, hij⟩ := hok'
@@ -346,7 +346,7 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
       exact ⟨f₆, H₆, Runs.seq hr₄ hr₆, (hf₆ BP (by decide)).trans hb₄, rfl⟩)
     exact ⟨f₆, h₆, hr₆, hP⟩)
   subst hh₆
-  have hrun : Runs run (placeWrite (.pair2 p i j) ρ src) f h f₆ H₆ :=
+  have hrun : Runs run (placeWrite (.pair2 p i j) locs src) f h f₆ H₆ :=
     Runs.seq hr₁ (Runs.seq hr₂ hr)
   refine ⟨f₆, H₆, hrun, hf₆.trans hf.symm, ?_, ?_⟩
   · intro x hx hn
@@ -364,8 +364,8 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
 
 /-- `p[i], p[j] := a; k` writes the pair to a temporary, copies its two components over the two
 elements and continues. -/
-theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabited t.carrier]
-    (p : Place Γ (.arr t N)) (i j : Atom Γ .usize) (a : Atom Γ (.pair t t)) (k : Exp [] Γ u)
+theorem msound_assign_pair2 {varTypes : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabited t.carrier]
+    (p : Place varTypes (.arr t N)) (i j : Atom varTypes .usize) (a : Atom varTypes (.pair t t)) (k : Exp [] varTypes u)
     (hc : p.contig = true) (ih : MSoundAt run k) : MSoundAt run (.assign (.pair2 p i j) a k) := by
   refine fun tm shape d env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
@@ -399,7 +399,7 @@ theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabite
         (.seq (.seq (atomTo a shape.locations shape.frameBytes) (placeWrite (.pair2 p i j) shape.locations shape.frameBytes)) (lowerM k tm (shape.code d))) := by
     rw [← assignW_mem _ a shape.locations shape.frameBytes (Or.inl rfl)]; rfl
   rw [hcode]
-  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.notHalted
+  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable) H.notHalted
     (MSim.runs H.notHalted (Runs.seq hr₁ hr₂) (hb₂.trans (hf₁ BP (by decide) (by decide)))
       (fun x hx => ?_) hK)).of_eq rfl rfl (by simp [Exp.exec, Tick.cost])
   obtain ⟨hx1, hx2, hx3⟩ := hx

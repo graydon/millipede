@@ -37,60 +37,60 @@ abbrev Mm : Sem := Sel.M (A := arch) macos
 
 /-- Executes `is` from `s`, provided that the world has not halted before an instruction and that
 every instruction falls through to `pc + 4` and keeps `sp`. -/
-def go (ω : Oracle) : List Instr → State → Option State
+def go (oracle : Oracle) : List Instr → State → Option State
   | [], s => some s
   | i :: is, s =>
     if s.world.halted then none else
-    match exec (macos.trap ω) i 4 s with
-    | some s₁ => if s₁.regs.pc = s.regs.pc + 4 ∧ s₁.regs.x 31 = s.regs.x 31 then go ω is s₁ else none
+    match exec (macos.trap oracle) i 4 s with
+    | some s₁ => if s₁.regs.pc = s.regs.pc + 4 ∧ s₁.regs.x 31 = s.regs.x 31 then go oracle is s₁ else none
     | none => none
 
-@[simp] theorem go_nil (ω : Oracle) (s : State) : go ω [] s = some s := rfl
+@[simp] theorem go_nil (oracle : Oracle) (s : State) : go oracle [] s = some s := rfl
 
-theorem go_cons {ω : Oracle} {i : Instr} {is : List Instr} {s s₁ : State}
-    (hh : s.world.halted = false) (hx : exec (macos.trap ω) i 4 s = some s₁)
+theorem go_cons {oracle : Oracle} {i : Instr} {is : List Instr} {s s₁ : State}
+    (hh : s.world.halted = false) (hx : exec (macos.trap oracle) i 4 s = some s₁)
     (hpc : s₁.regs.pc = s.regs.pc + 4) (hsp : s₁.regs.x 31 = s.regs.x 31) :
-    go ω (i :: is) s = go ω is s₁ := by
+    go oracle (i :: is) s = go oracle is s₁ := by
   simp only [go, hh, hx, Bool.false_eq_true, ite_false]
   exact ite_eq_left_iff.mpr fun h => absurd ⟨hpc, hsp⟩ h
 
-theorem go_append (ω : Oracle) : ∀ (xs ys : List Instr) (s : State),
-    go ω (xs ++ ys) s = (go ω xs s).bind (go ω ys)
+theorem go_append (oracle : Oracle) : ∀ (xs ys : List Instr) (s : State),
+    go oracle (xs ++ ys) s = (go oracle xs s).bind (go oracle ys)
   | [], _, _ => rfl
   | x :: xs, ys, s => by
     simp only [List.cons_append, go]
     split
     · rfl
-    · cases exec (macos.trap ω) x 4 s with
+    · cases exec (macos.trap oracle) x 4 s with
       | none => rfl
       | some s₁ =>
         simp only
         split
-        · exact go_append ω xs ys s₁
+        · exact go_append oracle xs ys s₁
         · rfl
 
 /-- One machine step executes the valid instruction whose bytes are at `pc`. -/
-theorem step_one {ω : Oracle} {s s' : State} {i : Instr} {c : Nat} (hh : s.world.halted = false)
+theorem step_one {oracle : Oracle} {s s' : State} {i : Instr} {c : Nat} (hh : s.world.halted = false)
     (hv : i.valid = true) (hc : s.mem.CodeAt s.regs.pc (bytes i))
-    (hx : exec (macos.trap ω) i 4 s = some s') : Mm.step ω (s, c) = some (s', c + 1) :=
+    (hx : exec (macos.trap oracle) i 4 s = some s') : Mm.step oracle (s, c) = some (s', c + 1) :=
   Sel.step_exec (A := arch) macos laws hh (show isa.encode i = some (bytes i) by simp [hv])
     hc (by rw [bytes_length]; exact hx)
 
 /-- A branch or any other single instruction at `pc` that keeps `sp` is a leg of one step. -/
-theorem leg_one {ω : Oracle} {s s' : State} {i : Instr} {c : Nat} (hh : s.world.halted = false)
+theorem leg_one {oracle : Oracle} {s s' : State} {i : Instr} {c : Nat} (hh : s.world.halted = false)
     (hv : i.valid = true) (hc : s.mem.CodeAt s.regs.pc (bytes i))
-    (hx : exec (macos.trap ω) i 4 s = some s') (hsp : s'.regs.x 31 = s.regs.x 31) :
-    Sel.Leg (A := arch) macos ω (fun x => x.regs.x 31 = s.regs.x 31) s c 1 s' ∧
+    (hx : exec (macos.trap oracle) i 4 s = some s') (hsp : s'.regs.x 31 = s.regs.x 31) :
+    Sel.Leg (A := arch) macos oracle (fun x => x.regs.x 31 = s.regs.x 31) s c 1 s' ∧
       Memory.Frame s.mem s'.mem :=
   ⟨Sel.Leg.one (step_one hh hv hc hx) rfl hsp,
-    (exec_respects (macos.trap ω) i 4 s s' (macos.trap_respects ω) hx).1⟩
+    (exec_respects (macos.trap oracle) i 4 s s' (macos.trap_respects oracle) hx).1⟩
 
 /-- A stretch that `go` completes, whose valid instructions are at `pc` in W^X memory, is a leg of
 one step per instruction, which changes memory only by stores and ends after the stretch. -/
-theorem go_leg {ω : Oracle} : ∀ {is : List Instr} {s s' : State} (c : Nat),
+theorem go_leg {oracle : Oracle} : ∀ {is : List Instr} {s s' : State} (c : Nat),
     (∀ i ∈ is, i.valid = true) → s.mem.WxorX → s.mem.CodeAt s.regs.pc (is.flatMap bytes) →
-    go ω is s = some s' →
-    Sel.Leg (A := arch) macos ω (fun x => x.regs.x 31 = s.regs.x 31) s c is.length s' ∧
+    go oracle is s = some s' →
+    Sel.Leg (A := arch) macos oracle (fun x => x.regs.x 31 = s.regs.x 31) s c is.length s' ∧
       Memory.Frame s.mem s'.mem ∧ s'.regs.pc = s.regs.pc + UInt64.ofNat (4 * is.length)
   | [], s, s', c, _, _, _, h => by
     cases h
@@ -100,7 +100,7 @@ theorem go_leg {ω : Oracle} : ∀ {is : List Instr} {s s' : State} (c : Nat),
     split at h
     · cases h
     · rename_i hh
-      cases hx : exec (macos.trap ω) i 4 s with
+      cases hx : exec (macos.trap oracle) i 4 s with
       | none => rw [hx] at h; cases h
       | some s₁ =>
         rw [hx] at h
@@ -112,7 +112,7 @@ theorem go_leg {ω : Oracle} : ∀ {is : List Instr} {s s' : State} (c : Nat),
           obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hc
           have hh' : s.world.halted = false := by simpa using hh
           have hst := step_one (c := c) hh' (hv i List.mem_cons_self) hc₁ hx
-          have hF := (exec_respects (macos.trap ω) i 4 s s₁ (macos.trap_respects ω) hx).1
+          have hF := (exec_respects (macos.trap oracle) i 4 s s₁ (macos.trap_respects oracle) hx).1
           obtain ⟨hL, hF', hpc'⟩ := go_leg (c := c + 1) (fun j hj => hv j (List.mem_cons_of_mem _ hj))
             (hF.wxorx hwx) (by rw [hpc]; exact Sel.codeAt_frame hwx hF _ _ (by simpa [bytes_length] using hc₂)) h
           refine ⟨?_, hF.trans hF', ?_⟩
@@ -132,12 +132,12 @@ theorem go_leg {ω : Oracle} : ∀ {is : List Instr} {s s' : State} (c : Nat),
 `write`, the bytes of the buffer. Made from a state `u` whose memory agrees with that of `t` outside
 `S`, where the buffer lies outside `S`, it has the result, the world and, up to `S`, the memory of
 the call made from `t`. -/
-theorem trap_agree {ω : Oracle} {S : UInt64 → Prop} {t u : State} {v : UInt64} {mem' : Memory}
-    {w' : World} (h : macos.trap ω t = some ⟨t.regs.set 0 v, mem', w'⟩) (hw : u.world = t.world)
+theorem trap_agree {oracle : Oracle} {S : UInt64 → Prop} {t u : State} {v : UInt64} {mem' : Memory}
+    {w' : World} (h : macos.trap oracle t = some ⟨t.regs.set 0 v, mem', w'⟩) (hw : u.world = t.world)
     (hx : ∀ k : Reg, k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 8 → u.regs.x k = t.regs.x k)
     (hm : Agree S t.mem u.mem)
     (hbuf : ∀ i, i < (t.regs.x 2).toNat → ¬ S (t.regs.x 1 + UInt64.ofNat i)) :
-    ∃ mem'', macos.trap ω u = some ⟨u.regs.set 0 v, mem'', w'⟩ ∧ Agree S mem' mem'' := by
+    ∃ mem'', macos.trap oracle u = some ⟨u.regs.set 0 v, mem'', w'⟩ ∧ Agree S mem' mem'' := by
   have e0 := hx 0 (by simp); have e1 := hx 1 (by simp); have e2 := hx 2 (by simp)
   have e8 := hx 8 (by simp)
   have hrd := hm.read (t.regs.x 2).toNat (t.regs.x 1) hbuf
@@ -170,10 +170,10 @@ theorem low4 (a : UInt64) : bin true (fun w x _ => bfmVal false w x 0 3) a 0 = a
 
 /-- With `sp` a multiple of 16, the check that starts a model function falls through with `x9`
 zero. -/
-theorem go_aligned {ω : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc % 4 = 0)
+theorem go_aligned {oracle : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc % 4 = 0)
     (hsp : u.regs.x 31#5 % 16 = 0) (off : Nat) (body : List Instr) :
-    go ω (alignPre off ++ body) u =
-      go ω body { u with regs := { u.regs.set 9 0 with pc := u.regs.pc + 12 } } := by
+    go oracle (alignPre off ++ body) u =
+      go oracle body { u with regs := { u.regs.set 9 0 with pc := u.regs.pc + 12 } } := by
   simp [alignPre, go, exec, hh, hp, pc_add, State.goto, Regs.setZ, low4, addSub_add, hsp,
     UInt64.add_assoc]
   congr 3
@@ -190,8 +190,8 @@ theorem clob_eq {k : Reg} (hk : ¬ Clob k) {n : Nat} (h1 : 1 ≤ n) (h2 : n ≤ 
   simp only [eq_iff_iff, iff_false]; rintro rfl
   simp only [Clob, BitVec.toNat_ofNat] at hk; omega
 
-theorem go_clobber {ω : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc % 4 = 0) :
-    ∃ u', go ω clobber u = some u' ∧ u'.mem = u.mem ∧ u'.world = u.world ∧
+theorem go_clobber {oracle : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc % 4 = 0) :
+    ∃ u', go oracle clobber u = some u' ∧ u'.mem = u.mem ∧ u'.world = u.world ∧
       u'.regs.pc = u.regs.pc + 72 ∧ ∀ k, ¬ Clob k → u'.regs.x k = u.regs.x k := by
   simp [clobber, go, exec, hh, hp, pc_add, State.goto, Regs.setZ, UInt64.add_assoc, List.range, List.range.loop]
   intro k hk
@@ -199,12 +199,12 @@ theorem go_clobber {ω : Oracle} {u : State} (hh : u.world.halted = false) (hp :
 
 /-- `__error` from its first instruction: `x0` holds the address of `errno`, `x1` to `x17` are
 overwritten, and memory, world and every other register are kept. -/
-theorem go_error {ω : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc = libAddr 3) :
-    ∃ u', go ω errorBody u = some u' ∧ u'.mem = u.mem ∧ u'.world = u.world ∧
+theorem go_error {oracle : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc = libAddr 3) :
+    ∃ u', go oracle errorBody u = some u' ∧ u'.mem = u.mem ∧ u'.world = u.world ∧
       u'.regs.pc = u.regs.pc + 76 ∧ u'.regs.x 0 = errnoAddr ∧
       ∀ k, k ≠ 0 → ¬ Clob k → u'.regs.x k = u.regs.x k := by
   have hp4 : u.regs.pc % 4 = 0 := by rw [hp]; decide
-  obtain ⟨u', h, hm, hw, hpc, hk⟩ := go_clobber (ω := ω)
+  obtain ⟨u', h, hm, hw, hpc, hk⟩ := go_clobber (oracle := oracle)
     (u := u.goto (u.regs.setZ 0 errnoAddr) (u.regs.pc + 4)) hh (by simp [State.goto, pc_add, hp4])
   refine ⟨u', ?_, hm, hw, ?_, ?_, fun k h0 hc => ?_⟩
   · rw [errorBody, List.singleton_append,
@@ -238,11 +238,11 @@ theorem fileIoBody_eq (n : Nat) (nr : BitVec 16) :
 
 /-- After the Linux call of `write` or `read`, an error word `-e` in `x0` becomes `-1` and `e` is
 stored in `errno`, and any other word is kept, with `errno` stored back unchanged. -/
-theorem go_errIs {ω : Oracle} {n : Nat} (hn : n < 2) {u : State} (hh : u.world.halted = false)
+theorem go_errIs {oracle : Oracle} {n : Nat} (hn : n < 2) {u : State} (hh : u.world.halted = false)
     (hp : u.regs.pc = libAddr n + 20)
     (hE : ∀ i : Nat, i < 4 → u.mem.readable (errnoAddr + UInt64.ofNat i) = true ∧
       u.mem.writable (errnoAddr + UInt64.ofNat i) = true) :
-    ∃ u', go ω (errIs n) u = some u' ∧ u'.world = u.world ∧ u'.regs.pc = u.regs.pc + 32 ∧
+    ∃ u', go oracle (errIs n) u = some u' ∧ u'.world = u.world ∧ u'.regs.pc = u.regs.pc + 32 ∧
       u'.regs.x 0 = (if 2 ^ 64 - 4095 ≤ (u.regs.x 0).toNat then -1 else u.regs.x 0) ∧
       u.mem.writeWord errnoAddr 4 (if 2 ^ 64 - 4095 ≤ (u.regs.x 0).toNat then 0 - u.regs.x 0
         else decodeLE (Sel.bytesFrom u.mem errnoAddr 4)) = some u'.mem ∧
@@ -273,24 +273,24 @@ theorem go_errIs {ω : Oracle} {n : Nat} (hn : n < 2) {u : State} (hh : u.world.
   simp [movVal, wid]
 
 /-- Composes two stretches that `go` completes. -/
-theorem go_bind {ω : Oracle} {xs ys : List Instr} {u : State} {Q P : State → Prop}
-    (h : ∃ u₁, go ω xs u = some u₁ ∧ Q u₁) (k : ∀ u₁, Q u₁ → ∃ u', go ω ys u₁ = some u' ∧ P u') :
-    ∃ u', (go ω xs u).bind (go ω ys) = some u' ∧ P u' := by
+theorem go_bind {oracle : Oracle} {xs ys : List Instr} {u : State} {Q P : State → Prop}
+    (h : ∃ u₁, go oracle xs u = some u₁ ∧ Q u₁) (k : ∀ u₁, Q u₁ → ∃ u', go oracle ys u₁ = some u' ∧ P u') :
+    ∃ u', (go oracle xs u).bind (go oracle ys) = some u' ∧ P u' := by
   obtain ⟨u₁, h₁, hq⟩ := h
   rw [h₁]; exact k u₁ hq
 
 /-- `write` or `read` from its first instruction, with `sp` a multiple of 16: the Linux call with
 number `nr` and the caller's `x0` to `x2`, then the error convention of `go_errIs` and `clobber`. -/
-theorem go_fileIo {ω : Oracle} {n : Nat} (hn : n < 2) (nr : BitVec 16) {u : State}
+theorem go_fileIo {oracle : Oracle} {n : Nat} (hn : n < 2) (nr : BitVec 16) {u : State}
     (hh : u.world.halted = false) (hp : u.regs.pc = libAddr n) (hsp : u.regs.x 31#5 % 16 = 0)
     {v : UInt64} {mem' : Memory} {w' : World}
     (htr : ∀ u₁ : State, u₁.mem = u.mem → u₁.world = u.world →
       u₁.regs.x 0 = u.regs.x 0 → u₁.regs.x 1 = u.regs.x 1 → u₁.regs.x 2 = u.regs.x 2 →
-      u₁.regs.x 8 = UInt64.ofNat nr.toNat → macos.trap ω u₁ = some ⟨u₁.regs.set 0 v, mem', w'⟩)
+      u₁.regs.x 8 = UInt64.ofNat nr.toNat → macos.trap oracle u₁ = some ⟨u₁.regs.set 0 v, mem', w'⟩)
     (hw' : w'.halted = false)
     (hE : ∀ i : Nat, i < 4 → mem'.readable (errnoAddr + UInt64.ofNat i) = true ∧
       mem'.writable (errnoAddr + UInt64.ofNat i) = true) (off : Nat) :
-    ∃ u', go ω (alignPre off ++ fileIoBody n nr) u = some u' ∧ u'.world = w' ∧
+    ∃ u', go oracle (alignPre off ++ fileIoBody n nr) u = some u' ∧ u'.world = w' ∧
       u'.regs.pc = u.regs.pc + 124 ∧
       u'.regs.x 0 = (if 2 ^ 64 - 4095 ≤ v.toNat then -1 else v) ∧
       mem'.writeWord errnoAddr 4 (if 2 ^ 64 - 4095 ≤ v.toNat then 0 - v
@@ -306,7 +306,7 @@ theorem go_fileIo {ω : Oracle} {n : Nat} (hn : n < 2) (nr : BitVec 16) {u : Sta
   refine go_bind (go_errIs hn hw' (by simp [hp]) hE) fun u₂ hq => ?_
   obtain ⟨hw₂, hp₂, h0₂, hm₂, hk₂⟩ := hq
   simp only [Regs.set_x] at hw₂ hp₂ h0₂ hm₂ hk₂
-  obtain ⟨u', h, hm, hw, hpc, hk⟩ := go_clobber (ω := ω) (u := u₂) (by rw [hw₂]; exact hw')
+  obtain ⟨u', h, hm, hw, hpc, hk⟩ := go_clobber (oracle := oracle) (u := u₂) (by rw [hw₂]; exact hw')
     (by rw [hp₂]; exact pc_add _ _ (pc_add _ _ hp4 (by decide)) (by decide))
   refine ⟨u', h, by rw [hw, hw₂], by rw [hpc, hp₂]; simp [UInt64.add_assoc], ?_, by rw [hm]; simpa using hm₂,
     fun k h0 hc => ?_⟩
@@ -315,11 +315,11 @@ theorem go_fileIo {ω : Oracle} {n : Nat} (hn : n < 2) (nr : BitVec 16) {u : Sta
 
 /-- `_exit` from its first instruction, with `sp` a multiple of 16, makes the Linux call `exit`
 with the caller's `x0`. -/
-theorem go_exit {ω : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc = libAddr 2)
+theorem go_exit {oracle : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc = libAddr 2)
     (hsp : u.regs.x 31#5 % 16 = 0) {v : UInt64} {mem' : Memory} {w' : World}
     (htr : ∀ u₁ : State, u₁.mem = u.mem → u₁.world = u.world → u₁.regs.x 0 = u.regs.x 0 →
-      u₁.regs.x 8 = 93 → macos.trap ω u₁ = some ⟨u₁.regs.set 0 v, mem', w'⟩) :
-    ∃ u', go ω (alignedIs [.mov .z true 8 93 0, .svc 0]) u = some u' ∧ u'.world = w' := by
+      u₁.regs.x 8 = 93 → macos.trap oracle u₁ = some ⟨u₁.regs.set 0 v, mem', w'⟩) :
+    ∃ u', go oracle (alignedIs [.mov .z true 8 93 0, .svc 0]) u = some u' ∧ u'.world = w' := by
   have hp4 : u.regs.pc % 4 = 0 := by rw [hp]; decide
   rw [alignedIs, go_aligned hh hp4 hsp]
   simp [go, exec, hh, hp4, pc_add, State.goto, Regs.setZ, UInt64.add_assoc]

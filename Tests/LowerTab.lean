@@ -144,13 +144,13 @@ def withinCpu (what : String) (bound : Nat) (act : IO Unit) : IO Unit := do
     unless img.size > 0 do throw (IO.userError "empty image")
 
 /-- Whether the optimiser's state is a program in a table. -/
-def isTab {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Bool
+def isTab {costModel : CostModel} {frameModel : FrameModel} : Opt.OptSt costModel frameModel → Bool
   | .tab _ _ => true
   | _ => false
 
 /-- The optimiser on the closed program of a library, through the library's table. -/
-def optLib (o : Opt.Config) {p : Program} (l : Compile.Lib p) : Opt.OptSt x64Linux.κ x64Linux.φ :=
-  o.optimizeT x64Linux.κ x64Linux.φ l.lp.closed l.T l.coh l.T_distinct
+def optLib (o : Opt.Config) {p : Program} (l : Compile.Lib p) : Opt.OptSt x64Linux.costModel x64Linux.frameModel :=
+  o.optimizeT x64Linux.costModel x64Linux.frameModel l.lp.closed l.T l.coh l.T_distinct
 
 #guard isTab (optLib Opt.Config.all eProg.compLib)
 
@@ -158,7 +158,7 @@ def optLib (o : Opt.Config) {p : Program} (l : Compile.Lib p) : Opt.OptSt x64Lin
 def inlOnly : Opt.Config := { on := ["inline"] }
 
 /-- Whether the optimiser's state is a program after `inline` that is lowered through a table. -/
-def inlTab {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Bool
+def inlTab {costModel : CostModel} {frameModel : FrameModel} : Opt.OptSt costModel frameModel → Bool
   | .inl ip => ip.tab0.isSome
   | _ => false
 
@@ -176,7 +176,7 @@ def inlTab {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Bool
 /-! ## The table path against the inline path -/
 
 /-- The table of the first call site of each name that `e` reaches, after the functions `T`. -/
-def collectE (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FnTable
+def collectE (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FnTable
   | _, _, .let_ e₁ e₂ => collectE (collectE T e₁) e₂
   | _, _, .ite _ e₁ e₂ => collectE (collectE T e₁) e₂
   | _, _, .callB (ps := ps) (r := r) name body _ =>
@@ -444,14 +444,14 @@ def wEntry : Entry := mp_entry% "wprog" "" wProg
 #guard sameFront wEntry { opt := { on := ["inline", "dce"] } } x64Linux
 
 /-- The optimised `wProg`. -/
-def wOpt : Program := Opt.Config.all.optimize x64Linux.κ x64Linux.φ wProg
+def wOpt : Program := Opt.Config.all.optimize x64Linux.costModel x64Linux.frameModel wProg
 
 #guard isTab (optLib Opt.Config.all wProg.compLib)
 -- `inline` replaced the calls of `wWrap`, so the optimised program calls `wBig` directly
 #guard !(collectP wOpt).any (·.name == (``wWrap).toString)
 
 /-- `wProg` after `inline` alone. -/
-def wInl : Program := (Opt.inlinePass []).apply x64Linux.κ x64Linux.φ wProg
+def wInl : Program := (Opt.inlinePass []).apply x64Linux.costModel x64Linux.frameModel wProg
 
 -- the optimised program is in the table of its call sites, and the program after `inline` alone
 -- is not, since two of its call sites carry different bodies of `wBig`

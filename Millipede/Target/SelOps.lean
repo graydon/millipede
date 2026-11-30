@@ -195,30 +195,30 @@ structure Ops.Laws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
   binOk_src : ∀ a b, O.binOk (O.src O.r0 a).2 (O.src O.r1 b).2
   binOk01 : O.binOk O.r0 O.r1
   binRes_preg : ∀ op x, x < (C.k + C.c) → O.binRes op (O.preg x) = O.preg x
-  straight_ld : ∀ ω r o, O.ldOk r → ∀ i ∈ O.ld r o, StraightC C abi ω i
-  straight_src : ∀ ω r o, O.ldOk r → ∀ i ∈ (O.src r o).1, StraightC C abi ω i
-  straight_st : ∀ ω x r, O.stOk r → ∀ i ∈ O.st x r, StraightC C abi ω i
-  straight_bin : ∀ ω op d n m, O.ldOk d → ∀ i ∈ O.bin op d n m, StraightC C abi ω i
-  straight_binI : ∀ ω op d n w c, O.binI op d n w = some c → O.ldOk d → ∀ i ∈ c, StraightC C abi ω i
+  straight_ld : ∀ oracle r o, O.ldOk r → ∀ i ∈ O.ld r o, StraightC C abi oracle i
+  straight_src : ∀ oracle r o, O.ldOk r → ∀ i ∈ (O.src r o).1, StraightC C abi oracle i
+  straight_st : ∀ oracle x r, O.stOk r → ∀ i ∈ O.st x r, StraightC C abi oracle i
+  straight_bin : ∀ oracle op d n m, O.ldOk d → ∀ i ∈ O.bin op d n m, StraightC C abi oracle i
+  straight_binI : ∀ oracle op d n w c, O.binI op d n w = some c → O.ldOk d → ∀ i ∈ c, StraightC C abi oracle i
   binI_pos : ∀ op d n w c, O.binI op d n w = some c → 0 < c.length
-  ok_match : ∀ {P AP σ lo N s m fn f a j}, MatchAt C P AP σ lo N s m fn f a j → O.Ok m
-  run_ld : ∀ {ω P AP σ lo N s m fn f a j} {t : MState A.isa.Regs} {r o},
-    MatchAt C P AP σ lo N s m fn f a j → D.fnOk fn = true → O.ldOk r →
+  ok_match : ∀ {P AP symTab lo N s m fn f a j}, MatchAt C P AP symTab lo N s m fn f a j → O.Ok m
+  run_ld : ∀ {oracle P AP symTab lo N s m fn f a j} {t : MState A.isa.Regs} {r o},
+    MatchAt C P AP symTab lo N s m fn f a j → D.fnOk fn = true → O.ldOk r →
     Lin.OpsBelow [o] fn.frame → t.mem = m.mem → A.isa.sp t.regs = A.isa.sp m.regs →
     t.world.halted = false → O.Ok t → O.KeepsOp (C.k + C.c) o m.regs t.regs →
-    ∃ t', runIs abi ω (O.ld r o) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', runIs abi oracle (O.ld r o) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ O.get t'.regs r = o.eval s.frame ∧
       ∀ r', r' ≠ r → O.get t'.regs r' = O.get t.regs r'
-  run_src : ∀ {ω P AP σ lo N s m fn f a j} {t : MState A.isa.Regs} {r o},
-    MatchAt C P AP σ lo N s m fn f a j → D.fnOk fn = true → O.ldOk r →
+  run_src : ∀ {oracle P AP symTab lo N s m fn f a j} {t : MState A.isa.Regs} {r o},
+    MatchAt C P AP symTab lo N s m fn f a j → D.fnOk fn = true → O.ldOk r →
     Lin.OpsBelow [o] fn.frame → t.mem = m.mem → A.isa.sp t.regs = A.isa.sp m.regs →
     t.world.halted = false → O.Ok t → O.KeepsOp (C.k + C.c) o m.regs t.regs →
-    ∃ t', runIs abi ω (O.src r o).1 t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', runIs abi oracle (O.src r o).1 t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ O.get t'.regs (O.src r o).2 = o.eval s.frame ∧
       ∀ r', r' ≠ r → O.get t'.regs r' = O.get t.regs r'
-  run_bin : ∀ {ω} op d n m {t : MState A.isa.Regs} {x y}, O.ldOk d → O.binOk n m →
+  run_bin : ∀ {oracle} op d n m {t : MState A.isa.Regs} {x y}, O.ldOk d → O.binOk n m →
     O.get t.regs n = x → O.get t.regs m = y → t.world.halted = false → O.Ok t →
-    ∃ t', runIs abi ω (O.bin op d n m) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', runIs abi oracle (O.bin op d n m) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ O.get t'.regs (O.binRes op d) = op.eval x y ∧
       O.KeepsButS (C.k + C.c) t.regs t'.regs d (O.binKill op)
   /-- An addition destroys nothing, and a location in a register that `bin op` destroys is a
@@ -226,30 +226,30 @@ structure Ops.Laws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
   binKill_add : O.binKill .add = []
   kill_bin : ∀ op x, x < (C.k + C.c) → O.preg x ∈ O.binKill op →
     C.k ≤ x ∧ ∀ y a b, C.kill (.bin op y a b) x = true
-  run_binI : ∀ {ω} op d n w c {t : MState A.isa.Regs} {x}, O.binI op d n w = some c → O.ldOk d →
+  run_binI : ∀ {oracle} op d n w c {t : MState A.isa.Regs} {x}, O.binI op d n w = some c → O.ldOk d →
     (∃ a, n = (O.src O.r0 a).2) → O.get t.regs n = x → t.world.halted = false → O.Ok t →
-    ∃ t', runIs abi ω c t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', runIs abi oracle c t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ O.get t'.regs (O.binRes op d) = op.eval x w ∧
       O.KeepsButS (C.k + C.c) t.regs t'.regs d (O.binKill op)
-  run_st : ∀ {ω P AP σ lo N s m fn f a j} {t : MState A.isa.Regs} {x r mem'},
-    MatchAt C P AP σ lo N s m fn f a j → D.fnOk fn = true → O.stOk r → (C.k + C.c) ≤ x → x < fn.frame →
+  run_st : ∀ {oracle P AP symTab lo N s m fn f a j} {t : MState A.isa.Regs} {x r mem'},
+    MatchAt C P AP symTab lo N s m fn f a j → D.fnOk fn = true → O.stOk r → (C.k + C.c) ≤ x → x < fn.frame →
     A.isa.sp t.regs = A.isa.sp m.regs → t.world.halted = false → O.Ok t →
     t.mem.writeWord (wa lo (j + x - C.c)) 8 (O.get t.regs r) = some mem' →
-    ∃ t', runIs abi ω (O.st x r) t = some t' ∧ t'.mem = mem' ∧ t'.world = t.world ∧
+    ∃ t', runIs abi oracle (O.st x r) t = some t' ∧ t'.mem = mem' ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Keeps (C.k + C.c) t.regs t'.regs
-  run_stReg : ∀ {ω} {t : MState A.isa.Regs} {x r}, x < (C.k + C.c) → O.stOk r → t.world.halted = false →
+  run_stReg : ∀ {oracle} {t : MState A.isa.Regs} {x r}, x < (C.k + C.c) → O.stOk r → t.world.halted = false →
     O.Ok t →
-    ∃ t', runIs abi ω (O.st x r) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', runIs abi oracle (O.st x r) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.get t'.regs (O.preg x) = O.get t.regs r ∧
       ∀ r', r' ≠ O.preg x → O.get t'.regs r' = O.get t.regs r'
   bin_add : O.binRes .add O.r0 = O.r0
-  run_sym : ∀ {ω} {ρ : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : String} {r : O.Reg}
+  run_sym : ∀ {oracle} {ρ : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : String} {r : O.Reg}
       {xs ys is : List A.isa.Instr}, O.ldOk r → ρ (.sym ds) = some Dd →
     Asm.resolveAt A ρ p (xs.map O.op ++ O.symA r ds ++ ys.map O.op) = some is →
-    ∃ pre, is = xs ++ pre ++ ys ∧ pre.length = O.symLen ∧ (∀ i ∈ pre, StraightC C abi ω i) ∧
+    ∃ pre, is = xs ++ pre ++ ys ∧ pre.length = O.symLen ∧ (∀ i ∈ pre, StraightC C abi oracle i) ∧
       ∀ (cx : List UInt8) (t : MState A.isa.Regs), Asm.encodeAll A.isa xs = some cx →
         A.isa.pc t.regs = p + UInt64.ofNat cx.length → t.world.halted = false → O.Ok t →
-        ∃ t', runIs abi ω pre t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+        ∃ t', runIs abi oracle pre t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
           A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ O.get t'.regs r = Dd ∧
           ∀ r', r' ≠ r → O.get t'.regs r' = O.get t.regs r'
   /-- Every call of a function saves each register location of its frame that one of its
@@ -275,47 +275,47 @@ structure Ops.MemLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A
     cnt P fn (.load w x a off) = O.memXLen a off + (O.loadIs (C.k + C.c) w x a off).length
   cnt_store : ∀ P fn w a off b,
     cnt P fn (.store w a off b) = O.memXLen a off + (O.storeIs w a off b).length
-  run_memX : ∀ {ω P AP σ lo N s m fn f a j} {o : Operand} {off Dm : UInt64}
+  run_memX : ∀ {oracle P AP symTab lo N s m fn f a j} {o : Operand} {off Dm : UInt64}
       {L is : List A.isa.Instr} {code : List UInt8},
-    MatchAt C P AP σ lo N s m fn f a j → D.fnOk fn = true → Lin.OpsBelow [o] fn.frame →
-    σ memSym = some Dm →
-    Asm.resolveAt A (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) (O.memX o off ++ L.map O.op) =
+    MatchAt C P AP symTab lo N s m fn f a j → D.fnOk fn = true → Lin.OpsBelow [o] fn.frame →
+    symTab memSym = some Dm →
+    Asm.resolveAt A (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc)) (O.memX o off ++ L.map O.op) =
       some is → Asm.encodeAll A.isa is = some code →
-    ∃ pre t, is = pre ++ L ∧ pre.length = O.memXLen o off ∧ (∀ i ∈ pre, StraightC C abi ω i) ∧
-      runIs abi ω pre m = some t ∧ t.mem = m.mem ∧ t.world = m.world ∧
+    ∃ pre t, is = pre ++ L ∧ pre.length = O.memXLen o off ∧ (∀ i ∈ pre, StraightC C abi oracle i) ∧
+      runIs abi oracle pre m = some t ∧ t.mem = m.mem ∧ t.world = m.world ∧
       A.isa.sp t.regs = A.isa.sp m.regs ∧ O.Ok t ∧
-        O.ea t.regs o off = Dm + (o.eval s.frame + off - C.base σ) ∧
+        O.ea t.regs o off = Dm + (o.eval s.frame + off - C.base symTab) ∧
       O.Keeps (C.k + C.c) m.regs t.regs
   ea_r1 : ∀ (t t' : A.isa.Regs) o off, (∀ r, r ≠ O.r1 → O.get t' r = O.get t r) →
     O.ea t' o off = O.ea t o off
-  straight_ldW : ∀ ω w d o off, O.ldOk d → ∀ i ∈ O.ldW w d o off, StraightC C abi ω i
+  straight_ldW : ∀ oracle w d o off, O.ldOk d → ∀ i ∈ O.ldW w d o off, StraightC C abi oracle i
   ldW_pos : ∀ w d o off, 0 < (O.ldW w d o off).length
-  straight_stW : ∀ ω w r o off, ∀ i ∈ O.stW w r o off, StraightC C abi ω i
+  straight_stW : ∀ oracle w r o off, ∀ i ∈ O.stW w r o off, StraightC C abi oracle i
   stW_pos : ∀ w r o off, 0 < (O.stW w r o off).length
-  straight_stI : ∀ ω w v o off c, O.stI w v o off = some c → ∀ i ∈ c, StraightC C abi ω i
+  straight_stI : ∀ oracle w v o off c, O.stI w v o off = some c → ∀ i ∈ c, StraightC C abi oracle i
   stI_pos : ∀ w v o off c, O.stI w v o off = some c → 0 < c.length
-  run_ldW : ∀ {ω} w x o off {t : MState A.isa.Regs} {Dm : UInt64} {M : Nat} {h : Flat.Heap}
+  run_ldW : ∀ {oracle} w x o off {t : MState A.isa.Regs} {Dm : UInt64} {M : Nat} {h : Flat.Heap}
       {ad : UInt64},
     DataRel Dm M t.mem h → Dm.toNat + M ≤ 2 ^ 47 → ad.toNat + w.bytes ≤ M →
     O.ea t.regs o off = Dm + ad → t.world.halted = false → O.Ok t →
-    ∃ t', runIs abi ω (O.ldW w (O.dst (C.k + C.c) x) o off) t = some t' ∧ t'.mem = t.mem ∧
+    ∃ t', runIs abi oracle (O.ldW w (O.dst (C.k + C.c) x) o off) t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧
       O.get t'.regs (O.dst (C.k + C.c) x) = h.load w ad ∧
       O.KeepsBut (C.k + C.c) t.regs t'.regs (O.dst (C.k + C.c) x)
-  run_stW : ∀ {ω} w o off b {t : MState A.isa.Regs} {Dm : UInt64} {M : Nat} {h : Flat.Heap}
+  run_stW : ∀ {oracle} w o off b {t : MState A.isa.Regs} {Dm : UInt64} {M : Nat} {h : Flat.Heap}
       {ad v : UInt64},
     DataRel Dm M t.mem h → Dm.toNat + M ≤ 2 ^ 47 → ad.toNat + w.bytes ≤ M →
     O.ea t.regs o off = Dm + ad → O.get t.regs (O.src O.r1 b).2 = v → t.world.halted = false →
     O.Ok t →
-    ∃ t', runIs abi ω (O.stW w (O.src O.r1 b).2 o off) t = some t' ∧
+    ∃ t', runIs abi oracle (O.stW w (O.src O.r1 b).2 o off) t = some t' ∧
       DataRel Dm M t'.mem (h.store w ad v) ∧ Memory.Frame t.mem t'.mem ∧
       (∀ y, ¬ Memory.InRange (Dm + ad) w.bytes y → t'.mem.bytes y = t.mem.bytes y) ∧
       t'.world = t.world ∧ A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Keeps (C.k + C.c) t.regs t'.regs
-  run_stI : ∀ {ω} w v o off c {t : MState A.isa.Regs} {Dm : UInt64} {M : Nat} {h : Flat.Heap}
+  run_stI : ∀ {oracle} w v o off c {t : MState A.isa.Regs} {Dm : UInt64} {M : Nat} {h : Flat.Heap}
       {ad : UInt64},
     O.stI w v o off = some c → DataRel Dm M t.mem h → Dm.toNat + M ≤ 2 ^ 47 →
     ad.toNat + w.bytes ≤ M → O.ea t.regs o off = Dm + ad → t.world.halted = false → O.Ok t →
-    ∃ t', runIs abi ω c t = some t' ∧ DataRel Dm M t'.mem (h.store w ad v) ∧
+    ∃ t', runIs abi oracle c t = some t' ∧ DataRel Dm M t'.mem (h.store w ad v) ∧
       Memory.Frame t.mem t'.mem ∧
       (∀ y, ¬ Memory.InRange (Dm + ad) w.bytes y → t'.mem.bytes y = t.mem.bytes y) ∧
       t'.world = t.world ∧ A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Keeps (C.k + C.c) t.regs t'.regs
@@ -324,7 +324,7 @@ namespace Ops
 
 variable {O : Ops A} {abi : Abi A.isa} {C : Conv A} {D : Selector A}
   {cnt : Lin.Prog → Lin.Fn → Lin.Instr → Nat} {P : Lin.Prog} {AP : Asm.Prog A}
-  {σ : String → Option UInt64} {lo N : Nat}
+  {symTab : String → Option UInt64} {lo N : Nat}
 
 theorem Keeps.refl {k : Nat} (t : A.isa.Regs) : O.Keeps k t t := fun _ _ => rfl
 
@@ -373,16 +373,16 @@ theorem Laws.resolveAt_op (hO : O.Laws abi C D cnt) {ρ : Asm.Ref → Option UIn
   resolveAt_map (hO.resolve_op ρ)
 
 /-- Straight-line code ends where its encoding does. -/
-theorem runIs_pc {ω : Oracle} : ∀ {is : List A.isa.Instr} {code : List UInt8}
-    {t t' : MState A.isa.Regs}, (∀ i ∈ is, Straight abi ω i) → Asm.encodeAll A.isa is = some code →
-    runIs abi ω is t = some t' → A.isa.pc t'.regs = A.isa.pc t.regs + UInt64.ofNat code.length
+theorem runIs_pc {oracle : Oracle} : ∀ {is : List A.isa.Instr} {code : List UInt8}
+    {t t' : MState A.isa.Regs}, (∀ i ∈ is, Straight abi oracle i) → Asm.encodeAll A.isa is = some code →
+    runIs abi oracle is t = some t' → A.isa.pc t'.regs = A.isa.pc t.regs + UInt64.ofNat code.length
   | [], _, _, _, _, he, h => by cases he; cases h; simp
   | i :: is, _, t, t', hs, he, h => by
     obtain ⟨e, es, hei, hes, rfl⟩ := Asm.encodeAll_cons_inv he
     simp only [runIs] at h
     split at h
     · cases h
-    · cases hx : A.isa.exec (abi.trap ω) i (ilen i) t with
+    · cases hx : A.isa.exec (abi.trap oracle) i (ilen i) t with
       | none => rw [hx] at h; cases h
       | some t₁ =>
         rw [hx, Option.bind_some] at h
@@ -391,16 +391,16 @@ theorem runIs_pc {ω : Oracle} : ∀ {is : List A.isa.Instr} {code : List UInt8}
           UInt64.add_assoc]
 
 /-- The pieces `binReg` and `binOps` are straight-line code of at least one instruction. -/
-theorem Laws.straight_binOps (hO : O.Laws abi C D cnt) (ω : Oracle) (op : BinOp) (d n : O.Reg)
-    (o : Operand) (hd : O.ldOk d) : ∀ i ∈ O.binOps op d n o, StraightC C abi ω i := by
-  have hr : ∀ i ∈ O.binReg op d n o, StraightC C abi ω i :=
-    List.forall_mem_append.2 ⟨hO.straight_src ω _ _ hO.ld1, hO.straight_bin ω op _ _ _ hd⟩
+theorem Laws.straight_binOps (hO : O.Laws abi C D cnt) (oracle : Oracle) (op : BinOp) (d n : O.Reg)
+    (o : Operand) (hd : O.ldOk d) : ∀ i ∈ O.binOps op d n o, StraightC C abi oracle i := by
+  have hr : ∀ i ∈ O.binReg op d n o, StraightC C abi oracle i :=
+    List.forall_mem_append.2 ⟨hO.straight_src oracle _ _ hO.ld1, hO.straight_bin oracle op _ _ _ hd⟩
   cases o with
   | slot y => exact hr
   | imm w =>
     cases hc : O.binI op d n w with
     | none => simpa [binOps, hc] using hr
-    | some c => simpa [binOps, hc] using hO.straight_binI ω op d n w c hc hd
+    | some c => simpa [binOps, hc] using hO.straight_binI oracle op d n w c hc hd
 
 theorem Laws.binOps_pos (hO : O.Laws abi C D cnt) (op : BinOp) (d n : O.Reg) (o : Operand) :
     0 < (O.binOps op d n o).length := by
@@ -416,58 +416,58 @@ theorem Laws.binOps_pos (hO : O.Laws abi C D cnt) (op : BinOp) (d n : O.Reg) (o 
 /-- Run from a state with a related state's memory, `sp` and location registers, `binReg op d n o`
 for `n` the register of a first operand puts `n op o` into `binRes op d`. It keeps every location
 register but `d`. -/
-theorem Laws.run_binReg (hO : O.Laws abi C D cnt) {ω : Oracle} {s : Lin.State}
+theorem Laws.run_binReg (hO : O.Laws abi C D cnt) {oracle : Oracle} {s : Lin.State}
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
-    (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) (op : BinOp) {d : O.Reg}
+    (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true) (op : BinOp) {d : O.Reg}
     (a' : Operand) {o : Operand} (hd : O.ldOk d) (ho : Lin.OpsBelow [o] fn.frame)
     {t : MState A.isa.Regs} {x : UInt64} (hm : t.mem = m.mem)
     (hsp : A.isa.sp t.regs = A.isa.sp m.regs) (hh : t.world.halted = false) (hOk : O.Ok t)
     (hK : O.Keeps (C.k + C.c) m.regs t.regs) (hx : O.get t.regs (O.src O.r0 a').2 = x) :
-    ∃ t', runIs abi ω (O.binReg op d (O.src O.r0 a').2 o) t = some t' ∧ t'.mem = t.mem ∧
+    ∃ t', runIs abi oracle (O.binReg op d (O.src O.r0 a').2 o) t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧
       O.get t'.regs (O.binRes op d) = op.eval x (o.eval s.frame) ∧
       O.KeepsButS (C.k + C.c) t.regs t'.regs d (O.binKill op) := by
   obtain ⟨t₂, h2, hm2, hw2, hsp2, hOk2, hv2, hk2⟩ :=
-    hO.run_src (ω := ω) hM hok hO.ld1 ho hm hsp hh hOk (hK.op _)
-  obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_bin (ω := ω) op d _ _ hd
+    hO.run_src (oracle := oracle) hM hok hO.ld1 ho hm hsp hh hOk (hK.op _)
+  obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_bin (oracle := oracle) op d _ _ hd
     (hO.binOk_src a' o) ((hk2 _ (hO.src0_ne a')).trans hx) hv2 (hw2 ▸ hh) hOk2
   exact ⟨t₃, by rw [binReg, runIs_append, h2, Option.bind_some, h3], hm3.trans hm2,
     hw3.trans hw2, hsp3.trans hsp2, hOk3, hv3,
     fun z hz hzd hzs => (hk3 z hz hzd hzs).trans (hk2 _ (hO.ne_r1 z hz))⟩
 
 /-- `binOps`, as `run_binReg` says, by the immediate form when there is one. -/
-theorem Laws.run_binOps (hO : O.Laws abi C D cnt) {ω : Oracle} {s : Lin.State}
+theorem Laws.run_binOps (hO : O.Laws abi C D cnt) {oracle : Oracle} {s : Lin.State}
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
-    (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) (op : BinOp) {d : O.Reg}
+    (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true) (op : BinOp) {d : O.Reg}
     (a' : Operand) {o : Operand} (hd : O.ldOk d) (ho : Lin.OpsBelow [o] fn.frame)
     {t : MState A.isa.Regs} {x : UInt64} (hm : t.mem = m.mem)
     (hsp : A.isa.sp t.regs = A.isa.sp m.regs) (hh : t.world.halted = false) (hOk : O.Ok t)
     (hK : O.Keeps (C.k + C.c) m.regs t.regs) (hx : O.get t.regs (O.src O.r0 a').2 = x) :
-    ∃ t', runIs abi ω (O.binOps op d (O.src O.r0 a').2 o) t = some t' ∧ t'.mem = t.mem ∧
+    ∃ t', runIs abi oracle (O.binOps op d (O.src O.r0 a').2 o) t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧
       O.get t'.regs (O.binRes op d) = op.eval x (o.eval s.frame) ∧
       O.KeepsButS (C.k + C.c) t.regs t'.regs d (O.binKill op) := by
-  have hr := hO.run_binReg (ω := ω) hM hok op a' hd ho hm hsp hh hOk hK hx
+  have hr := hO.run_binReg (oracle := oracle) hM hok op a' hd ho hm hsp hh hOk hK hx
   cases o with
   | slot y => exact hr
   | imm w =>
     cases hc : O.binI op d (O.src O.r0 a').2 w with
     | none => simpa [binOps, hc] using hr
     | some c =>
-      obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := hO.run_binI (ω := ω) op d _ w c hc hd ⟨a', rfl⟩ hx hh hOk
+      obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := hO.run_binI (oracle := oracle) op d _ w c hc hd ⟨a', rfl⟩ hx hh hOk
       exact ⟨t', by simpa [binOps, hc] using h1, h2, h3, h4, h5, by simpa [Operand.eval] using h6, h7⟩
 
 theorem MemLaws.straight_storeIs (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cnt)
-    (ω : Oracle) (w : Flat.Width) (o : Operand) (off : UInt64) (b : Operand) :
-    ∀ i ∈ O.storeIs w o off b, StraightC C abi ω i := by
-  have hr : ∀ i ∈ O.storeReg w o off b, StraightC C abi ω i :=
-    List.forall_mem_append.2 ⟨hO.straight_src ω _ _ hO.ld1, hX.straight_stW ω w _ o off⟩
+    (oracle : Oracle) (w : Flat.Width) (o : Operand) (off : UInt64) (b : Operand) :
+    ∀ i ∈ O.storeIs w o off b, StraightC C abi oracle i := by
+  have hr : ∀ i ∈ O.storeReg w o off b, StraightC C abi oracle i :=
+    List.forall_mem_append.2 ⟨hO.straight_src oracle _ _ hO.ld1, hX.straight_stW oracle w _ o off⟩
   cases b with
   | slot y => exact hr
   | imm v =>
     cases hc : O.stI w v o off with
     | none => simpa [storeIs, hc] using hr
-    | some c => simpa [storeIs, hc] using hX.straight_stI ω w v o off c hc
+    | some c => simpa [storeIs, hc] using hX.straight_stI oracle w v o off c hc
 
 theorem MemLaws.storeIs_pos (hX : O.MemLaws abi C D cnt) (w : Flat.Width) (o : Operand)
     (off : UInt64) (b : Operand) : 0 < (O.storeIs w o off b).length := by
@@ -483,26 +483,26 @@ theorem MemLaws.storeIs_pos (hX : O.MemLaws abi C D cnt) (w : Flat.Width) (o : O
 /-- Run with `ea o off = Dm + ad`, from a state with a related state's memory, `sp` and location
 registers, `storeIs w o off b` stores `b` there and changes no other byte and no location
 register. -/
-theorem MemLaws.run_storeIs (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cnt) {ω : Oracle}
+theorem MemLaws.run_storeIs (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cnt) {oracle : Oracle}
     {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
-    (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) (w : Flat.Width)
+    (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true) (w : Flat.Width)
     (o : Operand) (off : UInt64)
     {b : Operand} (hb : Lin.OpsBelow [b] fn.frame) {t : MState A.isa.Regs} {Dm : UInt64} {M : Nat}
     {h : Flat.Heap} {ad : UInt64} (hm : t.mem = m.mem) (hsp : A.isa.sp t.regs = A.isa.sp m.regs)
     (hh : t.world.halted = false) (hOk : O.Ok t) (hK : O.Keeps (C.k + C.c) m.regs t.regs)
     (hDR : DataRel Dm M t.mem h) (hDM : Dm.toNat + M ≤ 2 ^ 47) (hbd : ad.toNat + w.bytes ≤ M)
     (hv : O.ea t.regs o off = Dm + ad) :
-    ∃ t', runIs abi ω (O.storeIs w o off b) t = some t' ∧
+    ∃ t', runIs abi oracle (O.storeIs w o off b) t = some t' ∧
       DataRel Dm M t'.mem (h.store w ad (b.eval s.frame)) ∧ Memory.Frame t.mem t'.mem ∧
       (∀ y, ¬ Memory.InRange (Dm + ad) w.bytes y → t'.mem.bytes y = t.mem.bytes y) ∧
       t'.world = t.world ∧ A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Keeps (C.k + C.c) t.regs t'.regs := by
-  have hr : ∃ t', runIs abi ω (O.storeReg w o off b) t = some t' ∧
+  have hr : ∃ t', runIs abi oracle (O.storeReg w o off b) t = some t' ∧
       DataRel Dm M t'.mem (h.store w ad (b.eval s.frame)) ∧ Memory.Frame t.mem t'.mem ∧
       (∀ y, ¬ Memory.InRange (Dm + ad) w.bytes y → t'.mem.bytes y = t.mem.bytes y) ∧
       t'.world = t.world ∧ A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Keeps (C.k + C.c) t.regs t'.regs := by
     obtain ⟨t₂, h2, hm2, hw2, hsp2, hOk2, hv2, hk2⟩ :=
-      hO.run_src (ω := ω) hM hok hO.ld1 hb hm hsp hh hOk (hK.op _)
-    obtain ⟨t₃, h3, hR', hF, hout, hw3, hsp3, hk3⟩ := hX.run_stW (ω := ω) w o off b (hm2 ▸ hDR) hDM
+      hO.run_src (oracle := oracle) hM hok hO.ld1 hb hm hsp hh hOk (hK.op _)
+    obtain ⟨t₃, h3, hR', hF, hout, hw3, hsp3, hk3⟩ := hX.run_stW (oracle := oracle) w o off b (hm2 ▸ hDR) hDM
       hbd ((hX.ea_r1 _ _ o off hk2).trans hv) hv2 (hw2 ▸ hh) hOk2
     exact ⟨t₃, by rw [storeReg, runIs_append, h2, Option.bind_some, h3], hR', hm2 ▸ hF,
       fun y hy => (hout y hy).trans (by rw [hm2]), hw3.trans hw2, hsp3.trans hsp2,
@@ -514,45 +514,45 @@ theorem MemLaws.run_storeIs (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cn
     | none => simpa [storeIs, hc] using hr
     | some c =>
       obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ :=
-        hX.run_stI (ω := ω) w v o off c hc hDR hDM hbd hv hh hOk
+        hX.run_stI (oracle := oracle) w v o off c hc hDR hDM hbd hv hh hOk
       exact ⟨t', by simpa [storeIs, hc] using h1, by simpa [Operand.eval] using h2, h3, h4, h5, h6, h7⟩
 
 /-- Run from a related state, `memA` leaves `mp_mem + o + off` in `r0` and keeps the location
 registers. -/
-theorem Laws.run_mem (hO : O.Laws abi C D cnt) {ω : Oracle} {s : Lin.State}
+theorem Laws.run_mem (hO : O.Laws abi C D cnt) {oracle : Oracle} {s : Lin.State}
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} {o : Operand}
     {off Dm : UInt64} {L is : List A.isa.Instr} {code : List UInt8}
-    (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true)
-    (ho : Lin.OpsBelow [o] fn.frame) (hDm : σ memSym = some Dm)
-    (hr : Asm.resolveAt A (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
+    (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true)
+    (ho : Lin.OpsBelow [o] fn.frame) (hDm : symTab memSym = some Dm)
+    (hr : Asm.resolveAt A (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc))
       (O.memA o off ++ L.map O.op) = some is) (hen : Asm.encodeAll A.isa is = some code) :
-    ∃ pre t, is = pre ++ L ∧ pre.length = O.memLen o off ∧ (∀ i ∈ pre, StraightC C abi ω i) ∧
-      runIs abi ω pre m = some t ∧ t.mem = m.mem ∧ t.world = m.world ∧
+    ∃ pre t, is = pre ++ L ∧ pre.length = O.memLen o off ∧ (∀ i ∈ pre, StraightC C abi oracle i) ∧
+      runIs abi oracle pre m = some t ∧ t.mem = m.mem ∧ t.world = m.world ∧
       A.isa.sp t.regs = A.isa.sp m.regs ∧ O.Ok t ∧ O.get t.regs O.r0 = Dm + (o.eval s.frame + off) ∧
       O.Keeps (C.k + C.c) m.regs t.regs := by
   rw [memA, List.append_assoc, ← List.map_append] at hr
-  obtain ⟨pre, rfl, hplen, hpre, hrun⟩ := hO.run_sym (ω := ω) hO.ld1 hDm hr
+  obtain ⟨pre, rfl, hplen, hpre, hrun⟩ := hO.run_sym (oracle := oracle) hO.ld1 hDm hr
   obtain ⟨cxp, -, -, hexp, -⟩ := encodeAll_append _ _ _ hen
   obtain ⟨cx, -, -, hex, -⟩ := encodeAll_append _ _ _ hexp
-  obtain ⟨t₁, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hO.run_src (ω := ω) hM hok hO.ld0 ho rfl rfl
+  obtain ⟨t₁, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hO.run_src (oracle := oracle) hM hok hO.ld0 ho rfl rfl
     hM.halted (hO.ok_match hM) ((Keeps.refl _).op _)
   have hK1 : O.Keeps (C.k + C.c) m.regs t₁.regs := Keeps.of_others hO.ne_r0 hk1
-  obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (ω := ω) (o := .imm off) hM hok
+  obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (oracle := oracle) (o := .imm off) hM hok
     .add o hO.ld0 (by simp [Lin.OpsBelow]) hm1 hsp1 (hw1 ▸ hM.halted) hOk1 hK1 hv1
   have hK3 : O.Keeps (C.k + C.c) m.regs t₃.regs :=
     hK1.trans ((KeepsButS.nil (hO.binKill_add ▸ hk3)).keeps hO.ne_r0)
-  have hxs : ∀ i ∈ O.memPre o off, StraightC C abi ω i :=
-    List.forall_mem_append.2 ⟨hO.straight_src ω _ _ hO.ld0, hO.straight_binOps ω _ _ _ _ hO.ld0⟩
-  have h123 : runIs abi ω (O.memPre o off) m = some t₃ := by
+  have hxs : ∀ i ∈ O.memPre o off, StraightC C abi oracle i :=
+    List.forall_mem_append.2 ⟨hO.straight_src oracle _ _ hO.ld0, hO.straight_binOps oracle _ _ _ _ hO.ld0⟩
+  have h123 : runIs abi oracle (O.memPre o off) m = some t₃ := by
     rw [memPre, runIs_append, h1, Option.bind_some, h3]
   obtain ⟨t₄, h4, hm4, hw4, hsp4, hOk4, hv4, hk4⟩ := hrun cx t₃ hex
     (by rw [runIs_pc (fun i h => (hxs i h).1) hex h123, hM.rip]) (by rw [hw3, hw1]; exact hM.halted) hOk3
-  obtain ⟨t₅, h5, hm5, hw5, hsp5, hOk5, hv5, hk5⟩ := hO.run_bin (ω := ω) .add O.r0 O.r0 O.r1 hO.ld0
+  obtain ⟨t₅, h5, hm5, hw5, hsp5, hOk5, hv5, hk5⟩ := hO.run_bin (oracle := oracle) .add O.r0 O.r0 O.r1 hO.ld0
     hO.binOk01 (by rw [hk4 _ hO.r01.symm, ← hO.bin_add]) hv4
     (by rw [hw4, hw3, hw1]; exact hM.halted) hOk4
   refine ⟨O.memPre o off ++ pre ++ O.bin .add O.r0 O.r0 O.r1, t₅,
     by simp, by simp [memLen, hplen]; omega, List.forall_mem_append.2 ⟨List.forall_mem_append.2 ⟨hxs,
-      hpre⟩, hO.straight_bin ω _ _ _ _ hO.ld0⟩, by rw [runIs_append, runIs_append, h123,
+      hpre⟩, hO.straight_bin oracle _ _ _ _ hO.ld0⟩, by rw [runIs_append, runIs_append, h123,
       Option.bind_some, h4, Option.bind_some, h5], by rw [hm5, hm4, hm3, hm1],
     by rw [hw5, hw4, hw3, hw1], by rw [hsp5, hsp4, hsp3, hsp1], hOk5, ?_,
     hK3.trans ((Keeps.of_others hO.ne_r1 hk4).trans ((KeepsButS.nil (hO.binKill_add ▸ hk5)).keeps hO.ne_r0))⟩
@@ -561,59 +561,59 @@ theorem Laws.run_mem (hO : O.Laws abi C D cnt) {ω : Oracle} {s : Lin.State}
 
 /-- Run from a related state, `ixCode o off` leaves `o + off` in `ixReg o off` and keeps the
 location registers. -/
-theorem Laws.run_ix (hO : O.Laws abi C D cnt) {ω : Oracle} {s : Lin.State}
+theorem Laws.run_ix (hO : O.Laws abi C D cnt) {oracle : Oracle} {s : Lin.State}
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} {o : Operand}
-    (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true)
+    (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true)
     (ho : Lin.OpsBelow [o] fn.frame) (off : UInt64) :
-    ∃ t, runIs abi ω (O.ixCode o off) m = some t ∧ (∀ i ∈ O.ixCode o off, StraightC C abi ω i) ∧
+    ∃ t, runIs abi oracle (O.ixCode o off) m = some t ∧ (∀ i ∈ O.ixCode o off, StraightC C abi oracle i) ∧
       t.mem = m.mem ∧ t.world = m.world ∧ A.isa.sp t.regs = A.isa.sp m.regs ∧ O.Ok t ∧
       O.get t.regs (O.ixReg o off) = o.eval s.frame + off ∧ O.Keeps (C.k + C.c) m.regs t.regs := by
-  obtain ⟨t₁, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hO.run_src (ω := ω) hM hok hO.ld0 ho rfl rfl
+  obtain ⟨t₁, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hO.run_src (oracle := oracle) hM hok hO.ld0 ho rfl rfl
     hM.halted (hO.ok_match hM) ((Keeps.refl _).op _)
   have hK1 : O.Keeps (C.k + C.c) m.regs t₁.regs := Keeps.of_others hO.ne_r0 hk1
   by_cases h0 : off = 0
   · subst h0
-    exact ⟨t₁, by simpa [ixCode] using h1, by simpa [ixCode] using hO.straight_src ω _ _ hO.ld0,
+    exact ⟨t₁, by simpa [ixCode] using h1, by simpa [ixCode] using hO.straight_src oracle _ _ hO.ld0,
       hm1, hw1, hsp1, hOk1, by simpa [ixReg] using hv1, hK1⟩
-  · obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (ω := ω) (o := .imm off) hM hok
+  · obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (oracle := oracle) (o := .imm off) hM hok
       .add o hO.ld0 (by simp [Lin.OpsBelow]) hm1 hsp1 (hw1 ▸ hM.halted) hOk1 hK1 hv1
     refine ⟨t₃, by rw [ixCode, ite_eq_right h0, memPre, runIs_append, h1, Option.bind_some]; exact h3,
-      by rw [ixCode, ite_eq_right h0]; exact List.forall_mem_append.2 ⟨hO.straight_src ω _ _ hO.ld0,
-        hO.straight_binOps ω _ _ _ _ hO.ld0⟩, hm3.trans hm1, hw3.trans hw1, hsp3.trans hsp1, hOk3,
+      by rw [ixCode, ite_eq_right h0]; exact List.forall_mem_append.2 ⟨hO.straight_src oracle _ _ hO.ld0,
+        hO.straight_binOps oracle _ _ _ _ hO.ld0⟩, hm3.trans hm1, hw3.trans hw1, hsp3.trans hsp1, hOk3,
       ?_, hK1.trans ((KeepsButS.nil (hO.binKill_add ▸ hk3)).keeps hO.ne_r0)⟩
     rw [ixReg, ite_eq_right h0, ← hO.bin_add, hv3]; simp [BinOp.eval, Operand.eval]
 
 /-- Run from a related state, `memAt C.absData o off` leaves the machine address of the Lin
 address `o + off` in `r0` and keeps the location registers. -/
-theorem Laws.run_memAt (hO : O.Laws abi C D cnt) {ω : Oracle} {s : Lin.State}
+theorem Laws.run_memAt (hO : O.Laws abi C D cnt) {oracle : Oracle} {s : Lin.State}
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} {o : Operand}
     {off Dm : UInt64} {L is : List A.isa.Instr} {code : List UInt8}
-    (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true)
-    (ho : Lin.OpsBelow [o] fn.frame) (hDm : σ memSym = some Dm)
-    (hr : Asm.resolveAt A (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
+    (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true)
+    (ho : Lin.OpsBelow [o] fn.frame) (hDm : symTab memSym = some Dm)
+    (hr : Asm.resolveAt A (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc))
       (O.memAt C.absData o off ++ L.map O.op) = some is) (hen : Asm.encodeAll A.isa is = some code) :
     ∃ pre t, is = pre ++ L ∧ pre.length = O.memLenAt C.absData o off ∧
-      (∀ i ∈ pre, StraightC C abi ω i) ∧
-      runIs abi ω pre m = some t ∧ t.mem = m.mem ∧ t.world = m.world ∧
+      (∀ i ∈ pre, StraightC C abi oracle i) ∧
+      runIs abi oracle pre m = some t ∧ t.mem = m.mem ∧ t.world = m.world ∧
       A.isa.sp t.regs = A.isa.sp m.regs ∧ O.Ok t ∧
-      O.get t.regs O.r0 = Dm + (o.eval s.frame + off - C.base σ) ∧
+      O.get t.regs O.r0 = Dm + (o.eval s.frame + off - C.base symTab) ∧
       O.Keeps (C.k + C.c) m.regs t.regs := by
   have hB := Conv.base_of (C := C) hDm
   cases habs : C.absData
   · simp only [habs, Bool.false_eq_true, ite_false] at hB
     simp only [memAt, memLenAt, habs, Bool.false_eq_true, ite_false] at hr ⊢
-    simpa [hB] using hO.run_mem (ω := ω) hM hok ho hDm hr hen
+    simpa [hB] using hO.run_mem (oracle := oracle) hM hok ho hDm hr hen
   · simp only [habs, ite_true] at hB
     simp only [memAt, memLenAt, habs, ite_true, ← List.map_append, hO.resolveAt_op,
       Option.some.injEq] at hr ⊢
     subst hr
-    obtain ⟨t₁, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hO.run_src (ω := ω) hM hok hO.ld0 ho rfl rfl
+    obtain ⟨t₁, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hO.run_src (oracle := oracle) hM hok hO.ld0 ho rfl rfl
       hM.halted (hO.ok_match hM) ((Keeps.refl _).op _)
     have hK1 : O.Keeps (C.k + C.c) m.regs t₁.regs := Keeps.of_others hO.ne_r0 hk1
-    obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (ω := ω) (o := .imm off) hM hok
+    obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (oracle := oracle) (o := .imm off) hM hok
       .add o hO.ld0 (by simp [Lin.OpsBelow]) hm1 hsp1 (hw1 ▸ hM.halted) hOk1 hK1 hv1
-    refine ⟨O.memPre o off, t₃, rfl, rfl, List.forall_mem_append.2 ⟨hO.straight_src ω _ _ hO.ld0,
-      hO.straight_binOps ω _ _ _ _ hO.ld0⟩, by rw [memPre, runIs_append, h1, Option.bind_some, h3],
+    refine ⟨O.memPre o off, t₃, rfl, rfl, List.forall_mem_append.2 ⟨hO.straight_src oracle _ _ hO.ld0,
+      hO.straight_binOps oracle _ _ _ _ hO.ld0⟩, by rw [memPre, runIs_append, h1, Option.bind_some, h3],
       hm3.trans hm1, hw3.trans hw1, hsp3.trans hsp1, hOk3, ?_,
       hK1.trans ((KeepsButS.nil (hO.binKill_add ▸ hk3)).keeps hO.ne_r0)⟩
     rw [← hO.bin_add, hv3, hB]; simp [BinOp.eval, Operand.eval]; grind
@@ -621,7 +621,7 @@ theorem Laws.run_memAt (hO : O.Laws abi C D cnt) {ω : Oracle} {s : Lin.State}
 /-- The running function's calls save a register location that its current instruction writes,
 unless the instruction moves the location to itself. -/
 theorem Laws.saves_of (hO : O.Laws abi C D cnt) {s : Lin.State} {m : MState A.isa.Regs}
-    {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j)
+    {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
     {ins : Lin.Instr} (hi : fn.code[s.pc]? = some ins) {x : Nat}
     (hd : RegAlloc.Live.defs P ins x = true) (hx : x < fn.frame) (hne : ins ≠ .mov x (.slot x)) :
     x < C.k → C.saves P s.fn x = true :=
@@ -631,14 +631,14 @@ theorem Laws.saves_of (hO : O.Laws abi C D cnt) {s : Lin.State} {m : MState A.is
 location register, every other stack word below `N` and the data region related, is matched.
 The machine reaches the next label related to the next Lin state and keeps `sp` throughout. -/
 theorem Laws.sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
-    (hil : A.isa.Laws) {ω : Oracle} {s s' : Lin.State} {m t : MState A.isa.Regs} {fn : Lin.Fn}
-    {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j)
+    (hil : A.isa.Laws) {oracle : Oracle} {s s' : Lin.State} {m t : MState A.isa.Regs} {fn : Lin.Fn}
+    {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
     {b : List A.SInstr} (hblk : f.blocks[s.pc]? = some b) (hlt : s.pc < fn.code.length)
     {is : List A.isa.Instr} {code : List UInt8}
-    (hr : Asm.resolveAt A (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) b = some is)
+    (hr : Asm.resolveAt A (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc)) b = some is)
     (he : Asm.encodeAll A.isa is = some code)
     (hc : m.mem.CodeAt (a + UInt64.ofNat (f.labelOff s.pc)) code)
-    (hs : ∀ i ∈ is, StraightC C abi ω i) (hrun : runIs abi ω is m = some t)
+    (hs : ∀ i ∈ is, StraightC C abi oracle i) (hrun : runIs abi oracle is m = some t)
     (hw : t.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
     (hst : s'.stack = s.stack) (hpc : s'.pc = s.pc + 1) {x : Nat} {v : UInt64}
     (hx : x < fn.frame) (hfr : s'.frame = s.frame.set x v)
@@ -647,10 +647,10 @@ theorem Laws.sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm
     (hreg : ∀ z, z < (C.k + C.c) → z ≠ x → O.get t.regs (O.preg z) = O.get m.regs (O.preg z))
     (hrx : x < (C.k + C.c) → O.get t.regs (O.preg x) = v)
     (hsv : x < C.k → C.saves P s.fn x = false → v = O.get m.regs (O.preg x))
-    (hD : DataOk C P σ lo t.mem s'.mem) (c : Nat) :
-    (M abi).run ω (m, c) is.length = some (t, c + is.length) ∧
-      MatchAt C P AP σ lo N s' t fn f a j ∧
-      RunAll abi ω (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) is.length := by
+    (hD : DataOk C P symTab lo t.mem s'.mem) (c : Nat) :
+    (M abi).run oracle (m, c) is.length = some (t, c + is.length) ∧
+      MatchAt C P AP symTab lo N s' t fn f a j ∧
+      RunAll abi oracle (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) is.length := by
   have hroom := hM.room
   have hL := hM.locs
   refine sim_straight hl hil hM hblk hlt hr he hc hs hrun hw hh hfn hst hpc (fun y hy => ?_)
@@ -680,32 +680,32 @@ instructions `pre` before it must run to a state that holds the value in `r`, ke
 location registers and every stack word but slot `x`, and has the next Lin heap in the data
 region. The machine then reaches a state related to the Lin state at `pc + 1`. -/
 theorem Laws.sim_st (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
-    (hil : A.isa.Laws) {ω : Oracle} {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
-    {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j)
+    (hil : A.isa.Laws) {oracle : Oracle} {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
+    {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hok : D.fnOk fn = true) {b : List A.SInstr} (hblk : f.blocks[s.pc]? = some b)
     (hlt : s.pc < fn.code.length) {pre : List A.isa.Instr} {x : Nat} {r : O.Reg}
     (hx : x < fn.frame) (hr : O.stOk r)
-    (hres : Asm.resolveAt A (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) b =
+    (hres : Asm.resolveAt A (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc)) b =
       some (pre ++ O.st x r))
-    (hcode : SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) b)
-    (hpre : ∀ i ∈ pre, StraightC C abi ω i) {t : MState A.isa.Regs}
-    (hrun : runIs abi ω pre m = some t) (hR : Region t.mem lo N)
+    (hcode : SeqAt m.mem (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc)) b)
+    (hpre : ∀ i ∈ pre, StraightC C abi oracle i) {t : MState A.isa.Regs}
+    (hrun : runIs abi oracle pre m = some t) (hR : Region t.mem lo N)
     (hwd : ∀ i, i < N → ((C.k + C.c) ≤ x → i ≠ j + x - C.c) → word t.mem lo i = word m.mem lo i)
     (hreg : ∀ z, z < (C.k + C.c) → z ≠ x → O.get t.regs (O.preg z) = O.get m.regs (O.preg z))
-    (hD : DataOk C P σ lo t.mem s'.mem) (hsp : A.isa.sp t.regs = A.isa.sp m.regs) (hOk : O.Ok t)
+    (hD : DataOk C P symTab lo t.mem s'.mem) (hsp : A.isa.sp t.regs = A.isa.sp m.regs) (hOk : O.Ok t)
     (hw : t.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
     (hst : s'.stack = s.stack) (hpc : s'.pc = s.pc + 1)
     (hfr : s'.frame = s.frame.set x (O.get t.regs r)) (hsv : x < C.k → C.saves P s.fn x = true)
     (c : Nat) :
-    ∃ m', (M abi).run ω (m, c) (pre ++ O.st x r).length =
-        some (m', c + (pre ++ O.st x r).length) ∧ MatchAt C P AP σ lo N s' m' fn f a j ∧
-      RunAll abi ω (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) (pre ++ O.st x r).length := by
+    ∃ m', (M abi).run oracle (m, c) (pre ++ O.st x r).length =
+        some (m', c + (pre ++ O.st x r).length) ∧ MatchAt C P AP symTab lo N s' m' fn f a j ∧
+      RunAll abi oracle (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) (pre ++ O.st x r).length := by
   have hroom := hM.room
   obtain ⟨is, code, hr', hen, hc⟩ := hcode
   rw [hres] at hr'; cases hr'
-  have hs := List.forall_mem_append.2 ⟨hpre, hO.straight_st ω x r hr⟩
+  have hs := List.forall_mem_append.2 ⟨hpre, hO.straight_st oracle x r hr⟩
   by_cases hxk : x < (C.k + C.c)
-  · obtain ⟨t2, h2, hm2, hw2, hsp2, hv2, hk2⟩ := hO.run_stReg (ω := ω) (t := t) hxk hr
+  · obtain ⟨t2, h2, hm2, hw2, hsp2, hv2, hk2⟩ := hO.run_stReg (oracle := oracle) (t := t) hxk hr
       (hw ▸ hh) hOk
     exact ⟨t2, hO.sim_set hl hil hM hblk hlt hres hen hc hs
       (by rw [runIs_append, hrun, Option.bind_some]; exact h2) (hw2.trans hw) hh hfn hst hpc hx hfr
@@ -716,7 +716,7 @@ theorem Laws.sim_st (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.
   · have := C.fw_slot fn x hx (by omega)
     obtain ⟨mem', hwr, -, hF, hval, hrest⟩ := writeWord_wa hR (show j + x - C.c < N by omega)
       (O.get t.regs r)
-    obtain ⟨t2, h2, hm2, hw2, hsp2, hk2⟩ := hO.run_st (ω := ω) hM hok hr (by omega) hx hsp
+    obtain ⟨t2, h2, hm2, hw2, hsp2, hk2⟩ := hO.run_st (oracle := oracle) hM hok hr (by omega) hx hsp
       (hw ▸ hh) hOk hwr
     subst hm2
     exact ⟨t2, hO.sim_set hl hil hM hblk hlt hres hen hc hs
@@ -730,25 +730,25 @@ theorem Laws.sim_st (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.
 /-- A block that computes a value into `r` and ends in `fin k x r` is matched. When `x < k`, the
 register `r` is the location's own and `fin` is empty. -/
 theorem Laws.sim_fin (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
-    (hil : A.isa.Laws) {ω : Oracle} {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
-    {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j)
+    (hil : A.isa.Laws) {oracle : Oracle} {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
+    {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hok : D.fnOk fn = true) {b : List A.SInstr} (hblk : f.blocks[s.pc]? = some b)
     (hlt : s.pc < fn.code.length) {pre : List A.isa.Instr} {x : Nat} {r : O.Reg}
     (hx : x < fn.frame) (hr : (C.k + C.c) ≤ x → O.stOk r) (hrx : x < (C.k + C.c) → r = O.preg x)
-    (hres : Asm.resolveAt A (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) b =
+    (hres : Asm.resolveAt A (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc)) b =
       some (pre ++ O.fin (C.k + C.c) x r))
-    (hcode : SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) b)
-    (hpre : ∀ i ∈ pre, StraightC C abi ω i) {t : MState A.isa.Regs}
-    (hrun : runIs abi ω pre m = some t) (htm : t.mem = m.mem)
+    (hcode : SeqAt m.mem (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc)) b)
+    (hpre : ∀ i ∈ pre, StraightC C abi oracle i) {t : MState A.isa.Regs}
+    (hrun : runIs abi oracle pre m = some t) (htm : t.mem = m.mem)
     (hreg : ∀ z, z < (C.k + C.c) → z ≠ x → O.get t.regs (O.preg z) = O.get m.regs (O.preg z))
     (hsp : A.isa.sp t.regs = A.isa.sp m.regs) (hOk : O.Ok t)
     (hw : t.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
     (hst : s'.stack = s.stack) (hpc : s'.pc = s.pc + 1)
     (hfr : s'.frame = s.frame.set x (O.get t.regs r)) (hmem : s'.mem = s.mem)
     (hsv : x < C.k → C.saves P s.fn x = true) (c : Nat) :
-    ∃ m', (M abi).run ω (m, c) (pre ++ O.fin (C.k + C.c) x r).length =
-        some (m', c + (pre ++ O.fin (C.k + C.c) x r).length) ∧ MatchAt C P AP σ lo N s' m' fn f a j ∧
-      RunAll abi ω (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) (pre ++ O.fin (C.k + C.c) x r).length := by
+    ∃ m', (M abi).run oracle (m, c) (pre ++ O.fin (C.k + C.c) x r).length =
+        some (m', c + (pre ++ O.fin (C.k + C.c) x r).length) ∧ MatchAt C P AP symTab lo N s' m' fn f a j ∧
+      RunAll abi oracle (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) (pre ++ O.fin (C.k + C.c) x r).length := by
   by_cases hxk : x < (C.k + C.c)
   · have hf : O.fin (C.k + C.c) x r = [] := by simp [fin, hxk]
     rw [hf] at hres ⊢
@@ -768,11 +768,11 @@ theorem Laws.sim_fin (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm
 the well-formedness of the instruction. -/
 theorem case_start {asm : Asm.Assembler A} (hl : asm.Laws) (hsel : select D P = .ok AP)
     (hwf : P.Wf) {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
-    {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {ins : Lin.Instr}
+    {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j) {ins : Lin.Instr}
     (hi : fn.code[s.pc]? = some ins) {b : List A.SInstr} {d : List (String × List UInt8)}
     (hD : ∀ i, D.instr P i s.pc fn ins = .ok (b, d)) :
     D.fnOk fn = true ∧ f.blocks[s.pc]? = some b ∧
-      SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) b ∧
+      SeqAt m.mem (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc)) b ∧
       ins.Wf P s.fn fn.frame fn.code.length := by
   obtain ⟨b', hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d', hsi, -⟩ := hC.instr
@@ -787,9 +787,9 @@ Its code loads the operand into `x`'s register, which is nothing and a silent st
 or loads it with `src` and stores it into the slot. -/
 theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
-    StepOk abi C P AP σ lo N (cnt P) fun i =>
+    StepOk abi C P AP symTab lo N (cnt P) fun i =>
       ∃ x o, i = .mov x o ∨ (i = .base x ∧ o = .imm 0 ∧ C.absData = false) := by
-  intro ω κ s s' m c fn f a j ins _ hM hi ⟨x, o, he⟩ hs
+  intro oracle costModel s s' m c fn f a j ins _ hM hi ⟨x, o, he⟩ hs
   have hsel' : ∀ i, D.instr P i s.pc fn ins = .ok ((O.movIs (C.k + C.c) x o).map O.op, []) := by
     rcases he with rfl | ⟨rfl, rfl, hz⟩
     · exact (hO.sel_mov P · s.pc fn x o)
@@ -798,7 +798,7 @@ theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     rcases he with rfl | ⟨rfl, rfl, hz⟩
     · exact hO.cnt_mov P fn x o
     · exact hO.cnt_base hz P fn x
-  have hex : Lin.exec κ (C.base σ) ω fn ins s = Lin.exec κ (C.base σ) ω fn (.mov x o) s := by
+  have hex : Lin.exec costModel (C.base symTab) oracle fn ins s = Lin.exec costModel (C.base symTab) oracle fn (.mov x o) s := by
     rcases he with rfl | ⟨rfl, rfl, hz⟩
     · rfl
     · simp only [Conv.base, hz, Bool.false_eq_true, ite_false]; rfl
@@ -814,19 +814,19 @@ theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     · rfl
     · cases h
   clear hsel' hcnt hex
-  have hsp : ∀ {t : MState A.isa.Regs} {n}, RunAll abi ω (fun y => A.isa.sp y.regs = A.isa.sp m.regs)
-      (m, c) n → RunAll abi ω (SpBound C P lo N) (m, c) n :=
+  have hsp : ∀ {t : MState A.isa.Regs} {n}, RunAll abi oracle (fun y => A.isa.sp y.regs = A.isa.sp m.regs)
+      (m, c) n → RunAll abi oracle (SpBound C P lo N) (m, c) n :=
     fun h => RunAll.mono (fun _ => spBound_of_keep hM) h
   have hlt := pc_lt hi
   by_cases hxk : x < (C.k + C.c)
   · have hb : O.movIs (C.k + C.c) x o = O.ld (O.preg x) o := by simp [movIs, hxk]
     rw [hb] at hcode hblk ⊢
-    obtain ⟨t, h1, hm, hw, hsp1, -, hv, hk⟩ := hO.run_ld (ω := ω) hM hok (hO.ld_preg x hxk) ho rfl
+    obtain ⟨t, h1, hm, hw, hsp1, -, hv, hk⟩ := hO.run_ld (oracle := oracle) hM hok (hO.ld_preg x hxk) ho rfl
       rfl hM.halted (hO.ok_match hM) ((Keeps.refl _).op _)
     obtain ⟨is, code, hr, hen, hc⟩ := hcode
     rw [hO.resolveAt_op] at hr; cases hr
-    obtain ⟨r1, r2, r3⟩ := hO.sim_set (s' := (Lin.exec κ (C.base σ) ω fn (.mov x o) s).getD s) hl hil hM hblk
-      hlt (hO.resolveAt_op _ _) hen hc (hO.straight_ld ω _ o (hO.ld_preg x hxk)) h1
+    obtain ⟨r1, r2, r3⟩ := hO.sim_set (s' := (Lin.exec costModel (C.base symTab) oracle fn (.mov x o) s).getD s) hl hil hM hblk
+      hlt (hO.resolveAt_op _ _) hen hc (hO.straight_ld oracle _ o (hO.ld_preg x hxk)) h1
       (hw.trans hM.world) hM.run rfl rfl rfl hx rfl (fun i _ _ => by rw [hm])
       (fun h => absurd hxk (by omega))
       (fun z hz hzx => hk _ fun h => hzx (hO.preg_inj z x hz hxk h)) (fun _ => hv)
@@ -848,14 +848,14 @@ theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     refine ⟨_, m, rfl, Or.inl ⟨fn, f, a, j, matchAt_keep hM rfl rfl (frame_set_self _ _) rfl rfl
       rfl rfl rfl (by show s.pc + 1 ≤ _; omega) ?_ (fun _ _ => rfl) hM.regOk rfl⟩,
       fun _ => ticksAt_self hM.hfn (hmov rfl ▸ hi), RunAll.zero (spBound_of_keep hM rfl), rfl⟩
-    rw [hM.rip, show ((Lin.exec κ (C.base σ) ω fn (.mov x (.slot x)) s).getD s).pc = s.pc + 1 from rfl,
+    rw [hM.rip, show ((Lin.exec costModel (C.base symTab) oracle fn (.mov x (.slot x)) s).getD s).pc = s.pc + 1 from rfl,
       labelOff_succ f hblk]; rfl
   · have hb : O.movIs (C.k + C.c) x o = (O.src O.r0 o).1 ++ O.st x (O.src O.r0 o).2 := by simp [movIs, hxk, hxo]
     rw [hb] at hcode hblk ⊢
-    obtain ⟨t, h1, hm, hw, hsp1, hOk, hv, hk⟩ := hO.run_src (ω := ω) hM hok hO.ld0 ho rfl rfl
+    obtain ⟨t, h1, hm, hw, hsp1, hOk, hv, hk⟩ := hO.run_src (oracle := oracle) hM hok hO.ld0 ho rfl rfl
       hM.halted (hO.ok_match hM) ((Keeps.refl _).op _)
-    obtain ⟨m', r1, r2, r3⟩ := hO.sim_st (s' := (Lin.exec κ (C.base σ) ω fn (.mov x o) s).getD s) hl hil hM
-      hok hblk hlt hx (hO.st_src o) (hO.resolveAt_op _ _) hcode (hO.straight_src ω _ o hO.ld0) h1
+    obtain ⟨m', r1, r2, r3⟩ := hO.sim_st (s' := (Lin.exec costModel (C.base symTab) oracle fn (.mov x o) s).getD s) hl hil hM
+      hok hblk hlt hx (hO.st_src o) (hO.resolveAt_op _ _) hcode (hO.straight_src oracle _ o hO.ld0) h1
       (hm ▸ hM.region) (fun i _ _ => by rw [hm]) (fun z hz _ => hk _ (hO.ne_r0 z hz))
       (hm ▸ hM.data) hsp1 hOk (hw.trans hM.world) hM.run rfl rfl rfl (by rw [hv]; rfl)
       (fun h => absurd h (by omega)) c
@@ -867,21 +867,21 @@ theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
 `mp_mem` into `dst x` and ends with `fin x`. -/
 theorem sim_baseAbs (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
-    StepOk abi C P AP σ lo N (cnt P) fun i => ∃ x, i = .base x ∧ C.absData = true := by
-  intro ω κ s s' m c fn f a j ins _ hM hi hp hs
+    StepOk abi C P AP symTab lo N (cnt P) fun i => ∃ x, i = .base x ∧ C.absData = true := by
+  intro oracle costModel s s' m c fn f a j ins _ hM hi hp hs
   obtain ⟨x, rfl, habs⟩ := hp
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨hok, hblk, ⟨is, code, hr, hen, hc⟩, hx⟩ :=
     case_start hl hsel hwf hM hi (hO.sel_baseAbs habs P · s.pc fn x)
   obtain ⟨Dm, hDm, -, -⟩ := hM.data
-  have hB : C.base σ = Dm := by simp [Conv.base_of hDm, habs]
+  have hB : C.base symTab = Dm := by simp [Conv.base_of hDm, habs]
   have hr' := hr
   rw [baseAbs, ← List.nil_append (O.symA _ _), ← List.map_nil (f := O.op)] at hr'
-  obtain ⟨pre, rfl, hplen, hpre, hrun⟩ := hO.run_sym (ω := ω) (hO.ldOk_dst x) hDm hr'
+  obtain ⟨pre, rfl, hplen, hpre, hrun⟩ := hO.run_sym (oracle := oracle) (hO.ldOk_dst x) hDm hr'
   obtain ⟨t, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hrun [] m rfl (by simp [hM.rip])
     hM.halted (hO.ok_match hM)
   have hdx : x < (C.k + C.c) → O.dst (C.k + C.c) x = O.preg x := fun h => by simp [dst, h]
-  obtain ⟨m', r1, r2, r3⟩ := hO.sim_fin (s' := (Lin.exec κ (C.base σ) ω fn (.base x) s).getD s)
+  obtain ⟨m', r1, r2, r3⟩ := hO.sim_fin (s' := (Lin.exec costModel (C.base symTab) oracle fn (.base x) s).getD s)
     hl hil hM hok hblk (pc_lt hi) hx
     (fun h => by have hd : O.dst (C.k + C.c) x = O.r0 := (by simp [dst]; omega); rw [hd]; exact hO.st0)
     hdx (by simpa using hr) ⟨_, _, hr, hen, hc⟩ (by simpa using hpre) (by simpa using h1) hm1
@@ -899,41 +899,41 @@ theorem sim_baseAbs (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.
 /-- The case `mov x o`, and `base x`. -/
 theorem sim_mov (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
-    StepOk abi C P AP σ lo N (cnt P) fun i => ∃ x o, i = .mov x o ∨ (i = .base x ∧ o = .imm 0) := by
-  intro ω κ s s' m c fn f a j ins hQ hM hi ⟨x, o, he⟩ hs
+    StepOk abi C P AP symTab lo N (cnt P) fun i => ∃ x o, i = .mov x o ∨ (i = .base x ∧ o = .imm 0) := by
+  intro oracle costModel s s' m c fn f a j ins hQ hM hi ⟨x, o, he⟩ hs
   cases habs : C.absData
-  · exact sim_movZ hO hl hil hsel hwf ω κ s s' m c fn f a j ins hQ hM hi
+  · exact sim_movZ hO hl hil hsel hwf oracle costModel s s' m c fn f a j ins hQ hM hi
       ⟨x, o, he.imp_right fun ⟨h1, h2⟩ => ⟨h1, h2, habs⟩⟩ hs
   · rcases he with rfl | ⟨rfl, rfl⟩
-    · exact sim_movZ hO hl hil hsel hwf ω κ s s' m c fn f a j _ hQ hM hi ⟨x, o, .inl rfl⟩ hs
-    · exact sim_baseAbs hO hl hil hsel hwf ω κ s s' m c fn f a j _ hQ hM hi ⟨x, rfl, habs⟩ hs
+    · exact sim_movZ hO hl hil hsel hwf oracle costModel s s' m c fn f a j _ hQ hM hi ⟨x, o, .inl rfl⟩ hs
+    · exact sim_baseAbs hO hl hil hsel hwf oracle costModel s s' m c fn f a j _ hQ hM hi ⟨x, rfl, habs⟩ hs
 
 /-- The case `load w x o off`, whose code is the address code `memX`, `ldW w (dst x)` and
 `fin x`. -/
 theorem sim_load (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cnt) {asm : Asm.Assembler A}
     (hl : asm.Laws) (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
-    LocalOk abi C P AP σ lo N (cnt P) fun i => ∃ w x a off, i = .load w x a off := by
-  intro ω κ s m c fn f a j ins hM hi ⟨w, x, o, off, he⟩ hmo
+    LocalOk abi C P AP symTab lo N (cnt P) fun i => ∃ w x a off, i = .load w x a off := by
+  intro oracle costModel s m c fn f a j ins hM hi ⟨w, x, o, off, he⟩ hmo
   subst he
   obtain ⟨hok, hblk, ⟨is, code, hr, hen, hc⟩, hx, ho⟩ :=
     case_start hl hsel hwf hM hi (hX.sel_load P · s.pc fn w x o off)
   obtain ⟨Dm, hDm, hDlo, hDR⟩ := hM.data
-  have hb : (o.eval s.frame + off - C.base σ).toNat + w.bytes ≤ P.mem :=
+  have hb : (o.eval s.frame + off - C.base symTab).toNat + w.bytes ≤ P.mem :=
     sub_toNat_le (by simpa [Lin.Instr.memOk, Lin.inData, Lin.inDataN] using hmo)
   have htop := hM.region.top
   obtain ⟨pre, t, rfl, hlen, hpre, h1, hm1, hw1, hsp1, hOk1, hv1, hK1⟩ :=
-    hX.run_memX (ω := ω) hM hok ho hDm hr hen
-  obtain ⟨t₂, h2, hm2, hw2, hsp2, hOk2, hv2, hk2⟩ := hX.run_ldW (ω := ω) w x o off (hm1 ▸ hDR)
+    hX.run_memX (oracle := oracle) hM hok ho hDm hr hen
+  obtain ⟨t₂, h2, hm2, hw2, hsp2, hOk2, hv2, hk2⟩ := hX.run_ldW (oracle := oracle) w x o off (hm1 ▸ hDR)
     (by omega) hb hv1 (hw1 ▸ hM.halted) hOk1
   rw [loadIs, ← List.append_assoc] at hr hen
   rw [hX.cnt_load, ← hlen]
   refine ⟨by have := hX.ldW_pos w (O.dst (C.k + C.c) x) o off; simp [loadIs]; omega, ?_⟩
   have hdx : x < (C.k + C.c) → O.dst (C.k + C.c) x = O.preg x := fun h => by simp [dst, h]
-  obtain ⟨m', r1, r2, r3⟩ := hO.sim_fin (s' := (Lin.exec κ (C.base σ) ω fn (.load w x o off) s).getD s)
+  obtain ⟨m', r1, r2, r3⟩ := hO.sim_fin (s' := (Lin.exec costModel (C.base symTab) oracle fn (.load w x o off) s).getD s)
     hl hil hM hok hblk (pc_lt hi) hx
     (fun h => by have hd : O.dst (C.k + C.c) x = O.r0 := (by simp [dst]; omega); rw [hd]; exact hO.st0)
     hdx hr ⟨_, _, hr, hen, hc⟩
-    (List.forall_mem_append.2 ⟨hpre, hX.straight_ldW ω w _ o off (hO.ldOk_dst x)⟩)
+    (List.forall_mem_append.2 ⟨hpre, hX.straight_ldW oracle w _ o off (hO.ldOk_dst x)⟩)
     (by rw [runIs_append, h1, Option.bind_some, h2]) (hm2.trans hm1)
     (fun z hz hzx => by
       rw [hk2 z hz fun h => ?_]; exact hK1 z hz
@@ -949,19 +949,19 @@ theorem sim_load (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cnt) {asm : A
 Only bytes of the data region change. -/
 theorem sim_store (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cnt) {asm : Asm.Assembler A}
     (hl : asm.Laws) (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
-    LocalOk abi C P AP σ lo N (cnt P) fun i => ∃ w a off b, i = .store w a off b := by
-  intro ω κ s m c fn f a j ins hM hi ⟨w, o, off, o', he⟩ hmo
+    LocalOk abi C P AP symTab lo N (cnt P) fun i => ∃ w a off b, i = .store w a off b := by
+  intro oracle costModel s m c fn f a j ins hM hi ⟨w, o, off, o', he⟩ hmo
   subst he
   obtain ⟨hok, hblk, ⟨is, code, hr, hen, hc⟩, ho⟩ :=
     case_start hl hsel hwf hM hi (hX.sel_store P · s.pc fn w o off o')
   obtain ⟨Dm, hDm, hDlo, hDR⟩ := hM.data
-  have hb : (o.eval s.frame + off - C.base σ).toNat + w.bytes ≤ P.mem :=
+  have hb : (o.eval s.frame + off - C.base symTab).toNat + w.bytes ≤ P.mem :=
     sub_toNat_le (by simpa [Lin.Instr.memOk, Lin.inData, Lin.inDataN] using hmo)
   have htop := hM.region.top
   have hroom := hM.room
   obtain ⟨pre, t, rfl, hlen, hpre, h1, hm1, hw1, hsp1, hOk1, hv1, hK1⟩ :=
-    hX.run_memX (ω := ω) hM hok (fun y hy => ho y (by simp at hy ⊢; exact Or.inl hy)) hDm hr hen
-  obtain ⟨t₃, h3, hR', hF, hout, hw3, hsp3, hk3⟩ := hX.run_storeIs hO (ω := ω) hM hok w o off
+    hX.run_memX (oracle := oracle) hM hok (fun y hy => ho y (by simp at hy ⊢; exact Or.inl hy)) hDm hr hen
+  obtain ⟨t₃, h3, hR', hF, hout, hw3, hsp3, hk3⟩ := hX.run_storeIs hO (oracle := oracle) hM hok w o off
     (fun y hy => ho y (by simp at hy ⊢; exact Or.inr hy)) hm1 hsp1 (hw1 ▸ hM.halted) hOk1 hK1
     (hm1 ▸ hDR) (by omega) hb hv1
   rw [← hshift_store] at hR'
@@ -970,9 +970,9 @@ theorem sim_store (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cnt) {asm : 
   rw [hX.cnt_store, ← hlen]
   refine ⟨by have := hX.storeIs_pos w o off o'; omega, ?_⟩
   have hK : O.Keeps (C.k + C.c) m.regs t₃.regs := hK1.trans hk3
-  obtain ⟨r1, r2, r3⟩ := sim_straight (s' := (Lin.exec κ (C.base σ) ω fn (.store w o off o') s).getD s)
+  obtain ⟨r1, r2, r3⟩ := sim_straight (s' := (Lin.exec costModel (C.base symTab) oracle fn (.store w o off o') s).getD s)
     hl hil hM hblk (pc_lt hi) hr hen hc
-    (List.forall_mem_append.2 ⟨hpre, hX.straight_storeIs hO ω w o off o'⟩)
+    (List.forall_mem_append.2 ⟨hpre, hX.straight_storeIs hO oracle w o off o'⟩)
     (by rw [runIs_append, h1, Option.bind_some, h3])
     (hw3.trans (hw1.trans hM.world)) hM.run rfl rfl rfl
     (locsOk_congr (fun y hy hk => hwd _ (by have := C.fw_slot fn y hy hk; omega))

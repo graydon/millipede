@@ -18,10 +18,10 @@ namespace Millipede.Flat
 /-! ## Locations and tail modes -/
 
 /-- The slot-resident variables of a context have consecutive frame slots from `FR` in binding
-order, so the next one starts at `FR + slotsIn ρ`. -/
+order, so the next one starts at `FR + slotsIn locs`. -/
 def SlotsOk : List Loc → Prop
   | [] => True
-  | l :: ρ => (∀ k, l.base? = some k → k = FR + slotsIn ρ) ∧ SlotsOk ρ
+  | l :: locs => (∀ k, l.base? = some k → k = FR + slotsIn locs) ∧ SlotsOk locs
 
 @[simp] theorem Loc.slot?_own (o : Nat) : (Loc.own o).slot? = none := rfl
 @[simp] theorem Loc.slot?_ref (o : Nat) : (Loc.ref o).slot? = none := rfl
@@ -96,8 +96,8 @@ theorem Loc.holds_of_base? {l : Loc} (h : l.base? = none) (x : Nat) : l.holds x 
 theorem Loc.slot?_of_base?_none {l : Loc} (h : l.base? = none) : l.slot? = none := by
   cases l <;> simp_all
 
-@[simp] theorem slotsIn_cons (l : Loc) (ρ : List Loc) :
-    slotsIn (l :: ρ) = l.nw + slotsIn ρ := rfl
+@[simp] theorem slotsIn_cons (l : Loc) (locs : List Loc) :
+    slotsIn (l :: locs) = l.nw + slotsIn locs := rfl
 
 @[simp] theorem Tl.vars_up (tm : Tl) : tm.up.vars = tm.vars.map (· + 1) := by
   cases tm <;> simp [Tl.up, Tl.vars]
@@ -159,10 +159,10 @@ theorem chunks_length : ∀ (B : List UInt8) (n : Nat), (chunks B n).length = n
   | B, n + 1 => by simp [chunks, chunks_length (B.drop 8) n]
 
 /-- A place with a slot field is a whole-word field of a slot-resident variable. -/
-theorem _root_.Millipede.Place.slotField_some {Γ : List Ty} {t : Ty} {p : Place Γ t}
-    {ρ : List Loc} {K nw : Nat} (h : p.slotField ρ = some (K, nw)) :
-    ∃ (s : Ty) (m : Mem s Γ) (l : Lens s t) (o k n : Nat), p = .field (.var m) l ∧
-      ρ.getD m.idx default = .slot o k n ∧ lensOff l % 8 = 0 ∧ t.size % 8 = 0 ∧ t.slotTy = true ∧
+theorem _root_.Millipede.Place.slotField_some {varTypes : List Ty} {t : Ty} {p : Place varTypes t}
+    {locs : List Loc} {K nw : Nat} (h : p.slotField locs = some (K, nw)) :
+    ∃ (s : Ty) (m : Mem s varTypes) (l : Lens s t) (o k n : Nat), p = .field (.var m) l ∧
+      locs.getD m.idx default = .slot o k n ∧ lensOff l % 8 = 0 ∧ t.size % 8 = 0 ∧ t.slotTy = true ∧
       K = k + lensOff l / 8 ∧ nw = n - lensOff l / 8 := by
   cases p with
   | field q l =>
@@ -181,34 +181,34 @@ theorem _root_.Millipede.Place.slotField_some {Γ : List Ty} {t : Ty} {p : Place
     | _ => simp [Place.slotField] at h
   | _ => simp [Place.slotField] at h
 
-@[simp] theorem _root_.Millipede.Place.refLoc_slot? {Γ : List Ty} {t : Ty} (p : Place Γ t) (o : Nat) :
+@[simp] theorem _root_.Millipede.Place.refLoc_slot? {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (o : Nat) :
     (p.refLoc o).slot? = none := by
   cases p <;> rfl
 
-theorem _root_.Millipede.Place.bindLoc_cases {Γ : List Ty} {t : Ty} (p : Place Γ t)
-    (ρ : List Loc) (o : Nat) :
-    (∃ o', p.bindLoc ρ o = .own o') ∨ (∃ o', p.bindLoc ρ o = .ref o') ∨ p.bindLoc ρ o = .ref2 o := by
+theorem _root_.Millipede.Place.bindLoc_cases {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
+    (locs : List Loc) (o : Nat) :
+    (∃ o', p.bindLoc locs o = .own o') ∨ (∃ o', p.bindLoc locs o = .ref o') ∨ p.bindLoc locs o = .ref2 o := by
   cases p with
   | var m =>
     unfold Place.bindLoc Place.alias?
-    cases hl : ρ.getD m.idx default <;> simp only [hl] <;> simp [Place.refLoc]
+    cases hl : locs.getD m.idx default <;> simp only [hl] <;> simp [Place.refLoc]
   | _ => simp [Place.bindLoc, Place.alias?, Place.refLoc]
 
-@[simp] theorem _root_.Millipede.Place.bindLoc_slot? {Γ : List Ty} {t : Ty} (p : Place Γ t)
-    (ρ : List Loc) (o : Nat) : (p.bindLoc ρ o).slot? = none := by
-  rcases p.bindLoc_cases ρ o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
+@[simp] theorem _root_.Millipede.Place.bindLoc_slot? {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
+    (locs : List Loc) (o : Nat) : (p.bindLoc locs o).slot? = none := by
+  rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
 
-@[simp] theorem _root_.Millipede.Place.bindLoc_base? {Γ : List Ty} {t : Ty} (p : Place Γ t)
-    (ρ : List Loc) (o : Nat) : (p.bindLoc ρ o).base? = none := by
-  rcases p.bindLoc_cases ρ o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
+@[simp] theorem _root_.Millipede.Place.bindLoc_base? {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
+    (locs : List Loc) (o : Nat) : (p.bindLoc locs o).base? = none := by
+  rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
 
-@[simp] theorem _root_.Millipede.Place.bindLoc_nw {Γ : List Ty} {t : Ty} (p : Place Γ t)
-    (ρ : List Loc) (o : Nat) : (p.bindLoc ρ o).nw = 0 := by
-  rcases p.bindLoc_cases ρ o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
+@[simp] theorem _root_.Millipede.Place.bindLoc_nw {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
+    (locs : List Loc) (o : Nat) : (p.bindLoc locs o).nw = 0 := by
+  rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
 
 /-- A callee's parameters are in memory, so none takes a frame slot. -/
-theorem _root_.Millipede.RArgs.locs_base? {Γ : List Ty} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o i : Nat),
+theorem _root_.Millipede.RArgs.locs_base? {varTypes : List Ty} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o i : Nat),
       ((as.locs cs o).getD i default).base? = none
   | _, _, .nil, _, _, _ => rfl
   | _, _, .own _ as, cs, o, i | _, _, .shr _ as, cs, o, i | _, _, .mut _ as, cs, o, i => by
@@ -298,8 +298,8 @@ theorem slotW_slot (wp : Nat → Bool) (ls : List Loc) (j i : Nat)
   · rfl
 
 /-- A reference call's word parameters take as many slots as the call passes words. -/
-theorem slotsIn_rlocs {Γ : List Ty} (wp : Nat → Bool) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat),
+theorem slotsIn_rlocs {varTypes : List Ty} (wp : Nat → Bool) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o j : Nat),
       slotsIn (slotW wp (as.locs cs o) j) = (paramWords wp ps j).length
   | _, _, .nil, _, _, _ => rfl
   | _, _, .own _ as, cs, o, j | _, _, .shr _ as, cs, o, j | _, _, .mut _ as, cs, o, j => by
@@ -330,17 +330,17 @@ theorem slotSum_facts {ε α : Ty} (h : Ty.slotSum ε α = true) :
   exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
 
 /-- A place that is a slot-resident variable is a variable at that location. -/
-theorem _root_.Millipede.Place.slotOf_some {Γ : List Ty} {t : Ty} {p : Place Γ t} {ρ : List Loc}
+theorem _root_.Millipede.Place.slotOf_some {varTypes : List Ty} {t : Ty} {p : Place varTypes t} {locs : List Loc}
     {k : Nat}
-    (h : p.slotOf ρ = some k) : ∃ m, p = .var m ∧ (ρ.getD m.idx default).slot? = some k := by
+    (h : p.slotOf locs = some k) : ∃ m, p = .var m ∧ (locs.getD m.idx default).slot? = some k := by
   cases p with
   | var m => exact ⟨m, rfl, h⟩
   | _ => simp [Place.slotOf] at h
 
 /-- A variable's frame slots are among the context's, from `FR` up to
-`FR + slotsIn ρ`. -/
-theorem SlotsOk.range : ∀ {ρ : List Loc}, SlotsOk ρ → ∀ i k, (ρ.getD i default).base? = some k →
-    FR ≤ k ∧ k + (ρ.getD i default).nw ≤ FR + slotsIn ρ
+`FR + slotsIn locs`. -/
+theorem SlotsOk.range : ∀ {locs : List Loc}, SlotsOk locs → ∀ i k, (locs.getD i default).base? = some k →
+    FR ≤ k ∧ k + (locs.getD i default).nw ≤ FR + slotsIn locs
   | [], _, i, k, hk => by simp at hk
   | l :: _, h, 0, k, hk => by
     have e := h.1 k (by simpa using hk)
@@ -350,7 +350,7 @@ theorem SlotsOk.range : ∀ {ρ : List Loc}, SlotsOk ρ → ∀ i k, (ρ.getD i 
     simp only [slotsIn_cons, List.getD_cons_succ]; omega
 
 /-- A term whose tails compute into slots has a slot-resident type. -/
-theorem _root_.Millipede.Exp.slotTy_of_word {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+theorem _root_.Millipede.Exp.slotTy_of_word {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     ∀ {k : Nat}, e.Conf (.word k) = true → t.slotTy = true := by
   induction e <;> intro k h <;> simp only [Exp.Conf, Tl.up, Bool.and_eq_true] at h
   case atom => exact h
@@ -426,7 +426,7 @@ theorem fill_bytes (B : List UInt8) (n s q : Nat) (hq : q * s = 8)
     exact Nat.div_mul_le_self n q
   rw [hP, reps_mul, ← reps_add, Nat.add_sub_cancel' hk]
 
-theorem fillCode?_spec {Γ ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args Γ ps} {d W : Nat}
+theorem fillCode?_spec {varTypes ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args varTypes ps} {d W : Nat}
     {code : Stmt} (h : fillCode? c args d W = some code) :
     ∃ k w P T, code = .seq (.tick (.ctor (W - k * w))) (.seq (fillLoop d k P w)
         (writeB (.slot BP) (d + 8 * k) T)) ∧

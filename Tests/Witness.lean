@@ -44,25 +44,25 @@ example : (RevChunks.spec ωshort 1).1 =
 /-! ## A wrong specification is refuted -/
 
 /-- A round that writes the bytes read without reversing them. -/
-def badRound (ω : Oracle) (h : List Event) (buf : List UInt8) : List Event × Bool × List UInt8 :=
-  let r := ω.answer h readCall
+def badRound (oracle : Oracle) (h : List Event) (buf : List UInt8) : List Event × Bool × List UInt8 :=
+  let r := oracle.answer h readCall
   let d := (fitOut [16] r.bytesOut).headD []
   let h' := h ++ [readCall.event r]
   let b := fill buf d
   if r.result = 0 then (h' ++ [exitEvent 0], true, b)
   else if r.result ≤ 16 then
     let out := b.take r.result.toNat
-    (h' ++ [(writeCall out).event (ω.answer h' (writeCall out))], false, b)
+    (h' ++ [(writeCall out).event (oracle.answer h' (writeCall out))], false, b)
   else (h' ++ [exitEvent 1], true, b)
 
-def badSpec (ω : Oracle) : Nat → List Event × Bool × List UInt8
+def badSpec (oracle : Oracle) : Nat → List Event × Bool × List UInt8
   | 0 => ([], false, List.replicate 16 0)
-  | n + 1 => match badSpec ω n with
-    | (h, false, buf) => badRound ω h buf
+  | n + 1 => match badSpec oracle n with
+    | (h, false, buf) => badRound oracle h buf
     | s => s
 
 /-- The unreversed specification is false: at `ωabc` the program writes `cba`, not `abc`. -/
-theorem badSpec_false : ¬ ∀ ω n, revProg.events ω n = (badSpec ω n).1 := by
+theorem badSpec_false : ¬ ∀ oracle n, revProg.events oracle n = (badSpec oracle n).1 := by
   intro h
   have := h ωabc 1
   rw [revProg_events] at this
@@ -72,9 +72,9 @@ theorem badSpec_false : ¬ ∀ ω n, revProg.events ω n = (badSpec ω n).1 := b
 def noComma : List UInt8 := [104, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100, 10]
 
 /-- A `hello` that writes without the comma is refuted at every oracle. -/
-theorem badHello_false (ω : Oracle) :
-    hello.events ω 0 ≠ [(⟨"write", [1], [noComma], []⟩ : Call).event
-      (ω.answer [] ⟨"write", [1], [noComma], []⟩), exitEvent 0] := by
+theorem badHello_false (oracle : Oracle) :
+    hello.events oracle 0 ≠ [(⟨"write", [1], [noComma], []⟩ : Call).event
+      (oracle.answer [] ⟨"write", [1], [noComma], []⟩), exitEvent 0] := by
   rw [hello_events]
   simp [Hello.spec, Hello.writeCall, Hello.msg, Call.event, noComma]
 

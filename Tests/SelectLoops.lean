@@ -19,9 +19,9 @@ open Millipede Millipede.Flat Millipede.Lin Millipede.X64 Millipede.Tests.Core
   Millipede.Tests.Lower Millipede.Tests.Lin
 
 -- One machine run serves both checks of `sumTo 10`.
-#guard let r := x64Run 0 ω0 (sumTo 10) .nil 30000
-  r == linRes ω0 (sumTo 10) .nil 10000 && r.map (·.1) == some (Data.encodeBytes (45 : UInt64))
-#guard x64Run 0 ω0 sumWhile .nil 30000 == linRes ω0 sumWhile .nil 10000
-#guard x64Run 0 ω0 resLoop .nil 30000 == linRes ω0 resLoop .nil 10000
+#guard let r := x64Run 0 oracle0 (sumTo 10) .nil 30000
+  r == linRes oracle0 (sumTo 10) .nil 10000 && r.map (·.1) == some (Data.encodeBytes (45 : UInt64))
+#guard x64Run 0 oracle0 sumWhile .nil 30000 == linRes oracle0 sumWhile .nil 10000
+#guard x64Run 0 oracle0 resLoop .nil 30000 == linRes oracle0 resLoop .nil 10000
 
 end Millipede.Tests.Select

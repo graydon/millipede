@@ -69,10 +69,10 @@ function a whole number of words, which a compiled export declares as its own st
 does. For a compiled export the cost is the clock of the export's own open call, so the open
 clock counts the ticks of every call, as the source's clock does. -/
 def Export.imp (k : Nat) (e : Export) : Imp :=
-  ⟨fun ω D vs => e.mean ω (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs),
-    fun ω D vs h w => e.sig.cost ω (e.sig.baseOfArgs D (argWords k e.sig D vs))
+  ⟨fun oracle D vs => e.mean oracle (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs),
+    fun oracle D vs h w => e.sig.cost oracle (e.sig.baseOfArgs D (argWords k e.sig D vs))
       (argWords k e.sig D vs) h w - e.over, 8 * ((e.sig.stack - 1) / 8 + 1),
-    fun ω D vs h w => e.sig.pre ω (e.sig.baseOfArgs D (argWords k e.sig D vs))
+    fun oracle D vs h w => e.sig.pre oracle (e.sig.baseOfArgs D (argWords k e.sig D vs))
       (argWords k e.sig D vs) h w⟩
 
 /-- The stack of an import is a whole number of words. -/
@@ -82,9 +82,9 @@ theorem Export.imp_stack_dvd (k : Nat) (e : Export) : 8 ∣ (e.imp k).stack := �
 whole number of words, when the stack of each import is. -/
 theorem needsOpen_dvd (k c : Nat) {I : List Imp} {P : Lin.Prog} (hI : ∀ im ∈ I, 8 ∣ im.stack)
     (hcs : ∀ fn ∈ P.funs.drop I.length, ∀ ins ∈ fn.code, ins.cStack = 0) (g : Nat) :
-    8 ∣ (needsOpen (Millipede.X64.φ.words k c) I P).getD g 0 := by
+    8 ∣ (needsOpen (Millipede.X64.frameModel.words k c) I P).getD g 0 := by
   rw [List.getD_eq_getElem?_getD]
-  cases hx : (needsOpen (Millipede.X64.φ.words k c) I P)[g]? with
+  cases hx : (needsOpen (Millipede.X64.frameModel.words k c) I P)[g]? with
   | none => exact Nat.dvd_zero 8
   | some x =>
     exact needsFrom_dvd _ (fun _ => ⟨_, rfl⟩) _ _
@@ -100,34 +100,34 @@ is a whole number of words, because the function's frame holds at least the retu
 theorem needsOpen_words (k c : Nat) {I : List Imp} {P : Lin.Prog} (hI : ∀ im ∈ I, 8 ∣ im.stack)
     (hcs : ∀ fn ∈ P.funs.drop I.length, ∀ ins ∈ fn.code, ins.cStack = 0) {g : Nat} {fn : Lin.Fn}
     (hle : I.length ≤ g) (hg : P.funs[g]? = some fn) :
-    ∃ w, (needsOpen (Millipede.X64.φ.words k c) I P).getD g 0 = 8 * (w + 1) := by
+    ∃ w, (needsOpen (Millipede.X64.frameModel.words k c) I P).getD g 0 = 8 * (w + 1) := by
   obtain ⟨w, hw⟩ := needsOpen_dvd k c hI hcs g
-  have hge : 8 ≤ (needsOpen (Millipede.X64.φ.words k c) I P).getD g 0 := by
+  have hge : 8 ≤ (needsOpen (Millipede.X64.frameModel.words k c) I P).getD g 0 := by
     rw [List.getD_eq_getElem?_getD, needsOpen_get _ hle hg, Option.getD_some, Lin.fnNeed]
-    have : 8 ≤ (Millipede.X64.φ.words k c).frame fn.frame := by
-      simp only [Millipede.X64.φ, FrameModel.words]; omega
+    have : 8 ≤ (Millipede.X64.frameModel.words k c).frame fn.frame := by
+      simp only [Millipede.X64.frameModel, FrameModel.words]; omega
     omega
   exact ⟨w - 1, by omega⟩
 
 /-- The meaning and the bound of export `e`, called with its number of argument words, read only
 the bytes it owns, and its meaning writes only those. -/
 def Export.OnOwned (e : Export) : Prop :=
-  ∀ ω b (vs : List UInt64) (h h' : Flat.Heap) w, vs.length = e.sig.args →
+  ∀ oracle b (vs : List UInt64) (h h' : Flat.Heap) w, vs.length = e.sig.args →
     (∀ y, e.sig.Owned b vs y → h y = h' y) →
-    (e.mean ω b vs h w).rets = (e.mean ω b vs h' w).rets ∧
-    (e.mean ω b vs h w).world = (e.mean ω b vs h' w).world ∧
-    (∀ y, e.sig.Owned b vs y → (e.mean ω b vs h w).bytes y = (e.mean ω b vs h' w).bytes y) ∧
-    e.sig.cost ω b vs h w = e.sig.cost ω b vs h' w
+    (e.mean oracle b vs h w).rets = (e.mean oracle b vs h' w).rets ∧
+    (e.mean oracle b vs h w).world = (e.mean oracle b vs h' w).world ∧
+    (∀ y, e.sig.Owned b vs y → (e.mean oracle b vs h w).bytes y = (e.mean oracle b vs h' w).bytes y) ∧
+    e.sig.cost oracle b vs h w = e.sig.cost oracle b vs h' w
 
 /-- The precondition of export `e`, called with its number of argument words, reads only the bytes
 it owns. -/
 def Export.PreOnOwned (e : Export) : Prop :=
-  ∀ ω b (vs : List UInt64) (h h' : Flat.Heap) w, vs.length = e.sig.args →
-    (∀ y, e.sig.Owned b vs y → h y = h' y) → (e.sig.pre ω b vs h w ↔ e.sig.pre ω b vs h' w)
+  ∀ oracle b (vs : List UInt64) (h h' : Flat.Heap) w, vs.length = e.sig.args →
+    (∀ y, e.sig.Owned b vs y → h y = h' y) → (e.sig.pre oracle b vs h w ↔ e.sig.pre oracle b vs h' w)
 
 /-- The meaning of export `e` leaves every byte it does not own as it was. -/
 def Export.Keeps (e : Export) : Prop :=
-  ∀ ω b vs (h : Flat.Heap) w y, ¬ e.sig.Owned b vs y → (e.mean ω b vs h w).bytes y = h y
+  ∀ oracle b vs (h : Flat.Heap) w y, ¬ e.sig.Owned b vs y → (e.mean oracle b vs h w).bytes y = h y
 
 /-- A call of export `e` with region base `B` uses memory inside the data region of `M` bytes at
 `D`: every byte the callee owns, whatever its argument words, lies in the region, and every range
@@ -137,12 +137,12 @@ def Export.InRegion (e : Export) (D : UInt64) (M : Nat) (B : UInt64) : Prop :=
     ∀ r ∈ e.sig.low B, r.1.toNat + r.2 ≤ D.toNat + M
 
 /-- Export `e` can stand for function `g` of the selected module `P`, whose stack region starts at
-`lo`, with `k` preserved register locations, under the symbol assignment `σ`, in memories that
+`lo`, with `k` preserved register locations, under the symbol assignment `symTab`, in memories that
 satisfy `Ctx`. -/
-structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (σ : String → Option UInt64) (Ctx : Memory → Prop)
+structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (symTab : String → Option UInt64) (Ctx : Memory → Prop)
     (lo k g : Nat) (e : Export) : Prop where
   /-- the symbol that the call block of `g` names is the address of code that meets `e`'s contract -/
-  holds : ∃ a, σ (Sel.fnSym g) = some a ∧ Spec Ctx e.sig a e.mean
+  holds : ∃ a, symTab (Sel.fnSym g) = some a ∧ Spec Ctx e.sig a e.mean
   fits : e.sig.Fits
   /-- the callee takes the region base as its last argument word, as the compiler passes it -/
   pos : 0 < e.sig.args
@@ -160,36 +160,36 @@ structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (σ : String → Option UI
   keeps : e.Keeps
   /-- the part of the bound that the caller's budget pays is within the bound, as a compiled
   export's bound is its open clock plus that part -/
-  overLe : ∀ ω b vs h w, e.over ≤ e.sig.cost ω b vs h w
+  overLe : ∀ oracle b vs h w, e.over ≤ e.sig.cost oracle b vs h w
 
 
 /-! ## Runs and stack arithmetic -/
 
 /-- A run reaches its end state also in as many steps as its clock advanced, since a step that
 does not advance the clock is a halted state's stutter. -/
-theorem run_trim {ω : Oracle} : ∀ (n : Nat) (t : Millipede.X64.M.State) (t' : Millipede.X64.M.State),
-    Millipede.X64.M.run ω t n = some t' →
-      t.2 ≤ t'.2 ∧ t'.2 ≤ t.2 + n ∧ Millipede.X64.M.run ω t (t'.2 - t.2) = some t'
+theorem run_trim {oracle : Oracle} : ∀ (n : Nat) (t : Millipede.X64.M.State) (t' : Millipede.X64.M.State),
+    Millipede.X64.M.run oracle t n = some t' →
+      t.2 ≤ t'.2 ∧ t'.2 ≤ t.2 + n ∧ Millipede.X64.M.run oracle t (t'.2 - t.2) = some t'
   | 0, t, t', h => by cases h; simp
   | n + 1, t, t', h => by
-    change (Millipede.X64.M.step ω t).bind (fun x => Millipede.X64.M.run ω x n) = _ at h
+    change (Millipede.X64.M.step oracle t).bind (fun x => Millipede.X64.M.run oracle x n) = _ at h
     by_cases hh : t.1.world.halted = true
-    · have e1 : Millipede.X64.M.step ω t = some t := by simp [Millipede.X64.M, Asm.msem, hh]
+    · have e1 : Millipede.X64.M.step oracle t = some t := by simp [Millipede.X64.M, Asm.msem, hh]
       simp only [e1, Option.bind_some] at h
       obtain ⟨h1, h2, h3⟩ := run_trim n t t' h
       exact ⟨h1, by omega, h3⟩
-    · cases hs : Isa.step Millipede.X64.isa (Millipede.X64.linux.trap ω) t.1 with
+    · cases hs : Isa.step Millipede.X64.isa (Millipede.X64.linux.trap oracle) t.1 with
       | none =>
-        have e : Millipede.X64.M.step ω t = none := by simp [Millipede.X64.M, Asm.msem, hh, hs]
+        have e : Millipede.X64.M.step oracle t = none := by simp [Millipede.X64.M, Asm.msem, hh, hs]
         simp [e] at h
       | some x' =>
-        have e1 : Millipede.X64.M.step ω t = some (x', t.2 + 1) := by
+        have e1 : Millipede.X64.M.step oracle t = some (x', t.2 + 1) := by
           simp [Millipede.X64.M, Asm.msem, hh, hs]
         simp only [e1] at h
         obtain ⟨h1, h2, h3⟩ := run_trim n _ t' h
         refine ⟨by simp at h1; omega, by simp at h2; omega, ?_⟩
         rw [show t'.2 - t.2 = (t'.2 - (t.2 + 1)) + 1 by simp at h1; omega]
-        change (Millipede.X64.M.step ω t).bind (fun x => Millipede.X64.M.run ω x _) = _
+        change (Millipede.X64.M.step oracle t).bind (fun x => Millipede.X64.M.run oracle x _) = _
         rw [e1]; exact h3
 
 /-- The distance from `x` to `z` is at most the distance from `x` to `y` plus that from `y` to
@@ -275,46 +275,46 @@ bound is its cost in the open semantics plus the part `over` that the caller's b
 the stack top. -/
 def CallSym.Statement : Prop :=
   ∀ (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Millipede.X64.arch)
-    (σ : String → Option UInt64) (lo N : Nat) (Ctx : Memory → Prop) (es : List Export)
+    (symTab : String → Option UInt64) (lo N : Nat) (Ctx : Memory → Prop) (es : List Export)
     (bt : Sel.Bottom) (lf : RegAlloc.LiveFn),
     mb.abi = true → Millipede.X64.KC k c → Stable Ctx → Millipede.X64.SelectedWith k c mb lf P AP →
     P.Wf →
     let C := Millipede.X64.conv k c mb {} bt lf
-    let D := C.base σ
+    let D := C.base symTab
     let I := es.map (Export.imp k)
-    (needsOpen C.φ I P).getD (C.root P) 0 ≤ 8 * N →
-    (∀ g e, es[g]? = some e → ImpOk P lf σ Ctx lo k g e) →
-    ∀ (ω : Oracle) (κ : CostModel) (s s' : Lin.State) (m : MState Regs) (t : Nat) (fn : Lin.Fn)
+    (needsOpen C.frameModel I P).getD (C.root P) 0 ≤ 8 * N →
+    (∀ g e, es[g]? = some e → ImpOk P lf symTab Ctx lo k g e) →
+    ∀ (oracle : Oracle) (costModel : CostModel) (s s' : Lin.State) (m : MState Regs) (t : Nat) (fn : Lin.Fn)
       (f : Asm.Fn Millipede.X64.arch) (a : UInt64) (j g : Nat) (args : List Flat.Operand) (d : Nat)
       (e : Export),
-      Ctx m.mem → Sel.MatchAt C P AP σ lo N s m fn f a j → (m.regs.gpr .rsp).toNat % 16 = 0 →
+      Ctx m.mem → Sel.MatchAt C P AP symTab lo N s m fn f a j → (m.regs.gpr .rsp).toNat % 16 = 0 →
       fn.code[s.pc]? = some (.call g args d) → es[g]? = some e →
       e.InRegion D P.mem (e.sig.baseOfArgs D (argWords k e.sig D (args.map (Flat.Operand.eval s.frame)))) →
-      (e.imp k).pre ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world →
-      odepth C.φ P I s ≤ (needsOpen C.φ I P).getD (C.root P) 0 →
-      ostep κ D P I ω s = some s' →
-      ∃ n m', (Sel.M (A := Millipede.X64.arch) Millipede.X64.linux).run ω (m, t) n = some (m', t + n) ∧
+      (e.imp k).pre oracle D (args.map (Flat.Operand.eval s.frame)) s.mem s.world →
+      odepth C.frameModel P I s ≤ (needsOpen C.frameModel I P).getD (C.root P) 0 →
+      ostep costModel D P I oracle s = some s' →
+      ∃ n m', (Sel.M (A := Millipede.X64.arch) Millipede.X64.linux).run oracle (m, t) n = some (m', t + n) ∧
         0 < n ∧ n + (1 + min k (Sel.calleeFrame P g)) ≤
           (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) +
           Sel.CallOps.resFuel e.sig.rets +
-          (e.imp k).cost ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world + e.over ∧
+          (e.imp k).cost oracle D (args.map (Flat.Operand.eval s.frame)) s.mem s.world + e.over ∧
         ((∃ s'', (C.flex P).R s' s'' ∧
-            ∃ fn' f' a' j', Sel.MatchAt C P AP σ lo N s'' m' fn' f' a' j') ∧
-          ((e.imp k).mean ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world).rets.length =
+            ∃ fn' f' a' j', Sel.MatchAt C P AP symTab lo N s'' m' fn' f' a' j') ∧
+          ((e.imp k).mean oracle D (args.map (Flat.Operand.eval s.frame)) s.mem s.world).rets.length =
             e.sig.rets ∨
           (s'.world.halted = true ∧ m'.world = s'.world ∧
             n + (1 + min k (Sel.calleeFrame P g)) ≤
               (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) +
-              (e.imp k).cost ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world + e.over)) ∧
-        Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux ω
+              (e.imp k).cost oracle D (args.map (Flat.Operand.eval s.frame)) s.mem s.world + e.over)) ∧
+        Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux oracle
           (fun x : MState Regs => (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤
-            (needsOpen C.φ I P).getD (C.root P) 0) (m, t) n
+            (needsOpen C.frameModel I P).getD (C.root P) 0) (m, t) n
 
 open Millipede.X64 in
 /-- `CallSym.Statement` holds. -/
 theorem callSym : CallSym.Statement := by
-  intro k c mb P AP σ lo N Ctx es bt lf ha hk hCtx hsel hwf C D I hNB hImp
-  intro ω κ s s' m t fn f a j g args d e hc hM hal16 hi he hreg hpreL hdep hstep
+  intro k c mb P AP symTab lo N Ctx es bt lf ha hk hCtx hsel hwf C D I hNB hImp
+  intro oracle costModel s s' m t fn f a j g args d e hc hM hal16 hi he hreg hpreL hdep hstep
   generalize hB : e.sig.baseOfArgs D (argWords k e.sig D (args.map (Flat.Operand.eval s.frame))) = B
     at hreg
   have hL := abiOps_laws (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf) (P := P)
@@ -352,26 +352,26 @@ theorem callSym : CallSym.Statement := by
     obtain ⟨fg, -, hsfg⟩ := hk' g gf hgf
     exact hsfg.ok))
   -- the argument moves
-  obtain ⟨t₁, hrun1, hst1, hmem1, hw1, hsp1, hOk1, hother1, hargv1⟩ := hL.run_argLd (ω := ω) hO hE hM
+  obtain ⟨t₁, hrun1, hst1, hmem1, hw1, hsp1, hOk1, hother1, hargv1⟩ := hL.run_argLd (oracle := oracle) hO hE hM
     hok' (fun x hx => hargs x (List.mem_of_mem_drop hx))
     (by simp only [List.length_drop, Nat.zero_add]; have := hlen.2; omega) hal'
   have hcode := hC.code
   simp only [Sel.AbiOps.callOps, ite_eq_right hnr, List.append_nil, List.append_assoc] at hcode
   obtain ⟨hc₁, hc₂⟩ := Sel.seqAt_append asmLaws hcode
   obtain ⟨hc₂, hc₃⟩ := Sel.seqAt_append asmLaws hc₂
-  obtain ⟨hrunA, -, hpcA, hallA⟩ := Sel.Ops.run_ops (ω := ω) hO asmLaws laws t hc₁ hM.rip hM.wx hst1 hrun1
+  obtain ⟨hrunA, -, hpcA, hallA⟩ := Sel.Ops.run_ops (oracle := oracle) hO asmLaws laws t hc₁ hM.rip hM.wx hst1 hrun1
   -- the stack: the import's stack, its return address included, fits below the running frame
-  have hdep' : s.depth C.φ P + 8 * ((e.sig.stack - 1) / 8 + 1) ≤ (needsOpen C.φ I P).getD (C.root P) 0 := by
+  have hdep' : s.depth C.frameModel P + 8 * ((e.sig.stack - 1) / 8 + 1) ≤ (needsOpen C.frameModel I P).getD (C.root P) 0 := by
     have := hdep; simp only [odepth, himp] at this; exact this
   have hdl := hM.depth_le
   have hroom := Sel.matchAt_room hM
   have htop := hM.region.top
   have hj8 : e.sig.stack ≤ 8 * j := by omega
   obtain ⟨ag, hag, hspec⟩ := hok.holds
-  have hag' : f.refAddr σ a (.sym (Sel.fnSym g)) = some ag := hag
+  have hag' : f.refAddr symTab a (.sym (Sel.fnSym g)) = some ag := hag
   -- the transfer
   obtain ⟨t₂, hst2, hrip2, hsp2, hra2, hw2, hF2, hl2, hR2, hq2, hg2⟩ :=
-    step_callSym (ω := ω) (cy := t + al.length) (lo := lo) (N := N) (i := j - 1) (hmem1 ▸ hc₂) hag' hpcA
+    step_callSym (oracle := oracle) (cy := t + al.length) (lo := lo) (N := N) (i := j - 1) (hmem1 ▸ hc₂) hag' hpcA
       (by rw [show j - 1 + 1 = j by omega]; exact hsp1.trans hM.sp) (by omega) (hmem1 ▸ hM.region)
       (by rw [hw1]; exact hM.halted)
   -- the callee's entry
@@ -381,7 +381,7 @@ theorem callSym : CallSym.Statement := by
     exact Sel.AbiOps.argsCover_of h.2
   obtain ⟨D', hD', hDlo, hDrel⟩ := hM.data
   have hDD : D = D' := by
-    show C.base σ = D'
+    show C.base symTab = D'
     rw [Sel.Conv.base_of hD', conv_absData]; rfl
   subst hDD
   have hwaj : (Sel.wa lo j).toNat = lo + 8 * j := wa_toNat (by omega)
@@ -474,17 +474,17 @@ theorem callSym : CallSym.Statement := by
     rw [hl2 _ (by omega), hmem1]
     exact (hDrel i hi).2.2
   have hw2' : t₂.world = s.world := by rw [hw2, hw1, hM.world]
-  have hpreM : e.sig.pre ω (e.sig.baseOf t₂.regs vs) vs t₂.mem.bytes t₂.world := by
-    rw [hbaseOf, hw2', hok.preOnOwned ω B vs t₂.mem.bytes s.mem s.world (argWords_length _ _ _ _)
+  have hpreM : e.sig.pre oracle (e.sig.baseOf t₂.regs vs) vs t₂.mem.bytes t₂.world := by
+    rw [hbaseOf, hw2', hok.preOnOwned oracle B vs t₂.mem.bytes s.mem s.world (argWords_length _ _ _ _)
       fun y hy => hagree y (hin y hy), ← hB]
     exact hpreL
-  obtain ⟨n₃, t₃, c₃, hrun3, hcost3, hstk3, hpost3⟩ := hspec ω vs t₂ (hCtx _ _ hF02 hc) hpre hpreM
+  obtain ⟨n₃, t₃, c₃, hrun3, hcost3, hstk3, hpost3⟩ := hspec oracle vs t₂ (hCtx _ _ hF02 hc) hpre hpreM
   rw [hbaseOf] at hcost3 hpost3
-  obtain ⟨-, hc3n, hrun3'⟩ := run_trim (ω := ω) n₃ (t₂, 0) (t₃, c₃) hrun3
+  obtain ⟨-, hc3n, hrun3'⟩ := run_trim (oracle := oracle) n₃ (t₂, 0) (t₃, c₃) hrun3
   simp only [Nat.sub_zero] at hrun3'
   -- the bound on the stack
   let Q : MState Regs → Prop := fun x => (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤
-    (needsOpen C.φ I P).getD (C.root P) 0
+    (needsOpen C.frameModel I P).getD (C.root P) 0
   have hwaN : (Sel.wa lo N - Sel.wa lo j).toNat = 8 * (N - j) := by
     rw [UInt64.toNat_sub_of_le, hwaj, wa_toNat (by omega)]
     · omega
@@ -501,16 +501,16 @@ theorem callSym : CallSym.Statement := by
     rw [show t₂.regs.gpr .rsp + 8 - t₂.regs.gpr .rsp = 8 by grind]; rfl
   have hQj : ∀ x : MState Regs, x.regs.gpr .rsp = Sel.wa lo j → Q x := fun x hx =>
     hQ x (by rw [hx]; simp)
-  have L1 : Sel.Leg (A := arch) linux ω Q m t al.length t₁ :=
+  have L1 : Sel.Leg (A := arch) linux oracle Q m t al.length t₁ :=
     ⟨hrunA, hallA.mono fun x hx => hQj x (hx.trans hM.sp)⟩
-  have L2 : Sel.Leg (A := arch) linux ω Q t₁ (t + al.length) 1 t₂ :=
+  have L2 : Sel.Leg (A := arch) linux oracle Q t₁ (t + al.length) 1 t₂ :=
     Sel.Leg.one hst2 (hQj _ (hsp1.trans hM.sp)) (hQ _ (by rw [← hsp28, h8]; omega))
-  have L3 : Sel.Leg (A := arch) linux ω Q t₂ (t + al.length + 1) c₃ t₃ := by
-    have h := run_clock (ω := ω) (t + al.length + 1) c₃ (t₂, 0) (t₃, c₃) hrun3'
+  have L3 : Sel.Leg (A := arch) linux oracle Q t₂ (t + al.length + 1) c₃ t₃ := by
+    have h := run_clock (oracle := oracle) (t + al.length + 1) c₃ (t₂, 0) (t₃, c₃) hrun3'
     simp only [Nat.zero_add] at h
     refine ⟨by rw [h, Nat.add_comm c₃], fun i hi x hx => ?_⟩
     obtain ⟨y, hy, hb⟩ := hstk3 i (by omega)
-    have h' := run_clock (ω := ω) (t + al.length + 1) i (t₂, 0) y hy
+    have h' := run_clock (oracle := oracle) (t + al.length + 1) i (t₂, 0) y hy
     simp only [Nat.zero_add] at h'
     have : x = (y.1, y.2 + (t + al.length + 1)) := by
       have := hx.symm.trans h'; cases this; rfl
@@ -519,10 +519,10 @@ theorem callSym : CallSym.Statement := by
   have L123 := (L1.trans L2).trans L3
   -- the import's outcome in Lin is the machine's
   have hbL : e.sig.baseOfArgs D vs = B := hB
-  have hon := hok.onOwned ω B vs t₂.mem.bytes s.mem s.world (argWords_length _ _ _ _)
+  have hon := hok.onOwned oracle B vs t₂.mem.bytes s.mem s.world (argWords_length _ _ _ _)
     fun y hy => hagree y (hin y hy)
-  have hcostEq : e.sig.cost ω B vs t₂.mem.bytes t₂.world =
-      e.sig.cost ω B vs s.mem s.world := by
+  have hcostEq : e.sig.cost oracle B vs t₂.mem.bytes t₂.world =
+      e.sig.cost oracle B vs s.mem s.world := by
     rw [hw2']; exact hon.2.2.2
   have hcnt : (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) =
       ((abiOps k c mb {}).callOps c d gf.ret.length al).length + 1 + (1 + min k gf.frame) := by
@@ -532,7 +532,7 @@ theorem callSym : CallSym.Statement := by
   simp only [Sel.AbiOps.callOps, ite_eq_right hnr, List.append_nil] at hcnt
   have hcf : Sel.calleeFrame P g = gf.frame := by simp [Sel.calleeFrame, hgf]
   rw [hcf]
-  have hov := hok.overLe ω B vs s.mem s.world
+  have hov := hok.overLe oracle B vs s.mem s.world
   simp only [Imp.exec, Export.imp,
     show argWords k e.sig D (args.map (Flat.Operand.eval s.frame)) = vs from rfl, hbL]
   rw [hw2'] at hpost3 hcost3 hcostEq
@@ -545,7 +545,7 @@ theorem callSym : CallSym.Statement := by
     · rw [hpost3, hon.2.1]
   · rename_i hh
     have hP := hpost3
-    have hrun' : (e.mean ω B vs s.mem s.world).world.halted = false := by
+    have hrun' : (e.mean oracle B vs s.mem s.world).world.halted = false := by
       rw [← hon.2.1]; simpa using hh
     -- the callee's return
     have hR3 : Sel.Region t₃.mem lo N := Sel.region_frame hR2 hP.frame
@@ -557,7 +557,7 @@ theorem callSym : CallSym.Statement := by
       have h1 := hP.pc
       rw [hsp2, Sel.readWord_wa hR2 (by omega), hra2] at h1
       exact (Option.some.inj h1).symm
-    have hw3 : t₃.world = (e.mean ω B vs s.mem s.world).world := hP.world.trans hon.2.1
+    have hw3 : t₃.world = (e.mean oracle B vs s.mem s.world).world := hP.world.trans hon.2.1
     -- the words from the running frame up are those before the call
     have hwords : ∀ q, j ≤ q → q < N → Sel.word t₃.mem lo q = Sel.word m.mem lo q := by
       intro q h1 h2
@@ -574,7 +574,7 @@ theorem callSym : CallSym.Statement := by
     have hpregs : ∀ y, y < 6 → t₃.regs.gpr (preg y) = m.regs.gpr (preg y) := fun y hy => by
       rw [hP.saved _ (preg_mem_saved hy), hg2 _ (preg_ne_rsp y)]
       exact hother1 _ (fun q _ he => preg_ne_creg y _ he) (preg_ne_rax y)
-    have hB3 : (conv k c mb {} bt lf).regOk σ t₃.regs :=
+    have hB3 : (conv k c mb {} bt lf).regOk symTab t₃.regs :=
       KeepsCaller.of_eq (fun y _ hy => hpregs y hy) hM.regOk
     -- the result moves
     have hOk3 : (selOps k c mb {}).Ok t₃ :=
@@ -584,21 +584,21 @@ theorem callSym : CallSym.Statement := by
           rw [hrip3, Asm.seqSize_append]; simp only [UInt64.ofNat_add, UInt64.add_assoc])
     have hlenG : gf.ret.length = e.sig.rets := by
       obtain ⟨gf', h1, h2⟩ := hok.rets; rw [hgf] at h1; cases h1; exact h2
-    have hlenR : (e.mean ω B vs s.mem s.world).rets.length = gf.ret.length := by
+    have hlenR : (e.mean oracle B vs s.mem s.world).rets.length = gf.ret.length := by
       rw [← hon.1, hP.len, hlenG]
     have hfw := (conv k c mb {} bt lf).fw_call fn _ _ _ (List.mem_of_getElem? hi)
     have hroomF : j + (conv k c mb {} bt lf).fw fn ≤ N := hM.room
-    obtain ⟨m₄, hr₄, hs₄, hlen₄, hS₄, hsp₄, hslot₄, hq₄, hp₄⟩ := hL.res.run_retW (ω := ω) hO hE
+    obtain ⟨m₄, hr₄, hs₄, hlen₄, hS₄, hsp₄, hslot₄, hq₄, hp₄⟩ := hL.res.run_retW (oracle := oracle) hO hE
       (List.mem_of_getElem? hM.hfn) hok' (by omega) hdst (Nat.le_of_not_lt hnr) hrw hR3 hsp3 hM.ok
       (by rw [hw3]; exact hrun') hOk3
-    have hc₃' : Sel.SeqAt t₃.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc) +
+    have hc₃' : Sel.SeqAt t₃.mem (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc) +
         UInt64.ofNat (Asm.seqSize arch (al.map (selOps k c mb {}).op)) +
         UInt64.ofNat (Asm.seqSize arch [(abiOps k c mb {}).xfer g])) (rw.map (selOps k c mb {}).op) := by
       obtain ⟨ins, code, hr, hen, hcd⟩ := hc₃
       exact ⟨ins, code, hr, hen, Sel.codeAt_frame hM.wx hF03 _ _ hcd⟩
-    obtain ⟨hrunS, -, hpcS, hallS⟩ := Sel.Ops.run_ops (ω := ω) hO asmLaws laws
+    obtain ⟨hrunS, -, hpcS, hallS⟩ := Sel.Ops.run_ops (oracle := oracle) hO asmLaws laws
       (t + (al.length + 1 + c₃)) hc₃' hrip3 (hF03.wxorx hM.wx) hs₄ hr₄
-    have L4 : Sel.Leg (A := arch) linux ω Q t₃ (t + (al.length + 1 + c₃)) rw.length m₄ :=
+    have L4 : Sel.Leg (A := arch) linux oracle Q t₃ (t + (al.length + 1 + c₃)) rw.length m₄ :=
       ⟨hrunS, hallS.mono fun x hx => hQj x (hx.trans hsp3)⟩
     have L := L123.trans L4
     simp only [Sel.AbiOps.res, abiOps, List.length_nil, Nat.zero_add] at hlen₄
@@ -612,17 +612,17 @@ theorem callSym : CallSym.Statement := by
       · rw [hL.kill_call _ _ _ y hyk hyc] at h; cases h
       · simp [RegAlloc.Live.defs, RegAlloc.retLen, hgf] at h; omega
     have hres3 : ∀ i, i < gf.ret.length →
-        t₃.regs.gpr (abiRes i) = (e.mean ω B vs s.mem s.world).rets.getD i 0 := by
+        t₃.regs.gpr (abiRes i) = (e.mean oracle B vs s.mem s.world).rets.getD i 0 := by
       intro i hi
       have hi2 : i < 2 := by have := hfits.2; omega
-      have hio : i < (e.mean ω B vs t₂.mem.bytes s.world).rets.length := by rw [hon.1]; omega
+      have hio : i < (e.mean oracle B vs t₂.mem.bytes s.world).rets.length := by rw [hon.1]; omega
       rw [← resReg_eq hi2, hP.rets i hio, List.getD_eq_getElem?_getD,
         List.getElem?_eq_getElem (by omega), Option.getD_some]
       simp only [hon.1]
     have hS : ∀ y, y < fn.frame → ((conv k c mb {} bt lf).kill (.call g args d) y = false ∨
         RegAlloc.Live.defs P (.call g args d) y = true) →
         Sel.locVal (conv k c mb {} bt lf) lo m₄ j y =
-          Flat.Frame.writes s.frame d (e.mean ω B vs s.mem s.world).rets y := by
+          Flat.Frame.writes s.frame d (e.mean oracle B vs s.mem s.world).rets y := by
       intro y hy hky
       have hl : (if y < k + c then m.regs.gpr (loc k y) else Sel.word m.mem lo (j + y - c)) =
         s.frame y := hM.locs y hy
@@ -678,7 +678,7 @@ theorem callSym : CallSym.Statement := by
         cases this
       rw [h4, ite_eq_right hd, loc_of_lt hxk, hpregs x (by omega)]
     have hFm4 : Memory.Frame m.mem m₄.mem := hF03.trans hS₄.frame
-    have hD : Sel.DataOk (conv k c mb {} bt lf) P σ lo m₄.mem (e.mean ω B vs s.mem s.world).bytes := by
+    have hD : Sel.DataOk (conv k c mb {} bt lf) P symTab lo m₄.mem (e.mean oracle B vs s.mem s.world).bytes := by
       refine ⟨D, hD', hDlo, fun i hi => ?_⟩
       have h1 := hDrel i hi
       have hy : (D + UInt64.ofNat i).toNat = D.toNat + i := by
@@ -690,11 +690,11 @@ theorem callSym : CallSym.Statement := by
         simp only [Memory.readable, Memory.permAt, Memory.page] at this ⊢
         rw [hFm4.1, hFm4.2.1]; exact this
       · rw [hS₄.low _ (by omega)]
-        show _ = (e.mean ω B vs s.mem s.world).bytes (D + UInt64.ofNat i)
+        show _ = (e.mean oracle B vs s.mem s.world).bytes (D + UInt64.ofNat i)
         by_cases ho : e.sig.Owned B vs (D + UInt64.ofNat i)
         · rw [hP.owned _ (by rw [hbaseOf]; exact ho), hon.2.2.1 _ ho]
         · rw [hP.other _ (by rw [hbaseOf]; exact ho) (fun hs => by have := (hscr _ hs).1; omega),
-            hok.keeps ω B vs s.mem s.world _ ho, hagree _ hin]
+            hok.keeps oracle B vs s.mem s.world _ ho, hagree _ hin]
     have hpc' : m₄.regs.rip = a + UInt64.ofNat (f.labelOff s.pc) +
         UInt64.ofNat (Asm.seqSize arch ((Sel.AbiOps.callOps (abiOps k c mb {}) (conv k c mb {} bt lf).c d
           gf.ret.length al).map (selOps k c mb {}).op ++ [(abiOps k c mb {}).xfer g] ++
@@ -704,9 +704,9 @@ theorem callSym : CallSym.Statement := by
       rw [Asm.seqSize_append, Asm.seqSize_append]
       simp only [UInt64.ofNat_add, UInt64.add_assoc]
     obtain ⟨s'', h1, h2⟩ := Sel.sim_leg_kill
-      (s' := ⟨s.fn, s.pc + 1, s.frame.writes d (e.mean ω B vs s.mem s.world).rets, s.stack,
-        (e.mean ω B vs s.mem s.world).bytes, (e.mean ω B vs s.mem s.world).world,
-        s.clock + (e.sig.cost ω B vs s.mem s.world - e.over)⟩)
+      (s' := ⟨s.fn, s.pc + 1, s.frame.writes d (e.mean oracle B vs s.mem s.world).rets, s.stack,
+        (e.mean oracle B vs s.mem s.world).bytes, (e.mean oracle B vs s.mem s.world).world,
+        s.clock + (e.sig.cost oracle B vs s.mem s.world - e.over)⟩)
       hM hi hsel.clobOk hC.blk (hsp₄.trans (hsp3.trans hspm.symm)) hFm4 hpc'
       (Sel.runIs_regOk hs₄ hr₄ hB3) (hS₄.world.trans hw3) hrun' rfl rfl rfl hS hsave hcw hreg hD
       (fun h => by rw [Sel.Conv.lra_call _ fn _ _ _ (List.mem_of_getElem? hi)] at h; cases h)

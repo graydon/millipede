@@ -48,7 +48,7 @@ def RL.Agree : {t : Ty} → RL L t → t.carrier → t.carrier → Prop
   | _, .any, _, _ => True
 
 /-- Two environments agree for the observer at `o` under the labels `Λ`. -/
-def EnvAgree : {Γ : List Ty} → LEnv L Γ → Env Γ → Env Γ → Prop
+def EnvAgree : {varTypes : List Ty} → LEnv L varTypes → Env varTypes → Env varTypes → Prop
   | _, .nil, _, _ => True
   | _, .cons r Λ, .cons x e₁, .cons y e₂ => RL.Agree o r x y ∧ EnvAgree Λ e₁ e₂
 
@@ -100,45 +100,45 @@ theorem RL.Le.high {t : Ty} {ℓ : L} {r : RL L t} (h : RL.Le (.whole ℓ) r) (h
     (x y : t.carrier) : RL.Agree o r x y :=
   h.agree (fun hl => absurd hl hℓ)
 
-theorem EnvAgree.cons {Γ : List Ty} {t : Ty} {r : RL L t} {Λ : LEnv L Γ} {x y : t.carrier}
-    {e₁ e₂ : Env Γ} (h : RL.Agree o r x y) (h' : EnvAgree o Λ e₁ e₂) :
+theorem EnvAgree.cons {varTypes : List Ty} {t : Ty} {r : RL L t} {Λ : LEnv L varTypes} {x y : t.carrier}
+    {e₁ e₂ : Env varTypes} (h : RL.Agree o r x y) (h' : EnvAgree o Λ e₁ e₂) :
     EnvAgree o (.cons r Λ) (.cons x e₁) (.cons y e₂) := ⟨h, h'⟩
 
-theorem EnvAgree.get {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
-    {t : Ty} (m : Mem t Γ) : RL.Agree o (Λ.get m) (e₁.get m) (e₂.get m) := by
+theorem EnvAgree.get {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} (m : Mem t varTypes) : RL.Agree o (Λ.get m) (e₁.get m) (e₂.get m) := by
   induction m with
   | here => cases Λ; cases e₁; cases e₂; exact h.1
   | there m ih => cases Λ; cases e₁; cases e₂; exact ih h.2
 
-theorem EnvAgree.set {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
-    {t : Ty} (m : Mem t Γ) {r : RL L t} {v₁ v₂ : t.carrier} (hv : RL.Agree o r v₁ v₂) :
+theorem EnvAgree.set {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} (m : Mem t varTypes) {r : RL L t} {v₁ v₂ : t.carrier} (hv : RL.Agree o r v₁ v₂) :
     EnvAgree o (Λ.set m r) (e₁.set m v₁) (e₂.set m v₂) := by
   induction m with
   | here => cases Λ; cases e₁; cases e₂; exact ⟨hv, h.2⟩
   | there m ih => cases Λ; cases e₁; cases e₂; exact ⟨h.1, ih h.2⟩
 
-theorem ALab.agree {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
-    {t : Ty} {a : Atom Γ t} {r : RL L t} (ha : ALab Λ a r) :
+theorem ALab.agree {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} {a : Atom varTypes t} {r : RL L t} (ha : ALab Λ a r) :
     RL.Agree o r (a.denote e₁) (a.denote e₂) := by
   induction ha with
   | var m => exact h.get m
   | lit v => exact RL.Agree.refl _ _
   | sub _ hle ih => exact hle.agree ih
 
-theorem ALab.eq {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
-    {t : Ty} {a : Atom Γ t} {ℓ : L} (ha : ALab Λ a (.whole ℓ)) (hl : lo o ℓ) :
+theorem ALab.eq {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} {a : Atom varTypes t} {ℓ : L} (ha : ALab Λ a (.whole ℓ)) (hl : lo o ℓ) :
     a.denote e₁ = a.denote e₂ :=
   ha.agree h hl
 
-theorem ArgsEnv.agree {Γ ps : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ}
-    (h : EnvAgree o Λ e₁ e₂) {args : Args Γ ps} {Λ' : LEnv L ps} (ha : ArgsEnv Λ args Λ') :
+theorem ArgsEnv.agree {varTypes ps : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes}
+    (h : EnvAgree o Λ e₁ e₂) {args : Args varTypes ps} {Λ' : LEnv L ps} (ha : ArgsEnv Λ args Λ') :
     EnvAgree o Λ' (args.denote e₁) (args.denote e₂) := by
   induction ha with
   | nil => trivial
   | cons ha _ ih => exact ⟨ha.agree h, ih⟩
 
-theorem ArgsLe.eq {Γ ps : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ}
-    (h : EnvAgree o Λ e₁ e₂) {args : Args Γ ps} {ℓ : L} (ha : ArgsLe Λ args ℓ) (hl : lo o ℓ) :
+theorem ArgsLe.eq {varTypes ps : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes}
+    (h : EnvAgree o Λ e₁ e₂) {args : Args varTypes ps} {ℓ : L} (ha : ArgsLe Λ args ℓ) (hl : lo o ℓ) :
     args.denote e₁ = args.denote e₂ := by
   induction ha with
   | nil => rfl
@@ -152,8 +152,8 @@ theorem LEnv.toRL_agree {ps : List Ty} {Λ : LEnv L ps} {v₁ v₂ : Env ps}
   | cons r Λ ih => cases v₁; cases v₂; exact ⟨h.1, ih h.2⟩
 
 
-theorem PRead.agree {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
-    {t : Ty} {p : Place Γ t} {r : RL L t} (hp : PRead Λ p r) :
+theorem PRead.agree {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} {p : Place varTypes t} {r : RL L t} (hp : PRead Λ p r) :
     RL.Agree o r (p.get e₁) (p.get e₂) := by
   induction hp with
   | var m => exact h.get m
@@ -180,8 +180,8 @@ theorem RL.Built.agree {ps : List Ty} {t : Ty} {build : Env ps → t.carrier} {�
   | any => trivial
   | field hg hle _ ih => exact ⟨by rw [hg, hg]; exact hle.agree (hv.get _), ih⟩
 
-theorem PCheck.eq {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
-    {t : Ty} {p : Place Γ t} {ℓ : L} (hp : PCheck Λ p ℓ) (hl : lo o ℓ) :
+theorem PCheck.eq {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} {p : Place varTypes t} {ℓ : L} (hp : PCheck Λ p ℓ) (hl : lo o ℓ) :
     p.check e₁ = p.check e₂ := by
   induction hp with
   | var => rfl
@@ -197,8 +197,8 @@ theorem PCheck.eq {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvA
     have := hm.eq h hl; simp only [Atom.denote] at this
     simp only [Place.check, this, hi.eq h hl, hj.eq h hl]
 
-theorem PWrite.agree {Γ : List Ty} {Λ Λ' : LEnv L Γ} {t : Ty} {p : Place Γ t}
-    {r : RL L t} (hp : PWrite Λ p r Λ') : ∀ {e₁ e₂ : Env Γ}, EnvAgree o Λ e₁ e₂ →
+theorem PWrite.agree {varTypes : List Ty} {Λ Λ' : LEnv L varTypes} {t : Ty} {p : Place varTypes t}
+    {r : RL L t} (hp : PWrite Λ p r Λ') : ∀ {e₁ e₂ : Env varTypes}, EnvAgree o Λ e₁ e₂ →
     ∀ {v₁ v₂ : t.carrier}, RL.Agree o r v₁ v₂ →
       EnvAgree o Λ' (p.set e₁ v₁) (p.set e₂ v₂) := by
   induction hp <;> intro e₁ e₂ h v₁ v₂ hv
@@ -228,8 +228,8 @@ theorem PWrite.agree {Γ : List Ty} {Λ Λ' : LEnv L Γ} {t : Ty} {p : Place Γ 
     simp only [this, hv hl, hi.eq h hl, hj.eq h hl]
   case sub hle _ ih => exact ih h (hle.agree hv)
 
-theorem RArgsEnv.agree {Γ ps os : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ}
-    (h : EnvAgree o Λ e₁ e₂) {args : RArgs Γ ps os} {Λ' : LEnv L ps}
+theorem RArgsEnv.agree {varTypes ps os : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes}
+    (h : EnvAgree o Λ e₁ e₂) {args : RArgs varTypes ps os} {Λ' : LEnv L ps}
     (ha : RArgsEnv Λ args Λ') : EnvAgree o Λ' (args.denote e₁) (args.denote e₂) := by
   induction ha with
   | nil => trivial
@@ -237,9 +237,9 @@ theorem RArgsEnv.agree {Γ ps os : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ
   | shr hp _ ih => exact ⟨hp.agree h, ih⟩
   | «mut» hp _ ih => exact ⟨hp.agree h, ih⟩
 
-theorem RArgsWB.agree {Γ ps os : List Ty} {Λ Λ' : LEnv L Γ}
-    {args : RArgs Γ ps os} {r : RL L (Ty.tup os)} (hw : RArgsWB Λ args r Λ')
-    {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂) {v₁ v₂ : (Ty.tup os).carrier}
+theorem RArgsWB.agree {varTypes ps os : List Ty} {Λ Λ' : LEnv L varTypes}
+    {args : RArgs varTypes ps os} {r : RL L (Ty.tup os)} (hw : RArgsWB Λ args r Λ')
+    {e₁ e₂ : Env varTypes} (h : EnvAgree o Λ e₁ e₂) {v₁ v₂ : (Ty.tup os).carrier}
     (hv : RL.Agree o r v₁ v₂) :
     EnvAgree o Λ' (args.writeBack e₁ v₁) (args.writeBack e₂ v₂) := by
   induction hw generalizing e₁ e₂ with
@@ -249,8 +249,8 @@ theorem RArgsWB.agree {Γ ps os : List Ty} {Λ Λ' : LEnv L Γ}
   | «mut» hp _ ih => exact ih (hp.agree h hv.1) hv.2
   | sub hle _ ih => exact ih h (hle.agree hv)
 
-theorem EIn.parts_eq {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
-    {ℓ : L} (hl : lo o ℓ) {ps : List ExtParam} {as : EArgs Γ ps} (ha : EIn Λ as ℓ) :
+theorem EIn.parts_eq {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes} (h : EnvAgree o Λ e₁ e₂)
+    {ℓ : L} (hl : lo o ℓ) {ps : List ExtParam} {as : EArgs varTypes ps} (ha : EIn Λ as ℓ) :
     as.words e₁ = as.words e₂ ∧ as.bytesIn e₁ = as.bytesIn e₂ ∧ as.outCaps e₁ = as.outCaps e₂ := by
   induction ha with
   | nil => exact ⟨rfl, rfl, rfl⟩
@@ -271,15 +271,15 @@ theorem EIn.parts_eq {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : E
     obtain ⟨h1, h2, h3⟩ := ih hl
     simp only [EArgs.words, EArgs.bytesIn, EArgs.outCaps, h1, h2, h3, hc.eq h hl, and_self]
 
-theorem EIn.call_eq {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
-    {sig : ExtSig} {args : EArgs Γ sig.params} {ℓ : L} (ha : EIn Λ args ℓ) (hl : lo o ℓ) :
+theorem EIn.call_eq {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes} (h : EnvAgree o Λ e₁ e₂)
+    {sig : ExtSig} {args : EArgs varTypes sig.params} {ℓ : L} (ha : EIn Λ args ℓ) (hl : lo o ℓ) :
     sig.call args e₁ = sig.call args e₂ := by
   obtain ⟨h1, h2, h3⟩ := EIn.parts_eq h hl ha
   simp only [ExtSig.call, h1, h2, h3]
 
-theorem EFill.agree {Γ : List Ty} {Λ₀ Λ Λ' : LEnv L Γ} {ps : List ExtParam}
-    {args : EArgs Γ ps} {ℓ : L} (hf : EFill Λ₀ args ℓ Λ Λ') {e₁ e₂ : Env Γ}
-    (h₀ : EnvAgree o Λ₀ e₁ e₂) {f₁ f₂ : Env Γ} (h : EnvAgree o Λ f₁ f₂)
+theorem EFill.agree {varTypes : List Ty} {Λ₀ Λ Λ' : LEnv L varTypes} {ps : List ExtParam}
+    {args : EArgs varTypes ps} {ℓ : L} (hf : EFill Λ₀ args ℓ Λ Λ') {e₁ e₂ : Env varTypes}
+    (h₀ : EnvAgree o Λ₀ e₁ e₂) {f₁ f₂ : Env varTypes} (h : EnvAgree o Λ f₁ f₂)
     {b₁ b₂ : List (List UInt8)} (hb : lo o ℓ → b₁ = b₂) :
     EnvAgree o Λ' (args.fill e₁ f₁ b₁) (args.fill e₂ f₂ b₂) := by
   induction hf generalizing f₁ f₂ b₁ b₂ with
@@ -291,16 +291,16 @@ theorem EFill.agree {Γ : List Ty} {Λ₀ Λ Λ' : LEnv L Γ} {ps : List ExtPara
     refine ih (hw.agree h fun hl => ?_) fun hl => by rw [hb hl]
     simp only [(hr.agree h) hl, hlo.eq h₀ hl, hb (lo_of_le hle hl)]
 
-theorem CarryRead.agree {Γ ts : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ}
-    (h : EnvAgree o Λ e₁ e₂) {cs : Carry Γ ts} {r : RL L (Ty.tup ts)}
+theorem CarryRead.agree {varTypes ts : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes}
+    (h : EnvAgree o Λ e₁ e₂) {cs : Carry varTypes ts} {r : RL L (Ty.tup ts)}
     (hc : CarryRead Λ cs r) : RL.Agree o r (cs.get e₁) (cs.get e₂) := by
   induction hc with
   | nil => intro; rfl
   | cons m _ ih => exact ⟨h.get m, ih⟩
   | sub _ hle ih => exact hle.agree ih
 
-theorem CarryWB.agree {Γ ts : List Ty} {Λ Λ' : LEnv L Γ} {cs : Carry Γ ts}
-    {r : RL L (Ty.tup ts)} (hc : CarryWB Λ cs r Λ') {e₁ e₂ : Env Γ}
+theorem CarryWB.agree {varTypes ts : List Ty} {Λ Λ' : LEnv L varTypes} {cs : Carry varTypes ts}
+    {r : RL L (Ty.tup ts)} (hc : CarryWB Λ cs r Λ') {e₁ e₂ : Env varTypes}
     (h : EnvAgree o Λ e₁ e₂) {v₁ v₂ : (Ty.tup ts).carrier} (hv : RL.Agree o r v₁ v₂) :
     EnvAgree o Λ' (cs.set e₁ v₁) (cs.set e₂ v₂) := by
   induction hc generalizing e₁ e₂ with
@@ -333,13 +333,13 @@ def WAgree (w₁ w₂ : World) : Prop :=
 /-- Two oracles agree for the observer at `o`: after histories that agree for the observer, they
 answer a call that the observer sees with results and written bytes that agree where the observer
 sees them. -/
-def OAgree (ω₁ ω₂ : Oracle) : Prop :=
+def OAgree (oracle₁ oracle₂ : Oracle) : Prop :=
   ∀ (h₁ h₂ : List Event) (c : Call),
     h₁.filterMap (Event.view o pol) = h₂.filterMap (Event.view o pol) →
     lo o (pol.ext c.sym).sink →
-    (lo o (pol.ext c.sym).result → (ω₁.answer h₁ c).result = (ω₂.answer h₂ c).result) ∧
+    (lo o (pol.ext c.sym).result → (oracle₁.answer h₁ c).result = (oracle₂.answer h₂ c).result) ∧
     (lo o (pol.ext c.sym).out →
-      fitOut c.outCaps (ω₁.answer h₁ c).bytesOut = fitOut c.outCaps (ω₂.answer h₂ c).bytesOut)
+      fitOut c.outCaps (oracle₁.answer h₁ c).bytesOut = fitOut c.outCaps (oracle₂.answer h₂ c).bytesOut)
 
 variable {o pol} {cap : Option L}
 
@@ -356,16 +356,16 @@ theorem Event.view_none {ev : Event} (h : ¬ lo o (pol.ext ev.sym).sink) :
     Event.view o pol ev = none := by
   simp only [Event.view, lo] at *; simp [h]
 
-theorem World.ask_halted' (ω : Oracle) (c : Call) (nr : Bool) {w : World} (h : w.halted = true) :
-    w.ask ω c nr = (⟨0, []⟩, w) := by
+theorem World.ask_halted' (oracle : Oracle) (c : Call) (nr : Bool) {w : World} (h : w.halted = true) :
+    w.ask oracle c nr = (⟨0, []⟩, w) := by
   simp [World.ask, h]
 
-theorem World.ask_live (ω : Oracle) (c : Call) {w : World} (h : w.halted = false) :
-    w.ask ω c false = (ω.answer w.events c, ⟨w.events ++ [c.event (ω.answer w.events c)], false⟩) := by
+theorem World.ask_live (oracle : Oracle) (c : Call) {w : World} (h : w.halted = false) :
+    w.ask oracle c false = (oracle.answer w.events c, ⟨w.events ++ [c.event (oracle.answer w.events c)], false⟩) := by
   simp [World.ask, h]
 
-theorem World.ask_nr (ω : Oracle) (c : Call) {w : World} (h : w.halted = false) :
-    w.ask ω c true = (⟨0, []⟩, ⟨w.events ++ [c.event ⟨0, []⟩], true⟩) := by
+theorem World.ask_nr (oracle : Oracle) (c : Call) {w : World} (h : w.halted = false) :
+    w.ask oracle c true = (⟨0, []⟩, ⟨w.events ++ [c.event ⟨0, []⟩], true⟩) := by
   simp [World.ask, h]
 
 theorem filterMap_snoc {α β : Type} (f : α → Option β) (l : List α) (a : α) :
@@ -376,12 +376,12 @@ theorem filterMap_snoc {α β : Type} (f : α → Option β) (l : List α) (a : 
 /-- A call that the observer sees, made in two worlds that agree for the observer under oracles
 that agree for the observer, leaves worlds that agree and gives answers that agree where the
 observer sees them. -/
-theorem ask_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {w₁ w₂ : World}
+theorem ask_agree {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂) {w₁ w₂ : World}
     (hw : WAgree o pol w₁ w₂) (c : Call) (nr : Bool) (hs : lo o (pol.ext c.sym).sink) :
-    WAgree o pol (w₁.ask ω₁ c nr).2 (w₂.ask ω₂ c nr).2 ∧
-    (lo o (pol.ext c.sym).result → (w₁.ask ω₁ c nr).1.result = (w₂.ask ω₂ c nr).1.result) ∧
-    (lo o (pol.ext c.sym).out → fitOut c.outCaps (w₁.ask ω₁ c nr).1.bytesOut =
-      fitOut c.outCaps (w₂.ask ω₂ c nr).1.bytesOut) := by
+    WAgree o pol (w₁.ask oracle₁ c nr).2 (w₂.ask oracle₂ c nr).2 ∧
+    (lo o (pol.ext c.sym).result → (w₁.ask oracle₁ c nr).1.result = (w₂.ask oracle₂ c nr).1.result) ∧
+    (lo o (pol.ext c.sym).out → fitOut c.outCaps (w₁.ask oracle₁ c nr).1.bytesOut =
+      fitOut c.outCaps (w₂.ask oracle₂ c nr).1.bytesOut) := by
   obtain ⟨hh, hv⟩ := hw
   cases h2 : w₂.halted
   · have h1 : w₁.halted = false := hh.trans h2
@@ -389,8 +389,8 @@ theorem ask_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {w₁ 
     · rw [World.ask_live _ _ h1, World.ask_live _ _ h2]
       obtain ⟨hr, ho⟩ := hω w₁.events w₂.events c hv hs
       refine ⟨⟨rfl, ?_⟩, hr, ho⟩
-      have hev : Event.view o pol (c.event (ω₁.answer w₁.events c)) =
-          Event.view o pol (c.event (ω₂.answer w₂.events c)) := by
+      have hev : Event.view o pol (c.event (oracle₁.answer w₁.events c)) =
+          Event.view o pol (c.event (oracle₂.answer w₂.events c)) := by
         simp only [lo] at hs hr ho
         simp only [Event.view, Call.event, hs, ↓reduceIte]
         by_cases h3 : Lat.le (pol.ext c.sym).result o = true <;>
@@ -403,9 +403,9 @@ theorem ask_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {w₁ 
 
 /-- Calls with one symbol whose sink the observer does not see, made in two worlds that agree for
 the observer, leave worlds that agree for the observer. -/
-theorem ask_agree_high {ω₁ ω₂ : Oracle} {w₁ w₂ : World} (hw : WAgree o pol w₁ w₂) {c₁ c₂ : Call}
+theorem ask_agree_high {oracle₁ oracle₂ : Oracle} {w₁ w₂ : World} (hw : WAgree o pol w₁ w₂) {c₁ c₂ : Call}
     (hsym : c₁.sym = c₂.sym) (nr : Bool) (hs : ¬ lo o (pol.ext c₁.sym).sink) :
-    WAgree o pol (w₁.ask ω₁ c₁ nr).2 (w₂.ask ω₂ c₂ nr).2 := by
+    WAgree o pol (w₁.ask oracle₁ c₁ nr).2 (w₂.ask oracle₂ c₂ nr).2 := by
   obtain ⟨hh, hv⟩ := hw
   have n₁ : ∀ r, Event.view o pol (c₁.event r) = none := fun r => Event.view_none hs
   have n₂ : ∀ r, Event.view o pol (c₂.event r) = none := fun r =>
@@ -422,16 +422,16 @@ theorem ask_agree_high {ω₁ ω₂ : Oracle} {w₁ w₂ : World} (hw : WAgree o
 
 /-- A call whose sink the observer does not see, and which does not halt, adds nothing that the
 observer sees. -/
-theorem ask_confined (ω : Oracle) (w : World) (c : Call) (hs : ¬ lo o (pol.ext c.sym).sink) :
-    WAgree o pol w (w.ask ω c false).2 := by
+theorem ask_confined (oracle : Oracle) (w : World) (c : Call) (hs : ¬ lo o (pol.ext c.sym).sink) :
+    WAgree o pol w (w.ask oracle c false).2 := by
   have n : ∀ r, Event.view o pol (c.event r) = none := fun r => Event.view_none hs
   cases h : w.halted
   · rw [World.ask_live _ _ h]
     exact ⟨h, by simp only [filterMap_snoc, n, Option.toList_none, List.append_nil]⟩
   · rw [World.ask_halted' _ _ _ h]; exact WAgree.refl _
 
-theorem World.call_fst_eq (ω : Oracle) (c : Call) (nr : Bool) (w : World) :
-    (w.call ω c nr).1 = if w.halted || nr then 0 else c.value (w.ask ω c nr).1 := by
+theorem World.call_fst_eq (oracle : Oracle) (c : Call) (nr : Bool) (w : World) :
+    (w.call oracle c nr).1 = if w.halted || nr then 0 else c.value (w.ask oracle c nr).1 := by
   unfold World.call World.ask
   cases w.halted <;> cases nr <;> rfl
 
@@ -534,43 +534,43 @@ theorem not_lo_of_bot {pc : L} (h : ¬ lo o pc) (hb : Lat.le pc Lat.bot = true) 
 
 /-- A term whose context label the observer does not see adds nothing to the world that the
 observer sees, does not exit, and calls no endorser. -/
-theorem Flows.confined {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp [] Γ t}
+theorem Flows.confined {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {e : Exp [] varTypes t}
     {r : RL L t} (h : Flows pol cap pc Λ e r) (hpc : ¬ lo o pc) :
-    ∀ (ω : Oracle) (env : Env Γ) (w : World),
-      WAgree o pol w (e.denote ω .nil env w).2 ∧ e.elog pol.endorsers ω env w = [] := by
+    ∀ (oracle : Oracle) (env : Env varTypes) (w : World),
+      WAgree o pol w (e.denote oracle .nil env w).2 ∧ e.elog pol.endorsers oracle env w = [] := by
   induction h with
   | atom | prim | ok | err | mk | mkFields | mkTup | mkPair | read | guard =>
-    intro ω env w; exact ⟨WAgree.refl _, rfl⟩
+    intro oracle env w; exact ⟨WAgree.refl _, rfl⟩
   | let_ _ _ ih₁ ih₂ =>
-    intro ω env w
-    obtain ⟨h1, h2⟩ := ih₁ hpc ω env w
-    obtain ⟨h3, h4⟩ := ih₂ hpc ω (.cons (Exp.denote ω .nil _ env w).1 env) (Exp.denote ω .nil _ env w).2
+    intro oracle env w
+    obtain ⟨h1, h2⟩ := ih₁ hpc oracle env w
+    obtain ⟨h3, h4⟩ := ih₂ hpc oracle (.cons (Exp.denote oracle .nil _ env w).1 env) (Exp.denote oracle .nil _ env w).2
     exact ⟨h1.trans h3, by simp [Exp.elog, h2, h4]⟩
   | @ite _ _ _ _ c _ _ _ _ _ _ _ _ _ ih₁ ih₂ =>
-    intro ω env w
+    intro oracle env w
     cases hc : c.denote env <;> simp only [Exp.denote, Exp.elog, hc]
-    · exact ih₂ (not_lo_join hpc) ω env w
-    · exact ih₁ (not_lo_join hpc) ω env w
+    · exact ih₂ (not_lo_join hpc) oracle env w
+    · exact ih₁ (not_lo_join hpc) oracle env w
   | callB hn _ _ ih =>
-    intro ω env w
-    obtain ⟨h1, h2⟩ := ih hpc ω _ w
+    intro oracle env w
+    obtain ⟨h1, h2⟩ := ih hpc oracle _ w
     exact ⟨h1, by simp only [Exp.elog, h2, find_none hn, Bool.false_eq_true, ↓reduceIte,
       List.append_nil]⟩
   | callE _ hb => exact absurd (not_lo_of_bot hpc hb) id
   | match_ _ _ _ _ _ ih₁ ih₂ =>
-    intro ω env w
+    intro oracle env w
     simp only [Exp.denote, Exp.elog]
     split <;> rename_i h <;> simp only [h, Except.elim_error, Except.elim_ok]
-    · exact ih₁ (not_lo_join hpc) ω _ w
-    · exact ih₂ (not_lo_join hpc) ω _ w
+    · exact ih₁ (not_lo_join hpc) oracle _ w
+    · exact ih₂ (not_lo_join hpc) oracle _ w
   | case _ _ _ _ _ ih₁ ih₂ =>
-    intro ω env w
+    intro oracle env w
     simp only [Exp.denote, Exp.elog]
     split <;> rename_i h <;> simp only [h, Sum.elim_inl, Sum.elim_inr]
-    · exact ih₁ (not_lo_join hpc) ω _ w
-    · exact ih₂ (not_lo_join hpc) ω _ w
+    · exact ih₁ (not_lo_join hpc) oracle _ w
+    · exact ih₂ (not_lo_join hpc) oracle _ w
   | @ext _ _ _ sig _ _ _ _ hs hnr =>
-    intro ω env w
+    intro oracle env w
     have hsink : ¬ lo o (pol.ext sig.sym).sink := fun h => hpc (lo_of_le hs h)
     have hn : sig.noreturn = false := by
       cases h : sig.noreturn
@@ -579,44 +579,44 @@ theorem Flows.confined {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Ex
     refine ⟨?_, rfl⟩
     simp only [Exp.denote]
     rw [← World.ask_snd, hn]
-    exact ask_confined ω w _ hsink
+    exact ask_confined oracle w _ hsink
   | @extMut _ _ _ _ _ sig _ _ _ _ _ _ hs hnr _ _ ih =>
-    intro ω env w
+    intro oracle env w
     have hsink : ¬ lo o (pol.ext sig.sym).sink := fun h => hpc (lo_of_le hs h)
     have hn : sig.noreturn = false := by
       cases h : sig.noreturn
       · rfl
       · exact absurd (not_lo_of_bot hpc (hnr h)) id
     simp only [Exp.denote, Exp.elog]
-    obtain ⟨h1, h2⟩ := ih hpc ω _ (w.ask ω (sig.call _ env) sig.noreturn).2
+    obtain ⟨h1, h2⟩ := ih hpc oracle _ (w.ask oracle (sig.call _ env) sig.noreturn).2
     rw [hn] at h1 h2 ⊢
-    exact ⟨(ask_confined ω w _ hsink).trans h1, h2⟩
-  | assign _ _ _ ih => intro ω env w; exact ih hpc ω _ w
-  | put _ _ _ _ _ ih => intro ω env w; exact ih hpc ω _ w
-  | take _ _ _ _ ih => intro ω env w; exact ih hpc ω _ w
+    exact ⟨(ask_confined oracle w _ hsink).trans h1, h2⟩
+  | assign _ _ _ ih => intro oracle env w; exact ih hpc oracle _ w
+  | put _ _ _ _ _ ih => intro oracle env w; exact ih hpc oracle _ w
+  | take _ _ _ _ ih => intro oracle env w; exact ih hpc oracle _ w
   | borrowShr _ _ _ ih₁ ih₂ =>
-    intro ω env w
-    obtain ⟨h1, h2⟩ := ih₁ hpc ω _ w
-    obtain ⟨h3, h4⟩ := ih₂ hpc ω _ (Exp.denote ω .nil _ _ w).2
+    intro oracle env w
+    obtain ⟨h1, h2⟩ := ih₁ hpc oracle _ w
+    obtain ⟨h3, h4⟩ := ih₂ hpc oracle _ (Exp.denote oracle .nil _ _ w).2
     exact ⟨h1.trans h3, by simp [Exp.elog, h2, h4]⟩
   | borrowMut _ _ _ _ ih₁ ih₂ =>
-    intro ω env w
-    obtain ⟨h1, h2⟩ := ih₁ hpc ω _ w
-    obtain ⟨h3, h4⟩ := ih₂ hpc ω _ (Exp.denote ω .nil _ _ w).2
+    intro oracle env w
+    obtain ⟨h1, h2⟩ := ih₁ hpc oracle _ w
+    obtain ⟨h3, h4⟩ := ih₂ hpc oracle _ (Exp.denote oracle .nil _ _ w).2
     exact ⟨h1.trans h3, by simp [Exp.elog, h2, h4]⟩
   | callRefB hn _ _ _ _ ih₁ ih₂ =>
-    intro ω env w
-    obtain ⟨h1, h2⟩ := ih₁ hpc ω _ w
-    obtain ⟨h3, h4⟩ := ih₂ hpc ω _ (Exp.denote ω .nil _ _ w).2
+    intro oracle env w
+    obtain ⟨h1, h2⟩ := ih₁ hpc oracle _ w
+    obtain ⟨h3, h4⟩ := ih₂ hpc oracle _ (Exp.denote oracle .nil _ _ w).2
     exact ⟨h1.trans h3, by simp only [Exp.elog, h2, h4, find_none hn, Bool.false_eq_true,
       ↓reduceIte, List.append_nil]⟩
   | callRefE _ hb => exact absurd (not_lo_of_bot hpc hb) id
   | loop _ _ _ _ _ _ _ _ _ _ ihc ihb ihk =>
-    intro ω env w
+    intro oracle env w
     obtain ⟨h1, h2⟩ := loop_confined _ _ _ _
-      (fun i a w => ihc (not_lo_join hpc) ω _ w) (fun i a w => ihb (not_lo_join hpc) ω _ w)
+      (fun i a w => ihc (not_lo_join hpc) oracle _ w) (fun i a w => ihb (not_lo_join hpc) oracle _ w)
       _ 0 _ w
-    obtain ⟨h3, h4⟩ := ihk hpc ω _ (loopDenote _ _ _ 0 _ w).2
+    obtain ⟨h3, h4⟩ := ihk hpc oracle _ (loopDenote _ _ _ 0 _ w).2
     exact ⟨h1.trans h3, by simp only [Exp.elog, h2, h4, List.append_nil]⟩
   | sub _ _ ih => exact ih hpc
 
@@ -658,50 +658,50 @@ theorem loop_sound {σ : Type} (R : σ → σ → Prop) {ℓ : L} (hℓ : lo o �
 
 /-- Two runs of a loop with a flow derivation, given noninterference of its condition and body,
 from environments and worlds that agree for the observer. -/
-theorem loop_agree {ω₁ ω₂ : Oracle} (_hω : OAgree o pol ω₁ ω₂) {Γ ts : List Ty} {s : Ty} {pc : L}
-    {Λ Λi : LEnv L Γ} {n : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
-    {c : Exp [] (.usize :: s :: Γ) .bool} {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))}
+theorem loop_agree {oracle₁ oracle₂ : Oracle} (_hω : OAgree o pol oracle₁ oracle₂) {varTypes ts : List Ty} {s : Ty} {pc : L}
+    {Λ Λi : LEnv L varTypes} {n : Nat} {cs : Carry varTypes ts} {init : Atom varTypes s}
+    {c : Exp [] (.usize :: s :: varTypes) .bool} {body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))}
     {ra : RL L s} {rc0 rc : RL L (Ty.tup ts)} {ℓ : L}
     (hinit : ALab Λ init ra) (hcr : CarryRead Λ cs rc0) (hle : RL.Le rc0 rc)
     (hcw : CarryWB Λ cs rc Λi)
     (hc : Flows pol cap (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) c (.whole ℓ))
     (hb : Flows pol cap (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) body (.pair ra rc))
     (hra : RL.Le (.whole ℓ) ra) (hrc : RL.Le (.whole ℓ) rc)
-    (ihc : ∀ {e₁ e₂ : Env (.usize :: s :: Γ)} {w₁ w₂ : World},
+    (ihc : ∀ {e₁ e₂ : Env (.usize :: s :: varTypes)} {w₁ w₂ : World},
       EnvAgree o (.cons (.whole Lat.bot) (.cons ra Λi)) e₁ e₂ → WAgree o pol w₁ w₂ →
-      Outcome (c.elog pol.endorsers ω₁ e₁ w₁) (c.elog pol.endorsers ω₂ e₂ w₂)
-        (RL.Agree o (.whole ℓ) (c.denote ω₁ .nil e₁ w₁).1 (c.denote ω₂ .nil e₂ w₂).1 ∧
-          WAgree o pol (c.denote ω₁ .nil e₁ w₁).2 (c.denote ω₂ .nil e₂ w₂).2))
-    (ihb : ∀ {e₁ e₂ : Env (.usize :: s :: Γ)} {w₁ w₂ : World},
+      Outcome (c.elog pol.endorsers oracle₁ e₁ w₁) (c.elog pol.endorsers oracle₂ e₂ w₂)
+        (RL.Agree o (.whole ℓ) (c.denote oracle₁ .nil e₁ w₁).1 (c.denote oracle₂ .nil e₂ w₂).1 ∧
+          WAgree o pol (c.denote oracle₁ .nil e₁ w₁).2 (c.denote oracle₂ .nil e₂ w₂).2))
+    (ihb : ∀ {e₁ e₂ : Env (.usize :: s :: varTypes)} {w₁ w₂ : World},
       EnvAgree o (.cons (.whole Lat.bot) (.cons ra Λi)) e₁ e₂ → WAgree o pol w₁ w₂ →
-      Outcome (body.elog pol.endorsers ω₁ e₁ w₁) (body.elog pol.endorsers ω₂ e₂ w₂)
-        (RL.Agree o (.pair ra rc) (body.denote ω₁ .nil e₁ w₁).1 (body.denote ω₂ .nil e₂ w₂).1 ∧
-          WAgree o pol (body.denote ω₁ .nil e₁ w₁).2 (body.denote ω₂ .nil e₂ w₂).2))
-    {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂) (hw : WAgree o pol w₁ w₂) :
+      Outcome (body.elog pol.endorsers oracle₁ e₁ w₁) (body.elog pol.endorsers oracle₂ e₂ w₂)
+        (RL.Agree o (.pair ra rc) (body.denote oracle₁ .nil e₁ w₁).1 (body.denote oracle₂ .nil e₂ w₂).1 ∧
+          WAgree o pol (body.denote oracle₁ .nil e₁ w₁).2 (body.denote oracle₂ .nil e₂ w₂).2))
+    {e₁ e₂ : Env varTypes} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂) (hw : WAgree o pol w₁ w₂) :
     Outcome
-      (loopLog (fun i st w => c.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-        (fun i st w => body.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-        (fun i st w => c.elog pol.endorsers ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-        (fun i st w => body.elog pol.endorsers ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+      (loopLog (fun i st w => c.denote oracle₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+        (fun i st w => body.denote oracle₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+        (fun i st w => c.elog pol.endorsers oracle₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+        (fun i st w => body.elog pol.endorsers oracle₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
         n 0 (init.denote e₁, cs.get e₁) w₁)
-      (loopLog (fun i st w => c.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-        (fun i st w => body.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-        (fun i st w => c.elog pol.endorsers ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-        (fun i st w => body.elog pol.endorsers ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+      (loopLog (fun i st w => c.denote oracle₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+        (fun i st w => body.denote oracle₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+        (fun i st w => c.elog pol.endorsers oracle₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+        (fun i st w => body.elog pol.endorsers oracle₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
         n 0 (init.denote e₂, cs.get e₂) w₂)
       (RL.Agree o (.pair ra rc)
-        (loopDenote (fun i st w => c.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-          (fun i st w => body.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+        (loopDenote (fun i st w => c.denote oracle₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+          (fun i st w => body.denote oracle₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
           n 0 (init.denote e₁, cs.get e₁) w₁).1
-        (loopDenote (fun i st w => c.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-          (fun i st w => body.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+        (loopDenote (fun i st w => c.denote oracle₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+          (fun i st w => body.denote oracle₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
           n 0 (init.denote e₂, cs.get e₂) w₂).1 ∧
       WAgree o pol
-        (loopDenote (fun i st w => c.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-          (fun i st w => body.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+        (loopDenote (fun i st w => c.denote oracle₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+          (fun i st w => body.denote oracle₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
           n 0 (init.denote e₁, cs.get e₁) w₁).2
-        (loopDenote (fun i st w => c.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-          (fun i st w => body.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+        (loopDenote (fun i st w => c.denote oracle₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+          (fun i st w => body.denote oracle₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
           n 0 (init.denote e₂, cs.get e₂) w₂).2) := by
   have hR : ∀ st₁ st₂, RL.Agree o (.pair ra rc) st₁ st₂ →
       ∀ i : UInt64, EnvAgree o (.cons (t := Ty.usize) (.whole Lat.bot) (.cons ra Λi))
@@ -714,28 +714,28 @@ theorem loop_agree {ω₁ ω₂ : Oracle} (_hω : OAgree o pol ω₁ ω₂) {Γ 
       n 0 _ _ w₁ w₂ ⟨hinit.agree he, hle.agree (hcr.agree he)⟩ hw
   · have hpc' := fun pc' => not_lo_join_r (o := o) (pc := pc') hl
     exact outcome_high
-      (loop_confined _ _ _ _ (fun i a w => hc.confined (hpc' _) ω₁ _ w)
-        (fun i a w => hb.confined (hpc' _) ω₁ _ w) n 0 _ w₁)
-      (loop_confined _ _ _ _ (fun i a w => hc.confined (hpc' _) ω₂ _ w)
-        (fun i a w => hb.confined (hpc' _) ω₂ _ w) n 0 _ w₂) hw
+      (loop_confined _ _ _ _ (fun i a w => hc.confined (hpc' _) oracle₁ _ w)
+        (fun i a w => hb.confined (hpc' _) oracle₁ _ w) n 0 _ w₁)
+      (loop_confined _ _ _ _ (fun i a w => hc.confined (hpc' _) oracle₂ _ w)
+        (fun i a w => hb.confined (hpc' _) oracle₂ _ w) n 0 _ w₂) hw
       ⟨hra.high hl _ _, hrc.high hl _ _⟩
 
 /-- Two runs of an extern call that writes into the program's buffers continue in environments
 and worlds that agree for the observer. -/
-theorem extMut_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
-    {Γ : List Ty} {Λ Λ' : LEnv L Γ} {sig : ExtSig} {args : EArgs Γ sig.params} {ℓ : L}
+theorem extMut_agree {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂)
+    {varTypes : List Ty} {Λ Λ' : LEnv L varTypes} {sig : ExtSig} {args : EArgs varTypes sig.params} {ℓ : L}
     (hin : EIn Λ args ℓ) (hl : Lat.le ℓ (pol.ext sig.sym).sink = true)
     (hf : EFill Λ args (Lat.join (pol.ext sig.sym).sink (pol.ext sig.sym).out) Λ Λ')
-    {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂) (hw : WAgree o pol w₁ w₂) :
+    {e₁ e₂ : Env varTypes} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂) (hw : WAgree o pol w₁ w₂) :
     EnvAgree o (.cons (t := Ty.u64) (.whole (Lat.join (pol.ext sig.sym).sink (pol.ext sig.sym).result)) Λ')
-      (.cons (t := Ty.u64) (w₁.ask ω₁ (sig.call args e₁) sig.noreturn).1.result
+      (.cons (t := Ty.u64) (w₁.ask oracle₁ (sig.call args e₁) sig.noreturn).1.result
         (args.fill e₁ e₁ (fitOut (sig.call args e₁).outCaps
-          (w₁.ask ω₁ (sig.call args e₁) sig.noreturn).1.bytesOut)))
-      (.cons (t := Ty.u64) (w₂.ask ω₂ (sig.call args e₂) sig.noreturn).1.result
+          (w₁.ask oracle₁ (sig.call args e₁) sig.noreturn).1.bytesOut)))
+      (.cons (t := Ty.u64) (w₂.ask oracle₂ (sig.call args e₂) sig.noreturn).1.result
         (args.fill e₂ e₂ (fitOut (sig.call args e₂).outCaps
-          (w₂.ask ω₂ (sig.call args e₂) sig.noreturn).1.bytesOut))) ∧
-    WAgree o pol (w₁.ask ω₁ (sig.call args e₁) sig.noreturn).2
-      (w₂.ask ω₂ (sig.call args e₂) sig.noreturn).2 := by
+          (w₂.ask oracle₂ (sig.call args e₂) sig.noreturn).1.bytesOut))) ∧
+    WAgree o pol (w₁.ask oracle₁ (sig.call args e₁) sig.noreturn).2
+      (w₂.ask oracle₂ (sig.call args e₂) sig.noreturn).2 := by
   by_cases hsk : lo o (pol.ext sig.sym).sink
   · have hc : sig.call args e₁ = sig.call args e₂ := hin.call_eq he (lo_of_le hl hsk)
     rw [hc]
@@ -750,13 +750,13 @@ theorem extMut_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
 that agree for the observer at `o` and under oracles that agree for the observer, either receive
 different values from an endorser at the same position of their endorse logs, or have equal endorse
 logs, results that agree under the derived label and worlds that agree for the observer. -/
-theorem Flows.sound {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
-    {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp [] Γ t} {r : RL L t}
+theorem Flows.sound {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂)
+    {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {e : Exp [] varTypes t} {r : RL L t}
     (h : Flows pol cap pc Λ e r) :
-    ∀ {e₁ e₂ : Env Γ} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
-      Outcome (e.elog pol.endorsers ω₁ e₁ w₁) (e.elog pol.endorsers ω₂ e₂ w₂)
-        (RL.Agree o r (e.denote ω₁ .nil e₁ w₁).1 (e.denote ω₂ .nil e₂ w₂).1 ∧
-          WAgree o pol (e.denote ω₁ .nil e₁ w₁).2 (e.denote ω₂ .nil e₂ w₂).2) := by
+    ∀ {e₁ e₂ : Env varTypes} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
+      Outcome (e.elog pol.endorsers oracle₁ e₁ w₁) (e.elog pol.endorsers oracle₂ e₂ w₂)
+        (RL.Agree o r (e.denote oracle₁ .nil e₁ w₁).1 (e.denote oracle₂ .nil e₂ w₂).1 ∧
+          WAgree o pol (e.denote oracle₁ .nil e₁ w₁).2 (e.denote oracle₂ .nil e₂ w₂).2) := by
   induction h with
   | atom ha => intro e₁ e₂ w₁ w₂ he hw; exact .of _ ⟨ha.agree he, hw⟩
   | let_ _ _ ih₁ ih₂ =>
@@ -774,10 +774,10 @@ theorem Flows.sound {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
       have hh := hle.high hl
       cases hc1 : c.denote e₁ <;> cases hc2 : c.denote e₂ <;>
         simp only [Exp.denote, Exp.elog, hc1, hc2]
-      · exact outcome_high (h₂.confined (hpc' _) ω₁ e₁ w₁) (h₂.confined (hpc' _) ω₂ e₂ w₂) hw (hh _ _)
-      · exact outcome_high (h₂.confined (hpc' _) ω₁ e₁ w₁) (h₁.confined (hpc' _) ω₂ e₂ w₂) hw (hh _ _)
-      · exact outcome_high (h₁.confined (hpc' _) ω₁ e₁ w₁) (h₂.confined (hpc' _) ω₂ e₂ w₂) hw (hh _ _)
-      · exact outcome_high (h₁.confined (hpc' _) ω₁ e₁ w₁) (h₁.confined (hpc' _) ω₂ e₂ w₂) hw (hh _ _)
+      · exact outcome_high (h₂.confined (hpc' _) oracle₁ e₁ w₁) (h₂.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
+      · exact outcome_high (h₂.confined (hpc' _) oracle₁ e₁ w₁) (h₁.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
+      · exact outcome_high (h₁.confined (hpc' _) oracle₁ e₁ w₁) (h₂.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
+      · exact outcome_high (h₁.confined (hpc' _) oracle₁ e₁ w₁) (h₁.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
   | prim ha =>
     intro e₁ e₂ w₁ w₂ he hw
     exact .of _ ⟨fun hl => by simp only [Exp.denote, ha.eq he hl], hw⟩
@@ -809,10 +809,10 @@ theorem Flows.sound {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
       have hh := hle.high hl
       cases hc1 : (s.denote e₁ : Except _ _) <;> cases hc2 : (s.denote e₂ : Except _ _) <;>
         simp only [Exp.denote, Exp.elog, hc1, hc2, Except.elim_error, Except.elim_ok]
-      · exact outcome_high (h₁.confined (hpc' _) ω₁ _ w₁) (h₁.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₁.confined (hpc' _) ω₁ _ w₁) (h₂.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₂.confined (hpc' _) ω₁ _ w₁) (h₁.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₂.confined (hpc' _) ω₁ _ w₁) (h₂.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
+      · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+      · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+      · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+      · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
   | @ext _ _ _ sig args _ hin hl _ _ =>
     intro e₁ e₂ w₁ w₂ he hw
     refine .of _ ?_
@@ -872,10 +872,10 @@ theorem Flows.sound {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
       have hh := hle.high hl
       cases hc1 : sp.split (s.denote e₁) <;> cases hc2 : sp.split (s.denote e₂) <;>
         simp only [Exp.denote, Exp.elog, hc1, hc2, Sum.elim_inl, Sum.elim_inr]
-      · exact outcome_high (h₁.confined (hpc' _) ω₁ _ w₁) (h₁.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₁.confined (hpc' _) ω₁ _ w₁) (h₂.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₂.confined (hpc' _) ω₁ _ w₁) (h₁.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₂.confined (hpc' _) ω₁ _ w₁) (h₂.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
+      · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+      · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+      · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+      · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
   | put hp hi ha hw' _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
     exact ih (hw'.agree he fun hl => by
@@ -920,13 +920,13 @@ theorem Flows.sound {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
 
 /-- Noninterference when the two runs receive the same values from their endorsers: the results
 agree under the derived label and the worlds agree for the observer. -/
-theorem Flows.ni {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
-    {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp [] Γ t} {r : RL L t}
-    (h : Flows pol cap pc Λ e r) {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂)
+theorem Flows.ni {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂)
+    {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {e : Exp [] varTypes t} {r : RL L t}
+    (h : Flows pol cap pc Λ e r) {e₁ e₂ : Env varTypes} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂)
     (hw : WAgree o pol w₁ w₂)
-    (hlog : e.elog pol.endorsers ω₁ e₁ w₁ = e.elog pol.endorsers ω₂ e₂ w₂) :
-    RL.Agree o r (e.denote ω₁ .nil e₁ w₁).1 (e.denote ω₂ .nil e₂ w₂).1 ∧
-      WAgree o pol (e.denote ω₁ .nil e₁ w₁).2 (e.denote ω₂ .nil e₂ w₂).2 := by
+    (hlog : e.elog pol.endorsers oracle₁ e₁ w₁ = e.elog pol.endorsers oracle₂ e₂ w₂) :
+    RL.Agree o r (e.denote oracle₁ .nil e₁ w₁).1 (e.denote oracle₂ .nil e₂ w₂).1 ∧
+      WAgree o pol (e.denote oracle₁ .nil e₁ w₁).2 (e.denote oracle₂ .nil e₂ w₂).2 := by
   rcases h.sound hω he hw with hd | ⟨_, hp⟩
   · exact absurd hlog hd.ne
   · exact hp
@@ -934,9 +934,9 @@ theorem Flows.ni {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
 /-! ## Programs -/
 
 /-- The endorse log of a program after `init` and `n` steps. -/
-def _root_.Millipede.Program.elog (E : List String) (p : Program) (ω : Oracle) : Nat → List Entry
-  | 0 => p.init.elog E ω .nil World.init
-  | n + 1 => Program.elog E p ω n ++ p.step.elog E ω (.cons (p.run ω n).1 .nil) (p.run ω n).2
+def _root_.Millipede.Program.elog (E : List String) (p : Program) (oracle : Oracle) : Nat → List Entry
+  | 0 => p.init.elog E oracle .nil World.init
+  | n + 1 => Program.elog E p oracle n ++ p.step.elog E oracle (.cons (p.run oracle n).1 .nil) (p.run oracle n).2
 
 /-- Noninterference of a program. Given flow derivations for `init`, with no variables, and
 for `step`, with the root labelled `rt`, whose results have labels at most `rt`, two runs under
@@ -947,17 +947,17 @@ theorem _root_.Millipede.Program.flow_sound (p : Program)
     {rt ri rs : RL L p.State} {pc pc' : L}
     (hi : Flows pol cap pc .nil p.init ri) (hri : RL.Le ri rt)
     (hs : Flows pol cap pc' (.cons rt .nil) p.step rs) (hrs : RL.Le rs rt)
-    {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) (n : Nat) :
-    Outcome (p.elog pol.endorsers ω₁ n) (p.elog pol.endorsers ω₂ n)
-      (RL.Agree o rt (p.run ω₁ n).1 (p.run ω₂ n).1 ∧
-        WAgree o pol (p.run ω₁ n).2 (p.run ω₂ n).2) := by
+    {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂) (n : Nat) :
+    Outcome (p.elog pol.endorsers oracle₁ n) (p.elog pol.endorsers oracle₂ n)
+      (RL.Agree o rt (p.run oracle₁ n).1 (p.run oracle₂ n).1 ∧
+        WAgree o pol (p.run oracle₁ n).2 (p.run oracle₂ n).2) := by
   induction n with
   | zero =>
     exact ((hi.sub hri).sound hω (e₁ := .nil) (e₂ := .nil) trivial (WAgree.refl _))
   | succ n ih =>
     exact ih.bind fun ⟨hr, hw⟩ =>
-      (hs.sub hrs).sound hω (e₁ := .cons (p.run ω₁ n).1 .nil)
-        (e₂ := .cons (p.run ω₂ n).1 .nil) ⟨hr, trivial⟩ hw
+      (hs.sub hrs).sound hω (e₁ := .cons (p.run oracle₁ n).1 .nil)
+        (e₂ := .cons (p.run oracle₂ n).1 .nil) ⟨hr, trivial⟩ hw
 
 /-- Noninterference of a program whose two runs receive the same values from their endorsers: the
 roots agree under `rt` and the traces show the observer the same events. -/
@@ -965,11 +965,11 @@ theorem _root_.Millipede.Program.flow_ni (p : Program)
     {rt ri rs : RL L p.State} {pc pc' : L}
     (hi : Flows pol cap pc .nil p.init ri) (hri : RL.Le ri rt)
     (hs : Flows pol cap pc' (.cons rt .nil) p.step rs) (hrs : RL.Le rs rt)
-    {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) (n : Nat)
-    (hlog : p.elog pol.endorsers ω₁ n = p.elog pol.endorsers ω₂ n) :
-    RL.Agree o rt (p.run ω₁ n).1 (p.run ω₂ n).1 ∧
-      (p.events ω₁ n).filterMap (Event.view o pol) =
-        (p.events ω₂ n).filterMap (Event.view o pol) := by
+    {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂) (n : Nat)
+    (hlog : p.elog pol.endorsers oracle₁ n = p.elog pol.endorsers oracle₂ n) :
+    RL.Agree o rt (p.run oracle₁ n).1 (p.run oracle₂ n).1 ∧
+      (p.events oracle₁ n).filterMap (Event.view o pol) =
+        (p.events oracle₂ n).filterMap (Event.view o pol) := by
   rcases p.flow_sound hi hri hs hrs hω n with hd | ⟨_, hr, hw⟩
   · exact absurd hlog hd.ne
   · exact ⟨hr, hw.2⟩

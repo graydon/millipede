@@ -53,8 +53,8 @@ def Code.force {α : Type} (c : Code (Thunk α)) : Code α :=
 end Compile
 
 /-- What a unit holds for one target, named by `target`. `stack` is the source program's stack
-bound `p.stackBytes t.φ`, and `cost0` and `cost1` bound the instructions of reactor step 0 and of
-every later step, `p.stepCost k ω t.κ` for the oracle answering 0. -/
+bound `p.stackBytes t.frameModel`, and `cost0` and `cost1` bound the instructions of reactor step 0 and of
+every later step, `p.stepCost k oracle t.costModel` for the oracle answering 0. -/
 structure UnitSec (β : Type) where
   target : String
   stack : Nat

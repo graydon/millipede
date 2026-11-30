@@ -1171,11 +1171,11 @@ def structOf? (t : Expr) : MetaM (Option (Name × Array (Name × Expr × Expr)))
 /-- The variable at position `j` of the context `ps`, a `Mem` term. -/
 partial def memE (ps : List Expr) (j : Nat) : MetaM Expr := do
   match ps, j with
-  | t :: Γ, 0 => mkAppOptM ``Mem.here #[some t, some (tyListE Γ)]
-  | s :: Γ, j + 1 =>
-    let m ← memE Γ j
+  | t :: varTypes, 0 => mkAppOptM ``Mem.here #[some t, some (tyListE varTypes)]
+  | s :: varTypes, j + 1 =>
+    let m ← memE varTypes j
     let t := (← whnf (← inferType m)).appFn!.appArg!
-    mkAppOptM ``Mem.there #[some t, some s, some (tyListE Γ), some m]
+    mkAppOptM ``Mem.there #[some t, some s, some (tyListE varTypes), some m]
   | [], _ => throwError "internal error: no variable {j}"
 
 /-- A derivation of `RL.Built c.build Λ' r` for the structure constructor `c` of the type `t`,
@@ -1848,26 +1848,26 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (gvars : Arr
   let Λenv := atBot Λenv
   -- the noninterference statement of `f`
   let ni ← withLocalDeclD `o L fun o => do
-    withLocalDeclD `ω₁ (mkConst ``Oracle) fun ω₁ => withLocalDeclD `ω₂ (mkConst ``Oracle) fun ω₂ => do
-    let hωTy := mkAppN (mkConst ``OAgree) #[L, inst, o, pol, ω₁, ω₂]
+    withLocalDeclD `oracle₁ (mkConst ``Oracle) fun oracle₁ => withLocalDeclD `oracle₂ (mkConst ``Oracle) fun oracle₂ => do
+    let hωTy := mkAppN (mkConst ``OAgree) #[L, inst, o, pol, oracle₁, oracle₂]
     withLocalDeclD `hω hωTy fun hω => do
       let v ← mkAppOptM ``Flows.sound #[some L, some inst, some o, some pol, some cfg.cap,
-        some ω₁, some ω₂, some hω, none, none, none, some Λenv, some expC, none, some flowsC]
-      mkLambdaFVars #[o, ω₁, ω₂, hω] v
+        some oracle₁, some oracle₂, some hω, none, none, none, some Λenv, some expC, none, some flowsC]
+      mkLambdaFVars #[o, oracle₁, oracle₂, hω] v
   let ni ← mkLambdaFVars gvars ni
   addThmChecked (declName ++ `flow_sound) (← nameEndorsers cfg (← inferType ni)) ni m!"`{short}`"
   recordFlowUse cfg declName
   if let some b := cfg.capB then
     let ct ← withLocalDeclD `o L fun o => do
-      withLocalDeclD `ω₁ (mkConst ``Oracle) fun ω₁ => withLocalDeclD `ω₂ (mkConst ``Oracle) fun ω₂ => do
-      let hωTy := mkAppN (mkConst ``OAgree) #[L, inst, o, pol, ω₁, ω₂]
+      withLocalDeclD `oracle₁ (mkConst ``Oracle) fun oracle₁ => withLocalDeclD `oracle₂ (mkConst ``Oracle) fun oracle₂ => do
+      let hωTy := mkAppN (mkConst ``OAgree) #[L, inst, o, pol, oracle₁, oracle₂]
       withLocalDeclD `hω hωTy fun hω => do
       withLocalDeclD `hob (mkApp4 (mkConst ``lo) L inst o b) fun hob => do
-      withLocalDeclD `κ (mkConst ``CostModel) fun κ => do
-        let v ← mkAppOptM ``Flows.steps #[some L, some inst, some o, some pol, some ω₁, some ω₂,
-          some hω, some b, some hob, some κ, none, none, none, some Λenv, some expC, none,
+      withLocalDeclD `costModel (mkConst ``CostModel) fun costModel => do
+        let v ← mkAppOptM ``Flows.steps #[some L, some inst, some o, some pol, some oracle₁, some oracle₂,
+          some hω, some b, some hob, some costModel, none, none, none, some Λenv, some expC, none,
           some flowsC]
-        mkLambdaFVars #[o, ω₁, ω₂, hω, hob, κ] v
+        mkLambdaFVars #[o, oracle₁, oracle₂, hω, hob, costModel] v
     let ct ← mkLambdaFVars gvars ct
     addThmChecked (declName ++ `ct_sound) (← nameEndorsers cfg (← inferType ct)) ct m!"`{short}`"
     addDocStringCore (declName ++ `ct_sound) s!"Constant time of `{short}` at the source: two \
@@ -1983,14 +1983,14 @@ def checkProgram (cfg : Cfg) (declName short : Name) (rt : MRL) (what : String)
   let hrs ← run (leProof T rs rt)
   let rtE ← run (rlE T rt)
   let ni ← withLocalDeclD `o L fun o => do
-    withLocalDeclD `ω₁ (mkConst ``Oracle) fun ω₁ => withLocalDeclD `ω₂ (mkConst ``Oracle) fun ω₂ => do
-    let hωTy := mkAppN (mkConst ``OAgree) #[L, cfg.inst, o, cfg.pol, ω₁, ω₂]
+    withLocalDeclD `oracle₁ (mkConst ``Oracle) fun oracle₁ => withLocalDeclD `oracle₂ (mkConst ``Oracle) fun oracle₂ => do
+    let hωTy := mkAppN (mkConst ``OAgree) #[L, cfg.inst, o, cfg.pol, oracle₁, oracle₂]
     withLocalDeclD `hω hωTy fun hω => withLocalDeclD `n (mkConst ``Nat) fun n => do
       let v ← mkAppOptM ``Program.flow_sound #[some L, some cfg.inst, some o, some cfg.pol,
         some cfg.cap, some P, some rtE, none, none, none, none,
         some (mkConst (declName ++ `flows_init)), some hri,
-        some (mkConst (declName ++ `flows_step)), some hrs, some ω₁, some ω₂, some hω, some n]
-      mkLambdaFVars #[o, ω₁, ω₂, hω, n] v
+        some (mkConst (declName ++ `flows_step)), some hrs, some oracle₁, some oracle₂, some hω, some n]
+      mkLambdaFVars #[o, oracle₁, oracle₂, hω, n] v
   addThmChecked (declName ++ `flow_sound) (← nameEndorsers cfg (← inferType ni)) ni m!"`{short}`"
   recordFlowUse cfg declName
   addDocStringCore (declName ++ `flow_sound) s!"Noninterference of the program `{short}` with its \

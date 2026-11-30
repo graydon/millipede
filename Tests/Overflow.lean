@@ -131,8 +131,8 @@ y : UInt64
 #guard_msgs in
 mp def addO (x y : UInt64) : UInt64 := x + y
 /-- The obligation is exactly that the sum fits. -/
-example (ω : Oracle) (w : World) (x y : UInt64) :
-    addO.exp.safe ω .nil (.cons y (.cons x .nil)) w ↔ x.toNat + y.toNat < 2 ^ 64 := by
+example (oracle : Oracle) (w : World) (x y : UInt64) :
+    addO.exp.safe oracle .nil (.cons y (.cons x .nil)) w ↔ x.toNat + y.toNat < 2 ^ 64 := by
   simp [addO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
 -- A byte subtraction has the obligation that it does not go below zero.
 /-- info: the obligations of `subO8` were not discharged automatically; prove them with `mp prove subO8.safe := …` (the goal is `subO8.SafeGoal`); left:
@@ -141,12 +141,12 @@ y : UInt8
 ⊢ ↑(x.toUInt64 - y.toUInt64) < 256 -/
 #guard_msgs in
 mp def subO8 (x y : UInt8) : UInt8 := x - y
-example (ω : Oracle) (w : World) : ¬ subO8.exp.safe ω .nil (.cons 4 (.cons 3 .nil)) w := by
+example (oracle : Oracle) (w : World) : ¬ subO8.exp.safe oracle .nil (.cons 4 (.cons 3 .nil)) w := by
   simp [subO8.exp, Exp.safe, Exp.denote, Prim.ok, Args.denote, Atom.denote, Prim.denote]
 
 /-- At an input whose sum overflows, the obligation of `x + y` is refuted. -/
-example (ω : Oracle) (w : World) :
-    ¬ addO.exp.safe ω .nil (.cons 1 (.cons 0xFFFFFFFFFFFFFFFF .nil)) w := by
+example (oracle : Oracle) (w : World) :
+    ¬ addO.exp.safe oracle .nil (.cons 1 (.cons 0xFFFFFFFFFFFFFFFF .nil)) w := by
   simp [addO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
 
 -- With the seeded bug `plain-wraps` the elaborator gives `+` the wrapping primitive, so the copy
@@ -154,8 +154,8 @@ example (ω : Oracle) (w : World) :
 #guard_msgs in
 set_option mp.selftest.doMutant "plain-wraps" in
 mp def addOBug (x y : UInt64) : UInt64 := x + y
-example (ω : Oracle) (w : World) :
-    addOBug.exp.safe ω .nil (.cons 1 (.cons 0xFFFFFFFFFFFFFFFF .nil)) w := by
+example (oracle : Oracle) (w : World) :
+    addOBug.exp.safe oracle .nil (.cons 1 (.cons 0xFFFFFFFFFFFFFFFF .nil)) w := by
   simp [addOBug.exp, Exp.safe, Prim.ok]
 
 /-! ## Division -/
@@ -166,8 +166,8 @@ example (ω : Oracle) (w : World) :
 #guard_msgs in
 mp def divO (x y : UInt64) : UInt64 := x / y
 /-- The obligation is exactly that the divisor is not zero. -/
-example (ω : Oracle) (w : World) (x y : UInt64) :
-    divO.exp.safe ω .nil (.cons y (.cons x .nil)) w ↔ y ≠ 0 := by
+example (oracle : Oracle) (w : World) (x y : UInt64) :
+    divO.exp.safe oracle .nil (.cons y (.cons x .nil)) w ↔ y ≠ 0 := by
   simp [divO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
 
 -- A literal divisor discharges the obligation, and `%` on bytes keeps it.
@@ -195,8 +195,8 @@ mp def counted (a : Arr UInt64 8) : UInt64 := do
     acc := acc + (a[i] &&& 255)
   acc
 example : counted.exp.safeBy true [] = true := counted.analysed
-example (ω : Oracle) (w : World) (a : Vector UInt64 8) : counted.exp.safe ω .nil (.cons a .nil) w :=
-  counted.safe ω w a
+example (oracle : Oracle) (w : World) (a : Vector UInt64 8) : counted.exp.safe oracle .nil (.cons a .nil) w :=
+  counted.safe oracle w a
 
 /-- `requires` bounds become input intervals. -/
 mp def scaledReq (x : UInt64) requires x ≤ 1000 : UInt64 := x * 1000

@@ -73,10 +73,10 @@ def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : P
 abbrev Cert := Sel.Cert
 
 /-- The budget check at x64's counts, with the register locations actually used and the cost
-model `κ`. -/
-def budgetOk (k c : Nat) (κ : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Bool :=
+model `costModel`. -/
+def budgetOk (k c : Nat) (costModel : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Bool :=
   let C := counts (kcUsed k c P mb pl).1 (kcUsed k c P mb pl).2 mb (RegAlloc.Live.of P) pl
-  Sel.budgetOk C κ P (Sel.potential C κ P).get
+  Sel.budgetOk C costModel P (Sel.potential C costModel P).get
 
 /-- `instrs` with the frames and returned words of a call's callee and caller taken from the
 arrays `frs` and `rls`, and whether a jump is silent from the tick prefixes `T`. -/
@@ -111,24 +111,24 @@ theorem instrsArr_agree (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.Live
 
 /-- The budget check at the register locations `kc`, with the counts of `instrsArr` on arrays built
 once. -/
-def budgetAt (kc : Nat × Nat) (κ : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Bool :=
+def budgetAt (kc : Nat × Nat) (costModel : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Bool :=
   let lvo := RegAlloc.Live.of P
   let T := Sel.ticksOf P
   let frs := P.frames
   let rls := P.retLens
   let ins := fun i pc fn x => instrsArr kc.1 kc.2 mb lvo T frs rls P i pc fn x pl
   let rl := Lin.natAt P.retLens
-  let N := (Sel.potentialOf ins rl κ P.funs).get
+  let N := (Sel.potentialOf ins rl costModel P.funs).get
   (match N P.main 0 with
    | some v => decide ((((counts kc.1 kc.2 mb lvo pl).entry P : Nat) : Int) + v ≤ 0)
-   | none => false) && Sel.funsOk ins rl κ N 0 P.funs
+   | none => false) && Sel.funsOk ins rl costModel N 0 P.funs
 
 /-- `budgetOk` through `budgetAt`, which is what the compiled code runs. -/
-def budgetOkFast (k c : Nat) (κ : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Bool :=
-  budgetAt (kcUsed k c P mb pl) κ P mb pl
+def budgetOkFast (k c : Nat) (costModel : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Bool :=
+  budgetAt (kcUsed k c P mb pl) costModel P mb pl
 
 @[csimp] theorem budgetOk_eq_fast : @budgetOk = @budgetOkFast := by
-  funext k c κ P mb pl
+  funext k c costModel P mb pl
   have h := instrsArr_agreeP (kcUsed k c P mb pl).1 (kcUsed k c P mb pl).2 mb (RegAlloc.Live.of P) P pl
 
   simp only [budgetOk, budgetOkFast, budgetAt, Sel.budgetOk, Sel.potential, counts,

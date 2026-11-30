@@ -466,7 +466,7 @@ dumped bytes and the bytes of standard input consumed. -/
 def runModel (bug : Nat) (inp : List UInt8) (base : Nat) (img : Image)
     (tbl : List (UInt64 × Instr × Nat)) (start : UInt64) : Option (List UInt8 × Nat) :=
   let s₀ := img.init X64.linux
-  let ω := stdinOracle inp base
+  let oracle := stdinOracle inp base
   let rec go : Nat → X64.State → Option (List UInt8 × Nat)
     | 0, _ => none
     | fuel + 1, s =>
@@ -477,14 +477,14 @@ def runModel (bug : Nat) (inp : List UInt8) (base : Nat) (img : Image)
           match tbl.find? (·.1 == s.regs.rip) with
           | none => none
           | some (_, i, n) =>
-            match execBug bug (X64.linux.trap ω) i n s with
+            match execBug bug (X64.linux.trap oracle) i n s with
             | none => none
             | some s' => go fuel s'
       | none =>
         match tbl.find? (·.1 == s.regs.rip) with
         | none => none
         | some (_, i, n) =>
-          match execBug bug (X64.linux.trap ω) i n s with
+          match execBug bug (X64.linux.trap oracle) i n s with
           | none => none
           | some s' => go fuel s'
   go 5000 { s₀ with regs := { s₀.regs with rip := start } }

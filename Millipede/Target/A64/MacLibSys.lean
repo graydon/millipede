@@ -220,10 +220,10 @@ theorem write_save {m m' : Memory} {b : UInt64} (_hS : SaveAt m b) {k : Nat} (_h
   · rw [natBytes_length] at hi; rw [add_8k]; exact (hy i hi).symm
 
 /-- Stores of registers into distinct words of the save region, whose address is in `x9`. -/
-theorem go_saves {ω : Oracle} {b : UInt64} : ∀ (ps : List (Reg × Nat)) (s : State),
+theorem go_saves {oracle : Oracle} {b : UInt64} : ∀ (ps : List (Reg × Nat)) (s : State),
     s.world.halted = false → s.regs.pc % 4 = 0 → s.regs.x 9 = b → SaveAt s.mem b →
     (∀ p ∈ ps, p.2 < 12) → (ps.map Prod.snd).Nodup →
-    ∃ s', go ω (ps.map fun p => .str .x p.1 (saveAt p.2)) s = some s' ∧
+    ∃ s', go oracle (ps.map fun p => .str .x p.1 (saveAt p.2)) s = some s' ∧
       s'.regs = { s.regs with pc := s.regs.pc + UInt64.ofNat (4 * ps.length) } ∧
       s'.world = s.world ∧ Memory.Frame s.mem s'.mem ∧
       (∀ y, (∀ i < saveSize, y ≠ b + UInt64.ofNat i) → s'.mem.bytes y = s.mem.bytes y) ∧
@@ -240,7 +240,7 @@ theorem go_saves {ω : Oracle} {b : UInt64} : ∀ (ps : List (Reg × Nat)) (s : 
     have hF₁ := Memory.writeWord_frame hw
     obtain ⟨hsv, hout⟩ := write_save hS hk0 hw
     let s₁ : State := { s.goto s.regs (s.regs.pc + 4) with mem := m₁ }
-    have hx : exec (macos.trap ω) (.str .x r (saveAt k)) 4 s = some s₁ := by
+    have hx : exec (macos.trap oracle) (.str .x r (saveAt k)) 4 s = some s₁ := by
       rw [exec_strA (by simp [saveAt, Addr.base]) hp, ea_save _ hk0, h9]
       show Option.map _ (s.mem.writeWord _ 8 (s.regs.getZ r)) = _
       rw [hw]; rfl
@@ -266,10 +266,10 @@ theorem go_saves {ω : Oracle} {b : UInt64} : ∀ (ps : List (Reg × Nat)) (s : 
 
 /-- Loads of distinct registers other than `x9` from words of the save region, whose address is
 in `x9`. -/
-theorem go_loads {ω : Oracle} {b : UInt64} : ∀ (ps : List (Reg × Nat)) (s : State),
+theorem go_loads {oracle : Oracle} {b : UInt64} : ∀ (ps : List (Reg × Nat)) (s : State),
     s.world.halted = false → s.regs.pc % 4 = 0 → s.regs.x 9 = b → SaveAt s.mem b →
     (∀ p ∈ ps, p.2 < 12 ∧ p.1 ≠ 9 ∧ p.1 ≠ 31) → (ps.map Prod.fst).Nodup →
-    ∃ s', go ω (ps.map fun p => .ldr .x p.1 (saveAt p.2)) s = some s' ∧
+    ∃ s', go oracle (ps.map fun p => .ldr .x p.1 (saveAt p.2)) s = some s' ∧
       s'.mem = s.mem ∧ s'.world = s.world ∧ s'.regs.pc = s.regs.pc + UInt64.ofNat (4 * ps.length) ∧
       (∀ p ∈ ps, s'.regs.x p.1 = sv s.mem b p.2) ∧
       ∀ x, x ∉ ps.map Prod.fst → s'.regs.x x = s.regs.x x
@@ -280,7 +280,7 @@ theorem go_loads {ω : Oracle} {b : UInt64} : ∀ (ps : List (Reg × Nat)) (s : 
     have hr31'' : ¬ 31#5 = r := fun h => hr31 h.symm
     have hr9' : ¬ 9#5 = r := fun h => hr9 h.symm
     let s₁ : State := s.goto (s.regs.set r (sv s.mem b k)) (s.regs.pc + 4)
-    have hx : exec (macos.trap ω) (.ldr .x r (saveAt k)) 4 s = some s₁ := by
+    have hx : exec (macos.trap oracle) (.ldr .x r (saveAt k)) 4 s = some s₁ := by
       rw [exec_ldrA (by simp [saveAt, Addr.base]) hp, ea_save _ hk0, h9]
       show Option.bind (s.mem.readWord _ 8) _ = _
       rw [readWord_save hS hk0]; simp [s₁, Regs.setZ, hr31']
@@ -301,11 +301,11 @@ theorem go_loads {ω : Oracle} {b : UInt64} : ∀ (ps : List (Reg × Nat)) (s : 
       simp [s₁, State.goto, hx''.1]
 
 /-- `adrp` and `add :lo12:` leave the symbol's address in `d`. -/
-theorem go_symAddr {ω : Oracle} {s : State} {d : Reg} (hd : d ≠ 31) {imm : BitVec 21} {lo : BitVec 12}
+theorem go_symAddr {oracle : Oracle} {s : State} {d : Reg} (hd : d ≠ 31) {imm : BitVec 21} {lo : BitVec 12}
     {D : UInt64} (hh : s.world.halted = false) (hp : s.regs.pc % 4 = 0)
     (hR : SymReach s.regs.pc imm lo D) (rest : List Instr) :
-    go ω (.adr true d imm :: lo12I d lo :: rest) s =
-      go ω rest (s.goto (s.regs.set d D) (s.regs.pc + 8)) := by
+    go oracle (.adr true d imm :: lo12I d lo :: rest) s =
+      go oracle rest (s.goto (s.regs.set d D) (s.regs.pc + 8)) := by
   have hd' : ¬ d = 31#5 := hd
   have hd'' : ¬ 31#5 = d := fun h => hd h.symm
   unfold SymReach at hR; subst hR
@@ -326,8 +326,8 @@ theorem clear14 (y : UInt64) :
   omega
 
 /-- `gotTail` rounds the address in `x16` up to the GOT. -/
-theorem go_gotTail {ω : Oracle} {s : State} (hh : s.world.halted = false) (hp : s.regs.pc % 4 = 0) :
-    go ω gotTail s = some (s.goto (s.regs.set 16 (gotAt (s.regs.x 16))) (s.regs.pc + 16)) := by
+theorem go_gotTail {oracle : Oracle} {s : State} (hh : s.world.halted = false) (hp : s.regs.pc % 4 = 0) :
+    go oracle gotTail s = some (s.goto (s.regs.set 16 (gotAt (s.regs.x 16))) (s.regs.pc + 16)) := by
   simp [gotTail, go, exec, hh, hp, pc_add, State.goto, Regs.setZ, UInt64.add_assoc, addSub_add,
     clear14, gotAt, endSize]
   rw [show (4 : UInt64) <<< 12 + 15 = 16399 from rfl]; funext k; simp only [Regs.set]; split <;> rfl
@@ -367,7 +367,7 @@ theorem writeAll_one_out {m m' : Memory} {a y : UInt64} {c : Nat} {bss : List (L
 
 /-- A system call of the model writes only into its buffer, the bytes from argument 1 on that
 argument 2 counts. -/
-theorem trap_bytes {ω : Oracle} {u u' : State} (h : macos.trap ω u = some u') {y : UInt64}
+theorem trap_bytes {oracle : Oracle} {u u' : State} (h : macos.trap oracle u = some u') {y : UInt64}
     (hy : ∀ i < (u.regs.x 2).toNat, u.regs.x 1 + UInt64.ofNat i ≠ y) : u'.mem.bytes y = u.mem.bytes y := by
   unfold Abi.trap at h
   split at h
@@ -391,9 +391,9 @@ theorem trap_bytes {ω : Oracle} {u u' : State} (h : macos.trap ω u = some u') 
   · cases h
 
 /-- `exit` returns `0`, keeps memory and halts the world after its event. -/
-theorem trap_exit {ω : Oracle} {u : State} (h8 : u.regs.x 8#5 = 93) :
-    macos.trap ω u = some ⟨u.regs.set 0 0, u.mem,
-      (u.world.ask ω ⟨"exit", [u.regs.x 0], [], []⟩ true).2⟩ := by
+theorem trap_exit {oracle : Oracle} {u : State} (h8 : u.regs.x 8#5 = 93) :
+    macos.trap oracle u = some ⟨u.regs.set 0 0, u.mem,
+      (u.world.ask oracle ⟨"exit", [u.regs.x 0], [], []⟩ true).2⟩ := by
   have e : macos.sysCall u = some (⟨"exit", [u.regs.x 0], [], []⟩, true) := by
     show (if u.regs.x 8 = 93 then _ else _) = _
     simp [h8]
@@ -408,8 +408,8 @@ theorem trap_exit {ω : Oracle} {u : State} (h8 : u.regs.x 8#5 = 93) :
   unfold World.ask; split <;> rfl
 
 /-- A system call of the model that does not halt the world is `write` or `read`. -/
-theorem trap_live {ω : Oracle} {t : State} {r : Regs} {mem' : Memory} {w' : World}
-    (hh : t.world.halted = false) (h : macos.trap ω t = some ⟨r, mem', w'⟩) (hw : w'.halted = false) :
+theorem trap_live {oracle : Oracle} {t : State} {r : Regs} {mem' : Memory} {w' : World}
+    (hh : t.world.halted = false) (h : macos.trap oracle t = some ⟨r, mem', w'⟩) (hw : w'.halted = false) :
     t.regs.x 8 = 64 ∨ t.regs.x 8 = 63 := by
   by_cases h93 : t.regs.x 8#5 = 93
   · rw [trap_exit h93] at h; cases h; simp [World.ask, hh] at hw
@@ -440,19 +440,19 @@ theorem savePs_ok : ∀ p ∈ savePs, p.2 < 12 ∧ p.1 ≠ 9 ∧ p.1 ≠ 31 := b
 theorem savePs_nodup : (savePs.map Prod.snd).Nodup ∧ (savePs.map Prod.fst).Nodup := by decide
 
 /-- `subs xzr, xn, #imm` sets the flags. -/
-theorem go_cmp {ω : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc % 4 = 0)
+theorem go_cmp {oracle : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc % 4 = 0)
     (n : Reg) (imm : BitVec 12) :
-    go ω [.addImm true true true 31 n imm false] u =
+    go oracle [.addImm true true true 31 n imm false] u =
       some (u.goto { u.regs with flags := (addSub true true (u.regs.x n) imm.toNat.toUInt64).2 }
         (u.regs.pc + 4)) := by
   simp [go, exec, hh, hp, Regs.setZ, State.goto]
 
 /-- The entry up to the test of `exit`: `x9` holds the address `b` of `mp_mac_save`, the saved
 registers are in its words, `x16` holds the GOT's address and the flags compare `x8` with 93. -/
-theorem go_entry {ω : Oracle} {s : State} {b e : UInt64} {imm₁ imm₂ : BitVec 21} {lo₁ lo₂ : BitVec 12}
+theorem go_entry {oracle : Oracle} {s : State} {b e : UInt64} {imm₁ imm₂ : BitVec 21} {lo₁ lo₂ : BitVec 12}
     (hh : s.world.halted = false) (hp : s.regs.pc % 4 = 0) (hR₁ : SymReach s.regs.pc imm₁ lo₁ b)
     (hR₂ : SymReach (s.regs.pc + UInt64.ofNat 52) imm₂ lo₂ e) (hS : SaveAt s.mem b) :
-    ∃ s', go ω ([.adr true 9 imm₁, lo12I 9 lo₁] ++ saveIs {} ++ [.adr true 16 imm₂, lo12I 16 lo₂] ++
+    ∃ s', go oracle ([.adr true 9 imm₁, lo12I 9 lo₁] ++ saveIs {} ++ [.adr true 16 imm₂, lo12I 16 lo₂] ++
         gotTail ++ [.addImm true true true 31 8 93 false]) s = some s' ∧
       s'.regs.pc = s.regs.pc + 80 ∧ s'.regs.flags = (addSub true true (s.regs.x 8) 93).2 ∧
       (∀ k, s'.regs.x k = if k = 9 then b else if k = 16 then gotAt e else s.regs.x k) ∧
@@ -462,7 +462,7 @@ theorem go_entry {ω : Oracle} {s : State} {b e : UInt64} {imm₁ imm₂ : BitVe
   simp only [List.append_assoc, List.cons_append, List.nil_append]
   rw [go_symAddr (by decide) hh hp hR₁, go_append]
   let s₁ := s.goto (s.regs.set 9 b) (s.regs.pc + 8)
-  obtain ⟨s₂, hg₂, hr₂, hw₂, hF₂, hb₂, -, hsv₂⟩ := go_saves (ω := ω) savePs s₁ hh
+  obtain ⟨s₂, hg₂, hr₂, hw₂, hF₂, hb₂, -, hsv₂⟩ := go_saves (oracle := oracle) savePs s₁ hh
     (by simpa [s₁, State.goto] using pc_add _ _ hp (by decide)) (by simp [s₁, State.goto])
     hS (fun p hp => (savePs_ok p hp).1) savePs_nodup.1
   rw [saveIs_eq, hg₂, Option.bind_some]
@@ -491,10 +491,10 @@ theorem go_entry {ω : Oracle} {s : State} {b e : UInt64} {imm₁ imm₂ : BitVe
 
 /-- `pickIs` and `adr x30`: with `x8` the number of `write` or `read`, `x16` gets the address of
 the model function from its GOT slot and `x30` the return address. -/
-theorem go_pick {ω : Oracle} {u : State} {G T₀ : UInt64} {c : BitVec 21} (hh : u.world.halted = false)
+theorem go_pick {oracle : Oracle} {u : State} {G T₀ : UInt64} {c : BitVec 21} (hh : u.world.halted = false)
     (hp : u.regs.pc % 4 = 0) (h16 : u.regs.x 16 = G) (hG : Fixed u.mem G gotBytes) {n : Nat}
     (hn : (n = 0 ∧ u.regs.x 8 = 64) ∨ (n = 1 ∧ u.regs.x 8 = 63)) (hT : u.regs.pc + 20 + sext c = T₀) :
-    ∃ u', go ω (pickIs {} ++ [.adr false 30 c]) u = some u' ∧ u'.mem = u.mem ∧ u'.world = u.world ∧
+    ∃ u', go oracle (pickIs {} ++ [.adr false 30 c]) u = some u' ∧ u'.mem = u.mem ∧ u'.world = u.world ∧
       u'.regs.pc = u.regs.pc + 24 ∧ u'.regs.x 16 = libAddr n ∧ u'.regs.x 30 = T₀ ∧
       ∀ k, k ≠ 15 → k ≠ 16 → k ≠ 17 → k ≠ 30 → u'.regs.x k = u.regs.x k := by
   rcases hn with ⟨rfl, h8⟩ | ⟨rfl, h8⟩

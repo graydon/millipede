@@ -30,8 +30,8 @@ namespace Millipede.Flat
 
 /-! ## Environments that agree outside one variable -/
 
-theorem _root_.Millipede.Place.get_eqExcept {Γ : List Ty} {k : Nat} {π : List Sel} {t : Ty} (q : Place Γ t)
-    (hr : q.root ≠ k) (hq : q.IdxAvoids k ⟨true, π⟩) {env env' : Env Γ} (he : EqExcept k env env') :
+theorem _root_.Millipede.Place.get_eqExcept {varTypes : List Ty} {k : Nat} {π : List Sel} {t : Ty} (q : Place varTypes t)
+    (hr : q.root ≠ k) (hq : q.IdxAvoids k ⟨true, π⟩) {env env' : Env varTypes} (he : EqExcept k env env') :
     q.get env = q.get env' := by
   induction q with
   | var m => exact he m hr
@@ -49,8 +49,8 @@ theorem _root_.Millipede.Place.get_eqExcept {Γ : List Ty} {k : Nat} {π : List 
 
 /-- The obligations of a place survive a change of another variable, or of its own root when the
 place has no `Slots` cell, because its obligations are then index bounds only. -/
-theorem _root_.Millipede.Place.ok_eqExcept {Γ : List Ty} {k : Nat} {π : List Sel} {t : Ty} (q : Place Γ t)
-    (hr : q.root ≠ k ∨ q.noSlot = true) (hq : q.IdxAvoids k ⟨true, π⟩) {env env' : Env Γ}
+theorem _root_.Millipede.Place.ok_eqExcept {varTypes : List Ty} {k : Nat} {π : List Sel} {t : Ty} (q : Place varTypes t)
+    (hr : q.root ≠ k ∨ q.noSlot = true) (hq : q.IdxAvoids k ⟨true, π⟩) {env env' : Env varTypes}
     (he : EqExcept k env env') (hok : q.ok env) : q.ok env' := by
   induction q with
   | var m => trivial
@@ -77,22 +77,22 @@ theorem _root_.Millipede.Place.ok_eqExcept {Γ : List Ty} {k : Nat} {π : List S
     simp only [Place.ok] at hok ⊢
     rw [← he m hr, ← i.denote_eqExcept hq.1 he, ← j.denote_eqExcept hq.2 he]; exact hok
 
-theorem _root_.Millipede.Place.set_eqExcept {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ) (v : t.carrier) :
+theorem _root_.Millipede.Place.set_eqExcept {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes) (v : t.carrier) :
     EqExcept p.root env (p.set env v) :=
   fun m hm => (Place.get_set_ne p env v m hm).symm
 
 /-! ## Two argument places -/
 
-theorem _root_.Millipede.Place.rootTy_eq {Γ : List Ty} {t t' : Ty} (p : Place Γ t) (q : Place Γ t')
+theorem _root_.Millipede.Place.rootTy_eq {varTypes : List Ty} {t t' : Ty} (p : Place varTypes t) (q : Place varTypes t')
     (h : p.root = q.root) : p.rootTy = q.rootTy :=
   Mem.ty_eq p.rootMem q.rootMem (by simpa using h)
 
 section
-variable {bp n : Nat} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
+variable {bp n : Nat} {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool}
 
 /-- A place the borrow checker lets a term use avoids its root's hole. -/
-theorem place_avoids_hole {t : Ty} (hl : Lay bp n Γ ρ S W) (q : Place Γ t) {env : Env Γ} {h : Heap}
-    (henv : MEnvRel h bp env ρ S) (hc : q.contig = true) (hL : q.Lawful) (hok : q.ok env)
+theorem place_avoids_hole {t : Ty} (hl : Lay bp n varTypes locs S W) (q : Place varTypes t) {env : Env varTypes} {h : Heap}
+    (henv : MEnvRel h bp env locs S) (hc : q.contig = true) (hL : q.Lawful) (hok : q.ok env)
     (hnh : q.NH S) (hpv : q.ExtOk S) {x : Nat}
     (hx : InR (placeA q S env) t.size x) : ¬ (S.getD q.root default).inHole x := by
   intro hh
@@ -108,10 +108,10 @@ theorem place_avoids_hole {t : Ty} (hl : Lay bp n Γ ρ S W) (q : Place Γ t) {e
 
 /-- Two places that the borrow checker separates, one of whose roots is writable, have no byte in
 common. Places with the same root are separated when their paths do not overlap. -/
-theorem place_disj {t t' : Ty} (hl : Lay bp n Γ ρ S W) (p : Place Γ t) (q : Place Γ t')
-    {env : Env Γ} (hc : p.contig = true) (hc' : q.contig = true) (hL : p.Lawful) (hL' : q.Lawful)
+theorem place_disj {t t' : Ty} (hl : Lay bp n varTypes locs S W) (p : Place varTypes t) (q : Place varTypes t')
+    {env : Env varTypes} (hc : p.contig = true) (hc' : q.contig = true) (hL : p.Lawful) (hL' : q.Lawful)
     (hok : p.ok env) (hok' : q.ok env) (hnh : p.NH S) (hnh' : q.NH S) {h : Heap}
-    (henv : MEnvRel h bp env ρ S) (hpv : p.ExtOk S) (hpv' : q.ExtOk S)
+    (henv : MEnvRel h bp env locs S) (hpv : p.ExtOk S) (hpv' : q.ExtOk S)
     (hsame : p.root = q.root → Sel.overlap p.path q.path = false)
     (hw : p.root ≠ q.root → W.getD p.root false = true ∨ W.getD q.root false = true) :
     ∀ x, InR (placeA p S env) t.size x → ¬ InR (placeA q S env) t'.size x := by
@@ -153,7 +153,7 @@ which is the place itself or the sliced array. -/
 /-- What is known at run time about the callee's parameter for a reference argument place. It is
 the place's address, for a slice the address of element `lo` with the extent `len · size`, and for
 the pair `q[i], q[j]` the two elements. -/
-def _root_.Millipede.Place.argSI {Γ : List Ty} (S : List SI) (env : Env Γ) : {t : Ty} → Place Γ t → SI
+def _root_.Millipede.Place.argSI {varTypes : List Ty} (S : List SI) (env : Env varTypes) : {t : Ty} → Place varTypes t → SI
   | _, .range (t := T) q lo len =>
     ⟨placeA q S env + (lo.denote env).toNat * T.size, none, some ((len.denote env).toNat * T.size), none⟩
   | _, .pair2 (t := T) (dflt := _) q i j =>
@@ -169,32 +169,32 @@ def _root_.Millipede.Place.argSI {Γ : List Ty} (S : List SI) (env : Env Γ) : {
 
 /-- The place is a sub-slice or a pair of cells of a view or `Slots` variable, so its storage is
 part of the variable's and is reached from the variable's address. -/
-def _root_.Millipede.Place.onView {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
+def _root_.Millipede.Place.onView {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
   | _, .rangeS _ _ _ => true
   | _, .pair2S (dflt := _) _ _ _ => true
   | _, _ => false
 
-theorem _root_.Millipede.Place.path_onView {Γ : List Ty} {t : Ty} (p : Place Γ t)
+theorem _root_.Millipede.Place.path_onView {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
     (h : p.onView = true) : p.path = [.dyn] := by
   cases p <;> first | rfl | simp [Place.onView] at h
 
 /-- A usable reference argument place is contiguous, a slice of a contiguous place, or the pair of
 two elements of one. It is lawful, its obligations hold, the borrow checker lets the call use it,
 and its root is in memory, because a reference argument takes the root's address. -/
-def _root_.Millipede.Place.ArgGood {Γ : List Ty} {t : Ty} (ρ : List Loc) (S : List SI) (env : Env Γ)
-    (p : Place Γ t) : Prop :=
-  p.refOk = true ∧ p.Lawful ∧ p.ok env ∧ p.NH S ∧ (ρ.getD p.root default).isSlot = false
+def _root_.Millipede.Place.ArgGood {varTypes : List Ty} {t : Ty} (locs : List Loc) (S : List SI) (env : Env varTypes)
+    (p : Place varTypes t) : Prop :=
+  p.refOk = true ∧ p.Lawful ∧ p.ok env ∧ p.NH S ∧ (locs.getD p.root default).isSlot = false
 
-theorem _root_.Millipede.Place.argSI_hole {Γ : List Ty} {t : Ty} (S : List SI) (env : Env Γ)
-    (p : Place Γ t) : (p.argSI S env).hole = none := by
+theorem _root_.Millipede.Place.argSI_hole {varTypes : List Ty} {t : Ty} (S : List SI) (env : Env varTypes)
+    (p : Place varTypes t) : (p.argSI S env).hole = none := by
   cases p <;> rfl
 
-theorem _root_.Millipede.Place.argSI_snd {Γ : List Ty} {t : Ty} (S : List SI) (env : Env Γ)
-    (p : Place Γ t) (hp : p.isPair2 = false) : (p.argSI S env).snd = none := by
+theorem _root_.Millipede.Place.argSI_snd {varTypes : List Ty} {t : Ty} (S : List SI) (env : Env varTypes)
+    (p : Place varTypes t) (hp : p.isPair2 = false) : (p.argSI S env).snd = none := by
   cases p <;> first | rfl | simp [Place.isPair2] at hp
 
-theorem _root_.Millipede.Place.argSI_contig {Γ : List Ty} {t : Ty} (S : List SI) (env : Env Γ)
-    (p : Place Γ t) (hc : p.contig = true) (hpv : p.ExtOk S) :
+theorem _root_.Millipede.Place.argSI_contig {varTypes : List Ty} {t : Ty} (S : List SI) (env : Env varTypes)
+    (p : Place varTypes t) (hc : p.contig = true) (hpv : p.ExtOk S) :
     p.argSI S env = ⟨placeA p S env, none, none, none⟩ := by
   cases p <;> first | rfl | simp [Place.contig] at hc
   rename_i m
@@ -202,20 +202,20 @@ theorem _root_.Millipede.Place.argSI_contig {Γ : List Ty} {t : Ty} (S : List SI
   · simp only [Place.argSI]; rw [show (S.getD m.idx default).ext = none from h]
   · simp [Place.isVarAt, Place.root] at h
 
-theorem _root_.Millipede.Place.argSI_A {Γ : List Ty} {t : Ty} (S : List SI) (env : Env Γ)
-    (p : Place Γ t) (hc : p.contig = true) : (p.argSI S env).A = placeA p S env := by
+theorem _root_.Millipede.Place.argSI_A {varTypes : List Ty} {t : Ty} (S : List SI) (env : Env varTypes)
+    (p : Place varTypes t) (hc : p.contig = true) : (p.argSI S env).A = placeA p S env := by
   cases p <;> first | rfl | simp [Place.contig] at hc
 
 section
-variable {bp n : Nat} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {env : Env Γ}
+variable {bp n : Nat} {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {env : Env varTypes}
   {h : Heap}
 
 /-- The base of an argument place is a contiguous place with the same root, obligations and
 borrow-checker facts, whose storage contains the argument's storage and whose path is separated
 from every path that the argument's is separated from. -/
-theorem _root_.Millipede.Place.arg_base (henv : MEnvRel h bp env ρ S) (hl : Lay bp n Γ ρ S W)
-    {t : Ty} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hpv : p.ExtOk S) (hov : p.onView = false) :
-    ∃ (t' : Ty) (b : Place Γ t'), b.contig = true ∧ b.Lawful ∧ b.ok env ∧ b.NH S ∧ b.ExtOk S ∧
+theorem _root_.Millipede.Place.arg_base (henv : MEnvRel h bp env locs S) (hl : Lay bp n varTypes locs S W)
+    {t : Ty} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hpv : p.ExtOk S) (hov : p.onView = false) :
+    ∃ (t' : Ty) (b : Place varTypes t'), b.contig = true ∧ b.Lawful ∧ b.ok env ∧ b.NH S ∧ b.ExtOk S ∧
       b.root = p.root ∧
       (∀ π, Sel.overlap π p.path = false → Sel.overlap π b.path = false) ∧
       (∀ π, Sel.overlap p.path π = false → Sel.overlap b.path π = false) ∧
@@ -258,8 +258,8 @@ theorem _root_.Millipede.Place.arg_base (henv : MEnvRel h bp env ρ S) (hl : Lay
 
 /-- An argument's storage, read in memory, lies within the watermark and represents the argument's
 value, which is the view for a slice and the two elements for a pair. -/
-theorem _root_.Millipede.Place.arg_get (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    {t : Ty} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hpv : p.ExtOk S) (hov : p.onView = false) :
+theorem _root_.Millipede.Place.arg_get (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S)
+    {t : Ty} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hpv : p.ExtOk S) (hov : p.onView = false) :
     (p.argSI S env).Below t (bp + n) ∧ VarRel h t (p.get env) (p.argSI S env) := by
   obtain ⟨t', b, hc, hL, hok, hnh, hbv, hrb, -, -, -, hbel⟩ := p.arg_base henv hl hg hpv hov
   obtain ⟨hb, hL', hok', hnh', hns⟩ := hg
@@ -283,16 +283,16 @@ theorem _root_.Millipede.Place.arg_get (hl : Lay bp n Γ ρ S W) (henv : MEnvRel
     exact VarRel.of_exact (place_get _ hb hL' hok' henv hl hnh'.2 hpv hns).2
 
 /-- An argument's storage lies inside its root's storage. -/
-theorem _root_.Millipede.Place.arg_in (henv : MEnvRel h bp env ρ S) (hl : Lay bp n Γ ρ S W)
-    {t : Ty} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hpv : p.ExtOk S) (hov : p.onView = false)
+theorem _root_.Millipede.Place.arg_in (henv : MEnvRel h bp env locs S) (hl : Lay bp n varTypes locs S W)
+    {t : Ty} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hpv : p.ExtOk S) (hov : p.onView = false)
     {x : Nat} (hx : (p.argSI S env).In t x) : (S.getD p.root default).In p.rootTy x := by
   obtain ⟨t', b, hc, hL, hok, -, hbv, hr, -, -, hin, -⟩ := p.arg_base henv hl hg hpv hov
   have := place_in b hc hL hok henv hl hbv (hin x hx)
   rw [hr, Place.rootTy_eq b p hr] at this; exact this
 
 /-- An argument's storage avoids its root's hole. -/
-theorem _root_.Millipede.Place.arg_avoids_hole (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    {t : Ty} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hpv : p.ExtOk S) (hov : p.onView = false)
+theorem _root_.Millipede.Place.arg_avoids_hole (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S)
+    {t : Ty} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hpv : p.ExtOk S) (hov : p.onView = false)
     {x : Nat} (hx : (p.argSI S env).In t x) : ¬ (S.getD p.root default).inHole x := by
   obtain ⟨t', b, hc, hL, hok, hnh, hbv, hr, -, -, hin, -⟩ := p.arg_base henv hl hg hpv hov
   rw [← hr]
@@ -300,8 +300,8 @@ theorem _root_.Millipede.Place.arg_avoids_hole (hl : Lay bp n Γ ρ S W) (henv :
 
 /-- Two argument places that the borrow checker separates, one of whose roots is writable, have no
 byte in common. -/
-theorem arg_disj (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t t' : Ty} (p : Place Γ t)
-    (q : Place Γ t') (hg : p.ArgGood ρ S env) (hg' : q.ArgGood ρ S env) (hpv : p.ExtOk S)
+theorem arg_disj (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {t t' : Ty} (p : Place varTypes t)
+    (q : Place varTypes t') (hg : p.ArgGood locs S env) (hg' : q.ArgGood locs S env) (hpv : p.ExtOk S)
     (hpv' : q.ExtOk S) (hov : p.onView = false) (hov' : q.onView = false)
     (hsame : p.root = q.root → Sel.overlap p.path q.path = false)
     (hw : p.root ≠ q.root → W.getD p.root false = true ∨ W.getD q.root false = true) :
@@ -319,14 +319,14 @@ The storage of such an argument is part of the variable's, which has no hole. Th
 `[dyn]` overlaps every path, so the borrow checker lets the call use it only while nothing of the
 variable is lent. -/
 
-theorem _root_.Millipede.Place.onView_hole {t : Ty} (p : Place Γ t) (hov : p.onView = true)
-    (hg : p.ArgGood ρ S env) : (S.getD p.root default).hole = none :=
+theorem _root_.Millipede.Place.onView_hole {t : Ty} (p : Place varTypes t) (hov : p.onView = true)
+    (hg : p.ArgGood locs S env) : (S.getD p.root default).hole = none :=
   hole_none_of_dyn (p.path_onView hov) hg.2.2.2.1.2
 
 /-- A view place argument's storage lies inside its root's storage and below the watermark, and
 represents its value. -/
-theorem _root_.Millipede.Place.view_arg (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    {t : Ty} (p : Place Γ t) (hov : p.onView = true) (hg : p.ArgGood ρ S env) :
+theorem _root_.Millipede.Place.view_arg (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S)
+    {t : Ty} (p : Place varTypes t) (hov : p.onView = true) (hg : p.ArgGood locs S env) :
     (∀ x, (p.argSI S env).In t x → (S.getD p.root default).In p.rootTy x) ∧
       (p.argSI S env).Below t (bp + n) ∧ VarRel h t (p.get env) (p.argSI S env) := by
   have hH := p.onView_hole hov hg
@@ -355,7 +355,7 @@ hole because the borrow checker forbids it. The primed lemmas below hold for eve
 place that is either a whole variable other than a pair reference, or reaches no view as a
 whole. -/
 
-theorem _root_.Millipede.Place.var_hole {t : Ty} {m : Mem t Γ} (hg : (Place.var m).ArgGood ρ S env) :
+theorem _root_.Millipede.Place.var_hole {t : Ty} {m : Mem t varTypes} (hg : (Place.var m).ArgGood locs S env) :
     (S.getD m.idx default).hole = none := by
   cases hH : (S.getD m.idx default).hole with
   | none => rfl
@@ -363,14 +363,14 @@ theorem _root_.Millipede.Place.var_hole {t : Ty} {m : Mem t Γ} (hg : (Place.var
     have := hg.2.2.2.1.2 H hH
     simp [Place.path, Sel.overlap_nil_right] at this
 
-theorem _root_.Millipede.Place.var_argSI {t : Ty} {m : Mem t Γ} (hH : (S.getD m.idx default).hole = none)
+theorem _root_.Millipede.Place.var_argSI {t : Ty} {m : Mem t varTypes} (hH : (S.getD m.idx default).hole = none)
     (hs : (S.getD m.idx default).snd = none) :
     (Place.var m).argSI S env = S.getD m.idx default := by
   cases e : S.getD m.idx default
   simp_all [Place.argSI, placeA]
 
-theorem _root_.Millipede.Place.arg_get' (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    {t : Ty} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) :
+theorem _root_.Millipede.Place.arg_get' (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S)
+    {t : Ty} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hnp : p.NotPair S) :
     (p.argSI S env).Below t (bp + n) ∧ VarRel h t (p.get env) (p.argSI S env) := by
   by_cases hv : p.isVarAt p.root = true
   · obtain ⟨m, rfl⟩ := p.eq_var_of_isVarAt hv
@@ -381,8 +381,8 @@ theorem _root_.Millipede.Place.arg_get' (hl : Lay bp n Γ ρ S W) (henv : MEnvRe
     · exact p.arg_get hl henv hg (Or.inr (by simpa using hv)) hov
     · exact (p.view_arg hl henv hov hg).2
 
-theorem _root_.Millipede.Place.arg_in' (henv : MEnvRel h bp env ρ S) (hl : Lay bp n Γ ρ S W)
-    {t : Ty} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) {x : Nat}
+theorem _root_.Millipede.Place.arg_in' (henv : MEnvRel h bp env locs S) (hl : Lay bp n varTypes locs S W)
+    {t : Ty} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hnp : p.NotPair S) {x : Nat}
     (hx : (p.argSI S env).In t x) : (S.getD p.root default).In p.rootTy x := by
   by_cases hv : p.isVarAt p.root = true
   · obtain ⟨m, rfl⟩ := p.eq_var_of_isVarAt hv
@@ -393,8 +393,8 @@ theorem _root_.Millipede.Place.arg_in' (henv : MEnvRel h bp env ρ S) (hl : Lay 
     · exact p.arg_in henv hl hg (Or.inr (by simpa using hv)) hov hx
     · exact (p.view_arg hl henv hov hg).1 x hx
 
-theorem _root_.Millipede.Place.arg_avoids_hole' (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    {t : Ty} (p : Place Γ t) (hg : p.ArgGood ρ S env) {x : Nat}
+theorem _root_.Millipede.Place.arg_avoids_hole' (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S)
+    {t : Ty} (p : Place varTypes t) (hg : p.ArgGood locs S env) {x : Nat}
     (hx : (p.argSI S env).In t x) : ¬ (S.getD p.root default).inHole x := by
   by_cases hv : p.isVarAt p.root = true
   · obtain ⟨m, rfl⟩ := p.eq_var_of_isVarAt hv
@@ -408,8 +408,8 @@ theorem _root_.Millipede.Place.arg_avoids_hole' (hl : Lay bp n Γ ρ S W) (henv 
     · intro hh; unfold SI.inHole at hh; rw [p.onView_hole hov hg] at hh; exact hh
 
 /-- `arg_disj` for every usable argument place except a pair reference passed whole. -/
-theorem arg_disj' (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t t' : Ty} (p : Place Γ t)
-    (q : Place Γ t') (hg : p.ArgGood ρ S env) (hg' : q.ArgGood ρ S env) (hnp : p.NotPair S)
+theorem arg_disj' (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {t t' : Ty} (p : Place varTypes t)
+    (q : Place varTypes t') (hg : p.ArgGood locs S env) (hg' : q.ArgGood locs S env) (hnp : p.NotPair S)
     (hnp' : q.NotPair S) (hsame : p.root = q.root → Sel.overlap p.path q.path = false)
     (hw : p.root ≠ q.root → W.getD p.root false = true ∨ W.getD q.root false = true) :
     ∀ x, (p.argSI S env).In t x → ¬ (q.argSI S env).In t' x := by
@@ -437,8 +437,8 @@ theorem arg_disj' (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t t'
 
 /-- The address of a place does not change when another variable does, or its own root along a
 path its index atoms avoid. -/
-theorem _root_.Millipede.Place.placeA_eqExcept {k : Nat} {π : List Sel} {t : Ty} (q : Place Γ t)
-    (hq : q.IdxAvoids k ⟨true, π⟩) {env' : Env Γ} (he : EqExcept k env env') :
+theorem _root_.Millipede.Place.placeA_eqExcept {k : Nat} {π : List Sel} {t : Ty} (q : Place varTypes t)
+    (hq : q.IdxAvoids k ⟨true, π⟩) {env' : Env varTypes} (he : EqExcept k env env') :
     placeA q S env = placeA q S env' := by
   induction q with
   | var m => rfl
@@ -452,8 +452,8 @@ theorem _root_.Millipede.Place.placeA_eqExcept {k : Nat} {π : List Sel} {t : Ty
 
 /-- The argument's knowledge does not change when another variable does, or its own root along a
 path its index atoms avoid. -/
-theorem _root_.Millipede.Place.argSI_eqExcept {k : Nat} {π : List Sel} {t : Ty} (p : Place Γ t)
-    (hq : p.IdxAvoids k ⟨true, π⟩) {env' : Env Γ} (he : EqExcept k env env') :
+theorem _root_.Millipede.Place.argSI_eqExcept {k : Nat} {π : List Sel} {t : Ty} (p : Place varTypes t)
+    (hq : p.IdxAvoids k ⟨true, π⟩) {env' : Env varTypes} (he : EqExcept k env env') :
     p.argSI S env = p.argSI S env' := by
   cases p with
   | range q lo len =>
@@ -472,13 +472,13 @@ theorem _root_.Millipede.Place.argSI_eqExcept {k : Nat} {π : List Sel} {t : Ty}
 representing `v` and the memory is unchanged elsewhere below the watermark, the memory represents
 the environment in which the place holds `v`. For a slice, the cells `0 … len-1` of `v` must be
 full, which is the write-back condition `Place.backOk`. -/
-theorem _root_.Millipede.Place.arg_set (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    (hbn : bp + n ≤ UInt64.size) {t : Ty} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hpv : p.ExtOk S)
+theorem _root_.Millipede.Place.arg_set (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S)
+    (hbn : bp + n ≤ UInt64.size) {t : Ty} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hpv : p.ExtOk S)
     (hW : W.getD p.root false = true) (h' : Heap) (v : t.carrier) (hfull : p.backOk env v)
     (hout : ∀ a, a < bp + n → ¬ (p.argSI S env).In t a → h' (UInt64.ofNat a) = h (UInt64.ofNat a))
     (V : List UInt8) (hV : Data.reprBytes v V)
     (hVm : slice V 0 ((p.argSI S env).sz t) = rdS h' (p.argSI S env) ((p.argSI S env).sz t)) :
-    MEnvRel h' bp (p.set env v) ρ S := by
+    MEnvRel h' bp (p.set env v) locs S := by
   obtain ⟨hb, hL, hok, hnh, hns⟩ := hg
   cases p with
   | @range T N q lo len =>
@@ -537,15 +537,15 @@ theorem _root_.Millipede.Place.arg_set (hl : Lay bp n Γ ρ S W) (henv : MEnvRel
 
 /-- `arg_set` for every usable argument place. A variable passed on whole, which is a view, gets the
 handed-back value, which must be a view of the same extent. -/
-theorem _root_.Millipede.Place.arg_set' (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    (hbn : bp + n ≤ UInt64.size) {t : Ty} (p : Place Γ t) (hg : p.ArgGood ρ S env)
+theorem _root_.Millipede.Place.arg_set' (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S)
+    (hbn : bp + n ≤ UInt64.size) {t : Ty} (p : Place varTypes t) (hg : p.ArgGood locs S env)
     (hnp : p.NotPair S)
     (hW : W.getD p.root false = true) (h' : Heap) (v : t.carrier) (hfull : p.backOk env v)
     (hview : p.isVarAt p.root = true → ∀ e, (p.argSI S env).ext = some e → ViewOK t v e)
     (hout : ∀ a, a < bp + n → ¬ (p.argSI S env).In t a → h' (UInt64.ofNat a) = h (UInt64.ofNat a))
     (V : List UInt8) (hV : Data.reprBytes v V)
     (hVm : slice V 0 ((p.argSI S env).sz t) = rdS h' (p.argSI S env) ((p.argSI S env).sz t)) :
-    MEnvRel h' bp (p.set env v) ρ S := by
+    MEnvRel h' bp (p.set env v) locs S := by
   by_cases hv : p.isVarAt p.root = true
   · obtain ⟨m, rfl⟩ := p.eq_var_of_isVarAt hv
     have hH : (S.getD m.idx default).hole = none := (hl.var m).2.2.1 hW
@@ -567,15 +567,15 @@ variable {run : RunSetting}
 
 /-- Passing a slice of a contiguous base place `q`, an array or a view variable, stores the
 address of element `lo` at `bp + d`. Only the slot changes. -/
-theorem slicePass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (lo : Atom Γ .usize)
-    (d : Nat) (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ S)
+theorem slicePass_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} (hl : Lay bp n varTypes locs S W) {t' : Ty} (T : Ty) (q : Place varTypes t') (lo : Atom varTypes .usize)
+    (d : Nat) (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S)
+    (hfe : FEnvRel f env locs S)
     (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)
     (hnlo : ∀ m, lo = .var m → (S.getD m.idx default).hole = none)
     (hdn : n ≤ d) (hU : bp + d + 8 ≤ UInt64.size) (hL8 : run.span.Covers bp (bp + d + 8))
     (hab : Above run.span.lo S):
-    ∃ f' h', Runs run (.seq (.seq (placeAddr q ρ) (elemAddr lo ρ T.size))
+    ∃ f' h', Runs run (.seq (.seq (placeAddr q locs) (elemAddr lo locs T.size))
         (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA))) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) 8 a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       decodeLE (rd h' (bp + d) 8) = UInt64.ofNat (placeA q S env + (lo.denote env).toNat * T.size) := by
@@ -593,13 +593,13 @@ theorem slicePass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
 /-- Passing one reference argument computes the place's address, which for a slice is element
 `lo`'s, and stores it at `bp + d`, with the second address of the pair `p[i], p[j]` at
 `bp + d + 8`. Only the slot changes. -/
-theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (p : Place Γ t) (d : Nat) (f : Frame) (h : Heap)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
+theorem argPass_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} (hl : Lay bp n varTypes locs S W) {t : Ty} (p : Place varTypes t) (d : Nat) (f : Frame) (h : Heap)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hg : p.ArgGood locs S env) (hnp : p.NotPair S)
     (hdn : n ≤ d) (hU : bp + d + p.slotW ≤ UInt64.size)
     (hL : run.span.Covers bp (bp + d + p.slotW))  (hab : Above run.span.lo S):
-    ∃ f' h', Runs run (.seq (placeAddr p ρ) (refStore p ρ d)) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Runs run (.seq (placeAddr p locs) (refStore p locs d)) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) p.slotW a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       decodeLE (rd h' (bp + d) 8) = UInt64.ofNat (p.argSI S env).A ∧
       ∀ f' A2, (p.argSI S env).snd = some (f', A2) →
@@ -637,7 +637,7 @@ theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
   | _ =>
     simp only [Place.refOk, Place.borrowOk] at hb
     have hs8 := Place.slotW_contig _ hb
-    rw [refStore_contig _ ρ d hb, Place.argSI_A _ _ _ hb, hs8]
+    rw [refStore_contig _ locs d hb, Place.argSI_A _ _ _ hb, hs8]
     rw [hs8] at hU hL
     obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (run := run) _ hb hf henv hfe hl
       hnh.1 hL' hnp (by omega) (by omega) hab
@@ -649,12 +649,12 @@ theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
 
 /-- The address code of a reference argument's place that is one address, for a slice that of
 element `lo`, puts that address in `RA` and changes only `RA` and `RX`. -/
-theorem argAddr_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (p : Place Γ t) (f : Frame) (h : Heap)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hp2 : p.isPair2 = false)
+theorem argAddr_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} (hl : Lay bp n varTypes locs S W) {t : Ty} (p : Place varTypes t) (f : Frame) (h : Heap)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hg : p.ArgGood locs S env) (hnp : p.NotPair S) (hp2 : p.isPair2 = false)
     (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
-    ∃ f', Runs run (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧
+    ∃ f', Runs run (placeAddr p locs) f h f' h ∧ f' BP = f BP ∧
       f' RA = UInt64.ofNat (p.argSI S env).A ∧ ∀ x, x ≠ RA → x ≠ RX → f' x = f x := by
   obtain ⟨hb, hL', hok, hnh, -⟩ := hg
   cases p with
@@ -690,16 +690,16 @@ reference whose second piece follows the first. -/
 /-- The run-time knowledge of a callee's reference parameter in convention `c` for the argument
 place `p`: the place's, or for a contiguous place passed as two addresses, the same storage as a
 pair reference. -/
-def _root_.Millipede.Place.argSIc {Γ : List Ty} {t : Ty} (c : Bool) (S : List SI) (env : Env Γ)
-    (p : Place Γ t) : SI :=
+def _root_.Millipede.Place.argSIc {varTypes : List Ty} {t : Ty} (c : Bool) (S : List SI) (env : Env varTypes)
+    (p : Place varTypes t) : SI :=
   if c && !p.isPair2 then
     ⟨(p.argSI S env).A, none, some t.size, some (t.size / 2, (p.argSI S env).A + t.size / 2)⟩
   else p.argSI S env
 
 /-- The argument place suits the convention `c`: the pair `p[i], p[j]` is passed as two
 addresses, and a contiguous place passed as two addresses has a pair type and no extent. -/
-def _root_.Millipede.Place.ConvOk {Γ : List Ty} {t : Ty} (c : Bool) (S : List SI) (env : Env Γ)
-    (p : Place Γ t) : Prop :=
+def _root_.Millipede.Place.ConvOk {varTypes : List Ty} {t : Ty} (c : Bool) (S : List SI) (env : Env varTypes)
+    (p : Place varTypes t) : Prop :=
   (p.isPair2 = true → c = true) ∧
     (c = true → p.isPair2 = false → t.pairTy = true ∧ (p.argSI S env).ext = none)
 
@@ -714,7 +714,7 @@ theorem _root_.Millipede.Ty.pairTy_shape {t : Ty} (h : t.pairTy = true) :
   · cases h
 
 section
-variable {Γ : List Ty} {t : Ty} {c : Bool} {S : List SI} {env : Env Γ} {p : Place Γ t}
+variable {varTypes : List Ty} {t : Ty} {c : Bool} {S : List SI} {env : Env varTypes} {p : Place varTypes t}
 
 theorem _root_.Millipede.Place.argSIc_of_not (h : (c && !p.isPair2) = false) :
     p.argSIc c S env = p.argSI S env := by
@@ -793,13 +793,13 @@ variable {run : RunSetting}
 /-- Passing one reference argument in the convention `c` stores one address at `bp + d`, or two
 at `bp + d` and `bp + d + 8`, those of the pieces of the parameter's storage. Only the slot
 changes. -/
-theorem refArg_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (c : Bool) (p : Place Γ t) (d : Nat) (f : Frame)
-    (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env)
+theorem refArg_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} (hl : Lay bp n varTypes locs S W) {t : Ty} (c : Bool) (p : Place varTypes t) (d : Nat) (f : Frame)
+    (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S) (hfe : FEnvRel f env locs S)
+    (hg : p.ArgGood locs S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env)
     (hdn : n ≤ d) (hU : bp + d + refW c ≤ UInt64.size) (hL : run.span.Covers bp (bp + d + refW c))
     (hab : Above run.span.lo S):
-    ∃ f' h', Runs run (refArg c p ρ d) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Runs run (refArg c p locs d) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) (refW c) a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       PtrOk h' bp (refLocC c d) (p.argSIc c S env) := by
   cases hcp : (c && !p.isPair2)
@@ -863,8 +863,8 @@ end
 /-- What is known at run time about a callee's parameters in its region at `bp'`, in the
 convention `cs`. An owned parameter is at its slot, and a reference parameter is at its argument
 place's storage, with the extent for a slice. -/
-def _root_.Millipede.RArgs.semS {Γ : List Ty} (bp' : Nat) (S : List SI) (env : Env Γ) :
-    {ps os : List Ty} → RArgs Γ ps os → List Bool → Nat → List SI
+def _root_.Millipede.RArgs.semS {varTypes : List Ty} (bp' : Nat) (S : List SI) (env : Env varTypes) :
+    {ps os : List Ty} → RArgs varTypes ps os → List Bool → Nat → List SI
   | _, _, .nil, _, _ => []
   | _, _, .own (t := t) _ as, cs, o =>
     ⟨bp' + o, none, none, none⟩ :: as.semS bp' S env cs.tail (o + t.size)
@@ -874,8 +874,8 @@ def _root_.Millipede.RArgs.semS {Γ : List Ty} (bp' : Nat) (S : List SI) (env : 
     p.argSIc (cs.headD false) S env :: as.semS bp' S env cs.tail (o + refW (cs.headD false))
 
 /-- Every reference argument suits its parameter's convention in `cs`. -/
-def _root_.Millipede.RArgs.ConvOk {Γ : List Ty} (S : List SI) (env : Env Γ) :
-    {ps os : List Ty} → RArgs Γ ps os → List Bool → Prop
+def _root_.Millipede.RArgs.ConvOk {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
+    {ps os : List Ty} → RArgs varTypes ps os → List Bool → Prop
   | _, _, .nil, _ => True
   | _, _, .own _ as, cs => as.ConvOk S env cs.tail
   | _, _, .shr p as, cs => p.ConvOk (cs.headD false) S env ∧ as.ConvOk S env cs.tail
@@ -883,17 +883,17 @@ def _root_.Millipede.RArgs.ConvOk {Γ : List Ty} (S : List SI) (env : Env Γ) :
 
 /-- The arguments are usable when owned atoms read no variable with a hole and argument places are
 usable. -/
-def _root_.Millipede.RArgs.Good {Γ : List Ty} (ρ : List Loc) (S : List SI) (env : Env Γ) :
-    {ps os : List Ty} → RArgs Γ ps os → Prop
+def _root_.Millipede.RArgs.Good {varTypes : List Ty} (locs : List Loc) (S : List SI) (env : Env varTypes) :
+    {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => True
-  | _, _, .own a as => (∀ m, a = .var m → (S.getD m.idx default).hole = none) ∧ as.Good ρ S env
-  | _, _, .shr p as => p.ArgGood ρ S env ∧ as.Good ρ S env
-  | _, _, .mut p as => p.ArgGood ρ S env ∧ as.Good ρ S env
+  | _, _, .own a as => (∀ m, a = .var m → (S.getD m.idx default).hole = none) ∧ as.Good locs S env
+  | _, _, .shr p as => p.ArgGood locs S env ∧ as.Good locs S env
+  | _, _, .mut p as => p.ArgGood locs S env ∧ as.Good locs S env
 
 /-- The arguments touch no slice view as a whole when owned atoms read no view and `&mut` argument
 places reach only inside views. A `&` argument may still be a view as a whole. -/
-def _root_.Millipede.RArgs.ExtOk {Γ : List Ty} (S : List SI) :
-    {ps os : List Ty} → RArgs Γ ps os → Prop
+def _root_.Millipede.RArgs.ExtOk {varTypes : List Ty} (S : List SI) :
+    {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => True
   | _, _, .own a as => (∀ m, a = .var m → (S.getD m.idx default).ext = none) ∧ as.ExtOk S
   | _, _, .shr p as => p.NotPair S ∧ as.ExtOk S
@@ -901,9 +901,9 @@ def _root_.Millipede.RArgs.ExtOk {Γ : List Ty} (S : List SI) :
 
 /-- A whole variable passed on by reference is not a pair reference, because only a view, which
 has a `Slots` type, may be passed on whole. -/
-theorem _root_.Millipede.Place.notPair_of_vsafe {Γ : List Ty} {t : Ty} {S : List SI} {P : Nat → Bool}
-    {bp n : Nat} {ρ : List Loc} {W : List Bool} (hl : Lay bp n Γ ρ S W) (hV : VS S P)
-    (p : Place Γ t)
+theorem _root_.Millipede.Place.notPair_of_vsafe {varTypes : List Ty} {t : Ty} {S : List SI} {P : Nat → Bool}
+    {bp n : Nat} {locs : List Loc} {W : List Bool} (hl : Lay bp n varTypes locs S W) (hV : VS S P)
+    (p : Place varTypes t)
     {b : Bool} (h : ∀ i, P i = true → (p.VSafe i || p.isVarAt i && t.isViewTy && b) = true) :
     p.NotPair S := by
   intro hv
@@ -920,9 +920,9 @@ theorem _root_.Millipede.Place.notPair_of_vsafe {Γ : List Ty} {t : Ty} {S : Lis
     rw [p.rootTy_of_isVarAt hv] at hsh
     simp [Ty.isViewTy, hsh] at this
 
-theorem _root_.Millipede.RArgs.extOk_of {Γ : List Ty} {S : List SI} {P : Nat → Bool}
-    {bp n : Nat} {ρ : List Loc} {W : List Bool} (hl : Lay bp n Γ ρ S W)
-    (hV : VS S P) {vok mok : Nat → Bool} : {ps os : List Ty} → (as : RArgs Γ ps os) → (j : Nat) →
+theorem _root_.Millipede.RArgs.extOk_of {varTypes : List Ty} {S : List SI} {P : Nat → Bool}
+    {bp n : Nat} {locs : List Loc} {W : List Bool} (hl : Lay bp n varTypes locs S W)
+    (hV : VS S P) {vok mok : Nat → Bool} : {ps os : List Ty} → (as : RArgs varTypes ps os) → (j : Nat) →
     (∀ i, P i = true → as.VSafe i vok mok j = true) → as.ExtOk S
   | _, _, .nil, _, _ => trivial
   | _, _, .own a as, j, h => ⟨hV.atom a fun i hi => by
@@ -939,18 +939,18 @@ theorem _root_.Millipede.RArgs.extOk_of {Γ : List Ty} {S : List SI} {P : Nat �
       have := h i hi; simp only [RArgs.VSafe, Bool.and_eq_true] at this; exact this.2⟩
 
 /-- No reference argument is rooted at a slot-resident variable. -/
-theorem _root_.Millipede.RArgs.noAddr_root {Γ : List Ty} {ρ : List Loc} {ps os : List Ty}
-    {as : RArgs Γ ps os} (hna : ∀ i, (ρ.getD i default).isSlot = true → as.noAddr i = true)
-    {t : Ty} (p : Place Γ t) (hp : as.noAddr p.root = true → False) :
-    (ρ.getD p.root default).isSlot = false := by
-  cases hs : (ρ.getD p.root default).isSlot
+theorem _root_.Millipede.RArgs.noAddr_root {varTypes : List Ty} {locs : List Loc} {ps os : List Ty}
+    {as : RArgs varTypes ps os} (hna : ∀ i, (locs.getD i default).isSlot = true → as.noAddr i = true)
+    {t : Ty} (p : Place varTypes t) (hp : as.noAddr p.root = true → False) :
+    (locs.getD p.root default).isSlot = false := by
+  cases hs : (locs.getD p.root default).isSlot
   · rfl
   · exact (hp (hna _ hs)).elim
 
-theorem _root_.Millipede.RArgs.good_of {Γ : List Ty} {ρ : List Loc} {S : List SI} {env : Env Γ} :
-    {ps os : List Ty} → (as : RArgs Γ ps os) → as.memOk = true → as.Lawful → as.ok env →
+theorem _root_.Millipede.RArgs.good_of {varTypes : List Ty} {locs : List Loc} {S : List SI} {env : Env varTypes} :
+    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.memOk = true → as.Lawful → as.ok env →
     (∀ i H, (S.getD i default).hole = some H → as.Avoids i ⟨true, H.path⟩) →
-    (∀ i, (ρ.getD i default).isSlot = true → as.noAddr i = true) → as.Good ρ S env
+    (∀ i, (locs.getD i default).isSlot = true → as.noAddr i = true) → as.Good locs S env
   | _, _, .nil, _, _, _, _, _ => trivial
   | _, _, .own a as, hm, hL, hok, hH, hna =>
     ⟨a.noHole fun i H h' => (hH i H h').1, RArgs.good_of as hm hL hok (fun i H h' => (hH i H h').2)
@@ -970,15 +970,15 @@ theorem _root_.Millipede.RArgs.good_of {Γ : List Ty} {ρ : List Loc} {S : List 
 
 /-- The parameters that `wp` marks from number `j` are owned one-word scalars, or references that
 the convention `cs` passes as one address. -/
-def _root_.Millipede.RArgs.WordOk {Γ : List Ty} (wp : Nat → Bool) {ps os : List Ty}
-    (args : RArgs Γ ps os) (cs : List Bool) (j : Nat) : Prop :=
+def _root_.Millipede.RArgs.WordOk {varTypes : List Ty} (wp : Nat → Bool) {ps os : List Ty}
+    (args : RArgs varTypes ps os) (cs : List Bool) (j : Nat) : Prop :=
   ∀ i, wp (j + i) = true →
     ((ps.getD i .unit).wordTy = true ∧ args.owns.getD i false = true) ∨
       (args.owns.getD i true = false ∧ cs.getD i false = false)
 
-theorem _root_.Millipede.RArgs.WordOk.tail {Γ : List Ty} {wp : Nat → Bool} {ps os : List Ty}
-    {args : RArgs Γ ps os} {cs : List Bool} {j : Nat} {t : Ty} {ps' os' : List Ty}
-    {as : RArgs Γ ps' os'} (hps : ps = t :: ps') (hown : args.owns.tail = as.owns)
+theorem _root_.Millipede.RArgs.WordOk.tail {varTypes : List Ty} {wp : Nat → Bool} {ps os : List Ty}
+    {args : RArgs varTypes ps os} {cs : List Bool} {j : Nat} {t : Ty} {ps' os' : List Ty}
+    {as : RArgs varTypes ps' os'} (hps : ps = t :: ps') (hown : args.owns.tail = as.owns)
     (h : args.WordOk wp cs j) :
     as.WordOk wp cs.tail (j + 1) := fun i hi => by
   have := h (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi)
@@ -986,15 +986,15 @@ theorem _root_.Millipede.RArgs.WordOk.tail {Γ : List Ty} {wp : Nat → Bool} {p
   rw [← hown]
   cases e : args.owns <;> cases cs <;> simp_all
 
-theorem _root_.Millipede.RArgs.WordOk.own {Γ : List Ty} {wp : Nat → Bool} {ps os : List Ty}
-    {args : RArgs Γ ps os} {cs : List Bool} {j : Nat} (h : args.WordOk wp cs j)
+theorem _root_.Millipede.RArgs.WordOk.own {varTypes : List Ty} {wp : Nat → Bool} {ps os : List Ty}
+    {args : RArgs varTypes ps os} {cs : List Bool} {j : Nat} (h : args.WordOk wp cs j)
     (hown : args.owns.head? = some true) (hj : wp j = true) : (ps.getD 0 .unit).wordTy = true := by
   rcases h 0 (by simpa using hj) with h | h
   · exact h.1
   · cases e' : args.owns <;> simp_all
 
-theorem _root_.Millipede.RArgs.WordOk.ref {Γ : List Ty} {wp : Nat → Bool} {ps os : List Ty}
-    {args : RArgs Γ ps os} {cs : List Bool} {j : Nat} (h : args.WordOk wp cs j)
+theorem _root_.Millipede.RArgs.WordOk.ref {varTypes : List Ty} {wp : Nat → Bool} {ps os : List Ty}
+    {args : RArgs varTypes ps os} {cs : List Bool} {j : Nat} (h : args.WordOk wp cs j)
     (hown : args.owns.head? = some false) (hj : wp j = true) : cs.headD false = false := by
   rcases h 0 (by simpa using hj) with h | h
   · cases e' : args.owns <;> simp_all
@@ -1021,9 +1021,9 @@ variable {run : RunSetting}
 /-- Passing the arguments in the convention `cs` copies the owned ones into the callee's region
 and stores the references as one or two addresses. Only the parameter slots change, and afterwards
 the callee's parameters are represented. -/
-theorem rargsCopy_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (wp : Nat → Bool) (hl : Lay bp n Γ ρ S W) (hab : Above run.span.lo S) :
-    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o j : Nat) (f : Frame) (h : Heap),
+theorem rargsCopy_runs {varTypes : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} (wp : Nat → Bool) (hl : Lay bp n varTypes ρ S W) (hab : Above run.span.lo S) :
+    ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (cs : List Bool) (o j : Nat) (f : Frame) (h : Heap),
       args.WordOk wp cs j →
       f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ S → args.Good ρ S env →
       args.ExtOk S → args.ConvOk S env cs →
@@ -1128,16 +1128,16 @@ theorem rargsCopy_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
 
 /-- Each argument that `wp` marks has its word in its scratch slot, counting from parameter number
 `j`: an owned argument's value, or the address of a reference argument's place. -/
-def _root_.Millipede.RArgs.Words {Γ : List Ty} (wp : Nat → Bool) (env : Env Γ) (S : List SI)
-    (f : Frame) : {ps os : List Ty} → RArgs Γ ps os → Nat → Prop
+def _root_.Millipede.RArgs.Words {varTypes : List Ty} (wp : Nat → Bool) (env : Env varTypes) (S : List SI)
+    (f : Frame) : {ps os : List Ty} → RArgs varTypes ps os → Nat → Prop
   | _, _, .nil, _ => True
   | _, _, .own (t := t) a as, j =>
     (wp j = true → WordRel t (a.denote env) (f (REXT + j))) ∧ RArgs.Words wp env S f as (j + 1)
   | _, _, .shr p as, j | _, _, .mut p as, j =>
     (wp j = true → f (REXT + j) = UInt64.ofNat (p.argSI S env).A) ∧ RArgs.Words wp env S f as (j + 1)
 
-theorem _root_.Millipede.RArgs.Words.congr {Γ : List Ty} {wp : Nat → Bool} {env : Env Γ}
-    {S : List SI} {f f' : Frame} : ∀ {ps os : List Ty} {args : RArgs Γ ps os} {j : Nat},
+theorem _root_.Millipede.RArgs.Words.congr {varTypes : List Ty} {wp : Nat → Bool} {env : Env varTypes}
+    {S : List SI} {f f' : Frame} : ∀ {ps os : List Ty} {args : RArgs varTypes ps os} {j : Nat},
       args.Words wp env S f j →
       (∀ j', j ≤ j' → f' (REXT + j') = f (REXT + j')) → args.Words wp env S f' j
   | _, _, .nil, _, _, _ => trivial
@@ -1149,21 +1149,21 @@ theorem _root_.Millipede.RArgs.Words.congr {Γ : List Ty} {wp : Nat → Bool} {e
 
 /-- Loading the marked arguments' words changes only `RA`, `RX` and the scratch slots `REXT + j'`
 for `j' ≥ j`, and afterwards each marked argument's word is in its slot. -/
-theorem rargsWords_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (wp : Nat → Bool) (hl : Lay bp n Γ ρ S W) (hab : Above run.span.lo S)
+theorem rargsWords_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} (wp : Nat → Bool) (hl : Lay bp n varTypes locs S W) (hab : Above run.span.lo S)
     (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) :
-    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (j : Nat) (f : Frame) (h : Heap),
+    ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (cs : List Bool) (j : Nat) (f : Frame) (h : Heap),
       args.WordOk wp cs j → (∀ i, wp (j + i) = true → REXT + j + i < FR) →
-      f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ S → args.Good ρ S env →
+      f BP = UInt64.ofNat bp → MEnvRel h bp env locs S → FEnvRel f env locs S → args.Good locs S env →
       args.ExtOk S → args.ConvOk S env cs →
-      ∃ f', Runs run (rargsWords wp args ρ j) f h f' h ∧ f' BP = f BP ∧
+      ∃ f', Runs run (rargsWords wp args locs j) f h f' h ∧ f' BP = f BP ∧
         (∀ x, x ≠ RA → x ≠ RX → (∀ j', j ≤ j' → x ≠ REXT + j') → f' x = f x) ∧
         args.Words wp env S f' j
   | _, _, .nil, _, _, f, h, _, _, _, _, _, _, _, _ => ⟨f, Runs.skip _ _, rfl, fun _ _ _ _ => rfl, trivial⟩
   | _, _, .own (t := t) a as, cs, j, f, h, hwp, hlt, hf, henv, hfe, hg, hx, hcv => by
     have hlt' : ∀ i, wp (j + 1 + i) = true → REXT + (j + 1) + i < FR := fun i hi => by
       have := hlt (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi); omega
-    obtain ⟨f₁, hr₁, hf₁, hk₁, hw₁⟩ : ∃ f₁, Runs run (if wp j then atomWord a ρ (REXT + j) else .skip)
+    obtain ⟨f₁, hr₁, hf₁, hk₁, hw₁⟩ : ∃ f₁, Runs run (if wp j then atomWord a locs (REXT + j) else .skip)
         f h f₁ h ∧ f₁ BP = f BP ∧ (∀ x, x ≠ REXT + j → f₁ x = f x) ∧
         (wp j = true → WordRel t (a.denote env) (f₁ (REXT + j))) := by
       cases hj : wp j
@@ -1188,7 +1188,7 @@ theorem rargsWords_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
   | _, _, .mut p as, cs, j, f, h, hwp, hlt, hf, henv, hfe, hg, hx, hcv => by
     have hlt' : ∀ i, wp (j + 1 + i) = true → REXT + (j + 1) + i < FR := fun i hi => by
       have := hlt (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi); omega
-    obtain ⟨f₁, hr₁, hf₁, hk₁, hw₁⟩ : ∃ f₁, Runs run (if wp j then refWord p ρ (REXT + j) else .skip)
+    obtain ⟨f₁, hr₁, hf₁, hk₁, hw₁⟩ : ∃ f₁, Runs run (if wp j then refWord p locs (REXT + j) else .skip)
         f h f₁ h ∧ f₁ BP = f BP ∧ (∀ x, x ≠ RA → x ≠ RX → x ≠ REXT + j → f₁ x = f x) ∧
         (wp j = true → f₁ (REXT + j) = UInt64.ofNat (p.argSI S env).A) := by
       cases hj : wp j
@@ -1218,9 +1218,9 @@ theorem rargsWords_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
 /-- The callee's frame represents a reference call's word parameters. The word of parameter number
 `j`, held in the caller's scratch slot `REXT + j`, is in the callee's frame slot that `slotW`
 assigns to it. -/
-theorem FEnvRel.rparams {Γ : List Ty} {env : Env Γ} {S : List SI} (bp' : Nat) (wp : Nat → Bool)
+theorem FEnvRel.rparams {varTypes : List Ty} {env : Env varTypes} {S : List SI} (bp' : Nat) (wp : Nat → Bool)
     (f G : Frame) :
-    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o j : Nat),
+    ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (cs : List Bool) (o j : Nat),
       args.WordOk wp cs j → args.Words wp env S f j →
       (∀ i, i < (paramWords wp ps j).length →
         G (FR + i) = ((paramWords wp ps j).getD i (.imm 0)).eval f) →
@@ -1262,7 +1262,7 @@ end
 /-! ## The callee's layout -/
 
 section
-variable {bp n : Nat} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {env : Env Γ}
+variable {bp n : Nat} {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {env : Env varTypes}
 
 theorem refLocC_off (c : Bool) (o : Nat) : (refLocC c o).off = o := by
   unfold refLocC; split <;> rfl
@@ -1278,21 +1278,21 @@ theorem refW_ge (c : Bool) : 8 ≤ refW c := by unfold refW; split <;> omega
 
 /-- The storage of a reference parameter is its argument place's storage, below the caller's
 watermark. -/
-theorem argSIc_lt {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t : Ty}
-    {c : Bool} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env)
+theorem argSIc_lt {h : Heap} (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {t : Ty}
+    {c : Bool} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env)
     {x : Nat} (hx : (p.argSIc c S env).In t x) : x < bp + n :=
   (p.arg_get' hl henv hg hnp).1.lt ((Place.argSIc_In hc).1 hx)
 
-theorem argSIc_below {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t : Ty}
-    {c : Bool} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
+theorem argSIc_below {h : Heap} (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {t : Ty}
+    {c : Bool} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hnp : p.NotPair S)
     (hc : p.ConvOk c S env) :
     (p.argSIc c S env).Below t (bp + n) :=
   Place.argSIc_below hc (p.arg_get' hl henv hg hnp).1
 
-theorem compat_own_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
+theorem compat_own_head {h : Heap} (hl : Lay bp n varTypes ρ S W) (henv : MEnvRel h bp env ρ S)
     {t : Ty} {oh : Nat} {w : Bool} {lh : Loc} (wp : Nat → Bool) (hlo : lh.off = oh)
     (hls : lh.size t = t.size) (hlp : lh.ptr = none) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat), oh + t.size ≤ o →
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o j : Nat), oh + t.size ≤ o →
       as.WordOk wp cs j → as.Good ρ S env → as.ExtOk S → as.ConvOk S env cs →
       CompatAll (bp + n) t lh ⟨bp + n + oh, none, none, none⟩ w ps (slotW wp (as.locs cs o) j)
         (as.semS (bp + n) S env cs o) as.modeW
@@ -1323,13 +1323,13 @@ theorem compat_own_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h b
      compat_own_head hl henv wp hlo hls hlp as cs.tail (o + refW (cs.headD false)) (j + 1) (by omega)
        (hwp.tail rfl rfl) hg.2 hx.2 hcv.2⟩
 
-theorem compat_ref_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
+theorem compat_ref_head {h : Heap} (hl : Lay bp n varTypes ρ S W) (henv : MEnvRel h bp env ρ S)
     {t : Ty} {oh : Nat} {wh ch : Bool} {lh : Loc} (wp : Nat → Bool) (hlo : lh.off = oh)
     (hls : lh.size t = refW ch) (hlp : ∀ o' w', lh.ptr = some (o', w') → o' = oh ∧ w' = refW ch)
-    (ph : Place Γ t) (hgh : ph.ArgGood ρ S env)
+    (ph : Place varTypes t) (hgh : ph.ArgGood ρ S env)
     (hnph : ph.NotPair S) (hch : ph.ConvOk ch S env)
     (hwh : wh = true → W.getD ph.root false = true) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat), oh + refW ch ≤ o →
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o j : Nat), oh + refW ch ≤ o →
       as.WordOk wp cs j → as.Good ρ S env → as.ExtOk S → as.ConvOk S env cs →
       as.Avoids ph.root ⟨wh, ph.path⟩ → as.mutW W →
       CompatAll (bp + n) t lh (ph.argSIc ch S env) wh ps (slotW wp (as.locs cs o) j)
@@ -1391,8 +1391,8 @@ theorem compat_ref_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h b
 
 /-- A reference parameter's slot, which holds one address or two, is below the callee's
 watermark, and its storage, the argument place's, is below the caller's. -/
-theorem arg_single {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t : Ty}
-    {c : Bool} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
+theorem arg_single {h : Heap} (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {t : Ty}
+    {c : Bool} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hnp : p.NotPair S)
     (hc : p.ConvOk c S env) (o m : Nat) (w : Bool) (hm : o + refW c ≤ m) :
     Single (bp + n) m t (refLocC c o) (p.argSIc c S env) w := by
   have hb := argSIc_below hl henv p hg hnp hc
@@ -1425,8 +1425,8 @@ theorem arg_single {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env
 
 /-- The slot that `slotW` gives a reference parameter: at `aref` when it is marked, which only a
 parameter of one address is, and otherwise as `arg_single` says. -/
-theorem arg_singleW {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t : Ty}
-    {c : Bool} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
+theorem arg_singleW {h : Heap} (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {t : Ty}
+    {c : Bool} (p : Place varTypes t) (hg : p.ArgGood locs S env) (hnp : p.NotPair S)
     (hc : p.ConvOk c S env) (o m : Nat) (w : Bool) (hm : o + refW c ≤ m) (b : Bool)
     (hb : b = true → c = false) (k : Nat) :
     Single (bp + n) m t (if b then (refLocC c o).toW k else refLocC c o) (p.argSIc c S env) w := by
@@ -1437,8 +1437,8 @@ theorem arg_singleW {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp en
 
 /-- The callee's layout has its parameters' slots, its owned parameters in its region, and its
 reference parameters at their argument places' storage, which the borrow checker separates. -/
-theorem rargs_lay {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) (wp : Nat → Bool) :
-    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o j : Nat), args.WordOk wp cs j →
+theorem rargs_lay {h : Heap} (hl : Lay bp n varTypes ρ S W) (henv : MEnvRel h bp env ρ S) (wp : Nat → Bool) :
+    ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (cs : List Bool) (o j : Nat), args.WordOk wp cs j →
       args.Good ρ S env → args.ExtOk S → args.ConvOk S env cs → args.Sep → args.mutW W →
       Lay (bp + n) (o + args.frame cs) ps (slotW wp (args.locs cs o) j)
         (args.semS (bp + n) S env cs o) args.modeW
@@ -1478,23 +1478,23 @@ end
 /-! ## The `&mut` arguments -/
 
 /-- `x` is in the storage of one of the `&mut` argument places. -/
-def _root_.Millipede.RArgs.InMut {Γ : List Ty} (S : List SI) (env : Env Γ) (x : Nat) :
-    {ps os : List Ty} → RArgs Γ ps os → Prop
+def _root_.Millipede.RArgs.InMut {varTypes : List Ty} (S : List SI) (env : Env varTypes) (x : Nat) :
+    {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => False
   | _, _, .own _ as => as.InMut S env x
   | _, _, .shr _ as => as.InMut S env x
   | _, _, .mut (t := t) p as => (p.argSI S env).In t x ∨ as.InMut S env x
 
 /-- The `&mut` argument places are usable. -/
-def _root_.Millipede.RArgs.MutGood {Γ : List Ty} (ρ : List Loc) (S : List SI) (env : Env Γ) :
-    {ps os : List Ty} → RArgs Γ ps os → Prop
+def _root_.Millipede.RArgs.MutGood {varTypes : List Ty} (locs : List Loc) (S : List SI) (env : Env varTypes) :
+    {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => True
-  | _, _, .own _ as => as.MutGood ρ S env
-  | _, _, .shr _ as => as.MutGood ρ S env
-  | _, _, .mut p as => p.ArgGood ρ S env ∧ as.MutGood ρ S env
+  | _, _, .own _ as => as.MutGood locs S env
+  | _, _, .shr _ as => as.MutGood locs S env
+  | _, _, .mut p as => p.ArgGood locs S env ∧ as.MutGood locs S env
 
-theorem _root_.Millipede.RArgs.Good.mutGood {Γ : List Ty} {S : List SI} {env : Env Γ} :
-    {ps os : List Ty} → {as : RArgs Γ ps os} → as.Good ρ S env → as.MutGood ρ S env
+theorem _root_.Millipede.RArgs.Good.mutGood {varTypes : List Ty} {S : List SI} {env : Env varTypes} :
+    {ps os : List Ty} → {as : RArgs varTypes ps os} → as.Good locs S env → as.MutGood locs S env
   | _, _, .nil, _ => trivial
   | _, _, .own _ as, h => RArgs.Good.mutGood (as := as) h.2
   | _, _, .shr _ as, h => RArgs.Good.mutGood (as := as) h.2
@@ -1503,8 +1503,8 @@ theorem _root_.Millipede.RArgs.Good.mutGood {Γ : List Ty} {S : List SI} {env : 
 /-- The bytes of each `&mut` argument place's storage hold the matching component of the
 handed-back tuple, whose bytes are `TB`. For a slice, the component is the first `len` elements of
 the view. -/
-def _root_.Millipede.RArgs.CompAt {Γ : List Ty} (S : List SI) (env : Env Γ) (m : Heap) :
-    {ps os : List Ty} → RArgs Γ ps os → List UInt8 → Prop
+def _root_.Millipede.RArgs.CompAt {varTypes : List Ty} (S : List SI) (env : Env varTypes) (m : Heap) :
+    {ps os : List Ty} → RArgs varTypes ps os → List UInt8 → Prop
   | _, _, .nil, _ => True
   | _, _, .own _ as, TB => as.CompAt S env m TB
   | _, _, .shr _ as, TB => as.CompAt S env m TB
@@ -1513,8 +1513,8 @@ def _root_.Millipede.RArgs.CompAt {Γ : List Ty} (S : List SI) (env : Env Γ) (m
       as.CompAt S env m (slice TB (fieldOff (Data.shape (t.carrier × (Ty.tup os').carrier)) 1)
         (Ty.tup os').size)
 
-theorem _root_.Millipede.RArgs.inW_semS {Γ : List Ty} {S : List SI} {env : Env Γ} {bp' x : Nat} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o : Nat), as.ConvOk S env cs →
+theorem _root_.Millipede.RArgs.inW_semS {varTypes : List Ty} {S : List SI} {env : Env varTypes} {bp' x : Nat} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o : Nat), as.ConvOk S env cs →
       InW ps (as.semS bp' S env cs o) as.modeW x → bp' + o ≤ x ∨ as.InMut S env x
   | _, _, .nil, _, _, _, h => (h : False).elim
   | _, _, .own (t := t) _ as, cs, o, hcv, h => by
@@ -1536,11 +1536,11 @@ theorem _root_.Millipede.RArgs.inW_semS {Γ : List Ty} {S : List SI} {env : Env 
       · left; omega
       · right; exact Or.inr h
 
-theorem _root_.Millipede.RArgs.inMut_inW {Γ : List Ty} {S : List SI} {W : List Bool} {env : Env Γ}
-    {x : Nat} {h : Heap} {bp n : Nat} {ρ : List Loc} {W' : List Bool} (henv : MEnvRel h bp env ρ S)
-    (hl : Lay bp n Γ ρ S W') :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os), as.MutGood ρ S env → as.ExtOk S → as.mutW W →
-      as.InMut S env x → InW Γ S W x
+theorem _root_.Millipede.RArgs.inMut_inW {varTypes : List Ty} {S : List SI} {W : List Bool} {env : Env varTypes}
+    {x : Nat} {h : Heap} {bp n : Nat} {locs : List Loc} {W' : List Bool} (henv : MEnvRel h bp env locs S)
+    (hl : Lay bp n varTypes locs S W') :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os), as.MutGood locs S env → as.ExtOk S → as.mutW W →
+      as.InMut S env x → InW varTypes S W x
   | _, _, .nil, _, _, _, h => h.elim
   | _, _, .own _ as, hg, hx, hw, h => RArgs.inMut_inW henv hl as hg hx.2 hw h
   | _, _, .shr _ as, hg, hx, hw, h => RArgs.inMut_inW henv hl as hg hx.2 hw h
@@ -1550,8 +1550,8 @@ theorem _root_.Millipede.RArgs.inMut_inW {Γ : List Ty} {S : List SI} {W : List 
     · exact RArgs.inMut_inW henv hl as hg.2 hx.2 hw.2 h
 
 /-- The in-place components of a callee are its `&mut` parameters, which are writable. -/
-theorem _root_.Millipede.RArgs.mutIdx_modeW {Γ : List Ty} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j x : Nat), x ∈ as.mutIdx j →
+theorem _root_.Millipede.RArgs.mutIdx_modeW {varTypes : List Ty} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j x : Nat), x ∈ as.mutIdx j →
       j ≤ x ∧ as.modeW.getD (x - j) false = true
   | _, _, .nil, _, _, h => by simp [RArgs.mutIdx] at h
   | _, _, .own _ as, j, x, h => by
@@ -1571,8 +1571,8 @@ theorem _root_.Millipede.RArgs.mutIdx_modeW {Γ : List Ty} :
       rw [show x - j = (x - (j + 1)) + 1 by omega]; simpa [RArgs.modeW] using this.2
 
 /-- The in-place components of a callee are its `&mut` parameters, which are not owned. -/
-theorem _root_.Millipede.RArgs.mutIdx_owns {Γ : List Ty} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j x : Nat), x ∈ as.mutIdx j →
+theorem _root_.Millipede.RArgs.mutIdx_owns {varTypes : List Ty} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j x : Nat), x ∈ as.mutIdx j →
       j ≤ x ∧ as.owns.getD (x - j) false = false
   | _, _, .nil, _, _, h => by simp [RArgs.mutIdx] at h
   | _, _, .own _ as, j, x, h | _, _, .shr _ as, j, x, h => by
@@ -1587,16 +1587,16 @@ theorem _root_.Millipede.RArgs.mutIdx_owns {Γ : List Ty} :
       refine ⟨by omega, ?_⟩
       rw [show x - j = (x - (j + 1)) + 1 by omega]; simpa [RArgs.owns] using this.2
 
-theorem callTl_ok {Γ ps os : List Ty} (r : Ty) (as : RArgs Γ ps os) (ρ : List Loc) :
-    (callTl r as).Ok as.modeW ρ := by
+theorem callTl_ok {varTypes ps os : List Ty} (r : Ty) (as : RArgs varTypes ps os) (locs : List Loc) :
+    (callTl r as).Ok as.modeW locs := by
   intro c hc
   have := RArgs.mutIdx_modeW as 0 c.1 (List.of_mem_zip hc).1
   simpa using this.2
 
 /-- The components the callee's tail mode leaves in place are the `&mut` argument places. -/
-theorem _root_.Millipede.RArgs.compAt_of {Γ : List Ty} {S : List SI} {env : Env Γ} {m : Heap}
+theorem _root_.Millipede.RArgs.compAt_of {varTypes : List Ty} {S : List SI} {env : Env varTypes} {m : Heap}
     {bp' : Nat} {SS : List SI} (bs : List UInt8) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (j o b : Nat), as.ConvOk S env cs →
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (j o b : Nat), as.ConvOk S env cs →
       (∀ i, SS.getD (j + i) default = (as.semS bp' S env cs o).getD i default) →
       (∀ c ∈ (as.mutIdx j).zip ((tupOffs os b).zip (os.map Ty.size)),
         slice bs c.2.1 ((SS.getD c.1 default).lim c.2.2) =
@@ -1635,8 +1635,8 @@ theorem _root_.Millipede.RArgs.compAt_of {Γ : List Ty} {S : List SI} {env : Env
 
 /-! ## The sequential write-backs -/
 
-theorem _root_.Millipede.Place.backOk_eqExcept {Γ : List Ty} {k : Nat} {π : List Sel} {t : Ty}
-    (q : Place Γ t) (hq : q.IdxAvoids k ⟨true, π⟩) {env env' : Env Γ} (he : EqExcept k env env')
+theorem _root_.Millipede.Place.backOk_eqExcept {varTypes : List Ty} {k : Nat} {π : List Sel} {t : Ty}
+    (q : Place varTypes t) (hq : q.IdxAvoids k ⟨true, π⟩) {env env' : Env varTypes} (he : EqExcept k env env')
     (v : t.carrier) (h : q.backOk env v) : q.backOk env' v := by
   cases q with
   | range q lo len => intro j hj; rw [← len.denote_eqExcept hq.2.2 he] at hj; exact h j hj
@@ -1644,12 +1644,12 @@ theorem _root_.Millipede.Place.backOk_eqExcept {Γ : List Ty} {k : Nat} {π : Li
   | _ => trivial
 
 section
-variable {bp n : Nat} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
+variable {bp n : Nat} {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool}
 
 /-- The handed-back values of the `&mut` arguments that are variables passed on whole are views of
 those variables' extents. The callee's exact hand-back condition provides this. -/
-def _root_.Millipede.RArgs.ViewBack {Γ : List Ty} (S : List SI) (env : Env Γ) :
-    {ps os : List Ty} → RArgs Γ ps os → (Ty.tup os).carrier → Prop
+def _root_.Millipede.RArgs.ViewBack {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
+    {ps os : List Ty} → RArgs varTypes ps os → (Ty.tup os).carrier → Prop
   | _, _, .nil, _ => True
   | _, _, .own _ as, vs => as.ViewBack S env vs
   | _, _, .shr _ as, vs => as.ViewBack S env vs
@@ -1661,14 +1661,14 @@ def _root_.Millipede.RArgs.ViewBack {Γ : List Ty} (S : List SI) (env : Env Γ) 
 argument place's storage holds its handed-back component, which for a slice means its full cells,
 and nothing else below the watermark changed. The later argument places are where they were at
 the call, because the borrow checker separates them, and their obligations still hold. -/
-theorem writeBack_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (m : Heap) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (env : Env Γ) (m₀ : Heap)
+theorem writeBack_rel (hl : Lay bp n varTypes locs S W) (hbn : bp + n ≤ UInt64.size) (m : Heap) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (env : Env varTypes) (m₀ : Heap)
       (vs : (Ty.tup os).carrier) (TB : List UInt8) (prev : List (Nat × (Nat × Nat))),
-      MEnvRel m₀ bp env ρ S → as.MutGood ρ S env → as.ExtOk S → as.Sep → as.mutW W →
+      MEnvRel m₀ bp env locs S → as.MutGood locs S env → as.ExtOk S → as.Sep → as.mutW W →
       as.mutOk prev = true → as.backOk env vs → as.ViewBack S env vs →
       Data.reprBytes vs TB → as.CompAt S env m TB →
       (∀ a, a < bp + n → ¬ as.InMut S env a → m (UInt64.ofNat a) = m₀ (UInt64.ofNat a)) →
-      MEnvRel m bp (as.writeBack env vs) ρ S
+      MEnvRel m bp (as.writeBack env vs) locs S
   | _, _, .nil, env, m₀, _, _, _, henv, _, _, _, _, _, _, _, _, _, hm =>
     henv.congr fun x hx => hm x (hl.vis_lt hx) id
   | _, _, .own _ as, env, m₀, vs, TB, prev, henv, hg, hx, hsep, hw, hmo, hbk, hvb, hvs, hc, hm =>
@@ -1699,7 +1699,7 @@ theorem writeBack_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (
     -- the later places are where they were
     have he : EqExcept p.root env (p.set env vs.1) := p.set_eqExcept env vs.1
     have hav := hsep.1
-    have hmut : ∀ {ps₂ os₂ : List Ty} (bs : RArgs Γ ps₂ os₂), bs.Avoids p.root ⟨true, p.path⟩ →
+    have hmut : ∀ {ps₂ os₂ : List Ty} (bs : RArgs varTypes ps₂ os₂), bs.Avoids p.root ⟨true, p.path⟩ →
         (∀ a, bs.InMut S (p.set env vs.1) a ↔ bs.InMut S env a) ∧
         (∀ TB', bs.CompAt S env m TB' → bs.CompAt S (p.set env vs.1) m TB') := by
       intro ps₂ os₂ bs hbs
@@ -1711,10 +1711,10 @@ theorem writeBack_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (
         obtain ⟨ih1, ih2⟩ := ih hbs.2
         refine ⟨fun a => ?_, fun TB' h => ⟨by rw [← q.argSI_eqExcept hbs.1.1 he]; exact h.1, ih2 _ h.2⟩⟩
         simp only [RArgs.InMut]; rw [← q.argSI_eqExcept hbs.1.1 he, ih1]
-    have hgood : ∀ {ps₂ os₂ : List Ty} (bs : RArgs Γ ps₂ os₂) (rs : List (Nat × (Nat × Nat))),
+    have hgood : ∀ {ps₂ os₂ : List Ty} (bs : RArgs varTypes ps₂ os₂) (rs : List (Nat × (Nat × Nat))),
         (p.root, p.setWin) ∈ rs →
-        bs.Avoids p.root ⟨true, p.path⟩ → bs.MutGood ρ S env → bs.mutOk rs = true →
-        bs.MutGood ρ S (p.set env vs.1) := by
+        bs.Avoids p.root ⟨true, p.path⟩ → bs.MutGood locs S env → bs.mutOk rs = true →
+        bs.MutGood locs S (p.set env vs.1) := by
       intro ps₂ os₂ bs rs hrs hbs hgb hmb
       induction bs generalizing rs with
       | nil => trivial
@@ -1731,7 +1731,7 @@ theorem writeBack_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (
           simp only [hr, bne_self_eq_false, Bool.false_or] at h
           exact p.ok_of_slotsAway env vs.1 hgp.2.2.1 q hr h hbs.1.1 hokq
         · exact q.ok_eqExcept (Or.inl hr) hbs.1.1 he hokq
-    have hback : ∀ {ps₂ os₂ : List Ty} (bs : RArgs Γ ps₂ os₂) (ws : (Ty.tup os₂).carrier),
+    have hback : ∀ {ps₂ os₂ : List Ty} (bs : RArgs varTypes ps₂ os₂) (ws : (Ty.tup os₂).carrier),
         bs.Avoids p.root ⟨true, p.path⟩ → bs.backOk env ws → bs.backOk (p.set env vs.1) ws := by
       intro ps₂ os₂ bs ws hbs hb
       induction bs with
@@ -1739,7 +1739,7 @@ theorem writeBack_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (
       | own _ _ ih => exact ih ws hbs.2 hb
       | shr _ _ ih => exact ih ws hbs.2 hb
       | «mut» q _ ih => exact ⟨q.backOk_eqExcept hbs.1.1 he _ hb.1, ih ws.2 hbs.2 hb.2⟩
-    have hvback : ∀ {ps₂ os₂ : List Ty} (bs : RArgs Γ ps₂ os₂) (ws : (Ty.tup os₂).carrier),
+    have hvback : ∀ {ps₂ os₂ : List Ty} (bs : RArgs varTypes ps₂ os₂) (ws : (Ty.tup os₂).carrier),
         bs.Avoids p.root ⟨true, p.path⟩ → bs.ViewBack S env ws → bs.ViewBack S (p.set env vs.1) ws := by
       intro ps₂ os₂ bs ws hbs hb
       induction bs with
@@ -1764,8 +1764,8 @@ end
 
 /-! ## The write-back condition of slice arguments, from the callee's hand-back condition -/
 
-theorem _root_.Millipede.RArgs.views_succ {Γ : List Ty} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j : Nat),
+theorem _root_.Millipede.RArgs.views_succ {varTypes : List Ty} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j : Nat),
       as.views (j + 1) = (as.views j).map fun c => (c.1 + 1, c.2)
   | _, _, .nil, _ => rfl
   | _, _, .own _ as, j => RArgs.views_succ as (j + 1)
@@ -1776,8 +1776,8 @@ theorem _root_.Millipede.RArgs.views_succ {Γ : List Ty} :
 
 /-- The write-back conditions of the slice arguments follow from what the callee's hand-back
 condition gives for each `&mut` slice parameter. -/
-theorem _root_.Millipede.RArgs.backOk_of {Γ : List Ty} (env : Env Γ) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (vs : (Ty.tup os).carrier)
+theorem _root_.Millipede.RArgs.backOk_of {varTypes : List Ty} (env : Env varTypes) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (vs : (Ty.tup os).carrier)
       (pre : List (Option (List Bool))), as.ok env →
       (∀ i, (i, true) ∈ as.views 0 → ∀ len, OccsFull len ((as.denote env).occsAt i) →
         CompFull len ((as.denote env).occsLen ((as.mutIdx 0).filter (i < ·))) (pre ++ Data.occs vs)) →
@@ -1842,17 +1842,17 @@ theorem _root_.Millipede.RArgs.backOk_of {Γ : List Ty} (env : Env Γ) :
 section
 variable {run : RunSetting}
 
-theorem MHyp.callRefK {Γ ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs Γ ps os} {k : Exp [] (r :: Γ) u} {tm : Tl}
-    {shape : FrameShape} {d : Nat} {env : Env Γ} {f : Frame}
+theorem MHyp.callRefK {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
+    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u} {tm : Tl}
+    {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame}
     {h : Heap} {w : World} (H : MHyp run (.callRefB name req body args k) tm shape d env f h w) :
     ArmOk (.callRefB name req body args k) k tm shape.writable :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2, avoids := fun _ _ h => h.2 }
 
 /-- An argument's run-time knowledge starts at or above `D` when its root's storage does. -/
-theorem _root_.Millipede.Place.argSI_above {D : Nat} {Γ : List Ty} {t : Ty} (p : Place Γ t)
-    (S : List SI) (env : Env Γ) (hr : (S.getD p.root default).Above D) :
+theorem _root_.Millipede.Place.argSI_above {D : Nat} {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
+    (S : List SI) (env : Env varTypes) (hr : (S.getD p.root default).Above D) :
     (p.argSI S env).Above D := by
   have hA := placeA_above p S env hr
   cases p with
@@ -1877,8 +1877,8 @@ theorem _root_.Millipede.Place.argSI_above {D : Nat} {Γ : List Ty} {t : Ty} (p 
   | index => exact ⟨hA, fun _ _ e => by simp [Place.argSI] at e⟩
   | slot => exact ⟨hA, fun _ _ e => by simp [Place.argSI] at e⟩
 
-theorem _root_.Millipede.Place.argSIc_above {D : Nat} {Γ : List Ty} {t : Ty} (c : Bool)
-    (p : Place Γ t) (S : List SI) (env : Env Γ) (hr : (S.getD p.root default).Above D) :
+theorem _root_.Millipede.Place.argSIc_above {D : Nat} {varTypes : List Ty} {t : Ty} (c : Bool)
+    (p : Place varTypes t) (S : List SI) (env : Env varTypes) (hr : (S.getD p.root default).Above D) :
     (p.argSIc c S env).Above D := by
   have h := p.argSI_above S env hr
   unfold Place.argSIc; split
@@ -1887,17 +1887,17 @@ theorem _root_.Millipede.Place.argSIc_above {D : Nat} {Γ : List Ty} {t : Ty} (c
 
 /-- The callee's parameters start at or above `D` when the callee's base and every argument's root
 do. -/
-theorem _root_.Millipede.RArgs.semS_above {D bp' : Nat} {Γ : List Ty} {S : List SI} {env : Env Γ}
-    (hS : ∀ {t : Ty} (p : Place Γ t), (S.getD p.root default).Above D) (hb : D ≤ bp') :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o : Nat),
+theorem _root_.Millipede.RArgs.semS_above {D bp' : Nat} {varTypes : List Ty} {S : List SI} {env : Env varTypes}
+    (hS : ∀ {t : Ty} (p : Place varTypes t), (S.getD p.root default).Above D) (hb : D ≤ bp') :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o : Nat),
       Above D (as.semS bp' S env cs o)
   | _, _, .nil, _, _ => fun _ h => by cases h
   | _, _, .own _ as, cs, o => (RArgs.semS_above hS hb as _ _).cons (SI.Above.base hb o)
   | _, _, .shr p as, cs, o | _, _, .mut p as, cs, o =>
     (RArgs.semS_above hS hb as _ _).cons (p.argSIc_above _ S env (hS p))
 
-theorem semS_hole {Γ : List Ty} {S : List SI} {env : Env Γ} {bp' : Nat} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o i : Nat),
+theorem semS_hole {varTypes : List Ty} {S : List SI} {env : Env varTypes} {bp' : Nat} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o i : Nat),
       ((as.semS bp' S env cs o).getD i default).hole = none
   | _, _, .nil, _, _, _ => rfl
   | _, _, .own _ as, cs, o, i | _, _, .shr _ as, cs, o, i | _, _, .mut _ as, cs, o, i => by
@@ -1906,7 +1906,7 @@ theorem semS_hole {Γ : List Ty} {S : List SI} {env : Env Γ} {bp' : Nat} :
     | succ i => simp only [RArgs.semS, List.getD_cons_succ]; exact semS_hole as _ _ i
 
 /-- The view lists of the arguments after one more parameter. -/
-theorem views_mem_succ {Γ : List Ty} {ps os : List Ty} (as : RArgs Γ ps os) {i : Nat} {m : Bool}
+theorem views_mem_succ {varTypes : List Ty} {ps os : List Ty} (as : RArgs varTypes ps os) {i : Nat} {m : Bool}
     (hm : (i, m) ∈ as.views 0) (l : List (Nat × Bool)) : (i + 1, m) ∈ l ++ as.views 1 := by
   rw [RArgs.views_succ]; exact List.mem_append_right _ (List.mem_map.mpr ⟨_, hm, rfl⟩)
 
@@ -1914,8 +1914,8 @@ theorem getD_tail (cs : List Bool) (i : Nat) : cs.tail.getD i false = cs.getD (i
   cases cs <;> simp
 
 /-- A set flag of the convention `as.conv vs j` is a parameter that `vs` accepts. -/
-theorem _root_.Millipede.RArgs.conv_getD {Γ : List Ty} (vs : Nat → Bool) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j i : Nat), (as.conv vs j).getD i false = true →
+theorem _root_.Millipede.RArgs.conv_getD {varTypes : List Ty} (vs : Nat → Bool) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j i : Nat), (as.conv vs j).getD i false = true →
       vs (j + i) = true
   | _, _, .nil, _, _, h => by simp [RArgs.conv] at h
   | _, _, .own _ as, j, i, h | _, _, .shr _ as, j, i, h | _, _, .mut _ as, j, i, h => by
@@ -1932,8 +1932,8 @@ theorem _root_.Millipede.RArgs.conv_getD {Γ : List Ty} (vs : Nat → Bool) :
 passes as two addresses, or a view passed on whole. For a view passed on whole, the caller's
 `RArgs.VSafe` requires the callee to use the parameter through its elements, and for `&mut` also
 to hand it back exactly. -/
-theorem semS_ext {Γ : List Ty} {S : List SI} {env : Env Γ} {bp' : Nat} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o i : Nat), as.ConvOk S env cs →
+theorem semS_ext {varTypes : List Ty} {S : List SI} {env : Env varTypes} {bp' : Nat} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o i : Nat), as.ConvOk S env cs →
       ((as.semS bp' S env cs o).getD i default).ext ≠ none →
       (∃ m, (i, m) ∈ as.views 0) ∨ cs.getD i false = true ∨
         ∃ x, (S.getD x default).ext ≠ none ∧
@@ -1983,9 +1983,9 @@ theorem semS_ext {Γ : List Ty} {S : List SI} {env : Env Γ} {bp' : Nat} :
         have := hv vok mok (j + 1) h'.2; rwa [show j + 1 + i = j + (i + 1) by omega] at this
 
 /-- A contiguous place of a pair type that is not a pair reference has no extent. -/
-theorem _root_.Millipede.Place.argSI_ext_pair {Γ : List Ty} {t : Ty} {ρ : List Loc} {S : List SI}
-    {env : Env Γ} {h : Heap} {bp : Nat}
-    (henv : MEnvRel h bp env ρ S) (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
+theorem _root_.Millipede.Place.argSI_ext_pair {varTypes : List Ty} {t : Ty} {locs : List Loc} {S : List SI}
+    {env : Env varTypes} {h : Heap} {bp : Nat}
+    (henv : MEnvRel h bp env locs S) (p : Place varTypes t) (hg : p.ArgGood locs S env) (hnp : p.NotPair S)
     (ht : t.pairTy = true) (hp2 : p.isPair2 = false) : (p.argSI S env).ext = none := by
   obtain ⟨sh, hsh, -⟩ := Ty.pairTy_shape ht
   cases p with
@@ -2005,10 +2005,10 @@ theorem _root_.Millipede.Place.argSI_ext_pair {Γ : List Ty} {t : Ty} {ρ : List
   | _ => rfl
 
 /-- The arguments of an accepted call suit the callee's convention. -/
-theorem _root_.Millipede.RArgs.convOk_of {Γ : List Ty} {ρ : List Loc} {S : List SI}
-    {W : List Bool} {env : Env Γ} {h : Heap} {bp n : Nat} (hl : Lay bp n Γ ρ S W)
-    (henv : MEnvRel h bp env ρ S) (vs : Nat → Bool) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j : Nat), as.Good ρ S env → as.ExtOk S →
+theorem _root_.Millipede.RArgs.convOk_of {varTypes : List Ty} {locs : List Loc} {S : List SI}
+    {W : List Bool} {env : Env varTypes} {h : Heap} {bp n : Nat} (hl : Lay bp n varTypes locs S W)
+    (henv : MEnvRel h bp env locs S) (vs : Nat → Bool) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j : Nat), as.Good locs S env → as.ExtOk S →
       as.pairConv (as.conv vs j) = true → as.ConvOk S env (as.conv vs j)
   | _, _, .nil, _, _, _, _ => trivial
   | _, _, .own _ as, j, hg, hx, hpc => RArgs.convOk_of hl henv vs as (j + 1) hg.2 hx.2 hpc
@@ -2022,10 +2022,10 @@ theorem _root_.Millipede.RArgs.convOk_of {Γ : List Ty} {ρ : List Loc} {S : Lis
 
 /-- The handed-back values of the views passed on whole are views of the same extents, if they
 have the views' occupancies. -/
-theorem _root_.Millipede.RArgs.viewBack_of {Γ : List Ty} {S : List SI} {env : Env Γ} {h : Heap}
-    {bp n : Nat} {ρ : List Loc} {W : List Bool} (hl : Lay bp n Γ ρ S W)
-    (henv : MEnvRel h bp env ρ S) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (vs : (Ty.tup os).carrier), as.ExtOk S →
+theorem _root_.Millipede.RArgs.viewBack_of {varTypes : List Ty} {S : List SI} {env : Env varTypes} {h : Heap}
+    {bp n : Nat} {locs : List Loc} {W : List Bool} (hl : Lay bp n varTypes locs S W)
+    (henv : MEnvRel h bp env locs S) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (vs : (Ty.tup os).carrier), as.ExtOk S →
       (∀ x, (S.getD x default).ext ≠ none → as.WholeP x (· = env.occsAt x) vs) →
       as.ViewBack S env vs
   | _, _, .nil, _, _, _ => trivial
@@ -2042,8 +2042,8 @@ theorem _root_.Millipede.RArgs.viewBack_of {Γ : List Ty} {S : List SI} {env : E
     exact ViewOK.of_occs (hvo e he' hs) hW
 
 /-- A `&mut` argument that is the view itself is allowed by `RArgs.VSafe` only with `mok`. -/
-theorem _root_.Millipede.RArgs.vsafe_mok {Γ : List Ty} {x : Nat} {vok mok : Nat → Bool} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j j' : Nat), as.VSafe x vok mok j = true →
+theorem _root_.Millipede.RArgs.vsafe_mok {varTypes : List Ty} {x : Nat} {vok mok : Nat → Bool} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j j' : Nat), as.VSafe x vok mok j = true →
       j' ∈ as.mutVarAt x 0 → mok (j + j') = true
   | _, _, .nil, _, _, _, h => by simp [RArgs.mutVarAt] at h
   | _, _, .own _ as, j, j', hk, h | _, _, .shr _ as, j, j', hk, h => by
@@ -2068,8 +2068,8 @@ theorem _root_.Millipede.RArgs.vsafe_mok {Γ : List Ty} {x : Nat} {vok mok : Nat
       rwa [show j + 1 + j'' = j + (j'' + 1) by omega] at this
 
 /-- The write-backs of a call leave a variable no argument is rooted at unchanged. -/
-theorem _root_.Millipede.RArgs.writeBack_get_ne {Γ : List Ty} {s : Ty} (m : Mem s Γ) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (env : Env Γ) (vs : (Ty.tup os).carrier),
+theorem _root_.Millipede.RArgs.writeBack_get_ne {varTypes : List Ty} {s : Ty} (m : Mem s varTypes) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (env : Env varTypes) (vs : (Ty.tup os).carrier),
       as.noAddr m.idx = true → (as.writeBack env vs).get m = env.get m
   | _, _, .nil, _, _, _ => rfl
   | _, _, .own _ as, env, vs, h | _, _, .shr _ as, env, vs, h => by
@@ -2089,8 +2089,8 @@ theorem owns_getD_of {l : List Bool} {i : Nat} (h : l.getD i true = false) : l.g
 
 /-- A reference call's parameter that `slotW` puts in frame slots as its value is owned: a marked
 reference parameter is one address, at `aref`. -/
-theorem _root_.Millipede.RArgs.slotW_isSlot {Γ : List Ty} {wp : Nat → Bool} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat), as.WordOk wp cs j →
+theorem _root_.Millipede.RArgs.slotW_isSlot {varTypes : List Ty} {wp : Nat → Bool} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o j : Nat), as.WordOk wp cs j →
       ∀ i, ((slotW wp (as.locs cs o) j).getD i default).isSlot = true → as.owns.getD i false = true
   | _, _, .nil, _, _, _, _, i, h => by simp [RArgs.locs, slotW] at h; cases h
   | _, _, .own _ as, cs, o, j, hwp, 0, _ => rfl
@@ -2112,8 +2112,8 @@ theorem _root_.Millipede.RArgs.slotW_isSlot {Γ : List Ty} {wp : Nat → Bool} :
 frame `shape`: the callee's region starts at the caller's watermark, the parameters that fit a word
 live in frame slots, and the others lie on top of the storage of the caller's variables they refer
 to. -/
-def FrameShape.refCallee (shape : FrameShape) {Γ ps os : List Ty} (args : RArgs Γ ps os)
-    (wordParam : Nat → Bool) (conv : List Bool) (env : Env Γ) (frameBytes : Nat) : FrameShape :=
+def FrameShape.refCallee (shape : FrameShape) {varTypes ps os : List Ty} (args : RArgs varTypes ps os)
+    (wordParam : Nat → Bool) (conv : List Bool) (env : Env varTypes) (frameBytes : Nat) : FrameShape :=
   { locations := slotW wordParam (args.locs conv 0) 0
     slotInfo := args.semS (shape.frameBase + shape.frameBytes) shape.slotInfo env conv 0
     writable := args.modeW
@@ -2129,8 +2129,8 @@ local macro "omega_callee" : tactic =>
 references as one or two addresses or as words, by the callee's convention. The callee runs in its region at the watermark,
 updating the `&mut` argument places and handing them back in place, and the continuation then runs
 with the result at the watermark. -/
-theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
-    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os) (k : Exp [] (r :: Γ) u)
+theorem msound_callRef {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
     (hm : args.memOk = true) (hmo : args.mutOk [] = true) (hvw : args.viewsOk body = true)
     (hCb : body.Conf (callTl r args) = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
@@ -2141,7 +2141,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
   have hmb := Nat.le_max_left body.memNeed k.memNeed
   have hmk := Nat.le_max_right body.memNeed k.memNeed
   have hlen := H.lay.length
-  have hg := args.good_of (ρ := shape.locations) hm H.lawful.1 H.safe.1 (fun i H' h' => (H.hole i H' h').1)
+  have hg := args.good_of (locs := shape.locations) hm H.lawful.1 H.safe.1 (fun i H' h' => (H.hole i H' h').1)
     fun i hs => by have := (H.sl.na i hs).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1
   have hxo : args.ExtOk shape.slotInfo := RArgs.extOk_of H.lay H.vs args 0 fun i h => by
     simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1
@@ -2243,8 +2243,8 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
   have hstep := MSim.call_step (name := name) (fr := FR + slotsIn (rlocs body args) + body.slotNeed) (mem := P + r.size + body.memNeed) (k := kk) (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u)
     (ops := callOps (args.wp body) ps) (ret := []) (dst := 0)
     (pf := SProt shape.locations shape.writable)
-    (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
-    (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
+    (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable)
+    (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable)
     (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world) H.notHalted hcallee
     (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
     (fun a ha => by
@@ -2283,7 +2283,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
           RArgs.writeBack_get_ne m args env _ (by
             have := (H.sl.na _ hm).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1))
         (by rw [← Nat.add_assoc]; exact hv1) hsk hh) kk _))
-  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.notHalted
+  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable) H.notHalted
     (MSim.runs H.notHalted hr₁ hb₁
     (fun x hx => hout₁ x (by unfold Prot at hx; omega_callee) (by unfold Prot at hx; unfold InR; omega_callee))
     (MSim.runs H.notHalted hrun₂ (by rw [hf₂, hb₁, H.bpOk]) (fun _ _ => rfl) hstep))).of_eq ?_ ?_ ?_

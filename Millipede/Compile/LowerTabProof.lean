@@ -23,15 +23,15 @@ open Tab
 /-- The memo entry of key `k` at index `g` is right for the functions `fs`. -/
 def KeyOk (T : FnTable) (k : CallKey) (g : Nat) (fs : List Tab.Fn) : Prop :=
   ∀ f, T.get? k.name = some f →
-    (hoistS (lowerM f.body k.tm ⟨k.ρ, k.n, k.d⟩) fs).2 = fs ∧
-    findFn ⟨k.name, k.fr, k.n + f.body.memNeed, (hoistS (lowerM f.body k.tm ⟨k.ρ, k.n, k.d⟩) fs).1,
+    (hoistS (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩) fs).2 = fs ∧
+    findFn ⟨k.name, k.fr, k.n + f.body.memNeed, (hoistS (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩) fs).1,
       k.ret, k.words⟩ fs = some g
 
 theorem KeyOk.mono {T : FnTable} {k : CallKey} {g : Nat} {fs fs' : List Tab.Fn} (h : KeyOk T k g fs)
     (hp : fs <+: fs') : KeyOk T k g fs' := by
   intro f hf
   obtain ⟨h1, h2⟩ := h f hf
-  have hq : (hoistS (lowerM f.body k.tm ⟨k.ρ, k.n, k.d⟩) fs).2 <+: fs' := by rw [h1]; exact hp
+  have hq : (hoistS (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩) fs).2 <+: fs' := by rw [h1]; exact hp
   rw [hoistS_ext _ hp hq]
   exact ⟨rfl, findFn_prefix _ h2 hp⟩
 
@@ -126,7 +126,7 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
     {B : Flat.Stmt} (hb : Sim T b B)
     (hm : FM.Spec (FM.NameR T fun f => f.body.memNeed) (FM.callee T k.name k.name mb) v)
     (hv : ∀ f, T.get? k.name = some f → f.body.memNeed = v)
-    (hB : ∀ f, T.get? k.name = some f → lowerM f.body k.tm ⟨k.ρ, k.n, k.d⟩ = B)
+    (hB : ∀ f, T.get? k.name = some f → lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩ = B)
     (args : List Operand) (hw : k.words = args.length) (dst : Nat) :
     Sim T (callM T k mb b args dst) (.call k.name k.fr (k.n + v) B k.ret args dst) := by
   intro st h
@@ -161,30 +161,30 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
       · exact (a4.2.1 k' g (a3 ▸ hk)).mono (List.prefix_refl _)
 
 /-- The table lowering of a term hoists its inline lowering. -/
-theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t),
+theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t),
     e.Coh T → ∀ (an : SBT) (tm : Tl) (pos : CodePos) (sρ : Nat),
       Sim T (lowerTA T e an tm pos sρ) (lowerMA e an tm pos sρ) := by
-  intro Γ t e
+  intro varTypes t e
   induction e with
   | call m _ => exact nomatch m
   | callRef m _ _ _ => exact nomatch m
   | atom | prim | ok | err | ext | mk | read | guard =>
-    intro _ an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA]; exact emit_sim _ _
+    intro _ an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA]; exact emit_sim _ _
   | let_ e₁ e₂ ih₁ ih₂ =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact if_sim (fun _ => seq_sim (emit_sim _ _) (seq_sim (if_sim (fun _ => ih₁ h.1 _ _ _ _)
         (fun _ => seq_sim (ih₁ h.1 _ _ _ _) (emit_sim _ _))) (ih₂ h.2 _ _ _ _)))
       (fun _ => seq_sim (emit_sim _ _) (seq_sim (ih₁ h.1 _ _ _ _) (ih₂ h.2 _ _ _ _)))
   | ite c e₁ e₂ ih₁ ih₂ =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim (ih₁ h.1 _ _ _ _) (ih₂ h.2 _ _ _ _)))
   | callB name body args ih =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     obtain ⟨hc, hf⟩ := coh_body hT h
     have hm := FM.callee_name_spec name (memNeedT_spec T hT body hc) (coh_val hf)
-    have hB : ∀ tm' ρ' n' d', ∀ f, T.get? name = some f →
-        lowerM f.body tm' ⟨ρ', n', d'⟩ = lowerMA body body.sbt tm' ⟨ρ', n', d'⟩ (slotsIn ρ') := by
-      intro tm' ρ' n' d' f hf
+    have hB : ∀ tm' locs' n' d', ∀ f, T.get? name = some f →
+        lowerM f.body tm' ⟨locs', n', d'⟩ = lowerMA body body.sbt tm' ⟨locs', n', d'⟩ (slotsIn locs') := by
+      intro tm' locs' n' d' f hf
       simp only [Exp.Coh, hf] at h
       subst h; exact (lowerMA_eq _ _ _ _ _).symm
     refine seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
@@ -192,25 +192,25 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
     · exact call_sim (ih hc _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ rfl _
     · exact call_sim (ih hc _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ rfl _
   | match_ s eE eO ihE ihO =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]
     · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim
         (slotArm_sim _ _ _ _ _ _ fun _ => ihO h.2 _ _ _ _) (slotArm_sim _ _ _ _ _ _ fun _ => ihE h.1 _ _ _ _)))
     · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim
         (memArm_sim _ _ _ _ _ _ fun _ => ihO h.2 _ _ _ _) (memArm_sim _ _ _ _ _ _ fun _ => ihE h.1 _ _ _ _))))
   | extMut sig args k ih =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (if_sim
       (fun _ => seq_sim (emit_sim _ _) (ih h _ _ _ _))
       (fun _ => seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _)))))
   | assign p a k ih =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]
     · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _))
     · split <;> rename_i hk <;> simp only [hk]
       all_goals exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _))
   | case s sp eP eQ ihP ihQ =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]
     · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim
         (slotArm_sim _ _ _ _ _ _ fun _ => ihP h.1 _ _ _ _) (slotArm_sim _ _ _ _ _ _ fun _ => ihQ h.2 _ _ _ _))))
@@ -218,28 +218,28 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
         (seq_sim (emit_sim _ _) (ite_sim (memArm_sim _ _ _ _ _ _ fun _ => ihP h.1 _ _ _ _)
           (restArm_sim _ _ _ _ _ _ _ _ fun _ => ihQ h.2 _ _ _ _)))))
   | put p i a k ih =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _)))))
   | take p i k ih =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (memArm_sim _ _ _ _ _ _ fun _ => ih h _ _ _ _)))
   | borrowShr p body k ihb ihk =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (seq_sim (ihb h.1 _ _ _ _) (ihk h.2 _ _ _ _)))
   | borrowMut p body k ihb ihk =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (seq_sim (ihb h.1 _ _ _ _) (ihk h.2 _ _ _ _)))
   | callRefB name req body args k ihb ihk =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     obtain ⟨hc, hf⟩ := coh_body hT h.1
     have hm := FM.callee_name_spec name (memNeedT_spec T hT body hc) (coh_val hf)
-    have hB : ∀ tm' ρ' n' d', ∀ f, T.get? name = some f →
-        lowerM f.body tm' ⟨ρ', n', d'⟩ = lowerMA body body.sbt tm' ⟨ρ', n', d'⟩ (slotsIn ρ') := by
-      intro tm' ρ' n' d' f hf
+    have hB : ∀ tm' locs' n' d', ∀ f, T.get? name = some f →
+        lowerM f.body tm' ⟨locs', n', d'⟩ = lowerMA body body.sbt tm' ⟨locs', n', d'⟩ (slotsIn locs') := by
+      intro tm' locs' n' d' f hf
       have h1 := h.1
       simp only [hf] at h1
       subst h1; exact (lowerMA_eq _ _ _ _ _).symm
@@ -247,7 +247,7 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
       (seq_sim (call_sim (ihb hc _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ rfl _)
         (ihk h.2 _ _ _ _))))
   | loop N cs init c body k ihc ihb ihk =>
-    intro h an tm ⟨ρ, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim
       (while_sim (seq_sim (emit_sim _ _) (ite_sim (seq_sim (emit_sim _ _) (seq_sim (ihc h.1 _ _ _ _)
         (seq_sim (emit_sim _ _) (emit_sim _ _)))) (emit_sim _ _)))
@@ -256,9 +256,9 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
 
 /-- The table lowering of a term, with the answers of `slotBind` computed for it, hoists its inline
 lowering. -/
-theorem lowerT_sim (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.Coh T)
+theorem lowerT_sim (T : FnTable) (hT : T.Coh) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (h : e.Coh T)
     (tm : Tl) (pos : CodePos) : Sim T (lowerT T e tm pos) (lowerM e tm pos) := by
-  obtain ⟨ρ, n, d⟩ := pos
+  obtain ⟨locs, n, d⟩ := pos
   rw [← lowerMA_eq]; exact lowerTA_sim T hT e h _ _ _ _
 
 end LT

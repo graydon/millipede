@@ -121,25 +121,25 @@ def writes (t : Target) (s : MState t.isa.Regs) : List (UInt64 × Nat) :=
 abbrev Run := List Event × End × Nat
 
 /-- Runs the machine of `t` from `s` for at most `fuel` steps after the `k` it has run. -/
-def runFast (t : Target) (ω : Oracle) (base : UInt64 → UInt8) (k : Nat) :
+def runFast (t : Target) (oracle : Oracle) (base : UInt64 → UInt8) (k : Nat) :
     Nat → MState t.isa.Regs → Std.HashMap UInt64 UInt8 → Run
   | 0, s, _ => (s.world.events, .fuel, k)
   | n + 1, s, ov =>
     if s.world.halted then (s.world.events, .halted, k)
-    else match t.isa.step (t.abi.trap ω) s with
+    else match t.isa.step (t.abi.trap oracle) s with
       | some s' =>
         let ov' := (writes t s).foldl (fun ov (a, k) =>
           (List.range k).foldl (fun ov i => let x := a + UInt64.ofNat i; ov.insert x (s'.mem.bytes x)) ov) ov
-        runFast t ω base (k + 1) n { s' with mem := withBytes s'.mem base ov' } ov'
+        runFast t oracle base (k + 1) n { s' with mem := withBytes s'.mem base ov' } ov'
       | none => (s.world.events, .stuck (t.isa.pc s.regs), k)
 
 /-- The trace and end of the image `b` of target `t`, or the loader model's refusal. -/
-def runImage (t : Target) (ω : Oracle) (b : List UInt8) : Except String Run :=
+def runImage (t : Target) (oracle : Oracle) (b : List UInt8) : Except String Run :=
   match t.fmt.load b with
   | some s =>
     let segs := (segmentsOf t b).map fun sg => (sg.vaddr, sg.bytes.toArray, sg.memSize)
     let base := baseByte segs
-    .ok (runFast t ω base 0 200000 { s with mem := withBytes s.mem base ∅ } ∅)
+    .ok (runFast t oracle base 0 200000 { s with mem := withBytes s.mem base ∅ } ∅)
   | none => .error "the loader model refuses the file"
 
 /-- The input of every run. -/
@@ -274,10 +274,10 @@ def imageSavesRa (p : Program) : Except String (List UInt8) :=
   (Compile.runCands Thunk.get a64SavesRa (Compile.front {} p arm64Linux).cands
     (.error "compile: no program to compile")).map (·.1)
 
-/-- The trace of the image of `status` for `t` under `ω`, when the model runs it to `exit`. -/
-def statusTrace (t : Target) (ω : Oracle) : Option (List Event) :=
+/-- The trace of the image of `status` for `t` under `oracle`, when the model runs it to `exit`. -/
+def statusTrace (t : Target) (oracle : Oracle) : Option (List Event) :=
   match imageOf t status with
-  | .ok b => match runImage t ω b with
+  | .ok b => match runImage t oracle b with
     | .ok (evs, .halted, _) => some evs
     | _ => none
   | .error _ => none
@@ -305,14 +305,14 @@ call, than the run of the Linux image that `cmp` gives, which is a Linux image w
 are selected as the platform's are. -/
 def compareAll (lin plat : Target) (extra : Nat)
     (cmp : Program → Except String (List UInt8) := imageOf lin) : IO Nat := do
-  let ω := inputOracle input
+  let oracle := inputOracle input
   let mut bad := 0
   for (name, p) in progs do
     match imageOf lin p, imageOf plat p, cmp p with
     | .ok bl, .ok bp, .ok bc =>
-      let rl := runImage lin ω bl
-      let rp := runImage plat ω bp
-      let rc := runImage lin ω bc
+      let rl := runImage lin oracle bl
+      let rp := runImage plat oracle bp
+      let rc := runImage lin oracle bc
       let same := match rl, rp, rc with
         | .ok (el, .halted, _), .ok (ep, .halted, kp), .ok (ec, .halted, kc) =>
           el == ep && ec == ep && kp ≤ kc + extra * ep.length
@@ -327,9 +327,9 @@ def compareAll (lin plat : Target) (extra : Nat)
 /-- Whether a seeded image behaves differently from the good one under the model: another trace,
 another end, or a refusal. -/
 def caught (t : Target) (good bad : Except String (List UInt8)) : Bool :=
-  let ω := inputOracle input 1
+  let oracle := inputOracle input 1
   match good, bad with
-  | .ok g, .ok b => match runImage t ω g, runImage t ω b with
+  | .ok g, .ok b => match runImage t oracle g, runImage t oracle b with
     | .ok rg, .ok rb => (rg.1, rg.2.1) != (rb.1, rb.2.1)
     | _, _ => true
   | .ok _, .error _ => true

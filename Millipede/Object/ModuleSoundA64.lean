@@ -28,18 +28,18 @@ theorem a64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
     {bs : List UInt8} (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
     (hk : k ≤ 10 ∧ c ≤ 14) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
     (hA : select k c P' mb = .ok A)
-    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P')) A64.κ P' N = true)
-    (hI : ∃ σ lo N0, A64.Init P' A σ lo N0 k c (img.init A64.linux))
+    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P')) A64.costModel P' N = true)
+    (hI : ∃ symTab lo N0, A64.Init P' A symTab lo N0 k c (img.init A64.linux))
     (hw : arm64Linux.fmt.write img = .ok bs) : SoundFor arm64Linux p bs := by
   have hL := checks_lawful hm
   simp only [Compile.checks, Bool.and_eq_true] at hm
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl hm.2 hL hs
-  have hst := Lin.lower_linearize_stackBytes_le arm64Linux.φ hl p.memBytes
-  refine ⟨_, (Elf.a64Linux_laws A64.linux).load_write img _ hw, fun ω => ?_⟩
-  obtain ⟨σ, lo, N0, hI⟩ := hI
-  obtain ⟨h1, h2, h3, h4⟩ := A64.run_of_init hk hl hH L hA hb hI ω
+  have hst := Lin.lower_linearize_stackBytes_le arm64Linux.frameModel hl p.memBytes
+  refine ⟨_, (Elf.a64Linux_laws A64.linux).load_write img _ hw, fun oracle => ?_⟩
+  obtain ⟨symTab, lo, N0, hI⟩ := hI
+  obtain ⟨h1, h2, h3, h4⟩ := A64.run_of_init hk hl hH L hA hb hI oracle
   exact ⟨h1, h2, h3.mono (Nat.le_trans (L.stackBytes _) hst),
-    h4.mono fun k => p.stepSteps_le_stepCost ω _ k⟩
+    h4.mono fun k => p.stepSteps_le_stepCost oracle _ k⟩
 
 end Mod
 

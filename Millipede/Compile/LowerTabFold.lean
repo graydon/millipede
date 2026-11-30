@@ -20,7 +20,7 @@ namespace Millipede
 namespace Flat
 
 /-- `Exp.memOk` with each callee of the table visited once. -/
-def memOkT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM String Bool
+def memOkT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String Bool
   | _, _, .let_ e₁ e₂ => FM.bind2 (· && ·) (memOkT T e₁) (memOkT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 (· && ·) (memOkT T e₁) (memOkT T e₂)
   | _, _, .callB name body _ => FM.callee T name name (memOkT T body)
@@ -49,7 +49,7 @@ def memOkT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM St
       y && z) (memOkT T c) (memOkT T body) (memOkT T k)
   | _, _, e => FM.pure e.memOk
 
-def certifiedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM String Bool
+def certifiedT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String Bool
   | _, _, .let_ e₁ e₂ => FM.bind2 (· && ·) (certifiedT T e₁) (certifiedT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 (· && ·) (certifiedT T e₁) (certifiedT T e₂)
   | _, _, .callB name body _ => FM.callee T name name (certifiedT T body)
@@ -71,11 +71,11 @@ def certifiedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → F
     FM.bind3 (fun x y z => x && y && z) (certifiedT T c) (certifiedT T body) (certifiedT T k)
   | _, _, e => FM.pure e.certified
 
-theorem memOkT_spec (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), e.Coh T →
+theorem memOkT_spec (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t), e.Coh T →
     FM.Spec (FM.NameR T fun f => f.body.memOk) (memOkT T e) e.memOk := by
   fold_spec memOkT Exp.memOk hT
 
-theorem certifiedT_spec (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), e.Coh T →
+theorem certifiedT_spec (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t), e.Coh T →
     FM.Spec (FM.NameR T fun f => f.body.certified) (certifiedT T e) e.certified := by
   fold_spec certifiedT Exp.certified hT
 

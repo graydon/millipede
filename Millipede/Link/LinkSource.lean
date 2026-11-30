@@ -30,7 +30,7 @@ driver's checks with `Mod.foldCheck_spec`, and the optimised program is safe by 
 theorem Mod.driverSplit_spec {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {t : Target} {srcs : List Src}
     (h : Mod.driverSplit o modOf top extras p t = .ok srcs) (hs : p.Safe) :
-    ∃ q : Program, q.Sim t.κ t.φ p ∧ Comp.X64.SplitOf q srcs := by
+    ∃ q : Program, q.Sim t.costModel t.frameModel p ∧ Comp.X64.SplitOf q srcs := by
   have hsim := Mod.optimized_sim o t p
   unfold Mod.driverSplit at h
   generalize Mod.optimized o t p = q at h hsim
@@ -94,7 +94,7 @@ structure LinkFacts (ps : List Part) (T : Part) (o : Compile.Options)
   /-- `T`'s code holds a function named by the entry symbol. -/
   entryFn : ∃ f ∈ T.asm.funs, f.name = entry
   /-- The stack holds the linked program's bound. -/
-  stack : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.φ ≤ sz
+  stack : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.frameModel ≤ sz
   /-- The objects are the assembly of `A`. -/
   objects : Asm.ObjectsOf Millipede.X64.asm A objs
   /-- The linker's run. -/

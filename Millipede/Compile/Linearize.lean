@@ -24,8 +24,8 @@ generated code.
 The table lists callees before their callers, so calls go to smaller indices and there is no
 recursion. `main` comes last, with frame `fp.frame` and code `⟦fp.main⟧ ++ [jmp self]`, and the
 program has the data region `[0, M)`. A Flat program that finishes stutters, and so does its Lin
-image, on the self-jump. `Stmt.callBytes φ s` is the stack measure at the Flat level, the maximum
-over call paths of the declared frames in bytes under `φ`, and the Lin static stack bound equals
+image, on the self-jump. `Stmt.callBytes frameModel s` is the stack measure at the Flat level, the maximum
+over call paths of the declared frames in bytes under `frameModel`, and the Lin static stack bound equals
 it exactly.
 
 See doc/design/compiler.md.
@@ -88,13 +88,13 @@ def linearize (fp : Flat.Prog) (M : Nat) : Prog := linearizeTab (Flat.hoist fp) 
 theorem linearizeTab_hoist (fp : Flat.Prog) (M : Nat) :
     linearizeTab (Flat.hoist fp) M = linearize fp M := rfl
 
-/-- The stack measure at the Flat level, in bytes under `φ`, of the deepest chain of calls inside
+/-- The stack measure at the Flat level, in bytes under `frameModel`, of the deepest chain of calls inside
 `s`, where each call counts its declared frame and a call of a C function its declared stack. -/
-def Stmt.callBytes (φ : FrameModel) : Stmt → Nat
-  | .seq a b => max (Stmt.callBytes φ a) (Stmt.callBytes φ b)
-  | .ite _ t e => max (Stmt.callBytes φ t) (Stmt.callBytes φ e)
-  | .while pre _ body => max (Stmt.callBytes φ pre) (Stmt.callBytes φ body)
-  | .call _ fr _ body _ _ _ => φ.frame fr + Stmt.callBytes φ body
+def Stmt.callBytes (frameModel : FrameModel) : Stmt → Nat
+  | .seq a b => max (Stmt.callBytes frameModel a) (Stmt.callBytes frameModel b)
+  | .ite _ t e => max (Stmt.callBytes frameModel t) (Stmt.callBytes frameModel e)
+  | .while pre _ body => max (Stmt.callBytes frameModel pre) (Stmt.callBytes frameModel body)
+  | .call _ fr _ body _ _ _ => frameModel.frame fr + Stmt.callBytes frameModel body
   | .ext _ _ _ _ c => c.getD 0
   | _ => 0
 

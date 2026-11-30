@@ -110,9 +110,9 @@ theorem Part.sel_memAway {P : Part} (hs : P.Selected) (hnb : P.NoBase) {r : SelF
 /-- A function that renaming the data region's symbol leaves unchanged has the same bytes under
 two symbol assignments that differ only at the data region's symbol. -/
 theorem bytes_memAway {f : Asm.Fn Millipede.X64.arch} (hf : renFn X64.SI.ren memAway f = f)
-    {σ₁ σ₂ : String → Option UInt64} (h : ∀ s, s ≠ Sel.memSym → σ₂ s = σ₁ s) (a : UInt64) :
-    f.bytes σ₂ a = f.bytes σ₁ a := by
-  have e : (fun s => σ₂ (memAway s)) = fun s => σ₁ (memAway s) := by
+    {symTab₁ symTab₂ : String → Option UInt64} (h : ∀ s, s ≠ Sel.memSym → symTab₂ s = symTab₁ s) (a : UInt64) :
+    f.bytes symTab₂ a = f.bytes symTab₁ a := by
+  have e : (fun s => symTab₂ (memAway s)) = fun s => symTab₁ (memAway s) := by
     funext s
     by_cases hs : s = Sel.memSym
     · subst hs; exact h _ (by simp [memAway, Sel.memSym])
@@ -130,15 +130,15 @@ no own function has a `base` instruction and each import's name has an address. 
 gives each symbol of the view what its name among the module's objects is given, and the data
 region's symbol any address `D`. -/
 theorem Part.selProg_loaded {P : Part} (hs : P.Selected) (hnb : P.NoBase)
-    {σ : String → Option UInt64} {mem : Memory} (hl : P.asm.Loaded σ mem)
-    (himp : ∀ g, g < P.base → ∃ a, σ (fwdOf P.s P.out (Sel.fnSym g)) = some a) (D : UInt64)
+    {symTab : String → Option UInt64} {mem : Memory} (hl : P.asm.Loaded symTab mem)
+    (himp : ∀ g, g < P.base → ∃ a, symTab (fwdOf P.s P.out (Sel.fnSym g)) = some a) (D : UInt64)
     (mm : Nat) :
-    (P.selProg mm).Loaded (fun s => if s = Sel.memSym then some D else σ (fwdOf P.s P.out s)) mem := by
+    (P.selProg mm).Loaded (fun s => if s = Sel.memSym then some D else symTab (fwdOf P.s P.out s)) mem := by
   have hl' := loaded_ren x64_renLaws (show (renP X64.SI.ren (fwdOf P.s P.out)
-    { funs := P.sel.map (·.1), data := P.sel.flatMap (·.2), main := 0, bss := [] }).Loaded σ mem
+    { funs := P.sel.map (·.1), data := P.sel.flatMap (·.2), main := 0, bss := [] }).Loaded symTab mem
     from hl)
   have hne : ∀ s, s ≠ Sel.memSym →
-      (fun s => if s = Sel.memSym then some D else σ (fwdOf P.s P.out s)) s = σ (fwdOf P.s P.out s) :=
+      (fun s => if s = Sel.memSym then some D else symTab (fwdOf P.s P.out s)) s = symTab (fwdOf P.s P.out s) :=
     fun s h => by simp [h]
   refine ⟨fun f hf => ?_, fun d hd => ?_⟩
   · simp only [Part.selProg, List.mem_append, List.mem_map, List.mem_range] at hf

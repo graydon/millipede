@@ -35,33 +35,33 @@ variable after a store.
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
 /-! ## Environments -/
 
 /-- Replaces the value of a variable. -/
-def Env.set {t : Ty} : {Γ : List Ty} → Env Γ → Mem t Γ → t.carrier → Env Γ
+def Env.set {t : Ty} : {varTypes : List Ty} → Env varTypes → Mem t varTypes → t.carrier → Env varTypes
   | _, .cons _ env, .here, v => .cons v env
   | _, .cons x env, .there m, v => .cons x (env.set m v)
 
-@[simp] theorem Env.set_here {t : Ty} {Γ : List Ty} (x : t.carrier) (env : Env Γ) (v : t.carrier) :
+@[simp] theorem Env.set_here {t : Ty} {varTypes : List Ty} (x : t.carrier) (env : Env varTypes) (v : t.carrier) :
     (Env.cons x env).set .here v = .cons v env := rfl
-@[simp] theorem Env.set_there {t s : Ty} {Γ : List Ty} (x : s.carrier) (env : Env Γ)
-    (m : Mem t Γ) (v : t.carrier) : (Env.cons x env).set (.there m) v = .cons x (env.set m v) :=
+@[simp] theorem Env.set_there {t s : Ty} {varTypes : List Ty} (x : s.carrier) (env : Env varTypes)
+    (m : Mem t varTypes) (v : t.carrier) : (Env.cons x env).set (.there m) v = .cons x (env.set m v) :=
   rfl
 
-theorem Env.get_set_same {t : Ty} : {Γ : List Ty} → (env : Env Γ) → (m : Mem t Γ) →
+theorem Env.get_set_same {t : Ty} : {varTypes : List Ty} → (env : Env varTypes) → (m : Mem t varTypes) →
     (v : t.carrier) → (env.set m v).get m = v
   | _, .cons _ _, .here, _ => rfl
   | _, .cons _ env, .there m, v => Env.get_set_same env m v
 
 /-- The values of a loop's carried variables, in order. -/
-def Carry.get {Γ : List Ty} : {ts : List Ty} → Carry Γ ts → Env Γ → (Ty.tup ts).carrier
+def Carry.get {varTypes : List Ty} : {ts : List Ty} → Carry varTypes ts → Env varTypes → (Ty.tup ts).carrier
   | _, .nil, _ => ()
   | _, .cons m cs, env => (env.get m, cs.get env)
 
 /-- Stores the values `vs` of a loop's carried variables, in order. -/
-def Carry.set {Γ : List Ty} : {ts : List Ty} → Carry Γ ts → Env Γ → (Ty.tup ts).carrier → Env Γ
+def Carry.set {varTypes : List Ty} : {ts : List Ty} → Carry varTypes ts → Env varTypes → (Ty.tup ts).carrier → Env varTypes
   | _, .nil, env, _ => env
   | _, .cons m cs, env, vs => cs.set (env.set m vs.1) vs.2
 
@@ -237,10 +237,10 @@ theorem Slots.lt_of_isFull {α : Type} {n k : Nat} {s : Slots α n} (h : s.isFul
 /-! ## Places -/
 
 namespace Place
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-- The value at a place. -/
-def get : {t : Ty} → Place Γ t → Env Γ → t.carrier
+def get : {t : Ty} → Place varTypes t → Env varTypes → t.carrier
   | _, .var m, env => env.get m
   | _, .field p l, env => l.get (p.get env)
   | _, .index (dflt := _) p i, env => vget (p.get env) (i.denote env).toNat default
@@ -256,7 +256,7 @@ def get : {t : Ty} → Place Γ t → Env Γ → t.carrier
 
 /-- Stores `v` at a place, updating the place's variable along the path. Index atoms are evaluated
 in the environment before the update. -/
-def set : {t : Ty} → Place Γ t → Env Γ → t.carrier → Env Γ
+def set : {t : Ty} → Place varTypes t → Env varTypes → t.carrier → Env varTypes
   | _, .var m, env, v => env.set m v
   | _, .field p l, env, v => p.set env (l.set (p.get env) v)
   | _, .index (dflt := _) p i, env, v => p.set env (vset (p.get env) (i.denote env).toNat v)
@@ -274,7 +274,7 @@ def set : {t : Ty} → Place Γ t → Env Γ → t.carrier → Env Γ
 
 /-- The obligations of a place, which say that every index is in range, every `Slots` cell reached
 is full, and the two indices of `pair2` differ. -/
-def ok : {t : Ty} → Place Γ t → Env Γ → Prop
+def ok : {t : Ty} → Place varTypes t → Env varTypes → Prop
   | _, .var _, _ => True
   | _, .field p _, env => p.ok env
   | _, .index (dflt := _) (n := n) p i, env => p.ok env ∧ (i.denote env).toNat < n
@@ -294,7 +294,7 @@ def ok : {t : Ty} → Place Γ t → Env Γ → Prop
       (i.denote env).toNat ≠ (j.denote env).toNat
 
 /-- Decides the obligations of a place, as the checked forms do at run time. -/
-def check : {t : Ty} → Place Γ t → Env Γ → Bool
+def check : {t : Ty} → Place varTypes t → Env varTypes → Bool
   | _, .var _, _ => true
   | _, .field p _, env => p.check env
   | _, .index (dflt := _) (n := n) p i, env => p.check env && decide ((i.denote env).toNat < n)
@@ -313,7 +313,7 @@ def check : {t : Ty} → Place Γ t → Env Γ → Bool
       (env.get m : Slots _ _).isFull (j.denote env).toNat &&
       decide ((i.denote env).toNat ≠ (j.denote env).toNat)
 
-theorem check_iff {t : Ty} (p : Place Γ t) (env : Env Γ) : p.check env = true ↔ p.ok env := by
+theorem check_iff {t : Ty} (p : Place varTypes t) (env : Env varTypes) : p.check env = true ↔ p.ok env := by
   induction p with
   | var => simp [check, ok]
   | field p _ ih => simp [check, ok, ih]
@@ -325,7 +325,7 @@ theorem check_iff {t : Ty} (p : Place Γ t) (env : Env Γ) : p.check env = true 
   | pair2S m i j => simp [check, ok, Bool.and_assoc]
 
 /-- The number of selectors, each of which costs an address computation. -/
-def depth : {t : Ty} → Place Γ t → Nat
+def depth : {t : Ty} → Place varTypes t → Nat
   | _, .var _ => 0
   | _, .field p _ => p.depth + 1
   | _, .index (dflt := _) p _ => p.depth + 1
@@ -336,7 +336,7 @@ def depth : {t : Ty} → Place Γ t → Nat
   | _, .pair2S (dflt := _) _ _ _ => 1
 
 /-- The place has no partial selector, and so no obligation. -/
-def total : {t : Ty} → Place Γ t → Bool
+def total : {t : Ty} → Place varTypes t → Bool
   | _, .var _ => true
   | _, .field p _ => p.total
   | _, _ => false
@@ -348,7 +348,7 @@ because `vunview` writes back exactly those while at the machine the view is the
 themselves. Every other place has no condition. The layout laws do not imply the condition, since
 a certified constructor may drop the view's cells. The compiler checks a hand-back condition that
 implies it in every environment, so it is not an obligation of `Exp.safe`. -/
-def backOk : {t : Ty} → Place Γ t → Env Γ → t.carrier → Prop
+def backOk : {t : Ty} → Place varTypes t → Env varTypes → t.carrier → Prop
   | _, .var _, _, _ => True
   | _, .field _ _, _, _ => True
   | _, .index (dflt := _) _ _, _, _ => True
@@ -358,7 +358,7 @@ def backOk : {t : Ty} → Place Γ t → Env Γ → t.carrier → Prop
   | _, .rangeS _ _ len, env, v => ∀ k, k < (len.denote env).toNat → (v : Slots _ _).isFull k = true
   | _, .pair2S (dflt := _) _ _ _, _, _ => True
 
-theorem ok_of_total {t : Ty} (p : Place Γ t) (h : p.total = true) (env : Env Γ) : p.ok env := by
+theorem ok_of_total {t : Ty} (p : Place varTypes t) (h : p.total = true) (env : Env varTypes) : p.ok env := by
   induction p with
   | var => trivial
   | field p _ ih => exact ih h
@@ -369,23 +369,23 @@ end Place
 /-! ## Guards -/
 
 /-- Whether a guard holds. -/
-def Guard.denote {Γ : List Ty} : Guard Γ → Env Γ → Bool
+def Guard.denote {varTypes : List Ty} : Guard varTypes → Env varTypes → Bool
   | .valid p _, env => p.check env
 
 /-! ## Call arguments with modes -/
 
 namespace RArgs
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-- The callee's parameter values, which are the atoms and the values at the argument places. -/
-def denote : {ps os : List Ty} → RArgs Γ ps os → Env Γ → Env ps
+def denote : {ps os : List Ty} → RArgs varTypes ps os → Env varTypes → Env ps
   | _, _, .nil, _ => .nil
   | _, _, .own a as, env => .cons (a.denote env) (as.denote env)
   | _, _, .shr p as, env => .cons (p.get env) (as.denote env)
   | _, _, .mut p as, env => .cons (p.get env) (as.denote env)
 
 /-- Stores the updated `mut` parameters back into their argument places, in order. -/
-def writeBack : {ps os : List Ty} → RArgs Γ ps os → Env Γ → (Ty.tup os).carrier → Env Γ
+def writeBack : {ps os : List Ty} → RArgs varTypes ps os → Env varTypes → (Ty.tup os).carrier → Env varTypes
   | _, _, .nil, env, _ => env
   | _, _, .own _ as, env, vs => as.writeBack env vs
   | _, _, .shr _ as, env, vs => as.writeBack env vs
@@ -393,28 +393,28 @@ def writeBack : {ps os : List Ty} → RArgs Γ ps os → Env Γ → (Ty.tup os).
 
 /-- The write-back conditions of the `&mut` arguments for the handed-back values `vs`, with the
 argument places' indices evaluated at the call. -/
-def backOk : {ps os : List Ty} → RArgs Γ ps os → Env Γ → (Ty.tup os).carrier → Prop
+def backOk : {ps os : List Ty} → RArgs varTypes ps os → Env varTypes → (Ty.tup os).carrier → Prop
   | _, _, .nil, _, _ => True
   | _, _, .own _ as, env, vs => as.backOk env vs
   | _, _, .shr _ as, env, vs => as.backOk env vs
   | _, _, .mut p as, env, vs => p.backOk env vs.1 ∧ as.backOk env vs.2
 
 /-- The obligations of the argument places. -/
-def ok : {ps os : List Ty} → RArgs Γ ps os → Env Γ → Prop
+def ok : {ps os : List Ty} → RArgs varTypes ps os → Env varTypes → Prop
   | _, _, .nil, _ => True
   | _, _, .own _ as, env => as.ok env
   | _, _, .shr p as, env => p.ok env ∧ as.ok env
   | _, _, .mut p as, env => p.ok env ∧ as.ok env
 
 /-- The number of selectors of the argument places. -/
-def depth : {ps os : List Ty} → RArgs Γ ps os → Nat
+def depth : {ps os : List Ty} → RArgs varTypes ps os → Nat
   | _, _, .nil => 0
   | _, _, .own _ as => as.depth
   | _, _, .shr p as => p.depth + as.depth
   | _, _, .mut p as => p.depth + as.depth
 
 /-- No argument place has a partial selector. -/
-def total : {ps os : List Ty} → RArgs Γ ps os → Bool
+def total : {ps os : List Ty} → RArgs varTypes ps os → Bool
   | _, _, .nil => true
   | _, _, .own _ as => as.total
   | _, _, .shr p as => p.total && as.total
@@ -425,15 +425,15 @@ end RArgs
 /-! ## Extern arguments -/
 
 /-- The bytes a buffer holds, either constant bytes or the viewed elements of a byte array. -/
-def Buf.denote {Γ : List Ty} : Buf Γ → Env Γ → List UInt8
+def Buf.denote {varTypes : List Ty} : Buf varTypes → Env varTypes → List UInt8
   | .const bs, _ => bs
   | .slice a lo len, env => vrange (a.get env) (lo.denote env).toNat (len.denote env).toNat
 
 namespace EArgs
-variable {Γ : List Ty}
+variable {varTypes : List Ty}
 
 /-- The word arguments, in order. -/
-def words : {ps : List ExtParam} → EArgs Γ ps → Env Γ → List UInt64
+def words : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → List UInt64
   | _, .nil, _ => []
   | _, .word a as, env => a.denote env :: as.words env
   | _, .bufIn _ as, env => as.words env
@@ -441,7 +441,7 @@ def words : {ps : List ExtParam} → EArgs Γ ps → Env Γ → List UInt64
   | _, .sliceOut _ _ _ as, env => as.words env
 
 /-- The contents of the input buffers, in order. -/
-def bytesIn : {ps : List ExtParam} → EArgs Γ ps → Env Γ → List (List UInt8)
+def bytesIn : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → List (List UInt8)
   | _, .nil, _ => []
   | _, .word _ as, env => as.bytesIn env
   | _, .bufIn b as, env => b.denote env :: as.bytesIn env
@@ -450,7 +450,7 @@ def bytesIn : {ps : List ExtParam} → EArgs Γ ps → Env Γ → List (List UIn
 
 /-- The capacities of the output buffers, in order, where a mutable slice's capacity is its
 run-time length. -/
-def outCaps : {ps : List ExtParam} → EArgs Γ ps → Env Γ → List Nat
+def outCaps : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → List Nat
   | _, .nil, _ => []
   | _, .word _ as, env => as.outCaps env
   | _, .bufIn _ as, env => as.outCaps env
@@ -460,7 +460,7 @@ def outCaps : {ps : List ExtParam} → EArgs Γ ps → Env Γ → List Nat
 /-- Writes the output slices of `Exp.extMut`. `bss` has one byte list per output buffer, in
 order, each at most its capacity, and each mutable slice `a[lo..lo+cap]` gets its list written
 from element `lo`, with the indices evaluated at the call. -/
-def fill : {ps : List ExtParam} → EArgs Γ ps → Env Γ → Env Γ → List (List UInt8) → Env Γ
+def fill : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → Env varTypes → List (List UInt8) → Env varTypes
   | _, .nil, _, env', _ => env'
   | _, .word _ as, env, env', bss => as.fill env env' bss
   | _, .bufIn _ as, env, env', bss => as.fill env env' bss
@@ -470,7 +470,7 @@ def fill : {ps : List ExtParam} → EArgs Γ ps → Env Γ → Env Γ → List (
 
 /-- The obligations of the slices, which are the array places' own and the slice lying inside the
 array. -/
-def ok : {ps : List ExtParam} → EArgs Γ ps → Env Γ → Prop
+def ok : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → Prop
   | _, .nil, _ => True
   | _, .word _ as, env => as.ok env
   | _, .bufIn (.const _) as, env => as.ok env
@@ -481,7 +481,7 @@ def ok : {ps : List ExtParam} → EArgs Γ ps → Env Γ → Prop
     (a.ok env ∧ (lo.denote env).toNat + (cap.denote env).toNat ≤ n) ∧ as.ok env
 
 /-- The number of slice arguments, each of which is passed as an address and a length. -/
-def slices : {ps : List ExtParam} → EArgs Γ ps → Nat
+def slices : {ps : List ExtParam} → EArgs varTypes ps → Nat
   | _, .nil => 0
   | _, .word _ as => as.slices
   | _, .bufIn (.const _) as => as.slices
@@ -490,7 +490,7 @@ def slices : {ps : List ExtParam} → EArgs Γ ps → Nat
   | _, .sliceOut _ _ _ as => as.slices + 1
 
 /-- The number of selectors of the slice arguments' places, where the slice itself counts as one. -/
-def depth : {ps : List ExtParam} → EArgs Γ ps → Nat
+def depth : {ps : List ExtParam} → EArgs varTypes ps → Nat
   | _, .nil => 0
   | _, .word _ as => as.depth
   | _, .bufIn (.const _) as => as.depth
@@ -499,7 +499,7 @@ def depth : {ps : List ExtParam} → EArgs Γ ps → Nat
   | _, .sliceOut a _ _ as => a.depth + 1 + as.depth
 
 /-- There is no slice argument, so there is no obligation and nothing to write. -/
-def total : {ps : List ExtParam} → EArgs Γ ps → Bool
+def total : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .nil => true
   | _, .word _ as => as.total
   | _, .bufIn (.const _) as => as.total
@@ -507,7 +507,7 @@ def total : {ps : List ExtParam} → EArgs Γ ps → Bool
   | _, .bufOut as => as.total
   | _, .sliceOut _ _ _ _ => false
 
-theorem ok_of_total {ps : List ExtParam} (as : EArgs Γ ps) (h : as.total = true) (env : Env Γ) :
+theorem ok_of_total {ps : List ExtParam} (as : EArgs varTypes ps) (h : as.total = true) (env : Env varTypes) :
     as.ok env := by
   induction as with
   | nil => trivial
@@ -519,7 +519,7 @@ theorem ok_of_total {ps : List ExtParam} (as : EArgs Γ ps) (h : as.total = true
 end EArgs
 
 /-- The call record for an extern applied to arguments. -/
-def ExtSig.call {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params) (env : Env Γ) : Call :=
+def ExtSig.call {varTypes : List Ty} (sig : ExtSig) (args : EArgs varTypes sig.params) (env : Env varTypes) : Call :=
   { sym := sig.sym, args := args.words env, bytesIn := args.bytesIn env,
     outCaps := args.outCaps env }
 

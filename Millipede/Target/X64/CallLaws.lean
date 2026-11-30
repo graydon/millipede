@@ -64,18 +64,18 @@ theorem exec_load_word {trap : State → Option State} {s : State} {lo N j q : N
 
 /-- An instruction that does not branch, is no `syscall` and writes only registers `ld` may
 load is straight-line code of the convention. -/
-theorem sc1 {k c : Nat} {mb : Sel.Flags} {pl : Plat} {ω : Oracle} {i : Instr} (h1 : i ≠ .syscall)
+theorem sc1 {k c : Nat} {mb : Sel.Flags} {pl : Plat} {oracle : Oracle} {i : Instr} (h1 : i ≠ .syscall)
     (h2 : i.branches = false) (h3 : ∀ r ∈ i.writes, Free k r) :
-    ∀ i' ∈ [i], Sel.StraightC (conv k c mb pl bt lf) linux ω i' :=
+    ∀ i' ∈ [i], Sel.StraightC (conv k c mb pl bt lf) linux oracle i' :=
   scw fun i' hi => by rw [List.mem_singleton.1 hi]; exact ⟨h1, h2, h3⟩
 
 /-- `call g` at `p`, with `rsp` at stack word `i + 1`, pushes the return address into word `i`
 and jumps to `g`'s address `ag`, changing no other word and no register but `rsp`. -/
-theorem step_callSym {ω : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {ρ : Asm.Ref → Option UInt64}
+theorem step_callSym {oracle : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {ρ : Asm.Ref → Option UInt64}
     {t : State} (hc : Sel.SeqAt (A := arch) t.mem ρ p [SI.call (.sym (fnSym g))])
     (hag : ρ (.sym (fnSym g)) = some ag) (hpc : t.regs.rip = p) (hsp : t.regs.gpr .rsp = wa lo (i + 1))
     (hiN : i < N) (hR : Region t.mem lo N) (hh : t.world.halted = false) :
-    ∃ t', M.step ω (t, cy) = some (t', cy + 1) ∧ t'.regs.rip = ag ∧ t'.regs.gpr .rsp = wa lo i ∧
+    ∃ t', M.step oracle (t, cy) = some (t', cy + 1) ∧ t'.regs.rip = ag ∧ t'.regs.gpr .rsp = wa lo i ∧
       word t'.mem lo i = p + UInt64.ofNat (Asm.seqSize arch [SI.call (.sym (fnSym g))]) ∧
       t'.world = t.world ∧ Memory.Frame t.mem t'.mem ∧ LowSame lo t.mem t'.mem ∧
       Region t'.mem lo N ∧ (∀ q, q < N → q ≠ i → word t'.mem lo q = word t.mem lo q) ∧
@@ -87,7 +87,7 @@ theorem step_callSym {ω : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {ρ : Asm
   obtain ⟨r, hrel, rfl⟩ := Option.map_eq_some_iff.1 hc₁
   obtain ⟨m₂, hst₂, hR₂, hF₂, hv₂, hrest₂⟩ := writeWord_wa hR hiN
     (t.regs.rip + UInt64.ofNat (encode (Instr.call r)).length)
-  obtain ⟨t', e2, hmem2, hw2, hsp2, hrip2⟩ := exec_call (trap := linux.trap ω) (r := r) hsp
+  obtain ⟨t', e2, hmem2, hw2, hsp2, hrip2⟩ := exec_call (trap := linux.trap oracle) (r := r) hsp
     (by omega) (by rw [show i + 1 - 1 = i by omega, store64_wa hR hiN]; exact hst₂)
   have hst := step_exec (c := cy) hh (by rw [hpc]; simpa using hcode) e2
   rw [show i + 1 - 1 = i by omega] at hsp2
@@ -102,18 +102,18 @@ variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {pl : Plat} {ms : String} {
 
 /-- `add rsp, 8W; ret` frees a frame of `W` words and returns to the address in the word above
 it. -/
-theorem run_retTail {ω : Oracle} {lo N j W cy : Nat} {ra : UInt64} {code : List UInt8} {t : State}
+theorem run_retTail {oracle : Oracle} {lo N j W cy : Nat} {ra : UInt64} {code : List UInt8} {t : State}
     (hsp : t.regs.gpr .rsp = wa lo j) (hjN : j + W + 1 ≤ N) (hW : 8 * W < 2 ^ 31)
     (hra : word t.mem lo (j + W) = ra) (he : Asm.encodeAll isa (retTail W) = some code)
     (hc : t.mem.CodeAt t.regs.rip code) (hR : Region t.mem lo N) (hh : t.world.halted = false) :
-    ∃ t', Sel.Leg (A := arch) linux ω (SpFrom lo N j) t cy (retTail W).length t' ∧
+    ∃ t', Sel.Leg (A := arch) linux oracle (SpFrom lo N j) t cy (retTail W).length t' ∧
       t'.regs.rip = ra ∧ t'.regs.gpr .rsp = wa lo (j + W + 1) ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ ∀ r, r ≠ .rsp → t'.regs.gpr r = t.regs.gpr r := by
   rw [encodeAll_eq] at he
   cases he
-  obtain ⟨t3, e3, hmem3, hw3, hsp3, hrip3, hoth3⟩ := exec_addSp (trap := linux.trap ω)
+  obtain ⟨t3, e3, hmem3, hw3, hsp3, hrip3, hoth3⟩ := exec_addSp (trap := linux.trap oracle)
     (G := W) (n := (encode (Instr.aluRI .add .rsp (UInt32.ofNat (8 * W)))).length) hsp hW
-  obtain ⟨t4, e4, hmem4, hw4, hsp4, hrip4, hoth4⟩ := exec_ret (trap := linux.trap ω)
+  obtain ⟨t4, e4, hmem4, hw4, hsp4, hrip4, hoth4⟩ := exec_ret (trap := linux.trap oracle)
     (n := (encode Instr.ret).length) hsp3 (by rw [hmem3]; exact load_wa hR (by omega))
   have hst3 := step_exec (c := cy) hh (by simpa [retTail] using (codeAt_append _ _ _ _ hc).1) e3
   have hst4 := step_exec (c := cy + 1) (by rw [hw3]; exact hh)
@@ -177,66 +177,66 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
   straight_stR _ _ _ _ _ := sc1 (by nofun) rfl (fun r h => by simp [Instr.writes] at h)
   len_mv _ _ := by simp [selOps]
   len_stR _ _ _ := by simp [calls]
-  run_pre {ω lo N j' gf t} hok hsp _ _ _ _ :=
+  run_pre {oracle lo N j' gf t} hok hsp _ _ _ _ :=
     ⟨t, rfl, rfl, rfl, rfl, trivial, ⟨by rw [conv_next, fwX_def ha] at hsp; exact hsp.trans (by rw [Nat.add_assoc]; rfl), by
       have := (fnOk_iff.1 hok).1.1; have := Sel.frameW_le k c gf.frame
       show 8 * (frameW k c gf.frame + 1) ≤ 2 ^ 31; omega⟩, fun _ _ => rfl⟩
   cbase_keep h hsp _ := ⟨hsp.trans h.1, h.2⟩
   rbase_keep _ _ _ := trivial
-  run_stC {ω lo N j' W x r t} hB hx hjN hR hh _ _ := by
-    obtain ⟨t', e1, hw1, hg1, -, hR1, hF1, hl1, hv1⟩ := exec_store_word (trap := linux.trap ω)
+  run_stC {oracle lo N j' W x r t} hB hx hjN hR hh _ _ := by
+    obtain ⟨t', e1, hw1, hg1, -, hR1, hF1, hl1, hv1⟩ := exec_store_word (trap := linux.trap oracle)
       (r := r) (q := j' + x) (n := (encode (.store (calleeMem W x) r)).length) hR hB.1
       (by rw [calleeMem_addr hB.2 (by omega) hx]; congr 1; omega) (by omega)
     exact ⟨t', runIs_one hh e1, hw1, hF1, hl1, hR1, hv1, congrFun hg1 _, trivial,
       ⟨(congrFun hg1 _).trans hB.1, hB.2⟩, fun y _ => congrFun hg1 _⟩
-  run_ldC {ω lo N j' W x r t} hB hx hjN hR hh _ hr := by
-    have e := exec_load_word (trap := linux.trap ω) (r := r) (q := j' + x)
+  run_ldC {oracle lo N j' W x r t} hB hx hjN hR hh _ hr := by
+    have e := exec_load_word (trap := linux.trap oracle) (r := r) (q := j' + x)
       (n := (encode (.load r (calleeMem W x))).length) hR hB.1
       (by rw [calleeMem_addr hB.2 (by omega) hx]; congr 1; omega) (by omega)
     obtain ⟨h1, h2, h3, h4, h5⟩ := upd_facts hr.1 (word t.mem lo (j' + x))
       (encode (.load r (calleeMem W x))).length
     exact ⟨_, runIs_one hh e, h1, h2, h3, trivial, h4, h5⟩
-  run_ldF {ω lo N j x r _ fn t} hok hx hsp _ hjN hR hh _ hr := by
+  run_ldF {oracle lo N j x r _ fn t} hok hx hsp _ hjN hR hh _ hr := by
     have := (fnOk_iff.1 hok).1.1
-    have e := exec_load_word (trap := linux.trap ω) (r := r) (q := j + x)
+    have e := exec_load_word (trap := linux.trap oracle) (r := r) (q := j + x)
       (n := (encode (.load r (slotMem x))).length) hR hsp (slot_addr (by omega)) (by omega)
     obtain ⟨h1, h2, h3, h4, h5⟩ := upd_facts hr.1 (word t.mem lo (j + x))
       (encode (.load r (slotMem x))).length
     exact ⟨_, runIs_one hh e, h1, h2, h3, trivial, h4, h5⟩
-  run_ldI {ω r w t} hr hh _ := by
+  run_ldI {oracle r w t} hr hh _ := by
     obtain ⟨h1, h2, h3, h4, h5⟩ := upd_facts hr.1 w (encode (.movRI r w)).length
     exact ⟨_, runIs_one hh (show exec _ (.movRI r w) _ t = some (State.upd t r w _) from rfl), h1, h2,
       h3, trivial, h4, h5⟩
-  run_srcA {ω AP σ lo N s m fn f a j t o} hM hok ho hR hw hsp hh _ hK := by
-    obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_src (ω := ω) hM (fnOk_iff.1 hok).1.1
+  run_srcA {oracle AP symTab lo N s m fn f a j t o} hM hok ho hR hw hsp hh _ hK := by
+    obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_src (oracle := oracle) hM (fnOk_iff.1 hok).1.1
       ⟨hR, hw, hsp, hh⟩ (show Reg.rax ≠ .rsp by decide) ho hK
     exact ⟨t', h1, h2, h3, h4, trivial, h5, h6⟩
-  run_resPre {ω lo N jc d _ fa t} _ _ _ _ _ _ _ _ :=
+  run_resPre {oracle lo N jc d _ fa t} _ _ _ _ _ _ _ _ :=
     ⟨t, rfl, rfl, rfl, rfl, trivial, trivial, fun _ _ => rfl, fun _ _ => rfl⟩
-  run_stR {ω lo N jc d x r fa t} _ hok _ hsp hkx _ _ hx hN hR hh _ _ := by
+  run_stR {oracle lo N jc d x r fa t} _ hok _ hsp hkx _ _ hx hN hR hh _ _ := by
     simp only [conv_k, conv_c] at hkx hN
     have := (fnOk_iff.1 hok).1.1
     have hxW := Sel.slot_lt_frameW (k := k) (c := c) hx hkx
-    obtain ⟨t', e1, hw1, hg1, -, hR1, hF1, hl1, hv1⟩ := exec_store_word (trap := linux.trap ω)
+    obtain ⟨t', e1, hw1, hg1, -, hR1, hF1, hl1, hv1⟩ := exec_store_word (trap := linux.trap oracle)
       (r := r) (q := jc + x - c) (n := (encode (.store (slotMem (x - c)) r)).length) hR hsp
       (slotW_addr (by omega) (by omega)) (by omega)
     exact ⟨t', runIs_one hh e1, hw1, hF1, hl1, hR1, hv1, congrFun hg1 _, trivial, trivial,
       fun r' => congrFun hg1 _⟩
-  run_xfer {ω lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN' hR hwx hh _ := by
+  run_xfer {oracle lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN' hR hwx hh _ := by
     have hjN : j' + W < N := by
       simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv_next, fwX_def ha] at hjN'; omega
     obtain ⟨t', hst, hrip, hsp, hra, hw, hF, hl, hR', hq, hg⟩ :=
-      step_callSym (ω := ω) (cy := cy) hc hag hpc hB.1 hjN hR hh
+      step_callSym (oracle := oracle) (cy := cy) hc hag hpc hB.1 hjN hR hh
     exact ⟨t', Sel.Leg.one hst ⟨j' + W + 1, by omega, by omega, hB.1⟩ ⟨j' + W, by omega, by omega,
       hsp⟩, hrip, ⟨hsp, hra, hB.2⟩, hw, hF, hl, hR', hq,
       fun y _ => hg _ (loc_ne_rsp k y), fun _ _ => KeepsCaller.of_noAbi _ ha⟩
-  run_entry {ω lo N j' W F cy σ ra p ρ t} hra hc hρ hpc _ _ hFW hjN' hR hwx hh := by
+  run_entry {oracle lo N j' W F cy symTab ra p ρ t} hra hc hρ hpc _ _ hFW hjN' hR hwx hh := by
     have hjN : j' + W < N := by
       simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv_next, fwX_def ha] at hjN'; omega
     obtain ⟨ie, he, hecode⟩ := seqAt_x64 hc
     obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he
     have hW : 8 * W < 2 ^ 31 := by have := hra.2.2; omega
-    obtain ⟨t₁, e1, hmem1, hw1, hsp1, hrip1⟩ := exec_subSp (trap := linux.trap ω) (G := W)
+    obtain ⟨t₁, e1, hmem1, hw1, hsp1, hrip1⟩ := exec_subSp (trap := linux.trap oracle) (G := W)
       (n := (encode (Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W)))).length) hra.1 hW (by omega)
     have hst := step_exec (c := cy) hh (by rw [show t.regs.rip = p from hpc]; simpa using hecode) e1
     rw [show j' + W - W = j' by omega] at hsp1
@@ -249,11 +249,11 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
       fun y _ => exec_gpr (by nofun) e1 _ (by simp only [Instr.writes, Alu.writes]; exact fun h => loc_ne_rsp k y (List.mem_singleton.1 h)),
       KeepsCaller.of_noAbi _ ha⟩
   tail_ne _ := by simp [calls, retTail]
-  run_tail {ω lo N j cy ra fn code t _} hok hsp _ hjN hra he hc _ hR hh _ _ := by
+  run_tail {oracle lo N j cy ra fn code t _} hok hsp _ hjN hra he hc _ hR hh _ _ := by
     have := (fnOk_iff.1 hok).1.1
     have := Sel.frameW_le k c fn.frame
     simp only [conv_next, fwX_def ha] at hjN ⊢
-    obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_retTail (ω := ω) (cy := cy) hsp hjN (by omega) hra he hc
+    obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_retTail (oracle := oracle) (cy := cy) hsp hjN (by omega) hra he hc
       hR hh
     exact ⟨t', L, h1, by rw [h2, Nat.add_assoc], h3, h4, fun i _ => h5 _ (retReg_ne_rsp i),
       fun y _ => h5 _ (loc_ne_rsp k y), fun _ _ => KeepsCaller.of_noAbi _ ha⟩

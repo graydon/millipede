@@ -49,8 +49,8 @@ oracle the machine never gets stuck, every trace it shows is a prefix of
 `write(1, "hello, world\n")` followed by `exit(0)`, and it shows both. -/
 theorem hello_runs (t : Target) (ht : t = x64Linux) :
     ∃ b s₀, compile hello t = .ok b ∧ t.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle, let m := Machine.run t s₀ ω
-        m.NeverStuck ∧ (∀ n, m.trace n <+: Hello.spec ω) ∧ ∃ n, m.trace n = Hello.spec ω := by
+      ∀ oracle : Oracle, let m := Machine.run t s₀ oracle
+        m.NeverStuck ∧ (∀ n, m.trace n <+: Hello.spec oracle) ∧ ∃ n, m.trace n = Hello.spec oracle := by
   subst ht
   obtain ⟨b, hb⟩ := Except.exists_of_toBool hello_compiles_x64
   obtain ⟨s₀, hl, h⟩ := hello_behaviour (sound_compileWith {}) b hb
@@ -60,11 +60,11 @@ theorem hello_runs (t : Target) (ht : t = x64Linux) :
 gets stuck and its trace is `exit(42)`. -/
 theorem exit42_runs (t : Target) (ht : t = x64Linux) :
     ∃ b s₀, compile exit42 t = .ok b ∧ t.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle, let m := Machine.run t s₀ ω
+      ∀ oracle : Oracle, let m := Machine.run t s₀ oracle
         m.NeverStuck ∧ (∀ n, m.trace n <+: [exitEvent 42]) ∧ ∃ n, m.trace n = [exitEvent 42] := by
-  have he : ∀ ω n, exit42.events ω n = [exitEvent 42] := by
-    intro ω n
-    have h0 : (exit42.run ω 0).2 = ⟨[exitEvent 42], true⟩ := by
+  have he : ∀ oracle n, exit42.events oracle n = [exitEvent 42] := by
+    intro oracle n
+    have h0 : (exit42.run oracle 0).2 = ⟨[exitEvent 42], true⟩ := by
       simp [exit42, Program.run, exit42Init.exp_denote, exit42Init, World.init,
         exitEvent]
       rfl
@@ -72,12 +72,12 @@ theorem exit42_runs (t : Target) (ht : t = x64Linux) :
   have key : ∀ {t : Target}, Sound compile t →
       (compile exit42 t).toBool = true →
       ∃ b s₀, compile exit42 t = .ok b ∧ t.fmt.load b.data.toList = some s₀ ∧
-        ∀ ω : Oracle, let m := Machine.run t s₀ ω
+        ∀ oracle : Oracle, let m := Machine.run t s₀ oracle
           m.NeverStuck ∧ (∀ n, m.trace n <+: [exitEvent 42]) ∧ ∃ n, m.trace n = [exitEvent 42] := by
     intro t hcc hc
     obtain ⟨b, hb⟩ := Except.exists_of_toBool hc
     obtain ⟨s₀, hl, h⟩ := exit42.behaviour_of_events hcc exit42.safe _ he hb
-    exact ⟨b, s₀, hb, hl, fun ω => ⟨(h ω).1, TraceEq.const (h ω).2⟩⟩
+    exact ⟨b, s₀, hb, hl, fun oracle => ⟨(h oracle).1, TraceEq.const (h oracle).2⟩⟩
   subst ht
   exact key (sound_compileWith {}) exit42_compiles_x64
 

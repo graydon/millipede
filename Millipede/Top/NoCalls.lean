@@ -22,17 +22,17 @@ theorem Program.NoCalls.machine {compile : Program → Target → Except String 
     {t : Target} (hc : CompileSound.Statement compile t) {p : Program} {S : List String}
     {b : ByteArray} (hb : compile p t = .ok b) (hs : p.Safe) (hn : p.NoCalls S) :
     ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ (ω : Oracle) (n : Nat), ∀ ev ∈ (Machine.run t s₀ ω).trace n, ev.sym ∉ S := by
+      ∀ (oracle : Oracle) (n : Nat), ∀ ev ∈ (Machine.run t s₀ oracle).trace n, ev.sym ∉ S := by
   obtain ⟨s₀, hl, h⟩ := hc p b hb hs
-  refine ⟨s₀, hl, fun ω n ev hm => ?_⟩
-  obtain ⟨m, hp⟩ := (h ω).2.1.1 n
-  exact hn ω m ev (hp.subset hm)
+  refine ⟨s₀, hl, fun oracle n ev hm => ?_⟩
+  obtain ⟨m, hp⟩ := (h oracle).2.1.1 n
+  exact hn oracle m ev (hp.subset hm)
 
 /-- `Program.NoCalls.machine` for `compile` on x64 Linux. -/
 theorem Program.NoCalls.x64 {p : Program} {S : List String} {b : ByteArray}
     (hb : compile p x64Linux = .ok b) (hs : p.Safe) (hn : p.NoCalls S) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ (ω : Oracle) (n : Nat), ∀ ev ∈ (Machine.run x64Linux s₀ ω).trace n, ev.sym ∉ S :=
+      ∀ (oracle : Oracle) (n : Nat), ∀ ev ∈ (Machine.run x64Linux s₀ oracle).trace n, ev.sym ∉ S :=
   Program.NoCalls.machine compile_sound hb hs hn
 
 end Millipede

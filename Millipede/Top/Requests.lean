@@ -90,23 +90,23 @@ instantiated from the module's generic ones, and `compile_sound` covers every pr
 `compile` accepts. -/
 theorem reqsPool_sound (b : ByteArray) (hc : compile ReqsPool.prog x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle,
-        let m := Machine.run x64Linux s₀ ω
-        m.NeverStuck ∧ TraceEq m.trace (ReqsPool.prog.events ω) ∧
-        m.StackWithin (ReqsPool.prog.stackBytes x64Linux.φ) ∧
-        m.StepsWithin (ReqsPool.prog.events ω)
-          (fun k => ReqsPool.prog.stepCost k ω x64Linux.κ) :=
+      ∀ oracle : Oracle,
+        let m := Machine.run x64Linux s₀ oracle
+        m.NeverStuck ∧ TraceEq m.trace (ReqsPool.prog.events oracle) ∧
+        m.StackWithin (ReqsPool.prog.stackBytes x64Linux.frameModel) ∧
+        m.StepsWithin (ReqsPool.prog.events oracle)
+          (fun k => ReqsPool.prog.stepCost k oracle x64Linux.costModel) :=
   compile_sound ReqsPool.prog b hc ReqsPool.prog.safe
 
 @[inherit_doc reqsPool_sound]
 theorem reqsBump_sound (b : ByteArray) (hc : compile ReqsBump.prog x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle,
-        let m := Machine.run x64Linux s₀ ω
-        m.NeverStuck ∧ TraceEq m.trace (ReqsBump.prog.events ω) ∧
-        m.StackWithin (ReqsBump.prog.stackBytes x64Linux.φ) ∧
-        m.StepsWithin (ReqsBump.prog.events ω)
-          (fun k => ReqsBump.prog.stepCost k ω x64Linux.κ) :=
+      ∀ oracle : Oracle,
+        let m := Machine.run x64Linux s₀ oracle
+        m.NeverStuck ∧ TraceEq m.trace (ReqsBump.prog.events oracle) ∧
+        m.StackWithin (ReqsBump.prog.stackBytes x64Linux.frameModel) ∧
+        m.StepsWithin (ReqsBump.prog.events oracle)
+          (fun k => ReqsBump.prog.stepCost k oracle x64Linux.costModel) :=
   compile_sound ReqsBump.prog b hc ReqsBump.prog.safe
 
 end Millipede.Examples

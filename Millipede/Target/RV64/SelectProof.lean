@@ -71,19 +71,19 @@ theorem aluRun_pcset (p : UInt64) : ∀ {is : List Instr} {r r' : Regs}, aluRun 
     · cases h
 
 /-- The machine runs instructions that only compute into registers as `aluRun` does. -/
-theorem runIs_aluRun {ω : Oracle} :
+theorem runIs_aluRun {oracle : Oracle} :
     ∀ {is : List Instr} {s : State} {r' : Regs}, aluRun is s.regs = some r' →
       s.world.halted = false → s.regs.pc % 4 = 0 →
-      Sel.runIs (A := arch) linux ω is s =
+      Sel.runIs (A := arch) linux oracle is s =
         some (s.goto r' (s.regs.pc + UInt64.ofNat (4 * is.length)))
   | [], s, r', h, _, _ => by cases h; cases s; simp [Sel.runIs, State.goto]; rfl
   | i :: is, s, r', h, hh, ha => by
     simp only [aluRun] at h
     split at h
     · rename_i d f hi
-      have he := exec_alu (trap := linux.trap ω) hi (Sel.ilen (A := arch) i) ha
-      have e1 : Sel.runIs (A := arch) linux ω (i :: is) s =
-          Sel.runIs (A := arch) linux ω is (s.goto (s.regs.set d (f s.regs.get)) (s.regs.pc + 4)) :=
+      have he := exec_alu (trap := linux.trap oracle) hi (Sel.ilen (A := arch) i) ha
+      have e1 : Sel.runIs (A := arch) linux oracle (i :: is) s =
+          Sel.runIs (A := arch) linux oracle is (s.goto (s.regs.set d (f s.regs.get)) (s.regs.pc + 4)) :=
         Sel.runIs_cons (A := arch) linux hh he
       refine e1.trans ?_
       have ha' : (s.regs.pc + 4) % 4 = 0 := aligned_add (k := 4) ha rfl

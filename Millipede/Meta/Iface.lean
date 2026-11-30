@@ -270,7 +270,7 @@ def IfaceOp.declare (I : Name) (op : IfaceOp) : TermElabM Unit := do
       addPureDenotes opN x.toString expC (mkAppN (mkConst (opN ++ `isPure)) xs)
         (mkAppN (mkAppN (mkConst (opN ++ `exp_run)) xs) vs) vs
     addSafeSimp opN expC (if op.isRef then some (mkAppN (mkConst (opN ++ `req)) xs) else none)
-      fun ω env w hw h => mkAppN (proj (fld "_safe")) #[ω, env, w, hw, mkApp2 reqField env h]
+      fun oracle env w hw h => mkAppN (proj (fld "_safe")) #[oracle, env, w, hw, mkApp2 reqField env h]
     addDocStringCore (opN ++ `Safe') s!"The obligations of `{x}` hold under its `requires`."
     -- The registry entry, with the parameters from the Core context, last one first.
     let some ts ← tyListElems (← inferType body).appFn!.appArg!

@@ -96,8 +96,8 @@ open Millipede.Examples
 example : ∀ (A : Alloc UInt64) (h : 3 ≤ A.cap) (a : A.S) (x y z : UInt64),
     ⦃A.Inv a ∧ A.used a + 3 ≤ A.cap⦄ Reqs.serve A h a x y z
     ⦃fun r => r.1 = x + y + z ∧ A.Inv r.2.1⦄ := Reqs.serve.spec
-example : ∀ (A : Alloc UInt64) (h : 3 ≤ A.cap) (ω : Oracle) (r : A.S × UInt64),
-    ⦃fun _ => A.Inv r.1⦄ Reqs.step A h ω r ⦃fun r _ => A.Inv r.2.1.1⦄ := Reqs.step.spec
+example : ∀ (A : Alloc UInt64) (h : 3 ≤ A.cap) (oracle : Oracle) (r : A.S × UInt64),
+    ⦃fun _ => A.Inv r.1⦄ Reqs.step A h oracle r ⦃fun r _ => A.Inv r.2.1.1⦄ := Reqs.step.spec
 /-- An instance's contract is the generic theorem applied. -/
 example : ∀ (b : Bump8) (x y z : UInt64), ⦃b.Inv ∧ b.used + 3 ≤ 8⦄
     Reqs.serve Bump8.impl (by decide) b x y z ⦃fun r => r.1 = x + y + z ∧ r.2.1.Inv⦄ :=
@@ -106,12 +106,12 @@ example : ∀ (b : Bump8) (x y z : UInt64), ⦃b.Inv ∧ b.used + 3 ≤ 8⦄
 and the safety that it needs for the pool instance. -/
 example (b : ByteArray) (hc : compile ReqsBump.prog x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ ω : Oracle,
-        let m := Machine.run x64Linux s₀ ω
-        m.NeverStuck ∧ TraceEq m.trace (ReqsBump.prog.events ω) ∧
-        m.StackWithin (ReqsBump.prog.stackBytes x64Linux.φ) ∧
-        m.StepsWithin (ReqsBump.prog.events ω)
-          (fun k => ReqsBump.prog.stepCost k ω x64Linux.κ) :=
+      ∀ oracle : Oracle,
+        let m := Machine.run x64Linux s₀ oracle
+        m.NeverStuck ∧ TraceEq m.trace (ReqsBump.prog.events oracle) ∧
+        m.StackWithin (ReqsBump.prog.stackBytes x64Linux.frameModel) ∧
+        m.StepsWithin (ReqsBump.prog.events oracle)
+          (fun k => ReqsBump.prog.stepCost k oracle x64Linux.costModel) :=
   compile_sound ReqsBump.prog b hc ReqsBump.prog.safe
 example : ReqsPool.prog.Safe := ReqsPool.prog.safe
 
@@ -165,13 +165,13 @@ info: program Millipede.Examples.ReqsBump.prog
   root            80 bytes (static storage)
   footprint       321 bytes (root + the larger of init's and step's values)
   data region     409 bytes
-  stack           ≤ 120 bytes (the image's stack size), ≤ 712 bytes (p.stackBytes X64.φ)
-  steps           init ≤ 1217, each step ≤ 4327 instructions (X64.κ)
-                  (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 1217, step 1 283)
+  stack           ≤ 120 bytes (the image's stack size), ≤ 712 bytes (p.stackBytes X64.frameModel)
+  steps           init ≤ 1217, each step ≤ 4327 instructions (X64.costModel)
+                  (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 1217, step 1 283)
   code            8192 bytes (x64 Linux ELF)
-  arm64           stack ≤ 128 bytes (the image's stack size), ≤ 704 bytes (p.stackBytes A64.φ), each step ≤ 3985 instructions (A64.κ); code 131072 bytes (arm64 Linux ELF)
+  arm64           stack ≤ 128 bytes (the image's stack size), ≤ 704 bytes (p.stackBytes A64.frameModel), each step ≤ 3985 instructions (A64.costModel); code 131072 bytes (arm64 Linux ELF)
 safe for sizes of bits: 32 and 64 (`safe`)
-functions (stack ≤ bytes under X64.φ / A64.φ, per target; obligations; contract)
+functions (stack ≤ bytes under X64.frameModel / A64.frameModel, per target; obligations; contract)
   Millipede.Examples.Reqs.init: stack x64 288, arm64 288; obligations automatic (proved once); contract automatic
   Millipede.Examples.Reqs.serve: stack x64 368, arm64 352; obligations automatic (proved once); contract automatic
   Millipede.Examples.Reqs.step: stack x64 560, arm64 544; obligations automatic (proved once); contract automatic

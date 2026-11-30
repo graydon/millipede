@@ -154,15 +154,15 @@ def inputs : Nat → List (List UInt64)
 
 /-- The argument atoms for a call in the order of the parameter list, which puts the last source
 parameter first. -/
-def mkArgs {Γ : List Ty} : (n : Nat) → List UInt64 → Args Γ (List.replicate n Ty.u64)
+def mkArgs {varTypes : List Ty} : (n : Nat) → List UInt64 → Args varTypes (List.replicate n Ty.u64)
   | 0, _ => .nil
   | n + 1, xs => .cons (.lit (t := Ty.u64) (xs.headD 0)) (mkArgs n xs.tail)
 
 /-- Whether three evaluations agree on `xs`: the reference, the `mp def` function, and the
 denotation of the source term in a fresh world. -/
 def consistent (f : TestFn) (xs : List UInt64) : Bool :=
-  let ω : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
-  let v := (f.exp.denote ω .nil (mkEnv f.arity xs.reverse) World.init).1
+  let oracle : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+  let v := (f.exp.denote oracle .nil (mkEnv f.arity xs.reverse) World.init).1
   f.ref xs == f.fn xs && f.ref xs == v
 where
   /-- the environment for the parameters -/
@@ -299,18 +299,18 @@ def main (args : List String) : IO UInt32 := do
     let t := linuxOf (← envLinuxName)
     for f in allFuncs do
       let p := f.program
-      let cost (q : Program) := q.init.cost t.κ .nil .copy + q.step.cost t.κ .nil q.stepHb
-      let fired := Opt.names.filter fun n => cost (({ on := [n] } : Opt.Config).optimize t.κ t.φ p) < cost p
+      let cost (q : Program) := q.init.cost t.costModel .nil .copy + q.step.cost t.costModel .nil q.stepHb
+      let fired := Opt.names.filter fun n => cost (({ on := [n] } : Opt.Config).optimize t.costModel t.frameModel p) < cost p
       IO.println s!"{f.name} {" ".intercalate fired}"
     return 0
   | ["domut"] =>
     -- the seeded bugs of the `do` translation (`DoFuncs.lean`, `doMutants`): each function,
     -- translated with its bug, must disagree with its reference on some generated input
-    let ω : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+    let oracle : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
     let mut bad := 0
     for (m, e, ref) in doMutants do
       let caught := (inputs 2).any fun xs =>
-        ref xs != (e.denote ω .nil (.cons (xs.getD 1 0) (.cons (xs.getD 0 0) .nil)) World.init).1
+        ref xs != (e.denote oracle .nil (.cons (xs.getD 1 0) (.cons (xs.getD 0 0) .nil)) World.init).1
       IO.println s!"{if caught then "caught" else "MISSED"} {m}"
       unless caught do bad := bad + 1
     return if bad == 0 then 0 else 1
@@ -538,18 +538,18 @@ def main (args : List String) : IO UInt32 := do
     | none => IO.eprintln s!"unknown program {name}"; return 2
     | some e =>
       let t := linuxOf (← envLinuxName)
-      let κ := t.κ
+      let costModel := t.costModel
       let inp := (← IO.FS.readBinFile input).toList
-      let ω := inputOracle inp
+      let oracle := inputOracle inp
       let p := e.prog
-      let some n := (List.range 1000).find? (p.halted ω ·)
+      let some n := (List.range 1000).find? (p.halted oracle ·)
         | IO.eprintln s!"{name} does not exit within 1000 reactor steps"; return 1
-      IO.println s!"stack {p.stackBytes t.φ}"
-      IO.println s!"steps {n + 1} {p.stepCost 0 ω κ} {p.stepCost 1 ω κ}"
-      let evs := p.events ω n
+      IO.println s!"stack {p.stackBytes t.frameModel}"
+      IO.println s!"steps {n + 1} {p.stepCost 0 oracle costModel} {p.stepCost 1 oracle costModel}"
+      let evs := p.events oracle n
       for j in List.range evs.length do
-        let k := ((List.range (n + 1)).find? fun k => (p.events ω k).length > j).getD n
-        IO.println s!"event {j} {((List.range (k + 1)).map fun i => p.stepCost i ω κ).sum} {k}"
+        let k := ((List.range (n + 1)).find? fun k => (p.events oracle k).length > j).getD n
+        IO.println s!"event {j} {((List.range (k + 1)).map fun i => p.stepCost i oracle costModel).sum} {k}"
       return 0
   | "loader-a64" :: dir :: rest =>
     -- the arm64 loader model's start, to compare with the kernel's

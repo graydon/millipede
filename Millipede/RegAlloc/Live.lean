@@ -338,7 +338,7 @@ def flex (P : Prog) (lf : LiveFn := .of) : Flex P where
     cases h : lf.live P <;> simp only [h, R] at h1 h2 ⊢
     · exact h1.trans h2
     · exact rel_trans P _ h1 h2
-  step {κ D ω s t s'} hR hs := by
+  step {costModel D oracle s t s'} hR hs := by
     cases h : lf.live P <;> simp only [h, R] at hR ⊢
     · subst hR; exact ⟨s', hs, rfl⟩
     · exact step_sim (checked_of (lf.ok P _ h)) hR hs

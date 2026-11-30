@@ -7,17 +7,17 @@ How they are produced: `scripts/measure.sh` (static: instruction lines of the ex
 of the ELF, by objdump; dynamic: instructions executed under `qemu-x86_64
 -one-insn-per-tb -d exec`), `scripts/proof-burden.sh` (the classifier of `#mp_report`,
 Millipede/Meta/Burden.lean), `scripts/census.lean` (safety proofs; usage in its header), and
-`scripts/kappa.lean` (checks and searches the `X64.κ` and `A64.κ` weights). The programs measured are the `mpc` instances
+`scripts/kappa.lean` (checks and searches the `X64.costModel` and `A64.costModel` weights). The programs measured are the `mpc` instances
 (`Examples.registry`, Millipede/Top/Examples.lean), the differential suite's one-case harnesses
 (Tests/Differential/) and the cost programs.
 
 ## Generated code and instruction counts
 
 The cost models, whose weights design/resources.md explains, are
-`X64.κ` word 32, iter 64, loop 16, prim 36, div 46, mem 28, place 5, ref 40, call 15, ext 18,
-ite 11, ctor 14, atom 5, let 4, match 0; `A64.κ` word 29, iter 59, loop 13, prim 36, div 37,
-mem 27, place 5, ref 39, call 18, ext 19, ite 10, ctor 9, atom 5, let 3, match 0, and `RV64.κ`
-has the weights of `A64.κ` except word 27 and div 39. None of them refuses any program of
+`X64.costModel` word 32, iter 64, loop 16, prim 36, div 46, mem 28, place 5, ref 40, call 15, ext 18,
+ite 11, ctor 14, atom 5, let 4, match 0; `A64.costModel` word 29, iter 59, loop 13, prim 36, div 37,
+mem 27, place 5, ref 39, call 18, ext 19, ite 10, ctor 9, atom 5, let 3, match 0, and `RV64.costModel`
+has the weights of `A64.costModel` except word 27 and div 39. None of them refuses any program of
 scripts/kappa.lean (4,608 compilations each: every program, pass configuration and
 register-allocation setting).
 
@@ -51,7 +51,7 @@ five `put`s of 32-byte values and five `get`s):
 The HTTP server of Examples/Httpd, on three pipelined requests of 18 headers each: `p.stackBytes`
 2,600 / 2,656 against a stack of 424 / 496 and a request of 456 / 512; step bound 27,228,940,954 /
 26,380,569,755 against a largest step of 85,335 / 87,793, in which the
-source takes 1,474,266 steps under `X64.κ`.
+source takes 1,474,266 steps under `X64.costModel`.
 
 What separates the bounds from the runs: every loop is charged its full count (`upper`'s write
 loop 64 times, run once), a branch its dearer arm, and each

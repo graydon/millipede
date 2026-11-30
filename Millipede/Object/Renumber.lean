@@ -58,8 +58,8 @@ def State.ren (π : Nat → Nat) (s : State) : State :=
   cases i <;> rfl
 
 /-- Executing a renamed instruction of a renamed function in a renamed state renames the result. -/
-theorem exec_ren (π : Nat → Nat) (n : String) (κ : CostModel) (D : UInt64) (ω : Oracle) (fn : Fn) (i : Instr)
-    (s : State) : exec κ D ω (fn.renN π n) (i.ren π) (s.ren π) = (exec κ D ω fn i s).map (State.ren π) := by
+theorem exec_ren (π : Nat → Nat) (n : String) (costModel : CostModel) (D : UInt64) (oracle : Oracle) (fn : Fn) (i : Instr)
+    (s : State) : exec costModel D oracle (fn.renN π n) (i.ren π) (s.ren π) = (exec costModel D oracle fn i s).map (State.ren π) := by
   cases i with
   | ret =>
     simp only [exec, State.ren, Instr.ren, Fn.renN]
@@ -87,8 +87,8 @@ namespace Renum
 variable {P Q : Prog} {π : Nat → Nat} {keep : Nat → Bool}
 
 /-- A step from a state whose functions are kept leads to such a state. -/
-theorem step_kept (h : Renum P Q π keep) {κ : CostModel} {D : UInt64} {ω : Oracle} {s s' : State}
-    (hk : Kept keep s) (hs : Lin.step κ D P ω s = some s') : Kept keep s' := by
+theorem step_kept (h : Renum P Q π keep) {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s s' : State}
+    (hk : Kept keep s) (hs : Lin.step costModel D P oracle s = some s') : Kept keep s' := by
   unfold Lin.step at hs
   split at hs
   · cases hs; exact hk
@@ -119,9 +119,9 @@ theorem step_kept (h : Renum P Q π keep) {κ : CostModel} {D : UInt64} {ω : Or
 
 /-- A kept function of `P` that exists runs in `Q` as in `P`: a step of `Q` from the renamed state
 is the renamed step of `P`, and either both are stuck or neither is. -/
-theorem step_ren_eq (h : Renum P Q π keep) {κ : CostModel} {D : UInt64} {ω : Oracle} {s : State}
+theorem step_ren_eq (h : Renum P Q π keep) {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s : State}
     (hk : keep s.fn = true) (hf : (P.funs[s.fn]?).isSome = true) :
-    Lin.step κ D Q ω (s.ren π) = (Lin.step κ D P ω s).map (State.ren π) := by
+    Lin.step costModel D Q oracle (s.ren π) = (Lin.step costModel D P oracle s).map (State.ren π) := by
   unfold Lin.step
   by_cases hw : s.world.halted = true
   · simp [State.ren, hw]
@@ -135,14 +135,14 @@ theorem step_ren_eq (h : Renum P Q π keep) {κ : CostModel} {D : UInt64} {ω : 
     | some i =>
       simp only [Option.map_some, Instr.memOk_ren, h.mem]
       split
-      · have := exec_ren π n κ D ω fn i s
+      · have := exec_ren π n costModel D oracle fn i s
         simp only [State.ren, Fn.renN] at this
         exact this
       · rfl
 
-theorem step_ren (h : Renum P Q π keep) {κ : CostModel} {D : UInt64} {ω : Oracle} {s s' : State}
+theorem step_ren (h : Renum P Q π keep) {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s s' : State}
     (hk : keep s.fn = true)
-    (hs : Lin.step κ D P ω s = some s') : Lin.step κ D Q ω (s.ren π) = some (s'.ren π) := by
+    (hs : Lin.step costModel D P oracle s = some s') : Lin.step costModel D Q oracle (s.ren π) = some (s'.ren π) := by
   by_cases hw : s.world.halted = true
   · simp only [Lin.step, hw, ↓reduceIte, Option.some.injEq] at hs
     subst hs; simp [Lin.step, State.ren, hw]
@@ -169,15 +169,15 @@ theorem callMax_ren (accP accQ : List Nat) : ∀ code : List Instr,
 
 /-- In a program whose calls go down, a function's need is its frame plus the largest need of its
 callees. -/
-theorem need_eq {φ : FrameModel} {fs : List Fn} {i : Nat} {fn : Fn} (hf : fs[i]? = some fn)
+theorem need_eq {frameModel : FrameModel} {fs : List Fn} {i : Nat} {fn : Fn} (hf : fs[i]? = some fn)
     (hd : ∀ g a d, Instr.call g a d ∈ fn.code → g < i) :
-    (needs φ fs).getD i 0 = φ.frame fn.frame + callMax (needs φ fs) fn.code := by
-  rw [List.getD_eq_getElem?_getD, needs_get φ fs i fn hf, Option.getD_some, fnNeed,
+    (needs frameModel fs).getD i 0 = frameModel.frame fn.frame + callMax (needs frameModel fs) fn.code := by
+  rw [List.getD_eq_getElem?_getD, needs_get frameModel fs i fn hf, Option.getD_some, fnNeed,
     callMax_take _ _ _ hd]
 
-theorem needs_ren (h : Renum P Q π keep) (φ : FrameModel) :
+theorem needs_ren (h : Renum P Q π keep) (frameModel : FrameModel) :
     ∀ n i fn, i < n → keep i = true → P.funs[i]? = some fn →
-      (needs φ Q.funs).getD (π i) 0 = (needs φ P.funs).getD i 0
+      (needs frameModel Q.funs).getD (π i) 0 = (needs frameModel P.funs).getD i 0
   | 0, _, _, hi, _, _ => absurd hi (Nat.not_lt_zero _)
   | n + 1, i, fn, hi, hki, hf => by
     obtain ⟨nm, hq⟩ := h.funs i fn hki hf
@@ -194,13 +194,13 @@ theorem needs_ren (h : Renum P Q π keep) (φ : FrameModel) :
     intro g a d hm
     obtain ⟨hg, -, hkg⟩ := h.down i fn hki hf g a d hm
     have hgl : g < P.funs.length := Nat.lt_trans hg (List.getElem?_eq_some_iff.1 hf).1
-    exact needs_ren h φ n g P.funs[g] (by omega) hkg (List.getElem?_eq_getElem hgl)
+    exact needs_ren h frameModel n g P.funs[g] (by omega) hkg (List.getElem?_eq_getElem hgl)
 
-theorem stackBytes_eq (h : Renum P Q π keep) (φ : FrameModel) :
-    Q.stackBytes φ = P.stackBytes φ := by
+theorem stackBytes_eq (h : Renum P Q π keep) (frameModel : FrameModel) :
+    Q.stackBytes frameModel = P.stackBytes frameModel := by
   unfold Prog.stackBytes
   rw [h.main]
-  exact needs_ren h φ (P.main + 1) P.main (P.funs[P.main]'h.mainLt) (Nat.lt_succ_self _)
+  exact needs_ren h frameModel (P.main + 1) P.main (P.funs[P.main]'h.mainLt) (Nat.lt_succ_self _)
     h.mainKeep (List.getElem?_eq_getElem h.mainLt)
 
 /-! ### Well-formedness -/
@@ -247,7 +247,7 @@ def lockStep (h : Renum P Q π keep) (hwf : P.Wf → Q.Wf) : RegAlloc.LockStep P
       obtain ⟨nm, hq⟩ := h.funs _ _ hk hf
       refine ⟨by simp [State.ren, hst], fn.renN π nm, l, hq, ?_⟩
       simp only [Fn.renN, List.getElem?_map, State.ren, hc, Option.map_some, Instr.ren]
-    stackBytes := fun φ => by rw [FrameModel.words_zero, h.stackBytes_eq]; exact Nat.le_refl _
+    stackBytes := fun frameModel => by rw [FrameModel.words_zero, h.stackBytes_eq]; exact Nat.le_refl _
     wf := hwf }
 
 /-- The lock-step refinement of `Q` by `P` when `P` renumbers into `Q`, read backwards: `P` may
@@ -276,7 +276,7 @@ def lockBack (h : Renum P Q π keep) (hin : ∀ i, keep i = true → i < P.funs.
       simp only [Fn.renN, List.getElem?_map, Option.map_eq_some_iff] at hc
       obtain ⟨x, hx, he⟩ := hc
       cases x <;> simp_all [Instr.ren]
-    stackBytes := fun φ => by rw [FrameModel.words_zero, h.stackBytes_eq]; exact Nat.le_refl _
+    stackBytes := fun frameModel => by rw [FrameModel.words_zero, h.stackBytes_eq]; exact Nat.le_refl _
     wf := fun _ => hwf }
 
 /-- `lockStep` as a refinement. -/
@@ -305,7 +305,7 @@ def lockAfter {P0 : Prog} {k c : Nat} (L : RegAlloc.Lock P0 P k c) (h : Renum P 
     obtain ⟨t, h₁, h₂⟩ := hR
     obtain ⟨ht1, ht2⟩ := L.boundary h₁ h1 h2
     exact (h.lockStep hwf).boundary h₂ ht1 ht2
-  stackBytes φ := by rw [h.stackBytes_eq]; exact L.stackBytes φ
+  stackBytes frameModel := by rw [h.stackBytes_eq]; exact L.stackBytes frameModel
   wf hw := hwf (L.wf hw)
 
 /-! ### The check -/

@@ -33,10 +33,10 @@ namespace Millipede.Asm
 
 /-! ## Relocations and bytes -/
 
-theorem applyRelocs_append (σ : String → Option UInt64) (base : UInt64) (sec : Nat) :
+theorem applyRelocs_append (symTab : String → Option UInt64) (base : UInt64) (sec : Nat) :
     ∀ (r₁ r₂ : List Reloc) (bs : List UInt8),
-      applyRelocs σ base sec (r₁ ++ r₂) bs =
-        (applyRelocs σ base sec r₁ bs).bind (applyRelocs σ base sec r₂)
+      applyRelocs symTab base sec (r₁ ++ r₂) bs =
+        (applyRelocs symTab base sec r₁ bs).bind (applyRelocs symTab base sec r₂)
   | [], _, _ => rfl
   | r :: r₁, r₂, bs => by
     simp only [List.cons_append, applyRelocs]
@@ -45,25 +45,25 @@ theorem applyRelocs_append (σ : String → Option UInt64) (base : UInt64) (sec 
       · rfl
       · split
         · rfl
-        · exact applyRelocs_append σ base sec r₁ r₂ _
-    · exact applyRelocs_append σ base sec r₁ r₂ _
+        · exact applyRelocs_append symTab base sec r₁ r₂ _
+    · exact applyRelocs_append symTab base sec r₁ r₂ _
 
 /-- Relocations applied in two batches. -/
-theorem applyRelocs_append_some {σ : String → Option UInt64} {base : UInt64} {sec : Nat}
+theorem applyRelocs_append_some {symTab : String → Option UInt64} {base : UInt64} {sec : Nat}
     {r₁ r₂ : List Reloc} {bs X : List UInt8}
-    (h : applyRelocs σ base sec (r₁ ++ r₂) bs = some X) :
-    ∃ Y, applyRelocs σ base sec r₁ bs = some Y ∧ applyRelocs σ base sec r₂ Y = some X := by
+    (h : applyRelocs symTab base sec (r₁ ++ r₂) bs = some X) :
+    ∃ Y, applyRelocs symTab base sec r₁ bs = some Y ∧ applyRelocs symTab base sec r₂ Y = some X := by
   rw [applyRelocs_append] at h
-  cases h₁ : applyRelocs σ base sec r₁ bs <;> simp_all
+  cases h₁ : applyRelocs symTab base sec r₁ bs <;> simp_all
 
 /-- Relocations that patch other sections leave a section unchanged. -/
-theorem applyRelocs_other (σ : String → Option UInt64) (base : UInt64) (sec : Nat) :
+theorem applyRelocs_other (symTab : String → Option UInt64) (base : UInt64) (sec : Nat) :
     ∀ (rs : List Reloc) (bs : List UInt8), (∀ r ∈ rs, r.sec ≠ sec) →
-      applyRelocs σ base sec rs bs = some bs
+      applyRelocs symTab base sec rs bs = some bs
   | [], _, _ => rfl
   | r :: rs, bs, h => by
     simp only [applyRelocs, h r List.mem_cons_self, ↓reduceIte]
-    exact applyRelocs_other σ base sec rs bs fun r' hr => h r' (List.mem_cons_of_mem _ hr)
+    exact applyRelocs_other symTab base sec rs bs fun r' hr => h r' (List.mem_cons_of_mem _ hr)
 
 theorem toNat_add_ofNat {b : UInt64} {n : Nat} (h : b.toNat + n < 2 ^ 64) :
     (b + UInt64.ofNat n).toNat = b.toNat + n := by
@@ -145,14 +145,14 @@ end
 /-! ## The laws of an assembler -/
 
 section
-variable (σ : String → Option UInt64) (base : UInt64) (N : Nat)
+variable (symTab : String → Option UInt64) (base : UInt64) (N : Nat)
   (ρ : Ref → Option UInt64) (lab : Nat → Option Nat)
 
 /-- The facts that the assembler's resolution of local labels shares with the Asm resolution.
 Labels that the assembler knows at section offset `t` resolve to `base + t`, symbols resolve by
-`σ`, and the section of `N` bytes from `base` does not wrap around the address space. -/
+`symTab`, and the section of `N` bytes from `base` does not wrap around the address space. -/
 structure Agree : Prop where
-  sym : ∀ s, ρ (.sym s) = σ s
+  sym : ∀ s, ρ (.sym s) = symTab s
   label : ∀ l t, lab l = some t → ρ (.label l) = some (base + UInt64.ofNat t) ∧ t ≤ N
   wrap : base.toNat + N < 2 ^ 64
 end
@@ -164,10 +164,10 @@ structure Assembler.Laws {A : Arch} (asm : Assembler A) : Prop where
   sec : ∀ lab off si bs rs, asm.asmSI lab off si = .ok (bs, rs) → ∀ r ∈ rs, r.sec = textSec
   resolve_size : ∀ ρ a si i e, A.resolve ρ a si = some i → A.isa.encode i = some e →
     e.length = A.size si
-  spec : ∀ {σ base N ρ lab}, Agree σ base N ρ lab → ∀ {off si bs rs},
+  spec : ∀ {symTab base N ρ lab}, Agree symTab base N ρ lab → ∀ {off si bs rs},
     asm.asmSI lab off si = .ok (bs, rs) → ∀ (pre post : List UInt8) {X : List UInt8},
     pre.length = off → off + A.size si ≤ N →
-    applyRelocs σ base textSec rs (pre ++ bs ++ post) = some X →
+    applyRelocs symTab base textSec rs (pre ++ bs ++ post) = some X →
     ∃ i e, A.resolve ρ (base + UInt64.ofNat off) si = some i ∧ A.isa.encode i = some e ∧
       X = pre ++ e ++ post
 
@@ -232,12 +232,12 @@ theorem asmFns_relocs (hl : asm.Laws) {ex : List String} : ∀ (fs : List (Fn A)
     · exact asmFns_relocs hl fs _ _ _ _ hq r hr
 
 /-- After its relocations, the bytes of a sequence are its resolved code, encoded. -/
-theorem asmSeq_spec (hl : asm.Laws) {σ : String → Option UInt64} {base : UInt64} {N : Nat}
-    {ρ : Ref → Option UInt64} {lab : Nat → Option Nat} (hA : Agree σ base N ρ lab) :
+theorem asmSeq_spec (hl : asm.Laws) {symTab : String → Option UInt64} {base : UInt64} {N : Nat}
+    {ρ : Ref → Option UInt64} {lab : Nat → Option Nat} (hA : Agree symTab base N ρ lab) :
     ∀ (is : List A.SInstr) (off : Nat) (bs : List UInt8) (rs : List Reloc),
       asmSeq asm lab off is = .ok (bs, rs) → ∀ (pre post : List UInt8) (X : List UInt8),
       pre.length = off → off + bs.length ≤ N →
-      applyRelocs σ base textSec rs (pre ++ bs ++ post) = some X →
+      applyRelocs symTab base textSec rs (pre ++ bs ++ post) = some X →
       ∃ ins code, resolveAt A ρ (base + UInt64.ofNat off) is = some ins ∧
         encodeAll A.isa ins = some code ∧ X = pre ++ code ++ post
   | [], off, bs, rs, h, pre, post, X, _, _, hX => by
@@ -295,15 +295,15 @@ theorem resolveAt_split (hl : asm.Laws) {ρ : Ref → Option UInt64} :
         hl.resolve_size _ _ _ _ _ h₁ he]
 
 /-- After the relocations, each function's bytes are its resolved code. -/
-theorem asmFns_spec (hl : asm.Laws) {ex : List String} {σ : String → Option UInt64}
+theorem asmFns_spec (hl : asm.Laws) {ex : List String} {symTab : String → Option UInt64}
     {base : UInt64} {N : Nat} (hw : base.toNat + N < 2 ^ 64) :
     ∀ (fs : List (Fn A)) (off : Nat) (bs : List UInt8) (rs : List Reloc)
       (ss : List Symbol), asmFns asm ex off fs = .ok (bs, rs, ss) →
       ∀ (pre post X : List UInt8), pre.length = off → off + bs.length ≤ N →
-      applyRelocs σ base textSec rs (pre ++ bs ++ post) = some X →
+      applyRelocs symTab base textSec rs (pre ++ bs ++ post) = some X →
       (∃ C, X = pre ++ C ++ post ∧ C.length = bs.length) ∧
       ∀ f ∈ fs, ∃ o code, (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ ss ∧
-        f.bytes σ (base + UInt64.ofNat o) = some code ∧ code <+: X.drop o
+        f.bytes symTab (base + UInt64.ofNat o) = some code ∧ code <+: X.drop o
   | [], off, bs, rs, ss, h, pre, post, X, _, _, hX => by
     cases h
     simp only [applyRelocs, List.append_nil, Option.some.injEq] at hX
@@ -312,7 +312,7 @@ theorem asmFns_spec (hl : asm.Laws) {ex : List String} {σ : String → Option U
     obtain ⟨bf, rf, bs', rs', ss', hp, hq, rfl, rfl, rfl⟩ := asmFns_cons_inv h
     simp only [List.length_append] at hN
     have hlenf := asmSeq_length hl _ _ _ _ hp
-    have hA : Agree σ base N (f.refAddr σ (base + UInt64.ofNat off)) (fnLabels f off) := by
+    have hA : Agree symTab base N (f.refAddr symTab (base + UInt64.ofNat off)) (fnLabels f off) := by
       refine ⟨fun _ => rfl, fun l t ht => ?_, hw⟩
       simp only [fnLabels] at ht
       split at ht
@@ -330,7 +330,7 @@ theorem asmFns_spec (hl : asm.Laws) {ex : List String} {σ : String → Option U
     obtain ⟨⟨C, hC, hCl⟩, hrest⟩ := asmFns_spec hl hw fs _ bs' rs' ss' hq
       (pre ++ code) post X (by simp [hpre, hsz, hlenf])
       (by simp [hlenf]; omega) (by simpa using hX)
-    have hbytes : f.bytes σ (base + UInt64.ofNat off) = some code := by
+    have hbytes : f.bytes symTab (base + UInt64.ofNat off) = some code := by
       simp only [Fn.bytes, Fn.resolve]
       rw [hins]; exact hcode
     refine ⟨⟨code ++ C, by simp [hC], by simp [hCl, hsz, hlenf]⟩, ?_⟩
@@ -377,18 +377,18 @@ theorem assembleObj_names {ex : List String} {P : Prog A} {obj : Obj}
   · cases h
 
 /-- The assembler law. For any placement `base` of `.text` that does not wrap around the address
-space and any symbol assignment `σ`, once the relocations are applied, the bytes at each
+space and any symbol assignment `symTab`, once the relocations are applied, the bytes at each
 function's symbol are exactly that function's code resolved at that address. -/
 theorem assembleObj_text (hl : asm.Laws) {ex : List String} {P : Prog A} {obj : Obj}
     (h : assembleObj asm ex P = .ok obj) :
     ∃ text, obj.sections[textSec]? = some ⟨".text", .text, asm.align, text, 0⟩ ∧ text.length < 2 ^ 31 ∧
-      ∀ (σ : String → Option UInt64) (base : UInt64) (X : List UInt8),
-        base.toNat + text.length < 2 ^ 64 → applyRelocs σ base textSec obj.relocs text = some X →
+      ∀ (symTab : String → Option UInt64) (base : UInt64) (X : List UInt8),
+        base.toNat + text.length < 2 ^ 64 → applyRelocs symTab base textSec obj.relocs text = some X →
         X.length = text.length ∧
         ∀ f ∈ P.funs, ∃ o code, (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ obj.symbols ∧
-          f.bytes σ (base + UInt64.ofNat o) = some code ∧ code <+: X.drop o := by
+          f.bytes symTab (base + UInt64.ofNat o) = some code ∧ code <+: X.drop o := by
   obtain ⟨text, relocs, fsyms, hq, hlen, rfl⟩ := assembleObj_inv h
-  refine ⟨text, rfl, hlen, fun σ base X hw hX => ?_⟩
+  refine ⟨text, rfl, hlen, fun symTab base X hw hX => ?_⟩
   obtain ⟨⟨C, hC, hCl⟩, hf⟩ := asmFns_spec hl hw P.funs 0 text relocs fsyms hq [] [] X rfl
     (by omega) (by simpa using hX)
   refine ⟨by simp [hC, hCl], fun f hfm => ?_⟩
@@ -400,18 +400,18 @@ yields that instruction, resolved at its address. -/
 theorem assembleObj_decode (hl : asm.Laws) {ex : List String} {P : Prog A} {obj : Obj}
     (h : assembleObj asm ex P = .ok obj) :
     ∃ text, obj.sections[textSec]? = some ⟨".text", .text, asm.align, text, 0⟩ ∧
-      ∀ (σ : String → Option UInt64) (base : UInt64) (X : List UInt8),
-        base.toNat + text.length < 2 ^ 64 → applyRelocs σ base textSec obj.relocs text = some X →
+      ∀ (symTab : String → Option UInt64) (base : UInt64) (X : List UInt8),
+        base.toNat + text.length < 2 ^ 64 → applyRelocs symTab base textSec obj.relocs text = some X →
         ∀ f ∈ P.funs, ∃ (o : Nat) (ins : List A.isa.Instr),
           (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ obj.symbols ∧
-          f.resolve σ (base + UInt64.ofNat o) = some ins ∧ ins.length = f.code.length ∧
+          f.resolve symTab (base + UInt64.ofNat o) = some ins ∧ ins.length = f.code.length ∧
           ∀ k (hk : k < ins.length), ∃ e, A.isa.encode ins[k] = some e ∧
             A.isa.decode (X.drop (o + seqSize A (f.code.take k))) = some (ins[k], e.length) := by
   obtain ⟨text, hsec, _, hlaw⟩ := assembleObj_text hl h
-  refine ⟨text, hsec, fun σ base X hw hX f hf => ?_⟩
-  obtain ⟨o, code, hs, hb, hp⟩ := (hlaw σ base X hw hX).2 f hf
+  refine ⟨text, hsec, fun symTab base X hw hX f hf => ?_⟩
+  obtain ⟨o, code, hs, hb, hp⟩ := (hlaw symTab base X hw hX).2 f hf
   simp only [Fn.bytes] at hb
-  cases hr : f.resolve σ (base + UInt64.ofNat o) with
+  cases hr : f.resolve symTab (base + UInt64.ofNat o) with
   | none => rw [hr] at hb; cases hb
   | some ins =>
     rw [hr] at hb

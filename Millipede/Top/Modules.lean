@@ -310,13 +310,13 @@ def Mod.unitTargets : List Target := targets.filter fun t => (Mod.Tgt.of? t {}).
 It is `p` after the Core passes of `o` at the target's cost and frame models, or `p` itself when
 `p` fails the checks before lowering, which the lowering then reports. -/
 def Mod.optimized (o : Compile.Options) (t : Target) (p : Program) : Program :=
-  if Compile.checks p then o.opt.optimize t.κ t.φ p else p
+  if Compile.checks p then o.opt.optimize t.costModel t.frameModel p else p
 
 /-- The program that module compilation compiles is an optimisation of the source. -/
 theorem Mod.optimized_sim (o : Compile.Options) (t : Target) (p : Program) :
-    (Mod.optimized o t p).Sim t.κ t.φ p := by
+    (Mod.optimized o t p).Sim t.costModel t.frameModel p := by
   unfold Mod.optimized; split
-  · exact o.opt.optimize_sim t.κ t.φ p
+  · exact o.opt.optimize_sim t.costModel t.frameModel p
   · exact Opt.Sim.refl p
 
 /-- The program of entry `e` after the Core passes of the default options, in which the inliner
@@ -330,7 +330,7 @@ def Entry.optimized (e : Entry) (t : Target) : Program × Except String Compile.
     let q := l.lp.closed
     if o.opt.passes.isEmpty || !Compile.checksT l.T q then (q, Compile.lowerAtT l.T q)
     else
-      let st := o.opt.optimizeT t.κ t.φ q l.T l.coh l.T_distinct
+      let st := o.opt.optimizeT t.costModel t.frameModel q l.T l.coh l.T_distinct
       (st.prog, Compile.lowerAtSt st)
   | none => let q := Mod.optimized o t e.prog; (q, Compile.lowerAt q)
 
@@ -344,11 +344,11 @@ theorem Entry.optimized_eq (e : Entry) (t : Target) (h : e.lib = none) :
 gives it. -/
 def Entry.lowered (e : Entry) (t : Target) : Except String Compile.Lowered := (e.optimized t).2
 
-/-- The arguments that pass the variables of the context `ps`, in order, into a context `Γ` that
+/-- The arguments that pass the variables of the context `ps`, in order, into a context `varTypes` that
 holds them where `f` says. -/
-def varArgs (Γ : List Ty) : (ps : List Ty) → (∀ {t : Ty}, Mem t ps → Mem t Γ) → Args Γ ps
+def varArgs (varTypes : List Ty) : (ps : List Ty) → (∀ {t : Ty}, Mem t ps → Mem t varTypes) → Args varTypes ps
   | [], _ => .nil
-  | _ :: ps, f => .cons (.var (f .here)) (varArgs Γ ps fun m => f (.there m))
+  | _ :: ps, f => .cons (.var (f .here)) (varArgs varTypes ps fun m => f (.there m))
 
 /-- The lowered program `l` with the functions `extras` added, each as the table lowering makes
 the callee of a call of it, together with the functions it calls. A function already in the table
@@ -363,8 +363,8 @@ def Mod.withExtras (T : FnTable) (extras : FnTable) (l : Compile.Lowered) : Comp
     (Flat.Tab.addFnT { f with name := (f.name.splitOn "#").headD f.name } t).2) ⟨#[], ∅⟩, ∅, ∅⟩
   let st := extras.foldl (fun st f =>
     if f.body.memOk then
-      (Flat.lowerT (T ++ extras) (.callB f.name f.body (varArgs f.ps f.ps id)) .none
-        ⟨Flat.paramLocs f.body.wordParam f.ps 0 0, Flat.ctxSize f.ps, 0⟩ st).2
+      (Flat.lowerT (T ++ extras) (.callB f.name f.body (varArgs f.params f.params id)) .none
+        ⟨Flat.paramLocs f.body.wordParam f.params 0 0, Flat.ctxSize f.params, 0⟩ st).2
     else st) st0
   { l with tab := { l.tab with funs := Flat.Tab.nameFns st.t.fns.toList } }
 

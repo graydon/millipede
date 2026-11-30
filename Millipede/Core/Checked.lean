@@ -31,19 +31,19 @@ The headline theorem is `Exp.readChk_safe`. Its proof reads the shifted place th
 
 namespace Millipede
 
-variable {Δ : List FSig} {S : FEnv Δ}
+variable {fnSigs : List FSig} {S : FEnv fnSigs}
 
 /-- Weakens an atom under one more binder. -/
-def Atom.shift {Γ : List Ty} {s t : Ty} : Atom Γ t → Atom (s :: Γ) t
+def Atom.shift {varTypes : List Ty} {s t : Ty} : Atom varTypes t → Atom (s :: varTypes) t
   | .var m => .var (.there m)
   | .lit v => .lit v
 
-@[simp] theorem Atom.denote_shift {Γ : List Ty} {s t : Ty} (a : Atom Γ t) (x : s.carrier)
-    (env : Env Γ) : a.shift.denote (.cons x env) = a.denote env := by
+@[simp] theorem Atom.denote_shift {varTypes : List Ty} {s t : Ty} (a : Atom varTypes t) (x : s.carrier)
+    (env : Env varTypes) : a.shift.denote (.cons x env) = a.denote env := by
   cases a <;> rfl
 
 /-- Weakens a place under one more binder. -/
-def Place.shift {Γ : List Ty} {s : Ty} : {t : Ty} → Place Γ t → Place (s :: Γ) t
+def Place.shift {varTypes : List Ty} {s : Ty} : {t : Ty} → Place varTypes t → Place (s :: varTypes) t
   | _, .var m => .var (.there m)
   | _, .field p l => .field p.shift l
   | _, .index (dflt := _) p i => .index p.shift i.shift
@@ -53,8 +53,8 @@ def Place.shift {Γ : List Ty} {s : Ty} : {t : Ty} → Place Γ t → Place (s :
   | _, .rangeS m lo len => .rangeS (.there m) lo.shift len.shift
   | _, .pair2S (dflt := _) m i j => .pair2S (.there m) i.shift j.shift
 
-@[simp] theorem Place.get_shift {Γ : List Ty} {s t : Ty} (p : Place Γ t) (x : s.carrier)
-    (env : Env Γ) : p.shift.get (.cons x env) = p.get env := by
+@[simp] theorem Place.get_shift {varTypes : List Ty} {s t : Ty} (p : Place varTypes t) (x : s.carrier)
+    (env : Env varTypes) : p.shift.get (.cons x env) = p.get env := by
   induction p with
   | var => rfl
   | field p l ih => simp [Place.shift, Place.get, ih]
@@ -65,8 +65,8 @@ def Place.shift {Γ : List Ty} {s : Ty} : {t : Ty} → Place Γ t → Place (s :
   | rangeS m lo len => simp only [Place.shift, Place.get, Atom.denote_shift]; rfl
   | pair2S m i j => simp only [Place.shift, Place.get, Atom.denote_shift]; rfl
 
-@[simp] theorem Place.ok_shift {Γ : List Ty} {s t : Ty} (p : Place Γ t) (x : s.carrier)
-    (env : Env Γ) : p.shift.ok (.cons x env) ↔ p.ok env := by
+@[simp] theorem Place.ok_shift {varTypes : List Ty} {s t : Ty} (p : Place varTypes t) (x : s.carrier)
+    (env : Env varTypes) : p.shift.ok (.cons x env) ↔ p.ok env := by
   induction p with
   | var => simp [Place.shift, Place.ok]
   | field p l ih => simp [Place.shift, Place.ok, ih]
@@ -83,15 +83,15 @@ def Place.shift {Γ : List Ty} {s : Ty} : {t : Ty} → Place Γ t → Place (s :
 
 /-- The checked form of reading a place with obligations, such as `a[i]?` or a slice element,
 which is `ok v` when the obligations hold and `err ()` otherwise. -/
-def Exp.readChk {Γ : List Ty} {t : Ty} (p : Place Γ t) (h : p.checkable = true) :
-    Exp Δ Γ (.result .unit t) :=
+def Exp.readChk {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (h : p.checkable = true) :
+    Exp fnSigs varTypes (.result .unit t) :=
   .let_ (.guard (.valid p h))
     (.match_ (.var .here) (.err (.lit ()))
       (.let_ (.read p.shift.shift) (.ok (.var .here))))
 
 /-- The checked read has no obligation left, so it is safe everywhere. -/
-theorem Exp.readChk_safe {Γ : List Ty} {t : Ty} (ω : Oracle) (p : Place Γ t)
-    (h : p.checkable = true) (env : Env Γ) (w : World) : (Exp.readChk p h).safe ω S env w := by
+theorem Exp.readChk_safe {varTypes : List Ty} {t : Ty} (oracle : Oracle) (p : Place varTypes t)
+    (h : p.checkable = true) (env : Env varTypes) (w : World) : (Exp.readChk p h).safe oracle S env w := by
   simp only [Exp.readChk, Exp.safe, Exp.denote, Guard.denote, Atom.denote, Env.get_here,
     Place.ok_shift]
   refine ⟨trivial, fun _ _ => trivial, fun a ha => ⟨?_, trivial⟩⟩

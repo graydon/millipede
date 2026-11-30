@@ -35,7 +35,7 @@ is the one given here, for every oracle, and carries that to the compiled bytes.
   are what the buffer held before: zeros, or bytes an earlier reply delivered beyond its count.
 * `kvProto.answers bs` gives the bytes of the responses to the requests at the front of `bs` and
   the exit status: 0 when the bytes end after a request, 1 at the first request that does not
-  parse. `kvProto.trace ω` is the whole trace: the reads, then one `write(1, …)` of each
+  parse. `kvProto.trace oracle` is the whole trace: the reads, then one `write(1, …)` of each
   response, then `exit` with the status. It is the whole trace of the abstract machine
   `kvProto.machine` under each oracle, because every request takes at least one byte
   (`kvProto_shrinks`).

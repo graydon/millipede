@@ -63,10 +63,10 @@ theorem encodeAll_eq : ∀ {is : List Instr} {bs : List UInt8}, Asm.encodeAll is
 
 /-- The start sequence at an image's entry, as `Mac.startFn ms` placed there, branches to the
 address of `ms`. -/
-theorem startAt_eq {img : Image} {σ : String → Option UInt64} {m : Memory}
+theorem startAt_eq {img : Image} {symTab : String → Option UInt64} {m : Memory}
     (hm : ∀ a, m.bytes a = img.byteAt a) {ms : String} {bs : List UInt8} {t : UInt64}
-    (hb : (Mac.startFn ms).bytes σ img.entry = some bs) (hc : m.CodeAt img.entry bs)
-    (ht : σ ms = some t) : Mac.startAt img = some t := by
+    (hb : (Mac.startFn ms).bytes symTab img.entry = some bs) (hc : m.CodeAt img.entry bs)
+    (ht : symTab ms = some t) : Mac.startAt img = some t := by
   obtain ⟨ins, hr, he⟩ := Option.bind_eq_some_iff.mp hb
   have hcode : (Mac.startFn ms).code = ops Mac.startIs ++ [.fix .branch26 (.b false 0) (.sym ms)] := by
     simp [Asm.Fn.code, Mac.startFn]
@@ -75,7 +75,7 @@ theorem startAt_eq {img : Image} {σ : String → Option UInt64} {m : Memory}
   obtain ⟨i, rfl, hi⟩ := resolveAt_single hr'
   obtain ⟨t', imm, ht', rfl, hoff⟩ := resolve_b hi
   have htt : t' = t := by
-    have : σ ms = some t' := ht'
+    have : symTab ms = some t' := ht'
     rw [ht] at this; exact (Option.some.inj this).symm
   subst htt
   have hbs := encodeAll_eq he
@@ -303,9 +303,9 @@ theorem at_data (e : UInt64) {i : Nat} (hi : i < 2 ^ 14) :
 
 /-- The loader's memory holds what the routine relies on, when the GOT is where the routine
 computes it. -/
-theorem sys (e : UInt64) {σ : String → Option UInt64}
-    (hgot : ∀ D, σ endSym = some D → gotAt D = (got img).vaddr) (hsave : SaveOk σ (sysMem img e)) :
-    Sys σ (sysMem img e) := by
+theorem sys (e : UInt64) {symTab : String → Option UInt64}
+    (hgot : ∀ D, symTab endSym = some D → gotAt D = (got img).vaddr) (hsave : SaveOk symTab (sysMem img e)) :
+    Sys symTab (sysMem img e) := by
   have hL := libPage_length
   refine ⟨⟨Link.codeAt_of _ _ _ fun k hk => ?_, fun i hi => ?_⟩, fun D hD i hi => ?_, fun i hi => ?_,
     hsave⟩
@@ -350,8 +350,8 @@ theorem init_mac {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
     (ho : Asm.assemble asm (startMain A) = .ok obj)
     (hl : Link.link (linkConfig (Compile.linkConfigA64W k c P).stackSize) [obj] = .ok img)
     (hw : fmt.write img = .ok bs) :
-    ∃ e, Mac.startAt (MachO.padImage (2 ^ 14) img) = some e ∧ ∃ σ lo N,
-      InitP (plat {}) k c P A σ lo N ((img.withSystem (sysSegs img) e).init macos) := by
+    ∃ e, Mac.startAt (MachO.padImage (2 ^ 14) img) = some e ∧ ∃ symTab lo N,
+      InitP (plat {}) k c P A symTab lo N ((img.withSystem (sysSegs img) e).init macos) := by
   have hsel := select_ok hs
   obtain ⟨-, hml, -, hfk, hex⟩ := Sel.select_spec hsel
   have hbss : (startMain A).bss = [(Sel.memSym, P.mem), (saveSym, saveSize), (endSym, endSize)] :=
@@ -382,10 +382,10 @@ theorem init_mac {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
     have h := hI.endHi
     simp only [Image.stackPages, Sel.link_stackSize hl] at h
     exact h
-  have hsz : P.stackBytes (A64.φ.words k c) ≤ (linkConfig (Compile.linkConfigA64W k c P).stackSize).stackSize := by
+  have hsz : P.stackBytes (A64.frameModel.words k c) ≤ (linkConfig (Compile.linkConfigA64W k c P).stackSize).stackSize := by
     simp only [linkConfig, Compile.linkConfigA64W, Link.Config.a64Linux]
-    have := Nat.div_add_mod (P.stackBytes (A64.φ.words k c) + libStack + 2 ^ 14 - 1) (2 ^ 14)
-    have := Nat.mod_lt (P.stackBytes (A64.φ.words k c) + libStack + 2 ^ 14 - 1) (Nat.two_pow_pos 14)
+    have := Nat.div_add_mod (P.stackBytes (A64.frameModel.words k c) + libStack + 2 ^ 14 - 1) (2 ^ 14)
+    have := Nat.mod_lt (P.stackBytes (A64.frameModel.words k c) + libStack + 2 ^ 14 - 1) (Nat.two_pow_pos 14)
     omega
   have hst := (linkConfig (Compile.linkConfigA64W k c P).stackSize).stackTop.toNat_lt
   have hpb : (linkConfig (Compile.linkConfigA64W k c P).stackSize).pageBits = 14 := rfl
@@ -413,10 +413,10 @@ theorem init_mac {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
     exact Nat.mod_eq_zero_of_dvd this
   · have := st.lo_page; change _ % 2 ^ 14 = 0 at this; omega
   · rw [st.words]; show 2 ^ 11 * _ % 2 = 0; omega
-  · have h1 := Lin.frameBytes_le (A64.φ.words k c) P P.main
-    have h2 : P.frameBytes (A64.φ.words k c) P.main = A64.fsize (Sel.frameW k c fn'.frame) := by
-      simp [Lin.Prog.frameBytes, hfn', A64.φ, FrameModel.words]
-    have h3 : P.stackBytes (A64.φ.words k c) = (Lin.needs (A64.φ.words k c) P.funs).getD P.main 0 :=
+  · have h1 := Lin.frameBytes_le (A64.frameModel.words k c) P P.main
+    have h2 : P.frameBytes (A64.frameModel.words k c) P.main = A64.fsize (Sel.frameW k c fn'.frame) := by
+      simp [Lin.Prog.frameBytes, hfn', A64.frameModel, FrameModel.words]
+    have h3 : P.stackBytes (A64.frameModel.words k c) = (Lin.needs (A64.frameModel.words k c) P.funs).getD P.main 0 :=
       rfl
     have := st.size
     have := (A64.fsize_eq (Sel.frameW k c fn'.frame)).symm

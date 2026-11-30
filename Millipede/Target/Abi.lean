@@ -32,7 +32,7 @@ arguments and the call numbers differ. On x64 the number is in `rax`, the argume
 numbers 63, 64 and 93 from `include/uapi/asm-generic/unistd.h`. The system-call instruction itself
 belongs to the ISA.
 
-`Abi.trap ω` is the system-call handler given to `Isa.exec`. It changes only the registers and the
+`Abi.trap oracle` is the system-call handler given to `Isa.exec`. It changes only the registers and the
 world, through `World.call`, so the oracle answers system calls exactly as it answers source-level
 extern calls.
 -/
@@ -64,29 +64,29 @@ variable {isa : Isa} (abi : Abi isa)
 /-- The system-call handler, which performs the requested call against the oracle. The bytes
 of the reply go to the output buffers, at most each buffer's capacity, the result word goes to
 the registers, and the world records the event unless it has halted. -/
-def trap (ω : Oracle) (s : MState isa.Regs) : Option (MState isa.Regs) :=
+def trap (oracle : Oracle) (s : MState isa.Regs) : Option (MState isa.Regs) :=
   match abi.sysCall s with
   | some (c, nr) =>
-    let r := s.world.ask ω c nr
+    let r := s.world.ask oracle c nr
     (s.mem.writeAll (abi.sysOut s) (fitOut c.outCaps r.1.bytesOut)).map fun m =>
       { s with mem := m, regs := abi.sysRet r.1.result s.regs, world := r.2 }
   | none => none
 
 /-- A system call only stores to writable memory and only extends the trace. -/
-theorem trap_respects (ω : Oracle) (s s' : MState isa.Regs) (h : abi.trap ω s = some s') :
+theorem trap_respects (oracle : Oracle) (s s' : MState isa.Regs) (h : abi.trap oracle s = some s') :
     s.Respects s' := by
   unfold trap at h
   split at h
   · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.mp h
     refine ⟨Memory.writeAll_frame _ _ _ _ hm, ?_⟩
-    show s.world.events <+: (s.world.ask ω _ _).2.events
-    rw [World.ask_snd]; exact World.call_prefix ω _ _ _
+    show s.world.events <+: (s.world.ask oracle _ _).2.events
+    rw [World.ask_snd]; exact World.call_prefix oracle _ _ _
   · cases h
 
 /-- A machine step with this ABI's system calls respects memory and extends the trace. -/
-theorem step_respects (hl : isa.Laws) (ω : Oracle) {s s' : MState isa.Regs}
-    (h : isa.step (abi.trap ω) s = some s') : s.Respects s' :=
-  Isa.step_respects hl (abi.trap_respects ω) h
+theorem step_respects (hl : isa.Laws) (oracle : Oracle) {s s' : MState isa.Regs}
+    (h : isa.step (abi.trap oracle) s = some s') : s.Respects s' :=
+  Isa.step_respects hl (abi.trap_respects oracle) h
 
 end Abi
 

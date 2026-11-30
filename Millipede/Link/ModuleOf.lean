@@ -62,7 +62,7 @@ abbrev base : Nat := P.out.imports.length
 abbrev k : Nat := Compile.x64K P.o
 
 /-- The frame model of the x64 backend under the part's options. -/
-abbrev φ : FrameModel := Millipede.X64.φ.words (Compile.x64K P.o) (Compile.x64C P.o)
+abbrev frameModel : FrameModel := Millipede.X64.frameModel.words (Compile.x64K P.o) (Compile.x64C P.o)
 
 /-- The module's code: its selected functions and buffers, renamed into the names of its objects. -/
 def asm : Asm.Prog Millipede.X64.arch :=
@@ -93,9 +93,9 @@ observe. A call that halts returns zero words of the function's number, because 
 none from it and the outcome is then unique. The region base that the contract passes is not read:
 the function finds its memory from its argument words, and the region is the program's. -/
 def answers (D : UInt64) (M : Nat) (I : List Imp) (j : Nat) : Answers :=
-  fun ω _ vs h w o clk => ∃ f o', ArgsAt P.k vs f ∧
-    OReturns Millipede.X64.κ D (P.viewM M) I ω (P.base + j) f h w o' clk ∧
-    CallsMeet Millipede.X64.κ D (P.viewM M) I ω (linEntry (P.base + j) f h w) ∧
+  fun oracle _ vs h w o clk => ∃ f o', ArgsAt P.k vs f ∧
+    OReturns Millipede.X64.costModel D (P.viewM M) I oracle (P.base + j) f h w o' clk ∧
+    CallsMeet Millipede.X64.costModel D (P.viewM M) I oracle (linEntry (P.base + j) f h w) ∧
     (o'.world.halted = true →
       o'.rets = List.replicate ((P.ps.p[j]?.map (·.ret.length)).getD 0) 0) ∧
     o = o'.keep D M h
@@ -105,7 +105,7 @@ region is the `M` bytes at `D`: the entries from which its open Lin call answers
 from which the call ends and every call of an import that it makes meets the import's
 precondition. -/
 def Dom (D : UInt64) (M : Nat) (I : List Imp) (j : Nat) : EntryCond :=
-  fun ω b vs h w => ∃ o clk, P.answers D M I j ω b vs h w o clk
+  fun oracle b vs h w => ∃ o clk, P.answers D M I j oracle b vs h w o clk
 
 /-- The signature of the module's own function `j` with code `fn` and imports `I`, in a program
 whose data region is the `M` bytes at `D`. The function may write the whole region, which lies below
@@ -114,7 +114,7 @@ the stack of every thread. It reads the argument words whose pinned locations ar
 function's entry, and its precondition is its domain. -/
 noncomputable def sig (D : UInt64) (M : Nat) (I : List Imp) (j : Nat) (fn : Lin.Fn) : Sig :=
   { args := P.ar j, rets := fn.ret.length,
-    stack := (needsOpen P.φ I (viewP P.out P.ps)).getD (P.base + j) 0, memNeed := 0,
+    stack := (needsOpen P.frameModel I (viewP P.out P.ps)).getD (P.base + j) 0, memNeed := 0,
     data := fun _ => [(D, M)], cost := (P.answers D M I j).cost (P.cg j), base := .arg (P.ar j - 1),
     low := fun _ => [(D, M)],
     reads := fun i => decide (P.k + Compile.x64Args.getD i 0 ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0),
@@ -184,8 +184,8 @@ theorem moduleOf_sym {P : Part} (hs : P.Selected) (D : UInt64) (M : Nat) (imps :
 
 /-- Wherever a compiled module's code is loaded, each of its exports has an address. -/
 theorem moduleOf_addr {P : Part} (hs : P.Selected) (D : UInt64) (M : Nat) (imps : List Export)
-    {σ : String → Option UInt64} {m : Memory} (hl : (moduleOf P D M imps).asm.Loaded σ m) :
-    ∀ e ∈ (moduleOf P D M imps).exps, ∃ a, σ e.name = some a := by
+    {symTab : String → Option UInt64} {m : Memory} (hl : (moduleOf P D M imps).asm.Loaded symTab m) :
+    ∀ e ∈ (moduleOf P D M imps).exps, ∃ a, symTab e.name = some a := by
   intro e he
   obtain ⟨f, hf, hn⟩ := moduleOf_sym hs D M imps e he
   obtain ⟨a, -, ha, -⟩ := hl.1 f hf
@@ -228,15 +228,15 @@ its contract declares, rounded up to whole words and one word at least. -/
 theorem Part.sig_stack (P : Part) {D : UInt64} {M : Nat} {imps : List Export} (hI : imps.length = P.base) {j : Nat}
     {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) :
     (P.sig D M (imps.map (Export.imp P.k)) j fn).stack =
-      Lin.fnNeed P.φ ((needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).take (P.base + j)) fn ∧
+      Lin.fnNeed P.frameModel ((needsOpen P.frameModel (imps.map (Export.imp P.k)) (viewP P.out P.ps)).take (P.base + j)) fn ∧
     ∀ g e, imps[g]? = some e →
-      (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD g 0 =
+      (needsOpen P.frameModel (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD g 0 =
         8 * ((e.sig.stack - 1) / 8 + 1) := by
   refine ⟨?_, fun g e he => ?_⟩
-  · have h := needsOpen_get P.φ (I := imps.map (Export.imp P.k)) (P := viewP P.out P.ps)
+  · have h := needsOpen_get P.frameModel (I := imps.map (Export.imp P.k)) (P := viewP P.out P.ps)
       (g := P.base + j) (by simp [hI]) (by rw [viewP_own]; exact hj)
     simp only [Part.sig, List.getD_eq_getElem?_getD, h, Option.getD_some]
-  · rw [needsOpen_imp P.φ _ (by simp [he] : (imps.map (Export.imp P.k))[g]? = some (e.imp P.k))]
+  · rw [needsOpen_imp P.frameModel _ (by simp [he] : (imps.map (Export.imp P.k))[g]? = some (e.imp P.k))]
     rfl
 
 /-! ## Link order -/
@@ -305,8 +305,8 @@ theorem resolve_names {avail : List Export} {P : Part}
 /-- The meaning of export `e`, entered with its number of argument words in a running world from
 an entry that meets its precondition, returns as many words as its signature says. -/
 def Export.RetsLen (e : Export) : Prop :=
-  ∀ ω b (vs : List UInt64) (h : Flat.Heap) w, vs.length = e.sig.args → w.halted = false →
-    e.sig.pre ω b vs h w → (e.mean ω b vs h w).rets.length = e.sig.rets
+  ∀ oracle b (vs : List UInt64) (h : Flat.Heap) w, vs.length = e.sig.args → w.halted = false →
+    e.sig.pre oracle b vs h w → (e.mean oracle b vs h w).rets.length = e.sig.rets
 
 /-- Export `e` can stand for import `g` of the compiled module `out`, with `k` preserved and `c`
 caller-saved register locations, in a program whose data region is the `M` bytes at `D` (a
@@ -338,10 +338,10 @@ structure ImpShape (D : UInt64) (M : Nat) (k c : Nat) (out : Mod.Out) (g : Nat) 
   retsLen : e.RetsLen
   reads : ∀ sg, out.imports[g]? = some sg → ∀ j, j < e.sig.args → e.sig.reads j = true →
     k + Compile.x64Args.getD j 0 ∈ sg.live
-  stack : ∀ sg, out.imports[g]? = some sg → (Millipede.X64.φ.words k c).frame sg.frame ≤ e.sig.stack
+  stack : ∀ sg, out.imports[g]? = some sg → (Millipede.X64.frameModel.words k c).frame sg.frame ≤ e.sig.stack
   fit : ∀ sg, out.imports[g]? = some sg → sg.frame < 2 ^ 24 ∧ sg.rets ≤ 2
   entryLive : ∀ sg, out.imports[g]? = some sg → ∀ x ∈ sg.live, k ≤ x ∧ x < k + c
-  overLe : ∀ ω b vs h w, e.over ≤ e.sig.cost ω b vs h w
+  overLe : ∀ oracle b vs h w, e.over ≤ e.sig.cost oracle b vs h w
   pot : ∀ sg, out.imports[g]? = some sg → ∀ v, sg.pot = some v →
     (Sel.CallOps.resFuel sg.rets : Int) + e.over ≤ 1 + min k sg.frame + v + sg.rets
 
@@ -349,7 +349,7 @@ structure ImpShape (D : UInt64) (M : Nat) (k c : Nat) (out : Mod.Out) (g : Nat) 
 the frame of the signature's stub. -/
 theorem ImpShape.stack_imp {D : UInt64} {M : Nat} {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export}
     (h : ImpShape D M k c out g e) {sg : Mod.Sig} (hsg : out.imports[g]? = some sg) :
-    (Millipede.X64.φ.words k c).frame sg.frame ≤ (e.imp k).stack :=
+    (Millipede.X64.frameModel.words k c).frame sg.frame ≤ (e.imp k).stack :=
   Nat.le_trans (h.stack sg hsg) (by simp only [Export.imp]; omega)
 
 /-- The functions of compiled module `P` meet the contract with their open Lin meanings under the
@@ -359,9 +359,9 @@ which the imports meet their contracts, returns what its open Lin call answers, 
 clock plus `P.cg j` instructions and within its signature's stack. -/
 def Part.AbiFor (P : Part) (D : UInt64) (M : Nat) (imps : List Export) : Prop :=
   ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j → P.ar j ≤ 6 →
-  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx → Restricts Ctx →
-    (∀ m, Ctx m → P.asm.Loaded σ m ∧ m.WxorX) → (∀ e ∈ imps, Holds σ Ctx e) →
-    ∀ a, σ (P.name j) = some a →
+  ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx → Restricts Ctx →
+    (∀ m, Ctx m → P.asm.Loaded symTab m ∧ m.WxorX) → (∀ e ∈ imps, Holds symTab Ctx e) →
+    ∀ a, symTab (P.name j) = some a →
       Meets Ctx (P.sig D M (imps.map (Export.imp P.k)) j fn) a
         (P.answers D M (imps.map (Export.imp P.k)) j) (P.cg j)
 
@@ -390,8 +390,8 @@ def OpenAbi.Statement : Prop :=
 /-- The open call of an export of `P` answers on every entry of the export's domain, which is what
 the domain is. -/
 theorem Part.answers_of_dom {P : Part} {D : UInt64} {M : Nat} {I : List Imp} {j : Nat} {fn : Lin.Fn}
-    {ω : Oracle} {b : UInt64} {vs : List UInt64} {h : Flat.Heap} {w : World}
-    (hd : (P.sig D M I j fn).pre ω b vs h w) : ∃ o clk, P.answers D M I j ω b vs h w o clk := hd
+    {oracle : Oracle} {b : UInt64} {vs : List UInt64} {h : Flat.Heap} {w : World}
+    (hd : (P.sig D M I j fn).pre oracle b vs h w) : ∃ o clk, P.answers D M I j oracle b vs h w o clk := hd
 
 /-- A compiled module whose functions meet the contract with their open Lin meanings under the
 imports `imps` meets its contract as a module with those imports, when its exports' arguments fit
@@ -400,14 +400,14 @@ theorem moduleSound_of_meets {P : Part} {D : UInt64} {M : Nat} {imps : List Expo
     (H : P.AbiFor D M imps) (hs : P.Selected)
     (har : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6) :
     ModuleSound (moduleOf P D M imps) := by
-  intro σ Ctx hst hre ⟨m, hm⟩ hl himps e he
+  intro symTab Ctx hst hre ⟨m, hm⟩ hl himps e he
   obtain ⟨a, ha⟩ := moduleOf_addr hs D M imps (hl m hm).1 e he
   refine ⟨a, ha, ?_⟩
   simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
   obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
   have hj : P.ps.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
   obtain ⟨h0, h6⟩ := har j fn hj hex
-  exact (H j fn hj hex h0 h6 σ Ctx hst hre hl himps a ha).spec rfl
+  exact (H j fn hj hex h0 h6 symTab Ctx hst hre hl himps a ha).spec rfl
     fun _ _ _ _ _ hd => Part.answers_of_dom hd
 
 end Millipede.Comp.X64

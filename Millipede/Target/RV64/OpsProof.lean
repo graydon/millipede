@@ -28,7 +28,7 @@ open Millipede.RegAlloc
 
 /-- The RV64 frame convention with `k` preserved and `c` caller-saved register locations. -/
 def conv (k c : Nat) (mb : Sel.Flags) : Sel.Conv arch where
-  φ := φ.words k c
+  frameModel := frameModel.words k c
   next fn := fw (Sel.frameW k c fn.frame)
   last fn := fw (Sel.frameW k c fn.frame)
   retOff P i pc g args d :=
@@ -53,8 +53,8 @@ def conv (k c : Nat) (mb : Sel.Flags) : Sel.Conv arch where
   next_ge _ := by unfold fw fsize; omega
   next_gt _ _ := by unfold fw fsize; omega
   last_ge _ := by unfold fw fsize; omega
-  next_le _ := by simp only [FrameModel.words, φ, fw]; omega
-  last_le _ := by simp only [FrameModel.words, φ, fw]; omega
+  next_le _ := by simp only [FrameModel.words, frameModel, fw]; omega
+  last_le _ := by simp only [FrameModel.words, frameModel, fw]; omega
   saves P g x := if mb.abi then Sel.abiSaves k P g x else decide (x < min k (Sel.calleeFrame P g))
   saves_lt P g x h := by
     split at h
@@ -213,41 +213,41 @@ theorem ilen_valid {i : Instr} (hv : i.valid = true) : Sel.ilen (A := arch) i = 
 
 /-- An encodable instruction that falls through, is no `ecall` and does not write `sp` is
 straight. -/
-theorem straight_basic {ω : Oracle} {i : Instr} (hv : i.valid = true) (hb : i.branches = false)
-    (ht : i.isTrap = false) (hs : Reg.sp ∉ i.writes) : Sel.Straight (A := arch) linux ω i := fun s s' h => by
+theorem straight_basic {oracle : Oracle} {i : Instr} (hv : i.valid = true) (hb : i.branches = false)
+    (ht : i.isTrap = false) (hs : Reg.sp ∉ i.writes) : Sel.Straight (A := arch) linux oracle i := fun s s' h => by
   rw [ilen_valid hv] at h ⊢
   exact ⟨exec_pc (n := 4) hb h, exec_x (n := 4) ht h Reg.sp hs⟩
 
 /-- A plain instruction is straight, which is all the convention asks of it. -/
-theorem straightC {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {i : Instr} (hp : Plain i) :
-    Sel.StraightC (conv k c mb) linux ω i :=
+theorem straightC {k c : Nat} {mb : Sel.Flags} {oracle : Oracle} {i : Instr} (hp : Plain i) :
+    Sel.StraightC (conv k c mb) linux oracle i :=
   ⟨straight_basic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1, fun _ _ _ _ _ => trivial, fun s s' h => by
     rw [ilen_valid hp.1] at h
     show s'.regs.get Reg.ra = s.regs.get Reg.ra
     simp only [Regs.get]; rw [exec_x (n := 4) hp.2.2.1 h _ hp.2.2.2.2.2]⟩
 
-theorem straightC_all {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {is : List Instr}
-    (h : ∀ i ∈ is, Plain i) : ∀ i ∈ is, Sel.StraightC (conv k c mb) linux ω i :=
+theorem straightC_all {k c : Nat} {mb : Sel.Flags} {oracle : Oracle} {is : List Instr}
+    (h : ∀ i ∈ is, Plain i) : ∀ i ∈ is, Sel.StraightC (conv k c mb) linux oracle i :=
   fun i hi => straightC (h i hi)
 
 /-! ## Runs of straight code -/
 
 section Run
-variable {ω : Oracle}
+variable {oracle : Oracle}
 
 theorem x_sp (r : Regs) : r.x Reg.sp = r.get Reg.sp := rfl
 
 theorem goto_get (t : State) (r : Regs) (a : UInt64) (q : Reg) : (t.goto r a).regs.get q = r.get q := rfl
 
 theorem runIs_one {i : Instr} {t t' : State} (hh : t.world.halted = false)
-    (he : ∀ n, exec (linux.trap ω) i n t = some t') : Sel.runIs (A := arch) linux ω [i] t = some t' := by
+    (he : ∀ n, exec (linux.trap oracle) i n t = some t') : Sel.runIs (A := arch) linux oracle [i] t = some t' := by
   rw [Sel.runIs_cons (A := arch) linux hh (he (Sel.ilen (A := arch) i))]; rfl
 
 /-- Code that only computes into registers runs to the registers of `aluRun`, keeps memory, the
 world and every register `aluRun` keeps, and ends aligned. -/
 theorem run_alu {is : List Instr} {t : State} {r' : Regs} (h : aluRun is t.regs = some r')
     (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
-    ∃ t', Sel.runIs (A := arch) linux ω is t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle is t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       t'.regs.pc % 4 = 0 ∧ ∀ q, t'.regs.get q = r'.get q :=
   ⟨_, runIs_aluRun h hh ha, rfl, rfl, by
     simpa [State.goto] using aligned_add (k := 4 * is.length) ha (by omega), fun _ => rfl⟩
@@ -255,18 +255,18 @@ theorem run_alu {is : List Instr} {t : State} {r' : Regs} (h : aluRun is t.regs 
 /-- `li d w` loads `w` into `d`. -/
 theorem run_li {d : Reg} (hd : d ≠ 0) (w : UInt64) {t : State} (hh : t.world.halted = false)
     (ha : t.regs.pc % 4 = 0) :
-    ∃ t', Sel.runIs (A := arch) linux ω (li d w) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle (li d w) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       t'.regs.pc % 4 = 0 ∧ t'.regs.get d = w ∧ ∀ q, q ≠ d → t'.regs.get q = t.regs.get q := by
   obtain ⟨r', h1, h2, h3⟩ := li_val hd w t.regs
-  obtain ⟨t', e, hm, hw, hp, hg⟩ := run_alu (ω := ω) h1 hh ha
+  obtain ⟨t', e, hm, hw, hp, hg⟩ := run_alu (oracle := oracle) h1 hh ha
   exact ⟨t', e, hm, hw, hp, (hg d).trans h2, fun q hq => (hg q).trans (h3 q hq)⟩
 
 /-- `mv d s` copies `s` into `d`. -/
 theorem run_mv {d s : Reg} (hd : d ≠ 0) {t : State} (hh : t.world.halted = false)
     (ha : t.regs.pc % 4 = 0) :
-    ∃ t', Sel.runIs (A := arch) linux ω [mv d s] t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle [mv d s] t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       t'.regs.pc % 4 = 0 ∧ t'.regs.get d = t.regs.get s ∧ ∀ q, q ≠ d → t'.regs.get q = t.regs.get q := by
-  obtain ⟨t', e, hm, hw, hp, hg⟩ := run_alu (ω := ω) (is := [mv d s]) (r' := t.regs.set d (t.regs.get s))
+  obtain ⟨t', e, hm, hw, hp, hg⟩ := run_alu (oracle := oracle) (is := [mv d s]) (r' := t.regs.set d (t.regs.get s))
     (by simp [aluRun, mv, addi, Instr.alu, ImmOp.alu, AluOp.eval, sext_small (v := 0) (by decide)]) hh ha
   exact ⟨t', e, hm, hw, hp, by rw [hg]; exact get_set_eq hd rfl, fun q hq => by rw [hg]; exact get_set_ne hq⟩
 
@@ -292,7 +292,7 @@ theorem pc4 {t : State} (ha : t.regs.pc % 4 = 0) : (t.regs.pc + 4) % 4 = 0 := al
 theorem run_ldw {t : State} {r b : Reg} {x : Nat} {v : UInt64} (hr : r ≠ 0) (hx : x < 256)
     (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0)
     (hrd : t.mem.readWord (t.regs.get b + UInt64.ofNat (8 * x)) 8 = some v) :
-    ∃ t', Sel.runIs (A := arch) linux ω [ldw r b x] t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle [ldw r b x] t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       t'.regs.pc % 4 = 0 ∧ t'.regs.get r = v ∧ ∀ q, q ≠ r → t'.regs.get q = t.regs.get q :=
   ⟨_, runIs_one hh fun _ => exec_ldw hx ha hrd, rfl, rfl, by simpa [State.goto] using pc4 ha,
     get_set_eq hr rfl, fun _ hq => get_set_ne hq⟩
@@ -301,7 +301,7 @@ theorem run_ldw {t : State} {r b : Reg} {x : Nat} {v : UInt64} (hr : r ≠ 0) (h
 theorem run_sdw {t : State} {r b : Reg} {x : Nat} {mem' : Memory} (hx : x < 256)
     (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0)
     (hw : t.mem.writeWord (t.regs.get b + UInt64.ofNat (8 * x)) 8 (t.regs.get r) = some mem') :
-    ∃ t', Sel.runIs (A := arch) linux ω [sdw r b x] t = some t' ∧ t'.mem = mem' ∧
+    ∃ t', Sel.runIs (A := arch) linux oracle [sdw r b x] t = some t' ∧ t'.mem = mem' ∧
       t'.world = t.world ∧ t'.regs.pc % 4 = 0 ∧ ∀ q, t'.regs.get q = t.regs.get q :=
   ⟨_, runIs_one hh fun _ => exec_sdw hx ha hw, rfl, rfl, by simpa [State.goto] using pc4 ha,
     fun _ => rfl⟩

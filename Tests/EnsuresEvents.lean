@@ -37,7 +37,7 @@ postcondition: from a live world the contract holds, and from a halted world not
   branch for each case and is proved automatically: `greet.spec` holds from a halted world too,
   where the call changes nothing.
 * `putEach` writes each byte of an array in a loop. Its contract is one write per byte, in order
-  (`byteWrites`). The automatic attempt proves it with the invariant `w = ⟨history ++ byteWrites ω
+  (`byteWrites`). The automatic attempt proves it with the invariant `w = ⟨history ++ byteWrites oracle
   history a done.length, false⟩`, the contract's events with the loop's bound replaced by the
   iterations done; `putEach2` gives it by hand, and the invariant one write ahead fails
   (`putEach'`). `exitImported` names an imported event, which the attempt unfolds. The loop of
@@ -73,33 +73,33 @@ def writeCall : Call := ⟨"write", [1], [msg], []⟩
 /-- The event of `exit(code)`. -/
 def exitEvent (code : UInt64) : Event := ⟨"exit", [code], [], 0, []⟩
 
-mp def greet ensures events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false
+mp def greet ensures events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false
     : Unit :=
   let _w := sysWrite 1 "hello, world\n"
   ()
 
 mp def helloE
-    ensures events = [writeCall.event (ω.answer history writeCall), exitEvent 0] ∧ exited
+    ensures events = [writeCall.event (oracle.answer history writeCall), exitEvent 0] ∧ exited
     : Unit :=
   let _g := greet
   let _x := sysExit 0
   ()
 
 /-- `helloE.post` states the events of a run from a live world with any history `h`. -/
-example (ω : Oracle) (h : List Event) : ∃ evs, ((helloE ω).run ⟨h, false⟩).2.events = h ++ evs ∧
-    evs = [writeCall.event (ω.answer h writeCall), exitEvent 0] ∧
-    ((helloE ω).run ⟨h, false⟩).2.halted = true :=
-  helloE.post ω h
+example (oracle : Oracle) (h : List Event) : ∃ evs, ((helloE oracle).run ⟨h, false⟩).2.events = h ++ evs ∧
+    evs = [writeCall.event (oracle.answer h writeCall), exitEvent 0] ∧
+    ((helloE oracle).run ⟨h, false⟩).2.halted = true :=
+  helloE.post oracle h
 
 mp def keep (s : Unit) : Unit := s
 
 /-- `write(1, "hello, world\n"); exit(0)`, with `greet` as a callee. -/
 def helloP : Program := ⟨Ty.unit, helloE.exp, keep.exp⟩
 
-theorem helloP_events (ω : Oracle) (n : Nat) :
-    helloP.events ω n = [writeCall.event (ω.answer [] writeCall), exitEvent 0] := by
-  obtain ⟨evs, he, hevs, hx⟩ := helloE.post ω []
-  have h0 : (helloP.run ω 0).2 = ((helloE ω).run World.init).2 := by
+theorem helloP_events (oracle : Oracle) (n : Nat) :
+    helloP.events oracle n = [writeCall.event (oracle.answer [] writeCall), exitEvent 0] := by
+  obtain ⟨evs, he, hevs, hx⟩ := helloE.post oracle []
+  have h0 : (helloP.run oracle 0).2 = ((helloE oracle).run World.init).2 := by
     rw [Program.run, helloP, helloE.exp_denote]
   rw [Program.events_of_init_halts _ _ (by rw [h0]; exact hx) n, h0]
   exact he.trans hevs
@@ -110,7 +110,7 @@ mp def cntInit : UInt64 := 0
 
 mp def cntStep (c : &mut UInt64)
     ensures (c = 3 → events = [exitEvent 0] ∧ exited) ∧
-      (c ≠ 3 → events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false ∧
+      (c ≠ 3 → events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false ∧
         c' = c +% 1)
     : Unit := do
   if c == 3 then
@@ -124,19 +124,19 @@ mp def cntStep (c : &mut UInt64)
 mp program cnt (root : UInt64) init cntInit step cntStep
 
 /-- The history after `k` greetings, each answered by the oracle given the history before it. -/
-def greetings (ω : Oracle) : Nat → List Event
+def greetings (oracle : Oracle) : Nat → List Event
   | 0 => []
-  | k + 1 => greetings ω k ++ [writeCall.event (ω.answer (greetings ω k) writeCall)]
+  | k + 1 => greetings oracle k ++ [writeCall.event (oracle.answer (greetings oracle k) writeCall)]
 
 /-- The trace of `cnt` after `n` steps: `n` greetings, and after the fourth step `exit(0)`. -/
-def cntTrace (ω : Oracle) (n : Nat) : List Event :=
-  if n ≤ 3 then greetings ω n else greetings ω 3 ++ [exitEvent 0]
+def cntTrace (oracle : Oracle) (n : Nat) : List Event :=
+  if n ≤ 3 then greetings oracle n else greetings oracle 3 ++ [exitEvent 0]
 
 /-- What the contracts of `cntInit` and `cntStep` say about a state after `n` steps. -/
-theorem cnt_reach (ω : Oracle) (n : Nat) (s : cnt.State.carrier × World)
-    (h : cnt.Reach (cnt.initRel ω) (cnt.stepRel ω) n s) :
-    (n ≤ 3 → (s.1 : UInt64).toNat = n ∧ s.2 = ⟨greetings ω n, false⟩) ∧
-      (3 < n → s.2 = ⟨greetings ω 3 ++ [exitEvent 0], true⟩) := by
+theorem cnt_reach (oracle : Oracle) (n : Nat) (s : cnt.State.carrier × World)
+    (h : cnt.Reach (cnt.initRel oracle) (cnt.stepRel oracle) n s) :
+    (n ≤ 3 → (s.1 : UInt64).toNat = n ∧ s.2 = ⟨greetings oracle n, false⟩) ∧
+      (3 < n → s.2 = ⟨greetings oracle 3 ++ [exitEvent 0], true⟩) := by
   induction h with
   | init r evs e hi => obtain ⟨rfl, rfl, rfl⟩ := hi; simp [greetings, cntInit]
   | step n r r' h evs e _ hE ih =>
@@ -147,19 +147,19 @@ theorem cnt_reach (ω : Oracle) (n : Nat) (s : cnt.State.carrier × World)
     grind [greetings]
   | halted n r r' w _ hw ih => grind
 
-/-- For every oracle, the trace of `cnt` after `n` steps is `cntTrace ω n`. The proof cites
+/-- For every oracle, the trace of `cnt` after `n` steps is `cntTrace oracle n`. The proof cites
 `cnt.events_reach`, which `mp program` derived from the contracts of `cntInit` and `cntStep`, and
 does not unfold either. -/
-theorem cnt_events (ω : Oracle) (n : Nat) : cnt.events ω n = cntTrace ω n := by
-  obtain ⟨r, hr⟩ := cnt.events_reach ω n
-  have := cnt_reach ω n _ hr
+theorem cnt_events (oracle : Oracle) (n : Nat) : cnt.events oracle n = cntTrace oracle n := by
+  obtain ⟨r, hr⟩ := cnt.events_reach oracle n
+  have := cnt_reach oracle n _ hr
   unfold cntTrace; split <;> grind
 
-/-- A step whose contract has a `requires`: `cntR.stepRel ω r h evs e r'` is
+/-- A step whose contract has a `requires`: `cntR.stepRel oracle r h evs e r'` is
 `r ≤ 3 → …`, and the trace theorem is derived as for `cnt` (`Program.reach_of_contracts_req`). -/
 mp def cntStepR (c : &mut UInt64) requires c ≤ 3
     ensures c' ≤ 3 ∧ (c = 3 → events = [exitEvent 0] ∧ exited) ∧
-      (c ≠ 3 → events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false ∧
+      (c ≠ 3 → events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false ∧
         c' = c + 1)
     : Unit := do
   if c == 3 then
@@ -172,9 +172,9 @@ mp def cntStepR (c : &mut UInt64) requires c ≤ 3
 
 mp program cntR (root : UInt64) init cntInit step cntStepR invariant fun c => c ≤ 3
 
-example (ω : Oracle) (r : UInt64) (h evs : List Event) (e : Bool) (r' : UInt64) :
-    cntR.stepRel ω r h evs e r' = (r.toNat ≤ 3 → r'.toNat ≤ 3 ∧ (r = 3 → evs = [exitEvent 0] ∧ e = true) ∧
-      (r ≠ 3 → evs = [writeCall.event (ω.answer h writeCall)] ∧ e = false ∧
+example (oracle : Oracle) (r : UInt64) (h evs : List Event) (e : Bool) (r' : UInt64) :
+    cntR.stepRel oracle r h evs e r' = (r.toNat ≤ 3 → r'.toNat ≤ 3 ∧ (r = 3 → evs = [exitEvent 0] ∧ e = true) ∧
+      (r ≠ 3 → evs = [writeCall.event (oracle.answer h writeCall)] ∧ e = false ∧
         r'.toNat = r.toNat + 1)) := rfl
 
 example := @cntR.events_reach
@@ -194,7 +194,7 @@ mp def exitIfZero (c : UInt64)
 `greet.spec` states for a halted world. -/
 mp def greetUnlessZero (c : UInt64)
     ensures (c = 0 → events = [exitEvent 1] ∧ exited) ∧
-      (c ≠ 0 → events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false)
+      (c ≠ 0 → events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false)
     : Unit :=
   let _e := exitIfZero c
   let _g := greet
@@ -211,15 +211,15 @@ def byteCall (b : UInt8) : Call := ⟨"write", [1], [[b]], []⟩
 
 /-- The events of writing the first `k` bytes of `a` one at a time after the history `h`, each
 answered by the oracle given the history before it. -/
-def byteWrites (ω : Oracle) (h : List Event) (a : Vector UInt8 4) : Nat → List Event
+def byteWrites (oracle : Oracle) (h : List Event) (a : Vector UInt8 4) : Nat → List Event
   | 0 => []
-  | k + 1 => byteWrites ω h a k ++
-      [(byteCall a[k]!).event (ω.answer (h ++ byteWrites ω h a k) (byteCall a[k]!))]
+  | k + 1 => byteWrites oracle h a k ++
+      [(byteCall a[k]!).event (oracle.answer (h ++ byteWrites oracle h a k) (byteCall a[k]!))]
 
 /-- The automatic attempt proves the contract with the invariant "the events so far are the
-contract's events at the number of iterations done": `byteWrites ω history a 4` with `4`, the loop's
+contract's events at the number of iterations done": `byteWrites oracle history a 4` with `4`, the loop's
 bound, replaced by `done.length`. -/
-mp def putEach (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
+mp def putEach (a : Arr UInt8 4) ensures events = byteWrites oracle history a 4 ∧ exited = false
     : Unit := do
   for i in 0...<4 do
     let _w := sysWriteS 1 (&a[i...<i+1])
@@ -229,19 +229,19 @@ example := @putEach.spec
 
 -- The same invariant given by hand.
 set_option mp.autoSpec false in
-mp def putEach2 (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
+mp def putEach2 (a : Arr UInt8 4) ensures events = byteWrites oracle history a 4 ∧ exited = false
     : Unit := do
   for i in 0...<4 do
     let _w := sysWriteS 1 (&a[i...<i+1])
   ()
 
 mp prove putEach2.spec := by
-  intro ω a; mp_auto invariants
-  · fun done _ _ w => w = ⟨history ++ byteWrites ω history a done.length, false⟩
+  intro oracle a; mp_auto invariants
+  · fun done _ _ w => w = ⟨history ++ byteWrites oracle history a done.length, false⟩
 
 -- A wrong invariant, one write ahead, is not kept.
 set_option mp.autoSpec false in
-mp def putEach' (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
+mp def putEach' (a : Arr UInt8 4) ensures events = byteWrites oracle history a 4 ∧ exited = false
     : Unit := do
   for i in 0...<4 do
     let _w := sysWriteS 1 (&a[i...<i+1])
@@ -253,8 +253,8 @@ mp def putEach' (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧
 error: the proof is incomplete -/
 #guard_msgs in
 mp prove putEach'.spec := by
-  intro ω a; mp_auto invariants
-  · fun done _ _ w => w = ⟨history ++ byteWrites ω history a (done.length + 1), false⟩
+  intro oracle a; mp_auto invariants
+  · fun done _ _ w => w = ⟨history ++ byteWrites oracle history a (done.length + 1), false⟩
 
 /-- A loop that makes no call keeps the contract, which is its invariant: the automatic attempt
 proves it. -/
@@ -268,11 +268,11 @@ mp def writeThenCount (a : Arr UInt8 4) ensures events.length = 1 ∧ exited = f
 example := @writeThenCount.spec
 
 /-- An oracle that answers every call with `0`. -/
-def ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
 
 #guard_msgs (drop info) in
 mp def helloSwapped
-    ensures events = [exitEvent 0, writeCall.event (ω.answer history writeCall)] ∧ exited
+    ensures events = [exitEvent 0, writeCall.event (oracle.answer history writeCall)] ∧ exited
     : Unit :=
   let _g := greet
   let _x := sysExit 0
@@ -280,27 +280,27 @@ mp def helloSwapped
 
 #guard_msgs (drop info) in
 mp def helloWrongBytes
-    ensures events = [(⟨"write", [1], [[104]], []⟩ : Call).event (ω.answer history writeCall),
+    ensures events = [(⟨"write", [1], [[104]], []⟩ : Call).event (oracle.answer history writeCall),
       exitEvent 0] ∧ exited
     : Unit :=
   let _g := greet
   let _x := sysExit 0
   ()
 
-/-- The contract of `helloSwapped`, with the events in the wrong order, is false: under `ω0` the
+/-- The contract of `helloSwapped`, with the events in the wrong order, is false: under `oracle0` the
 function writes and then exits. -/
 theorem helloSwapped_refuted : ¬ helloSwapped.SpecGoal := fun h => by
   obtain ⟨evs, he, hevs, -⟩ := Spec.runE_of_triple
-    (fun _ h evs e => evs = [exitEvent 0, writeCall.event (ω0.answer h writeCall)] ∧ e = true)
-    (h ω0) trivial []
+    (fun _ h evs e => evs = [exitEvent 0, writeCall.event (oracle0.answer h writeCall)] ∧ e = true)
+    (h oracle0) trivial []
   subst hevs; revert he; decide
 
 /-- The contract of `helloWrongBytes`, with the wrong bytes, is false. -/
 theorem helloWrongBytes_refuted : ¬ helloWrongBytes.SpecGoal := fun h => by
   obtain ⟨evs, he, hevs, -⟩ := Spec.runE_of_triple
-    (fun _ h evs e => evs = [(⟨"write", [1], [[104]], []⟩ : Call).event (ω0.answer h writeCall),
+    (fun _ h evs e => evs = [(⟨"write", [1], [[104]], []⟩ : Call).event (oracle0.answer h writeCall),
       exitEvent 0] ∧ e = true)
-    (h ω0) trivial []
+    (h oracle0) trivial []
   subst hevs; revert he; decide
 
 /-! ## Contracts that say more than the code does
@@ -311,7 +311,7 @@ Each contract below is false, is not proved, and is refuted. `f.SpecGoal` exists
 -- The code exits when the oracle answers the write with `0`; the contract ignores the answer.
 #guard_msgs (drop info) in
 mp def writeExitIfZero
-    ensures events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false
+    ensures events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false
     : Unit :=
   let n := sysWrite 1 "hello, world\n"
   if n == 0 then
@@ -321,14 +321,14 @@ mp def writeExitIfZero
 
 theorem writeExitIfZero_refuted : ¬ writeExitIfZero.SpecGoal := fun h => by
   obtain ⟨evs, he, -, hx⟩ := Spec.runE_of_triple
-    (fun _ h evs e => evs = [writeCall.event (ω0.answer h writeCall)] ∧ e = false)
-    (h ω0) trivial []
+    (fun _ h evs e => evs = [writeCall.event (oracle0.answer h writeCall)] ∧ e = false)
+    (h oracle0) trivial []
   revert hx; decide
 
 -- The greeting is made in one branch only; the contract states it in both.
 #guard_msgs (drop info) in
 mp def greetIfZero (c : UInt64)
-    ensures events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false
+    ensures events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false
     : Unit :=
   if c == 0 then
     let _g := greet
@@ -337,8 +337,8 @@ mp def greetIfZero (c : UInt64)
 
 theorem greetIfZero_refuted : ¬ greetIfZero.SpecGoal := fun h => by
   obtain ⟨evs, he, hevs, -⟩ := Spec.runE_of_triple
-    (fun _ h evs e => evs = [writeCall.event (ω0.answer h writeCall)] ∧ e = false)
-    (h ω0 1) trivial []
+    (fun _ h evs e => evs = [writeCall.event (oracle0.answer h writeCall)] ∧ e = false)
+    (h oracle0 1) trivial []
   subst hevs; revert he; decide
 
 -- The loop leaves at the first zero byte; the contract counts every iteration.
@@ -351,13 +351,13 @@ mp def greetUntil (a : Arr UInt8 4) ensures events.length = 4 ∧ exited = false
 
 theorem greetUntil_refuted : ¬ greetUntil.SpecGoal := fun h => by
   obtain ⟨evs, he, hevs, -⟩ := Spec.runE_of_triple
-    (fun _ _ evs e => evs.length = 4 ∧ e = false) (h ω0 (Vector.replicate 4 0)) trivial []
+    (fun _ _ evs e => evs.length = 4 ∧ e = false) (h oracle0 (Vector.replicate 4 0)) trivial []
   rw [List.nil_append] at he; subst he; revert hevs; decide
 
 -- A call after `exit` appends nothing, and the contract that counts it is false.
 #guard_msgs (drop info) in
 mp def exitThenGreet'
-    ensures events = [exitEvent 0, writeCall.event (ω.answer (history ++ [exitEvent 0]) writeCall)]
+    ensures events = [exitEvent 0, writeCall.event (oracle.answer (history ++ [exitEvent 0]) writeCall)]
       ∧ exited
     : Unit :=
   let _x := sysExit 0
@@ -366,8 +366,8 @@ mp def exitThenGreet'
 
 theorem exitThenGreet'_refuted : ¬ exitThenGreet'.SpecGoal := fun h => by
   obtain ⟨evs, he, hevs, -⟩ := Spec.runE_of_triple
-    (fun _ h evs e => evs = [exitEvent 0, writeCall.event (ω0.answer (h ++ [exitEvent 0])
-      writeCall)] ∧ e = true) (h ω0) trivial []
+    (fun _ h evs e => evs = [exitEvent 0, writeCall.event (oracle0.answer (h ++ [exitEvent 0])
+      writeCall)] ∧ e = true) (h oracle0) trivial []
   subst hevs; revert he; decide
 
 /-- The true contract of the same code: the events are the exit alone. It is proved
@@ -393,10 +393,10 @@ mp def greetOne ensures events.length = 1 ∧ exited = false : Unit :=
   let _g := greet
   ()
 
-example (ω : Oracle) (h : List Event) : ∃ evs,
-    ((greetOne ω).run ⟨h, false⟩).2.events = h ++ evs ∧ evs.length = 1 ∧
-      ((greetOne ω).run ⟨h, false⟩).2.halted = false :=
-  greetOne.post ω h
+example (oracle : Oracle) (h : List Event) : ∃ evs,
+    ((greetOne oracle).run ⟨h, false⟩).2.events = h ++ evs ∧ evs.length = 1 ∧
+      ((greetOne oracle).run ⟨h, false⟩).2.halted = false :=
+  greetOne.post oracle h
 
 -- A parameter cannot be named after the events, which it would hide.
 /-- error: a function with `ensures` cannot have a parameter named `exited`: in the `ensures` of a function that makes calls, `history` is the events before the call, `events` the events it appends and `exited` whether it ends by `exit` -/
@@ -410,7 +410,7 @@ set_option mp.autoSpec false in
 `#mp_report` says so. -/
 mp def cntStep2 (c : &mut UInt64)
     ensures (c = 3 → events = [exitEvent 0] ∧ exited) ∧
-      (c ≠ 3 → events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false ∧
+      (c ≠ 3 → events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false ∧
         c' = c +% 1)
     : Unit := do
   if c == 3 then

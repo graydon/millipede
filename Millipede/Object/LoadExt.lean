@@ -52,8 +52,8 @@ theorem read (h : Ext m m') : ∀ (n : Nat) (a : UInt64) (bs : List UInt8),
     simp only [Memory.readable, (h.readable (hrd i hi)).1]; exact hrd i hi, hr.symm]
   exact congrArg some (Sel.bytesFrom_congr m m' n a fun i hi => (h.readable (hrd i hi)).2)
 
-theorem loaded {A : Asm.Arch} {P : Asm.Prog A} {σ : String → Option UInt64} (h : Ext m m')
-    (hL : P.Loaded σ m) : P.Loaded σ m' := by
+theorem loaded {A : Asm.Arch} {P : Asm.Prog A} {symTab : String → Option UInt64} (h : Ext m m')
+    (hL : P.Loaded symTab m) : P.Loaded symTab m' := by
   refine ⟨fun f hf => ?_, fun d hd => ?_⟩
   · obtain ⟨a, bs, h1, h2, h3⟩ := hL.1 f hf
     exact ⟨a, bs, h1, h2, h.codeAt bs a h3⟩
@@ -62,8 +62,8 @@ theorem loaded {A : Asm.Arch} {P : Asm.Prog A} {σ : String → Option UInt64} (
     have hr := Memory.read_readable _ m a _ h2 i hi
     simp only [Memory.writable, (h.readable hr).1]; exact h3 i hi
 
-theorem bssAt {A : Asm.Arch} {P : Asm.Prog A} {σ : String → Option UInt64} (h : Ext m m')
-    (hB : P.BssAt σ m) : P.BssAt σ m' := fun b hb => by
+theorem bssAt {A : Asm.Arch} {P : Asm.Prog A} {symTab : String → Option UInt64} (h : Ext m m')
+    (hB : P.BssAt symTab m) : P.BssAt symTab m' := fun b hb => by
   obtain ⟨a, h1, h2⟩ := hB b hb
   refine ⟨a, h1, fun i hi => ?_⟩
   obtain ⟨r, w, z⟩ := h2 i hi
