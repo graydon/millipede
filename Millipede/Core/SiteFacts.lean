@@ -340,12 +340,4 @@ theorem FnTable.distinct_of_codes (T : FnTable) (cs : List (List Nat))
   rw [← hn, List.pairwise_map] at hs
   exact hs
 
-/-- What the compiler's frontend is given to lower each named function of a program once: the
-table of the functions, the proof that the program's call sites agree with it, and the proof that
-its names are distinct. -/
-structure Compile.Table (p : Program) where
-  T : FnTable
-  coh : p.Coh T
-  distinct : T.Distinct
-
 end Millipede

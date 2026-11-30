@@ -132,7 +132,7 @@ def withNoInline (p : Name) (mk : List String → Expr) : TermElabM Expr := do
   return mk nl
 
 /-- The driver's entry for the program `p`, type-checked: `Entry.mk name desc p [32, 64] _ "p.safe"
-"" tab` for a program with `p.safe`, and the entry at the one width `b` of a program with only
+"" lib` for a program with `p.safe`, and the entry at the one width `b` of a program with only
 `p.safe32` or `p.safe64`, whose `narrow` is the chain of `requires` that narrows it. It is an
 error naming the missing theorem when none of them is proved. -/
 def mkEntry (p : Name) (name desc : String) : TermElabM Expr := do
@@ -152,12 +152,13 @@ def mkEntry (p : Name) (name desc : String) : TermElabM Expr := do
       let ws := if ← doMutant "width-both" then Lean.mkConst ``Entry.allWidths else toExpr [b]
       pure (ws, mkAppN (Lean.mkConst ``Entry.safe_one) #[Lean.mkConst p, toExpr b, Lean.mkConst thm],
         ← narrowOf p)
-  -- The table of an `mp program`'s named functions, with which the frontend lowers each once.
-  let tabTy := mkApp (mkConst ``Compile.Table) (mkConst p)
-  let tab ← if env.contains (p ++ `table) then mkAppOptM ``Option.some #[tabTy, mkConst (p ++ `table)]
-    else mkAppOptM ``Option.none #[tabTy]
+  -- The library of an `mp program`'s named functions, with which the frontend lowers each once.
+  let libTy := mkApp (mkConst ``Compile.Lib) (mkConst p)
+  let lib ← if env.contains (p ++ `compLib) then
+      mkAppOptM ``Option.some #[libTy, mkConst (p ++ `compLib)]
+    else mkAppOptM ``Option.none #[libTy]
   let mk := fun (nl : List String) => mkAppN (mkConst ``Entry.mk) #[toExpr name, toExpr desc,
-    mkConst p, widths, safe, toExpr thm.toString, toExpr narrow, tab, toExpr nl]
+    mkConst p, widths, safe, toExpr thm.toString, toExpr narrow, lib, toExpr nl]
   let e ← withNoInline p mk
   try check e catch _ =>
     throwError "refused: `{thm}` is not a proof of `{p}.Safe` at the widths of the entry"
@@ -169,24 +170,24 @@ def mkEntry (p : Name) (name desc : String) : TermElabM Expr := do
       ledger would claim a safety proof that does not exist"
   return e
 
-/-- Builds the table of the program constant `p` when it has none, as for an instance of a generic
-`mp program`, from the value of `p` with the instance's arguments substituted. -/
-def addTableOf (p : Name) : TermElabM Unit := do
-  if (← getEnv).contains (p ++ `table) then return
+/-- Builds the library of the program constant `p` when it has none, as for an instance of a
+generic `mp program`, from the value of `p` with the instance's arguments substituted. -/
+def addLibOf (p : Name) : TermElabM Unit := do
+  if (← getEnv).contains (p ++ `compLib) then return
   let some ci := (← getEnv).find? p | return
   unless ci.type.isConstOf ``Program do return
   let v ← whnf (mkConst p (ci.levelParams.map mkLevelParam))
   unless v.isAppOfArity ``Program.mk 3 do return
-  addProgramTable p v.appFn!.appArg! v.appArg!
+  addProgramLib p v.appFn!.appArg! v.appArg!
 
 /-- `mp_entry% "name" "description" p` builds a driver entry, as the module doc describes. -/
 syntax (name := mpEntry) "mp_entry% " str ppSpace str ppSpace ident : term
 
 @[term_elab mpEntry] def elabMpEntry : TermElab := fun stx _ => do
   let p ← realizeGlobalConstNoOverloadWithInfo stx[3]
-  -- The table of a program that has none, such as an instance of a generic `mp program`, is built
-  -- from the functions' closures as `mp program` builds it.
-  withoutExporting (addTableOf p)
+  -- The library of a program that has none, such as an instance of a generic `mp program`, is
+  -- built from the functions' closures as `mp program` builds it.
+  withoutExporting (addLibOf p)
   mkEntry p (stx[1].isStrLit?.getD "") (stx[2].isStrLit?.getD "")
 
 unsafe def evalEmitUnsafe (e : Expr) : TermElabM (IO (Except String Nat)) :=
@@ -219,7 +220,7 @@ def emitArgs (stx : Syntax) (all : Bool) : TermElabM (Name × String × Expr × 
       | none => throwErrorAt stx[3] "unknown target '{n}' (known: \
           {", ".intercalate (targets.map (·.name))})"
   let desc := ((← findDocString? (← getEnv) p).getD "").splitOn "\n" |>.head!
-  addTableOf p
+  addLibOf p
   let e ← withRef stx[1] (mkEntry p p.toString desc)
   let opt := mkApp3 (mkConst ``Opt.Config.mk) (toExpr Opt.Config.all.rounds)
     (toExpr (optOn (← getOptions))) (toExpr ([] : List String))

@@ -20,8 +20,8 @@ of every function of the server, so this module, and no proof module, imports th
 
 namespace Httpd
 
--- `mp program` built the table of the server's functions from their closures.
-example : Millipede.Compile.Table httpd := httpd.table
+-- `mp program` built the library of the server's functions from their closures.
+example : Millipede.Compile.Lib httpd := httpd.compLib
 
 #mp_emit httpd ".lake/httpd.mpu"
 

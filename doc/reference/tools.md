@@ -90,14 +90,15 @@ message that names the construct. From `Tests/Tutorial.lean`:
 
 The options `mp.opt.inline`, `mp.opt.fold`, `mp.opt.dce` and `mp.opt.strength` switch the Core
 optimisation pass of that name on or off, and all four are on by default. The correctness
-theorem covers every setting of these options. The option `mp.fnTable`, on by default,
-makes `mp program` build the table of the program's named functions, from which the compiler
-checks, optimises and lowers each function once; without the table, a callee is lowered at each of
-its calls. `mp program` places each function's by-name term in a library, after its callees, and
+theorem covers every setting of these options. The option `mp.lib`, on by default, makes `mp
+program` build the library of the program's named functions, from which the compiler checks,
+optimises and lowers each function once; without the library, a callee is lowered at each of its
+calls. `mp program` places each function's by-name term in the library, after its callees, and
 proves from each function's `f.close_eq` that the library's closure holds the functions' terms. The
-table is that closure's table, and it is coherent because every body of the library calls by name
-and the names are distinct, so `mp program` builds it without reading a body. `#mp_compile`, `#mp_emit` and `mp_entry%` build it where they emit a program that has none,
-such as an instance of a generic `mp program`.
+compiler lowers the library program's closed program through the table of that closure, which is
+coherent because every body of the library calls by name and the names are distinct, so `mp
+program` builds the library without reading a body. `#mp_compile`, `#mp_emit` and `mp_entry%`
+build it where they emit a program that has none, such as an instance of a generic `mp program`.
 
 ## #mp_emit
 

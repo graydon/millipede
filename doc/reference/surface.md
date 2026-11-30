@@ -71,7 +71,7 @@ An option is set for one definition with `set_option … in`, or for the rest of
 | `mp.contract.seedBug` | `false` | [proofs.md](proofs.md) |
 | `mp.flow.seedBug` | `0` | [definitions.md](definitions.md) |
 | `mp.opt.inline`, `mp.opt.fold`, `mp.opt.dce`, `mp.opt.strength` | `true` | [tools.md](tools.md) |
-| `mp.fnTable` | `true` | [tools.md](tools.md) |
+| `mp.lib` | `true` | [tools.md](tools.md) |
 
 ## Library
 

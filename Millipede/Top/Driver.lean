@@ -42,9 +42,10 @@ structure Entry where
   /-- the chain of `requires` from the program's `init` or `step` to the function that needs a
   wider size, empty when `widths` holds both widths -/
   narrow : String
-  /-- the table of the program's named functions, with which the frontend lowers each of them
-  once; without it, a callee is lowered at each of its call sites and the copies are hoisted -/
-  tab : Option (Compile.Table prog) := none
+  /-- the program over the library of its named functions, with which the frontend lowers each
+  of them once; without it, a callee is lowered at each of its call sites and the copies are
+  hoisted -/
+  lib : Option (Compile.Lib prog) := none
   /-- the callees that the Core inliner leaves called: the functions that a function of another
   module calls and that are not declared `inline` -/
   noInline : List String := []
@@ -77,41 +78,44 @@ def Opt.Config.fromEnv : IO Opt.Config := do
     | .ok o => return o
     | .error e => throw (IO.userError e)
 
-/-- The frontend on the entry's program, with its table when it has one. -/
+/-- The frontend on the entry's program, over its library when it has one. -/
 def Entry.front (e : Entry) (o : Compile.Options) (t : Target) :
     Compile.Code (Thunk (Except String Compile.Lowered)) :=
-  match e.tab with
-  | some tb => Compile.frontT o t tb
+  match e.lib with
+  | some l => Compile.frontL o t l
   | none => Compile.front o e.prog t
 
 theorem Entry.front_eq (e : Entry) (o : Compile.Options) (t : Target) :
     e.front o t = Compile.front o e.prog t := by
   unfold Entry.front; split
-  · exact Compile.frontT_eq o t _
+  · exact Compile.frontL_eq o t _
   · rfl
 
-/-- The static memory of the entry's program, computed with its table when it has one. -/
+/-- The static memory of the entry's program, computed with its library's table when it has
+one. -/
 def Entry.memBytes (e : Entry) : Nat :=
-  match e.tab with
-  | some tb => Flat.memBytesT tb.T e.prog
+  match e.lib with
+  | some l => Flat.memBytesT l.T e.prog
   | none => e.prog.memBytes
 
-/-- The ledger's facts of the entry's program for target `t`, computed with its table when it
-has one. -/
+/-- The ledger's facts of the entry's program for target `t`, computed with its library's table
+when it has one. -/
 def Entry.facts (e : Entry) (t : Target) : Ledger.Facts :=
-  match e.tab with
-  | some tb => Ledger.Facts.ofT tb.T e.prog t
+  match e.lib with
+  | some l => Ledger.Facts.ofT l.T e.prog t
   | none => Ledger.Facts.of e.prog t
 
-/-- The extern symbols of the entry's program, computed with its table when it has one. -/
+/-- The extern symbols of the entry's program, computed with its library's table when it has
+one. -/
 def Entry.externs (e : Entry) : List String :=
-  match e.tab with
-  | some tb => e.prog.externsT tb.T
+  match e.lib with
+  | some l => e.prog.externsT l.T
   | none => e.prog.externs
 
 /-- The unit of entry `e` for the targets `ts`, made by the frontend under options `o`. Each
-section's code is `Compile.front o e.prog t`, run with the entry's table when it has one, whose candidates are lowered when first used, and
-its stack bound and reactor-step costs are those of the source under the target's models. -/
+section's code is `Compile.front o e.prog t`, run over the entry's library when it has one,
+whose candidates are lowered when first used, and its stack bound and reactor-step costs are those
+of the source under the target's models. -/
 def Entry.unitOf (e : Entry) (o : Compile.Options) (ts : List Target) :
     UnitOf (Thunk (Except String Compile.Lowered)) where
   name := e.name
@@ -173,6 +177,14 @@ theorem Entry.unitOf_compile (e : Entry) (o : Compile.Options) (t : Target)
     Bool.and_self, ite_true]
   simp only [Compile.Code.force, List.isEmpty_map, hne, Bool.false_eq_true, ite_false]
   exact Compile.back_force o t id _
+
+/-- The unit of an entry with a library compiles to the bytes of `compileRun` on the library
+program's closed program, so `compileWith_sound_lib` covers the image with the trace of the
+library program. -/
+theorem Entry.unitOf_compile_lib (e : Entry) (l : Compile.Lib e.prog) (o : Compile.Options)
+    (t : Target) (hw : t.wordBits ∈ e.widths) :
+    (e.unitOf o [t]).force.compile id o t = compileRun o l.lp.closed t := by
+  rw [Entry.unitOf_compile e o t hw, l.closed]
 
 /-- The facts of section `s` of `u` that the ledger prints. -/
 def UnitOf.facts {β : Type} (u : UnitOf β) (s : UnitSec β) : Ledger.Facts :=

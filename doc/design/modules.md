@@ -176,15 +176,15 @@ least label cites that derivation, `f.flowsTop`.
 `mp program` proves a program's obligations from the theorems of its `init` and `step` and of
 their callees, so the module that declares a program imports the modules of its functions without
 their private parts, and an edit of a body that keeps its statements leaves that module alone.
-The server of Examples/Httpd declares `httpd` in Examples/Httpd/Main.lean. The table from which
-the compiler lowers each function once lists the functions that the program reaches, which `mp
+The server of Examples/Httpd declares `httpd` in Examples/Httpd/Main.lean. The library from which
+the compiler lowers each function once holds the functions that the program reaches, which `mp
 program` finds from each function's closure `f.closure`. The closure is in the module's interface
 and holds the site name and the term `g.exp` of each callee, and `f.close_eq` proves that the term
 `f.lexp`, which calls each callee by name, closed under it is `f.exp`. `mp program` places the
-`f.lexp` terms in a library, each after its callees, so the library's closure holds the `f.exp`
-terms, and the table is the table of that closure. The table is therefore built and proved
-coherent without reading a body, and an edit of a body changes the interface only when
-it changes the set of callees. Code that runs while a module is
+`f.lexp` terms in the library, each after its callees, so the library's closure holds the `f.exp`
+terms, and the compiler lowers through the table of that closure. The library is therefore built,
+and its table proved coherent, without reading a body, and an edit of a body changes the interface
+only when it changes the set of callees. Code that runs while a module is
 elaborated needs a `meta import`, which makes the importer depend on the compiled code of the
 imported module and of every module that one imports, so the importer is rebuilt after an edit of
 any body there. A module of functions therefore imports the modules it calls with `public import`

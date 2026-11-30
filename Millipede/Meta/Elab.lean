@@ -278,12 +278,13 @@ def doMutant {m : Type → Type} [Monad m] [MonadOptions m] [MonadEnv m] [MonadE
   let v := mp.selftest.doMutant.get (← getOptions)
   if v.isEmpty then return false
   unless [`Tests.Differential.DoFuncs, `Tests.Overflow, `Tests.Sugar, `Tests.Usize,
-      `Tests.Cursor, `Tests.CursorParam, `Tests.Usability, `Tests.Widths, `Tests.ByName].contains
+      `Tests.Cursor, `Tests.CursorParam, `Tests.Usability, `Tests.Widths, `Tests.ByName,
+      `Tests.LibClash].contains
         (← getMainModule) do
     throwError "`mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is \
       allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean, Tests/Sugar.lean, \
       Tests/Usize.lean, Tests/Cursor.lean, Tests/CursorParam.lean, Tests/Usability.lean, \
-      Tests/Widths.lean and Tests/ByName.lean"
+      Tests/Widths.lean, Tests/ByName.lean and Tests/LibClash.lean"
   return v == mu
 
 /-- The ANF name of a new binder with source name `x`, which is `x` itself, or a fresh variant of
@@ -4303,8 +4304,10 @@ carry different functions. -/
 partial def libVisit (site : LibSite) : StateT LibWalk (OptionT MetaM) Unit := do
   if let some i := (← get).pos[site.str]? then
     let b := (← get).fns[i]!.site.body
-    -- Two sites of one instance may differ in their proof arguments, which are equal.
-    unless b == site.body || (← withReducible <| isDefEq b site.body) do failure
+    -- Two sites of one instance may differ in their proof arguments, which are equal. The seeded
+    -- bug `lib-clash` accepts a second site of a name without comparing the callees.
+    unless b == site.body || (← doMutant "lib-clash") || (← withReducible <| isDefEq b site.body) do
+      failure
     return
   let some (g, args) ← fnTermOf site.body | failure
   let some (delta, members) ← closureSites g args | failure
@@ -4320,28 +4323,27 @@ def wrapperSite (e : Expr) : MetaM (Option LibSite) := do
   let r := mkApp2 (mkConst ``Ty.pair) a[4]! (mkApp (mkConst ``Ty.tup) a[3]!)
   return some { str, name := a[6]!, sig := mkApp3 (mkConst ``FSig.mk) a[2]! r a[7]!, body := a[8]! }
 
-register_option mp.fnTable : Bool := {
+register_option mp.lib : Bool := {
   defValue := true
   descr := "`mp program` builds the library of the program's named functions (`p.lib`, \
-    `p.libProg`) and their table (`p.fnTable`, `p.distinct`, `p.coh`, `p.table`), with which the \
-    frontend lowers each of them once"
+    `p.libProg`, `p.compLib`), with which the frontend lowers each of them once"
 }
 
-/-- The library of a program's named functions and their table. `mp program p` places the
-by-name term `g.lexp a…` of every function that `init` and `step` reach in `p.lib`, each after its
-callees, and proves `p.lib_closure`, that the library's closure holds each function's term
-`g.exp a…`, from each function's `g.close_eq`. `p.libProg` calls the library by name, and
-`p.closed_eq` proves that its closed program is `p`. The table `p.fnTable` is the table of that
-closure, `p.distinct` proves its names distinct, `p.coh` proves the program coherent with it by
-`LibProgram.coh_of`, and `p.table` bundles them for the frontend. A call site of an instance of a
-generic definition names the instance, so two instances are two functions. Inside a generic
-definition an argument of a call that is neither a natural number nor closed has no key in the
-site's name, and when two instances then share a name the program gets no library, a message
-names it, and the frontend lowers every call at its site. The walk reads each function's closure,
-which is in its module's interface, and never a body. Nothing is added when a term has a form the
-walk does not know, and the driver's entry then builds the table where the program is emitted. -/
-def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
-  unless mp.fnTable.get (← getOptions) do return
+/-- The library of a program's named functions. `mp program p` places the by-name term `g.lexp a…`
+of every function that `init` and `step` reach in `p.lib`, each after its callees, and proves
+`p.lib_closure`, that the library's closure holds each function's term `g.exp a…`, from each
+function's `g.close_eq`. `p.libProg` calls the library by name, and `p.closed_eq` proves that its
+closed program is `p`. `p.lib_distinct` proves the library's names distinct and `p.lib_named` that
+every call is by name, and `p.compLib` bundles them for the frontend, which lowers each function
+of the library once. A call site of an instance of a generic definition names the instance, so
+two instances are two functions. Inside a generic definition an argument of a call that is
+neither a natural number nor closed has no key in the site's name, and when two instances then
+share a name the program gets no library, a message names it, and the frontend lowers every call
+at its site. The walk reads each function's closure, which is in its module's interface, and
+never a body. Nothing is added when a term has a form the walk does not know, and the driver's
+entry then builds the library where the program is emitted. -/
+def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
+  unless mp.lib.get (← getOptions) do return
   let some stepSite ← wrapperSite stepE | return
   let initSite? ← wrapperSite initE
   -- An `init` that is not a wrapper is a function's term, whose callees are in the library.
@@ -4355,7 +4357,7 @@ def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := d
     if let some (_, ms) := initMembers? then for m in ms do libVisit m
     libVisit stepSite
   let some ((), w) ← (walk.run {}).run
-    | logInfo m!"the program has no table: its call sites name two instances of a generic \
+    | logInfo m!"the program has no library: its call sites name two instances of a generic \
         definition alike, or have a form the walk does not know, so the frontend lowers every \
         call at its site"
       return
@@ -4409,7 +4411,7 @@ def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := d
     K := mkAppN (mkConst ``Closure.cons) #[f.site.sig, pre[i]!, f.site.name, fnC f `exp, K]
     L := L'
   let libName := declName ++ `lib
-  addDef libName (mkApp2 (mkConst ``FLib) nilSig Δ) L (compile := false)
+  addDef libName (mkApp2 (mkConst ``FLib) nilSig Δ) L
   addDocStringCore libName "The library of the program's named functions, each called by name \
     and placed after its callees (generated by `mp program`)."
   let lib := Lean.mkConst libName
@@ -4447,7 +4449,6 @@ def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := d
   let T := stepE.getArg! 5
   let lpName := declName ++ `libProg
   addDef lpName (mkConst ``LibProgram) (mkAppN (mkConst ``LibProgram.mk) #[Δ, lib, T, initL, stepL])
-    (compile := false)
   addDocStringCore lpName "The program over its library, which calls each named function by name \
     (generated by `mp program`)."
   let P := Lean.mkConst declName
@@ -4459,13 +4460,8 @@ def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := d
       initE, stepE, hi, mkApp2 (mkConst ``Eq.refl [2]) (mkAppN (mkConst ``Exp) #[nilSig, one, T]) stepE])
   addDocStringCore ceName "The program over the library closes to the program, so `compile_sound_lib` \
     applies to it (generated by `mp program`)."
-  -- The table of the closure, whose names are distinct by their code points.
-  let tabT := mkApp2 (mkConst ``Closure.table) Δ K
-  let tName := declName ++ `fnTable
-  addDef tName (mkConst ``FnTable) tabT
-  addDocStringCore tName "The named functions of the program, each of which the frontend lowers \
-    once (generated by `mp program`)."
-  let Tc := Lean.mkConst tName
+  -- The library's names are distinct by their code points, and every call is by name.
+  let Tc := mkApp2 (mkConst ``Closure.table) Δ K
   let codes (s : String) : List Nat := s.toList.map Char.toNat
   let natList (l : List Expr) : Expr :=
     l.foldr (fun x e => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Nat) x e) (mkApp (mkConst ``List.nil [0]) (mkConst ``Nat))
@@ -4477,11 +4473,12 @@ def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := d
     .lam `f fd (mkApp (mkConst ``FnDef.name) (.bvar 0)) .default, Tc]
   let hn := mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``List [0]) (mkConst ``String)) names
   let (_, hc) ← decideProof (mkApp (mkConst ``codesDistinct) cs)
-  let dName := declName ++ `distinct
-  try addThm dName (mkApp (mkConst ``FnTable.Distinct) Tc)
-        (mkAppN (mkConst ``FnTable.distinct_of_codes) #[Tc, cs, hn, hc])
+  let dName := declName ++ `lib_distinct
+  try addThm dName (mkApp (mkConst ``FnTable.Distinct) (mkApp2 (mkConst ``Closure.table) Δ
+        (mkApp2 (mkConst ``FLib.closure) Δ lib)))
+        (mkAppN (mkConst ``FLib.distinct_of_closure) #[Δ, lib, K, Lean.mkConst closureName, cs, hn, hc])
     catch _ => return
-  addDocStringCore dName "The names of `fnTable` are distinct (generated by `mp program`)."
+  addDocStringCore dName "The names of the library are distinct (generated by `mp program`)."
   let hNamed := mkAppN (mkConst ``And.intro) #[mkApp3 (mkConst ``FLib.Named) nilSig Δ L,
     mkAnd (← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, nilTy, T, initL]) (mkConst ``Bool.true))
       (← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, one, T, stepL]) (mkConst ``Bool.true)),
@@ -4489,18 +4486,15 @@ def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := d
       ← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, nilTy, T, initL]) (mkConst ``Bool.true),
       ← mkEq (mkAppN (mkConst ``Exp.named) #[Δ, one, T, stepL]) (mkConst ``Bool.true),
       initNamed, tru]]
-  let cohName := declName ++ `coh
-  try addThm cohName (mkApp2 (mkConst ``Program.Coh) P Tc)
-        (mkAppN (mkConst ``LibProgram.coh_of) #[lp, K, P, Lean.mkConst closureName,
-          Lean.mkConst ceName, hNamed, Lean.mkConst dName])
+  let namedName := declName ++ `lib_named
+  try addThm namedName (mkApp (mkConst ``LibProgram.Named) lp) hNamed
     catch _ => return
-  addDocStringCore cohName "The call sites of the program and of its named functions carry the \
-    bodies of `fnTable` (generated by `mp program`)."
-  let tabName := declName ++ `table
-  addDef tabName (mkApp (mkConst ``Compile.Table) P) (mkAppN (mkConst ``Compile.Table.mk)
-    #[P, Tc, Lean.mkConst cohName, Lean.mkConst dName])
-  addDocStringCore tabName "The table of the program's named functions with its proofs, which the \
-    driver's entry passes to the frontend (generated by `mp program`)."
+  addDocStringCore namedName "The library program calls only by name (generated by `mp program`)."
+  let clName := declName ++ `compLib
+  addDef clName (mkApp (mkConst ``Compile.Lib) P) (mkAppN (mkConst ``Compile.Lib.mk)
+    #[P, lp, Lean.mkConst ceName, Lean.mkConst namedName, Lean.mkConst dName])
+  addDocStringCore clName "The program over its library with the facts the frontend needs, which \
+    the driver's entry passes to the frontend (generated by `mp program`)."
 
 /-- The proof of `Sites.All Site.Ok` for the call sites of `e`, from the theorem `thm` of each
 callee, or `none` when a callee has none. Each callee body is a constant `g.exp`, whose theorem
@@ -5569,7 +5563,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   let bn ← emitByName ctx body
   let lexpName := declName ++ `lexp
   addDef lexpName (mkApp3 (mkConst ``Exp) bn.delta Γ info0.expTyExpr)
-    (ShareCommon.shareCommon' bn.term) (expose := info0.isInline) (compile := false) (eqns := false)
+    (ShareCommon.shareCommon' bn.term) (expose := info0.isInline) (eqns := false)
   addDocStringCore lexpName s!"The core term of `{short}` that calls each callee by name \
     (generated by `mp def`)."
   let closName := declName ++ `closure
@@ -6427,7 +6421,7 @@ def mpProgramBase (stx : Syntax) : TermElabM (Name × FnInfo × FnInfo) := do
       pure r
   addThm (declName ++ `wf_eq) wfProp wfPrf
   addDocStringCore (declName ++ `wf_eq) "The program passes the checker (kernel `decide`)."
-  addProgramTable declName initE stepE
+  addProgramLib declName initE stepE
   -- The capability classes that `init` is not granted, whose externs no trace contains.
   let what := m!"the program `{nameStx.getId}`"
   let nc (Γ e : Expr) : MetaM (Option (Expr × Expr)) := do

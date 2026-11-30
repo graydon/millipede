@@ -6,10 +6,10 @@ meta import Millipede.Meta.MpDef
 @[expose] public section
 
 /-!
-# Tests for the cost of the kernel's check of a program's table
+# Tests for the cost of the kernel's check of a program's library
 
-`mp program` proves the names of its table distinct, `p.distinct`, and the program's call sites
-coherent with the table, `p.coh`. The kernel checks the names from their code points, at a cost
+`mp program` proves the names of its library distinct, `p.lib_distinct`, from which the program's
+call sites are coherent with the library's table. The kernel checks the names from their code points, at a cost
 that grows with the length of the names and with one comparison of numbers per pair of names. This suite elaborates a
 chain of 40 functions with names of about sixty characters, one of them with a character outside
 ASCII, under a heartbeat limit that a check comparing the names as strings exceeds, because the
@@ -81,13 +81,13 @@ mp def chainInit : UInt64 := 0
 mp def chainStep (s : &mut UInt64) : Unit := do
   s := handleRequestPart39 s
 
--- The table, its proofs and the bundle for the frontend are made within the limit, which the
+-- The library, its proofs and the bundle for the frontend are made within the limit, which the
 -- check is far below and a check by string comparison exceeds.
 set_option maxHeartbeats 4000 in
 mp program chainProg (root : UInt64) init chainInit step chainStep
 
-#guard chainProg.fnTable.length = 41
-#check (chainProg.distinct : chainProg.fnTable.Distinct)
-#check (chainProg.table : Compile.Table chainProg)
+#guard chainProg.compLib.T.length = 41
+#check (chainProg.lib_distinct : chainProg.libProg.lib.closure.table.Distinct)
+#check (chainProg.compLib : Compile.Lib chainProg)
 
 end Millipede.Tests.TableScale.AModuleNameOfSomeLength

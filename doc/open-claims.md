@@ -97,13 +97,16 @@ compilation where x64 has one, and then moving its modules, tests and stages fro
 and the `other` stages of scripts/run-tests.sh back into `Millipede`, `Tests` and the gate.
 
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `Δ` have a meaning, a safety
-condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them and the lowering does
-not accept them. `mp def f` emits `f.lexp`, which calls by signature, next to `f.exp`, but only `f.close_eq` and
-`f.lexp_named` are stated of it: its meaning, safety, `wfOk`, flows and costs are stated of `f.exp`. `mp program p`
-builds the library program `p.libProg` and proves `p.libProg.closed = p`, but the compiler is given `p`, whose calls
-carry bodies, and lowers its table of closed bodies. A program over a library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed
-program, in which each call by signature carries its callee's body, and its stack and step bounds are the closed
-program's. Inlining reads a
+condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them and the lowering of a
+term does not accept them. `mp def f` emits `f.lexp`, which calls by signature, next to `f.exp`, but only
+`f.close_eq` and `f.lexp_named` are stated of it: its meaning, safety, `wfOk`, flows and costs are stated of
+`f.exp`. The driver's entry of an `mp program` gives the frontend the library program `p.libProg`
+(`Compile.frontL`, Millipede/Top/Compile.lean). The frontend closes each call by signature to a call that carries its
+callee's closed body and lowers through the table of the library's closure, so each library function is lowered
+once per key of its call sites and each call of it becomes a call of that function; `Compile.frontL_eq` proves the
+result equal to the frontend's on `p`. The lowering of a call still reads the callee's closed body for the layout
+of its parameters and result. A program over a library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles
+through its closed program, and its stack and step bounds are the closed program's. Inlining reads a
 callee's body from the library and proves meaning, safety and steps (`Exp.inlineL`, Millipede/Opt/LibInline.lean),
 but these gaps remain over libraries:
 - no stack measure of a library exists, so inlining a call by signature has no stack theorem; it admits only bodies
@@ -171,11 +174,11 @@ Surface and tooling:
   field does not read a union's tag or an element of a repetition. The step bounds of
   `mp format steps` count steps under `CostModel.ones` and hold only when each byte string and
   repetition has as many cells as its bound.
-- A program not made by `mp program` or `mp_entry%` has no table of named functions, so it is
+- A program not made by `mp program` or `mp_entry%` has no library of named functions, so it is
   lowered and optimised with each callee's body at every call site. Inside a generic definition, a
   call whose argument is neither a natural number nor closed has no key for that argument in its
-  site's name, and when two instances then share a name `mp program` builds no library and no
-  table, so the frontend lowers every call of that program at its site. After `inline` without a following
+  site's name, and when two instances then share a name `mp program` builds no library, so the
+  frontend lowers every call of that program at its site (Tests/LibClash.lean). After `inline` without a following
   `fold`, a program in which `fold` would change an inlined body's call sites is lowered at each.
 - A generic function is lowered only at the instances the program reaches, so a client that reaches
   a new instance recompiles the module that defines the function. The link of modules leaves out the

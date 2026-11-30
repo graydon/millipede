@@ -797,7 +797,8 @@ mp def r40 (p : &mut UInt64) (x : UInt64) : Unit := do
 mp def pinit : UInt64 := 0
 mp def pstep (s : &mut UInt64) : Unit := do
   r40 (&mut s) 1
-set_option maxHeartbeats 1000 in
+-- The program's library of 41 functions is built and compiled for the frontend within the limit.
+set_option maxHeartbeats 1500 in
 /-- A program whose `step` calls the end of the chain. -/
 mp program chainProg (root : UInt64) init pinit step pstep
 

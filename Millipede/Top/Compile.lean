@@ -9,6 +9,7 @@ public import Millipede.Object.Link
 public import Millipede.Object.Elf.Laws
 public import Millipede.Target.A64.Select
 public import Millipede.Opt.Config
+public import Millipede.Core.CloseCoh
 public import Millipede.RegAlloc.Alloc
 public import Millipede.RegAlloc.A64Reg
 public import Millipede.RegAlloc.IdOps
@@ -261,52 +262,39 @@ def lowerAt (p : Program) : Except String Lowered := do
   let fp ← Flat.lower p
   pure ⟨Flat.hoist fp, p.memBytes⟩
 
-/-- `checks` with each callee of the table visited once. -/
-def checksT {p : Program} (tb : Table p) : Bool := Flat.certifiedP tb.T p && p.wfT tb.T
+/-- `checks` with each callee of the table `T` visited once. -/
+def checksT (T : FnTable) (p : Program) : Bool := Flat.certifiedP T p && p.wfT T
 
-theorem checksT_eq {p : Program} (tb : Table p) : checksT tb = checks p := by
-  simp only [checksT, checks, Flat.certifiedP_eq tb.coh, Program.wfT_eq tb.coh]
+theorem checksT_eq {T : FnTable} {p : Program} (h : p.Coh T) : checksT T p = checks p := by
+  simp only [checksT, checks, Flat.certifiedP_eq h, Program.wfT_eq h]
 
-/-- `lowerAt` with each named function of the table lowered once. -/
-def lowerAtT {p : Program} (tb : Table p) : Except String Lowered := do
-  if checksT tb = false then throw checksMsg
-  let tp ← Flat.lowerTab tb.T p
-  pure ⟨tp, Flat.memBytesT tb.T p⟩
+/-- `lowerAt` with each named function of the table `T` lowered once. -/
+def lowerAtT (T : FnTable) (p : Program) : Except String Lowered := do
+  if checksT T p = false then throw checksMsg
+  let tp ← Flat.lowerTab T p
+  pure ⟨tp, Flat.memBytesT T p⟩
 
-theorem lowerAtT_eq {p : Program} (tb : Table p) : lowerAtT tb = lowerAt p := by
+theorem lowerAtT_eq {T : FnTable} {p : Program} (h : p.Coh T) : lowerAtT T p = lowerAt p := by
   unfold lowerAtT lowerAt
-  rw [checksT_eq, Flat.lowerTab_eq tb.coh, Flat.memBytesT_eq tb.coh]
+  rw [checksT_eq h, Flat.lowerTab_eq h, Flat.memBytesT_eq h]
   cases Flat.lower p <;> rfl
-
-/-- `lowerAt` for a program in a table, with each callee of the table checked and lowered once. -/
-def lowerAtTab (tp : Opt.TabProg) : Except String Lowered := do
-  if (Flat.certifiedP tp.T tp.q && tp.q.wfT tp.T) = false then throw checksMsg
-  let t ← Flat.lowerTab tp.T tp.q
-  pure ⟨t, Flat.memBytesT tp.T tp.q⟩
-
-theorem lowerAtTab_eq (tp : Opt.TabProg) : lowerAtTab tp = lowerAt tp.q := by
-  unfold lowerAtTab lowerAt
-  rw [Flat.certifiedP_eq tp.coh, Program.wfT_eq tp.coh, Flat.lowerTab_eq tp.coh,
-    Flat.memBytesT_eq tp.coh]
-  simp only [checks, Bool.and_assoc]
-  cases Flat.lower tp.q <;> rfl
 
 /-- `lowerAt` on the program of an optimiser state. -/
 def lowerAtSt {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Except String Lowered
-  | .tab tp _ => lowerAtTab tp
+  | .tab tp _ => lowerAtT tp.T tp.q
   | .inl ip => match ip.tab0 with
-    | some tp => lowerAtTab tp.1
+    | some tp => lowerAtT tp.1.T tp.1.q
     | none => lowerAt (Opt.inlProg ip.nl ip.tp.q)
   | .plain q => lowerAt q
 
 theorem lowerAtSt_eq {κ : CostModel} {φ : FrameModel} (s : Opt.OptSt κ φ) :
     lowerAtSt s = lowerAt s.prog := by
   cases s with
-  | tab => exact lowerAtTab_eq _
+  | tab tp => exact lowerAtT_eq tp.coh
   | inl ip =>
     simp only [lowerAtSt, Opt.OptSt.prog]
     split
-    · rename_i tp _; rw [lowerAtTab_eq, tp.2]
+    · rename_i tp _; rw [lowerAtT_eq tp.1.coh, tp.2]
     · rfl
   | plain => rfl
 
@@ -643,22 +631,30 @@ def Compile.front (o : Compile.Options) (p : Program) (t : Target) :
     ⟨(o.opt :: if o.fallback then o.opt.prefixes else []).map
       fun c => (c, ⟨fun _ => Compile.lowerAt (c.optimize t.κ t.φ p)⟩), !o.fallback⟩
 
-/-- `Compile.front` for a program with a table. A candidate without Core passes is lowered by
-`lowerAtT`, and an optimised candidate is optimised and lowered with each function of the table
-visited once while the program stays in a table. -/
-def Compile.frontT (o : Compile.Options) {p : Program} (t : Target) (tb : Compile.Table p) :
+/-- `Compile.front` for a program over a library. It lowers the library program's closed program,
+in which a call by name carries its callee's closed body, through the table of the library, so
+that each function of the library is lowered once per key of its call sites and each call of it
+becomes a call of that function. A candidate without Core passes is lowered by `lowerAtT`, and an
+optimised candidate is optimised and lowered with each function of the table visited once while
+the program stays in a table. -/
+def Compile.frontL (o : Compile.Options) {p : Program} (t : Target) (l : Compile.Lib p) :
     Compile.Code (Thunk (Except String Compile.Lowered)) :=
-  if o.opt.passes.isEmpty || !Compile.checksT tb then
-    ⟨[(Opt.Config.none, ⟨fun _ => Compile.lowerAtT tb⟩)], false⟩
+  let q := l.lp.closed
+  let T := l.T
+  if o.opt.passes.isEmpty || !Compile.checksT T q then
+    ⟨[(Opt.Config.none, ⟨fun _ => Compile.lowerAtT T q⟩)], false⟩
   else
     ⟨(o.opt :: if o.fallback then o.opt.prefixes else []).map
-      fun c => (c, ⟨fun _ => if c.passes.isEmpty then Compile.lowerAtT tb
-        else Compile.lowerAtSt (c.optimizeT t.κ t.φ p tb.T tb.coh tb.distinct)⟩), !o.fallback⟩
+      fun c => (c, ⟨fun _ => if c.passes.isEmpty then Compile.lowerAtT T q
+        else Compile.lowerAtSt (c.optimizeT t.κ t.φ q T l.coh l.T_distinct)⟩), !o.fallback⟩
 
-theorem Compile.frontT_eq (o : Compile.Options) {p : Program} (t : Target) (tb : Compile.Table p) :
-    Compile.frontT o t tb = Compile.front o p t := by
-  unfold Compile.frontT Compile.front
-  simp only [Compile.checksT_eq, Compile.lowerAtT_eq]
+/-- The frontend over a library gives the candidates of the frontend on the closed program, so the
+library changes the time the frontend takes and never its result. -/
+theorem Compile.frontL_eq (o : Compile.Options) {p : Program} (t : Target) (l : Compile.Lib p) :
+    Compile.frontL o t l = Compile.front o p t := by
+  rw [show Compile.front o p t = Compile.front o l.lp.closed t by rw [l.closed]]
+  unfold Compile.frontL Compile.front
+  simp only [Compile.checksT_eq l.coh, Compile.lowerAtT_eq l.coh]
   split
   · rfl
   · congr 1

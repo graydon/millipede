@@ -18,7 +18,9 @@ library, each after its callees, and proves that the library's closure holds the
 `FLib.closure_cons_of` and each function's `f.close_eq`. The table of that closure lists each
 function's symbol and closed body. When the library's bodies call only by name and the table's
 names are distinct, every call site of a closed body carries the table's function of its name, so
-the table is coherent, by `FLib.table_coh`, and so is the program, by `LibProgram.coh_of`.
+the table is coherent, by `FLib.table_coh`, and so is the program, by `LibProgram.coh_of`. A
+`Compile.Lib` bundles a library program with these two facts, and the frontend lowers its closed
+program through the table, each function of the library once.
 
 A term that closes to `f.exp` means, under the meaning of the closure's bodies, what `f.exp` means,
 by `Exp.denote_of_close`.
@@ -137,6 +139,38 @@ theorem LibProgram.coh_of {p : LibProgram} {Kc : Closure p.Δ} {q : Program}
     Closure.found_of_mem hd fun _ m => Closure.mem_table _ m
   exact ⟨FLib.table_coh p.lib hn.1 hd, Exp.close_coh hf p.init hn.2.1,
     Exp.close_coh hf p.step hn.2.2⟩
+
+/-- The closure of a library whose names are distinct by their code points has a table of
+distinct names, from the closure `Kc` that the library is proved to have. -/
+theorem FLib.distinct_of_closure {Δ : List FSig} {L : FLib [] Δ} {Kc : Closure Δ}
+    (hK : L.closure = Kc) (cs : List (List Nat))
+    (hn : Kc.table.map (·.name) = cs.map String.ofCodes) (hc : codesDistinct cs = true) :
+    L.closure.table.Distinct :=
+  hK ▸ FnTable.distinct_of_codes _ cs hn hc
+
+/-- Data with evidence: a program over a library that closes to the program `p`, which is what the
+frontend lowers with each function of the library lowered once. Its calls are all by name and the
+library's names are distinct, so the table of the library's closure is coherent with the closed
+program. -/
+structure Compile.Lib (p : Program) where
+  /-- the program over its library -/
+  lp : LibProgram
+  /-- the library program closes to `p` -/
+  closed : lp.closed = p
+  /-- the library, `init` and `step` call only by name -/
+  named : lp.Named
+  /-- the names of the library are distinct -/
+  distinct : lp.lib.closure.table.Distinct
+
+/-- The table of a library's functions, each with its symbol and closed body. -/
+def Compile.Lib.T {p : Program} (l : Compile.Lib p) : FnTable := l.lp.lib.closure.table
+
+/-- The names of a library's table are distinct. -/
+theorem Compile.Lib.T_distinct {p : Program} (l : Compile.Lib p) : l.T.Distinct := l.distinct
+
+/-- The closed program of a library program is coherent with the table of the library. -/
+theorem Compile.Lib.coh {p : Program} (l : Compile.Lib p) : l.lp.closed.Coh l.T :=
+  LibProgram.coh_of rfl rfl l.named l.distinct
 
 /-- The closed program of a library program whose library has the closure `Kc` has the closed
 forms of `init` and `step` under `Kc`. This is how `mp program` proves that its library program

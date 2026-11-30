@@ -52,13 +52,13 @@ echo "-- seeded translation bugs: \`mp.selftest.doMutant\` only in Tests/Differe
 # The option changes the Core term that `mp def` produces, which seeds a bug into the `do`
 # translation for the differential self-test. The elaborator refuses it outside that module
 # (`doMutant` in Meta/Elab.lean, with the refusal tested in Tests/DoNotation.lean). This check
-# refuses any other file that sets it, except under `#guard_msgs`, and shows that it finds a
+# refuses any other file that sets it, except right under a `#guard_msgs`, and shows that it finds a
 # seeded use.
 mutant_uses() {
   grep -rlE 'set_option[[:space:]]+mp\.selftest\.doMutant' --include='*.lean' "$@" 2>/dev/null \
     | grep -vE '(^|/)(Tests/Differential/DoFuncs|Millipede/Meta/Elab)\.lean$' \
     | while IFS= read -r f; do
-        awk '/set_option[[:space:]]+mp\.selftest\.doMutant/ && prev !~ /^#guard_msgs in$/ { bad = 1 } { prev = $0 }
+        awk '/set_option[[:space:]]+mp\.selftest\.doMutant/ && prev !~ /^#guard_msgs( \(.*\))? in$/ { bad = 1 } { prev = $0 }
              END { exit !bad }' "$f" && echo "$f"
       done || true
 }

@@ -218,14 +218,16 @@ theorem Mod.optimized_sim (o : Compile.Options) (t : Target) (p : Program) :
 
 /-- The program of entry `e` after the Core passes of the default options, in which the inliner
 leaves the entry's `noInline` callees called, at the cost and frame models of x64 Linux, with its
-lowered form. The units of every target are made from it. -/
+lowered form. An entry with a library is optimised and lowered over the library's table, with
+each function of the library visited once. The units of every target are made from it. -/
 def Entry.optimized (e : Entry) : Program × Except String Compile.Lowered :=
   let o := e.options {}
-  match e.tab with
-  | some tb =>
-    if o.opt.passes.isEmpty || !Compile.checksT tb then (e.prog, Compile.lowerAtT tb)
+  match e.lib with
+  | some l =>
+    let q := l.lp.closed
+    if o.opt.passes.isEmpty || !Compile.checksT l.T q then (q, Compile.lowerAtT l.T q)
     else
-      let st := o.opt.optimizeT x64Linux.κ x64Linux.φ _ tb.T tb.coh tb.distinct
+      let st := o.opt.optimizeT x64Linux.κ x64Linux.φ q l.T l.coh l.T_distinct
       (st.prog, Compile.lowerAtSt st)
   | none => let q := Mod.optimized o x64Linux e.prog; (q, Compile.lowerAt q)
 
@@ -259,7 +261,7 @@ def Mod.withExtras (T : FnTable) (extras : FnTable) (l : Compile.Lowered) : Comp
 /-- The lowered program of entry `e` with the functions `extras` added, as `Mod.withExtras`
 adds them. -/
 def Entry.loweredWith (e : Entry) (extras : FnTable) : Except String Compile.Lowered :=
-  e.lowered.map (Mod.withExtras ((e.tab.map (·.T)).getD []) extras)
+  e.lowered.map (Mod.withExtras ((e.lib.map (·.T)).getD []) extras)
 
 /-- The table names of the functions of entry `e`'s lowered program with `extras` added, whose
 modules the caller finds. -/

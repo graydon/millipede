@@ -71,10 +71,9 @@ after the function's own result. `f.safe` exists only once the obligations are p
 | `p.lib_closure` | the proof that the closure of `p.lib` holds each function's term `g.exp` |
 | `p.libProg` | the program over `p.lib`, whose `init` and `step` call by name |
 | `p.closed_eq` | the proof `p.libProg.closed = p`, through which `compile_sound_lib` applies to `p.libProg` |
-| `p.fnTable` | the table of the closure of `p.lib`, whose functions the compiler lowers once each |
-| `p.coh` | the proof that every call site of the program and of its named functions carries the body that `p.fnTable` gives its name |
-| `p.distinct` | the proof that the names of `p.fnTable` are distinct |
-| `p.table` | `p.fnTable`, `p.distinct` and `p.coh` together, which the compiler's frontend reads |
+| `p.lib_distinct` | the proof that the names of `p.lib` are distinct |
+| `p.lib_named` | the proof that `p.libProg` calls only by name |
+| `p.compLib` | `p.libProg`, `p.closed_eq`, `p.lib_named` and `p.lib_distinct` together, which the compiler's frontend reads to lower each function of `p.lib` once |
 
 `mp cost f ≤ C := proof` adds `f.cost`, the theorem that, for every cost model, a run of `f` from
 arguments that meet its precondition takes at most `C` steps of the instrumented semantics.

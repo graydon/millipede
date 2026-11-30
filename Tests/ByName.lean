@@ -18,7 +18,7 @@ The seeded bug `closure-name` gives every callee of the closure the name `_`, so
 differs from `f.exp` at each call site, and the kernel rejects `f.close_eq`.
 
 `mp program prog` places the by-name terms of the functions that its `init` and `step` reach in a
-library, each after its callees, and its table lists them newest first. The library program
+library, each after its callees, and the table of its closure lists them newest first. The library program
 `prog.libProg` closes to `prog`.
 -/
 
@@ -76,11 +76,11 @@ mp def pStep (s : &mut UInt64) : Unit := do
 mp program prog (root : UInt64) init pInit step pStep
 
 -- the library holds `pStep` after its callees `twice`, `bumpBy` and `sub1`, and `pInit` is `init`
-example : prog.fnTable.map (·.name) = ["Millipede.Tests.ByName.pStep",
+example : prog.compLib.T.map (·.name) = ["Millipede.Tests.ByName.pStep",
     "Millipede.Tests.ByName.twice", "Millipede.Tests.ByName.bumpBy",
     "Millipede.Tests.ByName.sub1"] := by decide
 example : prog.libProg.closed = prog := prog.closed_eq
-example : Compile.Table prog := prog.table
+example : Compile.Lib prog := prog.compLib
 
 /-- A `step` with one callee, under an `init` that calls nothing. -/
 mp def rInit (s : &mut UInt64) : Unit := do
@@ -91,7 +91,7 @@ mp def rStart : UInt64 := 3
 
 mp program progR (root : UInt64) init rStart step rInit
 
-example : progR.fnTable.length = 2 := by decide
+example : progR.compLib.T.length = 2 := by decide
 example : progR.libProg.closed = progR := progR.closed_eq
 
 /-- An `init` with a precondition is a reference function, which the library holds and the
@@ -100,7 +100,7 @@ mp def qInit requires True : UInt64 := sub1 4
 
 mp program progQ (root : UInt64) init qInit step rInit
 
-example : progQ.fnTable.map (·.name) = ["Millipede.Tests.ByName.rInit",
+example : progQ.compLib.T.map (·.name) = ["Millipede.Tests.ByName.rInit",
     "Millipede.Tests.ByName.qInit", "Millipede.Tests.ByName.sub1"] := by decide
 example : progQ.libProg.closed = progQ := progQ.closed_eq
 

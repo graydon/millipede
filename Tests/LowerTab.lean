@@ -19,17 +19,17 @@ with the table. This suite checks four things.
 
 The doubling family `e0, …, e24`, in which `e(i+1)` calls `e i` twice, reaches its callee 2^24
 times. Lowered inline and hoisted it would take hours, and its frontend and backend together run
-here within a minute, because `mp program` gives the program a table of its 26 named functions.
+here within a minute, because `mp program` gives the program a library of its 26 named functions.
 
 For every program of the registry and every function of the differential suite, the table path
-gives the same table program as the inline path. A registry program made by `mp program` uses its
-own table, and the others use the table of the first call site of each name.
+gives the same table program as the inline path. A registry program made by `mp program` uses the
+table of its library, and the others use the table of the first call site of each name.
 
 A table whose function of a name differs from a call site's body breaks the equality. The
 hand-built program `clashProg` calls two bodies under one name, so it has no proof of
 `Program.Coh` for the table of its first body, and the table path then lowers it wrongly. A
-program made by `mp program` whose generic callee has two instances under one name leaves that
-callee out of its table, says so, and lowers it at each call site.
+program made by `mp program` whose generic callee has two instances under one name gets no library
+and is lowered at each call site, which Tests/LibClash.lean checks.
 
 With the Core passes on, the frontend applies each pass to every function of the table once and
 lowers the optimised program from the table of optimised bodies. The doubling family compiles with
@@ -86,12 +86,12 @@ mp def eStep (s : &mut UInt64) : Unit := do
 
 mp program eProg (root : UInt64) init eInit step eStep
 
-/-- The driver's entry of `eProg`, which carries its table. -/
+/-- The driver's entry of `eProg`, which carries its library. -/
 def eEntry : Entry := mp_entry% "dbl24" "" eProg
 
--- the table holds `eStep` and `e24, …, e0`
-#guard eProg.fnTable.length = 26
-#guard eEntry.tab.isSome
+-- the library holds `eStep` and `e24, …, e0`
+#guard eProg.compLib.T.length = 26
+#guard eEntry.lib.isSome
 
 /-- The options without Core passes, which the table path serves. -/
 def noOpt : Compile.Options := { opt := Opt.Config.none }
@@ -148,7 +148,11 @@ def isTab {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Bool
   | .tab _ _ => true
   | _ => false
 
-#guard isTab (Opt.Config.all.optimizeT x64Linux.κ x64Linux.φ eProg eProg.fnTable eProg.coh eProg.distinct)
+/-- The optimiser on the closed program of a library, through the library's table. -/
+def optLib (o : Opt.Config) {p : Program} (l : Compile.Lib p) : Opt.OptSt x64Linux.κ x64Linux.φ :=
+  o.optimizeT x64Linux.κ x64Linux.φ l.lp.closed l.T l.coh l.T_distinct
+
+#guard isTab (optLib Opt.Config.all eProg.compLib)
 
 /-- `inline` alone, the last candidate before the source. -/
 def inlOnly : Opt.Config := { on := ["inline"] }
@@ -160,7 +164,7 @@ def inlTab {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Bool
 
 -- after `inline` alone the doubling family is lowered through the table of the inlined bodies,
 -- since `fold` changes none of them, and it compiles within a minute
-#guard inlTab (inlOnly.optimizeT x64Linux.κ x64Linux.φ eProg eProg.fnTable eProg.coh eProg.distinct)
+#guard inlTab (optLib inlOnly eProg.compLib)
 #eval withinCpu "depth 24 with inline alone" 60000 do
   let o : Compile.Options := { opt := inlOnly }
   let u := (eEntry.unitOf o [x64Linux]).force
@@ -204,7 +208,7 @@ sites name. -/
 def gTriName : String := (``gTri).toString
 
 #guard Examples.registry.all fun e =>
-  sameTab (match e.tab with | some tb => tb.T | none => collectP e.prog) e.prog
+  sameTab (match e.lib with | some l => l.T | none => collectP e.prog) e.prog
 #guard allFuncs.all fun f => sameTab (collectP f.program) f.program
 /-- The frontend's candidates for options `o` and target `t` are the inline path's. -/
 def sameFront (e : Entry) (o : Compile.Options) (t : Target) : Bool :=
@@ -213,11 +217,11 @@ def sameFront (e : Entry) (o : Compile.Options) (t : Target) : Bool :=
 
 #guard Examples.registry.all fun e => sameFront e {} x64Linux && sameFront e {} arm64Linux
 
--- the instances `reqspool` and `reqsbump` of a generic `mp program` get their tables at the entry
-#guard ["reqspool", "reqsbump"].all fun n => (Examples.registry.find? (·.name == n)).any (·.tab.isSome)
+-- the instances `reqspool` and `reqsbump` of a generic `mp program` get their libraries at the entry
+#guard ["reqspool", "reqsbump"].all fun n => (Examples.registry.find? (·.name == n)).any (·.lib.isSome)
 
--- `revchunks` of the registry is an `mp program` and uses its own table
-#guard (Examples.registry.find? (·.name == "revchunks")).any (·.tab.isSome)
+-- `revchunks` of the registry is an `mp program` and uses its own library
+#guard (Examples.registry.find? (·.name == "revchunks")).any (·.lib.isSome)
 
 /-! ## Call sites that disagree with the table -/
 
@@ -255,10 +259,10 @@ mp def gStep (s : &mut UInt64) : Unit := do
 #guard_msgs (info) in
 mp program gProg (root : UInt64) init gInit step gStep
 
-#guard ((gProg.fnTable.map (·.name)).filter (siteBase · == gTriName)).mergeSort =
+#guard ((gProg.compLib.T.map (·.name)).filter (siteBase · == gTriName)).mergeSort =
   [gTriName ++ "$4", gTriName ++ "$9"]
-#guard gProg.fnTable.length = 7
-#guard sameTab gProg.fnTable gProg
+#guard gProg.compLib.T.length = 7
+#guard sameTab gProg.compLib.T gProg
 
 /-- A call site's name without its instance, a seeded bug of the elaborator's site names. -/
 def dropInst : TermMap := fun e => match e with
@@ -442,7 +446,7 @@ def wEntry : Entry := mp_entry% "wprog" "" wProg
 /-- The optimised `wProg`. -/
 def wOpt : Program := Opt.Config.all.optimize x64Linux.κ x64Linux.φ wProg
 
-#guard isTab (Opt.Config.all.optimizeT x64Linux.κ x64Linux.φ wProg wProg.fnTable wProg.coh wProg.distinct)
+#guard isTab (optLib Opt.Config.all wProg.compLib)
 -- `inline` replaced the calls of `wWrap`, so the optimised program calls `wBig` directly
 #guard !(collectP wOpt).any (·.name == (``wWrap).toString)
 

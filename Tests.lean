@@ -150,3 +150,4 @@ public import Tests.OpenLocal
 public import Tests.ModuleOf
 public import Tests.ModuleBase
 public import Tests.LibProgram
+public import Tests.LibClash
