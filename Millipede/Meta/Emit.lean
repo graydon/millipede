@@ -184,8 +184,8 @@ syntax (name := mpEntry) "mp_entry% " str ppSpace str ppSpace ident : term
 
 @[term_elab mpEntry] def elabMpEntry : TermElab := fun stx _ => do
   let p ← realizeGlobalConstNoOverloadWithInfo stx[3]
-  -- The entry is elaborated inside an exported definition, where the bodies of the program's
-  -- functions are hidden; the table is built from them as `mp program` builds it.
+  -- The table of a program that has none, such as an instance of a generic `mp program`, is built
+  -- from the functions' closures as `mp program` builds it.
   withoutExporting (addTableOf p)
   mkEntry p (stx[1].isStrLit?.getD "") (stx[2].isStrLit?.getD "")
 

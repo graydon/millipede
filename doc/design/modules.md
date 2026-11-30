@@ -177,13 +177,17 @@ least label cites that derivation, `f.flowsTop`.
 their callees, so the module that declares a program imports the modules of its functions without
 their private parts, and an edit of a body that keeps its statements leaves that module alone.
 The server of Examples/Httpd declares `httpd` in Examples/Httpd/Main.lean. The table from which
-the compiler lowers each function once is built from the bodies, so a program is emitted from a
-module that imports the program's modules with `import all`. Code that runs while a module is
+the compiler lowers each function once lists the functions that the program reaches, which `mp
+program` finds from each function's closure `f.closure`. The closure is in the module's interface
+and holds the site name and the term `g.exp` of each callee, and `f.close_eq` proves that the term
+`f.lexp`, which calls each callee by name, closed under it is `f.exp`. The table is therefore built
+and proved coherent without reading a body, and an edit of a body changes the interface only when
+it changes the set of callees. Code that runs while a module is
 elaborated needs a `meta import`, which makes the importer depend on the compiled code of the
 imported module and of every module that one imports, so the importer is rebuilt after an edit of
 any body there. A module of functions therefore imports the modules it calls with `public import`
 alone, and `#mp_emit`, which runs the compiled program, writes the server's unit file from
-Examples/Httpd/Image.lean, a module that holds no proof and imports the server's modules with
-`meta import` and `import all`. The server's step bound charges each call
+Examples/Httpd/Image.lean, a module that holds no proof and imports the server with `meta
+import`. The server's step bound charges each call
 outside the path from the step to `parseHeaders` a bound proved once in another module, so it
 reads the bodies of the three functions on that path and no others.

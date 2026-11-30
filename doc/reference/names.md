@@ -12,6 +12,10 @@ parameter or a precondition, and some names exist only for such functions.
 | name | what it is |
 |---|---|
 | `f.exp` | the Core term of the function, of type `Exp [] Γ t`, which the compiler reads |
+| `f.lexp` | the Core term that calls each callee by name, of type `Exp Δ Γ t`, where `Δ` lists the callees' signatures in the order of their site names |
+| `f.closure` | the site name and the term `g.exp` of each callee in `Δ`, of type `Closure Δ`, in the module's interface |
+| `f.close_eq` | the proof that `f.lexp` closed under `f.closure` is `f.exp` |
+| `f.lexp_named` | the proof that `f.lexp` calls only by name |
 | `f` | the normal form, an ordinary Lean function that computes the same result |
 | `f.exp_run`, `f.exp_denoteM` | the equation between the monadic meaning of the term and `f`, for a pure and an effectful function |
 | `f.exp_denote` | the equation between the meaning of `f.exp` and `f` |

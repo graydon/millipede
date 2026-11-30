@@ -305,6 +305,7 @@ public import Millipede.Link.ModuleView
 public import Millipede.Link.X64Stub
 public import Millipede.Link.X64Call
 public import Millipede.Core.LibProgram
+public import Millipede.Core.CloseCoh
 public import Millipede.Top.LibSound
 public import Millipede.Link.OpenRun
 public import Millipede.Link.ModuleLoad

@@ -10,6 +10,7 @@ public import Millipede.Meta.NatContract
 public import Millipede.Meta.Analyse
 public import Millipede.Meta.Cap
 public import Millipede.Core.SiteFacts
+public import Millipede.Core.CloseCoh
 public meta import Millipede.Meta.ANF
 public meta import Millipede.Meta.Syntax
 public meta import Millipede.Meta.Derive
@@ -22,6 +23,7 @@ public meta import Millipede.Meta.Cap
 -- the realization that would export them.
 meta import all Lean.Elab.PreDefinition.Eqns
 public meta import Millipede.Core.SiteFacts
+public meta import Millipede.Core.CloseCoh
 
 @[expose] public meta section
 
@@ -276,12 +278,12 @@ def doMutant {m : Type → Type} [Monad m] [MonadOptions m] [MonadEnv m] [MonadE
   let v := mp.selftest.doMutant.get (← getOptions)
   if v.isEmpty then return false
   unless [`Tests.Differential.DoFuncs, `Tests.Overflow, `Tests.Sugar, `Tests.Usize,
-      `Tests.Cursor, `Tests.CursorParam, `Tests.Usability, `Tests.Widths].contains
+      `Tests.Cursor, `Tests.CursorParam, `Tests.Usability, `Tests.Widths, `Tests.ByName].contains
         (← getMainModule) do
     throwError "`mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is \
       allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean, Tests/Sugar.lean, \
-      Tests/Usize.lean, Tests/Cursor.lean, Tests/CursorParam.lean, Tests/Usability.lean and \
-      Tests/Widths.lean"
+      Tests/Usize.lean, Tests/Cursor.lean, Tests/CursorParam.lean, Tests/Usability.lean, \
+      Tests/Widths.lean and Tests/ByName.lean"
   return v == mu
 
 /-- The ANF name of a new binder with source name `x`, which is `x` itself, or a fresh variant of
@@ -3525,8 +3527,34 @@ def wfReqExpr (ps req : Expr) : Expr :=
   .lam `env (mkApp (mkConst ``Env) ps)
     (mkAnd (mkApp2 (mkConst ``Env.wf) ps (.bvar 0)) (mkApp req (.bvar 0))) .default
 
+/-- The state of an emission by name. Each callee is a member of the callee signatures, kept as
+its signature, its site name, its term `g.exp a…` and the placeholder that stands for its
+membership proof until the signature list is complete. The placeholder `delta` stands for the list
+itself. -/
+structure ByName where
+  delta : FVarId
+  callees : Array (Expr × Expr × Expr × FVarId) := #[]
+
+/-- Set while `emit` emits a term that calls by name. -/
+initialize byNameRef : IO.Ref (Option ByName) ← IO.mkRef none
+
+/-- The placeholder of the membership of a callee, in an emission by name, added at the end of the
+signature list when the callee is new. It is `none` outside an emission by name. -/
+def byNameMember (sig nameE bodyE : Expr) : MetaM (Option Expr) := do
+  let some b ← byNameRef.get | return none
+  match b.callees.findIdx? (fun c => c.2.1 == nameE && c.2.2.1 == bodyE) with
+  | some i => return some (.fvar b.callees[i]!.2.2.2)
+  | none =>
+    let id ← mkFreshFVarId
+    byNameRef.set (some { b with callees := b.callees.push (sig, nameE, bodyE, id) })
+    return some (.fvar id)
+
 /-- The `Exp Γ t` term for a named ANF term in context `ctx`. -/
 partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
+  -- In an emission by name, the callee signatures are a placeholder until the end.
+  let fsigNil := match ← byNameRef.get with
+    | some b => Expr.fvar b.delta
+    | none => fsigNil
   let Γ := tyList ctx.tys
   let bind (x : Name) (t : STy) : Ctx := { name := x, ty := t } :: ctx
   match e with
@@ -3565,8 +3593,13 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
   | .call f args =>
     let (ae, _) ← argsExpr ctx args.reverse
     let ps := f.params.toList.reverse.map (·.2.1)
+    let nameE ← siteNameExpr f.declName f.genArgs
+    let req := Expr.lam `env (mkApp (mkConst ``Env) (tyList ps)) (mkConst ``True) .default
+    let sig := mkApp3 (mkConst ``FSig.mk) (tyList ps) f.ret.toTy req
+    if let some m ← byNameMember sig nameE (f.const `exp) then
+      return (mkAppN (mkConst ``Exp.call) #[fsigNil, Γ, tyList ps, f.ret.toTy, req, m, ae], f.ret)
     return (mkAppN (mkConst ``Exp.callB)
-      #[fsigNil, Γ, tyList ps, f.ret.toTy, ← siteNameExpr f.declName f.genArgs, f.const `exp, ae],
+      #[fsigNil, Γ, tyList ps, f.ret.toTy, nameE, f.const `exp, ae],
       f.ret)
   | .ok ε α a =>
     let (ae, _) ← atomExpr ctx a
@@ -3626,9 +3659,15 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
     let (ps, os) := f.psOs
     let (re, _, _) ← rargsExpr ctx (args.reverse.zip ps)
     let (ke, u) ← emit (bind x f.ret) k
+    let nameE ← siteNameExpr f.declName f.genArgs
+    let req := wfReqExpr (tyList ps) (f.const `req)
+    let sig := mkApp3 (mkConst ``FSig.mk) (tyList ps)
+      (mkApp2 (mkConst ``Ty.pair) f.ret.toTy (mkApp (mkConst ``Ty.tup) (tyList os))) req
+    if let some m ← byNameMember sig nameE (f.const `exp) then
+      return (mkAppN (mkConst ``Exp.callRef)
+        #[fsigNil, Γ, tyList ps, tyList os, f.ret.toTy, u.toTy, req, m, re, ke], u)
     return (mkAppN (mkConst ``Exp.callRefB) #[fsigNil, Γ, tyList ps, tyList os, f.ret.toTy, u.toTy,
-      ← siteNameExpr f.declName f.genArgs, wfReqExpr (tyList ps) (f.const `req), f.const `exp, re,
-      ke], u)
+      nameE, req, f.const `exp, re, ke], u)
   | .guard _ g =>
     let ge ← match g with
       | .valid p => do
@@ -3638,6 +3677,51 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
         pure (mkApp4 (mkConst ``Guard.valid) Γ t.toTy pe
           (mkApp2 (mkConst ``rfl [1]) (mkConst ``Bool) (mkConst ``Bool.true)))
     return (mkApp3 (mkConst ``Exp.guard) fsigNil Γ ge, .result .unit .unit)
+
+/-- The term of a named ANF term that calls by name, as `emitByName` returns it: the callee
+signatures `Δ`, the term of type `Exp Δ Γ t`, and the closure of type `Closure Δ` that holds each
+callee's site name and term. -/
+structure ByNameTerm where
+  delta : Expr
+  term : Expr
+  closure : Expr
+
+/-- Emits a term that calls its callees by name, each callee once in the signatures, in the order
+of their site names. -/
+def emitByName (ctx : Ctx) (e : AExp) : MetaM ByNameTerm := do
+  let delta ← mkFreshFVarId
+  byNameRef.set (some { delta })
+  let r ← try emit ctx e catch ex => byNameRef.set none; throw ex
+  let some b ← byNameRef.get | throwError "internal error: emission by name"
+  byNameRef.set none
+  let fsig := Lean.mkConst ``FSig
+  -- The callees sorted by site name, so that reordering the calls of a body keeps the signatures.
+  let keyed ← b.callees.mapM fun c => do
+    return ((← siteNameStr? c.2.1).getD (toString c.2.1), c)
+  let cs := (keyed.qsort (fun a b => a.1 < b.1)).map (·.2)
+  -- `tails[i]` is the list of the signatures from callee `i` on.
+  let mut tails : Array Expr := #[mkApp (mkConst ``List.nil [1]) fsig]
+  for c in cs.reverse do
+    tails := tails.push (mkApp3 (mkConst ``List.cons [1]) fsig c.1 tails.back!)
+  tails := tails.reverse
+  let mut mems : Array Expr := #[]
+  for _h : i in [0:cs.size] do
+    let s := cs[i]!.1
+    let mut m := mkApp2 (mkConst ``FMem.here) s tails[i+1]!
+    for j in (List.range i).reverse do
+      m := mkApp4 (mkConst ``FMem.there) s cs[j]!.1 tails[j+1]! m
+    mems := mems.push m
+  let mut K := Lean.mkConst ``Closure.nil
+  -- The seeded bug `closure-name` gives every callee of the closure the name `_`.
+  let badName ← doMutant "closure-name"
+  for _h : i' in [0:cs.size] do
+    let i := cs.size - 1 - i'
+    let (s, n, body, _) := cs[i]!
+    let n := if badName then mkStrLit "_" else n
+    K := mkAppN (mkConst ``Closure.cons) #[s, tails[i+1]!, n, body, K]
+  let term := r.1.replaceFVars (#[Expr.fvar delta] ++ cs.map (Expr.fvar ·.2.2.2))
+    (#[tails[0]!] ++ mems)
+  return { delta := tails[0]!, term, closure := K }
 
 /-! ## The simp-normal form -/
 
@@ -3945,8 +4029,9 @@ the importers. Added here, they are found by every later unfolding and stay priv
 
 /-- Add a definition checked by the kernel, enable realizations for it, and compile it. With
 `expose` its body is part of the module's interface, which importers may unfold; without it an
-importer sees only its type, and a change of its body does not rebuild them. -/
-def addDef (n : Name) (type value : Expr) (compile := true) (expose := true) :
+importer sees only its type, and a change of its body does not rebuild them, and `eqns` adds its
+equation lemmas as private theorems, so that no proof that unfolds it exports them. -/
+def addDef (n : Name) (type value : Expr) (compile := true) (expose := true) (eqns := true) :
     TermElabM Unit := do
   -- A generic definition is abstracted over its variables.
   let gvs ← genVarsRef.get
@@ -3961,7 +4046,7 @@ def addDef (n : Name) (type value : Expr) (compile := true) (expose := true) :
     { name := n, levelParams := [], type := type, value := value,
       hints := .regular (getMaxHeight (← getEnv) value + 1), safety := .safe }
   addDecl decl (forceExpose := expose)
-  unless expose || mp.selftest.publicEqns.get (← getOptions) do
+  unless expose || !eqns || mp.selftest.publicEqns.get (← getOptions) do
     try addPrivateEqns n catch _ => pure ()
   enableRealizationsForConst n
   if compile then
@@ -4172,36 +4257,57 @@ partial def siteCalls (e : Expr) (acc : Array Expr := #[]) : Option (Array Expr)
   | some ``Exp.loop => siteCalls args[10]! (← siteCalls args[9]! (← siteCalls args[8]! acc))
   | _ => none
 
-/-- The Core term that a callee's body `g.exp a…` stands for: the value of `g.exp` applied to
-the arguments. -/
-def bodyValue (b : Expr) : MetaM (Option Expr) := do
-  let some c := b.getAppFn.constName? | return none
-  let some v := ((← getEnv).find? c).bind (·.value?) | return none
-  return some (v.beta b.getAppArgs)
+/-- Whether `c` is the term `g.exp` of a function `g` that has a closure. -/
+def isFnExp (env : Environment) (c : Name) : Bool :=
+  c.isStr && c.getString! == "exp" && env.contains (c.getPrefix ++ `closure)
 
-/-- The call sites of a Core term as `siteCalls` gives them, where a term that is a constant
-such as `f.exp` is first replaced by its value, and a term such as a field of an instance of a
-generic interface is reduced to weak head normal form. -/
-def termCalls (e : Expr) (fuel : Nat := 8) : MetaM (Option (Array Expr)) := do
-  match siteCalls e, fuel with
-  | some fs, _ => return some fs
-  | none, 0 => return none
-  | none, fuel + 1 =>
-    let v ← match ← bodyValue e with
-      | some v => pure v
-      | none => whnfD e
-    if v == e then return none
-    termCalls v fuel
+/-- The weak head normal form of a Core term that stops at a function's term `g.exp a…`, which it
+does not unfold, so that a field of an instance of a generic interface becomes the term of the
+implementation's function. -/
+def whnfToFn (e : Expr) : MetaM Expr := do
+  let env ← getEnv
+  withCanUnfoldPred (fun cfg info =>
+      if isFnExp env info.name then pure false else canUnfoldDefault cfg info) (whnf e)
+
+/-- The function whose term `g.exp a…` the Core term `e` is, after `whnfToFn`, as the name `g` and
+the arguments `a…`. -/
+def fnTermOf (e : Expr) : MetaM (Option (Name × Array Expr)) := do
+  let v ← whnfToFn e
+  let .const c _ := v.getAppFn | return none
+  return if isFnExp (← getEnv) c then some (c.getPrefix, v.getAppArgs) else none
+
+/-- The callees of the function `g` at the arguments `args`, each as the `FnDef` term of its
+site, read from the closure `g.closure`, whose value is in `g`'s interface. -/
+def closureCalls (g : Name) (args : Array Expr) : MetaM (Option (Array Expr)) := do
+  let some v := ((← getEnv).find? (g ++ `closure)).bind (·.value?) | return none
+  let mut K := v.beta args
+  let mut acc := #[]
+  while K.isAppOfArity ``Closure.cons 5 do
+    let s := K.getArg! 0
+    unless s.isAppOfArity ``FSig.mk 3 do return none
+    acc := acc.push (mkApp4 (mkConst ``FnDef.mk) (K.getArg! 2) (s.getArg! 0) (s.getArg! 1) (K.getArg! 3))
+    K := K.getArg! 4
+  unless K.isConstOf ``Closure.nil do return none
+  return some acc
+
+/-- The call sites of a Core term, each as the `FnDef` term of the function it calls: the sites of
+a term that `siteCalls` walks, such as the wrapper of a program's `step`, or the members of the
+closure of a function's term `g.exp a…`. No body is read. -/
+def termCalls (e : Expr) : MetaM (Option (Array Expr)) := do
+  if let some fs := siteCalls e then return some fs
+  if let some fs := siteCalls (← whnfToFn e) then return some fs
+  let some (g, args) ← fnTermOf e | return none
+  closureCalls g args
 
 /-- The functions that the terms `es` reach through call sites, in the order they are first
 reached, each with the string its call sites' name stands for and as an `FnDef` term under that
-string, together with the names that two different bodies carry. It is `none` when a term, a body
-or a site name has a form the walk does not know. -/
+string, together with the names that two different bodies carry. It is `none` when a term or a
+site name has a form the walk does not know. -/
 partial def reachedFns (es : Array Expr) : MetaM (Option (Array (String × Expr) × Std.HashSet String)) := do
   let mut seen : Std.HashMap String Expr := {}
   let mut order : Array (String × Expr) := #[]
   let mut clash : Std.HashSet String := {}
-  -- The bodies walked so far, so that a body reached again is not walked again.
+  -- The functions walked so far, so that a function reached again is not walked again.
   let mut walked : Std.HashSet Expr := {}
   let mut work : List Expr := []
   for e in es.reverse do
@@ -4222,20 +4328,20 @@ partial def reachedFns (es : Array Expr) : MetaM (Option (Array (String × Expr)
         let fdl := mkApp4 (mkConst ``FnDef.mk) (mkStrLit n) (fd.getArg! 1) (fd.getArg! 2) (fd.getArg! 3)
         seen := seen.insert n fd
         order := order.push (n, fdl)
-      -- A body under a name that another body also carries is lowered at its sites, so the call
-      -- sites inside it are walked too.
       unless walked.contains fd do
         walked := walked.insert fd
         let some fs ← termCalls (fd.getArg! 3) | return none
         work := fs.toList ++ work
   return some (order, clash)
 
-/-- The proof of `T.CallsOk e.calls` for a term `e` whose value is `v`: a site whose name is in
-the table carries the table's function, by `rfl`, and the body of a site whose name is not is
-coherent by this proof for the body. The names in `clash` are the ones not in the table. -/
-partial def callsOkProof (T : Expr) (hs : Expr) (mems : Std.HashMap String Expr)
-    (clash : Std.HashSet String) (v : Expr) : MetaM (Option Expr) := do
-  let some fs ← termCalls v | return none
+/-- The proof of `e.Coh T` for a Core term `e` that `termCalls` walks. A site whose name is in the
+table carries the table's function, by its membership, and the body of a site whose name is not
+is coherent by this proof for the body. A function's term is coherent through `g.close_eq` and
+`g.lexp_named` when its closure's members are right sites. The names in `clash` are the ones not
+in the table. -/
+partial def cohProof (T : Expr) (hs : Expr) (mems : Std.HashMap String Expr)
+    (clash : Std.HashSet String) (e : Expr) : MetaM (Option Expr) := do
+  let some fs ← termCalls e | return none
   let mut prfs : Array Expr := #[]
   for fd in fs do
     let some n ← siteNameStr? (fd.getArg! 0) | return none
@@ -4244,8 +4350,7 @@ partial def callsOkProof (T : Expr) (hs : Expr) (mems : Std.HashMap String Expr)
     let B := mkAnd (← mkEq get (← mkAppOptM ``Option.none #[mkConst ``FnDef]))
       (mkApp4 (mkConst ``Exp.Coh) T (fd.getArg! 1) (fd.getArg! 2) (fd.getArg! 3))
     if clash.contains n then
-      let some hb ← callsOkProof T hs mems clash (fd.getArg! 3) | return none
-      let hcoh := mkAppN (mkConst ``Exp.coh_of_calls) #[T, fd.getArg! 1, fd.getArg! 2, fd.getArg! 3, hb]
+      let some hcoh ← cohProof T hs mems clash (fd.getArg! 3) | return none
       let hnone ← mkEqRefl (← mkAppOptM ``Option.none #[mkConst ``FnDef])
       prfs := prfs.push (mkApp3 (mkConst ``Or.inr) A B (mkApp4 (mkConst ``And.intro)
         B.appFn!.appArg! B.appArg! hnone hcoh))
@@ -4254,7 +4359,22 @@ partial def callsOkProof (T : Expr) (hs : Expr) (mems : Std.HashMap String Expr)
       -- The function is a member of the table, by a proof that the kernel checks once.
       prfs := prfs.push (mkApp3 (mkConst ``Or.inl) A B (mkAppN (mkConst ``FnTable.get?_of_mem)
         #[T, hs, fd, hm]))
-  some <$> andProof prfs
+  let hAll ← andProof prfs
+  let e' ← if (siteCalls e).isSome then pure e else whnfToFn e
+  if (siteCalls e').isSome then
+    let .app (.app (.app _ _) Γ) t ← whnfR (← inferType e) | return none
+    return some (mkAppN (mkConst ``Exp.coh_of_calls) #[T, Γ, t, e', hAll])
+  let some (g, args) ← fnTermOf e | return none
+  let hc := mkAppN (mkConst (g ++ `close_eq)) args
+  let ty ← inferType hc
+  -- `@Eq (Exp [] ps r) (@Exp.close Δ K ps r lexp) c`
+  let lhs := ty.getArg! 1
+  unless lhs.isAppOfArity ``Exp.close 5 do return none
+  let la := lhs.getAppArgs
+  return some (mkAppN (mkConst ``Exp.coh_of_close)
+    #[T, la[0]!, la[1]!, la[2]!, la[3]!, la[4]!, ty.getArg! 2, hc,
+      mkAppN (mkConst (g ++ `lexp_named)) args, hAll])
+
 
 register_option mp.fnTable : Bool := {
   defValue := true
@@ -4269,9 +4389,10 @@ function that `init` and `step` reach. A call site of an instance of a generic d
 the instance, so two instances are two functions of the table. Inside a generic definition an
 argument of a call that is neither a natural number nor closed has no key in the site's name, and
 when two instances then share a name, that name is left out of the table and lowered at each call
-site, and a message names it. Nothing is added when a term has a form the walk does not know or
-a body that this module does not see, and the driver's entry then builds the table where the
-program is emitted. -/
+site, and a message names it. The walk reads each function's closure, which is in its module's
+interface, and never a body, and the proof of `p.coh` cites each function's `close_eq`. Nothing is
+added when a term has a form the walk does not know, and the driver's entry then builds the table
+where the program is emitted. -/
 def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
   unless mp.fnTable.get (← getOptions) do return
   let some (fns, clash) ← reachedFns #[initE, stepE] | return
@@ -4320,19 +4441,13 @@ def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := d
       #[fd, tails[i+1]!, tails[i]!, T, mkApp3 (mkConst ``List.suffix_cons [1]) fd e tails[i+1]!, suf]
   let mut alls : Array Expr := #[]
   for fd in entries do
-    let some h ← callsOkProof T hs mems clash (fd.getArg! 3) | return
-    alls := alls.push (mkAppN (mkConst ``Exp.coh_of_calls) #[T, fd.getArg! 1, fd.getArg! 2,
-      fd.getArg! 3, h])
+    let some h ← cohProof T hs mems clash (fd.getArg! 3) | return
+    alls := alls.push h
   let hAll := mkApp2 (mkConst ``FnTable.coh_of_all) T (← andProof alls)
-  let some hi ← callsOkProof T hs mems clash initE | return
-  let some hs' ← callsOkProof T hs mems clash stepE | return
+  let some initCoh ← cohProof T hs mems clash initE | return
+  let some stepCoh ← cohProof T hs mems clash stepE | return
   let nil := mkApp (mkConst ``List.nil [1]) (mkConst ``Ty)
   let P := Lean.mkConst declName
-  let initCoh := mkAppN (mkConst ``Exp.coh_of_calls) #[T, nil,
-    mkApp (mkConst ``Program.State) P, initE, hi]
-  let stepCoh := mkAppN (mkConst ``Exp.coh_of_calls) #[T,
-    mkApp3 (mkConst ``List.cons [1]) (mkConst ``Ty) (mkApp (mkConst ``Program.State) P) nil,
-    mkApp (mkConst ``Program.State) P, stepE, hs']
   let stmt := mkApp2 (mkConst ``Program.Coh) P T
   let iAnd := mkApp2 (mkConst ``And) (mkApp4 (mkConst ``Exp.Coh) T nil (mkApp (mkConst ``Program.State) P) (mkApp (mkConst ``Program.init) P))
     (mkApp4 (mkConst ``Exp.Coh) T (mkApp3 (mkConst ``List.cons [1]) (mkConst ``Ty) (mkApp (mkConst ``Program.State) P) nil) (mkApp (mkConst ``Program.State) P) (mkApp (mkConst ``Program.step) P))
@@ -5415,6 +5530,32 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   -- An `inline` function's term is in the interface, so importers may inline it.
   addDef expName expTy expVal (expose := info0.isInline)
   addDocStringCore expName s!"The core term of `{short}` (generated by `mp def`)."
+  -- The term that calls by name, its closure, and the proofs that the closure gives `f.exp` and
+  -- that the term carries no callee body.
+  let bn ← emitByName ctx body
+  let lexpName := declName ++ `lexp
+  addDef lexpName (mkApp3 (mkConst ``Exp) bn.delta Γ info0.expTyExpr)
+    (ShareCommon.shareCommon' bn.term) (expose := info0.isInline) (compile := false) (eqns := false)
+  addDocStringCore lexpName s!"The core term of `{short}` that calls each callee by name \
+    (generated by `mp def`)."
+  let closName := declName ++ `closure
+  addDef closName (mkApp (mkConst ``Closure) bn.delta) bn.closure (compile := false)
+  addDocStringCore closName s!"The site name and core term of each callee of `{short}` \
+    (generated by `mp def`)."
+  let closeE := mkAppN (mkConst ``Exp.close)
+    #[bn.delta, gcn closName, Γ, info0.expTyExpr, gcn lexpName]
+  let expTyFull := mkApp3 (mkConst ``Exp) fsigNil Γ info0.expTyExpr
+  addThm (declName ++ `close_eq) (mkApp3 (mkConst ``Eq [2]) expTyFull closeE (gcn expName))
+    (mkApp2 (mkConst ``Eq.refl [2]) expTyFull (gcn expName))
+  addDocStringCore (declName ++ `close_eq) s!"The term of `{short}` that calls by name, closed \
+    under its callees' terms, is `{short}.exp` (generated by `mp def`)."
+  let boolT := Lean.mkConst ``Bool
+  addThm (declName ++ `lexp_named) (mkApp3 (mkConst ``Eq [1]) boolT
+      (mkAppN (mkConst ``Exp.named) #[bn.delta, Γ, info0.expTyExpr, gcn lexpName])
+      (mkConst ``Bool.true))
+    (mkApp2 (mkConst ``Eq.refl [1]) boolT (mkConst ``Bool.true))
+  addDocStringCore (declName ++ `lexp_named) s!"The term `{short}.lexp` calls only by name \
+    (generated by `mp def`)."
   -- The capability classes that `short` does not hold, whose externs it must not reach.
   if gvs.isEmpty then
     let held := (← params.toList.mapM fun (_, t, _, _) => tokenClasses t).flatten ++

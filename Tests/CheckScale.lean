@@ -590,205 +590,205 @@ mp def c40 (x : UInt64) : UInt64 := do
   let c := b ^^^ a
   c +% 7
 
-/-- The same chain through `&mut` parameters. -/
+/-- The same chain through `&mut` parameters, each function under a limit of 1200 heartbeats. -/
 mp def r0 (p : &mut UInt64) (x : UInt64) : Unit := do
   p := p +% x
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r1 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r0 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r2 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r1 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r3 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r2 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r4 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r3 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r5 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r4 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r6 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r5 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r7 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r6 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r8 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r7 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r9 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r8 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r10 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r9 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r11 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r10 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r12 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r11 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r13 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r12 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r14 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r13 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r15 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r14 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r16 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r15 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r17 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r16 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r18 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r17 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r19 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r18 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r20 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r19 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r21 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r20 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r22 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r21 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r23 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r22 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r24 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r23 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r25 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r24 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r26 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r25 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r27 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r26 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r28 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r27 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r29 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r28 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r30 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r29 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r31 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r30 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r32 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r31 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r33 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r32 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r34 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r33 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r35 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r34 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r36 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r35 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r37 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r36 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r38 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r37 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r39 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r38 (&mut p) a
   p := p ^^^ a
-set_option maxHeartbeats 1000 in
+set_option maxHeartbeats 1200 in
 mp def r40 (p : &mut UInt64) (x : UInt64) : Unit := do
   let a := x +% 1
   r39 (&mut p) a

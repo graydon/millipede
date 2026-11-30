@@ -4,7 +4,6 @@ public import Examples.Httpd.Bytes
 public import Millipede.Target.X64.Select
 meta import Examples.Httpd.Bytes
 meta import Millipede.Target.X64.Select
-import all Examples.Httpd.Bytes
 
 @[expose] public section
 
