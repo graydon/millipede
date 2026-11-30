@@ -73,6 +73,11 @@ register_option mp.selftest.instancesInModule : Bool := {
   descr := "test only: `#mp_emit_modules` keeps every instance of a generic function in its \
     module's unit, a seeded bug that scripts/modules-check.sh --selftest catches" }
 
+register_option mp.selftest.noPrivateCopies : Bool := {
+  defValue := false
+  descr := "test only: `#mp_emit_modules` gives no module a private copy of a function of another \
+    module, a seeded bug that scripts/modules-check.sh --selftest catches" }
+
 register_option mp.opt.inline : Bool := {
   defValue := true, descr := "`#mp_compile` runs the Core pass `inline` (Millipede/Opt/Rules.lean)" }
 register_option mp.opt.fold : Bool := {
@@ -290,8 +295,10 @@ def moduleExtras (mods : List Name) (init? : Option Name) (called : List String)
   let mods := names.map fun n => (n, (Audit.declModule env (baseName n)).toString)
   -- The seeded bug `mp.selftest.instancesInModule` keeps every instance in its module's unit.
   let separate := !mp.selftest.instancesInModule.get (← getOptions)
+  -- The seeded bug `mp.selftest.noPrivateCopies` leaves every call pointing into the defining module.
+  let copies := !mp.selftest.noPrivateCopies.get (← getOptions)
   match ← (← evalEmit (mkAppN (mkConst ``Entry.writeModules)
-      #[e, toExpr mods, toExpr top.toString, toExpr out, extras, toExpr separate]) : IO _) with
+      #[e, toExpr mods, toExpr top.toString, toExpr out, extras, toExpr separate, toExpr copies]) : IO _) with
   | .ok n => logInfo m!"wrote {n} module units to {out}; safety: `{p ++ `safe}`"
   | .error err => throwError "compile refused `{p}`: {err}"
 

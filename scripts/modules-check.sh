@@ -5,6 +5,8 @@
 # compiles and links them with scripts/modules.sh. It checks that
 #   (a) the linked image exits with the status that #mp_compile's whole-program image gives and
 #       that Lean computes, and no unit holds C's `init`, `cInit`, which nothing calls;
+#       C's object calls its private copy `A.big%Tests.Sep.C` of the `inline` function `big`, which is
+#       too large to inline, and neither C's unit nor its object names A's `big`;
 #   (b) after an edit of C's body, only C is compiled again, and A's and B's objects keep their
 #       bytes;
 #   (c) after an edit of C that gives its step a local array in memory, which changes its frame
@@ -37,7 +39,8 @@
 # old objects of B and C is refused, a truncated object is refused, a wrong expected status
 # fails the comparison, with every instance kept in its module's unit (the seeded bug
 # `mp.selftest.instancesInModule`) the edit of (l) compiles A again, which (l) refuses, and with
-# the equation lemmas left to Lean (`mp.selftest.publicEqns`) the edit of (f) changes A's .olean,
+# no private copies of `inline` functions (`mp.selftest.noPrivateCopies`) check (a) refuses C's
+# unit, with the equation lemmas left to Lean (`mp.selftest.publicEqns`) the edit of (f) changes A's .olean,
 # and with the macro scopes kept in binder names (`mp.selftest.binderScopes`) the edit of sum2's
 # body changes A's .olean.
 set -euo pipefail
@@ -100,6 +103,18 @@ checkRun() {
     whole="$(runImg "$T/whole-$t" "$t")"
     [ "$got" = "$1" ] || fail "$t: the linked image exits with $got, expected $1"
     [ "$whole" = "$1" ] || fail "$t: the whole-program image exits with $whole, expected $1"
+  done
+}
+
+# checks that C's unit and object hold and call the private copy of A's `inline` function `big`,
+# which exceeds the inliner's size limit, and that nothing in C's object names A's own `big`
+checkCopy() {
+  local copy='Millipede.Tests.Sep.A.big%Tests.Sep.C'
+  for t in $MP_TARGETS; do
+    grep -aqF "$copy" "$T/units/$t/Tests.Sep.C.mpm" || fail "(a) $t: C's unit holds no copy $copy"
+    grep -aqF "$copy" "$T/build/$t/Tests.Sep.C.mpo" || fail "(a) $t: C's object does not name $copy"
+    [ "$(grep -aoF 'Millipede.Tests.Sep.A.big' "$T/build/$t/Tests.Sep.C.mpo" | wc -l)" = \
+      "$(grep -aoF "$copy" "$T/build/$t/Tests.Sep.C.mpo" | wc -l)" ] || fail "(a) $t: C's object names A's own big"
   done
 }
 
@@ -193,7 +208,13 @@ set_option mp.selftest.binderScopes true'
     *"Tests.Sep.A "*) ;;
     *) fail "selftest: with the instances in A's unit, an edit of addN did not compile A again" ;;
   esac
-  echo "modules-check --selftest: OK (wrong status caught, truncated object refused, stale object refused, instances in the module's unit caught, exported equation lemmas caught, binder names that follow the body caught)"
+  # with no private copies C calls A's own `big`, which the check of (a) refuses
+  EMIT_PRE='set_option mp.selftest.noPrivateCopies true in'
+  leanBuild A B C
+  rm -rf "$T/build"
+  for t in $MP_TARGETS; do build "$t" > /dev/null; done
+  if (checkCopy) >/dev/null 2>&1; then fail "selftest: a client calling the defining module's own big was not caught"; fi
+  echo "modules-check --selftest: OK (wrong status caught, truncated object refused, stale object refused, instances in the module's unit caught, a missing private copy caught, exported equation lemmas caught, binder names that follow the body caught)"
   exit 0
 fi
 
@@ -202,6 +223,7 @@ checkRun 39
 # the program's `init` is dead in a module, so no unit holds it, while the called functions are there
 grep -rq 'Tests.Sep.A.mix' "$T/units" || fail "the units do not name A's function mix"
 ! grep -rq 'cInit' "$T/units" || fail "a unit holds the program's init"
+checkCopy
 echo "modules-check: (a) linked images exit 39 on both targets, as the whole-program images"
 
 # (b) an edit of the client's body

@@ -26,13 +26,13 @@ mp def fwd (s : &[UInt64; 4]) requires 2 ≤ s.len.toNat : UInt64 := A.sum2 (&s)
 mp def cInit : UInt64 := 0
 
 /-- Counts the steps, and at the tenth exits with the status `blend 10 + mix 2 + addN 5 0`, to which
-`sum2` of a slice of ones and `keep 0` add nothing. -/
+`sum2` of a slice of ones, `keep 0` and `big 5` less 5 add nothing. -/
 mp def cStep (r : &mut UInt64) : Unit := do
   r := r +% 1
   if r == 10 then
     let sl : Arr UInt64 4 := Vector.replicate 4 1
     let q := A.sum2 (&sl[0...<2])
-    let v := B.blend r +% A.mix 2 +% A.addN (n := 5) 0 +% (q -% 3) +% A.keep 0
+    let v := B.blend r +% A.mix 2 +% A.addN (n := 5) 0 +% (q -% 3) +% A.keep 0 +% (A.big 5 -% 5)
     let _x := sepExit v
     ()
   else ()

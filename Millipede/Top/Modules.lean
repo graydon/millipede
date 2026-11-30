@@ -397,12 +397,14 @@ structure Mod.Units where
 module of each table name and `top` the module of the program. Each module holds a private copy of
 each function of another module that it calls and that is not on the entry's `noInline` list, as
 `Mod.privatize` makes them. With `separate` an instance has a unit of its own when `Mod.unitOf`
-gives it one. -/
+gives it one. Without `copies` no module holds a copy, which is a seeded bug for the tests. -/
 def Entry.split (e : Entry) (t : Target) (modOf : String → String) (top : String)
-    (extras : FnTable := []) (separate : Bool := true) : Except String Mod.Units :=
+    (extras : FnTable := []) (separate : Bool := true) (copies : Bool := true) :
+    Except String Mod.Units :=
   let (q, lowered) := e.optimized t
   (lowered.map (Mod.withExtras ((e.lib.map (·.T)).getD []) extras)).bind fun l =>
-    let cp := Mod.privatize modOf top e.noInline l
+    let cp := if copies then Mod.privatize modOf top e.noInline l
+      else { lowered := l, owner := {}, orig := {} }
     let modOf' := cp.modOf modOf
     let unit := if separate then Mod.unitOf modOf' cp.lowered else modOf'
     (Mod.split unit top e.name e.info q.memForm cp.lowered).map fun srcs => { srcs, unit }
@@ -459,14 +461,16 @@ at each target's cost model. Each directory holds one file `NAME.mpm` for each m
 the modules it calls into. An instance of a generic function has a unit of its own in its module's
 directory when `Mod.unitOf` gives it one, and is written only when a unit needs it, as
 `Mod.neededInstances` finds them; `instances.txt` lists each such unit followed by the units that
-call it. Without `separate` every instance is in its module's unit. It returns the number of units
+call it. Without `separate` every instance is in its module's unit, and without `copies` no module
+holds a private copy (a seeded bug for the tests). It returns the number of units
 of the first target. -/
 def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : String)
-    (extras : FnTable := []) (separate : Bool := true) : IO (Except String Nat) := do
+    (extras : FnTable := []) (separate : Bool := true) (copies : Bool := true) :
+    IO (Except String Nat) := do
   let m : Std.HashMap String String := mods.foldl (fun m (n, d) => m.insert n d) {}
   let mut count : Option Nat := none
   for t in Mod.unitTargets do
-    match e.split t (m.getD · top) top extras separate with
+    match e.split t (m.getD · top) top extras separate copies with
     | .error err => return .error err
     | .ok us =>
       let insts := Mod.neededInstances us.srcs us.unit

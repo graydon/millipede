@@ -47,7 +47,10 @@ def keepName : String := "Millipede.Tests.Sep.A.keep"
 /-- The table name of the copy of `keep` in C. -/
 def keepCopy : String := Mod.copyName keepName topMod
 
-/-- info: [("Millipede.Tests.Sep.A.keep%Millipede.Tests.Sep.C", "Millipede.Tests.Sep.C")] -/
+/--
+info: [("Millipede.Tests.Sep.A.keep%Millipede.Tests.Sep.C", "Millipede.Tests.Sep.C"),
+  ("Millipede.Tests.Sep.A.big%Millipede.Tests.Sep.C", "Millipede.Tests.Sep.C")]
+-/
 #guard_msgs in
 #eval copies.owner.toList
 

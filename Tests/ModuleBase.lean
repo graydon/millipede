@@ -91,11 +91,11 @@ def topNeed (more : Nat) : Option (Nat × Nat) := do
   pure (Mod.regionOf (Mod.mapOfList (out.imports.map (fun sg => (sg.name, sg.memNeed + more)) ++
     s.memList)) f, (Mod.combined srcs).1.mem)
 
-/-- info: some (233, 233) -/
+/-- info: some (1105, 1105) -/
 #guard_msgs in
 #eval topNeed 0
 
-/-- info: some (241, 233) -/
+/-- info: some (1113, 1105) -/
 #guard_msgs in
 #eval topNeed 8
 
