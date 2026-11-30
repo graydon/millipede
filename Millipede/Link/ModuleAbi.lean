@@ -73,6 +73,14 @@ theorem Part.fwd_imp {P : Part} {g : Nat} {e : Export} (hg : g < P.base)
     List.getElem_append_left (by simpa using hg'), List.getElem_map,
     (List.getElem?_eq_some_iff.1 hsg).2, ← hname]
 
+/-- The view's function `g` below the imports' count is the stub of import `g`'s signature, whose
+frame is the signature's frame. -/
+theorem Part.view_stub (P : Part) {mm g : Nat} {sg : Mod.Sig} (hg : g < P.base)
+    (hsg : P.out.imports[g]? = some sg) : (P.viewM mm).funs[g]? = some (stubOf sg.frame sg) := by
+  simp only [viewP, view]
+  rw [List.getElem?_append_left (by simpa using hg), List.getElem?_map, List.getElem?_range hg]
+  simp [stubAt, hsg]
+
 /-- An import that can stand for the signature of import `g` of a compiled module, and that meets
 its contract at its symbol, can stand for the stub of `g` in the module's view, under the view's
 symbol assignment with any data region. -/
@@ -82,12 +90,9 @@ theorem Part.impOk {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) {σ :
     ImpOk (P.viewM mm) (.fixed P.ps.lv) (P.symAt σ b) Ctx lo P.k g e := by
   have F := PassFacts.of M.passes
   obtain ⟨sg, hsg, hname, hrets⟩ := hsh.sig
-  have hst : (P.viewM mm).funs[g]? = some (stubOf sg.frame sg) := by
-    simp only [viewP, view]
-    rw [List.getElem?_append_left (by simpa using hg), List.getElem?_map, List.getElem?_range hg]
-    simp [stubAt, hsg]
+  have hst := P.view_stub (mm := mm) hg hsg
   refine ⟨?_, hsh.fits, hsh.pos, hsh.base, ⟨_, hst, by simp [stubOf, hrets]⟩, fun i hi hr => ?_,
-    hsh.noData, hsh.low, hsh.onOwned, hsh.keeps⟩
+    hsh.noData, hsh.low, hsh.onOwned, hsh.keeps, hsh.overLe⟩
   · obtain ⟨a, ha, hspec⟩ := hh
     exact ⟨a, by rw [Part.symAt_fnSym, Part.fwd_imp hg hsh]; exact ha, hspec⟩
   · have hlv : (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewM mm) = some P.ps.lv := by
@@ -161,11 +166,11 @@ theorem Part.needs_le_open (P : Part) {I : List Imp} (hI : I.length = P.base)
 /-! ## The contract of each export -/
 
 /-- The constant of export `j`'s bound under the certificate `Ct`: its entry sequence, its save
-stores, the certified potential at its entry and the eight moves of its returned words at most. -/
+stores, the certified potential at its entry and the two moves of its returned words at most. -/
 noncomputable def Part.cgOf (P : Part) (Ct : Sel.Cert) (j : Nat) : Nat :=
   match P.ps.p[j]? with
   | some fn => (Millipede.X64.entrySub P.k (Compile.x64C P.o) P.o.selX64 fn).length +
-      (Sel.abiSaveList P.k (P.viewM (P.memAt j)) fn).length + ((Ct (P.base + j) 0).getD 0).toNat + 8
+      (Sel.abiSaveList P.k (P.viewM (P.memAt j)) fn).length + ((Ct (P.base + j) 0).getD 0).toNat + 2
   | none => 0
 
 /-- An address at or above the stack region of `S / 8` words below `sp`, and outside the `S` stack
@@ -261,7 +266,11 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
         obtain ⟨sg', hsg', -, hrets⟩ := (hshape g e he).sig
         have hg' : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
         rw [(PassFacts.of M.passes).pot_import hg' (by simpa using hsg')] at hv
-        rw [hrets]; exact (hshape g e he).pot sg' hsg' v hv
+        rw [Sel.calleeFrame, P.view_stub hg' hsg', hrets]
+        exact (hshape g e he).pot sg' hsg' v hv
+      rets := by
+        simp only [Part.exported, Bool.and_eq_true, decide_eq_true_eq] at hex
+        simpa [Sel.calleeFn, hg] using hex.1.1
       room := by
         show (needsOpen _ _ (viewP P.out P.ps)).getD _ 0 ≤ _
         rw [← hS]; omega

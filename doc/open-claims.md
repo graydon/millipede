@@ -41,18 +41,24 @@ a theorem proves it or when it is listed here.
   which `moduleOf` does not export, is outside it. The
   link leaves out the objects of functions that the entry does not reach, so applying `link_sound`
   to the modules also needs `moduleOf` restricted to the functions the link keeps.
-- `Comp.X64.ExportOnOwned.Statement` — Millipede/Link/LinkShape.lean — that the meaning of each
-  export of a compiled module reads only the bytes it owns. It needs that an open Lin run accesses
-  memory only through its data region and the imports' owned bytes, and that two frames agreeing on
-  the argument words give the same outcome, which follows from the checker's live sets but is not
-  proved for the open semantics.
+- `Comp.X64.ExportOne.Statement` — Millipede/Link/LinkShape.lean — that the open call of each
+  export of a compiled module without the entry function answers at most one outcome and clock. It needs that a run reaching
+  `ret` with nothing suspended stops, and that two frames agreeing on the argument words give runs
+  related up to dead locations, which follows from the checker's live sets but is not proved for
+  the open semantics' end states.
+- `Comp.X64.ExportLocal.Statement` — Millipede/Link/LinkShape.lean — that the open call of each
+  export reads only its memory need from its region base. It needs a simulation of two open runs
+  whose memories agree on the data region, through Lin's loads, stores and extern calls and through
+  the imports' calls, whose owned bytes `PassesBaseM` places in that region.
 - `EntrySound` of a module that holds the entry function and imports others, the `hent`
   hypothesis of `Comp.X64.link_sound_compiled` (Millipede/Link/LinkCompiled.lean), is not proved
   and has no statement of its own. Its source side needs the relation of a module to the program
-  it was split from, which the frontend does not yet give. Its bound is also blocked:
-  `Comp.X64.Export.imp` charges an import's whole contract bound to the open clock, while the
-  program's step cost counts only the callee's ticks, so the caller's certified potential would
-  have to pay the rest of the callee's bound.
+  it was split from, which the frontend does not yet give.
+- An export of a compiled module is not shown to be `Comp.X64.Imp.IsLin` against a closed Lin
+  program, so `Comp.X64.orun_closed` does not yet apply to a module's open run. Its cost is the
+  clock of the export's own open call (`Comp.X64.Part.exp_imp_cost`), but the closed program would
+  be the program the modules make together, in which a module's imports are not its first
+  functions as `osem` asks, and the export's own run would need `orun_closed` in turn.
 
 ## Still refused by `compile` (open)
 

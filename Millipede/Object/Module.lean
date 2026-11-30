@@ -109,17 +109,26 @@ theorem le_slack (v : Int) : v ≤ slack v := by
   omega
 
 /-- The potential that a signature records for a function that returns `n` words and whose entry
-has potential `v`: `v` rounded up by `slack`, and at least what the moves of the returned words
-after a caller's call cost beyond one move per word, so the potential a caller pays for the callee
-also pays for those moves. -/
-def sigPot (n : Nat) (v : Int) : Int := max (slack v) ((Sel.CallOps.resFuel n : Int) - n)
+has potential `v`. A caller in another module pays it at the call, and it pays for what the
+function's code runs beyond its ticks and beyond the entry sequence and save stores that the
+caller's count of the call includes: the entry's potential, at least 0, the two moves of the
+returned words at most in the function's return, and the moves of the returned words after the
+call beyond one move per word. The sum is rounded up by `slack`. -/
+def sigPot (n : Nat) (v : Int) : Int :=
+  slack (max v 0 + 2 + ((Sel.CallOps.resFuel n : Int) - n))
 
-theorem le_sigPot (n : Nat) (v : Int) : v ≤ sigPot n v :=
-  Int.le_trans (le_slack v) (Int.le_max_left _ _)
+theorem resFuel_ge (n : Nat) : n ≤ Sel.CallOps.resFuel n := by
+  unfold Sel.CallOps.resFuel; omega
 
-theorem resFuel_le_sigPot (n : Nat) (v : Int) : (Sel.CallOps.resFuel n : Int) ≤ sigPot n v + n := by
-  have := Int.le_max_right (slack v) ((Sel.CallOps.resFuel n : Int) - n)
+/-- The recorded potential pays for the entry's potential, the moves of the returned words in the
+return and the moves after the call. -/
+theorem over_le_sigPot (n : Nat) (v : Int) :
+    (v.toNat : Int) + 2 + Sel.CallOps.resFuel n ≤ sigPot n v + n := by
+  have := le_slack (max v 0 + 2 + ((Sel.CallOps.resFuel n : Int) - n))
   unfold sigPot; omega
+
+theorem le_sigPot (n : Nat) (v : Int) : v ≤ sigPot n v := by
+  have := over_le_sigPot n v; have := resFuel_ge n; omega
 
 /-- What the assumption ledger of a linked program prints: the program's description, its safety
 theorem, its externs, and for each target the source's stack bound and the bounds on the

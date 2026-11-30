@@ -35,12 +35,16 @@ bytes are all 5 over a memory of zeros, for 8 bytes from base 16: bytes 16 and 2
 15 and 24 are 0. A `keep` that kept the byte at the end of the range too gives 5 at byte 24, which
 the last check catches.
 
-A signature records its function's entry potential rounded up, and at least the cost of moving its
-returned words after the call beyond one move per word, which a caller's potential pays through
-the callee's. A function returning two words with entry potential -50, as one whose ticks pay for
-its code, records 1, and one returning a word records 0. With entry potential 100 it records 104.
-A signature that recorded the rounded potential alone gives -48 for two words, which the first of
-these checks catches.
+An import's cost in the open semantics is its bound less the part `over` that the caller's budget
+pays. The suite gives `echo` an `over` of 1, and the same call then costs 100. An import that
+charged the whole bound costs 101, which the check catches.
+
+A signature records what a caller's potential pays for the callee: its entry potential, at least
+0, two moves of returned words in its return, and the moves of its returned words after the call
+beyond one move per word, rounded up. A function returning two words records 8 with entry
+potential -50, as one whose ticks pay for its code, 16 with entry potential 6, and 104 with 100. A
+signature that kept the negative potential gives -40 for the first, and one that left out the
+moves in the return gives 8 for the second, which the checks catch.
 -/
 
 namespace Millipede.Tests.ModuleOf
@@ -71,6 +75,9 @@ example (ω : Oracle) (h : Flat.Heap) (w : World) :
 example (ω : Oracle) (h : Flat.Heap) (w : World) : ((keep.imp 0).mean ω 7 [0, 0, 0, 3] h w).rets = [7] :=
   rfl
 
+example (ω : Oracle) (h : Flat.Heap) (w : World) :
+    ({ echo with over := 1 }.imp 0).cost ω 7 [0, 0, 0, 3, 99] h w = 100 := rfl
+
 def skip : Export :=
   { name := "skip",
     sig := { args := 2, rets := 1, stack := 0, memNeed := 0, data := fun _ => [],
@@ -88,8 +95,8 @@ example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).byt
 example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 15 = 0 := rfl
 example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 24 = 0 := rfl
 
-#guard Mod.sigPot 2 (-50) == 1
-#guard Mod.sigPot 1 (-50) == 0
+#guard Mod.sigPot 2 (-50) == 8
+#guard Mod.sigPot 2 6 == 16
 #guard Mod.sigPot 2 100 == 104
 
 end Millipede.Tests.ModuleOf

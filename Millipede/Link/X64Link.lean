@@ -29,11 +29,16 @@ namespace Millipede.Comp.X64
 
 open Millipede.X64 (Reg Regs)
 
-/-- A function a module imports or exports: its symbol, signature and meaning. -/
+/-- A function a module imports or exports: its symbol, signature and meaning, and the part of its
+bound that a caller's budget pays instead of the caller's clock. -/
 structure Export where
   name : String
   sig : Sig
   mean : Meaning
+  /-- the instructions of the bound beyond the callee's own clock: a compiled function's entry
+  sequence, its save stores, the potential its entry certifies and the moves of its returned
+  words, which the potential that the callee's signature records pays in its caller's budget -/
+  over : Nat := 0
 
 /-- A module: its selected code, its imports and its exports. -/
 structure Module where

@@ -178,9 +178,10 @@ abbrev openBound (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) : Nat :
 
 /-- What the open run of a selected module entered by an outside caller of function `g` needs
 (evidence). The selection, the budget and the imports are those of `callSym` and of the backend's
-cases, the import's certified entry potential pays for the moves of its returned words, the stack
-region has room for the open bound and for `g`'s Lin need, the top of the stack region is aligned to
-16 bytes, every callee that makes a call returns, and `g` returns. -/
+cases, the import's certified entry potential pays for the moves of its returned words and for the
+part of its bound that is not its clock, the stack region has room for the open bound and for
+`g`'s Lin need, the top of the stack region is aligned to 16 bytes, every callee that makes a call
+returns, and `g` returns at most two words. -/
 structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch)
     (σ : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
     (es : List Export) (κ : CostModel) (Ct : Sel.Cert) (g : Nat) (ra : UInt64)
@@ -196,9 +197,13 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   stable : Stable Ctx
   imps : ∀ g' e, es[g']? = some e → ImpOk P lf σ Ctx lo k g' e
   /-- the certificate at an import's entry pays for the moves of its returned words after the
-  call, as the import's own return block pays for them in its module -/
+  call and for the part `over` of its bound beyond the entry sequence and save stores that the
+  call's count includes: the potential that a compiled export's signature records covers its
+  entry potential and the moves of its returned words -/
   cert : ∀ g' e v, es[g']? = some e → Ct g' 0 = some v →
-    (Sel.CallOps.resFuel e.sig.rets : Int) ≤ v + e.sig.rets
+    (Sel.CallOps.resFuel e.sig.rets : Int) + e.over ≤ 1 + min k (Sel.calleeFrame P g') + v + e.sig.rets
+  /-- `g` returns at most two words, as every exported function does -/
+  rets : (Sel.calleeFn P g).ret.length ≤ 2
   room : openBound k c P es g ≤ 8 * N
   /-- `g`'s Lin need, with each import counted as its stub, is within the open bound -/
   need : (Lin.needs (Millipede.X64.φ.words k c) P.funs).getD g 0 ≤ openBound k c P es g
@@ -317,10 +322,14 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω :
   have hpot : Sel.pot P Ct s = v + Sel.stackPot P Ct s.fn s.stack := by simp [Sel.pot, hv]
   rw [hfu, hpcu] at hn
   rw [hrl] at hb
-  have hn' : (n : Int) ≤ ((counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) : Int) +
+  generalize hmk : min k (Sel.calleeFrame P g') = mk at hn hcert
+  have hn' : (n : Int) + mk ≤ ((counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) : Int) +
       (Sel.CallOps.resFuel e.sig.rets : Int) + ((e.imp k).cost ω ((extC k c mb lf g ra regs).base σ)
-        (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) := by
-    rw [← hcost]; exact_mod_cast hn
+        (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) + e.over - 1 := by
+    have hn2 : n + (1 + mk) ≤ (counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) +
+        Sel.CallOps.resFuel e.sig.rets + (e.imp k).cost ω ((extC k c mb lf g ra regs).base σ)
+          (args.map (Flat.Operand.eval u.frame)) u.mem u.world + e.over := hn
+    rw [← hcost]; omega
   have hclk : ((e.imp k).exec ((extC k c mb lf g ra regs).base σ) ω args d s).clock =
       s.clock + (e.imp k).cost ω ((extC k c mb lf g ra regs).base σ)
         (args.map (Flat.Operand.eval s.frame)) s.mem s.world := rfl
@@ -442,7 +451,7 @@ related to one that differs from it only in dead locations, with a certified pot
 in the context, to the end of the open run: to the caller's return address once the open run
 reaches `ret` with no activation suspended, or to a halted world when it halts. Every state of the
 run is within the open bound, and the machine executes at most the open clock's advance plus the
-starting potential and eight. -/
+starting potential and two. -/
 theorem orun_ext (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω : Oracle}
     {s₀ u₀ s : Lin.State} {d : Nat} {m : State} {fn₀ : Lin.Fn} {f₀ : Asm.Fn arch} {a₀ : UInt64}
     {j₀ : Nat} (hu₀ : ((extC k c mb lf g ra regs).flex P).R s₀ u₀)
@@ -455,7 +464,7 @@ theorem orun_ext (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω 
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
     (cy : Nat) :
     ∃ e t, M.run ω (m, cy) e = some t ∧
-      (t.2 : Int) + s₀.clock ≤ cy + Sel.pot P Ct s₀ + s.clock + 8 ∧
+      (t.2 : Int) + s₀.clock ≤ cy + Sel.pot P Ct s₀ + s.clock + 2 ∧
       RunAll ω (OSp k c P es g lo N) (m, cy) e ∧
       ExtEnd k c mb P σ lo N g ra regs s t.1 := by
   have hM' : ORc k c mb P A σ lo N lf Ctx Ct g ra regs s₀ (m, cy) (Sel.pot P Ct s₀) :=
@@ -480,10 +489,14 @@ theorem orun_ext (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω 
       (by rw [hfu, hpcu]; exact hv)
     simp only [Sel.instrOk, decide_eq_true_eq] at hok
     have hpot : Sel.pot P Ct s = v := by simp [Sel.pot, hv, hst, Sel.stackPot]
-    have hret2 : fn.ret.length ≤ 8 := by
-      have := (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main) (bt := .ext g ra regs)
-        (lf := lf) H.abi).fnOk_ret fn (ctx_of asmLaws H.sel.sel H.wf hMu hiu).choose_spec.sel.ok
-      simpa [abiOps, AbiOps.res] using this
+    have hret2 : fn.ret.length ≤ 2 := by
+      have h := hMu.chain
+      rw [hstu] at h
+      change u.fn = g at h
+      have h2 := H.rets
+      simp only [Sel.calleeFn] at h2
+      rw [← h, hMu.hfn] at h2
+      exact h2
     have hosp := H.osp
     refine ⟨e + n, (t, c₁ + n), by rw [Sem.run_add_of hrun₁]; exact L.run, ?_,
       hall₁.add hrun₁ (L.all.mono fun x ⟨i, h1, h2, h3⟩ => hosp x (spBound_of_match hMu h1 h2 h3)), ?_⟩
@@ -527,7 +540,7 @@ the world reaches `ret` with nothing suspended or halts, and every state of that
 the region base to the imports it calls and stays within the open bound, the machine runs to the
 end that `ExtEnd` describes. Every state of the run is within the open bound, and the machine
 executes at most `g`'s entry sequence, the certified potential of `g`'s entry, the open clock and
-eight more instructions. -/
+two more instructions. -/
 theorem ocall_ext {m₀ : State}
     (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g (word m₀.mem lo (N - 1))
       (fun x => m₀.regs.gpr (preg x)))
@@ -545,7 +558,7 @@ theorem ocall_ext {m₀ : State}
     (cy : Nat) :
     ∃ e t, M.run ω (m₀, cy) e = some t ∧
       (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
-        s.clock + 8 ∧
+        s.clock + 2 ∧
       RunAll ω (OSp k c P es g lo N) (m₀, cy) e ∧
       ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 := by
   have hB : (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N := by
@@ -623,7 +636,7 @@ theorem ocall_ext_foot {m₀ : State}
     (cy : Nat) :
     ∃ e t, M.run ω (m₀, cy) e = some t ∧
       (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
-        s.clock + 8 ∧
+        s.clock + 2 ∧
       RunAll ω (OSp k c P es g lo N) (m₀, cy) e ∧
       ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
       (t.1.world.halted = false → ∀ a : UInt64,

@@ -105,9 +105,12 @@ noncomputable def sig (I : List Imp) (j : Nat) (fn : Lin.Fn) : Sig :=
     low := fun b => [(b, P.memAt j)],
     reads := fun i => decide (P.k + Compile.x64Args.getD i 0 ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0) }
 
-/-- The export of the module's own function `j` with code `fn`, with the imports `imps`. -/
+/-- The export of the module's own function `j` with code `fn`, with the imports `imps`. The part
+of its bound that a caller's budget pays is the constant `P.cg j`, so the export's cost in a
+caller's open semantics is the clock of its own open call. -/
 noncomputable def exp (imps : List Export) (j : Nat) (fn : Lin.Fn) : Export :=
-  ⟨P.name j, P.sig (imps.map (Export.imp P.k)) j fn, (P.answers (imps.map (Export.imp P.k)) j).mean⟩
+  ⟨P.name j, P.sig (imps.map (Export.imp P.k)) j fn, (P.answers (imps.map (Export.imp P.k)) j).mean,
+    P.cg j⟩
 
 /-- The exports of the module, with the imports `imps`. -/
 noncomputable def exps (imps : List Export) : List Export :=
@@ -288,10 +291,12 @@ which lies below its stack. Its meaning and bound read only the bytes it owns, a
 leaves every other byte as it was. The signature records the export's memory need, and when the
 export reads its region base, the signature's entry map holds the base slot in the location of
 that word. The location of each argument word the export reads is live at its entry in that
-signature, and its stack with its return address covers the frame of that signature. Last come
-three facts of the signature alone: its frame and returned words fit x64's limits, its entry live
-set lies in the caller-saved locations, and its recorded entry potential pays for the moves of
-its returned words.
+signature, and its stack with its return address covers the frame of that signature. The part of
+its bound that a caller's budget pays is within the bound. Last come three facts of the
+signature: its frame and returned words fit x64's limits, its entry live set lies in the
+caller-saved locations, and its recorded entry potential pays for the moves of its returned words
+and for the part of the export's bound beyond the entry sequence and save stores that a caller's
+count of the call includes.
 
 When the module was compiled against the export's own signature under the same options, a
 module's export has every property but `onOwned` from what its own module computed and checked
@@ -313,8 +318,9 @@ structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop whe
   stack : ∀ sg, out.imports[g]? = some sg → (Millipede.X64.φ.words k c).frame sg.frame ≤ e.sig.stack + 8
   fit : ∀ sg, out.imports[g]? = some sg → sg.frame < 2 ^ 24 ∧ sg.rets ≤ 2
   entryLive : ∀ sg, out.imports[g]? = some sg → ∀ x ∈ sg.live, k ≤ x ∧ x < k + c
+  overLe : ∀ ω b vs h w, e.over ≤ e.sig.cost ω b vs h w
   pot : ∀ sg, out.imports[g]? = some sg → ∀ v, sg.pot = some v →
-    (Sel.CallOps.resFuel sg.rets : Int) ≤ v + sg.rets
+    (Sel.CallOps.resFuel sg.rets : Int) + e.over ≤ 1 + min k sg.frame + v + sg.rets
 
 /-- The functions of compiled module `P` meet the contract with their open Lin meanings under the
 imports `imps`: each exported function, called by the System V call at its symbol in a context

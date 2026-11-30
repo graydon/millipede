@@ -63,13 +63,15 @@ theorem argWords_getElem {k : Nat} {sg : Sig} {D : UInt64} {vs : List UInt64} {j
 
 /-- The import that an export of another module is in the open semantics of a module with `k`
 preserved register locations: its meaning of the contract's argument words, its contract's bound
-on instructions as its cost, and its contract's stack bytes together with the 8 bytes of its
-return address as its stack, which is how a Lin activation's stack is counted. The meaning and the
-bound read the region base where the contract does. -/
+on instructions less the part `over` that the caller's budget pays as its cost, and its contract's
+stack bytes together with the 8 bytes of its return address as its stack, which is how a Lin
+activation's stack is counted. The meaning and the bound read the region base where the contract
+does. For a compiled export the cost is the clock of the export's own open call, so the open
+clock counts the ticks of every call, as the source's clock does. -/
 def Export.imp (k : Nat) (e : Export) : Imp :=
   ⟨fun ω D vs => e.mean ω (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs),
-    fun ω D vs => e.sig.cost ω (e.sig.baseOfArgs D (argWords k e.sig D vs))
-      (argWords k e.sig D vs), e.sig.stack + 8⟩
+    fun ω D vs h w => e.sig.cost ω (e.sig.baseOfArgs D (argWords k e.sig D vs))
+      (argWords k e.sig D vs) h w - e.over, e.sig.stack + 8⟩
 
 /-- The meaning and the bound of export `e`, called with its number of argument words, read only
 the bytes it owns, and its meaning writes only those. -/
@@ -114,6 +116,9 @@ structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (σ : String → Option UI
   low : ∀ b r, r ∈ e.sig.low b → r.1.toNat + r.2 ≤ b.toNat + e.sig.memNeed
   onOwned : e.OnOwned
   keeps : e.Keeps
+  /-- the part of the bound that the caller's budget pays is within the bound, as a compiled
+  export's bound is its open clock plus that part -/
+  overLe : ∀ ω b vs h w, e.over ≤ e.sig.cost ω b vs h w
 
 
 /-- A byte that export `e` owns, called with a region base whose memory need lies in the data
@@ -239,9 +244,10 @@ program, with the import's region base and its memory need inside the data regio
 caller passes its own base raised by the memory it keeps, and with the open stack,
 the stack of the import included, within the open bound, the following holds. The machine runs
 within the call's instruction count, the result moves of the import's words and the import's bound
-to a state related to the open semantics' next Lin state up to dead locations, where the import's
-meaning returned the callee's number of words, or both have halted with one world. The import's bound is the one its signature gives for the call's argument words,
-memory and world. Every machine state of the run has its stack pointer within the open bound below
+less the entry sequence and save stores of a callee with the import's frame, which the call's
+count includes, to a state related to the open semantics' next Lin state up to dead locations, where the import's
+meaning returned the callee's number of words, or both have halted with one world. The import's
+bound is its cost in the open semantics plus the part `over` that the caller's budget pays. Every machine state of the run has its stack pointer within the open bound below
 the stack top. -/
 def CallSym.Statement : Prop :=
   ∀ (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Millipede.X64.arch)
@@ -263,9 +269,10 @@ def CallSym.Statement : Prop :=
       odepth C.φ P I s ≤ (needsOpen C.φ I P).getD (C.root P) 0 →
       ostep κ D P I ω s = some s' →
       ∃ n m', (Sel.M (A := Millipede.X64.arch) Millipede.X64.linux).run ω (m, t) n = some (m', t + n) ∧
-        n ≤ (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) +
+        n + (1 + min k (Sel.calleeFrame P g)) ≤
+          (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) +
           Sel.CallOps.resFuel e.sig.rets +
-          (e.imp k).cost ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world ∧
+          (e.imp k).cost ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world + e.over ∧
         ((∃ s'', (C.flex P).R s' s'' ∧
             ∃ fn' f' a' j', Sel.MatchAt C P AP σ lo N s'' m' fn' f' a' j') ∧
           ((e.imp k).mean ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world).rets.length =
@@ -481,8 +488,15 @@ theorem callSym : CallSym.Statement := by
   have hcostEq : e.sig.cost ω B vs t₂.mem.bytes t₂.world =
       e.sig.cost ω B vs s.mem s.world := by
     rw [hw2']; exact hon.2.2.2
-  have hcnt := hL.cnt_call s.fn s.pc fn g args d gf al hgf hal'
+  have hcnt : (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) =
+      ((abiOps k c mb {}).callOps c d gf.ret.length al).length + 1 + (1 + min k gf.frame) := by
+    simp only [Millipede.X64.counts, Millipede.X64.instrs, ha, ite_true, hgf]
+    rw [show (abiOps k c mb {}).argLd k c 0 (RegAlloc.Live.liveIn (lf.live P) g 0) (args.drop k) =
+      some al from hal']
   simp only [Sel.AbiOps.callOps, ite_eq_right hnr, List.append_nil] at hcnt
+  have hcf : Sel.calleeFrame P g = gf.frame := by simp [Sel.calleeFrame, hgf]
+  rw [hcf]
+  have hov := hok.overLe ω B vs s.mem s.world
   simp only [Imp.exec, Export.imp,
     show argWords k e.sig D (args.map (Flat.Operand.eval s.frame)) = vs from rfl, hbL]
   rw [hw2'] at hpost3 hcost3 hcostEq
@@ -655,7 +669,7 @@ theorem callSym : CallSym.Statement := by
     obtain ⟨s'', h1, h2⟩ := Sel.sim_leg_kill
       (s' := ⟨s.fn, s.pc + 1, s.frame.writes d (e.mean ω B vs s.mem s.world).rets, s.stack,
         (e.mean ω B vs s.mem s.world).bytes, (e.mean ω B vs s.mem s.world).world,
-        s.clock + e.sig.cost ω B vs s.mem s.world⟩)
+        s.clock + (e.sig.cost ω B vs s.mem s.world - e.over)⟩)
       hM hi hsel.clobOk hC.blk (hsp₄.trans (hsp3.trans hspm.symm)) hFm4 hpc'
       (Sel.runIs_regOk hs₄ hr₄ hB3) (hS₄.world.trans hw3) hrun' rfl rfl rfl hS hsave hcw hreg hD
       (fun h => by rw [Sel.Conv.lra_call _ fn _ _ _ (List.mem_of_getElem? hi)] at h; cases h)
