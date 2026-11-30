@@ -327,4 +327,5 @@ public import Millipede.Link.EntryRun
 public import Millipede.Link.EntryStart
 public import Millipede.Link.EntryStack
 public import Millipede.Link.EntryTrace
+public import Millipede.Link.LinkSource
 public import Millipede.Link.ModuleReturns

@@ -53,6 +53,10 @@ a theorem proves it or when it is listed here.
   which `moduleOf` does not export, is outside it. The
   link leaves out the objects of functions that the entry does not reach, so applying `link_sound`
   to the modules also needs `moduleOf` restricted to the functions the link keeps.
+- `Mod.driverSplit` (Millipede/Link/LinkSource.lean) repeats the first steps of `compileModular`
+  (Millipede/Top/Modules.lean), and `compileModular_driverSplit` proves that the two agree. The copy
+  goes away when `compileModular` calls `Mod.driverSplit`, which moves the definition into
+  Millipede/Top/Modules.lean and reproves `compileModular_spec` through it.
 
 ## Still refused by `compile` (open)
 
