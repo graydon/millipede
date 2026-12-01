@@ -148,15 +148,15 @@ theorem memOk_shift (D : UInt64) (M : Nat) (fr : Frame) (m : Nat) (ins : Instr) 
 /-- An entry instruction is a copy of a slot of the frame, or a zero of one in which every call of
 the function passes zero. -/
 theorem mem_preOf {i : Nat} {fn : Lin.Fn} {ins : Instr} (h : ins ∈ preOf cp (zerosOk P zs) zs P i fn) :
-    ∃ y, y < fn.frame ∧ (ins = copyIns y ∨ (argsZero P i y = true ∧ ins = zeroIns y)) := by
+    ∃ y, y < fn.frame ∧ (ins = copyIns y ∨ (y ∈ zs.getD i [] ∧ argsZero P i y = true ∧ ins = zeroIns y)) := by
   have hc : ins ∈ zeroPre (zerosOk P zs) zs i fn ++ copyPre (cp i) fn →
-      ∃ y, y < fn.frame ∧ (ins = copyIns y ∨ (argsZero P i y = true ∧ ins = zeroIns y)) := by
+      ∃ y, y < fn.frame ∧ (ins = copyIns y ∨ (y ∈ zs.getD i [] ∧ argsZero P i y = true ∧ ins = zeroIns y)) := by
     unfold zeroPre
     split
     · rename_i hok
       simp only [copyPre, List.mem_append, List.mem_map, List.mem_filter, decide_eq_true_eq]
       rintro (⟨y, ⟨hm, hy⟩, rfl⟩ | ⟨y, ⟨-, hy⟩, rfl⟩)
-      · exact ⟨y, hy, .inr ⟨argsZero_of_zerosOk hok hm, rfl⟩⟩
+      · exact ⟨y, hy, .inr ⟨hm, argsZero_of_zerosOk hok hm, rfl⟩⟩
       · exact ⟨y, hy, .inl rfl⟩
     · simp only [copyPre, List.nil_append, List.mem_map, List.mem_filter, decide_eq_true_eq]
       rintro ⟨y, ⟨-, hy⟩, rfl⟩
@@ -176,15 +176,15 @@ def Keeps (fr : Frame) (ins : Instr) : Prop :=
 /-- The entry instructions of function `i` change nothing but the position in a frame that is
 zero in every slot in which every call of `i` passes zero. -/
 theorem keeps_pre {i : Nat} {fn : Lin.Fn} {fr : Frame}
-    (hz : ∀ y, argsZero P i y = true → fr y = 0) :
+    (hz : ∀ y ∈ zs.getD i [], argsZero P i y = true → fr y = 0) :
     ∀ ins ∈ preOf cp (zerosOk P zs) zs P i fn, Keeps fr ins := by
   intro ins h
-  obtain ⟨y, -, rfl | ⟨ha, rfl⟩⟩ := mem_preOf h
+  obtain ⟨y, -, rfl | ⟨hm, ha, rfl⟩⟩ := mem_preOf h
   · exact ⟨fun _ _ => rfl, fun costModel D oracle fn s _ => by
       simp [copyIns, Lin.exec, Flat.Operand.eval, Flat.BinOp.eval, Flat.Frame.set_self]⟩
   · refine ⟨fun _ _ => rfl, fun costModel D oracle fn s hs => ?_⟩
     have h0 : s.frame.set y 0 = s.frame := by
-      subst hs; have := Flat.Frame.set_self s.frame y; rwa [hz y ha] at this
+      subst hs; have := Flat.Frame.set_self s.frame y; rwa [hz y hm ha] at this
     simp [zeroIns, Lin.exec, Flat.Operand.eval, h0]
 
 /-- A call of function `g` enters it in a frame that is zero in every slot in which every call of
@@ -197,6 +197,33 @@ theorem argsZero_call {i pc g d : Nat} {fn : Lin.Fn} {args : List Operand} {fr :
   simp only [bne_self_eq_false, Bool.false_or, beq_iff_eq] at this
   simp only [Frame.ofList, List.getD_eq_getElem?_getD, List.getElem?_map] at this ⊢
   cases h : args[y]? <;> simp_all [Operand.eval]
+
+/-- The instruction at state `u` of program `Q` is not a call. -/
+def NoCall (Q : Prog) (u : Lin.State) : Prop :=
+  ∀ fn g args d, Q.funs[u.fn]? = some fn → fn.code[u.pc]? ≠ some (.call g args d)
+
+/-- Each state that the run of `Q` from `t` reaches strictly between its start and its `n`th step is
+at an instruction that is not a call. -/
+def Inner (costModel : CostModel) (D : UInt64) (oracle : Oracle) (Q : Prog) (t : Lin.State) (n : Nat) :
+    Prop :=
+  ∀ m u, 0 < m → m < n → (Lin.sem costModel D Q).run oracle t m = some u → NoCall Q u
+
+theorem inner_one {costModel : CostModel} {D : UInt64} {oracle : Oracle} {Q : Prog} {t : Lin.State} :
+    Inner costModel D oracle Q t 1 := fun _ _ h0 h1 => absurd h1 (by omega)
+
+/-- An entry instruction is not a call. -/
+theorem pre_not_call {i : Nat} {fn : Lin.Fn} {g : Nat} {args : List Operand} {d : Nat} :
+    Instr.call g args d ∉ preOf cp (zerosOk P zs) zs P i fn := fun h => by
+  obtain ⟨y, -, h | ⟨-, h⟩⟩ := mem_preOf h <;> simp [copyIns, zeroIns] at h
+
+/-- A state among the entry instructions of its function is not at a call. -/
+theorem noCall_pre {i : Nat} {fn : Lin.Fn} (hf : P.funs[i]? = some fn) {t : Lin.State} (hfn : t.fn = i)
+    (hpc : t.pc < (preOf cp (zerosOk P zs) zs P i fn).length) : NoCall (insert cp zs P) t := by
+  intro fn' g args d hf' hc
+  rw [funs_insert, hfn, hf] at hf'
+  simp only [Option.map_some, Option.some.injEq] at hf'; subst hf'
+  rw [code_pre _ _ hpc, Option.some.injEq] at hc
+  exact pre_not_call (hc ▸ List.getElem_mem hpc)
 
 /-! ## The relation -/
 
@@ -221,13 +248,14 @@ structure Rel (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) (s t : L
   world : t.world = s.world
   clock : t.clock = s.clock
 
-/-- The entry instructions run to their end without changing anything but the position. -/
+/-- The entry instructions run without changing anything but the position, as far as they
+reach. -/
 theorem run_pre {costModel : CostModel} {D : UInt64} {oracle : Oracle} {i : Nat} {fn : Lin.Fn}
     (hf : P.funs[i]? = some fn) :
     ∀ (n : Nat) (t : Lin.State), t.fn = i → t.world.halted = false →
-      (∀ ins ∈ preOf cp (zerosOk P zs) zs P i fn, Keeps t.frame ins) → t.pc + n = (preOf cp (zerosOk P zs) zs P i fn).length →
-      (Lin.sem costModel D (insert cp zs P)).run oracle t n = some { t with pc := (preOf cp (zerosOk P zs) zs P i fn).length }
-  | 0, t, _, _, _, h => by cases t; simp at h; simp [Sem.run, h]
+      (∀ ins ∈ preOf cp (zerosOk P zs) zs P i fn, Keeps t.frame ins) → t.pc + n ≤ (preOf cp (zerosOk P zs) zs P i fn).length →
+      (Lin.sem costModel D (insert cp zs P)).run oracle t n = some { t with pc := t.pc + n }
+  | 0, t, _, _, _, _ => by cases t; simp [Sem.run]
   | n + 1, t, hfn, hw, hk, h => by
     have hj : t.pc < (preOf cp (zerosOk P zs) zs P i fn).length := by omega
     have hkj := hk _ (List.getElem_mem hj)
@@ -236,7 +264,9 @@ theorem run_pre {costModel : CostModel} {D : UInt64} {oracle : Oracle} {i : Nat}
       exact hkj.2 costModel D oracle _ t rfl
     rw [Sem.run_succ]
     show (Lin.step costModel D (insert cp zs P) oracle t).bind _ = _
-    rw [hs, Option.bind_some]; exact run_pre hf n _ hfn hw hk (by simp; omega)
+    rw [hs, Option.bind_some]
+    have := run_pre (costModel := costModel) (D := D) (oracle := oracle) hf n { t with pc := t.pc + 1 } hfn hw hk (by simp; omega)
+    rw [this]; simp only [Option.some.injEq]; congr 1; omega
 
 /-- A state at the entry of a function, with the source's frame, stack and world, runs the entry
 copies into the relation. -/
@@ -244,25 +274,32 @@ theorem enter {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s t : Lin.
     (hpc : t.pc = 0) (hspc : s.pc = 0) (hfr : t.frame = s.frame)
     (hst : StackRel cp zs P s.stack t.stack) (hm : t.mem = s.mem) (hw : t.world = s.world)
     (hc : t.clock = s.clock) (hh : s.world.halted = false)
-    (hz : ∀ y, argsZero P s.fn y = true → t.frame y = 0) :
-    ∃ t', (Lin.sem costModel D (insert cp zs P)).run oracle t (off cp zs P s.fn) = some t' ∧ Rel cp zs P s t' := by
+    (hz : ∀ y ∈ zs.getD s.fn [], argsZero P s.fn y = true → t.frame y = 0) :
+    ∃ t', (Lin.sem costModel D (insert cp zs P)).run oracle t (off cp zs P s.fn) = some t' ∧ Rel cp zs P s t' ∧
+      ∀ m u, m < off cp zs P s.fn → (Lin.sem costModel D (insert cp zs P)).run oracle t m = some u →
+        NoCall (insert cp zs P) u := by
   cases hf : P.funs[s.fn]? with
   | none =>
-    refine ⟨t, by simp [off, hf], hfn, ?_, hfr, hst, hm, hw, hc⟩
+    refine ⟨t, by simp [off, hf], ⟨hfn, ?_, hfr, hst, hm, hw, hc⟩, fun m u hm => by simp [off, hf] at hm⟩
     simp [off, hf, hpc, hspc]
   | some fn =>
     rw [off_of hf]
-    refine ⟨_, run_pre hf _ t (hfn.trans rfl) (hw ▸ hh) (keeps_pre hz) (by simp [hpc]), hfn, ?_, hfr, hst, hm, hw, hc⟩
-    simp [off_of hf, hspc]
+    refine ⟨_, run_pre hf _ t (hfn.trans rfl) (hw ▸ hh) (keeps_pre hz) (by simp [hpc]),
+      ⟨hfn, ?_, hfr, hst, hm, hw, hc⟩, fun m u hm hu => ?_⟩
+    · simp [off_of hf, hspc, hpc]
+    · rw [run_pre hf m t (hfn.trans rfl) (hw ▸ hh) (keeps_pre hz) (by omega)] at hu
+      cases hu
+      exact noCall_pre hf hfn (by simp [hpc]; exact hm)
 
 /-- One step of `P` is matched by one step of `insert cp zs P`, and after a call also by the
 callee's entry copies. -/
 theorem step_sim {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s t s' : Lin.State} (hR : Rel cp zs P s t)
     (hs : Lin.step costModel D P oracle s = some s') :
-    ∃ t' n, 0 < n ∧ (Lin.sem costModel D (insert cp zs P)).run oracle t n = some t' ∧ Rel cp zs P s' t' := by
+    ∃ t' n, 0 < n ∧ (Lin.sem costModel D (insert cp zs P)).run oracle t n = some t' ∧ Rel cp zs P s' t' ∧
+      Inner costModel D oracle (insert cp zs P) t n := by
   by_cases hh : s.world.halted = true
   · rw [Lin.step_halted costModel D P oracle s hh] at hs; cases hs
-    exact ⟨t, 1, Nat.one_pos, Sem.run_one (Lin.step_halted costModel D _ oracle t (hR.world ▸ hh)), hR⟩
+    exact ⟨t, 1, Nat.one_pos, Sem.run_one (Lin.step_halted costModel D _ oracle t (hR.world ▸ hh)), hR, inner_one⟩
   simp only [Bool.not_eq_true] at hh
   simp only [Lin.step, hh, Bool.false_eq_true, ite_false] at hs
   cases hf : P.funs[s.fn]? with
@@ -288,15 +325,18 @@ theorem step_sim {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s t s' 
   cases ins with
   | call g args d =>
     simp only [shift, Lin.exec] at ht hs; cases hs
-    obtain ⟨t', hrun, hR'⟩ := enter (costModel := costModel) (D := D) (oracle := oracle)
+    obtain ⟨t', hrun, hR', hin⟩ := enter (costModel := costModel) (D := D) (oracle := oracle)
       (s := { s with fn := g, pc := 0, frame := Frame.ofList (args.map (Operand.eval s.frame)),
                      stack := ⟨s.fn, s.pc + 1, s.frame, d⟩ :: s.stack })
       (t := { t with fn := g, pc := 0, frame := Frame.ofList (args.map (Operand.eval t.frame)),
                      stack := ⟨t.fn, t.pc + 1, t.frame, d⟩ :: t.stack })
       rfl rfl rfl (by simp [hfr]) ⟨⟨hfn, by simp [hpc]; omega, hfr, rfl⟩, hst⟩ hm hw hc hh
-      (fun _ hy => argsZero_call hf hi hy)
-    refine ⟨t', 1 + off cp zs P g, by omega, ?_, hR'⟩
-    rw [Sem.run_add, Sem.run_one ht, Option.bind_some]; exact hrun
+      (fun _ _ hy => argsZero_call hf hi hy)
+    refine ⟨t', 1 + off cp zs P g, by omega, ?_, hR', fun m u h0 hm hu => ?_⟩
+    · rw [Sem.run_add, Sem.run_one ht, Option.bind_some]; exact hrun
+    · obtain ⟨m', rfl⟩ : ∃ m', m = 1 + m' := ⟨m - 1, by omega⟩
+      rw [Sem.run_add, Sem.run_one ht, Option.bind_some] at hu
+      exact hin m' u (by simpa using hm) hu
   | ret =>
     simp only [shift, Lin.exec] at ht hs
     cases hss : s.stack with
@@ -310,24 +350,24 @@ theorem step_sim {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s t s' 
       obtain ⟨⟨hbf, hbp, hbfr, hbd⟩, hst'⟩ := hst
       simp only [hss, Option.some.injEq] at hs; subst hs
       simp only at ht
-      refine ⟨_, 1, Nat.one_pos, Sem.run_one ht, ⟨hbf, hbp, ?_, hst', hm, hw, hc⟩⟩
+      refine ⟨_, 1, Nat.one_pos, Sem.run_one ht, ⟨hbf, hbp, ?_, hst', hm, hw, hc⟩, inner_one⟩
       simp [hbfr, hbd, hfr, fnWith]
   | jmp l =>
     simp only [shift, Lin.exec] at ht hs; cases hs
-    exact ⟨_, 1, Nat.one_pos, Sem.run_one ht, ⟨hfn, by simp [hoff], hfr, hst, hm, hw, hc⟩⟩
+    exact ⟨_, 1, Nat.one_pos, Sem.run_one ht, ⟨hfn, by simp [hoff], hfr, hst, hm, hw, hc⟩, inner_one⟩
   | jz c l =>
     simp only [shift, Lin.exec] at ht hs; cases hs
-    refine ⟨_, 1, Nat.one_pos, Sem.run_one ht, ⟨hfn, ?_, hfr, hst, hm, hw, hc⟩⟩
+    refine ⟨_, 1, Nat.one_pos, Sem.run_one ht, ⟨hfn, ?_, hfr, hst, hm, hw, hc⟩, inner_one⟩
     simp only [hoff, hfr, hpc]; split <;> omega
   | jcmp cs l =>
     simp only [shift, Lin.exec] at ht hs; cases hs
-    refine ⟨_, 1, Nat.one_pos, Sem.run_one ht, ⟨hfn, ?_, hfr, hst, hm, hw, hc⟩⟩
+    refine ⟨_, 1, Nat.one_pos, Sem.run_one ht, ⟨hfn, ?_, hfr, hst, hm, hw, hc⟩, inner_one⟩
     simp only [hoff, hfr, hpc]; split <;> omega
   | _ =>
     simp only [shift, Lin.exec] at ht hs; cases hs
     exact ⟨_, 1, Nat.one_pos, Sem.run_one ht,
       ⟨hfn, by simp only [hoff, hpc]; omega, by simp [hfr, hm, hw], hst, by simp [hm, hfr, hw],
-        by simp [hw, hfr, hm], by simp [hc]⟩⟩
+        by simp [hw, hfr, hm], by simp [hc]⟩, inner_one⟩
 
 /-! ## Well-formedness and the stack bound -/
 
@@ -346,7 +386,7 @@ theorem wf (hw : P.Wf) : (insert cp zs P).Wf := by
   refine ⟨hret, fun ins hm => ?_⟩
   simp only [fnWith, List.mem_append, List.mem_map] at hm
   rcases hm with hm | ⟨ins, hm, rfl⟩
-  · obtain ⟨y, hy, rfl | ⟨-, rfl⟩⟩ := mem_preOf hm
+  · obtain ⟨y, hy, rfl | ⟨-, -, rfl⟩⟩ := mem_preOf hm
     · exact ⟨hy, fun x hx => by simp at hx; subst hx; exact hy⟩
     · exact ⟨hy, fun x hx => by simp at hx⟩
   · simpa [fnWith, Nat.add_comm] using wf_shift (m := (preOf cp (zerosOk P zs) zs P i fn).length) (hins ins hm)
@@ -357,26 +397,29 @@ theorem stackBytes_le (frameModel : FrameModel) : (insert cp zs P).stackBytes fr
     refine ⟨Nat.le_refl _, fun g args d hm => ?_, fun ins' hm hpos => ?_⟩
     · simp only [fnWith, List.mem_append, List.mem_map] at hm
       rcases hm with hm | ⟨ins, hm, h⟩
-      · obtain ⟨y, -, h | ⟨-, h⟩⟩ := mem_preOf hm <;> cases h
+      · obtain ⟨y, -, h | ⟨-, -, h⟩⟩ := mem_preOf hm <;> cases h
       · cases ins <;> simp only [shift, reduceCtorEq] at h
         cases h; exact ⟨_, _, hm⟩
     · simp only [fnWith, List.mem_append, List.mem_map] at hm
       rcases hm with hm | ⟨ins, hm, rfl⟩
-      · obtain ⟨y, -, h | ⟨-, h⟩⟩ := mem_preOf hm <;> subst h <;> simp [Lin.Instr.cStack, copyIns, zeroIns] at hpos
+      · obtain ⟨y, -, h | ⟨-, -, h⟩⟩ := mem_preOf hm <;> subst h <;> simp [Lin.Instr.cStack, copyIns, zeroIns] at hpos
       · exact ⟨ins, hm, by cases ins <;> simp [shift, Lin.Instr.cStack]⟩
 
 /-! ## The refinement -/
 
-/-- The first step of `P` is matched by the entry instructions of `main` and the same instruction,
-because `main` starts in the zero frame. -/
-theorem step_init {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s' : Lin.State}
-    (hs : Lin.step costModel D P oracle P.init = some s') :
-    ∃ t' n, 0 < n ∧ (Lin.sem costModel D (insert cp zs P)).run oracle (insert cp zs P).init n = some t' ∧
+/-- A step from the entry of a function with no activation suspended, in a frame that is zero in
+every slot in which every call of the function passes zero, is matched by the function's entry
+instructions followed by the same step. -/
+theorem step_entry {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s s' : Lin.State}
+    (hpc : s.pc = 0) (hst : s.stack = []) (hh : s.world.halted = false)
+    (hz : ∀ y ∈ zs.getD s.fn [], argsZero P s.fn y = true → s.frame y = 0)
+    (hs : Lin.step costModel D P oracle s = some s') :
+    ∃ t' n, 0 < n ∧ (Lin.sem costModel D (insert cp zs P)).run oracle s n = some t' ∧
       Rel cp zs P s' t' := by
-  obtain ⟨t₁, h₁, hR₁⟩ := enter (cp := cp) (zs := zs) (costModel := costModel) (D := D) (oracle := oracle) (s := P.init)
-    (t := (insert cp zs P).init) rfl rfl rfl rfl trivial rfl rfl rfl rfl (fun _ _ => rfl)
-  obtain ⟨t', n, hn, h', hR'⟩ := step_sim hR₁ hs
-  exact ⟨t', off cp zs P P.main + n, by omega, by rw [Sem.run_add, show P.main = P.init.fn from rfl, h₁, Option.bind_some]; exact h', hR'⟩
+  obtain ⟨t₁, h₁, hR₁, -⟩ := enter (cp := cp) (zs := zs) (costModel := costModel) (D := D) (oracle := oracle)
+    (s := s) (t := s) rfl hpc hpc rfl (by rw [hst]; trivial) rfl rfl rfl hh hz
+  obtain ⟨t', n, hn, h', hR', -⟩ := step_sim hR₁ hs
+  exact ⟨t', off cp zs P s.fn + n, by omega, by rw [Sem.run_add, h₁, Option.bind_some]; exact h', hR'⟩
 
 /-- The pass is a refinement counted in whole frames. Each source step is matched by the same
 instruction, a call also by the callee's entry instructions, and the first step also by `main`'s. -/
@@ -388,9 +431,9 @@ def lock (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) : Lock P (ins
   init := ⟨(), .inr ⟨rfl, rfl⟩⟩
   step {_ _ _ _ _ _ _} h hs := by
     rcases h with h | ⟨rfl, rfl⟩
-    · obtain ⟨t', n, hn, ht, hR⟩ := step_sim h hs
+    · obtain ⟨t', n, hn, ht, hR, -⟩ := step_sim h hs
       exact .inl ⟨(), t', n, hn, ht, .inl hR, by rw [hR.clock, h.clock]; omega⟩
-    · obtain ⟨t', n, hn, ht, hR⟩ := step_init hs
+    · obtain ⟨t', n, hn, ht, hR⟩ := step_entry (s := P.init) rfl rfl rfl (fun _ _ _ => rfl) hs
       exact .inl ⟨(), t', n, hn, ht, .inl hR, by rw [hR.clock]; simp [Lin.Prog.init]⟩
   world h := by
     rcases h with h | ⟨rfl, rfl⟩

@@ -19,17 +19,19 @@ a theorem proves it or when it is listed here.
   is stated for those. A module emits no C entry stub for an export with a by-value parameter
   kept in memory (addressed by the body, not a one-word scalar, or after the ninth), so C cannot
   call such an export.
-- `Comp.X64.AllocCall.Statement` — Millipede/Link/SrcLock.lean — that the passes after
-  linearization keep one open call of an export, from the frame `abiFrame` of its argument words to
-  every allocated frame holding them in their pinned locations: each pass's relation, under the
-  allocator's `Lock`, is proved only for states the whole program reaches from its initial state, so
-  a per-call relation of each pass from the call's entry is missing.
+- `Comp.X64.AllocEntry.Statement` — Millipede/Link/SrcDom.lean — that every pair of the
+  allocation's entry map of an export pins one of its C argument words or the region base
+  (`EntryPin`), which `Part.allocCall` needs to relate the entry frame before the passes to the
+  allocated one. The module check `Mod.cCallable` asks it only of the pairs whose location is live
+  at the entry and only of exports that get a C stub, and `Part.exported` does not include
+  `cCallable`. Next: prove that the allocator's entry map holds only live pairs, or relate the
+  entries up to dead locations.
 - `Comp.X64.SrcPreDom.Statement` — Millipede/Link/SrcPre.lean — that an export of a compiled module
   ends and meets its imports' preconditions from every entry that meets its source precondition
   `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`. It covers
   exports whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), at most five words.
   `srcPreDom_of` (Millipede/Link/SrcDom.lean) proves it from `ExportCall.Statement` and
-  `AllocCall.Statement`, which stay open.
+  `AllocEntry.Statement`, which stay open.
 - `Comp.X64.ExportCall.Statement` — Millipede/Link/SrcDom.lean — that the open call of an export in
   the module's view before the passes, from the frame `abiFrame` of its C argument words, ends and
   meets its imports' preconditions from every entry that meets `SrcPre`. Proved pieces: the Core to
@@ -37,8 +39,10 @@ a theorem proves it or when it is listed here.
   (`extrasHoist`, when the extras' names are not shadowed) and one call lifted to the closed Lin call
   of the linearized table program (`MSim.linReturns`). Missing: the relation of that closed program
   to the open view `Part.viewPre` with imports, a simulation that runs each import call by the
-  import's meaning, and at each import call the importer's proof that its arguments meet the
-  callee's `SrcPre`, which `ImpsFromSrc` turns into the import's precondition.
+  import's meaning, the imports before allocation from which allocation moves the arguments to
+  give the module's imports (`Alloc.ImpsMoved`), and at each import call the importer's proof that
+  its arguments meet the callee's `SrcPre`, which `ImpsFromSrc` turns into the import's
+  precondition.
 - `Comp.X64.CDriveLaws.Statement` — Millipede/Link/CDrive.lean — that the selected code of a
   program with C calls on x64 Linux, from an `Init` state and under the C-ABI conformance `CAbi`,
   meets the laws `DriveLaws` of one step along `CStep`, Lin's step with each C call answered by the

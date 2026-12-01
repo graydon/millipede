@@ -358,8 +358,8 @@ stated for an export whose parameters are words kept in frame slots (`ExportSrc.
 only exports whose entry stub gives the function its parameters, with at most five parameter
 words, because C passes six words in registers and the last of them is the region base. The imports
 `I` are the module's, one per imported function. `srcPreDom_of` (SrcDom.lean) reduces it to the
-open call before the passes (`ExportCall.Statement`) and the passes' keeping of one call
-(`AllocCall.Statement`). -/
+open call before the passes (`ExportCall.Statement`) and the pins of the export's entry map
+(`AllocEntry.Statement`), with the passes' keeping of one call (`Part.allocCall`). -/
 def SrcPreDom.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)

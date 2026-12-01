@@ -315,6 +315,10 @@ public import Millipede.Core.CloseCoh
 public import Millipede.Top.LibSound
 public import Millipede.Link.OpenRun
 public import Millipede.Link.OpenDet
+public import Millipede.Link.OpenSim
+public import Millipede.Link.PassOpen
+public import Millipede.Link.SrcAlloc
+public import Millipede.Link.SrcPass
 public import Millipede.Link.OpenLocal
 public import Millipede.Link.OpenGlue
 public import Millipede.Link.LinkGlue
