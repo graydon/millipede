@@ -9,8 +9,8 @@ public import Millipede.Top.Sound
 # Soundness of a compiled program with C calls
 
 `objLinkC_sound` states that a program which `Compile.objLinkC` compiles to an object runs as its
-source under C-ABI conformance, when every C function it declares gives a cost and a stack and no
-C call passes a constant buffer. The object is the assembly of a selected program `A`, and a
+source under C-ABI conformance, when every C function it declares gives a cost and a stack. The
+object is the assembly of a selected program `A`, and a
 loader that starts `A` with the object's linker settings gives a machine whose traces collapse
 onto the source's, within the source's stack bound and, per reactor step, the source's cost plus
 the declared cost of its C calls.
@@ -88,14 +88,34 @@ theorem guarded_chk {ε α : Type} {chk : Except ε Unit} {x : Except ε α} {a 
     (h : Compile.guarded chk x = .ok a) : chk = .ok () := by
   cases chk <;> simp_all [Compile.guarded, Except.bind]
 
+/-- From the start state `s₀`, the machine runs as program `p`, whose compiled Lin program is
+`P'`, with each C call of `P'` one event. For every oracle of the machine there is a source oracle
+under which the machine never gets stuck, its trace collapses onto the source's events with each C
+call's own system calls folded into the call's event, its stack stays within the source's bound,
+and each reactor step runs within the source's cost plus the declared cost of its C calls. -/
+def CSoundFrom (p : Program) (P' : Lin.Prog) (s₀ : MState Millipede.X64.Regs) : Prop :=
+  ∀ oracle : Oracle,
+    let m := Machine.run x64Linux s₀ oracle
+    let cSyms := (cFns p.cExts P').map CFn.sym
+    let costModel := { x64Linux.costModel with sys := x64Linux.costModel.sys.withC p.cExts }
+    ∃ oracle' : Oracle,
+      m.NeverStuck ∧ CTraceEq cSyms m.trace (p.events oracle') ∧
+      m.StackWithin (p.stackBytes x64Linux.frameModel) ∧
+      ∃ marks : Nat → Nat, marks 0 = 0 ∧ ∀ k, marks k ≤ marks (k + 1) ∧
+        CCollapse cSyms (m.trace (marks (k + 1))) (p.events oracle' k) ∧
+        m.instrs (marks (k + 1)) - m.instrs (marks k) ≤
+          p.stepCost k oracle' x64Linux.costModel +
+            (costModel.sys.trace (p.events oracle' k) -
+              costModel.sys.trace (eventsBefore p oracle' k))
+
 /-- A program that `Compile.objLinkC` compiles to an object runs as its source under C-ABI
 conformance, when every C function it declares gives a cost and a stack. The compile allocates a
 Lin program `P'` and selects code `A` that assembles to the object, with `P'`'s linker settings.
-If no C call of `P'` passes a constant buffer, then for every placement of `A` by `symTab` with
+For every placement of `A` by `symTab` with
 its data region at `D`, every context `Ctx` of memories in which `A` is loaded, and every C code
 that conforms to the C ABI as `CAbi` states for the C functions `cFns p.cExts P'`, a machine
-started at the object's entry symbol with its stack size has the conclusion of
-`CCallSound.Statement` for the source `p`. The proof takes the candidate that the compile
+started at the object's entry symbol with its stack size runs as the source `p`, as
+`CSoundFrom` states. The proof takes the candidate that the compile
 accepted, whose check `cCallsOk` gives the C functions by `CFnsOf.of_cCallsOk`, applies
 `ccallSound` to it, and carries the result to `p` because the candidate is an optimisation of `p`
 with the same events, no larger stack bound and no larger step costs. -/
@@ -104,26 +124,12 @@ theorem objLinkC_sound {p : Program} {o : Compile.Options} {r : Obj × Link.Conf
     ∃ (P' : Lin.Prog) (A : Asm.Prog Millipede.X64.arch),
       (x64BackendC o p.cExts).assemble A = .ok r.1 ∧
       r.2 = Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P' ∧
-      ((∀ fn ∈ P'.funs, ∀ sym nr d args n, Lin.Instr.ext sym nr d args (some n) ∈ fn.code →
-          cNoConst args) →
-        ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64),
+      (∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64),
           (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
           (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D P'.mem (cFns p.cExts P') →
           ∀ s₀ : MState Millipede.X64.Regs, Ctx s₀.mem →
             Start ⟨A, [], []⟩ symTab r.2.entry r.2.stackSize s₀ →
-          ∀ oracle : Oracle,
-            let m := Machine.run x64Linux s₀ oracle
-            let cSyms := (cFns p.cExts P').map CFn.sym
-            let costModel := { x64Linux.costModel with sys := x64Linux.costModel.sys.withC p.cExts }
-            ∃ oracle' : Oracle,
-              m.NeverStuck ∧ CTraceEq cSyms m.trace (p.events oracle') ∧
-              m.StackWithin (p.stackBytes x64Linux.frameModel) ∧
-              ∃ marks : Nat → Nat, marks 0 = 0 ∧ ∀ k, marks k ≤ marks (k + 1) ∧
-                CCollapse cSyms (m.trace (marks (k + 1))) (p.events oracle' k) ∧
-                m.instrs (marks (k + 1)) - m.instrs (marks k) ≤
-                  p.stepCost k oracle' x64Linux.costModel +
-                    (costModel.sys.trace (p.events oracle' k) -
-                      costModel.sys.trace (eventsBefore p oracle' k))) := by
+          CSoundFrom p P' s₀) := by
   -- the candidate the compile accepted, an optimisation `q` of `p`, and its backend's stages
   unfold Compile.objLinkC Compile.objLinkCands at h
   rcases objLinkCands_ok h with h0 | ⟨⟨cfg, l⟩, hmem, hc⟩
@@ -148,11 +154,11 @@ theorem objLinkC_sound {p : Program} {o : Compile.Options} {r : Obj × Link.Conf
   have hA2 := Compile.guarded_ok hA1
   obtain ⟨-, hml, -, hfk, -⟩ := Sel.select_spec (Millipede.X64.select_okP hA2)
   obtain ⟨f, hf, hsf⟩ := hfk P'.main _ (List.getElem?_eq_getElem hml)
-  refine ⟨P', A, ho, rfl, fun hnc symTab Ctx D hDs hCtx hld habi s₀ hs₀ hst oracle => ?_⟩
+  refine ⟨P', A, ho, rfl, fun symTab Ctx D hDs hCtx hld habi s₀ hs₀ hst oracle => ?_⟩
   -- the candidate's soundness, carried to `p`
   obtain ⟨oracle', h1, h2, h3, marks, h0, h4⟩ := ccallSound q fp _ _ P' o.selX64 A _ _
     (cFns p.cExts P') p.cExts D hm hl (Opt.Sim.safe hq hs) hkc L hA2 hb ⟨f, hf, hsf.name⟩ (Nat.le_refl _)
-    (CFnsOf.of_cCallsOk hcc hd hnc) symTab Ctx hDs hCtx hld ((show P'.mem = q.memBytes from L.mem) ▸ habi) s₀ hs₀ hst oracle
+    (CFnsOf.of_cCallsOk hcc hd) symTab Ctx hDs hCtx hld ((show P'.mem = q.memBytes from L.mem) ▸ habi) s₀ hs₀ hst oracle
   have hev : ∀ k, eventsBefore q oracle' k = eventsBefore p oracle' k := by
     intro k; cases k <;> simp [eventsBefore, Opt.Sim.events hq]
   intro m cSyms costModel

@@ -151,8 +151,10 @@ convention. `--no-membase`, `--no-idops`, `--no-copies`,
 
 `lake exe mpc --object UNIT -o OBJ` compiles a unit for `x64-linux` to a relocatable object, whose
 undefined symbols are the C functions the program calls, and writes the ledger next to it. The
-system linker links the object with the C code, so no theorem covers the executable it makes, and
-the ledger lists the cost and stack each C function declares. `mpc` prints the object's entry
+system linker links the object with the C code. The ledger names the theorem that covers the
+object, which assumes that the system linker loads the object's code and data at the addresses of
+their symbols and starts the program at its entry, and it lists the cost and stack each C function
+declares. `mpc` prints the object's entry
 symbol and its stack bound. When a C function declares no stack the program's stack has no bound,
 and `mpc` and the ledger say that the object relies on the system linker's default stack and name
 that function.

@@ -154,9 +154,12 @@ following parts of the argument are trusted:
   does not run the kernel. `read` and `write` cost 4,000 instructions plus 1 per byte moved and
   `exit` costs 4,000, and the ledger lists the cost of each extern a program calls.
 
-A system linker that links Millipede's relocatable objects is trusted, and no theorem covers the
-program it makes; only tests check that such programs behave like those of Millipede's own
-linker.
+A system linker that links Millipede's relocatable objects is trusted. For the x64 object of a
+program with C calls, the theorem states this trust as an assumption: the system linker and the
+loader put the object's code and data at the addresses of their symbols, with no page both
+writable and executable, and start the program at its entry with the object's stack, and then the
+program runs as its source. For other objects only tests check that the programs a system linker
+makes behave like those of Millipede's own linker.
 
 What the kernel returns from a system call is not trusted, because the oracle may answer any
 call with any result and any bytes, and the theorem holds for every oracle.

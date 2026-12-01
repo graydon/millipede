@@ -31,12 +31,14 @@ inductive CKind where
 deriving DecidableEq, Repr
 
 /-- The kinds of the arguments of a C call, constant buffers included, or `none` when an argument
-is an output buffer the backend provides. A constant buffer is a buffer the function reads, so its
-kind is `mem`, and the call passes the address of the read-only data item that holds it. -/
+is an output buffer the backend provides or a constant buffer whose length does not fit a word. A
+constant buffer is a buffer the function reads, so its kind is `mem`, and the call passes the
+address of the read-only data item that holds it. -/
 def cSig : List ExtArg → Option (List CKind)
   | [] => some []
   | .word _ :: as => (cSig as).map (.word :: ·)
-  | .mem _ _ :: as | .bytes _ :: as => (cSig as).map (.mem :: ·)
+  | .mem _ _ :: as => (cSig as).map (.mem :: ·)
+  | .bytes bs :: as => if bs.length < 2 ^ 64 then (cSig as).map (.mem :: ·) else none
   | .outMem _ _ :: as => (cSig as).map (.outMem :: ·)
   | .out _ :: _ => none
 

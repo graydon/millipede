@@ -179,7 +179,8 @@ and address randomisation is not modelled. The oracle is not an assumption, but 
 on memory is, so for `read` the model assumes that the kernel writes at most the requested number of
 bytes. The arm64 evidence comes from qemu, so it is evidence about qemu as much as about the model.
 The loader models of PE32+ and Mach-O, and the system linkers that link Millipede's relocatable
-objects, are trusted as well, but no theorem about a target rests on them yet. Every other part,
+objects, are trusted as well. Only the theorem about a program with C calls rests on a system
+linker, through the stated assumption `SysLink`. Every other part,
 from the elaborator to the ELF writer, is proved, or its output is checked by the kernel or by a
 proved checker.
 
@@ -751,7 +752,8 @@ PE32+ is the format of the Windows target, and its test files run under wine. Ma
 the format of the macOS target, whose loader model recomputes the SHA-256 of each page that the code signature
 records, and good files ran on a Mac. ELF relocatable objects, for both ISAs, read back as the
 object written, and a program's object links to the same image as its executable. System linkers
-link these objects in tests, and no theorem covers a program they link.
+link these objects in tests, and the x64 Linux object of a program with C calls runs as its source
+when the linker does what `SysLink` assumes.
 
 Where this lives: `Millipede/Compile/`: Assemble, AssembleLaws (`Asm.assembleObj_text`),
 AssembleProof, AssembleWord; `Millipede/Object/`: Link, LinkProof, `Elf/` (`Elf.load_write`), `Pe/`

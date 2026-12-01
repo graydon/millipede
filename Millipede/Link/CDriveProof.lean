@@ -16,7 +16,7 @@ is `CRun` or, at the start, `CRel` with its potential raised to `0`, which the b
 
 - `cStep_clock` shifts a `CStep` to a state with another clock, and `cStep_flex` carries a `CStep`
   of a state to a state that differs from it only in dead locations. Both use `step_clock`,
-  `Flex.step` and, at a C call, `costOf_eq_of_event`.
+  `Flex.step` and, at a C call, `costAt_eq_of_event`.
 - `cRel_match` runs the entry sequence from the start, so a running related state is matched by
   `MatchAt` with its potential certified.
 - `depth_cCall_le` bounds the stack at a C call by the program's need.
@@ -55,9 +55,11 @@ theorem fitOut_nil : ∀ caps : List Nat, fitOut caps [] = List.replicate caps.l
 
 /-- The declared cost of a C call depends only on its event: two calls with the same event under
 some replies have the same cost. -/
-theorem costOf_eq_of_event {x : CFn} {vs vs' : List UInt64} {h h' : Flat.Heap} {r r' : Reply}
-    (he : (x.call vs h).event r = (x.call vs' h').event r') : x.costOf vs h = x.costOf vs' h' := by
-  unfold CFn.costOf
+theorem costAt_eq_of_event {x : CFn} {args args' : List Flat.ExtArg} {f f' : Flat.Frame}
+    {h h' : Flat.Heap} {r r' : Reply}
+    (he : (cCallOf x.sym args f h).event r = (cCallOf x.sym args' f' h').event r') :
+    x.costAt args f h = x.costAt args' f' h' := by
+  unfold CFn.costAt
   simp only [Call.event, Event.mk.injEq] at he ⊢
   obtain ⟨h1, h2, h3, -, h5⟩ := he
   have hl := congrArg List.length h5
@@ -138,8 +140,8 @@ theorem cStep_clock {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {fns : L
     rename_i s₁ x d args n
     have hle := (Lin.step_mono _ _ _ _ _ _ hs).2
     have h := CStep.cCall (s := { s with clock := cl }) (oracle := oracle) r es hx hat hk (step_clock cl hs)
-    have e : cl + (s₁.clock + x.costOf ((cOps args).map (Flat.Operand.eval s.frame)) s.mem - s.clock) =
-        cl + (s₁.clock - s.clock) + x.costOf ((cOps args).map (Flat.Operand.eval s.frame)) s.mem := by
+    have e : cl + (s₁.clock + x.costAt args s.frame s.mem - s.clock) =
+        cl + (s₁.clock - s.clock) + x.costAt args s.frame s.mem := by
       omega
     simp only [e]
     exact h
@@ -168,16 +170,16 @@ theorem cStep_flex {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {fns : Li
       obtain ⟨hh, fn, hf, hi⟩ := hat
       exact ⟨by rw [← hw]; exact hh, fn, by rw [← hfn]; exact hf, by rw [← hpc]; exact hi⟩
     -- the two calls have the same event, so the same declared cost
-    obtain ⟨ra, hwa⟩ := step_cCall_world hatA hk ha
-    obtain ⟨rb, hwb⟩ := step_cCall_world hat hk hs
+    obtain ⟨ra, hwa⟩ := step_cCall_world hatA ha
+    obtain ⟨rb, hwb⟩ := step_cCall_world hat hs
     have hw₁ := ((RegAlloc.Live.flex P).same hR₁).2.2
     rw [hwa, hwb, hw] at hw₁
     have hev := (List.append_cancel_left (World.mk.inj hw₁).1)
     simp only [List.cons.injEq, and_true] at hev
-    have hcost := costOf_eq_of_event hev
+    have hcost := costAt_eq_of_event hev
     have hcl := (flex_same (N := fun _ _ => none) (frameModel := Millipede.X64.frameModel) hR₁).1
     refine ⟨_, .cCall r es hx hatA hk ha, ?_⟩
-    have := flex_set hR₁ ⟨a.world.events ++ es, x.noreturn⟩ (a₁.clock + x.costOf ((cOps args).map (Flat.Operand.eval a.frame)) a.mem)
+    have := flex_set hR₁ ⟨a.world.events ++ es, x.noreturn⟩ (a₁.clock + x.costAt args a.frame a.mem)
     rw [hw, hcl, hcost]
     exact this
 
@@ -286,7 +288,7 @@ theorem cCall_drive {exts : List (String × CExt)} {fns : List CFn} {D : UInt64}
   have hmi := List.mem_of_getElem? hi
   obtain ⟨x, hx, hsym, hnr, hsig⟩ := hC.calls fn hmf sym nr d args n hmi
   have hstk := hC.stack fn hmf sym nr d args n hmi x hx hsym
-  have hkind : cKinds args = some x.kinds := (cKinds_iff args x.kinds).2 ⟨hsig, hC.noConst fn hmf sym nr d args n hmi⟩
+  have hkind : cSig args = some x.kinds := hsig
   obtain ⟨ag, hag⟩ := Option.isSome_iff_exists.mp (habi.placed x hx)
   have hxabi := habi.abi x hx ag hag
   subst hsym hnr hstk

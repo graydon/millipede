@@ -231,20 +231,18 @@ theorem step_ext_events {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {ora
   · cases h
 
 /-- A Lin step at a call of the C function `x` from a running world appends the event of the call
-rebuilt from its argument words, and halts the world exactly when `x` does not return. -/
+`cCallOf`, and halts the world exactly when `x` does not return. -/
 theorem step_cCall_world {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle}
     {s s₁ : Lin.State} {x : CFn} {d : Nat} {args : List ExtArg} {n : Nat}
-    (hat : CCallAt P s x d args n) (hk : cKinds args = some x.kinds)
-    (h : Lin.step costModel D P oracle s = some s₁) :
+    (hat : CCallAt P s x d args n) (h : Lin.step costModel D P oracle s = some s₁) :
     ∃ r, s₁.world = ⟨s.world.events ++
-      [(x.call ((cOps args).map (Flat.Operand.eval s.frame)) s.mem).event r], x.noreturn⟩ := by
+      [(cCallOf x.sym args s.frame s.mem).event r], x.noreturn⟩ := by
   obtain ⟨hw, fn, hfn, hi⟩ := hat
   simp only [Lin.step, hw, hfn, hi, Bool.false_eq_true, ite_false] at h
   split at h
   · simp only [Lin.exec, Option.some.injEq] at h
     subst h
-    rw [← extRun_rebuild oracle x.sym x.noreturn hk s.frame Frame.zero s.mem s.world]
-    simp only [Flat.extRun, CFn.call]
+    simp only [Flat.extRun, cCallOf]
     split
     · simp only [World.call, hw]; cases x.noreturn <;> exact ⟨_, rfl⟩
     · simp only [World.ask, hw]; cases x.noreturn <;> exact ⟨_, rfl⟩
@@ -257,10 +255,10 @@ proof-only evidence of the `cCall` case of `CStep`. -/
 def CCallShape (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (fns : List CFn)
     (s s' : Lin.State) (r : Reply) : Prop :=
   ∃ (x : CFn) (d : Nat) (args : List ExtArg) (n : Nat) (es : List Event) (s₁ : Lin.State),
-    x ∈ fns ∧ CCallAt P s x d args n ∧ cKinds args = some x.kinds ∧
+    x ∈ fns ∧ CCallAt P s x d args n ∧ cSig args = some x.kinds ∧
     Lin.step costModel D P (Oracle.const r) s = some s₁ ∧
     s' = { s₁ with world := ⟨s.world.events ++ es, x.noreturn⟩,
-                   clock := s₁.clock + x.costOf ((cOps args).map (Flat.Operand.eval s.frame)) s.mem }
+                   clock := s₁.clock + x.costAt args s.frame s.mem }
 
 /-- Lin state `s` of program `P` is not a running call of a C symbol of `fns`. -/
 def NotC (P : Lin.Prog) (fns : List CFn) (s : Lin.State) : Prop :=
@@ -419,7 +417,7 @@ theorem view (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {exts : Li
     have ha : R.ans i = Oracle.const (Classical.choose hx) := by simp only [ans, hx, ↓reduceDIte]
     obtain ⟨x, d, args, n, es, s₁, hxf, hat, hk, hs, he⟩ := Classical.choose_spec hx
     have hnx : R.next i = s₁ := by simp only [next, ha, hs, Option.getD_some]
-    obtain ⟨r', hw⟩ := step_cCall_world hat hk hs
+    obtain ⟨r', hw⟩ := step_cCall_world hat hs
     obtain ⟨cx, hl, hc, -⟩ := hC.declared x hxf
     rw [hnx, he]
     refine ⟨fun _ _ => rfl, by simp [hw], .inr ⟨_, es, by rw [hw], List.mem_map_of_mem hxf, rfl, ?_⟩⟩

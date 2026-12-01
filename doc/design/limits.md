@@ -128,9 +128,11 @@ the alignment of `sp`, including `read`,
 compiled test program, natively for x64 and under qemu for arm64, but Linux was never made to
 return a short write or `EINTR` to them.
 
-A system linker that links Millipede's relocatable objects is trusted, and no theorem covers a
-program it links. The theorem speaks of the executable that Millipede's own linker makes from the
-same object. scripts/targets/elfrel-check.sh links the objects of three programs with GNU ld and ld.lld
+A system linker that links Millipede's relocatable objects is trusted. The x64 Linux object of a
+program with C calls runs as its source when the system linker loads its sections, resolves its
+symbols and starts the process as the assumption `SysLink` states, and the C code conforms to the C
+ABI. No theorem covers any other program a system linker links, and the theorems speak of the
+executable that Millipede's own linker makes from the same object. scripts/targets/elfrel-check.sh links the objects of three programs with GNU ld and ld.lld
 and compares the programs' runs with those of Millipede's executables, which is evidence about
 those three programs and those linkers.
 

@@ -291,7 +291,8 @@ an object, and it refuses most objects that a C compiler makes, whose relocation
 symbols. Linking the objects read back from the files gives the same image as linking the
 originals. The object of a program is
 the one its executable is linked from, which is proved. What a system linker does with the file
-is not modelled and no theorem covers a program it links. Tests link the objects of three
+is not modelled, so the one theorem about a system-linked program, for the x64 Linux object of a
+program with C calls, assumes what the linker does as the hypothesis `SysLink`. Tests link the objects of three
 programs with GNU ld and ld.lld on both machines and compare the programs' behaviour with
 Millipede's own executables, and they link Millipede code with C objects. A compiled function
 takes the address of the memory it may use, its region base, as a hidden argument word after its

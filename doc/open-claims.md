@@ -58,10 +58,6 @@ a theorem proves it or when it is listed here.
   by the called number (or add a driver check that an import's code occurs once in `openProg`), to
   tie each import's `ImpSrc` to the added function its signature names, and to ask `ImpHooks` only
   at the call sites of the export's body, whose callees `FnTable.Coh` fixes.
-- The constant-buffer hypothesis of `Comp.X64.objLinkC_sound` — Millipede/Link/CCompile.lean —
-  that no C call of the compiled program passes a constant buffer, which `CFnsOf.noConst` needs
-  because `ccallSim` does not follow the call block's `lea` of the buffer's address. Lifting it
-  changes `CStep`'s cost and event words, `cCallBlock_inv`, `run_cMoves` and `step_cCall_world`.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
@@ -103,10 +99,10 @@ affected.
 - An extern call that writes is refused unless its output buffer is exactly one mutable slice.
 - `compile` refuses a call of a C function (`mp extern c`), because Millipede's linker resolves
   no symbol outside the program; `Compile.objectC`, which `mpc --object` runs, compiles the program to an object for
-  the system linker on x64 Linux, and nothing is proved of that object's run, because the machine
-  model has no step that runs a C function and records its event, as `syscall` does for a system
-  call. Arm64, RV64 and module-by-module compiles refuse C calls. A C function that returns two
-  words is refused by `mp extern`, because an event records one result word.
+  the system linker on x64 Linux, whose run is proved sound under an assumption about what the
+  system linker and the loader do. Arm64, RV64 and module-by-module compiles refuse C calls. A C function that returns two
+  words is refused by `mp extern`, because an event records one result word. A constant buffer of
+  2^64 bytes or more passed to a C function is refused, because its length must fit a word.
 - On arm64, a frame of 2,096,640 slots or more, data more than 4 GiB from the code, and a
   constant `write` buffer of 2^32 bytes or more are refused. On x64 the frame limit is 2^24 slots.
 

@@ -37,18 +37,20 @@ the machine's oracle. It follows from the backend's run of such a program, `CRun
 
 ## Theorem map
 
-- `extRun_rebuild` says that the call rebuilt from its argument words, as `CFn.call` rebuilds it,
-  runs as the Lin call it came from, from `rebuild_parts`. `cArgsOf_ops` says that the block of
-  such a call passes its operands, and `cKinds_iff` that a call has C kinds when its signature
-  `cSig` does and it passes no constant buffer.
+- `rebuild_parts` says that the call rebuilt from a C call's argument words, as `CFn.call` rebuilds
+  it, has the Lin call's word arguments, buffer lengths and output capacities, a constant buffer
+  becoming a buffer at its data item's address. `cArgsOf_some` and `cArgsOf_length` say that a call
+  whose signature `cSig` has C kinds has `cWords` argument words.
 - `extRun_reply` says that Lin's step of a returning C call under the reply `CFn.reply` delivers
-  the reply's word and writes the output buffer with the C code's bytes, from `cOutRanges_ops`,
-  `extCaps_ops` and `writeBytes_read`.
+  the reply's word and writes the output buffer with the C code's bytes, from `cOutRanges_words`,
+  `extCaps_sig` and `writeBytes_read`.
 - `CFn.costOf_heap` says that the declared cost does not depend on memory (`CostExp.eval_congr`),
-  and `CFn.cost_event` that it is what `Program.sysCost` charges the call's event.
+  `CFn.costOf_words` that over the argument words it is the cost `CFn.costAt` of Lin's call, from
+  `rebuild_parts`, and `CFn.cost_event` that `CFn.costAt` is what `Program.sysCost` charges the
+  call's event.
 - `CFnsOf.of_cCallsOk` says that the C functions `cFns` that `cFnOf` finds at the calls of a
   program which passes the compiler's check `cCallsOk` satisfy `CFnsOf`, when every declaration
-  gives a cost and a stack and no C call passes a constant buffer.
+  gives a cost and a stack.
 - `CCollapse.nil_iff` says that with no C symbols the collapse is equality of traces.
 - `selInstr_cCall` says that a C call is selected only on a platform that accepts C calls, as the
   block `cCallBlock`, and `cCallBlock_call` that this block ends with the call of the symbol and
@@ -59,25 +61,11 @@ namespace Millipede.Comp.X64
 
 open Flat (Operand ExtArg Frame Heap)
 
-/-- The kinds of the arguments of a C call, or `none` when an argument has no C form, a constant
-buffer or an output buffer the backend provides. -/
-def cKinds : List ExtArg → Option (List CKind)
-  | [] => some []
-  | .word _ :: as => (cKinds as).map (.word :: ·)
-  | .mem _ _ :: as => (cKinds as).map (.mem :: ·)
-  | .outMem _ _ :: as => (cKinds as).map (.outMem :: ·)
-  | .bytes _ :: _ => none
-  | .out _ :: _ => none
-
-/-- The argument operands of a C call in parameter order: one for a word and two, the address
-and the length, for a buffer. -/
-def cOps : List ExtArg → List Operand
-  | [] => []
-  | .word a :: as => a :: cOps as
-  | .mem a l :: as => a :: l :: cOps as
-  | .outMem a l :: as => a :: l :: cOps as
-  | .bytes _ :: as => cOps as
-  | .out _ :: as => cOps as
+/-- The value of an argument word of a C call in frame `f`, where the symbol assignment `symTab`
+gives the address of the data item that holds a constant buffer. -/
+def cWordVal (symTab : String → Option UInt64) (f : Frame) : Millipede.X64.CWord → UInt64
+  | .op o => o.eval f
+  | .data nm => (symTab nm).getD 0
 
 /-- The call of kinds `ks` rebuilt from its argument words `vs`, each operand an immediate. -/
 def cRebuild : List CKind → List UInt64 → List ExtArg
@@ -86,62 +74,64 @@ def cRebuild : List CKind → List UInt64 → List ExtArg
   | .outMem :: ks, a :: l :: vs => .outMem (.imm a) (.imm l) :: cRebuild ks vs
   | _, _ => []
 
-/-- The arguments of a C call name no constant buffer. -/
-def cNoConst (args : List ExtArg) : Prop := ∀ bs, ExtArg.bytes bs ∉ args
+/-- The call of the symbol `sym` with arguments `args` in frame `f` and memory `hp`, as Lin's `ext`
+step makes it. -/
+def cCallOf (sym : String) (args : List ExtArg) (f : Frame) (hp : Heap) : Call :=
+  ⟨sym, Flat.extWords f args, Flat.extBytes hp f args, Flat.extCaps f args⟩
 
-/-- The kinds of a call without constant buffers are its kinds with them. -/
-theorem cKinds_iff : ∀ (args : List ExtArg) (ks : List CKind),
-    cKinds args = some ks ↔ cSig args = some ks ∧ cNoConst args
-  | [], ks => by simp [cKinds, cSig, cNoConst]
-  | .word _ :: as, ks | .mem _ _ :: as, ks | .outMem _ _ :: as, ks => by
-    simp only [cKinds, cSig, Option.map_eq_some_iff, cKinds_iff as, cNoConst, List.mem_cons,
-      reduceCtorEq, false_or]
-    grind
-  | .bytes bs :: as, ks => by
-    simp only [cKinds, reduceCtorEq, false_iff, not_and]
-    exact fun _ h => h bs List.mem_cons_self
-  | .out _ :: as, ks => by simp [cKinds, cSig]
-
-/-- The argument words of a C call whose arguments have C kinds are its operands in parameter
-order, and it names no constant buffer. -/
-theorem cArgsOf_ops (base : String) : ∀ (args : List ExtArg) (ks : List CKind) (i : Nat),
-    cKinds args = some ks →
-    Millipede.X64.cArgsOf base i args = some ⟨(cOps args).map .op, []⟩
-  | [], _, _, _ => rfl
-  | .word _ :: as, ks, i, h | .mem _ _ :: as, ks, i, h | .outMem _ _ :: as, ks, i, h => by
-    simp only [cKinds, Option.map_eq_some_iff] at h
+/-- A C call with C kinds has its argument words: one for a word, and two, the address and the
+length, for a buffer, constant buffers included. -/
+theorem cArgsOf_some (base : String) : ∀ (args : List ExtArg) (ks : List CKind) (j : Nat),
+    cSig args = some ks → ∃ ca, Millipede.X64.cArgsOf base j args = some ca
+  | [], ks, j, h => by cases h; exact ⟨_, rfl⟩
+  | .word _ :: as, ks, j, h | .mem _ _ :: as, ks, j, h | .outMem _ _ :: as, ks, j, h => by
+    simp only [cSig, Option.map_eq_some_iff] at h
     obtain ⟨ks', h', rfl⟩ := h
-    simp [Millipede.X64.cArgsOf, cOps, cArgsOf_ops base as ks' i h']
-  | .bytes _ :: _, _, _, h | .out _ :: _, _, _, h => by cases h
+    obtain ⟨ca, hc⟩ := cArgsOf_some base as ks' j h'
+    simp [Millipede.X64.cArgsOf, hc]
+  | .bytes _ :: as, ks, j, h => by
+    simp only [cSig] at h
+    split at h
+    · simp only [Option.map_eq_some_iff] at h
+      obtain ⟨ks', h', rfl⟩ := h
+      obtain ⟨ca, hc⟩ := cArgsOf_some base as ks' (j + 1) h'
+      simp [Millipede.X64.cArgsOf, hc]
+    · cases h
+  | .out _ :: _, _, _, h => by cases h
 
-/-- The call of a C function rebuilt from its argument words, in any frame, has the original
-call's word arguments, input buffers, output capacities and first output buffer. -/
-theorem rebuild_parts (f g : Frame) (hp : Heap) : ∀ (args : List ExtArg) (ks : List CKind),
-    cKinds args = some ks →
-    let r := cRebuild ks ((cOps args).map (Operand.eval f))
-    Flat.extWords g r = Flat.extWords f args ∧ Flat.extBytes hp g r = Flat.extBytes hp f args ∧
-      Flat.extCaps g r = Flat.extCaps f args ∧
-      Flat.extOutArg r = (Flat.extOutArg args).map fun p => (.imm (p.1.eval f), .imm (p.2.eval f))
-  | [], ks, h => by
-    simp only [cKinds, Option.some.injEq] at h
-    subst h; simp [cRebuild, Flat.extWords, Flat.extBytes, Flat.extCaps, Flat.extOutArg]
-  | .word _ :: as, ks, h | .mem _ _ :: as, ks, h | .outMem _ _ :: as, ks, h => by
-    simp only [cKinds, Option.map_eq_some_iff] at h
+/-- The call of a C function rebuilt from its argument words, in any frame and memory, has the
+original call's word arguments, the lengths of its input buffers and its output capacities. A
+constant buffer becomes a buffer in memory at its data item's address, of the same length. -/
+theorem rebuild_parts (symTab : String → Option UInt64) (f g : Frame) (hp hp' : Heap) (base : String) :
+    ∀ (args : List ExtArg) (ks : List CKind) (j : Nat) (ca : Millipede.X64.CArgs),
+    cSig args = some ks → Millipede.X64.cArgsOf base j args = some ca →
+    let r := cRebuild ks (ca.words.map (cWordVal symTab f))
+    Flat.extWords g r = Flat.extWords f args ∧
+      (Flat.extBytes hp' g r).map List.length = (Flat.extBytes hp f args).map List.length ∧
+      Flat.extCaps g r = Flat.extCaps f args
+  | [], ks, j, ca, h, hc => by
+    cases h; cases hc; simp [cRebuild, Flat.extWords, Flat.extBytes, Flat.extCaps]
+  | .word _ :: as, ks, j, ca, h, hc | .mem _ _ :: as, ks, j, ca, h, hc
+  | .outMem _ _ :: as, ks, j, ca, h, hc => by
+    simp only [cSig, Option.map_eq_some_iff] at h
     obtain ⟨ks', h', rfl⟩ := h
-    obtain ⟨e1, e2, e3, e4⟩ := rebuild_parts f g hp as ks' h'
-    simp_all [cOps, cRebuild, Flat.extWords, Flat.extBytes, Flat.extCaps, Flat.extOutArg]
-  | .bytes _ :: _, _, h | .out _ :: _, _, h => by cases h
-
-/-- A C call without constant buffers rebuilt from its argument words, in any frame, runs as the
-Lin call it came from: the same call, so the same event, result word, written bytes and world. -/
-theorem extRun_rebuild (oracle : Oracle) (sym : String) (nr : Bool) {args : List ExtArg}
-    {ks : List CKind} (hk : cKinds args = some ks) (f g : Frame) (hp : Heap) (w : World) :
-    Flat.extRun oracle sym nr (cRebuild ks ((cOps args).map (Operand.eval f))) g hp w =
-      Flat.extRun oracle sym nr args f hp w := by
-  obtain ⟨e1, e2, e3, e4⟩ := rebuild_parts f g hp args ks hk
-  unfold Flat.extRun
-  rw [e1, e2, e3, e4]
-  cases Flat.extOutArg args <;> rfl
+    simp only [Millipede.X64.cArgsOf, Option.map_eq_some_iff] at hc
+    obtain ⟨ca', hc', rfl⟩ := hc
+    obtain ⟨e1, e2, e3⟩ := rebuild_parts symTab f g hp hp' base as ks' j ca' h' hc'
+    simp_all [cWordVal, cRebuild, Flat.extWords, Flat.extBytes, Flat.extCaps, Flat.Heap.read]
+  | .bytes bs :: as, ks, j, ca, h, hc => by
+    simp only [cSig] at h
+    split at h
+    · rename_i hlt
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨ks', h', rfl⟩ := h
+      simp only [Millipede.X64.cArgsOf, Option.map_eq_some_iff] at hc
+      obtain ⟨ca', hc', rfl⟩ := hc
+      obtain ⟨e1, e2, e3⟩ := rebuild_parts symTab f g hp hp' base as ks' (j + 1) ca' h' hc'
+      simp_all [cWordVal, cRebuild, Flat.extWords, Flat.extBytes, Flat.extCaps, Flat.Heap.read,
+        Nat.mod_eq_of_lt hlt]
+    · cases h
+  | .out _ :: _, _, _, _, h, _ => by cases h
 
 /-- A C function as the program calls it, which is data: its symbol, whether it returns, the
 kinds of its parameters, and its declared cost and stack. -/
@@ -294,38 +284,97 @@ arguments and the lengths of the input buffers. -/
 theorem CFn.costOf_heap (x : CFn) (vs : List UInt64) (h h' : Heap) : x.costOf vs h = x.costOf vs h' :=
   CostExp.eval_congr _ rfl (extBytes_lengths h h' _ _)
 
-/-- The C function's import is charged what `SysCost.withC` charges each event of its call, when
+/-- The declared cost of the C function `x` at Lin's call with arguments `args` in frame `f` and
+memory `hp`. It reads only the call's word arguments and the lengths of its input buffers. -/
+def CFn.costAt (x : CFn) (args : List ExtArg) (f : Frame) (hp : Heap) : Nat :=
+  x.cost.eval ((cCallOf x.sym args f hp).event ⟨0, []⟩)
+
+/-- Lin's call of a C function is charged what `SysCost.withC` charges each event of the call, when
 the program declares the function with the cost `x.cost`. -/
 theorem CFn.cost_event (x : CFn) {sys : SysCost} {cs : List (String × CExt)} {cx : CExt}
-    (hl : cs.lookup x.sym = some cx) (hc : cx.cost = some x.cost) (vs : List UInt64) (hp : Heap)
-    (r : Reply) : (sys.withC cs).event ((x.call vs hp).event r) = x.costOf vs hp := by
-  rw [SysCost.withC_event (by simpa [Call.event, CFn.call] using hl) hc, CFn.costOf,
+    (hl : cs.lookup x.sym = some cx) (hc : cx.cost = some x.cost) (args : List ExtArg) (f : Frame)
+    (hp : Heap) (r : Reply) : (sys.withC cs).event ((cCallOf x.sym args f hp).event r) = x.costAt args f hp := by
+  rw [SysCost.withC_event (by simpa [Call.event, cCallOf] using hl) hc, CFn.costAt,
     CostExp.eval_event]
+
+/-- The declared cost of a C call over its argument words, which bounds the C code's run under
+`CFn.Abi`, is its declared cost at Lin's call, in any memory, because both read the same word
+arguments and buffer lengths. -/
+theorem CFn.costOf_words (x : CFn) (symTab : String → Option UInt64) (f : Frame) (h hp : Heap)
+    {base : String} {j : Nat} {args : List ExtArg} {ca : Millipede.X64.CArgs}
+    (hk : cSig args = some x.kinds) (hc : Millipede.X64.cArgsOf base j args = some ca) :
+    x.costOf (ca.words.map (cWordVal symTab f)) h = x.costAt args f hp := by
+  obtain ⟨e1, e2, -⟩ := rebuild_parts symTab f Frame.zero hp h base args x.kinds j ca hk hc
+  exact CostExp.eval_congr _ e1 e2
+
+/-- A C call of kinds `ks` has `cWords ks` argument words. -/
+theorem cArgsOf_length (base : String) : ∀ (args : List ExtArg) (ks : List CKind) (j : Nat)
+    (ca : Millipede.X64.CArgs), cSig args = some ks → Millipede.X64.cArgsOf base j args = some ca →
+    ca.words.length = cWords ks
+  | [], ks, j, ca, h, hc => by cases h; cases hc; rfl
+  | .word _ :: as, ks, j, ca, h, hc | .mem _ _ :: as, ks, j, ca, h, hc
+  | .outMem _ _ :: as, ks, j, ca, h, hc => by
+    simp only [cSig, Option.map_eq_some_iff] at h
+    obtain ⟨ks', h', rfl⟩ := h
+    simp only [Millipede.X64.cArgsOf, Option.map_eq_some_iff] at hc
+    obtain ⟨ca', hc', rfl⟩ := hc
+    simp [cWords, cArgsOf_length base as ks' j ca' h' hc']
+  | .bytes _ :: as, ks, j, ca, h, hc => by
+    simp only [cSig] at h
+    split at h
+    · simp only [Option.map_eq_some_iff] at h
+      obtain ⟨ks', h', rfl⟩ := h
+      simp only [Millipede.X64.cArgsOf, Option.map_eq_some_iff] at hc
+      obtain ⟨ca', hc', rfl⟩ := hc
+      simp [cWords, cArgsOf_length base as ks' (j + 1) ca' h' hc']
+    · cases h
+  | .out _ :: _, _, _, _, h, _ => by cases h
 
 /-- The output buffer of a C call whose arguments have C kinds is its first output buffer in
 memory, at the address and with the length its operands hold. -/
-theorem cOutRanges_ops (f : Frame) : ∀ (args : List ExtArg) (ks : List CKind), cKinds args = some ks →
-    cOutRanges ks ((cOps args).map (Operand.eval f)) =
+theorem cOutRanges_words (symTab : String → Option UInt64) (f : Frame) (base : String) :
+    ∀ (args : List ExtArg) (ks : List CKind) (j : Nat) (ca : Millipede.X64.CArgs),
+    cSig args = some ks → Millipede.X64.cArgsOf base j args = some ca →
+    cOutRanges ks (ca.words.map (cWordVal symTab f)) =
       ((Flat.extOutArg args).map fun p => (p.1.eval f, (p.2.eval f).toNat)).toList
-  | [], _, h => by cases h; rfl
-  | .word _ :: as, ks, h | .mem _ _ :: as, ks, h | .outMem _ _ :: as, ks, h => by
-    simp only [cKinds, Option.map_eq_some_iff] at h
+  | [], ks, j, ca, h, hc => by cases h; cases hc; rfl
+  | .word _ :: as, ks, j, ca, h, hc | .mem _ _ :: as, ks, j, ca, h, hc
+  | .outMem _ _ :: as, ks, j, ca, h, hc => by
+    simp only [cSig, Option.map_eq_some_iff] at h
     obtain ⟨ks', h', rfl⟩ := h
-    simp [cOps, cOutRanges, Flat.extOutArg, cOutRanges_ops f as ks' h']
-  | .bytes _ :: _, _, h | .out _ :: _, _, h => by cases h
+    simp only [Millipede.X64.cArgsOf, Option.map_eq_some_iff] at hc
+    obtain ⟨ca', hc', rfl⟩ := hc
+    simp [cWordVal, cOutRanges, Flat.extOutArg, cOutRanges_words symTab f base as ks' j ca' h' hc']
+  | .bytes _ :: as, ks, j, ca, h, hc => by
+    simp only [cSig] at h
+    split at h
+    · simp only [Option.map_eq_some_iff] at h
+      obtain ⟨ks', h', rfl⟩ := h
+      simp only [Millipede.X64.cArgsOf, Option.map_eq_some_iff] at hc
+      obtain ⟨ca', hc', rfl⟩ := hc
+      simp [cWordVal, cOutRanges, Flat.extOutArg, cOutRanges_words symTab f base as ks' (j + 1) ca' h' hc']
+    · cases h
+  | .out _ :: _, _, _, _, h, _ => by cases h
 
 /-- The output capacities of a C call whose arguments have C kinds start with its first output
 buffer's length, and are none without an output buffer in memory. -/
-theorem extCaps_ops (f : Frame) : ∀ (args : List ExtArg) (ks : List CKind), cKinds args = some ks →
+theorem extCaps_sig (f : Frame) : ∀ (args : List ExtArg) (ks : List CKind), cSig args = some ks →
     (Flat.extOutArg args = none → Flat.extCaps f args = []) ∧
     ∀ a c, Flat.extOutArg args = some (a, c) → (Flat.extCaps f args).head? = some (c.eval f).toNat
   | [], _, _ => by simp [Flat.extOutArg, Flat.extCaps]
   | .word _ :: as, ks, h | .mem _ _ :: as, ks, h => by
-    simp only [cKinds, Option.map_eq_some_iff] at h
+    simp only [cSig, Option.map_eq_some_iff] at h
     obtain ⟨ks', h', rfl⟩ := h
-    simpa [Flat.extOutArg, Flat.extCaps] using extCaps_ops f as ks' h'
+    simpa [Flat.extOutArg, Flat.extCaps] using extCaps_sig f as ks' h'
+  | .bytes _ :: as, ks, h => by
+    simp only [cSig] at h
+    split at h
+    · simp only [Option.map_eq_some_iff] at h
+      obtain ⟨ks', h', rfl⟩ := h
+      simpa [Flat.extOutArg, Flat.extCaps] using extCaps_sig f as ks' h'
+    · cases h
   | .outMem _ _ :: as, ks, h => by simp [Flat.extOutArg, Flat.extCaps]
-  | .bytes _ :: _, _, h | .out _ :: _, _, h => by cases h
+  | .out _ :: _, _, h => by cases h
 
 /-- Writing the `l` bytes that `h` holds from `a` makes each byte in that range `h`'s and leaves
 every other as it was. -/
@@ -363,27 +412,25 @@ theorem writeBytes_read (hp h : Heap) (y : UInt64) : ∀ (l : Nat) (a : UInt64),
       by_cases hh : (y - (a + 1)).toNat < l <;> simp [hh]
 
 /-- Lin's `ext` step of a call of the C function `x` that returns, from a running world and under
-the reply `x.reply vs res h` for its argument words `vs`, delivers `res` and writes the output
+the reply `x.reply vs res h` for argument words `vs` whose output buffer is the call's, delivers `res` and writes the output
 buffer with `h`'s bytes, leaving every other byte as it was. -/
-theorem extRun_reply (x : CFn) {args : List ExtArg} (hk : cKinds args = some x.kinds) (f : Frame)
+theorem extRun_reply (x : CFn) {args : List ExtArg} (hk : cSig args = some x.kinds) (f : Frame)
+    {vs : List UInt64}
+    (hr : cOutRanges x.kinds vs = ((Flat.extOutArg args).map fun p => (p.1.eval f, (p.2.eval f).toNat)).toList)
     (hp h : Heap) {w : World} (hw : w.halted = false) (res : UInt64) :
-    let vs := (cOps args).map (Operand.eval f)
     let e := Flat.extRun (Oracle.const (x.reply vs res h)) x.sym false args f hp w
     e.1 = res ∧ (∀ q ∈ cOutRanges x.kinds vs, ∀ y, Memory.InRange q.1 q.2 y → e.2.1 y = h y) ∧
       ∀ y, (∀ q ∈ cOutRanges x.kinds vs, ¬ Memory.InRange q.1 q.2 y) → e.2.1 y = hp y := by
-  intro vs e
-  have hr := cOutRanges_ops f args x.kinds hk
-  obtain ⟨hc1, hc2⟩ := extCaps_ops f args x.kinds hk
+  intro e
+  obtain ⟨hc1, hc2⟩ := extCaps_sig f args x.kinds hk
   simp only [e, Flat.extRun]
   split
   · rename_i ho
-    simp only [vs] at hr ⊢
     rw [ho] at hr
     simp only [Option.map_none, Option.toList] at hr
     simp [World.call, hw, Call.value, hc1 ho, CFn.reply, Oracle.const, hr]
   · rename_i a c ho
     have hcap := hc2 a c ho
-    simp only [vs] at hr ⊢
     rw [ho] at hr
     obtain ⟨cap, rest, hcs⟩ : ∃ cap rest, Flat.extCaps f args = cap :: rest := by
       cases hh : Flat.extCaps f args with
@@ -467,10 +514,6 @@ structure CFnsOf (exts : List (String × CExt)) (P' : Lin.Prog) (fns : List CFn)
   named `read`, `write` or `exit` -/
   apart : ∀ fn ∈ P'.funs, ∀ sym nr d args, Lin.Instr.ext sym nr d args none ∈ fn.code →
     sym ∉ fns.map CFn.sym
-  /-- no C call of `P'` passes a constant buffer, because the simulation of a C call does not yet
-  follow the block's `lea` of a constant buffer's address -/
-  noConst : ∀ fn ∈ P'.funs, ∀ sym nr d args n, Lin.Instr.ext sym nr d args (some n) ∈ fn.code →
-    cNoConst args
 
 /-- A key that `List.lookup` finds is paired in the list with what it finds. -/
 theorem mem_of_lookup {β : Type} : ∀ {l : List (String × β)} {a : String} {b : β},
@@ -510,14 +553,11 @@ theorem cFnOf_spec {exts : List (String × CExt)} {ins : Lin.Instr} {y : CFn}
   exact ⟨d, args, rfl, hk, cx, hx, hc⟩
 
 /-- The C functions of a program whose C calls pass `cCallsOk` against declarations that give
-every cost and stack are the program's C functions, as `CFnsOf` states, provided no C call passes
-a constant buffer. The check gives each call a declared function with the call's stack, so
+every cost and stack are the program's C functions, as `CFnsOf` states. The check gives each call a declared function with the call's stack, so
 `cFnOf` finds a function for every call, and two calls of one symbol carry the stack of its one
 declaration. -/
 theorem CFnsOf.of_cCallsOk {exts : List (String × CExt)} {P : Lin.Prog}
-    (h : cCallsOk exts P = .ok ()) (hd : cDeclared exts = true)
-    (hnc : ∀ fn ∈ P.funs, ∀ sym nr d args n, Lin.Instr.ext sym nr d args (some n) ∈ fn.code →
-      cNoConst args) :
+    (h : cCallsOk exts P = .ok ()) (hd : cDeclared exts = true) :
     CFnsOf exts P (cFns exts P) := by
   -- every instruction passes the check, and every declaration gives a cost and a stack
   have hall : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, cInstrOk exts ins = true := by
@@ -557,7 +597,7 @@ theorem CFnsOf.of_cCallsOk {exts : List (String × CExt)} {P : Lin.Prog}
     obtain ⟨-, cx', -, -, hx', -, hn⟩ := hcall fn hf _ _ _ _ _ hi
     rw [hx] at hx'; cases hx'
     exact ⟨cx, hx, hc, hn⟩
-  refine ⟨?_, hstack, ?_, ?_, hnc⟩
+  refine ⟨?_, hstack, ?_, ?_⟩
   · intro fn hf sym nr d args n hi
     obtain ⟨ks, cx, cost, hks, hx, hc, -⟩ := hcall fn hf _ _ _ _ _ hi
     refine ⟨{ sym, noreturn := nr, kinds := ks, cost, stack := n }, ?_, rfl, rfl, hks⟩

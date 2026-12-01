@@ -226,12 +226,10 @@ theorem extOutArg_inData {D : UInt64} {M : Nat} {f : Flat.Frame} :
 /-- Every byte of the output buffer of a C call whose buffers lie in the data region lies in the
 data region, which is the form `ccallSim` asks for, when the region does not wrap. -/
 theorem cOut_inData {D : UInt64} {M : Nat} {f : Flat.Frame} {args : List Flat.ExtArg}
-    {ks : List CKind} (hDM : D.toNat + M ≤ 2 ^ 64) (hk : cKinds args = some ks)
-    (hm : Lin.extMemOk D M f args = true) :
-    ∀ r ∈ cOutRanges ks ((cOps args).map (Flat.Operand.eval f)), ∀ y, Memory.InRange r.1 r.2 y →
-      Lin.inDataN D M y 1 = true := by
+    (hDM : D.toNat + M ≤ 2 ^ 64) (hm : Lin.extMemOk D M f args = true) :
+    ∀ r ∈ ((Flat.extOutArg args).map fun p => (p.1.eval f, (p.2.eval f).toNat)).toList, ∀ y,
+      Memory.InRange r.1 r.2 y → Lin.inDataN D M y 1 = true := by
   intro r hr y hy
-  rw [cOutRanges_ops f args ks hk] at hr
   cases ho : Flat.extOutArg args with
   | none => simp [ho] at hr
   | some p =>
@@ -249,14 +247,14 @@ theorem cOut_inData {D : UInt64} {M : Nat} {f : Flat.Frame} {args : List Flat.Ex
 Lin can take has its output buffer in the data region, when the region does not wrap. -/
 theorem cOut_inData_of_step {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle}
     {s s₁ : Lin.State} {fn : Lin.Fn} {sym : String} {nr : Bool} {d : Nat} {args : List Flat.ExtArg}
-    {n : Nat} {ks : List CKind} (hDM : D.toNat + P.mem ≤ 2 ^ 64) (hh : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
-    (hi : fn.code[s.pc]? = some (.ext sym nr d args (some n))) (hk : cKinds args = some ks)
+    {n : Nat} (hDM : D.toNat + P.mem ≤ 2 ^ 64) (hh : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
+    (hi : fn.code[s.pc]? = some (.ext sym nr d args (some n)))
     (hs : Lin.step costModel D P oracle s = some s₁) :
-    ∀ r ∈ cOutRanges ks ((cOps args).map (Flat.Operand.eval s.frame)), ∀ y,
+    ∀ r ∈ ((Flat.extOutArg args).map fun p => (p.1.eval s.frame, (p.2.eval s.frame).toNat)).toList, ∀ y,
       Memory.InRange r.1 r.2 y → Lin.inDataN D P.mem y 1 = true := by
   obtain ⟨ins, hi', hm, -⟩ := Sel.step_fetch_inv hh hf hs
   rw [hi] at hi'; cases hi'
-  exact cOut_inData hDM hk hm
+  exact cOut_inData hDM hm
 
 /-- The laws of the driver for the selected code of a program with C calls. Under the hypotheses
 of `CDrive.Statement`, the data region at `D` lies inside the address space, and there are a

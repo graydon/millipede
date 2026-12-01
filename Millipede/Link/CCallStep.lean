@@ -50,7 +50,7 @@ theorem cCall_step {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog Mi
     {args : List Flat.ExtArg} {n : Nat} {ag : UInt64}
     (hx : x ∈ fns) (hat : CCallAt P s x d args n) (hf : P.funs[s.fn]? = some fn)
     (hi : fn.code[s.pc]? = some (.ext x.sym x.noreturn d args (some n)))
-    (hkind : cKinds args = some x.kinds) (hag : symTab x.sym = some ag)
+    (hkind : cSig args = some x.kinds) (hag : symTab x.sym = some ag)
     (habi : x.Abi Ctx D P.mem ag) (hc : Ctx m.mem)
     (hM : Sel.MatchAt (Millipede.X64.conv k c mb Compile.cPlat bt lf) P AP symTab lo N s m fn f a j)
     (hal : (m.regs.gpr .rsp).toNat % 16 = 0) (hp : Sel.PotOk P Nc s)
@@ -73,7 +73,7 @@ theorem cCall_step {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog Mi
   have hh := hat.1
   -- the output buffer lies in the data region, from a Lin step under any reply
   obtain ⟨s₀, hs₀⟩ := hprog ⟨0, []⟩
-  have hout := cOut_inData_of_step hDM hh hf hi hkind hs₀
+  have hout := cOut_inData_of_step hDM hh hf hi hs₀
   -- the machine runs the call
   obtain ⟨r, es, n', m', hrun, hpos, hcnt, hres, hall⟩ :=
     ccallSim k c mb P AP symTab lo N Ctx bt lf bound ha hk hCtx hsel hwf hbN oracle s m t fn f a j
@@ -83,8 +83,8 @@ theorem cCall_step {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog Mi
   obtain ⟨ins, hi', -, hex⟩ := Sel.step_fetch_inv hh hf hs₁
   rw [hi] at hi'; cases hi'
   obtain ⟨hhalt, hrunning⟩ := Sel.pot_step hb hh hf hi hp hex
-  obtain ⟨e, hw₁⟩ := step_cCall_world hat hkind hs₁
-  let cost := x.costOf ((cOps args).map (Flat.Operand.eval s.frame)) s.mem
+  obtain ⟨e, hw₁⟩ := step_cCall_world hat hs₁
+  let cost := x.costAt args s.frame s.mem
   have heq := cStep_cAfter hat hs₁ es cost
   have hstep : CStep costModel _ P fns oracle s
       { s₁ with world := ⟨s.world.events ++ es, x.noreturn⟩, clock := s₁.clock + cost } :=

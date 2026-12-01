@@ -93,11 +93,11 @@ inductive CStep (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (fns : List 
         fn.code[s.pc]? = some (.ext sym nr d args (some n)) → sym ∉ fns.map CFn.sym) →
       Lin.step costModel D P oracle s = some s' → CStep costModel D P fns oracle s s'
   | cCall {s s₁ : Lin.State} {x : CFn} {d : Nat} {args : List Flat.ExtArg} {n : Nat} (r : Reply)
-      (es : List Event) : x ∈ fns → CCallAt P s x d args n → cKinds args = some x.kinds →
+      (es : List Event) : x ∈ fns → CCallAt P s x d args n → cSig args = some x.kinds →
       Lin.step costModel D P (Oracle.const r) s = some s₁ →
       CStep costModel D P fns oracle s
         { s₁ with world := ⟨s.world.events ++ es, x.noreturn⟩,
-                  clock := s₁.clock + x.costOf ((cOps args).map (Flat.Operand.eval s.frame)) s.mem }
+                  clock := s₁.clock + x.costAt args s.frame s.mem }
 
 /-- The state that a call of a C function reaches in `CStep`, under the reply `r` and the C code's
 events `es`, is `cAfter` of the call's outcome `cOutcome`, with the clock advanced by the declared

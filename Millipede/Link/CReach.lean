@@ -125,7 +125,7 @@ theorem cReach_linLike {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {fns 
     cases hst with
     | lin _ hs => simpa using linLike_step ih hs _ _ rfl
     | cCall r es _ hat hk hs =>
-      exact linLike_step ih hs _ _ (by obtain ⟨_, hw⟩ := step_cCall_world hat hk hs; rw [hw])
+      exact linLike_step ih hs _ _ (by obtain ⟨_, hw⟩ := step_cCall_world hat hs; rw [hw])
 
 /-- A running state that a run of `CStep` reaches takes a Lin step under every oracle, when Lin's
 run of `P` never gets stuck under any oracle. The state is a Lin-reachable state up to its world

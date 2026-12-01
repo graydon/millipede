@@ -235,9 +235,9 @@ def objStackText (cs : List (String × CExt)) (stack : Nat) : String :=
     s!"{", ".intercalate (undeclared.map (·.1))} declare{if undeclared.length == 1 then "s" else ""} no stack"
 
 /-- The ledger of the object of unit `u` with the facts `f`, whose file has `size` bytes, entry
-symbol `entry` and Lin stack bound `stack`, compiled with options `o`. No theorem covers the
-object, because the system linker links it with the C code, and the ledger lists what the program
-assumes about its C functions. -/
+symbol `entry` and Lin stack bound `stack`, compiled with options `o`. It names the theorem that
+covers the object, the assumption it makes of the system linker, and what the program assumes
+about its C functions. -/
 def objLedger (name desc : String) (f : Ledger.Facts) (size : Nat) (entry : String) (stack : Nat)
     (safeThm : String) : String :=
   "\n".intercalate ([
@@ -251,8 +251,11 @@ def objLedger (name desc : String) (f : Ledger.Facts) (size : Nat) (entry : Stri
     s!"safety    : {if safeThm.isEmpty then "NOT CHECKED" else safeThm ++ " : p.Safe (proved)"}",
     "",
     "== What is proved about these bytes ==",
-    "No theorem covers this object. The system linker links it with the C functions, and",
-    "Millipede.compile_sound covers only the images that Millipede's own linker writes."] ++
+    "Millipede.Comp.X64.objectC_sound: the object holds the assembly of a selected program, and",
+    "a process started from it runs as the source when the system linker and the loader do what",
+    "Comp.X64.SysLink states (load the code and data at the addresses of their symbols, with no",
+    "page both writable and executable, and start at the entry with the object's stack) and the",
+    "C functions conform to the C ABI as Comp.X64.CAbi states."] ++
     (if f.cExts.isEmpty then [] else ["", "== Trusted =="] ++ cLines f.cExts)) ++ "\n"
 
 /-- Compiles unit `u` for x64 Linux with options `o` to an object for the system linker, writes it
