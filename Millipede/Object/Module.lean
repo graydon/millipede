@@ -299,8 +299,9 @@ neither a letter nor a digit replaced by `_`. -/
 def cName (n : String) : String := "mpc_" ++ n.map fun ch => if ch.isAlphanum then ch else '_'
 
 /-- Whether C may call a function with signature `s` and `q` word parameters through an entry
-stub, under the x64 standard convention with `k` preserved register locations. The function returns
-at most two words, so in `rax rdx`, its region base has an argument register, and each location
+stub, under the x64 standard convention with `k` preserved register locations. The function is not
+the entry function, the module's potentials certify its entry, so C's call of it runs a bounded
+number of instructions, and it returns at most two words, so in `rax rdx`. Its region base has an argument register, and each location
 live at its entry holds one slot, which is word parameter `j` in the location of argument register
 `j` or the region base in that of argument register `q`. Every pair of its entry map, live or not, pins
 such a slot to such a location, so the map relates the stub's argument registers to the whole entry
@@ -308,7 +309,7 @@ frame. A function that keeps a parameter in
 memory, such as an array passed by value, has no stub, because a C prototype cannot pass that
 parameter; `wordsOnly` says that it has none. -/
 def cCallable (k q : Nat) (wordsOnly : Bool) (s : Sig) : Bool :=
-  wordsOnly && decide (s.rets ≤ 2) && decide (q < Compile.x64Args.length) &&
+  s.name != entrySym && s.pot.isSome && wordsOnly && decide (s.rets ≤ 2) && decide (q < Compile.x64Args.length) &&
     s.entry.all (fun (y, x) => (y == 0 && x == k + Compile.x64Args.getD q 0) ||
       (decide (Flat.FR ≤ y) && decide (y - Flat.FR < q) && x == k + Compile.x64Args.getD (y - Flat.FR) 0)) &&
     s.live.all fun x =>

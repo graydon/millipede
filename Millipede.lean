@@ -300,6 +300,7 @@ public import Millipede.Opt.LibInline
 public import Millipede.Link.X64Abi
 public import Millipede.Link.X64Link
 public import Millipede.Link.OpenLin
+public import Millipede.Link.OpenRenum
 public import Millipede.Link.FlatOpen
 public import Millipede.Link.CallSym
 public import Millipede.Link.CCall

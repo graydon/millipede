@@ -59,6 +59,8 @@ def ExportRun.Statement : Prop :=
     Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts) → P ∈ parts → P.Compiled →
     extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords → src.ReqSafe →
     P.out.exports[j]? = some sg → sg.name = src.fn.name →
+    Mod.cCallable P.k (Mod.argWordsAt P.s.words P.base (P.base + j) - FR)
+      (P.s.wordFns.contains sg.name) sg = true →
     D.toNat + M < 2 ^ 64 → ImpsFromSrc D M I → ImpsReadSig P.out.imports I → I.length = P.base →
     src.words ≤ 5 →
     ∀ oracle (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, sg.memNeed) ws h →
@@ -150,7 +152,7 @@ theorem srcPreDom_of (hcall : ExportRun.Statement) :
   have hlen : (imps.map (Export.imp P.k)).length = P.base := by simp [himps]
   -- the open call before the passes
   obtain ⟨fn, hfn, -, out, clk, hO, hM⟩ :=
-    hcall o modOf top extras p parts P src j sg D M (imps.map (Export.imp P.k)) hsplit hP hC hx hcoh hslot hreq hexp hsrc hD hI
+    hcall o modOf top extras p parts P src j sg D M (imps.map (Export.imp P.k)) hsplit hP hC hx hcoh hslot hreq hexp hsrc hstub hD hI
       hread hlen hwords oracle ws base h w hpre
   have hlenPre : (impsBefore P.passes.maps (imps.map (Export.imp P.k))).length = P.base := by
     simp only [impsBefore, List.length_mapIdx, hlen]

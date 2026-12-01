@@ -35,22 +35,21 @@ a theorem proves it or when it is listed here.
   the module's view before the passes ends and meets its imports' preconditions from every entry
   that meets `SrcPre`. `exportRun_of` (Millipede/Link/SrcOpenLower.lean) proves it from
   `OpenLower.Statement`, which holds all that blocks it.
-- `Comp.X64.OpenLower.Statement` — Millipede/Link/SrcOpenLower.lean — that an export of a compiled
-  module, entered under its source precondition `SrcPre`, is exported after the passes, sits in the
-  module's view before the passes as its Flat body linearized with a self-jump and with its import
-  calls matched by name to the imports seen before allocation (`Lin.ImpsMatch`), and that the open
-  Flat run of that body, which runs each import call by the import's meaning in one step (`onextN`,
-  Millipede/Link/FlatOpen.lean), ends inside the data region with every import call meeting the
-  import's precondition (`OpenEndsAt`). `exportRun_of` proves `ExportRun.Statement` from it, through
-  the open Flat-to-Lin lift `Lin.call_oreturns` and `Lin.call_callsMeet` (Millipede/Link/SrcLin.lean).
-  Three things block it. The compile does not give `P.exported` for every export, because that asks
-  for at most two result words and a cost certificate entry. `Lin.EntryCode` needs `Lin.Compiled`,
-  whose `Agrees` matches every function that hoisting adds, imports included, with the view's
-  function of the same number, while the view renumbers by the split and holds stubs for imports.
-  The run needs the lowering's simulation over `onextN`, but `MSim` and its case lemmas fix the
-  clock at exactly the Core step count, which an import call breaks, so it needs a clock-free `MSim`
-  whose import case uses `ImpSrc.exec_post`, and at each import call the importer's proof of the
-  callee's `SrcPre` (B4).
+- `Comp.X64.OpenLower.Statement` — Millipede/Link/SrcOpenLower.lean — that the view before the
+  passes of a module with a C-callable export renumbers into a Lin program `Q` (`OpenRenum`,
+  Millipede/Link/OpenRenum.lean) that holds the export's Flat body compiled, a self-jump and import
+  calls matched by name (`Lin.ImpsMatch`), and that the open Flat run of the body (`onextN`,
+  Millipede/Link/FlatOpen.lean) ends inside the data region with every import call meeting the
+  import's precondition (`OpenEndsAt`). `exportRun_of` proves `ExportRun.Statement` from it. Three
+  things block it. `Q` is the whole program's linearized table plus a self-jump, and that the view
+  renumbers into it asks a proof through `Mod.privatize` and `Mod.split`, or a driver check that
+  decides `OpenRenum` per module. `Lin.ImpsMatch` keys imports by the Flat callee name, but
+  `Lin.Compiled` matches functions by code and one callee name can stand for several hoisted
+  functions (`f#h`), of which a module may import some and not others, so the open Flat semantics
+  needs imports keyed by the hoisted callee rather than its name. The run needs the lowering's
+  simulation over `onextN`, but `MSim` and its case lemmas fix the clock at exactly the Core step
+  count, which an import call breaks, so it needs a clock-free `MSim` whose import case uses
+  `ImpSrc.exec_post`, and at each import call the importer's proof of the callee's `SrcPre` (B4).
 - The constant-buffer hypothesis of `Comp.X64.objLinkC_sound` — Millipede/Link/CCompile.lean —
   that no C call of the compiled program passes a constant buffer, which `CFnsOf.noConst` needs
   because `ccallSim` does not follow the call block's `lea` of the buffer's address. Lifting it
