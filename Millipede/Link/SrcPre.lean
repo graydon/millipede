@@ -397,6 +397,27 @@ structure CoreAnswers (src : ExportSrc) (scratch : Nat × Nat) (oracle : Oracle)
   /-- the call keeps every byte outside its scratch memory -/
   keeps : ∀ a : UInt64, (a.toNat < scratch.1 ∨ scratch.1 + scratch.2 ≤ a.toNat) → out.bytes a = h a
 
+/-- The region base `base` of a call of the export `src` leaves room for the callee's frame, its
+result and the memory its body needs, for parameters that are all words inside the data region of `M` bytes at `D`. The lowered body
+addresses that memory from `base`, and a Lin access outside the data region gets stuck, so no call
+from a base without room ends. This is proof-only evidence. -/
+def BaseRoom (src : ExportSrc) (D : UInt64) (M : Nat) (base : UInt64) : Prop :=
+  D.toNat ≤ base.toNat ∧
+    base.toNat + (ctxSize src.fn.params + src.fn.ret.size) + src.fn.body.memNeed ≤ D.toNat + M
+
+/-- The outcome of import `im`, a compiled export with source `src` and memory need `need` in a
+module whose frames start at slot `k`, is the result of `src`'s Core function, in a program whose
+data region is the `M` bytes at `D`. This holds for every running entry whose words denote an
+environment from which the body is safe, called with the C argument words in the argument
+registers of the frame `vs` and a region base with room for the callee (`BaseRoom`), from which
+the import's scratch memory of `need` bytes starts. This is proof-only evidence. -/
+def ImpCore (k : Nat) (D : UInt64) (M : Nat) (src : ExportSrc) (need : Nat) (im : Imp) : Prop :=
+  ∀ oracle (ws : List UInt64) (base : UInt64) h w (vs : List UInt64) (env : Env src.fn.params),
+    ArgsAt k (cArgWords src.kinds ws ++ [base]) (Flat.Frame.ofList vs) → BaseRoom src D M base →
+    ArgsDenote D M h env src.kinds (ws.take src.words) → src.fn.body.safe oracle .nil env w →
+    w.halted = false →
+    CoreAnswers src (base.toNat, need) oracle env h w (im.mean oracle D vs h w)
+
 /-- Import `im` of a module whose frames start at slot `k` is a compiled export with source `src`
 and memory need `need`, in a program whose data region is the `M` bytes at `D`. Its precondition
 holds wherever its safety precondition `SafePre` does, which an importer can establish from its
@@ -411,17 +432,14 @@ callee's own compile. This is proof-only evidence. -/
 structure ImpSrc (k : Nat) (D : UInt64) (M : Nat) (src : ExportSrc) (need : Nat) (im : Imp) : Prop where
   /-- every parameter of the import is a word kept in a frame slot -/
   slot : src.SlotWords
-  /-- the import's precondition holds wherever the safety precondition does -/
+  /-- the import's precondition holds wherever the safety precondition does, from a base with room
+  for the callee's frame and memory need -/
   pre : ∀ oracle (ws : List UInt64) (base : UInt64) h w (vs : List UInt64),
-    SafePre src D M oracle ws h w → ArgsAt k (cArgWords src.kinds ws ++ [base]) (Flat.Frame.ofList vs) →
-    im.pre oracle D vs h w
+    SafePre src D M oracle ws h w → BaseRoom src D M base →
+    ArgsAt k (cArgWords src.kinds ws ++ [base]) (Flat.Frame.ofList vs) → im.pre oracle D vs h w
   /-- the import's outcome from a running entry is the Core function's result from an environment
   the words denote and from which the body is safe -/
-  core : ∀ oracle (ws : List UInt64) (base : UInt64) h w (vs : List UInt64) (env : Env src.fn.params),
-    ArgsAt k (cArgWords src.kinds ws ++ [base]) (Flat.Frame.ofList vs) →
-    ArgsDenote D M h env src.kinds (ws.take src.words) → src.fn.body.safe oracle .nil env w →
-    w.halted = false →
-    CoreAnswers src (base.toNat, need) oracle env h w (im.mean oracle D vs h w)
+  core : ImpCore k D M src need im
 
 /-- Two argument lists hold the same words at the locations that the entry map `E` assigns. -/
 def LocsAgree (E : RegAlloc.LocMap) (vs vs' : List UInt64) : Prop :=
@@ -456,13 +474,5 @@ structure ExportBody (src : ExportSrc) : Prop where
   wf : src.fn.body.wf = true
   /-- the body's building blocks carry their certificates -/
   certified : src.fn.body.certified = true
-
-/-- The region base `base` of a call of the export `src` leaves room for the callee's frame, its
-result and the memory its body needs, for parameters that are all words inside the data region of `M` bytes at `D`. The lowered body
-addresses that memory from `base`, and a Lin access outside the data region gets stuck, so no call
-from a base without room ends. This is proof-only evidence. -/
-def BaseRoom (src : ExportSrc) (D : UInt64) (M : Nat) (base : UInt64) : Prop :=
-  D.toNat ≤ base.toNat ∧
-    base.toNat + (ctxSize src.fn.params + src.fn.ret.size) + src.fn.body.memNeed ≤ D.toNat + M
 
 end Millipede.Comp.X64

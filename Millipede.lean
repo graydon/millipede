@@ -364,3 +364,5 @@ public import Millipede.Link.SrcOpenLower
 public import Millipede.Link.ModuleReturns
 public import Millipede.Core.StackOracle
 public import Millipede.Compile.OwnData
+public import Millipede.Link.SrcLink
+public import Millipede.Link.LinkModules

@@ -123,7 +123,7 @@ converse `ExportSrc.tq_of_retAt` turns into the lowering's postcondition for the
 theorem ImpSrc.hookSound {k : Nat} {D : UInt64} {M : Nat} {src : ExportSrc} {need : Nat} {im : Imp}
     (hI : ImpSrc k D M src need im) {E : RegAlloc.LocMap} {n : Nat} (hr : im.ReadsAt E n)
     (hpin : ∀ p ∈ E, EntryPin k src.fn.params.length p) (hwords : src.fn.params.length ≤ 5)
-    {run : RunSetting} :
+    {run : RunSetting} (hspan : D.toNat ≤ run.span.lo ∧ run.span.hi ≤ D.toNat + M) :
     HookSound run src.fn.body (calleeTm src.fn.body) (calleeRetOps src.fn.body)
       ((im.before E).hook D run.oracle) := by
   intro shape penv vs h w H
@@ -168,15 +168,20 @@ theorem ImpSrc.hookSound {k : Nat} {D : UInt64} {M : Nat} {src : ExportSrc} {nee
   have hLA : LocsAgree E (movedArgs E vs) vs' := movedArgs_agree hAg
   have hmean : (im.before E).mean run.oracle D vs h w = im.mean run.oracle D vs' h w :=
     hr.mean _ _ _ _ _ _ hLA
+  -- the callee's frame and memory lie in the run's span, which lies in the data region
+  have hbr : BaseRoom src D M (UInt64.ofNat (shape.frameBase + shape.frameBytes)) := by
+    have hlo := H.lo
+    simp only [FrameShape.callee] at hlo
+    unfold BaseRoom; rw [hbase]; omega
   have hc := hI.core run.oracle ws (UInt64.ofNat (shape.frameBase + shape.frameBytes)) h w vs' penv hA
-    hd H.safe H.notHalted
+    hbr hd H.safe H.notHalted
   rw [hbase, ← hmean] at hc
   have hworld : (src.fn.body.exec run.oracle .nil run.costModel .nil .copy penv w).world =
       (src.fn.body.denote run.oracle .nil penv w).2 := Exp.exec_world _ _ _ _ _
   have hval : (src.fn.body.exec run.oracle .nil run.costModel .nil .copy penv w).val =
       (src.fn.body.denote run.oracle .nil penv w).1 := Exp.exec_val _ _ _ _ _
   refine ⟨hr.pre _ _ _ _ _ _ (fun p hp => (hLA p hp).symm)
-      (hI.pre run.oracle ws _ h w vs' hpre hA),
+      (hI.pre run.oracle ws _ h w vs' hpre hbr hA),
     by show ((im.before E).mean _ _ _ _ _).world = _; rw [hc.world, hworld],
     fun a ha => ?_, fun hrun => ?_⟩
   · -- a byte below the callee's region is outside its scratch memory

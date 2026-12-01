@@ -44,10 +44,12 @@ Theorem map:
   by `openProg_impsMatch`, `openCallees_fit`, `Exp.openHooks_of` and `openEndsAt_of`, then
   `Lin.call_oreturns` for the end of the call in `openProg` and `Lin.call_callsMeet` for its calls
   of imports, carried to the view by `OpenRenum.oreturns` and `OpenRenum.callsMeet`.
-- `srcPreDom`: the safety precondition gives the export's domain, by `exportRun`,
-  `Part.impsBefore_moved`, `argsAt_exists` for a frame holding the words, `Part.allocEntry`,
-  `exportWords`, `callOps_slotWords` and `SafePre.cArgWords_length` for the pins, `Part.allocCall`
-  for the passes and `Part.dom_of_ends` for the domain.
+- `srcPreRuns`: the safety precondition makes the export's open call end, from every frame
+  holding the words, by `exportRun`, `Part.impsBefore_moved`, `Part.allocEntry`, `exportWords`,
+  `callOps_slotWords` and `SafePre.cArgWords_length` for the pins and `Part.allocCall` for the
+  passes.
+- `srcPreDom`: the safety precondition gives the export's domain, by `srcPreRuns` from a frame
+  that `argsAt_exists` gives and `Part.dom_of_ends`.
 -/
 
 namespace Millipede.Comp.X64
@@ -161,7 +163,7 @@ that map: `ImpSrc.hookSound` answers each hooked by-value call, and each unhooke
 by induction. -/
 theorem Exp.hookOk_open {k : Nat} {D : UInt64} {M : Nat} {imps : Flat.Callee → Option Imp}
     {costModel : CostModel} {oracle : Oracle} {span : Flat.Span}
-    (hD : span.base = D) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
+    (hD : span.base = D) (hspan : D.toNat ≤ span.lo ∧ span.hi ≤ D.toNat + M) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
     (hr : e.OpenHooks k D M imps) : e.HookOk (openRun costModel oracle span imps) := by
   induction e with
   | callB name body args ih =>
@@ -177,7 +179,7 @@ theorem Exp.hookOk_open {k : Nat} {D : UInt64} {M : Nat} {imps : Flat.Callee →
       obtain ⟨⟨fn, kinds, req⟩, need, im, E, n, hf, hI, hrd, hpin, h5, rfl⟩ := hr
       subst hf
       rw [hD]
-      exact ImpSrc.hookSound hI hrd hpin h5
+      exact ImpSrc.hookSound hI hrd hpin h5 hspan
   | callRefB name _ body _ k ihb ihk =>
     simp only [Exp.HookOk, Exp.OpenHooks] at hr ⊢
     refine ⟨fun c hc => ?_, ihb hr.2.1, ihk hr.2.2⟩
@@ -309,7 +311,7 @@ theorem openEndsAt_of {k : Nat} {src : ExportSrc} {D : UInt64} {M : Nat}
         have := room.2
         simp only [run, openRun, span, slots.byValue, kindFrame_wordKinds]; omega, Nat.le_refl _, hw'⟩
       stub := hstub }
-  have hsim := ExportEntry.msim run E env hd hsafe (Exp.hookOk_open hbase _ H)
+  have hsim := ExportEntry.msim run E env hd hsafe (Exp.hookOk_open hbase (by simp [span]) _ H)
     [.ret (calleeRetOps src.fn.body) d saved] 0
   have hcode : (exportShape src.fn.params src.fn.ret src.kinds src.fn.body.wordParam
       (ws.take src.words) base.toNat).code (kindFrame src.fn.params src.kinds) = calleePos src.fn := by
@@ -385,7 +387,7 @@ theorem openCallees_fit {o : Compile.Options} {modOf : String → String} {top :
     -- the import before allocation, and its source contract
     simp only [Imp.ofList_apply, impsBefore, List.getElem?_mapIdx, Option.map_eq_some_iff] at hIg
     obtain ⟨im, hig, rfl⟩ := hIg
-    obtain ⟨src, need, hx, hsrc, hpin, h5⟩ := hI g im sg hig hsg
+    obtain ⟨src, need, hx, hsrc, hpin, h5⟩ := hI.pins hig hsg
     refine ⟨src, need, im, sg.entry, sg.rets, by rw [← hname, hnm', ← hsn]; exact hx, hsrc,
       hread g im sg hig hsg, hpin, h5, by rw [Part.mapOf_import hC hsg]⟩
   · -- a callee of a reference call is no import's, by the check
@@ -481,8 +483,9 @@ theorem exportRun :
     F.renum.callsMeet hk0 (Lin.call_callsMeet (P := openProg extras l M) hM E hJ 0 _ _ h w n
       hrun.inData hrun.ends hrun.callsMeet)⟩
 
-/-- An export of a compiled module ends and meets its imports' preconditions from every entry that
-meets its safety precondition `SafePre`, so a C caller can establish the export's domain
+/-- The open call of an export of a compiled module, from any frame that holds its C argument words
+and a region base in their pinned locations, ends and meets its imports' preconditions on every
+entry that meets its safety precondition `SafePre`, so a C caller can establish the export's domain
 `Part.Dom` from the source `requires` (`SrcPre.safePre`) and an importing module from its own Core
 call. The module comes from the driver's split of a program with function table `extras`, whose
 functions are coherent (`FnTable.Coh`), and its export `j` is the function of `extras` itself, not
@@ -498,8 +501,58 @@ followed by a region base with room for the export's frame and memory need (`Bas
 The open call before the passes ends (`exportRun`) with imports that allocation moves to the
 module's (`Part.impsBefore_moved`, `impsReadSig_of`). The stub's check makes every pair of the
 allocation's entry map a pin of the C argument words (`Part.allocEntry`, `exportWords`), some frame
-holds them in their pinned locations (`argsAt_exists`), the passes carry the open call to that
-frame (`Part.allocCall`), and `Part.dom_of_ends` turns its end into the domain. -/
+holds them in their pinned locations, and the passes carry the open call to that frame
+(`Part.allocCall`). -/
+theorem srcPreRuns :
+  ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
+    (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
+    (imps : List Export),
+    Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts) → P ∈ parts → P.Compiled →
+    extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords →
+    P.out.exports[j]? = some sg → sg.name = src.fn.name →
+    Mod.cCallable P.k (Mod.argWordsAt P.s.words P.base (P.base + j) - FR)
+      (P.s.wordFns.contains sg.name) sg = true →
+    D.toNat + M < 2 ^ 64 → ImpsFromSrc P.k D M extras P.out.imports (imps.map (Export.imp P.k)) →
+    (∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e) → imps.length = P.base →
+    src.words ≤ 5 →
+    ∀ oracle (ws : List UInt64) (base : UInt64) h w, SafePre src D M oracle ws h w →
+      BaseRoom src D M base → ∀ f, ArgsAt P.k (cArgWords src.kinds ws ++ [base]) f →
+      ∃ (n : Nat) (s : Lin.State),
+        (osem Millipede.X64.costModel D (P.viewM M) (imps.map (Export.imp P.k))).run oracle
+          (linEntry (P.base + j) f h w) n = some s ∧ OFinal (P.viewM M) s ∧
+        CallsMeet Millipede.X64.costModel D (P.viewM M) (imps.map (Export.imp P.k)) oracle
+          (linEntry (P.base + j) f h w) := by
+  intro o modOf top extras p parts P src j sg D M imps hsplit hP hC hx hcoh hslot hexp hsrc hstub
+    hD hI hshape himps hwords oracle ws base h w hpre hroom f hf
+  -- the link's imports read their words where their signatures' entry maps put them
+  have hread := impsReadSig_of hshape
+  have hlen : (imps.map (Export.imp P.k)).length = P.base := by simp [himps]
+  -- the open call before the passes
+  obtain ⟨fn, hfn, -, out, clk, hO, hM⟩ :=
+    exportRun o modOf top extras p parts P src j sg D M (imps.map (Export.imp P.k)) hsplit hP hC hx hcoh hslot hexp hsrc hstub hD
+      hI hread hlen hwords oracle ws base h w hpre hroom
+  have hlenPre : (impsBefore P.passes.maps (imps.map (Export.imp P.k))).length = P.base := by
+    simp only [impsBefore, List.length_mapIdx, hlen]
+  have hmoved := Part.impsBefore_moved hC M hlen hread
+  -- the given frame holds the words in their pinned locations
+  -- the passes keep the call, and its end is the domain
+  have hpin := Part.allocEntry hC hexp hstub
+  rw [exportWords hsplit hP hC hx hcoh hexp hsrc,
+    callOps_slotWords hslot, Nat.add_sub_cancel_left, ← hpre.cArgWords_length hslot] at hpin
+  obtain ⟨clk', -, ⟨n, s, hn, -, -, -, hend⟩, hM'⟩ :=
+    Part.allocCall (I' := imps.map (Export.imp P.k)) hC hfn hlenPre hmoved (by simp)
+      (by simpa using hpin) hO hM f hf
+  refine ⟨n, s, hn, ?_, hM'⟩
+  rcases hend with hh | ⟨fn', hst, hf', hi, -⟩
+  · exact Or.inl hh
+  · exact Or.inr ⟨fn', hst, hf', hi⟩
+
+
+/-- An export of a compiled module, called from an entry that meets its safety precondition with
+room for its frame, lies in its domain. Some frame holds the C argument words in their pinned
+locations (`argsAt_exists`, at most six words because the export has at most five parameters), the
+open call from it ends with its calls of imports meeting their preconditions (`srcPreRuns`), and
+`Part.dom_of_ends` turns that end into the domain. -/
 theorem srcPreDom :
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
@@ -517,33 +570,14 @@ theorem srcPreDom :
       P.Dom D M (imps.map (Export.imp P.k)) j oracle b (cArgWords src.kinds ws ++ [base]) h w := by
   intro o modOf top extras p parts P src j sg D M imps hsplit hP hC hx hcoh hslot hexp hsrc hstub
     hD hI hshape himps hwords oracle b ws base h w hpre hroom
-  -- the link's imports read their words where their signatures' entry maps put them
-  have hread := impsReadSig_of hshape
-  have hlen : (imps.map (Export.imp P.k)).length = P.base := by simp [himps]
-  -- the open call before the passes
-  obtain ⟨fn, hfn, -, out, clk, hO, hM⟩ :=
-    exportRun o modOf top extras p parts P src j sg D M (imps.map (Export.imp P.k)) hsplit hP hC hx hcoh hslot hexp hsrc hstub hD
-      hI hread hlen hwords oracle ws base h w hpre hroom
-  have hlenPre : (impsBefore P.passes.maps (imps.map (Export.imp P.k))).length = P.base := by
-    simp only [impsBefore, List.length_mapIdx, hlen]
-  have hmoved := Part.impsBefore_moved hC M hlen hread
-  -- a frame that holds the words in their pinned locations
   have hl : (cArgWords src.kinds ws ++ [base]).length ≤ 6 := by
     have := cArgWords_length_le src.kinds ws
     simp only [List.length_append, List.length_singleton]
     unfold ExportSrc.words at hwords
     omega
   obtain ⟨f, hf⟩ := argsAt_exists P.k _ hl
-  -- the passes keep the call, and its end is the domain
-  have hpin := Part.allocEntry hC hexp hstub
-  rw [exportWords hsplit hP hC hx hcoh hexp hsrc,
-    callOps_slotWords hslot, Nat.add_sub_cancel_left, ← hpre.cArgWords_length hslot] at hpin
-  obtain ⟨clk', -, ⟨n, s, hn, -, -, -, hend⟩, hM'⟩ :=
-    Part.allocCall (I' := imps.map (Export.imp P.k)) hC hfn hlenPre hmoved (by simp)
-      (by simpa using hpin) hO hM f hf
-  refine Part.dom_of_ends hf hn ?_ hM'
-  rcases hend with hh | ⟨fn', hst, hf', hi, -⟩
-  · exact Or.inl hh
-  · exact Or.inr ⟨fn', hst, hf', hi⟩
+  obtain ⟨n, s, hn, hs, hM⟩ := srcPreRuns o modOf top extras p parts P src j sg D M imps hsplit hP hC hx
+    hcoh hslot hexp hsrc hstub hD hI hshape himps hwords oracle ws base h w hpre hroom f hf
+  exact Part.dom_of_ends hf hn hs hM
 
 end Millipede.Comp.X64
