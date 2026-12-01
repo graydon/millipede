@@ -72,6 +72,7 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
       simp only [hm, Bool.true_eq_false, ↓reduceIte] at hl
       obtain ⟨fp, hfp, hl⟩ := Link.bind_ok hl
       cases hl
+      obtain ⟨-, -, hd⟩ := Link.bind_ok hd
       obtain ⟨srcs', hs, hd⟩ := Link.bind_ok hd
       by_cases hck : Mod.foldCheck ⟨Flat.hoist fp, q.memBytes⟩ (Mod.combined srcs').1
           (Mod.privatize modOf top o.opt.noInline

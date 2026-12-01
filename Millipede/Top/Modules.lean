@@ -162,8 +162,7 @@ def split (modOf : String → String) (top prog : String) (info : Info) (form : 
   let topForm : MemForm := { form with sites }
   let byMod : Std.HashMap String (List Nat) := (List.range n).foldr (fun i h =>
     h.insert (modAt i) (i :: h.getD (modAt i) [])) {}
-  let mut out : Array Src := #[]
-  for m in ord do
+  return ord.map fun m =>
     let mine := ownOrder nameAt callsAt (byMod.getD m [])
     let allCalls := (mine.flatMap callsAt) ++ (if m == top then l.tab.main.calls else [])
     let ext := (allCalls.filter fun g => modAt g != m).eraseDups
@@ -175,11 +174,10 @@ def split (modOf : String → String) (top prog : String) (info : Info) (form : 
     let renumbering := fun g => loc.getD g 0
     let own := mine.map fun i => { fs[i]! with body := fs[i]!.body.mapCalls renumbering }
     let deps := ext.foldl (fun acc g => let d := modAt g; if acc.contains d then acc else acc ++ [d]) []
-    out := out.push { prog, name := m, fns := own, imports := ext.map nameAt, deps,
+    { prog, name := m, fns := own, imports := ext.map nameAt, deps,
                       top := if m == top then some (l.tab.main.mapCalls renumbering, l.tab.frame, topForm) else none,
                       info := if m == top then some info else none,
                       wordFns := own.map (·.name) |>.filter (wordFn T) }
-  return out.toList
 
 /-! ## Private copies of `inline` functions
 
@@ -540,8 +538,22 @@ def Mod.foldCheck (l : Compile.Lowered) (Q : Lin.Prog) (origOf : String → Stri
   Lin.Renum.check Q P fold.num (fun j => decide (j < Q.funs.length) && fold.covered j) &&
     RegAlloc.wfCheck Q
 
+/-- Whether the functions `extras` that the driver adds to a program can be found again by name in
+the modules: their names are distinct and nonempty, none of them is the entry function's name or
+holds the `#` of an instance name or the `%` of a private copy's name, and the table lowering
+accepts each body, so that it adds every one of them. -/
+def Mod.extrasNamed (extras : FnTable) : Bool :=
+  decide (extras.map (·.name)).Nodup &&
+    extras.all fun f => f.body.memOk && f.name != "" && f.name != Mod.entrySym &&
+      !f.name.toList.contains '#' && !f.name.toList.contains '%'
+
+/-- Refuses functions `extras` that `Mod.extrasNamed` does not accept. -/
+def Mod.checkExtras (extras : FnTable) : Except String Unit :=
+  if Mod.extrasNamed extras then pure ()
+  else throw "modules: two added functions with one name, or an added function the modules cannot name"
+
 /-- The modules that `compileModular` splits program `p` into for target `t`: it optimises `p`,
-lowers it, adds the functions `extras`, gives each module private copies of the functions of other
+lowers it, adds the functions `extras` when `Mod.extrasNamed` accepts them, gives each module private copies of the functions of other
 modules that it calls, splits the program with `modOf` and `top`, and refuses the split unless the
 linearized program renumbers into the program the modules make together and the last module holds
 the entry function. -/
@@ -549,6 +561,7 @@ def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : Str
     (extras : FnTable) (p : Program) (t : Target) : Except String (List Src) := do
   let q := Mod.optimized o t p
   let l ← Compile.lowerAt q
+  Mod.checkExtras extras
   let cp := Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)
   let srcs ← Mod.split (cp.modOf modOf) top "program" ⟨"", "", [], []⟩ q.memForm cp.lowered (extras ++ Mod.coreDefs q)
   unless Mod.foldCheck l (Mod.combined srcs).1 cp.origOf do

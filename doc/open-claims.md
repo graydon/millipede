@@ -19,31 +19,27 @@ a theorem proves it or when it is listed here.
   is stated for those. A module emits a C entry stub only for an export whose Core definition it
   finds and whose every parameter is a word parameter, so C cannot call an export that keeps a
   parameter in memory.
-- `Comp.X64.ExportWords.Statement` — Millipede/Link/SrcDom.lean — that the module function of an
-  export that is a function of `extras` itself takes the argument words of `callOps` of that
-  function, which fixes the word count of its C stub. The table lowering is proved to give that
-  count (`extrasHoist`, `callOps_slotWords`). Missing: that the private copies (`Mod.privatize`)
-  and the driver's split (`Mod.split`, a loop over the modules) keep the function's name and word
-  count, and that the table holds one function of that name, which `Tab.nameFns` gives only when
-  no name with a `#` suffix collides with it.
 - `Comp.X64.SrcPreDom.Statement` — Millipede/Link/SrcPre.lean — that an export of a compiled module
   ends and meets its imports' preconditions from every entry that meets its source precondition
   `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`. It covers
   exports whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), at most five words.
   It asks that C calls the export through its stub, whose check makes every pair of the entry map
-  pin a C argument word (`Part.allocEntry`). `srcPreDom_of` (Millipede/Link/SrcDom.lean) proves it
-  from `ExportCall.Statement` and `ExportWords.Statement`, which stay open.
-- `Comp.X64.ExportCall.Statement` — Millipede/Link/SrcDom.lean — that the open call of an export in
-  the module's view before the passes, from the frame `abiFrame` of its C argument words, ends and
+  pin a C argument word (`Part.allocEntry`), that the functions of `extras` are coherent, and that
+  each import reads its argument words where its signature's entry map puts them (`ImpsReadSig`),
+  which allocation needs to move the arguments from imports before allocation. `srcPreDom_of`
+  (Millipede/Link/SrcDom.lean) proves it from `ExportRun.Statement`, which stays open.
+- `Comp.X64.ExportRun.Statement` — Millipede/Link/SrcDom.lean — that the open call of an export in
+  the module's view before the passes, from the frame `abiFrame` of its C argument words and with
+  the module's imports seen before allocation (`impsBefore`, Millipede/Link/SrcImps.lean), ends and
   meets its imports' preconditions from every entry that meets `SrcPre`. Proved pieces: the Core to
   Flat entry (`SrcPre.entry_msim`, `SrcPre.cEntry`), the hoisted function in the table
-  (`extrasHoist`, when the extras' names are not shadowed) and one call lifted to the closed Lin call
-  of the linearized table program (`MSim.linReturns`). Missing: the relation of that closed program
-  to the open view `Part.viewPre` with imports, a simulation that runs each import call by the
-  import's meaning, the imports before allocation from which allocation moves the arguments to
-  give the module's imports (`Alloc.ImpsMoved`), and at each import call the importer's proof that
-  its arguments meet the callee's `SrcPre`, which `ImpsFromSrc` turns into the import's
-  precondition.
+  (`extrasHoist`, `exportWords`), one call lifted to the closed Lin call of the linearized table
+  program (`MSim.linReturns`), and the imports before allocation (`Part.impsBefore_moved`).
+  Missing: a simulation of the export's Core body in the open semantics of the view, which runs
+  each call of an import by the import's meaning. The Core run it follows runs the callee's Core
+  body, so it needs each import's outcome to be one the callee's Core function gives, which
+  `ImpsFromSrc` does not state and the statement does not yet assume. At each call of an import it
+  also needs the importer's proof that its arguments meet the callee's `SrcPre` (B4).
 - `Comp.X64.CDriveLaws.Statement` — Millipede/Link/CDrive.lean — that the selected code of a
   program with C calls on x64 Linux, from an `Init` state and under the C-ABI conformance `CAbi`,
   meets the laws `DriveLaws` of one step along `CStep`, Lin's step with each C call answered by the

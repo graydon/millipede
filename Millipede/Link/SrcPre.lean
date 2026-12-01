@@ -347,12 +347,36 @@ def ImpsFromSrc (D : UInt64) (M : Nat) (I : List Imp) : Prop :=
     ∀ oracle (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, need) ws h →
       im.pre oracle D (cArgWords src.kinds ws ++ [base]) h w
 
+/-- Two argument lists hold the same words at the locations that the entry map `E` assigns. -/
+def LocsAgree (E : RegAlloc.LocMap) (vs vs' : List UInt64) : Prop :=
+  ∀ p ∈ E, Flat.Frame.ofList vs p.2 = Flat.Frame.ofList vs' p.2
+
+/-- An import reads its argument words only at the locations of the entry map `E` and returns `n`
+words when it leaves the world running, so its meaning, cost and precondition agree on argument
+lists that agree at those locations. This is proof-only evidence. -/
+structure Imp.ReadsAt (E : RegAlloc.LocMap) (n : Nat) (im : Imp) : Prop where
+  /-- the meaning reads only the words at the locations of `E` -/
+  mean : ∀ oracle D vs vs' h w, LocsAgree E vs vs' → im.mean oracle D vs h w = im.mean oracle D vs' h w
+  /-- the cost reads only the words at the locations of `E` -/
+  cost : ∀ oracle D vs vs' h w, LocsAgree E vs vs' → im.cost oracle D vs h w = im.cost oracle D vs' h w
+  /-- the precondition reads only the words at the locations of `E` -/
+  pre : ∀ oracle D vs vs' h w, LocsAgree E vs vs' → im.pre oracle D vs h w → im.pre oracle D vs' h w
+  /-- a call that leaves the world running returns `n` words -/
+  rets : ∀ oracle D vs h w, (im.mean oracle D vs h w).world.halted = false →
+    (im.mean oracle D vs h w).rets.length = n
+
+/-- Each import reads its argument words at the locations of the entry map of its signature in
+`sigs` and returns as many words as the signature records. This is proof-only. -/
+def ImpsReadSig (sigs : List Mod.Sig) (I : List Imp) : Prop :=
+  ∀ (g : Nat) (im : Imp) (sg : Mod.Sig), I[g]? = some im → sigs[g]? = some sg → im.ReadsAt sg.entry sg.rets
+
 /-- The goal of the per-module source proof: an export of a compiled module, whose Core function
 meets its obligations under its `requires`, ends and meets its imports' preconditions from every
 entry that meets its source precondition, when the imports' preconditions follow from theirs. The
 module comes from the driver's split of a program with function table `extras`, and its export `j`
 is the function of `extras` itself, not an instance or private copy of it, which would share its
-source name and may take other parameters. The source precondition reads the parameters' words `ws` in the order of
+source name and may take other parameters. The functions of `extras` are coherent (`FnTable.Coh`),
+so the table lowering adds the export's function from its own body. The source precondition reads the parameters' words `ws` in the order of
 `fn.params`, and the export's domain reads the argument words in C's order, `cArgWords`, followed by
 the region base `base`, from which the export's scratch memory of its memory need starts. It is
 stated for an export whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), the
@@ -360,19 +384,22 @@ only exports whose entry stub gives the function its parameters, with at most fi
 words, because C passes six words in registers and the last of them is the region base. C calls the
 export through its entry stub, so the module check `Mod.cCallable` that gives the export a stub
 holds of it, with the number of word parameters that the stub assumes. The imports `I` are the
-module's, one per imported function. `srcPreDom_of` (SrcDom.lean) reduces it to the open call
-before the passes (`ExportCall.Statement`) and the export's number of argument words
-(`ExportWords.Statement`), with the passes' keeping of one call (`Part.allocCall`). -/
+module's, one per imported function, and each reads its argument words where its signature's entry
+map puts them (`ImpsReadSig`), so allocation moves them from imports of the view before the passes.
+`srcPreDom_of` (SrcDom.lean) reduces it to the open call before the passes (`ExportRun.Statement`),
+with the export's number of argument words
+(`exportWords`) and the passes' keeping of one call (`Part.allocCall`). -/
 def SrcPreDom.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
     (I : List Imp),
     Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts) → P ∈ parts → P.Compiled →
-    extras.get? src.fn.name = some src.fn → src.SlotWords → src.ReqSafe →
+    extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords → src.ReqSafe →
     P.out.exports[j]? = some sg → sg.name = src.fn.name →
     Mod.cCallable P.k (Mod.argWordsAt P.s.words P.base (P.base + j) - FR)
       (P.s.wordFns.contains sg.name) sg = true →
-    D.toNat + M < 2 ^ 64 → ImpsFromSrc D M I → I.length = P.base → src.words ≤ 5 →
+    D.toNat + M < 2 ^ 64 → ImpsFromSrc D M I → ImpsReadSig P.out.imports I → I.length = P.base →
+    src.words ≤ 5 →
     ∀ oracle b (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, sg.memNeed) ws h →
       P.Dom D M I j oracle b (cArgWords src.kinds ws ++ [base]) h w
 

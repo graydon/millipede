@@ -345,7 +345,9 @@ public import Millipede.Link.SrcEntryRel
 public import Millipede.Link.SrcEntry
 public import Millipede.Link.SrcStub
 public import Millipede.Link.SrcHoist
+public import Millipede.Link.SrcWords
 public import Millipede.Link.SrcLin
 public import Millipede.Link.SrcLock
+public import Millipede.Link.SrcImps
 public import Millipede.Link.SrcDom
 public import Millipede.Link.ModuleReturns

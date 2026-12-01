@@ -43,6 +43,7 @@ theorem Mod.driverSplit_spec {o : Compile.Options} {modOf : String → String} {
     simp only [hm, Bool.true_eq_false, ↓reduceIte] at hl
     obtain ⟨fp, hfp, hl⟩ := Link.bind_ok hl
     cases hl
+    obtain ⟨-, -, h⟩ := Link.bind_ok h
     obtain ⟨srcs', -, h⟩ := Link.bind_ok h
     -- the two checks of the driver; a failed one throws
     by_cases hck : Mod.foldCheck ⟨Flat.hoist fp, q.memBytes⟩ (Mod.combined srcs').1
