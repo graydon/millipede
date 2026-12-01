@@ -174,6 +174,10 @@ mp def mix3 (a b c : UInt64) : UInt64 := a *% 100 +% b *% 10 +% c
 shows which words arrive. -/
 mp def memMix (x : UInt64) (a : Arr UInt64 4) (y : UInt64) : UInt64 := x *% 100 +% a[1] *% 10 +% y
 
+/-- A function whose two word parameters arrive in registers, which shares a module with `memMix`
+and keeps its entry stub. -/
+mp def wordMix (x y : UInt64) : UInt64 := x *% 10 +% y
+
 /-- The objects of the x64 module of `mix3`, added to the program of Tests/Sep/C.lean as a function
 that nothing calls, under the standard convention: its function, its buffers, its entry stub and a
 data region of its memory need. -/
@@ -191,22 +195,24 @@ def mix3Objs : Except String (List (String × Obj)) := do
   | [f], [st] => pure [("mix3f-x64", f), ("mix3d-x64", out.dobj), ("mix3s-x64", st), ("mix3r-x64", region)]
   | _, _ => throw "mix3: not one function and one stub"
 
-/-- The objects of the x64 module of `memMix`, built as those of `mix3` are, named `memf`, `memd`,
-`mems` and `memr`. -/
+/-- The objects of the x64 module of `memMix` and `wordMix`, named `memf` and `memg` for the two
+functions, `memd`, `mems` and `memr`. The module has the entry stub of `wordMix` only, because
+`memMix` keeps an array parameter in memory, which a C prototype cannot pass. -/
 def memMixObjs : Except String (List (String × Obj)) := do
   let o : Compile.Options := { abi := true }
   let some T := Mod.Tgt.of? x64Linux o | throw "memMix: no x64 target"
   let srcs ← Mod.driverSplit o Tests.Sep.Modular.modOfName "top"
-    [⟨"Millipede.ElfRel.Emit.memMix", _, _, memMix.exp⟩] Tests.Sep.C.prog x64Linux
+    [⟨"Millipede.ElfRel.Emit.memMix", _, _, memMix.exp⟩, ⟨"Millipede.ElfRel.Emit.wordMix", _, _, wordMix.exp⟩]
+    Tests.Sep.C.prog x64Linux
   let outs ← Mod.compileAll T o srcs
   let some out := outs.find? (·.exports.any (·.name == "Millipede.ElfRel.Emit.memMix"))
     | throw "memMix: no module exports it"
   let region ← Asm.assembleObj X64.asm [Sel.memSym]
-    (Mod.regionPart (A := X64.arch) (max 8 ((out.exports.head?.map (·.memNeed)).getD 0)))
+    (Mod.regionPart (A := X64.arch) (max 8 (out.exports.foldl (fun m e => max m e.memNeed) 0)))
   match out.fobjs, out.cobjs with
-  | [f], [st] => pure [("memf-x64", f), ("memd-x64", out.dobj), ("mems-x64", st), ("memr-x64", region)]
-  | [f], [] => pure [("memf-x64", f), ("memd-x64", out.dobj), ("memr-x64", region)]
-  | _, _ => throw "memMix: unexpected objects"
+  | [f, g], [st] => pure [("memf-x64", f), ("memg-x64", g), ("memd-x64", out.dobj), ("mems-x64", st),
+      ("memr-x64", region)]
+  | _, _ => throw "memMix: expected two functions and one stub"
 
 /-- The programs whose objects the script links with the system linker. -/
 def programs : List String := ["hello", "sum", "revchunks"]

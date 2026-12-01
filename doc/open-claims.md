@@ -16,9 +16,9 @@ a theorem proves it or when it is listed here.
   `SrcPre.entry_mhyp`: the compiler emits no such code, because a slice's count word reaches the
   frame and no parameter is stored into the callee's region, so `SrcPre.cEntry` covers only exports
   whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), and `SrcPreDom.Statement`
-  is stated for those. A module still emits a C entry stub for an export with a by-value parameter
-  kept in memory (addressed by the body, not a one-word scalar, or after the ninth), and a C call
-  through that stub does not pass the parameter; `Mod.cCallable` would have to refuse such a stub.
+  is stated for those. A module emits no C entry stub for an export with a by-value parameter
+  kept in memory (addressed by the body, not a one-word scalar, or after the ninth), so C cannot
+  call such an export.
 - `Comp.X64.AllocCall.Statement` — Millipede/Link/SrcLock.lean — that the passes after
   linearization keep one open call of an export, from the frame `abiFrame` of its argument words to
   every allocated frame holding them in their pinned locations: each pass's relation, under the

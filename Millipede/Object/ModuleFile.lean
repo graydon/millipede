@@ -203,14 +203,15 @@ theorem decTop_encTop (x : Flat.Tab.Stmt × Nat × MemForm) (r : List UInt8) :
 /-- A module unit's fields. -/
 def encSrc (s : Mod.Src) (r : List UInt8) : List UInt8 :=
   encStr s.prog (encStr s.name (encList encFn s.fns (encList encStr s.imports
-    (encList encStr s.deps (encOpt encTop s.top (encOpt encInfo s.info r))))))
+    (encList encStr s.deps (encOpt encTop s.top (encOpt encInfo s.info (encList encStr s.memParams r)))))))
 
 /-- Reads a module unit's fields. -/
 def decSrc : Dec Mod.Src :=
   Dec.bind decStr fun prog => Dec.bind decStr fun name =>
   Dec.bind (decList decFn) fun fns => Dec.bind (decList decStr) fun imports =>
   Dec.bind (decList decStr) fun deps => Dec.bind (decOpt decTop) fun top =>
-  Dec.bind (decOpt decInfo) fun info => Dec.pure { prog, name, fns, imports, deps, top, info }
+  Dec.bind (decOpt decInfo) fun info => Dec.bind (decList decStr) fun memParams =>
+  Dec.pure { prog, name, fns, imports, deps, top, info, memParams }
 
 theorem decSrc_encSrc (s : Mod.Src) (r : List UInt8) : decSrc (encSrc s r) = .ok (s, r) := by
   simp [decSrc, encSrc, Dec.bind, decStr_encStr,
@@ -361,7 +362,7 @@ theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok
 /-! ## Files -/
 
 /-- The version of the three formats. -/
-def version : Nat := 9
+def version : Nat := 10
 
 /-- A file of kind `tag`: the magic bytes `MP`, the tag, a zero byte, the version and the value
 `enc` writes. -/
