@@ -286,7 +286,7 @@ theorem SnocLink.openBound_le {ps : List Part} {T : Part} {o : Compile.Options} 
       obtain ⟨P', hP, he⟩ := hm
       cases he
       have C := S.compiled P (List.mem_of_getElem? hP)
-      exact ⟨by simp, Part.callsDown C.run (by simp) 0, fun j fn hj => Part.open_words C.sel (by simp) hj⟩)
+      exact ⟨by simp, Part.callsDown C.run (by simp) 0, fun j fn hj => Part.open_words (by simp) hj⟩)
     (linkMods_last D M ps T) (S.compiled T (by simp)).run htop mm
   rw [hmain] at h
   exact h

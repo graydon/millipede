@@ -492,7 +492,7 @@ theorem cStack_of_target {i : Nat} {fn fn' : Lin.Fn} (h : fnOk (retLen P) maps i
   refine ⟨_, List.getElem_mem hlt, ?_⟩
   cases ins' <;> simp only [Lin.Instr.cStack, Nat.zero_le]
   cases hi : fn.code[pc] <;> rw [hi] at h2 <;> simp [instrOk] at h2
-  simp_all [Lin.Instr.cStack]
+  simp_all
 
 /-- The allocated program's static stack bound, counted in the words of `(k, c)`, is at most the
 source's, for every frame model. -/

@@ -79,30 +79,28 @@ def Export.imp (k : Nat) (e : Export) : Imp :=
 /-- The stack of an import is a whole number of words. -/
 theorem Export.imp_stack_dvd (k : Nat) (e : Export) : 8 ∣ (e.imp k).stack := ⟨_, rfl⟩
 
-/-- The x64 open bound of every function of a module whose own functions call no C function is a
-whole number of words, when the stack of each import is. -/
-theorem needsOpen_dvd (k c : Nat) {I : List Imp} {P : Lin.Prog} (hI : ∀ im ∈ I, 8 ∣ im.stack)
-    (hcs : ∀ fn ∈ P.funs.drop I.length, ∀ ins ∈ fn.code, ins.cStack = 0) (g : Nat) :
+/-- The x64 open bound of every function of a module is a whole number of words when the stack of
+each import is, because a C call counts its declared stack rounded up to whole words. -/
+theorem needsOpen_dvd (k c : Nat) {I : List Imp} {P : Lin.Prog} (hI : ∀ im ∈ I, 8 ∣ im.stack) (g : Nat) :
     8 ∣ (needsOpen (Millipede.X64.frameModel.words k c) I P).getD g 0 := by
   rw [List.getD_eq_getElem?_getD]
   cases hx : (needsOpen (Millipede.X64.frameModel.words k c) I P)[g]? with
   | none => exact Nat.dvd_zero 8
   | some x =>
     exact needsFrom_dvd _ (fun _ => ⟨_, rfl⟩) _ _
-      (fun f hf ins hi => by rw [hcs f hf ins hi]; exact Nat.dvd_zero 8)
       (fun y hy => by
         obtain ⟨im, him, rfl⟩ := List.mem_map.1 hy
         exact hI im him)
       x (List.mem_of_getElem? hx)
 
 /-- The x64 open bound of a function of a module that is not an import is one word or more, and a
-whole number of words when the module's own functions call no C function and each import's stack
-is a whole number of words, because the function's frame holds at least the return address. -/
+whole number of words when each import's stack is a whole number of words, because the function's
+frame holds at least the return address. -/
 theorem needsOpen_words (k c : Nat) {I : List Imp} {P : Lin.Prog} (hI : ∀ im ∈ I, 8 ∣ im.stack)
-    (hcs : ∀ fn ∈ P.funs.drop I.length, ∀ ins ∈ fn.code, ins.cStack = 0) {g : Nat} {fn : Lin.Fn}
+    {g : Nat} {fn : Lin.Fn}
     (hle : I.length ≤ g) (hg : P.funs[g]? = some fn) :
     ∃ w, (needsOpen (Millipede.X64.frameModel.words k c) I P).getD g 0 = 8 * (w + 1) := by
-  obtain ⟨w, hw⟩ := needsOpen_dvd k c hI hcs g
+  obtain ⟨w, hw⟩ := needsOpen_dvd k c (P := P) hI g
   have hge : 8 ≤ (needsOpen (Millipede.X64.frameModel.words k c) I P).getD g 0 := by
     rw [List.getD_eq_getElem?_getD, needsOpen_get _ hle hg, Option.getD_some, Lin.fnNeed]
     have : 8 ≤ (Millipede.X64.frameModel.words k c).frame fn.frame := by

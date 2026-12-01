@@ -366,10 +366,11 @@ structure ExtSig where
 deriving DecidableEq, Repr
 
 /-- The stack bytes that a call of the extern uses below the caller's frame: a C function's
-declared stack, `0` when it declares none, and `0` for a system call. -/
+declared stack rounded up to whole 8-byte words, `0` when it declares none, and `0` for a system
+call. The rounding keeps every stack bound a whole number of words. -/
 def ExtSig.cStack (sig : ExtSig) : Nat :=
   match sig.cExt with
-  | some x => x.stack.getD 0
+  | some x => alignUp (x.stack.getD 0) 8
   | none => 0
 
 /-- The C function of the extern with its assumptions, as a list of at most one entry. -/

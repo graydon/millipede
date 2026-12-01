@@ -22,40 +22,13 @@ open Millipede.X64 (Reg Regs)
 
 /-! ## Stack needs are whole words -/
 
-/-- Code that x64 selects on Linux has no call of a C function, because the platform refuses them,
-so every instruction of it declares no C stack. -/
-theorem cStack_of_selCode {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String}
-    {Ps P : Lin.Prog} {i : Nat} {fn : Lin.Fn} {pc0 : Nat} {code : List Lin.Instr}
-    {bs : List (List Millipede.X64.SI)} {ds : List (String × List UInt8)}
-    (h : Sel.selCode (Millipede.X64.selector k c mb lvo {} ms Ps) P i fn pc0 code = .ok (bs, ds)) :
-    ∀ ins ∈ code, ins.cStack = 0 := by
-  intro ins hins
-  obtain ⟨pc, hpc⟩ := List.mem_iff_getElem?.1 hins
-  obtain ⟨_, _, _, hi, _⟩ := (Sel.selCode_spec code pc0 _ _ h).2 pc ins hpc
-  cases ins with
-  | ext sym nr x args cs =>
-    obtain ⟨rfl, -⟩ := Millipede.X64.selInstr_ext (pl := {}) rfl hi
-    rfl
-  | _ => rfl
-
-/-- An accepted x64 selection on Linux has no call of a C function, so every instruction of the
-program declares no C stack. -/
-theorem cStack_of_select {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog}
-    {A : Asm.Prog Millipede.X64.arch} (hA : Millipede.X64.select k c P mb = .ok A) :
-    ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0 := by
-  intro fn hfn
-  obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hfn
-  obtain ⟨-, -, -, hf, -⟩ := Sel.select_spec (Millipede.X64.select_ok hA)
-  obtain ⟨f, -, hsf⟩ := hf g fn hg
-  obtain ⟨d, hc, -⟩ := hsf.code
-  exact cStack_of_selCode hc
-
+/-- The callee need of code is a whole number of words when the needs `acc` are, because a C call
+counts its declared stack rounded up to whole words. -/
 theorem callMax_dvd (acc : List Nat) (h : ∀ x ∈ acc, 8 ∣ x) :
-    ∀ code : List Lin.Instr, (∀ ins ∈ code, 8 ∣ ins.cStack) → 8 ∣ Lin.callMax acc code
-  | [], _ => Nat.dvd_zero 8
-  | i :: is, hcs => by
-    have ih := callMax_dvd acc h is fun ins hm => hcs ins (List.mem_cons_of_mem _ hm)
-    have hi := hcs i List.mem_cons_self
+    ∀ code : List Lin.Instr, 8 ∣ Lin.callMax acc code
+  | [] => Nat.dvd_zero 8
+  | i :: is => by
+    have ih := callMax_dvd acc h is
     cases i with
     | call g _ _ =>
       have hg : 8 ∣ acc.getD g 0 := by
@@ -69,32 +42,32 @@ theorem callMax_dvd (acc : List Nat) (h : ∀ x ∈ acc, 8 ∣ x) :
       · rw [Nat.max_eq_left hle]; exact hg
     | ext _ _ _ _ cs =>
       simp only [Lin.callMax]
-      rcases Nat.le_total (cs.getD 0) (Lin.callMax acc is) with hle | hle
+      rcases Nat.le_total (alignUp (cs.getD 0) 8) (Lin.callMax acc is) with hle | hle
       · rw [Nat.max_eq_right hle]; exact ih
-      · rw [Nat.max_eq_left hle]; simpa [Lin.Instr.cStack] using hi
+      · rw [Nat.max_eq_left hle]; exact dvd_alignUp _ _
     | _ => exact ih
 
+/-- The needs that `needsFrom` appends are whole numbers of words when the frames and the needs
+`acc` it starts from are. -/
 theorem needsFrom_dvd (frameModel : FrameModel) (hφ : ∀ w, 8 ∣ frameModel.frame w) :
-    ∀ (fs : List Lin.Fn) (acc : List Nat), (∀ f ∈ fs, ∀ ins ∈ f.code, 8 ∣ ins.cStack) →
-      (∀ x ∈ acc, 8 ∣ x) → ∀ x ∈ Lin.needsFrom frameModel acc fs, 8 ∣ x
-  | [], _, _, h => h
-  | f :: fs, acc, hcs, h =>
-    needsFrom_dvd frameModel hφ fs _ (fun f' hf' => hcs f' (List.mem_cons_of_mem _ hf')) fun x hx => by
+    ∀ (fs : List Lin.Fn) (acc : List Nat), (∀ x ∈ acc, 8 ∣ x) →
+      ∀ x ∈ Lin.needsFrom frameModel acc fs, 8 ∣ x
+  | [], _, h => h
+  | f :: fs, acc, h =>
+    needsFrom_dvd frameModel hφ fs _ fun x hx => by
     rcases List.mem_append.1 hx with hx | hx
     · exact h x hx
     · rw [List.mem_singleton.1 hx]
-      exact Nat.dvd_add (hφ _) (callMax_dvd acc h f.code (hcs f List.mem_cons_self))
+      exact Nat.dvd_add (hφ _) (callMax_dvd acc h f.code)
 
-/-- The x64 stack need of every function of a program without calls of C functions is a whole
-number of words. -/
-theorem needs_dvd (k c : Nat) (P : Lin.Prog) (hcs : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0)
+/-- The x64 stack need of every function of a program is a whole number of words. -/
+theorem needs_dvd (k c : Nat) (P : Lin.Prog)
     (g : Nat) : 8 ∣ (Lin.needs (Millipede.X64.frameModel.words k c) P.funs).getD g 0 := by
   rw [List.getD_eq_getElem?_getD]
   cases hx : (Lin.needs (Millipede.X64.frameModel.words k c) P.funs)[g]? with
   | none => exact Nat.dvd_zero 8
   | some x =>
-    exact needsFrom_dvd _ (fun _ => ⟨_, rfl⟩) _ [] (fun f hf ins hi => by rw [hcs f hf ins hi]; exact Nat.dvd_zero 8)
-      (by simp) x (List.mem_of_getElem? hx)
+    exact needsFrom_dvd _ (fun _ => ⟨_, rfl⟩) _ [] (by simp) x (List.mem_of_getElem? hx)
 
 /-! ## The entry -/
 
@@ -155,11 +128,11 @@ theorem extEntry_of_pre {sg : Sig} {w g : Nat} (hw : sg.stack = 8 * (w + 1)) {D 
     obtain ⟨h1, h2⟩ := hp.rw (D + UInt64.ofNat i) (Or.inl (hown i hi))
     exact ⟨h1, h2, by rw [hbase]; rfl⟩
 
-/-- The stack need of a function of a program without calls of C functions is one word or more,
-and a whole number of words, because its frame holds at least the return address. -/
-theorem needOf_words (hcs : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0) {g : Nat} {fn : Lin.Fn}
+/-- The stack need of a function of a program is one word or more, and a whole number of words,
+because its frame holds at least the return address. -/
+theorem needOf_words {g : Nat} {fn : Lin.Fn}
     (hg : P.funs[g]? = some fn) : ∃ w, needOf k c P g = 8 * (w + 1) := by
-  obtain ⟨w, hw⟩ := needs_dvd k c P hcs g
+  obtain ⟨w, hw⟩ := needs_dvd k c P g
   have h := Lin.needs_get (Millipede.X64.frameModel.words k c) P.funs g fn hg
   have hge : 8 ≤ needOf k c P g := by
     simp only [needOf, List.getD_eq_getElem?_getD, h, Option.getD_some, Lin.fnNeed]
@@ -219,8 +192,7 @@ theorem selectAbi : SelectAbi.Statement := by
     ?_⟩
   intro symTab D a q hD ha' hq hq6 hEA oracle args s o clk hctx hp _ hR
   obtain ⟨f, hargs, n, s₁, hrun, hclk, hmem, hwo, hend⟩ := hR
-  have hcs := cStack_of_select hA
-  obtain ⟨w, hw⟩ := needOf_words hcs hg
+  obtain ⟨w, hw⟩ := needOf_words hg
   have hw' : (Lin.needs (Millipede.X64.frameModel.words k c) P'.funs).getD g 0 = 8 * (w + 1) := hw
   have hE := extEntry_of_linSig (mb := mb) hw hD hctx ha' hp
   have htop : 8 * w ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47 := by

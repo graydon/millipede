@@ -35,10 +35,12 @@ a theorem proves it or when it is listed here.
 - A module whose imports do not all resolve to exports of the modules before it, or that imports a
   function returning more than two words or whose entry its module's potentials do not certify,
   which `moduleOf` does not export, is outside `Comp.X64.link_sound_compiled`
-  (Millipede/Link/EntryTrace.lean). The theorem takes the link's objects as a hypothesis: every
-  function of a module whose symbol the link defines is among the linked program's functions,
-  which the link that leaves out the functions the entry does not reach meets, but no theorem
-  derives it from `Mod.linkImage`.
+  (Millipede/Link/EntryTrace.lean). Its corollary `Comp.X64.link_sound_image`
+  (Millipede/Link/LinkImage.lean) is stated for the image `Mod.linkImage` returns and derives the
+  linked program's functions and its entry function from the link, but still takes as hypotheses
+  that the objects are the assembly of that program (`ImageFacts.objects`), the stack bound and
+  the region's address. The objects fact fails if a function the link leaves out has the name of
+  a kept buffer or of the data region, which `Mod.linkImage` does not refuse.
 
 ## Still refused by `compile` (open)
 

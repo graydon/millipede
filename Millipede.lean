@@ -236,7 +236,6 @@ public import Millipede.RegAlloc.ModCongr
 public import Millipede.Object.ModuleBlocks
 public import Millipede.Object.ModuleLock
 public import Millipede.Object.ModuleShape
-public import Millipede.Object.ModuleBase
 public import Millipede.Object.ModuleAlloc
 public import Millipede.Object.ModuleLive
 public import Millipede.Object.ModuleBudget
@@ -328,4 +327,5 @@ public import Millipede.Link.EntryStart
 public import Millipede.Link.EntryStack
 public import Millipede.Link.EntryTrace
 public import Millipede.Link.LinkSource
+public import Millipede.Link.LinkImage
 public import Millipede.Link.ModuleReturns

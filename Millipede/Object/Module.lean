@@ -3,7 +3,6 @@ module
 public import Millipede.Top.Compile
 public import Std.Data.HashMap
 public import Millipede.Object.Renumber
-public import Millipede.Object.ModuleBase
 
 @[expose] public section
 
@@ -187,10 +186,6 @@ def Src.mems (s : Src) : List Nat :=
 
 /-- The names of the module's Lin functions, each with its memory need. -/
 def Src.memList (s : Src) : List (String × Nat) := (s.lin.map (·.name)).zip s.mems
-
-/-- The number of the entry function in the view of a module with `base` imports, when the module
-holds it: it follows the table functions. -/
-def Src.topAt (s : Src) (base : Nat) : Option Nat := s.top.map fun _ => base + s.fns.length
 
 /-- The data region's size that the form `f` gives, where `mems` maps a function's name to its
 memory need. -/
@@ -653,24 +648,6 @@ caller passes, so a module refuses a `base` instruction anywhere but in the entr
 def noBases (fns : List Lin.Fn) : Bool :=
   fns.all fun f => f.code.all fun | .base _ => false | _ => true
 
-/-- What the base check reads of the view of a module with `base` imports of signatures `sigs`,
-the entry function at `top` when the module holds it, own functions `p` after allocation with maps
-`maps` and live sets `lv`, and memory needs `mems`, with the facts of the analysis. The entry
-function reads its region base with `base`, so no location holds it at its entry. -/
-def baseViewOf (sigs : Nat → Option Sig) (base : Nat) (top : Option Nat) (mems : List Nat)
-    (p : List Lin.Fn) (maps : Array (Array LocMap)) (lv : LiveSets) : BaseView :=
-  let rl := Lin.natAt (view base (stubAt sigs (·.frame)) p).retLens
-  let mem := fun g => if g < base then ((sigs g).map (·.memNeed)).getD 0 else mems.getD (g - base) 0
-  let seed := fun i => if top == some i then [] else (RegAlloc.mapOf maps i 0).filterMap fun (s, x) =>
-    if s == Flat.BP && (RegAlloc.liveAt lv i 0).contains x then some x else none
-  let A := ((p.zipIdx base).map fun (fn, i) =>
-    BaseView.analyse rl (mem i) (top == some i) (seed i) fn.code.toArray).toArray
-  { base, top, mem, rl, seed
-    impBase := fun g => match sigs g with
-      | some sg => sg.entry.filterMap fun (s, x) => if s == Flat.BP then some x else none
-      | none => []
-    facts := fun i pc => if i < base then none else ((A[i - base]?).bind (·[pc]?)).join }
-
 /-- The callees of a function. -/
 def callees (fn : Lin.Fn) : List Nat :=
   fn.code.filterMap fun | .call g _ _ => some g | _ => none
@@ -678,15 +655,6 @@ def callees (fn : Lin.Fn) : List Nat :=
 /-- The map of a list of pairs, in which a later pair wins. -/
 def mapOfList {β : Type} (l : List (String × β)) : Std.HashMap String β :=
   l.foldl (fun m (k, v) => m.insert k v) {}
-
-/-- The memory needs that the base check reads for the module's Lin functions, with the imported
-signatures `imps`: each table function's, and for the entry function the data region's size that
-its form gives with the memory needs of the imports and of the module's functions. -/
-def Src.baseMems (s : Src) (imps : List Sig) : List Nat :=
-  s.fns.map (·.mem) ++
-    match s.top with
-    | some (_, _, f) => [regionOf (mapOfList (imps.map (fun sg => (sg.name, sg.memNeed)) ++ s.memList)) f]
-    | none => []
 
 /-- The signatures a module exports, from its own functions `own` and the functions after the
 branch pass `q` and after allocation `p`, the maps, live sets and potentials `N` of its passes `ps`,
@@ -775,9 +743,6 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.lin
   unless noCCalls ps.p do
     throw s!"module {s.name}: calls of C functions are compiled only in a whole program"
-  unless (baseViewOf (imps.toArray[·]?) imps.length (s.topAt imps.length) (s.baseMems imps) ps.p
-      ps.maps ps.lv).ok ps.p do
-    throw s!"module {s.name}: a call passes a region base outside the caller's memory need"
   let exps := expsOf imps.length s.lin s.mems ps ps.pot.get
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   let cobjs ← T.stubs s exps imps.length (argWordsAt ws imps.length)

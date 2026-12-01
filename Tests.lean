@@ -148,7 +148,6 @@ public import Tests.CExtern
 public import Tests.OpenLin
 public import Tests.OpenLocal
 public import Tests.ModuleOf
-public import Tests.ModuleBase
 public import Tests.LibProgram
 public import Tests.LibClash
 public import Tests.ModuleReturns

@@ -37,44 +37,17 @@ theorem Part.symAt_fnSym (P : Part) (symTab : String → Option UInt64) (b : UIn
     P.symAt symTab b (Sel.fnSym g) = symTab (fwdOf P.s P.out (Sel.fnSym g)) := by
   simp [Part.symAt, fnSym_ne_memSym]
 
-/-- The own functions of a compiled module call no C function, because the selector refuses such
-calls on Linux. -/
-theorem Part.cStack_own {P : Part} (hs : P.Selected) {j : Nat} {fn : Lin.Fn}
-    (hj : P.passes.p[j]? = some fn) : ∀ ins ∈ fn.code, ins.cStack = 0 := by
-  have hl : P.sel.length = P.passes.p.length := (length_mapM_ok hs).trans List.length_zipIdx
-  obtain ⟨r, hr⟩ : ∃ r, P.sel[j]? = some r := ⟨_, List.getElem?_eq_getElem (by
-    have := (List.getElem?_eq_some_iff.1 hj).1; omega)⟩
-  obtain ⟨x, hx, hf⟩ := mapM_ok_get hs j r hr
-  simp only [List.getElem?_zipIdx, hj, Option.map_some, Option.some.injEq] at hx
-  subst hx
-  -- the module's selection of the function is the view's, whose instructions refuse C calls
-  have hf' : Sel.selFn (P.selV 0) (P.viewM 0) (P.base + j) fn = .ok r := by
-    rw [Part.selFn_own P 0 hj]; exact hf
-  unfold Sel.selFn at hf'
-  split at hf'
-  · simp only [bind, Except.bind] at hf'
-    split at hf'
-    · cases hf'
-    · rename_i q hq
-      exact cStack_of_selCode hq
-  · cases hf'
-
 /-- The open bound of an own function of a compiled module is one word or more and a whole number
-of words, under any imports whose number is the module's. -/
-theorem Part.open_words {P : Part} (hs : P.Selected) {imps : List Export} (hI : imps.length = P.base)
+of words, under any imports whose number is the module's, because its frame holds the return
+address and a C call counts its declared stack rounded up to whole words. -/
+theorem Part.open_words {P : Part} {imps : List Export} (hI : imps.length = P.base)
     {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) :
     ∃ w, (needsOpen P.frameModel (imps.map (Export.imp P.k)) (viewP P.out P.passes)).getD (P.base + j) 0 =
       8 * (w + 1) := by
-  have hdrop : (viewP P.out P.passes).funs.drop (imps.map (Export.imp P.k)).length = P.passes.p := by
-    simp [viewP, view, hI]
   refine needsOpen_words P.k (Compile.x64C P.o)
     (fun im him => by
       obtain ⟨e, -, rfl⟩ := List.mem_map.1 him
       exact Export.imp_stack_dvd P.k e)
-    (fun f hf => by
-      rw [hdrop] at hf
-      obtain ⟨j', hj'⟩ := List.mem_iff_getElem?.1 hf
-      exact Part.cStack_own hs hj')
     (by simp [hI]) (by rw [viewP_own]; exact hj)
 
 /-- A caller's entry of export `j` of a compiled module whose code is loaded is an entry of the
@@ -258,7 +231,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
   have hS : sg.stack =
       (needsOpen P.frameModel (imps.map (Export.imp P.k)) (viewP P.out P.passes)).getD (P.base + j) 0 := by
     rw [← hsgdef]; rfl
-  obtain ⟨w, hw⟩ := Part.open_words hs hI hj
+  obtain ⟨w, hw⟩ := Part.open_words hI hj
   have hsw : sg.stack = 8 * (w + 1) := hS.trans hw
   have hown : ∀ x, sg.Owned (sg.baseOf s.regs args) args x ↔ Memory.InRange D RM x := by
     intro x; rw [← hsgdef]; simp [Sig.Owned, Part.sig, Memory.InRange]
