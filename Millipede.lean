@@ -358,5 +358,6 @@ public import Millipede.Link.SrcOpen
 public import Millipede.Link.SrcLock
 public import Millipede.Link.SrcImps
 public import Millipede.Link.SrcDom
+public import Millipede.Link.SrcOpenProg
 public import Millipede.Link.SrcOpenLower
 public import Millipede.Link.ModuleReturns

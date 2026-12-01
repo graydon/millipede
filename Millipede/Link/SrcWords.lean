@@ -83,28 +83,40 @@ theorem nameCounts_getD (n : String) : ∀ (fs : List Tab.Fn) (m : Std.HashMap S
     rw [List.foldl_cons, nameCounts_getD n fs, Std.HashMap.getD_insert, List.countP_cons]
     by_cases h : f.name = n <;> simp [h] <;> omega
 
-/-- A function of the named table `Tab.nameFns fs` whose name is that of function `g` of `fs`, a
-name without `#`, has the words of function `g`. The naming only adds a `#` suffix, and only to a
-name that two functions share, so the function keeps its name and is the only one with it. -/
-theorem nameFns_words {fs : List Tab.Fn} {g : Nat} {fn fn' : Tab.Fn} (hg : fs[g]? = some fn)
-    (hhash : '#' ∉ fn.name.toList) (h' : fn' ∈ Tab.nameFns fs) (hname : fn'.name = fn.name) :
-    fn'.words = fn.words := by
-  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem h'
-  simp only [Tab.nameFns, List.getElem_mapIdx] at hname ⊢
-  have hi' : i < fs.length := by simpa [Tab.nameFns] using hi
+/-- The only function of the named table `Tab.nameFns fs` that has the name of function `g` of
+`fs`, a name without `#`, is function `g`. The naming only adds a `#` suffix, and only to a name
+that two functions share. -/
+theorem nameFns_index {fs : List Tab.Fn} {g i : Nat} {fn fn' : Tab.Fn} (hg : fs[g]? = some fn)
+    (hhash : '#' ∉ fn.name.toList) (hi : (Tab.nameFns fs)[i]? = some fn') (hname : fn'.name = fn.name) :
+    i = g := by
+  have hi' : i < fs.length := by simpa [Tab.nameFns] using (List.getElem?_eq_some_iff.1 hi).1
+  simp only [Tab.nameFns, List.getElem?_mapIdx, List.getElem?_eq_getElem hi', Option.map_some,
+    Option.some.injEq] at hi
+  subst hi
   simp only [Tab.fnNames, Array.getElem?_mapIdx, List.getElem?_toArray, List.getElem?_eq_getElem hi',
     Option.map_some, Option.getD_some] at hname
   split at hname
-  · rename_i hc
-    exfalso; apply hhash; rw [← hname]; simp [String.toList_append]
+  · exfalso; apply hhash; rw [← hname]; simp [String.toList_append]
   · rename_i hc
     by_cases hig : i = g
-    · subst hig; simp_all
+    · exact hig
     · exfalso; apply hc
       rw [nameCounts_getD]
       have := two_le_countP (·.name == fs[i].name) fs i g fs[i] fn (List.getElem?_eq_getElem hi') hg
         (by simp) (by simp [hname]) hig
       simp; omega
+
+/-- A function of the named table `Tab.nameFns fs` whose name is that of function `g` of `fs`, a
+name without `#`, has the words of function `g`, because it is function `g` (`nameFns_index`). -/
+theorem nameFns_words {fs : List Tab.Fn} {g : Nat} {fn fn' : Tab.Fn} (hg : fs[g]? = some fn)
+    (hhash : '#' ∉ fn.name.toList) (h' : fn' ∈ Tab.nameFns fs) (hname : fn'.name = fn.name) :
+    fn'.words = fn.words := by
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem h'
+  have hig := nameFns_index hg hhash (List.getElem?_eq_getElem hi) hname
+  subst hig
+  obtain ⟨n, hn⟩ := Tab.nameFns_get fs i fn hg
+  rw [List.getElem?_eq_getElem hi, Option.some.injEq] at hn
+  rw [hn]
 
 /-- Every function of the table with private copies whose name holds no `%` has the name and words
 of a function of the table before the copies, because the copies' names hold `%` and the other
@@ -124,6 +136,16 @@ theorem privatize_fns {modOf : String → String} {top : String} {noInline : Lis
     subst hpr
     exfalso; apply hpct; simp [Mod.copyName, String.toList_append]
 
+/-- Three checks followed by a result give that result only when all three hold. -/
+theorem unless3_ok {α : Type} {a b c : Bool} {e1 e2 e3 : String} {x y : α}
+    (h : (do
+      unless a do throw e1
+      unless b do throw e2
+      unless c do throw e3
+      pure x : Except String α) = .ok y) : a = true ∧ b = true ∧ c = true ∧ x = y := by
+  cases a <;> cases b <;> cases c <;>
+    simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+
 /-- The driver accepts its added functions with `Mod.extrasNamed`, and its modules are the result
 of `Mod.split` on the lowered program with the added functions and private copies. -/
 theorem driverSplit_split {o : Compile.Options} {modOf : String → String} {top : String}
@@ -142,10 +164,7 @@ theorem driverSplit_split {o : Compile.Options} {modOf : String → String} {top
     split at hc
     · assumption
     · cases hc
-  have hsrcs : srcs' = srcs := by
-    revert h
-    split <;> (try split) <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
-  subst hsrcs
+  obtain ⟨-, -, -, rfl⟩ := unless3_ok h
   exact ⟨hnamed, l, _, _, _, _, hs⟩
 
 /-- Export `j` of a module has the name of the module's function `j`. -/
@@ -156,6 +175,32 @@ theorem expsOf_name {base : Nat} {own : List Lin.Fn} {mems : List Nat} {ps : Mod
   cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
     simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
   exact ⟨_, rfl, by subst h; rfl⟩
+
+/-- Export `j` of a compiled module, whose signature names a function other than the entry
+function, is the module's table function `j`, and its Lin function is that function linearized.
+The module's Lin functions are its table functions linearized, followed only by the entry
+function, which is named `entrySym`. -/
+theorem Part.exportFn {P : Part} (hC : P.Compiled) {j : Nat} {sg : Mod.Sig} {name : String}
+    (hexp : P.out.exports[j]? = some sg) (hsg : sg.name = name) (hent : name ≠ Mod.entrySym) :
+    ∃ hj : j < P.s.fns.length, P.s.fns[j].name = name ∧ P.s.lin[j]? = some (Lin.linFn P.s.fns[j]) := by
+  rw [hC.run.exports] at hexp
+  obtain ⟨fo, hfo, hname⟩ := expsOf_name hexp
+  have hj : j < P.s.fns.length := by
+    -- past the table's functions is only the entry function
+    refine Nat.lt_of_not_le fun hj => ?_
+    simp only [Mod.Src.lin] at hfo
+    rw [List.getElem?_append_right (by simpa using hj)] at hfo
+    split at hfo
+    · simp only [List.getElem?_singleton] at hfo
+      split at hfo
+      · cases hfo
+        exact hent (hsg ▸ hname)
+      · cases hfo
+    · simp at hfo
+  have hfj : fo = Lin.linFn P.s.fns[j] := by
+    simp [Mod.Src.lin, List.getElem?_append_left, hj] at hfo; exact hfo.symm
+  subst hfj
+  exact ⟨hj, by rw [← hsg, hname]; rfl, by simp [Mod.Src.lin, List.getElem?_append_left, hj]⟩
 
 /-- The module records for an export that is a function of `extras` itself the words of `callOps`
 of that function, which is the number of words its C entry stub assumes. The export is the module's
@@ -179,25 +224,7 @@ theorem exportWords {o : Compile.Options} {modOf : String → String} {top : Str
   have hhash' : '#' ∉ src.fn.name.toList := by simpa using hhash
   have hpct' : '%' ∉ src.fn.name.toList := by simpa using hpct
   -- export `j` is the module's function `j`, which has the export's name
-  rw [hC.run.exports] at hexp
-  obtain ⟨fo, hfo, hname⟩ := expsOf_name hexp
-  have hj : j < P.s.fns.length := by
-    -- past the table's functions is only the entry function, whose name no extra has
-    refine Nat.lt_of_not_le fun hj => ?_
-    simp only [Mod.Src.lin] at hfo
-    rw [List.getElem?_append_right (by simpa using hj)] at hfo
-    split at hfo
-    · simp only [List.getElem?_singleton] at hfo
-      split at hfo
-      · cases hfo
-        simp only [hsrc] at hname
-        simp [hname] at hent
-      · cases hfo
-    · simp at hfo
-  have hfj : fo = Lin.linFn P.s.fns[j] := by
-    simp [Mod.Src.lin, List.getElem?_append_left, hj] at hfo; exact hfo.symm
-  subst hfj
-  have hfname : P.s.fns[j].name = src.fn.name := by rw [← hsrc, hname]; rfl
+  obtain ⟨hj, hfname, -⟩ := Part.exportFn hC hexp hsrc (by simpa using hent)
   have hw : Mod.argWordsAt P.s.words P.base (P.base + j) = P.s.fns[j].words := by
     simp only [Mod.argWordsAt, show ¬ P.base + j < P.base by omega, ↓reduceIte]
     simp [Mod.Src.words, hj]

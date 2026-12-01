@@ -35,15 +35,14 @@ a theorem proves it or when it is listed here.
   the module's view before the passes ends and meets its imports' preconditions from every entry
   that meets `SrcPre`. `exportRun_of` (Millipede/Link/SrcOpenLower.lean) proves it from
   `OpenLower.Statement`, which holds all that blocks it.
-- `Comp.X64.OpenLower.Statement` — Millipede/Link/SrcOpenLower.lean — that the view before the
-  passes of a module with a C-callable export renumbers into a Lin program `Q` (`OpenRenum`,
-  Millipede/Link/OpenRenum.lean) that holds the export's Flat body compiled, a self-jump and import
-  calls matched by name (`Lin.ImpsMatch`), and that the open Flat run of the body (`onextN`,
+- `Comp.X64.OpenLower.Statement` — Millipede/Link/SrcOpenLower.lean — that in `openProg`, the
+  whole program's linearized table with the added functions, the calls of imports match the imports
+  of a name map (`Lin.ImpsMatch`), and that the open Flat run of the export's body (`onextN`,
   Millipede/Link/FlatOpen.lean) ends inside the data region with every import call meeting the
-  import's precondition (`OpenEndsAt`). `exportRun_of` proves `ExportRun.Statement` from it. Three
-  things block it. `Q` is the whole program's linearized table plus a self-jump, and that the view
-  renumbers into it asks a proof through `Mod.privatize` and `Mod.split`, or a driver check that
-  decides `OpenRenum` per module. `Lin.ImpsMatch` keys imports by the Flat callee name, but
+  import's precondition (`OpenEndsAt`). `exportRun_of` proves `ExportRun.Statement` from it, with
+  `openLower_prog` (Millipede/Link/SrcOpenProg.lean) for the rest: the view renumbers into
+  `openProg` by the driver's per-module check `Mod.openCheck`, and `openProg` holds the body compiled
+  and a self-jump. Two things block it. `Lin.ImpsMatch` keys imports by the Flat callee name, but
   `Lin.Compiled` matches functions by code and one callee name can stand for several hoisted
   functions (`f#h`), of which a module may import some and not others, so the open Flat semantics
   needs imports keyed by the hoisted callee rather than its name. The run needs the lowering's

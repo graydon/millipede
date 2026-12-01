@@ -78,7 +78,9 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
           (Mod.privatize modOf top o.opt.noInline
             (Mod.withExtras [] extras ⟨Flat.hoist fp, q.memBytes⟩)).origOf = true
       · by_cases hlast : srcs'.getLast?.any (·.top.isSome) = true
-        · simp only [hck, hlast, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hd
+        · simp only [hck, hlast, ↓reduceIte] at hd
+          replace hd : srcs' = srcs := by
+            revert hd; split <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
           subst hd
           obtain ⟨renumbering, cov, hR, hin, hQ⟩ := Mod.foldCheck_spec hck
           exact ⟨T, srcs', _, renumbering, cov, outs, bs, fp, _, rfl, hsim, hm, hfp, hR, hin, hQ, hlast, ho,

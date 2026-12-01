@@ -538,6 +538,54 @@ def Mod.foldCheck (l : Compile.Lowered) (Q : Lin.Prog) (origOf : String → Stri
   Lin.Renum.check Q P fold.num (fun j => decide (j < Q.funs.length) && fold.covered j) &&
     RegAlloc.wfCheck Q
 
+/-- The table name of the function that the function named `n` copies, read with `origOf` only for
+the name of a private copy, which holds `%`. -/
+def Mod.origName (origOf : String → String) (n : String) : String :=
+  if n.toList.contains '%' then origOf n else n
+
+/-- The number of each function in the Lin functions `funs`, by name. When two functions share a
+name, the later one's number is kept. -/
+def Mod.openIdx (funs : List Lin.Fn) : Std.HashMap String Nat :=
+  funs.zipIdx.foldl (fun h (f, i) => h.insert f.name i) {}
+
+/-- The number in the whole program's linearized table, with numbers by name `idx`, of function
+`g` of a module's view whose imports are named `imports` and whose own functions are `own`: the
+number of the function of the name, or of the function that a private copy copies. -/
+def Mod.openRen (idx : Std.HashMap String Nat) (origOf : String → String) (imports : List String)
+    (own : List Lin.Fn) (g : Nat) : Nat :=
+  let name := if g < imports.length then imports.getD g ""
+    else ((own[g - imports.length]?).map (·.name)).getD ""
+  idx.getD (Mod.origName origOf name) 0
+
+/-- Whether function `g` of a module's view, with `base` imports and own functions `own`, is an own
+function other than the entry function. -/
+def Mod.openKeep (base : Nat) (own : List Lin.Fn) (g : Nat) : Bool :=
+  decide (base ≤ g) && match own[g - base]? with
+    | some fn => fn.name != entrySym
+    | none => false
+
+/-- Whether the view of module `s` renumbers into the whole program's linearized functions `funs`,
+of which the first `n` are the table's, with numbers by name `idx` and the copied functions'
+names `origOf`. The imports go to distinct numbers. Each own function other than the entry
+function goes to a table function of its name, or of the name its copy copies, that no import
+goes to and that is the function with its calls renumbered, and it calls only imports and such
+functions. -/
+def Mod.openCheck (funs : List Lin.Fn) (n : Nat) (idx : Std.HashMap String Nat)
+    (origOf : String → String) (s : Src) : Bool :=
+  let base := s.imports.length
+  let renumbering := Mod.openRen idx origOf s.imports s.lin
+  let keep := Mod.openKeep base s.lin
+  let fa := funs.toArray
+  decide ((List.range base).map renumbering).Nodup &&
+  s.lin.zipIdx.all fun (fn, k) => !keep (base + k) ||
+    (decide (renumbering (base + k) < n) &&
+      (List.range base).all (fun g => renumbering g != renumbering (base + k)) &&
+      match fa[renumbering (base + k)]? with
+      | some fn' => fn'.name == Mod.origName origOf fn.name && fn'.frame == fn.frame &&
+          fn'.code == fn.code.map (Lin.Instr.ren renumbering) && fn'.ret == fn.ret &&
+          fn.code.all fun | .call g _ _ => decide (g < base) || keep g | _ => true
+      | none => false)
+
 /-- Whether the functions `extras` that the driver adds to a program can be found again by name in
 the modules: their names are distinct and nonempty, none of them is the entry function's name or
 holds the `#` of an instance name or the `%` of a private copy's name, and the table lowering
@@ -555,8 +603,9 @@ def Mod.checkExtras (extras : FnTable) : Except String Unit :=
 /-- The modules that `compileModular` splits program `p` into for target `t`: it optimises `p`,
 lowers it, adds the functions `extras` when `Mod.extrasNamed` accepts them, gives each module private copies of the functions of other
 modules that it calls, splits the program with `modOf` and `top`, and refuses the split unless the
-linearized program renumbers into the program the modules make together and the last module holds
-the entry function. -/
+linearized program renumbers into the program the modules make together, the last module holds
+the entry function, and each module's view renumbers into the linearized program with the added
+functions (`Mod.openCheck`). -/
 def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (p : Program) (t : Target) : Except String (List Src) := do
   let q := Mod.optimized o t p
@@ -568,6 +617,11 @@ def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : Str
     throw "modules: the modules' functions do not renumber the program's"
   unless srcs.getLast?.any (·.top.isSome) do
     throw "modules: the last module does not hold the entry function"
+  let tab := (Mod.withExtras [] extras l).tab
+  let funs := (Lin.linearizeTab tab 0).funs
+  let idx := Mod.openIdx funs
+  unless srcs.all (Mod.openCheck funs tab.funs.length idx cp.origOf) do
+    throw "modules: a module's functions do not renumber the program's with the added functions"
   pure srcs
 
 /-- The compiler that compiles program `p` module by module, as the driver does: it runs the Core
