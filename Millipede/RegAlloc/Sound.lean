@@ -589,7 +589,8 @@ def lockOfCheck {k c : Nat} (h : check P P' maps = true) (hF : frameOk k c P P' 
     clock := fun h => h.clock
     boundary := fun hR hs hb => rel_boundary (checked_of h) hR hs hb
     stackBytes := check_stackBytes h hF
-    wf := fun _ => check_wf h }
+    wf := fun _ => check_wf h
+    mem := (checked_of h).mem }
 
 /-- The checked allocation is a lock-step refinement, whose stack bound is no larger in the frame
 words of its classes. -/

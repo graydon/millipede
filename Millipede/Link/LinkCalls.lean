@@ -247,14 +247,14 @@ state after a reactor step that has not halted is at the reactor loop's test wit
 suspended. -/
 theorem lock_boundaries (hchk : Compile.checks p = true) (hsafe : p.Safe)
     (hl : Flat.lower p = .ok fp) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) Q k c)
-    (hmem : Q.mem = p.memBytes) {D : UInt64} (hD : D.toNat + Q.mem < 2 ^ 64) (oracle : Oracle)
+    {D : UInt64} (hD : D.toNat + Q.mem < 2 ^ 64) (oracle : Oracle)
     (N : Nat) :
     ∃ m z, N ≤ m ∧ (Lin.sem costModel D Q).run oracle Q.init m = some z ∧
       (z.stack = [] ∨ z.world.halted = true) := by
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl
     (by simp only [Compile.checks, Bool.and_eq_true] at hchk; exact hchk.2) (checks_lawful hchk)
     hsafe
-  have hD' : D.toNat + p.memBytes < UInt64.size := by rw [← hmem]; exact hD
+  have hD' : D.toNat + p.memBytes < UInt64.size := by rw [← show Q.mem = p.memBytes from L.mem]; exact hD
   let sim := lockSim hH hl L hD' oracle
   -- one source step, then related states at least `N` target steps later
   obtain ⟨i₁, t₁, m₁, hm₁, hR₁, -, -⟩ := sim.step (lockSim_init hH hl L hD' oracle) (s' := (1 : Nat)) rfl

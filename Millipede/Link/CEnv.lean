@@ -383,9 +383,9 @@ theorem step_next (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) (i : 
 /-- Step `i` of the run and the closed step from state `i` reach states that differ only in world
 and clock, with one halted flag. The run's step is the closed step, adding only events of symbols
 that are not C symbols, or a C call, where the closed step adds the call's one event and the run
-adds the C code's events and the call's declared cost under `p.sysCost sys`. -/
-theorem view (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {p : Program}
-    (hC : CFnsOf p R.P R.fns) (sys : SysCost) (i : Nat) :
+adds the C code's events and the call's declared cost under `sys.withC exts`. -/
+theorem view (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {exts : List (String × CExt)}
+    (hC : CFnsOf exts R.P R.fns) (sys : SysCost) (i : Nat) :
     (∀ w c, ({ R.run (i + 1) with world := w, clock := c } : Lin.State) =
       { R.next i with world := w, clock := c }) ∧
     (R.run (i + 1)).world.halted = (R.next i).world.halted ∧
@@ -394,7 +394,7 @@ theorem view (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {p : Progr
           e.sym ∉ R.fns.map CFn.sym) ∨
       ∃ e es, (R.next i).world.events = (R.run i).world.events ++ [e] ∧
         e.sym ∈ R.fns.map CFn.sym ∧ (R.run (i + 1)).world.events = (R.run i).world.events ++ es ∧
-        (R.run (i + 1)).clock = (R.next i).clock + (p.sysCost sys).event e) := by
+        (R.run (i + 1)).clock = (R.next i).clock + (sys.withC exts).event e) := by
   have hst := R.step_next hrun i
   rcases CStep.cases' (hrun.2 i) with ⟨hs, hn⟩ | hx
   · -- Lin's own step under the machine's oracle
@@ -423,7 +423,7 @@ theorem view (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {p : Progr
     obtain ⟨cx, hl, hc, -⟩ := hC.declared x hxf
     rw [hnx, he]
     refine ⟨fun _ _ => rfl, by simp [hw], .inr ⟨_, es, by rw [hw], List.mem_map_of_mem hxf, rfl, ?_⟩⟩
-    rw [show p.sysCost sys = sys.withC p.cExts from rfl, CFn.cost_event x hl hc]
+    rw [CFn.cost_event x hl hc]
 
 theorem W_events_succ (i : Nat) : (R.W (i + 1)).events =
     (R.W i).events ++ (R.next i).world.events.drop (R.run i).world.events.length := rfl
@@ -467,11 +467,11 @@ theorem env_answer (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {i :
 
 /-- Along the run, the closed world has the run's halted flag and its events are the run's
 collapsed, and the run's clock is the closed clock plus the declared cost of the C calls made. -/
-theorem inv (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {p : Program}
-    (hC : CFnsOf p R.P R.fns) (sys : SysCost) : ∀ i,
+theorem inv (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {exts : List (String × CExt)}
+    (hC : CFnsOf exts R.P R.fns) (sys : SysCost) : ∀ i,
     (R.W i).halted = (R.run i).world.halted ∧
     CCollapse (R.fns.map CFn.sym) (R.run i).world.events (R.W i).events ∧
-    (R.run i).clock = R.K i + cCost (R.fns.map CFn.sym) (p.sysCost sys) (R.W i).events
+    (R.run i).clock = R.K i + cCost (R.fns.map CFn.sym) (sys.withC exts) (R.W i).events
   | 0 => by
     refine ⟨rfl, ?_, ?_⟩
     · show CCollapse _ (R.run 0).world.events (R.run 0).world.events
@@ -503,8 +503,8 @@ theorem inv (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {p : Progra
         omega
 
 /-- The closed run is the Lin run of the program under the environment `env`. -/
-theorem lockstep (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {p : Program}
-    (hC : CFnsOf p R.P R.fns) :
+theorem lockstep (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {exts : List (String × CExt)}
+    (hC : CFnsOf exts R.P R.fns) :
     ∀ i, (Lin.sem R.costModel R.D R.P).run R.env R.P.init i = some (R.lin i)
   | 0 => by
     show some R.P.init = some { R.run 0 with world := (R.run 0).world, clock := (R.run 0).clock }
@@ -528,9 +528,9 @@ the source run under the environment `CRunData.env` chosen along it. The closed 
 environment is the Lin run of the program (`CRunData.lockstep`), whose worlds are the run's
 collapsed (`CRunData.inv`), so the Lin run's trace equality with the source and its schedule
 (`lin_sched`) carry over, and the run's clock exceeds the closed clock by the declared cost of the
-C calls, which the source's bound charges through `p.sysCost`. -/
+C calls, which the source's bound charges through `SysCost.withC exts`. -/
 theorem cEnv : CEnv.Statement := by
-  intro p fp k c P' fns hm hl hs L hC costModel D oracle run hD hrun cSyms costModel'
+  intro p fp k c P' fns exts hm hl hs L hC costModel D oracle run hD hrun cSyms costModel'
   let R : CRunData := ⟨costModel, D, P', fns, oracle, run⟩
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl
     (by simp only [Compile.checks, Bool.and_eq_true] at hm; exact hm.2) (checks_lawful hm) hs
@@ -564,19 +564,19 @@ theorem cEnv : CEnv.Statement := by
   rw [hclk, hclk] at hc
   have h1 : (R.W (μ (j + 1))).halted = (run (μ (j + 1))).world.halted := (hinv _).1
   have h3 : (run (μ (j + 1))).clock = R.K (μ (j + 1)) +
-      cCost cSyms (p.sysCost costModel.sys) (R.W (μ (j + 1))).events := (hinv _).2.2
+      cCost cSyms (costModel.sys.withC exts) (R.W (μ (j + 1))).events := (hinv _).2.2
   have h3' : (run (μ j)).clock = R.K (μ j) +
-      cCost cSyms (p.sysCost costModel.sys) (R.W (μ j)).events := (hinv _).2.2
+      cCost cSyms (costModel.sys.withC exts) (R.W (μ j)).events := (hinv _).2.2
   obtain ⟨t, ht⟩ := R.W_prefix hle
   refine ⟨hle, fun hh => hbd (by show (R.W _).halted = false; rw [h1]; exact hh),
     by rw [← hev j]; exact (hinv _).2.1, ?_⟩
   -- the run's clock is the closed clock plus the declared cost of the C calls made
   have e1 : p.events R.env j = eventsBefore p R.env j ++ t := by rw [← hev j, ← ht, hbefore]
   have hst := p.stepSteps_le_stepCost R.env costModel j
-  have hcc := cCost_le cSyms (p.sysCost costModel.sys) t
+  have hcc := cCost_le cSyms (costModel.sys.withC exts) t
   show (run (μ (j + 1))).clock - (run (μ j)).clock ≤ p.stepCost j R.env costModel +
-    ((p.sysCost costModel.sys).trace (p.events R.env j) -
-      (p.sysCost costModel.sys).trace (eventsBefore p R.env j))
+    ((costModel.sys.withC exts).trace (p.events R.env j) -
+      (costModel.sys.withC exts).trace (eventsBefore p R.env j))
   rw [h3, h3', hev j, hbefore, e1, SysCost.trace_append, cCost_append]
   omega
 

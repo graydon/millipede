@@ -249,7 +249,8 @@ def lockStep (h : Renum P Q renumbering keep) (hwf : P.Wf → Q.Wf) : RegAlloc.L
       refine ⟨by simp [State.ren, hst], fn.renN renumbering nm, l, hq, ?_⟩
       simp only [Fn.renN, List.getElem?_map, State.ren, hc, Option.map_some, Instr.ren]
     stackBytes := fun frameModel => by rw [FrameModel.words_zero, h.stackBytes_eq]; exact Nat.le_refl _
-    wf := hwf }
+    wf := hwf
+    mem := h.mem }
 
 /-- The lock-step refinement of `Q` by `P` when `P` renumbers into `Q`, read backwards: `P` may hold
 several copies of one function of `Q` under different numbers, which `renumbering` sends to that
@@ -278,7 +279,8 @@ def lockBack (h : Renum P Q renumbering keep) (hin : ∀ i, keep i = true → i 
       obtain ⟨x, hx, he⟩ := hc
       cases x <;> simp_all [Instr.ren]
     stackBytes := fun frameModel => by rw [FrameModel.words_zero, h.stackBytes_eq]; exact Nat.le_refl _
-    wf := fun _ => hwf }
+    wf := fun _ => hwf
+    mem := h.mem.symm }
 
 /-- `lockStep` as a refinement. -/
 def lock (h : Renum P Q renumbering keep) (hwf : P.Wf → Q.Wf) : RegAlloc.Lock P Q 0 0 :=
@@ -308,6 +310,7 @@ def lockAfter {P0 : Prog} {k c : Nat} (L : RegAlloc.Lock P0 P k c) (h : Renum P 
     exact (h.lockStep hwf).boundary h₂ ht1 ht2
   stackBytes frameModel := by rw [h.stackBytes_eq]; exact L.stackBytes frameModel
   wf hw := hwf (L.wf hw)
+  mem := h.mem.trans L.mem
 
 /-! ### The check -/
 

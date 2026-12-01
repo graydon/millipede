@@ -188,6 +188,8 @@ structure Lock (P P' : Prog) (k c : Nat) where
     t.stack = [] ∧ ∃ fn l, P'.funs[t.fn]? = some fn ∧ fn.code[t.pc]? = some (.jz (.imm 1) l)
   stackBytes : ∀ frameModel, P'.stackBytes (frameModel.words k c) ≤ P.stackBytes frameModel
   wf : P.Wf → P'.Wf
+  /-- the refinement keeps the size of the data region -/
+  mem : P'.mem = P.mem
 
 /-- A lock-step refinement: a relation under which `P'` takes one step for each step of `P`, with
 the other laws of `Lock`. -/
@@ -203,6 +205,8 @@ structure LockStep (P P' : Prog) (k c : Nat) where
     t.stack = [] ∧ ∃ fn l, P'.funs[t.fn]? = some fn ∧ fn.code[t.pc]? = some (.jz (.imm 1) l)
   stackBytes : ∀ frameModel, P'.stackBytes (frameModel.words k c) ≤ P.stackBytes frameModel
   wf : P.Wf → P'.Wf
+  /-- the refinement keeps the size of the data region -/
+  mem : P'.mem = P.mem
 
 /-- A lock-step refinement is a refinement with the index `Unit`. -/
 def LockStep.lock {P P' : Prog} {k c : Nat} (L : LockStep P P' k c) : Lock P P' k c where
@@ -217,6 +221,7 @@ def LockStep.lock {P P' : Prog} {k c : Nat} (L : LockStep P P' k c) : Lock P P' 
   boundary := L.boundary
   stackBytes := L.stackBytes
   wf := L.wf
+  mem := L.mem
 
 /-- A lock-step refinement follows a run of `P` with a run of `P'` of the same length. -/
 theorem LockStep.run {P P' : Prog} {k c : Nat} (L : LockStep P P' k c) {costModel : CostModel} {D : UInt64}
@@ -259,7 +264,8 @@ def id (Q : Prog) (k c : Nat) : Lock Q Q k c := LockStep.lock
     clock := fun h => h ▸ rfl
     boundary := fun h h1 h2 => h ▸ ⟨h1, h2⟩
     stackBytes := fun frameModel => Sel.stackBytes_words_le frameModel k c Q
-    wf := fun h => h }
+    wf := fun h => h
+    mem := rfl }
 
 /-- A refinement whose frames fit in the words of `(k, c)` fits in those of any `(k', c')` that
 give no frame more words. -/
@@ -276,6 +282,7 @@ def weaken (L : Lock Q Q' k c) {k' c' : Nat} (h : ∀ F, Sel.frameW k' c' F ≤ 
   stackBytes frameModel := Nat.le_trans (Sel.stackBytes_mono (frameModel₁ := frameModel.words k' c') (frameModel₂ := frameModel.words k c)
     (fun F => frameModel.mono (h F)) Q') (L.stackBytes frameModel)
   wf := L.wf
+  mem := L.mem
 
 /-- The refinement as a forward simulation with factor `1`: some target steps for each step, or
 none while the index decreases. -/
@@ -319,6 +326,7 @@ def transWith {Q'' : Prog} {k₁ c₁ k₂ c₂ : Nat} (L₁ : Lock Q Q' k₁ c�
     exact L₂.boundary h₂ ht1 ht2
   stackBytes := hs
   wf h := L₂.wf (L₁.wf h)
+  mem := L₂.mem.trans L₁.mem
 
 /-- A refinement counted in whole frames (`(0, 0)`), followed by another, is one: the first pass
 changes no frame, so the second's stack bound in the words of `(k, c)` bounds the composition's. -/

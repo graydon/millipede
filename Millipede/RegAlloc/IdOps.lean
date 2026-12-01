@@ -131,6 +131,7 @@ def Lock.idOps (P : Prog) : Lock P (idOps P) 0 0 := LockStep.lock
       obtain ⟨fn, l, hf, hc⟩ := h2
       exact ⟨h1, idOpsFn fn, l, by simp [RegAlloc.idOps, hf], by simp [idOpsFn, hc, idOp]⟩
     stackBytes := fun frameModel => by rw [FrameModel.words_zero]; exact stackBytes_idOps frameModel P
-    wf := wf_idOps }
+    wf := wf_idOps
+    mem := rfl }
 
 end Millipede.RegAlloc

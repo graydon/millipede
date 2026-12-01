@@ -230,7 +230,7 @@ def UnitOf.objectC {β : Type} (get : β → Except String Compile.Lowered) (o :
   if x64Linux.wordBits ∉ u.widths then .error (u.widthMsg x64Linux) else
   match u.sec? x64Linux.name with
   | none => .error s!"compile: the unit {u.name} holds no program for the target {x64Linux.name}"
-  | some s => (Compile.objLinkCands get o (u.codeFor s o).cands).bind Compile.SysObject.ofLink
+  | some s => (Compile.objLinkCands get o u.cExts (u.codeFor s o).cands).bind Compile.SysObject.ofLink
 
 /-- How the program of a unit with C functions `cs` and Lin stack bound `stack` bounds its stack
 when it runs from a system linker's executable: by `stack` bytes when every C function declares

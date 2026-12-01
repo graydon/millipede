@@ -454,5 +454,6 @@ def lock (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) : Lock P (ins
       simp [hp, fnWith, hi, shift]
   stackBytes frameModel := by rw [FrameModel.words_zero]; exact stackBytes_le frameModel
   wf := wf
+  mem := rfl
 
 end Millipede.RegAlloc.EntryCopy

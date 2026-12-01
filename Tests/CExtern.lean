@@ -173,6 +173,18 @@ def undefsC : List String :=
 #guard undefsC = ["c_count", "c_add"]
 #guard (Compile.objectC pC).isOk
 
+/-- The compile checks each C call against the program's declarations with `cCallsOk`, so `pC`
+compiled against no declarations or against a declaration of `c_add` with a different stack is
+refused, and `pC` declares a cost and a stack for each of its C functions, as `objLinkC_sound`
+asks. -/
+def pCAgainst (exts : List (String × CExt)) : Bool :=
+  (Compile.objLinkCands Thunk.get {} exts (Compile.front {} pC x64Linux).cands).isOk
+
+#guard pCAgainst pC.cExts
+#guard !pCAgainst []
+#guard !pCAgainst (pC.cExts.map fun x => if x.1 == "c_add" then (x.1, { x.2 with stack := some 8 }) else x)
+#guard Comp.X64.cDeclared pC.cExts
+
 /-- The relocation types that the object of `pC` writes for its references to undefined symbols,
 read from the `r_info` word of each relocation entry. Each is `R_X86_64_PLT32`, as the psABI asks
 of a call of a function the object does not define. Seeded bug, checked by hand: with `x64`'s

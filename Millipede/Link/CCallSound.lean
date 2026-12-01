@@ -36,17 +36,17 @@ source environment `oracle'` such that the machine never gets stuck, its traces 
 source's traces under `oracle'`, it keeps its stack within the selected program's bound, and at
 the end of each reactor step its trace collapses onto the source's trace exactly, with the
 instructions of the step at most the step's static cost plus the declared cost, under
-`p.sysCost`, of the events the step adds. The hypotheses are those of `CCallSound.Statement`, with
+`SysCost.withC exts`, of the events the step adds. The hypotheses are those of `CCallSound.Statement`, with
 the loader's start replaced by an `Init` state in a memory of the context. `cRun_of` derives it
 from `CDrive.Statement` and `CEnv.Statement`. -/
 def CRun.Statement : Prop :=
   ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (mb : Sel.Flags)
-    (A : Asm.Prog Millipede.X64.arch) (fns : List CFn),
+    (A : Asm.Prog Millipede.X64.arch) (fns : List CFn) (exts : List (String × CExt)),
     Compile.checks p = true → Flat.lower p = .ok fp → p.Safe → Millipede.X64.KC k c →
-    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c → P'.mem = p.memBytes →
+    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c →
     Millipede.X64.select k c P' mb Compile.cPlat = .ok A →
     Millipede.X64.budgetAt (k, c) Millipede.X64.costModel P' mb Compile.cPlat = true →
-    CFnsOf p P' fns →
+    CFnsOf exts P' fns →
     ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64) (lo N : Nat)
       (m₀ : MState Regs), (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
       (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D p.memBytes fns →
@@ -54,7 +54,7 @@ def CRun.Statement : Prop :=
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux m₀ oracle
         let cSyms := fns.map CFn.sym
-        let costModel := { x64Linux.costModel with sys := p.sysCost x64Linux.costModel.sys }
+        let costModel := { x64Linux.costModel with sys := x64Linux.costModel.sys.withC exts }
         ∃ oracle' : Oracle,
           m.NeverStuck ∧ CTraceEq cSyms m.trace (p.events oracle') ∧
           m.StackWithin (P'.stackBytes (Millipede.X64.frameModel.words k c)) ∧
@@ -131,12 +131,12 @@ instructions by which the Lin clock advances. `cDrive_of` in Millipede/Link/CDri
 from the driver's laws for the selected code, `CDriveLaws.Statement`. -/
 def CDrive.Statement : Prop :=
   ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (mb : Sel.Flags)
-    (A : Asm.Prog Millipede.X64.arch) (fns : List CFn),
+    (A : Asm.Prog Millipede.X64.arch) (fns : List CFn) (exts : List (String × CExt)),
     Compile.checks p = true → Flat.lower p = .ok fp → p.Safe → Millipede.X64.KC k c →
-    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c → P'.mem = p.memBytes →
+    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c →
     Millipede.X64.select k c P' mb Compile.cPlat = .ok A →
     Millipede.X64.budgetAt (k, c) Millipede.X64.costModel P' mb Compile.cPlat = true →
-    CFnsOf p P' fns →
+    CFnsOf exts P' fns →
     ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64) (lo N : Nat)
       (m₀ : MState Regs), (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
       (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D p.memBytes fns →
@@ -158,15 +158,16 @@ state's events collapse onto a prefix of a source trace and each source trace is
 a state's events collapse onto. There are monotone Lin positions `β k` at reactor-step boundaries,
 with `β 0 = 0`, at which the events collapse onto the source trace after reactor step `k`, and the
 clock advances between them by at most the step's static cost plus the declared cost, under
-`p.sysCost`, of the events the step adds. -/
+`SysCost.withC exts`, of the events the step adds. -/
 def CEnv.Statement : Prop :=
-  ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (fns : List CFn),
+  ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (fns : List CFn)
+    (exts : List (String × CExt)),
     Compile.checks p = true → Flat.lower p = .ok fp → p.Safe →
-    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c → CFnsOf p P' fns →
+    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c → CFnsOf exts P' fns →
     ∀ (costModel : CostModel) (D : UInt64) (oracle : Oracle) (run : Nat → Lin.State),
       D.toNat + p.memBytes < UInt64.size → CRunOf costModel D P' fns oracle run →
       let cSyms := fns.map CFn.sym
-      let costModel' := { costModel with sys := p.sysCost costModel.sys }
+      let costModel' := { costModel with sys := costModel.sys.withC exts }
       ∃ oracle' : Oracle,
         (∀ i, ∃ k ss, CCollapse cSyms (run i).world.events ss ∧ ss <+: p.events oracle' k) ∧
         (∀ k, ∃ i ss, p.events oracle' k <+: ss ∧ CCollapse cSyms (run i).world.events ss) ∧
@@ -180,10 +181,10 @@ run of `CStep` (`CDrive.Statement`), and that run collapses onto the source run
 (`CEnv.Statement`). The marks of a reactor step are the machine times of the Lin positions at its
 boundaries. -/
 theorem cRun_of (hD : CDrive.Statement) (hE : CEnv.Statement) : CRun.Statement := by
-  intro p fp k c P' mb A fns hm hl hs hk L hmem hA hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI htop oracle
+  intro p fp k c P' mb A fns exts hm hl hs hk L hA hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI htop oracle
   obtain ⟨run, τ, hDm, hrun, h1, h2, h0, hmono, htr, hpre, hins⟩ :=
-    hD p fp k c P' mb A fns hm hl hs hk L hmem hA hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI htop oracle
-  obtain ⟨oracle', e1, e2, β, hβ0, hβ⟩ := hE p fp k c P' fns hm hl hs L hC _ D oracle run hDm hrun
+    hD p fp k c P' mb A fns exts hm hl hs hk L hA hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI htop oracle
+  obtain ⟨oracle', e1, e2, β, hβ0, hβ⟩ := hE p fp k c P' fns exts hm hl hs L hC _ D oracle run hDm hrun
   refine ⟨oracle', h1, ⟨fun n => ?_, fun j => ?_⟩, h2, fun j => τ (β j), by simp [hβ0, h0], fun j => ?_⟩
   · obtain ⟨i, hi⟩ := hpre n
     obtain ⟨j, ss, hc, hp⟩ := e1 i
@@ -202,7 +203,7 @@ theorem cRun_of (hD : CDrive.Statement) (hE : CEnv.Statement) : CRun.Statement :
 loader's start is an `Init` state, and the stack bound of the selected program is at most the
 source's. -/
 theorem ccallSound_of (h : CRun.Statement) : CCallSound.Statement := by
-  intro p fp k c P' mb A entry sz fns D hm hl hs hk L hmem hA hb hen hsz hC symTab Ctx hDs hCtx hld habi
+  intro p fp k c P' mb A entry sz fns exts D hm hl hs hk L hA hb hen hsz hC symTab Ctx hDs hCtx hld habi
     s₀ hc hS oracle
   obtain ⟨lo, N, hI⟩ := init_of_start (k := k) (c := c) (hld _ hc) hen hsz hS
   -- Linux starts `rsp` at its stack top, a multiple of 16
@@ -214,7 +215,7 @@ theorem ccallSound_of (h : CRun.Statement) : CCallSound.Statement := by
     rw [← h1, h2]; rfl
   have hst := Lin.lower_linearize_stackBytes_le x64Linux.frameModel hl p.memBytes
   obtain ⟨oracle', h1, h2, h3, h4⟩ :=
-    h p fp k c P' mb A fns hm hl hs hk L hmem hA hb hC symTab Ctx D lo N s₀ hDs hCtx hld habi hc hI htop oracle
+    h p fp k c P' mb A fns exts hm hl hs hk L hA hb hC symTab Ctx D lo N s₀ hDs hCtx hld habi hc hI htop oracle
   exact ⟨oracle', h1, h2, h3.mono (Nat.le_trans (L.stackBytes _) hst), h4⟩
 
 end Millipede.Comp.X64

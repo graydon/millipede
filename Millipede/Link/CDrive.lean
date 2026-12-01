@@ -268,12 +268,12 @@ program's data region has the source's size, and the stack region's top is a mul
 Linux starts `rsp`. `cDriveLaws` (Millipede/Link/CDriveProof.lean) proves it. -/
 def CDriveLaws.Statement : Prop :=
   ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (mb : Sel.Flags)
-    (A : Asm.Prog Millipede.X64.arch) (fns : List CFn),
+    (A : Asm.Prog Millipede.X64.arch) (fns : List CFn) (exts : List (String × CExt)),
     Compile.checks p = true → Flat.lower p = .ok fp → p.Safe → Millipede.X64.KC k c →
-    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c → P'.mem = p.memBytes →
+    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c →
     Millipede.X64.select k c P' mb Compile.cPlat = .ok A →
     Millipede.X64.budgetAt (k, c) Millipede.X64.costModel P' mb Compile.cPlat = true →
-    CFnsOf p P' fns →
+    CFnsOf exts P' fns →
     ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64) (lo N : Nat)
       (m₀ : MState Regs), (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
       (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D p.memBytes fns →
@@ -293,9 +293,9 @@ def CDriveLaws.Statement : Prop :=
 machine along `CStep`, and the potentials, at most `0` at the start and `0` at each boundary, turn
 its accounting into the bound of the instructions by the clock's advance. -/
 theorem cDrive_of (hL : CDriveLaws.Statement) : CDrive.Statement := by
-  intro p fp k c P' mb A fns hm hl hs hk L hmem hsel hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI htop oracle
+  intro p fp k c P' mb A fns exts hm hl hs hk L hsel hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI htop oracle
   obtain ⟨R, μ, SpOk, q₀, hD, hlaws, hR, hq₀, hsp, hbd, hstk⟩ :=
-    hL p fp k c P' mb A fns hm hl hs hk L hmem hsel hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI htop oracle
+    hL p fp k c P' mb A fns exts hm hl hs hk L hsel hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI htop oracle
   obtain ⟨run, τ, Q, h0, hstep, hQ0, hns, hsp', hτ0, hτm, hrel, htr, hpre, hacct⟩ :=
     drive hlaws (Sel.M_mono (A := Millipede.X64.arch) Millipede.X64.linux Millipede.X64.laws) .init hR hsp
   refine ⟨run, τ, hD, ⟨h0, hstep⟩, hns, fun n s hn => hstk s (hsp' n s hn), hτ0, hτm, htr,

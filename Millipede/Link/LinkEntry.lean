@@ -52,7 +52,7 @@ that the linked modules make together, where `renumbering` numbers `T`'s view in
   refines in lock step under the x64 backend's register locations.
 - `T` is compiled, holds the entry function, imports one contract per signature and each can
   stand for its signature.
-- `Q`'s region is `p`'s, and the entry function is `Q`'s entry.
+- The entry function is `Q`'s entry, and `Q`'s region is `p`'s by `EntryLin.memBytes`.
 - With `Q`'s data region at `D`, every call of an import that the open run of `T`'s view makes
   from its initial state meets the import's precondition. That run follows `Q`'s closed run from
   its entry under `renumbering`, it never gets stuck when that closed run never does, and each of its states
@@ -67,7 +67,6 @@ structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) 
   top : T.s.top.isSome = true
   len : imps.length = T.base
   shape : ∀ g e, imps[g]? = some e → ImpShape D Q.mem T.k (Compile.x64C T.o) T.out g e
-  memBytes : Q.mem = p.memBytes
   main : renumbering (T.base + T.s.fns.length) = Q.main
   calls : ∀ oracle : Oracle, CallsMeet Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) oracle
     (T.viewM Q.mem).init
@@ -82,6 +81,13 @@ structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) 
     (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run oracle
       (linEntry (T.base + T.s.fns.length) Flat.Frame.zero (fun _ => 0) World.init) n = some s →
     ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[renumbering s.fn]? = some (fn.renN renumbering m)
+
+/-- The program `Q` of an entry module has the source program's data region, because the
+refinement of its linearization keeps the region's size. -/
+theorem EntryLin.memBytes {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
+    {renumbering : Nat → Nat} {D : UInt64} (E : EntryLin p T imps Q renumbering D) : Q.mem = p.memBytes := by
+  obtain ⟨_, -, ⟨L⟩⟩ := E.lock
+  exact L.mem
 
 /-- The stack bound of the program `Q` that the modules make together is within the source
 program's bound, because allocation keeps every frame within the frame of the function it
@@ -248,12 +254,12 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
     L.callsMeet hk hok htm hI (L.expsMeet hk hok oracle ps.length (by simp [linkMods]))
       (Nat.le_add_right _ _) (CallsEnd.of_boundaries fun N => by
         rw [hmain]
-        exact lock_boundaries hsp.checks hsp.safe hl LQ hR.mem.symm hDM oracle N)
+        exact lock_boundaries hsp.checks hsp.safe hl LQ hDM oracle N)
   have hO := fun (oracle : Oracle) =>
     L.entry_open hk hok htm (C T List.mem_cons_self).run htop hI oracle Flat.Frame.zero (fun _ => 0)
       World.init (hcalls oracle)
   refine ⟨hsp.checks, hsp.safe, ⟨fp, hl, ⟨?_⟩⟩, C T List.mem_cons_self, htop, hI, hshape,
-    hR.mem.symm, hmain, fun oracle => by rw [Part.view_init (C T List.mem_cons_self).run htop]; exact hcalls oracle,
+    hmain, fun oracle => by rw [Part.view_init (C T List.mem_cons_self).run htop]; exact hcalls oracle,
     fun oracle => (hO oracle).1, fun oracle => ?_, fun oracle n s hn => ?_⟩
   · show RegAlloc.Lock _ { (combined (srcsOf (ps ++ [T]))).1 with
       funs := (renumber (srcsOf (ps ++ [T])) ((pssOf (ps ++ [T])).map (·.p))).1 }

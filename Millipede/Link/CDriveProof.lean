@@ -264,14 +264,14 @@ instruction to a state related by `CRun` to a `CStep` successor of `s`, paid by 
 clock's advance, keeping the stack within `Sel.SpBound`. The proof matches `s` after the entry
 sequence (`cRel_match`), runs the call by `cCall_step` from the matched state, and carries its
 `CStep` back to `s` by `cStep_flex` and `cStep_clock`. -/
-theorem cCall_drive {p : Program} {fns : List CFn} {D : UInt64} (hk : Millipede.X64.KC k c)
+theorem cCall_drive {exts : List (String × CExt)} {fns : List CFn} {D : UInt64} (hk : Millipede.X64.KC k c)
     (hsel : Millipede.X64.select k c P mb Compile.cPlat = .ok A) (hwf : P.Wf)
     (hB : P.stackBytes (Millipede.X64.frameModel.words k c) ≤ 8 * N) (hCtx : Stable Ctx)
     (hD : D = (Millipede.X64.conv k c mb Compile.cPlat).base symTab) (hDM : D.toNat + P.mem ≤ 2 ^ 64)
     (htop : (lo + 8 * N) % 16 = 0)
     (hb : Sel.funsOk ((Millipede.X64.counts k c mb (RegAlloc.Live.of P) Compile.cPlat).ins P)
       (RegAlloc.retLen P) Millipede.X64.costModel Nc 0 P.funs = true)
-    (hC : CFnsOf p P fns) (habi : CAbi symTab Ctx D P.mem fns)
+    (hC : CFnsOf exts P fns) (habi : CAbi symTab Ctx D P.mem fns)
     {oracle : Oracle} {s : Lin.State} {t : MX.State} {q : Int}
     (hprog : ∀ o, ∃ s₁, Lin.step Millipede.X64.costModel D P o s = some s₁)
     (hR : CRel k c mb P A symTab lo N Ctx Nc s t q) (hh : s.world.halted = false) {fn : Lin.Fn}
@@ -383,9 +383,10 @@ condition `Sel.SpBound`. A step at a C call is `cCall_drive` and every other ste
 `cOther_step`; the reached states take a Lin step by `cReach_progress_of`, the data region lies
 where `symTab` puts its symbol, and the budget check certifies the potentials. -/
 theorem cDriveLaws : CDriveLaws.Statement := by
-  intro p fp k c P' mb A fns hm hl hs hk L hmem hsel hb hC symTab Ctx D lo N m₀ hDs hstab hld habi hc
+  intro p fp k c P' mb A fns exts hm hl hs hk L hsel hb hC symTab Ctx D lo N m₀ hDs hstab hld habi hc
     hI htop oracle
   have hwf : P'.Wf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
+  have hmem : P'.mem = p.memBytes := L.mem
   have hB := hI.bound
   -- the data region is at `D`, inside the address space
   have hbase : (Millipede.X64.conv k c mb Compile.cPlat).base symTab = D := by

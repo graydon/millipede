@@ -1860,6 +1860,7 @@ def lockOfCheck (h : check P P' FS = true) : Lock P P' 0 0 where
       ⟨(fnOk_spec hok).1 ▸ Nat.le_refl _, fun _ _ _ hm => ⟨_, _, call_of_rw hok hm⟩,
         fun _ hm hpos => cStack_of_rw hok hm hpos⟩
   wf _ := wfCheck_sound (checked_of h).wf
+  mem := (checked_of h).mem
 
 end Lock
 

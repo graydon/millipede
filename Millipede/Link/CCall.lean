@@ -2,6 +2,7 @@ module
 
 public import Millipede.Link.CallSym
 public import Millipede.Object.ElfRel.Objects
+public import Millipede.Link.CCheck
 
 @[expose] public section
 
@@ -45,6 +46,9 @@ the machine's oracle. It follows from the backend's run of such a program, `CRun
   `extCaps_ops` and `writeBytes_read`.
 - `CFn.costOf_heap` says that the declared cost does not depend on memory (`CostExp.eval_congr`),
   and `CFn.cost_event` that it is what `Program.sysCost` charges the call's event.
+- `CFnsOf.of_cCallsOk` says that the C functions `cFns` that `cFnOf` finds at the calls of a
+  program which passes the compiler's check `cCallsOk` satisfy `CFnsOf`, when every declaration
+  gives a cost and a stack and no C call passes a constant buffer.
 - `CCollapse.nil_iff` says that with no C symbols the collapse is equality of traces.
 - `selInstr_cCall` says that a C call is selected only on a platform that accepts C calls, as the
   block `cCallBlock`, and `cCallBlock_call` that this block ends with the call of the symbol and
@@ -54,15 +58,6 @@ the machine's oracle. It follows from the backend's run of such a program, `CRun
 namespace Millipede.Comp.X64
 
 open Flat (Operand ExtArg Frame Heap)
-
-/-- The kind of a parameter of a C function, which is data: a word, a buffer the function reads,
-or a buffer the function writes. Each kind but a word takes two argument words, the address and
-the length. -/
-inductive CKind where
-  | word
-  | mem
-  | outMem
-deriving DecidableEq, Repr
 
 /-- The kinds of the arguments of a C call, or `none` when an argument has no C form, a constant
 buffer or an output buffer the backend provides. -/
@@ -90,16 +85,6 @@ def cRebuild : List CKind → List UInt64 → List ExtArg
   | .mem :: ks, a :: l :: vs => .mem (.imm a) (.imm l) :: cRebuild ks vs
   | .outMem :: ks, a :: l :: vs => .outMem (.imm a) (.imm l) :: cRebuild ks vs
   | _, _ => []
-
-/-- The kinds of the arguments of a C call, constant buffers included, or `none` when an argument
-is an output buffer the backend provides. A constant buffer is a buffer the function reads, so its
-kind is `mem`, and the call passes the address of the read-only data item that holds it. -/
-def cSig : List ExtArg → Option (List CKind)
-  | [] => some []
-  | .word _ :: as => (cSig as).map (.word :: ·)
-  | .mem _ _ :: as | .bytes _ :: as => (cSig as).map (.mem :: ·)
-  | .outMem _ _ :: as => (cSig as).map (.outMem :: ·)
-  | .out _ :: _ => none
 
 /-- The arguments of a C call name no constant buffer. -/
 def cNoConst (args : List ExtArg) : Prop := ∀ bs, ExtArg.bytes bs ∉ args
@@ -464,16 +449,16 @@ end Millipede.X64
 
 namespace Millipede.Comp.X64
 
-/-- The C functions `fns` are those of program `p` compiled to the Lin program `P'`, which is
-proof-only evidence: every C call of `P'` calls a function of `fns` with arguments of its kinds,
-each function of `fns` carries the cost and the stack that `p` declares, and each C call carries
-the stack of its function. -/
-structure CFnsOf (p : Program) (P' : Lin.Prog) (fns : List CFn) : Prop where
+/-- The C functions `fns` are those that the Lin program `P'` calls under the declarations `exts`,
+which is proof-only evidence: every C call of `P'` calls a function of `fns` with arguments of its
+kinds, each function of `fns` carries the cost and the stack that `exts` declares, and each C call
+carries the stack of its function. A compiled program's declarations are its source's `cExts`. -/
+structure CFnsOf (exts : List (String × CExt)) (P' : Lin.Prog) (fns : List CFn) : Prop where
   /-- every C call of `P'` is a call of a function of `fns` -/
   calls : ∀ fn ∈ P'.funs, ∀ sym nr d args n, Lin.Instr.ext sym nr d args (some n) ∈ fn.code →
     ∃ y ∈ fns, y.sym = sym ∧ y.noreturn = nr ∧ cSig args = some y.kinds
-  /-- each function of `fns` has the cost and stack that `p` declares -/
-  declared : ∀ y ∈ fns, ∃ cx, p.cExts.lookup y.sym = some cx ∧ cx.cost = some y.cost ∧
+  /-- each function of `fns` has the cost and stack that `exts` declares -/
+  declared : ∀ y ∈ fns, ∃ cx, exts.lookup y.sym = some cx ∧ cx.cost = some y.cost ∧
     cx.stack = some y.stack
   /-- every C call of `P'` declares the stack of each function of `fns` with its symbol -/
   stack : ∀ fn ∈ P'.funs, ∀ sym nr d args n, Lin.Instr.ext sym nr d args (some n) ∈ fn.code →
@@ -486,6 +471,109 @@ structure CFnsOf (p : Program) (P' : Lin.Prog) (fns : List CFn) : Prop where
   follow the block's `lea` of a constant buffer's address -/
   noConst : ∀ fn ∈ P'.funs, ∀ sym nr d args n, Lin.Instr.ext sym nr d args (some n) ∈ fn.code →
     cNoConst args
+
+/-- A key that `List.lookup` finds is paired in the list with what it finds. -/
+theorem mem_of_lookup {β : Type} : ∀ {l : List (String × β)} {a : String} {b : β},
+    l.lookup a = some b → (a, b) ∈ l
+  | [], _, _, h => by cases h
+  | (k, v) :: l, a, b, h => by
+    simp only [List.lookup] at h
+    split at h
+    · rename_i he; cases h; simp only [beq_iff_eq] at he; subst he; exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (mem_of_lookup h)
+
+/-- The C function that instruction `ins` calls under the declarations `exts`: its symbol, whether
+it returns, the kinds of its arguments, the declared cost and the stack the call carries. It is
+`none` when `ins` is not a C call or its function declares no cost. -/
+def cFnOf (exts : List (String × CExt)) : Lin.Instr → Option CFn
+  | .ext sym nr _ args (some n) => do
+    let kinds ← cSig args
+    let cx ← exts.lookup sym
+    let cost ← cx.cost
+    pure { sym, noreturn := nr, kinds, cost, stack := n }
+  | _ => none
+
+/-- The C functions that the Lin program `P` calls under the declarations `exts`, one per call. -/
+def cFns (exts : List (String × CExt)) (P : Lin.Prog) : List CFn :=
+  P.funs.flatMap fun fn => fn.code.filterMap (cFnOf exts)
+
+/-- What `cFnOf` finds is the function of a C call whose arguments have its kinds and whose
+declaration in `exts` gives its cost. -/
+theorem cFnOf_spec {exts : List (String × CExt)} {ins : Lin.Instr} {y : CFn}
+    (h : cFnOf exts ins = some y) : ∃ d args, ins = .ext y.sym y.noreturn d args (some y.stack) ∧
+      cSig args = some y.kinds ∧ ∃ cx, exts.lookup y.sym = some cx ∧ cx.cost = some y.cost := by
+  cases ins <;> simp only [cFnOf, reduceCtorEq] at h
+  rename_i sym nr d args c
+  cases c <;> simp only [reduceCtorEq] at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+  obtain ⟨ks, hk, cx, hx, cost, hc, rfl⟩ := h
+  exact ⟨d, args, rfl, hk, cx, hx, hc⟩
+
+/-- The C functions of a program whose C calls pass `cCallsOk` against declarations that give
+every cost and stack are the program's C functions, as `CFnsOf` states, provided no C call passes
+a constant buffer. The check gives each call a declared function with the call's stack, so
+`cFnOf` finds a function for every call, and two calls of one symbol carry the stack of its one
+declaration. -/
+theorem CFnsOf.of_cCallsOk {exts : List (String × CExt)} {P : Lin.Prog}
+    (h : cCallsOk exts P = .ok ()) (hd : cDeclared exts = true)
+    (hnc : ∀ fn ∈ P.funs, ∀ sym nr d args n, Lin.Instr.ext sym nr d args (some n) ∈ fn.code →
+      cNoConst args) :
+    CFnsOf exts P (cFns exts P) := by
+  -- every instruction passes the check, and every declaration gives a cost and a stack
+  have hall : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, cInstrOk exts ins = true := by
+    unfold cCallsOk at h; split at h
+    · rename_i hb; simp only [List.all_eq_true] at hb; exact hb
+    · cases h
+  have hdecl : ∀ {sym cx}, exts.lookup sym = some cx → ∃ cost n, cx.cost = some cost ∧ cx.stack = some n := by
+    intro sym cx hl
+    have := (List.all_eq_true.1 hd) _ (mem_of_lookup hl)
+    simp only [Bool.and_eq_true, Option.isSome_iff_exists] at this
+    obtain ⟨⟨cost, hc⟩, ⟨n, hn⟩⟩ := this
+    exact ⟨cost, n, hc, hn⟩
+  -- a C call has a declaration with a cost and with the call's stack
+  have hcall : ∀ fn ∈ P.funs, ∀ sym nr d args n, Lin.Instr.ext sym nr d args (some n) ∈ fn.code →
+      ∃ ks cx cost, cSig args = some ks ∧ exts.lookup sym = some cx ∧ cx.cost = some cost ∧
+        cx.stack = some n := by
+    intro fn hf sym nr d args n hi
+    have hok := hall fn hf _ hi
+    simp only [cInstrOk, Bool.and_eq_true, Option.isSome_iff_exists] at hok
+    obtain ⟨⟨ks, hks⟩, hl⟩ := hok
+    split at hl
+    · rename_i cx hx
+      obtain ⟨cost, m, hc, hm⟩ := hdecl hx
+      rw [hm] at hl; simp only [Option.all_some, beq_iff_eq] at hl; subst hl
+      exact ⟨ks, cx, cost, hks, hx, hc, hm⟩
+    · cases hl
+  have hmem : ∀ y ∈ cFns exts P, ∃ fn ∈ P.funs, ∃ ins ∈ fn.code, cFnOf exts ins = some y := by
+    intro y hy
+    simp only [cFns, List.mem_flatMap, List.mem_filterMap] at hy
+    exact hy
+  -- each function found carries its declaration's stack
+  have hstack : ∀ y ∈ cFns exts P, ∃ cx, exts.lookup y.sym = some cx ∧ cx.cost = some y.cost ∧
+      cx.stack = some y.stack := by
+    intro y hy
+    obtain ⟨fn, hf, ins, hi, hy⟩ := hmem y hy
+    obtain ⟨d, args, rfl, -, cx, hx, hc⟩ := cFnOf_spec hy
+    obtain ⟨-, cx', -, -, hx', -, hn⟩ := hcall fn hf _ _ _ _ _ hi
+    rw [hx] at hx'; cases hx'
+    exact ⟨cx, hx, hc, hn⟩
+  refine ⟨?_, hstack, ?_, ?_, hnc⟩
+  · intro fn hf sym nr d args n hi
+    obtain ⟨ks, cx, cost, hks, hx, hc, -⟩ := hcall fn hf _ _ _ _ _ hi
+    refine ⟨{ sym, noreturn := nr, kinds := ks, cost, stack := n }, ?_, rfl, rfl, hks⟩
+    simp only [cFns, List.mem_flatMap, List.mem_filterMap]
+    exact ⟨fn, hf, _, hi, by simp [cFnOf, hks, hx, hc]⟩
+  · intro fn hf sym nr d args n hi y hy hs
+    obtain ⟨cx, hx, -, hn⟩ := hstack y hy
+    obtain ⟨-, cx', -, -, hx', -, hn'⟩ := hcall fn hf _ _ _ _ _ hi
+    rw [hs, hx'] at hx; cases hx
+    rw [hn] at hn'; exact Option.some.inj hn'
+  · intro fn hf sym nr d args hi hs
+    have hok := hall fn hf _ hi
+    simp only [cInstrOk, Option.isNone_iff_eq_none] at hok
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hs
+    obtain ⟨cx, hx, -⟩ := hstack y hy
+    rw [hok] at hx; cases hx
 
 /-- The machine trace `ms` collapses onto the source trace `ss` for the C symbols `cSyms`: `ms` is
 `ss` with each event whose symbol is a C symbol replaced by a list of events, which are the C
@@ -533,21 +621,22 @@ the C code returned and each system call of the program as the machine's oracle 
 machine never gets stuck, its traces collapse onto the source's traces under `oracle'`, it keeps
 its stack within the source's bound, and it runs each reactor step within the source's bound. That
 bound counts the machine's instructions, those of the C code included, against the step's static
-cost plus the declared cost, under `p.sysCost`, of the events the step adds, so each C call is
-charged its declared cost and the kernel's cost of the C code's own system calls is not counted.
-At the end of each reactor step the machine trace collapses onto the source trace exactly. The
-hypotheses are those of `entrySound_whole` with the platform `cPlat`, and the selected program's
-data region has the source's size. `ccallSound_of` derives it from `CRun.Statement`, and
-`ccallSound` proves it. -/
+cost plus the declared cost of the events the step adds. The declarations `exts` give that cost
+through `SysCost.withC`, so each C call is charged its declared cost and the kernel's cost of the
+C code's own system calls is not counted. At the end of each reactor step the machine trace
+collapses onto the source trace exactly. The hypotheses are those of `entrySound_whole` with the
+platform `cPlat`, and `CFnsOf` relates the C functions to the program's calls and to `exts`.
+`ccallSound_of` derives it from `CRun.Statement`, and `ccallSound` proves it. -/
 def CCallSound.Statement : Prop :=
   ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (mb : Sel.Flags)
-    (A : Asm.Prog Millipede.X64.arch) (entry : String) (sz : Nat) (fns : List CFn) (D : UInt64),
+    (A : Asm.Prog Millipede.X64.arch) (entry : String) (sz : Nat) (fns : List CFn)
+    (exts : List (String × CExt)) (D : UInt64),
     Compile.checks p = true → Flat.lower p = .ok fp → p.Safe → Millipede.X64.KC k c →
-    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c → P'.mem = p.memBytes →
+    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c →
     Millipede.X64.select k c P' mb Compile.cPlat = .ok A →
     Millipede.X64.budgetAt (k, c) Millipede.X64.costModel P' mb Compile.cPlat = true →
     (∃ f, A.funs[P'.main]? = some f ∧ f.name = entry) →
-    P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz → CFnsOf p P' fns →
+    P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz → CFnsOf exts P' fns →
     ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop),
       (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
       (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D p.memBytes fns →
@@ -555,7 +644,7 @@ def CCallSound.Statement : Prop :=
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux s₀ oracle
         let cSyms := fns.map CFn.sym
-        let costModel := { x64Linux.costModel with sys := p.sysCost x64Linux.costModel.sys }
+        let costModel := { x64Linux.costModel with sys := x64Linux.costModel.sys.withC exts }
         ∃ oracle' : Oracle,
           m.NeverStuck ∧ CTraceEq cSyms m.trace (p.events oracle') ∧
           m.StackWithin (p.stackBytes x64Linux.frameModel) ∧

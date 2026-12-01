@@ -2,6 +2,7 @@ module
 
 public import Millipede.Top.Compile
 public import Millipede.Object.ElfRel.Write
+public import Millipede.Link.CCheck
 
 @[expose] public section
 
@@ -108,10 +109,12 @@ with the C code, and nothing is proved of what it makes. -/
 /-- The x64 platform that accepts calls of C functions. -/
 def cPlat : X64.Plat := { cCalls := true }
 
-/-- The x64 backend with options `o` on the platform `cPlat`. -/
-def x64BackendC (o : Options := {}) : Backend :=
+/-- The x64 backend with options `o` on the platform `cPlat`, for a program whose C functions are
+declared by `exts`. Before it selects, it checks the program's C calls against `exts`. -/
+def x64BackendC (o : Options) (exts : List (String × CExt)) : Backend :=
   { x64Backend o with
-    select := fun P => guarded (x64AbiOk o P) (X64.select (x64K o) (x64C o) P o.selX64 cPlat)
+    select := fun P => guarded (x64AbiOk o P)
+      (guarded (Comp.X64.cCallsOk exts P) (X64.select (x64K o) (x64C o) P o.selX64 cPlat))
     budgetOk := fun P => X64.budgetAt (x64K o, x64C o) X64.costModel P o.selX64 cPlat }
 
 /-- The backend of `B` on a lowered program up to the assembler, with its linker settings. -/
@@ -130,19 +133,20 @@ structure SysObject where
   stack : Nat
 
 /-- The object and linker settings of the first of the candidates `cands` that the backend with
-options `o` on `cPlat` accepts, where `get` gives a candidate's lowered program. -/
+options `o` on `cPlat` accepts, where `get` gives a candidate's lowered program and `exts` declares
+the program's C functions. -/
 def objLinkCands {β : Type} (get : β → Except String Lowered) (o : Options)
-    (cands : List (Opt.Config × β)) : Except String (Obj × Link.Config) :=
+    (exts : List (String × CExt)) (cands : List (Opt.Config × β)) : Except String (Obj × Link.Config) :=
   cands.foldl (fun acc cand => match acc with
     | .ok r => .ok r
-    | .error _ => (get cand.2).bind (objOfLowered (x64BackendC o)))
+    | .error _ => (get cand.2).bind (objOfLowered (x64BackendC o exts)))
     (.error "compile: no program to compile")
 
 /-- The object of `p` for x64 Linux with options `o` and its linker settings, from the first of
 the frontend's candidates that the backend on `cPlat` accepts, as `compileRun` chooses its
 candidate. -/
 def objLinkC (p : Program) (o : Options := {}) : Except String (Obj × Link.Config) :=
-  objLinkCands Thunk.get o (front o p x64Linux).cands
+  objLinkCands Thunk.get o p.cExts (front o p x64Linux).cands
 
 /-- The object file for the system linker of an object with its linker settings. -/
 def SysObject.ofLink (r : Obj × Link.Config) : Except String SysObject := do

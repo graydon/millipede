@@ -52,15 +52,10 @@ a theorem proves it or when it is listed here.
   other case lemmas only need to be restated over a step parameter, since they make no calls. At
   each call of an import the simulation also needs the importer's proof that its arguments meet the
   callee's `SrcPre` (B4).
-- The hypotheses of `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — that the
-  proved `ccallSound` (Millipede/Link/CDriveProof.lean) takes about the compiled program and that
-  nothing yet discharges. `P'.mem = p.memBytes` is needed because the trusted `CAbi` is stated at
-  `p.memBytes` while the selected code's C call reads `P'.mem`, and a `RegAlloc.Lock` says nothing
-  of `mem`; the next step is a `mem` field on `Lock` or a proof for the compiler's own passes.
-  `CFnsOf p P' fns`, including its `stack` field, which equates each C call's declared stack with
-  its C function's, is not yet constructed from a compiled program. `CFnsOf.noConst` keeps
-  programs that pass a constant buffer to C out of the statement, because `ccallSim` does not
-  follow the block's `lea` of the buffer's address.
+- The constant-buffer hypothesis of `Comp.X64.objLinkC_sound` — Millipede/Link/CCompile.lean —
+  that no C call of the compiled program passes a constant buffer, which `CFnsOf.noConst` needs
+  because `ccallSim` does not follow the call block's `lea` of the buffer's address. Lifting it
+  changes `CStep`'s cost and event words, `cCallBlock_inv`, `run_cMoves` and `step_cCall_world`.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
