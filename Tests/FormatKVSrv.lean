@@ -19,7 +19,7 @@ import all Millipede.Format.ServeCode
 The program `kvsrv` reads its whole input (at most 256 bytes) into a buffer, then answers one
 request per step and writes the response, and it exits with 0 at the end of the input and with 1
 at the first malformed request. Building this file writes the images `.lake/kvsrv-x64` and
-`.lake/kvsrv-a64`, which `scripts/format-check.sh` runs on sample and generated inputs.
+`.lake/kvsrv-a64`, which `scripts/check/format-check.sh` runs on sample and generated inputs.
 
 The server is one of the servers of Millipede/Format/Serve.lean, and it shares their code for
 reading and for the system calls. Its answer to one request is `fmtAnswer reqFmt respFmt kvServe`,

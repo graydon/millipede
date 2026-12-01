@@ -8,7 +8,7 @@ public import Tests.Sep.B
 # Module compilation: the program
 
 A reactor that counts its steps in the root and at the tenth exits with a status computed by the
-functions of `Tests/Sep/B.lean` and `Tests/Sep/A.lean`. `scripts/modules-check.sh` writes its
+functions of `Tests/Sep/B.lean` and `Tests/Sep/A.lean`. `scripts/check/modules-check.sh` writes its
 module units with `#mp_emit_modules`, compiles the modules one at a time, links them and runs the
 image on both targets against `#mp_compile`'s image of the same program.
 -/

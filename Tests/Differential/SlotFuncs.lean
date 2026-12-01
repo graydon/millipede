@@ -36,7 +36,7 @@ The functions cover:
 * `slRet`, results of two and three words returned into the caller's slots.
 
 The slot mutants of `Mutants.lean` each break one of these features, and the self-test of
-`scripts/differential.sh` requires every function that `slotFor` lists for a mutant to fail
+`scripts/check/differential.sh` requires every function that `slotFor` lists for a mutant to fail
 under it.
 -/
 

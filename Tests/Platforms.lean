@@ -35,7 +35,7 @@ that the routine saves and does not restore, a wrong sign of `errno`, and an ima
 start sequence (`macBugs`). Each must change the trace of some program under the model or make the
 model refuse or get stuck.
 
-`emit` writes the images for scripts/win-check.sh and scripts/macos-check.sh: for each program
+`emit` writes the images for scripts/targets/win-check.sh and scripts/targets/macos-check.sh: for each program
 `NAME.exe`, `NAME.x64.elf`, `NAME.macho` with the Mach-O loader model's description of it in
 `NAME.macho.model`, and `NAME.a64.elf`, and for each seeded bug `BUG-NAME.exe` or
 `BUG-NAME.macho`.

@@ -12,7 +12,7 @@ meta import Tests.Thumb
 /-!
 # Co-simulation of the Thumb-2 model
 
-`scripts/thumb-cosim.sh` checks the Thumb-2 encoder, the 16-bit decoder, the execution model, the
+`scripts/targets/thumb-cosim.sh` checks the Thumb-2 encoder, the 16-bit decoder, the execution model, the
 Linux ABI and the ELF32 writer against `qemu-arm -cpu cortex-m3`. Each case is a short
 hand-written sequence of instructions and raw 16-bit halfwords, which `emit` wraps into a whole
 program and writes as a static ELF32 executable through `Elf.write32` with
@@ -32,7 +32,7 @@ puts `sp` less its initial value into `r12`, stores `r0` to `r9`, `r12` and `lr`
 A case therefore uses only `r0` to `r8`, `sp` and `lr`. A case that faults must be killed by a
 signal under qemu and must get stuck in the model.
 
-The last argument of `emit` seeds a bug in the model, and `scripts/thumb-cosim.sh --selftest`
+The last argument of `emit` seeds a bug in the model, and `scripts/targets/thumb-cosim.sh --selftest`
 requires each to be caught: in bug 1 the modified-immediate patterns `00XY00XY` and `XY00XY00`
 are swapped, in bug 2 the carry of `cmp` is inverted, in bug 3 branch targets count from the
 branch itself instead of from `pc + 4`, and in bug 4 the decoder reads a first halfword whose top

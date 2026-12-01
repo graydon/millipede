@@ -28,7 +28,7 @@ build on such an encoding lemma elsewhere are only listed.
 
 `#audit_ledger` prints a skeleton of the assumption ledger, which lists the modules of trusted
 models and the theorems that rely on compiled evaluation. The open claims are checked by
-`scripts/audit.sh`, not here. The trust model is described in doc/design/trust.md.
+`scripts/check/audit.sh`, not here. The trust model is described in doc/design/trust.md.
 -/
 
 namespace Millipede.Meta.Audit
@@ -302,6 +302,6 @@ elab_rules : command
     logInfo m!"Assumption ledger skeleton\n\
       Trusted models (modules):\n{fmt mods}\n\
       Theorems depending on Lean.ofReduceBool (bv_decide):\n{fmt rb.toList}\n\
-      Open claims: see doc/open-claims.md (printed by scripts/audit.sh)"
+      Open claims: see doc/open-claims.md (printed by scripts/check/audit.sh)"
 
 end Millipede.Meta.Audit

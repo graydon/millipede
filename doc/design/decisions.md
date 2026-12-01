@@ -143,7 +143,7 @@ Part of the design ([index](README.md)).
 ### 23. Honest open claims
 
 - **Context.** A weakened or vacuous theorem misleads more than an open one.
-- **Decision.** Never weaken a theorem to get it through. A claim that cannot be proved is stated as `def X.Statement : Prop`, listed in doc/open-claims.md and checked by `scripts/audit.sh`.
+- **Decision.** Never weaken a theorem to get it through. A claim that cannot be proved is stated as `def X.Statement : Prop`, listed in doc/open-claims.md and checked by `scripts/check/audit.sh`.
 - **Consequence.** CLAUDE.md "Hard rules".
 
 ### 24. Mop up

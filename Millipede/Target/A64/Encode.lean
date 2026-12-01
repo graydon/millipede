@@ -10,7 +10,7 @@ public import Millipede.Core.LE
 
 Every instruction is one 32-bit word, the `or` of a fixed opcode pattern and the operand fields at
 their positions, and `bytes` stores the word little-endian. The field layouts are those of the
-Arm Architecture Reference Manual, and `scripts/a64-encode-check.sh` checks them against the
+Arm Architecture Reference Manual, and `scripts/targets/a64-encode-check.sh` checks them against the
 assembly of the same text by `llvm-mc` and the disassembly of the bytes by GNU objdump.
 
 Where the architecture allows several encodings, the encoder makes one canonical choice, and the

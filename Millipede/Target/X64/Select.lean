@@ -207,7 +207,7 @@ next within a reactor step, and refuses it otherwise. Each weight is the most in
 selected code of its construct takes, in any register-allocation setting `compile` offers
 (allocation off is the dearest: every Lin slot is a frame word and every Lin load or store of the
 data region is 7 instructions, the address being offset, add, `lea` of the region, add). The
-counts come from the selectors and from scripts/kappa.lean's programs (doc/phases/kappa-install.md);
+counts come from the selectors and from scripts/agent/kappa.lean's programs (doc/phases/kappa-install.md);
 the weights fitted from those programs carry a margin of 10%, rounded up.
 
 * `word` 32: one iteration of the loop that fills or copies a value of 64 bytes or more, 8 bytes
@@ -228,7 +228,7 @@ the weights fitted from those programs carry a margin of 10%, rounded up.
   argument loads, system call and result store (16).
 * `ite` 11: the condition's load and branch and the arm's join jump (10). `ctor` 14: the tag and
   payload stores of a constructor that leaves a loop early (12). `atom` 10: 8 is the least value at
-  which every program of scripts/kappa.lean passes under the standard convention, plus 25%. `let_` 4: the
+  which every program of scripts/agent/kappa.lean passes under the standard convention, plus 25%. `let_` 4: the
   reactor loop's test when a step begins with a `let` (3). `match_` 0: its tag test and branch
   are paid by the word charge of the scrutinee it copies. -/
 def costModel : CostModel where

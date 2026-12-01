@@ -32,10 +32,10 @@ The model side runs the intended instructions with `X64.exec` instead of the byt
 `read` as Linux does. Comparing the model's dump with what qemu does with the bytes tests the
 encoder and the execution model at once, and the decoder is tied to the encoder by a proved law.
 `cosim gen <dir> <seed> <chunks> <per-chunk> [bug]` writes `<dir>/cosim.<k>.elf` and the
-expected output `<dir>/cosim.<k>.expect`, which `scripts/cosim.sh` compares with qemu's output.
+expected output `<dir>/cosim.<k>.expect`, which `scripts/targets/cosim.sh` compares with qemu's output.
 `cosim show <seed> <chunk> <index> <per-chunk>` prints one sequence.
 
-The `bug` argument seeds a bug, and `scripts/cosim.sh --selftest` requires each to be caught. Bug 1
+The `bug` argument seeds a bug, and `scripts/targets/cosim.sh --selftest` requires each to be caught. Bug 1
 makes the encoder swap the two registers of `aluRR`, bug 2 encodes the condition `b` of `setcc` as
 `ae`, bug 3 encodes `shl` as `shr`, and bug 4 clears the sign bit of `lea` displacements. Bug 9
 encodes a SIB byte with scale 2 instead of 1, bug 10 the immediate of `store8I` one too large. Bug 5

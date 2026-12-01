@@ -255,7 +255,7 @@ A memory buffer is a pointer and a length. -/
 /-- A hand-built Flat program with a 16-byte data region. It puts the region's address into slot
 0 by `base`, computes the little-endian word `"hi!\n"` at run time and stores it at the region's
 start, writes the 4 bytes from there and then the first 2 of them, and exits with status 0.
-`scripts/differential.sh` runs its ELF image under qemu and expects the output `hi!\nhi`. -/
+`scripts/check/differential.sh` runs its ELF image under qemu and expects the output `hi!\nhi`. -/
 def membufFlat : Flat.Prog :=
   ⟨.seq (.base 0)
     (.seq (.bin .add 1 (.imm 0x0a216900) (.imm 0x68))

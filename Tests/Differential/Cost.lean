@@ -28,7 +28,7 @@ with a status computed from the results. Each is built for a small and a large s
   sums a shared window, or updates two fields of the `&mut` struct;
 * `val` and `lpv` are the controls, which pass the struct by value in a call or in a loop body.
 
-`scripts/differential.sh` runs the programs under qemu with one trace line per executed
+`scripts/check/differential.sh` runs the programs under qemu with one trace line per executed
 instruction and checks each exit status. It requires that the extra instructions of 4 more
 operations, in which the construction of the struct cancels out, are the same for the small and
 the large struct for every kind but the controls. To show that the measurement is sensitive, it

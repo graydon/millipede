@@ -31,7 +31,7 @@ The rest of the repository is laid out as follows.
 | `Mpc.lean` | the compiler backend `mpc`, which compiles unit files |
 | `Tests/` | test modules, the differential harnesses in `Tests/Differential/`, and the co-simulation generators |
 | `Examples/` | programs of several modules; `Examples/Httpd/` is an HTTP server |
-| `scripts/` | the gate, the script-level tests, measurement and inspection tools |
+| `scripts/` | the gate and its entry points, with `check/` (script-level tests), `targets/` (per-target checks), `measure/` (benchmarks and hashes) and `agent/` (inspection tools) |
 | `doc/` | the design, the reference, the guides, status, roadmap and measurements |
 | `scratch/` | experiments, ignored by git |
 
@@ -44,27 +44,27 @@ while working is `scripts/quick.sh`, which builds the library and a cheap subset
 prints what it skipped. There is no continuous-integration configuration, so the gate is run by
 hand.
 
-The script-level tests are listed in `scripts/run-tests.sh`, which builds what every stage needs
+The script-level tests are listed in `scripts/check/run-tests.sh`, which builds what every stage needs
 with one lake process, writes the images of the format servers and the HTTP server once with
-`scripts/gen-images.sh`, and then runs the stages concurrently. A script that runs Lean code loads
+`scripts/check/gen-images.sh`, and then runs the stages concurrently. A script that runs Lean code loads
 the precompiled library with `--load-dynlib`, so the library's functions run natively rather than
 in the interpreter. The stages include the differential suites for each Linux target, the co-simulations of the instruction-set models, the encoder, ELF
-and Mach-O cross-checks, the system-linker runs of relocatable objects, and the end-to-end runs of the compiler driver. scripts/audit.sh checks that no
+and Mach-O cross-checks, the system-linker runs of relocatable objects, and the end-to-end runs of the compiler driver. scripts/check/audit.sh checks that no
 proof uses `sorry` or an unexpected axiom, prints the axioms of the headline theorems, and checks
 that every unproved claim is listed in [../open-claims.md](../open-claims.md).
 
-`scripts/leanq` queries Lean's language server from the shell. It shows the goal before and after
+`scripts/agent/leanq` queries Lean's language server from the shell. It shows the goal before and after
 a tactic, tries alternative tactics at a line without editing the file, and prints a file's
 messages without a full build.
 
 ## Compiling a program
 
-`scripts/units.sh` writes the unit file of each registered program to `.lake/units`, and `mpc`
+`scripts/check/units.sh` writes the unit file of each registered program to `.lake/units`, and `mpc`
 compiles a unit to an executable file and writes the assumption ledger next to it. These commands write
 the units, list them and compile one for each target.
 
 ```
-scripts/units.sh
+scripts/check/units.sh
 lake exe mpc --list
 lake exe mpc revchunks -o revchunks
 lake exe mpc --target arm64-linux revchunks -o revchunks-arm64

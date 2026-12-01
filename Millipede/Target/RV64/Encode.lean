@@ -11,7 +11,7 @@ public import Millipede.Core.LE
 Every instruction is one 32-bit word, the sum of a 7-bit major opcode, function fields and the
 operand fields at the positions of the RISC-V unprivileged specification, and `bytes` stores the
 word little-endian. The word is computed on `Nat`, so that the codec laws follow from linear
-arithmetic. `scripts/rv64-encode-check.sh` checks the layouts against `llvm-mc` and
+arithmetic. `scripts/targets/rv64-encode-check.sh` checks the layouts against `llvm-mc` and
 `llvm-objdump`.
 
 The immediates of the store, branch and `jal` formats are split across the word. A store places

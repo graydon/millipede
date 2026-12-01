@@ -65,10 +65,10 @@ def evidenceExists (t : Target) : IO Bool := do
 
 meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 
-#guard ["scripts/a64-cosim.sh", "scripts/a64-encode-check.sh", "scripts/a64-elf-check.sh",
-  "scripts/loader-a64.sh", "scripts/differential-a64.sh", "scripts/mpc-check.sh"].all
+#guard ["scripts/targets/a64-cosim.sh", "scripts/targets/a64-encode-check.sh", "scripts/targets/a64-elf-check.sh",
+  "scripts/targets/loader-a64.sh", "scripts/check/differential-a64.sh", "scripts/check/mpc-check.sh"].all
   (mentions "scripts/" (text arm64Linux)).contains
-#guard ["scripts/x64-encode-check.sh", "scripts/cosim.sh", "scripts/mpc-check.sh"].all
+#guard ["scripts/targets/x64-encode-check.sh", "scripts/targets/cosim.sh", "scripts/check/mpc-check.sh"].all
   (mentions "scripts/" (text x64Linux)).contains
 
 -- the Windows ledger names its theorem and its hypothesis on the oracle, and the macOS ledger names its theorem

@@ -13,7 +13,7 @@ condition, register and kind of memory operand. The checks below decode each enc
 check a few encodings taken from `llvm-mc -triple=i386 -show-encoding`, and check that some
 non-canonical encodings decode to `none`.
 
-`listing` feeds the cross-check `scripts/x86-encode-check.sh`. For every instruction of `sample`
+`listing` feeds the cross-check `scripts/targets/x86-encode-check.sh`. For every instruction of `sample`
 it prints the bytes `encode` emits, the Intel-syntax text that `llvm-mc` should assemble to those
 bytes, and a kind. The kind `x` means the bytes must be exactly what `llvm-mc` gives, `a` means
 that `llvm-mc` may choose a shorter encoding of the same instruction, as it does for an
@@ -193,7 +193,7 @@ def asm : Instr → String × String
   | .pop r => ("x", s!"pop {r.name}")
   | .int80 => ("x", "int 0x80")
 
-/-- The encoder with a seeded bug, each of which `scripts/x86-encode-check.sh --selftest` must
+/-- The encoder with a seeded bug, each of which `scripts/targets/x86-encode-check.sh --selftest` must
 catch: 1 the base and index of a SIB byte swapped, 2 the two register fields of the ModRM byte
 of the register forms of the ALU operations swapped. -/
 def encodeBug (bug : Nat) (i : Instr) : List UInt8 :=

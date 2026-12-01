@@ -35,7 +35,7 @@ meets `Serve.Handled` by `Handled.of_contracts`. The theorem proved once for eve
 `Serve.refines_events`, then gives its trace for every oracle (`ptsrv_events`): the reads, a write
 of `Fmt.write prespFmt` of the model's answer to each request that `Fmt.parse preqFmt` decodes,
 and the exit. Building this file writes `.lake/ptsrv-x64` and `.lake/ptsrv-a64`, which
-`scripts/format-check.sh` runs against a reference written in Python.
+`scripts/check/format-check.sh` runs against a reference written in Python.
 -/
 
 namespace Millipede.Tests.PtSrv

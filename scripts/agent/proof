@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""scripts/agent/proof FILE NAME [NEWPROOF_FILE|-] [--check]
+
+Prints or replaces the proof of the declaration NAME in FILE.
+
+The proof is the text after the declaration's top-level `:=` up to the next line at column 0
+(a declaration, doc comment, attribute, `end`, `namespace`, `section`, comment ...); the column-0
+lines `termination_by`, `decreasing_by`, `deriving`, `where` and `|` belong to the proof. With no
+third argument the current proof is printed with line numbers. With one, the statement (everything
+up to and including `:=`) is kept byte for byte and the new text follows it. NAME is the full
+name or its last components, as written after the keyword. `--check` elaborates the file with
+`lake env lean` afterwards and prints its errors (at most 30 lines).
+`scripts/agent/proof --selftest` runs the main paths on a temporary copy.
+"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+KW = r"(?:theorem|lemma|def|abbrev|instance|example|opaque|axiom)"
+MODS = r"(?:(?:private|protected|public|noncomputable|unsafe|partial|nonrec|@\[[^\]\n]*\])\s+)*"
+CONT = ("termination_by", "decreasing_by", "deriving", "where", "|")
+
+
+def die(msg):
+    print("proof: " + msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def find_decl(lines, name):
+    """Returns the index of the line holding the keyword of the declaration called NAME."""
+    pat = re.compile(r"^" + MODS + KW + r"\s+(?:@\[[^\]\n]*\]\s+)?(\S+)")
+    hits = []
+    stack = []  # open `namespace`/`section` blocks: namespace text or ""
+    for i, l in enumerate(lines):
+        mn = re.match(r"^namespace\s+(\S+)", l)
+        if mn:
+            stack.append(mn.group(1))
+        elif re.match(r"^section\b", l):
+            stack.append("")
+        elif re.match(r"^end\b", l) and stack:
+            stack.pop()
+        m = pat.match(l)
+        if not m:
+            continue
+        declared = m.group(1).rstrip(":")
+        declared = re.sub(r"^_root_\.", "", declared)
+        full = ".".join([x for x in stack if x] + [declared])
+        if declared == name or declared.endswith("." + name) or full == name or full.endswith("." + name):
+            hits.append(i)
+    if not hits:
+        die(f"no declaration named {name}")
+    if len(hits) > 1:
+        die(f"{name} is ambiguous: lines " + ", ".join(str(i + 1) for i in hits))
+    return hits[0]
+
+
+def find_assign(lines, start):
+    """Returns (line, column) just after the declaration's top-level `:=`."""
+    depth = 0
+    in_block = 0
+    for i in range(start, len(lines)):
+        if i > start and lines[i] and not lines[i][0].isspace() and depth == 0 and in_block == 0:
+            break
+        l = lines[i]
+        j = 0
+        in_str = False
+        while j < len(l):
+            c = l[j]
+            two = l[j:j + 2]
+            if in_block:
+                if two == "-/":
+                    in_block -= 1
+                    j += 2
+                    continue
+                if two == "/-":
+                    in_block += 1
+                    j += 2
+                    continue
+                j += 1
+                continue
+            if in_str:
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == '"':
+                    in_str = False
+                j += 1
+                continue
+            if two == "--":
+                break
+            if two == "/-":
+                in_block += 1
+                j += 2
+                continue
+            if c == '"':
+                in_str = True
+            elif c in "([{⟨":
+                depth += 1
+            elif c in ")]}⟩":
+                depth -= 1
+            elif two == ":=" and depth == 0:
+                return i, j + 2
+            j += 1
+    die("no top-level `:=` found (a declaration given by match alternatives has no separate proof)")
+
+
+def proof_end(lines, i0):
+    """Returns the index of the first line after the proof that starts on line i0."""
+    n = len(lines)
+    i = i0 + 1
+    while i < n:
+        l = lines[i]
+        if l.strip() and not l[0].isspace() and not l.startswith(CONT):
+            break
+        i += 1
+    while i - 1 > i0 and not lines[i - 1].strip():
+        i -= 1
+    return i
+
+
+def check(path):
+    r = subprocess.run(["lake", "env", "lean", path], capture_output=True, text=True,
+                       cwd=os.path.dirname(os.path.abspath(__file__)) + "/../..")
+    out = (r.stdout + r.stderr).splitlines()
+    keep, on = [], False
+    for l in out:
+        if re.match(r"^\S+:\d+:\d+: ", l):
+            on = ": error" in l
+        if on:
+            keep.append(l)
+    if not keep:
+        print("check: no errors")
+        return 0
+    print("\n".join(keep[:30]))
+    if len(keep) > 30:
+        print(f"... {len(keep) - 30} more lines")
+    return 1
+
+
+def main(argv):
+    if argv and argv[0] == "--selftest":
+        return selftest()
+    do_check = "--check" in argv
+    argv = [a for a in argv if a != "--check"]
+    if len(argv) < 2 or len(argv) > 3:
+        die("usage: scripts/agent/proof FILE NAME [NEWPROOF_FILE|-] [--check]")
+    path, name = argv[0], argv[1]
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    lines = text.split("\n")
+    d = find_decl(lines, name)
+    ai, aj = find_assign(lines, d)
+    end = proof_end(lines, ai)
+    if len(argv) == 2:
+        first = lines[ai][aj:]
+        body = [first] + lines[ai + 1:end]
+        print(f"# proof of {name}: lines {ai + 1}-{end} (text after `:=` on line {ai + 1})")
+        for k, l in enumerate(body):
+            print(f"{ai + 1 + k:5d}  {l}")
+        return 0
+    src = sys.stdin.read() if argv[2] == "-" else open(argv[2], encoding="utf-8").read()
+    src = src.rstrip()
+    if not src.strip():
+        die("the new proof is empty")
+    new_first = src if src.startswith("\n") else " " + src.lstrip()
+    head = lines[ai][:aj]
+    new_lines = lines[:ai] + (head + new_first).split("\n") + lines[end:]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(new_lines))
+    print(f"replaced proof of {name} (old lines {ai + 1}-{end})")
+    return check(path) if do_check else 0
+
+
+def selftest():
+    sample = """theorem foo (n : Nat) : n + 0 = n := by
+  omega
+
+/-- doc -/
+theorem Ns.bar (n : Nat) :
+    0 + n = n := by
+  simp
+  done
+
+namespace Ns
+theorem baz : 1 = 1 := rfl
+end Ns
+theorem baz : 2 = 2 := rfl
+"""
+    me = os.path.abspath(__file__)
+
+    def run(*a, inp=None):
+        return subprocess.run([sys.executable, me, *a], capture_output=True, text=True, input=inp)
+
+    def fail(msg):
+        print("proof selftest FAILED: " + msg)
+        sys.exit(1)
+
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "T.lean")
+        open(p, "w").write(sample)
+        r = run(p, "foo")
+        if "omega" not in r.stdout or r.returncode:
+            fail("print")
+        r = run(p, "bar")
+        if "simp" not in r.stdout or "done" not in r.stdout or "baz" in r.stdout:
+            fail("print of multi-line proof")
+        if run(p, "nope").returncode == 0:
+            fail("missing name accepted")
+        if run(p, "baz", "-", inp="rfl").returncode == 0:
+            fail("ambiguous name accepted")
+        r = run(p, "bar", "-", "--check", inp="by\n  omega")
+        if r.returncode or "no errors" not in r.stdout:
+            fail("replace and check: " + r.stdout + r.stderr)
+        new = open(p).read()
+        if "    0 + n = n := by\n  omega\n\nnamespace Ns" not in new or "theorem foo" not in new:
+            fail("replacement text:\n" + new)
+        r = run(p, "foo", "-", "--check", inp="by\n  exact rfl2")
+        if r.returncode == 0 or "error" not in r.stdout:
+            fail("check missed a seeded error: " + r.stdout)
+        if "theorem Ns.bar (n : Nat) :\n    0 + n = n :=" not in open(p).read():
+            fail("statement changed")
+    print("proof selftest OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

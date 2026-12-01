@@ -15,9 +15,9 @@ architecture manual and checked with `llvm-mc -show-encoding`, encode and decode
 Words that are non-canonical, unallocated or outside the modelled subset decode to `none`. The
 execution tests cover register 31 as `sp` and as `xzr`, the flags, the 32-bit forms, division by
 zero, faults on unmapped and read-only memory and on a misaligned `sp` or `pc`, and `svc` through
-a trap. The native co-simulation of `scripts/a64-cosim.sh` checks `exec` systematically.
+a trap. The native co-simulation of `scripts/targets/a64-cosim.sh` checks `exec` systematically.
 
-`listing` feeds an independent cross-check, `scripts/a64-encode-check.sh`. For every instruction
+`listing` feeds an independent cross-check, `scripts/targets/a64-encode-check.sh`. For every instruction
 of `sample` it gives the encoded word, the instruction's text as `llvm-mc` assembles it and its
 text as GNU objdump disassembles it with `-M no-aliases`. The script requires `llvm-mc` to
 assemble the first text to the word and objdump to read the word as the second text, so two
@@ -354,7 +354,7 @@ def sample : List Instr :=
     .ldr sz 31 (.reg 31 31)]) ++
   [.ret 30, .addImm true false false 31 31 16 false, .addImm true true false 31 31 16 false]
 
-/-- The encoder with a seeded bug, each of which `scripts/a64-encode-check.sh --selftest` requires
+/-- The encoder with a seeded bug, each of which `scripts/targets/a64-encode-check.sh --selftest` requires
 to be caught. Bug 1 shifts wide moves by one more halfword, bug 2 encodes the opposite condition
 in conditional branches, bug 3 encodes scaled offsets as byte offsets, bug 4 swaps the two
 source registers of register `add` and `sub`, bug 5 drops the flag-setting bit of immediate

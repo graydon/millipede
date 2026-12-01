@@ -39,7 +39,7 @@ segment read-only once it has done so. A file without imports has neither.
 The signature (`codeSignature`) is a `SuperBlob` holding one `CodeDirectory` with the SHA-256
 hash of every 4 KiB page of the file before the signature, in the form ld64 and lld write for
 "linker-signed" ad-hoc code. The loader model recomputes it, so it is specification shared by the
-writer and the loader model, and scripts/macho-check.sh checks it independently with Python's
+writer and the loader model, and scripts/targets/macho-check.sh checks it independently with Python's
 `hashlib`.
 
 `Config` holds the facts about the operating system that the loader model depends on, and

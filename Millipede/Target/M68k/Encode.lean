@@ -11,7 +11,7 @@ An instruction is a sequence of 16-bit words, the operation word followed by its
 words, and `words` gives them as numbers below `2^16`. The operation word is the sum of fixed
 bits and the operand fields at their places in the 68020 manual, so that the codec laws follow
 from linear arithmetic. The machine is big-endian, so `bytes` stores each word high byte first.
-`scripts/m68k-encode-check.sh` checks the layouts against GNU `as`, `llvm-mc` and GNU `objdump`.
+`scripts/targets/m68k-encode-check.sh` checks the layouts against GNU `as`, `llvm-mc` and GNU `objdump`.
 
 An effective address contributes its mode and register fields to the operation word and its
 extension words after it, and an instruction with two operands, `move`, gives the source's

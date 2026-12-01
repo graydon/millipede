@@ -490,7 +490,7 @@ For `brackets` on x64 the root takes 176 bytes, the stack bound is 880 bytes, `i
 bounds, not measurements. Each function follows with its stack bound and the status of its proofs,
 where "automatic" means that no line of proof was written, "mp_auto" a one-line
 `mp prove … := by mp_auto`, and "by hand" any other `mp prove`. No function of `brackets` needed a
-written proof, and `scripts/proof-burden.sh` counts 126 lines of program, 33 of contracts and 25 of
+written proof, and `scripts/measure/proof-burden.sh` counts 126 lines of program, 33 of contracts and 25 of
 proofs in the whole file.
 
 ## 12. When something goes wrong

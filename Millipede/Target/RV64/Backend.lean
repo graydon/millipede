@@ -13,7 +13,7 @@ code against the cost model `costModel` with `budgetOk` at the locations actuall
 
 The weights of `costModel` are those of `A64.costModel` but for `word` and `div`: each weight is the
 most instructions that the selected code of its construct takes in any register-allocation setting,
-fitted with scripts/kappa.lean over the test programs, the examples and the key-value server in each
+fitted with scripts/agent/kappa.lean over the test programs, the examples and the key-value server in each
 setting and every Core pass configuration, and rounded up after a margin of 10%. RV64 takes the
 arm64 counts for every construct but two, because a data-region access, a frame slot access and a
 comparison with its branch take the same instructions on both. A word of a copy loop takes 27

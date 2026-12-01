@@ -10,7 +10,7 @@ meta import Millipede
 
 Each pass is run on a small term, and the result has fewer nodes, a lower cost under the targets'
 cost models, and the same value, checked by `rfl` because the passes run in the kernel. The
-passes' laws are theorems, and `scripts/opt-compare.sh` compares optimised and unoptimised images
+passes' laws are theorems, and `scripts/check/opt-compare.sh` compares optimised and unoptimised images
 over the whole differential suite. The suite also checks the switches that select the passes,
 and that the soundness theorem holds for every configuration of them.
 -/

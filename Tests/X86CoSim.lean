@@ -14,7 +14,7 @@ meta import Tests.ThumbCoSim
 /-!
 # Co-simulation of the i386 model
 
-`scripts/x86-cosim.sh` checks the i386 encoder, decoder, execution model, Linux ABI and ELF32
+`scripts/targets/x86-cosim.sh` checks the i386 encoder, decoder, execution model, Linux ABI and ELF32
 writer against `qemu-i386`. Each case is a short hand-written sequence of instructions, which
 `emit` wraps into a whole program and writes as a static ELF32 executable through `Elf.write32`
 with `Elf.Config32.i386Linux`. The script runs the file under qemu with the case's standard input
@@ -30,7 +30,7 @@ OF as one byte each, writes the 128 bytes from `REC` to standard output and exit
 A case may keep further results in the scratch area `SCR = REC + 64`, which is part of that
 output. A case that faults must be killed by a signal under qemu and must get stuck in the model.
 
-The last argument of `emit` seeds a bug in the model, and `scripts/x86-cosim.sh --selftest`
+The last argument of `emit` seeds a bug in the model, and `scripts/targets/x86-cosim.sh --selftest`
 requires each to be caught: in bug 1 the carry of `sub` and `cmp` is inverted, in bug 2 the 8-bit
 displacement of `jcc` and `jmp` is zero-extended instead of sign-extended, and in bug 3 a shift
 by `cl` takes the count modulo 64 instead of 32, so that a count from 32 to 63 clears the

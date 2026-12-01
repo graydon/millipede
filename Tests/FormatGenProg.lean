@@ -15,7 +15,7 @@ checks the batch with the generated validator `Batch.validAt`, reads it with `Ba
 writes it back with `Batch.writeAt`, so its output is the canonical bytes of each batch (the
 skipped byte as zero). It exits with 0 at the end of the input, with 1 at a malformed batch, and
 with 2 if the validator and the parser disagree, which their contracts exclude. Building this
-file writes `.lake/batch-x64` and `.lake/batch-a64`, which `scripts/format-check.sh` runs against
+file writes `.lake/batch-x64` and `.lake/batch-a64`, which `scripts/check/format-check.sh` runs against
 a reference written in Python.
 -/
 

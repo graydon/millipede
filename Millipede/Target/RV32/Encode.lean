@@ -10,7 +10,7 @@ public import Millipede.Target.RV64.Encode
 
 An RV32 instruction has the word of its RV64 counterpart `toRV64`, so the encoder is the RV64
 encoder. A 5-bit shift amount fills the low five bits of the 6-bit RV64 field and leaves bit 25
-clear, which is the RV32 encoding. `scripts/rv32-encode-check.sh` checks the words against
+clear, which is the RV32 encoding. `scripts/targets/rv32-encode-check.sh` checks the words against
 `llvm-mc` and `llvm-objdump` for `riscv32`.
 -/
 

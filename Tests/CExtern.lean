@@ -130,12 +130,12 @@ example : (pMem.sysCost .std).event memEvent = 44 := by decide
 `compile` makes an executable with Millipede's own linker, which resolves no symbol outside the
 program, so it refuses a call of a C function. `Compile.objectC` compiles the program to a
 relocatable object instead. The program `pC` counts the bytes equal to 3 in its root with
-`c_count`, adds 39 with `c_add` and exits with the sum, which is 42. scripts/cext-check.sh links
+`c_count`, adds 39 with `c_add` and exits with the sum, which is 42. scripts/check/cext-check.sh links
 its object with the C functions of Tests/cext/cext.c by the system linker and checks the exit
 status.
 
 Seeded bug, checked by hand: with the argument registers of a C call in the order `rsi rdi`, the
-program's call of `c_count` faults and scripts/cext-check.sh fails. -/
+program's call of `c_count` faults and scripts/check/cext-check.sh fails. -/
 
 /-- info: "select: a call of the C function memchr, which only the system linker resolves, so the program compiles only to an object" -/
 #guard_msgs in

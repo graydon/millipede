@@ -16,9 +16,9 @@ RV64 decodes but RV32 lacks, such as `addiw`, a shift by 32, `ld`, `sd` and `lwu
 `none`, and under RV32E so does every instruction that names `x16` to `x31`. The execution tests
 cover 32-bit wrap-around, shifts modulo 32, the high half of a 64-bit product, division by zero,
 sign-extending loads, zero-extended addresses and `ecall` through a trap. The co-simulation of
-`scripts/rv32-cosim.sh` runs whole programs under `qemu-riscv32`.
+`scripts/targets/rv32-cosim.sh` runs whole programs under `qemu-riscv32`.
 
-`listing` feeds an independent cross-check, `scripts/rv32-encode-check.sh`. For every instruction
+`listing` feeds an independent cross-check, `scripts/targets/rv32-encode-check.sh`. For every instruction
 of `sample b` it gives the encoded word, the instruction's text as `llvm-mc` assembles it, its
 text as `llvm-objdump` disassembles it with `-M numeric -M no-aliases`, and its text as GNU `as`
 assembles it, with pc-relative targets written relative to `.`.
@@ -189,7 +189,7 @@ def sample (b : Base) : List Instr :=
   ([Width.b, .h, .w].flatMap fun wd => [Instr.load wd false 10 11 0x7ff, .store wd 12 13 0x800]) ++
   [.load .b true 1 2 3, .load .h true 1 2 3, .jal 0 0x80000, .jalr 0 1 0]
 
-/-- The encoder with a seeded bug, each of which `scripts/rv32-encode-check.sh --selftest`
+/-- The encoder with a seeded bug, each of which `scripts/targets/rv32-encode-check.sh --selftest`
 requires to be caught. Bug 1 swaps the source registers of register operations, bug 2 swaps
 offset bits 11 and 12 of branches, bug 3 drops the high seven bits of store offsets, bug 4 sets
 bit 25 of a shift by an immediate, the bit a 6-bit RV64 amount would use, bug 5 encodes `srai` as

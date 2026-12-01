@@ -9,7 +9,7 @@ meta import Millipede.Top.Driver
 # A program of many functions
 
 The backend's time grows linearly with the number of functions, and this file makes the program
-that `scripts/scale-check.sh` compiles to show it. `treeProg n` is a reactor whose first step calls
+that `scripts/check/scale-check.sh` compiles to show it. `treeProg n` is a reactor whose first step calls
 function `f1` of a binary tree of `n` distinct functions, numbered as in a heap: function `i` calls
 functions `2i` and `2i + 1` when they exist, and every function takes and returns one word. The
 step exits with the word that `f1` returns for the root 0.
@@ -60,7 +60,7 @@ def treeProg (n : Nat) : Program :=
   ⟨U, .atom (.lit 0), .let_ (.callB "f1" (tree n 64 1) (.cons v0 .nil))
     (.let_ (.ext ExtSig.exit (.word v0 .nil)) (.atom (.var (.there .here))))⟩
 
-/-- The number of functions of the program that `scripts/scale-check.sh` compiles. -/
+/-- The number of functions of the program that `scripts/check/scale-check.sh` compiles. -/
 def scaleN : Nat := 12000
 
 /-- The unit of `treeProg scaleN` for both targets, made with every Core pass off. -/

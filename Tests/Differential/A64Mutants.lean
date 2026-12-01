@@ -12,7 +12,7 @@ meta import Tests.RaStats
 
 Each mutant rewrites the arm64 Asm program that the selector of `compile` produced, before
 assembly, which has the effect of a bug in instruction selection. The self-test of
-`scripts/differential-a64.sh` requires the native runs of the mutant's functions to fail. The
+`scripts/check/differential-a64.sh` requires the native runs of the mutant's functions to fail. The
 mutants are these:
 * `a64-cond` uses the inverted condition in the `cset` after a `cmp`;
 * `a64-slot-scale` loads frame slots from `[sp, #16y]` instead of `[sp, #8y]`;

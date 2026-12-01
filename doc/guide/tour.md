@@ -344,7 +344,7 @@ is a relation because padding bytes and empty cells may hold anything.
 
 Layouts follow the C rules for naturally aligned fields. `deriving Data` on a structure or enum
 generates the instance, a lens for each field, the constructors and an exhaustive split, each with
-a certificate of its law. Recursive types are rejected, and `scripts/layout-check.sh` compares the
+a certificate of its law. Recursive types are rejected, and `scripts/check/layout-check.sh` compares the
 layouts of a dozen types with those gcc gives.
 
 A quantity is a word tagged with a unit, as in `Q KiB`, and a unit is a dimension and a scale. The
@@ -788,7 +788,7 @@ on the functions it calls, and `compile_path` carries it to the machine's instru
 
 Where this lives: `Millipede/Target/Budget.lean`, `Millipede/Target/SelSim.lean`
 (`Sel.select_lower_cost`), `Millipede/Top/PathBound.lean` (`compile_path`);
-`scripts/bound-check.sh`; [measurements.md](../measurements.md).
+`scripts/check/bound-check.sh`; [measurements.md](../measurements.md).
 
 ### 20.2 Planned
 
@@ -859,7 +859,7 @@ Ledger entries for assumed bindings, once bindings exist.
 `#audit` collects the axioms that each theorem of the library depends on, and fails on `sorryAx` or
 on any axiom of the user. The only other axioms allowed are those of `bv_decide`, and each is
 accepted only after `#audit` runs its checker again and confirms that it was used in one of the
-two arm64 encoding modules. `scripts/audit.sh` also checks the two headline theorems.
+two arm64 encoding modules. `scripts/check/audit.sh` also checks the two headline theorems.
 
 An open claim is a statement that cannot be proved yet. It is written as a `Prop` with no proof and
 registered in [open-claims.md](../open-claims.md), and the audit fails when such a statement is
@@ -867,7 +867,7 @@ neither proved nor registered. Three statements are open: that `compile` accepts
 the default options, which the kernel does not finish evaluating, the soundness of the Windows
 target for oracles whose results it can report, and a step bound of the HTTP server.
 
-Where this lives: `Millipede/Meta/Audit.lean`, `scripts/audit.sh`, `Tests/Audit.lean`.
+Where this lives: `Millipede/Meta/Audit.lean`, `scripts/check/audit.sh`, `Tests/Audit.lean`.
 
 ### 23.2 Planned
 
@@ -875,28 +875,28 @@ A check in the gate on wrapping arithmetic used for sizes.
 
 ## 24. The test suites and what each is evidence for
 
-The script suites run from `scripts/run-tests.sh`, which the gate calls. Every suite must be shown
+The script suites run from `scripts/check/run-tests.sh`, which the gate calls. Every suite must be shown
 to catch a seeded bug, which is what the `--selftest` modes do, and [status.md](../status.md) lists
-each suite's seeded bugs. `scripts/differential-srcseed.sh`, which seeds a bug in the compiler's
+each suite's seeded bugs. `scripts/check/differential-srcseed.sh`, which seeds a bug in the compiler's
 source, is slow and is not in the gate.
 
 ### 24.1 Currently works
 
 | Suite | What it does | Evidence for |
 |---|---|---|
-| Differential, `scripts/differential.sh`, `scripts/differential-a64.sh` | runs `mp def` functions on inputs biased to edge cases, read at run time, inside a compiled harness that compares each result with a reference in plain Lean; x64 natively, arm64 under qemu; refusals checked; also run with register allocation off and with slot locations only | native execution of `compile` and of the models, as a whole |
+| Differential, `scripts/check/differential.sh`, `scripts/check/differential-a64.sh` | runs `mp def` functions on inputs biased to edge cases, read at run time, inside a compiled harness that compares each result with a reference in plain Lean; x64 natively, arm64 under qemu; refusals checked; also run with register allocation off and with slot locations only | native execution of `compile` and of the models, as a whole |
 | Its self-test | seeded bugs in a pass's output, among them references to a copy of the lender, slot bugs, bugs in the translation of `do` blocks, selection bugs and register-selector bugs | that the suite has teeth |
 | Aliasing, I/O and cost harnesses | the caller reads a lender back after a borrow; a buffer program is fed short reads through pipes; passing a reference must cost the same for any size | that writes reach the lender, `read` under short reads, that references are pointers |
-| Core passes, `scripts/opt-compare.sh` | a sample of programs compiled with the passes on and off, both targets | that the passes keep behaviour |
-| Co-simulation and encoding, `scripts/cosim.sh`, `scripts/a64-cosim.sh`, `scripts/x64-encode-check.sh`, `scripts/a64-encode-check.sh` | random instruction sequences run and the machine state compared with the model; instructions against independent assemblers and disassemblers | each ISA model and encoder |
-| ELF and loader checks, `scripts/elf-check.sh`, `scripts/a64-elf-check.sh`, `scripts/loader-a64.sh` | good and corrupted files against the loader model and system tools; arm64's initial state against the kernel's | the loader models |
-| Other formats, `scripts/pe-check.sh`, `scripts/macho-check.sh`, `scripts/elfrel-check.sh` | good and corrupted files against system tools and independent readers; runs under wine, links by GNU ld and ld.lld | the writers and reader models of Section 19 |
-| Windows and macOS targets, `scripts/win-check.sh`, `scripts/macos-check.sh` | the images of registered programs checked by system tools; the Windows images run under wine against the x64 Linux images | the Windows target, whose soundness is open |
-| Modules, `scripts/modules-check.sh`, `scripts/unit-check.sh` | programs compiled module by module and relinked after edits, and units compiled by `mpc` against `compile` in process | modular compilation and the unit files |
-| Bound check, `scripts/bound-check.sh` | registered programs run under qemu on both ISAs, instructions and stack against the proved bounds | that the bounds hold, and how loose they are |
-| Format check, `scripts/format-check.sh` | `kvsrv` on generated request sequences against an independent reference | the formats and the server |
-| Layout check, `scripts/layout-check.sh` | Lean layouts against gcc | C-compatible layout |
-| Driver check, `scripts/mpc-check.sh` | every registered program compiled for each target and run; output, exit status and ledger checked | the whole system |
+| Core passes, `scripts/check/opt-compare.sh` | a sample of programs compiled with the passes on and off, both targets | that the passes keep behaviour |
+| Co-simulation and encoding, `scripts/targets/cosim.sh`, `scripts/targets/a64-cosim.sh`, `scripts/targets/x64-encode-check.sh`, `scripts/targets/a64-encode-check.sh` | random instruction sequences run and the machine state compared with the model; instructions against independent assemblers and disassemblers | each ISA model and encoder |
+| ELF and loader checks, `scripts/targets/elf-check.sh`, `scripts/targets/a64-elf-check.sh`, `scripts/targets/loader-a64.sh` | good and corrupted files against the loader model and system tools; arm64's initial state against the kernel's | the loader models |
+| Other formats, `scripts/targets/pe-check.sh`, `scripts/targets/macho-check.sh`, `scripts/targets/elfrel-check.sh` | good and corrupted files against system tools and independent readers; runs under wine, links by GNU ld and ld.lld | the writers and reader models of Section 19 |
+| Windows and macOS targets, `scripts/targets/win-check.sh`, `scripts/targets/macos-check.sh` | the images of registered programs checked by system tools; the Windows images run under wine against the x64 Linux images | the Windows target, whose soundness is open |
+| Modules, `scripts/check/modules-check.sh`, `scripts/check/unit-check.sh` | programs compiled module by module and relinked after edits, and units compiled by `mpc` against `compile` in process | modular compilation and the unit files |
+| Bound check, `scripts/check/bound-check.sh` | registered programs run under qemu on both ISAs, instructions and stack against the proved bounds | that the bounds hold, and how loose they are |
+| Format check, `scripts/check/format-check.sh` | `kvsrv` on generated request sequences against an independent reference | the formats and the server |
+| Layout check, `scripts/check/layout-check.sh` | Lean layouts against gcc | C-compatible layout |
+| Driver check, `scripts/check/mpc-check.sh` | every registered program compiled for each target and run; output, exit status and ledger checked | the whole system |
 | Model runs, `Tests/Top.lean` | programs compiled and run in both targets' Lean models; trace, instructions within `costModel`, stack within `frameModel` | the definitions the theorems are about |
 | Rejection tests, `#guard_msgs` in `Tests/` | each checker's errors next to accepted variants; forged, dropped or doubly freed keys | that the checkers reject what they should |
 | Ledger test, `Tests/Ledger.lean` | each target's ledger names evidence that exists | the ledger |

@@ -12,7 +12,7 @@ meta import Millipede.Top.Examples
 @[expose] public section
 
 /-!
-# Files for scripts/elfrel-check.sh
+# Files for scripts/targets/elfrel-check.sh
 
 `emit dir` writes, for each object, its relocatable file `NAME.o`, the description `NAME.desc` of
 the object the file should hold, which is the object with its local symbols first, and the reader

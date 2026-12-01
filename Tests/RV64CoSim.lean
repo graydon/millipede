@@ -12,7 +12,7 @@ meta import Tests.RV64
 /-!
 # Co-simulation of the RV64 model
 
-`scripts/rv64-cosim.sh` checks the RV64 encoder, execution model, Linux ABI and ELF loader
+`scripts/targets/rv64-cosim.sh` checks the RV64 encoder, execution model, Linux ABI and ELF loader
 parameters against `qemu-riscv64`. Each case is a short hand-written instruction sequence, which
 `emit` wraps into a whole program and writes as a static ELF executable through the project's ELF
 writer with `Elf.Config.rv64Linux`. The script runs the file under qemu with the case's standard
@@ -29,7 +29,7 @@ and `sp` as its distance from the initial one, which does not depend on where Li
 stack. A case uses neither `x29`, `x30` nor `x31`. A case that faults must be killed by a signal
 under qemu and must get stuck in the model.
 
-The last argument of `emit` seeds a bug in the model, and `scripts/rv64-cosim.sh --selftest`
+The last argument of `emit` seeds a bug in the model, and `scripts/targets/rv64-cosim.sh --selftest`
 requires each to be caught. In bug 1 the immediate of `addi` and its relatives is zero-extended
 instead of sign-extended, in bug 2 `sltu` and `sltiu` compare as signed numbers, in bug 3 `x0` is
 an ordinary register, modelled by renaming it to `x29`, and in bug 4 branch and `jal` offsets

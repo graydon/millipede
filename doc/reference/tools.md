@@ -123,7 +123,7 @@ private copy, named `f%M`, of each `inline` function `f` of another module that 
 still call after the Core passes. `mpc --module` compiles one unit against the signature files of the modules it calls into
 and writes the object and the module's own signature file, `mpc --imports` prints the signatures
 a unit imports, and `mpc --link` links the objects and writes the ELF file and its ledger.
-`scripts/modules.sh --target T UNITDIR BUILDDIR OUT` reads the units of `UNITDIR/T`, compiles only
+`scripts/check/modules.sh --target T UNITDIR BUILDDIR OUT` reads the units of `UNITDIR/T`, compiles only
 the modules whose unit or imported signatures changed, and relinks.
 
 ## mp_entry%
@@ -139,7 +139,7 @@ mp_entry% "exit42" "exit(42)" exit42
 ## mpc
 
 `lake exe mpc UNIT -o FILE` compiles a unit file and writes the ELF file and its ledger. `UNIT`
-is a path, or the name of a unit in `.lake/units`, which `scripts/units.sh` fills with the units
+is a path, or the name of a unit in `.lake/units`, which `scripts/check/units.sh` fills with the units
 of the registry and `lake exe mpc --list` lists. `--target T` selects the target, which is
 `x64-linux`, `arm64-linux`, `rv64-linux`, `x64-windows` or `arm64-macos`, and whose default is `x64-linux` or
 the value of the environment variable `MP_TARGET`; any other name is refused. `--no-opt` and
@@ -162,5 +162,5 @@ the namespace `Ns`.
 ```
 
 `#audit_ledger` prints the skeleton of the assumption ledger, which names the trusted models and
-the theorems that rest on compiled code. `scripts/audit.sh` runs both commands over the whole
+the theorems that rest on compiled code. `scripts/check/audit.sh` runs both commands over the whole
 library.

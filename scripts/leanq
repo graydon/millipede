@@ -1,3 +1,0 @@
-#!/bin/sh
-# Query the Lean language server: see scripts/leanq.py for usage.
-cd "$(dirname "$0")/.." && exec "$HOME/tools/bin/uv" run -q --with leanclient python scripts/leanq.py "$@"

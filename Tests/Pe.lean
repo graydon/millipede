@@ -25,7 +25,7 @@ address table as the writer laid them out. Each call in the hand-assembled code 
 the function it names, and the fixed header fields hold the values of the PE/COFF specification at
 its offsets. The writer refuses invalid images, and each corrupted file is refused by the loader
 model and differs from the valid file. `emit` writes the files and the model's description of each
-for `scripts/pe-check.sh`.
+for `scripts/targets/pe-check.sh`.
 -/
 
 namespace Millipede.Pe.Tests
@@ -259,7 +259,7 @@ def corruptions : List (String × List UInt8) :=
 #guard corruptions.all (fun c => (parse cfg 12 top c.2).isNone)
 #guard corruptions.all (fun c => c.2 != helloBytes)
 
-/-! ### Files for `scripts/pe-check.sh` -/
+/-! ### Files for `scripts/targets/pe-check.sh` -/
 
 /-- A permission as the three letters `r`, `w`, `x` or dashes. -/
 def permStr (p : Perm) : String :=

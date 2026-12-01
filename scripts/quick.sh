@@ -18,4 +18,4 @@ echo "quick: Millipede and ${quick[*]} built in $(( $(date +%s) - s ))s"
 skipped=$(grep '^public import ' Tests.lean | sed 's/^public import //' | grep -vxF -f <(printf '%s\n' "${quick[@]}") \
   | tr '\n' ' ')
 echo "quick: skipped (scripts/check.sh builds them): $skipped"
-echo "quick: skipped scripts/run-tests.sh (differential, cosim, mpc, ELF, encoder, layout checks)"
+echo "quick: skipped scripts/check/run-tests.sh (differential, cosim, mpc, ELF, encoder, layout checks)"

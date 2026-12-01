@@ -20,7 +20,7 @@ overlapping segments.
 
 For arm64 Linux, with 64 KiB pages and whole-page segments, an `exit(42)` image round-trips,
 and images and files that break an arm64 rule are refused. `emit` writes the x64 files for
-`scripts/elf-check.sh`, which checks them with `readelf` and runs them under `qemu-x86_64`. The
+`scripts/targets/elf-check.sh`, which checks them with `readelf` and runs them under `qemu-x86_64`. The
 x64 checks are kernel evaluations, and the arm64 checks run by compiled evaluation with `#guard`.
 -/
 
@@ -167,7 +167,7 @@ def a64Corruptions : List (String × List UInt8) :=
 #guard a64Corruptions.all fun c => (parse Config.a64Linux 16 a64top c.2).isNone
 #guard a64Corruptions.all fun c => c.2 != a64HelloBytes
 
-/-! ### Files for `scripts/elf-check.sh` -/
+/-! ### Files for `scripts/targets/elf-check.sh` -/
 
 /-- Writes `hello.elf`, `two.elf` and `bad-<name>.elf` into `dir`, prints the loader model's
 verdict on each, and returns the number of unexpected verdicts. -/

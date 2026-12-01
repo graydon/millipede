@@ -9,7 +9,7 @@ meta import Millipede.Meta.Emit
 # Module compilation: the lowest module
 
 The program of `Tests/Sep/C.lean` calls into this module directly and through `Tests/Sep/B.lean`,
-and `scripts/modules-check.sh` compiles each of the three to its own object. The script edits a copy
+and `scripts/check/modules-check.sh` compiles each of the three to its own object. The script edits a copy
 of `mix` to show that a change of its body that keeps its signature leaves the other modules'
 objects alone, and that a larger change makes the modules that call it compile again. `addN` has an
 instance for each size, called from B and from C, and the program does not call `extra`. `sum2` has

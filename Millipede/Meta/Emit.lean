@@ -46,7 +46,7 @@ that declares it, and a function of the table named `n$…` or `n#h`, an instanc
 lowerings of `n`, to the module of `n`. A unit holds, besides the functions the program calls, every
 closed `mp def` of its module whose parameters are values and whose obligations are proved, so that
 a program that starts to call one does not change the unit. The program's `init` is left out unless
-a function calls it. `scripts/modules.sh` compiles the units with `mpc --module`, each against the
+a function calls it. `scripts/check/modules.sh` compiles the units with `mpc --module`, each against the
 signature files of the modules it calls into, and links the objects with `mpc --link`. It refuses a
 program as `#mp_emit` does. It writes the units of each target that module compilation supports to a
 directory named by the target, and they hold the program after the Core passes at that target's cost
@@ -71,12 +71,12 @@ open Lean Elab Command Term Meta
 register_option mp.selftest.instancesInModule : Bool := {
   defValue := false
   descr := "test only: `#mp_emit_modules` keeps every instance of a generic function in its \
-    module's unit, a seeded bug that scripts/modules-check.sh --selftest catches" }
+    module's unit, a seeded bug that scripts/check/modules-check.sh --selftest catches" }
 
 register_option mp.selftest.noPrivateCopies : Bool := {
   defValue := false
   descr := "test only: `#mp_emit_modules` gives no module a private copy of a function of another \
-    module, a seeded bug that scripts/modules-check.sh --selftest catches" }
+    module, a seeded bug that scripts/check/modules-check.sh --selftest catches" }
 
 register_option mp.opt.inline : Bool := {
   defValue := true, descr := "`#mp_compile` runs the Core pass `inline` (Millipede/Opt/Rules.lean)" }

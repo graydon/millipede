@@ -14,7 +14,7 @@ the modelled subset decode to `none`. Single instructions are executed on a smal
 flags, faults, the stack instructions, branches and `syscall` through a trap.
 
 The encoder is also checked independently. `listing` gives the bytes of several hundred
-instructions together with the text the model expects, and `scripts/x64-encode-check.sh`
+instructions together with the text the model expects, and `scripts/targets/x64-encode-check.sh`
 disassembles the bytes with GNU objdump and fails on any line whose text differs.
 -/
 

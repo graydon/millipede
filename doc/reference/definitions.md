@@ -225,7 +225,7 @@ translates, and every extern with the same symbol makes the same assumptions.
 outside the program. On x64 Linux, `Compile.objectC` compiles such a program to a relocatable
 object whose undefined symbols are the C functions, and the system linker links it with the C
 code. The call follows the System V ABI, with the argument words in `rdi rsi rdx rcx r8 r9` and
-the result in `rax`, as scripts/cext-check.sh tests with GNU ld and ld.lld. A program compiled
+the result in `rax`, as scripts/check/cext-check.sh tests with GNU ld and ld.lld. A program compiled
 module by module refuses a call of a C function.
 
 An extern may begin with token parameters of the form `(c : &C)`, where `C` is the token type of

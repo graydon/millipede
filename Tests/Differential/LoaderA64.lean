@@ -26,7 +26,7 @@ as one `key value` per line:
 * `mem` and `memsize` are the address and size of the data region `mp_mem`, `memrw` is `1` if the
   model has it readable, writable and zero, and `textrx` is `1` if the page at `pc` is `r-x`.
 
-`scripts/loader-a64.sh` starts the ELF natively under gdb, stopped before the first instruction,
+`scripts/targets/loader-a64.sh` starts the ELF natively under gdb, stopped before the first instruction,
 and compares the kernel's pc, `sp` modulo 16, `x0 … x30`, the frame's words below `sp`, the bytes
 of `mp_mem` and the mappings' permissions with these facts. A `seed` perturbs the model by
 lowering `sp` by 8 bytes, moving the entry pc by 4 or setting `x0 = 1`, and the script must

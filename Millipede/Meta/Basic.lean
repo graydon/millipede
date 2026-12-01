@@ -636,7 +636,7 @@ partial def eraseBinderScopes (e : Expr) : Expr :=
 register_option mp.selftest.binderScopes : Bool := {
   defValue := false
   descr := "test only: `mp def` keeps the macro scopes of binder names in its public statements, \
-    so that an edit of a body changes them, a seeded bug that scripts/modules-check.sh --selftest \
+    so that an edit of a body changes them, a seeded bug that scripts/check/modules-check.sh --selftest \
     catches" }
 
 /-- `eraseBinderScopes e`, unless the seeded bug `mp.selftest.binderScopes` is set. -/

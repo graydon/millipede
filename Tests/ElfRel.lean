@@ -14,7 +14,7 @@ Four hand-made objects, two per machine:
   before local ones, relocations in `text` and in `data`, a negative and a positive addend, and a
   reference to `ext_fn`, which no symbol defines.
 * `cX64` and `cA64` are `_start: c_add(40, 2); exit(result)`, the code calling the C function
-  `c_add`, which scripts/elfrel-check.sh links against a C object.
+  `c_add`, which scripts/targets/elfrel-check.sh links against a C object.
 
 Each is written and read back by evaluation and compared with the object with its local symbols
 first, as `read_write` states. The fixed header fields and relocation types of a written file

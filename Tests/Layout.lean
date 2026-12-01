@@ -11,9 +11,9 @@ meta import Millipede.Core.Data
 A value's layout follows the C rules for naturally aligned fields. This suite builds a dozen
 structs and sums with `Data.struct` and `Data.sum`, which `deriving Data` also produces, and
 compares their sizes, alignments and field offsets with C. The comparison is made statically by
-`decide` against values recorded from gcc, and again at each run of `scripts/layout-check.sh`,
-which compiles the same structs in `scripts/layout-check.c` and diffs their layout with
-`report`. `scripts/layout-check.sh --selftest` shows that the check catches seeded bugs, a
+`decide` against values recorded from gcc, and again at each run of `scripts/check/layout-check.sh`,
+which compiles the same structs in `scripts/check/layout-check.c` and diffs their layout with
+`report`. `scripts/check/layout-check.sh --selftest` shows that the check catches seeded bugs, a
 packed C struct and a Lean layout without tail padding or without field alignment.
 
 The suite also checks `encode` and `repr` on concrete values.
@@ -126,7 +126,7 @@ def offsets : Shape → List Nat
 /-- The size, alignment and offsets of a shape. -/
 def layout (s : Shape) : Nat × Nat × List Nat := (s.size, s.align, offsets s)
 
-/-- The tested types, in the order of `scripts/layout-check.c`. -/
+/-- The tested types, in the order of `scripts/check/layout-check.c`. -/
 def table : List (String × Shape) :=
   [("S1", Data.shape S1), ("S2", Data.shape S2), ("S3", Data.shape S3),
    ("S4", Data.shape S4), ("S5", Data.shape S5), ("S6", Data.shape S6),
@@ -136,7 +136,7 @@ def table : List (String × Shape) :=
    ("ExceptU8U64", Data.shape (Except UInt8 UInt64)),
    ("OptionU32", Data.shape (Option UInt32))]
 
-/-- The values recorded from gcc on `scripts/layout-check.c`, on which aarch64 and x86-64
+/-- The values recorded from gcc on `scripts/check/layout-check.c`, on which aarch64 and x86-64
 agree. -/
 def expected : List (Nat × Nat × List Nat) :=
   [(16, 8, [0, 8]), (6, 2, [0, 2, 4]), (8, 4, [0, 4]), (16, 8, [0, 8, 12]),
@@ -146,7 +146,7 @@ def expected : List (Nat × Nat × List Nat) :=
 
 theorem table_matches_gcc : table.map (fun p => layout p.2) = expected := by decide
 
-/-- The report that `scripts/layout-check.sh` diffs against C, one line per type with its name,
+/-- The report that `scripts/check/layout-check.sh` diffs against C, one line per type with its name,
 size, alignment and offsets. -/
 def report (lay : Shape → Nat × Nat × List Nat := layout) : String :=
   String.join <| table.map fun (n, s) =>

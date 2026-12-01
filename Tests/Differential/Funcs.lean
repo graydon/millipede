@@ -17,14 +17,14 @@ written in plain Lean. The reference uses `Nat` arithmetic and structural loops 
 easy, so that it does not share the `UInt64` operations of the primitives' denotation.
 `Tests.Differential.Main` turns each function into a program that runs it on hundreds of inputs
 biased towards edge values and compares each result with the reference's value, compiled in as a
-literal. `scripts/differential.sh` runs the program under qemu and requires every case to pass.
+literal. `scripts/check/differential.sh` runs the program under qemu and requires every case to pass.
 Functions over memory are tested instead through a reactor that reads its cases from standard
 input, defined in `Harness.lean`. Before generating, the generator also checks that the
 reference, the `mp def` function and the denotation of the source term agree on every input.
 
 The suite is shown to catch bugs in three ways. Changing `s < 2 ^ 64` to `s ≤ 2 ^ 64` in
 `refAddClamp` makes the generator stop with a disagreement for `addClamp` and `clamp3`; this was
-done once by hand and reverted. `scripts/differential.sh --selftest` runs the real passes with
+done once by hand and reverted. `scripts/check/differential.sh --selftest` runs the real passes with
 the seeded bugs of `Mutants.lean` between them and requires the affected functions to fail. It
 also patches the generated ELFs as a bug in code generation would, turning `setb` into `setbe`,
 `div` into `idiv` and `shl` into `shr`, and requires those runs to fail.

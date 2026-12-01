@@ -12,7 +12,7 @@ meta import Tests.M68k
 /-!
 # Co-simulation of the 68020 model
 
-`scripts/m68k-cosim.sh` checks the 68020 encoder, the decoder, the execution model, the Linux ABI
+`scripts/targets/m68k-cosim.sh` checks the 68020 encoder, the decoder, the execution model, the Linux ABI
 and the big-endian ELF32 writer against `qemu-m68k`. Each case is a short hand-written sequence of
 instructions, which `emit` wraps into a whole program and writes as a static ELF32 executable
 through `Elf.write32` with `Elf.Config32.m68kLinux`. The script runs the file under qemu with the
@@ -30,7 +30,7 @@ and `sp` less its initial value, writes those 60 bytes to standard output and ex
 0. A case therefore uses only `d0` to `d7`, `a0` to `a3` and `sp`. A case that faults must be
 killed by a signal under qemu and must get stuck in the model.
 
-The last argument of `emit` seeds a bug in the model, and `scripts/m68k-cosim.sh --selftest`
+The last argument of `emit` seeds a bug in the model, and `scripts/targets/m68k-cosim.sh --selftest`
 requires each to be caught: in bug 1 a move to memory stores its value little-endian, in bug 2
 `addx` and `subx` leave X unchanged, in bug 3 a taken branch with a byte displacement counts it
 from the branch itself instead of from the branch plus 2, and in bug 4 the decoder reads the

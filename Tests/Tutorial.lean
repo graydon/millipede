@@ -15,7 +15,7 @@ meta import Millipede.Meta.Emit
 # The tutorial's program, a bracket checker
 
 Every code block of doc/guide/tutorial.md is the text of this file between the markers
-`-- [tutorial:NAME]` and `-- [/tutorial:NAME]`, which `scripts/doc-check.sh` compares. So the
+`-- [tutorial:NAME]` and `-- [/tutorial:NAME]`, which `scripts/check/doc-check.sh` compares. So the
 build checks the tutorial's code, and `#guard_msgs` checks the messages it quotes.
 
 The program `brackets` reads its input byte by byte. It keeps the closing bracket that each

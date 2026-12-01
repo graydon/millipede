@@ -41,7 +41,7 @@ model `A64.linux` and an oracle that answers as Linux does on those pipes, and t
 the exit code, if the case exited, and the bytes written. The registers after `svc`, `x0` holding
 the result and every other register kept, are compared as for any instruction.
 
-The last argument of `gen` seeds a bug, and `scripts/a64-cosim.sh --selftest` requires each to be
+The last argument of `gen` seeds a bug, and `scripts/targets/a64-cosim.sh --selftest` requires each to be
 caught. Bug `n` runs the encoder `encodeBug n` of `Tests/A64.lean`, and bugs 1, 2, 3, 7 and 8
 also change the model. In model bug 1 `subs` inverts C, in bug 2 a 32-bit register shift takes its
 amount modulo 64, in bug 3 `ldrb` sign-extends, in bug 7 the stack-alignment check is missing, and

@@ -24,7 +24,7 @@ imports, and refuses its corruptions, among them a bind into a read-only segment
 symbol, each re-signed so that only the rule on the GOT or the bind opcodes can refuse it.
 
 `emit` writes the files, the model's description of each and the corruptions for
-scripts/macho-check.sh, which compares them with `llvm-readobj`, `llvm-objdump`, an independent
+scripts/targets/macho-check.sh, which compares them with `llvm-readobj`, `llvm-objdump`, an independent
 check of the signature and a file linked by `ld64.lld`. The checks run by compiled evaluation
 with `#guard`, because the kernel cannot evaluate SHA-256 over a whole file in reasonable time.
 -/
@@ -314,7 +314,7 @@ def libCorruptions : List (String × List UInt8) :=
 #guard libCorruptions.all fun c => (parse cfgLib 14 top c.2).isNone
 #guard libCorruptions.all fun c => c.2 != threeLibBytes
 
-/-! ### Files for `scripts/macho-check.sh` -/
+/-! ### Files for `scripts/targets/macho-check.sh` -/
 
 /-- The model's description of a parsed image, one line per segment with its address, memory
 size, bytes in the file and protection, then the entry point and the stack size, and with the

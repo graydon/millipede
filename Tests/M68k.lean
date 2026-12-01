@@ -10,7 +10,7 @@ meta import Millipede.Target.M68k.Isa
 
 `sample` holds every form of the subset with pseudo-random operands, and every addressing mode,
 operation, condition and size. The checks below decode each encoding back and check the bytes of a
-few encodings taken from GNU `as`. `listing` feeds the cross-check `scripts/m68k-encode-check.sh`:
+few encodings taken from GNU `as`. `listing` feeds the cross-check `scripts/targets/m68k-encode-check.sh`:
 for every instruction of `sample` it prints the bytes `bytes` emits, the assembly text that GNU
 `as -mcpu=68020` should assemble to those bytes, and whether `llvm-mc -triple=m68k` parses that
 text, which it does for the register, indirect, displacement and immediate forms but not for indexed
@@ -215,7 +215,7 @@ def sample : List Instr :=
 
 /-! ## The listing for the cross-check -/
 
-/-- The encoder with a seeded bug, each of which `scripts/m68k-encode-check.sh --selftest` must
+/-- The encoder with a seeded bug, each of which `scripts/targets/m68k-encode-check.sh --selftest` must
 catch: 1 the bytes of each word stored little-endian, 2 the mode and register fields of the
 destination of `move` swapped, 3 the scale of an index register one place too high, 4 a byte
 branch displacement counted from the branch itself instead of from it plus 2. -/

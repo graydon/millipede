@@ -12,7 +12,7 @@ The encoder emits the 32-bit encoding of every instruction that has one, and the
 of `bx` and `svc`, which have no other. A 32-bit encoding is two halfwords, and `encN` gives it as
 the number `hw1 * 2^16 + hw2`, the sum of fixed bits and the operand fields at the positions of
 the ARMv7-M manual, so the codec laws follow from linear arithmetic. `bytes` stores the first
-halfword before the second, each little-endian. `scripts/thumb-encode-check.sh` checks the
+halfword before the second, each little-endian. `scripts/targets/thumb-encode-check.sh` checks the
 layouts against `llvm-mc`, `llvm-objdump` and GNU `objdump`.
 
 A modified immediate `i:imm3:imm8` is placed with `i` at bit 26, `imm3` at bit 12 and `imm8` at

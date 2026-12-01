@@ -6,7 +6,7 @@ the automation cannot do, and the redundancy kept on purpose.
 ## Open statements
 
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
-`- \`X.Statement\` — file — what blocks it`. `scripts/audit.sh` accepts such a definition only when
+`- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
@@ -75,7 +75,7 @@ soundness theorems, proofs, tests and gate stages are in the library `MillipedeO
 to the standard convention as x64 is, with its laws restated over a `prep` that may refuse, its
 mutant and differential stages green under the recalibrated cost model, and its module
 compilation where x64 has one, and then moving its modules, tests and stages from `MillipedeOther`
-and the `other` stages of scripts/run-tests.sh back into `Millipede`, `Tests` and the gate.
+and the `other` stages of scripts/check/run-tests.sh back into `Millipede`, `Tests` and the gate.
 
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a meaning, a safety
 condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them and the lowering of a
@@ -117,8 +117,8 @@ Surface and tooling:
 - On arm64, programs of the differential suite, `addClamp` and `mEnumArr` among them, select
   under the standard convention to more instructions per reactor step than `A64.costModel` charges, with
   the Core passes off or on, so `compile` refuses them; the arm64 stages of
-  `scripts/differential-a64.sh` and `scripts/opt-compare.sh` run under `MP_ABI=0` until the cost
-  model is calibrated again (`scripts/kappa.lean`).
+  `scripts/check/differential-a64.sh` and `scripts/check/opt-compare.sh` run under `MP_ABI=0` until the cost
+  model is calibrated again (`scripts/agent/kappa.lean`).
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with
@@ -241,7 +241,7 @@ Contracts and quantities:
 - `exactTo` and `cmp` across scales are not built, the casts `KiB n` and `q.val` are not listed by
   `#mp_report`, a unit cannot have a scale given by a size parameter, and the only carrier is `U64`.
 - The listing of wrapping operators covers indices and slice bounds only, not loop bounds, conversions
-  of quantities, or flows through fields and arguments, and `scripts/audit.sh` does not check it.
+  of quantities, or flows through fields and arguments, and `scripts/check/audit.sh` does not check it.
 
 Values that stay in memory, which is sound and costs only code size:
 - A field smaller than a word, which shares a word with other fields, keeps its variable in
@@ -298,7 +298,7 @@ The following duplication is kept on purpose, except the first two, which are to
   statements are shorter.
 - Each ISA proves for itself the laws of its operations, branches, calls and entry sequence, and
   everything else of selection, the call and return cases among it, is shared in Millipede/Target/.
-- `scripts/differential.sh` and `scripts/differential-a64.sh` share only `scripts/difflib.sh`.
+- `scripts/check/differential.sh` and `scripts/check/differential-a64.sh` share only `scripts/check/difflib.sh`.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
 - The key-value server keeps its own machine, trace, simulation and read loop in

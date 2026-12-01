@@ -58,7 +58,7 @@ meta import Tests.RaStats
 /-!
 # The differential test generator
 
-`lake exe differential` builds the test programs that `scripts/differential.sh` runs under qemu.
+`lake exe differential` builds the test programs that `scripts/check/differential.sh` runs under qemu.
 The test program of a function is a reactor that reads its cases from standard input, calls the
 function on each and compares the result with the value that the reference computed in Lean
 (`Harness.lean`). It writes `.` when they are equal and `X` when they are not, and then exits with
@@ -85,7 +85,7 @@ The main commands are these:
 * `differential probe <dir> <name> <args…>` writes a program that exits with the function's value,
   as an aid to debugging.
 * `differential loader-a64 <dir> [seed]` writes an arm64 image and the loader model's facts about
-  its start, for `scripts/loader-a64.sh`.
+  its start, for `scripts/targets/loader-a64.sh`.
 -/
 
 namespace Millipede.Tests.Differential
@@ -295,7 +295,7 @@ def main (args : List String) : IO UInt32 := do
       return if ok then 0 else 1
   | ["fires"] =>
     -- for each function, the Core passes that each lower the Core cost of its first test program
-    -- on their own; scripts/opt-compare.sh samples functions where each pass fires
+    -- on their own; scripts/check/opt-compare.sh samples functions where each pass fires
     let t := linuxOf (← envLinuxName)
     for f in allFuncs do
       let p := f.program
@@ -530,7 +530,7 @@ def main (args : List String) : IO UInt32 := do
         IO.println s!"expected {f.ref xs} (mod 256: {(f.ref xs).toNat % 256})"
         return 0
   | ["budgets", name, input] =>
-    -- the proved bounds of a registered program, for scripts/bound-check.sh: its stack bound
+    -- the proved bounds of a registered program, for scripts/check/bound-check.sh: its stack bound
     -- `p.stackBytes`, and for each event of its run on `input` the instructions that may have
     -- run when the event happens, which is the sum of the step bounds up to the event's step, and
     -- that step

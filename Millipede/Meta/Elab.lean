@@ -254,7 +254,7 @@ to show that the bug is caught. -/
 register_option mp.selftest.publicEqns : Bool := {
   defValue := false
   descr := "test only: `mp def` leaves the equation lemmas of `f.exp` and `f` to Lean, which \
-    exports them with the body, a seeded bug that scripts/modules-check.sh --selftest catches" }
+    exports them with the body, a seeded bug that scripts/check/modules-check.sh --selftest catches" }
 
 register_option mp.selftest.badProof : String := {
   defValue := ""
@@ -272,7 +272,7 @@ register_option mp.selftest.doMutant : String := {
 }
 
 /-- Whether the seeded bug `m` is on. The option is refused outside the module of the self-test,
-and `scripts/audit.sh` checks the sources for it too. -/
+and `scripts/check/audit.sh` checks the sources for it too. -/
 def doMutant {m : Type → Type} [Monad m] [MonadOptions m] [MonadEnv m] [MonadError m]
     (mu : String) : m Bool := do
   let v := mp.selftest.doMutant.get (← getOptions)

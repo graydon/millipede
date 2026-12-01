@@ -5,8 +5,8 @@ module
 /-!
 # The proof-burden classifier
 
-This module classifies source lines for `scripts/proof-burden.sh`, which runs it on a file or a
-region of one through `lake env lean --run scripts/burden.lean`, so that the two report the same
+This module classifies source lines for `scripts/measure/proof-burden.sh`, which runs it on a file or a
+region of one through `lake env lean --run scripts/measure/burden.lean`, so that the two report the same
 numbers. Each counted line falls into one of three kinds.
 - Program lines are the headers and bodies of `mp def`, `mp extern` and `mp program`, data types
   declared with `structure`, `inductive` or `deriving Data`, and other `def`s. An implementation
@@ -132,7 +132,7 @@ def classify (src : String) : Counts := Id.run do
 /-- The burden, which is contracts and proofs per program line as a percentage, rounded. -/
 def Counts.percent (c : Counts) : Nat := ((c.contracts + c.proofs) * 1000 / max c.program 1 + 5) / 10
 
-/-- The report `scripts/proof-burden.sh` prints. -/
+/-- The report `scripts/measure/proof-burden.sh` prints. -/
 def Counts.report (c : Counts) : String := Id.run do
   let mut out := ""
   for (k, n, l) in c.decls do

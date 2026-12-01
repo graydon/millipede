@@ -16,14 +16,14 @@ meta import Tests.ByteBuf
 bytes into the free space through a mutable slice passed to the extern, reverses the bytes it got
 in place through slice arguments, and writes them. At the end of input it exits with 0, and on an
 error with 1. Since each `read`'s bytes come out reversed, the output depends on how the input is
-cut into reads. The driver of `scripts/differential.sh` makes the cut deterministic by writing one
+cut into reads. The driver of `scripts/check/differential.sh` makes the cut deterministic by writing one
 block to a pipe and waiting for exactly the bytes that the reference `ioRef` predicts before it
 writes the next. A block of at most 16 bytes is then returned by one `read`, and a longer one by
 reads of 16 and the rest. The blocks are short on purpose, from single bytes through every size up
 to 33, and hold edge bytes.
 
 `differential io <dir>` writes `<dir>/io.elf` and `<dir>/io.script`, whose lines `I <hex>` and
-`O <hex>` give each block and its expected output. `scripts/differential.sh` runs the driver on
+`O <hex>` give each block and its expected output. `scripts/check/differential.sh` runs the driver on
 it, and in its self-test also on ELFs built with a seeded bug in the pipeline.
 -/
 

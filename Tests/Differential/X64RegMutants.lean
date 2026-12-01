@@ -12,7 +12,7 @@ meta import Tests.Differential.A64Mutants
 
 Each mutant rewrites the x64 assembly program that the register selector of `compile` produced,
 before assembly, with the effect of a bug in the selector. The self-test of
-`scripts/differential.sh` compiles the mutant's functions this way, runs them under qemu and
+`scripts/check/differential.sh` compiles the mutant's functions this way, runs them under qemu and
 requires each run to fail. The mutants are these:
 
 * `xreg-no-save` does not save the caller's location registers in a call sequence;

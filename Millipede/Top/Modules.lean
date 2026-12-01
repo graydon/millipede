@@ -438,7 +438,7 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
     "NOT PROVED for these bytes: compileModular_sound proves CompileSound.Statement for compileModular, which",
     "  splits the program itself, compiles every module and links the objects with this link; here the",
     "  objects are read from files compiled separately, and nothing proves that they are the modules of one",
-    "  program. The tests of scripts/modules-check.sh compare these images with compile's. The",
+    "  program. The tests of scripts/check/modules-check.sh compare these images with compile's. The",
     "  pipeline runs the Core passes at the target's cost model, lowers the program, gives each module",
     "  a private copy of each inline function of another module that it still calls, compiles each",
     "  module against the signatures",

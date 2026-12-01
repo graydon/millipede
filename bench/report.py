@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helpers of scripts/bench.sh: the size, stack and table computations.
+"""Helpers of scripts/measure/bench.sh: the size, stack and table computations.
 
   report.py code ELF ARCH      bytes of the executable segment of a Millipede image; on arm64 the
                                segment is padded to a page, so trailing zero words are dropped

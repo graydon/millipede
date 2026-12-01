@@ -17,7 +17,7 @@ after the unit, an unknown version and a string that is not UTF-8, each with its
 
 `unitProg` is a program that exists only here. Building this file writes its unit file
 `.lake/test-unitfile-prog.mpu` with `#mp_emit` and its images `.lake/test-unitfile-prog-x64` and
-`.lake/test-unitfile-prog-a64` with `#mp_compile`. `scripts/unit-check.sh` compiles the unit
+`.lake/test-unitfile-prog-a64` with `#mp_compile`. `scripts/check/unit-check.sh` compiles the unit
 file with `mpc`, requires the bytes of these images, and runs them. `#mp_emit` refuses a program
 without a proof of its safety and an unknown target, as `#mp_compile` does.
 -/

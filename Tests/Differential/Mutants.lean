@@ -8,7 +8,7 @@ meta import Tests.Differential.Harness
 /-!
 # Seeded compiler bugs
 
-The self-test of `scripts/differential.sh` must show that the differential suite catches
+The self-test of `scripts/check/differential.sh` must show that the differential suite catches
 miscompilations. This module runs the real passes of the x64 pipeline one by one and applies a
 mutation to the output of one pass before the next pass consumes it, which has the effect of a
 bug in that pass. The compiler itself is not modified, and the suite must fail for every mutant;

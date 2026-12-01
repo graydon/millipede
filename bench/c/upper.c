@@ -12,7 +12,7 @@ int cmain(void) {
     if (r > 64) return 1;
     for (u64 i = 0; i < r; i++) {
       u8 c = buf[i];
-#ifdef BENCH_WRONG /* a seeded bug for scripts/bench.sh --selftest */
+#ifdef BENCH_WRONG /* a seeded bug for scripts/measure/bench.sh --selftest */
       if (c >= 97 && c <= 122) buf[i] = c - 31;
 #else
       if (c >= 97 && c <= 122) buf[i] = c - 32;

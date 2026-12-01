@@ -3,11 +3,11 @@
 This document holds the figures of the system: code size, instruction counts, bounds against
 runs, and proof burden.
 
-How they are produced: `scripts/measure.sh` (static: instruction lines of the executable segment
+How they are produced: `scripts/measure/measure.sh` (static: instruction lines of the executable segment
 of the ELF, by objdump; dynamic: instructions executed under `qemu-x86_64
--one-insn-per-tb -d exec`), `scripts/proof-burden.sh` (the classifier of `#mp_report`,
-Millipede/Meta/Burden.lean), `scripts/census.lean` (safety proofs; usage in its header), and
-`scripts/kappa.lean` (checks and searches the `X64.costModel` and `A64.costModel` weights). The programs measured are the `mpc` instances
+-one-insn-per-tb -d exec`), `scripts/measure/proof-burden.sh` (the classifier of `#mp_report`,
+Millipede/Meta/Burden.lean), `scripts/agent/census.lean` (safety proofs; usage in its header), and
+`scripts/agent/kappa.lean` (checks and searches the `X64.costModel` and `A64.costModel` weights). The programs measured are the `mpc` instances
 (`Examples.registry`, Millipede/Top/Examples.lean), the differential suite's one-case harnesses
 (Tests/Differential/) and the cost programs.
 
@@ -18,13 +18,13 @@ The cost models, whose weights design/resources.md explains, are
 ite 11, ctor 14, atom 5, let 4, match 0; `A64.costModel` word 29, iter 59, loop 13, prim 36, div 37,
 mem 27, place 5, ref 39, call 18, ext 19, ite 10, ctor 9, atom 5, let 3, match 0, and `RV64.costModel`
 has the weights of `A64.costModel` except word 27 and div 39. None of them refuses any program of
-scripts/kappa.lean (4,608 compilations each: every program, pass configuration and
+scripts/agent/kappa.lean (4,608 compilations each: every program, pass configuration and
 register-allocation setting).
 
 ## Bounds against measured runs
 
 `BOUND_PROGRAMS="exit42 hello sum ticks readcount pooltally revchunks reqspool reqsbump"
-scripts/bound-check.sh` runs each registered program on a 40-byte input, x64 natively
+scripts/check/bound-check.sh` runs each registered program on a 40-byte input, x64 natively
 and arm64 under qemu: the step bound `p.stepCost` (per target) against the largest step (the most
 instructions between the last events of two consecutive reactor steps), and the deepest stack
 against `p.stackBytes` and the image's request (`PT_GNU_STACK`).
@@ -39,7 +39,7 @@ against `p.stackBytes` and the image's request (`PT_GNU_STACK`).
 | reqsbump | 4,307 / 3,985 | 418 / 544 | 10 / 7.3 | 160 / 192 | 4.1 / 3.5 | 168 / 192 | 1.1 / 1.0 |
 
 `exit42`, `hello` and `sum` finish in `init` (bounds 27, 49, 2,265 against 5, 18, 194 on x64).
-scripts/step-measure.py (most instructions between two `read`s or two `write`s): the audit's
+scripts/measure/step-measure.py (most instructions between two `read`s or two `write`s): the audit's
 `upper` (64-byte buffer, on 4 KiB of random lower-case text) and `kvsrv` (Tests/FormatKVSrv.lean,
 five `put`s of 32-byte values and five `get`s):
 
@@ -61,7 +61,7 @@ against 4 with both in registers); `upper` runs 1,348 primitives a step.
 
 ## Against gcc
 
-`scripts/bench.sh` compares the images `mpc` makes with C versions of the same programs in bench/c, which are freestanding, make raw system calls, and are built by gcc at `-O1` and `-O2` for x64 and arm64 and by clang for rv64, because no riscv64 gcc is installed. The programs are `upper`, `revchunks`, `frame` (sources in bench/mp), `kvsrv` and the HTTP server of Examples/Httpd. Every image gives the same standard output, standard error and exit status on every input of bench/corpus, including the inputs of `kvsrv` and the server that arrive one byte per read.
+`scripts/measure/bench.sh` compares the images `mpc` makes with C versions of the same programs in bench/c, which are freestanding, make raw system calls, and are built by gcc at `-O1` and `-O2` for x64 and arm64 and by clang for rv64, because no riscv64 gcc is installed. The programs are `upper`, `revchunks`, `frame` (sources in bench/mp), `kvsrv` and the HTTP server of Examples/Httpd. Every image gives the same standard output, standard error and exit status on every input of bench/corpus, including the inputs of `kvsrv` and the server that arrive one byte per read.
 
 "Executed" is qemu's instruction count; "code" is Millipede's executable segment (arm64 without its page padding) against the `.text` of the C image; "stack" is the stack size in the ledger of the image against the deepest chain of `-fstack-usage` frames, which clang does not provide. The ratio is against `-O1`. The inputs are 64 KiB of lower-case text for `upper`, 4 KiB for `revchunks`, 3,123 bytes of frames, 256 bytes of requests for `kvsrv`, three pipelined requests of 18 headers each (1,570 bytes) for `httpd`, and nine requests of varied methods and headers (412 bytes) for `httpd-mixed`, which shares its image with `httpd`.
 
@@ -113,7 +113,7 @@ Compile time (`differential time`: `compile` of the suite's 170 programs for bot
 
 ## Proof burden
 
-**Proof burden** (`scripts/proof-burden.sh`):
+**Proof burden** (`scripts/measure/proof-burden.sh`):
 
 | | program | contracts | proofs | burden |
 |---|---:|---:|---:|---:|
@@ -125,7 +125,7 @@ Compile time (`differential time`: `compile` of the suite's 170 programs for bot
 
 ## Safety proofs (census)
 
-`scripts/census.lean` lists every `mp def` of the registry, `Millipede` and `Tests` with how its
+`scripts/agent/census.lean` lists every `mp def` of the registry, `Millipede` and `Tests` with how its
 `f.safe` was established. Of 1,170 definitions, 504 have no obligations, 235 are proved
 automatically (96 with the analyser), 9 by `mp prove … := by mp_auto`, 11 by other proofs by hand,
 and 411 have no safety proof. Of these 411, 285 are functions and harness steps of the differential

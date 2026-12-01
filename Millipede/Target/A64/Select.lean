@@ -159,7 +159,7 @@ def entryLen (F : Nat) : Nat := (entryIs false F).length
 /-- The arm64 cost model, which charges machine instructions per Core construct, derived as
 `X64.costModel` is (doc/phases/kappa-install.md): each weight is the most instructions the selected
 code of its construct takes in any register-allocation setting, where with allocation off a Lin load
-or store of the data region is 6 or 7 instructions; the weights fitted from scripts/kappa.lean's
+or store of the data region is 6 or 7 instructions; the weights fitted from scripts/agent/kappa.lean's
 programs carry a margin of 10%, rounded up. arm64 has no division guard, a one-instruction `cbz` and
 two-instruction comparisons, against up to four instructions for a constant and the save of `x30` in
 a call.

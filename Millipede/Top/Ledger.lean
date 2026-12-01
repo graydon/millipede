@@ -94,15 +94,15 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "  program calls ExitProcess, GetStdHandle, WriteFile and ReadFile through the import address table",
         "  by the Windows x64 convention; each model function checks the stack alignment and the null",
         "  OVERLAPPED pointer, writes its shadow space, makes the Linux-shaped call (exit, write or read of",
-        "  descriptor -10 - handle) and returns as the Windows function does. Evidence: scripts/win-check.sh",
+        "  descriptor -10 - handle) and returns as the Windows function does. Evidence: scripts/targets/win-check.sh",
         "  compares runs under wine with the x64 Linux images and the model's runs with the Linux model's.",
         "  The theorem assumes every result word of the oracle is below 2^63 or equals 2^64 - 1, since a",
         "  failed WriteFile or ReadFile returns 2^64 - 1."],
       isaText := [
         "- ISA model (Millipede/Target/X64/*): x64 subset, canonical encodings only. Evidence: objdump cross-check",
-        "  (scripts/x64-encode-check.sh) and co-simulation with qemu (scripts/cosim.sh)."],
+        "  (scripts/targets/x64-encode-check.sh) and co-simulation with qemu (scripts/targets/cosim.sh)."],
       runText := [
-        "  Evidence: scripts/win-check.sh runs the images under wine and the model (Tests/Platforms.lean)."],
+        "  Evidence: scripts/targets/win-check.sh runs the images under wine and the model (Tests/Platforms.lean)."],
       loaderText := [
         "  - the OS page size is 4096; the image is mapped at its preferred base 0x140000000 with its headers",
         "    and import section, and the import slots hold the addresses of the model functions;",
@@ -120,15 +120,15 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "  calls write, read, _exit and __error through the GOT that dyld fills; each model function checks",
         "  that sp is 16-byte aligned, makes the Linux-shaped call, stores the error number in errno and",
         "  returns -1 on an error, and overwrites x1 to x17 and the flags. All registers are 0 at entry except",
-        "  sp. Evidence: scripts/macos-check.sh compares the model's runs with the arm64 Linux model's;",
-        "  scripts/macos-run.sh runs the images on a Mac."],
+        "  sp. Evidence: scripts/targets/macos-check.sh compares the model's runs with the arm64 Linux model's;",
+        "  scripts/targets/macos-run.sh runs the images on a Mac."],
       isaText := [
         "- ISA model (Millipede/Target/A64/*): an AArch64 subset, one 32-bit word per instruction. Evidence:",
-        "  llvm-mc and objdump cross-check of the encodings (scripts/a64-encode-check.sh) and native",
-        "  co-simulation of random instruction sequences against the model (scripts/a64-cosim.sh)."],
+        "  llvm-mc and objdump cross-check of the encodings (scripts/targets/a64-encode-check.sh) and native",
+        "  co-simulation of random instruction sequences against the model (scripts/targets/a64-cosim.sh)."],
       runText := [
-        "  Evidence: scripts/macos-check.sh checks the images with llvm-readobj, llvm-otool, llvm-objdump and",
-        "  scripts/macho.py and runs the model (Tests/Platforms.lean); scripts/macos-run.sh runs them on a Mac."],
+        "  Evidence: scripts/targets/macos-check.sh checks the images with llvm-readobj, llvm-otool, llvm-objdump and",
+        "  scripts/targets/macho.py and runs the model (Tests/Platforms.lean); scripts/targets/macos-run.sh runs them on a Mac."],
       loaderText := [
         "  - the model maps memory in pages of 16384 bytes, the program at the addresses in the file",
         "    (macOS slides it), and checks the ad-hoc code signature;",
@@ -149,10 +149,10 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "  result in a0; all registers 0 at entry except sp."],
       isaText := [
         "- ISA model (Millipede/Target/RV64/*): an RV64IM subset without compressed instructions. Evidence:",
-        "  llvm-mc and objdump cross-check of the encodings (scripts/rv64-encode-check.sh) and co-simulation",
-        "  of hand-written cases with qemu-riscv64 (scripts/rv64-cosim.sh)."],
+        "  llvm-mc and objdump cross-check of the encodings (scripts/targets/rv64-encode-check.sh) and co-simulation",
+        "  of hand-written cases with qemu-riscv64 (scripts/targets/rv64-cosim.sh)."],
       runText := [
-        "  Evidence: MP_TARGET=rv64-linux scripts/mpc-check.sh runs the images under qemu-riscv64 -cpu rv64,c=false."],
+        "  Evidence: MP_TARGET=rv64-linux scripts/check/mpc-check.sh runs the images under qemu-riscv64 -cpu rv64,c=false."],
       loaderText := [
         "  - the OS page size is 4096 (2^abi.pageBits);",
         "  - the stack is the PT_GNU_STACK p_memsz bytes (rounded up to pages, at most 4 MiB) directly below",
@@ -167,16 +167,16 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
       abiText := [
         "- ABI model Millipede.A64.linux: svc #0 with the number in x8: exit = 93 (x0), write = 64 (x0, x1, x2),",
         "  read = 63 (x0, x1, x2; the kernel writes the bytes the oracle supplies to [x1, x1 + x2));",
-        "  result in x0; all registers 0 at entry except sp. Evidence: scripts/loader-a64.sh compares the",
+        "  result in x0; all registers 0 at entry except sp. Evidence: scripts/targets/loader-a64.sh compares the",
         "  model's initial state with the kernel's (gdb, natively)."],
       isaText := [
         "- ISA model (Millipede/Target/A64/*): an AArch64 subset, one 32-bit word per instruction. Evidence:",
-        "  llvm-mc and objdump cross-check of the encodings (scripts/a64-encode-check.sh), native co-simulation",
-        "  of random instruction sequences against the model (scripts/a64-cosim.sh), the ELF layer against",
-        "  readelf, eu-elflint and ld.lld (scripts/a64-elf-check.sh), and native runs of the differential",
-        "  suite (scripts/differential-a64.sh)."],
+        "  llvm-mc and objdump cross-check of the encodings (scripts/targets/a64-encode-check.sh), native co-simulation",
+        "  of random instruction sequences against the model (scripts/targets/a64-cosim.sh), the ELF layer against",
+        "  readelf, eu-elflint and ld.lld (scripts/targets/a64-elf-check.sh), and native runs of the differential",
+        "  suite (scripts/check/differential-a64.sh)."],
       runText := [
-        "  Evidence: MP_TARGET=arm64-linux scripts/mpc-check.sh runs the images natively (the host is aarch64);",
+        "  Evidence: MP_TARGET=arm64-linux scripts/check/mpc-check.sh runs the images natively (the host is aarch64);",
         "  Tests/Top.lean compares the model run with the source."],
       loaderText := [
         "  - the model maps memory in pages of 65536 bytes (2^abi.pageBits, the layout's alignment); kernels",
@@ -197,9 +197,9 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "  result in rax; all registers 0 at entry except rsp."],
       isaText := [
         "- ISA model (Millipede/Target/X64/*): x64 subset, canonical encodings only. Evidence: objdump cross-check",
-        "  (scripts/x64-encode-check.sh) and co-simulation with qemu (scripts/cosim.sh)."],
+        "  (scripts/targets/x64-encode-check.sh) and co-simulation with qemu (scripts/targets/cosim.sh)."],
       runText := [
-        "  Evidence: scripts/mpc-check.sh runs the images under qemu; Tests/Top.lean compares the model run with the source."],
+        "  Evidence: scripts/check/mpc-check.sh runs the images under qemu; Tests/Top.lean compares the model run with the source."],
       loaderText := [
         "  - the OS page size is 4096 (2^abi.pageBits);",
         "  - the stack is the PT_GNU_STACK p_memsz bytes (rounded up to pages, at most 4 MiB) directly below",
@@ -352,7 +352,7 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     "",
     "== Trusted ==",
     s!"- Lean kernel. bv_decide is used only in {L.trustedEnc}; #audit refuses it in any other module and",
-    "  scripts/audit.sh lists the lemmas the theorem depends on.",
+    "  scripts/check/audit.sh lists the lemmas the theorem depends on.",
     "- Lean's compiler and runtime, to execute `compile` (these bytes come from running it natively)."] ++
     L.runText ++ L.isaText ++ L.abiText ++ [
     s!"- Loader / process-entry model ({L.loaderFile}):"] ++ L.loaderText ++ [

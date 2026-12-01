@@ -15,7 +15,7 @@ ledger `<file>.ledger.txt` next to it. The target is `x64-linux` by default, `ar
 environment variable `MP_TARGET` gives the default, and any other name is refused. `<unit>` is a
 path to a unit file or the name of one in the unit directory, which is `.lake/units` unless the
 environment variable `MP_UNITS` names another, and `lake exe mpc --list` lists the units there.
-`scripts/units.sh` writes the units of the programs of `Examples.registry` to `.lake/units`.
+`scripts/check/units.sh` writes the units of the programs of `Examples.registry` to `.lake/units`.
 
 A unit holds the programs that the frontend lowered for the configuration of Core passes it was
 made with and for its fallbacks, which are the shorter prefixes of those passes. `MP_OPT`,
@@ -66,7 +66,7 @@ def build (target : Option String) (u out : String) (o : Compile.Options := {}) 
   | .ok t =>
   let path ← unitPath u
   unless ← path.pathExists do
-    IO.eprintln s!"mpc: no unit file {path} (scripts/units.sh writes the units of the registry)\n{usage}"
+    IO.eprintln s!"mpc: no unit file {path} (scripts/check/units.sh writes the units of the registry)\n{usage}"
     return 2
   match ← CompUnit.readFile path with
   | .error err =>
@@ -187,7 +187,7 @@ def optFlags (o : Opt.Config) : List String → Except String (Opt.Config × Lis
 def list : IO UInt32 := do
   let dir ← unitDir
   unless ← dir.pathExists do
-    IO.eprintln s!"mpc: no unit directory {dir} (scripts/units.sh writes the units of the registry)"
+    IO.eprintln s!"mpc: no unit directory {dir} (scripts/check/units.sh writes the units of the registry)"
     return 2
   let files := ((← dir.readDir).map (·.path)).filter (·.extension == some "mpu")
   for f in files.qsort (·.toString < ·.toString) do

@@ -10,7 +10,7 @@ meta import Millipede.Top.Compile
 
 Each mutant rewrites the RV64 Asm program that the selector of `compile` produced, before
 assembly, which has the effect of a bug in instruction selection. The self-test of
-`scripts/differential-rv64.sh` requires the runs of the mutant's functions to fail. The mutants are
+`scripts/check/differential-rv64.sh` requires the runs of the mutant's functions to fail. The mutants are
 these:
 * `rv64-cond` branches on the opposite condition of a `bne`, `beq`, `bltu` or `bgeu`;
 * `rv64-slot-scale` loads frame words from `8y(sp)` with the offset doubled;

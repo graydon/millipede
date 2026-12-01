@@ -27,7 +27,7 @@ instruction check fails.
 The suite also checks that a program with a wide state compiles, because Core's cost charges
 each word moved, and that `compile` refuses an unknown target, a building block without a
 certificate of its law and a term the borrow checker rejects. The native images are run by
-`scripts/mpc-check.sh`.
+`scripts/check/mpc-check.sh`.
 -/
 
 namespace Millipede.Tests.Top

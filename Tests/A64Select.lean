@@ -17,7 +17,7 @@ place the data and the data region within the 1 MiB reach of `adr`, and run them
 model with the arm64 Linux ABI. They run the checks of `Tests/Select.lean` with the arm64 runner.
 The result bytes and the events agree with the Lin interpreter, and every Lin binary operation
 agrees with its model, including `x / 0 = 0` and `x % 0 = x`, for which `udiv` needs no guard. The
-machine trace of a program is its source trace. `scripts/differential-a64.sh` runs the same
+machine trace of a program is its source trace. `scripts/check/differential-a64.sh` runs the same
 selection natively.
 -/
 

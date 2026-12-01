@@ -21,11 +21,11 @@ and the x64 model is shown to be the x64 instance of the same builder.
 A small program goes through assembly, linking and the ELF writer and back through the loader
 model, next to the refusals of a misaligned base, a `page21` fixup to a local label, a branch out
 of reach, an `ldr :lo12:` fixup and the x64 page size. `emit dir` writes `echo.elf`, the program of
-`scripts/a64/echo.s`, which writes a greeting, echoes what `read` returns, runs a `cbnz` loop,
+`scripts/targets/a64/echo.s`, which writes a greeting, echoes what `read` returns, runs a `cbnz` loop,
 calls a function 1.25 MiB away and exits with a word loaded through `adrp`. It also writes the
 section addresses, every instruction's word with its assembly, the file offsets of the fixups
 and the loader model's verdict on the file and on corruptions of it, which
-`scripts/a64-elf-check.sh` checks against `llvm-mc` and the reference tools.
+`scripts/targets/a64-elf-check.sh` checks against `llvm-mc` and the reference tools.
 -/
 
 namespace Millipede.Tests.A64Obj
@@ -167,7 +167,7 @@ def smallBytes : Except String (List UInt8) := do
     (Elf.parse Elf.Config.a64Linux 16 Abi.a64LinuxStackTop (patchBytes bs 18 (natBytes 2 62))).isNone) ==
     some true
 
-/-! ## The echo program of `scripts/a64/echo.s` -/
+/-! ## The echo program of `scripts/targets/a64/echo.s` -/
 
 /-- The instructions with their assembly and the word that `llvm-mc` assembles it to. The script
 checks the text against `llvm-mc`, and the guard below checks `A64.encode` against the word. -/

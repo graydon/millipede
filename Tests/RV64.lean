@@ -15,9 +15,9 @@ These tests check the RV64 model by kernel evaluation. Known encodings, checked 
 the modelled subset decode to `none`. The execution tests cover `x0`, signed and unsigned
 comparison, sign-extended immediates and loads, division by zero, the scaling of branch offsets,
 faults on unmapped and read-only memory and on a misaligned jump target, and `ecall` through a
-trap. The co-simulation of `scripts/rv64-cosim.sh` runs whole programs under `qemu-riscv64`.
+trap. The co-simulation of `scripts/targets/rv64-cosim.sh` runs whole programs under `qemu-riscv64`.
 
-`listing` feeds an independent cross-check, `scripts/rv64-encode-check.sh`. For every instruction
+`listing` feeds an independent cross-check, `scripts/targets/rv64-encode-check.sh`. For every instruction
 of `sample` it gives the encoded word, the instruction's text as `llvm-mc` assembles it and its
 text as `llvm-objdump` disassembles it with `-M numeric -M no-aliases`. The script requires
 `llvm-mc` to assemble the first text to the word and `llvm-objdump` to read the word as the
@@ -252,7 +252,7 @@ def sample : List Instr :=
   (widths.flatMap fun wd => [Instr.load wd false 10 11 0x7ff, .store wd 12 13 0x800]) ++
   [.load .b true 1 2 3, .load .h true 1 2 3, .load .w true 1 2 3, .jal 0 0x80000, .jalr 0 1 0]
 
-/-- The encoder with a seeded bug, each of which `scripts/rv64-encode-check.sh --selftest`
+/-- The encoder with a seeded bug, each of which `scripts/targets/rv64-encode-check.sh --selftest`
 requires to be caught. Bug 1 swaps the source registers of register operations, bug 2 swaps
 offset bits 11 and 12 of branches, bug 3 drops the high seven bits of store offsets, bug 4 swaps
 the two middle immediate fields of `jal`, bug 5 encodes `srai` as `srli`, and bug 6 encodes `lwu`

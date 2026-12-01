@@ -11,7 +11,7 @@ meta import Millipede.Target.Thumb.Isa
 `sample` holds every form of the subset with pseudo-random operands, and every operation, shift,
 condition and width. The checks below decode each encoding back and check the length and the
 fixed bytes of a few encodings taken from `llvm-mc`. `listing` feeds the cross-check
-`scripts/thumb-encode-check.sh`: for every valid instruction of `sample` it prints the bytes
+`scripts/targets/thumb-encode-check.sh`: for every valid instruction of `sample` it prints the bytes
 `bytes` emits and the assembly text that `llvm-mc -triple=thumbv7m` should assemble to those
 bytes, with `.w` forcing the 32-bit form and branch operands written as offsets from `pc + 4`.
 The script also disassembles the bytes with `llvm-objdump` and GNU `objdump`. The last argument
@@ -146,7 +146,7 @@ def sample : List Instr :=
 
 /-! ## The listing for the cross-check -/
 
-/-- The encoder with a seeded bug, each of which `scripts/thumb-encode-check.sh --selftest`
+/-- The encoder with a seeded bug, each of which `scripts/targets/thumb-encode-check.sh --selftest`
 must catch: 1 the `i` bit of a modified immediate dropped, 2 `J1` and `J2` of `b.w` and `bl`
 inverted, 3 the byte and halfword size fields swapped, 4 the two
 halves of a shift amount swapped. -/

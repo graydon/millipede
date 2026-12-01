@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# scripts/agent/map MODULE... [--max-tokens N] [--instances]
+# A compact map of the public declarations of the modules (kind, name, one-line type, first doc
+# sentence, line, and which declarations of the region each theorem's proof refers to). A MODULE
+# that is a directory prefix (Millipede.Link) means every module under it. Reads only built .olean
+# files; scripts/agent/Map.lean does the work. `scripts/agent/map --selftest` checks the main paths.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+if [ "${1:-}" = "--selftest" ]; then
+  tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+  fail() { echo "map selftest FAILED: $1"; exit 1; }
+  scripts/agent/map Millipede.Link.LinkCalls > "$tmp" || fail "run"
+  grep -q '^== Millipede.Link.LinkCalls' "$tmp" || fail "module header"
+  grep -q '^theorem Glued.oends : ' "$tmp" || fail "relative theorem name and type"
+  grep -q 'uses: .*Glued.final_of_ren' "$tmp" || fail "uses line"
+  grep -q ' :[0-9][0-9]*$' "$tmp" || fail "line numbers"
+  if grep -q 'proof_[0-9]\|match_[0-9]\|_eq_[0-9]' "$tmp"; then fail "auxiliary names listed"; fi
+  scripts/agent/map Millipede.Link.LinkCalls --max-tokens 400 > "$tmp" || fail "capped run"
+  [ "$(wc -c < "$tmp")" -lt 2500 ] || fail "cap not enforced"
+  grep -q '^\[dropped to fit' "$tmp" || fail "drop note"
+  scripts/agent/map Millipede.Link 2>&1 | grep -q '^== Millipede.Link.LinkCalls' || fail "directory prefix"
+  echo "map selftest OK"; exit 0
+fi
+
+mods=(); rest=()
+while [ $# -gt 0 ]; do
+  a="$1"; shift
+  case "$a" in
+    --max-tokens) rest+=("$a" "${1:?--max-tokens needs a number}"); shift ;;
+    --*) rest+=("$a") ;;
+    *) p="${a//./\/}"
+       if [ -f "$p.lean" ] && [ ! -d "$p" ]; then mods+=("$a")
+       elif [ -d "$p" ]; then
+         [ -f "$p.lean" ] && mods+=("$a")
+         while IFS= read -r f; do f="${f%.lean}"; mods+=("${f//\//.}"); done < <(find "$p" -name '*.lean' | sort)
+       elif [ -f "$p.lean" ]; then mods+=("$a")
+       else echo "map: no module or directory $a" >&2; exit 2; fi ;;
+  esac
+done
+[ ${#mods[@]} -gt 0 ] || { echo "usage: scripts/agent/map MODULE... [--max-tokens N] [--instances]" >&2; exit 2; }
+exec lake env lean --run scripts/agent/Map.lean "${mods[@]}" "${rest[@]}"

@@ -36,7 +36,7 @@ proved.
 | `hello` of the registry | for every oracle the trace is one `write` of the greeting and `exit 0` | `Examples.hello_events` from the contract `helloInit.spec`, carried to the bytes by `hello_behaviour` |
 | `revchunks` of the registry | for every oracle the trace is rounds of a read and a write of the bytes read, reversed, ending in an exit | `Examples.revProg_events` from the contract `revStep.spec` through `revProg.events_reach`, `Examples.spec_rounds`, carried to the bytes by `revProg_behaviour` and `revProg_rounds` |
 | `kvsrv` of Tests/FormatKVSrv.lean | for every oracle the trace is the reads, a write of each response of an abstract key-value store to the requests read, and `exit 0`, or `exit 1` at the first malformed request | `Tests.KV.kvsrv_events` against `kvProto.trace` (Tests/KVSpec.lean), by `Serve.refines_events` from the contract `srvStep.spec` and `kvsrv.reach`, carried to the bytes by `kvsrv_behaviour`, `kvsrv_answers` and `kvsrv_put_get` |
-| `batchEcho` of Tests/FormatGenProg.lean | each batch is checked, read and written by generated functions whose contracts against `batchFmt` are proved; that the trace writes the canonical bytes of each batch is checked by running, not proved | `batchEcho.safe`; scripts/format-check.sh |
+| `batchEcho` of Tests/FormatGenProg.lean | each batch is checked, read and written by generated functions whose contracts against `batchFmt` are proved; that the trace writes the canonical bytes of each batch is checked by running, not proved | `batchEcho.safe`; scripts/check/format-check.sh |
 | the other registered programs | their traces | not specified |
 
 A contract may also state the events that a call appends, as [obligations.md](obligations.md)
@@ -102,8 +102,8 @@ allocation; it is at most `p.stackBytes`, and measured it is 1.0 to 1.5 times th
 `compile` checks the instruction budget of each program and refuses one whose selected code
 exceeds it, and the proof of the instruction clause uses that check. The weights of `X64.costModel` and
 `A64.costModel` are counts of each target's selected code, with a margin of 10% on those taken from the
-test programs; scripts/kappa.lean checks that no test program is refused.
-scripts/bound-check.sh compares the bounds of registered programs with runs under qemu-x86_64 and
+test programs; scripts/agent/kappa.lean checks that no test program is refused.
+scripts/check/bound-check.sh compares the bounds of registered programs with runs under qemu-x86_64 and
 qemu-aarch64, which execute the bytes independently of the Lean models.
 
 ## The stack limit of the process
@@ -118,11 +118,11 @@ grows, which the theorem does not cover.
 ## Tests of the trusted models
 
 The models of the instruction sets, of the system calls and of the loaders are trusted, and
-tests compare them with the real thing. scripts/cosim.sh runs random instruction sequences on the
+tests compare them with the real thing. scripts/targets/cosim.sh runs random instruction sequences on the
 host's x64 processor. The sequences use every
 addressing form that the selector emits and a new seed on each run, and seeded bugs in the
 encoder and in the model's flags, shift counts and division must each be caught.
-scripts/a64-cosim.sh runs random sequences under qemu-aarch64, which is itself a model of arm64 and does not check
+scripts/targets/a64-cosim.sh runs random sequences under qemu-aarch64, which is itself a model of arm64 and does not check
 the alignment of `sp`, including `read`,
 `write` and `exit` system calls on pipes. The system-call models are also exercised by every
 compiled test program, natively for x64 and under qemu for arm64, but Linux was never made to
@@ -130,7 +130,7 @@ return a short write or `EINTR` to them.
 
 A system linker that links Millipede's relocatable objects is trusted, and no theorem covers a
 program it links. The theorem speaks of the executable that Millipede's own linker makes from the
-same object. scripts/elfrel-check.sh links the objects of three programs with GNU ld and ld.lld
+same object. scripts/targets/elfrel-check.sh links the objects of three programs with GNU ld and ld.lld
 and compares the programs' runs with those of Millipede's executables, which is evidence about
 those three programs and those linkers.
 
