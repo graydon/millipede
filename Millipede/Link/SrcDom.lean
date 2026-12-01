@@ -14,7 +14,7 @@ An export's domain `Part.Dom` asks that the open call of the export in the modul
 ends from a frame holding its argument words in their pinned locations, and that every call of an
 import it makes meets the import's precondition. This module splits that goal at the passes that
 end in register allocation. Before the passes the export starts in the frame `abiFrame` of its C
-argument words, and `ExportRun.Statement` is the open claim that the open call there ends and
+argument words, and `ExportRun.Statement` is the claim that the open call there ends and
 meets its imports' preconditions from every entry that meets the source precondition `SrcPre`,
 with the module's imports seen before allocation (`impsBefore`, SrcImps.lean), from which
 allocation moves the arguments to give the module's imports.
@@ -49,16 +49,9 @@ view ends from the frame `abiFrame` of its C argument words followed by the regi
 call of an import meeting the import's precondition.
 Each import is a compiled export of some source whose outcome is one its Core function gives
 (`ImpsFromSrc`, with `ImpSrc.core`), holding the Core value where the lowering's return convention
-puts it (`ExportSrc.RetAt`, met by a Lin call of the lowered body, `MSim.retAt`).
-Open: it needs a simulation of the export's Core body by its Flat and Lin code in the open
-semantics, which runs each call of an import by the import's meaning. The open step of one such
-call is proved to leave the caller where a call of the callee's Core function does
-(`ImpSrc.exec_post`, SrcOpen.lean), but the lowering's simulation `MSim` and the Flat-to-Lin
-`sim_step` are stated over closed runs, in which a call runs the callee's code and leaves other
-scratch bytes and another clock, and `orun_closed` relates open and closed runs only when every
-import is the program's own function. At each call of an import the simulation also needs the
-importer's own proof that the arguments meet the callee's `SrcPre` (B4), from which `ImpSrc.pre`
-gives the import's precondition. -/
+puts it (`ExportSrc.RetAt`). The claim follows from the open lowering of the export
+(`OpenLower.Statement`, by `exportRun_of` in SrcOpenLower.lean), which lifts an open Flat run of the
+export's body to this call. -/
 def ExportRun.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
