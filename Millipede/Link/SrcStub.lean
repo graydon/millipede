@@ -11,18 +11,20 @@ C calls an export through its entry stub, which puts the region base in the argu
 the function's word parameters and jumps to the function. Under the standard convention the
 register allocator pins argument word `i` to slot `FR + i` and the word after the last parameter to
 slot `BP`, so before allocation the export starts in the frame `abiFrame vs` of its C argument words
-`vs`. The compiled code adds nothing else at the entry: it stores no parameter into the callee's
-region and drops no word, so the export's lowered body finds its parameters only when every
-parameter is a one-word parameter kept in a frame slot and C passes the words in reverse source
-order.
+`vs`. A Core function lists its parameters last first, and the lowering keeps the last parameter of
+that list in slot `FR`, so the first source parameter, which C passes first, lands where the body
+reads it. The compiled code adds nothing else at the entry: it stores no parameter into the
+callee's region and drops no word, so the export's lowered body finds its parameters only when
+every parameter is a one-word parameter kept in a frame slot.
 
 Theorem map:
 - `abiFrame_export`: the frame of the words `sw.reverse ++ [base]` is the entry frame
   `exportFrame base sw` that `SrcPre.entry_mhyp` starts from.
+- `cArgWords_all`: when every parameter takes one word, C's words are the parameters' words reversed.
 - `slotWords_all`: when every parameter is a one-word parameter kept in a slot, the slot words are
   the argument words.
 - `StubPlaced_all`: when every parameter is kept in a slot, the stub has nothing to place.
-- `cEntry_all`: the three together for an export whose parameters are all one-word slot parameters.
+- `cEntry_all`: the four together for an export whose parameters are all one-word slot parameters.
 - `ExportPrologue.Statement` is the open claim for every other export, which needs entry code that
   the compiler does not emit.
 -/
@@ -42,6 +44,16 @@ passes the slot words of an export last first, followed by the region base. -/
 theorem abiFrame_export (base : UInt64) (sw : List UInt64) :
     abiFrame (sw.reverse ++ [base]) = exportFrame base sw := by
   simp [abiFrame, exportFrame]
+
+/-- When every parameter takes one argument word, C's argument words are the first words of the
+parameters, one per parameter, in reverse order. -/
+theorem cArgWords_all : ∀ (ks : List ParamKind) (ws : List UInt64), (∀ k ∈ ks, k.words = 1) →
+    cArgWords ks ws = (ws.take ks.length).reverse
+  | [], _, _ => by simp [cArgWords]
+  | k :: ks, ws, h1 => by
+    -- the head parameter's one word goes last, after C's words of the rest
+    have ih := cArgWords_all ks (ws.drop 1) fun k' hk' => h1 k' (List.mem_cons_of_mem _ hk')
+    cases ws <;> simp_all [cArgWords]
 
 /-- When every parameter from number `j` is kept in a frame slot and takes one argument word, and
 there are enough words, the slot words are the first words, one per parameter. -/
@@ -77,14 +89,14 @@ theorem StubPlaced_all (h : Heap) (bp : Nat) (wp : Nat → Bool) :
     · have := hw (i + 1) (by simp; omega); rwa [Nat.add_assoc, Nat.add_comm 1 i]
 
 /-- An export whose parameters are all one-word parameters kept in frame slots, called by C with
-its source-order argument words `ws` passed last first and then the region base `base`, starts in
-the entry frame of `SrcPre.entry_mhyp` with the slot words of `ws`, and the stub has placed every
-parameter it must. The frame follows from `abiFrame_export` and `slotWords_all`, the placement
-from `StubPlaced_all`. -/
+the argument words `cArgWords` of the parameters' words `ws` and then the region base `base`,
+starts in the entry frame of `SrcPre.entry_mhyp` with the slot words of `ws`, and the stub has
+placed every parameter it must. C's words are `ws` reversed (`cArgWords_all`), the frame follows
+from `abiFrame_export` and `slotWords_all`, the placement from `StubPlaced_all`. -/
 theorem cEntry_all (src : ExportSrc) (wp : Nat → Bool) (ws : List UInt64) (base : UInt64) (h : Heap)
     (hw : ∀ i, i < src.fn.params.length → wp i = true) (h1 : ∀ k ∈ src.kinds, k.words = 1)
     (hlen : src.kinds.length = src.fn.params.length) (hws : src.fn.params.length = ws.length) :
-    abiFrame ((ws.take src.words).reverse ++ [base]) =
+    abiFrame (cArgWords src.kinds ws ++ [base]) =
         exportFrame base (slotWords wp src.kinds (ws.take src.words) 0) ∧
       StubPlaced h base.toNat wp src.fn.params src.kinds (ws.take src.words) 0 0 := by
   refine ⟨?_, StubPlaced_all h _ wp _ _ _ 0 0 fun i hi => by simpa using hw i hi⟩
@@ -97,23 +109,22 @@ theorem cEntry_all (src : ExportSrc) (wp : Nat → Bool) (ws : List UInt64) (bas
       | nil => rfl
       | cons _ _ ih => simp only [List.map_cons, List.sum_cons, ih, List.length_cons]; omega
     rw [this, key]
-  rw [slotWords_all wp src.kinds _ 0 (fun i hi => by simpa using hw i (by omega)) h1
+  rw [cArgWords_all _ _ h1, slotWords_all wp src.kinds _ 0 (fun i hi => by simpa using hw i (by omega)) h1
       (by simp; omega), abiFrame_export]
   simp [hwords, hlen, hws]
 
-/-- Every export, whatever its parameters' kinds, has entry code that takes the C argument words
-`ws` in source order, followed by the region base `base`, from the frame `abiFrame` to the entry
-frame of `SrcPre.entry_mhyp`, and places in the callee's region the parameters that `wp` does not
-keep in slots, leaving every byte outside the region's parameter bytes as it was. The compiled code
-has no such entry code today: C passes the slot words last first, a slice's count word is not
-dropped, and no parameter is stored into the callee's region, so `cEntry_all` covers only one-word
-slot parameters. -/
+/-- Every export, whatever its parameters' kinds, has entry code that takes the C argument words of
+the parameters' words `ws`, followed by the region base `base`, from the frame `abiFrame` to the
+entry frame of `SrcPre.entry_mhyp`, and places in the callee's region the parameters that `wp` does
+not keep in slots, leaving every byte outside the region's parameter bytes as it was. The compiled
+code has no such entry code today: a slice's count word is not dropped and no parameter is stored
+into the callee's region, so `cEntry_all` covers only one-word slot parameters. -/
 def ExportPrologue.Statement : Prop :=
   ∀ (src : ExportSrc) (wp : Nat → Bool), ∃ code : Stmt,
     ∀ (costModel : CostModel) (D : UInt64) (oracle : Oracle) (ws : List UInt64) (base : UInt64)
       (h : Heap) (w : World) (c : Nat) (k : List Kont),
       KindsFit src.fn.params src.kinds ws → w.halted = false →
-      ∃ h' c', Reach costModel D oracle ⟨code, k, abiFrame (ws ++ [base]), h, w, c⟩
+      ∃ h' c', Reach costModel D oracle ⟨code, k, abiFrame (cArgWords src.kinds ws ++ [base]), h, w, c⟩
           ⟨.skip, k, exportFrame base (slotWords wp src.kinds ws 0), h', w, c'⟩ ∧
         StubPlaced h' base.toNat wp src.fn.params src.kinds ws 0 0 ∧
         ∀ a : UInt64, (a.toNat < base.toNat ∨ base.toNat + kindFrame src.fn.params src.kinds ≤ a.toNat) →

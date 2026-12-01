@@ -284,6 +284,14 @@ structure ExportSrc where
 /-- The number of argument words the export's parameters take. -/
 def ExportSrc.words (src : ExportSrc) : Nat := (src.kinds.map ParamKind.words).sum
 
+/-- The C argument words of parameters of kinds `ks` whose words `ws` follow the order of
+`fn.params`. A Core function lists its parameters last first, so C, which passes them in source
+order, passes the words of the last parameter in the list first, and each parameter's own words in
+their order. This is data. -/
+def cArgWords : List ParamKind → List UInt64 → List UInt64
+  | [], _ => []
+  | k :: ks, ws => cArgWords ks (ws.drop k.words) ++ ws.take k.words
+
 /-- The function's obligations hold from every entry that meets its precondition, which is what
 `mp def` proves of a function with `requires`. -/
 def ExportSrc.ReqSafe (src : ExportSrc) : Prop :=
@@ -295,7 +303,7 @@ def MutDisjoint (rs : List (Nat × Nat × Bool)) : Prop :=
 
 /-- The precondition a caller establishes for an export with source `src`, called with argument
 words `vs` and memory `h` in a program whose data region is the `M` bytes at `D`, where the callee's
-own scratch memory is the range `scratch`. It reads the first `src.words` words. This is proof-only
+own scratch memory is the range `scratch`. It reads the first `src.words` words, in the order of `fn.params`. This is proof-only
 evidence. -/
 structure SrcPre (src : ExportSrc) (D : UInt64) (M : Nat) (scratch : Nat × Nat)
     (vs : List UInt64) (h : Heap) : Prop where
@@ -317,19 +325,23 @@ theorem SrcPre.scratch_disj {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : 
   fun r hr => Or.inl (pre.below r hr)
 
 /-- Each import's precondition holds wherever its own source precondition does, in a program whose
-data region is the `M` bytes at `D`. The scratch memory of an import is the `memNeed` bytes from the
-region base in its last argument word. -/
+data region is the `M` bytes at `D`. The source precondition reads the parameters' words `ws` in the
+order of `fn.params`, and the call passes them in C's order, `cArgWords`, followed by the region
+base `base`. The scratch memory of an import is its `need` bytes from `base`. -/
 def ImpsFromSrc (D : UInt64) (M : Nat) (I : List Imp) : Prop :=
   ∀ (g : Nat) (im : Imp), I[g]? = some im → ∃ src : ExportSrc, ∃ need : Nat, src.ReqSafe ∧
-    ∀ oracle vs h w, SrcPre src D M ((vs.getLastD 0).toNat, need) vs h → im.pre oracle D vs h w
+    ∀ oracle (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, need) ws h →
+      im.pre oracle D (cArgWords src.kinds ws ++ [base]) h w
 
 /-- The goal of the per-module source proof: an export of a compiled module, whose Core function
 meets its obligations under its `requires`, ends and meets its imports' preconditions from every
 entry that meets its source precondition, when the imports' preconditions follow from theirs. The
 module comes from the driver's split of a program with function table `extras`, and its export `j`
-names the function. The scratch memory is the export's memory need from the region base in its
-last argument word. Its proof needs a per-function simulation of Core by Flat and Lin from an entry
-that meets the source precondition. -/
+names the function. The source precondition reads the parameters' words `ws` in the order of
+`fn.params`, and the export's domain reads the argument words in C's order, `cArgWords`, followed by
+the region base `base`, from which the export's scratch memory of its memory need starts. Its proof
+needs a per-function simulation of Core by Flat and Lin from an entry that meets the source
+precondition. -/
 def SrcPreDom.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
@@ -338,7 +350,7 @@ def SrcPreDom.Statement : Prop :=
     extras.get? src.fn.name = some src.fn → src.ReqSafe →
     P.out.exports[j]? = some sg → sg.source = src.fn.name →
     D.toNat + M < 2 ^ 64 → ImpsFromSrc D M I →
-    ∀ oracle b vs h w, SrcPre src D M ((vs.getLastD 0).toNat, sg.memNeed) vs h →
-      P.Dom D M I j oracle b vs h w
+    ∀ oracle b (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, sg.memNeed) ws h →
+      P.Dom D M I j oracle b (cArgWords src.kinds ws ++ [base]) h w
 
 end Millipede.Comp.X64

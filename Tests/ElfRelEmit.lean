@@ -4,6 +4,8 @@ public import Tests.ElfRel
 public import Millipede.Object.ElfRel.Objects
 public import Millipede.Top.Examples
 public import Tests.Sep.Modular
+public import Millipede.Meta.Emit
+meta import Millipede.Meta.Emit
 meta import Tests.ElfRel
 meta import Tests.Sep.Modular
 meta import Millipede.Object.ElfRel.Objects
@@ -25,7 +27,10 @@ symbol `NAME.entry` and the executable `NAME.mp` that Millipede's own linker and
 from the same object, so the script can compare it with what the system linker makes. The objects
 `add2f`, `add2d`, `add2s` and `add2r` are the function, the buffers, the entry stub of the x64
 module of `add2` from Tests/Sep/Modular.lean and a data region for it, which the script links with a
-C caller of the stub. `consts.txt` lists the constants and relocation types the writer uses, by
+C caller of the stub. The objects `mix3f`, `mix3d`, `mix3s` and `mix3r` are the same for the
+source function `mix3` of this file, compiled in a module of its own, whose three word parameters
+the script passes from C as `mix3(1, 2, 3)` and which must return 123, so C's argument order reaches
+the source parameters unchanged. `consts.txt` lists the constants and relocation types the writer uses, by
 their names in `<elf.h>`.
 
 With `--seeds`, it writes the same files once per seeded bug into `dir/SEED/`, where `none` is no
@@ -162,6 +167,26 @@ def add2Objs : Except String (List (String × Obj)) := do
   | [f], [st] => pure [("add2f-x64", f), ("add2d-x64", out.dobj), ("add2s-x64", st), ("add2r-x64", region)]
   | _, _ => throw "add2: not one function and one stub"
 
+/-- A function of three word parameters whose result shows the order in which they arrive. -/
+mp def mix3 (a b c : UInt64) : UInt64 := a *% 100 +% b *% 10 +% c
+
+/-- The objects of the x64 module of `mix3`, added to the program of Tests/Sep/C.lean as a function
+that nothing calls, under the standard convention: its function, its buffers, its entry stub and a
+data region of its memory need. -/
+def mix3Objs : Except String (List (String × Obj)) := do
+  let o : Compile.Options := { abi := true }
+  let some T := Mod.Tgt.of? x64Linux o | throw "mix3: no x64 target"
+  let srcs ← Mod.driverSplit o Tests.Sep.Modular.modOfName "top"
+    [⟨"Millipede.ElfRel.Emit.mix3", _, _, mix3.exp⟩] Tests.Sep.C.prog x64Linux
+  let outs ← Mod.compileAll T o srcs
+  let some out := outs.find? (·.exports.any (·.name == "Millipede.ElfRel.Emit.mix3"))
+    | throw "mix3: no module exports it"
+  let region ← Asm.assembleObj X64.asm [Sel.memSym]
+    (Mod.regionPart (A := X64.arch) (max 8 ((out.exports.head?.map (·.memNeed)).getD 0)))
+  match out.fobjs, out.cobjs with
+  | [f], [st] => pure [("mix3f-x64", f), ("mix3d-x64", out.dobj), ("mix3s-x64", st), ("mix3r-x64", region)]
+  | _, _ => throw "mix3: not one function and one stub"
+
 /-- The programs whose objects the script links with the system linker. -/
 def programs : List String := ["hello", "sum", "revchunks"]
 
@@ -176,6 +201,9 @@ def emitWith (dir : System.FilePath) (s : Seed)
   match add2Objs with
   | .ok objs => for (name, o) in objs do unless ← writeObj dir s x64 name o do bad := bad + 1
   | .error e => IO.println s!"emit add2: {e}"; bad := bad + 1
+  match mix3Objs with
+  | .ok objs => for (name, o) in objs do unless ← writeObj dir s x64 name o do bad := bad + 1
+  | .error e => IO.println s!"emit mix3: {e}"; bad := bad + 1
   for (name, m, o, entry, exe) in progs do
     unless ← writeObj dir s m name o do bad := bad + 1
     IO.FS.writeFile (dir / s!"{name}.entry") (entry ++ "\n")

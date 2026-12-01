@@ -15,10 +15,10 @@ a theorem proves it or when it is listed here.
   builds holds, for each added function, its body hoisted from `lowerM` at the export's entry shape:
   it needs `callM_fn` carried through the fold over the extras from an empty memo.
 - `Comp.X64.ExportPrologue.Statement` — Millipede/Link/SrcStub.lean — that every export has entry
-  code taking its C argument words in source order to the entry frame and memory of
-  `SrcPre.entry_mhyp`: the compiler emits no such code, because C passes the slot words last first,
-  a slice's count word reaches the frame, and no parameter is stored into the callee's region, so
-  `cEntry_all` covers only exports whose parameters are all one-word slot parameters.
+  code taking its C argument words (`cArgWords`) to the entry frame and memory of
+  `SrcPre.entry_mhyp`: the compiler emits no such code, because a slice's count word reaches the
+  frame and no parameter is stored into the callee's region, so `cEntry_all` covers only exports
+  whose parameters are all one-word slot parameters, with any number of them.
 - `Comp.X64.SrcPreDom.Statement` — Millipede/Link/SrcPre.lean — that an export of a compiled module
   ends and meets its imports' preconditions from every entry that meets its source precondition
   `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`: it needs a
@@ -29,8 +29,8 @@ a theorem proves it or when it is listed here.
   to its closed Lin call (`MSim.linReturns`, Millipede/Link/SrcLin.lean) when its accesses stay in
   the data region. The entry code (`ExportPrologue.Statement`), the table function
   (`ExtrasHoist.Statement`), the allocator's lock for one call and the open Lin call with imports are
-  not proved. As stated, the statement gives one word list both to `SrcPre`, in source order, and
-  to `P.Dom`, in register order, which differ for two or more words until the argument order is fixed.
+  not proved. `SrcPre` reads the parameters' words in the order of `fn.params` and `P.Dom` the same
+  words in C's order, `cArgWords`, followed by the region base.
 - `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — that a program compiled with C calls
   on x64 Linux runs as its source, each C call one event, under the trusted C-ABI conformance
   `CAbi`: the backend's simulation of the block `cCallBlock` against Lin's `ext` step is not

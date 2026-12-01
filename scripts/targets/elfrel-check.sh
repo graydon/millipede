@@ -17,7 +17,9 @@
 #     executable that Millipede's own linker and ELF writer make from the same object.
 #  4. C: a hand-made Millipede-format object that calls `c_add` is linked with a C object that
 #     defines it, a C object calls `add2(40, 2)` of a compiled x64 module through its entry stub
-#     `mpc_add2` and exits with the result, and a C object whose `_start` calls the entry of
+#     `mpc_add2` and exits with the result, a C object calls the source function `mix3(1, 2, 3)` of
+#     Tests/ElfRelEmit.lean through its stub and must exit with 123, so C's argument order reaches the
+#     source parameters, and a C object whose `_start` calls the entry of
 #     `hello` is linked with that program's object; all three run as expected. No compiled program's object has an undefined
 #     symbol, since compiled code calls nothing outside itself.
 # With --selftest, every seeded bug of Tests/ElfRelEmit.lean must make at least one of these
@@ -286,6 +288,22 @@ C
     got=$(run "$d/callstub.exe" "" x64)
     [ "$got" = "|exit 42" ] || echo "FAIL[c-stub]: '$got', expected exit 42"
   fi
+  # 4. C: C passes three distinct words to a compiled source function, in C's order
+  cat > "$d/callmix3.c" <<'C'
+long mpc_Millipede_ElfRel_Emit_mix3(long a, long b, long c);
+void _start(void) {
+  long r = mpc_Millipede_ElfRel_Emit_mix3(1, 2, 3);
+  __asm__ volatile("syscall" :: "a"(60L), "D"(r));
+  for (;;) {}
+}
+C
+  "$CC_X64" $CFLAGS -o "$d/callmix3.co" "$d/callmix3.c"
+  "$LD_X64" -static -e _start -o "$d/callmix3.exe" "$d/callmix3.co" "$d"/mix3[fdsr]-x64.o 2>/dev/null \
+    || echo "FAIL[c-order]: x64 link"
+  if [ -x "$d/callmix3.exe" ]; then
+    got=$(run "$d/callmix3.exe" "" x64)
+    [ "$got" = "|exit 123" ] || echo "FAIL[c-order]: '$got', expected exit 123"
+  fi
   # 4. C: C calls the entry of a compiled program
   for arch in x64 a64; do
     entry=$(cat "$d/hello-$arch.entry")
@@ -335,7 +353,7 @@ if [ -n "$out" ]; then
 else
   note "$(ls "$base"/*.o | wc -l) objects: readelf and llvm-readobj accept them, the model and the Python reader read each as the object written, and the section flags are those of GNU as"
   note "hello, sum, revchunks: GNU ld and ld.lld executables behave as Millipede's own (x64 and arm64)"
-  note "C: Millipede code calls c_add (exit 42), C calls a module's add2 through its stub (exit 42, x64), and a C _start calls hello's entry (both machines)"
+  note "C: Millipede code calls c_add (exit 42), C calls a module's add2 through its stub (exit 42, x64) and mix3(1, 2, 3) of a source module (exit 123, x64), and a C _start calls hello's entry (both machines)"
 fi
 
 if [ "$selftest" = 1 ]; then
