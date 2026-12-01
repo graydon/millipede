@@ -209,8 +209,8 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
           entrySym ∧
         Link.link (T.linkCfg entrySym (({ (combined srcs).1 with funs := funsP srcs pss }.keepOnly
           keep).stackBytes (T.target.frameModel.words T.k T.c))) objs = .ok img := by
-  obtain ⟨hcl, hnd, hio⟩ := linkImage_ok hli
-  obtain ⟨main, hmn, hkf, form, region, hform, hreg, hnames, hlink⟩ := hio (R.in_order hnd)
+  obtain ⟨hcl, hnd, -, hio⟩ := linkImage_ok hli
+  obtain ⟨main, hmn, hkf, form, region, hform, hreg, hnames, -, hlink⟩ := hio (R.in_order hnd)
   rw [← R.combined_mem hform] at hreg
   rw [expList_names] at hnd
   have he := R.entry_name hlast ht

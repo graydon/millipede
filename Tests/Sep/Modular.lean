@@ -117,6 +117,27 @@ def regions (t : Target) : Option (Nat × Nat) := do
     a == b && b > 0 && ((Mod.formOf outs).map fun (f : MemForm) => f.sites.any (·.1 > 0)).getD false
   | _, _ => false
 
+/-- The data region's size that the module holding the entry function computes from its form, with
+the memory needs of the signatures it was compiled against each raised by `more`, next to the size
+that the program the modules make together gives its data region. -/
+def topNeed (more : Nat) : Option (Nat × Nat) := do
+  let (_, srcs, outs) ← mods x64Linux
+  let s ← srcs.getLast?
+  let out ← outs.getLast?
+  let (_, _, f) ← s.top
+  pure (Mod.regionOf (Mod.mapOfList (out.imports.map (fun sg => (sg.name, sg.memNeed + more)) ++
+    s.memList)) f, (Mod.combined srcs).1.mem)
+
+-- The entry's region from the signatures it was compiled against is the program's, and signatures
+-- that each claim 8 more bytes give a larger one, which the link's region would not hold.
+/-- info: some (1105, 1105) -/
+#guard_msgs in
+#eval topNeed 0
+
+/-- info: some (1113, 1105) -/
+#guard_msgs in
+#eval topNeed 8
+
 /-- The modules `srcs` with the form `f` of the top module changed by `g`. -/
 def withForm (g : MemForm → MemForm) (srcs : List Mod.Src) : List Mod.Src :=
   srcs.map fun s => { s with top := s.top.map fun (m, fr, f) => (m, fr, g f) }

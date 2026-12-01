@@ -820,6 +820,10 @@ each module's object of buffers. -/
 def keptObjs (kept : String → Bool) (ms : List Out) : List Obj :=
   ms.flatMap fun m => m.fobjs.filter (fun o => o.symbols.any fun sy => kept sy.name) ++ [m.dobj]
 
+/-- The objects of the functions of the modules `ms` that the link leaves out. -/
+def droppedObjs (kept : String → Bool) (ms : List Out) : List Obj :=
+  ms.flatMap fun m => m.fobjs.filter fun o => !(o.symbols.any fun sy => kept sy.name)
+
 /-- The memory needs of the functions of the modules `ms`, by name. -/
 def memsOf (ms : List Out) : Std.HashMap String Nat :=
   mapOfList ((ms.flatMap (·.exports)).map fun s => (s.name, s.memNeed))
@@ -843,8 +847,11 @@ def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
     for s in m.imports do
       match exps[s.name]? with
       | none => throw s!"link: no module exports {s.name}, which {m.name} imports"
-      | some (_, s') => unless s' == s do
-        throw s!"link: {m.name} was compiled against a signature of {s.name} that its module no longer exports"
+      | some (_, s') =>
+        unless s' == s do
+          throw s!"link: {m.name} was compiled against a signature of {s.name} that its module no longer exports"
+        unless decide (s.rets ≤ 2) && s.pot.isSome do
+          throw s!"link: {m.name} imports {s.name}, which returns more than two words or has no instruction bound"
   let owner := fun n => (exps[n]?).map (·.1)
   let oms ← if inOrder ms owner then pure ms else
     match orderMods msA owner with
@@ -865,6 +872,9 @@ def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
   let objs := keptObjs (keptName fns keep) oms ++ [region]
   unless Link.namesNodup (objs.flatMap fun o => o.symbols.map (·.name)) do
     throw "link: two objects define one name"
+  let names := objs.flatMap fun o => o.symbols.map (·.name)
+  unless (droppedObjs (keptName fns keep) oms).all (·.symbols.all fun sy => !names.contains sy.name) do
+    throw "link: a function left out of the link has the name of a linked object"
   let stack := stackOf (T.target.frameModel.words T.k T.c) fc main
   Link.link (T.linkCfg entrySym stack) objs
 

@@ -17,9 +17,30 @@ renamed into the names of the linked program, and the link reserves that program
 
 namespace Millipede.Mod
 
-/-- What a successful `linkImage` checked and ran, when the modules come in order. -/
+/-- A loop over `l` whose body only ever yields ran the body successfully on every element, when
+the loop succeeded. -/
+theorem forIn_ok_all {α : Type} {l : List α} {f : α → Unit → Except String (ForInStep Unit)}
+    {u : Unit} (h : forIn l () f = .ok u)
+    (hy : ∀ a x, f a () = .ok x → x = .yield ()) :
+    ∀ a ∈ l, ∃ x, f a () = .ok x := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    rw [List.forIn_cons] at h
+    obtain ⟨x, hx, h⟩ := Link.bind_ok h
+    cases hy a x hx
+    intro b hb
+    rcases List.mem_cons.1 hb with rfl | hb
+    · exact ⟨_, hx⟩
+    · exact ih h b hb
+
+/-- What a successful `linkImage` checked and ran, when the modules come in order. Each import
+names an export of the same signature, which returns at most two words and has an instruction
+bound. -/
 theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
     (∀ m ∈ ms, m.exports.length = m.calls.length) ∧ ((expList ms).map (·.1)).Nodup ∧
+    (∀ m ∈ ms, ∀ s ∈ m.imports, ∃ i, (mapOfList (expList ms))[s.name]? = some (i, s) ∧
+      s.rets ≤ 2 ∧ s.pot.isSome = true) ∧
     (inOrder ms (fun n => ((mapOfList (expList ms))[n]?).map (·.1)) = true →
       ∃ main, (idxOf (fnsOf ms))[entrySym]? = some main ∧
         keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true ∧
@@ -27,6 +48,9 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
         Asm.assembleObj T.asm [Sel.memSym] (regionPart (regionOf (memsOf ms) form)) = .ok region ∧
         ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ++ [region]).flatMap
           fun o => o.symbols.map (·.name)).Nodup ∧
+        (∀ ob ∈ droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms, ∀ sy ∈ ob.symbols,
+          sy.name ∉ (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ++ [region]).flatMap
+            fun o => o.symbols.map (·.name)) ∧
         Link.link (T.linkCfg entrySym (stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms)) main))
           (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ++ [region]) = .ok img) := by
   unfold linkImage at h
@@ -44,9 +68,27 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
   by_cases hnd : Link.namesNodup (List.map (fun x => x.fst) (expList ms)) = true
   case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hnd)] at h; cases h
   rw [ite_eq_left_of_eq_true _ _ (eq_true hnd)] at h
-  obtain ⟨u, -, h⟩ := Link.bind_ok h
+  obtain ⟨u, hloop, h⟩ := Link.bind_ok h
   refine ⟨fun m hm => by have := List.all_eq_true.1 hall m hm; simp at this; exact this.2, by simpa [Link.namesNodup] using hnd,
-    fun hin => ?_⟩
+    ?_, fun hin => ?_⟩
+  · -- the import check: each import's lookup succeeded and passed both checks
+    intro m hm s hs
+    obtain ⟨x, hx⟩ := forIn_ok_all hloop (fun a x hx => by
+      obtain ⟨_, -, hx⟩ := Link.bind_ok hx; cases hx; rfl) m hm
+    obtain ⟨v, hv, -⟩ := Link.bind_ok hx
+    obtain ⟨y, hy⟩ := forIn_ok_all hv (fun a x hx => by
+      split at hx
+      · cases hx
+      · split at hx <;> split at hx <;> first | (cases hx; rfl) | cases hx) s hs
+    split at hy
+    · cases hy
+    · rename_i i s' hlook
+      split at hy <;> split at hy <;> (try cases hy)
+      rename_i h1 h2
+      simp only [beq_iff_eq] at h1
+      subst h1
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
+      exact ⟨i, hlook, h2⟩
   simp only [hin, ↓reduceIte, pure, Except.pure] at h
   dsimp only [bind, Except.bind] at h
   split at h
@@ -68,7 +110,14 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
       ms ++ [region]).flatMap fun o => o.symbols.map (·.name)) = true
     case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hob)] at h; cases h
     rw [ite_eq_left_of_eq_true _ _ (eq_true hob)] at h
-    exact ⟨hk, form, region, hform, hr, by simpa [Link.namesNodup] using hob, h⟩
+    by_cases hdr : ((droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).all
+      fun o => o.symbols.all fun sy => !((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main))
+        ms ++ [region]).flatMap fun o => o.symbols.map (·.name)).contains sy.name) = true
+    case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hdr)] at h; cases h
+    rw [ite_eq_left_of_eq_true _ _ (eq_true hdr)] at h
+    refine ⟨hk, form, region, hform, hr, by simpa [Link.namesNodup] using hob, fun ob hob sy hsy => ?_, h⟩
+    have := List.all_eq_true.1 (List.all_eq_true.1 hdr ob hob) sy hsy
+    simpa using this
   · cases h
 
 /-! ## Lookups by name -/

@@ -101,4 +101,35 @@ def sizes : List (Option (Nat × Bool) × Option (Nat × Bool) × Option (Nat ×
   | (some (a, true), some (b, true), some (c, _)) => a == b && decide (b < c)
   | _ => false
 
+/-! ## A left-out function that has the name of a linked object
+
+The link refuses modules in which a function it leaves out defines a name that a linked object
+also defines, because the linked program is then not the modules' functions whose name the link
+defines. Renaming the object of `A.extra`, which nothing calls, to the data region's symbol gives
+such a clash, and the link refuses it while it links the unrenamed modules. -/
+
+/-- The result of the link of the program of Tests/Sep/C.lean compiled module by module with
+`A.extra` added, with the object of every left-out function renamed to the data region's symbol
+when `clash` holds. -/
+def clashLink (clash : Bool) : Except String Unit :=
+  match Mod.Tgt.of? x64Linux {}, Compile.lowerAt Sep.C.prog with
+  | some T, .ok l =>
+    match Mod.split Sep.Modular.modOfName "top" "program" ⟨"", "", [], []⟩ Sep.C.prog.memForm (Mod.withExtras [] extras l) with
+    | .ok srcs => match Mod.compileAll T {} srcs with
+      | .ok outs =>
+        let fns := Mod.fnsOf outs
+        let main := ((Mod.idxOf fns)[Mod.entrySym]?).getD 0
+        let kept := Mod.keptName fns (Mod.reachFc (Mod.fcOf fns) main)
+        let rename := fun (o : Obj) => if clash && !(o.symbols.any fun sy => kept sy.name) then
+          o.rename fun _ => Sel.memSym else o
+        let outs' := outs.map fun m => { m with fobjs := m.fobjs.map rename }
+        (Mod.linkImage T outs').map fun _ => ()
+      | .error e => .error e
+    | .error e => .error e
+  | _, _ => .error "no target"
+
+/-- info: (Except.ok (), Except.error "link: a function left out of the link has the name of a linked object") -/
+#guard_msgs in
+#eval (clashLink false, clashLink true)
+
 end Millipede.Tests.Prune
