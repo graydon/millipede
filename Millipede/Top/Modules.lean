@@ -564,19 +564,57 @@ def Mod.openKeep (base : Nat) (own : List Lin.Fn) (g : Nat) : Bool :=
     | some fn => fn.name != entrySym
     | none => false
 
+/-- The names that the calls with reference arguments of a term call, in the term and in the bodies
+of its calls of functions that the table `T` does not hold. A call of a function of `T` carries that
+function's body, whose own names are read once from `T`. This is data. -/
+def _root_.Millipede.Exp.refCallees (T : FnTable) :
+    {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → List String
+  | _, _, .let_ e₁ e₂ => e₁.refCallees T ++ e₂.refCallees T
+  | _, _, .ite _ e₁ e₂ => e₁.refCallees T ++ e₂.refCallees T
+  | _, _, .match_ _ eE eO => eE.refCallees T ++ eO.refCallees T
+  | _, _, .extMut _ _ k => k.refCallees T
+  | _, _, .callB name body _ => if (T.get? name).isSome then [] else body.refCallees T
+  | _, _, .put _ _ _ k => k.refCallees T
+  | _, _, .take (dflt := _) _ _ k => k.refCallees T
+  | _, _, .borrowShr _ body k => body.refCallees T ++ k.refCallees T
+  | _, _, .borrowMut _ body k => body.refCallees T ++ k.refCallees T
+  | _, _, .assign _ _ k => k.refCallees T
+  | _, _, .case _ _ eP eQ => eP.refCallees T ++ eQ.refCallees T
+  | _, _, .callRefB name _ body _ k =>
+    name :: ((if (T.get? name).isSome then [] else body.refCallees T) ++ k.refCallees T)
+  | _, _, .loop _ _ _ c body k => c.refCallees T ++ body.refCallees T ++ k.refCallees T
+  | _, _, _ => []
+
+/-- Whether the function at the new number of each of the `base` imports, named `names`, in the
+whole program's linearized functions `funs`, has the import's name, which holds no `#` and which no
+other function of `funs` has, alone or followed by a `#` suffix, and is not among the names `refs`
+that calls with reference arguments call. A call of an import is then known by its callee's name,
+and every call of an import passes its arguments by value. -/
+def Mod.openImpsNamed (funs : List Lin.Fn) (base : Nat) (renumbering : Nat → Nat)
+    (names refs : List String) : Bool :=
+  (List.range base).all fun g =>
+    match funs[renumbering g]? with
+    | some fn => fn.name == names.getD g "" && !refs.contains fn.name &&
+        !fn.name.toList.contains '#' && funs.zipIdx.all fun (fi, i) =>
+        i == renumbering g ||
+          !(fi.name == fn.name || (fn.name ++ "#").toList.isPrefixOf fi.name.toList)
+    | none => false
+
 /-- Whether the view of module `s` renumbers into the whole program's linearized functions `funs`,
 of which the first `n` are the table's, with numbers by name `idx` and the copied functions'
-names `origOf`. The imports go to distinct numbers. Each own function other than the entry
+names `origOf`. The imports go to distinct numbers whose functions have the imports' names, which
+no other function shares and which are not among the names `refs` that calls with reference
+arguments call (`Mod.openImpsNamed`). Each own function other than the entry
 function goes to a table function of its name, or of the name its copy copies, that no import
 goes to and that is the function with its calls renumbered, and it calls only imports and such
 functions. -/
 def Mod.openCheck (funs : List Lin.Fn) (n : Nat) (idx : Std.HashMap String Nat)
-    (origOf : String → String) (s : Src) : Bool :=
+    (origOf : String → String) (refs : List String) (s : Src) : Bool :=
   let base := s.imports.length
   let renumbering := Mod.openRen idx origOf s.imports s.lin
   let keep := Mod.openKeep base s.lin
   let fa := funs.toArray
-  decide ((List.range base).map renumbering).Nodup &&
+  decide ((List.range base).map renumbering).Nodup && Mod.openImpsNamed funs base renumbering s.imports refs &&
   s.lin.zipIdx.all fun (fn, k) => !keep (base + k) ||
     (decide (renumbering (base + k) < n) &&
       (List.range base).all (fun g => renumbering g != renumbering (base + k)) &&
@@ -595,13 +633,20 @@ def Mod.extrasNamed (extras : FnTable) : Bool :=
     extras.all fun f => f.body.memOk && f.name != "" && f.name != Mod.entrySym &&
       !f.name.toList.contains '#' && !f.name.toList.contains '%'
 
-/-- Refuses functions `extras` that `Mod.extrasNamed` does not accept. -/
+/-- Whether every body of the functions `extras` passes the borrow checker and carries its
+certificates, which the source proof of an export needs of the added function it compiles. -/
+def Mod.extrasChecked (extras : FnTable) : Bool :=
+  extras.all fun f => f.body.wf && f.body.certified
+
+/-- Refuses functions `extras` that `Mod.extrasNamed` or `Mod.extrasChecked` does not accept. -/
 def Mod.checkExtras (extras : FnTable) : Except String Unit :=
-  if Mod.extrasNamed extras then pure ()
+  if Mod.extrasNamed extras then
+    if Mod.extrasChecked extras then pure ()
+    else throw "modules: an added function's body fails the borrow checker or lacks its certificates"
   else throw "modules: two added functions with one name, or an added function the modules cannot name"
 
 /-- The modules that `compileModular` splits program `p` into for target `t`: it optimises `p`,
-lowers it, adds the functions `extras` when `Mod.extrasNamed` accepts them, gives each module private copies of the functions of other
+lowers it, adds the functions `extras` when `Mod.checkExtras` accepts them, gives each module private copies of the functions of other
 modules that it calls, splits the program with `modOf` and `top`, and refuses the split unless the
 linearized program renumbers into the program the modules make together, the last module holds
 the entry function, and each module's view renumbers into the linearized program with the added
@@ -620,7 +665,8 @@ def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : Str
   let tab := (Mod.withExtras [] extras l).tab
   let funs := (Lin.linearizeTab tab 0).funs
   let idx := Mod.openIdx funs
-  unless srcs.all (Mod.openCheck funs tab.funs.length idx cp.origOf) do
+  let refs := extras.flatMap fun f => f.body.refCallees extras
+  unless srcs.all (Mod.openCheck funs tab.funs.length idx cp.origOf refs) do
     throw "modules: a module's functions do not renumber the program's with the added functions"
   pure srcs
 

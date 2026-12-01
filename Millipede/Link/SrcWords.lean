@@ -167,6 +167,20 @@ theorem driverSplit_split {o : Compile.Options} {modOf : String → String} {top
   obtain ⟨-, -, -, rfl⟩ := unless3_ok h
   exact ⟨hnamed, l, _, _, _, _, hs⟩
 
+/-- The driver accepts its added functions' bodies with `Mod.extrasChecked`. -/
+theorem driverSplit_checked {o : Compile.Options} {modOf : String → String} {top : String}
+    {extras : FnTable} {p : Program} {t : Target} {srcs : List Mod.Src}
+    (h : Mod.driverSplit o modOf top extras p t = .ok srcs) : Mod.extrasChecked extras = true := by
+  unfold Mod.driverSplit at h
+  obtain ⟨l, -, h⟩ := Link.bind_ok h
+  obtain ⟨u, hc, -⟩ := Link.bind_ok h
+  unfold Mod.checkExtras at hc
+  split at hc
+  · split at hc
+    · assumption
+    · cases hc
+  · cases hc
+
 /-- Export `j` of a module has the name of the module's function `j`. -/
 theorem expsOf_name {base : Nat} {own : List Lin.Fn} {mems : List Nat} {ps : Mod.Passes} {N : Sel.Cert}
     {j : Nat} {sg : Mod.Sig} (h : (Mod.expsOf base own mems ps N)[j]? = some sg) :

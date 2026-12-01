@@ -81,7 +81,8 @@ structure OpenFnFacts (funs : List Lin.Fn) (n : Nat) (origOf : String → String
 /-- A module that passes the check gives each of its own functions other than the entry function
 the facts of `OpenFnFacts`, read off the check's clause for that function. -/
 theorem Mod.openCheck_fn {funs : List Lin.Fn} {n : Nat} {idx : Std.HashMap String Nat}
-    {origOf : String → String} {s : Mod.Src} (h : Mod.openCheck funs n idx origOf s = true) {k : Nat}
+    {origOf : String → String} {refs : List String} {s : Mod.Src}
+    (h : Mod.openCheck funs n idx origOf refs s = true) {k : Nat}
     {fn : Lin.Fn} (hk : s.lin[k]? = some fn)
     (hkeep : Mod.openKeep s.imports.length s.lin (s.imports.length + k) = true) :
     OpenFnFacts funs n origOf s.imports.length (Mod.openKeep s.imports.length s.lin)
@@ -147,14 +148,15 @@ imports are imports of `I`. Each kept function is at its new number renumbered
 distinct new numbers (`openImps_import`), while a call of a kept function finds no import there
 (`openImps_kept`). -/
 theorem Mod.openCheck_renum {funs : List Lin.Fn} {n : Nat} {idx : Std.HashMap String Nat}
-    {origOf : String → String} {s : Mod.Src} (h : Mod.openCheck funs n idx origOf s = true)
+    {origOf : String → String} {refs : List String} {s : Mod.Src}
+    (h : Mod.openCheck funs n idx origOf refs s = true)
     {Q : Lin.Prog} (hQ : Q.funs = funs) {M : Nat} (hM : Q.mem = M) {stub : Nat → Lin.Fn} {I : ImpMap}
     (hI : ∀ g, (I g).isSome = decide (g < s.imports.length)) :
     OpenRenum { Mod.view s.imports.length stub s.lin with mem := M } Q I
       (openImps (Mod.openRen idx origOf s.imports s.lin) s.imports.length I)
       (Mod.openRen idx origOf s.imports s.lin) (Mod.openKeep s.imports.length s.lin) := by
   have hnd : ((List.range s.imports.length).map (Mod.openRen idx origOf s.imports s.lin)).Nodup := by
-    simp only [Mod.openCheck, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1
+    simp only [Mod.openCheck, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1
   -- the facts of a kept function, by its number in the view
   have hfacts : ∀ i, Mod.openKeep s.imports.length s.lin i = true → ∃ fn,
       s.lin[i - s.imports.length]? = some fn ∧
@@ -205,7 +207,8 @@ theorem driverSplit_open {o : Compile.Options} {modOf : String → String} {top 
     ∃ l, Compile.lowerAt (Mod.optimized o t p) = .ok l ∧ ∀ s ∈ srcs,
       Mod.openCheck (openFuns extras l) (Mod.withExtras [] extras l).tab.funs.length
         (Mod.openIdx (openFuns extras l))
-        (Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)).origOf s = true := by
+        (Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)).origOf
+        (extras.flatMap fun f => f.body.refCallees extras) s = true := by
   unfold Mod.driverSplit at h
   obtain ⟨l, hl, h⟩ := Link.bind_ok h
   obtain ⟨-, -, h⟩ := Link.bind_ok h
@@ -269,9 +272,9 @@ theorem openLower_prog {o : Compile.Options} {modOf : String → String} {top : 
   -- the table's functions agree with `openProg`
   have hA : Lin.Agrees fs (openProg extras l M) := by
     intro i e hi
-    obtain ⟨n, hn⟩ := Flat.Tab.nameFns_get _ i e hi
+    obtain ⟨n, hn, hname⟩ := Lin.nameFns_nameOf hi
     have hlt : i < (Flat.Tab.nameFns fs).length := (List.getElem?_eq_some_iff.1 hn).1
-    refine ⟨Lin.linFn { e with name := n }, ?_, rfl, rfl, rfl⟩
+    refine ⟨Lin.linFn { e with name := n }, ?_, rfl, rfl, rfl, hname⟩
     simp only [openProg, Lin.linearizeTab, ← hfs]
     rw [List.getElem?_append_left (by simpa using hlt), List.getElem?_map, hn]; rfl
   -- the export's module function, kept, is at table function `g`
@@ -312,7 +315,7 @@ theorem openLower_prog {o : Compile.Options} {modOf : String → String} {top : 
     by_cases hg : g' < I.length <;> simp [hg]
   · -- the export's body at table function `g`
     rw [hrg]
-    obtain ⟨lfn, hlfn, -, hcode, hlret⟩ := hA g fn hg
+    obtain ⟨lfn, hlfn, -, hcode, hlret, -⟩ := hA g fn hg
     refine ⟨lfn, ⟨hlfn, ⟨fs, by rw [hfix]; exact hA, lfn, hlfn, [.ret], by rw [hcode, hbody]; rfl⟩,
       lfn, hlfn, [], ?_⟩, by rw [hlret, hret]⟩
     rw [hcode, List.drop_left']
@@ -324,5 +327,152 @@ theorem openLower_prog {o : Compile.Options} {modOf : String → String} {top : 
       ⟨"main", tab.frame, Lin.linT tab.main 0 ++ [.jmp tab.main.len], []⟩, ?_, [], ?_⟩
     · simp [openProg, Lin.linearizeTab, ht]
     · simp [Lin.linT_length]
+
+/-- The callee map of the imports `J` of a Lin program with functions `funs`, keyed by name: a Flat
+callee runs import `J n` for the first function `n` of `funs` with the callee's name, and no import
+when no function has that name. This is data. -/
+def openCalleeImps (funs : List Lin.Fn) (J : ImpMap) : Flat.Callee → Option Imp := fun c =>
+  match funs.findIdx? (·.name == c.name) with
+  | some n => J n
+  | none => none
+
+/-- Every import of `J` sits at a function of `funs` whose name holds no `#` and names no other
+function of `funs` (`Lin.NameOf`), so a call compiled to an import's number is a call of a callee
+of that name and of no other function's. This is proof-only evidence. -/
+def ImpsNamed (funs : List Lin.Fn) (J : ImpMap) : Prop :=
+  ∀ n im, J n = some im → ∃ fn, funs[n]? = some fn ∧ '#' ∉ fn.name.toList ∧
+    ∀ i fi, i ≠ n → funs[i]? = some fi → ¬ Lin.NameOf fn.name fi.name
+
+/-- The name-keyed callee map of a program's imports matches the calls of imports
+(`Lin.ImpsMatch`), when every import's function has a name no other function shares (`ImpsNamed`).
+A compiled call's instruction calls a function whose name names the callee (`Compiled.call_name`):
+an import's function has exactly the callee's name, so it is the first of that name, and a function
+that is not an import is not the first of its callee's name when that one is an import's. -/
+theorem impsMatch_named {P : Lin.Prog} {J : ImpMap} (hJ : ImpsNamed P.funs J) :
+    Lin.ImpsMatch P (openCalleeImps P.funs J) J := by
+  refine ⟨fun f pc name fr mem body ret args d g hcomp hcall => ?_⟩
+  obtain ⟨fn, hg, hno⟩ := hcomp.call_name hcall
+  simp only [openCalleeImps]
+  cases hJg : J g with
+  | none =>
+    -- the first function of the callee's name is no import's, or it would be `g`
+    cases hf : P.funs.findIdx? (·.name == name) with
+    | none => rfl
+    | some n =>
+      cases hJn : J n with
+      | none => exact hJn.symm
+      | some im =>
+        exfalso
+        obtain ⟨fnn, hfnn, -, hex⟩ := hJ n im hJn
+        obtain ⟨hn, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hf
+        have hnm : fnn.name = name := by
+          rw [List.getElem?_eq_getElem hn] at hfnn; cases hfnn; simpa using hp
+        by_cases hgn : g = n
+        · subst hgn; rw [hJg] at hJn; cases hJn
+        · exact hex g fn hgn hg (hnm ▸ hno)
+  | some im =>
+    -- the import's function has exactly the callee's name, so it is the first of that name
+    obtain ⟨fn', hg', hhash, hex⟩ := hJ g im hJg
+    rw [hg] at hg'; cases hg'
+    have hnm : fn.name = name := by
+      rcases hno with h | h
+      · exact h
+      · exact absurd (h.subset (by simp)) hhash
+    cases hf : P.funs.findIdx? (·.name == name) with
+    | none =>
+      exfalso
+      simpa [hnm] using List.findIdx?_eq_none_iff.1 hf fn (List.mem_of_getElem? hg)
+    | some n =>
+      obtain ⟨hn, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hf
+      by_cases hgn : n = g
+      · subst hgn; exact hJg.symm
+      · exfalso
+        exact hex n _ hgn (List.getElem?_eq_getElem hn) (Or.inl (by simpa [hnm] using hp))
+
+/-- A module that passes `Mod.openCheck` has imports whose functions in the whole program have
+names no other function shares (`ImpsNamed`), read off the check's part `Mod.openImpsNamed`. -/
+theorem Mod.openCheck_named {funs : List Lin.Fn} {n : Nat} {idx : Std.HashMap String Nat}
+    {origOf : String → String} {refs : List String} {s : Mod.Src}
+    (h : Mod.openCheck funs n idx origOf refs s = true)
+    (I : ImpMap) :
+    ImpsNamed funs (openImps (Mod.openRen idx origOf s.imports s.lin) s.imports.length I) := by
+  simp only [Mod.openCheck, Mod.openImpsNamed, Bool.and_eq_true, List.all_eq_true] at h
+  intro m im hm
+  unfold openImps at hm
+  cases hf : (List.range s.imports.length).find?
+      (fun g => Mod.openRen idx origOf s.imports s.lin g == m) with
+  | none => rw [hf] at hm; cases hm
+  | some g =>
+    have hg := List.mem_of_find?_eq_some hf
+    have hgm : Mod.openRen idx origOf s.imports s.lin g = m := by
+      simpa using List.find?_some hf
+    have hc := h.1.2 g hg
+    rw [hgm] at hc
+    split at hc
+    · rename_i fn hfn
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, Bool.or_eq_true,
+        beq_iff_eq] at hc
+      refine ⟨fn, hfn, by simpa using hc.1.2, fun i fi hi hfi hno => ?_⟩
+      have := hc.2 (fi, i) (List.mk_mem_zipIdx_iff_getElem?.2 hfi)
+      rcases this with h1 | h1
+      · exact hi h1
+      · simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at h1
+        rcases hno with h2 | h2
+        · exact h1.1 h2
+        · have hp := List.isPrefixOf_iff_prefix.2 h2
+          rw [h1.2] at hp; cases hp
+    · cases hc
+
+/-- In a module that passes `Mod.openCheck`, the function at the new number of import `g` has the
+import's name, which no call with reference arguments among `refs` calls. -/
+theorem Mod.openCheck_import {funs : List Lin.Fn} {n : Nat} {idx : Std.HashMap String Nat}
+    {origOf : String → String} {refs : List String} {s : Mod.Src}
+    (h : Mod.openCheck funs n idx origOf refs s = true) {g : Nat} (hg : g < s.imports.length) :
+    ∃ fn, funs[Mod.openRen idx origOf s.imports s.lin g]? = some fn ∧
+      fn.name = s.imports.getD g "" ∧ fn.name ∉ refs := by
+  simp only [Mod.openCheck, Mod.openImpsNamed, Bool.and_eq_true, List.all_eq_true] at h
+  have hc := h.1.2 g (List.mem_range.2 hg)
+  split at hc
+  · rename_i fn hfn
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc
+    exact ⟨fn, hfn, hc.1.1.1, by simpa using hc.1.1.2⟩
+  · cases hc
+
+/-- A hooked callee of the name-keyed callee map of the renumbered imports is an import `g`, whose
+new number holds a function of the callee's name. -/
+theorem openCalleeImps_some {funs : List Lin.Fn} {renumbering : Nat → Nat} {base : Nat}
+    {I : ImpMap} {c : Flat.Callee} {im : Imp}
+    (h : openCalleeImps funs (openImps renumbering base I) c = some im) :
+    ∃ g fn, g < base ∧ I g = some im ∧ funs[renumbering g]? = some fn ∧ fn.name = c.name := by
+  simp only [openCalleeImps] at h
+  cases hf : funs.findIdx? (·.name == c.name) with
+  | none => simp [hf] at h
+  | some m =>
+    simp only [hf] at h
+    obtain ⟨hm, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hf
+    unfold openImps at h
+    cases hg : (List.range base).find? (fun g => renumbering g == m) with
+    | none => rw [hg] at h; cases h
+    | some g =>
+      rw [hg] at h
+      have hgm : renumbering g = m := by simpa using List.find?_some hg
+      refine ⟨g, funs[m], List.mem_range.1 (List.mem_of_find?_eq_some hg), h, by
+        rw [hgm, List.getElem?_eq_getElem hm], by simpa using hp⟩
+
+/-- For a module of the driver's split, the name-keyed callee map of the imports of `openProg`, the
+view's imports at their new numbers, matches the calls of imports in `openProg` (`Lin.ImpsMatch`),
+from the driver's check `Mod.openCheck` (`Mod.openCheck_named`, `impsMatch_named`). -/
+theorem openProg_impsMatch {o : Compile.Options} {modOf : String → String} {top : String}
+    {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {l : Compile.Lowered} {M : Nat}
+    (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts)) (hP : P ∈ parts)
+    (hl : Compile.lowerAt (Mod.optimized o x64Linux p) = .ok l) (I : ImpMap) :
+    Lin.ImpsMatch (openProg extras l M)
+      (openCalleeImps (openFuns extras l)
+        (openImps (openRenOf modOf top o extras l P.s) P.s.imports.length I))
+      (openImps (openRenOf modOf top o extras l P.s) P.s.imports.length I) := by
+  obtain ⟨l', hl', hall⟩ := driverSplit_open hsplit
+  rw [hl] at hl'; cases hl'
+  have hck := hall P.s (by simpa [srcsOf] using List.mem_map_of_mem (f := (·.s)) hP)
+  exact impsMatch_named (P := openProg extras l M) (Mod.openCheck_named hck I)
 
 end Millipede.Comp.X64

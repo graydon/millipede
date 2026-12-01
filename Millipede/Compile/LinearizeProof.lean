@@ -76,11 +76,28 @@ theorem CodeAt.nil {P : Prog} {f : Nat} (h : ∃ fn, P.funs[f]? = some fn) (pc :
     CodeAt P f pc [] := by
   obtain ⟨fn, hf⟩ := h; exact ⟨fn, hf, _, rfl⟩
 
-/-- The functions `fs` agree with `P` index by index, up to their names: function `i` of `P` has
-the frame, the return operands and the compiled code of function `i` of `fs`. -/
+/-- The Lin function name `fnName` names a hoisted function named `callee`: it is `callee`, or
+`callee` followed by a `#` suffix, which the table's naming adds to a name two functions share. -/
+def NameOf (callee fnName : String) : Prop :=
+  fnName = callee ∨ (callee ++ "#").toList <+: fnName.toList
+
+/-- The table's naming gives each hoisted function a name that names it (`NameOf`). -/
+theorem nameFns_nameOf {fs : List Flat.Tab.Fn} {i : Nat} {e : Flat.Tab.Fn} (h : fs[i]? = some e) :
+    ∃ n, (Flat.Tab.nameFns fs)[i]? = some { e with name := n } ∧ NameOf e.name n := by
+  refine ⟨(Flat.Tab.fnNames fs)[i]?.getD e.name, by simp [Flat.Tab.nameFns, List.getElem?_mapIdx, h], ?_⟩
+  have hi : i < fs.length := (List.getElem?_eq_some_iff.1 h).1
+  have he : fs[i] = e := (List.getElem?_eq_some_iff.1 h).2
+  simp only [Flat.Tab.fnNames, Array.getElem?_mapIdx, List.getElem?_toArray, List.getElem?_eq_getElem hi,
+    Option.map_some, Option.getD_some, he]
+  split
+  · exact Or.inr ⟨String.toList (String.ofList (Nat.toDigits 16 ((Flat.Tab.fnHashes fs)[i]?.getD 0).toNat)), by simp [String.toList_append]⟩
+  · exact Or.inl rfl
+
+/-- The functions `fs` agree with `P` index by index: function `i` of `P` has the frame, the return
+operands and the compiled code of function `i` of `fs`, and a name that names it (`NameOf`). -/
 def Agrees (fs : List Flat.Tab.Fn) (P : Prog) : Prop :=
   ∀ (i : Nat) (e : Flat.Tab.Fn), fs[i]? = some e → ∃ fn, P.funs[i]? = some fn ∧
-    fn.frame = e.frame ∧ fn.code = linT e.body 0 ++ [.ret] ∧ fn.ret = e.ret
+    fn.frame = e.frame ∧ fn.code = linT e.body 0 ++ [.ret] ∧ fn.ret = e.ret ∧ NameOf e.name fn.name
 
 theorem Agrees.mono {fs fs' : List Flat.Tab.Fn} {P : Prog} (h : fs <+: fs') (h' : Agrees fs' P) :
     Agrees fs P := fun i e hi => h' i e (getElem?_of_prefix h hi)
@@ -148,11 +165,27 @@ theorem Compiled.call {P : Prog} {f pc : Nat} {name : String} {fr mem : Nat} {bo
       Compiled P g 0 body ∧ CodeAt P g (Stmt.len body) [.ret] := by
   obtain ⟨fs, hp, hc⟩ := h
   simp only [hoistS, linT] at hp hc
-  obtain ⟨fn, hg, -, hcode, hret⟩ := hp _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret, args.length⟩ _)
+  obtain ⟨fn, hg, -, hcode, hret, -⟩ := hp _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret, args.length⟩ _)
   refine ⟨_, fn, hc, hg, hret, ⟨fs, hp.mono (addFn_prefix _ _), fn, hg, [.ret], by simp [hcode]⟩,
     fn, hg, [], ?_⟩
   rw [hcode, List.append_nil, ← len_hoistS body fs, ← linT_length _ 0]
   exact List.drop_left' rfl
+
+/-- The function that the call instruction of a compiled call calls has a name that names the
+call's callee (`NameOf`). -/
+theorem Compiled.call_name {P : Prog} {f pc : Nat} {name : String} {fr mem : Nat} {body : Stmt}
+    {ret args : List Operand} {d g : Nat} {args' : List Operand} {d' : Nat}
+    (h : Compiled P f pc (.call name fr mem body ret args d)) (hc : CodeAt P f pc [.call g args' d']) :
+    ∃ fn, P.funs[g]? = some fn ∧ NameOf name fn.name := by
+  obtain ⟨fs, hp, hc'⟩ := h
+  simp only [hoistS, linT] at hp hc'
+  obtain ⟨fn, hg, -, -, -, hname⟩ :=
+    hp _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret, args.length⟩ _)
+  obtain ⟨fa, hfa, hia⟩ := hc.fetch1
+  obtain ⟨fb, hfb, hib⟩ := hc'.fetch1
+  rw [hfa] at hfb; cases hfb
+  rw [hia] at hib; cases hib
+  exact ⟨fn, hg, hname⟩
 
 /-! ## Continuations -/
 
@@ -512,10 +545,10 @@ def linSimI (P : Prog) (D : UInt64) (oracle : Oracle) (costModel : CostModel) (I
 theorem agrees_hoist (fp : Flat.Prog) (M : Nat) :
     Agrees (hoistS fp.main []).2 (linearize fp M) := by
   intro i e hi
-  obtain ⟨n, hn⟩ := Flat.Tab.nameFns_get _ i e hi
+  obtain ⟨n, hn, hname⟩ := nameFns_nameOf hi
   have hl : i < (Flat.Tab.nameFns (hoistS fp.main []).2).length :=
     (List.getElem?_eq_some_iff.1 hn).1
-  refine ⟨linFn { e with name := n }, ?_, rfl, rfl, rfl⟩
+  refine ⟨linFn { e with name := n }, ?_, rfl, rfl, rfl, hname⟩
   simp only [linearize, linearizeTab, Flat.hoist]
   rw [List.getElem?_append_left (by simpa using hl), List.getElem?_map, hn]; rfl
 
@@ -689,7 +722,7 @@ theorem hoist_wf (P : Prog) : ∀ (s : Stmt) (pc : Nat) (fs : List Flat.Tab.Fn) 
     simp only [hoistS, linT] at hp hi ⊢
     have hlt := (List.getElem?_eq_some_iff.1
       (addFn_get ⟨name, fr', mem, (hoistS body fs).1, ret, args.length⟩ (hoistS body fs).2)).1
-    obtain ⟨fn, hg, hfr, hcode, hret'⟩ := hp _ _ (addFn_get _ _)
+    obtain ⟨fn, hg, hfr, hcode, hret', -⟩ := hp _ _ (addFn_get _ _)
     have ih := hoist_wf P body 0 fs (hoistS body fs).2.length fr' (Stmt.len body + 1) hwb
       (hp.mono (addFn_prefix _ _)) (Nat.le_refl _) (by omega)
     refine ⟨fun ins hm => ?_, fun j f hj1 hj2 hjf => ?_⟩

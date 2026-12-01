@@ -673,7 +673,7 @@ theorem entryCode_linearizeTab {tp : Flat.Tab.Prog} {M g : Nat} {e : Flat.Tab.Fn
   have hag : Agrees tp.funs (linearizeTab tp M) := by
     intro i e' hi
     have hl : i < tp.funs.length := (List.getElem?_eq_some_iff.1 hi).1
-    refine ⟨linFn e', ?_, rfl, rfl, rfl⟩
+    refine ⟨linFn e', ?_, rfl, rfl, rfl, Or.inl rfl⟩
     simp only [linearizeTab]
     rw [List.getElem?_append_left (by simpa using hl), List.getElem?_map, hi]; rfl
   refine ⟨hg, ⟨fs, by rw [hs]; exact hag.mono hfs, linFn e, hg, [.ret], by

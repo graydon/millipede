@@ -15,49 +15,21 @@ a theorem proves it or when it is listed here.
   code taking its C argument words (`cArgWords`) to the entry frame and memory of
   `ExportEntry.mhyp`: the compiler emits no such code, because a slice's count word reaches the
   frame and no parameter is stored into the callee's region, so `SafePre.cEntry` covers only exports
-  whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), and `SrcPreDom.Statement`
-  is stated for those. A module emits a C entry stub only for an export whose Core definition it
+  whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), and `srcPreDom` is
+  proved for those. A module emits a C entry stub only for an export whose Core definition it
   finds and whose every parameter is a word parameter, so C cannot call an export that keeps a
   parameter in memory.
-- `Comp.X64.SrcPreDom.Statement` — Millipede/Link/SrcPre.lean — that an export of a compiled module
-  ends and meets its imports' preconditions from every entry that meets its safety precondition
-  `SafePre` (the arguments denote and the body is safe from what they denote), so a C caller can
-  establish the export's `Part.Dom` from the source `requires` (`SrcPre.safePre`) and an importing
-  module from its own Core call. It covers exports whose parameters are words kept in frame slots
-  (`ExportSrc.SlotWords`), at most five words. It asks that C calls the export through its stub,
-  whose check makes every pair of the entry map pin a C argument word (`Part.allocEntry`), that the
-  functions of `extras` are coherent (`FnTable.Coh`, which no Bool check can decide because a Core
-  call site holds its callee's `requires` as a proposition, so `Exp` has no decidable equality),
-  and that each import is an export that can stand for its signature (`ImpShape`), so it reads its
-  argument words where its signature's entry map puts them (`impsReadSig_of`). It also asks that
-  the export's body passes the well-formedness and certification checks (`ExportBody`), which no
-  driver check gives for an added function, and that the region base passed by C leaves room for
-  the frame, the result and the body's memory inside the data region (`BaseRoom`), because a Lin
-  access outside the data region is stuck and the call would not end. `srcPreDom_of`
-  (Millipede/Link/SrcDom.lean) proves it from `ExportRun.Statement`, which `exportRun_of` proves
-  from the open `OpenLower.Statement`.
-- `Comp.X64.ExportRun.Statement` — Millipede/Link/SrcDom.lean — that the open call of an export in
-  the module's view before the passes ends and meets its imports' preconditions from every entry
-  that meets `SafePre`, `ExportBody` and `BaseRoom`. `exportRun_of`
-  (Millipede/Link/SrcOpenLower.lean) proves it from `OpenLower.Statement`, which holds all that
-  blocks it.
-- `Comp.X64.OpenLower.Statement` — Millipede/Link/SrcOpenLower.lean — that a callee map `imps`
-  exists whose hooked callees are exactly the calls of imports in `openProg`, the whole program's
-  linearized table with the added functions (`Lin.ImpsMatch`), whose every hooked callee is
-  `im.before E` of an import with an `ImpSrc` contract for the callee's body, a pinned entry map
-  `E` and at most five parameters (`ImpHooks`), and of which the export's body calls no hooked
-  callee by reference (`Exp.RefUnhooked`). Given such a map, `openEndsAt_of` proves that the open
-  Flat run of the export's body ends inside the data region with every import call meeting the
-  import's precondition. Two things block it. `Lin.ImpsMatch` is keyed by the whole Flat callee,
-  name included, while `Lin.Compiled` matches functions only up to their names (`Lin.Agrees`), so
-  an import and an own function with the same frame, code and return operands make the map both
-  hook and not hook one callee, and the statement is false for such a program. And
-  `ImpsFromSrc` does not tie an import's `ImpSrc` source to the function that `openProg` compiles
-  at that import's number, while `ImpHooks` asks `src.fn = f` of every Core function `f` that
-  lowers to a hooked callee, which several Core functions can do. The next step is to key the lift
-  by the called number (or add a driver check that an import's code occurs once in `openProg`), to
-  tie each import's `ImpSrc` to the added function its signature names, and to ask `ImpHooks` only
-  at the call sites of the export's body, whose callees `FnTable.Coh` fixes.
+- `Comp.X64.srcPreDom` — Millipede/Link/SrcOpenLower.lean — assumes of each import, in
+  `ImpsFromSrc`, that every pair of its signature's entry map pins a word parameter or the region
+  base and that its function has at most five parameters. The exporting module's check
+  `Mod.cCallable` gives both facts, but no lemma carries them from that module's compile to the
+  importing module's hypothesis. `srcPreDom` also asks `FnTable.Coh` of the added functions, which
+  no Bool check decides, because a Core call site holds its callee's `requires` as a proposition,
+  so `Exp` has no decidable equality.
+- A module refuses a call that passes reference arguments to a function of another module
+  (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
+  parameters are all words kept in frame slots. Passing references across modules as C pointers,
+  round 1 of the design-B stack model, lifts it.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
