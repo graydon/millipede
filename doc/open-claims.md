@@ -11,16 +11,26 @@ a theorem proves it or when it is listed here.
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
+- `Comp.X64.ExtrasHoist.Statement` — Millipede/Link/SrcHoist.lean — that the table `Mod.withExtras`
+  builds holds, for each added function, its body hoisted from `lowerM` at the export's entry shape:
+  it needs `callM_fn` carried through the fold over the extras from an empty memo.
+- `Comp.X64.ExportPrologue.Statement` — Millipede/Link/SrcStub.lean — that every export has entry
+  code taking its C argument words in source order to the entry frame and memory of
+  `SrcPre.entry_mhyp`: the compiler emits no such code, because C passes the slot words last first,
+  a slice's count word reaches the frame, and no parameter is stored into the callee's region, so
+  `cEntry_all` covers only exports whose parameters are all one-word slot parameters.
 - `Comp.X64.SrcPreDom.Statement` — Millipede/Link/SrcPre.lean — that an export of a compiled module
   ends and meets its imports' preconditions from every entry that meets its source precondition
   `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`: it needs a
   per-function simulation of Core by Flat and Lin from an entry that meets `SrcPre`. The Core to Flat
   step from such an entry is proved for every parameter kind (`SrcPre.entry_msim`,
   Millipede/Link/SrcEntry.lean) when each reference is passed as one address and the entry stub has
-  placed the parameters kept in memory (`StubPlaced`). The stub's code, the two-address pair
-  convention for a reference to a pair, the module's hoisted function and the Flat to Lin and
-  allocation steps for one call are not proved, because `Lin.linearize_sim` and the allocator's lock
-  hold only for a whole program run from its start.
+  placed the parameters kept in memory (`StubPlaced`). One call of a hoisted function lifts from Flat
+  to its closed Lin call (`MSim.linReturns`, Millipede/Link/SrcLin.lean) when its accesses stay in
+  the data region. The entry code (`ExportPrologue.Statement`), the table function
+  (`ExtrasHoist.Statement`), the allocator's lock for one call and the open Lin call with imports are
+  not proved. As stated, the statement gives one word list both to `SrcPre`, in source order, and
+  to `P.Dom`, in register order, which differ for two or more words until the argument order is fixed.
 - `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — that a program compiled with C calls
   on x64 Linux runs as its source, each C call one event, under the trusted C-ABI conformance
   `CAbi`: the backend's simulation of the block `cCallBlock` against Lin's `ext` step is not

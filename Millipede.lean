@@ -333,4 +333,7 @@ public import Millipede.Link.SrcPre
 public import Millipede.Link.SrcEntryShape
 public import Millipede.Link.SrcEntryRel
 public import Millipede.Link.SrcEntry
+public import Millipede.Link.SrcStub
+public import Millipede.Link.SrcHoist
+public import Millipede.Link.SrcLin
 public import Millipede.Link.ModuleReturns
