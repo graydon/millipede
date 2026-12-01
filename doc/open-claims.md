@@ -16,22 +16,23 @@ a theorem proves it or when it is listed here.
   `SrcPre.entry_mhyp`: the compiler emits no such code, because a slice's count word reaches the
   frame and no parameter is stored into the callee's region, so `SrcPre.cEntry` covers only exports
   whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), and `SrcPreDom.Statement`
-  is stated for those. A module emits no C entry stub for an export with a by-value parameter
-  kept in memory (addressed by the body, not a one-word scalar, or after the ninth), so C cannot
-  call such an export.
-- `Comp.X64.AllocEntry.Statement` — Millipede/Link/SrcDom.lean — that every pair of the
-  allocation's entry map of an export pins one of its C argument words or the region base
-  (`EntryPin`), which `Part.allocCall` needs to relate the entry frame before the passes to the
-  allocated one. The module check `Mod.cCallable` asks it only of the pairs whose location is live
-  at the entry and only of exports that get a C stub, and `Part.exported` does not include
-  `cCallable`. Next: prove that the allocator's entry map holds only live pairs, or relate the
-  entries up to dead locations.
+  is stated for those. A module emits a C entry stub only for an export whose Core definition it
+  finds and whose every parameter is a word parameter, so C cannot call an export that keeps a
+  parameter in memory.
+- `Comp.X64.ExportWords.Statement` — Millipede/Link/SrcDom.lean — that the module function of an
+  export that is a function of `extras` itself takes the argument words of `callOps` of that
+  function, which fixes the word count of its C stub. The table lowering is proved to give that
+  count (`extrasHoist`, `callOps_slotWords`). Missing: that the private copies (`Mod.privatize`)
+  and the driver's split (`Mod.split`, a loop over the modules) keep the function's name and word
+  count, and that the table holds one function of that name, which `Tab.nameFns` gives only when
+  no name with a `#` suffix collides with it.
 - `Comp.X64.SrcPreDom.Statement` — Millipede/Link/SrcPre.lean — that an export of a compiled module
   ends and meets its imports' preconditions from every entry that meets its source precondition
   `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`. It covers
   exports whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), at most five words.
-  `srcPreDom_of` (Millipede/Link/SrcDom.lean) proves it from `ExportCall.Statement` and
-  `AllocEntry.Statement`, which stay open.
+  It asks that C calls the export through its stub, whose check makes every pair of the entry map
+  pin a C argument word (`Part.allocEntry`). `srcPreDom_of` (Millipede/Link/SrcDom.lean) proves it
+  from `ExportCall.Statement` and `ExportWords.Statement`, which stay open.
 - `Comp.X64.ExportCall.Statement` — Millipede/Link/SrcDom.lean — that the open call of an export in
   the module's view before the passes, from the frame `abiFrame` of its C argument words, ends and
   meets its imports' preconditions from every entry that meets `SrcPre`. Proved pieces: the Core to

@@ -100,21 +100,35 @@ name of a private copy of either. -/
 def tableNameOf (cn n : String) : Bool :=
   n == cn || n.startsWith (cn ++ "#") || n.startsWith (cn ++ "%")
 
-/-- Whether the function with table name `n` keeps a parameter in memory, from its definition in
+/-- Whether every parameter of the function with table name `n` is a word, from its definition in
 `T`, which is found under `n` or under `n` without the suffixes of a private copy and of an
-instance. A function that `T` does not define counts as keeping none. -/
-def memParamFn (T : FnTable) (n : String) : Bool :=
+instance. A function that `T` does not define counts as having a parameter that is not a word, so
+C gets no entry stub for it. -/
+def wordFn (T : FnTable) (n : String) : Bool :=
   let copy := (n.splitOn "%").headD n
   match [n, copy, (copy.splitOn "#").headD copy].findSome? T.get? with
-  | some f => !(List.range f.params.length).all f.body.wordParam
+  | some f => (List.range f.params.length).all f.body.wordParam
   | none => false
+
+/-- The functions that the call sites of `sites` and of their callees' bodies call, each once under
+its name, after `found`. The walk takes at most `fuel` sites, and a function it does not reach is
+missing from the result. -/
+def coreDefsFrom : Nat → FnTable → List FnDef → FnTable
+  | 0, found, _ | _, found, [] => found
+  | fuel + 1, found, f :: sites =>
+    if found.any (·.name == f.name) then coreDefsFrom fuel found sites
+    else coreDefsFrom fuel (found ++ [f]) (sites ++ f.body.calls)
+
+/-- The functions that program `p` calls, directly or through other functions, each once under its
+name, as its Core call sites define them. -/
+def coreDefs (p : Program) : FnTable := coreDefsFrom 100000 [] (p.init.calls ++ p.step.calls)
 
 /-- Splits the lowered program `l`, named `prog`, into modules, where `modOf n` is the module of
 the function with table name `n` and `top` the module of the program, which holds the entry
 function. `form` is the program's `Program.memForm`, whose sites name callees by their names in
 Core; each site names instead every function that the main statement calls under that name. `T`
-defines the functions, which gives each module the names of its functions that keep a parameter in
-memory. -/
+defines the functions, which gives each module the names of its functions whose parameters are
+all words. -/
 def split (modOf : String → String) (top prog : String) (info : Info) (form : MemForm)
     (l : Compile.Lowered) (T : FnTable := []) : Except String (List Src) := do
   let fs := l.tab.funs.toArray
@@ -164,7 +178,7 @@ def split (modOf : String → String) (top prog : String) (info : Info) (form : 
     out := out.push { prog, name := m, fns := own, imports := ext.map nameAt, deps,
                       top := if m == top then some (l.tab.main.mapCalls renumbering, l.tab.frame, topForm) else none,
                       info := if m == top then some info else none,
-                      memParams := own.map (·.name) |>.filter (memParamFn T) }
+                      wordFns := own.map (·.name) |>.filter (wordFn T) }
   return out.toList
 
 /-! ## Private copies of `inline` functions
@@ -420,7 +434,7 @@ def Entry.split (e : Entry) (t : Target) (modOf : String → String) (top : Stri
     let modOf' := cp.modOf modOf
     let unit := if separate then Mod.unitOf modOf' cp.lowered else modOf'
     (Mod.split unit top e.name e.info q.memForm cp.lowered
-      (((e.lib.map (·.T)).getD []) ++ extras)).map fun srcs => { srcs, unit }
+      (((e.lib.map (·.T)).getD []) ++ extras ++ Mod.coreDefs q)).map fun srcs => { srcs, unit }
 
 /-- The module that the list `l` of pairs of a name and a module gives to name `n`, or `d`. -/
 def Mod.modOfList (l : List (String × String)) (d n : String) : String :=
@@ -536,7 +550,7 @@ def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : Str
   let q := Mod.optimized o t p
   let l ← Compile.lowerAt q
   let cp := Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)
-  let srcs ← Mod.split (cp.modOf modOf) top "program" ⟨"", "", [], []⟩ q.memForm cp.lowered extras
+  let srcs ← Mod.split (cp.modOf modOf) top "program" ⟨"", "", [], []⟩ q.memForm cp.lowered (extras ++ Mod.coreDefs q)
   unless Mod.foldCheck l (Mod.combined srcs).1 cp.origOf do
     throw "modules: the modules' functions do not renumber the program's"
   unless srcs.getLast?.any (·.top.isSome) do

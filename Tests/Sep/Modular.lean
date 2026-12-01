@@ -186,7 +186,8 @@ module calls, where every call of it passes the `w` argument words that the sour
 def add2Src (w : Nat) : Mod.Src :=
   { prog := "p", name := "m", imports := [], deps := [], top := none, info := none,
     fns := [{ name := "add2", frame := Flat.FR + 3, mem := 0, words := w, ret := [.slot (Flat.FR + 2)],
-              body := .bin .add (Flat.FR + 2) (.slot Flat.FR) (.slot (Flat.FR + 1)) }] }
+              body := .bin .add (Flat.FR + 2) (.slot Flat.FR) (.slot (Flat.FR + 1)) }],
+    wordFns := ["add2"] }
 
 /-- The registers of `add2`'s two parameters at its entry, as the x64 module compile under the
 standard convention records them in its signature. -/

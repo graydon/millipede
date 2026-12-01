@@ -351,22 +351,27 @@ def ImpsFromSrc (D : UInt64) (M : Nat) (I : List Imp) : Prop :=
 meets its obligations under its `requires`, ends and meets its imports' preconditions from every
 entry that meets its source precondition, when the imports' preconditions follow from theirs. The
 module comes from the driver's split of a program with function table `extras`, and its export `j`
-names the function. The source precondition reads the parameters' words `ws` in the order of
+is the function of `extras` itself, not an instance or private copy of it, which would share its
+source name and may take other parameters. The source precondition reads the parameters' words `ws` in the order of
 `fn.params`, and the export's domain reads the argument words in C's order, `cArgWords`, followed by
 the region base `base`, from which the export's scratch memory of its memory need starts. It is
 stated for an export whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), the
 only exports whose entry stub gives the function its parameters, with at most five parameter
-words, because C passes six words in registers and the last of them is the region base. The imports
-`I` are the module's, one per imported function. `srcPreDom_of` (SrcDom.lean) reduces it to the
-open call before the passes (`ExportCall.Statement`) and the pins of the export's entry map
-(`AllocEntry.Statement`), with the passes' keeping of one call (`Part.allocCall`). -/
+words, because C passes six words in registers and the last of them is the region base. C calls the
+export through its entry stub, so the module check `Mod.cCallable` that gives the export a stub
+holds of it, with the number of word parameters that the stub assumes. The imports `I` are the
+module's, one per imported function. `srcPreDom_of` (SrcDom.lean) reduces it to the open call
+before the passes (`ExportCall.Statement`) and the export's number of argument words
+(`ExportWords.Statement`), with the passes' keeping of one call (`Part.allocCall`). -/
 def SrcPreDom.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
     (I : List Imp),
     Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts) → P ∈ parts → P.Compiled →
     extras.get? src.fn.name = some src.fn → src.SlotWords → src.ReqSafe →
-    P.out.exports[j]? = some sg → sg.source = src.fn.name →
+    P.out.exports[j]? = some sg → sg.name = src.fn.name →
+    Mod.cCallable P.k (Mod.argWordsAt P.s.words P.base (P.base + j) - FR)
+      (P.s.wordFns.contains sg.name) sg = true →
     D.toNat + M < 2 ^ 64 → ImpsFromSrc D M I → I.length = P.base → src.words ≤ 5 →
     ∀ oracle b (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, sg.memNeed) ws h →
       P.Dom D M I j oracle b (cArgWords src.kinds ws ++ [base]) h w

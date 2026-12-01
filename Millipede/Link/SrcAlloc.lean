@@ -14,9 +14,9 @@ the allocated function starts in a frame that holds these words in their pinned 
 allocation's open refinement relates the two entries when the allocated frame holds each slot of
 the function's entry map at its location, which `agree_abiFrame` proves for an entry map whose every
 pair is a pin: the region base in slot `0` at the location of the argument register after the
-parameters, or parameter `i` in slot `FR + i` at the location of argument register `i`. The claim
-that every pair of an export's entry map is such a pin is the open `AllocEntry.Statement`
-(SrcDom.lean).
+parameters, or parameter `i` in slot `FR + i` at the location of argument register `i`. The module
+check that gives an export a C entry stub asks that every pair of its entry map is such a pin
+(`Part.allocEntry`, SrcDom.lean).
 -/
 
 namespace Millipede.Comp.X64

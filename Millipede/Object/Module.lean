@@ -157,9 +157,9 @@ the order of their names, and the modules the imports belong to. A call names im
 and the module's own function `j` by the number of imports plus `j`. The module that holds the
 entry function has `top`, which gives the main statement, its frame and the data region's size
 as a form over the main statement's call sites, which names each callee by its table name, and
-`info`; the entry function then comes after the module's other functions. `memParams` names the
-module's functions that keep a parameter in memory, such as an array passed by value, which C
-cannot call through an entry stub. -/
+`info`; the entry function then comes after the module's other functions. `wordFns` names the
+module's functions whose parameters are all words, which C may call through an entry stub; a
+function that keeps a parameter in memory, such as an array passed by value, is not among them. -/
 structure Src where
   prog : String
   name : String
@@ -168,7 +168,7 @@ structure Src where
   deps : List String
   top : Option (Flat.Tab.Stmt × Nat × MemForm)
   info : Option Info
-  memParams : List String := []
+  wordFns : List String := []
 deriving Repr, Inhabited, DecidableEq
 
 /-- The symbol of the entry function. -/
@@ -302,11 +302,15 @@ def cName (n : String) : String := "mpc_" ++ n.map fun ch => if ch.isAlphanum th
 stub, under the x64 standard convention with `k` preserved register locations. The function returns
 at most two words, so in `rax rdx`, its region base has an argument register, and each location
 live at its entry holds one slot, which is word parameter `j` in the location of argument register
-`j` or the region base in that of argument register `q`. A function that keeps a parameter in
+`j` or the region base in that of argument register `q`. Every pair of its entry map, live or not, pins
+such a slot to such a location, so the map relates the stub's argument registers to the whole entry
+frame. A function that keeps a parameter in
 memory, such as an array passed by value, has no stub, because a C prototype cannot pass that
 parameter; `wordsOnly` says that it has none. -/
 def cCallable (k q : Nat) (wordsOnly : Bool) (s : Sig) : Bool :=
   wordsOnly && decide (s.rets ≤ 2) && decide (q < Compile.x64Args.length) &&
+    s.entry.all (fun (y, x) => (y == 0 && x == k + Compile.x64Args.getD q 0) ||
+      (decide (Flat.FR ≤ y) && decide (y - Flat.FR < q) && x == k + Compile.x64Args.getD (y - Flat.FR) 0)) &&
     s.live.all fun x =>
       match s.entry.filter (·.2 == x) with
       | [(y, _)] => (y == 0 && x == k + Compile.x64Args.getD q 0) ||
@@ -324,7 +328,7 @@ def x64Stubs (o : Compile.Options) (s : Src) (exps : List Sig) (base : Nat) (ws 
   let k := Compile.x64K o
   let top := base + exps.length - 1
   let own := (exps.zipIdx base).filter fun (sg, g) =>
-    o.abi && !(s.top.isSome && g == top) && cCallable k (ws g - Flat.FR) (!s.memParams.contains sg.name) sg
+    o.abi && !(s.top.isSome && g == top) && cCallable k (ws g - Flat.FR) (s.wordFns.contains sg.name) sg
   let names := own.map fun x => cName x.1.name
   (own.filter fun x => names.count (cName x.1.name) == 1).mapM fun (sg, g) =>
     Asm.assembleObj X64.asm [cName sg.name]
