@@ -261,6 +261,52 @@ theorem loopExec_steps_safe {σ : Type} (costModel : CostModel)
       have := ih _ _ _ hrest
       simp only [Nat.succ_mul]; omega
 
+/-- The step bound of `Exp.exec_steps_le_costSum` for the term `e`: when its calls are within their
+summaries, a run that meets its obligations takes at most `costSum`. -/
+def Exp.StepsBound (oracle : Oracle) (costModel : CostModel) (summary : CostSummary)
+    {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Prop :=
+  e.SumWithin oracle calleeSems costModel calleeCosts summary →
+    ∀ (hb : Hb) (env : Env varTypes) (w : World), e.safe oracle calleeSems env w →
+      (e.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ e.costSum costModel calleeCosts summary hb
+
+/-- A loop takes at most its `costSum` when its condition, body and continuation do. A loop runs
+its condition and body through `loopExec`, whose steps are bounded by `loopExec_steps_safe`. -/
+theorem Exp.stepsBound_loop (oracle : Oracle) (costModel : CostModel) (summary : CostSummary)
+    {varTypes ts : List Ty} {s u : Ty} (m : Nat) (cs : Carry varTypes ts) (init : Atom varTypes s)
+    (cd : Exp fnSigs (.usize :: s :: varTypes) .bool)
+    (body : Exp fnSigs (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp fnSigs (s :: varTypes) u)
+    (ihc : cd.StepsBound (calleeSems := calleeSems) (calleeCosts := calleeCosts) oracle costModel summary)
+    (ihb : body.StepsBound (calleeSems := calleeSems) (calleeCosts := calleeCosts) oracle costModel summary)
+    (ihk : k.StepsBound (calleeSems := calleeSems) (calleeCosts := calleeCosts) oracle costModel summary) :
+    (Exp.loop m cs init cd body k).StepsBound (calleeSems := calleeSems) (calleeCosts := calleeCosts) oracle costModel summary := by
+  intro hcw hb env w hs
+  simp only [Exp.SumWithin, Exp.safe] at hcw hs
+  simp only [Exp.exec, Exp.costSum]
+  have hl := loopExec_steps_safe { costModel with iter := costModel.iter + s.words * costModel.word }
+    (fun i st w => cd.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.exec oracle calleeSems costModel calleeCosts (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => cd.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => cd.safe oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.safe oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (cd.costSum costModel calleeCosts summary .copy) (body.costSum costModel calleeCosts summary (Hb.of !ts.isEmpty))
+    (fun _ _ _ => ⟨Exp.exec_val _ _ _ _ _, Exp.exec_world _ _ _ _ _⟩)
+    (fun _ _ _ => ⟨Exp.exec_val _ _ _ _ _, Exp.exec_world _ _ _ _ _⟩)
+    (fun _ _ _ h => ihc hcw.1 _ _ _ h) (fun _ _ _ h => ihb hcw.2.1 _ _ _ h) m 0
+    (init.denote env, cs.get env) w hs.1
+  obtain ⟨hv, hw, -⟩ := loopExec_sound { costModel with iter := costModel.iter + s.words * costModel.word }
+    (fun i st w => cd.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.exec oracle calleeSems costModel calleeCosts (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => cd.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w) (cd.cost costModel calleeCosts .copy)
+    (body.cost costModel calleeCosts (Hb.of !ts.isEmpty))
+    (fun _ _ _ => (Exp.exec_sound _ _ _ _ _ _))
+    (fun _ _ _ => (Exp.exec_sound _ _ _ _ _ _)) m 0 (init.denote env, cs.get env) w
+  simp only at hl hv hw ⊢
+  generalize loopExec _ _ _ m 0 _ w = r at hl hv hw ⊢
+  have := ihk hcw.2.2 hb.up (.cons r.val.1 (cs.set env r.val.2)) r.world (by rw [hv, hw]; exact hs.2)
+  omega
+
 /-- A run that meets its obligations takes at most `costSum`, when every call that `summary`
 summarises takes at most its summary. The proof is by induction on the term, as for
 `Exp.exec_sound`, and a loop is bounded by `loopExec_steps_safe`. -/
@@ -354,33 +400,7 @@ theorem Exp.exec_steps_le_costSum (oracle : Oracle) (costModel : CostModel) (sum
     · have := ihb hc1 (Hb.of !os.isEmpty) _ w (hs.2.2.1 _ w hs.2.1); omega
     · have := hc1 (args.denote env) w hs.2.1; omega
   | @loop _ ts s _ m cs init cd body k ihc ihb ihk =>
-    intro hb env w hs
-    simp only [Exp.SumWithin, Exp.safe] at hcw hs
-    simp only [Exp.exec, Exp.costSum]
-    have hl := loopExec_steps_safe { costModel with iter := costModel.iter + s.words * costModel.word }
-      (fun i st w => cd.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.exec oracle calleeSems costModel calleeCosts (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => cd.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => cd.safe oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.safe oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (cd.costSum costModel calleeCosts summary .copy) (body.costSum costModel calleeCosts summary (Hb.of !ts.isEmpty))
-      (fun _ _ _ => ⟨Exp.exec_val _ _ _ _ _, Exp.exec_world _ _ _ _ _⟩)
-      (fun _ _ _ => ⟨Exp.exec_val _ _ _ _ _, Exp.exec_world _ _ _ _ _⟩)
-      (fun _ _ _ h => ihc hcw.1 _ _ _ h) (fun _ _ _ h => ihb hcw.2.1 _ _ _ h) m 0
-      (init.denote env, cs.get env) w hs.1
-    obtain ⟨hv, hw, -⟩ := loopExec_sound { costModel with iter := costModel.iter + s.words * costModel.word }
-      (fun i st w => cd.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.exec oracle calleeSems costModel calleeCosts (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => cd.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w) (cd.cost costModel calleeCosts .copy)
-      (body.cost costModel calleeCosts (Hb.of !ts.isEmpty))
-      (fun _ _ _ => (Exp.exec_sound _ _ _ _ _ _))
-      (fun _ _ _ => (Exp.exec_sound _ _ _ _ _ _)) m 0 (init.denote env, cs.get env) w
-    simp only at hl hv hw ⊢
-    generalize loopExec _ _ _ m 0 _ w = r at hl hv hw ⊢
-    have := ihk hcw.2.2 hb.up (.cons r.val.1 (cs.set env r.val.2)) r.world (by rw [hv, hw]; exact hs.2)
-    omega
+    exact Exp.stepsBound_loop oracle costModel summary m cs init cd body k ihc ihb ihk hcw
   | call m args => intro hb env w _; simp [Exp.exec, Exp.costSum]
   | callRef m args k ih =>
     intro hb env w hs

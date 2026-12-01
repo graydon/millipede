@@ -119,6 +119,67 @@ theorem loopExec_world {σ : Type} (costModel : CostModel) (cE : UInt64 → σ �
         (fun i a w => ((bE i a w).val, (bE i a w).world)) n i a w).2 :=
   congrArg Prod.snd (loopExec_eq costModel cE bE n i a w)
 
+/-- The constant-time claim of `Flows.steps` for the term `e` run in label environment `Λ`: two
+runs from agreeing environments and worlds either receive different values from an endorser at
+the same position of their endorse logs, or count the same steps. -/
+def Flows.StepsCT (oracle₁ oracle₂ : Oracle) (o : L) (pol : Policy L) (costModel : CostModel)
+    {varTypes : List Ty} {t : Ty} (Λ : LEnv L varTypes) (e : Exp [] varTypes t) : Prop :=
+  ∀ (m : Hb) {e₁ e₂ : Env varTypes} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
+    Outcome (e.elog pol.endorsers oracle₁ e₁ w₁) (e.elog pol.endorsers oracle₂ e₂ w₂)
+      ((e.exec oracle₁ .nil costModel .nil m e₁ w₁).steps = (e.exec oracle₂ .nil costModel .nil m e₂ w₂).steps)
+
+/-- The loop case of `Flows.steps`: a loop whose condition, body and continuation are constant time
+is constant time, because the condition and body steps of each iteration are related by
+`loop_steps` and the carried state agrees by `loop_agree`. -/
+theorem Flows.steps_loop {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂) {b : L}
+    (hob : lo o b) (costModel : CostModel) {varTypes ts : List Ty} {s u : Ty} {pc : L}
+    {Λ Λi : LEnv L varTypes} {n : Nat} {cs : Carry varTypes ts} {init : Atom varTypes s}
+    {c : Exp [] (.usize :: s :: varTypes) .bool}
+    {body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))} {k : Exp [] (s :: varTypes) u}
+    {ra : RL L s} {rc0 rc : RL L (Ty.tup ts)} {ℓ : L}
+    (hinit : ALab Λ init ra) (hcr : CarryRead Λ cs rc0) (hle : RL.Le rc0 rc)
+    (hcw : CarryWB Λ cs rc Λi) (hcap : capOk (some b) ℓ = true)
+    (hc : Flows pol (some b) (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) c (.whole ℓ))
+    (hb : Flows pol (some b) (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) body (.pair ra rc))
+    (hra : RL.Le (.whole ℓ) ra) (hrc : RL.Le (.whole ℓ) rc)
+    (ihc : Flows.StepsCT oracle₁ oracle₂ o pol costModel (.cons (.whole Lat.bot) (.cons ra Λi)) c)
+    (ihb : Flows.StepsCT oracle₁ oracle₂ o pol costModel (.cons (.whole Lat.bot) (.cons ra Λi)) body)
+    (ihk : Flows.StepsCT oracle₁ oracle₂ o pol costModel (.cons ra Λi) k) :
+    Flows.StepsCT oracle₁ oracle₂ o pol costModel Λ (.loop n cs init c body k) := by
+  intro m e₁ e₂ w₁ w₂ he hw
+  have hR : ∀ st₁ st₂, RL.Agree o (.pair ra rc) st₁ st₂ →
+      ∀ i : UInt64, EnvAgree o (.cons (t := Ty.usize) (.whole Lat.bot) (.cons ra Λi))
+        (.cons i (.cons st₁.1 (cs.set e₁ st₁.2))) (.cons i (.cons st₂.1 (cs.set e₂ st₂.2))) :=
+    fun st₁ st₂ h i => .cons (RL.Agree.refl _ _) (.cons h.1 (hcw.agree he h.2))
+  have hl := lo_of_cap hob hcap
+  have hst := loop_steps (o := o) (pol := pol) (RL.Agree o (.pair ra rc))
+    { costModel with iter := costModel.iter + s.words * costModel.word }
+    (fun i st w => c.exec oracle₁ .nil costModel .nil .copy (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+    (fun i st w => c.exec oracle₂ .nil costModel .nil .copy (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+    (fun i st w => body.exec oracle₁ .nil costModel .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+    (fun i st w => body.exec oracle₂ .nil costModel .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+    (fun i st w => c.elog pol.endorsers oracle₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+    (fun i st w => c.elog pol.endorsers oracle₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+    (fun i st w => body.elog pol.endorsers oracle₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+    (fun i st w => body.elog pol.endorsers oracle₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+    (fun i _ _ _ _ hR' hw' => ((ihc .copy (hR _ _ hR' i) hw').and
+      (hc.sound horacle (hR _ _ hR' i) hw')).mono fun ⟨hs, hv, hw''⟩ =>
+        ⟨by simpa using hv hl, hs, by simpa using hw''⟩)
+    (fun i _ _ _ _ hR' hw' => ((ihb _ (hR _ _ hR' i) hw').and
+      (hb.sound horacle (hR _ _ hR' i) hw')).mono fun ⟨hs, hv, hw''⟩ =>
+        ⟨by simpa using hv, hs, by simpa using hw''⟩)
+    n 0 (init.denote e₁, cs.get e₁) (init.denote e₂, cs.get e₂) w₁ w₂
+    ⟨hinit.agree he, hle.agree (hcr.agree he)⟩ hw
+  have hag := loop_agree (n := n) horacle hinit hcr hle hcw hc hb hra hrc
+    (fun h h' => hc.sound horacle h h')
+    (fun h h' => hb.sound horacle h h') he hw
+  simp only [Exp.exec_val, Exp.exec_world, Prod.eta] at hst
+  simp only [Exp.exec, Exp.elog, loopExec_val, loopExec_world, Exp.exec_val, Exp.exec_world,
+    Prod.eta]
+  exact (hst.and hag).bind fun ⟨hs, hR', hw'⟩ =>
+    (ihk m.up (.cons hR'.1 (hcw.agree he hR'.2)) hw').mono fun h => by
+      rw [hs]; exact congrArg _ h
+
 /-- Constant time at the source. For a term with a flow derivation whose tests and loop conditions
 are labelled at most `b`, and an observer at `o` who sees `b`, two runs from environments and worlds
 that agree for the observer, under oracles that agree for the observer, either receive different
@@ -218,39 +279,7 @@ theorem Flows.steps {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracl
       fun h => by omega
   | @loop _ ts s _ _ _ Λi n cs init c body _ ra _ rc ℓ _ hinit hcr hle hcw hcap hc hb hra hrc _
       ihc ihb ihk =>
-    intro m e₁ e₂ w₁ w₂ he hw
-    have hR : ∀ st₁ st₂, RL.Agree o (.pair ra rc) st₁ st₂ →
-        ∀ i : UInt64, EnvAgree o (.cons (t := Ty.usize) (.whole Lat.bot) (.cons ra Λi))
-          (.cons i (.cons st₁.1 (cs.set e₁ st₁.2))) (.cons i (.cons st₂.1 (cs.set e₂ st₂.2))) :=
-      fun st₁ st₂ h i => .cons (RL.Agree.refl _ _) (.cons h.1 (hcw.agree he h.2))
-    have hl := lo_of_cap hob hcap
-    have hst := loop_steps (o := o) (pol := pol) (RL.Agree o (.pair ra rc))
-      { costModel with iter := costModel.iter + s.words * costModel.word }
-      (fun i st w => c.exec oracle₁ .nil costModel .nil .copy (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-      (fun i st w => c.exec oracle₂ .nil costModel .nil .copy (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-      (fun i st w => body.exec oracle₁ .nil costModel .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-      (fun i st w => body.exec oracle₂ .nil costModel .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-      (fun i st w => c.elog pol.endorsers oracle₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-      (fun i st w => c.elog pol.endorsers oracle₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-      (fun i st w => body.elog pol.endorsers oracle₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-      (fun i st w => body.elog pol.endorsers oracle₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-      (fun i _ _ _ _ hR' hw' => ((ihc .copy (hR _ _ hR' i) hw').and
-        (hc.sound horacle (hR _ _ hR' i) hw')).mono fun ⟨hs, hv, hw''⟩ =>
-          ⟨by simpa using hv hl, hs, by simpa using hw''⟩)
-      (fun i _ _ _ _ hR' hw' => ((ihb _ (hR _ _ hR' i) hw').and
-        (hb.sound horacle (hR _ _ hR' i) hw')).mono fun ⟨hs, hv, hw''⟩ =>
-          ⟨by simpa using hv, hs, by simpa using hw''⟩)
-      n 0 (init.denote e₁, cs.get e₁) (init.denote e₂, cs.get e₂) w₁ w₂
-      ⟨hinit.agree he, hle.agree (hcr.agree he)⟩ hw
-    have hag := loop_agree (n := n) horacle hinit hcr hle hcw hc hb hra hrc
-      (fun h h' => hc.sound horacle h h')
-      (fun h h' => hb.sound horacle h h') he hw
-    simp only [Exp.exec_val, Exp.exec_world, Prod.eta] at hst
-    simp only [Exp.exec, Exp.elog, loopExec_val, loopExec_world, Exp.exec_val, Exp.exec_world,
-      Prod.eta]
-    exact (hst.and hag).bind fun ⟨hs, hR', hw'⟩ =>
-      (ihk m.up (.cons hR'.1 (hcw.agree he hR'.2)) hw').mono fun h => by
-        rw [hs]; exact congrArg _ h
+    exact Flows.steps_loop horacle hob costModel hinit hcr hle hcw hcap hc hb hra hrc ihc ihb ihk
   | sub _ _ ih => exact ih
 
 end Millipede.Flow

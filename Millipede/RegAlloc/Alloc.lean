@@ -284,12 +284,19 @@ the selectors declare and `Live.clobOk` checks. -/
 def Classes.across (cl : Classes) (ins : Instr) (x : Nat) : Bool :=
   decide (cl.k ≤ x) && decide (x < cl.k + cl.c) && (cl.kill ins).1.contains (x - cl.k)
 
-/-- Allocate one function with the register classes `cl`, and with no caller-saved register when
-`noC`, where function `g` returns `rl g` words and a call of `fn` passes `w` words. -/
-def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Nat → List Nat)
-    (entryMaps : Nat → LocMap) (w : Nat) : FnRes := Id.run do
-  let k := cl.k
-  let K := cl.k + cl.c
+/-- The code of a function after dead definitions are removed. This is data the allocator computes
+with, not evidence. -/
+structure Pruned where
+  /-- the instructions, where a removed definition is a move of slot 0 to itself -/
+  code : Array Instr
+  /-- the uses, definitions and successors of each instruction -/
+  infos : Array (List Nat × List Nat × List Nat)
+  /-- the slots live before each position -/
+  live : Array (List Nat)
+
+/-- Remove the definitions of slots that are never read, by turning each into a move of slot 0 to
+itself, until none is left. -/
+def pruneDead (rl : Nat → Nat) (fn : Lin.Fn) (entryLive : Nat → List Nat) : Pruned := Id.run do
   let n := fn.code.length
   -- Dead definitions become moves of slot 0 to itself, until none is left.
   let nop : Instr := .mov 0 (.slot 0)
@@ -309,12 +316,39 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
         changed := true
     if !changed then break
     live := liveness infos
-  let fn := { fn with code := code.toList }
-  -- The identity allocation, which is always valid, keeps every slot in itself.
-  let idMaps := live.map fun l => l.map fun y => (y, y)
-  let retPcs := (List.range n).filter fun pc => match code[pc]! with | .ret => true | _ => false
-  let identity : FnRes :=
-    ⟨rewrite rl fn fn.frame idMaps (fun _ x => x) entryMaps (retPcs.headD 0), idMaps, 0, 0, true⟩
+  return ⟨code, infos, live⟩
+
+/-- The webs of a function, which are the groups of live ranges and definitions that must share a
+location. This is data the allocator computes with, not evidence. -/
+structure Webs where
+  /-- for each position, the live slots with the number of their node -/
+  nodeOf : Array (List (Nat × Nat))
+  /-- for each position, the defined slots with the number of their node -/
+  defOf : Array (List (Nat × Nat))
+  /-- the number of nodes -/
+  count : Nat
+  /-- the representative node of each node's web -/
+  roots : Array Nat
+
+/-- The node of slot `y` live at position `pc`. -/
+def Webs.node (wb : Webs) (pc y : Nat) : Option Nat := lookup (wb.nodeOf.getD pc []) y
+
+/-- The node of the definition of slot `x` at position `pc`. -/
+def Webs.dnode (wb : Webs) (pc x : Nat) : Option Nat := lookup (wb.defOf.getD pc []) x
+
+/-- The representative of the web of node `x`. -/
+def Webs.root (wb : Webs) (x : Nat) : Nat := wb.roots.getD x x
+
+/-- The representative nodes, in increasing order. -/
+def Webs.rootList (wb : Webs) : List Nat := (List.range wb.count).filter fun x => wb.root x == x
+
+/-- The webs of the function `fn`, whose pruned code is `pr` and whose `ret` instructions are at
+`retPcs`: nodes are numbered, and the nodes along each control-flow edge and of the words every
+`ret` reads are joined. -/
+def Webs.build (fn : Lin.Fn) (pr : Pruned) (retPcs : List Nat) : Webs := Id.run do
+  let n := pr.code.size
+  let infos := pr.infos
+  let live := pr.live
   -- Number the nodes, live points first and then definitions.
   let mut nodeOf : Array (List (Nat × Nat)) := Array.replicate n []
   let mut defOf : Array (List (Nat × Nat)) := Array.replicate n []
@@ -356,22 +390,15 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
     let r := find par x
     par := compress par x r
     roots := roots.set! x r
-  let root := fun x => roots.getD x x
-  -- Interference and weights. A web's list of neighbours may name a neighbour more than once.
-  let mut adj : Array (List Nat) := Array.replicate cnt []
-  let mut weight : Array Nat := Array.replicate cnt 0
-  let mut noReg : Array Bool := Array.replicate cnt false
-  let mut pref : Array (List Nat) := Array.replicate cnt []
-  -- The registers a web's value is next used or defined in, by location.
-  let mut hint : Array (List Nat) := Array.replicate cnt []
-  let hintOf := fun (q : Option Nat) => match q with
-    | some i => if i < cl.c then [k + i] else []
-    | none => []
-  -- The caller-saved registers a web may not take, and whether it is live across a destroying
-  -- instruction.
-  let mut forbid : Array (List Nat) := Array.replicate cnt []
-  let mut crosses : Array Bool := Array.replicate cnt false
-  let depth := loopDepth code
+  return ⟨nodeOf, defOf, cnt, roots⟩
+
+/-- For each position, the value numbers of the slots a move there asks about, where two slots
+hold the same value when their numbers are equal. -/
+def valueNumbers (pr : Pruned) (F : Nat) : Array (List (Nat × Nat)) := Id.run do
+  let n := pr.code.size
+  let code := pr.code
+  let infos := pr.infos
+  let live := pr.live
   -- Slots that hold the same value: within straight-line code, a move `x := y` gives `x` the
   -- value of `y`, and any other definition a new value. The values are forgotten at every jump
   -- target and after every call, so equal values are known only from moves earlier in a block.
@@ -383,7 +410,6 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
   -- The values are numbered as they are made. A reset gives slot `x` the value `base + x`, read
   -- for every slot not written since, so a reset takes constant time; the values of the slots a
   -- move's coalescing asks about are kept at the move.
-  let F := fn.frame
   let mut stamp : Array Nat := Array.replicate F 0
   let mut stored : Array Nat := Array.replicate F 0
   let mut epoch := 1
@@ -419,6 +445,55 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
           stamp := stamp.set! x epoch
           stored := stored.set! x fresh
         fresh := fresh + 1
+  return valsAt
+
+/-- The interference graph and the per-web facts the colouring reads. This is data the allocator
+computes with, not evidence. -/
+structure Interference where
+  /-- the neighbours of each web, possibly with repeats -/
+  adj : Array (List Nat)
+  /-- the use and definition count of each web, weighted by loop depth -/
+  weight : Array Nat
+  /-- whether a web may not take a register -/
+  noReg : Array Bool
+  /-- the webs each web would like to share a location with -/
+  pref : Array (List Nat)
+  /-- the registers each web's value is next used or defined in, by location -/
+  hint : Array (List Nat)
+  /-- the caller-saved registers each web may not take -/
+  forbid : Array (List Nat)
+  /-- whether each web is live across a destroying instruction -/
+  crosses : Array Bool
+
+/-- The interference graph of `fn`, with `valsAt` the value numbers of `valueNumbers`. -/
+def Interference.build (cl : Classes) (fn : Lin.Fn) (entryMaps : Nat → LocMap) (pr : Pruned)
+    (wb : Webs) (valsAt : Array (List (Nat × Nat))) : Interference := Id.run do
+  let k := cl.k
+  let n := pr.code.size
+  let code := pr.code
+  let infos := pr.infos
+  let live := pr.live
+  let cnt := wb.count
+  let nodeOf := wb.nodeOf
+  let node := wb.node
+  let dnode := wb.dnode
+  let root := wb.root
+  let F := fn.frame
+  -- Interference and weights. A web's list of neighbours may name a neighbour more than once.
+  let mut adj : Array (List Nat) := Array.replicate cnt []
+  let mut weight : Array Nat := Array.replicate cnt 0
+  let mut noReg : Array Bool := Array.replicate cnt false
+  let mut pref : Array (List Nat) := Array.replicate cnt []
+  -- The registers a web's value is next used or defined in, by location.
+  let mut hint : Array (List Nat) := Array.replicate cnt []
+  let hintOf := fun (q : Option Nat) => match q with
+    | some i => if i < cl.c then [k + i] else []
+    | none => []
+  -- The caller-saved registers a web may not take, and whether it is live across a destroying
+  -- instruction.
+  let mut forbid : Array (List Nat) := Array.replicate cnt []
+  let mut crosses : Array Bool := Array.replicate cnt false
+  let depth := loopDepth code
   -- Whether slot `z` holds the value of operand slot `y` before position `pc`, asked only at a move
   -- of `y` and for slots live after it.
   let same := fun (pc y z : Nat) =>
@@ -485,6 +560,13 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
           if let some b := node pc a then
             pref := pref.set! r (root b :: pref[r]!)
             pref := pref.set! (root b) (r :: pref[root b]!)
+  return ⟨adj, weight, noReg, pref, hint, forbid, crosses⟩
+
+/-- The results of each call that returns two or more words, as the webs of consecutive locations. -/
+def callGroups (rl : Nat → Nat) (code : Array Instr) (wb : Webs) : List (List Nat) := Id.run do
+  let n := code.size
+  let dnode := wb.dnode
+  let root := wb.root
   -- The results of each call form a group of consecutive locations.
   let mut groups : List (List Nat) := []
   for pc in [0:n] do
@@ -494,12 +576,30 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
       if m ≥ 2 then
         groups := ((List.range m).filterMap fun j => (dnode pc (d + j)).map root) :: groups
     | _ => pure ()
+  return groups
+
+/-- Colour the webs with the registers of `cl` and then with frame slots, or `none` when a call's
+results cannot be given consecutive locations. -/
+def colourWebs (cl : Classes) (noC : Bool) (fn : Lin.Fn) (w : Nat) (wb : Webs) (ig : Interference)
+    (groups : List (List Nat)) : Option (Array (Option Nat)) := Id.run do
+  let k := cl.k
+  let K := cl.k + cl.c
+  let cnt := wb.count
+  let nodeOf := wb.nodeOf
+  let root := wb.root
+  let adj := ig.adj
+  let weight := ig.weight
+  let noReg := ig.noReg
+  let pref := ig.pref
+  let hint := ig.hint
+  let forbid := ig.forbid
+  let crosses := ig.crosses
   -- Colouring.
   let allowed (r c : Nat) : Bool :=
     if c < k then !noReg[r]!
     else if c < K then !noC && !noReg[r]! && !(forbid[r]!).contains (c - k)
     else true
-  let rootList := ((List.range cnt).filter fun x => root x == x)
+  let rootList := wb.rootList
   let order := sortBy (fun a b => weight[a]! ≥ weight[b]!) rootList.length rootList
   let mut col : Array (Option Nat) := Array.replicate cnt none
   let mut ok := true
@@ -546,22 +646,46 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
         for _ in [0:fb.length + 1] do
           if fb.contains c then c := c + 1
         col := col.set! r (some c)
-  if !ok then return identity
-  let colOf := fun x => (col[root x]!).getD 0
-  let maps : Array LocMap := (Array.range n).map fun pc =>
-    (nodeOf.getD pc []).reverse.map fun (y, nd) => (y, colOf nd)
-  let defLoc := fun pc x => match dnode pc x with | some d => colOf d | none => 0
-  -- A move of a slot to itself whose slot is dead becomes a move of location 0 to itself.
-  let selfMove := code.any fun i => match i with | .mov x a => a == .slot x | _ => false
-  let used := (List.range cnt).foldl (fun m x => max m (colOf x + 1)) (if selfMove then 1 else 0)
-  -- A call writes its results at `d', …` even when they are dead, so the frame covers them.
-  let frame := (List.range n).foldl (fun m pc => match code[pc]! with
-    | .call g _ d => if rl g = 0 then m else max m (defLoc pc d + rl g)
-    | _ => m) used
-  if Sel.frameW k cl.c frame > fn.frame then return identity
-  let fn' := rewrite rl fn frame maps defLoc entryMaps (retPcs.headD 0)
-  let rs := rootList.map colOf
-  return ⟨fn', maps, (rs.filter (· < K)).length, (rs.filter (· ≥ K)).length, false⟩
+  if !ok then return none
+  return some col
+
+/-- Allocate one function with the register classes `cl`, and with no caller-saved register when
+`noC`, where function `g` returns `rl g` words and a call of `fn` passes `w` words. The phases are
+`pruneDead`, `Webs.build`, `valueNumbers`, `Interference.build`, `callGroups` and `colourWebs`. -/
+def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Nat → List Nat)
+    (entryMaps : Nat → LocMap) (w : Nat) : FnRes :=
+  let k := cl.k
+  let K := cl.k + cl.c
+  let pr := pruneDead rl fn entryLive
+  let code := pr.code
+  let n := code.size
+  let fn := { fn with code := code.toList }
+  -- The identity allocation, which is always valid, keeps every slot in itself.
+  let idMaps := pr.live.map fun l => l.map fun y => (y, y)
+  let retPcs := (List.range n).filter fun pc => match code[pc]! with | .ret => true | _ => false
+  let identity : FnRes :=
+    ⟨rewrite rl fn fn.frame idMaps (fun _ x => x) entryMaps (retPcs.headD 0), idMaps, 0, 0, true⟩
+  let wb := Webs.build fn pr retPcs
+  let ig := Interference.build cl fn entryMaps pr wb (valueNumbers pr fn.frame)
+  match colourWebs cl noC fn w wb ig (callGroups rl code wb) with
+  | none => identity
+  | some col =>
+    let colOf := fun x => (col[wb.root x]!).getD 0
+    let maps : Array LocMap := (Array.range n).map fun pc =>
+      (wb.nodeOf.getD pc []).reverse.map fun (y, nd) => (y, colOf nd)
+    let defLoc := fun pc x => match wb.dnode pc x with | some d => colOf d | none => 0
+    -- A move of a slot to itself whose slot is dead becomes a move of location 0 to itself.
+    let selfMove := code.any fun i => match i with | .mov x a => a == .slot x | _ => false
+    let used := (List.range wb.count).foldl (fun m x => max m (colOf x + 1)) (if selfMove then 1 else 0)
+    -- A call writes its results at `d', …` even when they are dead, so the frame covers them.
+    let frame := (List.range n).foldl (fun m pc => match code[pc]! with
+      | .call g _ d => if rl g = 0 then m else max m (defLoc pc d + rl g)
+      | _ => m) used
+    if Sel.frameW k cl.c frame > fn.frame then identity
+    else
+      let fn' := rewrite rl fn frame maps defLoc entryMaps (retPcs.headD 0)
+      let rs := wb.rootList.map colOf
+      ⟨fn', maps, (rs.filter (· < K)).length, (rs.filter (· ≥ K)).length, false⟩
 
 /-- The number of words the first call of each function in `fs` passes, by function number,
 where a function that no function of `fs` calls, or that has no entry, has 0. The words of a

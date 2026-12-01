@@ -1028,6 +1028,339 @@ macro "chk_step" " at " h:ident : tactic => `(tactic|
     Option.some.injEq, ChkOut.mk.injEq, Option.map_eq_some_iff, Option.ite_none_left_eq_some,
     Option.ite_none_right_eq_some] at $h:ident)
 
+/-- The fast checker is sound on the term `e`: from a fast state meeting `SInv` and a term whose
+call sites are acceptable, a successful `Exp.chk` gives a successful `Exp.check` and the agreement
+`ChkAgrees`. -/
+def Exp.ChkSound {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Prop :=
+  ∀ {cur : Nat} {st st' : St} {d : Nat}, SInv cur st →
+    Sites.All Site.Ok (e.sites ((St.toList st).map FB.view)) → e.chk cur st = some ⟨st', d⟩ →
+    ChkAgrees cur d st st' (e.check (absL cur (St.toList st)))
+
+/-- The fast checker is sound on a call with reference arguments to a member of the callee signatures, given that it is sound on the subterms. -/
+theorem Exp.chkSound_callRef {varTypes ps os : List Ty} {r u : Ty} {req : Env ps → Prop}
+    (m : FMem ⟨ps, .pair r (.tup os), req⟩ fnSigs) (args : RArgs varTypes ps os)
+    (k : Exp fnSigs (r :: varTypes) u) (ih : k.ChkSound) : (Exp.callRef m args k).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨s₁, h₁, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
+  simp only [Exp.sites] at hS
+  obtain ⟨hw₁, r₁, m₁⟩ := args.useF_spec cur hI.1 h₁
+  obtain ⟨hwx, ex, fx⟩ := fExit_spec cur cur args.dep hI.1 hw₁ m₁
+  have hIx : SInv cur (fExit args.dep 0 st s₁) := ⟨hwx, hI.2.of_fr fx⟩
+  obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hIx (Nat.le_refl cur)
+  obtain ⟨rk, hIk', fk⟩ := scope hwx
+    (ih hIk (by rw [ek, List.map_cons, fx.views]; exact hS) hk) hp
+  refine ⟨?_, hIk', fx.trans fk⟩
+  simp only [Exp.check, Option.bind_eq_bind, r₁, Option.bind_some,
+    ex, ← absL_cons_fresh, ← ek]
+  exact rk
+
+/-- The fast checker is sound on a `let`, given that it is sound on the subterms. -/
+theorem Exp.chkSound_let_ {varTypes : List Ty} {s t : Ty} (e₁ : Exp fnSigs varTypes s)
+    (e₂ : Exp fnSigs (s :: varTypes) t) (ih₁ : e₁.ChkSound) (ih₂ : e₂.ChkSound) :
+    (Exp.let_ e₁ e₂).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨s₁, d₁, h₁, s₂, d₂, h₂, s₃, h₃, rfl, rfl⟩ := h
+  simp only [Exp.sites, Sites.All.append] at hS
+  obtain ⟨r₁, hI₁, f₁⟩ := ih₁ (enter_inv hI) hS.1 h₁
+  have hI₁' : SInv cur s₁ := ⟨hI₁.1, hI.2.of_fr f₁⟩
+  obtain ⟨ep, hIp⟩ := push_spec (FB.fresh cur .own _) hI₁' (Nat.le_refl cur)
+  obtain ⟨r₂, hI₂, f₂⟩ := ih₂ hIp (by rw [ep, List.map_cons, f₁.views]; exact hS.2) h₂
+  obtain ⟨r₃, hI₃, f₃⟩ := scope hI₁'.1 ⟨r₂, hI₂, f₂⟩ h₃
+  refine ⟨?_, hI₃, f₁.trans f₃⟩
+  simp only [Exp.check, Option.bind_eq_bind, ← enter_abs hI.2, r₁, Option.bind_some,
+    exit_fr cur (cur + 1) f₁, ← absL_cons_fresh, ← ep]
+  exact r₃
+
+/-- The fast checker is sound on a conditional, given that it is sound on the subterms. -/
+theorem Exp.chkSound_ite {varTypes : List Ty} {t : Ty} (c : Atom varTypes .bool) (e₁ e₂ : Exp fnSigs varTypes t)
+    (ih₁ : e₁.ChkSound) (ih₂ : e₂.ChkSound) : (Exp.ite c e₁ e₂).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨s₀, h₀, s₁, d₁, h₁, s₂, d₂, h₂, hq, rfl, rfl⟩ := h
+  simp only [Exp.sites, Sites.All.append] at hS
+  obtain ⟨r₀, hI₀, f₀⟩ := (c.useF_step cur hI.1 h₀).out hI
+  obtain ⟨r₁, hI₁, f₁⟩ := ih₁ hI₀ (by rw [f₀.views]; exact hS.1) h₁
+  obtain ⟨r₂, hI₂, f₂⟩ := ih₂ hI₀ (by rw [f₀.views]; exact hS.2) h₂
+  have e := eq_of_topEq ⟨hI₁.1, f₁, Nat.le_max_left _ _⟩ ⟨hI₂.1, f₂, Nat.le_max_right _ _⟩ hq
+  refine ⟨?_, hI₁, f₀.trans (f₁.mono (Nat.le_max_left _ _))⟩
+  simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some, r₁, r₂, e, beq_self_eq_true,
+    ↓reduceIte]
+
+/-- The fast checker is sound on a match on a result, given that it is sound on the subterms. -/
+theorem Exp.chkSound_match_ {varTypes : List Ty} {ε α t : Ty} (sc : Atom varTypes (.result ε α))
+    (eE : Exp fnSigs (ε :: varTypes) t) (eO : Exp fnSigs (α :: varTypes) t) (ihE : eE.ChkSound)
+    (ihO : eO.ChkSound) : (Exp.match_ sc eE eO).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨s₀, h₀, sE, dE, hE, sO, dO, hO, sE', hpE, sO', hpO, hq, rfl, rfl⟩ := h
+  simp only [Exp.sites, Sites.All.append] at hS
+  obtain ⟨r₀, hI₀, f₀⟩ := (sc.useF_step cur hI.1 h₀).out hI
+  obtain ⟨eE, hIE⟩ := push_spec (FB.fresh cur .own _) hI₀ (Nat.le_refl cur)
+  obtain ⟨eO, hIO⟩ := push_spec (FB.fresh cur .own _) hI₀ (Nat.le_refl cur)
+  obtain ⟨rE, hIE₀, fE₀⟩ := ihE hIE (by rw [eE, List.map_cons, f₀.views]; exact hS.1) hE
+  obtain ⟨-, hIE', fE⟩ := scope hI₀.1 ⟨rE, hIE₀, fE₀⟩ hpE
+  obtain ⟨rO, hIO₀, fO₀⟩ := ihO hIO (by rw [eO, List.map_cons, f₀.views]; exact hS.2) hO
+  obtain ⟨-, hIO', fO⟩ := scope hI₀.1 ⟨rO, hIO₀, fO₀⟩ hpO
+  have e := eq_of_topEq ⟨hIE'.1, fE, by omega⟩ ⟨hIO'.1, fO, by omega⟩ hq
+  refine ⟨?_, hIE', f₀.trans (fE.mono (by omega))⟩
+  rw [eE, absL_cons_fresh] at rE
+  rw [eO, absL_cons_fresh] at rO
+  simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some, rE, rO,
+    pop_abs hIE₀.1 hpE, pop_abs hIO₀.1 hpO, e, beq_self_eq_true, ↓reduceIte]
+
+/-- The fast checker is sound on a case split, given that it is sound on the subterms. -/
+theorem Exp.chkSound_case {varTypes : List Ty} {t p q u : Ty} (sc : Atom varTypes t) (sp : Split t p q)
+    (eP : Exp fnSigs (p :: varTypes) u) (eQ : Exp fnSigs (q :: varTypes) u) (ihP : eP.ChkSound)
+    (ihQ : eQ.ChkSound) : (Exp.case sc sp eP eQ).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨s₀, h₀, sP, dP, hP, sQ, dQ, hQ, sP', hpP, sQ', hpQ, hq, rfl, rfl⟩ := h
+  simp only [Exp.sites, Sites.All.append] at hS
+  obtain ⟨r₀, hI₀, f₀⟩ := (sc.useF_step cur hI.1 h₀).out hI
+  obtain ⟨eP, hIP⟩ := push_spec (FB.fresh cur .own _) hI₀ (Nat.le_refl cur)
+  obtain ⟨eQ, hIQ⟩ := push_spec (FB.fresh cur .own _) hI₀ (Nat.le_refl cur)
+  obtain ⟨rP, hIP₀, fP₀⟩ := ihP hIP (by rw [eP, List.map_cons, f₀.views]; exact hS.1) hP
+  obtain ⟨-, hIP', fP⟩ := scope hI₀.1 ⟨rP, hIP₀, fP₀⟩ hpP
+  obtain ⟨rQ, hIQ₀, fQ₀⟩ := ihQ hIQ (by rw [eQ, List.map_cons, f₀.views]; exact hS.2) hQ
+  obtain ⟨-, hIQ', fQ⟩ := scope hI₀.1 ⟨rQ, hIQ₀, fQ₀⟩ hpQ
+  have e := eq_of_topEq ⟨hIP'.1, fP, by omega⟩ ⟨hIQ'.1, fQ, by omega⟩ hq
+  refine ⟨?_, hIP', f₀.trans (fP.mono (by omega))⟩
+  rw [eP, absL_cons_fresh] at rP
+  rw [eQ, absL_cons_fresh] at rQ
+  simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some, rP, rQ,
+    pop_abs hIP₀.1 hpP, pop_abs hIQ₀.1 hpQ, e, beq_self_eq_true, ↓reduceIte]
+
+/-- The fast checker is sound on an extern call that writes memory, given that it is sound on the subterms. -/
+theorem Exp.chkSound_extMut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs varTypes sig.params)
+    (k : Exp fnSigs (.u64 :: varTypes) u) (ih : k.ChkSound) : (Exp.extMut sig args k).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨s₀, h₀, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
+  simp only [Exp.sites] at hS
+  obtain ⟨r₀, hI₀, f₀⟩ := (args.useF_step cur hI.1 h₀).out hI
+  obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own false) hI₀ (Nat.le_refl cur)
+  obtain ⟨rk, hIk', fk⟩ := scope hI₀.1
+    (ih hIk (by rw [ek, List.map_cons, f₀.views]; exact hS) hk) hp
+  refine ⟨?_, hIk', f₀.trans fk⟩
+  simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some, ← absL_cons_fresh, ← ek]
+  exact rk
+
+/-- The fast checker is sound on an assignment, given that it is sound on the subterms. -/
+theorem Exp.chkSound_assign {varTypes : List Ty} {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t)
+    (k : Exp fnSigs varTypes u) (ih : k.ChkSound) : (Exp.assign p a k).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨hn, s₁, h₁, s₂, h₂, sk, dk, hk, rfl, rfl⟩ := h
+  simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hn
+  obtain ⟨hl, hv⟩ := hn
+  simp only [Exp.sites] at hS
+  obtain ⟨r₁, hI₁, f₁⟩ := (a.useF_step cur hI.1 h₁).out hI
+  obtain ⟨r₂, hI₂, f₂⟩ := (p.accessF_step cur (by decide) hI₁.1 h₂).1.out hI₁
+  obtain ⟨rk, hIk, fk⟩ := ih hI₂ (by rw [f₂.views, f₁.views]; exact hS) hk
+  refine ⟨?_, hIk, (f₁.trans (f₂.trans fk)).mono (by omega)⟩
+  simp only [Exp.check, Option.bind_eq_bind, hl, ← (p.wholeViewF_eq cur hI.1).1, hv,
+    Bool.or_self, Bool.false_eq_true, ↓reduceIte, r₁, Option.bind_some, r₂, rk]
+
+/-- The fast checker is sound on a `put` into a slot array, given that it is sound on the subterms. -/
+theorem Exp.chkSound_put {varTypes : List Ty} {t : Ty} {n : Nat} {u : Ty} (p : Place varTypes (.slots t n))
+    (i : Atom varTypes .usize) (a : Atom varTypes t) (k : Exp fnSigs varTypes u) (ih : k.ChkSound) :
+    (Exp.put p i a k).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨hv, s₁, h₁, s₂, h₂, s₃, h₃, sk, dk, hk, rfl, rfl⟩ := h
+  simp only [Bool.not_eq_true] at hv
+  simp only [Exp.sites] at hS
+  obtain ⟨r₁, hI₁, f₁⟩ := (i.useF_step cur hI.1 h₁).out hI
+  obtain ⟨r₂, hI₂, f₂⟩ := (a.useF_step cur hI₁.1 h₂).out hI₁
+  obtain ⟨r₃, hI₃, f₃⟩ := (p.accessF_step cur (by decide) hI₂.1 h₃).1.out hI₂
+  obtain ⟨rk, hIk, fk⟩ := ih hI₃ (by rw [f₃.views, f₂.views, f₁.views]; exact hS) hk
+  refine ⟨?_, hIk, (f₁.trans (f₂.trans (f₃.trans fk))).mono (by omega)⟩
+  simp only [Exp.check, Option.bind_eq_bind, ← (p.wholeViewF_eq cur hI.1).1, hv,
+    Bool.false_eq_true, ↓reduceIte, r₁, Option.bind_some, r₂, r₃, rk]
+
+/-- The fast checker is sound on a `take` from a slot array, given that it is sound on the subterms. -/
+theorem Exp.chkSound_take {varTypes : List Ty} {t : Ty} {n : Nat} {u : Ty} [Inhabited t.carrier]
+    (p : Place varTypes (.slots t n)) (i : Atom varTypes .usize) (k : Exp fnSigs (t :: varTypes) u)
+    (ih : k.ChkSound) : (Exp.take p i k).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨hv, s₁, h₁, s₂, h₂, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
+  simp only [Bool.not_eq_true] at hv
+  simp only [Exp.sites] at hS
+  obtain ⟨r₁, hI₁, f₁⟩ := (i.useF_step cur hI.1 h₁).out hI
+  obtain ⟨r₂, hI₂, f₂⟩ := (p.accessF_step cur (by decide) hI₁.1 h₂).1.out hI₁
+  obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hI₂ (Nat.le_refl cur)
+  obtain ⟨rk, hIk', fk⟩ := scope hI₂.1
+    (ih hIk (by rw [ek, List.map_cons, f₂.views, f₁.views]; exact hS) hk) hp
+  refine ⟨?_, hIk', (f₁.trans (f₂.trans fk)).mono (by omega)⟩
+  simp only [Exp.check, Option.bind_eq_bind, ← (p.wholeViewF_eq cur hI.1).1, hv,
+    Bool.false_eq_true, ↓reduceIte, r₁, Option.bind_some, r₂, ← absL_cons_fresh, ← ek]
+  exact rk
+
+/-- The fast checker is sound on a shared borrow, given that it is sound on the subterms. -/
+theorem Exp.chkSound_borrowShr {varTypes : List Ty} {tb u v : Ty} (p : Place varTypes tb)
+    (body : Exp fnSigs (tb :: varTypes) u) (k : Exp fnSigs (u :: varTypes) v) (ihb : body.ChkSound)
+    (ihk : k.ChkSound) : (Exp.borrowShr p body k).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨s₀, h₀, sb, db, hb, sb', hpb, sk, dk, hk, sk', hpk, rfl, rfl⟩ := h
+  simp only [Exp.sites, Sites.All.append] at hS
+  obtain ⟨r₀, hI₀, f₀⟩ := (p.accessF_step cur (by decide) hI.1 h₀).1.out hI
+  obtain ⟨hwl, el, ml, vl, wl⟩ := fAddLoan_spec cur p.root ⟨false, p.path⟩ hI₀.1
+  have hIl : SInv (cur + 1) (fAddLoan s₀ p.root ⟨false, p.path⟩) :=
+    ⟨hwl, (hI₀.2.of_wd wl).mono (Nat.le_succ cur)⟩
+  obtain ⟨eb, hIb⟩ := push_spec { FB.fresh (cur + 1) .shr _ with view := p.wholeViewF st } hIl
+    (Nat.le_refl _)
+  obtain ⟨rb₀, hIb₀, fb₀⟩ := ihb hIb (by
+    rw [eb, List.map_cons, vl, f₀.views, (p.wholeViewF_eq cur hI.1).2]; exact hS.1) hb
+  obtain ⟨-, hIb', fb⟩ := scope hwl ⟨rb₀, hIb₀, fb₀⟩ hpb
+  obtain ⟨hwx, ex, fx⟩ := fExit_spec cur (cur + 1) (db - 1) hI₀.1 hIb'.1
+    ((ml.trans fb.movEq).mono (by omega))
+  have hIx : SInv cur (fExit (db - 1) 0 s₀ sb') := ⟨hwx, hI₀.2.of_fr fx⟩
+  obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hIx (Nat.le_refl cur)
+  obtain ⟨rk₀, hIk₀, fk₀⟩ := ihk hIk (by rw [ek, List.map_cons, fx.views, f₀.views]; exact hS.2) hk
+  obtain ⟨-, hIk', fk⟩ := scope hwx ⟨rk₀, hIk₀, fk₀⟩ hpk
+  refine ⟨?_, hIk', (f₀.trans (fx.trans fk)).mono (by omega)⟩
+  have e₁ : absL (cur + 1) (St.toList (St.cons { FB.fresh (cur + 1) .shr tb.linear with
+      view := p.wholeViewF st } (fAddLoan s₀ p.root ⟨false, p.path⟩))) =
+      { BS.fresh .shr tb.linear with view := p.wholeView (absL cur (St.toList st)) } ::
+        enterBlock (addLoan (absL cur (St.toList s₀)) p.root ⟨false, p.path⟩) := by
+    rw [eb, ← el, ← enter_abs (hI₀.2.of_wd wl), ← (p.wholeViewF_eq cur hI.1).1]
+    simp [FB.abs, FB.fresh, BS.fresh]
+  rw [ek, absL_cons_fresh] at rk₀
+  simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some]
+  rw [← e₁, rb₀, Option.bind_some, pop_abs hIb₀.1 hpb, Option.bind_some, ex, rk₀,
+    Option.bind_some, pop_abs hIk₀.1 hpk]
+
+/-- The fast checker is sound on a mutable borrow, given that it is sound on the subterms. -/
+theorem Exp.chkSound_borrowMut {varTypes : List Ty} {tb u v : Ty} (p : Place varTypes tb)
+    (body : Exp fnSigs (tb :: varTypes) (.pair u tb)) (k : Exp fnSigs (u :: varTypes) v)
+    (ihb : body.ChkSound) (ihk : k.ChkSound) : (Exp.borrowMut p body k).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨s₀, h₀, sb, db, hb, sb', hpb, sk, dk, hk, sk', hpk, rfl, rfl⟩ := h
+  simp only [Exp.sites, Sites.All.append] at hS
+  obtain ⟨r₀, hI₀, f₀⟩ := (p.accessF_step cur (by decide) hI.1 h₀).1.out hI
+  obtain ⟨hwl, el, ml, vl, wl⟩ := fAddLoan_spec cur p.root ⟨true, p.path⟩ hI₀.1
+  have hIl : SInv (cur + 1) (fAddLoan s₀ p.root ⟨true, p.path⟩) :=
+    ⟨hwl, (hI₀.2.of_wd wl).mono (Nat.le_succ cur)⟩
+  obtain ⟨eb, hIb⟩ := push_spec { FB.fresh (cur + 1) .mut _ with view := p.wholeViewF st } hIl
+    (Nat.le_refl _)
+  obtain ⟨rb₀, hIb₀, fb₀⟩ := ihb hIb (by
+    rw [eb, List.map_cons, vl, f₀.views, (p.wholeViewF_eq cur hI.1).2]; exact hS.1) hb
+  obtain ⟨-, hIb', fb⟩ := scope hwl ⟨rb₀, hIb₀, fb₀⟩ hpb
+  obtain ⟨hwx, ex, fx⟩ := fExit_spec cur (cur + 1) (db - 1) hI₀.1 hIb'.1
+    ((ml.trans fb.movEq).mono (by omega))
+  have hIx : SInv cur (fExit (db - 1) 0 s₀ sb') := ⟨hwx, hI₀.2.of_fr fx⟩
+  obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hIx (Nat.le_refl cur)
+  obtain ⟨rk₀, hIk₀, fk₀⟩ := ihk hIk (by rw [ek, List.map_cons, fx.views, f₀.views]; exact hS.2) hk
+  obtain ⟨-, hIk', fk⟩ := scope hwx ⟨rk₀, hIk₀, fk₀⟩ hpk
+  refine ⟨?_, hIk', (f₀.trans (fx.trans fk)).mono (by omega)⟩
+  have e₁ : absL (cur + 1) (St.toList (St.cons { FB.fresh (cur + 1) .mut tb.linear with
+      view := p.wholeViewF st } (fAddLoan s₀ p.root ⟨true, p.path⟩))) =
+      { BS.fresh .mut tb.linear with view := p.wholeView (absL cur (St.toList st)) } ::
+        enterBlock (addLoan (absL cur (St.toList s₀)) p.root ⟨true, p.path⟩) := by
+    rw [eb, ← el, ← enter_abs (hI₀.2.of_wd wl), ← (p.wholeViewF_eq cur hI.1).1]
+    simp [FB.abs, FB.fresh, BS.fresh]
+  rw [ek, absL_cons_fresh] at rk₀
+  simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some]
+  rw [← e₁, rb₀, Option.bind_some, pop_abs hIb₀.1 hpb, Option.bind_some, ex, rk₀,
+    Option.bind_some, pop_abs hIk₀.1 hpk]
+
+/-- The fast checker is sound on a call with reference arguments to a callee checked on its own, given that it is sound on the subterms. -/
+theorem Exp.chkSound_callRefB {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
+    (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
+    (k : Exp fnSigs (r :: varTypes) u) (ih : k.ChkSound) :
+    (Exp.callRefB name req body args k).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨s₁, h₁, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
+  simp only [Exp.sites, Sites.All, Site.Ok] at hS
+  obtain ⟨hw₁, r₁, m₁⟩ := args.useF_spec cur hI.1 h₁
+  obtain ⟨hwx, ex, fx⟩ := fExit_spec cur cur args.dep hI.1 hw₁ m₁
+  have hIx : SInv cur (fExit args.dep 0 st s₁) := ⟨hwx, hI.2.of_fr fx⟩
+  obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hIx (Nat.le_refl cur)
+  obtain ⟨rk, hIk', fk⟩ := scope hwx
+    (ih hIk (by rw [ek, List.map_cons, fx.views]; exact hS.2) hk) hp
+  refine ⟨?_, hIk', fx.trans fk⟩
+  simp only [Exp.check, Option.bind_eq_bind, r₁, Option.bind_some,
+    args.binders_eq cur hI.1, hS.1, ↓reduceIte, ex, ← absL_cons_fresh, ← ek]
+  exact rk
+
+/-- The fast checker is sound on a loop, given that it is sound on the subterms. -/
+theorem Exp.chkSound_loop {varTypes ts : List Ty} {sl u : Ty} (n : Nat) (cs : Carry varTypes ts)
+    (init : Atom varTypes sl) (c : Exp fnSigs (.usize :: sl :: varTypes) .bool)
+    (body : Exp fnSigs (.usize :: sl :: varTypes) (.pair sl (.tup ts)))
+    (k : Exp fnSigs (sl :: varTypes) u) (ihc : c.ChkSound) (ihb : body.ChkSound)
+    (ihk : k.ChkSound) : (Exp.loop n cs init c body k).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨hdis, s₁, h₁, s₂, h₂, sc, dc, hc, sb, db, hb, hq, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
+  simp only [Bool.and_eq_true] at hq
+  obtain ⟨⟨hq₁, hq₂⟩, hq₃⟩ := hq
+  simp only [Bool.not_eq_true, Bool.not_eq_false'] at hdis
+  simp only [Exp.sites, Sites.All.append] at hS
+  obtain ⟨r₁, hI₁, f₁⟩ := (init.useF_step cur hI.1 h₁).out hI
+  obtain ⟨e₂, r₂, hwr⟩ := cs.useF_step cur hI₁.1 h₂
+  subst s₂
+  obtain ⟨ec₁, hIc₁⟩ := push_spec (FB.fresh cur .own _) (enter_inv hI₁) (Nat.le_succ cur)
+  obtain ⟨ec, hIc⟩ := push_spec (FB.fresh cur .own false) hIc₁ (Nat.le_succ cur)
+  obtain ⟨rc, hIc', fc⟩ := ihc hIc (by
+    rw [ec, ec₁, List.map_cons, List.map_cons, f₁.views]; exact hS.1.1) hc
+  have eqc := eq_of_topEq ⟨hIc'.1, fc, Nat.le_refl _⟩ ⟨hIc.1, Fr.refl dc _, Nat.le_refl _⟩ hq₁
+  have hcw := (Carry.carryF_spec (cur + 1) false cs hI₁.1).1
+  have hIcf : SInv (cur + 1) (cs.carryF (cur + 1) false s₁) :=
+    ⟨hcw, cs.carryF_inv cur false hI₁.1 hI₁.2⟩
+  obtain ⟨eb₁, hIb₁⟩ := push_spec (FB.fresh (cur + 1) .own _) hIcf (Nat.le_refl _)
+  obtain ⟨eb, hIb⟩ := push_spec (FB.fresh (cur + 1) .own false) hIb₁ (Nat.le_refl _)
+  obtain ⟨rb, hIb', fb⟩ := ihb hIb (by
+    rw [eb, eb₁, List.map_cons, List.map_cons, cs.carryF_views _ _ hI₁.1, f₁.views]
+    exact hS.1.2) hb
+  rw [eb, eb₁] at fb
+  obtain ⟨y₀, y₁, rest, esb⟩ : ∃ y₀ y₁ rest, St.toList sb = y₀ :: y₁ :: rest := by
+    have := fb.1.length
+    match hl : St.toList sb with
+    | y₀ :: y₁ :: rest => exact ⟨y₀, y₁, rest, rfl⟩
+    | [] => simp [hl] at this
+    | [_] => simp [hl] at this
+  rw [esb] at fb
+  have fr := fb.tail.tail
+  have hct := (Carry.carryF_spec (cur + 1) true cs hI₁.1).1
+  have eqb : rest = St.toList (cs.carryF (cur + 1) true s₁) := by
+    have := topEq_spec _ 2 0 hIb'.1 hct hq₂
+    rw [esb] at this
+    exact Fr.eq_of_take (d := max (db - 2) cs.dep) (fr.mono (by omega)) ((carry_fr cs (cur + 1) hI₁.1).mono (by omega))
+      (by simpa using this)
+  obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hI₁ (Nat.le_refl cur)
+  obtain ⟨rk, hIk', fk⟩ := scope hI₁.1
+    (ihk hIk (by rw [ek, List.map_cons, f₁.views]; exact hS.2) hk) hp
+  refine ⟨?_, hIk', (f₁.trans fk).mono (by omega)⟩
+  have eci : absL (cur + 1) (St.toList (St.cons (FB.fresh cur .own false)
+      (St.cons (FB.fresh cur .own sl.linear) s₁))) =
+      { BS.fresh .own false with writable := false } :: { BS.fresh .own sl.linear with writable := false } ::
+        enterBlock (absL cur (St.toList s₁)) := by
+    rw [ec, ec₁, ← enter_abs hI₁.2]
+    simp [FB.abs, FB.fresh, BS.fresh, absL]
+  have ebi : absL (cur + 1) (St.toList (St.cons (FB.fresh (cur + 1) .own false)
+      (St.cons (FB.fresh (cur + 1) .own sl.linear) (cs.carryF (cur + 1) false s₁)))) =
+      BS.fresh .own false :: BS.fresh .own sl.linear :: carryIn cs.idxs 0 (absL cur (St.toList s₁)) := by
+    have := carry_abs cs false hI₁.1 hI₁.2 hwr
+    simp only [absL, Bool.false_eq_true, ↓reduceIte] at this
+    rw [eb, eb₁]
+    simp only [absL, List.map_cons, FB.abs_fresh, this]
+  have hco := carry_abs cs true hI₁.1 hI₁.2 hwr
+  simp only [↓reduceIte] at hco
+  have hd₁ : y₁.done = true := by
+    rw [St.get_eq 1 hIb'.1, esb] at hq₃; simpa using hq₃
+  simp only [Exp.check, Option.bind_eq_bind]
+  simp only [hdis, ↓reduceIte, r₁, Option.bind_some, r₂,
+    ← eci, rc, ← ebi, rb, eqc, esb, beq_self_eq_true, List.map_cons,
+    List.drop_succ_cons, List.drop_zero, eqb, hco, List.head?_cons,
+    Option.all_some, FB.abs_done, hd₁, Bool.and_self, ← absL_cons_fresh, ← ek]
+  exact rk
+
 /-- The fast checker is sound. When `Exp.chk` accepts a term from a fast state that meets `SInv`,
 and every callee at the term's call sites passes the checker, then `Exp.check` accepts the term
 from the state that the fast state stands for and ends in the state that the result stands for,
@@ -1086,21 +1419,7 @@ theorem Exp.chk_sound {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) 
     chk_step at h
     obtain ⟨s, hs, rfl, rfl⟩ := h
     exact (args.useF_step cur hI.1 hs).out hI
-  | callRef _ args k ih =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨s₁, h₁, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
-    simp only [Exp.sites] at hS
-    obtain ⟨hw₁, r₁, m₁⟩ := args.useF_spec cur hI.1 h₁
-    obtain ⟨hwx, ex, fx⟩ := fExit_spec cur cur args.dep hI.1 hw₁ m₁
-    have hIx : SInv cur (fExit args.dep 0 st s₁) := ⟨hwx, hI.2.of_fr fx⟩
-    obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hIx (Nat.le_refl cur)
-    obtain ⟨rk, hIk', fk⟩ := scope hwx
-      (ih hIk (by rw [ek, List.map_cons, fx.views]; exact hS) hk) hp
-    refine ⟨?_, hIk', fx.trans fk⟩
-    simp only [Exp.check, Option.bind_eq_bind, r₁, Option.bind_some,
-      ex, ← absL_cons_fresh, ← ek]
-    exact rk
+  | callRef _ args k ih => exact Exp.chkSound_callRef _ args k ih
   | callB _ _ args =>
     intro cur st st' d hI hS h
     chk_step at h
@@ -1109,264 +1428,18 @@ theorem Exp.chk_sound {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) 
     obtain ⟨he, hI', hf⟩ := (args.useF_step cur hI.1 hs).out hI
     refine ⟨?_, hI', hf⟩
     simp only [Exp.check, Option.bind_eq_bind, he, Option.bind_some, hS, ↓reduceIte]
-  | let_ e₁ e₂ ih₁ ih₂ =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨s₁, d₁, h₁, s₂, d₂, h₂, s₃, h₃, rfl, rfl⟩ := h
-    simp only [Exp.sites, Sites.All.append] at hS
-    obtain ⟨r₁, hI₁, f₁⟩ := ih₁ (enter_inv hI) hS.1 h₁
-    have hI₁' : SInv cur s₁ := ⟨hI₁.1, hI.2.of_fr f₁⟩
-    obtain ⟨ep, hIp⟩ := push_spec (FB.fresh cur .own _) hI₁' (Nat.le_refl cur)
-    obtain ⟨r₂, hI₂, f₂⟩ := ih₂ hIp (by rw [ep, List.map_cons, f₁.views]; exact hS.2) h₂
-    obtain ⟨r₃, hI₃, f₃⟩ := scope hI₁'.1 ⟨r₂, hI₂, f₂⟩ h₃
-    refine ⟨?_, hI₃, f₁.trans f₃⟩
-    simp only [Exp.check, Option.bind_eq_bind, ← enter_abs hI.2, r₁, Option.bind_some,
-      exit_fr cur (cur + 1) f₁, ← absL_cons_fresh, ← ep]
-    exact r₃
-  | ite c e₁ e₂ ih₁ ih₂ =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨s₀, h₀, s₁, d₁, h₁, s₂, d₂, h₂, hq, rfl, rfl⟩ := h
-    simp only [Exp.sites, Sites.All.append] at hS
-    obtain ⟨r₀, hI₀, f₀⟩ := (c.useF_step cur hI.1 h₀).out hI
-    obtain ⟨r₁, hI₁, f₁⟩ := ih₁ hI₀ (by rw [f₀.views]; exact hS.1) h₁
-    obtain ⟨r₂, hI₂, f₂⟩ := ih₂ hI₀ (by rw [f₀.views]; exact hS.2) h₂
-    have e := eq_of_topEq ⟨hI₁.1, f₁, Nat.le_max_left _ _⟩ ⟨hI₂.1, f₂, Nat.le_max_right _ _⟩ hq
-    refine ⟨?_, hI₁, f₀.trans (f₁.mono (Nat.le_max_left _ _))⟩
-    simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some, r₁, r₂, e, beq_self_eq_true,
-      ↓reduceIte]
-  | match_ sc eE eO ihE ihO =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨s₀, h₀, sE, dE, hE, sO, dO, hO, sE', hpE, sO', hpO, hq, rfl, rfl⟩ := h
-    simp only [Exp.sites, Sites.All.append] at hS
-    obtain ⟨r₀, hI₀, f₀⟩ := (sc.useF_step cur hI.1 h₀).out hI
-    obtain ⟨eE, hIE⟩ := push_spec (FB.fresh cur .own _) hI₀ (Nat.le_refl cur)
-    obtain ⟨eO, hIO⟩ := push_spec (FB.fresh cur .own _) hI₀ (Nat.le_refl cur)
-    obtain ⟨rE, hIE₀, fE₀⟩ := ihE hIE (by rw [eE, List.map_cons, f₀.views]; exact hS.1) hE
-    obtain ⟨-, hIE', fE⟩ := scope hI₀.1 ⟨rE, hIE₀, fE₀⟩ hpE
-    obtain ⟨rO, hIO₀, fO₀⟩ := ihO hIO (by rw [eO, List.map_cons, f₀.views]; exact hS.2) hO
-    obtain ⟨-, hIO', fO⟩ := scope hI₀.1 ⟨rO, hIO₀, fO₀⟩ hpO
-    have e := eq_of_topEq ⟨hIE'.1, fE, by omega⟩ ⟨hIO'.1, fO, by omega⟩ hq
-    refine ⟨?_, hIE', f₀.trans (fE.mono (by omega))⟩
-    rw [eE, absL_cons_fresh] at rE
-    rw [eO, absL_cons_fresh] at rO
-    simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some, rE, rO,
-      pop_abs hIE₀.1 hpE, pop_abs hIO₀.1 hpO, e, beq_self_eq_true, ↓reduceIte]
-  | case sc _ eP eQ ihP ihQ =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨s₀, h₀, sP, dP, hP, sQ, dQ, hQ, sP', hpP, sQ', hpQ, hq, rfl, rfl⟩ := h
-    simp only [Exp.sites, Sites.All.append] at hS
-    obtain ⟨r₀, hI₀, f₀⟩ := (sc.useF_step cur hI.1 h₀).out hI
-    obtain ⟨eP, hIP⟩ := push_spec (FB.fresh cur .own _) hI₀ (Nat.le_refl cur)
-    obtain ⟨eQ, hIQ⟩ := push_spec (FB.fresh cur .own _) hI₀ (Nat.le_refl cur)
-    obtain ⟨rP, hIP₀, fP₀⟩ := ihP hIP (by rw [eP, List.map_cons, f₀.views]; exact hS.1) hP
-    obtain ⟨-, hIP', fP⟩ := scope hI₀.1 ⟨rP, hIP₀, fP₀⟩ hpP
-    obtain ⟨rQ, hIQ₀, fQ₀⟩ := ihQ hIQ (by rw [eQ, List.map_cons, f₀.views]; exact hS.2) hQ
-    obtain ⟨-, hIQ', fQ⟩ := scope hI₀.1 ⟨rQ, hIQ₀, fQ₀⟩ hpQ
-    have e := eq_of_topEq ⟨hIP'.1, fP, by omega⟩ ⟨hIQ'.1, fQ, by omega⟩ hq
-    refine ⟨?_, hIP', f₀.trans (fP.mono (by omega))⟩
-    rw [eP, absL_cons_fresh] at rP
-    rw [eQ, absL_cons_fresh] at rQ
-    simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some, rP, rQ,
-      pop_abs hIP₀.1 hpP, pop_abs hIQ₀.1 hpQ, e, beq_self_eq_true, ↓reduceIte]
-  | extMut _ args k ih =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨s₀, h₀, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
-    simp only [Exp.sites] at hS
-    obtain ⟨r₀, hI₀, f₀⟩ := (args.useF_step cur hI.1 h₀).out hI
-    obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own false) hI₀ (Nat.le_refl cur)
-    obtain ⟨rk, hIk', fk⟩ := scope hI₀.1
-      (ih hIk (by rw [ek, List.map_cons, f₀.views]; exact hS) hk) hp
-    refine ⟨?_, hIk', f₀.trans fk⟩
-    simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some, ← absL_cons_fresh, ← ek]
-    exact rk
-  | assign p a k ih =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨hn, s₁, h₁, s₂, h₂, sk, dk, hk, rfl, rfl⟩ := h
-    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hn
-    obtain ⟨hl, hv⟩ := hn
-    simp only [Exp.sites] at hS
-    obtain ⟨r₁, hI₁, f₁⟩ := (a.useF_step cur hI.1 h₁).out hI
-    obtain ⟨r₂, hI₂, f₂⟩ := (p.accessF_step cur (by decide) hI₁.1 h₂).1.out hI₁
-    obtain ⟨rk, hIk, fk⟩ := ih hI₂ (by rw [f₂.views, f₁.views]; exact hS) hk
-    refine ⟨?_, hIk, (f₁.trans (f₂.trans fk)).mono (by omega)⟩
-    simp only [Exp.check, Option.bind_eq_bind, hl, ← (p.wholeViewF_eq cur hI.1).1, hv,
-      Bool.or_self, Bool.false_eq_true, ↓reduceIte, r₁, Option.bind_some, r₂, rk]
-  | put p i a k ih =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨hv, s₁, h₁, s₂, h₂, s₃, h₃, sk, dk, hk, rfl, rfl⟩ := h
-    simp only [Bool.not_eq_true] at hv
-    simp only [Exp.sites] at hS
-    obtain ⟨r₁, hI₁, f₁⟩ := (i.useF_step cur hI.1 h₁).out hI
-    obtain ⟨r₂, hI₂, f₂⟩ := (a.useF_step cur hI₁.1 h₂).out hI₁
-    obtain ⟨r₃, hI₃, f₃⟩ := (p.accessF_step cur (by decide) hI₂.1 h₃).1.out hI₂
-    obtain ⟨rk, hIk, fk⟩ := ih hI₃ (by rw [f₃.views, f₂.views, f₁.views]; exact hS) hk
-    refine ⟨?_, hIk, (f₁.trans (f₂.trans (f₃.trans fk))).mono (by omega)⟩
-    simp only [Exp.check, Option.bind_eq_bind, ← (p.wholeViewF_eq cur hI.1).1, hv,
-      Bool.false_eq_true, ↓reduceIte, r₁, Option.bind_some, r₂, r₃, rk]
-  | take p i k ih =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨hv, s₁, h₁, s₂, h₂, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
-    simp only [Bool.not_eq_true] at hv
-    simp only [Exp.sites] at hS
-    obtain ⟨r₁, hI₁, f₁⟩ := (i.useF_step cur hI.1 h₁).out hI
-    obtain ⟨r₂, hI₂, f₂⟩ := (p.accessF_step cur (by decide) hI₁.1 h₂).1.out hI₁
-    obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hI₂ (Nat.le_refl cur)
-    obtain ⟨rk, hIk', fk⟩ := scope hI₂.1
-      (ih hIk (by rw [ek, List.map_cons, f₂.views, f₁.views]; exact hS) hk) hp
-    refine ⟨?_, hIk', (f₁.trans (f₂.trans fk)).mono (by omega)⟩
-    simp only [Exp.check, Option.bind_eq_bind, ← (p.wholeViewF_eq cur hI.1).1, hv,
-      Bool.false_eq_true, ↓reduceIte, r₁, Option.bind_some, r₂, ← absL_cons_fresh, ← ek]
-    exact rk
-  | @borrowShr _ tb _ _ p body k ihb ihk =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨s₀, h₀, sb, db, hb, sb', hpb, sk, dk, hk, sk', hpk, rfl, rfl⟩ := h
-    simp only [Exp.sites, Sites.All.append] at hS
-    obtain ⟨r₀, hI₀, f₀⟩ := (p.accessF_step cur (by decide) hI.1 h₀).1.out hI
-    obtain ⟨hwl, el, ml, vl, wl⟩ := fAddLoan_spec cur p.root ⟨false, p.path⟩ hI₀.1
-    have hIl : SInv (cur + 1) (fAddLoan s₀ p.root ⟨false, p.path⟩) :=
-      ⟨hwl, (hI₀.2.of_wd wl).mono (Nat.le_succ cur)⟩
-    obtain ⟨eb, hIb⟩ := push_spec { FB.fresh (cur + 1) .shr _ with view := p.wholeViewF st } hIl
-      (Nat.le_refl _)
-    obtain ⟨rb₀, hIb₀, fb₀⟩ := ihb hIb (by
-      rw [eb, List.map_cons, vl, f₀.views, (p.wholeViewF_eq cur hI.1).2]; exact hS.1) hb
-    obtain ⟨-, hIb', fb⟩ := scope hwl ⟨rb₀, hIb₀, fb₀⟩ hpb
-    obtain ⟨hwx, ex, fx⟩ := fExit_spec cur (cur + 1) (db - 1) hI₀.1 hIb'.1
-      ((ml.trans fb.movEq).mono (by omega))
-    have hIx : SInv cur (fExit (db - 1) 0 s₀ sb') := ⟨hwx, hI₀.2.of_fr fx⟩
-    obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hIx (Nat.le_refl cur)
-    obtain ⟨rk₀, hIk₀, fk₀⟩ := ihk hIk (by rw [ek, List.map_cons, fx.views, f₀.views]; exact hS.2) hk
-    obtain ⟨-, hIk', fk⟩ := scope hwx ⟨rk₀, hIk₀, fk₀⟩ hpk
-    refine ⟨?_, hIk', (f₀.trans (fx.trans fk)).mono (by omega)⟩
-    have e₁ : absL (cur + 1) (St.toList (St.cons { FB.fresh (cur + 1) .shr tb.linear with
-        view := p.wholeViewF st } (fAddLoan s₀ p.root ⟨false, p.path⟩))) =
-        { BS.fresh .shr tb.linear with view := p.wholeView (absL cur (St.toList st)) } ::
-          enterBlock (addLoan (absL cur (St.toList s₀)) p.root ⟨false, p.path⟩) := by
-      rw [eb, ← el, ← enter_abs (hI₀.2.of_wd wl), ← (p.wholeViewF_eq cur hI.1).1]
-      simp [FB.abs, FB.fresh, BS.fresh]
-    rw [ek, absL_cons_fresh] at rk₀
-    simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some]
-    rw [← e₁, rb₀, Option.bind_some, pop_abs hIb₀.1 hpb, Option.bind_some, ex, rk₀,
-      Option.bind_some, pop_abs hIk₀.1 hpk]
-  | @borrowMut _ tb _ _ p body k ihb ihk =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨s₀, h₀, sb, db, hb, sb', hpb, sk, dk, hk, sk', hpk, rfl, rfl⟩ := h
-    simp only [Exp.sites, Sites.All.append] at hS
-    obtain ⟨r₀, hI₀, f₀⟩ := (p.accessF_step cur (by decide) hI.1 h₀).1.out hI
-    obtain ⟨hwl, el, ml, vl, wl⟩ := fAddLoan_spec cur p.root ⟨true, p.path⟩ hI₀.1
-    have hIl : SInv (cur + 1) (fAddLoan s₀ p.root ⟨true, p.path⟩) :=
-      ⟨hwl, (hI₀.2.of_wd wl).mono (Nat.le_succ cur)⟩
-    obtain ⟨eb, hIb⟩ := push_spec { FB.fresh (cur + 1) .mut _ with view := p.wholeViewF st } hIl
-      (Nat.le_refl _)
-    obtain ⟨rb₀, hIb₀, fb₀⟩ := ihb hIb (by
-      rw [eb, List.map_cons, vl, f₀.views, (p.wholeViewF_eq cur hI.1).2]; exact hS.1) hb
-    obtain ⟨-, hIb', fb⟩ := scope hwl ⟨rb₀, hIb₀, fb₀⟩ hpb
-    obtain ⟨hwx, ex, fx⟩ := fExit_spec cur (cur + 1) (db - 1) hI₀.1 hIb'.1
-      ((ml.trans fb.movEq).mono (by omega))
-    have hIx : SInv cur (fExit (db - 1) 0 s₀ sb') := ⟨hwx, hI₀.2.of_fr fx⟩
-    obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hIx (Nat.le_refl cur)
-    obtain ⟨rk₀, hIk₀, fk₀⟩ := ihk hIk (by rw [ek, List.map_cons, fx.views, f₀.views]; exact hS.2) hk
-    obtain ⟨-, hIk', fk⟩ := scope hwx ⟨rk₀, hIk₀, fk₀⟩ hpk
-    refine ⟨?_, hIk', (f₀.trans (fx.trans fk)).mono (by omega)⟩
-    have e₁ : absL (cur + 1) (St.toList (St.cons { FB.fresh (cur + 1) .mut tb.linear with
-        view := p.wholeViewF st } (fAddLoan s₀ p.root ⟨true, p.path⟩))) =
-        { BS.fresh .mut tb.linear with view := p.wholeView (absL cur (St.toList st)) } ::
-          enterBlock (addLoan (absL cur (St.toList s₀)) p.root ⟨true, p.path⟩) := by
-      rw [eb, ← el, ← enter_abs (hI₀.2.of_wd wl), ← (p.wholeViewF_eq cur hI.1).1]
-      simp [FB.abs, FB.fresh, BS.fresh]
-    rw [ek, absL_cons_fresh] at rk₀
-    simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some]
-    rw [← e₁, rb₀, Option.bind_some, pop_abs hIb₀.1 hpb, Option.bind_some, ex, rk₀,
-      Option.bind_some, pop_abs hIk₀.1 hpk]
-  | callRefB _ _ body args k _ ih =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨s₁, h₁, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
-    simp only [Exp.sites, Sites.All, Site.Ok] at hS
-    obtain ⟨hw₁, r₁, m₁⟩ := args.useF_spec cur hI.1 h₁
-    obtain ⟨hwx, ex, fx⟩ := fExit_spec cur cur args.dep hI.1 hw₁ m₁
-    have hIx : SInv cur (fExit args.dep 0 st s₁) := ⟨hwx, hI.2.of_fr fx⟩
-    obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hIx (Nat.le_refl cur)
-    obtain ⟨rk, hIk', fk⟩ := scope hwx
-      (ih hIk (by rw [ek, List.map_cons, fx.views]; exact hS.2) hk) hp
-    refine ⟨?_, hIk', fx.trans fk⟩
-    simp only [Exp.check, Option.bind_eq_bind, r₁, Option.bind_some,
-      args.binders_eq cur hI.1, hS.1, ↓reduceIte, ex, ← absL_cons_fresh, ← ek]
-    exact rk
-  | @loop _ _ sl _ n cs init c body k ihc ihb ihk =>
-    intro cur st st' d hI hS h
-    chk_step at h
-    obtain ⟨hdis, s₁, h₁, s₂, h₂, sc, dc, hc, sb, db, hb, hq, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
-    simp only [Bool.and_eq_true] at hq
-    obtain ⟨⟨hq₁, hq₂⟩, hq₃⟩ := hq
-    simp only [Bool.not_eq_true, Bool.not_eq_false'] at hdis
-    simp only [Exp.sites, Sites.All.append] at hS
-    obtain ⟨r₁, hI₁, f₁⟩ := (init.useF_step cur hI.1 h₁).out hI
-    obtain ⟨e₂, r₂, hwr⟩ := cs.useF_step cur hI₁.1 h₂
-    subst s₂
-    obtain ⟨ec₁, hIc₁⟩ := push_spec (FB.fresh cur .own _) (enter_inv hI₁) (Nat.le_succ cur)
-    obtain ⟨ec, hIc⟩ := push_spec (FB.fresh cur .own false) hIc₁ (Nat.le_succ cur)
-    obtain ⟨rc, hIc', fc⟩ := ihc hIc (by
-      rw [ec, ec₁, List.map_cons, List.map_cons, f₁.views]; exact hS.1.1) hc
-    have eqc := eq_of_topEq ⟨hIc'.1, fc, Nat.le_refl _⟩ ⟨hIc.1, Fr.refl dc _, Nat.le_refl _⟩ hq₁
-    have hcw := (Carry.carryF_spec (cur + 1) false cs hI₁.1).1
-    have hIcf : SInv (cur + 1) (cs.carryF (cur + 1) false s₁) :=
-      ⟨hcw, cs.carryF_inv cur false hI₁.1 hI₁.2⟩
-    obtain ⟨eb₁, hIb₁⟩ := push_spec (FB.fresh (cur + 1) .own _) hIcf (Nat.le_refl _)
-    obtain ⟨eb, hIb⟩ := push_spec (FB.fresh (cur + 1) .own false) hIb₁ (Nat.le_refl _)
-    obtain ⟨rb, hIb', fb⟩ := ihb hIb (by
-      rw [eb, eb₁, List.map_cons, List.map_cons, cs.carryF_views _ _ hI₁.1, f₁.views]
-      exact hS.1.2) hb
-    rw [eb, eb₁] at fb
-    obtain ⟨y₀, y₁, rest, esb⟩ : ∃ y₀ y₁ rest, St.toList sb = y₀ :: y₁ :: rest := by
-      have := fb.1.length
-      match hl : St.toList sb with
-      | y₀ :: y₁ :: rest => exact ⟨y₀, y₁, rest, rfl⟩
-      | [] => simp [hl] at this
-      | [_] => simp [hl] at this
-    rw [esb] at fb
-    have fr := fb.tail.tail
-    have hct := (Carry.carryF_spec (cur + 1) true cs hI₁.1).1
-    have eqb : rest = St.toList (cs.carryF (cur + 1) true s₁) := by
-      have := topEq_spec _ 2 0 hIb'.1 hct hq₂
-      rw [esb] at this
-      exact Fr.eq_of_take (d := max (db - 2) cs.dep) (fr.mono (by omega)) ((carry_fr cs (cur + 1) hI₁.1).mono (by omega))
-        (by simpa using this)
-    obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hI₁ (Nat.le_refl cur)
-    obtain ⟨rk, hIk', fk⟩ := scope hI₁.1
-      (ihk hIk (by rw [ek, List.map_cons, f₁.views]; exact hS.2) hk) hp
-    refine ⟨?_, hIk', (f₁.trans fk).mono (by omega)⟩
-    have eci : absL (cur + 1) (St.toList (St.cons (FB.fresh cur .own false)
-        (St.cons (FB.fresh cur .own sl.linear) s₁))) =
-        { BS.fresh .own false with writable := false } :: { BS.fresh .own sl.linear with writable := false } ::
-          enterBlock (absL cur (St.toList s₁)) := by
-      rw [ec, ec₁, ← enter_abs hI₁.2]
-      simp [FB.abs, FB.fresh, BS.fresh, absL]
-    have ebi : absL (cur + 1) (St.toList (St.cons (FB.fresh (cur + 1) .own false)
-        (St.cons (FB.fresh (cur + 1) .own sl.linear) (cs.carryF (cur + 1) false s₁)))) =
-        BS.fresh .own false :: BS.fresh .own sl.linear :: carryIn cs.idxs 0 (absL cur (St.toList s₁)) := by
-      have := carry_abs cs false hI₁.1 hI₁.2 hwr
-      simp only [absL, Bool.false_eq_true, ↓reduceIte] at this
-      rw [eb, eb₁]
-      simp only [absL, List.map_cons, FB.abs_fresh, this]
-    have hco := carry_abs cs true hI₁.1 hI₁.2 hwr
-    simp only [↓reduceIte] at hco
-    have hd₁ : y₁.done = true := by
-      rw [St.get_eq 1 hIb'.1, esb] at hq₃; simpa using hq₃
-    simp only [Exp.check, Option.bind_eq_bind]
-    simp only [hdis, ↓reduceIte, r₁, Option.bind_some, r₂,
-      ← eci, rc, ← ebi, rb, eqc, esb, beq_self_eq_true, List.map_cons,
-      List.drop_succ_cons, List.drop_zero, eqb, hco, List.head?_cons,
-      Option.all_some, FB.abs_done, hd₁, Bool.and_self, ← absL_cons_fresh, ← ek]
-    exact rk
+  | let_ e₁ e₂ ih₁ ih₂ => exact Exp.chkSound_let_ e₁ e₂ ih₁ ih₂
+  | ite c e₁ e₂ ih₁ ih₂ => exact Exp.chkSound_ite c e₁ e₂ ih₁ ih₂
+  | match_ sc eE eO ihE ihO => exact Exp.chkSound_match_ sc eE eO ihE ihO
+  | case sc _ eP eQ ihP ihQ => exact Exp.chkSound_case sc _ eP eQ ihP ihQ
+  | extMut _ args k ih => exact Exp.chkSound_extMut _ args k ih
+  | assign p a k ih => exact Exp.chkSound_assign p a k ih
+  | put p i a k ih => exact Exp.chkSound_put p i a k ih
+  | take p i k ih => exact Exp.chkSound_take p i k ih
+  | @borrowShr _ tb _ _ p body k ihb ihk => exact Exp.chkSound_borrowShr p body k ihb ihk
+  | @borrowMut _ tb _ _ p body k ihb ihk => exact Exp.chkSound_borrowMut p body k ihb ihk
+  | callRefB _ _ body args k _ ih => exact Exp.chkSound_callRefB _ _ body args k ih
+  | @loop _ _ sl _ n cs init c body k ihc ihb ihk => exact Exp.chkSound_loop n cs init c body k ihc ihb ihk
 
 
 /-! ## Functions and programs -/

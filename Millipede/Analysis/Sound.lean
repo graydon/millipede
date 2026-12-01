@@ -296,6 +296,233 @@ theorem Res.join_v {varTypes : List Ty} {r₁ r₂ : Res varTypes} {env : Env va
     (h : r₁.v.sat env v ∨ r₂.v.sat env v) : (r₁.join r₂).v.sat env v :=
   h.elim AVal.sat_join_l AVal.sat_join_r
 
+/-- The analysis of `e` is sound under `oracle`: from an abstract environment that holds, it
+describes the value of `e`, in the sense of `SoundAt`, whenever the loops of `e` build their
+hand-back tuples with tuple constructors. -/
+def _root_.Millipede.Exp.AnSound (deep : Bool) (oracle : Oracle) {t : Ty} (e : Exp [] varTypes t) : Prop :=
+  ∀ (A : AEnv varTypes) (env : Env varTypes) (w : World), e.LoopsOk deep → A.sat env →
+    SoundAt deep oracle e A env w
+
+/-- The analysis is sound on a `let`, given that it is sound on the subterms. -/
+theorem Exp.anSound_let_ (oracle : Oracle) {varTypes : List Ty} {s t : Ty} (e₁ : Exp [] varTypes s) (e₂ : Exp [] (s :: varTypes) t)
+    (ih₁ : e₁.AnSound deep oracle) (ih₂ : e₂.AnSound deep oracle) : (Exp.let_ e₁ e₂).AnSound deep oracle := by
+  intro A env w hL hA
+  have h₁ := ih₁ A env w hL.1 hA
+  have h₂ := ih₂ _ _ (e₁.denote oracle .nil env w).2 hL.2 (AEnv.sat_push hA (AVal.sat_shift.mpr h₁.value))
+  refine ⟨AVal.sat_unshift h₂.value, fun ht hT => TupSat.unshift (h₂.tuple ht hT), fun hok => ?_,
+    fun hr => ?_⟩
+  · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
+    exact ⟨h₁.safe hok.1, h₂.safe hok.2⟩
+  · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+    rw [← Exp.relax, Exp.relax_denote] at hr
+    exact ⟨h₁.relaxSafe hr.1, h₂.relaxSafe hr.2⟩
+
+/-- The analysis is sound on a conditional, given that it is sound on the subterms. -/
+theorem Exp.anSound_ite (oracle : Oracle) {varTypes : List Ty} {t : Ty} (c : Atom varTypes .bool) (e₁ e₂ : Exp [] varTypes t)
+    (ih₁ : e₁.AnSound deep oracle) (ih₂ : e₂.AnSound deep oracle) : (Exp.ite c e₁ e₂).AnSound deep oracle := by
+  intro A env w hL hA
+  rcases c with m | b
+  · have hb := AVal.sat_bool (hA.1 m)
+    have h₁ := fun hc => ih₁ _ env w hL.1 (AEnv.sat_assumeAll hA (hb.1 hc))
+    have h₂ := fun hc => ih₂ _ env w hL.2 (AEnv.sat_assumeAll hA (hb.2 hc))
+    cases hc : (env.get m : Bool)
+    · refine ⟨?_, fun ht hT => ?_, fun hok => ⟨fun h' => ?_, fun _ => (h₂ hc).safe ?_⟩,
+        fun hr => ⟨fun h' => ?_, fun _ => (h₂ hc).relaxSafe ?_⟩⟩
+      · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc]
+        exact Res.join_v (.inr (h₂ hc).value)
+      · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc, Res.join]
+        exact TupSat.join_r ((h₂ hc).tuple ht hT.2)
+      all_goals simp_all [Atom.denote, Exp.an, Exp.relax, Exp.anR, Res.join, Exp.safe]
+    · refine ⟨?_, fun ht hT => ?_, fun hok => ⟨fun _ => (h₁ hc).safe ?_, fun h' => ?_⟩,
+        fun hr => ⟨fun _ => (h₁ hc).relaxSafe ?_, fun h' => ?_⟩⟩
+      · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc]
+        exact Res.join_v (.inl (h₁ hc).value)
+      · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc, Res.join]
+        exact TupSat.join_l ((h₁ hc).tuple ht hT.1)
+      all_goals simp_all [Atom.denote, Exp.an, Exp.relax, Exp.anR, Res.join, Exp.safe]
+  · cases b
+    · have h := ih₂ A env w hL.2 hA
+      exact ⟨h.value, fun ht hT => h.tuple ht hT.2,
+        fun hok => ⟨fun h' => by simp [Atom.denote] at h', fun _ => h.safe hok⟩, id⟩
+    · have h := ih₁ A env w hL.1 hA
+      exact ⟨h.value, fun ht hT => h.tuple ht hT.1,
+        fun hok => ⟨fun _ => h.safe hok, fun h' => by simp [Atom.denote] at h'⟩, id⟩
+
+/-- The analysis is sound on a match on a result, given that it is sound on the subterms. -/
+theorem Exp.anSound_match_ (oracle : Oracle) {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.result ε α))
+    (eE : Exp [] (ε :: varTypes) t) (eO : Exp [] (α :: varTypes) t) (ihE : eE.AnSound deep oracle)
+    (ihO : eO.AnSound deep oracle) : (Exp.match_ s eE eO).AnSound deep oracle := by
+  intro A env w hL hA
+  have hE := fun e => ihE (A.push {}) (.cons e env) w hL.1 (AEnv.sat_push hA (AVal.sat_top _ _))
+  have hO := fun a => ihO (A.push {}) (.cons a env) w hL.2 (AEnv.sat_push hA (AVal.sat_top _ _))
+  refine ⟨?_, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
+  · simp only [Exp.an, Exp.anR, Exp.denote]
+    cases hs : (s.denote env : Except _ _) with
+    | error e => exact Res.join_v (.inl (AVal.sat_unshift (hE e).value))
+    | ok a => exact Res.join_v (.inr (AVal.sat_unshift (hO a).value))
+  · simp only [Exp.an, Exp.anR, Res.join, Res.unshift, Bool.and_eq_true] at hok
+    exact ⟨fun e _ => (hE e).safe hok.1, fun a _ => (hO a).safe hok.2⟩
+  · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+    exact ⟨fun e he => (hE e).relaxSafe (hr.1 e he), fun a ha => (hO a).relaxSafe (hr.2 a ha)⟩
+
+/-- The analysis is sound on an extern call that writes memory, given that it is sound on the subterms. -/
+theorem Exp.anSound_extMut (oracle : Oracle) {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs varTypes sig.params)
+    (k : Exp [] (.u64 :: varTypes) u) (ih : k.AnSound deep oracle) : (Exp.extMut sig args k).AnSound deep oracle := by
+  intro A env w hL hA
+  have hag : AgreeOff (EArgs.outRoots args) env (args.fill env env
+      (fitOut (sig.call args env).outCaps (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)) :=
+    EArgs.fill_agree args env env _
+  have h := ih _ _ (w.ask oracle (sig.call args env) sig.noreturn).2 hL
+    (AEnv.sat_killPush hA hag (w.ask oracle (sig.call args env) sig.noreturn).1.result)
+  refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
+  · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
+    exact ⟨EArgs.okA_sound hA args hok.1, h.safe hok.2⟩
+  · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+    exact ⟨hr.1, h.relaxSafe hr.2⟩
+
+/-- The analysis is sound on a constructor, given that it is sound on the subterms. -/
+theorem Exp.anSound_mk (oracle : Oracle) {varTypes : List Ty} {ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps) :
+    (Exp.mk c args : Exp [] varTypes t).AnSound deep oracle := by
+  intro A env w _ hA
+  refine ⟨AVal.sat_top _ _, fun {s ts} ht hT => ?_, fun _ => trivial, id⟩
+  by_cases hk : c.kind = .tuple
+  · obtain ⟨hps, hb⟩ := hT hk
+    have hcs : ((Exp.mk c args).an deep A).cs = Exp.anR.argsAVals' A args := by
+      simp [Exp.an, Exp.anR, hk]
+    rw [hcs]
+    have e : (cast (congrArg Ty.carrier ht) ((Exp.mk c args).denote oracle .nil env w).1 :
+        (Ty.pair s (Ty.tup ts)).carrier) = Flat.tupBuild (s :: ts) (hps ▸ args.denote env) := hb _
+    rw [e]
+    subst hps; exact TupSat.args hA args
+  · have hcs : ((Exp.mk c args).an deep A).cs = [] := by simp [Exp.an, Exp.anR, hk]
+    rw [hcs]; trivial
+
+/-- The analysis is sound on an assignment, given that it is sound on the subterms. -/
+theorem Exp.anSound_assign (oracle : Oracle) {varTypes : List Ty} {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t) (k : Exp [] varTypes u)
+    (ih : k.AnSound deep oracle) : (Exp.assign p a k).AnSound deep oracle := by
+  intro A env w hL hA
+  have hag : AgreeOff [p.root] (p.set env (a.denote env)) env :=
+    AgreeOff.symm (agree_set p env _)
+  have h := ih _ _ w hL (AEnv.sat_write hA p (A.atomV_sat hA a))
+  refine ⟨AVal.sat_forget hag h.value, fun ht hT => TupSat.forget hag (h.tuple ht hT), fun hok => ?_,
+    fun hr => ?_⟩
+  · simp only [Exp.an, Exp.anR, Bool.and_eq_true] at hok
+    exact ⟨Place.okA_sound hA p hok.1, h.safe hok.2⟩
+  · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+    exact ⟨hr.1, h.relaxSafe hr.2⟩
+
+/-- The analysis is sound on a case split, given that it is sound on the subterms. -/
+theorem Exp.anSound_case (oracle : Oracle) {varTypes : List Ty} {t p q u : Ty} (s : Atom varTypes t) (sp : Split t p q)
+    (eP : Exp [] (p :: varTypes) u) (eQ : Exp [] (q :: varTypes) u) (ihP : eP.AnSound deep oracle)
+    (ihQ : eQ.AnSound deep oracle) : (Exp.case s sp eP eQ).AnSound deep oracle := by
+  intro A env w hL hA
+  have hP := fun x => ihP (A.push {}) (.cons x env) w hL.1 (AEnv.sat_push hA (AVal.sat_top _ _))
+  have hQ := fun y => ihQ (A.push {}) (.cons y env) w hL.2 (AEnv.sat_push hA (AVal.sat_top _ _))
+  refine ⟨?_, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
+  · simp only [Exp.an, Exp.anR, Exp.denote]
+    cases hs : sp.split (s.denote env) with
+    | inl x => exact Res.join_v (.inl (AVal.sat_unshift (hP x).value))
+    | inr y => exact Res.join_v (.inr (AVal.sat_unshift (hQ y).value))
+  · simp only [Exp.an, Exp.anR, Res.join, Res.unshift, Bool.and_eq_true] at hok
+    exact ⟨fun x _ => (hP x).safe hok.1, fun y _ => (hQ y).safe hok.2⟩
+  · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+    exact ⟨fun x hx => (hP x).relaxSafe (hr.1 x hx), fun y hy => (hQ y).relaxSafe (hr.2 y hy)⟩
+
+/-- The analysis is sound on a `put` into a slot array, given that it is sound on the subterms. -/
+theorem Exp.anSound_put (oracle : Oracle) {varTypes : List Ty} {t : Ty} {n : Nat} {u : Ty} (p : Place varTypes (.slots t n))
+    (i : Atom varTypes .usize) (a : Atom varTypes t) (k : Exp [] varTypes u) (ih : k.AnSound deep oracle) :
+    (Exp.put p i a k).AnSound deep oracle := by
+  intro A env w hL hA
+  have hag : AgreeOff [p.root] env (p.set env (Slots.setCell (p.get env) (i.denote env).toNat
+      (some (a.denote env)))) := agree_set p env _
+  have h := ih _ _ w hL (AEnv.sat_kill hA hag)
+  refine ⟨AVal.sat_forget (AgreeOff.symm hag) h.value, fun _ _ => trivial,
+    fun h => by simp [Exp.an, Exp.anR] at h, fun hr => ?_⟩
+  simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+  exact ⟨hr.1, h.relaxSafe hr.2⟩
+
+/-- The analysis is sound on a `take` from a slot array, given that it is sound on the subterms. -/
+theorem Exp.anSound_take (oracle : Oracle) {varTypes : List Ty} {t : Ty} {n : Nat} {u : Ty} [Inhabited t.carrier]
+    (p : Place varTypes (.slots t n)) (i : Atom varTypes .usize) (k : Exp [] (t :: varTypes) u)
+    (ih : k.AnSound deep oracle) : (Exp.take p i k).AnSound deep oracle := by
+  intro A env w hL hA
+  have hag : AgreeOff [p.root] env (p.set env (Slots.setCell (p.get env) (i.denote env).toNat
+      none)) := agree_set p env _
+  have h := ih _ _ w hL (AEnv.sat_killPush hA hag
+    (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default))
+  refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial,
+    fun h => by simp [Exp.an, Exp.anR] at h, fun hr => ?_⟩
+  simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+  exact ⟨hr.1, h.relaxSafe hr.2⟩
+
+/-- The analysis is sound on a shared borrow, given that it is sound on the subterms. -/
+theorem Exp.anSound_borrowShr (oracle : Oracle) {varTypes : List Ty} {t u v : Ty} (p : Place varTypes t) (body : Exp [] (t :: varTypes) u)
+    (k : Exp [] (u :: varTypes) v) (ihb : body.AnSound deep oracle) (ihk : k.AnSound deep oracle) :
+    (Exp.borrowShr p body k).AnSound deep oracle := by
+  intro A env w hL hA
+  have hb := ihb _ _ w hL.1 (AEnv.sat_push hA (AVal.sat_shift.mpr (Place.readV_sat hA p)))
+  have hk := ihk _ _ (body.denote oracle .nil (.cons (p.get env) env) w).2 hL.2
+    (AEnv.sat_push hA (AVal.sat_shift.mpr (AVal.sat_unshift hb.value)))
+  refine ⟨AVal.sat_unshift hk.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
+  · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
+    exact ⟨Place.okA_sound hA p hok.1.1, hb.safe hok.1.2, hk.safe hok.2⟩
+  · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+    rw [← Exp.relax, Exp.relax_denote] at hr
+    exact ⟨hr.1, hb.relaxSafe hr.2.1, hk.relaxSafe hr.2.2⟩
+
+/-- The analysis is sound on a mutable borrow, given that it is sound on the subterms. -/
+theorem Exp.anSound_borrowMut (oracle : Oracle) {varTypes : List Ty} {t u v : Ty} (p : Place varTypes t)
+    (body : Exp [] (t :: varTypes) (.pair u t)) (k : Exp [] (u :: varTypes) v)
+    (ihb : body.AnSound deep oracle) (ihk : k.AnSound deep oracle) : (Exp.borrowMut p body k).AnSound deep oracle := by
+  intro A env w hL hA
+  have hb := ihb _ _ w hL.1 (AEnv.sat_push hA (AVal.sat_shift.mpr (Place.readV_sat hA p)))
+  have hag : AgreeOff [p.root] env (p.set env (body.denote oracle .nil (.cons (p.get env) env) w).1.2) :=
+    agree_set p env _
+  have hk := ihk _ _ (body.denote oracle .nil (.cons (p.get env) env) w).2 hL.2
+    (AEnv.sat_killPush hA hag (body.denote oracle .nil (.cons (p.get env) env) w).1.1)
+  refine ⟨AVal.sat_forgetUnshift hag hk.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
+  · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
+    exact ⟨Place.okA_sound hA p hok.1.1, hb.safe hok.1.2, hk.safe hok.2⟩
+  · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+    rw [← Exp.relax, Exp.relax_denote] at hr
+    exact ⟨hr.1, hb.relaxSafe hr.2.1, hk.relaxSafe hr.2.2⟩
+
+/-- The analysis is sound on a call with reference arguments, given that it is sound on the subterms. -/
+theorem Exp.anSound_callRefB (oracle : Oracle) {varTypes : List Ty} {ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
+    (ihk : k.AnSound deep oracle) : (Exp.callRefB name req body args k).AnSound deep oracle := by
+  intro A env w hL hA
+  have hag : AgreeOff (RArgs.mutRoots args) env
+      (args.writeBack env (body.denote oracle .nil (args.denote env) w).1.2) :=
+    RArgs.writeBack_agree args env _
+  have h := ihk _ _ (body.denote oracle .nil (args.denote env) w).2 hL
+    (AEnv.sat_killPush hA hag (body.denote oracle .nil (args.denote env) w).1.1)
+  refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial,
+    fun h => by simp [Exp.an, Exp.anR] at h, fun hr => ?_⟩
+  simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+  exact ⟨hr.1, hr.2.1, hr.2.2.1, h.relaxSafe hr.2.2.2⟩
+
+/-- The analysis is sound on a loop, given that it is sound on the subterms. -/
+theorem Exp.anSound_loop (oracle : Oracle) {varTypes : List Ty} {ts : List Ty} {s u : Ty} (n : Nat) (cs : Carry varTypes ts) (init : Atom varTypes s)
+    (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u)
+    (ihc : c.AnSound deep oracle) (ihb : body.AnSound deep oracle) (ihk : k.AnSound deep oracle) :
+    (Exp.loop n cs init c body k).AnSound deep oracle := by
+  intro A env w hL hA
+  have h := loopAn_sound oracle n cs init c body k
+    (fun B env' w' hB => ⟨(ihc B env' w' hL.1 hB).value, (ihc B env' w' hL.1 hB).safe⟩)
+    (fun B env' w' hB => ⟨(ihb B env' w' hL.2.1 hB).tuple rfl hL.2.2.1,
+      (ihb B env' w' hL.2.1 hB).safe⟩)
+    (fun B env' w' hB => ⟨(ihk B env' w' hL.2.2.2 hB).value, (ihk B env' w' hL.2.2.2 hB).safe⟩)
+    A env w hA
+  have hcs : ((Exp.loop n cs init c body k).an deep A).cs = [] := by
+    simp only [Exp.an, Exp.anR]; unfold loopAn; split <;> rfl
+  refine ⟨h.1, fun _ _ => by rw [hcs]; trivial, h.2, loopRelax_safe oracle n cs init c body k
+    (fun B env' w' hB => ⟨(ihc B env' w' hL.1 hB).value, (ihc B env' w' hL.1 hB).relaxSafe⟩)
+    (fun B env' w' hB => ⟨(ihb B env' w' hL.2.1 hB).tuple rfl hL.2.2.1,
+      (ihb B env' w' hL.2.1 hB).relaxSafe⟩)
+    (fun B env' w' hB => (ihk B env' w' hL.2.2.2 hB).relaxSafe) A env w hA⟩
+
 /-- The analyser and the relaxation are sound: from an abstract environment that holds, the
 analysis of `e` describes its value and a loop body's hand-back tuple, the obligations it
 certifies hold, and the relaxed term's obligations imply those of `e` (`SoundAt`). The term's
@@ -308,45 +535,8 @@ theorem Exp.an_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp []
   | atom a =>
     intro A env w _ hA
     exact ⟨A.atomV_sat hA a, fun _ _ => trivial, fun _ => trivial, fun _ => trivial⟩
-  | let_ e₁ e₂ ih₁ ih₂ =>
-    intro A env w hL hA
-    have h₁ := ih₁ A env w hL.1 hA
-    have h₂ := ih₂ _ _ (e₁.denote oracle .nil env w).2 hL.2 (AEnv.sat_push hA (AVal.sat_shift.mpr h₁.value))
-    refine ⟨AVal.sat_unshift h₂.value, fun ht hT => TupSat.unshift (h₂.tuple ht hT), fun hok => ?_,
-      fun hr => ?_⟩
-    · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨h₁.safe hok.1, h₂.safe hok.2⟩
-    · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      rw [← Exp.relax, Exp.relax_denote] at hr
-      exact ⟨h₁.relaxSafe hr.1, h₂.relaxSafe hr.2⟩
-  | ite c e₁ e₂ ih₁ ih₂ =>
-    intro A env w hL hA
-    rcases c with m | b
-    · have hb := AVal.sat_bool (hA.1 m)
-      have h₁ := fun hc => ih₁ _ env w hL.1 (AEnv.sat_assumeAll hA (hb.1 hc))
-      have h₂ := fun hc => ih₂ _ env w hL.2 (AEnv.sat_assumeAll hA (hb.2 hc))
-      cases hc : (env.get m : Bool)
-      · refine ⟨?_, fun ht hT => ?_, fun hok => ⟨fun h' => ?_, fun _ => (h₂ hc).safe ?_⟩,
-          fun hr => ⟨fun h' => ?_, fun _ => (h₂ hc).relaxSafe ?_⟩⟩
-        · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc]
-          exact Res.join_v (.inr (h₂ hc).value)
-        · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc, Res.join]
-          exact TupSat.join_r ((h₂ hc).tuple ht hT.2)
-        all_goals simp_all [Atom.denote, Exp.an, Exp.relax, Exp.anR, Res.join, Exp.safe]
-      · refine ⟨?_, fun ht hT => ?_, fun hok => ⟨fun _ => (h₁ hc).safe ?_, fun h' => ?_⟩,
-          fun hr => ⟨fun _ => (h₁ hc).relaxSafe ?_, fun h' => ?_⟩⟩
-        · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc]
-          exact Res.join_v (.inl (h₁ hc).value)
-        · simp only [Exp.an, Exp.anR, Exp.denote, Atom.denote, hc, Res.join]
-          exact TupSat.join_l ((h₁ hc).tuple ht hT.1)
-        all_goals simp_all [Atom.denote, Exp.an, Exp.relax, Exp.anR, Res.join, Exp.safe]
-    · cases b
-      · have h := ih₂ A env w hL.2 hA
-        exact ⟨h.value, fun ht hT => h.tuple ht hT.2,
-          fun hok => ⟨fun h' => by simp [Atom.denote] at h', fun _ => h.safe hok⟩, id⟩
-      · have h := ih₁ A env w hL.1 hA
-        exact ⟨h.value, fun ht hT => h.tuple ht hT.1,
-          fun hok => ⟨fun _ => h.safe hok, fun h' => by simp [Atom.denote] at h'⟩, id⟩
+  | let_ e₁ e₂ ih₁ ih₂ => exact Exp.anSound_let_ oracle e₁ e₂ ih₁ ih₂
+  | ite c e₁ e₂ ih₁ ih₂ => exact Exp.anSound_ite oracle c e₁ e₂ ih₁ ih₂
   | prim p args =>
     intro A env w _ hA
     have h := anPrim_sound hA p args
@@ -368,145 +558,24 @@ theorem Exp.an_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp []
       exact ⟨AVal.sat_plain h.value, fun _ _ => trivial, h.safe, id⟩
   | ok a => intro A env w _ _; exact SoundAt.top rfl rfl rfl fun _ => trivial
   | err a => intro A env w _ _; exact SoundAt.top rfl rfl rfl fun _ => trivial
-  | match_ s eE eO ihE ihO =>
-    intro A env w hL hA
-    have hE := fun e => ihE (A.push {}) (.cons e env) w hL.1 (AEnv.sat_push hA (AVal.sat_top _ _))
-    have hO := fun a => ihO (A.push {}) (.cons a env) w hL.2 (AEnv.sat_push hA (AVal.sat_top _ _))
-    refine ⟨?_, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
-    · simp only [Exp.an, Exp.anR, Exp.denote]
-      cases hs : (s.denote env : Except _ _) with
-      | error e => exact Res.join_v (.inl (AVal.sat_unshift (hE e).value))
-      | ok a => exact Res.join_v (.inr (AVal.sat_unshift (hO a).value))
-    · simp only [Exp.an, Exp.anR, Res.join, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨fun e _ => (hE e).safe hok.1, fun a _ => (hO a).safe hok.2⟩
-    · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      exact ⟨fun e he => (hE e).relaxSafe (hr.1 e he), fun a ha => (hO a).relaxSafe (hr.2 a ha)⟩
+  | match_ s eE eO ihE ihO => exact Exp.anSound_match_ oracle s eE eO ihE ihO
   | ext sig args =>
     intro A env w _ hA
     exact SoundAt.top rfl rfl rfl fun hok => EArgs.okA_sound hA args hok
-  | extMut sig args k ih =>
-    intro A env w hL hA
-    have hag : AgreeOff (EArgs.outRoots args) env (args.fill env env
-        (fitOut (sig.call args env).outCaps (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)) :=
-      EArgs.fill_agree args env env _
-    have h := ih _ _ (w.ask oracle (sig.call args env) sig.noreturn).2 hL
-      (AEnv.sat_killPush hA hag (w.ask oracle (sig.call args env) sig.noreturn).1.result)
-    refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
-    · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨EArgs.okA_sound hA args hok.1, h.safe hok.2⟩
-    · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      exact ⟨hr.1, h.relaxSafe hr.2⟩
-  | mk c args =>
-    intro A env w _ hA
-    refine ⟨AVal.sat_top _ _, fun {s ts} ht hT => ?_, fun _ => trivial, id⟩
-    by_cases hk : c.kind = .tuple
-    · obtain ⟨hps, hb⟩ := hT hk
-      have hcs : ((Exp.mk c args).an deep A).cs = Exp.anR.argsAVals' A args := by
-        simp [Exp.an, Exp.anR, hk]
-      rw [hcs]
-      have e : (cast (congrArg Ty.carrier ht) ((Exp.mk c args).denote oracle .nil env w).1 :
-          (Ty.pair s (Ty.tup ts)).carrier) = Flat.tupBuild (s :: ts) (hps ▸ args.denote env) := hb _
-      rw [e]
-      subst hps; exact TupSat.args hA args
-    · have hcs : ((Exp.mk c args).an deep A).cs = [] := by simp [Exp.an, Exp.anR, hk]
-      rw [hcs]; trivial
+  | extMut sig args k ih => exact Exp.anSound_extMut oracle sig args k ih
+  | mk c args => exact Exp.anSound_mk oracle c args
   | read p =>
     intro A env w _ hA
     exact ⟨Place.readV_sat hA p, fun _ _ => trivial, fun hok => Place.okA_sound hA p hok, id⟩
-  | assign p a k ih =>
-    intro A env w hL hA
-    have hag : AgreeOff [p.root] (p.set env (a.denote env)) env :=
-      AgreeOff.symm (agree_set p env _)
-    have h := ih _ _ w hL (AEnv.sat_write hA p (A.atomV_sat hA a))
-    refine ⟨AVal.sat_forget hag h.value, fun ht hT => TupSat.forget hag (h.tuple ht hT), fun hok => ?_,
-      fun hr => ?_⟩
-    · simp only [Exp.an, Exp.anR, Bool.and_eq_true] at hok
-      exact ⟨Place.okA_sound hA p hok.1, h.safe hok.2⟩
-    · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      exact ⟨hr.1, h.relaxSafe hr.2⟩
-  | case s sp eP eQ ihP ihQ =>
-    intro A env w hL hA
-    have hP := fun x => ihP (A.push {}) (.cons x env) w hL.1 (AEnv.sat_push hA (AVal.sat_top _ _))
-    have hQ := fun y => ihQ (A.push {}) (.cons y env) w hL.2 (AEnv.sat_push hA (AVal.sat_top _ _))
-    refine ⟨?_, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
-    · simp only [Exp.an, Exp.anR, Exp.denote]
-      cases hs : sp.split (s.denote env) with
-      | inl x => exact Res.join_v (.inl (AVal.sat_unshift (hP x).value))
-      | inr y => exact Res.join_v (.inr (AVal.sat_unshift (hQ y).value))
-    · simp only [Exp.an, Exp.anR, Res.join, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨fun x _ => (hP x).safe hok.1, fun y _ => (hQ y).safe hok.2⟩
-    · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      exact ⟨fun x hx => (hP x).relaxSafe (hr.1 x hx), fun y hy => (hQ y).relaxSafe (hr.2 y hy)⟩
-  | put p i a k ih =>
-    intro A env w hL hA
-    have hag : AgreeOff [p.root] env (p.set env (Slots.setCell (p.get env) (i.denote env).toNat
-        (some (a.denote env)))) := agree_set p env _
-    have h := ih _ _ w hL (AEnv.sat_kill hA hag)
-    refine ⟨AVal.sat_forget (AgreeOff.symm hag) h.value, fun _ _ => trivial,
-      fun h => by simp [Exp.an, Exp.anR] at h, fun hr => ?_⟩
-    simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-    exact ⟨hr.1, h.relaxSafe hr.2⟩
-  | take p i k ih =>
-    intro A env w hL hA
-    have hag : AgreeOff [p.root] env (p.set env (Slots.setCell (p.get env) (i.denote env).toNat
-        none)) := agree_set p env _
-    have h := ih _ _ w hL (AEnv.sat_killPush hA hag
-      (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default))
-    refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial,
-      fun h => by simp [Exp.an, Exp.anR] at h, fun hr => ?_⟩
-    simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-    exact ⟨hr.1, h.relaxSafe hr.2⟩
-  | borrowShr p body k ihb ihk =>
-    intro A env w hL hA
-    have hb := ihb _ _ w hL.1 (AEnv.sat_push hA (AVal.sat_shift.mpr (Place.readV_sat hA p)))
-    have hk := ihk _ _ (body.denote oracle .nil (.cons (p.get env) env) w).2 hL.2
-      (AEnv.sat_push hA (AVal.sat_shift.mpr (AVal.sat_unshift hb.value)))
-    refine ⟨AVal.sat_unshift hk.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
-    · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨Place.okA_sound hA p hok.1.1, hb.safe hok.1.2, hk.safe hok.2⟩
-    · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      rw [← Exp.relax, Exp.relax_denote] at hr
-      exact ⟨hr.1, hb.relaxSafe hr.2.1, hk.relaxSafe hr.2.2⟩
-  | borrowMut p body k ihb ihk =>
-    intro A env w hL hA
-    have hb := ihb _ _ w hL.1 (AEnv.sat_push hA (AVal.sat_shift.mpr (Place.readV_sat hA p)))
-    have hag : AgreeOff [p.root] env (p.set env (body.denote oracle .nil (.cons (p.get env) env) w).1.2) :=
-      agree_set p env _
-    have hk := ihk _ _ (body.denote oracle .nil (.cons (p.get env) env) w).2 hL.2
-      (AEnv.sat_killPush hA hag (body.denote oracle .nil (.cons (p.get env) env) w).1.1)
-    refine ⟨AVal.sat_forgetUnshift hag hk.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
-    · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
-      exact ⟨Place.okA_sound hA p hok.1.1, hb.safe hok.1.2, hk.safe hok.2⟩
-    · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-      rw [← Exp.relax, Exp.relax_denote] at hr
-      exact ⟨hr.1, hb.relaxSafe hr.2.1, hk.relaxSafe hr.2.2⟩
-  | callRefB _ _ body args k _ ihk =>
-    intro A env w hL hA
-    have hag : AgreeOff (RArgs.mutRoots args) env
-        (args.writeBack env (body.denote oracle .nil (args.denote env) w).1.2) :=
-      RArgs.writeBack_agree args env _
-    have h := ihk _ _ (body.denote oracle .nil (args.denote env) w).2 hL
-      (AEnv.sat_killPush hA hag (body.denote oracle .nil (args.denote env) w).1.1)
-    refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial,
-      fun h => by simp [Exp.an, Exp.anR] at h, fun hr => ?_⟩
-    simp only [Exp.relax, Exp.anR, Exp.safe] at hr
-    exact ⟨hr.1, hr.2.1, hr.2.2.1, h.relaxSafe hr.2.2.2⟩
+  | assign p a k ih => exact Exp.anSound_assign oracle p a k ih
+  | case s sp eP eQ ihP ihQ => exact Exp.anSound_case oracle s sp eP eQ ihP ihQ
+  | put p i a k ih => exact Exp.anSound_put oracle p i a k ih
+  | take p i k ih => exact Exp.anSound_take oracle p i k ih
+  | borrowShr p body k ihb ihk => exact Exp.anSound_borrowShr oracle p body k ihb ihk
+  | borrowMut p body k ihb ihk => exact Exp.anSound_borrowMut oracle p body k ihb ihk
+  | callRefB _ _ body args k _ ihk => exact Exp.anSound_callRefB oracle _ _ body args k ihk
   | guard => intro A env w _ _; exact SoundAt.top rfl rfl rfl fun _ => trivial
-  | loop n cs init c body k ihc ihb ihk =>
-    intro A env w hL hA
-    have h := loopAn_sound oracle n cs init c body k
-      (fun B env' w' hB => ⟨(ihc B env' w' hL.1 hB).value, (ihc B env' w' hL.1 hB).safe⟩)
-      (fun B env' w' hB => ⟨(ihb B env' w' hL.2.1 hB).tuple rfl hL.2.2.1,
-        (ihb B env' w' hL.2.1 hB).safe⟩)
-      (fun B env' w' hB => ⟨(ihk B env' w' hL.2.2.2 hB).value, (ihk B env' w' hL.2.2.2 hB).safe⟩)
-      A env w hA
-    have hcs : ((Exp.loop n cs init c body k).an deep A).cs = [] := by
-      simp only [Exp.an, Exp.anR]; unfold loopAn; split <;> rfl
-    refine ⟨h.1, fun _ _ => by rw [hcs]; trivial, h.2, loopRelax_safe oracle n cs init c body k
-      (fun B env' w' hB => ⟨(ihc B env' w' hL.1 hB).value, (ihc B env' w' hL.1 hB).relaxSafe⟩)
-      (fun B env' w' hB => ⟨(ihb B env' w' hL.2.1 hB).tuple rfl hL.2.2.1,
-        (ihb B env' w' hL.2.1 hB).relaxSafe⟩)
-      (fun B env' w' hB => (ihk B env' w' hL.2.2.2 hB).relaxSafe) A env w hA⟩
+  | loop n cs init c body k ihc ihb ihk => exact Exp.anSound_loop oracle n cs init c body k ihc ihb ihk
 
 end Millipede.Analysis
 

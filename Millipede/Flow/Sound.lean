@@ -746,6 +746,129 @@ theorem extMut_agree {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol orac
       hf.agree he he fun hlab => absurd (lo_join.mp hlab).1 hsk⟩,
       ask_agree_high (c₁ := sig.call args e₁) (c₂ := sig.call args e₂) hw rfl _ hsk⟩
 
+/-- The soundness claim of `Flows.sound` for the term `e` in label environment `Λ` with result label
+`r`: two runs from agreeing environments and worlds either receive different values from an endorser,
+or have equal endorse logs, agreeing results and agreeing worlds. -/
+def Flows.SoundOn (oracle₁ oracle₂ : Oracle) (o : L) (pol : Policy L) {varTypes : List Ty} {t : Ty}
+    (Λ : LEnv L varTypes) (e : Exp [] varTypes t) (r : RL L t) : Prop :=
+  ∀ {e₁ e₂ : Env varTypes} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
+    Outcome (e.elog pol.endorsers oracle₁ e₁ w₁) (e.elog pol.endorsers oracle₂ e₂ w₂)
+      (RL.Agree o r (e.denote oracle₁ .nil e₁ w₁).1 (e.denote oracle₂ .nil e₂ w₂).1 ∧
+        WAgree o pol (e.denote oracle₁ .nil e₁ w₁).2 (e.denote oracle₂ .nil e₂ w₂).2)
+
+/-- The soundness claim of `Flows.sound` holds for a conditional, given that it holds for the subterms. -/
+theorem Flows.sound_ite {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂)
+    {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {c : Atom varTypes .bool}
+    {eThen eElse : Exp [] varTypes t} {ℓ : L} {r : RL L t} (hc : ALab Λ c (.whole ℓ))
+    (h₁ : Flows pol cap (Lat.join pc ℓ) Λ eThen r) (h₂ : Flows pol cap (Lat.join pc ℓ) Λ eElse r)
+    (hle : RL.Le (.whole ℓ) r) (ih₁ : Flows.SoundOn oracle₁ oracle₂ o pol Λ eThen r) (ih₂ : Flows.SoundOn oracle₁ oracle₂ o pol Λ eElse r) :
+    Flows.SoundOn oracle₁ oracle₂ o pol Λ (.ite c eThen eElse) r := by
+  intro e₁ e₂ w₁ w₂ he hw
+  by_cases hl : lo o ℓ
+  · have hce := hc.eq he hl
+    simp only [Exp.denote, Exp.elog, hce]
+    cases c.denote e₂
+    · exact ih₂ he hw
+    · exact ih₁ he hw
+  · have hpc' := fun pc' => not_lo_join_r (o := o) (pc := pc') hl
+    have hh := hle.high hl
+    cases hc1 : c.denote e₁ <;> cases hc2 : c.denote e₂ <;>
+      simp only [Exp.denote, Exp.elog, hc1, hc2]
+    · exact outcome_high (h₂.confined (hpc' _) oracle₁ e₁ w₁) (h₂.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
+    · exact outcome_high (h₂.confined (hpc' _) oracle₁ e₁ w₁) (h₁.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
+    · exact outcome_high (h₁.confined (hpc' _) oracle₁ e₁ w₁) (h₂.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
+    · exact outcome_high (h₁.confined (hpc' _) oracle₁ e₁ w₁) (h₁.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
+
+/-- The soundness claim of `Flows.sound` holds for a match on a result, given that it holds for the subterms. -/
+theorem Flows.sound_match_ {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂)
+    {varTypes : List Ty} {ε α t : Ty} {pc : L} {Λ : LEnv L varTypes}
+    {s : Atom varTypes (.result ε α)} {eE : Exp [] (ε :: varTypes) t} {eO : Exp [] (α :: varTypes) t}
+    {ℓ : L} {r : RL L t} (hs : ALab Λ s (.whole ℓ))
+    (h₁ : Flows pol cap (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eE r)
+    (h₂ : Flows pol cap (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eO r) (hle : RL.Le (.whole ℓ) r)
+    (ih₁ : Flows.SoundOn oracle₁ oracle₂ o pol (.cons (.whole ℓ) Λ) eE r) (ih₂ : Flows.SoundOn oracle₁ oracle₂ o pol (.cons (.whole ℓ) Λ) eO r) :
+    Flows.SoundOn oracle₁ oracle₂ o pol Λ (.match_ s eE eO) r := by
+  intro e₁ e₂ w₁ w₂ he hw
+  by_cases hl : lo o ℓ
+  · have hse := hs.eq he hl
+    simp only [Exp.denote, Exp.elog, hse]
+    cases s.denote e₂ <;> simp only [Except.elim_error, Except.elim_ok]
+    · exact ih₁ ⟨fun _ => rfl, he⟩ hw
+    · exact ih₂ ⟨fun _ => rfl, he⟩ hw
+  · have hpc' := fun pc' => not_lo_join_r (o := o) (pc := pc') hl
+    have hh := hle.high hl
+    cases hc1 : (s.denote e₁ : Except _ _) <;> cases hc2 : (s.denote e₂ : Except _ _) <;>
+      simp only [Exp.denote, Exp.elog, hc1, hc2, Except.elim_error, Except.elim_ok]
+    · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+    · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+    · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+    · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+
+/-- The soundness claim of `Flows.sound` holds for an extern call, given that it holds for the subterms. -/
+theorem Flows.sound_ext {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂)
+    {varTypes : List Ty} {Λ : LEnv L varTypes} {sig : ExtSig}
+    {args : EArgs varTypes sig.params} {ℓ : L} (hin : EIn Λ args ℓ)
+    (hl : Lat.le ℓ (pol.ext sig.sym).sink = true) :
+    Flows.SoundOn oracle₁ oracle₂ o pol Λ (.ext sig args)
+      (.whole (Lat.join (pol.ext sig.sym).sink (Lat.join (pol.ext sig.sym).result (pol.ext sig.sym).out))) := by
+  intro e₁ e₂ w₁ w₂ he hw
+  refine .of _ ?_
+  simp only [Exp.denote]
+  rw [← World.ask_snd, ← World.ask_snd, World.call_fst_eq, World.call_fst_eq, hw.1]
+  by_cases hsk : lo o (pol.ext sig.sym).sink
+  · have hc : sig.call args e₁ = sig.call args e₂ := hin.call_eq he (lo_of_le hl hsk)
+    rw [hc]
+    obtain ⟨hw', hr, ho⟩ := ask_agree horacle hw (sig.call args e₂) sig.noreturn hsk
+    refine ⟨fun hlab => ?_, hw'⟩
+    obtain ⟨_, hlab⟩ := lo_join.mp hlab
+    obtain ⟨hres, hout⟩ := lo_join.mp hlab
+    split
+    · rfl
+    · exact Call.value_congr _ (hr hres) (ho hout)
+  · exact ⟨fun hlab => absurd (lo_join.mp hlab).1 hsk,
+      ask_agree_high (c₁ := sig.call args e₁) (c₂ := sig.call args e₂) hw rfl _ hsk⟩
+
+/-- The soundness claim of `Flows.sound` holds for a case split, given that it holds for the subterms. -/
+theorem Flows.sound_case {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂)
+    {varTypes : List Ty} {t p q u : Ty} {pc : L} {Λ : LEnv L varTypes}
+    {s : Atom varTypes t} {sp : Split t p q} {eP : Exp [] (p :: varTypes) u}
+    {eQ : Exp [] (q :: varTypes) u} {ℓ : L} {r : RL L u} (hs : ALab Λ s (.whole ℓ))
+    (h₁ : Flows pol cap (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eP r)
+    (h₂ : Flows pol cap (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eQ r) (hle : RL.Le (.whole ℓ) r)
+    (ih₁ : Flows.SoundOn oracle₁ oracle₂ o pol (.cons (.whole ℓ) Λ) eP r) (ih₂ : Flows.SoundOn oracle₁ oracle₂ o pol (.cons (.whole ℓ) Λ) eQ r) :
+    Flows.SoundOn oracle₁ oracle₂ o pol Λ (.case s sp eP eQ) r := by
+  intro e₁ e₂ w₁ w₂ he hw
+  by_cases hl : lo o ℓ
+  · have hse := hs.eq he hl
+    simp only [Exp.denote, Exp.elog, hse]
+    cases sp.split (s.denote e₂) <;> simp only [Sum.elim_inl, Sum.elim_inr]
+    · exact ih₁ ⟨fun _ => rfl, he⟩ hw
+    · exact ih₂ ⟨fun _ => rfl, he⟩ hw
+  · have hpc' := fun pc' => not_lo_join_r (o := o) (pc := pc') hl
+    have hh := hle.high hl
+    cases hc1 : sp.split (s.denote e₁) <;> cases hc2 : sp.split (s.denote e₂) <;>
+      simp only [Exp.denote, Exp.elog, hc1, hc2, Sum.elim_inl, Sum.elim_inr]
+    · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+    · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+    · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+    · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+
+/-- The soundness claim of `Flows.sound` holds for a pair construction, because the two components
+of the arguments agree under their labels. -/
+theorem Flows.sound_mkPair {oracle₁ oracle₂ : Oracle} {varTypes : List Ty} {a b : Ty} {Λ : LEnv L varTypes}
+    {r₁ : RL L a} {r₂ : RL L b} (args : Args varTypes [a, b])
+    (ha : ArgsEnv Λ args (.cons r₁ (.cons r₂ .nil))) :
+    Flows.SoundOn oracle₁ oracle₂ o pol Λ (.mk (Ctor.pairMk a b) args) (.pair r₁ r₂) := by
+  intro e₁ e₂ w₁ w₂ he hw
+  have hh := ha.agree he
+  refine .of _ ⟨?_, hw⟩
+  simp only [Exp.denote]
+  generalize args.denote e₁ = v₁ at hh ⊢
+  generalize args.denote e₂ = v₂ at hh ⊢
+  cases v₁ with | cons x v₁ => cases v₁ with | cons y v₁ =>
+  cases v₂ with | cons x' v₂ => cases v₂ with | cons y' v₂ =>
+  exact ⟨hh.1, hh.2.1⟩
+
 /-- Two runs of a term with a flow derivation, from environments and worlds
 that agree for the observer at `o` and under oracles that agree for the observer, either receive
 different values from an endorser at the same position of their endorse logs, or have equal endorse
@@ -762,22 +885,7 @@ theorem Flows.sound {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracl
   | let_ _ _ ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw
     exact (ih₁ he hw).bind fun ⟨hr, hw'⟩ => ih₂ ⟨hr, he⟩ hw'
-  | @ite _ _ _ _ c _ _ ℓ _ hc _ h₁ h₂ hle ih₁ ih₂ =>
-    intro e₁ e₂ w₁ w₂ he hw
-    by_cases hl : lo o ℓ
-    · have hce := hc.eq he hl
-      simp only [Exp.denote, Exp.elog, hce]
-      cases c.denote e₂
-      · exact ih₂ he hw
-      · exact ih₁ he hw
-    · have hpc' := fun pc' => not_lo_join_r (o := o) (pc := pc') hl
-      have hh := hle.high hl
-      cases hc1 : c.denote e₁ <;> cases hc2 : c.denote e₂ <;>
-        simp only [Exp.denote, Exp.elog, hc1, hc2]
-      · exact outcome_high (h₂.confined (hpc' _) oracle₁ e₁ w₁) (h₂.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
-      · exact outcome_high (h₂.confined (hpc' _) oracle₁ e₁ w₁) (h₁.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
-      · exact outcome_high (h₁.confined (hpc' _) oracle₁ e₁ w₁) (h₂.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
-      · exact outcome_high (h₁.confined (hpc' _) oracle₁ e₁ w₁) (h₁.confined (hpc' _) oracle₂ e₂ w₂) hw (hh _ _)
+  | @ite _ _ _ _ c _ _ ℓ _ hc _ h₁ h₂ hle ih₁ ih₂ => exact Flows.sound_ite horacle hc h₁ h₂ hle ih₁ ih₂
   | prim ha =>
     intro e₁ e₂ w₁ w₂ he hw
     exact .of _ ⟨fun hl => by simp only [Exp.denote, ha.eq he hl], hw⟩
@@ -797,39 +905,8 @@ theorem Flows.sound {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracl
   | err ha =>
     intro e₁ e₂ w₁ w₂ he hw
     exact .of _ ⟨fun hl => by simp only [Exp.denote, ha.eq he hl], hw⟩
-  | @match_ _ _ _ _ _ _ s _ _ ℓ _ hs _ h₁ h₂ hle ih₁ ih₂ =>
-    intro e₁ e₂ w₁ w₂ he hw
-    by_cases hl : lo o ℓ
-    · have hse := hs.eq he hl
-      simp only [Exp.denote, Exp.elog, hse]
-      cases s.denote e₂ <;> simp only [Except.elim_error, Except.elim_ok]
-      · exact ih₁ ⟨fun _ => rfl, he⟩ hw
-      · exact ih₂ ⟨fun _ => rfl, he⟩ hw
-    · have hpc' := fun pc' => not_lo_join_r (o := o) (pc := pc') hl
-      have hh := hle.high hl
-      cases hc1 : (s.denote e₁ : Except _ _) <;> cases hc2 : (s.denote e₂ : Except _ _) <;>
-        simp only [Exp.denote, Exp.elog, hc1, hc2, Except.elim_error, Except.elim_ok]
-      · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
-  | @ext _ _ _ sig args _ hin hl _ _ =>
-    intro e₁ e₂ w₁ w₂ he hw
-    refine .of _ ?_
-    simp only [Exp.denote]
-    rw [← World.ask_snd, ← World.ask_snd, World.call_fst_eq, World.call_fst_eq, hw.1]
-    by_cases hsk : lo o (pol.ext sig.sym).sink
-    · have hc : sig.call args e₁ = sig.call args e₂ := hin.call_eq he (lo_of_le hl hsk)
-      rw [hc]
-      obtain ⟨hw', hr, ho⟩ := ask_agree horacle hw (sig.call args e₂) sig.noreturn hsk
-      refine ⟨fun hlab => ?_, hw'⟩
-      obtain ⟨_, hlab⟩ := lo_join.mp hlab
-      obtain ⟨hres, hout⟩ := lo_join.mp hlab
-      split
-      · rfl
-      · exact Call.value_congr _ (hr hres) (ho hout)
-    · exact ⟨fun hlab => absurd (lo_join.mp hlab).1 hsk,
-        ask_agree_high (c₁ := sig.call args e₁) (c₂ := sig.call args e₂) hw rfl _ hsk⟩
+  | @match_ _ _ _ _ _ _ s _ _ ℓ _ hs _ h₁ h₂ hle ih₁ ih₂ => exact Flows.sound_match_ horacle hs h₁ h₂ hle ih₁ ih₂
+  | @ext _ _ _ sig args _ hin hl _ _ => exact Flows.sound_ext horacle hin hl
   | @extMut _ _ _ _ _ sig args _ _ _ hin hl _ _ hf _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
     simp only [Exp.denote, Exp.elog]
@@ -844,38 +921,14 @@ theorem Flows.sound {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracl
   | mkFields ha hb =>
     intro e₁ e₂ w₁ w₂ he hw
     exact .of _ ⟨hb.agree (ha.agree he), hw⟩
-  | @mkPair _ _ _ _ _ args _ _ ha =>
-    intro e₁ e₂ w₁ w₂ he hw
-    have hh := ha.agree he
-    refine .of _ ⟨?_, hw⟩
-    simp only [Exp.denote]
-    generalize args.denote e₁ = v₁ at hh ⊢
-    generalize args.denote e₂ = v₂ at hh ⊢
-    cases v₁ with | cons x v₁ => cases v₁ with | cons y v₁ =>
-    cases v₂ with | cons x' v₂ => cases v₂ with | cons y' v₂ =>
-    exact ⟨hh.1, hh.2.1⟩
+  | @mkPair _ _ _ _ _ args _ _ ha => exact Flows.sound_mkPair args ha
   | read hp =>
     intro e₁ e₂ w₁ w₂ he hw
     exact .of _ ⟨hp.agree he, hw⟩
   | assign ha hp _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
     exact ih (hp.agree he (ha.agree he)) hw
-  | @case _ _ _ _ _ _ _ s sp _ _ ℓ _ hs _ h₁ h₂ hle ih₁ ih₂ =>
-    intro e₁ e₂ w₁ w₂ he hw
-    by_cases hl : lo o ℓ
-    · have hse := hs.eq he hl
-      simp only [Exp.denote, Exp.elog, hse]
-      cases sp.split (s.denote e₂) <;> simp only [Sum.elim_inl, Sum.elim_inr]
-      · exact ih₁ ⟨fun _ => rfl, he⟩ hw
-      · exact ih₂ ⟨fun _ => rfl, he⟩ hw
-    · have hpc' := fun pc' => not_lo_join_r (o := o) (pc := pc') hl
-      have hh := hle.high hl
-      cases hc1 : sp.split (s.denote e₁) <;> cases hc2 : sp.split (s.denote e₂) <;>
-        simp only [Exp.denote, Exp.elog, hc1, hc2, Sum.elim_inl, Sum.elim_inr]
-      · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₁.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₁.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
-      · exact outcome_high (h₂.confined (hpc' _) oracle₁ _ w₁) (h₂.confined (hpc' _) oracle₂ _ w₂) hw (hh _ _)
+  | @case _ _ _ _ _ _ _ s sp _ _ ℓ _ hs _ h₁ h₂ hle ih₁ ih₂ => exact Flows.sound_case horacle hs h₁ h₂ hle ih₁ ih₂
   | put hp hi ha hw' _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
     exact ih (hw'.agree he fun hl => by

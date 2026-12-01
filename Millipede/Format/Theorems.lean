@@ -182,6 +182,108 @@ def Sound (f : Fmt) (t : Nat) (bs : List UInt8) (v : Val) (r : List UInt8) : Pro
   f.okT t v = true ∧ ∃ pre, bs = pre ++ r ∧ pre.length = (f.writeT t v).length ∧
     (f.canonical = true → pre = f.writeT t v)
 
+/-- A description `f` parses soundly when every successful parse at any offset, input and result
+passes `Sound`. -/
+def ParseSound (f : Fmt) : Prop :=
+  ∀ (t : Nat) (bs : List UInt8) (v : Val) (r : List UInt8), f.parseT t bs = some (v, r) → f.Sound t bs v r
+
+/-- A parse of a pair is sound when the parses of its parts are. -/
+theorem parseT_sound_pair (a b : Fmt) (iha : a.ParseSound) (ihb : b.ParseSound) : (Fmt.pair a b).ParseSound := by
+  intro t bs v r h
+  simp only [parseT] at h
+  split at h; · cases h
+  rename_i va r₁ ha
+  split at h; · cases h
+  rename_i vb r₂ hb
+  cases h
+  obtain ⟨hoa, pa, rfl, hla, hca⟩ := iha _ _ _ _ ha
+  obtain ⟨hob, pb, rfl, hlb, hcb⟩ := ihb _ _ _ _ hb
+  refine ⟨by simp [okT, hoa, hob], pa ++ pb, by simp, by simp [writeT, hla, hlb], fun hc => ?_⟩
+  simp only [canonical, Bool.and_eq_true] at hc
+  simp [writeT, hca hc.1, hcb hc.2]
+
+/-- A parse of a length-prefixed byte string is sound when the parses of its parts are. -/
+theorem parseT_sound_lbytes (k : Nat) (e : Endian) (m : Nat) : (Fmt.lbytes k e m).ParseSound := by
+  intro t bs v r h
+  simp only [parseT] at h
+  split at h; · cases h
+  rename_i n r₁ hr
+  split at h <;> cases h
+  rename_i hn
+  obtain ⟨hk, rfl⟩ := readUint_some hr
+  have hl : (r₁.take n).length = n := by simp; omega
+  refine ⟨by simp [okT, hl]; omega, encUint k e n ++ r₁.take n, by simp, ?_, ?_⟩ <;>
+    simp [writeT, hl]
+
+/-- A parse of a counted array is sound when the parses of its parts are. -/
+theorem parseT_sound_array (k : Nat) (e : Endian) (m : Nat) (f : Fmt) (ih : f.ParseSound) :
+    (Fmt.array k e m f).ParseSound := by
+  intro t bs v r h
+  simp only [parseT] at h
+  split at h; · cases h
+  rename_i c r₁ hr
+  by_cases hcm : c ≤ m
+  case neg => simp [hcm] at h
+  simp only [hcm, ite_true] at h
+  obtain ⟨hk, rfl⟩ := readUint_some hr
+  obtain ⟨hall, hcnt, pre, rfl, hl, hcan⟩ :=
+    parseItems_sound (w := writeT f 0) (c := f.canonical = true) (fun bs v r hp => ih _ _ _ _ hp)
+      _ _ _ _ h
+  subst hcnt
+  refine ⟨by simp [okT, hall, hk, hcm], encUint k e v.count ++ pre, by simp,
+    by simp [writeT, hl], fun hc => by simp [writeT, hcan (by simpa [canonical] using hc)]⟩
+
+/-- A parse of a length-prefixed sub-format is sound when the parses of its parts are. -/
+theorem parseT_sound_sized (k : Nat) (e : Endian) (m : Nat) (f : Fmt) (ih : f.ParseSound) :
+    (Fmt.sized k e m f).ParseSound := by
+  intro t bs v r h
+  simp only [parseT] at h
+  split at h; · cases h
+  rename_i n r₁ hr
+  split at h; rotate_left; · cases h
+  rename_i hn
+  split at h <;> (try cases h)
+  rename_i hp
+  obtain ⟨hk, rfl⟩ := readUint_some hr
+  obtain ⟨ho, pre, he, hl, hc⟩ := ih _ _ _ _ hp
+  rw [List.append_nil] at he
+  have hlen : (f.writeT 0 v).length = n := by
+    rw [← hl, ← he, List.length_take]; omega
+  refine ⟨by simp [okT, ho, hlen, hn.1, hk], encUint k e n ++ r₁.take n, by simp,
+    by simp [writeT, hlen]; omega, fun hc' => ?_⟩
+  simp only [canonical] at hc'
+  simp [writeT, hlen, he, hc hc']
+
+/-- A parse of a tagged union is sound when the parses of its parts are. -/
+theorem parseT_sound_union (k : Nat) (e : Endian) (arms : Fmt) (ih : arms.ParseSound) :
+    (Fmt.union k e arms).ParseSound := by
+  intro t bs v r h
+  simp only [parseT] at h
+  split at h; · cases h
+  rename_i tg r₁ hr
+  simp only [Option.map_eq_some_iff] at h
+  obtain ⟨⟨va, r₂⟩, ha, he⟩ := h
+  cases he
+  obtain ⟨hk, rfl⟩ := readUint_some hr
+  obtain ⟨hoa, pa, rfl, hla, hca⟩ := ih _ _ _ _ ha
+  exact ⟨by simp [okT, hk, hoa], encUint k e tg ++ pa, by simp, by simp [writeT, hla],
+    fun hc => by simp [writeT, hca (by simpa [canonical] using hc)]⟩
+
+/-- A parse of one arm of a union is sound when the parses of its parts are. -/
+theorem parseT_sound_arm (tag : Nat) (f rest : Fmt) (ihf : f.ParseSound) (ihr : rest.ParseSound) :
+    (Fmt.arm tag f rest).ParseSound := by
+  intro t bs v r h
+  simp only [parseT] at h
+  unfold Sound
+  simp only [okT, writeT, canonical, Bool.and_eq_true]
+  split at h <;> rename_i ht
+  · obtain ⟨ho, pre, he, hl, hc⟩ := ihf _ _ _ _ h
+    simp only [ite_eq_left ht]
+    exact ⟨ho, pre, he, hl, fun hc' => hc hc'.1⟩
+  · obtain ⟨ho, pre, he, hl, hc⟩ := ihr _ _ _ _ h
+    simp only [ite_eq_right ht]
+    exact ⟨ho, pre, he, hl, fun hc' => hc hc'.2⟩
+
 theorem parseT_sound (f : Fmt) (t : Nat) (bs : List UInt8) (v : Val) (r : List UInt8)
     (h : f.parseT t bs = some (v, r)) : f.Sound t bs v r := by
   induction f generalizing t bs v r with
@@ -210,81 +312,12 @@ theorem parseT_sound (f : Fmt) (t : Nat) (bs : List UInt8) (v : Val) (r : List U
     simp only [parseT, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨by simp [okT], [], by simp, by simp [writeT], by simp [writeT]⟩
-  | pair a b iha ihb =>
-    simp only [parseT] at h
-    split at h; · cases h
-    rename_i va r₁ ha
-    split at h; · cases h
-    rename_i vb r₂ hb
-    cases h
-    obtain ⟨hoa, pa, rfl, hla, hca⟩ := iha _ _ _ _ ha
-    obtain ⟨hob, pb, rfl, hlb, hcb⟩ := ihb _ _ _ _ hb
-    refine ⟨by simp [okT, hoa, hob], pa ++ pb, by simp, by simp [writeT, hla, hlb], fun hc => ?_⟩
-    simp only [canonical, Bool.and_eq_true] at hc
-    simp [writeT, hca hc.1, hcb hc.2]
-  | lbytes k e m =>
-    simp only [parseT] at h
-    split at h; · cases h
-    rename_i n r₁ hr
-    split at h <;> cases h
-    rename_i hn
-    obtain ⟨hk, rfl⟩ := readUint_some hr
-    have hl : (r₁.take n).length = n := by simp; omega
-    refine ⟨by simp [okT, hl]; omega, encUint k e n ++ r₁.take n, by simp, ?_, ?_⟩ <;>
-      simp [writeT, hl]
-  | array k e m f ih =>
-    simp only [parseT] at h
-    split at h; · cases h
-    rename_i c r₁ hr
-    by_cases hcm : c ≤ m
-    case neg => simp [hcm] at h
-    simp only [hcm, ite_true] at h
-    obtain ⟨hk, rfl⟩ := readUint_some hr
-    obtain ⟨hall, hcnt, pre, rfl, hl, hcan⟩ :=
-      parseItems_sound (w := writeT f 0) (c := f.canonical = true) (fun bs v r hp => ih _ _ _ _ hp)
-        _ _ _ _ h
-    subst hcnt
-    refine ⟨by simp [okT, hall, hk, hcm], encUint k e v.count ++ pre, by simp,
-      by simp [writeT, hl], fun hc => by simp [writeT, hcan (by simpa [canonical] using hc)]⟩
-  | sized k e m f ih =>
-    simp only [parseT] at h
-    split at h; · cases h
-    rename_i n r₁ hr
-    split at h; rotate_left; · cases h
-    rename_i hn
-    split at h <;> (try cases h)
-    rename_i hp
-    obtain ⟨hk, rfl⟩ := readUint_some hr
-    obtain ⟨ho, pre, he, hl, hc⟩ := ih _ _ _ _ hp
-    rw [List.append_nil] at he
-    have hlen : (f.writeT 0 v).length = n := by
-      rw [← hl, ← he, List.length_take]; omega
-    refine ⟨by simp [okT, ho, hlen, hn.1, hk], encUint k e n ++ r₁.take n, by simp,
-      by simp [writeT, hlen]; omega, fun hc' => ?_⟩
-    simp only [canonical] at hc'
-    simp [writeT, hlen, he, hc hc']
-  | union k e arms ih =>
-    simp only [parseT] at h
-    split at h; · cases h
-    rename_i tg r₁ hr
-    simp only [Option.map_eq_some_iff] at h
-    obtain ⟨⟨va, r₂⟩, ha, he⟩ := h
-    cases he
-    obtain ⟨hk, rfl⟩ := readUint_some hr
-    obtain ⟨hoa, pa, rfl, hla, hca⟩ := ih _ _ _ _ ha
-    exact ⟨by simp [okT, hk, hoa], encUint k e tg ++ pa, by simp, by simp [writeT, hla],
-      fun hc => by simp [writeT, hca (by simpa [canonical] using hc)]⟩
-  | arm tag f rest ihf ihr =>
-    simp only [parseT] at h
-    unfold Sound
-    simp only [okT, writeT, canonical, Bool.and_eq_true]
-    split at h <;> rename_i ht
-    · obtain ⟨ho, pre, he, hl, hc⟩ := ihf _ _ _ _ h
-      simp only [ite_eq_left ht]
-      exact ⟨ho, pre, he, hl, fun hc' => hc hc'.1⟩
-    · obtain ⟨ho, pre, he, hl, hc⟩ := ihr _ _ _ _ h
-      simp only [ite_eq_right ht]
-      exact ⟨ho, pre, he, hl, fun hc' => hc hc'.2⟩
+  | pair a b iha ihb => exact parseT_sound_pair a b iha ihb t bs v r h
+  | lbytes k e m => exact parseT_sound_lbytes k e m t bs v r h
+  | array k e m f ih => exact parseT_sound_array k e m f ih t bs v r h
+  | sized k e m f ih => exact parseT_sound_sized k e m f ih t bs v r h
+  | union k e arms ih => exact parseT_sound_union k e arms ih t bs v r h
+  | arm tag f rest ihf ihr => exact parseT_sound_arm tag f rest ihf ihr t bs v r h
   | noArm => simp [parseT] at h
 
 theorem checkT_eq (f : Fmt) (t : Nat) (bs : List UInt8) :

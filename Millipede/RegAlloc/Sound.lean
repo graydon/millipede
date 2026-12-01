@@ -349,6 +349,20 @@ theorem memOk_eq {M : LocMap} {f g : Frame} (hA : Agree M f g) (D : UInt64) (Z :
   case store.store => rw [opOk_eval hA h.1.1.2, h.1.1.1.1, h.1.1.1.2]
   case ext.ext => exact extsOk_memOk hA D Z h.1.2
 
+/-- A move and its rewrite leave the source and target frames in agreement under the next
+position's map, either because the move copies a value into a location that receives it or because
+it is a self-move whose slot is dead. -/
+theorem mov_agree {M M₁ : LocMap} {f g : Frame} {x x' : Nat} {a a' : Operand} (hA : Agree M f g)
+    (hins : opOk M a a' = true ∧ defOk M M₁ x x' (fun l => a' == Operand.slot l) = true ∨
+      (a' == Operand.slot x') = true ∧ nopOk M M₁ x = true) :
+    Agree M₁ (f.set x (a.eval f)) (g.set x' (a'.eval g)) := by
+  rcases hins with hins | ⟨ha, hn⟩
+  · simp only [opOk_eval hA hins.1]
+    exact defOk_agree hA hins.2 fun l hl => by
+      simp only [beq_iff_eq] at hl; rw [← opOk_eval hA hins.1, hl]; rfl
+  · simp only [beq_iff_eq] at ha; subst ha
+    simp only [Operand.eval, Frame.set_self]; exact nopOk_agree _ hA hn
+
 /-- A source step from related states is matched by one target step to related states. -/
 theorem step_sim (hc : Checked P P' maps) {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s t s' : Lin.State}
     (hR : Rel P maps s t) (hs : Lin.step costModel D P oracle s = some s') :
@@ -381,12 +395,7 @@ theorem step_sim (hc : Checked P P' maps) {costModel : CostModel} {D : UInt64} {
     subst hex
     refine ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, hS⟩
     simp only [Bool.or_eq_true, Bool.and_eq_true] at hins
-    rcases hins with hins | ⟨ha, hn⟩
-    · simp only [opOk_eval hA hins.1]
-      exact defOk_agree hA hins.2 fun l hl => by
-        simp only [beq_iff_eq] at hl; rw [← opOk_eval hA hins.1, hl]; rfl
-    · simp only [beq_iff_eq] at ha; subst ha
-      simp only [Operand.eval, Frame.set_self]; exact nopOk_agree _ hA hn
+    exact mov_agree hA hins
   case bin.mov op x a b x' a' =>
     subst hex
     obtain ⟨ha, hn⟩ := hins
