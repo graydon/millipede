@@ -22,11 +22,18 @@ The footprint `Exp.footprint e` is the bytes of the values bound at once while `
 as `Shape.size` says, along the worst path and summed along nested calls. A reference binder
 counts as 16 bytes, which covers its one or two addresses.
 
+The own data `Exp.ownData e` is the bytes of the stack block that an activation running `e` holds
+for its memory-resident locals and the copies of its call arguments and results, with no callee's
+data counted. `Exp.stackOwn frameModel e` adds each activation's own data to its frame, so it is
+the stack measure for a layout in which every activation keeps its data in its own block.
+
 ## Theorem map
 
 The file defines quantities and proves only small facts about them. `ctxSlotW_le_paramSlotW`
 bounds a context's slots by its parameters' slots, and `ExtSig.cStack_of_cList` says that an
 extern that is not a C function uses no stack below the caller's frame.
+`Exp.stack_le_stackOwn` says that the measure with own data bounds the one without, from
+`Exp.stackBytes_le_ownStackBytes`.
 -/
 
 namespace Millipede
@@ -241,5 +248,96 @@ def Exp.footprint : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t 
   | _, _, .guard _ => 0
   | _, _, .loop (s := s) _ _ _ c body k =>
     max (Ty.usize.size + s.size + max c.footprint body.footprint) (s.size + k.footprint)
+
+/-! ## Own data -/
+
+/-- The bytes of an activation's own data block when `e` runs: the memory-resident locals and the
+temporaries of its calls, along the worst path, with no callee's body counted. A call counts the
+copies of its arguments and its result, and a borrow counts the 16 bytes that hold one or two
+addresses. Each activation's stack block holds its own data, so a callee's data is counted by the
+stack measure `Exp.ownStackBytes` instead. -/
+def Exp.ownData : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
+  | _, _, .atom _ => 0
+  | _, _, .let_ (s := s) e₁ e₂ => s.size + max e₁.ownData e₂.ownData
+  | _, _, .ite _ e₁ e₂ => max e₁.ownData e₂.ownData
+  | _, _, .prim _ _ => 0
+  | _, _, .callB (ps := ps) (r := r) _ _ _ => ctxBytes ps + r.size
+  | _, _, .ok _ => 0
+  | _, _, .err _ => 0
+  | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
+    (Ty.result ε α).size + max (ε.size + eE.ownData) (α.size + eO.ownData)
+  | _, _, .ext _ _ => 0
+  | _, _, .extMut _ _ k => 8 + k.ownData
+  | _, _, .mk _ _ => 0
+  | _, _, .read _ => 0
+  | _, _, .assign (t := t) _ _ k => max t.size k.ownData
+  | _, _, .case (t := t) (p := pt) (q := qt) _ _ eP eQ =>
+    t.size + max (pt.size + eP.ownData) (qt.size + eQ.ownData)
+  | _, _, .put (t := t) _ _ _ k => max t.size k.ownData
+  | _, _, .take (t := t) (dflt := _) _ _ k => t.size + k.ownData
+  | _, _, .borrowShr (u := u) _ body k => 16 + u.size + max body.ownData k.ownData
+  | _, _, .borrowMut (u := u) _ body k => 16 + u.size + max body.ownData k.ownData
+  | _, _, .callRefB (r := r) _ _ _ args k => args.bytes + r.size + k.ownData
+  | _, _, .call (ps := ps) (r := r) _ _ => ctxBytes ps + r.size
+  | _, _, .callRef (r := r) _ args k => args.bytes + r.size + k.ownData
+  | _, _, .guard _ => 0
+  | _, _, .loop (s := s) _ _ _ c body k =>
+    s.size + max (17 + s.size + max c.ownData body.ownData) k.ownData
+
+/-- The stack bytes used by the calls inside `e` beyond the frame and own data of the activation
+that runs `e`, when each activation's block holds its own data. It is `Exp.stackBytes` with each
+inline callee's own data added to its frame. -/
+def Exp.ownStackBytes (frameModel : FrameModel) :
+    {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
+  | _, _, .atom _ => 0
+  | _, _, .let_ e₁ e₂ => max (e₁.ownStackBytes frameModel) (e₂.ownStackBytes frameModel)
+  | _, _, .ite _ e₁ e₂ => max (e₁.ownStackBytes frameModel) (e₂.ownStackBytes frameModel)
+  | _, _, .prim _ _ => 0
+  | _, _, .callB _ body _ =>
+    frameModel.frame (frameWords (calleeWords body)) + body.ownData + body.ownStackBytes frameModel
+  | _, _, .ok _ => 0
+  | _, _, .err _ => 0
+  | _, _, .match_ _ eE eO => max (eE.ownStackBytes frameModel) (eO.ownStackBytes frameModel)
+  | _, _, .ext sig _ => sig.cStack
+  | _, _, .extMut sig _ k => max sig.cStack (k.ownStackBytes frameModel)
+  | _, _, .mk _ _ => 0
+  | _, _, .read _ => 0
+  | _, _, .assign _ _ k => k.ownStackBytes frameModel
+  | _, _, .case _ _ eP eQ => max (eP.ownStackBytes frameModel) (eQ.ownStackBytes frameModel)
+  | _, _, .put _ _ _ k => k.ownStackBytes frameModel
+  | _, _, .take (dflt := _) _ _ k => k.ownStackBytes frameModel
+  | _, _, .borrowShr _ body k => max (body.ownStackBytes frameModel) (k.ownStackBytes frameModel)
+  | _, _, .borrowMut _ body k => max (body.ownStackBytes frameModel) (k.ownStackBytes frameModel)
+  | _, _, .callRefB _ _ body _ k =>
+    max (frameModel.frame (frameWords (calleeWords body)) + body.ownData +
+        body.ownStackBytes frameModel)
+      (k.ownStackBytes frameModel)
+  | _, _, .call _ _ => 0
+  | _, _, .callRef _ _ k => k.ownStackBytes frameModel
+  | _, _, .guard _ => 0
+  | _, _, .loop _ _ _ c body k =>
+    max (max (c.ownStackBytes frameModel) (body.ownStackBytes frameModel))
+      (k.ownStackBytes frameModel)
+
+/-- The static stack measure when each activation's block holds its own data: the frame that runs
+`e`, its own data, and the calls inside it with their frames and own data. -/
+def Exp.stackOwn {varTypes : List Ty} {t : Ty} (frameModel : FrameModel)
+    (e : Exp fnSigs varTypes t) : Nat :=
+  frameModel.frame (frameWords (ctxSlotW varTypes + e.slotWords)) + e.ownData +
+    e.ownStackBytes frameModel
+
+/-- The callees' stack with own data is at least their stack without it, because the two measures
+recurse alike and the first adds each callee's own data. -/
+theorem Exp.stackBytes_le_ownStackBytes (frameModel : FrameModel) :
+    ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t),
+      e.stackBytes frameModel ≤ e.ownStackBytes frameModel := by
+  intro varTypes t e
+  induction e <;> simp only [Exp.stackBytes, Exp.ownStackBytes] <;> omega
+
+/-- The stack measure with own data bounds the stack measure without it. -/
+theorem Exp.stack_le_stackOwn {varTypes : List Ty} {t : Ty} (frameModel : FrameModel)
+    (e : Exp fnSigs varTypes t) : e.stack frameModel ≤ e.stackOwn frameModel := by
+  have := e.stackBytes_le_ownStackBytes frameModel
+  simp only [Exp.stack, Exp.stackOwn]; omega
 
 end Millipede

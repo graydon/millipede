@@ -152,3 +152,4 @@ public import Tests.LibProgram
 public import Tests.LibClash
 public import Tests.ModuleReturns
 public import Tests.Sep.Private
+public import Tests.StackOracle
