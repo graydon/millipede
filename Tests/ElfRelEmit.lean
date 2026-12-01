@@ -170,6 +170,10 @@ def add2Objs : Except String (List (String × Obj)) := do
 /-- A function of three word parameters whose result shows the order in which they arrive. -/
 mp def mix3 (a b c : UInt64) : UInt64 := a *% 100 +% b *% 10 +% c
 
+/-- A function with a word parameter, an array parameter and a second word parameter, whose result
+shows which words arrive. -/
+mp def memMix (x : UInt64) (a : Arr UInt64 4) (y : UInt64) : UInt64 := x *% 100 +% a[1] *% 10 +% y
+
 /-- The objects of the x64 module of `mix3`, added to the program of Tests/Sep/C.lean as a function
 that nothing calls, under the standard convention: its function, its buffers, its entry stub and a
 data region of its memory need. -/
@@ -186,6 +190,23 @@ def mix3Objs : Except String (List (String × Obj)) := do
   match out.fobjs, out.cobjs with
   | [f], [st] => pure [("mix3f-x64", f), ("mix3d-x64", out.dobj), ("mix3s-x64", st), ("mix3r-x64", region)]
   | _, _ => throw "mix3: not one function and one stub"
+
+/-- The objects of the x64 module of `memMix`, built as those of `mix3` are, named `memf`, `memd`,
+`mems` and `memr`. -/
+def memMixObjs : Except String (List (String × Obj)) := do
+  let o : Compile.Options := { abi := true }
+  let some T := Mod.Tgt.of? x64Linux o | throw "memMix: no x64 target"
+  let srcs ← Mod.driverSplit o Tests.Sep.Modular.modOfName "top"
+    [⟨"Millipede.ElfRel.Emit.memMix", _, _, memMix.exp⟩] Tests.Sep.C.prog x64Linux
+  let outs ← Mod.compileAll T o srcs
+  let some out := outs.find? (·.exports.any (·.name == "Millipede.ElfRel.Emit.memMix"))
+    | throw "memMix: no module exports it"
+  let region ← Asm.assembleObj X64.asm [Sel.memSym]
+    (Mod.regionPart (A := X64.arch) (max 8 ((out.exports.head?.map (·.memNeed)).getD 0)))
+  match out.fobjs, out.cobjs with
+  | [f], [st] => pure [("memf-x64", f), ("memd-x64", out.dobj), ("mems-x64", st), ("memr-x64", region)]
+  | [f], [] => pure [("memf-x64", f), ("memd-x64", out.dobj), ("memr-x64", region)]
+  | _, _ => throw "memMix: unexpected objects"
 
 /-- The programs whose objects the script links with the system linker. -/
 def programs : List String := ["hello", "sum", "revchunks"]
@@ -204,6 +225,9 @@ def emitWith (dir : System.FilePath) (s : Seed)
   match mix3Objs with
   | .ok objs => for (name, o) in objs do unless ← writeObj dir s x64 name o do bad := bad + 1
   | .error e => IO.println s!"emit mix3: {e}"; bad := bad + 1
+  match memMixObjs with
+  | .ok objs => for (name, o) in objs do unless ← writeObj dir s x64 name o do bad := bad + 1
+  | .error e => IO.println s!"emit memMix: {e}"; bad := bad + 1
   for (name, m, o, entry, exe) in progs do
     unless ← writeObj dir s m name o do bad := bad + 1
     IO.FS.writeFile (dir / s!"{name}.entry") (entry ++ "\n")

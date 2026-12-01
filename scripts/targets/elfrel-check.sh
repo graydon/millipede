@@ -22,6 +22,9 @@
 #     source parameters, and a C object whose `_start` calls the entry of
 #     `hello` is linked with that program's object; all three run as expected. No compiled program's object has an undefined
 #     symbol, since compiled code calls nothing outside itself.
+#     A function `memMix` with a by-value array parameter between two word parameters is called
+#     through its stub with the two words; the array is read from the data region, where C stored it
+#     (exit 173).
 # With --selftest, every seeded bug of Tests/ElfRelEmit.lean must make at least one of these
 # checks fail, and the script prints which ones.
 # Exit status 0 means every check passed.
@@ -304,6 +307,25 @@ C
     got=$(run "$d/callmix3.exe" "" x64)
     [ "$got" = "|exit 123" ] || echo "FAIL[c-order]: '$got', expected exit 123"
   fi
+  # 4. C: a by-value array parameter lives in the module's data region, after the region's first
+  # word, and the stub passes only the word parameters (x, y) in C's order
+  cat > "$d/callmem.c" <<'C'
+long mpc_Millipede_ElfRel_Emit_memMix(long x, long y);
+extern char mp_mem[];
+void _start(void) {
+  ((long *)mp_mem)[2] = 7;
+  long r = mpc_Millipede_ElfRel_Emit_memMix(1, 3);
+  __asm__ volatile("syscall" :: "a"(60L), "D"(r));
+  for (;;) {}
+}
+C
+  "$CC_X64" $CFLAGS -o "$d/callmem.co" "$d/callmem.c"
+  "$LD_X64" -static -e _start -o "$d/callmem.exe" "$d/callmem.co" "$d"/mem[fdsr]-x64.o 2>/dev/null \
+    || echo "FAIL[c-memparam]: x64 link"
+  if [ -x "$d/callmem.exe" ]; then
+    got=$(run "$d/callmem.exe" "" x64)
+    [ "$got" = "|exit 173" ] || echo "FAIL[c-memparam]: '$got', expected exit 173"
+  fi
   # 4. C: C calls the entry of a compiled program
   for arch in x64 a64; do
     entry=$(cat "$d/hello-$arch.entry")
@@ -353,7 +375,7 @@ if [ -n "$out" ]; then
 else
   note "$(ls "$base"/*.o | wc -l) objects: readelf and llvm-readobj accept them, the model and the Python reader read each as the object written, and the section flags are those of GNU as"
   note "hello, sum, revchunks: GNU ld and ld.lld executables behave as Millipede's own (x64 and arm64)"
-  note "C: Millipede code calls c_add (exit 42), C calls a module's add2 through its stub (exit 42, x64) and mix3(1, 2, 3) of a source module (exit 123, x64), and a C _start calls hello's entry (both machines)"
+  note "C: Millipede code calls c_add (exit 42), C calls a module's add2 through its stub (exit 42, x64), mix3(1, 2, 3) of a source module (exit 123, x64) and memMix(1, 3) with an array parameter in the data region (exit 173, x64), and a C _start calls hello's entry (both machines)"
 fi
 
 if [ "$selftest" = 1 ]; then
