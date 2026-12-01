@@ -23,35 +23,41 @@ a theorem proves it or when it is listed here.
   ends and meets its imports' preconditions from every entry that meets its safety precondition
   `SafePre` (the arguments denote and the body is safe from what they denote), so a C caller can
   establish the export's `Part.Dom` from the source `requires` (`SrcPre.safePre`) and an importing
-  module from its own Core call. It covers
-  exports whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), at most five words.
-  It asks that C calls the export through its stub, whose check makes every pair of the entry map
-  pin a C argument word (`Part.allocEntry`), that the functions of `extras` are coherent (`FnTable.Coh`,
-  which no Bool check can decide because a Core call site holds its callee's `requires` as a
-  proposition, so `Exp` has no decidable equality), and that
-  each import is an export that can stand for its signature (`ImpShape`), as the link establishes of
-  every compiled export, so it reads its argument words where its signature's entry map puts them
-  (`impsReadSig_of`). `srcPreDom_of`
-  (Millipede/Link/SrcDom.lean) proves it from `ExportRun.Statement`, which `exportRun_of` proves from the open `OpenLower.Statement`.
+  module from its own Core call. It covers exports whose parameters are words kept in frame slots
+  (`ExportSrc.SlotWords`), at most five words. It asks that C calls the export through its stub,
+  whose check makes every pair of the entry map pin a C argument word (`Part.allocEntry`), that the
+  functions of `extras` are coherent (`FnTable.Coh`, which no Bool check can decide because a Core
+  call site holds its callee's `requires` as a proposition, so `Exp` has no decidable equality),
+  and that each import is an export that can stand for its signature (`ImpShape`), so it reads its
+  argument words where its signature's entry map puts them (`impsReadSig_of`). It also asks that
+  the export's body passes the well-formedness and certification checks (`ExportBody`), which no
+  driver check gives for an added function, and that the region base passed by C leaves room for
+  the frame, the result and the body's memory inside the data region (`BaseRoom`), because a Lin
+  access outside the data region is stuck and the call would not end. `srcPreDom_of`
+  (Millipede/Link/SrcDom.lean) proves it from `ExportRun.Statement`, which `exportRun_of` proves
+  from the open `OpenLower.Statement`.
 - `Comp.X64.ExportRun.Statement` — Millipede/Link/SrcDom.lean — that the open call of an export in
   the module's view before the passes ends and meets its imports' preconditions from every entry
-  that meets `SafePre`. `exportRun_of` (Millipede/Link/SrcOpenLower.lean) proves it from
-  `OpenLower.Statement`, which holds all that blocks it.
-- `Comp.X64.OpenLower.Statement` — Millipede/Link/SrcOpenLower.lean — that in `openProg`, the
-  whole program's linearized table with the added functions, the calls of imports match the imports
-  of a name map (`Lin.ImpsMatch`), and that the open Flat run of the export's body (`onextN`,
-  Millipede/Link/FlatOpen.lean) ends inside the data region with every import call meeting the
-  import's precondition (`OpenEndsAt`). `exportRun_of` proves `ExportRun.Statement` from it, with
-  `openLower_prog` (Millipede/Link/SrcOpenProg.lean) for the rest: the view renumbers into
-  `openProg` by the driver's per-module check `Mod.openCheck`, and `openProg` holds the body compiled
-  and a self-jump. Two things block it. `Lin.ImpsMatch`, keyed by the hoisted callee, asks that each
-  compiled call in `openProg` of an imported callee is a call of an import `im.before E` whose `im`
-  has an `ImpSrc` contract for the callee's body, reads its words where its entry map `E` puts them
-  and has the entry pins, which asks to follow hoisted callees through the compile. The run is
-  `lowerM_sound` in the open run setting `openRun`; `ImpSrc.hookSound` (Millipede/Link/SrcOpen.lean)
-  gives its `Exp.HookOk` premise from those facts, with the importer's argument words from
-  `mhyp_importArgs`, but carrying the export's entry facts (`ExportEntry`) and the end of the run to
-  `OpenEndsAt` through `ReachL.onextN` is not yet written.
+  that meets `SafePre`, `ExportBody` and `BaseRoom`. `exportRun_of`
+  (Millipede/Link/SrcOpenLower.lean) proves it from `OpenLower.Statement`, which holds all that
+  blocks it.
+- `Comp.X64.OpenLower.Statement` — Millipede/Link/SrcOpenLower.lean — that a callee map `imps`
+  exists whose hooked callees are exactly the calls of imports in `openProg`, the whole program's
+  linearized table with the added functions (`Lin.ImpsMatch`), whose every hooked callee is
+  `im.before E` of an import with an `ImpSrc` contract for the callee's body, a pinned entry map
+  `E` and at most five parameters (`ImpHooks`), and of which the export's body calls no hooked
+  callee by reference (`Exp.RefUnhooked`). Given such a map, `openEndsAt_of` proves that the open
+  Flat run of the export's body ends inside the data region with every import call meeting the
+  import's precondition. Two things block it. `Lin.ImpsMatch` is keyed by the whole Flat callee,
+  name included, while `Lin.Compiled` matches functions only up to their names (`Lin.Agrees`), so
+  an import and an own function with the same frame, code and return operands make the map both
+  hook and not hook one callee, and the statement is false for such a program. And
+  `ImpsFromSrc` does not tie an import's `ImpSrc` source to the function that `openProg` compiles
+  at that import's number, while `ImpHooks` asks `src.fn = f` of every Core function `f` that
+  lowers to a hooked callee, which several Core functions can do. The next step is to key the lift
+  by the called number (or add a driver check that an import's code occurs once in `openProg`), to
+  tie each import's `ImpSrc` to the added function its signature names, and to ask `ImpHooks` only
+  at the call sites of the export's body, whose callees `FnTable.Coh` fixes.
 - The constant-buffer hypothesis of `Comp.X64.objLinkC_sound` — Millipede/Link/CCompile.lean —
   that no C call of the compiled program passes a constant buffer, which `CFnsOf.noConst` needs
   because `ccallSim` does not follow the call block's `lea` of the buffer's address. Lifting it

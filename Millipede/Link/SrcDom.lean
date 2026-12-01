@@ -51,19 +51,24 @@ Each import is a compiled export of some source whose outcome is one its Core fu
 (`ImpsFromSrc`, with `ImpSrc.core`), holding the Core value where the lowering's return convention
 puts it (`ExportSrc.RetAt`). The claim follows from the open lowering of the export
 (`OpenLower.Statement`, by `exportRun_of` in SrcOpenLower.lean), which lifts an open Flat run of the
-export's body to this call. -/
+export's body to this call. The body passes the borrow checker and carries its certificates
+(`ExportBody`), which no check of the driver gives for an added function, and the region base has
+room for the frame and the body's memory need inside the data region (`BaseRoom`), because the
+lowered body addresses that memory from the base and a Lin access outside the data region gets
+stuck. -/
 def ExportRun.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
     (I : List Imp),
     Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts) → P ∈ parts → P.Compiled →
-    extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords →
+    extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords → ExportBody src →
     P.out.exports[j]? = some sg → sg.name = src.fn.name →
     Mod.cCallable P.k (Mod.argWordsAt P.s.words P.base (P.base + j) - FR)
       (P.s.wordFns.contains sg.name) sg = true →
     D.toNat + M < 2 ^ 64 → ImpsFromSrc P.k D M I → ImpsReadSig P.out.imports I → I.length = P.base →
     src.words ≤ 5 →
     ∀ oracle (ws : List UInt64) (base : UInt64) h w, SafePre src D M oracle ws h w →
+      BaseRoom src D M base →
       ∃ fn : Lin.Fn, P.passes.p[j]? = some fn ∧ P.exported j fn = true ∧
       ∃ (out : Outcome) (clk : Nat),
         OReturns Millipede.X64.costModel D (P.viewPre M) (impsBefore P.passes.maps I) oracle (P.base + j)
@@ -145,15 +150,15 @@ their pinned locations (`argsAt_exists`). The passes carry the open call to that
 (`Part.allocCall`), and `Part.dom_of_ends` turns its end into the domain. -/
 theorem srcPreDom_of (hcall : ExportRun.Statement) :
     SrcPreDom.Statement := by
-  intro o modOf top extras p parts P src j sg D M imps hsplit hP hC hx hcoh hslot hexp hsrc hstub hD hI
-    hshape himps hwords oracle b ws base h w hpre
+  intro o modOf top extras p parts P src j sg D M imps hsplit hP hC hx hcoh hslot hbody hexp hsrc hstub
+    hD hI hshape himps hwords oracle b ws base h w hpre hroom
   -- the link's imports read their words where their signatures' entry maps put them
   have hread := impsReadSig_of hshape
   have hlen : (imps.map (Export.imp P.k)).length = P.base := by simp [himps]
   -- the open call before the passes
   obtain ⟨fn, hfn, -, out, clk, hO, hM⟩ :=
-    hcall o modOf top extras p parts P src j sg D M (imps.map (Export.imp P.k)) hsplit hP hC hx hcoh hslot hexp hsrc hstub hD hI
-      hread hlen hwords oracle ws base h w hpre
+    hcall o modOf top extras p parts P src j sg D M (imps.map (Export.imp P.k)) hsplit hP hC hx hcoh hslot hbody hexp hsrc hstub hD
+      hI hread hlen hwords oracle ws base h w hpre hroom
   have hlenPre : (impsBefore P.passes.maps (imps.map (Export.imp P.k))).length = P.base := by
     simp only [impsBefore, List.length_mapIdx, hlen]
   have hmoved := Part.impsBefore_moved hC M hlen hread

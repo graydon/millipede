@@ -454,6 +454,24 @@ structure Imp.ReadsAt (E : RegAlloc.LocMap) (n : Nat) (im : Imp) : Prop where
 def ImpsReadSig (sigs : List Mod.Sig) (I : List Imp) : Prop :=
   ∀ (g : Nat) (im : Imp) (sg : Mod.Sig), I[g]? = some im → sigs[g]? = some sg → im.ReadsAt sg.entry sg.rets
 
+/-- The facts about an export's body that the lowering's hypotheses need and that no check of the
+driver gives for an added function: the borrow checker accepts it, which gives the block rule and
+the borrow discipline, and its building blocks carry their certificates, which makes them lawful.
+This is proof-only evidence. -/
+structure ExportBody (src : ExportSrc) : Prop where
+  /-- the borrow checker accepts the body -/
+  wf : src.fn.body.wf = true
+  /-- the body's building blocks carry their certificates -/
+  certified : src.fn.body.certified = true
+
+/-- The region base `base` of a call of the export `src` leaves room for the callee's frame, its
+result and the memory its body needs, for parameters that are all words inside the data region of `M` bytes at `D`. The lowered body
+addresses that memory from `base`, and a Lin access outside the data region gets stuck, so no call
+from a base without room ends. This is proof-only evidence. -/
+def BaseRoom (src : ExportSrc) (D : UInt64) (M : Nat) (base : UInt64) : Prop :=
+  D.toNat ≤ base.toNat ∧
+    base.toNat + (ctxSize src.fn.params + src.fn.ret.size) + src.fn.body.memNeed ≤ D.toNat + M
+
 /-- The goal of the per-module source proof: an export of a compiled module ends and meets its
 imports' preconditions from every entry that meets its safety precondition `SafePre`, when each
 import is a compiled export whose precondition follows from its safety precondition and whose outcome is one its Core function gives (`ImpsFromSrc`). The
@@ -474,7 +492,10 @@ holds of it, with the number of word parameters that the stub assumes. The modul
 the exports `imps` that the link gives it, one per imported function, each of which can stand for
 its import's signature (`ImpShape`), as the link establishes of every compiled export. Such an
 import reads its argument words where its signature's entry map puts them (`impsReadSig_of`,
-SrcImps.lean), so allocation moves them from imports of the view before the passes.
+SrcImps.lean), so allocation moves them from imports of the view before the passes. The export's
+body passes the borrow checker and carries its certificates (`ExportBody`), and the region base
+leaves room for the export's frame and memory need inside the data region (`BaseRoom`), because the
+body addresses that memory from the base and an access outside the data region does not run.
 `srcPreDom_of` (SrcDom.lean) reduces it to the open call before the passes (`ExportRun.Statement`),
 with the export's number of argument words
 (`exportWords`) and the passes' keeping of one call (`Part.allocCall`). -/
@@ -483,7 +504,7 @@ def SrcPreDom.Statement : Prop :=
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
     (imps : List Export),
     Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts) → P ∈ parts → P.Compiled →
-    extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords →
+    extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords → ExportBody src →
     P.out.exports[j]? = some sg → sg.name = src.fn.name →
     Mod.cCallable P.k (Mod.argWordsAt P.s.words P.base (P.base + j) - FR)
       (P.s.wordFns.contains sg.name) sg = true →
@@ -491,6 +512,7 @@ def SrcPreDom.Statement : Prop :=
     (∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e) → imps.length = P.base →
     src.words ≤ 5 →
     ∀ oracle b (ws : List UInt64) (base : UInt64) h w, SafePre src D M oracle ws h w →
+      BaseRoom src D M base →
       P.Dom D M (imps.map (Export.imp P.k)) j oracle b (cArgWords src.kinds ws ++ [base]) h w
 
 end Millipede.Comp.X64
