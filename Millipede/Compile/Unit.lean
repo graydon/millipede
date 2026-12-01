@@ -66,8 +66,9 @@ deriving Repr, DecidableEq
 /-- A compilation unit whose candidates are held as `β`. `widths` are the widths of a size in bits
 of the targets the program is proved safe for, and `narrow` is the chain of `requires` that keeps
 it from the others, empty when it is proved for both. `opt` is the configuration of Core passes
-that the frontend was asked for, `externs` the extern symbols the program calls and `memBytes` the
-source program's static memory. -/
+that the frontend was asked for, `externs` the extern symbols the program calls, `cExts` the C
+functions among them with the cost and stack each declares, and `memBytes` the source program's
+static memory. -/
 structure UnitOf (β : Type) where
   name : String
   desc : String
@@ -75,6 +76,7 @@ structure UnitOf (β : Type) where
   widths : List Nat
   narrow : String
   externs : List String
+  cExts : List (String × CExt)
   memBytes : Nat
   opt : Opt.Config
   secs : List (UnitSec β)

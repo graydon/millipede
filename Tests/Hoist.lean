@@ -64,7 +64,7 @@ def flatSize : Flat.Stmt → Nat
 
 /-- The unit of `p` for x64 without Core passes, so that it has one candidate. -/
 def unitOf (p : Program) : CompUnit :=
-  { name := "dbl", desc := "", safeThm := "", widths := [32, 64], narrow := "", externs := p.externs, memBytes := p.memBytes,
+  { name := "dbl", desc := "", safeThm := "", widths := [32, 64], narrow := "", externs := p.externs, cExts := p.cExts, memBytes := p.memBytes,
     opt := Opt.Config.none,
     secs := [{ target := x64Linux.name, stack := 0, cost0 := 0, cost1 := 0,
                code := (Compile.front { opt := Opt.Config.none } p x64Linux).force }] }

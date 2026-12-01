@@ -273,14 +273,18 @@ def corruptions : List (String × List UInt8) :=
 #guard corruptions.all fun (_, c) => c != mixX64Bytes && (read x64 c).isNone
 
 /-- Variants that the writer never makes and the specification allows, each read as `mixX64`:
-`R_X86_64_PLT32`, a relocation section without `SHF_INFO_LINK`, `.note.GNU-stack` with the
+`R_X86_64_PC32` against the undefined `ext_fn`, a relocation section without `SHF_INFO_LINK`, `.note.GNU-stack` with the
 flags of `.comment`, and a function symbol of type `STT_NOTYPE`. -/
 def variants : List (String × List UInt8) :=
   let bs := mixX64Bytes
-  [ ("plt32", setField bs (relOff 1 8) 4 4),
+  [ ("pc32-undef", setField bs (relOff 1 8) 4 2),
     ("no-info-link", setField bs (shOff 9 8) 8 0),
     ("note-merge", setField bs (shOff 5 8) 8 0x30),
     ("notype", setField bs (symOff 3 4) 1 0x10) ]
+
+-- the writer gives `R_X86_64_PC32` to `l_str`, which `mixX64` defines, and `R_X86_64_PLT32` to
+-- the undefined `ext_fn`
+#guard fieldAt mixX64Bytes (relOff 0 8) 4 == 2 && fieldAt mixX64Bytes (relOff 1 8) 4 == 4
 
 #guard variants.all fun (_, c) => c != mixX64Bytes &&
   (read x64 c).map (objEq · mixX64.norm) == some true

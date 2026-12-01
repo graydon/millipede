@@ -172,6 +172,54 @@ def undefsC : List String :=
 #guard undefsC = ["c_count", "c_add"]
 #guard (Compile.objectC pC).isOk
 
+/-- The relocation types that the object of `pC` writes for its references to undefined symbols,
+read from the `r_info` word of each relocation entry. Each is `R_X86_64_PLT32`, as the psABI asks
+of a call of a function the object does not define. Seeded bug, checked by hand: with `x64`'s
+`relTypeUndef` set to its `relType`, the list holds `R_X86_64_PC32` and the guard fails. -/
+def undefTypesC : List Nat :=
+  match Compile.objLinkC pC with
+  | .ok (obj, _) =>
+    (obj.relocs.filter (fun r => (ElfRel.undefs obj).contains r.sym)).map fun r =>
+      (ElfRel.relaEnt ElfRel.x64 obj r).getD 1 0 % 2 ^ 32
+  | .error _ => []
+
+#guard !undefTypesC.isEmpty && undefTypesC.all (· == ElfRel.R_X86_64_PLT32)
+
+/-! ## The driver's object of a unit
+
+`lake exe mpc --object` compiles a unit whose program calls C functions to the object of
+`Compile.objectC`. The unit records the C functions with their declared cost and stack, which the
+ledger's facts compute with each callee of the program's table visited once. Seeded bug, checked by
+hand: with `objStackText` naming the C functions that declare a stack, the last two guards
+fail. -/
+
+/-- The C functions of `pC` with their declarations, in the order of their calls. -/
+def cExtsC : List (String × CExt) :=
+  [("c_count", { cost := some (.add (.const 10) (.mul (.const 4) (.len 0 "s"))), stack := some 16 }),
+   ("c_add", { cost := some (.const 10), stack := some 16 })]
+
+#guard pC.cExtsT pC.compLib.T == cExtsC && pC.cExts == cExtsC
+#guard (Ledger.Facts.ofT pC.compLib.T pC x64Linux).cExts == cExtsC
+
+/-- The unit of `pC` for x64 without Core passes, as `#mp_emit` writes it. -/
+def unitC : CompUnit :=
+  { name := "pC", desc := "calls c_count and c_add", safeThm := "", widths := [64], narrow := "",
+    externs := pC.externs, cExts := pC.cExts, memBytes := pC.memBytes, opt := Opt.Config.none,
+    secs := [{ target := x64Linux.name, stack := 0, cost0 := 0, cost1 := 0,
+               code := (Compile.front { opt := Opt.Config.none } pC x64Linux).force }] }
+
+-- The unit file keeps the declared costs, and the unit compiles to `objectC`'s object.
+#guard UnitFile.readBytes (UnitFile.writeBytes unitC) == .ok unitC
+#guard match unitC.objectC id { opt := Opt.Config.none }, Compile.objectC pC { opt := Opt.Config.none } with
+  | .ok a, .ok b => a.bytes.data == b.bytes.data && a.entry == b.entry && a.stack == b.stack
+  | _, _ => false
+
+-- A C function without a declared stack leaves the stack to the system linker's default, and
+-- the driver names it.
+#guard objStackText [("f", {}), ("g", { stack := some 8 })] 96 ==
+  "no bound: the object relies on the system linker's default stack, because f declares no stack"
+#guard objStackText cExtsC 96 == "at most 96 bytes"
+
 /-! ## Modules
 
 A module refuses every call of a C function, because the link computes the stack bound from

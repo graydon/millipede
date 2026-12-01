@@ -214,7 +214,7 @@ theorem signed64_addendBits {a : Int} (h1 : -2 ^ 63 ≤ a) (h2 : a < 2 ^ 63) :
 
 /-- The checks of `write`, one fact per field. -/
 structure Good (m : Mach) (o : Obj) : Prop where
-  kinds : ∀ r ∈ o.relocs, (m.relType r.kind).isSome = true
+  kinds : ∀ r ∈ o.relocs, (relTypeOf m o r).isSome = true
   rsec : ∀ r ∈ o.relocs, r.sec < o.sections.length
   addend : ∀ r ∈ o.relocs, -2 ^ 63 ≤ r.addend ∧ r.addend < 2 ^ 63
   secs : ∀ s ∈ o.sections, secOk s = true
@@ -769,7 +769,7 @@ theorem sym_mem_symNames {r : Reloc} (hr : r ∈ o.relocs) : r.sym ∈ symNames 
 theorem readRel_relaEnt (hm : m.Lawful) (g : Good m o) {r : Reloc} (hr : r ∈ o.relocs) :
     readRel m (rsymsOf o) r.sec (relaEnt m o r) = some r := by
   obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (g.kinds r hr)
-  obtain ⟨hk, hlt⟩ := hm _ _ ht
+  obtain ⟨hk, hlt⟩ := hm _ _ _ ht
   have hmem := sym_mem_symNames hr
   have hidx : (symNames o).idxOf r.sym < (symNames o).length := List.idxOf_lt_length_of_mem hmem
   have e1 : (symIdx o r.sym * 2 ^ 32 + t) % 2 ^ 32 = t := by omega

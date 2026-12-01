@@ -2,6 +2,7 @@ module
 
 public import Millipede.Top.LedgerTab
 public import Millipede.Compile.UnitFile
+public import Millipede.Object.ElfRel.Objects
 
 @[expose] public section
 
@@ -112,6 +113,12 @@ def Entry.externs (e : Entry) : List String :=
   | some l => e.prog.externsT l.T
   | none => e.prog.externs
 
+/-- The C functions of the entry's program, computed with its library's table when it has one. -/
+def Entry.cExts (e : Entry) : List (String × CExt) :=
+  match e.lib with
+  | some l => e.prog.cExtsT l.T
+  | none => e.prog.cExts
+
 /-- The unit of entry `e` for the targets `ts`, made by the frontend under options `o`. Each
 section's code is `Compile.front o e.prog t`, run over the entry's library when it has one,
 whose candidates are lowered when first used, and its stack bound and reactor-step costs are those
@@ -124,6 +131,7 @@ def Entry.unitOf (e : Entry) (o : Compile.Options) (ts : List Target) :
   widths := e.widths
   narrow := e.narrow
   externs := e.externs
+  cExts := e.cExts
   memBytes := e.memBytes
   opt := o.opt
   secs := ts.map fun t =>
@@ -188,7 +196,7 @@ theorem Entry.unitOf_compile_lib (e : Entry) (l : Compile.Lib e.prog) (o : Compi
 
 /-- The facts of section `s` of `u` that the ledger prints. -/
 def UnitOf.facts {β : Type} (u : UnitOf β) (s : UnitSec β) : Ledger.Facts :=
-  ⟨u.externs, u.memBytes, s.stack, s.cost0, s.cost1⟩
+  ⟨u.externs, u.memBytes, s.stack, s.cost0, s.cost1, u.cExts⟩
 
 /-- Compiles unit `u` for `t` with options `o`, which by default run every Core pass and register
 allocation. It writes the executable file to `out` and the assumption ledger for `t` to
@@ -213,6 +221,60 @@ def UnitOf.emit {β : Type} (get : β → Except String Compile.Lowered) (u : Un
     IO.FS.writeFile (out ++ ".ledger.txt") (ledgerOf u.name u.desc (u.facts s) b.size thm t o opt
       (imageStack t b))
     return .ok b.size
+
+/-- The object file for the system linker of unit `u` for x64 Linux under options `o`, from the
+first candidate that the backend on the platform accepting calls of C functions accepts. It refuses
+a unit not proved safe for 64-bit sizes and a unit without an x64 Linux section. -/
+def UnitOf.objectC {β : Type} (get : β → Except String Compile.Lowered) (o : Compile.Options)
+    (u : UnitOf β) : Except String Compile.SysObject :=
+  if x64Linux.wordBits ∉ u.widths then .error (u.widthMsg x64Linux) else
+  match u.sec? x64Linux.name with
+  | none => .error s!"compile: the unit {u.name} holds no program for the target {x64Linux.name}"
+  | some s => (Compile.objLinkCands get o (u.codeFor s o).cands).bind Compile.SysObject.ofLink
+
+/-- How the program of a unit with C functions `cs` and Lin stack bound `stack` bounds its stack
+when it runs from a system linker's executable: by `stack` bytes when every C function declares
+its stack, and otherwise by the system linker's default stack, naming the C functions without a
+declared stack. -/
+def objStackText (cs : List (String × CExt)) (stack : Nat) : String :=
+  match cs.filter (·.2.stack.isNone) with
+  | [] => s!"at most {stack} bytes"
+  | undeclared => s!"no bound: the object relies on the system linker's default stack, because " ++
+    s!"{", ".intercalate (undeclared.map (·.1))} declare{if undeclared.length == 1 then "s" else ""} no stack"
+
+/-- The ledger of the object of unit `u` with the facts `f`, whose file has `size` bytes, entry
+symbol `entry` and Lin stack bound `stack`, compiled with options `o`. No theorem covers the
+object, because the system linker links it with the C code, and the ledger lists what the program
+assumes about its C functions. -/
+def objLedger (name desc : String) (f : Ledger.Facts) (size : Nat) (entry : String) (stack : Nat)
+    (safeThm : String) : String :=
+  "\n".intercalate ([
+    "Millipede assumption ledger (doc/design/trust.md)",
+    "",
+    s!"program   : {name} -- {desc}",
+    s!"externs   : {externsText f (LedgerTarget.of x64Linux).kappa.sys}",
+    s!"target    : {x64Linux.name}, relocatable object for the system linker (entry symbol {entry})",
+    s!"object    : {size} bytes",
+    s!"stack     : {objStackText f.cExts stack}",
+    s!"safety    : {if safeThm.isEmpty then "NOT CHECKED" else safeThm ++ " : p.Safe (proved)"}",
+    "",
+    "== What is proved about these bytes ==",
+    "No theorem covers this object. The system linker links it with the C functions, and",
+    "Millipede.compile_sound covers only the images that Millipede's own linker writes."] ++
+    (if f.cExts.isEmpty then [] else ["", "== Trusted =="] ++ cLines f.cExts)) ++ "\n"
+
+/-- Compiles unit `u` for x64 Linux with options `o` to an object for the system linker, writes it
+to `out` and its ledger to `out.ledger.txt`, and returns the object, or the refusal. -/
+def UnitOf.emitObject {β : Type} (get : β → Except String Compile.Lowered) (u : UnitOf β)
+    (out : String) (o : Compile.Options := {}) : IO (Except String Compile.SysObject) := do
+  match u.objectC get o, u.sec? x64Linux.name with
+  | .error err, _ => return .error err
+  | .ok _, none => return .error s!"compile: the unit {u.name} holds no program for the target {x64Linux.name}"
+  | .ok obj, some s =>
+    IO.FS.writeBinFile out obj.bytes
+    IO.FS.writeFile (out ++ ".ledger.txt")
+      (objLedger u.name u.desc (u.facts s) obj.bytes.size obj.entry obj.stack u.safeThm)
+    return .ok obj
 
 /-- The options `o` with the entry's callees that the Core inliner leaves called. -/
 def Entry.options (e : Entry) (o : Compile.Options) : Compile.Options :=

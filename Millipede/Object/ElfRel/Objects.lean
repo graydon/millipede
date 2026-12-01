@@ -129,19 +129,28 @@ structure SysObject where
   entry : String
   stack : Nat
 
+/-- The object and linker settings of the first of the candidates `cands` that the backend with
+options `o` on `cPlat` accepts, where `get` gives a candidate's lowered program. -/
+def objLinkCands {β : Type} (get : β → Except String Lowered) (o : Options)
+    (cands : List (Opt.Config × β)) : Except String (Obj × Link.Config) :=
+  cands.foldl (fun acc cand => match acc with
+    | .ok r => .ok r
+    | .error _ => (get cand.2).bind (objOfLowered (x64BackendC o)))
+    (.error "compile: no program to compile")
+
 /-- The object of `p` for x64 Linux with options `o` and its linker settings, from the first of
 the frontend's candidates that the backend on `cPlat` accepts, as `compileRun` chooses its
 candidate. -/
 def objLinkC (p : Program) (o : Options := {}) : Except String (Obj × Link.Config) :=
-  (front o p x64Linux).cands.foldl (fun acc cand => match acc with
-    | .ok r => .ok r
-    | .error _ => cand.2.get.bind (objOfLowered (x64BackendC o)))
-    (.error "compile: no program to compile")
+  objLinkCands Thunk.get o (front o p x64Linux).cands
+
+/-- The object file for the system linker of an object with its linker settings. -/
+def SysObject.ofLink (r : Obj × Link.Config) : Except String SysObject := do
+  let bytes ← ElfRel.writeByteArray ElfRel.x64 r.1
+  pure ⟨bytes, r.2.entry, r.2.stackSize⟩
 
 /-- The object file of `p` for x64 Linux with options `o`, for the system linker. -/
-def objectC (p : Program) (o : Options := {}) : Except String SysObject := do
-  let (obj, cfg) ← objLinkC p o
-  let bytes ← ElfRel.writeByteArray ElfRel.x64 obj
-  pure ⟨bytes, cfg.entry, cfg.stackSize⟩
+def objectC (p : Program) (o : Options := {}) : Except String SysObject :=
+  (objLinkC p o).bind SysObject.ofLink
 
 end Millipede.Compile

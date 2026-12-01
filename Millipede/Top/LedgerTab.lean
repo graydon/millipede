@@ -11,7 +11,8 @@ public import Millipede.Compile.CostTab
 The static step bound, the stack bound and the extern symbols enter a callee's body at every call
 site. `Ledger.Facts.ofT` gives the ledger's facts of a program from their forms with a memo, in
 which each callee of the table is visited once. For a program whose call sites agree with the
-table, `Ledger.Facts.ofT_eq` proves that they are `Ledger.Facts.of`.
+table, `Ledger.Facts.ofT_eq` proves that they are `Ledger.Facts.of`, from `Program.externsT_eq`,
+`Program.cExtsT_eq` and the table forms of the stack and step bounds.
 -/
 
 namespace Millipede
@@ -138,16 +139,88 @@ theorem Program.externsT_eq {T : FnTable} {p : Program} (h : p.Coh T) :
   rw [Program.externsT, FM.run_eq (FM.bind2_spec _ (Exp.externsT_spec T h.1 _ h.2.1)
     (Exp.externsT_spec T h.1 _ h.2.2)), Program.externs, ← dedup_append]
 
+/-! ## The C functions
+
+`Exp.cExts` lists a C function once per call site, and a callee's sites enter at every call of
+it. `Exp.cExtsT` computes the same list with each callee of the table visited once, keeping its
+list in the memo. -/
+
+/-- `Exp.cExts` of a term, with each callee of the table visited once. -/
+def Exp.cExtsT (T : FnTable) :
+    {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String (List (String × CExt))
+  | _, _, .let_ e₁ e₂ => FM.bind2 (· ++ ·) (Exp.cExtsT T e₁) (Exp.cExtsT T e₂)
+  | _, _, .ite _ e₁ e₂ => FM.bind2 (· ++ ·) (Exp.cExtsT T e₁) (Exp.cExtsT T e₂)
+  | _, _, .callB name body _ => FM.callee T name name (Exp.cExtsT T body)
+  | _, _, .match_ _ eE eO => FM.bind2 (· ++ ·) (Exp.cExtsT T eE) (Exp.cExtsT T eO)
+  | _, _, .extMut sig _ k => FM.map (sig.cList ++ ·) (Exp.cExtsT T k)
+  | _, _, .assign _ _ k => FM.map id (Exp.cExtsT T k)
+  | _, _, .case _ _ eP eQ => FM.bind2 (· ++ ·) (Exp.cExtsT T eP) (Exp.cExtsT T eQ)
+  | _, _, .put _ _ _ k => FM.map id (Exp.cExtsT T k)
+  | _, _, .take (dflt := _) _ _ k => FM.map id (Exp.cExtsT T k)
+  | _, _, .borrowShr _ body k => FM.bind2 (· ++ ·) (Exp.cExtsT T body) (Exp.cExtsT T k)
+  | _, _, .borrowMut _ body k => FM.bind2 (· ++ ·) (Exp.cExtsT T body) (Exp.cExtsT T k)
+  | _, _, .callRefB name _ body _ k =>
+    FM.bind2 (· ++ ·) (FM.callee T name name (Exp.cExtsT T body)) (Exp.cExtsT T k)
+  | _, _, .loop _ _ _ c body k =>
+    FM.bind3 (fun x y z => x ++ y ++ z) (Exp.cExtsT T c) (Exp.cExtsT T body) (Exp.cExtsT T k)
+  | _, _, e => FM.pure e.cExts
+
+theorem Exp.cExtsT_spec (T : FnTable) (hT : T.Coh) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+    e.Coh T → FM.Spec (FM.NameR T fun f => f.body.cExts) (e.cExtsT T) e.cExts := by
+  induction e with
+  | call m _ => nomatch m
+  | callRef m _ _ _ => nomatch m
+  | callB name body args ih =>
+    intro h
+    obtain ⟨hc, hf⟩ := Flat.coh_body hT h
+    simp only [Exp.cExtsT, Exp.cExts]
+    exact FM.callee_name_spec _ (ih hc) (Flat.coh_val (F := fun b => Exp.cExts b) hf)
+  | callRefB name req body args k ihb ihk =>
+    intro h
+    obtain ⟨hc, hf⟩ := Flat.coh_body hT h.1
+    simp only [Exp.cExtsT, Exp.cExts]
+    exact FM.bind2_spec _ (FM.callee_name_spec _ (ihb hc)
+      (Flat.coh_val (F := fun b => Exp.cExts b) hf)) (ihk h.2)
+  | loop N cs init c body k ihc ihb ihk =>
+    intro h
+    simp only [Exp.cExtsT, Exp.cExts]
+    exact FM.bind3_spec _ (ihc h.1) (ihb h.2.1) (ihk h.2.2)
+  | let_ _ _ ih₁ ih₂ | ite _ _ _ ih₁ ih₂ | match_ _ _ _ ih₁ ih₂ | case _ _ _ _ ih₁ ih₂
+  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ =>
+    intro h
+    simp only [Exp.cExtsT, Exp.cExts]
+    exact FM.bind2_spec _ (ih₁ h.1) (ih₂ h.2)
+  | extMut sig _ _ ih =>
+    intro h
+    simp only [Exp.cExtsT, Exp.cExts]
+    exact FM.map_spec _ (ih h)
+  | assign _ _ _ ih | put _ _ _ _ ih | take _ _ _ ih =>
+    intro h
+    simp only [Exp.cExtsT, Exp.cExts]
+    exact FM.map_spec _ (ih h)
+  | atom | prim | ok | err | ext | mk | read | guard =>
+    intro _; simp only [Exp.cExtsT]; exact FM.pure_spec _
+
+/-- `Program.cExts` with each callee of the table visited once. -/
+def Program.cExtsT (T : FnTable) (p : Program) : List (String × CExt) :=
+  (FM.run (FM.bind2 (· ++ ·) (p.init.cExtsT T) (p.step.cExtsT T))).eraseDups
+
+theorem Program.cExtsT_eq {T : FnTable} {p : Program} (h : p.Coh T) :
+    p.cExtsT T = p.cExts := by
+  rw [Program.cExtsT, FM.run_eq (FM.bind2_spec _ (Exp.cExtsT_spec T h.1 _ h.2.1)
+    (Exp.cExtsT_spec T h.1 _ h.2.2)), Program.cExts]
+
 /-- `Ledger.Facts.of` with each callee of the table visited once. -/
 def Ledger.Facts.ofT (T : FnTable) (p : Program) (t : Target) : Ledger.Facts :=
   let L := LedgerTarget.of t
   { externs := p.externsT T, memBytes := Flat.memBytesT T p,
     stack := p.stackBytesT T L.phi, cost0 := p.stepCostT T 0 L.kappa,
-    cost1 := p.stepCostT T 1 L.kappa }
+    cost1 := p.stepCostT T 1 L.kappa, cExts := p.cExtsT T }
 
 theorem Ledger.Facts.ofT_eq {T : FnTable} {p : Program} (h : p.Coh T) (t : Target) :
     Ledger.Facts.ofT T p t = Ledger.Facts.of p t := by
   simp only [Ledger.Facts.ofT, Ledger.Facts.of, Flat.memBytesT_eq h, Program.externsT_eq h, Program.stackBytesT_eq h,
+    Program.cExtsT_eq h,
     Program.stepCostT_eq h _ ⟨fun _ _ => ⟨0, []⟩⟩]
 
 end Millipede

@@ -9,7 +9,7 @@ public import Millipede.Compile.Unit
 
 `UnitFile.write u` encodes a compilation unit as bytes, and `UnitFile.read` decodes them, refusing
 with a message every input that is not the encoding of a unit. A file starts with the four bytes
-`MPU\0` and the format's version, which is 7, and holds the unit's fields in the order of their
+`MPU\0` and the format's version, which is 8, and holds the unit's fields in the order of their
 declarations with nothing after them.
 
 Every field is a sequence of bytes built from five encodings. A natural number is written in LEB128,
@@ -472,30 +472,106 @@ theorem decSec_encSec (s : UnitSec (Except String Lowered)) (r : List UInt8) :
   simp [decSec, encSec, Dec.bind, decNat_encNat, decStr_encStr, decBool_encBool,
     decList_encList _ (fun x _ r => decCand_encCand x r), Dec.pure]
 
+/-! ## C functions
+
+A unit records the C functions its program calls with the cost and stack each declares, which the
+ledger prints. A declared cost is written as a tag and its arguments, nested at most as deep as
+the number written before it. -/
+
+/-- The nesting depth of a cost expression, which is 1 for one without sub-expressions. -/
+def costDepth : CostExp → Nat
+  | .add a b => max (costDepth a) (costDepth b) + 1
+  | .mul a b => max (costDepth a) (costDepth b) + 1
+  | _ => 1
+
+/-- A cost expression. -/
+def encCost : CostExp → List UInt8 → List UInt8
+  | .const n, r => encNat 0 (encNat n r)
+  | .word i x, r => encNat 1 (encNat i (encStr x r))
+  | .len j x, r => encNat 2 (encNat j (encStr x r))
+  | .add a b, r => encNat 3 (encCost a (encCost b r))
+  | .mul a b, r => encNat 4 (encCost a (encCost b r))
+
+/-- Reads a cost expression nested at most `f` deep. -/
+def decCost : Nat → Dec CostExp
+  | 0 => Dec.fail "a cost nested deeper than its file says"
+  | f + 1 => Dec.bind decNat fun
+    | 0 => Dec.bind decNat fun n => Dec.pure (.const n)
+    | 1 => Dec.bind decNat fun i => Dec.bind decStr fun x => Dec.pure (.word i x)
+    | 2 => Dec.bind decNat fun j => Dec.bind decStr fun x => Dec.pure (.len j x)
+    | 3 => Dec.bind (decCost f) fun a => Dec.bind (decCost f) fun b => Dec.pure (.add a b)
+    | 4 => Dec.bind (decCost f) fun a => Dec.bind (decCost f) fun b => Dec.pure (.mul a b)
+    | _ => Dec.fail "bad cost"
+
+theorem decCost_encCost (e : CostExp) :
+    ∀ (f : Nat) (r : List UInt8), costDepth e ≤ f → decCost f (encCost e r) = .ok (e, r) := by
+  induction e with
+  | add a b iha ihb | mul a b iha ihb =>
+    intro f r h; cases f with
+    | zero => simp [costDepth] at h
+    | succ f =>
+      simp only [costDepth, Nat.add_le_add_iff_right, Nat.max_le] at h
+      simp [decCost, encCost, Dec.bind, decNat_encNat, iha f _ h.1, ihb f _ h.2, Dec.pure]
+  | _ =>
+    intro f r h; cases f with
+    | zero => simp [costDepth] at h
+    | succ f => simp [decCost, encCost, Dec.bind, decNat_encNat, decStr_encStr, Dec.pure]
+
+/-- A declared cost or its absence, with the depth before a cost. -/
+def encOptCost : Option CostExp → List UInt8 → List UInt8
+  | none, r => encNat 0 r
+  | some e, r => encNat 1 (encNat (costDepth e) (encCost e r))
+
+/-- Reads a declared cost or its absence. -/
+def decOptCost : Dec (Option CostExp) := Dec.bind decNat fun
+  | 0 => Dec.pure none
+  | 1 => Dec.bind decNat fun f => Dec.bind (decCost f) fun e => Dec.pure (some e)
+  | _ => Dec.fail "bad declared cost"
+
+theorem decOptCost_encOptCost (c : Option CostExp) (r : List UInt8) :
+    decOptCost (encOptCost c r) = .ok (c, r) := by
+  cases c <;> simp [decOptCost, encOptCost, Dec.bind, decNat_encNat,
+    decCost_encCost _ _ _ (Nat.le_refl _), Dec.pure]
+
+/-- A C function: its symbol, declared cost and declared stack. -/
+def encCExt (x : String × CExt) (r : List UInt8) : List UInt8 :=
+  encStr x.1 (encOptCost x.2.cost (encNat (natOfOpt x.2.stack) r))
+
+/-- Reads a C function. -/
+def decCExt : Dec (String × CExt) :=
+  Dec.bind decStr fun sym => Dec.bind decOptCost fun cost => Dec.bind decNat fun stack =>
+  Dec.pure (sym, { cost, stack := optOfNat stack })
+
+theorem decCExt_encCExt (x : String × CExt) (r : List UInt8) :
+    decCExt (encCExt x r) = .ok (x, r) := by
+  simp [decCExt, encCExt, Dec.bind, decStr_encStr, decOptCost_encOptCost, decNat_encNat, Dec.pure]
+
 /-- The fields of a unit. -/
 def encUnit (u : CompUnit) (r : List UInt8) : List UInt8 :=
   encStr u.name (encStr u.desc (encStr u.safeThm (encList encNat u.widths (encStr u.narrow
-    (encList encStr u.externs (encNat u.memBytes (encConfig u.opt (encList encSec u.secs r))))))))
+    (encList encStr u.externs (encList encCExt u.cExts (encNat u.memBytes (encConfig u.opt (encList encSec u.secs r)))))))))
 
 /-- Reads the fields of a unit. -/
 def decUnit : Dec CompUnit :=
   Dec.bind decStr fun name => Dec.bind decStr fun desc => Dec.bind decStr fun safeThm =>
   Dec.bind (decList decNat) fun widths => Dec.bind decStr fun narrow =>
-  Dec.bind (decList decStr) fun externs => Dec.bind decNat fun memBytes =>
+  Dec.bind (decList decStr) fun externs => Dec.bind (decList decCExt) fun cExts =>
+  Dec.bind decNat fun memBytes =>
   Dec.bind decConfig fun opt => Dec.bind (decList decSec) fun secs =>
-  Dec.pure { name, desc, safeThm, widths, narrow, externs, memBytes, opt, secs }
+  Dec.pure { name, desc, safeThm, widths, narrow, externs, cExts, memBytes, opt, secs }
 
 theorem decUnit_encUnit (u : CompUnit) (r : List UInt8) : decUnit (encUnit u r) = .ok (u, r) := by
   simp [decUnit, encUnit, Dec.bind, decNat_encNat, decStr_encStr, decConfig_encConfig,
     decList_encList _ (fun x _ r => decNat_encNat x r),
     decList_encList _ (fun x _ r => decStr_encStr x r),
+    decList_encList _ (fun x _ r => decCExt_encCExt x r),
     decList_encList _ (fun x _ r => decSec_encSec x r), Dec.pure]
 
 /-- The bytes `MPU\0` that start a unit file. -/
 def magic : List UInt8 := [0x4D, 0x50, 0x55, 0x00]
 
 /-- The version of the format that `write` writes and `read` reads. -/
-def version : Nat := 7
+def version : Nat := 8
 
 /-- The unit file of `u`. -/
 def write (u : CompUnit) : List UInt8 := magic ++ encNat version (encUnit u [])
@@ -986,19 +1062,66 @@ theorem reads_sec : Reads decSec fSec :=
   Reads.bind reads_nat fun _ => Reads.bind (reads_list reads_cand) fun _ =>
   Reads.bind reads_bool fun _ => Reads.pure _
 
+/-- Reads a cost expression nested at most `f` deep. -/
+def fCost : Nat → FDec CostExp
+  | 0 => FDec.fail "a cost nested deeper than its file says"
+  | f + 1 => FDec.bind fNat fun
+    | 0 => FDec.bind fNat fun n => FDec.pure (.const n)
+    | 1 => FDec.bind fNat fun i => FDec.bind fStr fun x => FDec.pure (.word i x)
+    | 2 => FDec.bind fNat fun j => FDec.bind fStr fun x => FDec.pure (.len j x)
+    | 3 => FDec.bind (fCost f) fun a => FDec.bind (fCost f) fun b => FDec.pure (.add a b)
+    | 4 => FDec.bind (fCost f) fun a => FDec.bind (fCost f) fun b => FDec.pure (.mul a b)
+    | _ => FDec.fail "bad cost"
+
+theorem reads_cost : ∀ f, Reads (decCost f) (fCost f)
+  | 0 => Reads.fail _
+  | f + 1 => by
+    refine Reads.bind reads_nat fun n => ?_
+    have ih := reads_cost f
+    match n with
+    | 0 => exact Reads.bind reads_nat fun _ => Reads.pure _
+    | 1 => exact Reads.bind reads_nat fun _ => Reads.bind reads_str fun _ => Reads.pure _
+    | 2 => exact Reads.bind reads_nat fun _ => Reads.bind reads_str fun _ => Reads.pure _
+    | 3 => exact Reads.bind ih fun _ => Reads.bind ih fun _ => Reads.pure _
+    | 4 => exact Reads.bind ih fun _ => Reads.bind ih fun _ => Reads.pure _
+    | _ + 5 => exact Reads.fail _
+
+/-- Reads a declared cost or its absence. -/
+def fOptCost : FDec (Option CostExp) := FDec.bind fNat fun
+  | 0 => FDec.pure none
+  | 1 => FDec.bind fNat fun f => FDec.bind (fCost f) fun e => FDec.pure (some e)
+  | _ => FDec.fail "bad declared cost"
+
+theorem reads_optCost : Reads decOptCost fOptCost := by
+  refine Reads.bind reads_nat fun n => ?_
+  match n with
+  | 0 => exact Reads.pure _
+  | 1 => exact Reads.bind reads_nat fun f => Reads.bind (reads_cost f) fun _ => Reads.pure _
+  | _ + 2 => exact Reads.fail _
+
+/-- Reads a C function. -/
+def fCExt : FDec (String × CExt) :=
+  FDec.bind fStr fun sym => FDec.bind fOptCost fun cost => FDec.bind fNat fun stack =>
+  FDec.pure (sym, { cost, stack := optOfNat stack })
+
+theorem reads_cext : Reads decCExt fCExt :=
+  Reads.bind reads_str fun _ => Reads.bind reads_optCost fun _ => Reads.bind reads_nat fun _ =>
+  Reads.pure _
+
 /-- Reads the fields of a unit. -/
 def fUnit : FDec CompUnit :=
   FDec.bind fStr fun name => FDec.bind fStr fun desc => FDec.bind fStr fun safeThm =>
   FDec.bind (fList fNat) fun widths => FDec.bind fStr fun narrow =>
-  FDec.bind (fList fStr) fun externs => FDec.bind fNat fun memBytes =>
+  FDec.bind (fList fStr) fun externs => FDec.bind (fList fCExt) fun cExts =>
+  FDec.bind fNat fun memBytes =>
   FDec.bind fConfig fun opt => FDec.bind (fList fSec) fun secs =>
-  FDec.pure { name, desc, safeThm, widths, narrow, externs, memBytes, opt, secs }
+  FDec.pure { name, desc, safeThm, widths, narrow, externs, cExts, memBytes, opt, secs }
 
 theorem reads_unit : Reads decUnit fUnit :=
   Reads.bind reads_str fun _ => Reads.bind reads_str fun _ => Reads.bind reads_str fun _ =>
   Reads.bind (reads_list reads_nat) fun _ => Reads.bind reads_str fun _ =>
-  Reads.bind (reads_list reads_str) fun _ => Reads.bind reads_nat fun _ =>
-  Reads.bind reads_config fun _ => Reads.bind (reads_list reads_sec) fun _ => Reads.pure _
+  Reads.bind (reads_list reads_str) fun _ => Reads.bind (reads_list reads_cext) fun _ =>
+  Reads.bind reads_nat fun _ => Reads.bind reads_config fun _ => Reads.bind (reads_list reads_sec) fun _ => Reads.pure _
 
 /-- The unit file of `u`, as a byte array. -/
 def writeBytes (u : CompUnit) : ByteArray := ⟨(write u).toArray⟩

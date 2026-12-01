@@ -69,7 +69,7 @@ def scaleUnit : CompUnit :=
   let o : Compile.Options := { opt := Opt.Config.none }
   ({ name := "treeProg", desc := s!"a binary tree of calls of {scaleN} distinct functions",
      safeThm := "none: a program for timing the backend", widths := [32, 64], narrow := "",
-     externs := p.externs,
+     externs := p.externs, cExts := p.cExts,
      memBytes := p.memBytes, opt := o.opt,
      secs := targets.map fun t =>
        { target := t.name, stack := 0, cost0 := 0, cost1 := 0, code := Compile.front o p t } } :

@@ -216,17 +216,29 @@ theorem cstr_strtab : ∀ (ns : List (List UInt8)) (pre post : List UInt8),
 
 /-- What the format needs to know of a machine: its `e_machine` and its relocation types. A
 `RelocKind` is written with the type `relType` gives, and a relocation type is read as the kind
-`relKind` gives. `relKind` is written from the processor supplement: it also accepts types the
-writer never emits, such as `R_X86_64_PLT32`, whose effect in a static link is that of a kind. -/
+`relKind` gives. A relocation against a symbol the object does not define is written with the
+type `relTypeUndef` gives, which differs from `relType` where the processor supplement asks for a
+type that lets the system linker route the reference through a PLT. `relKind` is written from the
+processor supplement, so it also accepts types the writer never emits. This is data. -/
 structure Mach where
+  /-- the `e_machine` value -/
   em : Nat
+  /-- the relocation type of a kind against a symbol the object defines -/
   relType : RelocKind → Option Nat
+  /-- the kind that a relocation type is read as -/
   relKind : Nat → Option RelocKind
+  /-- the relocation type of a kind against a symbol the object leaves undefined -/
+  relTypeUndef : RelocKind → Option Nat := relType
 
-/-- x86-64. `pc32` is `R_X86_64_PC32` and `abs64` is `R_X86_64_64`. `R_X86_64_PLT32` is read as
-`pc32`, because it resolves to `S + A - P` when the symbol is defined in the link, as it always is
-in a static link. The psABI calls for `PLT32` on calls; the writer uses `PC32` for every `pc32`
-field, which a static link resolves alike. -/
+/-- The relocation type of kind `k` against a symbol that the object defines when `defined`. -/
+def Mach.typeFor (m : Mach) (defined : Bool) (k : RelocKind) : Option Nat :=
+  if defined then m.relType k else m.relTypeUndef k
+
+/-- x86-64. `pc32` is `R_X86_64_PC32` and `abs64` is `R_X86_64_64`. A `pc32` field against an
+undefined symbol, a call of a C function, is `R_X86_64_PLT32`, as the psABI asks of calls, so the
+system linker may route it through a PLT when the function lives in a shared library.
+`R_X86_64_PLT32` is read as `pc32`, because it resolves to `S + A - P` when the symbol is defined
+in the link, as it always is in Millipede's static link. -/
 def x64 : Mach where
   em := EM_X86_64
   relType
@@ -237,6 +249,10 @@ def x64 : Mach where
     if t = R_X86_64_PC32 ∨ t = R_X86_64_PLT32 then some .pc32
     else if t = R_X86_64_64 then some .abs64
     else none
+  relTypeUndef
+    | .pc32 => some R_X86_64_PLT32
+    | .abs64 => some R_X86_64_64
+    | .word _ => none
 
 /-- The AArch64 relocation type of a fixup. -/
 def a64FixType : Fixup → Option Nat
@@ -278,17 +294,19 @@ def a64 : Mach where
     | .word f => a64FixType f
   relKind := a64Kind
 
-/-- A machine reads back the kind of every type it writes, and its types fit the 32 bits that
-`r_info` gives them. -/
+/-- A machine reads back the kind of every type it writes, against defined and undefined symbols
+alike, and its types fit the 32 bits that `r_info` gives them. -/
 def Mach.Lawful (m : Mach) : Prop :=
-  ∀ k t, m.relType k = some t → m.relKind t = some k ∧ t < 2 ^ 32
+  ∀ defined k t, m.typeFor defined k = some t → m.relKind t = some k ∧ t < 2 ^ 32
 
 theorem x64_lawful : x64.Lawful := by
-  intro k t h
-  cases k <;> simp only [x64, Option.some.injEq, reduceCtorEq] at h <;> subst h <;> decide
+  intro d k t h
+  cases d <;> cases k <;> simp only [Mach.typeFor, x64, Option.some.injEq, reduceCtorEq,
+    Bool.false_eq_true, if_true, if_false] at h <;> subst h <;> decide
 
 theorem a64_lawful : a64.Lawful := by
-  intro k t h
+  intro d k t h
+  replace h : a64.relType k = some t := by cases d <;> exact h
   cases k with
   | pc32 => cases h; decide
   | abs64 => cases h; decide

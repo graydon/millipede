@@ -16,6 +16,7 @@ the proofs it rests on, together with the compiler backend `mpc`.
 | `#audit`, `#audit X` | checks the axioms that theorems depend on |
 | `#audit_ledger` | prints the skeleton of the assumption ledger |
 | `lake exe mpc UNIT -o FILE` | compiles a unit file to an ELF file |
+| `lake exe mpc --object UNIT -o OBJ` | compiles a unit whose program calls C functions to an object for the system linker |
 
 ## #mp_cost
 
@@ -147,6 +148,14 @@ the value of the environment variable `MP_TARGET`; any other name is refused. `-
 `--no-abi` selects calls under the caller-saves convention instead of the standard C calling
 convention. `--no-membase`, `--no-idops`, `--no-copies`,
 `--no-jumps` and `--no-branches` each turn off one backend improvement. The variable `MP_OPT` also selects passes.
+
+`lake exe mpc --object UNIT -o OBJ` compiles a unit for `x64-linux` to a relocatable object, whose
+undefined symbols are the C functions the program calls, and writes the ledger next to it. The
+system linker links the object with the C code, so no theorem covers the executable it makes, and
+the ledger lists the cost and stack each C function declares. `mpc` prints the object's entry
+symbol and its stack bound. When a C function declares no stack the program's stack has no bound,
+and `mpc` and the ledger say that the object relies on the system linker's default stack and name
+that function.
 
 ## #audit
 

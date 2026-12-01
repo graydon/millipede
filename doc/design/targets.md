@@ -269,8 +269,9 @@ code as `SHT_PROGBITS` that is allocated and executable and zero-initialised dat
 `SHT_NOBITS`, a symbol table with the local symbols first, an undefined global symbol for every
 name that a relocation uses and the object does not define, and one `SHT_RELA` section for the
 relocations of each section. Each relocation kind has the type of the processor supplement,
-such as `R_X86_64_PC32` for `pc32` and `R_AARCH64_CALL26` for an arm64 call. A section's name must
-fit its kind, such as `.text` or `.text.hot` for code, because a system linker places a section by
+such as `R_X86_64_PC32` for `pc32` and `R_AARCH64_CALL26` for an arm64 call, except that an x64
+`pc32` field against an undefined symbol has `R_X86_64_PLT32`, as the psABI asks of calls. A
+section's name must fit its kind, such as `.text` or `.text.hot` for code, because a system linker places a section by
 its name.
 
 A reader model, written from the gABI and the processor supplements, turns such a file back into

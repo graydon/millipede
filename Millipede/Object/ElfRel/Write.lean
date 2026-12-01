@@ -162,9 +162,13 @@ def symIdx (o : Obj) (n : String) : Nat := (symNames o).idxOf n + 1
 /-- An addend as the bits of `r_addend`. -/
 def addendBits (a : Int) : Nat := (a % 2 ^ 64).toNat
 
+/-- The relocation type of `r`, which depends on whether `o` defines the symbol `r` refers to. -/
+def relTypeOf (m : Mach) (o : Obj) (r : Reloc) : Option Nat :=
+  m.typeFor ((o.symbols.map (·.name)).contains r.sym) r.kind
+
 /-- The relocation entry of `r`. -/
 def relaEnt (m : Mach) (o : Obj) (r : Reloc) : List Nat :=
-  [r.offset, symIdx o r.sym * 2 ^ 32 + (m.relType r.kind).getD 0, addendBits r.addend]
+  [r.offset, symIdx o r.sym * 2 ^ 32 + (relTypeOf m o r).getD 0, addendBits r.addend]
 
 /-- The contents of `.symtab`. -/
 def symtabBytes (o : Obj) : List UInt8 := encodeTab symW ((symEnts o).map Sym.toList)
@@ -251,7 +255,7 @@ def noNul (s : String) : Bool := !(strBytes s).contains 0
 /-- The checks of the writer, as the module documentation lists them. -/
 def objOk (m : Mach) (o : Obj) : Bool :=
   let n := o.sections.length
-  o.relocs.all (fun r => (m.relType r.kind).isSome && decide (r.sec < n) &&
+  o.relocs.all (fun r => (relTypeOf m o r).isSome && decide (r.sec < n) &&
     decide (-2 ^ 63 ≤ r.addend ∧ r.addend < 2 ^ 63)) &&
   o.sections.all secOk &&
   o.symbols.all (fun s => decide (s.sec < n)) &&

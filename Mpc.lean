@@ -35,6 +35,12 @@ signatures that the unit imports, which are all that its compile reads of other 
 other options, and an object compiled against a signature that the module defining the function
 no longer exports. The target and the backend options act as for a unit, and the Core passes do
 not run on modules.
+
+`lake exe mpc --object UNIT -o OBJ` compiles a unit whose program calls C functions to a
+relocatable x64 Linux object `OBJ`, whose undefined symbols are those C functions, and writes the
+ledger next to it. The system linker links the object with the C code, and no theorem covers what
+it makes. The driver prints the object's entry symbol and its stack bound, or says that the object
+relies on the system linker's default stack when a C function declares no stack.
 -/
 
 open Millipede
@@ -45,7 +51,7 @@ def unitDir : IO System.FilePath := do
 
 /-- The help text. -/
 def usage : String :=
-  "usage: mpc [--no-abi] [--no-membase] [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n       mpc [--target T] --module <unit> --sigs <dir> -o <obj>\n       mpc [--target T] --link <obj>... -o <file>\n       mpc --imports <unit> --sigs <dir>\n" ++
+  "usage: mpc [--no-abi] [--no-membase] [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n       mpc [--target T] --module <unit> --sigs <dir> -o <obj>\n       mpc [--target T] --link <obj>... -o <file>\n       mpc --imports <unit> --sigs <dir>\n       mpc --object <unit> -o <obj>\n" ++
     "<unit>: a unit file written by #mp_emit, or the name of one in .lake/units (or $MP_UNITS)\n" ++
     "passes: " ++ ", ".intercalate Opt.names ++ "\n" ++
     "targets: " ++ ", ".intercalate (targets.map (·.name)) ++
@@ -79,6 +85,23 @@ def build (target : Option String) (u out : String) (o : Compile.Options := {}) 
       return 1
     | .ok size =>
       IO.println s!"mpc: wrote {out} ({size} bytes, {t.name}) and {out}.ledger.txt (safety: {cu.safeThm})"
+      return 0
+
+/-- Compiles the unit that `u` names for x64 Linux to an object for the system linker at `out`,
+with its ledger next to it. -/
+def buildObject (u out : String) (o : Compile.Options := {}) : IO UInt32 := do
+  let path ← unitPath u
+  unless ← path.pathExists do
+    IO.eprintln s!"mpc: no unit file {path} (scripts/check/units.sh writes the units of the registry)\n{usage}"
+    return 2
+  match ← CompUnit.readFile path with
+  | .error err => IO.eprintln s!"mpc: {path}: {err}"; return 1
+  | .ok cu =>
+    match ← cu.emitObject id out o with
+    | .error err => IO.eprintln s!"mpc: {err}"; return 1
+    | .ok obj =>
+      IO.println s!"mpc: wrote {out} ({obj.bytes.size} bytes, x64-linux object, entry {obj.entry}) and {out}.ledger.txt"
+      IO.println s!"mpc: stack {objStackText cu.cExts obj.stack}"
       return 0
 
 /-- The target named by the option `target` or by `MP_TARGET`. -/
@@ -220,6 +243,7 @@ def main (args0 : List String) : IO UInt32 := do
   | ["--list"] => list
   | ["--module", u, "--sigs", d, "-o", out] => buildModule none u d out o
   | ["--imports", u, "--sigs", d] => printImports u d
+  | ["--object", u, "-o", out] => buildObject u out o
   | ["--target", t, "--module", u, "--sigs", d, "-o", out] => buildModule (some t) u d out o
   | "--link" :: rest | "--target" :: _ :: "--link" :: rest =>
     let t := match args.filter (fun a => !flags.contains a) with

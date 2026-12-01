@@ -21,6 +21,14 @@ a theorem proves it or when it is listed here.
   convention for a reference to a pair, the module's hoisted function and the Flat to Lin and
   allocation steps for one call are not proved, because `Lin.linearize_sim` and the allocator's lock
   hold only for a whole program run from its start.
+- `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — that a program compiled with C calls
+  on x64 Linux runs as its source, each C call one event, under the trusted C-ABI conformance
+  `CAbi`: the backend's simulation of the block `cCallBlock` against Lin's `ext` step is not
+  proved, since `Sel.Cases.ext` covers only system calls. `cCallBlock` moves the arguments into the
+  System V registers itself, so it is not the import call block that `callSym` simulates; the open
+  semantics' side, `ostep_cCall`, is proved. `CAbi` is also an assumption that no machine code
+  discharges from a running world, because the x64 machine records only system-call events, so the
+  C call's single event is a trust boundary between the trace model and real C code.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
@@ -63,8 +71,8 @@ affected.
 - A place with a selector under a slice or a pair is refused, which only hand-written Core has.
 - An extern call that writes is refused unless its output buffer is exactly one mutable slice.
 - `compile` refuses a call of a C function (`mp extern c`), because Millipede's linker resolves
-  no symbol outside the program; `Compile.objectC` compiles the program to an object for the
-  system linker on x64 Linux, and nothing is proved of that object's run, because the machine
+  no symbol outside the program; `Compile.objectC`, which `mpc --object` runs, compiles the program to an object for
+  the system linker on x64 Linux, and nothing is proved of that object's run, because the machine
   model has no step that runs a C function and records its event, as `syscall` does for a system
   call. Arm64, RV64 and module-by-module compiles refuse C calls. A C function that returns two
   words is refused by `mp extern`, because an event records one result word.

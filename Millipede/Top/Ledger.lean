@@ -237,14 +237,21 @@ def backendText (t : Target) (o : Compile.Options) : String :=
     alloc ++ sel
 
 /-- What the ledger says about the program, computed from the source by `Ledger.Facts.of`: its
-extern symbols, its static memory, its stack bound and the instructions of its reactor steps 0
-and 1 under the target's models. -/
+extern symbols, its static memory, its stack bound, the instructions of its reactor steps 0
+and 1 under the target's models and the C functions it calls. This is data. -/
 structure Ledger.Facts where
+  /-- the extern symbols, each once -/
   externs : List String
+  /-- the bytes of static memory -/
   memBytes : Nat
+  /-- the stack bound in bytes, `p.stackBytes` under the target's frame model -/
   stack : Nat
+  /-- the instructions of reactor step 0 for the oracle answering 0 -/
   cost0 : Nat
+  /-- the instructions of reactor step 1 for the oracle answering 0 -/
   cost1 : Nat
+  /-- the C functions called, each with what the program assumes about it -/
+  cExts : List (String × CExt) := []
 
 /-- The ledger's facts about `p` for target `t`, with the instructions counted for the oracle
 answering 0. -/
@@ -253,7 +260,7 @@ def Ledger.Facts.of (p : Program) (t : Target) : Ledger.Facts :=
   let oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
   { externs := p.externs, memBytes := p.memBytes,
     stack := p.stackBytes L.phi, cost0 := p.stepCost 0 oracle0 L.kappa,
-    cost1 := p.stepCost 1 oracle0 L.kappa }
+    cost1 := p.stepCost 1 oracle0 L.kappa, cExts := p.cExts }
 
 /-- The stack size that the image `b` compiled for `t` asks for, as the loader model's parser reads
 it from the file. `compile_stack_tight` proves that the machine's stack stays within the stack
@@ -288,19 +295,26 @@ def cLines (cs : List (String × CExt)) : List String :=
   (if cs.all (·.2.stack.isSome) then []
    else [s!"- Stack unbounded: no declared stack for {names (·.stack.isNone)}."])
 
+/-- The ledger's line of extern symbols of the facts `f`: each C function with its declared cost
+and stack, and each other extern with the kernel cost `sys` declares for it. -/
+def externsText (f : Ledger.Facts) (sys : SysCost) : String :=
+  if f.externs.isEmpty then "none" else ", ".intercalate (f.externs.map fun e =>
+    match f.cExts.lookup e with
+    | some x => s!"{e} (C function, cost {x.costText}, stack {x.stackText})"
+    | none => s!"{e} (kernel {sys.describe e})")
+
 /-- The ledger for the instance `name` described by `desc`, with the facts `f`, compiled for `t`
 to `size` bytes whose image asks for `stk` bytes of stack. `safeThm` names the proof of `p.Safe`
-that the driver checked, `o` gives the compiler's options, `opt` the Core passes that ran, and
-`cexts` the C functions the program calls with what it assumes about them. -/
+that the driver checked, `o` gives the compiler's options and `opt` the Core passes that ran. -/
 def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : String := "")
     (t : Target := x64Linux) (o : Compile.Options := {}) (opt : String := "none")
-    (stk : Option Nat := none) (cexts : List (String × CExt) := []) : String :=
+    (stk : Option Nat := none) : String :=
   let L := LedgerTarget.of t
   let dflt := o.abi && o.regs == ({} : Compile.Options).regs && o.opt == Opt.Config.all
   let L := if dflt then L else { L with thm := "Millipede.compileWith_sound" }
   let comp := if dflt then "compile"
     else s!"(compileWith \{ abi := {o.abi}, regs := {o.regs}, opt := {o.opt.on} })"
-  let ext := f.externs
+  let cexts := f.cExts
   let costModel := L.kappa
   let costLines : List String := [
     s!"  - instructions: reactor step 0 (init) <= {f.cost0}, every later step <= {f.cost1}",
@@ -337,10 +351,7 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     "Millipede assumption ledger (doc/design/trust.md)",
     "",
     s!"program   : {name} -- {desc}",
-    s!"externs   : {if ext.isEmpty then "none" else ", ".intercalate (ext.map fun e =>
-      match cexts.lookup e with
-      | some x => s!"{e} (C function, cost {x.costText}, stack {x.stackText})"
-      | none => s!"{e} (kernel {costModel.sys.describe e})")}",
+    s!"externs   : {externsText f costModel.sys}",
     s!"target    : {t.name} (ISA model {L.isa}, ABI model {L.abi}, {L.fmt})",
     s!"image     : {size} bytes",
     s!"optimised : {opt} (Core passes; the theorem covers every configuration)",
@@ -375,6 +386,6 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
 `size` bytes, as `ledgerOf` renders it with the facts of `p`. -/
 def ledger (name desc : String) (p : Program) (size : Nat) (safeThm : String := "")
     (t : Target := x64Linux) (o : Compile.Options := {}) (opt : String := "none") : String :=
-  ledgerOf name desc (Ledger.Facts.of p t) size safeThm t o opt (cexts := p.cExts)
+  ledgerOf name desc (Ledger.Facts.of p t) size safeThm t o opt
 
 end Millipede
