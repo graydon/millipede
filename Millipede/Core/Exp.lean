@@ -365,12 +365,24 @@ structure ExtSig where
   cExt : Option CExt := none
 deriving DecidableEq, Repr
 
-/-- The stack bytes that a call of the extern uses below the caller's frame: a C function's
-declared stack rounded up to whole 8-byte words, `0` when it declares none, and `0` for a system
-call. The rounding keeps every stack bound a whole number of words. -/
+/-- The stack bytes that an external call uses below the caller's frame, given the stack `some n`
+that a C function declares or `none` for a system call. A C call takes `n` rounded up to whole
+8-byte words and at least one word, because the `call` itself pushes the return address; a system
+call takes none. The rounding keeps every stack bound a whole number of words. -/
+def cCallStack : Option Nat → Nat
+  | some n => 8 * ((n - 1) / 8 + 1)
+  | none => 0
+
+/-- The stack of an external call is a whole number of words. -/
+theorem dvd_cCallStack : ∀ c : Option Nat, 8 ∣ cCallStack c
+  | some _ => Nat.dvd_mul_right _ _
+  | none => Nat.dvd_zero _
+
+/-- The stack bytes that a call of the extern uses below the caller's frame: `cCallStack` of a C
+function's declared stack, which counts as `0` when it declares none, and `0` for a system call. -/
 def ExtSig.cStack (sig : ExtSig) : Nat :=
   match sig.cExt with
-  | some x => alignUp (x.stack.getD 0) 8
+  | some x => cCallStack (some (x.stack.getD 0))
   | none => 0
 
 /-- The C function of the extern with its assumptions, as a list of at most one entry. -/

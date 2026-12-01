@@ -46,33 +46,15 @@ a theorem proves it or when it is listed here.
   program's own function (`orun_closed`), and the view has stubs in place of the imports' code, so
   the closed `MSim.linReturns` does not reach it. At each call of an import the simulation also
   needs the importer's proof that its arguments meet the callee's `SrcPre` (B4).
-- `Comp.X64.CDriveLaws.Statement` — Millipede/Link/CDrive.lean — that the selected code of a
-  program with C calls on x64 Linux, from an `Init` state and under the C-ABI conformance `CAbi`,
-  meets the laws `DriveLaws` of one step along `CStep`, Lin's step with each C call answered by the
-  C code, with the states that runs of `CStep` reach (`CReach`) as the invariant and a potential
-  that is at most `0` at the start and `0` at each reactor-step boundary. `CCallSound.Statement`
-  follows from it (`ccallSound_of_laws`, through `cDrive_of`, `cRun_of`, `cEnv` and
-  `ccallSound_of`). Proved parts: every reached state takes a Lin step (`cReach_progress_of`), the
-  backend's cases on `cPlat` (`X64.casesP`), alignment at a C call under `X64.abi_align`'s
-  hypotheses, and the output buffer in the data region at a C call Lin can take
-  (`cOut_inData_of_step`), and the driver's step at a C call, which keeps `Ctx` and pays the call
-  by the Lin potential plus the declared cost (`cCall_step`, Millipede/Link/CCallStep.lean). Three
-  things block the rest: the driver's relation must ignore the Lin clock and the backend's cases
-  must be shown to keep `Ctx`; `ccallSim` asks for one stack word for a C function declared with
-  stack `0`, which `P'.stackBytes` counts as `0`; and `X64.abi_align`'s hypotheses, which
-  `RegAlloc.Lock` does not establish of the allocated code.
-  `CFnsOf.noConst` keeps programs that pass a constant buffer to C out of the statement,
-  because `ccallSim` does not follow the block's `lea` of the buffer's address.
-- `Comp.X64.CDrive.Statement` — Millipede/Link/CCallSound.lean — that the selected code of a
-  program with C calls follows a run of `CStep` from an `Init` state. `cDrive_of` derives it from
-  `CDriveLaws.Statement`, which blocks it.
-- `Comp.X64.CRun.Statement` — Millipede/Link/CCallSound.lean — that the selected code runs as the
-  source does under some source environment, each C call collapsed into its one event. `cRun_of`
-  derives it from `CDrive.Statement` and the proved `cEnv`, so `CDriveLaws.Statement` blocks it.
-- `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — that a program compiled with C calls
-  on x64 Linux runs as its source under the C-ABI conformance `CAbi`, its trace related to the
-  source's by `CCollapse`. `ccallSound_of_laws` derives it from `CDriveLaws.Statement`, which
-  blocks it.
+- The hypotheses of `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — that the
+  proved `ccallSound` (Millipede/Link/CDriveProof.lean) takes about the compiled program and that
+  nothing yet discharges. `P'.mem = p.memBytes` is needed because the trusted `CAbi` is stated at
+  `p.memBytes` while the selected code's C call reads `P'.mem`, and a `RegAlloc.Lock` says nothing
+  of `mem`; the next step is a `mem` field on `Lock` or a proof for the compiler's own passes.
+  `CFnsOf p P' fns`, including its `stack` field, which equates each C call's declared stack with
+  its C function's, is not yet constructed from a compiled program. `CFnsOf.noConst` keeps
+  programs that pass a constant buffer to C out of the statement, because `ccallSim` does not
+  follow the block's `lea` of the buffer's address.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound

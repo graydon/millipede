@@ -308,6 +308,8 @@ public import Millipede.Link.CEnv
 public import Millipede.Link.CReach
 public import Millipede.Link.CDrive
 public import Millipede.Link.CCallStep
+public import Millipede.Link.CStepOther
+public import Millipede.Link.CDriveProof
 public import Millipede.Link.ModuleOf
 public import Millipede.Link.ModuleView
 public import Millipede.Link.X64Stub

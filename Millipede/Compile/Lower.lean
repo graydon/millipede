@@ -758,7 +758,7 @@ its declared stack in bytes, or `0` when the declaration gives none. -/
 def _root_.Millipede.ExtSig.flatC (sig : ExtSig) : Option Nat := sig.cExt.map fun x => x.stack.getD 0
 
 /-- The Flat call counts the stack that Core counts at the call. -/
-@[simp] theorem _root_.Millipede.ExtSig.flatC_getD (sig : ExtSig) : alignUp (sig.flatC.getD 0) 8 = sig.cStack := by
+@[simp] theorem _root_.Millipede.ExtSig.cCallStack_flatC (sig : ExtSig) : cCallStack sig.flatC = sig.cStack := by
   unfold ExtSig.flatC ExtSig.cStack; cases sig.cExt <;> rfl
 
 /-- What `extArgs` produces for the arguments of one extern call. This is data, the lowering's

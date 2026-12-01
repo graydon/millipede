@@ -42,9 +42,9 @@ theorem callMax_dvd (acc : List Nat) (h : ∀ x ∈ acc, 8 ∣ x) :
       · rw [Nat.max_eq_left hle]; exact hg
     | ext _ _ _ _ cs =>
       simp only [Lin.callMax]
-      rcases Nat.le_total (alignUp (cs.getD 0) 8) (Lin.callMax acc is) with hle | hle
+      rcases Nat.le_total (cCallStack cs) (Lin.callMax acc is) with hle | hle
       · rw [Nat.max_eq_right hle]; exact ih
-      · rw [Nat.max_eq_left hle]; exact dvd_alignUp _ _
+      · rw [Nat.max_eq_left hle]; exact dvd_cCallStack _
     | _ => exact ih
 
 /-- The needs that `needsFrom` appends are whole numbers of words when the frames and the needs

@@ -119,7 +119,8 @@ theorem counts_cCall {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSet
   obtain ⟨-, ha, hb⟩ := Millipede.X64.selInstr_cCall h
   have h0 : Millipede.X64.selInstr k c mb none P 0 0 fn (.ext sym nr d args (some n)) Compile.cPlat =
       .ok (b, items) := by
-    simp only [Millipede.X64.selInstr, ha]
+    have hal : Millipede.X64.alignOk P = true := Millipede.X64.alignOk_of_selInstr h
+    simp only [Millipede.X64.selInstr, ha, hal]
     exact (cCallBlock_inv hk hb).2.2.choose_spec.2.2 0 0
   show Millipede.X64.instrs k c mb lvo P i pc fn _ Compile.cPlat = _
   simp only [Millipede.X64.instrs, h0]

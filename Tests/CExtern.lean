@@ -103,11 +103,12 @@ mp program pLen (root : Arr UInt8 4) init mInit step lStep
 
 /-! ## The stack bound
 
-A call of `memchr` adds its declared 64 bytes to the bound, and `strlen` leaves the program
-without one. -/
+A call of `memchr` adds its declared 64 bytes to the bound, a call of the same function declared
+with no stack use adds one word for the return address that `call` pushes, and `strlen` leaves the
+program without a bound. -/
 
-#guard pMem.stackBound X64.frameModel = some (pZero.stackBytes X64.frameModel + 64)
-#guard pMem.stackBound A64.frameModel = some (pZero.stackBytes A64.frameModel + 64)
+#guard pMem.stackBound X64.frameModel = some (pZero.stackBytes X64.frameModel + 56)
+#guard pMem.stackBound A64.frameModel = some (pZero.stackBytes A64.frameModel + 56)
 #guard pLen.stackBound X64.frameModel = none
 #guard pMem.cExts = [("memchr", { cost := some (.add (.const 40) (.len 0 "s")), stack := some 64 })]
 

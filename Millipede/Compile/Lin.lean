@@ -303,12 +303,12 @@ def State.depth (frameModel : FrameModel) (P : Prog) (s : State) : Nat :=
   P.frameBytes frameModel s.fn + (s.stack.map (fun a => P.frameBytes frameModel a.fn)).sum
 
 /-- The largest stack need of the callees in `code`, given the needs `acc` of the functions before
-it. A call to an unknown index counts `0`, and a call of a C function counts its declared stack rounded up to whole words, so that every
+it. A call to an unknown index counts `0`, and a call of a C function counts `cCallStack` of its declared stack, so that every
 need is a whole number of words when the frames are. -/
 def callMax (acc : List Nat) : List Instr → Nat
   | [] => 0
   | .call g _ _ :: is => max (acc.getD g 0) (callMax acc is)
-  | .ext _ _ _ _ c :: is => max (alignUp (c.getD 0) 8) (callMax acc is)
+  | .ext _ _ _ _ c :: is => max (cCallStack c) (callMax acc is)
   | _ :: is => callMax acc is
 
 /-- The stack need of function `fn`, its frame plus its deepest callee, given the needs `acc` of
@@ -329,7 +329,7 @@ def needs (frameModel : FrameModel) (fs : List Fn) : List Nat := needsFrom frame
 def callMaxArr (acc : Array Nat) : List Instr → Nat
   | [] => 0
   | .call g _ _ :: is => max (acc[g]?.getD 0) (callMaxArr acc is)
-  | .ext _ _ _ _ c :: is => max (alignUp (c.getD 0) 8) (callMaxArr acc is)
+  | .ext _ _ _ _ c :: is => max (cCallStack c) (callMaxArr acc is)
   | _ :: is => callMaxArr acc is
 
 /-- `needsFrom` with the needs in an array, which grows by `push`, so each function costs time
@@ -408,9 +408,10 @@ theorem needs_get (frameModel : FrameModel) (fs : List Fn) (i : Nat) (fn : Fn) (
   have hfn : fs[i] = fn := by simp [List.getElem?_eq_getElem hi] at h; exact h
   rw [← hfn]; exact this
 
-/-- The declared stack of a C call rounded up to whole words, and `0` for every other instruction. -/
+/-- The stack bytes of a C call, `cCallStack` of its declared stack, and `0` for every other
+instruction. -/
 def Instr.cStack : Instr → Nat
-  | .ext _ _ _ _ c => alignUp (c.getD 0) 8
+  | .ext _ _ _ _ c => cCallStack c
   | _ => 0
 
 /-- Whether an instruction calls a C function, which is an external call that carries a declared
@@ -422,7 +423,7 @@ def Instr.isCCall : Instr → Bool
 /-- An instruction that calls no C function declares no stack. -/
 theorem Instr.cStack_eq_zero {ins : Instr} (h : ins.isCCall = false) : ins.cStack = 0 := by
   cases ins with
-  | ext _ _ _ _ c => cases c <;> simp_all [isCCall, cStack, alignUp_zero]
+  | ext _ _ _ _ c => cases c <;> simp_all [isCCall, cStack, cCallStack]
   | _ => rfl
 
 /-- The callee need of code is at least the declared stack of each C call in it. -/

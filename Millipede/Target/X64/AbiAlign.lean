@@ -109,4 +109,47 @@ theorem abi_align {bt : Sel.Bottom} (ha : mb.abi = true) (htop : (lo + 8 * N) % 
   have hw : (wa lo j).toNat = lo + 8 * j := by simp only [wa, UInt64.toNat_ofNat']; omega
   rw [hsp, hw]; omega
 
+/-- A function that makes a call is one that `makesCall` accepts. -/
+theorem makesCall_of_calls {fn : Lin.Fn} (h : Calls fn) : makesCall fn = true := by
+  rcases h with ⟨pc, g, args, d, h⟩ | ⟨pc, sym, nr, d, args, n, h⟩
+  · exact List.any_eq_true.2 ⟨_, List.mem_of_getElem? h, rfl⟩
+  · exact List.any_eq_true.2 ⟨_, List.mem_of_getElem? h, rfl⟩
+
+/-- A program that passes `alignOk` meets `abi_align`'s whole-program hypotheses with `main` at
+the bottom: every callee that makes a call returns, and `main` does not. -/
+theorem align_of_alignOk {P : Lin.Prog} (h : alignOk P = true) :
+    CalleesReturn P ∧ BotParity P .main := by
+  simp only [alignOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at h
+  refine ⟨fun i fi pc g args d hi hpc hcall => ?_, h.2⟩
+  have hf := List.all_eq_true.1 h.1 fi (List.mem_of_getElem? hi)
+  have hins := List.all_eq_true.1 hf _ (List.mem_of_getElem? hpc)
+  simpa [makesCall_of_calls hcall] using hins
+
+/-- A selected call of a C function means the program meets `abi_align`'s whole-program
+hypotheses with `main` at the bottom, because the selector accepts a C call only in a program
+that passes `alignOk`. -/
+theorem align_of_selInstr {lvo : Option RegAlloc.LiveSets} {i pc : Nat} {fn : Lin.Fn}
+    {sym : String} {nr : Bool} {d : Nat} {args : List Flat.ExtArg} {n : Nat}
+    {r : List SI × List (String × List UInt8)}
+    (h : selInstr k c mb lvo P i pc fn (.ext sym nr d args (some n)) pl = .ok r) :
+    CalleesReturn P ∧ BotParity P .main :=
+  align_of_alignOk (alignOk_of_selInstr h)
+
+/-- Under the standard convention `rsp` is a multiple of 16 at a selected call of a C function
+with `main` at the bottom of the stack, when the stack region's top is a multiple of 16:
+`abi_align` with its whole-program hypotheses from `align_of_selInstr`. -/
+theorem abi_align_cCall (ha : mb.abi = true) (htop : (lo + 8 * N) % 16 = 0)
+    (hsel : SelectedWith k c mb lf P A pl) (hwf : P.Wf) {s : Lin.State} {m : State} {fn : Lin.Fn}
+    {f : Asm.Fn arch} {a : UInt64} {j : Nat}
+    (hM : MatchAt (bt := .main) (lf := lf) k c mb pl P A symTab lo N s m fn f a j)
+    {sym : String} {nr : Bool} {d : Nat} {args : List Flat.ExtArg} {n : Nat}
+    (hi : fn.code[s.pc]? = some (.ext sym nr d args (some n))) :
+    (m.regs.gpr .rsp).toNat % 16 = 0 := by
+  obtain ⟨b, hC⟩ := Sel.ctx_of asmLaws hsel.sel hwf hM hi
+  obtain ⟨dd, hsi, -⟩ := hC.instr
+  have hsi' : selInstr k c mb (lf.live P) P s.fn s.pc fn (.ext sym nr d args (some n)) pl =
+      .ok (b, dd) := hsi
+  obtain ⟨hcr, hbot⟩ := align_of_selInstr hsi'
+  exact abi_align ha htop hcr hbot hM (.inr ⟨_, _, _, _, _, _, hi⟩)
+
 end Millipede.X64

@@ -31,8 +31,8 @@ and the source records the call's one event. `CCollapse` relates the two: the ma
 source trace with each event of a C symbol replaced by a list of machine events. The source
 environment that answers each C call with what the C code returned exists only once the machine has
 run, so `CCallSound.Statement`, the soundness of a program compiled with C calls, chooses it after
-the machine's oracle. It is open, and it follows from the backend's run of such a program,
-`CRun.Statement` (Millipede/Link/CCallSound.lean).
+the machine's oracle. It follows from the backend's run of such a program, `CRun.Statement`
+(Millipede/Link/CCallSound.lean), and `ccallSound` (Millipede/Link/CDriveProof.lean) proves it.
 
 ## Theorem map
 
@@ -437,7 +437,9 @@ theorem selInstr_cCall {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveS
     pl.cCalls = true ∧ mb.abi = true ∧ cCallBlock k c i pc sym x args = .ok r := by
   simp only [selInstr] at h
   split at h
-  · simp_all
+  · split at h
+    · simp_all
+    · cases h
   · cases h
 
 /-- The block of a C call ends with the call of the function's symbol and the move of the result
@@ -464,7 +466,8 @@ namespace Millipede.Comp.X64
 
 /-- The C functions `fns` are those of program `p` compiled to the Lin program `P'`, which is
 proof-only evidence: every C call of `P'` calls a function of `fns` with arguments of its kinds,
-and each function of `fns` carries the cost and the stack that `p` declares. -/
+each function of `fns` carries the cost and the stack that `p` declares, and each C call carries
+the stack of its function. -/
 structure CFnsOf (p : Program) (P' : Lin.Prog) (fns : List CFn) : Prop where
   /-- every C call of `P'` is a call of a function of `fns` -/
   calls : ∀ fn ∈ P'.funs, ∀ sym nr d args n, Lin.Instr.ext sym nr d args (some n) ∈ fn.code →
@@ -472,6 +475,9 @@ structure CFnsOf (p : Program) (P' : Lin.Prog) (fns : List CFn) : Prop where
   /-- each function of `fns` has the cost and stack that `p` declares -/
   declared : ∀ y ∈ fns, ∃ cx, p.cExts.lookup y.sym = some cx ∧ cx.cost = some y.cost ∧
     cx.stack = some y.stack
+  /-- every C call of `P'` declares the stack of each function of `fns` with its symbol -/
+  stack : ∀ fn ∈ P'.funs, ∀ sym nr d args n, Lin.Instr.ext sym nr d args (some n) ∈ fn.code →
+    ∀ y ∈ fns, y.sym = sym → y.stack = n
   /-- no system call of `P'` has the symbol of a C function, as the elaborator refuses C functions
   named `read`, `write` or `exit` -/
   apart : ∀ fn ∈ P'.funs, ∀ sym nr d args, Lin.Instr.ext sym nr d args none ∈ fn.code →
@@ -530,13 +536,14 @@ bound counts the machine's instructions, those of the C code included, against t
 cost plus the declared cost, under `p.sysCost`, of the events the step adds, so each C call is
 charged its declared cost and the kernel's cost of the C code's own system calls is not counted.
 At the end of each reactor step the machine trace collapses onto the source trace exactly. The
-hypotheses are those of `entrySound_whole` with the platform `cPlat`. It is open, and
-`ccallSound_of` derives it from `CRun.Statement`. -/
+hypotheses are those of `entrySound_whole` with the platform `cPlat`, and the selected program's
+data region has the source's size. `ccallSound_of` derives it from `CRun.Statement`, and
+`ccallSound` proves it. -/
 def CCallSound.Statement : Prop :=
   ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (mb : Sel.Flags)
     (A : Asm.Prog Millipede.X64.arch) (entry : String) (sz : Nat) (fns : List CFn) (D : UInt64),
     Compile.checks p = true → Flat.lower p = .ok fp → p.Safe → Millipede.X64.KC k c →
-    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c →
+    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c → P'.mem = p.memBytes →
     Millipede.X64.select k c P' mb Compile.cPlat = .ok A →
     Millipede.X64.budgetAt (k, c) Millipede.X64.costModel P' mb Compile.cPlat = true →
     (∃ f, A.funs[P'.main]? = some f ∧ f.name = entry) →

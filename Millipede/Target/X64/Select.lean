@@ -866,6 +866,28 @@ def cCallBlock (k c i pc : Nat) (sym : String) (x : Nat) (args : List ExtArg) :
         .ok (ops (ms.flatMap (emit k c)) ++ leas ++ .call (.sym sym) :: ops (stTo k c x .rax),
           ca.items)
 
+/-- Whether a function makes a call: it holds a `call` or a call of a C function, so it has a
+frame that the standard convention aligns for its calls. -/
+def makesCall (fn : Lin.Fn) : Bool :=
+  fn.code.any fun ins => match ins with
+    | .call .. => true
+    | .ext _ _ _ _ (some _) => true
+    | _ => false
+
+/-- The whole-program check that keeps `rsp` a multiple of 16 at a call of a C function. The
+frame of a function is rounded by whether it contains `ret`, so every function that a `call`
+names and that makes a call must contain `ret`, because the `call` pushed a return address, and
+`main`, which starts with `rsp` a multiple of 16, must not. -/
+def alignOk (P : Lin.Prog) : Bool :=
+  (P.funs.all fun fn => fn.code.all fun ins => match ins with
+    | .call g _ _ => !makesCall (Sel.calleeFn P g) || returns (Sel.calleeFn P g)
+    | _ => true) &&
+    !returns (Sel.calleeFn P P.main)
+
+/-- The message of a refusal by `alignOk`. -/
+def alignMsg : String :=
+  "select: a program that calls a C function needs every called function that makes a call to return and main not to return"
+
 /-- The block of one Lin instruction at position `pc` of function number `i`, whose code is
 `fn`, with `k` preserved and `c` caller-saved register locations, together with the data
 items it needs. -/
@@ -893,7 +915,8 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
       (RegAlloc.Live.liveIn lvo g 0) P.funs[g]?
   | .ret => if mb.abi then abiRet k c mb P fn pl else (calls k c mb pl).retBlock k c fn
   | .ext sym nr x args (some _) =>
-    if pl.cCalls && mb.abi then cCallBlock k c i pc sym x args
+    if pl.cCalls && mb.abi then
+      if alignOk P then cCallBlock k c i pc sym x args else .error alignMsg
     else .error ("select: a call of the C function " ++ sym ++
       ", which only the system linker resolves, so the program compiles only to an object")
   | .ext sym nr x args none =>
@@ -924,6 +947,19 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
       else .error "select: data region too large for the platform's system calls"
     | _, _, _ => .error ("select: unsupported extern " ++ sym)
   | .tick _ => .ok ([], [])
+
+/-- The selector accepts a call of a C function only in a program that passes `alignOk`. -/
+theorem alignOk_of_selInstr {lvo : Option RegAlloc.LiveSets} {i pc : Nat} {fn : Lin.Fn}
+    {sym : String} {nr : Bool} {d : Nat} {args : List Flat.ExtArg} {n : Nat}
+    {r : List SI × List (String × List UInt8)}
+    (h : selInstr k c mb lvo P i pc fn (.ext sym nr d args (some n)) pl = .ok r) :
+    alignOk P = true := by
+  simp only [selInstr] at h
+  split at h
+  · split at h
+    · assumption
+    · cases h
+  · cases h
 
 /-- A function is accepted when its frame is addressable with 32-bit displacements and its
 returned words fit the return registers. -/

@@ -22,7 +22,8 @@ that runs no instruction decreases a measure.
   bound (`Drive.tau_unbounded`, from the measure), its traces are the Lin states' events, and the
   instructions between two times are bounded by the clock's advance and the potentials.
 - `cDrive_of` derives `CDrive.Statement` from `CDriveLaws.Statement`, the laws for the selected
-  code of a program with C calls with the reached states `CReach` as the invariant, which is open, and `ccallSound_of_laws` derives
+  code of a program with C calls with the reached states `CReach` as the invariant, which
+  `cDriveLaws` proves, and `ccallSound_of_laws` derives
   `CCallSound.Statement` from it through `cRun_of`, `cEnv` and `ccallSound_of`.
 -/
 
@@ -257,36 +258,26 @@ theorem cOut_inData_of_step {costModel : CostModel} {D : UInt64} {P : Lin.Prog} 
   rw [hi] at hi'; cases hi'
   exact cOut_inData hDM hk hm
 
-/-- The laws of the driver for the selected code of a program with C calls, which is open. Under
-the hypotheses of `CDrive.Statement`, the data region at `D` lies inside the address space, and
-there are a relation with potentials, a measure and a stack condition such that the machine's steps
-along `CStep` meet `DriveLaws` with the states that runs of `CStep` reach, `CReach`, as the
-invariant, the start is related at a potential of at most `0`, the potential is `0` at every
-reactor-step boundary, and the stack condition bounds the stack by the selected program's bound.
-Every state the invariant admits takes a Lin step (`cReach_progress_of`). The relation is meant to
-be the backend's `MatchAt` up to dead locations with the budget's potential, as `Sel.Rc` states it
-for Lin's step; the cases are the backend's `Sel.Cases` on `cPlat` (`casesP`) for every step but a C
-call and `ccallSim` for a C call, whose target is a `CStep` by `cStep_cAfter`, with the output
-buffer in the data region by `cOut_inData_of_step`. The step at a C call is proved as `cCall_step`
-(Millipede/Link/CCallStep.lean), which keeps the context `Ctx` and pays the call's instructions by
-the Lin potential and the declared cost. Three things block the rest. The relation must ignore
-the Lin clock, because `cCall_step` relates the machine to the successor with the clock it had
-before the call, and the backend's cases must be shown to keep `Ctx`. `ccallSim` asks for at
-least one word of stack for a C function declared with stack `0`, which `P'.stackBytes` counts as
-`0`. And `ccallSim` needs `rsp` 16-aligned at the call, which `X64.abi_align` gives only under
-hypotheses that `RegAlloc.Lock` does not establish of the allocated code. -/
+/-- The laws of the driver for the selected code of a program with C calls. Under the hypotheses
+of `CDrive.Statement`, the data region at `D` lies inside the address space, and there are a
+relation with potentials, a measure and a stack condition such that the machine's steps along
+`CStep` meet `DriveLaws` with the states that runs of `CStep` reach, `CReach`, as the invariant,
+the start is related at a potential of at most `0`, the potential is `0` at every reactor-step
+boundary, and the stack condition bounds the stack by the selected program's bound. The selected
+program's data region has the source's size, and the stack region's top is a multiple of 16, as
+Linux starts `rsp`. `cDriveLaws` (Millipede/Link/CDriveProof.lean) proves it. -/
 def CDriveLaws.Statement : Prop :=
   ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (mb : Sel.Flags)
     (A : Asm.Prog Millipede.X64.arch) (fns : List CFn),
     Compile.checks p = true → Flat.lower p = .ok fp → p.Safe → Millipede.X64.KC k c →
-    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c →
+    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c → P'.mem = p.memBytes →
     Millipede.X64.select k c P' mb Compile.cPlat = .ok A →
     Millipede.X64.budgetAt (k, c) Millipede.X64.costModel P' mb Compile.cPlat = true →
     CFnsOf p P' fns →
     ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64) (lo N : Nat)
       (m₀ : MState Regs), (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
       (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D p.memBytes fns →
-      Ctx m₀.mem → Millipede.X64.Init k c P' A symTab lo N m₀ →
+      Ctx m₀.mem → Millipede.X64.Init k c P' A symTab lo N m₀ → (lo + 8 * N) % 16 = 0 →
       ∀ oracle : Oracle,
         ∃ (R : Lin.State → MX.State → Int → Prop)
           (μ : Lin.State → Nat) (SpOk : MState Regs → Prop) (q₀ : Int),
@@ -302,9 +293,9 @@ def CDriveLaws.Statement : Prop :=
 machine along `CStep`, and the potentials, at most `0` at the start and `0` at each boundary, turn
 its accounting into the bound of the instructions by the clock's advance. -/
 theorem cDrive_of (hL : CDriveLaws.Statement) : CDrive.Statement := by
-  intro p fp k c P' mb A fns hm hl hs hk L hsel hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI oracle
+  intro p fp k c P' mb A fns hm hl hs hk L hmem hsel hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI htop oracle
   obtain ⟨R, μ, SpOk, q₀, hD, hlaws, hR, hq₀, hsp, hbd, hstk⟩ :=
-    hL p fp k c P' mb A fns hm hl hs hk L hsel hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI oracle
+    hL p fp k c P' mb A fns hm hl hs hk L hmem hsel hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI htop oracle
   obtain ⟨run, τ, Q, h0, hstep, hQ0, hns, hsp', hτ0, hτm, hrel, htr, hpre, hacct⟩ :=
     drive hlaws (Sel.M_mono (A := Millipede.X64.arch) Millipede.X64.linux Millipede.X64.laws) .init hR hsp
   refine ⟨run, τ, hD, ⟨h0, hstep⟩, hns, fun n s hn => hstk s (hsp' n s hn), hτ0, hτm, htr,
