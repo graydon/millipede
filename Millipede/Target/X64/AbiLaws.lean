@@ -165,6 +165,13 @@ section Laws
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {pl : Plat} {ms : String} {bt : Sel.Bottom}
   {lf : RegAlloc.LiveFn}
 
+-- Short names for the convention, the selector's operations, the call operations and the selector
+-- in the statements of the call laws below.
+local notation "Cv" => conv k c mb pl bt lf
+local notation "So" => selOps k c mb pl
+local notation "Ao" => abiOps k c mb pl
+local notation "Sl" => selector k c mb (lf.live P) pl ms P
+
 @[simp] theorem abiOps_entry (r : Bool) (W : Nat) (ss : List Nat) :
     (abiOps k c mb pl).entry r W ss = abiEntry W ss := rfl
 @[simp] theorem abiOps_tail (r : Bool) (W : Nat) (ss : List Nat) :
@@ -183,6 +190,186 @@ theorem save_bound {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
   have h' := (conv k c mb pl bt lf).save_lt P g x (mem_saveList.1 hx)
   rw [conv_fw, calleeFn_eq hg] at h'
   exact ⟨by omega, h'⟩
+
+/-- The call transfer, the entry's frame setup and the stores of the save set run as the machine's step: the
+    standard-convention `run_call` law of x64's call operations. The proof runs the transfer, the `sub rsp`
+    and the save stores in turn and joins their legs. -/
+theorem abiOps_run_call (ha : mb.abi = true) :
+    ∀ {oracle : Oracle} {lo N j' g cy : Nat} {gf : Lin.Fn} {ag p : UInt64} {symTab : String → Option
+      UInt64} {refAddr refAddr' : Asm.Ref → Option UInt64} {t : MState arch.isa.Regs},
+    SeqAt t.mem refAddr p [(Ao).xfer g] →
+    refAddr (Asm.Ref.sym (fnSym g)) = some ag →
+    SeqAt t.mem refAddr' ag ((Ao).entry ((Ao).record P g) ((Cv).fw gf) (saveList (Cv) P g)) →
+    (∀ (s : String), refAddr' (Asm.Ref.sym s) = symTab s) →
+    arch.isa.pc t.regs = p →
+    (Cv).fnAddr ag →
+    (Cv).ok ag lo j' →
+    arch.isa.sp t.regs = wa lo (j' + (Cv).next gf) →
+    P.funs[g]? = some gf →
+    (Sl).fnOk gf = true →
+    j' + (Cv).next gf ≤ N →
+    Region t.mem lo N →
+    t.mem.WxorX →
+    t.world.halted = false →
+    (So).Ok t →
+    (Cv).regOk symTab t.regs →
+    ∃ (t' : MState arch.isa.Regs),
+      Leg linux oracle (SpFrom lo N j') t cy (1 + ((Ao).entry ((Ao).record P g) ((Cv).fw gf) (saveList (Cv) P
+        g)).length) t' ∧
+      arch.isa.pc t'.regs = ag + UInt64.ofNat (Asm.seqSize arch ((Ao).entry ((Ao).record P g) ((Cv).fw gf)
+        (saveList (Cv) P g))) ∧
+      arch.isa.sp t'.regs = wa lo j' ∧
+      (if (Cv).lra gf = true then (Cv).ra t'.regs else word t'.mem lo (j' + (Cv).raW gf)) = p + UInt64.ofNat
+        (Asm.seqSize arch [(Ao).xfer g]) ∧
+      (∀ (x : Nat), (Cv).saves P g x = true → word t'.mem lo (j' + x) = (So).get t.regs ((So).preg x)) ∧
+      t'.world = t.world ∧
+      t.mem.Frame t'.mem ∧
+      LowSame lo t.mem t'.mem ∧
+      Region t'.mem lo N ∧
+      (∀ (q : Nat), q < N → q < j' ∨ j' + (Cv).next gf ≤ q → word t'.mem lo q = word t.mem lo q) ∧
+      (∀ (y : Nat), y < (Cv).k + (Cv).c → (So).get t'.regs ((So).preg y) = (So).get t.regs ((So).preg y)) ∧
+      (Cv).regOk symTab t'.regs := by
+  intro oracle lo N j' g cy gf ag p symTab ρ ρ' t hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ hB
+  simp only [conv_fw, conv_raW, conv_next, fwX_abi ha] at hent hsp hjN ⊢
+  have hfr := (fnOk_iff.1 hok).1.1
+  have hWle : abiW k c gf ≤ gf.frame + 1 :=
+    Nat.le_trans (abiW_le k c gf) (Nat.succ_le_succ (Sel.frameW_le k c gf.frame))
+  have hW : 8 * abiW k c gf < 2 ^ 31 := by omega
+  have hjN' : j' + abiW k c gf < N := by
+    have : j' + (abiW k c gf + 1) ≤ N := hjN
+    omega
+  have hsp' : t.regs.gpr .rsp = wa lo (j' + abiW k c gf + 1) := hsp
+  -- the transfer
+  obtain ⟨t₁, hst1, hrip1, hsp1, hra1, hw1, hF1, hl1, hR1, hq1, hg1⟩ :=
+    step_callSym (oracle := oracle) (cy := cy) hc hag hpc hsp' hjN' hR hh
+  -- the entry's code
+  obtain ⟨ie, he, hecode⟩ := seqAt_x64 hent
+  simp only [abiOps, abiEntry_eq] at he
+  obtain rfl := resolveAt_ops_inv he
+  have hecode₁ := codeAt_frame hwx hF1 _ _ hecode
+  rw [List.flatMap_append] at hecode₁
+  obtain ⟨hcs, hcr⟩ := codeAt_append _ _ _ _ hecode₁
+  -- `sub rsp, 8W`
+  obtain ⟨t₂, L2, hmem2, hw2, hsp2, hg2, hrip2⟩ := run_subSp (oracle := oracle) (cy := cy + 1) (adjSp_cases .sub _) hsp1 hW
+    (by rw [hrip1]; exact hcs) (by rw [hw1]; exact hh)
+  -- the stores of the save set
+  have hfw : fwX k c mb gf = abiW k c gf := fwX_abi ha gf
+  have hb : ∀ x ∈ saveList (conv k c mb pl bt lf) P g, 8 * x < 2 ^ 31 ∧ j' + x < N := fun x hx => by
+    have := save_bound hgf hx; omega
+  obtain ⟨t₃, hr3, hw3, hg3, hR3, hF3, hl3, hv3, hq3⟩ := run_saveStores (oracle := oracle) _ t₂ hb hsp2
+    (by rw [hmem2]; exact hR1) (by rw [hw2, hw1]; exact hh)
+  obtain ⟨hrun3, -, -, hrip3, hall3⟩ := run_straight (oracle := oracle) (cy + (1 + (adjSp .sub (abiW k c gf)).length))
+    (by rw [hmem2]; exact Memory.Frame.wxorx hF1 hwx) (by rw [hrip2, hmem2, hrip1]; exact hcr)
+    (fun i hi => by
+      obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi; exact ⟨rfl, by simp [Instr.keepsSp, Instr.writes]⟩) hr3
+  have L := ((Sel.Leg.one hst1 ⟨j' + abiW k c gf + 1, by omega, by omega, hsp'⟩
+      ⟨j' + abiW k c gf, by omega, by omega, hsp1⟩).trans
+    (L2.mono (Q' := SpFrom lo N j') fun x hx => hx.elim (fun h => ⟨j' + abiW k c gf, by omega, by omega, h⟩)
+      (fun h => ⟨j', by omega, by omega, h⟩))).trans
+    (⟨hrun3, hall3.mono fun x hx => ⟨j', by omega, by omega, hx.trans hsp2⟩⟩ :
+      Sel.Leg (A := arch) linux oracle (SpFrom lo N j') t₂ _ _ t₃)
+  have hlen : 1 + (adjSp .sub (abiW k c gf)).length + (List.map (fun x => Instr.store (slotMem x) (preg x))
+      (saveList (conv k c mb pl bt lf) P g)).length = 1 + ((abiOps k c mb pl).entry ((abiOps k c mb pl).record P g)
+        (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)).length := by
+    simp [abiEntry, ops]; omega
+  have hq₃ : ∀ q, q < N → q ≠ j' + abiW k c gf → (q < j' ∨ j' + abiW k c gf < q) →
+      word t₃.mem lo q = word t.mem lo q := fun q hq hne hout => by
+    rw [hq3 q hq (fun x hx => by have := save_bound hgf hx; omega), hmem2, hq1 q hq hne]
+  refine ⟨t₃, hlen ▸ L, ?_, by show t₃.regs.gpr .rsp = _; rw [hg3]; exact hsp2, ?_, fun x hx => ?_, by rw [hw3, hw2, hw1],
+    hF1.trans (hmem2 ▸ hF3), hl1.trans (hmem2 ▸ hl3), hR3, fun q hq hout => ?_, fun y _ => ?_,
+    KeepsCaller.of_eq (fun y _ _ => by
+      rw [hg3, hg2 _ (preg_ne (r := .rsp) rfl), hg1 _ (preg_ne (r := .rsp) rfl)]) hB⟩
+  · show t₃.regs.rip = ag + UInt64.ofNat (Asm.seqSize arch
+      (abiEntry (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)))
+    rw [hrip3, hrip2, hrip1, abiEntry_eq, seqSize_ops, List.flatMap_append, List.length_append,
+      UInt64.ofNat_add, UInt64.add_assoc]
+  · show word t₃.mem lo (j' + abiW k c gf) = _
+    rw [hq3 _ (by omega) (fun x hx => by have := save_bound hgf hx; omega), hmem2, hra1]; rfl
+  · have hx' := mem_saveList.2 hx
+    have hxk := (save_bound hgf hx').1
+    show word t₃.mem lo (j' + x) = t.regs.gpr (loc k x)
+    rw [loc_of_lt hxk, hv3 x hx', hg2 _ (preg_ne (r := .rsp) rfl), hg1 _ (preg_ne (r := .rsp) rfl)]
+  · by_cases hqw : q = j' + abiW k c gf
+    · omega
+    · exact hq₃ q hq hqw (by omega)
+  · show t₃.regs.gpr (loc k y) = t.regs.gpr (loc k y)
+    rw [hg3, hg2 _ (loc_ne_rsp k y), hg1 _ (loc_ne_rsp k y)]
+
+/-- The return tail restores the saved registers, pops the frame and returns to the saved return address,
+    keeping the result registers and every register location that is not saved. The proof runs the restore
+    loads and then the return tail. -/
+theorem abiOps_run_tail (ha : mb.abi = true) :
+    ∀ {oracle : Oracle} {lo N j g cy : Nat} {ra : UInt64} {fn : Lin.Fn} {code : List UInt8} {t : MState
+      arch.isa.Regs} {a : UInt64},
+    P.funs[g]? = some fn →
+    (Sl).fnOk fn = true →
+    arch.isa.sp t.regs = wa lo j →
+    (Cv).ok a lo j →
+    j + (Cv).next fn ≤ N →
+    (if (Cv).lra fn = true then (Cv).ra t.regs else word t.mem lo (j + (Cv).raW fn)) = ra →
+    Asm.encodeAll arch.isa ((Ao).tail ((Ao).record P g) ((Cv).fw fn) (saveList (Cv) P g)) = some code →
+    t.mem.CodeAt (arch.isa.pc t.regs) code →
+    t.mem.WxorX →
+    Region t.mem lo N →
+    t.world.halted = false →
+    (So).Ok t →
+    (∀ (t' : MState arch.isa.Regs), arch.isa.pc t'.regs = ra → (So).Ok t') →
+    ∃ (t' : MState arch.isa.Regs),
+      Leg linux oracle (SpFrom lo N j) t cy ((Ao).tail ((Ao).record P g) ((Cv).fw fn) (saveList (Cv) P g)).length
+        t' ∧
+      arch.isa.pc t'.regs = ra ∧
+      arch.isa.sp t'.regs = wa lo (j + (Cv).next fn) ∧
+      t'.mem = t.mem ∧
+      t'.world = t.world ∧
+      (∀ (i : Nat), i < (Ao).maxRet → (So).get t'.regs ((Ao).resR i) = (So).get t.regs ((Ao).resR i)) ∧
+      (∀ (y : Nat), y < (Cv).k → (So).get t'.regs ((So).preg y) = if (Cv).saves P g y = true then word t.mem lo (j
+        + y) else (So).get t.regs ((So).preg y)) ∧
+      ∀ (symTab : String → Option UInt64), (Cv).regOk symTab t.regs → (Cv).regOk symTab t'.regs := by
+  intro oracle lo N j g cy ra fn code t _ hg hok hsp _ hjN hra he hc hwx hR hh _ _
+  have hfr := (fnOk_iff.1 hok).1.1
+  have hkK := (fnOk_iff.1 hok).2.1.1
+  have hWle : abiW k c fn ≤ fn.frame + 1 :=
+    Nat.le_trans (abiW_le k c fn) (Nat.succ_le_succ (Sel.frameW_le k c fn.frame))
+  have hfw : fwX k c mb fn = abiW k c fn := fwX_abi ha fn
+  simp only [conv_next, conv_raW, conv_fw, hfw] at hjN hra he ⊢
+  simp only [abiOps, abiTail] at he ⊢
+  rw [encodeAll_eq] at he
+  cases he
+  rw [List.flatMap_append] at hc
+  obtain ⟨hcl, hcr⟩ := codeAt_append _ _ _ _ hc
+  have hb : ∀ x ∈ saveList (conv k c mb pl bt lf) P g, x < maxK ∧ 8 * x < 2 ^ 31 ∧ j + x < N :=
+    fun x hx => by have := save_bound hg hx; omega
+  obtain ⟨t₁, hr1, hm1, hw1, ho1, hv1⟩ := run_restoreLoads (oracle := oracle) _ t hb hsp hR hh
+  obtain ⟨hrun1, -, -, hrip1, hall1⟩ := run_straight (oracle := oracle) cy hwx hcl
+    (fun i hi => by
+      obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi
+      exact ⟨rfl, by simpa [Instr.keepsSp, Instr.writes] using (preg_ne (x := x) (r := .rsp) rfl).symm⟩) hr1
+  have hsp1 : t₁.regs.gpr .rsp = wa lo j :=
+    (ho1 _ fun x _ => (preg_ne (r := .rsp) rfl).symm).trans hsp
+  obtain ⟨t₂, L₂, hrip2, hsp2, hm2, hw2, ho2⟩ := run_abiRetTail (oracle := oracle) (ra := ra) (cy := cy +
+    (List.map (fun x => Instr.load (preg x) (slotMem x)) (saveList (conv k c mb pl bt lf) P g)).length)
+    hsp1 (by omega) (by omega) (by rw [hm1]; exact hra)
+    (by rw [hrip1, hm1]; exact hcr) (by rw [hm1]; exact hR) (by rw [hw1]; exact hh)
+  refine ⟨t₂, by simpa using (⟨hrun1, hall1.mono fun x hx => ⟨j, by omega, by omega, hx.trans hsp⟩⟩ :
+      Sel.Leg (A := arch) linux oracle (SpFrom lo N j) t cy _ t₁).trans L₂, hrip2, by
+      simpa [Nat.add_assoc] using hsp2, by rw [hm2, hm1], by rw [hw2, hw1],
+    fun i _ => ?_, fun y hy => ?_, fun _ hB => KeepsCaller.of_eq (fun y hky hy => by
+      rw [ho2 _ (preg_ne (r := .rsp) rfl)]
+      refine ho1 _ fun x hx he => ?_
+      have hxk := (save_bound hg hx).1
+      have := preg_inj hy (by unfold maxK at hy ⊢; omega) he
+      omega) hB⟩
+  · show t₂.regs.gpr (abiRes i) = t.regs.gpr (abiRes i)
+    rw [ho2 _ (abiRes_ne (by decide) i), ho1 _ fun x _ => abiRes_ne_preg i x]
+  · show t₂.regs.gpr (loc k y) = if (conv k c mb pl bt lf).saves P g y then _ else t.regs.gpr (loc k y)
+    rw [ho2 _ (loc_ne_rsp k y), loc_of_lt (show y < k from hy)]
+    split
+    · exact hv1 y (mem_saveList.2 ‹_›)
+    · refine ho1 _ fun x hx he => ?_
+      have hxk := (save_bound hg hx).1
+      have hyx : y = x := preg_inj (show y < maxK by have : y < k := hy; omega) (by omega) he
+      subst hyx
+      exact ‹¬_› (mem_saveList.1 hx)
 
 /-- x64's call operations under the standard convention satisfy its laws. -/
 theorem abiOps_laws (ha : mb.abi = true) :
@@ -261,117 +448,9 @@ theorem abiOps_laws (ha : mb.abi = true) :
     exact ⟨_, runIs_one hh (show exec _ (.movRI r w) _ t = some (State.upd t r w _) from rfl), h1, h2,
       h3, trivial, h4, h5⟩
   xfer_sym hc := seqAt_callSym hc
-  run_call {oracle lo N j' g cy gf ag p symTab ρ ρ' t} hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ hB := by
-    simp only [conv_fw, conv_raW, conv_next, fwX_abi ha] at hent hsp hjN ⊢
-    have hfr := (fnOk_iff.1 hok).1.1
-    have hWle : abiW k c gf ≤ gf.frame + 1 :=
-      Nat.le_trans (abiW_le k c gf) (Nat.succ_le_succ (Sel.frameW_le k c gf.frame))
-    have hW : 8 * abiW k c gf < 2 ^ 31 := by omega
-    have hjN' : j' + abiW k c gf < N := by
-      have : j' + (abiW k c gf + 1) ≤ N := hjN
-      omega
-    have hsp' : t.regs.gpr .rsp = wa lo (j' + abiW k c gf + 1) := hsp
-    -- the transfer
-    obtain ⟨t₁, hst1, hrip1, hsp1, hra1, hw1, hF1, hl1, hR1, hq1, hg1⟩ :=
-      step_callSym (oracle := oracle) (cy := cy) hc hag hpc hsp' hjN' hR hh
-    -- the entry's code
-    obtain ⟨ie, he, hecode⟩ := seqAt_x64 hent
-    simp only [abiOps, abiEntry_eq] at he
-    obtain rfl := resolveAt_ops_inv he
-    have hecode₁ := codeAt_frame hwx hF1 _ _ hecode
-    rw [List.flatMap_append] at hecode₁
-    obtain ⟨hcs, hcr⟩ := codeAt_append _ _ _ _ hecode₁
-    -- `sub rsp, 8W`
-    obtain ⟨t₂, L2, hmem2, hw2, hsp2, hg2, hrip2⟩ := run_subSp (oracle := oracle) (cy := cy + 1) (adjSp_cases .sub _) hsp1 hW
-      (by rw [hrip1]; exact hcs) (by rw [hw1]; exact hh)
-    -- the stores of the save set
-    have hfw : fwX k c mb gf = abiW k c gf := fwX_abi ha gf
-    have hb : ∀ x ∈ saveList (conv k c mb pl bt lf) P g, 8 * x < 2 ^ 31 ∧ j' + x < N := fun x hx => by
-      have := save_bound hgf hx; omega
-    obtain ⟨t₃, hr3, hw3, hg3, hR3, hF3, hl3, hv3, hq3⟩ := run_saveStores (oracle := oracle) _ t₂ hb hsp2
-      (by rw [hmem2]; exact hR1) (by rw [hw2, hw1]; exact hh)
-    obtain ⟨hrun3, -, -, hrip3, hall3⟩ := run_straight (oracle := oracle) (cy + (1 + (adjSp .sub (abiW k c gf)).length))
-      (by rw [hmem2]; exact Memory.Frame.wxorx hF1 hwx) (by rw [hrip2, hmem2, hrip1]; exact hcr)
-      (fun i hi => by
-        obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi; exact ⟨rfl, by simp [Instr.keepsSp, Instr.writes]⟩) hr3
-    have L := ((Sel.Leg.one hst1 ⟨j' + abiW k c gf + 1, by omega, by omega, hsp'⟩
-        ⟨j' + abiW k c gf, by omega, by omega, hsp1⟩).trans
-      (L2.mono (Q' := SpFrom lo N j') fun x hx => hx.elim (fun h => ⟨j' + abiW k c gf, by omega, by omega, h⟩)
-        (fun h => ⟨j', by omega, by omega, h⟩))).trans
-      (⟨hrun3, hall3.mono fun x hx => ⟨j', by omega, by omega, hx.trans hsp2⟩⟩ :
-        Sel.Leg (A := arch) linux oracle (SpFrom lo N j') t₂ _ _ t₃)
-    have hlen : 1 + (adjSp .sub (abiW k c gf)).length + (List.map (fun x => Instr.store (slotMem x) (preg x))
-        (saveList (conv k c mb pl bt lf) P g)).length = 1 + ((abiOps k c mb pl).entry ((abiOps k c mb pl).record P g)
-          (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)).length := by
-      simp [abiEntry, ops]; omega
-    have hq₃ : ∀ q, q < N → q ≠ j' + abiW k c gf → (q < j' ∨ j' + abiW k c gf < q) →
-        word t₃.mem lo q = word t.mem lo q := fun q hq hne hout => by
-      rw [hq3 q hq (fun x hx => by have := save_bound hgf hx; omega), hmem2, hq1 q hq hne]
-    refine ⟨t₃, hlen ▸ L, ?_, by show t₃.regs.gpr .rsp = _; rw [hg3]; exact hsp2, ?_, fun x hx => ?_, by rw [hw3, hw2, hw1],
-      hF1.trans (hmem2 ▸ hF3), hl1.trans (hmem2 ▸ hl3), hR3, fun q hq hout => ?_, fun y _ => ?_,
-      KeepsCaller.of_eq (fun y _ _ => by
-        rw [hg3, hg2 _ (preg_ne (r := .rsp) rfl), hg1 _ (preg_ne (r := .rsp) rfl)]) hB⟩
-    · show t₃.regs.rip = ag + UInt64.ofNat (Asm.seqSize arch
-        (abiEntry (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)))
-      rw [hrip3, hrip2, hrip1, abiEntry_eq, seqSize_ops, List.flatMap_append, List.length_append,
-        UInt64.ofNat_add, UInt64.add_assoc]
-    · show word t₃.mem lo (j' + abiW k c gf) = _
-      rw [hq3 _ (by omega) (fun x hx => by have := save_bound hgf hx; omega), hmem2, hra1]; rfl
-    · have hx' := mem_saveList.2 hx
-      have hxk := (save_bound hgf hx').1
-      show word t₃.mem lo (j' + x) = t.regs.gpr (loc k x)
-      rw [loc_of_lt hxk, hv3 x hx', hg2 _ (preg_ne (r := .rsp) rfl), hg1 _ (preg_ne (r := .rsp) rfl)]
-    · by_cases hqw : q = j' + abiW k c gf
-      · omega
-      · exact hq₃ q hq hqw (by omega)
-    · show t₃.regs.gpr (loc k y) = t.regs.gpr (loc k y)
-      rw [hg3, hg2 _ (loc_ne_rsp k y), hg1 _ (loc_ne_rsp k y)]
+  run_call := abiOps_run_call ha
   tail_ne _ _ _ := by simp [abiOps, abiTail, abiRetTail]
-  run_tail {oracle lo N j g cy ra fn code t _} hg hok hsp _ hjN hra he hc hwx hR hh _ _ := by
-    have hfr := (fnOk_iff.1 hok).1.1
-    have hkK := (fnOk_iff.1 hok).2.1.1
-    have hWle : abiW k c fn ≤ fn.frame + 1 :=
-      Nat.le_trans (abiW_le k c fn) (Nat.succ_le_succ (Sel.frameW_le k c fn.frame))
-    have hfw : fwX k c mb fn = abiW k c fn := fwX_abi ha fn
-    simp only [conv_next, conv_raW, conv_fw, hfw] at hjN hra he ⊢
-    simp only [abiOps, abiTail] at he ⊢
-    rw [encodeAll_eq] at he
-    cases he
-    rw [List.flatMap_append] at hc
-    obtain ⟨hcl, hcr⟩ := codeAt_append _ _ _ _ hc
-    have hb : ∀ x ∈ saveList (conv k c mb pl bt lf) P g, x < maxK ∧ 8 * x < 2 ^ 31 ∧ j + x < N :=
-      fun x hx => by have := save_bound hg hx; omega
-    obtain ⟨t₁, hr1, hm1, hw1, ho1, hv1⟩ := run_restoreLoads (oracle := oracle) _ t hb hsp hR hh
-    obtain ⟨hrun1, -, -, hrip1, hall1⟩ := run_straight (oracle := oracle) cy hwx hcl
-      (fun i hi => by
-        obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi
-        exact ⟨rfl, by simpa [Instr.keepsSp, Instr.writes] using (preg_ne (x := x) (r := .rsp) rfl).symm⟩) hr1
-    have hsp1 : t₁.regs.gpr .rsp = wa lo j :=
-      (ho1 _ fun x _ => (preg_ne (r := .rsp) rfl).symm).trans hsp
-    obtain ⟨t₂, L₂, hrip2, hsp2, hm2, hw2, ho2⟩ := run_abiRetTail (oracle := oracle) (ra := ra) (cy := cy +
-      (List.map (fun x => Instr.load (preg x) (slotMem x)) (saveList (conv k c mb pl bt lf) P g)).length)
-      hsp1 (by omega) (by omega) (by rw [hm1]; exact hra)
-      (by rw [hrip1, hm1]; exact hcr) (by rw [hm1]; exact hR) (by rw [hw1]; exact hh)
-    refine ⟨t₂, by simpa using (⟨hrun1, hall1.mono fun x hx => ⟨j, by omega, by omega, hx.trans hsp⟩⟩ :
-        Sel.Leg (A := arch) linux oracle (SpFrom lo N j) t cy _ t₁).trans L₂, hrip2, by
-        simpa [Nat.add_assoc] using hsp2, by rw [hm2, hm1], by rw [hw2, hw1],
-      fun i _ => ?_, fun y hy => ?_, fun _ hB => KeepsCaller.of_eq (fun y hky hy => by
-        rw [ho2 _ (preg_ne (r := .rsp) rfl)]
-        refine ho1 _ fun x hx he => ?_
-        have hxk := (save_bound hg hx).1
-        have := preg_inj hy (by unfold maxK at hy ⊢; omega) he
-        omega) hB⟩
-    · show t₂.regs.gpr (abiRes i) = t.regs.gpr (abiRes i)
-      rw [ho2 _ (abiRes_ne (by decide) i), ho1 _ fun x _ => abiRes_ne_preg i x]
-    · show t₂.regs.gpr (loc k y) = if (conv k c mb pl bt lf).saves P g y then _ else t.regs.gpr (loc k y)
-      rw [ho2 _ (loc_ne_rsp k y), loc_of_lt (show y < k from hy)]
-      split
-      · exact hv1 y (mem_saveList.2 ‹_›)
-      · refine ho1 _ fun x hx he => ?_
-        have hxk := (save_bound hg hx).1
-        have hyx : y = x := preg_inj (show y < maxK by have : y < k := hy; omega) (by omega) he
-        subst hyx
-        exact ‹¬_› (mem_saveList.1 hx)
+  run_tail := abiOps_run_tail ha
 
 end Laws
 

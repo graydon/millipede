@@ -2297,6 +2297,121 @@ theorem platOk_linux : PlatOk {} where
   len_mem _ _ _ _ _ _ _ _ _ _ _ _ _ := trivial
   len_one := trivial
 
+section ExtLawsX
+variable {k c : Nat}
+
+-- Short names for the selector's operations, the convention and the selector at the current sizes.
+local notation "So" => selOps k c mb pl
+local notation "Cv" => conv k c mb pl bt lf
+local notation "Sl" => selector k c mb lvo pl ms Ps
+
+/-- The instructions before a `read` call load the call number, the address of the destination word and
+the length one, and keep the first argument register and every register outside the call's own. -/
+theorem selOps_run_rdPre :
+    ∀ {oracle : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch} {symTab : String → Option UInt64} {lo N : Nat}
+      {s : Lin.State} {m : MState arch.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat} {t
+      : MState arch.isa.Regs} {x : Nat} {mz : Memory},
+    Sel.MatchAt (Cv) P AP symTab lo N s m fn f a j →
+    (Sl).fnOk fn = true →
+    (Cv).k + (Cv).c ≤ x →
+    x < fn.frame →
+    t.mem = m.mem →
+    arch.isa.sp t.regs = arch.isa.sp m.regs →
+    t.world.halted = false →
+    (So).Ok t →
+    m.mem.writeWord (Sel.wa lo (j + x - (Cv).c)) 8 0 = some mz →
+    ∃ (t' : MState arch.isa.Regs),
+      Sel.runIs linux oracle ((So).rdPre x) t = some t' ∧
+      t'.mem = mz ∧
+      t'.world = t.world ∧
+      arch.isa.sp t'.regs = arch.isa.sp t.regs ∧
+      (So).Ok t' ∧
+      (So).get t'.regs (So).nrR = (So).nums.read ∧
+      (So).get t'.regs ((So).argR 1) = Sel.wa lo (j + x - (Cv).c) ∧
+      (So).get t'.regs ((So).argR 2) = 1 ∧
+      (So).get t'.regs ((So).argR 0) = (So).get t.regs ((So).argR 0) ∧
+      (So).KeepsExc ((Cv).k + (Cv).c) (So).sysRegs t.regs t'.regs := by
+  intro oracle P AP symTab lo N s m fn f a j t x mz hM hok hkx hx hm hsp hh _ hwz
+  obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := ops_run_rdPre hM hok hkx hx hm hsp hh hwz
+  exact ⟨t', h1, h2, h3, h4, trivial, h5, h6, h7, h8, fun z _ hz =>
+    h9 z (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))
+      (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))⟩
+
+/-- The instructions after a `read` call put the word read, or the all-ones error value when the call did
+not return one, in the result register, and keep every register outside the call's own. -/
+theorem selOps_run_rdFix :
+    ∀ {oracle : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch} {symTab : String → Option UInt64} {lo N : Nat}
+      {s : Lin.State} {m : MState arch.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat} {t
+      : MState arch.isa.Regs} {x : Nat},
+    Sel.MatchAt (Cv) P AP symTab lo N s m fn f a j →
+    (Sl).fnOk fn = true →
+    (Cv).k + (Cv).c ≤ x →
+    x < fn.frame →
+    Sel.Region t.mem lo N →
+    arch.isa.sp t.regs = arch.isa.sp m.regs →
+    t.world.halted = false →
+    (So).Ok t →
+    ∃ (t' : MState arch.isa.Regs),
+      Sel.runIs linux oracle ((So).rdFix x) t = some t' ∧
+      t'.mem = t.mem ∧
+      t'.world = t.world ∧
+      arch.isa.sp t'.regs = arch.isa.sp t.regs ∧
+      (So).Ok t' ∧
+      ((So).get t'.regs (So).rdRes = if (So).get t.regs (So).res = 1 then Sel.word t.mem lo (j + x - (Cv).c) else
+        UInt64.ofNat (2 ^ 64 - 1)) ∧
+      (So).KeepsExc ((Cv).k + (Cv).c) (So).sysRegs t.regs t'.regs := by
+  intro oracle P AP symTab lo N s m fn f a j t x hM hok hkx hx hR hsp hh _
+  obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := ops_run_rdFix hM hok hkx hx hR hsp hh
+  exact ⟨t', h1, h2, h3, h4, trivial, h5, fun z _ hz =>
+    h6 z (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))⟩
+
+/-- A selected `write` of a memory argument has the length of its address setup, its argument moves, the
+system call and the store of its result. -/
+theorem selOps_cnt_writeMem (hpl : PlatOk pl) :
+    ∀ (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) (o p l : Flat.Operand) (mv : List arch.isa.Instr),
+    (∃ (i : Nat), ∃ (pc : Nat), ∃ (b : List arch.SInstr), ∃ (d : List (String × List UInt8)), (Sl).instr P i
+      pc fn (Lin.Instr.ext "write" false x [Flat.ExtArg.word o, Flat.ExtArg.mem p l]) = Except.ok (b, d)) →
+    (So).memMv ((Cv).k + (Cv).c) (So).nums.write o l = some mv →
+    instrs k c mb lvo P 0 0 fn (Lin.Instr.ext "write" false x [Flat.ExtArg.word o, Flat.ExtArg.mem p l]) pl
+      = (So).memLenAt (Cv).absData p 0 + (mv.length + (So).sysSteps + ((So).st x (So).res).length) := by
+  intro P fn x o p l mv ha h
+  obtain ⟨i, pc, b, d, ha⟩ := ha
+  have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
+    (x := x) (p := p) (pl := pl) (Or.inl ⟨rfl, rfl, rfl⟩)).2
+      ⟨((sel_memTail (lvo := lvo) (i := i) (pc := pc) (fn := fn) (Or.inl ⟨rfl, rfl, rfl⟩)).1 ha).1, mv,
+        (memTail_eq k c pl _ _ _).symm.trans h, rfl, rfl⟩
+  show (match selInstr k c mb none P 0 0 fn _ pl with | .ok (b, _) => b.length + _ | .error _ => 0) = _
+  rw [e]; dsimp only; rw [List.length_append, ← memPre_eq (mb := mb) (pl := pl)]
+  have := hpl.pos.1
+  simp only [Sel.Ops.memLenAt, conv_absData, ite_true, ops, List.length_append, List.length_map, List.length_cons,
+    show (selOps k c mb pl).sysSteps = pl.sysSteps from rfl,
+    show (selOps k c mb pl).st x (selOps k c mb pl).res = stTo k c x .rax from rfl]
+  grind
+
+/-- A selected `read` into a memory argument has the length of its address setup, its argument moves, the
+system call and the store of its result. -/
+theorem selOps_cnt_readMem (hpl : PlatOk pl) :
+    ∀ (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) (o p l : Flat.Operand) (mv : List arch.isa.Instr),
+    (∃ (i : Nat), ∃ (pc : Nat), ∃ (b : List arch.SInstr), ∃ (d : List (String × List UInt8)), (Sl).instr P i
+      pc fn (Lin.Instr.ext "read" false x [Flat.ExtArg.word o, Flat.ExtArg.outMem p l]) = Except.ok (b, d))
+      →
+    (So).memMv ((Cv).k + (Cv).c) (So).nums.read o l = some mv →
+    instrs k c mb lvo P 0 0 fn (Lin.Instr.ext "read" false x [Flat.ExtArg.word o, Flat.ExtArg.outMem p l])
+      pl = (So).memLenAt (Cv).absData p 0 + (mv.length + (So).sysSteps + ((So).st x (So).res).length) := by
+  intro P fn x o p l mv ha h
+  obtain ⟨i, pc, b, d, ha⟩ := ha
+  have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
+    (x := x) (p := p) (pl := pl) (Or.inr ⟨rfl, rfl, rfl⟩)).2
+      ⟨((sel_memTail (lvo := lvo) (i := i) (pc := pc) (fn := fn) (Or.inr ⟨rfl, rfl, rfl⟩)).1 ha).1, mv,
+        (memTail_eq k c pl _ _ _).symm.trans h, rfl, rfl⟩
+  show (match selInstr k c mb none P 0 0 fn _ pl with | .ok (b, _) => b.length + _ | .error _ => 0) = _
+  rw [e]; dsimp only; rw [List.length_append, ← memPre_eq (mb := mb) (pl := pl)]
+  have := hpl.pos.1
+  simp only [Sel.Ops.memLenAt, conv_absData, ite_true, ops, List.length_append, List.length_map, List.length_cons,
+    show (selOps k c mb pl).sysSteps = pl.sysSteps from rfl,
+    show (selOps k c mb pl).st x (selOps k c mb pl).res = stTo k c x .rax from rfl]
+  grind
+
 /-- x64's system calls satisfy the shared laws for any `k ≤ 6` register locations, on a platform
 whose system-call code satisfies `PlatOk`. -/
 theorem selOps_extP {k c : Nat} (hk : KC k c) (hpl : PlatOk pl) :
@@ -2339,15 +2454,8 @@ theorem selOps_extP {k c : Nat} (hk : KC k c) (hpl : PlatOk pl) :
     simp only [selOps, rdFix, List.mem_cons, List.mem_nil_iff, or_false]
     rintro i (rfl | rfl | rfl | rfl | rfl | rfl | rfl) <;>
       exact ⟨nofun, rfl, free_all⟩)
-  run_rdPre hM hok hkx hx hm hsp hh _ hwz := by
-    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := ops_run_rdPre hM hok hkx hx hm hsp hh hwz
-    exact ⟨t', h1, h2, h3, h4, trivial, h5, h6, h7, h8, fun z _ hz =>
-      h9 z (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))
-        (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))⟩
-  run_rdFix hM hok hkx hx hR hsp hh _ := by
-    obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := ops_run_rdFix hM hok hkx hx hR hsp hh
-    exact ⟨t', h1, h2, h3, h4, trivial, h5, fun z _ hz =>
-      h6 z (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))⟩
+  run_rdPre := selOps_run_rdPre
+  run_rdFix := selOps_run_rdFix
   sel_exit P i pc fn x o := by
     show selInstr k c mb lvo P i pc fn (.ext "exit" true x [.word o]) pl = _
     simp [selInstr, Sel.Ops.ldAll, selOps, ops, sysArg, ldI, ldTo, LinuxNums.x64]
@@ -2370,32 +2478,8 @@ theorem selOps_extP {k c : Nat} (hk : KC k c) (hpl : PlatOk pl) :
     obtain ⟨-, mv, h1, rfl, rfl⟩ := (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn)
       (k := k) (c := c) (x := x) (pl := pl) (Or.inr ⟨rfl, rfl, rfl⟩)).1 h
     exact ⟨mv, (memTail_eq k c _ _ _ _).trans h1, by simp only [Sel.Ops.memAt, conv_absData, ite_true]; rw [← memPre_eq (mb := mb)]; rfl, rfl⟩
-  cnt_writeMem P fn x o p l mv ha h := by
-    obtain ⟨i, pc, b, d, ha⟩ := ha
-    have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
-      (x := x) (p := p) (pl := pl) (Or.inl ⟨rfl, rfl, rfl⟩)).2
-        ⟨((sel_memTail (lvo := lvo) (i := i) (pc := pc) (fn := fn) (Or.inl ⟨rfl, rfl, rfl⟩)).1 ha).1, mv,
-          (memTail_eq k c pl _ _ _).symm.trans h, rfl, rfl⟩
-    show (match selInstr k c mb none P 0 0 fn _ pl with | .ok (b, _) => b.length + _ | .error _ => 0) = _
-    rw [e]; dsimp only; rw [List.length_append, ← memPre_eq (mb := mb) (pl := pl)]
-    have := hpl.pos.1
-    simp only [Sel.Ops.memLenAt, conv_absData, ite_true, ops, List.length_append, List.length_map, List.length_cons,
-      show (selOps k c mb pl).sysSteps = pl.sysSteps from rfl,
-      show (selOps k c mb pl).st x (selOps k c mb pl).res = stTo k c x .rax from rfl]
-    grind
-  cnt_readMem P fn x o p l mv ha h := by
-    obtain ⟨i, pc, b, d, ha⟩ := ha
-    have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
-      (x := x) (p := p) (pl := pl) (Or.inr ⟨rfl, rfl, rfl⟩)).2
-        ⟨((sel_memTail (lvo := lvo) (i := i) (pc := pc) (fn := fn) (Or.inr ⟨rfl, rfl, rfl⟩)).1 ha).1, mv,
-          (memTail_eq k c pl _ _ _).symm.trans h, rfl, rfl⟩
-    show (match selInstr k c mb none P 0 0 fn _ pl with | .ok (b, _) => b.length + _ | .error _ => 0) = _
-    rw [e]; dsimp only; rw [List.length_append, ← memPre_eq (mb := mb) (pl := pl)]
-    have := hpl.pos.1
-    simp only [Sel.Ops.memLenAt, conv_absData, ite_true, ops, List.length_append, List.length_map, List.length_cons,
-      show (selOps k c mb pl).sysSteps = pl.sysSteps from rfl,
-      show (selOps k c mb pl).st x (selOps k c mb pl).res = stTo k c x .rax from rfl]
-    grind
+  cnt_writeMem := selOps_cnt_writeMem hpl
+  cnt_readMem := selOps_cnt_readMem hpl
 
   sel_read P i pc fn x o b d h := by
     change selInstr k c mb lvo P i pc fn (.ext "read" false x [.word o, .out 1]) pl = _ at h
@@ -2410,6 +2494,8 @@ theorem selOps_extP {k c : Nat} (hk : KC k c) (hpl : PlatOk pl) :
 
 /-! ## Jumps and branches (`Sel.Ops.BrLaws`) -/
 
+
+end ExtLawsX
 
 /-- `selOps_extP` on Linux. -/
 theorem selOps_ext {k c : Nat} (hk : KC k c) :
