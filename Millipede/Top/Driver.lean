@@ -186,14 +186,6 @@ theorem Entry.unitOf_compile (e : Entry) (o : Compile.Options) (t : Target)
   simp only [Compile.Code.force, List.isEmpty_map, hne, Bool.false_eq_true, ite_false]
   exact Compile.back_force o t id _
 
-/-- The unit of an entry with a library compiles to the bytes of `compileRun` on the library
-program's closed program, so `compileWith_sound_lib` covers the image with the trace of the
-library program. -/
-theorem Entry.unitOf_compile_lib (e : Entry) (l : Compile.Lib e.prog) (o : Compile.Options)
-    (t : Target) (hw : t.wordBits ∈ e.widths) :
-    (e.unitOf o [t]).force.compile id o t = compileRun o l.lp.closed t := by
-  rw [Entry.unitOf_compile e o t hw, l.closed]
-
 /-- The facts of section `s` of `u` that the ledger prints. -/
 def UnitOf.facts {β : Type} (u : UnitOf β) (s : UnitSec β) : Ledger.Facts :=
   ⟨u.externs, u.memBytes, s.stack, s.cost0, s.cost1, u.cExts⟩

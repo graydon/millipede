@@ -60,19 +60,6 @@ def Amplification (p : Program) (costModel : CostModel) (A C : Nat) : Prop :=
     p.liveSteps oracle costModel n + costModel.sys.trace (p.events oracle n) ≤
       A * bytesMoved (p.events oracle n) + C * (p.events oracle n).length
 
-/-- Once the program has exited, later reactor steps add no steps. -/
-theorem liveSteps_halted (p : Program) (oracle : Oracle) (costModel : CostModel) (n : Nat)
-    (h : p.halted oracle n = true) : ∀ k, p.liveSteps oracle costModel (n + k) = p.liveSteps oracle costModel n := by
-  intro k
-  induction k with
-  | zero => rfl
-  | succ k ih =>
-    have hk : p.halted oracle (n + k) = true := by
-      have := p.events_halted oracle n h k
-      simp only [halted] at h ⊢
-      rw [this]; exact h
-    rw [← Nat.add_assoc, liveSteps, ite_eq_left hk, Nat.add_zero, ih]
-
 /-- A potential argument proves `Amplification`. `potential` assigns each root a number of steps
 paid for in advance. When `init` leaves at most what its moves and calls pay for, and each reactor
 step begun before `exit` takes at most its moves and calls plus the drop in `potential`, the

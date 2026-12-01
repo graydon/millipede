@@ -122,12 +122,6 @@ def memAt (abs : Bool) (o : Operand) (off : UInt64) : List A.SInstr :=
 def memLenAt (abs : Bool) (o : Operand) (off : UInt64) : Nat :=
   if abs then (O.memPre o off).length else O.memLen o off
 
-theorem memAt_of {abs : Bool} (h : abs = false) (o : Operand) (off : UInt64) :
-    O.memAt abs o off = O.memA o off := by simp [memAt, h]
-
-theorem memLenAt_of {abs : Bool} (h : abs = false) (o : Operand) (off : UInt64) :
-    O.memLenAt abs o off = O.memLen o off := by simp [memLenAt, h]
-
 /-- The code of `base x` when Lin's addresses are the machine's: the address of `mp_mem` into
 `dst k x`, then `fin k x`. -/
 def baseAbs (x : Nat) : List A.SInstr :=

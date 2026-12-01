@@ -211,12 +211,6 @@ def saves (rl : Nat → Nat) (P : Prog) (k : Nat) (fn : Lin.Fn) (x : Nat) : Bool
 def saveSet (rl : Nat → Nat) (P : Prog) (k : Nat) (fn : Lin.Fn) : List Nat :=
   (List.range k).filter (saves rl P k fn)
 
-theorem mem_saveSet {rl : Nat → Nat} {P : Prog} {k : Nat} {fn : Lin.Fn} {x : Nat} :
-    x ∈ saveSet rl P k fn ↔ saves rl P k fn x = true := by
-  simp only [saveSet, List.mem_filter, List.mem_range, saves, Bool.and_eq_true, decide_eq_true_eq,
-    and_iff_right_iff_imp, and_imp]
-  exact fun h _ => h
-
 /-- A preserved location that function `fn` does not save is defined by none of its instructions
 other than moves of the location to itself, so the code of `fn` leaves it unchanged. -/
 theorem saves_spec {P : Prog} {k : Nat} {fn : Lin.Fn} {x : Nat} (hx : x < k)

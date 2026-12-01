@@ -190,36 +190,6 @@ theorem Conv.need_main {A : Asm.Arch} {C : Conv A} (h : C.bot = .main) (P : Lin.
 abbrev Conv.flex {A : Asm.Arch} (C : Conv A) (P : Lin.Prog) : RegAlloc.Flex P :=
   RegAlloc.Live.flex P C.live
 
-/-- The stack invariant with bottom function `b`: walking from the running function down the
-stack, each callee's need plus its caller's frame fits in the caller's need, and the bottom
-function is `b`. -/
-def BChain (frameModel : FrameModel) (P : Lin.Prog) (b : Nat) : Nat → List Lin.Act → Prop
-  | f, [] => f = b
-  | f, a :: st =>
-    (Lin.needs frameModel P.funs).getD f 0 + P.frameBytes frameModel a.fn ≤ (Lin.needs frameModel P.funs).getD a.fn 0 ∧
-      BChain frameModel P b a.fn st
-
-
-
-/-- The need of the running function and the frames of the suspended ones fit in the need of the
-bottom function. -/
-theorem bchain_le (frameModel : FrameModel) (P : Lin.Prog) (b : Nat) :
-    ∀ (st : List Lin.Act) (f : Nat), BChain frameModel P b f st →
-      (Lin.needs frameModel P.funs).getD f 0 + (st.map (fun a => P.frameBytes frameModel a.fn)).sum ≤
-        (Lin.needs frameModel P.funs).getD b 0
-  | [], _, h => by simp only [BChain] at h; subst h; simp
-  | a :: st, f, h => by
-    have := bchain_le frameModel P b st a.fn h.2
-    simp only [List.map_cons, List.sum_cons]
-    have := h.1
-    omega
-
-theorem depth_le_of_bchain (frameModel : FrameModel) (P : Lin.Prog) (b : Nat) (s : Lin.State)
-    (h : BChain frameModel P b s.fn s.stack) : s.depth frameModel P ≤ (Lin.needs frameModel P.funs).getD b 0 := by
-  have h₁ := bchain_le frameModel P b s.stack s.fn h
-  have h₂ := Lin.frameBytes_le frameModel P s.fn
-  unfold Lin.State.depth; omega
-
 /-- The next frame starts above the words and the return-address word of a function that stores
 its return address. -/
 theorem Conv.fw_lt_next {A : Asm.Arch} (C : Conv A) {fn : Lin.Fn} (h : C.lra fn = false) :
@@ -243,10 +213,6 @@ theorem hasCall_of_mem {fn : Lin.Fn} {g d : Nat} {args : List Operand}
 whether or not the callee writes it. -/
 def Conv.Full {A : Asm.Arch} (C : Conv A) : Prop :=
   ∀ P g x, x < C.k → x < calleeFrame P g → C.saves P g x = true
-
-theorem Conv.Full.saves_iff {A : Asm.Arch} {C : Conv A} (h : C.Full) {P : Lin.Prog} {g x : Nat} :
-    C.saves P g x = true ↔ x < min C.k (calleeFrame P g) :=
-  ⟨C.saves_lt P g x, fun hx => h P g x (by omega) (by omega)⟩
 
 /-- The address at which Lin's data region starts under the convention `C` and the symbol map
 `symTab`: the address of `mp_mem` when `C.absData`, and `0` otherwise. -/
@@ -403,7 +369,7 @@ structure MatchAt (s : Lin.State) (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm
   /-- the machine stack holds the running frame and the suspended activations -/
   frames : Frames C P AP symTab lo N m.mem s.fn s.frame s.stack j (C.reg m.regs) (C.ra m.regs)
   /-- the stack of activations is within the static stack bound -/
-  chain : BChain C.frameModel P (C.root P) s.fn s.stack
+  chain : Lin.BChain C.frameModel P (C.root P) s.fn s.stack
   /-- the data region holds Lin's memory -/
   data : DataOk C P symTab lo m.mem s.mem
   /-- every function's address meets the convention's invariant -/
@@ -753,7 +719,7 @@ fits the static bound. -/
 theorem matchAt_room (hM : MatchAt C P AP symTab lo N s m fn f a j) :
     j ≤ N ∧ 8 * (N - j) ≤ C.need P := by
   have h1 := (frames_le _ _ _ _ _ _ hM.frames).1
-  have h2 := depth_le_of_bchain C.frameModel P _ s hM.chain
+  have h2 := Lin.depth_le_of_bchain C.frameModel P _ s hM.chain
   unfold Conv.need
   have h3 := hM.depth_le
   omega
@@ -839,7 +805,7 @@ theorem MatchAt.room_call (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hB : C.need P ≤ 8 * N) {g : Nat} {args : List Operand} {d : Nat}
     (hi : fn.code[s.pc]? = some (.call g args d)) (hg : g < s.fn) {gf : Lin.Fn}
     (hgf : P.funs[g]? = some gf) : C.frameModel.frame gf.frame + C.botTop ≤ 8 * j := by
-  have h1 := bchain_le C.frameModel P _ s.stack s.fn hM.chain
+  have h1 := Lin.bchain_le C.frameModel P _ s.stack s.fn hM.chain
   unfold Conv.need at hB
 
   have h2 := Lin.need_call C.frameModel P s.fn fn hM.hfn g args d (List.mem_of_getElem? hi) hg

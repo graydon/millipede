@@ -47,14 +47,6 @@ theorem inDataN_of_inRange {D y : UInt64} {M : Nat} (hDM : D.toNat + M ≤ 2 ^ 6
   · rw [Nat.mod_eq_of_lt (by omega)] at h
     omega
 
-/-- A byte of a region of `n` bytes at `B` that lies inside the region of `M` bytes at `D` lies in
-the latter. -/
-theorem inRange_mono {D B y : UInt64} {M n : Nat} (h1 : D.toNat ≤ B.toNat)
-    (h2 : B.toNat + n ≤ D.toNat + M) (hy : Memory.InRange B n y) : Memory.InRange D M y := by
-  have := y.toNat_lt; have := D.toNat_lt; have := B.toNat_lt
-  simp only [Memory.InRange, UInt64.toNat_sub] at hy ⊢
-  omega
-
 theorem foldr_congr_mem {l : List Nat} {f g : Nat → UInt64 → UInt64} (h : ∀ i ∈ l, f i = g i)
     (z : UInt64) : l.foldr f z = l.foldr g z := by
   induction l with

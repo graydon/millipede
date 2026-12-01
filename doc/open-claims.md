@@ -64,13 +64,10 @@ a theorem proves it or when it is listed here.
   (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean). Open: the contract of `classify`,
   the bound on each step from the root, and a tighter bound on `parseHeaders`, which charges 13,317
   steps per byte of the header block (Examples/Httpd/HeadersCost.lean), so these contracts support
-  about 15,000 steps per byte where 10,000 are needed. That charge is 6,151 steps for each byte of a
-  line, three passes of a search and one of a comparison, plus a third of the line's constant of
-  19,738 steps, since a line takes at least three bytes. Most of that constant is the extra run of its loop
-  that each of the line's seven searches is charged, because a loop's cost counts its last test of
-  the condition as a whole iteration. Checked after every step of four runs by `#guard`
-  in Tests/HttpdAmplify.lean, which stay within 10,000 steps per byte moved and 10,000 per call,
-  the kernel's declared work included.
+  about 15,000 steps per byte where 10,000 are needed. Most of the charge is the extra run of its
+  loop that each of a line's seven searches pays, because a loop's cost counts its last test of the
+  condition as a whole iteration. Four runs stay within both bounds, checked after every step by
+  `#guard` in Tests/HttpdAmplify.lean.
 - That compiled programs meet the two hypotheses of `X64.abi_align` (Millipede/Target/X64/AbiAlign.lean),
   that every called function that makes a call or a call of a C function contains `ret` and that the
   bottom activation has the parity `X64.BotParity` gives (`main` without `ret`, a function entered
@@ -124,19 +121,13 @@ mutant and differential stages green under the recalibrated cost model, and its 
 compilation where x64 has one, and then moving its modules, tests and stages from `MillipedeOther`
 and the `other` stages of scripts/check/run-tests.sh back into `Millipede`, `Tests` and the gate.
 
-Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a meaning, a safety
-condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them and the lowering of a
-term does not accept them. `mp def f` emits `f.lexp`, which calls by signature, next to `f.exp`, but only
-`f.close_eq` and `f.lexp_named` are stated of it: its meaning, safety, `wfOk`, flows and costs are stated of
-`f.exp`. The driver's entry of an `mp program` gives the frontend the library program `p.libProg`
-(`Compile.frontL`, Millipede/Top/Compile.lean). The frontend closes each call by signature to a call that carries its
-callee's closed body and lowers through the table of the library's closure, so each library function is lowered
-once per key of its call sites and each call of it becomes a call of that function; `Compile.frontL_eq` proves the
-result equal to the frontend's on `p`. The lowering of a call still reads the callee's closed body for the layout
-of its parameters and result. A program over a library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles
-through its closed program, and its stack and step bounds are the closed program's. Inlining reads a
-callee's body from the library and proves meaning, safety and steps (`Exp.inlineL`, Millipede/Opt/LibInline.lean),
-but these gaps remain over libraries:
+Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
+meaning, a safety condition and a cost, but `Exp.stackBytes` counts nothing for them and the
+lowering of a term does not accept them. `mp def f` emits `f.lexp`, which calls by signature, next
+to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. The lowering of a call still
+reads the callee's closed body for the layout of its parameters and result, and a program over a
+library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed program, so its
+stack and step bounds are the closed program's. Over libraries these gaps remain:
 - no stack measure of a library exists, so inlining a call by signature has no stack theorem; it admits only bodies
   that `inlFits` accepts;
 - a `callRef` by signature is not inlined;
@@ -147,25 +138,10 @@ but these gaps remain over libraries:
 - `BodyMap` and `Exp.mapCalls` rewrite the bodies that `callB` carries and go with it.
 
 Surface and tooling:
-- x64's standard convention, `Compile.Options.abi`, passes word parameters in System V order
-  except that the fourth is in `r10`, not `rcx`, which is the selector's scratch register, and the
-  address of the callee's memory region after them; it keeps no frame record and does not align
-  `rsp`, because `rbp` is a preserved location, and `r15` is reserved and holds no location. arm64's standard convention under
-  the same option passes arguments likewise in the registers of its first six caller-saved
-  locations, `x4 … x7, x10, x11`, not in `x0 … x5`, and keeps `x30` in the frame's top word rather
-  than a frame record `x29, x30`, because the default location map is unchanged; `x28` is reserved
-  and `x18` and `x29` hold no location. The macOS and Windows backends call under the caller-saves convention whatever the option
-  says. RV64's standard convention passes arguments likewise in the registers of its
-  first six caller-saved locations, `t5, t6, a4 … a7`, not in `a0 … a5`, and keeps `ra` in the
-  frame's top word rather than a frame record `ra, s0`; `s11` and `s0` are reserved under the
-  option. A result of more than `maxRet` words has no laws under the standard convention. Module
-  compilation under the option puts no zeros at any function's entry, and RV64 has no module compilation. When
-  the selector refuses an allocation, `compile` refuses the program.
 - On arm64, programs of the differential suite, `addClamp` and `mEnumArr` among them, select
   under the standard convention to more instructions per reactor step than `A64.costModel` charges, with
-  the Core passes off or on, so `compile` refuses them; the arm64 stages of
-  `scripts/check/differential-a64.sh` and `scripts/check/opt-compare.sh` run under `MP_ABI=0` until the cost
-  model is calibrated again (`scripts/agent/kappa.lean`).
+  the Core passes off or on, so `compile` refuses them, until the cost model is calibrated again
+  (`scripts/agent/kappa.lean`).
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with
@@ -335,12 +311,9 @@ Each of the following is provable but not proved automatically.
 
 ## Redundancy kept
 
-The following duplication is kept on purpose, except the first two, which are to be merged.
+The following duplication is kept on purpose, except the first item, which is to be merged.
 - `A64.MacLib.Fixed` in Millipede/Target/A64/MacLib.lean duplicates `Load.Fixed` of
   Millipede/Object/LoadExt.lean, which the macOS proofs do not use yet.
-- `Lin.Chain` in Millipede/Compile/Lin.lean is `Sel.BChain` of Millipede/Target/SelFrame.lean
-  with `main` at the bottom. Merging them edits Lin.lean, which another stream owns.
-
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
 - `Comp.X64.drive` in Millipede/Link/CDrive.lean repeats the backend's driver behind

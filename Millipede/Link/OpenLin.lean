@@ -238,12 +238,6 @@ def AnsweredFrom (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap
     P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g args d) → I g = some im →
     im.Answers costModel D P oracle g (args.map (Operand.eval s.frame)) s.mem s.world
 
-/-- When every import is its function of `P`, every open run is answered. -/
-theorem AnsweredFrom.of_isLin {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap}
-    (h : ∀ g (im : Imp), I g = some im → Imp.IsLin costModel D P g im) (oracle : Oracle) (s₀ : State) :
-    AnsweredFrom costModel D P I oracle s₀ :=
-  fun _ _ _ g _ _ im _ hw _ _ hi => h g im hi oracle _ _ _ hw
-
 /-- An open state and a closed state show the same: they are equal, or both have halted with the
 same world, memory and clock. -/
 def Same (s t : State) : Prop :=

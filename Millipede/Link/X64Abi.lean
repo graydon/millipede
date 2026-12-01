@@ -250,11 +250,6 @@ theorem Meets.spec {Ctx : Memory → Prop} {sg : Sig} {m : UInt64} {R : Answers}
 /-- A memory property survives the stores of a call. -/
 def Stable (Ctx : Memory → Prop) : Prop := ∀ m m', Memory.Frame m m' → Ctx m → Ctx m'
 
-/-- A meet of a contract holds in every smaller context. -/
-theorem Spec.mono_ctx {Ctx Ctx' : Memory → Prop} {sg : Sig} {m : UInt64} {F : Meaning}
-    (h : Spec Ctx sg m F) (hc : ∀ x, Ctx' x → Ctx x) : Spec Ctx' sg m F :=
-  fun oracle args s hs hp => h oracle args s (hc _ hs) hp
-
 /-- Programs loaded in a memory without pages both writable and executable stay loaded through
 stores. -/
 theorem stable_loaded (P : Asm.Prog Millipede.X64.arch) (symTab : String → Option UInt64) :

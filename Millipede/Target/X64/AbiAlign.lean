@@ -66,10 +66,10 @@ theorem frames_even {bt : Sel.Bottom} (ha : mb.abi = true) (hcr : CalleesReturn 
     (hbot : BotParity P bt) {mem : Memory} :
     ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (j : Nat) (rv : RegView) (r : UInt64),
       Frames (conv k c mb pl bt lf) P A symTab lo N mem g fr st j rv r →
-      BChain (frameModel.words k c) P ((conv k c mb pl bt lf).root P) g st →
+      Lin.BChain (frameModel.words k c) P ((conv k c mb pl bt lf).root P) g st →
       Calls (calleeFn P g) → j ≤ N ∧ (N - j) % 2 = 0
   | [], g, fr, j, rv, r, hF, hC, hcall => by
-    simp only [BChain] at hC; subst hC
+    simp only [Lin.BChain] at hC; subst hC
     have he := abiW_even k c (calleeFn P ((conv k c mb pl bt lf).root P)) (frameless_of_calls hcall)
     cases bt with
     | main =>

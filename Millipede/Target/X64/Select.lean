@@ -502,14 +502,6 @@ def memX (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
 or `rax`. -/
 def ixR (k c : Nat) (a : Operand) : Reg := (src k c .rax a).2
 
-theorem ixR_ne_rsp (k c : Nat) (a : Operand) : ixR k c a ≠ .rsp := by
-  cases a with
-  | imm => simp [ixR, src]
-  | slot y =>
-    simp only [ixR, src]; split
-    · unfold loc preg creg; split <;> split <;> decide
-    · exact nofun
-
 /-- The memory operand of a `load` or `store` of `a + off` after `memX`: `[a + off]` with the
 displacement form, else `[rax]`. -/
 def memM (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : Mem :=

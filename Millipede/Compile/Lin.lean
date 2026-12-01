@@ -456,28 +456,33 @@ theorem frameBytes_le (frameModel : FrameModel) (P : Prog) (f : Nat) :
     omega
   · exact Nat.zero_le _
 
-/-- The stack invariant: walking from the running function down the stack, each callee's need
-plus its caller's frame fits in the caller's need, and the bottom function is `main`. -/
-def Chain (frameModel : FrameModel) (P : Prog) : Nat → List Act → Prop
-  | f, [] => f = P.main
+/-- The stack invariant with bottom function `b`: walking from the running function down the
+stack, each callee's need plus its caller's frame fits in the caller's need, and the bottom
+function is `b`. -/
+def BChain (frameModel : FrameModel) (P : Prog) (b : Nat) : Nat → List Act → Prop
+  | f, [] => f = b
   | f, a :: st =>
     (needs frameModel P.funs).getD f 0 + P.frameBytes frameModel a.fn ≤ (needs frameModel P.funs).getD a.fn 0 ∧
-      Chain frameModel P a.fn st
+      BChain frameModel P b a.fn st
 
-theorem chain_le (frameModel : FrameModel) (P : Prog) :
-    ∀ (st : List Act) (f : Nat), Chain frameModel P f st →
-      (needs frameModel P.funs).getD f 0 + (st.map (fun a => P.frameBytes frameModel a.fn)).sum ≤ P.stackBytes frameModel
-  | [], _, h => by simp only [Chain] at h; subst h; simp [Prog.stackBytes]
+/-- The need of the running function and the frames of the suspended ones fit in the need of the
+bottom function. -/
+theorem bchain_le (frameModel : FrameModel) (P : Prog) (b : Nat) :
+    ∀ (st : List Act) (f : Nat), BChain frameModel P b f st →
+      (needs frameModel P.funs).getD f 0 + (st.map (fun a => P.frameBytes frameModel a.fn)).sum ≤
+        (needs frameModel P.funs).getD b 0
+  | [], _, h => by simp only [BChain] at h; subst h; simp
   | a :: st, f, h => by
-    have := chain_le frameModel P st a.fn h.2
+    have := bchain_le frameModel P b st a.fn h.2
     simp only [List.map_cons, List.sum_cons]
     have := h.1
     omega
 
-/-- Under the invariant, the depth is within the static bound. -/
-theorem depth_le_of_chain (frameModel : FrameModel) (P : Prog) (s : State) (h : Chain frameModel P s.fn s.stack) :
-    s.depth frameModel P ≤ P.stackBytes frameModel := by
-  have h₁ := chain_le frameModel P s.stack s.fn h
+/-- Under the invariant, the depth is within the need of the bottom function. -/
+theorem depth_le_of_bchain (frameModel : FrameModel) (P : Prog) (b : Nat) (s : State)
+    (h : BChain frameModel P b s.fn s.stack) :
+    s.depth frameModel P ≤ (needs frameModel P.funs).getD b 0 := by
+  have h₁ := bchain_le frameModel P b s.stack s.fn h
   have h₂ := frameBytes_le frameModel P s.fn
   unfold State.depth; omega
 
@@ -492,9 +497,9 @@ theorem need_call (frameModel : FrameModel) (P : Prog) (i : Nat) (fn : Fn) (hf :
     Prog.frameBytes, hf] at h₁ h₂ ⊢
   omega
 
-theorem chain_step (costModel : CostModel) (D : UInt64) (frameModel : FrameModel) (P : Prog) (hP : P.CallsDown)
-    (oracle : Oracle) (s s' : State) (h : step costModel D P oracle s = some s') (hc : Chain frameModel P s.fn s.stack) :
-    Chain frameModel P s'.fn s'.stack := by
+theorem chain_step (costModel : CostModel) (D : UInt64) (frameModel : FrameModel) (P : Prog) (b : Nat) (hP : P.CallsDown)
+    (oracle : Oracle) (s s' : State) (h : step costModel D P oracle s = some s') (hc : BChain frameModel P b s.fn s.stack) :
+    BChain frameModel P b s'.fn s'.stack := by
   unfold step at h
   split at h
   · cases h; exact hc
@@ -526,10 +531,10 @@ depth at most `P.stackBytes frameModel`, for every frame model `frameModel`. -/
 theorem depth_le (costModel : CostModel) (D : UInt64) (frameModel : FrameModel) (P : Prog) (hP : P.CallsDown)
     (oracle : Oracle) (n : Nat) (s : State) (h : (sem costModel D P).run oracle P.init n = some s) :
     s.depth frameModel P ≤ P.stackBytes frameModel := by
-  suffices ∀ n (s₀ s : State), Chain frameModel P s₀.fn s₀.stack →
+  suffices ∀ n (s₀ s : State), BChain frameModel P P.main s₀.fn s₀.stack →
       (sem costModel D P).run oracle s₀ n = some s →
-      Chain frameModel P s.fn s.stack from
-    depth_le_of_chain frameModel P s (this n P.init s rfl h)
+      BChain frameModel P P.main s.fn s.stack from
+    depth_le_of_bchain frameModel P P.main s (this n P.init s rfl h)
   intro n
   induction n with
   | zero => intro s₀ s hc h; cases h; exact hc
@@ -540,7 +545,7 @@ theorem depth_le (costModel : CostModel) (D : UInt64) (frameModel : FrameModel) 
     | none => simp [hs] at h
     | some s₁ =>
       simp only [hs, Option.bind_some] at h
-      exact ih s₁ s (chain_step costModel D frameModel P hP oracle s₀ s₁ hs hc) h
+      exact ih s₁ s (chain_step costModel D frameModel P P.main hP oracle s₀ s₁ hs hc) h
 
 theorem callMax_append (acc : List Nat) :
     ∀ (a b : List Instr), callMax acc (a ++ b) = max (callMax acc a) (callMax acc b)

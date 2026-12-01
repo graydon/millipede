@@ -272,17 +272,6 @@ theorem ordered_modulesOf (D : UInt64) (M : Nat) : ∀ (avail : List Export) (ps
     obtain ⟨sg, hsg, rfl⟩ := he
     exact (resolve_mem (hi sg hsg)).1
 
-/-- Each import of a module of resolving compiled modules carries the name of the signature its
-module was compiled against. -/
-theorem resolve_names {avail : List Export} {P : Part}
-    (hi : ∀ sg ∈ P.out.imports, ∃ e ∈ avail, e.name = sg.name) :
-    ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg → ((P.out.imports.map (resolve avail))[g]?).map (·.name) =
-      some sg.name := by
-  intro g sg hg
-  simp [hg, (resolve_mem (hi sg (List.mem_of_getElem? hg))).2]
-
-/-! ## The contract of each function -/
-
 /-- The meaning of export `e`, entered with its number of argument words in a running world from
 an entry that meets its precondition, returns as many words as its signature says. -/
 def Export.RetsLen (e : Export) : Prop :=

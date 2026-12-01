@@ -97,15 +97,6 @@ theorem decFact_encFact (x : String × Nat × Nat × Nat) (r : List UInt8) :
     decFact (encFact x r) = .ok (x, r) := by
   simp [decFact, encFact, Dec.bind, decNat_encNat, decStr_encStr, Dec.pure]
 
-/-- A truth value, as 1 or 0. -/
-def encBool (b : Bool) (r : List UInt8) : List UInt8 := encNat (if b then 1 else 0) r
-
-/-- Reads a truth value. -/
-def decBool : Dec Bool := Dec.bind decNat fun n => Dec.pure (n != 0)
-
-theorem decBool_encBool (b : Bool) (r : List UInt8) : decBool (encBool b r) = .ok (b, r) := by
-  cases b <;> simp [decBool, encBool, Dec.bind, decNat_encNat, Dec.pure]
-
 /-- The passes of a compile: its rounds, the passes on and the callees `inline` leaves. -/
 def encOptConfig (c : Opt.Config) (r : List UInt8) : List UInt8 :=
   encNat c.rounds (encList encStr c.on (encList encStr c.noInline r))

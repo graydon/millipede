@@ -198,6 +198,18 @@ passes in its register each word the callee reads at entry and receives the resu
 arm64 and RV64. The callee saves into its own frame the preserved registers its code writes and
 restores them before it returns, and it keeps no frame record.
 
+On x64 the fourth word parameter is in `r10` instead of `rcx`, which is the selector's scratch
+register, `rbp` is a preserved location, so no frame record is kept and `rsp` is not aligned by
+one, and `r15` is reserved and holds no location. On arm64 the arguments are in the registers of
+the first six caller-saved locations, `x4` to `x7`, `x10` and `x11`, and `x30` is kept in the
+frame's top word, because the default location map is unchanged; `x28` is reserved and `x18` and
+`x29` hold no location. RV64 likewise passes arguments in `t5`, `t6` and `a4` to `a7`, keeps `ra`
+in the frame's top word, and reserves `s11` and `s0`. A result of more than `maxRet` words has no
+laws under the standard convention, a module compiled under it puts no zeros at any function's
+entry, and RV64 has no module compilation. The macOS and Windows backends call under the
+caller-saves convention whatever the option says. When the selector refuses an allocation,
+`compile` refuses the program.
+
 ## Cost and frame models
 
 Each target supplies a cost model `costModel`, which gives the number of instructions allowed for each

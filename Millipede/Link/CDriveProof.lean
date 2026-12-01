@@ -224,7 +224,7 @@ theorem depth_cCall_le {s : Lin.State} {m : MState Regs} {fn : Lin.Fn} {f : Asm.
     (hi : fn.code[s.pc]? = some (.ext sym nr d args (some n))) :
     s.depth (Millipede.X64.frameModel.words k c) P + cCallStack (some n) ≤
       P.stackBytes (Millipede.X64.frameModel.words k c) := by
-  have h1 := Sel.bchain_le (Millipede.X64.frameModel.words k c) P _ s.stack s.fn hM.chain
+  have h1 := Lin.bchain_le (Millipede.X64.frameModel.words k c) P _ s.stack s.fn hM.chain
   have h2 := Lin.needs_get (Millipede.X64.frameModel.words k c) P.funs s.fn fn hM.hfn
   have h3 := Lin.cStack_le_callMax ((Lin.needs (Millipede.X64.frameModel.words k c) P.funs).take s.fn)
     fn.code _ (List.mem_of_getElem? hi)

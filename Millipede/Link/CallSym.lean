@@ -213,17 +213,6 @@ theorem eq_ofNat {a : UInt64} {x : Nat} (h : a.toNat = x) : a = UInt64.ofNat x :
 theorem wa_toNat {lo i : Nat} (h : lo + 8 * i < 2 ^ 64) : (Sel.wa lo i).toNat = lo + 8 * i := by
   simp [Sel.wa, Nat.mod_eq_of_lt h]
 
-/-- The bytes of a range that starts at offset `i₀` of the stack region and ends inside it are
-readable and writable. -/
-theorem region_inRange {m : Memory} {lo N : Nat} (hR : Sel.Region m lo N) {b a : UInt64} {n i₀ : Nat}
-    (hb : b.toNat = lo + i₀) (hn : i₀ + n ≤ 8 * N) (h : Memory.InRange b n a) :
-    m.readable a = true ∧ m.writable a = true := by
-  have htop := hR.top
-  have ha := toNat_inRange (by omega) h
-  have hlt : (a - b).toNat < n := h
-  rw [eq_ofNat (a := a) (x := lo + (i₀ + (a - b).toNat)) (by omega)]
-  exact hR.rw _ (by omega)
-
 theorem bytesFrom_congr {m m' : Memory} : ∀ (n : Nat) (a : UInt64),
     (∀ i, i < n → m'.bytes (a + UInt64.ofNat i) = m.bytes (a + UInt64.ofNat i)) →
     Sel.bytesFrom m' a n = Sel.bytesFrom m a n

@@ -53,10 +53,6 @@ theorem Part.mainParity {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.pass
   have := M.top_noRet ht hfn
   simpa [Millipede.X64.returns, NoRet] using this
 
-/-- The names of a module's objects keep the data region's symbol. -/
-theorem fwdOf_memSym (P : Part) : fwdOf P.s P.out Sel.memSym = Sel.memSym := by
-  simp [fwdOf, fwdName, fnNum?, dataNum?, Sel.memSym]
-
 /-- The view's symbol assignment with the data region at the address that `symTab` gives the
 region's symbol is `symTab` after the names of the module's objects. -/
 theorem Part.symAt_self (P : Part) {symTab : String → Option UInt64} {D : UInt64}

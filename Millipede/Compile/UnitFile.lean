@@ -667,15 +667,6 @@ theorem Reads.bind {α β : Type} {d : Dec α} {f : FDec α} {k : α → Dec β}
 def fByte : FDec UInt8 := fun b i =>
   if h : i < b.size then .ok (b[i], i + 1) else .error "unit file: truncated"
 
-theorem reads_byte : Reads decByte fByte := by
-  intro b i hi
-  by_cases h : i < b.size
-  · have h' : i < (bytesOf b).length := by rwa [length_bytesOf]
-    simp [ReadsAt, fByte, h, List.drop_eq_getElem_cons h', decByte, Nat.succ_le_of_lt h, bytesOf]
-    rfl
-  · have : (bytesOf b).drop i = [] := List.drop_of_length_le (by rw [length_bytesOf]; omega)
-    simp [ReadsAt, fByte, h, this, decByte]
-
 /-- Reads a LEB128 number. -/
 def fNat (b : ByteArray) (i : Nat) : Except String (Nat × Nat) :=
   if h : i < b.size then
@@ -1175,9 +1166,5 @@ theorem readBytes_eq_read (b : ByteArray) : readBytes b = read (bytesOf b) := by
         simp [this]
     · simp [hv]
   · simp [hm]
-
-theorem readBytes_writeBytes (u : CompUnit) : readBytes (writeBytes u) = .ok u := by
-  rw [readBytes_eq_read]
-  simpa [writeBytes, bytesOf] using read_write u
 
 end Millipede.UnitFile

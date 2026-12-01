@@ -263,11 +263,6 @@ def atLeast (c : Nat) (f : MemForm) : MemForm := ⟨max c f.base, f.sites⟩
 
 variable (val : String → Nat)
 
-theorem sitesMax_mono (l : List (Nat × String)) (b : Nat) : b ≤ sitesMax val l b := by
-  induction l with
-  | nil => exact Nat.le_refl _
-  | cons x l ih => simp only [sitesMax]; omega
-
 theorem sitesMax_max (l : List (Nat × String)) (b c : Nat) :
     sitesMax val l (max b c) = max (sitesMax val l b) c := by
   induction l with

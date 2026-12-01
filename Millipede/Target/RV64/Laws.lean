@@ -182,11 +182,4 @@ theorem eval_srl (a b : UInt64) : AluOp.srl.eval a b = a >>> b := by
   apply UInt64.toBitVec_inj.mp
   simp [AluOp.eval, UInt64.toBitVec_shiftRight]
 
-theorem eval_sltu (a b : UInt64) : AluOp.sltu.eval a b = if a < b then 1 else 0 := rfl
-
-theorem eval_divu {a b : UInt64} (hb : b ≠ 0) : MulOp.divu.eval a b = a / b := by
-  simp [MulOp.eval, hb]
-
-theorem eval_remu (a b : UInt64) : MulOp.remu.eval a b = a % b := rfl
-
 end Millipede.RV64

@@ -123,14 +123,6 @@ def FLib.sem (oracle : Oracle) {importSigs : List FSig} : {fnSigs : List FSig} �
   | _, .nil, calleeSems => calleeSems
   | _, .cons L _ _ ρ b, calleeSems => .cons (fun env w => b.denote oracle ((L.sem oracle calleeSems).pull ρ) env w) (L.sem oracle calleeSems)
 
-theorem FLib.append_sem (oracle : Oracle) {fnSigs₀ fnSigs₁ fnSigs₂ : List FSig} (A : FLib fnSigs₀ fnSigs₁) (B : FLib fnSigs₁ fnSigs₂)
-    (calleeSems : FEnv fnSigs₀) : (A.append B).sem oracle calleeSems = B.sem oracle (A.sem oracle calleeSems) := by
-  induction B with
-  | nil => rfl
-  | cons B n s ρ b ih => simp only [FLib.append, FLib.sem, ih]
-
-/-! ## Frame theorems -/
-
 theorem loopDenote_halted {σ : Type} (cond : UInt64 → σ → World → Bool × World)
     (body : UInt64 → σ → World → σ × World)
     (hc : ∀ i a w, w.halted = true → (cond i a w).2 = w)

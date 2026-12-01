@@ -70,8 +70,6 @@ def arith : ShOp → Bool
   | srai => true | _ => false
 /-- The right shift that bit 30 selects. -/
 def ofBit (b : Bool) : ShOp := if b then srai else srli
-theorem ofBit_of_eq {b : Bool} {o : ShOp} (ho : o ≠ slli) (h : b = o.arith) : ofBit b = o := by
-  subst h; cases o <;> simp_all [ofBit, arith]
 end ShOp
 
 namespace BrCond
