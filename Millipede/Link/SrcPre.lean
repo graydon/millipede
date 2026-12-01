@@ -11,7 +11,8 @@ public import Millipede.Compile.LowerCalls
 A C caller sees an export of a compiled module as a function of machine words. This module states
 which Core values those words and the bytes of memory denote, and from that the precondition a
 caller can check: every argument denotes a value, the values meet the source function's
-`requires`, and the bytes that `&mut` arguments lend are apart from every other argument's.
+`requires`, the bytes that `&mut` arguments lend are apart from every other argument's, and every
+lent range ends at or below the callee's scratch memory, where the callee's frame starts.
 
 Each parameter has a kind, which says how its value arrives. A word parameter is a scalar of one or
 eight bytes passed in one argument word, which holds the value zero-extended. A reference `&` or
@@ -29,6 +30,9 @@ Theorem map:
 - `refDenotes_iff_varRel` (from `rd_getD`) and `ParamDenotes.ref_varRel`: a reference's denoted
   value is the one the lowering's memory relation `VarRel` reads at the address, and a callee slot
   that holds the address meets `PtrOk`.
+- `sliceDenotes_iff_varRel` and `ParamDenotes.slice_varRel`: the same for a slice, read at its
+  extent.
+- `SrcPre.scratch_disj`: every lent range is apart from the callee's scratch memory.
 - `SrcPreDom.Statement` is the open goal that the source precondition implies the export's domain
   `Part.Dom`.
 -/
@@ -301,9 +305,16 @@ structure SrcPre (src : ExportSrc) (D : UInt64) (M : Nat) (scratch : Nat × Nat)
   requires : ∀ env : Env src.fn.params, ArgsDenote D M h env src.kinds (vs.take src.words) → src.requires env
   /-- the `&mut` ranges are apart from each other and from every other lent range -/
   disjoint : MutDisjoint (refRanges src.fn.params src.kinds (vs.take src.words))
-  /-- every lent range is apart from the callee's scratch memory -/
-  scratch : ∀ r ∈ refRanges src.fn.params src.kinds (vs.take src.words),
-    Disj r.1 r.2.1 scratch.1 scratch.2
+  /-- every lent range ends at or below the start of the callee's scratch memory, because the
+  callee's frame lies at that start and the lowering keeps a reference's referent below its frame -/
+  below : ∀ r ∈ refRanges src.fn.params src.kinds (vs.take src.words), r.1 + r.2.1 ≤ scratch.1
+
+/-- Every lent range of an export entered under its source precondition is apart from the callee's
+scratch memory, since it ends where the scratch memory starts. -/
+theorem SrcPre.scratch_disj {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : Nat × Nat}
+    {vs : List UInt64} {h : Heap} (pre : SrcPre src D M scratch vs h) :
+    ∀ r ∈ refRanges src.fn.params src.kinds (vs.take src.words), Disj r.1 r.2.1 scratch.1 scratch.2 :=
+  fun r hr => Or.inl (pre.below r hr)
 
 /-- Each import's precondition holds wherever its own source precondition does, in a program whose
 data region is the `M` bytes at `D`. The scratch memory of an import is the `memNeed` bytes from the

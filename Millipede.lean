@@ -329,5 +329,7 @@ public import Millipede.Link.EntryTrace
 public import Millipede.Link.LinkSource
 public import Millipede.Link.LinkImage
 public import Millipede.Link.SrcPre
+public import Millipede.Link.SrcEntryShape
+public import Millipede.Link.SrcEntryRel
 public import Millipede.Link.SrcEntry
 public import Millipede.Link.ModuleReturns
