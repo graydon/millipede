@@ -36,16 +36,22 @@ a theorem proves it or when it is listed here.
   the module's imports seen before allocation (`impsBefore`, Millipede/Link/SrcImps.lean), ends and
   meets its imports' preconditions from every entry that meets `SrcPre`. Proved pieces: the Core to
   Flat entry (`SrcPre.entry_msim`, `SrcPre.cEntry`), the hoisted function in the table
-  (`extrasHoist`, `exportWords`), one call lifted to the closed Lin call of the linearized table
-  program (`MSim.linReturns`), and the imports before allocation (`Part.impsBefore_moved`).
-  It assumes that each import's outcome is one its callee's Core function gives (`ImpSrc.core`,
-  Millipede/Link/SrcPre.lean), and that a running call returns its Core value as little-endian
-  words (`CoreAnswers.rets`), which is not yet checked against the lowering's return convention. Missing: a simulation of the export's Core body in the open
-  semantics of the view, which runs each call of an import by the import's meaning where the Core
-  run takes the callee's result. The open run equals the closed run only when every import is the
-  program's own function (`orun_closed`), and the view has stubs in place of the imports' code, so
-  the closed `MSim.linReturns` does not reach it. At each call of an import the simulation also
-  needs the importer's proof that its arguments meet the callee's `SrcPre` (B4).
+  (`extrasHoist`, `exportWords`), with the return operands of the convention (`calleeRet`), one call
+  lifted to the closed Lin call of the linearized table program (`MSim.linReturns`, `MSim.retAt`),
+  the imports before allocation (`Part.impsBefore_moved`), and the open step of one import call,
+  which meets the import's precondition and leaves the caller where a call of the callee's Core
+  function does (`ImpSrc.exec_post`, Millipede/Link/SrcOpen.lean). It assumes that each import's
+  outcome is one its callee's Core function gives (`ImpSrc.core`, Millipede/Link/SrcPre.lean), with
+  the Core value where the lowering's return convention puts it (`ExportSrc.RetAt`). Missing: the
+  lowering's simulation `MSim` and its case lemmas, and the Flat-to-Lin step `sim_step`, are stated
+  over the closed Flat and Lin runs, in which a call runs the callee's code. An open run of the view
+  instead runs a call of an import in one step, after which the scratch memory and the clock differ
+  from the closed run's, so the closed results do not carry over by `orun_closed` (which needs every
+  import to be the program's own function). The next step is a Flat semantics with an import map,
+  whose call of an import takes `ImpSrc.exec_post`'s outcome, and `MSim`'s call case over it; the
+  other case lemmas only need to be restated over a step parameter, since they make no calls. At
+  each call of an import the simulation also needs the importer's proof that its arguments meet the
+  callee's `SrcPre` (B4).
 - The hypotheses of `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — that the
   proved `ccallSound` (Millipede/Link/CDriveProof.lean) takes about the compiled program and that
   nothing yet discharges. `P'.mem = p.memBytes` is needed because the trusted `CAbi` is stated at

@@ -48,15 +48,17 @@ the passes, which see the module's imports `I` before allocation, the open call 
 view ends from the frame `abiFrame` of its C argument words followed by the region base, with every
 call of an import meeting the import's precondition.
 Each import is a compiled export of some source whose outcome is one its Core function gives
-(`ImpsFromSrc`, with `ImpSrc.core`).
+(`ImpsFromSrc`, with `ImpSrc.core`), holding the Core value where the lowering's return convention
+puts it (`ExportSrc.RetAt`, met by a Lin call of the lowered body, `MSim.retAt`).
 Open: it needs a simulation of the export's Core body by its Flat and Lin code in the open
-semantics, which runs each call of an import by the import's meaning where the Core run takes the
-callee's result (`ImpSrc.core`). Of this, one call of a hoisted function in the closed linearized
-table program is proved (`MSim.linReturns`), and the open run of a program equals its closed run
-when every import is the program's own function (`orun_closed`); the module's view before the
-passes has stubs in place of the imports' code, so neither result reaches it. At each call of an
-import the simulation also needs the importer's own proof that the arguments meet the callee's
-`SrcPre` (B4), from which `ImpSrc.pre` gives the import's precondition. -/
+semantics, which runs each call of an import by the import's meaning. The open step of one such
+call is proved to leave the caller where a call of the callee's Core function does
+(`ImpSrc.exec_post`, SrcOpen.lean), but the lowering's simulation `MSim` and the Flat-to-Lin
+`sim_step` are stated over closed runs, in which a call runs the callee's code and leaves other
+scratch bytes and another clock, and `orun_closed` relates open and closed runs only when every
+import is the program's own function. At each call of an import the simulation also needs the
+importer's own proof that the arguments meet the callee's `SrcPre` (B4), from which `ImpSrc.pre`
+gives the import's precondition. -/
 def ExportRun.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)

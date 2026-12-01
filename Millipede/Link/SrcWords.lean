@@ -209,7 +209,7 @@ theorem exportWords {o : Compile.Options} {modOf : String → String} {top : Str
   · obtain ⟨fn1, hfn1, hn1, hw1⟩ := privatize_fns hfn0 (by rw [← hn0, hfname]; exact hpct')
     have hxall : ∀ f' ∈ extras, FnTable.get? ([] ++ extras) f'.name = some f' := fun f' hf' => by
       simpa using FnTable.get?_of_mem extras (List.pairwise_map.mp hnodup) f' hf'
-    obtain ⟨g, fn, fs, hfs, hg, -, -, hfnname, hfnw⟩ :=
+    obtain ⟨g, fn, fs, hfs, hg, -, -, hfnname, -, hfnw⟩ :=
       extrasHoist [] extras l src.fn [] 0 (by simpa using hcoh) hxall hf hmem
     rw [← hfs] at hfn1
     rw [hw0, hw1, nameFns_words hg (by rw [hfnname]; exact hhash') hfn1

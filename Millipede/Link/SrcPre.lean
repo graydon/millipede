@@ -337,18 +337,33 @@ theorem SrcPre.scratch_disj {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : 
     ∀ r ∈ refRanges src.fn.params src.kinds (vs.take src.words), Disj r.1 r.2.1 scratch.1 scratch.2 :=
   fun r hr => Or.inl (pre.below r hr)
 
+/-- Whether an export with source `src` returns its result in words. The lowering computes the
+result into the callee's frame slots, and returns them, when the body can produce it in word mode
+at the callee's first free slot; otherwise it leaves the result in memory. -/
+def ExportSrc.retsWords (src : ExportSrc) : Bool :=
+  src.fn.body.Conf (.word (callFrame src.fn.body).firstFree)
+
+/-- The outcome `out` of a call of an export with source `src`, whose scratch memory starts at
+`base`, holds the value `v` where the lowering's return convention puts it. An export that returns
+words returns the little-endian chunks of bytes that represent `v`, one word per slot of the result
+type. Any other export returns no words and leaves the bytes of `v` in memory just above its
+parameters' bytes, at `base + (callFrame src.fn.body).paramBytes`, where its caller reads them. This
+is proof-only evidence. -/
+def ExportSrc.RetAt (src : ExportSrc) (base : Nat) (v : src.fn.ret.carrier) (out : Outcome) : Prop :=
+  if src.retsWords then out.rets.length = src.fn.ret.slotN ∧ WordsRel src.fn.ret v (Frame.ofList out.rets) 0
+  else out.rets = [] ∧ Data.reprBytes v (rd out.bytes (base + (callFrame src.fn.body).paramBytes) src.fn.ret.size)
+
 /-- The outcome `out` of a call of an export with source `src` is the result of its Core function
 from the environment `env` and the world `w`, when the call starts with memory `h` and its scratch
 memory is the range `scratch`. The outcome's world is the Core result's world. When that world is
-running, the returned words are the little-endian chunks of bytes that represent the Core value, and
-the call changes no byte outside its scratch memory. This is proof-only evidence. -/
+running, the outcome holds the Core value where the return convention puts it (`ExportSrc.RetAt`),
+and the call changes no byte outside its scratch memory. This is proof-only evidence. -/
 structure CoreAnswers (src : ExportSrc) (scratch : Nat × Nat) (oracle : Oracle) (env : Env src.fn.params)
     (h : Heap) (w : World) (out : Outcome) : Prop where
   /-- the outcome's world is the Core result's world -/
   world : out.world = (src.fn.body.denote oracle .nil env w).2
-  /-- a running call returns the words of a representation of the Core value -/
-  rets : out.world.halted = false → ∃ B, Data.reprBytes (src.fn.body.denote oracle .nil env w).1 B ∧
-    WordsAt (Frame.ofList out.rets) 0 B out.rets.length
+  /-- a running call leaves the Core value where the return convention puts it -/
+  rets : out.world.halted = false → src.RetAt scratch.1 (src.fn.body.denote oracle .nil env w).1 out
   /-- the call keeps every byte outside its scratch memory -/
   keeps : ∀ a : UInt64, (a.toNat < scratch.1 ∨ scratch.1 + scratch.2 ≤ a.toNat) → out.bytes a = h a
 
