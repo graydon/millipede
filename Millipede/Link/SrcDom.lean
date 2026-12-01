@@ -47,13 +47,16 @@ entry that meets its source precondition: under the hypotheses of `SrcPreDom.Sta
 the passes, which see the module's imports `I` before allocation, the open call of `fn` in that
 view ends from the frame `abiFrame` of its C argument words followed by the region base, with every
 call of an import meeting the import's precondition.
+Each import is a compiled export of some source whose outcome is one its Core function gives
+(`ImpsFromSrc`, with `ImpSrc.core`).
 Open: it needs a simulation of the export's Core body by its Flat and Lin code in the open
-semantics, of which one call of a hoisted function in the closed linearized table program is proved
-(`MSim.linReturns`). Such a simulation runs each call of an import by the import's meaning, and the
-Core run it follows runs the callee's Core body, so it needs each import's outcome to be one the
-callee's Core function gives, which `ImpsFromSrc` does not state. At each call of an import it also
-needs the importer's own proof that the arguments meet the callee's `SrcPre`, from which
-`ImpsFromSrc` gives the import's precondition. -/
+semantics, which runs each call of an import by the import's meaning where the Core run takes the
+callee's result (`ImpSrc.core`). Of this, one call of a hoisted function in the closed linearized
+table program is proved (`MSim.linReturns`), and the open run of a program equals its closed run
+when every import is the program's own function (`orun_closed`); the module's view before the
+passes has stubs in place of the imports' code, so neither result reaches it. At each call of an
+import the simulation also needs the importer's own proof that the arguments meet the callee's
+`SrcPre` (B4), from which `ImpSrc.pre` gives the import's precondition. -/
 def ExportRun.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
@@ -136,7 +139,8 @@ theorem cArgWords_length_le : ∀ (ks : List ParamKind) (ws : List UInt64),
 
 /-- The source precondition of an export gives its domain, when its open call before the passes
 ends and meets its imports' preconditions from such an entry (`ExportRun.Statement`) with the imports before allocation that
-`Part.impsBefore_moved` relates to the module's. Its stub
+`Part.impsBefore_moved` relates to the module's, which read their words where their signatures'
+entry maps put them because the link's exports can stand for them (`impsReadSig_of`). Its stub
 assumes as many word parameters as it has (`exportWords`). The stub's check makes every
 pair of the allocation's entry map a pin of the C argument words (`Part.allocEntry`). The C
 argument words and the region base fit the six argument registers, so some frame holds them in
@@ -144,13 +148,17 @@ their pinned locations (`argsAt_exists`). The passes carry the open call to that
 (`Part.allocCall`), and `Part.dom_of_ends` turns its end into the domain. -/
 theorem srcPreDom_of (hcall : ExportRun.Statement) :
     SrcPreDom.Statement := by
-  intro o modOf top extras p parts P src j sg D M I hsplit hP hC hx hcoh hslot hreq hexp hsrc hstub hD hI
-    hread hlen hwords oracle b ws base h w hpre
+  intro o modOf top extras p parts P src j sg D M imps hsplit hP hC hx hcoh hslot hreq hexp hsrc hstub hD hI
+    hshape himps hwords oracle b ws base h w hpre
+  -- the link's imports read their words where their signatures' entry maps put them
+  have hread := impsReadSig_of hshape
+  have hlen : (imps.map (Export.imp P.k)).length = P.base := by simp [himps]
   -- the open call before the passes
   obtain ⟨fn, hfn, -, out, clk, hO, hM⟩ :=
-    hcall o modOf top extras p parts P src j sg D M I hsplit hP hC hx hcoh hslot hreq hexp hsrc hD hI
+    hcall o modOf top extras p parts P src j sg D M (imps.map (Export.imp P.k)) hsplit hP hC hx hcoh hslot hreq hexp hsrc hD hI
       hread hlen hwords oracle ws base h w hpre
-  have hlenPre : (impsBefore P.passes.maps I).length = P.base := by simp [impsBefore, hlen]
+  have hlenPre : (impsBefore P.passes.maps (imps.map (Export.imp P.k))).length = P.base := by
+    simp only [impsBefore, List.length_mapIdx, hlen]
   have hmoved := Part.impsBefore_moved hC M hlen hread
   -- a frame that holds the words in their pinned locations
   have hl : (cArgWords src.kinds ws ++ [base]).length ≤ 6 := by
@@ -164,7 +172,7 @@ theorem srcPreDom_of (hcall : ExportRun.Statement) :
   rw [exportWords hsplit hP hC hx hcoh hexp hsrc,
     callOps_slotWords hslot, Nat.add_sub_cancel_left, ← hpre.cArgWords_length hslot] at hpin
   obtain ⟨clk', -, ⟨n, s, hn, -, -, -, hend⟩, hM'⟩ :=
-    Part.allocCall (I' := I) hC hfn hlenPre hmoved (by simp)
+    Part.allocCall (I' := imps.map (Export.imp P.k)) hC hfn hlenPre hmoved (by simp)
       (by simpa using hpin) hO hM f hf
   refine Part.dom_of_ends hf hn ?_ hM'
   rcases hend with hh | ⟨fn', hst, hf', hi, -⟩

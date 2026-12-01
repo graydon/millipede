@@ -529,9 +529,16 @@ def frontOk (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat) (f1 q
   RegAlloc.all2 (fun j fn fn' => (!branchesOn o || RegAlloc.Branch.fnOk fs (base + j) fn fn') &&
     wfFn (arr[·]?) (base + j) fn') 0 f1 q
 
+/-- Whether every location live at the entry of each of the `n` functions numbered from `base` is
+the location of a pair of the function's entry map, so a function reads at its entry only
+locations to which its callers move their argument words. -/
+def entryMapped (base n : Nat) (maps : Array (Array LocMap)) (lv : LiveSets) : Bool :=
+  (List.range n).all fun j => (RegAlloc.liveAt lv (base + j) 0).all fun x =>
+    (RegAlloc.mapOf maps (base + j) 0).any (·.2 == x)
+
 /-- An allocation of the functions `q` of a module with the classes `cl`: the allocated functions,
-the maps, the live sets of the allocated functions and whether the checks of `allocOk` accept them.
--/
+the maps, the live sets of the allocated functions and whether the checks of `allocOk` and
+`entryMapped` accept them. -/
 def attempt (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
     (q : List Lin.Fn) (cl : RegAlloc.Alloc.Classes) :
     List Lin.Fn × Array (Array LocMap) × LiveSets × Bool :=
@@ -541,7 +548,7 @@ def attempt (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : 
   let p := rs.toList.map (·.fn)
   let lv := liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame)) p).retLens) p
   let maps := mapsOf sigs base rs
-  (p, maps, lv, allocOk T sigs base q p maps lv)
+  (p, maps, lv, allocOk T sigs base q p maps lv && entryMapped base q.length maps lv)
 
 /-- Whether function `fn` starts with a conditional jump, which may be the head of a reactor loop.
 -/

@@ -130,7 +130,7 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat}
   have MR := C.run
   have hsg' := hsg
   rw [MR.exports] at hsg'
-  obtain ⟨-, -, fp, -, -, hp, -, hfr, hrets, -, hlv⟩ := expsOf_get hsg'
+  obtain ⟨-, -, fp, -, -, hp, -, hfr, hrets, hent, hlv⟩ := expsOf_get hsg'
   rw [hj] at hp; cases hp
   have hpot := expsOf_pot hsg'
   have hr2 : fn.ret.length ≤ 2 := by
@@ -169,6 +169,13 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat}
         have hA := argsFn_of (by simpa [x64Tgt, C.abi] using hargs) hj
         simp only [argsFn, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hA
         exact hA.1 x hx
+      liveMapped := fun sg' h x hx => by
+        rw [hsame sg' h, hlv] at hx
+        rw [hsame sg' h, hent]
+        have F := Mod.PassFacts.of MR.passes
+        have hjl : j < P.passes.q.length := by
+          rw [F.lengths.2.1, ← F.lengths.2.2.1]; exact (List.getElem?_eq_some_iff.1 hj).1
+        exact Mod.entryMapped_spec F.entry hjl hx
       pot := fun sg' h v hv => by
         rw [hsame sg' h] at hv ⊢
         rw [hpot] at hv

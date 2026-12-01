@@ -156,6 +156,7 @@ structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) 
   cs : ps.cs.size = base + own.length
   qc : ps.q = withCopies base ps.cs ps.qb
   alloc : allocOk T sigs base ps.q ps.p ps.maps ps.lv = true
+  entry : entryMapped base ps.q.length ps.maps ps.lv = true
   maps : ∃ rs : Array RegAlloc.Alloc.FnRes, ps.maps = mapsOf sigs base rs ∧
     rs.size = ps.p.length
   live : ps.lv = liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame)) ps.p).retLens) ps.p
@@ -187,9 +188,18 @@ theorem PassFacts.of {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig}
     simp only at hb
     rw [hc, copiesOwn_size, hb, (branchStep_len o base ps.f1).1, h1]; split <;> simp
   dsimp only [attempt] at hp hm hl ha
-  refine ⟨h1, h2, h3, hcs, hq, by rw [hm, hl, hp] at ha; exact ha, ?_,
+  rw [hm, hl, hp, Bool.and_eq_true] at ha
+  refine ⟨h1, h2, h3, hcs, hq, ha.1, ha.2, ?_,
     by rw [← hp]; exact hl.symm, h5⟩
   rw [← hm, ← hp]; exact ⟨_, rfl, by simp⟩
+
+/-- Every location live at the entry of a function checked by `entryMapped` is the location of a
+pair of the function's entry map. -/
+theorem entryMapped_spec {base n : Nat} {maps : Array (Array RegAlloc.LocMap)} {lv : RegAlloc.LiveSets}
+    (h : entryMapped base n maps lv = true) {j x : Nat} (hj : j < n)
+    (hx : x ∈ RegAlloc.liveAt lv (base + j) 0) : ∃ p ∈ RegAlloc.mapOf maps (base + j) 0, p.2 = x := by
+  simp only [entryMapped, List.all_eq_true, List.mem_range, List.any_eq_true, beq_iff_eq] at h
+  exact h j hj x hx
 
 theorem PassFacts.lengths {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {base : Nat}
     {own : List Lin.Fn} {ps : Passes} (H : PassFacts T o sigs base own ps) :

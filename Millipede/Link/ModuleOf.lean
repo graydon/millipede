@@ -322,6 +322,8 @@ structure ImpShape (D : UInt64) (M : Nat) (k c : Nat) (out : Mod.Out) (g : Nat) 
   stack : ∀ sg, out.imports[g]? = some sg → (Millipede.X64.frameModel.words k c).frame sg.frame ≤ e.sig.stack
   fit : ∀ sg, out.imports[g]? = some sg → sg.frame < 2 ^ 24 ∧ sg.rets ≤ 2
   entryLive : ∀ sg, out.imports[g]? = some sg → ∀ x ∈ sg.live, k ≤ x ∧ x < k + c
+  /-- each location live at the import's entry is the location of a pair of its entry map -/
+  liveMapped : ∀ sg, out.imports[g]? = some sg → ∀ x ∈ sg.live, ∃ p ∈ sg.entry, p.2 = x
   overLe : ∀ oracle b vs h w, e.over ≤ e.sig.cost oracle b vs h w
   pot : ∀ sg, out.imports[g]? = some sg → ∀ v, sg.pot = some v →
     (Sel.CallOps.resFuel sg.rets : Int) + e.over ≤ 1 + min k sg.frame + v + sg.rets

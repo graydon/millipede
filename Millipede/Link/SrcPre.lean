@@ -337,15 +337,48 @@ theorem SrcPre.scratch_disj {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : 
     ∀ r ∈ refRanges src.fn.params src.kinds (vs.take src.words), Disj r.1 r.2.1 scratch.1 scratch.2 :=
   fun r hr => Or.inl (pre.below r hr)
 
-/-- Each import's precondition holds wherever its own source precondition does, in a program whose
-data region is the `M` bytes at `D`. The source precondition reads the parameters' words `ws` in the
-order of `fn.params`, and the call passes them in C's order, `cArgWords`, followed by the region
-base `base`. The scratch memory of an import is its `need` bytes from `base`, and every parameter of
-an import is a word kept in a frame slot (`ExportSrc.SlotWords`). -/
+/-- The outcome `out` of a call of an export with source `src` is the result of its Core function
+from the environment `env` and the world `w`, when the call starts with memory `h` and its scratch
+memory is the range `scratch`. The outcome's world is the Core result's world. When that world is
+running, the returned words are the little-endian chunks of bytes that represent the Core value, and
+the call changes no byte outside its scratch memory. This is proof-only evidence. -/
+structure CoreAnswers (src : ExportSrc) (scratch : Nat × Nat) (oracle : Oracle) (env : Env src.fn.params)
+    (h : Heap) (w : World) (out : Outcome) : Prop where
+  /-- the outcome's world is the Core result's world -/
+  world : out.world = (src.fn.body.denote oracle .nil env w).2
+  /-- a running call returns the words of a representation of the Core value -/
+  rets : out.world.halted = false → ∃ B, Data.reprBytes (src.fn.body.denote oracle .nil env w).1 B ∧
+    WordsAt (Frame.ofList out.rets) 0 B out.rets.length
+  /-- the call keeps every byte outside its scratch memory -/
+  keeps : ∀ a : UInt64, (a.toNat < scratch.1 ∨ scratch.1 + scratch.2 ≤ a.toNat) → out.bytes a = h a
+
+/-- Import `im` is a compiled export with source `src` and memory need `need`, in a program whose
+data region is the `M` bytes at `D`: its precondition holds wherever the source precondition does,
+and from such an entry its outcome is one that its Core function gives (`CoreAnswers`). The source
+precondition reads the parameters' words `ws` in the order of `fn.params`, and the call passes them
+in C's order, `cArgWords`, followed by the region base `base`, from which the import's scratch
+memory of `need` bytes starts. This is the contract a module relies on for each import; the
+importing module proves the source precondition at each call (B4) and the link discharges the rest
+from the callee's own compile. This is proof-only evidence. -/
+structure ImpSrc (D : UInt64) (M : Nat) (src : ExportSrc) (need : Nat) (im : Imp) : Prop where
+  /-- every parameter of the import is a word kept in a frame slot -/
+  slot : src.SlotWords
+  /-- the Core function meets its obligations under its `requires` -/
+  safe : src.ReqSafe
+  /-- the import's precondition holds wherever the source precondition does -/
+  pre : ∀ oracle (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, need) ws h →
+    im.pre oracle D (cArgWords src.kinds ws ++ [base]) h w
+  /-- the import's outcome from a running entry under the source precondition is the Core
+  function's result from an environment the words denote -/
+  core : ∀ oracle (ws : List UInt64) (base : UInt64) h w (env : Env src.fn.params),
+    SrcPre src D M (base.toNat, need) ws h → ArgsDenote D M h env src.kinds (ws.take src.words) →
+    w.halted = false →
+    CoreAnswers src (base.toNat, need) oracle env h w (im.mean oracle D (cArgWords src.kinds ws ++ [base]) h w)
+
+/-- Every import is a compiled export of some source (`ImpSrc`), in a program whose data region is
+the `M` bytes at `D`. -/
 def ImpsFromSrc (D : UInt64) (M : Nat) (I : List Imp) : Prop :=
-  ∀ (g : Nat) (im : Imp), I[g]? = some im → ∃ src : ExportSrc, ∃ need : Nat, src.SlotWords ∧ src.ReqSafe ∧
-    ∀ oracle (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, need) ws h →
-      im.pre oracle D (cArgWords src.kinds ws ++ [base]) h w
+  ∀ (g : Nat) (im : Imp), I[g]? = some im → ∃ src : ExportSrc, ∃ need : Nat, ImpSrc D M src need im
 
 /-- Two argument lists hold the same words at the locations that the entry map `E` assigns. -/
 def LocsAgree (E : RegAlloc.LocMap) (vs vs' : List UInt64) : Prop :=
@@ -361,9 +394,10 @@ structure Imp.ReadsAt (E : RegAlloc.LocMap) (n : Nat) (im : Imp) : Prop where
   cost : ∀ oracle D vs vs' h w, LocsAgree E vs vs' → im.cost oracle D vs h w = im.cost oracle D vs' h w
   /-- the precondition reads only the words at the locations of `E` -/
   pre : ∀ oracle D vs vs' h w, LocsAgree E vs vs' → im.pre oracle D vs h w → im.pre oracle D vs' h w
-  /-- a call that leaves the world running returns `n` words -/
-  rets : ∀ oracle D vs h w, (im.mean oracle D vs h w).world.halted = false →
-    (im.mean oracle D vs h w).rets.length = n
+  /-- a call from a running world that meets the precondition and leaves the world running returns
+  `n` words -/
+  rets : ∀ oracle D vs h w, w.halted = false → im.pre oracle D vs h w →
+    (im.mean oracle D vs h w).world.halted = false → (im.mean oracle D vs h w).rets.length = n
 
 /-- Each import reads its argument words at the locations of the entry map of its signature in
 `sigs` and returns as many words as the signature records. This is proof-only. -/
@@ -372,35 +406,41 @@ def ImpsReadSig (sigs : List Mod.Sig) (I : List Imp) : Prop :=
 
 /-- The goal of the per-module source proof: an export of a compiled module, whose Core function
 meets its obligations under its `requires`, ends and meets its imports' preconditions from every
-entry that meets its source precondition, when the imports' preconditions follow from theirs. The
+entry that meets its source precondition, when each import is a compiled export whose precondition
+follows from its source precondition and whose outcome is one its Core function gives (`ImpsFromSrc`). The
 module comes from the driver's split of a program with function table `extras`, and its export `j`
 is the function of `extras` itself, not an instance or private copy of it, which would share its
 source name and may take other parameters. The functions of `extras` are coherent (`FnTable.Coh`),
-so the table lowering adds the export's function from its own body. The source precondition reads the parameters' words `ws` in the order of
+so the table lowering adds the export's function from its own body. No check of the compile decides coherence, because it equates Core bodies and a body's call
+with reference arguments carries its callee's `requires` as a proposition, which has no decidable
+equality. The source precondition reads the parameters' words `ws` in the order of
 `fn.params`, and the export's domain reads the argument words in C's order, `cArgWords`, followed by
 the region base `base`, from which the export's scratch memory of its memory need starts. It is
 stated for an export whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), the
 only exports whose entry stub gives the function its parameters, with at most five parameter
 words, because C passes six words in registers and the last of them is the region base. C calls the
 export through its entry stub, so the module check `Mod.cCallable` that gives the export a stub
-holds of it, with the number of word parameters that the stub assumes. The imports `I` are the
-module's, one per imported function, and each reads its argument words where its signature's entry
-map puts them (`ImpsReadSig`), so allocation moves them from imports of the view before the passes.
+holds of it, with the number of word parameters that the stub assumes. The module's imports are
+the exports `imps` that the link gives it, one per imported function, each of which can stand for
+its import's signature (`ImpShape`), as the link establishes of every compiled export. Such an
+import reads its argument words where its signature's entry map puts them (`impsReadSig_of`,
+SrcImps.lean), so allocation moves them from imports of the view before the passes.
 `srcPreDom_of` (SrcDom.lean) reduces it to the open call before the passes (`ExportRun.Statement`),
 with the export's number of argument words
 (`exportWords`) and the passes' keeping of one call (`Part.allocCall`). -/
 def SrcPreDom.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
-    (I : List Imp),
+    (imps : List Export),
     Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts) → P ∈ parts → P.Compiled →
     extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords → src.ReqSafe →
     P.out.exports[j]? = some sg → sg.name = src.fn.name →
     Mod.cCallable P.k (Mod.argWordsAt P.s.words P.base (P.base + j) - FR)
       (P.s.wordFns.contains sg.name) sg = true →
-    D.toNat + M < 2 ^ 64 → ImpsFromSrc D M I → ImpsReadSig P.out.imports I → I.length = P.base →
+    D.toNat + M < 2 ^ 64 → ImpsFromSrc D M (imps.map (Export.imp P.k)) →
+    (∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e) → imps.length = P.base →
     src.words ≤ 5 →
     ∀ oracle b (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, sg.memNeed) ws h →
-      P.Dom D M I j oracle b (cArgWords src.kinds ws ++ [base]) h w
+      P.Dom D M (imps.map (Export.imp P.k)) j oracle b (cArgWords src.kinds ws ++ [base]) h w
 
 end Millipede.Comp.X64

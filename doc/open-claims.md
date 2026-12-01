@@ -24,9 +24,12 @@ a theorem proves it or when it is listed here.
   `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`. It covers
   exports whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), at most five words.
   It asks that C calls the export through its stub, whose check makes every pair of the entry map
-  pin a C argument word (`Part.allocEntry`), that the functions of `extras` are coherent, and that
-  each import reads its argument words where its signature's entry map puts them (`ImpsReadSig`),
-  which allocation needs to move the arguments from imports before allocation. `srcPreDom_of`
+  pin a C argument word (`Part.allocEntry`), that the functions of `extras` are coherent (`FnTable.Coh`,
+  which no Bool check can decide because a Core call site holds its callee's `requires` as a
+  proposition, so `Exp` has no decidable equality), and that
+  each import is an export that can stand for its signature (`ImpShape`), as the link establishes of
+  every compiled export, so it reads its argument words where its signature's entry map puts them
+  (`impsReadSig_of`). `srcPreDom_of`
   (Millipede/Link/SrcDom.lean) proves it from `ExportRun.Statement`, which stays open.
 - `Comp.X64.ExportRun.Statement` — Millipede/Link/SrcDom.lean — that the open call of an export in
   the module's view before the passes, from the frame `abiFrame` of its C argument words and with
@@ -35,11 +38,14 @@ a theorem proves it or when it is listed here.
   Flat entry (`SrcPre.entry_msim`, `SrcPre.cEntry`), the hoisted function in the table
   (`extrasHoist`, `exportWords`), one call lifted to the closed Lin call of the linearized table
   program (`MSim.linReturns`), and the imports before allocation (`Part.impsBefore_moved`).
-  Missing: a simulation of the export's Core body in the open semantics of the view, which runs
-  each call of an import by the import's meaning. The Core run it follows runs the callee's Core
-  body, so it needs each import's outcome to be one the callee's Core function gives, which
-  `ImpsFromSrc` does not state and the statement does not yet assume. At each call of an import it
-  also needs the importer's proof that its arguments meet the callee's `SrcPre` (B4).
+  It assumes that each import's outcome is one its callee's Core function gives (`ImpSrc.core`,
+  Millipede/Link/SrcPre.lean), and that a running call returns its Core value as little-endian
+  words (`CoreAnswers.rets`), which is not yet checked against the lowering's return convention. Missing: a simulation of the export's Core body in the open
+  semantics of the view, which runs each call of an import by the import's meaning where the Core
+  run takes the callee's result. The open run equals the closed run only when every import is the
+  program's own function (`orun_closed`), and the view has stubs in place of the imports' code, so
+  the closed `MSim.linReturns` does not reach it. At each call of an import the simulation also
+  needs the importer's proof that its arguments meet the callee's `SrcPre` (B4).
 - `Comp.X64.CDriveLaws.Statement` — Millipede/Link/CDrive.lean — that the selected code of a
   program with C calls on x64 Linux, from an `Init` state and under the C-ABI conformance `CAbi`,
   meets the laws `DriveLaws` of one step along `CStep`, Lin's step with each C call answered by the

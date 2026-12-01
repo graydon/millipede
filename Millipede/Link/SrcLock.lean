@@ -133,7 +133,7 @@ theorem Part.allocCall {P : Part} {M : Nat} {I I' : List Imp} {j : Nat} {fn : Li
   have h₀ : L.R (linEntry (P.base + j) (abiFrame vs) h w) t₂ :=
     ⟨_, ef _ _ _ _, t₁, hR₁, hR₂⟩
   have hc₂' : t₂.clock = 0 := by simp only [linEntry] at hc₂; omega
-  obtain ⟨clk', hle, hO⟩ := L.oreturns_pre hr₂ hc₂' h₀ hret
+  obtain ⟨clk', hle, hO⟩ := L.oreturns_pre hr₂ hc₂' h₀ hret hmeet
   exact ⟨clk', hle, hO, L.callsMeet_pre hr₂ hq₂ h₀ hret hmeet⟩
 
 end Millipede.Comp.X64

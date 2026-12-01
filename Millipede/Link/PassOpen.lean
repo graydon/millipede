@@ -58,7 +58,7 @@ def OSim.id (P : Lin.Prog) (I : ImpMap) : OSim costModel D P P I I where
     exact ⟨s', 1, Sem.run_one (by show ostep _ _ _ _ _ _ = _; rw [ostep_of_quiet fun _ => hi]; exact hs),
       fun m hm u hu _ => by obtain rfl : m = 0 := by omega
                             cases hu; exact hi, rfl, by omega⟩
-  call {oracle s t im args d} h _ hi := by subst h; exact ⟨im, args, d, hi, rfl, by omega, fun h => h⟩
+  call {oracle s t im args d} h _ hi := by subst h; exact ⟨im, args, d, hi, fun _ => rfl, by omega, fun h => h⟩
   ret {s t fn} h _ hst hf hi := by subst h; exact ⟨fn, hst, hf, hi, rfl⟩
 
 /-! ## Identity operations -/
@@ -99,7 +99,7 @@ def OSim.idOps (P : Lin.Prog) (I : ImpMap) : OSim costModel D P (RegAlloc.idOps 
     · obtain rfl : m = 0 := by omega
       cases hu; exact hi'
   call {oracle s t im args d} h _ hi := by
-    subst h; exact ⟨im, args, d, by rw [impAt_idOps]; exact hi, rfl, by omega, fun h => h⟩
+    subst h; exact ⟨im, args, d, by rw [impAt_idOps]; exact hi, fun _ => rfl, by omega, fun h => h⟩
   ret {s t fn} h _ hst hf hi := by
     subst h
     exact ⟨RegAlloc.idOpsFn fn, hst, by simp [RegAlloc.idOps, hf],
@@ -230,7 +230,7 @@ def osim (hc : Checked P P' FS) (I : ImpMap) : OSim costModel D P P' I I where
       rw [ht]; unfold impAt at hi ⊢; rw [hf] at hi; rw [hf']; simpa [hc', hc''] using hi
     have hsame := Imp.exec_same (D := D) (oracle := oracle) (im := im) (args := args) (d := d) (d' := d)
       (s := s) (t := t) (by rw [ht]) (by rw [ht]) (by rw [ht])
-    refine ⟨im, args, d, hit, ⟨0, _, .refl _, ⟨fun fn₁ hf₁ => ?_, hI.2⟩, ?_⟩, hsame.1, hsame.2⟩
+    refine ⟨im, args, d, hit, fun _ => ⟨0, _, .refl _, ⟨fun fn₁ hf₁ => ?_, hI.2⟩, ?_⟩, hsame.1, hsame.2⟩
     · -- the facts after a call are none
       have hF := hI.1 fn hf
       replace hsucc : succOk FS s.fn s.pc (.call g args d) = true := by
@@ -309,7 +309,7 @@ def osim (cp : Nat → List Nat) (zs : List (List Nat)) (P : Lin.Prog) (I : ImpM
   call {oracle s t im args d} hR hw hi := by
     have hsame := Imp.exec_same (D := D) (oracle := oracle) (im := im) (args := args) (d := d) (d' := d)
       (s := s) (t := t) hR.mem hR.world (by rw [hR.frame])
-    refine ⟨im, args, d, by rw [impAt_rel hR]; exact hi, ?_, hsame.1, hsame.2⟩
+    refine ⟨im, args, d, by rw [impAt_rel hR]; exact hi, fun _ => ?_, hsame.1, hsame.2⟩
     obtain ⟨hfn, hpc, hfr, hst, hm, hw', hc⟩ := hR
     exact ⟨hfn, by simp [Imp.exec, hpc, hfn]; omega, by simp [Imp.exec, hfr, hm, hw'], hst,
       by simp [Imp.exec, hfr, hm, hw'], by simp [Imp.exec, hfr, hm, hw'],
@@ -345,14 +345,15 @@ variable {P P' : Lin.Prog} {maps : Array (Array LocMap)}
 
 /-- An import `im'` of the allocated program is the import `im` of the program before allocation
 moved to the locations of the callee's entry map `E`: on argument words that agree under `E` it
-has the same meaning and cost, its precondition holds when `im`'s does, and when its world does
-not halt it returns `n` words, the callee's count in the program before allocation. This is
-proof-only. -/
+has the same meaning and cost, its precondition holds when `im`'s does, and a call from a running
+world that meets `im`'s precondition and leaves the world running returns `n` words, the callee's
+count in the program before allocation. This is proof-only. -/
 def ImpMoved (E : LocMap) (n : Nat) (im im' : Imp) : Prop :=
   ∀ oracle D (vs vs' : List UInt64) h w, Agree E (Frame.ofList vs) (Frame.ofList vs') →
     im'.mean oracle D vs' h w = im.mean oracle D vs h w ∧ im'.cost oracle D vs' h w = im.cost oracle D vs h w ∧
     (im.pre oracle D vs h w → im'.pre oracle D vs' h w) ∧
-    ((im.mean oracle D vs h w).world.halted = false → (im.mean oracle D vs h w).rets.length = n)
+    (w.halted = false → im.pre oracle D vs h w → (im.mean oracle D vs h w).world.halted = false →
+      (im.mean oracle D vs h w).rets.length = n)
 
 /-- The imports `I'` of the allocated program `P'` are the imports `I` of `P` moved to the entry
 maps `maps` of the allocation, function by function. This is proof-only. -/
@@ -469,12 +470,13 @@ def osim (hc : Checked P P' maps) {I I' : ImpMap} (hI : ImpsMoved P maps I I') :
     obtain ⟨hmean, hcost, hpre, hlen⟩ := hmv oracle D _ _ s.mem s.world hA
     have hit : impAt P' I' t = some (im', args', d') := by
       unfold impAt; rw [hR.fn, hf', hR.pc]; simp [hci', hg']
-    refine ⟨im', args', d', hit, ?_, ?_, ?_⟩
+    refine ⟨im', args', d', hit, fun hp => ?_, ?_, ?_⟩
     · -- after the call: halted in both, or related by the next position's map
+      have hlen' := hlen hw hp
       simp only [Imp.exec, hR.mem, hR.world, hmean, hcost]
       cases hh : (im.mean oracle D (args.map (Operand.eval s.frame)) s.mem s.world).world.halted
       · exact .inl ⟨by simp [hR.fn], by simp [hR.pc], rfl, rfl, by simp [hR.clock],
-          resOk_agree hR.frame hr _ (hlen hh), hR.stack⟩
+          resOk_agree hR.frame hr _ (hlen' hh), hR.stack⟩
       · exact .inr ⟨hh, rfl, rfl, by simp [hR.clock]⟩
     · simp only [Imp.exec, hR.mem, hR.world, hmean, hcost, hR.clock]; omega
     · rw [hR.mem, hR.world]; exact hpre
