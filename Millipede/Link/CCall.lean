@@ -10,45 +10,41 @@ public import Millipede.Object.ElfRel.Objects
 
 A program calls a C function by its symbol, and in the source semantics the call is one event of
 the trace, which the environment oracle answers with the result word and the bytes the function
-writes back. The program trusts one thing about the C code, that it conforms to the C ABI: it
-returns to its caller, preserves the callee-saved registers and the stack pointer, writes only the
-output buffers handed to it and its own stack, and stays within its declared cost and stack. This
-module states that assumption as a contract of the Link layer, in the form a module's imports take.
+writes back. The program trusts one thing about the C code, that it conforms to the C ABI, and
+this module states that assumption, `CAbi`. The linker places each C function, and the code at its
+address returns to its caller, or halts when the function is declared not to return, with the
+callee-saved registers and the stack pointer as they were. It writes no byte of Millipede's memory,
+which is the program's data region and its stack, other than its output buffer and the stack below
+its return address, and it stays within its declared cost and stack.
 
 A C function is described by a `CFn`, which is data: its symbol, the kinds of its parameters, and
-its declared cost and stack. Its contract `CFn.export` passes one argument word for a word
-parameter and two, the address and the length, for a buffer, and its meaning `CFn.mean` rebuilds
-the call from those words and runs it as Lin's `ext` step does.
+its declared cost and stack. A call passes one argument word for a word parameter and two, the
+address and the length, for a buffer. `CAbi` leaves the result word and the bytes of the output
+buffer free, and it says nothing of memory outside Millipede's, so the C code may keep state of its
+own, such as statics, and its answer may depend on it.
 
-On the machine, the C code runs as instructions and its own system calls are events of the machine
-trace, so the outcome of a C call is whatever the code computes, not the oracle's answer for the
-call's event. `CAbi` is therefore stated with a meaning that the C code determines: the linker
-places each C function, and the code at its address meets the function's signature with some
-meaning `F` that conforms, `CFn.Conform`, which says that `F` returns one word, only appends events
-to the world, halts it when the function does not return, and leaves every byte outside the output
-buffers as it was. Real C code that conforms to the ABI meets this assumption with the meaning it
-computes, provided its result does not depend on registers that the ABI leaves undefined at the
-call or on the address of its stack, and it keeps no state of its own in memory.
-
-The machine trace and the source trace then differ at each C call, where the machine records the C
-code's own system calls and the source records the call's one event. `CCollapse` relates the two:
-the machine trace is the source trace with each event of a C symbol replaced by a list of machine
-events. The source environment that answers each C call with what the C code returned exists only
-once the machine has run, so `CCallSound.Statement`, the soundness of a program compiled with C
-calls, chooses it after the machine's oracle. It is open, and it follows from the backend's run of
-such a program, `CRun.Statement` (Millipede/Link/CCallSound.lean).
+On the machine the C code runs as instructions, and its own system calls are events of the machine
+trace. Whatever word and bytes it returns become the oracle's answer for the call's event, the
+reply `CFn.reply`, and `cOutcome` is Lin's step of the call under that reply. The machine trace and
+the source trace then differ at each C call, where the machine records the C code's own system calls
+and the source records the call's one event. `CCollapse` relates the two: the machine trace is the
+source trace with each event of a C symbol replaced by a list of machine events. The source
+environment that answers each C call with what the C code returned exists only once the machine has
+run, so `CCallSound.Statement`, the soundness of a program compiled with C calls, chooses it after
+the machine's oracle. It is open, and it follows from the backend's run of such a program,
+`CRun.Statement` (Millipede/Link/CCallSound.lean).
 
 ## Theorem map
 
-- `extRun_rebuildC` says that the call rebuilt from the words that the call's block passes, as
-  `CFn.mean` rebuilds it, runs as the Lin call it came from, when memory holds the call's constant
-  buffers at their symbols' addresses. It rests on `rebuild_parts`. `extRun_rebuild` is its case
-  of a call without constant buffers, whose words are its operands' values (`cArgsOf_ops`,
-  `cKinds_iff`).
-- `CFn.imp_exec` says that the open semantics' call of the C function's import reaches the state
-  that Lin's `ext` step reaches, with the clock advanced by the declared cost, and `CFn.cost_event`
-  that this cost is what `Program.sysCost` charges the event the step records.
-- `ostep_cCall` lifts this to one step of the open semantics against one step of Lin.
+- `extRun_rebuild` says that the call rebuilt from its argument words, as `CFn.call` rebuilds it,
+  runs as the Lin call it came from, from `rebuild_parts`. `cArgsOf_ops` says that the block of
+  such a call passes its operands, and `cKinds_iff` that a call has C kinds when its signature
+  `cSig` does and it passes no constant buffer.
+- `extRun_reply` says that Lin's step of a returning C call under the reply `CFn.reply` delivers
+  the reply's word and writes the output buffer with the C code's bytes, from `cOutRanges_ops`,
+  `extCaps_ops` and `writeBytes_read`.
+- `CFn.costOf_heap` says that the declared cost does not depend on memory (`CostExp.eval_congr`),
+  and `CFn.cost_event` that it is what `Program.sysCost` charges the call's event.
 - `CCollapse.nil_iff` says that with no C symbols the collapse is equality of traces.
 - `selInstr_cCall` says that a C call is selected only on a platform that accepts C calls, as the
   block `cCallBlock`, and `cCallBlock_call` that this block ends with the call of the symbol and
@@ -121,18 +117,6 @@ theorem cKinds_iff : ∀ (args : List ExtArg) (ks : List CKind),
     exact fun _ h => h bs List.mem_cons_self
   | .out _ :: as, ks => by simp [cKinds, cSig]
 
-/-- The words that the argument words `ws` of a C call's block hold in frame `f`: an operand's
-value, or the address `symAddr` gives a constant buffer's data symbol. -/
-def cCallWords (symAddr : String → UInt64) (f : Frame) : List Millipede.X64.CWord → List UInt64
-  | [] => []
-  | .op o :: ws => o.eval f :: cCallWords symAddr f ws
-  | .data nm :: ws => symAddr nm :: cCallWords symAddr f ws
-
-/-- Memory `hp` holds each constant buffer `items` lists at the address `symAddr` gives its
-symbol, read with the length the call passes. -/
-def ItemsAt (symAddr : String → UInt64) (hp : Heap) (items : List (String × List UInt8)) : Prop :=
-  ∀ it ∈ items, hp.read (symAddr it.1) (UInt64.ofNat it.2.length).toNat = it.2
-
 /-- The argument words of a C call whose arguments have C kinds are its operands in parameter
 order, and it names no constant buffer. -/
 theorem cArgsOf_ops (base : String) : ∀ (args : List ExtArg) (ks : List CKind) (i : Nat),
@@ -145,57 +129,23 @@ theorem cArgsOf_ops (base : String) : ∀ (args : List ExtArg) (ks : List CKind)
     simp [Millipede.X64.cArgsOf, cOps, cArgsOf_ops base as ks' i h']
   | .bytes _ :: _, _, _, h | .out _ :: _, _, _, h => by cases h
 
-/-- The words of operands are their values. -/
-theorem cArgWords_ops (symAddr : String → UInt64) (f : Frame) (os : List Operand) :
-    cCallWords symAddr f (os.map .op) = os.map (Operand.eval f) := by
-  induction os <;> simp_all [cCallWords]
-
-/-- The call of a C function rebuilt from the words its block passes, in any frame, has the
-original call's word arguments, input buffers, output capacities and first output buffer, when
-memory holds the call's constant buffers at their symbols' addresses. -/
-theorem rebuild_parts (symAddr : String → UInt64) (f g : Frame) (hp : Heap) (base : String) :
-    ∀ (args : List ExtArg) (j : Nat) (ks : List CKind) (ca : Millipede.X64.CArgs),
-    cSig args = some ks → Millipede.X64.cArgsOf base j args = some ca → ItemsAt symAddr hp ca.items →
-    let r := cRebuild ks (cCallWords symAddr f ca.words)
+/-- The call of a C function rebuilt from its argument words, in any frame, has the original
+call's word arguments, input buffers, output capacities and first output buffer. -/
+theorem rebuild_parts (f g : Frame) (hp : Heap) : ∀ (args : List ExtArg) (ks : List CKind),
+    cKinds args = some ks →
+    let r := cRebuild ks ((cOps args).map (Operand.eval f))
     Flat.extWords g r = Flat.extWords f args ∧ Flat.extBytes hp g r = Flat.extBytes hp f args ∧
       Flat.extCaps g r = Flat.extCaps f args ∧
       Flat.extOutArg r = (Flat.extOutArg args).map fun p => (.imm (p.1.eval f), .imm (p.2.eval f))
-  | [], j, ks, ca, h, hc, _ => by
-    simp only [cSig, Option.some.injEq] at h
-    simp only [Millipede.X64.cArgsOf, Option.some.injEq] at hc
-    subst h hc; simp [cRebuild, Flat.extWords, Flat.extBytes, Flat.extCaps, Flat.extOutArg]
-  | .word _ :: as, j, ks, ca, h, hc, hi | .mem _ _ :: as, j, ks, ca, h, hc, hi
-  | .outMem _ _ :: as, j, ks, ca, h, hc, hi => by
-    simp only [cSig, Option.map_eq_some_iff] at h
+  | [], ks, h => by
+    simp only [cKinds, Option.some.injEq] at h
+    subst h; simp [cRebuild, Flat.extWords, Flat.extBytes, Flat.extCaps, Flat.extOutArg]
+  | .word _ :: as, ks, h | .mem _ _ :: as, ks, h | .outMem _ _ :: as, ks, h => by
+    simp only [cKinds, Option.map_eq_some_iff] at h
     obtain ⟨ks', h', rfl⟩ := h
-    simp only [Millipede.X64.cArgsOf, Option.map_eq_some_iff] at hc
-    obtain ⟨r, hr, rfl⟩ := hc
-    obtain ⟨e1, e2, e3, e4⟩ := rebuild_parts symAddr f g hp base as j ks' r h' hr hi
-    simp_all [cCallWords, cRebuild, Flat.extWords, Flat.extBytes, Flat.extCaps, Flat.extOutArg]
-  | .bytes bs :: as, j, ks, ca, h, hc, hi => by
-    simp only [cSig, Option.map_eq_some_iff] at h
-    obtain ⟨ks', h', rfl⟩ := h
-    simp only [Millipede.X64.cArgsOf, Option.map_eq_some_iff] at hc
-    obtain ⟨r, hr, rfl⟩ := hc
-    have hb := hi _ List.mem_cons_self
-    obtain ⟨e1, e2, e3, e4⟩ := rebuild_parts symAddr f g hp base as (j + 1) ks' r h' hr
-      (fun it h => hi it (List.mem_cons_of_mem _ h))
-    simp_all [cCallWords, cRebuild, Flat.extWords, Flat.extBytes, Flat.extCaps, Flat.extOutArg]
-  | .out _ :: _, _, _, _, h, _, _ => by cases h
-
-/-- A C call rebuilt from the words its block passes, in any frame, runs as the Lin call it came
-from, constant buffers included, when memory holds them at their symbols' addresses: the same
-call, so the same event, result word, written bytes and world. -/
-theorem extRun_rebuildC (oracle : Oracle) (sym : String) (nr : Bool) (symAddr : String → UInt64)
-    (base : String) {args : List ExtArg} {ks : List CKind} {ca : Millipede.X64.CArgs}
-    (hk : cSig args = some ks) (hc : Millipede.X64.cArgsOf base 0 args = some ca) (f g : Frame)
-    (hp : Heap) (hi : ItemsAt symAddr hp ca.items) (w : World) :
-    Flat.extRun oracle sym nr (cRebuild ks (cCallWords symAddr f ca.words)) g hp w =
-      Flat.extRun oracle sym nr args f hp w := by
-  obtain ⟨e1, e2, e3, e4⟩ := rebuild_parts symAddr f g hp base args 0 ks ca hk hc hi
-  unfold Flat.extRun
-  rw [e1, e2, e3, e4]
-  cases Flat.extOutArg args <;> rfl
+    obtain ⟨e1, e2, e3, e4⟩ := rebuild_parts f g hp as ks' h'
+    simp_all [cOps, cRebuild, Flat.extWords, Flat.extBytes, Flat.extCaps, Flat.extOutArg]
+  | .bytes _ :: _, _, h | .out _ :: _, _, h => by cases h
 
 /-- A C call without constant buffers rebuilt from its argument words, in any frame, runs as the
 Lin call it came from: the same call, so the same event, result word, written bytes and world. -/
@@ -203,9 +153,10 @@ theorem extRun_rebuild (oracle : Oracle) (sym : String) (nr : Bool) {args : List
     {ks : List CKind} (hk : cKinds args = some ks) (f g : Frame) (hp : Heap) (w : World) :
     Flat.extRun oracle sym nr (cRebuild ks ((cOps args).map (Operand.eval f))) g hp w =
       Flat.extRun oracle sym nr args f hp w := by
-  have h := extRun_rebuildC oracle sym nr (fun _ => 0) "" ((cKinds_iff args ks).1 hk).1
-    (cArgsOf_ops "" args ks 0 hk) f g hp (by simp [ItemsAt]) w
-  rwa [cArgWords_ops] at h
+  obtain ⟨e1, e2, e3, e4⟩ := rebuild_parts f g hp args ks hk
+  unfold Flat.extRun
+  rw [e1, e2, e3, e4]
+  cases Flat.extOutArg args <;> rfl
 
 /-- A C function as the program calls it, which is data: its symbol, whether it returns, the
 kinds of its parameters, and its declared cost and stack. -/
@@ -225,13 +176,6 @@ structure CFn where
 def CFn.call (x : CFn) (vs : List UInt64) (hp : Heap) : Call :=
   let args := cRebuild x.kinds vs
   ⟨x.sym, Flat.extWords Frame.zero args, Flat.extBytes hp Frame.zero args, Flat.extCaps Frame.zero args⟩
-
-/-- The meaning of a C function: the call rebuilt from the argument words runs as Lin's `ext`
-step runs it, so the oracle answers the call's event, the result word is the one result and the
-bytes it writes back land in the output buffer. The region base is not read. -/
-def CFn.mean (x : CFn) : Meaning := fun oracle _ vs hp w =>
-  let r := Flat.extRun oracle x.sym x.noreturn (cRebuild x.kinds vs) Frame.zero hp w
-  ⟨[r.1], r.2.1, r.2.2⟩
 
 /-- The declared cost of a call, from its argument words and memory. The cost reads only the
 call's word arguments and input buffers, so the reply in the event does not matter. -/
@@ -263,65 +207,107 @@ def CFn.sig (x : CFn) : Sig where
   data := cOutRanges x.kinds
   cost := fun _ _ vs hp _ => x.costOf vs hp
 
-/-- The contract of a C function as a function a module imports. -/
-def CFn.export (x : CFn) : Export := ⟨x.sym, x.sig, x.mean, 0⟩
+/-- The bytes of Millipede's own memory at a call whose return address is at `sp`: its data
+region, the `M` bytes from `D`, and its stack above the return address, up to `2^47`, the top of a
+Linux process's user addresses. A C function may write anything else it can, such as its own
+statics, because the program does not read it. -/
+def MpMem (D : UInt64) (M : Nat) (sp a : UInt64) : Prop :=
+  Memory.InRange D M a ∨ Memory.InRange (sp + 8) (2 ^ 47 - (sp.toNat + 8)) a
 
-/-- Meaning `F` is one that the code of the C function `x` may compute, which is proof-only
-evidence. -/
-structure CFn.Conform (x : CFn) (F : Meaning) : Prop where
-  /-- the function returns one word -/
-  one : ∀ oracle b vs h w, (F oracle b vs h w).rets.length = 1
-  /-- the function only appends events to the world, its own system calls -/
-  appends : ∀ oracle b vs h w, ∃ es, (F oracle b vs h w).world.events = w.events ++ es
-  /-- a call from a halted world changes nothing in the world -/
-  frozen : ∀ oracle b vs h w, w.halted = true → (F oracle b vs h w).world = w
-  /-- a function that does not return halts the world -/
-  noreturn : x.noreturn = true → ∀ oracle b vs h w, (F oracle b vs h w).world.halted = true
-  /-- a function that returns does not halt a running world, so its code does not exit -/
-  returns : x.noreturn = false → ∀ oracle b vs h w, w.halted = false →
-    (F oracle b vs h w).world.halted = false
-  /-- the function leaves every byte outside its output buffers as it was -/
-  keeps : Export.Keeps ⟨x.sym, x.sig, F, 0⟩
+/-- State `s'` is a return, under the C ABI, of the call of the C function `x` entered at `s` with
+argument words `args`, for Millipede's data region of `M` bytes from `D`. This is proof-only
+evidence. The result word and the bytes of the output buffer are whatever the code left. -/
+structure CFn.Returns (x : CFn) (D : UInt64) (M : Nat) (args : List UInt64) (s s' : MState Millipede.X64.Regs) :
+    Prop where
+  /-- the function returns to the address its caller pushed -/
+  pc : s.mem.readWord (s.regs.gpr .rsp) 8 = some s'.regs.rip
+  /-- the return pops the return address -/
+  sp : s'.regs.gpr .rsp = s.regs.gpr .rsp + 8
+  /-- the callee-saved registers are as they were -/
+  saved : ∀ r ∈ savedRegs, s'.regs.gpr r = s.regs.gpr r
+  /-- the permissions and the bytes that are not writable are as they were -/
+  frame : Memory.Frame s.mem s'.mem
+  /-- the function did not exit -/
+  running : s'.world.halted = false
+  /-- every byte of Millipede's memory outside the call's stack and its output buffer is as it
+  was -/
+  keeps : ∀ a, MpMem D M (s.regs.gpr .rsp) a → ¬ x.sig.Scratch (s.regs.gpr .rsp) a →
+    (∀ r ∈ cOutRanges x.kinds args, ¬ Memory.InRange r.1 r.2 a) → s'.mem.bytes a = s.mem.bytes a
 
-/-- The C-ABI conformance of the C functions `fns`, under the symbol assignment `symTab` and in
-memories that satisfy `Ctx`. This is the only assumption a program with C calls makes about the
-C code, and it is trusted. For each function the code at its address meets the function's
-signature with a meaning the code computes: from every entry that `Pre` allows it returns, with
-the stack pointer and the callee-saved registers as they were, leaving every byte outside its
-output buffers and its stack as it was, within the declared cost and stack, with the outcome of
-that meaning, or it halts the world. The meaning conforms, `CFn.Conform`, so the function's own
-system calls only append to the world. -/
-structure CAbi (symTab : String → Option UInt64) (Ctx : Memory → Prop) (fns : List CFn) : Prop where
+/-- The code at `ag` conforms to the C ABI as the C function `x`, in memories that satisfy `Ctx` and
+for Millipede's data region of `M` bytes from `D`. From every entry that meets `x`'s signature the
+machine runs, within the declared cost and with `rsp` at every state of the run at most the declared
+stack below the caller's `rsp` before the call, to a state whose world extends the entry's world by
+some events, the C code's own system calls. That state has halted when `x` does not return, and is
+otherwise a return, `CFn.Returns`. -/
+def CFn.Abi (Ctx : Memory → Prop) (D : UInt64) (M : Nat) (x : CFn) (ag : UInt64) : Prop :=
+  ∀ (oracle : Oracle) (args : List UInt64) (s : MState Millipede.X64.Regs), Ctx s.mem → Pre x.sig ag args s →
+    ∃ n s' c, msem.run oracle (s, 0) n = some (s', c) ∧ c ≤ x.costOf args s.mem.bytes ∧
+      (∀ i, i ≤ n → ∃ t, msem.run oracle (s, 0) i = some t ∧
+        (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ x.stack) ∧
+      (∃ es, s'.world.events = s.world.events ++ es) ∧
+      (if x.noreturn then s'.world.halted = true else x.Returns D M args s s')
+
+/-- The C-ABI conformance of the C functions `fns`, under the symbol assignment `symTab`, in
+memories that satisfy `Ctx` and for Millipede's data region of `M` bytes from `D`. This is the only
+assumption a program with C calls makes about the C code, and it is trusted. The linker places each
+function, and the code at its address returns, or halts when the function does not return, with the
+stack pointer and the callee-saved registers as they were, having written no byte of Millipede's
+memory but its output buffer and its stack, within its declared cost and stack. The result word and
+the bytes the function writes into its output buffer are free, and so is the function's own memory,
+so the function may keep state of its own. -/
+structure CAbi (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64) (M : Nat)
+    (fns : List CFn) : Prop where
   /-- the linker gives every C function an address -/
   placed : ∀ x ∈ fns, (symTab x.sym).isSome
-  /-- the code at each C function's address meets its signature with a conforming meaning -/
-  conforms : ∀ x ∈ fns, ∃ F, x.Conform F ∧ Holds symTab Ctx ⟨x.sym, x.sig, F, 0⟩
+  /-- the code at each C function's address conforms to the C ABI -/
+  abi : ∀ x ∈ fns, ∀ ag, symTab x.sym = some ag → x.Abi Ctx D M ag
 
-/-- A C function as an import of the open semantics: its meaning, its declared cost and its
-declared stack rounded up to whole words. -/
-def CFn.imp (x : CFn) : Imp :=
-  ⟨x.mean, fun _ _ vs hp _ => x.costOf vs hp, 8 * ((x.stack + 7) / 8), fun _ _ _ _ _ => True⟩
+/-- An oracle that answers every call with the reply `r`. -/
+def Oracle.const (r : Reply) : Oracle := ⟨fun _ _ => r⟩
 
-/-- `Frame.writes` of one word is `Frame.set`. -/
-theorem Frame.writes_one (f : Frame) (d : Nat) (v : UInt64) : f.writes d [v] = f.set d v := rfl
+/-- The reply that the C function `x`, called with argument words `vs`, gave when it returned the
+word `res` with memory `h`: that word, and the bytes of its output buffer in `h`. -/
+def CFn.reply (x : CFn) (vs : List UInt64) (res : UInt64) (h : Heap) : Reply :=
+  ⟨res, (cOutRanges x.kinds vs).map fun r => h.read r.1 r.2⟩
 
-/-- The open semantics' call of a C function's import with the argument operands of a C call
-reaches the state that Lin's `ext` step reaches, with the clock advanced by the declared cost. -/
-theorem CFn.imp_exec (x : CFn) {args : List ExtArg} (hk : cKinds args = some x.kinds)
-    (costModel : CostModel) (D : UInt64) (oracle : Oracle) (fn : Lin.Fn) (n : Option Nat) (d : Nat)
-    (s : Lin.State) :
-    Lin.exec costModel D oracle fn (.ext x.sym x.noreturn d args n) s =
-      some { x.imp.exec D oracle (cOps args) d s with
-        clock := s.clock } := by
-  simp only [Lin.exec, Imp.exec, CFn.imp, CFn.mean]
-  rw [extRun_rebuild oracle x.sym x.noreturn hk s.frame Frame.zero s.mem s.world]
-  rfl
+/-- The outcome of a call of the C function `x` from Lin state `s` with arguments `args`, which
+the C code answered with reply `r` after its own system calls `es`: the result word and memory of
+Lin's `ext` step under that reply, and the world extended by `es`, halted when `x` does not return. -/
+def cOutcome (x : CFn) (s : Lin.State) (args : List ExtArg) (r : Reply) (es : List Event) : Outcome :=
+  let e := Flat.extRun (Oracle.const r) x.sym x.noreturn args s.frame s.mem s.world
+  ⟨[e.1], e.2.1, ⟨s.world.events ++ es, x.noreturn⟩⟩
 
 /-- A cost expression reads only an event's word arguments and input buffers, so two events of
 the same call with different replies cost the same. -/
 theorem CostExp.eval_event (ce : CostExp) (c : Call) (r r' : Reply) :
     ce.eval (c.event r) = ce.eval (c.event r') := by
   induction ce <;> simp_all [CostExp.eval, Call.event]
+
+/-- A cost expression reads only the word arguments and the lengths of the input buffers. -/
+theorem CostExp.eval_congr (ce : CostExp) {e e' : Event} (ha : e.args = e'.args)
+    (hb : e.bytesIn.map List.length = e'.bytesIn.map List.length) : ce.eval e = ce.eval e' := by
+  induction ce with
+  | len j _ =>
+    simp only [CostExp.eval]
+    have := congrArg (fun l => l[j]?.getD 0) hb
+    revert this
+    simp only [List.getElem?_map]
+    cases e.bytesIn[j]? <;> cases e'.bytesIn[j]? <;> simp
+  | _ => simp_all [CostExp.eval]
+
+/-- The input buffers of a call have the same lengths in every memory. -/
+theorem extBytes_lengths (h h' : Heap) (f : Frame) : ∀ args : List ExtArg,
+    (Flat.extBytes h f args).map List.length = (Flat.extBytes h' f args).map List.length
+  | [] => rfl
+  | .word _ :: as | .bytes _ :: as | .out _ :: as | .outMem _ _ :: as => by
+    simp [Flat.extBytes, extBytes_lengths h h' f as]
+  | .mem _ _ :: as => by simp [Flat.extBytes, Flat.Heap.read, extBytes_lengths h h' f as]
+
+/-- The declared cost of a C call does not depend on memory, because it reads only the word
+arguments and the lengths of the input buffers. -/
+theorem CFn.costOf_heap (x : CFn) (vs : List UInt64) (h h' : Heap) : x.costOf vs h = x.costOf vs h' :=
+  CostExp.eval_congr _ rfl (extBytes_lengths h h' _ _)
 
 /-- The C function's import is charged what `SysCost.withC` charges each event of its call, when
 the program declares the function with the cost `x.cost`. -/
@@ -331,33 +317,112 @@ theorem CFn.cost_event (x : CFn) {sys : SysCost} {cs : List (String × CExt)} {c
   rw [SysCost.withC_event (by simpa [Call.event, CFn.call] using hl) hc, CFn.costOf,
     CostExp.eval_event]
 
-/-- From a running world, a C function's meaning records exactly one event, of its call. -/
-theorem CFn.mean_events (x : CFn) (oracle : Oracle) (D : UInt64) (vs : List UInt64) (hp : Heap)
-    {w : World} (hw : w.halted = false) :
-    ∃ r, (x.mean oracle D vs hp w).world.events = w.events ++ [(x.call vs hp).event r] := by
-  simp only [CFn.mean, Flat.extRun, CFn.call]
-  split
-  · simp only [World.call, hw]; cases x.noreturn <;> exact ⟨_, rfl⟩
-  · simp only [World.ask_snd, World.call, hw]; cases x.noreturn <;> exact ⟨_, rfl⟩
+/-- The output buffer of a C call whose arguments have C kinds is its first output buffer in
+memory, at the address and with the length its operands hold. -/
+theorem cOutRanges_ops (f : Frame) : ∀ (args : List ExtArg) (ks : List CKind), cKinds args = some ks →
+    cOutRanges ks ((cOps args).map (Operand.eval f)) =
+      ((Flat.extOutArg args).map fun p => (p.1.eval f, (p.2.eval f).toNat)).toList
+  | [], _, h => by cases h; rfl
+  | .word _ :: as, ks, h | .mem _ _ :: as, ks, h | .outMem _ _ :: as, ks, h => by
+    simp only [cKinds, Option.map_eq_some_iff] at h
+    obtain ⟨ks', h', rfl⟩ := h
+    simp [cOps, cOutRanges, Flat.extOutArg, cOutRanges_ops f as ks' h']
+  | .bytes _ :: _, _, h | .out _ :: _, _, h => by cases h
 
-/-- One step of the open semantics of `P'`, whose instruction at `s` calls the C function's
-import with the C call's argument operands, reaches the state that one Lin step of `P` reaches
-from `s`, where `P` makes the C call itself, with the clock advanced by the declared cost. -/
-theorem ostep_cCall (x : CFn) {args : List ExtArg} (hk : cKinds args = some x.kinds)
-    {costModel : CostModel} {D : UInt64} {P P' : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    {s s₁ : Lin.State} {fn fn' : Lin.Fn} {n : Option Nat} {d g : Nat}
-    (hfn : P.funs[s.fn]? = some fn) (hc : fn.code[s.pc]? = some (.ext x.sym x.noreturn d args n))
-    (hfn' : P'.funs[s.fn]? = some fn') (hc' : fn'.code[s.pc]? = some (.call g (cOps args) d))
-    (hg : I g = some x.imp) (hw : s.world.halted = false)
-    (hs : Lin.step costModel D P oracle s = some s₁) :
-    ostep costModel D P' I oracle s =
-      some { s₁ with clock := s₁.clock + x.costOf ((cOps args).map (Operand.eval s.frame)) s.mem } := by
-  simp only [Lin.step, hw, hfn, hc, Bool.false_eq_true, ite_false] at hs
-  split at hs
-  · rw [CFn.imp_exec x hk] at hs
-    cases hs
-    simp [ostep, hw, impAt, hfn', hc', hg, Imp.exec, CFn.imp]
-  · cases hs
+/-- The output capacities of a C call whose arguments have C kinds start with its first output
+buffer's length, and are none without an output buffer in memory. -/
+theorem extCaps_ops (f : Frame) : ∀ (args : List ExtArg) (ks : List CKind), cKinds args = some ks →
+    (Flat.extOutArg args = none → Flat.extCaps f args = []) ∧
+    ∀ a c, Flat.extOutArg args = some (a, c) → (Flat.extCaps f args).head? = some (c.eval f).toNat
+  | [], _, _ => by simp [Flat.extOutArg, Flat.extCaps]
+  | .word _ :: as, ks, h | .mem _ _ :: as, ks, h => by
+    simp only [cKinds, Option.map_eq_some_iff] at h
+    obtain ⟨ks', h', rfl⟩ := h
+    simpa [Flat.extOutArg, Flat.extCaps] using extCaps_ops f as ks' h'
+  | .outMem _ _ :: as, ks, h => by simp [Flat.extOutArg, Flat.extCaps]
+  | .bytes _ :: _, _, h | .out _ :: _, _, h => by cases h
+
+/-- Writing the `l` bytes that `h` holds from `a` makes each byte in that range `h`'s and leaves
+every other as it was. -/
+theorem writeBytes_read (hp h : Heap) (y : UInt64) : ∀ (l : Nat) (a : UInt64), l < 2 ^ 64 →
+    hp.writeBytes a (h.read a l) y = if (y - a).toNat < l then h y else hp y := by
+  intro l
+  induction l generalizing hp with
+  | zero => intro a _; simp [Flat.Heap.read, Flat.Heap.writeBytes]
+  | succ l ih =>
+    intro a hl
+    have hr : h.read a (l + 1) = h a :: h.read (a + 1) l := by
+      simp only [Flat.Heap.read, List.range_succ_eq_map, List.map_cons, List.map_map]
+      congr 1
+      · simp
+      · exact List.map_congr_left fun i _ => by simp [Function.comp, UInt64.ofNat_add]; grind
+    rw [hr, Flat.Heap.writeBytes, ih _ _ (by omega)]
+    simp only [Flat.Heap.store8]
+    by_cases e : y = a
+    · subst e
+      have : (y - (y + 1)).toNat = 2 ^ 64 - 1 := by
+        rw [show y - (y + 1) = -1 by grind]; rfl
+      have hn : ¬ (2 ^ 64 - 1 < l) := by omega
+      rw [this]; simp only [hn, ite_false]; simp
+    · have : (y - a).toNat = (y - (a + 1)).toNat + 1 := by
+        have h1 : y - a = (y - (a + 1)) + 1 := by grind
+        have h2 : y - (a + 1) ≠ -1 := fun h' => e (by grind)
+        rw [h1, UInt64.toNat_add]
+        have : (y - (a + 1)).toNat < 2 ^ 64 - 1 := by
+          have := UInt64.toNat_lt (y - (a + 1))
+          rcases Nat.lt_or_ge (y - (a + 1)).toNat (2 ^ 64 - 1) with h | h
+          · exact h
+          · exact absurd (UInt64.toNat_inj.1 (by simp; omega)) h2
+        simp; omega
+      simp only [e, ite_false, this]
+      by_cases hh : (y - (a + 1)).toNat < l <;> simp [hh]
+
+/-- Lin's `ext` step of a call of the C function `x` that returns, from a running world and under
+the reply `x.reply vs res h` for its argument words `vs`, delivers `res` and writes the output
+buffer with `h`'s bytes, leaving every other byte as it was. -/
+theorem extRun_reply (x : CFn) {args : List ExtArg} (hk : cKinds args = some x.kinds) (f : Frame)
+    (hp h : Heap) {w : World} (hw : w.halted = false) (res : UInt64) :
+    let vs := (cOps args).map (Operand.eval f)
+    let e := Flat.extRun (Oracle.const (x.reply vs res h)) x.sym false args f hp w
+    e.1 = res ∧ (∀ q ∈ cOutRanges x.kinds vs, ∀ y, Memory.InRange q.1 q.2 y → e.2.1 y = h y) ∧
+      ∀ y, (∀ q ∈ cOutRanges x.kinds vs, ¬ Memory.InRange q.1 q.2 y) → e.2.1 y = hp y := by
+  intro vs e
+  have hr := cOutRanges_ops f args x.kinds hk
+  obtain ⟨hc1, hc2⟩ := extCaps_ops f args x.kinds hk
+  simp only [e, Flat.extRun]
+  split
+  · rename_i ho
+    simp only [vs] at hr ⊢
+    rw [ho] at hr
+    simp only [Option.map_none, Option.toList] at hr
+    simp [World.call, hw, Call.value, hc1 ho, CFn.reply, Oracle.const, hr]
+  · rename_i a c ho
+    have hcap := hc2 a c ho
+    simp only [vs] at hr ⊢
+    rw [ho] at hr
+    obtain ⟨cap, rest, hcs⟩ : ∃ cap rest, Flat.extCaps f args = cap :: rest := by
+      cases hh : Flat.extCaps f args with
+      | nil => rw [hh] at hcap; cases hcap
+      | cons cap rest => exact ⟨cap, rest, rfl⟩
+    rw [hcs] at hcap
+    simp only [List.head?_cons, Option.some.injEq] at hcap
+    subst hcap
+    have hw' : ∀ y, (Flat.Heap.writeBytes hp (a.eval f)
+        ((fitOut (Flat.extCaps f args) [h.read (a.eval f) (c.eval f).toNat]).headD [])) y =
+        if (y - a.eval f).toNat < (c.eval f).toNat then h y else hp y := fun y => by
+      rw [hcs, fitOut, List.headD_cons, List.take_of_length_le (by simp [Flat.Heap.read]),
+        writeBytes_read hp h y _ _ (UInt64.toNat_lt _)]
+    simp only [World.ask, hw, Bool.false_eq_true, ite_false, Oracle.const, CFn.reply, hr,
+      Option.toList, Option.map_some, List.map_cons, List.map_nil]
+    refine ⟨by simp, ?_, ?_⟩
+    · intro q hq y hy
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+      subst hq
+      have hp' : (y - Operand.eval f a).toNat < (Operand.eval f c).toNat := hy
+      rw [hw' y]; simp only [hp', ite_true]
+    · intro y hy
+      have hn : ¬ (y - Operand.eval f a).toNat < (Operand.eval f c).toNat := hy _ List.mem_cons_self
+      rw [hw' y]; simp only [hn, ite_false]
 
 end Millipede.Comp.X64
 
@@ -478,8 +543,8 @@ def CCallSound.Statement : Prop :=
     P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz → CFnsOf p P' fns →
     ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop),
       (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
-      (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx fns →
-      ∀ s₀ : MState Millipede.X64.Regs, Ctx s₀.mem → Start ⟨A, fns.map CFn.export, []⟩ symTab entry sz s₀ →
+      (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D p.memBytes fns →
+      ∀ s₀ : MState Millipede.X64.Regs, Ctx s₀.mem → Start ⟨A, [], []⟩ symTab entry sz s₀ →
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux s₀ oracle
         let cSyms := fns.map CFn.sym

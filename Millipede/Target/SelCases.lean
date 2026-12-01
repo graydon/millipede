@@ -148,8 +148,10 @@ def ExtShape (sym : String) (nr : Bool) (args : List Flat.ExtArg) : Prop :=
 
 variable (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat) in
 /-- The cases of one Lin step for the selector `D`, up to the dead locations of `F`, with counts
-`cnt` that may depend on the position. -/
-structure Cases (D : Selector A) : Prop where
+`cnt` that may depend on the position. When `cOk` is set the selector may also accept calls of C
+functions, whose step is not Lin's step under the machine's oracle, so `Cases.step` covers the other
+steps only. -/
+structure Cases (D : Selector A) (cOk : Bool := false) : Prop where
   mov : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ x o, i = .mov x o ∨ (i = .base x ∧ o = .imm 0)
   bin : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ op x a b, i = .bin op x a b
   load : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ w x a off, i = .load w x a off
@@ -170,9 +172,10 @@ structure Cases (D : Selector A) : Prop where
   /-- A `tick` is selected to no code and costs nothing. -/
   tick : ∀ i pc fn t, cnt i pc fn (.tick t) = 0 ∧
     ∀ i pc b d, D.instr P i pc fn (.tick t) = .ok (b, d) → b = []
-  /-- Every extern call the selector accepts is a system call of one of the five shapes. -/
+  /-- Every extern call the selector accepts is a system call of one of the five shapes, or a call
+  of a C function when `cOk` is set. -/
   ext : ∀ i pc fn sym nr x args cs b d, D.instr P i pc fn (.ext sym nr x args cs) = .ok (b, d) →
-    cs = none ∧ ExtShape sym nr args
+    (cs = none ∧ ExtShape sym nr args) ∨ (cOk = true ∧ cs.isSome = true)
 
 end Statements
 
@@ -268,10 +271,13 @@ theorem StepOkAt.of_eq {pred : Lin.Instr → Prop} {F : RegAlloc.Flex P}
 with a related state is matched, with the count of the instruction executed. -/
 theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     (hsel : select D P = .ok AP) (hwf : P.Wf) {F : RegAlloc.Flex P}
-    {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat} (h : Cases abi C P AP symTab lo N F cnt D)
+    {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat} {cOk : Bool}
+    (h : Cases abi C P AP symTab lo N F cnt D cOk)
     (oracle : Oracle) (costModel : CostModel) (s₀ s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (hO : C.oracleOk oracle) (hM : ∃ s, F.R s₀ s ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s m fn f a j)
-    (hs₀ : Lin.step costModel (C.base symTab) P oracle s₀ = some s') (hcc : CallsCode P s₀) :
+    (hs₀ : Lin.step costModel (C.base symTab) P oracle s₀ = some s') (hcc : CallsCode P s₀)
+    (hnc : cOk = true → ∀ fn, P.funs[s₀.fn]? = some fn → ∀ sym nr x args n,
+      fn.code[s₀.pc]? ≠ some (.ext sym nr x args (some n)) := by intro h; cases h) :
     ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       ((∃ s, F.R s' s ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
@@ -312,7 +318,10 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     exact mono h.call ⟨g, args, d, rfl, hcc fn g args d (hfn ▸ hM.hfn) (hpc ▸ hi)⟩
   | ret => exact mono h.ret rfl
   | ext sym nr x args cs =>
-    obtain ⟨rfl, hsh⟩ := h.ext _ _ _ _ _ _ _ _ _ _ hsi
+    rcases h.ext _ _ _ _ _ _ _ _ _ _ hsi with ⟨rfl, hsh⟩ | ⟨hc, hcs⟩
+    case inr =>
+      obtain ⟨n, rfl⟩ := Option.isSome_iff_exists.1 hcs
+      exact absurd (hpc ▸ hi) (hnc hc fn (hfn ▸ hM.hfn) sym nr x args n)
     rcases hsh with ⟨o, rfl, rfl, rfl⟩ | ⟨o, bs, rfl, rfl, rfl⟩ |
       ⟨o, p, l, rfl, rfl, rfl⟩ | ⟨o, rfl, rfl, rfl⟩ | ⟨o, p, l, rfl, rfl, rfl⟩
     · exact mono h.exit ⟨x, o, rfl⟩

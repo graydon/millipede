@@ -244,15 +244,10 @@ theorem step_cCall_world {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {or
   · simp only [Lin.exec, Option.some.injEq] at h
     subst h
     rw [← extRun_rebuild oracle x.sym x.noreturn hk s.frame Frame.zero s.mem s.world]
-    obtain ⟨r, hr⟩ := CFn.mean_events x oracle 0 ((cOps args).map (Flat.Operand.eval s.frame)) s.mem hw
-    obtain ⟨e, he, -⟩ := extRun_world (oracle := oracle) (sym := x.sym) (nr := x.noreturn)
-      (args := cRebuild x.kinds ((cOps args).map (Flat.Operand.eval s.frame))) (f := Frame.zero)
-      (hp := s.mem) hw
-    refine ⟨r, ?_⟩
-    simp only [CFn.mean] at hr
-    rw [he] at hr ⊢
-    simp only at hr
-    rw [hr]
+    simp only [Flat.extRun, CFn.call]
+    split
+    · simp only [World.call, hw]; cases x.noreturn <;> exact ⟨_, rfl⟩
+    · simp only [World.ask, hw]; cases x.noreturn <;> exact ⟨_, rfl⟩
   · cases h
 
 /-! ## The steps of a run in which the C code answers -/

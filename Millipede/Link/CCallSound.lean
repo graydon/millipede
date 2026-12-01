@@ -47,8 +47,9 @@ def CRun.Statement : Prop :=
     Millipede.X64.select k c P' mb Compile.cPlat = .ok A →
     Millipede.X64.budgetAt (k, c) Millipede.X64.costModel P' mb Compile.cPlat = true →
     CFnsOf p P' fns →
-    ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (lo N : Nat) (m₀ : MState Regs),
-      Stable Ctx → (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx fns →
+    ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64) (lo N : Nat)
+      (m₀ : MState Regs), (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
+      (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D p.memBytes fns →
       Ctx m₀.mem → Millipede.X64.Init k c P' A symTab lo N m₀ →
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux m₀ oracle
@@ -78,16 +79,13 @@ def CCallAt (P : Lin.Prog) (s : Lin.State) (x : CFn) (d : Nat) (args : List Flat
   s.world.halted = false ∧ ∃ fn, P.funs[s.fn]? = some fn ∧
     fn.code[s.pc]? = some (.ext x.sym x.noreturn d args (some n))
 
-/-- An oracle that answers every call with the reply `r`. -/
-def Oracle.const (r : Reply) : Oracle := ⟨fun _ _ => r⟩
-
 /-- One step of program `P` in which each call of a C function of `fns` is answered by the C code.
 A step that is not a running call of a C symbol is Lin's step under the machine's oracle. A call of
 a C function is Lin's `ext` step answered by some reply `r`, which gives the result word and the
 bytes of the first output buffer, after which the world holds the entry events followed by the
 events `es` of the C code's own system calls and has halted exactly when the function does not
 return, and the clock is advanced by the function's declared cost. These are the outcomes that
-`CFn.Conform` allows, so the step is a relation, not a function. -/
+`CAbi` allows the C code, so the step is a relation, not a function. -/
 inductive CStep (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (fns : List CFn) (oracle : Oracle) :
     Lin.State → Lin.State → Prop where
   | lin {s s' : Lin.State} :
@@ -100,6 +98,22 @@ inductive CStep (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (fns : List 
       CStep costModel D P fns oracle s
         { s₁ with world := ⟨s.world.events ++ es, x.noreturn⟩,
                   clock := s₁.clock + x.costOf ((cOps args).map (Flat.Operand.eval s.frame)) s.mem }
+
+/-- The state that a call of a C function reaches in `CStep`, under the reply `r` and the C code's
+events `es`, is `cAfter` of the call's outcome `cOutcome`, with the clock advanced by the declared
+cost: `ccallSim` relates the machine to that state. -/
+theorem cStep_cAfter {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {s s₁ : Lin.State} {x : CFn}
+    {d : Nat} {args : List Flat.ExtArg} {n : Nat} {r : Reply} (hat : CCallAt P s x d args n)
+    (h : Lin.step costModel D P (Oracle.const r) s = some s₁) (es : List Event) (cost : Nat) :
+    { s₁ with world := ⟨s.world.events ++ es, x.noreturn⟩, clock := s₁.clock + cost } =
+      { cAfter s d (cOutcome x s args r es) with clock := s.clock + cost } := by
+  obtain ⟨hw, fn, hfn, hi⟩ := hat
+  simp only [Lin.step, hw, hfn, hi, Bool.false_eq_true, ite_false] at h
+  split at h
+  · simp only [Lin.exec, Option.some.injEq] at h
+    subst h
+    rfl
+  · cases h
 
 /-- `run` is a run of `CStep` from the start of `P`. -/
 def CRunOf (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (fns : List CFn) (oracle : Oracle)
@@ -123,12 +137,13 @@ def CDrive.Statement : Prop :=
     Millipede.X64.select k c P' mb Compile.cPlat = .ok A →
     Millipede.X64.budgetAt (k, c) Millipede.X64.costModel P' mb Compile.cPlat = true →
     CFnsOf p P' fns →
-    ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (lo N : Nat) (m₀ : MState Regs),
-      Stable Ctx → (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx fns →
+    ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64) (lo N : Nat)
+      (m₀ : MState Regs), (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
+      (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D p.memBytes fns →
       Ctx m₀.mem → Millipede.X64.Init k c P' A symTab lo N m₀ →
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux m₀ oracle
-        ∃ (D : UInt64) (run : Nat → Lin.State) (τ : Nat → Nat),
+        ∃ (run : Nat → Lin.State) (τ : Nat → Nat),
           D.toNat + p.memBytes < UInt64.size ∧ CRunOf x64Linux.costModel D P' fns oracle run ∧
           m.NeverStuck ∧ m.StackWithin (P'.stackBytes (Millipede.X64.frameModel.words k c)) ∧
           τ 0 = 0 ∧ (∀ i j, i ≤ j → τ i ≤ τ j) ∧ (∀ i, m.trace (τ i) = (run i).world.events) ∧
@@ -165,9 +180,9 @@ run of `CStep` (`CDrive.Statement`), and that run collapses onto the source run
 (`CEnv.Statement`). The marks of a reactor step are the machine times of the Lin positions at its
 boundaries. -/
 theorem cRun_of (hD : CDrive.Statement) (hE : CEnv.Statement) : CRun.Statement := by
-  intro p fp k c P' mb A fns hm hl hs hk L hA hb hC symTab Ctx lo N m₀ hst hld habi hc hI oracle
-  obtain ⟨D, run, τ, hDm, hrun, h1, h2, h0, hmono, htr, hpre, hins⟩ :=
-    hD p fp k c P' mb A fns hm hl hs hk L hA hb hC symTab Ctx lo N m₀ hst hld habi hc hI oracle
+  intro p fp k c P' mb A fns hm hl hs hk L hA hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI oracle
+  obtain ⟨run, τ, hDm, hrun, h1, h2, h0, hmono, htr, hpre, hins⟩ :=
+    hD p fp k c P' mb A fns hm hl hs hk L hA hb hC symTab Ctx D lo N m₀ hDs hst hld habi hc hI oracle
   obtain ⟨oracle', e1, e2, β, hβ0, hβ⟩ := hE p fp k c P' fns hm hl hs L hC _ D oracle run hDm hrun
   refine ⟨oracle', h1, ⟨fun n => ?_, fun j => ?_⟩, h2, fun j => τ (β j), by simp [hβ0, h0], fun j => ?_⟩
   · obtain ⟨i, hi⟩ := hpre n
@@ -187,12 +202,12 @@ theorem cRun_of (hD : CDrive.Statement) (hE : CEnv.Statement) : CRun.Statement :
 loader's start is an `Init` state, and the stack bound of the selected program is at most the
 source's. -/
 theorem ccallSound_of (h : CRun.Statement) : CCallSound.Statement := by
-  intro p fp k c P' mb A entry sz fns D hm hl hs hk L hA hb hen hsz hC symTab Ctx _ hCtx hld habi
+  intro p fp k c P' mb A entry sz fns D hm hl hs hk L hA hb hen hsz hC symTab Ctx hDs hCtx hld habi
     s₀ hc hS oracle
   obtain ⟨lo, N, hI⟩ := init_of_start (k := k) (c := c) (hld _ hc) hen hsz hS
   have hst := Lin.lower_linearize_stackBytes_le x64Linux.frameModel hl p.memBytes
   obtain ⟨oracle', h1, h2, h3, h4⟩ :=
-    h p fp k c P' mb A fns hm hl hs hk L hA hb hC symTab Ctx lo N s₀ hCtx hld habi hc hI oracle
+    h p fp k c P' mb A fns hm hl hs hk L hA hb hC symTab Ctx D lo N s₀ hDs hCtx hld habi hc hI oracle
   exact ⟨oracle', h1, h2, h3.mono (Nat.le_trans (L.stackBytes _) hst), h4⟩
 
 end Millipede.Comp.X64

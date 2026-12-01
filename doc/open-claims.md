@@ -47,14 +47,19 @@ a theorem proves it or when it is listed here.
 - `Comp.X64.CDriveLaws.Statement` — Millipede/Link/CDrive.lean — that the selected code of a
   program with C calls on x64 Linux, from an `Init` state and under the C-ABI conformance `CAbi`,
   meets the laws `DriveLaws` of one step along `CStep`, Lin's step with each C call answered by the
-  C code, with a potential that is at most `0` at the start and `0` at each reactor-step boundary.
-  `CCallSound.Statement` follows from it (`ccallSound_of_laws`, through `cDrive_of`, `cRun_of`,
-  `cEnv` and `ccallSound_of`). Three things block it. `Sel.Cases` and `casesP` assume a platform
-  without C calls, so the backend's cases need restating for `cPlat`. `ccallSim` needs `rsp`
-  16-aligned at the call, which `X64.abi_align` gives only under hypotheses not proved of compiled
-  programs. The outcome `ccallSim` computes on the machine memory at the callee's entry must be
-  shown to be a `CStep`, which needs the C call's buffers inside the data region at every reachable
-  call. `CFnsOf.noConst` keeps programs that pass a constant buffer to C out of the statement,
+  C code, with the states that runs of `CStep` reach (`CReach`) as the invariant and a potential
+  that is at most `0` at the start and `0` at each reactor-step boundary. `CCallSound.Statement`
+  follows from it (`ccallSound_of_laws`, through `cDrive_of`, `cRun_of`, `cEnv` and
+  `ccallSound_of`). Proved parts: every reached state takes a Lin step (`cReach_progress_of`), the
+  backend's cases on `cPlat` (`X64.casesP`), alignment at a C call under `X64.abi_align`'s
+  hypotheses, and the output buffer in the data region at a C call Lin can take
+  (`cOut_inData_of_step`), and the driver's step at a C call, which keeps `Ctx` and pays the call
+  by the Lin potential plus the declared cost (`cCall_step`, Millipede/Link/CCallStep.lean). Three
+  things block the rest: the driver's relation must ignore the Lin clock and the backend's cases
+  must be shown to keep `Ctx`; `ccallSim` asks for one stack word for a C function declared with
+  stack `0`, which `P'.stackBytes` counts as `0`; and `X64.abi_align`'s hypotheses, which
+  `RegAlloc.Lock` does not establish of the allocated code.
+  `CFnsOf.noConst` keeps programs that pass a constant buffer to C out of the statement,
   because `ccallSim` does not follow the block's `lea` of the buffer's address.
 - `Comp.X64.CDrive.Statement` — Millipede/Link/CCallSound.lean — that the selected code of a
   program with C calls follows a run of `CStep` from an `Init` state. `cDrive_of` derives it from
@@ -82,11 +87,12 @@ a theorem proves it or when it is listed here.
   in Tests/HttpdAmplify.lean, which stay within 10,000 steps per byte moved and 10,000 per call,
   the kernel's declared work included.
 - That compiled programs meet the two hypotheses of `X64.abi_align` (Millipede/Target/X64/AbiAlign.lean),
-  that every called function that makes a call contains `ret` and that the bottom activation has the
-  parity `X64.BotParity` gives (`main` without `ret`, a function entered from outside with `ret`), is
-  proved for a module compiled on its own (`Comp.X64.Part.calleesReturn`, `Comp.X64.Part.mainParity`)
-  but not for a program compiled as a whole, so `rsp` alignment at its calls holds only through
-  those hypotheses.
+  that every called function that makes a call or a call of a C function contains `ret` and that the
+  bottom activation has the parity `X64.BotParity` gives (`main` without `ret`, a function entered
+  from outside with `ret`), is proved for a module compiled on its own (`Comp.X64.Part.calleesReturn`,
+  `Comp.X64.Part.mainParity`) but not for a program compiled as a whole, because `RegAlloc.Lock`
+  relates the allocated program to its source by its runs only, so `rsp` alignment at its calls and
+  C calls holds only through those hypotheses.
 - A module whose imports do not all resolve to exports of the modules before it, or that imports a
   function returning more than two words or whose entry its module's potentials do not certify,
   which `moduleOf` does not export, is outside `Comp.X64.link_sound_compiled`
@@ -352,6 +358,10 @@ The following duplication is kept on purpose, except the first two, which are to
 
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
+- `Comp.X64.drive` in Millipede/Link/CDrive.lean repeats the backend's driver behind
+  `Sel.select_lower_sound` for x64 and a step relation. The backend's driver runs Lin's step,
+  which is a function, and serves every ISA, so it cannot be derived from `drive`, and a driver
+  general in both would edit the shared Millipede/Target/SelSim.lean.
 - Each ISA proves for itself the laws of its operations, branches, calls and entry sequence, and
   everything else of selection, the call and return cases among it, is shared in Millipede/Target/.
 - `scripts/check/differential.sh` and `scripts/check/differential-a64.sh` share only `scripts/check/difflib.sh`.

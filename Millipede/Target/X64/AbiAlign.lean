@@ -22,9 +22,18 @@ open Sel
 variable {k c : Nat} {mb : Sel.Flags} {pl : Plat} {P : Lin.Prog} {A : Asm.Prog arch}
   {symTab : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn}
 
-/-- A function that holds a `call` instruction. -/
+/-- A function that holds a `call` instruction or a call of a C function, so that it has a frame
+and is entered with the stack as the standard convention aligns it. -/
 def Calls (fn : Lin.Fn) : Prop :=
-  ∃ (pc g : Nat) (args : List Flat.Operand) (d : Nat), fn.code[pc]? = some (.call g args d)
+  (∃ (pc g : Nat) (args : List Flat.Operand) (d : Nat), fn.code[pc]? = some (.call g args d)) ∨
+    ∃ (pc : Nat) (sym : String) (nr : Bool) (d : Nat) (args : List Flat.ExtArg) (n : Nat),
+      fn.code[pc]? = some (.ext sym nr d args (some n))
+
+/-- A function that makes a call has some instruction. -/
+theorem Calls.code {fn : Lin.Fn} (h : Calls fn) : ∃ (pc : Nat) (ins : Lin.Instr), fn.code[pc]? = some ins := by
+  rcases h with ⟨pc, _, _, _, h⟩ | ⟨pc, _, _, _, _, _, h⟩
+  · exact ⟨pc, _, h⟩
+  · exact ⟨pc, _, h⟩
 
 /-- Every function that some `call` of `P` names and that itself makes a call returns. A function
 without a call, such as the code-less stand-in of another module's function in a module's view,
@@ -35,8 +44,13 @@ def CalleesReturn (P : Lin.Prog) : Prop :=
     returns (calleeFn P g) = true
 
 theorem frameless_of_calls {fn : Lin.Fn} (h : Calls fn) : frameless k c fn = false := by
-  obtain ⟨pc, g, args, d, h⟩ := h
-  exact frameless_call (List.mem_of_getElem? h)
+  rcases h with ⟨pc, g, args, d, h⟩ | ⟨pc, sym, nr, d, args, n, h⟩
+  · exact frameless_call (List.mem_of_getElem? h)
+  · cases hf : frameless k c fn with
+    | false => rfl
+    | true =>
+      simp only [frameless, Bool.and_eq_true, List.all_eq_true] at hf
+      simpa using (hf.2 _ (List.mem_of_getElem? h)).1
 
 /-- The parity of the bottom activation's words: `main` does not return, so its frame alone is an
 even number of words, while a function an outside caller entered returns, so its frame and its
@@ -73,24 +87,23 @@ theorem frames_even {bt : Sel.Bottom} (ha : mb.abi = true) (hcr : CalleesReturn 
     obtain ⟨-, ⟨fa, args, f, addr, hfa, -, hpc, -⟩, rv', -, hF'⟩ := hF
     have hret := hcr _ _ _ _ _ _ hfa hpc hcall
     have ih := frames_even ha hcr hbot st a.fn a.frame _ rv' 0 hF' hC.2
-      ⟨_, _, _, _, by rw [calleeFn_eq hfa]; exact hpc⟩
+      (.inl ⟨_, _, _, _, by rw [calleeFn_eq hfa]; exact hpc⟩)
     have he := abiW_even k c (calleeFn P g) (frameless_of_calls hcall)
     simp only [conv, fwX_abi ha, hret, ↓reduceIte] at ih he
     omega
 
 /-- Under the standard convention `rsp` is a multiple of 16 at every call: at a machine state
-related to a Lin state about to run a `call`, in a program whose callees all return, with a
+related to a Lin state in a function that makes a `call` or a call of a C function, in a program whose callees all return, with a
 bottom activation of the parity `BotParity` gives and a stack region whose top is a multiple of
 16. With `main` at the bottom the top is the stack's top; with an outside caller at the bottom it
 is 8 above the return address, which System V puts at 8 more than a multiple of 16. -/
 theorem abi_align {bt : Sel.Bottom} (ha : mb.abi = true) (htop : (lo + 8 * N) % 16 = 0)
     (hcr : CalleesReturn P) (hbot : BotParity P bt) {s : Lin.State} {m : State} {fn : Lin.Fn}
     {f : Asm.Fn arch} {a : UInt64} {j : Nat} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P A symTab lo N s m fn f a j)
-    (hcall : ∃ g args d, fn.code[s.pc]? = some (.call g args d)) :
+    (hcall : Calls fn) :
     (m.regs.gpr .rsp).toNat % 16 = 0 := by
-  obtain ⟨g, args, d, hc⟩ := hcall
   obtain ⟨hj, hev⟩ := frames_even ha hcr hbot s.stack s.fn s.frame j _ _ hM.frames hM.chain
-    ⟨_, _, _, _, by rw [calleeFn_eq hM.hfn]; exact hc⟩
+    (by rw [calleeFn_eq hM.hfn]; exact hcall)
   have hsp : m.regs.gpr .rsp = wa lo j := hM.sp
   have htop' := hM.region.top
   have hw : (wa lo j).toNat = lo + 8 * j := by simp only [wa, UInt64.toNat_ofNat']; omega

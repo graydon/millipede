@@ -125,7 +125,7 @@ theorem Part.returns_of_calls {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out 
     (mm g : Nat) (hlt : g < P.base + P.s.fns.length)
     (hc : Millipede.X64.Calls (Sel.calleeFn (P.viewM mm) g)) :
     Millipede.X64.returns (Sel.calleeFn (P.viewM mm) g) = true := by
-  obtain ⟨pc, g', args, d, hpc⟩ := hc
+  obtain ⟨pc, ins, hpc⟩ := hc.code
   unfold Sel.calleeFn at hpc ⊢
   change ((viewP P.out P.passes).funs[g]?.getD default).code[pc]? = _ at hpc
   change Millipede.X64.returns ((viewP P.out P.passes).funs[g]?.getD default) = true

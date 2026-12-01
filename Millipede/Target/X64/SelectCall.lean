@@ -45,16 +45,21 @@ theorem spBound_of_match' {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn 
   let ⟨_, h1, h2, h3⟩ := h
   Sel.spBound_of_match hM h1 h2 h3
 
-theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool}
+/-- An extern call the selector accepts is a system call of one of the five shapes, or a call of a
+C function on a platform that accepts them. -/
+theorem selInstr_extC {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool}
     {x : Nat} {args : List Flat.ExtArg} {cs : Option Nat} {b : List SI}
     {d : List (String × List UInt8)} {lvo : Option RegAlloc.LiveSets} {pl : Plat} {ms : String}
-    {Ps : Lin.Prog} (hc : pl.cCalls = false)
+    {Ps : Lin.Prog}
     (h : (selector k c mb lvo pl ms Ps).instr P i pc fn (.ext sym nr x args cs) = .ok (b, d)) :
-    cs = none ∧ Sel.ExtShape sym nr args := by
+    (cs = none ∧ Sel.ExtShape sym nr args) ∨ (pl.cCalls = true ∧ cs.isSome = true) := by
   cases cs with
-  | some _ => simp [selector, selInstr, hc] at h
+  | some _ =>
+    cases hc : pl.cCalls
+    · simp [selector, selInstr, hc] at h
+    · exact .inr ⟨rfl, rfl⟩
   | none =>
-  refine ⟨rfl, ?_⟩
+  refine .inl ⟨rfl, ?_⟩
   simp only [selector, selInstr] at h
   split at h
   · exact Or.inl ⟨_, rfl, rfl, rfl⟩
@@ -64,16 +69,28 @@ theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {n
   · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, _, rfl, rfl, rfl⟩)))
   · cases h
 
+/-- On a platform that refuses calls of C functions, every extern call the selector accepts is a
+system call of one of the five shapes. -/
+theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool}
+    {x : Nat} {args : List Flat.ExtArg} {cs : Option Nat} {b : List SI}
+    {d : List (String × List UInt8)} {lvo : Option RegAlloc.LiveSets} {pl : Plat} {ms : String}
+    {Ps : Lin.Prog} (hc : pl.cCalls = false)
+    (h : (selector k c mb lvo pl ms Ps).instr P i pc fn (.ext sym nr x args cs) = .ok (b, d)) :
+    cs = none ∧ Sel.ExtShape sym nr args := by
+  rcases selInstr_extC h with h | ⟨h, -⟩
+  · exact h
+  · rw [hc] at h; cases h
+
 /-- x64's cases of one Lin step with `k ≤ 6` register locations on a platform `pl` whose
-system-call code satisfies `PlatOk` and that refuses calls of C functions, when the stack region has
-room for the program's stack bound and the window of the system-call code below it. -/
+system-call code satisfies `PlatOk`, when the stack region has room for the program's stack bound and
+the window of the system-call code below it. The cases cover calls of C functions only as steps to
+leave out, on a platform that accepts them. -/
 theorem casesP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c) (hpl : PlatOk pl)
     (hsel : SelectedWith k c mb lf P A pl)
-    (hwf : P.Wf) (hB : (conv k c mb pl bt lf).need P + pl.sysWin ≤ 8 * N)
-    (hnoC : pl.cCalls = false := by rfl) :
+    (hwf : P.Wf) (hB : (conv k c mb pl bt lf).need P + pl.sysWin ≤ 8 * N) :
     Sel.Cases (A := arch) linux (conv k c mb pl bt lf) P A symTab lo N ((conv k c mb pl bt lf).flex P)
       ((counts k c mb (lf.live P) pl).ins P)
-      (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) where
+      (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) pl.cCalls where
   mov := ((Ops.sim_mov (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel hwf).at _).of_eq
     fun _ _ _ _ ⟨_, _, h⟩ => by rcases h with rfl | ⟨rfl, rfl⟩ <;> rfl
   bin := ((Ops.sim_bin (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel hwf
@@ -124,7 +141,7 @@ theorem casesP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c
     hsel.sel hwf hsel.clobOk).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
   tick _ _ _ _ := ⟨by simp [counts, instrs, selInstr], fun _ _ _ _ h => by
     simp only [selector, selInstr] at h; cases h; rfl⟩
-  ext _ _ _ _ _ _ _ _ _ _ h := selInstr_ext hnoC h
+  ext _ _ _ _ _ _ _ _ _ _ h := selInstr_extC h
 
 /-- x64's cases of one Lin step with `k ≤ 6` register locations on Linux. -/
 theorem cases (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
@@ -337,7 +354,7 @@ theorem pkgP_laws {pl : Plat} (hk : KC k c) (hpl : PlatOk pl) (hsel : select k c
     (hwf : P.Wf) (hB : P.stackBytes (frameModel.words k c) + pl.sysWin ≤ 8 * N)
     (hnoC : pl.cCalls = false := by rfl) :
     (pkgP pl k c mb P A symTab lo N).Laws :=
-  Sel.pkg_laws asmLaws (select_okP hsel) hwf (select_code hsel) (casesP hk hpl (.of_select hsel) hwf hB hnoC) (fun _ hI => hI.1.world)
+  Sel.pkg_laws asmLaws (select_okP hsel) hwf (select_code hsel) (hnoC ▸ casesP hk hpl (.of_select hsel) hwf hB) (fun _ hI => hI.1.world)
     (fun m₀ hI => by show (wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [hI.1.sp]; simp)
     fun oracle m₀ cy hI => by
       obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entryP hsel hI cy

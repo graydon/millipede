@@ -319,7 +319,7 @@ theorem orc_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt) {
     have h := hinv.1
     simp only [odepth, himp, himpu] at h ⊢
     rw [depth_flex hu']; exact h
-  have hal := abi_align (bt := bt) H.abi H.top H.callees H.bot hMu ⟨g', args, d, hiu⟩
+  have hal := abi_align (bt := bt) H.abi H.top H.callees H.bot hMu (.inl ⟨_, g', args, d, hiu⟩)
   have hstepu : ostep costModel ((oC k c mb lf bt).base symTab) P (es.map (Export.imp k)) oracle u =
       some ((e.imp k).exec ((oC k c mb lf bt).base symTab) oracle args d u) := by
     simp only [ostep, hMu.run, Bool.false_eq_true, ite_false, himpu]
