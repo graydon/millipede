@@ -2282,11 +2282,10 @@ structure PlatOk (pl : Plat) : Prop where
         .ok (b, d)) →
     ∀ n, n ≤ P.mem → pl.lenOk n
   len_one : pl.lenOk 1
-  /-- The platform refuses calls of C functions. -/
-  noC : pl.cCalls = false := by rfl
 
-/-- Linux's `syscall` satisfies `PlatOk`. -/
-theorem platOk_linux : PlatOk {} where
+/-- Linux's `syscall` satisfies `PlatOk`, whether or not the platform accepts calls of C
+functions. -/
+theorem platOk_linuxC (cc : Bool) : PlatOk { cCalls := cc } where
   pos := ⟨Nat.one_pos, Nat.one_pos⟩
   sys := Sel.Ops.SysCall.one asmLaws laws (i := .syscall) rfl (fun _ _ => rfl) rfl rfl
       (fun _ _ => by simp [selOps, linuxRegs]) (fun _ => straightC_syscall) fun oracle t t' _ h => by
@@ -2296,6 +2295,9 @@ theorem platOk_linux : PlatOk {} where
   len_write _ _ _ _ _ _ _ _ _ _ := trivial
   len_mem _ _ _ _ _ _ _ _ _ _ _ _ _ := trivial
   len_one := trivial
+
+/-- Linux's `syscall` satisfies `PlatOk`. -/
+theorem platOk_linux : PlatOk {} := platOk_linuxC false
 
 section ExtLawsX
 variable {k c : Nat}

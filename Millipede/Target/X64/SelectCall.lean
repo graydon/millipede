@@ -65,11 +65,12 @@ theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {n
   · cases h
 
 /-- x64's cases of one Lin step with `k ≤ 6` register locations on a platform `pl` whose
-system-call code satisfies `PlatOk`, when the stack region has room for the program's stack bound
-and the window of the system-call code below it. -/
+system-call code satisfies `PlatOk` and that refuses calls of C functions, when the stack region has
+room for the program's stack bound and the window of the system-call code below it. -/
 theorem casesP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c) (hpl : PlatOk pl)
     (hsel : SelectedWith k c mb lf P A pl)
-    (hwf : P.Wf) (hB : (conv k c mb pl bt lf).need P + pl.sysWin ≤ 8 * N) :
+    (hwf : P.Wf) (hB : (conv k c mb pl bt lf).need P + pl.sysWin ≤ 8 * N)
+    (hnoC : pl.cCalls = false := by rfl) :
     Sel.Cases (A := arch) linux (conv k c mb pl bt lf) P A symTab lo N ((conv k c mb pl bt lf).flex P)
       ((counts k c mb (lf.live P) pl).ins P)
       (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) where
@@ -123,7 +124,7 @@ theorem casesP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c
     hsel.sel hwf hsel.clobOk).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
   tick _ _ _ _ := ⟨by simp [counts, instrs, selInstr], fun _ _ _ _ h => by
     simp only [selector, selInstr] at h; cases h; rfl⟩
-  ext _ _ _ _ _ _ _ _ _ _ h := selInstr_ext hpl.noC h
+  ext _ _ _ _ _ _ _ _ _ _ h := selInstr_ext hnoC h
 
 /-- x64's cases of one Lin step with `k ≤ 6` register locations on Linux. -/
 theorem cases (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
@@ -330,12 +331,13 @@ abbrev pkgP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Pro
   Sel.pkg linux (conv k c mb pl) P A symTab lo N (RegAlloc.Live.flex P) (InitP pl k c P A symTab lo N)
     (counts k c mb (RegAlloc.Live.of P) pl)
 
-/-- x64's package on a platform whose system-call code satisfies `PlatOk` satisfies the laws of
-the shared simulation, when the stack region has room for the stack bound and the window. -/
+/-- x64's package on a platform whose system-call code satisfies `PlatOk` and that refuses calls of
+C functions satisfies the laws of the shared simulation, when the stack region has room for the stack bound and the window. -/
 theorem pkgP_laws {pl : Plat} (hk : KC k c) (hpl : PlatOk pl) (hsel : select k c P mb pl = .ok A)
-    (hwf : P.Wf) (hB : P.stackBytes (frameModel.words k c) + pl.sysWin ≤ 8 * N) :
+    (hwf : P.Wf) (hB : P.stackBytes (frameModel.words k c) + pl.sysWin ≤ 8 * N)
+    (hnoC : pl.cCalls = false := by rfl) :
     (pkgP pl k c mb P A symTab lo N).Laws :=
-  Sel.pkg_laws asmLaws (select_okP hsel) hwf (select_code hsel) (casesP hk hpl (.of_select hsel) hwf hB) (fun _ hI => hI.1.world)
+  Sel.pkg_laws asmLaws (select_okP hsel) hwf (select_code hsel) (casesP hk hpl (.of_select hsel) hwf hB hnoC) (fun _ hI => hI.1.world)
     (fun m₀ hI => by show (wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [hI.1.sp]; simp)
     fun oracle m₀ cy hI => by
       obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entryP hsel hI cy

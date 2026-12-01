@@ -193,21 +193,19 @@ theorem link_sound {p : Program} {ms : List Module} {E : Module} {P : Asm.Prog M
     · exact hall N hN e h
   · rw [← hfn]; exact st.entry f hf hfn
 
-/-- A program compiled as a whole is the link of one module. Its selected code, as a module with
-no imports, runs the program from every start whose stack holds the selected program's bound. The
-hypotheses are those the whole-program compile establishes. -/
-theorem entrySound_whole {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog}
-    {mb : Sel.Flags} {A : Asm.Prog Millipede.X64.arch} {C : Sel.Cert} {entry : String} {sz : Nat}
-    (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
-    (hk : Millipede.X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
-    (hA : Millipede.X64.select k c P' mb = .ok A)
-    (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.costModel P' C = true)
+/-- The loader's start of a module whose code is the selected program `A` of `P'` is an `Init` state
+of the backend, when the entry symbol names `A`'s function of `P'`'s entry and the stack holds
+`P'`'s bound. -/
+theorem init_of_start {k c : Nat} {P' : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
+    {imps exps : List Export} {symTab : String → Option UInt64} {entry : String} {sz : Nat}
+    {s₀ : MState Regs} (hld : A.Loaded symTab s₀.mem ∧ s₀.mem.WxorX)
     (hen : ∃ f, A.funs[P'.main]? = some f ∧ f.name = entry)
-    (hsz : P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz) (D : UInt64) :
-    EntrySound p ⟨A, [], []⟩ entry sz D := by
-  intro symTab Ctx _ _ hld _ s₀ hc ⟨hw, ⟨a, ha, hr⟩, ⟨lo, N, hR, hz, htop, hN, hbelow⟩, hbss⟩ oracle
-  have hI : Millipede.X64.Init k c P' A symTab lo N s₀ :=
-    { world := hw, wx := (hld _ hc).2, loaded := (hld _ hc).1, region := hR
+    (hsz : P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz)
+    (hS : Start ⟨A, imps, exps⟩ symTab entry sz s₀) :
+    ∃ lo N, Millipede.X64.Init k c P' A symTab lo N s₀ := by
+  obtain ⟨hw, ⟨a, ha, hr⟩, ⟨lo, N, hR, hz, htop, hN, hbelow⟩, hbss⟩ := hS
+  exact ⟨lo, N,
+    { world := hw, wx := hld.2, loaded := hld.1, region := hR
       entry := by
         obtain ⟨f, hf, hfn⟩ := hen
         exact ⟨f, hf, by rw [hfn, ha, hr]; rfl⟩
@@ -221,7 +219,22 @@ theorem entrySound_whole {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Pr
       bound := Nat.le_trans hsz hN
       bss := hbss
       below := hbelow
-      regs0 := fun r hr' => by rw [hr]; simp [Millipede.X64.linux, hr'] }
+      regs0 := fun r hr' => by rw [hr]; simp [Millipede.X64.linux, hr'] }⟩
+
+/-- A program compiled as a whole is the link of one module. Its selected code, as a module with
+no imports, runs the program from every start whose stack holds the selected program's bound. The
+hypotheses are those the whole-program compile establishes. -/
+theorem entrySound_whole {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog}
+    {mb : Sel.Flags} {A : Asm.Prog Millipede.X64.arch} {C : Sel.Cert} {entry : String} {sz : Nat}
+    (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
+    (hk : Millipede.X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
+    (hA : Millipede.X64.select k c P' mb = .ok A)
+    (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.costModel P' C = true)
+    (hen : ∃ f, A.funs[P'.main]? = some f ∧ f.name = entry)
+    (hsz : P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz) (D : UInt64) :
+    EntrySound p ⟨A, [], []⟩ entry sz D := by
+  intro symTab Ctx _ _ hld _ s₀ hc hS oracle
+  obtain ⟨lo, N, hI⟩ := init_of_start (k := k) (c := c) (hld _ hc) hen hsz hS
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl
     (by simp only [Compile.checks, Bool.and_eq_true] at hm; exact hm.2) (checks_lawful hm) hs
   have hst := Lin.lower_linearize_stackBytes_le x64Linux.frameModel hl p.memBytes

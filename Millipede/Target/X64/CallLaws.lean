@@ -79,16 +79,17 @@ theorem seqAt_callSym {m : Memory} {refAddr : Asm.Ref → Option UInt64} {p : UI
   | none => simp [SI.resolve, ha] at hc₁
   | some ag => exact ⟨ag, rfl⟩
 
-/-- `call g` at `p`, with `rsp` at stack word `i + 1`, pushes the return address into word `i`
-and jumps to `g`'s address `ag`, changing no other word and no register but `rsp`. -/
-theorem step_callSym {oracle : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {refAddr : Asm.Ref → Option UInt64}
-    {t : State} (hc : Sel.SeqAt (A := arch) t.mem refAddr p [SI.call (.sym (fnSym g))])
-    (hag : refAddr (.sym (fnSym g)) = some ag) (hpc : t.regs.rip = p) (hsp : t.regs.gpr .rsp = wa lo (i + 1))
+/-- `call sym` at `p`, with `rsp` at stack word `i + 1`, pushes the return address into word `i`
+and jumps to the symbol's address `ag`, changing no other word and no register but `rsp`. -/
+theorem step_callSym_bytes {oracle : Oracle} {lo N i cy : Nat} {sym : String} {ag p : UInt64} {refAddr : Asm.Ref → Option UInt64}
+    {t : State} (hc : Sel.SeqAt (A := arch) t.mem refAddr p [SI.call (.sym sym)])
+    (hag : refAddr (.sym sym) = some ag) (hpc : t.regs.rip = p) (hsp : t.regs.gpr .rsp = wa lo (i + 1))
     (hiN : i < N) (hR : Region t.mem lo N) (hh : t.world.halted = false) :
     ∃ t', M.step oracle (t, cy) = some (t', cy + 1) ∧ t'.regs.rip = ag ∧ t'.regs.gpr .rsp = wa lo i ∧
-      word t'.mem lo i = p + UInt64.ofNat (Asm.seqSize arch [SI.call (.sym (fnSym g))]) ∧
+      word t'.mem lo i = p + UInt64.ofNat (Asm.seqSize arch [SI.call (.sym sym)]) ∧
       t'.world = t.world ∧ Memory.Frame t.mem t'.mem ∧ LowSame lo t.mem t'.mem ∧
       Region t'.mem lo N ∧ (∀ q, q < N → q ≠ i → word t'.mem lo q = word t.mem lo q) ∧
+      (∀ y, ¬ Memory.InRange (wa lo i) 8 y → t'.mem.bytes y = t.mem.bytes y) ∧
       ∀ r, r ≠ .rsp → t'.regs.gpr r = t.regs.gpr r := by
   obtain ⟨ins, hr, hcode⟩ := seqAt_x64 hc
   obtain ⟨ic, isc, hc₁, hc₂, rfl⟩ := Asm.resolveAt_cons_inv hr
@@ -103,8 +104,23 @@ theorem step_callSym {oracle : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {refA
   rw [show i + 1 - 1 = i by omega] at hsp2
   refine ⟨t', hst, by rw [hrip2, hpc, ← rel32_spec hrel]; rfl, hsp2,
     by rw [hmem2, hv₂, hpc]; rfl, hw2, hmem2 ▸ hF₂, hmem2 ▸ writeWord_wa_low hR hiN hst₂,
-    hmem2 ▸ hR₂, fun q hq hne => by rw [hmem2]; exact hrest₂ q hq hne, fun y hy => ?_⟩
+    hmem2 ▸ hR₂, fun q hq hne => by rw [hmem2]; exact hrest₂ q hq hne,
+    fun y hy => by rw [hmem2]; exact Memory.writeWord_outside hst₂ hy, fun y hy => ?_⟩
   exact exec_gpr (by nofun) e2 _ (fun h => hy (List.mem_singleton.1 h))
+
+/-- `step_callSym_bytes` without the bytes outside the return address. -/
+theorem step_callSym {oracle : Oracle} {lo N i cy : Nat} {sym : String} {ag p : UInt64} {refAddr : Asm.Ref → Option UInt64}
+    {t : State} (hc : Sel.SeqAt (A := arch) t.mem refAddr p [SI.call (.sym sym)])
+    (hag : refAddr (.sym sym) = some ag) (hpc : t.regs.rip = p) (hsp : t.regs.gpr .rsp = wa lo (i + 1))
+    (hiN : i < N) (hR : Region t.mem lo N) (hh : t.world.halted = false) :
+    ∃ t', M.step oracle (t, cy) = some (t', cy + 1) ∧ t'.regs.rip = ag ∧ t'.regs.gpr .rsp = wa lo i ∧
+      word t'.mem lo i = p + UInt64.ofNat (Asm.seqSize arch [SI.call (.sym sym)]) ∧
+      t'.world = t.world ∧ Memory.Frame t.mem t'.mem ∧ LowSame lo t.mem t'.mem ∧
+      Region t'.mem lo N ∧ (∀ q, q < N → q ≠ i → word t'.mem lo q = word t.mem lo q) ∧
+      ∀ r, r ≠ .rsp → t'.regs.gpr r = t.regs.gpr r := by
+  obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9, -, h10⟩ :=
+    step_callSym_bytes (oracle := oracle) (cy := cy) hc hag hpc hsp hiN hR hh
+  exact ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
 
 section Laws
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {pl : Plat} {ms : String} {bt : Sel.Bottom}

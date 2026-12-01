@@ -756,8 +756,8 @@ related state to a state that holds the value in `r`, has the next world and Lin
 every location register but `x` that is preserved or that `ins` does not destroy. The machine
 reaches a state related to the next Lin state up to the destroyed locations, which the clobber
 check shows dead after the instruction. -/
-theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
-    (hil : A.isa.Laws) {oracle : Oracle} {costModel : CostModel} {s : Lin.State} {m : MState A.isa.Regs}
+theorem sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
+    (hil : A.isa.Laws) {oracle : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hok : D.fnOk fn = true) {b : List A.SInstr} (hblk : f.blocks[s.pc]? = some b)
     {ins : Lin.Instr} (hi : fn.code[s.pc]? = some ins) {x : Nat} (hx : x < fn.frame)
@@ -775,15 +775,12 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     (hK : ∀ z, z < C.k + C.c → z ≠ x → (z < C.k ∨ C.kill ins z = false) →
       O.get t.regs (O.preg z) = O.get m.regs (O.preg z))
     {v : UInt64} {h' : Flat.Heap} {w' : World}
-    (he : (Lin.exec costModel (C.base symTab) oracle fn ins s).getD s =
-      { s with pc := s.pc + 1, frame := s.frame.set x v, mem := h', world := w' })
     (hD : DataOk C P symTab lo t.mem h') (hOk : O.Ok t)
     (hw : t.world = w') (hh : w'.halted = false) (hv : O.get t.regs r = v) :
     ∃ m', (M abi).run oracle (m, c) (n + post.length) = some (m', c + (n + post.length)) ∧
-      (∃ s'', (C.flex P).R ((Lin.exec costModel (C.base symTab) oracle fn ins s).getD s) s'' ∧
+      (∃ s'', (C.flex P).R { s with pc := s.pc + 1, frame := s.frame.set x v, mem := h', world := w' } s'' ∧
         MatchAt C P AP symTab lo N s'' m' fn f a j) ∧
       RunAll abi oracle (SpWin w m) (m, c) (n + post.length) := by
-  rw [he]
   have hroom := hM.room
   have hsp := hS.sp
   obtain ⟨t2, h2, hw2, hwd2, hreg2, hx2, hD2, hs2⟩ : ∃ t2, runIs abi oracle post t = some t2 ∧
@@ -849,6 +846,37 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
       rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK, hreg2 z hzK hzx,
         hK z hzK hzx (Or.inl hzk)])
     hD2 (fun _ => S.ra)
+
+/-- `sim_set` for an instruction whose Lin step is the state it names. -/
+theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
+    (hil : A.isa.Laws) {oracle : Oracle} {costModel : CostModel} {s : Lin.State} {m : MState A.isa.Regs}
+    {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
+    (hok : D.fnOk fn = true) {b : List A.SInstr} (hblk : f.blocks[s.pc]? = some b)
+    {ins : Lin.Instr} (hi : fn.code[s.pc]? = some ins) {x : Nat} (hx : x < fn.frame)
+    (hdef : ∀ y, RegAlloc.Live.defs P ins y = true → y = x) (hclob : ClobOk C P)
+    (hsv : x < C.k → C.saves P s.fn x = true)
+    {X : List A.SInstr} {post : List A.isa.Instr} {r : O.Reg}
+    (hpost : (post = O.st x r ∧ O.stOk r) ∨ (x < C.k + C.c ∧ post = [] ∧ r = O.preg x))
+    (hb : b = X ++ post.map O.op)
+    (hcode : SeqAt m.mem (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc)) b)
+    {t : MState A.isa.Regs} {c n : Nat} (hS : Seg abi oracle C symTab w m c n t)
+    (hpc : A.isa.pc t.regs = a + UInt64.ofNat (f.labelOff s.pc) + UInt64.ofNat (Asm.seqSize A X))
+    (hR : Region t.mem lo N)
+    (hwd : ∀ i, j ≤ i → i < N → ((C.k + C.c) ≤ x → i ≠ j + x - C.c) →
+      word t.mem lo i = word m.mem lo i)
+    (hK : ∀ z, z < C.k + C.c → z ≠ x → (z < C.k ∨ C.kill ins z = false) →
+      O.get t.regs (O.preg z) = O.get m.regs (O.preg z))
+    {v : UInt64} {h' : Flat.Heap} {w' : World}
+    (he : (Lin.exec costModel (C.base symTab) oracle fn ins s).getD s =
+      { s with pc := s.pc + 1, frame := s.frame.set x v, mem := h', world := w' })
+    (hD : DataOk C P symTab lo t.mem h') (hOk : O.Ok t)
+    (hw : t.world = w') (hh : w'.halted = false) (hv : O.get t.regs r = v) :
+    ∃ m', (M abi).run oracle (m, c) (n + post.length) = some (m', c + (n + post.length)) ∧
+      (∃ s'', (C.flex P).R ((Lin.exec costModel (C.base symTab) oracle fn ins s).getD s) s'' ∧
+        MatchAt C P AP symTab lo N s'' m' fn f a j) ∧
+      RunAll abi oracle (SpWin w m) (m, c) (n + post.length) := by
+  rw [he]
+  exact sim_set hO hl hil hM hok hblk hi hx hdef hclob hsv hpost hb hcode hS hpc hR hwd hK hD hOk hw hh hv
 
 
 /-- The case `bin op x o₁ o₂`, whose code is `src r0 o₁`, `binOps op (dst x)` and `fin x`. It
