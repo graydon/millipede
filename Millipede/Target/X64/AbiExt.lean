@@ -121,7 +121,7 @@ theorem sim_entryExt (ha : mb.abi = true) (hsel : SelectedWith k c mb lf P A) {g
         symTab lo N ⟨g, 0, frameAt k c lo m₁ j, [], m₀.mem.bytes, m₀.world, 0⟩ m₁ fn f m₀.regs.rip j := by
   obtain ⟨-, -, -, hk, -⟩ := Sel.select_spec hsel.sel
   obtain ⟨f, hf, hsf⟩ := hk g fn hg
-  obtain ⟨a, ha', hentry, _⟩ := Sel.fn_code asmLaws hE.loaded (List.mem_of_getElem? hf)
+  obtain ⟨a, ha', hentry, _⟩ := Sel.fn_code asmLaws hE.loaded (List.mem_of_getElem? hf) (by rw [hsf.name]; exact hE.pc)
   rw [hsf.name, hE.pc] at ha'; cases ha'
   have hok := (fnOk_iff.1 hsf.ok).1
   obtain ⟨W, hW⟩ : ∃ W, fwX k c mb fn = W := ⟨_, rfl⟩

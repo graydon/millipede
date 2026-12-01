@@ -533,6 +533,11 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) (ha : mb.abi = false) :
     run_srcZ hM (fnOk_iff.1 hok).1.1 ho hR hw hsp hh ha hK
   run_resPre {oracle lo N jc d} := (res_laws (P := P) hk).run_resPre (oracle := oracle) (lo := lo) (N := N) (jc := jc) (d := d)
   run_stR := (res_laws (P := P) hk).run_stR
+  xfer_sym hc := by
+    obtain ⟨ins, code, hr, -, -⟩ := hc
+    obtain ⟨i', is', h₁, -, rfl⟩ := Asm.resolveAt_cons_inv hr
+    obtain ⟨T, v, hT, -, rfl⟩ := resolve_jal (d := Reg.ra) h₁
+    exact ⟨T, hT⟩
   run_xfer {oracle lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN hR _ hh ha := by
     simp only [conv_k, conv_c] at hFW
     simp only [conv, hFW] at hjN

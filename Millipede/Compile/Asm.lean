@@ -119,11 +119,12 @@ def encodeAll (isa : Isa) : List isa.Instr → Option (List UInt8)
 def Fn.bytes (f : Fn A) (symTab : String → Option UInt64) (base : UInt64) : Option (List UInt8) :=
   (f.resolve symTab base).bind (encodeAll A.isa)
 
-/-- The program is loaded in memory `m` under symbol assignment `symTab` when every function's code
-sits, executable, at its symbol, and every data item sits, readable and not writable, at its
-symbol. -/
+/-- The program is loaded in memory `m` under symbol assignment `symTab` when the code of every
+function whose symbol is assigned sits, executable, at its symbol, and every data item sits,
+readable and not writable, at its symbol. A function whose symbol is not assigned need not be in
+memory, so a link that leaves out a function the program never calls still loads the program. -/
 def Prog.Loaded (P : Prog A) (symTab : String → Option UInt64) (m : Memory) : Prop :=
-  (∀ f ∈ P.funs, ∃ a bs, symTab f.name = some a ∧ f.bytes symTab a = some bs ∧ m.CodeAt a bs) ∧
+  (∀ f ∈ P.funs, ∀ a, symTab f.name = some a → ∃ bs, f.bytes symTab a = some bs ∧ m.CodeAt a bs) ∧
   (∀ d ∈ P.data, ∃ a, symTab d.1 = some a ∧ m.read a d.2.length = some d.2 ∧
     ∀ i, i < d.2.length → m.writable (a + UInt64.ofNat i) = false)
 

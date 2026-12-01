@@ -1028,7 +1028,7 @@ theorem ctx_of {asm : Asm.Assembler A} (hl : asm.Laws) (hsel : select D P = .ok 
   obtain ⟨hnb, hk'⟩ := selCode_spec fn.code 0 f.blocks d hc
   obtain ⟨b, d', hb, hsi, hd'⟩ := hk' s.pc ins hi
   have hmem : f ∈ AP.funs := List.mem_of_getElem? hM.hf
-  obtain ⟨a', ha', _, hblk⟩ := fn_code hl hM.loaded hmem
+  obtain ⟨a', ha', _, hblk⟩ := fn_code hl hM.loaded hmem hM.addr
   rw [hM.addr] at ha'; cases ha'
   exact ⟨b, ⟨hsf, hb, ⟨d', by simpa using hsi, fun x hx => hd x (hd' x hx)⟩,
     hblk s.pc b hb, (hwf.2 s.fn fn hM.hfn).2 ins (List.mem_of_getElem? hi), hwf.2 s.fn fn hM.hfn,
@@ -1048,7 +1048,7 @@ theorem block_at {asm : Asm.Assembler A} (hl : asm.Laws) (hsel : select D P = .o
   obtain ⟨d, hc, -⟩ := hsf.code
   obtain ⟨-, hk'⟩ := selCode_spec fa.code 0 fc.blocks d hc
   obtain ⟨b, d', hb, hsi, -⟩ := hk' p ins hi
-  obtain ⟨a', ha', _, hblk⟩ := fn_code hl hL (List.mem_of_getElem? hfc)
+  obtain ⟨a', ha', _, hblk⟩ := fn_code hl hL (List.mem_of_getElem? hfc) hσ
   rw [hσ] at ha'; cases ha'
   exact ⟨b, d', hb, by simpa using hsi, hblk p b hb, hsf⟩
 

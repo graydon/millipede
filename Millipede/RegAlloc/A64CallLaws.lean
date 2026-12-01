@@ -292,6 +292,11 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
       exact ⟨t', h1, h2, h3, h4, h5, h6, h7⟩
   run_resPre := (res_laws (P := P) hk).run_resPre
   run_stR := (res_laws (P := P) hk).run_stR
+  xfer_sym hc := by
+    obtain ⟨ins, code, hr, -, -⟩ := hc
+    obtain ⟨i', rfl, h₁⟩ := A64.resolveAt_single hr
+    obtain ⟨tg, imm, ht, -, -⟩ := A64.resolve_b h₁
+    exact ⟨tg, ht⟩
   run_xfer {oracle lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN hR hwx hh ha := by
     obtain ⟨ins, code, hr, he, hcode⟩ := hc
     obtain ⟨i', rfl, h₁⟩ := A64.resolveAt_single hr

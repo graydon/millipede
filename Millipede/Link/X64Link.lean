@@ -16,7 +16,8 @@ placement that the linker's relocations describe.
 
 Modules are linked in an order in which every import is exported by a module before it.
 `link_specs` shows by induction over that order that every export of every module then meets its
-contract in an image that holds all of their code. The entry module also meets `EntrySound`,
+contract at every address the image gives its symbol, in an image that holds the code of every
+function whose symbol it defines. The entry module also meets `EntrySound`,
 which says that from the loader's start, with its imports meeting their contracts, the machine
 runs as the source reactor does. `link_sound` concludes the statement of `compile_sound` for the
 image that the linker and the ELF writer make from the modules' objects.
@@ -46,10 +47,11 @@ structure Module where
   imps : List Export
   exps : List Export
 
-/-- Function `e` sits at its symbol under `symTab` and meets its contract in memories that satisfy
-`Ctx`. -/
+/-- Function `e` meets its contract in memories that satisfy `Ctx` at the address that `symTab`
+gives its symbol, when it gives one. A link that leaves a function out gives its symbol no
+address, so the function holds there vacuously and no code calls it. -/
 def Holds (symTab : String → Option UInt64) (Ctx : Memory → Prop) (e : Export) : Prop :=
-  ∃ a, symTab e.name = some a ∧ Spec Ctx e.sig a e.mean
+  ∀ a, symTab e.name = some a → Spec Ctx e.sig a e.mean
 
 /-- Module `M` meets its contract: under every symbol assignment, in every context that some
 memory satisfies, that keeps its code loaded through stores and that survives narrowing write
@@ -82,7 +84,7 @@ theorem Ordered.imp : ∀ {avail : List Export} {ms : List Module}, Ordered avai
       · exact .inr ⟨N', List.mem_cons_of_mem _ hN', h⟩
 
 /-- Linked in order after functions that meet their contracts, modules that each meet theirs
-make every export meet its contract, in any context that keeps all their code loaded. -/
+make every export meet its contract, in any context that keeps their code loaded at the symbols it assigns. -/
 theorem link_specs {symTab : String → Option UInt64} {Ctx : Memory → Prop} (hst : Stable Ctx)
     (hre : Restricts Ctx) (hne : ∃ m, Ctx m) :
     ∀ (ms : List Module) (avail : List Export),
@@ -102,11 +104,13 @@ theorem link_specs {symTab : String → Option UInt64} {Ctx : Memory → Prop} (
     · exact hM
     · exact ih N hN
 
-/-- A program whose functions and data are among those of `P` is loaded wherever `P` is. -/
+/-- A program is loaded wherever `P` is when each of its functions whose symbol `symTab` assigns is
+a function of `P` and its data are among those of `P`. A function whose symbol has no address
+needs no code. -/
 theorem loaded_sub {A : Asm.Arch} {P Q : Asm.Prog A} {symTab : String → Option UInt64} {m : Memory}
-    (h : P.Loaded symTab m) (hf : ∀ f ∈ Q.funs, f ∈ P.funs) (hd : ∀ d ∈ Q.data, d ∈ P.data) :
-    Q.Loaded symTab m :=
-  ⟨fun f hq => h.1 f (hf f hq), fun d hq => h.2 d (hd d hq)⟩
+    (h : P.Loaded symTab m) (hf : ∀ f ∈ Q.funs, ∀ a, symTab f.name = some a → f ∈ P.funs)
+    (hd : ∀ d ∈ Q.data, d ∈ P.data) : Q.Loaded symTab m :=
+  ⟨fun f hq a ha => h.1 f (hf f hq a ha) a ha, fun d hq => h.2 d (hd d hq)⟩
 
 /-- The loader's start for the entry module `E` with entry symbol `entry` and a stack of `stack`
 bytes: the world is empty, the registers are Linux's at entry, the stack region of words below
@@ -152,13 +156,17 @@ theorem link_bss_fits {P : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry
 
 /-- The link theorem on x64 Linux. Modules in link order that each meet their contract, with an
 entry module that runs `p` with its data region where the linker places the region's symbol,
-assembled into objects of one program `P` that holds all their code and linked into an ELF file,
-give a file with the conclusion of `compile_sound` for `p`. -/
+assembled into objects of one program `P` and linked into an ELF file, give a file with the
+conclusion of `compile_sound` for `p`. `P` holds the entry function, every function of a module
+whose symbol the link defines and all the modules' data, so the link may leave out the functions
+that no code calls. -/
 theorem link_sound {p : Program} {ms : List Module} {E : Module} {P : Asm.Prog Millipede.X64.arch}
     {objs : List Obj} {entry : String} {sz : Nat} {img : Image} {bs : List UInt8} {D : UInt64}
-    (hE : E ∈ ms) (hfuns : ∀ M ∈ ms, ∀ f ∈ M.asm.funs, f ∈ P.funs)
+    (hE : E ∈ ms)
+    (hfuns : ∀ M ∈ ms, ∀ f ∈ M.asm.funs, ∀ a,
+      Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs f.name = some a → f ∈ P.funs)
     (hdata : ∀ M ∈ ms, ∀ d ∈ M.asm.data, d ∈ P.data) (hbss : ∀ b ∈ E.asm.bss, b ∈ P.bss)
-    (hmain : ∃ f ∈ E.asm.funs, f.name = entry)
+    (hmain : ∃ f ∈ P.funs, f.name = entry)
     (hA : Asm.ObjectsOf Millipede.X64.asm P objs)
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs)
@@ -183,7 +191,7 @@ theorem link_sound {p : Program} {ms : List Module} {E : Module} {P : Asm.Prog M
   · rcases ho.imp E hE e he with h | ⟨N, hN, h⟩
     · cases h
     · exact hall N hN e h
-  · rw [← hfn]; exact st.entry f (hfuns E hE f hf) hfn
+  · rw [← hfn]; exact st.entry f hf hfn
 
 /-- A program compiled as a whole is the link of one module. Its selected code, as a module with
 no imports, runs the program from every start whose stack holds the selected program's bound. The
@@ -236,7 +244,7 @@ theorem link_sound_one {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog
     (hlk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs) : SoundFor x64Linux p bs := by
   obtain ⟨f, hf, hfn⟩ := hen
-  exact link_sound (ms := [⟨A, [], []⟩]) List.mem_cons_self (by simp) (by simp) (by simp)
+  exact link_sound (ms := [⟨A, [], []⟩]) List.mem_cons_self (by simp only [List.mem_singleton]; rintro _ rfl f hf _ _; exact hf) (by simp) (by simp)
     ⟨f, List.mem_of_getElem? hf, hfn⟩ hO hlk hw (D := (Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs Sel.memSym).getD 0)
     (fun a h => by rw [h]; rfl) ⟨by simp, trivial⟩
     (by simp [ModuleSound]) (entrySound_whole hm hl hs hk L hA hb ⟨f, hf, hfn⟩ hsz _)

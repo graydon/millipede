@@ -67,11 +67,11 @@ theorem Part.symAt_self (P : Part) {symTab : String → Option UInt64} {D : UInt
   · simp [Part.symAt, hs]
 
 /-- The selected program of a compiled module's view is loaded wherever the module's code is,
-when each import's name has an address and the data region's symbol keeps its address. -/
+when the data region's symbol keeps its address. An import's stub has no code, so it is loaded
+wherever its symbol is. -/
 theorem Part.selProg_loaded_self {P : Part} {symTab : String → Option UInt64} {D : UInt64}
     {mem : Memory} (hl : P.asm.Loaded symTab mem) (hD : symTab Sel.memSym = some D)
-    (himp : ∀ g, g < P.base → ∃ a, symTab (fwdOf P.s P.out (Sel.fnSym g)) = some a) (mm : Nat) :
-    (P.selProg mm).Loaded (P.symAt symTab D) mem := by
+    (mm : Nat) : (P.selProg mm).Loaded (P.symAt symTab D) mem := by
   have hl' := loaded_ren x64_renLaws (show (renP X64.SI.ren (fwdOf P.s P.out)
     { funs := P.sel.map (·.1), data := P.sel.flatMap (·.2), main := 0, bss := [] }).Loaded symTab mem
     from hl)
@@ -79,8 +79,8 @@ theorem Part.selProg_loaded_self {P : Part} {symTab : String → Option UInt64} 
   refine ⟨fun f hf => ?_, fun d hd => hl'.2 d hd⟩
   simp only [Part.selProg, List.mem_append, List.mem_map, List.mem_range] at hf
   rcases hf with ⟨g, hg, rfl⟩ | ⟨r, hr, rfl⟩
-  · obtain ⟨a, ha⟩ := himp g hg
-    refine ⟨a, [], ha, ?_, trivial⟩
+  · intro a _
+    refine ⟨[], ?_, trivial⟩
     have hb : (P.stubFn mm g).blocks = [] := rfl
     simp only [Asm.Fn.bytes, Asm.Fn.resolve, Asm.Fn.code, P.stubFn_entry, hb, List.flatten_nil,
       List.append_nil, Asm.resolveAt]
@@ -156,14 +156,9 @@ theorem EntryCtx.estart {T : Part} {imps : List Export} {D : UInt64} {M : Nat}
   have hsN : (T.viewM M).stackBytes (frameModel.words T.k (Compile.x64C T.o)) ≤ 8 * N := by
     exact Nat.le_trans hneed (Nat.le_trans hroom hN)
   have hld := E.loaded _ E.ctx
-  have himpA : ∀ g, g < T.base → ∃ a, symTab (fwdOf T.s T.out (Sel.fnSym g)) = some a := by
-    intro g hg'
-    obtain ⟨e, he⟩ : ∃ e, imps[g]? = some e := ⟨_, List.getElem?_eq_getElem (by rw [E.len]; exact hg')⟩
-    obtain ⟨a, ha, -⟩ := E.holds e (List.mem_of_getElem? he)
-    exact ⟨a, by rw [Part.fwd_imp hg' (E.shape g e he)]; exact ha⟩
   have hselL : ∀ m, Ctx m → (T.selProg M).Loaded (T.symAt symTab D) m := fun m hm =>
     Part.selProg_loaded_self (show T.asm.Loaded symTab m from ⟨(E.loaded m hm).1.1, (E.loaded m hm).1.2⟩)
-      hD himpA M
+      hD M
   have hσD : T.symAt symTab D Sel.memSym = some D := by simp [Part.symAt]
   obtain ⟨v, hv, hev⟩ := (emit_budget MR.emit).2 E.top
   have hfit : (lo + 8 * N) % 16 = 0 := by

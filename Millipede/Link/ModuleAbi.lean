@@ -80,18 +80,17 @@ theorem Part.open_words {P : Part} (hs : P.Selected) {imps : List Export} (hI : 
 /-- A caller's entry of export `j` of a compiled module whose code is loaded is an entry of the
 view's selected program, with the program's data region of `M` bytes at `D` and the stack region of
 the export's stack of `w + 1` words, which ends after the return address, when no own function has
-a `base` instruction and each import has an address. -/
+a `base` instruction. -/
 theorem Part.extEntry {P : Part} (hs : P.Selected) (hnb : P.NoBase) {D : UInt64} {M : Nat}
     (hDM : D.toNat + M < 2 ^ 64) {I : List Imp} {j w : Nat}
     {fn : Lin.Fn} (hw : (P.sig D M I j fn).stack = 8 * (w + 1)) {symTab : String → Option UInt64}
     {a : UInt64} {args : List UInt64}
     {s : MState Millipede.X64.Regs} (hl : P.asm.Loaded symTab s.mem) (hwx : s.mem.WxorX)
-    (himp : ∀ g, g < P.base → ∃ a, symTab (fwdOf P.s P.out (Sel.fnSym g)) = some a)
     (ha : symTab (P.name j) = some a) (hp : Pre (P.sig D M I j fn) a args s) (mb : Sel.Flags) :
     Millipede.X64.ExtEntry P.k (Compile.x64C P.o) mb (P.viewM M) (P.selProg M)
       (P.symAt symTab D) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (P.base + j) s := by
   refine extEntry_of_pre hw (D := D) (by simp [Part.symAt])
-    ⟨P.selProg_loaded hs hnb hl himp _ _, hwx⟩ (by rw [Part.symAt_fnSym]; exact ha) hp
+    ⟨P.selProg_loaded hs hnb hl _ _, hwx⟩ (by rw [Part.symAt_fnSym]; exact ha) hp
     (fun i hi => Or.inr ⟨(D, M), List.mem_singleton_self _, ?_⟩) ?_
   · have hi' : i < M := hi
     show (D + UInt64.ofNat i - D).toNat < M
@@ -131,8 +130,9 @@ theorem Part.impOk {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) {
   have hst := P.view_stub (mm := mm) hg hsg
   refine ⟨?_, hsh.fits, hsh.pos, hsh.base, ⟨_, hst, by simp [stubOf, hrets]⟩, fun i hi hr => ?_,
     hsh.onOwned, hsh.preOnOwned, hsh.keeps, hsh.overLe⟩
-  · obtain ⟨a, ha, hspec⟩ := hh
-    exact ⟨a, by rw [Part.symAt_fnSym, Part.fwd_imp hg hsh]; exact ha, hspec⟩
+  · intro a ha
+    rw [Part.symAt_fnSym, Part.fwd_imp hg hsh] at ha
+    exact hh a ha
   · have hlv : (RegAlloc.LiveFn.fixed P.passes.lv).live (P.viewM mm) = some P.passes.lv := by
       simp only [RegAlloc.LiveFn.fixed, M.viewCheck hne mm, ite_true]
     rw [hlv]
@@ -262,12 +262,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
   have hsw : sg.stack = 8 * (w + 1) := hS.trans hw
   have hown : ∀ x, sg.Owned (sg.baseOf s.regs args) args x ↔ Memory.InRange D RM x := by
     intro x; rw [← hsgdef]; simp [Sig.Owned, Part.sig, Memory.InRange]
-  have hE := Part.extEntry hs (Part.noBase M ht) hDM (hsgdef ▸ hsw) (hl _ hc).1 (hl _ hc).2 ?himp ha' (hsgdef ▸ hp) P.o.selX64
-  case himp =>
-    intro g hg'
-    obtain ⟨e, he⟩ : ∃ e, imps[g]? = some e := ⟨_, List.getElem?_eq_getElem (by omega)⟩
-    obtain ⟨a, ha, -⟩ := himps e (List.mem_of_getElem? he)
-    exact ⟨a, by rw [Part.fwd_imp hg' (hshape g e he)]; exact ha⟩
+  have hE := Part.extEntry hs (Part.noBase M ht) hDM (hsgdef ▸ hsw) (hl _ hc).1 (hl _ hc).2 ha' (hsgdef ▸ hp) P.o.selX64
   have htop := hp.top
   have hlowb : D.toNat + RM + sg.stack ≤ (s.regs.gpr .rsp).toNat + 8 := by
     have := hp.low (D, RM) (by rw [← hsgdef]; exact List.mem_singleton_self _)
@@ -433,7 +428,7 @@ theorem Part.moduleSound {P : Part} (ha : P.o.abi = true)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D RM P.k (Compile.x64C P.o) P.out g e)
     (har : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6) :
     ModuleSound (moduleOf P D RM imps) :=
-  moduleSound_of_meets (Part.abiFor_of ha M hs ht hcg hlive hDM hI hshape) hs har
+  moduleSound_of_meets (Part.abiFor_of ha M hs ht hcg hlive hDM hI hshape) har
 
 /-- Each module compiled for x64 under the standard convention that does not hold the entry
 function meets the contract with the open Lin meanings of its functions, as `OpenAbi.Statement`

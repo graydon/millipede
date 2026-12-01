@@ -128,7 +128,7 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
   obtain ⟨f', hf', hσ⟩ := hI.entry
   rw [hf] at hf'; cases hf'
   have hmem : f ∈ A.funs := List.mem_of_getElem? hf
-  obtain ⟨a, ha, hen, _⟩ := Sel.fn_code asm_laws hI.loaded hmem
+  obtain ⟨a, ha, hen, _⟩ := Sel.fn_code asm_laws hI.loaded hmem hσ
   rw [hσ] at ha; cases ha
   rw [hsf.entry] at hen
   obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hsf.ok

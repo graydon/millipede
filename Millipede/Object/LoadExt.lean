@@ -55,8 +55,9 @@ theorem read (h : Ext m m') : ∀ (n : Nat) (a : UInt64) (bs : List UInt8),
 theorem loaded {A : Asm.Arch} {P : Asm.Prog A} {symTab : String → Option UInt64} (h : Ext m m')
     (hL : P.Loaded symTab m) : P.Loaded symTab m' := by
   refine ⟨fun f hf => ?_, fun d hd => ?_⟩
-  · obtain ⟨a, bs, h1, h2, h3⟩ := hL.1 f hf
-    exact ⟨a, bs, h1, h2, h.codeAt bs a h3⟩
+  · intro a ha
+    obtain ⟨bs, h2, h3⟩ := hL.1 f hf a ha
+    exact ⟨bs, h2, h.codeAt bs a h3⟩
   · obtain ⟨a, h1, h2, h3⟩ := hL.2 d hd
     refine ⟨a, h1, h.read _ a _ h2, fun i hi => ?_⟩
     have hr := Memory.read_readable _ m a _ h2 i hi

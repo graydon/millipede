@@ -260,6 +260,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
     obtain ⟨h1, h2, h3, h4, h5⟩ := upd_facts hr.1 w (encode (.movRI r w)).length
     exact ⟨_, runIs_one hh (show exec _ (.movRI r w) _ t = some (State.upd t r w _) from rfl), h1, h2,
       h3, trivial, h4, h5⟩
+  xfer_sym hc := seqAt_callSym hc
   run_call {oracle lo N j' g cy gf ag p symTab ρ ρ' t} hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ hB := by
     simp only [conv_fw, conv_raW, conv_next, fwX_abi ha] at hent hsp hjN ⊢
     have hfr := (fnOk_iff.1 hok).1.1

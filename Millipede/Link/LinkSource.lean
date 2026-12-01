@@ -80,10 +80,11 @@ structure LinkFacts (ps : List Part) (T : Part) (o : Compile.Options)
   sigsAgree : SigsAgree (T :: ps)
   /-- The exported names are distinct. -/
   exportsNodup : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup
-  /-- `A` holds the code of every module. -/
+  /-- `A` holds every function of a module whose symbol the link defines. A link that leaves out
+  the functions that the entry does not reach defines no symbol for them. -/
   funs : ∀ M ∈ modulesOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps ++
       [topModule D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T],
-      ∀ f ∈ M.asm.funs, f ∈ A.funs
+      ∀ f ∈ M.asm.funs, ∀ a, Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs f.name = some a → f ∈ A.funs
   /-- `A` holds the data of every module. -/
   data : ∀ M ∈ modulesOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps ++
       [topModule D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T],
@@ -92,8 +93,8 @@ structure LinkFacts (ps : List Part) (T : Part) (o : Compile.Options)
   region : (Sel.memSym, (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem) ∈ A.bss
   /-- The entry symbol names `T`'s entry function. -/
   entryName : T.name T.s.fns.length = entry
-  /-- `T`'s code holds a function named by the entry symbol. -/
-  entryFn : ∃ f ∈ T.asm.funs, f.name = entry
+  /-- `A` holds a function named by the entry symbol. -/
+  entryFn : ∃ f ∈ A.funs, f.name = entry
   /-- The stack holds the linked program's bound. -/
   stack : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.frameModel ≤ sz
   /-- The objects are the assembly of `A`. -/

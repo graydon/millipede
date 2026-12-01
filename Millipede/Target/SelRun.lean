@@ -319,13 +319,17 @@ theorem labelOff_succ (f : Asm.Fn A) {l : Nat} {b : List A.SInstr} (h : f.blocks
     f.labelOff (l + 1) = f.labelOff l + Asm.seqSize A b := by
   simp only [Asm.Fn.labelOff, blocksOff_succ _ _ _ h]; omega
 
-/-- A loaded function has its entry sequence at its symbol and every block at its label. -/
+/-- A loaded function whose symbol is assigned has its entry sequence at its symbol and every block
+at its label. -/
 theorem fn_code (hl : asm.Laws) {P : Asm.Prog A} {symTab : String → Option UInt64} {m : Memory}
-    (hL : P.Loaded symTab m) {f : Asm.Fn A} (hf : f ∈ P.funs) :
+    (hL : P.Loaded symTab m) {f : Asm.Fn A} (hf : f ∈ P.funs) {a₀ : UInt64}
+    (ha₀ : symTab f.name = some a₀) :
     ∃ a, symTab f.name = some a ∧ SeqAt m (f.refAddr symTab a) a f.entry ∧
       ∀ l b, f.blocks[l]? = some b →
         SeqAt m (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff l)) b := by
-  obtain ⟨a, bs, ha, hb, hc⟩ := hL.1 f hf
+  obtain ⟨bs, hb, hc⟩ := hL.1 f hf a₀ ha₀
+  generalize a₀ = a at ha₀ hb hc
+  have ha := ha₀
   simp only [Asm.Fn.bytes, Asm.Fn.resolve] at hb
   cases hr : Asm.resolveAt A (f.refAddr symTab a) a f.code with
   | none => rw [hr] at hb; cases hb
@@ -380,8 +384,9 @@ read-only. -/
 theorem loaded_frame {P : Asm.Prog A} {symTab : String → Option UInt64} {m m' : Memory}
     (hL : P.Loaded symTab m) (hwx : m.WxorX) (hF : Memory.Frame m m') : P.Loaded symTab m' := by
   refine ⟨fun f hf => ?_, fun d hd => ?_⟩
-  · obtain ⟨a, bs, h1, h2, h3⟩ := hL.1 f hf
-    exact ⟨a, bs, h1, h2, codeAt_frame hwx hF _ _ h3⟩
+  · intro a ha
+    obtain ⟨bs, h2, h3⟩ := hL.1 f hf a ha
+    exact ⟨bs, h2, codeAt_frame hwx hF _ _ h3⟩
   · obtain ⟨a, h1, h2, h3⟩ := hL.2 d hd
     refine ⟨a, h1, read_frame hF _ _ _ h2 h3, fun i hi => ?_⟩
     have := h3 i hi

@@ -172,32 +172,6 @@ theorem Part.sel_name {P : Part} (hs : P.Selected) {j : Nat} {r : SelFn} (hr : P
   obtain ⟨fn, -, rfl⟩ := hx
   rw [selFn_name hf, Nat.add_comm]
 
-/-- Every export of a compiled module has a function of the module's code at its symbol. -/
-theorem moduleOf_sym {P : Part} (hs : P.Selected) (D : UInt64) (M : Nat) (imps : List Export) :
-    ∀ e ∈ (moduleOf P D M imps).exps, ∃ f ∈ (moduleOf P D M imps).asm.funs, f.name = e.name := by
-  intro e he
-  simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
-  obtain ⟨⟨fn, j⟩, ⟨hx, -⟩, rfl⟩ := he
-  have hj : P.passes.p[j]? = some fn := by
-    simpa using List.mem_zipIdx_iff_getElem?.1 hx
-  have hl : P.sel.length = P.passes.p.length := (length_mapM_ok hs).trans List.length_zipIdx
-  have hjl : j < P.sel.length := by
-    have := (List.getElem?_eq_some_iff.1 hj).1; omega
-  refine ⟨renFn Millipede.X64.SI.ren (fwdOf P.s P.out) P.sel[j].1, ?_, ?_⟩
-  · simp only [moduleOf, Part.asm, renP, List.mem_map]
-    exact ⟨_, ⟨_, List.getElem_mem hjl, rfl⟩, rfl⟩
-  · simp only [renFn, Part.exp, Part.name]
-    rw [Part.sel_name hs (List.getElem?_eq_getElem hjl)]
-
-/-- Wherever a compiled module's code is loaded, each of its exports has an address. -/
-theorem moduleOf_addr {P : Part} (hs : P.Selected) (D : UInt64) (M : Nat) (imps : List Export)
-    {symTab : String → Option UInt64} {m : Memory} (hl : (moduleOf P D M imps).asm.Loaded symTab m) :
-    ∀ e ∈ (moduleOf P D M imps).exps, ∃ a, symTab e.name = some a := by
-  intro e he
-  obtain ⟨f, hf, hn⟩ := moduleOf_sym hs D M imps e he
-  obtain ⟨a, -, ha, -⟩ := hl.1 f hf
-  exact ⟨a, hn ▸ ha⟩
-
 /-- Each object of a compiled module's functions is the assembly of that function of the module's
 code alone, and its object of buffers is the assembly of the code's buffers. -/
 theorem Part.objects {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hs : P.Selected) :
@@ -404,12 +378,10 @@ theorem Part.answers_of_dom {P : Part} {D : UInt64} {M : Nat} {I : List Imp} {j 
 imports `imps` meets its contract as a module with those imports, when its exports' arguments fit
 the registers. Each export's precondition is its domain, on which its open call answers. -/
 theorem moduleSound_of_meets {P : Part} {D : UInt64} {M : Nat} {imps : List Export}
-    (H : P.AbiFor D M imps) (hs : P.Selected)
+    (H : P.AbiFor D M imps)
     (har : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6) :
     ModuleSound (moduleOf P D M imps) := by
-  intro symTab Ctx hst hre ⟨m, hm⟩ hl himps e he
-  obtain ⟨a, ha⟩ := moduleOf_addr hs D M imps (hl m hm).1 e he
-  refine ⟨a, ha, ?_⟩
+  intro symTab Ctx hst hre _ hl himps e he a ha
   simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
   obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
   have hj : P.passes.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx

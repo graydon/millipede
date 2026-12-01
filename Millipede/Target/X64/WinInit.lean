@@ -382,9 +382,10 @@ theorem init_win {k c S : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arc
     rw [hI.ida, hseg, Pe.nextAddr_snoc, hend, Nat.add_assoc]; rfl
   obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
   obtain ⟨f, hf, hsf⟩ := hfk P.main fn hfn
-  obtain ⟨t, -, ht, -, -⟩ := st.loaded.1 f (List.mem_of_getElem? hf)
+  obtain ⟨t, ht⟩ := st.defined f (List.mem_of_getElem? hf)
   have hstart : startFn (Sel.fnSym P.main) ∈ A.funs := hex _ List.mem_cons_self
-  obtain ⟨a, bs', ha, hb, hc⟩ := st.loaded.1 _ hstart
+  obtain ⟨a, ha⟩ := st.defined _ hstart
+  obtain ⟨bs', hb, hc⟩ := st.loaded.1 _ hstart a ha
   rw [st.entry _ hstart rfl] at ha; cases ha
   refine ⟨t, startAt_eq (fun x => ?_) hb hc (by rw [← hsf.name]; exact ht),
     Link.defAddr (Link.layout (linkConfig S) [obj]) [obj], Link.limit (linkConfig S),

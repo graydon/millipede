@@ -126,12 +126,13 @@ theorem Part.stubFn_entry (P : Part) (m g : Nat) : (P.stubFn m g).entry = [] := 
   simp only [Part.stubFn, Part.selV, X64.selector, hc, ↓reduceIte]
 
 /-- The selected program of a compiled module's view is loaded wherever the module's code is, when
-no own function has a `base` instruction and each import's name has an address. The assignment
+no own function has a `base` instruction. An import's stub has no code, so it is loaded wherever
+its symbol is. The assignment
 gives each symbol of the view what its name among the module's objects is given, and the data
 region's symbol any address `D`. -/
 theorem Part.selProg_loaded {P : Part} (hs : P.Selected) (hnb : P.NoBase)
     {symTab : String → Option UInt64} {mem : Memory} (hl : P.asm.Loaded symTab mem)
-    (himp : ∀ g, g < P.base → ∃ a, symTab (fwdOf P.s P.out (Sel.fnSym g)) = some a) (D : UInt64)
+    (D : UInt64)
     (mm : Nat) :
     (P.selProg mm).Loaded (fun s => if s = Sel.memSym then some D else symTab (fwdOf P.s P.out s)) mem := by
   have hl' := loaded_ren x64_renLaws (show (renP X64.SI.ren (fwdOf P.s P.out)
@@ -143,19 +144,18 @@ theorem Part.selProg_loaded {P : Part} (hs : P.Selected) (hnb : P.NoBase)
   refine ⟨fun f hf => ?_, fun d hd => ?_⟩
   · simp only [Part.selProg, List.mem_append, List.mem_map, List.mem_range] at hf
     rcases hf with ⟨g, hg, rfl⟩ | ⟨r, hr, rfl⟩
-    · obtain ⟨a, ha⟩ := himp g hg
-      refine ⟨a, [], by
-        rw [show (P.stubFn mm g).name = Sel.fnSym g from rfl, hne _ (fnSym_ne_memSym g)]; exact ha,
-        ?_, trivial⟩
+    · intro a _
+      refine ⟨[], ?_, trivial⟩
       have hb : (P.stubFn mm g).blocks = [] := rfl
       simp only [Asm.Fn.bytes, Asm.Fn.resolve, Asm.Fn.code, P.stubFn_entry, hb, List.flatten_nil,
         List.append_nil, Asm.resolveAt]
       rfl
     · have hm := Part.sel_memAway hs hnb hr
       have hf1 : renFn X64.SI.ren memAway r.1 = r.1 := congrArg Prod.fst hm
-      obtain ⟨a, bs, h1, h2, h3⟩ := hl'.1 r.1 (List.mem_map_of_mem hr)
       have hn : r.1.name ≠ Sel.memSym := (memAway_eq_iff _).1 (congrArg Asm.Fn.name hf1)
-      exact ⟨a, bs, by rw [hne _ hn]; exact h1, by rw [bytes_memAway hf1 hne]; exact h2, h3⟩
+      intro a ha
+      obtain ⟨bs, h2, h3⟩ := hl'.1 r.1 (List.mem_map_of_mem hr) a (by rw [hne _ hn] at ha; exact ha)
+      exact ⟨bs, by rw [bytes_memAway hf1 hne]; exact h2, h3⟩
   · simp only [Part.selProg, List.mem_flatMap] at hd
     obtain ⟨r, hr, hd'⟩ := hd
     have hm := Part.sel_memAway hs hnb hr

@@ -112,9 +112,9 @@ The hypotheses fall into three classes.
   of which `live` and `ar` choose the contract's argument words and `cg` fixes each bound's
   constant) and `ht` (no module of `ps` holds the entry function).
 - Link level: one set of options `ho`, imports that resolve (`hres`, `hT`), signatures that agree
-  as the linker checks (`hag`), the modules' code and the data region of `rsz` bytes among the
-  program `A` that the objects `objs` assemble (`hfuns`, `hdata`, `hreg`), the entry symbol among
-  `T`'s functions (`hmain`), the linker and the ELF writer's runs (`hA`, `hk`, `hw`), and the
+  as the linker checks (`hag`), the program `A` that the objects `objs` assemble, which holds
+  every function of a module whose symbol the link defines, the modules' data and the data region
+  of `rsz` bytes (`hfuns`, `hdata`, `hreg`), and a function named by the entry symbol (`hmain`), the linker and the ELF writer's runs (`hA`, `hk`, `hw`), and the
   region's address `D` that the linker gives it (`hD`).
 - Assumption: `T`'s module meets `EntrySound` for `p` with the contracts it imports (`hent`). -/
 theorem link_sound_entry {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
@@ -124,9 +124,10 @@ theorem link_sound_entry {p : Program} {ps : List Part} {T : Part} {o : Compile.
     (ho : ∀ P ∈ T :: ps, P.o = o) (hres : Resolves D rsz [] ps)
     (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf D rsz [] ps, e.name = sg.name)
     (hag : SigsAgree (T :: ps))
-    (hfuns : ∀ M ∈ modulesOf D rsz [] ps ++ [topModule D rsz ps T], ∀ f ∈ M.asm.funs, f ∈ A.funs)
+    (hfuns : ∀ M ∈ modulesOf D rsz [] ps ++ [topModule D rsz ps T], ∀ f ∈ M.asm.funs, ∀ a,
+      Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs f.name = some a → f ∈ A.funs)
     (hdata : ∀ M ∈ modulesOf D rsz [] ps ++ [topModule D rsz ps T], ∀ d ∈ M.asm.data, d ∈ A.data)
-    (hreg : (Sel.memSym, rsz) ∈ A.bss) (hmain : ∃ f ∈ T.asm.funs, f.name = entry)
+    (hreg : (Sel.memSym, rsz) ∈ A.bss) (hmain : ∃ f ∈ A.funs, f.name = entry)
     (hA : Asm.ObjectsOf Millipede.X64.asm A objs)
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs)

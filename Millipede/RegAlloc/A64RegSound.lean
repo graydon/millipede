@@ -87,7 +87,7 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
   obtain ⟨f', hf', hσ⟩ := hI.entry
   rw [hf] at hf'; cases hf'
   have hmem : f ∈ A.funs := List.mem_of_getElem? hf
-  obtain ⟨a, ha, ⟨is, code, hr, hen, hcode⟩, _⟩ := Sel.fn_code A64.asm_laws hI.loaded hmem
+  obtain ⟨a, ha, ⟨is, code, hr, hen, hcode⟩, _⟩ := Sel.fn_code A64.asm_laws hI.loaded hmem hσ
   rw [hσ] at ha; cases ha
   rw [hsf.entry] at hr
   obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hsf.ok

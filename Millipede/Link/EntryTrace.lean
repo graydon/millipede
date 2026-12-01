@@ -401,8 +401,9 @@ The hypotheses fall into three classes.
   renumber into `p`'s.
 - Link level, each of which the linker checks or establishes: one set of options `ho`, imports that
   resolve (`hres`, `hT`), signatures that agree (`hag`), distinct exported names (`hnd`), the
-  modules' code and a data region of the size the link evaluates among the program `A` that the
-  objects `objs` assemble (`hfuns`, `hdata`, `hreg`), the entry symbol at `T`'s entry function
+  program `A` that the objects `objs` assemble, which holds every function of a module whose
+  symbol the link defines, the modules' data and a data region of the size the link evaluates
+  (`hfuns`, `hdata`, `hreg`), the entry symbol at `T`'s entry function and among `A`'s functions
   (`hname`, `hmain`), a stack of at least the linked program's bound (`hsz`), the linker and
   the ELF writer's runs (`hA`, `hk`, `hw`), and the address `D` that the linker gives the data
   region's symbol, which the modules' contracts name (`hD`). -/
@@ -418,12 +419,12 @@ theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compi
     (hnd : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup)
     (hfuns : ∀ M ∈ modulesOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps ++
       [topModule D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T],
-      ∀ f ∈ M.asm.funs, f ∈ A.funs)
+      ∀ f ∈ M.asm.funs, ∀ a, Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs f.name = some a → f ∈ A.funs)
     (hdata : ∀ M ∈ modulesOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps ++
       [topModule D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T],
       ∀ d ∈ M.asm.data, d ∈ A.data)
     (hreg : (Sel.memSym, (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem) ∈ A.bss)
-    (hname : T.name T.s.fns.length = entry) (hmain : ∃ f ∈ T.asm.funs, f.name = entry)
+    (hname : T.name T.s.fns.length = entry) (hmain : ∃ f ∈ A.funs, f.name = entry)
     (hsz : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.frameModel ≤ sz)
     (hA : Asm.ObjectsOf Millipede.X64.asm A objs)
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)

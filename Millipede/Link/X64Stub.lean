@@ -105,7 +105,7 @@ theorem stub_run {symTab : String → Option UInt64} {name body : String} {r : R
       s₂.world = s.world ∧ s₂.regs.rip = b ∧ s₂.regs.gpr r = D ∧
       (∀ r', r' ≠ r → s₂.regs.gpr r' = s.regs.gpr r') ∧
       ∀ t, Millipede.X64.M.run oracle (s, 0) 1 = some t → t.1.regs.gpr .rsp = s.regs.gpr .rsp := by
-  obtain ⟨a, ha, hseq, -⟩ := Sel.fn_code Millipede.X64.asmLaws hL (List.mem_singleton_self _)
+  obtain ⟨a, ha, hseq, -⟩ := Sel.fn_code Millipede.X64.asmLaws hL (List.mem_singleton_self _) hm
   rw [show (Millipede.X64.cStub name body r).name = name from rfl, hm] at ha
   cases ha
   obtain ⟨ins, hres, hcode⟩ := Millipede.X64.seqAt_x64 hseq

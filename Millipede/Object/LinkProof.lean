@@ -905,20 +905,22 @@ theorem applyRelocs_mono {symTab symTab' : String → Option UInt64}
 page size and stack top, `P` is loaded under the symbol assignment `defAddr`, which gives each name
 the address of its one definition. Every function's code, with its calls and data references
 resolved by that assignment whatever object defines their targets, sits executable at its symbol,
-and every data item sits readable and not writable at its symbol. The memory is W^X, and a
-function named `cfg.entry` is where execution starts. -/
+and every data item sits readable and not writable at its symbol. Every function has an address,
+the memory is W^X, and a function named `cfg.entry` is where execution starts. -/
 theorem link_objects (hl : asm.Laws) {P : Prog A} {objs : List Obj} (hO : ObjectsOf asm P objs)
     {cfg : Config} {img : Image} (hL : link cfg objs = .ok img) (abi : Abi A.isa)
     (hpb : abi.pageBits = cfg.pageBits) (hst : abi.stackTop = cfg.stackTop) :
     P.Loaded (defAddr (layout cfg objs) objs) (img.init abi).mem ∧
+      (∀ f ∈ P.funs, ∃ a, defAddr (layout cfg objs) objs f.name = some a) ∧
       (img.init abi).mem.WxorX ∧
       ∀ f ∈ P.funs, f.name = cfg.entry →
         defAddr (layout cfg objs) objs f.name = some img.entry := by
   let symTab := defAddr (layout cfg objs) objs
   have hres : ∀ j n a, resolve (layout cfg objs) objs j n = some a → symTab n = some a :=
     fun _ _ _ h => resolve_defAddr hO.names h
-  refine ⟨⟨?_, ?_⟩, link_wxorx abi hL hpb hst, ?_⟩
-  · -- functions
+  -- every function has an address, and its code sits there
+  have hfuns : ∀ f ∈ P.funs, ∃ a, symTab f.name = some a ∧ ∀ a', symTab f.name = some a' →
+      ∃ bs, f.bytes symTab a' = some bs ∧ (img.init abi).mem.CodeAt a' bs := by
     intro f hf
     obtain ⟨Q, j, obj, ⟨ho, ex, hA⟩, hfQ⟩ := hO.funs f hf
     obtain ⟨text', hsec, _, hlaw⟩ := assembleObj_text hl hA
@@ -931,7 +933,10 @@ theorem link_objects (hl : asm.Laws) {P : Prog A} {objs : List Obj} (hO : Object
       (hlaw symTab _ X hw (applyRelocs_mono (hres j) _ _ _ _ _ hX)).2 f hfQ
     obtain ⟨A', hA', hr, -⟩ := link_symbol hL ho hsym
     rw [hA0] at hA'; cases hA'
-    refine ⟨UInt64.ofNat (A + o), code, hres _ _ _ hr, by rw [UInt64.ofNat_add]; exact hcode, ?_⟩
+    refine ⟨_, hres _ _ _ hr, ?_⟩
+    intro a' ha'
+    obtain rfl : a' = UInt64.ofNat (A + o) := Option.some.inj (ha'.symm.trans (hres _ _ _ hr))
+    refine ⟨code, by rw [UInt64.ofNat_add]; exact hcode, ?_⟩
     obtain ⟨t, ht⟩ := hpre
     apply codeAt_of
     intro k hkc
@@ -945,6 +950,8 @@ theorem link_objects (hl : asm.Laws) {P : Prog A} {objs : List Obj} (hO : Object
     simp only [List.getElem?_append_left hkc, List.getElem?_drop] at this
     rw [List.getElem?_eq_getElem hkc, List.getElem?_eq_getElem (by omega)] at this
     exact (Option.some.inj this).symm
+  refine ⟨⟨fun f hf => (hfuns f hf).choose_spec.2, ?_⟩, fun f hf => (hfuns f hf).imp fun _ h => h.1,
+    link_wxorx abi hL hpb hst, ?_⟩
   · -- data
     intro d hd
     obtain ⟨Q, j, obj, ⟨ho, ex, hA⟩, hdQ⟩ := hO.data d hd

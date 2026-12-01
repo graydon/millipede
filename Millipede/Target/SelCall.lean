@@ -172,6 +172,9 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
         if q = jc + x - C.c then O.get t.regs r else word t.mem lo q) ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ CO.RBase lo jc d t'.regs ∧
       ∀ r', O.get t'.regs r' = O.get t.regs r'
+  /-- A transfer to a callee is in memory only when the callee's symbol is assigned. -/
+  xfer_sym : ∀ {m : Memory} {refAddr : Asm.Ref → Option UInt64} {p : UInt64} {g : Nat},
+    SeqAt m refAddr p [CO.xfer g] → ∃ ag, refAddr (.sym (fnSym g)) = some ag
   /-- The transfer to a callee, its entry and the end of a return, as machine runs. -/
   run_xfer : ∀ {oracle lo N j' W} {F : Lin.Fn} {g cy} {ag p : UInt64} {refAddr : Asm.Ref → Option UInt64}
       {t : MState A.isa.Regs}, CO.CBase lo j' W t.regs → SeqAt t.mem refAddr p [CO.xfer g] →
@@ -967,7 +970,12 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨rfl, rfl⟩ := hsi
   obtain ⟨_, _, _, hk', -⟩ := select_spec hsel
   obtain ⟨fg, hfg, hsfg⟩ := hk' g gf hgf
-  obtain ⟨ag, hag, hentry, _⟩ := fn_code hl hM.loaded (List.mem_of_getElem? hfg)
+  -- the callee's symbol is assigned, because the call to it resolves
+  have hcode₀ := hC.code
+  simp only [callIs, List.append_assoc] at hcode₀
+  obtain ⟨ag, hag⟩ := hL.xfer_sym (seqAt_append hl (seqAt_append hl hcode₀).2).1
+  rw [show f.refAddr symTab a (.sym (fnSym g)) = symTab (fnSym g) from rfl, ← hsfg.name] at hag
+  obtain ⟨ag, hag, hentry, _⟩ := fn_code hl hM.loaded (List.mem_of_getElem? hfg) hag
   rw [hsfg.entry, hL.sel_entry gf (hcg gf hgf)] at hentry
   have hgok := hsfg.ok
   have hok := hC.sel.ok

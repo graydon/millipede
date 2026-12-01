@@ -702,8 +702,15 @@ theorem sysCall_mac {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
   have hh := hT.halted
   have hwx : t.mem.WxorX := hT.frame.wxorx hT.rel.wx
   have hmem : sysFn {} ∈ AP.funs := (Sel.select_spec hsel).2.2.2.2 _ (by simp [selector, plat])
+  -- the branch resolves the system function's symbol, so it has an address
+  obtain ⟨a₁, ha₁⟩ : ∃ a₁, symTab (sysFn {}).name = some a₁ := by
+    obtain ⟨is, hr, -, -⟩ := code_of_seq hT.code
+    obtain ⟨i', is', h₁, -, -⟩ := Asm.resolveAt_cons_inv hr
+    obtain ⟨a', imm, ha', -, -⟩ := resolve_b h₁
+    rw [hT.sym] at ha'
+    exact ⟨a', ha'⟩
   obtain ⟨a₀, ha₀, hent, hblk⟩ :=
-    Sel.fn_code A64.asm_laws (Sel.loaded_frame hT.rel.loaded hT.rel.wx hT.frame) hmem
+    Sel.fn_code A64.asm_laws (Sel.loaded_frame hT.rel.loaded hT.rel.wx hT.frame) hmem ha₁
   have ha4 : a₀ % 4 = 0 := hT.rel.syms _ hmem _ ha₀
   have hc : Ctx symTab t.mem a₀ := ⟨hwx, Sys.frame hT.rel.sys hT.frame, hent, hblk⟩
   have hsp16 : t.regs.x 31 % 16 = 0 := by

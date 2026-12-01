@@ -295,8 +295,9 @@ theorem extEntry_restrict {g : Nat} {m₀ : State} (hE : ExtEntry k c mb P A sym
   rw [hD] at hD'; cases hD'
   refine ⟨⟨fun f hf => ?_, fun d hd => ?_⟩, Memory.restrict_wx hE.wx _, hE.pc, hE.sp,
     ⟨fun i hi => ?_, htop⟩, ⟨D, hD, hle, fun i hi => ?_⟩, hE.running⟩
-  · obtain ⟨a, bs, h1, h2, h3⟩ := hE.loaded.1 f hf
-    exact ⟨a, bs, h1, h2, hn.codeAt a bs h3⟩
+  · intro a ha
+    obtain ⟨bs, h2, h3⟩ := hE.loaded.1 f hf a ha
+    exact ⟨bs, h2, hn.codeAt a bs h3⟩
   · obtain ⟨a, h1, h2, h3⟩ := hE.loaded.2 d hd
     refine ⟨a, h1, by rw [hn.read]; exact h2, fun i hi => ?_⟩
     simp only [Memory.restrict_writable, h3 i hi, Bool.false_and]

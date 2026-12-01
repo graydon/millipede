@@ -296,6 +296,8 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
   callee's entry with the stack pointer at the callee's frame `j'`, the return address in word
   `j' + raW F`, the register of each location of the save set in its save word and every
   register location unchanged. Only the callee's frame and its record are written. -/
+  xfer_sym : ∀ {m : Memory} {refAddr : Asm.Ref → Option UInt64} {p : UInt64} {g : Nat},
+    SeqAt m refAddr p [AO.xfer g] → ∃ ag, refAddr (.sym (fnSym g)) = some ag
   run_call : ∀ {oracle lo N j' g cy} {gf : Lin.Fn} {ag p : UInt64} {symTab : String → Option UInt64}
       {refAddr refAddr' : Asm.Ref → Option UInt64} {t : MState A.isa.Regs},
     SeqAt t.mem refAddr p [AO.xfer g] → refAddr (.sym (fnSym g)) = some ag →
@@ -418,8 +420,6 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨rfl, rfl⟩ := hsi
   obtain ⟨_, _, _, hk', -⟩ := select_spec hsel
   obtain ⟨fg, hfg, hsfg⟩ := hk' g gf hgf
-  obtain ⟨ag, hag, hentry, _⟩ := fn_code hl hM.loaded (List.mem_of_getElem? hfg)
-  rw [hsfg.entry, hL.sel_entry g gf hgf (hcg gf hgf)] at hentry
   have hok := hC.sel.ok
   have hnr : ¬ AO.maxRet < gf.ret.length := Nat.not_lt.2 (hL.fnOk_ret gf hsfg.ok)
   have hjN := (matchAt_room hM).1
@@ -433,6 +433,11 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   simp only [callOps, ite_eq_right hnr, List.append_nil, List.append_assoc] at hcode
   obtain ⟨hc₁, hc₂⟩ := seqAt_append hl hcode
   obtain ⟨hc₂, -⟩ := seqAt_append hl hc₂
+  -- the callee's symbol is assigned, because the call to it resolves
+  obtain ⟨ag, hag⟩ := hL.xfer_sym hc₂
+  rw [show f.refAddr symTab a (.sym (fnSym g)) = symTab (fnSym g) from rfl, ← hsfg.name] at hag
+  obtain ⟨ag, hag, hentry, _⟩ := fn_code hl hM.loaded (List.mem_of_getElem? hfg) hag
+  rw [hsfg.entry, hL.sel_entry g gf hgf (hcg gf hgf)] at hentry
   obtain ⟨hrunA, -, hpcA, hallA⟩ := Ops.run_ops (oracle := oracle) hO hl hil cy hc₁ hM.rip hM.wx hst hrun
   -- the transfer and the callee's entry
   have hfa := hM.syms fg (List.mem_of_getElem? hfg) ag hag

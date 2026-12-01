@@ -497,8 +497,16 @@ theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
   have hh := hT.halted
   have hwx : t.mem.WxorX := hT.frame.wxorx hT.rel.wx
   have hmem : sysFn {} ∈ AP.funs := (Sel.select_spec hsel).2.2.2.2 _ (by simp [selector, plat])
+  -- the call instruction resolves the system function's symbol, so it has an address
+  obtain ⟨a₁, ha₁⟩ : ∃ a₁, symTab (sysFn {}).name = some a₁ := by
+    obtain ⟨is, hr, -⟩ := code_of_seq hT.code
+    obtain ⟨i', is', h₁, -, -⟩ := Asm.resolveAt_cons_inv hr
+    simp only [selOps, plat, arch, SI.resolve] at h₁
+    obtain ⟨T, hT', -⟩ := Option.bind_eq_some_iff.mp h₁
+    rw [hT.sym] at hT'
+    exact ⟨T, hT'⟩
   obtain ⟨a₀, ha₀, hent, hblk⟩ :=
-    Sel.fn_code asmLaws (Sel.loaded_frame hT.rel.loaded hT.rel.wx hT.frame) hmem
+    Sel.fn_code asmLaws (Sel.loaded_frame hT.rel.loaded hT.rel.wx hT.frame) hmem ha₁
   have hc : Ctx symTab t.mem a₀ := ⟨hwx, Sys.frame hT.rel.sys hT.frame, hent, hblk⟩
   obtain ⟨is, hr, hcd⟩ := code_of_seq hT.code
   obtain ⟨i', is', h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv hr

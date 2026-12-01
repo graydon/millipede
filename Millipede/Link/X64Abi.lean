@@ -273,8 +273,9 @@ theorem restricts_loaded (P : Asm.Prog Millipede.X64.arch) (symTab : String → 
   intro m W ⟨hL, hwx⟩
   have hn := Memory.restrict_narrow m W
   refine ⟨⟨fun f hf => ?_, fun d hd => ?_⟩, Memory.restrict_wx hwx W⟩
-  · obtain ⟨a, bs, h1, h2, h3⟩ := hL.1 f hf
-    exact ⟨a, bs, h1, h2, hn.codeAt a bs h3⟩
+  · intro a ha
+    obtain ⟨bs, h2, h3⟩ := hL.1 f hf a ha
+    exact ⟨bs, h2, hn.codeAt a bs h3⟩
   · obtain ⟨a, h1, h2, h3⟩ := hL.2 d hd
     refine ⟨a, h1, by rw [hn.read]; exact h2, fun i hi => ?_⟩
     simp only [Memory.restrict_writable, h3 i hi, Bool.false_and]

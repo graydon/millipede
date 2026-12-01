@@ -144,7 +144,7 @@ structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (symTab : String → Optio
     (lo k g : Nat) (e : Export) : Prop where
   /-- the symbol that the call block of `g` names is the address of code that meets `e`'s contract
   -/
-  holds : ∃ a, symTab (Sel.fnSym g) = some a ∧ Spec Ctx e.sig a e.mean
+  holds : ∀ a, symTab (Sel.fnSym g) = some a → Spec Ctx e.sig a e.mean
   fits : e.sig.Fits
   /-- the callee takes the region base as its last argument word, as the compiler passes it -/
   pos : 0 < e.sig.args
@@ -369,8 +369,8 @@ theorem callSym : CallSym.Statement := by
   have hroom := Sel.matchAt_room hM
   have htop := hM.region.top
   have hj8 : e.sig.stack ≤ 8 * j := by omega
-  obtain ⟨ag, hag, hspec⟩ := hok.holds
-  have hag' : f.refAddr symTab a (.sym (Sel.fnSym g)) = some ag := hag
+  obtain ⟨ag, hag'⟩ := seqAt_callSym hc₂
+  have hspec := hok.holds ag hag'
   -- the transfer
   obtain ⟨t₂, hst2, hrip2, hsp2, hra2, hw2, hF2, hl2, hR2, hq2, hg2⟩ :=
     step_callSym (oracle := oracle) (cy := t + al.length) (lo := lo) (N := N) (i := j - 1) (hmem1 ▸ hc₂) hag' hpcA

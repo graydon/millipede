@@ -262,8 +262,9 @@ after the renaming. -/
 theorem loaded_ren (RL : RenLaws asm ren) {P : Asm.Prog A} {symTab : String → Option UInt64}
     {m : Memory} (h : (renP ren symRen P).Loaded symTab m) : P.Loaded (fun s => symTab (symRen s)) m := by
   refine ⟨fun f hf => ?_, fun d hd => ?_⟩
-  · obtain ⟨a, bs, h1, h2, h3⟩ := h.1 _ (List.mem_map_of_mem hf)
-    exact ⟨a, bs, h1, by rw [← bytes_ren RL]; exact h2, h3⟩
+  · intro a ha
+    obtain ⟨bs, h2, h3⟩ := h.1 _ (List.mem_map_of_mem hf) a ha
+    exact ⟨bs, by rw [← bytes_ren RL]; exact h2, h3⟩
   · exact h.2 _ (List.mem_map_of_mem (f := fun d : String × List UInt8 => (symRen d.1, d.2)) hd)
 
 theorem bssAt_ren {P : Asm.Prog A} {symTab : String → Option UInt64} {m : Memory}

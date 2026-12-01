@@ -69,6 +69,16 @@ theorem sc1 {k c : Nat} {mb : Sel.Flags} {pl : Plat} {oracle : Oracle} {i : Inst
     ∀ i' ∈ [i], Sel.StraightC (conv k c mb pl bt lf) linux oracle i' :=
   scw fun i' hi => by rw [List.mem_singleton.1 hi]; exact ⟨h1, h2, h3⟩
 
+/-- A call of a symbol is in memory only when the symbol is assigned, because the call does not
+resolve otherwise. -/
+theorem seqAt_callSym {m : Memory} {refAddr : Asm.Ref → Option UInt64} {p : UInt64} {s : String}
+    (hc : Sel.SeqAt (A := arch) m refAddr p [SI.call (.sym s)]) : ∃ ag, refAddr (.sym s) = some ag := by
+  obtain ⟨ins, hr, -⟩ := seqAt_x64 hc
+  obtain ⟨ic, isc, hc₁, -, -⟩ := Asm.resolveAt_cons_inv hr
+  cases ha : refAddr (.sym s) with
+  | none => simp [SI.resolve, ha] at hc₁
+  | some ag => exact ⟨ag, rfl⟩
+
 /-- `call g` at `p`, with `rsp` at stack word `i + 1`, pushes the return address into word `i`
 and jumps to `g`'s address `ag`, changing no other word and no register but `rsp`. -/
 theorem step_callSym {oracle : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {refAddr : Asm.Ref → Option UInt64}
@@ -222,6 +232,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
       (slotW_addr (by omega) (by omega)) (by omega)
     exact ⟨t', runIs_one hh e1, hw1, hF1, hl1, hR1, hv1, congrFun hg1 _, trivial, trivial,
       fun r' => congrFun hg1 _⟩
+  xfer_sym hc := seqAt_callSym hc
   run_xfer {oracle lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN' hR hwx hh _ := by
     have hjN : j' + W < N := by
       simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv_next, fwX_def ha] at hjN'; omega

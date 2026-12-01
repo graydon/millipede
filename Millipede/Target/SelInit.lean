@@ -155,6 +155,8 @@ structure LinkStart (abi : Abi A.isa) (cfg : Link.Config) (img : Image) (AP : As
   world : (img.init abi).world = World.init
   wx : (img.init abi).mem.WxorX
   loaded : AP.Loaded symTab (img.init abi).mem
+  /-- every function of the program has an address -/
+  defined : ∀ f ∈ AP.funs, ∃ a, symTab f.name = some a
   entry : ∀ f ∈ AP.funs, f.name = cfg.entry → symTab f.name = some img.entry
   region : Region (img.init abi).mem lo N
   zero : ∀ k, k < N → word (img.init abi).mem lo k = 0
@@ -175,10 +177,10 @@ theorem link_start {asm : Asm.Assembler A} (hl : asm.Laws) {AP : Asm.Prog A} {ob
     (h47 : cfg.stackTop.toNat ≤ 2 ^ 47) :
     LinkStart abi cfg img AP (Link.defAddr (Link.layout cfg objs) objs) (Link.limit cfg)
       (stackWords cfg) := by
-  obtain ⟨hloaded, hwx, hentry⟩ := Asm.link_objects hl hA hk abi hpb hst
+  obtain ⟨hloaded, hdef, hwx, hentry⟩ := Asm.link_objects hl hA hk abi hpb hst
   obtain ⟨hbss, hbelow⟩ := Asm.link_objects_bss hA hk abi hpb hst
   obtain ⟨hR, hzero, htop, hsz⟩ := link_stack abi hk hpb hst h3 h47
-  exact ⟨rfl, hwx, hloaded, hentry, hR, hzero, by rw [htop, hst], hsz,
+  exact ⟨rfl, hwx, hloaded, hdef, hentry, hR, hzero, by rw [htop, hst], hsz,
     by rw [hpb]; exact Nat.mul_mod_left _ _, by rw [hpb]; rfl, hbss, hbelow⟩
 
 end Start

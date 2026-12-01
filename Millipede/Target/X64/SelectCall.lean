@@ -210,7 +210,7 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
   obtain ⟨f, hf, hsf⟩ := hk P.main fn hfn
   obtain ⟨f', hf', hσ⟩ := hI.entry
   rw [hf] at hf'; cases hf'
-  obtain ⟨a, ha, hentry, _⟩ := Sel.fn_code asmLaws hI.loaded (List.mem_of_getElem? hf)
+  obtain ⟨a, ha, hentry, _⟩ := Sel.fn_code asmLaws hI.loaded (List.mem_of_getElem? hf) hσ
   rw [hσ] at ha; cases ha
   have hok := (fnOk_iff.1 hsf.ok).1
   obtain ⟨W, hW⟩ : ∃ W, fwX k c mb fn = W := ⟨_, rfl⟩

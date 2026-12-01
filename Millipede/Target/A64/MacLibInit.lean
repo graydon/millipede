@@ -364,9 +364,10 @@ theorem init_mac {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
   obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
   obtain ⟨f, hf, hsf⟩ := hfk P.main fn hfn
   have hfm : f ∈ A.funs := List.mem_of_getElem? hf
-  obtain ⟨t, -, ht, -, -⟩ := st.loaded.1 f hfm
+  obtain ⟨t, ht⟩ := st.defined f hfm
   have hstart : Mac.startFn (Sel.fnSym P.main) ∈ A.funs := hex _ List.mem_cons_self
-  obtain ⟨a, bs', ha, hb, hc⟩ := st.loaded.1 _ hstart
+  obtain ⟨a, ha⟩ := st.defined _ hstart
+  obtain ⟨bs', hb, hc⟩ := st.loaded.1 _ hstart a ha
   rw [st.entry _ hstart rfl] at ha; cases ha
   refine ⟨t, startAt_eq (fun x => ?_) hb hc (by rw [← hsf.name]; exact ht),
     Link.defAddr (Link.layout (linkConfig (Compile.linkConfigA64W k c P).stackSize) [obj]) [obj],
