@@ -223,6 +223,47 @@ theorem ParamDenotes.ref_varRel {D : UInt64} {M : Nat} {h : Heap} {t : Ty} {writ
     VarRel h t v ⟨a.toNat, none, none, none⟩ ∧ PtrOk h bp (.ref o) ⟨a.toNat, none, none, none⟩ :=
   ⟨refDenotes_iff_varRel.1 hd.2.2, by simp [PtrOk, hp]⟩
 
+/-- A view's extent lies inside its value's bytes. -/
+theorem ViewOK.le_size {t : Ty} {v : t.carrier} {e : Nat} (hv : ViewOK t v e) : e ≤ t.size := by
+  obtain ⟨cnt, len, sh, hs, hle, rfl, -⟩ := hv
+  show len * sh.size ≤ t.data.shape.size
+  rw [hs]; exact Nat.mul_le_mul_right _ hle
+
+/-- A slice's bytes are denoted exactly when the lowering's memory relation holds of a view stored at
+`A` whose extent is the slice's `sliceBytes t len` bytes, with no hole or split. -/
+theorem sliceDenotes_iff_varRel {h : Heap} {t : Ty} {A len : Nat} {v : t.carrier} :
+    SliceDenotes h t A len v ↔ VarRel h t v ⟨A, none, some (sliceBytes t len), none⟩ := by
+  constructor
+  · rintro ⟨hv, B, hB, hr⟩
+    have hle := ViewOK.le_size hv
+    refine ⟨B, hB, fun i hi _ => ?_, fun e he _ => by cases he; exact hv⟩
+    have hi' : i < sliceBytes t len := by
+      simp only [SI.sz, SI.lim] at hi; omega
+    have h1 := rd_getD h A (sliceBytes t len) i hi'
+    rw [hr] at h1
+    simp only [SI.at]
+    rw [← h1]
+    simp [List.getD_eq_getElem?_getD, hi']
+  · rintro ⟨B, hB, hm, hview⟩
+    have hv := hview _ rfl rfl
+    have hle := ViewOK.le_size hv
+    have hBl : B.length = t.size := Data.reprBytes_length hB
+    refine ⟨hv, B, hB, Flat.rd_of_getD (by simp only [List.length_take]; omega) fun i hi => ?_⟩
+    have := hm i (by simp only [SI.sz, SI.lim]; omega) (by simp [SI.inHole])
+    simp only [SI.at] at this
+    rw [this]
+    simp [List.getD_eq_getElem?_getD, hi]
+
+/-- A slice parameter's denoted value is what the lowering's memory relation reads at its address
+as a view of extent `sliceBytes t n`, and a callee's slot at offset `o` from `bp` that holds the
+address meets `PtrOk`. The cell count `n` is not read by the lowering: it fixes the extent. -/
+theorem ParamDenotes.slice_varRel {D : UInt64} {M : Nat} {h : Heap} {t : Ty} {writable : Bool}
+    {a n : UInt64} {v : t.carrier} (hd : ParamDenotes D M h t (.slice writable) [a, n] v) {bp o : Nat}
+    (hp : decodeLE (rd h (bp + o) 8) = a) :
+    VarRel h t v ⟨a.toNat, none, some (sliceBytes t n.toNat), none⟩ ∧
+      PtrOk h bp (.ref o) ⟨a.toNat, none, some (sliceBytes t n.toNat), none⟩ :=
+  ⟨sliceDenotes_iff_varRel.1 hd.2.2, by simp [PtrOk, hp]⟩
+
 /-! ## The source-level precondition -/
 
 /-- The source of an export: the Core function it compiles, how each of its parameters arrives, and

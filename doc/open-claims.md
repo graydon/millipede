@@ -14,9 +14,12 @@ a theorem proves it or when it is listed here.
 - `Comp.X64.SrcPreDom.Statement` — Millipede/Link/SrcPre.lean — that an export of a compiled module
   ends and meets its imports' preconditions from every entry that meets its source precondition
   `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`: it needs a
-  per-function simulation of Core by Flat and Lin from an entry that meets `SrcPre`, where today
-  `Flat.lowerSim`, `Lin.linearize_sim` and the allocator's lock hold only for a whole program run from
-  its start.
+  per-function simulation of Core by Flat and Lin from an entry that meets `SrcPre`. The Core to Flat
+  step from such an entry is proved only for exports whose parameters are all words held in slots
+  (`SrcPre.entry_msim`, Millipede/Link/SrcEntry.lean). Reference, slice and address-taken word
+  parameters, the module's hoisted function and the Flat to Lin and allocation steps for one call are
+  not proved, because `Lin.linearize_sim` and the allocator's lock hold only for a whole program run
+  from its start.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
