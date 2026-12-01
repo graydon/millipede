@@ -315,26 +315,234 @@ theorem sliceArg_runs (run : RunSetting) {varTypes : List Ty} {N : Nat} (a : Pla
     simp [Ty.size]
   · simp [Frame.set_same]
 
+/-- The claim of `extArgs_runs` for one call: the call's argument code runs to a frame where
+`ExtArgsExit` holds. -/
+def ExtArgsRuns (run : RunSetting) {varTypes : List Ty} (shape : FrameShape) (call : ArgCall varTypes) :
+    Prop :=
+  ∃ frame' : Frame, ExtArgsExit run shape call (extArgs call.args shape.locations call.firstSlot) frame'
+
+/-- A word argument stores the atom's word in the first slot and the rest run from the next slot, so
+the argument code runs to its exit state when the rest's does. -/
+theorem extArgs_word_runs (run : RunSetting) {varTypes : List Ty} {shape : FrameShape}
+    (layout : FrameLayout run.span varTypes shape) {env : Env varTypes} {heap : Heap}
+    {frame : Frame} {firstSlot : Nat} {ps : List ExtParam} {rest : EArgs varTypes ps}
+    (ih : ∀ (frame : Frame) (firstSlot : Nat), ExtArgsEntry shape ⟨ps, rest, env, heap, frame, firstSlot⟩ →
+      ExtArgsRuns run shape ⟨ps, rest, env, heap, frame, firstSlot⟩) {a : Atom varTypes .u64}
+    (entry : ExtArgsEntry shape ⟨.word :: ps, .word a rest, env, heap, frame, firstSlot⟩) :
+    ExtArgsRuns run shape ⟨.word :: ps, .word a rest, env, heap, frame, firstSlot⟩ := by
+  have endInSpan : shape.frameBase + shape.frameBytes ≤ run.span.hi := layout.endInSpan
+  have noWrap : shape.frameBase + shape.frameBytes ≤ UInt64.size := layout.noWrap
+  -- A word argument: store the atom's word in `firstSlot`, then run the rest from the next slot.
+  have afterScratch : RX < firstSlot := entry.afterScratch
+  have fits := entry.fits
+  simp only [EArgs.wordCount] at fits
+  have baseNe : BP ≠ firstSlot := by unfold BP RX at *; omega
+  -- the rest starts at the next slot, on the frame that holds the word
+  obtain ⟨frame', restExit⟩ := ih (frame.set firstSlot (a.denote env)) (firstSlot + 1)
+    { afterScratch := by dsimp only; omega, fits := by dsimp only; omega
+      basePtr := by dsimp only; rw [Frame.set_ne _ _ baseNe]; exact entry.basePtr
+      heapRep := entry.heapRep
+      frameRep := entry.frameRep.keep (Frame.set_keep frame _ (by omega))
+      argsOk := entry.argsOk.2 }
+  -- the rest changes no slot below its first, except the scratch slots
+  have restKeeps : ∀ y, y < firstSlot + 1 → y ≠ RA → y ≠ RX →
+      frame' y = frame.set firstSlot (a.denote env) y := restExit.keepsBelow
+  -- the rest writes only above `firstSlot`, so the word is still there at the end
+  have wordKept : frame' firstSlot = a.denote env := by
+    rw [restKeeps firstSlot (by omega) (by unfold RA RX at *; omega) (by unfold RX at *; omega)]
+    simp [Frame.set]
+  refine ⟨frame', Runs.seq (atomWord_u64 a firstSlot entry.basePtr entry.heapRep entry.frameRep
+      layout.lay entry.argsOk.1 layout.inSpan noWrap layout.above (by omega)) restExit.runs,
+    fun y (hy : y < firstSlot) notRA notRX => by
+      rw [restKeeps y (by omega) notRA notRX, Frame.set_ne _ _ (by omega)],
+    ?_, ?_, ?_, ?_, ?_⟩
+  -- the record gains the word's slot in front; the other four facts are the rest's
+  · simp only [extArgs, extWords, eval_slot, EArgs.words, restExit.words, wordKept]
+  · simpa [extArgs, extBytes, EArgs.bytesIn] using restExit.bytesIn
+  · simpa [extArgs, extCaps, EArgs.outCaps] using restExit.outCaps
+  · simpa [extArgs, ExtAccIn] using restExit.inSpan
+  · intro addrOp capOp isOut
+    simp only [extArgs, extOutArg] at isOut
+    simpa [EArgs.outAddr] using restExit.outAddr addrOp capOp isOut
+
+/-- A constant input buffer adds no code and puts its bytes in the record, so the argument code runs
+to its exit state when the rest's does. -/
+theorem extArgs_const_runs (run : RunSetting) {varTypes : List Ty} {shape : FrameShape}
+    (layout : FrameLayout run.span varTypes shape) {env : Env varTypes} {heap : Heap}
+    {frame : Frame} {firstSlot : Nat} {ps : List ExtParam} {rest : EArgs varTypes ps}
+    (ih : ∀ (frame : Frame) (firstSlot : Nat), ExtArgsEntry shape ⟨ps, rest, env, heap, frame, firstSlot⟩ →
+      ExtArgsRuns run shape ⟨ps, rest, env, heap, frame, firstSlot⟩) {bs : List UInt8}
+    (entry : ExtArgsEntry shape ⟨.bufIn :: ps, .bufIn (.const bs) rest, env, heap, frame, firstSlot⟩) :
+    ExtArgsRuns run shape ⟨.bufIn :: ps, .bufIn (.const bs) rest, env, heap, frame, firstSlot⟩ := by
+  have endInSpan : shape.frameBase + shape.frameBytes ≤ run.span.hi := layout.endInSpan
+  have noWrap : shape.frameBase + shape.frameBytes ≤ UInt64.size := layout.noWrap
+  -- A constant input buffer: no code, and the record gains the bytes themselves.
+  -- the rest starts at the same slot and frame
+  obtain ⟨frame', restExit⟩ := ih frame firstSlot
+    { afterScratch := entry.afterScratch, fits := by simpa [EArgs.wordCount] using entry.fits
+      basePtr := entry.basePtr, heapRep := entry.heapRep, frameRep := entry.frameRep
+      argsOk := entry.argsOk }
+  refine ⟨frame', restExit.runs, restExit.keepsBelow, ?_, ?_, ?_, ?_, ?_⟩
+  · simpa [extArgs, extWords, EArgs.words] using restExit.words
+  · simp [extArgs, extBytes, EArgs.bytesIn, Buf.denote, restExit.bytesIn]
+  · simpa [extArgs, extCaps, EArgs.outCaps] using restExit.outCaps
+  · simpa [extArgs, ExtAccIn] using restExit.inSpan
+  · intro addrOp capOp isOut
+    simp only [extArgs, extOutArg] at isOut
+    simpa [EArgs.outAddr] using restExit.outAddr addrOp capOp isOut
+
+/-- An input slice stores its address and length in two slots and the rest run after them, so the
+argument code runs to its exit state when the rest's does; the bytes from the address are the
+slice's elements. -/
+theorem extArgs_slice_runs (run : RunSetting) {varTypes : List Ty} {shape : FrameShape}
+    (layout : FrameLayout run.span varTypes shape) {env : Env varTypes} {heap : Heap}
+    {frame : Frame} {firstSlot : Nat} {ps : List ExtParam} {rest : EArgs varTypes ps}
+    (ih : ∀ (frame : Frame) (firstSlot : Nat), ExtArgsEntry shape ⟨ps, rest, env, heap, frame, firstSlot⟩ →
+      ExtArgsRuns run shape ⟨ps, rest, env, heap, frame, firstSlot⟩) {n : Nat} {arr : Place varTypes (.arr .u8 n)} {lo len : Atom varTypes .usize}
+    (entry : ExtArgsEntry shape ⟨.bufIn :: ps, .bufIn (.slice arr lo len) rest, env, heap, frame, firstSlot⟩) :
+    ExtArgsRuns run shape ⟨.bufIn :: ps, .bufIn (.slice arr lo len) rest, env, heap, frame, firstSlot⟩ := by
+  have endInSpan : shape.frameBase + shape.frameBytes ≤ run.span.hi := layout.endInSpan
+  have noWrap : shape.frameBase + shape.frameBytes ≤ UInt64.size := layout.noWrap
+  -- An input slice: store its address and length in two slots, then run the rest after them.
+  have afterScratch : RX < firstSlot := entry.afterScratch
+  have fits := entry.fits
+  simp only [EArgs.wordCount] at fits
+  obtain ⟨frameMid, sliceRuns, sliceKeeps, addrSlot, lenSlot, inFrame, sliceBytes⟩ :=
+    sliceArg_runs run arr lo len afterScratch (by omega) entry.basePtr entry.heapRep
+      entry.frameRep layout.lay entry.argsOk.1 layout.inSpan noWrap layout.above
+  -- the slice's code writes above `BP`, so the frame base is still in its slot
+  have baseMid : frameMid BP = UInt64.ofNat shape.frameBase := by
+    rw [sliceKeeps BP (by unfold BP RX at *; omega) (by decide) (by decide), entry.basePtr]
+  -- the rest starts two slots on, on the frame that holds the address and the length
+  obtain ⟨frame', restExit⟩ := ih frameMid (firstSlot + 2)
+    { afterScratch := by dsimp only; omega, fits := by dsimp only; omega, basePtr := baseMid
+      heapRep := entry.heapRep, frameRep := entry.frameRep.keep sliceRuns.keep
+      argsOk := entry.argsOk.2 }
+  -- the rest changes no slot below its first, except the scratch slots
+  have restKeeps :
+      ∀ y, y < firstSlot + 2 → y ≠ RA → y ≠ RX → frame' y = frameMid y :=
+    restExit.keepsBelow
+  -- the rest writes only above the two slots, so the address and the length survive
+  have addrKept : frame' firstSlot = frameMid firstSlot :=
+    restKeeps firstSlot (by omega) (by unfold RA RX at *; omega) (by unfold RX at *; omega)
+  have lenKept : frame' (firstSlot + 1) = frameMid (firstSlot + 1) :=
+    restKeeps (firstSlot + 1) (by omega) (by unfold RA RX at *; omega)
+      (by unfold RX at *; omega)
+  -- the slice fits its array and the frame; `dsimp only` reads the variables through the call
+  have fit := entry.argsOk.1.fit
+  dsimp only at fit inFrame
+  refine ⟨frame', Runs.seq sliceRuns restExit.runs,
+    fun y (hy : y < firstSlot) notRA notRX => by
+    rw [restKeeps y (by omega) notRA notRX, sliceKeeps y (by omega) notRA notRX],
+    ?_, ?_, ?_, ?_, ?_⟩
+  · simpa [extArgs, extWords, EArgs.words] using restExit.words
+  -- the bytes read from the slice's address are the viewed elements
+  · simp only [extArgs, extBytes, EArgs.bytesIn, Buf.denote, eval_slot, addrKept, lenKept,
+      addrSlot, lenSlot, heap_read_eq, restExit.bytesIn]
+    rw [rd_slice heap _ _ _ _ fit, sliceBytes]; rfl
+  · simpa [extArgs, extCaps, EArgs.outCaps] using restExit.outCaps
+  -- the slice lies inside the array, the array inside the frame, the frame inside the span
+  · simp only [extArgs, ExtAccIn, eval_slot, addrKept, lenKept, addrSlot, lenSlot]
+    refine ⟨?_, restExit.inSpan⟩
+    have := placeA_above arr shape.slotInfo env (layout.above.root layout.lay arr)
+    rw [run.span.toNat_ofNat (by omega)]; omega
+  · intro addrOp capOp isOut
+    simp only [extArgs, extOutArg] at isOut
+    simpa [EArgs.outAddr] using restExit.outAddr addrOp capOp isOut
+
+/-- An output buffer outside memory adds no code and puts its capacity in the record, so the
+argument code runs to its exit state when the rest's does. -/
+theorem extArgs_bufOut_runs (run : RunSetting) {varTypes : List Ty} {shape : FrameShape}
+    (layout : FrameLayout run.span varTypes shape) {env : Env varTypes} {heap : Heap}
+    {frame : Frame} {firstSlot : Nat} {ps : List ExtParam} {rest : EArgs varTypes ps}
+    (ih : ∀ (frame : Frame) (firstSlot : Nat), ExtArgsEntry shape ⟨ps, rest, env, heap, frame, firstSlot⟩ →
+      ExtArgsRuns run shape ⟨ps, rest, env, heap, frame, firstSlot⟩) {cap : Nat}
+    (entry : ExtArgsEntry shape ⟨(.bufOut cap) :: ps, .bufOut rest, env, heap, frame, firstSlot⟩) :
+    ExtArgsRuns run shape ⟨(.bufOut cap) :: ps, .bufOut rest, env, heap, frame, firstSlot⟩ := by
+  have endInSpan : shape.frameBase + shape.frameBytes ≤ run.span.hi := layout.endInSpan
+  have noWrap : shape.frameBase + shape.frameBytes ≤ UInt64.size := layout.noWrap
+  -- An output buffer outside memory: no code, and the record gains its capacity.
+  -- the rest starts at the same slot and frame
+  obtain ⟨frame', restExit⟩ := ih frame firstSlot
+    { afterScratch := entry.afterScratch, fits := by simpa [EArgs.wordCount] using entry.fits
+      basePtr := entry.basePtr, heapRep := entry.heapRep, frameRep := entry.frameRep
+      argsOk := entry.argsOk }
+  refine ⟨frame', restExit.runs, restExit.keepsBelow, ?_, ?_, ?_, ?_, ?_⟩
+  · simpa [extArgs, extWords, EArgs.words] using restExit.words
+  · simpa [extArgs, extBytes, EArgs.bytesIn] using restExit.bytesIn
+  · simp [extArgs, extCaps, EArgs.outCaps, restExit.outCaps]
+  · simpa [extArgs, ExtAccIn] using restExit.inSpan
+  · intro addrOp capOp isOut
+    simp only [extArgs, extOutArg] at isOut
+    simpa [EArgs.outAddr] using restExit.outAddr addrOp capOp isOut
+
+/-- A mutable slice is stored as an input slice is and is the record's output buffer, so the
+argument code runs to its exit state when the rest's does. -/
+theorem extArgs_sliceOut_runs (run : RunSetting) {varTypes : List Ty} {shape : FrameShape}
+    (layout : FrameLayout run.span varTypes shape) {env : Env varTypes} {heap : Heap}
+    {frame : Frame} {firstSlot : Nat} {ps : List ExtParam} {rest : EArgs varTypes ps}
+    (ih : ∀ (frame : Frame) (firstSlot : Nat), ExtArgsEntry shape ⟨ps, rest, env, heap, frame, firstSlot⟩ →
+      ExtArgsRuns run shape ⟨ps, rest, env, heap, frame, firstSlot⟩) {n : Nat} {arr : Place varTypes (.arr .u8 n)} {lo cap : Atom varTypes .usize}
+    (entry : ExtArgsEntry shape ⟨.sliceOut :: ps, .sliceOut arr lo cap rest, env, heap, frame, firstSlot⟩) :
+    ExtArgsRuns run shape ⟨.sliceOut :: ps, .sliceOut arr lo cap rest, env, heap, frame, firstSlot⟩ := by
+  have endInSpan : shape.frameBase + shape.frameBytes ≤ run.span.hi := layout.endInSpan
+  have noWrap : shape.frameBase + shape.frameBytes ≤ UInt64.size := layout.noWrap
+  -- A mutable slice: stored as an input slice is, and the record's output buffer is this slice.
+  have afterScratch : RX < firstSlot := entry.afterScratch
+  have fits := entry.fits
+  simp only [EArgs.wordCount] at fits
+  obtain ⟨frameMid, sliceRuns, sliceKeeps, addrSlot, capSlot, inFrame, -⟩ :=
+    sliceArg_runs run arr lo cap afterScratch (by omega) entry.basePtr entry.heapRep
+      entry.frameRep layout.lay entry.argsOk.1 layout.inSpan noWrap layout.above
+  -- the slice's code writes above `BP`, so the frame base is still in its slot
+  have baseMid : frameMid BP = UInt64.ofNat shape.frameBase := by
+    rw [sliceKeeps BP (by unfold BP RX at *; omega) (by decide) (by decide), entry.basePtr]
+  -- the rest starts two slots on, on the frame that holds the address and the capacity
+  obtain ⟨frame', restExit⟩ := ih frameMid (firstSlot + 2)
+    { afterScratch := by dsimp only; omega, fits := by dsimp only; omega, basePtr := baseMid
+      heapRep := entry.heapRep, frameRep := entry.frameRep.keep sliceRuns.keep
+      argsOk := entry.argsOk.2 }
+  -- the rest changes no slot below its first, except the scratch slots, so the address and the
+  -- capacity survive
+  have restKeeps : ∀ y, y < firstSlot + 2 → y ≠ RA → y ≠ RX → frame' y = frameMid y :=
+    restExit.keepsBelow
+  have addrKept : frame' firstSlot = frameMid firstSlot :=
+    restKeeps firstSlot (by omega) (by unfold RA RX at *; omega) (by unfold RX at *; omega)
+  have capKept : frame' (firstSlot + 1) = frameMid (firstSlot + 1) :=
+    restKeeps (firstSlot + 1) (by omega) (by unfold RA RX at *; omega)
+      (by unfold RX at *; omega)
+  -- the slice fits its array and the frame; `dsimp only` reads the variables through the call
+  have fit := entry.argsOk.1.fit
+  dsimp only at fit inFrame
+  refine ⟨frame', Runs.seq sliceRuns restExit.runs, fun y (hy : y < firstSlot) notRA notRX => by
+    rw [restKeeps y (by omega) notRA notRX, sliceKeeps y (by omega) notRA notRX],
+    ?_, ?_, ?_, ?_, ?_⟩
+  · simpa [extArgs, extWords, EArgs.words] using restExit.words
+  · simpa [extArgs, extBytes, EArgs.bytesIn] using restExit.bytesIn
+  · simp [extArgs, extCaps, EArgs.outCaps, restExit.outCaps, capKept, capSlot]
+  · simp only [extArgs, ExtAccIn, eval_slot, addrKept, capKept, addrSlot, capSlot]
+    refine ⟨?_, restExit.inSpan⟩
+    have := placeA_above arr shape.slotInfo env (layout.above.root layout.lay arr)
+    rw [run.span.toNat_ofNat (by omega)]; omega
+  -- the output buffer is this slice, whose address is in `firstSlot`
+  · intro addrOp capOp isOut
+    simp only [extArgs, extOutArg, Option.some.injEq, Prod.mk.injEq] at isOut
+    obtain ⟨rfl, rfl⟩ := isOut
+    exact ⟨_, rfl, by rw [eval_slot, addrKept, addrSlot]⟩
+
 /-- Running the argument code of an extern call leaves the heap unchanged and builds exactly the
 call record that the source call describes.
 
 The code loads the words and the slices' addresses and lengths into slots from `call.firstSlot`.
-The proof is by induction on the argument list. Each argument's code runs on the frame the
-previous ones left, and the rest start further along, so the call is taken apart first and the
-induction is generalised over its first slot and its frame. A word argument stores one word with
-`atomWord_u64`, and a slice argument stores an address and a length with `sliceArg_runs`, which
-also says the bytes from that address are the slice's elements. A constant buffer and an output
-capacity add no code. In each case the record of the rest comes from the induction hypothesis,
-and what this argument adds to it is checked by unfolding `extArgs` and the record readers. The
-rest writes only slots above this argument's, so the slots this argument wrote survive, which
-`keepsBelow` says. -/
+The proof is by induction on the argument list, generalised over the first slot and the frame,
+because each argument's code runs on the frame the previous ones left and the rest start further
+along. Each kind of argument is one lemma, which runs this argument's code, takes the record of the
+rest from the induction hypothesis and checks what this argument adds to it. -/
 theorem extArgs_runs (run : RunSetting) {varTypes : List Ty} (shape : FrameShape)
     (call : ArgCall varTypes) (layout : FrameLayout run.span varTypes shape)
     (entry : ExtArgsEntry shape call) :
     let out : ExtArgsOut := extArgs call.args shape.locations call.firstSlot
     ∃ frame' : Frame, ExtArgsExit run shape call out frame' := by
-  have endInSpan : shape.frameBase + shape.frameBytes ≤ run.span.hi := layout.endInSpan
-  have noWrap : shape.frameBase + shape.frameBytes ≤ UInt64.size := layout.noWrap
   -- Take the call apart, so that the induction can move its first slot and its frame. A field of
   -- `entry` or of the rest's exit then reads a variable through the call record, as in
   -- `{ …, firstSlot := firstSlot }.firstSlot`, and `omega` takes that for a new number. Such
@@ -345,161 +553,13 @@ theorem extArgs_runs (run : RunSetting) {varTypes : List Ty} (shape : FrameShape
     -- No arguments: the code is `skip` and the record is empty.
     exact ⟨frame, Runs.skip _ _, fun _ _ _ _ => rfl, rfl, rfl, rfl, trivial, fun _ _ h => by
       simp [extArgs, extOutArg] at h⟩
-  | word a rest ih =>
-    -- A word argument: store the atom's word in `firstSlot`, then run the rest from the next slot.
-    have afterScratch : RX < firstSlot := entry.afterScratch
-    have fits := entry.fits
-    simp only [EArgs.wordCount] at fits
-    have baseNe : BP ≠ firstSlot := by unfold BP RX at *; omega
-    -- the rest starts at the next slot, on the frame that holds the word
-    obtain ⟨frame', restExit⟩ := ih (frame.set firstSlot (a.denote env)) (firstSlot + 1)
-      { afterScratch := by dsimp only; omega, fits := by dsimp only; omega
-        basePtr := by dsimp only; rw [Frame.set_ne _ _ baseNe]; exact entry.basePtr
-        heapRep := entry.heapRep
-        frameRep := entry.frameRep.keep (Frame.set_keep frame _ (by omega))
-        argsOk := entry.argsOk.2 }
-    -- the rest changes no slot below its first, except the scratch slots
-    have restKeeps : ∀ y, y < firstSlot + 1 → y ≠ RA → y ≠ RX →
-        frame' y = frame.set firstSlot (a.denote env) y := restExit.keepsBelow
-    -- the rest writes only above `firstSlot`, so the word is still there at the end
-    have wordKept : frame' firstSlot = a.denote env := by
-      rw [restKeeps firstSlot (by omega) (by unfold RA RX at *; omega) (by unfold RX at *; omega)]
-      simp [Frame.set]
-    refine ⟨frame', Runs.seq (atomWord_u64 a firstSlot entry.basePtr entry.heapRep entry.frameRep
-        layout.lay entry.argsOk.1 layout.inSpan noWrap layout.above (by omega)) restExit.runs,
-      fun y (hy : y < firstSlot) notRA notRX => by
-        rw [restKeeps y (by omega) notRA notRX, Frame.set_ne _ _ (by omega)],
-      ?_, ?_, ?_, ?_, ?_⟩
-    -- the record gains the word's slot in front; the other four facts are the rest's
-    · simp only [extArgs, extWords, eval_slot, EArgs.words, restExit.words, wordKept]
-    · simpa [extArgs, extBytes, EArgs.bytesIn] using restExit.bytesIn
-    · simpa [extArgs, extCaps, EArgs.outCaps] using restExit.outCaps
-    · simpa [extArgs, ExtAccIn] using restExit.inSpan
-    · intro addrOp capOp isOut
-      simp only [extArgs, extOutArg] at isOut
-      simpa [EArgs.outAddr] using restExit.outAddr addrOp capOp isOut
+  | word a rest ih => exact extArgs_word_runs run layout ih entry
   | bufIn buf rest ih =>
     cases buf with
-    | const bs =>
-      -- A constant input buffer: no code, and the record gains the bytes themselves.
-      -- the rest starts at the same slot and frame
-      obtain ⟨frame', restExit⟩ := ih frame firstSlot
-        { afterScratch := entry.afterScratch, fits := by simpa [EArgs.wordCount] using entry.fits
-          basePtr := entry.basePtr, heapRep := entry.heapRep, frameRep := entry.frameRep
-          argsOk := entry.argsOk }
-      refine ⟨frame', restExit.runs, restExit.keepsBelow, ?_, ?_, ?_, ?_, ?_⟩
-      · simpa [extArgs, extWords, EArgs.words] using restExit.words
-      · simp [extArgs, extBytes, EArgs.bytesIn, Buf.denote, restExit.bytesIn]
-      · simpa [extArgs, extCaps, EArgs.outCaps] using restExit.outCaps
-      · simpa [extArgs, ExtAccIn] using restExit.inSpan
-      · intro addrOp capOp isOut
-        simp only [extArgs, extOutArg] at isOut
-        simpa [EArgs.outAddr] using restExit.outAddr addrOp capOp isOut
-    | slice arr lo len =>
-      -- An input slice: store its address and length in two slots, then run the rest after them.
-      have afterScratch : RX < firstSlot := entry.afterScratch
-      have fits := entry.fits
-      simp only [EArgs.wordCount] at fits
-      obtain ⟨frameMid, sliceRuns, sliceKeeps, addrSlot, lenSlot, inFrame, sliceBytes⟩ :=
-        sliceArg_runs run arr lo len afterScratch (by omega) entry.basePtr entry.heapRep
-          entry.frameRep layout.lay entry.argsOk.1 layout.inSpan noWrap layout.above
-      -- the slice's code writes above `BP`, so the frame base is still in its slot
-      have baseMid : frameMid BP = UInt64.ofNat shape.frameBase := by
-        rw [sliceKeeps BP (by unfold BP RX at *; omega) (by decide) (by decide), entry.basePtr]
-      -- the rest starts two slots on, on the frame that holds the address and the length
-      obtain ⟨frame', restExit⟩ := ih frameMid (firstSlot + 2)
-        { afterScratch := by dsimp only; omega, fits := by dsimp only; omega, basePtr := baseMid
-          heapRep := entry.heapRep, frameRep := entry.frameRep.keep sliceRuns.keep
-          argsOk := entry.argsOk.2 }
-      -- the rest changes no slot below its first, except the scratch slots
-      have restKeeps :
-          ∀ y, y < firstSlot + 2 → y ≠ RA → y ≠ RX → frame' y = frameMid y :=
-        restExit.keepsBelow
-      -- the rest writes only above the two slots, so the address and the length survive
-      have addrKept : frame' firstSlot = frameMid firstSlot :=
-        restKeeps firstSlot (by omega) (by unfold RA RX at *; omega) (by unfold RX at *; omega)
-      have lenKept : frame' (firstSlot + 1) = frameMid (firstSlot + 1) :=
-        restKeeps (firstSlot + 1) (by omega) (by unfold RA RX at *; omega)
-          (by unfold RX at *; omega)
-      -- the slice fits its array and the frame; `dsimp only` reads the variables through the call
-      have fit := entry.argsOk.1.fit
-      dsimp only at fit inFrame
-      refine ⟨frame', Runs.seq sliceRuns restExit.runs,
-        fun y (hy : y < firstSlot) notRA notRX => by
-        rw [restKeeps y (by omega) notRA notRX, sliceKeeps y (by omega) notRA notRX],
-        ?_, ?_, ?_, ?_, ?_⟩
-      · simpa [extArgs, extWords, EArgs.words] using restExit.words
-      -- the bytes read from the slice's address are the viewed elements
-      · simp only [extArgs, extBytes, EArgs.bytesIn, Buf.denote, eval_slot, addrKept, lenKept,
-          addrSlot, lenSlot, heap_read_eq, restExit.bytesIn]
-        rw [rd_slice heap _ _ _ _ fit, sliceBytes]; rfl
-      · simpa [extArgs, extCaps, EArgs.outCaps] using restExit.outCaps
-      -- the slice lies inside the array, the array inside the frame, the frame inside the span
-      · simp only [extArgs, ExtAccIn, eval_slot, addrKept, lenKept, addrSlot, lenSlot]
-        refine ⟨?_, restExit.inSpan⟩
-        have := placeA_above arr shape.slotInfo env (layout.above.root layout.lay arr)
-        rw [run.span.toNat_ofNat (by omega)]; omega
-      · intro addrOp capOp isOut
-        simp only [extArgs, extOutArg] at isOut
-        simpa [EArgs.outAddr] using restExit.outAddr addrOp capOp isOut
-  | bufOut rest ih =>
-    -- An output buffer outside memory: no code, and the record gains its capacity.
-    -- the rest starts at the same slot and frame
-    obtain ⟨frame', restExit⟩ := ih frame firstSlot
-      { afterScratch := entry.afterScratch, fits := by simpa [EArgs.wordCount] using entry.fits
-        basePtr := entry.basePtr, heapRep := entry.heapRep, frameRep := entry.frameRep
-        argsOk := entry.argsOk }
-    refine ⟨frame', restExit.runs, restExit.keepsBelow, ?_, ?_, ?_, ?_, ?_⟩
-    · simpa [extArgs, extWords, EArgs.words] using restExit.words
-    · simpa [extArgs, extBytes, EArgs.bytesIn] using restExit.bytesIn
-    · simp [extArgs, extCaps, EArgs.outCaps, restExit.outCaps]
-    · simpa [extArgs, ExtAccIn] using restExit.inSpan
-    · intro addrOp capOp isOut
-      simp only [extArgs, extOutArg] at isOut
-      simpa [EArgs.outAddr] using restExit.outAddr addrOp capOp isOut
-  | sliceOut arr lo cap rest ih =>
-    -- A mutable slice: stored as an input slice is, and the record's output buffer is this slice.
-    have afterScratch : RX < firstSlot := entry.afterScratch
-    have fits := entry.fits
-    simp only [EArgs.wordCount] at fits
-    obtain ⟨frameMid, sliceRuns, sliceKeeps, addrSlot, capSlot, inFrame, -⟩ :=
-      sliceArg_runs run arr lo cap afterScratch (by omega) entry.basePtr entry.heapRep
-        entry.frameRep layout.lay entry.argsOk.1 layout.inSpan noWrap layout.above
-    -- the slice's code writes above `BP`, so the frame base is still in its slot
-    have baseMid : frameMid BP = UInt64.ofNat shape.frameBase := by
-      rw [sliceKeeps BP (by unfold BP RX at *; omega) (by decide) (by decide), entry.basePtr]
-    -- the rest starts two slots on, on the frame that holds the address and the capacity
-    obtain ⟨frame', restExit⟩ := ih frameMid (firstSlot + 2)
-      { afterScratch := by dsimp only; omega, fits := by dsimp only; omega, basePtr := baseMid
-        heapRep := entry.heapRep, frameRep := entry.frameRep.keep sliceRuns.keep
-        argsOk := entry.argsOk.2 }
-    -- the rest changes no slot below its first, except the scratch slots, so the address and the
-    -- capacity survive
-    have restKeeps : ∀ y, y < firstSlot + 2 → y ≠ RA → y ≠ RX → frame' y = frameMid y :=
-      restExit.keepsBelow
-    have addrKept : frame' firstSlot = frameMid firstSlot :=
-      restKeeps firstSlot (by omega) (by unfold RA RX at *; omega) (by unfold RX at *; omega)
-    have capKept : frame' (firstSlot + 1) = frameMid (firstSlot + 1) :=
-      restKeeps (firstSlot + 1) (by omega) (by unfold RA RX at *; omega)
-        (by unfold RX at *; omega)
-    -- the slice fits its array and the frame; `dsimp only` reads the variables through the call
-    have fit := entry.argsOk.1.fit
-    dsimp only at fit inFrame
-    refine ⟨frame', Runs.seq sliceRuns restExit.runs, fun y (hy : y < firstSlot) notRA notRX => by
-      rw [restKeeps y (by omega) notRA notRX, sliceKeeps y (by omega) notRA notRX],
-      ?_, ?_, ?_, ?_, ?_⟩
-    · simpa [extArgs, extWords, EArgs.words] using restExit.words
-    · simpa [extArgs, extBytes, EArgs.bytesIn] using restExit.bytesIn
-    · simp [extArgs, extCaps, EArgs.outCaps, restExit.outCaps, capKept, capSlot]
-    · simp only [extArgs, ExtAccIn, eval_slot, addrKept, capKept, addrSlot, capSlot]
-      refine ⟨?_, restExit.inSpan⟩
-      have := placeA_above arr shape.slotInfo env (layout.above.root layout.lay arr)
-      rw [run.span.toNat_ofNat (by omega)]; omega
-    -- the output buffer is this slice, whose address is in `firstSlot`
-    · intro addrOp capOp isOut
-      simp only [extArgs, extOutArg, Option.some.injEq, Prod.mk.injEq] at isOut
-      obtain ⟨rfl, rfl⟩ := isOut
-      exact ⟨_, rfl, by rw [eval_slot, addrKept, addrSlot]⟩
+    | const bs => exact extArgs_const_runs run layout ih entry
+    | slice arr lo len => exact extArgs_slice_runs run layout ih entry
+  | bufOut rest ih => exact extArgs_bufOut_runs run layout ih entry
+  | sliceOut arr lo cap rest ih => exact extArgs_sliceOut_runs run layout ih entry
 
 /-! ## The extern call
 

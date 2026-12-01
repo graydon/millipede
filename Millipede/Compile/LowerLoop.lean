@@ -1210,6 +1210,44 @@ def FrameShape.loopBody (shape : FrameShape) (lc la : Loc) (accOffset : Nat) (wr
 local macro "omega_loop" : tactic =>
   `(tactic| first | omega | (simp only [FrameShape.loopBody] at *; omega))
 
+/-- A slot-resident counter location is chosen only when its flag is set. -/
+theorem cntLoc_isSlot {b : Bool} {locs : List Loc} {a : Nat} (h : (cntLoc b locs a).isSlot = true) :
+    b = true := by
+  unfold cntLoc at h; split at h
+  · assumption
+  · simp [Loc.isSlot] at h
+
+/-- A slot-resident accumulator location is chosen only when its flag is set. -/
+theorem accLoc_isSlot {b : Bool} {locs : List Loc} {n w : Nat} (h : (accLoc b locs n w).isSlot = true) :
+    b = true := by
+  unfold accLoc at h; split at h
+  · assumption
+  · simp [Loc.isSlot] at h
+
+/-- A loop condition's tail mode is either memory or a frame slot. -/
+theorem flagTl_cases {varTypes : List Ty} (c : Exp [] varTypes .bool) (T : Nat) :
+    flagTl c T = .none ∨ ∃ K, flagTl c T = .word K := by
+  unfold flagTl; split
+  · exact Or.inr ⟨_, rfl⟩
+  · exact Or.inl rfl
+
+/-- A loop body's new accumulator lies where `BodyLoc` allows: in memory after the accumulator,
+or, when the body computes into frame slots, in the slots of a slot-resident accumulator. -/
+theorem bodyTl_loc {varTypes ts : List Ty} {s u : Ty} (cs : Carry varTypes ts)
+    (c : Exp [] (.usize :: s :: varTypes) .bool) (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts)))
+    (k : Exp [] (s :: varTypes) u) (locs : List Loc) (n : Nat) {la lc : Loc}
+    (hla : accLoc (Exp.accSlot c body k) locs n s.slotN = la) :
+    BodyLoc s la (bodyLoc (bodyTl cs c body k (FR + slotsIn (lc :: la :: locs))) (n + s.size) s.slotN)
+      (n + s.size) := by
+  unfold bodyTl; split
+  · rename_i hw
+    have hA : Exp.accSlot c body k = true := by
+      simp only [Exp.bodyW, Bool.and_eq_true] at hw; exact hw.1.1.1.1
+    rw [← hla]; simp only [accLoc, hA, ↓reduceIte]
+    refine Or.inr ⟨FR + slotsIn locs, _, rfl, rfl, ?_⟩
+    simp only [slotsIn_cons, Loc.nw]; omega
+  · exact Or.inl rfl
+
 /-- A loop with carried variables is a generic loop `LoopG`. Its state is the accumulator and the
 carried variables' values, and its environment has the carried variables set. The body either hands
 the carried variables back in place or, carrying none, computes into frame slots, and it writes
@@ -1261,13 +1299,9 @@ theorem loopG_of_loop {varTypes ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry v
   have hok' : SlotsOk (lc :: la :: shape.locations) := ⟨hlc', hla', H.sl.ok⟩
   -- the loop variables are slot-resident only where the condition and the body do not address them
   have hcs : lc.isSlot = true → Exp.cntSlot c body = true := fun h => by
-    subst hlc; unfold cntLoc at h; split at h
-    · assumption
-    · simp [Loc.isSlot] at h
+    subst hlc; exact cntLoc_isSlot h
   have has : la.isSlot = true → Exp.accSlot c body k = true := fun h => by
-    subst hla; unfold accLoc at h; split at h
-    · assumption
-    · simp [Loc.isSlot] at h
+    subst hla; exact accLoc_isSlot h
   have hcs' := fun h => by have := hcs h; simp only [Exp.cntSlot, Bool.and_eq_true] at this; exact this
   have has' := fun h => by have := has h; simp only [Exp.accSlot, Bool.and_eq_true] at this; exact this
   -- the counter variable is read-only in the body when it is slot-resident
@@ -1304,17 +1338,8 @@ theorem loopG_of_loop {varTypes ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry v
       H.sl.loop hbT.2.2.1 (fun i h => (hna i h).2) hla' hlc' (fun h => (hcs' h).1.2)
         (fun h => (has' h).1.2) hfe, H.lo, H.above.loopS H.lo⟩ K clk,
     fun i st w f f' h h' henv hfe hsb hv hm hfk => ?_⟩
-  · unfold flagTl; split
-    · exact Or.inr ⟨_, rfl⟩
-    · exact Or.inl rfl
-  · unfold bodyTl; split
-    · rename_i hw
-      have hA : Exp.accSlot c body k = true := by
-        simp only [Exp.bodyW, Bool.and_eq_true] at hw; exact hw.1.1.1.1
-      rw [← hla]; simp only [accLoc, hA, ↓reduceIte]
-      refine Or.inr ⟨FR + slotsIn shape.locations, _, rfl, rfl, ?_⟩
-      simp only [slotsIn_cons, Loc.nw]; omega
-    · exact Or.inl rfl
+  · exact flagTl_cases c _
+  · exact bodyTl_loc cs c body k shape.locations shape.frameBytes hla
   -- the body's value: the new accumulator, and the carried variables' handed-back values
   obtain ⟨bs, b, hacc, hvs, hbsc⟩ := body_value cs c body k hv
   refine ⟨hacc, ?_⟩

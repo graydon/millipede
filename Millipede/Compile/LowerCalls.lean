@@ -1017,262 +1017,324 @@ theorem bigVar?_spec {varTypes : List Ty} {locs : List Loc} :
       · simp [placements, h1]
       · simp [placements, h2]
 
+/-- A constructor whose arguments repeat one 8-byte word, lowered with no tail mode, runs as a loop
+that stores the word over the destination, so its code simulates `exec`. -/
+theorem msound_mk_fill {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps)
+    {shape : FrameShape} {d : Nat} {env : Env varTypes} {k : List Kont} {f : Frame} {h : Heap}
+    {w : World} {cl : Nat} {code : Stmt}
+    (H : MHyp run (.mk c args) .none shape d env f h w) (hfc : fillCode? c args d (Tl.none.hb.mkW ps t) = some code) :
+    MSimFrom run (.mk c args) .none shape d env k f h w cl := by
+  unfold MSimFrom
+  have hC := H.conf; have hdn := H.dn; have hd := H.away; have hb := H.noWrap; have hbL := H.inSpan; have hab := H.above
+  obtain ⟨hpl, hpw, htag1, hbuild⟩ := H.lawful
+  have hnh := Args.noHole args fun i H' h' => H.hole i H' h'
+  simp only [Tl.dsz] at hdn hd ⊢
+  obtain ⟨k, w, P, T, rfl, hkw, htg, hsz, hk8, hargs⟩ := fillCode?_spec hfc
+  have hcode : lowerM (.mk c args) .none (shape.code d) = .seq (.tick (.ctor (Tl.none.hb.mkW ps t - k * w)))
+      (.seq (fillLoop d k P w) (writeB (.slot BP) (d + 8 * k) T)) := by
+    simp only [lowerM, mkCode?, hfc]
+  rw [hcode]
+  have hX : rd (wr h (shape.frameBase + d) (reps k (natBytes 8 P.toNat) ++ T)) (shape.frameBase + d) t.size =
+      reps k (natBytes 8 P.toNat) ++ T := by
+    have := rd_wr h (shape.frameBase + d) (reps k (natBytes 8 P.toNat) ++ T) (by simp; omega)
+    simpa [hsz, Nat.mul_comm 8] using this
+  refine fillCode_msim H.notHalted H.bpOk hkw hk8 (by omega) (by omega) rfl
+    (by simp [Exp.exec, Tick.cost]) (fun f' _ _ => ?_) (fun x hx => ?_)
+  · exact hbuild _ _ (rd_length _ _ _) (by rw [htg]; trivial) (by rw [hX]; exact hargs env)
+  · unfold Prot InR at hx
+    exact wr_out (by simp; omega) (by omega) (by simp; omega)
+
+/-- A constructor whose large first argument is a variable in memory, lowered with no tail mode,
+copies that variable to the destination with a loop and then writes the other arguments, so its code
+simulates `exec`. -/
+theorem msound_mk_copy {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps)
+    {shape : FrameShape} {d : Nat} {env : Env varTypes} {k : List Kont} {f : Frame} {h : Heap}
+    {w : World} {cl : Nat} {code : Stmt}
+    (H : MHyp run (.mk c args) .none shape d env f h w) (hfc : fillCode? c args d (Tl.none.hb.mkW ps t) = none)
+    (hcc : copyCode? c args shape.locations d (Tl.none.hb.mkW ps t) = some code) :
+    MSimFrom run (.mk c args) .none shape d env k f h w cl := by
+  unfold MSimFrom
+  have hC := H.conf; have hdn := H.dn; have hd := H.away; have hb := H.noWrap; have hbL := H.inSpan; have hab := H.above
+  obtain ⟨hpl, hpw, htag1, hbuild⟩ := H.lawful
+  have hnh := Args.noHole args fun i H' h' => H.hole i H' h'
+  simp only [Tl.dsz] at hdn hd ⊢
+  -- a large first argument in memory, copied by a loop
+  have hcode : lowerM (.mk c args) .none (shape.code d) = code := by simp only [lowerM, mkCode?, hfc, hcc]
+  rw [hcode]
+  have hne := (Args.noExt H.vs args fun i h => by
+    cases args <;> simpa [Exp.VSafe] using h).noExtFor c.plan.1
+  simp only [copyCode?] at hcc
+  split at hcc
+  · rename_i oss hpl'
+    split at hcc
+    · rename_i j o o1 sz hbv
+      split at hcc
+      · rename_i hkW
+        simp only [Option.some.injEq] at hcc; subst hcc
+        obtain ⟨e, m, rfl, hρ, h8, hsU, ⟨A, B, hP, hP'⟩, hnhm, hnem, hargsAt⟩ :=
+          bigVar?_spec args oss hbv
+        rw [hpl'] at hne hpl hpw
+        obtain ⟨hnem1, hne'⟩ := hnem shape.slotInfo hne
+        have hl := H.lay
+        have hsing := hl.var m
+        have hsn := hsing.snd_none hnem1
+        have hlen := hl.length
+        have hA : (shape.slotInfo.getD m.idx default).A = shape.frameBase + o := by
+          have := hsing.2.1; rw [hρ] at this; exact this.1
+        have hs : o + e.size ≤ shape.frameBytes := by have := hsing.slotLe; rw [hρ] at this; exact this
+        have hv := (H.envRel.get m (by rw [hρ]; rfl)).1.exact (hnhm shape.slotInfo hnh) hnem1 hsn
+        rw [hA] at hv
+        have hq0 : o1 + e.size ≤ t.size := (hpl (o1, e.size) (by rw [hP]; simp)).1
+        have hd1 : Away shape.frameBase (d + o1) e.size varTypes shape.locations shape.slotInfo := hd.sub (by omega) (by omega)
+        have hdj := Away.var m hd1 hlen.1 hlen.2
+        rw [SI.Out_none hsn] at hdj
+        have hdj1 : Disj (d + o1) e.size o e.size := by
+          have := hdj.1; rw [hρ] at this; simpa only [Loc.off, Loc.size] using this
+        have hk8 : 8 * (e.size / 8) = e.size := Nat.mul_div_cancel' (Nat.dvd_of_mod_eq_zero h8)
+        rw [hP] at hpw
+        have hpw' : (A ++ B).Pairwise (fun a b => Disj a.1 a.2 b.1 b.2) :=
+          hpw.sublist (List.Sublist.append_left (List.sublist_cons_self _ B) A)
+        have hsep : ∀ q ∈ A ++ B, Disj o1 e.size q.1 q.2 := by
+          intro q hq
+          rcases List.mem_append.mp hq with hq | hq
+          · have := (List.pairwise_append.mp hpw).2.2 q hq (o1, e.size) (by simp)
+            unfold Disj at this ⊢; omega
+          · exact List.rel_of_pairwise_cons (List.pairwise_append.mp hpw).2.1 hq
+        refine tickLoop_msim (h₁ := wr h (shape.frameBase + (d + o1)) (rd h (shape.frameBase + o) (8 * (e.size / 8))))
+          H.notHalted hkW rfl (by simp [Exp.exec, Tick.cost])
+          (fun c' => copyLoop_reach o (d + o1) (e.size / 8) 1 shape.frameBase (by rw [hk8]; omega)
+            (by rw [hk8]; omega) (by rw [hk8]; omega) (by unfold Disj at hdj1; omega)
+            (by rw [hk8]; omega) (by rw [hk8]; omega) _ k w H.notHalted f h c' H.bpOk)
+          (fun f₁ hB₁ hk => ?_)
+        rw [hk8]
+        have henv₁ := H.envRel.wr_away hl hb (rd h (shape.frameBase + o) e.size)
+          (by rw [rd_length]; exact hd1) (by rw [rd_length]; omega)
+        rw [← Nat.add_assoc] at henv₁ ⊢
+        obtain ⟨f₂, h₂, hr₂, hb₂, hout₂, hargs₂⟩ := argsTo_runs (run := run)
+          (Sz := t.size) hl hd hdn hb hbL hab args (oss.set j []) f₁ _ (hB₁.trans H.bpOk) henv₁
+          (H.sl.rel.keep hk) hnh hne'
+          (fun q hq => (hpl q (by
+            rw [hP]; rw [hP'] at hq
+            rcases List.mem_append.mp hq with hq | hq <;> simp [hq])).1)
+          (by rw [hP']; exact hpw')
+        have hfirst : rd h₂ (shape.frameBase + d + o1) e.size = rd h (shape.frameBase + o) e.size := by
+          rw [rd_congr (h' := h₂) (fun i hi => hout₂ _ (by omega) fun ⟨q, hq, h1, h2⟩ => by
+            rw [hP'] at hq
+            have := hsep q hq
+            unfold Disj at this; omega)]
+          have := rd_wr h (shape.frameBase + d + o1) (rd h (shape.frameBase + o) e.size) (by rw [rd_length]; omega)
+          rwa [rd_length] at this
+        refine ⟨f₂, h₂, hr₂, hb₂, ?_, fun x hx => ?_⟩
+        · refine hbuild _ _ (rd_length _ _ _) (by rw [hpl']; trivial) ?_
+          rw [hpl']
+          exact hargsAt env _ hargs₂ (by rw [← rd_slice _ _ _ _ _ hq0, hfirst]; exact hv)
+        · unfold Prot InR at hx
+          rw [hout₂ x (by omega) fun ⟨q, hq, h1, h2⟩ => by
+            have := (hpl q (by
+              rw [hP]; rw [hP'] at hq
+              rcases List.mem_append.mp hq with hq | hq <;> simp [hq])).1; omega]
+          exact wr_out (by rw [rd_length]; omega) (by omega) (by rw [rd_length]; omega)
+      · simp at hcc
+    · simp at hcc
+  · simp at hcc
+
+/-- A constructor lowered with no tail mode and neither a fill loop nor a copy loop writes each
+argument to its placement and then the tag byte, so its code simulates `exec`. -/
+theorem msound_mk_args {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps)
+    {shape : FrameShape} {d : Nat} {env : Env varTypes} {k : List Kont} {f : Frame} {h : Heap}
+    {w : World} {cl : Nat}
+    (H : MHyp run (.mk c args) .none shape d env f h w) (hfc : fillCode? c args d (Tl.none.hb.mkW ps t) = none)
+    (hcc : copyCode? c args shape.locations d (Tl.none.hb.mkW ps t) = none) :
+    MSimFrom run (.mk c args) .none shape d env k f h w cl := by
+  unfold MSimFrom
+  have hC := H.conf; have hdn := H.dn; have hd := H.away; have hb := H.noWrap; have hbL := H.inSpan; have hab := H.above
+  obtain ⟨hpl, hpw, htag1, hbuild⟩ := H.lawful
+  have hnh := Args.noHole args fun i H' h' => H.hole i H' h'
+  simp only [Tl.dsz] at hdn hd ⊢
+  obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hargs⟩ := argsTo_runs (run := run) (Sz := t.size)
+    H.lay hd hdn (by omega) (by omega) H.above args c.plan.1 f h H.bpOk H.envRel H.sl.rel hnh
+    ((Args.noExt H.vs args fun i h => by
+      cases args <;> simpa [Exp.VSafe] using h).noExtFor _) (fun q hq => (hpl q hq).1) hpw
+  have hprot₁ : ∀ x, Prot shape.frameBase shape.frameBytes d t.size varTypes shape.slotInfo shape.writable x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x) :=
+    fun x hx => hout₁ x (by unfold Prot at hx; omega) fun ⟨q, hq, h1, h2⟩ => by
+      have := (hpl q hq).1; unfold Prot InR at hx; omega
+  cases htg : c.plan.2 with
+  | none =>
+    have hcode : lowerM (.mk c args) .none (shape.code d) =
+        .seq (.tick (.ctor (Tl.none.hb.mkW ps t))) (.seq (argsTo args c.plan.1 shape.locations d) .skip) := by
+      simp only [lowerM, mkCode?, htg, hfc, hcc]
+    rw [hcode]
+    refine MSim.tick_done H.notHalted (Runs.seq hr₁ (Runs.skip _ _)) rfl (by simp [Exp.exec, Tick.cost])
+      hb₁ ?_ hprot₁
+    exact hbuild _ _ (rd_length _ _ _) (by rw [htg]; trivial) hargs
+  | some i =>
+    have hcode : lowerM (.mk c args) .none (shape.code d) =
+        .seq (.tick (.ctor (Tl.none.hb.mkW ps t))) (.seq (argsTo args c.plan.1 shape.locations d)
+          (.store .w8 (.slot BP) (UInt64.ofNat d) (.imm (UInt64.ofNat i)))) := by
+      simp only [lowerM, mkCode?, htg, hfc, hcc]
+    rw [hcode]
+    have h1t := htag1 (by rw [htg]; rfl)
+    let b : UInt8 := (UInt64.ofNat i).toUInt8
+    have hst : Runs run (.store .w8 (.slot BP) (UInt64.ofNat d) (.imm (UInt64.ofNat i))) f₁ h₁ f₁
+        (wr h₁ (shape.frameBase + d) [b]) :=
+      Runs.congr (Runs.store _ _ _ _ _ _
+        (acc_off (b := 1) (by omega) (by omega) (hb₁.trans H.bpOk))) rfl (by
+        simp only [eval_slot, eval_imm, hb₁, H.bpOk, ofNat_add_ofNat]; rfl)
+    refine MSim.tick_done H.notHalted (Runs.seq hr₁ hst) rfl (by simp [Exp.exec, Tick.cost])
+      hb₁ ?_ (fun x hx => ?_)
+    · refine hbuild _ _ (rd_length _ _ _) ?_ (hargs.congr _ _ fun q hq => ?_)
+      · rw [htg]; show (rd _ (shape.frameBase + d) t.size).head? = some b
+        cases ht : t.size with
+        | zero => omega
+        | succ m => simp [rd, wr, Heap.store8, b]
+      · have hq1 := (hpl q hq).2 (by rw [htg]; rfl)
+        have hq2 := (hpl q hq).1
+        rw [← rd_slice _ _ _ _ _ hq2, ← rd_slice _ _ _ _ _ hq2]
+        exact rd_congr fun j hj => wr_out (by simp; omega) (by omega) (by simp; omega)
+    · unfold Prot InR at hx
+      rw [wr_out (by simp; omega) (by omega) (by simp; omega)]
+      exact hprot₁ x ⟨hx.1, hx.2.1, hx.2.2⟩
+
+/-- A constructor lowered in the word tail mode computes its value into the frame slots, so its
+code simulates `exec`. -/
+theorem msound_mk_word {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps)
+    {shape : FrameShape} {d : Nat} {env : Env varTypes} {k : List Kont} {f : Frame} {h : Heap}
+    {w : World} {cl : Nat} {K : Nat}
+    (H : MHyp run (.mk c args) (.word K) shape d env f h w) :
+    MSimFrom run (.mk c args) (.word K) shape d env k f h w cl := by
+  unfold MSimFrom
+  have hC := H.conf; have hdn := H.dn; have hd := H.away; have hb := H.noWrap; have hbL := H.inSpan; have hab := H.above
+  obtain ⟨hpl, hpw, htag1, hbuild⟩ := H.lawful
+  have hnh := Args.noHole args fun i H' h' => H.hole i H' h'
+  -- a constructor computed into the slots from `K`
+  have hok : c.slotOk = true := hC
+  have hcode : lowerM (.mk c args) (.word K) (shape.code d) =
+      .seq (.tick (.ctor ((Tl.word K).hb.mkW ps t))) (ctorCode args c.plan shape.locations K t.slotN) := by
+    simp only [lowerM, hok, ↓reduceIte]
+  simp only [Ctor.slotOk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
+  obtain ⟨⟨hts, hfit⟩, hsz⟩ := hok
+  obtain ⟨f', hr, hfb, hout, B, hBl, hBt, hBa, hW⟩ := ctorCode_reach (run := run)
+    args c.plan K t.slotN t.size (Ty.slotN_pos hts) (Ty.slotN_le hts) H.tmOk.1 H.bpOk H.envRel
+    H.sl.rel H.lay H.inSpan H.noWrap H.above (fun i k hk => (H.sl.ok.range i k hk).1) hfit
+    (by rcases Ty.slotTy_cases hts with ⟨h1, h2, _⟩ | ⟨h1, _, _⟩
+        · right; refine ⟨h1, h2, ?_⟩; rw [h1] at hsz; simpa using hsz
+        · left; exact h1)
+    (fun q hq => (hpl q hq).1) hnh
+    ((Args.noExt H.vs args fun i h => by cases args <;> simpa [Exp.VSafe] using h))
+  rw [hcode]
+  exact MSim.tick_word H.notHalted hr rfl (by simp [Exp.exec, Tick.cost]) hfb
+    (fun y hy hy' => hout y hy (Or.inl hy'))
+    ⟨B, hbuild _ B hBl hBt hBa, hW⟩ fun x hx => SProt.lt_word H.tmOk hx
+
+/-- A constructor lowered in a split tail mode writes only its first argument, because the other
+components are already in place in the variables the mode names, so its code simulates `exec`. -/
+theorem msound_mk_split {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps)
+    {shape : FrameShape} {d : Nat} {env : Env varTypes} {k : List Kont} {f : Frame} {h : Heap}
+    {w : World} {cl : Nat} {f0 : Nat} {cs : List (Nat × Nat × Nat)}
+    (H : MHyp run (.mk c args) (.split f0 cs) shape d env f h w) :
+    MSimFrom run (.mk c args) (.split f0 cs) shape d env k f h w cl := by
+  unfold MSimFrom
+  have hC := H.conf; have hdn := H.dn; have hd := H.away; have hb := H.noWrap; have hbL := H.inSpan; have hab := H.above
+  obtain ⟨hpl, hpw, htag1, hbuild⟩ := H.lawful
+  have hnh := Args.noHole args fun i H' h' => H.hole i H' h'
+  simp only [Tl.dsz] at hdn hd ⊢
+  cases args with
+  | nil => simp [Exp.Conf] at hC
+  | @cons p0 ps' a rest =>
+    simp only [Exp.Conf, Bool.and_eq_true, decide_eq_true_eq] at hC
+    obtain ⟨⟨⟨⟨hnone, hf0⟩, hplan⟩, hvars⟩, hsizes⟩ := hC
+    have htake : c.plan.1.take 1 = [[0]] := by rw [hplan]; rfl
+    have hcode : lowerM (.mk c (.cons a rest)) (.split f0 cs) (shape.code d) =
+        .seq (.tick (.ctor ((Tl.split f0 cs).hb.mkW (p0 :: ps') t))) (.seq (argsTo (.cons a rest) [[0]] shape.locations d) .skip) := by
+      simp only [lowerM, htake, hnone]
+    rw [hcode]
+    have hpl0 : placements (p0 :: ps') [[0]] = [(0, p0.size)] := by
+      simp [placements]
+    obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hargs⟩ := argsTo_runs (run := run) (Sz := f0)
+      H.lay hd hdn (by omega) (by omega) H.above
+        (.cons a rest) [[0]] f h H.bpOk H.envRel H.sl.rel hnh
+      ⟨H.vs.atom a fun i h => by simpa [Exp.VSafe] using h, by cases rest <;> trivial⟩
+      (fun q hq => by rw [hpl0] at hq; simp at hq; subst hq; simp; omega)
+      (by rw [hpl0]; simp)
+    have hout₁' : ∀ x, x < UInt64.size → ¬ InR (shape.frameBase + d) f0 x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x) :=
+      fun x hx hn => hout₁ x hx fun ⟨q, hq, h1, h2⟩ => by
+        rw [hpl0] at hq; simp at hq; subst hq; exact hn ⟨by omega, by simp at h2; omega⟩
+    have henv₁ : MEnvRel h₁ shape.frameBase env shape.locations shape.slotInfo := H.envRel.congr fun x hx => hout₁' x
+      (by have := H.lay.vis_lt hx; omega) fun hin => hd.not_vis hin hx
+    -- the in-place components have no hole: they are writable
+    have hcnh : ∀ c' ∈ cs, (shape.slotInfo.getD c'.1 default).hole = none := by
+      intro c' hc'
+      have hw' := H.tmOk c' hc'
+      have hlen := H.lay.length
+      by_cases hlt : c'.1 < varTypes.length
+      · obtain ⟨T, m, hm⟩ := Mem.ofIdx varTypes c'.1 hlt
+        rw [← hm] at hw' ⊢
+        exact (H.lay.var m).2.2.1 hw'
+      · simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (show shape.slotInfo.length ≤ c'.1 by omega)]
+        rfl
+    -- the bytes representing the value: the first argument and the in-place components
+    obtain ⟨Ls, hLs, hLq, hLa⟩ := argsAt_vars henv₁ (H.sl.rel.keep hr₁.keep) rest cs hvars
+      hsizes hcnh
+    let segs : List (Nat × List UInt8) := (0, rd h₁ (shape.frameBase + d) f0) ::
+      Ls.map fun q => (q.1.2.1, q.2)
+    have hsegs : segs.map (fun q => (q.1, q.2.length)) = placements (p0 :: ps') c.plan.1 := by
+      rw [hplan]
+      simp only [segs, List.map_cons, List.map_map, rd_length, placements, List.map_nil,
+        List.singleton_append, hf0]
+      rw [placements_cs cs hsizes, ← hLs]
+      congr 1
+      simp only [List.map_map]
+      apply List.map_congr_left; intro q hq; simp [(hLq q hq).1]
+    let bs := patchAll (List.replicate t.size 0) segs
+    have hin : ∀ q ∈ segs, q.1 + q.2.length ≤ (List.replicate t.size (0 : UInt8)).length := by
+      intro q hq
+      have := (hpl (q.1, q.2.length) (by rw [← hsegs]; exact List.mem_map_of_mem hq)).1
+      simpa using this
+    have hbl : bs.length = t.size := by rw [patchAll_length _ _ hin]; simp
+    have hsl := patchAll_slice _ _ hin (by rw [hsegs]; exact hpw)
+    have hs0 : slice bs 0 f0 = rd h₁ (shape.frameBase + d) f0 := by
+      have := hsl (0, rd h₁ (shape.frameBase + d) f0) (by simp [segs]); rwa [rd_length] at this
+    have hsq : ∀ q ∈ Ls, slice bs q.1.2.1 q.1.2.2 = q.2 := by
+      intro q hq
+      have := hsl (q.1.2.1, q.2) (by
+        simp only [segs, List.mem_cons, List.mem_map]; exact Or.inr ⟨q, hq, rfl⟩)
+      rwa [(hLq q hq).1] at this
+    have hsc : ∀ c' ∈ cs, CompAt bs f₁ h₁ (shape.locations.getD c'.1 default) (shape.slotInfo.getD c'.1 default) c'.2.1
+        c'.2.2 := by
+      intro c' hc'
+      rw [← hLs] at hc'
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hc'
+      exact (hLq q hq).2 bs (hsq q hq)
+    refine MSim.tick_done H.notHalted (Runs.seq hr₁ (Runs.skip _ _)) rfl (by simp [Exp.exec, Tick.cost])
+      hb₁ ⟨bs, ?_, hs0, hsc⟩
+      (fun x hx => hout₁' x (by unfold Prot at hx; omega) hx.2.1)
+    refine hbuild _ _ hbl (by rw [hnone]; trivial) ?_
+    rw [hplan]
+    refine ⟨fun o ho => ?_, hLa bs hsq⟩
+    simp only [List.mem_singleton] at ho; subst ho
+    rw [hf0, hs0]
+    have := hargs.1 0 (by simp)
+    rw [← hf0, slice_full _ _ (rd_length _ _ _)] at this
+    rw [← hf0]; exact this
+
 /-- The case of a constructor, which copies the arguments to their placements and then writes the
 tag byte. In a tail mode it writes only the first argument, because the others are the in-place
 references. -/
 theorem msound_mk {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps) :
     MSoundAt run (.mk c args) := by
+  -- one lemma per tail mode, and with no tail mode one per kind of code `mkCode?` chooses
   refine fun tm shape d env k f h w cl H => ?_
-  have hC := H.conf; have hdn := H.dn; have hd := H.away; have hb := H.noWrap; have hbL := H.inSpan; have hab := H.above
-  obtain ⟨hpl, hpw, htag1, hbuild⟩ := H.lawful
-  have hnh := Args.noHole args fun i H' h' => H.hole i H' h'
   cases tm with
   | none =>
-    simp only [Tl.dsz] at hdn hd ⊢
     cases hfc : fillCode? c args d (Tl.none.hb.mkW ps t) with
-    | some code =>
-      -- a fill: the store loop writes the element repeated
-      obtain ⟨k, w, P, T, rfl, hkw, htg, hsz, hk8, hargs⟩ := fillCode?_spec hfc
-      have hcode : lowerM (.mk c args) .none (shape.code d) = .seq (.tick (.ctor (Tl.none.hb.mkW ps t - k * w)))
-          (.seq (fillLoop d k P w) (writeB (.slot BP) (d + 8 * k) T)) := by
-        simp only [lowerM, mkCode?, hfc]
-      rw [hcode]
-      have hX : rd (wr h (shape.frameBase + d) (reps k (natBytes 8 P.toNat) ++ T)) (shape.frameBase + d) t.size =
-          reps k (natBytes 8 P.toNat) ++ T := by
-        have := rd_wr h (shape.frameBase + d) (reps k (natBytes 8 P.toNat) ++ T) (by simp; omega)
-        simpa [hsz, Nat.mul_comm 8] using this
-      refine fillCode_msim H.notHalted H.bpOk hkw hk8 (by omega) (by omega) rfl
-        (by simp [Exp.exec, Tick.cost]) (fun f' _ _ => ?_) (fun x hx => ?_)
-      · exact hbuild _ _ (rd_length _ _ _) (by rw [htg]; trivial) (by rw [hX]; exact hargs env)
-      · unfold Prot InR at hx
-        exact wr_out (by simp; omega) (by omega) (by simp; omega)
+    | some code => exact msound_mk_fill c args H hfc
     | none =>
     cases hcc : copyCode? c args shape.locations d (Tl.none.hb.mkW ps t) with
-    | some code =>
-      -- a large first argument in memory, copied by a loop
-      have hcode : lowerM (.mk c args) .none (shape.code d) = code := by simp only [lowerM, mkCode?, hfc, hcc]
-      rw [hcode]
-      have hne := (Args.noExt H.vs args fun i h => by
-        cases args <;> simpa [Exp.VSafe] using h).noExtFor c.plan.1
-      simp only [copyCode?] at hcc
-      split at hcc
-      · rename_i oss hpl'
-        split at hcc
-        · rename_i j o o1 sz hbv
-          split at hcc
-          · rename_i hkW
-            simp only [Option.some.injEq] at hcc; subst hcc
-            obtain ⟨e, m, rfl, hρ, h8, hsU, ⟨A, B, hP, hP'⟩, hnhm, hnem, hargsAt⟩ :=
-              bigVar?_spec args oss hbv
-            rw [hpl'] at hne hpl hpw
-            obtain ⟨hnem1, hne'⟩ := hnem shape.slotInfo hne
-            have hl := H.lay
-            have hsing := hl.var m
-            have hsn := hsing.snd_none hnem1
-            have hlen := hl.length
-            have hA : (shape.slotInfo.getD m.idx default).A = shape.frameBase + o := by
-              have := hsing.2.1; rw [hρ] at this; exact this.1
-            have hs : o + e.size ≤ shape.frameBytes := by have := hsing.slotLe; rw [hρ] at this; exact this
-            have hv := (H.envRel.get m (by rw [hρ]; rfl)).1.exact (hnhm shape.slotInfo hnh) hnem1 hsn
-            rw [hA] at hv
-            have hq0 : o1 + e.size ≤ t.size := (hpl (o1, e.size) (by rw [hP]; simp)).1
-            have hd1 : Away shape.frameBase (d + o1) e.size varTypes shape.locations shape.slotInfo := hd.sub (by omega) (by omega)
-            have hdj := Away.var m hd1 hlen.1 hlen.2
-            rw [SI.Out_none hsn] at hdj
-            have hdj1 : Disj (d + o1) e.size o e.size := by
-              have := hdj.1; rw [hρ] at this; simpa only [Loc.off, Loc.size] using this
-            have hk8 : 8 * (e.size / 8) = e.size := Nat.mul_div_cancel' (Nat.dvd_of_mod_eq_zero h8)
-            rw [hP] at hpw
-            have hpw' : (A ++ B).Pairwise (fun a b => Disj a.1 a.2 b.1 b.2) :=
-              hpw.sublist (List.Sublist.append_left (List.sublist_cons_self _ B) A)
-            have hsep : ∀ q ∈ A ++ B, Disj o1 e.size q.1 q.2 := by
-              intro q hq
-              rcases List.mem_append.mp hq with hq | hq
-              · have := (List.pairwise_append.mp hpw).2.2 q hq (o1, e.size) (by simp)
-                unfold Disj at this ⊢; omega
-              · exact List.rel_of_pairwise_cons (List.pairwise_append.mp hpw).2.1 hq
-            refine tickLoop_msim (h₁ := wr h (shape.frameBase + (d + o1)) (rd h (shape.frameBase + o) (8 * (e.size / 8))))
-              H.notHalted hkW rfl (by simp [Exp.exec, Tick.cost])
-              (fun c' => copyLoop_reach o (d + o1) (e.size / 8) 1 shape.frameBase (by rw [hk8]; omega)
-                (by rw [hk8]; omega) (by rw [hk8]; omega) (by unfold Disj at hdj1; omega)
-                (by rw [hk8]; omega) (by rw [hk8]; omega) _ k w H.notHalted f h c' H.bpOk)
-              (fun f₁ hB₁ hk => ?_)
-            rw [hk8]
-            have henv₁ := H.envRel.wr_away hl hb (rd h (shape.frameBase + o) e.size)
-              (by rw [rd_length]; exact hd1) (by rw [rd_length]; omega)
-            rw [← Nat.add_assoc] at henv₁ ⊢
-            obtain ⟨f₂, h₂, hr₂, hb₂, hout₂, hargs₂⟩ := argsTo_runs (run := run)
-              (Sz := t.size) hl hd hdn hb hbL hab args (oss.set j []) f₁ _ (hB₁.trans H.bpOk) henv₁
-              (H.sl.rel.keep hk) hnh hne'
-              (fun q hq => (hpl q (by
-                rw [hP]; rw [hP'] at hq
-                rcases List.mem_append.mp hq with hq | hq <;> simp [hq])).1)
-              (by rw [hP']; exact hpw')
-            have hfirst : rd h₂ (shape.frameBase + d + o1) e.size = rd h (shape.frameBase + o) e.size := by
-              rw [rd_congr (h' := h₂) (fun i hi => hout₂ _ (by omega) fun ⟨q, hq, h1, h2⟩ => by
-                rw [hP'] at hq
-                have := hsep q hq
-                unfold Disj at this; omega)]
-              have := rd_wr h (shape.frameBase + d + o1) (rd h (shape.frameBase + o) e.size) (by rw [rd_length]; omega)
-              rwa [rd_length] at this
-            refine ⟨f₂, h₂, hr₂, hb₂, ?_, fun x hx => ?_⟩
-            · refine hbuild _ _ (rd_length _ _ _) (by rw [hpl']; trivial) ?_
-              rw [hpl']
-              exact hargsAt env _ hargs₂ (by rw [← rd_slice _ _ _ _ _ hq0, hfirst]; exact hv)
-            · unfold Prot InR at hx
-              rw [hout₂ x (by omega) fun ⟨q, hq, h1, h2⟩ => by
-                have := (hpl q (by
-                  rw [hP]; rw [hP'] at hq
-                  rcases List.mem_append.mp hq with hq | hq <;> simp [hq])).1; omega]
-              exact wr_out (by rw [rd_length]; omega) (by omega) (by rw [rd_length]; omega)
-          · simp at hcc
-        · simp at hcc
-      · simp at hcc
-    | none =>
-    obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hargs⟩ := argsTo_runs (run := run) (Sz := t.size)
-      H.lay hd hdn (by omega) (by omega) H.above args c.plan.1 f h H.bpOk H.envRel H.sl.rel hnh
-      ((Args.noExt H.vs args fun i h => by
-        cases args <;> simpa [Exp.VSafe] using h).noExtFor _) (fun q hq => (hpl q hq).1) hpw
-    have hprot₁ : ∀ x, Prot shape.frameBase shape.frameBytes d t.size varTypes shape.slotInfo shape.writable x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x) :=
-      fun x hx => hout₁ x (by unfold Prot at hx; omega) fun ⟨q, hq, h1, h2⟩ => by
-        have := (hpl q hq).1; unfold Prot InR at hx; omega
-    cases htg : c.plan.2 with
-    | none =>
-      have hcode : lowerM (.mk c args) .none (shape.code d) =
-          .seq (.tick (.ctor (Tl.none.hb.mkW ps t))) (.seq (argsTo args c.plan.1 shape.locations d) .skip) := by
-        simp only [lowerM, mkCode?, htg, hfc, hcc]
-      rw [hcode]
-      refine MSim.tick_done H.notHalted (Runs.seq hr₁ (Runs.skip _ _)) rfl (by simp [Exp.exec, Tick.cost])
-        hb₁ ?_ hprot₁
-      exact hbuild _ _ (rd_length _ _ _) (by rw [htg]; trivial) hargs
-    | some i =>
-      have hcode : lowerM (.mk c args) .none (shape.code d) =
-          .seq (.tick (.ctor (Tl.none.hb.mkW ps t))) (.seq (argsTo args c.plan.1 shape.locations d)
-            (.store .w8 (.slot BP) (UInt64.ofNat d) (.imm (UInt64.ofNat i)))) := by
-        simp only [lowerM, mkCode?, htg, hfc, hcc]
-      rw [hcode]
-      have h1t := htag1 (by rw [htg]; rfl)
-      let b : UInt8 := (UInt64.ofNat i).toUInt8
-      have hst : Runs run (.store .w8 (.slot BP) (UInt64.ofNat d) (.imm (UInt64.ofNat i))) f₁ h₁ f₁
-          (wr h₁ (shape.frameBase + d) [b]) :=
-        Runs.congr (Runs.store _ _ _ _ _ _
-          (acc_off (b := 1) (by omega) (by omega) (hb₁.trans H.bpOk))) rfl (by
-          simp only [eval_slot, eval_imm, hb₁, H.bpOk, ofNat_add_ofNat]; rfl)
-      refine MSim.tick_done H.notHalted (Runs.seq hr₁ hst) rfl (by simp [Exp.exec, Tick.cost])
-        hb₁ ?_ (fun x hx => ?_)
-      · refine hbuild _ _ (rd_length _ _ _) ?_ (hargs.congr _ _ fun q hq => ?_)
-        · rw [htg]; show (rd _ (shape.frameBase + d) t.size).head? = some b
-          cases ht : t.size with
-          | zero => omega
-          | succ m => simp [rd, wr, Heap.store8, b]
-        · have hq1 := (hpl q hq).2 (by rw [htg]; rfl)
-          have hq2 := (hpl q hq).1
-          rw [← rd_slice _ _ _ _ _ hq2, ← rd_slice _ _ _ _ _ hq2]
-          exact rd_congr fun j hj => wr_out (by simp; omega) (by omega) (by simp; omega)
-      · unfold Prot InR at hx
-        rw [wr_out (by simp; omega) (by omega) (by simp; omega)]
-        exact hprot₁ x ⟨hx.1, hx.2.1, hx.2.2⟩
-  | whole x => simp [Exp.Conf] at hC
-  | word K =>
-    -- a constructor computed into the slots from `K`
-    have hok : c.slotOk = true := hC
-    have hcode : lowerM (.mk c args) (.word K) (shape.code d) =
-        .seq (.tick (.ctor ((Tl.word K).hb.mkW ps t))) (ctorCode args c.plan shape.locations K t.slotN) := by
-      simp only [lowerM, hok, ↓reduceIte]
-    simp only [Ctor.slotOk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
-    obtain ⟨⟨hts, hfit⟩, hsz⟩ := hok
-    obtain ⟨f', hr, hfb, hout, B, hBl, hBt, hBa, hW⟩ := ctorCode_reach (run := run)
-      args c.plan K t.slotN t.size (Ty.slotN_pos hts) (Ty.slotN_le hts) H.tmOk.1 H.bpOk H.envRel
-      H.sl.rel H.lay H.inSpan H.noWrap H.above (fun i k hk => (H.sl.ok.range i k hk).1) hfit
-      (by rcases Ty.slotTy_cases hts with ⟨h1, h2, _⟩ | ⟨h1, _, _⟩
-          · right; refine ⟨h1, h2, ?_⟩; rw [h1] at hsz; simpa using hsz
-          · left; exact h1)
-      (fun q hq => (hpl q hq).1) hnh
-      ((Args.noExt H.vs args fun i h => by cases args <;> simpa [Exp.VSafe] using h))
-    rw [hcode]
-    exact MSim.tick_word H.notHalted hr rfl (by simp [Exp.exec, Tick.cost]) hfb
-      (fun y hy hy' => hout y hy (Or.inl hy'))
-      ⟨B, hbuild _ B hBl hBt hBa, hW⟩ fun x hx => SProt.lt_word H.tmOk hx
-  | split f0 cs =>
-    simp only [Tl.dsz] at hdn hd ⊢
-    cases args with
-    | nil => simp [Exp.Conf] at hC
-    | @cons p0 ps' a rest =>
-      simp only [Exp.Conf, Bool.and_eq_true, decide_eq_true_eq] at hC
-      obtain ⟨⟨⟨⟨hnone, hf0⟩, hplan⟩, hvars⟩, hsizes⟩ := hC
-      have htake : c.plan.1.take 1 = [[0]] := by rw [hplan]; rfl
-      have hcode : lowerM (.mk c (.cons a rest)) (.split f0 cs) (shape.code d) =
-          .seq (.tick (.ctor ((Tl.split f0 cs).hb.mkW (p0 :: ps') t))) (.seq (argsTo (.cons a rest) [[0]] shape.locations d) .skip) := by
-        simp only [lowerM, htake, hnone]
-      rw [hcode]
-      have hpl0 : placements (p0 :: ps') [[0]] = [(0, p0.size)] := by
-        simp [placements]
-      obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hargs⟩ := argsTo_runs (run := run) (Sz := f0)
-        H.lay hd hdn (by omega) (by omega) H.above
-          (.cons a rest) [[0]] f h H.bpOk H.envRel H.sl.rel hnh
-        ⟨H.vs.atom a fun i h => by simpa [Exp.VSafe] using h, by cases rest <;> trivial⟩
-        (fun q hq => by rw [hpl0] at hq; simp at hq; subst hq; simp; omega)
-        (by rw [hpl0]; simp)
-      have hout₁' : ∀ x, x < UInt64.size → ¬ InR (shape.frameBase + d) f0 x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x) :=
-        fun x hx hn => hout₁ x hx fun ⟨q, hq, h1, h2⟩ => by
-          rw [hpl0] at hq; simp at hq; subst hq; exact hn ⟨by omega, by simp at h2; omega⟩
-      have henv₁ : MEnvRel h₁ shape.frameBase env shape.locations shape.slotInfo := H.envRel.congr fun x hx => hout₁' x
-        (by have := H.lay.vis_lt hx; omega) fun hin => hd.not_vis hin hx
-      -- the in-place components have no hole: they are writable
-      have hcnh : ∀ c' ∈ cs, (shape.slotInfo.getD c'.1 default).hole = none := by
-        intro c' hc'
-        have hw' := H.tmOk c' hc'
-        have hlen := H.lay.length
-        by_cases hlt : c'.1 < varTypes.length
-        · obtain ⟨T, m, hm⟩ := Mem.ofIdx varTypes c'.1 hlt
-          rw [← hm] at hw' ⊢
-          exact (H.lay.var m).2.2.1 hw'
-        · simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (show shape.slotInfo.length ≤ c'.1 by omega)]
-          rfl
-      -- the bytes representing the value: the first argument and the in-place components
-      obtain ⟨Ls, hLs, hLq, hLa⟩ := argsAt_vars henv₁ (H.sl.rel.keep hr₁.keep) rest cs hvars
-        hsizes hcnh
-      let segs : List (Nat × List UInt8) := (0, rd h₁ (shape.frameBase + d) f0) ::
-        Ls.map fun q => (q.1.2.1, q.2)
-      have hsegs : segs.map (fun q => (q.1, q.2.length)) = placements (p0 :: ps') c.plan.1 := by
-        rw [hplan]
-        simp only [segs, List.map_cons, List.map_map, rd_length, placements, List.map_nil,
-          List.singleton_append, hf0]
-        rw [placements_cs cs hsizes, ← hLs]
-        congr 1
-        simp only [List.map_map]
-        apply List.map_congr_left; intro q hq; simp [(hLq q hq).1]
-      let bs := patchAll (List.replicate t.size 0) segs
-      have hin : ∀ q ∈ segs, q.1 + q.2.length ≤ (List.replicate t.size (0 : UInt8)).length := by
-        intro q hq
-        have := (hpl (q.1, q.2.length) (by rw [← hsegs]; exact List.mem_map_of_mem hq)).1
-        simpa using this
-      have hbl : bs.length = t.size := by rw [patchAll_length _ _ hin]; simp
-      have hsl := patchAll_slice _ _ hin (by rw [hsegs]; exact hpw)
-      have hs0 : slice bs 0 f0 = rd h₁ (shape.frameBase + d) f0 := by
-        have := hsl (0, rd h₁ (shape.frameBase + d) f0) (by simp [segs]); rwa [rd_length] at this
-      have hsq : ∀ q ∈ Ls, slice bs q.1.2.1 q.1.2.2 = q.2 := by
-        intro q hq
-        have := hsl (q.1.2.1, q.2) (by
-          simp only [segs, List.mem_cons, List.mem_map]; exact Or.inr ⟨q, hq, rfl⟩)
-        rwa [(hLq q hq).1] at this
-      have hsc : ∀ c' ∈ cs, CompAt bs f₁ h₁ (shape.locations.getD c'.1 default) (shape.slotInfo.getD c'.1 default) c'.2.1
-          c'.2.2 := by
-        intro c' hc'
-        rw [← hLs] at hc'
-        obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hc'
-        exact (hLq q hq).2 bs (hsq q hq)
-      refine MSim.tick_done H.notHalted (Runs.seq hr₁ (Runs.skip _ _)) rfl (by simp [Exp.exec, Tick.cost])
-        hb₁ ⟨bs, ?_, hs0, hsc⟩
-        (fun x hx => hout₁' x (by unfold Prot at hx; omega) hx.2.1)
-      refine hbuild _ _ hbl (by rw [hnone]; trivial) ?_
-      rw [hplan]
-      refine ⟨fun o ho => ?_, hLa bs hsq⟩
-      simp only [List.mem_singleton] at ho; subst ho
-      rw [hf0, hs0]
-      have := hargs.1 0 (by simp)
-      rw [← hf0, slice_full _ _ (rd_length _ _ _)] at this
-      rw [← hf0]; exact this
+    | some code => exact msound_mk_copy c args H hfc hcc
+    | none => exact msound_mk_args c args H hfc hcc
+  | whole x => have hC := H.conf; simp [Exp.Conf] at hC
+  | word K => exact msound_mk_word c args H
+  | split f0 cs => exact msound_mk_split c args H
 
 /-! ## `Slots` -/
 

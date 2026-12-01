@@ -2125,6 +2125,153 @@ def FrameShape.refCallee (shape : FrameShape) {varTypes ps os : List Ty} (args :
 local macro "omega_callee" : tactic =>
   `(tactic| first | omega | (simp only [FrameShape.refCallee] at *; omega))
 
+/-- Proof-only evidence: the static facts about a reference call's arguments that the soundness
+case derives once from its hypotheses. Each argument is well formed for the caller's storage, its
+slice views go only to a callee that uses them through their elements, and the arguments the callee
+takes as words are words under the call's convention. -/
+structure CallRefArgFacts {varTypes ps os : List Ty} {r : Ty} (shape : FrameShape) (env : Env varTypes)
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) : Prop where
+  /-- every argument place is well formed for the caller's variables -/
+  good : RArgs.Good shape.locations shape.slotInfo env args
+  /-- every argument that views an extern-owned buffer can be passed -/
+  extOk : RArgs.ExtOk shape.slotInfo args
+  /-- the callee uses each view argument only through its elements, and hands a mutable one back
+  with the occupancy it came with -/
+  views : ∀ (i : Nat) (m : Bool), (i, m) ∈ args.views 0 → body.VSafe i (callTl r args) = true ∧
+    (m = true → body.HBv i ((args.mutIdx 0).filter (i < ·)) = true)
+  /-- the call's convention fits the arguments' storage -/
+  conv : RArgs.ConvOk shape.slotInfo env args (callConv body args)
+  /-- the parameters the callee takes as words are word arguments under the convention -/
+  wordOk : RArgs.WordOk (RArgs.wp body args) args (callConv body args) 0
+
+/-- A reference call whose arguments the checker accepted has the static facts `CallRefArgFacts`
+in every state satisfying its hypotheses. -/
+theorem CallRefArgFacts.of {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
+    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
+    (H : MHyp run (.callRefB name req body args k) tm shape d env f h w)
+    (hm : args.memOk = true) (hvw : args.viewsOk body = true) : CallRefArgFacts shape env body args := by
+  have hg := args.good_of (locs := shape.locations) hm H.lawful.1 H.safe.1 (fun i H' h' => (H.hole i H' h').1)
+    fun i hs => by have := (H.sl.na i hs).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1
+  have hxo : args.ExtOk shape.slotInfo := RArgs.extOk_of H.lay H.vs args 0 fun i h => by
+    simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1
+  refine ⟨hg, hxo, ?_, args.convOk_of H.lay H.envRel _ 0 hg hxo (by
+    simp only [RArgs.viewsOk, Bool.and_eq_true] at hvw; exact hvw.2), fun i hi => ?_⟩
+  · intro i m hm
+    simp only [RArgs.viewsOk, Bool.and_eq_true] at hvw
+    have := List.all_eq_true.mp hvw.1 _ hm
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at this
+    exact ⟨this.1, fun e => this.2.resolve_left (by simp [e])⟩
+  · simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.or_eq_true, Bool.and_eq_true,
+      Bool.not_eq_true'] at hi
+    rcases hi with hi | hi
+    · exact .inl ⟨hi.1.1.2, hi.2⟩
+    · exact .inr ⟨hi.1.2, hi.2⟩
+
+/-- Proof-only evidence: the state after a reference call's argument code, which copies the owned
+arguments into the callee's region at the watermark and loads the word arguments into slots. The
+frame base and the memory outside that region are unchanged, the caller's variables are still
+represented, and the region with the slots represents the callee's parameters. -/
+structure CallRefPassed (run : RunSetting) {varTypes ps os : List Ty} {r : Ty} (shape : FrameShape)
+    (env : Env varTypes) (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
+    (f : Frame) (h : Heap) (f₁ : Frame) (h₁ : Heap) : Prop where
+  /-- the argument code runs from `f, h` to `f₁, h₁` -/
+  runs : Runs run (rargsPass (args.wp body) args (callConv body args) shape.locations shape.frameBytes)
+    f h f₁ h₁
+  /-- the base pointer is unchanged -/
+  basePtr : f₁ BP = f BP
+  /-- memory outside the callee's argument region is unchanged -/
+  outside : ∀ (a : Nat), a < UInt64.size →
+    ¬InR (shape.frameBase + shape.frameBytes) (args.frame (callConv body args)) a →
+    h₁ (UInt64.ofNat a) = h (UInt64.ofNat a)
+  /-- memory still represents the caller's variables -/
+  heapRep : MEnvRel h₁ shape.frameBase env shape.locations shape.slotInfo
+  /-- the argument region represents the callee's parameters that live in memory -/
+  calleeRep : MEnvRel h₁ (shape.frameBase + shape.frameBytes) (args.denote env)
+    (slotW (RArgs.wp body args) (args.locs (callConv body args) 0) 0)
+    (RArgs.semS (shape.frameBase + shape.frameBytes) shape.slotInfo env args (callConv body args) 0)
+  /-- the slots hold the word arguments -/
+  words : RArgs.Words (RArgs.wp body args) env shape.slotInfo f₁ args 0
+
+/-- A reference call's argument code runs to a state `CallRefPassed`. It copies the owned
+arguments with `rargsCopy_runs` and then loads the words with `rargsWords_runs`. -/
+theorem callRef_pass {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
+    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
+    (H : MHyp run (.callRefB name req body args k) tm shape d env f h w)
+    (F : CallRefArgFacts shape env body args) :
+    ∃ (f₁ : Frame) (h₁ : Heap), CallRefPassed run shape env body args f h f₁ h₁ := by
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
+  simp only [Exp.memNeed] at hb hbL
+  have hmb := Nat.le_max_left body.memNeed k.memNeed
+  obtain ⟨f₀, h₁, hr₀, hb₀, hout₁, hrel⟩ := rargsCopy_runs (run := run) (args.wp body) H.lay H.above args (callConv body args) 0 0
+    f h F.wordOk H.bpOk H.envRel H.sl.rel F.good F.extOk F.conv (by omega) (by omega)
+  simp only [Nat.add_zero] at hr₀ hout₁
+  have henv₁ : MEnvRel h₁ shape.frameBase env shape.locations shape.slotInfo :=
+    H.envRel.above H.lay fun x hx => hout₁ x (by omega) (by unfold InR; omega)
+  obtain ⟨f₁, hr₁', hb₁', -, hws⟩ := rargsWords_runs (run := run) (args.wp body)
+    H.lay hab ⟨hlo, by omega⟩ (by omega) args (callConv body args) 0 f₀ h₁ F.wordOk (fun i hi => by
+      simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.or_eq_true, Bool.and_eq_true,
+        decide_eq_true_eq] at hi
+      simp only [REXT, FR] at hi ⊢
+      rcases hi with ⟨⟨⟨h1, -⟩, -⟩, -⟩ | ⟨⟨h1, -⟩, -⟩ <;> omega)
+      (hb₀.trans H.bpOk) henv₁ (H.sl.rel.keep hr₀.keep) F.good F.extOk F.conv
+  exact ⟨f₁, h₁, Runs.seq hr₀ hr₁', hb₁'.trans hb₀, hout₁, henv₁, hrel, hws⟩
+
+/-- After a reference call's argument code, the callee's body meets its hypotheses `MHyp` in its
+frame at the watermark, entered with the arguments' words and with `RX` pointing at its region. -/
+theorem callRef_calleeHyp {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
+    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World} {f₁ : Frame} {h₁ : Heap}
+    (H : MHyp run (.callRefB name req body args k) tm shape d env f h w)
+    (hCb : body.Conf (callTl r args) = true) (F : CallRefArgFacts shape env body args)
+    (pass : CallRefPassed run shape env body args f h f₁ h₁) :
+    MHyp run body (callTl r args)
+      (shape.refCallee args (args.wp body) (callConv body args) env (args.frame (callConv body args) + r.size))
+      (args.frame (callConv body args)) (args.denote env)
+      (Frame.ofList ((callOps (args.wp body) ps).map
+        (Operand.eval (f₁.set RX (UInt64.ofNat (shape.frameBase + shape.frameBytes)))))) h₁ w := by
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
+  simp only [Exp.memNeed] at hb hbL
+  have hmb := Nat.le_max_left body.memNeed k.memNeed
+  have hg := F.good; have hxo := F.extOk; have hvw' := F.views; have hcv := F.conv; have hwo := F.wordOk
+  have hrel := pass.calleeRep
+  let P := args.frame (callConv body args)
+  let f₂ := f₁.set RX (UInt64.ofNat (shape.frameBase + shape.frameBytes))
+  have hRX : f₂ RX = UInt64.ofNat (shape.frameBase + shape.frameBytes) := by simp [f₂]
+  have hlay0 := rargs_lay H.lay H.envRel (args.wp body) args (callConv body args) 0 0 hwo hg hxo hcv
+    H.frozen.1 H.restr.1
+  simp only [Nat.zero_add] at hlay0
+  -- the callee's frame: its base pointer and its word parameters' words
+  have hws₂ : args.Words (args.wp body) env shape.slotInfo f₂ 0 := pass.words.congr fun j' _ => by
+    simp only [f₂]; exact Frame.set_ne _ _ (by simp only [REXT, RX]; omega)
+  have hfe := FEnvRel.rparams (shape.frameBase + shape.frameBytes) (args.wp body) f₂ (Frame.ofList ((callOps (args.wp body) ps).map
+    (Operand.eval f₂))) args (callConv body args) 0 0 hwo hws₂ fun i _ => callOps_frame _ _ _ i
+  exact
+  ⟨hCb, callTl_ok r args _, H.restr.2.1, H.lawful.2.1, H.frozen.2.1,
+    HoleAv.none_of (semS_hole args (callConv body args) 0), hlay0.mono (by omega_callee), by simp [Tl.dsz, FrameShape.refCallee],
+    by simp only [Tl.dsz]; exact hlay0.away (Nat.le_refl _), by omega_callee,
+    (by rw [callOps_BP]; exact hRX), hrel,
+    H.safe.2.2.1 _ _ H.safe.2.1, H.notHalted, by omega_callee, fun i hi => by
+      rcases semS_ext args (callConv body args) 0 i hcv hi with ⟨m, hm⟩ | hp | ⟨x, hxe, hv⟩
+      · exact (hvw' _ _ hm).1
+      · simpa using RArgs.conv_getD _ args 0 i hp
+      · have := H.vs x hxe
+        simp only [Exp.VSafe, Bool.and_eq_true] at this
+        rcases hv _ _ 0 this.1 with h' | h'
+        · simpa using h'
+        · simp only [Nat.zero_add, Bool.and_eq_true] at h'; exact h'.1,
+    ⟨SlotsOk.slotW _ _ 0 (args.locs_base? _ 0), hfe, fun i hi =>
+      ⟨by have := slotW_slot _ _ 0 i (args.locs_base? _ 0) hi
+          have ho := args.slotW_isSlot _ 0 0 hwo i hi
+          simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.or_eq_true, Bool.and_eq_true,
+            Bool.not_eq_true'] at this
+          rcases this with h' | h'
+          · exact h'.1.2
+          · exact absurd ho (by rw [owns_getD_of h'.1.2]; decide),
+        by simp [Tl.vars]⟩⟩,
+    by omega_callee, RArgs.semS_above (fun p => hab.root H.lay p) (by omega_callee) args _ _⟩
+
 /-- The case of a reference call. The owned arguments are passed by copy or as words and the
 references as one or two addresses or as words, by the callee's convention. The callee runs in its
 region at the watermark, updating the `&mut` argument places and handing them back in place, and the
@@ -2141,81 +2288,21 @@ theorem msound_callRef {varTypes ps os : List Ty} {r u : Ty} (name : String) (re
   have hmb := Nat.le_max_left body.memNeed k.memNeed
   have hmk := Nat.le_max_right body.memNeed k.memNeed
   have hlen := H.lay.length
-  have hg := args.good_of (locs := shape.locations) hm H.lawful.1 H.safe.1 (fun i H' h' => (H.hole i H' h').1)
-    fun i hs => by have := (H.sl.na i hs).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1
-  have hxo : args.ExtOk shape.slotInfo := RArgs.extOk_of H.lay H.vs args 0 fun i h => by
-    simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1
-  have hvw' : ∀ i m, (i, m) ∈ args.views 0 → body.VSafe i (callTl r args) = true ∧
-      (m = true → body.HBv i ((args.mutIdx 0).filter (i < ·)) = true) := by
-    intro i m hm
-    simp only [RArgs.viewsOk, Bool.and_eq_true] at hvw
-    have := List.all_eq_true.mp hvw.1 _ hm
-    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at this
-    exact ⟨this.1, fun e => this.2.resolve_left (by simp [e])⟩
-  have hcv : args.ConvOk shape.slotInfo env (callConv body args) := args.convOk_of H.lay H.envRel _ 0 hg hxo (by
-    simp only [RArgs.viewsOk, Bool.and_eq_true] at hvw; exact hvw.2)
+  -- the static facts, then the argument code
+  have F := CallRefArgFacts.of H hm hvw
+  have hg := F.good; have hxo := F.extOk; have hvw' := F.views; have hcv := F.conv; have hwo := F.wordOk
   let P := args.frame (callConv body args)
-  have hwo : args.WordOk (args.wp body) (callConv body args) 0 := fun i hi => by
-    simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.or_eq_true, Bool.and_eq_true,
-      Bool.not_eq_true'] at hi
-    rcases hi with hi | hi
-    · exact .inl ⟨hi.1.1.2, hi.2⟩
-    · exact .inr ⟨hi.1.2, hi.2⟩
-  obtain ⟨f₀, h₁, hr₀, hb₀, hout₁, hrel⟩ := rargsCopy_runs (run := run) (args.wp body) H.lay H.above args (callConv body args) 0 0
-    f h hwo H.bpOk H.envRel H.sl.rel hg hxo hcv (by omega) (by omega)
-  simp only [Nat.add_zero] at hr₀ hout₁
-  have henv₁ : MEnvRel h₁ shape.frameBase env shape.locations shape.slotInfo :=
-    H.envRel.above H.lay fun x hx => hout₁ x (by omega) (by unfold InR; omega)
-  obtain ⟨f₁, hr₁', hb₁', -, hws⟩ := rargsWords_runs (run := run) (args.wp body)
-    H.lay hab ⟨hlo, by omega⟩ (by omega) args (callConv body args) 0 f₀ h₁ hwo (fun i hi => by
-      simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.or_eq_true, Bool.and_eq_true,
-        decide_eq_true_eq] at hi
-      simp only [REXT, FR] at hi ⊢
-      rcases hi with ⟨⟨⟨h1, -⟩, -⟩, -⟩ | ⟨⟨h1, -⟩, -⟩ <;> omega)
-      (hb₀.trans H.bpOk) henv₁ (H.sl.rel.keep hr₀.keep) hg hxo hcv
-  have hr₁ : Runs run (rargsPass (args.wp body) args (callConv body args) shape.locations shape.frameBytes) f h f₁ h₁ :=
-    Runs.seq hr₀ hr₁'
-  have hb₁ : f₁ BP = f BP := hb₁'.trans hb₀
+  obtain ⟨f₁, h₁, pass⟩ := callRef_pass H F
+  have hr₁ := pass.runs; have hb₁ := pass.basePtr; have hout₁ := pass.outside
+  have henv₁ := pass.heapRep
   let f₂ := f₁.set RX (UInt64.ofNat (shape.frameBase + shape.frameBytes))
   have hf₂ : f₂ BP = UInt64.ofNat shape.frameBase := by
     simp only [f₂, Frame.set, show (BP = RX) = False by decide, ite_false]; rw [hb₁, H.bpOk]
   have hrun₂ : Runs run (.bin .add RX (.slot BP) (.imm (UInt64.ofNat shape.frameBytes))) f₁ h₁ f₂ h₁ :=
     Runs.congr (Runs.bin _ _ _ _ _ _) (by
       simp only [f₂, eval_slot, eval_imm, BinOp.eval, hb₁, H.bpOk, ofNat_add_ofNat]) rfl
-  have hRX : f₂ RX = UInt64.ofNat (shape.frameBase + shape.frameBytes) := by simp [f₂]
-  have hlay0 := rargs_lay H.lay H.envRel (args.wp body) args (callConv body args) 0 0 hwo hg hxo hcv
-    H.frozen.1 H.restr.1
-  simp only [Nat.zero_add] at hlay0
-  -- the callee's frame: its base pointer and its word parameters' words
-  have hws₂ : args.Words (args.wp body) env shape.slotInfo f₂ 0 := hws.congr fun j' _ => by
-    simp only [f₂]; exact Frame.set_ne _ _ (by simp only [REXT, RX]; omega)
-  have hfe := FEnvRel.rparams (shape.frameBase + shape.frameBytes) (args.wp body) f₂ (Frame.ofList ((callOps (args.wp body) ps).map
-    (Operand.eval f₂))) args (callConv body args) 0 0 hwo hws₂ fun i _ => callOps_frame _ _ _ i
-  have hcallee := ihb.app (run := run) (shape := shape.refCallee args (args.wp body) (callConv body args) env (P + r.size)) (d := P)
-    (env := args.denote env) (h := h₁)
-    ⟨hCb, callTl_ok r args _, H.restr.2.1, H.lawful.2.1, H.frozen.2.1,
-      HoleAv.none_of (semS_hole args (callConv body args) 0), hlay0.mono (by omega_callee), by simp [Tl.dsz, FrameShape.refCallee],
-      by simp only [Tl.dsz]; exact hlay0.away (Nat.le_refl _), by omega_callee,
-      (by rw [callOps_BP, hRX]; try rfl), hrel,
-      H.safe.2.2.1 _ _ H.safe.2.1, H.notHalted, by omega_callee, fun i hi => by
-        rcases semS_ext args (callConv body args) 0 i hcv hi with ⟨m, hm⟩ | hp | ⟨x, hxe, hv⟩
-        · exact (hvw' _ _ hm).1
-        · simpa using RArgs.conv_getD _ args 0 i hp
-        · have := H.vs x hxe
-          simp only [Exp.VSafe, Bool.and_eq_true] at this
-          rcases hv _ _ 0 this.1 with h' | h'
-          · simpa using h'
-          · simp only [Nat.zero_add, Bool.and_eq_true] at h'; exact h'.1,
-      ⟨SlotsOk.slotW _ _ 0 (args.locs_base? _ 0), hfe, fun i hi =>
-        ⟨by have := slotW_slot _ _ 0 i (args.locs_base? _ 0) hi
-            have ho := args.slotW_isSlot _ 0 0 hwo i hi
-            simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.or_eq_true, Bool.and_eq_true,
-              Bool.not_eq_true'] at this
-            rcases this with h' | h'
-            · exact h'.1.2
-            · exact absurd ho (by rw [owns_getD_of h'.1.2]; decide),
-          by simp [Tl.vars]⟩⟩,
-      by omega_callee, RArgs.semS_above (fun p => hab.root H.lay p) (by omega_callee) args _ _⟩
+  -- the callee runs from its hypotheses
+  have hcallee := ihb.app (callRef_calleeHyp H hCb F pass)
     (.ret [] 0 f₂ :: .seq (lowerM k tm.up ⟨.own (shape.frameBytes + P) :: shape.locations, shape.frameBytes + P + r.size, d⟩) :: kk)
     (c + (Tick.callR args.depth args.refs args.ownWords).cost run.costModel)
   -- the write-back conditions of the slice arguments

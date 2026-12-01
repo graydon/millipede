@@ -1104,6 +1104,81 @@ theorem pair_set_field {varTypes : List Ty} {s t : Ty} (m : Mem s varTypes) (l :
       rw [hout _ (hsing.lt (SI.In_at (by rw [hsz]; omega))) (hout' i hi hin)]
       exact hm i (by rw [hsz]; omega) ‹_›
 
+/-- The claim of `place_set` for one place `p`: when `p` is a contiguous lawful place of a writable
+root in memory, bytes that represent `v` written over its range and nowhere else below `bp + n`
+represent the environment in which `p` holds `v`. -/
+def PlaceSetClaim {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) (S : List SI)
+    (W : List Bool) (n bp : Nat) (env : Env varTypes) (h h' : Heap) : Prop :=
+  p.contig = true → p.Lawful → p.ok env → W.getD p.root false = true → p.ExtOk S →
+    (locs.getD p.root default).isSlot = false →
+    ∀ (v : t.carrier),
+    (∀ a, a < bp + n → ¬ InR (placeA p S env) t.size a →
+      h' (UInt64.ofNat a) = h (UInt64.ofNat a)) →
+    Data.reprBytes v (rd h' (placeA p S env) t.size) → MEnvRel h' bp (p.set env v) locs S
+
+/-- Writing a cell of a `Slots` place: `place_set` holds for the cell when it holds for the
+`Slots` value. A cell reached through a view is written with `view_set_cell`; otherwise the bytes of
+the whole value are the old ones with the cell's patched in, and the claim for the value applies. -/
+theorem place_set_slot {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool}
+    {n bp : Nat} {env : Env varTypes} {h : Heap} (henv : MEnvRel h bp env locs S)
+    (hl : Lay bp n varTypes locs S W) (hbn : bp + n ≤ UInt64.size) (h' : Heap) {t' : Ty} {n' : Nat}
+    [Inhabited t'.carrier] {p : Place varTypes (t'.slots n')} {i : Atom varTypes .usize}
+    (ih : PlaceSetClaim p locs S W n bp env h h') : PlaceSetClaim (p.slot i) locs S W n bp env h h' := by
+  intro hc hL hok hW hpv hns
+  intro v hout hv
+  have hfull := hok.2
+  by_cases hpv' : p.ExtOk S
+  · have hg := place_get p hc hL hok.1 henv hl (fun H hH => by
+      rw [(hl.root p).2.2.1 hW] at hH; cases hH) hpv' hns
+    generalize hjj : (i.denote env).toNat = j at hfull
+    have hj : j < n' := by
+      rcases Nat.lt_or_ge j n' with hj | hj
+      · exact hj
+      · exfalso; simp [Slots.isFull, Slots.cell, vget, Nat.not_lt.mpr hj] at hfull
+    have hA : placeA (p.slot i) S env = placeA p S env + j * t'.size := by
+      simp [placeA, hjj]
+    rw [hA] at hout hv
+    have hjb : j * t'.size + t'.size ≤ n' * t'.size := by
+      rw [← Nat.succ_mul]; exact Nat.mul_le_mul_right _ hj
+    show MEnvRel h' bp (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some v))) locs S
+    rw [hjj]
+    have hsz : (Ty.slots t' n').size = n' * t'.size := rfl
+    refine ih hc hL hok.1 hW hpv' hns _
+      (fun a ha hn => hout a ha (by unfold InR at hn ⊢; omega)) ⟨rd_length _ _ _, fun k hk => ?_⟩
+    show Slots.cellRepr _ (slice (rd h' (placeA p S env) (n' * t'.size)) (k * t'.size) t'.size)
+    have hkb : k * t'.size + t'.size ≤ n' * t'.size := by
+      rw [← Nat.succ_mul]; exact Nat.mul_le_mul_right _ hk
+    rw [← rd_slice _ _ _ _ _ hkb]
+    simp only [Slots.setCell, Slots.cells, vset, hj, ↓reduceDIte]
+    erw [Vector.getElem_set hj hk]
+    split
+    · rename_i hjk; subst hjk; exact hv
+    · rename_i hjk
+      have hk' : k ≠ j := fun e => hjk e.symm
+      have e1 : rd h' (placeA p S env + k * t'.size) t'.size =
+          rd h (placeA p S env + k * t'.size) t'.size := rd_congr fun x hx => by
+        refine hout _ (by omega) ?_
+        rintro ⟨h1, h2⟩
+        have := elem_disj_of_ne (A := 0) (sz := t'.size) hk'; unfold Disj at this; omega
+      rw [e1, rd_slice _ _ (n' * t'.size) _ _ hkb]
+      exact hg.2.2 k hk
+  · -- the parent is a view as a whole, so the place is an element of a view
+    have hp : p.isVarAt p.root = true := by
+      cases h : p.isVarAt p.root with
+      | true => rfl
+      | false => exact absurd (Or.inr h) hpv'
+    obtain ⟨m, rfl⟩ := p.eq_var_of_isVarAt hp
+    have he : ∃ e, (S.getD m.idx default).ext = some e := by
+      cases he : (S.getD m.idx default).ext with
+      | none => exact absurd (Or.inl he) hpv'
+      | some e => exact ⟨e, rfl⟩
+    obtain ⟨e, he⟩ := he
+    have hA : placeA (Place.slot (.var m) i) S env =
+        (S.getD m.idx default).A + (i.denote env).toNat * t'.size := by
+      simp [placeA]
+    rw [hA] at hout hv
+    exact view_set_cell m he hfull henv hl hW hbn v hout hv
+
 /-- Writing a place of a writable root: bytes that represent `v`, written over the place's range
 and nowhere else, represent the environment in which the place holds `v`. A view is written only
 through its elements and a pair reference only through its fields. -/
@@ -1187,59 +1262,7 @@ theorem place_set {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {locs : L
       rw [e1, rd_slice _ _ (n' * t'.size) _ _ hkb]
       exact hg.2.2 k hk
   | @slot t' n' _ p i ih =>
-    intro v hout hv
-    have hfull := hok.2
-    by_cases hpv' : p.ExtOk S
-    · have hg := place_get p hc hL hok.1 henv hl (fun H hH => by
-        rw [(hl.root p).2.2.1 hW] at hH; cases hH) hpv' hns
-      generalize hjj : (i.denote env).toNat = j at hfull
-      have hj : j < n' := by
-        rcases Nat.lt_or_ge j n' with hj | hj
-        · exact hj
-        · exfalso; simp [Slots.isFull, Slots.cell, vget, Nat.not_lt.mpr hj] at hfull
-      have hA : placeA (p.slot i) S env = placeA p S env + j * t'.size := by
-        simp [placeA, hjj]
-      rw [hA] at hout hv
-      have hjb : j * t'.size + t'.size ≤ n' * t'.size := by
-        rw [← Nat.succ_mul]; exact Nat.mul_le_mul_right _ hj
-      show MEnvRel h' bp (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some v))) locs S
-      rw [hjj]
-      have hsz : (Ty.slots t' n').size = n' * t'.size := rfl
-      refine ih hc hL hok.1 hW hpv' hns _
-        (fun a ha hn => hout a ha (by unfold InR at hn ⊢; omega)) ⟨rd_length _ _ _, fun k hk => ?_⟩
-      show Slots.cellRepr _ (slice (rd h' (placeA p S env) (n' * t'.size)) (k * t'.size) t'.size)
-      have hkb : k * t'.size + t'.size ≤ n' * t'.size := by
-        rw [← Nat.succ_mul]; exact Nat.mul_le_mul_right _ hk
-      rw [← rd_slice _ _ _ _ _ hkb]
-      simp only [Slots.setCell, Slots.cells, vset, hj, ↓reduceDIte]
-      erw [Vector.getElem_set hj hk]
-      split
-      · rename_i hjk; subst hjk; exact hv
-      · rename_i hjk
-        have hk' : k ≠ j := fun e => hjk e.symm
-        have e1 : rd h' (placeA p S env + k * t'.size) t'.size =
-            rd h (placeA p S env + k * t'.size) t'.size := rd_congr fun x hx => by
-          refine hout _ (by omega) ?_
-          rintro ⟨h1, h2⟩
-          have := elem_disj_of_ne (A := 0) (sz := t'.size) hk'; unfold Disj at this; omega
-        rw [e1, rd_slice _ _ (n' * t'.size) _ _ hkb]
-        exact hg.2.2 k hk
-    · -- the parent is a view as a whole, so the place is an element of a view
-      have hp : p.isVarAt p.root = true := by
-        cases h : p.isVarAt p.root with
-        | true => rfl
-        | false => exact absurd (Or.inr h) hpv'
-      obtain ⟨m, rfl⟩ := p.eq_var_of_isVarAt hp
-      have he : ∃ e, (S.getD m.idx default).ext = some e := by
-        cases he : (S.getD m.idx default).ext with
-        | none => exact absurd (Or.inl he) hpv'
-        | some e => exact ⟨e, rfl⟩
-      obtain ⟨e, he⟩ := he
-      have hA : placeA (Place.slot (.var m) i) S env =
-          (S.getD m.idx default).A + (i.denote env).toNat * t'.size := by
-        simp [placeA]
-      rw [hA] at hout hv
-      exact view_set_cell m he hfull henv hl hW hbn v hout hv
+    exact place_set_slot henv hl hbn h' ih hc hL hok hW hpv hns
   | range => simp [Place.contig] at hc
   | pair2 => simp [Place.contig] at hc
   | rangeS => simp [Place.contig] at hc

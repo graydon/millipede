@@ -259,6 +259,17 @@ def MSoundAt (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTyp
       (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable)
       (e.exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable)
 
+/-- The simulation `MSoundAt` asks of a term `e` in tail mode `tm` from one start state, so that a
+case of the soundness proof can be a lemma that concludes it from `MHyp`. The binders are those of
+`MSoundAt`, and `MSoundAt run e` unfolds to `MHyp run e tm shape d env f h w → MSimFrom …`. -/
+def MSimFrom (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (tm : Tl)
+    (shape : FrameShape) (d : Nat) (env : Env varTypes) (k : List Kont) (f : Frame) (h : Heap)
+    (w : World) (c : Nat) : Prop :=
+  MSim run ⟨lowerM e tm (shape.code d), k, f, h, w, c⟩ k
+    (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+    (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable)
+    (e.exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable)
+
 /-- The static facts about a term `k` in the same context as a term `e₀`, which `e₀`'s hypotheses
 pass on to `k` when `k` runs in `e₀`'s place. The term `k` conforms to `e₀`'s tail mode, avoids
 every loan that `e₀` avoids and needs no more memory than `e₀`. When the last three fields are left

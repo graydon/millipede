@@ -320,6 +320,81 @@ def MemIn (D : UInt64) (M : Nat) (s : Flat.State) : Prop :=
   | .ext _ _ _ args _ => extMemOk D M s.frame args = true
   | _ => True
 
+/-- The claim of `sim_step_path` for a Flat state `s` whose successor is `next`: from the Lin state
+`t`, Lin takes `n` steps to a state related to `next`, the measure decreases if `n = 0`, and Lin makes
+no call on the way unless `s` is a call, which Lin matches by one instruction. -/
+def StepMatch (costModel : CostModel) (D : UInt64) (oracle : Oracle) (P : Prog) (s next : Flat.State)
+    (t : State) : Prop :=
+  ∃ n t', Steps costModel D P oracle t n t' ∧ Rel P next t' ∧
+    (0 < n ∨ measure next < measure s) ∧
+    (NoCall costModel D P oracle t n ∨
+      (∃ name fr mem body ret args d, s.cur = .call name fr mem body ret args d) ∧ n = 1)
+
+/-- A Flat `skip` is matched. Lin jumps to the code of the continuation's next frame and, when
+that frame ends the function, a loop's iteration or a call, runs its one instruction: the stop, the
+loop's test or the return. -/
+theorem sim_step_skip (costModel : CostModel) (D : UInt64) (oracle : Oracle) (P : Prog)
+    {kont : List Kont} {fn pc : Nat} {tframe : Flat.Frame} {stk : List Act} {tmem : Flat.Heap}
+    {tworld : World} {tclock : Nat} (hh : tworld.halted = false) (hv : ∃ f, P.funs[fn]? = some f)
+    (hk : MatchK P fn kont (pc + Stmt.len Stmt.skip) stk) :
+    StepMatch costModel D oracle P ⟨.skip, kont, tframe, tmem, tworld, tclock⟩
+      (Flat.exec1 costModel D oracle ⟨.skip, kont, tframe, tmem, tworld, tclock⟩)
+      ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ := by
+  have stepAt' : ∀ {pc' : Nat} {stk' : List Act} {i : Instr}, CodeAt P fn pc' [i] →
+      i.memOk D P.mem tframe = true →
+      ∃ fnr, step costModel D P oracle ⟨fn, pc', tframe, stk', tmem, tworld, tclock⟩ =
+        exec costModel D oracle fnr i ⟨fn, pc', tframe, stk', tmem, tworld, tclock⟩ :=
+    fun hc hm => step_single (t := ⟨fn, _, tframe, _, tmem, tworld, tclock⟩) hh hc hm
+  unfold StepMatch
+  cases kont with
+  | nil =>
+    obtain ⟨n, pc', hn, hnc, hstk, hj⟩ := 
+      hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
+        hh
+    subst hstk
+    obtain ⟨fnr, hs⟩ := stepAt' (stk' := []) hj rfl
+    refine ⟨n + 1, _, hn.trans (Steps.one (by rw [hs]; rfl)), ?_, Or.inl (Nat.succ_pos _),
+      Or.inl (hnc.trans hn (NoCall.at hj (by intro _ _ _ h; cases h)))⟩
+    exact ⟨rfl, rfl, rfl, rfl, Compiled.skip hv _, MatchK.stop hj⟩
+  | cons k₀ k =>
+    cases k₀ with
+    | seq b =>
+      obtain ⟨n, pc', hn, hnc, hb, hk'⟩ := 
+        hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
+          hh
+      refine ⟨n, _, hn, ⟨rfl, rfl, rfl, rfl, hb, hk'⟩, Or.inr ?_, Or.inl hnc⟩
+      simp only [Flat.exec1, measure, kontSize, Stmt.size]; omega
+    | loop pre c body =>
+      obtain ⟨n, pc', hn, hnc, L, hpc, hW, hk'⟩ := 
+        hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
+          hh
+      obtain ⟨_, hjz, hbody, hjmp⟩ := hW.while
+      rw [← hpc] at hjz
+      obtain ⟨fnr, hs⟩ := stepAt' hjz rfl
+      refine ⟨n + 1, _, hn.trans (Steps.one (by rw [hs]; rfl)), ?_, Or.inl (Nat.succ_pos _),
+        Or.inl (hnc.trans hn (NoCall.at hjz (by intro _ _ _ h; cases h)))⟩
+      simp only [Flat.exec1]
+      by_cases hc0 : c.eval tframe = 0
+      · simp only [hc0, ite_true]
+        exact ⟨rfl, rfl, rfl, rfl, Compiled.skip hv _, hk'⟩
+      · simp only [hc0, ite_false]
+        refine ⟨rfl, rfl, rfl, rfl, by rw [hpc]; exact hbody, ?_⟩
+        refine MatchK.jmp (l := L) (by rw [hpc]; exact hjmp) (MatchK.seq hW hk')
+    | ret ops d saved =>
+      obtain ⟨n, pc', hn, hnc, fnr, g, rpc, st, hfn, hret, hcode, hstk, hk'⟩ :=
+        hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl
+          rfl hh
+      subst hstk
+      obtain ⟨fn', hfn', hi⟩ := hcode.fetch1
+      rw [hfn] at hfn'; cases hfn'
+      have hs := step_fetch (costModel := costModel) (D := D) (oracle := oracle) 
+        (s := ⟨fn, pc', tframe, ⟨g, rpc, saved, d⟩ :: st, tmem, tworld, tclock⟩)
+        hh hfn hi rfl
+      refine ⟨n + 1, _, hn.trans (Steps.one (by rw [hs]; rfl)), ?_, Or.inl (Nat.succ_pos _),
+        Or.inl (hnc.trans hn (NoCall.at hcode (by intro _ _ _ h; cases h)))⟩
+      simp only [Flat.exec1]
+      exact ⟨by simp [hret], rfl, rfl, rfl, Compiled.skip hk'.valid _, hk'⟩
+
 /-- One Flat step is matched. From related states, Lin takes `n` steps to a state related to
 Flat's successor, and if `n = 0` the measure decreases. The Flat state's memory access, if any,
 must lie in `P`'s data region. Lin makes no call on the way unless the Flat step is a call, which
@@ -357,54 +432,7 @@ theorem sim_step_path (costModel : CostModel) (D : UInt64) (oracle : Oracle) (P 
     fun hc hm => step_single (t := ⟨fn, _, tframe, _, tmem, tworld, tclock⟩) hh hc hm
   cases cur with
   | skip =>
-    cases kont with
-    | nil =>
-      obtain ⟨n, pc', hn, hnc, hstk, hj⟩ := 
-        hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
-          hh
-      subst hstk
-      obtain ⟨fnr, hs⟩ := stepAt' (stk' := []) hj rfl
-      refine ⟨n + 1, _, hn.trans (Steps.one (by rw [hs]; rfl)), ?_, Or.inl (Nat.succ_pos _),
-        Or.inl (hnc.trans hn (NoCall.at hj (by intro _ _ _ h; cases h)))⟩
-      exact ⟨rfl, rfl, rfl, rfl, Compiled.skip hv _, MatchK.stop hj⟩
-    | cons k₀ k =>
-      cases k₀ with
-      | seq b =>
-        obtain ⟨n, pc', hn, hnc, hb, hk'⟩ := 
-          hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
-            hh
-        refine ⟨n, _, hn, ⟨rfl, rfl, rfl, rfl, hb, hk'⟩, Or.inr ?_, Or.inl hnc⟩
-        simp only [Flat.exec1, measure, kontSize, Stmt.size]; omega
-      | loop pre c body =>
-        obtain ⟨n, pc', hn, hnc, L, hpc, hW, hk'⟩ := 
-          hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl rfl
-            hh
-        obtain ⟨_, hjz, hbody, hjmp⟩ := hW.while
-        rw [← hpc] at hjz
-        obtain ⟨fnr, hs⟩ := stepAt' hjz rfl
-        refine ⟨n + 1, _, hn.trans (Steps.one (by rw [hs]; rfl)), ?_, Or.inl (Nat.succ_pos _),
-          Or.inl (hnc.trans hn (NoCall.at hjz (by intro _ _ _ h; cases h)))⟩
-        simp only [Flat.exec1]
-        by_cases hc0 : c.eval tframe = 0
-        · simp only [hc0, ite_true]
-          exact ⟨rfl, rfl, rfl, rfl, Compiled.skip hv _, hk'⟩
-        · simp only [hc0, ite_false]
-          refine ⟨rfl, rfl, rfl, rfl, by rw [hpc]; exact hbody, ?_⟩
-          refine MatchK.jmp (l := L) (by rw [hpc]; exact hjmp) (MatchK.seq hW hk')
-      | ret ops d saved =>
-        obtain ⟨n, pc', hn, hnc, fnr, g, rpc, st, hfn, hret, hcode, hstk, hk'⟩ :=
-          hk.unjmp (costModel := costModel) (D := D) (oracle := oracle) ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩ rfl rfl
-            rfl hh
-        subst hstk
-        obtain ⟨fn', hfn', hi⟩ := hcode.fetch1
-        rw [hfn] at hfn'; cases hfn'
-        have hs := step_fetch (costModel := costModel) (D := D) (oracle := oracle) 
-          (s := ⟨fn, pc', tframe, ⟨g, rpc, saved, d⟩ :: st, tmem, tworld, tclock⟩)
-          hh hfn hi rfl
-        refine ⟨n + 1, _, hn.trans (Steps.one (by rw [hs]; rfl)), ?_, Or.inl (Nat.succ_pos _),
-          Or.inl (hnc.trans hn (NoCall.at hcode (by intro _ _ _ h; cases h)))⟩
-        simp only [Flat.exec1]
-        exact ⟨by simp [hret], rfl, rfl, rfl, Compiled.skip hk'.valid _, hk'⟩
+    exact sim_step_skip costModel D oracle P hh hv hk
   | seq a b =>
     obtain ⟨ha, hb⟩ := hcur.seq
     refine ⟨0, _, rfl, ⟨rfl, rfl, rfl, rfl, ha, MatchK.seq hb ?_⟩, Or.inr ?_, Or.inl NoCall.zero⟩

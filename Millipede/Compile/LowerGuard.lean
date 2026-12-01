@@ -86,6 +86,77 @@ theorem checkLt_runs {varTypes : List Ty} (i : Atom varTypes .usize) {locs : Lis
     rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide), hY, ult_bword _ hn, bword_and]
   · intro x h1 h2; simp [Frame.set, h1, h2]
 
+/-- The claim of `placeCheck_runs` for one place `p`: from a frame holding the base pointer and
+representing the slot-resident variables, the place's run-time check computes `Place.check` into
+`RY` and leaves memory and the base pointer unchanged. -/
+def PlaceCheckRuns (run : RunSetting) {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
+    (locs : List Loc) (S : List SI) (bp : Nat) (env : Env varTypes) (h : Heap) : Prop :=
+  ∀ (c : Stmt) (f : Frame), f BP = UInt64.ofNat bp → FEnvRel f env locs S →
+    placeCheck p locs = some c → p.IdxNH S →
+    ∃ f', Runs run c f h f' h ∧ f' BP = f BP ∧ f' RY = bword (p.check env)
+
+/-- The run-time check of a pair of elements `p[i], p[j]` runs the parent's check, if any, and
+then tests that both indices are in bounds and distinct, so `placeCheck_runs` holds for the pair
+when it holds for the parent. -/
+theorem placeCheck_pair2_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool}
+    {bp nn : Nat} {env : Env varTypes} {h : Heap}
+    (henv : MEnvRel h bp env locs S) (hl : Lay bp nn varTypes locs S W) (hnL : run.span.Covers bp (bp + nn))
+    (hnU : bp + nn ≤ UInt64.size) (hab : Above run.span.lo S) {t : Ty} {n : Nat} [Inhabited t.carrier]
+    {p : Place varTypes (.arr t n)} {i j : Atom varTypes .usize}
+    (ih : PlaceCheckRuns run p locs S bp env h) : PlaceCheckRuns run (p.pair2 i j) locs S bp env h := by
+  intro c f hf hfe hc hnh
+  simp only [placeCheck] at hc
+  split at hc
+  · rename_i hn
+    obtain ⟨c₀, h₀, rfl⟩ := Option.map_eq_some_iff.mp hc
+    obtain ⟨f₁, hr₁, hb₁, hy₁⟩ := ih c₀ f hf hfe h₀ hnh.1
+    have hfe₁ := hfe.keep hr₁.keep
+    have hr₂ := atomWord_usize (run := run) i RX
+      (hb₁.trans hf) henv hfe₁ hl hnh.2.1 hnL hnU hab
+    let f₂ := f₁.set RX (i.denote env)
+    have hr₃ := Runs.bin (run := run) .ult RX (.slot RX) (.imm (UInt64.ofNat n)) f₂ h
+    let f₃ := f₂.set RX (BinOp.ult.eval ((Operand.slot RX).eval f₂)
+      ((Operand.imm (UInt64.ofNat n)).eval f₂))
+    have hr₄ := Runs.bin (run := run) .band RY (.slot RY) (.slot RX) f₃ h
+    let f₄ := f₃.set RY (BinOp.band.eval ((Operand.slot RY).eval f₃) ((Operand.slot RX).eval f₃))
+    have hb₄ : f₄ BP = UInt64.ofNat bp := by simp [f₄, f₃, f₂, Frame.set, hb₁, hf]
+    have hy₄ : f₄ RY = bword (p.check env && decide ((i.denote env).toNat < n)) := by
+      simp only [f₄, f₃, f₂, Frame.set_same, eval_slot, eval_imm, BinOp.eval]
+      rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide), hy₁, ult_bword _ hn, bword_and]
+    have hfe₄ := hfe₁.keep (Runs.seq hr₂ (Runs.seq hr₃ hr₄)).keep
+    have hr₅ := atomWord_usize (run := run) j RX hb₄ henv hfe₄ hl hnh.2.2 hnL hnU hab
+    let f₅ := f₄.set RX (j.denote env)
+    have hr₆ := Runs.bin (run := run) .ult RX (.slot RX) (.imm (UInt64.ofNat n)) f₅ h
+    let f₆ := f₅.set RX (BinOp.ult.eval ((Operand.slot RX).eval f₅)
+      ((Operand.imm (UInt64.ofNat n)).eval f₅))
+    have hr₇ := Runs.bin (run := run) .band RY (.slot RY) (.slot RX) f₆ h
+    let f₇ := f₆.set RY (BinOp.band.eval ((Operand.slot RY).eval f₆) ((Operand.slot RX).eval f₆))
+    have hb₇ : f₇ BP = UInt64.ofNat bp := by simp [f₇, f₆, f₅, Frame.set, hb₄]
+    have hy₇ : f₇ RY = bword (p.check env && decide ((i.denote env).toNat < n) &&
+        decide ((j.denote env).toNat < n)) := by
+      simp only [f₇, f₆, f₅, Frame.set_same, eval_slot, eval_imm, BinOp.eval]
+      rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide), hy₄, ult_bword _ hn, bword_and]
+    have hfe₇ := hfe₄.keep (Runs.seq hr₅ (Runs.seq hr₆ hr₇)).keep
+    have hr₈ := atomWord_usize (run := run) i RX hb₇ henv hfe₇ hl hnh.2.1 hnL hnU hab
+    let f₈ := f₇.set RX (i.denote env)
+    have hb₈ : f₈ BP = UInt64.ofNat bp := by simp [f₈, Frame.set, hb₇]
+    have hr₉ := atomWord_usize (run := run) j RT hb₈ henv (hfe₇.keep hr₈.keep) hl hnh.2.2 hnL
+      hnU hab
+    let f₉ := f₈.set RT (j.denote env)
+    have hr₁₀ := Runs.bin (run := run) .ne RX (.slot RX) (.slot RT) f₉ h
+    let f₁₀ := f₉.set RX (BinOp.ne.eval ((Operand.slot RX).eval f₉) ((Operand.slot RT).eval f₉))
+    have hr₁₁ := Runs.bin (run := run) .band RY (.slot RY) (.slot RX) f₁₀ h
+    let f₁₁ := f₁₀.set RY (BinOp.band.eval ((Operand.slot RY).eval f₁₀)
+      ((Operand.slot RX).eval f₁₀))
+    refine ⟨f₁₁, Runs.seq hr₁ (Runs.seq hr₂ (Runs.seq hr₃ (Runs.seq hr₄ (Runs.seq hr₅
+      (Runs.seq hr₆ (Runs.seq hr₇ (Runs.seq hr₈ (Runs.seq hr₉ (Runs.seq hr₁₀ hr₁₁))))))))),
+      by simp [f₁₁, f₁₀, f₉, f₈, Frame.set, hb₇, hf], ?_⟩
+    simp only [f₁₁, f₁₀, f₉, f₈, Frame.set_same, eval_slot, BinOp.eval]
+    rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide),
+      hy₇, Frame.set_ne _ _ (by decide), Frame.set_same, ne_bword, bword_and]
+    simp only [Place.check, Bool.and_assoc]
+  · cases hc
+
 /-- The run-time check of a place computes `Place.check` into `RY` and leaves memory unchanged. -/
 theorem placeCheck_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {bp nn : Nat}
     {env : Env varTypes} {h : Heap}
@@ -153,58 +224,7 @@ theorem placeCheck_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W 
   | rangeS => intro c f _ _ hc; simp [placeCheck] at hc
   | pair2S => intro c f _ _ hc; simp [placeCheck] at hc
   | @pair2 t n _ p i j ih =>
-    intro c f hf hfe hc hnh
-    simp only [placeCheck] at hc
-    split at hc
-    · rename_i hn
-      obtain ⟨c₀, h₀, rfl⟩ := Option.map_eq_some_iff.mp hc
-      obtain ⟨f₁, hr₁, hb₁, hy₁⟩ := ih c₀ f hf hfe h₀ hnh.1
-      have hfe₁ := hfe.keep hr₁.keep
-      have hr₂ := atomWord_usize (run := run) i RX
-        (hb₁.trans hf) henv hfe₁ hl hnh.2.1 hnL hnU hab
-      let f₂ := f₁.set RX (i.denote env)
-      have hr₃ := Runs.bin (run := run) .ult RX (.slot RX) (.imm (UInt64.ofNat n)) f₂ h
-      let f₃ := f₂.set RX (BinOp.ult.eval ((Operand.slot RX).eval f₂)
-        ((Operand.imm (UInt64.ofNat n)).eval f₂))
-      have hr₄ := Runs.bin (run := run) .band RY (.slot RY) (.slot RX) f₃ h
-      let f₄ := f₃.set RY (BinOp.band.eval ((Operand.slot RY).eval f₃) ((Operand.slot RX).eval f₃))
-      have hb₄ : f₄ BP = UInt64.ofNat bp := by simp [f₄, f₃, f₂, Frame.set, hb₁, hf]
-      have hy₄ : f₄ RY = bword (p.check env && decide ((i.denote env).toNat < n)) := by
-        simp only [f₄, f₃, f₂, Frame.set_same, eval_slot, eval_imm, BinOp.eval]
-        rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide), hy₁, ult_bword _ hn, bword_and]
-      have hfe₄ := hfe₁.keep (Runs.seq hr₂ (Runs.seq hr₃ hr₄)).keep
-      have hr₅ := atomWord_usize (run := run) j RX hb₄ henv hfe₄ hl hnh.2.2 hnL hnU hab
-      let f₅ := f₄.set RX (j.denote env)
-      have hr₆ := Runs.bin (run := run) .ult RX (.slot RX) (.imm (UInt64.ofNat n)) f₅ h
-      let f₆ := f₅.set RX (BinOp.ult.eval ((Operand.slot RX).eval f₅)
-        ((Operand.imm (UInt64.ofNat n)).eval f₅))
-      have hr₇ := Runs.bin (run := run) .band RY (.slot RY) (.slot RX) f₆ h
-      let f₇ := f₆.set RY (BinOp.band.eval ((Operand.slot RY).eval f₆) ((Operand.slot RX).eval f₆))
-      have hb₇ : f₇ BP = UInt64.ofNat bp := by simp [f₇, f₆, f₅, Frame.set, hb₄]
-      have hy₇ : f₇ RY = bword (p.check env && decide ((i.denote env).toNat < n) &&
-          decide ((j.denote env).toNat < n)) := by
-        simp only [f₇, f₆, f₅, Frame.set_same, eval_slot, eval_imm, BinOp.eval]
-        rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide), hy₄, ult_bword _ hn, bword_and]
-      have hfe₇ := hfe₄.keep (Runs.seq hr₅ (Runs.seq hr₆ hr₇)).keep
-      have hr₈ := atomWord_usize (run := run) i RX hb₇ henv hfe₇ hl hnh.2.1 hnL hnU hab
-      let f₈ := f₇.set RX (i.denote env)
-      have hb₈ : f₈ BP = UInt64.ofNat bp := by simp [f₈, Frame.set, hb₇]
-      have hr₉ := atomWord_usize (run := run) j RT hb₈ henv (hfe₇.keep hr₈.keep) hl hnh.2.2 hnL
-        hnU hab
-      let f₉ := f₈.set RT (j.denote env)
-      have hr₁₀ := Runs.bin (run := run) .ne RX (.slot RX) (.slot RT) f₉ h
-      let f₁₀ := f₉.set RX (BinOp.ne.eval ((Operand.slot RX).eval f₉) ((Operand.slot RT).eval f₉))
-      have hr₁₁ := Runs.bin (run := run) .band RY (.slot RY) (.slot RX) f₁₀ h
-      let f₁₁ := f₁₀.set RY (BinOp.band.eval ((Operand.slot RY).eval f₁₀)
-        ((Operand.slot RX).eval f₁₀))
-      refine ⟨f₁₁, Runs.seq hr₁ (Runs.seq hr₂ (Runs.seq hr₃ (Runs.seq hr₄ (Runs.seq hr₅
-        (Runs.seq hr₆ (Runs.seq hr₇ (Runs.seq hr₈ (Runs.seq hr₉ (Runs.seq hr₁₀ hr₁₁))))))))),
-        by simp [f₁₁, f₁₀, f₉, f₈, Frame.set, hb₇, hf], ?_⟩
-      simp only [f₁₁, f₁₀, f₉, f₈, Frame.set_same, eval_slot, BinOp.eval]
-      rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide),
-        hy₇, Frame.set_ne _ _ (by decide), Frame.set_same, ne_bword, bword_and]
-      simp only [Place.check, Bool.and_assoc]
-    · cases hc
+    exact placeCheck_pair2_runs henv hl hnL hnU hab ih
 
 /-- Whether a place has a run-time check does not depend on the layout. -/
 theorem placeCheck_isSome {varTypes : List Ty} (locs locs' : List Loc) :
