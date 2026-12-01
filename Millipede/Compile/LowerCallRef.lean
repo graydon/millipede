@@ -2133,7 +2133,7 @@ theorem msound_callRef {varTypes ps os : List Ty} {r u : Ty} (name : String) (re
     (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
     (hm : args.memOk = true) (hmo : args.mutOk [] = true) (hvw : args.viewsOk body = true)
     (hCb : body.Conf (callTl r args) = true)
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    (ihb : MSoundAt run body) (ihk : MSoundAt run k) (hun : ∀ c : Callee, c.name = name → run.callHook c = none) :
     MSoundAt run (.callRefB name req body args k) := by
   refine fun tm shape d env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
@@ -2245,7 +2245,7 @@ theorem msound_callRef {varTypes ps os : List Ty} {r u : Ty} (name : String) (re
     (pf := SProt shape.locations shape.writable)
     (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable)
     (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable)
-    (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world) H.notHalted hcallee
+    (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world) H.notHalted (hun _ rfl) hcallee
     (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
     (fun a ha => by
       refine ⟨?_, ha⟩

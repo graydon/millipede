@@ -16,7 +16,7 @@ compiled into `openProg`, the whole program's linearized table, which the view r
 (`openLower_prog`, SrcOpenProg.lean), and the lift `Lin.call_oreturns` and `Lin.call_callsMeet`
 carries the Flat run to the Lin call in `openProg` of the function that holds the body.
 `OpenLower.Statement` is the open claim that this Flat run exists, with the imports matched by
-name, for every entry that meets the source precondition, and `exportRun_of` derives
+name, for every entry that meets the safety precondition `SafePre`, and `exportRun_of` derives
 `ExportRun.Statement` (SrcDom.lean) from it.
 
 Theorem map:
@@ -37,7 +37,7 @@ open Millipede.Flat
 /-- The open Flat run from `s₀` reaches, after `n` steps, the end of a call whose pending return
 writes the operands `ops` into frame `saved` at slot `d`, with the data region of `mem` bytes at
 `D`. This is proof-only evidence. -/
-structure OpenEndsAt (costModel : CostModel) (D : UInt64) (mem : Nat) (imps : String → Option Imp)
+structure OpenEndsAt (costModel : CostModel) (D : UInt64) (mem : Nat) (imps : Flat.Callee → Option Imp)
     (oracle : Oracle) (s₀ : Flat.State) (ops : List Operand) (d : Nat) (saved : Frame) (n : Nat) :
     Prop where
   /-- every state before the end makes its memory access, if any, inside the data region -/
@@ -107,43 +107,43 @@ theorem Part.exported_of {P : Part} (hC : P.Compiled) {j q : Nat} {wordsOnly : B
 
 /-- The open lowering of an export: under the hypotheses of `ExportRun.Statement`, with `l` the
 lowered program that the driver splits, the calls of imports in `openProg` call the imports of a
-name map `imps` (`Lin.ImpsMatch`), where the imports of `openProg` are the view's at their new
+callee map `imps` (`Lin.ImpsMatch`), where the imports of `openProg` are the view's at their new
 numbers, and the open Flat run of the export's body `exportBody` from the frame `abiFrame` of the C
 argument words and the region base ends inside the data region with every call of an import
 meeting the import's precondition (`OpenEndsAt`).
 `openLower_prog` proves the rest of what the lift needs: the view renumbers into `openProg`, which
-holds the body compiled at the export's new number and a self-jump. Two things block this
-statement. `Lin.ImpsMatch` asks that every compiled call in `openProg` of a callee name calls an
-import exactly when that name's import map says so, but `Lin.Compiled` matches functions by code
-and not by name, and a callee name can stand for several functions that hoisting tells apart. The
-run itself needs the lowering's simulation over the open Flat semantics. The simulation `MSim` and
-its case lemmas are stated over the closed run `nextN` with the clock advanced by exactly the Core
-step count, while an open import call advances the clock by the import's cost and leaves other
-scratch bytes, so the run needs a variant of `MSim` without the exact clock, proved over `onextN`,
-whose call case for an import uses `ImpSrc.exec_post`. That call case also needs the importer's
-proof that the call's arguments meet the callee's `SrcPre` (B4), from which `ImpSrc.exec_post`
-gives the import's precondition. -/
+holds the body compiled at the export's new number and a self-jump. The run is `lowerM_sound`
+(through `ExportEntry.msim`) in the open run setting `openRun` of the hooks of `imps`, whose reach
+is an open Flat run up to the clock (`ReachL.onextN`), given `Exp.HookOk`. `ImpSrc.hookSound`
+(SrcOpen.lean) gives the call case of each hooked callee whose import is `im.before E` of an import
+`im` with an `ImpSrc` contract, which reads its words at the pinned locations of its entry map `E`,
+and the importer's side of that call (B4) is proved there too (`mhyp_importArgs`). Two things
+remain. `Lin.ImpsMatch` asks that every compiled call in `openProg` of a hoisted callee calls an
+import exactly when the callee map says so, and that each such callee is the body of an import's
+source, which asks to follow hoisted callees through the compile. The run also needs the export's
+own entry facts (`ExportEntry`: its static facts, its room in the span and the stub's placement)
+and the end of the `MSim` run carried to `OpenEndsAt`. -/
 def OpenLower.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
     (I : List Imp) (l : Compile.Lowered),
     Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts) →
     Compile.lowerAt (Mod.optimized o x64Linux p) = .ok l → P ∈ parts → P.Compiled →
-    extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords → src.ReqSafe →
+    extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords →
     P.out.exports[j]? = some sg → sg.name = src.fn.name →
     Mod.cCallable P.k (Mod.argWordsAt P.s.words P.base (P.base + j) - FR)
       (P.s.wordFns.contains sg.name) sg = true →
-    D.toNat + M < 2 ^ 64 → ImpsFromSrc D M I → ImpsReadSig P.out.imports I → I.length = P.base →
+    D.toNat + M < 2 ^ 64 → ImpsFromSrc P.k D M I → ImpsReadSig P.out.imports I → I.length = P.base →
     src.words ≤ 5 →
-    ∀ oracle (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, sg.memNeed) ws h →
-      ∃ (imps : String → Option Imp) (d : Nat) (saved : Frame),
+    ∀ oracle (ws : List UInt64) (base : UInt64) h w, SafePre src D M oracle ws h w →
+      ∃ (imps : Flat.Callee → Option Imp) (d : Nat) (saved : Frame),
         Lin.ImpsMatch (openProg extras l M) imps
           (openImps (openRenOf modOf top o extras l P.s) P.s.imports.length
             (Imp.ofList (impsBefore P.passes.maps I))) ∧
         ∃ n, OpenEndsAt Millipede.X64.costModel D M imps oracle
-          (Lin.callState (exportBody src.fn) (calleeRet src.fn) d saved
+          (Lin.callState (exportBody src.fn) (calleeRetOps src.fn.body) d saved
             (abiFrame (cArgWords src.kinds ws ++ [base])) h w)
-          (calleeRet src.fn) d saved n
+          (calleeRetOps src.fn.body) d saved n
 
 /-- The open lowering of an export gives its open call before the passes. The open Flat run of its
 body that `OpenLower.Statement` provides lifts to the open Lin call in `openProg` of the function
@@ -152,7 +152,7 @@ meet their preconditions (`Lin.call_callsMeet`), and the renumbering carries bot
 (`OpenRenum.oreturns`, `OpenRenum.callsMeet`). The export is exported because its stub's check
 holds (`Part.exported_of`). -/
 theorem exportRun_of (hlow : OpenLower.Statement) : ExportRun.Statement := by
-  intro o modOf top extras p parts P src j sg D M I hsplit hP hC hx hcoh hslot hreq hexp hsrc hstub hD
+  intro o modOf top extras p parts P src j sg D M I hsplit hP hC hx hcoh hslot hexp hsrc hstub hD
     hI hread hlen hwords oracle ws base h w hpre
   -- the export's function after the passes, which the recorded signature names
   obtain ⟨fn, hfn⟩ := Part.passesFn hC hexp
@@ -162,7 +162,7 @@ theorem exportRun_of (hlow : OpenLower.Statement) : ExportRun.Statement := by
   obtain ⟨lfn, E, hret⟩ := F.entry
   obtain ⟨jf, jpc, hJ⟩ := F.selfJump
   obtain ⟨imps, d, saved, hM, n, hrun⟩ :=
-    hlow o modOf top extras p parts P src j sg D M I l hsplit hl hP hC hx hcoh hslot hreq hexp hsrc
+    hlow o modOf top extras p parts P src j sg D M I l hsplit hl hP hC hx hcoh hslot hexp hsrc
       hstub hD hI hread hlen hwords oracle ws base h w hpre
   rw [← hret] at hrun
   -- the call in `openProg`, carried back to the view

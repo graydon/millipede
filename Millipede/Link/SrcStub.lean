@@ -19,14 +19,14 @@ every parameter is a one-word parameter kept in a frame slot.
 
 Theorem map:
 - `abiFrame_export`: the frame of the words `sw.reverse ++ [base]` is the entry frame
-  `exportFrame base sw` that `SrcPre.entry_mhyp` starts from.
+  `exportFrame base sw` that `ExportEntry.mhyp` starts from.
 - `cArgWords_all`: when every parameter takes one word, C's words are the parameters' words reversed.
 - `slotWords_all`: when every parameter is a one-word parameter kept in a slot, the slot words are
   the argument words.
 - `StubPlaced_all`: when every parameter is kept in a slot, the stub has nothing to place.
 - `cEntry_all`: the four together for an export whose parameters are all one-word slot parameters.
-- `SrcPre.cEntry`: the same for an export whose parameters are words kept in frame slots
-  (`ExportSrc.SlotWords`), entered under its source precondition, from `cEntry_all` and
+- `SafePre.cEntry`: the same for an export whose parameters are words kept in frame slots
+  (`ExportSrc.SlotWords`), entered under its safety precondition, from `cEntry_all` and
   `KindsFit.length_le`.
 - `ExportPrologue.Statement` is the open claim for every other export, which needs entry code that
   the compiler does not emit.
@@ -93,7 +93,7 @@ theorem StubPlaced_all (h : Heap) (bp : Nat) (wp : Nat → Bool) :
 
 /-- An export whose parameters are all one-word parameters kept in frame slots, called by C with
 the argument words `cArgWords` of the parameters' words `ws` and then the region base `base`,
-starts in the entry frame of `SrcPre.entry_mhyp` with the slot words of `ws`, and the stub has
+starts in the entry frame of `ExportEntry.mhyp` with the slot words of `ws`, and the stub has
 placed every parameter it must. C's words are `ws` reversed (`cArgWords_all`), the frame follows
 from `abiFrame_export` and `slotWords_all`, the placement from `StubPlaced_all`. -/
 theorem cEntry_all (src : ExportSrc) (wp : Nat → Bool) (ws : List UInt64) (base : UInt64) (h : Heap)
@@ -129,13 +129,13 @@ theorem KindsFit.length_le : ∀ {ps : List Ty} {ks : List ParamKind} {ws : List
     have := h.1
     omega
 
-/-- An export whose parameters are words kept in frame slots, entered under its source
+/-- An export whose parameters are words kept in frame slots, entered under its safety
 precondition with the parameters' words `ws` and called by C with their C argument words and then
-the region base `base`, starts in the entry frame of `SrcPre.entry_mhyp`, and the stub has placed
+the region base `base`, starts in the entry frame of `ExportEntry.mhyp`, and the stub has placed
 every parameter it must. The denoted arguments give at least one word per parameter
 (`KindsFit.length_le`), and `cEntry_all` does the rest. -/
-theorem SrcPre.cEntry {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : Nat × Nat}
-    {ws : List UInt64} {h : Heap} (pre : SrcPre src D M scratch ws h) (slots : src.SlotWords)
+theorem SafePre.cEntry {src : ExportSrc} {D : UInt64} {M : Nat} {oracle : Oracle}
+    {ws : List UInt64} {h : Heap} {w : World} (pre : SafePre src D M oracle ws h w) (slots : src.SlotWords)
     (base : UInt64) (h' : Heap) :
     abiFrame (cArgWords src.kinds ws ++ [base]) =
         exportFrame base (slotWords src.fn.body.wordParam src.kinds (ws.take src.words) 0) ∧
@@ -144,17 +144,17 @@ theorem SrcPre.cEntry {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : Nat ×
   have h1 : ∀ k ∈ src.kinds, k.words = 1 := by
     rw [slots.byValue]; intro k hk; simp [wordKinds] at hk; rw [← hk.2]; rfl
   -- the denoted arguments have a word for each parameter
-  obtain ⟨env, hd⟩ := pre.denotes
+  obtain ⟨env, hd, -⟩ := pre.entry
   have hfit := (ArgsDenote.kindsFit env _ _ hd).length_le
   have hws : src.fn.params.length ≤ ws.length := by simp at hfit; omega
   exact cEntry_all src _ ws base h' slots.inSlots h1 hlen hws
 
 /-- Every export, whatever its parameters' kinds, has entry code that takes the C argument words of
 the parameters' words `ws`, followed by the region base `base`, from the frame `abiFrame` to the
-entry frame of `SrcPre.entry_mhyp`, and places in the callee's region the parameters that `wp` does
+entry frame of `ExportEntry.mhyp`, and places in the callee's region the parameters that `wp` does
 not keep in slots, leaving every byte outside the region's parameter bytes as it was. The compiled
 code has no such entry code: a slice's count word is not dropped and no parameter is stored into
-the callee's region, so `SrcPre.cEntry` covers only one-word slot parameters. A module still emits a
+the callee's region, so `SafePre.cEntry` covers only one-word slot parameters. A module still emits a
 C entry stub for an export with a by-value parameter kept in memory, one that the body addresses,
 that is not a one-word scalar or that comes after the ninth, and a C call through that stub does not
 give the function the parameter. -/

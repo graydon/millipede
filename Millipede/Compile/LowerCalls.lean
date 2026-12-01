@@ -13,7 +13,9 @@ This module proves the case lemmas for `call`, `mk`, `put` and `take` under the 
 A call copies its owned arguments into the callee's region. A one-word parameter that the callee
 never takes the address of is passed instead as a word into a slot of the callee's frame. A
 result that the callee computes in tail mode `Tl.word` is returned as words, and any other result
-is left at the callee's destination.
+is left at the callee's destination. In an open run that hooks the callee (`calleeOf`), the call
+runs in one step instead, and the hook's contract `HookSound` stands for the callee's simulation
+(`MSim.hook_step`, the hooked branch of `call_sim`).
 
 A constructor copies each argument to its placements and then writes the tag byte. In a tail mode
 that hands back references, it writes only the first argument, because the others are the
@@ -159,6 +161,7 @@ theorem MSim.call_step {α β : Type} {name : String} {fr mem : Nat} {body : Stm
     {cl : Nat}
     {Q₁ : α → Frame → Heap → Prop} {Q : β → Frame → Heap → Prop}
     {prot prot₁ prot₂ pf₁ pf : Nat → Prop} {r₁ : Out α} {r₂ : Out β} (hw : w.halted = false)
+    (hnh : run.callHook ⟨name, fr, mem, body, ret⟩ = none)
     (h₁ : MSim run ⟨body, .ret ret dst f :: .seq c₂ :: k, Frame.ofList (ops.map (Operand.eval f)),
       h, w, cl⟩ (.ret ret dst f :: .seq c₂ :: k) Q₁ prot₁ r₁ pf₁)
     (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
@@ -174,7 +177,7 @@ theorem MSim.call_step {α β : Type} {name : String} {fr mem : Nat} {body : Stm
   have hent : ReachL run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩
       ⟨body, .ret ret dst f :: .seq c₂ :: k, Frame.ofList (ops.map (Operand.eval f)), h, w, cl⟩ :=
     ReachL.step' hw (by simp only [exec1]; exact ReachL.step' hw (by
-      simp only [exec1]; exact ReachL.refl _))
+      simp only [exec1]; exact ReachL.refl _) trivial hnh)
   obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := h₁
   cases hh : r₁.world.halted with
   | true =>
@@ -197,6 +200,55 @@ theorem MSim.call_step {α β : Type} {name : String} {fr mem : Nat} {body : Stm
     · refine Or.inr ⟨a, b, by simp only at cl' ⊢; omega, d'.trans (hbp f₁), e, fun x hx => ?_,
         fun x hx hp => (g' x hx hp).trans (hpf f₁ x hx hp)⟩
       exact (g x (hp x hx).2).trans (hm x (hp x hx).1)
+
+/-- A call of a hooked callee in an open run, in one step. The hook writes its returned words to
+`dst…` and leaves its memory and world, and the caller continues with `c₂`. The clock of an open
+run is a ghost, so the continuation may start from any clock, here the caller's clock plus `n₁`.
+When the hook leaves the world running, the hook keeps the protected bytes and the written frame
+keeps `BP` and the protected slots. -/
+theorem MSim.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : run.hooks = some hooks)
+    {name : String} {fr mem : Nat} {body : Stmt} {ret : List Operand} {hk : CallHook}
+    (hc : hooks ⟨name, fr, mem, body, ret⟩ = some hk)
+    {ops : List Operand} {dst : Nat} {k : List Kont} {c₂ : Stmt} {f : Frame} {h : Heap} {w : World}
+    {cl n₁ : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
+    (hw : w.halted = false) (hpre : hk.pre (ops.map (Operand.eval f)) h w)
+    (hhalt : (hk.out (ops.map (Operand.eval f)) h w).world.halted = true →
+      r₂.world = (hk.out (ops.map (Operand.eval f)) h w).world)
+    (hm : (hk.out (ops.map (Operand.eval f)) h w).world.halted = false →
+      ∀ a, prot a → (hk.out (ops.map (Operand.eval f)) h w).mem (UInt64.ofNat a) = h (UInt64.ofNat a))
+    (hbp : (hk.out (ops.map (Operand.eval f)) h w).world.halted = false →
+      (f.writes dst (hk.out (ops.map (Operand.eval f)) h w).rets) BP = f BP)
+    (hpf : (hk.out (ops.map (Operand.eval f)) h w).world.halted = false → ∀ x, FR ≤ x → pf x →
+      (f.writes dst (hk.out (ops.map (Operand.eval f)) h w).rets) x = f x)
+    (h₂ : (hk.out (ops.map (Operand.eval f)) h w).world.halted = false →
+      MSim run ⟨c₂, k, f.writes dst (hk.out (ops.map (Operand.eval f)) h w).rets,
+        (hk.out (ops.map (Operand.eval f)) h w).mem, (hk.out (ops.map (Operand.eval f)) h w).world,
+        cl + n₁⟩ k Q prot r₂ pf) :
+    MSim run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩ k Q prot
+      ⟨r₂.val, r₂.world, n₁ + r₂.steps⟩ pf := by
+  -- the run up to the end of the hooked call, with the end's clock set to the caller's
+  have hent : ReachL run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩
+      ⟨.skip, .seq c₂ :: k, f.writes dst (hk.out (ops.map (Operand.eval f)) h w).rets,
+        (hk.out (ops.map (Operand.eval f)) h w).mem, (hk.out (ops.map (Operand.eval f)) h w).world, cl⟩ :=
+    ReachL.step' hw (by
+      simp only [exec1]
+      exact ReachL.hook (hk := hk) (args := ops) (d := dst) hh hw (by simp [hookAt, hc]) hpre trivial
+        (ReachL.erase hh rfl (by simp [eraseClock, CallHook.step]) (ReachL.refl _)))
+  cases hh' : (hk.out (ops.map (Operand.eval f)) h w).world.halted with
+  | true =>
+    refine ⟨_, hent, (hhalt hh').symm, by simp only; omega, Or.inl ?_⟩
+    simp only; rw [hhalt hh']; exact hh'
+  | false =>
+    -- the continuation, moved to the clock the hooked call left
+    obtain ⟨s₂, hr₂, hw₂, hc₂, h5⟩ := h₂ hh'
+    have hr : ReachL run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩ s₂ :=
+      hent.trans (ReachL.step' hh' (by
+        simp only [exec1]; exact ReachL.erase hh (by simp [eraseClock]) rfl hr₂))
+    refine ⟨s₂, hr, hw₂, by simp only at hc₂ ⊢; omega, ?_⟩
+    rcases h5 with h | ⟨a, b, cl', d', e, g, g'⟩
+    · exact Or.inl h
+    · refine Or.inr ⟨a, b, by simp only at cl' ⊢; omega, d'.trans (hbp hh'), e,
+        fun x hx => (g x hx).trans (hm hh' x hx), fun x hx hp => (g' x hx hp).trans (hpf hh' x hx hp)⟩
 
 theorem InW.ownS_ge {bp' x : Nat} : ∀ {ps : List Ty} {offs : List Nat} {W : List Bool},
     InW ps (ownS bp' offs) W x → bp' ≤ x
@@ -300,6 +352,69 @@ def FrameShape.callee (shape : FrameShape) {ps : List Ty} {r : Ty} (body : Exp [
     frameBase := shape.frameBase + shape.frameBytes
     frameBytes := ctxSize ps + r.size }
 
+/-- What a hooked call of `body`, lowered in tail mode `tmc` with return operands `ret`, gives back
+when the hook `hk` runs on the argument words `vs`, memory `h` and world `w` of a callee frame whose
+region starts at `base` and whose parameters denote `penv`. The caller meets the hook's
+precondition, the hook leaves the world of `body`'s Core run, it keeps every byte below `base`, and
+in a running world some callee frame reads the returned words through `ret` and, with the hook's
+memory, holds the Core value where tail mode `tmc` puts it. This is proof-only evidence. -/
+structure HookAnswers (run : RunSetting) {ps : List Ty} {r : Ty} (body : Exp [] ps r) (tmc : Tl)
+    (ret : List Operand) (hk : CallHook) (base : Nat) (penv : Env ps) (vs : List UInt64) (h : Heap)
+    (w : World) : Prop where
+  /-- the call meets the hook's precondition -/
+  pre : hk.pre vs h w
+  /-- the hook leaves the world of the Core run -/
+  world : (hk.out vs h w).world = (body.exec run.oracle .nil run.costModel .nil .copy penv w).world
+  /-- the hook keeps every byte below the callee's region -/
+  keeps : ∀ a, a < base → (hk.out vs h w).mem (UInt64.ofNat a) = h (UInt64.ofNat a)
+  /-- in a running world, the returned words and memory hold the Core value as `tmc` puts it -/
+  result : (hk.out vs h w).world.halted = false → ∃ f₁ : Frame,
+    ret.map (Operand.eval f₁) = (hk.out vs h w).rets ∧
+    TQ tmc base (ctxSize ps) (paramLocs body.wordParam ps 0 0) (ownS base (paramOffs ps 0)) r
+      (body.exec run.oracle .nil run.costModel .nil .copy penv w).val f₁ (hk.out vs h w).mem
+
+/-- The hook `hk` answers for a call of `body`, lowered in tail mode `tmc` with return operands
+`ret`, from every callee frame that has the lowering's hypotheses for `body`, as a call's entry
+gives them: then `HookAnswers` holds. This is proof-only evidence. -/
+def HookSound (run : RunSetting) {ps : List Ty} {r : Ty} (body : Exp [] ps r) (tmc : Tl)
+    (ret : List Operand) (hk : CallHook) : Prop :=
+  ∀ (shape : FrameShape) (penv : Env ps) (vs : List UInt64) (h : Heap) (w : World),
+    MHyp run body tmc (shape.callee body) (ctxSize ps) penv (Frame.ofList vs) h w →
+    HookAnswers run body tmc ret hk (shape.frameBase + shape.frameBytes) penv vs h w
+
+/-- What a call needs of its callee `c` in the run setting `run`: `code` when `c` runs as code, and
+`hooked hk` when `run` hooks `c` with `hk`. -/
+def CalleeOk (run : RunSetting) (c : Callee) (code : Prop) (hooked : CallHook → Prop) : Prop :=
+  match run.callHook c with
+  | none => code
+  | some hk => hooked hk
+
+theorem CalleeOk.map {c : Callee} {code code' : Prop} {hooked : CallHook → Prop}
+    (f : code → code') (h : CalleeOk run c code hooked) : CalleeOk run c code' hooked := by
+  unfold CalleeOk at *; split at h <;> simp_all
+
+/-- The tail mode in which a call lowers its callee `body`: into the callee's first free slots when
+the body can compute its result there, and otherwise into memory. -/
+def calleeTm {ps : List Ty} {r : Ty} (body : Exp [] ps r) : Tl :=
+  if body.Conf (.word (callFrame body).firstFree) then .word (callFrame body).firstFree else .none
+
+/-- The return operands of the Flat callee that a call of `body` lowers to. -/
+def calleeRetOps {ps : List Ty} {r : Ty} (body : Exp [] ps r) : List Operand :=
+  if body.Conf (.word (callFrame body).firstFree) then retSlots (callFrame body).firstFree r.slotN
+  else []
+
+/-- The Flat callee that a call `callB name body _` lowers to, as `lowerM` builds it. -/
+def calleeOf {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) : Callee :=
+  if body.Conf (.word (callFrame body).firstFree) then
+    ⟨name, (callFrame body).firstFree + max r.slotN body.slotNeed, (callFrame body).memBytes,
+      lowerM body (.word (callFrame body).firstFree)
+        ⟨(callFrame body).paramLocs, (callFrame body).paramBytes + r.size, (callFrame body).paramBytes⟩,
+      retSlots (callFrame body).firstFree r.slotN⟩
+  else
+    ⟨name, (callFrame body).firstFree + body.slotNeed, (callFrame body).memBytes,
+      lowerM body .none
+        ⟨(callFrame body).paramLocs, (callFrame body).paramBytes + r.size, (callFrame body).paramBytes⟩, []⟩
+
 /-- Entering a call passes the arguments, which puts the word parameters' words in slots and copies
 the other arguments into the callee's region at the watermark `shape.frameBytes`, and puts the
 callee's base pointer in `RX`. The callee, run in its frame from there in tail mode `tmc`, then has
@@ -358,14 +473,18 @@ theorem call_entry {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp 
 `shape.frameBytes` in tail mode `tmc`, which leaves the result at the callee's destination
 `ctxSize ps` or as a word in a slot. It then returns the words `ret` to the caller's slots `dst…`.
 Back in the caller's frame, `BP` and the slots from `FR` on are as before the call except for the
-returned words, and nothing below the watermark has changed. Then `c₂` runs. -/
+returned words, and nothing below the watermark has changed. Then `c₂` runs. A callee that runs
+as code simulates `body`; a callee that an open run hooks runs in one step and answers for `body`
+(`HookSound`). -/
 theorem call_sim {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args varTypes ps)
-    (ih : MSoundAt run body) {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
+    {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {tm : Tl} {shape : FrameShape} (H : MHyp run (.callB name body args) tm shape d env f h w)
     (tmc : Tl) (hCc : body.Conf tmc = true)
     (hOc : tmc.Ok (allW ps) (paramLocs body.wordParam ps 0 0)) (hvc : tmc.vars = [])
     (hhc : tmc.hb = .copy) (hdc : tmc.dsz r ≤ r.size) (fr mem : Nat) (ret : List Operand)
-    (dst : Nat) {β : Type} {c₂ : Stmt}
+    (dst : Nat)
+    (hcall : CalleeOk run ⟨name, fr, mem, lowerM body tmc ⟨paramLocs body.wordParam ps 0 0, ctxSize ps + r.size, ctxSize ps⟩, ret⟩
+      (MSoundAt run body) (HookSound run body tmc ret)) {β : Type} {c₂ : Stmt}
     {k : List Kont} {c : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
     (hp : ∀ a, prot a → a < shape.frameBase + shape.frameBytes)
     (hhalt : (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).world.halted = true →
@@ -390,9 +509,32 @@ theorem call_sim {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp []
         ((body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps + r₂.steps)⟩ pf := by
   obtain ⟨f₁, f₂, h₁, hr₁, hrun₂, hb₁, hf₂f, hk₂, hout₁, Hc⟩ :=
     call_entry (run := run) name body args H tmc hCc hOc hvc hdc
+  -- the prefix that passes the arguments, then the call itself
+  refine MSim.tick (r := (⟨r₂.val, r₂.world,
+    (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps + r₂.steps⟩ : Out β))
+    H.notHalted (MSim.runs H.notHalted hr₁ hb₁ (fun x hx => hout₁ x (hp x hx))
+    (MSim.runs H.notHalted hrun₂ (by rw [hf₂f, hb₁]) (fun _ _ => rfl) ?_))
+  unfold CalleeOk at hcall
+  split at hcall
+  case h_2 hk hhk =>
+    -- a hooked callee: one step, whose outcome the hook's contract describes
+    rcases hh : run.hooks with _ | hooks
+    · simp [RunSetting.callHook, hh] at hhk
+    simp only [RunSetting.callHook, hh] at hhk
+    have A := hcall shape (args.denote env) _ h₁ w Hc
+    refine MSim.hook_step (Q := Q) (pf := pf) (prot := prot) (r₂ := r₂)
+      (n₁ := (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps) hh hhk
+      H.notHalted A.pre (fun hx => by rw [A.world] at hx ⊢; exact hhalt hx)
+      (fun _ a ha => A.keeps a (hp a ha)) (fun hx => ?_) (fun hx => ?_) (fun hx => ?_)
+    all_goals obtain ⟨f₁, hret, hq⟩ := A.result hx
+    · rw [← hret]; exact (hbp f₂ f₁ hf₂f).trans hf₂f.symm
+    · rw [← hret]; exact fun x hx hpx => (hpf f₂ f₁ x hk₂ hx hpx).trans (hk₂ x hx).symm
+    · rw [← hret, A.world]
+      exact h₂ f₁ f₂ _ hf₂f hk₂ hq (fun a ha => (A.keeps a ha).trans (hout₁ a ha)) (A.world ▸ hx)
+  rename_i hnh
   have hstep := MSim.call_step (name := name) (fr := fr) (mem := mem) (k := k) (Q := Q) (pf := pf)
-    (prot := prot) (prot₂ := prot) (r₂ := r₂) H.notHalted
-    (hhc ▸ ih.app Hc (.ret ret dst f₂ :: .seq c₂ :: k) (c + (Tick.call (ctxWords ps + width r)).cost run.costModel))
+    (prot := prot) (prot₂ := prot) (r₂ := r₂) H.notHalted hnh
+    (hhc ▸ hcall.app Hc (.ret ret dst f₂ :: .seq c₂ :: k) (c + (Tick.call (ctxWords ps + width r)).cost run.costModel))
     hhalt (fun a ha => by
       refine ⟨?_, ha⟩
       have := hp a ha
@@ -404,8 +546,7 @@ theorem call_sim {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp []
         rw [hm a ⟨by (first | omega | (simp only [FrameShape.callee] at *; omega)), fun e => by unfold InR at e; (first | omega | (simp only [FrameShape.callee] at *; omega)), fun e => by
           have := InW.ownS_ge e; (first | omega | (simp only [FrameShape.callee] at *; omega))⟩]
         exact hout₁ a ha) hh)
-  exact MSim.tick H.notHalted (MSim.runs H.notHalted hr₁ hb₁ (fun x hx => hout₁ x (hp x hx))
-    (MSim.runs H.notHalted hrun₂ (by rw [hf₂f, hb₁]) (fun _ _ => rfl) hstep))
+  exact hstep
 
 /-- Whether a term's tails compute into slots does not depend on the slots. -/
 theorem _root_.Millipede.Exp.conf_word {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (k k' : Nat) :
@@ -454,7 +595,9 @@ theorem retSlots_eval (f : Frame) (k n : Nat) :
 /-- A result returned as words, from the callee's slots from `FR + q` when the callee is lowered in
 `Tl.word`, into the slots from `dst`, which are above `BP` and include no protected slot. -/
 theorem call_ret_word {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
-    (args : Args varTypes ps) (ih : MSoundAt run body) {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
+    (args : Args varTypes ps)
+    (hcall : CalleeOk run (calleeOf name body) (MSoundAt run body)
+      (HookSound run body (calleeTm body) (calleeRetOps body))) {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
     {w : World} {tm : Tl}
     {shape : FrameShape} (H : MHyp run (.callB name body args) tm shape d env f h w)
     (hwc : body.Conf (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0))) = true) (dst : Nat)
@@ -478,8 +621,10 @@ theorem call_ret_word {varTypes ps : List Ty} {r : Ty} (name : String) (body : E
       (f₂.writes dst ((retSlots (FR + slotsIn (paramLocs body.wordParam ps 0 0)) r.slotN).map
         (Operand.eval f₁))) x = f₂ x := fun f₂ f₁ x hx =>
     Frame.writes_out _ _ _ _ (by rw [(retSlots_eval f₁ _ _).1]; exact hx)
-  exact call_sim (run := run) name body args ih H (.word _) hwc (word_ok_params _) rfl rfl
-    (by simp [Tl.dsz]) _ _ _ dst hp hhalt (fun f₂ f₁ hf => (hout f₂ f₁ BP (Or.inl hdst)).trans hf)
+  have hc : body.Conf (.word (callFrame body).firstFree) = true := hwc
+  simp only [calleeOf, calleeTm, calleeRetOps, hc, ite_true] at hcall
+  exact call_sim (run := run) name body args H (.word _) hwc (word_ok_params _) rfl rfl
+    (by simp [Tl.dsz]) _ _ _ dst hcall hp hhalt (fun f₂ f₁ hf => (hout f₂ f₁ BP (Or.inl hdst)).trans hf)
     (fun f₂ f₁ x hk hx hpx => (hout f₂ f₁ x (hpf x hx hpx)).trans (hk x hx))
     fun f₁ f₂ m₁ hf₂ hk₂ hv hm hh => h₂ _ m₁ ((hout f₂ f₁ BP (Or.inl hdst)).trans hf₂)
       (fun x hx hxd => (hout f₂ f₁ x hxd).trans (hk₂ x hx)) (by
@@ -492,9 +637,12 @@ theorem call_ret_word {varTypes ps : List Ty} {r : Ty} (name : String) (body : E
 /-- A result left at the callee's destination, when the callee is lowered in mode `none`, is seen
 by the next code as bytes at `shape.frameBase + shape.frameBytes + ctxSize ps`. -/
 theorem call_ret_mem {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
-    (args : Args varTypes ps) (ih : MSoundAt run body) {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
+    (args : Args varTypes ps)
+    (hcall : CalleeOk run (calleeOf name body) (MSoundAt run body)
+      (HookSound run body (calleeTm body) (calleeRetOps body))) {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
     {w : World} {tm : Tl}
-    {shape : FrameShape} (H : MHyp run (.callB name body args) tm shape d env f h w) {β : Type}
+    {shape : FrameShape} (H : MHyp run (.callB name body args) tm shape d env f h w)
+    (hnc : body.Conf (.word (callFrame body).firstFree) = false) {β : Type}
     {c₂ : Stmt}
     {k : List Kont} {c : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
     (hp : ∀ a, prot a → a < shape.frameBase + shape.frameBytes)
@@ -510,7 +658,8 @@ theorem call_ret_mem {varTypes ps : List Ty} {r : Ty} (name : String) (body : Ex
           [] (callOps body.wordParam ps) 0) c₂))), k, f, h, w, c⟩ k Q prot
       ⟨r₂.val, r₂.world, (Tick.call (ctxWords ps + width r)).cost run.costModel +
         ((body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps + r₂.steps)⟩ pf :=
-  call_sim (run := run) name body args ih H .none (by simp) trivial rfl rfl (by simp [Tl.dsz]) _ _ [] 0 hp hhalt
+  call_sim (run := run) name body args H .none (by simp) trivial rfl rfl (by simp [Tl.dsz]) _ _ [] 0
+    (by simp only [calleeOf, calleeTm, calleeRetOps, hnc] at hcall; exact hcall) hp hhalt
     (fun _ _ h => by simpa [Frame.writes] using h) (fun _ _ x hk hx _ => by simpa [Frame.writes] using hk x hx)
     fun _ f₂ m₁ hf₂ hk₂ hv hm hh => h₂ f₂ m₁ hf₂ (fun x hx _ => hk₂ x hx)
       (by simpa [TQ, Nat.add_assoc] using hv) hm hh
@@ -520,7 +669,9 @@ callee runs there. A result that the callee computes into its slots is returned 
 destination slots or through the scratch slots from `REXT`, and any other result is copied from
 the callee's destination. -/
 theorem msound_call {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args varTypes ps)
-    (ih : MSoundAt run body) : MSoundAt run (.callB name body args) := by
+    (hcall : CalleeOk run (calleeOf name body) (MSoundAt run body)
+      (HookSound run body (calleeTm body) (calleeRetOps body))) :
+    MSoundAt run (.callB name body args) := by
   refine .leafW (fun shape d env k f h w c H => ?_) fun K shape d env k f h w c H => ?_
   all_goals
     have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
@@ -532,7 +683,7 @@ theorem msound_call {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp
       rename_i hwc
       have hts := body.slotTy_of_word hwc
       have hcap := Ty.slotN_le hts
-      refine (call_ret_word (run := run) name body args ih H hwc REXT (by decide)
+      refine (call_ret_word (run := run) name body args hcall H hwc REXT (by decide)
         (c₂ := stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
         (Q := TQ .none shape.frameBase d shape.locations shape.slotInfo r)
         (r₂ := (⟨(body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).val,
@@ -548,7 +699,8 @@ theorem msound_call {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp
       · obtain ⟨h1, h2, _⟩ := hx
         exact wr_out (by omega) (by omega) (by unfold InR at h2; omega)
     · -- the result copied from the callee's destination
-      refine (call_ret_mem (run := run) name body args ih H (c₂ := copyM (shape.frameBytes + ctxSize ps) d r.size)
+      rename_i hwc
+      refine (call_ret_mem (run := run) name body args hcall H (by simpa using hwc) (c₂ := copyM (shape.frameBytes + ctxSize ps) d r.size)
         (Q := TQ .none shape.frameBase d shape.locations shape.slotInfo r)
         (r₂ := (⟨(body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).val,
           (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
@@ -569,7 +721,7 @@ theorem msound_call {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp
     split
     · -- the words returned straight into the destination slots
       rename_i hwc
-      exact (call_ret_word (run := run) name body args ih H hwc K
+      exact (call_ret_word (run := run) name body args hcall H hwc K
         (by simp only [FR, BP] at hK ⊢; omega) (c₂ := .skip) (Q := TQ (.word K) shape.frameBase d shape.locations shape.slotInfo r)
         (r₂ := (⟨(body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).val,
           (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
@@ -578,7 +730,8 @@ theorem msound_call {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp
           hv (fun _ _ => rfl) fun _ _ _ => rfl).of_eq
         (by simp [Exp.exec]) (by simp [Exp.exec]) (by simp [Exp.exec, Tick.cost])
     · -- the result loaded from the callee's destination into the slots
-      refine (call_ret_mem (run := run) name body args ih H
+      rename_i hwc
+      refine (call_ret_mem (run := run) name body args hcall H (by simpa using hwc)
         (c₂ := ldSlots (scalarWidth r.size) K (.slot BP) (shape.frameBytes + ctxSize ps) r.slotN)
         (Q := TQ (.word K) shape.frameBase d shape.locations shape.slotInfo r)
         (r₂ := (⟨(body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).val,

@@ -14,7 +14,7 @@ index of the function it made, so a call of the export names a table function wh
 hoisted inline lowering `lowerM` of the export's body at the key's position. A function a module
 exports is lowered as the callee of a plain call `callB`, which passes every parameter by value,
 so its parameters all have kind `word`, and the key's position is then the code position of the
-export's entry shape `exportShape` that `SrcPre.entry_msim` is about.
+export's entry shape `exportShape` that `ExportEntry.msim` is about.
 
 Theorem map:
 - `KeyOk.get`: a memo entry that `KeyOk` vouches for names the table function whose body is the
@@ -24,7 +24,7 @@ Theorem map:
 - `slotW_wordKinds`, `kindFrame_wordKinds` and `exportShape_code_callFrame`: with every parameter
   of kind `word`, the export's entry shape places the parameters, the result and the free memory
   where `callFrame` does.
-- `callTm_vars`, `callTm_dsz`, `callTm_conf` and `callTm_tmOk` (from `callTm_ok`): the tail mode
+- `calleeTm_vars`, `calleeTm_dsz`, `calleeTm_conf` and `calleeTm_tmOk` (from `calleeTm_ok`): the tail mode
   a plain call lowers its callee in meets the tail-mode facts of `ExportStatic`.
 - `extrasHoist`: the table `Mod.withExtras` builds holds, for every function it adds, a function of
   that name whose body is the hoisted `lowerM` at the export's entry shape and whose word count is
@@ -114,39 +114,34 @@ theorem exportShape_code_callFrame {ps : List Ty} {r : Ty} (body : Exp [] ps r) 
 
 /-! ## The tail mode -/
 
-/-- The tail mode in which a plain call lowers its callee `body`: the result in frame slots from
-`firstFree` when the body can produce it there, and in memory otherwise. This is data. -/
-def callTm {ps : List Ty} {r : Ty} (body : Exp [] ps r) : Tl :=
-  if body.Conf (.word (callFrame body).firstFree) then .word (callFrame body).firstFree else .none
-
 /-- The callee's tail mode writes no variable in place. -/
-theorem callTm_vars {ps : List Ty} {r : Ty} (body : Exp [] ps r) : (callTm body).vars = [] := by
-  unfold callTm; split <;> rfl
+theorem calleeTm_vars {ps : List Ty} {r : Ty} (body : Exp [] ps r) : (calleeTm body).vars = [] := by
+  unfold calleeTm; split <;> rfl
 
 /-- The callee's tail mode puts at most the result's size at the result's destination. -/
-theorem callTm_dsz {ps : List Ty} {r : Ty} (body : Exp [] ps r) : (callTm body).dsz r ≤ r.size := by
-  unfold callTm; split <;> simp [Tl.dsz]
+theorem calleeTm_dsz {ps : List Ty} {r : Ty} (body : Exp [] ps r) : (calleeTm body).dsz r ≤ r.size := by
+  unfold calleeTm; split <;> simp [Tl.dsz]
 
 /-- The callee can produce its result in its tail mode. -/
-theorem callTm_conf {ps : List Ty} {r : Ty} (body : Exp [] ps r) : body.Conf (callTm body) = true := by
-  unfold callTm; split
+theorem calleeTm_conf {ps : List Ty} {r : Ty} (body : Exp [] ps r) : body.Conf (calleeTm body) = true := by
+  unfold calleeTm; split
   · assumption
   · cases body <;> rfl
 
 /-- The callee's tail mode fits the parameters a plain call passes, whatever their writable flags:
 a word result goes to the first slot above the parameters' slots. -/
-theorem callTm_ok {ps : List Ty} {r : Ty} (body : Exp [] ps r) (W : List Bool) :
-    (callTm body).Ok W (paramLocs body.wordParam ps 0 0) := by
-  unfold callTm; split
+theorem calleeTm_ok {ps : List Ty} {r : Ty} (body : Exp [] ps r) (W : List Bool) :
+    (calleeTm body).Ok W (paramLocs body.wordParam ps 0 0) := by
+  unfold calleeTm; split
   · exact Tl.Ok.word_top _ (SlotsOk.paramLocs _ ps 0 0)
   · trivial
 
 /-- The tail mode fact `ExportStatic.tmOk` for the callee's tail mode, with every parameter passed
 by value: the export's parameter locations are those of a plain call's callee (`slotW_wordKinds`),
-and `callTm_ok` holds for every writable flag. -/
-theorem callTm_tmOk {ps : List Ty} {r : Ty} (body : Exp [] ps r) :
-    (callTm body).Ok (kindW (wordKinds ps)) (slotW body.wordParam (kindLocs ps (wordKinds ps) 0) 0) := by
-  rw [slotW_wordKinds]; exact callTm_ok body _
+and `calleeTm_ok` holds for every writable flag. -/
+theorem calleeTm_tmOk {ps : List Ty} {r : Ty} (body : Exp [] ps r) :
+    (calleeTm body).Ok (kindW (wordKinds ps)) (slotW body.wordParam (kindLocs ps (wordKinds ps) 0) 0) := by
+  rw [slotW_wordKinds]; exact calleeTm_ok body _
 
 /-! ## The table a module builds -/
 
@@ -156,20 +151,12 @@ def calleePos (f : FnDef) : CodePos :=
   ⟨(callFrame f.body).paramLocs, (callFrame f.body).paramBytes + f.ret.size,
     (callFrame f.body).paramBytes⟩
 
-/-- The return operands of the function that a plain call of `f` hoists: the result's slots from
-the callee's first free slot when the body can produce its result in word mode, which is the tail
-mode `callTm` picks, and none otherwise, when the result stays in memory above the parameters. This
-is data. -/
-def calleeRet (f : FnDef) : List Flat.Operand :=
-  if f.body.Conf (.word (callFrame f.body).firstFree) then
-    Flat.retSlots (callFrame f.body).firstFree f.ret.slotN else []
-
 /-- The functions `fs` hold the hoisted callee `f` of a plain call: some key with `f`'s name, the
-tail mode `callTm`, the position `calleePos`, the return operands `calleeRet` and the word count of
+tail mode `calleeTm`, the position `calleePos`, the return operands `calleeRetOps` and the word count of
 a call of `f` has a memo index that `KeyOk` vouches for against `fs`. This is proof-only evidence. -/
 def HoistedIn (T : FnTable) (f : FnDef) (fs : List Tab.Fn) : Prop :=
-  ∃ k g, k.name = f.name ∧ k.tm = callTm f.body ∧ (⟨k.locs, k.n, k.d⟩ : CodePos) = calleePos f ∧
-    k.ret = calleeRet f ∧ k.words = (callOps f.body.wordParam f.params).length ∧ KeyOk T k g fs
+  ∃ k g, k.name = f.name ∧ k.tm = calleeTm f.body ∧ (⟨k.locs, k.n, k.d⟩ : CodePos) = calleePos f ∧
+    k.ret = calleeRetOps f.body ∧ k.words = (callOps f.body.wordParam f.params).length ∧ KeyOk T k g fs
 
 theorem HoistedIn.mono {T : FnTable} {f : FnDef} {fs fs' : List Tab.Fn} (h : HoistedIn T f fs)
     (hp : fs <+: fs') : HoistedIn T f fs' := by
@@ -216,7 +203,7 @@ theorem seqM_hoisted {T : FnTable} {f : FnDef} {a b : LM} {B : Flat.Stmt} (hb : 
   exact ⟨h3, ha.2.mono (by show _ <+: (b (a st).2).2.t.fns.toList; rw [h2]; exact hoistS_prefix _ _)⟩
 
 /-- A call through the memo of the callee `f` of a plain call, with the key of `f`'s name, the tail
-mode `callTm` and the position `calleePos`, keeps the invariant and leaves the hoisted callee in the
+mode `calleeTm` and the position `calleePos`, keeps the invariant and leaves the hoisted callee in the
 functions: the call records its key (`callM_fn`), and the invariant vouches for the entry. -/
 theorem callM_hoisted {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b : LM}
     {B : Flat.Stmt} (hb : Sim T b B)
@@ -224,8 +211,8 @@ theorem callM_hoisted {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat}
     (hv : ∀ f, T.get? k.name = some f → f.body.memNeed = v)
     (hB : ∀ f, T.get? k.name = some f → lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩ = B)
     (args : List Operand) (hw : k.words = args.length) (dst : Nat) {st : LSt} (h : Inv T st)
-    {f : FnDef} (hf : T.get? k.name = some f) (hn : k.name = f.name) (htm : k.tm = callTm f.body)
-    (hpos : (⟨k.locs, k.n, k.d⟩ : CodePos) = calleePos f) (hret : k.ret = calleeRet f)
+    {f : FnDef} (hf : T.get? k.name = some f) (hn : k.name = f.name) (htm : k.tm = calleeTm f.body)
+    (hpos : (⟨k.locs, k.n, k.d⟩ : CodePos) = calleePos f) (hret : k.ret = calleeRetOps f.body)
     (hwd : args = callOps f.body.wordParam f.params) :
     Inv T (callM T k mb b args dst st).2 ∧ HoistedIn T f (callM T k mb b args dst st).2.t.fns.toList := by
   obtain ⟨g, -, hg, -⟩ := callM_fn hb hm hv hB args hw dst h hf
@@ -264,11 +251,11 @@ theorem extrasStep_hoisted {T : FnTable} (hT : T.Coh) {f : FnDef} (hf : T.get? f
   · rename_i hconf
     refine (seqM_hoisted (emit_sim _ _) _ ?_).2
     exact callM_hoisted (lowerTA_sim T hT _ hc _ _ _ _) hmn (coh_val hfe) (hB _ _ _ _) _ rfl _ h3 hf rfl
-      (by simp [callTm, hconf]) rfl (by simp [calleeRet, hconf]) rfl
+      (by simp [calleeTm, hconf]) rfl (by simp [calleeRetOps, hconf]) rfl
   · rename_i hconf
     refine (seqM_hoisted (emit_sim _ _) _ ?_).2
     exact callM_hoisted (lowerTA_sim T hT _ hc _ _ _ _) hmn (coh_val hfe) (hB _ _ _ _) _ rfl _ h3 hf rfl
-      (by simp [callTm, hconf]) rfl (by simp [calleeRet, hconf]) rfl
+      (by simp [calleeTm, hconf]) rfl (by simp [calleeRetOps, hconf]) rfl
 
 /-- The table index that `Mod.withExtras` starts from, of the program's functions renamed, is
 right: adding functions one by one keeps an index right. -/
@@ -279,7 +266,7 @@ theorem addFnT_fold_good : ∀ (fs : List Tab.Fn) (t : FnTab), t.Good →
 
 /-- Every function `f` that `Mod.withExtras` adds to a lowered program is in the resulting table as
 a function named `f.name` whose body is the hoisted `lowerM` of `f`'s body in the tail mode
-`callTm`, at the code position of the export's entry shape with every parameter passed by value;
+`calleeTm`, at the code position of the export's entry shape with every parameter passed by value;
 it is hoisted against the table before naming, hoisting the body adds none of its functions, and
 every call of it passes the words of `callOps`.
 This holds when the table with the extras is coherent, every function of `extras` is the table's
@@ -293,13 +280,13 @@ theorem extrasHoist (T extras : FnTable) (l : Compile.Lowered) (f : FnDef) (ws :
     (hmem : f.body.memOk = true) :
     ∃ (g : Nat) (fn : Tab.Fn) (fs : List Tab.Fn),
       Tab.nameFns fs = (Mod.withExtras T extras l).tab.funs ∧ fs[g]? = some fn ∧
-      (hoistS (lowerM f.body (callTm f.body)
+      (hoistS (lowerM f.body (calleeTm f.body)
         ((exportShape f.params f.ret (wordKinds f.params) f.body.wordParam ws bp).code
           (kindFrame f.params (wordKinds f.params)))) fs).2 = fs ∧
-      fn.body = (hoistS (lowerM f.body (callTm f.body)
+      fn.body = (hoistS (lowerM f.body (calleeTm f.body)
         ((exportShape f.params f.ret (wordKinds f.params) f.body.wordParam ws bp).code
           (kindFrame f.params (wordKinds f.params)))) fs).1 ∧
-      fn.name = f.name ∧ fn.ret = calleeRet f ∧ fn.words = (callOps f.body.wordParam f.params).length := by
+      fn.name = f.name ∧ fn.ret = calleeRetOps f.body ∧ fn.words = (callOps f.body.wordParam f.params).length := by
   rw [exportShape_code_callFrame]
   -- the fold of `Mod.withExtras`, from its start state
   let st0 : LSt := ⟨l.tab.funs.foldl (fun t f =>

@@ -8,14 +8,14 @@ public import Millipede.Link.SrcImps
 @[expose] public section
 
 /-!
-# The source precondition gives an export's domain, from an open claim
+# The safety precondition gives an export's domain, from an open claim
 
 An export's domain `Part.Dom` asks that the open call of the export in the module's allocated view
 ends from a frame holding its argument words in their pinned locations, and that every call of an
 import it makes meets the import's precondition. This module splits that goal at the passes that
 end in register allocation. Before the passes the export starts in the frame `abiFrame` of its C
 argument words, and `ExportRun.Statement` is the claim that the open call there ends and
-meets its imports' preconditions from every entry that meets the source precondition `SrcPre`,
+meets its imports' preconditions from every entry that meets the safety precondition `SafePre`,
 with the module's imports seen before allocation (`impsBefore`, SrcImps.lean), from which
 allocation moves the arguments to give the module's imports.
 `Part.allocCall` (SrcLock.lean) carries one such call through the passes when every pair of the
@@ -30,10 +30,10 @@ Theorem map:
   stub's check `Mod.cCallable` and the recorded signature (`Mod.expsOf_get`).
 - `paramWords_length_all` and `callOps_slotWords`: a call of a function whose parameters are all
   word parameters passes `FR` fixed words and one word per parameter.
-- `SrcPre.cArgWords_length`: a slot-word export entered under `SrcPre` has one C word per parameter.
+- `SafePre.cArgWords_length`: a slot-word export entered under `SafePre` has one C word per parameter.
 - `srcPreDom_of`: `ExportRun.Statement` gives `SrcPreDom.Statement`, by `Part.impsBefore_moved`
   for the imports before allocation, `argsAt_exists` for a frame holding the words, which fit the six argument registers,
-  `Part.allocEntry`, `exportWords`, `callOps_slotWords` and `SrcPre.cArgWords_length` for the pins, `Part.allocCall` for the passes and
+  `Part.allocEntry`, `exportWords`, `callOps_slotWords` and `SafePre.cArgWords_length` for the pins, `Part.allocCall` for the passes and
   `Part.dom_of_ends` for the domain.
 -/
 
@@ -42,7 +42,7 @@ namespace Millipede.Comp.X64
 open Millipede.Flat
 
 /-- An export's open call before the passes ends and meets its imports' preconditions from every
-entry that meets its source precondition: under the hypotheses of `SrcPreDom.Statement`, export
+entry that meets its safety precondition: under the hypotheses of `SrcPreDom.Statement`, export
 `j` is the module's own exported function `fn`, and with the imports `impsBefore` of the view before
 the passes, which see the module's imports `I` before allocation, the open call of `fn` in that
 view ends from the frame `abiFrame` of its C argument words followed by the region base, with every
@@ -57,13 +57,13 @@ def ExportRun.Statement : Prop :=
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
     (I : List Imp),
     Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts) → P ∈ parts → P.Compiled →
-    extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords → src.ReqSafe →
+    extras.get? src.fn.name = some src.fn → extras.Coh → src.SlotWords →
     P.out.exports[j]? = some sg → sg.name = src.fn.name →
     Mod.cCallable P.k (Mod.argWordsAt P.s.words P.base (P.base + j) - FR)
       (P.s.wordFns.contains sg.name) sg = true →
-    D.toNat + M < 2 ^ 64 → ImpsFromSrc D M I → ImpsReadSig P.out.imports I → I.length = P.base →
+    D.toNat + M < 2 ^ 64 → ImpsFromSrc P.k D M I → ImpsReadSig P.out.imports I → I.length = P.base →
     src.words ≤ 5 →
-    ∀ oracle (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, sg.memNeed) ws h →
+    ∀ oracle (ws : List UInt64) (base : UInt64) h w, SafePre src D M oracle ws h w →
       ∃ fn : Lin.Fn, P.passes.p[j]? = some fn ∧ P.exported j fn = true ∧
       ∃ (out : Outcome) (clk : Nat),
         OReturns Millipede.X64.costModel D (P.viewPre M) (impsBefore P.passes.maps I) oracle (P.base + j)
@@ -109,16 +109,16 @@ theorem Part.allocEntry {P : Part} (C : P.Compiled) {j q : Nat} {wordsOnly : Boo
   unfold EntryPin
   simpa [and_assoc] using hpin
 
-/-- An export whose parameters are words kept in frame slots, entered under its source
+/-- An export whose parameters are words kept in frame slots, entered under its safety
 precondition, has one C argument word per parameter: the denoted arguments give at least one word
 per parameter (`KindsFit.length_le`), and C's words are the first of them (`cArgWords_all`). -/
-theorem SrcPre.cArgWords_length {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : Nat × Nat}
-    {ws : List UInt64} {h : Heap} (pre : SrcPre src D M scratch ws h) (slots : src.SlotWords) :
+theorem SafePre.cArgWords_length {src : ExportSrc} {D : UInt64} {M : Nat} {oracle : Oracle}
+    {ws : List UInt64} {h : Heap} {w : World} (pre : SafePre src D M oracle ws h w) (slots : src.SlotWords) :
     (cArgWords src.kinds ws).length = src.fn.params.length := by
   have hlen : src.kinds.length = src.fn.params.length := by rw [slots.byValue]; simp [wordKinds]
   have h1 : ∀ k ∈ src.kinds, k.words = 1 := by
     rw [slots.byValue]; intro k hk; simp [wordKinds] at hk; rw [← hk.2]; rfl
-  obtain ⟨env, hd⟩ := pre.denotes
+  obtain ⟨env, hd, -⟩ := pre.entry
   have hfit := (ArgsDenote.kindsFit env _ _ hd).length_le
   have hws : src.fn.params.length ≤ ws.length := by simp at hfit; omega
   rw [cArgWords_all _ _ h1]
@@ -134,7 +134,7 @@ theorem cArgWords_length_le : ∀ (ks : List ParamKind) (ws : List UInt64),
     simp only [cArgWords, List.length_append, List.length_take, List.map_cons, List.sum_cons]
     omega
 
-/-- The source precondition of an export gives its domain, when its open call before the passes
+/-- The safety precondition of an export gives its domain, when its open call before the passes
 ends and meets its imports' preconditions from such an entry (`ExportRun.Statement`) with the imports before allocation that
 `Part.impsBefore_moved` relates to the module's, which read their words where their signatures'
 entry maps put them because the link's exports can stand for them (`impsReadSig_of`). Its stub
@@ -145,14 +145,14 @@ their pinned locations (`argsAt_exists`). The passes carry the open call to that
 (`Part.allocCall`), and `Part.dom_of_ends` turns its end into the domain. -/
 theorem srcPreDom_of (hcall : ExportRun.Statement) :
     SrcPreDom.Statement := by
-  intro o modOf top extras p parts P src j sg D M imps hsplit hP hC hx hcoh hslot hreq hexp hsrc hstub hD hI
+  intro o modOf top extras p parts P src j sg D M imps hsplit hP hC hx hcoh hslot hexp hsrc hstub hD hI
     hshape himps hwords oracle b ws base h w hpre
   -- the link's imports read their words where their signatures' entry maps put them
   have hread := impsReadSig_of hshape
   have hlen : (imps.map (Export.imp P.k)).length = P.base := by simp [himps]
   -- the open call before the passes
   obtain ⟨fn, hfn, -, out, clk, hO, hM⟩ :=
-    hcall o modOf top extras p parts P src j sg D M (imps.map (Export.imp P.k)) hsplit hP hC hx hcoh hslot hreq hexp hsrc hstub hD hI
+    hcall o modOf top extras p parts P src j sg D M (imps.map (Export.imp P.k)) hsplit hP hC hx hcoh hslot hexp hsrc hstub hD hI
       hread hlen hwords oracle ws base h w hpre
   have hlenPre : (impsBefore P.passes.maps (imps.map (Export.imp P.k))).length = P.base := by
     simp only [impsBefore, List.length_mapIdx, hlen]

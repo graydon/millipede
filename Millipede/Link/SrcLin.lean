@@ -270,15 +270,15 @@ theorem run_strip {a : Act} (hJ : CodeAt P a.fn a.pc [.jmp a.pc]) :
 
 end Open
 
-/-- The open Flat semantics with the imports `imps` by name and the open semantics of `P` with the
+/-- The open Flat semantics with the imports `imps` by callee and the open semantics of `P` with the
 imports `I` by number call the same imports: a Flat call compiled at a position of `P`, whose call
 instruction there calls function `g`, calls import `im` exactly when `g` is import `im`. This is
 proof-only evidence. -/
-structure ImpsMatch (P : Prog) (imps : String → Option Imp) (I : ImpMap) : Prop where
-  /-- the call instruction of a compiled Flat call calls the import the Flat call names -/
+structure ImpsMatch (P : Prog) (imps : Flat.Callee → Option Imp) (I : ImpMap) : Prop where
+  /-- the call instruction of a compiled Flat call calls the import of the Flat call's callee -/
   same : ∀ (f pc : Nat) (name : String) (fr mem : Nat) (body : Stmt) (ret args : List Operand)
     (d g : Nat), Compiled P f pc (.call name fr mem body ret args d) → CodeAt P f pc [.call g args d] →
-    I g = imps name
+    I g = imps ⟨name, fr, mem, body, ret⟩
 
 /-- With no imports on either side, the calls match. -/
 theorem ImpsMatch.closed (P : Prog) : ImpsMatch P (fun _ => none) (fun _ => none) :=
@@ -287,7 +287,7 @@ theorem ImpsMatch.closed (P : Prog) : ImpsMatch P (fun _ => none) (fun _ => none
 section OpenRun
 
 variable {costModel : CostModel} {D : UInt64} {P : Prog} {I : ImpMap} {oracle : Oracle}
-  {imps : String → Option Imp}
+  {imps : Flat.Callee → Option Imp}
 
 /-- One open Flat step is matched by open Lin steps between related states. When the Flat state is
 at a call of an import, both sides run the import's meaning in one step; otherwise `sim_step_path`
@@ -359,7 +359,7 @@ theorem osim_step (hM : ImpsMatch P imps I) {s : Flat.State} {t : State} (h : Re
           have hcomp : Compiled P t.fn t.pc (.call name fr mem body ret args d) := by
             rw [← hcur]; exact h.cur
           obtain ⟨g, -, hcall, -, -, -, -⟩ := hcomp.call
-          have hnm : imps name = none := by
+          have hnm : imps ⟨name, fr, mem, body, ret⟩ = none := by
             simpa [impCall, hcur] using hc
           have hI := hM.same _ _ _ _ _ _ _ _ _ _ hcomp hcall
           rw [hnm] at hI
@@ -441,7 +441,7 @@ at a call that the open Flat run of `n` steps from `s₀` makes, of the same imp
 arguments and destination, from a state with the same frame, memory and world. This is proof-only
 evidence. -/
 def ImpCallsFrom (costModel : CostModel) (D : UInt64) (P : Prog) (I : ImpMap) (oracle : Oracle)
-    (imps : String → Option Imp) (t : State) (K : Nat) (s₀ : Flat.State) (n : Nat) : Prop :=
+    (imps : Flat.Callee → Option Imp) (t : State) (K : Nat) (s₀ : Flat.State) (n : Nat) : Prop :=
   ∀ j v x, j < K → (osem costModel D P I).run oracle t j = some v → v.world.halted = false →
     impAt P I v = some x → ∃ i, i < n ∧
       impCall imps (onextN costModel D imps oracle i s₀) = some x ∧
@@ -452,7 +452,7 @@ def ImpCallsFrom (costModel : CostModel) (D : UInt64) (P : Prog) (I : ImpMap) (o
 section OpenCall
 
 variable {costModel : CostModel} {D : UInt64} {P : Prog} {I : ImpMap} {oracle : Oracle}
-  {imps : String → Option Imp}
+  {imps : Flat.Callee → Option Imp}
 
 /-- An open Flat run of a function's body, with its accesses in the data region, that halts or
 returns from the function gives an open Lin run of the function's call from the same frame, memory
@@ -635,12 +635,13 @@ theorem MSim.linReturns {run : Flat.RunSetting} {P : Prog} {g : Nat} {fn : Fn} {
     (d : Nat) (saved f : Flat.Frame) (h : Flat.Heap) (w : World)
     {α : Type} {Q : α → Flat.Frame → Flat.Heap → Prop} {prot : Nat → Prop} {r : Out α}
     {pf : Nat → Prop}
-    (hspan : run.span.hi = run.span.lo + P.mem)
+    (hspan : run.span.hi = run.span.lo + P.mem) (hcl : run.hooks = none)
     (hsim : Flat.MSim run (callState body fn.ret d saved f h w) [.ret fn.ret d saved] Q prot r pf) :
     ∃ o clk, LinReturns run.costModel run.span.base P run.oracle g f h w o clk ∧ o.world = r.world ∧
       (r.world.halted = true ∨ clk = r.steps ∧ ∃ fr, Q r.val fr o.bytes ∧ o.rets = fn.ret.map (·.eval fr)) := by
   -- the simulation's run keeps its accesses in the span, which is the data region
-  obtain ⟨s', ⟨n, hn, hacc⟩, hw, -, hend⟩ := hsim
+  obtain ⟨s', hreach, hw, -, hend⟩ := hsim
+  obtain ⟨n, hn, hacc⟩ := (Flat.ReachL.closed hcl).1 hreach
   subst hn
   have hlo : run.span.lo = run.span.base.toNat := by
     have := run.span.hi_lt

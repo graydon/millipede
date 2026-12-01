@@ -31,8 +31,8 @@ namespace Millipede.Flat
 `step` for every cost model and oracle, the block rule, the borrow discipline, lawful building
 blocks, and safety. On the lowered fragment `lowerM_sound` gives the refinement property. -/
 structure MemHyp (p : Program) : Prop where
-  initSound : ∀ run : RunSetting, MSoundAt run p.init
-  stepSound : ∀ run : RunSetting, MSoundAt run p.step
+  initSound : ∀ run : RunSetting, run.Unhooked → MSoundAt run p.init
+  stepSound : ∀ run : RunSetting, run.Unhooked → MSoundAt run p.step
   initRestr : p.init.Restr []
   stepRestr : p.step.Restr [true]
   initFrozen : p.init.Frozen
@@ -47,7 +47,8 @@ theorem MemHyp.ofMemOk {p : Program} (hi : p.init.memOk = true)
     (initRestr : p.init.Restr []) (stepRestr : p.step.Restr [true])
     (initFrozen : p.init.Frozen) (stepFrozen : p.step.Frozen)
     (initLawful : p.init.Lawful) (stepLawful : p.step.Lawful) (safe : p.Safe) : MemHyp p :=
-  ⟨fun run => lowerM_sound run _ hi, fun run => lowerM_sound run _ hs, initRestr, stepRestr,
+  ⟨fun run hun => lowerM_sound run _ hi (Exp.hookOk_of_unhooked hun _),
+    fun run hun => lowerM_sound run _ hs (Exp.hookOk_of_unhooked hun _), initRestr, stepRestr,
     initFrozen, stepFrozen, initLawful, stepLawful, safe⟩
 
 /-- The span of a lowered program's static memory at address `D`, `[D, D + p.memBytes)`. -/
@@ -108,7 +109,7 @@ theorem stepCode_sim (p : Program) (oracle : Oracle) (costModel : CostModel) (hH
         size := by dsimp only; omega, bpOk := hfD, envRel := henv, safe := hsafe, notHalted := hw
         room := by dsimp only; simp only [Program.memBytes]; omega, vs := hvs _
         sl := SlotHyp.of_none rfl fun i => by cases i <;> rfl, lo := Nat.le_refl _, above := habove }
-    have hS := hH.stepSound (p.setting costModel oracle D hmem) (.whole 0)
+    have hS := hH.stepSound (p.setting costModel oracle D hmem) (fun _ => rfl) (.whole 0)
       ⟨[.own 0], [⟨D.toNat, none, none, none⟩], [true], D.toNat, p.State.size⟩ 0 (.cons v .nil) k f
       m w c hyp
     simp only [stepCode, hc, ↓reduceIte]
@@ -132,7 +133,7 @@ theorem stepCode_sim (p : Program) (oracle : Oracle) (costModel : CostModel) (hH
         size := by dsimp only; omega, bpOk := hfD, envRel := henv, safe := hsafe, notHalted := hw
         room := by dsimp only; simp only [Program.memBytes]; omega, vs := hvs _
         sl := SlotHyp.of_none rfl fun i => by cases i <;> rfl, lo := Nat.le_refl _, above := habove }
-    have hS := hH.stepSound (p.setting costModel oracle D hmem) .none
+    have hS := hH.stepSound (p.setting costModel oracle D hmem) (fun _ => rfl) .none
       ⟨[.own 0], [⟨D.toNat, none, none, none⟩], [true], D.toNat, p.State.size + p.State.size⟩
       p.State.size (.cons v .nil) (.seq (copyM p.State.size 0 p.State.size) :: k) f m w c
       hyp
@@ -185,7 +186,7 @@ theorem mreactor_step (p : Program) (oracle : Oracle) (costModel : CostModel) (h
         room := by dsimp only; simp only [Program.memBytes]; omega
         vs := fun i h => absurd (by cases i <;> rfl) h, sl := SlotHyp.of_none rfl fun _ => rfl
         lo := Nat.le_refl _, above := fun _ h => by simp at h }
-    have hS := hH.initSound (p.setting costModel oracle D hmem) .none ⟨[], [], [], D.toNat, p.State.size⟩ 0 .nil
+    have hS := hH.initSound (p.setting costModel oracle D hmem) (fun _ => rfl) .none ⟨[], [], [], D.toNat, p.State.size⟩ 0 .nil
       [.seq (memLoop p)] (Frame.zero.set BP (p.span D hmem).base) (fun _ => 0) World.init 0
       hyp
     rw [Tl.hb_none] at hS

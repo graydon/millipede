@@ -60,7 +60,7 @@ def openImps (renumbering : Nat → Nat) (base : Nat) (I : ImpMap) : ImpMap := f
 
 /-- The Flat body of an added function `f` as the table lowering hoists it: `f`'s body lowered in
 the tail mode of a plain call, at the code position of a plain call's callee. This is data. -/
-def exportBody (f : FnDef) : Stmt := lowerM f.body (callTm f.body) (calleePos f)
+def exportBody (f : FnDef) : Stmt := lowerM f.body (calleeTm f.body) (calleePos f)
 
 /-- What the check `Mod.openCheck` states about an own function `fn` at position `k` of a module
 with `base` imports, other than the entry function: its new number is below `n` and no import's,
@@ -245,7 +245,7 @@ theorem openLower_prog {o : Compile.Options} {modOf : String → String} {top : 
       (openImps (openRenOf modOf top o extras l P.s) P.s.imports.length
         (Imp.ofList (impsBefore P.passes.maps I)))
       (openRenOf modOf top o extras l P.s) (Mod.openKeep P.s.imports.length P.s.lin) (P.base + j)
-      (exportBody src.fn) (calleeRet src.fn) := by
+      (exportBody src.fn) (calleeRetOps src.fn.body) := by
   -- the driver's check of the module
   obtain ⟨l', hl', hall⟩ := driverSplit_open hsplit
   rw [hl] at hl'; cases hl'
@@ -261,7 +261,7 @@ theorem openLower_prog {o : Compile.Options} {modOf : String → String} {top : 
     simpa using FnTable.get?_of_mem extras (List.pairwise_map.mp hnodup) f' hf'
   obtain ⟨g, fn, fs, hfs, hg, hfix, hbody, hfnname, hret, -⟩ :=
     extrasHoist [] extras l src.fn [] 0 (by simpa using hcoh) hxall hf hmem
-  have hB : lowerM src.fn.body (callTm src.fn.body)
+  have hB : lowerM src.fn.body (calleeTm src.fn.body)
       ((exportShape src.fn.params src.fn.ret (wordKinds src.fn.params) src.fn.body.wordParam [] 0).code
         (kindFrame src.fn.params (wordKinds src.fn.params))) = exportBody src.fn := by
     simp only [exportBody, exportShape_code_callFrame, calleePos]

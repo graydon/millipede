@@ -10,20 +10,21 @@ public import Millipede.Compile.LowerSound
 
 An export is entered with its argument words rather than from a caller's frame, so the lowering's
 simulation of a call, which builds the callee's hypotheses `MHyp` from the caller's, does not apply
-to it. This module builds those hypotheses directly from the source precondition `SrcPre`, for
-every parameter kind. The entry frame holds the region base in slot `BP`, zeros in the other fixed
+to it. This module builds those hypotheses directly from the facts that hold at the entry, for
+every parameter kind: the safety of the body, which the safety precondition `SafePre` gives, and the
+layout of the lent ranges, which the source precondition `SrcPre` gives. The entry frame holds the region base in slot `BP`, zeros in the other fixed
 slots, and the words of the parameters kept in frame slots from slot `FR` on, last first, which is
 the frame that a call's `callOps` builds. The other parameters are in the callee's region at the
 base, where the entry stub has placed them, and the referents of references and slices lie where the
 caller lent them, below the base.
 
 Theorem map:
-- `SrcPre.entry_mhyp`: `SrcPre` and the entry's facts `ExportEntry` give `MHyp` at the entry, for
-  every environment the argument words denote. The layout comes from `lay_kind` (fed by
-  `MutDisjoint.mutSep` and `SrcPre.below`), the frame relation from `fenvRel_kind`, the memory
+- `ExportEntry.mhyp`: the entry's facts `ExportEntry` give `MHyp` at the entry, for every
+  environment the argument words denote. The layout comes from `lay_kind` (fed by
+  `MutDisjoint.mutSep` and `ExportEntry.below`), the frame relation from `fenvRel_kind`, the memory
   relation from `menvRel_kind`, the span bound from `above_kind` and `ArgsDenote.ranges_in`, and
-  the body's safety from `ReqSafe`.
-- `SrcPre.entry_msim`: with `lowerM_sound`, the lowered body run from the entry state simulates the
+  the body's safety from `ExportEntry.safe`.
+- `ExportEntry.msim`: with `lowerM_sound`, the lowered body run from the entry state simulates the
   body's Core execution in that environment.
 - `entry_writeBack`: when the body returns in a split tail mode, each component it leaves at a
   reference or slice parameter is in memory at that parameter's address, from
@@ -85,10 +86,10 @@ world `w`, with region base `bp` and word-parameter predicate `wp`, in a program
 is the `M` bytes at `D`. This is proof-only evidence. -/
 structure ExportEntry (run : RunSetting) (src : ExportSrc) (D : UInt64) (M : Nat)
     (vs : List UInt64) (h : Heap) (w : World) (tmc : Tl) (wp : Nat → Bool) (bp : Nat) : Prop where
-  /-- the caller established the source precondition, with the callee's scratch memory at `bp` -/
-  pre : ∃ need, SrcPre src D M (bp, need) vs h
-  /-- the function's obligations follow from its `requires` -/
-  reqSafe : src.ReqSafe
+  /-- the `&mut` ranges are apart from each other and from every other lent range -/
+  disjoint : MutDisjoint (refRanges src.fn.params src.kinds (vs.take src.words))
+  /-- every lent range ends at or below the base `bp` of the callee's scratch memory -/
+  below : ∀ r ∈ refRanges src.fn.params src.kinds (vs.take src.words), r.1 + r.2.1 ≤ bp
   /-- the body's static facts -/
   static : ExportStatic src.fn.body src.kinds wp tmc
   /-- the frame's place in the run -/
@@ -96,32 +97,32 @@ structure ExportEntry (run : RunSetting) (src : ExportSrc) (D : UInt64) (M : Nat
   /-- the entry stub has placed the parameters not kept in frame slots -/
   stub : StubPlaced h bp wp src.fn.params src.kinds (vs.take src.words) 0 0
 
-/-- An export entered under its source precondition has the lowering's hypotheses `MHyp` at the
-entry frame for every environment its argument words denote, whatever its parameters' kinds. The
-layout follows from the disjointness of `&mut` ranges and from the lent ranges lying below the
-base, the frame and memory relations from the denotation and the stub's placement, and the safety
-of the body from `ReqSafe`. -/
-theorem SrcPre.entry_mhyp (run : RunSetting) {src : ExportSrc} {D : UInt64} {M : Nat}
+/-- An export entered with the entry facts `ExportEntry` has the lowering's hypotheses `MHyp` at the
+entry frame for every environment its argument words denote and from which its body is safe,
+whatever its parameters' kinds. The layout follows from the disjointness of `&mut` ranges and from
+the lent ranges lying below the base, and the frame and memory relations from the denotation and
+the stub's placement. -/
+theorem ExportEntry.mhyp (run : RunSetting) {src : ExportSrc} {D : UInt64} {M : Nat}
     {vs : List UInt64} {h : Heap} {w : World} {tmc : Tl} {wp : Nat → Bool} {bp : Nat}
     (E : ExportEntry run src D M vs h w tmc wp bp)
-    (env : Env src.fn.params) (hd : ArgsDenote D M h env src.kinds (vs.take src.words)) :
+    (env : Env src.fn.params) (hd : ArgsDenote D M h env src.kinds (vs.take src.words))
+    (hsafe : src.fn.body.safe run.oracle .nil env w) :
     MHyp run src.fn.body tmc
       (exportShape src.fn.params src.fn.ret src.kinds wp (vs.take src.words) bp)
       (kindFrame src.fn.params src.kinds) env
       (exportFrame (UInt64.ofNat bp) (slotWords wp src.kinds (vs.take src.words) 0)) h w := by
-  obtain ⟨need, pre⟩ := E.pre
   have hst := E.static; have hroom := E.room
   have hlo := hroom.lo; have hrm := hroom.room; have hhi := run.span.hi_lt
   have hfit := ArgsDenote.kindsFit env _ _ hd
   -- the layout: `&mut` ranges are apart and every lent range lies below the base
   have hlay0 := lay_kind wp bp src.fn.params src.kinds (vs.take src.words) 0 0 hfit
-    (fun r hr => pre.below r hr) pre.disjoint.mutSep
+    (fun r hr => E.below r hr) E.disjoint.mutSep
   simp only [Nat.zero_add] at hlay0
   refine ⟨hst.conf, hst.tmOk, hst.restr, hst.lawful, hst.frozen,
     HoleAv.none_of (kindSI_hole _ _ _ _ _), hlay0.mono (Nat.le_add_right _ _), ?_,
     hlay0.away (Nat.le_refl _), ?_, ?_,
     menvRel_kind wp bp env _ _ 0 0 hd E.stub,
-    E.reqSafe run.oracle env w (pre.requires env hd), hroom.notHalted, by
+    hsafe, hroom.notHalted, by
       simp only [exportShape]; omega, vs_kind fun i m hm => hst.views i m hm,
     ⟨slotsOk_kind _ _ _ _ _, fenvRel_kind wp _ bp env _ _ 0 0 hd fun i _ => ?_, fun i hi =>
       ⟨hst.noAddr i hi, by rw [hst.vars]; exact List.not_mem_nil⟩⟩, hlo,
@@ -133,15 +134,16 @@ theorem SrcPre.entry_mhyp (run : RunSetting) {src : ExportSrc} {D : UInt64} {M :
   · -- the slot words sit from slot `FR` on
     exact entryFrame_slot _ _ i
 
-/-- The lowered body of an export, run from its entry frame and memory on argument words that meet
-its source precondition, simulates the body's Core execution in every environment the words
-denote: it returns, or halts, in the world of the Core execution, with the result where the tail
-mode `tmc` puts it. This is `lowerM_sound` applied to `SrcPre.entry_mhyp`. -/
-theorem SrcPre.entry_msim (run : RunSetting) {src : ExportSrc} {D : UInt64} {M : Nat}
+/-- The lowered body of an export, run from its entry frame and memory with the entry facts
+`ExportEntry`, simulates the body's Core execution in every environment the words
+denote and from which the body is safe: it returns, or halts, in the world of the Core execution, with the result where the tail
+mode `tmc` puts it, in every run setting whose hooks fit the body's calls. This is `lowerM_sound`
+applied to `ExportEntry.mhyp`. -/
+theorem ExportEntry.msim (run : RunSetting) {src : ExportSrc} {D : UInt64} {M : Nat}
     {vs : List UInt64} {h : Heap} {w : World} {tmc : Tl} {wp : Nat → Bool} {bp : Nat}
     (E : ExportEntry run src D M vs h w tmc wp bp)
     (env : Env src.fn.params) (hd : ArgsDenote D M h env src.kinds (vs.take src.words))
-    (k : List Kont) (c : Nat) :
+    (hsafe : src.fn.body.safe run.oracle .nil env w) (hok : src.fn.body.HookOk run) (k : List Kont) (c : Nat) :
     let shape := exportShape src.fn.params src.fn.ret src.kinds wp (vs.take src.words) bp
     MSim run ⟨lowerM src.fn.body tmc (shape.code (kindFrame src.fn.params src.kinds)), k,
         exportFrame (UInt64.ofNat bp) (slotWords wp src.kinds (vs.take src.words) 0), h, w, c⟩ k
@@ -150,7 +152,7 @@ theorem SrcPre.entry_msim (run : RunSetting) {src : ExportSrc} {D : UInt64} {M :
         src.fn.params shape.slotInfo shape.writable)
       (src.fn.body.exec run.oracle .nil run.costModel .nil tmc.hb env w)
       (SProt shape.locations shape.writable) :=
-  (lowerM_sound run src.fn.body E.static.memOk).app (SrcPre.entry_mhyp run E env hd) k c
+  (lowerM_sound run src.fn.body E.static.memOk hok).app (ExportEntry.mhyp run E env hd hsafe) k c
 
 /-- The argument words from parameter `i` on, of parameters of kinds `ks` whose argument words are
 `ws`. Their head is parameter `i`'s first word. This is data. -/

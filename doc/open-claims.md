@@ -13,15 +13,17 @@ a theorem proves it or when it is listed here.
   Checked by `#guard` in Tests/Witness.lean.
 - `Comp.X64.ExportPrologue.Statement` — Millipede/Link/SrcStub.lean — that every export has entry
   code taking its C argument words (`cArgWords`) to the entry frame and memory of
-  `SrcPre.entry_mhyp`: the compiler emits no such code, because a slice's count word reaches the
-  frame and no parameter is stored into the callee's region, so `SrcPre.cEntry` covers only exports
+  `ExportEntry.mhyp`: the compiler emits no such code, because a slice's count word reaches the
+  frame and no parameter is stored into the callee's region, so `SafePre.cEntry` covers only exports
   whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), and `SrcPreDom.Statement`
   is stated for those. A module emits a C entry stub only for an export whose Core definition it
   finds and whose every parameter is a word parameter, so C cannot call an export that keeps a
   parameter in memory.
 - `Comp.X64.SrcPreDom.Statement` — Millipede/Link/SrcPre.lean — that an export of a compiled module
-  ends and meets its imports' preconditions from every entry that meets its source precondition
-  `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`. It covers
+  ends and meets its imports' preconditions from every entry that meets its safety precondition
+  `SafePre` (the arguments denote and the body is safe from what they denote), so a C caller can
+  establish the export's `Part.Dom` from the source `requires` (`SrcPre.safePre`) and an importing
+  module from its own Core call. It covers
   exports whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), at most five words.
   It asks that C calls the export through its stub, whose check makes every pair of the entry map
   pin a C argument word (`Part.allocEntry`), that the functions of `extras` are coherent (`FnTable.Coh`,
@@ -33,7 +35,7 @@ a theorem proves it or when it is listed here.
   (Millipede/Link/SrcDom.lean) proves it from `ExportRun.Statement`, which `exportRun_of` proves from the open `OpenLower.Statement`.
 - `Comp.X64.ExportRun.Statement` — Millipede/Link/SrcDom.lean — that the open call of an export in
   the module's view before the passes ends and meets its imports' preconditions from every entry
-  that meets `SrcPre`. `exportRun_of` (Millipede/Link/SrcOpenLower.lean) proves it from
+  that meets `SafePre`. `exportRun_of` (Millipede/Link/SrcOpenLower.lean) proves it from
   `OpenLower.Statement`, which holds all that blocks it.
 - `Comp.X64.OpenLower.Statement` — Millipede/Link/SrcOpenLower.lean — that in `openProg`, the
   whole program's linearized table with the added functions, the calls of imports match the imports
@@ -42,13 +44,14 @@ a theorem proves it or when it is listed here.
   import's precondition (`OpenEndsAt`). `exportRun_of` proves `ExportRun.Statement` from it, with
   `openLower_prog` (Millipede/Link/SrcOpenProg.lean) for the rest: the view renumbers into
   `openProg` by the driver's per-module check `Mod.openCheck`, and `openProg` holds the body compiled
-  and a self-jump. Two things block it. `Lin.ImpsMatch` keys imports by the Flat callee name, but
-  `Lin.Compiled` matches functions by code and one callee name can stand for several hoisted
-  functions (`f#h`), of which a module may import some and not others, so the open Flat semantics
-  needs imports keyed by the hoisted callee rather than its name. The run needs the lowering's
-  simulation over `onextN`, but `MSim` and its case lemmas fix the clock at exactly the Core step
-  count, which an import call breaks, so it needs a clock-free `MSim` whose import case uses
-  `ImpSrc.exec_post`, and at each import call the importer's proof of the callee's `SrcPre` (B4).
+  and a self-jump. Two things block it. `Lin.ImpsMatch`, keyed by the hoisted callee, asks that each
+  compiled call in `openProg` of an imported callee is a call of an import `im.before E` whose `im`
+  has an `ImpSrc` contract for the callee's body, reads its words where its entry map `E` puts them
+  and has the entry pins, which asks to follow hoisted callees through the compile. The run is
+  `lowerM_sound` in the open run setting `openRun`; `ImpSrc.hookSound` (Millipede/Link/SrcOpen.lean)
+  gives its `Exp.HookOk` premise from those facts, with the importer's argument words from
+  `mhyp_importArgs`, but carrying the export's entry facts (`ExportEntry`) and the end of the run to
+  `OpenEndsAt` through `ReachL.onextN` is not yet written.
 - The constant-buffer hypothesis of `Comp.X64.objLinkC_sound` — Millipede/Link/CCompile.lean —
   that no C call of the compiled program passes a constant buffer, which `CFnsOf.noConst` needs
   because `ccallSim` does not follow the call block's `lea` of the buffer's address. Lifting it

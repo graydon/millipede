@@ -12,9 +12,15 @@ This module holds the byte-level facts that the memory refinement uses:
 * `rd h a n` reads `n` bytes at address `a` and `wr h a bs` writes them, where `a` is a `Nat` and
   the heap is indexed by `UInt64.ofNat a`, with laws for reading back, slicing and splicing below
   `2^64`;
-* `RunSetting` bundles the cost model, the oracle and the span of one run;
+* `RunSetting` bundles the cost model, the oracle and the span of one run, and for an open run the
+  call hooks, which run a call of a hooked callee (`Callee`) in one step (`CallHook`, `stepH`);
 * `ReachL run s s'` says that `s'` is reachable from `s` and that every state on the way accesses
-  memory only in the span `run.span`, an address range `[run.span.lo, run.span.hi)`;
+  memory only in the span `run.span`, an address range `[run.span.lo, run.span.hi)`. A closed run
+  reaches `s'` exactly by `nextN`; an open run reaches it by `stepHN` up to the clock
+  (`eraseClock`), meeting each hook's precondition on the way, since a step's result apart from
+  its clock does not depend on the clock (`stepH_erase`). `ReachL.step'` steps a state that is not
+  at a hooked call (`NoHook`, by `trivial` for every statement but a call), and `ReachL.hook` steps
+  a hooked call;
 * `Runs run st f h f' h'` says that the statement `st`, which touches neither the clock nor the
   world, runs from frame `f` and heap `h` to `f'` and `h'` in any continuation, accessing memory
   only in the span `run.span`, and such runs compose with `Runs.seq`;
@@ -187,9 +193,86 @@ def AccIn (L : Span) (s : State) : Prop :=
   | .ext _ _ _ args _ => ExtAccIn L s.frame args
   | _ => True
 
+/-- The callee of a Flat call statement: its name, declared frame size, memory need, lowered body
+and return operands. Hoisting gives one source function several callees `f#h` that share a name,
+so a callee, not a name, identifies the function a call runs. This is data. -/
+structure Callee where
+  /-- the callee's name -/
+  name : String
+  /-- the callee's declared frame size in words -/
+  frame : Nat
+  /-- the bytes from the callee's base pointer that it and its own callees use -/
+  mem : Nat
+  /-- the callee's lowered body -/
+  body : Stmt
+  /-- the operands the callee returns, read in its final frame -/
+  ret : List Operand
+
+/-- What a hooked call leaves behind: the words it returns, the memory and the world. This is
+data. -/
+structure HookOut where
+  /-- the returned words, written to the caller's destination slots -/
+  rets : List UInt64
+  /-- the memory after the call -/
+  mem : Heap
+  /-- the world after the call -/
+  world : World
+
+/-- How a call of a callee that is not run as code, such as an import of a module, runs in one
+step. Its outcome, cost and precondition read the argument words, the memory and the world, and
+never the clock. This is data, except `pre`, a proposition. -/
+structure CallHook where
+  /-- the outcome of the call -/
+  out : List UInt64 → Heap → World → HookOut
+  /-- the clock ticks the call costs -/
+  cost : List UInt64 → Heap → World → Nat
+  /-- the precondition the caller must meet -/
+  pre : List UInt64 → Heap → World → Prop
+
+/-- The hook of the call that state `s` runs next, with its argument operands and destination
+slot, when that statement is a call of a callee that `hooks` hooks. -/
+def hookAt (hooks : Callee → Option CallHook) (s : State) : Option (CallHook × List Operand × Nat) :=
+  match s.cur with
+  | .call name fr mem body ret args d => (hooks ⟨name, fr, mem, body, ret⟩).map fun hk => (hk, args, d)
+  | _ => none
+
+/-- The hooked call `hk` with argument operands `args` and destination `d` from state `s`, in one
+step: it finishes the call statement, writes the returned words from slot `d`, takes the outcome's
+memory and world, and adds the call's cost to the clock. -/
+def CallHook.step (hk : CallHook) (args : List Operand) (d : Nat) (s : State) : State :=
+  let vs := args.map (Operand.eval s.frame)
+  let o := hk.out vs s.mem s.world
+  { s with cur := .skip, frame := s.frame.writes d o.rets, mem := o.mem, world := o.world,
+           clock := s.clock + hk.cost vs s.mem s.world }
+
+/-- One transition with the call hooks `hooks`: a halted state stutters, a hooked call runs its
+hook, and every other state steps by `exec1`. -/
+def stepH (costModel : CostModel) (D : UInt64) (oracle : Oracle) (hooks : Callee → Option CallHook)
+    (s : State) : State :=
+  if s.world.halted then s
+  else
+    match hookAt hooks s with
+    | some (hk, args, d) => hk.step args d s
+    | none => exec1 costModel D oracle s
+
+/-- `n` transitions with the call hooks `hooks`. -/
+def stepHN (costModel : CostModel) (D : UInt64) (oracle : Oracle) (hooks : Callee → Option CallHook) :
+    Nat → State → State
+  | 0, s => s
+  | n + 1, s => stepHN costModel D oracle hooks n (stepH costModel D oracle hooks s)
+
+/-- A running state at a hooked call meets the hook's precondition. -/
+def HookPre (hooks : Callee → Option CallHook) (s : State) : Prop :=
+  s.world.halted = false → ∀ hk args d, hookAt hooks s = some (hk, args, d) →
+    hk.pre (args.map (Operand.eval s.frame)) s.mem s.world
+
+/-- The state `s` with its clock set to zero, so that two states that differ only in their clocks
+become equal. -/
+def eraseClock (s : State) : State := { s with clock := 0 }
+
 /-- How one run of compiled code is judged: the cost model that prices each step, the oracle that
-answers extern calls, and the memory range the code may touch. This is data, fixed for a whole
-run. -/
+answers extern calls, the memory range the code may touch, and, for an open run, the call hooks.
+This is data, fixed for a whole run. -/
 structure RunSetting where
   /-- the cost model that prices each step of the Flat code -/
   costModel : CostModel
@@ -197,40 +280,162 @@ structure RunSetting where
   oracle : Oracle
   /-- the addresses the run may read and write -/
   span : Span
+  /-- `none` for a closed run, which runs every call as code and counts the clock exactly; for an
+  open run, the hook of each callee that runs in one step, and the clock is not tracked -/
+  hooks : Option (Callee → Option CallHook) := none
+
+/-- The hook of callee `c` in the run setting `run`, if `run` is open and hooks `c`. -/
+def RunSetting.callHook (run : RunSetting) (c : Callee) : Option CallHook :=
+  match run.hooks with
+  | none => none
+  | some hooks => hooks c
+
+/-- No callee of the run setting `run` is hooked. -/
+def RunSetting.Unhooked (run : RunSetting) : Prop := ∀ c, run.callHook c = none
+
+/-- The state `s` is not at a call of a callee hooked in `run`. It holds by `trivial` for every
+state whose statement is not a call. -/
+def NoHook (run : RunSetting) (s : State) : Prop :=
+  match s.cur with
+  | .call name fr mem body ret _ _ => run.callHook ⟨name, fr, mem, body, ret⟩ = none
+  | _ => True
 
 /-- `s'` is reachable from `s` with the data region at `run.span.base`, and every state of the run
-before `s'` accesses memory only in the span `run.span`. -/
+before `s'` accesses memory only in the span `run.span`. A closed run reaches `s'` exactly, clock
+included. An open run runs each hooked call by its hook, reaches `s'` up to the clock, and meets
+each hook's precondition on the way. -/
 def ReachL (run : RunSetting) (s s' : State) : Prop :=
-  ∃ n, nextN run.costModel run.span.base run.oracle n s = s' ∧ ∀ m, m < n → AccIn run.span (nextN run.costModel run.span.base run.oracle m s)
+  match run.hooks with
+  | none => ∃ n, nextN run.costModel run.span.base run.oracle n s = s' ∧
+      ∀ m, m < n → AccIn run.span (nextN run.costModel run.span.base run.oracle m s)
+  | some hooks => ∃ n, eraseClock (stepHN run.costModel run.span.base run.oracle hooks n s) = eraseClock s' ∧
+      ∀ m, m < n → AccIn run.span (stepHN run.costModel run.span.base run.oracle hooks m s) ∧
+        HookPre hooks (stepHN run.costModel run.span.base run.oracle hooks m s)
 
 section ReachL
 variable {run : RunSetting}
 
-theorem ReachL.refl (s : State) : ReachL run s s := ⟨0, rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
+theorem stepHN_add (costModel : CostModel) (D : UInt64) (oracle : Oracle) (hooks : Callee → Option CallHook) :
+    ∀ (m n : Nat) (s : State), stepHN costModel D oracle hooks (m + n) s =
+      stepHN costModel D oracle hooks n (stepHN costModel D oracle hooks m s)
+  | 0, n, s => by simp [stepHN]
+  | m + 1, n, s => by
+    rw [Nat.add_right_comm]; exact stepHN_add costModel D oracle hooks m n (stepH costModel D oracle hooks s)
+
+/-- A step's result, clock aside, does not depend on the clock: only `tick` and a hooked call
+read it, and both only add to it. -/
+theorem stepH_erase (costModel : CostModel) (D : UInt64) (oracle : Oracle) (hooks : Callee → Option CallHook)
+    (s : State) : eraseClock (stepH costModel D oracle hooks s) =
+      eraseClock (stepH costModel D oracle hooks (eraseClock s)) := by
+  obtain ⟨cur, kont, frame, mem, world, clock⟩ := s
+  unfold stepH hookAt CallHook.step exec1 eraseClock
+  cases cur <;> cases kont <;> simp <;> (repeat' split) <;> simp_all
+
+theorem stepHN_erase (costModel : CostModel) (D : UInt64) (oracle : Oracle) (hooks : Callee → Option CallHook) :
+    ∀ (n : Nat) {a b : State}, eraseClock a = eraseClock b →
+      eraseClock (stepHN costModel D oracle hooks n a) = eraseClock (stepHN costModel D oracle hooks n b)
+  | 0, _, _, h => h
+  | n + 1, a, b, h => stepHN_erase costModel D oracle hooks n (by
+      rw [stepH_erase, h, ← stepH_erase])
+
+theorem AccIn.erase {L : Span} {a b : State} (h : eraseClock a = eraseClock b) (ha : AccIn L a) :
+    AccIn L b := by
+  have : AccIn L (eraseClock a) := ha
+  rw [h] at this; exact this
+
+theorem HookPre.erase {hooks : Callee → Option CallHook} {a b : State} (h : eraseClock a = eraseClock b)
+    (ha : HookPre hooks a) : HookPre hooks b := by
+  have : HookPre hooks (eraseClock a) := ha
+  rw [h] at this; exact this
+
+/-- At a state that is not at a hooked call, an open run's hooks find no call. -/
+theorem NoHook.hookAt {hooks : Callee → Option CallHook} {s : State} (hh : run.hooks = some hooks)
+    (hn : NoHook run s) : hookAt hooks s = none := by
+  unfold NoHook at hn; unfold Flat.hookAt
+  split <;> simp_all [RunSetting.callHook]
+
+/-- A closed run reaches `s'` from `s` when `nextN` does, with every state before it in the span. -/
+theorem ReachL.closed (hh : run.hooks = none) {s s' : State} :
+    ReachL run s s' ↔ ∃ n, nextN run.costModel run.span.base run.oracle n s = s' ∧
+      ∀ m, m < n → AccIn run.span (nextN run.costModel run.span.base run.oracle m s) := by
+  unfold ReachL; rw [hh]
+
+theorem ReachL.refl (s : State) : ReachL run s s := by
+  unfold ReachL; split
+  · exact ⟨0, rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
+  · exact ⟨0, rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
 
 theorem ReachL.trans {s₁ s₂ s₃ : State} (h₁ : ReachL run s₁ s₂) (h₂ : ReachL run s₂ s₃) :
     ReachL run s₁ s₃ := by
-  obtain ⟨m, rfl, hm⟩ := h₁; obtain ⟨n, rfl, hn⟩ := h₂
-  refine ⟨m + n, nextN_add run.costModel run.span.base run.oracle m n s₁, fun i hi => ?_⟩
-  by_cases hi' : i < m
-  · exact hm i hi'
-  · have := hn (i - m) (by omega)
-    rw [← nextN_add] at this
-    rwa [show m + (i - m) = i by omega] at this
+  unfold ReachL at *; rcases hh : run.hooks with _ | hooks <;> simp only [hh] at h₁ h₂ ⊢
+  · -- closed: the runs compose exactly
+    obtain ⟨m, rfl, hm⟩ := h₁; obtain ⟨n, rfl, hn⟩ := h₂
+    refine ⟨m + n, nextN_add run.costModel run.span.base run.oracle m n s₁, fun i hi => ?_⟩
+    by_cases hi' : i < m
+    · exact hm i hi'
+    · have := hn (i - m) (by omega)
+      rw [← nextN_add] at this
+      rwa [show m + (i - m) = i by omega] at this
+  · -- open: the second run starts from a state equal to the first one's end up to the clock
+    obtain ⟨m, e₁, hm⟩ := h₁; obtain ⟨n, e₂, hn⟩ := h₂
+    have hrest := stepHN_erase run.costModel run.span.base run.oracle hooks
+    refine ⟨m + n, ?_, fun i hi => ?_⟩
+    · rw [stepHN_add, hrest n e₁, e₂]
+    · by_cases hi' : i < m
+      · exact hm i hi'
+      · have he := hrest (i - m) e₁
+        rw [← stepHN_add, show m + (i - m) = i by omega] at he
+        have := hn (i - m) (by omega)
+        exact ⟨this.1.erase he.symm, this.2.erase he.symm⟩
 
-theorem ReachL.head {s s₁ s' : State} (h₁ : next run.costModel run.span.base run.oracle s = s₁) (ha : AccIn run.span s)
-    (h₂ : ReachL run s₁ s') : ReachL run s s' := by
-  obtain ⟨n, rfl, hn⟩ := h₂
-  refine ⟨n + 1, by simp [nextN, h₁], fun m hm => ?_⟩
-  cases m with
-  | zero => exact ha
-  | succ m => simp only [nextN, h₁]; exact hn m (by omega)
-
-/-- One transition of a running state, whose access, if any, is in the span `run.span`. -/
+/-- One transition of a running state that is not at a hooked call, whose access, if any, is in
+the span `run.span`. -/
 theorem ReachL.step' {s s' : State} (hw : s.world.halted = false)
     (h : ReachL run (exec1 run.costModel run.span.base run.oracle s) s')
-    (ha : AccIn run.span s := by trivial) : ReachL run s s' :=
-  ReachL.head (next_run hw) ha h
+    (ha : AccIn run.span s := by trivial) (hn : NoHook run s := by trivial) : ReachL run s s' := by
+  unfold ReachL at *; rcases hh : run.hooks with _ | hooks <;> simp only [hh] at h ⊢
+  · obtain ⟨n, rfl, hk⟩ := h
+    refine ⟨n + 1, by simp [nextN, next_run hw], fun m hm => ?_⟩
+    cases m with
+    | zero => exact ha
+    | succ m => simp only [nextN, next_run hw]; exact hk m (by omega)
+  · -- open: the step is `exec1`, and no hook's precondition is due
+    have hs : stepH run.costModel run.span.base run.oracle hooks s = exec1 run.costModel run.span.base run.oracle s := by
+      simp [stepH, hw, hn.hookAt hh]
+    obtain ⟨n, e, hk⟩ := h
+    refine ⟨n + 1, by simpa [stepHN, hs] using e, fun m hm => ?_⟩
+    cases m with
+    | zero => exact ⟨ha, fun _ hk' a d hc => by simp [stepHN, hn.hookAt hh] at hc⟩
+    | succ m => simp only [stepHN, hs]; exact hk m (by omega)
+
+/-- In an open run, reaching does not read the clocks of the start and end states: a run that
+reaches `s'` from `s` reaches every state equal to `s'` up to the clock from every state equal to
+`s` up to the clock, because a step's result up to the clock does not depend on the clock. -/
+theorem ReachL.erase {hooks : Callee → Option CallHook} (hh : run.hooks = some hooks)
+    {s t s' t' : State} (hs : eraseClock s = eraseClock t) (hs' : eraseClock s' = eraseClock t')
+    (h : ReachL run s s') : ReachL run t t' := by
+  unfold ReachL at *; rw [hh] at *
+  obtain ⟨n, e, hn⟩ := h
+  have hr := stepHN_erase run.costModel run.span.base run.oracle hooks
+  refine ⟨n, by rw [← hr n hs, e, hs'], fun m hm => ?_⟩
+  have he := hr m hs
+  exact ⟨(hn m hm).1.erase he, (hn m hm).2.erase he⟩
+
+/-- In an open run, a running state at a hooked call that meets the hook's precondition steps by
+the hook. -/
+theorem ReachL.hook {hooks : Callee → Option CallHook} (hh : run.hooks = some hooks) {s s' : State}
+    {hk : CallHook} {args : List Operand} {d : Nat} (hw : s.world.halted = false)
+    (hc : hookAt hooks s = some (hk, args, d))
+    (hpre : hk.pre (args.map (Operand.eval s.frame)) s.mem s.world) (ha : AccIn run.span s)
+    (h : ReachL run (hk.step args d s) s') : ReachL run s s' := by
+  unfold ReachL at *; rw [hh] at *
+  have hs : stepH run.costModel run.span.base run.oracle hooks s = hk.step args d s := by
+    simp [stepH, hw, hc]
+  obtain ⟨n, e, hn⟩ := h
+  refine ⟨n + 1, by simpa [stepHN, hs] using e, fun m hm => ?_⟩
+  cases m with
+  | zero => exact ⟨ha, fun _ hk' a d' hc' => by simp only [stepHN] at hc' ⊢; rw [hc] at hc'; cases hc'; exact hpre⟩
+  | succ m => simp only [stepHN, hs]; exact hn m (by omega)
 
 theorem ExtAccIn.mono {span span' : Span} {f : Frame} (h0 : span'.lo ≤ span.lo)
     (hL : span.hi ≤ span'.hi) : ∀ (as : List ExtArg), ExtAccIn span f as → ExtAccIn span' f as
@@ -239,16 +444,25 @@ theorem ExtAccIn.mono {span span' : Span} {f : Frame} (h0 : span'.lo ≤ span.lo
     ⟨by have := h.1; omega, ExtAccIn.mono h0 hL as h.2⟩
   | .word _ :: as, h | .bytes _ :: as, h | .out _ :: as, h => ExtAccIn.mono (f := f) h0 hL as h
 
+theorem AccIn.mono {span span' : Span} {s : State} (h0 : span'.lo = span.lo)
+    (hL : span.hi ≤ span'.hi) (h : AccIn span s) : AccIn span' s := by
+  unfold AccIn at h ⊢
+  split <;> simp_all
+  all_goals first | omega | exact ExtAccIn.mono (Nat.le_of_eq h0) hL _ h
+
 theorem ReachL.mono {span' : Span} {s s' : State} (h : ReachL run s s')
     (h0 : span'.lo = run.span.lo) (hL : run.span.hi ≤ span'.hi) :
     ReachL { run with span := span' } s s' := by
-  obtain ⟨n, h1, h2⟩ := h
-  rw [Span.base, ← h0] at h1 h2
-  refine ⟨n, h1, fun m hm => ?_⟩
-  have := h2 m hm
-  unfold AccIn at this ⊢
-  split <;> simp_all
-  all_goals first | omega | exact ExtAccIn.mono (Nat.le_of_eq h0) hL _ this
+  have hb : span'.base = run.span.base := by rw [Span.base, Span.base, h0]
+  unfold ReachL at *; rcases hh : run.hooks with _ | hooks <;> simp only [hh] at h ⊢
+  · obtain ⟨n, h1, h2⟩ := h
+    refine ⟨n, ?_, fun m hm => ?_⟩
+    · first | (dsimp only; rw [hb]; exact h1) | (simp only [hb]; exact h1)
+    · first | (dsimp only; rw [hb]; exact (h2 m hm).mono h0 hL) | (simp only [hb]; exact (h2 m hm).mono h0 hL)
+  · obtain ⟨n, h1, h2⟩ := h
+    refine ⟨n, ?_, fun m hm => ?_⟩
+    · first | (dsimp only; rw [hb]; exact h1) | (simp only [hb]; exact h1)
+    · first | (dsimp only; rw [hb]; exact ⟨(h2 m hm).1.mono h0 hL, (h2 m hm).2⟩) | (simp only [hb]; exact ⟨(h2 m hm).1.mono h0 hL, (h2 m hm).2⟩)
 
 /-- The address `A` of an access, as a word, is in the span `run.span`. -/
 theorem acc_ofNat {A b : Nat} (h1 : run.span.Covers A (A + b)) (h2 : A < UInt64.size) :
