@@ -388,6 +388,20 @@ theorem savedFrame_keep {lo : Nat} {sv : Nat → Bool} {mem : Memory} {j' : Nat}
     {fr : Flat.Frame} : savedFrame lo sv (fun _ => true) mem j' fr = fr :=
   funext fun x => by simp [savedFrame]
 
+/-- Argument moves that change only the argument registers from `b` on and `tmpA` keep every
+location register below `k`, because those are not argument registers. -/
+theorem Laws.argLd_keeps (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
+    {regs regs' : A.isa.Regs} {b n : Nat} (hn : b + n ≤ AO.nArg)
+    (hother : ∀ r, (∀ q, q < n → r ≠ AO.argR (b + q)) → r ≠ AO.tmpA →
+      O.get regs' r = O.get regs r) :
+    ∀ y, y < C.k → C.reg regs' y = C.reg regs y := by
+  have hc := hL.nArg_le
+  intro y hy
+  rw [hO.reg_get _ _ (by omega), hO.reg_get _ _ (by omega)]
+  refine hother _ (fun q hq he => ?_) (hL.tmpA_ne _ (by omega))
+  rw [← hL.argR_loc _ (by omega)] at he
+  have := hO.preg_inj _ _ (by omega) (by omega) he; omega
+
 /-- The case `call g args d` under the standard convention: the call block and the callee's
 entry run from a related state to the callee's first label, related to the Lin state after the
 call. The callee's entry live set lies in the argument locations (`RegAlloc.Live.entryIn`), each
@@ -451,11 +465,7 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   have L := Leg.trans (⟨hrunA, hallA.mono fun x hx => ⟨j, by omega, hjN, hx.trans hM.sp⟩⟩ :
     Leg abi oracle (SpFrom lo N j') m cy al.length t) L₂
   have hc := hL.nArg_le
-  have hreg₀ : ∀ y, y < C.k → C.reg t.regs y = C.reg m.regs y := fun y hy => by
-    rw [hO.reg_get _ _ (by omega), hO.reg_get _ _ (by omega)]
-    refine hother _ (fun q hq he => ?_) (hL.tmpA_ne _ (by omega))
-    rw [← hL.argR_loc _ (by simp at hq; omega)] at he
-    have := hO.preg_inj _ _ (by omega) (by simp at hq; omega) he; omega
+  have hreg₀ := hL.argLd_keeps hO (by simp; omega) hother
   have hreg : ∀ y, y < C.k → C.reg t'.regs y = C.reg m.regs y := fun y hy => by
     rw [hO.reg_get _ _ (by omega), hk₂ y (by omega), ← hO.reg_get _ _ (by omega), hreg₀ y hy]
   simp only [Lin.exec, Option.getD_some]
@@ -548,6 +558,20 @@ theorem Laws.run_retBlock (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
     · rw [hk1 _ (fun q hq e => R.resR_ne q x (by omega) hx (by simpa using e.symm))
         (R.tmpR_ne x (by omega)), hO.reg_get _ _ (by omega)]
 
+/-- A location below `k` that a call's results are written to is one that the caller saves, so
+the caller sees the result after the return and not the value it saved. -/
+theorem Laws.saves_result (hL : AO.Laws abi C D P cnt) {g ga pc d : Nat} {fn fa : Lin.Fn}
+    {args : List Operand} (hfn : P.funs[g]? = some fn) (hfa : P.funs[ga]? = some fa)
+    (hcall : fa.code[pc]? = some (.call g args d)) (hdst : d + fn.ret.length ≤ fa.frame) :
+    ∀ x, x < C.k → d ≤ x → x < d + fn.ret.length → C.saves P ga x = true := by
+  intro x hxk h1 h2
+  rw [hL.saves]
+  cases h : abiSaves C.k P ga x
+  · have := abiSaves_spec hfa hxk (by omega) h (List.mem_of_getElem? hcall)
+      (by simp [RegAlloc.Live.defs, RegAlloc.retLen, hfn]; omega)
+    cases this
+  · rfl
+
 /-- The case `ret` under the standard convention. The callee's return block runs, and then, back
 in the caller's call block, the moves of the returned words into their locations. A preserved
 location among the call's results is one the caller saves, so the results do not overwrite a
@@ -614,45 +638,10 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hmem₃ ▸ hM.wx) hs₄ hr₄
   have L := L₃.trans ⟨hrunS, hallS.mono fun x hx =>
     ⟨j + C.next fn, by omega, by omega, hx.trans hsp₃⟩⟩
-  -- a preserved result location is saved by the caller
-  have hsv : ∀ x, x < C.k → act.dst ≤ x → x < act.dst + fn.ret.length →
-      C.saves P act.fn x = true := by
-    intro x hxk h1 h2
-    rw [hL.saves]
-    cases h : abiSaves C.k P act.fn x
-    · have := abiSaves_spec hfa hxk (by omega) h (List.mem_of_getElem? hcall)
-        (by simp [RegAlloc.Live.defs, RegAlloc.retLen, hM.hfn]; omega)
-      cases this
-    · rfl
-  have hLT : ∀ y, y < fa.frame → (C.kill (.call s.fn args act.dst) y = false ∨
-      RegAlloc.Live.defs P (.call s.fn args act.dst) y = true) →
-      locVal C lo m₄ (j + C.next fn) y =
-        Flat.Frame.writes act.frame act.dst (fn.ret.map (Operand.eval s.frame)) y := by
-    intro y hy hky
-    have hcl := hCL y hy
-    simp only [locVal]
-    rw [writes_apply]
-    simp only [List.length_map]
-    by_cases hyc : y < C.k + C.c
-    · rw [ite_eq_left hyc, hO.reg_get _ _ hyc, hp₄ y hyc]
-      rw [ite_eq_left hyc] at hcl
-      by_cases hd : act.dst ≤ y ∧ y < act.dst + fn.ret.length
-      · rw [ite_eq_left hd, ite_eq_left hd, hres₃ _ (by omega)]
-      · rw [ite_eq_right hd, ite_eq_right hd]
-        have hyk : y < C.k := by
-          rcases hky with h | h
-          · refine Nat.lt_of_not_le fun hky => ?_
-            rw [hL.kill_call _ _ _ y hky hyc] at h
-            cases h
-          · simp [RegAlloc.Live.defs, RegAlloc.retLen, hM.hfn] at h; omega
-        rw [hcv₃ y hyk, ← hrv y hyk, hcl]
-    · rw [ite_eq_right hyc]
-      rw [ite_eq_right hyc] at hcl
-      have hyN : j + C.next fn + y - C.c < N := by
-        have := C.fw_slot fa y hy (by omega); omega
-      by_cases hd : act.dst ≤ y ∧ y < act.dst + fn.ret.length
-      · rw [ite_eq_left hd, hslot₄ y (by omega) hd.1 hd.2, hres₃ _ (by omega)]
-      · rw [ite_eq_right hd, hq₄ _ hyN fun x h1 h2 h3 e => hd ⟨by omega, by omega⟩, hmem₃, hcl]
+  have hsv := hL.saves_result hM.hfn hfa hcall hdst
+  have hLT := ResOps.ret_locs (RO := AO.res) (args := args) hO hM.hfn hroomc
+    (hL.kill_call _ _ _) hCL hres₃ (fun x hx => (hcv₃ x hx).trans (hrv x hx).symm) hmem₃
+    ⟨hslot₄, hq₄, hp₄⟩
   simp only [Lin.exec, hst, Option.getD_some]
   obtain ⟨s'', hR'', hM''⟩ := matchAt_ret_kill hM hst hfa hfc haddr
     (by have := pc_lt hcall; omega) rfl

@@ -149,6 +149,141 @@ theorem run_retTail {oracle : Oracle} {lo N j W cy : Nat} {ra : UInt64} {code : 
         ⟨j + W + 1, by omega, by omega, hsp4⟩), hrip4.trans hra, hsp4,
     by rw [hmem4, hmem3], by rw [hw4, hw3], fun r hr => by rw [hoth4 r hr, hoth3 r hr]⟩
 
+local notation "Cv" => conv k c mb pl bt lf
+local notation "So" => selOps k c mb pl
+local notation "Co" => calls k c mb pl
+
+/-- The `call` transfer pushes the return address into the word above the callee frame and jumps
+to the callee, keeping every other word and every location register: the `run_xfer` law of x64's
+call operations. -/
+theorem calls_run_xfer (ha : mb.abi = false) :
+    ∀ {oracle : Oracle} {lo N j' W : Nat} {F : Lin.Fn} {g cy : Nat} {ag p : UInt64}
+      {refAddr : Asm.Ref → Option UInt64} {t : MState arch.isa.Regs},
+    (Co).CBase lo j' W t.regs → SeqAt t.mem refAddr p [(Co).xfer g] →
+    refAddr (Asm.Ref.sym (fnSym g)) = some ag → arch.isa.pc t.regs = p →
+    frameW (Cv).k (Cv).c F.frame = W → j' + (Cv).next F ≤ N → Region t.mem lo N →
+    t.mem.WxorX → t.world.halted = false → (So).Ok t →
+    ∃ (t' : MState arch.isa.Regs),
+      Leg linux oracle (SpFrom lo N j') t cy 1 t' ∧
+      arch.isa.pc t'.regs = ag ∧
+      (Co).RaAt lo j' W t' (p + UInt64.ofNat (Asm.seqSize arch [(Co).xfer g])) ∧
+      t'.world = t.world ∧
+      t.mem.Frame t'.mem ∧
+      LowSame lo t.mem t'.mem ∧
+      Region t'.mem lo N ∧
+      (∀ (q : Nat), q < N → q ≠ j' + W → word t'.mem lo q = word t.mem lo q) ∧
+      (∀ (y : Nat), y < (Cv).k + (Cv).c → (So).get t'.regs ((So).preg y) = (So).get t.regs ((So).preg y)) ∧
+      ∀ (symTab : String → Option UInt64), (Cv).regOk symTab t.regs → (Cv).regOk symTab t'.regs := by
+  intro oracle lo N j' W F g cy ag p ρ t hB hc hag hpc hFW hjN' hR hwx hh _
+  have hjN : j' + W < N := by
+    simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv_next, fwX_def ha] at hjN'; omega
+  obtain ⟨t', hst, hrip, hsp, hra, hw, hF, hl, hR', hq, hg⟩ :=
+    step_callSym (oracle := oracle) (cy := cy) hc hag hpc hB.1 hjN hR hh
+  exact ⟨t', Sel.Leg.one hst ⟨j' + W + 1, by omega, by omega, hB.1⟩ ⟨j' + W, by omega, by omega,
+    hsp⟩, hrip, ⟨hsp, hra, hB.2⟩, hw, hF, hl, hR', hq,
+    fun y _ => hg _ (loc_ne_rsp k y), fun _ _ => KeepsCaller.of_noAbi _ ha⟩
+
+/-- The callee's entry `sub rsp, 8W` makes room for the callee frame below the return address,
+keeping memory, the world and every location register: the `run_entry` law of x64's call
+operations. -/
+theorem calls_run_entry (ha : mb.abi = false) :
+    ∀ {oracle : Oracle} {lo N j' W : Nat} {F : Lin.Fn} {cy : Nat} {symTab : String → Option UInt64}
+      {ra p : UInt64} {refAddr : Asm.Ref → Option UInt64} {t : MState arch.isa.Regs},
+    (Co).RaAt lo j' W t ra → SeqAt t.mem refAddr p ((Co).entry ((Cv).lra F) W) →
+    (∀ (s : String), refAddr (Asm.Ref.sym s) = symTab s) → arch.isa.pc t.regs = p →
+    (Cv).fnAddr p → (Cv).ok p lo j' → frameW (Cv).k (Cv).c F.frame = W →
+    j' + (Cv).next F ≤ N → Region t.mem lo N → t.mem.WxorX → t.world.halted = false →
+    ∃ (t' : MState arch.isa.Regs),
+      Leg linux oracle (SpFrom lo N j') t cy ((Co).entry ((Cv).lra F) W).length t' ∧
+      arch.isa.pc t'.regs = p + UInt64.ofNat (Asm.seqSize arch ((Co).entry ((Cv).lra F) W)) ∧
+      arch.isa.sp t'.regs = wa lo j' ∧
+      (if (Cv).lra F = true then (Cv).ra t'.regs else word t'.mem lo (j' + W)) = ra ∧
+      t'.world = t.world ∧
+      t.mem.Frame t'.mem ∧
+      LowSame lo t.mem t'.mem ∧
+      Region t'.mem lo N ∧
+      (∀ (q : Nat), q < N → q ≠ j' + W → word t'.mem lo q = word t.mem lo q) ∧
+      (∀ (y : Nat), y < (Cv).k + (Cv).c → (So).get t'.regs ((So).preg y) = (So).get t.regs ((So).preg y)) ∧
+      (Cv).regOk symTab t'.regs := by
+  intro oracle lo N j' W F cy symTab ra p ρ t hra hc hρ hpc _ _ hFW hjN' hR hwx hh
+  have hjN : j' + W < N := by
+    simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv_next, fwX_def ha] at hjN'; omega
+  obtain ⟨ie, he, hecode⟩ := seqAt_x64 hc
+  obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he
+  have hW : 8 * W < 2 ^ 31 := by have := hra.2.2; omega
+  obtain ⟨t₁, e1, hmem1, hw1, hsp1, hrip1⟩ := exec_subSp (trap := linux.trap oracle) (G := W)
+    (n := (encode (Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W)))).length) hra.1 hW (by omega)
+  have hst := step_exec (c := cy) hh (by rw [show t.regs.rip = p from hpc]; simpa using hecode) e1
+  rw [show j' + W - W = j' by omega] at hsp1
+  refine ⟨t₁, ⟨Sem.run_one hst, RunAll.one ⟨j' + W, by omega, by omega, hra.1⟩ hst ⟨j', by omega,
+      by omega, hsp1⟩⟩, by
+      show t₁.regs.rip = _
+      rw [hrip1, show t.regs.rip = p from hpc]; simp [calls, Asm.seqSize, SI.size],
+    hsp1, by rw [hmem1]; exact hra.2.1, hw1, by rw [hmem1]; exact Memory.Frame.refl _,
+    by rw [hmem1]; exact LowSame.refl _ _, by rw [hmem1]; exact hR, fun q _ _ => by rw [hmem1],
+    fun y _ => exec_gpr (by nofun) e1 _ (by simp only [Instr.writes, Alu.writes]; exact fun h => loc_ne_rsp k y (List.mem_singleton.1 h)),
+    KeepsCaller.of_noAbi _ ha⟩
+
+/-- Storing a result register into a result slot beyond the register locations writes that
+slot's frame word and nothing else: the `run_stR` law of x64's call operations. -/
+theorem calls_run_stR :
+    ∀ {oracle : Oracle} {lo N jc d x : Nat} {r : (So).Reg} {fa : Lin.Fn} {t : MState arch.isa.Regs},
+    fa ∈ P.funs → (selector k c mb (lf.live P) pl ms P).fnOk fa = true → (Co).RBase lo jc d t.regs →
+    arch.isa.sp t.regs = wa lo jc → (Cv).k + (Cv).c ≤ x → d ≤ x → x < d + (Co).maxRet →
+    x < fa.frame → jc + frameW (Cv).k (Cv).c fa.frame ≤ N → Region t.mem lo N →
+    t.world.halted = false → (So).Ok t → (So).stOk r →
+    ∃ (t' : MState arch.isa.Regs), runIs linux oracle ((Co).stR d x r) t = some t' ∧
+      t'.world = t.world ∧
+      t.mem.Frame t'.mem ∧
+      LowSame lo t.mem t'.mem ∧
+      Region t'.mem lo N ∧
+      (∀ (q : Nat), q < N →
+        word t'.mem lo q = if q = jc + x - (Cv).c then (So).get t.regs r else word t.mem lo q) ∧
+      arch.isa.sp t'.regs = arch.isa.sp t.regs ∧
+      (So).Ok t' ∧
+      (Co).RBase lo jc d t'.regs ∧
+      ∀ (r' : (So).Reg), (So).get t'.regs r' = (So).get t.regs r' := by
+  intro oracle lo N jc d x r fa t _ hok _ hsp hkx _ _ hx hN hR hh _ _
+  simp only [conv_k, conv_c] at hkx hN
+  have := (fnOk_iff.1 hok).1.1
+  have hxW := Sel.slot_lt_frameW (k := k) (c := c) hx hkx
+  obtain ⟨t', e1, hw1, hg1, -, hR1, hF1, hl1, hv1⟩ := exec_store_word (trap := linux.trap oracle)
+    (r := r) (q := jc + x - c) (n := (encode (.store (slotMem (x - c)) r)).length) hR hsp
+    (slotW_addr (by omega) (by omega)) (by omega)
+  exact ⟨t', runIs_one hh e1, hw1, hF1, hl1, hR1, hv1, congrFun hg1 _, trivial, trivial,
+    fun r' => congrFun hg1 _⟩
+
+/-- The return tail `add rsp, 8W; ret` pops the frame and returns to the saved return address,
+keeping memory, the world, the result registers and the location registers below `k`: the
+`run_tail` law of x64's call operations. -/
+theorem calls_run_tail (ha : mb.abi = false) :
+    ∀ {oracle : Oracle} {lo N j cy : Nat} {ra : UInt64} {fn : Lin.Fn} {code : List UInt8}
+      {t : MState arch.isa.Regs} {a : UInt64},
+    (selector k c mb (lf.live P) pl ms P).fnOk fn = true → arch.isa.sp t.regs = wa lo j →
+    (Cv).ok a lo j → j + (Cv).next fn ≤ N →
+    (if (Cv).lra fn = true then (Cv).ra t.regs
+      else word t.mem lo (j + frameW (Cv).k (Cv).c fn.frame)) = ra →
+    Asm.encodeAll arch.isa ((Co).tail ((Cv).lra fn) (frameW (Cv).k (Cv).c fn.frame)) = some code →
+    t.mem.CodeAt (arch.isa.pc t.regs) code → t.mem.WxorX → Region t.mem lo N →
+    t.world.halted = false → (So).Ok t → (∀ (t' : MState arch.isa.Regs), arch.isa.pc t'.regs = ra → (So).Ok t') →
+    ∃ (t' : MState arch.isa.Regs),
+      Leg linux oracle (SpFrom lo N j) t cy ((Co).tail ((Cv).lra fn) (frameW (Cv).k (Cv).c fn.frame)).length t' ∧
+      arch.isa.pc t'.regs = ra ∧
+      arch.isa.sp t'.regs = wa lo (j + (Cv).next fn) ∧
+      t'.mem = t.mem ∧
+      t'.world = t.world ∧
+      (∀ (i : Nat), i < (Co).maxRet → (So).get t'.regs ((Co).resR i) = (So).get t.regs ((Co).resR i)) ∧
+      (∀ (y : Nat), y < (Cv).k → (So).get t'.regs ((So).preg y) = (So).get t.regs ((So).preg y)) ∧
+      ∀ (symTab : String → Option UInt64), (Cv).regOk symTab t.regs → (Cv).regOk symTab t'.regs := by
+  intro oracle lo N j cy ra fn code t _ hok hsp _ hjN hra he hc _ hR hh _ _
+  have := (fnOk_iff.1 hok).1.1
+  have := Sel.frameW_le k c fn.frame
+  simp only [conv_next, fwX_def ha] at hjN ⊢
+  obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_retTail (oracle := oracle) (cy := cy) hsp hjN (by omega) hra he hc
+    hR hh
+  exact ⟨t', L, h1, by rw [h2, Nat.add_assoc], h3, h4, fun i _ => h5 _ (retReg_ne_rsp i),
+    fun y _ => h5 _ (loc_ne_rsp k y), fun _ _ => KeepsCaller.of_noAbi _ ha⟩
+
 /-- x64's call operations satisfy the call laws when `r15` is no location's register under the
 option `memBase`. -/
 theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
@@ -239,51 +374,12 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
     exact ⟨t', h1, h2, h3, h4, trivial, h5, h6⟩
   run_resPre {oracle lo N jc d _ fa t} _ _ _ _ _ _ _ _ :=
     ⟨t, rfl, rfl, rfl, rfl, trivial, trivial, fun _ _ => rfl, fun _ _ => rfl⟩
-  run_stR {oracle lo N jc d x r fa t} _ hok _ hsp hkx _ _ hx hN hR hh _ _ := by
-    simp only [conv_k, conv_c] at hkx hN
-    have := (fnOk_iff.1 hok).1.1
-    have hxW := Sel.slot_lt_frameW (k := k) (c := c) hx hkx
-    obtain ⟨t', e1, hw1, hg1, -, hR1, hF1, hl1, hv1⟩ := exec_store_word (trap := linux.trap oracle)
-      (r := r) (q := jc + x - c) (n := (encode (.store (slotMem (x - c)) r)).length) hR hsp
-      (slotW_addr (by omega) (by omega)) (by omega)
-    exact ⟨t', runIs_one hh e1, hw1, hF1, hl1, hR1, hv1, congrFun hg1 _, trivial, trivial,
-      fun r' => congrFun hg1 _⟩
+  run_stR := calls_run_stR
   xfer_sym hc := seqAt_callSym hc
-  run_xfer {oracle lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN' hR hwx hh _ := by
-    have hjN : j' + W < N := by
-      simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv_next, fwX_def ha] at hjN'; omega
-    obtain ⟨t', hst, hrip, hsp, hra, hw, hF, hl, hR', hq, hg⟩ :=
-      step_callSym (oracle := oracle) (cy := cy) hc hag hpc hB.1 hjN hR hh
-    exact ⟨t', Sel.Leg.one hst ⟨j' + W + 1, by omega, by omega, hB.1⟩ ⟨j' + W, by omega, by omega,
-      hsp⟩, hrip, ⟨hsp, hra, hB.2⟩, hw, hF, hl, hR', hq,
-      fun y _ => hg _ (loc_ne_rsp k y), fun _ _ => KeepsCaller.of_noAbi _ ha⟩
-  run_entry {oracle lo N j' W F cy symTab ra p ρ t} hra hc hρ hpc _ _ hFW hjN' hR hwx hh := by
-    have hjN : j' + W < N := by
-      simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv_next, fwX_def ha] at hjN'; omega
-    obtain ⟨ie, he, hecode⟩ := seqAt_x64 hc
-    obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he
-    have hW : 8 * W < 2 ^ 31 := by have := hra.2.2; omega
-    obtain ⟨t₁, e1, hmem1, hw1, hsp1, hrip1⟩ := exec_subSp (trap := linux.trap oracle) (G := W)
-      (n := (encode (Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W)))).length) hra.1 hW (by omega)
-    have hst := step_exec (c := cy) hh (by rw [show t.regs.rip = p from hpc]; simpa using hecode) e1
-    rw [show j' + W - W = j' by omega] at hsp1
-    refine ⟨t₁, ⟨Sem.run_one hst, RunAll.one ⟨j' + W, by omega, by omega, hra.1⟩ hst ⟨j', by omega,
-        by omega, hsp1⟩⟩, by
-        show t₁.regs.rip = _
-        rw [hrip1, show t.regs.rip = p from hpc]; simp [calls, Asm.seqSize, SI.size],
-      hsp1, by rw [hmem1]; exact hra.2.1, hw1, by rw [hmem1]; exact Memory.Frame.refl _,
-      by rw [hmem1]; exact LowSame.refl _ _, by rw [hmem1]; exact hR, fun q _ _ => by rw [hmem1],
-      fun y _ => exec_gpr (by nofun) e1 _ (by simp only [Instr.writes, Alu.writes]; exact fun h => loc_ne_rsp k y (List.mem_singleton.1 h)),
-      KeepsCaller.of_noAbi _ ha⟩
+  run_xfer := calls_run_xfer ha
+  run_entry := calls_run_entry ha
   tail_ne _ := by simp [calls, retTail]
-  run_tail {oracle lo N j cy ra fn code t _} hok hsp _ hjN hra he hc _ hR hh _ _ := by
-    have := (fnOk_iff.1 hok).1.1
-    have := Sel.frameW_le k c fn.frame
-    simp only [conv_next, fwX_def ha] at hjN ⊢
-    obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_retTail (oracle := oracle) (cy := cy) hsp hjN (by omega) hra he hc
-      hR hh
-    exact ⟨t', L, h1, by rw [h2, Nat.add_assoc], h3, h4, fun i _ => h5 _ (retReg_ne_rsp i),
-      fun y _ => h5 _ (loc_ne_rsp k y), fun _ _ => KeepsCaller.of_noAbi _ ha⟩
+  run_tail := calls_run_tail ha
 
 end Laws
 

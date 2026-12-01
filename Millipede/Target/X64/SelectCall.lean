@@ -211,6 +211,27 @@ theorem selector_entry (lvo : Option RegAlloc.LiveSets) (pl : Plat) (ms : String
       (if mb.abi then Sel.abiSaveList k P fn else []).map fun x => .store (slotMem x) (preg x)) := by
   cases h : mb.abi <;> simp [selector, h, hc, calls, abiEntry, entrySub, fwX, ops]
 
+/-- A function's frame under the chosen convention holds its whole slot frame, unless the
+function is frameless and all its locations are registers. -/
+theorem frameW_le_fwX (fn : Lin.Fn) :
+    Sel.frameW k c fn.frame ≤ fwX k c mb fn ∨ fn.frame ≤ k + c := by
+  unfold fwX; split
+  · rcases abiW_cases k c fn with h | h
+    · exact Or.inr (frameless_frame h.2)
+    · exact Or.inl h.1
+  · exact Or.inl (Nat.le_refl _)
+
+/-- The stack region of the initial state has room for `main`'s frame and the return address
+word above it. -/
+theorem main_room {pl : Plat} {m₀ : State} (hIP : InitP pl k c P A symTab lo N m₀)
+    {fn : Lin.Fn} (hfn : P.funs[P.main]? = some fn) : fwX k c mb fn + 1 ≤ N := by
+  have h1 := Lin.frameBytes_le (frameModel.words k c) P P.main
+  rw [frameBytes_eq hfn] at h1
+  have h2 := hIP.1.bound
+  simp only [Lin.Prog.stackBytes] at h2
+  have := fwX_le k c mb fn
+  omega
+
 /-- From the loaded state, `main`'s entry, `sub rsp, 8F` and under the standard convention the
 stores of its save set, runs to a state related to the initial Lin state `P.init`. The selection
 reads any live sets `lf` that the checker accepts, and `main` has code. -/
@@ -234,18 +255,8 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
   obtain ⟨W, hW⟩ : ∃ W, fwX k c mb fn = W := ⟨_, rfl⟩
   have hWle : W ≤ Sel.frameW k c fn.frame + 1 := hW ▸ fwX_le k c mb fn
   have hWF : W ≤ fn.frame + 1 := by have := Sel.frameW_le k c fn.frame; omega
-  have hWc : Sel.frameW k c fn.frame ≤ W ∨ fn.frame ≤ k + c := by
-    rw [← hW]; unfold fwX; split
-    · rcases abiW_cases k c fn with h | h
-      · exact Or.inr (frameless_frame h.2)
-      · exact Or.inl h.1
-    · exact Or.inl (Nat.le_refl _)
-  have hroom : W + 1 ≤ N := by
-    have h1 := Lin.frameBytes_le (frameModel.words k c) P P.main
-    rw [frameBytes_eq hfn] at h1
-    have h2 := hI.bound
-    simp only [Lin.Prog.stackBytes] at h2
-    omega
+  have hWc : Sel.frameW k c fn.frame ≤ W ∨ fn.frame ≤ k + c := hW ▸ frameW_le_fwX (mb := mb) fn
+  have hroom : W + 1 ≤ N := hW ▸ main_room (mb := mb) hIP hfn
   obtain ⟨ss, hss⟩ : ∃ ss, (if mb.abi then Sel.abiSaveList k P fn else []) = ss := ⟨_, rfl⟩
   have hcnt : (counts k c mb (lf.live P)).entry P = (entrySub k c mb fn).length + ss.length := by
     rw [← hss]; cases h : mb.abi <;> simp [counts, h, hfn, entrySub, abiEntry, fwX, ops]

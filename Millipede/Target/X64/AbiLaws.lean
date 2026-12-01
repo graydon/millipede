@@ -235,9 +235,7 @@ theorem abiOps_run_call (ha : mb.abi = true) :
   have hWle : abiW k c gf ≤ gf.frame + 1 :=
     Nat.le_trans (abiW_le k c gf) (Nat.succ_le_succ (Sel.frameW_le k c gf.frame))
   have hW : 8 * abiW k c gf < 2 ^ 31 := by omega
-  have hjN' : j' + abiW k c gf < N := by
-    have : j' + (abiW k c gf + 1) ≤ N := hjN
-    omega
+  have hjN' : j' + abiW k c gf < N := Nat.lt_of_succ_le hjN
   have hsp' : t.regs.gpr .rsp = wa lo (j' + abiW k c gf + 1) := hsp
   -- the transfer
   obtain ⟨t₁, hst1, hrip1, hsp1, hra1, hw1, hF1, hl1, hR1, hq1, hg1⟩ :=
