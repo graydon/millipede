@@ -203,6 +203,12 @@ def add2Regs (w : Nat) : Option (List X64.Reg) :=
 #guard add2Regs (Flat.FR + 2) == some [.rdi, .rsi]
 #guard (add2Regs 0).isSome && add2Regs 0 != some [.rdi, .rsi]
 
+-- `add2`'s signature names its source function, whose `requires` a caller establishes, and an
+-- instance of a generic function names the generic function.
+#guard (match Mod.compile (Mod.x64Tgt {}) {} (add2Src (Flat.FR + 2)) (fun _ => none) with
+  | .ok out => out.exports.map (·.source) | .error _ => []) == ["add2"]
+#guard Mod.sourceOf "sum#u8" == "sum" && Mod.sourceOf Mod.entrySym == ""
+
 /-- The entry stubs of `add2`'s module under the x64 standard convention, when the source records
 `w` argument words: for each, its symbols, its code bytes with the relocated fields zero, and the
 symbols of its relocations. -/

@@ -36,7 +36,7 @@ structure Config where
   /-- the callees that `inline` leaves called: the functions that another module calls and that
   are not declared `inline` -/
   noInline : List String := []
-deriving Repr, BEq
+deriving Repr, DecidableEq
 
 /-- The registered passes, in the order they run within a round, where `inline` leaves the
 callees `nl` called. -/

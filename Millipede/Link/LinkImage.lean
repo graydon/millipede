@@ -358,16 +358,27 @@ theorem LinkRun.regionAt {T : Tgt} {ms : List Mod.Out} {objs : List Obj} {sz : N
   exact defAddr_of_link hl hn (k := (keptObjs _ ms).length) (ob := region)
     (by rw [List.getElem?_append_right (Nat.le_refl _)]; simp) hs
 
+/-- Every compiled module that `Mod.linkImage` links under the options `o` was compiled under `o`:
+the link compares each module's recorded target and options with its own, and a compiled module
+records the options of its compile. -/
+theorem opts_of_linkImage {parts : List Part} {o : Compile.Options} {img : Image}
+    (hli : linkImage (x64Tgt o) (outsOf parts) = .ok img) (C : ∀ P ∈ parts, P.Compiled) :
+    ∀ P ∈ parts, P.o = o := by
+  intro P hP
+  have h := linkImage_opts hli P.out (List.mem_map_of_mem hP)
+  rw [(C P hP).run.opts] at h
+  simpa [x64Tgt] using h
+
 /-- The link theorem from source to the image that `Mod.linkImage` returns. Let `p` be a safe
 source program, split by `Mod.driverSplit` into the modules `ps` followed by the module `T` that
 holds the entry function, each compiled on its own, and let `Mod.linkImage` link their outputs, in
-the order given, into the image `img` that the ELF writer writes as the bytes `bs`. When the
-modules were compiled under the options `o` the link was run with, the file has the conclusion of `compile_sound` for `p`.
+the order given, into the image `img` that the ELF writer writes as the bytes `bs`. Then the
+file has the conclusion of `compile_sound` for `p`.
 
 The proof is `link_sound_source` with `linkedProg` as the linked program: a module function whose
 symbol the link defines is in `linkedProg` by its definition, `LinkRun.entry_defined` gives
-the entry function, and the link's import check gives the facts on imports and signatures
-(`imports_avail`, `sigsAgree_of_link`). -/
+the entry function, and the link's checks give the facts on imports and signatures
+(`imports_avail`, `sigsAgree_of_link`) and the modules' options (`opts_of_linkImage`). -/
 theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {ps : List Part} {T : Part} {img : Image}
     {bs : List UInt8}
@@ -377,9 +388,11 @@ theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top 
     (hli : linkImage (x64Tgt o) (outsOf (ps ++ [T])) = .ok img)
     (hord : inOrder (outsOf (ps ++ [T]))
       (fun n => ((mapOfList (expList (outsOf (ps ++ [T]))))[n]?).map (·.1)) = true)
-    (hw : x64Linux.fmt.write img = .ok bs)
-    (ho : ∀ P ∈ T :: ps, P.o = o) :
+    (hw : x64Linux.fmt.write img = .ok bs) :
     SoundFor x64Linux p bs := by
+  -- the link's options check gives every module's options
+  have ho : ∀ P ∈ T :: ps, P.o = o := fun P hP =>
+    opts_of_linkImage hli (fun P hP => C P (mem_snoc.1 hP)) P (mem_snoc.2 hP)
   obtain ⟨objs, sz, hrun⟩ := linkRun_of_linkImage hli hord
   -- the data region's address `D` is where the link placed it
   obtain ⟨D, hD⟩ := hrun.regionAt

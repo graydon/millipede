@@ -97,6 +97,60 @@ theorem decFact_encFact (x : String × Nat × Nat × Nat) (r : List UInt8) :
     decFact (encFact x r) = .ok (x, r) := by
   simp [decFact, encFact, Dec.bind, decNat_encNat, decStr_encStr, Dec.pure]
 
+/-- A truth value, as 1 or 0. -/
+def encBool (b : Bool) (r : List UInt8) : List UInt8 := encNat (if b then 1 else 0) r
+
+/-- Reads a truth value. -/
+def decBool : Dec Bool := Dec.bind decNat fun n => Dec.pure (n != 0)
+
+theorem decBool_encBool (b : Bool) (r : List UInt8) : decBool (encBool b r) = .ok (b, r) := by
+  cases b <;> simp [decBool, encBool, Dec.bind, decNat_encNat, Dec.pure]
+
+/-- The passes of a compile: its rounds, the passes on and the callees `inline` leaves. -/
+def encOptConfig (c : Opt.Config) (r : List UInt8) : List UInt8 :=
+  encNat c.rounds (encList encStr c.on (encList encStr c.noInline r))
+
+/-- Reads the passes of a compile. -/
+def decOptConfig : Dec Opt.Config :=
+  Dec.bind decNat fun rounds => Dec.bind (decList decStr) fun on =>
+  Dec.bind (decList decStr) fun noInline => Dec.pure { rounds, on, noInline }
+
+theorem decOptConfig_encOptConfig (c : Opt.Config) (r : List UInt8) :
+    decOptConfig (encOptConfig c r) = .ok (c, r) := by
+  simp [decOptConfig, encOptConfig, Dec.bind, decNat_encNat,
+    decList_encList _ (fun x _ r => decStr_encStr x r), Dec.pure]
+
+/-- The options of a compile, field by field. -/
+def encOptions (o : Compile.Options) (r : List UInt8) : List UInt8 :=
+  encOpt encNat o.regs (encOpt encBool o.callerFirst (encBool o.copies (encBool o.memBase
+    (encBool o.idOps (encBool o.jumps (encBool o.branches (encOptConfig o.opt
+    (encBool o.fallback (encBool o.abi r)))))))))
+
+/-- Reads the options of a compile. -/
+def decOptions : Dec Compile.Options :=
+  Dec.bind (decOpt decNat) fun regs => Dec.bind (decOpt decBool) fun callerFirst =>
+  Dec.bind decBool fun copies => Dec.bind decBool fun memBase => Dec.bind decBool fun idOps =>
+  Dec.bind decBool fun jumps => Dec.bind decBool fun branches =>
+  Dec.bind decOptConfig fun opt => Dec.bind decBool fun fallback => Dec.bind decBool fun abi =>
+  Dec.pure { regs, callerFirst, copies, memBase, idOps, jumps, branches, opt, fallback, abi }
+
+theorem decOptions_encOptions (o : Compile.Options) (r : List UInt8) :
+    decOptions (encOptions o r) = .ok (o, r) := by
+  simp [decOptions, encOptions, Dec.bind, decBool_encBool, decOptConfig_encOptConfig,
+    decOpt_encOpt _ (fun x _ r => decNat_encNat x r),
+    decOpt_encOpt _ (fun x _ r => decBool_encBool x r), Dec.pure]
+
+/-- The target and options a module was compiled under. -/
+def encOptKey (k : Mod.OptKey) (r : List UInt8) : List UInt8 := encStr k.target (encOptions k.options r)
+
+/-- Reads the target and options a module was compiled under. -/
+def decOptKey : Dec Mod.OptKey :=
+  Dec.bind decStr fun target => Dec.bind decOptions fun options => Dec.pure { target, options }
+
+theorem decOptKey_encOptKey (k : Mod.OptKey) (r : List UInt8) :
+    decOptKey (encOptKey k r) = .ok (k, r) := by
+  simp [decOptKey, encOptKey, Dec.bind, decStr_encStr, decOptions_encOptions, Dec.pure]
+
 /-- What the ledger prints. -/
 def encInfo (i : Mod.Info) (r : List UInt8) : List UInt8 :=
   encStr i.desc (encStr i.safeThm (encList encStr i.externs (encList encFact i.facts r)))
@@ -170,14 +224,15 @@ theorem decSrc_encSrc (s : Mod.Src) (r : List UInt8) : decSrc (encSrc s r) = .ok
 /-- A signature. -/
 def encSig (s : Mod.Sig) (r : List UInt8) : List UInt8 :=
   encStr s.name (encNat s.rets (encNat s.frame0 (encNat s.frame
-    (encList encNN s.entry (encNats s.live (encNat s.memNeed (encOpt encInt s.pot r)))))))
+    (encList encNN s.entry (encNats s.live (encNat s.memNeed (encOpt encInt s.pot
+      (encStr s.source r))))))))
 
 /-- Reads a signature. -/
 def decSig : Dec Mod.Sig :=
   Dec.bind decStr fun name => Dec.bind decNat fun rets =>
   Dec.bind decNat fun frame0 => Dec.bind decNat fun frame => Dec.bind (decList decNN) fun entry =>
   Dec.bind decNats fun live => Dec.bind decNat fun memNeed => Dec.bind (decOpt decInt) fun pot =>
-  Dec.pure { name, rets, frame0, frame, entry, live, memNeed, pot }
+  Dec.bind decStr fun source => Dec.pure { name, rets, frame0, frame, entry, live, memNeed, pot, source }
 
 theorem decSig_encSig (s : Mod.Sig) (r : List UInt8) : decSig (encSig s r) = .ok (s, r) := by
   simp [decSig, encSig, Dec.bind, decStr_encStr, decNat_encNat, decNats_encNats,
@@ -280,13 +335,13 @@ theorem decObj_encObj (o : Obj) (r : List UInt8) : decObj (encObj o r) = .ok (o,
 
 /-- A compiled module's fields. -/
 def encOut (m : Mod.Out) (r : List UInt8) : List UInt8 :=
-  encStr m.prog (encStr m.name (encStr m.opts (encOpt encForm m.mem
+  encStr m.prog (encStr m.name (encOptKey m.opts (encOpt encForm m.mem
     (encList encSig m.imports (encList encSig m.exports (encList (encList encStr) m.calls
     (encList encObj m.fobjs (encObj m.dobj (encList encObj m.cobjs (encOpt encInfo m.info r))))))))))
 
 /-- Reads a compiled module's fields. -/
 def decOut : Dec Mod.Out :=
-  Dec.bind decStr fun prog => Dec.bind decStr fun name => Dec.bind decStr fun opts =>
+  Dec.bind decStr fun prog => Dec.bind decStr fun name => Dec.bind decOptKey fun opts =>
   Dec.bind (decOpt decForm) fun mem =>
   Dec.bind (decList decSig) fun imports => Dec.bind (decList decSig) fun exports =>
   Dec.bind (decList (decList decStr)) fun calls => Dec.bind (decList decObj) fun fobjs =>
@@ -295,7 +350,7 @@ def decOut : Dec Mod.Out :=
   Dec.pure { prog, name, opts, mem, imports, exports, calls, fobjs, dobj, cobjs, info }
 
 theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok (m, r) := by
-  simp [decOut, encOut, Dec.bind, decStr_encStr, decObj_encObj,
+  simp [decOut, encOut, Dec.bind, decStr_encStr, decObj_encObj, decOptKey_encOptKey,
     decOpt_encOpt _ (fun x _ r => decForm_encForm x r),
     decOpt_encOpt _ (fun x _ r => decInfo_encInfo x r),
     decList_encList _ (fun x _ r => decSig_encSig x r),
@@ -306,7 +361,7 @@ theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok
 /-! ## Files -/
 
 /-- The version of the three formats. -/
-def version : Nat := 7
+def version : Nat := 9
 
 /-- A file of kind `tag`: the magic bytes `MP`, the tag, a zero byte, the version and the value
 `enc` writes. -/

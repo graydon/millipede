@@ -70,10 +70,11 @@ open RegAlloc (LocMap LiveSets)
 
 /-- The backend signature of a function, which is what a caller in another module reads of it.
 `frame0` is its frame before register allocation and `frame` after it, `entry` the locations of
-its parameters at its entry, `live` the locations live at its entry, `memNeed` its memory need, and
-`pot` the recorded bound
-on the instructions that run from its entry before its ticks pay for them, rounded up by `sigPot`,
-or `none` when its entry is never reached. -/
+its parameters at its entry, `live` the locations live at its entry, `memNeed` its memory need,
+`pot` the recorded bound on the instructions that run from its entry before its ticks pay for them,
+rounded up by `sigPot`, or `none` when its entry is never reached, and `source` the name of the
+source function it compiles, whose `requires` is the precondition a caller establishes, so an
+importer names that precondition without the callee's body. This is data. -/
 structure Sig where
   name : String
   rets : Nat
@@ -83,6 +84,17 @@ structure Sig where
   live : List Nat
   memNeed : Nat
   pot : Option Int
+  source : String
+deriving Repr, DecidableEq, Inhabited
+
+/-- The key under which a compiled module records the target and the options of its compile, and
+which the link compares with its own, so that every linked module was compiled for the link's
+target under exactly the link's options. This is data. -/
+structure OptKey where
+  /-- the target's name -/
+  target : String
+  /-- the options of the compile -/
+  options : Compile.Options
 deriving Repr, DecidableEq, Inhabited
 
 /-- The step of the grid on which `slack` rounds a value of magnitude `a`: 8, or an eighth of a
@@ -196,11 +208,12 @@ def regionOf (mems : Std.HashMap String Nat) (f : MemForm) : Nat := f.eval fun n
 constant buffers, so the linker can leave out the object of a function that nothing calls. `mem` is
 the data region's size as a form in the module that holds the entry, `imports` the signatures it was
 compiled against, `exports` those of its own functions, in order, and `calls` the table names of the
-callees of each of its functions. `opts` names the target and the backend options. -/
+callees of each of its functions. `opts` names the target and the options of the compile, which
+the link compares field by field. -/
 structure Out where
   prog : String
   name : String
-  opts : String
+  opts : OptKey
   mem : Option MemForm
   imports : List Sig
   exports : List Sig
@@ -262,8 +275,8 @@ structure Tgt where
   argsOk : LiveSets → Nat → List Lin.Fn → Bool
   costModel : CostModel
   linkCfg : String → Nat → Link.Config
-  /-- a description of the target and options, which `link` compares -/
-  opts : String
+  /-- the target and options, which `link` compares -/
+  opts : OptKey
   /-- the objects of the entry stubs through which C calls the functions of module `s`, from its
   exports, numbered from the number given, and the argument words of each function by its
   number -/
@@ -331,8 +344,7 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     argsOk := fun lv base p => !o.abi || (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
     costModel := X64.costModel
     linkCfg := Link.Config.x64Linux
-    opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches}" ++
-      (if o.abi then " abi" else "")
+    opts := ⟨"x64-linux", o⟩
     stubs := x64Stubs o }
 
 /-- The arm64 backend's part of a module compile under options `o`. A module refuses a frame of
@@ -354,8 +366,7 @@ def a64Tgt (o : Compile.Options) : Tgt :=
     argsOk := fun lv base p => !o.abi || (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
     costModel := A64.costModel
     linkCfg := Link.Config.a64Linux
-    opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches}" ++
-      (if o.abi then " abi" else "")
+    opts := ⟨"arm64-linux", o⟩
     stubs := fun _ _ _ _ => pure [] }
 
 /-- The module backend of target `t` under options `o`. -/
@@ -656,6 +667,12 @@ def callees (fn : Lin.Fn) : List Nat :=
 def mapOfList {β : Type} (l : List (String × β)) : Std.HashMap String β :=
   l.foldl (fun m (k, v) => m.insert k v) {}
 
+/-- The name of the source function that the table function `name` compiles: `name` without the
+suffix `#…` that marks an instance of a generic function, and empty for the entry function, which
+has no `requires`. -/
+def sourceOf (name : String) : String :=
+  if name == entrySym then "" else (name.splitOn "#").headD name
+
 /-- The signatures a module exports, from its own functions `own` and the functions after the
 branch pass `q` and after allocation `p`, the maps, live sets and potentials `N` of its passes `ps`,
 numbered from `base`. -/
@@ -664,7 +681,8 @@ def expsOf (base : Nat) (own : List Lin.Fn) (mems : List Nat) (ps : Passes) (N :
   ((own.zip ps.q).zip ps.p).zipIdx base |>.map fun (((fo, fq), fp), i) =>
     { name := fo.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
       entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
-      memNeed := mems.getD (i - base) 0, pot := (N i 0).map (sigPot fp.ret.length) : Sig }
+      memNeed := mems.getD (i - base) 0, pot := (N i 0).map (sigPot fp.ret.length),
+      source := sourceOf fo.name : Sig }
 
 /-- The names that program `P` defines. -/
 def _root_.Millipede.Asm.Prog.defNames {A : Asm.Arch} (P : Asm.Prog A) : List String :=

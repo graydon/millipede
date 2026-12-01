@@ -11,6 +11,12 @@ a theorem proves it or when it is listed here.
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
+- `Comp.X64.SrcPreDom.Statement` — Millipede/Link/SrcPre.lean — that an export of a compiled module
+  ends and meets its imports' preconditions from every entry that meets its source precondition
+  `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`: it needs a
+  per-function simulation of Core by Flat and Lin from an entry that meets `SrcPre`, where today
+  `Flat.lowerSim`, `Lin.linearize_sim` and the allocator's lock hold only for a whole program run from
+  its start.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
@@ -37,10 +43,8 @@ a theorem proves it or when it is listed here.
   which `moduleOf` does not export, is outside `Comp.X64.link_sound_compiled`
   (Millipede/Link/EntryTrace.lean). Its corollary `Comp.X64.link_sound_image`
   (Millipede/Link/LinkImage.lean) is stated for the image `Mod.linkImage` returns and derives
-  every fact of the link from the link's own checks and run, except that every module was compiled
-  under the options `o`. The link compares a printed form of the options that leaves out `opt` and
-  `fallback`, so equal printed forms do not give equal options, and the theorem takes that as a
-  hypothesis.
+  every fact of the link, including the options each module was compiled under, from the link's
+  own checks and run.
 
 ## Still refused by `compile` (open)
 

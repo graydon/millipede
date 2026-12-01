@@ -174,6 +174,7 @@ structure Options where
   saves the preserved registers its code writes and the allocator places parameter `i` in argument
   location `k + i`; when `false`, the caller keeps its values across a call itself -/
   abi : Bool := true
+deriving Repr, DecidableEq, Inhabited
 
 /-- The allocator's order of register classes under the options: `callerFirst`, or `none` under
 `abi`, because under the standard convention a function saves and restores each preserved

@@ -120,6 +120,23 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
     simpa using this
   · cases h
 
+/-- Every module that `linkImage` links was compiled for the link's target under the link's
+options, because the link compares each module's key with its own. -/
+theorem linkImage_opts {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
+    ∀ m ∈ ms, m.opts = T.opts := by
+  unfold linkImage at h
+  simp only at h
+  split at h
+  case h_2 => cases h
+  rename_i first _
+  by_cases hall : (ms.all fun m => m.opts == T.opts && m.prog == first.prog &&
+    m.exports.length == m.calls.length) = true
+  case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hall)] at h; cases h
+  intro m hm
+  have := List.all_eq_true.1 hall m hm
+  simp at this
+  exact this.1.1
+
 /-! ## Lookups by name -/
 
 theorem foldl_insert_notin {β : Type} : ∀ (l : List (String × β)) (m : Std.HashMap String β)
