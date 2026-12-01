@@ -297,6 +297,19 @@ def cArgWords : List ParamKind → List UInt64 → List UInt64
 def ExportSrc.ReqSafe (src : ExportSrc) : Prop :=
   ∀ oracle env w, src.requires env → src.fn.body.safe oracle .nil env w
 
+/-- The kinds of parameters `ps` all passed by value: every one is `word`. This is data. -/
+def wordKinds (ps : List Ty) : List ParamKind := ps.map fun _ => .word
+
+/-- Every parameter of the export arrives by value in one word that its function keeps in a frame
+slot. A module lowers each export as the callee of a by-value call, so its kinds are `wordKinds`,
+and the entry stub only adds the region base after the word parameters, so a parameter that the
+function keeps in memory would not be placed there. This is proof-only evidence. -/
+structure ExportSrc.SlotWords (src : ExportSrc) : Prop where
+  /-- every parameter has kind `word` -/
+  byValue : src.kinds = wordKinds src.fn.params
+  /-- the function keeps every parameter in a frame slot -/
+  inSlots : ∀ i, i < src.fn.params.length → src.fn.body.wordParam i = true
+
 /-- Each `&mut` range is apart from every other lent range. -/
 def MutDisjoint (rs : List (Nat × Nat × Bool)) : Prop :=
   ∀ (i j a n b m : Nat) (mb : Bool), i ≠ j → rs[i]? = some (a, n, true) → rs[j]? = some (b, m, mb) → Disj a n b m
@@ -327,9 +340,10 @@ theorem SrcPre.scratch_disj {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : 
 /-- Each import's precondition holds wherever its own source precondition does, in a program whose
 data region is the `M` bytes at `D`. The source precondition reads the parameters' words `ws` in the
 order of `fn.params`, and the call passes them in C's order, `cArgWords`, followed by the region
-base `base`. The scratch memory of an import is its `need` bytes from `base`. -/
+base `base`. The scratch memory of an import is its `need` bytes from `base`, and every parameter of
+an import is a word kept in a frame slot (`ExportSrc.SlotWords`). -/
 def ImpsFromSrc (D : UInt64) (M : Nat) (I : List Imp) : Prop :=
-  ∀ (g : Nat) (im : Imp), I[g]? = some im → ∃ src : ExportSrc, ∃ need : Nat, src.ReqSafe ∧
+  ∀ (g : Nat) (im : Imp), I[g]? = some im → ∃ src : ExportSrc, ∃ need : Nat, src.SlotWords ∧ src.ReqSafe ∧
     ∀ oracle (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, need) ws h →
       im.pre oracle D (cArgWords src.kinds ws ++ [base]) h w
 
@@ -339,17 +353,21 @@ entry that meets its source precondition, when the imports' preconditions follow
 module comes from the driver's split of a program with function table `extras`, and its export `j`
 names the function. The source precondition reads the parameters' words `ws` in the order of
 `fn.params`, and the export's domain reads the argument words in C's order, `cArgWords`, followed by
-the region base `base`, from which the export's scratch memory of its memory need starts. Its proof
-needs a per-function simulation of Core by Flat and Lin from an entry that meets the source
-precondition. -/
+the region base `base`, from which the export's scratch memory of its memory need starts. It is
+stated for an export whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), the
+only exports whose entry stub gives the function its parameters, with at most five parameter
+words, because C passes six words in registers and the last of them is the region base. The imports
+`I` are the module's, one per imported function. `srcPreDom_of` (SrcDom.lean) reduces it to the
+open call before the passes (`ExportCall.Statement`) and the passes' keeping of one call
+(`AllocCall.Statement`). -/
 def SrcPreDom.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (p : Program)
     (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat) (sg : Mod.Sig) (D : UInt64) (M : Nat)
     (I : List Imp),
     Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf parts) → P ∈ parts → P.Compiled →
-    extras.get? src.fn.name = some src.fn → src.ReqSafe →
+    extras.get? src.fn.name = some src.fn → src.SlotWords → src.ReqSafe →
     P.out.exports[j]? = some sg → sg.source = src.fn.name →
-    D.toNat + M < 2 ^ 64 → ImpsFromSrc D M I →
+    D.toNat + M < 2 ^ 64 → ImpsFromSrc D M I → I.length = P.base → src.words ≤ 5 →
     ∀ oracle b (ws : List UInt64) (base : UInt64) h w, SrcPre src D M (base.toNat, sg.memNeed) ws h →
       P.Dom D M I j oracle b (cArgWords src.kinds ws ++ [base]) h w
 

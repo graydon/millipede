@@ -25,6 +25,9 @@ Theorem map:
   the argument words.
 - `StubPlaced_all`: when every parameter is kept in a slot, the stub has nothing to place.
 - `cEntry_all`: the four together for an export whose parameters are all one-word slot parameters.
+- `SrcPre.cEntry`: the same for an export whose parameters are words kept in frame slots
+  (`ExportSrc.SlotWords`), entered under its source precondition, from `cEntry_all` and
+  `KindsFit.length_le`.
 - `ExportPrologue.Statement` is the open claim for every other export, which needs entry code that
   the compiler does not emit.
 -/
@@ -95,7 +98,7 @@ placed every parameter it must. C's words are `ws` reversed (`cArgWords_all`), t
 from `abiFrame_export` and `slotWords_all`, the placement from `StubPlaced_all`. -/
 theorem cEntry_all (src : ExportSrc) (wp : Nat → Bool) (ws : List UInt64) (base : UInt64) (h : Heap)
     (hw : ∀ i, i < src.fn.params.length → wp i = true) (h1 : ∀ k ∈ src.kinds, k.words = 1)
-    (hlen : src.kinds.length = src.fn.params.length) (hws : src.fn.params.length = ws.length) :
+    (hlen : src.kinds.length = src.fn.params.length) (hws : src.fn.params.length ≤ ws.length) :
     abiFrame (cArgWords src.kinds ws ++ [base]) =
         exportFrame base (slotWords wp src.kinds (ws.take src.words) 0) ∧
       StubPlaced h base.toNat wp src.fn.params src.kinds (ws.take src.words) 0 0 := by
@@ -111,14 +114,50 @@ theorem cEntry_all (src : ExportSrc) (wp : Nat → Bool) (ws : List UInt64) (bas
     rw [this, key]
   rw [cArgWords_all _ _ h1, slotWords_all wp src.kinds _ 0 (fun i hi => by simpa using hw i (by omega)) h1
       (by simp; omega), abiFrame_export]
-  simp [hwords, hlen, hws]
+  simp [hwords, hlen, List.take_take]
+
+/-- Parameters whose kinds fit the argument words take at least one word each, so there are at least
+as many words as parameters. -/
+theorem KindsFit.length_le : ∀ {ps : List Ty} {ks : List ParamKind} {ws : List UInt64},
+    KindsFit ps ks ws → ps.length ≤ ws.length
+  | [], _, _, _ => by simp
+  | _ :: _, [], _, h => by simp [KindsFit] at h
+  | _ :: _, k :: _, ws, h => by
+    have ih := KindsFit.length_le h.2
+    have hk : 1 ≤ k.words := by cases k <;> simp [ParamKind.words]
+    simp only [List.length_drop, List.length_cons] at ih ⊢
+    have := h.1
+    omega
+
+/-- An export whose parameters are words kept in frame slots, entered under its source
+precondition with the parameters' words `ws` and called by C with their C argument words and then
+the region base `base`, starts in the entry frame of `SrcPre.entry_mhyp`, and the stub has placed
+every parameter it must. The denoted arguments give at least one word per parameter
+(`KindsFit.length_le`), and `cEntry_all` does the rest. -/
+theorem SrcPre.cEntry {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : Nat × Nat}
+    {ws : List UInt64} {h : Heap} (pre : SrcPre src D M scratch ws h) (slots : src.SlotWords)
+    (base : UInt64) (h' : Heap) :
+    abiFrame (cArgWords src.kinds ws ++ [base]) =
+        exportFrame base (slotWords src.fn.body.wordParam src.kinds (ws.take src.words) 0) ∧
+      StubPlaced h' base.toNat src.fn.body.wordParam src.fn.params src.kinds (ws.take src.words) 0 0 := by
+  have hlen : src.kinds.length = src.fn.params.length := by rw [slots.byValue]; simp [wordKinds]
+  have h1 : ∀ k ∈ src.kinds, k.words = 1 := by
+    rw [slots.byValue]; intro k hk; simp [wordKinds] at hk; rw [← hk.2]; rfl
+  -- the denoted arguments have a word for each parameter
+  obtain ⟨env, hd⟩ := pre.denotes
+  have hfit := (ArgsDenote.kindsFit env _ _ hd).length_le
+  have hws : src.fn.params.length ≤ ws.length := by simp at hfit; omega
+  exact cEntry_all src _ ws base h' slots.inSlots h1 hlen hws
 
 /-- Every export, whatever its parameters' kinds, has entry code that takes the C argument words of
 the parameters' words `ws`, followed by the region base `base`, from the frame `abiFrame` to the
 entry frame of `SrcPre.entry_mhyp`, and places in the callee's region the parameters that `wp` does
 not keep in slots, leaving every byte outside the region's parameter bytes as it was. The compiled
-code has no such entry code today: a slice's count word is not dropped and no parameter is stored
-into the callee's region, so `cEntry_all` covers only one-word slot parameters. -/
+code has no such entry code: a slice's count word is not dropped and no parameter is stored into
+the callee's region, so `SrcPre.cEntry` covers only one-word slot parameters. A module still emits a
+C entry stub for an export with a by-value parameter kept in memory, one that the body addresses,
+that is not a one-word scalar or that comes after the ninth, and a C call through that stub does not
+give the function the parameter. -/
 def ExportPrologue.Statement : Prop :=
   ∀ (src : ExportSrc) (wp : Nat → Bool), ∃ code : Stmt,
     ∀ (costModel : CostModel) (D : UInt64) (oracle : Oracle) (ws : List UInt64) (base : UInt64)

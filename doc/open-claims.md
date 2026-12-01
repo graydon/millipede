@@ -11,26 +11,34 @@ a theorem proves it or when it is listed here.
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
-- `Comp.X64.ExtrasHoist.Statement` — Millipede/Link/SrcHoist.lean — that the table `Mod.withExtras`
-  builds holds, for each added function, its body hoisted from `lowerM` at the export's entry shape:
-  it needs `callM_fn` carried through the fold over the extras from an empty memo.
 - `Comp.X64.ExportPrologue.Statement` — Millipede/Link/SrcStub.lean — that every export has entry
   code taking its C argument words (`cArgWords`) to the entry frame and memory of
   `SrcPre.entry_mhyp`: the compiler emits no such code, because a slice's count word reaches the
-  frame and no parameter is stored into the callee's region, so `cEntry_all` covers only exports
-  whose parameters are all one-word slot parameters, with any number of them.
+  frame and no parameter is stored into the callee's region, so `SrcPre.cEntry` covers only exports
+  whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), and `SrcPreDom.Statement`
+  is stated for those. A module still emits a C entry stub for an export with a by-value parameter
+  kept in memory (addressed by the body, not a one-word scalar, or after the ninth), and a C call
+  through that stub does not pass the parameter; `Mod.cCallable` would have to refuse such a stub.
+- `Comp.X64.AllocCall.Statement` — Millipede/Link/SrcLock.lean — that the passes after
+  linearization keep one open call of an export, from the frame `abiFrame` of its argument words to
+  every allocated frame holding them in their pinned locations: each pass's relation, under the
+  allocator's `Lock`, is proved only for states the whole program reaches from its initial state, so
+  a per-call relation of each pass from the call's entry is missing.
 - `Comp.X64.SrcPreDom.Statement` — Millipede/Link/SrcPre.lean — that an export of a compiled module
   ends and meets its imports' preconditions from every entry that meets its source precondition
-  `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`: it needs a
-  per-function simulation of Core by Flat and Lin from an entry that meets `SrcPre`. The Core to Flat
-  step from such an entry is proved for every parameter kind (`SrcPre.entry_msim`,
-  Millipede/Link/SrcEntry.lean) when each reference is passed as one address and the entry stub has
-  placed the parameters kept in memory (`StubPlaced`). One call of a hoisted function lifts from Flat
-  to its closed Lin call (`MSim.linReturns`, Millipede/Link/SrcLin.lean) when its accesses stay in
-  the data region. The entry code (`ExportPrologue.Statement`), the table function
-  (`ExtrasHoist.Statement`), the allocator's lock for one call and the open Lin call with imports are
-  not proved. `SrcPre` reads the parameters' words in the order of `fn.params` and `P.Dom` the same
-  words in C's order, `cArgWords`, followed by the region base.
+  `SrcPre`, so a C caller can establish the export's `Part.Dom` from the source `requires`. It covers
+  exports whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), at most five words.
+  `srcPreDom_of` (Millipede/Link/SrcDom.lean) proves it from `ExportCall.Statement` and
+  `AllocCall.Statement`, which stay open.
+- `Comp.X64.ExportCall.Statement` — Millipede/Link/SrcDom.lean — that the open call of an export in
+  the module's view before the passes, from the frame `abiFrame` of its C argument words, ends and
+  meets its imports' preconditions from every entry that meets `SrcPre`. Proved pieces: the Core to
+  Flat entry (`SrcPre.entry_msim`, `SrcPre.cEntry`), the hoisted function in the table
+  (`extrasHoist`, when the extras' names are not shadowed) and one call lifted to the closed Lin call
+  of the linearized table program (`MSim.linReturns`). Missing: the relation of that closed program
+  to the open view `Part.viewPre` with imports, a simulation that runs each import call by the
+  import's meaning, and at each import call the importer's proof that its arguments meet the
+  callee's `SrcPre`, which `ImpsFromSrc` turns into the import's precondition.
 - `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — that a program compiled with C calls
   on x64 Linux runs as its source, each C call one event, under the trusted C-ABI conformance
   `CAbi`: the backend's simulation of the block `cCallBlock` against Lin's `ext` step is not

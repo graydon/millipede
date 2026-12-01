@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Link.OpenLin
-public import Millipede.Compile.LinearizeProof
+public import Millipede.Compile.LinearizeLower
 public import Millipede.Compile.LowerSim
 
 @[expose] public section
@@ -27,7 +27,9 @@ Theorem map:
   the call.
 - `call_linReturns`: a Flat run of the body that halts or returns gives `LinReturns` with its
   outcome, from `rel_entry`, `rel_run`, `MatchK.unjmp` and `run_strip`.
-- `MSim.linReturns`: the same fed by `MSim`, the lowering's simulation of the body.
+- `MSim.linReturns`: the same fed by `MSim`, the lowering's simulation of the body, whose run keeps
+  its accesses in its span (`memIn_of_accIn`), so no hypothesis on accesses remains when the span is
+  the data region.
 - `entryCode_linearizeTab` and `jmpSelf_linearizeTab`: the hypotheses hold for a function of the
   table of a linearized program.
 -/
@@ -214,7 +216,7 @@ theorem call_linReturns {costModel : CostModel} {D : UInt64} {P : Prog} {oracle 
       rw [hret, hfr, hr.frame]
 
 /-- The lowering's simulation `MSim` of a function's body, run with one pending return from the
-function's entry, gives the function's Lin call when the Flat run makes its accesses in the data
+function's entry, gives the function's Lin call when the simulation's span is the program's data
 region: the call ends in the world of the simulated Core result, and when that world is running,
 the call returns after the result's ticks with the function's return operands read in a final frame
 that, with the final memory, meets the simulation's postcondition `Q`. -/
@@ -223,14 +225,21 @@ theorem MSim.linReturns {run : Flat.RunSetting} {P : Prog} {g : Nat} {fn : Fn} {
     (d : Nat) (saved f : Flat.Frame) (h : Flat.Heap) (w : World)
     {α : Type} {Q : α → Flat.Frame → Flat.Heap → Prop} {prot : Nat → Prop} {r : Out α}
     {pf : Nat → Prop}
-    (hmem : ∀ m, MemIn run.span.base P.mem
-      (Flat.nextN run.costModel run.span.base run.oracle m (callState body fn.ret d saved f h w)))
+    (hspan : run.span.hi = run.span.lo + P.mem)
     (hsim : Flat.MSim run (callState body fn.ret d saved f h w) [.ret fn.ret d saved] Q prot r pf) :
     ∃ o clk, LinReturns run.costModel run.span.base P run.oracle g f h w o clk ∧ o.world = r.world ∧
       (r.world.halted = true ∨ clk = r.steps ∧ ∃ fr, Q r.val fr o.bytes ∧ o.rets = fn.ret.map (·.eval fr)) := by
-  obtain ⟨s', ⟨n, hn, -⟩, hw, -, hend⟩ := hsim
+  -- the simulation's run keeps its accesses in the span, which is the data region
+  obtain ⟨s', ⟨n, hn, hacc⟩, hw, -, hend⟩ := hsim
   subst hn
-  refine ⟨_, _, call_linReturns E hJ d saved f h w n (fun m _ => hmem m) ?_, hw, ?_⟩
+  have hlo : run.span.lo = run.span.base.toNat := by
+    have := run.span.hi_lt
+    show run.span.lo = (UInt64.ofNat run.span.lo).toNat
+    exact (UInt64.toNat_ofNat_of_lt' (by omega)).symm
+  have hmem : ∀ m, m < n → MemIn run.span.base P.mem
+      (Flat.nextN run.costModel run.span.base run.oracle m (callState body fn.ret d saved f h w)) :=
+    fun m hm => memIn_of_accIn hlo (by rw [hspan, hlo]) (hacc m hm)
+  refine ⟨_, _, call_linReturns E hJ d saved f h w n hmem ?_, hw, ?_⟩
   · rcases hend with hh | ⟨h1, h2, -⟩
     · exact Or.inl (by rw [hw]; exact hh)
     · exact Or.inr ⟨h1, h2⟩
