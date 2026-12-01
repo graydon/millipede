@@ -757,17 +757,9 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Bool := do
   addDocStringCore (declName ++ `post) s!"The contract of `{short}` as a fact about its value."
   return true
 
-/-- Elaborate `mp def … ensures Q`. -/
-@[command_elab mpDefEns] def elabMpDefEns : CommandElab := fun stx => do
-  -- The triples are stated with the instances of `Std.WP`, which `open Std.WP` brings in, and
-  -- proved with `vcgen`.
-  unless (← getOpenDecls).any (fun | .simple ns _ => ns == `Std.WP | _ => false) &&
-      (← getOptions).getBool `experimental.vcgen do
-    return ← elabCommand (← `(set_option experimental.vcgen true in open Std.WP in $(⟨stx⟩):command))
-  -- The contract of cursor parameters and of a `view` result, and the lists of slices.
-  let stx ← cursorContract stx
-  -- `result` and `p'` name the result and the final value of `&mut p` in `ensures`, so a
-  -- parameter of that name would be shadowed.
+/-- Rejects a parameter of an `mp def … ensures` whose name `ensures` gives a meaning to: `result`,
+the names of the events, and the primed name of a `&mut` parameter. -/
+def checkEnsuresParams (stx : Syntax) : CommandElabM Unit := do
   let ps := stx[4].getArgs.flatMap fun b => b[1].getArgs.map (·, b[3].getKind == ``mpRefMut)
   for (x, _) in ps do
     if x.getId == `result then
@@ -781,6 +773,143 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Bool := do
     if let some (y, _) := ps.find? fun (y, m) => m && x.getId == Name.mkSimple (y.getId.toString ++ "'") then
       throwErrorAt x "a function with `ensures` cannot have a parameter named `{x.getId}`: in \
         `ensures`, `{x.getId}` is the final value of the `&mut` parameter `{y.getId}`"
+
+/-- Tries to prove the contract `specTy` of `declName` automatically: with `vcgen` and `grind`, then
+`mp_auto`, then for a large function the path-pruning generator. An event contract over a loop goes
+to `mp_auto` with the loop invariants of `eventLoopInvariants`. Returns the proof, or the goal left
+by the last attempt (empty when `mp.autoSpec` is off). -/
+def ensuresAutoProof (declName : Name) (info : FnInfo) (specTy : Expr) (eventLoop : Bool) :
+    TermElabM (Except String Expr) := do
+  let opts ← getOptions
+  if !mp.autoSpec.get opts then return .error ""
+  let env ← getEnv
+  let unfold := (← calleesOf declName).filter fun g => !env.contains (g ++ `spec)
+  let ids ← (#[declName] ++ unfold).mapM fun n =>
+    `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  let preds ← (← contractPreds specTy).mapM fun n =>
+    `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident)
+  let tac ← if (← eventParts' specTy).isNone then
+      `(tactic| (intros; vcgen [$ids,*]; all_goals (try grind [$preds,*])))
+    else
+      -- An event contract: the worlds are reduced and the events compared with `simp_all`,
+      -- unfolding the definitions of this file that `ensures` names, such as a call.
+      let defs ← (#[``World.call, ``World.ask, ``Call.event, ``fitOut] ++ (← contractDefs specTy)).mapM fun n =>
+        `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+      let red ← `(tactic| simp_all [$defs,*])
+      -- A callee's event contract leaves the rest of the caller under its binders `r evs e`
+      -- in the verification condition, where `vcgen` resumes after `intro`.
+      let vc ← `(tactic| repeat' (first | (refine ⟨?_, ?_⟩) | mp_world_branch | intro _ |
+        ((try simp only [binderNameHint]); vcgen [$ids,*])))
+      let fin ← `(tactic| all_goals (try grind [$preds,*]))
+      `(tactic| (intros; vcgen [$ids,*]; all_goals ($vc:tactic); all_goals (try $red:tactic); $fin:tactic))
+  let budget := mp.autoSafe.maxHeartbeats.get opts * 1000
+  let attempt (tac : Syntax) := withCurrHeartbeats <|
+    withTheReader Core.Context (fun c => { c with maxHeartbeats := budget }) <|
+      tryProveE specTy tac
+  -- An event contract over a loop goes to `mp_auto`, which states it from the history
+  -- before the call: first with the invariant "the events so far are the contract's events
+  -- at the number of iterations done" (`eventLoopInvariants`), then with the contract as the
+  -- loop's invariant.
+  if eventLoop then do
+    let xs : Array Ident := #[mkIdent `oracle] ++ info.params.map fun (x, _, _) => mkIdent x
+    let xts : Array Term := xs.map fun x => ⟨x.raw⟩
+    -- `history` is the name that `mp_history` introduces, outside this quotation.
+    let hist := mkIdent `history
+    let mut res : Except String Expr := .error ""
+    for lam in ← eventLoopInvariants declName specTy do
+      let lamS ← exprToSyntax lam
+      -- `mp_auto` is defined later (Auto.lean), so its syntax is built by its kind.
+      let v ← `(tactic| vcgen invariants
+        · fun done _ _ w => w = ⟨$hist ++ $lamS $xts* $hist done.length, false⟩)
+      let some alts := v.raw.find? (·.getKind == ``Lean.Parser.Tactic.invariantAlts)
+        | continue
+      let auto : Syntax := Syntax.node .none `Millipede.Meta.mpAutoTac
+        #[Syntax.atom .none "mp_auto", mkNullNode, mkNullNode #[alts]]
+      let tac ← `(tactic| (intro $xs*; $(⟨auto⟩):tactic))
+      if let .ok p ← attempt tac then
+        res := .ok p
+        break
+    if res matches .ok _ then pure res else attempt mpAutoSyntax
+  else do
+  match ← attempt tac with
+  | .ok p => pure (.ok p)
+  | .error left =>
+    -- Then `mp_auto`, with the callees' contracts as facts and the `@[mp_auto]` lemmas.
+    match ← attempt mpAutoSyntax with
+    | .ok p => pure (.ok p)
+    | .error _ =>
+    -- Then, for a large function (`isLarge`) without a loop, the conditions are generated
+    -- with the facts of each path handed to `grind` as they are gathered, so a branch that
+    -- the facts so far rule out is dropped where it splits instead of multiplying the paths
+    -- after it, and each condition left is proved with a small context (`mp_small`). A
+    -- loop's invariant is still open while `vcgen` runs, so a function with a loop, or that
+    -- unfolds a callee with one, is left out. Last, `mp_auto` threads the contracts.
+    if (← eventParts' specTy).isSome || unfoldsLoop env (#[declName] ++ unfold) ||
+        !isLarge env declName then
+      pure (.error left)
+    else
+    match ← attempt (← `(tactic| (intros; vcgen [$ids,*] with skip; mp_small [$preds,*]))) with
+    | .ok p => pure (.ok p)
+    | .error _ =>
+    match ← attempt mpAutoCallsSyntax with
+    | .ok p => pure (.ok p)
+    | .error _ => pure (.error left)
+
+/-- Logs that the contract of `declName` was not proved automatically, with the shape of the proof
+to write by hand (an event loop and an open loop invariant each get their own hint), and adds the
+goal `declName.SpecGoal`. `left` is the goal the last attempt left. -/
+def reportUnprovedEnsures (stx : Syntax) (declName : Name) (info : FnInfo) (specTy : Expr)
+    (eventLoop : Bool) (left : String) : TermElabM Unit := do
+  let opts ← getOptions
+  let left := if left.isEmpty then "" else s!"; left:\n{left}"
+  let goalName := declName ++ `SpecGoal
+  addDef goalName (mkSort .zero) specTy (compile := false)
+  addDocStringCore goalName s!"The contract of `{stx[3].getId}` (doc/design/obligations.md)."
+  let f := stx[3].getId
+  if mp.autoSpec.get opts then
+    if eventLoop then
+      let xs := ["oracle"] ++ info.params.toList.map fun (x, _, _) => x.toString.replace "." "_"
+      logInfoAt stx[3] m!"the contract of `{f}` was not proved automatically: a loop needs \
+        an invariant (a fact about the counters done, the counters left, the carried value \
+        and the world, true before and after every iteration; the contract at the carried \
+        value was tried and is not one). Prove it with\n  mp prove {f}.spec := by\n    \
+        intro {" ".intercalate xs}; mp_auto invariants\n    \
+        · fun done left acc w => w = ⟨history ++ …, false⟩\n\
+        (`history`: the events before the call; the goal is `{f}.SpecGoal`){left}"
+    else if (left.splitOn "⊢ ?inv").length > 1 then
+      -- A loop invariant is open, so the message says so and gives the proof's shape.
+      let xs := (if info.isPure then [] else ["oracle"]) ++
+        info.params.toList.map fun (x, _, _) => x.toString.replace "." "_"
+      let intro := if xs.isEmpty then "" else s!"intro {" ".intercalate xs}; "
+      let env ← getEnv
+      let unf := (← calleesOf declName).filter fun g => !env.contains (g ++ `spec)
+      let ns ← getCurrNamespace
+      let unf := ", ".intercalate ((#[f] ++ unf.map (·.replacePrefix ns .anonymous)).toList.map
+        toString)
+      logInfoAt stx[3] m!"the contract of `{f}` was not proved automatically: a loop needs \
+        an invariant (a fact about the counters done, the counters left and the carried \
+        value, true before and after every iteration; the postcondition at the carried value \
+        was tried and is not one). Prove it with\n  mp prove {f}.spec := by\n    \
+        {intro}vcgen [{unf}] invariants\n    · fun done left acc => …\n    \
+        all_goals (try have := range_split ‹List.range _ = _ ++ _ :: _›); grind\n\
+        (`range_split`: the counter is below the bound; the goal is `{f}.SpecGoal`){left}"
+    else
+      logInfoAt stx[3] m!"the contract of `{f}` was not proved automatically; prove \
+        it with `mp prove {f}.spec := …` (the goal is `{f}.SpecGoal`){left}\
+        {keyStackHint left}"
+
+/-- Elaborate `mp def … ensures Q`. -/
+@[command_elab mpDefEns] def elabMpDefEns : CommandElab := fun stx => do
+  -- The triples are stated with the instances of `Std.WP`, which `open Std.WP` brings in, and
+  -- proved with `vcgen`.
+  unless (← getOpenDecls).any (fun | .simple ns _ => ns == `Std.WP | _ => false) &&
+      (← getOptions).getBool `experimental.vcgen do
+    return ← elabCommand (← `(set_option experimental.vcgen true in open Std.WP in $(⟨stx⟩):command))
+  -- The contract of cursor parameters and of a `view` result, and the lists of slices.
+  let stx ← cursorContract stx
+  -- `result` and `p'` name the result and the final value of `&mut p` in `ensures`, so a
+  -- parameter of that name would be shadowed.
+  checkEnsuresParams stx
   -- The `mp def` without `ensures`.
   let a := stx.getArgs
   let base := Syntax.node stx.getHeadInfo ``mpDef ((a.extract 0 6) ++ (a.extract 8 12))
@@ -805,118 +934,11 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Bool := do
     let hasLoop := ((← getEnv).find? declName).bind (·.value?) |>.any
       (·.getUsedConstants.contains ``forIn)
     let eventLoop := (← eventParts' specTy).isSome && hasLoop
-    let prfE : Except String Expr ← if !mp.autoSpec.get opts then pure (.error "") else do
-      let env ← getEnv
-      let unfold := (← calleesOf declName).filter fun g => !env.contains (g ++ `spec)
-      let ids ← (#[declName] ++ unfold).mapM fun n =>
-        `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
-      let preds ← (← contractPreds specTy).mapM fun n =>
-        `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident)
-      let tac ← if (← eventParts' specTy).isNone then
-          `(tactic| (intros; vcgen [$ids,*]; all_goals (try grind [$preds,*])))
-        else
-          -- An event contract: the worlds are reduced and the events compared with `simp_all`,
-          -- unfolding the definitions of this file that `ensures` names, such as a call.
-          let defs ← (#[``World.call, ``World.ask, ``Call.event, ``fitOut] ++ (← contractDefs specTy)).mapM fun n =>
-            `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
-          let red ← `(tactic| simp_all [$defs,*])
-          -- A callee's event contract leaves the rest of the caller under its binders `r evs e`
-          -- in the verification condition, where `vcgen` resumes after `intro`.
-          let vc ← `(tactic| repeat' (first | (refine ⟨?_, ?_⟩) | mp_world_branch | intro _ |
-            ((try simp only [binderNameHint]); vcgen [$ids,*])))
-          let fin ← `(tactic| all_goals (try grind [$preds,*]))
-          `(tactic| (intros; vcgen [$ids,*]; all_goals ($vc:tactic); all_goals (try $red:tactic); $fin:tactic))
-      let budget := mp.autoSafe.maxHeartbeats.get opts * 1000
-      let attempt (tac : Syntax) := withCurrHeartbeats <|
-        withTheReader Core.Context (fun c => { c with maxHeartbeats := budget }) <|
-          tryProveE specTy tac
-      -- An event contract over a loop goes to `mp_auto`, which states it from the history
-      -- before the call: first with the invariant "the events so far are the contract's events
-      -- at the number of iterations done" (`eventLoopInvariants`), then with the contract as the
-      -- loop's invariant.
-      if eventLoop then do
-        let xs : Array Ident := #[mkIdent `oracle] ++ info.params.map fun (x, _, _) => mkIdent x
-        let xts : Array Term := xs.map fun x => ⟨x.raw⟩
-        -- `history` is the name that `mp_history` introduces, outside this quotation.
-        let hist := mkIdent `history
-        let mut res : Except String Expr := .error ""
-        for lam in ← eventLoopInvariants declName specTy do
-          let lamS ← exprToSyntax lam
-          -- `mp_auto` is defined later (Auto.lean), so its syntax is built by its kind.
-          let v ← `(tactic| vcgen invariants
-            · fun done _ _ w => w = ⟨$hist ++ $lamS $xts* $hist done.length, false⟩)
-          let some alts := v.raw.find? (·.getKind == ``Lean.Parser.Tactic.invariantAlts)
-            | continue
-          let auto : Syntax := Syntax.node .none `Millipede.Meta.mpAutoTac
-            #[Syntax.atom .none "mp_auto", mkNullNode, mkNullNode #[alts]]
-          let tac ← `(tactic| (intro $xs*; $(⟨auto⟩):tactic))
-          if let .ok p ← attempt tac then
-            res := .ok p
-            break
-        if res matches .ok _ then pure res else attempt mpAutoSyntax
-      else do
-      match ← attempt tac with
-      | .ok p => pure (.ok p)
-      | .error left =>
-        -- Then `mp_auto`, with the callees' contracts as facts and the `@[mp_auto]` lemmas.
-        match ← attempt mpAutoSyntax with
-        | .ok p => pure (.ok p)
-        | .error _ =>
-        -- Then, for a large function (`isLarge`) without a loop, the conditions are generated
-        -- with the facts of each path handed to `grind` as they are gathered, so a branch that
-        -- the facts so far rule out is dropped where it splits instead of multiplying the paths
-        -- after it, and each condition left is proved with a small context (`mp_small`). A
-        -- loop's invariant is still open while `vcgen` runs, so a function with a loop, or that
-        -- unfolds a callee with one, is left out. Last, `mp_auto` threads the contracts.
-        if (← eventParts' specTy).isSome || unfoldsLoop env (#[declName] ++ unfold) ||
-            !isLarge env declName then
-          pure (.error left)
-        else
-        match ← attempt (← `(tactic| (intros; vcgen [$ids,*] with skip; mp_small [$preds,*]))) with
-        | .ok p => pure (.ok p)
-        | .error _ =>
-        match ← attempt mpAutoCallsSyntax with
-        | .ok p => pure (.ok p)
-        | .error _ => pure (.error left)
+    let prfE ← ensuresAutoProof declName info specTy eventLoop
     match prfE with
     | .ok prf => withCurrHeartbeats <| addContractDecls info specTy prf
     | .error left =>
-      let left := if left.isEmpty then "" else s!"; left:\n{left}"
-      let goalName := declName ++ `SpecGoal
-      addDef goalName (mkSort .zero) specTy (compile := false)
-      addDocStringCore goalName s!"The contract of `{stx[3].getId}` (doc/design/obligations.md)."
-      let f := stx[3].getId
-      if mp.autoSpec.get opts then
-        if eventLoop then
-          let xs := ["oracle"] ++ info.params.toList.map fun (x, _, _) => x.toString.replace "." "_"
-          logInfoAt stx[3] m!"the contract of `{f}` was not proved automatically: a loop needs \
-            an invariant (a fact about the counters done, the counters left, the carried value \
-            and the world, true before and after every iteration; the contract at the carried \
-            value was tried and is not one). Prove it with\n  mp prove {f}.spec := by\n    \
-            intro {" ".intercalate xs}; mp_auto invariants\n    \
-            · fun done left acc w => w = ⟨history ++ …, false⟩\n\
-            (`history`: the events before the call; the goal is `{f}.SpecGoal`){left}"
-        else if (left.splitOn "⊢ ?inv").length > 1 then
-          -- A loop invariant is open, so the message says so and gives the proof's shape.
-          let xs := (if info.isPure then [] else ["oracle"]) ++
-            info.params.toList.map fun (x, _, _) => x.toString.replace "." "_"
-          let intro := if xs.isEmpty then "" else s!"intro {" ".intercalate xs}; "
-          let env ← getEnv
-          let unf := (← calleesOf declName).filter fun g => !env.contains (g ++ `spec)
-          let ns ← getCurrNamespace
-          let unf := ", ".intercalate ((#[f] ++ unf.map (·.replacePrefix ns .anonymous)).toList.map
-            toString)
-          logInfoAt stx[3] m!"the contract of `{f}` was not proved automatically: a loop needs \
-            an invariant (a fact about the counters done, the counters left and the carried \
-            value, true before and after every iteration; the postcondition at the carried value \
-            was tried and is not one). Prove it with\n  mp prove {f}.spec := by\n    \
-            {intro}vcgen [{unf}] invariants\n    · fun done left acc => …\n    \
-            all_goals (try have := range_split ‹List.range _ = _ ++ _ :: _›); grind\n\
-            (`range_split`: the counter is below the bound; the goal is `{f}.SpecGoal`){left}"
-        else
-          logInfoAt stx[3] m!"the contract of `{f}` was not proved automatically; prove \
-            it with `mp prove {f}.spec := …` (the goal is `{f}.SpecGoal`){left}\
-            {keyStackHint left}"
+      reportUnprovedEnsures stx declName info specTy eventLoop left
       return false
   if proved then
     elabCommand (← `(attribute [spec] $(mkCIdent (declName ++ `spec))))

@@ -1310,6 +1310,63 @@ structure ForLoop where
   /-- Whether the body may `return`. -/
   hasReturn : Bool
 
+/-- The flags a loop body needs, which `forReturnFlags` computes. It is data the elaborator computes
+with. -/
+structure ForFlags where
+  /-- Whether the body has a `break`. -/
+  hasBreak : Bool
+  /-- Whether the body has a `return`. -/
+  hasReturn : Bool
+  /-- The flag and value variables of an own `return`, declared before the loop. -/
+  flagLets : Binds
+  /-- The flag and value of the `return` that applies in the body. -/
+  retVars? : Option (Name × Name)
+  /-- The context with those variables. -/
+  ctx : Ctx
+
+/-- The result of `forAbsorb`. It is data the elaborator computes with. -/
+structure ForAbsorb where
+  /-- The bindings before the loop. -/
+  pre : Binds
+  /-- The context with the declared variable. -/
+  ctx : Ctx
+  /-- The absorbed variable's source name, Core name, type and initial value. -/
+  absorbed : Option (Name × Name × STy × SAtom)
+
+/-- The position of one statement in a block, which the helpers of `elabSeq` share: the statement
+`it`, the statements `rest` after it, the continuation `k?` and the facts derived from them. It is
+data the elaborator computes with. -/
+structure SeqPos where
+  /-- The jump context of the block. -/
+  j : DoJ
+  /-- The context in which the block started. -/
+  ctx : Ctx
+  /-- The statement. -/
+  it : Syntax
+  /-- The statements after `it`. -/
+  rest : List Syntax
+  /-- The continuation after the block. -/
+  k? : Option (M (AExp × STy))
+  /-- The expected type of the block's value. -/
+  exp? : Option STy
+  /-- Whether the block is the body of a loop iteration. -/
+  iterEnd : Bool
+  /-- Whether `it` is the last statement. -/
+  last : Bool
+  /-- Whether `it` is the value of the block. -/
+  valuePos : Bool
+  /-- The rest of the block after `it`, elaborated in `ctx`. -/
+  next : Option (M (AExp × STy))
+  /-- Whether the rest of the block is the end of a loop iteration. -/
+  nextEnd : Bool
+  /-- Whether `it` is the last statement of a unit loop body. -/
+  unitEnd : Bool
+
+/-- Rejects a statement after a jump or `return` in the same block. -/
+def seqNoRest (p : SeqPos) : M Unit := do
+  if let some r := p.rest.head? then
+    throwErrorAt r "unreachable: a statement after `{p.it[0].getAtomVal}` in the same block"
+
 set_option maxHeartbeats 4000000 in
 mutual
 
@@ -2875,6 +2932,247 @@ binders of a branch are out of scope there. An `if` or `match` statement puts th
 the end of each branch and a jump does not, so the statements a jump skips are not on its path.
 When `k?` is `none` the sequence is in value position, and its last element is its value. -/
 
+/-- A statement `if` or `match` followed by the rest `k` is copied into each branch that
+continues when at most one does and the statement jumps, and is otherwise joined. -/
+partial def seqJoinOrCopy (p : SeqPos)
+    (stmt : DoJ → Ctx → Option (M (AExp × STy)) → Bool → M (AExp × STy))
+    (k : M (AExp × STy)) : M (AExp × STy) :=
+  let j := p.j
+  let ctx := p.ctx
+  let it := p.it
+  let next := p.next
+  let nextEnd := p.nextEnd
+  if jumps it && contArms it ≤ 1 then do checkBudget it (← stmt j ctx next nextEnd)
+  else joinStmt j ctx it (jumps it) (fun j' c join =>
+    if join then stmt j' c (some (pure (.atom (if jumps it then boolAtom false else unitAtom),
+      if jumps it then .bool else .unit))) false
+    else stmt j' c next nextEnd) k
+
+/-- A `let` statement: a view or cursor declaration, a `let mut` that starts a loop accumulator, or an ordinary binding. -/
+partial def elabSeqLet (p : SeqPos) : M (AExp × STy) := do
+  let j := p.j
+  let ctx := p.ctx
+  let it := p.it
+  let rest := p.rest
+  let k? := p.k?
+  let exp? := p.exp?
+  let iterEnd := p.iterEnd
+  let d := it[3][0]
+  unless d.getKind == ``Lean.Parser.Term.letIdDecl && d[1].getNumArgs == 0 do
+    throwErrorAt d "`let` in `mp def` binds one name: `let x := e` or `let x : T := e`"
+  let ty? := if d[2].getNumArgs == 0 then none else some d[2][0][1]
+  let x : TSyntax `ident ← if d[0][0].isIdent then pure ⟨d[0][0]⟩ else pure (mkIdentFrom d (← fresh))
+  let isMut := !it[1].isNone
+  if ty?.isNone && d[0][0].isIdent then
+    if let some r ← elabViewDecl? ctx x d[4] isMut
+        (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd) then
+      return r
+  if isMut && ty?.isNone && d[0][0].isIdent then
+    if let some r ← elabCursorDecl? ctx x d[4] (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd) then
+      return r
+  -- For `let mut x := v` right before a loop that assigns `x` and whose counter is not `x`, `v`
+  -- is the initial value of the loop's accumulator when `x` is a word.
+  if isMut then
+    if let some f := rest.head? then
+      if f.getKind == ``Lean.Parser.Term.doFor && f[1].getSepArgs.size == 1 &&
+          f[1].getSepArgs[0]![1].getId != x.getId &&
+          (assignedRoots f[5]).contains x.getId then
+        return ← elabFor j ctx f (some (x, ty?, d[4])) rest.tail! k? exp? iterEnd
+  elabLet ctx x ty? d[4] (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd)
+    (if isMut then .ownMut else .own)
+
+/-- An assignment `x := v`: a cursor narrowing, the last assignment of a loop accumulator, or a write to a place. -/
+partial def elabSeqReassign (p : SeqPos) : M (AExp × STy) := do
+  let j := p.j
+  let ctx := p.ctx
+  let it := p.it
+  let rest := p.rest
+  let k? := p.k?
+  let exp? := p.exp?
+  let iterEnd := p.iterEnd
+  let last := p.last
+  let d := it[0]
+  let lhs := if d.getKind == ``Lean.Parser.Term.letIdDeclNoBinders then d[0][0] else d[0]
+  unless d[2].getNumArgs == 0 do throwErrorAt d[2] "an assignment takes no type ascription"
+  let v := d[4]
+  if lhs.isIdent then
+    if (cursorOf? ctx lhs.getId).isSome then
+      let x := lhs.getId
+      match unparen v with
+      | `($y:ident[$r]) =>
+        unless y.getId == x && isExclRange r do
+          throwErrorAt v "a cursor only narrows: assign it a part of itself, `{x} := {x}[a...<b]`"
+        return ← elabNarrow ctx it x (some r.raw[0]) (some r.raw[2])
+          (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd)
+      | _ => throwErrorAt v "a cursor only narrows: assign it a part of itself, \
+          `{x} := {x}[a...<b]`, or use `{x}.advance k` or `{x}.truncate k`"
+    if let .str c b := lhs.getId then
+      if (b == "lo" || b == "hi") && (cursorOf? ctx c).isSome then
+        throwErrorAt lhs "the bounds of the cursor `{c}` change only by narrowing it"
+  -- The last assignment of the loop's accumulator is the iteration's value.
+  if last && iterEnd && lhs.isIdent then
+    if let some l := j.loop? then
+      if let some x := lookupLocal ctx lhs.getId then
+        if l.user && x.name == l.acc then return ← elabE ctx v (some x.ty)
+  let (bp, p, t) ← elabPlace ctx lhs
+  requireMutable ctx p "assign"
+  if t.linear then
+    -- For a linear variable whose old value is consumed, by `v` or before, `v` is bound to the
+    -- variable's own ANF name, so the rest of the block and every continuation see the new
+    -- value. The variable's binder checks that the old value is used once, and outside a loop
+    -- this checks the new one too, while in a loop the iteration hands it back.
+    let .var x _ := p
+      | throwErrorAt lhs "cannot assign a linear value of type {t} to a part of a place (the \
+          old value would be dropped)"
+    let (va, _) ← elabE ctx v (some t)
+    let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
+    return (wrap bp (splice va x t ka), kt)
+  let s0 ← Term.saveState
+  let (bv, a, _) ← elabAtom ctx v (some t)
+  -- When a value writes a place within a term that is not spliced, as in `n + f (&mut a)`, the
+  -- assignment and the rest of the block go at the term's tail, which has no branch.
+  if bv.any (fun (_, _, e) => !e.writes.isEmpty && !needsSplice e) then
+    s0.restore
+    let (va, _) ← elabE ctx v (some t)
+    if !va.size.2 then
+      let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
+      return (wrap bp (← mapTail va t fun a => pure (.assign it p t a ka)), kt)
+    s0.restore
+    let (bv, a, _) ← elabAtom ctx v (some t)
+    let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
+    return (wrap (bp ++ bv) (.assign it p t a ka), kt)
+  let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
+  return (wrap (bp ++ bv) (.assign it p t a ka), kt)
+
+/-- An expression statement: a cursor `advance` or `truncate`, the value of the block, or a unit statement followed by the rest. -/
+partial def elabSeqExpr (p : SeqPos) : M (AExp × STy) := do
+  let j := p.j
+  let ctx := p.ctx
+  let it := p.it
+  let rest := p.rest
+  let k? := p.k?
+  let exp? := p.exp?
+  let iterEnd := p.iterEnd
+  let last := p.last
+  let valuePos := p.valuePos
+  let unitEnd := p.unitEnd
+  let e := it[0]
+  if let `($f:ident $n) := e then
+    if let .str x m := f.getId then
+      if (m == "advance" || m == "truncate") && (cursorOf? ctx x).isSome then
+        let (a?, b?) := if m == "advance" then (some n.raw, none) else (none, some n.raw)
+        return ← elabNarrow ctx it x a? b? (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd)
+  if valuePos then return ← elabE ctx e exp?
+  if unitEnd then return ← elabE ctx e (some .unit)
+  if isUnitLit (unparen e) then return ← elabSeq j ctx rest k? exp? iterEnd
+  let x ← fresh
+  let (va, vt) ← elabE ctx e none
+  unless vt == .unit do
+    throwErrorAt e "the value of this statement (of type {vt}) would be discarded: bind it \
+      with `let _ := …`, or make it the last element of the block"
+  let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
+  return (splice va x .unit ka, kt)
+
+/-- An `if` statement, whose branches get the rest of the block or a join of it. -/
+partial def elabSeqIf (p : SeqPos) : M (AExp × STy) := do
+  let j := p.j
+  let ctx := p.ctx
+  let it := p.it
+  let exp? := p.exp?
+  let valuePos := p.valuePos
+  let next := p.next
+  let nextEnd := p.nextEnd
+  let joinOrCopy := seqJoinOrCopy p
+  let (arms, els?) ← doIfParts it
+  let stmt (j : DoJ) (ctx : Ctx) (next : Option (M (AExp × STy))) (nextEnd : Bool) :
+      M (AExp × STy) :=
+    let branch (seq : Syntax) (e? : Option STy) : M (AExp × STy) :=
+      if valuePos then elabSeq j ctx (doSeqItems seq) none e?
+      else elabSeq j ctx (doSeqItems seq) next exp? nextEnd
+    let rec chain : List (Syntax × Syntax) → Option STy → M (AExp × STy)
+      | [], e? => match els? with
+        | some seq => branch seq e?
+        | none => match next with
+          | some k => k
+          | none => do expect it e? .unit; return (.atom unitAtom, .unit)
+      | (c, seq) :: more, e? => do
+        let (cb, ca, _) ← elabAtom ctx c (some .bool)
+        let (ta, tt) ← branch seq e?
+        let (ea, _) ← chain more (some tt)
+        return (wrap cb (.ite it ca ta ea), tt)
+    chain arms exp?
+  match next with
+  | some k => if valuePos then stmt j ctx next nextEnd else joinOrCopy stmt k
+  | none => stmt j ctx next nextEnd
+
+/-- A `match` statement, whose alternatives get the rest of the block or a join of it. -/
+partial def elabSeqMatch (p : SeqPos) : M (AExp × STy) := do
+  let j := p.j
+  let ctx := p.ctx
+  let it := p.it
+  let exp? := p.exp?
+  let valuePos := p.valuePos
+  let next := p.next
+  let nextEnd := p.nextEnd
+  let joinOrCopy := seqJoinOrCopy p
+  unless it[1].isNone && it[2].isNone && it[3].isNone && it[4].getSepArgs.size == 1 do
+    throwErrorAt it "`match` in `mp def` has one scrutinee and no options: `match e with …`"
+  let d := it[4].getSepArgs[0]!
+  unless d[0].isNone do throwErrorAt d "`match h : e` is not supported in `mp def`"
+  let alts : Array (TSyntax ``Parser.Term.matchAlt) := it[6][0].getArgs.map (⟨·⟩)
+  let stmt (j : DoJ) (ctx : Ctx) (next : Option (M (AExp × STy))) (nextEnd : Bool) :
+      M (AExp × STy) :=
+    elabMatch ctx it d[1] alts exp? fun ctx' rhs e? =>
+      if valuePos then elabSeq j ctx' (doSeqItems rhs) none e?
+      else elabSeq j ctx' (doSeqItems rhs) next exp? nextEnd
+  match next with
+  | some k => if valuePos then stmt j ctx next nextEnd else joinOrCopy stmt k
+  | none => stmt j ctx next nextEnd
+
+/-- A `break` or `continue`, which sets the loop flag and ends the iteration. -/
+partial def elabSeqJump (p : SeqPos) : M (AExp × STy) := do
+  let j := p.j
+  let ctx := p.ctx
+  let it := p.it
+  let k? := p.k?
+  let noRest := seqNoRest p
+  noRest
+  let some l := j.loop? | throwErrorAt it "`{it[0].getAtomVal}` outside a `for` loop"
+  if it.getKind == ``Lean.Parser.Term.doContinue then
+    if ← doMutant "continue-falls-through" then if let some k := k? then return ← k
+    return jumpEnd j
+  if ← doMutant "break-ignored" then return jumpEnd j
+  let some b := l.brk? | throwErrorAt it "internal error: no `break` flag"
+  let (e, t) := jumpEnd j
+  -- The seeded bug, in which an inner loop's `break` also leaves the loop around it.
+  let e ← match j.outer?.bind (·.brk?) with
+    | some ob => if ← doMutant "inner-break-outer" then
+        pure (.assign it (.var (ctxVar ctx ob) it) .bool (boolAtom true) e) else pure e
+    | none => pure e
+  return (.assign it (.var (ctxVar ctx b) it) .bool (boolAtom true) e, t)
+
+/-- A `return`, which leaves the loop or the function with the value. -/
+partial def elabSeqReturn (p : SeqPos) : M (AExp × STy) := do
+  let j := p.j
+  let ctx := p.ctx
+  let it := p.it
+  let noRest := seqNoRest p
+  noRest
+  let some rt := j.ret? | throwErrorAt it "`return` is only supported in the body of an \
+    `mp def`, not in a nested `do` term"
+  let v : Syntax ← if it[1].isNone then pure (← `(())).raw else pure it[1][0]
+  match j.retVars?, j.loop?, j.join? with
+  | some (f, r), some _, _ =>
+    let (bv, a, _) ← elabAtom ctx v (some rt)
+    let (e, t) := jumpEnd j
+    let setF := AExp.assign it (.var (ctxVar ctx f) it) .bool (boolAtom true) e
+    if ← doMutant "return-lost" then return (setF, t)
+    return (wrap bv (.assign it (.var (ctxVar ctx r) it) rt a setF), t)
+  | _, _, some (some rv) =>
+    let (bv, a, _) ← elabAtom ctx v (some rt)
+    return (wrap bv (.assign it (.var (ctxVar ctx rv) it) rt a (.atom (boolAtom true))), .bool)
+  | _, _, _ => elabE ctx v (some rt)
+
 /-- Elaborate the statement sequence `items` of `doElem`s. When `iterEnd` is set, `k?` is the end
 of an iteration of a loop, which is `()`, so a last unit statement is its value.
 
@@ -2898,185 +3196,27 @@ partial def elabSeq (j : DoJ) (ctx : Ctx) (items : List Syntax) (k? : Option (M 
   let next : Option (M (AExp × STy)) :=
     if last then k? else some (elabSeq j ctx rest k? exp? iterEnd)
   let nextEnd := last && iterEnd
-  let noRest : M Unit := do
-    if let some r := rest.head? then
-      throwErrorAt r "unreachable: a statement after `{it[0].getAtomVal}` in the same block"
   let unitEnd := last && iterEnd && (j.loop?.all (·.accTy == .unit))
-  -- A statement `if` or `match` followed by the rest `k` is copied into each branch that
-  -- continues when at most one does and the statement jumps, and is otherwise joined.
-  let joinOrCopy (stmt : DoJ → Ctx → Option (M (AExp × STy)) → Bool → M (AExp × STy))
-      (k : M (AExp × STy)) : M (AExp × STy) :=
-    if jumps it && contArms it ≤ 1 then do checkBudget it (← stmt j ctx next nextEnd)
-    else joinStmt j ctx it (jumps it) (fun j' c join =>
-      if join then stmt j' c (some (pure (.atom (if jumps it then boolAtom false else unitAtom),
-        if jumps it then .bool else .unit))) false
-      else stmt j' c next nextEnd) k
+  let p : SeqPos := { j, ctx, it, rest, k?, exp?, iterEnd, last, valuePos, next, nextEnd, unitEnd }
   match it.getKind with
   | ``Lean.Parser.Term.doLet =>
-    let d := it[3][0]
-    unless d.getKind == ``Lean.Parser.Term.letIdDecl && d[1].getNumArgs == 0 do
-      throwErrorAt d "`let` in `mp def` binds one name: `let x := e` or `let x : T := e`"
-    let ty? := if d[2].getNumArgs == 0 then none else some d[2][0][1]
-    let x : TSyntax `ident ← if d[0][0].isIdent then pure ⟨d[0][0]⟩ else pure (mkIdentFrom d (← fresh))
-    let isMut := !it[1].isNone
-    if ty?.isNone && d[0][0].isIdent then
-      if let some r ← elabViewDecl? ctx x d[4] isMut
-          (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd) then
-        return r
-    if isMut && ty?.isNone && d[0][0].isIdent then
-      if let some r ← elabCursorDecl? ctx x d[4] (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd) then
-        return r
-    -- For `let mut x := v` right before a loop that assigns `x` and whose counter is not `x`, `v`
-    -- is the initial value of the loop's accumulator when `x` is a word.
-    if isMut then
-      if let some f := rest.head? then
-        if f.getKind == ``Lean.Parser.Term.doFor && f[1].getSepArgs.size == 1 &&
-            f[1].getSepArgs[0]![1].getId != x.getId &&
-            (assignedRoots f[5]).contains x.getId then
-          return ← elabFor j ctx f (some (x, ty?, d[4])) rest.tail! k? exp? iterEnd
-    elabLet ctx x ty? d[4] (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd)
-      (if isMut then .ownMut else .own)
+    elabSeqLet p
   | ``Lean.Parser.Term.doReassign =>
-    let d := it[0]
-    let lhs := if d.getKind == ``Lean.Parser.Term.letIdDeclNoBinders then d[0][0] else d[0]
-    unless d[2].getNumArgs == 0 do throwErrorAt d[2] "an assignment takes no type ascription"
-    let v := d[4]
-    if lhs.isIdent then
-      if (cursorOf? ctx lhs.getId).isSome then
-        let x := lhs.getId
-        match unparen v with
-        | `($y:ident[$r]) =>
-          unless y.getId == x && isExclRange r do
-            throwErrorAt v "a cursor only narrows: assign it a part of itself, `{x} := {x}[a...<b]`"
-          return ← elabNarrow ctx it x (some r.raw[0]) (some r.raw[2])
-            (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd)
-        | _ => throwErrorAt v "a cursor only narrows: assign it a part of itself, \
-            `{x} := {x}[a...<b]`, or use `{x}.advance k` or `{x}.truncate k`"
-      if let .str c b := lhs.getId then
-        if (b == "lo" || b == "hi") && (cursorOf? ctx c).isSome then
-          throwErrorAt lhs "the bounds of the cursor `{c}` change only by narrowing it"
-    -- The last assignment of the loop's accumulator is the iteration's value.
-    if last && iterEnd && lhs.isIdent then
-      if let some l := j.loop? then
-        if let some x := lookupLocal ctx lhs.getId then
-          if l.user && x.name == l.acc then return ← elabE ctx v (some x.ty)
-    let (bp, p, t) ← elabPlace ctx lhs
-    requireMutable ctx p "assign"
-    if t.linear then
-      -- For a linear variable whose old value is consumed, by `v` or before, `v` is bound to the
-      -- variable's own ANF name, so the rest of the block and every continuation see the new
-      -- value. The variable's binder checks that the old value is used once, and outside a loop
-      -- this checks the new one too, while in a loop the iteration hands it back.
-      let .var x _ := p
-        | throwErrorAt lhs "cannot assign a linear value of type {t} to a part of a place (the \
-            old value would be dropped)"
-      let (va, _) ← elabE ctx v (some t)
-      let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
-      return (wrap bp (splice va x t ka), kt)
-    let s0 ← Term.saveState
-    let (bv, a, _) ← elabAtom ctx v (some t)
-    -- When a value writes a place within a term that is not spliced, as in `n + f (&mut a)`, the
-    -- assignment and the rest of the block go at the term's tail, which has no branch.
-    if bv.any (fun (_, _, e) => !e.writes.isEmpty && !needsSplice e) then
-      s0.restore
-      let (va, _) ← elabE ctx v (some t)
-      if !va.size.2 then
-        let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
-        return (wrap bp (← mapTail va t fun a => pure (.assign it p t a ka)), kt)
-      s0.restore
-      let (bv, a, _) ← elabAtom ctx v (some t)
-      let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
-      return (wrap (bp ++ bv) (.assign it p t a ka), kt)
-    let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
-    return (wrap (bp ++ bv) (.assign it p t a ka), kt)
+    elabSeqReassign p
   | ``Lean.Parser.Term.doExpr =>
-    let e := it[0]
-    if let `($f:ident $n) := e then
-      if let .str x m := f.getId then
-        if (m == "advance" || m == "truncate") && (cursorOf? ctx x).isSome then
-          let (a?, b?) := if m == "advance" then (some n.raw, none) else (none, some n.raw)
-          return ← elabNarrow ctx it x a? b? (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd)
-    if valuePos then return ← elabE ctx e exp?
-    if unitEnd then return ← elabE ctx e (some .unit)
-    if isUnitLit (unparen e) then return ← elabSeq j ctx rest k? exp? iterEnd
-    let x ← fresh
-    let (va, vt) ← elabE ctx e none
-    unless vt == .unit do
-      throwErrorAt e "the value of this statement (of type {vt}) would be discarded: bind it \
-        with `let _ := …`, or make it the last element of the block"
-    let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
-    return (splice va x .unit ka, kt)
+    elabSeqExpr p
   | ``Lean.Parser.Term.doIf =>
-    let (arms, els?) ← doIfParts it
-    let stmt (j : DoJ) (ctx : Ctx) (next : Option (M (AExp × STy))) (nextEnd : Bool) :
-        M (AExp × STy) :=
-      let branch (seq : Syntax) (e? : Option STy) : M (AExp × STy) :=
-        if valuePos then elabSeq j ctx (doSeqItems seq) none e?
-        else elabSeq j ctx (doSeqItems seq) next exp? nextEnd
-      let rec chain : List (Syntax × Syntax) → Option STy → M (AExp × STy)
-        | [], e? => match els? with
-          | some seq => branch seq e?
-          | none => match next with
-            | some k => k
-            | none => do expect it e? .unit; return (.atom unitAtom, .unit)
-        | (c, seq) :: more, e? => do
-          let (cb, ca, _) ← elabAtom ctx c (some .bool)
-          let (ta, tt) ← branch seq e?
-          let (ea, _) ← chain more (some tt)
-          return (wrap cb (.ite it ca ta ea), tt)
-      chain arms exp?
-    match next with
-    | some k => if valuePos then stmt j ctx next nextEnd else joinOrCopy stmt k
-    | none => stmt j ctx next nextEnd
+    elabSeqIf p
   | ``Lean.Parser.Term.doMatch =>
-    unless it[1].isNone && it[2].isNone && it[3].isNone && it[4].getSepArgs.size == 1 do
-      throwErrorAt it "`match` in `mp def` has one scrutinee and no options: `match e with …`"
-    let d := it[4].getSepArgs[0]!
-    unless d[0].isNone do throwErrorAt d "`match h : e` is not supported in `mp def`"
-    let alts : Array (TSyntax ``Parser.Term.matchAlt) := it[6][0].getArgs.map (⟨·⟩)
-    let stmt (j : DoJ) (ctx : Ctx) (next : Option (M (AExp × STy))) (nextEnd : Bool) :
-        M (AExp × STy) :=
-      elabMatch ctx it d[1] alts exp? fun ctx' rhs e? =>
-        if valuePos then elabSeq j ctx' (doSeqItems rhs) none e?
-        else elabSeq j ctx' (doSeqItems rhs) next exp? nextEnd
-    match next with
-    | some k => if valuePos then stmt j ctx next nextEnd else joinOrCopy stmt k
-    | none => stmt j ctx next nextEnd
+    elabSeqMatch p
   | ``Lean.Parser.Term.doFor => elabFor j ctx it none rest k? exp? iterEnd
   | ``Lean.Parser.Term.doNested =>
     if valuePos then elabSeq j ctx (doSeqItems it[1]) none exp?
     else elabSeq j ctx (doSeqItems it[1]) next exp? nextEnd
   | ``Lean.Parser.Term.doBreak | ``Lean.Parser.Term.doContinue =>
-    noRest
-    let some l := j.loop? | throwErrorAt it "`{it[0].getAtomVal}` outside a `for` loop"
-    if it.getKind == ``Lean.Parser.Term.doContinue then
-      if ← doMutant "continue-falls-through" then if let some k := k? then return ← k
-      return jumpEnd j
-    if ← doMutant "break-ignored" then return jumpEnd j
-    let some b := l.brk? | throwErrorAt it "internal error: no `break` flag"
-    let (e, t) := jumpEnd j
-    -- The seeded bug, in which an inner loop's `break` also leaves the loop around it.
-    let e ← match j.outer?.bind (·.brk?) with
-      | some ob => if ← doMutant "inner-break-outer" then
-          pure (.assign it (.var (ctxVar ctx ob) it) .bool (boolAtom true) e) else pure e
-      | none => pure e
-    return (.assign it (.var (ctxVar ctx b) it) .bool (boolAtom true) e, t)
+    elabSeqJump p
   | ``Lean.Parser.Term.doReturn =>
-    noRest
-    let some rt := j.ret? | throwErrorAt it "`return` is only supported in the body of an \
-      `mp def`, not in a nested `do` term"
-    let v : Syntax ← if it[1].isNone then pure (← `(())).raw else pure it[1][0]
-    match j.retVars?, j.loop?, j.join? with
-    | some (f, r), some _, _ =>
-      let (bv, a, _) ← elabAtom ctx v (some rt)
-      let (e, t) := jumpEnd j
-      let setF := AExp.assign it (.var (ctxVar ctx f) it) .bool (boolAtom true) e
-      if ← doMutant "return-lost" then return (setF, t)
-      return (wrap bv (.assign it (.var (ctxVar ctx r) it) rt a setF), t)
-    | _, _, some (some rv) =>
-      let (bv, a, _) ← elabAtom ctx v (some rt)
-      return (wrap bv (.assign it (.var (ctxVar ctx rv) it) rt a (.atom (boolAtom true))), .bool)
-    | _, _, _ => elabE ctx v (some rt)
+    elabSeqReturn p
   | ``Lean.Parser.Term.doWhile | ``Lean.Parser.Term.doRepeat | ``Lean.Parser.Term.doRepeatUntil =>
     throwErrorAt it "unbounded loops (`while`, `repeat`) are not supported in `mp def`: write a \
       bounded loop `for i in lo...<hi do` and leave it with `if c then break`"
@@ -3088,6 +3228,7 @@ partial def elabSeq (j : DoJ) (ctx : Ctx) (items : List Syntax) (k? : Option (M 
   | ``Lean.Parser.Term.doUnless =>
     throwErrorAt it "`unless` is not supported in `mp def`: write `if !c then …`"
   | k => throwErrorAt it "`{k.componentsRev.head!}` is not supported in `mp def`"
+
 
 /-- Read the counter and range of the `for` statement `stx`. -/
 partial def forHead (stx : Syntax) : M ForHead := do
@@ -3244,6 +3385,97 @@ partial def forRest (j : DoJ) (ctx : Ctx) (stx : Syntax) (rest : List Syntax)
   return (res, ka, kt)
 
 
+/-- The lower bound of a `for` range and whether the counter is a size (`overW`) or a word
+(`wordLo`): it is a size unless the bound is ascribed a word type, as in `(0 : UInt64)`. -/
+partial def forLowerBound (lo : Syntax) : M (Syntax × Bool × Bool) :=
+  match lo with
+  | `(($l:term : $ty)) => do
+    match ← elabTy ty with
+    | .usize => pure (l.raw, true, false)
+    | .u64 => pure (l.raw, false, true)
+    | _ => pure (lo, false, false)
+  | l => pure (l, false, false)
+
+/-- The run-time bound of a loop's condition, if there is one: Core's counter `kc0` against
+`hi - lo` when the counter is a size over a run-time lower bound, and otherwise the user's counter
+against `hi`. -/
+partial def forCondBound (stx loStx : Syntax) (bnd : ForBounds) (iW : Term)
+    (kSize : Bool) (kc0 : Name) (incl : Bool) : M (Option Syntax) := do
+  let loA := bnd.loA
+  let hiE := bnd.hiE
+  let hdyn := bnd.hdyn
+  let lo? := bnd.lo?
+  if kSize then do
+      let .var t _ := loA | throwErrorAt loStx "internal error: lower bound"
+      let loW ← `(($(mkIdentFrom loStx t)).$(mkIdent `toUInt64):ident)
+      let kW ← `(($(mkIdentFrom stx kc0)).$(mkIdent `toUInt64):ident)
+      some <$> (if incl then `($loW ≤ $hiE && $kW ≤ $hiE -% $loW)
+        else `($loW < $hiE && $kW < $hiE -% $loW))
+    else if hdyn || lo?.isNone then
+      some <$> (if incl then `($iW ≤ $hiE) else `($iW < $hiE))
+    else pure none
+
+/-- Splits an `if c then break` off the front of a loop body, which gives the loop the condition
+`¬c`, and returns the condition with the rest of the body. -/
+partial def forUserCond (items : List Syntax) : M (Option Syntax × List Syntax) := do
+  let mut body := items
+  let mut userCond : Option Syntax := none
+  if let some f := body.head? then
+    if f.getKind == ``Lean.Parser.Term.doIf then
+      let (arms, els?) ← doIfParts f
+      if let [(c, seq)] := arms then
+        if els?.isNone && (doSeqItems seq).map (·.getKind) == [``Lean.Parser.Term.doBreak] then
+          userCond := some (← withRef c (negCond c))
+          body := body.tail!
+  return (userCond, body)
+
+/-- The flags of a loop body that has a `return`, and whether it has a `break`. A `return` in the
+body that is not inside an enclosing loop's own flags declares the flag and the value that the
+loops stop on. -/
+partial def forReturnFlags (j : DoJ) (ctx0 : Ctx) (stx : Syntax) (body : List Syntax) :
+    M ForFlags := do
+  let hasBreak := body.any (hasJump ``Lean.Parser.Term.doBreak false)
+  let hasReturn := body.any (hasJump ``Lean.Parser.Term.doReturn true)
+  let mut flagLets : Binds := #[]
+  let mut ctx := ctx0
+  let mut retVars? := j.retVars?
+  let ownRet := hasReturn && j.retVars?.isNone
+  if ownRet then
+    let some rt := j.ret? | throwErrorAt stx "`return` is only supported in the body of an \
+      `mp def`, not in a nested `do` term"
+    let f ← fresh; let r ← fresh
+    flagRolesRef.modify fun m => (m.insert f "returned").insert r "returned value"
+    flagLets := flagLets.push (f, .bool, .atom (.lit .bool (toExpr false)))
+    flagLets := flagLets.push (r, rt, .atom (← defaultAtom stx rt))
+    ctx := { name := r, ty := rt, kind := .ownMut } :: { name := f, ty := .bool, kind := .ownMut } :: ctx
+    retVars? := some (f, r)
+  return { hasBreak, hasReturn, flagLets, retVars?, ctx }
+
+/-- The `let mut x := v` right before a loop: absorbed as the loop's accumulator when `x` is a
+word that the body ends by assigning, and declared before the loop otherwise. -/
+partial def forAbsorb (ctx0 : Ctx) (pre0 : Binds)
+    (fuse? : Option (TSyntax `ident × Option Syntax × Syntax)) (body : List Syntax) : M ForAbsorb := do
+  -- A `let mut x := v` right before the loop is absorbed when `x` is a word, and declared here
+  -- otherwise.
+  let mut pre := pre0
+  let mut ctx := ctx0
+  let mut absorbed : Option (Name × Name × STy × SAtom) := none
+  if let some (x, ty?, v) := fuse? then
+    checkShadow ctx x.getId x
+    let (bs, ia, s) ← elabAtom ctx v (← ty?.mapM elabTy)
+    let x' ← bindName ctx x.getId
+    if s.slotSized && !s.linear && endsAssigning x.getId body then
+      pre := pre ++ bs
+      absorbed := some (x.getId, x', s, ia)
+    else
+      -- Declared here, bound to the last binding of `v` itself, as by a `let mut` statement.
+      pre := match bs.back?, ia with
+        | some (t, _, e), .var t' _ => if t == t' then pre ++ bs.pop.push (x', s, e)
+            else (pre ++ bs).push (x', s, .atom ia)
+        | _, _ => (pre ++ bs).push (x', s, .atom ia)
+      ctx := mkLocal x.getId x' s .ownMut :: ctx
+  return { pre, ctx, absorbed }
+
 /-- `for i in lo...<hi do body` or `for i in lo...=hi do body`, elaborated to Core's loop
 `Exp.loop`, which has a static iteration count, a condition checked before each iteration, an
 accumulator, and the carried variables, which are those bound outside the loop that the body
@@ -3278,13 +3510,7 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
   let ⟨iStx, iSrc, range, incl⟩ ← forHead stx
   -- The counter is a size unless the lower bound is a word, such as `(0 : UInt64)` or a word
   -- variable.
-  let (loStx, overW, wordLo) ← match range[0] with
-    | `(($l:term : $ty)) => do
-      match ← elabTy ty with
-      | .usize => pure (l.raw, true, false)
-      | .u64 => pure (l.raw, false, true)
-      | _ => pure (range[0], false, false)
-    | l => pure (l, false, false)
+  let (loStx, overW, wordLo) ← forLowerBound range[0]
   let hiStx := range[2]
   checkShadow ctx iSrc iStx
   if let some l := lookupLocal ctx iSrc then
@@ -3309,57 +3535,18 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
   -- that `i = k + lo` is bound only after the test, which keeps it below `hi`.
   let kSize := overW && lo?.isNone
   let kc0 ← fresh
-  let condBound : Option Syntax ← if kSize then do
-      let .var t _ := loA | throwErrorAt loStx "internal error: lower bound"
-      let loW ← `(($(mkIdentFrom loStx t)).$(mkIdent `toUInt64):ident)
-      let kW ← `(($(mkIdentFrom stx kc0)).$(mkIdent `toUInt64):ident)
-      some <$> (if incl then `($loW ≤ $hiE && $kW ≤ $hiE -% $loW)
-        else `($loW < $hiE && $kW < $hiE -% $loW))
-    else if hdyn || lo?.isNone then
-      some <$> (if incl then `($iW ≤ $hiE) else `($iW < $hiE))
-    else pure none
-  -- An `if c then break` as the first statement gives the condition `¬c`.
-  let mut body := doSeqItems stx[5]
-  let mut userCond : Option Syntax := none
-  if let some f := body.head? then
-    if f.getKind == ``Lean.Parser.Term.doIf then
-      let (arms, els?) ← doIfParts f
-      if let [(c, seq)] := arms then
-        if els?.isNone && (doSeqItems seq).map (·.getKind) == [``Lean.Parser.Term.doBreak] then
-          userCond := some (← withRef c (negCond c))
-          body := body.tail!
-  -- Flags.
-  let hasBreak := body.any (hasJump ``Lean.Parser.Term.doBreak false)
-  let hasReturn := body.any (hasJump ``Lean.Parser.Term.doReturn true)
-  let mut flagLets : Binds := #[]
-  let mut retVars? := j.retVars?
-  let ownRet := hasReturn && j.retVars?.isNone
-  if ownRet then
-    let some rt := j.ret? | throwErrorAt stx "`return` is only supported in the body of an \
-      `mp def`, not in a nested `do` term"
-    let f ← fresh; let r ← fresh
-    flagRolesRef.modify fun m => (m.insert f "returned").insert r "returned value"
-    flagLets := flagLets.push (f, .bool, .atom (.lit .bool (toExpr false)))
-    flagLets := flagLets.push (r, rt, .atom (← defaultAtom stx rt))
-    ctx := { name := r, ty := rt, kind := .ownMut } :: { name := f, ty := .bool, kind := .ownMut } :: ctx
-    retVars? := some (f, r)
-  -- A `let mut x := v` right before the loop is absorbed when `x` is a word, and declared here
-  -- otherwise.
-  let mut absorbed : Option (Name × Name × STy × SAtom) := none
-  if let some (x, ty?, v) := fuse? then
-    checkShadow ctx x.getId x
-    let (bs, ia, s) ← elabAtom ctx v (← ty?.mapM elabTy)
-    let x' ← bindName ctx x.getId
-    if s.slotSized && !s.linear && endsAssigning x.getId body then
-      pre := pre ++ bs
-      absorbed := some (x.getId, x', s, ia)
-    else
-      -- Declared here, bound to the last binding of `v` itself, as by a `let mut` statement.
-      pre := match bs.back?, ia with
-        | some (t, _, e), .var t' _ => if t == t' then pre ++ bs.pop.push (x', s, e)
-            else (pre ++ bs).push (x', s, .atom ia)
-        | _, _ => (pre ++ bs).push (x', s, .atom ia)
-      ctx := mkLocal x.getId x' s .ownMut :: ctx
+  let condBound ← forCondBound stx loStx bnd iW kSize kc0 incl
+  let (userCond, body) ← forUserCond (doSeqItems stx[5])
+  let flags ← forReturnFlags j ctx stx body
+  let hasBreak := flags.hasBreak
+  let hasReturn := flags.hasReturn
+  let mut flagLets := flags.flagLets
+  let mut retVars? := flags.retVars?
+  ctx := flags.ctx
+  let ab ← forAbsorb ctx pre fuse? body
+  pre := ab.pre
+  ctx := ab.ctx
+  let absorbed := ab.absorbed
   -- Core's accumulator is the word variable declared last in the enclosing loop's body that the
   -- body ends by assigning on every path, or else `()`. A variable of the enclosing loop's state
   -- stays carried in place, since as the inner accumulator it would be copied in and assigned
@@ -4448,29 +4635,91 @@ register_option mp.lib : Bool := {
     `p.libProg`, `p.compLib`), with which the frontend lowers each of them once"
 }
 
-/-- The library of a program's named functions. `mp program p` places the by-name term `g.lexp a…`
-of every function that `init` and `step` reach in `p.lib`, each after its callees, and proves
-`p.lib_closure`, that the library's closure holds each function's term `g.exp a…`, from each
-function's `g.close_eq`. `p.libProg` calls the library by name, and `p.closed_eq` proves that its
-closed program is `p`. `p.lib_distinct` proves the library's names distinct and `p.lib_named` that
-every call is by name, and `p.compLib` bundles them for the frontend, which lowers each function
-of the library once. A call site of an instance of a generic definition names the instance, so
-two instances are two functions. Inside a generic definition an argument of a call that is
-neither a natural number nor closed has no key in the site's name, and when two instances then
-share a name the program gets no library, a message names it, and the frontend lowers every call
-at its site. The walk reads each function's closure, which is in its module's interface, and
-never a body. Nothing is added when a term has a form the walk does not know, and the driver's
-entry then builds the library where the program is emitted. -/
-def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
-  unless mp.lib.get (← getOptions) do return
-  let some stepSite ← wrapperSite stepE | return
+/-- The signatures of the functions of a program's library, which the library's entries are named
+by. It is data the elaborator computes with. -/
+structure LibSigs where
+  /-- The functions the walk found, in the order they are declared. -/
+  w : LibWalk
+  /-- `pre[i]` is the list of the signatures of the entries before `i`, the newest first. -/
+  pre : Array Expr
+
+/-- The member of entry `j` in the signatures of the entries before `i`. -/
+def LibSigs.memAt (sg : LibSigs) (j i : Nat) : Expr := Id.run do
+  let s := sg.w.fns[j]!.site.sig
+  let mut m := mkApp2 (mkConst ``FMem.here) s sg.pre[j]!
+  for k in [j+1:i] do
+    m := mkApp4 (mkConst ``FMem.there) s sg.w.fns[k]!.site.sig sg.pre[k]! m
+  return m
+
+/-- The renaming of a callee list into the entries before `i`, or `none` when the list's shape is
+not the one the callees have. -/
+def LibSigs.renAt (sg : LibSigs) (delta : Expr) (callees : Array String) (i : Nat) : Option Expr := do
+  let mut tails : Array Expr := #[delta]
+  for _ in callees do
+    let tl := tails.back!
+    guard (tl.isAppOfArity ``List.cons 3)
+    tails := tails.push tl.appArg!
+  let mut ρ := mkApp (mkConst ``FRen.nil) sg.pre[i]!
+  for k' in [0:callees.size] do
+    let k := callees.size - 1 - k'
+    let j ← sg.w.pos[callees[k]!]?
+    ρ := mkAppN (mkConst ``FRen.cons) #[tails[k]!.appFn!.appArg!, tails[k+1]!, sg.pre[i]!,
+      sg.memAt j i, ρ]
+  return ρ
+
+/-- The roots of a program's library walk: the call site of `step` and the call site or function
+term that `init` is. It is data the elaborator computes with. -/
+structure LibRoots where
+  /-- The call site of `step`. -/
+  stepSite : LibSite
+  /-- The call site of `init`, when it is a wrapper. -/
+  initSite? : Option LibSite
+  /-- The function term `init` is, when it is not a wrapper, with its arguments. -/
+  initFn? : Option (Name × Array Expr)
+  /-- The library members of that function's closure. -/
+  initMembers? : Option (Expr × Array LibSite)
+
+/-- The library as a term, its closure and the proof that the one is the other. It is data the
+elaborator computes with, with the proof terms as fields. -/
+structure LibChain where
+  /-- The signatures of the entries. -/
+  sigs : LibSigs
+  /-- The empty list of signatures. -/
+  nilSig : Expr
+  /-- The list of the signatures of all entries. -/
+  fnSigs : Expr
+  /-- The library. -/
+  L : Expr
+  /-- The closure of the library. -/
+  K : Expr
+  /-- The proof that the closure of the library is `K`. -/
+  h : Expr
+  /-- The proof that every entry calls only by name. -/
+  named : Expr
+
+/-- `init` and `step` rewritten to call by name, with the proofs about them. It is data the
+elaborator computes with, with the proof terms as fields. -/
+structure LibEntries where
+  /-- `step`, calling by name. -/
+  stepL : Expr
+  /-- `init`, calling by name. -/
+  initL : Expr
+  /-- The proof that `init` closes to the original. -/
+  hi : Expr
+  /-- The proof that `init` calls only by name. -/
+  initNamed : Expr
+
+/-- Walks the call sites of `init` and `step` and returns their roots with the functions found, or
+`none` when the walk finds nothing to build or two instances share a name. -/
+def libRoots (initE stepE : Expr) : TermElabM (Option (LibRoots × LibWalk)) := do
+  let some stepSite ← wrapperSite stepE | return none
   let initSite? ← wrapperSite initE
   -- An `init` that is not a wrapper is a function's term, whose callees are in the library.
   let initFn? ← if initSite?.isSome then pure none else fnTermOf initE
   let initMembers? ← match initFn? with
     | some (g, args) => closureSites g args
     | none => pure none
-  if initSite?.isNone && initMembers?.isNone then return
+  if initSite?.isNone && initMembers?.isNone then return none
   let walk : StateT LibWalk (OptionT MetaM) Unit := do
     if let some s := initSite? then libVisit s
     if let some (_, ms) := initMembers? then for m in ms do libVisit m
@@ -4479,9 +4728,13 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
     | logInfo m!"the program has no library: its call sites name two instances of a generic \
         definition alike, or have a form the walk does not know, so the frontend lowers every \
         call at its site"
-      return
+      return none
+  return some ({ stepSite, initSite?, initFn?, initMembers? }, w)
+
+/-- Builds the library of the functions the walk found, declares `declName.lib` and its closure
+theorem, and returns the library with its closure. -/
+def addLibChain (declName : Name) (w : LibWalk) : TermElabM (Option LibChain) := do
   let fns := w.fns
-  let nilTy := mkApp (mkConst ``List.nil [1]) (mkConst ``Ty)
   let n := fns.size
   let fsig := Lean.mkConst ``FSig
   let nilSig := mkApp (mkConst ``List.nil [1]) fsig
@@ -4490,27 +4743,8 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
   for f in fns do
     pre := pre.push (mkApp3 (mkConst ``List.cons [1]) fsig f.site.sig pre.back!)
   let fnSigs := pre[n]!
-  -- The member of entry `j` in the signatures of the entries before `i`.
-  let memAt (j i : Nat) : Expr := Id.run do
-    let s := fns[j]!.site.sig
-    let mut m := mkApp2 (mkConst ``FMem.here) s pre[j]!
-    for k in [j+1:i] do
-      m := mkApp4 (mkConst ``FMem.there) s fns[k]!.site.sig pre[k]! m
-    return m
-  -- The renaming of a callee list into the entries before `i`.
-  let renAt (delta : Expr) (callees : Array String) (i : Nat) : Option Expr := do
-    let mut tails : Array Expr := #[delta]
-    for _ in callees do
-      let tl := tails.back!
-      guard (tl.isAppOfArity ``List.cons 3)
-      tails := tails.push tl.appArg!
-    let mut ρ := mkApp (mkConst ``FRen.nil) pre[i]!
-    for k' in [0:callees.size] do
-      let k := callees.size - 1 - k'
-      let j ← w.pos[callees[k]!]?
-      ρ := mkAppN (mkConst ``FRen.cons) #[tails[k]!.appFn!.appArg!, tails[k+1]!, pre[i]!,
-        memAt j i, ρ]
-    return ρ
+  let sigs : LibSigs := { w, pre }
+  let renAt := sigs.renAt
   let fnC (f : LibFn) (s : Name) : Expr := mkAppN (mkConst (f.fn ++ s)) f.args
   -- The library, its closure and the proof that the one is the other, entry by entry.
   let mut L := mkApp (mkConst ``FLib.nil) nilSig
@@ -4519,7 +4753,7 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
   let mut named := Lean.mkConst ``True.intro
   for _h : i in [0:n] do
     let f := fns[i]!
-    let some ρ := renAt f.delta f.callees i | return
+    let some ρ := renAt f.delta f.callees i | return none
     let L' := mkAppN (mkConst ``FLib.cons) #[nilSig, pre[i]!, f.delta, L, f.site.name, f.site.sig, ρ,
       fnC f `lexp]
     h := mkAppN (mkConst ``FLib.closure_cons_of) #[pre[i]!, f.delta, L, K, h, f.site.name,
@@ -4538,6 +4772,21 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
   addThm closureName (← mkEq (mkApp2 (mkConst ``FLib.closure) fnSigs lib) K) h
   addDocStringCore closureName "The closure of the library holds each function's term (generated by \
     `mp program`)."
+  return some { sigs, nilSig, fnSigs, L, K, h, named }
+
+/-- Rewrites `init` and `step` to call by name, with the proofs about the rewritten terms. -/
+def libEntries (c : LibChain) (initE stepE : Expr) (roots : LibRoots) :
+    TermElabM (Option LibEntries) := do
+  let w := c.sigs.w
+  let n := c.sigs.w.fns.size
+  let fnSigs := c.fnSigs
+  let K := c.K
+  let memAt := c.sigs.memAt
+  let renAt := c.sigs.renAt
+  let initSite? := roots.initSite?
+  let initFn? := roots.initFn?
+  let initMembers? := roots.initMembers?
+  let stepSite := roots.stepSite
   -- `init` and `step` by name.
   let byName (e : Expr) (site : LibSite) : Expr :=
     let a := e.getAppArgs
@@ -4545,17 +4794,17 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
     let k' := if k.isAppOf ``Exp.atom then mkAppN k.getAppFn (k.getAppArgs.set! 0 fnSigs) else k
     mkAppN (mkConst ``Exp.callRef) #[fnSigs, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!, a[7]!,
       memAt w.pos[site.str]! n, a[9]!, k']
-  unless (stepE.getArg! 10).isAppOf ``Exp.atom do return
+  unless (stepE.getArg! 10).isAppOf ``Exp.atom do return none
   let stepL := byName stepE stepSite
   let tru := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
   let (initL, hi, initNamed) ← match initSite?, initFn?, initMembers? with
     | some s, _, _ =>
-      unless (initE.getArg! 10).isAppOf ``Exp.atom do return
+      unless (initE.getArg! 10).isAppOf ``Exp.atom do return none
       pure (byName initE s, mkApp2 (mkConst ``Eq.refl [2]) (← inferType initE) initE, tru)
     | none, some (g, args), some (delta, ms) =>
-      let some ρ := renAt delta (ms.map (·.str)) n | return
+      let some ρ := renAt delta (ms.map (·.str)) n | return none
       let lexp := mkAppN (mkConst (g ++ `lexp)) args
-      let .app (.app (.app _ _) varTypes) t ← whnfR (← inferType initE) | return
+      let .app (.app (.app _ _) varTypes) t ← whnfR (← inferType initE) | return none
       let initL := mkAppN (mkConst ``Exp.rename) #[delta, fnSigs, ρ, varTypes, t, lexp]
       let clo := mkAppN (mkConst (g ++ `closure)) args
       let hi := mkAppN (mkConst ``Exp.close_rename_of) #[delta, fnSigs, K, ρ, clo,
@@ -4564,7 +4813,20 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
       let hn ← mkEqTrans (mkAppN (mkConst ``Exp.named_rename) #[delta, fnSigs, ρ, varTypes, t, lexp])
         (mkAppN (mkConst (g ++ `lexp_named)) args)
       pure (initL, hi, hn)
-    | _, _, _ => return
+    | _, _, _ => return none
+  return some { stepL, initL, hi, initNamed }
+
+/-- Declares the program over its library and the theorem that it closes to the program. -/
+def addLibProgram (declName : Name) (c : LibChain) (initE stepE : Expr) (ent : LibEntries) :
+    TermElabM Unit := do
+  let fnSigs := c.fnSigs
+  let lib := Lean.mkConst (declName ++ `lib)
+  let K := c.K
+  let closureName := declName ++ `lib_closure
+  let nilSig := c.nilSig
+  let initL := ent.initL
+  let stepL := ent.stepL
+  let hi := ent.hi
   let T := stepE.getArg! 5
   let lpName := declName ++ `libProg
   addDef lpName (mkConst ``LibProgram) (mkAppN (mkConst ``LibProgram.mk) #[fnSigs, lib, T, initL, stepL])
@@ -4579,6 +4841,29 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
       initE, stepE, hi, mkApp2 (mkConst ``Eq.refl [2]) (mkAppN (mkConst ``Exp) #[nilSig, one, T]) stepE])
   addDocStringCore ceName "The program over the library closes to the program, so `compile_sound_lib` \
     applies to it (generated by `mp program`)."
+
+/-- Declares that the library's names are distinct and that its calls are by name, and the
+`Compile.Lib` that bundles the facts. -/
+def addLibFacts (declName : Name) (c : LibChain) (stepE : Expr) (ent : LibEntries) :
+    TermElabM Unit := do
+  let fns := c.sigs.w.fns
+  let fnSigs := c.fnSigs
+  let K := c.K
+  let lib := Lean.mkConst (declName ++ `lib)
+  let closureName := declName ++ `lib_closure
+  let L := c.L
+  let named := c.named
+  let initL := ent.initL
+  let stepL := ent.stepL
+  let initNamed := ent.initNamed
+  let tru := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
+  let nilTy := mkApp (mkConst ``List.nil [1]) (mkConst ``Ty)
+  let nilSig := c.nilSig
+  let T := stepE.getArg! 5
+  let one := stepE.getArg! 1
+  let lp := Lean.mkConst (declName ++ `libProg)
+  let P := Lean.mkConst declName
+  let ceName := declName ++ `closed_eq
   -- The library's names are distinct by their code points, and every call is by name.
   let Tc := mkApp2 (mkConst ``Closure.table) fnSigs K
   let codes (s : String) : List Nat := s.toList.map Char.toNat
@@ -4614,6 +4899,27 @@ def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
     #[P, lp, Lean.mkConst ceName, Lean.mkConst namedName, Lean.mkConst dName])
   addDocStringCore clName "The program over its library with the facts the frontend needs, which \
     the driver's entry passes to the frontend (generated by `mp program`)."
+
+/-- The library of a program's named functions. `mp program p` places the by-name term `g.lexp a…`
+of every function that `init` and `step` reach in `p.lib`, each after its callees, and proves
+`p.lib_closure`, that the library's closure holds each function's term `g.exp a…`, from each
+function's `g.close_eq`. `p.libProg` calls the library by name, and `p.closed_eq` proves that its
+closed program is `p`. `p.lib_distinct` proves the library's names distinct and `p.lib_named` that
+every call is by name, and `p.compLib` bundles them for the frontend, which lowers each function
+of the library once. A call site of an instance of a generic definition names the instance, so
+two instances are two functions. Inside a generic definition an argument of a call that is
+neither a natural number nor closed has no key in the site's name, and when two instances then
+share a name the program gets no library, a message names it, and the frontend lowers every call
+at its site. The walk reads each function's closure, which is in its module's interface, and
+never a body. Nothing is added when a term has a form the walk does not know, and the driver's
+entry then builds the library where the program is emitted. -/
+def addProgramLib (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
+  unless mp.lib.get (← getOptions) do return
+  let some (roots, w) ← libRoots initE stepE | return
+  let some c ← addLibChain declName w | return
+  let some ent ← libEntries c initE stepE roots | return
+  addLibProgram declName c initE stepE ent
+  addLibFacts declName c stepE ent
 
 /-- The proof of `Sites.All Site.Ok` for the call sites of `e`, from the theorem `thm` of each
 callee, or `none` when a callee has none. Each callee body is a constant `g.exp`, whose theorem

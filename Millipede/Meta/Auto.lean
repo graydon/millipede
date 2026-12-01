@@ -471,6 +471,177 @@ def invFailure (g : MVarId) (invs : Array Syntax) (left : MessageData) :
   return some (t, m!"mp_auto: this loop invariant does not prove the obligations of its loop or \
     is not kept by an iteration{about}; left:\n{left}")
 
+/-- The facts `mp_auto` fixes before it looks at the goal. It is data the tactic computes with. -/
+structure AutoCtx where
+  /-- Whether this call threads the contracts, as `mp_auto_calls` asks. -/
+  calls : Bool
+  /-- The `grind` parameters the user gave, with the contract's own predicates. -/
+  extra : Array (TSyntax ``Lean.Parser.Tactic.grindParam)
+  /-- The loop invariants the user gave, if any. -/
+  invs? : Option (TSyntax ``Lean.Parser.Tactic.invariantAlts)
+  /-- The environment when the tactic started. -/
+  env : Environment
+  /-- The goal, with metavariables instantiated. -/
+  goal : Expr
+  /-- The `grind` parameters of the tagged lemmas. -/
+  tagged : Array (TSyntax ``Lean.Parser.Tactic.grindParam)
+  /-- The `grind` parameters about `UInt64` parameters. -/
+  u64 : Array (TSyntax ``Lean.Parser.Tactic.grindParam)
+
+/-- The `grind` parameter naming the declaration `n`. -/
+def autoGparam (n : Name) : TacticM (TSyntax ``Lean.Parser.Tactic.grindParam) :=
+  `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident)
+
+/-- The `simp` lemma naming the declaration `n`. -/
+def autoSimpLemma (n : Name) : TacticM (TSyntax ``Lean.Parser.Tactic.simpLemma) :=
+  `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+
+/-- `mp_auto` on the obligations of an `mp def`, a goal about `Exp.safe` of `f.exp` or of the
+relaxed `f.expR` whose application is `se`: the callees' contracts become `grind` facts, and a
+loop invariant that fails is reported at its loop. -/
+def autoObligations (ctx : AutoCtx) (se : Expr) : TacticM Unit := do
+  let calls := ctx.calls
+  let extra := ctx.extra
+  let invs? := ctx.invs?
+  let env := ctx.env
+  let tagged := ctx.tagged
+  let u64 := ctx.u64
+  let gparam := autoGparam
+  let simpLemma := autoSimpLemma
+  let term := se.getArg! 5
+  let some tn := term.getAppFn.constName? | throwError "mp_auto: the obligations of a term that is not \
+    an `mp def`'s"
+  -- The function need not be registered yet, since `mp def`'s own attempt runs before.
+  let some v := (env.find? tn).bind (·.value?) | throwError "mp_auto: `{tn}` is not an \
+    `mp def`'s term"
+  let callees := (fnsOf env v).filter (·.declName != tn.getPrefix)
+  -- The callees whose contract `grind` can use, which excludes a contract about events, whose
+  -- conclusion is `∃`.
+  let withPost := callees.filter fun g => match env.find? (g.declName ++ `post) with
+    | some ci => !ci.type.getForallBody.isAppOf ``Exists
+    | none => false
+  -- `mp_safe` runs as the automatic attempt sets it up. Under `mp_auto_calls` it stops after
+  -- splitting the obligations, and the goals about the callees' `requires` are first proved
+  -- from the contracts of the calls before them, call by call (`mp_posts`): the closing steps
+  -- of `mp_safe` give every contract to `grind`, which splits on each one, and calls whose
+  -- `requires` depend on the results of the calls before them make the cases multiply. The
+  -- closing steps then run on the goals left.
+  let lens := #[← simpLemma ``Lens.fst, ← simpLemma ``Lens.snd]
+  evalTactic (← safeCall callees tn lens (u64 ++ extra) invs? (split := calls))
+  let posts ← withPost.mapM fun g => gparam (g.declName ++ `post)
+  let base := u64 ++ extra ++ tagged
+  let gs := posts ++ base
+  let withPostIds := withPost.map fun g => mkCIdent g.declName
+  if let some (t, m) ← safeInvErrRef.get then
+    safeInvErrRef.set none
+    throwErrorAt t m!"mp_auto: this loop invariant does not elaborate at its loop's state: {m}"
+  if calls then
+    evalTactic (← `(tactic| mp_posts [$withPostIds,*] grind [$base,*]))
+    -- The closing steps, with the simp lemmas and `grind` lemmas of `safeCall`.
+    let mut ls := #[← simpLemma tn] ++ lens
+    for g in callees do
+      if g.hasSafe then ls := ls.push (← simpLemma (g.declName ++ `Safe'))
+      if g.isRef then ls := ls.push (← simpLemma (g.declName ++ `req))
+    for g in withPost do ls := ls.push (← simpLemma (g.declName ++ `exp_denote))
+    let gsSafe := posts ++ u64 ++ extra
+    evalTactic (← `(tactic| mp_safe_finish [$ls,*] grind [$gsSafe,*]))
+  let withPost := withPostIds
+  evalTactic (← `(tactic| all_goals (try mp_inst_posts [$withPost,*])))
+  -- With invariants, the goal left is reported at the invariant of its loop.
+  if invs?.isSome then
+    evalTactic (← `(tactic| all_goals (try (first | grind +splitImp [$gs,*] | grind [$gs,*]))))
+  else
+    evalTactic (← `(tactic| all_goals (first | grind +splitImp [$gs,*] | grind [$gs,*])))
+  if let (some invs, some g) := (invs?, (← getUnsolvedGoals).head?) then
+    if let some (t, m) ← invFailure g (invariantTerms invs) (← goalSummary g) then
+      throwErrorAt t m
+
+/-- `mp_auto` on a contract, whose triple's program is an `mp def` applied to the parameters: `vcgen`
+with the callees' contracts as facts, then `grind`, trying the invariants from the postcondition
+and then `True` for those still open. -/
+def autoContract (ctx : AutoCtx) : TacticM Unit := do
+  let calls := ctx.calls
+  let extra := ctx.extra
+  let invs? := ctx.invs?
+  let env := ctx.env
+  let goal := ctx.goal
+  let tagged := ctx.tagged
+  let u64 := ctx.u64
+  let gparam := autoGparam
+  let simpLemma := autoSimpLemma
+  -- A contract, whose triple's program is an `mp def` applied to the parameters. A generic
+  -- module's `M.f`, abstracted over the implementation, is not registered, and is recognised
+  -- by its contract's goal `M.f.SpecGoal`.
+  let some f := (fnsOf env goal)[0]?.map (·.declName) <|>
+      goal.getUsedConstants.find? fun c => env.contains (c ++ `SpecGoal)
+    | throwError "mp_auto: the goal is neither a contract nor obligations of an `mp def`"
+  let callees ← calleesOf f
+  let unfold := callees.filter fun g => !env.contains (g ++ `spec)
+  let ids ← (#[f] ++ unfold).mapM simpLemma
+  -- The contracts of the functions that `f` calls, registered or generic.
+  let called := ((env.find? f).bind (·.value?)).map (·.getUsedConstants) |>.getD #[]
+  let posts ← (called.filter fun g => g != f && env.contains (g ++ `post)).mapM fun g =>
+    gparam (g ++ `post)
+  let base := tagged ++ u64 ++ extra
+  let gs := posts ++ base
+  let withPost := (called.filter fun g => g != f && env.contains (g ++ `post)).map mkCIdent
+  -- Under `mp_auto_calls`, each condition with calls is first proved alone with the callees'
+  -- contracts threaded through them, and what is left gets the contracts as lemmas.
+  let posts1 ← if calls then `(tactic| mp_posts [$withPost,*] grind [$base,*])
+    else `(tactic| skip)
+  let run (vc : TSyntax `tactic) : TacticM Unit := do
+    evalTactic (← `(tactic| (
+      intros
+      $vc:tactic
+      all_goals (try (set_option linter.unusedSimpArgs false in simp only [Option.getD_some] at *))
+      -- In a loop over `List.range n` the counter is below `n`.
+      all_goals (try have := range_split ‹List.range _ = _ ++ _ :: _›)
+      $posts1:tactic
+      all_goals (try mp_inst_posts [$withPost,*])
+      all_goals (try (first | grind [$gs,*] | grind +splitImp [$gs,*])))))
+  -- A contract about events is proved from the live world whose history is `history`
+  -- (`mp_history`), so that an invariant can state the events so far. The worlds are reduced
+  -- and the events compared with `simp_all`, unfolding the definitions that `ensures` names.
+  let isEvent := (← eventParts' goal).isSome
+  let runE (vc : TSyntax `tactic) : TacticM Unit := do
+    let defs ← (#[``World.call, ``World.ask, ``Call.event, ``fitOut, ``UInt64.ofNat_add_one_sub]
+      ++ (← contractDefs goal)).mapM simpLemma
+    let gsE := gs.push (← gparam ``vrange_one)
+    evalTactic (← `(tactic| (
+      mp_history
+      $vc:tactic
+      -- A callee's event contract leaves the rest under its binders `r evs e`.
+      all_goals (try (repeat' (first | (apply And.intro) | mp_world_branch | intro _ |
+        ((try simp only [binderNameHint]); vcgen [$ids,*]))))
+      all_goals (try have := range_split ‹List.range _ = _ ++ _ :: _›)
+      all_goals (try subst_vars)
+      all_goals (try simp_all [$defs,*])
+      all_goals (try (first | grind [$gsE,*] | grind +splitImp [$gsE,*])))))
+  match invs? with
+  | some i =>
+    -- The invariants read words as naturals, as they do for obligations.
+    let i : TSyntax ``Lean.Parser.Tactic.invariantAlts := ⟨i.raw.setArg 1 (i.raw[1].modifyArgs
+      (·.map fun a => a.setArg 1 (Syntax.node .none ``contractTerm #[Syntax.atom .none "contract%", a[1]])))⟩
+    if isEvent then runE (← `(tactic| vcgen [$ids,*] $i))
+    else run (← `(tactic| vcgen [$ids,*] $i))
+  | none =>
+    if isEvent then runE (← `(tactic| mp_vcgen_post [$ids,*]))
+    else if calls && !unfoldsLoop env (#[f] ++ unfold) then
+      -- Without a loop, `vcgen` drops the branches that the facts of the path rule out as it
+      -- splits (as in `mp def`'s attempt).
+      run (← `(tactic| vcgen [$ids,*] with skip))
+    else
+      -- The invariants from the postcondition, then `True` for those still open.
+      let s0 ← saveState
+      run (← `(tactic| mp_vcgen_post [$ids,*]))
+      -- Only when an invariant is still open.
+      let openInv ← (← getUnsolvedGoals).anyM fun g => return (← instantiateMVars (← g.getType)).hasExprMVar
+      if openInv then
+        let s1 ← saveState
+        s0.restore
+        run (← `(tactic| mp_vcgen_post true [$ids,*]))
+        unless (← getUnsolvedGoals).isEmpty do s1.restore
+
 @[tactic mpAutoTac] def evalMpAuto : Tactic := fun stx => do
   -- Whether this call threads the contracts, as `mp_auto_calls` asks (`autoCallsRef`).
   let calls ← autoCallsRef.get
@@ -485,133 +656,15 @@ def invFailure (g : MVarId) (invs : Array Syntax) (left : MessageData) :
   let goal ← instantiateMVars (← getMainTarget)
   let tagged ← taggedParams
   let u64 ← u64Params
-  let gparam (n : Name) := `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident)
   -- The contract's own predicates, such as `BrInv`, unfolded.
-  let extra := extra ++ (← (← contractPreds goal).mapM gparam)
-  let simpLemma (n : Name) := `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  let extra := extra ++ (← (← contractPreds goal).mapM autoGparam)
+  let ctx : AutoCtx := { calls, extra, invs?, env, goal, tagged, u64 }
   -- Obligations, a goal about `Exp.safe` of `f.exp` or of the relaxed `f.expR`.
   let safeOf? := goal.find? isSafeApp
   if let some se := safeOf? then
-    let term := se.getArg! 5
-    let some tn := term.getAppFn.constName? | throwError "mp_auto: the obligations of a term that is not \
-      an `mp def`'s"
-    -- The function need not be registered yet, since `mp def`'s own attempt runs before.
-    let some v := (env.find? tn).bind (·.value?) | throwError "mp_auto: `{tn}` is not an \
-      `mp def`'s term"
-    let callees := (fnsOf env v).filter (·.declName != tn.getPrefix)
-    -- The callees whose contract `grind` can use, which excludes a contract about events, whose
-    -- conclusion is `∃`.
-    let withPost := callees.filter fun g => match env.find? (g.declName ++ `post) with
-      | some ci => !ci.type.getForallBody.isAppOf ``Exists
-      | none => false
-    -- `mp_safe` runs as the automatic attempt sets it up. Under `mp_auto_calls` it stops after
-    -- splitting the obligations, and the goals about the callees' `requires` are first proved
-    -- from the contracts of the calls before them, call by call (`mp_posts`): the closing steps
-    -- of `mp_safe` give every contract to `grind`, which splits on each one, and calls whose
-    -- `requires` depend on the results of the calls before them make the cases multiply. The
-    -- closing steps then run on the goals left.
-    let lens := #[← simpLemma ``Lens.fst, ← simpLemma ``Lens.snd]
-    evalTactic (← safeCall callees tn lens (u64 ++ extra) invs? (split := calls))
-    let posts ← withPost.mapM fun g => gparam (g.declName ++ `post)
-    let base := u64 ++ extra ++ tagged
-    let gs := posts ++ base
-    let withPostIds := withPost.map fun g => mkCIdent g.declName
-    if let some (t, m) ← safeInvErrRef.get then
-      safeInvErrRef.set none
-      throwErrorAt t m!"mp_auto: this loop invariant does not elaborate at its loop's state: {m}"
-    if calls then
-      evalTactic (← `(tactic| mp_posts [$withPostIds,*] grind [$base,*]))
-      -- The closing steps, with the simp lemmas and `grind` lemmas of `safeCall`.
-      let mut ls := #[← simpLemma tn] ++ lens
-      for g in callees do
-        if g.hasSafe then ls := ls.push (← simpLemma (g.declName ++ `Safe'))
-        if g.isRef then ls := ls.push (← simpLemma (g.declName ++ `req))
-      for g in withPost do ls := ls.push (← simpLemma (g.declName ++ `exp_denote))
-      let gsSafe := posts ++ u64 ++ extra
-      evalTactic (← `(tactic| mp_safe_finish [$ls,*] grind [$gsSafe,*]))
-    let withPost := withPostIds
-    evalTactic (← `(tactic| all_goals (try mp_inst_posts [$withPost,*])))
-    -- With invariants, the goal left is reported at the invariant of its loop.
-    if invs?.isSome then
-      evalTactic (← `(tactic| all_goals (try (first | grind +splitImp [$gs,*] | grind [$gs,*]))))
-    else
-      evalTactic (← `(tactic| all_goals (first | grind +splitImp [$gs,*] | grind [$gs,*])))
-    if let (some invs, some g) := (invs?, (← getUnsolvedGoals).head?) then
-      if let some (t, m) ← invFailure g (invariantTerms invs) (← goalSummary g) then
-        throwErrorAt t m
+    autoObligations ctx se
   else
-    -- A contract, whose triple's program is an `mp def` applied to the parameters. A generic
-    -- module's `M.f`, abstracted over the implementation, is not registered, and is recognised
-    -- by its contract's goal `M.f.SpecGoal`.
-    let some f := (fnsOf env goal)[0]?.map (·.declName) <|>
-        goal.getUsedConstants.find? fun c => env.contains (c ++ `SpecGoal)
-      | throwError "mp_auto: the goal is neither a contract nor obligations of an `mp def`"
-    let callees ← calleesOf f
-    let unfold := callees.filter fun g => !env.contains (g ++ `spec)
-    let ids ← (#[f] ++ unfold).mapM simpLemma
-    -- The contracts of the functions that `f` calls, registered or generic.
-    let called := ((env.find? f).bind (·.value?)).map (·.getUsedConstants) |>.getD #[]
-    let posts ← (called.filter fun g => g != f && env.contains (g ++ `post)).mapM fun g =>
-      gparam (g ++ `post)
-    let base := tagged ++ u64 ++ extra
-    let gs := posts ++ base
-    let withPost := (called.filter fun g => g != f && env.contains (g ++ `post)).map mkCIdent
-    -- Under `mp_auto_calls`, each condition with calls is first proved alone with the callees'
-    -- contracts threaded through them, and what is left gets the contracts as lemmas.
-    let posts1 ← if calls then `(tactic| mp_posts [$withPost,*] grind [$base,*])
-      else `(tactic| skip)
-    let run (vc : TSyntax `tactic) : TacticM Unit := do
-      evalTactic (← `(tactic| (
-        intros
-        $vc:tactic
-        all_goals (try (set_option linter.unusedSimpArgs false in simp only [Option.getD_some] at *))
-        -- In a loop over `List.range n` the counter is below `n`.
-        all_goals (try have := range_split ‹List.range _ = _ ++ _ :: _›)
-        $posts1:tactic
-        all_goals (try mp_inst_posts [$withPost,*])
-        all_goals (try (first | grind [$gs,*] | grind +splitImp [$gs,*])))))
-    -- A contract about events is proved from the live world whose history is `history`
-    -- (`mp_history`), so that an invariant can state the events so far. The worlds are reduced
-    -- and the events compared with `simp_all`, unfolding the definitions that `ensures` names.
-    let isEvent := (← eventParts' goal).isSome
-    let runE (vc : TSyntax `tactic) : TacticM Unit := do
-      let defs ← (#[``World.call, ``World.ask, ``Call.event, ``fitOut, ``UInt64.ofNat_add_one_sub]
-        ++ (← contractDefs goal)).mapM simpLemma
-      let gsE := gs.push (← gparam ``vrange_one)
-      evalTactic (← `(tactic| (
-        mp_history
-        $vc:tactic
-        -- A callee's event contract leaves the rest under its binders `r evs e`.
-        all_goals (try (repeat' (first | (apply And.intro) | mp_world_branch | intro _ |
-          ((try simp only [binderNameHint]); vcgen [$ids,*]))))
-        all_goals (try have := range_split ‹List.range _ = _ ++ _ :: _›)
-        all_goals (try subst_vars)
-        all_goals (try simp_all [$defs,*])
-        all_goals (try (first | grind [$gsE,*] | grind +splitImp [$gsE,*])))))
-    match invs? with
-    | some i =>
-      -- The invariants read words as naturals, as they do for obligations.
-      let i : TSyntax ``Lean.Parser.Tactic.invariantAlts := ⟨i.raw.setArg 1 (i.raw[1].modifyArgs
-        (·.map fun a => a.setArg 1 (Syntax.node .none ``contractTerm #[Syntax.atom .none "contract%", a[1]])))⟩
-      if isEvent then runE (← `(tactic| vcgen [$ids,*] $i))
-      else run (← `(tactic| vcgen [$ids,*] $i))
-    | none =>
-      if isEvent then runE (← `(tactic| mp_vcgen_post [$ids,*]))
-      else if calls && !unfoldsLoop env (#[f] ++ unfold) then
-        -- Without a loop, `vcgen` drops the branches that the facts of the path rule out as it
-        -- splits (as in `mp def`'s attempt).
-        run (← `(tactic| vcgen [$ids,*] with skip))
-      else
-        -- The invariants from the postcondition, then `True` for those still open.
-        let s0 ← saveState
-        run (← `(tactic| mp_vcgen_post [$ids,*]))
-        -- Only when an invariant is still open.
-        let openInv ← (← getUnsolvedGoals).anyM fun g => return (← instantiateMVars (← g.getType)).hasExprMVar
-        if openInv then
-          let s1 ← saveState
-          s0.restore
-          run (← `(tactic| mp_vcgen_post true [$ids,*]))
-          unless (← getUnsolvedGoals).isEmpty do s1.restore
+    autoContract ctx
   let gs ← getUnsolvedGoals
   if let some g := gs.head? then
     let left ← goalSummary g

@@ -274,98 +274,232 @@ def genHarness (comp : Program → Except String ByteArray) (dir : String) (limi
       IO.FS.writeFile s!"{dir}/{f.name}.cases" s!"0 {ins.length} stdin\n"
       return true
 
+/-- `differential gen` writes the harness of one function to `dir`. -/
+def cmdGen (dir name : String) (rest : List String) : IO UInt32 := do
+  let limit := match rest with | n :: _ => n.toNat?.getD 1000000 | [] => 1000000
+  match allFuncs.find? (·.name == name) with
+  | none => IO.eprintln s!"unknown function {name}"; return 2
+  | some f =>
+    IO.FS.createDirAll dir
+    let o ← envOpts
+    -- the target that `MP_TARGET` names, which may also be a Windows or macOS target
+    match Target.ofOption (← IO.getEnv "MP_TARGET") with
+    | .error e => throw (IO.userError e)
+    | .ok t =>
+    let ok ← genHarness (fun p => compileWith o p t) dir limit f f.step
+    return if ok then 0 else 1
+
+/-- `differential fires` prints, for each function, the Core passes that lower the cost of its first test program. -/
+def cmdFires : IO UInt32 := do
+  -- for each function, the Core passes that each lower the Core cost of its first test program
+  -- on their own; scripts/check/opt-compare.sh samples functions where each pass fires
+  let t := linuxOf (← envLinuxName)
+  for f in allFuncs do
+    let p := f.program
+    let cost (q : Program) := q.init.cost t.costModel .nil .copy + q.step.cost t.costModel .nil q.stepHb
+    let fired := Opt.names.filter fun n => cost (({ on := [n] } : Opt.Config).optimize t.costModel t.frameModel p) < cost p
+    IO.println s!"{f.name} {" ".intercalate fired}"
+  return 0
+
+/-- `differential domut` checks that each seeded bug of the `do` translation is caught by some generated input. -/
+def cmdDomut : IO UInt32 := do
+  -- the seeded bugs of the `do` translation (`DoFuncs.lean`, `doMutants`): each function,
+  -- translated with its bug, must disagree with its reference on some generated input
+  let oracle : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+  let mut bad := 0
+  for (m, e, ref) in doMutants do
+    let caught := (inputs 2).any fun xs =>
+      ref xs != (e.denote oracle .nil (.cons (xs.getD 1 0) (.cons (xs.getD 0 0) .nil)) World.init).1
+    IO.println s!"{if caught then "caught" else "MISSED"} {m}"
+    unless caught do bad := bad + 1
+  return if bad == 0 then 0 else 1
+
+/-- `differential membuf` writes the hand-built Flat program that writes from a memory buffer as an ELF. -/
+def cmdMembuf (file : String) : IO UInt32 := do
+  -- the hand-built Flat program that writes from a memory buffer, through the passes after
+  -- lowering and the ELF writer; it skips the budget check, since it carries no cost ticks
+  let P := Lin.linearize Tests.Select.membufFlat 16
+  match (do let A ← X64.select 0 0 P; let obj ← X64.assemble A; Link.link (Compile.linkConfig P) [obj]) with
+  | .error e => IO.eprintln s!"membuf: {e}"; return 1
+  | .ok img =>
+    match x64Linux.fmt.write img with
+    | .error e => IO.eprintln s!"membuf: {e}"; return 1
+    | .ok bs => IO.FS.writeBinFile file ⟨bs.toArray⟩; return 0
+
+/-- `differential cost` writes the programs of the cost regression to `dir`. -/
+def cmdCost (dir : String) (only : List String) : IO UInt32 := do
+  -- the programs of the cost regression, each written to `<dir>/cost.<tag>.elf`
+  IO.FS.createDirAll dir
+  let t := linuxOf (← envLinuxName)
+  for (tag, prog) in costProgs do
+   if only.isEmpty || only.contains tag then
+    match ← compileEnv prog t with
+    | .error e => IO.eprintln s!"differential cost: {tag}: compile failed: {e}"; return 1
+    | .ok b =>
+      let path := s!"{dir}/cost.{tag}.elf"
+      IO.FS.writeBinFile path b
+      IO.setAccessRights path
+        { user := { read := true, write := true, execution := true },
+          group := { read := true, execution := true },
+          other := { read := true, execution := true } }
+  return 0
+
+/-- `differential io` writes the program of `IoTest.lean` and its script to `dir`. -/
+def cmdIo (dir : String) (rest : List String) : IO UInt32 := do
+  -- the program of `IoTest.lean` that reads, processes and writes, as `<dir>/io.elf` and
+  -- `<dir>/io.script`; `differential io <dir> <mutant>` compiles it with a seeded bug
+  IO.FS.createDirAll dir
+  let t := linuxOf (← envLinuxName)
+  let o ← envOpts
+  let comp : Except String ByteArray :=
+    match rest with
+    | [mt] => match Mutant.ofName mt with
+      | some m => compileMut m ioProg o
+      | none => .error s!"unknown mutant {mt}"
+    | _ => compileWith o ioProg t
+  match comp with
+  | .error e => IO.eprintln s!"differential io: compile failed: {e}"; return 1
+  | .ok b =>
+    let path := s!"{dir}/io.elf"
+    IO.FS.writeBinFile path b
+    IO.setAccessRights path
+      { user := { read := true, write := true, execution := true },
+        group := { read := true, execution := true },
+        other := { read := true, execution := true } }
+    IO.FS.writeFile s!"{dir}/io.script" ioScript
+    return 0
+
+/-- `differential genmut` writes the harness of a memory function compiled with a seeded bug in one pass. -/
+def cmdGenmut (dir mt name : String) : IO UInt32 := do
+  -- the harness of a memory function compiled with a seeded bug in one pass
+  match Mutant.ofName mt, (memFuncs ++ ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ byteFuncs ++ subViewFuncs ++ slotFuncs ++ overflowFuncs ++ shareFuncs).find? (·.name == name) with
+  | some m, some f =>
+    IO.FS.createDirAll dir
+    let o ← envOpts
+    return if ← genHarness (compileMut m · o) dir 1000000 f f.step then 0 else 1
+  | _, _ => IO.eprintln "usage: differential genmut <dir> <mutant> <memory function>"; return 2
+
+/-- `differential time` prints the time to compile the suite and to allocate registers. -/
+def cmdTime : IO UInt32 := do
+  -- the time in milliseconds to compile the suite's programs on both targets with the options
+  -- of the environment, and the share of the allocator and of its checker
+  let o ← envOpts
+  let ps := allFuncs.map (·.program)
+  let lins := ps.filterMap fun p => match Flat.lower p with
+    | .ok fp => some (Lin.linearize fp p.memBytes) | .error _ => none
+  let t0 ← IO.monoMsNow
+  let mut n := 0
+  for p in ps do
+    for t in [x64Linux, arm64Linux] do
+      if (compileWith o p t).toBool then n := n + 1
+  let t1 ← IO.monoMsNow
+  let mut c := 0
+  for P in lins do
+    let (P', maps, _) := RegAlloc.Alloc.allocate { k := 0 } P
+    c := c + P'.funs.length + maps.size
+  let t2 ← IO.monoMsNow
+  for P in lins do
+    let (P', maps, _) := RegAlloc.Alloc.allocate { k := 0 } P
+    if RegAlloc.check P P' maps then c := c + 1
+  let t3 ← IO.monoMsNow
+  IO.println s!"programs {ps.length}, compiled {n}: compile (both targets) {t1 - t0} ms; allocate {t2 - t1} ms; allocate + check {t3 - t2} ms ({c})"
+  return 0
+
+/-- `differential rastats` prints the register allocator's statistics for each test program. -/
+def cmdRaStats (ks : String) : IO UInt32 := do
+  -- the register allocator's statistics for each test program
+  let k := ks.toNat?.getD 10
+  let mut tot : RegAlloc.Stats := ⟨0, 0, 0, 0, 0, 0, 0, 0, true⟩
+  for f in allFuncs do
+    let p := f.program
+    match RegAlloc.stats k p with
+    | .error _ => pure ()
+    | .ok s =>
+      IO.println s!"{f.name} fns={s.fns} identity={s.identity} websReg={s.websReg} websSlot={s.websSlot} frame={s.frame0}->{s.frame1} movs={s.movs} coalesced={s.coalesced} accepted={s.accepted}"
+      tot := ⟨tot.fns + s.fns, tot.identity + s.identity, tot.websReg + s.websReg,
+        tot.websSlot + s.websSlot, tot.frame0 + s.frame0, tot.frame1 + s.frame1,
+        tot.movs + s.movs, tot.coalesced + s.coalesced, tot.accepted && s.accepted⟩
+  IO.println s!"TOTAL fns={tot.fns} identity={tot.identity} websReg={tot.websReg} websSlot={tot.websSlot} frame={tot.frame0}->{tot.frame1} movs={tot.movs} coalesced={tot.coalesced} allAccepted={tot.accepted}"
+  return 0
+
+/-- `differential refuse` checks that each construct outside the pipeline's fragment is refused. -/
+def cmdRefuse : IO UInt32 := do
+  -- each construct outside the pipeline's fragment must be refused with an error
+  let mut bad := false
+  for f in refusedFuncs ++ refusedPtrFuncs ++ refusedSliceFuncs ++ refusedInPlaceFuncs do
+    match ← compileEnv f.program (linuxOf (← envLinuxName)) with
+    | .error e =>
+      -- a refusal of the pipeline naming the construct, not some other failure
+      if (e.splitOn "lower").length < 2 then
+        IO.eprintln s!"differential: {f.name} failed with an error that is not a lower refusal: {e}"
+        bad := true
+      else IO.println s!"refused {f.name}: {e}"
+    | .ok _ =>
+      IO.eprintln s!"differential: {f.name} compiled, but it is expected to be refused"
+      bad := true
+  return if bad then 1 else 0
+
+/-- `differential probe` writes a program that exits with `f args mod 256`, to debug a failing case. -/
+def cmdProbe (dir name : String) (rest : List String) : IO UInt32 := do
+  -- a program that exits with `f args mod 256`, to debug a failing case
+  match allFuncs.find? (·.name == name) with
+  | none => return 2
+  | some f =>
+    let xs := rest.map (·.toNat!.toUInt64)
+    let e : Exp [] [] Ty.unit :=
+      .let_ (.callB f.name f.exp (mkArgs f.arity xs.reverse))
+        (.let_ (.ext ExtSig.exit (.word (.var .here) .nil)) (.atom (.lit (t := Ty.unit) ())))
+    match compileWith (← envOpts) ⟨Ty.unit, e, Examples.keepUnit.exp⟩ x64Linux with
+    | .error m => IO.eprintln m; return 1
+    | .ok b =>
+      let path := s!"{dir}/probe.elf"
+      IO.FS.writeBinFile path b
+      IO.setAccessRights path
+        { user := { read := true, write := true, execution := true },
+          group := { read := true, execution := true },
+          other := { read := true, execution := true } }
+      IO.println s!"expected {f.ref xs} (mod 256: {(f.ref xs).toNat % 256})"
+      return 0
+
+/-- `differential budgets` prints the proved bounds of a registered program. -/
+def cmdBudgets (name input : String) : IO UInt32 := do
+  -- the proved bounds of a registered program, for scripts/check/bound-check.sh: its stack bound
+  -- `p.stackBytes`, and for each event of its run on `input` the instructions that may have
+  -- run when the event happens, which is the sum of the step bounds up to the event's step, and
+  -- that step
+  match Examples.registry.find? (·.name == name) with
+  | none => IO.eprintln s!"unknown program {name}"; return 2
+  | some e =>
+    let t := linuxOf (← envLinuxName)
+    let costModel := t.costModel
+    let inp := (← IO.FS.readBinFile input).toList
+    let oracle := inputOracle inp
+    let p := e.prog
+    let some n := (List.range 1000).find? (p.halted oracle ·)
+      | IO.eprintln s!"{name} does not exit within 1000 reactor steps"; return 1
+    IO.println s!"stack {p.stackBytes t.frameModel}"
+    IO.println s!"steps {n + 1} {p.stepCost 0 oracle costModel} {p.stepCost 1 oracle costModel}"
+    let evs := p.events oracle n
+    for j in List.range evs.length do
+      let k := ((List.range (n + 1)).find? fun k => (p.events oracle k).length > j).getD n
+      IO.println s!"event {j} {((List.range (k + 1)).map fun i => p.stepCost i oracle costModel).sum} {k}"
+    return 0
+
 /-- The command line of `lake exe differential`. -/
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["list"] =>
     for f in allFuncs do IO.println f.name
     return 0
-  | "gen" :: dir :: name :: rest =>
-    let limit := match rest with | n :: _ => n.toNat?.getD 1000000 | [] => 1000000
-    match allFuncs.find? (·.name == name) with
-    | none => IO.eprintln s!"unknown function {name}"; return 2
-    | some f =>
-      IO.FS.createDirAll dir
-      let o ← envOpts
-      -- the target that `MP_TARGET` names, which may also be a Windows or macOS target
-      match Target.ofOption (← IO.getEnv "MP_TARGET") with
-      | .error e => throw (IO.userError e)
-      | .ok t =>
-      let ok ← genHarness (fun p => compileWith o p t) dir limit f f.step
-      return if ok then 0 else 1
-  | ["fires"] =>
-    -- for each function, the Core passes that each lower the Core cost of its first test program
-    -- on their own; scripts/check/opt-compare.sh samples functions where each pass fires
-    let t := linuxOf (← envLinuxName)
-    for f in allFuncs do
-      let p := f.program
-      let cost (q : Program) := q.init.cost t.costModel .nil .copy + q.step.cost t.costModel .nil q.stepHb
-      let fired := Opt.names.filter fun n => cost (({ on := [n] } : Opt.Config).optimize t.costModel t.frameModel p) < cost p
-      IO.println s!"{f.name} {" ".intercalate fired}"
-    return 0
-  | ["domut"] =>
-    -- the seeded bugs of the `do` translation (`DoFuncs.lean`, `doMutants`): each function,
-    -- translated with its bug, must disagree with its reference on some generated input
-    let oracle : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
-    let mut bad := 0
-    for (m, e, ref) in doMutants do
-      let caught := (inputs 2).any fun xs =>
-        ref xs != (e.denote oracle .nil (.cons (xs.getD 1 0) (.cons (xs.getD 0 0) .nil)) World.init).1
-      IO.println s!"{if caught then "caught" else "MISSED"} {m}"
-      unless caught do bad := bad + 1
-    return if bad == 0 then 0 else 1
-  | ["membuf", file] =>
-    -- the hand-built Flat program that writes from a memory buffer, through the passes after
-    -- lowering and the ELF writer; it skips the budget check, since it carries no cost ticks
-    let P := Lin.linearize Tests.Select.membufFlat 16
-    match (do let A ← X64.select 0 0 P; let obj ← X64.assemble A; Link.link (Compile.linkConfig P) [obj]) with
-    | .error e => IO.eprintln s!"membuf: {e}"; return 1
-    | .ok img =>
-      match x64Linux.fmt.write img with
-      | .error e => IO.eprintln s!"membuf: {e}"; return 1
-      | .ok bs => IO.FS.writeBinFile file ⟨bs.toArray⟩; return 0
+  | "gen" :: dir :: name :: rest => cmdGen dir name rest
+  | ["fires"] => cmdFires
+  | ["domut"] => cmdDomut
+  | ["membuf", file] => cmdMembuf file
   | ["list-mutants"] =>
     for m in Mutant.all do IO.println m.name
     return 0
-  | "cost" :: dir :: only =>
-    -- the programs of the cost regression, each written to `<dir>/cost.<tag>.elf`
-    IO.FS.createDirAll dir
-    let t := linuxOf (← envLinuxName)
-    for (tag, prog) in costProgs do
-     if only.isEmpty || only.contains tag then
-      match ← compileEnv prog t with
-      | .error e => IO.eprintln s!"differential cost: {tag}: compile failed: {e}"; return 1
-      | .ok b =>
-        let path := s!"{dir}/cost.{tag}.elf"
-        IO.FS.writeBinFile path b
-        IO.setAccessRights path
-          { user := { read := true, write := true, execution := true },
-            group := { read := true, execution := true },
-            other := { read := true, execution := true } }
-    return 0
-  | "io" :: dir :: rest =>
-    -- the program of `IoTest.lean` that reads, processes and writes, as `<dir>/io.elf` and
-    -- `<dir>/io.script`; `differential io <dir> <mutant>` compiles it with a seeded bug
-    IO.FS.createDirAll dir
-    let t := linuxOf (← envLinuxName)
-    let o ← envOpts
-    let comp : Except String ByteArray :=
-      match rest with
-      | [mt] => match Mutant.ofName mt with
-        | some m => compileMut m ioProg o
-        | none => .error s!"unknown mutant {mt}"
-      | _ => compileWith o ioProg t
-    match comp with
-    | .error e => IO.eprintln s!"differential io: compile failed: {e}"; return 1
-    | .ok b =>
-      let path := s!"{dir}/io.elf"
-      IO.FS.writeBinFile path b
-      IO.setAccessRights path
-        { user := { read := true, write := true, execution := true },
-          group := { read := true, execution := true },
-          other := { read := true, execution := true } }
-      IO.FS.writeFile s!"{dir}/io.script" ioScript
-      return 0
+  | "cost" :: dir :: only => cmdCost dir only
+  | "io" :: dir :: rest => cmdIo dir rest
   | ["list-ptr"] =>
     for f in ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ subViewFuncs do IO.println f.name
     return 0
@@ -381,14 +515,7 @@ def main (args : List String) : IO UInt32 := do
   | ["list-mem"] =>
     for f in memFuncs do IO.println f.name
     return 0
-  | ["genmut", dir, mt, name] =>
-    -- the harness of a memory function compiled with a seeded bug in one pass
-    match Mutant.ofName mt, (memFuncs ++ ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ byteFuncs ++ subViewFuncs ++ slotFuncs ++ overflowFuncs ++ shareFuncs).find? (·.name == name) with
-    | some m, some f =>
-      IO.FS.createDirAll dir
-      let o ← envOpts
-      return if ← genHarness (compileMut m · o) dir 1000000 f f.step then 0 else 1
-    | _, _ => IO.eprintln "usage: differential genmut <dir> <mutant> <memory function>"; return 2
+  | ["genmut", dir, mt, name] => cmdGenmut dir mt name
   | ["list-a64-mutants"] =>
     for m in a64Mutants do IO.println m.name
     return 0
@@ -455,102 +582,11 @@ def main (args : List String) : IO UInt32 := do
       let ok ← genHarness (compileXRegMut o m ·) dir 1000000 f f.step
       return if ok then 0 else 1
     | _, _ => IO.eprintln "usage: differential genmut-xreg <dir> <mutant> <function>"; return 2
-  | ["time"] =>
-    -- the time in milliseconds to compile the suite's programs on both targets with the options
-    -- of the environment, and the share of the allocator and of its checker
-    let o ← envOpts
-    let ps := allFuncs.map (·.program)
-    let lins := ps.filterMap fun p => match Flat.lower p with
-      | .ok fp => some (Lin.linearize fp p.memBytes) | .error _ => none
-    let t0 ← IO.monoMsNow
-    let mut n := 0
-    for p in ps do
-      for t in [x64Linux, arm64Linux] do
-        if (compileWith o p t).toBool then n := n + 1
-    let t1 ← IO.monoMsNow
-    let mut c := 0
-    for P in lins do
-      let (P', maps, _) := RegAlloc.Alloc.allocate { k := 0 } P
-      c := c + P'.funs.length + maps.size
-    let t2 ← IO.monoMsNow
-    for P in lins do
-      let (P', maps, _) := RegAlloc.Alloc.allocate { k := 0 } P
-      if RegAlloc.check P P' maps then c := c + 1
-    let t3 ← IO.monoMsNow
-    IO.println s!"programs {ps.length}, compiled {n}: compile (both targets) {t1 - t0} ms; allocate {t2 - t1} ms; allocate + check {t3 - t2} ms ({c})"
-    return 0
-  | ["ra-stats", ks] =>
-    -- the register allocator's statistics for each test program
-    let k := ks.toNat?.getD 10
-    let mut tot : RegAlloc.Stats := ⟨0, 0, 0, 0, 0, 0, 0, 0, true⟩
-    for f in allFuncs do
-      let p := f.program
-      match RegAlloc.stats k p with
-      | .error _ => pure ()
-      | .ok s =>
-        IO.println s!"{f.name} fns={s.fns} identity={s.identity} websReg={s.websReg} websSlot={s.websSlot} frame={s.frame0}->{s.frame1} movs={s.movs} coalesced={s.coalesced} accepted={s.accepted}"
-        tot := ⟨tot.fns + s.fns, tot.identity + s.identity, tot.websReg + s.websReg,
-          tot.websSlot + s.websSlot, tot.frame0 + s.frame0, tot.frame1 + s.frame1,
-          tot.movs + s.movs, tot.coalesced + s.coalesced, tot.accepted && s.accepted⟩
-    IO.println s!"TOTAL fns={tot.fns} identity={tot.identity} websReg={tot.websReg} websSlot={tot.websSlot} frame={tot.frame0}->{tot.frame1} movs={tot.movs} coalesced={tot.coalesced} allAccepted={tot.accepted}"
-    return 0
-  | ["refuse"] =>
-    -- each construct outside the pipeline's fragment must be refused with an error
-    let mut bad := false
-    for f in refusedFuncs ++ refusedPtrFuncs ++ refusedSliceFuncs ++ refusedInPlaceFuncs do
-      match ← compileEnv f.program (linuxOf (← envLinuxName)) with
-      | .error e =>
-        -- a refusal of the pipeline naming the construct, not some other failure
-        if (e.splitOn "lower").length < 2 then
-          IO.eprintln s!"differential: {f.name} failed with an error that is not a lower refusal: {e}"
-          bad := true
-        else IO.println s!"refused {f.name}: {e}"
-      | .ok _ =>
-        IO.eprintln s!"differential: {f.name} compiled, but it is expected to be refused"
-        bad := true
-    return if bad then 1 else 0
-  | "probe" :: dir :: name :: rest =>
-    -- a program that exits with `f args mod 256`, to debug a failing case
-    match allFuncs.find? (·.name == name) with
-    | none => return 2
-    | some f =>
-      let xs := rest.map (·.toNat!.toUInt64)
-      let e : Exp [] [] Ty.unit :=
-        .let_ (.callB f.name f.exp (mkArgs f.arity xs.reverse))
-          (.let_ (.ext ExtSig.exit (.word (.var .here) .nil)) (.atom (.lit (t := Ty.unit) ())))
-      match compileWith (← envOpts) ⟨Ty.unit, e, Examples.keepUnit.exp⟩ x64Linux with
-      | .error m => IO.eprintln m; return 1
-      | .ok b =>
-        let path := s!"{dir}/probe.elf"
-        IO.FS.writeBinFile path b
-        IO.setAccessRights path
-          { user := { read := true, write := true, execution := true },
-            group := { read := true, execution := true },
-            other := { read := true, execution := true } }
-        IO.println s!"expected {f.ref xs} (mod 256: {(f.ref xs).toNat % 256})"
-        return 0
-  | ["budgets", name, input] =>
-    -- the proved bounds of a registered program, for scripts/check/bound-check.sh: its stack bound
-    -- `p.stackBytes`, and for each event of its run on `input` the instructions that may have
-    -- run when the event happens, which is the sum of the step bounds up to the event's step, and
-    -- that step
-    match Examples.registry.find? (·.name == name) with
-    | none => IO.eprintln s!"unknown program {name}"; return 2
-    | some e =>
-      let t := linuxOf (← envLinuxName)
-      let costModel := t.costModel
-      let inp := (← IO.FS.readBinFile input).toList
-      let oracle := inputOracle inp
-      let p := e.prog
-      let some n := (List.range 1000).find? (p.halted oracle ·)
-        | IO.eprintln s!"{name} does not exit within 1000 reactor steps"; return 1
-      IO.println s!"stack {p.stackBytes t.frameModel}"
-      IO.println s!"steps {n + 1} {p.stepCost 0 oracle costModel} {p.stepCost 1 oracle costModel}"
-      let evs := p.events oracle n
-      for j in List.range evs.length do
-        let k := ((List.range (n + 1)).find? fun k => (p.events oracle k).length > j).getD n
-        IO.println s!"event {j} {((List.range (k + 1)).map fun i => p.stepCost i oracle costModel).sum} {k}"
-      return 0
+  | ["time"] => cmdTime
+  | ["ra-stats", ks] => cmdRaStats ks
+  | ["refuse"] => cmdRefuse
+  | "probe" :: dir :: name :: rest => cmdProbe dir name rest
+  | ["budgets", name, input] => cmdBudgets name input
   | "loader-a64" :: dir :: rest =>
     -- the arm64 loader model's start, to compare with the kernel's
     loaderA64 dir (rest.headD "")
@@ -564,6 +600,7 @@ def main (args : List String) : IO UInt32 := do
   | _ =>
     IO.eprintln "usage: differential list | gen <dir> <name> [limit] | show <name> <index>"
     return 2
+
 
 end Millipede.Tests.Differential
 
