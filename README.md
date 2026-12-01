@@ -22,9 +22,9 @@ Some characteristics:
     - Interface/implementation split, with contracts and specs
     - Typestates, session types, unit checking, information flow control, etc. etc.
 - Implemented as a deep [embedded DSL](doc/design/embedding.md) in Lean 4
-    - Each definition [elaborated](Millipede/Meta/Elab.lean) to a [Core](Millipede/Core/Exp.lean) term and a related Lean function (and some other stuff)
-    - Core term [denotation](Millipede/Core/Denote.lean) then auto-proved extensionally equal to Lean function
-    - Lean used for specifying and proving correctness properties of either object (vcgen, grind, etc.)
+    - Each definition [elaborated](Millipede/Meta/Elab.lean) to a [Core](Millipede/Core/Exp.lean) term
+    - Also a Lean function partially evaluated from Core term's [denotation](Millipede/Core/Denote.lean) and auto-proved equal to it
+    - Lean code and proof machinery (vcgen, grind, etc.) used for correctness properties of either object
     - Lean used for anything higher order or polymorphic
     - Core term used for the algorithmic, monomorphic inner programs
     - Proofs about space, time, linearity etc. use Core term
