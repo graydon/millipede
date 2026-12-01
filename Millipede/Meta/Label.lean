@@ -1197,6 +1197,25 @@ def builtProof (t ps ctor : Expr) (Λ' : LC) (fs : List (String × Expr × Expr 
       rule ``RL.Built.field target #[← lawProof law, ← leProof u r r, ← go fs' (j + 1)]
   go fs 0
 
+/-- Finishes the derivation of the node `e` of type `t`: its label is `r`, by the rule `cn` applied to the premises `prems`. -/
+def nodeDone (pc : Lab) (Λ : LC) (e t : Expr) (r : MRL) (cn : Name) (prems : Array Expr) :
+    FM (MRL × Expr) :=
+  return (r, ← rule cn (← mkFlows Λ t pc e r) prems)
+
+/-- The label of the tuple of a context's values. -/
+partial def tupR (ps : Expr) (labs : List MRL) : FM MRL := do
+  let ps ← whnf ps
+  if ps.isAppOfArity ``List.cons 3 then
+    let (t, ts) := (ps.appFn!.appArg!, ps.appArg!)
+    return .pair t (mkApp (mkConst ``Ty.tup) ts) labs.head! (← tupR ts labs.tail)
+  return .whole (← botLab)
+def mkFlowsTup (Λ : LC) (t : Expr) (pc : Lab) (e : Expr) (Λ' : LC) : FM Expr := do
+  let c ← read
+  return mkAppN (mkConst ``Flows) #[c.L, c.inst, c.pol, c.cap, Λ.gam, t, pc.e, Λ.env,
+    e, mkAppN (mkConst ``LEnv.toRL) #[c.L, c.inst, Λ'.gam, Λ'.env]]
+def subFlowsRaw (_Λ : LC) (_t : Expr) (_pc : Lab) (_e : Expr) (_Λ' : LC) (_r : MRL) (h : Expr) :
+    FM Expr := return h
+
 mutual
 /-- The label of a term and the derivation of its flow judgment. When the check fails, the terms
 it was inside are recorded, innermost first, so that the error can be placed in the source. -/
@@ -1253,130 +1272,16 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     if pr.isConstOf ``Prim.udiv || pr.isConstOf ``Prim.umod || pr.isConstOf ``Prim.udivNz ||
         pr.isConstOf ``Prim.umodNz then ctCheck l "a division"
     done xs[3]! (.whole l) ``Flows.prim #[h]
-  | ``Exp.callB =>
-    let (ps, t, nameE, body, args) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!)
-    -- the callee's declaration, which the policy names and messages show
-    let name := siteBase (← siteNameShow nameE)
-    if let some (g, sig, hg, _, hpc) ← citable? pc body then
-      -- a callee whose signature declares no labels is walked when an argument is above them, or
-      -- cited at the top label when its body is not visible
-      let cited ← try some <$> argsTo Λ ps args sig.params sig.pnames g
-        catch ex => if sig.labelled then throw ex else pure none
-      let cited ← match cited with
-        | some x => pure (some (x, sig, hg, hpc))
-        | none => match ← citeTop pc body g with
-          | some (sigT, hgT, hpcT) =>
-            pure (some (← argsTo Λ ps args sigT.params sigT.pnames g, sigT, hgT, hpcT))
-          | none => pure none
-      if let some ((Λg, ha), sig, hg, hpc) := cited then
-        for u in sig.uses do c.uses.modify fun us => if us.contains u then us else us.push u
-        match c.endorse.lookup name with
-        | none =>
-          return ← done t sig.result ``Flows.callAt #[← findProof nameE name none, ha, hg, hpc,
-            ← capLeProof sig.cap]
-        | some (src, dst) =>
-          endorserPc pc name
-          let hs ← atMost Λg src name
-          recordUse name
-          let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
-          return ← done t (.whole l) ``Flows.callEAt #[← findProof nameE name (some (src, dst)),
-            ← leProofE pc.e c.bot, ha, hs, hg, hpc, ← capLeProof sig.cap]
-    let (Λ', ha) ← argsEnv Λ ps args []
-    let (rb, hb) ← walkBody pc Λ' body name
-    match c.endorse.lookup name with
-    | none => done t rb ``Flows.callB #[← findProof nameE name none, ha, hb]
-    | some (src, dst) =>
-      endorserPc pc name
-      let hs ← atMost Λ' src name
-      recordUse name
-      let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
-      done t (.whole l) ``Flows.callE #[← findProof nameE name (some (src, dst)),
-        ← leProofE pc.e c.bot, ha, hs, hb]
+  | ``Exp.callB => exprCallB pc Λ e
   | ``Exp.ok | ``Exp.err =>
     let (ty, a) := if n == ``Exp.ok then (xs[3]!, xs[4]!) else (xs[2]!, xs[4]!)
     let rt := mkApp2 (mkConst ``Ty.result) xs[2]! xs[3]!
     let l ← flat (← atomR Λ ty a).1 m!"a result"
     done rt (.whole l) (if n == ``Exp.ok then ``Flows.ok else ``Flows.err) #[← atomW Λ ty a l]
-  | ``Exp.match_ =>
-    let (ε, α, t, s, eE, eO) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!)
-    let rt := mkApp2 (mkConst ``Ty.result) ε α
-    let ls ← flat (← atomR Λ rt s).1 m!"a match"
-    ctCheck ls "a match"
-    let pc' ← joinL pc ls
-    let (rE, hE) ← expr pc' (← Λ.cons ε (.whole ls) "a payload") eE
-    let (rO, hO) ← expr pc' (← Λ.cons α (.whole ls) "a payload") eO
-    let r ← raise (← joinR rE rO) ls
-    done t r ``Flows.match_ #[← atomW Λ rt s ls, ← capProof ls,
-      ← subFlows (← Λ.cons ε (.whole ls) "") t pc' eE rE r hE,
-      ← subFlows (← Λ.cons α (.whole ls) "") t pc' eO rO r hO, ← leProof t (.whole ls) r]
-  | ``Exp.case =>
-    let (ty, p, q, u, s, eP, eQ) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[8]!, xs[9]!)
-    let ls ← flat (← atomR Λ ty s).1 m!"a match"
-    ctCheck ls "a match"
-    let pc' ← joinL pc ls
-    let ΛP ← Λ.cons p (.whole ls) "a payload"
-    let ΛQ ← Λ.cons q (.whole ls) "a payload"
-    let (rP, hP) ← expr pc' ΛP eP
-    let (rQ, hQ) ← expr pc' ΛQ eQ
-    let r ← raise (← joinR rP rQ) ls
-    done u r ``Flows.case #[← atomW Λ ty s ls, ← capProof ls, ← subFlows ΛP u pc' eP rP r hP,
-      ← subFlows ΛQ u pc' eQ rQ r hQ, ← leProof u (.whole ls) r]
-  | ``Exp.ext | ``Exp.extMut =>
-    let isMut := n == ``Exp.extMut
-    let (sig, args) := if isMut then (xs[3]!, xs[4]!) else (xs[2]!, xs[3]!)
-    let sym ← strLit (mkApp (mkConst ``ExtSig.sym) sig)
-    let nr := (← whnf (mkApp (mkConst ``ExtSig.noreturn) sig)).isConstOf ``Bool.true
-    let ps := mkApp (mkConst ``ExtSig.params) sig
-    let (sink, res, out) ← extLabs sym
-    let la ← eInLab Λ args
-    unless ← leB la.e sink.e do
-      throwError "the extern \"{sym}\" receives data labelled {← ppLab la.e} at its sink, which \
-        is labelled {← ppLab sink.e}{← srcPhrase la sink.e}"
-    pcAtMost pc sink.e do
-      return m!"the extern \"{sym}\" is called under a test of data labelled \
-        {← ppLab pc.e}, above its sink, which is labelled {← ppLab sink.e}{← srcPhrase pc sink.e}"
-    if nr then
-      pcAtMost pc c.bot do
-        return m!"the extern \"{sym}\" ends the program under a test of data labelled \
-          {← ppLab pc.e}{← srcPhrase pc c.bot}"
-    let hin ← eIn Λ ps args la
-    let pcBot ← mkEq (mkApp4 (mkConst ``Lat.le) c.L c.inst pc.e c.bot) (mkConst ``Bool.true)
-    let hnr ← if nr then mkAppOptM ``nr_of #[some sig, some pcBot, some (← leProofE pc.e c.bot)]
-      else mkAppOptM ``nr_of_false #[some sig, some pcBot, some (← mkEqRefl (mkConst ``Bool.false))]
-    if !isMut then
-      let r := MRL.whole (← joinLs [sink, res, out])
-      done u64 r ``Flows.ext #[hin, ← leProofE la.e sink.e, ← leProofE pc.e sink.e, hnr]
-    else
-      let (Λ', hf) ← eFill Λ ps args (← joinL sink out) Λ
-      let (rk, hk) ← expr pc (← Λ'.cons u64 (.whole (← joinL sink res)) "an extern result") xs[5]!
-      done xs[2]! rk ``Flows.extMut #[hin, ← leProofE la.e sink.e, ← leProofE pc.e sink.e, hnr,
-        hf, hk]
-  | ``Exp.mk =>
-    let (ps, t, ctor, args) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!)
-    let ps' ← whnf ps
-    if ps'.isAppOfArity ``List.cons 3 then
-      let (t₀, ts) := (ps'.appFn!.appArg!, ps'.appArg!)
-      if ← isDefEq ctor (mkApp2 (mkConst ``Ctor.tupMk) t₀ ts) then
-        let (Λ', ha) ← argsEnv Λ ps args []
-        let r ← tupR ps Λ'.labs
-        let h ← rule ``Flows.mkTup (← mkFlowsTup Λ t pc e Λ') #[ha]
-        return (r, ← subFlowsRaw Λ t pc e Λ' r h)
-      let ts' ← whnf ts
-      if ts'.isAppOfArity ``List.cons 3 then
-        let t₁ := ts'.appFn!.appArg!
-        if ← isDefEq ctor (mkApp2 (mkConst ``Ctor.pairMk) t₀ t₁) then
-          let (Λ', ha) ← argsEnv Λ ps args []
-          let r := MRL.pair t₀ t₁ (← Λ'.get 0) (← Λ'.get 1)
-          return ← done t r ``Flows.mkPair #[ha]
-    -- a structure built from an argument labelled field by field is labelled field by field
-    let (Λ', ha) ← argsEnv Λ ps args []
-    if Λ'.labs.any (fun | .fields .. => true | _ => false) then
-      if let some (_, fs) ← structOf? t then
-        if fs.size == Λ'.labs.length then
-          let fsL := (fs.toList.zip Λ'.labs).map fun ((f, l, u), r) => (f.toString, l, u, r)
-          return ← done t (.fields t fsL) ``Flows.mkFields #[ha, ← builtProof t ps ctor Λ' fsL]
-    let (l, h) ← argsLe Λ ps args m!"a constructor"
-    done t (.whole l) ``Flows.mk #[h]
+  | ``Exp.match_ => exprMatch_ pc Λ e
+  | ``Exp.case => exprCase pc Λ e
+  | ``Exp.ext | ``Exp.extMut => exprExt pc Λ e
+  | ``Exp.mk => exprMk pc Λ e
   | ``Exp.read =>
     let (r, h) ← pread Λ xs[2]! xs[3]!
     done xs[2]! r ``Flows.read #[h]
@@ -1386,16 +1291,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     let (Λ', hw) ← pwrite Λ t p ra
     let (rk, hk) ← expr pc Λ' k
     done u rk ``Flows.assign #[ha, hw, hk]
-  | ``Exp.put =>
-    let (t, nn, u, p, i, a, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!, xs[8]!)
-    let st := mkApp2 (mkConst ``Ty.slots) t nn
-    let (rp, hp) ← pread Λ st p
-    let l ← joinLs [← flat rp m!"a cell write", ← flat (← atomR Λ usz i).1 m!"an index",
-      ← flat (← atomR Λ t a).1 m!"a cell write"]
-    let (Λ', hw) ← pwrite Λ st p (.whole l)
-    let (rk, hk) ← expr pc Λ' k
-    done u rk ``Flows.put #[← preadSub Λ st p rp (.whole l) hp, ← atomW Λ usz i l,
-      ← atomW Λ t a l, hw, hk]
+  | ``Exp.put => exprPut pc Λ e
   | ``Exp.take =>
     let (t, nn, u, p, i, k) := (xs[2]!, xs[3]!, xs[4]!, xs[6]!, xs[7]!, xs[8]!)
     let st := mkApp2 (mkConst ``Ty.slots) t nn
@@ -1410,115 +1306,15 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     let (rb, hb) ← expr pc (← Λ.cons t rp "a borrow") body
     let (rk, hk) ← expr pc (← Λ.cons u rb "a borrow's result") k
     done v rk ``Flows.borrowShr #[hp, hb, hk]
-  | ``Exp.borrowMut =>
-    let (t, u, v, p, body, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!)
-    let (rp, hp) ← pread Λ t p
-    let Λb ← Λ.cons t rp "a borrow"
-    let (rb, hb) ← expr pc Λb body
-    let pt := mkApp2 (mkConst ``Ty.pair) u t
-    let rb' ← splitPair u t rb
-    let .pair _ _ ru rt := rb' | throwError "internal error: borrow"
-    let hb' ← subFlows Λb pt pc body rb rb' hb
-    let (Λ', hw) ← pwrite Λ t p rt
-    let (rk, hk) ← expr pc (← Λ'.cons u ru "a borrow's result") k
-    done v rk ``Flows.borrowMut #[hp, hb', hw, hk]
-  | ``Exp.callRefB =>
-    let (ps, os, t, u, nameE, body, args, k) :=
-      (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[8]!, xs[9]!, xs[10]!)
-    -- the callee's declaration, which the policy names and messages show
-    let name := siteBase (← siteNameShow nameE)
-    if let some (g, sig, hg, _, hpc) ← citable? pc body then
-      -- a callee whose signature declares no labels is walked when an argument is above them, or
-      -- cited at the top label when its body is not visible
-      let cited ← try some <$> rargsTo Λ ps os args sig.params sig.pnames g
-        catch ex => if sig.labelled then throw ex else pure none
-      let cited ← match cited with
-        | some x => pure (some (x, sig, hg, hpc))
-        | none => match ← citeTop pc body g with
-          | some (sigT, hgT, hpcT) =>
-            pure (some (← rargsTo Λ ps os args sigT.params sigT.pnames g, sigT, hgT, hpcT))
-          | none => pure none
-      if let some ((Λg, ha), sig, hg, hpc) := cited then
-        for u in sig.uses do c.uses.modify fun us => if us.contains u then us else us.push u
-        match c.endorse.lookup name with
-        | none =>
-          let .pair _ _ rr ro := sig.result | throwError "internal error: hand-back of `{g}`"
-          let (Λ', hw) ← rargsWB Λ ps os args ro
-          let (rk, hk) ← expr pc (← Λ'.cons t rr "a call's result") k
-          return ← done u rk ``Flows.callRefAt #[← findProof nameE name none, ha, hg, hpc,
-            ← capLeProof sig.cap, hw, hk]
-        | some (src, dst) =>
-          endorserPc pc name
-          let hs ← atMost Λg src name
-          recordUse name
-          let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
-          let (Λ', hw) ← rargsWB Λ ps os args (.whole l)
-          let (rk, hk) ← expr pc (← Λ'.cons t (.whole l) "an endorsed value") k
-          return ← done u rk ``Flows.callRefEAt #[← findProof nameE name (some (src, dst)),
-            ← leProofE pc.e c.bot, ha, hs, hg, hpc, ← capLeProof sig.cap, hw, hk]
-    let (Λb, ha) ← rargsEnv Λ ps os args
-    let (rb, hb) ← walkBody pc Λb body name
-    let tupOs := mkApp (mkConst ``Ty.tup) os
-    match c.endorse.lookup name with
-    | none =>
-      let rb' ← splitPair t tupOs rb
-      let .pair _ _ rr ro := rb' | throwError "internal error: hand-back"
-      let hb' ← subFlows Λb (mkApp2 (mkConst ``Ty.pair) t tupOs) pc body rb rb' hb
-      let (Λ', hw) ← rargsWB Λ ps os args ro
-      let (rk, hk) ← expr pc (← Λ'.cons t rr "a call's result") k
-      done u rk ``Flows.callRefB #[← findProof nameE name none, ha, hb', hw, hk]
-    | some (src, dst) =>
-      endorserPc pc name
-      let hs ← atMost Λb src name
-      recordUse name
-      let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
-      let (Λ', hw) ← rargsWB Λ ps os args (.whole l)
-      let (rk, hk) ← expr pc (← Λ'.cons t (.whole l) "an endorsed value") k
-      done u rk ``Flows.callRefE #[← findProof nameE name (some (src, dst)), ← leProofE pc.e c.bot, ha,
-        hs, hb, hw, hk]
+  | ``Exp.borrowMut => exprBorrowMut pc Λ e
+  | ``Exp.callRefB => exprCallRefB pc Λ e
   | ``Exp.guard =>
     let g ← whnf xs[2]!
     let gx := g.getAppArgs
     let l ← pcheckLab Λ gx[2]!
     let rt := mkApp2 (mkConst ``Ty.result) (mkConst ``Ty.unit) (mkConst ``Ty.unit)
     done rt (.whole l) ``Flows.guard #[← pcheck Λ gx[1]! gx[2]! l]
-  | ``Exp.loop =>
-    let (ts, s, u, cs, init, cnd, body, k) :=
-      (xs[2]!, xs[3]!, xs[4]!, xs[6]!, xs[7]!, xs[8]!, xs[9]!, xs[10]!)
-    let tupTs := mkApp (mkConst ``Ty.tup) ts
-    let pt := mkApp2 (mkConst ``Ty.pair) s tupTs
-    let (ra0, hi0) ← atomR Λ s init
-    let (rc0, hcr) ← carryRead Λ ts cs
-    let mut lc ← botLab
-    let mut ra := ra0
-    let mut rc := rc0
-    let mut fuel := 12
-    repeat
-      if fuel == 0 then throwError "the labels of a loop do not settle"
-      fuel := fuel - 1
-      let (Λi, _) ← carryWB Λ ts cs rc
-      let Λb ← (← Λi.cons s ra "a loop's accumulator").cons usz (.whole (← botLab)) "a counter"
-      let pc' ← joinL pc lc
-      let (rcnd, _) ← expr pc' Λb cnd
-      let lc' ← joinL lc (← flat rcnd m!"a loop condition")
-      let (rb, _) ← expr pc' Λb body
-      let .pair _ _ rba rbc ← splitPair s tupTs rb | throwError "internal error: loop body"
-      let ra' ← raise (← joinR ra rba) lc'
-      let rc' ← raise (← joinR rc rbc) lc'
-      if lc'.e == lc.e && ra'.beq ra && rc'.beq rc then break
-      (lc, ra, rc) := (lc', ra', rc')
-    ctCheck lc "a loop condition"
-    let (Λi, hcw) ← carryWB Λ ts cs rc
-    let Λb ← (← Λi.cons s ra "a loop's accumulator").cons usz (.whole (← botLab)) "a counter"
-    let pc' ← joinL pc lc
-    let (rcnd, hc) ← expr pc' Λb cnd
-    let (rb, hb) ← expr pc' Λb body
-    let (rk, hk) ← expr pc (← Λi.cons s ra "a loop's result") k
-    done u rk ``Flows.loop #[← subALab Λ s init ra0 ra hi0, hcr, ← leProof tupTs rc0 rc, hcw,
-      ← capProof lc,
-      ← subFlows Λb (mkConst ``Ty.bool) pc' cnd rcnd (.whole lc) hc,
-      ← subFlows Λb pt pc' body rb (.pair s tupTs ra rc) hb,
-      ← leProof s (.whole lc) ra, ← leProof tupTs (.whole lc) rc, hk]
+  | ``Exp.loop => exprLoop pc Λ e
   | _ =>
     -- A body that another module keeps private reduces no further.
     if ((← getEnv).find? n).any (·.value?.isNone) then
@@ -1526,20 +1322,282 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
         because the function has no flow derivation it can cite; import its module with \
         `import all`{indentExpr e}"
     throwError "internal error: not a Core term{indentExpr e}"
-where
-  /-- The label of the tuple of a context's values. -/
-  tupR (ps : Expr) (labs : List MRL) : FM MRL := do
-    let ps ← whnf ps
-    if ps.isAppOfArity ``List.cons 3 then
-      let (t, ts) := (ps.appFn!.appArg!, ps.appArg!)
-      return .pair t (mkApp (mkConst ``Ty.tup) ts) labs.head! (← tupR ts labs.tail)
-    return .whole (← botLab)
-  mkFlowsTup (Λ : LC) (t : Expr) (pc : Lab) (e : Expr) (Λ' : LC) : FM Expr := do
-    let c ← read
-    return mkAppN (mkConst ``Flows) #[c.L, c.inst, c.pol, c.cap, Λ.gam, t, pc.e, Λ.env,
-      e, mkAppN (mkConst ``LEnv.toRL) #[c.L, c.inst, Λ'.gam, Λ'.env]]
-  subFlowsRaw (_Λ : LC) (_t : Expr) (_pc : Lab) (_e : Expr) (_Λ' : LC) (_r : MRL) (h : Expr) :
-      FM Expr := return h
+
+/-- A call of a function by its site name. The call is cited from the callee's signature when its flow derivation is visible, and the callee's body is walked otherwise. -/
+partial def exprCallB (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
+  let xs := e.getAppArgs
+  let c ← read
+  let done := nodeDone pc Λ e
+  let (ps, t, nameE, body, args) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!)
+  -- the callee's declaration, which the policy names and messages show
+  let name := siteBase (← siteNameShow nameE)
+  if let some (g, sig, hg, _, hpc) ← citable? pc body then
+    -- a callee whose signature declares no labels is walked when an argument is above them, or
+    -- cited at the top label when its body is not visible
+    let cited ← try some <$> argsTo Λ ps args sig.params sig.pnames g
+      catch ex => if sig.labelled then throw ex else pure none
+    let cited ← match cited with
+      | some x => pure (some (x, sig, hg, hpc))
+      | none => match ← citeTop pc body g with
+        | some (sigT, hgT, hpcT) =>
+          pure (some (← argsTo Λ ps args sigT.params sigT.pnames g, sigT, hgT, hpcT))
+        | none => pure none
+    if let some ((Λg, ha), sig, hg, hpc) := cited then
+      for u in sig.uses do c.uses.modify fun us => if us.contains u then us else us.push u
+      match c.endorse.lookup name with
+      | none =>
+        return ← done t sig.result ``Flows.callAt #[← findProof nameE name none, ha, hg, hpc,
+          ← capLeProof sig.cap]
+      | some (src, dst) =>
+        endorserPc pc name
+        let hs ← atMost Λg src name
+        recordUse name
+        let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
+        return ← done t (.whole l) ``Flows.callEAt #[← findProof nameE name (some (src, dst)),
+          ← leProofE pc.e c.bot, ha, hs, hg, hpc, ← capLeProof sig.cap]
+  let (Λ', ha) ← argsEnv Λ ps args []
+  let (rb, hb) ← walkBody pc Λ' body name
+  match c.endorse.lookup name with
+  | none => done t rb ``Flows.callB #[← findProof nameE name none, ha, hb]
+  | some (src, dst) =>
+    endorserPc pc name
+    let hs ← atMost Λ' src name
+    recordUse name
+    let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
+    done t (.whole l) ``Flows.callE #[← findProof nameE name (some (src, dst)),
+      ← leProofE pc.e c.bot, ha, hs, hb]
+
+/-- A match on a `Result` value. Both arms run under the label of the scrutinee. -/
+partial def exprMatch_ (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
+  let xs := e.getAppArgs
+  let done := nodeDone pc Λ e
+  let (ε, α, t, s, eE, eO) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!)
+  let rt := mkApp2 (mkConst ``Ty.result) ε α
+  let ls ← flat (← atomR Λ rt s).1 m!"a match"
+  ctCheck ls "a match"
+  let pc' ← joinL pc ls
+  let (rE, hE) ← expr pc' (← Λ.cons ε (.whole ls) "a payload") eE
+  let (rO, hO) ← expr pc' (← Λ.cons α (.whole ls) "a payload") eO
+  let r ← raise (← joinR rE rO) ls
+  done t r ``Flows.match_ #[← atomW Λ rt s ls, ← capProof ls,
+    ← subFlows (← Λ.cons ε (.whole ls) "") t pc' eE rE r hE,
+    ← subFlows (← Λ.cons α (.whole ls) "") t pc' eO rO r hO, ← leProof t (.whole ls) r]
+
+/-- A match on a sum value. Both arms run under the label of the scrutinee. -/
+partial def exprCase (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
+  let xs := e.getAppArgs
+  let done := nodeDone pc Λ e
+  let (ty, p, q, u, s, eP, eQ) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[8]!, xs[9]!)
+  let ls ← flat (← atomR Λ ty s).1 m!"a match"
+  ctCheck ls "a match"
+  let pc' ← joinL pc ls
+  let ΛP ← Λ.cons p (.whole ls) "a payload"
+  let ΛQ ← Λ.cons q (.whole ls) "a payload"
+  let (rP, hP) ← expr pc' ΛP eP
+  let (rQ, hQ) ← expr pc' ΛQ eQ
+  let r ← raise (← joinR rP rQ) ls
+  done u r ``Flows.case #[← atomW Λ ty s ls, ← capProof ls, ← subFlows ΛP u pc' eP rP r hP,
+    ← subFlows ΛQ u pc' eQ rQ r hQ, ← leProof u (.whole ls) r]
+
+/-- A call of an extern symbol. The argument labels and the context label must be at most the symbol's sink label. -/
+partial def exprExt (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
+  let xs := e.getAppArgs
+  let c ← read
+  let u64 := mkConst ``Ty.u64
+  let some n := e.getAppFn.constName? | throwError "internal error: not a Core term{indentExpr e}"
+  let done := nodeDone pc Λ e
+  let isMut := n == ``Exp.extMut
+  let (sig, args) := if isMut then (xs[3]!, xs[4]!) else (xs[2]!, xs[3]!)
+  let sym ← strLit (mkApp (mkConst ``ExtSig.sym) sig)
+  let nr := (← whnf (mkApp (mkConst ``ExtSig.noreturn) sig)).isConstOf ``Bool.true
+  let ps := mkApp (mkConst ``ExtSig.params) sig
+  let (sink, res, out) ← extLabs sym
+  let la ← eInLab Λ args
+  unless ← leB la.e sink.e do
+    throwError "the extern \"{sym}\" receives data labelled {← ppLab la.e} at its sink, which \
+      is labelled {← ppLab sink.e}{← srcPhrase la sink.e}"
+  pcAtMost pc sink.e do
+    return m!"the extern \"{sym}\" is called under a test of data labelled \
+      {← ppLab pc.e}, above its sink, which is labelled {← ppLab sink.e}{← srcPhrase pc sink.e}"
+  if nr then
+    pcAtMost pc c.bot do
+      return m!"the extern \"{sym}\" ends the program under a test of data labelled \
+        {← ppLab pc.e}{← srcPhrase pc c.bot}"
+  let hin ← eIn Λ ps args la
+  let pcBot ← mkEq (mkApp4 (mkConst ``Lat.le) c.L c.inst pc.e c.bot) (mkConst ``Bool.true)
+  let hnr ← if nr then mkAppOptM ``nr_of #[some sig, some pcBot, some (← leProofE pc.e c.bot)]
+    else mkAppOptM ``nr_of_false #[some sig, some pcBot, some (← mkEqRefl (mkConst ``Bool.false))]
+  if !isMut then
+    let r := MRL.whole (← joinLs [sink, res, out])
+    done u64 r ``Flows.ext #[hin, ← leProofE la.e sink.e, ← leProofE pc.e sink.e, hnr]
+  else
+    let (Λ', hf) ← eFill Λ ps args (← joinL sink out) Λ
+    let (rk, hk) ← expr pc (← Λ'.cons u64 (.whole (← joinL sink res)) "an extern result") xs[5]!
+    done xs[2]! rk ``Flows.extMut #[hin, ← leProofE la.e sink.e, ← leProofE pc.e sink.e, hnr,
+      hf, hk]
+
+/-- A constructor application. A tuple or pair keeps the labels of its arguments, a structure keeps them field by field, and any other value takes their join. -/
+partial def exprMk (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
+  let xs := e.getAppArgs
+  let done := nodeDone pc Λ e
+  let (ps, t, ctor, args) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!)
+  let ps' ← whnf ps
+  if ps'.isAppOfArity ``List.cons 3 then
+    let (t₀, ts) := (ps'.appFn!.appArg!, ps'.appArg!)
+    if ← isDefEq ctor (mkApp2 (mkConst ``Ctor.tupMk) t₀ ts) then
+      let (Λ', ha) ← argsEnv Λ ps args []
+      let r ← tupR ps Λ'.labs
+      let h ← rule ``Flows.mkTup (← mkFlowsTup Λ t pc e Λ') #[ha]
+      return (r, ← subFlowsRaw Λ t pc e Λ' r h)
+    let ts' ← whnf ts
+    if ts'.isAppOfArity ``List.cons 3 then
+      let t₁ := ts'.appFn!.appArg!
+      if ← isDefEq ctor (mkApp2 (mkConst ``Ctor.pairMk) t₀ t₁) then
+        let (Λ', ha) ← argsEnv Λ ps args []
+        let r := MRL.pair t₀ t₁ (← Λ'.get 0) (← Λ'.get 1)
+        return ← done t r ``Flows.mkPair #[ha]
+  -- a structure built from an argument labelled field by field is labelled field by field
+  let (Λ', ha) ← argsEnv Λ ps args []
+  if Λ'.labs.any (fun | .fields .. => true | _ => false) then
+    if let some (_, fs) ← structOf? t then
+      if fs.size == Λ'.labs.length then
+        let fsL := (fs.toList.zip Λ'.labs).map fun ((f, l, u), r) => (f.toString, l, u, r)
+        return ← done t (.fields t fsL) ``Flows.mkFields #[ha, ← builtProof t ps ctor Λ' fsL]
+  let (l, h) ← argsLe Λ ps args m!"a constructor"
+  done t (.whole l) ``Flows.mk #[h]
+
+/-- A write of one cell of a slots value. The old label, the index and the written value join into the new label of the place. -/
+partial def exprPut (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
+  let xs := e.getAppArgs
+  let usz := mkConst ``Ty.usize
+  let done := nodeDone pc Λ e
+  let (t, nn, u, p, i, a, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!, xs[8]!)
+  let st := mkApp2 (mkConst ``Ty.slots) t nn
+  let (rp, hp) ← pread Λ st p
+  let l ← joinLs [← flat rp m!"a cell write", ← flat (← atomR Λ usz i).1 m!"an index",
+    ← flat (← atomR Λ t a).1 m!"a cell write"]
+  let (Λ', hw) ← pwrite Λ st p (.whole l)
+  let (rk, hk) ← expr pc Λ' k
+  done u rk ``Flows.put #[← preadSub Λ st p rp (.whole l) hp, ← atomW Λ usz i l,
+    ← atomW Λ t a l, hw, hk]
+
+/-- A mutable borrow. The body runs on the place's label, and the place takes the label of the borrowed value afterwards. -/
+partial def exprBorrowMut (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
+  let xs := e.getAppArgs
+  let done := nodeDone pc Λ e
+  let (t, u, v, p, body, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!)
+  let (rp, hp) ← pread Λ t p
+  let Λb ← Λ.cons t rp "a borrow"
+  let (rb, hb) ← expr pc Λb body
+  let pt := mkApp2 (mkConst ``Ty.pair) u t
+  let rb' ← splitPair u t rb
+  let .pair _ _ ru rt := rb' | throwError "internal error: borrow"
+  let hb' ← subFlows Λb pt pc body rb rb' hb
+  let (Λ', hw) ← pwrite Λ t p rt
+  let (rk, hk) ← expr pc (← Λ'.cons u ru "a borrow's result") k
+  done v rk ``Flows.borrowMut #[hp, hb', hw, hk]
+
+/-- A call with reference arguments. It is as `callB`, and the hand-back values of the references get the callee's result labels. -/
+partial def exprCallRefB (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
+  let xs := e.getAppArgs
+  let c ← read
+  let done := nodeDone pc Λ e
+  let (ps, os, t, u, nameE, body, args, k) :=
+    (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[8]!, xs[9]!, xs[10]!)
+  -- the callee's declaration, which the policy names and messages show
+  let name := siteBase (← siteNameShow nameE)
+  if let some (g, sig, hg, _, hpc) ← citable? pc body then
+    -- a callee whose signature declares no labels is walked when an argument is above them, or
+    -- cited at the top label when its body is not visible
+    let cited ← try some <$> rargsTo Λ ps os args sig.params sig.pnames g
+      catch ex => if sig.labelled then throw ex else pure none
+    let cited ← match cited with
+      | some x => pure (some (x, sig, hg, hpc))
+      | none => match ← citeTop pc body g with
+        | some (sigT, hgT, hpcT) =>
+          pure (some (← rargsTo Λ ps os args sigT.params sigT.pnames g, sigT, hgT, hpcT))
+        | none => pure none
+    if let some ((Λg, ha), sig, hg, hpc) := cited then
+      for u in sig.uses do c.uses.modify fun us => if us.contains u then us else us.push u
+      match c.endorse.lookup name with
+      | none =>
+        let .pair _ _ rr ro := sig.result | throwError "internal error: hand-back of `{g}`"
+        let (Λ', hw) ← rargsWB Λ ps os args ro
+        let (rk, hk) ← expr pc (← Λ'.cons t rr "a call's result") k
+        return ← done u rk ``Flows.callRefAt #[← findProof nameE name none, ha, hg, hpc,
+          ← capLeProof sig.cap, hw, hk]
+      | some (src, dst) =>
+        endorserPc pc name
+        let hs ← atMost Λg src name
+        recordUse name
+        let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
+        let (Λ', hw) ← rargsWB Λ ps os args (.whole l)
+        let (rk, hk) ← expr pc (← Λ'.cons t (.whole l) "an endorsed value") k
+        return ← done u rk ``Flows.callRefEAt #[← findProof nameE name (some (src, dst)),
+          ← leProofE pc.e c.bot, ha, hs, hg, hpc, ← capLeProof sig.cap, hw, hk]
+  let (Λb, ha) ← rargsEnv Λ ps os args
+  let (rb, hb) ← walkBody pc Λb body name
+  let tupOs := mkApp (mkConst ``Ty.tup) os
+  match c.endorse.lookup name with
+  | none =>
+    let rb' ← splitPair t tupOs rb
+    let .pair _ _ rr ro := rb' | throwError "internal error: hand-back"
+    let hb' ← subFlows Λb (mkApp2 (mkConst ``Ty.pair) t tupOs) pc body rb rb' hb
+    let (Λ', hw) ← rargsWB Λ ps os args ro
+    let (rk, hk) ← expr pc (← Λ'.cons t rr "a call's result") k
+    done u rk ``Flows.callRefB #[← findProof nameE name none, ha, hb', hw, hk]
+  | some (src, dst) =>
+    endorserPc pc name
+    let hs ← atMost Λb src name
+    recordUse name
+    let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
+    let (Λ', hw) ← rargsWB Λ ps os args (.whole l)
+    let (rk, hk) ← expr pc (← Λ'.cons t (.whole l) "an endorsed value") k
+    done u rk ``Flows.callRefE #[← findProof nameE name (some (src, dst)), ← leProofE pc.e c.bot, ha,
+      hs, hb, hw, hk]
+
+/-- A loop. The labels of the loop condition, the accumulator and the carried state are iterated to a fixed point before the derivation is built. -/
+partial def exprLoop (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
+  let xs := e.getAppArgs
+  let usz := mkConst ``Ty.usize
+  let done := nodeDone pc Λ e
+  let (ts, s, u, cs, init, cnd, body, k) :=
+    (xs[2]!, xs[3]!, xs[4]!, xs[6]!, xs[7]!, xs[8]!, xs[9]!, xs[10]!)
+  let tupTs := mkApp (mkConst ``Ty.tup) ts
+  let pt := mkApp2 (mkConst ``Ty.pair) s tupTs
+  let (ra0, hi0) ← atomR Λ s init
+  let (rc0, hcr) ← carryRead Λ ts cs
+  let mut lc ← botLab
+  let mut ra := ra0
+  let mut rc := rc0
+  let mut fuel := 12
+  repeat
+    if fuel == 0 then throwError "the labels of a loop do not settle"
+    fuel := fuel - 1
+    let (Λi, _) ← carryWB Λ ts cs rc
+    let Λb ← (← Λi.cons s ra "a loop's accumulator").cons usz (.whole (← botLab)) "a counter"
+    let pc' ← joinL pc lc
+    let (rcnd, _) ← expr pc' Λb cnd
+    let lc' ← joinL lc (← flat rcnd m!"a loop condition")
+    let (rb, _) ← expr pc' Λb body
+    let .pair _ _ rba rbc ← splitPair s tupTs rb | throwError "internal error: loop body"
+    let ra' ← raise (← joinR ra rba) lc'
+    let rc' ← raise (← joinR rc rbc) lc'
+    if lc'.e == lc.e && ra'.beq ra && rc'.beq rc then break
+    (lc, ra, rc) := (lc', ra', rc')
+  ctCheck lc "a loop condition"
+  let (Λi, hcw) ← carryWB Λ ts cs rc
+  let Λb ← (← Λi.cons s ra "a loop's accumulator").cons usz (.whole (← botLab)) "a counter"
+  let pc' ← joinL pc lc
+  let (rcnd, hc) ← expr pc' Λb cnd
+  let (rb, hb) ← expr pc' Λb body
+  let (rk, hk) ← expr pc (← Λi.cons s ra "a loop's result") k
+  done u rk ``Flows.loop #[← subALab Λ s init ra0 ra hi0, hcr, ← leProof tupTs rc0 rc, hcw,
+    ← capProof lc,
+    ← subFlows Λb (mkConst ``Ty.bool) pc' cnd rcnd (.whole lc) hc,
+    ← subFlows Λb pt pc' body rb (.pair s tupTs ra rc) hb,
+    ← leProof s (.whole lc) ra, ← leProof tupTs (.whole lc) rc, hk]
+
 end
 
 /-! ## The result -/
@@ -2180,6 +2238,25 @@ partial def MRL.leaves : MRL → List Expr
   | .pair _ _ p q => p.leaves ++ q.leaves
   | .fields _ fs => fs.flatMap fun (_, _, _, r) => r.leaves
 
+/-- The labels that the signature of the `mp def` command `stx` declares, as the label of each
+parameter name that has one and the label of the result, when it has one. -/
+def declaredLabels (stx : Syntax) (L : Expr) :
+    TermElabM (Std.HashMap Name Expr × Option Expr) := do
+  let mut whole : Std.HashMap Name Expr := {}
+  for b in stx[4].getArgs do
+    if let some l := secLabel? b[3] then
+      let e ← elabLabel l L
+      for x in b[1].getArgs do whole := whole.insert x.getId e
+  return (whole, ← (secLabel? stx[7]).mapM (elabLabel · L))
+
+/-- The syntax of the binder of the parameter `m` in the `mp def` command `stx`, or its name when
+there is none: an error about a `&mut` parameter is placed there. -/
+def binderSyntax (stx : Syntax) (m : Name) : Syntax := Id.run do
+  for b in stx[4].getArgs do
+    for x in b[1].getArgs do
+      if x.getId == m then return x
+  return stx[3]
+
 /-- Check `f` under the policy in force, with the labels its signature declares, and add `f.flows`,
 `f.flow_sound` and the flow signature of `f`, and for a signature that declares no labels also
 `f.flowsTop`. A generic `f` is checked for every value of its variables. -/
@@ -2191,12 +2268,7 @@ def checkDef (stx : Syntax) (P : PolicyEntry) : TermElabM Unit := do
   let short := stx[3].getId
   let L := P.L
   -- the labels the signature declares
-  let mut whole : Std.HashMap Name Expr := {}
-  for b in stx[4].getArgs do
-    if let some l := secLabel? b[3] then
-      let e ← elabLabel l L
-      for x in b[1].getArgs do whole := whole.insert x.getId e
-  let ret ← (secLabel? stx[7]).mapM (elabLabel · L)
+  let (whole, ret) ← declaredLabels stx L
   let exp0 := mkConst (declName ++ `exp)
   forallTelescopeReducing (← inferType exp0) fun gvars ety => do
   let expC := mkAppN exp0 gvars
@@ -2222,12 +2294,7 @@ def checkDef (stx : Syntax) (P : PolicyEntry) : TermElabM Unit := do
   let retLab ← run (declLabel resTy s!"the result of `{short}`" s!"the result of `{short}`" ret)
   let lab (x : Name) : MRL := byName[x]?.getD (.whole { e := bot })
   -- the syntax an error about the result or a `&mut` parameter is placed at
-  let binder (m : Name) : Syntax := Id.run do
-    for b in stx[4].getArgs do
-      for x in b[1].getArgs do
-        if x.getId == m then return x
-    return stx[3]
-  let refs := stx[7] :: (fi.params.toList.reverse.filter (·.2.2 == .mut)).map (binder ·.1)
+  let refs := stx[7] :: (fi.params.toList.reverse.filter (·.2.2 == .mut)).map (binderSyntax stx ·.1)
   -- A run of the checker at the parameters' labels `Λ` and the context label `pc`. With `top`, the
   -- result and the `&mut` parameters keep the labels computed for them.
   let attempt (Λ : LC) (top : Bool) (cfg : Cfg) (pc : Lab) (bounds : Option (IO.Ref (Array Expr))) :

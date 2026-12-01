@@ -1253,6 +1253,63 @@ def joinStmt (j : DoJ) (ctx : Ctx) (ref : Syntax) (jumping : Bool)
 
 /-! ## Elaboration from syntax -/
 
+/-- The counter, range and bound kind of a `for` loop. It is data the elaborator computes with. -/
+structure ForHead where
+  /-- The syntax of the counter. -/
+  iStx : Syntax
+  /-- The counter's name. -/
+  iSrc : Name
+  /-- The range syntax `lo...<hi` or `lo...=hi`. -/
+  range : Syntax
+  /-- Whether the upper bound is included. -/
+  incl : Bool
+  deriving Inhabited
+
+/-- The bounds of a `for` loop and what is evaluated before it. It is data the elaborator computes
+with. -/
+structure ForBounds where
+  /-- The bindings evaluated before the loop. -/
+  pre : Binds
+  /-- The context after those bindings. -/
+  ctx : Ctx
+  /-- The static lower bound, when it is a numeral. -/
+  lo? : Option Nat
+  /-- The lower bound as an atom. -/
+  loA : SAtom
+  /-- The static cap on the upper bound. -/
+  hc : Expr
+  /-- Whether the upper bound is tested at run time. -/
+  hdyn : Bool
+  /-- The upper bound as a term. -/
+  hiE : Term
+  /-- Whether the counter is a size. -/
+  overW : Bool
+  /-- The cap on the number of iterations, with the upper bound's inclusion. -/
+  cap : Expr
+  /-- The number of iterations of Core's counter. -/
+  n : Expr
+  deriving Inhabited
+
+/-- What the rest of a `for` statement needs to know of its loop. It is data the elaborator
+computes with. -/
+structure ForLoop where
+  /-- The accumulator in Core. -/
+  acc : Name
+  /-- The accumulator's name in the source. -/
+  accSrc : Name
+  /-- The accumulator's type. -/
+  accTy : STy
+  /-- Whether the accumulator is a variable of the user. -/
+  user : Bool
+  /-- Whether the loop absorbed a `let mut` before it. -/
+  absorbed : Bool
+  /-- Whether the accumulator is a variable the body assigns. -/
+  userAcc : Bool
+  /-- The flag and value of an enclosing `return`, when there is one. -/
+  retVars? : Option (Name × Name)
+  /-- Whether the body may `return`. -/
+  hasReturn : Bool
+
 set_option maxHeartbeats 4000000 in
 mutual
 
@@ -2255,6 +2312,189 @@ partial def elabDotCtor (ctx : Ctx) (stx c : Syntax) (args : Array Syntax) (exp?
   let some adt := lookupAdt (← getEnv) E | throwErrorAt stx "internal error: {E}"
   elabCtorApp ctx stx adt (E ++ c.getId) args exp?
 
+/-- A call of a function of the program, with the signature `info`: the arguments are bound by the function's parameter modes and the call is a `callB` or `callRefB` node. -/
+partial def elabCallFn (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Array Syntax)
+    (exp? : Option STy) (info : FnInfo) : M (AExp × STy) := do
+  let fname := f.getId
+  -- A generic callee's variables may be given by name, as in `f (A := impl) x`.
+  let named := args.filter (·.getKind == ``Lean.Parser.Term.namedArgument)
+  let args := args.filter (·.getKind != ``Lean.Parser.Term.namedArgument)
+  if !named.isEmpty && (info.nGen == 0 || !info.genArgs.isEmpty) then
+    throwErrorAt named[0]! "`{fname}` takes no named argument here"
+  let info ← if info.nGen > 0 && info.genArgs.isEmpty then inferGen ctx stx info args exp? named
+    else pure info
+  let nVis := (List.range info.params.size).countP fun k => !isHiddenParam info.params k
+  unless args.size == nVis do
+    throwErrorAt stx "`{fname}` expects {nVis} argument(s), got {args.size}"
+  expect stx exp? info.ret
+  if !info.isRef then
+    for a in args do
+      let a := unparen a
+      if a.getKind == ``mpRefMut || a.getKind == ``mpRefShr then
+        throwErrorAt a "`{fname}` takes its arguments by value; drop the `&`"
+    let (bs, as) ← elabAtoms ctx args.toList (info.params.toList.map (some ·.2.1))
+    return (wrap bs (.call info (as.map (·.1))), info.ret)
+  let mut bs : Binds := #[]
+  let mut rargs : Array RArg := #[]
+  let mut lastLen : Option SAtom := none
+  let mut lastCursor : Option (Name × Syntax) := none
+  let mut ai := 0
+  for k in [0:info.params.size] do
+    let (pn, pt, m) := info.params[k]!
+    if isLenParam info.params k then
+      -- The hidden length of the slice argument before it, which is the callee's `s.len`.
+      let some l := lastLen | throwErrorAt stx "internal error: no slice length"
+      rargs := rargs.push (.own l)
+      continue
+    if isCursorBound info.params k then
+      -- The bound of the cursor argument before it, which the callee narrows in place.
+      let some (x, ref) := lastCursor | throwErrorAt stx "internal error: no cursor argument"
+      let b := match pn with | .str _ b => b | _ => "lo"
+      -- The seeded bug `cursor-arg-swap` passes the bounds in the wrong order, which
+      -- Tests/CursorParam.lean catches.
+      let b := if ← doMutant "cursor-arg-swap" then (if b == "lo" then "hi" else "lo") else b
+      rargs := rargs.push (.mut (.var (ctxVar ctx (.str x b)) ref))
+      continue
+    let a := unparen args[ai]!
+    ai := ai + 1
+    if let some c := cursorRootParam? pn then
+      -- A cursor argument `&mut x` passes the slice under `x` and `x`'s bounds.
+      let bad : MessageData := m!"parameter `{c}` of `{fname}` is a cursor: pass \
+        `&mut x` for a cursor `x`, which `let mut x := s` binds over a slice `s`"
+      unless a.getKind == ``mpRefMut && (unparen a[1]).isIdent do throwErrorAt a bad
+      let xs := unparen a[1]
+      let some hi := cursorOf? ctx xs.getId | throwErrorAt a bad
+      unless hi.kind == .ownMut || hi.kind == .mut do
+        throwErrorAt a "the cursor `{xs.getId}` does not narrow: bind it with `let mut` to pass \
+          it as `&mut`"
+      let (root, rt) ← cursorRoot ctx hi xs
+      unless rt == pt do throwErrorAt a[1] "type mismatch: expected a cursor over {pt}, but \
+        this is a cursor over {rt}"
+      lastLen := placeLen? ctx root
+      lastCursor := some (xs.getId, xs)
+      rargs := rargs.push (.shr root)
+      continue
+    match m with
+    | .own =>
+      if a.getKind == ``mpRefMut || a.getKind == ``mpRefShr then
+        throwErrorAt a "parameter `{pn}` of `{fname}` is passed by value; drop the `&`"
+      let (b, atm, _) ← elabAtom ctx a (some pt)
+      bs := bs ++ b; rargs := rargs.push (.own atm)
+    | .shr | .mut =>
+      let want := if m == .mut then ``mpRefMut else ``mpRefShr
+      unless a.getKind == want do
+        throwErrorAt a "parameter `{pn}` of `{fname}` is `{m.fmt pt}`: pass \
+          `{if m == .mut then "&mut" else "&"} p` for a place `p`"
+      let (b, p, t) ← elabRefArg ctx a[1] (m == .mut) (pt matches .slice ..)
+      unless t == pt do
+        if let (.slice _ n, .slice _ n') := (pt, t) then
+          throwErrorAt a[1] "parameter `{pn}` of `{fname}` is a slice of an array of {n} \
+            elements (`[T; {n}]`), but this is a slice of an array of {n'} elements"
+        throwErrorAt a[1] "type mismatch: expected {pt}, but this has type {t}"
+      if let .slice _ _ := pt then
+        lastLen := placeLen? ctx p
+        if lastLen.isNone then
+          throwErrorAt a[1] "internal error: the length of this slice is unknown"
+      if m == .mut then requireMutable ctx p "borrow mutably"
+      bs := bs ++ b; rargs := rargs.push (if m == .mut then .mut p else .shr p)
+  let x ← fresh
+  return (wrap bs (.callRef stx info rargs.toList x (.atom (.var x .missing))), info.ret)
+
+/-- A call of an extern function with the signature `info`. -/
+partial def elabCallExt (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Array Syntax)
+    (exp? : Option STy) (info : ExtInfo) : M (AExp × STy) := do
+  let fname := f.getId
+  let ins := info.params.filter fun (_, k) => k != .outByte
+  unless args.size == info.caps.size + ins.size do
+    throwErrorAt stx "extern `{fname}` expects {info.caps.size + ins.size} argument(s), got \
+      {args.size}"
+  -- The leading token arguments are not passed to the extern. Each is borrowed around the
+  -- call, so that the borrow checker rejects a token that was moved.
+  let mut toks : Array (Binds × SPlace × STy × Syntax) := #[]
+  for (pn, cls) in info.caps, a in args do
+    let a := unparen a
+    let bad : MessageData := m!"the parameter `{pn}` of `{fname}` is a token: pass `&t` for a \
+      token `t` of the capability `{cls}`"
+    unless a.getKind == ``mpRefShr do throwErrorAt a bad
+    let (tb, p, t) ← elabPlace ctx a[1]
+    unless (← capClassOf? t) == some cls do throwErrorAt a bad
+    toks := toks.push (tb, p, t, a)
+  let holdToks (e : AExp) : M AExp := toks.foldrM (init := e) fun (tb, p, t, a) e => do
+    let r ← fresh
+    let y ← fresh
+    return wrap tb (.borrow a false p t r a e .u64 y (.atom (.var y .missing)))
+  let args := args.extract info.caps.size args.size
+  let mut bs : Binds := #[]
+  let mut eas := #[]
+  let mut i := 0
+  for (pn, k) in info.params do
+    match k with
+    | .word =>
+      let a := args[i]!
+      i := i + 1
+      let (b, wa, _) ← elabAtom ctx a (some .u64)
+      bs := bs ++ b
+      eas := eas.push (EArg.word wa)
+    | .bytes =>
+      let a := args[i]!
+      i := i + 1
+      if let some s := a.isStrLit? then
+        eas := eas.push (EArg.bytes (strBytes s))
+      else
+        let a := unparen a
+        unless a.getKind == ``mpRefShr do
+          throwErrorAt a "the buffer `{pn}` of `{fname}` is a string literal or a shared slice \
+            `&a[lo...<hi]` of a byte array"
+        let (b, p, _) ← elabByteSlice ctx a[1] false
+        bs := bs ++ b
+        eas := eas.push (EArg.slice p)
+    | .sliceOut =>
+      let a := unparen args[i]!
+      i := i + 1
+      unless a.getKind == ``mpRefMut do
+        throwErrorAt a "the buffer `{pn}` of `{fname}` is a mutable slice `&mut a[lo...<hi]` of a \
+          byte array"
+      let (b, p, _) ← elabByteSlice ctx a[1] true
+      requireMutable ctx p "pass as a mutable slice"
+      bs := bs ++ b
+      eas := eas.push (EArg.sliceOut p)
+    | .outByte => eas := eas.push EArg.outByte
+  expect stx exp? .u64
+  if info.params.any (·.2 == .sliceOut) then
+    let x ← fresh
+    return (wrap bs (← holdToks (.extMut stx info eas.toList x (.atom (.var x .missing)))), .u64)
+  return (wrap bs (← holdToks (.ext info eas.toList)), .u64)
+
+/-- An operation on a place written `p.op args`, such as a read, a write or a length of a slots value. -/
+partial def elabPlaceOp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Array Syntax)
+    (exp? : Option STy) : M (AExp × STy) := do
+  let comps := f.getId.components
+  let meth := comps.getLast!
+  let pid := mkIdentFrom f (comps.dropLast.foldl (· ++ ·) .anonymous)
+  let (p, pt) ← placeOfIdent ctx pid
+  let .slots t _ := pt
+    | throwErrorAt f "`{meth}` is an operation on `Slots`, but `{pid.getId}` has type {pt}"
+  let arity := if meth == `put then 2 else 1
+  unless args.size == arity do throwErrorAt stx "`{meth}` takes {arity} argument(s)"
+  let (bi, ia, _) ← elabAtom ctx args[0]! (some .usize)
+  match meth.toString with
+  | "put" =>
+    requireMutable ctx p "write"
+    let (bv, va, _) ← elabAtom ctx args[1]! (some t)
+    expect stx exp? .unit
+    return (wrap (bi ++ bv) (.put stx p ia va (.atom (.lit .unit (mkConst ``Unit.unit)))), .unit)
+  | "take" =>
+    requireMutable ctx p "write"
+    expect stx exp? t
+    let x ← fresh
+    return (wrap bi (.take stx p ia x stx t (.atom (.var x .missing))), t)
+  | "vacant?" | "full?" =>
+    throwErrorAt f "`Slots` have no checked forms (doc/design/arenas.md (Slots): cells have no tags, \
+      occupancy is known only to proofs); use `put`/`take`/`s[i]` with their obligations, or \
+      an arena's checked operations"
+  | _ => throwErrorAt f "unknown operation `{meth}` on `Slots` (`put`, `take`)"
+
+
 /-- An application `f a b`. It is `ok` or `err`, an operation on a place such as `s.put i v`,
 `s.take i`, `s.vacant? i` or `s.full? i`, a constructor, `Vector.replicate`, `Slots.empty`, a
 call of an earlier `mp def`, or an extern call. -/
@@ -2281,30 +2521,7 @@ partial def elabApp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Arra
   -- Operations on places.
   let comps := fname.components
   if comps.length ≥ 2 && (lookupLocal ctx comps.head!).isSome then
-    let meth := comps.getLast!
-    let pid := mkIdentFrom f (comps.dropLast.foldl (· ++ ·) .anonymous)
-    let (p, pt) ← placeOfIdent ctx pid
-    let .slots t _ := pt
-      | throwErrorAt f "`{meth}` is an operation on `Slots`, but `{pid.getId}` has type {pt}"
-    let arity := if meth == `put then 2 else 1
-    unless args.size == arity do throwErrorAt stx "`{meth}` takes {arity} argument(s)"
-    let (bi, ia, _) ← elabAtom ctx args[0]! (some .usize)
-    match meth.toString with
-    | "put" =>
-      requireMutable ctx p "write"
-      let (bv, va, _) ← elabAtom ctx args[1]! (some t)
-      expect stx exp? .unit
-      return (wrap (bi ++ bv) (.put stx p ia va (.atom (.lit .unit (mkConst ``Unit.unit)))), .unit)
-    | "take" =>
-      requireMutable ctx p "write"
-      expect stx exp? t
-      let x ← fresh
-      return (wrap bi (.take stx p ia x stx t (.atom (.var x .missing))), t)
-    | "vacant?" | "full?" =>
-      throwErrorAt f "`Slots` have no checked forms (doc/design/arenas.md (Slots): cells have no tags, \
-        occupancy is known only to proofs); use `put`/`take`/`s[i]` with their obligations, or \
-        an arena's checked operations"
-    | _ => throwErrorAt f "unknown operation `{meth}` on `Slots` (`put`, `take`)"
+    return ← elabPlaceOp ctx stx f args exp?
   -- Constructors and container builders.
   if let some (adt, c) ← resolveCtor fname then
     return ← elabCtorApp ctx stx adt c args exp?
@@ -2330,150 +2547,9 @@ partial def elabApp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Arra
   if let some r ← elabCtorConst ctx stx f args exp? then return r
   match ← resolveEntry f with
   | some (.fn info) =>
-    -- A generic callee's variables may be given by name, as in `f (A := impl) x`.
-    let named := args.filter (·.getKind == ``Lean.Parser.Term.namedArgument)
-    let args := args.filter (·.getKind != ``Lean.Parser.Term.namedArgument)
-    if !named.isEmpty && (info.nGen == 0 || !info.genArgs.isEmpty) then
-      throwErrorAt named[0]! "`{fname}` takes no named argument here"
-    let info ← if info.nGen > 0 && info.genArgs.isEmpty then inferGen ctx stx info args exp? named
-      else pure info
-    let nVis := (List.range info.params.size).countP fun k => !isHiddenParam info.params k
-    unless args.size == nVis do
-      throwErrorAt stx "`{fname}` expects {nVis} argument(s), got {args.size}"
-    expect stx exp? info.ret
-    if !info.isRef then
-      for a in args do
-        let a := unparen a
-        if a.getKind == ``mpRefMut || a.getKind == ``mpRefShr then
-          throwErrorAt a "`{fname}` takes its arguments by value; drop the `&`"
-      let (bs, as) ← elabAtoms ctx args.toList (info.params.toList.map (some ·.2.1))
-      return (wrap bs (.call info (as.map (·.1))), info.ret)
-    let mut bs : Binds := #[]
-    let mut rargs : Array RArg := #[]
-    let mut lastLen : Option SAtom := none
-    let mut lastCursor : Option (Name × Syntax) := none
-    let mut ai := 0
-    for k in [0:info.params.size] do
-      let (pn, pt, m) := info.params[k]!
-      if isLenParam info.params k then
-        -- The hidden length of the slice argument before it, which is the callee's `s.len`.
-        let some l := lastLen | throwErrorAt stx "internal error: no slice length"
-        rargs := rargs.push (.own l)
-        continue
-      if isCursorBound info.params k then
-        -- The bound of the cursor argument before it, which the callee narrows in place.
-        let some (x, ref) := lastCursor | throwErrorAt stx "internal error: no cursor argument"
-        let b := match pn with | .str _ b => b | _ => "lo"
-        -- The seeded bug `cursor-arg-swap` passes the bounds in the wrong order, which
-        -- Tests/CursorParam.lean catches.
-        let b := if ← doMutant "cursor-arg-swap" then (if b == "lo" then "hi" else "lo") else b
-        rargs := rargs.push (.mut (.var (ctxVar ctx (.str x b)) ref))
-        continue
-      let a := unparen args[ai]!
-      ai := ai + 1
-      if let some c := cursorRootParam? pn then
-        -- A cursor argument `&mut x` passes the slice under `x` and `x`'s bounds.
-        let bad : MessageData := m!"parameter `{c}` of `{fname}` is a cursor: pass \
-          `&mut x` for a cursor `x`, which `let mut x := s` binds over a slice `s`"
-        unless a.getKind == ``mpRefMut && (unparen a[1]).isIdent do throwErrorAt a bad
-        let xs := unparen a[1]
-        let some hi := cursorOf? ctx xs.getId | throwErrorAt a bad
-        unless hi.kind == .ownMut || hi.kind == .mut do
-          throwErrorAt a "the cursor `{xs.getId}` does not narrow: bind it with `let mut` to pass \
-            it as `&mut`"
-        let (root, rt) ← cursorRoot ctx hi xs
-        unless rt == pt do throwErrorAt a[1] "type mismatch: expected a cursor over {pt}, but \
-          this is a cursor over {rt}"
-        lastLen := placeLen? ctx root
-        lastCursor := some (xs.getId, xs)
-        rargs := rargs.push (.shr root)
-        continue
-      match m with
-      | .own =>
-        if a.getKind == ``mpRefMut || a.getKind == ``mpRefShr then
-          throwErrorAt a "parameter `{pn}` of `{fname}` is passed by value; drop the `&`"
-        let (b, atm, _) ← elabAtom ctx a (some pt)
-        bs := bs ++ b; rargs := rargs.push (.own atm)
-      | .shr | .mut =>
-        let want := if m == .mut then ``mpRefMut else ``mpRefShr
-        unless a.getKind == want do
-          throwErrorAt a "parameter `{pn}` of `{fname}` is `{m.fmt pt}`: pass \
-            `{if m == .mut then "&mut" else "&"} p` for a place `p`"
-        let (b, p, t) ← elabRefArg ctx a[1] (m == .mut) (pt matches .slice ..)
-        unless t == pt do
-          if let (.slice _ n, .slice _ n') := (pt, t) then
-            throwErrorAt a[1] "parameter `{pn}` of `{fname}` is a slice of an array of {n} \
-              elements (`[T; {n}]`), but this is a slice of an array of {n'} elements"
-          throwErrorAt a[1] "type mismatch: expected {pt}, but this has type {t}"
-        if let .slice _ _ := pt then
-          lastLen := placeLen? ctx p
-          if lastLen.isNone then
-            throwErrorAt a[1] "internal error: the length of this slice is unknown"
-        if m == .mut then requireMutable ctx p "borrow mutably"
-        bs := bs ++ b; rargs := rargs.push (if m == .mut then .mut p else .shr p)
-    let x ← fresh
-    return (wrap bs (.callRef stx info rargs.toList x (.atom (.var x .missing))), info.ret)
+    elabCallFn ctx stx f args exp? info
   | some (.ext info) =>
-    let ins := info.params.filter fun (_, k) => k != .outByte
-    unless args.size == info.caps.size + ins.size do
-      throwErrorAt stx "extern `{fname}` expects {info.caps.size + ins.size} argument(s), got \
-        {args.size}"
-    -- The leading token arguments are not passed to the extern. Each is borrowed around the
-    -- call, so that the borrow checker rejects a token that was moved.
-    let mut toks : Array (Binds × SPlace × STy × Syntax) := #[]
-    for (pn, cls) in info.caps, a in args do
-      let a := unparen a
-      let bad : MessageData := m!"the parameter `{pn}` of `{fname}` is a token: pass `&t` for a \
-        token `t` of the capability `{cls}`"
-      unless a.getKind == ``mpRefShr do throwErrorAt a bad
-      let (tb, p, t) ← elabPlace ctx a[1]
-      unless (← capClassOf? t) == some cls do throwErrorAt a bad
-      toks := toks.push (tb, p, t, a)
-    let holdToks (e : AExp) : M AExp := toks.foldrM (init := e) fun (tb, p, t, a) e => do
-      let r ← fresh
-      let y ← fresh
-      return wrap tb (.borrow a false p t r a e .u64 y (.atom (.var y .missing)))
-    let args := args.extract info.caps.size args.size
-    let mut bs : Binds := #[]
-    let mut eas := #[]
-    let mut i := 0
-    for (pn, k) in info.params do
-      match k with
-      | .word =>
-        let a := args[i]!
-        i := i + 1
-        let (b, wa, _) ← elabAtom ctx a (some .u64)
-        bs := bs ++ b
-        eas := eas.push (EArg.word wa)
-      | .bytes =>
-        let a := args[i]!
-        i := i + 1
-        if let some s := a.isStrLit? then
-          eas := eas.push (EArg.bytes (strBytes s))
-        else
-          let a := unparen a
-          unless a.getKind == ``mpRefShr do
-            throwErrorAt a "the buffer `{pn}` of `{fname}` is a string literal or a shared slice \
-              `&a[lo...<hi]` of a byte array"
-          let (b, p, _) ← elabByteSlice ctx a[1] false
-          bs := bs ++ b
-          eas := eas.push (EArg.slice p)
-      | .sliceOut =>
-        let a := unparen args[i]!
-        i := i + 1
-        unless a.getKind == ``mpRefMut do
-          throwErrorAt a "the buffer `{pn}` of `{fname}` is a mutable slice `&mut a[lo...<hi]` of a \
-            byte array"
-        let (b, p, _) ← elabByteSlice ctx a[1] true
-        requireMutable ctx p "pass as a mutable slice"
-        bs := bs ++ b
-        eas := eas.push (EArg.sliceOut p)
-      | .outByte => eas := eas.push EArg.outByte
-    expect stx exp? .u64
-    if info.params.any (·.2 == .sliceOut) then
-      let x ← fresh
-      return (wrap bs (← holdToks (.extMut stx info eas.toList x (.atom (.var x .missing)))), .u64)
-    return (wrap bs (← holdToks (.ext info eas.toList)), .u64)
+    elabCallExt ctx stx f args exp? info
   | _ =>
     let failed ← failedDefs.get
     let ns ← getCurrNamespace
@@ -3013,37 +3089,8 @@ partial def elabSeq (j : DoJ) (ctx : Ctx) (items : List Syntax) (k? : Option (M 
     throwErrorAt it "`unless` is not supported in `mp def`: write `if !c then …`"
   | k => throwErrorAt it "`{k.componentsRev.head!}` is not supported in `mp def`"
 
-/-- `for i in lo...<hi do body` or `for i in lo...=hi do body`, elaborated to Core's loop
-`Exp.loop`, which has a static iteration count, a condition checked before each iteration, an
-accumulator, and the carried variables, which are those bound outside the loop that the body
-writes.
-
-The bound `hi` is a size expression or `min e N` with a size expression `N` as a static cap. A
-static `hi` and `lo` give the count `hi - lo`, plus one for `...=`, and no loop when `lo > hi`. A
-run-time `hi` gives the count `cap - lo` and the condition `i < hi`, or `i ≤ hi`. A run-time `lo`
-is evaluated once before the loop and gives the condition `i < hi`. For a non-zero `lo` Core's
-counter `k` runs from 0, and the body and the condition start with `let i := k + lo`, which does
-not wrap because `i` stays below the cap.
-
-An `if c then break` as the first statement is the condition `¬c` itself. A `break` elsewhere
-sets a carried flag that the condition tests, and `continue` ends the iteration, so the
-statements after it are not on its path. A `return v` in a loop sets a carried flag and a carried
-result, declared before the outermost such loop, so that the loops stop on the flag, and after
-the loop `if flag then result else rest` follows.
-
-Core's accumulator is the word variable, not linear, declared last among those that the body ends
-by assigning on every path, excluding one of the enclosing loop's state, which stays carried in
-place. Without such a variable the accumulator is `()`. The loop's state is the accumulator with
-the carried variables. When the loop follows `let mut x := v` and `x` is the accumulator, `v` is
-its initial value and the loop's result is bound to `x`, and otherwise `x` is declared before the
-loop. An assignment `x := e` of the accumulator that ends an iteration is the iteration's value.
-
-A counter that shadows a variable the body assigns is refused, as Lean's `do` refuses it, and one
-that shadows any other variable is renamed. -/
-partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
-    (fuse? : Option (TSyntax `ident × Option Syntax × Syntax)) (rest : List Syntax)
-    (k? : Option (M (AExp × STy))) (exp? : Option STy) (iterEnd : Bool) :
-    M (AExp × STy) := withRef stx do
+/-- Read the counter and range of the `for` statement `stx`. -/
+partial def forHead (stx : Syntax) : M ForHead := do
   let decls := stx[1].getSepArgs
   unless decls.size == 1 do
     throwErrorAt stx[1] "a `for` loop in `mp def` has one counter: `for i in lo...<hi do`"
@@ -3065,22 +3112,14 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | _ => throwErrorAt range "a `for` loop in `mp def` runs over a range of words `lo...<hi` \
         (upper bound excluded) or `lo...=hi` (included)"
   let incl := incl && !(← doMutant "incl-off-by-one")
-  -- The counter is a size unless the lower bound is a word, such as `(0 : UInt64)` or a word
-  -- variable.
-  let (loStx, overW, wordLo) ← match range[0] with
-    | `(($l:term : $ty)) => do
-      match ← elabTy ty with
-      | .usize => pure (l.raw, true, false)
-      | .u64 => pure (l.raw, false, true)
-      | _ => pure (range[0], false, false)
-    | l => pure (l, false, false)
-  let mut overW := overW
-  let hiStx := range[2]
-  checkShadow ctx iSrc iStx
-  if let some l := lookupLocal ctx iSrc then
-    if (assignedRoots stx[5]).contains iSrc then
-      throwErrorAt iStx "the counter `{iSrc}` shadows the variable `{l.srcName}`, which the loop \
-        body assigns: rename the counter"
+  return { iStx, iSrc, range, incl }
+
+/-- Elaborate the bounds of a loop over `loStx` and `hiStx` in the context `ctx`, and bind what is
+evaluated before the loop. `overW` says whether the counter is a size, `wordLo` whether the lower
+bound is a word. -/
+partial def forBounds (ctx : Ctx) (loStx hiStx : Syntax) (overW0 wordLo incl : Bool) :
+    M ForBounds := do
+  let mut overW := overW0
   let mut pre : Binds := #[]
   let mut ctx := ctx
   -- The lower bound, which is a static `L` or an atom evaluated before the loop.
@@ -3149,7 +3188,6 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | some l, some c => pure (toExpr (c - l))
     | some 0, none | none, _ => pure cap
     | some l, none => mkAppM ``HSub.hSub #[cap, toExpr l]
-  let iI := mkIdentFrom iStx iSrc
   -- A symbolic bound tested at run time, when `lo` is a run-time value, as a word.
   let hiE ← if !hdyn && lo?.isNone && (STy.natOf? hc).isNone then do
       let (t, e) ← wordOf hc
@@ -3157,6 +3195,114 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
       ctx := { name := t, ty := .u64 } :: ctx
       pure (⟨(mkIdentFrom hiStx t).raw⟩ : Term)
     else pure hiE
+  return { pre, ctx, lo?, loA, hc, hdyn, hiE, overW, cap, n }
+
+/-- The accumulator that the loop takes from the variables its body assigns, or none: the word
+variable declared last in the enclosing loop's body that the body ends by assigning on every path. -/
+partial def forUserAcc (j : DoJ) (ctx : Ctx) (stx : Syntax) (body : List Syntax) (iSrc : Name)
+    (absorbed : Bool) : M (Option Local) := do
+  let outerAt := (j.loop?.bind fun o => ctx.findIdx? (·.name == o.acc)).getD ctx.length
+  let userAcc? : Option Local := if absorbed then none else
+    let pos (l : Local) : Nat := (ctx.findIdx? (·.name == l.name)).getD ctx.length
+    let cands := ((assignedRoots stx[5]).filterMap (lookupLocal ctx)).filter fun l =>
+      l.kind == .ownMut && !isTemp l.srcName && l.ty.slotSized && !l.ty.linear &&
+        l.srcName != iSrc && pos l < outerAt && endsAssigning l.srcName body
+    cands.foldl (fun b l => match b with
+      | some b => if pos l < pos b then some l else some b
+      | none => some l) none
+  return userAcc?
+
+/-- The rest of the block after a `for` loop, with the loop's result `res`, and the value of that
+block. -/
+partial def forRest (j : DoJ) (ctx : Ctx) (stx : Syntax) (rest : List Syntax)
+    (k? : Option (M (AExp × STy))) (exp? : Option STy) (iterEnd : Bool) (lp : ForLoop) :
+    M (Name × AExp × STy) := do
+  let { acc, accSrc, accTy, user, retVars?, hasReturn, .. } := lp
+  let res ← if lp.absorbed then pure acc else fresh
+  let ctxR := if lp.absorbed then mkLocal accSrc acc accTy .ownMut :: ctx else ctx
+  let unitOuter := j.loop?.all (·.accTy == .unit)
+  let (ka, kt) ← if !user && rest.isEmpty && (k?.isNone || (iterEnd && unitOuter)) then
+      -- A loop that ends a unit block is the block's value.
+      pure (.atom (if accTy == .unit then .var res .missing else unitAtom), STy.unit)
+    else elabSeq j ctxR rest k? exp? iterEnd
+  let ka := if lp.userAcc && !(← doMutant "acc-lost") then
+      AExp.assign stx (.var acc .missing) accTy (.var res .missing) ka
+    else ka
+  if !user && rest.isEmpty && k?.isNone then expect stx exp? .unit
+  -- After a loop that may have returned comes the result, or the end of the enclosing iteration.
+  let ka ← if hasReturn && !(← doMutant "return-falls-through") then
+      let some (f, r) := retVars? | throwErrorAt stx "internal error: return flag"
+      -- A loop inside the outermost loop with `return` ends that loop's iteration.
+      let out := match j.loop?, j.join? with
+        | some _, _ => (jumpEnd j).1
+        | none, some (some rv) =>
+          .assign stx (.var (ctxVar ctx rv) .missing) (j.ret?.getD .unit) (.var r .missing)
+            (.atom (boolAtom true))
+        | none, _ => .atom (.var r .missing)
+      pure (AExp.ite stx (.var f .missing) out ka)
+    else pure ka
+  return (res, ka, kt)
+
+
+/-- `for i in lo...<hi do body` or `for i in lo...=hi do body`, elaborated to Core's loop
+`Exp.loop`, which has a static iteration count, a condition checked before each iteration, an
+accumulator, and the carried variables, which are those bound outside the loop that the body
+writes.
+
+The bound `hi` is a size expression or `min e N` with a size expression `N` as a static cap. A
+static `hi` and `lo` give the count `hi - lo`, plus one for `...=`, and no loop when `lo > hi`. A
+run-time `hi` gives the count `cap - lo` and the condition `i < hi`, or `i ≤ hi`. A run-time `lo`
+is evaluated once before the loop and gives the condition `i < hi`. For a non-zero `lo` Core's
+counter `k` runs from 0, and the body and the condition start with `let i := k + lo`, which does
+not wrap because `i` stays below the cap.
+
+An `if c then break` as the first statement is the condition `¬c` itself. A `break` elsewhere
+sets a carried flag that the condition tests, and `continue` ends the iteration, so the
+statements after it are not on its path. A `return v` in a loop sets a carried flag and a carried
+result, declared before the outermost such loop, so that the loops stop on the flag, and after
+the loop `if flag then result else rest` follows.
+
+Core's accumulator is the word variable, not linear, declared last among those that the body ends
+by assigning on every path, excluding one of the enclosing loop's state, which stays carried in
+place. Without such a variable the accumulator is `()`. The loop's state is the accumulator with
+the carried variables. When the loop follows `let mut x := v` and `x` is the accumulator, `v` is
+its initial value and the loop's result is bound to `x`, and otherwise `x` is declared before the
+loop. An assignment `x := e` of the accumulator that ends an iteration is the iteration's value.
+
+A counter that shadows a variable the body assigns is refused, as Lean's `do` refuses it, and one
+that shadows any other variable is renamed. -/
+partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
+    (fuse? : Option (TSyntax `ident × Option Syntax × Syntax)) (rest : List Syntax)
+    (k? : Option (M (AExp × STy))) (exp? : Option STy) (iterEnd : Bool) :
+    M (AExp × STy) := withRef stx do
+  let ⟨iStx, iSrc, range, incl⟩ ← forHead stx
+  -- The counter is a size unless the lower bound is a word, such as `(0 : UInt64)` or a word
+  -- variable.
+  let (loStx, overW, wordLo) ← match range[0] with
+    | `(($l:term : $ty)) => do
+      match ← elabTy ty with
+      | .usize => pure (l.raw, true, false)
+      | .u64 => pure (l.raw, false, true)
+      | _ => pure (range[0], false, false)
+    | l => pure (l, false, false)
+  let hiStx := range[2]
+  checkShadow ctx iSrc iStx
+  if let some l := lookupLocal ctx iSrc then
+    if (assignedRoots stx[5]).contains iSrc then
+      throwErrorAt iStx "the counter `{iSrc}` shadows the variable `{l.srcName}`, which the loop \
+        body assigns: rename the counter"
+  let bnd ← forBounds ctx loStx hiStx overW wordLo incl
+  let overW := bnd.overW
+  let lo? := bnd.lo?
+  let loA := bnd.loA
+  let hc := bnd.hc
+  let hdyn := bnd.hdyn
+  let hiE := bnd.hiE
+  let cap := bnd.cap
+  let n := bnd.n
+  let mut pre := bnd.pre
+  let mut ctx := bnd.ctx
+  let iI := mkIdentFrom iStx iSrc
   -- The bound is a word, so a counter that is a size is compared as a word.
   let iW ← if overW then `(($iI).$(mkIdent `toUInt64):ident) else pure iI
   -- With a run-time lower bound `lo` on sizes, Core's counter `k` is compared with `hi - lo`, so
@@ -3218,15 +3364,7 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
   -- body ends by assigning on every path, or else `()`. A variable of the enclosing loop's state
   -- stays carried in place, since as the inner accumulator it would be copied in and assigned
   -- back.
-  let outerAt := (j.loop?.bind fun o => ctx.findIdx? (·.name == o.acc)).getD ctx.length
-  let userAcc? : Option Local := if absorbed.isSome then none else
-    let pos (l : Local) : Nat := (ctx.findIdx? (·.name == l.name)).getD ctx.length
-    let cands := ((assignedRoots stx[5]).filterMap (lookupLocal ctx)).filter fun l =>
-      l.kind == .ownMut && !isTemp l.srcName && l.ty.slotSized && !l.ty.linear &&
-        l.srcName != iSrc && pos l < outerAt && endsAssigning l.srcName body
-    cands.foldl (fun b l => match b with
-      | some b => if pos l < pos b then some l else some b
-      | none => some l) none
+  let userAcc? ← forUserAcc j ctx stx body iSrc absorbed.isSome
   let user := absorbed.isSome || userAcc?.isSome
   let brk? ← if hasBreak then some <$> fresh else pure none
   if let some b := brk? then flagRolesRef.modify (·.insert b "left the loop")
@@ -3294,29 +3432,8 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
   let loopA ← loopOf ctx stx n accTy accInit kc acc ca ba
   -- In the rest of the block an absorbed variable is the loop's result, and another accumulating
   -- variable is assigned it.
-  let res ← if absorbed.isSome then pure acc else fresh
-  let ctxR := if absorbed.isSome then mkLocal accSrc acc accTy .ownMut :: ctx else ctx
-  let unitOuter := j.loop?.all (·.accTy == .unit)
-  let (ka, kt) ← if !user && rest.isEmpty && (k?.isNone || (iterEnd && unitOuter)) then
-      -- A loop that ends a unit block is the block's value.
-      pure (.atom (if accTy == .unit then .var res .missing else unitAtom), STy.unit)
-    else elabSeq j ctxR rest k? exp? iterEnd
-  let ka := if userAcc?.isSome && !(← doMutant "acc-lost") then
-      AExp.assign stx (.var acc .missing) accTy (.var res .missing) ka
-    else ka
-  if !user && rest.isEmpty && k?.isNone then expect stx exp? .unit
-  -- After a loop that may have returned comes the result, or the end of the enclosing iteration.
-  let ka ← if hasReturn && !(← doMutant "return-falls-through") then
-      let some (f, r) := retVars? | throwErrorAt stx "internal error: return flag"
-      -- A loop inside the outermost loop with `return` ends that loop's iteration.
-      let out := match j.loop?, j.join? with
-        | some _, _ => (jumpEnd j).1
-        | none, some (some rv) =>
-          .assign stx (.var (ctxVar ctx rv) .missing) (j.ret?.getD .unit) (.var r .missing)
-            (.atom (boolAtom true))
-        | none, _ => .atom (.var r .missing)
-      pure (AExp.ite stx (.var f .missing) out ka)
-    else pure ka
+  let (res, ka, kt) ← forRest j ctx stx rest k? exp? iterEnd
+    { acc, accSrc, accTy, user, absorbed := absorbed.isSome, userAcc := userAcc?.isSome, retVars?, hasReturn }
   return (wrap (pre ++ flagLets) (splice loopA res accTy ka), kt)
 
 /-- The loop with body `ba`, built with `Exp.loop`. It carries the variables bound outside it that
@@ -5505,50 +5622,74 @@ def addWfOk (declName : Name) (stmt : Expr) (unfold : Name) (callees : List FnIn
         return
     explain m
 
-/-- Elaborate `mp def`. -/
-def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
-  withDeepRecursion do
-  let doc? : Option (TSyntax ``Parser.Command.docComment) :=
-    if stx[0].getNumArgs == 1 then some ⟨stx[0][0]⟩ else none
-  let nameStx := stx[3]
-  let ns ← getCurrNamespace
-  let declName := ns ++ nameStx.getId
-  let short := nameStx.getId
-  if (← getEnv).contains declName then
-    throwErrorAt nameStx "`{declName}` is already declared"
-  flagRolesRef.set {}
-  cursorsRef.set #[]
-  viewRetRef.set none
-  let (params, ret, body, req?) ← (elabHeaderBody stx).run' 0
-  let view? := (← viewRetRef.get).map (·.1)
-  viewRetRef.set none
-  let ctx0 : Ctx := params.toList.reverse.map fun (x, t, _, _) => { name := x, ty := t }
-  -- A generic definition takes the variables it uses.
-  let allVars ← genVarsRef.get
-  if !allVars.isEmpty then
-    let (e0, _) ← emit ctx0 body
-    let tys := params.map (·.2.1.toTy) |>.push ret.toTy
-    genVarsRef.set (← includedGenVars (identsOf stx) (tys.push e0))
-  let gvs ← genVarsRef.get
-  withoutVars (allVars.filter (!gvs.contains ·)) do
-  let gIdx := gvs.filterMap allVars.idxOf?
-  let gcn (n : Name) : Expr := mkAppN (mkConst n) gvs
-  let opts ← getOptions
-  let doNf := mp.normalForm.get opts
-  if doNf then
-    if let some g := body.callees.find? (!·.hasNf) then
-      throwErrorAt nameStx "`{g.declName}` has no normal form (declared under \
-        `set_option mp.normalForm false`), so `{short}` cannot have one: set the option for \
-        `{short}` too"
-  let isPure := body.isPure
-  let isRef := params.any (·.2.2.1 != .own) || req?.isSome
-  let ctx : Ctx := params.toList.reverse.map fun (x, t, _, _) => { name := x, ty := t }
-  let varTypes := tyList ctx.tys
-  let info0 : FnInfo :=
-    { declName, params := params.map (fun (x, t, m, _) => (x, t, m)), ret, isPure, isRef,
-      hasSafe := false, hasNf := doNf, nGen := gvs.size, genArgs := gvs, genIdx := gIdx, view?,
-      isInline := mp.inlineDef.get opts }
-  let expSTy := info0.expTy
+/-- What the `mp def` being elaborated is, as the elaborator's phases read it. It is data the
+elaborator computes with: the header and body that `elabHeaderBody` returns, the generic variables
+the definition takes, and the facts about the signature that the phases branch on. -/
+structure DefSite where
+  /-- The `mp def` command. -/
+  stx : Syntax
+  /-- The identifier that names the function. -/
+  nameStx : Syntax
+  /-- The doc comment of the command, when it has one. -/
+  doc? : Option (TSyntax ``Parser.Command.docComment)
+  /-- The full name of the function. -/
+  declName : Name
+  /-- The name as written. -/
+  short : Name
+  /-- Each parameter with its type, passing mode and syntax. -/
+  params : Array (Name × STy × PMode × Syntax)
+  /-- The result type. -/
+  ret : STy
+  /-- The body in A-normal form. -/
+  body : AExp
+  /-- The `requires` clause, when there is one. -/
+  req? : Option Syntax
+  /-- The generic variables that the definition takes. -/
+  gvs : Array Expr
+  /-- Whether the body has no effect. -/
+  isPure : Bool
+  /-- Whether a parameter is a reference or the definition has a `requires`. -/
+  isRef : Bool
+  /-- The context of the parameters, last parameter first. -/
+  ctx : Ctx
+  /-- The Core types of that context. -/
+  varTypes : Expr
+  /-- The signature record that the registry will hold, before `hasSafe` is known. -/
+  info0 : FnInfo
+  /-- The name of `f.exp`. -/
+  expName : Name
+  /-- Whether the definition has a normal form. -/
+  doNf : Bool
+
+/-- A constant of the definition's generic variables applied to them. -/
+def DefSite.gcn (d : DefSite) (n : Name) : Expr := mkAppN (mkConst n) d.gvs
+/-- The Core type of the result of `f.exp`. -/
+def DefSite.expT (d : DefSite) : Expr := d.info0.expTyExpr
+/-- The source type of the result of `f.exp`, as a Core type. -/
+def DefSite.expX (d : DefSite) : Expr := d.info0.expTyX.toTy
+/-- The source type of the result of `f.exp`. -/
+def DefSite.expSTy (d : DefSite) : STy := d.info0.expTy
+/-- The parameters as local declarations. -/
+def DefSite.paramDecls (d : DefSite) : List (Name × Expr) :=
+  d.params.toList.map fun (x, t, _, _) => (x, t.carrier)
+/-- The type of environments of the parameters. -/
+def DefSite.envTy (d : DefSite) : Expr := mkApp (mkConst ``Env) d.varTypes
+/-- The positions of the slice parameters that are views, whose length parameter follows. -/
+def DefSite.viewIdx (d : DefSite) : List Nat :=
+  let pms := d.params.map fun (x, t, m, _) => (x, t, m)
+  (List.range d.params.size).filter fun k => isLenParam pms (k + 1)
+/-- Whether the definition has a `requires`, written or implied by a slice parameter. -/
+def DefSite.hasReq (d : DefSite) : Bool := d.req?.isSome || !d.viewIdx.isEmpty
+
+/-- Add `f.exp`, `f.lexp`, `f.closure`, `f.close_eq` and `f.lexp_named`, and give the term of the body. -/
+def addExpTerms (d : DefSite) : TermElabM Expr := do
+  let declName := d.declName
+  let short := d.short
+  let body := d.body
+  let ctx := d.ctx
+  let varTypes := d.varTypes
+  let info0 := d.info0
+  let gcn := d.gcn
   loopNamesRef.set #[]
   let (expVal, _) ← emit ctx body
   -- One copy of each repeated subterm, such as the context `varTypes` that every node of a depth carries,
@@ -5586,6 +5727,19 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
     (mkApp2 (mkConst ``Eq.refl [1]) boolT (mkConst ``Bool.true))
   addDocStringCore (declName ++ `lexp_named) s!"The term `{short}.lexp` calls only by name \
     (generated by `mp def`)."
+  return expVal
+
+/-- Add `f.syms` and `f.noCalls`, which tell a caller the extern symbols the function can call. -/
+def addSymsDecls (d : DefSite) (expVal : Expr) : TermElabM Unit := do
+  let nameStx := d.nameStx
+  let declName := d.declName
+  let short := d.short
+  let params := d.params
+  let gvs := d.gvs
+  let varTypes := d.varTypes
+  let info0 := d.info0
+  let expName := d.expName
+  let gcn := d.gcn
   -- The capability classes that `short` does not hold, whose externs it must not reach.
   if gvs.isEmpty then
     let held := (← params.toList.mapM fun (_, t, _, _) => tokenClasses t).flatten ++
@@ -5613,34 +5767,39 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       addThm (declName ++ `syms) (← symsStmt varTypes info0.expTyExpr (gcn expName) L) prf
       addDocStringCore (declName ++ `syms) s!"The extern symbols `{short}` can call, callees \
         included (generated by `mp def`)."
-  let paramDecls := params.toList.map fun (x, t, _, _) => (x, t.carrier)
-  -- `requires`, as a predicate on the parameters and on environments.
-  let envTy := mkApp (mkConst ``Env) varTypes
-  let pms := params.map fun (x, t, m, _) => (x, t, m)
-  let viewIdx := (List.range params.size).filter fun k => isLenParam pms (k + 1)
-  -- `requires`, followed by what every caller guarantees of a slice argument `a[lo...<hi]`, which
-  -- is that its length is at most the array's and that the cells below `s.len` are full.
-  let hasReq := req?.isSome || !viewIdx.isEmpty
-  let reqOf (xs : Array Expr) (warn : Bool := false) : TermElabM Expr := do
-    let user ← match req? with
-      | none => pure none
-      | some r => some <$> elabContract r (warn := warn)
-    let views ← viewIdx.mapM fun k => do
-      let sv := xs[k]!; let lv := xs[k + 1]!
-      let .slice _ n := params[k]!.2.1 | throwError "internal error: slice parameter"
-      let lenN := mkApp (mkConst ``UInt64.toNat) lv
-      let bound ← mkAppM ``LE.le #[lenN, n]
-      let full ← withLocalDeclD `k (mkConst ``Nat) fun kv => do
-        let lt ← mkAppM ``LT.lt #[kv, lenN]
-        let isF ← mkEq (← mkAppM ``Slots.isFull #[sv, kv]) (mkConst ``Bool.true)
-        mkForallFVars #[kv] (← mkArrow lt isF)
-      mkAppM ``And #[bound, full]
-    let all := user.toList ++ views
-    match all.reverse with
-    | [] => return mkConst ``True
-    | last :: rest => rest.foldlM (fun acc p => mkAppM ``And #[p, acc]) last
+
+/-- The `requires` of the definition on the parameters `xs`, followed by what every caller guarantees of a slice argument `a[lo...<hi]`, which is that its length is at most the array's and that the cells below `s.len` are full. -/
+def requiresOf (d : DefSite) (xs : Array Expr) (warn : Bool := false) : TermElabM Expr := do
+  let params := d.params
+  let req? := d.req?
+  let viewIdx := d.viewIdx
+  let user ← match req? with
+    | none => pure none
+    | some r => some <$> elabContract r (warn := warn)
+  let views ← viewIdx.mapM fun k => do
+    let sv := xs[k]!; let lv := xs[k + 1]!
+    let .slice _ n := params[k]!.2.1 | throwError "internal error: slice parameter"
+    let lenN := mkApp (mkConst ``UInt64.toNat) lv
+    let bound ← mkAppM ``LE.le #[lenN, n]
+    let full ← withLocalDeclD `k (mkConst ``Nat) fun kv => do
+      let lt ← mkAppM ``LT.lt #[kv, lenN]
+      let isF ← mkEq (← mkAppM ``Slots.isFull #[sv, kv]) (mkConst ``Bool.true)
+      mkForallFVars #[kv] (← mkArrow lt isF)
+    mkAppM ``And #[bound, full]
+  let all := user.toList ++ views
+  match all.reverse with
+  | [] => return mkConst ``True
+  | last :: rest => rest.foldlM (fun acc p => mkAppM ``And #[p, acc]) last
+
+/-- The `requires` as a predicate on environments. -/
+def requiresFun (d : DefSite) : TermElabM Expr := do
+  let params := d.params
+  let ctx := d.ctx
+  let varTypes := d.varTypes
+  let paramDecls := d.paramDecls
+  let envTy := d.envTy
   let reqFun ← withLocalDeclsDND paramDecls.toArray fun xs => do
-    let p ← reqOf xs (warn := true)
+    let p ← requiresOf d xs (warn := true)
     let lam ← mkLambdaFVars xs p
     withLocalDeclD `env envTy fun env => do
       let n := params.size
@@ -5648,6 +5807,21 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
         -- Parameter `i` in source order is at de Bruijn index `n - 1 - i`.
         mkApp4 (mkConst ``Env.get) ctx[n - 1 - i]!.ty.toTy varTypes env (memExpr ctx.tys (n - 1 - i))
       mkLambdaFVars #[env] (lam.beta gets.toArray).headBeta
+  return reqFun
+
+/-- Add the function bundle `f.fn` or `f.fnRef`, with `f.req` for a function with references, and give the bundle's name and the statement that it passes the linearity checker. -/
+def addBundle (d : DefSite) (reqFun : Expr) : TermElabM (Name × Expr) := do
+  let declName := d.declName
+  let short := d.short
+  let params := d.params
+  let ret := d.ret
+  let gvs := d.gvs
+  let isRef := d.isRef
+  let varTypes := d.varTypes
+  let info0 := d.info0
+  let expName := d.expName
+  let gcn := d.gcn
+  let envTy := d.envTy
   -- The bundle and linearity.
   let modes := params.toList.reverse.map (·.2.2.1)
   let (bundleName, wfLhs) ← if isRef then do
@@ -5675,6 +5849,19 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
           mkLambda `_ .default envTy (mkConst ``True)])
       addDocStringCore fnName s!"The function bundle of `{short}`, for callers and the compiler."
       pure (fnName, mkApp4 (mkConst ``Fn.wf) fsigNil varTypes ret.toTy (gcn fnName))
+  return (bundleName, wfLhs)
+
+/-- Add `f.wf`, the proof that the definition passes the linearity and borrow checker. -/
+def addWf (d : DefSite) (expVal : Expr) (bundleName : Name) (wfLhs : Expr) : TermElabM Unit := do
+  let declName := d.declName
+  let short := d.short
+  let ret := d.ret
+  let gvs := d.gvs
+  let isRef := d.isRef
+  let varTypes := d.varTypes
+  let info0 := d.info0
+  let expName := d.expName
+  let gcn := d.gcn
   -- Checked only by the kernel, in the background, since theorems are checked asynchronously.
   -- The elaborator's own checks make a rejection an internal error, so a `whnf` pre-check would
   -- only add the cost of a second evaluation.
@@ -5701,6 +5888,112 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
     let prf := if ← Analyse.deepFor expName then wfPrf else fast?.getD wfPrf
     if let some prf ← genericWf wfProp prf gvs then addThm wfName wfProp prf
   addDocStringCore wfName s!"`{short}` passes the linearity and borrow checker (kernel `decide`)."
+
+/-- The callees of a definition that have an `exp_run` or `exp_denoteM` equation, as `normalFormOfExp` takes them. It is data the elaborator computes with. -/
+structure CalleeEqs where
+  /-- The equations, one per distinct callee. -/
+  eqs : Array CalleeEq
+  /-- Each callee at an implementation with the term that calls its specialisation. -/
+  ats : Array (FnInfo × Expr)
+
+/-- The callees of the definition `d` that have an equation, with the specialisations of those that are generic functions at an implementation. -/
+def calleeEqs (d : DefSite) : TermElabM CalleeEqs := do
+  let declName := d.declName
+  let body := d.body
+  let isPure := d.isPure
+  let env1 ← getEnv
+  let mut callees : Array CalleeEq := #[]
+  let mut atCount : NameMap Nat := {}
+  let mut ats : Array (FnInfo × Expr) := #[]
+  for g in body.callees do
+    let eqN := if isPure then `exp_run else `exp_denoteM
+    unless env1.contains (g.declName ++ eqN) && env1.contains g.declName do continue
+    let c : CalleeEq := { exp := g.const `exp, fn := g.const .anonymous, eq := g.const eqN }
+    if callees.any (·.exp == c.exp) then continue
+    -- A generic callee at an implementation is called through its specialisation.
+    if ← atImplementation g then
+      let k := (atCount.find? g.declName).getD 0 + 1
+      atCount := atCount.insert g.declName k
+      ats := ats.push (g, ← specialiseCallee declName g c.fn k)
+    callees := callees.push c
+  return { eqs := callees, ats }
+
+
+/-- Add `f.isPure` and the denotation facts of a pure definition, whose `f.exp_run` is `eqName` at the parameters `xs`. -/
+def addPureFacts (d : DefSite) (expVal : Expr) (eqName : Name) (xs : Array Expr) : TermElabM Unit := do
+  let declName := d.declName
+  let short := d.short
+  let nameStx := d.nameStx
+  let varTypes := d.varTypes
+  let gvs := d.gvs
+  let expName := d.expName
+  let body := d.body
+  let expT := d.expT
+  let gcn := d.gcn
+  -- `f.exp_denoteM` for effectful callers, `pure (f x y).run`, and `f.exp_denote`.
+  do
+    let isPureEq ← mkEq (mkApp4 (mkConst ``Exp.isPure) fsigNil varTypes expT (gcn expName))
+      (mkConst ``Bool.true)
+    let nilB := mkApp (mkConst ``List.nil [0]) (mkConst ``Bool)
+    -- The kernel evaluates the shallow fold on the body alone, and each call site takes the
+    -- callee's `isPure` theorem.
+    let sitesPure? ← if gvs.isEmpty then sitesProof expVal `isPure else pure none
+    let pureNow ← if gvs.isEmpty then pure (Lean.mkConst ``Bool.false) else
+      withTransparency .all <| whnf (mkApp4 (mkConst ``Exp.isPure) fsigNil varTypes expT (gcn expName))
+    let isPurePrf ← if let some hS := sitesPure? then do
+        let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.isPureS) fsigNil varTypes expT (gcn expName))
+        addThm (declName ++ `isPure) isPureEq
+          (mkAppN (mkConst ``Exp.isPure_of_sites) #[fsigNil, varTypes, expT, gcn expName, nilB, h, hS])
+        pure (Lean.mkConst (declName ++ `isPure))
+      else if gvs.isEmpty || pureNow.isConstOf ``Bool.true then do
+        -- `f.isPure` for callers, which do not see the body of `f.exp`.
+        addThm (declName ++ `isPure) isPureEq (← mkExpectedTypeHint (mkApp2
+          (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)) isPureEq)
+        pure (gcn (declName ++ `isPure))
+      else do
+        -- Generic over an implementation, a callee's body is opaque, so its `g.isPure` lemma
+        -- from the interface is used and the other terms are unfolded. Then `f.isPure` is
+        -- added for callers.
+        let env ← getEnv
+        let ds := (#[expName] ++ (body.callees.filter fun (g : FnInfo) =>
+            !env.contains (g.declName ++ `isPure)).map (·.declName ++ `exp)).map mkCIdent
+        let ls ← (body.callees.filter fun (g : FnInfo) =>
+            env.contains (g.declName ++ `isPure)).mapM fun g =>
+          `(Lean.Parser.Tactic.simpLemma| $(mkCIdent (g.declName ++ `isPure)):ident)
+        let cl ← (body.callees.filter fun (g : FnInfo) =>
+            env.contains (g.declName ++ `isPure)).foldrM (fun g acc =>
+            `(tactic| first | apply $(mkCIdent (g.declName ++ `isPure)) | $acc:tactic))
+          (← `(tactic| fail))
+        let dls ← ds.mapM fun d => `(Lean.Parser.Tactic.simpLemma| $d:ident)
+        let tac ← `(tactic| (simp (config := { decide := true })
+          [$dls,*, Millipede.Exp.isPure, $(ls.toArray),*] <;> (repeat' apply And.intro) <;> $cl))
+        match ← tryProveE isPureEq tac with
+        | .ok p =>
+          addThm (declName ++ `isPure) isPureEq p
+          pure (gcn (declName ++ `isPure))
+        | .error m => throwErrorAt nameStx "`{short}` is not shown pure generically:\n{m}"
+
+    addPureDenotes declName short.toString (gcn expName) isPurePrf (mkAppN (gcn eqName) xs) xs
+
+
+/-- Add the simp-normal form `f` of the definition, with the equation that `f.exp` runs as `f` and the facts derived from it. -/
+def addNormalForm (d : DefSite) (expVal : Expr) : TermElabM Unit := do
+  let opts ← getOptions
+  let nameStx := d.nameStx
+  let doc? := d.doc?
+  let declName := d.declName
+  let short := d.short
+  let params := d.params
+  let body := d.body
+  let gvs := d.gvs
+  let isPure := d.isPure
+  let varTypes := d.varTypes
+  let info0 := d.info0
+  let expName := d.expName
+  let doNf := d.doNf
+  let expSTy := d.expSTy
+  let gcn := d.gcn
+  let paramDecls := d.paramDecls
   -- The simp-normal form.
   let calleeLemmas := body.callees.map fun (g : FnInfo) =>
     if isPure then g.declName ++ `exp_run else g.declName ++ `exp_denoteM
@@ -5736,21 +6029,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       | none => mkApp4 (mkConst ``Exp.run) varTypes t e env
       | some oracle => mkApp5 (mkConst ``Exp.denoteM) oracle varTypes t e env
     let lhs := lhsOf expT (gcn expName)
-    let env1 ← getEnv
-    let mut callees : Array CalleeEq := #[]
-    let mut atCount : NameMap Nat := {}
-    let mut ats : Array (FnInfo × Expr) := #[]
-    for g in body.callees do
-      let eqN := if isPure then `exp_run else `exp_denoteM
-      unless env1.contains (g.declName ++ eqN) && env1.contains g.declName do continue
-      let c : CalleeEq := { exp := g.const `exp, fn := g.const .anonymous, eq := g.const eqN }
-      if callees.any (·.exp == c.exp) then continue
-      -- A generic callee at an implementation is called through its specialisation.
-      if ← atImplementation g then
-        let k := (atCount.find? g.declName).getD 0 + 1
-        atCount := atCount.insert g.declName k
-        ats := ats.push (g, ← specialiseCallee declName g c.fn k)
-      callees := callees.push c
+    let { eqs := callees, ats } ← calleeEqs d
     let (nf, prf) ← normalFormOfExp (← instantiateMVars expVal) callees (lhsOf expX) (lhsOf expT)
       (lemmas.filter fun n => !callees.any (·.eq.getAppFn.constName? == some n)) unfolds fun nf => do if enums.isEmpty then pure nf else
         Core.betaReduce (← deltaExpand nf fun n => enums.any (· ++ `mpMatch == n))
@@ -5769,50 +6048,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
     addThm eqName eqTy (← mkLambdaFVars xs prf)
     addDocStringCore eqName s!"The monadic view of `{short}.exp` is `{short}`."
     if isPure then
-      -- `f.exp_denoteM` for effectful callers, `pure (f x y).run`, and `f.exp_denote`.
-      do
-        let isPureEq ← mkEq (mkApp4 (mkConst ``Exp.isPure) fsigNil varTypes expT (gcn expName))
-          (mkConst ``Bool.true)
-        let nilB := mkApp (mkConst ``List.nil [0]) (mkConst ``Bool)
-        -- The kernel evaluates the shallow fold on the body alone, and each call site takes the
-        -- callee's `isPure` theorem.
-        let sitesPure? ← if gvs.isEmpty then sitesProof expVal `isPure else pure none
-        let pureNow ← if gvs.isEmpty then pure (Lean.mkConst ``Bool.false) else
-          withTransparency .all <| whnf (mkApp4 (mkConst ``Exp.isPure) fsigNil varTypes expT (gcn expName))
-        let isPurePrf ← if let some hS := sitesPure? then do
-            let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.isPureS) fsigNil varTypes expT (gcn expName))
-            addThm (declName ++ `isPure) isPureEq
-              (mkAppN (mkConst ``Exp.isPure_of_sites) #[fsigNil, varTypes, expT, gcn expName, nilB, h, hS])
-            pure (Lean.mkConst (declName ++ `isPure))
-          else if gvs.isEmpty || pureNow.isConstOf ``Bool.true then do
-            -- `f.isPure` for callers, which do not see the body of `f.exp`.
-            addThm (declName ++ `isPure) isPureEq (← mkExpectedTypeHint (mkApp2
-              (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)) isPureEq)
-            pure (gcn (declName ++ `isPure))
-          else do
-            -- Generic over an implementation, a callee's body is opaque, so its `g.isPure` lemma
-            -- from the interface is used and the other terms are unfolded. Then `f.isPure` is
-            -- added for callers.
-            let env ← getEnv
-            let ds := (#[expName] ++ (body.callees.filter fun (g : FnInfo) =>
-                !env.contains (g.declName ++ `isPure)).map (·.declName ++ `exp)).map mkCIdent
-            let ls ← (body.callees.filter fun (g : FnInfo) =>
-                env.contains (g.declName ++ `isPure)).mapM fun g =>
-              `(Lean.Parser.Tactic.simpLemma| $(mkCIdent (g.declName ++ `isPure)):ident)
-            let cl ← (body.callees.filter fun (g : FnInfo) =>
-                env.contains (g.declName ++ `isPure)).foldrM (fun g acc =>
-                `(tactic| first | apply $(mkCIdent (g.declName ++ `isPure)) | $acc:tactic))
-              (← `(tactic| fail))
-            let dls ← ds.mapM fun d => `(Lean.Parser.Tactic.simpLemma| $d:ident)
-            let tac ← `(tactic| (simp (config := { decide := true })
-              [$dls,*, Millipede.Exp.isPure, $(ls.toArray),*] <;> (repeat' apply And.intro) <;> $cl))
-            match ← tryProveE isPureEq tac with
-            | .ok p =>
-              addThm (declName ++ `isPure) isPureEq p
-              pure (gcn (declName ++ `isPure))
-            | .error m => throwErrorAt nameStx "`{short}` is not shown pure generically:\n{m}"
-
-        addPureDenotes declName short.toString (gcn expName) isPurePrf (mkAppN (gcn eqName) xs) xs
+      addPureFacts d expVal eqName xs
     else
       let oracle := xs[0]!
       withLocalDeclD `w (mkConst ``World) fun w => do
@@ -5825,8 +6061,16 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
         addThm dName (← mkForallFVars (#[oracle, w] ++ pxs) (← mkEq den rhsD))
           (← mkLambdaFVars (#[oracle, w] ++ pxs) prfD)
         addDocStringCore dName s!"The denotation of `{short}.exp` is `{short}`."
-  addWfOk declName (mkApp4 (mkConst ``Exp.WfOk) fsigNil varTypes expT (gcn expName)) expName body.callees
-  -- The obligations, as `f.SafeGoal`, `f.safe` and `f.Safe`.
+
+/-- The statement of `f.SafeGoal`, the obligations of the definition under its `requires`. -/
+def safeGoalType (d : DefSite) : TermElabM Expr := do
+  let params := d.params
+  let varTypes := d.varTypes
+  let expName := d.expName
+  let expX := d.expX
+  let gcn := d.gcn
+  let paramDecls := d.paramDecls
+  let hasReq := d.hasReq
   let goalTy ← withLocalDeclD `oracle (mkConst ``Oracle) fun oracle =>
     withLocalDeclD `w (mkConst ``World) fun w =>
     withLocalDeclsDND paramDecls.toArray fun xs => do
@@ -5851,12 +6095,20 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       match hasReq with
       | false => withWf fun hw => mkForallFVars (#[oracle, w] ++ xs ++ hw) safe
       | true => do
-        let p ← reqOf xs
+        let p ← requiresOf d xs
         withLocalDeclD `h p fun h => withWf fun hw => mkForallFVars (#[oracle, w] ++ xs ++ #[h] ++ hw) safe
-  let goalName := declName ++ `SafeGoal
-  addDef goalName (mkSort .zero) goalTy (compile := false)
-  addDocStringCore goalName s!"The obligations of `{short}` (doc/design/obligations.md), under its \
-    `requires`."
+  return goalTy
+
+/-- A proof of `f.SafeGoal` from the totality of the body, when the body has no partial operation. -/
+def totalProof (d : DefSite) (expVal goalTy : Expr) : TermElabM (Option Expr) := do
+  let declName := d.declName
+  let short := d.short
+  let params := d.params
+  let gvs := d.gvs
+  let varTypes := d.varTypes
+  let expName := d.expName
+  let expX := d.expX
+  let gcn := d.gcn
   -- Without generic variables, the kernel evaluates the shallow fold on the body alone and each
   -- call site takes the callee's `total` theorem. A callee without one is not total.
   let totalEq? : Option Expr ← if gvs.isEmpty then do
@@ -5887,6 +6139,31 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
         mkLambdaFVars ys (mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, oracle, varTypes, expX,
           gcn expName, env, w, mkAppN (mkConst ``Exp.safe_of_total)
             #[fsigNil, fenvNil, oracle, varTypes, expX, gcn expName, tp, env, w]])
+  return totalPrf?
+
+/-- The outcome of the automatic attempt at the obligations of a definition. -/
+structure SafeAttempt where
+  /-- The proof of `f.SafeGoal`, or the goal the attempt left (empty when none was tried). -/
+  prf : Except String Expr
+  /-- Whether the proof came from a tactic, so that the kernel has not yet checked it. -/
+  viaTactic : Bool
+  /-- The goal that the tactic attempts, with the analyser's part removed. -/
+  mpGoal : Expr
+
+/-- Try to prove `f.SafeGoal` with the analyser and then the automation tactics, within their heartbeat budget. -/
+def attemptSafe (d : DefSite) (expVal goalTy : Expr) (totalPrf? : Option Expr) : TermElabM SafeAttempt := do
+  let opts ← getOptions
+  let declName := d.declName
+  let params := d.params
+  let body := d.body
+  let req? := d.req?
+  let gvs := d.gvs
+  let varTypes := d.varTypes
+  let expName := d.expName
+  let expX := d.expX
+  let hasReq := d.hasReq
+  let env0 ← getEnv
+  let autoSafe := mp.autoSafe.get opts
   let autoSafe := mp.autoSafe.get opts
   tac64Ref.set none
   -- The verified analyser runs first, and `mp_safe` gets what it leaves. The analyser evaluates
@@ -5947,6 +6224,157 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
                 #[Syntax.atom .none "mp_auto", mkNullNode, mkNullNode #[alts]]) then
               r := .ok p; break
           pure r
+  return { prf := prfE, viaTactic, mpGoal }
+
+/-- Tell the user that the obligations were not discharged, with the goal left and hints that fit it. -/
+def reportUnproved (d : DefSite) (att : SafeAttempt) (prfE : Except String Expr) : TermElabM Unit := do
+  let mpGoal := att.mpGoal
+  let opts ← getOptions
+  let stx := d.stx
+  let nameStx := d.nameStx
+  let declName := d.declName
+  let short := d.short
+  let autoSafe := mp.autoSafe.get opts
+  if autoSafe then
+    let left := match prfE with | .error m => if m.isEmpty then "" else s!"; left:\n{m}" | _ => ""
+    -- Lean's advice to raise `maxHeartbeats` does not apply to the attempt's own budget, which
+    -- `budgetHint` names.
+    let left := (left.replace "\n\nNote: Use `set_option maxHeartbeats <num>` to set the limit." "").replace
+      "\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command." ""
+    let loops := ((loopNamesExt.getState (← getEnv)).find? declName).getD #[]
+    let flags := ["returned", "returned value", "left the loop"]
+    let pat (ns : Array String) : String :=
+      "(" ++ ", ".intercalate ((ns.push "_").toList.map fun x => if flags.contains x then "_" else x) ++ ")"
+    -- Only when the goal left is about a loop's state.
+    let aboutLoop := loops.any fun ns => ns.any fun x => !flags.contains x && x != "_" &&
+      ((left.splitOn s!"\n{x} :").length > 1 || (left.splitOn s!"\n{x}' :").length > 1)
+    let invHint := if !aboutLoop then "" else
+      s!"\n(if they depend on the state of a loop, give an invariant per loop, in source order: \
+      `mp prove {short}.safe := by mp_auto invariants" ++
+      String.join (loops.toList.map fun ns => s!" · fun _ _ {pat ns} => …") ++ "`)"
+    -- When an obligation left is about `Word.max`, the first attempt is repeated with the
+    -- assumption that sizes are 64-bit, and the message suggests that `requires`.
+    let hint64 ← if (left.splitOn "Word.max").length ≤ 1 then pure "" else
+      match ← tac64Ref.get with
+      | none => pure ""
+      | some tac => do
+        let budget := mp.autoSafe.maxHeartbeats.get opts * 1000
+        let g64 := mkForall `hW64 .default (← mkEq (mkConst ``Word.max)
+          (toExpr (2 ^ 64 - 1 : Nat))) mpGoal
+        match ← withCurrHeartbeats <| withTheReader Core.Context
+            (fun c => { c with maxHeartbeats := budget }) <| tryProveE g64 tac with
+        | .ok _ => pure s!"\nthe obligations hold when sizes are 64-bit: if `{short}` needs \
+            that, add `Word.max = 2^64 - 1` to its `requires`"
+        | .error _ => pure ""
+    logInfoAt nameStx m!"the obligations of `{short}` were not discharged automatically; prove \
+    them with `mp prove {short}.safe := …` (the goal is `{short}.SafeGoal`){left}\
+    {keyStackHint left}{budgetHint short left}{pairHint stx[9] left}{invHint}{hint64}"
+
+/-- Add `f.safe`, `f.Safe` and the simp form `f.Safe'` used by callers. -/
+def addSafeDecls (declName short : Name) (info : FnInfo) (goalTy prf : Expr) (added := false) :
+    TermElabM Unit := do
+  let safeName := declName ++ `safe
+  unless added do addThm safeName goalTy prf
+  addDocStringCore safeName s!"The obligations of `{short}` hold (under its `requires`)."
+  -- `f.Safe : f.fn.Safe` or `f.fnRef.Safe`, by matching the environment.
+  let gvs ← genVarsRef.get
+  let gcn (n : Name) : Expr := mkAppN (mkConst n) gvs
+  let bundle := if info.isRef then declName ++ `fnRef else declName ++ `fn
+  let noEnv := mkLambda `_ .default (mkConst ``Oracle) fenvNil
+  let safeTy ← if info.isRef then do
+      let (_, os) := info.psOs
+      pure (mkAppN (mkConst ``FnRef.Safe) #[fsigNil, tyList info.psOs.1, tyList os, info.ret.toTy,
+        gcn bundle, noEnv])
+    else pure (mkAppN (mkConst ``Fn.Safe) #[fsigNil, tyList info.psOs.1, info.ret.toTy,
+      gcn bundle, noEnv])
+  let n := info.params.size
+  let names : List (TSyntax `term) :=
+    (List.range n).map fun i => ⟨(mkIdent (Name.mkSimple s!"x{i}")).raw⟩
+  -- The pattern `.cons xₙ₋₁ (… (.cons x₀ .nil))`.
+  let pat ← names.foldlM (fun acc x => `(Millipede.Env.cons $x $acc)) (← `(Millipede.Env.nil))
+  let args : Array (TSyntax `term) := names.toArray
+  let safeS ← exprToSyntax (gcn safeName)
+  let tac ← `(tactic| (intro ω env w hw h; match env with | $pat:term => first
+    | exact $safeS ω w $args* h hw | exact $safeS ω w $args* hw | exact $safeS ω w $args* h
+    | exact $safeS ω w $args*))
+  match ← tryProveE safeTy tac with
+  | .ok p =>
+    addThm (declName ++ `Safe) safeTy p
+    addDocStringCore (declName ++ `Safe) s!"`{short}`'s bundle is safe under its `requires` \
+      (cited by callers)."
+    -- The form that callers' `mp_safe` uses as a simp lemma.
+    addSafeSimp declName (gcn (declName ++ `exp))
+      (if info.isRef then some (gcn (declName ++ `req)) else none)
+      fun ω env w hw h => mkAppN (gcn (declName ++ `Safe)) #[ω, env, w, hw, h]
+  | .error m => throwError "internal error: could not derive `{short}.Safe` from \
+    `{short}.safe`:\n{m}"
+
+
+/-- Elaborate `mp def`. -/
+def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
+  withDeepRecursion do
+  let doc? : Option (TSyntax ``Parser.Command.docComment) :=
+    if stx[0].getNumArgs == 1 then some ⟨stx[0][0]⟩ else none
+  let nameStx := stx[3]
+  let ns ← getCurrNamespace
+  let declName := ns ++ nameStx.getId
+  let short := nameStx.getId
+  if (← getEnv).contains declName then
+    throwErrorAt nameStx "`{declName}` is already declared"
+  flagRolesRef.set {}
+  cursorsRef.set #[]
+  viewRetRef.set none
+  let (params, ret, body, req?) ← (elabHeaderBody stx).run' 0
+  let view? := (← viewRetRef.get).map (·.1)
+  viewRetRef.set none
+  let ctx0 : Ctx := params.toList.reverse.map fun (x, t, _, _) => { name := x, ty := t }
+  -- A generic definition takes the variables it uses.
+  let allVars ← genVarsRef.get
+  if !allVars.isEmpty then
+    let (e0, _) ← emit ctx0 body
+    let tys := params.map (·.2.1.toTy) |>.push ret.toTy
+    genVarsRef.set (← includedGenVars (identsOf stx) (tys.push e0))
+  let gvs ← genVarsRef.get
+  withoutVars (allVars.filter (!gvs.contains ·)) do
+  let gIdx := gvs.filterMap allVars.idxOf?
+  let gcn (n : Name) : Expr := mkAppN (mkConst n) gvs
+  let opts ← getOptions
+  let doNf := mp.normalForm.get opts
+  if doNf then
+    if let some g := body.callees.find? (!·.hasNf) then
+      throwErrorAt nameStx "`{g.declName}` has no normal form (declared under \
+        `set_option mp.normalForm false`), so `{short}` cannot have one: set the option for \
+        `{short}` too"
+  let isPure := body.isPure
+  let isRef := params.any (·.2.2.1 != .own) || req?.isSome
+  let ctx : Ctx := params.toList.reverse.map fun (x, t, _, _) => { name := x, ty := t }
+  let varTypes := tyList ctx.tys
+  let info0 : FnInfo :=
+    { declName, params := params.map (fun (x, t, m, _) => (x, t, m)), ret, isPure, isRef,
+      hasSafe := false, hasNf := doNf, nGen := gvs.size, genArgs := gvs, genIdx := gIdx, view?,
+      isInline := mp.inlineDef.get opts }
+  let d : DefSite :=
+    { stx, nameStx, doc?, declName, short, params, ret, body, req?, gvs, isPure, isRef, ctx, varTypes,
+      info0, expName := declName ++ `exp, doNf }
+  let expName := d.expName
+  let gcn := d.gcn
+  let expT := d.expT
+  let expVal ← addExpTerms d
+  addSymsDecls d expVal
+  let (bundleName, wfLhs) ← addBundle d (← requiresFun d)
+  addWf d expVal bundleName wfLhs
+  addNormalForm d expVal
+  addWfOk declName (mkApp4 (mkConst ``Exp.WfOk) fsigNil varTypes expT (gcn expName)) expName body.callees
+  -- The obligations, as `f.SafeGoal`, `f.safe` and `f.Safe`.
+  let goalTy ← safeGoalType d
+  let goalName := declName ++ `SafeGoal
+  addDef goalName (mkSort .zero) goalTy (compile := false)
+  addDocStringCore goalName s!"The obligations of `{short}` (doc/design/obligations.md), under its \
+    `requires`."
+  let totalPrf? ← totalProof d expVal goalTy
+  let att ← attemptSafe d expVal goalTy totalPrf?
+  let prfE := att.prf
+  let viaTactic := att.viaTactic
   -- A proof found by `mp_safe` is checked by the kernel now, within its budget. What follows
   -- gets a fresh heartbeat count, since the attempts may have used most of the command's budget.
   let checked ← match prfE, viaTactic with
@@ -5962,82 +6390,10 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   | some prf =>
     withCurrHeartbeats <| addSafeDecls declName short info goalTy prf (added := checked)
   | none =>
-    if autoSafe then
-      let left := match prfE with | .error m => if m.isEmpty then "" else s!"; left:\n{m}" | _ => ""
-      -- Lean's advice to raise `maxHeartbeats` does not apply to the attempt's own budget, which
-      -- `budgetHint` names.
-      let left := (left.replace "\n\nNote: Use `set_option maxHeartbeats <num>` to set the limit." "").replace
-        "\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command." ""
-      let loops := ((loopNamesExt.getState (← getEnv)).find? declName).getD #[]
-      let flags := ["returned", "returned value", "left the loop"]
-      let pat (ns : Array String) : String :=
-        "(" ++ ", ".intercalate ((ns.push "_").toList.map fun x => if flags.contains x then "_" else x) ++ ")"
-      -- Only when the goal left is about a loop's state.
-      let aboutLoop := loops.any fun ns => ns.any fun x => !flags.contains x && x != "_" &&
-        ((left.splitOn s!"\n{x} :").length > 1 || (left.splitOn s!"\n{x}' :").length > 1)
-      let invHint := if !aboutLoop then "" else
-        s!"\n(if they depend on the state of a loop, give an invariant per loop, in source order: \
-        `mp prove {short}.safe := by mp_auto invariants" ++
-        String.join (loops.toList.map fun ns => s!" · fun _ _ {pat ns} => …") ++ "`)"
-      -- When an obligation left is about `Word.max`, the first attempt is repeated with the
-      -- assumption that sizes are 64-bit, and the message suggests that `requires`.
-      let hint64 ← if (left.splitOn "Word.max").length ≤ 1 then pure "" else
-        match ← tac64Ref.get with
-        | none => pure ""
-        | some tac => do
-          let budget := mp.autoSafe.maxHeartbeats.get opts * 1000
-          let g64 := mkForall `hW64 .default (← mkEq (mkConst ``Word.max)
-            (toExpr (2 ^ 64 - 1 : Nat))) mpGoal
-          match ← withCurrHeartbeats <| withTheReader Core.Context
-              (fun c => { c with maxHeartbeats := budget }) <| tryProveE g64 tac with
-          | .ok _ => pure s!"\nthe obligations hold when sizes are 64-bit: if `{short}` needs \
-              that, add `Word.max = 2^64 - 1` to its `requires`"
-          | .error _ => pure ""
-      logInfoAt nameStx m!"the obligations of `{short}` were not discharged automatically; prove \
-      them with `mp prove {short}.safe := …` (the goal is `{short}.SafeGoal`){left}\
-      {keyStackHint left}{budgetHint short left}{pairHint stx[9] left}{invHint}{hint64}"
+    reportUnproved d att prfE
   -- A generic function is registered with its variables abstracted, and instantiated at a use.
   let info := info.abstractGen gvs
   modifyEnv (registry.addEntry · (.fn info))
-where
-  /-- Add `f.safe`, `f.Safe` and the simp form `f.Safe'` used by callers. -/
-  addSafeDecls (declName short : Name) (info : FnInfo) (goalTy prf : Expr) (added := false) :
-      TermElabM Unit := do
-    let safeName := declName ++ `safe
-    unless added do addThm safeName goalTy prf
-    addDocStringCore safeName s!"The obligations of `{short}` hold (under its `requires`)."
-    -- `f.Safe : f.fn.Safe` or `f.fnRef.Safe`, by matching the environment.
-    let gvs ← genVarsRef.get
-    let gcn (n : Name) : Expr := mkAppN (mkConst n) gvs
-    let bundle := if info.isRef then declName ++ `fnRef else declName ++ `fn
-    let noEnv := mkLambda `_ .default (mkConst ``Oracle) fenvNil
-    let safeTy ← if info.isRef then do
-        let (_, os) := info.psOs
-        pure (mkAppN (mkConst ``FnRef.Safe) #[fsigNil, tyList info.psOs.1, tyList os, info.ret.toTy,
-          gcn bundle, noEnv])
-      else pure (mkAppN (mkConst ``Fn.Safe) #[fsigNil, tyList info.psOs.1, info.ret.toTy,
-        gcn bundle, noEnv])
-    let n := info.params.size
-    let names : List (TSyntax `term) :=
-      (List.range n).map fun i => ⟨(mkIdent (Name.mkSimple s!"x{i}")).raw⟩
-    -- The pattern `.cons xₙ₋₁ (… (.cons x₀ .nil))`.
-    let pat ← names.foldlM (fun acc x => `(Millipede.Env.cons $x $acc)) (← `(Millipede.Env.nil))
-    let args : Array (TSyntax `term) := names.toArray
-    let safeS ← exprToSyntax (gcn safeName)
-    let tac ← `(tactic| (intro ω env w hw h; match env with | $pat:term => first
-      | exact $safeS ω w $args* h hw | exact $safeS ω w $args* hw | exact $safeS ω w $args* h
-      | exact $safeS ω w $args*))
-    match ← tryProveE safeTy tac with
-    | .ok p =>
-      addThm (declName ++ `Safe) safeTy p
-      addDocStringCore (declName ++ `Safe) s!"`{short}`'s bundle is safe under its `requires` \
-        (cited by callers)."
-      -- The form that callers' `mp_safe` uses as a simp lemma.
-      addSafeSimp declName (gcn (declName ++ `exp))
-        (if info.isRef then some (gcn (declName ++ `req)) else none)
-        fun ω env w hw h => mkAppN (gcn (declName ++ `Safe)) #[ω, env, w, hw, h]
-    | .error m => throwError "internal error: could not derive `{short}.Safe` from \
-      `{short}.safe`:\n{m}"
 
 /-- The slice and cursor parameters of an `mp def` command, each with whether it is a cursor and
 the syntax of its element type. -/
@@ -6184,7 +6540,7 @@ def elabMpProveSafe (stx : Syntax) : CommandElabM Unit := do
   let prf ← instantiateMVars prf
   if prf.hasMVar || prf.hasSorry then throwErrorAt stx[5] "the proof is incomplete"
   let info := { info with hasSafe := true }
-  elabMpDefCore.addSafeDecls info.declName info.declName info goalTy prf
+  addSafeDecls info.declName info.declName info goalTy prf
   modifyEnv (registry.addEntry · (.fn (info.abstractGen gvs)))
 
 /-- Whether a type is that of a byte slice parameter, `[U8]` or `[UInt8]`. -/
