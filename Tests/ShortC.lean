@@ -81,7 +81,7 @@ def optPick : Exp [] [.u8] .bool := scPass.run pick.exp
 
 /-! ## The cost models -/
 
-#guard scCostOk X64.costModel && scCostOk A64.costModel && scCostOk RV64.costModel && scCostOk (CostModel.const 1)
+#guard scCostOk X64.costModel && scCostOk (CostModel.const 1)
 
 /-- A cost model whose conditional costs more than a `let` and a primitive. -/
 def iteCostModel : CostModel := { X64.costModel with ite := X64.costModel.let_ + X64.costModel.prim + 1 }
@@ -107,7 +107,6 @@ mp def scStep (r : &mut UInt64) : Unit := do
 mp program scProg (root : UInt64) init scInit step scStep
 
 #guard (compileWith { opt := Opt.Config.all, fallback := false } scProg x64Linux).toBool
-#guard (compileWith { opt := Opt.Config.all, fallback := false } scProg arm64Linux).toBool
 
 /-! ## A seeded bug -/
 

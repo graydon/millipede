@@ -337,7 +337,7 @@ C
     [ "$got" = "|exit 42" ] || echo "FAIL[c-memparam]: '$got', expected exit 42"
   fi
   # 4. C: C calls the entry of a compiled program
-  for arch in x64 a64; do
+  for arch in x64; do
     entry=$(cat "$d/hello-$arch.entry")
     printf 'extern void %s(void) __attribute__((noreturn));\nvoid _start(void) { %s(); }\n' \
       "$entry" "$entry" > "$d/start-$arch.c"
@@ -384,8 +384,8 @@ if [ -n "$out" ]; then
   echo "$out"; fail=1
 else
   note "$(ls "$base"/*.o | wc -l) objects: readelf and llvm-readobj accept them, the model and the Python reader read each as the object written, and the section flags are those of GNU as"
-  note "hello, sum, revchunks: GNU ld and ld.lld executables behave as Millipede's own (x64 and arm64)"
-  note "C: Millipede code calls c_add (exit 42), C calls a module's add2 through its stub (exit 42, x64), mix3(1, 2, 3) of a source module (exit 123, x64), no stub for memMix, which has an array parameter (a C link against it fails), and wordMix(4, 2) through its stub (exit 42, x64), and a C _start calls hello's entry (both machines)"
+  note "hello, sum, revchunks: GNU ld and ld.lld executables behave as Millipede's own (x64)"
+  note "C: Millipede code calls c_add (exit 42), C calls a module's add2 through its stub (exit 42, x64), mix3(1, 2, 3) of a source module (exit 123, x64), no stub for memMix, which has an array parameter (a C link against it fails), and wordMix(4, 2) through its stub (exit 42, x64), and a C _start calls hello's entry (x64)"
 fi
 
 if [ "$selftest" = 1 ]; then

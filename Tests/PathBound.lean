@@ -50,9 +50,6 @@ def withinSteps (o : Compile.Options) (t : Target) (oracle : Oracle) (p : Progra
 
 #guard [noOpt, {}].all fun o => programs.all fun (_, p) =>
   withinSteps o x64Linux oracle0 p 1 1 && withinSteps o x64Linux histOracle p 1 1
-#guard [noOpt, {}].all fun o => programs.all fun (_, p) =>
-  withinSteps o arm64Linux oracle0 p 1 1 && withinSteps o arm64Linux histOracle p 1 1
 #guard [noOpt, {}].all fun o => !(programs.all fun (_, p) => withinSteps o x64Linux histOracle p 1 8)
-#guard [noOpt, {}].all fun o => !(programs.all fun (_, p) => withinSteps o arm64Linux histOracle p 1 4)
 
 end Millipede.Tests.PathBound

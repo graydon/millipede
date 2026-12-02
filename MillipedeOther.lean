@@ -2,6 +2,7 @@ module
 
 
 public import Millipede
+public import Millipede.Top.CompileOther
 public import Millipede.Target.A64.SelectProof
 public import Millipede.Top.SoundA64
 public import Millipede.Top.SoundRV64
@@ -46,6 +47,12 @@ public import Tests.A64Abi
 public import Tests.RV64Abi
 public import Tests.WinLen
 public import Tests.TopA64
+public import Tests.A64Select
+public import Tests.Differential.A64Mutants
+public import Tests.Differential.RV64Mutants
+public import Tests.Differential.LoaderA64
+public import Millipede.Top.LedgerOther
+public import Millipede.Object.ModuleA64
 
 /-! The targets other than x64 Linux: the soundness theorems, proofs and tests of the arm64,
 RV64, Windows and macOS backends. `scripts/check.sh` does not build this library;

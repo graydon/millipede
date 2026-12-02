@@ -34,7 +34,7 @@ as the model `ptServe` does, and `phandle`, which calls the generated parser and
 meets `Serve.Handled` by `Handled.of_contracts`. The theorem proved once for every such server,
 `Serve.refines_events`, then gives its trace for every oracle (`ptsrv_events`): the reads, a write
 of `Fmt.write prespFmt` of the model's answer to each request that `Fmt.parse preqFmt` decodes,
-and the exit. Building this file writes `.lake/ptsrv-x64` and `.lake/ptsrv-a64`, which
+and the exit. Building this file writes `.lake/ptsrv-x64`, which
 `scripts/check/format-check.sh` runs against a reference written in Python.
 -/
 
@@ -381,7 +381,6 @@ mp program ptsrv (root : PSrv) init pInit step pStep invariant PInv
 example : ptsrv.Safe := ptsrv.safe
 
 #mp_compile ptsrv ".lake/ptsrv-x64"
-#mp_compile ptsrv ".lake/ptsrv-a64" "arm64-linux"
 
 /-! ## The trace -/
 

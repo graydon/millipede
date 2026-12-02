@@ -1,10 +1,10 @@
 module
 
 public import Millipede.Meta.MpDef
-public import Tests.A64Select
+public import Tests.Select
 public import Millipede.Opt.Rules
 meta import Millipede.Meta.MpDef
-meta import Tests.A64Select
+meta import Tests.Select
 meta import Millipede.Opt.Rules
 
 @[expose] public section
@@ -28,7 +28,7 @@ functions that the suite expects to be refused.
 
 namespace Millipede.Tests.Usize
 
-open Millipede Millipede.Tests.Core Millipede.Tests.Select Millipede.Tests.A64Select
+open Millipede Millipede.Tests.Core Millipede.Tests.Select
 
 /-! ## Arithmetic, comparisons and conversions -/
 
@@ -85,15 +85,14 @@ example := @conv.safe
 example := @sumRange.safe
 example := @sumFrom3.safe
 
-/-! ## Runs on both machines
+/-! ## Runs on the machine
 
-Each function runs on the x64 and arm64 models, and its result bytes are the encoding of the
-Lean function's value. The environment lists the arguments last first. -/
+Each function runs on the x64 model, and its result bytes are the encoding of the Lean function's
+value. The environment lists the arguments last first. -/
 
-/-- The x64 and arm64 runs give the encoding of `v`. -/
+/-- The x64 run gives the encoding of `v`. -/
 def runsGive {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) (v : t.carrier) : Bool :=
-  (x64Run 5 oracle0 e env 100000).map (·.1) == some (Data.encodeBytes v) &&
-    (a64Run oracle0 e env 100000).map (·.1) == some (Data.encodeBytes v)
+  (x64Run 5 oracle0 e env 100000).map (·.1) == some (Data.encodeBytes v)
 
 #guard runsGive mid.exp (.cons (10 : Word) (.cons (4 : Word) .nil)) ((7 : Word), ())
 #guard runsGive area.exp (.cons (40 : Word) (.cons (30 : Word) .nil)) ((4 : Word), ())

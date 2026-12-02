@@ -215,7 +215,7 @@ def sameFront (e : Entry) (o : Compile.Options) (t : Target) : Bool :=
   (e.front o t).cands.map (fun c => (c.1.on, c.2.get)) ==
     (Compile.front o e.prog t).cands.map (fun c => (c.1.on, c.2.get))
 
-#guard Examples.registry.all fun e => sameFront e {} x64Linux && sameFront e {} arm64Linux
+#guard Examples.registry.all fun e => sameFront e {} x64Linux
 
 -- the instances `reqspool` and `reqsbump` of a generic `mp program` get their libraries at the entry
 #guard ["reqspool", "reqsbump"].all fun n => (Examples.registry.find? (·.name == n)).any (·.lib.isSome)
@@ -439,7 +439,7 @@ mp program wProg (root : UInt64) init wInit step wStep
 /-- The driver's entry of `wProg`. -/
 def wEntry : Entry := mp_entry% "wprog" "" wProg
 
-#guard sameFront wEntry {} x64Linux && sameFront wEntry {} arm64Linux
+#guard sameFront wEntry {} x64Linux
 #guard sameFront wEntry { opt := { on := ["inline"] } } x64Linux
 #guard sameFront wEntry { opt := { on := ["inline", "dce"] } } x64Linux
 

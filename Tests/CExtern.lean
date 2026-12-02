@@ -108,7 +108,6 @@ with no stack use adds one word for the return address that `call` pushes, and `
 program without a bound. -/
 
 #guard pMem.stackBound X64.frameModel = some (pZero.stackBytes X64.frameModel + 56)
-#guard pMem.stackBound A64.frameModel = some (pZero.stackBytes A64.frameModel + 56)
 #guard pLen.stackBound X64.frameModel = none
 #guard pMem.cExts = [("memchr", { cost := some (.add (.const 40) (.len 0 "s")), stack := some 64 })]
 
@@ -275,10 +274,9 @@ info: program Millipede.Tests.CExtern.pLen
                   work unbounded: no declared cost for strlen
                   stack unbounded: no declared stack for strlen
   code            not compiled: select: a call of the C function strlen, which only the system linker resolves, so the program compiles only to an object
-  arm64           stack unknown (a C function declares no stack), each step ≤ 137 instructions (A64.costModel); code not compiled: select: a call of the C function strlen: calls of C functions are compiled only for x64
 safe for sizes of bits: none proved
-functions (stack ≤ bytes under X64.frameModel / A64.frameModel, per target; obligations; contract)
-  Millipede.Tests.CExtern.lStep: stack x64 unknown, arm64 unknown; obligations open; contract none
+functions (stack ≤ bytes under X64.frameModel; obligations; contract)
+  Millipede.Tests.CExtern.lStep: stack x64 unknown; obligations open; contract none
 -/
 #guard_msgs (substring := true) in
 #mp_report pLen

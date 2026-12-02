@@ -1,10 +1,8 @@
 module
 
 public import Millipede.Target.A64.Exec
-public import Millipede.Target.A64.Select
 public import Tests.A64
 meta import Millipede.Target.A64.Exec
-meta import Millipede.Target.A64.Select
 meta import Tests.A64
 
 @[expose] public section

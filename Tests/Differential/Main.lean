@@ -21,10 +21,7 @@ public import Tests.Differential.Cost
 public import Tests.Differential.Harness
 public import Tests.Differential.Mutants
 public import Tests.Select
-public import Tests.Differential.A64Mutants
-public import Tests.Differential.RV64Mutants
 public import Tests.Differential.X64RegMutants
-public import Tests.Differential.LoaderA64
 public import Tests.RaStats
 meta import Tests.Differential.Funcs
 meta import Tests.Rand
@@ -47,10 +44,7 @@ meta import Tests.Differential.Cost
 meta import Tests.Differential.Harness
 meta import Tests.Differential.Mutants
 meta import Tests.Select
-meta import Tests.Differential.A64Mutants
-meta import Tests.Differential.RV64Mutants
 meta import Tests.Differential.X64RegMutants
-meta import Tests.Differential.LoaderA64
 meta import Tests.RaStats
 
 @[expose] public section
@@ -84,8 +78,6 @@ The main commands are these:
 * `differential cost <dir> [tag]` builds the programs of the cost regression of `Cost.lean`.
 * `differential probe <dir> <name> <args…>` writes a program that exits with the function's value,
   as an aid to debugging.
-* `differential loader-a64 <dir> [seed]` writes an arm64 image and the loader model's facts about
-  its start, for `scripts/targets/loader-a64.sh`.
 -/
 
 namespace Millipede.Tests.Differential
@@ -175,8 +167,8 @@ def showCase (f : TestFn) (xs : List UInt64) : String :=
   s!"{f.name} {xs} expected {f.ref xs}"
 
 /-- The compiler options that the environment selects. `MP_REGALLOC` is unset for each target's
-default number of preserved register locations (`X64.kDefault`, `A64Reg.kDefault`) or a number
-`k` of them, at most 5 on x64 and 9 on arm64. `MP_ABI=0` selects calls under the caller-saves
+default number of preserved register locations (`X64.kDefault`) or a number `k` of them, at most
+5. `MP_ABI=0` selects calls under the caller-saves
 convention instead of the standard one (`Compile.Options.abi`), and `MP_S4ORDER=caller` / `callee`
 makes the allocator try the caller-saved locations first / last for every value
 (`Compile.Options.callerFirst`; `web`: first for the values live across no call; unset: last, the
@@ -204,17 +196,15 @@ def envOpts : IO Compile.Options := do
 def compileEnv (p : Program) (t : Target) : IO (Except String ByteArray) := do
   return compileWith (← envOpts) p t
 
-/-- The name of the Linux target that `MP_TARGET` names among x64, arm64 and RV64, `x64-linux` when
-it is unset; any other value is refused. -/
-def envLinuxName : IO String := do
+/-- The name of the target that `MP_TARGET` names, `x64-linux` when it is unset; any other value
+is refused. -/
+def envTargetName : IO String := do
   match Target.ofOption (← IO.getEnv "MP_TARGET") with
-  | .ok t => return if t.name == arm64Linux.name || t.name == rv64Linux.name then t.name
-      else x64Linux.name
+  | .ok t => return t.name
   | .error e => throw (IO.userError e)
 
-/-- The Linux target of that name. -/
-def linuxOf (n : String) : Target :=
-  if n == arm64Linux.name then arm64Linux else if n == rv64Linux.name then rv64Linux else x64Linux
+/-- The target of that name. -/
+def targetOf (n : String) : Target := (Target.ofName? n).getD x64Linux
 
 /-- The oracle of Linux running a program on the file `inp`: `read` returns the next bytes, at most
 the capacity, and `write` reports every byte written. -/
@@ -293,7 +283,7 @@ def cmdGen (dir name : String) (rest : List String) : IO UInt32 := do
 def cmdFires : IO UInt32 := do
   -- for each function, the Core passes that each lower the Core cost of its first test program
   -- on their own; scripts/check/opt-compare.sh samples functions where each pass fires
-  let t := linuxOf (← envLinuxName)
+  let t := targetOf (← envTargetName)
   for f in allFuncs do
     let p := f.program
     let cost (q : Program) := q.init.cost t.costModel .nil .copy + q.step.cost t.costModel .nil q.stepHb
@@ -330,7 +320,7 @@ def cmdMembuf (file : String) : IO UInt32 := do
 def cmdCost (dir : String) (only : List String) : IO UInt32 := do
   -- the programs of the cost regression, each written to `<dir>/cost.<tag>.elf`
   IO.FS.createDirAll dir
-  let t := linuxOf (← envLinuxName)
+  let t := targetOf (← envTargetName)
   for (tag, prog) in costProgs do
    if only.isEmpty || only.contains tag then
     match ← compileEnv prog t with
@@ -349,7 +339,7 @@ def cmdIo (dir : String) (rest : List String) : IO UInt32 := do
   -- the program of `IoTest.lean` that reads, processes and writes, as `<dir>/io.elf` and
   -- `<dir>/io.script`; `differential io <dir> <mutant>` compiles it with a seeded bug
   IO.FS.createDirAll dir
-  let t := linuxOf (← envLinuxName)
+  let t := targetOf (← envTargetName)
   let o ← envOpts
   let comp : Except String ByteArray :=
     match rest with
@@ -390,8 +380,7 @@ def cmdTime : IO UInt32 := do
   let t0 ← IO.monoMsNow
   let mut n := 0
   for p in ps do
-    for t in [x64Linux, arm64Linux] do
-      if (compileWith o p t).toBool then n := n + 1
+    if (compileWith o p x64Linux).toBool then n := n + 1
   let t1 ← IO.monoMsNow
   let mut c := 0
   for P in lins do
@@ -402,7 +391,7 @@ def cmdTime : IO UInt32 := do
     let (P', maps, _) := RegAlloc.Alloc.allocate { k := 0 } P
     if RegAlloc.check P P' maps then c := c + 1
   let t3 ← IO.monoMsNow
-  IO.println s!"programs {ps.length}, compiled {n}: compile (both targets) {t1 - t0} ms; allocate {t2 - t1} ms; allocate + check {t3 - t2} ms ({c})"
+  IO.println s!"programs {ps.length}, compiled {n}: compile {t1 - t0} ms; allocate {t2 - t1} ms; allocate + check {t3 - t2} ms ({c})"
   return 0
 
 /-- `differential rastats` prints the register allocator's statistics for each test program. -/
@@ -427,7 +416,7 @@ def cmdRefuse : IO UInt32 := do
   -- each construct outside the pipeline's fragment must be refused with an error
   let mut bad := false
   for f in refusedFuncs ++ refusedPtrFuncs ++ refusedSliceFuncs ++ refusedInPlaceFuncs do
-    match ← compileEnv f.program (linuxOf (← envLinuxName)) with
+    match ← compileEnv f.program (targetOf (← envTargetName)) with
     | .error e =>
       -- a refusal of the pipeline naming the construct, not some other failure
       if (e.splitOn "lower").length < 2 then
@@ -470,7 +459,7 @@ def cmdBudgets (name input : String) : IO UInt32 := do
   match Examples.registry.find? (·.name == name) with
   | none => IO.eprintln s!"unknown program {name}"; return 2
   | some e =>
-    let t := linuxOf (← envLinuxName)
+    let t := targetOf (← envTargetName)
     let costModel := t.costModel
     let inp := (← IO.FS.readBinFile input).toList
     let oracle := inputOracle inp
@@ -516,55 +505,6 @@ def main (args : List String) : IO UInt32 := do
     for f in memFuncs do IO.println f.name
     return 0
   | ["genmut", dir, mt, name] => cmdGenmut dir mt name
-  | ["list-a64-mutants"] =>
-    for m in a64Mutants do IO.println m.name
-    return 0
-  | ["list-a64-mutant-funcs", mt] =>
-    match a64Mutants.find? (·.name == mt) with
-    | some m => for f in m.funcs do IO.println f
-                return 0
-    | none => IO.eprintln s!"unknown arm64 mutant {mt}"; return 2
-  | ["genmut-a64", dir, mt, name] =>
-    match a64Mutants.find? (·.name == mt), allFuncs.find? (·.name == name) with
-    | some m, some f =>
-      IO.FS.createDirAll dir
-      let o ← envOpts
-      let ok ← genHarness (compileA64Mut m · o) dir 1000000 f f.step
-      return if ok then 0 else 1
-    | _, _ => IO.eprintln "usage: differential genmut-a64 <dir> <mutant> <function>"; return 2
-  | ["list-rv64-mutants"] =>
-    for m in rv64Mutants do IO.println m.name
-    return 0
-  | ["list-rv64-mutant-funcs", mt] =>
-    match rv64Mutants.find? (·.name == mt) with
-    | some m => for f in m.funcs do IO.println f
-                return 0
-    | none => IO.eprintln s!"unknown RV64 mutant {mt}"; return 2
-  | ["genmut-rv64", dir, mt, name] =>
-    match rv64Mutants.find? (·.name == mt), allFuncs.find? (·.name == name) with
-    | some m, some f =>
-      IO.FS.createDirAll dir
-      let o ← envOpts
-      let ok ← genHarness (compileRV64Mut m · o) dir 1000000 f f.step
-      return if ok then 0 else 1
-    | _, _ => IO.eprintln "usage: differential genmut-rv64 <dir> <mutant> <function>"; return 2
-  | ["list-areg-mutants"] =>
-    for m in aregMutants do IO.println m.name
-    return 0
-  | ["list-areg-mutant-funcs", mt] =>
-    match aregMutants.find? (·.name == mt) with
-    | some m => for f in m.funcs do IO.println f
-                return 0
-    | none => IO.eprintln s!"unknown register-selector mutant {mt}"; return 2
-  | ["genmut-areg", dir, mt, name] =>
-    -- a register-selector mutant in the configuration that the environment selects
-    match aregMutants.find? (·.name == mt), allFuncs.find? (·.name == name) with
-    | some m, some f =>
-      IO.FS.createDirAll dir
-      let o ← envOpts
-      let ok ← genHarness (compileARegMut o m ·) dir 1000000 f f.step
-      return if ok then 0 else 1
-    | _, _ => IO.eprintln "usage: differential genmut-areg <dir> <mutant> <function>"; return 2
   | ["list-xreg-mutants"] =>
     for m in xregMutants do IO.println m.name
     return 0
@@ -587,9 +527,6 @@ def main (args : List String) : IO UInt32 := do
   | ["refuse"] => cmdRefuse
   | "probe" :: dir :: name :: rest => cmdProbe dir name rest
   | ["budgets", name, input] => cmdBudgets name input
-  | "loader-a64" :: dir :: rest =>
-    -- the arm64 loader model's start, to compare with the kernel's
-    loaderA64 dir (rest.headD "")
   | ["show", name, idx] =>
     match allFuncs.find? (·.name == name), idx.toNat? with
     | some f, some i =>

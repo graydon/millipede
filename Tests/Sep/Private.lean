@@ -85,9 +85,9 @@ def foldOk (c : Mod.Copies) : Bool := Mod.foldCheck low (Mod.combined (unitsOf c
   funs := copies.lowered.tab.funs.map fun f =>
     if f.name == keepCopy then { f with frame := f.frame + 1 } else f } } }
 
-/-- info: [true, true] -/
+/-- info: [true] -/
 #guard_msgs in
-#eval [x64Linux, arm64Linux].map fun t =>
+#eval [x64Linux].map fun t =>
   (compileModular noInl Modular.modOfName topMod [] C.prog t).toBool
 
 end Millipede.Tests.Sep.Private

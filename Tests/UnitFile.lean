@@ -16,9 +16,9 @@ the reader refuses an empty file, a file of another format, a truncated file, a 
 after the unit, an unknown version and a string that is not UTF-8, each with its message.
 
 `unitProg` is a program that exists only here. Building this file writes its unit file
-`.lake/test-unitfile-prog.mpu` with `#mp_emit` and its images `.lake/test-unitfile-prog-x64` and
-`.lake/test-unitfile-prog-a64` with `#mp_compile`. `scripts/check/unit-check.sh` compiles the unit
-file with `mpc`, requires the bytes of these images, and runs them. `#mp_emit` refuses a program
+`.lake/test-unitfile-prog.mpu` with `#mp_emit` and its image `.lake/test-unitfile-prog-x64` with
+`#mp_compile`. `scripts/check/unit-check.sh` compiles the unit file with `mpc`, requires the bytes
+of this image, and runs it. `#mp_emit` refuses a program
 without a proof of its safety and an unknown target, as `#mp_compile` does.
 -/
 
@@ -51,16 +51,13 @@ theorem unitProg.safe : unitProg.Safe := Program.safe_of_total _ (by decide) (by
 #guard_msgs (drop info) in
 #mp_compile unitProg ".lake/test-unitfile-prog-x64"
 
-#guard_msgs (drop info) in
-#mp_compile unitProg ".lake/test-unitfile-prog-a64" "arm64-linux"
-
 /-- info: true -/
 #guard_msgs in
 #eval show IO Bool from do
   let .ok u ← CompUnit.readFile ".lake/test-unitfile-prog.mpu" | return false
   return u.name == "Millipede.Tests.UnitFile.unitProg" &&
     u.safeThm == "Millipede.Tests.UnitFile.unitProg.safe" &&
-    u.secs.map (·.target) == ["x64-linux", "arm64-linux", "x64-windows", "arm64-macos", "rv64-linux"] && u.externs == ["write", "exit"]
+    u.secs.map (·.target) == ["x64-linux"] && u.externs == ["write", "exit"]
 
 /-! ## Refusals of `#mp_emit` -/
 
@@ -71,7 +68,7 @@ def noSafe : Program := unitProg
 #guard_msgs in
 #mp_emit noSafe ".lake/test-unitfile-nosafe.mpu"
 
-/-- error: unknown target 'arm65' (known: x64-linux, arm64-linux, x64-windows, arm64-macos, rv64-linux) -/
+/-- error: unknown target 'arm65' (known: x64-linux) -/
 #guard_msgs in
 #mp_emit unitProg ".lake/test-unitfile-arm65.mpu" "arm65"
 

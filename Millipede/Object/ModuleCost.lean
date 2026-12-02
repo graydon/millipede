@@ -318,30 +318,6 @@ theorem Run.x64_budget (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   refine ⟨?_, R.funsOk Q0 _ fun V lv i i' renumbering fn H n x pc hx => x64_instrs_ren _ _ _ H n hx pc⟩
   rw [hv]; exact decide_eq_true hle
 
-/-- On arm64, the allocated program the modules make together passes the budget check with the
-modules' potentials, when the module that holds the entry comes last. -/
-theorem Run.a64_budget (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
-    (hmain : Q0.main + 1 = (funsP srcs pss).length) {s : Src} (hlast : srcs.getLast? = some s)
-    (ht : s.top.isSome = true) :
-    Sel.budgetOk (RegAlloc.A64Reg.counts (Compile.a64K o) (Compile.a64C o) o.selA64
-      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) A64.costModel { Q0 with funs := funsP srcs pss }
-      (potG srcs pss) = true := by
-  have hfar : A64.farProg { Q0 with funs := funsP srcs pss } = false := by
-    simp only [A64.farProg, List.any_eq_false, decide_eq_true_eq, Nat.not_lt]
-    exact fun f hf => R.frame_le hf
-  rw [R.live_of Q0 (by omega)]
-  simp only [Sel.budgetOk, Bool.and_eq_true]
-  obtain ⟨v, hv, hle⟩ := R.entryOk Q0 hmain hlast ht
-    ((RegAlloc.A64Reg.counts (Compile.a64K o) (Compile.a64C o) o.selA64 (some (liveP srcs pss))).entry
-      { Q0 with funs := funsP srcs pss })
-    (fun V lv renumbering fn n H hg => by
-      simp only [a64Tgt, RegAlloc.A64Reg.counts, Sel.calleeFrame, Sel.calleeFn_eq H.self, H.self,
-        Option.map_some, Option.getD_some, ← H.frame, Sel.calleeFn_eq (P := { Q0 with funs := funsP srcs pss }) hg,
-        leafRa_renN, hg, H.abiSaveList_eq])
-  refine ⟨?_, R.funsOk Q0 _ fun V lv i i' renumbering fn H n x pc hx =>
-    a64_instrs_ren _ _ _ H hfar n hx pc⟩
-  rw [hv]; exact decide_eq_true hle
-
 end Millipede.Mod
 
 namespace Millipede.Mod

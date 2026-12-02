@@ -69,6 +69,5 @@ def programs : List (Program × Oracle) :=
     [(Examples.revProg, Tests.Top.abcOracle)]
 
 #guard programs.all fun (p, oracle) => imageOk x64Linux p oracle
-#guard programs.all fun (p, oracle) => imageOk arm64Linux p oracle
 
 end Millipede.Tests.StackRatio

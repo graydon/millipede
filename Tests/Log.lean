@@ -201,12 +201,9 @@ open Millipede.Tests.RevChunks (chunks written exited)
 #guard written (logProg.events (chunks [(List.range 17).map (·.toUInt8)]) 3) = []
 
 #guard (compile logProg x64Linux).toBool
-#guard (compile logProg arm64Linux).toBool
 
 #guard_msgs (drop info) in
 #mp_compile logProg ".lake/test-log"
 
-#guard_msgs (drop info) in
-#mp_compile logProg ".lake/test-log-a64" "arm64-linux"
 
 end Millipede.Tests.Log

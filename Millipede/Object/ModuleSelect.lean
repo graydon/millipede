@@ -298,51 +298,6 @@ theorem Run.x64_block (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   · rw [← atM_own srcs m s j, ← M.base]
     exact R.fwd_callee hs ho hp (by omega)
 
-theorem a64_entry_ren (f g : String → String) (l : List A64.Instr) :
-    (A64.ops l).map (Asm.WSI.ren f) = (A64.ops l).map (Asm.WSI.ren g) := by
-  simp
-
-/-- No allocated function of the modules is far on arm64. -/
-theorem Run.a64_far (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog) :
-    A64.farProg { Q0 with funs := funsP srcs pss } = false := by
-  simp only [A64.farProg, List.any_eq_false, decide_eq_true_eq, Nat.not_lt]
-  exact fun f hf => R.frame_le hf
-
-/-- On arm64, the block of a module's allocated functions in the program the modules make together
-is selected, and each function and buffer selected from it is, after renaming into the names of
-the linked program, one that the module selected, renamed by the module's renaming. -/
-theorem Run.a64_block (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
-    (hmain : Q0.main < (funsP srcs pss).length) {m : Nat} {s : Src} {out : Out} {ps : Passes}
-    (hs : srcs[m]? = some s) (ho : outs[m]? = some out) (hp : pss[m]? = some ps)
-    {sel : List (Asm.Fn A64.arch × List (String × List UInt8))}
-    (hsel : (ps.p.zipIdx out.imports.length).mapM
-      (fun x => Sel.selFn (selOf (a64Tgt o) out ps) (viewP out ps) x.2 x.1) = .ok sel) :
-    ∃ fs ds, Sel.selFns (RegAlloc.A64Reg.selector (Compile.a64K o) (Compile.a64C o) o.selA64
-        (RegAlloc.Live.of { Q0 with funs := funsP srcs pss }) {} (Sel.fnSym Q0.main)
-        { Q0 with funs := funsP srcs pss }) { Q0 with funs := funsP srcs pss }
-        (offAt Src.len srcs m) (renBlock (atM srcs m s) ps.p (s.lin.map (·.name))) = .ok (fs, ds) ∧
-      (∀ f ∈ fs, ∃ r ∈ sel, renFn Asm.WSI.ren (globName srcs outs) f =
-        renFn Asm.WSI.ren (fwdOf s out) r.1) ∧
-      (∀ d ∈ ds, ∃ r ∈ sel, ∃ e ∈ r.2, (globName srcs outs d.1, d.2) = (fwdOf s out e.1, e.2)) := by
-  obtain ⟨out', ho', M, F⟩ := R.ps_at hs hp
-  rw [ho] at ho'; cases ho'
-  rw [R.live_of Q0 hmain]
-  refine selFns_block (atM srcs m s) ps.p (s.lin.map (·.name)) out.imports.length
-    (offAt Src.len srcs m) sel (by simpa [Src.len] using F.lengths.2.2.1) (fun j fn n r hf hn h => ?_) hsel
-  have hj : j < s.len := by
-    have := (List.getElem?_eq_some_iff.1 hf).1; have := F.lengths.2.2.1; simp only [Src.len]; omega
-  have H := R.callAgree Q0 hs ho hp hf
-  have hw := F.wf_p hf
-  refine selFn_ren n (fun pc x hx => ?_) ?_ rfl ?_ h
-  · refine a64_selInstr_ren _ _ _ H (R.a64_far Q0) n hx pc (fun g a d hc => ?_) ?_ (by simp)
-    · exact R.fwd_callee hs ho hp (by have := wfFn_call hw hc; omega)
-    · exact fwd_data out hs hj pc
-  · simp only [RegAlloc.A64Reg.selector, selOf, a64Tgt, H.abiSaveList_eq, RegAlloc.A64Reg.abiEntry,
-      leafRa_renN]
-    exact a64_entry_ren _ _ _
-  · rw [← atM_own srcs m s j, ← M.base]
-    exact R.fwd_callee hs ho hp (by omega)
-
 /-! ## The selection of the program -/
 
 /-- Module `m` of `srcs` is `s`, compiled to `out` with the passes `ps`, and its emit selected
@@ -461,11 +416,6 @@ theorem Run.x64_abiArgs (R : Run (x64Tgt o) o srcs outs pss) (ha : o.abi = true)
       { Q0 with funs := funsP srcs pss } = true :=
   R.entryArgs (fun _ _ _ h => by simpa [x64Tgt, ha] using h) Q0
 
-theorem Run.a64_abiArgs (R : Run (a64Tgt o) o srcs outs pss) (ha : o.abi = true) (Q0 : Lin.Prog) :
-    RegAlloc.A64Reg.abiArgs (Compile.a64K o) (Compile.a64C o) (some (liveP srcs pss))
-      { Q0 with funs := funsP srcs pss } = true :=
-  R.entryArgs (fun _ _ _ h => by simpa [a64Tgt, ha] using h) Q0
-
 /-- On x64, the allocated program the modules make together is selected, and each function and
 buffer of the selected program is, after renaming into the names of the linked program, one that
 a module selected, renamed by the module's renaming. -/
@@ -514,43 +464,6 @@ theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hfn
     exact R.code_p hg
   simp only [X64.select, hg'', hab, hcl, hcode, ↓reduceIte]
-  exact hsel
-
-/-- On arm64, the allocated program the modules make together is selected, and each function and
-buffer of the selected program is, after renaming into the names of the linked program, one that
-a module selected, renamed by the module's renaming. -/
-theorem Run.a64_select (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
-    (hmain : Q0.main < (funsP srcs pss).length) :
-    ∃ A, RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) { Q0 with funs := funsP srcs pss }
-        o.selA64 = .ok A ∧
-      A.main = Q0.main ∧ A.bss = [(Sel.memSym, Q0.mem)] ∧
-      (∀ f ∈ A.funs, ∃ m s out ps sel, ModSel (a64Tgt o) srcs outs pss m s out ps sel ∧
-        ∃ r ∈ sel, renFn Asm.WSI.ren (globName srcs outs) f = renFn Asm.WSI.ren (fwdOf s out) r.1) ∧
-      (∀ d ∈ A.data, ∃ m s out ps sel, ModSel (a64Tgt o) srcs outs pss m s out ps sel ∧
-        ∃ r ∈ sel, ∃ e ∈ r.2, (globName srcs outs d.1, d.2) = (fwdOf s out e.1, e.2)) := by
-  obtain ⟨fs, ds, h, hf, hd⟩ := R.selFns_all Q0 _ Asm.WSI.ren fun m s out ps sel hm =>
-    R.a64_block Q0 hmain hm.1 hm.2.1 hm.2.2.1 hm.2.2.2
-  refine ⟨{ funs := fs, data := ds, main := Q0.main, bss := [(Sel.memSym, Q0.mem)] }, ?_, rfl, rfl,
-    hf, hd⟩
-  have hcl : Compile.a64C o = 0 ∨ RegAlloc.Live.clobOk
-      (RegAlloc.A64Reg.cls (Compile.a64K o) (Compile.a64C o)).across
-      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss }) { Q0 with funs := funsP srcs pss } = true := by
-    by_cases hc : Compile.a64C o = 0
-    · exact Or.inl hc
-    · rw [R.live_of Q0 hmain]; exact Or.inr (R.clob hc (a64_across_ren o) Q0)
-  have hsel : Sel.select (RegAlloc.A64Reg.selector (Compile.a64K o) (Compile.a64C o) o.selA64
-      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss }) {} (Sel.fnSym Q0.main)
-      { Q0 with funs := funsP srcs pss }) { Q0 with funs := funsP srcs pss } =
-      .ok { funs := fs, data := ds, main := Q0.main, bss := [(Sel.memSym, Q0.mem)] } := by
-    simp only [Sel.select, hmain, ↓reduceIte]; erw [h]
-    simp [bind, Except.bind, pure, Except.pure, RegAlloc.A64Reg.selector]; erw [List.append_nil]
-  have hab : ¬(o.selA64.abi = true ∧ RegAlloc.A64Reg.abiArgs (Compile.a64K o) (Compile.a64C o)
-      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss }) { Q0 with funs := funsP srcs pss } = false) := by
-    rintro ⟨h1, h2⟩
-    simp only [Compile.Options.selA64] at h1
-    rw [R.live_of Q0 hmain, R.a64_abiArgs h1] at h2
-    cases h2
-  simp only [RegAlloc.A64Reg.select, hab, hcl, ↓reduceIte]
   exact hsel
 
 end

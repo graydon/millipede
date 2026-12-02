@@ -92,6 +92,6 @@ example := exit42_runs x64Linux rfl
 /-! ## The default compiler's acceptance, by compiled evaluation (`CompileAccepts.Statement`) -/
 
 #guard [exit42, hello, revProg].all fun p =>
-  [x64Linux, arm64Linux].all fun t => (compile p t).toBool
+  (compile p x64Linux).toBool
 
 end Millipede.Examples.WitnessTest

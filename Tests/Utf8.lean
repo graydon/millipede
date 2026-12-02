@@ -213,9 +213,9 @@ def runs (p : Program) (t : Target) (a : Host.Arch) (name : String) (want : List
     let out ← Host.run a f
     return out.exitCode == 0 && out.stdout.toUTF8.toList == want
 
-/-- info: [true, true] -/
+/-- info: [true] -/
 #guard_msgs in
-#eval [(x64Linux, Host.Arch.x64, "x64"), (arm64Linux, .a64, "a64")].mapM fun (t, a, n) =>
+#eval [(x64Linux, Host.Arch.x64, "x64")].mapM fun (t, a, n) =>
   runs utProg t a n (expected cases)
 
 /-! ## The seeded bug -/
@@ -259,11 +259,11 @@ mp program badProg (root : UT) init utInit step badStep
 def expectedBad : List UInt8 :=
   ((expected cases).take 62).set 25 50 |>.set 27 50
 
--- The comparison with Lean's definitions fails for the seeded bug on both targets, and its output
+-- The comparison with Lean's definitions fails for the seeded bug, and its output
 -- differs from the expected one in exactly the two overlong forms.
-/-- info: [(false, true), (false, true)] -/
+/-- info: [(false, true)] -/
 #guard_msgs in
-#eval [(x64Linux, Host.Arch.x64, "bad-x64"), (arm64Linux, .a64, "bad-a64")].mapM fun (t, a, n) =>
+#eval [(x64Linux, Host.Arch.x64, "bad-x64")].mapM fun (t, a, n) =>
   return (← runs badProg t a n ((expected cases).take 62), ← runs badProg t a n expectedBad)
 
 end Millipede.Tests.Utf8

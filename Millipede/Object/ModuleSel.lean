@@ -83,10 +83,6 @@ theorem CallAgree.keep (H : CallAgree V P' lv lv' i i' renumbering fn) {g : Nat}
   simp only [Sel.hasCall, Lin.Fn.renN, List.any_map]
   congr 1; funext x; cases x <;> rfl
 
-@[simp] theorem leafRa_renN (pl : RegAlloc.A64Reg.Plat) (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
-    RegAlloc.A64Reg.leafRa pl (fn.renN renumbering n) = RegAlloc.A64Reg.leafRa pl fn := by
-  simp [RegAlloc.A64Reg.leafRa]
-
 /-- Renaming keeps a function frameless or not and returning or not, because it changes only call
 targets and a function with a call is never frameless. -/
 theorem abiW_renN (k c : Nat) (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
@@ -156,44 +152,6 @@ theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
     | some _ => simp [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, X64.selInstr]
     | none =>
     simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren]; split <;> first | rfl | simp_all
-  | _ => rfl
-
-/-- On arm64, the counts of a renamed instruction of a renamed function equal those its module
-computes from the arrays of its view, when no frame of `P'` is far. -/
-theorem a64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' renumbering fn)
-    (hfar : A64.farProg P' = false) (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) :
-    RegAlloc.A64Reg.instrs k c mb (some lv') P' i' pc (fn.renN renumbering n) (x.ren renumbering) =
-      RegAlloc.A64Reg.instrsArr k c mb (some lv) false (Sel.ticksOf V) V.frames V.retLens V i pc
-        fn x := by
-  cases x with
-  | call g a d =>
-    have hg := (H.callee g a d hx).1
-    simp only [Lin.Instr.ren, RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, H.keep hx,
-      H.frame_g hx, H.liveIn_g hx, Sel.natAt_frames_eq, hfar]
-    split
-    · cases hv : V.funs[g]? <;> cases hp : P'.funs[renumbering g]? <;> simp only [hv, hp] at hg ⊢ <;>
-        simp at hg
-      cases (RegAlloc.A64Reg.abiOps k c mb false).argLd k c 0 (RegAlloc.Live.liveIn (some lv) g 0)
-        (List.drop k a) <;> simp [hg.1, hg.2]
-    · simp [Sel.CallOps.callIs]
-  | ret =>
-    simp only [Lin.Instr.ren, RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, hfar,
-      RegAlloc.A64Reg.abiRet, H.abiSaveList_eq, leafRa_renN, Sel.CallOps.retBlock,
-      RegAlloc.A64Reg.calls_leaf]
-    rfl
-  | jmp l => simp [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel,
-      Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
-  | jz o l => simp [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel,
-      Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
-  | jcmp cs l => simp [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel,
-      Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
-  | ext s nr y a cs =>
-    cases cs with
-    | some _ => simp [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel, Lin.Instr.ren,
-        RegAlloc.A64Reg.selInstr]
-    | none =>
-    simp only [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel, Lin.Instr.ren]
-    split <;> first | rfl | simp_all
   | _ => rfl
 
 end Millipede.Mod

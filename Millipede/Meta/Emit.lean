@@ -22,9 +22,8 @@ The driver refuses to compile a program without a proof of its safety `p.safe`.
 `#mp_compile p "out"` compiles the program `p` for x64 Linux when `p` has a proof `p.safe : p.Safe`,
 and writes the executable file `out` and the ledger `out.ledger.txt`, as `lake exe mpc` does. It is
 a command that can be used in any file and from `lake env lean FILE`. With a third argument, as in
-`#mp_compile p "out" "arm64-linux"`, it compiles for the target of that name, which may also be
-`"x64-windows"`, `"arm64-macos"` or `"rv64-linux"`, and an unknown name is refused before anything
-is written. A program proved safe only for one width of a size, by `p.safe64` or `p.safe32`, is
+`#mp_compile p "out" "x64-linux"`, it compiles for the target of that name, and an unknown name is
+refused before anything is written. A program proved safe only for one width of a size, by `p.safe64` or `p.safe32`, is
 compiled only for targets of that width, and for another target the refusal names the chain of
 `requires` that narrows it. Without `p.safe` it refuses and names the missing theorem, and for an
 `mp program` also the obligations of `init` and `step` or the invariant goals that are open.
@@ -219,7 +218,7 @@ def emitArgs (stx : Syntax) (all : Bool) : TermElabM (Name × String × Expr × 
   let p ← realizeGlobalConstNoOverloadWithInfo stx[1]
   let out := stx[2].isStrLit?.getD ""
   let tname := if stx[3].isNone then none else stx[3][0].isStrLit?
-  let known := targets.zip [``x64Linux, ``arm64Linux, ``x64Windows, ``arm64MacOS, ``rv64Linux]
+  let known := targets.zip [``x64Linux]
   let ts ← match tname with
     | none => pure (if all then known.map (·.2) else [``x64Linux])
     | some n => match known.find? (·.1.name == n) with

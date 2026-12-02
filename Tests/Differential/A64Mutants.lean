@@ -2,6 +2,7 @@ module
 
 public import Millipede.Top.Compile
 public import Tests.RaStats
+public import Tests.Differential.X64RegMutants
 meta import Millipede.Top.Compile
 meta import Tests.RaStats
 
@@ -125,40 +126,6 @@ function with one, under the options that the environment selects. The mutants a
   target, or after the ticks and moves of a register to itself there, whether that jump is taken
   or not (`threadAll`).
 -/
-
-/-- The Lin program with every forward jump over code that is not silent replaced by a jump to the
-next position, which the selector takes for a silent jump and selects as nothing, so the code
-falls into what the jump skipped, as a selector that took such a jump for a silent one would
-(`areg-jump-fall`, `xreg-jump-fall`). -/
-def fallJumps (P : Lin.Prog) : Lin.Prog :=
-  { P with funs := P.funs.map fun fn => { fn with code := fn.code.zipIdx.map fun
-    | (.jmp l, pc) => if pc + 1 < l && !Sel.jumpSilent fn.code pc l then .jmp (pc + 1) else .jmp l
-    | (i, _) => i } }
-
-/-- The Lin program with the last comparison of every `jcmp` of two or more left out, as a
-pass that made a conjunction's condition from one side only would (`abr-drop`, `xbr-drop`). -/
-def dropCmp (P : Lin.Prog) : Lin.Prog :=
-  { P with funs := P.funs.map fun fn => { fn with code := fn.code.map fun
-    | .jcmp (c :: cs) l => .jcmp (c :: cs.dropLast) l
-    | i => i } }
-
-/-- The Lin program with every `jmp` and the taken edge of every `jcmp` threaded through the
-`jcmp` or `jz` at its target, as a pass that threaded a jump without knowing that the second jump
-is taken would (`abr-thread`, `xbr-thread`). The second jump may follow ticks and moves of a
-register to itself, which select as nothing. -/
-def threadAll (P : Lin.Prog) : Lin.Prog :=
-  let rec find (code : List Lin.Instr) : Nat → Nat → Option Nat
-    | 0, _ => none
-    | n + 1, l => match code[l]? with
-      | some (.jcmp _ l₂) | some (.jz (.slot _) l₂) => some l₂
-      | some (.tick _) => find code n (l + 1)
-      | some (.mov x (.slot y)) => if x == y then find code n (l + 1) else none
-      | _ => none
-  let thr (code : List Lin.Instr) (l : Nat) : Nat := (find code 8 l).getD l
-  { P with funs := P.funs.map fun fn => { fn with code := fn.code.map fun
-    | .jcmp cs l => .jcmp cs (thr fn.code l)
-    | .jmp l => .jmp (thr fn.code l)
-    | i => i } }
 
 /-- Rename the registers of an instruction. -/
 def mapReg (f : Reg → Reg) : Instr → Instr

@@ -112,10 +112,9 @@ example : Entry := mp_entry% "axed" "" axed
 /-! ## Target names: one spelling, unknown names refused
 
 `#mp_compile p "out" "T"`, `mpc --target T` and `MP_TARGET=T` all take a target's full name,
-`x64-linux`, `arm64-linux`, `x64-windows`, `arm64-macos` or `rv64-linux`, and refuse any other name
-before writing a file. -/
+`x64-linux`, and refuse any other name before writing a file. -/
 
-/-- error: unknown target 'arm65' (known: x64-linux, arm64-linux, x64-windows, arm64-macos, rv64-linux) -/
+/-- error: unknown target 'arm65' (known: x64-linux) -/
 #guard_msgs in
 #mp_compile Examples.PoolTally.prog ".lake/test-driver-arm65" "arm65"
 
@@ -125,18 +124,8 @@ before writing a file. -/
 
 #guard (Target.ofOption (some "arm64")).toBool == false
 #guard (Target.ofOption (some "a64")).toBool == false
-#guard ((Target.ofOption (some "arm64-linux")).toOption.map (·.name)) == some "arm64-linux"
+#guard (Target.ofOption (some "arm64-linux")).toBool == false
 #guard ((Target.ofOption none).toOption.map (·.name)) == some "x64-linux"
-
-#guard_msgs (drop info) in
-#mp_compile Examples.PoolTally.prog ".lake/test-driver-pooltally-a64" "arm64-linux"
-
-/-- info: true -/
-#guard_msgs in
-#eval show IO Bool from do
-  let l ← IO.FS.readFile ".lake/test-driver-pooltally-a64.ledger.txt"
-  -- the driver leaves the callees of other modules called, so the options are not `compile`'s
-  return (l.splitOn "Millipede.compileWith_sound (no hypotheses)").length == 2
 
 /-! ## A proved program compiles to the bytes `mpc` writes -/
 

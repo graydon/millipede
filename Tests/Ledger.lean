@@ -51,42 +51,18 @@ def evidenceExists (t : Target) : IO Bool := do
 #guard_msgs in
 #eval evidenceExists x64Linux
 
-/-- info: true -/
-#guard_msgs in
-#eval evidenceExists arm64Linux
-
-/-- info: true -/
-#guard_msgs in
-#eval evidenceExists x64Windows
-
-/-- info: true -/
-#guard_msgs in
-#eval evidenceExists arm64MacOS
 
 meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 
-#guard ["scripts/targets/a64-cosim.sh", "scripts/targets/a64-encode-check.sh", "scripts/targets/a64-elf-check.sh",
-  "scripts/targets/loader-a64.sh", "scripts/check/differential-a64.sh", "scripts/check/mpc-check.sh"].all
-  (mentions "scripts/" (text arm64Linux)).contains
 #guard ["scripts/targets/x64-encode-check.sh", "scripts/targets/cosim.sh", "scripts/check/mpc-check.sh"].all
   (mentions "scripts/" (text x64Linux)).contains
 
--- the Windows ledger names its theorem and its hypothesis on the oracle, and the macOS ledger names its theorem
-#guard contains (text x64Windows) "Millipede.compile_sound_windows (for the oracles of Oracle.WinResults only): the statement"
-#guard contains (text arm64MacOS) "Millipede.compile_sound_macos (no hypotheses): the full statement"
-
--- arm64 images run natively, and the images of both targets are run on the model.
-#guard !contains (text arm64Linux) "under qemu"
-#guard contains (text arm64Linux) "runs the images natively"
-#guard contains (text arm64Linux) "Tests/Top.lean compares the model run with the source"
+-- the images are run on the model.
 #guard contains (text x64Linux) "Tests/Top.lean compares the model run with the source"
 
 -- The pipeline line names the backend's passes as they run, with the default number of
 -- register locations, their registers and the selector.
-#guard contains (text arm64Linux)
-  s!"validated register allocation with {RegAlloc.A64Reg.kDefault} register locations x19..x{18 + RegAlloc.A64Reg.kDefault}"
-#guard contains (text arm64Linux) s!"select (A64Reg.select {RegAlloc.A64Reg.kDefault}"
-#guard contains (ledger "e" "" Examples.exit42 0 "" arm64Linux { regs := some 0 }) "regs := (some 0)"
+#guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regs := some 0 }) "regs := (some 0)"
 -- `r15` is reserved and is no location's register, with `Options.memBase` or without.
 #guard contains (text x64Linux) s!"validated register allocation with {X64.maxK - 1} register locations rbx rbp r12 r13 r14"
 #guard contains (text x64Linux) s!"select (X64.select {X64.maxK - 1}"
@@ -119,6 +95,5 @@ meta def encModsNamed (t : Target) (isaDir : String) : Bool :=
 -- x64 uses no `bv_decide` module, and its ledger says the theorem depends on none.
 #guard !Meta.Audit.bvDecideMods.any (fun m => (m.toString.splitOn "Target.X64").length > 1) &&
   contains (LedgerTarget.of x64Linux).trustedEnc "none of which this theorem depends on"
-#guard encModsNamed arm64Linux "A64"
 
 end Millipede.Tests.Ledger

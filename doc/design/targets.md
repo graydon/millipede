@@ -1,7 +1,8 @@
 # Targets
 
-Millipede compiles for five targets, x64 Linux, arm64 Linux, RV64 Linux, x64 Windows and arm64
-macOS. A target is a Lean value of type `Target` that bundles an instruction-set model, a model of
+Millipede has five targets, x64 Linux, arm64 Linux, RV64 Linux, x64 Windows and arm64 macOS. The
+compiler and the gate cover x64 Linux only; the backends of the other four are frozen in the
+library `MillipedeOther` until the calling convention of design B is in place on them. A target is a Lean value of type `Target` that bundles an instruction-set model, a model of
 the system calls on that instruction set, an executable format with its loader model, a cost model
 and a frame model. The compiler and its proofs are written once for every target, so this
 document describes only what each target supplies.

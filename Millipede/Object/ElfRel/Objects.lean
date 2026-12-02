@@ -2,7 +2,7 @@ module
 
 public import Millipede.Top.Compile
 public import Millipede.Object.ElfRel.Write
-public import Millipede.Link.CCheck
+public import Millipede.Compile.CCheck
 
 @[expose] public section
 
@@ -86,7 +86,6 @@ theorem objLink_compileRun {o : Options} {p : Program} {t : Target} {B : Backend
 /-- The ELF machine of a target, or `none` for a target without relocatable objects. -/
 def relMach (t : Target) : Option ElfRel.Mach :=
   if t.name = x64Linux.name then some ElfRel.x64
-  else if t.name = arm64Linux.name then some ElfRel.a64
   else none
 
 /-- The relocatable object file of `p` for target `t`, which is the one object of `objLink`, named

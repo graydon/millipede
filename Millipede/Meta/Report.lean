@@ -152,12 +152,8 @@ def stackText {fnSigs : List FSig} {varTypes : List Ty} {t : Ty} (frameModel : F
 def programFigures (p : Program) : String :=
   let oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
   let cx := compile p x64Linux
-  let ca := compile p arm64Linux
   let code := match cx with
     | .ok b => s!"{b.size} bytes (x64 Linux ELF)"
-    | .error e => s!"not compiled: {e}"
-  let codeA := match ca with
-    | .ok b => s!"{b.size} bytes (arm64 Linux ELF)"
     | .error e => s!"not compiled: {e}"
   -- The image's stack size, which `compile_stack_tight` proves the machine stays within.
   let img (t : Target) : Except String ByteArray → String
@@ -175,9 +171,7 @@ def programFigures (p : Program) : String :=
     X64.costModel, which compile checks the selected code against; on the oracle answering 0 the \
     source semantics charges init {p.stepSteps oracle0 X64.costModel 0}, step 1 {p.stepSteps oracle0 X64.costModel 1})\n" ++
   cFigures p ++
-  s!"  code            {code}\n" ++
-  s!"  arm64           stack {stackFigure p A64.frameModel "A64.frameModel" (img arm64Linux ca)}, each step ≤ \
-    {p.stepCost 1 oracle0 A64.costModel} instructions (A64.costModel); code {codeA}"
+  s!"  code            {code}"
 
 unsafe def evalStringUnsafe (e : Expr) : TermElabM String :=
   evalExpr String (mkConst ``String) e
@@ -297,14 +291,14 @@ syntax (name := mpReport) "#mp_report " ident : command
       then "" else s!"; {why}"}"
   let fns' := fns.qsort (·.1.declName.toString < ·.1.declName.toString)
   unless fns'.isEmpty do
-    out := out.push "functions (stack ≤ bytes under X64.frameModel / A64.frameModel, per target; obligations; contract)"
+    out := out.push "functions (stack ≤ bytes under X64.frameModel; obligations; contract)"
   for (f, fexp) in fns' do
     let stackAt (φ : Name) : TermElabM String := do
       try
         evalString (← mkAppM ``stackText #[mkConst φ, fexp])
       catch _ => pure "?"
     let stack ← liftTermElabM do
-      pure s!"x64 {← stackAt ``X64.frameModel}, arm64 {← stackAt ``A64.frameModel}"
+      pure s!"x64 {← stackAt ``X64.frameModel}"
     -- For an operation of an interface, its safety and contract are the implementation's fields.
     let isOp := isStructure env f.declName.getPrefix
     let safe ← if isOp then pure s!"the implementation's (`{f.declName.getPrefix}` field)"

@@ -15,6 +15,9 @@ name = "Examples"
 [[lean_lib]]
 name = "MillipedeOther"
 
+[[lean_lib]]
+name = "MillipedeLink"
+
 [[lean_exe]]
 name = "mpc"
 root = "Mpc"

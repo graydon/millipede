@@ -4,7 +4,9 @@
 # definition must be the type of some `theorem` in Millipede/ (which `#audit` guarantees has no
 # sorry or axiom) or be an entry of the open-claims list in doc/open-claims.md, a line of the form
 # "- `X.Statement` — file — what blocks it". A name mentioned elsewhere in that file does not
-# count. Exit status 0 means every check passed.
+# count. The check reads only the modules that the gate builds, so the frozen libraries
+# MillipedeLink and MillipedeOther neither prove a claim nor need one listed. Exit status 0 means
+# every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/host.sh
@@ -73,12 +75,26 @@ echo "audit: mp.selftest.doMutant only in Tests/Differential/DoFuncs.lean (a see
 echo "-- open claims (doc/open-claims.md) --"
 cat doc/open-claims.md
 missing=0
+# the source files of the modules the gate builds: the import closure of its roots
+gated=$(python3 -I - <<'PY'
+import os, re
+roots = ['Millipede', 'Tests', 'Examples', 'Mpc', 'Tests.Differential.Main', 'Tests.CoSim.Main']
+seen, todo = set(), list(roots)
+while todo:
+    m = todo.pop()
+    f = m.replace('.', '/') + '.lean'
+    if m in seen or not os.path.exists(f):
+        continue
+    seen.add(m)
+    todo += re.findall(r'^(?:public |meta |private )*import (?:all )?(\S+)', open(f).read(), re.M)
+print('\n'.join(sorted(m.replace('.', '/') + '.lean' for m in seen)))
+PY
+)
 # the entries of the open-claims list: "- `name` — …"
 listed=$(grep -oE '^- `[A-Za-z0-9_.'"'"']+\.Statement` —' doc/open-claims.md | sed -E 's/^- `([^`]+)` —$/\1/' || true)
 while IFS= read -r name; do
   [ -z "$name" ] && continue
-  if grep -rqE "^\s*theorem [A-Za-z0-9_.']+ *: *([A-Za-z0-9_]+\.)*${name//./\\.}( |$)" \
-       --include='*.lean' Millipede; then
+  if grep -E '^Millipede/' <<<"$gated" | xargs grep -qE "^\s*theorem [A-Za-z0-9_.']+ *: *([A-Za-z0-9_]+\.)*${name//./\\.}( |$)"; then
     echo "proved: $name"; continue
   fi
   # a def written inside a namespace is listed by its qualified name, which ends in the written one
@@ -86,8 +102,8 @@ while IFS= read -r name; do
     echo "open (listed): $name"; continue; fi
   echo "audit: '$name' is a .Statement def but is neither proved nor an entry of the open-claims list of doc/open-claims.md"
   missing=1
-done < <(grep -rhoE '^\s*(private |protected )?(noncomputable )?def [A-Za-z0-9_.'"'"']+\.Statement\b' \
-           --include='*.lean' Millipede Tests Examples 2>/dev/null \
+done < <(xargs grep -hoE '^\s*(private |protected )?(noncomputable )?def [A-Za-z0-9_.'"'"']+\.Statement\b' \
+           <<<"$gated" 2>/dev/null \
          | sed -E 's/.* def ([A-Za-z0-9_.'"'"']+)$/\1/; s/^def //' | sort -u)
 [ "$missing" -eq 0 ] || exit 1
 echo "audit: ok"

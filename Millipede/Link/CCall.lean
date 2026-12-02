@@ -2,7 +2,7 @@ module
 
 public import Millipede.Link.CallSym
 public import Millipede.Object.ElfRel.Objects
-public import Millipede.Link.CCheck
+public import Millipede.Compile.CCheck
 
 @[expose] public section
 

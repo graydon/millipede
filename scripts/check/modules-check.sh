@@ -76,7 +76,6 @@ import Tests.Sep.C
 ${EMIT_PRE:-}
 #mp_emit_modules Millipede.Tests.Sep.C.prog "$T/units"
 #mp_compile Millipede.Tests.Sep.C.prog "$T/whole-x64-linux"
-#mp_compile Millipede.Tests.Sep.C.prog "$T/whole-arm64-linux" "arm64-linux"
 EOF
   LEAN_PATH="$T:$lp" "$lean" "$T/emit.lean" > "$T/emit.log" || { cat "$T/emit.log"; fail "the frontend refused the program"; }
 }

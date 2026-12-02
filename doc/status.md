@@ -11,11 +11,14 @@ cover it. What is not built is listed in [open-claims.md](open-claims.md) and
 [roadmap.md](roadmap.md), and a row here says so only where a feature is partly built.
 Differences of substance between the design and the code are in [design/deviations.md](design/deviations.md).
 
-The default library `Millipede` and `scripts/check.sh` cover x64 Linux. The soundness theorems,
-proofs, tests and gate stages of the arm64, RV64, Windows and macOS backends are in the library
-`MillipedeOther`, which `scripts/check-all.sh` builds and checks and the gate does not, so the
-rows below that name those targets state what that library proved when it was last green; the
-driver still compiles for every target.
+The default library `Millipede` and `scripts/check.sh` cover x64 Linux, and the driver compiles
+only for x64 Linux. The backends of arm64 Linux, RV64 Linux, x64 Windows and arm64 macOS, with
+their soundness theorems, tests and gate stages, are in the library `MillipedeOther`, and the
+proofs of `Millipede/Link`, about modules linked with each other and with C, are in the library
+`MillipedeLink`. Both libraries are frozen until the calling convention of design B is in place:
+the gate builds neither, the audit reads neither, and the rows below that name them state what
+they proved when they were last green. The instruction-set models of every target stay in the
+gate with their encoder and co-simulation checks.
 
 There are no unproved statements: scripts/check/audit.sh finds no `.Statement` that is neither proved
 nor listed in [open-claims.md](open-claims.md). Figures such as code size, instruction counts and
@@ -214,7 +217,7 @@ proof burden are in [measurements.md](measurements.md).
 | scripts/targets/cosim.sh | ISA model vs qemu, every addressing form of the selector, a new seed each run | `--selftest`: seeded encoder bugs and model bugs (carry after `sub`, shift count mask, `div` remainder) |
 | scripts/check/bound-check.sh | proved instruction and stack bounds vs runs under qemu, both targets | `--selftest`: instruction bounds divided by 32 and stack bounds by 2 must both fail |
 | scripts/check/mpc-check.sh | every `mpc` instance under qemu, ledger written | `--selftest` |
-| scripts/check/tier2-smoke.sh | `mpc` compiles four registered programs for arm64 Linux and RV64 Linux and each image run under qemu gives the output and exit status of the x64 image; `hello` compiled for `x64-windows` and `arm64-macos` gives a PE file and a Mach-O file; it needs no `MillipedeOther` library and runs in a few seconds | `--selftest`: a flipped code byte in the arm64 image and in the RV64 image of `sum` must change the run |
+| scripts/check/tier2-smoke.sh | `mpc` compiles four registered programs for arm64 Linux and RV64 Linux and each image run under qemu gives the output and exit status of the x64 image; `hello` compiled for `x64-windows` and `arm64-macos` gives a PE file and a Mach-O file; it is frozen with `MillipedeOther` and is not a stage of the gate | `--selftest`: a flipped code byte in the arm64 image and in the RV64 image of `sum` must change the run |
 | scripts/check/unit-check.sh | `mpc` on the unit file of every registered program gives the bytes of `compile` in process, on both targets; a program outside the registry compiled from its unit file and run | `--selftest`: five malformed unit files refused; a unit with one immediate changed gives other bytes |
 | scripts/check/scale-check.sh | `mpc` compiles a program of 12,000 distinct functions (Tests/Scale.lean) on both targets within 11 s of CPU time each, and the images exit with the status the program computes; the reader refuses the unit cut short by one byte within 1.5 s | `--selftest`: a bound of 0.01 s and a wrong exit status fail |
 | scripts/check/modules-check.sh | a program of three modules compiled one at a time on both targets: images exit as `#mp_compile`'s; an edit of the client, also one that changes its frame and memory, recompiles only the client; a new function in a dependency recompiles only it and its caller; a call of a generic function's instances in another order recompiles only the client; a client that starts to call an existing function of a dependency recompiles only itself; an edit within the slack recompiles only the edited module; an edit beyond it recompiles its callers | `--selftest`: a wrong status, a truncated object and objects compiled against an old signature are refused |

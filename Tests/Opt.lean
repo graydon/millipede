@@ -43,7 +43,6 @@ example : nodes (foldPass.run foldIn) = 1 := by decide
 example : nodes foldIn = 7 := by decide
 example (oracle : Oracle) : ((foldPass.run foldIn).denote oracle .nil .nil World.init).1 = 25 := rfl
 example : (foldPass.run foldIn).cost X64.costModel .nil .copy < foldIn.cost X64.costModel .nil .copy := by decide
-example : (foldPass.run foldIn).cost A64.costModel .nil .copy < foldIn.cost A64.costModel .nil .copy := by decide
 
 /-- Whether the term is a `let` of a primitive. -/
 def primLet : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Bool
@@ -129,9 +128,7 @@ def writes : (k : Nat) → Nat → Exp [] (List.replicate k Ty.u64) Ty.unit
 def writesProg (n : Nat) : Program := ⟨Ty.unit, writes 0 n, Examples.keepUnit.exp⟩
 
 #guard (compileWith { opt := Opt.Config.none, fallback := false } (writesProg 20) x64Linux).toBool
-#guard (compileWith { opt := Opt.Config.none, fallback := false } (writesProg 20) arm64Linux).toBool
 #guard (compileWith { opt := Opt.Config.all, fallback := false } (writesProg 20) x64Linux).toBool
-#guard (compileWith { opt := Opt.Config.all, fallback := false } (writesProg 20) arm64Linux).toBool
 
 /-! ## The headline theorems hold for the compiler with every pass on -/
 

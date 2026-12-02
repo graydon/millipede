@@ -39,17 +39,17 @@ every such call stays a call between modules. -/
 def acrossAll (o : Compile.Options) : Compile.Options :=
   { o with opt := { o.opt with noInline := Opt.noInlineOf C.prog modOfName "top" fun _ => false } }
 
-/-- info: [true, true] -/
+/-- info: [true] -/
 #guard_msgs in
-#eval [x64Linux, arm64Linux].map fun t =>
+#eval [x64Linux].map fun t =>
   (compileModular (acrossAll {}) modOfName "top" [] C.prog t).toBool
 
-/-- info: [[true, true], [true, true], [true, true], [true, true], [true, true], [true, true]] -/
+/-- info: [[true], [true], [true], [true], [true], [true]] -/
 #guard_msgs in
 #eval [({ abi := false } : Compile.Options), { memBase := false },
     { idOps := false, branches := false }, { regs := some 2 },
     { callerFirst := some true }, { jumps := false, copies := false }].map fun o =>
-  [x64Linux, arm64Linux].map fun t =>
+  [x64Linux].map fun t =>
     (compileModular (acrossAll o) modOfName "top" [] C.prog t).toBool
 
 /-- Whether the modules come in order and whether they link, in the order of compilation and
@@ -66,9 +66,9 @@ def orderOn (t : Target) : List Bool :=
     | .error _ => []
   | _, _ => []
 
-/-- info: [[true, false, true, true], [true, false, true, true]] -/
+/-- info: [[true, false, true, true]] -/
 #guard_msgs in
-#eval [x64Linux, arm64Linux].map orderOn
+#eval [x64Linux].map orderOn
 
 /-- The linearized program and the program its modules make together, with the numbering. -/
 def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
@@ -110,9 +110,9 @@ def regions (t : Target) : Option (Nat × Nat) := do
 
 -- The link's data region is the program's on both targets, and the form has call sites at nonzero
 -- offsets.
-/-- info: [true, true] -/
+/-- info: [true] -/
 #guard_msgs in
-#eval [x64Linux, arm64Linux].map fun t => match regions t, mods t with
+#eval [x64Linux].map fun t => match regions t, mods t with
   | some (a, b), some (_, _, outs) =>
     a == b && b > 0 && ((Mod.formOf outs).map fun (f : MemForm) => f.sites.any (·.1 > 0)).getD false
   | _, _ => false
@@ -172,9 +172,9 @@ def lowerNeeds (outs : List Mod.Out) : List Mod.Out :=
 
 -- The link refuses a form that names a function no module exports, and a module whose exported
 -- memory needs are smaller than those its callers were compiled against.
-/-- info: [[true, false, false], [true, false, false]] -/
+/-- info: [[true, false, false]] -/
 #guard_msgs in
-#eval [x64Linux, arm64Linux].map fun t => match Mod.Tgt.of? t {}, mods t with
+#eval [x64Linux].map fun t => match Mod.Tgt.of? t {}, mods t with
   | some T, some (_, _, outs) =>
     [(Mod.link T outs).toBool,
      (Mod.link T (outsWithForm (fun f => { f with sites := (0, "nosuch") :: f.sites }) outs)).toBool,
@@ -249,12 +249,12 @@ def twistCopies (t : Target) : List Bool :=
 
 -- Under the standard convention the program compiles module by module on both targets. In module
 -- A the copy at `twist`'s entry is what lets the allocation pass the argument check.
-/-- info: [true, true] -/
+/-- info: [true] -/
 #guard_msgs in
-#eval [x64Linux, arm64Linux].map fun t =>
+#eval [x64Linux].map fun t =>
   (compileModular (acrossAll { abi := true }) modOfName "top" [] C.prog t).toBool
-/-- info: [[true, true, false], [true, true, false]] -/
+/-- info: [[true, true, false]] -/
 #guard_msgs in
-#eval [x64Linux, arm64Linux].map twistCopies
+#eval [x64Linux].map twistCopies
 
 end Millipede.Tests.Sep.Modular

@@ -246,13 +246,10 @@ def exitOn (t : Target) (p : Program) (bs : List UInt8) : Option (List UInt64) :
 #guard exited 51 (lenProg.events (chunks [[7, 9, 4]]) 3)
 #guard exited 96 (firstProg.events (chunks [[7, 9, 4]]) 3)
 #guard exitOn x64Linux lenProg [7, 9, 4] = some [51]
-#guard exitOn arm64Linux lenProg [7, 9, 4] = some [51]
 #guard exitOn x64Linux firstProg [7, 9, 4] = some [96]
-#guard exitOn arm64Linux firstProg [7, 9, 4] = some [96]
--- The machine runs agree with the source traces and their bounds on both targets.
+-- The machine runs agree with the source traces and their bounds.
 #guard [lenProg, firstProg].all fun p =>
-  Tests.Top.agreesOn x64Linux (chunks [[7, 9, 4]]) p 100000 &&
-  Tests.Top.agreesOn arm64Linux (chunks [[7, 9, 4]]) p 100000
+  Tests.Top.agreesOn x64Linux (chunks [[7, 9, 4]]) p 100000
 
 /-! ## Negative checks -/
 

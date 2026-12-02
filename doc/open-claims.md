@@ -11,6 +11,53 @@ a theorem proves it or when it is listed here.
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
+- `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
+  steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
+  kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
+  on each reactor step with a potential on the root, and `findEnd`, `decAt`, `parseReqLine`,
+  `routeAt`, `InBuf.compact` and `InBuf.fill` have contracts by the bytes they examine or move
+  (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean). Open: the contract of `classify`,
+  the bound on each step from the root, and a tighter bound on `parseHeaders`, which charges 13,317
+  steps per byte of the header block (Examples/Httpd/HeadersCost.lean), so these contracts support
+  about 15,000 steps per byte where 10,000 are needed. Most of the charge is the extra run of its
+  loop that each of a line's seven searches pays, because a loop's cost counts its last test of the
+  condition as a whole iteration. Four runs stay within both bounds, checked after every step by
+  `#guard` in Tests/HttpdAmplify.lean.
+- That compiled programs meet the two hypotheses of `X64.abi_align` (Millipede/Target/X64/AbiAlign.lean),
+  that every called function that makes a call or a call of a C function contains `ret` and that the
+  bottom activation has the parity `X64.BotParity` gives (`main` without `ret`, a function entered
+  from outside with `ret`), is proved for a module compiled on its own (`Comp.X64.Part.calleesReturn`,
+  `Comp.X64.Part.mainParity`) but not for a program compiled as a whole, because `RegAlloc.Lock`
+  relates the allocated program to its source by its runs only, so `rsp` alignment at its calls and
+  C calls holds only through those hypotheses.
+- A module whose imports do not all resolve to exports of the modules before it, or that imports a
+  function returning more than two words or whose entry its module's potentials do not certify,
+  which `moduleOf` does not export, is outside `Comp.X64.link_sound_compiled`
+  (Millipede/Link/EntryTrace.lean). Its corollary `Comp.X64.link_sound_image`
+  (Millipede/Link/LinkImage.lean) is stated for the image `Mod.linkImage` returns and derives
+  every fact of the link, including the options each module was compiled under, from the link's
+  own checks and run.
+
+## Frozen until design B is in place
+
+The library `MillipedeLink` holds the proofs of `Millipede/Link` about modules linked with each
+other and with C. It is frozen until the calling convention of design B is in place, so
+`scripts/check.sh` does not build it and `scripts/check/audit.sh` counts neither its theorems as
+proofs nor its statements as open. Its statements are listed here with their files, the open ones
+with what blocks them.
+- `Comp.X64.CRun.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
+- `Comp.X64.CDrive.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
+- `Comp.X64.CEnv.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
+- `Comp.X64.CallSym.Statement` — Millipede/Link/CallSym.lean — proved in the frozen library.
+- `Comp.X64.SelectAbi.Statement` — Millipede/Link/X64Link.lean — proved in the frozen library.
+- `Comp.X64.ExportCore.Statement` — Millipede/Link/SrcLink.lean — proved in the frozen library.
+- `Comp.X64.ExportCost.Statement` — Millipede/Link/SrcLink.lean — proved in the frozen library.
+- `Comp.X64.CCallSim.Statement` — Millipede/Link/CCallSim.lean — proved in the frozen library.
+- `Comp.X64.OpenAbi.Statement` — Millipede/Link/ModuleOf.lean — proved in the frozen library.
+- `Comp.X64.ExportStack.Statement` — Millipede/Link/SrcBound.lean — proved in the frozen library.
+- `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — proved in the frozen library.
+- `Comp.X64.EntryMachine.Statement` — Millipede/Link/LinkEntry.lean — proved in the frozen library.
+- `Comp.X64.CDriveLaws.Statement` — Millipede/Link/CDrive.lean — proved in the frozen library.
 - `Comp.X64.ExportPrologue.Statement` — Millipede/Link/SrcStub.lean — that every export has entry
   code taking its C argument words (`cArgWords`) to the entry frame and memory of
   `ExportEntry.mhyp`: the compiler emits no such code, because a slice's count word reaches the
@@ -45,32 +92,6 @@ a theorem proves it or when it is listed here.
   (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
   parameters are all words kept in frame slots. Passing references across modules as C pointers,
   round 1 of the design-B stack model, lifts it.
-- `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
-  steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
-  kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
-  on each reactor step with a potential on the root, and `findEnd`, `decAt`, `parseReqLine`,
-  `routeAt`, `InBuf.compact` and `InBuf.fill` have contracts by the bytes they examine or move
-  (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean). Open: the contract of `classify`,
-  the bound on each step from the root, and a tighter bound on `parseHeaders`, which charges 13,317
-  steps per byte of the header block (Examples/Httpd/HeadersCost.lean), so these contracts support
-  about 15,000 steps per byte where 10,000 are needed. Most of the charge is the extra run of its
-  loop that each of a line's seven searches pays, because a loop's cost counts its last test of the
-  condition as a whole iteration. Four runs stay within both bounds, checked after every step by
-  `#guard` in Tests/HttpdAmplify.lean.
-- That compiled programs meet the two hypotheses of `X64.abi_align` (Millipede/Target/X64/AbiAlign.lean),
-  that every called function that makes a call or a call of a C function contains `ret` and that the
-  bottom activation has the parity `X64.BotParity` gives (`main` without `ret`, a function entered
-  from outside with `ret`), is proved for a module compiled on its own (`Comp.X64.Part.calleesReturn`,
-  `Comp.X64.Part.mainParity`) but not for a program compiled as a whole, because `RegAlloc.Lock`
-  relates the allocated program to its source by its runs only, so `rsp` alignment at its calls and
-  C calls holds only through those hypotheses.
-- A module whose imports do not all resolve to exports of the modules before it, or that imports a
-  function returning more than two words or whose entry its module's potentials do not certify,
-  which `moduleOf` does not export, is outside `Comp.X64.link_sound_compiled`
-  (Millipede/Link/EntryTrace.lean). Its corollary `Comp.X64.link_sound_image`
-  (Millipede/Link/LinkImage.lean) is stated for the image `Mod.linkImage` returns and derives
-  every fact of the link, including the options each module was compiled under, from the link's
-  own checks and run.
 
 ## Still refused by `compile` (open)
 

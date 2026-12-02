@@ -92,10 +92,10 @@ def textBytes (ex : FnTable) (all : Bool) (t : Target) : Option (Nat × Bool) :=
 /-- The bytes of code without `A.extra`, with it, and with it and every object linked, on both
 targets. -/
 def sizes : List (Option (Nat × Bool) × Option (Nat × Bool) × Option (Nat × Bool)) :=
-  [x64Linux, arm64Linux].map fun t =>
+  [x64Linux].map fun t =>
     (textBytes [] false t, textBytes extras false t, textBytes extras true t)
 
-/-- info: [true, true] -/
+/-- info: [true] -/
 #guard_msgs in
 #eval sizes.map fun
   | (some (a, true), some (b, true), some (c, _)) => a == b && decide (b < c)

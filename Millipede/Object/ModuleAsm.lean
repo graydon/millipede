@@ -217,18 +217,6 @@ theorem x64_renLaws : RenLaws X64.asm X64.SI.ren where
         cases X64.localRel lab l _ <;> rfl
   resolve f symRen a si := by cases si <;> rfl
 
-/-- Renaming an arm64 symbolic instruction keeps what assembly reads of it. -/
-theorem a64_renLaws : RenLaws A64.asm Asm.WSI.ren where
-  size _ _ := rfl
-  asmSI f lab off si := by
-    cases si with
-    | op i => simp only [Asm.WSI.ren, A64.asm, Asm.wordAsm, Asm.wordSI]; split <;> rfl
-    | fix k i r =>
-      cases r <;> simp only [Asm.WSI.ren, Asm.Ref.ren, A64.asm, Asm.wordAsm, Asm.wordSI] <;>
-        cases A64.W.word i <;> cases A64.W.fixable k i <;> simp [Except.map, renR] <;> split <;>
-          (try split) <;> (try split) <;> simp_all
-  resolve f symRen a si := by cases si <;> rfl
-
 end Millipede.Mod
 
 namespace Millipede.Mod

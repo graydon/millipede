@@ -54,9 +54,9 @@ example : narrowProg.Safe := narrowProg.safe
 
 /-! ## The entry, the unit and its file -/
 
-/-- A target with 32-bit sizes, for the refusal; it shares RV64's backend name, so the refusal
+/-- A target with 32-bit sizes, for the refusal; it shares x64's backend name, so the refusal
 comes from its width alone. -/
-def rv32Test : Target := { rv64Linux with wordBits := 32 }
+def narrowTest : Target := { x64Linux with wordBits := 32 }
 
 def wideEntry : Entry := mp_entry% "wide" "a step that needs 64-bit sizes" wideProg
 def narrowEntry : Entry := mp_entry% "narrow" "a step whose sizes fit 32 bits" narrowProg
@@ -65,28 +65,28 @@ def narrowEntry : Entry := mp_entry% "narrow" "a step whose sizes fit 32 bits" n
 #guard narrowEntry.widths == [32, 64]
 #guard narrowEntry.narrow == ""
 
-/-- The unit of the wide program for RV64, without Core passes. -/
-def wideUnit : CompUnit := (wideEntry.unitOf { opt := Opt.Config.none } [rv64Linux]).force
+/-- The unit of the wide program for x64, without Core passes. -/
+def wideUnit : CompUnit := (wideEntry.unitOf { opt := Opt.Config.none } [x64Linux]).force
 
 -- the widths and the chain survive the unit file
 #guard UnitFile.read (UnitFile.write wideUnit) == .ok wideUnit
 #guard wideUnit.widths == [64]
 
 -- compiled for a 64-bit target, refused for a 32-bit one with the chain of `requires`
-#guard (wideUnit.compile id { opt := Opt.Config.none } rv64Linux).toBool
+#guard (wideUnit.compile id { opt := Opt.Config.none } x64Linux).toBool
 
-/-- info: "compile: the unit wide is proved safe only for 64-bit sizes, and the target rv64-linux has 32-bit sizes: `Millipede.Tests.Widths.wideStep` requires `Word.max = 2^64 - 1`, through `Millipede.Tests.Widths.wideStep` → `Millipede.Tests.Widths.big`" -/
+/-- info: "compile: the unit wide is proved safe only for 64-bit sizes, and the target x64-linux has 32-bit sizes: `Millipede.Tests.Widths.wideStep` requires `Word.max = 2^64 - 1`, through `Millipede.Tests.Widths.wideStep` → `Millipede.Tests.Widths.big`" -/
 #guard_msgs in
-#eval match wideUnit.compile id { opt := Opt.Config.none } rv32Test with
+#eval match wideUnit.compile id { opt := Opt.Config.none } narrowTest with
   | .error e => e
   | .ok _ => "accepted"
 
 -- the refusal depends on the recorded widths: a unit that claims both is compiled
-#guard ({ wideUnit with widths := [32, 64] }.compile id { opt := Opt.Config.none } rv32Test).toBool
+#guard ({ wideUnit with widths := [32, 64] }.compile id { opt := Opt.Config.none } narrowTest).toBool
 
 -- the portable program compiles for both widths
-#guard ((narrowEntry.unitOf { opt := Opt.Config.none } [rv32Test]).force.compile id
-  { opt := Opt.Config.none } rv32Test).toBool
+#guard ((narrowEntry.unitOf { opt := Opt.Config.none } [narrowTest]).force.compile id
+  { opt := Opt.Config.none } narrowTest).toBool
 
 /-! ## The report -/
 

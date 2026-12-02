@@ -262,34 +262,8 @@ def cfgA (entry : String := "main") : Config := Config.a64Linux entry 4096
 #guard (link (cfgA) [o1, o2]).toOption.map (fun img =>
   (List.range 8).map fun i => img.byteAt (0x420000 + UInt64.ofNat i)) ==
   some [0x08, 0x00, 0x42, 0, 0, 0, 0, 0]
-#guard (link (cfgA) [o1, o2]).toOption.map (·.valid A64.linux) == some true
-#guard (link (cfgA) [o1, o2]).toOption.map (fun img =>
-  (Elf.write Elf.Config.a64Linux 16 A64.linux.stackTop img).toOption.isSome) == some true
--- The x64 settings give 4 KiB pages, which the arm64 writer refuses.
-#guard (link (cfg) [o1, o2]).toOption.map (fun img =>
-  (Elf.write Elf.Config.a64Linux 16 A64.linux.stackTop img).toOption.isSome) == some false
 -- Refusals do not depend on the target.
 #guard err (cfgA) [o1] == "link: unresolved symbol or malformed relocation"
 #guard err { cfgA with base := 0x401000 } [o1, o2] == "link: base address not page-aligned"
-
-/-- The arm64 backend's image of a Core program. -/
-def memImageA (p : Program) : Option Image := do
-  let fp ← (lower p).toOption
-  (Compile.backendOf a64Backend (Flat.hoist fp) p.memBytes).toOption
-
-#guard (memImageA ptCount).map (fun img => img.segments.map (·.perm)) ==
-  some [Perm.rx, Perm.r_, Perm.rw]
-#guard (memImageA ptCount).map (fun img => img.valid A64.linux) == some true
-#guard (memImageA ptCount).map (fun img =>
-  (Elf.write Elf.Config.a64Linux 16 A64.linux.stackTop img).toOption.isSome) == some true
-#guard (do
-    let fp ← (lower ptCount).toOption
-    let P := Lin.linearize fp ptCount.memBytes
-    let A ← (RegAlloc.A64Reg.select 0 0 P).toOption
-    let obj ← (Asm.assemble A64.asm A).toOption
-    let D ← resolve (layout (Compile.linkConfigA64 P) [obj]) [obj] 0 Sel.memSym
-    let img ← memImageA ptCount
-    pure (bytesFrom (img.init A64.linux).mem D ptCount.memBytes)) ==
-  some (List.replicate ptCount.memBytes 0)
 
 end Millipede.Tests.Link

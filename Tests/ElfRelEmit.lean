@@ -254,7 +254,7 @@ def emit (args : List String) : IO UInt32 := do
       (String.join (consts.map fun (n, v) => s!"{n} {v}\n"))
     let mut progs := []
     for p in programs do
-      for (t, m, a) in [(x64Linux, x64, "x64"), (arm64Linux, a64, "a64")] do
+      for (t, m, a) in [(x64Linux, x64, "x64")] do
         match Examples.registry.find? (·.name == p) with
         | none => IO.println s!"emit: no program {p}"; return 1
         | some e =>

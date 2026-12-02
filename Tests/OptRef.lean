@@ -73,7 +73,6 @@ mp program refProg (root : UInt64) init rInit step rStep
 #guard borrows (Opt.Config.all.optimize X64.costModel X64.frameModel refProg).step == 2
 
 #guard (compileWith { opt := Opt.Config.all, fallback := false } refProg x64Linux).toBool
-#guard (compileWith { opt := Opt.Config.all, fallback := false } refProg arm64Linux).toBool
 
 /-! ## An owned argument that is the root of the borrowed place -/
 

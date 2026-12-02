@@ -382,11 +382,6 @@ theorem abiArgs_keepOnly {k c : Nat} {P : Lin.Prog} {keep : Nat → Bool} (hk : 
     X64.abiArgs k c (some (RegAlloc.Live.compute (P.keepOnly keep))) (P.keepOnly keep) = true :=
   entryArgs_keepOnly hk h
 
-theorem a64_abiArgs_keepOnly {k c : Nat} {P : Lin.Prog} {keep : Nat → Bool} (hk : keepOk P keep = true)
-    (h : RegAlloc.A64Reg.abiArgs k c (some (RegAlloc.Live.compute P)) P = true) :
-    RegAlloc.A64Reg.abiArgs k c (some (RegAlloc.Live.compute (P.keepOnly keep))) (P.keepOnly keep) = true :=
-  entryArgs_keepOnly hk h
-
 /-- Every function of the pruned program has code when every function of the program has. -/
 theorem code_keepOnly {P : Lin.Prog} {keep : Nat → Bool} (h : ¬(P.funs.any (·.code.isEmpty) = true)) :
     ¬((P.keepOnly keep).funs.any (·.code.isEmpty) = true) := by
@@ -443,67 +438,6 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
     cases hb : X64.abiArgs k c (RegAlloc.Live.of P) P
     · rfl
     · rw [hl] at hb; rw [abiArgs_keepOnly hk hb] at h2; cases h2⟩]
-  split at hA
-  · rename_i hc
-    rw [ite_eq_left (hc.imp id fun h => ?_)]
-    · exact h
-    rw [hl] at h
-    exact clobOk_keepOnly (fun renumbering ins x => by cases ins <;> rfl) hk h
-  · cases hA
-
-/-- No frame of the pruned program is far when none of the program's is. -/
-theorem farProg_keepOnly {P : Lin.Prog} {keep : Nat → Bool} (hfar : A64.farProg P = false) :
-    A64.farProg (P.keepOnly keep) = false := by
-  simp only [A64.farProg, List.any_eq_false, decide_eq_true_eq, Nat.not_lt] at hfar ⊢
-  intro f hf
-  obtain ⟨k, hk'⟩ := List.mem_iff_getElem?.1 hf
-  obtain ⟨i, fn, hfi, -, -, rfl⟩ := keepOnly_inv hk'
-  exact hfar fn (List.mem_of_getElem? hfi)
-
-/-- On arm64, the pruned program is selected when the program is and none of its frames is far,
-and each function and data item it selects is one the program selects at a kept number, after
-renaming symbols. -/
-theorem a64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : Nat → Bool}
-    {A : Asm.Prog A64.arch} {symRen symRen' : String → String} (hk : keepOk P keep = true)
-    (hl : RegAlloc.Live.of P = some (RegAlloc.Live.compute P)) (hfar : A64.farProg P = false)
-    (hρ : SymAgree keep P.funs.length symRen symRen') (hA : RegAlloc.A64Reg.select k c P mb = .ok A) :
-    ∃ A', RegAlloc.A64Reg.select k c (P.keepOnly keep) mb = .ok A' ∧
-      KeptSel Asm.WSI.ren keep P A A' symRen symRen' := by
-  have hl' := liveOf_keepOnly hk hl
-  have hfar' : A64.farProg (P.keepOnly keep) = false := farProg_keepOnly hfar
-  have hsel : Sel.select (RegAlloc.A64Reg.selector k c mb (some (RegAlloc.Live.compute P)) (P := P)) P =
-      .ok A := by
-    have h := hA
-    unfold RegAlloc.A64Reg.select at h
-    split at h; · cases h
-    split at h
-    · rw [hl] at h; exact h
-    · cases h
-  obtain ⟨A', h, H⟩ := sel_keepOnly (D' := RegAlloc.A64Reg.selector k c mb (some (RegAlloc.Live.compute
-    (P.keepOnly keep))) (P := P.keepOnly keep)) (ren := Asm.WSI.ren) (symRen := symRen) (symRen' := symRen') hk hsel rfl rfl rfl
-    fun i fn r hki hf hr => by
-      have hi := (List.getElem?_eq_some_iff.1 hf).1
-      have Hc := callAgree_keepOnly hk hki hf
-      refine selFn_ren fn.name (fun pc x hx => ?_) ?_ rfl (hρ.1 i hki hi).1 hr
-      · have := a64_selInstr_ren k c mb Hc hfar' fn.name hx pc (symRen := symRen) (symRen' := symRen')
-          (fun g a d hg => (hρ.1 g (keep_call hk hki hf hg).2.1 (keep_call hk hki hf hg).2.2).1)
-          ((hρ.1 i hki hi).2 pc) (fun _ => hρ.2)
-        have e := RegAlloc.A64Reg.selInstrArr_eq k c mb (some (RegAlloc.Live.compute P)) hf pc x
-        rw [hfar] at e
-        rw [e] at this
-        exact this
-      · simp only [RegAlloc.A64Reg.selector, Hc.abiSaveList_eq, RegAlloc.A64Reg.abiEntry, leafRa_renN]
-        exact a64_entry_ren _ _ _
-  refine ⟨A', ?_, H⟩
-  unfold RegAlloc.A64Reg.select at hA ⊢
-  simp only [hl']
-  split at hA
-  · cases hA
-  rename_i hab
-  rw [if_neg fun ⟨h1, h2⟩ => hab ⟨h1, by
-    cases hb : RegAlloc.A64Reg.abiArgs k c (RegAlloc.Live.of P) P
-    · rfl
-    · rw [hl] at hb; rw [a64_abiArgs_keepOnly hk hb] at h2; cases h2⟩]
   split at hA
   · rename_i hc
     rw [ite_eq_left (hc.imp id fun h => ?_)]
@@ -600,32 +534,6 @@ theorem x64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert}
   simp only [X64.counts]
   rw [this]
   have := X64.instrsArr_agree k c mb (some (RegAlloc.Live.compute P)) P i fn hf pc x
-  simpa using this
-
-/-- On arm64, the budget check of the pruned program passes when the program's does and none of
-its frames is far. -/
-theorem a64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert} (hk : keepOk P keep = true)
-    (hl : RegAlloc.Live.of P = some (RegAlloc.Live.compute P)) (hfar : A64.farProg P = false)
-    (h : Sel.budgetOk (RegAlloc.A64Reg.counts k c mb (RegAlloc.Live.of P)) A64.costModel P N = true) :
-    Sel.budgetOk (RegAlloc.A64Reg.counts k c mb (RegAlloc.Live.of (P.keepOnly keep))) A64.costModel
-      (P.keepOnly keep) (fun g => N (unrank keep P.funs.length g)) = true := by
-  have hfar' : A64.farProg (P.keepOnly keep) = false := farProg_keepOnly hfar
-  rw [liveOf_keepOnly hk hl]
-  rw [hl] at h
-  obtain ⟨hm, -, -⟩ := Lin.keepOk_spec hk
-  refine budgetOk_keepOnly hk ?_ (fun i fn hki hf pc x hx => ?_) h
-  · obtain ⟨-, hml, -⟩ := Lin.keepOk_spec hk
-    obtain ⟨fn, hf⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
-    simp only [RegAlloc.A64Reg.counts]
-    rw [show (P.keepOnly keep).main = rank keep P.main from rfl, keepOnly_frame hm]
-    simp only [keepOnly_get hf hm, hf, Option.map_some, Option.getD_some,
-      (callAgree_keepOnly hk hm hf).abiSaveList_eq, Sel.calleeFn_eq (keepOnly_get hf hm),
-      Sel.calleeFn_eq hf, leafRa_renN]
-  have := a64_instrs_ren k c mb (callAgree_keepOnly hk hki hf) hfar' fn.name hx pc
-  simp only [RegAlloc.A64Reg.counts]
-  rw [this]
-  have := RegAlloc.A64Reg.instrsArr_agree k c mb (some (RegAlloc.Live.compute P)) P i fn hf pc x
-  rw [hfar] at this
   simpa using this
 
 end

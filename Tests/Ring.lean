@@ -142,7 +142,7 @@ def letters (k : Nat) : Oracle :=
 -- With two bytes nothing is dropped.
 #guard (rings.events (letters 2) 3).getLast?.map (·.args) = some [97]
 -- The reactor compiles for each target.
-#guard (compile rings x64Linux).isOk && (compile rings arm64Linux).isOk
+#guard (compile rings x64Linux).isOk
 -- Another input gives another trace.
 #guard (rings.events (letters 6) 7) != rings.events (letters 5) 6
 

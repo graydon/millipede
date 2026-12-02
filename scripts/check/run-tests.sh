@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The script-level tests that scripts/check.sh runs. Each subsystem appends its line to `stages`.
-# The stages check x64 Linux and the instruction-set models of every target; with MP_ALL_TARGETS=1
-# (scripts/check-all.sh) they also run the stages of the arm64, RV64, Windows and macOS backends
-# in `other`.
+# The stages check x64 Linux and the instruction-set models of the other targets; with
+# MP_ALL_TARGETS=1 (scripts/check-all.sh) they also run the stages of the arm64, RV64, Windows and
+# macOS backends in `other`, which are frozen with the library MillipedeOther.
 # The stages are independent. What they build is built first by one lake process, which also
 # writes the unit files of scripts/check/units.sh and the images of scripts/check/gen-images.sh, and MP_BUILT
 # tells the stages that this is done, so no stage runs lake. Then the stages run concurrently, each
@@ -16,8 +16,6 @@ stages=(
   "scripts/targets/x64-encode-check.sh"
   "scripts/targets/a64-encode-check.sh"
   "scripts/targets/a64-encode-check.sh --selftest"
-  "scripts/targets/a64-cosim.sh"
-  "scripts/targets/a64-cosim.sh --selftest"
   "scripts/targets/rv64-encode-check.sh"
   "scripts/targets/rv64-encode-check.sh --selftest"
   "scripts/targets/rv64-cosim.sh"
@@ -50,8 +48,6 @@ stages=(
   "env MP_ABI=0 scripts/check/differential.sh --selftest"
   "env MP_MEMBASE=0 scripts/check/differential.sh"              # x64 with every data access computing its full address
   "scripts/check/opt-compare.sh --sample"   # Core passes on versus off, x64
-  "scripts/check/tier2-smoke.sh"   # arm64 and RV64 Linux images against the x64 image of the same program; PE and Mach-O files written
-  "scripts/check/tier2-smoke.sh --selftest"
   "scripts/check/bound-check.sh"   # proved instruction and stack bounds against runs under qemu, both targets
   "scripts/check/bound-check.sh --selftest"
   "scripts/agent/leanq selftest"   # a seeded error must be reported by `leanq diag`
@@ -71,6 +67,10 @@ stages=(
   "scripts/check/httpd-check.sh --selftest"
 )
 other=(
+  "scripts/targets/a64-cosim.sh"
+  "scripts/targets/a64-cosim.sh --selftest"
+  "scripts/check/tier2-smoke.sh"   # arm64 and RV64 Linux images against the x64 image of the same program; PE and Mach-O files written
+  "scripts/check/tier2-smoke.sh --selftest"
   "scripts/targets/a64-elf-check.sh"
   "scripts/check/differential-a64.sh"
   "scripts/check/differential-a64.sh --selftest"
@@ -97,9 +97,9 @@ other=(
 extra=()
 if [ "${MP_ALL_TARGETS:-0}" = 1 ]; then
   stages+=("${other[@]}")
-  extra=(MillipedeOther)
+  extra=(MillipedeOther a64cosim)
 fi
-lake build Millipede differential cosim a64cosim mpc Examples.Httpd.Image Tests.Elf Tests.X64 Tests.A64 \
+lake build Millipede differential cosim mpc Examples.Httpd.Image Tests.Elf Tests.X64 Tests.A64 \
   Tests.RV64 Tests.RV64CoSim Tests.RV32 Tests.RV32CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 \
   Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.FormatKVSrv Tests.KVRefine \
   Tests.FormatGenProg Tests.FormatPtSrv Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C \

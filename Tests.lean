@@ -49,8 +49,6 @@ public import Tests.Overflow
 public import Tests.Differential.OverflowFuncs
 public import Tests.Reactor
 public import Tests.A64
-public import Tests.A64Select
-public import Tests.Differential.A64Mutants
 public import Tests.Tutorial
 public import Tests.DoNotation
 public import Tests.Driver
@@ -145,11 +143,7 @@ public import Tests.Widths
 public import Tests.OptLib
 public import Tests.X64Abi
 public import Tests.CExtern
-public import Tests.OpenLin
-public import Tests.OpenLocal
-public import Tests.ModuleOf
 public import Tests.LibProgram
 public import Tests.LibClash
-public import Tests.ModuleReturns
 public import Tests.Sep.Private
 public import Tests.StackOracle

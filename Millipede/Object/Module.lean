@@ -357,32 +357,10 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     opts := ⟨"x64-linux", o⟩
     stubs := x64Stubs o }
 
-/-- The arm64 backend's part of a module compile under options `o`. A module refuses a frame of
-more than 4096 slots, so that no function of the linked program has one and the arm64 return
-sequence is the short one in every module. Under the standard convention it allocates parameters
-to their argument locations and checks the arguments of each function, as on x64. -/
-def a64Tgt (o : Compile.Options) : Tgt :=
-  let k := Compile.a64K o
-  let c := Compile.a64C o
-  { target := arm64Linux, arch := A64.arch, asm := A64.asm, k, c,
-    cls := RegAlloc.A64Reg.cls k c (Compile.a64Pins o), cls0 := RegAlloc.A64Reg.cls k 0,
-    guard := true,
-    maxFrame := 4096,
-    selFast := fun lvo V T fs frs rls =>
-      { RegAlloc.A64Reg.selector k c o.selA64 lvo (P := V) with
-        instr := fun P => RegAlloc.A64Reg.selInstrArr k c o.selA64 lvo false T fs frs rls P }
-    counts := fun lvo => RegAlloc.A64Reg.counts k c o.selA64 lvo
-    insFast := fun lvo T frs rls V => RegAlloc.A64Reg.instrsArr k c o.selA64 lvo false T frs rls V
-    argsOk := fun lv base p => !o.abi || (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
-    costModel := A64.costModel
-    linkCfg := Link.Config.a64Linux
-    opts := ⟨"arm64-linux", o⟩
-    stubs := fun _ _ _ _ => pure [] }
 
 /-- The module backend of target `t` under options `o`. -/
 def Tgt.of? (t : Target) (o : Compile.Options) : Option Tgt :=
   if t.name == x64Linux.name then some (x64Tgt o)
-  else if t.name == arm64Linux.name then some (a64Tgt o)
   else none
 
 /-! ## The checks of one function

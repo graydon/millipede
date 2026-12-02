@@ -4,13 +4,11 @@ public import Tests.Lin
 public import Millipede.RegAlloc.Alloc
 public import Millipede.RegAlloc.Live
 public import Millipede.Target.PMove
-public import Millipede.RegAlloc.A64Reg
 public import Millipede.Target.X64.Select
 meta import Tests.Lin
 meta import Millipede.RegAlloc.Alloc
 meta import Millipede.RegAlloc.Live
 meta import Millipede.Target.PMove
-meta import Millipede.RegAlloc.A64Reg
 meta import Millipede.Target.X64.Select
 
 @[expose] public section
@@ -298,28 +296,6 @@ def seqBug : Nat → List (Nat × Nat) → Option (List (Nat × Nat))
     | none => some []
 
 #guard !pmoves.all (pmOk seqBug)
-
-/-- The register file after the copies `mov d, s` of a code list; other instructions are
-ignored. -/
-def runMv (f : Nat → Nat) : List A64.Instr → Nat → Nat
-  | [] => f
-  | .logReg .orr true d 31 s :: is => runMv (fun r => if r = d.toNat then f s.toNat else f r) is
-  | _ :: is => runMv f is
-
-/-- `ret` of locations 11 and 10, which are `x1` and `x0` with 14 caller-saved locations. -/
-def swapRet : List A64.Instr := ((RegAlloc.A64Reg.calls 0 14 true false).retLd 0 14 [.slot 11, .slot 10]).getD []
-
-#guard swapRet.length == 3
-#guard runMv id swapRet 0 == 1 && runMv id swapRet 1 == 0
-#guard !(runMv id swapRet.reverse 0 == 1 && runMv id swapRet.reverse 1 == 0)
-
-/-- `write(x2, buf, x0)`: the descriptor in location 12 (`x2`) and the length in location 10
-(`x0`), the address in `x16`. -/
-def swapWrite : List A64.Instr :=
-  (RegAlloc.A64Reg.memTail 0 14 64 (.slot 12) (.slot 10)).getD []
-
-#guard runMv id swapWrite 0 == 2 && runMv id swapWrite 2 == 0 && runMv id swapWrite 1 == 16
-#guard !(runMv id swapWrite.reverse 0 == 2 && runMv id swapWrite.reverse 2 == 0)
 
 /-- The register file after the x64 copies `mov d, s` of a code list. -/
 def runMvX (f : X64.Reg → Nat) : List X64.Instr → X64.Reg → Nat

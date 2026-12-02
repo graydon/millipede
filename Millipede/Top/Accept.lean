@@ -81,10 +81,10 @@ theorem exit42_runs (t : Target) (ht : t = x64Linux) :
   subst ht
   exact key (sound_compileWith {}) exit42_compiles_x64
 
-/-- That the default compiler accepts `revchunks` on both targets. It is checked by compiled
+/-- That the default compiler accepts `revchunks` for x64 Linux. It is checked by compiled
 evaluation (`Tests/Witness.lean`). The kernel does not finish evaluating it, because the budget
 potential `Sel.potential` takes too long. -/
 def CompileAccepts.Statement : Prop :=
-  ∀ t ∈ [x64Linux, arm64Linux], ∃ b, compile revProg t = .ok b
+  ∃ b, compile revProg x64Linux = .ok b
 
 end Millipede.Examples

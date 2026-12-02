@@ -136,9 +136,4 @@ theorem x64_across_ren (o : Compile.Options) (renumbering : Nat → Nat) (ins : 
     (x64Tgt o).cls.across (ins.ren renumbering) x = (x64Tgt o).cls.across ins x := by
   cases ins <;> rfl
 
-/-- Renaming a call changes no location that an arm64 instruction destroys. -/
-theorem a64_across_ren (o : Compile.Options) (renumbering : Nat → Nat) (ins : Lin.Instr) (x : Nat) :
-    (a64Tgt o).cls.across (ins.ren renumbering) x = (a64Tgt o).cls.across ins x := by
-  cases ins <;> rfl
-
 end Millipede.Mod
