@@ -29,6 +29,9 @@ the oracle says.
 - `entryCount_mono` gives `entry_unique`, that two counted entries with the same count are the
   same step, and `entry_unique` gives `MachineRun.oracle_at`, that the oracle a run defines returns, at the
   count of a counted entry, the fill read from the machine state at that entry.
+- `NestedList.apart` gives `NestedList.pairwise` and `Blocks.Nested.pairwise`, that nested live
+  blocks are pairwise apart; `Blocks.Nested.push` and `Blocks.Nested.pop` keep nesting, and
+  `Blocks.calleeBase_eq` places a callee whose gap is not clamped.
 -/
 
 namespace Millipede
@@ -187,6 +190,83 @@ theorem Blocks.bottom_mem_live (b : Blocks) : b.bottom ∈ b.live := by
   cases h : s.getLast? with
   | none => simp
   | some x => exact List.mem_cons_of_mem _ (List.mem_of_getLast? h)
+
+/-! ## Nested blocks
+
+The semantics does not keep blocks apart: a gap of `2 ^ 64` places a callee's block at its caller's
+own base, and a gap above the caller's base wraps. A run whose blocks lie in a stack keeps them
+apart, and the machine's run is such a run, so the backend proves `Blocks.Nested` of the blocks it
+relates and a pass that needs disjoint blocks cites `Blocks.Nested.pairwise`. -/
+
+/-- Two blocks' bytes do not overlap. -/
+def Block.Apart (x y : Block) : Prop :=
+  x.base.toNat + x.size ≤ y.base.toNat ∨ y.base.toNat + y.size ≤ x.base.toNat
+
+/-- Live blocks, innermost first, nested in a stack above address `lo`: each block but the last is
+its own `below`, starts at or above `lo`, and ends at or below the `below` of the block after it,
+its caller's; the last block, the root's, ends at or below `lo`. -/
+def NestedList (lo : Nat) : List Block → Prop
+  | [] => True
+  | [root] => root.base.toNat + root.size ≤ lo
+  | inner :: outer :: rest => inner.below = inner.base ∧ lo ≤ inner.base.toNat ∧
+      inner.base.toNat + inner.size ≤ outer.below.toNat ∧ NestedList lo (outer :: rest)
+
+/-- The live blocks of a block state are nested in a stack above `lo`. -/
+def Blocks.Nested (b : Blocks) (lo : Nat) : Prop := NestedList lo b.live
+
+/-- A block that starts at or above `lo` and ends at or below the `below` of the first block of a
+nested list is apart from every block of the list. Each block of the list but the root ends at
+or below the next one's `below`, and the root ends at or below `lo`. -/
+theorem NestedList.apart {lo : Nat} {z : Block} (hz : lo ≤ z.base.toNat) :
+    ∀ {l : List Block}, NestedList lo l → (∀ x ∈ l.head?, z.base.toNat + z.size ≤ x.below.toNat) →
+      ∀ y ∈ l, z.Apart y
+  | [], _, _, _, hy => by cases hy
+  | [root], h, _, y, hy => by
+    simp only [List.mem_singleton] at hy; subst hy
+    simp only [NestedList] at h; exact .inr (by omega)
+  | x :: x2 :: rest, h, hb, y, hy => by
+    obtain ⟨hxb, -, hx2, h'⟩ := h
+    have hzx : z.base.toNat + z.size ≤ x.base.toNat := by
+      have := hb x rfl; rwa [hxb] at this
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact .inl hzx
+    · exact NestedList.apart hz h' (fun x' hx' => by
+        simp only [List.head?_cons, Option.mem_def, Option.some.injEq] at hx'; subst hx'; omega) y hy
+
+/-- The blocks of a nested list are pairwise apart. -/
+theorem NestedList.pairwise {lo : Nat} : ∀ {l : List Block}, NestedList lo l → l.Pairwise Block.Apart
+  | [], _ => List.Pairwise.nil
+  | [_], _ => List.pairwise_singleton _ _
+  | x :: x2 :: rest, h => by
+    obtain ⟨-, hlo, hx2, h'⟩ := h
+    refine List.Pairwise.cons (fun y hy => NestedList.apart hlo h' (fun x' hx' => ?_) y hy)
+      (NestedList.pairwise h')
+    simp only [List.head?_cons, Option.mem_def, Option.some.injEq] at hx'; subst hx'; exact hx2
+
+/-- The live blocks of a nested block state are pairwise apart, so a store into one of them
+leaves every other one unchanged. -/
+theorem Blocks.Nested.pairwise {b : Blocks} {lo : Nat} (h : b.Nested lo) : b.live.Pairwise Block.Apart :=
+  NestedList.pairwise h
+
+/-- A return keeps the blocks nested, since it drops the innermost one. -/
+theorem Blocks.Nested.pop {b : Blocks} {lo : Nat} (h : b.Nested lo) : b.pop.Nested lo := by
+  rcases b with ⟨o, n, c, _ | ⟨d, ds⟩⟩
+  · exact h
+  · exact h.2.2.2
+
+/-- A call keeps the blocks nested when the callee's block starts at or above `lo` and ends at or
+below its caller's `below`, as the machine places it. -/
+theorem Blocks.Nested.push {b : Blocks} {lo own : Nat} (h : b.Nested lo)
+    (hlo : lo ≤ (b.calleeBase own).toNat) (hend : (b.calleeBase own).toNat + own ≤ b.cur.below.toNat) :
+    (b.push own).Nested lo :=
+  ⟨rfl, hlo, hend, h⟩
+
+/-- A gap between the callee's own data size and `2 ^ 64` is not clamped, so the callee's block
+starts that gap below its caller's `below`. -/
+theorem Blocks.calleeBase_eq (b : Blocks) {own : Nat} (hown : own ≤ (b.oracle b.calls).gap)
+    (hcap : (b.oracle b.calls).gap ≤ gapCap) :
+    b.calleeBase own = b.cur.below - UInt64.ofNat (b.oracle b.calls).gap := by
+  simp only [Blocks.calleeBase, Fill.calleeBase, clampGap_eq hown hcap]
 
 /-! ## The oracle a run defines -/
 

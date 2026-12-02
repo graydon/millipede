@@ -69,6 +69,7 @@ public import Millipede.Target.SelRun
 public import Millipede.Target.Budget
 public import Millipede.Target.SelSim
 public import Millipede.Target.SelFrame
+public import Millipede.Target.SelBlocks
 public import Millipede.Target.PMove
 public import Millipede.Target.SelInit
 public import Millipede.Opt.Pass
