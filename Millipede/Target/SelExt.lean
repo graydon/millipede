@@ -224,10 +224,10 @@ structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A
   run_rdPre : ∀ {oracle P AP symTab lo N s m fn f a j} {t : MState A.isa.Regs} {x : Nat} {mz : Memory},
     MatchAt C P AP symTab lo N s m fn f a j → D.fnOk fn = true → C.k + C.c ≤ x → x < fn.frame →
     t.mem = m.mem → A.isa.sp t.regs = A.isa.sp m.regs → t.world.halted = false → O.Ok t →
-    m.mem.writeWord (wa lo (j + fn.dataW + x - C.c)) 8 0 = some mz →
+    m.mem.writeWord (wa lo (j + x - C.c)) 8 0 = some mz →
     ∃ t', runIs abi oracle (O.rdPre x) t = some t' ∧ t'.mem = mz ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ O.get t'.regs O.nrR = O.nums.read ∧
-      O.get t'.regs (O.argR 1) = wa lo (j + fn.dataW + x - C.c) ∧ O.get t'.regs (O.argR 2) = 1 ∧
+      O.get t'.regs (O.argR 1) = wa lo (j + x - C.c) ∧ O.get t'.regs (O.argR 2) = 1 ∧
       O.get t'.regs (O.argR 0) = O.get t.regs (O.argR 0) ∧
       O.KeepsExc (C.k + C.c) O.sysRegs t.regs t'.regs
   run_rdFix : ∀ {oracle P AP symTab lo N s m fn f a j} {t : MState A.isa.Regs} {x : Nat},
@@ -236,7 +236,7 @@ structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A
     ∃ t', runIs abi oracle (O.rdFix x) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧
       O.get t'.regs O.rdRes =
-        (if O.get t.regs O.res = 1 then word t.mem lo (j + fn.dataW + x - C.c) else UInt64.ofNat (2 ^ 64 - 1)) ∧
+        (if O.get t.regs O.res = 1 then word t.mem lo (j + x - C.c) else UInt64.ofNat (2 ^ 64 - 1)) ∧
       O.KeepsExc (C.k + C.c) O.sysRegs t.regs t'.regs
   sel_exit : ∀ P i pc fn x o, D.instr P i pc fn (.ext "exit" true x [.word o]) =
     .ok ((O.ldAll [(O.argR 0, o), (O.nrR, .imm O.nums.exit)]).map O.op ++
@@ -761,11 +761,11 @@ theorem _root_.Millipede.Sel.MatchAt.memKeep (hM : MatchAt C P AP symTab lo N s 
     (hD : DataOk C P symTab lo mem' s.mem) :
     MatchAt C P AP symTab lo N { s with mem := s.mem, frame := s.frame } { m with mem := mem' } fn f a j := by
   have hroom := hM.room
-  have hdl := C.data_le fn
+  have hdl := C.off_data fn
   have hB := framesB_blockOk hM.frames
   rw [calleeFn_eq hM.hfn] at hB
   exact matchAt_local hM rfl rfl rfl rfl hM.world hM.run (hF.wxorx hM.wx) hF hR hM.pc hM.rip hM.sp
-    (blockOk_congr hB fn.data_le_dataW hF (fun i h1 h2 => hwd i h1 (by omega)) (fun _ _ => rfl))
+    (blockOk_congr hB fn.data_le_dataW hF (fun i h1 h2 => hwd i (by omega) (by omega)) (fun _ _ => rfl))
     (fun y hy => by
       have h := hM.locs y hy
       by_cases hyk : y < C.k + C.c
@@ -811,13 +811,14 @@ theorem sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws
       Quiet abi P AP symTab oracle m c (n + post.length) := by
   have hroom := hM.room
   have hsp := hS.sp
+  have hdl := C.off_data fn
   -- the post store `post` changes at most the stack word of slot `x`, above the block
   obtain ⟨t2, h2, hw2, hF2, hwd2, hreg2, hx2, hD2, hs2⟩ : ∃ t2, runIs abi oracle post t = some t2 ∧
       t2.world = t.world ∧ Memory.Frame t.mem t2.mem ∧
-      (∀ i, j ≤ i → i < N → ((C.k + C.c) ≤ x → i ≠ j + fn.dataW + x - C.c) →
+      (∀ i, j ≤ i → i < N → ((C.k + C.c) ≤ x → i ≠ j + x - C.c) →
         word t2.mem lo i = word t.mem lo i) ∧
       (∀ z, z < C.k + C.c → z ≠ x → O.get t2.regs (O.preg z) = O.get t.regs (O.preg z)) ∧
-      locVal C lo t2 (j + fn.dataW) x = v ∧ DataOk C P symTab lo t2.mem h' ∧
+      locVal C lo t2 j x = v ∧ DataOk C P symTab lo t2.mem h' ∧
       ∀ i ∈ post, StraightC C abi oracle i := by
     rcases hpost with ⟨rfl, hr⟩ | ⟨hxk, rfl, rfl⟩
     · by_cases hxk : x < C.k + C.c
@@ -828,14 +829,15 @@ theorem sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws
         simp only [locVal, hxk, ite_true, hO.reg_get _ _ hxk, hv2, hv]
       · have hxs := C.fw_slot fn x hx (by omega)
         have hroom := hM.room
-        obtain ⟨mem', hwr, -, hF, hval, hrest⟩ := writeWord_wa hR (show j + fn.dataW + x - C.c < N by omega)
+        have := C.off_data fn
+        obtain ⟨mem', hwr, -, hF, hval, hrest⟩ := writeWord_wa hR (show j + x - C.c < N by omega)
           (O.get t.regs r)
         obtain ⟨t2, h2, hm2, hw2, -, hk2⟩ := hO.run_st (oracle := oracle) hM hok hr (by omega) hx hsp
           (hw ▸ hh) hOk hwr
         subst hm2
         refine ⟨t2, h2, hw2, hF, fun i _ hi h => hrest i hi (h (by omega)),
           fun z hz _ => hk2 z hz, ?_, dataOk_keep (by have := hR.top; omega) hM₁.data hF
-            (writeWord_wa_low hR (show j + fn.dataW + x - C.c < N by omega) hwr), hO.straight_st oracle x r hr⟩
+            (writeWord_wa_low hR (show j + x - C.c < N by omega) hwr), hO.straight_st oracle x r hr⟩
         simp only [locVal, hxk, ite_false, hval, hv]
     · refine ⟨t, rfl, rfl, Memory.Frame.refl _, fun _ _ _ _ => rfl, fun _ _ _ => rfl, ?_, hM₁.data, by simp⟩
       simp only [locVal, hxk, ite_true, hO.reg_get _ _ hxk, hv]
@@ -852,7 +854,7 @@ theorem sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws
     hM₁ hi hclob hblk S.sp hF2
     (by rw [hpc2, hpc, hb, Asm.seqSize_append, UInt64.ofNat_add, UInt64.add_assoc])
     (S.regOk hM.regOk) (hw2.trans hw) hh rfl rfl rfl rfl rfl
-    (fun i hi hi' => hwd2 i hi (by have := hM.room; have := C.data_le fn; omega) fun _ => by
+    (fun i hi hi' => hwd2 i (by omega) (by have := hM.room; have := C.off_data fn; omega) fun _ => by
       have := C.fw_slot fn x hx (by omega); omega)
     (fun y hy hk => by
       by_cases hyx : y = x
@@ -1397,7 +1399,8 @@ theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
   obtain ⟨hx, ho, -⟩ := hC.wf
   have hok := hC.sel.ok
   have hroom := hM.room
-  have hk : j + fn.dataW + x - C.c < N := by have := C.fw_slot fn x hx (by omega); omega
+  have hk : j + x - C.c < N := by
+    have := C.fw_slot fn x hx (by omega); have := C.off_data fn; omega
   have hb : (O.ld (O.argR 0) o ++ O.rdPre x).map O.op ++
       O.trapSI :: (O.rdFix x ++ O.st x O.rdRes).map O.op =
       ((O.ld (O.argR 0) o ++ O.rdPre x).map O.op ++ O.trapSI :: (O.rdFix x).map O.op) ++
@@ -1416,10 +1419,10 @@ theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
   obtain ⟨hT, hcY⟩ := trapAt_of hl hM hcode S1 hpc1 hOk2 (by rw [hw2, hw1]; exact hM.halted)
   let cl : Call := ⟨"read", [o.eval s.frame], [], [1]⟩
   obtain ⟨mb, hwb⟩ := write_some ((fitOut [1] (s.world.ask oracle cl false).1.bytesOut).headD []) mz
-    (wa lo (j + fn.dataW + x - C.c)) (fun i hi => by
+    (wa lo (j + x - C.c)) (fun i hi => by
       have := fitOut_one_le 1 (s.world.ask oracle cl false).1.bytesOut
       rw [show i = 0 by omega, wa_add, Nat.add_assoc]
-      exact (hRz.rw (8 * (j + fn.dataW + x - C.c) + 0) (by omega)).2)
+      exact (hRz.rw (8 * (j + x - C.c) + 0) (by omega)).2)
   obtain ⟨hRb, hFb, hwordb, hrestb, hlowb⟩ := byte_word hRz hk hzb (fitOut_one_le 1 _) hwb
   obtain ⟨n3, t3, hn30, hn3, S2, hA⟩ := hE.sys_read hsel hT hQ hwin (m' := mb) hn2
     (by rw [ha2]; exact hE.len_one)
@@ -1444,19 +1447,19 @@ theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
       (O.ld (O.argR 0) o ++ O.rdPre x).length + O.sysSteps + (O.rdFix x).length +
         (O.st x O.rdRes).length := by rw [hE.cnt_read, List.length_append (as := O.rdFix x)]; omega
   -- every stack word but slot `x`'s is unchanged, so the frame with slot `x` read from memory matches
-  have hwdX : ∀ k, j ≤ k → k < N → k ≠ j + fn.dataW + x - C.c → word t4.mem lo k = word m.mem lo k :=
+  have hwdX : ∀ k, j ≤ k → k < N → k ≠ j + x - C.c → word t4.mem lo k = word m.mem lo k :=
     fun k hjk hk' hne => by rw [htm, hwd3 k hjk hk', hrestb k hk' hne, hrestz k hk' hne]
   have hroom := hM.room
-  have hdl := C.data_le fn
+  have hdl := C.off_data fn
   have hsl := C.fw_slot fn x hx (by omega)
   have hF4 : Memory.Frame m.mem t4.mem := htm ▸ S12.frame
   have hM₁ : MatchAt C P AP symTab lo N
-      { s with frame := s.frame.set x (word t4.mem lo (j + fn.dataW + x - C.c)) }
+      { s with frame := s.frame.set x (word t4.mem lo (j + x - C.c)) }
       { m with mem := t4.mem } fn f a j :=
     matchAt_local hM rfl rfl rfl rfl hM.world hM.run (hF4.wxorx hM.wx) hF4
       (htm ▸ region_frame hM.region S12.frame) hM.pc hM.rip hM.sp
       (blockOk_congr (by have hB := framesB_blockOk hM.frames; rwa [calleeFn_eq hM.hfn] at hB)
-        fn.data_le_dataW hF4 (fun i h1 h2 => hwdX i h1 (by omega) (by omega)) (fun _ _ => rfl))
+        fn.data_le_dataW hF4 (fun i h1 h2 => hwdX i (by omega) (by omega) (by omega)) (fun _ _ => rfl))
       (fun y hy => by
         have h := hM.locs y hy
         by_cases hyx : y = x

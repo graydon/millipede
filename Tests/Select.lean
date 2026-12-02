@@ -286,7 +286,13 @@ example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 12) (.imm 4
 example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 13) (.imm 4)]).memOk
     (Blocks.start ⟨StackOracle.zero, fun _ => 0, ⟨0, 16, 0⟩⟩) Flat.Frame.zero = false := by decide
 
--- A data block and the `.block` instruction are refused until the x64 frame holds blocks.
+-- `.block x` in a function with data selects as `lea` of `rsp` plus the frame words below the
+-- block, here one slot, followed by the store into slot 0. In a function without data, `main`
+-- among them, it is refused, and so is a `main` with data.
+def blockProg : Lin.Prog :=
+  ⟨[⟨"f", 1, [.block 0, .ret], [], 24⟩, ⟨"m", 1, [.call 0 [] 0, .ext "exit" true 0 [.word (.imm 0)]], [], 0⟩], 1, 0⟩
+#guard (select 0 0 blockProg).toOption.map (fun A => (A.funs[0]?.bind (·.blocks[0]?)).bind (·.head?)) ==
+  some (some (.op (.lea .rax (.base .rsp 8))))
 #guard (select 0 0 ⟨[⟨"m", 1, [.block 0], [], 0⟩], 0, 0⟩).toOption.isNone == true
 #guard (select 0 0 ⟨[⟨"m", 1, [], [], 24⟩], 0, 0⟩).toOption.isNone == true
 -- An unknown extern is refused.

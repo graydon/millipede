@@ -18,9 +18,10 @@ counts, because only then does the program place a block. A call of an import, a
 function does not count, because the machine does not run this program's code for it and the
 callee lays out its own frame.
 
-A fill gives a gap and initial bytes. The callee's base is the caller's base less the gap, clamped
-between the callee's own data size and its static bound, so the semantics stays total whatever
-the oracle says.
+A fill gives a gap, initial bytes and a drop. The callee's base is the caller's `below` less the
+gap, clamped between the callee's own data size and its static bound, so the semantics stays total
+whatever the oracle says. The callee's own `below` is its base less the drop, which on the machine
+is the bottom of the callee's frame, since the block lies above the frame's slots and save words.
 
 ## Theorem map
 
@@ -36,15 +37,18 @@ the oracle says.
 
 namespace Millipede
 
-/-- What the oracle gives for one counted call. This is data: the semantics reads both fields when
+/-- What the oracle gives for one counted call. This is data: the semantics reads every field when
 it places the callee's block. -/
 structure Fill where
-  /-- the distance from the caller's base down to the callee's base, before clamping -/
+  /-- the distance from the caller's `below` down to the callee's base, before clamping -/
   gap : Nat
   /-- the callee block's initial byte at each offset from its base -/
   bytes : Nat → UInt8
+  /-- the distance from the callee's base down to the callee's `below`, the address below which
+  the callee's own callees place their blocks -/
+  drop : Nat
 
-instance : Inhabited Fill := ⟨⟨0, fun _ => 0⟩⟩
+instance : Inhabited Fill := ⟨⟨0, fun _ => 0, 0⟩⟩
 
 /-- A stack oracle, which gives the fill of the `n`-th counted call of a run. -/
 abbrev StackOracle := Nat → Fill
@@ -96,7 +100,7 @@ theorem initBlock_zero (fill : Fill) (heap : UInt64 → UInt8) (base : UInt64) :
 
 /-- An activation's block. This is data: the semantics places it, reads its base for `block`, and
 checks accesses against its bytes `[base, base + size)`. Callees of its activation are placed below
-`below`, which is `base` for every block but the root's. -/
+`below`, which lies at or below `base`. -/
 structure Block where
   /-- the address of the block's first byte -/
   base : UInt64
@@ -110,7 +114,7 @@ deriving Repr, DecidableEq, Inhabited
 machine gap lies below it. -/
 def gapCap : Nat := 2 ^ 64
 
-/-- The oracle whose every fill has gap 0 and zero bytes. -/
+/-- The oracle whose every fill has gap 0, zero bytes and drop 0. -/
 def StackOracle.zero : StackOracle := fun _ => default
 
 /-- The block state of a run. This is data: the run's oracle, which never changes, the number of
@@ -147,9 +151,11 @@ def Blocks.calleeBase (b : Blocks) (own : Nat) : UInt64 :=
 def Blocks.enterHeap (b : Blocks) (heap : UInt64 → UInt8) (own : Nat) : UInt64 → UInt8 :=
   (b.oracle b.calls).initBlock heap (b.calleeBase own) own
 
-/-- The block state after a call of a function with `own` bytes of data. -/
+/-- The block state after a call of a function with `own` bytes of data. The callee's `below` is
+its base less the fill's drop. -/
 def Blocks.push (b : Blocks) (own : Nat) : Blocks :=
-  { b with calls := b.calls + 1, cur := ⟨b.calleeBase own, own, b.calleeBase own⟩,
+  { b with calls := b.calls + 1,
+           cur := ⟨b.calleeBase own, own, b.calleeBase own - UInt64.ofNat (b.oracle b.calls).drop⟩,
            saved := b.cur :: b.saved }
 
 /-- The block state after a return. With no suspended block it is unchanged. -/
@@ -202,13 +208,13 @@ relates and a pass that needs disjoint blocks cites `Blocks.Nested.pairwise`. -/
 def Block.Apart (x y : Block) : Prop :=
   x.base.toNat + x.size ≤ y.base.toNat ∨ y.base.toNat + y.size ≤ x.base.toNat
 
-/-- Live blocks, innermost first, nested in a stack above address `lo`: each block but the last is
-its own `below`, starts at or above `lo`, and ends at or below the `below` of the block after it,
-its caller's; the last block, the root's, ends at or below `lo`. -/
+/-- Live blocks, innermost first, nested in a stack above address `lo`. Each block but the last has
+its `below` at or above `lo` and at or below its base, and ends at or below the `below` of the block
+after it, its caller's; the last block, the root's, ends at or below `lo`. -/
 def NestedList (lo : Nat) : List Block → Prop
   | [] => True
   | [root] => root.base.toNat + root.size ≤ lo
-  | inner :: outer :: rest => inner.below = inner.base ∧ lo ≤ inner.base.toNat ∧
+  | inner :: outer :: rest => inner.below.toNat ≤ inner.base.toNat ∧ lo ≤ inner.below.toNat ∧
       inner.base.toNat + inner.size ≤ outer.below.toNat ∧ NestedList lo (outer :: rest)
 
 /-- The live blocks of a block state are nested in a stack above `lo`. -/
@@ -227,7 +233,7 @@ theorem NestedList.apart {lo : Nat} {z : Block} (hz : lo ≤ z.base.toNat) :
   | x :: x2 :: rest, h, hb, y, hy => by
     obtain ⟨hxb, -, hx2, h'⟩ := h
     have hzx : z.base.toNat + z.size ≤ x.base.toNat := by
-      have := hb x rfl; rwa [hxb] at this
+      have := hb x rfl; omega
     rcases List.mem_cons.mp hy with rfl | hy
     · exact .inl hzx
     · exact NestedList.apart hz h' (fun x' hx' => by
@@ -238,8 +244,8 @@ theorem NestedList.pairwise {lo : Nat} : ∀ {l : List Block}, NestedList lo l �
   | [], _ => List.Pairwise.nil
   | [_], _ => List.pairwise_singleton _ _
   | x :: x2 :: rest, h => by
-    obtain ⟨-, hlo, hx2, h'⟩ := h
-    refine List.Pairwise.cons (fun y hy => NestedList.apart hlo h' (fun x' hx' => ?_) y hy)
+    obtain ⟨hxb, hlo, hx2, h'⟩ := h
+    refine List.Pairwise.cons (fun y hy => NestedList.apart (by omega) h' (fun x' hx' => ?_) y hy)
       (NestedList.pairwise h')
     simp only [List.head?_cons, Option.mem_def, Option.some.injEq] at hx'; subst hx'; exact hx2
 
@@ -254,12 +260,14 @@ theorem Blocks.Nested.pop {b : Blocks} {lo : Nat} (h : b.Nested lo) : b.pop.Nest
   · exact h
   · exact h.2.2.2
 
-/-- A call keeps the blocks nested when the callee's block starts at or above `lo` and ends at or
-below its caller's `below`, as the machine places it. -/
+/-- A call keeps the blocks nested when the callee's `below` lies at or above `lo` and at or below
+its base, and its block ends at or below its caller's `below`, as the machine places it. -/
 theorem Blocks.Nested.push {b : Blocks} {lo own : Nat} (h : b.Nested lo)
-    (hlo : lo ≤ (b.calleeBase own).toNat) (hend : (b.calleeBase own).toNat + own ≤ b.cur.below.toNat) :
+    (hbelow : (b.calleeBase own - UInt64.ofNat (b.oracle b.calls).drop).toNat ≤ (b.calleeBase own).toNat)
+    (hlo : lo ≤ (b.calleeBase own - UInt64.ofNat (b.oracle b.calls).drop).toNat)
+    (hend : (b.calleeBase own).toNat + own ≤ b.cur.below.toNat) :
     (b.push own).Nested lo :=
-  ⟨rfl, hlo, hend, h⟩
+  ⟨hbelow, hlo, hend, h⟩
 
 /-- A gap between the callee's own data size and `2 ^ 64` is not clamped, so the callee's block
 starts that gap below its caller's `below`. -/

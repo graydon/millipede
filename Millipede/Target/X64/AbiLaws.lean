@@ -186,13 +186,18 @@ theorem saveList_abi {g : Nat} {fn : Lin.Fn}
     (hg : P.funs[g]? = some fn) : saveList (conv k c mb pl bt lf) P g = Sel.abiSaveList k P fn := by
   simp [saveList, Sel.abiSaveList, conv, abiSaves, hg]
 
+/-- The saved locations of `g` are preserved locations below its data block. -/
+theorem save_bound_off {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
+    (hx : x ∈ saveList (conv k c mb pl bt lf) P g) : x < k ∧ x < dataOff k c fn := by
+  have h : x < min k (calleeFrame P g) := (conv k c mb pl bt lf).saves_lt P g x (mem_saveList.1 hx)
+  have h' : x < dataOff k c (calleeFn P g) := (conv k c mb pl bt lf).save_lt P g x (mem_saveList.1 hx)
+  rw [calleeFn_eq hg] at h'
+  exact ⟨by omega, h'⟩
+
 /-- The saved locations of `g` are preserved locations below its frame of `W` words. -/
 theorem save_bound {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
     (hx : x ∈ saveList (conv k c mb pl bt lf) P g) : x < k ∧ x < abiW k c fn := by
-  have h : x < min k (calleeFrame P g) := (conv k c mb pl bt lf).saves_lt P g x (mem_saveList.1 hx)
-  have h' := (conv k c mb pl bt lf).save_lt P g x (mem_saveList.1 hx)
-  rw [conv_fw, calleeFn_eq hg] at h'
-  exact ⟨by omega, by omega⟩
+  have := save_bound_off hg hx; have := dataOff_data k c fn; omega
 
 /-- The call transfer, the entry's frame setup and the stores of the save set run as the machine's step: the
     standard-convention `run_call` law of x64's call operations. The proof runs the transfer, the `sub rsp`
@@ -233,13 +238,15 @@ theorem abiOps_run_call :
       LowSame lo t.mem t'.mem ∧
       Region t'.mem lo N ∧
       (∀ (q : Nat), q < N → q < j' ∨ j' + (Cv).next gf ≤ q → word t'.mem lo q = word t.mem lo q) ∧
+      (∀ (q : Nat), j' + (Cv).off gf ≤ q → q < j' + (Cv).off gf + gf.dataW →
+        word t'.mem lo q = word t.mem lo q) ∧
       (∀ (y : Nat), y < (Cv).k + (Cv).c → (So).get t'.regs ((So).preg y) = (So).get t.regs ((So).preg y)) ∧
       (Cv).regOk symTab t'.regs := by
   intro oracle lo N j' g cy gf ag p symTab ρ ρ' t hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ hB
   simp only [conv_fw, conv_raW, conv_next] at hent hsp hjN ⊢
   have hfr := (fnOk_iff.1 hok).1.1
-  have hWle : abiW k c gf ≤ gf.frame + 1 := by
-    have := abiW_le k c gf; have := Sel.frameW_le k c gf.frame; have := (fnOk_slots hok).2; omega
+  have hWle : abiW k c gf ≤ gf.frame + gf.dataW + 1 := by
+    have := abiW_le k c gf; have := Sel.frameW_le k c gf.frame; have := fnOk_slots hok; omega
   have hW : 8 * abiW k c gf < 2 ^ 31 := by omega
   have hjN' : j' + abiW k c gf < N := Nat.lt_of_succ_le hjN
   have hsp' : t.regs.gpr .rsp = wa lo (j' + abiW k c gf + 1) := hsp
@@ -289,7 +296,8 @@ theorem abiOps_run_call :
     rw [Sem.run_add_of (Sem.run_one hst1)] at hu
     exact Lpost.quiet n' (by omega) u hu
   refine ⟨t₃, hlen ▸ L, callAt_callSym hc hag hpc, hquiet, ?_, by show t₃.regs.gpr .rsp = _; rw [hg3]; exact hsp2, ?_, fun x hx => ?_, by rw [hw3, hw2, hw1],
-    hF1.trans (hmem2 ▸ hF3), hl1.trans (hmem2 ▸ hl3), hR3, fun q hq hout => ?_, fun y _ => ?_,
+    hF1.trans (hmem2 ▸ hF3), hl1.trans (hmem2 ▸ hl3), hR3, fun q hq hout => ?_, fun q h1 h2 => ?_,
+    fun y _ => ?_,
     KeepsCaller.of_eq (fun y _ _ => by
       rw [hg3, hg2 _ (preg_ne (r := .rsp) rfl), hg1 _ (preg_ne (r := .rsp) rfl)]) hB⟩
   · show t₃.regs.rip = ag + UInt64.ofNat (Asm.seqSize arch
@@ -305,6 +313,12 @@ theorem abiOps_run_call :
   · by_cases hqw : q = j' + abiW k c gf
     · omega
     · exact hq₃ q hq hqw (by omega)
+  · -- the data words lie between the save words and the return address
+    have hoff : (Cv).off gf = dataOff k c gf := rfl
+    have := dataOff_data k c gf
+    rw [hoff] at h1 h2
+    rw [hq3 q (by omega) (fun x hx => by have := save_bound_off hgf hx; omega), hmem2,
+      hq1 q (by omega) (by omega)]
   · show t₃.regs.gpr (loc k y) = t.regs.gpr (loc k y)
     rw [hg3, hg2 _ (loc_ne_rsp k y), hg1 _ (loc_ne_rsp k y)]
 
@@ -341,8 +355,8 @@ theorem abiOps_run_tail :
   intro oracle lo N j g cy ra fn code t _ hg hok hsp _ hjN hra he hc hwx hR hh _ _
   have hfr := (fnOk_iff.1 hok).1.1
   have hkK := (fnOk_iff.1 hok).2.1.1
-  have hWle : abiW k c fn ≤ fn.frame + 1 := by
-    have := abiW_le k c fn; have := Sel.frameW_le k c fn.frame; have := (fnOk_slots hok).2; omega
+  have hWle : abiW k c fn ≤ fn.frame + fn.dataW + 1 := by
+    have := abiW_le k c fn; have := Sel.frameW_le k c fn.frame; have := fnOk_slots hok; omega
   simp only [conv_next, conv_raW, conv_fw] at hjN hra he ⊢
   simp only [abiOps, abiTail] at he ⊢
   rw [encodeAll_eq] at he
@@ -394,7 +408,6 @@ theorem abiOps_laws :
       conv_c, abiOps_tail]
     cases h : (abiOps k c mb pl).retLd k c fn.ret <;> simp [ops, selOps]
   sel_entry g fn hg hc := by simp [selector, hc, saveList_abi hg]
-  fnOk_data _ h := (fnOk_iff.1 h).2.2.2
   cnt_call i pc fn g args d gf al hgf hal := by
     simp only [conv_k, conv_c, conv_live] at hal ⊢
     have := Sel.abiSaveList_length_le k P gf

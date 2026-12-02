@@ -83,13 +83,23 @@ theorem CallAgree.keep (H : CallAgree V P' lv lv' i i' renumbering fn) {g : Nat}
   simp only [Sel.hasCall, Lin.Fn.renN, List.any_map]
   congr 1; funext x; cases x <;> rfl
 
-/-- Renaming keeps a function frameless or not and returning or not, because it changes only call
-targets and a function with a call is never frameless. -/
+/-- Renaming keeps a function frameless or not, because it changes only call targets and a
+function with a call is never frameless. -/
+theorem frameless_renN (k c : Nat) (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    X64.frameless k c (fn.renN renumbering n) = X64.frameless k c fn := by
+  simp only [X64.frameless, Lin.Fn.renN, List.all_map, Function.comp_def]
+  congr 2; funext ins; cases ins <;> rfl
+
+/-- Renaming keeps the frame words below a function's data block. -/
+theorem dataOff_renN (k c : Nat) (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    X64.dataOff k c (fn.renN renumbering n) = X64.dataOff k c fn := by
+  simp only [X64.dataOff, frameless_renN]; rfl
+
+/-- Renaming keeps a function's frame words, because it keeps the function frameless or not and
+returning or not. -/
 theorem abiW_renN (k c : Nat) (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
     X64.abiW k c (fn.renN renumbering n) = X64.abiW k c fn := by
-  have : X64.frameless k c (fn.renN renumbering n) = X64.frameless k c fn := by
-    simp only [X64.frameless, Lin.Fn.renN, List.all_map, Function.comp_def]
-    congr 2; funext ins; cases ins <;> rfl
+  have := frameless_renN k c renumbering n fn
   have h2 : X64.returns (fn.renN renumbering n) = X64.returns fn := by
     simp only [X64.returns, Lin.Fn.renN, List.contains_eq_any_beq, List.any_map, Function.comp_def]
     congr 1; funext ins; cases ins <;> rfl
@@ -149,6 +159,9 @@ theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
     | some _ => simp [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, X64.selInstr]
     | none =>
     simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren]; split <;> first | rfl | simp_all
+  | block y =>
+    simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, X64.selInstr, dataOff_renN]
+    rfl
   | _ => rfl
 
 end Millipede.Mod

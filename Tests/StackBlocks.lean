@@ -49,8 +49,8 @@ def prog : Lin.Prog := ⟨[fnF, fnMain], 1, 64⟩
 def rootData : UInt64 := 0x400000
 def rootStack : UInt64 := 0x7fff0000
 
-/-- An oracle with gap 144 whose fill `n` holds byte `tag n` at every offset. -/
-def oracleOf (tag : Nat → UInt8) : StackOracle := fun n => ⟨144, fun _ => tag n⟩
+/-- An oracle with gap 144 and drop 0 whose fill `n` holds byte `tag n` at every offset. -/
+def oracleOf (tag : Nat → UInt8) : StackOracle := fun n => ⟨144, fun _ => tag n, 0⟩
 
 def startOf (oracle : StackOracle) : Start := ⟨oracle, fun _ => 0, ⟨rootData, 64, rootStack⟩⟩
 

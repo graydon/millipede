@@ -10,37 +10,45 @@ public import Millipede.RegAlloc.Live
 # The frame relation
 
 Every backend keeps each Lin activation in a frame of stack words. The running frame starts at
-the word `j` that the stack pointer names and holds the function's save words and slots, whose
-number `Conv.fw` gives per function. The return address of the suspended caller is in a word
-above them, and the caller's frame starts further up by a number of words that depends on the
-backend and the function. A `Conv` records these numbers for a caller and for the bottom
-activation, `main`, together with the offset of the return address after a call block's label,
-the stack-depth offset `dtop` and alignment invariants. On x64, `call` pushes the return address
-above the callee's words, so the caller's frame starts one word above them. On arm64, the
-callee's entry saves `x30` in the word above its own words, and the frame is rounded up to 16
-bytes. The stack bound charges each activation at least its words, so the depth of the machine
-stack is within the bound.
+the word `j` that the stack pointer names and holds the function's save words and slots from `j`
+up to the word `Conv.off` gives, then its data block, in `Conv.fw` words in all. The return
+address of the suspended caller is in a word above them, and the caller's frame starts further up
+by a number of words that depends on the backend and the function. A `Conv` records these numbers
+for a caller and for the bottom activation, `main`, together with the offset of the return
+address after a call block's label, the stack-depth offset `dtop` and alignment invariants. On
+x64, `call` pushes the return address above the callee's words, so the caller's frame starts one
+word above them. The stack bound charges each activation at least its words, so the depth of the
+machine stack is within the bound.
 
 The bottom activation is `main`, entered at the program's start, or a function that a caller
 outside the program entered by the platform's call. In the second case the bottom activation's
 return-address word is the last word of the stack region and holds the outside caller's return
-address, the caller's preserved registers are recoverable from the bottom activation's save words
-and registers as a suspended activation's are, and the stack bound is that function's need.
-
+address, and the caller's preserved registers are recoverable from the bottom activation's save
+words and registers as a suspended activation's are.
 
 Location `x < k` of the running activation is a machine register, and every other location is
 its stack word. Registers are saved through the frame word: the caller of a function with `G`
 slots saves its registers `x < min k G` in the callee's frame words `x`, which the callee does
-not use because those locations are its registers, and the callee's return restores them. So
-`Frames` carries a register view down the stack. The running activation's view is the machine's
-registers, and a suspended activation's is the save words of the nearest deeper activation large
-enough, or else the registers.
+not use because those locations are its registers, and the callee's return restores them. So the
+frame relation carries a register view down the stack. The running activation's view is the
+machine's registers, and a suspended activation's is the save words of the nearest deeper
+activation large enough, or else the registers.
 
-This module defines the relation `MatchAt` between a running Lin state and a machine state, with
-its parts `LocsOk`, `callerView`, `RetOk`, `Frames` and `DataOk`, and the stack bound `SpBound`.
-It proves once for every backend how the relation survives a step in the running frame, a call
-(`matchAt_call`) and a return (`matchAt_ret`), and that a block of straight-line code reaching
-the next label is matched (`sim_straight`).
+This module defines the convention `Conv` and the parts of the frame relation of one activation:
+`LocsOk` for its locations, `callerView` for the view it leaves its caller, `RetOk` and `retVal`
+for its return address, `BotOk` for the bottom activation and `DataOk` for the data region. The
+relation over the whole stack, `FramesB`, and the relation `MatchAt` of a Lin state to a machine
+state are in Millipede/Target/SelBlocks.lean.
+
+## Theorem map
+- `locsOk_view` and `locsOk_congr` keep `LocsOk` under an equal view or equal words, and
+  `retVal_congr`, `retVal_mem` and `BotOk.congr` do the same for the return address and the bottom.
+- `BotOk.le` and `BotOk.depth` bound the bottom frame's words, and `BotOk.update` keeps `BotOk`
+  after a step that changes the running locations but no save word.
+- `Conv.slot_lt` places a slot below the data block, and `Conv.fw_lt_next` starts the caller's
+  frame above the words of a function that stores its return address.
+- `dataOk_init` gives `DataOk` at the start, and `dataOk_keep` keeps it when the region's bytes
+  are unchanged.
 -/
 
 namespace Millipede.Sel
@@ -108,14 +116,17 @@ structure Conv (A : Asm.Arch) where
   kill : Lin.Instr → Nat → Bool := fun _ _ => false
   /-- An invariant of the registers in every related state, given the symbol map: on arm64, that `x29` holds the data region's address. -/
   regOk : (String → Option UInt64) → A.isa.Regs → Prop := fun _ _ => True
+  /-- The data block's first word in an activation of a function, counted from the activation's
+  first word. The save words and slots lie below it and the block's words from it on. -/
+  off : Lin.Fn → Nat := fun fn => frameW k c fn.frame
   /-- The stack words of an activation of a function, counted from the activation's first word:
-  the save words of its preserved locations and the words of its slots. -/
-  fw : Lin.Fn → Nat := fun fn => fn.dataW + frameW k c fn.frame
-  /-- A slot's word, after the data words, lies within the frame's words. -/
-  fw_slot : ∀ fn x, x < fn.frame → k + c ≤ x → fn.dataW + (x - c) < fw fn := by
-    intro _ _ hx hk; have := Millipede.Sel.slot_lt_frameW hx hk; omega
-  /-- The data words lie within the frame's words. -/
-  data_le : ∀ fn : Lin.Fn, fn.dataW ≤ fw fn := by intro _; omega
+  the save words of its preserved locations, the words of its slots and its data block. -/
+  fw : Lin.Fn → Nat := fun fn => frameW k c fn.frame + fn.dataW
+  /-- A slot's word lies below the data block. -/
+  fw_slot : ∀ fn x, x < fn.frame → k + c ≤ x → x - c < off fn := by
+    intro _ _ hx hk; exact Millipede.Sel.slot_lt_frameW hx hk
+  /-- The data block's words lie within the frame's words. -/
+  off_data : ∀ fn : Lin.Fn, off fn + fn.dataW ≤ fw fn := by intro _; exact Nat.le_refl _
   /-- A function that makes a call has at least all its words, so a frame shrinks only in a
   leaf. -/
   fw_call : ∀ fn g args d, Lin.Instr.call g args d ∈ fn.code → frameW k c fn.frame ≤ fw fn := by
@@ -164,8 +175,8 @@ structure Conv (A : Asm.Arch) where
   saves : Lin.Prog → Nat → Nat → Bool := fun P g x => decide (x < min k (calleeFrame P g))
   saves_lt : ∀ P g x, saves P g x = true → x < min k (calleeFrame P g) := by
     intro _ _ _ h; exact of_decide_eq_true h
-  /-- A save word, after the callee's data words, lies in the callee's words. -/
-  save_lt : ∀ P g x, saves P g x = true → (calleeFn P g).dataW + x < fw (calleeFn P g)
+  /-- A save word lies below the callee's data block. -/
+  save_lt : ∀ P g x, saves P g x = true → x < off (calleeFn P g)
   /-- The caller of the bottom activation. -/
   bot : Bottom := .main
   /-- The live sets the selector reads. -/
@@ -415,7 +426,7 @@ theorem BotOk.depth {m : Memory} {g j : Nat} {rv : RegView} {r : UInt64} {fn : L
 only through the locations that the bottom function does not save. -/
 theorem BotOk.update {m m' : Memory} {g j : Nat} {rv rv' : RegView} {r r' : UInt64}
     (h : BotOk C P lo N m g j rv r)
-    (hsave : ∀ x, x < min C.k (calleeFrame P g) → x < C.fw (calleeFn P g) →
+    (hsave : ∀ x, x < min C.k (calleeFrame P g) → x < C.off (calleeFn P g) →
       word m' lo (j + x) = word m lo (j + x))
     (hc : ∀ i, j + C.fw (calleeFn P g) ≤ i → i < N → word m' lo i = word m lo i)
     (hreg : ∀ x, x < C.k → C.saves P g x = false → rv' x = rv x)
@@ -429,17 +440,17 @@ theorem BotOk.update {m m' : Memory} {g j : Nat} {rv rv' : RegView} {r r' : UInt
     · rw [← h4 x hx]; simp only [callerView]
       cases hs : C.saves P g x
       · simp only [Bool.false_eq_true, ite_false]; exact hreg x hx hs
-      · simp only [ite_true]; rw [hsave x (C.saves_lt _ _ _ hs) (by have := C.save_lt _ _ _ hs; omega)]
+      · simp only [ite_true]; rw [hsave x (C.saves_lt _ _ _ hs) (C.save_lt _ _ _ hs)]
 
 theorem BotOk.congr {m m' : Memory} {g j : Nat} {rv : RegView} {r : UInt64}
     (h : BotOk C P lo N m g j rv r) (hc : ∀ i, j ≤ i → i < N → word m' lo i = word m lo i) :
     BotOk C P lo N m' g j rv r :=
-  h.update (fun x _ hx => hc _ (by omega) (by have := h.le; omega))
+  h.update (fun x _ hx => hc _ (by omega) (by have := h.le; have := C.off_data (calleeFn P g); omega))
     (fun i hi hi' => hc i (by omega) hi') (fun _ _ _ => rfl) (fun _ => rfl)
 
-/-- A slot's word, after the data words, lies in the words of its activation. -/
+/-- A slot's word lies below the data block of its activation. -/
 theorem Conv.slot_lt (C : Conv A) {P : Lin.Prog} {g x : Nat} (hx : x < calleeFrame P g)
-    (hk : C.k + C.c ≤ x) : (calleeFn P g).dataW + (x - C.c) < C.fw (calleeFn P g) :=
+    (hk : C.k + C.c ≤ x) : x - C.c < C.off (calleeFn P g) :=
   C.fw_slot _ _ (calleeFrame_eq_fn P g ▸ hx) hk
 
 /-- The suspended caller's frame after a call that keeps location `x` in save word `x`, which

@@ -81,6 +81,97 @@ theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {n
   · exact h
   · rw [hc] at h; cases h
 
+/-- The selected block of `block x` in a function with data: `lea` of `rsp + 8 * dataOff` into
+`x`'s register, then the store into `x`'s slot when `x` is not a register location. -/
+theorem sel_block {lvo : Option RegAlloc.LiveSets} {pl : Plat} {ms : String} {Ps : Lin.Prog}
+    (P : Lin.Prog) (i pc : Nat) {fn : Lin.Fn} (x : Nat) (hd : fn.data ≠ 0) :
+    (selector k c mb lvo pl ms Ps).instr P i pc fn (.block x) =
+      .ok (([Instr.lea ((selOps k c mb pl).dst (k + c) x) (.base .rsp (UInt32.ofNat (8 * dataOff k c fn)))] ++
+        (selOps k c mb pl).fin (k + c) x ((selOps k c mb pl).dst (k + c) x)).map SI.op, []) := by
+  show selInstr k c mb lvo P i pc fn (.block x) pl = _
+  by_cases hx : x < k + c <;>
+    simp [selInstr, hd, Sel.Ops.dst, Sel.Ops.fin, selOps, hx, ops, dreg, fin, stTo]
+
+/-- The case `block x`. A function with data is refused nothing here, since its activation is not
+the bottom one, so its block's base is `rsp + 8 * dataOff` (`MatchAt.cur_base`); its code puts
+that address into `x`'s register with one `lea` and ends with `fin x`. A `block` in a function
+without data is refused by the selector. -/
+theorem sim_block {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c)
+    (hsel : Sel.select (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) P = .ok A) (hwf : P.Wf) :
+    Sel.StepOk (A := arch) linux (conv k c mb pl bt lf) P A symTab lo N
+      (fun fn ins => instrs k c mb (lf.live P) P 0 0 fn ins pl) fun i => ∃ x, i = .block x := by
+  intro oracle costModel s s' m cy fn f a j ins _ hM hi hp hs
+  obtain ⟨x, rfl⟩ := hp
+  obtain ⟨rfl, -⟩ := Sel.step_getD hM hi hs
+  have hO := selOps_laws (mb := mb) (pl := pl) (bt := bt) (lf := lf) (lvo := lf.live P)
+    (ms := Sel.fnSym P.main) (Ps := P) hk
+  -- a `block` in a function without data is refused
+  have hd : fn.data ≠ 0 := by
+    intro hd
+    obtain ⟨b', hC⟩ := Sel.ctx_of asmLaws hsel hwf hM hi
+    obtain ⟨d', hsi, -⟩ := hC.instr
+    simp [selector, selInstr, hd] at hsi
+  obtain ⟨hok, hblk, hcode, hx⟩ :=
+    Sel.Ops.case_start asmLaws hsel hwf hM hi (sel_block (mb := mb) P · s.pc x hd)
+  have hx : x < fn.frame := hx
+  -- the block's base is the stack pointer plus the frame words below the block
+  have hbase := hM.cur_base hd
+  have hoff : 8 * dataOff k c fn < 2 ^ 31 := by
+    have h1 : dataOff k c fn ≤ fn.frame := by
+      unfold dataOff; split
+      · omega
+      · exact Sel.frameW_le _ _ _
+    have h2 := hok
+    simp only [selector, fnOk, Bool.and_eq_true, decide_eq_true_eq] at h2
+    omega
+  have hfree : Free k ((selOps k c mb pl).dst (k + c) x) := by
+    unfold Sel.Ops.dst; split
+    · exact free_loc k x
+    · exact (free_of : Free k Reg.rax)
+  -- one `lea` puts the block's base into `dst x` and keeps memory, the world and other registers
+  have h1 := runIs_one (oracle := oracle) hM.halted (exec_lea (trap := linux.trap oracle)
+    (d := (selOps k c mb pl).dst (k + c) x) (n := (encode (.lea ((selOps k c mb pl).dst (k + c) x)
+      (.base .rsp (UInt32.ofNat (8 * dataOff k c fn))))).length) (s := m)
+    (.base .rsp (UInt32.ofNat (8 * dataOff k c fn))))
+  have hne : (selOps k c mb pl).dst (k + c) x ≠ .rsp := hfree.1
+  have hval : ∀ nx, (Mem.base .rsp (UInt32.ofNat (8 * dataOff k c fn))).addr m.regs nx =
+      wa lo (j + dataOff k c fn) := by
+    intro nx
+    have hsp : m.regs.gpr .rsp = wa lo j := hM.sp
+    simp only [Mem.addr, hsp, sext32_ofNat hoff, Sel.wa_add]
+    simp only [Sel.wa]; congr 1; omega
+  have hdx : x < k + c → (selOps k c mb pl).dst (k + c) x = (selOps k c mb pl).preg x :=
+    fun h => by simp [Sel.Ops.dst, h]
+  have hdreg : ∀ z, z < k + c → z ≠ x →
+      (selOps k c mb pl).preg z ≠ (selOps k c mb pl).dst (k + c) x := by
+    intro z hz hzx h
+    unfold Sel.Ops.dst at h; split at h
+    · exact hzx (hO.preg_inj z x hz ‹_› h)
+    · exact hO.ne_r0 z hz h
+  obtain ⟨m', r1, r2, r3⟩ := hO.sim_fin
+    (s' := (Lin.exec costModel ((conv k c mb pl bt lf).base symTab) oracle P fn (.block x) s).getD s)
+    asmLaws laws hM hok hblk (Sel.pc_lt hi) hx (fun _ => trivial) hdx (hO.resolveAt_op _ _) hcode
+    (scw fun i hi => by
+      simp only [List.mem_singleton] at hi; subst hi
+      exact ⟨by simp, by simp [Instr.branches], fun r hr => wr1 hfree r hr⟩)
+    h1 rfl
+    (fun z hz hzx => by
+      simp only [State.withRegs_regs]
+      exact Regs.set_gpr_ne _ _ (hdreg z hz hzx))
+    (by simp only [State.withRegs_regs]; exact Regs.set_gpr_ne _ _ hne.symm)
+    trivial hM.world hM.run rfl rfl rfl rfl
+    (by
+      show s.frame.set x s.blocks.cur.base = _
+      rw [hM.cur_base hd]
+      congr 1
+      exact ((Regs.set_gpr_same _ _ _).trans (hval _)).symm)
+    rfl (hO.saves_of hM hi (by simp [RegAlloc.Live.defs]) hx (by simp)) cy
+  refine ⟨_, m', r1, Or.inl ⟨fn, f, a, j, r2⟩, fun h => absurd h (by simp),
+    Sel.RunAll.mono (fun _ => Sel.spBound_of_keep hM) r3, ?_, Sel.quiet_of_keep laws r1 r3⟩
+  have := sel_block (k := k) (c := c) (lvo := none) (mb := mb) (pl := pl) (ms := "") (Ps := P) P 0 0 x hd
+  simp only [selector] at this
+  simp [instrs, this]
+
 /-- x64's cases of one Lin step with `k ≤ 6` register locations on a platform `pl` whose
 system-call code satisfies `PlatOk`, when the stack region has room for the program's stack bound and
 the window of the system-call code below it. The cases cover calls of C functions only as steps to
@@ -117,7 +208,7 @@ theorem casesP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c
     exact abiOps_laws.sim_call
       (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
       hsel.sel hwf hB' h.1 (Sel.AbiOps.argsCover_of h.2)
-  block _ _ _ _ _ := by simp [selector, selInstr]
+  block := ((sim_block hk hsel.sel hwf).at _).of_eq fun _ _ _ _ ⟨_, h⟩ => by subst h; rfl
   ret := abiOps_laws.sim_ret
     (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
     hsel.sel hwf hsel.clobOk
@@ -244,7 +335,8 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
   obtain ⟨a, ha, hentry, _⟩ := Sel.fn_code asmLaws hI.loaded (List.mem_of_getElem? hf) hσ
   rw [hσ] at ha; cases ha
   have hok := fnOk_iff.1 hsf.ok
-  have hd0 : fn.dataW = 0 := by simp [Lin.Fn.dataW, hok.2.2.2]
+  have hd : fn.data = 0 := hsel.mainData fn hfn
+  have hd0 : fn.dataW = 0 := by simp [Lin.Fn.dataW, hd]
   obtain ⟨W, hW⟩ : ∃ W, abiW k c fn = W := ⟨_, rfl⟩
   have hWle : W ≤ Sel.frameW k c fn.frame + 1 := by have := abiW_le k c fn; omega
   have hWF : W ≤ fn.frame + 1 := by have := Sel.frameW_le k c fn.frame; omega
@@ -302,11 +394,10 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
     simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry _ _ _ hcode, hss,
       seqSize_ops, List.flatMap_append, List.length_append, UInt64.ofNat_add, UInt64.add_assoc]
   · refine ⟨by simp [rootWord, calleeFn_eq hfn, hW, Lin.Prog.init, Blocks.start, Blocks.live, Sel.Conv.start],
-      show (calleeFn P P.main).data = 0 by rw [calleeFn_eq hfn]; exact hok.2.2.2,
+      show (calleeFn P P.main).data = 0 by rw [calleeFn_eq hfn]; exact hd,
       show N - W + abiW k c (calleeFn P P.main) = N by
       rw [calleeFn_eq hfn, hW]; omega, fun x hx => ?_⟩
     dsimp only [Lin.Prog.init] at hx ⊢
-    rw [calleeFn_eq hfn, hd0, Nat.add_zero]
     rw [calleeFrame_eq hfn] at hx
     show (if x < k + c then m₃.regs.gpr (loc k x) else _) = 0
     split
@@ -408,6 +499,28 @@ theorem pkg_fits (hsel : select k c P mb = .ok A) {m₀ : State} (hI : Init k c 
     {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) :
     (pkg k c mb P A symTab lo N).D.toNat + p.memBytes < UInt64.size :=
   pkgP_fits hsel hI hl
+
+/-- The Lin states that `n` steps of `P` from `s` reach under the world oracle `oracle`, with the
+data region at `D`; a step that does not exist ends the run. This is data. -/
+def linAfter (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (oracle : Oracle) :
+    Nat → Lin.State → Option Lin.State
+  | 0, s => some s
+  | n + 1, s => (Lin.step costModel D P oracle s).bind (linAfter costModel D P oracle n)
+
+/-- Open: the live blocks of every Lin state that a program selected for x64 reaches are nested
+above the stack base `lo`, when Lin's stack oracle is the one the program's machine run defines
+from a start state that `Init` describes. Every state that the selection simulation relates has
+`NestedList` by `nested_of_framesB`; what is missing is that every reachable Lin state is related,
+which holds only while the machine has not halted. -/
+def runNested.Statement : Prop :=
+  ∀ (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch) (symTab : String → Option UInt64)
+    (lo N : Nat) (m₀ : State) (oracle : Oracle) (costModel : CostModel) (n : Nat) (s : Lin.State),
+    KC k c → select k c P mb = .ok A → P.Wf → Init k c P A symTab lo N m₀ →
+    linAfter costModel ((conv k c mb {} .main .of).base symTab) P oracle n
+      (P.init ((conv k c mb {} .main .of).start P symTab lo
+        (Sel.ownRun linux (conv k c mb {} .main .of) P A symTab oracle m₀).oracle (fun _ => 0)
+        (rootWord k c P N))) = some s →
+    s.blocks.Nested lo
 
 end Sim
 

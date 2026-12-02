@@ -239,8 +239,6 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
   that the selected code makes. -/
   sel_entry : ∀ g fn, P.funs[g]? = some fn → fn.code ≠ [] →
     D.entry fn = AO.entry (AO.record P g) (C.fw fn) (saveList C P g)
-  /-- The selector accepts only functions without a data block. -/
-  fnOk_data : ∀ fn, D.fnOk fn = true → fn.data = 0
   cnt_call : ∀ i pc fn g args d gf al, P.funs[g]? = some gf →
     AO.argLd C.k C.c 0 (RegAlloc.Live.liveIn (C.live.live P) g 0) (args.drop C.k) = some al →
     (AO.callOps C.c d gf.ret.length al).length + 1 +
@@ -324,6 +322,7 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
       t'.world = t.world ∧ Memory.Frame t.mem t'.mem ∧ LowSame lo t.mem t'.mem ∧
       Region t'.mem lo N ∧
       (∀ q, q < N → (q < j' ∨ j' + C.next gf ≤ q) → word t'.mem lo q = word t.mem lo q) ∧
+      (∀ q, j' + C.off gf ≤ q → q < j' + C.off gf + gf.dataW → word t'.mem lo q = word t.mem lo q) ∧
       (∀ y, y < C.k + C.c → O.get t'.regs (O.preg y) = O.get t.regs (O.preg y)) ∧
       C.regOk symTab t'.regs
   tail_ne : ∀ r W ss, AO.tail r W ss ≠ []
@@ -444,11 +443,9 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   have hok := hC.sel.ok
   have hnr : ¬ AO.maxRet < gf.ret.length := Nat.not_lt.2 (hL.fnOk_ret gf hsfg.ok)
   have hjN := (matchAt_room hM).1
-  -- the callee has no data yet, so its block is empty and its frame starts at word `j'`
-  have hd0 : gf.data = 0 := hL.fnOk_data gf hsfg.ok
-  have hdw0 : gf.dataW = 0 := by simp [Lin.Fn.dataW, hd0]
+  -- the static bound leaves room for the callee's frame and block below word `j`
   have hnext : C.next gf ≤ j := by
-    have := hM.room_call hB hi hg hgf; have := C.next_le gf; rw [hdw0] at this; omega
+    have := hM.room_call hB hi hg hgf; have := C.next_le gf; omega
   obtain ⟨j', hj⟩ : ∃ j', j' + C.next gf = j := ⟨j - C.next gf, by omega⟩
   -- the argument moves
   obtain ⟨t, hrun, hst, hmem, hw, hsp, hOk, hother, hargv⟩ := hL.run_argLd (oracle := oracle) hO hE hM hok
@@ -467,7 +464,7 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   have hfa := hM.syms fg (List.mem_of_getElem? hfg) ag hag
   have hokg : C.ok ag lo j' := by
     rw [show j' = j - C.next gf by omega]; exact hL.ok_call hM.ok hfa hnext
-  obtain ⟨t', L₂, hcallAt, hafter, hpc₂, hsp₂, hra₂, hsv₂, hw₂, hF₂, hlow₂, hR₂, hq₂, hk₂, hB₂⟩ :=
+  obtain ⟨t', L₂, hcallAt, hafter, hpc₂, hsp₂, hra₂, hsv₂, hw₂, hF₂, hlow₂, hR₂, hq₂, hdk₂, hk₂, hB₂⟩ :=
     hL.run_call (oracle := oracle) (cy := cy + al.length) (symTab := symTab) (hmem ▸ hc₂)
       (by rw [← hsfg.name]; exact hag) (hmem ▸ hentry) (fun _ => rfl) hpcA hfa hokg
       (by rw [hsp, hM.sp, hj]) hgf hsfg.ok (by omega) (hmem ▸ hM.region)
@@ -481,14 +478,23 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   -- the call-site state `t` is the counted entry, where the oracle gives the callee's gap
   have hcnt := hL.cnt_call s.fn s.pc fn g args d gf al hgf hal'
   have hrun₀ : t.world.halted = false := by rw [hw, hM.world]; exact hM.run
-  have hgap : (s.blocks.oracle s.blocks.calls).gap = 8 * C.next gf :=
-    (hfill g gf fg ag al.length t hgf (hcg gf hgf) hfg hag hrunA (quiet_of_keep hil hrunA hallA)
-      hrun₀ hcallAt).1
+  obtain ⟨hgap, hdrop, hbytes⟩ :=
+    hfill g gf fg ag al.length t hgf (hcg gf hgf) hfg hag hrunA (quiet_of_keep hil hrunA hallA)
+      hrun₀ hcallAt
+  -- the fill's bytes are the machine's at the callee's block, which the entry does not write
+  have hoff := C.off_data gf
+  have hnx := C.next_ge gf
+  have hbase : A.isa.sp t.regs - UInt64.ofNat (8 * (C.next gf - C.off gf)) = wa lo (j' + C.off gf) := by
+    rw [hsp, hM.sp, wa_sub_words (by omega) (by have := hM.region.top; omega)]; congr 1; omega
+  have hblk : ∀ o, o < gf.data → (s.blocks.oracle s.blocks.calls).bytes o =
+      t'.mem.bytes (wa lo (j' + C.off gf) + UInt64.ofNat o) := fun o ho => by
+    rw [hbytes o ho, hbase]
+    exact (bytes_of_words gf.data_le_dataW (fun i h1 h2 => hdk₂ i h1 h2) o ho).symm
   simp only [Lin.exec, Option.getD_some, hgf, Option.map_some]
   let cf : Flat.Frame := fun x =>
-    if x < C.k + C.c then C.reg t'.regs x else word t'.mem lo (j' + gf.dataW + x - C.c)
+    if x < C.k + C.c then C.reg t'.regs x else word t'.mem lo (j' + x - C.c)
   have hM' : MatchAt C P AP symTab lo N ⟨g, 0, cf,
-      ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) (fun _ => true) t'.mem (j' + gf.dataW) s.frame,
+      ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) (fun _ => true) t'.mem j' s.frame,
         d⟩ :: s.stack, s.blocks.enterHeap s.mem gf.data, s.world, s.clock, s.blocks.push gf.data⟩
       t' gf fg ag j' :=
     matchAt_call hM hi hg hgf hfg hag hj
@@ -503,8 +509,8 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       (fun _ _ _ => rfl)
       (fun x hx _ => by
         have hx' := C.saves_lt _ _ _ hx
-        rw [hdw0, Nat.add_zero, hsv₂ x hx, ← hO.reg_get _ _ (by omega), hreg₀ x (by omega)])
-      (fun x hx _ => hreg x hx) ⟨hgap, fun t ht => absurd ht (by omega)⟩
+        rw [hsv₂ x hx, ← hO.reg_get _ _ (by omega), hreg₀ x (by omega)])
+      (fun x hx _ => hreg x hx) ⟨hgap, hdrop, hblk⟩
   -- the transfer is the leg's one counted entry
   have hown : ownEntry P AP symTab t = true := by
     simp only [ownEntry, hcallAt, List.any_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true',
@@ -628,11 +634,6 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   have hret' : fn.ret.length ≤ AO.res.maxRet := hL.fnOk_ret fn hok
   -- the caller's call block
   obtain ⟨bc, dc, hbc, hsic, hcodec, hsfc⟩ := block_at hl hsel hM.loaded hfa hfc haddr hcall
-  -- neither function has data yet, so both frames start at their stack words
-  have hfn0 : fn.dataW = 0 := by simp [Lin.Fn.dataW, hL.fnOk_data fn hok]
-  have hfa0d : fa.data = 0 := hL.fnOk_data fa hsfc.ok
-  have hfa0 : fa.dataW = 0 := by simp [Lin.Fn.dataW, hfa0d]
-  simp only [hfa0, hfn0, Nat.add_zero] at hCL hrv
   obtain ⟨_, -, gf, hgf, hal, hdst⟩ := (hwf.2 act.fn fa hfa).2 _ (List.mem_of_getElem? hcall)
   rw [hM.hfn] at hgf
   cases hgf
@@ -684,18 +685,21 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       rw [hpcS, e]
       simp only [Asm.seqSize_append, UInt64.ofNat_add, UInt64.add_assoc]),
       hsp₄.trans hsp₃, runIs_regOk hs₄ hr₄ hB₃⟩ hclob hpc0 hcall
-    (fun y hy hk => by simp only [hfa0, Nat.add_zero]; exact hLT y hy hk)
+    (fun y hy hk => hLT y hy hk)
     (fun x hx hxw => by
       have := Nat.min_le_left C.k fa.frame
-      simp only [hfa0, Nat.add_zero] at hxw ⊢
+      have := C.off_data fa
       rw [hq₄ _ (by omega) fun x' h1 _ _ e => by omega, hmem₃])
     (fun i hi hiN => by
       rw [hq₄ _ hiN fun x h1 _ h3 e => by
-        have := C.fw_slot fa x (show x < fa.frame by omega) h1; omega,
+        have := C.fw_slot fa x (show x < fa.frame by omega) h1; have := C.off_data fa; omega,
         hmem₃])
-    (fun t ht => absurd ht (by omega))
+    (bytes_of_words fa.data_le_dataW fun i h1 h2 => by
+      have := C.off_data fa
+      rw [hq₄ _ (by omega) fun x h1' _ h3 e => by
+        have := C.fw_slot fa x (show x < fa.frame by omega) h1'; omega,
+        hmem₃])
     (fun x hxk hs => by
-      rw [hfn0, Nat.add_zero]
       have hd : ¬ (act.dst ≤ x ∧ x < act.dst + fn.ret.length) := fun hd => by
         rw [hsv x hxk hd.1 hd.2] at hs; cases hs
       rw [hO.reg_get _ _ (by omega), hp₄ x (by omega), ite_eq_right hd, hcv₃ x hxk])

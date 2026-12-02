@@ -396,13 +396,13 @@ theorem alignW_bounds (r : Bool) (w : Nat) : w ≤ alignW r w ∧ alignW r w ≤
 
 theorem abiW_cases (k c : Nat) (fn : Lin.Fn) :
     (abiW k c fn = 0 ∧ frameless k c fn = true) ∨
-      (fn.dataW + Sel.frameW k c fn.frame ≤ abiW k c fn ∧
-        abiW k c fn ≤ fn.dataW + Sel.frameW k c fn.frame + 1) := by
+      (Sel.frameW k c fn.frame + fn.dataW ≤ abiW k c fn ∧
+        abiW k c fn ≤ Sel.frameW k c fn.frame + fn.dataW + 1) := by
   unfold abiW; split
   · simp_all
   · exact Or.inr (alignW_bounds _ _)
 
-theorem abiW_le (k c : Nat) (fn : Lin.Fn) : abiW k c fn ≤ fn.dataW + Sel.frameW k c fn.frame + 1 := by
+theorem abiW_le (k c : Nat) (fn : Lin.Fn) : abiW k c fn ≤ Sel.frameW k c fn.frame + fn.dataW + 1 := by
   rcases abiW_cases k c fn with h | h <;> omega
 
 /-- Under the standard convention a frame that is not empty, with the return address of a
@@ -413,22 +413,33 @@ theorem abiW_even (k c : Nat) (fn : Lin.Fn) (h : frameless k c fn = false) :
     (abiW k c fn + if returns fn then 1 else 0) % 2 = 0 := by
   unfold abiW alignW; simp only [h, Bool.false_eq_true, ↓reduceIte]; split <;> omega
 
+/-- The data block starts after the slots and save words and ends within the frame. -/
+theorem dataOff_data (k c : Nat) (fn : Lin.Fn) : dataOff k c fn + fn.dataW ≤ abiW k c fn := by
+  unfold dataOff abiW
+  split
+  · rename_i h; simp [frameless_data h]
+  · exact (alignW_bounds _ _).1
+
+/-- A slot lies below the data block. -/
 theorem abiW_slot {k c : Nat} {fn : Lin.Fn} {x : Nat} (hx : x < fn.frame)
-    (hk : k + c ≤ x) : fn.dataW + (x - c) < abiW k c fn := by
-  rcases abiW_cases k c fn with h | h
-  · have := frameless_frame h.2; omega
-  · have := Sel.slot_lt_frameW (c := c) hx hk; omega
+    (hk : k + c ≤ x) : x - c < dataOff k c fn := by
+  unfold dataOff
+  split
+  · rename_i h; have := frameless_frame h; omega
+  · exact Sel.slot_lt_frameW (c := c) hx hk
 
 theorem abiSaves_lt_abiW {k c : Nat} {P : Lin.Prog} {g x : Nat}
-    (h : Sel.abiSaves k P g x = true) : (Sel.calleeFn P g).dataW + x < abiW k c (Sel.calleeFn P g) := by
+    (h : Sel.abiSaves k P g x = true) : x < dataOff k c (Sel.calleeFn P g) := by
   have hl := Sel.save_lt_of (c := c) (Sel.abiSaves_lt h)
-  rcases abiW_cases k c (Sel.calleeFn P g) with hw | hw
-  · unfold Sel.abiSaves at h
+  unfold dataOff
+  split
+  · rename_i hw
+    unfold Sel.abiSaves at h
     cases hg : P.funs[g]? with
     | none => simp [hg] at h
     | some fn =>
       rw [Sel.calleeFn_eq hg] at hw
-      simp [hg, frameless_saves hw.2] at h
+      simp [hg, frameless_saves hw] at h
   · omega
 
 /-- Registers `r` hold, in each preserved register `preg y` that is no location because `k ≤ y`,
@@ -455,13 +466,12 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) (bt : Sel.Bottom := .mai
     (lf : RegAlloc.LiveFn := .of) : Sel.Conv arch where
   frameModel := frameModel.words k c
   fw := abiW k c
+  off := dataOff k c
   fw_slot _ _ hx hk := abiW_slot hx hk
+  off_data fn := dataOff_data k c fn
   fw_call fn _ _ _ h := by
-    simp only [abiW, frameless_call h]; have := (alignW_bounds (returns fn) (fn.dataW + Sel.frameW k c fn.frame)).1
+    simp only [abiW, frameless_call h]; have := (alignW_bounds (returns fn) (Sel.frameW k c fn.frame + fn.dataW)).1
     simp only [Bool.false_eq_true, ↓reduceIte]; omega
-  data_le fn := by rcases abiW_cases k c fn with h | h
-                   · simp [frameless_data h.2]
-                   · omega
   raW := abiW k c
   next fn := abiW k c fn + 1
   last := abiW k c
@@ -824,8 +834,9 @@ theorem MatchAt.rip (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo
 
 /-- A slot of the running frame lies in the region. -/
 theorem MatchAt.roomW (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) {x : Nat}
-    (hx : x < fn.frame) (hk : k + c ≤ x) : j + fn.dataW + x - c < N := by
+    (hx : x < fn.frame) (hk : k + c ≤ x) : j + x - c < N := by
   have := Sel.MatchAt.room hM
+  have := (conv k c mb pl bt lf).off_data fn
   have := (conv k c mb pl bt lf).fw_slot fn x hx hk
   simp only [conv_c] at this
   omega
@@ -833,7 +844,7 @@ theorem MatchAt.roomW (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab 
 /-- A location `y` of the running frame holds its Lin value in register `loc k y` when
 `y < k + c`, and in its frame slot otherwise. -/
 theorem loc_val (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) {y : Nat} (hy : y < fn.frame) :
-    (if y < k + c then m.regs.gpr (loc k y) else word m.mem lo (j + fn.dataW + y - c)) = s.frame y :=
+    (if y < k + c then m.regs.gpr (loc k y) else word m.mem lo (j + y - c)) = s.frame y :=
   hM.locs y hy
 
 /-- What a slot load needs of a state `t` reached inside the block of a related state `m` whose
@@ -864,18 +875,16 @@ theorem Fetch.reg (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N
   reg_of_keep hM hy hyk (hF.regs y hyk)
 
 /-- `ldI` loads an immediate or a slot operand that is not a register location into `r`. -/
-theorem exec_ldI_loc (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) (hsm : fn.frame < 2 ^ 24 ∧ fn.dataW = 0)
+theorem exec_ldI_loc (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) (hsm : fn.frame + fn.dataW < 2 ^ 24)
     {t : State} (hF : FetchW lo N j m t) {trap : State → Option State} {r : Reg} {o : Operand}
     {n : Nat} (ho : Lin.OpsBelow [o] fn.frame) (hslot : ∀ y, o = .slot y → k + c ≤ y) :
     exec trap (ldI c r o) n t = some (t.upd r (o.eval s.frame) n) := by
   cases o with
   | imm w => rfl
   | slot y =>
-    obtain ⟨hsm, hd⟩ := hsm
     have hy : y < fn.frame := ho y List.mem_cons_self
     have hroom := hM.roomW hy (hslot y rfl)
     have hv := loc_val hM hy
-    rw [hd, Nat.add_zero] at hroom hv
     have := hslot y rfl
     rw [ite_eq_right (by omega)] at hv
     simp only [ldI, exec, Mem.addr, slotMem, hF.sp.trans hM.sp,
@@ -886,7 +895,7 @@ theorem exec_ldI_loc (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab l
 
 /-- `ldTo` puts an operand's value into register `r` and keeps every other register. For a
 register location it is a copy, or nothing when the location's register is `r`. -/
-theorem run_ldTo {oracle : Oracle} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) (hsm : fn.frame < 2 ^ 24 ∧ fn.dataW = 0)
+theorem run_ldTo {oracle : Oracle} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) (hsm : fn.frame + fn.dataW < 2 ^ 24)
     {t : State} (hF : FetchW lo N j m t) {r : Reg} (hr : r ≠ .rsp) {o : Operand}
     (ho : Lin.OpsBelow [o] fn.frame)
     (hK : ∀ y, o = .slot y → y < k + c → t.regs.gpr (loc k y) = m.regs.gpr (loc k y)) :
@@ -914,7 +923,7 @@ theorem run_ldTo {oracle : Oracle} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl
 
 /-- `src` puts an operand's value into the register it names, keeping every register but `r`.
 A register location is used in place, with no instruction. -/
-theorem run_src {oracle : Oracle} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) (hsm : fn.frame < 2 ^ 24 ∧ fn.dataW = 0)
+theorem run_src {oracle : Oracle} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) (hsm : fn.frame + fn.dataW < 2 ^ 24)
     {t : State} (hF : FetchW lo N j m t) {r : Reg} (hr : r ≠ .rsp) {o : Operand}
     (ho : Lin.OpsBelow [o] fn.frame)
     (hK : ∀ y, o = .slot y → y < k + c → t.regs.gpr (loc k y) = m.regs.gpr (loc k y)) :
@@ -1353,21 +1362,23 @@ theorem resolveAt_lea_sym {refAddr : Asm.Ref → Option UInt64} {D : UInt64}
 
 theorem fnOk_iff {k c : Nat} {fn : Lin.Fn} :
     (selector k c mb lvo pl ms (P := Ps)).fnOk fn = true ↔
-      (fn.frame < 2 ^ 24 ∧ fn.ret.length ≤ 8) ∧ KC k c ∧ (c = 0 ∨ fn.ret.length ≤ 5) ∧ fn.data = 0 := by
+      (fn.frame + fn.dataW < 2 ^ 24 ∧ fn.ret.length ≤ 8) ∧ KC k c ∧ (c = 0 ∨ fn.ret.length ≤ 5) := by
   simp only [selector, fnOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.or_eq_true]
   constructor
-  · intro h; exact ⟨⟨h.1.1.1.1.1, h.1.1.1.1.2⟩, ⟨h.1.1.2, h.1.2⟩, h.2, h.1.1.1.2⟩
-  · intro h; exact ⟨⟨⟨⟨⟨h.1.1, h.1.2⟩, h.2.2.2⟩, h.2.1.1⟩, h.2.1.2⟩, h.2.2.1⟩
+  · intro h; exact ⟨⟨h.1.1.1.1, h.1.1.1.2⟩, ⟨h.1.1.2, h.1.2⟩, h.2⟩
+  · intro h; exact ⟨⟨⟨⟨h.1.1, h.1.2⟩, h.2.1.1⟩, h.2.1.2⟩, h.2.2⟩
 
-/-- A function the selector accepts has fewer than `2^24` locations and no data. -/
+/-- A function the selector accepts has fewer than `2^24` locations and data words together. -/
 theorem fnOk_slots {k c : Nat} {fn : Lin.Fn} (h : (selector k c mb lvo pl ms (P := Ps)).fnOk fn = true) :
-    fn.frame < 2 ^ 24 ∧ fn.dataW = 0 :=
-  ⟨(fnOk_iff.1 h).1.1, by simp [Lin.Fn.dataW, (fnOk_iff.1 h).2.2.2]⟩
+    fn.frame + fn.dataW < 2 ^ 24 :=
+  (fnOk_iff.1 h).1.1
 
 /-- A selection on platform `pl` is the shared driver's selection with the selector on `pl`. -/
 theorem select_okP {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A) :
     Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) P = .ok A := by
   unfold select at h; split at h
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h
@@ -1404,6 +1415,8 @@ theorem abiArgs_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : se
   · cases h
   split at h
   · cases h
+  split at h
+  · cases h
   · split at h
     · cases h
     · rename_i hn; simpa using hn
@@ -1412,6 +1425,8 @@ theorem abiArgs_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : se
 theorem clob_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A) :
     Sel.ClobOk (conv k c mb pl bt .of) P := by
   unfold select at h; split at h
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h
@@ -1437,20 +1452,29 @@ structure SelectedWith (k c : Nat) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) (P : 
   /-- the argument check of the standard convention -/
   args : abiArgs k c (lf.live P) P = true
   clob : c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (lf.live P) P = true
+  /-- `main` has no data block, since the root frame does not hold one yet -/
+  mainData : ∀ fn, P.funs[P.main]? = some fn → fn.data = 0
 
 /-- An accepted whole-program selection is a selection with the live sets `RegAlloc.Live.of`. -/
 theorem SelectedWith.of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch}
     (h : select k c P mb pl = .ok A) : SelectedWith k c mb .of P A pl := by
-  refine ⟨select_okP h, abiArgs_of_select h, ?_⟩
-  unfold select at h; split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · rename_i hc; exact hc
-  · cases h
+  refine ⟨select_okP h, abiArgs_of_select h, ?_, ?_⟩
+  all_goals unfold select at h; split at h
+  all_goals try cases h
+  all_goals split at h
+  all_goals try cases h
+  · split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    · rename_i hc; exact hc
+    · cases h
+  · split at h
+    · cases h
+    rename_i hmd
+    intro fn hfn
+    simpa [hfn] using hmd
 
 /-- The clobber check of a selection with the live sets `lf`. -/
 theorem SelectedWith.clobOk {k c : Nat} {lf : RegAlloc.LiveFn} {P : Lin.Prog} {A : Asm.Prog arch} {pl' : Plat}
@@ -1567,15 +1591,13 @@ variable {k c : Nat} {oracle : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch} {symT
 
 /-- A store of `r` into slot `x` at `[rsp + 8x]`, from a state with the related state's `rsp`,
 writes the slot's stack word and keeps the registers. -/
-theorem run_stSlot (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) (hsm : fn.frame < 2 ^ 24 ∧ fn.dataW = 0) {t : State}
+theorem run_stSlot (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) (hsm : fn.frame + fn.dataW < 2 ^ 24) {t : State}
     {x : Nat} {r : Reg} {mem' : Memory} (hkx : k + c ≤ x) (hx : x < fn.frame)
     (hsp : t.regs.gpr .rsp = m.regs.gpr .rsp) (hh : t.world.halted = false)
-    (hw : t.mem.writeWord (wa lo (j + fn.dataW + x - c)) 8 (t.regs.gpr r) = some mem') :
+    (hw : t.mem.writeWord (wa lo (j + x - c)) 8 (t.regs.gpr r) = some mem') :
     ∃ t' : State, runIs (A := arch) linux oracle [.store (slotMem (x - c)) r] t = some t' ∧
       t'.mem = mem' ∧ t'.world = t.world ∧ t'.regs.gpr = t.regs.gpr := by
-  obtain ⟨hsm, hd⟩ := hsm
   have hroom := hM.roomW hx hkx
-  rw [hd, Nat.add_zero] at hroom hw
   obtain ⟨c1, c2⟩ := wa_canon hM.region.top (show j + x - c < N by omega)
   have he : exec (linux.trap oracle) (.store (slotMem (x - c)) r)
       (encode (.store (slotMem (x - c)) r)).length t =
@@ -1790,9 +1812,9 @@ theorem run_stReg {oracle : Oracle} {k c : Nat} {t : State} {x : Nat} {r : Reg} 
 theorem run_stTo_slot {oracle : Oracle} {k c : Nat} {P : Lin.Prog} {AP : Asm.Prog arch}
     {symTab : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : State} {fn : Lin.Fn}
     {f : Asm.Fn arch} {a : UInt64} {j : Nat} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j)
-    (hsm : fn.frame < 2 ^ 24 ∧ fn.dataW = 0) {t : State} {x : Nat} {r : Reg} {mem' : Memory} (hkx : k + c ≤ x)
+    (hsm : fn.frame + fn.dataW < 2 ^ 24) {t : State} {x : Nat} {r : Reg} {mem' : Memory} (hkx : k + c ≤ x)
     (hx : x < fn.frame) (hsp : t.regs.gpr .rsp = m.regs.gpr .rsp) (hh : t.world.halted = false)
-    (hw : t.mem.writeWord (wa lo (j + fn.dataW + x - c)) 8 (t.regs.gpr r) = some mem') :
+    (hw : t.mem.writeWord (wa lo (j + x - c)) 8 (t.regs.gpr r) = some mem') :
     ∃ t' : State, runIs (A := arch) linux oracle (stTo k c x r) t = some t' ∧ t'.mem = mem' ∧
       t'.world = t.world ∧ t'.regs.gpr .rsp = t.regs.gpr .rsp ∧
       ∀ z, z < k + c → t'.regs.gpr (loc k z) = t.regs.gpr (loc k z) := by
@@ -2253,7 +2275,7 @@ theorem selOps_run_rdPre :
     arch.isa.sp t.regs = arch.isa.sp m.regs →
     t.world.halted = false →
     (So).Ok t →
-    m.mem.writeWord (Sel.wa lo (j + fn.dataW + x - (Cv).c)) 8 0 = some mz →
+    m.mem.writeWord (Sel.wa lo (j + x - (Cv).c)) 8 0 = some mz →
     ∃ (t' : MState arch.isa.Regs),
       Sel.runIs linux oracle ((So).rdPre x) t = some t' ∧
       t'.mem = mz ∧
@@ -2261,12 +2283,11 @@ theorem selOps_run_rdPre :
       arch.isa.sp t'.regs = arch.isa.sp t.regs ∧
       (So).Ok t' ∧
       (So).get t'.regs (So).nrR = (So).nums.read ∧
-      (So).get t'.regs ((So).argR 1) = Sel.wa lo (j + fn.dataW + x - (Cv).c) ∧
+      (So).get t'.regs ((So).argR 1) = Sel.wa lo (j + x - (Cv).c) ∧
       (So).get t'.regs ((So).argR 2) = 1 ∧
       (So).get t'.regs ((So).argR 0) = (So).get t.regs ((So).argR 0) ∧
       (So).KeepsExc ((Cv).k + (Cv).c) (So).sysRegs t.regs t'.regs := by
   intro oracle P AP symTab lo N s m fn f a j t x mz hM hok hkx hx hm hsp hh _ hwz
-  rw [(fnOk_slots hok).2, Nat.add_zero] at hwz ⊢
   obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := ops_run_rdPre hM hok hkx hx hm hsp hh hwz
   exact ⟨t', h1, h2, h3, h4, trivial, h5, h6, h7, h8, fun z _ hz =>
     h9 z (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))
@@ -2292,11 +2313,10 @@ theorem selOps_run_rdFix :
       t'.world = t.world ∧
       arch.isa.sp t'.regs = arch.isa.sp t.regs ∧
       (So).Ok t' ∧
-      ((So).get t'.regs (So).rdRes = if (So).get t.regs (So).res = 1 then Sel.word t.mem lo (j + fn.dataW + x - (Cv).c) else
+      ((So).get t'.regs (So).rdRes = if (So).get t.regs (So).res = 1 then Sel.word t.mem lo (j + x - (Cv).c) else
         UInt64.ofNat (2 ^ 64 - 1)) ∧
       (So).KeepsExc ((Cv).k + (Cv).c) (So).sysRegs t.regs t'.regs := by
   intro oracle P AP symTab lo N s m fn f a j t x hM hok hkx hx hR hsp hh _
-  rw [(fnOk_slots hok).2, Nat.add_zero]
   obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := ops_run_rdFix hM hok hkx hx hR hsp hh
   exact ⟨t', h1, h2, h3, h4, trivial, h5, fun z _ hz =>
     h6 z (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))⟩

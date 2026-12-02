@@ -8,6 +8,9 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
+- `X64.runNested.Statement` — Millipede/Target/X64/SelectCall.lean — that every Lin state an
+  x64-selected program reaches under its machine run's stack oracle has nested blocks: the
+  simulation gives it for related states, and a Lin state after the machine halts is not related.
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
@@ -51,6 +54,8 @@ that `X64.frameBytes_eq` now counts. The Link files that read the stack bound or
 convention, Millipede/Link/EntryStack.lean, CallSym.lean, CDriveProof.lean, LinkShape.lean,
 OpenLin.lean, ModuleOf.lean and SrcStack.lean (`callBytesH`), are not ported to frames that hold a
 data block or to the stack oracle of the machine run, and are ported with the rest of the library.
+The C-call proof there does not yet cover a C function that writes an out-buffer lying in a stack
+block, which Lin allows for any live block.
 - `Comp.X64.CRun.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
 - `Comp.X64.CDrive.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
 - `Comp.X64.CEnv.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
@@ -128,10 +133,12 @@ each arena value.
 
 Each of the following is described in the design or a plan and does not exist in the code.
 
-The x64 backend does not yet place a function's data block in its machine frame. The selector
-refuses `block` and nonzero data, and its proof runs Lin under the oracle with every gap 0. The
-frame relation for data blocks and the oracle read off the machine run are the next step. The test
-of the call count seeds the bug in `Blocks.push`, not in a mutant Lin step.
+The lowering does not yet give a function a data block, so every compiled function has data 0,
+and a module compiled on its own refuses data blocks because the linker's stack bound does not
+count them. The x64 selector places a function's data block in its frame above its slots and save
+words, and it refuses `block` in a function without data and a `main` with data, since Lin still
+gives the bottom activation the data region as its block. The test of the call count seeds the
+bug in `Blocks.push`, not in a mutant Lin step.
 
 A callee that returns through a hidden result pointer computes the result in its own memory and
 copies it through the pointer when it returns, where the plan has it compute the result straight

@@ -101,14 +101,17 @@ machine address itself. `main` starts with `base x`, which is `lea x, [rip + mp_
 `movzx d, byte [a + off]` into the result's register, after `rax := a` when `a` is in no
 register (`memX`, `memM`). Otherwise it computes `rax := a + off` with the operand,
 `movabs r10, off` and `add`, and accesses `[rax]` (`memAddrR`). A `store w a off b` computes the
-same address and stores `b` or its low byte from its register. The selector reserves `r15`,
+same address and stores `b` or its low byte from its register. A function with data keeps its
+block above its slots and save words, so `block x` is `lea x, [rsp + 8w]` with `w` the words below
+the block. The selector reserves `r15`,
 which is no location's register and which no load writes, so at most five preserved locations
 remain.
 
 ## Refusals
 
 `select` refuses with an error a Lin `load` or `store` without a data region, an unknown extern,
-a frame of `2^24` words or more, more than 8 returned words, six preserved locations with the
+a frame and data block of `2^24` words or more, a `block` in a function without data, a `main`
+with data, more than 8 returned words, six preserved locations with the
 option `mb`, a constant buffer of `2^32` bytes or
 more, a call to a missing function, a call with more arguments than the callee's frame, `k > 6`,
 `c > 3`, more than 5 returned words with `c > 0`, a caller-saved location live across a call, and
@@ -687,12 +690,17 @@ number of words. -/
 def alignW (r : Bool) (w : Nat) : Nat := w + (w + if r then 1 else 0) % 2
 
 /-- The words of the frame of `fn` under the standard convention, which are none for a frameless
-function. Any other frame holds the function's data words below its slots and save words, and
-the two together are rounded by `alignW`. The process starts with `rsp` a multiple of 16
+function. Any other frame holds the function's slots and save words from `rsp` up and its data
+words above them, and the two together are rounded by `alignW`. The process starts with `rsp` a multiple of 16
 and every `call` is made with `rsp` a multiple of 16, so `rsp` stays a multiple of 16 at every
 call, as System V and Windows x64 require. -/
 def abiW (k c : Nat) (fn : Lin.Fn) : Nat :=
-  if frameless k c fn then 0 else alignW (returns fn) (fn.dataW + Sel.frameW k c fn.frame)
+  if frameless k c fn then 0 else alignW (returns fn) (Sel.frameW k c fn.frame + fn.dataW)
+
+/-- The frame word of `fn` at which its data block starts under the standard convention: after its
+slots and save words, or word 0 for a frameless function, which has neither. -/
+def dataOff (k c : Nat) (fn : Lin.Fn) : Nat :=
+  if frameless k c fn then 0 else Sel.frameW k c fn.frame
 
 /-- `op rsp, 8W`, which moves `rsp` over a frame of `W` words, or nothing when `W = 0`. -/
 def adjSp (op : Alu) (W : Nat) : List Instr :=
@@ -914,7 +922,10 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
       else .error "select: data region too large for the platform's system calls"
     | _, _, _ => .error ("select: unsupported extern " ++ sym)
   | .tick _ => .ok ([], [])
-  | .block _ => .error "select: a data block is not selected yet"
+  | .block x =>
+    if fn.data = 0 then .error "select: a data block in a function without data"
+    else .ok (.op (.lea (dreg k c x) (.base .rsp (UInt32.ofNat (8 * dataOff k c fn)))) ::
+      ops (fin k c x (dreg k c x)), [])
 
 /-- The selector accepts a call of a C function only in a program that passes `alignOk`. -/
 theorem alignOk_of_selInstr {lvo : Option RegAlloc.LiveSets} {i pc : Nat} {fn : Lin.Fn}
@@ -929,10 +940,9 @@ theorem alignOk_of_selInstr {lvo : Option RegAlloc.LiveSets} {i pc : Nat} {fn : 
     · cases h
   · cases h
 
-/-- A function is accepted when its frame is addressable with 32-bit displacements, its
-returned words fit the return registers, and it has no data block, which x64 frames do not hold
-yet. -/
-def fnOk (fn : Lin.Fn) : Bool := fn.frame < 2 ^ 24 && fn.ret.length ≤ 8 && fn.data == 0
+/-- A function is accepted when its frame and data block are addressable with 32-bit
+displacements and its returned words fit the return registers. -/
+def fnOk (fn : Lin.Fn) : Bool := fn.frame + fn.dataW < 2 ^ 24 && fn.ret.length ≤ 8
 
 /-- x64's part of the shared selection driver with `k` preserved and `c` caller-saved register
 locations: the blocks, the entry `sub rsp, 8F`, and the limits on frames and returned words. With
@@ -982,15 +992,21 @@ def abiArgs (k c : Nat) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) : Bool :
 def abiArgsMsg : String :=
   "select: under the standard convention a function reads a location at entry that is no argument location or that a call does not pass"
 
+/-- The refusal of a program whose `main` has a data block, which the root frame does not hold
+yet: Lin places `main`'s block in the data region. -/
+def mainDataMsg : String := "select: main has a data block, which its frame does not hold yet"
+
 /-- Instruction selection for x64 with `k` preserved and `c` caller-saved register locations,
 where `k = c = 0` puts every location in a frame slot. The data region becomes the
 zero-initialised writable region `mp_mem`. With caller-saved locations it refuses a program in
 which a location live after a call is a caller-saved one that the call does not define
-(`Live.clobOk`), and it refuses a program with a function that has no code. -/
+(`Live.clobOk`), and it refuses a program with a function that has no code or whose `main` has
+a data block. -/
 def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
   if maxK ≤ k then .error "select: r15 holds the data region's address"
   else if P.funs.any (·.code.isEmpty) then .error "select: a function has no code"
+  else if (P.funs[P.main]?).any (·.data != 0) then .error mainDataMsg
   else if abiArgs k c (RegAlloc.Live.of P) P = false then .error abiArgsMsg
   else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (RegAlloc.Live.of P) P = true then
     Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) P
@@ -1032,6 +1048,7 @@ def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {
     Except String (Asm.Prog arch) :=
   if maxK ≤ k then .error "select: r15 holds the data region's address"
   else if P.funs.any (·.code.isEmpty) then .error "select: a function has no code"
+  else if (P.funs[P.main]?).any (·.data != 0) then .error mainDataMsg
   else
     let lvo := RegAlloc.Live.of P
     if abiArgs k c lvo P = false then .error abiArgsMsg
@@ -1045,6 +1062,7 @@ def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {
 @[csimp] theorem select_eq_fast : @select = @selectFast := by
   funext k c P mb pl
   simp only [select, selectFast]
+  split; · rfl
   split; · rfl
   split; · rfl
   split; · rfl

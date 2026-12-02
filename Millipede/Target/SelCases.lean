@@ -174,12 +174,13 @@ def StepOkAt (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr �
       n ≤ cnt s.fn s.pc fn ins ∧ Quiet abi P AP symTab oracle m c n
 
 /-- The stack oracle's next fill agrees with machine state `t` for a callee `gf`. The fill's gap is
-the callee's activation size in bytes, and each byte of the callee's block, which ends that many
-bytes below `t`'s stack pointer, is the fill's byte. This is proof-only evidence. -/
+the bytes from the callee's block down to `t`'s stack pointer, its drop is the bytes from the
+callee's frame word up to its block, and each byte of the callee's block is the machine's byte
+there. This is proof-only evidence. -/
 def FillAt (b : Blocks) (gf : Lin.Fn) (t : MState A.isa.Regs) : Prop :=
-  (b.oracle b.calls).gap = 8 * C.next gf ∧ ∀ off, off < gf.data →
-    (b.oracle b.calls).bytes off =
-      t.mem.bytes (A.isa.sp t.regs - UInt64.ofNat (8 * C.next gf) + UInt64.ofNat off)
+  (b.oracle b.calls).gap = 8 * (C.next gf - C.off gf) ∧ (b.oracle b.calls).drop = 8 * C.off gf ∧
+    ∀ off, off < gf.data → (b.oracle b.calls).bytes off =
+      t.mem.bytes (A.isa.sp t.regs - UInt64.ofNat (8 * (C.next gf - C.off gf)) + UInt64.ofNat off)
 
 /-- A call that Lin state `s` makes from machine state `(m, c)` meets the stack oracle at the
 leg's first counted entry. When the leg's first `n` steps pass no counted entry and reach a running
@@ -209,8 +210,8 @@ def ownFill (t : MState A.isa.Regs) : Fill :=
   | some x => match (AP.funs.take P.funs.length).findIdx?
       (fun g => decide (0 < Asm.seqSize A g.code) && symTab g.name == some x) with
     | some g => match P.funs[g]? with
-      | some gf => ⟨8 * C.next gf, fun off =>
-          t.mem.bytes (A.isa.sp t.regs - UInt64.ofNat (8 * C.next gf) + UInt64.ofNat off)⟩
+      | some gf => { gap := 8 * (C.next gf - C.off gf), drop := 8 * C.off gf, bytes := fun off =>
+          t.mem.bytes (A.isa.sp t.regs - UInt64.ofNat (8 * (C.next gf - C.off gf)) + UInt64.ofNat off) }
       | none => default
     | none => default
   | none => default
@@ -240,8 +241,9 @@ meets when own functions lie at distinct addresses (`ownFill_ok`). -/
 def FillOk (fillOf : (M abi).State → Fill) : Prop :=
   ∀ (g : Nat) (gf : Lin.Fn) (fg : Asm.Fn A) (ag : UInt64) (t : (M abi).State),
     P.funs[g]? = some gf → gf.code ≠ [] → AP.funs[g]? = some fg → symTab fg.name = some ag →
-    A.isa.callAt t.1 = some ag → fillOf t = ⟨8 * C.next gf, fun off =>
-      t.1.mem.bytes (A.isa.sp t.1.regs - UInt64.ofNat (8 * C.next gf) + UInt64.ofNat off)⟩
+    A.isa.callAt t.1 = some ag → fillOf t =
+      { gap := 8 * (C.next gf - C.off gf), drop := 8 * C.off gf, bytes := fun off =>
+          t.1.mem.bytes (A.isa.sp t.1.regs - UInt64.ofNat (8 * (C.next gf - C.off gf)) + UInt64.ofNat off) }
 
 variable {C P AP symTab} in
 /-- `ownFill` agrees with the callee at every direct call to an own function that has code, when
@@ -413,8 +415,7 @@ structure Cases (D : Selector A) (cOk : Bool := false) : Prop where
   /-- A `tick` is selected to no code and costs nothing. -/
   tick : ∀ i pc fn t, cnt i pc fn (.tick t) = 0 ∧
     ∀ i pc b d, D.instr P i pc fn (.tick t) = .ok (b, d) → b = []
-  /-- The selector refuses `block`, because the selected code places no data blocks. -/
-  block : ∀ i pc fn x r, D.instr P i pc fn (.block x) ≠ .ok r
+  block : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ x, i = .block x
   /-- Every extern call the selector accepts is a system call of one of the five shapes, or a call
   of a C function when `cOk` is set. -/
   ext : ∀ i pc fn sym nr x args cs b d, D.instr P i pc fn (.ext sym nr x args cs) = .ok (b, d) →
@@ -614,7 +615,7 @@ theorem callFill_of_run {oracle : Oracle} {fillOf : (M abi).State → Fill} {m�
     rw [hR.oracle, hR.calls, ← hcount]
     exact MachineRun.oracle_at _ (by rw [machRun_entryAt hst]; exact hent) hst
   unfold FillAt; rw [hfill, hF g gf fg ag (t, c + n) hgf hc hfg hag hcall]
-  exact ⟨rfl, fun _ _ => rfl⟩
+  exact ⟨rfl, rfl, fun _ _ => rfl⟩
 
 /-- A Lin step from a related state executes the instruction at its position. -/
 theorem step_getD {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
@@ -770,7 +771,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   | call g args d =>
     exact mono h.call ⟨g, args, d, rfl, hcc fn g args d (hfn ▸ hM.hfn) (hpc ▸ hi)⟩
   | ret => exact monoAt h.ret rfl (fun _ _ _ e => by cases e)
-  | block x => exact absurd hsi (h.block _ _ _ _ _)
+  | block x => exact monoAt h.block ⟨x, rfl⟩ (fun _ _ _ e => by cases e)
   | ext sym nr x args cs =>
     rcases h.ext _ _ _ _ _ _ _ _ _ _ hsi with ⟨rfl, hsh⟩ | ⟨hc, hcs⟩
     case inr =>
@@ -1004,22 +1005,22 @@ theorem sim_leg_kill
     (hw : m'.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
     (hst : s'.stack = s.stack) (hbl : s'.blocks = s.blocks) (hpc : s'.pc = s.pc + 1)
     (hmemL : s'.mem = s.mem)
-    (hdat : ∀ k, j ≤ k → k < j + fn.dataW → word m'.mem lo k = word m.mem lo k)
+    (hdat : ∀ k, j + C.off fn ≤ k → k < j + C.off fn + fn.dataW → word m'.mem lo k = word m.mem lo k)
     (hS : ∀ y, y < fn.frame → (C.kill ins y = false ∨ RegAlloc.Live.defs P ins y = true) →
-      locVal C lo m' (j + fn.dataW) y = s'.frame y)
-    (hsave : ∀ x, x < min C.k fn.frame → fn.dataW + x < C.fw fn →
-      word m'.mem lo (j + fn.dataW + x) = word m.mem lo (j + fn.dataW + x))
+      locVal C lo m' j y = s'.frame y)
+    (hsave : ∀ x, x < min C.k fn.frame → x < C.off fn →
+      word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + C.fw fn ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
     (hD : DataOk C P symTab lo m'.mem s'.mem) (hra : C.lra fn = true → C.ra m'.regs = C.ra m.regs) :
     ∃ s'', (C.flex P).R s' s'' ∧ MatchAt C P AP symTab lo N s'' m' fn f a j := by
-  refine ⟨_, ?_, sim_leg (s' := { s' with frame := killFrame C P ins lo m' (j + fn.dataW) s'.frame })
+  refine ⟨_, ?_, sim_leg (s' := { s' with frame := killFrame C P ins lo m' j s'.frame })
     hM hblk (pc_lt hi) hsp hF hpc' hB hw hh hfn hst hbl hpc hmemL hdat (locsOk_kill hS) hsave hc hreg
     hD hra⟩
   obtain ⟨fn', pc', fr', st', mem', w', clk', bl'⟩ := s'
   simp only at hfn hpc ⊢
   subst hfn hpc
-  exact R_killFrame hclob hM.hfn hi m' (j + fn.dataW)
+  exact R_killFrame hclob hM.hfn hi m' j
 
 /-- The relation back in the caller after a call whose sequence destroys the locations of
 `C.kill`: `matchAt_ret`, where the caller's locations must hold the next frame `fr` only where the
@@ -1034,20 +1035,21 @@ theorem matchAt_ret_kill {s : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn
     (hclob : ClobOk C P) {ins : Lin.Instr}
     (h0 : 0 < act.pc) (hcall : fa.code[act.pc - 1]? = some ins) {fr : Flat.Frame}
     (hL : ∀ y, y < fa.frame → (C.kill ins y = false ∨ RegAlloc.Live.defs P ins y = true) →
-      locVal C lo m' (j' + fa.dataW) y = fr y)
-    (hsave : ∀ x, x < min C.k fa.frame → fa.dataW + x < C.fw fa →
-      word m'.mem lo (j' + fa.dataW + x) = word m.mem lo (j' + fa.dataW + x))
+      locVal C lo m' j' y = fr y)
+    (hsave : ∀ x, x < min C.k fa.frame → x < C.off fa →
+      word m'.mem lo (j' + x) = word m.mem lo (j' + x))
     (hc : ∀ i, j' + C.fw fa ≤ i → i < N → word m'.mem lo i = word m.mem lo i)
     (hblk : ∀ t, t < fa.data →
-      m'.mem.bytes (wa lo j' + UInt64.ofNat t) = m.mem.bytes (wa lo j' + UInt64.ofNat t))
+      m'.mem.bytes (wa lo (j' + C.off fa) + UInt64.ofNat t) =
+        m.mem.bytes (wa lo (j' + C.off fa) + UInt64.ofNat t))
     (hreg : ∀ x, x < C.k → C.saves P act.fn x = false →
-      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem (j + fn.dataW) (C.reg m.regs) x) :
+      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) :
     ∃ s'', (C.flex P).R ⟨act.fn, act.pc, fr, st, s.mem, s.world, s.clock, s.blocks.pop⟩ s'' ∧
       MatchAt C P AP symTab lo N s'' m' fa fc addr j' := by
   refine ⟨_, ?_, matchAt_ret hM hst hfa hfc haddr hpcL hj arrive
     (locsOk_kill hL) hsave hc hblk hreg⟩
   obtain ⟨p, hp⟩ : ∃ p, act.pc = p + 1 := ⟨act.pc - 1, by omega⟩
   rw [hp] at hcall ⊢
-  exact R_killFrame hclob hfa hcall m' (j' + fa.dataW)
+  exact R_killFrame hclob hfa hcall m' j'
 
 end Millipede.Sel

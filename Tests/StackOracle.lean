@@ -32,7 +32,7 @@ open Millipede
 def sampleRun : MachineRun Nat where
   state := MachineRun.ofStep (fun n => if n < 6 then some (n + 1) else none) 0
   entry := fun m => m % 2 == 1
-  fillOf := fun m => ⟨m, fun o => UInt8.ofNat (m + o)⟩
+  fillOf := fun m => ⟨m, fun o => UInt8.ofNat (m + o), 0⟩
 
 /-- The steps of `sampleRun` that are counted entries. -/
 def entrySteps : List Nat := (List.range 10).filter sampleRun.entryAt

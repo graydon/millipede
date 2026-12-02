@@ -407,6 +407,7 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
     split at h; · cases h
     split at h; · cases h
     split at h; · cases h
+    split at h; · cases h
     split at h
     · rw [hl] at h; exact h
     · cases h
@@ -433,6 +434,17 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
   · cases hA
   rename_i hcode
   simp only [code_keepOnly hcode, Bool.false_eq_true, ↓reduceIte]
+  split at hA
+  · cases hA
+  rename_i hmd
+  -- the pruned program's `main` is the program's, renamed, so it has no data block either
+  have hmd' : ((P.keepOnly keep).funs[(P.keepOnly keep).main]?).any (·.data != 0) = false := by
+    have R := Lin.keepOnly_renum hk
+    obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem R.mainLt⟩
+    obtain ⟨n, hn⟩ := R.funs P.main fn R.mainKeep hfn
+    simp only [hfn, Option.any_some, Bool.not_eq_true] at hmd
+    rw [R.main, hn]; simpa [Lin.Fn.renN] using hmd
+  simp only [hmd', Bool.false_eq_true, ↓reduceIte]
   split at hA
   · cases hA
   rename_i hab

@@ -7,19 +7,21 @@ public import Millipede.Target.SelFrame
 /-!
 # Frames that hold data blocks
 
-An activation of a function with data keeps its data block at the bottom of its frame. The
-frame starts at the stack word `j` that the stack pointer names, the block's bytes start at
-that word, and the save words and slots follow the block's words, so that the block of a
-function that makes a call starts at an address that is a multiple of 16. Lin's heap is the
-machine's memory restricted to the live blocks, at the same addresses, so the relation of a
-block to the machine is the identity on its bytes.
+An activation of a function with data keeps its data block in its frame above its save words
+and slots. The frame starts at the stack word `j` that the stack pointer names, the save words
+and slots take the words from `j` up to the convention's offset `off`, and the block's bytes
+start at word `j + off`, below the alignment padding and the return address. So the slots stay
+at the same words for a function with data as without, and the block is 8-aligned. Lin's heap
+is the machine's memory restricted to the live blocks, at the same addresses, so the relation
+of a block to the machine is the identity on its bytes.
 
 `FramesB` is the frame relation with blocks. It relates the machine stack to the Lin
-activations as `Frames` does, reads each activation's locations after its block's words, and
-pairs each suspended activation with its live block. The root activation keeps its data in the
+activations, reads each activation's locations from its frame word, finds its caller's frame
+`next` words above, and pairs each suspended activation with its live block. The root activation keeps its data in the
 data region at `D`, which `DataOk` relates, so `FramesB` requires the root function to have no
 data of its own and gives the root block as `⟨D, M, wa lo j⟩`, whose callees go below the root's
-frame word.
+frame word. Every other block's `below` is its activation's frame word `j`, below the block, so
+the callee of an activation places its frame, and the block within it, below that word.
 
 ## Theorem map
 - `framesB_le` bounds the frame words below `N`, and `framesB_head` names the first live block.
@@ -34,7 +36,8 @@ frame word.
   words are unchanged, and `framesB_congr` keeps `FramesB` from a frame word on. With
   `framesB_update`, which changes the running activation, and `callerLocs_call`, the suspended
   caller's locations, they give `framesB_call`: a call pushes the callee's block, placed by the
-  oracle's fill at the callee's frame word and filled with the machine's bytes there. `framesB_ret`
+  oracle's gap at word `off` of the callee's frame, with its `below` at the frame word by the
+  fill's drop, and filled with the machine's bytes there. `framesB_ret`
   pops it, by `framesB_update` on the caller. `framesB_calleeBase` is the placement step.
 - `framesB_live` says each live block is the root or related, so `MatchAt.access` finds, for an
   access a live block allows, a range the machine holds as Lin's heap. `store_outside`,
@@ -62,22 +65,22 @@ variable {A : Asm.Arch} (C : Conv A) (P : Lin.Prog) (AP : Asm.Prog A) (symTab : 
   (lo N : Nat)
 
 /-- The machine stack holds the Lin activations and their live blocks `bs`, innermost first.
-The running activation of function `g` has its frame at word `j`: its block's bytes start at
-`wa lo j`, its locations are read as `LocsOk` says from word `j + dataW` on, and its caller's
-frame starts at `j + next`, as in `Frames`. A suspended activation's block is the next live
+The running activation of function `g` has its frame at word `j`: its locations are read as
+`LocsOk` says from word `j` on, its block's bytes start at `wa lo (j + off)` and its `below` is
+`wa lo j`, and its caller's frame starts at `j + next`. A suspended activation's block is the next live
 block. The bottom activation has no data and its block is the root block `⟨D, M, wa lo j⟩`,
 whose bytes the data region holds. This is proof-only evidence. -/
 def FramesB (m : Memory) (h : Heap) (D : UInt64) (M : Nat) :
     Nat → Flat.Frame → List Lin.Act → List Block → Nat → RegView → UInt64 → Prop
   | g, fr, [], bs, j, rv, r => bs = [⟨D, M, wa lo j⟩] ∧ (calleeFn P g).data = 0 ∧
-      BotOk C P lo N m g j rv r ∧
-      LocsOk lo C.k C.c rv m (j + (calleeFn P g).dataW) (calleeFrame P g) fr
-  | g, fr, a :: st, bs, j, rv, r => ∃ rest, bs = ⟨wa lo j, (calleeFn P g).data, wa lo j⟩ :: rest ∧
-      BlockOk m h (wa lo j) (calleeFn P g).data ∧
-      LocsOk lo C.k C.c rv m (j + (calleeFn P g).dataW) (calleeFrame P g) fr ∧
+      BotOk C P lo N m g j rv r ∧ LocsOk lo C.k C.c rv m j (calleeFrame P g) fr
+  | g, fr, a :: st, bs, j, rv, r => ∃ rest,
+      bs = ⟨wa lo (j + C.off (calleeFn P g)), (calleeFn P g).data, wa lo j⟩ :: rest ∧
+      BlockOk m h (wa lo (j + C.off (calleeFn P g))) (calleeFn P g).data ∧
+      LocsOk lo C.k C.c rv m j (calleeFrame P g) fr ∧
       RetOk C P AP symTab a g (retVal C P lo m g j r) ∧
       ∃ rv' : RegView,
-        (∀ x, x < C.k → rv' x = callerView lo (C.saves P g) m (j + (calleeFn P g).dataW) rv x) ∧
+        (∀ x, x < C.k → rv' x = callerView lo (C.saves P g) m j rv x) ∧
         FramesB m h D M a.fn a.frame st rest (j + C.next (calleeFn P g)) rv' 0
 
 end Rel
@@ -135,14 +138,14 @@ theorem framesB_blocks (hD : D.toNat + M ≤ lo) (hN : lo + 8 * N < 2 ^ 64) :
   | a :: st, g, fr, bs, j, rv, r, hF, blk, hb => by
     have hle := framesB_le _ _ _ _ _ _ _ hF
     obtain ⟨rest, hbs, _hblk, _hlocs, _hret, _rv, _hrv, hF'⟩ := hF
-    have := C.data_le (calleeFn P g)
+    have := C.off_data (calleeFn P g)
     have := (calleeFn P g).data_le_dataW
     have := C.next_ge (calleeFn P g)
     rw [hbs] at hb
     rcases List.mem_cons.mp hb with rfl | hb
     · -- the running activation's block lies in its own frame words
       have := hle.2 (by simp)
-      simp only [wa_toNat (show lo + 8 * j < 2 ^ 64 by omega)]
+      simp only [wa_toNat (show lo + 8 * (j + C.off (calleeFn P g)) < 2 ^ 64 by omega)]
       exact .inr ⟨by omega, by omega⟩
     · -- a suspended activation's block lies in a frame above the running one
       rcases framesB_blocks hD hN hF' blk hb with h' | h'
@@ -161,10 +164,11 @@ theorem framesB_blocks_root (hN : lo + 8 * N < 2 ^ 64) :
     have hle := framesB_le _ _ _ _ _ _ _ hF
     obtain ⟨rest, hbs, _hblk, _hlocs, _hret, _rv, _hrv, hF'⟩ := hF
     have := C.next_ge (calleeFn P g)
+    have := C.off_data (calleeFn P g)
     rw [hbs] at hb
     rcases List.mem_cons.mp hb with rfl | hb
-    · -- the running activation's block starts at its own frame word
-      simp only [wa_toNat (show lo + 8 * j < 2 ^ 64 by omega)]
+    · -- the running activation's block starts within its own frame words
+      simp only [wa_toNat (show lo + 8 * (j + C.off (calleeFn P g)) < 2 ^ 64 by omega)]
       exact .inr (by omega)
     · -- a suspended activation's block lies in a frame above the running one
       rcases framesB_blocks_root hN hF' blk hb with h' | h'
@@ -184,13 +188,15 @@ theorem nested_of_framesB (hD : D.toNat + M ≤ lo) (hN : lo + 8 * N < 2 ^ 64) :
     obtain ⟨blk, rest', hrest, hbelow⟩ := framesB_head hF'
     have hnest := nested_of_framesB hD hN hF'
     have := hle.2 (by simp)
-    have := C.data_le (calleeFn P g)
+    have := C.off_data (calleeFn P g)
     have := (calleeFn P g).data_le_dataW
     have := C.next_ge (calleeFn P g)
     rw [hbs, hrest]; rw [hrest] at hnest
-    refine ⟨rfl, ?_, ?_, hnest⟩
+    have hb := wa_toNat (show lo + 8 * (j + C.off (calleeFn P g)) < 2 ^ 64 by omega)
+    refine ⟨?_, ?_, ?_, hnest⟩
+    · simp only [hb, wa_toNat (show lo + 8 * j < 2 ^ 64 by omega)]; omega
     · simp only [wa_toNat (show lo + 8 * j < 2 ^ 64 by omega)]; omega
-    · simp only [hbelow, wa_toNat (show lo + 8 * j < 2 ^ 64 by omega),
+    · simp only [hb, hbelow,
         wa_toNat (show lo + 8 * (j + C.next (calleeFn P g)) < 2 ^ 64 by omega)]
       omega
 
@@ -248,51 +254,59 @@ theorem framesB_store_aux {m' : Memory} {h' : Heap} {a : UInt64} {n : Nat}
         · omega))
     refine ⟨hbs, hdata, hbot.congr hc, locsOk_congr (fun x hx hk => ?_) hlocs⟩
     have := C.fw_slot (calleeFn P g) x (calleeFrame_eq_fn P g ▸ hx) hk
+    have := C.off_data (calleeFn P g)
     exact hc _ (by omega) (by omega)
   | a' :: st, g, fr, bs, j, rv, r, hFr, hR => by
     have hle := framesB_le _ _ _ _ _ _ _ hFr
     obtain ⟨rest, hbs, hblk, hlocs, hret, rv', hrv, hF'⟩ := hFr
     have hnext := hle.2 (by simp)
-    have := C.data_le (calleeFn P g)
+    have := C.off_data (calleeFn P g)
     have := (calleeFn P g).data_le_dataW
     have := C.next_ge (calleeFn P g)
     have hj : (wa lo j).toNat = lo + 8 * j := wa_toNat (by omega)
-    -- the write lies wholly below the frame's words after its block or wholly above the frame
-    have hside : a.toNat + n ≤ lo + 8 * (j + (calleeFn P g).dataW) ∨
+    have hjo : (wa lo (j + C.off (calleeFn P g))).toNat = lo + 8 * (j + C.off (calleeFn P g)) :=
+      wa_toNat (by omega)
+    -- the write lies wholly below the frame, inside its block, or wholly above the frame
+    have hside : a.toNat + n ≤ lo + 8 * j ∨
+        (lo + 8 * (j + C.off (calleeFn P g)) ≤ a.toNat ∧
+          a.toNat + n ≤ lo + 8 * (j + C.off (calleeFn P g) + (calleeFn P g).dataW)) ∨
         lo + 8 * (j + C.next (calleeFn P g)) ≤ a.toNat := by
       rcases hR with ⟨blk, hb, hd⟩ | hR
       · simp only [Lin.inDataN, decide_eq_true_eq] at hd
         rw [hbs] at hb
         rcases List.mem_cons.mp hb with rfl | hb
-        · simp only [hj] at hd; exact .inl (by omega)
+        · simp only [hjo] at hd; exact .inr (.inl ⟨by omega, by omega⟩)
         · rcases framesB_blocks hD hN hF' blk hb with h' | h'
           · exact .inl (by omega)
-          · exact .inr (by omega)
+          · exact .inr (.inr (by omega))
       · exact .inl (by omega)
-    have hc : ∀ i, j + (calleeFn P g).dataW ≤ i → i < j + C.next (calleeFn P g) →
-        word m' lo i = word m lo i := fun i hi hi' =>
+    -- so it misses the save words and slots below the block and the words above it
+    have hcs : ∀ i, j ≤ i → i < j + C.off (calleeFn P g) → word m' lo i = word m lo i :=
+      fun i hi hi' => word_keep hout hwrap (by omega) (by omega)
+    have hc : ∀ i, j + C.off (calleeFn P g) + (calleeFn P g).dataW ≤ i →
+        i < j + C.next (calleeFn P g) → word m' lo i = word m lo i := fun i hi hi' =>
       word_keep hout hwrap (by omega) (by omega)
     refine ⟨rest, hbs, blockOk_write hblk hF hout hin hh, locsOk_congr (fun x hx hk => ?_) hlocs,
       ?_, rv', fun x hx => ?_, framesB_store_aux hN hD hF hout hin hh hwrap hF' ?_⟩
     · have := C.fw_slot (calleeFn P g) x (calleeFrame_eq_fn P g ▸ hx) hk
-      exact hc _ (by omega) (by omega)
+      exact hcs _ (by omega) (by omega)
     · rw [retVal_congr (fun i hi hi' => hc i (by omega) hi')]; exact hret
     · rw [hrv x hx]; simp only [callerView]
       split
-      · exact (hc _ (by omega) (by have := C.save_lt _ _ _ ‹_›; omega)).symm
+      · exact (hcs _ (by omega) (by have := C.save_lt _ _ _ ‹_›; omega)).symm
       · rfl
     · -- the rest of the write's cases, seen from the caller's frame
       rcases hR with ⟨blk, hb, hd⟩ | hR
       · rw [hbs] at hb
         rcases List.mem_cons.mp hb with rfl | hb
-        · simp only [Lin.inDataN, decide_eq_true_eq, hj] at hd; exact .inr (by omega)
+        · simp only [Lin.inDataN, decide_eq_true_eq, hjo] at hd; exact .inr (by omega)
         · exact .inl ⟨blk, hb, hd⟩
       · exact .inr (by omega)
 
 /-- A write inside a live block keeps the frame relation with blocks, when Lin makes the same
 write. The write's bytes are Lin's new bytes, so every block stays related, and the write misses
-every save word, slot and return-address word, since each lies after its activation's block and
-below its caller's block. -/
+every save word, slot and return-address word, since the save words and slots lie below their
+activation's block and the return address above it, below the caller's frame. -/
 theorem framesB_store {m' : Memory} {h' : Heap} {a : UInt64} {n : Nat}
     {st : List Lin.Act} {g : Nat} {fr : Flat.Frame} {bs : List Block} {j : Nat} {rv : RegView}
     {r : UInt64} (hFr : FramesB C P AP symTab lo N m h D M g fr st bs j rv r)
@@ -451,6 +465,16 @@ theorem blockOk_bytes {m m' : Memory} {base : UInt64} {n : Nat} (hB : BlockOk m 
   · simp only [Memory.readable, Memory.permAt, Memory.page, hF.1, hF.2.1]; exact r
   · simp only [Memory.writable, Memory.permAt, Memory.page, hF.1, hF.2.1]; exact w
 
+/-- The first `n ≤ 8 * w` bytes from stack word `j` are unchanged when the words `j … j + w - 1`
+are, since byte `t` is byte `t % 8` of word `j + t / 8`. -/
+theorem bytes_of_words {m m' : Memory} {j w n : Nat} (hn : n ≤ 8 * w)
+    (hc : ∀ i, j ≤ i → i < j + w → word m' lo i = word m lo i) :
+    ∀ t, t < n → m'.bytes (wa lo j + UInt64.ofNat t) = m.bytes (wa lo j + UInt64.ofNat t) := by
+  intro t ht
+  rw [show wa lo j + UInt64.ofNat t = wa lo (j + t / 8) + UInt64.ofNat (t % 8) by
+    simp only [wa_add]; congr 1; omega]
+  exact word_bytes (hc _ (by omega) (by omega)) (Nat.mod_lt _ (by omega))
+
 /-- A block in stack words `j … j + w - 1` stays related when those words, the permissions and
 Lin's bytes on the block are unchanged. -/
 theorem blockOk_congr {m' : Memory} {h' : Heap} {j w n : Nat} (hB : BlockOk m h (wa lo j) n)
@@ -459,24 +483,20 @@ theorem blockOk_congr {m' : Memory} {h' : Heap} {j w n : Nat} (hB : BlockOk m h 
     (hh : ∀ t, t < n → h' (wa lo j + UInt64.ofNat t) = h (wa lo j + UInt64.ofNat t)) :
     BlockOk m' h' (wa lo j) n := by
   intro t ht
-  -- byte `t` of the block is byte `t % 8` of word `j + t / 8`
-  obtain ⟨r, w', b⟩ := blockOk_bytes hB hF (fun t ht => by
-    rw [show wa lo j + UInt64.ofNat t = wa lo (j + t / 8) + UInt64.ofNat (t % 8) by
-      simp only [wa_add]; congr 1; omega]
-    exact word_bytes (hc _ (by omega) (by omega)) (Nat.mod_lt _ (by omega))) t ht
+  obtain ⟨r, w', b⟩ := blockOk_bytes hB hF (bytes_of_words hn hc) t ht
   exact ⟨r, w', b.trans (hh t ht).symm⟩
 
 /-- The running activation's block is related. The bottom activation has no data. -/
 theorem framesB_blockOk : ∀ {st : List Lin.Act} {g : Nat} {fr : Flat.Frame} {bs : List Block}
     {j : Nat} {rv : RegView} {r : UInt64}, FramesB C P AP symTab lo N m h D M g fr st bs j rv r →
-      BlockOk m h (wa lo j) (calleeFn P g).data
+      BlockOk m h (wa lo (j + C.off (calleeFn P g))) (calleeFn P g).data
   | [], _, _, _, _, _, _, hF => fun t ht => absurd ht (by rw [hF.2.1]; exact Nat.not_lt_zero _)
   | _ :: _, _, _, _, _, _, _, ⟨_, _, hB, _⟩ => hB
 
-/-- The running activation's locations are read after its block's words. -/
+/-- The running activation's locations are read from its frame word on. -/
 theorem framesB_locs : ∀ {st : List Lin.Act} {g : Nat} {fr : Flat.Frame} {bs : List Block}
     {j : Nat} {rv : RegView} {r : UInt64}, FramesB C P AP symTab lo N m h D M g fr st bs j rv r →
-      LocsOk lo C.k C.c rv m (j + (calleeFn P g).dataW) (calleeFrame P g) fr
+      LocsOk lo C.k C.c rv m j (calleeFrame P g) fr
   | [], _, _, _, _, _, _, hF => hF.2.2.2
   | _ :: _, _, _, _, _, _, _, ⟨_, _, _, hl, _⟩ => hl
 
@@ -492,6 +512,7 @@ theorem framesB_congr {m' : Memory} {h' : Heap} (hN : lo + 8 * N < 2 ^ 64)
   | [], g, _, _, j, _, _, hc, _, hFr => by
     obtain ⟨hbs, hd, hbot, hl⟩ := hFr
     have := hbot.le
+    have := C.off_data (calleeFn P g)
     exact ⟨hbs, hd, hbot.congr hc, locsOk_congr (fun x hx hk => by
       have := C.fw_slot (calleeFn P g) x (calleeFrame_eq_fn P g ▸ hx) hk
       exact hc _ (by omega) (by omega)) hl⟩
@@ -499,11 +520,11 @@ theorem framesB_congr {m' : Memory} {h' : Heap} (hN : lo + 8 * N < 2 ^ 64)
     have hle := framesB_le _ _ _ _ _ _ _ hFr
     obtain ⟨rest, hbs, hB, hl, hret, rv₀, hv, hF'⟩ := hFr
     have := C.next_ge (calleeFn P g)
-    have hdw := C.data_le (calleeFn P g)
+    have hdw := C.off_data (calleeFn P g)
     have hd8 := (calleeFn P g).data_le_dataW
     have hj := hle.2 (by simp)
-    refine ⟨rest, hbs, blockOk_congr hB (show _ ≤ 8 * C.fw (calleeFn P g) by omega) hF
-        (fun i hi hi' => hc i hi (by omega)) (fun t ht => hh _ ?_ ?_),
+    refine ⟨rest, hbs, blockOk_congr hB hd8 hF
+        (fun i hi hi' => hc i (by omega) (by omega)) (fun t ht => hh _ ?_ ?_),
       locsOk_congr (fun x hx hk => by
         have := C.fw_slot (calleeFn P g) x (calleeFrame_eq_fn P g ▸ hx) hk
         exact hc _ (by omega) (by omega)) hl,
@@ -524,10 +545,10 @@ of the preserved locations that a call to it does not save and, when it keeps it
 in a register, that register are unchanged. -/
 theorem framesB_update {m' : Memory} {g : Nat} {fr fr' : Flat.Frame} {st : List Lin.Act}
     {bs : List Block} {j : Nat} {rv rv' : RegView} {r r' : UInt64} (hN : lo + 8 * N < 2 ^ 64) (hFr : FramesB C P AP symTab lo N m h D M g fr st bs j rv r)
-    (hF : Memory.Frame m m') (hB : BlockOk m' h (wa lo j) (calleeFn P g).data)
-    (hL : LocsOk lo C.k C.c rv' m' (j + (calleeFn P g).dataW) (calleeFrame P g) fr')
-    (hsave : ∀ x, x < min C.k (calleeFrame P g) → (calleeFn P g).dataW + x < C.fw (calleeFn P g) →
-      word m' lo (j + (calleeFn P g).dataW + x) = word m lo (j + (calleeFn P g).dataW + x))
+    (hF : Memory.Frame m m') (hB : BlockOk m' h (wa lo (j + C.off (calleeFn P g))) (calleeFn P g).data)
+    (hL : LocsOk lo C.k C.c rv' m' j (calleeFrame P g) fr')
+    (hsave : ∀ x, x < min C.k (calleeFrame P g) → x < C.off (calleeFn P g) →
+      word m' lo (j + x) = word m lo (j + x))
     (hc : ∀ i, j + C.fw (calleeFn P g) ≤ i → i < N → word m' lo i = word m lo i)
     (hreg : ∀ x, x < C.k → C.saves P g x = false → rv' x = rv x)
     (hr : C.lra (calleeFn P g) = true → r' = r) :
@@ -535,9 +556,6 @@ theorem framesB_update {m' : Memory} {g : Nat} {fr fr' : Flat.Frame} {st : List 
   cases st with
   | nil =>
     obtain ⟨hbs, hd, hbot, -⟩ := hFr
-    -- the bottom activation has no data words, so its save words start at `j`
-    have hdw : (calleeFn P g).dataW = 0 := by simp [Lin.Fn.dataW, hd]
-    simp only [hdw, Nat.add_zero, Nat.zero_add] at hsave
     exact ⟨hbs, hd, hbot.update hsave hc hreg hr, hL⟩
   | cons a st =>
     obtain ⟨rest, hbs, -, -, hret, rv₀, hv, hF'⟩ := hFr
@@ -549,7 +567,7 @@ theorem framesB_update {m' : Memory} {g : Nat} {fr fr' : Flat.Frame} {st : List 
     rw [hv x hx]; simp only [callerView]
     cases hs : C.saves P g x
     · simp only [Bool.false_eq_true, ite_false]; exact (hreg x hx hs).symm
-    · simp only [ite_true]; rw [hsave x (C.saves_lt _ _ _ hs) (by have := C.save_lt _ _ _ hs; omega)]
+    · simp only [ite_true]; rw [hsave x (C.saves_lt _ _ _ hs) (C.save_lt _ _ _ hs)]
 
 /-- The suspended caller's locations after a call. The caller, function `g` with locations at
 word `jc` read in view `rv`, calls `g'`, whose locations start at word `jg`. The caller's frame
@@ -587,45 +605,47 @@ theorem callerLocs_call {m' : Memory} {g g' : Nat} {fr fc : Flat.Frame} {jc jg :
     · simp only [ite_eq_left hxK, ite_eq_right hxk]
     · simp only [ite_eq_right hxK]
 
-/-- A fill whose gap is the callee's `8 * next` places the callee's block at the callee's frame
-word `j'`, directly below the caller's frame word `j`, which is the running block's `below`. -/
+/-- A fill whose gap is the callee's `8 * (next - off)` places the callee's block at word
+`j' + off` of the callee's frame at `j'`, which lies `next` words below the caller's frame word
+`j`, the running block's `below`. -/
 theorem framesB_calleeBase {b : Blocks} {g g' : Nat} {fr : Flat.Frame} {st : List Lin.Act}
     {j j' : Nat} {rv : RegView} {r : UInt64} (hN : lo + 8 * N < 2 ^ 64)
     (hFr : FramesB C P AP symTab lo N m h D M g fr st b.live j rv r)
     (hj : j' + C.next (calleeFn P g') = j)
-    (hgap : (b.oracle b.calls).gap = 8 * C.next (calleeFn P g')) :
-    b.calleeBase (calleeFn P g').data = wa lo j' := by
+    (hgap : (b.oracle b.calls).gap = 8 * (C.next (calleeFn P g') - C.off (calleeFn P g'))) :
+    b.calleeBase (calleeFn P g').data = wa lo (j' + C.off (calleeFn P g')) := by
   have hle := (framesB_le _ _ _ _ _ _ _ hFr).1
   have hnx := C.next_ge (calleeFn P g')
-  have hdw := C.data_le (calleeFn P g')
+  have hdw := C.off_data (calleeFn P g')
   have hd8 := (calleeFn P g').data_le_dataW
   obtain ⟨blk, rest, hbs, hbelow⟩ := framesB_head hFr
   have hcur : b.cur = blk := (List.cons.inj hbs).1
   rw [Blocks.calleeBase_eq b (by rw [hgap]; omega)
-    (by rw [hgap]; simp only [gapCap]; omega), hcur, hbelow, hgap, ← hj]
-  simp only [wa]
-  rw [show lo + 8 * (j' + C.next (calleeFn P g')) = lo + 8 * j' + 8 * C.next (calleeFn P g') by
-    omega, UInt64.ofNat_add, UInt64.add_sub_cancel]
+    (by rw [hgap]; simp only [gapCap]; omega), hcur, hbelow, hgap, ← hj,
+    show j' + C.next (calleeFn P g') = j' + C.off (calleeFn P g') +
+      (C.next (calleeFn P g') - C.off (calleeFn P g')) by omega,
+    ← wa_add_words, UInt64.add_sub_cancel]
 
 /-- A call pushes the callee and its block onto `FramesB`. The caller, function `g` at word `j`,
 calls `g'`, whose frame is at `j' = j - next`. The oracle's fill for this call has the gap
-`8 * next`, so the callee's block is placed at `wa lo j'`, and the fill's bytes are the machine's
-bytes there, so the block is related in the heap that `enterHeap` gives. Every older block lies
-in words from `j` on, which the call keeps and `enterHeap` does not touch. The locations are as
-in `frames_call`, read after each activation's block words. -/
+`8 * (next - off)` and the drop `8 * off`, so the callee's block is placed at `wa lo (j' + off)`
+with `below` at `wa lo j'`, and the fill's bytes are the machine's bytes there, so the block is
+related in the heap that `enterHeap` gives. Every older block lies in words from `j` on, which
+the call keeps and `enterHeap` does not touch. The locations are as in `frames_call`. -/
 theorem framesB_call {m' : Memory} {b : Blocks} {g g' : Nat} {fr fc fr' : Flat.Frame}
     {st : List Lin.Act} {j j' : Nat} {rv rv' : RegView} {r r' : UInt64} {act : Lin.Act}
     (hN : lo + 8 * N < 2 ^ 64)
     (hFr : FramesB C P AP symTab lo N m h D M g fr st b.live j rv r)
     (hlra : C.lra (calleeFn P g) = false) (hact : act.fn = g ∧ act.frame = fc)
     (hj : j' + C.next (calleeFn P g') = j) (hF : Memory.Frame m m') (hR : Region m' lo N)
-    (hfill : (b.oracle b.calls).gap = 8 * C.next (calleeFn P g') ∧
-      ∀ t, t < (calleeFn P g').data →
-        (b.oracle b.calls).bytes t = m'.bytes (wa lo j' + UInt64.ofNat t))
-    (hL : LocsOk lo C.k C.c rv' m' (j' + (calleeFn P g').dataW) (calleeFrame P g') fr')
+    (hfill : (b.oracle b.calls).gap = 8 * (C.next (calleeFn P g') - C.off (calleeFn P g')) ∧
+      (b.oracle b.calls).drop = 8 * C.off (calleeFn P g') ∧
+      ∀ t, t < (calleeFn P g').data → (b.oracle b.calls).bytes t =
+        m'.bytes (wa lo (j' + C.off (calleeFn P g')) + UInt64.ofNat t))
+    (hL : LocsOk lo C.k C.c rv' m' j' (calleeFrame P g') fr')
     (hra : RetOk C P AP symTab act g' (retVal C P lo m' g' j' r'))
     (hkeep : ∀ i, j ≤ i → i < N → word m' lo i = word m lo i)
-    (hsave : ∀ x, C.saves P g' x = true → word m' lo (j' + (calleeFn P g').dataW + x) =
+    (hsave : ∀ x, C.saves P g' x = true → word m' lo (j' + x) =
       if x < calleeFrame P g ∧ C.saves P g x = true then fc x else rv x)
     (hfc : ∀ x, x < calleeFrame P g → (C.saves P g' x = false ∨ C.saves P g x = false) →
       fc x = fr x)
@@ -635,35 +655,38 @@ theorem framesB_call {m' : Memory} {b : Blocks} {g g' : Nat} {fr fc fr' : Flat.F
   obtain ⟨h1, h2⟩ := hact
   have hle := (framesB_le _ _ _ _ _ _ _ hFr).1
   have hnx := C.next_ge (calleeFn P g')
-  have hdw := C.data_le (calleeFn P g')
+  have hdw := C.off_data (calleeFn P g')
   have hd8 := (calleeFn P g').data_le_dataW
-  have hw' : (wa lo j').toNat = lo + 8 * j' := wa_toNat (by omega)
-  -- the fill's gap places the callee's block at its frame word
+  have hw' : (wa lo (j' + C.off (calleeFn P g'))).toNat = lo + 8 * (j' + C.off (calleeFn P g')) :=
+    wa_toNat (by omega)
+  -- the fill's gap places the callee's block in its frame, and its drop puts `below` at `j'`
   have hbase := framesB_calleeBase hN hFr hj hfill.1
   have hlive : (b.push (calleeFn P g').data).live =
-      ⟨wa lo j', (calleeFn P g').data, wa lo j'⟩ :: b.live := by
-    simp [Blocks.push, Blocks.live, hbase]
+      ⟨wa lo (j' + C.off (calleeFn P g')), (calleeFn P g').data, wa lo j'⟩ :: b.live := by
+    simp only [Blocks.push, Blocks.live, hbase, hfill.2.1, ← wa_add_words, UInt64.add_sub_cancel]
   -- the caller's activations, in the new memory and heap
   have hFc := framesB_congr (h' := b.enterHeap h (calleeFn P g').data) hN hF hkeep
     (fun y hy hy' => by
       simp only [Blocks.enterHeap, hbase]
       apply initBlock_outside
       simp only [UInt64.toNat_sub, hw']
-      rw [show 2 ^ 64 - (lo + 8 * j') + y.toNat = 2 ^ 64 + (y.toNat - (lo + 8 * j')) by omega,
+      rw [show 2 ^ 64 - (lo + 8 * (j' + C.off (calleeFn P g'))) + y.toNat =
+          2 ^ 64 + (y.toNat - (lo + 8 * (j' + C.off (calleeFn P g')))) by omega,
         Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
       omega) hFr
   rw [hlive]
   refine ⟨b.live, rfl, fun t ht => ?_, hL, hra,
-    fun x => if x < C.k then callerView lo (C.saves P g') m' (j' + (calleeFn P g').dataW) rv' x
+    fun x => if x < C.k then callerView lo (C.saves P g') m' j' rv' x
       else rv x, fun x hx => by simp only [ite_eq_left hx], ?_⟩
   · -- the fresh block: the region's bytes, filled with the machine's bytes
-    have hR' := hR.rw (8 * j' + t) (by omega)
-    have ha : wa lo j' + UInt64.ofNat t = UInt64.ofNat (lo + (8 * j' + t)) := by
+    have hR' := hR.rw (8 * (j' + C.off (calleeFn P g')) + t) (by omega)
+    have ha : wa lo (j' + C.off (calleeFn P g')) + UInt64.ofNat t =
+        UInt64.ofNat (lo + (8 * (j' + C.off (calleeFn P g')) + t)) := by
       rw [wa_add, Nat.add_assoc]
     refine ⟨by rw [ha]; exact hR'.1, by rw [ha]; exact hR'.2, ?_⟩
     simp only [Blocks.enterHeap, hbase]
     rw [initBlock_inside _ _ _ ht (by omega)]
-    exact (hfill.2 t ht).symm
+    exact (hfill.2.2 t ht).symm
   · -- the suspended caller, in the view the callee's saves and registers give
     rw [h1, h2, hj]
     exact framesB_update hN hFc ⟨rfl, rfl, fun _ _ => rfl⟩ (framesB_blockOk hFc)
@@ -682,15 +705,16 @@ call to it does not save hold what `callerView` gives. -/
 theorem framesB_ret {m' : Memory} {b : Blocks} {g : Nat} {fr fr' : Flat.Frame} {act : Lin.Act}
     {st : List Lin.Act} {j j' : Nat} {rv rv' : RegView} {r : UInt64} (hN : lo + 8 * N < 2 ^ 64) (hFr : FramesB C P AP symTab lo N m h D M g fr (act :: st) b.live j rv r)
     (hj : j' = j + C.next (calleeFn P g)) (hF : Memory.Frame m m')
-    (hL : LocsOk lo C.k C.c rv' m' (j' + (calleeFn P act.fn).dataW) (calleeFrame P act.fn) fr')
-    (hsave : ∀ x, x < min C.k (calleeFrame P act.fn) → (calleeFn P act.fn).dataW + x < C.fw (calleeFn P act.fn) →
-      word m' lo (j' + (calleeFn P act.fn).dataW + x) =
-        word m lo (j' + (calleeFn P act.fn).dataW + x))
+    (hL : LocsOk lo C.k C.c rv' m' j' (calleeFrame P act.fn) fr')
+    (hsave : ∀ x, x < min C.k (calleeFrame P act.fn) → x < C.off (calleeFn P act.fn) →
+      word m' lo (j' + x) =
+        word m lo (j' + x))
     (hc : ∀ i, j' + C.fw (calleeFn P act.fn) ≤ i → i < N → word m' lo i = word m lo i)
     (hblk : ∀ t, t < (calleeFn P act.fn).data →
-      m'.bytes (wa lo j' + UInt64.ofNat t) = m.bytes (wa lo j' + UInt64.ofNat t))
+      m'.bytes (wa lo (j' + C.off (calleeFn P act.fn)) + UInt64.ofNat t) =
+        m.bytes (wa lo (j' + C.off (calleeFn P act.fn)) + UInt64.ofNat t))
     (hreg : ∀ x, x < C.k → C.saves P act.fn x = false →
-      rv' x = callerView lo (C.saves P g) m (j + (calleeFn P g).dataW) rv x) :
+      rv' x = callerView lo (C.saves P g) m j rv x) :
     FramesB C P AP symTab lo N m' h D M act.fn fr' st b.pop.live j' rv' 0 := by
   obtain ⟨rest, hbs, -, -, -, rv₀, hv, hF'⟩ := hFr
   -- the live blocks below the callee's are the caller's and older, which `pop` leaves
@@ -788,9 +812,24 @@ theorem MatchAt.halted (hM : MatchAt C P AP symTab lo N s m fn f a j) : m.world.
 /-- The running frame's locations hold its Lin frame, in registers below `k` and in stack words
 above. -/
 theorem MatchAt.locs (hM : MatchAt C P AP symTab lo N s m fn f a j) :
-    LocsOk lo C.k C.c (C.reg m.regs) m.mem (j + fn.dataW) fn.frame s.frame := by
+    LocsOk lo C.k C.c (C.reg m.regs) m.mem j fn.frame s.frame := by
   have := framesB_locs hM.frames
-  rwa [calleeFrame_eq hM.hfn, calleeFn_eq hM.hfn] at this
+  rwa [calleeFrame_eq hM.hfn] at this
+
+/-- The running activation of a function with data is not the bottom one, whose function has no
+data, so its block is the head of the live blocks, at word `j + off` of its frame. -/
+theorem MatchAt.cur_base (hM : MatchAt C P AP symTab lo N s m fn f a j) (hd : fn.data ≠ 0) :
+    s.blocks.cur.base = wa lo (j + C.off fn) := by
+  have hF := hM.frames
+  have hcf := calleeFn_eq hM.hfn
+  revert hF
+  cases s.stack with
+  | nil => intro hF; exact absurd (hcf ▸ hF.2.1) hd
+  | cons act st =>
+    intro hF
+    obtain ⟨rest, hbs, -⟩ := hF
+    rw [hcf] at hbs
+    exact congrArg Block.base (List.cons.inj hbs).1
 
 /-- The words of the running activation and of the suspended ones fit in the stack depth. -/
 theorem MatchAt.depth_le (hM : MatchAt C P AP symTab lo N s m fn f a j) :
@@ -837,10 +876,10 @@ theorem matchAt_local (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hR : Region m'.mem lo N) (hpc : s'.pc ≤ fn.code.length)
     (hrip : A.isa.pc m'.regs = a + UInt64.ofNat (f.labelOff s'.pc))
     (hsp : A.isa.sp m'.regs = wa lo j)
-    (hblk : BlockOk m'.mem s.mem (wa lo j) fn.data)
-    (hS : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem (j + fn.dataW) fn.frame s'.frame)
-    (hsave : ∀ x, x < min C.k fn.frame → fn.dataW + x < C.fw fn →
-      word m'.mem lo (j + fn.dataW + x) = word m.mem lo (j + fn.dataW + x))
+    (hblk : BlockOk m'.mem s.mem (wa lo (j + C.off fn)) fn.data)
+    (hS : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem j fn.frame s'.frame)
+    (hsave : ∀ x, x < min C.k fn.frame → x < C.off fn →
+      word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + C.fw fn ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
     (hD : DataOk C P symTab lo m'.mem s'.mem) (hB : C.regOk symTab m'.regs)
@@ -852,7 +891,7 @@ theorem matchAt_local (hM : MatchAt C P AP symTab lo N s m fn f a j)
     hM.ok, hpc, hrip, hsp, ?_, by rw [hfn, hst]; exact hM.chain, hD, hM.syms, hB, C.sys_frame _ _ _ hM.sys hF, scr_frame hM.scr hF⟩
   rw [hfn, hst, hbl, hmemL]
   exact framesB_update (by have := hM.region.top; omega) hM.frames hF (by rw [hfw]; exact hblk)
-    (by rw [hfr, hfw]; exact hS) (by rw [hfr, hfw]; exact hsave) (by rw [hfw]; exact hc) hreg
+    (by rw [hfr]; exact hS) (by rw [hfr, hfw]; exact hsave) (by rw [hfw]; exact hc) hreg
     (by rw [hfw]; exact hra)
 
 /-- A step that changes neither memory, the frame, the world, `sp` nor a location's register
@@ -938,11 +977,12 @@ theorem matchAt_tick (hM : MatchAt C P AP symTab lo N s m fn f a j) {costModel :
   rw [hM.rip, show ((Lin.exec costModel (C.base symTab) oracle P fn (.tick t) s).getD s).pc = s.pc + 1 from rfl,
     labelOff_succ f hblk]; rfl
 
-/-- The static stack bound leaves room for a callee's frame below the running one. -/
+/-- The static stack bound leaves room for a callee's frame and data block below the running one. -/
 theorem MatchAt.room_call (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hB : C.need P ≤ 8 * N) {g : Nat} {args : List Operand} {d : Nat}
     (hi : fn.code[s.pc]? = some (.call g args d)) (hg : g < s.fn) {gf : Lin.Fn}
-    (hgf : P.funs[g]? = some gf) : C.frameModel.frame gf.frame + C.botTop ≤ 8 * j := by
+    (hgf : P.funs[g]? = some gf) :
+    C.frameModel.frame gf.frame + 8 * gf.dataW + C.botTop ≤ 8 * j := by
   have h1 := Lin.bchain_le C.frameModel P _ s.stack s.fn hM.chain
   unfold Conv.need at hB
 
@@ -978,31 +1018,32 @@ structure Arrival (C : Conv A) (symTab : String → Option UInt64) (lo N : Nat) 
 
 /-- The relation at a callee's entry, for any number `k` of register locations. After a call
 block and the callee's entry sequence, the callee's frame at word `j'` holds a frame `cf` in its
-locations after its block's words, the return address is in its word, and every word from `j` on
+locations, the return address is in its word, and every word from `j` on
 is unchanged. The caller's registers that the call saves and `keep` names are in the callee's
 save words `x`, and its other location registers are unchanged. `keep` names every register
 location except those of the caller's frame that a call to the caller saves too. The suspended
 caller's frame is then `savedFrame`. The oracle's fill for this call, `hfill`, has the gap
-`8 * next` and the machine's bytes of the callee's block, so Lin places the callee's block at
-`wa lo j'` with the bytes the machine holds there. -/
+`8 * (next - off)`, the drop `8 * off` and the machine's bytes of the callee's block, so Lin
+places the callee's block at `wa lo (j' + off)` with the bytes the machine holds there. -/
 theorem matchAt_call (hM : MatchAt C P AP symTab lo N s m fn f a j) {g : Nat} {args : List Operand}
     {d : Nat} (hi : fn.code[s.pc]? = some (.call g args d)) (hg : g < s.fn) {gf : Lin.Fn}
     (hgf : P.funs[g]? = some gf) {fg : Asm.Fn A} (hfg : AP.funs[g]? = some fg) {ag : UInt64}
     (hag : symTab fg.name = some ag) {j' : Nat} (hj : j' + C.next gf = j)
     (arrive : Arrival C symTab lo N m m' ag (fg.labelOff 0) j')
-    {cf : Flat.Frame} (hL : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem (j' + gf.dataW) gf.frame cf)
+    {cf : Flat.Frame} (hL : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem j' gf.frame cf)
     (hra : (if C.lra gf then C.ra m'.regs else word m'.mem lo (j' + C.raW gf)) =
       a + UInt64.ofNat (f.labelOff s.pc + C.retOff P s.fn s.pc g args d))
     (hkeep : ∀ k, j ≤ k → k < N → word m'.mem lo k = word m.mem lo k) {keep : Nat → Bool}
     (hkF : ∀ x, x < C.k → ¬(x < fn.frame ∧ C.saves P s.fn x = true) → keep x = true)
     (hsave : ∀ x, C.saves P g x = true → keep x = true →
-      word m'.mem lo (j' + gf.dataW + x) = C.reg m.regs x)
+      word m'.mem lo (j' + x) = C.reg m.regs x)
     (hreg : ∀ x, x < C.k → C.saves P g x = false → C.reg m'.regs x = C.reg m.regs x)
-    (hfill : (s.blocks.oracle s.blocks.calls).gap = 8 * C.next gf ∧
-      ∀ t, t < gf.data →
-        (s.blocks.oracle s.blocks.calls).bytes t = m'.mem.bytes (wa lo j' + UInt64.ofNat t)) :
+    (hfill : (s.blocks.oracle s.blocks.calls).gap = 8 * (C.next gf - C.off gf) ∧
+      (s.blocks.oracle s.blocks.calls).drop = 8 * C.off gf ∧
+      ∀ t, t < gf.data → (s.blocks.oracle s.blocks.calls).bytes t =
+        m'.mem.bytes (wa lo (j' + C.off gf) + UInt64.ofNat t)) :
     MatchAt C P AP symTab lo N ⟨g, 0, cf,
-      ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) keep m'.mem (j' + gf.dataW) s.frame, d⟩ :: s.stack,
+      ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) keep m'.mem j' s.frame, d⟩ :: s.stack,
       s.blocks.enterHeap s.mem gf.data, s.world, s.clock, s.blocks.push gf.data⟩ m' gf fg ag j' := by
   obtain ⟨hw, hF, hlow, hR, hok, hpc, hsp, hB⟩ := arrive
   have hfr := calleeFrame_eq (P := P) hgf
@@ -1014,24 +1055,24 @@ theorem matchAt_call (hM : MatchAt C P AP symTab lo N s m fn f a j) {g : Nat} {a
   have hFr := hM.frames
   have hle := (framesB_le _ _ _ _ _ _ _ hFr).1
   have hnx := C.next_ge gf
-  have hdw := C.data_le gf
+  have hdw := C.off_data gf
   have hd8 := gf.data_le_dataW
-  -- the callee's block is at `wa lo j'`, from `lo` up, so the data region keeps its bytes
-  have hbase : s.blocks.calleeBase gf.data = wa lo j' := by
+  -- the callee's block is at `wa lo (j' + off)`, from `lo` up, so the data region keeps its bytes
+  have hbase : s.blocks.calleeBase gf.data = wa lo (j' + C.off gf) := by
     have := framesB_calleeBase (g' := g) hN hFr (by rw [hfw]; exact hj) (by rw [hfw]; exact hfill.1)
     rwa [hfw] at this
   have hDok : DataOk C P symTab lo m'.mem (s.blocks.enterHeap s.mem gf.data) :=
     dataOk_heap (by omega) (dataOk_keep (by omega) hM.data hF hlow) fun y hy => by
       simp only [Blocks.enterHeap, hbase]
       apply initBlock_outside
-      have hw' : (wa lo j').toNat = lo + 8 * j' := wa_toNat (by omega)
+      have hw' : (wa lo (j' + C.off gf)).toNat = lo + 8 * (j' + C.off gf) := wa_toNat (by omega)
       simp only [UInt64.toNat_sub, hw']
       rw [Nat.mod_eq_of_lt (by omega)]
       omega
   have hFr' := framesB_call (b := s.blocks) (g' := g)
-    (act := ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) keep m'.mem (j' + gf.dataW) s.frame, d⟩)
+    (act := ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) keep m'.mem j' s.frame, d⟩)
     hN hFr (by rw [calleeFn_eq hM.hfn]; exact C.lra_of_call hi) ⟨rfl, rfl⟩
-    (by rw [hfw]; exact hj) hF hR (by rw [hfw]; exact hfill) (by rw [hfw, hfr]; exact hL)
+    (by rw [hfw]; exact hj) hF hR (by rw [hfw]; exact hfill) (by rw [hfr]; exact hL)
     ⟨fn, args, f, a, hM.hfn, Nat.succ_pos _, by simpa using hi, hM.hf, hM.addr,
       by simp only [retVal, hfw]; simpa using hra⟩ hkeep (fun x hx => ?_) (fun x hx hx' => ?_) hreg
   · rw [hfw] at hFr'
@@ -1039,7 +1080,7 @@ theorem matchAt_call (hM : MatchAt C P AP symTab lo N s m fn f a j) {g : Nat} {a
       hfg, hag, hok, Nat.zero_le _, hpc, hsp, hFr',
       ⟨Lin.need_call C.frameModel P s.fn fn hM.hfn g args d (List.mem_of_getElem? hi) hg, hM.chain⟩,
       hDok, hM.syms, hB, C.sys_frame _ _ _ hM.sys hF, scr_frame hM.scr hF⟩
-  · rw [hfw]; have hxk := C.saves_lt P g x hx; rw [hfn]
+  · have hxk := C.saves_lt P g x hx; rw [hfn]
     simp only [savedFrame]
     cases hk : keep x
     · have hxF : x < fn.frame ∧ C.saves P s.fn x = true :=
@@ -1085,14 +1126,13 @@ below `k` with the `callerView` of the machine's registers. -/
 theorem MatchAt.callerLocs (hM : MatchAt C P AP symTab lo N s m fn f a j) {act : Lin.Act}
     {st : List Lin.Act} (hst : s.stack = act :: st) {fa : Lin.Fn} (hfa : P.funs[act.fn]? = some fa) :
     ∃ rv₀ : RegView,
-      (∀ x, x < C.k → rv₀ x = callerView lo (C.saves P s.fn) m.mem (j + fn.dataW) (C.reg m.regs) x) ∧
-      LocsOk lo C.k C.c rv₀ m.mem (j + C.next fn + fa.dataW) fa.frame act.frame := by
+      (∀ x, x < C.k → rv₀ x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) ∧
+      LocsOk lo C.k C.c rv₀ m.mem (j + C.next fn) fa.frame act.frame := by
   have hFr := hM.frames
   rw [hst] at hFr
   obtain ⟨_rest, _hbs, _hB, _hL, _hret, rv₀, hv, hF'⟩ := hFr
   have hL := framesB_locs hF'
-  rw [calleeFn_eq hM.hfn, calleeFrame_eq hfa, calleeFn_eq hfa] at hL
-  rw [calleeFn_eq hM.hfn] at hv
+  rw [calleeFn_eq hM.hfn, calleeFrame_eq hfa] at hL
   exact ⟨rv₀, hv, hL⟩
 
 /-- The relation back in the caller, for any number `k` of register locations. After a return
@@ -1106,14 +1146,14 @@ theorem matchAt_ret (hM : MatchAt C P AP symTab lo N s m fn f a j) {act : Lin.Ac
     (haddr : symTab fc.name = some addr) (hpcL : act.pc ≤ fa.code.length) {j' : Nat}
     (hj : j' = j + C.next fn) (arrive : Arrival C symTab lo N m m' addr (fc.labelOff act.pc) j')
     {fr' : Flat.Frame}
-    (hL : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem (j' + fa.dataW) fa.frame fr')
-    (hsave : ∀ x, x < min C.k fa.frame → fa.dataW + x < C.fw fa →
-      word m'.mem lo (j' + fa.dataW + x) = word m.mem lo (j' + fa.dataW + x))
+    (hL : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem j' fa.frame fr')
+    (hsave : ∀ x, x < min C.k fa.frame → x < C.off fa →
+      word m'.mem lo (j' + x) = word m.mem lo (j' + x))
     (hc : ∀ i, j' + C.fw fa ≤ i → i < N → word m'.mem lo i = word m.mem lo i)
-    (hblk : ∀ t, t < fa.data →
-      m'.mem.bytes (wa lo j' + UInt64.ofNat t) = m.mem.bytes (wa lo j' + UInt64.ofNat t))
+    (hblk : ∀ t, t < fa.data → m'.mem.bytes (wa lo (j' + C.off fa) + UInt64.ofNat t) =
+      m.mem.bytes (wa lo (j' + C.off fa) + UInt64.ofNat t))
     (hreg : ∀ x, x < C.k → C.saves P act.fn x = false →
-      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem (j + fn.dataW) (C.reg m.regs) x) :
+      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) :
     MatchAt C P AP symTab lo N ⟨act.fn, act.pc, fr', st, s.mem, s.world, s.clock, s.blocks.pop⟩ m' fa fc addr j' := by
   obtain ⟨hw, hF, hlow, hR, hok, hpc, hsp, hB⟩ := arrive
   have hFr := hM.frames
@@ -1125,9 +1165,10 @@ theorem matchAt_ret (hM : MatchAt C P AP symTab lo N s m fn f a j) {act : Lin.Ac
   obtain ⟨fa', args, -, -, hfa', -, -, -, hcall, -, -⟩ := hM.caller hst
   rw [hfa] at hfa'; cases hfa'
   have hl : C.lra (calleeFn P act.fn) = false := by rw [hfw]; exact C.lra_of_call hcall
-  rw [← hfr, ← hfw] at hL hsave
+  rw [← hfr] at hL
+  rw [← hfr, ← hfw] at hsave
   rw [← hfw] at hc hblk
-  rw [← calleeFn_eq hM.hfn] at hj hreg
+  rw [← calleeFn_eq hM.hfn] at hj
   have hFr' := framesB_ret (b := s.blocks) hN hFr hj hF hL hsave hc hblk hreg
   refine ⟨hw.trans hM.world, hM.run, hF.wxorx hM.wx, loaded_frame hM.loaded hM.wx hF, hR, hfa,
     hfc, haddr, hok, hpcL, hpc, hsp,
@@ -1211,15 +1252,15 @@ theorem sim_leg {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn} {f :
     (hw : m'.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
     (hst : s'.stack = s.stack) (hbl : s'.blocks = s.blocks) (hpc : s'.pc = s.pc + 1)
     (hmemL : s'.mem = s.mem)
-    (hdat : ∀ k, j ≤ k → k < j + fn.dataW → word m'.mem lo k = word m.mem lo k)
-    (hS : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem (j + fn.dataW) fn.frame s'.frame)
-    (hsave : ∀ x, x < min C.k fn.frame → fn.dataW + x < C.fw fn →
-      word m'.mem lo (j + fn.dataW + x) = word m.mem lo (j + fn.dataW + x))
+    (hdat : ∀ k, j + C.off fn ≤ k → k < j + C.off fn + fn.dataW → word m'.mem lo k = word m.mem lo k)
+    (hS : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem j fn.frame s'.frame)
+    (hsave : ∀ x, x < min C.k fn.frame → x < C.off fn →
+      word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + C.fw fn ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
     (hD : DataOk C P symTab lo m'.mem s'.mem) (hra : C.lra fn = true → C.ra m'.regs = C.ra m.regs) :
     MatchAt C P AP symTab lo N s' m' fn f a j := by
-  have hdata : BlockOk m'.mem s.mem (wa lo j) fn.data := by
+  have hdata : BlockOk m'.mem s.mem (wa lo (j + C.off fn)) fn.data := by
     have := framesB_blockOk hM.frames
     rw [calleeFn_eq hM.hfn] at this
     exact blockOk_congr this fn.data_le_dataW hF hdat fun _ _ => rfl
@@ -1241,10 +1282,10 @@ theorem sim_straight {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) 
     (hw : m'.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
     (hst : s'.stack = s.stack) (hbl : s'.blocks = s.blocks) (hpc : s'.pc = s.pc + 1)
     (hmemL : s'.mem = s.mem)
-    (hdat : ∀ k, j ≤ k → k < j + fn.dataW → word m'.mem lo k = word m.mem lo k)
-    (hS : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem (j + fn.dataW) fn.frame s'.frame)
-    (hsave : ∀ x, x < min C.k fn.frame → fn.dataW + x < C.fw fn →
-      word m'.mem lo (j + fn.dataW + x) = word m.mem lo (j + fn.dataW + x))
+    (hdat : ∀ k, j + C.off fn ≤ k → k < j + C.off fn + fn.dataW → word m'.mem lo k = word m.mem lo k)
+    (hS : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem j fn.frame s'.frame)
+    (hsave : ∀ x, x < min C.k fn.frame → x < C.off fn →
+      word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + C.fw fn ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
     (hD : DataOk C P symTab lo m'.mem s'.mem) (c : Nat) :

@@ -142,6 +142,10 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | base y =>
     simp [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, Except.map, renB,
       X64.SI.ren, Asm.Ref.ren, hmem ⟨y, rfl⟩]
+  | block y =>
+    have hd : (fn.renN renumbering n).data = fn.data := rfl
+    simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, dataOff_renN, hd]
+    split <;> simp [Except.map, renB, X64.SI.ren, X64.ops]
   | _ =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     all_goals (try split) <;> (try split) <;>

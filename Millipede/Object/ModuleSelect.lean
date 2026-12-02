@@ -416,6 +416,23 @@ theorem Run.x64_abiArgs (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog) :
       { Q0 with funs := funsP srcs pss } = true :=
   R.entryArgs (fun _ _ _ h => by simpa [x64Tgt] using h) Q0
 
+/-- No function of the modules' allocated code has a data block, since each module refuses one. -/
+theorem Run.noData (R : Run T o srcs outs pss) : noData (funsP srcs pss) = true := by
+  simp only [funsP, renumber, Mod.noData, List.all_eq_true, List.mem_flatMap, List.mem_map]
+  rintro _ ⟨⟨⟨s, own⟩, ⟨_, at_⟩⟩, hmem, ⟨g, n⟩, hg, rfl⟩
+  have hown : (s, own) ∈ srcs.zip (pss.map (·.p)) := (List.of_mem_zip hmem).1
+  obtain ⟨m, hm⟩ := List.mem_iff_getElem?.1 hown
+  rw [List.getElem?_zip_eq_some] at hm
+  obtain ⟨hs, hp⟩ := hm
+  rw [List.getElem?_map] at hp
+  obtain ⟨ps, hps, rfl⟩ := Option.map_eq_some_iff.1 hp
+  obtain ⟨out, ho⟩ : ∃ out, outs[m]? = some out := by
+    have : m < srcs.length := (List.getElem?_eq_some_iff.1 hs).1
+    exact ⟨_, List.getElem?_eq_getElem (by rw [R.hOuts.length]; exact this)⟩
+  have hd := (R.run m s out ps hs ho hps).noData
+  simp only [Mod.noData, List.all_eq_true] at hd
+  simpa [Lin.Fn.renN] using hd g (List.of_mem_zip hg).1
+
 /-- On x64, the allocated program the modules make together is selected, and each function and
 buffer of the selected program is, after renaming into the names of the linked program, one that
 a module selected, renamed by the module's renaming. -/
@@ -457,7 +474,12 @@ theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     intro fn hfn
     obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hfn
     exact R.code_p hg
-  simp only [X64.select, hg', hab, hcl, hcode, ↓reduceIte]
+  -- no module has a data block, so neither has `main`
+  have hnd : ((funsP srcs pss)[Q0.main]?).any (·.data != 0) = false := by
+    have := R.noData
+    simp only [Mod.noData, List.all_eq_true, beq_iff_eq] at this
+    simp [List.getElem?_eq_getElem hmain, this _ (List.getElem_mem hmain)]
+  simp only [X64.select, hg', hab, hcl, hcode, hnd, ↓reduceIte]
   exact hsel
 
 end
