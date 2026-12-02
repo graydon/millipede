@@ -7,7 +7,9 @@ module
 
 An extern call is observed as an `Event`, which records the symbol, the integer arguments, the
 contents of the buffers the callee reads, the result word, and the contents of the buffers it
-writes. Buffer addresses never appear, because an extern's answer depends only on contents.
+writes. Buffer addresses never appear, because an extern's answer depends only on contents. A C
+function that returns two words gets its second word from the oracle's reply as well, and the
+event does not record that word.
 
 An `Oracle` answers every call, given the history of events so far. Both the source semantics and
 the machine semantics are functions of the oracle, and the observable behaviour of a program is
@@ -48,6 +50,9 @@ structure Reply where
   /-- the bytes written into each output buffer, truncated to the buffer's capacity when
   recorded -/
   bytesOut : List (List UInt8) := []
+  /-- the second result word, which a C function returning two words leaves in `rdx`; it is `0`
+  for every other call -/
+  result2 : UInt64 := 0
 deriving DecidableEq, Repr
 
 /-- One observed extern call, as the trace records it. This is data. -/
@@ -115,17 +120,17 @@ recorded and the result is `0`. A `noreturn` extern such as `exit` records its e
 history, the event is appended, and the program gets the call's value `Call.value`. -/
 def World.call (oracle : Oracle) (c : Call) (noreturn : Bool) (w : World) : UInt64 × World :=
   if w.halted then (0, w)
-  else if noreturn then (0, ⟨w.events ++ [c.event ⟨0, []⟩], true⟩)
+  else if noreturn then (0, ⟨w.events ++ [c.event ⟨0, [], 0⟩], true⟩)
   else
     let r := oracle.answer w.events c
     (c.value r, ⟨w.events ++ [c.event r], false⟩)
 
 /-- The raw answer to a call as the machine sees it, with the result word in a register and the
-bytes written into the output buffers. It is the oracle's reply, or `⟨0, []⟩` once halted or for
+bytes written into the output buffers. It is the oracle's reply, or `⟨0, [], 0⟩` once halted or for
 a `noreturn` call, together with the world that `World.call` produces. -/
 def World.ask (oracle : Oracle) (c : Call) (noreturn : Bool) (w : World) : Reply × World :=
-  if w.halted then (⟨0, []⟩, w)
-  else if noreturn then (⟨0, []⟩, ⟨w.events ++ [c.event ⟨0, []⟩], true⟩)
+  if w.halted then (⟨0, [], 0⟩, w)
+  else if noreturn then (⟨0, [], 0⟩, ⟨w.events ++ [c.event ⟨0, [], 0⟩], true⟩)
   else
     let r := oracle.answer w.events c
     (r, ⟨w.events ++ [c.event r], false⟩)

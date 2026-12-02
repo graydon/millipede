@@ -71,13 +71,15 @@ theorem cCall_step {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog Mi
           (n' : Int) + s.clock ≤ Sel.pot P Nc s + s'.clock)) := by
   subst hD
   have hh := hat.1
-  -- the output buffer lies in the data region, from a Lin step under any reply
-  obtain ⟨s₀, hs₀⟩ := hprog ⟨0, []⟩
+  -- the output buffer and the second-word destination lie in the data region, from a Lin step
+  -- under any reply
+  obtain ⟨s₀, hs₀⟩ := hprog ⟨0, [], 0⟩
   have hout := cOut_inData_of_step hDM hh hf hi hs₀
+  have hhi := cHi_inData_of_step hh hf hi hs₀
   -- the machine runs the call
   obtain ⟨r, es, n', m', hrun, hpos, hcnt, hres, hall⟩ :=
     ccallSim k c mb P AP symTab lo N Ctx bt lf bound ha hk hCtx hsel hwf hbN oracle s m t fn f a j
-      x d args n ag hc hM hal hi hkind hag habi hout hdep
+      x d args n ag hc hM hal hi hkind hag habi hout hhi hdep
   -- the Lin step under the reply, and its potential
   obtain ⟨s₁, hs₁⟩ := hprog r
   obtain ⟨ins, hi', -, hex⟩ := Sel.step_fetch_inv hh hf hs₁

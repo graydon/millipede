@@ -94,6 +94,7 @@ def EArgs.Avoids {varTypes : List Ty} (k : Nat) (l : Loan) : {ps : List ExtParam
   | _, .bufOut as => as.Avoids k l
   | _, .sliceOut a lo cap as =>
     lo.Avoids k l ∧ cap.Avoids k l ∧ a.Avoids k l .write ∧ as.Avoids k l
+  | _, .wordOut p as => p.Avoids k l .write ∧ as.Avoids k l
 
 /-- Call arguments avoid binder `k` under loan `l`. An owned argument uses its atom, `&p` reads
 `p` and `&mut p` writes it. -/

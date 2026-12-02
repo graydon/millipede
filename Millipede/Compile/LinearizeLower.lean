@@ -38,7 +38,7 @@ theorem inDataN_of_span {a n : Nat} (h : L.lo ≤ a ∧ a + n ≤ L.hi) (b : UIn
 theorem extMemOk_of_extAccIn {f : Flat.Frame} :
     ∀ (as : List Flat.ExtArg), Flat.ExtAccIn L f as → extMemOk D M f as = true
   | [], _ => rfl
-  | .mem _ _ :: as, h | .outMem _ _ :: as, h => by
+  | .mem _ _ :: as, h | .outMem _ _ :: as, h | .wordOut _ :: as, h => by
     simp only [extMemOk, Bool.and_eq_true]
     exact ⟨inDataN_of_span hlo hhi h.1 _ rfl, extMemOk_of_extAccIn as h.2⟩
   | .word _ :: as, h | .bytes _ :: as, h | .out _ :: as, h =>

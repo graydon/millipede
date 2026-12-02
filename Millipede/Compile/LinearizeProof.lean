@@ -848,7 +848,8 @@ def withinB : Stmt → Nat → Bool
       | .bytes _ => true
       | .mem a l => opsBelowB [a, l] n
       | .out _ => true
-      | .outMem a l => opsBelowB [a, l] n)
+      | .outMem a l => opsBelowB [a, l] n
+      | .wordOut a => opsBelowB [a] n)
   | .tick _, _ => true
   | .base x, n => decide (x < n)
 

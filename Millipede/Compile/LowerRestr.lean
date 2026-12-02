@@ -68,6 +68,7 @@ theorem _root_.Millipede.EArgs.outW_mono {varTypes : List Ty} {W W' : List Bool}
   | nil => trivial
   | word _ _ ih | bufIn _ _ ih | bufOut _ ih => exact ih h
   | sliceOut _ _ _ _ ih => exact ⟨hW _ h.1, ih h.2⟩
+  | wordOut _ _ ih => exact ⟨hW _ h.1, ih h.2⟩
 
 theorem WLe.selW (xs : List Nat) (k : Nat) {W W' : List Bool} (h : WLe W W') :
     WLe (selW xs k W) (selW xs k W') := fun j hj => by
@@ -123,6 +124,9 @@ theorem _root_.Millipede.EArgs.outW_clr {varTypes : List Ty} {W W' : List Bool} 
   | word _ _ ih | bufOut _ ih => exact ih hn h
   | bufIn b _ ih => cases b <;> simp_all [EArgs.noAddr, EArgs.outW]
   | sliceOut _ _ _ _ ih =>
+    simp only [EArgs.noAddr, Bool.and_eq_true, bne_iff_ne, ne_eq] at hn
+    exact ⟨hW _ hn.1 h.1, ih hn.2 h.2⟩
+  | wordOut _ _ ih =>
     simp only [EArgs.noAddr, Bool.and_eq_true, bne_iff_ne, ne_eq] at hn
     exact ⟨hW _ hn.1 h.1, ih hn.2 h.2⟩
 

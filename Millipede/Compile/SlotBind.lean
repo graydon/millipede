@@ -58,6 +58,7 @@ def EArgs.vars {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps
   | _, .bufIn b as => b.vars ++ as.vars
   | _, .bufOut as => as.vars
   | _, .sliceOut a lo cap as => a.vars ++ lo.vars ++ cap.vars ++ as.vars
+  | _, .wordOut p as => p.vars ++ as.vars
 
 def RArgs.vars {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → List Nat
   | _, _, .nil => []

@@ -48,7 +48,7 @@ def prog : LibProgram where
   step := .let_ (.call .here (.cons v0 .nil)) (.call (.there .here) (.cons v0 (.cons (lit 1) .nil)))
 
 /-- An oracle for the kernel's evaluation. -/
-def oracle₀ : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle₀ : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
 
 example : (prog.run oracle₀ 4).root = (38 : UInt64) := rfl
 example : (prog.closed.run oracle₀ 4).root = (38 : UInt64) := rfl

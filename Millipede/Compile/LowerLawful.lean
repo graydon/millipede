@@ -62,6 +62,7 @@ def _root_.Millipede.EArgs.certified {varTypes : List Ty} : {ps : List ExtParam}
   | _, .bufIn (.slice a _ _) as => a.certified && as.certified
   | _, .bufOut as => as.certified
   | _, .sliceOut a _ _ as => a.certified && as.certified
+  | _, .wordOut p as => p.certified && as.certified
 
 /-- Every building block of a term, callees included, carries a certificate of its law. This is
 the check that `compile` runs. -/
@@ -128,6 +129,9 @@ theorem _root_.Millipede.EArgs.lawful_of_certified {varTypes : List Ty} {ps : Li
   | sliceOut a _ _ _ ih =>
     simp only [EArgs.certified, Bool.and_eq_true] at h
     exact ⟨a.lawful_of_certified h.1, ih h.2⟩
+  | wordOut p _ ih =>
+    simp only [EArgs.certified, Bool.and_eq_true] at h
+    exact ⟨p.lawful_of_certified h.1, ih h.2⟩
 
 /-- A certified term is lawful. -/
 theorem _root_.Millipede.Exp.lawful_of_certified {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)

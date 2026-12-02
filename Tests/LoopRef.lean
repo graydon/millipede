@@ -31,7 +31,7 @@ open Millipede Std.WP
 
 set_option experimental.vcgen true
 
-def oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
 
 structure Pt where
   x : UInt64

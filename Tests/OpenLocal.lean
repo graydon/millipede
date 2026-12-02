@@ -28,7 +28,7 @@ namespace Millipede.Tests.OpenLocal
 open Millipede Millipede.Comp.X64
 
 def testCostModel : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, .std⟩
-def testOracle : Oracle := ⟨fun _ _ => ⟨7, [[9, 9, 9, 9, 9, 9, 9, 9]]⟩⟩
+def testOracle : Oracle := ⟨fun _ _ => ⟨7, [[9, 9, 9, 9, 9, 9, 9, 9]], 0⟩⟩
 def Dt : UInt64 := 0x1000
 
 def rd : Lin.Fn := ⟨"rd", 3, [.load .w8 0 (.imm Dt) 3,

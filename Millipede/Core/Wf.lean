@@ -224,6 +224,7 @@ def EArgs.use {varTypes : List Ty} : {ps : List ExtParam} → List BS → EArgs 
   | _, st, .bufOut as => EArgs.use st as
   | _, st, .sliceOut a lo cap as => do
     let st ← lo.use st; let st ← cap.use st; let st ← a.access st .write; EArgs.use st as
+  | _, st, .wordOut p as => do let st ← p.access st .write; EArgs.use st as
 
 /-- The accesses of call arguments, left to right. Each `&` or `&mut` argument stays borrowed for
 the rest of the call, so overlapping arguments are rejected. -/

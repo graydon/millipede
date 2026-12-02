@@ -213,15 +213,19 @@ theorem RArgs.keeps_full {varTypes : List Ty} {i len : Nat} {hb : Nat → Bool} 
 
 theorem EArgs.keeps_full {varTypes : List Ty} {i len : Nat} {ps : List ExtParam} (as : EArgs varTypes ps)
     (hk : as.keeps i = true) (env : Env varTypes) :
-    ∀ (env' : Env varTypes) (bss : List (List UInt8)), OccsFull len (env'.occsAt i) →
-      OccsFull len ((as.fill env env' bss).occsAt i) := by
+    ∀ (env' : Env varTypes) (bss : List (List UInt8)) (hi : UInt64), OccsFull len (env'.occsAt i) →
+      OccsFull len ((as.fill env env' bss hi).occsAt i) := by
   induction as with
-  | nil => intro _ _ hF; exact hF
-  | word _ _ ih | bufIn _ _ ih | bufOut _ ih => intro env' bss hF; exact ih hk _ _ hF
+  | nil => intro _ _ _ hF; exact hF
+  | word _ _ ih | bufIn _ _ ih | bufOut _ ih => intro env' bss hi hF; exact ih hk _ _ hi hF
   | sliceOut a _ _ _ ih =>
     simp only [EArgs.keeps, Bool.and_eq_true] at hk
-    intro env' bss hF
-    exact ih hk.2 _ _ (a.keeps_full hk.1 env' hF _)
+    intro env' bss hi hF
+    exact ih hk.2 _ _ hi (a.keeps_full hk.1 env' hF _)
+  | wordOut p _ ih =>
+    simp only [EArgs.keeps, Bool.and_eq_true] at hk
+    intro env' bss hi hF
+    exact ih hk.2 _ _ hi (p.keeps_full hk.1 env' hF _)
 
 theorem Atom.occs_of_isVar {varTypes : List Ty} {t : Ty} {i : Nat} (a : Atom varTypes t) (h : a.isVar i = true)
     (env : Env varTypes) : Data.occs (a.denote env) = env.occsAt i := by
@@ -291,12 +295,13 @@ theorem RArgs.writeBack_occsLen {varTypes : List Ty} (xs : List Nat) : {ps os : 
     simp only [RArgs.writeBack]; rw [RArgs.writeBack_occsLen xs as, p.set_occsLen]
 
 theorem EArgs.fill_occsLen {varTypes : List Ty} (xs : List Nat) {ps : List ExtParam} (as : EArgs varTypes ps)
-    (env : Env varTypes) : ∀ (env' : Env varTypes) (bss : List (List UInt8)),
-      (as.fill env env' bss).occsLen xs = env'.occsLen xs := by
+    (env : Env varTypes) : ∀ (env' : Env varTypes) (bss : List (List UInt8)) (hi : UInt64),
+      (as.fill env env' bss hi).occsLen xs = env'.occsLen xs := by
   induction as with
   | nil => intros; rfl
-  | word _ _ ih | bufIn _ _ ih | bufOut _ ih => intro env' bss; exact ih _ _
-  | sliceOut a _ _ _ ih => intro env' bss; simp only [EArgs.fill]; rw [ih, a.set_occsLen]
+  | word _ _ ih | bufIn _ _ ih | bufOut _ ih => intro env' bss hi; exact ih _ _ hi
+  | sliceOut a _ _ _ ih => intro env' bss hi; simp only [EArgs.fill]; rw [ih, a.set_occsLen]
+  | wordOut p _ ih => intro env' bss hi; simp only [EArgs.fill]; rw [ih, p.set_occsLen]
 
 /-! ## The tail lemma -/
 
@@ -519,6 +524,9 @@ theorem EArgs.keeps_of_rootsNe {varTypes : List Ty} {i : Nat} {ps : List ExtPara
   | sliceOut a _ _ _ ih =>
     simp only [EArgs.rootsNe, EArgs.keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at h ⊢
     exact ⟨a.keeps_of_root h.1, ih h.2⟩
+  | wordOut p _ ih =>
+    simp only [EArgs.rootsNe, EArgs.keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at h ⊢
+    exact ⟨p.keeps_of_root h.1, ih h.2⟩
 
 /-! ## Loops writing carried variables -/
 
@@ -813,8 +821,8 @@ theorem Exp.hbv_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [
     intro i xs h env w hF
     simp only [Exp.HBv, Bool.and_eq_true] at h
     simp only [Exp.denote]
-    rw [← args.fill_occsLen xs env env, ← Env.occsLen_cons _ (args.fill env env _)]
-    exact ihk _ _ h.2 _ _ (args.keeps_full h.1 env env _ hF)
+    rw [← args.fill_occsLen xs env env, ← Env.occsLen_cons _ (args.fill env env _ _)]
+    exact ihk _ _ h.2 _ _ (args.keeps_full h.1 env env _ _ hF)
   | loop n cs init c body k _ ihb ihk => exact Exp.hbvSound_loop oracle len n cs init c body k ihb ihk
   | _ => intro i xs h; simp [Exp.HBv] at h
 
@@ -900,14 +908,19 @@ end Place
 
 theorem EArgs.fill_occsAt_ne {varTypes : List Ty} {i : Nat} {ps : List ExtParam} (as : EArgs varTypes ps)
     (h : as.rootsNe i = true) (env : Env varTypes) :
-    ∀ (env' : Env varTypes) (bss : List (List UInt8)), (as.fill env env' bss).occsAt i = env'.occsAt i := by
+    ∀ (env' : Env varTypes) (bss : List (List UInt8)) (hi : UInt64),
+      (as.fill env env' bss hi).occsAt i = env'.occsAt i := by
   induction as with
-  | nil => intro _ _; rfl
-  | word _ _ ih | bufIn _ _ ih | bufOut _ ih => intro env' bss; exact ih h _ _
+  | nil => intro _ _ _; rfl
+  | word _ _ ih | bufIn _ _ ih | bufOut _ ih => intro env' bss hi; exact ih h _ _ hi
   | sliceOut a _ _ _ ih =>
     simp only [EArgs.rootsNe, Bool.and_eq_true, bne_iff_ne, ne_eq] at h
-    intro env' bss
+    intro env' bss hi
     simp only [EArgs.fill]; rw [ih h.2, a.set_occsAt_ne h.1]
+  | wordOut p _ ih =>
+    simp only [EArgs.rootsNe, Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+    intro env' bss hi
+    simp only [EArgs.fill]; rw [ih h.2, p.set_occsAt_ne h.1]
 
 theorem RArgs.keepsX_exact {varTypes : List Ty} {i : Nat} {hb : Nat → Bool}
     {O : List (Option (List Bool))} :
@@ -1091,8 +1104,8 @@ theorem Exp.hbx_exact (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [
     intro i xs h env w hs
     simp only [Exp.HBx, Bool.and_eq_true] at h
     simp only [Exp.denote]
-    rw [← args.fill_occsLen xs env env, ← Env.occsLen_cons _ (args.fill env env _),
-      ← args.fill_occsAt_ne h.1 env env, ← Env.occsAt_cons_succ _ (args.fill env env _)]
+    rw [← args.fill_occsLen xs env env, ← Env.occsLen_cons _ (args.fill env env _ _),
+      ← args.fill_occsAt_ne h.1 env env, ← Env.occsAt_cons_succ _ (args.fill env env _ _)]
     exact ihk _ _ h.2 _ _ hs.2
   | loop n cs init c body k _ ihb ihk => exact Exp.hbxExact_loop oracle n cs init c body k ihb ihk
   | _ => intro i xs h; simp [Exp.HBx] at h

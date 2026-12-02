@@ -655,7 +655,7 @@ theorem Exp.denoteM_extMut (oracle : Oracle) {varTypes : List Ty} {u : Ty} (sig 
     (Exp.extMut sig args k).denoteM oracle env = (do
       let r ← World.askM oracle (sig.call args env) sig.noreturn
       k.denoteM oracle (.cons r.result
-        (args.fill env env (fitOut (sig.call args env).outCaps r.bytesOut)))) := rfl
+        (args.fill env env (fitOut (sig.call args env).outCaps r.bytesOut) r.result2))) := rfl
 
 theorem Exp.denoteM_mk (oracle : Oracle) {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps)
     (env : Env varTypes) : (Exp.mk c args).denoteM oracle env = pure (c.build (args.denote env)) := rfl

@@ -237,12 +237,12 @@ example : badEcho.Simulation echoMachine badEcho.initRel badEcho.stepRel where
 
 /-- The oracle that answers every call with the count 17 and no bytes, an error for a read of at
 most 16 bytes. -/
-def ans17 : Oracle := ⟨fun _ _ => ⟨17, []⟩⟩
+def ans17 : Oracle := ⟨fun _ _ => ⟨17, [], 0⟩⟩
 
 /-- What the contracts of `badEcho` allow under `ans17` before any step and after one step. -/
 theorem badEcho_reach (n : Nat) (s : RunState badEcho.State)
     (h : badEcho.Reach (badEcho.initRel ans17) (badEcho.stepRel ans17) n s) :
-    (n = 0 → s.world = ⟨[], false⟩) ∧ (n = 1 → s.world = ⟨[readCall.event ⟨17, []⟩, exitEvent 0], true⟩) := by
+    (n = 0 → s.world = ⟨[], false⟩) ∧ (n = 1 → s.world = ⟨[readCall.event ⟨17, [], 0⟩, exitEvent 0], true⟩) := by
   induction h with
   | init r evs e hi => obtain ⟨-, rfl, rfl⟩ := hi; exact ⟨fun _ => rfl, fun h => nomatch h⟩
   | step n r r' h evs e _ hE ih =>
@@ -258,7 +258,7 @@ theorem badEcho_reach (n : Nat) (s : RunState badEcho.State)
 
 /-- Under `ans17`, `badEcho` reads and exits with 0 in its first step. -/
 theorem badEcho_trace :
-    badEcho.events ans17 1 = [readCall.event ⟨17, []⟩, exitEvent 0] ∧ badEcho.halted ans17 1 := by
+    badEcho.events ans17 1 = [readCall.event ⟨17, [], 0⟩, exitEvent 0] ∧ badEcho.halted ans17 1 := by
   obtain ⟨r, hr⟩ := badEcho.events_reach ans17 1
   have := (badEcho_reach 1 _ hr).2 rfl
   simp only [World.mk.injEq] at this
@@ -270,8 +270,8 @@ theorem badEcho_not_refines : ¬ badEcho.Refines echoMachine := by
   obtain ⟨he, hx⟩ := badEcho_trace
   have hc := (h ans17 1).2.1 hx
   rw [he] at hc
-  have hm : echoMachine.Complete ans17 [readCall.event ⟨17, []⟩, exitEvent 1] :=
-    ⟨[(readCall, ⟨17, []⟩)], .closing 1, exitCall 1, .cons ⟨rfl, rfl⟩ (.nil _), ⟨rfl, trivial⟩,
+  have hm : echoMachine.Complete ans17 [readCall.event ⟨17, [], 0⟩, exitEvent 1] :=
+    ⟨[(readCall, ⟨17, [], 0⟩)], .closing 1, exitCall 1, .cons ⟨rfl, rfl⟩ (.nil _), ⟨rfl, trivial⟩,
       rfl, rfl⟩
   have := (AbsMachine.ofFn_det _ _ _).complete_eq hc hm
   simp [exitEvent] at this

@@ -439,6 +439,7 @@ def words : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → List
   | _, .bufIn _ as, env => as.words env
   | _, .bufOut as, env => as.words env
   | _, .sliceOut _ _ _ as, env => as.words env
+  | _, .wordOut _ as, env => as.words env
 
 /-- The contents of the input buffers, in order. -/
 def bytesIn : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → List (List UInt8)
@@ -447,6 +448,7 @@ def bytesIn : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → Li
   | _, .bufIn b as, env => b.denote env :: as.bytesIn env
   | _, .bufOut as, env => as.bytesIn env
   | _, .sliceOut _ _ _ as, env => as.bytesIn env
+  | _, .wordOut _ as, env => as.bytesIn env
 
 /-- The capacities of the output buffers, in order, where a mutable slice's capacity is its
 run-time length. -/
@@ -456,17 +458,21 @@ def outCaps : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → Li
   | _, .bufIn _ as, env => as.outCaps env
   | _, .bufOut (cap := cap) as, env => cap :: as.outCaps env
   | _, .sliceOut _ _ cap as, env => (cap.denote env).toNat :: as.outCaps env
+  | _, .wordOut _ as, env => as.outCaps env
 
 /-- Writes the output slices of `Exp.extMut`. `bss` has one byte list per output buffer, in
 order, each at most its capacity, and each mutable slice `a[lo..lo+cap]` gets its list written
-from element `lo`, with the indices evaluated at the call. -/
-def fill : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → Env varTypes → List (List UInt8) → Env varTypes
-  | _, .nil, _, env', _ => env'
-  | _, .word _ as, env, env', bss => as.fill env env' bss
-  | _, .bufIn _ as, env, env', bss => as.fill env env' bss
-  | _, .bufOut as, env, env', bss => as.fill env env' bss.tail
-  | _, .sliceOut a lo _ as, env, env', bss =>
-    as.fill env (a.set env' (vwrite (a.get env') (lo.denote env).toNat (bss.headD []))) bss.tail
+from element `lo`, with the indices evaluated at the call. A `wordOut` place gets `hi`, the call's
+second result word. -/
+def fill : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → Env varTypes → List (List UInt8) →
+    UInt64 → Env varTypes
+  | _, .nil, _, env', _, _ => env'
+  | _, .word _ as, env, env', bss, hi => as.fill env env' bss hi
+  | _, .bufIn _ as, env, env', bss, hi => as.fill env env' bss hi
+  | _, .bufOut as, env, env', bss, hi => as.fill env env' bss.tail hi
+  | _, .sliceOut a lo _ as, env, env', bss, hi =>
+    as.fill env (a.set env' (vwrite (a.get env') (lo.denote env).toNat (bss.headD []))) bss.tail hi
+  | _, .wordOut p as, env, env', bss, hi => as.fill env (p.set env' hi) bss hi
 
 /-- The obligations of the slices, which are the array places' own and the slice lying inside the
 array. -/
@@ -479,6 +485,7 @@ def ok : {ps : List ExtParam} → EArgs varTypes ps → Env varTypes → Prop
   | _, .bufOut as, env => as.ok env
   | _, .sliceOut (n := n) a lo cap as, env =>
     (a.ok env ∧ (lo.denote env).toNat + (cap.denote env).toNat ≤ n) ∧ as.ok env
+  | _, .wordOut p as, env => p.ok env ∧ as.ok env
 
 /-- The number of slice arguments, each of which is passed as an address and a length. -/
 def slices : {ps : List ExtParam} → EArgs varTypes ps → Nat
@@ -488,6 +495,7 @@ def slices : {ps : List ExtParam} → EArgs varTypes ps → Nat
   | _, .bufIn (.slice _ _ _) as => as.slices + 1
   | _, .bufOut as => as.slices
   | _, .sliceOut _ _ _ as => as.slices + 1
+  | _, .wordOut _ as => as.slices
 
 /-- The number of selectors of the slice arguments' places, where the slice itself counts as one. -/
 def depth : {ps : List ExtParam} → EArgs varTypes ps → Nat
@@ -497,6 +505,7 @@ def depth : {ps : List ExtParam} → EArgs varTypes ps → Nat
   | _, .bufIn (.slice a _ _) as => a.depth + 1 + as.depth
   | _, .bufOut as => as.depth
   | _, .sliceOut a _ _ as => a.depth + 1 + as.depth
+  | _, .wordOut p as => p.depth + as.depth
 
 /-- There is no slice argument, so there is no obligation and nothing to write. -/
 def total : {ps : List ExtParam} → EArgs varTypes ps → Bool
@@ -506,6 +515,7 @@ def total : {ps : List ExtParam} → EArgs varTypes ps → Bool
   | _, .bufIn (.slice _ _ _) _ => false
   | _, .bufOut as => as.total
   | _, .sliceOut _ _ _ _ => false
+  | _, .wordOut _ _ => false
 
 theorem ok_of_total {ps : List ExtParam} (as : EArgs varTypes ps) (h : as.total = true) (env : Env varTypes) :
     as.ok env := by
@@ -515,6 +525,7 @@ theorem ok_of_total {ps : List ExtParam} (as : EArgs varTypes ps) (h : as.total 
   | bufIn b _ ih => cases b <;> simp_all [total, ok]
   | bufOut _ ih => exact ih h
   | sliceOut => simp [total] at h
+  | wordOut => simp [total] at h
 
 end EArgs
 

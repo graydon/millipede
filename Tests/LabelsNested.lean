@@ -33,12 +33,13 @@ set_option mp.autoSpec false
 mp extern "read" nRead (fd : UInt64) (buf : &mut [U8]) : UInt64
 mp extern "write" nWrite (fd : UInt64) (buf : &[U8]) : UInt64
 mp extern noreturn "exit" nExit (code : UInt64) : UInt64
+mp extern c "c_split" nSplit (a : UInt64) (hi : &mut UInt64) : UInt64
 
-/-- The policy: `read` returns a trusted count and untrusted bytes, and every extern is a trusted
-sink. -/
+/-- The policy: `read` returns a trusted count and untrusted bytes, the C function `c_split`
+returns a trusted first word and an untrusted second word, and every extern is a trusted sink. -/
 def npol : Policy Integ where
   ext s := match s with
-    | "read" => ⟨.trusted, .trusted, .untrusted⟩
+    | "read" | "c_split" => ⟨.trusted, .trusted, .untrusted⟩
     | _ => ⟨.trusted, .trusted, .trusted⟩
 
 mp policy npol
@@ -132,6 +133,20 @@ mp def exitOn (r : &mut Root) : Unit := do
 /-- Copies an input byte from a buffer parameter into the root. -/
 mp def copyIn (b : &Buf 64) (r : &mut Root) : Unit := do
   r.count := b.bytes[1].toUInt64
+
+/-- error: field `count` of the parameter `r` has label Integ.untrusted when the function returns, above its declared label Integ.trusted; the data comes from the bytes that extern "c_split" writes -/
+#guard_msgs in
+/-- Stores the second result word of `c_split`, which is untrusted, in the counter. -/
+mp def storeHi (r : &mut Root) : Unit := do
+  let mut hi : UInt64 := 0
+  let _ := nSplit 1 (&mut hi)
+  r.count := hi
+
+/-- Stores the first result word of `c_split`, which is trusted, in the counter. -/
+mp def storeLo (r : &mut Root) : Unit := do
+  let mut hi : UInt64 := 0
+  let lo := nSplit 1 (&mut hi)
+  r.count := lo +% 0
 
 /-- Copies the length of a buffer parameter into the root, which is trusted. -/
 mp def copyLen (b : &Buf 64) (r : &mut Root) : Unit := do

@@ -222,7 +222,7 @@ def badFst : Lens (.pair .u64 .u64) .u64 := ⟨"fst", 0, Prod.snd, fun p x => (x
 
 /-- An oracle that feeds the input `abc` to `read`, followed by the end of input. -/
 def abcOracle : Oracle :=
-  ⟨fun h c => if c.sym = "read" ∧ h.length < 3 then ⟨1, [[(97 + h.length).toUInt8]]⟩ else ⟨0, []⟩⟩
+  ⟨fun h c => if c.sym = "read" ∧ h.length < 3 then ⟨1, [[(97 + h.length).toUInt8]], 0⟩ else ⟨0, [], 0⟩⟩
 
 /-- Runs a Lin program for at most `fuel` steps, stopping when it halts or is stuck. -/
 def linRun (costModel : CostModel) (P : Lin.Prog) (oracle : Oracle) : Nat → Lin.State → Lin.State

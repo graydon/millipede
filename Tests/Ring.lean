@@ -131,7 +131,7 @@ example : rings.Safe := rings.safe
 
 /-- The input of `k` bytes `a, b, …`, followed by the end of input. -/
 def letters (k : Nat) : Oracle :=
-  ⟨fun h c => if c.sym = "read" ∧ h.length < k then ⟨1, [[(97 + h.length).toUInt8]]⟩ else ⟨0, []⟩⟩
+  ⟨fun h c => if c.sym = "read" ∧ h.length < k then ⟨1, [[(97 + h.length).toUInt8]], 0⟩ else ⟨0, [], 0⟩⟩
 
 -- With six bytes `a … f`, the byte ring keeps `d e f` and prints `d`, and the word ring keeps
 -- `c d e f`, so the exit status is `c`, 99.

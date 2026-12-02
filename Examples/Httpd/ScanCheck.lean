@@ -25,7 +25,7 @@ def costBuf : Slots UInt8 64 := Vector.replicate 64 (some 65)
 
 /-- The steps of `scan` for a CR from `lo` to `hi` in `costBuf`, under `X64.costModel`. -/
 def scanSteps (lo hi : UInt64) : Nat :=
-  ((scan.exp 64 (by decide)).exec ⟨fun _ _ => ⟨0, []⟩⟩ .nil X64.costModel .nil .copy
+  ((scan.exp 64 (by decide)).exec ⟨fun _ _ => ⟨0, [], 0⟩⟩ .nil X64.costModel .nil .copy
     (.cons true (.cons (Cls.byte 13) (.cons hi (.cons lo (.cons 64 (.cons costBuf .nil)))))) World.init).steps
 
 #guard scanSteps 3 40 ≤ scanAt X64.costModel (40 - 3 + 2)

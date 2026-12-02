@@ -174,9 +174,9 @@ abbrev pickΛ : LEnv Integ [Ty.u64, Ty.bool] :=
 differ only in the condition return different values, which noninterference forbids. -/
 theorem pick_leaks (pc : Integ) : ¬ Flows pol none pc pickΛ pick.exp (.whole .trusted) := by
   intro h
-  let oracle : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+  let oracle : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
   have := (Flows.ni (o := .trusted) (oracle₁ := oracle) (oracle₂ := oracle) (fun _ _ _ _ _ => ⟨fun _ => rfl,
-    fun _ => rfl⟩) h (e₁ := .cons (5 : UInt64) (.cons true .nil))
+    fun _ => rfl, fun _ => rfl⟩) h (e₁ := .cons (5 : UInt64) (.cons true .nil))
     (e₂ := .cons (5 : UInt64) (.cons false .nil)) (w₁ := World.init) (w₂ := World.init)
     (.cons (fun _ => rfl) (.cons (fun h => absurd h (by decide)) trivial)) (WAgree.refl _)
     rfl).1 rfl

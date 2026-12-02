@@ -63,7 +63,7 @@ example : catProg.Safe := catProg.safe
 #guard exited 0 (catProg.events (chunks [[1, 2, 3], [4]]) 5)
 -- more bytes offered than the free space: only 16 land in the buffer
 #guard written (catProg.events ⟨fun hist c => if c.sym = "read" ∧ hist.isEmpty then
-    ⟨16, [(List.range 20).map (·.toUInt8)]⟩ else ⟨0, []⟩⟩ 3) = [(List.range 16).map (·.toUInt8)]
+    ⟨16, [(List.range 20).map (·.toUInt8)], 0⟩ else ⟨0, [], 0⟩⟩ 3) = [(List.range 16).map (·.toUInt8)]
 -- a count above the free space is an error, so nothing is written and the program exits with 1
 #guard exited 1 (catProg.events (chunks [(List.range 17).map (·.toUInt8)]) 3)
 #guard written (catProg.events (chunks [(List.range 17).map (·.toUInt8)]) 3) = []

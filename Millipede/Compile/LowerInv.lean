@@ -348,6 +348,7 @@ def _root_.Millipede.EArgs.Lawful {varTypes : List Ty} : {ps : List ExtParam} �
   | _, .bufIn (.slice a _ _) as => a.Lawful ∧ as.Lawful
   | _, .bufOut as => as.Lawful
   | _, .sliceOut a _ _ as => a.Lawful ∧ as.Lawful
+  | _, .wordOut p as => p.Lawful ∧ as.Lawful
 
 /-- The roots of an extern call's mutable slices are writable. -/
 def _root_.Millipede.EArgs.outW {varTypes : List Ty} (W : List Bool) : {ps : List ExtParam} → EArgs varTypes ps → Prop
@@ -356,6 +357,7 @@ def _root_.Millipede.EArgs.outW {varTypes : List Ty} (W : List Bool) : {ps : Lis
   | _, .bufIn _ as => as.outW W
   | _, .bufOut as => as.outW W
   | _, .sliceOut a _ _ as => W.getD a.root false = true ∧ as.outW W
+  | _, .wordOut p as => W.getD p.root false = true ∧ as.outW W
 
 /-- A constructor agrees with the layout: its placements are inside the value, pairwise disjoint and
 after the tag byte, and any bytes that hold the arguments and the tag represent the built value. -/

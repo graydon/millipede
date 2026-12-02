@@ -28,7 +28,7 @@ namespace Millipede.Tests.PairRef
 
 open Millipede
 
-def oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
 
 /-- Swaps the two components of the pair it gets by `&mut`. -/
 mp def swapPair (r : &mut (UInt64 × UInt64)) : Unit := do

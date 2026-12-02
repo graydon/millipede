@@ -20,8 +20,8 @@ open RevChunks
 /-- Input `abc` and then end of input; every write reports all its bytes written. -/
 def abcOracle : Oracle :=
   ⟨fun h c => if c.sym = "read" then
-      (if h.length = 0 then ⟨3, [[97, 98, 99]]⟩ else ⟨0, []⟩)
-    else ⟨(c.bytesIn.headD []).length.toUInt64, []⟩⟩
+      (if h.length = 0 then ⟨3, [[97, 98, 99]], 0⟩ else ⟨0, [], 0⟩)
+    else ⟨(c.bytesIn.headD []).length.toUInt64, [], 0⟩⟩
 
 /-- The specification at `abcOracle`: read `abc`, write `cba`, read nothing, exit 0. -/
 example : (RevChunks.spec abcOracle 2).1 =
@@ -35,8 +35,8 @@ example : revProg.events abcOracle 2 = (RevChunks.spec abcOracle 2).1 := revProg
 start) is written with it. -/
 def shortOracle : Oracle :=
   ⟨fun h c => if c.sym = "read" then
-      (if h.length = 0 then ⟨2, [[120]]⟩ else ⟨0, []⟩)
-    else ⟨0, []⟩⟩
+      (if h.length = 0 then ⟨2, [[120]], 0⟩ else ⟨0, [], 0⟩)
+    else ⟨0, [], 0⟩⟩
 
 example : (RevChunks.spec shortOracle 1).1 =
     [readEvent 2 [120], ⟨"write", [1], [[0, 120]], 0, []⟩] := by decide

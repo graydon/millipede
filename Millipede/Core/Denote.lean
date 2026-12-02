@@ -80,7 +80,7 @@ def Exp.denote (oracle : Oracle) (calleeSems : FEnv fnSigs) : {varTypes : List T
   | _, _, .extMut sig args k, env, w =>
     let r := w.ask oracle (sig.call args env) sig.noreturn
     k.denote oracle calleeSems (.cons r.1.result
-      (args.fill env env (fitOut (sig.call args env).outCaps r.1.bytesOut))) r.2
+      (args.fill env env (fitOut (sig.call args env).outCaps r.1.bytesOut) r.1.result2)) r.2
   | _, _, .mk c args, env, w => (c.build (args.denote env), w)
   | _, _, .read p, env, w => (p.get env, w)
   | _, _, .assign p a k, env, w => k.denote oracle calleeSems (p.set env (a.denote env)) w

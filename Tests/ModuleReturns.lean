@@ -76,7 +76,7 @@ def runEnd (V : Lin.Prog) (oracle : Oracle) : Nat → Lin.State → End
       | none => .stuck s.pc
 
 /-- The oracle of the test runs, which `sum2` never consults. -/
-def oracle : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
 
 /-- How the open call of `sum2` with argument words `vs` ends. -/
 def endOf (vs : List UInt64) : Option End := partA.map fun P =>

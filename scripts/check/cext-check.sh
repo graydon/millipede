@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks that x64 Linux compiles calls of C functions. The program pC of Tests/CExtern.lean calls
-# c_count and c_add. Its relocatable object, from Compile.objectC, is linked by GNU ld and by
+# c_count, c_add and c_pair, which returns a struct of two words in rax and rdx, so the exit status
+# depends on both words and on their order. Its relocatable object, from Compile.objectC, is linked by GNU ld and by
 # ld.lld with the C functions of Tests/cext/cext.c, which the system C compiler compiles, and each
 # executable must exit with status 42. The unit of pC, written to a unit file, goes through
 # `lake exe mpc --object` too, whose object must link and exit with 42 in the same way and whose

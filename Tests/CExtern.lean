@@ -49,7 +49,7 @@ mp extern c "strlen" cStrlen (s : &[U8]) : UInt64
 #guard_msgs in
 mp extern c "big" big (a b c : &[U8]) (d : UInt64) : UInt64
 
-/-- error: a C function returning two words is not yet supported: declare one `UInt64` result -/
+/-- error: a C function returning two words declares a `UInt64` result, the first word, and a `&mut UInt64` parameter, which receives the second -/
 #guard_msgs in
 mp extern c "pair" pair (a : UInt64) : (UInt64 × UInt64)
 
@@ -131,12 +131,16 @@ example : (pMem.sysCost .std).event memEvent = 44 := by decide
 `compile` makes an executable with Millipede's own linker, which resolves no symbol outside the
 program, so it refuses a call of a C function. `Compile.objectC` compiles the program to a
 relocatable object instead. The program `pC` counts the bytes equal to 3 in its root with
-`c_count`, adds 39 with `c_add` and exits with the sum, which is 42. scripts/check/cext-check.sh links
+`c_count` and adds 39 with `c_add`, which gives 42. It passes the sum to `c_pair`, a C function
+that returns a struct of two words, the sum doubled in `rax` and the sum in `rdx`, and it exits with
+the first word less the second, which is 42 again. scripts/check/cext-check.sh links
 its object with the C functions of Tests/cext/cext.c by the system linker and checks the exit
 status.
 
 Seeded bug, checked by hand: with the argument registers of a C call in the order `rsi rdi`, the
-program's call of `c_count` faults and scripts/check/cext-check.sh fails. -/
+program's call of `c_count` faults and scripts/check/cext-check.sh fails. With the two words of
+`c_pair`'s struct swapped in Tests/cext/cext.c, which is what a selection that read `rax` and `rdx`
+the wrong way round would see, the program exits with 214 and the check fails. -/
 
 /-- info: "select: a call of the C function memchr, which only the system linker resolves, so the program compiles only to an object" -/
 #guard_msgs in
@@ -152,14 +156,20 @@ mp extern c "c_count" cCount (s : &[U8]) (c : UInt64) : UInt64
   cost 10 + 4 * s.len
   stack 16
 
+mp extern c "c_pair" cPair (a : UInt64) (hi : &mut UInt64) : UInt64
+  cost 10
+  stack 16
+
 mp extern noreturn "exit" cxExit (code : UInt64) : UInt64
 
 mp def cInit : Arr UInt8 4 := #v[3, 1, 3, 3]
 
-mp def cStep (a : &mut Arr UInt8 4) : Unit :=
+mp def cStep (a : &mut Arr UInt8 4) : Unit := do
   let n := cCount (&a[0...<4]) 3
   let v := cAdd n 39
-  let _x := cxExit v
+  let mut hi : UInt64 := 0
+  let lo := cPair v (&mut hi)
+  let _x := cxExit (lo - hi)
   ()
 
 mp program pC (root : Arr UInt8 4) init cInit step cStep
@@ -170,7 +180,7 @@ def undefsC : List String :=
   | .ok (obj, _) => ElfRel.undefs obj
   | .error _ => []
 
-#guard undefsC = ["c_count", "c_add"]
+#guard undefsC = ["c_count", "c_add", "c_pair"]
 #guard (Compile.objectC pC).isOk
 
 /-- The compile checks each C call against the program's declarations with `cCallsOk`, so `pC`
@@ -209,14 +219,15 @@ fail. -/
 /-- The C functions of `pC` with their declarations, in the order of their calls. -/
 def cExtsC : List (String × CExt) :=
   [("c_count", { cost := some (.add (.const 10) (.mul (.const 4) (.len 0 "s"))), stack := some 16 }),
-   ("c_add", { cost := some (.const 10), stack := some 16 })]
+   ("c_add", { cost := some (.const 10), stack := some 16 }),
+   ("c_pair", { cost := some (.const 10), stack := some 16 })]
 
 #guard pC.cExtsT pC.compLib.T == cExtsC && pC.cExts == cExtsC
 #guard (Ledger.Facts.ofT pC.compLib.T pC x64Linux).cExts == cExtsC
 
 /-- The unit of `pC` for x64 without Core passes, as `#mp_emit` writes it. -/
 def unitC : CompUnit :=
-  { name := "pC", desc := "calls c_count and c_add", safeThm := "", widths := [64], narrow := "",
+  { name := "pC", desc := "calls c_count, c_add and c_pair", safeThm := "", widths := [64], narrow := "",
     externs := pC.externs, cExts := pC.cExts, memBytes := pC.memBytes, opt := Opt.Config.none,
     secs := [{ target := x64Linux.name, stack := 0, cost0 := 0, cost1 := 0,
                code := (Compile.front { opt := Opt.Config.none } pC x64Linux).force }] }

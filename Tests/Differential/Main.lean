@@ -161,7 +161,7 @@ def mkArgs {varTypes : List Ty} : (n : Nat) → List UInt64 → Args varTypes (L
 /-- Whether three evaluations agree on `xs`: the reference, the `mp def` function, and the
 denotation of the source term in a fresh world. -/
 def consistent (f : TestFn) (xs : List UInt64) : Bool :=
-  let oracle : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+  let oracle : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
   let v := (f.exp.denote oracle .nil (mkEnv f.arity xs.reverse) World.init).1
   f.ref xs == f.fn xs && f.ref xs == v
 where
@@ -223,9 +223,9 @@ def inputOracle (inp : List UInt8) : Oracle :=
     if c.sym = "read" then
       let used := (hist.filter (·.sym = "read")).foldl (fun a e => a + (e.bytesOut.headD []).length) 0
       let bs := (inp.drop used).take (c.outCaps.headD 0)
-      ⟨UInt64.ofNat bs.length, [bs]⟩
-    else if c.sym = "write" then ⟨UInt64.ofNat (c.bytesIn.headD []).length, []⟩
-    else ⟨0, []⟩⟩
+      ⟨UInt64.ofNat bs.length, [bs], 0⟩
+    else if c.sym = "write" then ⟨UInt64.ofNat (c.bytesIn.headD []).length, [], 0⟩
+    else ⟨0, [], 0⟩⟩
 
 /-- The step of the harness of `f`. -/
 def TestFn.step (f : TestFn) : Exp [] [Ty.unit] Ty.unit := wordHarness f.name f.arity f.exp
@@ -305,7 +305,7 @@ def cmdFires : IO UInt32 := do
 def cmdDomut : IO UInt32 := do
   -- the seeded bugs of the `do` translation (`DoFuncs.lean`, `doMutants`): each function,
   -- translated with its bug, must disagree with its reference on some generated input
-  let oracle : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+  let oracle : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
   let mut bad := 0
   for (m, e, ref) in doMutants do
     let caught := (inputs 2).any fun xs =>

@@ -83,6 +83,7 @@ def eargs {varTypes : List Ty} (ms : List Bool) : {ps : List ExtParam} → EArgs
   | _, .word _ as | _, .bufIn (.const _) as | _, .bufOut as => eargs ms as
   | _, .bufIn (.slice a lo len) as | _, .sliceOut a lo len as =>
     place ms a + marked ms lo + marked ms len + eargs ms as
+  | _, .wordOut p as => place ms p + eargs ms as
 
 /-- Marked places of a call's reference arguments. -/
 def rargs {varTypes : List Ty} (ms : List Bool) : {ps os : List Ty} → RArgs varTypes ps os → Nat
@@ -149,7 +150,7 @@ def stackText {fnSigs : List FSig} {varTypes : List Ty} {t : Ty} (frameModel : F
 
 /-- The evaluated figures of a program. -/
 def programFigures (p : Program) : String :=
-  let oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+  let oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
   let cx := compile p x64Linux
   let ca := compile p arm64Linux
   let code := match cx with

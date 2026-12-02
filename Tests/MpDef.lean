@@ -28,7 +28,7 @@ namespace Millipede.Tests.MpDef
 open Millipede Std.WP
 
 /-- An oracle that always answers 0, for kernel evaluation of closed runs. -/
-def oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
 
 set_option experimental.vcgen true
 

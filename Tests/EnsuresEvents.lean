@@ -268,7 +268,7 @@ mp def writeThenCount (a : Arr UInt8 4) ensures events.length = 1 ∧ exited = f
 example := @writeThenCount.spec
 
 /-- An oracle that answers every call with `0`. -/
-def oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
 
 #guard_msgs (drop info) in
 mp def helloSwapped

@@ -31,7 +31,7 @@ namespace Millipede.Tests.OpenLin
 open Millipede Millipede.Comp.X64
 
 def testCostModel : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, .std⟩
-def testOracle : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
+def testOracle : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, [], 0⟩⟩
 def testFrameModel : FrameModel := ⟨fun w => 8 * w + 16, fun h => by omega⟩
 def Dt : UInt64 := 0x1000
 

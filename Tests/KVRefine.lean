@@ -468,14 +468,14 @@ def delivered' (h : List Event) : Nat :=
 def feed (data : List UInt8) (k : Nat) : Oracle := ⟨fun h c =>
   if c.sym == "read" then
     let d := ((data.drop (delivered' h)).take k).take (c.outCaps.headD 0)
-    ⟨UInt64.ofNat d.length, [d]⟩
-  else ⟨UInt64.ofNat (c.bytesIn.headD []).length, []⟩⟩
+    ⟨UInt64.ofNat d.length, [d], 0⟩
+  else ⟨UInt64.ofNat (c.bytesIn.headD []).length, [], 0⟩⟩
 
 /-- An oracle whose first read claims `claim` bytes and delivers `d`, and whose later reads
 deliver nothing. -/
 def liar (claim : UInt64) (d : List UInt8) : Oracle := ⟨fun h c =>
-  if c.sym == "read" then (if delivered' h = 0 && h.isEmpty then ⟨claim, [d]⟩ else ⟨0, []⟩)
-  else ⟨UInt64.ofNat (c.bytesIn.headD []).length, []⟩⟩
+  if c.sym == "read" then (if delivered' h = 0 && h.isEmpty then ⟨claim, [d], 0⟩ else ⟨0, [], 0⟩)
+  else ⟨UInt64.ofNat (c.bytesIn.headD []).length, [], 0⟩⟩
 
 /-- The requests: put `ab` → `xy`, get it, delete it, get it, put four more keys of which the
 last does not fit. -/
@@ -503,9 +503,9 @@ def agrees (oracle : Oracle) (n : Nat) : Bool := kvsrv.events oracle n == (kvPro
 -- one request then bytes that do not begin with a request: one write, exit 1
 #guard agrees (feed (encode (sample.take 1) ++ [0, 1, 9]) 256) 10
 #guard kvProto.trace (feed (encode (sample.take 1) ++ [0, 1, 9]) 256) ==
-  [(readCall 0).event ⟨13, [encode (sample.take 1) ++ [0, 1, 9]]⟩,
-   (readCall 13).event ⟨0, [[]]⟩,
-   (writeCall [0, 1, 1]).event ⟨3, []⟩, Examples.exitEvent 1]
+  [(readCall 0).event ⟨13, [encode (sample.take 1) ++ [0, 1, 9]], 0⟩,
+   (readCall 13).event ⟨0, [[]], 0⟩,
+   (writeCall [0, 1, 1]).event ⟨3, [], 0⟩, Examples.exitEvent 1]
 -- a read that claims 9 bytes and delivers 4: the input's last 5 bytes are the buffer's zeros, so
 -- the input is a get of the empty key, answered "not found", then operation 0, malformed
 #guard agrees (liar 9 [0, 1, 1, 0]) 10

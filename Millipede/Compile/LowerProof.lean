@@ -181,6 +181,7 @@ def ExtAccIn (L : Span) (f : Frame) : List ExtArg → Prop
     (L.lo ≤ (a.eval f).toNat ∧ (a.eval f).toNat + (n.eval f).toNat ≤ L.hi) ∧ ExtAccIn L f as
   | .outMem a n :: as =>
     (L.lo ≤ (a.eval f).toNat ∧ (a.eval f).toNat + (n.eval f).toNat ≤ L.hi) ∧ ExtAccIn L f as
+  | .wordOut a :: as => (L.lo ≤ (a.eval f).toNat ∧ (a.eval f).toNat + 8 ≤ L.hi) ∧ ExtAccIn L f as
   | _ :: as => ExtAccIn L f as
 
 /-- The memory access that the state `s` is about to make, if any, lies in the span `L`. -/
@@ -469,7 +470,7 @@ theorem ReachL.hook {hooks : Callee → Option CallHook} (hh : run.hooks = some 
 theorem ExtAccIn.mono {span span' : Span} {f : Frame} (h0 : span'.lo ≤ span.lo)
     (hL : span.hi ≤ span'.hi) : ∀ (as : List ExtArg), ExtAccIn span f as → ExtAccIn span' f as
   | [], _ => trivial
-  | .mem _ _ :: as, h | .outMem _ _ :: as, h =>
+  | .mem _ _ :: as, h | .outMem _ _ :: as, h | .wordOut _ :: as, h =>
     ⟨by have := h.1; omega, ExtAccIn.mono h0 hL as h.2⟩
   | .word _ :: as, h | .bytes _ :: as, h | .out _ :: as, h => ExtAccIn.mono (f := f) h0 hL as h
 

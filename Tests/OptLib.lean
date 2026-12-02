@@ -87,7 +87,7 @@ def callsLeft : {varTypes : List Ty} → {t : Ty} → Exp [sig1, sig2] varTypes 
 example : (lib.inline.body .here).map (fun B => callsLeft (B.body.rename B.fnRen)) = some 0 := rfl
 example : (lib.body .here).map (fun B => callsLeft (B.body.rename B.fnRen)) = some 2 := rfl
 /-- An oracle for the kernel's evaluation. -/
-def oracle₀ : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle₀ : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
 example : ((lib.inline.sem oracle₀ .nil).get .here (.cons (10 : UInt64) .nil) World.init).1 = 8 := by decide
 example : ((lib.sem oracle₀ .nil).get .here (.cons (10 : UInt64) .nil) World.init).1 = 8 := by decide
 example (oracle : Oracle) : lib.inline.sem oracle .nil = lib.sem oracle .nil := FLib.inline_sem oracle .nil lib

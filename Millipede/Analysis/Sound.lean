@@ -370,8 +370,9 @@ theorem Exp.anSound_extMut (oracle : Oracle) {varTypes : List Ty} {u : Ty} (sig 
     (k : Exp [] (.u64 :: varTypes) u) (ih : k.AnSound deep oracle) : (Exp.extMut sig args k).AnSound deep oracle := by
   intro A env w hL hA
   have hag : AgreeOff (EArgs.outRoots args) env (args.fill env env
-      (fitOut (sig.call args env).outCaps (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)) :=
-    EArgs.fill_agree args env env _
+      (fitOut (sig.call args env).outCaps (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)
+      (w.ask oracle (sig.call args env) sig.noreturn).1.result2) :=
+    EArgs.fill_agree args env env _ _
   have h := ih _ _ (w.ask oracle (sig.call args env) sig.noreturn).2 hL
     (AEnv.sat_killPush hA hag (w.ask oracle (sig.call args env) sig.noreturn).1.result)
   refine ⟨AVal.sat_forgetUnshift hag h.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩

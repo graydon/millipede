@@ -168,9 +168,9 @@ def pipeOracle (inp : List UInt8) : Oracle :=
     if c.sym = "read" then
       let used := (hist.filter (·.sym = "read")).foldl (fun a e => a + e.result.toNat) 0
       let bs := (inp.drop used).take (c.outCaps.headD 0)
-      ⟨UInt64.ofNat bs.length, [bs]⟩
-    else if c.sym = "write" then ⟨UInt64.ofNat (c.bytesIn.headD []).length, []⟩
-    else ⟨0, []⟩⟩
+      ⟨UInt64.ofNat bs.length, [bs], 0⟩
+    else if c.sym = "write" then ⟨UInt64.ofNat (c.bytesIn.headD []).length, [], 0⟩
+    else ⟨0, [], 0⟩⟩
 
 /-- `decode` with model bug 4. -/
 def decodeBug (bug : Nat) (bs : List UInt8) : Option (Instr × Nat) :=

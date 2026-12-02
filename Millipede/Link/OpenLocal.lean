@@ -108,7 +108,7 @@ theorem extBytes_local {D : UInt64} {M : Nat} {h h' : Heap} (hA : HAgree D M h h
     congr 1
     exact List.map_congr_left fun i hi => hA _ (inRange_of_inDataN hm.1 (List.mem_range.1 hi))
   | .out _ :: as, hm => extBytes_local hA f as hm
-  | .outMem _ _ :: as, hm => by
+  | .outMem _ _ :: as, hm | .wordOut _ :: as, hm => by
     simp only [Lin.extMemOk, Bool.and_eq_true] at hm
     exact extBytes_local hA f as hm.2
 
@@ -126,7 +126,9 @@ theorem extLocal (D : UInt64) (M : Nat) (P : Lin.Prog) : ExtLocal D M P := by
   have hb := extBytes_local hA f args hm
   unfold Flat.extRun
   split
-  · simp only [hb]; exact ⟨trivial, trivial, hA⟩
+  · split
+    · simp only [hb]; exact ⟨trivial, trivial, hA⟩
+    · simp only [hb]; exact ⟨trivial, trivial, fun y hy => store_at (hA y hy) _ _ _⟩
   · simp only [hb]
     exact ⟨trivial, trivial, fun y hy => writeBytes_at _ _ (hA y hy)⟩
 

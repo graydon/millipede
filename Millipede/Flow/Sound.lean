@@ -270,6 +270,9 @@ theorem EIn.parts_eq {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : En
   | sliceOut hc _ ih =>
     obtain ⟨h1, h2, h3⟩ := ih hl
     simp only [EArgs.words, EArgs.bytesIn, EArgs.outCaps, h1, h2, h3, hc.eq h hl, and_self]
+  | wordOut _ ih =>
+    obtain ⟨h1, h2, h3⟩ := ih hl
+    simp only [EArgs.words, EArgs.bytesIn, EArgs.outCaps, h1, h2, h3, and_self]
 
 theorem EIn.call_eq {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes} (h : EnvAgree o Λ e₁ e₂)
     {sig : ExtSig} {args : EArgs varTypes sig.params} {ℓ : L} (ha : EIn Λ args ℓ) (hl : lo o ℓ) :
@@ -280,16 +283,18 @@ theorem EIn.call_eq {varTypes : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env
 theorem EFill.agree {varTypes : List Ty} {Λ₀ Λ Λ' : LEnv L varTypes} {ps : List ExtParam}
     {args : EArgs varTypes ps} {ℓ : L} (hf : EFill Λ₀ args ℓ Λ Λ') {e₁ e₂ : Env varTypes}
     (h₀ : EnvAgree o Λ₀ e₁ e₂) {f₁ f₂ : Env varTypes} (h : EnvAgree o Λ f₁ f₂)
-    {b₁ b₂ : List (List UInt8)} (hb : lo o ℓ → b₁ = b₂) :
-    EnvAgree o Λ' (args.fill e₁ f₁ b₁) (args.fill e₂ f₂ b₂) := by
+    {b₁ b₂ : List (List UInt8)} (hb : lo o ℓ → b₁ = b₂) {hi₁ hi₂ : UInt64}
+    (hhi : lo o ℓ → hi₁ = hi₂) :
+    EnvAgree o Λ' (args.fill e₁ f₁ b₁ hi₁) (args.fill e₂ f₂ b₂ hi₂) := by
   induction hf generalizing f₁ f₂ b₁ b₂ with
   | nil => exact h
-  | word _ ih => exact ih h hb
-  | bufIn _ ih => exact ih h hb
-  | bufOut _ ih => exact ih h fun hl => by rw [hb hl]
+  | word _ ih => exact ih h hb hhi
+  | bufIn _ ih => exact ih h hb hhi
+  | bufOut _ ih => exact ih h (fun hl => by rw [hb hl]) hhi
   | sliceOut hr hlo hle hw _ ih =>
-    refine ih (hw.agree h fun hl => ?_) fun hl => by rw [hb hl]
+    refine ih (hw.agree h fun hl => ?_) (fun hl => by rw [hb hl]) hhi
     simp only [(hr.agree h) hl, hlo.eq h₀ hl, hb (lo_of_le hle hl)]
+  | wordOut hw _ ih => exact ih (hw.agree h hhi) hb hhi
 
 theorem CarryRead.agree {varTypes ts : List Ty} {Λ : LEnv L varTypes} {e₁ e₂ : Env varTypes}
     (h : EnvAgree o Λ e₁ e₂) {cs : Carry varTypes ts} {r : RL L (Ty.tup ts)}
@@ -332,14 +337,16 @@ def WAgree (w₁ w₂ : World) : Prop :=
 
 /-- Two oracles agree for the observer at `o`: after histories that agree for the observer, they
 answer a call that the observer sees with results and written bytes that agree where the observer
-sees them. -/
+sees them. A C function's second result word is written into a place, so it counts as written
+output and agrees when the observer sees the extern's output. -/
 def OAgree (oracle₁ oracle₂ : Oracle) : Prop :=
   ∀ (h₁ h₂ : List Event) (c : Call),
     h₁.filterMap (Event.view o pol) = h₂.filterMap (Event.view o pol) →
     lo o (pol.ext c.sym).sink →
     (lo o (pol.ext c.sym).result → (oracle₁.answer h₁ c).result = (oracle₂.answer h₂ c).result) ∧
     (lo o (pol.ext c.sym).out →
-      fitOut c.outCaps (oracle₁.answer h₁ c).bytesOut = fitOut c.outCaps (oracle₂.answer h₂ c).bytesOut)
+      fitOut c.outCaps (oracle₁.answer h₁ c).bytesOut = fitOut c.outCaps (oracle₂.answer h₂ c).bytesOut) ∧
+    (lo o (pol.ext c.sym).out → (oracle₁.answer h₁ c).result2 = (oracle₂.answer h₂ c).result2)
 
 variable {o pol} {cap : Option L}
 
@@ -357,7 +364,7 @@ theorem Event.view_none {ev : Event} (h : ¬ lo o (pol.ext ev.sym).sink) :
   simp only [Event.view, lo] at *; simp [h]
 
 theorem World.ask_halted' (oracle : Oracle) (c : Call) (nr : Bool) {w : World} (h : w.halted = true) :
-    w.ask oracle c nr = (⟨0, []⟩, w) := by
+    w.ask oracle c nr = (⟨0, [], 0⟩, w) := by
   simp [World.ask, h]
 
 theorem World.ask_live (oracle : Oracle) (c : Call) {w : World} (h : w.halted = false) :
@@ -365,7 +372,7 @@ theorem World.ask_live (oracle : Oracle) (c : Call) {w : World} (h : w.halted = 
   simp [World.ask, h]
 
 theorem World.ask_nr (oracle : Oracle) (c : Call) {w : World} (h : w.halted = false) :
-    w.ask oracle c true = (⟨0, []⟩, ⟨w.events ++ [c.event ⟨0, []⟩], true⟩) := by
+    w.ask oracle c true = (⟨0, [], 0⟩, ⟨w.events ++ [c.event ⟨0, [], 0⟩], true⟩) := by
   simp [World.ask, h]
 
 theorem filterMap_snoc {α β : Type} (f : α → Option β) (l : List α) (a : α) :
@@ -381,14 +388,15 @@ theorem ask_agree {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle�
     WAgree o pol (w₁.ask oracle₁ c nr).2 (w₂.ask oracle₂ c nr).2 ∧
     (lo o (pol.ext c.sym).result → (w₁.ask oracle₁ c nr).1.result = (w₂.ask oracle₂ c nr).1.result) ∧
     (lo o (pol.ext c.sym).out → fitOut c.outCaps (w₁.ask oracle₁ c nr).1.bytesOut =
-      fitOut c.outCaps (w₂.ask oracle₂ c nr).1.bytesOut) := by
+      fitOut c.outCaps (w₂.ask oracle₂ c nr).1.bytesOut) ∧
+    (lo o (pol.ext c.sym).out → (w₁.ask oracle₁ c nr).1.result2 = (w₂.ask oracle₂ c nr).1.result2) := by
   obtain ⟨hh, hv⟩ := hw
   cases h2 : w₂.halted
   · have h1 : w₁.halted = false := hh.trans h2
     cases nr
     · rw [World.ask_live _ _ h1, World.ask_live _ _ h2]
-      obtain ⟨hr, ho⟩ := horacle w₁.events w₂.events c hv hs
-      refine ⟨⟨rfl, ?_⟩, hr, ho⟩
+      obtain ⟨hr, ho, hr2⟩ := horacle w₁.events w₂.events c hv hs
+      refine ⟨⟨rfl, ?_⟩, hr, ho, hr2⟩
       have hev : Event.view o pol (c.event (oracle₁.answer w₁.events c)) =
           Event.view o pol (c.event (oracle₂.answer w₂.events c)) := by
         simp only [lo] at hs hr ho
@@ -397,9 +405,9 @@ theorem ask_agree {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle�
           by_cases h4 : Lat.le (pol.ext c.sym).out o = true <;> simp_all
       simp only [filterMap_snoc, hv, hev]
     · rw [World.ask_nr _ _ h1, World.ask_nr _ _ h2]
-      exact ⟨⟨rfl, by simp only [filterMap_snoc, hv]⟩, fun _ => rfl, fun _ => rfl⟩
+      exact ⟨⟨rfl, by simp only [filterMap_snoc, hv]⟩, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩
   · rw [World.ask_halted' _ _ _ (hh.trans h2), World.ask_halted' _ _ _ h2]
-    exact ⟨⟨hh, hv⟩, fun _ => rfl, fun _ => rfl⟩
+    exact ⟨⟨hh, hv⟩, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩
 
 /-- Calls with one symbol whose sink the observer does not see, made in two worlds that agree for
 the observer, leave worlds that agree for the observer. -/
@@ -730,20 +738,23 @@ theorem extMut_agree {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol orac
     EnvAgree o (.cons (t := Ty.u64) (.whole (Lat.join (pol.ext sig.sym).sink (pol.ext sig.sym).result)) Λ')
       (.cons (t := Ty.u64) (w₁.ask oracle₁ (sig.call args e₁) sig.noreturn).1.result
         (args.fill e₁ e₁ (fitOut (sig.call args e₁).outCaps
-          (w₁.ask oracle₁ (sig.call args e₁) sig.noreturn).1.bytesOut)))
+          (w₁.ask oracle₁ (sig.call args e₁) sig.noreturn).1.bytesOut)
+          (w₁.ask oracle₁ (sig.call args e₁) sig.noreturn).1.result2))
       (.cons (t := Ty.u64) (w₂.ask oracle₂ (sig.call args e₂) sig.noreturn).1.result
         (args.fill e₂ e₂ (fitOut (sig.call args e₂).outCaps
-          (w₂.ask oracle₂ (sig.call args e₂) sig.noreturn).1.bytesOut))) ∧
+          (w₂.ask oracle₂ (sig.call args e₂) sig.noreturn).1.bytesOut)
+          (w₂.ask oracle₂ (sig.call args e₂) sig.noreturn).1.result2)) ∧
     WAgree o pol (w₁.ask oracle₁ (sig.call args e₁) sig.noreturn).2
       (w₂.ask oracle₂ (sig.call args e₂) sig.noreturn).2 := by
   by_cases hsk : lo o (pol.ext sig.sym).sink
   · have hc : sig.call args e₁ = sig.call args e₂ := hin.call_eq he (lo_of_le hl hsk)
     rw [hc]
-    obtain ⟨hw', hr, ho⟩ := ask_agree horacle hw (sig.call args e₂) sig.noreturn hsk
+    obtain ⟨hw', hr, ho, hr2⟩ := ask_agree horacle hw (sig.call args e₂) sig.noreturn hsk
     exact ⟨⟨fun hlab => hr (lo_join.mp hlab).2,
-      hf.agree he he fun hlab => ho (lo_join.mp hlab).2⟩, hw'⟩
+      hf.agree he he (fun hlab => ho (lo_join.mp hlab).2) (fun hlab => hr2 (lo_join.mp hlab).2)⟩, hw'⟩
   · exact ⟨⟨fun hlab => absurd (lo_join.mp hlab).1 hsk,
-      hf.agree he he fun hlab => absurd (lo_join.mp hlab).1 hsk⟩,
+      hf.agree he he (fun hlab => absurd (lo_join.mp hlab).1 hsk)
+        (fun hlab => absurd (lo_join.mp hlab).1 hsk)⟩,
       ask_agree_high (c₁ := sig.call args e₁) (c₂ := sig.call args e₂) hw rfl _ hsk⟩
 
 /-- The soundness claim of `Flows.sound` for the term `e` in label environment `Λ` with result label
@@ -818,7 +829,7 @@ theorem Flows.sound_ext {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol o
   by_cases hsk : lo o (pol.ext sig.sym).sink
   · have hc : sig.call args e₁ = sig.call args e₂ := hin.call_eq he (lo_of_le hl hsk)
     rw [hc]
-    obtain ⟨hw', hr, ho⟩ := ask_agree horacle hw (sig.call args e₂) sig.noreturn hsk
+    obtain ⟨hw', hr, ho, -⟩ := ask_agree horacle hw (sig.call args e₂) sig.noreturn hsk
     refine ⟨fun hlab => ?_, hw'⟩
     obtain ⟨_, hlab⟩ := lo_join.mp hlab
     obtain ⟨hres, hout⟩ := lo_join.mp hlab

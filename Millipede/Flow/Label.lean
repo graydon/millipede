@@ -471,6 +471,8 @@ inductive EIn {varTypes : List Ty} (Λ : LEnv L varTypes) : {ps : List ExtParam}
   | sliceOut {ps : List ExtParam} {n : Nat} {a : Place varTypes (.arr .u8 n)} {lo cap : Atom varTypes .usize}
       {as : EArgs varTypes ps} {ℓ : L} : ALab Λ cap (.whole ℓ) → EIn Λ as ℓ →
       EIn Λ (.sliceOut a lo cap as) ℓ
+  | wordOut {ps : List ExtParam} {p : Place varTypes .u64} {as : EArgs varTypes ps} {ℓ : L} :
+      EIn Λ as ℓ → EIn Λ (.wordOut p as) ℓ
 
 /-- `EFill Λ₀ args ℓ Λ Λ'`: writing bytes with label `ℓ` into the output slices of `args`, whose
 start indices are read under the labels `Λ₀`, takes the labels `Λ` to `Λ'`. -/
@@ -487,6 +489,10 @@ inductive EFill {varTypes : List Ty} (Λ₀ : LEnv L varTypes) :
       {as : EArgs varTypes ps} {ℓ ℓa : L} {Λ Λ₁ Λ' : LEnv L varTypes} : PRead Λ a (.whole ℓa) →
       ALab Λ₀ lo (.whole ℓa) → Lat.le ℓ ℓa = true → PWrite Λ a (.whole ℓa) Λ₁ →
       EFill Λ₀ as ℓ Λ₁ Λ' → EFill Λ₀ (.sliceOut a lo cap as) ℓ Λ Λ'
+  /-- the place that receives a C function's second result word gets label `ℓ` -/
+  | wordOut {ps : List ExtParam} {p : Place varTypes .u64} {as : EArgs varTypes ps} {ℓ : L}
+      {Λ Λ₁ Λ' : LEnv L varTypes} : PWrite Λ p (.whole ℓ) Λ₁ → EFill Λ₀ as ℓ Λ₁ Λ' →
+      EFill Λ₀ (.wordOut p as) ℓ Λ Λ'
 
 /-- `CarryRead Λ cs r`: the tuple of the loop-carried variables `cs` has label `r`. -/
 inductive CarryRead {varTypes : List Ty} (Λ : LEnv L varTypes) :
@@ -668,7 +674,8 @@ def _root_.Millipede.Exp.elog (E : List String) (oracle : Oracle) :
   | _, _, .extMut sig args k, env, w =>
     k.elog E oracle (.cons (w.ask oracle (sig.call args env) sig.noreturn).1.result
       (args.fill env env (fitOut (sig.call args env).outCaps
-        (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)))
+        (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)
+        (w.ask oracle (sig.call args env) sig.noreturn).1.result2))
       (w.ask oracle (sig.call args env) sig.noreturn).2
   | _, _, .mk _ _, _, _ => []
   | _, _, .read _, _, _ => []

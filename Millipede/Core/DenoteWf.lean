@@ -112,6 +112,7 @@ def EArgs.WfOk {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps
   | _, .bufIn _ as => as.WfOk
   | _, .bufOut as => as.WfOk
   | _, .sliceOut a _ _ as => (a.WfOk ∧ a.DfltWf) ∧ as.WfOk
+  | _, .wordOut p as => (p.WfOk ∧ p.DfltWf) ∧ as.WfOk
 
 variable {fnSigs : List FSig}
 
@@ -338,14 +339,16 @@ theorem RArgs.wf_writeBack {varTypes : List Ty} :
 
 theorem EArgs.wf_fill {varTypes : List Ty} :
     {ps : List ExtParam} → (as : EArgs varTypes ps) → as.WfOk → (env : Env varTypes) → {env' : Env varTypes} →
-    env'.wf → (bss : List (List UInt8)) → (as.fill env env' bss).wf
-  | _, .nil, _, _, _, he, _ => he
-  | _, .word _ as, h, env, _, he, bss => EArgs.wf_fill as h env he bss
-  | _, .bufIn _ as, h, env, _, he, bss => EArgs.wf_fill as h env he bss
-  | _, .bufOut as, h, env, _, he, bss => EArgs.wf_fill as h env he bss.tail
-  | _, .sliceOut a _ _ as, h, env, _, he, bss =>
+    env'.wf → (bss : List (List UInt8)) → (hi : UInt64) → (as.fill env env' bss hi).wf
+  | _, .nil, _, _, _, he, _, _ => he
+  | _, .word _ as, h, env, _, he, bss, hi => EArgs.wf_fill as h env he bss hi
+  | _, .bufIn _ as, h, env, _, he, bss, hi => EArgs.wf_fill as h env he bss hi
+  | _, .bufOut as, h, env, _, he, bss, hi => EArgs.wf_fill as h env he bss.tail hi
+  | _, .sliceOut a _ _ as, h, env, _, he, bss, hi =>
     EArgs.wf_fill as h.2 env (a.wf_set h.1.1 (.inr h.1.2) he
-      (Data.wf_vwrite _ (a.wf_get he h.1.1 (.inr h.1.2)) _ _ (fun _ _ => Data.wf_u8 _))) bss.tail
+      (Data.wf_vwrite _ (a.wf_get he h.1.1 (.inr h.1.2)) _ _ (fun _ _ => Data.wf_u8 _))) bss.tail hi
+  | _, .wordOut p as, h, env, _, he, bss, hi =>
+    EArgs.wf_fill as h.2 env (p.wf_set h.1.1 (.inr h.1.2) he (Data.wf_u64 hi)) bss hi
 
 /-! ## Terms -/
 
@@ -410,7 +413,7 @@ theorem Exp.denote_wf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes : List
     | ok x => exact fun hs hsw => ihO hok.2.2 _ w ⟨hsw, he⟩ (hs.2 x h)
   | ext => exact fun _ _ _ _ => Data.wf_u64 _
   | extMut sig args k ih =>
-    exact fun env w he hs => ih hok.2 _ _ ⟨Data.wf_u64 _, EArgs.wf_fill args hok.1 env he _⟩ hs.2
+    exact fun env w he hs => ih hok.2 _ _ ⟨Data.wf_u64 _, EArgs.wf_fill args hok.1 env he _ _⟩ hs.2
   | mk c args => exact fun env _ he _ => hok.1 _ (args.wf_denote he hok.2)
   | read p => exact fun env _ he hs => p.wf_get he hok (.inl hs)
   | assign p a k ih =>
@@ -488,7 +491,8 @@ def Exp.safeWf (oracle : Oracle) (calleeSems : FEnv fnSigs) : {varTypes : List T
     args.ok env ∧
       k.safeWf oracle calleeSems (.cons (w.ask oracle (sig.call args env) sig.noreturn).1.result
         (args.fill env env (fitOut (sig.call args env).outCaps
-          (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)))
+          (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)
+          (w.ask oracle (sig.call args env) sig.noreturn).1.result2))
         (w.ask oracle (sig.call args env) sig.noreturn).2
   | _, _, .mk _ _, _, _ => True
   | _, _, .read p, env, _ => p.ok env
@@ -627,7 +631,7 @@ theorem Exp.safe_of_safeWf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes :
     · rw [h] at hsw; exact (Data.wf_ok _).1 hsw
   | extMut sig args k ih =>
     exact fun env w he hs =>
-      ⟨hs.1, ih hok.2 _ _ ⟨Data.wf_u64 _, EArgs.wf_fill args hok.1 env he _⟩ hs.2⟩
+      ⟨hs.1, ih hok.2 _ _ ⟨Data.wf_u64 _, EArgs.wf_fill args hok.1 env he _ _⟩ hs.2⟩
   | assign p a k ih =>
     exact fun env w he hs =>
       ⟨hs.1, ih hok.2.2 _ w (p.wf_set hok.1 (.inl hs.1) he (a.wf_denote he hok.2.1)) hs.2⟩

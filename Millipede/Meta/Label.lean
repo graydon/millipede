@@ -818,7 +818,7 @@ partial def eInLab (Λ : LC) (args : Expr) : FM Lab := do
     let llo ← flat (← atomR Λ usz bx[3]!).1 m!"a bound"
     let llen ← flat (← atomR Λ usz bx[4]!).1 m!"a bound"
     return ← joinLs [la, llo, llen, ← eInLab Λ xs[3]!]
-  if n == ``EArgs.bufOut then return ← eInLab Λ xs[3]!
+  if n == ``EArgs.bufOut || n == ``EArgs.wordOut then return ← eInLab Λ xs[3]!
   if n == ``EArgs.sliceOut then
     let lc ← flat (← atomR Λ usz xs[5]!).1 m!"a capacity"
     return ← joinL lc (← eInLab Λ xs[6]!)
@@ -848,6 +848,7 @@ partial def eIn (Λ : LC) (ps args : Expr) (l : Lab) : FM Expr := do
   | ``EArgs.bufOut => rule ``EIn.bufOut target #[← eIn Λ xs[1]! xs[3]! l]
   | ``EArgs.sliceOut =>
     rule ``EIn.sliceOut target #[← atomW Λ usz xs[5]! l, ← eIn Λ xs[1]! xs[6]! l]
+  | ``EArgs.wordOut => rule ``EIn.wordOut target #[← eIn Λ xs[1]! xs[3]! l]
   | _ => throwError "internal error: not extern arguments"
 
 /-- The writes of an extern into its output slices, with bytes labelled `lb`. -/
@@ -876,6 +877,10 @@ partial def eFill (Λ₀ : LC) (ps args : Expr) (lb : Lab) (Λ : LC) : FM (LC ×
     let (Λ', hs) ← eFill Λ₀ xs[1]! xs[6]! lb Λ₁
     return (Λ', ← rule ``EFill.sliceOut (mk Λ')
       #[ha', ← atomW Λ₀ usz lo la, ← leProofE lb.e la.e, hw, hs])
+  | ``EArgs.wordOut =>
+    let (Λ₁, hw) ← pwrite Λ (mkConst ``Ty.u64) xs[2]! (.whole lb)
+    let (Λ', hs) ← eFill Λ₀ xs[1]! xs[3]! lb Λ₁
+    return (Λ', ← rule ``EFill.wordOut (mk Λ') #[hw, hs])
   | _ => throwError "internal error: not extern arguments"
 
 /-- The tuple of the loop-carried variables, as a label. -/

@@ -855,6 +855,11 @@ theorem EArgs.useF_step : ∀ {ps : List ExtParam} {s s' : St} (as : EArgs varTy
     have st₃ := (a.accessF_step cur (by decide) st₂.wf h₃).1
     exact (st₁.bind (st₂.bind (st₃.bind (EArgs.useF_step as st₃.wf h₄)))).mono
       (by simp [EArgs.dep]; omega)
+  | _, _, _, .wordOut p as, hw, h => by
+    simp only [EArgs.useF, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨s₁, h₁, h₂⟩ := h
+    have st₁ := (p.accessF_step cur (by decide) hw h₁).1
+    exact (st₁.bind (EArgs.useF_step as st₁.wf h₂)).mono (by simp [EArgs.dep])
 
 theorem Guard.useF_step {s s' : St} (g : Guard varTypes) (hw : St.Wf s) (h : g.useF cur s = some s') :
     Step cur g.dep s s' (g.use (absL cur (St.toList s))) := by

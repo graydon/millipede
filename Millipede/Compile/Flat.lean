@@ -113,13 +113,16 @@ output buffer in memory. An input buffer holds constant bytes or the `len` bytes
 address `a`, which is how a slice is passed as a pointer and a length. The contents of an output
 buffer reach the program through the call's value, and the backend provides the buffer. An output
 buffer in memory, `outMem a cap`, is a mutable slice passed as a pointer and a capacity, and the
-extern writes at most `cap` bytes from address `a` while the call delivers the raw result word. -/
+extern writes at most `cap` bytes from address `a` while the call delivers the raw result word.
+A second-word destination, `wordOut a`, receives a C function's second result word, which is
+stored as 8 little-endian bytes from address `a` in a call without an output buffer in memory. -/
 inductive ExtArg where
   | word (a : Operand)
   | bytes (bs : List UInt8)
   | mem (a len : Operand)
   | out (cap : Nat)
   | outMem (a cap : Operand)
+  | wordOut (a : Operand)
 deriving DecidableEq, Repr
 
 /-- The width of a memory access. -/
@@ -242,6 +245,7 @@ def extWords (f : Frame) : List ExtArg → List UInt64
   | .mem _ _ :: as => extWords f as
   | .out _ :: as => extWords f as
   | .outMem _ _ :: as => extWords f as
+  | .wordOut _ :: as => extWords f as
 
 /-- The `n` bytes of memory from address `a`, where addresses wrap. -/
 def Heap.read (h : Heap) (a : UInt64) (n : Nat) : List UInt8 :=
@@ -255,6 +259,7 @@ def extBytes (h : Heap) (f : Frame) : List ExtArg → List (List UInt8)
   | .mem a n :: as => h.read (a.eval f) (n.eval f).toNat :: extBytes h f as
   | .out _ :: as => extBytes h f as
   | .outMem _ _ :: as => extBytes h f as
+  | .wordOut _ :: as => extBytes h f as
 
 /-- The output-buffer capacities of an extern call, in order. An output buffer in memory has a
 capacity known only at run time. -/
@@ -265,12 +270,19 @@ def extCaps (f : Frame) : List ExtArg → List Nat
   | .mem _ _ :: as => extCaps f as
   | .out c :: as => c :: extCaps f as
   | .outMem _ c :: as => (c.eval f).toNat :: extCaps f as
+  | .wordOut _ :: as => extCaps f as
 
 /-- The address and capacity operands of the first output buffer in memory, if any. -/
 def extOutArg : List ExtArg → Option (Operand × Operand)
   | [] => none
   | .outMem a c :: _ => some (a, c)
   | _ :: as => extOutArg as
+
+/-- The address operand of the first second-word destination, if any. -/
+def extHiArg : List ExtArg → Option Operand
+  | [] => none
+  | .wordOut a :: _ => some a
+  | _ :: as => extHiArg as
 
 /-- Writes bytes sequentially from address `a`, where addresses wrap. -/
 def Heap.writeBytes : Heap → UInt64 → List UInt8 → Heap
@@ -282,38 +294,48 @@ and the memory and world after the call. The call record has the word arguments,
 contents and the output capacities. Without an output buffer in memory the call delivers its value
 through `World.call`. With one, `outMem a cap` for a mutable slice, the oracle's raw reply from
 `World.ask` is used, so the bytes it supplies for that buffer, at most its capacity, are written
-from `a` and the result word is delivered. -/
+from `a` and the result word is delivered. Without an output buffer in memory but with a
+second-word destination `wordOut a`, the raw result word is delivered and the reply's second word
+is stored at `a`. -/
 def extRun (oracle : Oracle) (sym : String) (nr : Bool) (args : List ExtArg) (f : Frame) (h : Heap)
     (w : World) : UInt64 × Heap × World :=
   let c : Call := ⟨sym, extWords f args, extBytes h f args, extCaps f args⟩
   match extOutArg args with
-  | none => let r := w.call oracle c nr; (r.1, h, r.2)
+  | none =>
+    match extHiArg args with
+    | none => let r := w.call oracle c nr; (r.1, h, r.2)
+    | some a => let r := w.ask oracle c nr; (r.1.result, h.store .w64 (a.eval f) r.1.result2, r.2)
   | some (a, _) =>
     let r := w.ask oracle c nr
     (r.1.result, h.writeBytes (a.eval f) ((fitOut c.outCaps r.1.bytesOut).headD []), r.2)
 
-/-- An extern call without an output buffer in memory is `World.call`. -/
+/-- An extern call without an output buffer in memory or a second-word destination is
+`World.call`. -/
 theorem extRun_none {oracle : Oracle} {sym : String} {nr : Bool} {args : List ExtArg} {f : Frame}
-    {h : Heap} {w : World} (hn : extOutArg args = none) :
+    {h : Heap} {w : World} (hn : extOutArg args = none) (hh : extHiArg args = none) :
     extRun oracle sym nr args f h w =
       ((w.call oracle ⟨sym, extWords f args, extBytes h f args, extCaps f args⟩ nr).1, h,
         (w.call oracle ⟨sym, extWords f args, extBytes h f args, extCaps f args⟩ nr).2) := by
-  simp [extRun, hn]
+  simp [extRun, hn, hh]
+
+/-- An extern call leaves the world that `World.call` leaves, whatever its arguments. -/
+theorem extRun_world_eq (oracle : Oracle) (sym : String) (nr : Bool) (args : List ExtArg) (f : Frame)
+    (h : Heap) (w : World) : (extRun oracle sym nr args f h w).2.2 =
+      (w.call oracle ⟨sym, extWords f args, extBytes h f args, extCaps f args⟩ nr).2 := by
+  unfold extRun
+  split
+  · split <;> simp only [World.ask_snd]
+  · simp only [World.ask_snd]
 
 /-- A running world is halted after an extern call exactly when the call is `noreturn`. -/
 theorem extRun_halted (oracle : Oracle) (sym : String) (nr : Bool) (args : List ExtArg) (f : Frame)
     (h : Heap) {w : World} (hw : w.halted = false) :
     (extRun oracle sym nr args f h w).2.2.halted = nr := by
-  unfold extRun
-  split <;> cases nr <;> simp [World.call, World.ask, hw]
+  rw [extRun_world_eq]; cases nr <;> simp [World.call, hw]
 
 theorem extRun_prefix (oracle : Oracle) (sym : String) (nr : Bool) (args : List ExtArg) (f : Frame)
     (h : Heap) (w : World) : w.events <+: (extRun oracle sym nr args f h w).2.2.events := by
-  unfold extRun
-  split
-  · exact World.call_prefix _ _ _ _
-  · show w.events <+: (w.ask oracle _ nr).2.events
-    rw [World.ask_snd]; exact World.call_prefix _ _ _ _
+  rw [extRun_world_eq]; exact World.call_prefix _ _ _ _
 
 /-- One transition of a running state, one that has not halted, with the data region at `D`. -/
 def exec1 (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) : State :=

@@ -109,6 +109,11 @@ theorem _root_.Millipede.EArgs.subst_cost (costModel : CostModel) {ps : List Ext
       obtain ⟨a', ha, _, _, _, _, _, h', rfl⟩ := h
       have := ih h'
       simp only [EArgs.depth, EArgs.slices, Place.subst_depth ha]; omega
+    | wordOut p as ih =>
+      simp only [EArgs.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨p', hp, _, h', rfl⟩ := h
+      have := ih h'
+      simp only [EArgs.depth, EArgs.slices, Place.subst_depth hp]; omega
   simp only [EArgs.cost, this]
 
 end
@@ -151,7 +156,7 @@ theorem _root_.Millipede.Exp.subst_steps {fnSigs : List FSig} {calleeSems : FEnv
   case extMut ih =>
     obtain ⟨a, ha, b, hb', rfl⟩ := h
     simp only [Exp.exec, EArgs.subst_cost costModel ha, EArgs.subst_call ha hr]
-    rw [ih _ _ (hσ.lift _) hb' _ _ _ (Sub.Rel.lift (EArgs.subst_fill hσ ha hr hr _) _)]
+    rw [ih _ _ (hσ.lift _) hb' _ _ _ (Sub.Rel.lift (EArgs.subst_fill hσ ha hr hr _ _) _)]
   case mk => obtain ⟨a, ha, rfl⟩ := h; rfl
   case read => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.exec, Place.subst_depth ha]
   case assign ih =>

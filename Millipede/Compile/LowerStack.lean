@@ -489,6 +489,7 @@ def extArgBelow (m : Nat) : ExtArg → Bool
   | .mem a l => opsBelowB [a, l] m
   | .out _ => true
   | .outMem a l => opsBelowB [a, l] m
+  | .wordOut a => opsBelowB [a] m
 
 theorem copyB_within (x so y d len : Nat) (hx : x < FR) (hy : y < FR) :
     withinB (copyB (.slot x) so (.slot y) d len) FR = true := by
@@ -903,6 +904,11 @@ theorem extArgs_within {varTypes : List Ty} {ps : List ExtParam} (args : EArgs v
   case bufOut _ ih =>
     obtain ⟨h1, h2⟩ := ih x (by simpa only [EArgs.wordCount] using h)
     simp only [extArgs, List.mem_cons, forall_eq_or_imp]; exact ⟨h1, rfl, h2⟩
+  case wordOut _ _ ih =>
+    simp only [EArgs.wordCount] at h
+    have := ih (x + 1) (by omega)
+    simp_all [extArgs, withinB, opsBelowB, extArgBelow, placeAddr_within hm _ hρ]
+    omega
   case nil => simp [extArgs, withinB]
 
 theorem getD_below {l : List Operand} {n : Nat} (h : OpsBelow l n) (i : Nat) :

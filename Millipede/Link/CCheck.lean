@@ -33,7 +33,8 @@ deriving DecidableEq, Repr
 /-- The kinds of the arguments of a C call, constant buffers included, or `none` when an argument
 is an output buffer the backend provides or a constant buffer whose length does not fit a word. A
 constant buffer is a buffer the function reads, so its kind is `mem`, and the call passes the
-address of the read-only data item that holds it. -/
+address of the read-only data item that holds it. A second-word destination is no argument,
+so it has no kind. -/
 def cSig : List ExtArg → Option (List CKind)
   | [] => some []
   | .word _ :: as => (cSig as).map (.word :: ·)
@@ -41,6 +42,7 @@ def cSig : List ExtArg → Option (List CKind)
   | .bytes bs :: as => if bs.length < 2 ^ 64 then (cSig as).map (.mem :: ·) else none
   | .outMem _ _ :: as => (cSig as).map (.outMem :: ·)
   | .out _ :: _ => none
+  | .wordOut _ :: as => cSig as
 
 /-- Whether instruction `ins` agrees with the declarations `exts` of the C functions. A C call
 names a declared function, has arguments of C kinds and carries the declared stack when there is

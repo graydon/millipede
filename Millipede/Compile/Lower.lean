@@ -789,6 +789,9 @@ def extArgs {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps �
   | _, .sliceOut a lo cap as, locs, x =>
     let rest := extArgs as locs (x + 2)
     ⟨.seq (sliceArg a lo cap locs x) rest.code, .outMem (.slot x) (.slot (x + 1)) :: rest.record⟩
+  | _, .wordOut p as, locs, x =>
+    let rest := extArgs as locs (x + 1)
+    ⟨.seq (.seq (placeAddr p locs) (.mov x (.slot RA))) rest.code, .wordOut (.slot x) :: rest.record⟩
 where
   /-- The address of element `lo` of the byte array `a` into slot `x`, and the length into
   `x + 1`. -/
@@ -804,6 +807,7 @@ def _root_.Millipede.EArgs.wordCount {varTypes : List Ty} : {ps : List ExtParam}
   | _, .bufIn (.slice _ _ _) as => as.wordCount + 2
   | _, .bufOut as => as.wordCount
   | _, .sliceOut _ _ _ as => as.wordCount + 2
+  | _, .wordOut _ as => as.wordCount + 1
 
 /-- The array places of the slices can be lowered, so each is contiguous. -/
 def _root_.Millipede.EArgs.memOk {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Bool
@@ -813,6 +817,7 @@ def _root_.Millipede.EArgs.memOk {varTypes : List Ty} : {ps : List ExtParam} →
   | _, .bufIn (.slice a _ _) as => a.contig && as.memOk
   | _, .bufOut as => as.memOk
   | _, .sliceOut a _ _ as => a.contig && as.memOk
+  | _, .wordOut p as => p.contig && as.memOk
 
 /-- The call has no `bufOut` output buffer. -/
 def _root_.Millipede.EArgs.noBufOut {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Bool
@@ -821,6 +826,7 @@ def _root_.Millipede.EArgs.noBufOut {varTypes : List Ty} : {ps : List ExtParam} 
   | _, .bufIn _ as => as.noBufOut
   | _, .bufOut _ => false
   | _, .sliceOut _ _ _ as => as.noBufOut
+  | _, .wordOut _ as => as.noBufOut
 
 /-- The only output buffer is one mutable slice, into which the machine writes the reply's bytes. -/
 def _root_.Millipede.EArgs.oneOut {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Bool
@@ -829,6 +835,22 @@ def _root_.Millipede.EArgs.oneOut {varTypes : List Ty} : {ps : List ExtParam} �
   | _, .bufIn _ as => as.oneOut
   | _, .bufOut _ => false
   | _, .sliceOut _ _ _ as => as.noOut && as.noBufOut
+  | _, .wordOut _ _ => false
+
+/-- The only output is one U64 place, which receives the second result word of a C function. -/
+def _root_.Millipede.EArgs.hiOut {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Bool
+  | _, .nil => false
+  | _, .word _ as => as.hiOut
+  | _, .bufIn _ as => as.hiOut
+  | _, .bufOut _ => false
+  | _, .sliceOut _ _ _ _ => false
+  | _, .wordOut _ as => as.noOut && as.noBufOut
+
+/-- The outputs of an `extMut` call that the lowering handles: exactly one mutable slice, or, for
+a C function, exactly one U64 place for its second result word. -/
+def _root_.Millipede.ExtSig.mutOk {varTypes : List Ty} (sig : ExtSig) (args : EArgs varTypes sig.params) :
+    Bool :=
+  args.oneOut || (args.hiOut && sig.cExt.isSome)
 
 /-! ## Constructors and calls -/
 
@@ -1222,6 +1244,7 @@ def _root_.Millipede.EArgs.mentions {varTypes : List Ty} (i : Nat) : {ps : List 
   | _, .bufIn _ as => as.mentions i
   | _, .bufOut as => as.mentions i
   | _, .sliceOut _ _ _ as => as.mentions i
+  | _, .wordOut _ _ => true
 
 /-- Some index atom of the place is variable number `i`. -/
 def _root_.Millipede.Place.idxMentions {varTypes : List Ty} (i : Nat) : {t : Ty} → Place varTypes t → Bool
@@ -1253,6 +1276,7 @@ def _root_.Millipede.EArgs.VSafe {varTypes : List Ty} (i : Nat) : {ps : List Ext
   | _, .bufIn (.slice a lo len) as => a.VSafe i && !lo.isVar i && !len.isVar i && as.VSafe i
   | _, .bufOut as => as.VSafe i
   | _, .sliceOut a lo cap as => a.VSafe i && !lo.isVar i && !cap.isVar i && as.VSafe i
+  | _, .wordOut p as => p.VSafe i && as.VSafe i
 
 /-- The type is a view's, a `Slots` shape. Only views are passed on whole. -/
 def _root_.Millipede.Ty.isViewTy (t : Ty) : Bool :=
@@ -1322,6 +1346,7 @@ def _root_.Millipede.EArgs.rootsNe {varTypes : List Ty} (i : Nat) : {ps : List E
   | _, .bufIn _ as => as.rootsNe i
   | _, .bufOut as => as.rootsNe i
   | _, .sliceOut a _ _ as => a.root != i && as.rootsNe i
+  | _, .wordOut p as => p.root != i && as.rootsNe i
 
 /-- The mutable slices of an extern call keep the full cells of view variable `i` full. -/
 def _root_.Millipede.EArgs.keeps {varTypes : List Ty} (i : Nat) : {ps : List ExtParam} → EArgs varTypes ps → Bool
@@ -1330,6 +1355,7 @@ def _root_.Millipede.EArgs.keeps {varTypes : List Ty} (i : Nat) : {ps : List Ext
   | _, .bufIn _ as => as.keeps i
   | _, .bufOut as => as.keeps i
   | _, .sliceOut a _ _ as => a.keeps i && as.keeps i
+  | _, .wordOut p as => p.keeps i && as.keeps i
 
 /-- The last arguments are the variables `ys`, in order. -/
 def _root_.Millipede.Args.endVars {varTypes : List Ty} : {ps : List Ty} → Args varTypes ps → List Nat → Bool
@@ -1564,6 +1590,7 @@ def _root_.Millipede.EArgs.noAddr {varTypes : List Ty} (i : Nat) : {ps : List Ex
   | _, .bufIn (.slice a _ _) as => a.root != i && as.noAddr i
   | _, .bufOut as => as.noAddr i
   | _, .sliceOut a _ _ as => a.root != i && as.noAddr i
+  | _, .wordOut p as => p.root != i && as.noAddr i
 
 /-- No reference argument of a call is rooted at variable `i`. -/
 def _root_.Millipede.RArgs.noAddr {varTypes : List Ty} (i : Nat) : {ps os : List Ty} → RArgs varTypes ps os → Bool
@@ -2322,8 +2349,8 @@ def _root_.Millipede.Exp.memOk : {varTypes : List Ty} → {t : Ty} → Exp [] va
   | _, _, .match_ _ eE eO => eE.memOk && eO.memOk
   | _, _, .ext _ args =>
     args.noOut && args.memOk && decide (args.wordCount ≤ FR - REXT)
-  | _, _, .extMut _ args k =>
-    args.oneOut && args.memOk && decide (args.wordCount ≤ FR - REXT) && k.memOk
+  | _, _, .extMut sig args k =>
+    sig.mutOk args && args.memOk && decide (args.wordCount ≤ FR - REXT) && k.memOk
   | _, _, .mk _ _ => true
   | _, _, .read p => p.memOk
   | _, _, .assign p _ k => p.memOk && k.memOk
@@ -2377,9 +2404,9 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp [] v
     else if !decide (args.wordCount ≤ FR - REXT) then
       some "an extern call with more argument words than the scratch frame holds (FR - REXT)"
     else none
-  | _, _, .extMut _ args k =>
-    if !args.oneOut then
-      some "an extern call writing memory whose output buffers are not exactly one mutable slice"
+  | _, _, .extMut sig args k =>
+    if !sig.mutOk args then
+      some "an extern call writing memory whose outputs are not exactly one mutable slice, or one U64 place for a C function's second result word"
     else if !args.memOk then some "an extern buffer that is a slice of a non-contiguous place"
     else if !decide (args.wordCount ≤ FR - REXT) then
       some "an extern call with more argument words than the scratch frame holds (FR - REXT)"

@@ -250,6 +250,7 @@ def encExtArg : ExtArg → List UInt8 → List UInt8
   | .mem a n, r => encNat 2 (encOperand a (encOperand n r))
   | .out cap, r => encNat 3 (encNat cap r)
   | .outMem a cap, r => encNat 4 (encOperand a (encOperand cap r))
+  | .wordOut a, r => encNat 5 (encOperand a r)
 
 /-- Reads an extern argument. -/
 def decExtArg : Dec ExtArg := Dec.bind decNat fun
@@ -258,6 +259,7 @@ def decExtArg : Dec ExtArg := Dec.bind decNat fun
   | 2 => Dec.bind decOperand fun a => Dec.bind decOperand fun n => Dec.pure (.mem a n)
   | 3 => Dec.bind decNat fun cap => Dec.pure (.out cap)
   | 4 => Dec.bind decOperand fun a => Dec.bind decOperand fun cap => Dec.pure (.outMem a cap)
+  | 5 => Dec.bind decOperand fun a => Dec.pure (.wordOut a)
   | _ => Dec.fail "bad extern argument"
 
 theorem decExtArg_encExtArg (a : ExtArg) (r : List UInt8) :
@@ -907,6 +909,7 @@ def fExtArg : FDec ExtArg := FDec.bind fNat fun
   | 2 => FDec.bind fOperand fun a => FDec.bind fOperand fun n => FDec.pure (.mem a n)
   | 3 => FDec.bind fNat fun cap => FDec.pure (.out cap)
   | 4 => FDec.bind fOperand fun a => FDec.bind fOperand fun cap => FDec.pure (.outMem a cap)
+  | 5 => FDec.bind fOperand fun a => FDec.pure (.wordOut a)
   | _ => FDec.fail "bad extern argument"
 
 theorem reads_extArg : Reads decExtArg fExtArg := by
@@ -917,7 +920,8 @@ theorem reads_extArg : Reads decExtArg fExtArg := by
   | 2 => exact Reads.bind reads_operand fun a => Reads.bind reads_operand fun n => Reads.pure _
   | 3 => exact Reads.bind reads_nat fun a => Reads.pure _
   | 4 => exact Reads.bind reads_operand fun a => Reads.bind reads_operand fun n => Reads.pure _
-  | _ + 5 => exact Reads.fail _
+  | 5 => exact Reads.bind reads_operand fun a => Reads.pure _
+  | _ + 6 => exact Reads.fail _
 
 /-- Reads a memory width. -/
 def fWidth : FDec Flat.Width := FDec.bind fNat fun

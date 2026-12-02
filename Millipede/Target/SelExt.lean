@@ -1026,9 +1026,9 @@ theorem sim_exit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
   have L' := S.leg.trans (L.mono fun _ h => spWin_congr S.sp h)
   rw [hE.cnt_exit]
   refine ⟨by have := hE.sys_pos.2; omega, t', L'.run,
-    by simp [Lin.exec, Flat.extRun, Flat.extOutArg, World.call, hM.run], ?_, L'.all⟩
+    by simp [Lin.exec, Flat.extRun, Flat.extOutArg, Flat.extHiArg, World.call, hM.run], ?_, L'.all⟩
   rw [hw2, hw1, hM.world, hv1 (O.argR 0, o) (by simp)]
-  simp [Lin.exec, Flat.extRun, Flat.extOutArg, Flat.extWords, Flat.extBytes, Flat.extCaps]
+  simp [Lin.exec, Flat.extRun, Flat.extOutArg, Flat.extHiArg, Flat.extWords, Flat.extBytes, Flat.extCaps]
 
 
 theorem sys_code {X Y st : List A.SInstr} {mem : Memory} {refAddr : Asm.Ref → Option UInt64} {p : UInt64}
@@ -1110,7 +1110,7 @@ theorem sim_write (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : a
       ((KeepsExc.of_ldAll (by simp [sysRegs]) hk3).trans hA.keeps)) hE
     (v := (s.world.call oracle ⟨"write", [o.eval s.frame], [bs], []⟩ false).1) (h' := s.mem)
     (w' := (s.world.call oracle ⟨"write", [o.eval s.frame], [bs], []⟩ false).2)
-    (by simp [Flat.extRun, Flat.extOutArg, Flat.extWords, Flat.extBytes, Flat.extCaps])
+    (by simp [Flat.extRun, Flat.extOutArg, Flat.extHiArg, Flat.extWords, Flat.extBytes, Flat.extCaps])
     (hDk _ (htm ▸ hM.data)) hA.ok (by rw [hA.world, e0, hw3, hw2, hw1, hM.world])
     (by simp [World.call, hM.run]) (by rw [hA.res, e0, hw3, hw2, hw1, hM.world])⟩
 
@@ -1237,7 +1237,7 @@ theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl 
       [s.mem.read (p.eval s.frame) (l.eval s.frame).toNat], []⟩ false).1) (h' := s.mem)
     (w' := (s.world.call oracle ⟨"write", [o.eval s.frame],
       [s.mem.read (p.eval s.frame) (l.eval s.frame).toNat], []⟩ false).2)
-    (by simp [Flat.extRun, Flat.extOutArg, Flat.extWords, Flat.extBytes, Flat.extCaps])
+    (by simp [Flat.extRun, Flat.extOutArg, Flat.extHiArg, Flat.extWords, Flat.extBytes, Flat.extCaps])
     (hDk _ (hm1 ▸ ⟨Dm, hDm, hDlo, hDR⟩)) hA.ok (by rw [hA.world, ha0, hw1, hM.world])
     (by simp [World.call, hM.run]) (by rw [hA.res, ha0, hw1, hM.world])⟩
 
@@ -1281,7 +1281,7 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
     (by rw [hA.pc, hpc1]; simp [Asm.seqSize_append, UInt64.add_assoc])
     (fun i hji hi _ => by rw [hwd' i hji hi, hwd i hi]) (hK1.trans hA.keeps) hE
     (v := q.1.result) (h' := Flat.Heap.writeBytes s.mem (p.eval s.frame) bs) (w' := q.2)
-    (by simp only [Flat.extRun, Flat.extOutArg, Flat.extWords, Flat.extBytes, Flat.extCaps, hq,
+    (by simp only [Flat.extRun, Flat.extOutArg, Flat.extHiArg, Flat.extWords, Flat.extBytes, Flat.extCaps, hq,
       ← hbs])
     (hDk _ (by rw [← hwrite_eq]; exact hDok)) hA.ok hw2
     (by rw [← hq]; simp [World.ask, hM.run]) hv2⟩
@@ -1354,7 +1354,7 @@ theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
     (fun k hjk hk' hne => by rw [htm, hwd3 k hjk hk', hrestb k hk' (hne hxk), hrestz k hk' (hne hxk)])
     ((KeepsExc.of_one (by simp [sysRegs]) hk1).trans (hk2.trans (hA.keeps.trans hk4))) hE
     (v := (s.world.call oracle cl false).1) (h' := s.mem) (w' := (s.world.call oracle cl false).2)
-    (by simp [Flat.extRun, Flat.extOutArg, Flat.extWords, Flat.extBytes, Flat.extCaps, cl])
+    (by simp [Flat.extRun, Flat.extOutArg, Flat.extHiArg, Flat.extWords, Flat.extBytes, Flat.extCaps, cl])
     (htm ▸ hDk _ (dataOk_keep (by have := hRz.top; omega) hM.data (hFz.trans hFb)
       ((writeWord_wa_low hM.region hk hwz).trans hlowb)))
     hOk4 (by rw [hw4, hw3, World.ask_snd])

@@ -208,7 +208,7 @@ worlds that a proof of an event contract builds, whose `halted` field is a liter
       (c.value (oracle.answer h c), ⟨h ++ [c.event (oracle.answer h c)], false⟩) := rfl
 
 @[simp] theorem World.call_mk_exit (oracle : Oracle) (c : Call) (h : List Event) :
-    (World.mk h false).call oracle c true = (0, ⟨h ++ [c.event ⟨0, []⟩], true⟩) := rfl
+    (World.mk h false).call oracle c true = (0, ⟨h ++ [c.event ⟨0, [], 0⟩], true⟩) := rfl
 
 @[simp] theorem World.ask_mk_live (oracle : Oracle) (c : Call) (h : List Event) :
     (World.mk h false).ask oracle c false = (oracle.answer h c, ⟨h ++ [c.event (oracle.answer h c)], false⟩) := rfl

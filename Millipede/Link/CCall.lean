@@ -42,8 +42,9 @@ the machine's oracle. It follows from the backend's run of such a program, `CRun
   becoming a buffer at its data item's address. `cArgsOf_some` and `cArgsOf_length` say that a call
   whose signature `cSig` has C kinds has `cWords` argument words.
 - `extRun_reply` says that Lin's step of a returning C call under the reply `CFn.reply` delivers
-  the reply's word and writes the output buffer with the C code's bytes, from `cOutRanges_words`,
-  `extCaps_sig` and `writeBytes_read`.
+  the reply's word, writes the output buffer with the C code's bytes, from `cOutRanges_words`,
+  `extCaps_sig` and `writeBytes_read`, and stores the reply's second word at the call's second-word
+  destination (`hiStore`).
 - `CFn.costOf_heap` says that the declared cost does not depend on memory (`CostExp.eval_congr`),
   `CFn.costOf_words` that over the argument words it is the cost `CFn.costAt` of Lin's call, from
   `rebuild_parts`, and `CFn.cost_event` that `CFn.costAt` is what `Program.sysCost` charges the
@@ -53,8 +54,7 @@ the machine's oracle. It follows from the backend's run of such a program, `CRun
   gives a cost and a stack.
 - `CCollapse.nil_iff` says that with no C symbols the collapse is equality of traces.
 - `selInstr_cCall` says that a C call is selected only on a platform that accepts C calls, as the
-  block `cCallBlock`, and `cCallBlock_call` that this block ends with the call of the symbol and
-  the move of the result from `rax`.
+  block `cCallBlock`.
 -/
 
 namespace Millipede.Comp.X64
@@ -98,6 +98,9 @@ theorem cArgsOf_some (base : String) : ∀ (args : List ExtArg) (ks : List CKind
       simp [Millipede.X64.cArgsOf, hc]
     · cases h
   | .out _ :: _, _, _, h => by cases h
+  | .wordOut _ :: as, ks, j, h => by
+    simp only [cSig] at h
+    simpa [Millipede.X64.cArgsOf] using cArgsOf_some base as ks j h
 
 /-- The call of a C function rebuilt from its argument words, in any frame and memory, has the
 original call's word arguments, the lengths of its input buffers and its output capacities. A
@@ -132,6 +135,10 @@ theorem rebuild_parts (symTab : String → Option UInt64) (f g : Frame) (hp hp' 
         Nat.mod_eq_of_lt hlt]
     · cases h
   | .out _ :: _, _, _, _, h, _ => by cases h
+  | .wordOut _ :: as, ks, j, ca, h, hc => by
+    simp only [cSig] at h
+    simp only [Millipede.X64.cArgsOf] at hc
+    simpa [Flat.extWords, Flat.extBytes, Flat.extCaps] using rebuild_parts symTab f g hp hp' base as ks j ca h hc
 
 /-- A C function as the program calls it, which is data: its symbol, whether it returns, the
 kinds of its parameters, and its declared cost and stack. -/
@@ -155,7 +162,7 @@ def CFn.call (x : CFn) (vs : List UInt64) (hp : Heap) : Call :=
 /-- The declared cost of a call, from its argument words and memory. The cost reads only the
 call's word arguments and input buffers, so the reply in the event does not matter. -/
 def CFn.costOf (x : CFn) (vs : List UInt64) (hp : Heap) : Nat :=
-  x.cost.eval ((x.call vs hp).event ⟨0, []⟩)
+  x.cost.eval ((x.call vs hp).event ⟨0, [], 0⟩)
 
 /-- The output buffer a C function with argument words `vs` may write, which is its first one,
 because the source's call writes back the bytes of its first output buffer only. -/
@@ -242,9 +249,17 @@ structure CAbi (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : 
 def Oracle.const (r : Reply) : Oracle := ⟨fun _ _ => r⟩
 
 /-- The reply that the C function `x`, called with argument words `vs`, gave when it returned the
-word `res` with memory `h`: that word, and the bytes of its output buffer in `h`. -/
-def CFn.reply (x : CFn) (vs : List UInt64) (res : UInt64) (h : Heap) : Reply :=
-  ⟨res, (cOutRanges x.kinds vs).map fun r => h.read r.1 r.2⟩
+words `res` in `rax` and `res2` in `rdx` with memory `h`: those words, and the bytes of its output
+buffer in `h`. -/
+def CFn.reply (x : CFn) (vs : List UInt64) (res res2 : UInt64) (h : Heap) : Reply :=
+  ⟨res, (cOutRanges x.kinds vs).map fun r => h.read r.1 r.2, res2⟩
+
+/-- Lin's memory `hp` after a call with arguments `args` in frame `f` stores the second result word
+`v` at its second-word destination, and `hp` itself for a call without one. -/
+def hiStore (args : List ExtArg) (f : Frame) (hp : Heap) (v : UInt64) : Heap :=
+  match Flat.extHiArg args with
+  | none => hp
+  | some a => hp.store .w64 (a.eval f) v
 
 /-- The outcome of a call of the C function `x` from Lin state `s` with arguments `args`, which
 the C code answered with reply `r` after its own system calls `es`: the result word and memory of
@@ -275,7 +290,7 @@ theorem CostExp.eval_congr (ce : CostExp) {e e' : Event} (ha : e.args = e'.args)
 theorem extBytes_lengths (h h' : Heap) (f : Frame) : ∀ args : List ExtArg,
     (Flat.extBytes h f args).map List.length = (Flat.extBytes h' f args).map List.length
   | [] => rfl
-  | .word _ :: as | .bytes _ :: as | .out _ :: as | .outMem _ _ :: as => by
+  | .word _ :: as | .bytes _ :: as | .out _ :: as | .outMem _ _ :: as | .wordOut _ :: as => by
     simp [Flat.extBytes, extBytes_lengths h h' f as]
   | .mem _ _ :: as => by simp [Flat.extBytes, Flat.Heap.read, extBytes_lengths h h' f as]
 
@@ -287,7 +302,7 @@ theorem CFn.costOf_heap (x : CFn) (vs : List UInt64) (h h' : Heap) : x.costOf vs
 /-- The declared cost of the C function `x` at Lin's call with arguments `args` in frame `f` and
 memory `hp`. It reads only the call's word arguments and the lengths of its input buffers. -/
 def CFn.costAt (x : CFn) (args : List ExtArg) (f : Frame) (hp : Heap) : Nat :=
-  x.cost.eval ((cCallOf x.sym args f hp).event ⟨0, []⟩)
+  x.cost.eval ((cCallOf x.sym args f hp).event ⟨0, [], 0⟩)
 
 /-- Lin's call of a C function is charged what `SysCost.withC` charges each event of the call, when
 the program declares the function with the cost `x.cost`. -/
@@ -329,6 +344,10 @@ theorem cArgsOf_length (base : String) : ∀ (args : List ExtArg) (ks : List CKi
       simp [cWords, cArgsOf_length base as ks' (j + 1) ca' h' hc']
     · cases h
   | .out _ :: _, _, _, _, h, _ => by cases h
+  | .wordOut _ :: as, ks, j, ca, h, hc => by
+    simp only [cSig] at h
+    simp only [Millipede.X64.cArgsOf] at hc
+    exact cArgsOf_length base as ks j ca h hc
 
 /-- The output buffer of a C call whose arguments have C kinds is its first output buffer in
 memory, at the address and with the length its operands hold. -/
@@ -355,6 +374,10 @@ theorem cOutRanges_words (symTab : String → Option UInt64) (f : Frame) (base :
       simp [cWordVal, cOutRanges, Flat.extOutArg, cOutRanges_words symTab f base as ks' (j + 1) ca' h' hc']
     · cases h
   | .out _ :: _, _, _, _, h, _ => by cases h
+  | .wordOut _ :: as, ks, j, ca, h, hc => by
+    simp only [cSig] at h
+    simp only [Millipede.X64.cArgsOf] at hc
+    simpa [Flat.extOutArg] using cOutRanges_words symTab f base as ks j ca h hc
 
 /-- The output capacities of a C call whose arguments have C kinds start with its first output
 buffer's length, and are none without an output buffer in memory. -/
@@ -375,6 +398,9 @@ theorem extCaps_sig (f : Frame) : ∀ (args : List ExtArg) (ks : List CKind), cS
     · cases h
   | .outMem _ _ :: as, ks, h => by simp [Flat.extOutArg, Flat.extCaps]
   | .out _ :: _, _, h => by cases h
+  | .wordOut _ :: as, ks, h => by
+    simp only [cSig] at h
+    simpa [Flat.extOutArg, Flat.extCaps] using extCaps_sig f as ks h
 
 /-- Writing the `l` bytes that `h` holds from `a` makes each byte in that range `h`'s and leaves
 every other as it was. -/
@@ -412,15 +438,19 @@ theorem writeBytes_read (hp h : Heap) (y : UInt64) : ∀ (l : Nat) (a : UInt64),
       by_cases hh : (y - (a + 1)).toNat < l <;> simp [hh]
 
 /-- Lin's `ext` step of a call of the C function `x` that returns, from a running world and under
-the reply `x.reply vs res h` for argument words `vs` whose output buffer is the call's, delivers `res` and writes the output
-buffer with `h`'s bytes, leaving every other byte as it was. -/
+the reply `x.reply vs res res2 h` for argument words `vs` whose output buffer is the call's, delivers
+`res`, writes the output buffer with `h`'s bytes and every other byte as `hiStore` leaves it, which
+stores `res2` at the second-word destination. A call has no second-word destination next to an
+output buffer. -/
 theorem extRun_reply (x : CFn) {args : List ExtArg} (hk : cSig args = some x.kinds) (f : Frame)
     {vs : List UInt64}
     (hr : cOutRanges x.kinds vs = ((Flat.extOutArg args).map fun p => (p.1.eval f, (p.2.eval f).toNat)).toList)
-    (hp h : Heap) {w : World} (hw : w.halted = false) (res : UInt64) :
-    let e := Flat.extRun (Oracle.const (x.reply vs res h)) x.sym false args f hp w
+    (hho : Flat.extHiArg args = none ∨ Flat.extOutArg args = none)
+    (hp h : Heap) {w : World} (hw : w.halted = false) (res res2 : UInt64) :
+    let e := Flat.extRun (Oracle.const (x.reply vs res res2 h)) x.sym false args f hp w
     e.1 = res ∧ (∀ q ∈ cOutRanges x.kinds vs, ∀ y, Memory.InRange q.1 q.2 y → e.2.1 y = h y) ∧
-      ∀ y, (∀ q ∈ cOutRanges x.kinds vs, ¬ Memory.InRange q.1 q.2 y) → e.2.1 y = hp y := by
+      ∀ y, (∀ q ∈ cOutRanges x.kinds vs, ¬ Memory.InRange q.1 q.2 y) →
+        e.2.1 y = hiStore args f hp res2 y := by
   intro e
   obtain ⟨hc1, hc2⟩ := extCaps_sig f args x.kinds hk
   simp only [e, Flat.extRun]
@@ -428,8 +458,12 @@ theorem extRun_reply (x : CFn) {args : List ExtArg} (hk : cSig args = some x.kin
   · rename_i ho
     rw [ho] at hr
     simp only [Option.map_none, Option.toList] at hr
-    simp [World.call, hw, Call.value, hc1 ho, CFn.reply, Oracle.const, hr]
+    -- without an output buffer: the result word, and the second word at its destination
+    cases hh : Flat.extHiArg args <;>
+      simp [World.call, World.ask, hw, Call.value, hc1 ho, CFn.reply, Oracle.const, hr, hiStore, hh]
   · rename_i a c ho
+    have hhi : Flat.extHiArg args = none := hho.resolve_right (by rw [ho]; simp)
+    simp only [hiStore, hhi]
     have hcap := hc2 a c ho
     rw [ho] at hr
     obtain ⟨cap, rest, hcs⟩ : ∃ cap rest, Flat.extCaps f args = cap :: rest := by
@@ -466,31 +500,13 @@ theorem selInstr_cCall {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveS
     {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool} {x : Nat} {args : List Flat.ExtArg}
     {n : Nat} {pl : Plat} {r : List SI × List (String × List UInt8)}
     (h : selInstr k c mb lvo P i pc fn (.ext sym nr x args (some n)) pl = .ok r) :
-    pl.cCalls = true ∧ mb.abi = true ∧ cCallBlock k c i pc sym x args = .ok r := by
+    pl.cCalls = true ∧ mb.abi = true ∧ cCallBlock k c i pc fn.frame sym x args = .ok r := by
   simp only [selInstr] at h
   split at h
   · split at h
     · simp_all
     · cases h
   · cases h
-
-/-- The block of a C call ends with the call of the function's symbol and the move of the result
-from `rax` to its location. -/
-theorem cCallBlock_call {k c i pc : Nat} {sym : String} {x : Nat} {args : List Flat.ExtArg}
-    {b : List SI} {items : List (String × List UInt8)}
-    (h : cCallBlock k c i pc sym x args = .ok (b, items)) :
-    ∃ pre, b = pre ++ .call (.sym sym) :: ops (stTo k c x .rax) := by
-  unfold cCallBlock at h
-  split at h
-  · cases h
-  · split at h
-    · cases h
-    · split at h
-      · cases h
-      · simp only [] at h
-        split at h
-        · cases h
-        · cases h; exact ⟨_, rfl⟩
 
 end Millipede.X64
 

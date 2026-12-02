@@ -65,9 +65,9 @@ def trickle (input : List UInt8) : Oracle where
     if c.sym = "read" then
       let k := (h.filter (·.sym = "read")).length
       match input[k]? with
-      | some b => ⟨1, [[b]]⟩
-      | none => ⟨0, []⟩
-    else ⟨(c.bytesIn.headD []).length.toUInt64, []⟩
+      | some b => ⟨1, [[b]], 0⟩
+      | none => ⟨0, [], 0⟩
+    else ⟨(c.bytesIn.headD []).length.toUInt64, [], 0⟩
 
 /-- Delivers `input` in reads as large as the free space of the buffer, then the end of the input,
 and accepts every `write` whole. Every request after the first waits in the buffer while those
@@ -77,8 +77,8 @@ def burst (input : List UInt8) : Oracle where
     if c.sym = "read" then
       let k := ((h.filter (·.sym = "read")).map (·.result.toNat)).sum
       let chunk := (input.drop k).take (c.outCaps.headD 0)
-      if chunk.isEmpty then ⟨0, []⟩ else ⟨chunk.length.toUInt64, [chunk]⟩
-    else ⟨(c.bytesIn.headD []).length.toUInt64, []⟩
+      if chunk.isEmpty then ⟨0, [], 0⟩ else ⟨chunk.length.toUInt64, [chunk], 0⟩
+    else ⟨(c.bytesIn.headD []).length.toUInt64, [], 0⟩
 
 /-- The root and world after `init` and `n` reactor steps, the steps of those begun before
 `exit`, and whether after each of them the steps so far were within `A` per byte moved and `C`

@@ -1275,9 +1275,22 @@ partial def elabCallExt (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : 
       requireMutable ctx p "pass as a mutable slice"
       bs := bs ++ b
       eas := eas.push (EArg.sliceOut p)
+    | .wordOut =>
+      let a := unparen args[i]!
+      i := i + 1
+      unless a.getKind == ``mpRefMut do
+        throwErrorAt a "the second result `{pn}` of `{fname}` is a mutable place `&mut x` of type \
+          `UInt64`"
+      let (b, p, t) ← elabPlace ctx a[1]
+      unless t == .u64 do
+        throwErrorAt a "the second result `{pn}` of `{fname}` is a place of type `UInt64`, and this \
+          one has type {t}"
+      requireMutable ctx p "pass as a second result"
+      bs := bs ++ b
+      eas := eas.push (EArg.wordOut p)
     | .outByte => eas := eas.push EArg.outByte
   expect stx exp? .u64
-  if info.params.any (·.2 == .sliceOut) then
+  if info.params.any (fun (_, k) => k == .sliceOut || k == .wordOut) then
     let x ← fresh
     return (wrap bs (← holdToks (.extMut stx info eas.toList x (.atom (.var x .missing)))), .u64)
   return (wrap bs (← holdToks (.ext info eas.toList)), .u64)

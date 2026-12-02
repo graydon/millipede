@@ -75,7 +75,8 @@ def Exp.safe (oracle : Oracle) (calleeSems : FEnv fnSigs) : {varTypes : List Ty}
     args.ok env ∧
       k.safe oracle calleeSems (.cons (w.ask oracle (sig.call args env) sig.noreturn).1.result
         (args.fill env env (fitOut (sig.call args env).outCaps
-          (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)))
+          (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)
+          (w.ask oracle (sig.call args env) sig.noreturn).1.result2))
         (w.ask oracle (sig.call args env) sig.noreturn).2
   | _, _, .mk _ _, _, _ => True
   | _, _, .read p, env, _ => p.ok env

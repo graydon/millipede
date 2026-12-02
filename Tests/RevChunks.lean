@@ -25,9 +25,9 @@ def chunks (cs : List (List UInt8)) : Oracle :=
   ⟨fun hist c =>
     if c.sym = "read" then
       match cs[(hist.filter (·.sym == "read")).length]? with
-      | some bs => ⟨UInt64.ofNat bs.length, [bs]⟩
-      | none => ⟨0, []⟩
-    else ⟨0, []⟩⟩
+      | some bs => ⟨UInt64.ofNat bs.length, [bs], 0⟩
+      | none => ⟨0, [], 0⟩
+    else ⟨0, [], 0⟩⟩
 
 /-- The bytes each `write` event carried, in order. -/
 def written (es : List Event) : List (List UInt8) :=
@@ -47,7 +47,7 @@ def exited (c : UInt64) (es : List Event) : Bool :=
 and the other calls with 0. -/
 def liar (k : UInt64) (bs : List UInt8) : Oracle :=
   ⟨fun hist c =>
-    if c.sym = "read" ∧ (hist.filter (·.sym == "read")).isEmpty then ⟨k, [bs]⟩ else ⟨0, []⟩⟩
+    if c.sym = "read" ∧ (hist.filter (·.sym == "read")).isEmpty then ⟨k, [bs], 0⟩ else ⟨0, [], 0⟩⟩
 
 -- With more bytes offered than the count, only the counted ones are used.
 #guard written (revProg.events (liar 4 [9, 8, 7, 6, 5, 4]) 3) = [[6, 7, 8, 9]]
@@ -62,7 +62,7 @@ def liar (k : UInt64) (bs : List UInt8) : Oracle :=
 -- With a count above the capacity, nothing is written.
 #guard written (revProg.events (chunks [(List.range 17).map UInt8.ofNat]) 3) = []
 -- After a failing read, which returns `-errno`, nothing is written.
-#guard written (revProg.events ⟨fun _ c => if c.sym = "read" then ⟨UInt64.ofNat (2 ^ 64 - 9), []⟩ else ⟨0, []⟩⟩ 3) = []
+#guard written (revProg.events ⟨fun _ c => if c.sym = "read" then ⟨UInt64.ofNat (2 ^ 64 - 9), [], 0⟩ else ⟨0, [], 0⟩⟩ 3) = []
 -- A wrong expectation is rejected.
 #guard written (revProg.events (chunks [[1, 2]]) 3) != [[1, 2]]
 

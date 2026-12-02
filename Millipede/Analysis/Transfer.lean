@@ -282,6 +282,9 @@ theorem EArgs.okA_sound {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env
     simp only [EArgs.okA, Bool.and_eq_true, decide_eq_true_eq] at h
     have := A.atomW_mem hA lo; have := A.atomW_mem hA cap; simp only [Itv.mem, WAtom.denote] at *
     exact ⟨⟨Place.okA_sound hA a h.1.1, by omega⟩, ih h.2⟩
+  | wordOut p _ ih =>
+    simp only [EArgs.okA, Bool.and_eq_true] at h
+    exact ⟨Place.okA_sound hA p h.1, ih h.2⟩
 
 /-! ## Writes -/
 
@@ -300,16 +303,19 @@ theorem agree_set {t : Ty} (p : Place varTypes t) (env : Env varTypes) (v : t.ca
   fun m hm => Place.get_set_ne p env v m (by simpa using hm)
 
 theorem EArgs.fill_agree {ps : List ExtParam} (as : EArgs varTypes ps) (env : Env varTypes) :
-    ∀ (env' : Env varTypes) (bss : List (List UInt8)),
-      AgreeOff (EArgs.outRoots as) env' (as.fill env env' bss) := by
+    ∀ (env' : Env varTypes) (bss : List (List UInt8)) (hi : UInt64),
+      AgreeOff (EArgs.outRoots as) env' (as.fill env env' bss hi) := by
   induction as with
-  | nil => intro env' _; exact AgreeOff.refl _ _
-  | word _ _ ih => intro env' bss; exact ih env' _
-  | bufIn _ _ ih => intro env' bss; exact ih env' _
-  | bufOut _ ih => intro env' bss; exact ih env' _
+  | nil => intro env' _ _; exact AgreeOff.refl _ _
+  | word _ _ ih => intro env' bss hi; exact ih env' _ hi
+  | bufIn _ _ ih => intro env' bss hi; exact ih env' _ hi
+  | bufOut _ ih => intro env' bss hi; exact ih env' _ hi
   | sliceOut a lo cap _ ih =>
-    intro env' bss
-    exact AgreeOff.trans (agree_set a env' _) (ih _ _)
+    intro env' bss hi
+    exact AgreeOff.trans (agree_set a env' _) (ih _ _ hi)
+  | wordOut p _ ih =>
+    intro env' bss hi
+    exact AgreeOff.trans (agree_set p env' _) (ih _ _ hi)
 
 theorem RArgs.writeBack_agree {ps os : List Ty} (as : RArgs varTypes ps os) :
     ∀ (env : Env varTypes) (vs : (Ty.tup os).carrier), AgreeOff (RArgs.mutRoots as) env (as.writeBack env vs) := by

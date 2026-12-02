@@ -55,8 +55,8 @@ def inputOracle (inp : List UInt8) (failFd : UInt64 := 99) (err : UInt64 := 0 - 
       let bs := (inp.drop used).take (c.outCaps.headD 0)
       ⟨UInt64.ofNat bs.length, [bs]⟩
     else if c.sym = "write" then
-      if c.args.headD 0 = failFd then ⟨err, []⟩ else ⟨UInt64.ofNat (c.bytesIn.headD []).length, []⟩
-    else ⟨0, []⟩⟩
+      if c.args.headD 0 = failFd then ⟨err, [], 0⟩ else ⟨UInt64.ofNat (c.bytesIn.headD []).length, [], 0⟩
+    else ⟨0, [], 0⟩⟩
 
 /-- How a run of the machine model ended. -/
 inductive End where

@@ -820,7 +820,8 @@ structure CArgs where
 
 /-- The argument words of a C call with the arguments `args`, in parameter order: a word is one,
 and a buffer two, its address and its length. The `j`-th constant buffer is named `base_j`. An
-output buffer that the backend provides has no C form, so the result is `none` for one. -/
+output buffer that the backend provides has no C form, so the result is `none` for it. A
+second-word destination passes no argument word, because the function returns that word in `rdx`. -/
 def cArgsOf (base : String) : Nat → List ExtArg → Option CArgs
   | _, [] => some ⟨[], []⟩
   | j, .word o :: as => (cArgsOf base j as).map fun r => { r with words := .op o :: r.words }
@@ -832,10 +833,24 @@ def cArgsOf (base : String) : Nat → List ExtArg → Option CArgs
     (cArgsOf base (j + 1) as).map fun r =>
       ⟨.data nm :: .op (.imm (UInt64.ofNat bs.length)) :: r.words, (nm, bs) :: r.items⟩
   | _, .out _ :: _ => none
+  | j, .wordOut _ :: as => cArgsOf base j as
+
+/-- The store of a C function's second result word, which the function returns in `rdx`, at the
+address that the call's second-word destination names. Without a destination it is no code. The
+address must be in a preserved register `r` of the frame of `fr` slots, which the call keeps,
+and then the store is
+`mov [r], rdx`; a destination in any other location, or one next to an output buffer, gives
+`none`. -/
+def cHiStore (k fr : Nat) (args : List ExtArg) : Option (List SI) :=
+  match Flat.extHiArg args, Flat.extOutArg args with
+  | none, _ => some []
+  | some (.slot y), none =>
+    if y < k && y < fr then some (ops [stWR .w64 .rdx (.base (loc k y) 0)]) else none
+  | _, _ => none
 
 /-- The block of a call of the C function `sym` whose result goes to location `x`, at position `pc`
-of function `i`, with its constant buffers. -/
-def cCallBlock (k c i pc : Nat) (sym : String) (x : Nat) (args : List ExtArg) :
+of function `i`, whose frame has `fr` slots, with its constant buffers. -/
+def cCallBlock (k c i pc fr : Nat) (sym : String) (x : Nat) (args : List ExtArg) :
     Except String (List SI × List (String × List UInt8)) :=
   match cArgsOf (dataSym i pc) 0 args with
   | none => .error ("select: a call of the C function " ++ sym ++ " with an output buffer the backend provides")
@@ -855,8 +870,12 @@ def cCallBlock (k c i pc : Nat) (sym : String) (x : Nat) (args : List ExtArg) :
       match Sel.PMove.seq (.inl .r10) 16 moves with
       | none => .error "select: no sequence for the parallel move of the arguments"
       | some ms =>
-        .ok (ops (ms.flatMap (emit k c)) ++ leas ++ .call (.sym sym) :: ops (stTo k c x .rax),
-          ca.items)
+        match cHiStore k fr args with
+        | none => .error ("select: a call of the C function " ++ sym ++
+            " whose second result word has no address in a preserved register")
+        | some hs =>
+          .ok (ops (ms.flatMap (emit k c)) ++ leas ++ .call (.sym sym) :: (hs ++ ops (stTo k c x .rax)),
+            ca.items)
 
 /-- Whether a function makes a call: it holds a `call` or a call of a C function, so it has a
 frame that the standard convention aligns for its calls. -/
@@ -908,7 +927,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
   | .ret => if mb.abi then abiRet k c mb P fn pl else (calls k c mb pl).retBlock k c fn
   | .ext sym nr x args (some _) =>
     if pl.cCalls && mb.abi then
-      if alignOk P then cCallBlock k c i pc sym x args else .error alignMsg
+      if alignOk P then cCallBlock k c i pc fn.frame sym x args else .error alignMsg
     else .error ("select: a call of the C function " ++ sym ++
       ", which only the system linker resolves, so the program compiles only to an object")
   | .ext sym nr x args none =>
@@ -984,7 +1003,8 @@ words are fixed to argument locations. -/
 def cls (k c : Nat) (pins : Nat → List (Nat × Nat) := fun _ => []) : RegAlloc.Alloc.Classes :=
   { k, c, pins, kill := fun
       | .call .. => (List.range c, [])
-      | .ext _ _ _ _ (some _) => (List.range c, [])
+      | .ext _ _ _ args (some _) =>
+        (List.range c, if (Flat.extHiArg args).isSome then List.range c else [])
       | .ext .. => ([2, 3, 4, 5].filter (· < c), [])
       | .bin .shl .. => ([2].filter (· < c), [])
       | .bin .shr .. => ([2].filter (· < c), [])

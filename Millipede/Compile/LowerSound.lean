@@ -92,7 +92,10 @@ theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [
     exact msound_ext sig args hp.1.1 hp.1.2 hp.2
   | extMut sig args k ih =>
     simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
-    exact msound_extMut sig args k hp.1.1.1 hp.1.1.2 hp.1.2 (ih hp.2 hk)
+    -- the outputs are one mutable slice, or one U64 place for a C function's second word
+    rcases Bool.or_eq_true _ _ ▸ hp.1.1.1 with hs | hh
+    · exact msound_extMut sig args k hs hp.1.1.2 hp.1.2 (ih hp.2 hk)
+    · exact msound_extHi sig args k (Bool.and_eq_true _ _ ▸ hh).1 hp.1.1.2 hp.1.2 (ih hp.2 hk)
   | callB name body args ih => exact msound_call name body args (hk.map (ih hp))
   | mk c args => exact msound_mk c args
   | read p => cases p <;> first | exact msound_read_pair2 _ _ _ hp | exact msound_read _ hp

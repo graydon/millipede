@@ -117,7 +117,8 @@ def extParamsExpr (ps : List EPTy) : Expr :=
         | .word => mkConst ``ExtParam.word
         | .bytes => mkConst ``ExtParam.bufIn
         | .outByte => mkApp (mkConst ``ExtParam.bufOut) (toExpr (1 : Nat))
-        | .sliceOut => mkConst ``ExtParam.sliceOut) acc)
+        | .sliceOut => mkConst ``ExtParam.sliceOut
+        | .wordOut => mkConst ``ExtParam.wordOut) acc)
     (mkApp (mkConst ``List.nil [0]) (mkConst ``ExtParam))
 
 /-- The `EArgs varTypes ps` term. -/
@@ -150,6 +151,10 @@ def eargsExpr (ctx : Ctx) : List EArg → List EPTy → MetaM Expr
     let (ne, _) ← atomExpr ctx len
     return mkAppN (mkConst ``EArgs.sliceOut)
       #[varTypes, extParamsExpr ps, n, qe, le, ne, ← eargsExpr ctx as ps]
+  | .wordOut q :: as, _ :: ps => do
+    let (qe, _) ← placeExpr ctx q
+    return mkAppN (mkConst ``EArgs.wordOut) #[tyList ctx.tys, extParamsExpr ps, qe,
+      ← eargsExpr ctx as ps]
   | _ :: _, _ :: _ => throwError "internal error: an extern's slice argument is not a slice"
   | _, [] => throwError "internal error: extern arity"
 

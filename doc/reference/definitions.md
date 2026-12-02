@@ -200,7 +200,7 @@ refuses a program that calls any other extern.
 
 An extern declared with `c` is a C function rather than a system call. It takes at most six
 argument words, where a word parameter takes one and a buffer two, its address and its length,
-and it returns one `UInt64` word. Two optional clauses state what the program assumes about the
+and its result is a `UInt64` word. Two optional clauses state what the program assumes about the
 function, as the `memchr` of `Tests/CExtern.lean` does:
 
 ```lean
@@ -221,11 +221,24 @@ A call has the meaning of any extern call, in which the oracle gives the result 
 function writes. The symbol of a C function cannot be that of a system call the compiler
 translates, and every extern with the same symbol makes the same assumptions.
 
+A C function may return two words, as the System V ABI does for a struct of two 64-bit integers.
+It declares a `UInt64` result, which is the first word, and one parameter of type `&mut UInt64`,
+which takes no argument word and receives the second word, so a call passes `&mut x` for a mutable
+`UInt64` place `x`. Such a function writes no `&mut [U8]` buffer. The program `pC` of
+`Tests/CExtern.lean` calls one:
+
+```lean
+mp extern c "c_pair" cPair (a : UInt64) (hi : &mut UInt64) : UInt64
+  cost 10
+  stack 16
+```
+
 `compile` refuses a program that calls a C function, because Millipede's linker resolves no symbol
 outside the program. On x64 Linux, `Compile.objectC` compiles such a program to a relocatable
 object whose undefined symbols are the C functions, and the system linker links it with the C
 code. The call follows the System V ABI, with the argument words in `rdi rsi rdx rcx r8 r9` and
-the result in `rax`, as scripts/check/cext-check.sh tests with GNU ld and ld.lld. A program compiled
+the result in `rax`, or the two words of a two-word result in `rax` and `rdx`, as
+scripts/check/cext-check.sh tests with GNU ld and ld.lld. A program compiled
 module by module refuses a call of a C function.
 
 An extern may begin with token parameters of the form `(c : &C)`, where `C` is the token type of

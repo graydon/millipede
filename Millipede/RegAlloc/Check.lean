@@ -76,6 +76,7 @@ def extOk (M : LocMap) : ExtArg → ExtArg → Bool
   | .mem a n, .mem a' n' => opOk M a a' && opOk M n n'
   | .out c, .out c' => c == c'
   | .outMem a c, .outMem a' c' => opOk M a a' && opOk M c c'
+  | .wordOut a, .wordOut a' => opOk M a a'
   | _, _ => false
 
 /-- Whether a target list of comparisons stands for a source one, with the same operations and
@@ -189,6 +190,7 @@ def instrWf (fa : Nat → Option Lin.Fn) (i fr len : Nat) : Instr → Bool
       | .word o => opsBelow [o] fr
       | .mem a l => opsBelow [a, l] fr
       | .outMem a l => opsBelow [a, l] fr
+      | .wordOut a => opsBelow [a] fr
       | _ => true
   | .tick _ => true
   | .base x => decide (x < fr)

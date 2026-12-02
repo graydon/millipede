@@ -139,14 +139,32 @@ theorem extsOk_memOk (D : UInt64) (Z : Nat) : ∀ {as as' : List ExtArg}, extsOk
   | [], _ :: _, h => by simp [extsOk] at h
   | _ :: _, [], h => by simp [extsOk] at h
 
+theorem extsOk_hi : ∀ {as as' : List ExtArg}, extsOk M as as' = true →
+    (Flat.extHiArg as').map (fun a => a.eval g) = (Flat.extHiArg as).map (fun a => a.eval f)
+  | [], [], _ => rfl
+  | a :: as, a' :: as', h => by
+    simp only [extsOk, Bool.and_eq_true] at h
+    have ih := extsOk_hi h.2
+    cases a <;> cases a' <;> simp only [extOk, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true, false_and] at h
+    all_goals first
+      | (simp [Flat.extHiArg, ih, opOk_eval hA h.1.1, opOk_eval hA h.1.2]; done)
+      | (simp [Flat.extHiArg, ih, opOk_eval hA h.1]; done)
+      | (simp [Flat.extHiArg, ih, opOk_eval hA h]; done)
+      | (simp [Flat.extHiArg, ih, h.1]; done)
+      | (simp [Flat.extHiArg, ih]; done)
+  | [], _ :: _, h => by simp [extsOk] at h
+  | _ :: _, [], h => by simp [extsOk] at h
+
 /-- An extern call on related arguments has the same outcome. -/
 theorem extRun_eq (oracle : Oracle) (sym : String) (nr : Bool) {as as' : List ExtArg} (hp : Flat.Heap)
     (w : World) (h : extsOk M as as' = true) :
     Flat.extRun oracle sym nr as' g hp w = Flat.extRun oracle sym nr as f hp w := by
   have ho := extsOk_out hA h
+  have hh := extsOk_hi hA h
   unfold Flat.extRun
   rw [extsOk_words hA h, extsOk_bytes hA hp h, extsOk_caps hA h]
-  cases e : Flat.extOutArg as <;> cases e' : Flat.extOutArg as' <;> simp_all
+  cases e : Flat.extOutArg as <;> cases e' : Flat.extOutArg as' <;>
+    cases e2 : Flat.extHiArg as <;> cases e2' : Flat.extHiArg as' <;> simp_all
 
 end Ext
 

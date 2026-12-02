@@ -1378,8 +1378,15 @@ def elabMpExternCore (stx : Syntax) : TermElabM Unit := do
       | t =>
         if t.getKind == ``mpRefShr && isByteSliceTy t[1] then pure EPTy.bytes
         else if t.getKind == ``mpRefMut && isByteSliceTy t[1] then pure EPTy.sliceOut
+        else if t.getKind == ``mpRefMut && (match t[1] with
+            | `(UInt64) | `(U64) => true
+            | _ => false) then
+          unless isC do throwErrorAt t "only a C function (`mp extern c`) returns a second word \
+            through a `&mut UInt64` parameter"
+          pure EPTy.wordOut
         else throwErrorAt t "extern parameters are `UInt64` words, `Bytes` or `&[U8]` input \
-          buffers, an `OutByte` buffer or a `&mut [U8]` output buffer"
+          buffers, an `OutByte` buffer, a `&mut [U8]` output buffer or, for a C function, a \
+          `&mut UInt64` second result"
     for x in b[1].getArgs do params := params.push (x.getId, k)
   let costStx := stx[10]
   let stackStx := stx[11]
@@ -1390,7 +1397,15 @@ def elabMpExternCore (stx : Syntax) : TermElabM Unit := do
         function cannot have this symbol"
     -- A word parameter is passed in one argument word and a buffer in two, its address and its
     -- length.
-    let words : Nat := params.foldl (fun (n : Nat) (_, k) => n + if k == .word then 1 else 2) 0
+    -- The second result word comes back in a register, so its parameter takes no argument word.
+    let words : Nat := params.foldl (fun (n : Nat) (_, k) =>
+      n + if k == .word then 1 else if k == .wordOut then 0 else 2) 0
+    if (params.filter (·.2 == .wordOut)).size > 1 then
+      throwErrorAt nameStx "a C function returns at most two words, so it has at most one \
+        `&mut UInt64` parameter"
+    if params.any (·.2 == .wordOut) && params.any (·.2 == .sliceOut) then
+      throwErrorAt nameStx "a C function with a `&mut UInt64` second result writes no `&mut [U8]` \
+        buffer"
     if words > 6 then
       throwErrorAt nameStx "a C function takes at most 6 argument words, and `{nameStx.getId}` \
         takes {words}: a word parameter takes one and a buffer two, its address and its length"
@@ -1402,8 +1417,8 @@ def elabMpExternCore (stx : Syntax) : TermElabM Unit := do
         | _ => false
       unless isWord a && isWord b do
         throwErrorAt stx[9] "a C function returns one or two `UInt64` words"
-      throwErrorAt stx[9] "a C function returning two words is not yet supported: declare one \
-        `UInt64` result"
+      throwErrorAt stx[9] "a C function returning two words declares a `UInt64` result, the \
+        first word, and a `&mut UInt64` parameter, which receives the second"
     | t => throwErrorAt t "a C function returns one or two `UInt64` words"
     let cost ← if costStx.getNumArgs == 0 then pure none
       else some <$> elabCostExp params costStx[1]

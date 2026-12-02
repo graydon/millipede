@@ -219,7 +219,7 @@ theorem extOutArg_inData {D : UInt64} {M : Nat} {f : Flat.Frame} :
   | .word _ :: as, _, _, hm, h | .bytes _ :: as, _, _, hm, h | .out _ :: as, _, _, hm, h => by
     simp only [Lin.extMemOk] at hm
     exact extOutArg_inData hm h
-  | .mem _ _ :: as, _, _, hm, h => by
+  | .mem _ _ :: as, _, _, hm, h | .wordOut _ :: as, _, _, hm, h => by
     simp only [Lin.extMemOk, Bool.and_eq_true] at hm
     exact extOutArg_inData hm.2 h
 
@@ -255,6 +255,37 @@ theorem cOut_inData_of_step {costModel : CostModel} {D : UInt64} {P : Lin.Prog} 
   obtain ⟨ins, hi', hm, -⟩ := Sel.step_fetch_inv hh hf hs
   rw [hi] at hi'; cases hi'
   exact cOut_inData hDM hm
+
+/-- The memory check of an extern call puts the 8 bytes of its second-word destination in the
+data region. -/
+theorem extHiArg_inData {D : UInt64} {M : Nat} {f : Flat.Frame} :
+    ∀ {args : List Flat.ExtArg}, Lin.extMemOk D M f args = true →
+      ∀ o, Flat.extHiArg args = some o → Lin.inDataN D M (o.eval f) 8 = true
+  | [], _, _, h => by simp [Flat.extHiArg] at h
+  | .wordOut a :: as, hm, o, h => by
+    simp only [Flat.extHiArg, Option.some.injEq] at h
+    subst h
+    simp only [Lin.extMemOk, Bool.and_eq_true] at hm
+    exact hm.1
+  | .word _ :: as, hm, o, h | .bytes _ :: as, hm, o, h | .out _ :: as, hm, o, h => by
+    simp only [Flat.extHiArg] at h
+    exact extHiArg_inData (by simpa [Lin.extMemOk] using hm) o h
+  | .mem _ _ :: as, hm, o, h | .outMem _ _ :: as, hm, o, h => by
+    simp only [Flat.extHiArg] at h
+    simp only [Lin.extMemOk, Bool.and_eq_true] at hm
+    exact extHiArg_inData hm.2 o h
+
+/-- A Lin step from a running state at an extern call checks the call's buffers, so a C call that
+Lin can take has its second-word destination in the data region. -/
+theorem cHi_inData_of_step {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle}
+    {s s₁ : Lin.State} {fn : Lin.Fn} {sym : String} {nr : Bool} {d : Nat} {args : List Flat.ExtArg}
+    {n : Nat} (hh : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
+    (hi : fn.code[s.pc]? = some (.ext sym nr d args (some n)))
+    (hs : Lin.step costModel D P oracle s = some s₁) :
+    ∀ o, Flat.extHiArg args = some o → Lin.inDataN D P.mem (o.eval s.frame) 8 = true := by
+  obtain ⟨ins, hi', hm, -⟩ := Sel.step_fetch_inv hh hf hs
+  rw [hi] at hi'; cases hi'
+  exact extHiArg_inData hm
 
 /-- The laws of the driver for the selected code of a program with C calls. Under the hypotheses
 of `CDrive.Statement`, the data region at `D` lies inside the address space, and there are a

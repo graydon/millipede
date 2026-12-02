@@ -191,6 +191,7 @@ def _root_.Millipede.EArgs.subst (substMap : Sub varTypes scopeTypes) : {ps : Li
   | _, .bufOut as => do some (.bufOut (← as.subst substMap))
   | _, .sliceOut a lo cap as =>
     do some (.sliceOut (← a.subst substMap) (← lo.subst substMap) (← cap.subst substMap) (← as.subst substMap))
+  | _, .wordOut p as => do some (.wordOut (← p.subst substMap) (← as.subst substMap))
 
 def _root_.Millipede.Carry.subst (substMap : Sub varTypes scopeTypes) : {ts : List Ty} → Carry varTypes ts → Option (Carry scopeTypes ts)
   | _, .nil => some .nil
@@ -337,8 +338,8 @@ theorem _root_.Millipede.EArgs.subst_ok {ps : List ExtParam} {as : EArgs varType
 
 theorem _root_.Millipede.EArgs.subst_fill (hσ : substMap.Inj) {ps : List ExtParam} {as : EArgs varTypes ps}
     {as' : EArgs scopeTypes ps} (h : as.subst substMap = some as') (hr : substMap.Rel env env') {env₀ : Env varTypes}
-    {env₀' : Env scopeTypes} (hr₀ : substMap.Rel env₀ env₀') (bss : List (List UInt8)) :
-    substMap.Rel (as.fill env env₀ bss) (as'.fill env' env₀' bss) := by
+    {env₀' : Env scopeTypes} (hr₀ : substMap.Rel env₀ env₀') (bss : List (List UInt8)) (hi : UInt64) :
+    substMap.Rel (as.fill env env₀ bss hi) (as'.fill env' env₀' bss hi) := by
   induction as generalizing env₀ env₀' bss <;>
     simp only [EArgs.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h <;>
     grind [EArgs.fill, Place.subst_set, Place.subst_get, Atom.subst_denote]
@@ -397,7 +398,7 @@ theorem _root_.Millipede.Exp.subst_denote {fnSigs : List FSig} {calleeSems : FEn
   case extMut ih =>
     obtain ⟨a, ha, b, hb, rfl⟩ := h
     simp only [Exp.denote, EArgs.subst_call ha hr]
-    exact ih _ _ (hσ.lift _) hb _ _ (Sub.Rel.lift (EArgs.subst_fill hσ ha hr hr _) _) _
+    exact ih _ _ (hσ.lift _) hb _ _ (Sub.Rel.lift (EArgs.subst_fill hσ ha hr hr _ _) _) _
   case mk => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Args.subst_denote ha hr]
   case read => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Place.subst_get ha hr]
   case assign ih =>
@@ -485,7 +486,7 @@ theorem _root_.Millipede.Exp.subst_safe {fnSigs : List FSig} {calleeSems : FEnv 
     obtain ⟨a, ha, b, hb, rfl⟩ := h
     simp only [Exp.safe, EArgs.subst_call ha hr] at hs ⊢
     exact ⟨(EArgs.subst_ok ha hr).2 hs.1,
-      ih _ _ (hσ.lift _) hb _ _ (Sub.Rel.lift (EArgs.subst_fill hσ ha hr hr _) _) _ hs.2⟩
+      ih _ _ (hσ.lift _) hb _ _ (Sub.Rel.lift (EArgs.subst_fill hσ ha hr hr _ _) _) _ hs.2⟩
   case mk => obtain ⟨a, ha, rfl⟩ := h; trivial
   case read => obtain ⟨a, ha, rfl⟩ := h; exact (Place.subst_ok ha hr).2 hs
   case assign ih =>

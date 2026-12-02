@@ -83,12 +83,17 @@ affected.
   fields and is written back after another `&mut` argument on the same root.
 - A slice view is refused when it is used whole other than by passing it on.
 - A place with a selector under a slice or a pair is refused, which only hand-written Core has.
-- An extern call that writes is refused unless its output buffer is exactly one mutable slice.
+- An extern call that writes is refused unless its output is exactly one mutable slice or, for a C
+  function, exactly one `&mut UInt64` parameter that receives the second result word.
 - `compile` refuses a call of a C function (`mp extern c`), because Millipede's linker resolves
   no symbol outside the program; `Compile.objectC`, which `mpc --object` runs, compiles the program to an object for
   the system linker on x64 Linux, whose run is proved sound under an assumption about what the
   system linker and the loader do. Arm64, RV64 and module-by-module compiles refuse C calls. A C function that returns two
-  words is refused by `mp extern`, because an event records one result word. A constant buffer of
+  words declares its second word as a `&mut UInt64` parameter, and the result type
+  `(UInt64 × UInt64)` is refused because Core binds one result word. The x64 selector accepts such
+  a call only when the address of the second word's place is in a preserved register and the call
+  has no output slice, and an event does not record the second word, so a trace shows a two-word
+  call's first word only. A constant buffer of
   2^64 bytes or more passed to a C function is refused, because its length must fit a word.
 - On arm64, a frame of 2,096,640 slots or more, data more than 4 GiB from the code, and a
   constant `write` buffer of 2^32 bytes or more are refused. On x64 the frame limit is 2^24 slots.

@@ -45,7 +45,7 @@ mp def tchar (c : UInt8) : Bool :=
   ('0' <= c && c <= '9') || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') ||
   c == '!' || ('#' <= c && c <= '\'') || c == '*' || c == '|' || c == '~'
 
-def histOracle : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
+def histOracle : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, [], 0⟩⟩
 
 /-- The value of a term of one byte parameter on `c`. -/
 def run (e : Exp [] [.u8] .bool) (c : Nat) : Bool := (e.denote histOracle .nil (.cons c.toUInt8 .nil) World.init).1

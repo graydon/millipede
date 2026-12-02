@@ -347,9 +347,13 @@ inductive ExtParam where
   /-- a mutable slice of bytes the callee writes, passed as a pointer and a capacity; the bytes
   land in the slice -/
   | sliceOut
+  /-- a `U64` variable that receives the second result word of a C function returning two words,
+  which it leaves in `rdx`; it is not passed to the callee -/
+  | wordOut
 deriving DecidableEq, Repr
 
-/-- An extern's signature. Every extern returns one `U64` word, and a `noreturn` extern such as
+/-- An extern's signature. Every extern returns one `U64` word, and a C function may deliver a
+second word into a `wordOut` parameter. A `noreturn` extern such as
 `exit` halts the program, so its event is the last one. An extern with `c` is a C function, and
 `c` holds what the program assumes about the function's cost and stack, while an extern without
 it is a system call. This is data. -/
@@ -718,6 +722,8 @@ inductive EArgs (varTypes : List Ty) : List ExtParam → Type 1 where
   /-- the mutable slice `a[lo..lo+cap]` of a byte array, with the obligation `lo + cap ≤ n` -/
   | sliceOut {ps : List ExtParam} {n : Nat} (a : Place varTypes (.arr .u8 n)) (lo cap : Atom varTypes .usize) :
       EArgs varTypes ps → EArgs varTypes (.sliceOut :: ps)
+  /-- the `U64` place `p` that receives the call's second result word -/
+  | wordOut {ps : List ExtParam} (p : Place varTypes .u64) : EArgs varTypes ps → EArgs varTypes (.wordOut :: ps)
 
 /-- The arguments contain no mutable slice, as for a plain `Exp.ext` call. -/
 def EArgs.noOut {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps → Bool
@@ -726,6 +732,7 @@ def EArgs.noOut {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes p
   | _, .bufIn _ as => as.noOut
   | _, .bufOut as => as.noOut
   | _, .sliceOut _ _ _ _ => false
+  | _, .wordOut _ _ => false
 
 /-- The loop-carried variables of `Exp.loop` are the outer binders, of types `ts` in order, that
 a loop body may write, each as a whole variable. In the value semantics the body hands back their

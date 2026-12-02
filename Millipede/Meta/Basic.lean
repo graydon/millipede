@@ -227,12 +227,15 @@ def tyList (ts : List STy) : Expr :=
 reads, `Bytes` or `&[U8]`, is a string literal or a shared slice `&a[lo...<hi]` of a byte array. A
 one-byte buffer the callee writes, `OutByte`, takes no argument at call sites, and the call's
 value is the byte read or `2^64 - 1`. A mutable byte slice the callee writes, `&mut [U8]`, takes
-the argument `&mut a[lo...<hi]`, and the call's value is the raw result word. -/
+the argument `&mut a[lo...<hi]`, and the call's value is the raw result word. A C function that
+returns two words, `&mut UInt64`, takes the argument `&mut x` for a mutable `UInt64` place `x`, which
+receives the second word while the call's value is the first. -/
 inductive EPTy where
   | word
   | bytes
   | outByte
   | sliceOut
+  | wordOut
 deriving BEq, Repr, Inhabited
 
 /-- Parameter modes at the surface, which are owned, `&T` and `&mut T`. -/

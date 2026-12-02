@@ -145,7 +145,7 @@ condition 8 times and runs the body 7 times, far below the static bound of 100 i
 def costModel1 : CostModel := ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, .std⟩
 
 /-- An oracle that answers `0` to everything. -/
-def oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+def oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
 
 example : (sumWhile.exec oracle0 .nil costModel1 .nil .copy .nil World.init).steps = 2 + 8 * 3 + 7 * 6 + 2 := by
   decide +kernel

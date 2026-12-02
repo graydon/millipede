@@ -47,7 +47,8 @@ theorem extRun_swap {oracle oracle' : Oracle} {sym : String} {nr : Bool} {args :
   subst hh
   rename_i e₀ ew b
   unfold Flat.extRun
-  cases b <;> cases nr <;> rcases Flat.extOutArg args with _ | ⟨a, l⟩ <;> simp [World.call, World.ask, ho]
+  cases b <;> cases nr <;> rcases Flat.extOutArg args with _ | ⟨a, l⟩ <;>
+    rcases Flat.extHiArg args with _ | a2 <;> simp [World.call, World.ask, ho]
 
 /-- Lin state `s` of program `P` is about to make an extern call from a running world. -/
 def ExtAt (P : Lin.Prog) (s : Lin.State) : Prop :=
@@ -176,8 +177,8 @@ theorem extRun_world {oracle : Oracle} {sym : String} {nr : Bool} {args : List E
     {hp : Heap} {w : World} (hw : w.halted = false) :
     ∃ e, (Flat.extRun oracle sym nr args f hp w).2.2 = ⟨w.events ++ [e], nr⟩ ∧ e.sym = sym := by
   cases w; simp only at hw; subst hw
-  unfold Flat.extRun
-  cases nr <;> rcases Flat.extOutArg args with _ | ⟨a, l⟩ <;> simp [World.call, World.ask, Call.event]
+  rw [Flat.extRun_world_eq]
+  cases nr <;> simp [World.call, Call.event]
 
 /-- A Lin step from a running world leaves the events as they were or, at an extern call, appends
 one event of the call's symbol. -/
@@ -242,10 +243,8 @@ theorem step_cCall_world {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {or
   split at h
   · simp only [Lin.exec, Option.some.injEq] at h
     subst h
-    simp only [Flat.extRun, cCallOf]
-    split
-    · simp only [World.call, hw]; cases x.noreturn <;> exact ⟨_, rfl⟩
-    · simp only [World.ask, hw]; cases x.noreturn <;> exact ⟨_, rfl⟩
+    simp only [Flat.extRun_world_eq, cCallOf]
+    simp only [World.call, hw]; cases x.noreturn <;> exact ⟨_, rfl⟩
   · cases h
 
 /-! ## The steps of a run in which the C code answers -/
@@ -334,7 +333,7 @@ answer of that step's oracle. Only one step of the run makes an extern call at e
 history (`CRunData.ext_unique`). -/
 noncomputable def env : Oracle :=
   ⟨fun h c => if hx : ∃ i, ExtAt R.P (R.run i) ∧ (R.W i).events = h then
-    (R.ans (Classical.choose hx)).answer (R.run (Classical.choose hx)).world.events c else ⟨0, []⟩⟩
+    (R.ans (Classical.choose hx)).answer (R.run (Classical.choose hx)).world.events c else ⟨0, [], 0⟩⟩
 
 end CRunData
 

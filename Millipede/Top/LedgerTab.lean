@@ -221,6 +221,6 @@ theorem Ledger.Facts.ofT_eq {T : FnTable} {p : Program} (h : p.Coh T) (t : Targe
     Ledger.Facts.ofT T p t = Ledger.Facts.of p t := by
   simp only [Ledger.Facts.ofT, Ledger.Facts.of, Flat.memBytesT_eq h, Program.externsT_eq h, Program.stackBytesT_eq h,
     Program.cExtsT_eq h,
-    Program.stepCostT_eq h _ ⟨fun _ _ => ⟨0, []⟩⟩]
+    Program.stepCostT_eq h _ ⟨fun _ _ => ⟨0, [], 0⟩⟩]
 
 end Millipede

@@ -266,6 +266,7 @@ def EArgs.dep {varTypes : List Ty} : {ps : List ExtParam} → EArgs varTypes ps 
   | _, .bufIn (.slice a lo len) as => max (max a.dep (max lo.dep len.dep)) as.dep
   | _, .bufOut as => as.dep
   | _, .sliceOut a lo cap as => max (max a.dep (max lo.dep cap.dep)) as.dep
+  | _, .wordOut p as => max p.dep as.dep
 
 /-- Uses extern arguments, as `EArgs.use` does. -/
 def EArgs.useF {varTypes : List Ty} (cur : Nat) : {ps : List ExtParam} → St → EArgs varTypes ps →
@@ -280,6 +281,7 @@ def EArgs.useF {varTypes : List Ty} (cur : Nat) : {ps : List ExtParam} → St �
   | _, st, .sliceOut a lo cap as => do
     let st ← lo.useF cur st; let st ← cap.useF cur st; let st ← a.accessF cur st .write
     EArgs.useF cur st as
+  | _, st, .wordOut p as => do let st ← p.accessF cur st .write; EArgs.useF cur st as
 
 /-- The largest `Atom.dep` of the atoms of call arguments and of the index atoms of their
 places. -/

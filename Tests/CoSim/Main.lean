@@ -435,9 +435,9 @@ def stdinOracle (inp : List UInt8) (base : Nat) : Oracle :=
         (fun a e => a + e.result.toNat) 0
       let cap := c.outCaps.headD 0
       let bs := (inp.drop used).take cap
-      ⟨UInt64.ofNat bs.length, [bs]⟩
-    else if c.sym = "read" then ⟨0xFFFFFFFFFFFFFFF7, []⟩
-    else ⟨0, []⟩⟩
+      ⟨UInt64.ofNat bs.length, [bs], 0⟩
+    else if c.sym = "read" then ⟨0xFFFFFFFFFFFFFFF7, [], 0⟩
+    else ⟨0, [], 0⟩⟩
 
 /-- The number of bytes of standard input that the `read` events of a world consumed. -/
 def consumed (evs : List Event) : Nat :=

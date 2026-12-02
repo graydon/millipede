@@ -196,12 +196,14 @@ def EArgs.okA (A : AEnv varTypes) : {ps : List ExtParam} → EArgs varTypes ps �
   | _, .bufOut as => EArgs.okA A as
   | _, .sliceOut (n := n) a lo cap as =>
     Place.okA A a && (A.atomW lo).hi + (A.atomW cap).hi ≤ n && EArgs.okA A as
+  | _, .wordOut p as => Place.okA A p && EArgs.okA A as
 
 /-- The roots of the slices an extern writes. -/
 def EArgs.outRoots : {ps : List ExtParam} → EArgs varTypes ps → List Nat
   | _, .nil => []
   | _, .word _ as | _, .bufIn _ as | _, .bufOut as => EArgs.outRoots as
   | _, .sliceOut a _ _ as => a.root :: EArgs.outRoots as
+  | _, .wordOut p as => p.root :: EArgs.outRoots as
 
 /-- The roots of the `&mut` arguments of a call. -/
 def RArgs.mutRoots : {ps os : List Ty} → RArgs varTypes ps os → List Nat

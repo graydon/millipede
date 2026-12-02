@@ -35,11 +35,12 @@ theorem extRun_keep {sym : String} {nr : Bool} {args : List Flat.ExtArg}
     (hs : Sel.ExtShape sym nr args) (D : UInt64) (M : Nat) (oracle : Oracle) (f : Frame) (h : Heap)
     (w : World) (hm : Lin.extMemOk D M f args = true) :
     HKeep D M h (Flat.extRun oracle sym nr args f h w).2.1 := by
-  have hnone : Flat.extOutArg args = none → HKeep D M h (Flat.extRun oracle sym nr args f h w).2.1 :=
-    fun hn _ _ => by rw [Flat.extRun_none hn]
+  have hnone : Flat.extOutArg args = none → Flat.extHiArg args = none →
+      HKeep D M h (Flat.extRun oracle sym nr args f h w).2.1 :=
+    fun hn hh _ _ => by rw [Flat.extRun_none hn hh]
   rcases hs with ⟨o, -, -, rfl⟩ | ⟨o, bs, -, -, rfl⟩ | ⟨o, p, l, -, -, rfl⟩ | ⟨o, -, -, rfl⟩ |
     ⟨o, p, l, -, -, rfl⟩
-  any_goals exact hnone rfl
+  any_goals exact hnone rfl rfl
   simp only [Lin.extMemOk, Bool.and_true] at hm
   intro y hy
   simp only [Flat.extRun, Flat.extOutArg, Flat.extCaps]

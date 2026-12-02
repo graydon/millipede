@@ -67,6 +67,8 @@ inductive EArg where
   | outByte
   | slice (p : SPlace)
   | sliceOut (p : SPlace)
+  /-- a mutable `UInt64` place that receives a C function's second result word -/
+  | wordOut (p : SPlace)
 deriving Inhabited
 
 /-- The syntax of a place. -/
@@ -191,7 +193,7 @@ partial def AExp.dataTerms : AExp → List Expr
   | _ => []
 where
   slices : EArg → List Expr
-    | .slice p | .sliceOut p => place p
+    | .slice p | .sliceOut p | .wordOut p => place p
     | _ => []
   place : SPlace → List Expr
     | .field p l _ _ _ => l :: place p
@@ -224,7 +226,8 @@ partial def AExp.writes : AExp → List Name
   | .match_ _ _ _ _ e eE a eO => eE.writes.filter (· != e) ++ eO.writes.filter (· != a)
   | .case _ _ _ _ _ _ y _ eP z eQ => eP.writes.filter (· != y) ++ eQ.writes.filter (· != z)
   | .extMut _ _ args y k =>
-    args.filterMap (fun | .sliceOut p => some p.root | _ => none) ++ k.writes.filter (· != y)
+    args.filterMap (fun | .sliceOut p | .wordOut p => some p.root | _ => none) ++
+      k.writes.filter (· != y)
   | .assign _ p _ _ k | .put _ p _ _ k => p.root :: k.writes
   | .take _ p _ y _ _ k => p.root :: k.writes.filter (· != y)
   | .borrow _ excl p _ r _ body _ y k =>
@@ -242,7 +245,7 @@ def SAtom.vars : SAtom → List Name
 are words, while the place itself is not moved. -/
 def EArg.vars : EArg → List Name
   | .word a => a.vars
-  | .slice p | .sliceOut p => p.atoms.flatMap (·.vars)
+  | .slice p | .sliceOut p | .wordOut p => p.atoms.flatMap (·.vars)
   | _ => []
 
 /-- The variables bound outside `e` that `e` uses as an atom, with repetitions. An atom of linear
@@ -479,6 +482,7 @@ def stEArgs (st : List NB) : List EArg → ChkM (List NB)
   | .sliceOut (.range q lo len _) :: as => do
     let st ← stUseAtoms st [lo, len]
     stEArgs (← stPlace st q .write) as
+  | .wordOut p :: as => do stEArgs (← stPlace st p .write) as
   | .slice p :: _ | .sliceOut p :: _ => throw (p.ref, "an extern's slice argument is `a[lo...<hi]`")
   | _ :: as => stEArgs st as
 

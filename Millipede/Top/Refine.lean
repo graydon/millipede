@@ -37,8 +37,8 @@ namespace Millipede
 def callEvents (as : List (Call × Reply)) : List Event := as.map fun a => a.1.event a.2
 
 /-- The event of a call that does not return, which `World.call` records with the reply
-`⟨0, []⟩`. -/
-def stopEvent (c : Call) : Event := c.event ⟨0, []⟩
+`⟨0, [], 0⟩`. -/
+def stopEvent (c : Call) : Event := c.event ⟨0, [], 0⟩
 
 @[simp] theorem callEvents_nil : callEvents [] = [] := rfl
 

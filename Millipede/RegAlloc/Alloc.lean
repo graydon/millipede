@@ -61,6 +61,7 @@ def extSlots : ExtArg → List Nat
   | .word a => opSlots a
   | .mem a n => opSlots a ++ opSlots n
   | .outMem a c => opSlots a ++ opSlots c
+  | .wordOut a => opSlots a
   | _ => []
 
 /-- The union of two strictly increasing lists, with their total length as fuel. -/
@@ -184,6 +185,7 @@ def renExt (M : List (Nat × Nat)) : ExtArg → ExtArg
   | .word a => .word (ren M a)
   | .mem a n => .mem (ren M a) (ren M n)
   | .outMem a c => .outMem (ren M a) (ren M c)
+  | .wordOut a => .wordOut (ren M a)
   | a => a
 
 /-- Whether `ins` is a one-byte `read` whose buffer is its destination slot. -/

@@ -317,7 +317,7 @@ def Exp.exec (oracle : Oracle) (calleeSems : FEnv fnSigs) (costModel : CostModel
   | _, _, hb, .extMut sig args k, env, w =>
     let r := w.ask oracle (sig.call args env) sig.noreturn
     let rk := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons r.1.result
-      (args.fill env env (fitOut (sig.call args env).outCaps r.1.bytesOut))) r.2
+      (args.fill env env (fitOut (sig.call args env).outCaps r.1.bytesOut) r.1.result2)) r.2
     ⟨rk.val, rk.world, costModel.ext + args.cost costModel + rk.steps⟩
   | _, _, hb, .mk (ps := ps) (t := t) c args, env, w =>
     ⟨c.build (args.denote env), w, costModel.ctor + hb.mkW ps t * costModel.word⟩

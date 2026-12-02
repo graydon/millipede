@@ -132,6 +132,7 @@ def extMemOk (D : UInt64) (M : Nat) (fr : Frame) : List ExtArg → Bool
   | [] => true
   | .mem a n :: as => inDataN D M (a.eval fr) (n.eval fr).toNat && extMemOk D M fr as
   | .outMem a n :: as => inDataN D M (a.eval fr) (n.eval fr).toNat && extMemOk D M fr as
+  | .wordOut a :: as => inDataN D M (a.eval fr) 8 && extMemOk D M fr as
   | _ :: as => extMemOk D M fr as
 
 /-- The memory access of instruction `i`, if any, lies in the data region `[D, D + M)`, in frame

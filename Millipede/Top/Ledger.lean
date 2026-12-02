@@ -257,7 +257,7 @@ structure Ledger.Facts where
 answering 0. -/
 def Ledger.Facts.of (p : Program) (t : Target) : Ledger.Facts :=
   let L := LedgerTarget.of t
-  let oracle0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+  let oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
   { externs := p.externs, memBytes := p.memBytes,
     stack := p.stackBytes L.phi, cost0 := p.stepCost 0 oracle0 L.kappa,
     cost1 := p.stepCost 1 oracle0 L.kappa, cExts := p.cExts }
