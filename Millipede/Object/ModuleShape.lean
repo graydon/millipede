@@ -219,7 +219,7 @@ theorem all2_noRet {F : Nat → Instr → Instr → Bool} (hF : ∀ k a, F k a .
 /-- A statement in table form linearizes to code without `ret`. -/
 theorem linT_noRet : ∀ (st : Flat.Tab.Stmt) (pc : Nat), Instr.ret ∉ Lin.linT st pc
   | .skip, _ | .mov .., _ | .bin .., _ | .load .., _ | .store .., _ | .call .., _ | .ext .., _
-  | .tick _, _ | .base _, _ => by simp [Lin.linT]
+  | .tick _, _ | .base _, _ | .block _, _ => by simp [Lin.linT]
   | .seq a b, pc => by
     simp only [Lin.linT, List.mem_append, not_or]; exact ⟨linT_noRet a _, linT_noRet b _⟩
   | .ite _ t e, pc => by
@@ -277,7 +277,7 @@ theorem ModRun.top_noRet {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {
     (hj : ps.p[s.fns.length]? = some fn) : NoRet fn := by
   have F := PassFacts.of M.passes
   obtain ⟨⟨m, fr, mf⟩, htp⟩ := Option.isSome_iff_exists.1 ht
-  have h₀ : s.lin[s.fns.length]? = some ⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], []⟩ := by
+  have h₀ : s.lin[s.fns.length]? = some ⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], [], 0⟩ := by
     simp [Src.lin, htp]
   refine F.keeps NoRet (fun _ => idOpsFn_noRet) (fun _ _ _ _ => branchFnOk_noRet)
     (fun c _ _ => fnWith_noRet c) (fun _ _ _ _ _ => allocFnOk_noRet) h₀ ?_ hj

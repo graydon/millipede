@@ -152,6 +152,7 @@ def instrOk (rl : Nat → Nat) (maps : Array (Array LocMap)) (i pc : Nat) (ret r
       defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
   | .tick t, .tick t' => t == t' && sub (mapOf maps i (pc + 1)) (mapOf maps i pc)
   | .base x, .base x' => defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
+  | .block x, .block x' => defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
   | _, _ => false
 
 /-- `f k a b` for the elements of two lists of equal length, with the first at index `k`. -/
@@ -161,9 +162,9 @@ def all2 {α β : Type} (f : Nat → α → β → Bool) : Nat → List α → L
   | _, _, _ => false
 
 /-- The check of one function, which requires the same number of instructions and of returned
-words and every instruction checked, where function `g` of the source returns `rl g` words. -/
+words, the same block size and every instruction checked, where function `g` of the source returns `rl g` words. -/
 def fnOk (rl : Nat → Nat) (maps : Array (Array LocMap)) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
-  fn.ret.length == fn'.ret.length &&
+  fn.data == fn'.data && fn.ret.length == fn'.ret.length &&
     all2 (fun pc ins ins' => instrOk rl maps i pc fn.ret fn'.ret ins ins') 0 fn.code fn'.code
 
 /-! ## Well-formedness, decided -/
@@ -194,6 +195,7 @@ def instrWf (fa : Nat → Option Lin.Fn) (i fr len : Nat) : Instr → Bool
       | _ => true
   | .tick _ => true
   | .base x => decide (x < fr)
+  | .block x => decide (x < fr)
 
 /-- `Lin.Prog.Wf`, decided. -/
 def wfCheck (P : Prog) : Bool :=

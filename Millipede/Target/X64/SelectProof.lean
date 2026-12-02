@@ -1340,8 +1340,11 @@ theorem resolveAt_lea_sym {refAddr : Asm.Ref → Option UInt64} {D : UInt64}
 
 theorem fnOk_iff {k c : Nat} {fn : Lin.Fn} :
     (selector k c mb lvo pl ms (P := Ps)).fnOk fn = true ↔
-      (fn.frame < 2 ^ 24 ∧ fn.ret.length ≤ 8) ∧ KC k c ∧ (c = 0 ∨ fn.ret.length ≤ 5) := by
-  simp [selector, fnOk, and_assoc]
+      (fn.frame < 2 ^ 24 ∧ fn.ret.length ≤ 8) ∧ KC k c ∧ (c = 0 ∨ fn.ret.length ≤ 5) ∧ fn.data = 0 := by
+  simp only [selector, fnOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.or_eq_true]
+  constructor
+  · intro h; exact ⟨⟨h.1.1.1.1.1, h.1.1.1.1.2⟩, ⟨h.1.1.2, h.1.2⟩, h.2, h.1.1.1.2⟩
+  · intro h; exact ⟨⟨⟨⟨⟨h.1.1, h.1.2⟩, h.2.2.2⟩, h.2.1.1⟩, h.2.1.2⟩, h.2.2.1⟩
 
 /-- A selection on platform `pl` is the shared driver's selection with the selector on `pl`. -/
 theorem select_okP {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A) :

@@ -820,7 +820,7 @@ theorem sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws
     (s' := { s with pc := s.pc + 1, frame := s.frame.set x v, mem := h', world := w' })
     hM hi hclob hblk S.sp S.frame
     (by rw [hpc2, hpc, hb, Asm.seqSize_append, UInt64.ofNat_add, UInt64.add_assoc])
-    (S.regOk hM.regOk) (hw2.trans hw) hh rfl rfl rfl
+    (S.regOk hM.regOk) (hw2.trans hw) hh rfl rfl rfl rfl
     (fun y hy hk => by
       by_cases hyx : y = x
       · subst hyx; simp only [Flat.Frame.set, ite_true]; exact hx2
@@ -867,12 +867,12 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     (hK : ∀ z, z < C.k + C.c → z ≠ x → (z < C.k ∨ C.kill ins z = false) →
       O.get t.regs (O.preg z) = O.get m.regs (O.preg z))
     {v : UInt64} {h' : Flat.Heap} {w' : World}
-    (he : (Lin.exec costModel (C.base symTab) oracle fn ins s).getD s =
+    (he : (Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s =
       { s with pc := s.pc + 1, frame := s.frame.set x v, mem := h', world := w' })
     (hD : DataOk C P symTab lo t.mem h') (hOk : O.Ok t)
     (hw : t.world = w') (hh : w'.halted = false) (hv : O.get t.regs r = v) :
     ∃ m', (M abi).run oracle (m, c) (n + post.length) = some (m', c + (n + post.length)) ∧
-      (∃ s'', (C.flex P).R ((Lin.exec costModel (C.base symTab) oracle fn ins s).getD s) s'' ∧
+      (∃ s'', (C.flex P).R ((Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s) s'' ∧
         MatchAt C P AP symTab lo N s'' m' fn f a j) ∧
       RunAll abi oracle (SpWin w m) (m, c) (n + post.length) := by
   rw [he]
@@ -993,7 +993,7 @@ theorem sim_sys (hO : O.Laws abi C D cnt) (hl : asm.Laws) (hil : A.isa.Laws) {or
     (hv : O.get t.regs r = v) :
     ∃ m', (M abi).run oracle (m, c) (n + (O.st x r).length) =
         some (m', c + (n + (O.st x r).length)) ∧
-      (∃ s'', (C.flex P).R ((Lin.exec costModel (C.base symTab) oracle fn (.ext sym nr x args) s).getD s) s'' ∧
+      (∃ s'', (C.flex P).R ((Lin.exec costModel (C.base symTab) oracle P fn (.ext sym nr x args) s).getD s) s'' ∧
         MatchAt C P AP symTab lo N s'' m' fn f a j) ∧
       RunAll abi oracle (SpWin w m) (m, c) (n + (O.st x r).length) :=
   sim_setK hO hl hil hM hok hblk hi hx (fun y h => by simpa [RegAlloc.Live.defs] using h) hclob
@@ -1219,7 +1219,9 @@ theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl 
   obtain ⟨hx, ho, hml, -⟩ := hC.wf
   obtain ⟨Dm, hDm, hDlo, hDR⟩ := hM.data
   have hb : (p.eval s.frame - C.base symTab).toNat + (l.eval s.frame).toNat ≤ P.mem :=
-    sub_toNat_le (by simpa [Lin.Instr.memOk, Lin.extMemOk, Lin.inDataN] using hmo)
+    sub_toNat_le (by
+      have h := hM.blocks.extMemOk (by simpa [Lin.Instr.memOk] using hmo)
+      simp only [Lin.extInData, Lin.inDataN, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1)
   obtain ⟨t, S1, hpc1, hT, hm1, hw1, hn1, ha0, ha1, ha2, hK1⟩ :=
     hE.mem_pre (w := O.sysWin) hO hl hil (oracle := oracle) hM hC.sel.ok (ho o (by simp)) (hml p l (by simp)) hDm hmv hC.code c
   obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_write hsel hT hQ hwin hn1
@@ -1257,7 +1259,9 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
   obtain ⟨hx, ho, -, hml⟩ := hC.wf
   obtain ⟨Dm, hDm, hDlo, hDR⟩ := hM.data
   have hb : (p.eval s.frame - C.base symTab).toNat + (l.eval s.frame).toNat ≤ P.mem :=
-    sub_toNat_le (by simpa [Lin.Instr.memOk, Lin.extMemOk, Lin.inDataN] using hmo)
+    sub_toNat_le (by
+      have h := hM.blocks.extMemOk (by simpa [Lin.Instr.memOk] using hmo)
+      simp only [Lin.extInData, Lin.inDataN, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1)
   obtain ⟨t, S1, hpc1, hT, hm1, hw1, hn1, ha0, ha1, ha2, hK1⟩ :=
     hE.mem_pre (w := O.sysWin) hO hl hil (oracle := oracle) hM hC.sel.ok (ho o (by simp)) (hml p l (by simp)) hDm hmv hC.code c
   generalize hq : s.world.ask oracle ⟨"read", [o.eval s.frame], [], [(l.eval s.frame).toNat]⟩ false = q

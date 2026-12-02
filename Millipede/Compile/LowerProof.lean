@@ -30,6 +30,8 @@ This module holds the byte-level facts that the memory refinement uses:
 
 namespace Millipede.Flat
 
+variable {bl : Blocks}
+
 /-! ## Facts about `exec` -/
 
 theorem exec_halted (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty} {hb : Hb} (e : Exp [] varTypes t)
@@ -234,7 +236,7 @@ structure CallHook where
 slot, when that statement is a call of a callee that `hooks` hooks. -/
 def hookAt (hooks : Callee → Option CallHook) (s : State) : Option (CallHook × List Operand × Nat) :=
   match s.cur with
-  | .call name fr mem body ret args d => (hooks ⟨name, fr, mem, body, ret⟩).map fun hk => (hk, args, d)
+  | .call name fr mem body ret args d _ => (hooks ⟨name, fr, mem, body, ret⟩).map fun hk => (hk, args, d)
   | _ => none
 
 /-- The hooked call `hk` with argument operands `args` and destination `d` from state `s`, in one
@@ -298,7 +300,7 @@ def RunSetting.Unhooked (run : RunSetting) : Prop := ∀ c, run.callHook c = non
 state whose statement is not a call. -/
 def NoHook (run : RunSetting) (s : State) : Prop :=
   match s.cur with
-  | .call name fr mem body ret _ _ => run.callHook ⟨name, fr, mem, body, ret⟩ = none
+  | .call name fr mem body ret _ _ _ => run.callHook ⟨name, fr, mem, body, ret⟩ = none
   | _ => True
 
 /-- `s'` is reachable from `s` with the data region at `run.span.base`, and every state of the run
@@ -508,8 +510,8 @@ end ReachL
 the world nor the clock and accessing memory only in the span `run.span`. -/
 def Reaches (run : RunSetting) (st : Stmt) (f : Frame) (h : Heap) (f' : Frame)
     (h' : Heap) : Prop :=
-  ∀ (k : List Kont) (w : World) (c : Nat), w.halted = false →
-    ReachL run ⟨st, k, f, h, w, c⟩ ⟨.skip, k, f', h', w, c⟩
+  ∀ {bl : Blocks} (k : List Kont) (w : World) (c : Nat), w.halted = false →
+    ReachL run ⟨st, k, f, h, w, c, bl⟩ ⟨.skip, k, f', h', w, c, bl⟩
 
 /-- Scratch code runs: it reaches `f'` and `h'` and keeps every frame slot from `FR` on, where the
 slot-resident variables live. -/

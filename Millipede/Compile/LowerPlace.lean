@@ -1461,7 +1461,7 @@ theorem msound_read_field {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {
     {shape : FrameShape} {d : Nat} {env : Env varTypes} {k : List Kont}
     {f : Frame} {h : Heap} {w : World} {c : Nat} (hsf : p.slotField shape.locations = some (K, nw))
     (H : MHyp run (.read p) tm shape d env f h w) :
-    MSim run ⟨lowerM (.read p) tm (shape.code d), k, f, h, w, c⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+    MSim run ⟨lowerM (.read p) tm (shape.code d), k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) ((Exp.read p).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨s, m, l, o, kk, nn, rfl, hρ, ho, h8, hts, rfl, rfl⟩ := Place.slotField_some hsf
   obtain ⟨hfit, -, hnn, -, -, hwf⟩ := field_words m l H.sl.rel hρ H.lawful.2 ho h8 hts
@@ -1578,7 +1578,7 @@ theorem msound_assign_slot {varTypes : List Ty} {t u : Ty} (m : Mem t varTypes) 
     (H : MHyp run (.assign (.var m) a k) tm shape d env f h w) :
     MSim run ⟨.seq (.tick (.mem (Place.var m).depth (width t)))
         (.seq (atomSlots a shape.locations x (shape.locations.getD m.idx default).nw)
-        (lowerM k tm (shape.code d))), kk, f, h, w, c⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable)
+        (lowerM k tm (shape.code d))), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable)
       ((Exp.assign (.var m) a k).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   have hs := H.safe
   simp only [Exp.safe] at hs
@@ -1617,7 +1617,7 @@ theorem msound_assign_field {varTypes : List Ty} {t u : Ty} (p : Place varTypes 
     (hsf : p.slotField shape.locations = some (K, nw))
     (H : MHyp run (.assign p a k) tm shape d env f h w) :
     MSim run ⟨.seq (.tick (.mem p.depth (width t)))
-        (.seq (atomSlotsS a shape.locations K (min t.slotN nw)) (lowerM k tm (shape.code d))), kk, f, h, w, c⟩ kk
+        (.seq (atomSlotsS a shape.locations K (min t.slotN nw)) (lowerM k tm (shape.code d))), kk, f, h, w, c, Blocks.any⟩ kk
       (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable)
       ((Exp.assign p a k).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨s, m, l, o, k0, nn, rfl, hρ, ho, h8, hts, rfl, rfl⟩ := Place.slotField_some hsf

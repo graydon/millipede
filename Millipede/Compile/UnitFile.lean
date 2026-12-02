@@ -9,7 +9,7 @@ public import Millipede.Compile.Unit
 
 `UnitFile.write u` encodes a compilation unit as bytes, and `UnitFile.read` decodes them, refusing
 with a message every input that is not the encoding of a unit. A file starts with the four bytes
-`MPU\0` and the format's version, which is 8, and holds the unit's fields in the order of their
+`MPU\0` and the format's version, which is 9, and holds the unit's fields in the order of their
 declarations with nothing after them.
 
 Every field is a sequence of bytes built from five encodings. A natural number is written in LEB128,
@@ -304,6 +304,7 @@ def encStmt : Tab.Stmt → List UInt8 → List UInt8
     encNat 9 (encStr sym (encBool nr (encNat x (encList encExtArg args (encNat (natOfOpt c) r)))))
   | .tick t, r => encNat 10 (encTick t r)
   | .base x, r => encNat 11 (encNat x r)
+  | .block x, r => encNat 12 (encNat x r)
 
 /-- Reads a statement nested at most `f` deep. -/
 def decStmt : Nat → Dec Tab.Stmt
@@ -329,6 +330,7 @@ def decStmt : Nat → Dec Tab.Stmt
         Dec.pure (.ext sym nr x args (optOfNat c))
     | 10 => Dec.bind decTick fun t => Dec.pure (.tick t)
     | 11 => Dec.bind decNat fun x => Dec.pure (.base x)
+    | 12 => Dec.bind decNat fun x => Dec.pure (.block x)
     | _ => Dec.fail "bad statement"
 
 theorem decStmt_encStmt (s : Tab.Stmt) :
@@ -385,18 +387,18 @@ def decTop : Dec Tab.Stmt := Dec.bind decNat decStmt
 theorem decTop_encTop (s : Tab.Stmt) (r : List UInt8) : decTop (encTop s r) = .ok (s, r) := by
   simp [decTop, encTop, Dec.bind, decNat_encNat, decStmt_encStmt s _ r (Nat.le_refl _)]
 
-/-- A function of the table: its name, frame, memory need, body, return operands and argument
-words. -/
+/-- A function of the table: its name, frame, memory need, body, return operands, argument words
+and block size. -/
 def encFn (fn : Tab.Fn) (r : List UInt8) : List UInt8 :=
   encStr fn.name (encNat fn.frame (encNat fn.mem (encTop fn.body (encList encOperand fn.ret
-    (encNat fn.words r)))))
+    (encNat fn.words (encNat fn.data r))))))
 
 /-- Reads a function of the table. -/
 def decFn : Dec Tab.Fn :=
   Dec.bind decStr fun name => Dec.bind decNat fun frame => Dec.bind decNat fun mem =>
   Dec.bind decTop fun body =>
   Dec.bind (decList decOperand) fun ret => Dec.bind decNat fun words =>
-  Dec.pure { name, frame, mem, body, ret, words }
+  Dec.bind decNat fun data => Dec.pure { name, frame, mem, body, ret, words, data }
 
 theorem decFn_encFn (fn : Tab.Fn) (r : List UInt8) : decFn (encFn fn r) = .ok (fn, r) := by
   simp [decFn, encFn, Dec.bind, decStr_encStr, decNat_encNat, decTop_encTop,
@@ -573,7 +575,7 @@ theorem decUnit_encUnit (u : CompUnit) (r : List UInt8) : decUnit (encUnit u r) 
 def magic : List UInt8 := [0x4D, 0x50, 0x55, 0x00]
 
 /-- The version of the format that `write` writes and `read` reads. -/
-def version : Nat := 8
+def version : Nat := 9
 
 /-- The unit file of `u`. -/
 def write (u : CompUnit) : List UInt8 := magic ++ encNat version (encUnit u [])
@@ -960,6 +962,7 @@ def fStmt : Nat → FDec Tab.Stmt
         FDec.pure (.ext sym nr x args (optOfNat c))
     | 10 => FDec.bind fTick fun t => FDec.pure (.tick t)
     | 11 => FDec.bind fNat fun x => FDec.pure (.base x)
+    | 12 => FDec.bind fNat fun x => FDec.pure (.block x)
     | _ => FDec.fail "bad statement"
 
 theorem reads_stmt : ∀ f, Reads (decStmt f) (fStmt f)
@@ -989,7 +992,8 @@ theorem reads_stmt : ∀ f, Reads (decStmt f) (fStmt f)
       Reads.bind reads_nat fun c => Reads.pure _
     | 10 => exact Reads.bind reads_tick fun t => Reads.pure _
     | 11 => exact Reads.bind reads_nat fun x => Reads.pure _
-    | _ + 12 => exact Reads.fail _
+    | 12 => exact Reads.bind reads_nat fun x => Reads.pure _
+    | _ + 13 => exact Reads.fail _
 
 
 /-- Reads a statement with the depth before it. -/
@@ -1002,12 +1006,13 @@ def fFn : FDec Tab.Fn :=
   FDec.bind fStr fun name => FDec.bind fNat fun frame => FDec.bind fNat fun mem =>
   FDec.bind fTop fun body =>
   FDec.bind (fList fOperand) fun ret => FDec.bind fNat fun words =>
-  FDec.pure { name, frame, mem, body, ret, words }
+  FDec.bind fNat fun data => FDec.pure { name, frame, mem, body, ret, words, data }
 
 theorem reads_fn : Reads decFn fFn :=
   Reads.bind reads_str fun _ => Reads.bind reads_nat fun _ => Reads.bind reads_nat fun _ =>
   Reads.bind reads_top fun _ =>
-  Reads.bind (reads_list reads_operand) fun _ => Reads.bind reads_nat fun _ => Reads.pure _
+  Reads.bind (reads_list reads_operand) fun _ => Reads.bind reads_nat fun _ =>
+  Reads.bind reads_nat fun _ => Reads.pure _
 
 /-- Reads a program in table form. -/
 def fTab : FDec Tab.Prog :=

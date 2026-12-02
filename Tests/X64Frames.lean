@@ -29,10 +29,10 @@ open Millipede
 /-- A chain of `n` calls through functions of `F` slots. -/
 def chain (n F : Nat) : Lin.Prog where
   funs := (List.range n).map (fun i =>
-      if i = 0 then ⟨"f0", F, [.bin .add 1 (.slot 0) (.imm 1), .ret], [.slot 1]⟩
+      if i = 0 then ⟨"f0", F, [.bin .add 1 (.slot 0) (.imm 1), .ret], [.slot 1], 0⟩
       else ⟨s!"f{i}", F, [.bin .add 1 (.slot 0) (.imm 1), .call (i - 1) [.slot 1, .slot 0] 2, .ret],
-        [.slot 2]⟩) ++
-    [⟨"main", F, [.call (n - 1) [.imm 0] 1, .ext "exit" true 2 [.word (.slot 1)]], []⟩]
+        [.slot 2], 0⟩) ++
+    [⟨"main", F, [.call (n - 1) [.imm 0] 1, .ext "exit" true 2 [.word (.slot 1)]], [], 0⟩]
   main := n
   mem := 0
 

@@ -302,7 +302,7 @@ structure CmpAs {O : Ops A} (B : BrOps A O.Reg) (D : Selector A)
   sel : ∀ i pc fn, D.instr P i pc fn ins = B.jcmpBlock (jumps && jumpSilent fn.code pc l) cs l
   cnt : ∀ i pc fn, cnt P i pc fn ins =
     if jumps && jumpSilent fn.code pc l then 0 else ((B.jcmpIs l cs).getD []).length
-  exec : ∀ costModel D oracle fn s, Lin.exec costModel D oracle fn ins s = Lin.exec costModel D oracle fn (.jcmp cs l) s
+  exec : ∀ costModel D oracle Q fn s, Lin.exec costModel D oracle Q fn ins s = Lin.exec costModel D oracle Q fn (.jcmp cs l) s
   wf : ∀ i fr len, ins.Wf P i fr len → Lin.OpsBelow (Lin.Cmp.ops cs) fr ∧ l < len
 
 namespace Ops
@@ -313,7 +313,7 @@ variable {O : Ops A} {B : BrOps A O.Reg} {abi : Abi A.isa} {C : Conv A} {D : Sel
 
 theorem BrLaws.cmpAs_jcmp (hB : O.BrLaws B abi C D cnt jumps) (cs : List Lin.Cmp) (l : Nat) :
     CmpAs B D cnt jumps P (.jcmp cs l) cs l :=
-  ⟨.inr (.inr ⟨cs, rfl⟩), (hB.sel_jcmp P · · · cs l), (hB.cnt_jcmp P · · · cs l), fun _ _ _ _ _ => rfl, fun _ _ _ h => h⟩
+  ⟨.inr (.inr ⟨cs, rfl⟩), (hB.sel_jcmp P · · · cs l), (hB.cnt_jcmp P · · · cs l), fun _ _ _ _ _ _ => rfl, fun _ _ _ h => h⟩
 
 /-- `jz o l` is the branch on `o ≠ 0` for a selector that selects and counts it so. -/
 theorem cmpAs_jz {o : Operand} {l : Nat}
@@ -322,7 +322,7 @@ theorem cmpAs_jz {o : Operand} {l : Nat}
     (hcnt : ∀ i pc fn, cnt P i pc fn (.jz o l) = if jumps && jumpSilent fn.code pc l then 0
       else ((B.jcmpIs l [⟨.ne, o, .imm 0⟩]).getD []).length) :
     CmpAs B D cnt jumps P (.jz o l) [⟨.ne, o, .imm 0⟩] l :=
-  ⟨.inr (.inl ⟨o, rfl⟩), hsel, hcnt, fun costModel D oracle fn s => Lin.exec_jz costModel D oracle fn o l s,
+  ⟨.inr (.inl ⟨o, rfl⟩), hsel, hcnt, fun costModel D oracle Q fn s => Lin.exec_jz costModel D oracle Q fn o l s,
     fun _ _ _ ⟨ho, hl⟩ => ⟨fun y hy => ho y (by simpa [Lin.Cmp.ops] using hy), hl⟩⟩
 
 /-- The case of an instruction selected as a `jcmp`. Its code runs each comparison and branches to
@@ -352,7 +352,7 @@ theorem BrLaws.sim_cmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
   refine ⟨n, t', hleg.run, Or.inl ⟨_, F.refl _, fn, f, a, j, ?_⟩, fun h => absurd h (by omega),
     RunAll.mono (fun _ h => spBound_of_keep hM h) hleg.all, ?_⟩
   · rw [H.exec]
-    refine matchAt_keep hM rfl rfl rfl rfl rfl hm' hw' (hleg.all _ (Nat.le_refl _) _ hleg.run)
+    refine matchAt_keep hM rfl rfl rfl rfl rfl rfl hm' hw' (hleg.all _ (Nat.le_refl _) _ hleg.run)
       (by show (if (q :: qs).all (Lin.Cmp.holds s.frame) then s.pc + 1 else l) ≤ _
           split <;> omega) ?_
       (fun x hx => by rw [hO.reg_get _ _ hx, hO.reg_get _ _ hx]; exact hK' x hx) hR' hra'
@@ -397,7 +397,7 @@ theorem BrLaws.sim_jmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
   rw [List.append_nil] at hcd
   have hst := step_exec abi hil (c := cy) hM.halted hei (by rw [hM.rip]; exact hcd) hx
   refine ⟨1, t, Sem.run_one hst, Or.inl ⟨_, F.refl _, fn, f, a, j, matchAt_keep hM rfl rfl rfl rfl
-    rfl hm hw hsp (by show l ≤ _; omega) (by rw [hpc]; rfl)
+    rfl rfl hm hw hsp (by show l ≤ _; omega) (by rw [hpc]; rfl)
     (fun x hx => by rw [hO.reg_get _ _ hx, hO.reg_get _ _ hx, hk]) (hR symTab hM.regOk)
     (hO.ra_keep _ _ fun r _ _ => hk r)⟩,
     fun h => absurd h (by omega), RunAll.one (spBound_of_keep hM rfl) hst (spBound_of_keep hM hsp),

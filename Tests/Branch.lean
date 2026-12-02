@@ -37,14 +37,14 @@ open Millipede Millipede.Flat Millipede.Lin Millipede.RegAlloc Millipede.Tests.C
   Millipede.Tests.Lin
 
 /-- A program of the one function `code`, with a data region of 16 bytes. -/
-def prog (code : List Instr) : Lin.Prog := { funs := [⟨"main", 8, code, []⟩], main := 0, mem := 16 }
+def prog (code : List Instr) : Lin.Prog := { funs := [⟨"main", 8, code, [], 0⟩], main := 0, mem := 16 }
 
 /-- The code of the branch pass's rewrite of `prog code`, which is `code` itself when the checker
 refuses. -/
 def rw (code : List Instr) : List Instr := ((Branch.branches (prog code)).funs.head?.map (·.code)).getD []
 
 /-- The facts the pass computes for `prog code`. -/
-def facts (code : List Instr) : Array (Array (List Branch.Fact)) := #[(Branch.rwFn ⟨"main", 8, code, []⟩).2]
+def facts (code : List Instr) : Array (Array (List Branch.Fact)) := #[(Branch.rwFn ⟨"main", 8, code, [], 0⟩).2]
 
 /-- The rewrite `code'` of `code` with the facts `FS` passes the checker. -/
 def accepts (code code' : List Instr) (FS : Array (Array (List Branch.Fact))) : Bool :=

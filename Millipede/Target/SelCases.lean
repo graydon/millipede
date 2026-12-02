@@ -89,9 +89,9 @@ def LocalOk (pred : Lin.Instr → Prop) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
-    ins.memOk (C.base symTab) P.mem s.frame = true →
+    ins.memOk s.blocks s.frame = true →
     0 < cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
-      MatchAt C P AP symTab lo N ((Lin.exec costModel (C.base symTab) oracle fn ins s).getD s) m' fn f a j ∧
+      MatchAt C P AP symTab lo N ((Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s) m' fn f a j ∧
       RunAll abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) (cnt fn ins)
 
 /-- A halting step, under an oracle that satisfies `Q`, takes `cnt fn ins` machine steps, at
@@ -103,8 +103,8 @@ def HaltOk (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fu
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q oracle → w ≤ 8 * j →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     0 < cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
-      ((Lin.exec costModel (C.base symTab) oracle fn ins s).getD s).world.halted = true ∧
-      m'.world = ((Lin.exec costModel (C.base symTab) oracle fn ins s).getD s).world ∧
+      ((Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s).world.halted = true ∧
+      m'.world = ((Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s).world ∧
       RunAll abi oracle (SpWin w m) (m, c) (cnt fn ins)
 
 /-- One Lin step up to dead locations, the form of the fields of `Cases`. It is `StepOk`, except
@@ -132,9 +132,9 @@ def LocalOkK (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := 
   ∀ (oracle : Oracle) (costModel : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q oracle → w ≤ 8 * j →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
-    ins.memOk (C.base symTab) P.mem s.frame = true →
+    ins.memOk s.blocks s.frame = true →
     ∃ n, 0 < n ∧ n ≤ cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
-      (∃ s'', (C.flex P).R ((Lin.exec costModel (C.base symTab) oracle fn ins s).getD s) s'' ∧
+      (∃ s'', (C.flex P).R ((Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s) s'' ∧
         MatchAt C P AP symTab lo N s'' m' fn f a j) ∧
       RunAll abi oracle (SpWin w m) (m, c) n
 
@@ -172,6 +172,8 @@ structure Cases (D : Selector A) (cOk : Bool := false) : Prop where
   /-- A `tick` is selected to no code and costs nothing. -/
   tick : ∀ i pc fn t, cnt i pc fn (.tick t) = 0 ∧
     ∀ i pc b d, D.instr P i pc fn (.tick t) = .ok (b, d) → b = []
+  /-- The selector refuses `block`, because the selected code places no data blocks. -/
+  block : ∀ i pc fn x r, D.instr P i pc fn (.block x) ≠ .ok r
   /-- Every extern call the selector accepts is a system call of one of the five shapes, or a call
   of a C function when `cOk` is set. -/
   ext : ∀ i pc fn sym nr x args cs b d, D.instr P i pc fn (.ext sym nr x args cs) = .ok (b, d) →
@@ -187,7 +189,7 @@ theorem step_getD {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : 
     {a : UInt64} {j : Nat} {ins : Lin.Instr} {costModel : CostModel} {oracle : Oracle}
     (hM : MatchAt C P AP symTab lo N s m fn f a j) (hi : fn.code[s.pc]? = some ins)
     (hs : Lin.step costModel (C.base symTab) P oracle s = some s') :
-    s' = (Lin.exec costModel (C.base symTab) oracle fn ins s).getD s ∧ ins.memOk (C.base symTab) P.mem s.frame = true := by
+    s' = (Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s ∧ ins.memOk s.blocks s.frame = true := by
   obtain ⟨ins', hi', hmo, he⟩ := step_fetch_inv hM.run hM.hfn hs
   rw [hi] at hi'; cases hi'
   rw [he]; exact ⟨rfl, hmo⟩
@@ -317,6 +319,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   | call g args d =>
     exact mono h.call ⟨g, args, d, rfl, hcc fn g args d (hfn ▸ hM.hfn) (hpc ▸ hi)⟩
   | ret => exact mono h.ret rfl
+  | block x => exact absurd hsi (h.block _ _ _ _ _)
   | ext sym nr x args cs =>
     rcases h.ext _ _ _ _ _ _ _ _ _ _ hsi with ⟨rfl, hsh⟩ | ⟨hc, hcs⟩
     case inr =>
@@ -389,7 +392,7 @@ theorem silent_jump {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
       ticksAt P s' < ticksAt P s ∧ RunAll abi oracle (SpBound C P lo N) (m, c) 0 := by
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨t, ht, hte⟩ : ∃ t, (t = l ∨ t = s.pc + 1) ∧
-      (Lin.exec costModel (C.base symTab) oracle fn ins s).getD s = { s with pc := t } := by
+      (Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s = { s with pc := t } := by
     rcases hj with rfl | ⟨o, rfl⟩ | ⟨cs, rfl⟩
     · exact ⟨l, Or.inl rfl, rfl⟩
     · refine ⟨if o.eval s.frame = 0 then l else s.pc + 1, ?_, rfl⟩
@@ -400,10 +403,10 @@ theorem silent_jump {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   obtain ⟨hlt, hle, hdec⟩ := jumpSilent_lt hi hj hsl ht
   obtain ⟨-, hex⟩ := tickPrefix_drop fn.code s.pc (tickPrefix (fn.code.drop s.pc) s.pc - 1) (by omega)
   obtain ⟨i', hc'⟩ := hex (by omega)
-  have hlen := pc_lt (fn := ⟨"", 0, fn.code, []⟩) hc'
+  have hlen := pc_lt (fn := ⟨"", 0, fn.code, [], 0⟩) hc'
   have hoff := labelOff_silent hl hsel hD hM (t - s.pc) (by omega)
   rw [show s.pc + (t - s.pc) = t by omega] at hoff
-  refine ⟨rfl, ⟨_, F.refl _, fn, f, a, j, matchAt_keep hM rfl rfl rfl rfl rfl rfl rfl rfl
+  refine ⟨rfl, ⟨_, F.refl _, fn, f, a, j, matchAt_keep hM rfl rfl rfl rfl rfl rfl rfl rfl rfl
     (by show t ≤ _; simp at hlen; omega) (by rw [hM.rip]; show _ = a + UInt64.ofNat (f.labelOff t); rw [hoff])
     (fun _ _ => rfl) hM.regOk rfl⟩, ?_, RunAll.zero (spBound_of_keep hM rfl)⟩
   simpa [ticksAt, hM.hfn] using hdec
@@ -441,7 +444,7 @@ theorem pkg_laws {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     (hc : Cases abi C P AP symTab lo N F (counts.ins P) D)
     (hiw : ∀ m, Init m → m.world = World.init) (his : ∀ m, Init m → SpBound C P lo N m)
     (hentry : ∀ oracle m₀ c, Init m₀ → ∃ m₁, (M abi).run oracle (m₀, c) (counts.entry P) =
-      some (m₁, c + counts.entry P) ∧ (∃ fn f a j, MatchAt C P AP symTab lo N P.init m₁ fn f a j) ∧
+      some (m₁, c + counts.entry P) ∧ (∃ fn f a j, MatchAt C P AP symTab lo N (P.init (C.start P symTab)) m₁ fn f a j) ∧
       RunAll abi oracle (SpBound C P lo N) (m₀, c) (counts.entry P)) :
     (pkg abi C P AP symTab lo N F Init counts).Laws where
   run := pkg_run
@@ -494,9 +497,9 @@ def ClobOk (C : Conv A) (P : Lin.Prog) : Prop :=
 theorem R_killFrame (hclob : ClobOk C P)
     {i pc : Nat} {fn : Lin.Fn} {ins : Lin.Instr} (hfn : P.funs[i]? = some fn)
     (hi : fn.code[pc]? = some ins) (m : MState A.isa.Regs) (j : Nat) {fr : Flat.Frame}
-    {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat} :
-    (C.flex P).R ⟨i, pc + 1, fr, st, mem, w, clk⟩
-      ⟨i, pc + 1, killFrame C P ins lo m j fr, st, mem, w, clk⟩ := by
+    {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat} {bl : Blocks} :
+    (C.flex P).R ⟨i, pc + 1, fr, st, mem, w, clk, bl⟩
+      ⟨i, pc + 1, killFrame C P ins lo m j fr, st, mem, w, clk, bl⟩ := by
   rcases hclob with hclob | hnil
   · exact RegAlloc.Live.R_kill P hclob hfn hi fun x hx => by
       simp only [killFrame]
@@ -517,7 +520,7 @@ theorem sim_leg_kill
     (hpc' : A.isa.pc m'.regs = a + UInt64.ofNat (f.labelOff s.pc) + UInt64.ofNat (Asm.seqSize A b))
     (hB : C.regOk symTab m'.regs)
     (hw : m'.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
-    (hst : s'.stack = s.stack) (hpc : s'.pc = s.pc + 1)
+    (hst : s'.stack = s.stack) (hbl : s'.blocks = s.blocks) (hpc : s'.pc = s.pc + 1)
     (hS : ∀ y, y < fn.frame → (C.kill ins y = false ∨ RegAlloc.Live.defs P ins y = true) →
       locVal C lo m' j y = s'.frame y)
     (hsave : ∀ x, x < min C.k fn.frame → x < C.fw fn → word m'.mem lo (j + x) = word m.mem lo (j + x))
@@ -526,8 +529,8 @@ theorem sim_leg_kill
     (hD : DataOk C P symTab lo m'.mem s'.mem) (hra : C.lra fn = true → C.ra m'.regs = C.ra m.regs) :
     ∃ s'', (C.flex P).R s' s'' ∧ MatchAt C P AP symTab lo N s'' m' fn f a j := by
   refine ⟨_, ?_, sim_leg (s' := { s' with frame := killFrame C P ins lo m' j s'.frame })
-    hM hblk (pc_lt hi) hsp hF hpc' hB hw hh hfn hst hpc (locsOk_kill hS) hsave hc hreg hD hra⟩
-  obtain ⟨fn', pc', fr', st', mem', w', clk'⟩ := s'
+    hM hblk (pc_lt hi) hsp hF hpc' hB hw hh hfn hst hbl hpc (locsOk_kill hS) hsave hc hreg hD hra⟩
+  obtain ⟨fn', pc', fr', st', mem', w', clk', bl'⟩ := s'
   simp only at hfn hpc ⊢
   subst hfn hpc
   exact R_killFrame hclob hM.hfn hi m' j
@@ -550,7 +553,7 @@ theorem matchAt_ret_kill {s : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn
     (hc : ∀ i, j' + C.fw fa ≤ i → i < N → word m'.mem lo i = word m.mem lo i)
     (hreg : ∀ x, x < C.k → C.saves P act.fn x = false →
       C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) :
-    ∃ s'', (C.flex P).R ⟨act.fn, act.pc, fr, st, s.mem, s.world, s.clock⟩ s'' ∧
+    ∃ s'', (C.flex P).R ⟨act.fn, act.pc, fr, st, s.mem, s.world, s.clock, s.blocks.pop⟩ s'' ∧
       MatchAt C P AP symTab lo N s'' m' fa fc addr j' := by
   refine ⟨_, ?_, matchAt_ret hM hst hfa hfc haddr hpcL hj arrive
     (locsOk_kill hL) hsave hc hreg⟩

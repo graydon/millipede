@@ -376,6 +376,7 @@ theorem abiOps_laws :
       conv_c, abiOps_tail]
     cases h : (abiOps k c mb pl).retLd k c fn.ret <;> simp [ops, selOps]
   sel_entry g fn hg hc := by simp [selector, hc, saveList_abi hg]
+  fnOk_data _ h := (fnOk_iff.1 h).2.2.2
   cnt_call i pc fn g args d gf al hgf hal := by
     simp only [conv_k, conv_c, conv_live] at hal ⊢
     have := Sel.abiSaveList_length_le k P gf

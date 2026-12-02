@@ -74,7 +74,7 @@ open Millipede Millipede.Flat Millipede.Lin Millipede.RegAlloc Millipede.Tests.L
 
 /-- The events and clock after `fuel` Lin steps. -/
 def runLin (P : Lin.Prog) (fuel : Nat) : Option (List Event × Nat) :=
-  ((Lin.sem costModel2 0 P).run histOracle P.init fuel).map fun s => (s.world.events, s.clock)
+  ((Lin.sem costModel2 0 P).run histOracle (P.init (zeroStart P)) fuel).map fun s => (s.world.events, s.clock)
 
 def progs : List Lin.Prog :=
   [linearize (lowerProg callProg) callProg.memBytes, linearize (lowerProg counter) counter.memBytes,
@@ -178,7 +178,7 @@ def runScr (P : Lin.Prog) (lvo : Option LiveSets) : Nat → Lin.State → Option
   | n + 1, s => (scrStep P lvo s).bind (runScr P lvo n)
 
 def scrEvents (P : Lin.Prog) (lvo : Option LiveSets) (fuel : Nat) : Option (List Event × Nat) :=
-  (runScr P lvo fuel P.init).map fun s => (s.world.events, s.clock)
+  (runScr P lvo fuel (P.init (zeroStart P))).map fun s => (s.world.events, s.clock)
 
 def liveOk (P : Lin.Prog) : Bool :=
   (Live.of P).isSome && scrEvents P (Live.of P) 600 == runLin P 600
@@ -238,7 +238,7 @@ def runKil (P : Lin.Prog) : Nat → Lin.State → Option Lin.State
   | n + 1, s => (kilStep P s).bind (runKil P n)
 
 def kilEvents (P : Lin.Prog) (fuel : Nat) : Option (List Event × Nat) :=
-  (runKil P fuel P.init).map fun s => (s.world.events, s.clock)
+  (runKil P fuel (P.init (zeroStart P))).map fun s => (s.world.events, s.clock)
 
 def clobAccepted (cl : Alloc.Classes) (P : Lin.Prog) : Bool :=
   let P' := allocT cl P
@@ -341,11 +341,11 @@ def keepsUnsaved (P : Lin.Prog) (k : Nat) (ss : Lin.Fn → List Nat) : Nat → L
 -- With ten preserved locations, a function changes only the preserved locations in its save set,
 -- over every allocated program.
 #guard progs.all fun P => let Q := allocT { k := 10 } P
-  keepsUnsaved Q 10 (Live.saveSet (retLen Q) Q 10) 600 Q.init
+  keepsUnsaved Q 10 (Live.saveSet (retLen Q) Q 10) 600 (Q.init (zeroStart Q))
 -- Bug 6, and a save set that is always empty, are each seen to miss a changed preserved location
 -- on six of the seven programs.
 #guard (progs.filter fun P => let Q := allocT { k := 10 } P
-  !keepsUnsaved Q 10 (saveSetBug Q 10) 600 Q.init && !keepsUnsaved Q 10 (fun _ => []) 600 Q.init).length
+  !keepsUnsaved Q 10 (saveSetBug Q 10) 600 (Q.init (zeroStart Q)) && !keepsUnsaved Q 10 (fun _ => []) 600 (Q.init (zeroStart Q))).length
   = 6
 
 /-- The classes of `cls` with the first four slots fixed to the caller-saved locations. -/
@@ -377,7 +377,7 @@ def runArg (P : Lin.Prog) (k A : Nat) (chk : Bool) : Nat → Lin.State → Optio
   | n + 1, s => (argStep P k A chk s).bind (runArg P k A chk n)
 
 def argEvents (P : Lin.Prog) (k A : Nat) (chk : Bool) (fuel : Nat) : Option (List Event × Nat) :=
-  (runArg P k A chk fuel P.init).map fun s => (s.world.events, s.clock)
+  (runArg P k A chk fuel (P.init (zeroStart P))).map fun s => (s.world.events, s.clock)
 
 -- Pinned allocations pass the checks and run as the source, with each caller's frame scrambled
 -- outside `keepLive` and the frame of each callee whose entry set lies in the argument locations

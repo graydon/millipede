@@ -398,7 +398,7 @@ theorem call_ext_foot (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P
     (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
       x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
     {d : Nat} {s : Lin.State}
-    (hrun : (Lin.sem costModel ((conv k c mb).base symTab) P).run oracle ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ d =
+    (hrun : (Lin.sem costModel ((conv k c mb).base symTab) P).run oracle ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0, Blocks.start ((conv k c mb).start P symTab)⟩ d =
       some s)
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)

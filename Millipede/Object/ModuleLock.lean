@@ -429,7 +429,7 @@ theorem Run.sig {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List O
   have hfn := all2_get F.alloc j fq fp h2 h3
   simp only [Bool.and_eq_true, RegAlloc.fnOk, beq_iff_eq] at hfn
   refine ⟨m, s, ps, j, fq, fp, hs, hp, by rw [← R.hOuts.len hs ho]; exact hj,
-    by rw [R.hOuts.off_eq], h2, h3, e1, e2, e3, hfn.1.1.1.1.1.2.1, by rw [e4, M.base], by rw [e5, M.base]⟩
+    by rw [R.hOuts.off_eq], h2, h3, e1, e2, e3, hfn.1.1.1.1.1.2.1.2, by rw [e4, M.base], by rw [e5, M.base]⟩
 
 end Millipede.Mod
 

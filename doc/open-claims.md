@@ -122,6 +122,11 @@ each arena value.
 
 Each of the following is described in the design or a plan and does not exist in the code.
 
+The x64 backend does not yet place a function's data block in its machine frame. The selector
+refuses `block` and nonzero data, and its proof runs Lin under the oracle with every gap 0. The
+frame relation for data blocks and the oracle read off the machine run are the next step. The test
+of the call count seeds the bug in `Blocks.push`, not in a mutant Lin step.
+
 A callee that returns through a hidden result pointer computes the result in its own memory and
 copies it through the pointer when it returns, where the plan has it compute the result straight
 into the caller's destination.

@@ -37,7 +37,7 @@ theorem flex_ret {A : Asm.Arch} {C : Sel.Conv A} {P : Lin.Prog} {s t : Lin.State
     have hc := RegAlloc.checked_of (C.live.ok P lv hlv)
     obtain ⟨fn', hf', hok⟩ := hc.fn s.fn fn hf
     rw [hf] at hf'; cases hf'
-    obtain ⟨-, -, hk⟩ := RegAlloc.fnOk_spec hok
+    obtain ⟨-, -, -, hk⟩ := RegAlloc.fnOk_spec hok
     obtain ⟨ins', hi', hins⟩ := hk s.pc .ret hi
     rw [hi] at hi'; cases hi'
     have hstk := h.stack
@@ -118,7 +118,8 @@ theorem sim_entryExt (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn}
         ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) m₁ ∧
       (∀ x, m₁.regs.gpr (loc k x) = m₀.regs.gpr (loc k x)) ∧
       MatchAt (bt := .ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))) (lf := lf) k c mb {} P A
-        symTab lo N ⟨g, 0, frameAt k c lo m₁ j, [], m₀.mem.bytes, m₀.world, 0⟩ m₁ fn f m₀.regs.rip j := by
+        symTab lo N ⟨g, 0, frameAt k c lo m₁ j, [], m₀.mem.bytes, m₀.world, 0,
+          Blocks.start ((conv k c mb).start P symTab)⟩ m₁ fn f m₀.regs.rip j := by
   obtain ⟨-, -, -, hk, -⟩ := Sel.select_spec hsel.sel
   obtain ⟨f, hf, hsf⟩ := hk g fn hg
   obtain ⟨a, ha', hentry, _⟩ := Sel.fn_code asmLaws hE.loaded (List.mem_of_getElem? hf) (by rw [hsf.name]; exact hE.pc)
@@ -172,7 +173,7 @@ theorem sim_entryExt (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn}
     show m₃.regs.gpr .rsp = _ by rw [hsp3]; exact hsp, ?_, rfl,
     dataOk_keep (by have := hE.region.top; omega) hE.data hF0 hl0,
     fun _ _ _ _ => trivial, fun y _ _ => by rw [hg3, hg2 _ (preg_ne (r := .rsp) rfl)], trivial,
-    fun _ _ h => h.elim⟩
+    fun _ _ h => h.elim, Sel.BlocksOk.start _ _ _⟩
   · show m₃.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip3, hrip2]
     simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry _ _ _ hcode,
@@ -330,7 +331,7 @@ theorem call_ext (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
     (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
       x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
     {d : Nat} {s : Lin.State}
-    (hrun : (Lin.sem costModel ((conv k c mb).base symTab) P).run oracle ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ d =
+    (hrun : (Lin.sem costModel ((conv k c mb).base symTab) P).run oracle ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0, Blocks.start ((conv k c mb).start P symTab)⟩ d =
       some s)
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
@@ -346,8 +347,8 @@ theorem call_ext (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
       (fun x => m₀.regs.gpr (preg x))) lf).need P ≤ 8 * N := hB
   -- the Lin entry from `fr` and from the frame the machine holds differ only in dead locations
   have hu : ((conv k c mb {} (.ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))) lf).flex P).R
-      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩
-      ⟨g, 0, frameAt k c lo m₁ j, [], m₀.mem.bytes, m₀.world, 0⟩ := by
+      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0, Blocks.start ((conv k c mb).start P symTab)⟩
+      ⟨g, 0, frameAt k c lo m₁ j, [], m₀.mem.bytes, m₀.world, 0, Blocks.start ((conv k c mb).start P symTab)⟩ := by
     change RegAlloc.Live.R P (lf.live P) _ _
     cases hlv : lf.live P with
     | none =>
@@ -361,11 +362,11 @@ theorem call_ext (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
       obtain ⟨hxk, hx'⟩ := hfr x hl
       show frameAt k c lo m₁ j x = fr x
       simp only [frameAt, hxk, ite_true, hx', hregs]
-  have hp : Sel.PotOk P Ct ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ :=
+  have hp : Sel.PotOk P Ct ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0, Blocks.start ((conv k c mb).start P symTab)⟩ :=
     ⟨by simp [hv], trivial⟩
   obtain ⟨e, t, hr, hle, hall, hend'⟩ := run_ext hk hsel hwf hcode hb hneed hu hM hp hrun hend
     (cy + ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length))
-  have hpot : Sel.pot P Ct ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ = v := by
+  have hpot : Sel.pot P Ct ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0, Blocks.start ((conv k c mb).start P symTab)⟩ = v := by
     simp [Sel.pot, hv, Sel.stackPot]
   refine ⟨_ + e, t, by rw [Sem.run_add_of L.run]; exact hr, ?_, ?_, hend'⟩
   · simp only [hpot] at hle; push_cast at hle ⊢; omega

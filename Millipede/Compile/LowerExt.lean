@@ -47,6 +47,8 @@ See doc/design/world.md.
 
 namespace Millipede.Flat
 
+variable {bl : Blocks}
+
 /-! ## Byte arrays -/
 
 theorem u8_encodeBytes (x : UInt8) : Data.encodeBytes x = [x] := by
@@ -803,8 +805,8 @@ theorem ext_reach (run : RunSetting) {varTypes : List Ty} (sig : ExtSig) (args :
       ReachL run
         ⟨.seq (.tick (.ext args.depth args.slices)) (.seq (extArgs args shape.locations REXT).code
           (.seq (.ext sig.sym sig.noreturn x (extArgs args shape.locations REXT).record sig.flatC)
-            rest)), K, f, h, w, c⟩
-        ⟨.skip, .seq rest :: K, argFrame.set x result.val, h, result.world, c + result.steps⟩ := by
+            rest)), K, f, h, w, c, bl⟩
+        ⟨.skip, .seq rest :: K, argFrame.set x result.val, h, result.world, c + result.steps, bl⟩ := by
   -- every slice argument is one the lowering handles, by the term's own hypotheses
   have argsOk : args.MOk shape.locations shape.slotInfo env :=
     args.mOk_of (fun i H' h' => H.hole i H' h') H.lawful H.safe hm
@@ -849,30 +851,32 @@ theorem msound_ext {varTypes : List Ty} (sig : ExtSig) (args : EArgs varTypes si
     MSoundAt run (.ext sig args) := by
   refine .leafW (fun shape d env k f h w c H => ?_) fun K shape d env k f h w c H => ?_
   rotate_left
-  · obtain ⟨f₁, hf₁, hk₁, hreach⟩ := ext_reach run sig args hno hm hwc H K .skip k c
+  · intro bl
+    obtain ⟨f₁, hf₁, hk₁, hreach⟩ := ext_reach (bl := bl) run sig args hno hm hwc H K .skip k c
     simp only [lowerM]
     generalize Exp.exec run.oracle .nil run.costModel .nil .copy (.ext sig args) env w = r at hreach ⊢
     cases hh : r.world.halted with
-    | true => exact ⟨_, hreach, rfl, Nat.le_refl _, Or.inl hh⟩
+    | true => exact ⟨_, hreach, rfl, Nat.le_refl _, Or.inl (by first | exact hh | rfl)⟩
     | false =>
       have hK := H.tmOk.1
-      refine ⟨⟨.skip, k, f₁.set K r.val, h, r.world, c + r.steps⟩,
+      refine ⟨⟨.skip, k, f₁.set K r.val, h, r.world, c + r.steps, bl⟩,
         hreach.trans (ReachL.step' hh (by simp only [exec1]; exact ReachL.refl _)), rfl,
         Nat.le_refl _, Or.inr ⟨rfl, rfl, rfl, ?_, ?_, fun _ _ => rfl, fun x hx hp => ?_⟩⟩
       · simp only; rw [Frame.set_ne _ _ (by simp only [FR, BP] at hK ⊢; omega)]; exact hf₁
       · exact (wordsRel_one (by decide)).2 (by show WordRel _ _ ((f₁.set K r.val) K); rw [Frame.set_same]; exact wordRel_u64 _)
       · simp only; rw [Frame.set_ne _ _ (Nat.ne_of_lt (SProt.lt_word H.tmOk hp))]; exact hk₁ x hx
   have hdn := H.dn0; have hd := H.away0; have hb := H.noWrap; have hbL := H.inSpan
-  obtain ⟨f₁, hf₁, hk₁, hreach⟩ := ext_reach run sig args hno hm hwc H RX
+  intro bl
+  obtain ⟨f₁, hf₁, hk₁, hreach⟩ := ext_reach (bl := bl) run sig args hno hm hwc H RX
     (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX)) k c
   have hf₁' : f₁ BP = UInt64.ofNat shape.frameBase := hf₁.trans H.bpOk
   generalize Exp.exec run.oracle .nil run.costModel .nil .copy (.ext sig args) env w = r at hreach ⊢
   cases hh : r.world.halted with
-  | true => exact ⟨_, hreach, rfl, Nat.le_refl _, Or.inl hh⟩
+  | true => exact ⟨_, hreach, rfl, Nat.le_refl _, Or.inl (by first | exact hh | rfl)⟩
   | false =>
     obtain ⟨B, hBl, hBr, hBs⟩ := storeOk_u64 r.val h (shape.frameBase + d)
     rw [show scalarWidth Ty.u64.size = .w64 by decide] at hBs
-    refine ⟨⟨.skip, k, f₁.set RX r.val, wr h (shape.frameBase + d) B, r.world, c + r.steps⟩,
+    refine ⟨⟨.skip, k, f₁.set RX r.val, wr h (shape.frameBase + d) B, r.world, c + r.steps, bl⟩,
       hreach.trans (ReachL.step' hh (by simp only [exec1]; exact ReachL.step' hh (by
         simp only [exec1, eval_slot, Frame.set, ↓reduceIte, show (BP = RX) = False by decide,
           hf₁', ofNat_add_ofNat, hBs]; exact ReachL.refl _) (by
@@ -959,12 +963,12 @@ theorem msound_extOut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs
   obtain ⟨heapAfter, envAfter, eff⟩ := effect tm shape d env f h w H argsOk argFrame argsRan
   generalize hq : w.ask run.oracle (sig.call args env) sig.noreturn = q at eff
   -- the call, from the tick to the state after the extern, with its word in slot `x`
-  have hreach : ∀ (x : Nat) (rest : Stmt), ReachL run ⟨.seq (.tick (.ext args.depth args.slices))
+  have hreach : ∀ (bl : Blocks) (x : Nat) (rest : Stmt), ReachL run ⟨.seq (.tick (.ext args.depth args.slices))
         (.seq (extArgs args shape.locations REXT).code (.seq (.ext sig.sym sig.noreturn x (extArgs args shape.locations REXT).record sig.flatC)
-          rest)), kk, f, h, w, c⟩
+          rest)), kk, f, h, w, c, bl⟩
       ⟨.skip, .seq rest :: kk, argFrame.set x q.1.result, heapAfter,
-        q.2, c + (run.costModel.ext + args.cost run.costModel)⟩ := by
-    intro x rest
+        q.2, c + (run.costModel.ext + args.cost run.costModel), bl⟩ := by
+    intro bl x rest
     refine ReachL.step' H.notHalted (by simp only [exec1]; exact ReachL.step' H.notHalted (by
       simp only [exec1]; exact ReachL.step' H.notHalted (by
       simp only [exec1, tick_ext_cost]; exact ReachL.step' H.notHalted (by
@@ -987,7 +991,7 @@ theorem msound_extOut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs
   cases hh : q.2.halted with
   | true =>
     split <;>
-    · refine ⟨_, hreach _ _, (exec_halted run.oracle run.costModel k _ _ hh).symm, by simp only; omega, Or.inl ?_⟩
+    · refine fun bl => ⟨_, hreach bl _ _, (exec_halted run.oracle run.costModel k _ _ hh).symm, by simp only; omega, Or.inl ?_⟩
       rw [exec_halted run.oracle run.costModel k _ _ hh]; exact hh
   | false =>
   have hfk₁ : ∀ x, FR ≤ x → argFrame x = f x := argsRan.runs.keep
@@ -1003,12 +1007,12 @@ theorem msound_extOut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs
         Frame.set_ne _ _ (by omega)) rfl
       ((wordsRel_one (by decide)).2 (by rw [Frame.set_same]; exact wordRel_u64 _)) hsk hh hsb.1.2) kk
       (c + (run.costModel.ext + args.cost run.costModel))
-    refine (MSim.pre ((hreach _ _).trans (ReachL.step' hh (by simp only [exec1]; exact ReachL.refl _)))
-      rfl (hfK.trans H.bpOk.symm) (fun x hx => eff.outside x (by have := hx.1; omega) (hprot x hx))
+    refine (MSim.preK (.unpush (Nat.le_refl _) hK)
+      (fun bl => (hreach bl _ _).trans (ReachL.step' hh (by simp only [exec1]; exact ReachL.refl _)))
+      rfl (hfK.trans H.bpOk.symm) (fun x hx => eff.outside x (by have := hx.1; first | omega | (simp only [FrameShape.pushSlot] at *; omega)) (hprot x hx))
       (fun x hx hp => by
         show (argFrame.set _ _) x = f x
-        rw [Frame.set_ne _ _ (by have := SProt.lt H.sl.ok hp; omega)]; exact hfk₁ x hx)
-      (.unpush (Nat.le_refl _) hK)).of_eq rfl rfl rfl
+        rw [Frame.set_ne _ _ (by have := SProt.lt H.sl.ok hp; omega)]; exact hfk₁ x hx)).of_eq rfl rfl rfl
   · have h8 : Ty.u64.size = 8 := rfl
     obtain ⟨B, hBl, hBr, hBs⟩ := storeOk_u64 q.1.result (heapAfter)
       (shape.frameBase + shape.frameBytes)
@@ -1025,13 +1029,13 @@ theorem msound_extOut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs
         (by have : Ty.u64.size = 8 := rfl; omega))
       (eff.frameRel _ (H.sl.rel.keep hfk₂)) hv hsk hh) kk
       (c + (run.costModel.ext + args.cost run.costModel))
-    have hreach₂ : ReachL run ⟨.skip, .seq (.seq (.store .w64 (.slot BP) (UInt64.ofNat shape.frameBytes) (.slot RX))
+    have hreach₂ : ∀ bl : Blocks, ReachL run ⟨.skip, .seq (.seq (.store .w64 (.slot BP) (UInt64.ofNat shape.frameBytes) (.slot RX))
           (lowerM k tm.up ⟨.own shape.frameBytes :: shape.locations, shape.frameBytes + 8, d⟩)) :: kk,
         argFrame.set RX q.1.result, heapAfter, q.2,
-        c + (run.costModel.ext + args.cost run.costModel)⟩
+        c + (run.costModel.ext + args.cost run.costModel), bl⟩
         ⟨lowerM k tm.up ⟨.own shape.frameBytes :: shape.locations, shape.frameBytes + 8, d⟩, kk, argFrame.set RX q.1.result,
           wr (heapAfter) (shape.frameBase + shape.frameBytes) B, q.2,
-          c + (run.costModel.ext + args.cost run.costModel)⟩ :=
+          c + (run.costModel.ext + args.cost run.costModel), bl⟩ := fun _ =>
       ReachL.step' hh (by simp only [exec1]; exact ReachL.step' hh (by
         simp only [exec1]; exact ReachL.step' hh (by
         simp only [exec1, eval_slot, hf₂, ofNat_add_ofNat, Frame.set_same, hBs]
@@ -1043,8 +1047,8 @@ theorem msound_extOut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs
               UInt64.ofNat shape.frameBytes).toNat + Width.bytes .w64)
           rw [eval_slot, hf₂, ofNat_add_ofNat]
           exact acc_ofNat (by simp only [Width.bytes]; omega) (by omega))))
-    refine (MSim.pre ((hreach _ _).trans hreach₂) rfl (hf₂.trans H.bpOk.symm) (fun x hx => ?_)
-      (fun x hx _ => hfk₂ x hx) (.unpush (Nat.le_refl _) hK)).of_eq rfl rfl rfl
+    refine (MSim.preK (.unpush (Nat.le_refl _) hK) (fun bl => (hreach bl _ _).trans (hreach₂ bl)) rfl
+      (hf₂.trans H.bpOk.symm) (fun x hx => ?_) (fun x hx _ => hfk₂ x hx)).of_eq rfl rfl rfl
     simp only [FrameShape.pushOwn] at hx; have hx1 := hx.1
     show wr heapAfter (shape.frameBase + shape.frameBytes) B (UInt64.ofNat x) = h (UInt64.ofNat x)
     rw [wr_out (by have : Ty.u64.size = 8 := rfl; omega) (by omega) (by omega),

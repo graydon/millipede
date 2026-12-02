@@ -79,8 +79,8 @@ theorem fnOk_ren {FS FS' : Array (Array (List Fact))} {i j : Nat} {fn fn' : Lin.
     (hrow : ∀ l, factsOf FS' j l = factsOf FS i l) (h : fnOk FS i fn fn' = true) :
     fnOk FS' j (fn.renN renumbering n) (fn'.renN renumbering n) = true := by
   simp only [fnOk, Bool.and_eq_true, beq_iff_eq] at h ⊢
-  obtain ⟨⟨⟨⟨-, hfr⟩, hret⟩, h0⟩, hall⟩ := h
-  refine ⟨⟨⟨⟨rfl, hfr⟩, hret⟩, by rw [hrow]; exact h0⟩, ?_⟩
+  obtain ⟨⟨⟨⟨⟨-, hfr⟩, hdata⟩, hret⟩, h0⟩, hall⟩ := h
+  refine ⟨⟨⟨⟨⟨rfl, hfr⟩, hdata⟩, hret⟩, by rw [hrow]; exact h0⟩, ?_⟩
   simp only [Lin.Fn.renN]
   refine all2_map_imp (Instr.ren renumbering) (fun pc a b hab => ?_) 0 fn.code fn'.code hall
   simp only [Bool.and_eq_true] at hab ⊢

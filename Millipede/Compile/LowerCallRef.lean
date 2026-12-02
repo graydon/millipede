@@ -1172,7 +1172,7 @@ theorem rargsWords_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W 
         have hl0 := hlt 0 (by simpa using hj)
         obtain ⟨v, hv, hr⟩ := atomWord_word (run := run) a (REXT + j) hf henv hfe hl
           hg.1 hnL hnU (by simpa using hts) hab
-        refine ⟨f.set (REXT + j) v, ⟨(by simpa using hr), fun x hx => Frame.set_ne _ _ (by
+        refine ⟨f.set (REXT + j) v, ⟨(fun k w c hw => by simpa using hr k w c hw), fun x hx => Frame.set_ne _ _ (by
           simp only [REXT, FR, Nat.add_zero] at hx hl0 ⊢; omega)⟩,
           Frame.set_ne _ _ (by simp only [REXT, BP]; omega), fun x h3 => Frame.set_ne _ _ h3,
           fun _ => by simpa using hv⟩

@@ -239,6 +239,8 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
   that the selected code makes. -/
   sel_entry : ∀ g fn, P.funs[g]? = some fn → fn.code ≠ [] →
     D.entry fn = AO.entry (AO.record P g) (C.fw fn) (saveList C P g)
+  /-- The selector accepts only functions without a data block. -/
+  fnOk_data : ∀ fn, D.fnOk fn = true → fn.data = 0
   cnt_call : ∀ i pc fn g args d gf al, P.funs[g]? = some gf →
     AO.argLd C.k C.c 0 (RegAlloc.Live.liveIn (C.live.live P) g 0) (args.drop C.k) = some al →
     (AO.callOps C.c d gf.ret.length al).length + 1 +
@@ -468,12 +470,13 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   have hreg₀ := hL.argLd_keeps hO (by simp; omega) hother
   have hreg : ∀ y, y < C.k → C.reg t'.regs y = C.reg m.regs y := fun y hy => by
     rw [hO.reg_get _ _ (by omega), hk₂ y (by omega), ← hO.reg_get _ _ (by omega), hreg₀ y hy]
-  simp only [Lin.exec, Option.getD_some]
+  simp only [Lin.exec, Option.getD_some, hgf, Option.map_some, hL.fnOk_data gf hsfg.ok,
+    Blocks.enterHeap_zero]
   let cf : Flat.Frame := fun x =>
     if x < C.k + C.c then C.reg t'.regs x else word t'.mem lo (j' + x - C.c)
   have hM' : MatchAt C P AP symTab lo N ⟨g, 0, cf,
       ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) (fun _ => true) t'.mem j' s.frame, d⟩ ::
-        s.stack, s.mem, s.world, s.clock⟩ t' gf fg ag j' :=
+        s.stack, s.mem, s.world, s.clock, s.blocks.push 0⟩ t' gf fg ag j' :=
     matchAt_call hM hi hg hgf hfg hag hj
       ⟨by rw [hw₂, hw], hmem ▸ hF₂, hmem ▸ hlow₂, hR₂, hokg,
         by rw [hpc₂]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry g gf hgf (hcg gf hgf),

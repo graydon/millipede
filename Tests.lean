@@ -147,3 +147,4 @@ public import Tests.LibProgram
 public import Tests.LibClash
 public import Tests.Sep.Private
 public import Tests.StackOracle
+public import Tests.StackBlocks

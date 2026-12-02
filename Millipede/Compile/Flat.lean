@@ -2,6 +2,7 @@ module
 
 public import Millipede.Core.Cost
 public import Millipede.Compile.Sem
+public import Millipede.Core.StackOracle
 
 @[expose] public section
 
@@ -156,9 +157,11 @@ inductive Stmt where
   `dst, dst+1, …`. `name` is used only for symbols. `frame` is the callee's declared frame size in
   words, which the semantics does not consult; the lowering guarantees that `body` and `ret` use
   only slots below it. `mem` is the number of bytes from the callee's base pointer that the callee
-  and its own callees use, which the semantics does not consult either. -/
+  and its own callees use, which the semantics does not consult either. `data` is the size in bytes
+  of the callee's own block, which the call places below the caller's and fills from the stack
+  oracle. -/
   | call (name : String) (frame : Nat) (mem : Nat) (body : Stmt) (ret : List Operand) (args : List Operand)
-      (dst : Nat)
+      (dst : Nat) (data : Nat)
   /-- An extern call, whose result word goes to slot `x`. `c` is `none` for a system call and
   `some n` for a call of a C function that uses at most `n` bytes of stack, counted from the stack
   pointer at the call. The semantics does not consult `c`. -/
@@ -167,6 +170,8 @@ inductive Stmt where
   | tick (t : Tick)
   /-- `x := D`, the address of the data region, which the semantics takes as a parameter. -/
   | base (x : Nat)
+  /-- `x :=` the base of the running activation's block. -/
+  | block (x : Nat)
 deriving Repr, Inhabited, DecidableEq
 
 /-- A frame has one word per slot. It is unbounded, and the lowering bounds the slots it uses. -/
@@ -236,6 +241,8 @@ structure State where
   mem : Heap
   world : World
   clock : Nat
+  /-- the stack oracle, the call count and the live activations' blocks -/
+  blocks : Blocks
 
 /-- The word arguments of an extern call, in order. -/
 def extWords (f : Frame) : List ExtArg → List UInt64
@@ -346,7 +353,8 @@ def exec1 (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) : S
     if c.eval s.frame = 0 then { s with kont := k }
     else { s with cur := body, kont := .seq (.while pre c body) :: k }
   | .skip, .ret ops d saved :: k =>
-    { s with kont := k, frame := saved.writes d (ops.map (Operand.eval s.frame)) }
+    { s with kont := k, frame := saved.writes d (ops.map (Operand.eval s.frame)),
+             blocks := s.blocks.pop }
   | .seq a b, k => { s with cur := a, kont := .seq b :: k }
   | .mov x a, _ => { s with cur := .skip, frame := s.frame.set x (a.eval s.frame) }
   | .bin op x a b, _ =>
@@ -357,14 +365,16 @@ def exec1 (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) : S
     { s with cur := .skip, mem := s.mem.store w (a.eval s.frame + off) (b.eval s.frame) }
   | .ite c t e, _ => { s with cur := if c.eval s.frame = 0 then e else t }
   | .while pre c body, k => { s with cur := pre, kont := .loop pre c body :: k }
-  | .call _ _ _ body ret args d, k =>
+  | .call _ _ _ body ret args d data, k =>
     { s with cur := body, kont := .ret ret d s.frame :: k,
-             frame := Frame.ofList (args.map (Operand.eval s.frame)) }
+             frame := Frame.ofList (args.map (Operand.eval s.frame)),
+             mem := s.blocks.enterHeap s.mem data, blocks := s.blocks.push data }
   | .ext sym nr x args _, _ =>
     let r := extRun oracle sym nr args s.frame s.mem s.world
     { s with cur := .skip, frame := s.frame.set x r.1, mem := r.2.1, world := r.2.2 }
   | .tick t, _ => { s with cur := .skip, clock := s.clock + t.cost costModel }
   | .base x, _ => { s with cur := .skip, frame := s.frame.set x D }
+  | .block x, _ => { s with cur := .skip, frame := s.frame.set x s.blocks.cur.base }
 
 /-- The transition function, in which a halted state stutters. -/
 def next (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) : State :=
@@ -390,9 +400,10 @@ structure Prog where
   frame : Nat
 deriving Repr, DecidableEq
 
-/-- The initial state of a program. -/
-def Prog.init (p : Prog) : State :=
-  ⟨p.main, [], Frame.zero, fun _ => 0, World.init, 0⟩
+/-- The initial state of a program run from `start`: its heap, its root block and its stack
+oracle. -/
+def Prog.init (p : Prog) (start : Start) : State :=
+  ⟨p.main, [], Frame.zero, start.heap, World.init, 0, Blocks.start start⟩
 
 /-! ## Basic laws -/
 
@@ -458,12 +469,13 @@ def Stmt.Within : Stmt → Nat → Prop
   | .store _ a _ b, n => OpsBelow [a, b] n
   | .ite c a b, n => OpsBelow [c] n ∧ a.Within n ∧ b.Within n
   | .while p c b, n => p.Within n ∧ OpsBelow [c] n ∧ b.Within n
-  | .call _ fr _ body ret args d, n =>
+  | .call _ fr _ body ret args d _, n =>
     body.Within fr ∧ OpsBelow ret fr ∧ args.length ≤ fr ∧ OpsBelow args n ∧ d + ret.length ≤ n
   | .ext _ _ x args _, n => x < n ∧ (∀ o, ExtArg.word o ∈ args → OpsBelow [o] n) ∧
     (∀ a l, ExtArg.mem a l ∈ args → OpsBelow [a, l] n) ∧
     ∀ a l, ExtArg.outMem a l ∈ args → OpsBelow [a, l] n
   | .tick _, _ => True
   | .base x, n => x < n
+  | .block x, n => x < n
 
 end Millipede.Flat

@@ -261,7 +261,7 @@ def membufFlat : Flat.Prog :=
     (.ext "exit" true 2 [.word (.imm 0)]))))), 4⟩
 
 /-- The events hold the bytes of the buffers and never their addresses. -/
-example : ((Flat.nextN costModel1 0 oracle0 40 membufFlat.init).world.events.map
+example : ((Flat.nextN costModel1 0 oracle0 40 (membufFlat.init Millipede.Tests.Lower.zeroStart)).world.events.map
     fun e => (e.sym, e.args, e.bytesIn)) =
     [("write", [1], [[104, 105, 33, 10]]), ("write", [1], [[104, 105]]), ("exit", [0], [])] := by
   decide +kernel
@@ -281,17 +281,20 @@ example : binImm .add .rdx .rbx 0x6a = some [.lea .rdx (.base .rbx 0x6a)] := by 
 example : binImm .add .rbx .rbx 0x6a = some [.aluRI .add .rbx 0x6a] := by decide
 /-- Lin executes a memory buffer only inside the data region and is stuck outside it, so the
 proof of `select` may assume that the bytes are in `mp_mem`. -/
-example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 12) (.imm 4)]).memOk 0 16
-    Flat.Frame.zero = true := by decide
-example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 13) (.imm 4)]).memOk 0 16
-    Flat.Frame.zero = false := by decide
+example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 12) (.imm 4)]).memOk
+    (Blocks.start ⟨StackOracle.zero, fun _ => 0, ⟨0, 16, 0⟩⟩) Flat.Frame.zero = true := by decide
+example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 13) (.imm 4)]).memOk
+    (Blocks.start ⟨StackOracle.zero, fun _ => 0, ⟨0, 16, 0⟩⟩) Flat.Frame.zero = false := by decide
 
+-- A data block and the `.block` instruction are refused until the x64 frame holds blocks.
+#guard (select 0 0 ⟨[⟨"m", 1, [.block 0], [], 0⟩], 0, 0⟩).toOption.isNone == true
+#guard (select 0 0 ⟨[⟨"m", 1, [], [], 24⟩], 0, 0⟩).toOption.isNone == true
 -- An unknown extern is refused.
-#guard (select 0 0 ⟨[⟨"m", 1, [.ext "open" false 0 []], []⟩], 0, 0⟩).toOption.isNone == true
+#guard (select 0 0 ⟨[⟨"m", 1, [.ext "open" false 0 []], [], 0⟩], 0, 0⟩).toOption.isNone == true
 -- A frame too large for 32-bit displacements is refused.
-#guard (select 0 0 ⟨[⟨"m", 2 ^ 24, [], []⟩], 0, 0⟩).toOption.isNone == true
+#guard (select 0 0 ⟨[⟨"m", 2 ^ 24, [], [], 0⟩], 0, 0⟩).toOption.isNone == true
 -- A call with more arguments than the callee's frame is refused.
-#guard (select 0 0 ⟨[⟨"g", 0, [.ret], []⟩, ⟨"m", 1, [.call 0 [.imm 1] 0], []⟩], 1, 0⟩).toOption.isNone
+#guard (select 0 0 ⟨[⟨"g", 0, [.ret], [], 0⟩, ⟨"m", 1, [.call 0 [.imm 1] 0], [], 0⟩], 1, 0⟩).toOption.isNone
     == true
 
 end Millipede.Tests.Select

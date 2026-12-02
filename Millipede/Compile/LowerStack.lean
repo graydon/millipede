@@ -542,7 +542,7 @@ theorem withinB_mono : ∀ {s : Stmt} {n n' : Nat}, withinB s n = true → n ≤
   | .while _ _ _, _, _, h, hn => by
     simp only [withinB, Bool.and_eq_true] at h ⊢
     exact ⟨⟨withinB_mono h.1.1 hn, opsBelowB_mono h.1.2 hn⟩, withinB_mono h.2 hn⟩
-  | .call _ _ _ _ _ _ _, _, _, h, hn => by
+  | .call _ _ _ _ _ _ _ _, _, _, h, hn => by
     simp only [withinB, Bool.and_eq_true, decide_eq_true_eq] at h ⊢
     exact ⟨⟨h.1.1, opsBelowB_mono h.1.2 hn⟩, by omega⟩
   | .ext _ _ _ args _, _, _, h, hn => by
@@ -551,7 +551,7 @@ theorem withinB_mono : ∀ {s : Stmt} {n n' : Nat}, withinB s n = true → n ≤
     have := List.all_eq_true.1 h.2 a ha
     cases a <;> simp_all [opsBelowB_mono _ hn] <;> exact opsBelowB_mono this hn
   | .tick _, _, _, _, _ => rfl
-  | .base _, _, _, h, hn => by simp only [withinB, decide_eq_true_eq] at h ⊢; omega
+  | .base _, _, _, h, hn | .block _, _, _, h, hn => by simp only [withinB, decide_eq_true_eq] at h ⊢; omega
 
 theorem copyB_within' {m : Nat} (hm : FR ≤ m) (x so y d len : Nat) (hx : x < FR) (hy : y < FR) :
     withinB (copyB (.slot x) so (.slot y) d len) m = true :=

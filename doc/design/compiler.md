@@ -71,13 +71,24 @@ equals Core's step count. `lower` refuses the constructs it cannot lower, each w
 message naming the construct.
 
 The root and every frame live in the data region `[D, D + M)`, where `M` is the program's static
-memory size. The Flat and Lin semantics take the address `D` as a parameter, and a load, store or
-extern buffer outside the region gets stuck. The lowered main function starts with the
-instruction `base BP`, which writes `D` into the frame slot `BP`, so every address the lowered
-code forms is `BP` plus an offset or a pointer read from memory. The proofs of `lower` and
-`linearize` therefore hold for every `D` with `D + M < 2^64`. Selection takes for `D` the address
-of the zero-filled region `mp_mem` and selects `base x` as the load of that address, so a Lin
-address is the machine address.
+memory size. The Flat and Lin semantics take the address `D` as a parameter. The lowered main
+function starts with the instruction `base BP`, which writes `D` into the frame slot `BP`, so every
+address the lowered code forms is `BP` plus an offset or a pointer read from memory. The proofs of
+`lower` and `linearize` therefore hold for every `D` with `D + M < 2^64`. Selection takes for `D`
+the address of the zero-filled region `mp_mem` and selects `base x` as the load of that address, so
+a Lin address is the machine address.
+
+Each activation of a Flat or Lin run owns a data block, whose size is its function's declared data
+size, and the state records the blocks of all live activations together with a stack oracle and a
+count of the calls made so far. The root activation's block is the data region, and the root has
+a separate stack base below which `main`'s callees are placed. At a call, the oracle's entry for the
+current count gives a gap and the block's initial bytes, so the callee's block lies that gap below
+the caller's stack base and starts with the bytes a real stack would hold there. The instruction
+`block x` writes the running activation's block base into slot `x`. In Lin, a load, store or extern
+buffer that does not lie inside a live block gets stuck, while Flat has no such check. Every pass
+from Core to Lin holds for every oracle and every initial root bytes. The lowering gives every
+function data size 0 and emits no `block`, and the x64 selector refuses both a `block` instruction
+and a function with nonzero data.
 
 `hoist` turns a Flat program, which carries a callee's code at every call site, into a table with
 one function for each distinct callee, in which a call names a function of the table. Two calls

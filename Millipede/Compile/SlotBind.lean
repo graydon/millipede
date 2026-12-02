@@ -735,7 +735,7 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
         .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.memBytes
             (lowerMA body body.sbt (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q)
             (retSlots callee.firstFree r.slotN)
-            (callOpsB false ps) (match tm with | .word k => k | _ => REXT))
+            (callOpsB false ps) (match tm with | .word k => k | _ => REXT) 0)
           (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
@@ -745,7 +745,7 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
           (.seq (.call name (callee.firstFree + max 1 body.slotNeed) callee.memBytes
             (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
               (lowerMA body body.sbt .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q))
-            [.slot RA] (callOpsB true ps) REXT)
+            [.slot RA] (callOpsB true ps) REXT 0)
           (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
            | _ => .skip)))))
@@ -880,7 +880,7 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
       (.seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
           (lowerMA body body.sbt (callTl r args) ⟨callee.paramLocs, P + r.size, P⟩ (slotsIn callee.paramLocs)) []
-          (callOps (args.wp body) ps) 0)
+          (callOps (args.wp body) ps) 0 0)
         (lowerMA k (an.c 0) tm.up ⟨.own (n + P) :: locs, n + P + r.size, d⟩ (Loc.nw (.own (n + P)) + sρ)))))
   | _, _, .guard g, _, _, ⟨locs, _, d⟩, _ => .seq (.tick (.mem g.depth 0)) (guardCode g locs d)
   | _, _, .loop (s := s) N cs init c body k, an, tm, ⟨locs, n, d⟩, sρ =>

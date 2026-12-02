@@ -235,7 +235,7 @@ def linRun (costModel : CostModel) (P : Lin.Prog) (oracle : Oracle) : Nat → Li
 def tallyLin (oracle : Oracle) : Option World := Except.toOption do
   let fp ← Flat.lower Examples.PoolTally.prog
   let P := Lin.linearize fp Examples.PoolTally.prog.memBytes
-  pure (linRun X64.costModel P oracle 200000 P.init).world
+  pure (linRun X64.costModel P oracle 200000 (P.init (zeroStart P))).world
 
 -- The Lin run halts with exactly the source trace. It reads three bytes and the end of input,
 -- reads once more in each step while the three held keys are freed, and exits with

@@ -180,7 +180,7 @@ theorem ldSlots_reach {run : RunSetting} (w : Width) :
   | n + 1, K, b, o, A, f, h, hf, hb, hj => by
     have ha : ((Operand.slot b).eval f + UInt64.ofNat o) = UInt64.ofNat (A + o) := by
       rw [eval_slot, hf, ofNat_add_ofNat]
-    have hr₁ := Reaches.load (run := run) w K (.slot b) (UInt64.ofNat o) f h
+    have hr₁ : Reaches run _ _ _ _ _ := Reaches.load (run := run) w K (.slot b) (UInt64.ofNat o) f h
       (by rw [ha]; exact acc_ofNat (by have := hj 0 (by omega); omega) (hj 0 (by omega)).2)
     rw [ha] at hr₁
     obtain ⟨f', hr, hout, hval⟩ := ldSlots_reach (run := run) w n (K := K + 1) (b := b)
@@ -678,7 +678,7 @@ theorem atomSlots_reach' {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {lo
       rw [hval j hj]; exact wordsAt_iff.1 hw j hj
     · rename_i o k hρ
       have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl) hsn
-      have hr₁ := Reaches.mov (run := run) RP (.slot k) f h
+      have hr₁ : Reaches run _ _ _ _ _ := Reaches.mov (run := run) RP (.slot k) f h
       rw [eval_slot, hfa m o k rfl hρ] at hr₁
       obtain ⟨f', hr, hout, hw⟩ := ldSlots_words (run := run) (K := x) (b := RP)
         (o := 0) (A := (S.getD m.idx default).A)
@@ -830,7 +830,7 @@ theorem MSoundAt.leafW {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
       (frame : Frame) (heap : Heap) (world : World) (clock : Nat),
       MHyp run e .none shape dest env frame heap world →
       MSim run ⟨lowerM e .none (shape.code dest), k, frame, heap, world,
-          clock⟩ k
+          clock, Blocks.any⟩ k
         (TQ .none shape.frameBase dest shape.locations shape.slotInfo t)
         (Prot shape.frameBase shape.frameBytes dest t.size varTypes shape.slotInfo shape.writable)
         (e.exec run.oracle .nil run.costModel .nil .copy env world) (SProt shape.locations shape.writable))
@@ -838,7 +838,7 @@ theorem MSoundAt.leafW {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
       (k : List Kont) (frame : Frame) (heap : Heap) (world : World) (clock : Nat),
       MHyp run e (.word K) shape dest env frame heap world →
       MSim run ⟨lowerM e (.word K) (shape.code dest), k, frame, heap,
-          world, clock⟩ k
+          world, clock, Blocks.any⟩ k
         (TQ (.word K) shape.frameBase dest shape.locations shape.slotInfo t)
         (Prot shape.frameBase shape.frameBytes dest 0 varTypes shape.slotInfo shape.writable)
         (e.exec run.oracle .nil run.costModel .nil .copy env world) (SProt shape.locations shape.writable))
@@ -858,7 +858,7 @@ theorem MSoundAt.leaf {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
       (frame : Frame) (heap : Heap) (world : World) (clock : Nat),
       MHyp run e .none shape dest env frame heap world →
       MSim run ⟨lowerM e .none (shape.code dest), k, frame, heap, world,
-          clock⟩ k
+          clock, Blocks.any⟩ k
         (TQ .none shape.frameBase dest shape.locations shape.slotInfo t)
         (Prot shape.frameBase shape.frameBytes dest t.size varTypes shape.slotInfo shape.writable)
         (e.exec run.oracle .nil run.costModel .nil .copy env world) (SProt shape.locations shape.writable))
@@ -1800,9 +1800,9 @@ theorem scrut_load {varTypes : List Ty} {t : Ty} (s : Atom varTypes t) {locs : L
       Data.reprBytes (s.denote env) (rd h₁ (bp + scrutLoc s locs n) t.size) ∧
       ∀ {α : Type} {rest : Stmt} {k : List Kont} {c : Nat} {Q : α → Frame → Heap → Prop}
         {prot pf : Nat → Prop} {r : Out α}, (∀ x, prot x → x < bp + n) →
-        MSim run ⟨rest, k, f₁, h₁, w, c⟩ k Q prot r pf →
+        MSim run ⟨rest, k, f₁, h₁, w, c, Blocks.any⟩ k Q prot r pf →
         MSim run ⟨.seq (scrutPre s locs n) (.seq (.load .w8 RT (.slot BP)
-          (UInt64.ofNat (scrutLoc s locs n))) rest), k, f, h, w, c⟩ k Q prot r pf := by
+          (UInt64.ofNat (scrutLoc s locs n))) rest), k, f, h, w, c, Blocks.any⟩ k Q prot r pf := by
   obtain ⟨f₀, h₁, hr₁, hfb₀, hm₁, hls, hrep⟩ := scrut_spec (run := run) s hl hbn hf
     henv hfe hnh hnL hne hns hab
   have hf₀ : f₀ BP = UInt64.ofNat bp := hfb₀.trans hf
@@ -1826,7 +1826,7 @@ theorem arm_step {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) 
     (hv : Data.reprBytes v (rd h (shape.frameBase + n') p.size))
     (hs : e.safe run.oracle .nil (.cons v env) w)
     (hbL : run.span.Covers shape.frameBase (shape.frameBase + n' + p.size + e.memNeed)) :
-    MSim run ⟨lowerM e tm.up ⟨.own n' :: shape.locations, n' + p.size, d⟩, k, f, h, w, c⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+    MSim run ⟨lowerM e tm.up ⟨.own n' :: shape.locations, n' + p.size, d⟩, k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) :=
   .unpush hnn (ih.app (H.push A v hnn hb hbL hf henv hfe hv hs H.notHalted) k c)
 
@@ -1847,7 +1847,7 @@ theorem slot_step {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t)
     (hs : e.safe run.oracle .nil (.cons v env) w)
     (hbL : run.span.Covers shape.frameBase (shape.frameBase + n' + p.size + e.memNeed)) :
     MSim run ⟨.seq X (lowerM e tm.up ⟨.slot n' (FR + slotsIn shape.locations) p.slotN :: shape.locations, n' + p.size, d⟩),
-        k, f, h, w, c⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+        k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   simp only [Exp.slotBind, Bool.and_eq_true] at hsb
   have hfb : f' BP = f BP := hlo BP (by simp only [FR, BP]; omega)
@@ -1871,7 +1871,7 @@ theorem copy_arm {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) 
     (hbL : run.span.Covers shape.frameBase
       (shape.frameBase + (shape.frameBytes + sz) + p.size + e.memNeed)) :
     MSim run ⟨.seq (copyM (ls + po) (shape.frameBytes + sz) p.size)
-        (lowerM e tm.up ⟨.own (shape.frameBytes + sz) :: shape.locations, shape.frameBytes + sz + p.size, d⟩), k, f, h, w, c⟩ k
+        (lowerM e tm.up ⟨.own (shape.frameBytes + sz) :: shape.locations, shape.frameBytes + sz + p.size, d⟩), k, f, h, w, c, Blocks.any⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   obtain ⟨f₂, hf₂, hr₂⟩ := payload_copy (run := run) (ls := ls) (po := po)
     (sz := p.size) (S := sz) (n' := shape.frameBytes + sz)
@@ -1901,7 +1901,7 @@ theorem arm_in {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (i
     (hbL : run.span.Covers shape.frameBase
       (shape.frameBase + (shape.frameBytes + sz) + p.size + e.memNeed)) :
     MSim run ⟨memArm e.slotBind p (FR + slotsIn shape.locations) BP (ls + po) (shape.frameBytes + sz)
-        fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩, k, f, h, w, c⟩ k
+        fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩, k, f, h, w, c, Blocks.any⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   unfold memArm; split
   · rename_i hsb
@@ -1930,7 +1930,7 @@ theorem arm_slot {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) 
     (hbL : run.span.Covers shape.frameBase
       (shape.frameBase + (shape.frameBytes + sz) + p.size + e.memNeed)) :
     MSim run ⟨slotArm e.slotBind p (FR + slotsIn shape.locations) src cnt (shape.frameBytes + sz)
-        fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩, k, f, h, w, c⟩ k
+        fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩, k, f, h, w, c, Blocks.any⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   have hdn := H.dn
   unfold slotArm; rw [hmin]; split
@@ -2030,7 +2030,7 @@ theorem match_slot {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.resu
     {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape}
     (H : MHyp run (.match_ s eE eO) tm shape d env f h w)
     (hso : s.slotOf shape.locations = some K) :
-    MSim run ⟨lowerM (.match_ s eE eO) tm (shape.code d), kk, f, h, w, c⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+    MSim run ⟨lowerM (.match_ s eE eO) tm (shape.code d), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes d (tm.dsz t) varTypes shape.slotInfo shape.writable) ((Exp.match_ s eE eO).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, -, hFRK, hran, hr₁, hRT₁⟩ :=
     slot_scrut (run := run) (h := h) H.sl hso

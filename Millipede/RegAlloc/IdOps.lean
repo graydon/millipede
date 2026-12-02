@@ -47,8 +47,9 @@ def idOpsFn (fn : Lin.Fn) : Lin.Fn := { fn with code := fn.code.map idOp }
 /-- The program with its identity operations as moves. -/
 def idOps (P : Prog) : Prog := { P with funs := P.funs.map idOpsFn }
 
-theorem exec_idOp (costModel : CostModel) (D : UInt64) (oracle : Oracle) (fn : Lin.Fn) (i : Instr) (s : Lin.State) :
-    Lin.exec costModel D oracle (idOpsFn fn) (idOp i) s = Lin.exec costModel D oracle fn i s := by
+theorem exec_idOp (costModel : CostModel) (D : UInt64) (oracle : Oracle) (P : Prog) (fn : Lin.Fn) (i : Instr)
+    (s : Lin.State) :
+    Lin.exec costModel D oracle (idOps P) (idOpsFn fn) (idOp i) s = Lin.exec costModel D oracle P fn i s := by
   unfold idOp
   split
   · rename_i op x a w
@@ -56,10 +57,10 @@ theorem exec_idOp (costModel : CostModel) (D : UInt64) (oracle : Oracle) (fn : L
     · rename_i h
       simp only [Lin.exec, Operand.eval, BinOp.eval_rightId h]
     · rfl
-  · cases i <;> rfl
+  · cases i <;> first | rfl | simp [Lin.exec, idOps, idOpsFn, Option.map_map, Function.comp_def]
 
-theorem memOk_idOp (D : UInt64) (M : Nat) (fr : Flat.Frame) (i : Instr) :
-    (idOp i).memOk D M fr = i.memOk D M fr := by
+theorem memOk_idOp (b : Blocks) (fr : Flat.Frame) (i : Instr) :
+    (idOp i).memOk b fr = i.memOk b fr := by
   unfold idOp; split
   · split <;> rfl
   · rfl
@@ -79,7 +80,7 @@ theorem step_idOps (costModel : CostModel) (D : UInt64) (P : Prog) (oracle : Ora
       | some i =>
         simp only [Option.map_some, memOk_idOp]
         split
-        · exact exec_idOp costModel D oracle fn i s
+        · exact exec_idOp costModel D oracle P fn i s
         · rfl
 
 /-- The rewrite keeps every call, so its stack bound is no larger. -/
@@ -122,7 +123,7 @@ theorem wf_idOps {P : Prog} (h : P.Wf) : (idOps P).Wf := by
 /-- The rewrite is a lock-step refinement whose relation is equality, counted in whole frames. -/
 def Lock.idOps (P : Prog) : Lock P (idOps P) 0 0 := LockStep.lock
   { R := Eq
-    init := rfl
+    init _ := rfl
     step := fun h hs => ⟨_, h ▸ (step_idOps _ _ P _ _).trans hs, rfl⟩
     world := fun h => h ▸ rfl
     clock := fun h => h ▸ rfl

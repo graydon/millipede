@@ -26,17 +26,17 @@ namespace Millipede.Tests.Prune
 
 open Millipede Lin
 
-def leaf : Lin.Fn := ⟨"leaf", 1, [.mov 0 (.imm 7), .ret], [.slot 0]⟩
-def dead : Lin.Fn := ⟨"dead", 1, [.call 0 [] 0, .ret], [.slot 0]⟩
-def mid : Lin.Fn := ⟨"mid", 1, [.call 0 [] 0, .ret], [.slot 0]⟩
-def top : Lin.Fn := ⟨"top", 1, [.call 2 [] 0, .ret], [.slot 0]⟩
+def leaf : Lin.Fn := ⟨"leaf", 1, [.mov 0 (.imm 7), .ret], [.slot 0], 0⟩
+def dead : Lin.Fn := ⟨"dead", 1, [.call 0 [] 0, .ret], [.slot 0], 0⟩
+def mid : Lin.Fn := ⟨"mid", 1, [.call 0 [] 0, .ret], [.slot 0], 0⟩
+def top : Lin.Fn := ⟨"top", 1, [.call 2 [] 0, .ret], [.slot 0], 0⟩
 
 def P : Lin.Prog := ⟨[leaf, dead, mid, top], 3, 0⟩
 
 /-- The functions the entry reaches. -/
 def keep : Nat → Bool := fun i => i != 1
 
-example : (P.keepOnly keep).funs = [leaf, mid, ⟨"top", 1, [.call 1 [] 0, .ret], [.slot 0]⟩] ∧
+example : (P.keepOnly keep).funs = [leaf, mid, ⟨"top", 1, [.call 1 [] 0, .ret], [.slot 0], 0⟩] ∧
     (P.keepOnly keep).main = 2 := by
   decide
 

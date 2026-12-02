@@ -213,7 +213,7 @@ def gen (F : List Fact) : Instr → List Fact
 
 /-- The slot that instruction `ins` writes, if it writes one slot. -/
 def dest : Instr → Option Nat
-  | .mov x _ | .bin _ x _ _ | .load _ x _ _ | .ext _ _ x _ _ | .base x => some x
+  | .mov x _ | .bin _ x _ _ | .load _ x _ _ | .ext _ _ x _ _ | .base x | .block x => some x
   | _ => none
 
 /-- The facts after instruction `ins` on its fall-through edge, given the facts `F` before it:
@@ -358,7 +358,7 @@ def clean (F : List Fact) (ret : List Operand) : Instr → Bool
   | .mov _ a | .load _ _ a _ | .jz a _ => !staleOp F a
   | .bin _ _ a b | .store _ a _ b => !staleOp F a && !staleOp F b
   | .jcmp cs _ => (Cmp.ops cs).all (!staleOp F ·)
-  | .jmp _ | .tick _ | .base _ => true
+  | .jmp _ | .tick _ | .base _ | .block _ => true
   | .ret => ret.all (!staleOp F ·)
   | .call .. | .ext .. => !anyStale F
 
@@ -419,7 +419,7 @@ def succOkN (FS : Array (Array (List Fact))) (i pc : Nat) (ins' : Instr) : Bool 
 entry, and every instruction rewritten with the facts at its position, reading no stale slot,
 whose successors' facts follow unless it is never reached. -/
 def fnOk (FS : Array (Array (List Fact))) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
-  fn'.name == fn.name && fn'.frame == fn.frame && fn'.ret == fn.ret &&
+  fn'.name == fn.name && fn'.frame == fn.frame && fn'.data == fn.data && fn'.ret == fn.ret &&
     (factsOf FS i 0).isEmpty &&
     all2 (fun pc ins ins' => instrRw (fn.code[·]?) (factsOf FS i) pc ins ins' &&
       clean (factsOf FS i pc) fn'.ret ins' && succOkN FS i pc ins') 0 fn.code fn'.code
@@ -428,7 +428,7 @@ def fnOk (FS : Array (Array (List Fact))) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
 checked by looking up the instructions it may skip. -/
 def fnOkFast (FS : Array (Array (List Fact))) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
   let code := fn.code.toArray
-  fn'.name == fn.name && fn'.frame == fn.frame && fn'.ret == fn.ret &&
+  fn'.name == fn.name && fn'.frame == fn.frame && fn'.data == fn.data && fn'.ret == fn.ret &&
     (factsOf FS i 0).isEmpty &&
     all2 (fun pc ins ins' => instrRw (code[·]?) (factsOf FS i) pc ins ins' &&
       clean (factsOf FS i pc) fn'.ret ins' && succOkN FS i pc ins') 0 fn.code fn'.code
@@ -1107,10 +1107,11 @@ structure Agree (S : Nat → Prop) (u t : Lin.State) : Prop where
   stack : t.stack = u.stack
   mem : t.mem = u.mem
   world : t.world = u.world
+  blocks : t.blocks = u.blocks
   frame : ∀ y, ¬ S y → t.frame y = u.frame y
 
 theorem Agree.refl (S : Nat → Prop) (u : Lin.State) : Agree S u u :=
-  ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
 
 theorem Agree.frame_eq {F : List Fact} {u t : Lin.State} (h : Agree (StaleIn F) u t)
     (hn : anyStale F = false) : t.frame = u.frame := funext fun y => h.frame y (not_staleIn hn y)
@@ -1131,10 +1132,10 @@ theorem Agree.all {F : List Fact} {u t : Lin.State} (h : Agree (StaleIn F) u t) 
 
 /-- An instruction that reads no stale slot steps states that agree off the stale slots to states
 that agree off the stale slots it does not write, and advances their clocks alike. -/
-theorem exec_agree {costModel : CostModel} {D : UInt64} {oracle : Oracle} {fn : Lin.Fn} {ins : Instr} {F : List Fact}
+theorem exec_agree {costModel : CostModel} {D : UInt64} {oracle : Oracle} {P : Prog} {fn : Lin.Fn} {ins : Instr} {F : List Fact}
     {u t v : Lin.State} (hA : Agree (StaleIn F) u t) (hc : clean F fn.ret ins = true)
-    (he : Lin.exec costModel D oracle fn ins u = some v) :
-    ∃ t', Lin.exec costModel D oracle fn ins t = some t' ∧
+    (he : Lin.exec costModel D oracle P fn ins u = some v) :
+    ∃ t', Lin.exec costModel D oracle P fn ins t = some t' ∧
       Agree (fun y => StaleIn F y ∧ dest ins ≠ some y ∧ ins ≠ .ret) v t' ∧ t'.clock + u.clock = t.clock + v.clock := by
   have hset : ∀ {x : Nat} {a b : UInt64} {i : Instr}, i ≠ .ret → a = b →
       ∀ y, ¬ (StaleIn F y ∧ some x ≠ some y ∧ i ≠ .ret) →
@@ -1149,40 +1150,40 @@ theorem exec_agree {costModel : CostModel} {D : UInt64} {oracle : Oracle} {fn : 
       by_cases h : StaleIn F y
       · exact .inr (by simpa [h, hi] using hy)
       · exact .inl (hA.frame y h)
-  have ⟨hfn, hpc, hst, hm, hw, _⟩ := hA
+  have ⟨hfn, hpc, hst, hm, hw, hb, _⟩ := hA
   cases ins <;> simp only [Lin.exec, Option.some.injEq] at he <;> (try subst he) <;>
     simp only [clean, Bool.and_eq_true, Bool.not_eq_true'] at hc
   case mov x a =>
-    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hset (by simp) (hA.eval hc)⟩, by simp⟩
+    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hb, hset (by simp) (hA.eval hc)⟩, by simp⟩
   case bin op x a b =>
-    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hset (by simp) (by rw [hA.eval hc.1, hA.eval hc.2])⟩,
+    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hb, hset (by simp) (by rw [hA.eval hc.1, hA.eval hc.2])⟩,
       by simp⟩
   case load w x a off =>
-    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hset (by simp) (by rw [hA.eval hc, hm])⟩, by simp⟩
+    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hb, hset (by simp) (by rw [hA.eval hc, hm])⟩, by simp⟩
   case store w a off b =>
-    refine ⟨_, rfl, ⟨hfn, by simp [hpc], hst, by simp [hm, hA.eval hc.1, hA.eval hc.2], hw,
+    refine ⟨_, rfl, ⟨hfn, by simp [hpc], hst, by simp [hm, hA.eval hc.1, hA.eval hc.2], hw, hb,
       fun y hy => ?_⟩, by simp⟩
     rcases keep (by simp) y hy with h | h
     · exact h
     · cases h
   case jmp l =>
-    refine ⟨_, rfl, ⟨hfn, rfl, hst, hm, hw, fun y hy => ?_⟩, by simp⟩
+    refine ⟨_, rfl, ⟨hfn, rfl, hst, hm, hw, hb, fun y hy => ?_⟩, by simp⟩
     rcases keep (by simp) y hy with h | h
     · exact h
     · cases h
   case jz c l =>
-    refine ⟨_, rfl, ⟨hfn, by simp [hpc, hA.eval hc], hst, hm, hw, fun y hy => ?_⟩, by simp⟩
+    refine ⟨_, rfl, ⟨hfn, by simp [hpc, hA.eval hc], hst, hm, hw, hb, fun y hy => ?_⟩, by simp⟩
     rcases keep (by simp) y hy with h | h
     · exact h
     · cases h
   case jcmp cs l =>
-    refine ⟨_, rfl, ⟨hfn, by simp [hpc, hA.all hc], hst, hm, hw, fun y hy => ?_⟩, by simp⟩
+    refine ⟨_, rfl, ⟨hfn, by simp [hpc, hA.all hc], hst, hm, hw, hb, fun y hy => ?_⟩, by simp⟩
     rcases keep (by simp) y hy with h | h
     · exact h
     · cases h
   case call g args d =>
     have e := hA.frame_eq hc
-    exact ⟨_, rfl, ⟨rfl, rfl, by simp [e, hfn, hpc, hst], hm, hw, fun y _ => by simp [e]⟩, by simp⟩
+    exact ⟨_, rfl, ⟨rfl, rfl, by simp [e, hfn, hpc, hst], by simp [hm, hb], hw, by simp [hb], fun y _ => by simp [e]⟩, by simp⟩
   case ret =>
     have e : fn.ret.map (Operand.eval t.frame) = fn.ret.map (Operand.eval u.frame) :=
       List.map_congr_left fun o ho => hA.eval (by simpa using List.all_eq_true.1 hc o ho)
@@ -1191,22 +1192,25 @@ theorem exec_agree {costModel : CostModel} {D : UInt64} {oracle : Oracle} {fn : 
     rename_i a st hs
     cases he
     simp only [Lin.exec, hst, hs, e]
-    exact ⟨_, rfl, ⟨rfl, rfl, rfl, hm, hw, fun y _ => rfl⟩, by simp⟩
+    exact ⟨_, rfl, ⟨rfl, rfl, rfl, hm, hw, by simp [hb], fun y _ => rfl⟩, by simp⟩
   case ext sym nr x args _ =>
     have e := hA.frame_eq hc
-    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, by simp [e, hm, hw], by simp [e, hm, hw],
+    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, by simp [e, hm, hw], by simp [e, hm, hw], hb,
       fun y _ => by simp [e, hm, hw]⟩, by simp⟩
   case base x =>
-    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hset (by simp) rfl⟩, by simp⟩
+    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hb, hset (by simp) rfl⟩, by simp⟩
+  case block x =>
+    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hb, hset (by simp) (congrArg (fun b : Blocks => b.cur.base) hb)⟩, by simp⟩
   case tick tk =>
-    refine ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, fun y hy => ?_⟩, by simp; omega⟩
+    refine ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hb, fun y hy => ?_⟩, by simp; omega⟩
     rcases keep (by simp) y hy with h | h
     · exact h
     · cases h
 
 theorem memOk_agree {F : List Fact} {u t : Lin.State} (hA : Agree (StaleIn F) u t) {ins : Instr}
-    {ret : List Operand} (hc : clean F ret ins = true) (D : UInt64) (M : Nat) :
-    ins.memOk D M t.frame = ins.memOk D M u.frame := by
+    {ret : List Operand} (hc : clean F ret ins = true) :
+    ins.memOk t.blocks t.frame = ins.memOk u.blocks u.frame := by
+  rw [hA.blocks]
   cases ins <;> simp only [clean, Bool.and_eq_true, Bool.not_eq_true'] at hc <;>
     simp only [Lin.Instr.memOk]
   · rw [hA.eval hc]
@@ -1228,9 +1232,9 @@ def silent (pc : Nat) (i : Instr) (f : Frame) : Option (Nat × Frame) :=
   | .jcmp cs l => some (if cs.all (Cmp.holds f) then pc + 1 else l, f)
   | _ => none
 
-theorem exec_silent {costModel : CostModel} {D : UInt64} {oracle : Oracle} {fn : Lin.Fn} {i : Instr} {s : Lin.State}
+theorem exec_silent {costModel : CostModel} {D : UInt64} {oracle : Oracle} {P : Prog} {fn : Lin.Fn} {i : Instr} {s : Lin.State}
     {l : Nat} {f : Frame} (h : silent s.pc i s.frame = some (l, f)) :
-    ∃ c, Lin.exec costModel D oracle fn i s = some { s with pc := l, frame := f, clock := c } := by
+    ∃ c, Lin.exec costModel D oracle P fn i s = some { s with pc := l, frame := f, clock := c } := by
   cases i
   case jz c l' => cases c <;> simp only [silent, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at h
                   obtain ⟨rfl, rfl⟩ := h; exact ⟨_, rfl⟩
@@ -1238,8 +1242,8 @@ theorem exec_silent {costModel : CostModel} {D : UInt64} {oracle : Oracle} {fn :
   all_goals obtain ⟨rfl, rfl⟩ := h; exact ⟨_, rfl⟩
 
 theorem memOk_silent {pc : Nat} {i : Instr} {f : Frame} {l : Nat} {f' : Frame}
-    (h : silent pc i f = some (l, f')) (D : UInt64) (M : Nat) (g : Frame) :
-    i.memOk D M g = true := by
+    (h : silent pc i f = some (l, f')) (b : Blocks) (g : Frame) :
+    i.memOk b g = true := by
   cases i <;> simp_all [silent, Lin.Instr.memOk]
 
 /-- `t` is `s` after `n` steps of `P` that `silent` describes, with the clock of `s`. -/
@@ -1269,7 +1273,7 @@ theorem Hops.step {P : Prog} {costModel : CostModel} {D : UInt64} {oracle : Orac
   cases h with
   | hop hw hf hi hj h =>
     obtain ⟨c, he⟩ := exec_silent (costModel := costModel) (oracle := oracle) hj
-    rw [Lin.step_fetch hw hf hi (memOk_silent hj _ _ _), he] at hs
+    rw [Lin.step_fetch hw hf hi (memOk_silent hj _ _), he] at hs
     cases hs; exact h.clock c
 
 /-- What a taken edge tells holds in frame `f`. -/
@@ -1408,7 +1412,7 @@ theorem fnOk_spec {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) :
         instrRw (fn.code[·]?) (factsOf FS i) pc ins ins' = true ∧
         clean (factsOf FS i pc) fn'.ret ins' = true ∧ succOkN FS i pc ins' = true := by
   simp only [fnOk, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨-, hfr⟩, hr⟩, he⟩, hc⟩ := h
+  obtain ⟨⟨⟨⟨⟨-, hfr⟩, -⟩, hr⟩, he⟩, hc⟩ := h
   obtain ⟨hl, hk⟩ := all2_spec hc
   exact ⟨hfr, hr, he, hl, fun pc ins h => by simpa [and_assoc] using hk pc ins h⟩
 
@@ -1418,6 +1422,23 @@ a position with no facts. -/
 def Inv (t : Lin.State) : Prop :=
   (∀ fn, P.funs[t.fn]? = some fn → Holds (factsOf FS t.fn t.pc) t.frame) ∧
     ∀ a ∈ t.stack, factsOf FS a.fn a.pc = []
+
+/-- The rewrite keeps each function's block size. -/
+theorem fnOk_data {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) : fn'.data = fn.data := by
+  simp only [fnOk, Bool.and_eq_true, beq_iff_eq] at h
+  exact h.1.1.1.2
+
+/-- A call places the same block in the rewritten program. -/
+theorem data_eq (hc : Checked P P' FS) (g : Nat) :
+    (P'.funs[g]?.map (·.data)).getD 0 = (P.funs[g]?.map (·.data)).getD 0 := by
+  cases h : P.funs[g]? with
+  | some fn =>
+    obtain ⟨fn', hf', hok⟩ := hc.fn _ _ h
+    simp [hf', fnOk_data hok]
+  | none =>
+    have : P'.funs[g]? = none := by
+      rw [List.getElem?_eq_none_iff] at h ⊢; rw [hc.len]; exact h
+    simp [this]
 
 theorem holds_nil (f : Frame) : Holds [] f := fun _ h => by cases h
 
@@ -1436,9 +1457,10 @@ the facts of the next position hold when those of `transfer` do. -/
 theorem sync_next {s : Lin.State} {ins' : Instr} (hc : ∀ g a d, ins' ≠ .call g a d)
     (hsucc : follows (factsOf FS s.fn (s.pc + 1)) (transfer (factsOf FS s.fn s.pc) ins') = true)
     {f : Frame} (hT : Holds (transfer (factsOf FS s.fn s.pc) ins') f) {st : List Lin.Act}
-    (hst : ∀ a ∈ st, factsOf FS a.fn a.pc = []) {mem : Flat.Heap} {w : World} {clk : Nat} :
-    Sync P FS (factsOf FS s.fn s.pc) ins' ⟨s.fn, s.pc + 1, f, st, mem, w, clk⟩
-      ⟨s.fn, s.pc + 1, f, st, mem, w, clk⟩ :=
+    (hst : ∀ a ∈ st, factsOf FS a.fn a.pc = []) {mem : Flat.Heap} {w : World} {clk : Nat}
+    {bl : Blocks} :
+    Sync P FS (factsOf FS s.fn s.pc) ins' ⟨s.fn, s.pc + 1, f, st, mem, w, clk, bl⟩
+      ⟨s.fn, s.pc + 1, f, st, mem, w, clk, bl⟩ :=
   ⟨0, _, .refl _, ⟨fun _ _ => follows_holds hsucc hT, hst⟩, Agree.refl _ _, rfl,
     fun _ hy hd _ => follows_stale hsucc hT (staleIn_transfer hc hy hd)⟩
 
@@ -1467,7 +1489,7 @@ theorem sync_walk {s : Lin.State} {fn : Lin.Fn} (hh : s.world.halted = false)
   · rename_i H hw
     obtain ⟨m, f', hm, hH, hfr', hst'⟩ := walk_hops hh hf fuel l l' F k f H hF hk hw
     refine ⟨m, _, hm, ⟨fun _ _ => follows_holds hr hH, hI.2⟩,
-      ⟨rfl, rfl, rfl, rfl, rfl, fun y hy => ((hfr' y fun h => hy (follows_stale hr hH h)).trans
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun y hy => ((hfr' y fun h => hy (follows_stale hr hH h)).trans
         (hfr y fun h => hy (follows_stale hr hH (hst' y h)))).symm⟩, rfl,
       fun y hy _ _ => follows_stale hr hH (hst' y (hst y hy))⟩
   · cases hr
@@ -1516,9 +1538,9 @@ structure StepFacts (P P' : Prog) (FS : Array (Array (List Fact))) (costModel : 
   /-- the invariant holds in `s` -/
   inv : Inv P FS s
   /-- `ins` satisfies the memory obligations in `P'` -/
-  memOk : ins.memOk D P'.mem s.frame = true
+  memOk : ins.memOk s.blocks s.frame = true
   /-- executing `ins` in `s` gives `s'` -/
-  exec : Lin.exec costModel D oracle fn ins s = some s'
+  exec : Lin.exec costModel D oracle P fn ins s = some s'
   /-- `ins'` touches no slot that its facts have lost -/
   clean : clean (factsOf FS s.fn s.pc) fn'.ret ins' = true
   /-- the facts at the successors of `ins'` follow from those after it -/
@@ -1531,14 +1553,14 @@ and split it into its conditions. -/
 macro "instr_rw" " at " h:ident : tactic => `(tactic|
   simp only [instrRw, beq_iff_eq, Bool.or_eq_true, Bool.and_eq_true, Lin.Instr.mov.injEq,
     Lin.Instr.load.injEq, Lin.Instr.call.injEq, Lin.Instr.ext.injEq, Lin.Instr.tick.injEq,
-    Lin.Instr.base.injEq, reduceCtorEq] at $h:ident)
+    Lin.Instr.base.injEq, Lin.Instr.block.injEq, reduceCtorEq] at $h:ident)
 
 /-- The step matches when `jz c l` is rewritten to `jz c' l'`, as in `step_sync_key`, that is for two zero tests. -/
 theorem step_sync_jz_jz (hc : Checked P P' FS) {costModel : CostModel} {D : UInt64} {oracle : Oracle}
     {s s' : Lin.State} {fn fn' : Lin.Fn} (c : Operand) (l : Nat) (c' : Operand) (l' : Nat)
     (facts : StepFacts P P' FS costModel D oracle s s' fn fn' (.jz c l) (.jz c' l'))
     (hrw : instrRw (fn.code[·]?) (factsOf FS s.fn) s.pc (.jz c l) (.jz c' l') = true) :
-    ((Instr.jz c' l').memOk D P'.mem s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle fn' (.jz c' l') s = some v ∧
+    ((Instr.jz c' l').memOk s.blocks s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle P' fn' (.jz c' l') s = some v ∧
       Sync P FS (factsOf FS s.fn s.pc) (.jz c' l') s' v := by
   obtain ⟨hh, hf, hI, hmo, hex, hcl, hsucc, hret⟩ := facts
   have hF := hI.1 fn hf
@@ -1561,7 +1583,7 @@ theorem step_sync_jz_jcmp (hc : Checked P P' FS) {costModel : CostModel} {D : UI
     {s s' : Lin.State} {fn fn' : Lin.Fn} (c : Operand) (l : Nat) (cs : List Cmp) (l' : Nat)
     (facts : StepFacts P P' FS costModel D oracle s s' fn fn' (.jz c l) (.jcmp cs l'))
     (hrw : instrRw (fn.code[·]?) (factsOf FS s.fn) s.pc (.jz c l) (.jcmp cs l') = true) :
-    ((Instr.jcmp cs l').memOk D P'.mem s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle fn' (.jcmp cs l') s = some v ∧
+    ((Instr.jcmp cs l').memOk s.blocks s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle P' fn' (.jcmp cs l') s = some v ∧
       Sync P FS (factsOf FS s.fn s.pc) (.jcmp cs l') s' v := by
   obtain ⟨hh, hf, hI, hmo, hex, hcl, hsucc, hret⟩ := facts
   have hF := hI.1 fn hf
@@ -1589,7 +1611,7 @@ theorem step_sync_jcmp_jcmp (hc : Checked P P' FS) {costModel : CostModel} {D : 
     {s s' : Lin.State} {fn fn' : Lin.Fn} (cs : List Cmp) (l : Nat) (cs' : List Cmp) (l' : Nat)
     (facts : StepFacts P P' FS costModel D oracle s s' fn fn' (.jcmp cs l) (.jcmp cs' l'))
     (hrw : instrRw (fn.code[·]?) (factsOf FS s.fn) s.pc (.jcmp cs l) (.jcmp cs' l') = true) :
-    ((Instr.jcmp cs' l').memOk D P'.mem s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle fn' (.jcmp cs' l') s = some v ∧
+    ((Instr.jcmp cs' l').memOk s.blocks s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle P' fn' (.jcmp cs' l') s = some v ∧
       Sync P FS (factsOf FS s.fn s.pc) (.jcmp cs' l') s' v := by
   obtain ⟨hh, hf, hI, hmo, hex, hcl, hsucc, hret⟩ := facts
   have hF := hI.1 fn hf
@@ -1612,14 +1634,15 @@ theorem step_sync_call_call (hc : Checked P P' FS) {costModel : CostModel} {D : 
     {s s' : Lin.State} {fn fn' : Lin.Fn} (g : Nat) (args : List Operand) (d : Nat) (g' : Nat) (args' : List Operand) (d' : Nat)
     (facts : StepFacts P P' FS costModel D oracle s s' fn fn' (.call g args d) (.call g' args' d'))
     (hrw : instrRw (fn.code[·]?) (factsOf FS s.fn) s.pc (.call g args d) (.call g' args' d') = true) :
-    ((Instr.call g' args' d').memOk D P'.mem s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle fn' (.call g' args' d') s = some v ∧
+    ((Instr.call g' args' d').memOk s.blocks s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle P' fn' (.call g' args' d') s = some v ∧
       Sync P FS (factsOf FS s.fn s.pc) (.call g' args' d') s' v := by
   obtain ⟨hh, hf, hI, hmo, hex, hcl, hsucc, hret⟩ := facts
   have hF := hI.1 fn hf
   instr_rw at hrw
   obtain ⟨rfl, rfl, rfl⟩ := hrw
   simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-  refine ⟨rfl, _, rfl, 0, _, .refl _, ⟨fun gf hg => ?_, fun a ha => ?_⟩, Agree.refl _ _, rfl,
+  refine ⟨rfl, _, rfl, 0, _, .refl _, ⟨fun gf hg => ?_, fun a ha => ?_⟩,
+    by simp only [data_eq hc]; exact Agree.refl _ _, rfl,
     fun y hy _ _ => absurd hy (not_staleIn (by simpa [clean] using hcl) y)⟩
   · obtain ⟨gf', -, hgok⟩ := hc.fn _ _ hg
     rw [(fnOk_spec hgok).2.2.1]; exact holds_nil _
@@ -1633,7 +1656,7 @@ theorem step_sync_ret_ret (hc : Checked P P' FS) {costModel : CostModel} {D : UI
     {s s' : Lin.State} {fn fn' : Lin.Fn} 
     (facts : StepFacts P P' FS costModel D oracle s s' fn fn' (.ret) (.ret))
     (hrw : instrRw (fn.code[·]?) (factsOf FS s.fn) s.pc (.ret) (.ret) = true) :
-    ((Instr.ret).memOk D P'.mem s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle fn' (.ret) s = some v ∧
+    ((Instr.ret).memOk s.blocks s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle P' fn' (.ret) s = some v ∧
       Sync P FS (factsOf FS s.fn s.pc) (.ret) s' v := by
   obtain ⟨hh, hf, hI, hmo, hex, hcl, hsucc, hret⟩ := facts
   have hF := hI.1 fn hf
@@ -1656,13 +1679,18 @@ theorem step_sync_key (hc : Checked P P' FS) {costModel : CostModel} {D : UInt64
     {s s' : Lin.State} {fn fn' : Lin.Fn} {ins ins' : Instr}
     (facts : StepFacts P P' FS costModel D oracle s s' fn fn' ins ins')
     (hrw : instrRw (fn.code[·]?) (factsOf FS s.fn) s.pc ins ins' = true) :
-    (ins'.memOk D P'.mem s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle fn' ins' s = some v ∧
+    (ins'.memOk s.blocks s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle P' fn' ins' s = some v ∧
       Sync P FS (factsOf FS s.fn s.pc) ins' s' v := by
   obtain ⟨hh, hf, hI, hmo, hex, hcl, hsucc, hret⟩ := facts
   have hF := hI.1 fn hf
   have hrw0 := hrw
   cases ins <;> cases ins' <;> instr_rw at hrw
   case base.base x x' =>
+    obtain rfl := hrw
+    simp only [Lin.exec, Option.some.injEq] at hex; subst hex
+    exact ⟨hmo, _, rfl, sync_next (by simp) (succ_next hsucc rfl)
+      (transfer_holds hF rfl (fun _ h => by simp [gen] at h)) hI.2⟩
+  case block.block x x' =>
     obtain rfl := hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
     exact ⟨hmo, _, rfl, sync_next (by simp) (succ_next hsucc rfl)
@@ -1765,18 +1793,17 @@ theorem step_sync (hc : Checked P P' FS) {costModel : CostModel} {D : UInt64} {o
   replace hsucc : succOk FS s.fn s.pc ins' = true := by
     simp only [succOkN, Bool.or_eq_true] at hsucc
     exact hsucc.resolve_left fun h => by simpa [Fact.holds] using hF _ (List.contains_iff_mem.1 h)
-  rw [← hc.mem] at hmo
   -- the step of `P'` from `s`, matched with that of `P`
-  suffices key : (ins'.memOk D P'.mem s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle fn' ins' s = some v ∧
+  suffices key : (ins'.memOk s.blocks s.frame = true) ∧ ∃ v, Lin.exec costModel D oracle P' fn' ins' s = some v ∧
       Sync P FS (factsOf FS s.fn s.pc) ins' s' v by
     obtain ⟨hmo', v, hv, m, w, hm, hIw, hAw, hcl', hcarry⟩ := key
     obtain ⟨t', ht', hA', hclk⟩ := exec_agree hA hcl hv
     have hw : w.clock = s'.clock := by have e := congrArg Lin.State.clock hm.same; exact e
     refine ⟨m, w, t', ?_, hm, hIw, ⟨by rw [hA'.fn, hAw.fn], by rw [hA'.pc, hAw.pc],
-      by rw [hA'.stack, hAw.stack], by rw [hA'.mem, hAw.mem], by rw [hA'.world, hAw.world],
+      by rw [hA'.stack, hAw.stack], by rw [hA'.mem, hAw.mem], by rw [hA'.world, hAw.world], by rw [hA'.blocks, hAw.blocks],
       fun y hy => ?_⟩, by omega⟩
     · rw [Lin.step_fetch (hA.world ▸ hh) (hA.fn ▸ hf') (hA.pc ▸ hi')
-        ((memOk_agree hA hcl _ _).trans hmo')]
+        ((memOk_agree hA hcl).trans hmo')]
       exact ht'
     · rw [hA'.frame y fun h => hy (hcarry y h.1 h.2.1 h.2.2), hAw.frame y hy]
   exact step_sync_key hc ⟨hh, hf, hI, hmo, hex, hcl, hsucc, hret⟩ hrw
@@ -1808,10 +1835,10 @@ theorem cStack_of_rw {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) {
   cases ins' <;> simp only [Lin.Instr.cStack, Nat.lt_irrefl] at hpos ⊢
   cases hi : fn.code[pc] <;> rw [hi] at h2 <;> simp_all [instrRw, Lin.Instr.cStack]
 
-theorem inv_init (hc : Checked P P' FS) : Inv P FS P.init :=
+theorem inv_init (hc : Checked P P' FS) (start : Start) : Inv P FS (P.init start) :=
   ⟨fun fn hf => by
     obtain ⟨_, -, hok⟩ := hc.fn _ _ hf
-    rw [show P.init.pc = 0 from rfl, (fnOk_spec hok).2.2.1]; exact holds_nil _,
+    rw [show (P.init start).pc = 0 from rfl, (fnOk_spec hok).2.2.1]; exact holds_nil _,
    fun _ h => by cases h⟩
 
 /-- An accepted check gives a refinement counted in whole frames. The source runs ahead to a state
@@ -1822,8 +1849,8 @@ def lockOfCheck (h : check P P' FS = true) : Lock P P' 0 0 where
   lt := (· < ·)
   ltWf := Nat.lt_wfRel.wf
   R n s t := ∃ u, Hops P n s u ∧ Inv P FS u ∧ Agree (StaleIn (factsOf FS u.fn u.pc)) u t
-  init := ⟨0, P.init, .refl _, inv_init (checked_of h), by
-    rw [show P'.init = P.init by simp [Lin.Prog.init, (checked_of h).main]]
+  init start := ⟨0, P.init start, .refl _, inv_init (checked_of h) start, by
+    rw [show P'.init start = P.init start by simp [Lin.Prog.init, (checked_of h).main]]
     exact Agree.refl _ _⟩
   step {costModel D oracle n s t s'} hR hs := by
     obtain ⟨u, hH, hI, hA⟩ := hR
@@ -1834,7 +1861,7 @@ def lockOfCheck (h : check P P' FS = true) : Lock P P' 0 0 where
       exact .inl ⟨m, t', 1, Nat.one_pos, Sem.run_one ht, ⟨w, hm, hI', hA'⟩, by omega⟩
     | succ n =>
       exact .inr ⟨n, Nat.lt_succ_self n, _, hH.step hs, hI,
-        ⟨hA.fn, hA.pc, hA.stack, hA.mem, hA.world, hA.frame⟩⟩
+        ⟨hA.fn, hA.pc, hA.stack, hA.mem, hA.world, hA.blocks, hA.frame⟩⟩
   world hR := by
     obtain ⟨u, hH, -, hA⟩ := hR
     have e := congrArg Lin.State.world hH.same; exact hA.world.trans e

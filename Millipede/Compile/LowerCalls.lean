@@ -26,6 +26,8 @@ cell out and empties it logically.
 
 namespace Millipede.Flat
 
+variable {bl : Blocks}
+
 section
 variable {run : RunSetting}
 
@@ -223,7 +225,7 @@ theorem argsPass_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : 
       · have hts := hwp 0 (by simpa using hj)
         obtain ⟨v, hv, hr⟩ := atomWord_word (run := run) a (REXT + j) hf henv hfe hl
           hnh.1 (by omega) (by omega) (by simpa using hts) hab
-        refine ⟨f.set (REXT + j) v, h, ⟨(by simpa using hr), fun x hx => Frame.set_ne _ _ (by
+        refine ⟨f.set (REXT + j) v, h, ⟨(fun k w c hw => by simpa using hr k w c hw), fun x hx => Frame.set_ne _ _ (by
           omega)⟩, Frame.set_ne _ _ (by simp only [REXT, BP]; omega),
           fun x _ _ h3 => Frame.set_ne _ _ h3, fun _ _ _ => rfl, (fun e => by cases e),
           (fun _ => by simpa using hv), fun e => by cases e⟩
@@ -272,22 +274,25 @@ theorem MSim.call_step {α β : Type} {name : String} {fr mem : Nat} {body : Stm
     {prot prot₁ prot₂ pf₁ pf : Nat → Prop} {r₁ : Out α} {r₂ : Out β} (hw : w.halted = false)
     (hnh : run.callHook ⟨name, fr, mem, body, ret⟩ = none)
     (h₁ : MSim run ⟨body, .ret ret dst f :: .seq c₂ :: k, Frame.ofList (ops.map (Operand.eval f)),
-      h, w, cl⟩ (.ret ret dst f :: .seq c₂ :: k) Q₁ prot₁ r₁ pf₁)
+      h, w, cl, Blocks.any⟩ (.ret ret dst f :: .seq c₂ :: k) Q₁ prot₁ r₁ pf₁)
     (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
     (hp : ∀ a, prot a → prot₁ a ∧ prot₂ a)
     (hbp : ∀ f₁ : Frame, (f.writes dst (ret.map (Operand.eval f₁))) BP = f BP)
     (hpf : ∀ (f₁ : Frame) x, FR ≤ x → pf x → (f.writes dst (ret.map (Operand.eval f₁))) x = f x)
     (h₂ : ∀ f₁ m₁, Q₁ r₁.val f₁ m₁ →
       (∀ a, prot₁ a → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) → r₁.world.halted = false →
-      MSim run ⟨c₂, k, f.writes dst (ret.map (Operand.eval f₁)), m₁, r₁.world, cl + r₁.steps⟩ k
+      MSim run ⟨c₂, k, f.writes dst (ret.map (Operand.eval f₁)), m₁, r₁.world, cl + r₁.steps, Blocks.any⟩ k
         Q prot₂ r₂ pf) :
-    MSim run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩ k Q prot
+    MSim run ⟨.seq (.call name fr mem body ret ops dst 0) c₂, k, f, h, w, cl, Blocks.any⟩ k Q prot
       ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf := by
-  have hent : ReachL run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩
-      ⟨body, .ret ret dst f :: .seq c₂ :: k, Frame.ofList (ops.map (Operand.eval f)), h, w, cl⟩ :=
+  -- the call pushes a block of size 0, which leaves the heap as it is
+  intro bl
+  have hent : ReachL run ⟨.seq (.call name fr mem body ret ops dst 0) c₂, k, f, h, w, cl, bl⟩
+      ⟨body, .ret ret dst f :: .seq c₂ :: k, Frame.ofList (ops.map (Operand.eval f)), h, w, cl,
+        bl.push 0⟩ :=
     ReachL.step' hw (by simp only [exec1]; exact ReachL.step' hw (by
-      simp only [exec1]; exact ReachL.refl _) trivial hnh)
-  obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := h₁
+      simp only [exec1, Blocks.enterHeap_zero]; exact ReachL.refl _) trivial hnh)
+  obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := h₁ (bl.push 0)
   cases hh : r₁.world.halted with
   | true =>
     refine ⟨s₁, hent.trans hr₁, by simp only; rw [hhalt hh]; exact hw₁, by simp only at hc₁ ⊢; omega, ?_⟩
@@ -295,11 +300,11 @@ theorem MSim.call_step {α β : Type} {name : String} {fr mem : Nat} {body : Stm
   | false =>
     rcases h4 with h | ⟨hcur, hk, hcl, hf, hv, hm, -⟩
     · rw [hh] at h; cases h
-    obtain ⟨cur, kont, f₁, m₁, w₁, c₁⟩ := s₁
+    obtain ⟨cur, kont, f₁, m₁, w₁, c₁, bl₁⟩ := s₁
     simp only at hcur hk hcl hf hv hm hw₁
     subst hcur hk hcl hw₁
-    obtain ⟨s₂, hr₂, hw₂, hc₂, h5⟩ := h₂ f₁ m₁ hv hm hh
-    have hr : ReachL run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩ s₂ :=
+    obtain ⟨s₂, hr₂, hw₂, hc₂, h5⟩ := h₂ f₁ m₁ hv hm hh bl₁.pop
+    have hr : ReachL run ⟨.seq (.call name fr mem body ret ops dst 0) c₂, k, f, h, w, cl, bl⟩ s₂ :=
       (hent.trans hr₁).trans (ReachL.step' hh (by
         simp only [exec1]; exact ReachL.step' hh (by
           simp only [exec1]; exact hr₂)))
@@ -316,7 +321,7 @@ theorem MSim.call_step {α β : Type} {name : String} {fr mem : Nat} {body : Stm
 When the hook leaves the world running, the hook keeps the protected bytes and the written frame
 keeps `BP` and the protected slots. -/
 theorem MSim.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : run.hooks = some hooks)
-    {name : String} {fr mem : Nat} {body : Stmt} {ret : List Operand} {hk : CallHook}
+    {name : String} {fr mem data : Nat} {body : Stmt} {ret : List Operand} {hk : CallHook}
     (hc : hooks ⟨name, fr, mem, body, ret⟩ = some hk)
     {ops : List Operand} {dst : Nat} {k : List Kont} {c₂ : Stmt} {f : Frame} {h : Heap} {w : World}
     {cl n₁ : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
@@ -333,13 +338,14 @@ theorem MSim.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : ru
     (h₂ : (hk.out (ops.map (Operand.eval f)) h w).world.halted = false →
       MSim run ⟨c₂, k, f.writes dst (hk.out (ops.map (Operand.eval f)) h w).rets,
         (hk.out (ops.map (Operand.eval f)) h w).mem, (hk.out (ops.map (Operand.eval f)) h w).world,
-        cl + n₁⟩ k Q prot r₂ pf) :
-    MSim run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩ k Q prot
+        cl + n₁, Blocks.any⟩ k Q prot r₂ pf) :
+    MSim run ⟨.seq (.call name fr mem body ret ops dst data) c₂, k, f, h, w, cl, Blocks.any⟩ k Q prot
       ⟨r₂.val, r₂.world, n₁ + r₂.steps⟩ pf := by
   -- the run up to the end of the hooked call, with the end's clock the caller's plus `n₁`
-  have hent : ReachL run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩
+  intro bl
+  have hent : ReachL run ⟨.seq (.call name fr mem body ret ops dst data) c₂, k, f, h, w, cl, bl⟩
       ⟨.skip, .seq c₂ :: k, f.writes dst (hk.out (ops.map (Operand.eval f)) h w).rets,
-        (hk.out (ops.map (Operand.eval f)) h w).mem, (hk.out (ops.map (Operand.eval f)) h w).world, cl + n₁⟩ :=
+        (hk.out (ops.map (Operand.eval f)) h w).mem, (hk.out (ops.map (Operand.eval f)) h w).world, cl + n₁, bl⟩ :=
     ReachL.step' hw (by
       simp only [exec1]
       exact ReachL.hook (hk := hk) (args := ops) (d := dst) hh hw (by simp [hookAt, hc]) hpre trivial
@@ -351,8 +357,8 @@ theorem MSim.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : ru
     simp only; rw [hhalt hh']; exact hh'
   | false =>
     -- the continuation, moved to the clock the hooked call left
-    obtain ⟨s₂, hr₂, hw₂, hc₂, h5⟩ := h₂ hh'
-    have hr : ReachL run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩ s₂ :=
+    obtain ⟨s₂, hr₂, hw₂, hc₂, h5⟩ := h₂ hh' bl
+    have hr : ReachL run ⟨.seq (.call name fr mem body ret ops dst data) c₂, k, f, h, w, cl, bl⟩ s₂ :=
       hent.trans (ReachL.step' hh' (by
         simp only [exec1]; exact ReachL.erase hh (by simp [eraseClock]) rfl (by simp) hr₂))
     refine ⟨s₂, hr, hw₂, by simp only at hc₂ ⊢; omega, ?_⟩
@@ -631,7 +637,7 @@ theorem lowerM_callB {varTypes ps : List Ty} {r : Ty} (name : String) (body : Ex
           .seq (.call name ((callFrame body).firstFree + max r.slotN body.slotNeed) (callFrame body).memBytes
               (lowerM body (.word (callFrame body).firstFree) (calleeCode body))
               (retSlots (callFrame body).firstFree r.slotN)
-              (callOpsB false ps) (match tm with | .word k => k | _ => REXT))
+              (callOpsB false ps) (match tm with | .word k => k | _ => REXT) 0)
             (match tm with
              | .word _ => .skip
              | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
@@ -641,7 +647,7 @@ theorem lowerM_callB {varTypes ps : List Ty} {r : Ty} (name : String) (body : Ex
             (.seq (.call name ((callFrame body).firstFree + max 1 body.slotNeed) (callFrame body).memBytes
               (sretBody ps.length ((callFrame body).paramBytes - 8) (callFrame body).paramBytes r.size
                 (lowerM body .none (calleeCode body)))
-              [.slot RA] (callOpsB true ps) REXT)
+              [.slot RA] (callOpsB true ps) REXT 0)
             (match tm with
              | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
              | _ => .skip))))) := rfl
@@ -755,12 +761,12 @@ theorem call_sim {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp []
       (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).world.halted = false →
       MSim run ⟨c₂, k, f₂.writes dst (ret.map (Operand.eval f₁)), m₁,
         (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).world,
-        c + (Tick.call (ctxWords ps + width r)).cost run.costModel + (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps⟩
+        c + (Tick.call (ctxWords ps + width r)).cost run.costModel + (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps, Blocks.any⟩
         k Q prot r₂ pf) :
     MSim run ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args shape.locations shape.frameBytes 0)
         (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat (shape.frameBytes + callerBytes body))))
-        (.seq (.call name fr mem (lowerM body tmc (calleeCode body)) ret (callOpsB false ps) dst) c₂))),
-        k, f, h, w, c⟩ k Q prot
+        (.seq (.call name fr mem (lowerM body tmc (calleeCode body)) ret (callOpsB false ps) dst 0) c₂))),
+        k, f, h, w, c, Blocks.any⟩ k Q prot
       ⟨r₂.val, r₂.world, (Tick.call (ctxWords ps + width r)).cost run.costModel +
         ((body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps + r₂.steps)⟩ pf := by
   obtain ⟨f₁, f₂, h₁, hr₁, hrun₂, hb₁, hf₂f, hk₂, hRX, hout₁, Hmk⟩ :=
@@ -821,7 +827,7 @@ abbrev CallCont (run : RunSetting) {varTypes ps : List Ty} {r : Ty} (body : Exp 
     (∀ a, a < bp + n → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
     (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).world.halted = false →
     MSim run ⟨c₂, k, f₂, m₁, (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).world,
-      c + (Tick.call (ctxWords ps + width r)).cost run.costModel + (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps⟩
+      c + (Tick.call (ctxWords ps + width r)).cost run.costModel + (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps, Blocks.any⟩
       k Q prot r₂ pf
 
 theorem Frame.writes_out : ∀ (f : Frame) (d : Nat) (vs : List UInt64) (x : Nat),
@@ -866,7 +872,7 @@ theorem call_ret_word {varTypes ps : List Ty} {r : Ty} (name : String) (body : E
         (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat (shape.frameBytes + callerBytes body))))
         (.seq (.call name ((callFrame body).firstFree + max r.slotN body.slotNeed) (callFrame body).memBytes
           (lowerM body (.word (callFrame body).firstFree) (calleeCode body))
-          (retSlots (callFrame body).firstFree r.slotN) (callOpsB false ps) dst) c₂))), k, f, h, w, c⟩ k Q prot
+          (retSlots (callFrame body).firstFree r.slotN) (callOpsB false ps) dst 0) c₂))), k, f, h, w, c, Blocks.any⟩ k Q prot
       ⟨r₂.val, r₂.world, (Tick.call (ctxWords ps + width r)).cost run.costModel +
         ((body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps + r₂.steps)⟩ pf := by
   have hout : ∀ (f₂ f₁ : Frame) x, (x < dst ∨ dst + r.slotN ≤ x) →
@@ -935,13 +941,13 @@ theorem call_sim_sret {varTypes ps : List Ty} {r : Ty} (name : String) (body : E
       (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).world.halted = false →
       MSim run ⟨c₂, k, f₂, m₁, (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).world,
         c + (Tick.call (ctxWords ps + width r)).cost run.costModel +
-          (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps⟩ k Q prot r₂ pf) :
+          (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps, Blocks.any⟩ k Q prot r₂ pf) :
     MSim run ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args shape.locations shape.frameBytes 0)
         (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat (shape.frameBytes + callerBytes body))))
         (.seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat pd)))
         (.seq (.call name ((callFrame body).firstFree + max 1 body.slotNeed) (callFrame body).memBytes
           (sretBody ps.length ((callFrame body).paramBytes - 8) (callFrame body).paramBytes r.size
-            (lowerM body .none (calleeCode body))) [.slot RA] (callOpsB true ps) REXT) c₂)))), k, f, h, w, c⟩
+            (lowerM body .none (calleeCode body))) [.slot RA] (callOpsB true ps) REXT 0) c₂)))), k, f, h, w, c, Blocks.any⟩
       k Q prot
       ⟨r₂.val, r₂.world, (Tick.call (ctxWords ps + width r)).cost run.costModel +
         ((body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps + r₂.steps)⟩ pf := by
@@ -1046,7 +1052,7 @@ theorem call_sim_sret {varTypes ps : List Ty} {r : Ty} (name : String) (body : E
   let P1 : Nat → Prop := fun a => a < shape.frameBase + shape.frameBytes ∧ ¬ InR (shape.frameBase + pd) r.size a
   have hcode : MSim run ⟨sretBody ps.length ((callFrame body).paramBytes - 8) (callFrame body).paramBytes
       r.size (lowerM body .none (calleeCode body)), K, F0, h₁, w,
-      c + (Tick.call (ctxWords ps + width r)).cost run.costModel⟩ K
+      c + (Tick.call (ctxWords ps + width r)).cost run.costModel, Blocks.any⟩ K
       (fun v _ m => Data.reprBytes v (rd m (shape.frameBase + pd) r.size)) P1
       (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w) := by
     refine MSim.runs H.notHalted hst rfl (fun a ha => h₂'_out a (by omega)) ?_
@@ -1533,7 +1539,7 @@ theorem msound_mk_copy {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : 
           · exact List.rel_of_pairwise_cons (List.pairwise_append.mp hpw).2.1 hq
         refine tickLoop_msim (h₁ := wr h (shape.frameBase + (d + o1)) (rd h (shape.frameBase + o) (8 * (e.size / 8))))
           H.notHalted hkW rfl (by simp [Exp.exec, Tick.cost])
-          (fun c' => copyLoop_reach o (d + o1) (e.size / 8) 1 shape.frameBase (by rw [hk8]; omega)
+          (fun c' _ => copyLoop_reach o (d + o1) (e.size / 8) 1 shape.frameBase (by rw [hk8]; omega)
             (by rw [hk8]; omega) (by rw [hk8]; omega) (by unfold Disj at hdj1; omega)
             (by rw [hk8]; omega) (by rw [hk8]; omega) _ k w H.notHalted f h c' H.bpOk)
           (fun f₁ hB₁ hk => ?_)
@@ -1953,7 +1959,7 @@ theorem msound_take {varTypes : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited
         .seq (ldSlots (scalarWidth t.size) (FR + slotsIn shape.locations) (.slot RA) 0 t.slotN)
           (lowerM k tm.up ⟨.slot shape.frameBytes (FR + slotsIn shape.locations) t.slotN :: shape.locations, shape.frameBytes + t.size, d⟩)
       else .seq (copyB (.slot RA) 0 (.slot BP) shape.frameBytes t.size) (lowerM k tm.up ⟨.own shape.frameBytes :: shape.locations, shape.frameBytes + t.size, d⟩),
-      kk, f₃, h, w, c + (Tick.mem (p.depth + 1) (width t)).cost run.costModel⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
+      kk, f₃, h, w, c + (Tick.mem (p.depth + 1) (width t)).cost run.costModel, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
       (Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable)
       (k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons ((Slots.cell (p.get env) j).getD default)
         (p.set env (Slots.setCell (p.get env) j none))) w) (SProt shape.locations shape.writable) := by

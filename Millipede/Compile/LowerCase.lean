@@ -110,7 +110,7 @@ theorem case_arm {varTypes : List Ty} {a u : Ty} (eA : Exp [] (a :: varTypes) u)
     (hfe : FEnvRel f₁ env shape.locations shape.slotInfo)
     (hs : eA.safe run.oracle .nil (.cons x env) w)
     (hbL : run.span.Covers shape.frameBase (shape.frameBase + n' + (a.size + eA.memNeed))) :
-    MSim run ⟨.seq pre (lowerM eA tm.up ⟨.own n' :: shape.locations, n' + a.size, d⟩), k, f₁, h₁, w, c⟩ k
+    MSim run ⟨.seq pre (lowerM eA tm.up ⟨.own n' :: shape.locations, n' + a.size, d⟩), k, f₁, h₁, w, c, Blocks.any⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable) (eA.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons x env) w) (SProt shape.locations shape.writable) :=
   MSim.runs H.notHalted hr hf₂ (fun y hy => hm y (by unfold Prot at hy; omega))
     (arm_step eA ihA H A x hnn (by omega) (hf₂.trans hf₁)
@@ -151,7 +151,7 @@ theorem case_slot {varTypes : List Ty} {t p q u : Ty} (s : Atom varTypes t) (sp 
     {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape}
     (H : MHyp run (.case s sp eP eQ) tm shape d env f h w)
     (hso : s.slotOf shape.locations = some K) :
-    MSim run ⟨lowerM (.case s sp eP eQ) tm (shape.code d), kk, f, h, w, c⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
+    MSim run ⟨lowerM (.case s sp eP eQ) tm (shape.code d), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
       (Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable) ((Exp.case s sp eP eQ).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, hts, hFRK, hran, hr₁, hRT⟩ :=
     slot_scrut (run := run) (h := h) H.sl hso

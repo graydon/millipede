@@ -913,6 +913,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
       else .error "select: data region too large for the platform's system calls"
     | _, _, _ => .error ("select: unsupported extern " ++ sym)
   | .tick _ => .ok ([], [])
+  | .block _ => .error "select: a data block is not selected yet"
 
 /-- The selector accepts a call of a C function only in a program that passes `alignOk`. -/
 theorem alignOk_of_selInstr {lvo : Option RegAlloc.LiveSets} {i pc : Nat} {fn : Lin.Fn}
@@ -927,9 +928,10 @@ theorem alignOk_of_selInstr {lvo : Option RegAlloc.LiveSets} {i pc : Nat} {fn : 
     · cases h
   · cases h
 
-/-- A function is accepted when its frame is addressable with 32-bit displacements and its
-returned words fit the return registers. -/
-def fnOk (fn : Lin.Fn) : Bool := fn.frame < 2 ^ 24 && fn.ret.length ≤ 8
+/-- A function is accepted when its frame is addressable with 32-bit displacements, its
+returned words fit the return registers, and it has no data block, which x64 frames do not hold
+yet. -/
+def fnOk (fn : Lin.Fn) : Bool := fn.frame < 2 ^ 24 && fn.ret.length ≤ 8 && fn.data == 0
 
 /-- x64's part of the shared selection driver with `k` preserved and `c` caller-saved register
 locations: the blocks, the entry `sub rsp, 8F`, and the limits on frames and returned words. With

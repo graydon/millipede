@@ -84,6 +84,110 @@ theorem initBlock_outside (fill : Fill) (heap : UInt64 → UInt8) (base : UInt64
     {a : UInt64} (h : own ≤ (a - base).toNat) : fill.initBlock heap base own a = heap a := by
   simp only [Fill.initBlock, show ¬ (a - base).toNat < own by omega, ↓reduceIte]
 
+/-- A heap with an empty block filled is the heap. -/
+theorem initBlock_zero (fill : Fill) (heap : UInt64 → UInt8) (base : UInt64) :
+    fill.initBlock heap base 0 = heap := by
+  funext a; simp [Fill.initBlock]
+
+/-! ## Activation blocks -/
+
+/-- An activation's block. This is data: the semantics places it, reads its base for `block`, and
+checks accesses against its bytes `[base, base + size)`. Callees of its activation are placed below
+`below`, which is `base` for every block but the root's. -/
+structure Block where
+  /-- the address of the block's first byte -/
+  base : UInt64
+  /-- the number of bytes in the block -/
+  size : Nat
+  /-- the address below which the activation's callees place their blocks -/
+  below : UInt64
+deriving Repr, DecidableEq, Inhabited
+
+/-- The bound on a clamped gap. It is a constant, so every pass sees the same placement, and every
+machine gap lies below it. -/
+def gapCap : Nat := 2 ^ 64
+
+/-- The oracle whose every fill has gap 0 and zero bytes. -/
+def StackOracle.zero : StackOracle := fun _ => default
+
+/-- The block state of a run. This is data: the run's oracle, which never changes, the number of
+counted calls so far, the running activation's block and the blocks of the suspended activations,
+innermost first. -/
+structure Blocks where
+  /-- the run's stack oracle -/
+  oracle : StackOracle
+  /-- the number of calls of the program's own functions so far -/
+  calls : Nat
+  /-- the running activation's block -/
+  cur : Block
+  /-- the suspended activations' blocks, innermost first -/
+  saved : List Block
+
+/-- What a run starts from. This is data: the stack oracle, the initial bytes of memory, which
+include the root block's, and the root activation's block. -/
+structure Start where
+  /-- the run's stack oracle -/
+  oracle : StackOracle
+  /-- the initial heap -/
+  heap : UInt64 → UInt8
+  /-- the root activation's block -/
+  root : Block
+
+/-- The block state at the start of a run: no calls, and only the root's block. -/
+def Blocks.start (st : Start) : Blocks := ⟨st.oracle, 0, st.root, []⟩
+
+/-- The base of the block of a callee with `own` bytes of data, called next. -/
+def Blocks.calleeBase (b : Blocks) (own : Nat) : UInt64 :=
+  (b.oracle b.calls).calleeBase b.cur.below own gapCap
+
+/-- The heap once a callee with `own` bytes of data, called next, has its block filled. -/
+def Blocks.enterHeap (b : Blocks) (heap : UInt64 → UInt8) (own : Nat) : UInt64 → UInt8 :=
+  (b.oracle b.calls).initBlock heap (b.calleeBase own) own
+
+/-- The block state after a call of a function with `own` bytes of data. -/
+def Blocks.push (b : Blocks) (own : Nat) : Blocks :=
+  { b with calls := b.calls + 1, cur := ⟨b.calleeBase own, own, b.calleeBase own⟩,
+           saved := b.cur :: b.saved }
+
+/-- The block state after a return. With no suspended block it is unchanged. -/
+def Blocks.pop (b : Blocks) : Blocks :=
+  match b.saved with
+  | [] => b
+  | c :: cs => { b with cur := c, saved := cs }
+
+/-- The live blocks, innermost first. -/
+def Blocks.live (b : Blocks) : List Block := b.cur :: b.saved
+
+/-- The outermost live block, which is the root's in every run. -/
+def Blocks.bottom (b : Blocks) : Block := b.saved.getLast?.getD b.cur
+
+/-- A callee with no data leaves the heap unchanged. -/
+theorem Blocks.enterHeap_zero (b : Blocks) (heap : UInt64 → UInt8) : b.enterHeap heap 0 = heap :=
+  initBlock_zero _ _ _
+
+/-- A call keeps the outermost block. -/
+@[simp] theorem Blocks.bottom_push (b : Blocks) (own : Nat) : (b.push own).bottom = b.bottom := by
+  cases h : b.saved <;> simp_all [Blocks.push, Blocks.bottom, List.getLast?_cons]
+
+/-- A return keeps the outermost block. -/
+@[simp] theorem Blocks.bottom_pop (b : Blocks) : b.pop.bottom = b.bottom := by
+  rcases b with ⟨o, n, c, _ | ⟨d, ds⟩⟩ <;> simp [Blocks.pop, Blocks.bottom, List.getLast?_cons]
+
+@[simp] theorem Blocks.oracle_push (b : Blocks) (own : Nat) : (b.push own).oracle = b.oracle := rfl
+
+@[simp] theorem Blocks.oracle_pop (b : Blocks) : b.pop.oracle = b.oracle := by
+  unfold Blocks.pop; split <;> rfl
+
+@[simp] theorem Blocks.oracle_start (st : Start) : (Blocks.start st).oracle = st.oracle := rfl
+
+/-- The outermost block is live. -/
+theorem Blocks.bottom_mem_live (b : Blocks) : b.bottom ∈ b.live := by
+  rcases b with ⟨o, n, c, s⟩
+  simp only [Blocks.bottom, Blocks.live]
+  cases h : s.getLast? with
+  | none => simp
+  | some x => exact List.mem_cons_of_mem _ (List.mem_of_getLast? h)
+
 /-! ## The oracle a run defines -/
 
 /-- A machine run seen by the oracle construction. This is data: the states of the run by step,

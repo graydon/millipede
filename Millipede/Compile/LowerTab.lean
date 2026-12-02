@@ -99,7 +99,7 @@ def whileM (a : LM) (c : Operand) (b : LM) : LM := fun st =>
 unless an equal one is there. -/
 def addKeyM (k : CallKey) (mem : Nat) (b : LM) (st : LSt) : Nat × LSt :=
   let rb := b st
-  let r := addFnT ⟨k.name, k.fr, mem, rb.1, k.ret, k.words⟩ rb.2.t
+  let r := addFnT ⟨k.name, k.fr, mem, rb.1, k.ret, k.words, 0⟩ rb.2.t
   (r.1, { rb.2 with t := r.2 })
 
 /-- A call of the callee of key `k`, whose body lowers by `b` and whose memory need folds by

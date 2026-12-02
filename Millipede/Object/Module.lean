@@ -179,7 +179,7 @@ entry function last in the module that holds it, as `Lin.linearizeTab` makes the
 def Src.lin (s : Src) : List Lin.Fn :=
   s.fns.map Lin.linFn ++
     match s.top with
-    | some (m, fr, _) => [⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], []⟩]
+    | some (m, fr, _) => [⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], [], 0⟩]
     | none => []
 
 /-- The argument words of the module's table functions, in order. -/
@@ -233,7 +233,7 @@ deriving Repr, Inhabited
 /-- The stub of signature `s` in a view: a function without code with the frame `fr` and `s.rets`
 returned words. Only the frame and the number of returned words of a callee are read through a
 view. -/
-def stubOf (fr : Nat) (s : Sig) : Lin.Fn := ⟨s.name, fr, [], List.replicate s.rets (.imm 0)⟩
+def stubOf (fr : Nat) (s : Sig) : Lin.Fn := ⟨s.name, fr, [], List.replicate s.rets (.imm 0), 0⟩
 
 /-- A view of the program for a module with `base` imports: function `g < base` is the stub
 `stub g`, and the module's functions `own` follow. Its entry is its last function, which is
@@ -245,7 +245,7 @@ def view (base : Nat) (stub : Nat → Lin.Fn) (own : List Lin.Fn) : Lin.Prog :=
 def stubAt (sigs : Nat → Option Sig) (fr : Sig → Nat) (g : Nat) : Lin.Fn :=
   match sigs g with
   | some s => stubOf (fr s) s
-  | none => ⟨"", 0, [], []⟩
+  | none => ⟨"", 0, [], [], 0⟩
 
 /-! ## The target -/
 
@@ -767,7 +767,7 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
 /-- The stack bound of the linked program in bytes under the frame model `frameModel`: the needs of
 the functions whose frames and callees `fc` gives, at the entry `main`. -/
 def stackOf (frameModel : FrameModel) (fc : List (Nat × List Nat)) (main : Nat) : Nat :=
-  (Lin.needs frameModel (fc.map fun (fr, cs) => (⟨"", fr, cs.map (.call · [] 0), []⟩ : Lin.Fn))).getD main 0
+  (Lin.needs frameModel (fc.map fun (fr, cs) => (⟨"", fr, cs.map (.call · [] 0), [], 0⟩ : Lin.Fn))).getD main 0
 
 /-- The modules of `ms` in an order in which each comes after the modules it imports from, where
 `owner n` is the module that exports the name `n`, or `none` when they import from one another in

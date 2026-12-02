@@ -56,6 +56,8 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
   /-- The entry of a function with code. A function with no code is never entered by a call
   that the selected code makes. -/
   sel_entry : ∀ fn, fn.code ≠ [] → D.entry fn = CO.entry (C.lra fn) (frameW C.k C.c fn.frame)
+  /-- The selector accepts only functions without a data block. -/
+  fnOk_data : ∀ fn, D.fnOk fn = true → fn.data = 0
   cnt_call : ∀ i pc fn g args d gf, P.funs[g]? = some gf →
     (CO.callOps C.k C.c gf.frame args (RegAlloc.Live.callKeep (C.live.live P) P i pc g d args)
       (RegAlloc.Live.liveIn (C.live.live P) g 0)).length + 1 +
@@ -1144,13 +1146,14 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     exact hL.ok_call hM.ok (hM.syms fg (List.mem_of_getElem? hfg) ag hag) hnext
   obtain ⟨t₃, E⟩ := hL.run_callEntry (cy := cy) hO hE hl hil hM hcode₀ hrun hCS hentry
     (List.mem_of_getElem? hfg) hag (by rw [← hsfg.name]; exact hag) hokg hW hj hgt
-  simp only [Lin.exec, Option.getD_some]
+  simp only [Lin.exec, Option.getD_some, hgf, Option.map_some, hL.fnOk_data gf hsfg.ok,
+    Blocks.enterHeap_zero]
   -- the callee's frame as the machine holds it: the arguments in the locations live at entry
   let cf : Flat.Frame := fun x => if ent x then (args.map (Operand.eval s.frame)).getD x 0
     else if x < C.k + C.c then C.reg t₃.regs x else word t₃.mem lo (j' + x - C.c)
   have hM' : MatchAt C P AP symTab lo N ⟨g, 0, cf,
       ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) keep t₃.mem j' s.frame, d⟩ :: s.stack, s.mem,
-      s.world, s.clock⟩ t₃ gf fg ag j' := by
+      s.world, s.clock, s.blocks.push 0⟩ t₃ gf fg ag j' := by
     refine matchAt_call hM hi hg hgf hfg hag hj
       ⟨by rw [E.world], E.frame, E.low, E.region,
         hokg,

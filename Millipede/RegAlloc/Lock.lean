@@ -177,7 +177,7 @@ structure Lock (P P' : Prog) (k c : Nat) where
   lt : Idx → Idx → Prop
   ltWf : WellFounded lt
   R : Idx → Lin.State → Lin.State → Prop
-  init : ∃ i, R i P.init P'.init
+  init : ∀ start, ∃ i, R i (P.init start) (P'.init start)
   step : ∀ {costModel D oracle i s t s'}, R i s t → Lin.step costModel D P oracle s = some s' →
     (∃ j t' n, 0 < n ∧ (Lin.sem costModel D P').run oracle t n = some t' ∧ R j s' t' ∧
       t'.clock + s.clock ≤ t.clock + s'.clock) ∨
@@ -195,7 +195,7 @@ structure Lock (P P' : Prog) (k c : Nat) where
 the other laws of `Lock`. -/
 structure LockStep (P P' : Prog) (k c : Nat) where
   R : Lin.State → Lin.State → Prop
-  init : R P.init P'.init
+  init : ∀ start, R (P.init start) (P'.init start)
   step : ∀ {costModel D oracle s t s'}, R s t → Lin.step costModel D P oracle s = some s' →
     ∃ t', Lin.step costModel D P' oracle t = some t' ∧ R s' t'
   world : ∀ {s t}, R s t → t.world = s.world
@@ -214,7 +214,7 @@ def LockStep.lock {P P' : Prog} {k c : Nat} (L : LockStep P P' k c) : Lock P P' 
   lt _ _ := False
   ltWf := ⟨fun _ => ⟨_, fun _ h => h.elim⟩⟩
   R _ := L.R
-  init := ⟨(), L.init⟩
+  init start := ⟨(), L.init start⟩
   step h hs := let ⟨t', ht, hR⟩ := L.step h hs
     .inl ⟨(), t', 1, Nat.one_pos, Sem.run_one ht, hR, by rw [L.clock hR, L.clock h]; omega⟩
   world := L.world
@@ -258,7 +258,7 @@ variable {Q Q' : Prog} {k c : Nat} (L : Lock Q Q' k c)
 /-- The identity refinement. -/
 def id (Q : Prog) (k c : Nat) : Lock Q Q k c := LockStep.lock
   { R := Eq
-    init := rfl
+    init _ := rfl
     step := fun h hs => ⟨_, h ▸ hs, rfl⟩
     world := fun h => h ▸ rfl
     clock := fun h => h ▸ rfl
@@ -312,7 +312,7 @@ def transWith {Q'' : Prog} {k₁ c₁ k₂ c₂ : Nat} (L₁ : Lock Q Q' k₁ c�
   lt := Prod.Lex (Relation.TransGen L₂.lt) L₁.lt
   ltWf := (Prod.lex ⟨_, L₂.ltWf.transGen⟩ ⟨_, L₁.ltWf⟩).wf
   R i s u := ∃ t, L₁.R i.2 s t ∧ L₂.R i.1 t u
-  init := let ⟨i₁, h₁⟩ := L₁.init; let ⟨i₂, h₂⟩ := L₂.init; ⟨(i₂, i₁), _, h₁, h₂⟩
+  init start := let ⟨i₁, h₁⟩ := L₁.init start; let ⟨i₂, h₂⟩ := L₂.init start; ⟨(i₂, i₁), _, h₁, h₂⟩
   step {costModel D oracle _ _ _ _} h hs := by
     obtain ⟨j, u', n, hu, hR, hn, hc⟩ := ((L₁.sim costModel D oracle).comp (L₂.sim costModel D oracle)).step h hs
     rcases Nat.eq_zero_or_pos n with h0 | h0
@@ -344,13 +344,17 @@ def transZero {Q'' : Prog} (L₁ : Lock Q Q' k c) (L₂ : Lock Q' Q'' 0 0) : Loc
     rw [show (frameModel.words k c).words 0 0 = frameModel.words k c from FrameModel.words_zero _ 0] at h
     exact Nat.le_trans h (L₁.stackBytes frameModel)
 
-theorem neverStuck (L : Lock Q Q' k c) (costModel : CostModel) (D : UInt64) (oracle : Oracle) (hs : (Lin.sem costModel D Q).NeverStuck oracle Q.init) :
-    (Lin.sem costModel D Q').NeverStuck oracle Q'.init :=
-  (L.sim costModel D oracle).neverStuck (i := L.init.choose) L.init.choose_spec hs
+theorem neverStuck (L : Lock Q Q' k c) (costModel : CostModel) (D : UInt64) (oracle : Oracle) (start : Start)
+    (hs : (Lin.sem costModel D Q).NeverStuck oracle (Q.init start)) :
+    (Lin.sem costModel D Q').NeverStuck oracle (Q'.init start) :=
+  (L.sim costModel D oracle).neverStuck (i := (L.init start).choose) (L.init start).choose_spec hs
 
-theorem traceEq (L : Lock Q Q' k c) (costModel : CostModel) (D : UInt64) (oracle : Oracle) (hs : (Lin.sem costModel D Q).NeverStuck oracle Q.init) :
-    TraceEq ((Lin.sem costModel D Q).traceAt oracle Q.init) ((Lin.sem costModel D Q').traceAt oracle Q'.init) :=
-  (L.sim costModel D oracle).traceEq (Lin.sem_mono costModel D Q') (i := L.init.choose) L.init.choose_spec hs
+theorem traceEq (L : Lock Q Q' k c) (costModel : CostModel) (D : UInt64) (oracle : Oracle) (start : Start)
+    (hs : (Lin.sem costModel D Q).NeverStuck oracle (Q.init start)) :
+    TraceEq ((Lin.sem costModel D Q).traceAt oracle (Q.init start))
+      ((Lin.sem costModel D Q').traceAt oracle (Q'.init start)) :=
+  (L.sim costModel D oracle).traceEq (Lin.sem_mono costModel D Q') (i := (L.init start).choose)
+    (L.init start).choose_spec hs
 
 end Lock
 

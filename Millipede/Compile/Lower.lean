@@ -2122,7 +2122,7 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → 
         -- to the scratch slots from `REXT` before they are stored
         .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.memBytes
             (lowerM body (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩) (retSlots callee.firstFree r.slotN)
-            (callOpsB false ps) (match tm with | .word k => k | _ => REXT))
+            (callOpsB false ps) (match tm with | .word k => k | _ => REXT) 0)
           (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
@@ -2134,7 +2134,7 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → 
           (.seq (.call name (callee.firstFree + max 1 body.slotNeed) callee.memBytes
             (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
               (lowerM body .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩))
-            [.slot RA] (callOpsB true ps) REXT)
+            [.slot RA] (callOpsB true ps) REXT 0)
           (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
            | _ => .skip)))))
@@ -2270,7 +2270,7 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → 
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
       (.seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
           (lowerM body (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩)
-          [] (callOps (args.wp body) ps) 0)
+          [] (callOps (args.wp body) ps) 0 0)
         (lowerM k tm.up ⟨.own (n + callee.paramBytes) :: ρ, n + callee.paramBytes + r.size, d⟩))))
   | _, _, .guard g, _, ⟨ρ, _, d⟩ => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
   | _, _, .loop (s := s) N cs init c body k, tm, ⟨ρ, n, d⟩ =>

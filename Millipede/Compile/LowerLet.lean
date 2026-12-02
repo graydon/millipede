@@ -64,13 +64,13 @@ theorem msim_slotInit {varTypes : List Ty} {s β : Ty} (e₁ : Exp [] varTypes s
         shape.slotInfo (noW shape.writable) a → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
       (e₁.exec run.oracle .nil run.costModel .nil .copy env w).world.halted = false →
       MSim run ⟨rest, k, f₁, m₁, (e₁.exec run.oracle .nil run.costModel .nil .copy env w).world,
-        c + (e₁.exec run.oracle .nil run.costModel .nil .copy env w).steps⟩ k Q prot r₂ pf) :
+        c + (e₁.exec run.oracle .nil run.costModel .nil .copy env w).steps, Blocks.any⟩ k Q prot r₂ pf) :
     let K := FR + slotsIn shape.locations
     MSim run ⟨.seq (if e₁.Conf (.word K) then
           lowerM e₁ (.word K) ⟨shape.locations, shape.frameBytes + s.size, shape.frameBytes⟩
         else .seq (lowerM e₁ .none ⟨shape.locations, shape.frameBytes + s.size, shape.frameBytes⟩)
           (ldSlots (scalarWidth s.size) K (.slot BP) shape.frameBytes s.slotN)) rest,
-      k, f, h, w, c⟩ k Q prot
+      k, f, h, w, c, Blocks.any⟩ k Q prot
       ⟨r₂.val, r₂.world, (e₁.exec run.oracle .nil run.costModel .nil .copy env w).steps + r₂.steps⟩ pf := by
   intro K
   have hok := H₁.sl.ok
@@ -83,7 +83,7 @@ theorem msim_slotInit {varTypes : List Ty} {s β : Ty} (e₁ : Exp [] varTypes s
           lowerM e₁ (.word K) ⟨shape.locations, shape.frameBytes + s.size, shape.frameBytes⟩
         else .seq (lowerM e₁ .none ⟨shape.locations, shape.frameBytes + s.size, shape.frameBytes⟩)
           (ldSlots (scalarWidth s.size) K (.slot BP) shape.frameBytes s.slotN),
-        .seq rest :: k, f, h, w, c⟩ (.seq rest :: k)
+        .seq rest :: k, f, h, w, c, Blocks.any⟩ (.seq rest :: k)
       (fun v f' _ => WordsRel s v f' K)
       (Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size varTypes shape.slotInfo
         (noW shape.writable))

@@ -37,13 +37,18 @@ def linOf {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Lin.Prog :=
   linearize ⟨lowerM e .none ⟨(paramOffs varTypes 0).map .own, d + t.size, d⟩, FR + e.slotNeed⟩
     (d + t.size + e.memNeed)
 
+/-- The start used by these tests: the zero stack oracle, a zero heap, and the root block
+`[0, P.mem)` with its callees placed below address 0. -/
+def zeroStart (P : Lin.Prog) : Start := ⟨StackOracle.zero, fun _ => 0, ⟨0, P.mem, 0⟩⟩
+
 /-- Runs the linearized code of `e` from `main` with `env`'s bytes in memory for `fuel` Lin
 steps. It returns the result's bytes, the events and the clock, or `none` if the run got stuck. -/
 def linRun (costModel : CostModel) (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes)
     (fuel : Nat) : Option (List UInt8 × List Event × Nat) :=
   let P := linOf e
   let bs := envBytes env
-  ((Lin.sem costModel 0 P).run oracle ⟨P.main, 0, Frame.zero, [], fun a => bs.getD a.toNat 0, World.init, 0⟩
+  ((Lin.sem costModel 0 P).run oracle 
+    (P.init ⟨StackOracle.zero, fun a => bs.getD a.toNat 0, ⟨0, P.mem, 0⟩⟩)
     fuel).map fun s => (rd s.mem (ctxSize varTypes) t.size, s.world.events, s.clock)
 
 /-- Whether the Lin run agrees with the source. -/
@@ -110,7 +115,7 @@ example : (linRun costModel2 histOracle exitLoop .nil 3000).map (·.2.1) = some 
 /-- Runs a lowered and linearized program for `fuel` Lin steps and returns its events. -/
 def linEvents (costModel : CostModel) (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List Event) :=
   let P := linearize (lowerProg p) p.memBytes
-  ((Lin.sem costModel 0 P).run oracle P.init fuel).map (·.world.events)
+  ((Lin.sem costModel 0 P).run oracle (P.init (zeroStart P)) fuel).map (·.world.events)
 
 example : linEvents costModel2 histOracle hello 40 = some (hello.events histOracle 5) := by decide +kernel
 example : linEvents costModel1 oracle0 hello 40 = some (helloEvents oracle0) := by decide +kernel
@@ -167,9 +172,9 @@ example : (linearize (lowerProg callProg) callProg.memBytes).stackBytes frameMod
     callProg.stackBytes frameModel8 := by decide +kernel
 /-- The deepest stack reached is exactly the static bound. -/
 example : maxDepth costModel2 histOracle frameModel8 (linearize (lowerProg callProg) callProg.memBytes) 600
-    (linearize (lowerProg callProg) callProg.memBytes).init =
+    ((linearize (lowerProg callProg) callProg.memBytes).init (zeroStart (linearize (lowerProg callProg) callProg.memBytes))) =
       some ((linearize (lowerProg callProg) callProg.memBytes).stackBytes frameModel8) := by decide +kernel
-example : maxDepth costModel2 histOracle frameModel8 (linOf clamp3) 100 (linOf clamp3).init =
+example : maxDepth costModel2 histOracle frameModel8 (linOf clamp3) 100 ((linOf clamp3).init (zeroStart (linOf clamp3))) =
     some ((linOf clamp3).stackBytes frameModel8) := by decide +kernel
 /-- Without calls the stack is the main frame alone. -/
 example : (linearize (lowerProg counter) counter.memBytes).stackBytes frameModel8 = frameModel8.frame (lowerProg counter).frame := by
@@ -181,12 +186,12 @@ example : (linearize (lowerProg counter) counter.memBytes).stackBytes frameModel
 `a`, then loads the byte at `a + 1` into slot 0 and the word at `a` into slot 1. -/
 def memProg (M : Nat) (a : UInt64) : Lin.Prog :=
   { funs := [⟨"main", 3, [.store .w64 (.imm a) 0 (.imm 0x1122334455667788), .load .w8 0 (.imm a) 1,
-      .load .w64 1 (.imm 0) a, .jmp 3], [.slot 0, .slot 1]⟩], main := 0, mem := M }
+      .load .w64 1 (.imm 0) a, .jmp 3], [.slot 0, .slot 1], 0⟩], main := 0, mem := M }
 
 /-- Runs a Lin program for `fuel` steps and returns slots 0 and 1 and the memory byte at 15, or
 `none` if the run got stuck. -/
 def runSlots (P : Lin.Prog) (fuel : Nat) : Option (UInt64 × UInt64 × UInt8) :=
-  ((Lin.sem costModel1 0 P).run oracle0 P.init fuel).map fun s => (s.frame 0, s.frame 1, s.mem 15)
+  ((Lin.sem costModel1 0 P).run oracle0 (P.init (zeroStart P)) fuel).map fun s => (s.frame 0, s.frame 1, s.mem 15)
 
 example : runSlots (memProg 16 8) 10 = some (0x77, 0x1122334455667788, 0x11) := by
   decide +kernel
@@ -229,7 +234,7 @@ example : ptCountLin.map (·.mem) = some ptCount.memBytes := by decide +kernel
 /-- The events and the root's bytes after `fuel` Lin steps, or `none` if the run got stuck. -/
 def linMemRun (P : Option Lin.Prog) (fuel : Nat) : Option (List Event × List UInt8) := do
   let P ← P
-  let s ← (Lin.sem costModel2 0 P).run histOracle P.init fuel
+  let s ← (Lin.sem costModel2 0 P).run histOracle (P.init (zeroStart P)) fuel
   pure (s.world.events, rd s.mem 0 16)
 
 -- Lin has the source trace, and the root at address 0 holds the source root's bytes, because
@@ -291,11 +296,11 @@ example (frameModel : FrameModel) (M : Nat) :
 
 /-- Every reachable state of the linearized `callProg` is within the static bound, which is
 within Core's stack measure. -/
-example (costModel : CostModel) (frameModel : FrameModel) (oracle : Oracle) (n : Nat) (s : Lin.State)
+example (costModel : CostModel) (frameModel : FrameModel) (oracle : Oracle) (start : Start) (n : Nat) (s : Lin.State)
     (hs : (Lin.sem costModel 0 (linearize (lowerProg callProg) callProg.memBytes)).run oracle
-      (linearize (lowerProg callProg) callProg.memBytes).init n = some s) :
+      ((linearize (lowerProg callProg) callProg.memBytes).init start) n = some s) :
     s.depth frameModel (linearize (lowerProg callProg) callProg.memBytes) ≤ callProg.stackBytes frameModel :=
-  Nat.le_trans (depth_le costModel 0 frameModel _ (linearize_callsDown _ _) oracle n s hs)
+  Nat.le_trans (depth_le costModel 0 frameModel _ (linearize_callsDown _ _) oracle start n s hs)
     (linearize_stackBytes_le frameModel callProg _)
 
 example (fp : Flat.Prog) (h : lower callProg = .ok fp) : (linearize fp callProg.memBytes).Wf :=

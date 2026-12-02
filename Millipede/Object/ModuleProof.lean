@@ -27,7 +27,7 @@ open Lin (Instr)
 
 /-- `callMax` of code without C calls that declare a stack reads only the callees of the code. -/
 theorem callMax_eq (acc : List Nat) : ∀ code : List Instr, (∀ ins ∈ code, ins.cStack = 0) →
-    Lin.callMax acc code = Lin.callMax acc ((callees ⟨"", 0, code, []⟩).map (.call · [] 0))
+    Lin.callMax acc code = Lin.callMax acc ((callees ⟨"", 0, code, [], 0⟩).map (.call · [] 0))
   | [], _ => rfl
   | x :: xs, h => by
     have ih := callMax_eq acc xs fun i hi => h i (List.mem_cons_of_mem _ hi)
@@ -36,7 +36,7 @@ theorem callMax_eq (acc : List Nat) : ∀ code : List Instr, (∀ ins ∈ code, 
 
 /-- The callees of a function whose code is calls of `l` are `l`. -/
 theorem callees_calls (n : String) (fr : Nat) (r : List Flat.Operand) : ∀ l : List Nat,
-    callees ⟨n, fr, l.map (.call · [] 0), r⟩ = l
+    callees ⟨n, fr, l.map (.call · [] 0), r, 0⟩ = l
   | [] => rfl
   | g :: l => by
     have := callees_calls n fr r l

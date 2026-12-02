@@ -59,7 +59,7 @@ def flatOf (p : Program) : Flat.Prog :=
 /-- The number of nodes of a Flat statement, counting the callees' bodies at every call. -/
 def flatSize : Flat.Stmt → Nat
   | .seq a b | .ite _ a b | .while a _ b => flatSize a + flatSize b + 1
-  | .call _ _ _ b _ _ _ => flatSize b + 1
+  | .call _ _ _ b _ _ _ _ => flatSize b + 1
   | _ => 1
 
 /-- The unit of `p` for x64 without Core passes, so that it has one candidate. -/
@@ -97,12 +97,13 @@ def unhoistS (fs : List Flat.Tab.Fn) : Nat → Flat.Tab.Stmt → Flat.Stmt
   | _, .load w x a off => .load w x a off
   | _, .store w a off b => .store w a off b
   | _, .base x => .base x
+  | _, .block x => .block x
   | n, .ite c a b => .ite c (unhoistS fs n a) (unhoistS fs n b)
   | n, .while a c b => .while (unhoistS fs n a) c (unhoistS fs n b)
-  | 0, .call _ args d => .call "" 0 0 .skip [] args d
+  | 0, .call _ args d => .call "" 0 0 .skip [] args d 0
   | n + 1, .call g args d => match fs[g]? with
-    | some f => .call f.name f.frame f.mem (unhoistS fs n f.body) f.ret args d
-    | none => .call "" 0 0 .skip [] args d
+    | some f => .call f.name f.frame f.mem (unhoistS fs n f.body) f.ret args d f.data
+    | none => .call "" 0 0 .skip [] args d 0
   | _, .ext sym nr x args c => .ext sym nr x args c
   | _, .tick t => .tick t
 
@@ -114,7 +115,7 @@ def renameCalls (f : String → String) : Flat.Stmt → Flat.Stmt
   | .seq a b => .seq (renameCalls f a) (renameCalls f b)
   | .ite c a b => .ite c (renameCalls f a) (renameCalls f b)
   | .while a c b => .while (renameCalls f a) c (renameCalls f b)
-  | .call n fr mem b ret args d => .call (f n) fr mem (renameCalls f b) ret args d
+  | .call n fr mem b ret args d data => .call (f n) fr mem (renameCalls f b) ret args d data
   | s => s
 
 /-- The table `tp` stands for the Flat program `fp`, up to the names of functions. -/
@@ -169,6 +170,7 @@ def hoistWith (same : Flat.Tab.Fn → Flat.Tab.Fn → Bool) :
   | .load w x a off, fs => (.load w x a off, fs)
   | .store w a off b, fs => (.store w a off b, fs)
   | .base x, fs => (.base x, fs)
+  | .block x, fs => (.block x, fs)
   | .ite c t e, fs =>
     let rt := hoistWith same t fs
     let re := hoistWith same e rt.2
@@ -177,9 +179,9 @@ def hoistWith (same : Flat.Tab.Fn → Flat.Tab.Fn → Bool) :
     let rp := hoistWith same pre fs
     let rb := hoistWith same body rp.2
     (.while rp.1 c rb.1, rb.2)
-  | .call name fr mem body ret args d, fs =>
+  | .call name fr mem body ret args d data, fs =>
     let rb := hoistWith same body fs
-    let fn : Flat.Tab.Fn := ⟨name, fr, mem, rb.1, ret, args.length⟩
+    let fn : Flat.Tab.Fn := ⟨name, fr, mem, rb.1, ret, args.length, data⟩
     match rb.2.findIdx? (same · fn) with
     | some g => (.call g args d, rb.2)
     | none => (.call rb.2.length args d, rb.2 ++ [fn])

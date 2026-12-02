@@ -33,6 +33,9 @@ namespace Millipede.Tests.Lower
 
 open Millipede Millipede.Flat Millipede.Tests.Core
 
+/-- The start the tests run lowered programs from: zero memory, every block at address `0`. -/
+def zeroStart : Start := ⟨StackOracle.zero, fun _ => 0, ⟨0, 0, 0⟩⟩
+
 set_option maxRecDepth 100000
 
 /-- The variable with de Bruijn index 3. -/
@@ -57,7 +60,7 @@ def memRun (costModel : CostModel) (oracle : Oracle) {varTypes : List Ty} {t : T
   let d := ctxSize varTypes
   let bs := envBytes env
   let s := nextN costModel 0 oracle fuel ⟨lowerM e .none ⟨(paramOffs varTypes 0).map .own, d + t.size, d⟩, [], Frame.zero,
-    fun a => bs.getD a.toNat 0, World.init, 0⟩
+    fun a => bs.getD a.toNat 0, World.init, 0, Blocks.any⟩
   (rd s.mem d t.size, s.world.events, s.clock)
 
 /-- The source's counterpart of `memRun`: the encoding of the value of `denote`, the events of
@@ -189,7 +192,7 @@ def exitLoop : Exp [] [] .u64 :=
 
 /-- Runs a lowered program for `fuel` transitions and returns its events. -/
 def progEvents (costModel : CostModel) (oracle : Oracle) (p : Program) (fuel : Nat) : List Event :=
-  (nextN costModel 0 oracle fuel (lowerProg p).init).world.events
+  (nextN costModel 0 oracle fuel ((lowerProg p).init zeroStart)).world.events
 
 example : progEvents costModel2 histOracle hello 40 = hello.events histOracle 5 := by decide +kernel
 example : progEvents costModel1 oracle0 hello 40 = helloEvents oracle0 := by decide +kernel
@@ -339,7 +342,7 @@ example : wholeY.memOk = true := by decide
 with the source fails. -/
 #guard (let s := nextN costModel2 0 oracle0 3000 ⟨.seq (lowerM wholeBody (borrowTl .unit PT) ⟨[.own 8, .own 0], 32, 32⟩)
       (lowerM (.read (.field (.var (.there .here)) Pt.ly) : Exp [] [.unit, PT] .u64) .none ⟨[.own 32, .own 0], 32, 16⟩), [], Frame.zero,
-      fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0⟩
+      fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0, Blocks.any⟩
     rd s.mem 16 8) ≠ (memCore costModel2 oracle0 wholeY (.cons ⟨1, 2⟩ .nil)).1
 
 /-- Writes two elements together, `a[0], a[2] := (7, 9); a`. -/
@@ -384,13 +387,13 @@ def dropDisp : Stmt → Stmt
 comparison with the source fails. -/
 #guard (let s := nextN costModel2 0 oracle0 3000 ⟨dropDisp (lowerM directW .none ⟨[.own 0], 48, 32⟩), [], Frame.zero,
       fun a => (envBytes (Env.cons (t := .arr PT 2) #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).getD a.toNat 0,
-      World.init, 0⟩
+      World.init, 0, Blocks.any⟩
     rd s.mem 32 32) ≠ (memCore costModel2 oracle0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).1
 
 /- The same comparison fails for code lowered with the parameter at the wrong offset, that of
 its second field. -/
 #guard (let s := nextN costModel2 0 oracle0 3000 ⟨lowerM borrowY .none ⟨[.own 8], 32, 16⟩, [], Frame.zero,
-      fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0⟩
+      fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0, Blocks.any⟩
     rd s.mem 16 8) ≠ (memCore costModel2 oracle0 borrowY (.cons ⟨1, 2⟩ .nil)).1
 
 /-! ## Slices -/
@@ -412,7 +415,7 @@ example : sliceRead.memOk = true := by decide
 /- Lowered with the array at the wrong offset, the slice reads another element. -/
 #guard (let s := nextN costModel2 0 oracle0 3000 ⟨lowerM sliceRead .none ⟨[.own 8], 40, 32⟩, [], Frame.zero,
       fun a => (envBytes (Env.cons (t := .arr .u64 4) #v[10, 20, 30, 40] .nil)).getD a.toNat 0,
-      World.init, 0⟩
+      World.init, 0, Blocks.any⟩
     rd s.mem 32 8) ≠ (memCore costModel2 oracle0 sliceRead (.cons #v[10, 20, 30, 40] .nil)).1
 
 /-- A view copied whole is refused, because in memory a view is only its first `len` elements,
@@ -449,7 +452,7 @@ example : ptProg.memBytes = 16 + 24 := by decide
 
 /-- The root's bytes after `fuel` transitions of the lowered program. -/
 def rootAfter (costModel : CostModel) (oracle : Oracle) (p : Program) (fuel : Nat) : List UInt8 :=
-  rd (nextN costModel 0 oracle fuel (lowerProg p).init).mem 0 p.State.size
+  rd (nextN costModel 0 oracle fuel ((lowerProg p).init zeroStart)).mem 0 p.State.size
 
 example : (lower ptProg).toBool = true := by decide +kernel
 /-- After 180 transitions the lowered program has done three steps, and the root's bytes are
@@ -518,8 +521,8 @@ theorem ptProg_hyp : MemHyp ptProg :=
 
 /-- For every oracle and cost model, the lowered `ptProg` has exactly the source trace. -/
 example (oracle : Oracle) (costModel : CostModel) :
-    TraceEq ((Flat.sem costModel 0).traceAt oracle (lowerProg ptProg).init) (ptProg.events oracle) :=
-  lower_traceEq ptProg _ ptProg_lower ptProg_hyp 0 (by simpa using lower_memBytes ptProg_lower) oracle costModel
+    TraceEq ((Flat.sem costModel 0).traceAt oracle ((lowerProg ptProg).init zeroStart)) (ptProg.events oracle) :=
+  lower_traceEq ptProg _ ptProg_lower ptProg_hyp 0 (by simpa using lower_memBytes ptProg_lower) oracle costModel zeroStart
 
 /-- `bumpProg`, whose step passes its root by address to a callee, is lowered. -/
 example : (lower bumpProg).toBool = true := by decide +kernel

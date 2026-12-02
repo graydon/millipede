@@ -117,6 +117,7 @@ theorem casesP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c
     exact abiOps_laws.sim_call
       (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
       hsel.sel hwf hB' h.1 (Sel.AbiOps.argsCover_of h.2)
+  block _ _ _ _ _ := by simp [selector, selInstr]
   ret := abiOps_laws.sim_ret
     (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
     hsel.sel hwf hsel.clobOk
@@ -224,7 +225,7 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
     (hIP : InitP pl k c P A symTab lo N m₀) (cy : Nat) :
     ∃ m₁ fn f a j, M.run oracle (m₀, cy) ((counts k c mb (lf.live P) pl).entry P) =
         some (m₁, cy + (counts k c mb (lf.live P) pl).entry P) ∧
-      MatchAt (bt := .main) (lf := lf) k c mb pl P A symTab lo N P.init m₁ fn f a j ∧
+      MatchAt (bt := .main) (lf := lf) k c mb pl P A symTab lo N (P.init ((conv k c mb pl .main lf).start P symTab)) m₁ fn f a j ∧
       RunAll oracle (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
         (m₀, cy) ((counts k c mb (lf.live P) pl).entry P) := by
   have hI := hIP.1
@@ -287,7 +288,7 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
     dataOk_keep (by have := hI.region.top; omega)
       (dataOk_init_mem (by rw [Sel.select_bss hsel.sel]; exact List.mem_cons_self) hI.bss
         hI.below) hF0 hl0,
-    fun _ _ _ _ => trivial, trivial, pl.sys_frame _ _ _ hIP.2.1 hF0, ?_⟩
+    fun _ _ _ _ => trivial, trivial, pl.sys_frame _ _ _ hIP.2.1 hF0, ?_, Sel.BlocksOk.start _ _ _⟩
   · show m₃.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip3, hrip2]
     simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry _ _ _ hcode, hss,
@@ -317,7 +318,7 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {oracle : Ora
     (hIP : InitP pl k c P A symTab lo N m₀) (cy : Nat) :
     ∃ m₁ fn f a j, M.run oracle (m₀, cy) ((counts k c mb (RegAlloc.Live.of P) pl).entry P) =
         some (m₁, cy + (counts k c mb (RegAlloc.Live.of P) pl).entry P) ∧
-      MatchAt (bt := .main) (lf := .of) k c mb pl P A symTab lo N P.init m₁ fn f a j ∧
+      MatchAt (bt := .main) (lf := .of) k c mb pl P A symTab lo N (P.init ((conv k c mb pl .main .of).start P symTab)) m₁ fn f a j ∧
       RunAll oracle (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
         (m₀, cy) ((counts k c mb (RegAlloc.Live.of P) pl).entry P) :=
   sim_entryW (.of_select hsel) (select_code hsel P.main) hIP cy
@@ -327,7 +328,7 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {oracle : Oracle} {m₀ : Sta
     (hI : Init k c P A symTab lo N m₀) (cy : Nat) :
     ∃ m₁ fn f a j, M.run oracle (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) =
         some (m₁, cy + (counts k c mb (RegAlloc.Live.of P)).entry P) ∧
-      MatchAt (bt := .main) (lf := .of) k c mb {} P A symTab lo N P.init m₁ fn f a j ∧
+      MatchAt (bt := .main) (lf := .of) k c mb {} P A symTab lo N (P.init ((conv k c mb {} .main .of).start P symTab)) m₁ fn f a j ∧
       RunAll oracle (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
         (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) :=
   sim_entryP hsel ⟨hI, trivial, fun _ _ h => h.elim⟩ cy

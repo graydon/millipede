@@ -181,7 +181,7 @@ open Millipede.Flat Millipede.Tests.Lower in
 the bitmap, the live count and the counter. The cells' bytes are not compared, because a cell
 emptied in `Slots` keeps arbitrary bytes. -/
 def loweredRootTail (fuel : Nat) : List UInt8 :=
-  rd (nextN costModel2 0 Tests.Core.oracle0 fuel (lowerProg poolProg).init).mem 64 24
+  rd (nextN costModel2 0 Tests.Core.oracle0 fuel ((lowerProg poolProg).init zeroStart)).mem 64 24
 
 #guard loweredRootTail 2300 == (Data.encodeBytes (poolProg.run Tests.Core.oracle0 2).root).drop 64
 -- After 2300 transitions the reactor has done two steps, and its root is not that after three.

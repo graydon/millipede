@@ -524,8 +524,8 @@ theorem BorrowSetup.runs {p : Place varTypes t} {l₀ : Loc} {wd : Nat} {b : Boo
       W n bp env f h f₂ H₁ s₀) {u : Ty} {rest : Stmt} {k : List Kont} {w : World} {c : Nat}
     {Q : u.carrier → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out u.carrier}
     {pf : Nat → Prop} (hw : w.halted = false) (hp : ∀ x, prot x → x < bp + n)
-    (hr : MSim run ⟨rest, k, f₂, H₁, w, c⟩ k Q prot r pf) :
-    MSim run ⟨.seq (borrowSet p locs n) rest, k, f, h, w, c⟩ k Q prot r pf :=
+    (hr : MSim run ⟨rest, k, f₂, H₁, w, c, Blocks.any⟩ k Q prot r pf) :
+    MSim run ⟨.seq (borrowSet p locs n) rest, k, f, h, w, c, Blocks.any⟩ k Q prot r pf :=
   MSim.runs hw B.addr.1 B.addr.2 (fun x hx => B.below x (hp x hx)) hr
 
 theorem BorrowSetup.keep {p : Place varTypes t} {l₀ : Loc} {wd : Nat} {b : Bool} {locs : List Loc}

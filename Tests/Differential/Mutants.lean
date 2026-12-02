@@ -62,7 +62,7 @@ def mapFlat (f : Flat.Stmt → Flat.Stmt) : Flat.Stmt → Flat.Stmt
   | .seq a b => .seq (mapFlat f a) (mapFlat f b)
   | .ite c t e => .ite c (mapFlat f t) (mapFlat f e)
   | .while pre c b => .while (mapFlat f pre) c (mapFlat f b)
-  | .call n fr mem b ret args dst => f (.call n fr mem (mapFlat f b) ret args dst)
+  | .call n fr mem b ret args dst data => f (.call n fr mem (mapFlat f b) ret args dst data)
   | s => f s
 
 /-- Apply `f` to every Lin instruction. -/
@@ -153,7 +153,7 @@ open Flat in
 frame and the call, `RX := BP + n; call … [RX, …]`. When they do, the reference stores just seen are
 a call's arguments and do not belong to a borrow. -/
 def reachesCall : List Stmt → Bool
-  | .bin .add x (.slot b) (.imm _) :: .call _ _ _ _ [] (.slot y :: _) _ :: _ =>
+  | .bin .add x (.slot b) (.imm _) :: .call _ _ _ _ [] (.slot y :: _) _ _ :: _ =>
     x == Flat.RX && b == Flat.BP && y == Flat.RX
   | .tick _ :: _ | .ite .. :: _ | .while .. :: _ | .call .. :: _ | .ext .. :: _ => false
   | _ :: rest => reachesCall rest
@@ -205,7 +205,7 @@ partial def loopCopyGo (M : Nat) (depth : Nat) : Stmt → Stmt
   | .seq a b => .seq (loopCopyGo M depth a) (loopCopyGo M depth b)
   | .ite c t e => .ite c (loopCopyGo M depth t) (loopCopyGo M depth e)
   | .while pre c b => .while (loopCopyGo M (depth + 1) pre) c (loopCopyGo M (depth + 1) b)
-  | .call n fr mem b ret args dst => .call n fr mem (loopCopyGo M depth b) ret args dst
+  | .call n fr mem b ret args dst data => .call n fr mem (loopCopyGo M depth b) ret args dst data
   | .store w (.slot a) off v =>
     -- depth 1 is the reactor's own loop, which every program runs inside, and not a source loop
     if 2 ≤ depth && a == Flat.RA then rebuild (copyInLoop M ++ [.store w (.slot a) off v])
@@ -228,7 +228,7 @@ where
   goLeaf : Stmt → Stmt
     | .ite c t e => .ite c (copyGo m M t) (copyGo m M e)
     | .while pre c b => .while (copyGo m M pre) c (copyGo m M b)
-    | .call n fr mem b ret args dst => .call n fr mem (copyGo m M b) ret args dst
+    | .call n fr mem b ret args dst data => .call n fr mem (copyGo m M b) ret args dst data
     | s => s
   goList : List Stmt → List Stmt
     | [] => []
@@ -257,11 +257,11 @@ where
   goLeaf : Stmt → Stmt
     | .ite c t e => .ite c (argNoCopyGo t) (argNoCopyGo e)
     | .while pre c b => .while (argNoCopyGo pre) c (argNoCopyGo b)
-    | .call n fr mem b ret args dst => .call n fr mem (argNoCopyGo b) ret args dst
+    | .call n fr mem b ret args dst data => .call n fr mem (argNoCopyGo b) ret args dst data
     | s => s
   -- the statements continue, through straight-line code only, to a call of any result kind
   toCall : List Stmt → Bool
-    | .bin .add x (.slot b) (.imm _) :: .call _ _ _ _ _ (.slot y :: _) _ :: _ =>
+    | .bin .add x (.slot b) (.imm _) :: .call _ _ _ _ _ (.slot y :: _) _ _ :: _ =>
       x == Flat.RX && b == Flat.BP && y == Flat.RX
     | .tick _ :: _ | .ite .. :: _ | .while .. :: _ | .call .. :: _ | .ext .. :: _ => false
     | _ :: rest => toCall rest
@@ -345,7 +345,7 @@ where
   goLeaf : Stmt → Stmt
     | .ite c t e => .ite c (staleGo t) (staleGo e)
     | .while pre c b => .while (staleGo pre) c (staleGo b)
-    | .call n fr mem b ret args dst => .call n fr mem (staleGo b) ret args dst
+    | .call n fr mem b ret args dst data => .call n fr mem (staleGo b) ret args dst data
     | s => s
   goList : List Stmt → List Stmt
     | [] => []
@@ -367,7 +367,7 @@ def branchGo : Stmt → Stmt
       | .load w x a off => if isVarSlot x then .skip else .load w x a off
       | s => s) e)
   | .while pre c b => .while (branchGo pre) c (branchGo b)
-  | .call n fr mem b ret args dst => .call n fr mem (branchGo b) ret args dst
+  | .call n fr mem b ret args dst data => .call n fr mem (branchGo b) ret args dst data
   | s => s
 
 open Flat in
@@ -391,7 +391,7 @@ def accNextGo (depth : Nat) : Stmt → Stmt
       .while (accNextGo (depth + 1) pre) c (.seq t (.seq (accNextGo (depth + 1) b)
         (.seq (dropVarWrites an) cn)))
     | _, b => .while (accNextGo (depth + 1) pre) c (accNextGo (depth + 1) b)
-  | .call n fr mem b ret args dst => .call n fr mem (accNextGo depth b) ret args dst
+  | .call n fr mem b ret args dst data => .call n fr mem (accNextGo depth b) ret args dst data
   | s => s
 
 open Flat in
@@ -431,7 +431,7 @@ def carryGo (written : List Nat) : Stmt → Stmt × List Nat
     (.ite c r₁.1 r₂.1, r₁.2 ++ r₂.2)
   | .while p c b =>
     (.while p c (dropWrites written (carryGo written b).1), written ++ varWrites p ++ varWrites b)
-  | .call n fr mem b ret args d => (.call n fr mem (carryGo [] b).1 ret args d, written)
+  | .call n fr mem b ret args d data => (.call n fr mem (carryGo [] b).1 ret args d data, written)
   | s => (s, written ++ varWrites s)
 
 open Flat in
@@ -441,16 +441,16 @@ after the call is loaded one byte off. -/
 partial def callResGo (s : Stmt) : Stmt :=
   rebuild (go (flatten s))
 where
-  call (n : String) (fr mem : Nat) (b : Stmt) (ret : List Operand) (args : List Operand) (d : Nat) :
-      Stmt :=
-    .call n fr mem (callResGo b) ret args (if !ret.isEmpty && isVarSlot d then d + 1 else d)
+  call (n : String) (fr mem : Nat) (b : Stmt) (ret : List Operand) (args : List Operand) (d : Nat)
+      (data : Nat) : Stmt :=
+    .call n fr mem (callResGo b) ret args (if !ret.isEmpty && isVarSlot d then d + 1 else d) data
   go : List Stmt → List Stmt
     | [] => []
-    | .call n fr mem b ret args d :: .load w x (.slot a) off :: rest =>
+    | .call n fr mem b ret args d data :: .load w x (.slot a) off :: rest =>
       if isVarSlot x && a == Flat.BP then
-        call n fr mem b ret args d :: .load w x (.slot a) (off + 1) :: go rest
-      else call n fr mem b ret args d :: go (.load w x (.slot a) off :: rest)
-    | .call n fr mem b ret args d :: rest => call n fr mem b ret args d :: go rest
+        call n fr mem b ret args d data :: .load w x (.slot a) (off + 1) :: go rest
+      else call n fr mem b ret args d data :: go (.load w x (.slot a) off :: rest)
+    | .call n fr mem b ret args d data :: rest => call n fr mem b ret args d data :: go rest
     | .ite c t e :: rest => .ite c (callResGo t) (callResGo e) :: go rest
     | .while p c b :: rest => .while (callResGo p) c (callResGo b) :: go rest
     | s :: rest => s :: go rest
@@ -462,7 +462,7 @@ def argGo : Stmt → Stmt
   | .seq a b => .seq (argGo a) (argGo b)
   | .ite c t e => .ite c (argGo t) (argGo e)
   | .while p c b => .while (argGo p) c (argGo b)
-  | .call n fr mem b ret args d => .call n fr mem (argGo b) ret (args.take Flat.FR ++ (args.drop Flat.FR).reverse) d
+  | .call n fr mem b ret args d data => .call n fr mem (argGo b) ret (args.take Flat.FR ++ (args.drop Flat.FR).reverse) d data
   | s => s
 
 open Flat in
@@ -474,7 +474,7 @@ where
   goLeaf : Stmt → Stmt
     | .ite c t e => .ite c (asgOffGo t) (asgOffGo e)
     | .while pre c b => .while (asgOffGo pre) c (asgOffGo b)
-    | .call n fr mem b ret args dst => .call n fr mem (asgOffGo b) ret args dst
+    | .call n fr mem b ret args dst data => .call n fr mem (asgOffGo b) ret args dst data
     | s => s
   goList : List Stmt → List Stmt
     | [] => []
@@ -496,7 +496,7 @@ where
   goLeaf : Stmt → Stmt
     | .ite c t e => .ite c (straddleGo t) (straddleGo e)
     | .while pre c b => .while (straddleGo pre) c (straddleGo b)
-    | .call n fr mem b ret args dst => .call n fr mem (straddleGo b) ret args dst
+    | .call n fr mem b ret args dst data => .call n fr mem (straddleGo b) ret args dst data
     | s => s
   goList (stg : List (Nat × Nat)) : List Stmt → List Stmt
     | [] => []
@@ -516,7 +516,7 @@ when `fill` holds, a copy's otherwise. -/
 def loopShortGo (fill : Bool) : Flat.Stmt → Flat.Stmt
   | .seq a b => .seq (loopShortGo fill a) (loopShortGo fill b)
   | .ite c t e => .ite c (loopShortGo fill t) (loopShortGo fill e)
-  | .call n fr mem b ret args dst => .call n fr mem (loopShortGo fill b) ret args dst
+  | .call n fr mem b ret args dst data => .call n fr mem (loopShortGo fill b) ret args dst data
   | .while (.bin .ult x (.slot r) (.imm v)) (.slot x') b =>
     let isFill := match b with
       | .seq (.tick (.words _)) (.seq _ (.seq (.store _ _ _ (.imm _)) _)) => some true

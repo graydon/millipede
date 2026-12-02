@@ -26,7 +26,7 @@ def KeyOk (T : FnTable) (k : CallKey) (g : Nat) (fs : List Tab.Fn) : Prop :=
   ∀ f, T.get? k.name = some f →
     (hoistS (k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩)) fs).2 = fs ∧
     findFn ⟨k.name, k.fr, k.n + f.body.memNeed, (hoistS (k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩)) fs).1,
-      k.ret, k.words⟩ fs = some g
+      k.ret, k.words, 0⟩ fs = some g
 
 theorem KeyOk.mono {T : FnTable} {k : CallKey} {g : Nat} {fs fs' : List Tab.Fn} (h : KeyOk T k g fs)
     (hp : fs <+: fs') : KeyOk T k g fs' := by
@@ -115,11 +115,11 @@ theorem slotArm_sim {T : FnTable} (sb : Bool) (p : Ty) (K src cnt n' : Nat) {res
 theorem addKey_spec {T : FnTable} {k : CallKey} {mem : Nat} {b : LM} {B : Flat.Stmt}
     (hb : Sim T b B) {st : LSt} (h : Inv T st) :
     let rb := hoistS B st.t.fns.toList
-    let r := addFn ⟨k.name, k.fr, mem, rb.1, k.ret, k.words⟩ rb.2
+    let r := addFn ⟨k.name, k.fr, mem, rb.1, k.ret, k.words, 0⟩ rb.2
     (addKeyM k mem b st).1 = r.1 ∧ (addKeyM k mem b st).2.t.fns.toList = r.2 ∧
       (addKeyM k mem b st).2.memo = (b st).2.memo ∧ Inv T (addKeyM k mem b st).2 := by
   obtain ⟨b1, b2, b3⟩ := hb st h
-  obtain ⟨c1, c2, c3⟩ := addFnT_spec ⟨k.name, k.fr, mem, (b st).1, k.ret, k.words⟩ (b st).2.t b3.1
+  obtain ⟨c1, c2, c3⟩ := addFnT_spec ⟨k.name, k.fr, mem, (b st).1, k.ret, k.words, 0⟩ (b st).2.t b3.1
   refine ⟨?_, ?_, rfl, b3.grow c3 ?_⟩
   · show (addFnT _ _).1 = _; rw [c1, b1, b2]
   · show (addFnT _ _).2.fns.toList = _; rw [c2, b1, b2]
@@ -133,7 +133,7 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
     (hv : ∀ f, T.get? k.name = some f → f.body.memNeed = v)
     (hB : ∀ f, T.get? k.name = some f → k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩) = B)
     (args : List Operand) (hw : k.words = args.length) (dst : Nat) :
-    Sim T (callM T k mb b args dst) (.call k.name k.fr (k.n + v) B k.ret args dst) := by
+    Sim T (callM T k mb b args dst) (.call k.name k.fr (k.n + v) B k.ret args dst 0) := by
   intro st h
   obtain ⟨m1, m2⟩ := hm st.mm h.2.2
   have h' : Inv T { st with mm := (FM.callee T k.name k.name mb st.mm).2 } := ⟨h.1, h.2.1, m2⟩
@@ -159,7 +159,7 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
         intro f' hf'
         rw [hf] at hf'; cases hf'
         rw [hB f hf, hv f hf, a2, a1]
-        have hp := addFn_prefix ⟨k.name, k.fr, k.n + v, (hoistS B st.t.fns.toList).1, k.ret, k.words⟩
+        have hp := addFn_prefix ⟨k.name, k.fr, k.n + v, (hoistS B st.t.fns.toList).1, k.ret, k.words, 0⟩
           (hoistS B st.t.fns.toList).2
         rw [hoistS_ext B ((hoistS_prefix _ _).trans hp) hp]
         exact ⟨rfl, findFn_addFn _ _⟩
