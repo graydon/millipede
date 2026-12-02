@@ -171,7 +171,7 @@ info: program Millipede.Examples.ReqsBump.prog
   code            8192 bytes (x64 Linux ELF)
 safe for sizes of bits: 32 and 64 (`safe`)
 functions (stack ≤ bytes under X64.frameModel; obligations; contract)
-  Millipede.Examples.Reqs.init: stack x64 288; obligations automatic (proved once); contract automatic
+  Millipede.Examples.Reqs.init: stack x64 296; obligations automatic (proved once); contract automatic
   Millipede.Examples.Reqs.serve: stack x64 368; obligations automatic (proved once); contract automatic
   Millipede.Examples.Reqs.step: stack x64 560; obligations automatic (proved once); contract automatic
   Millipede.Lib.Alloc.alloc!: stack x64 176; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's

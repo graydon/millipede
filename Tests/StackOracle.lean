@@ -85,8 +85,8 @@ def mutantBlock : UInt64 → UInt8 := fun a =>
 /-! ## Own data
 
 A callee whose body binds a 1024-byte array has 1024 bytes of own data. A caller that passes it one
-word has 16 bytes of own data, the argument copy and the result, and its callee's data is counted on
-the stack with the callee's frame. -/
+word has 40 bytes of own data, which are the argument copy and the result and the callee's 24-byte entry
+block, and the callee's own data is counted on the stack with the callee's frame. -/
 
 /-- A byte array of 1024 bytes. -/
 abbrev Buf : Ty := .arr ⟨UInt8⟩ 1024
@@ -104,9 +104,9 @@ def bufCaller : Exp [] [] .u64 := .callB "f" bufCallee (.cons (.lit (7 : UInt64)
 /-- A frame model of one word per slot. -/
 def wordFrames : FrameModel := ⟨fun w => 8 * w, fun h => by omega⟩
 
-/-- Whether a measure gives the callee 1024 bytes and the caller 16. -/
+/-- Whether a measure gives the callee 1024 bytes and the caller 40. -/
 def ownOk (measure : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat) : Bool :=
-  measure bufCallee == 1024 && measure bufCaller == 16
+  measure bufCallee == 1024 && measure bufCaller == 40
 
 #guard ownOk Exp.ownData
 #guard bufCaller.ownStackBytes wordFrames ==
