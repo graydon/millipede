@@ -7,9 +7,8 @@ public import Millipede.Target.X64.CallLaws
 /-!
 # x64's call operations under the standard convention
 
-Under the option `Sel.Flags.abi` the selector builds calls, returns and entries from
-`abiOps`, and this module proves their laws, `abiOps_laws`, so that the shared proofs of `call`
-and `ret` under the standard convention hold of the selected code. A callee's entry runs
+The selector builds calls, returns and entries from `abiOps`, and this module proves their laws,
+`abiOps_laws`, so that the shared proofs of `call` and `ret` hold of the selected code. A callee's entry runs
 `sub rsp, 8W` and stores each preserved register of its save set into its save word, and its
 return loads them back before `add rsp, 8W; ret`.
 -/
@@ -179,13 +178,13 @@ local notation "Sl" => selector k c mb (lf.live P) pl ms P
 @[simp] theorem abiOps_resPre (d : Nat) : (abiOps k c mb pl).resPre d = [] := rfl
 @[simp] theorem abiOps_maxRet : (abiOps k c mb pl).maxRet = 8 := rfl
 
-theorem saveList_abi {g : Nat} {fn : Lin.Fn} (ha : mb.abi = true)
+theorem saveList_abi {g : Nat} {fn : Lin.Fn}
     (hg : P.funs[g]? = some fn) : saveList (conv k c mb pl bt lf) P g = Sel.abiSaveList k P fn := by
-  simp [saveList, Sel.abiSaveList, conv, ha, abiSaves, hg]
+  simp [saveList, Sel.abiSaveList, conv, abiSaves, hg]
 
 /-- The saved locations of `g` are preserved locations below its frame of `W` words. -/
 theorem save_bound {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
-    (hx : x ∈ saveList (conv k c mb pl bt lf) P g) : x < k ∧ x < fwX k c mb fn := by
+    (hx : x ∈ saveList (conv k c mb pl bt lf) P g) : x < k ∧ x < abiW k c fn := by
   have h : x < min k (calleeFrame P g) := (conv k c mb pl bt lf).saves_lt P g x (mem_saveList.1 hx)
   have h' := (conv k c mb pl bt lf).save_lt P g x (mem_saveList.1 hx)
   rw [conv_fw, calleeFn_eq hg] at h'
@@ -194,7 +193,7 @@ theorem save_bound {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
 /-- The call transfer, the entry's frame setup and the stores of the save set run as the machine's step: the
     standard-convention `run_call` law of x64's call operations. The proof runs the transfer, the `sub rsp`
     and the save stores in turn and joins their legs. -/
-theorem abiOps_run_call (ha : mb.abi = true) :
+theorem abiOps_run_call :
     ∀ {oracle : Oracle} {lo N j' g cy : Nat} {gf : Lin.Fn} {ag p : UInt64} {symTab : String → Option
       UInt64} {refAddr refAddr' : Asm.Ref → Option UInt64} {t : MState arch.isa.Regs},
     SeqAt t.mem refAddr p [(Ao).xfer g] →
@@ -230,7 +229,7 @@ theorem abiOps_run_call (ha : mb.abi = true) :
       (∀ (y : Nat), y < (Cv).k + (Cv).c → (So).get t'.regs ((So).preg y) = (So).get t.regs ((So).preg y)) ∧
       (Cv).regOk symTab t'.regs := by
   intro oracle lo N j' g cy gf ag p symTab ρ ρ' t hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ hB
-  simp only [conv_fw, conv_raW, conv_next, fwX_abi ha] at hent hsp hjN ⊢
+  simp only [conv_fw, conv_raW, conv_next] at hent hsp hjN ⊢
   have hfr := (fnOk_iff.1 hok).1.1
   have hWle : abiW k c gf ≤ gf.frame + 1 :=
     Nat.le_trans (abiW_le k c gf) (Nat.succ_le_succ (Sel.frameW_le k c gf.frame))
@@ -251,7 +250,6 @@ theorem abiOps_run_call (ha : mb.abi = true) :
   obtain ⟨t₂, L2, hmem2, hw2, hsp2, hg2, hrip2⟩ := run_subSp (oracle := oracle) (cy := cy + 1) (adjSp_cases .sub _) hsp1 hW
     (by rw [hrip1]; exact hcs) (by rw [hw1]; exact hh)
   -- the stores of the save set
-  have hfw : fwX k c mb gf = abiW k c gf := fwX_abi ha gf
   have hb : ∀ x ∈ saveList (conv k c mb pl bt lf) P g, 8 * x < 2 ^ 31 ∧ j' + x < N := fun x hx => by
     have := save_bound hgf hx; omega
   obtain ⟨t₃, hr3, hw3, hg3, hR3, hF3, hl3, hv3, hq3⟩ := run_saveStores (oracle := oracle) _ t₂ hb hsp2
@@ -296,7 +294,7 @@ theorem abiOps_run_call (ha : mb.abi = true) :
 /-- The return tail restores the saved registers, pops the frame and returns to the saved return address,
     keeping the result registers and every register location that is not saved. The proof runs the restore
     loads and then the return tail. -/
-theorem abiOps_run_tail (ha : mb.abi = true) :
+theorem abiOps_run_tail :
     ∀ {oracle : Oracle} {lo N j g cy : Nat} {ra : UInt64} {fn : Lin.Fn} {code : List UInt8} {t : MState
       arch.isa.Regs} {a : UInt64},
     P.funs[g]? = some fn →
@@ -328,8 +326,7 @@ theorem abiOps_run_tail (ha : mb.abi = true) :
   have hkK := (fnOk_iff.1 hok).2.1.1
   have hWle : abiW k c fn ≤ fn.frame + 1 :=
     Nat.le_trans (abiW_le k c fn) (Nat.succ_le_succ (Sel.frameW_le k c fn.frame))
-  have hfw : fwX k c mb fn = abiW k c fn := fwX_abi ha fn
-  simp only [conv_next, conv_raW, conv_fw, hfw] at hjN hra he ⊢
+  simp only [conv_next, conv_raW, conv_fw] at hjN hra he ⊢
   simp only [abiOps, abiTail] at he ⊢
   rw [encodeAll_eq] at he
   cases he
@@ -370,27 +367,27 @@ theorem abiOps_run_tail (ha : mb.abi = true) :
       exact ‹¬_› (mem_saveList.1 hx)
 
 /-- x64's call operations under the standard convention satisfy its laws. -/
-theorem abiOps_laws (ha : mb.abi = true) :
+theorem abiOps_laws :
     (abiOps k c mb pl).Laws linux (conv k c mb pl bt lf) (selector k c mb (lf.live P) pl ms P) P
       ((counts k c mb (lf.live P) pl).ins P) where
-  sel_call _ _ _ _ _ _ := by simp [selector, selInstr, ha]
+  sel_call _ _ _ _ _ _ := by simp [selector, selInstr]
   sel_ret _ _ fn hfn := by
-    simp only [selector, selInstr, ha, ite_true, abiRet, AbiOps.retBlock, saveList_abi ha hfn, conv_k,
+    simp only [selector, selInstr, abiRet, AbiOps.retBlock, saveList_abi hfn, conv_k,
       conv_c, abiOps_tail]
-    cases h : (abiOps k c mb pl).retLd k c fn.ret <;> simp [ops, selOps, fwX_abi ha]
-  sel_entry g fn hg hc := by simp [selector, ha, hc, saveList_abi ha hg, fwX_abi ha]
+    cases h : (abiOps k c mb pl).retLd k c fn.ret <;> simp [ops, selOps]
+  sel_entry g fn hg hc := by simp [selector, hc, saveList_abi hg]
   cnt_call i pc fn g args d gf al hgf hal := by
     simp only [conv_k, conv_c, conv_live] at hal ⊢
     have := Sel.abiSaveList_length_le k P gf
     have := adjSp_length_le .sub (abiW k c gf)
-    simp [counts, instrs, ha, hgf, hal, saveList_abi ha hgf, abiEntry, fwX_abi ha, ops]; omega
+    simp [counts, instrs, hgf, hal, saveList_abi hgf, abiEntry, ops]; omega
   cnt_ret i pc fn rl d hfn hrl := by
     simp only [conv_k, conv_c, conv_live] at hrl ⊢
-    simp [counts, instrs, ha, hrl, saveList_abi ha hfn, fwX_abi ha]
+    simp [counts, instrs, hrl, saveList_abi hfn]
   retOff i pc g args d gf al hgf hal := by
     simp only [conv_k, conv_c, conv_live] at hal
-    simp [conv, ha, hgf, hal]
-  saves := by funext P g x; simp [conv, ha]
+    simp [conv, hgf, hal]
+  saves := by funext P g x; simp [conv]
   ok_call _ _ _ := trivial
   ok_ret _ _ := trivial
   ok_pc _ _ := trivial
@@ -446,9 +443,9 @@ theorem abiOps_laws (ha : mb.abi = true) :
     exact ⟨_, runIs_one hh (show exec _ (.movRI r w) _ t = some (State.upd t r w _) from rfl), h1, h2,
       h3, trivial, h4, h5⟩
   xfer_sym hc := seqAt_callSym hc
-  run_call := abiOps_run_call ha
+  run_call := abiOps_run_call
   tail_ne _ _ _ := by simp [abiOps, abiTail, abiRetTail]
-  run_tail := abiOps_run_tail ha
+  run_tail := abiOps_run_tail
 
 end Laws
 

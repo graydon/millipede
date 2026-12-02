@@ -45,19 +45,10 @@ open Flat (Operand)
 
 /-- The selection options that `compile` exposes. -/
 structure Flags where
-  /-- address data accesses as a register plus a displacement (`Compile.Options.memBase`) -/
-  memBase : Bool := true
   /-- select a jump whose target the code reaches by falling through silent instructions as no
   code (`Compile.Options.jumps`) -/
   jumps : Bool := true
-  /-- pass arguments and results in the platform's registers and let each callee save the
-  preserved registers it writes (`Compile.Options.abi`) -/
-  abi : Bool := false
 deriving DecidableEq, Repr
-
-/-- The code that depends only on the data region's addressing takes the flags as their
-`memBase` option. -/
-instance : CoeOut Flags Bool := ⟨Flags.memBase⟩
 
 /-- Whether instruction `i` at position `p` is silent, given that `r` silent instructions follow
 it. A `tick` and a move of a location to itself are silent, and so is a jump forward to a position

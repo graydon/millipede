@@ -308,10 +308,10 @@ def xId : X64.Reg → Nat
   | .r8 => 8 | .r9 => 9 | .r10 => 10 | .r11 => 11 | .r12 => 12 | .r13 => 13 | .r14 => 14
   | .r15 => 15
 
-/-- x64 `ret` of three words whose operands are in `rsi`, `rdx` and `rdi` (locations 4, 5, 3 with
-six caller-saved locations), results 2, 3, 4 being `rdx`, `rsi`, `rdi`: a cycle. -/
+/-- x64 `ret` of five words whose operands 1, 3 and 4 are in `rsi`, `rdx` and `rdi` (locations 4, 5,
+3 with six caller-saved locations), results 1, 3, 4 being `rdx`, `rsi`, `rdi`: a cycle. -/
 def swapRetX : List X64.Instr :=
-  ((X64.calls 0 6 {}).retLd 0 6 [.imm 7, .imm 8, .slot 4, .slot 5, .slot 3]).getD []
+  ((X64.abiOps 0 6 {}).retLd 0 6 [.imm 7, .slot 4, .imm 8, .slot 5, .slot 3]).getD []
 
 #guard runMvX xId swapRetX .rdx == xId .rsi && runMvX xId swapRetX .rsi == xId .rdx &&
   runMvX xId swapRetX .rdi == xId .rdi

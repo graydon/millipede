@@ -304,13 +304,13 @@ modules' potentials, when the module that holds the entry comes last. -/
 theorem Run.x64_budget (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     (hmain : Q0.main + 1 = (funsP srcs pss).length) {s : Src} (hlast : srcs.getLast? = some s)
     (ht : s.top.isSome = true) :
-    Sel.budgetOk (X64.counts (Compile.x64K o) (Compile.x64C o) o.selX64
+    Sel.budgetOk (X64.counts (Compile.x64K o) (Compile.x64C o) o.sel
       (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) X64.costModel { Q0 with funs := funsP srcs pss }
       (potG srcs pss) = true := by
   rw [R.live_of Q0 (by omega)]
   simp only [Sel.budgetOk, Bool.and_eq_true]
   obtain ⟨v, hv, hle⟩ := R.entryOk Q0 hmain hlast ht
-    ((X64.counts (Compile.x64K o) (Compile.x64C o) o.selX64 (some (liveP srcs pss))).entry
+    ((X64.counts (Compile.x64K o) (Compile.x64C o) o.sel (some (liveP srcs pss))).entry
       { Q0 with funs := funsP srcs pss })
     (fun V lv renumbering fn n H hg => by
       simp only [x64Tgt, X64.counts, H.self, hg, Option.map_some, Option.getD_some,

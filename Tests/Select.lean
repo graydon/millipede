@@ -2,9 +2,11 @@ module
 
 public import Millipede.Compile.AssembleProof
 public import Millipede.Target.X64.SelectProof
+public import Millipede.Top.Compile
 public import Tests.Lin
 meta import Millipede.Compile.AssembleProof
 meta import Millipede.Target.X64.SelectProof
+meta import Millipede.Top.Compile
 meta import Tests.Lin
 
 @[expose] public section
@@ -73,9 +75,14 @@ def imageOf {Ar : Asm.Arch} (A : Asm.Prog Ar) (db : Nat := dataBase) (bb : Nat :
       (if bss = 0 then [] else [⟨UInt64.ofNat bb, [], bss, Perm.rw⟩]),
     entry, 65536⟩
 
-/-- Selects a Lin program with `k` register locations and places it. -/
+/-- The backend's Lin passes with `k` preserved register locations, which allocate the program's
+locations and pin each parameter to its argument location, and then selection. -/
+def selectAt (k : Nat) (P : Lin.Prog) : Except String (Asm.Prog arch) :=
+  (Compile.x64Prep { regs := some k } P).bind fun Q => select k (Compile.x64C {}) Q
+
+/-- Selects a Lin program with `k` preserved register locations and places it. -/
 def imageOfLin (k : Nat) (P : Lin.Prog) : Option Image :=
-  match select k 0 P with
+  match selectAt k P with
   | .ok A => imageOf A
   | .error _ => none
 
@@ -195,7 +202,7 @@ def x64Runner (k : Nat) : Runner := ⟨x64Run k, x64Events k⟩
 applies the relocations with the placement's symbols and compares the result with the code the
 machine ran. -/
 def asmAgrees (P : Lin.Prog) (k : Nat := 0) : Bool :=
-  match select k 0 P with
+  match selectAt k P with
   | .error _ => false
   | .ok A =>
     match assemble A with
@@ -216,38 +223,27 @@ def asmAgrees (P : Lin.Prog) (k : Nat := 0) : Bool :=
 #guard asmAgrees (linOf sumWhile) 5
 -- Each call between functions is a relocation, because `assemble` does not know the callee's
 -- address, and so is every reference to the data region `mp_mem`.
-#guard (match select 0 0 (linOf clamp3) with
+#guard (match selectAt 0 (linOf clamp3) with
     | .ok A => (assemble A).toOption.map (fun o => (o.relocs.filter (·.sym != memSym)).length)
     | .error _ => none) == some 2
 
 /-! ## The data region and refusals -/
 
-/-- The data region becomes the writable region `mp_mem`. -/
-example : (select 0 0 (memProg 16 8)).toOption.map (·.bss) = some [("mp_mem", 16)] := by
-  decide +kernel
-/-- A store and a byte load are selected to three instructions each, which access `[a + off]`
-with `a` in `rax`, and the entry is `sub rsp, 8F` alone. -/
-example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.map List.length)) =
-    some [[3, 3, 3, 1]] := by decide +kernel
-example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
+-- The data region becomes the writable region `mp_mem`.
+#guard (select 0 0 (memProg 16 8)).toOption.map (·.bss) == some [("mp_mem", 16)]
+-- A store and a byte load are selected to three instructions each, which access `[a + off]`
+-- with `a` in `rax`, and the entry is `sub rsp, 8F` alone.
+#guard (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.map List.length)) ==
+    some [[3, 3, 3, 1]]
+#guard (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.take 1)) ==
     some [[[.op (.movRI .rax 8),
-      .op (.movRI .r10 0x1122334455667788), .op (.store (.base .rax 0) .r10)]]] := by
-  decide +kernel
-example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.entry.drop 1)) =
-    some [[]] := by
-  decide +kernel
-/-- With `Options.memBase` off, they are five instructions each, which compute the full address
-into `rax` by `mov r10, off; add rax, r10`. -/
-example : (select 0 0 (memProg 16 8) { memBase := false }).toOption.map
-    (fun A => A.funs.map (·.blocks.map List.length)) = some [[5, 5, 5, 1]] := by decide +kernel
-example : (select 0 0 (memProg 16 8) { memBase := false }).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
-    some [[[.op (.movRI .rax 8), .op (.movRI .r10 0), .op (.aluRR .add .rax .r10),
-      .op (.movRI .r10 0x1122334455667788), .op (.store (.base .rax 0) .r10)]]] := by
-  decide +kernel
-/-- The assembled object has a `.bss` section of the data region's size, with `mp_mem` in it. -/
-example : ((select 0 0 (memProg 16 8)).toOption.bind fun A => (assemble A).toOption).map
-    (fun o => (o.sections[Asm.bssSec]?.map (·.bssSize), o.symbols.filter (·.name == "mp_mem"))) =
-    some (some 16, [⟨"mp_mem", Asm.bssSec, 0, false⟩]) := by decide +kernel
+      .op (.movRI .r10 0x1122334455667788), .op (.store (.base .rax 0) .r10)]]]
+#guard (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.entry.drop 1)) ==
+    some [[]]
+-- The assembled object has a `.bss` section of the data region's size, with `mp_mem` in it.
+#guard ((select 0 0 (memProg 16 8)).toOption.bind fun A => (assemble A).toOption).map
+    (fun o => (o.sections[Asm.bssSec]?.map (·.bssSize), o.symbols.filter (·.name == "mp_mem"))) ==
+    some (some 16, [⟨"mp_mem", Asm.bssSec, 0, false⟩])
 /-! ### `write` from a memory buffer
 
 A memory buffer is a pointer and a length. -/
@@ -270,21 +266,19 @@ example : ((Flat.nextN costModel1 0 oracle0 40 membufFlat.init).world.events.map
     [("write", [1], [[104, 105, 33, 10]]), ("write", [1], [[104, 105]]), ("exit", [0], [])] := by
   decide +kernel
 
-/-- The selected block of each memory `write` has eight instructions, which compute the address
-(with `add rax, imm32`), set `rsi`, `rdi`, `rdx` and `rax := 1`, run `syscall` and store the
-result. The first block is `base`, which loads the region's address into `rax` and stores it in
-slot 0, and the second adds an immediate by `add rax, 104`. -/
-example : (select 0 0 (linearize membufFlat 16)).toOption.map
-    (fun A => A.funs.map (·.blocks.map List.length)) = some [[2, 3, 3, 8, 8, 4, 1]] := by
-  decide +kernel
-example : (select 0 0 (linearize membufFlat 16)).toOption.map (fun A => A.funs.map (·.blocks.take 2)) =
+-- The selected block of each memory `write` has eight instructions, which compute the address
+-- (with `add rax, imm32`), set `rsi`, `rdi`, `rdx` and `rax := 1`, run `syscall` and store the
+-- result. The first block is `base`, which loads the region's address into `rax` and stores it in
+-- slot 0, and the second adds an immediate by `add rax, 104`.
+#guard (select 0 0 (linearize membufFlat 16)).toOption.map
+    (fun A => A.funs.map (·.blocks.map List.length)) == some [[2, 3, 3, 8, 8, 4, 1]]
+#guard (select 0 0 (linearize membufFlat 16)).toOption.map (fun A => A.funs.map (·.blocks.take 2)) ==
     some [[[.lea .rax (.sym "mp_mem"), .op (.store (.base .rsp 0) .rax)],
-      [.op (.movRI .rax 0x0a216900), .op (.aluRI .add .rax 104), .op (.store (.base .rsp 8) .rax)]]] := by
-  decide +kernel
+      [.op (.movRI .rax 0x0a216900), .op (.aluRI .add .rax 104), .op (.store (.base .rsp 8) .rax)]]]
 -- An addition of an immediate into another register is one `lea`, and into the same register
 -- one `add`.
-example : binImm true .add .rdx .rbx 0x6a = some [.lea .rdx (.base .rbx 0x6a)] := by decide
-example : binImm true .add .rbx .rbx 0x6a = some [.aluRI .add .rbx 0x6a] := by decide
+example : binImm .add .rdx .rbx 0x6a = some [.lea .rdx (.base .rbx 0x6a)] := by decide
+example : binImm .add .rbx .rbx 0x6a = some [.aluRI .add .rbx 0x6a] := by decide
 /-- Lin executes a memory buffer only inside the data region and is stuck outside it, so the
 proof of `select` may assume that the bytes are in `mp_mem`. -/
 example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 12) (.imm 4)]).memOk 0 16
@@ -292,13 +286,12 @@ example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 12) (.imm 4
 example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 13) (.imm 4)]).memOk 0 16
     Flat.Frame.zero = false := by decide
 
-/-- An unknown extern is refused. -/
-example : (select 0 0 ⟨[⟨"m", 1, [.ext "open" false 0 []], []⟩], 0, 0⟩).toOption.isNone = true := by
-  decide +kernel
-/-- A frame too large for 32-bit displacements is refused. -/
-example : (select 0 0 ⟨[⟨"m", 2 ^ 24, [], []⟩], 0, 0⟩).toOption.isNone = true := by decide +kernel
-/-- A call with more arguments than the callee's frame is refused. -/
-example : (select 0 0 ⟨[⟨"g", 0, [.ret], []⟩, ⟨"m", 1, [.call 0 [.imm 1] 0], []⟩], 1, 0⟩).toOption.isNone
-    = true := by decide +kernel
+-- An unknown extern is refused.
+#guard (select 0 0 ⟨[⟨"m", 1, [.ext "open" false 0 []], []⟩], 0, 0⟩).toOption.isNone == true
+-- A frame too large for 32-bit displacements is refused.
+#guard (select 0 0 ⟨[⟨"m", 2 ^ 24, [], []⟩], 0, 0⟩).toOption.isNone == true
+-- A call with more arguments than the callee's frame is refused.
+#guard (select 0 0 ⟨[⟨"g", 0, [.ret], []⟩, ⟨"m", 1, [.call 0 [.imm 1] 0], []⟩], 1, 0⟩).toOption.isNone
+    == true
 
 end Millipede.Tests.Select

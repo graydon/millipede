@@ -420,7 +420,7 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
         rw [X64.selInstrArr_eq k c mb _ hf] at this
         exact this
       · simp only [X64.selector, Hc.abiSaveList_eq, abiW_renN]
-        split <;> split <;> simp_all [X64.calls, X64.abiEntry, X64.SI.ren, Lin.Fn.renN]
+        split <;> simp_all [X64.abiEntry, X64.SI.ren, Lin.Fn.renN]
   refine ⟨A', ?_, H⟩
   unfold X64.select at hA ⊢
   split at hA
@@ -434,10 +434,9 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
   split at hA
   · cases hA
   rename_i hab
-  rw [if_neg fun ⟨h1, h2⟩ => hab ⟨h1, by
-    cases hb : X64.abiArgs k c (RegAlloc.Live.of P) P
-    · rfl
-    · rw [hl] at hb; rw [abiArgs_keepOnly hk hb] at h2; cases h2⟩]
+  have hb : X64.abiArgs k c (RegAlloc.Live.of P) P = true := by simpa using hab
+  rw [hl] at hb
+  rw [ite_eq_right_iff.2 fun h2 => by rw [abiArgs_keepOnly hk hb] at h2; cases h2]
   split at hA
   · rename_i hc
     rw [ite_eq_left (hc.imp id fun h => ?_)]

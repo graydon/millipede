@@ -96,12 +96,12 @@ and the result in `rax`. It produces exactly the `Call` records that Lin and the
 
 A Lin program's data region of `M` bytes becomes a zero-initialised writable region `mp_mem` of
 `M` bytes, and Lin runs with its data region at the address of `mp_mem`, so a Lin address is the
-machine address itself. `main` starts with `base x`, which is `lea x, [rip + mp_mem]`. With the
-option `mb` (`Options.memBase`) and `off < 2^31`, a `load w x a off` runs `mov d, [a + off]` or
+machine address itself. `main` starts with `base x`, which is `lea x, [rip + mp_mem]`. With
+`off < 2^31`, a `load w x a off` runs `mov d, [a + off]` or
 `movzx d, byte [a + off]` into the result's register, after `rax := a` when `a` is in no
 register (`memX`, `memM`). Otherwise it computes `rax := a + off` with the operand,
 `movabs r10, off` and `add`, and accesses `[rax]` (`memAddrR`). A `store w a off b` computes the
-same address and stores `b` or its low byte from its register. The option `mb` reserves `r15`,
+same address and stores `b` or its low byte from its register. The selector reserves `r15`,
 which is no location's register and which no load writes, so at most five preserved locations
 remain.
 
@@ -424,12 +424,12 @@ def shiftI (op : Shift) (d n : Reg) (w : UInt64) : List Instr :=
   (if n = .rcx then [.movRR .rax .rcx] else []) ++ [.movRI .rcx w] ++
     shiftR op d (if n = .rcx then .rax else n) .rcx
 
-/-- The immediate form of `d := n op w`, with the option `mb`, for `w` a sign-extended 32-bit
+/-- The immediate form of `d := n op w`, for `w` a sign-extended 32-bit
 value: an addition into another register by `lea d, [n + imm32]`; `add sub and or xor` by
 `op d, imm32` after `mov d, n` unless `d` is `n`; a comparison by `cmp n, imm32`, `setcc` and
 `movzx`; a multiplication by 1 and an addition of 0 are copies; a shift is `shiftI`. -/
-def binImm (mb : Bool) (op : BinOp) (d n : Reg) (w : UInt64) : Option (List Instr) :=
-  if mb && fitsI32 w then
+def binImm (op : BinOp) (d n : Reg) (w : UInt64) : Option (List Instr) :=
+  if fitsI32 w then
     match op with
     | .add => some (if w = 0 then [.movRR d n] else if d = n then aluI .add d n w.toUInt32
         else [.lea d (.base n w.toUInt32)])
@@ -449,10 +449,10 @@ def binImm (mb : Bool) (op : BinOp) (d n : Reg) (w : UInt64) : Option (List Inst
 
 /-- The code of `d := n op b` with `n` in a register: the immediate form, else `b` in a register
 and `binR`. -/
-def binCodeB (k c : Nat) (mb : Bool) (op : BinOp) (d n : Reg) (b : Operand) : List Instr :=
+def binCodeB (k c : Nat) (op : BinOp) (d n : Reg) (b : Operand) : List Instr :=
   let reg := (src k c .r10 b).1 ++ binR d n (src k c .r10 b).2 op
   match b with
-  | .imm w => (binImm mb op d n w).getD reg
+  | .imm w => (binImm op d n w).getD reg
   | _ => reg
 
 /-- The condition under which `n op m` holds after `cmp n, m`, for the comparisons `eq`, `ne`,
@@ -482,21 +482,20 @@ def brOps (k c : Nat) : Sel.BrOps arch Reg where
   jmp l := .jmp (.label l)
 
 /-- Puts the address `a + off` into `rax` by `rax := a; r10 := off; rax += r10`, or by
-`add rax, off` for a sign-extended 32-bit `off` with the option `mb`. Every step wraps, as Lin's
+`add rax, off` for a sign-extended 32-bit `off`. Every step wraps, as Lin's
 address arithmetic does. -/
-def memAddrR (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
-  ops ((src k c .rax a).1 ++ binCodeB k c mb .add .rax (src k c .rax a).2 (.imm off))
+def memAddrR (k c : Nat) (a : Operand) (off : UInt64) : List SI :=
+  ops ((src k c .rax a).1 ++ binCodeB k c .add .rax (src k c .rax a).2 (.imm off))
 
-/-- Whether a `load` or `store` of `a + off` uses the displacement form: with the option `mb` on
-and `off` below `2^31`, so that it is its own sign extension as a 32-bit displacement. -/
-def disp (mb : Bool) (off : UInt64) : Bool := mb && decide (off.toNat < 2 ^ 31)
+/-- Whether a `load` or `store` of `a + off` uses the displacement form: with `off` below `2^31`, so that it is its own sign extension as a 32-bit displacement. -/
+def disp (off : UInt64) : Bool := decide (off.toNat < 2 ^ 31)
 
 /-- The address code of a `load` or `store` of `a + off`. With the displacement form it is
 `rax := a`, nothing for a register location, and the access is `[a + off]` (`memM`);
 otherwise it is `memAddrR`, and the access is `[rax]`. -/
-def memX (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
-  if disp mb off then ops (src k c .rax a).1
-  else memAddrR k c mb a off
+def memX (k c : Nat) (a : Operand) (off : UInt64) : List SI :=
+  if disp off then ops (src k c .rax a).1
+  else memAddrR k c a off
 
 /-- The register that holds the Lin address `a` of a data access after `memX`: `a`'s register,
 or `rax`. -/
@@ -504,44 +503,29 @@ def ixR (k c : Nat) (a : Operand) : Reg := (src k c .rax a).2
 
 /-- The memory operand of a `load` or `store` of `a + off` after `memX`: `[a + off]` with the
 displacement form, else `[rax]`. -/
-def memM (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : Mem :=
-  if disp mb off then .base (ixR k c a) (UInt32.ofNat off.toNat)
+def memM (k c : Nat) (a : Operand) (off : UInt64) : Mem :=
+  if disp off then .base (ixR k c a) (UInt32.ofNat off.toNat)
   else .base .rax 0
 
-/-- The immediate form of a store of `v` of width `w` to `a + off` after `memX`, with the option
-`mb` and the displacement form: `mov qword [m], imm32` when `v` is a sign-extended 32-bit value,
+/-- The immediate form of a store of `v` of width `w` to `a + off` after `memX`, with the
+displacement form: `mov qword [m], imm32` when `v` is a sign-extended 32-bit value,
 `mov byte [m], imm8` for a byte. -/
-def stImm (k c : Nat) (mb : Bool) (w : Flat.Width) (v : UInt64) (a : Operand) (off : UInt64) :
+def stImm (k c : Nat) (w : Flat.Width) (v : UInt64) (a : Operand) (off : UInt64) :
     Option (List Instr) :=
-  if disp mb off then
+  if disp off then
     match w with
-    | .w8 => some [.store8I (memM k c mb a off) v.toUInt8]
-    | .w64 => if fitsI32 v then some [.storeI (memM k c mb a off) v.toUInt32] else none
+    | .w8 => some [.store8I (memM k c a off) v.toUInt8]
+    | .w64 => if fitsI32 v then some [.storeI (memM k c a off) v.toUInt32] else none
   else none
 
 /-- The code of a store of `b` after `memX`: the immediate form, else `b` in a register and a
 store of it. -/
-def storeCode (k c : Nat) (mb : Bool) (w : Flat.Width) (a : Operand) (off : UInt64) (b : Operand) :
+def storeCode (k c : Nat) (w : Flat.Width) (a : Operand) (off : UInt64) (b : Operand) :
     List Instr :=
-  let reg := (src k c .r10 b).1 ++ [stWR w (src k c .r10 b).2 (memM k c mb a off)]
+  let reg := (src k c .r10 b).1 ++ [stWR w (src k c .r10 b).2 (memM k c a off)]
   match b with
-  | .imm v => (stImm k c mb w v a off).getD reg
+  | .imm v => (stImm k c w v a off).getD reg
   | _ => reg
-
-/-- The registers that carry returned words, in order. There are 8 of them, and they leave
-`rbx rbp r12 … r15` free for register locations. -/
-def retRegs : List Reg := [.rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10]
-
-/-- The register of returned word `i`. -/
-def retReg (i : Nat) : Reg := retRegs.getD i .rax
-
-/-- `[rsp - n]`. -/
-def belowMem (n : Nat) : Mem := .base .rsp (0 - UInt32.ofNat n)
-
-/-- Word `x` of the frame of a callee of `G` slots, addressed before the call as
-`[rsp - 8 - 8G + 8x]`, because `call` pushes the return address and the callee's entry moves
-`rsp` down `G` words. -/
-def calleeMem (G x : Nat) : Mem := belowMem (8 * (G - x) + 8)
 
 /-- The return sequence of a function whose frame has `W` words: `add rsp, 8W; ret`. -/
 def retTail (W : Nat) : List Instr := [.aluRI .add .rsp (UInt32.ofNat (8 * W)), .ret]
@@ -634,7 +618,7 @@ structure Plat where
 registers are `rax` and `r10`. An operand in a register location is used in place by `src` or
 copied by `ldTo`, a result is copied into a location by `stTo`, and `binR` computes on any
 registers. -/
-def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
+def selOps (k c : Nat) (_mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   Reg := Reg
   get r x := r.gpr x
   r0 := .rax
@@ -647,13 +631,13 @@ def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   binRes := binRes
   binKill := binKill
   preg := loc k
-  memX a off := memX k c mb a off
-  memXLen a off := (memX k c mb a off).length
-  ea r o off := if disp mb off then r.gpr (ixR k c o) + off else r.gpr .rax
-  ldW w d o off := [ldWR w d (memM k c mb o off)]
-  stW w r o off := [stWR w r (memM k c mb o off)]
-  binI op d n w := binImm mb op d n w
-  stI w v o off := stImm k c mb w v o off
+  memX a off := memX k c a off
+  memXLen a off := (memX k c a off).length
+  ea r o off := if disp off then r.gpr (ixR k c o) + off else r.gpr .rax
+  ldW w d o off := [ldWR w d (memM k c o off)]
+  stW w r o off := [stWR w r (memM k c o off)]
+  binI op d n w := binImm op d n w
+  stI w v o off := stImm k c w v o off
   ldOk r := Free k r
   stOk _ := True
   binOk n m := n ≠ .r10 ∧ m ≠ .rax
@@ -675,33 +659,6 @@ def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   rdFix x := rdFix (x - c)
   rdRes := .r10
   sysKill := [.rcx]
-
-/-- x64's call operations with `k` preserved and `c` caller-saved register locations. x64 addresses
-a callee's frame of `W` words below `rsp` before the call, at `[rsp - 8(W - x) - 8]` for word `x`,
-because `call` pushes the return address into the word right above that frame. The entry is
-`sub rsp, 8W`, and a return ends with `add rsp, 8W; ret`. Returned words travel in
-`rax rcx rdx rsi rdi r8 r9 r10`, and the moves of the arguments and of the returned words use `rax`
-and `r11` as temporaries. -/
-def calls (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.CallOps arch (selOps k c mb pl) where
-  pre _ := []
-  stC W x r := [.store (calleeMem W x) r]
-  ldC W x r := [.load r (calleeMem W x)]
-  ldF x r := [.load r (slotMem x)]
-  srcA := src k c .rax
-  xfer g := .call (.sym (fnSym g))
-  entry _ W := [SI.op (.aluRI .sub .rsp (UInt32.ofNat (8 * W)))]
-  tail _ := retTail
-  resR := retReg
-  maxRet := 8
-  tmpA := .rax
-  tmpR := .r11
-  resPre _ := []
-  stR _ x r := [.store (slotMem (x - c)) r]
-  CBase lo j' W r := r.gpr .rsp = Sel.wa lo (j' + W + 1) ∧ 8 * (W + 1) ≤ 2 ^ 31
-  cbRegs := []
-  RaAt lo j' W t ra :=
-    t.regs.gpr .rsp = Sel.wa lo (j' + W) ∧ Sel.word t.mem lo (j' + W) = ra ∧ 8 * (W + 1) ≤ 2 ^ 31
-  RBase _ _ _ _ := True
 
 /-- The registers of returned words under the standard convention: `rax` and `rdx` for the
 first two, as the System V ABI returns two words, then `rcx rsi rdi r8 r9 r10`. -/
@@ -911,22 +868,20 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     else .ok (ops ((src k c .rax a).1 ++ [.store (slotMem (x - c)) (src k c .rax a).2]), [])
   | .base x => .ok (.lea (dreg k c x) (.sym memSym) :: ops (fin k c x (dreg k c x)), [])
   | .bin op x a b =>
-    .ok (ops ((src k c .rax a).1 ++ binCodeB k c mb op (dreg k c x) (src k c .rax a).2 b ++
+    .ok (ops ((src k c .rax a).1 ++ binCodeB k c op (dreg k c x) (src k c .rax a).2 b ++
       fin k c x (binRes op (dreg k c x))), [])
   | .load w x a off =>
-    .ok (memX k c mb a off ++ ops (ldWR w (dreg k c x) (memM k c mb a off) :: fin k c x (dreg k c x)), [])
+    .ok (memX k c a off ++ ops (ldWR w (dreg k c x) (memM k c a off) :: fin k c x (dreg k c x)), [])
   | .store w a off b =>
-    .ok (memX k c mb a off ++ ops (storeCode k c mb w a off b), [])
+    .ok (memX k c a off ++ ops (storeCode k c w a off b), [])
   | .jmp l => (brOps k c).jmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) l
   | .jz o l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) [⟨.ne, o, .imm 0⟩] l
   | .jcmp cs l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) cs l
   | .call g args d =>
-    if mb.abi then (abiOps k c mb pl).callBlock k c g args d (RegAlloc.Live.liveIn lvo g 0) P.funs[g]?
-    else (calls k c mb pl).callBlock k c g args d (RegAlloc.Live.callKeep lvo P i pc g d args)
-      (RegAlloc.Live.liveIn lvo g 0) P.funs[g]?
-  | .ret => if mb.abi then abiRet k c mb P fn pl else (calls k c mb pl).retBlock k c fn
+    (abiOps k c mb pl).callBlock k c g args d (RegAlloc.Live.liveIn lvo g 0) P.funs[g]?
+  | .ret => abiRet k c mb P fn pl
   | .ext sym nr x args (some _) =>
-    if pl.cCalls && mb.abi then
+    if pl.cCalls then
       if alignOk P then cCallBlock k c i pc fn.frame sym x args else .error alignMsg
     else .error ("select: a call of the C function " ++ sym ++
       ", which only the system linker resolves, so the program compiles only to an object")
@@ -943,7 +898,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     | "write", false, [.word a, .mem p l] =>
       if pl.lenChk P.mem then
         match memTail k c 1 a l with
-        | some mv => .ok (memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
+        | some mv => .ok (memAddrR k c p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
         | none => .error "select: no sequence for the parallel move of the arguments"
       else .error "select: data region too large for the platform's system calls"
     | "read", false, [.word a, .out 1] =>
@@ -953,7 +908,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     | "read", false, [.word a, .outMem p l] =>
       if pl.lenChk P.mem then
         match memTail k c 0 a l with
-        | some mv => .ok (memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
+        | some mv => .ok (memAddrR k c p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
         | none => .error "select: no sequence for the parallel move of the arguments"
       else .error "select: data region too large for the platform's system calls"
     | _, _, _ => .error ("select: unsupported extern " ++ sym)
@@ -986,8 +941,7 @@ its symbol is the other function's address. -/
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {})
     (ms : String := "") (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
-  entry fn := if fn.code = [] then [] else if mb.abi then abiEntry (abiW k c fn) (Sel.abiSaveList k P fn)
-    else (calls k c mb pl).entry false (Sel.frameW k c fn.frame)
+  entry fn := if fn.code = [] then [] else abiEntry (abiW k c fn) (Sel.abiSaveList k P fn)
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
   extraFns := pl.extraFns ms
   extraBss := pl.extraBss
@@ -1032,9 +986,9 @@ which a location live after a call is a caller-saved one that the call does not 
 (`Live.clobOk`), and it refuses a program with a function that has no code. -/
 def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
-  if mb.memBase ∧ maxK ≤ k then .error "select: the option memBase reserves r15"
+  if maxK ≤ k then .error "select: r15 holds the data region's address"
   else if P.funs.any (·.code.isEmpty) then .error "select: a function has no code"
-  else if mb.abi ∧ abiArgs k c (RegAlloc.Live.of P) P = false then .error abiArgsMsg
+  else if abiArgs k c (RegAlloc.Live.of P) P = false then .error abiArgsMsg
   else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (RegAlloc.Live.of P) P = true then
     Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) P
   else .error "select: a caller-saved location is live across a call"
@@ -1046,19 +1000,15 @@ after every jump. The compiled selector instead reads the callee, its frame, its
 and the tick prefixes from arrays built once per program, and a `@[csimp]` lemma proves the
 selection equal. -/
 
-/-- `selInstr` with the callee of a call and its save set taken from the arrays `fs` of the
-functions, `frs` of their frames and `rls` of their returned words, and whether a jump is silent
-from the tick prefixes `T`. -/
+/-- `selInstr` with the callee of a call taken from the array `fs` of the functions, and whether
+a jump is silent from the tick prefixes `T`. -/
 def selInstrArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets)
-    (T : Array (Array Nat)) (fs : Array Lin.Fn) (frs rls : Array Nat) (P : Lin.Prog) (i pc : Nat)
+    (T : Array (Array Nat)) (fs : Array Lin.Fn) (P : Lin.Prog) (i pc : Nat)
     (fn : Lin.Fn) (ins : Lin.Instr) (pl : Plat := {}) :
     Except String (List SI × List (String × List UInt8)) :=
   match ins with
   | .call g args d =>
-    if mb.abi then (abiOps k c mb pl).callBlock k c g args d (RegAlloc.Live.liveIn lvo g 0) fs[g]?
-    else (calls k c mb pl).callBlock k c g args d
-      (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
-      (RegAlloc.Live.liveIn lvo g 0) fs[g]?
+    (abiOps k c mb pl).callBlock k c g args d (RegAlloc.Live.liveIn lvo g 0) fs[g]?
   | ins => match Sel.jumpLabel ins with
     | some l =>
       if mb.jumps && Sel.jumpSilentAt T i pc l then .ok ([], [])
@@ -1067,28 +1017,26 @@ def selInstrArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets)
 
 theorem selInstrArr_eq (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) {P : Lin.Prog}
     {i : Nat} {fn : Lin.Fn} (hfn : P.funs[i]? = some fn) (pc : Nat) (ins : Lin.Instr) (pl : Plat := {}) :
-    selInstrArr k c mb lvo (Sel.ticksOf P) P.funs.toArray P.frames P.retLens P i pc fn ins pl =
+    selInstrArr k c mb lvo (Sel.ticksOf P) P.funs.toArray P i pc fn ins pl =
       selInstr k c mb lvo P i pc fn ins pl := by
   cases ins <;> simp [selInstrArr, selInstr, Sel.jumpLabel, Sel.jumpSilentAt_eq hfn,
-    RegAlloc.Live.callKeep, Sel.calleeFrame, RegAlloc.retLen, Sel.BrOps.jmpBlock,
+    Sel.calleeFrame, RegAlloc.retLen, Sel.BrOps.jmpBlock,
     Sel.BrOps.jcmpBlock]
 
 /-- `select` with the selector of `selInstrArr` on arrays built once, which is what the compiled
 code runs. -/
 def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
-  if mb.memBase ∧ maxK ≤ k then .error "select: the option memBase reserves r15"
+  if maxK ≤ k then .error "select: r15 holds the data region's address"
   else if P.funs.any (·.code.isEmpty) then .error "select: a function has no code"
   else
     let lvo := RegAlloc.Live.of P
-    if mb.abi ∧ abiArgs k c lvo P = false then .error abiArgsMsg
+    if abiArgs k c lvo P = false then .error abiArgsMsg
     else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across lvo P = true then
       let T := Sel.ticksOf P
       let fs := P.funs.toArray
-      let frs := P.frames
-      let rls := P.retLens
       Sel.select { selector k c mb lvo pl (Sel.fnSym P.main) P with
-        instr := fun P i pc fn ins => selInstrArr k c mb lvo T fs frs rls P i pc fn ins pl } P
+        instr := fun P i pc fn ins => selInstrArr k c mb lvo T fs P i pc fn ins pl } P
     else .error "select: a caller-saved location is live across a call"
 
 @[csimp] theorem select_eq_fast : @select = @selectFast := by

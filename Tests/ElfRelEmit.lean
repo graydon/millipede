@@ -159,7 +159,7 @@ def consts : List (String × Nat) :=
 /-- The objects of the x64 module of `add2` under the standard convention: its function, its
 buffers, its entry stub and a data region of its memory need. -/
 def add2Objs : Except String (List (String × Obj)) := do
-  let o : Compile.Options := { abi := true }
+  let o : Compile.Options := {}
   let out ← Mod.compile (Mod.x64Tgt o) o (Tests.Sep.Modular.add2Src (Flat.FR + 2)) (fun _ => none)
   let region ← Asm.assembleObj X64.asm [Sel.memSym]
     (Mod.regionPart (A := X64.arch) (max 8 ((out.exports.head?.map (·.memNeed)).getD 0)))
@@ -182,7 +182,7 @@ mp def wordMix (x y : UInt64) : UInt64 := x *% 10 +% y
 that nothing calls, under the standard convention: its function, its buffers, its entry stub and a
 data region of its memory need. -/
 def mix3Objs : Except String (List (String × Obj)) := do
-  let o : Compile.Options := { abi := true }
+  let o : Compile.Options := {}
   let some T := Mod.Tgt.of? x64Linux o | throw "mix3: no x64 target"
   let srcs ← Mod.driverSplit o Tests.Sep.Modular.modOfName "top"
     [⟨"Millipede.ElfRel.Emit.mix3", _, _, mix3.exp⟩] Tests.Sep.C.prog x64Linux
@@ -199,7 +199,7 @@ def mix3Objs : Except String (List (String × Obj)) := do
 functions, `memd`, `mems` and `memr`. The module has the entry stub of `wordMix` only, because
 `memMix` keeps an array parameter in memory, which a C prototype cannot pass. -/
 def memMixObjs : Except String (List (String × Obj)) := do
-  let o : Compile.Options := { abi := true }
+  let o : Compile.Options := {}
   let some T := Mod.Tgt.of? x64Linux o | throw "memMix: no x64 target"
   let srcs ← Mod.driverSplit o Tests.Sep.Modular.modOfName "top"
     [⟨"Millipede.ElfRel.Emit.memMix", _, _, memMix.exp⟩, ⟨"Millipede.ElfRel.Emit.wordMix", _, _, wordMix.exp⟩]

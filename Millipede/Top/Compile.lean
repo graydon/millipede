@@ -109,20 +109,10 @@ structure Options where
   /-- the number of preserved register locations, at most `X64.maxK - 1`; with 0 every location is a
   frame slot, and `none` takes the default `X64.kDefault` -/
   regs : Option Nat := none
-  /-- the allocator's order of register classes: `some false` (the default, which executes fewer
-  instructions on the high-pressure functions of doc/measurements.md) tries the preserved
-  locations first for every value, `some true` the caller-saved ones, and `none` the caller-saved
-  ones first exactly for the values live across no call; under `abi` the allocator takes `none`
-  whatever this field says (`Options.allocCf`) -/
-  callerFirst : Option Bool := some false
   /-- let the allocator give one location to the values that copies make equal
   (`RegAlloc.Alloc.Classes.copies`), so that the moves between them select to no code; when
   `false`, two values live at the same point never share a location -/
   copies : Bool := true
-  /-- access the data region with displacement forms: `[address + off]` on x64, `[a, #off]` on
-  arm64 and `off(a)` on RV64; when `false`, every access computes its address into a scratch
-  register -/
-  memBase : Bool := true
   /-- rewrite the identity operations `op x, a, w` of Lin (`bor` by 0, `mul` by 1, …) to moves
   before the allocation (`RegAlloc.idOps`), so that `bor x, x, 0` and `mul i, i, 1` select to no
   code; when `false`, they are selected as operations, as before -/
@@ -141,26 +131,10 @@ structure Options where
   /-- fall back to fewer passes when the pipeline refuses the optimised program; when `false`, the
   refusal is reported, which the test suites use -/
   fallback : Bool := true
-  /-- on x64, arm64 and RV64 Linux, select calls under the standard convention, in which a callee
-  saves the preserved registers its code writes and the allocator places parameter `i` in argument
-  location `k + i`; when `false`, the caller keeps its values across a call itself -/
-  abi : Bool := true
 deriving Repr, DecidableEq, Inhabited
 
-/-- The allocator's order of register classes under the options: `callerFirst`, or `none` under
-`abi`, because under the standard convention a function saves and restores each preserved
-register it writes, so a value live across no call is cheaper in a caller-saved register. -/
-def Options.allocCf (o : Options) : Option Bool := if o.abi then none else o.callerFirst
-
-/-- The options with the old calling convention, which the Windows and macOS backends use. -/
-def Options.noAbi (o : Options) : Options := { o with abi := false }
-
 /-- The selection options of the options. -/
-def Options.sel (o : Options) : Sel.Flags := { memBase := o.memBase, jumps := o.jumps }
-
-/-- The selection options of x64 Linux, which are `sel` with the standard convention when `abi`
-is set. -/
-def Options.selX64 (o : Options) : Sel.Flags := { o.sel with abi := o.abi }
+def Options.sel (o : Options) : Sel.Flags := { jumps := o.jumps }
 
 /-- The Lin passes before the allocation: the identity operations as moves (`Options.idOps`),
 then the branches on comparisons (`Options.branches`). -/
@@ -169,10 +143,10 @@ def pre (o : Options) (P : Lin.Prog) : Lin.Prog :=
   if o.branches then RegAlloc.Branch.branches P else P
 
 /-- The Lin passes of the options: `pre`, then validated allocation with the register classes `cl`
-in the allocator's order of classes and with the copies of the options. The passes refuse the
+and with the copies of the options. The passes refuse the
 program when the checker refuses the allocation. -/
 def prep (o : Options) (cl : RegAlloc.Alloc.Classes) (P : Lin.Prog) : Except String Lin.Prog :=
-  RegAlloc.Alloc.alloc { cl with callerFirst := o.allocCf, copies := o.copies } (pre o P)
+  RegAlloc.Alloc.alloc { cl with copies := o.copies } (pre o P)
 
 /-- The linker settings for a selected x64 Lin program, which enter at `main`'s symbol and reserve
 the static stack bound. -/
@@ -282,23 +256,21 @@ def Compile.abiPins (L : List Nat) (c w : Nat) : List (Nat × Nat) :=
 x64, whose caller-saved registers are `r8 r9 rcx rdi rsi rdx` in order. -/
 def Compile.x64Args : List Nat := [3, 4, 5, 2, 0, 1]
 
-/-- The parameters the x64 allocator fixes to argument locations under the standard convention
-in a function whose calls pass `w` words, and none otherwise. -/
+/-- The parameters the x64 allocator fixes to argument locations in a function whose calls pass
+`w` words. -/
 def Compile.x64Pins (o : Compile.Options) (w : Nat) : List (Nat × Nat) :=
-  if o.abi then Compile.abiPins Compile.x64Args (Compile.x64C o) w else []
+  Compile.abiPins Compile.x64Args (Compile.x64C o) w
 
-/-- The x64 register classes with `c` caller-saved register locations under options `o`. Under
-the standard convention the parameters are pinned to their argument locations, a parameter live
+/-- The x64 register classes with `c` caller-saved register locations under options `o`. The
+parameters are pinned to their argument locations, a parameter live
 after a call is copied at its function's entry, a function's slots read before written in which
 every call passes zero are zeroed at its entry, and a function may read only argument locations
 at entry. -/
 def Compile.x64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
   let cl := X64.cls (Compile.x64K o) c (if c = 0 then fun _ => [] else Compile.x64Pins o)
-  if o.abi then
-    { cl with
-      entryCopy := true
-      argWords := some (Compile.x64Args.filter (· < Compile.x64C o)) }
-  else cl
+  { cl with
+    entryCopy := true
+    argWords := some (Compile.x64Args.filter (· < Compile.x64C o)) }
 
 /-- `x` after the check `chk`, which passes `x` on when the check passes. -/
 def Compile.guarded {ε α : Type} (chk : Except ε Unit) (x : Except ε α) : Except ε α :=
@@ -309,14 +281,11 @@ theorem Compile.guarded_ok {ε α : Type} {chk : Except ε Unit} {x : Except ε 
   cases chk <;> simp_all [Compile.guarded, Except.bind]
 
 @[simp] theorem Compile.x64Cls_k (o : Compile.Options) (c : Nat) :
-    (Compile.x64Cls o c).k = Compile.x64K o := by
-  unfold Compile.x64Cls; cases o.abi <;> rfl
+    (Compile.x64Cls o c).k = Compile.x64K o := rfl
 
-@[simp] theorem Compile.x64Cls_c (o : Compile.Options) (c : Nat) : (Compile.x64Cls o c).c = c := by
-  unfold Compile.x64Cls; cases o.abi <;> rfl
+@[simp] theorem Compile.x64Cls_c (o : Compile.Options) (c : Nat) : (Compile.x64Cls o c).c = c := rfl
 
-/-- The check of the standard convention on an allocated program `P`, which passes when `o.abi`
-is off: every function reads at most the `x64C o` argument locations at entry. -/
+/-- The check of the standard convention on an allocated program `P`: every function reads at most the `x64C o` argument locations at entry. -/
 def Compile.x64AbiOk (o : Compile.Options) (P : Lin.Prog) : Except String Unit :=
   RegAlloc.Live.abiCheck (Compile.x64Cls o (Compile.x64C o)) P
 
@@ -332,8 +301,8 @@ def x64Backend (o : Compile.Options := {}) : Backend where
   arch := X64.arch
   prep := Compile.x64Prep o
   select P := Compile.guarded (Compile.x64AbiOk o P)
-    (X64.select (Compile.x64K o) (Compile.x64C o) P o.selX64)
-  budgetOk P := X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.costModel P o.selX64
+    (X64.select (Compile.x64K o) (Compile.x64C o) P o.sel)
+  budgetOk P := X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.costModel P o.sel
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.costModel charges"
   asm := X64.asm
   linkConfig P := Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P

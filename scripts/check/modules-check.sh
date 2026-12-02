@@ -33,8 +33,6 @@
 #   (g) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
 #       compiled again;
 #   (h) B's object from before (g), linked with the others, is refused at link;
-#   (k) under the caller-saves convention (`mpc --no-abi`) the modules compile and link on both
-#       targets, and the images exit with the status of (g).
 # With --selftest it shows the checks have teeth: linking after an edit beyond the slack with the
 # old objects of B and C is refused, a truncated object is refused, a wrong expected status
 # fails the comparison, with every instance kept in its module's unit (the seeded bug
@@ -354,12 +352,4 @@ for t in $MP_TARGETS; do
   echo "$out" | grep -q "no longer exports" || fail "(h) $t: refused for another reason: $out"
 done
 echo "modules-check: (h) B's object compiled against A's old signature is refused at link"
-# (k) the caller-saves convention
-for t in $MP_TARGETS; do
-  MPC_FLAGS=--no-abi scripts/check/modules.sh --target "$t" "$T/units" "$T/build-abi" "$T/abi-$t" \
-    > "$T/log-abi" 2>&1 || fail "(k) $t: the modules were refused under --no-abi: $(cat "$T/log-abi")"
-  got="$(runImg "$T/abi-$t" "$t")"
-  [ "$got" = "$expect" ] || fail "(k) $t: the image exits with $got under --no-abi, expected $expect"
-done
-echo "modules-check: (k) under --no-abi the modules compile on both targets; images exit $expect"
 echo "modules-check: OK"

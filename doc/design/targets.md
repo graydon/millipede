@@ -192,7 +192,7 @@ no larger with registers than without. The scratch registers that every block us
 and `t0` to `t4` on RV64, hold no location, and neither do `r11`, which `syscall` destroys on
 hardware but not under qemu, `x18`, which Apple platforms reserve, and `r15`.
 
-Under the option `Compile.Options.abi`, calls use a standard convention instead. The allocator
+Calls on the Linux targets use the standard C convention. The allocator
 places word parameter `j` of a function, for `j < 6`, in the `j`-th integer argument register of
 the C convention, which is `rdi rsi rdx rcx r8 r9` on x64, `x0` to `x5` on arm64 and `a0` to
 `a5` on RV64, and the address of the function's memory region in the next one. The caller
@@ -209,8 +209,7 @@ frame's top word, because the default location map is unchanged; `x28` is reserv
 `x29` hold no location. RV64 likewise passes arguments in `t5`, `t6` and `a4` to `a7`, keeps `ra`
 in the frame's top word, and reserves `s11` and `s0`. A result of more than `maxRet` words has no
 laws under the standard convention, a module compiled under it puts no zeros at any function's
-entry, and RV64 has no module compilation. The macOS and Windows backends call under the
-caller-saves convention whatever the option says. When the selector refuses an allocation,
+entry, and RV64 has no module compilation. When the selector refuses an allocation,
 `compile` refuses the program.
 
 ## Cost and frame models

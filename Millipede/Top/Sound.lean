@@ -197,7 +197,7 @@ accept the program: `pre_lock`, then the allocation's `alloc_lock`. -/
 def Compile.prep_lock (o : Compile.Options) (cl : RegAlloc.Alloc.Classes) (P : Lin.Prog)
     {Q : Lin.Prog} (h : Compile.prep o cl P = .ok Q) : RegAlloc.Lock P Q cl.k cl.c :=
   (Compile.pre_lock o P).trans
-    (RegAlloc.alloc_lock { cl with callerFirst := o.allocCf, copies := o.copies } (Compile.pre o P) h)
+    (RegAlloc.alloc_lock { cl with copies := o.copies } (Compile.pre o P) h)
 
 /-- The x64 backend's laws, for every setting of the options. They are the ELF round trip, the
 loader's start, in which the location registers are zero, and the simulation and cost of the
@@ -211,9 +211,9 @@ theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
     have hkc : X64.KC (Compile.x64K o) (Compile.x64C o) :=
       ⟨by unfold Compile.x64K; (try split) <;> omega, by unfold Compile.x64C; decide⟩
     have hA := Compile.guarded_ok hA
-    have hok : (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64).isOk = true := by
+    have hok : (X64.select (Compile.x64K o) (Compile.x64C o) Q o.sel).isOk = true := by
       rw [hA]; rfl
-    have hbud : X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.costModel Q o.selX64 = true := by
+    have hbud : X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.costModel Q o.sel = true := by
       rw [X64.budgetOk_eq_fast, X64.budgetOkFast, X64.kcUsed_of_ok hok]; exact hbud
     unfold X64.budgetOk at hbud
     rw [X64.kcUsed_of_ok hok] at hbud

@@ -162,6 +162,9 @@ if [ "$selftest" = 1 ]; then
     # `bTok` loads bytes of a byte slice between non-zero bytes.
     local sub="mBump mEnum mChecked mNested mop mGuarded mSlots mMixed bTok"
     case "$m" in ptr-*|copy-*) sub="$($EXE list-ptr | tr '\n' ' ')" ;; flat-trunc8|flat-zext8) sub="bTok bOps ovByte" ;;
+      # the selector refuses the program of `slStruct`, `slCall`, `slSpan` and `slCase` with
+      # `slot-read-off`, which so never reaches the machine
+      slot-read-off) sub="$($EXE list-slot | grep -vxE 'slStruct|slCall|slSpan|slCase' | tr '\n' ' ') lNest" ;;
       slot-*) sub="$($EXE list-slot | tr '\n' ' ') lNest" ;; loop-*) sub="bFill bCopy" ;;
       lin-share-*) sub="shTop" ;; esac
     # shellcheck disable=SC2086

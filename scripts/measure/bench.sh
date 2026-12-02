@@ -21,7 +21,7 @@
 # `--selftest` builds upper with a seeded bug and requires the output comparison to reject it.
 #   BENCH_PROGS="upper frame"   restrict to some programs
 #   BENCH_ARCHS="x64"           restrict to some targets
-#   MPC_FLAGS="--no-abi"        options passed to every mpc compile
+#   MPC_FLAGS="--no-jumps"      options passed to every mpc compile
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/host.sh

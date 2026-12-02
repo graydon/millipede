@@ -168,23 +168,13 @@ def showCase (f : TestFn) (xs : List UInt64) : String :=
 
 /-- The compiler options that the environment selects. `MP_REGALLOC` is unset for each target's
 default number of preserved register locations (`X64.kDefault`) or a number `k` of them, at most
-5. `MP_ABI=0` selects calls under the caller-saves
-convention instead of the standard one (`Compile.Options.abi`), and `MP_S4ORDER=caller` / `callee`
-makes the allocator try the caller-saved locations first / last for every value
-(`Compile.Options.callerFirst`; `web`: first for the values live across no call; unset: last, the
-default). `MP_OPT` selects the Core passes. `MP_MEMBASE=0` turns `Compile.Options.memBase` off, so
-that every data access computes its full address, `MP_IDOPS=0` turns `Compile.Options.idOps` off,
+5. `MP_OPT` selects the Core passes, `MP_IDOPS=0` turns `Compile.Options.idOps` off,
 `MP_COPIES=0` turns `Compile.Options.copies` off, `MP_JUMPS=0` turns `Compile.Options.jumps` off,
 and `MP_BRANCHES=0` turns `Compile.Options.branches` off. When `MP_OPT_STRICT` is set, a refused
 optimised program is an error instead of falling back to fewer passes. -/
 def envOpts : IO Compile.Options := do
   let regs := (← IO.getEnv "MP_REGALLOC").bind String.toNat?
-  let callerFirst := match ← IO.getEnv "MP_S4ORDER" with
-    | some "caller" => some true
-    | some "callee" => some false
-    | some "web" => none
-    | _ => some false
-  return { regs, abi := (← IO.getEnv "MP_ABI") != some "0", callerFirst, memBase := (← IO.getEnv "MP_MEMBASE") != some "0",
+  return { regs,
            idOps := (← IO.getEnv "MP_IDOPS") != some "0",
            copies := (← IO.getEnv "MP_COPIES") != some "0",
            jumps := (← IO.getEnv "MP_JUMPS") != some "0",

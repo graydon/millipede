@@ -329,29 +329,28 @@ def x64Stubs (o : Compile.Options) (s : Src) (exps : List Sig) (base : Nat) (ws 
   let k := Compile.x64K o
   let top := base + exps.length - 1
   let own := (exps.zipIdx base).filter fun (sg, g) =>
-    o.abi && !(s.top.isSome && g == top) && cCallable k (ws g - Flat.FR) (s.wordFns.contains sg.name) sg
+    !(s.top.isSome && g == top) && cCallable k (ws g - Flat.FR) (s.wordFns.contains sg.name) sg
   let names := own.map fun x => cName x.1.name
   (own.filter fun x => names.count (cName x.1.name) == 1).mapM fun (sg, g) =>
     Asm.assembleObj X64.asm [cName sg.name]
       { funs := [X64.cStub (cName sg.name) sg.name (X64.creg (Compile.x64Args.getD (ws g - Flat.FR) 0))],
         data := [], main := 0, bss := [] }
 
-/-- The x64 backend's part of a module compile under options `o`. Under the standard convention
-it allocates parameters to their argument locations, as the whole-program backend does, and
+/-- The x64 backend's part of a module compile under options `o`. It allocates parameters to their argument locations, as the whole-program backend does, and
 checks the arguments of each function. -/
 def x64Tgt (o : Compile.Options) : Tgt :=
   let k := Compile.x64K o
   let c := Compile.x64C o
   { target := x64Linux, arch := X64.arch, asm := X64.asm, k, c,
     cls := X64.cls k c (Compile.x64Pins o), cls0 := X64.cls k 0,
-    guard := !(o.sel.memBase && decide (X64.maxK ≤ k)),
+    guard := !decide (X64.maxK ≤ k),
     maxFrame := 2 ^ 24,
-    selFast := fun lvo V T fs frs rls =>
-      { X64.selector k c o.selX64 lvo (P := V) with
-        instr := fun P => X64.selInstrArr k c o.selX64 lvo T fs frs rls P }
-    counts := fun lvo => X64.counts k c o.selX64 lvo
-    insFast := fun lvo T frs rls V => X64.instrsArr k c o.selX64 lvo T frs rls V
-    argsOk := fun lv base p => !o.abi || (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
+    selFast := fun lvo V T fs _ _ =>
+      { X64.selector k c o.sel lvo (P := V) with
+        instr := fun P => X64.selInstrArr k c o.sel lvo T fs P }
+    counts := fun lvo => X64.counts k c o.sel lvo
+    insFast := fun lvo T _ _ V => X64.instrsArr k c o.sel lvo T V
+    argsOk := fun lv base p => (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
     costModel := X64.costModel
     linkCfg := Link.Config.x64Linux
     opts := ⟨"x64-linux", o⟩
@@ -523,7 +522,7 @@ def attempt (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : 
     List Lin.Fn × Array (Array LocMap) × LiveSets × Bool :=
   let rl := Lin.natAt (view base (stubAt sigs (·.frame0)) q).retLens
   let imp := fun g => match sigs g with | some s => s.entry | none => []
-  let rs := allocOwn rl { cl with callerFirst := o.allocCf, copies := o.copies } base imp q
+  let rs := allocOwn rl { cl with copies := o.copies } base imp q
   let p := rs.toList.map (·.fn)
   let lv := liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame)) p).retLens) p
   let maps := mapsOf sigs base rs

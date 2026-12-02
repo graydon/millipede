@@ -166,9 +166,7 @@ so the allocator gives parameter `i` the argument location `k + i` and the selec
 program in which a function reads at entry a location that is not an argument its callers pass.
 A parameter still needed after an instruction that destroys its argument register is copied at
 its function's entry, and that copy selects to one move. Two values that copies make equal may
-share a location, so the copies that the lowering emits select to no code. The option
-`mpc --no-abi` selects calls under the caller-saves convention instead, in which a caller keeps
-its own values across a call. Before allocation, an operation by a right
+share a location, so the copies that the lowering emits select to no code. Before allocation, an operation by a right
 identity, such as `bor` by 0 or `mul` by 1, becomes a move, which steps exactly alike.
 
 The branch pass runs next. A test of a slot that holds a condition becomes `jcmp`, a branch on
@@ -184,7 +182,7 @@ instructions. An operand in a register location is used in place, and any other 
 loaded into a scratch register. If the selector refuses a program with caller-saved locations, it
 selects it again with preserved ones only, and then with slot locations only. A load or store of
 the data region uses the ISA's form of a register plus a displacement, such as `[a + off]` on
-x64, and `mpc --no-membase` makes every access compute its full address into a scratch register.
+x64.
 A forward jump whose target the code reaches by falling through ticks, moves of a
 location to itself and other such jumps is selected as no code (`mpc --no-jumps` turns this
 off). A system call is selected as the target's trap, which on Linux is one instruction and on other

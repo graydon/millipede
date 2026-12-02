@@ -113,8 +113,8 @@ declared by `exts`. Before it selects, it checks the program's C calls against `
 def x64BackendC (o : Options) (exts : List (String × CExt)) : Backend :=
   { x64Backend o with
     select := fun P => guarded (x64AbiOk o P)
-      (guarded (Comp.X64.cCallsOk exts P) (X64.select (x64K o) (x64C o) P o.selX64 cPlat))
-    budgetOk := fun P => X64.budgetAt (x64K o, x64C o) X64.costModel P o.selX64 cPlat }
+      (guarded (Comp.X64.cCallsOk exts P) (X64.select (x64K o) (x64C o) P o.sel cPlat))
+    budgetOk := fun P => X64.budgetAt (x64K o, x64C o) X64.costModel P o.sel cPlat }
 
 /-- The backend of `B` on a lowered program up to the assembler, with its linker settings. -/
 def objOfLowered (B : Backend) (l : Lowered) : Except String (Obj × Link.Config) := do

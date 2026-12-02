@@ -63,7 +63,7 @@ meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 -- The pipeline line names the backend's passes as they run, with the default number of
 -- register locations, their registers and the selector.
 #guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regs := some 0 }) "regs := (some 0)"
--- `r15` is reserved and is no location's register, with `Options.memBase` or without.
+-- `r15` is reserved and is no location's register.
 #guard contains (text x64Linux) s!"validated register allocation with {X64.maxK - 1} register locations rbx rbp r12 r13 r14"
 #guard contains (text x64Linux) s!"select (X64.select {X64.maxK - 1}"
 
@@ -76,8 +76,6 @@ meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 #guard SysCost.std.event ⟨"read", [0], [], 0xFFFFFFFFFFFFFFFF, [[7]]⟩ == 4001
 #guard SysCost.std.event ⟨"exit", [0], [], 0, []⟩ == 4000
 #guard !SysCost.std.Bounded "fork"
-#guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { memBase := false })
-  s!"validated register allocation with {X64.maxK - 1} register locations rbx rbp r12 r13 r14"
 #guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regs := some 0 })
   "validated register allocation with 0 register locations"
 

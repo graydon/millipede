@@ -20,7 +20,6 @@ public import Millipede.Link.CCompile
 public import Millipede.Link.CObject
 public import Millipede.Link.ModuleOf
 public import Millipede.Link.ModuleView
-public import Millipede.Link.X64Stub
 public import Millipede.Link.X64Call
 public import Millipede.Link.OpenRun
 public import Millipede.Link.OpenDet
@@ -49,9 +48,7 @@ public import Millipede.Link.LinkSource
 public import Millipede.Link.LinkImage
 public import Millipede.Link.SrcPre
 public import Millipede.Link.SrcEntryShape
-public import Millipede.Link.SrcEntryRel
 public import Millipede.Link.SrcEntry
-public import Millipede.Link.SrcStub
 public import Millipede.Link.SrcHoist
 public import Millipede.Link.SrcWords
 public import Millipede.Link.SrcLin

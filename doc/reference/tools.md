@@ -144,10 +144,9 @@ is a path, or the name of a unit in `.lake/units`, which `scripts/check/units.sh
 of the registry and `lake exe mpc --list` lists. `--target T` selects the target, which is
 `x64-linux`, `arm64-linux`, `rv64-linux`, `x64-windows` or `arm64-macos`, and whose default is `x64-linux` or
 the value of the environment variable `MP_TARGET`; any other name is refused. `--no-opt` and
-`--no-opt-PASS` choose a configuration of Core passes whose program the unit holds, and
-`--no-abi` selects calls under the caller-saves convention instead of the standard C calling
-convention. `--no-membase`, `--no-idops`, `--no-copies`,
-`--no-jumps` and `--no-branches` each turn off one backend improvement. The variable `MP_OPT` also selects passes.
+`--no-opt-PASS` choose a configuration of Core passes whose program the unit holds. Calls follow
+the standard C calling convention. `--no-idops`, `--no-copies`, `--no-jumps` and `--no-branches`
+each turn off one backend improvement. The variable `MP_OPT` also selects passes.
 
 `lake exe mpc --object UNIT -o OBJ` compiles a unit for `x64-linux` to a relocatable object, whose
 undefined symbols are the C functions the program calls, and writes the ledger next to it. The

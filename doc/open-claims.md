@@ -58,14 +58,6 @@ with what blocks them.
 - `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — proved in the frozen library.
 - `Comp.X64.EntryMachine.Statement` — Millipede/Link/LinkEntry.lean — proved in the frozen library.
 - `Comp.X64.CDriveLaws.Statement` — Millipede/Link/CDrive.lean — proved in the frozen library.
-- `Comp.X64.ExportPrologue.Statement` — Millipede/Link/SrcStub.lean — that every export has entry
-  code taking its C argument words (`cArgWords`) to the entry frame and memory of
-  `ExportEntry.mhyp`: the compiler emits no such code, because a slice's count word reaches the
-  frame and no parameter is stored into the callee's region, so `SafePre.cEntry` covers only exports
-  whose parameters are words kept in frame slots (`ExportSrc.SlotWords`), and `srcPreDom` is
-  proved for those. A module emits a C entry stub only for an export whose Core definition it
-  finds and whose every parameter is a word parameter, so C cannot call an export that keeps a
-  parameter in memory.
 - `Comp.X64.srcPreDom` — Millipede/Link/SrcOpenLower.lean — asks `FnTable.Coh` of the added
   functions, which no Bool check decides, because a Core call site holds its callee's `requires`
   as a proposition, so `Exp` has no decidable equality.

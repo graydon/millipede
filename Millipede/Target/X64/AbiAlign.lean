@@ -62,7 +62,7 @@ def BotParity (P : Lin.Prog) : Sel.Bottom → Prop
 /-- Under the standard convention, in a program whose callees return, with a bottom activation of
 the parity `BotParity` gives, the frame relation puts an activation that makes a call at an even
 number of stack words below the top `N`. -/
-theorem frames_even {bt : Sel.Bottom} (ha : mb.abi = true) (hcr : CalleesReturn P)
+theorem frames_even {bt : Sel.Bottom} (hcr : CalleesReturn P)
     (hbot : BotParity P bt) {mem : Memory} :
     ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (j : Nat) (rv : RegView) (r : UInt64),
       Frames (conv k c mb pl bt lf) P A symTab lo N mem g fr st j rv r →
@@ -75,21 +75,21 @@ theorem frames_even {bt : Sel.Bottom} (ha : mb.abi = true) (hcr : CalleesReturn 
     | main =>
       have hlast : j + (conv k c mb pl).last (calleeFn P P.main) = N := hF.1
       simp only [BotParity] at hbot
-      simp only [Conv.root, conv, fwX_abi ha, hbot, Bool.false_eq_true, ↓reduceIte,
+      simp only [Conv.root, conv, hbot, Bool.false_eq_true, ↓reduceIte,
         Nat.add_zero] at hlast he
       omega
     | ext g' ra regs =>
       have hnext : j + (conv k c mb pl (.ext g' ra regs)).next (calleeFn P g') = N := hF.1.1
       simp only [BotParity] at hbot
-      simp only [Conv.root, conv, fwX_abi ha, hbot, ↓reduceIte] at hnext he
+      simp only [Conv.root, conv, hbot, ↓reduceIte] at hnext he
       omega
   | a :: st, g, fr, j, rv, r, hF, hC, hcall => by
     obtain ⟨-, ⟨fa, args, f, addr, hfa, -, hpc, -⟩, rv', -, hF'⟩ := hF
     have hret := hcr _ _ _ _ _ _ hfa hpc hcall
-    have ih := frames_even ha hcr hbot st a.fn a.frame _ rv' 0 hF' hC.2
+    have ih := frames_even hcr hbot st a.fn a.frame _ rv' 0 hF' hC.2
       (.inl ⟨_, _, _, _, by rw [calleeFn_eq hfa]; exact hpc⟩)
     have he := abiW_even k c (calleeFn P g) (frameless_of_calls hcall)
-    simp only [conv, fwX_abi ha, hret, ↓reduceIte] at ih he
+    simp only [conv, hret, ↓reduceIte] at ih he
     omega
 
 /-- Under the standard convention `rsp` is a multiple of 16 at every call: at a machine state
@@ -97,12 +97,12 @@ related to a Lin state in a function that makes a `call` or a call of a C functi
 bottom activation of the parity `BotParity` gives and a stack region whose top is a multiple of
 16. With `main` at the bottom the top is the stack's top; with an outside caller at the bottom it
 is 8 above the return address, which System V puts at 8 more than a multiple of 16. -/
-theorem abi_align {bt : Sel.Bottom} (ha : mb.abi = true) (htop : (lo + 8 * N) % 16 = 0)
+theorem abi_align {bt : Sel.Bottom} (htop : (lo + 8 * N) % 16 = 0)
     (hcr : CalleesReturn P) (hbot : BotParity P bt) {s : Lin.State} {m : State} {fn : Lin.Fn}
     {f : Asm.Fn arch} {a : UInt64} {j : Nat} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P A symTab lo N s m fn f a j)
     (hcall : Calls fn) :
     (m.regs.gpr .rsp).toNat % 16 = 0 := by
-  obtain ⟨hj, hev⟩ := frames_even ha hcr hbot s.stack s.fn s.frame j _ _ hM.frames hM.chain
+  obtain ⟨hj, hev⟩ := frames_even hcr hbot s.stack s.fn s.frame j _ _ hM.frames hM.chain
     (by rw [calleeFn_eq hM.hfn]; exact hcall)
   have hsp : m.regs.gpr .rsp = wa lo j := hM.sp
   have htop' := hM.region.top
@@ -138,7 +138,7 @@ theorem align_of_selInstr {lvo : Option RegAlloc.LiveSets} {i pc : Nat} {fn : Li
 /-- Under the standard convention `rsp` is a multiple of 16 at a selected call of a C function
 with `main` at the bottom of the stack, when the stack region's top is a multiple of 16:
 `abi_align` with its whole-program hypotheses from `align_of_selInstr`. -/
-theorem abi_align_cCall (ha : mb.abi = true) (htop : (lo + 8 * N) % 16 = 0)
+theorem abi_align_cCall (htop : (lo + 8 * N) % 16 = 0)
     (hsel : SelectedWith k c mb lf P A pl) (hwf : P.Wf) {s : Lin.State} {m : State} {fn : Lin.Fn}
     {f : Asm.Fn arch} {a : UInt64} {j : Nat}
     (hM : MatchAt (bt := .main) (lf := lf) k c mb pl P A symTab lo N s m fn f a j)
@@ -150,6 +150,6 @@ theorem abi_align_cCall (ha : mb.abi = true) (htop : (lo + 8 * N) % 16 = 0)
   have hsi' : selInstr k c mb (lf.live P) P s.fn s.pc fn (.ext sym nr d args (some n)) pl =
       .ok (b, dd) := hsi
   obtain ⟨hcr, hbot⟩ := align_of_selInstr hsi'
-  exact abi_align ha htop hcr hbot hM (.inr ⟨_, _, _, _, _, _, hi⟩)
+  exact abi_align htop hcr hbot hM (.inr ⟨_, _, _, _, _, _, hi⟩)
 
 end Millipede.X64

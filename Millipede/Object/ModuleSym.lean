@@ -39,8 +39,8 @@ def SI.ren (f : String → String) : SI → SI
 
 @[simp] theorem ren_comp_op (f : String → String) : SI.ren f ∘ SI.op = SI.op := rfl
 
-@[simp] theorem memX_ren (f : String → String) (k c : Nat) (mb : Bool) (a : Flat.Operand)
-    (off : UInt64) : (memX k c mb a off).map (SI.ren f) = memX k c mb a off := by
+@[simp] theorem memX_ren (f : String → String) (k c : Nat) (a : Flat.Operand)
+    (off : UInt64) : (memX k c a off).map (SI.ren f) = memX k c a off := by
   unfold memX memAddrR; split <;> simp
 
 end Millipede.X64
@@ -77,29 +77,7 @@ theorem brBlock_ren {A : Asm.Arch} {R : Type} (B : Sel.BrOps A R)
 set_option allowUnsafeReducibility true in
 attribute [local reducible] X64.isa
 
-/-- On x64, the block of a call is the same after renaming for two callees with the same frame,
-returned words and live set at the entry, when the renamings agree on the callees' names. -/
-theorem x64_callBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option LiveSets} {g g' : Nat}
-    (a : List Flat.Operand) (d : Nat) (keep : Nat → Bool) {gf gf' : Option Lin.Fn}
-    {symRen symRen' : String → String} (hg : gf'.map (fun f => (f.frame, f.ret.length)) =
-      gf.map (fun f => (f.frame, f.ret.length)))
-    (hl : RegAlloc.Live.liveIn lvo' g' 0 = RegAlloc.Live.liveIn lvo g 0)
-    (hs : symRen' (Sel.fnSym g') = symRen (Sel.fnSym g)) :
-    ((X64.calls k c mb).callBlock k c g' a d keep (RegAlloc.Live.liveIn lvo' g' 0) gf').map
-        (renB X64.SI.ren symRen') =
-      ((X64.calls k c mb).callBlock k c g a d keep (RegAlloc.Live.liveIn lvo g 0) gf).map
-        (renB X64.SI.ren symRen) := by
-  cases gf <;> cases gf' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
-    Option.some.injEq, Prod.mk.injEq] at hg
-  · rfl
-  rename_i f f'
-  simp only [Sel.CallOps.callBlock, hl, hg.1, hg.2]
-  split
-  · split <;> simp [Except.map, renB, Sel.CallOps.callIs, X64.calls, X64.selOps,
-      X64.SI.ren, Asm.Ref.ren, hs]
-  · rfl
-
-/-- On x64 under the standard convention, the block of a call is the same after renaming for two
+/-- On x64, the block of a call is the same after renaming for two
 callees with the same frame, returned words and live set at the entry, when the renamings agree on
 the callees' names. -/
 theorem x64_abiCallBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option LiveSets} {g g' : Nat}
@@ -119,15 +97,10 @@ theorem x64_abiCallBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option Liv
   · split <;> simp [Except.map, renB, X64.abiOps, X64.selOps, X64.SI.ren, Asm.Ref.ren, hs]
   · rfl
 
-/-- On x64 under the standard convention, renaming leaves the block of a `ret` unchanged. -/
+/-- On x64, renaming leaves the block of a `ret` unchanged. -/
 theorem x64_abiRet_ren (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (symRen : String → String) :
     (X64.abiRet k c mb P fn).map (renB X64.SI.ren symRen) = X64.abiRet k c mb P fn := by
   unfold X64.abiRet; split <;> simp [Except.map, renB]
-
-/-- On x64, renaming leaves the block of a `ret` unchanged. -/
-theorem x64_retBlock_ren (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) (symRen : String → String) :
-    ((X64.calls k c mb).retBlock k c fn).map (renB X64.SI.ren symRen) = (X64.calls k c mb).retBlock k c fn := by
-  unfold Sel.CallOps.retBlock; split <;> simp [Except.map, renB, X64.selOps]
 
 /-- On x64, the selected code of a renamed instruction of a renamed function, renamed by `symRen'`,
 is the code its module selects from the arrays of its view, renamed by `symRen`, when the renamings
@@ -138,19 +111,15 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
     (hdat : symRen' (Sel.dataSym i' pc) = symRen (Sel.dataSym i pc))
     (hmem : (∃ y, x = .base y) → symRen' Sel.memSym = symRen Sel.memSym) :
     (X64.selInstr k c mb (some lv') P' i' pc (fn.renN renumbering n) (x.ren renumbering)).map (renB X64.SI.ren symRen') =
-      (X64.selInstrArr k c mb (some lv) (Sel.ticksOf V) V.funs.toArray V.frames V.retLens V i pc fn
+      (X64.selInstrArr k c mb (some lv) (Sel.ticksOf V) V.funs.toArray V i pc fn
         x).map (renB X64.SI.ren symRen) := by
   cases x with
   | call g a d =>
-    simp only [X64.selInstr, X64.selInstrArr, Lin.Instr.ren, H.keep hx, List.getElem?_toArray]
-    split
-    · exact x64_abiCallBlock_ren k c mb a d (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
-    · exact x64_callBlock_ren k c mb a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
+    simp only [X64.selInstr, X64.selInstrArr, Lin.Instr.ren, List.getElem?_toArray]
+    exact x64_abiCallBlock_ren k c mb a d (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
   | ret =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
-    split
-    · erw [x64_abiRet_ren, x64_abiRet_ren]; simp only [X64.abiRet, H.abiSaveList_eq, abiW_renN]; rfl
-    · simp only [x64_retBlock_ren]; rfl
+    erw [x64_abiRet_ren, x64_abiRet_ren]; simp only [X64.abiRet, H.abiSaveList_eq, abiW_renN]; rfl
   | ext s nr y as cs =>
     cases cs with
     | some _ => simp [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, Except.map]

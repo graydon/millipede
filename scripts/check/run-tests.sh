@@ -44,9 +44,6 @@ stages=(
   "scripts/targets/cosim.sh --selftest"
   "scripts/check/layout-check.sh"
   "scripts/check/layout-check.sh --selftest"
-  "env MP_ABI=0 scripts/check/differential.sh"                 # calls under the caller-saves convention: same results
-  "env MP_ABI=0 scripts/check/differential.sh --selftest"
-  "env MP_MEMBASE=0 scripts/check/differential.sh"              # x64 with every data access computing its full address
   "scripts/check/opt-compare.sh --sample"   # Core passes on versus off, x64
   "scripts/check/bound-check.sh"   # proved instruction and stack bounds against runs under qemu, both targets
   "scripts/check/bound-check.sh --selftest"
@@ -74,19 +71,14 @@ other=(
   "scripts/targets/a64-elf-check.sh"
   "scripts/check/differential-a64.sh"
   "scripts/check/differential-a64.sh --selftest"
-  "env MP_ABI=0 scripts/check/differential-a64.sh"
-  "env MP_ABI=0 scripts/check/differential-a64.sh --selftest"
   "env MP_TARGET=arm64-linux scripts/check/mpc-check.sh"
   "env MP_TARGET=arm64-linux scripts/check/mpc-check.sh --selftest"
   "env MP_TARGET=rv64-linux scripts/check/mpc-check.sh"
   "env MP_TARGET=rv64-linux scripts/check/mpc-check.sh --selftest"
   "scripts/check/differential-rv64.sh"
   "scripts/check/differential-rv64.sh --selftest"
-  "env MP_ABI=0 scripts/check/differential-rv64.sh"
-  "env MP_ABI=0 scripts/check/differential-rv64.sh --selftest"
   "scripts/targets/loader-a64.sh"
   "scripts/targets/loader-a64.sh --selftest"
-  "env MP_ABI=0 MP_TARGET=arm64-linux scripts/check/opt-compare.sh --sample"
   "scripts/targets/pe-check.sh --selftest"
   "scripts/targets/macho-check.sh --selftest"
   "scripts/targets/win-check.sh"

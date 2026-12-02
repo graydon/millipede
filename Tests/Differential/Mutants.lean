@@ -314,8 +314,7 @@ def aliasFor : Mutant → List String
 breaks, each of which must fail under it. -/
 def slotFor : Mutant → List String
   | .slotReadOff => ["slMix", "slLoop", "slAssign", "slBr", "slNest", "slRead", "slFlag", "slCarry",
-      "slCall", "slArm", "slArgs", "slStruct", "slRes", "slSpan", "slStrOk", "slStrErr3", "slFld",
-      "slCase", "slMk", "lNest"]
+      "slArm", "slArgs", "slRes", "slStrOk", "slStrErr3", "slFld", "slMk", "lNest"]
   | .slotStale => ["slAssign", "slCarry", "slStruct", "lNest"]
   | .slotBranch => ["slMix", "slBr", "slFlag", "slRes", "slFld"]
   | .slotCntStep => ["slLoop", "slBr", "slNest", "slRead", "slFlag", "slCarry", "slCall", "lNest"]
@@ -670,20 +669,21 @@ def imageMut (m : Mutant) (p : Program) (o : Compile.Options := {}) : Except Str
   let fp := { fp with main := m.flat p.memBytes fp.main }
   let P := Lin.linearize fp (p.memBytes + scratchBytes)
   let P ← Compile.x64Prep o (m.lin P)
-  let A ← X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.selX64
+  let k := Compile.x64K o
+  let c := Compile.x64C o
+  -- a seeded bug that makes a function read a location at entry is refused by the convention's
+  -- entry check, so such a program is selected without the selector's checks, which lets the bug
+  -- reach the machine
+  let A ← match X64.selectFb k c P o.sel with
+    | .ok A => pure A
+    | .error _ => Sel.select (X64.selector k c o.sel (RegAlloc.Live.of P) {} (Sel.fnSym P.main) P) P
   let A := m.asm A
   let obj ← X64.assemble A
   Link.link (Compile.linkConfig P) [obj]
 
-/-- `compile` with a seeded bug, under the caller-saves convention when the standard one refuses the
-program. -/
+/-- `compile` with a seeded bug. -/
 def compileMut (m : Mutant) (p : Program) (o : Compile.Options := {}) : Except String ByteArray := do
-  -- a seeded bug that makes a function read a location at entry is refused by the standard
-  -- convention's entry check, so such a program runs under the caller-saves convention, which
-  -- has no such check and lets the bug reach the machine
-  let img ← match imageMut m p o with
-    | .ok img => pure img
-    | .error _ => imageMut m p { o with abi := false }
+  let img ← imageMut m p o
   let bs ← x64Linux.fmt.write img
   pure ⟨bs.toArray⟩
 

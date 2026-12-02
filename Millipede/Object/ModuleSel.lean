@@ -127,17 +127,14 @@ computes from the arrays of its view. -/
 theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' renumbering fn)
     (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) :
     X64.instrs k c mb (some lv') P' i' pc (fn.renN renumbering n) (x.ren renumbering) =
-      X64.instrsArr k c mb (some lv) (Sel.ticksOf V) V.frames V.retLens V i pc fn x := by
+      X64.instrsArr k c mb (some lv) (Sel.ticksOf V) V i pc fn x := by
   cases x with
   | call g a d =>
     have hg := (H.callee g a d hx).1
-    simp only [Lin.Instr.ren, X64.instrs, X64.instrsArr, H.keep hx, H.frame_g hx, H.liveIn_g hx,
-      Sel.natAt_frames_eq]
-    split
-    · cases hv : V.funs[g]? <;> cases hp : P'.funs[renumbering g]? <;> simp only [hv, hp] at hg ⊢ <;>
-        simp at hg
-      cases (X64.abiOps k c mb).argLd k c 0 (RegAlloc.Live.liveIn (some lv) g 0) (List.drop k a) <;> simp [hg.1, hg.2]
-    · rfl
+    simp only [Lin.Instr.ren, X64.instrs, X64.instrsArr, H.liveIn_g hx, Sel.jumpLabel]
+    cases hv : V.funs[g]? <;> cases hp : P'.funs[renumbering g]? <;> simp only [hv, hp] at hg ⊢ <;>
+      simp at hg
+    cases (X64.abiOps k c mb).argLd k c 0 (RegAlloc.Live.liveIn (some lv) g 0) (List.drop k a) <;> simp [hg.1, hg.2]
   | ret =>
     simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, H.abiSaveList_eq, abiW_renN]
     rfl

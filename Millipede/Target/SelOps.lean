@@ -20,8 +20,6 @@ registers `r0` and `r1`:
 * `bin op d n m` puts `n op m` into `binRes op d`, which is `d` where the ISA allows it.
 * `binI op d n w` is the immediate form of `bin` where the ISA has one; `binOps` uses it for an
   immediate operand.
-* `memA o off` puts the data address `mp_mem + o + off` into `r0`, for the externs that pass a
-  buffer.
 * `memX o off` is the address code of a `load` or `store` of `o + off`, after which `ldW w d o off`
   and `stW w r o off` access the data region at the address `ea o off` of the register file, and
   `stI w v o off` is an immediate form of `stW` where the ISA has one. Each ISA chooses the
@@ -92,7 +90,7 @@ def storeIs (w : Flat.Width) (o : Operand) (off : UInt64) : Operand → List A.i
   | .imm v => (O.stI w v o off).getD (O.storeReg w o off (.imm v))
   | b => O.storeReg w o off b
 
-/-- `r0 := o + off`, the first part of `memA`. -/
+/-- `r0 := o + off`. -/
 def memPre (o : Operand) (off : UInt64) : List A.isa.Instr :=
   (O.src O.r0 o).1 ++ O.binOps .add O.r0 (O.src O.r0 o).2 (.imm off)
 
@@ -104,23 +102,14 @@ def ixCode (o : Operand) (off : UInt64) : List A.isa.Instr :=
 /-- The register that holds the index after `ixCode o off`. -/
 def ixReg (o : Operand) (off : UInt64) : O.Reg := if off = 0 then (O.src O.r0 o).2 else O.r0
 
-/-- Puts the data address `mp_mem + o + off` into `r0` by `r0 := o + off; r1 := &mp_mem;
-r0 += r1`. -/
-def memA (o : Operand) (off : UInt64) : List A.SInstr :=
-  (O.memPre o off).map O.op ++ O.symA O.r1 memSym ++ (O.bin .add O.r0 O.r0 O.r1).map O.op
-
-/-- The length of `memA` once resolved. -/
-def memLen (o : Operand) (off : UInt64) : Nat :=
-  (O.memPre o off).length + O.symLen + (O.bin .add O.r0 O.r0 O.r1).length
-
-/-- Puts the data address of the Lin address `o + off` into `r0`: `memPre` alone when Lin's
-addresses are the machine's (`abs`), and `memA` otherwise. -/
-def memAt (abs : Bool) (o : Operand) (off : UInt64) : List A.SInstr :=
-  if abs then (O.memPre o off).map O.op else O.memA o off
+/-- Puts the data address of the Lin address `o + off` into `r0`, which is `o + off` itself
+because Lin's addresses are the machine's. -/
+def memAt (o : Operand) (off : UInt64) : List A.SInstr :=
+  (O.memPre o off).map O.op
 
 /-- The length of `memAt` once resolved. -/
-def memLenAt (abs : Bool) (o : Operand) (off : UInt64) : Nat :=
-  if abs then (O.memPre o off).length else O.memLen o off
+def memLenAt (o : Operand) (off : UInt64) : Nat :=
+  (O.memPre o off).length
 
 /-- The code of `base x` when Lin's addresses are the machine's: the address of `mp_mem` into
 `dst k x`, then `fin k x`. -/
@@ -155,16 +144,12 @@ structure Ops.Laws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
     .ok ((O.binIs (C.k + C.c) op x a b).map O.op, [])
   cnt_mov : ∀ P fn x o, cnt P fn (.mov x o) = (O.movIs (C.k + C.c) x o).length
   cnt_bin : ∀ P fn op x a b, cnt P fn (.bin op x a b) = (O.binIs (C.k + C.c) op x a b).length
-  /-- `base x` is selected as the move of `0` into `x` when Lin's data region starts at `0`, and
-  as the load of `mp_mem`'s address when Lin's addresses are the machine's. -/
-  sel_base : C.absData = false → ∀ P i pc fn x, D.instr P i pc fn (.base x) =
-    .ok ((O.movIs (C.k + C.c) x (.imm 0)).map O.op, [])
-  cnt_base : C.absData = false → ∀ P fn x, cnt P fn (.base x) = (O.movIs (C.k + C.c) x (.imm 0)).length
-  sel_baseAbs : C.absData = true → ∀ P i pc fn x, D.instr P i pc fn (.base x) =
-    .ok (O.baseAbs (C.k + C.c) x, []) := by intro h; cases h
-  cnt_baseAbs : C.absData = true → ∀ P fn x, cnt P fn (.base x) =
-    O.symLen + (O.fin (C.k + C.c) x (O.dst (C.k + C.c) x)).length := by intro h; cases h
-  symLen_pos : C.absData = true → 0 < O.symLen := by intro h; cases h
+  /-- `base x` is selected as the load of `mp_mem`'s address, because Lin's addresses are the
+  machine's. -/
+  sel_baseAbs : ∀ P i pc fn x, D.instr P i pc fn (.base x) = .ok (O.baseAbs (C.k + C.c) x, [])
+  cnt_baseAbs : ∀ P fn x, cnt P fn (.base x) =
+    O.symLen + (O.fin (C.k + C.c) x (O.dst (C.k + C.c) x)).length
+  symLen_pos : 0 < O.symLen
   /-- The return-address register is neither scratch register, so code that changes no other
   register keeps it. -/
   ra_keep : ∀ t t' : A.isa.Regs, (∀ r, r ≠ O.r0 → r ≠ O.r1 → O.get t' r = O.get t r) →
@@ -511,73 +496,7 @@ theorem MemLaws.run_storeIs (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cn
         hX.run_stI (oracle := oracle) w v o off c hc hDR hDM hbd hv hh hOk
       exact ⟨t', by simpa [storeIs, hc] using h1, by simpa [Operand.eval] using h2, h3, h4, h5, h6, h7⟩
 
-/-- Run from a related state, `memA` leaves `mp_mem + o + off` in `r0` and keeps the location
-registers. -/
-theorem Laws.run_mem (hO : O.Laws abi C D cnt) {oracle : Oracle} {s : Lin.State}
-    {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} {o : Operand}
-    {off Dm : UInt64} {L is : List A.isa.Instr} {code : List UInt8}
-    (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true)
-    (ho : Lin.OpsBelow [o] fn.frame) (hDm : symTab memSym = some Dm)
-    (hr : Asm.resolveAt A (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc))
-      (O.memA o off ++ L.map O.op) = some is) (hen : Asm.encodeAll A.isa is = some code) :
-    ∃ pre t, is = pre ++ L ∧ pre.length = O.memLen o off ∧ (∀ i ∈ pre, StraightC C abi oracle i) ∧
-      runIs abi oracle pre m = some t ∧ t.mem = m.mem ∧ t.world = m.world ∧
-      A.isa.sp t.regs = A.isa.sp m.regs ∧ O.Ok t ∧ O.get t.regs O.r0 = Dm + (o.eval s.frame + off) ∧
-      O.Keeps (C.k + C.c) m.regs t.regs := by
-  rw [memA, List.append_assoc, ← List.map_append] at hr
-  obtain ⟨pre, rfl, hplen, hpre, hrun⟩ := hO.run_sym (oracle := oracle) hO.ld1 hDm hr
-  obtain ⟨cxp, -, -, hexp, -⟩ := encodeAll_append _ _ _ hen
-  obtain ⟨cx, -, -, hex, -⟩ := encodeAll_append _ _ _ hexp
-  obtain ⟨t₁, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hO.run_src (oracle := oracle) hM hok hO.ld0 ho rfl rfl
-    hM.halted (hO.ok_match hM) ((Keeps.refl _).op _)
-  have hK1 : O.Keeps (C.k + C.c) m.regs t₁.regs := Keeps.of_others hO.ne_r0 hk1
-  obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (oracle := oracle) (o := .imm off) hM hok
-    .add o hO.ld0 (by simp [Lin.OpsBelow]) hm1 hsp1 (hw1 ▸ hM.halted) hOk1 hK1 hv1
-  have hK3 : O.Keeps (C.k + C.c) m.regs t₃.regs :=
-    hK1.trans ((KeepsButS.nil (hO.binKill_add ▸ hk3)).keeps hO.ne_r0)
-  have hxs : ∀ i ∈ O.memPre o off, StraightC C abi oracle i :=
-    List.forall_mem_append.2 ⟨hO.straight_src oracle _ _ hO.ld0, hO.straight_binOps oracle _ _ _ _ hO.ld0⟩
-  have h123 : runIs abi oracle (O.memPre o off) m = some t₃ := by
-    rw [memPre, runIs_append, h1, Option.bind_some, h3]
-  obtain ⟨t₄, h4, hm4, hw4, hsp4, hOk4, hv4, hk4⟩ := hrun cx t₃ hex
-    (by rw [runIs_pc (fun i h => (hxs i h).1) hex h123, hM.rip]) (by rw [hw3, hw1]; exact hM.halted) hOk3
-  obtain ⟨t₅, h5, hm5, hw5, hsp5, hOk5, hv5, hk5⟩ := hO.run_bin (oracle := oracle) .add O.r0 O.r0 O.r1 hO.ld0
-    hO.binOk01 (by rw [hk4 _ hO.r01.symm, ← hO.bin_add]) hv4
-    (by rw [hw4, hw3, hw1]; exact hM.halted) hOk4
-  refine ⟨O.memPre o off ++ pre ++ O.bin .add O.r0 O.r0 O.r1, t₅,
-    by simp, by simp [memLen, hplen]; omega, List.forall_mem_append.2 ⟨List.forall_mem_append.2 ⟨hxs,
-      hpre⟩, hO.straight_bin oracle _ _ _ _ hO.ld0⟩, by rw [runIs_append, runIs_append, h123,
-      Option.bind_some, h4, Option.bind_some, h5], by rw [hm5, hm4, hm3, hm1],
-    by rw [hw5, hw4, hw3, hw1], by rw [hsp5, hsp4, hsp3, hsp1], hOk5, ?_,
-    hK3.trans ((Keeps.of_others hO.ne_r1 hk4).trans ((KeepsButS.nil (hO.binKill_add ▸ hk5)).keeps hO.ne_r0))⟩
-  rw [← hO.bin_add, hv5, hv3]
-  simp [BinOp.eval, Operand.eval, UInt64.add_comm]
-
-/-- Run from a related state, `ixCode o off` leaves `o + off` in `ixReg o off` and keeps the
-location registers. -/
-theorem Laws.run_ix (hO : O.Laws abi C D cnt) {oracle : Oracle} {s : Lin.State}
-    {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} {o : Operand}
-    (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true)
-    (ho : Lin.OpsBelow [o] fn.frame) (off : UInt64) :
-    ∃ t, runIs abi oracle (O.ixCode o off) m = some t ∧ (∀ i ∈ O.ixCode o off, StraightC C abi oracle i) ∧
-      t.mem = m.mem ∧ t.world = m.world ∧ A.isa.sp t.regs = A.isa.sp m.regs ∧ O.Ok t ∧
-      O.get t.regs (O.ixReg o off) = o.eval s.frame + off ∧ O.Keeps (C.k + C.c) m.regs t.regs := by
-  obtain ⟨t₁, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hO.run_src (oracle := oracle) hM hok hO.ld0 ho rfl rfl
-    hM.halted (hO.ok_match hM) ((Keeps.refl _).op _)
-  have hK1 : O.Keeps (C.k + C.c) m.regs t₁.regs := Keeps.of_others hO.ne_r0 hk1
-  by_cases h0 : off = 0
-  · subst h0
-    exact ⟨t₁, by simpa [ixCode] using h1, by simpa [ixCode] using hO.straight_src oracle _ _ hO.ld0,
-      hm1, hw1, hsp1, hOk1, by simpa [ixReg] using hv1, hK1⟩
-  · obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (oracle := oracle) (o := .imm off) hM hok
-      .add o hO.ld0 (by simp [Lin.OpsBelow]) hm1 hsp1 (hw1 ▸ hM.halted) hOk1 hK1 hv1
-    refine ⟨t₃, by rw [ixCode, ite_eq_right h0, memPre, runIs_append, h1, Option.bind_some]; exact h3,
-      by rw [ixCode, ite_eq_right h0]; exact List.forall_mem_append.2 ⟨hO.straight_src oracle _ _ hO.ld0,
-        hO.straight_binOps oracle _ _ _ _ hO.ld0⟩, hm3.trans hm1, hw3.trans hw1, hsp3.trans hsp1, hOk3,
-      ?_, hK1.trans ((KeepsButS.nil (hO.binKill_add ▸ hk3)).keeps hO.ne_r0)⟩
-    rw [ixReg, ite_eq_right h0, ← hO.bin_add, hv3]; simp [BinOp.eval, Operand.eval]
-
-/-- Run from a related state, `memAt C.absData o off` leaves the machine address of the Lin
+/-- Run from a related state, `memAt o off` leaves the machine address of the Lin
 address `o + off` in `r0` and keeps the location registers. -/
 theorem Laws.run_memAt (hO : O.Laws abi C D cnt) {oracle : Oracle} {s : Lin.State}
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} {o : Operand}
@@ -585,32 +504,26 @@ theorem Laws.run_memAt (hO : O.Laws abi C D cnt) {oracle : Oracle} {s : Lin.Stat
     (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true)
     (ho : Lin.OpsBelow [o] fn.frame) (hDm : symTab memSym = some Dm)
     (hr : Asm.resolveAt A (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc))
-      (O.memAt C.absData o off ++ L.map O.op) = some is) (hen : Asm.encodeAll A.isa is = some code) :
-    ∃ pre t, is = pre ++ L ∧ pre.length = O.memLenAt C.absData o off ∧
+      (O.memAt o off ++ L.map O.op) = some is) (hen : Asm.encodeAll A.isa is = some code) :
+    ∃ pre t, is = pre ++ L ∧ pre.length = O.memLenAt o off ∧
       (∀ i ∈ pre, StraightC C abi oracle i) ∧
       runIs abi oracle pre m = some t ∧ t.mem = m.mem ∧ t.world = m.world ∧
       A.isa.sp t.regs = A.isa.sp m.regs ∧ O.Ok t ∧
       O.get t.regs O.r0 = Dm + (o.eval s.frame + off - C.base symTab) ∧
       O.Keeps (C.k + C.c) m.regs t.regs := by
   have hB := Conv.base_of (C := C) hDm
-  cases habs : C.absData
-  · simp only [habs, Bool.false_eq_true, ite_false] at hB
-    simp only [memAt, memLenAt, habs, Bool.false_eq_true, ite_false] at hr ⊢
-    simpa [hB] using hO.run_mem (oracle := oracle) hM hok ho hDm hr hen
-  · simp only [habs, ite_true] at hB
-    simp only [memAt, memLenAt, habs, ite_true, ← List.map_append, hO.resolveAt_op,
-      Option.some.injEq] at hr ⊢
-    subst hr
-    obtain ⟨t₁, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hO.run_src (oracle := oracle) hM hok hO.ld0 ho rfl rfl
-      hM.halted (hO.ok_match hM) ((Keeps.refl _).op _)
-    have hK1 : O.Keeps (C.k + C.c) m.regs t₁.regs := Keeps.of_others hO.ne_r0 hk1
-    obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (oracle := oracle) (o := .imm off) hM hok
-      .add o hO.ld0 (by simp [Lin.OpsBelow]) hm1 hsp1 (hw1 ▸ hM.halted) hOk1 hK1 hv1
-    refine ⟨O.memPre o off, t₃, rfl, rfl, List.forall_mem_append.2 ⟨hO.straight_src oracle _ _ hO.ld0,
-      hO.straight_binOps oracle _ _ _ _ hO.ld0⟩, by rw [memPre, runIs_append, h1, Option.bind_some, h3],
-      hm3.trans hm1, hw3.trans hw1, hsp3.trans hsp1, hOk3, ?_,
-      hK1.trans ((KeepsButS.nil (hO.binKill_add ▸ hk3)).keeps hO.ne_r0)⟩
-    rw [← hO.bin_add, hv3, hB]; simp [BinOp.eval, Operand.eval]; grind
+  simp only [memAt, memLenAt, ← List.map_append, hO.resolveAt_op, Option.some.injEq] at hr ⊢
+  subst hr
+  obtain ⟨t₁, h1, hm1, hw1, hsp1, hOk1, hv1, hk1⟩ := hO.run_src (oracle := oracle) hM hok hO.ld0 ho rfl rfl
+    hM.halted (hO.ok_match hM) ((Keeps.refl _).op _)
+  have hK1 : O.Keeps (C.k + C.c) m.regs t₁.regs := Keeps.of_others hO.ne_r0 hk1
+  obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (oracle := oracle) (o := .imm off) hM hok
+    .add o hO.ld0 (by simp [Lin.OpsBelow]) hm1 hsp1 (hw1 ▸ hM.halted) hOk1 hK1 hv1
+  refine ⟨O.memPre o off, t₃, rfl, rfl, List.forall_mem_append.2 ⟨hO.straight_src oracle _ _ hO.ld0,
+    hO.straight_binOps oracle _ _ _ _ hO.ld0⟩, by rw [memPre, runIs_append, h1, Option.bind_some, h3],
+    hm3.trans hm1, hw3.trans hw1, hsp3.trans hsp1, hOk3, ?_,
+    hK1.trans ((KeepsButS.nil (hO.binKill_add ▸ hk3)).keeps hO.ne_r0)⟩
+  rw [← hO.bin_add, hv3, hB]; simp [BinOp.eval, Operand.eval]; grind
 
 /-- The running function's calls save a register location that its current instruction writes,
 unless the instruction moves the location to itself. -/
@@ -776,38 +689,22 @@ theorem case_start {asm : Asm.Assembler A} (hl : asm.Laws) (hsel : select D P = 
 theorem frame_set_self (fr : Flat.Frame) (x : Nat) : fr.set x (fr x) = fr := by
   funext y; simp only [Flat.Frame.set]; split <;> simp_all
 
-/-- The case `mov x o`, and `base x` as `mov x (imm 0)` when Lin's data region starts at `0`.
-Its code loads the operand into `x`'s register, which is nothing and a silent step for `mov x x`,
+/-- The case `mov x o`. Its code loads the operand into `x`'s register, which is nothing and a silent step for `mov x x`,
 or loads it with `src` and stores it into the slot. -/
-theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
+theorem sim_movOnly (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
     StepOk abi C P AP symTab lo N (cnt P) fun i =>
-      ∃ x o, i = .mov x o ∨ (i = .base x ∧ o = .imm 0 ∧ C.absData = false) := by
+      ∃ x o, i = .mov x o := by
   intro oracle costModel s s' m c fn f a j ins _ hM hi ⟨x, o, he⟩ hs
-  have hsel' : ∀ i, D.instr P i s.pc fn ins = .ok ((O.movIs (C.k + C.c) x o).map O.op, []) := by
-    rcases he with rfl | ⟨rfl, rfl, hz⟩
-    · exact (hO.sel_mov P · s.pc fn x o)
-    · exact (hO.sel_base hz P · s.pc fn x)
-  have hcnt : cnt P fn ins = (O.movIs (C.k + C.c) x o).length := by
-    rcases he with rfl | ⟨rfl, rfl, hz⟩
-    · exact hO.cnt_mov P fn x o
-    · exact hO.cnt_base hz P fn x
-  have hex : Lin.exec costModel (C.base symTab) oracle fn ins s = Lin.exec costModel (C.base symTab) oracle fn (.mov x o) s := by
-    rcases he with rfl | ⟨rfl, rfl, hz⟩
-    · rfl
-    · simp only [Conv.base, hz, Bool.false_eq_true, ite_false]; rfl
+  subst he
+  have hsel' : ∀ i, D.instr P i s.pc fn (.mov x o) = .ok ((O.movIs (C.k + C.c) x o).map O.op, []) :=
+    (hO.sel_mov P · s.pc fn x o)
+  have hcnt : cnt P fn (.mov x o) = (O.movIs (C.k + C.c) x o).length := hO.cnt_mov P fn x o
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨hok, hblk, hcode, hwfi⟩ := case_start hl hsel hwf hM hi hsel'
-  have ⟨hx, ho⟩ : x < fn.frame ∧ Lin.OpsBelow [o] fn.frame := by
-    rcases he with rfl | ⟨rfl, rfl, -⟩
-    · exact hwfi
-    · exact ⟨hwfi, by simp [Lin.OpsBelow]⟩
-  rw [hcnt, hex]
-  have hmov : o = .slot x → ins = .mov x o := fun h => by
-    rcases he with rfl | ⟨rfl, rfl, -⟩
-    · rfl
-    · cases h
-  clear hsel' hcnt hex
+  have ⟨hx, ho⟩ : x < fn.frame ∧ Lin.OpsBelow [o] fn.frame := hwfi
+  rw [hcnt]
+  clear hsel' hcnt
   have hsp : ∀ {t : MState A.isa.Regs} {n}, RunAll abi oracle (fun y => A.isa.sp y.regs = A.isa.sp m.regs)
       (m, c) n → RunAll abi oracle (SpBound C P lo N) (m, c) n :=
     fun h => RunAll.mono (fun _ => spBound_of_keep hM) h
@@ -830,18 +727,18 @@ theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
           simp only [hxk, ite_true, hO.reg_get _ _ hxk] at this; simp only [Operand.eval]
           exact this.symm
         · refine absurd (hO.saves_of hM hi ?_ hx ?_ h) (by simp [hf]) <;>
-            rcases he with rfl | ⟨rfl, -, -⟩ <;> simp [RegAlloc.Live.defs, hxo])
+            simp [RegAlloc.Live.defs, hxo])
       (hm ▸ hM.data) c
     refine ⟨_, t, r1, Or.inl ⟨fn, f, a, j, r2⟩, fun h0 => ?_, hsp (t := t) r3, rfl⟩
     obtain rfl := hO.ld_nil x o hxk (List.eq_nil_of_length_eq_zero h0)
-    exact ticksAt_self hM.hfn (hmov rfl ▸ hi)
+    exact ticksAt_self hM.hfn hi
   by_cases hxo : o = .slot x
   · subst hxo
     have hb : O.movIs (C.k + C.c) x (.slot x) = [] := by simp [movIs, hxk]
     rw [hb] at hblk ⊢
     refine ⟨_, m, rfl, Or.inl ⟨fn, f, a, j, matchAt_keep hM rfl rfl (frame_set_self _ _) rfl rfl
       rfl rfl rfl (by show s.pc + 1 ≤ _; omega) ?_ (fun _ _ => rfl) hM.regOk rfl⟩,
-      fun _ => ticksAt_self hM.hfn (hmov rfl ▸ hi), RunAll.zero (spBound_of_keep hM rfl), rfl⟩
+      fun _ => ticksAt_self hM.hfn hi, RunAll.zero (spBound_of_keep hM rfl), rfl⟩
     rw [hM.rip, show ((Lin.exec costModel (C.base symTab) oracle fn (.mov x (.slot x)) s).getD s).pc = s.pc + 1 from rfl,
       labelOff_succ f hblk]; rfl
   · have hb : O.movIs (C.k + C.c) x o = (O.src O.r0 o).1 ++ O.st x (O.src O.r0 o).2 := by simp [movIs, hxk, hxo]
@@ -857,18 +754,18 @@ theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
       fun h => absurd h (by have := hO.st_pos x (O.src O.r0 o).2 (by omega); simp only [List.length_append]; omega),
       hsp (t := m') r3, rfl⟩
 
-/-- The case `base x` when Lin's addresses are the machine's. Its code loads the address of
+/-- The case `base x`. Lin's addresses are the machine's, so its code loads the address of
 `mp_mem` into `dst x` and ends with `fin x`. -/
 theorem sim_baseAbs (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
-    StepOk abi C P AP symTab lo N (cnt P) fun i => ∃ x, i = .base x ∧ C.absData = true := by
+    StepOk abi C P AP symTab lo N (cnt P) fun i => ∃ x, i = .base x := by
   intro oracle costModel s s' m c fn f a j ins _ hM hi hp hs
-  obtain ⟨x, rfl, habs⟩ := hp
+  obtain ⟨x, rfl⟩ := hp
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨hok, hblk, ⟨is, code, hr, hen, hc⟩, hx⟩ :=
-    case_start hl hsel hwf hM hi (hO.sel_baseAbs habs P · s.pc fn x)
+    case_start hl hsel hwf hM hi (hO.sel_baseAbs P · s.pc fn x)
   obtain ⟨Dm, hDm, -, -⟩ := hM.data
-  have hB : C.base symTab = Dm := by simp [Conv.base_of hDm, habs]
+  have hB : C.base symTab = Dm := Conv.base_of hDm
   have hr' := hr
   rw [baseAbs, ← List.nil_append (O.symA _ _), ← List.map_nil (f := O.op)] at hr'
   obtain ⟨pre, rfl, hplen, hpre, hrun⟩ := hO.run_sym (oracle := oracle) (hO.ldOk_dst x) hDm hr'
@@ -886,8 +783,8 @@ theorem sim_baseAbs (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.
     hsp1 hOk1 (hw1.trans hM.world) hM.run rfl rfl rfl (by rw [hv1, ← hB]; rfl) rfl
     (hO.saves_of hM hi (by simp [RegAlloc.Live.defs]) hx (by simp)) c
   refine ⟨_, m', r1, Or.inl ⟨fn, f, a, j, r2⟩, fun h => absurd h ?_, RunAll.mono
-    (fun _ => spBound_of_keep hM) r3, by rw [hO.cnt_baseAbs habs, ← hplen]; simp⟩
-  have := hO.symLen_pos habs
+    (fun _ => spBound_of_keep hM) r3, by rw [hO.cnt_baseAbs, ← hplen]; simp⟩
+  have := hO.symLen_pos
   simp [hplen]; omega
 
 /-- The case `mov x o`, and `base x`. -/
@@ -895,12 +792,9 @@ theorem sim_mov (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
     StepOk abi C P AP symTab lo N (cnt P) fun i => ∃ x o, i = .mov x o ∨ (i = .base x ∧ o = .imm 0) := by
   intro oracle costModel s s' m c fn f a j ins hQ hM hi ⟨x, o, he⟩ hs
-  cases habs : C.absData
-  · exact sim_movZ hO hl hil hsel hwf oracle costModel s s' m c fn f a j ins hQ hM hi
-      ⟨x, o, he.imp_right fun ⟨h1, h2⟩ => ⟨h1, h2, habs⟩⟩ hs
-  · rcases he with rfl | ⟨rfl, rfl⟩
-    · exact sim_movZ hO hl hil hsel hwf oracle costModel s s' m c fn f a j _ hQ hM hi ⟨x, o, .inl rfl⟩ hs
-    · exact sim_baseAbs hO hl hil hsel hwf oracle costModel s s' m c fn f a j _ hQ hM hi ⟨x, rfl, habs⟩ hs
+  rcases he with rfl | ⟨rfl, rfl⟩
+  · exact sim_movOnly hO hl hil hsel hwf oracle costModel s s' m c fn f a j _ hQ hM hi ⟨x, o, rfl⟩ hs
+  · exact sim_baseAbs hO hl hil hsel hwf oracle costModel s s' m c fn f a j _ hQ hM hi ⟨x, rfl⟩ hs
 
 /-- The case `load w x o off`, whose code is the address code `memX`, `ldW w (dst x)` and
 `fin x`. -/

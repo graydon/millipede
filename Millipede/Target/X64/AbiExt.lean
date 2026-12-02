@@ -110,12 +110,12 @@ the Lin entry of `g`, with the frame that the machine holds, the bytes of memory
 the caller below the bottom activation, and the location registers as they were. The caller's
 return address is the last word of the stack region and its preserved registers are the six
 preserved registers at entry. -/
-theorem sim_entryExt (ha : mb.abi = true) (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn}
+theorem sim_entryExt (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn}
     (hg : P.funs[g]? = some fn) (hcode : fn.code ≠ []) (hB : (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N)
     {oracle : Oracle} {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) (cy : Nat) :
     ∃ m₁ f j, Sel.Leg (A := arch) linux oracle (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨
         x.regs.gpr .rsp = m₁.regs.gpr .rsp) m₀ cy
-        ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) m₁ ∧
+        ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) m₁ ∧
       (∀ x, m₁.regs.gpr (loc k x) = m₀.regs.gpr (loc k x)) ∧
       MatchAt (bt := .ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))) (lf := lf) k c mb {} P A
         symTab lo N ⟨g, 0, frameAt k c lo m₁ j, [], m₀.mem.bytes, m₀.world, 0⟩ m₁ fn f m₀.regs.rip j := by
@@ -124,8 +124,8 @@ theorem sim_entryExt (ha : mb.abi = true) (hsel : SelectedWith k c mb lf P A) {g
   obtain ⟨a, ha', hentry, _⟩ := Sel.fn_code asmLaws hE.loaded (List.mem_of_getElem? hf) (by rw [hsf.name]; exact hE.pc)
   rw [hsf.name, hE.pc] at ha'; cases ha'
   have hok := (fnOk_iff.1 hsf.ok).1
-  obtain ⟨W, hW⟩ : ∃ W, fwX k c mb fn = W := ⟨_, rfl⟩
-  have hWle : W ≤ Sel.frameW k c fn.frame + 1 := hW ▸ fwX_le k c mb fn
+  obtain ⟨W, hW⟩ : ∃ W, abiW k c fn = W := ⟨_, rfl⟩
+  have hWle : W ≤ Sel.frameW k c fn.frame + 1 := hW ▸ abiW_le k c fn
   have hWF : W ≤ fn.frame + 1 := by have := Sel.frameW_le k c fn.frame; omega
   have hroom : W + 1 ≤ N := by
     have h1 := Lin.frameBytes_le (frameModel.words k c) P g
@@ -133,32 +133,31 @@ theorem sim_entryExt (ha : mb.abi = true) (hsel : SelectedWith k c mb lf P A) {g
     omega
   have hb : ∀ x ∈ Sel.abiSaveList k P fn, x < k ∧ x < W := by
     intro x hx
-    rw [← saveList_abi (pl := {}) (bt := .main) (lf := lf) ha hg] at hx
+    rw [← saveList_abi (mb := mb) (pl := {}) (bt := .main) (lf := lf) hg] at hx
     exact hW ▸ save_bound (bt := .main) (lf := lf) hg hx
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
   rw [hsf.entry, selector_entry _ _ _ hcode] at he
-  simp only [ha, ite_true] at he
   obtain rfl := resolveAt_ops_inv he
   rw [List.flatMap_append] at hecode
   obtain ⟨hcs, hcr⟩ := codeAt_append _ _ _ _ hecode
   have h31 : 8 * W < 2 ^ 31 := by have := hE.region.top; omega
   obtain ⟨m₂, L1, hmem, hw, hsp, hg2, hrip2⟩ := run_subSp (oracle := oracle) (cy := cy) (j := N - (W + 1))
-    (hW ▸ entrySub_cases k c mb fn) (by rw [hE.sp]; congr 1; omega) h31 hcs hE.running
+    (hW ▸ entrySub_cases k c fn) (by rw [hE.sp]; congr 1; omega) h31 hcs hE.running
   obtain ⟨m₃, hr3, hw3, hg3, hR3, hF3', hl3, hv3, hq3⟩ := run_saveStores (oracle := oracle) (lo := lo) (N := N)
     (j := N - (W + 1)) (Sel.abiSaveList k P fn) m₂
     (fun x hx => by have := hb x hx; exact ⟨by omega, by omega⟩) hsp (by rw [hmem]; exact hE.region)
     (by rw [hw]; exact hE.running)
-  obtain ⟨hrun3, hF3, hwx3, hrip3, hall3⟩ := run_straight (oracle := oracle) (cy + (entrySub k c mb fn).length)
+  obtain ⟨hrun3, hF3, hwx3, hrip3, hall3⟩ := run_straight (oracle := oracle) (cy + (entrySub k c fn).length)
     (by rw [hmem]; exact hE.wx) (by rw [hrip2, hmem]; exact hcr)
     (fun i hi => by
       obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi; exact ⟨rfl, by simp [Instr.keepsSp, Instr.writes]⟩) hr3
   have hsp3 : m₃.regs.gpr .rsp = m₂.regs.gpr .rsp := by rw [hg3]
   have L1' : Sel.Leg (A := arch) linux oracle (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨
-      x.regs.gpr .rsp = m₃.regs.gpr .rsp) m₀ cy (entrySub k c mb fn).length m₂ :=
+      x.regs.gpr .rsp = m₃.regs.gpr .rsp) m₀ cy (entrySub k c fn).length m₂ :=
     L1.mono fun x hx => hx.imp (fun h => h.trans (by rw [hE.sp]; congr 1; omega))
       (fun h => h.trans (hsp3.trans hsp).symm)
   have L2 : Sel.Leg (A := arch) linux oracle (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨
-      x.regs.gpr .rsp = m₃.regs.gpr .rsp) m₂ (cy + (entrySub k c mb fn).length)
+      x.regs.gpr .rsp = m₃.regs.gpr .rsp) m₂ (cy + (entrySub k c fn).length)
       ((Sel.abiSaveList k P fn).map fun x => Instr.store (slotMem x) (preg x)).length m₃ :=
     ⟨hrun3, hall3.mono fun x hx => Or.inr (hx.trans hsp3.symm)⟩
   have L := L1'.trans L2
@@ -172,26 +171,26 @@ theorem sim_entryExt (ha : mb.abi = true) (hsel : SelectedWith k c mb lf P A) {g
     by rw [hsf.name]; exact hE.pc, trivial, Nat.zero_le _, ?_,
     show m₃.regs.gpr .rsp = _ by rw [hsp3]; exact hsp, ?_, rfl,
     dataOk_keep (by have := hE.region.top; omega) hE.data hF0 hl0,
-    fun _ _ _ _ => trivial, fun _ y _ _ => by rw [hg3, hg2 _ (preg_ne (r := .rsp) rfl)], trivial,
+    fun _ _ _ _ => trivial, fun y _ _ => by rw [hg3, hg2 _ (preg_ne (r := .rsp) rfl)], trivial,
     fun _ _ h => h.elim⟩
   · show m₃.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip3, hrip2]
-    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry _ _ _ hcode, ha, ite_true,
+    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry _ _ _ hcode,
       seqSize_ops, List.flatMap_append, List.length_append, UInt64.ofNat_add, UInt64.add_assoc]
     rfl
   · refine ⟨?_, fun x hx => ?_⟩
     · -- the outside caller below the bottom activation
-      show _ + fwX k c mb (calleeFn P g) + 1 = N ∧ _
+      show _ + abiW k c (calleeFn P g) + 1 = N ∧ _
       rw [calleeFn_eq hg, hW]
       refine ⟨by omega, rfl, ?_, fun x hx => ?_⟩
-      · show (if false = true then _ else word m₃.mem lo (N - (W + 1) + fwX k c mb (calleeFn P g))) = _
+      · show (if false = true then _ else word m₃.mem lo (N - (W + 1) + abiW k c (calleeFn P g))) = _
         rw [calleeFn_eq hg, hW, ite_eq_right (by decide), show N - (W + 1) + W = N - 1 by omega,
           hq3 _ (by omega) (fun y hy => by have := hb y hy; omega), hmem]
       · simp only [callerView]
         split
         · rename_i hs
           have hy : x ∈ Sel.abiSaveList k P fn := by
-            rw [← saveList_abi (c := c) (pl := {}) (bt := .ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))) (lf := lf) ha hg]; exact mem_saveList.2 hs
+            rw [← saveList_abi (c := c) (pl := {}) (bt := .ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))) (lf := lf) (mb := mb) hg]; exact mem_saveList.2 hs
           have hx' : x < k := hx
           rw [hv3 x hy, hg2 _ (by rw [← loc_of_lt hx']; exact loc_ne_rsp k x)]
         · show m₃.regs.gpr (loc k x) = _
@@ -221,7 +220,7 @@ of the Lin run: to the caller's return address once Lin reaches `ret` with no
 activation suspended, or to a halted world when Lin halts. Every state of the run is within the
 stack bound, and the machine executes at most the Lin clock's advance plus the starting potential
 and eight, the most words a function returns. -/
-theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
+theorem run_ext (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
     (hcode : ∀ g, Sel.HasCode P g)
     {costModel : CostModel} {Ct : Sel.Cert}
     (hb : Sel.budgetOk (counts k c mb (lf.live P)) costModel P Ct = true)
@@ -257,8 +256,8 @@ theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb l
     rw [hMu.hfn] at hfnu; cases hfnu
     have hiu : fn.code[u.pc]? = some .ret := by rw [hpcu]; exact hi
     obtain ⟨n, t, L, -, hn, hpc, hsp, hmem, hwt, hres, hregs, hro⟩ :=
-      (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main) ha).run_botRet
-        (selOps_laws (lvo := lf.live P) (lf := lf) hk hsel.base) (selOps_extP hk platOk_linux)
+      (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main)).run_botRet
+        (selOps_laws (lvo := lf.live P) (lf := lf) hk) (selOps_extP hk platOk_linux)
         asmLaws laws hsel.sel hwf rfl hMu hstu hiu (fun _ _ => trivial) c₁
     -- the return block's count is within the certified potential and the returned words
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hpu.1
@@ -266,7 +265,7 @@ theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb l
     simp only [Sel.instrOk, decide_eq_true_eq] at hok
     have hpot : Sel.pot P Ct s = v := by simp [Sel.pot, hv, hst, Sel.stackPot]
     have hret2 : fn.ret.length ≤ 8 := by
-      have := (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main) (bt := .ext g ra regs) (lf := lf) ha).fnOk_ret fn
+      have := (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main) (bt := .ext g ra regs) (lf := lf)).fnOk_ret fn
         (ctx_of asmLaws hsel.sel hwf hMu hiu).choose_spec.sel.ok
       simpa [abiOps, AbiOps.res] using this
     refine ⟨e + n, (t, c₁ + n), by rw [Sem.run_add_of hrun₁]; exact L.run, ?_,
@@ -283,7 +282,7 @@ theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb l
       · rw [← hretu]; exact hres i hi
       · by_cases hyk : y < k
         · rw [← loc_of_lt hyk]; exact hregs y hyk
-        · exact hro ha y (by omega) hy
+        · exact hro y (by omega) hy
       · -- the return-address word is the bottom activation's return address
         have hbot := hMu.frames
         rw [hstu] at hbot
@@ -291,8 +290,8 @@ theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb l
         simp only [retVal, hlra, Bool.false_eq_true, ite_false] at hra
         rw [hmem, ← hra]
         congr 1
-        change j + (fwX k c mb (calleeFn P u.fn) + 1) = N at hjN
-        change N - 1 = j + fwX k c mb (calleeFn P u.fn)
+        change j + (abiW k c (calleeFn P u.fn) + 1) = N at hjN
+        change N - 1 = j + abiW k c (calleeFn P u.fn)
         omega
       · obtain ⟨D, hD, hDlo, hrel⟩ := hMu.data
         refine ⟨D, hD, hDlo, ?_⟩
@@ -321,7 +320,7 @@ on every location live at `g`'s entry, the bytes of memory and the world reaches
 suspended or halts, the machine runs to the end that `ExtEnd` describes. Every state of the run is
 within the stack bound, and the machine executes at most `g`'s entry sequence, the certified
 potential of `g`'s entry, the Lin clock and eight more instructions. -/
-theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
+theorem call_ext (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
     (hcode : ∀ g, Sel.HasCode P g)
     {costModel : CostModel} {Ct : Sel.Cert}
     (hb : Sel.budgetOk (counts k c mb (lf.live P)) costModel P Ct = true)
@@ -337,12 +336,12 @@ theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb 
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
     (cy : Nat) :
     ∃ e t, M.run oracle (m₀, cy) e = some t ∧
-      (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
+      (t.2 : Int) ≤ cy + ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) + v +
         s.clock + 8 ∧
       RunAll oracle (SpBound (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
         (fun x => m₀.regs.gpr (preg x))) lf) P lo N) (m₀, cy) e ∧
       ExtEnd k c mb P symTab lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 := by
-  obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt ha hsel hg (hcode g fn hg) hB hE (oracle := oracle) cy
+  obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt hsel hg (hcode g fn hg) hB hE (oracle := oracle) cy
   have hneed : (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
       (fun x => m₀.regs.gpr (preg x))) lf).need P ≤ 8 * N := hB
   -- the Lin entry from `fr` and from the frame the machine holds differ only in dead locations
@@ -364,8 +363,8 @@ theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb 
       simp only [frameAt, hxk, ite_true, hx', hregs]
   have hp : Sel.PotOk P Ct ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ :=
     ⟨by simp [hv], trivial⟩
-  obtain ⟨e, t, hr, hle, hall, hend'⟩ := run_ext ha hk hsel hwf hcode hb hneed hu hM hp hrun hend
-    (cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length))
+  obtain ⟨e, t, hr, hle, hall, hend'⟩ := run_ext hk hsel hwf hcode hb hneed hu hM hp hrun hend
+    (cy + ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length))
   have hpot : Sel.pot P Ct ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ = v := by
     simp [Sel.pot, hv, Sel.stackPot]
   refine ⟨_ + e, t, by rw [Sem.run_add_of L.run]; exact hr, ?_, ?_, hend'⟩

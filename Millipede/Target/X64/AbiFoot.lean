@@ -388,7 +388,7 @@ halts. With the preserved registers that `ExtEnd` gives, this is all that the ca
 caller. The run from the entry state with write permission kept only on the data region and the
 stack region gives such a run: it cannot store anywhere else, the run from the real entry state
 stores the same bytes, and the return-address word holds the return address at the end. -/
-theorem call_ext_foot (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
+theorem call_ext_foot (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
     (hcode : ∀ g, Sel.HasCode P g)
     {costModel : CostModel} {Ct : Sel.Cert}
     (hb : Sel.budgetOk (counts k c mb (lf.live P)) costModel P Ct = true)
@@ -404,7 +404,7 @@ theorem call_ext_foot (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k 
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
     (cy : Nat) :
     ∃ e t, M.run oracle (m₀, cy) e = some t ∧
-      (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
+      (t.2 : Int) ≤ cy + ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) + v +
         s.clock + 8 ∧
       RunAll oracle (SpBound (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
         (fun x => m₀.regs.gpr (preg x))) lf) P lo N) (m₀, cy) e ∧
@@ -415,7 +415,7 @@ theorem call_ext_foot (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k 
   obtain ⟨D, hD, hDlo, -⟩ := hE.data
   have hn := Memory.restrict_narrow m₀.mem (footW D P.mem lo N)
   obtain ⟨e, t, hr, hle, hall, hend'⟩ :=
-    call_ext ha hk hsel hwf hcode hb hg hB hv (extEntry_restrict hE hD) hfr hrun hend cy
+    call_ext hk hsel hwf hcode hb hg hB hv (extEntry_restrict hE hD) hfr hrun hend cy
   obtain ⟨m', hr', hn'⟩ := run_narrow e (p := ({ m₀ with mem := m₀.mem.restrict (footW D P.mem lo N) }, cy)) hn hr
   have htop := hE.region.top
   refine ⟨e, ({ t.1 with mem := m' }, t.2), hr', hle,

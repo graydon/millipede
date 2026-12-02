@@ -333,8 +333,7 @@ def chunkSeqs (seed : UInt64) (k : Nat) (count : Nat) : List (List Instr) :=
 /-! ## Addressing forms
 
 The selector (Millipede/Target/X64/Select.lean, SelectCall.lean) addresses memory in these forms:
-loads and stores of a word or a byte at `[rsp + d]` with `d` negative (the words below the stack
-pointer, `belowMem`) or not (frame slots, `slotMem`), at `[rax]` and at `[a + d]` (`ldWR`,
+loads and stores of a word or a byte at `[rsp + d]` (frame slots, `slotMem`), at `[rax]` and at `[a + d]` (`ldWR`,
 `stWR` with `memM`, an address register `a`), and `lea` of `[rsp + d]` and of `[rip + d]` (a
 symbol). Every one of them must occur in the generated sequences, with any base register in place
 of `rax` or `a`. -/

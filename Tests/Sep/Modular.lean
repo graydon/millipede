@@ -44,11 +44,10 @@ def acrossAll (o : Compile.Options) : Compile.Options :=
 #eval [x64Linux].map fun t =>
   (compileModular (acrossAll {}) modOfName "top" [] C.prog t).toBool
 
-/-- info: [[true], [true], [true], [true], [true], [true]] -/
+/-- info: [[true], [true], [true]] -/
 #guard_msgs in
-#eval [({ abi := false } : Compile.Options), { memBase := false },
-    { idOps := false, branches := false }, { regs := some 2 },
-    { callerFirst := some true }, { jumps := false, copies := false }].map fun o =>
+#eval [({ idOps := false, branches := false } : Compile.Options), { regs := some 2 },
+    { jumps := false, copies := false }].map fun o =>
   [x64Linux].map fun t =>
     (compileModular (acrossAll o) modOfName "top" [] C.prog t).toBool
 
@@ -192,7 +191,7 @@ def add2Src (w : Nat) : Mod.Src :=
 /-- The registers of `add2`'s two parameters at its entry, as the x64 module compile under the
 standard convention records them in its signature. -/
 def add2Regs (w : Nat) : Option (List X64.Reg) :=
-  let o : Compile.Options := { abi := true }
+  let o : Compile.Options := {}
   match Mod.compile (Mod.x64Tgt o) o (add2Src w) (fun _ => none) with
   | .ok out => out.exports.head?.bind fun s =>
       [Flat.FR, Flat.FR + 1].mapM fun y => (s.entry.lookup y).map (X64.loc (Compile.x64K o))
@@ -214,7 +213,7 @@ def add2Regs (w : Nat) : Option (List X64.Reg) :=
 `w` argument words: for each, its symbols, its code bytes with the relocated fields zero, and the
 symbols of its relocations. -/
 def add2Stubs (w : Nat) : List (List String × List UInt8 × List String) :=
-  let o : Compile.Options := { abi := true }
+  let o : Compile.Options := {}
   match Mod.compile (Mod.x64Tgt o) o (add2Src w) (fun _ => none) with
   | .ok out => out.cobjs.map fun ob =>
       (ob.symbols.map (·.name), (ob.sections.head?.map (·.bytes)).getD [], ob.relocs.map (·.sym))
@@ -234,7 +233,7 @@ whose first parameter is live across its call of `mix`: whether an entry copy wa
 whether the allocation passes the convention's argument check, and whether an allocation of the
 functions without the copies would pass it. -/
 def twistCopies (t : Target) : List Bool :=
-  let o : Compile.Options := { abi := true }
+  let o : Compile.Options := {}
   match Mod.Tgt.of? t o, Compile.lowerAt C.prog with
   | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l with
     | .ok (sA :: _) =>
@@ -252,7 +251,7 @@ def twistCopies (t : Target) : List Bool :=
 /-- info: [true] -/
 #guard_msgs in
 #eval [x64Linux].map fun t =>
-  (compileModular (acrossAll { abi := true }) modOfName "top" [] C.prog t).toBool
+  (compileModular (acrossAll {}) modOfName "top" [] C.prog t).toBool
 /-- info: [[true, true, false]] -/
 #guard_msgs in
 #eval [x64Linux].map twistCopies

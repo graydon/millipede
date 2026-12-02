@@ -426,12 +426,6 @@ variable {abi C P AP symTab lo N}
 theorem pkg_D (F : RegAlloc.Flex P) (Init : MState A.isa.Regs → Prop) (counts : Counts) :
     (pkg abi C P AP symTab lo N F Init counts).D = C.base symTab := rfl
 
-/-- When Lin's data region starts at `0`, it fits below `2^64` for every lowered program. -/
-theorem pkg_fits (h : C.absData = false) (F : RegAlloc.Flex P) (Init : MState A.isa.Regs → Prop)
-    (counts : Counts) {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) :
-    (pkg abi C P AP symTab lo N F Init counts).D.toNat + p.memBytes < UInt64.size := by
-  simpa [pkg_D, Conv.base_eq_zero h] using Flat.lower_memBytes hl
-
 /-- A state related by `pkg` is running, with the machine's world equal to Lin's. -/
 theorem pkg_run {F : RegAlloc.Flex P} {Init : MState A.isa.Regs → Prop} {counts : Counts}
     (s : Lin.State) (m : MState A.isa.Regs) (h : (pkg abi C P AP symTab lo N F Init counts).Match s m) :

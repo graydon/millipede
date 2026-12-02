@@ -113,23 +113,20 @@ theorem decOptConfig_encOptConfig (c : Opt.Config) (r : List UInt8) :
 
 /-- The options of a compile, field by field. -/
 def encOptions (o : Compile.Options) (r : List UInt8) : List UInt8 :=
-  encOpt encNat o.regs (encOpt encBool o.callerFirst (encBool o.copies (encBool o.memBase
-    (encBool o.idOps (encBool o.jumps (encBool o.branches (encOptConfig o.opt
-    (encBool o.fallback (encBool o.abi r)))))))))
+  encOpt encNat o.regs (encBool o.copies (encBool o.idOps (encBool o.jumps
+    (encBool o.branches (encOptConfig o.opt (encBool o.fallback r))))))
 
 /-- Reads the options of a compile. -/
 def decOptions : Dec Compile.Options :=
-  Dec.bind (decOpt decNat) fun regs => Dec.bind (decOpt decBool) fun callerFirst =>
-  Dec.bind decBool fun copies => Dec.bind decBool fun memBase => Dec.bind decBool fun idOps =>
+  Dec.bind (decOpt decNat) fun regs => Dec.bind decBool fun copies => Dec.bind decBool fun idOps =>
   Dec.bind decBool fun jumps => Dec.bind decBool fun branches =>
-  Dec.bind decOptConfig fun opt => Dec.bind decBool fun fallback => Dec.bind decBool fun abi =>
-  Dec.pure { regs, callerFirst, copies, memBase, idOps, jumps, branches, opt, fallback, abi }
+  Dec.bind decOptConfig fun opt => Dec.bind decBool fun fallback =>
+  Dec.pure { regs, copies, idOps, jumps, branches, opt, fallback }
 
 theorem decOptions_encOptions (o : Compile.Options) (r : List UInt8) :
     decOptions (encOptions o r) = .ok (o, r) := by
   simp [decOptions, encOptions, Dec.bind, decBool_encBool, decOptConfig_encOptConfig,
-    decOpt_encOpt _ (fun x _ r => decNat_encNat x r),
-    decOpt_encOpt _ (fun x _ r => decBool_encBool x r), Dec.pure]
+    decOpt_encOpt _ (fun x _ r => decNat_encNat x r), Dec.pure]
 
 /-- The target and options a module was compiled under. -/
 def encOptKey (k : Mod.OptKey) (r : List UInt8) : List UInt8 := encStr k.target (encOptions k.options r)
@@ -353,7 +350,7 @@ theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok
 /-! ## Files -/
 
 /-- The version of the three formats. -/
-def version : Nat := 11
+def version : Nat := 12
 
 /-- A file of kind `tag`: the magic bytes `MP`, the tag, a zero byte, the version and the value
 `enc` writes. -/

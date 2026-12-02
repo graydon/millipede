@@ -13,7 +13,8 @@ before assembly, with the effect of a bug in the selector. The self-test of
 `scripts/check/differential.sh` compiles the mutant's functions this way, runs them under qemu and
 requires each run to fail. The mutants are these:
 
-* `xreg-no-save` does not save the caller's location registers in a call sequence;
+* `xreg-no-save` stores no preserved register into the frame, so an entry does not save the
+  preserved registers its function writes;
 * `xreg-restore-word` restores a location register from the wrong frame word at `ret`;
 * `xreg-r10` puts location 0 in `r10`, which holds the second operand and the divisor;
 * `xreg-div` puts location 0 in `rdx`, which division and the length of `write` clobber;
@@ -22,12 +23,13 @@ requires each run to fail. The mutants are these:
   register of location 1;
 * `xreg-no-move` omits the copy of the first operand into the destination of a two-operand form,
   so `mov d, n; op d, m` becomes `op d, m`;
-* `xreg-last-save` skips the last save of each call sequence, as a callee that saves one
-  register too few would;
+* `xreg-last-save` skips the last store of a preserved register into the frame in each block, as
+  an entry that saves one register too few would;
 * `xreg-slot-move` selects a move between two different slot locations as nothing, as a
   selector that took it for a move of a location to itself would;
-* `xreg-last-arg` omits the last register argument of each call sequence, as a call that took a
-  location live at the callee's entry for a dead one would;
+* `xreg-last-arg` omits the last write of an argument register before each call, in the call's
+  block or at the end of the block before it, as a call that took a location live at the
+  callee's entry for a dead one would;
 * `xreg-clobber` leaves values in caller-saved registers across calls: the allocator ignores the
   clobber sets and the selector skips the clobber check, so a callee that uses `r8 r9 r10`
   destroys its caller's values;
@@ -40,8 +42,8 @@ requires each run to fail. The mutants are these:
   result delivery (or callee) overwrites it;
 * `xreg-pmove` emits each run of register copies of a block in reverse order, as a parallel move
   sequentialised without regard to which move reads a register another one writes;
-* `xmem-disp` takes 8 from the displacement of every data load `[a + off]` with `off ≥ 8`
-  (`Options.memBase`), so that it reads the word before, as a selector that put the wrong offset
+* `xmem-disp` takes 8 from the displacement of every data load `[a + off]` with `off ≥ 8`,
+  so that it reads the word before, as a selector that put the wrong offset
   into the displacement would;
 * `xmem-base` drops `main`'s `lea x, [rip + mp_mem]`, so that the root's address is never
   loaded;
@@ -145,21 +147,25 @@ structure XRegMutant where
   funcs : List String
   block : List SI → List SI
 
-/-- The clobber mutants' allocation: the numbers of preserved and caller-saved locations and the
-classes with part of the clobber sets left out; the selector then skips the clobber check. -/
-def XRegMutant.classes (m : XRegMutant) (k c : Nat) : Option (Nat × Nat × RegAlloc.Alloc.Classes) :=
-  let cl := X64.cls 0 6
-  if m.name == "xreg-clobber" then some (k, c, { X64.cls k c with kill := fun _ => ([], []) })
+/-- The clobber mutants' allocation under options `o`: the numbers of preserved and caller-saved
+locations and the classes with part of the clobber sets left out; the selector then skips the
+clobber check. -/
+def XRegMutant.classes (m : XRegMutant) (o : Compile.Options) :
+    Option (Nat × Nat × RegAlloc.Alloc.Classes) :=
+  let k := Compile.x64K o
+  let c := Compile.x64C o
+  let cl := Compile.x64Cls o c
+  if m.name == "xreg-clobber" then some (k, c, { cl with kill := fun _ => ([], []) })
   else
   -- `r8 r9 r10` are kept from every value, so that values go to `rdi rsi rdx`
   let only (cross : List Nat) (i : Lin.Instr) : List Nat × List Nat := (cross, (cl.kill i).2 ++ [0, 1, 2])
-  if m.name == "xreg-div-clobber" then some (0, 6, { cl with kill := fun i => match i with
+  if m.name == "xreg-div-clobber" then some (k, c, { cl with kill := fun i => match i with
     | .bin .udiv .. | .bin .umod .. => only [] i
     | i => only (cl.kill i).1 i })
-  else if m.name == "xreg-sys-clobber" then some (0, 6, { cl with kill := fun i => match i with
+  else if m.name == "xreg-sys-clobber" then some (k, c, { cl with kill := fun i => match i with
     | .ext .. => ([], [0, 1, 2])
     | i => only (cl.kill i).1 i })
-  else if m.name == "xreg-res-clobber" then some (0, 6, { cl with kill := fun i => match i with
+  else if m.name == "xreg-res-clobber" then some (k, c, { cl with kill := fun i => match i with
     | .call .. => only ((List.range 6).erase 5) i
     | i => only (cl.kill i).1 i })
   else none
@@ -170,9 +176,13 @@ def xPerInstr (f : Instr → List Instr) (is : List SI) : List SI :=
     | .op i => (f i).map .op
     | si => [si]
 
-/-- Whether the instruction is a save `mov [rsp - n], loc`. -/
+/-- Whether a register is a preserved one, which a function's entry saves when it writes it. -/
+def xIsPreserved (r : Reg) : Bool := r ∈ [Reg.rbx, .rbp, .r12, .r13, .r14, .r15]
+
+/-- Whether the instruction stores a preserved register into the frame, `mov [rsp + n], reg`, as
+the save of an entry does. -/
 def isSave : SI → Bool
-  | .op (.store (.base .rsp d) r) => xIsLoc r && negDisp d
+  | .op (.store (.base .rsp d) r) => xIsPreserved r && !negDisp d
   | _ => false
 
 /-- Drops the last save of a block. -/
@@ -181,17 +191,43 @@ def xDropLastSave (is : List SI) : List SI :=
   | some (_, n) => is.eraseIdx n
   | none => is
 
-/-- Whether an instruction writes a location register. -/
-def xWritesLoc : Instr → Bool
-  | .movRR d _ | .movRI d _ | .load d _ => xIsLoc d
+/-- Whether a register is one of the argument registers `rdi rsi rdx rcx r8 r9`. -/
+def xIsArg (r : Reg) : Bool := r ∈ [Reg.rdi, .rsi, .rdx, .rcx, .r8, .r9]
+
+/-- Whether an instruction writes one of the argument registers `rdi rsi rdx rcx r8 r9`. -/
+def xWritesArg : Instr → Bool
+  | .movRR d _ | .movRI d _ | .load d _ | .lea d _ => xIsArg d
   | _ => false
 
-/-- Drops the instruction right before a `call` when it writes a location register, which is the
+/-- Drops the instruction right before a `call` when it writes an argument register, which is the
 last register argument. -/
 def xDropLastArg : List SI → List SI
-  | .op i :: .call r :: rest => if xWritesLoc i then .call r :: rest else .op i :: .call r :: rest
+  | .op i :: .call r :: rest => if xWritesArg i then .call r :: rest else .op i :: .call r :: rest
+  | .lea d a :: .call r :: rest => if xIsArg d then .call r :: rest else .lea d a :: .call r :: rest
   | i :: rest => i :: xDropLastArg rest
   | [] => []
+
+/-- Drops the last instruction of the last non-empty block before each call's block when it writes
+an argument register: the moves of a call's arguments into their registers are in the blocks
+before the call when the call's own block has none left to make. -/
+def xDropLastArgB (bs : List (List SI)) : List (List SI) :=
+  (go bs.reverse false).reverse
+where
+  /-- The blocks in reverse order, where `pending` says that a call's block follows with only
+  empty blocks between. -/
+  go : List (List SI) → Bool → List (List SI)
+    | [], _ => []
+    | b :: rest, pending =>
+      let isCall := match b with
+        | .call _ :: _ => true
+        | _ => false
+      if pending && !b.isEmpty then
+        let b' := match b.getLast? with
+          | some (.op i) => if xWritesArg i then b.dropLast else b
+          | some (.lea d _) => if xIsArg d then b.dropLast else b
+          | _ => b
+        b' :: go rest isCall
+      else b :: go rest (isCall || (pending && b.isEmpty))
 
 /-- Drops `mov d, n`, for a location register `d`, right before a two-operand form on `d`. -/
 def dropMove : List SI → List SI
@@ -215,9 +251,7 @@ def xRevMoves (is : List SI) : List SI :=
   go is []
 
 def xregMutants : List XRegMutant := [
-  ⟨"xreg-no-save", ["addClamp", "clamp3", "lcg"], xPerInstr fun
-    | .store (.base .rsp d) r => if xIsLoc r && negDisp d then [] else [.store (.base .rsp d) r]
-    | i => [i]⟩,
+  ⟨"xreg-no-save", ["addClamp", "clamp3", "lcg"], fun is => is.filter (!isSave ·)⟩,
   ⟨"xreg-restore-word", ["addClamp", "arith", "cmps"], xPerInstr fun
     | .load r (.base .rsp d) =>
       if xIsLoc r && !negDisp d then [.load r (.base .rsp (d + 8))] else [.load r (.base .rsp d)]
@@ -242,7 +276,7 @@ def xregMutants : List XRegMutant := [
         [.op (.load .rax (.base .rsp d₁)), .op (.store (.base .rsp d₂) .rax)]
       else []
     | b => b⟩,
-  ⟨"xreg-last-arg", ["addClamp", "arith", "cmps"], xDropLastArg⟩,
+  ⟨"xreg-last-arg", ["clamp3", "hpCall", "lcg"], xDropLastArg⟩,
   ⟨"xreg-clobber", ["hpCall", "clamp3", "lcg"], id⟩,
   ⟨"xreg-div-clobber", ["divmod", "divc", "sRev"], id⟩,
   ⟨"xreg-sys-clobber", ["addClamp", "arith", "cmps"], id⟩,
@@ -293,7 +327,7 @@ def xIdopTrunc (P : Lin.Prog) : Lin.Prog :=
 
 /-- The x64 pipeline of options `o`, with each block of the selected program rewritten by a
 register-selector mutant. -/
-def compileXRegMutWith (o : Compile.Options) (m : XRegMutant) (p : Program) :
+def compileXRegMut (o : Compile.Options) (m : XRegMutant) (p : Program) :
     Except String ByteArray := do
   -- the slot-move mutant runs with caller-saved locations only and without shared locations for
   -- copies, where these functions move between slots
@@ -302,36 +336,25 @@ def compileXRegMutWith (o : Compile.Options) (m : XRegMutant) (p : Program) :
   let fp ← Flat.lower p
   let k := Compile.x64K o
   let c := Compile.x64C o
-  -- the clobber mutants try caller-saved registers first, so that callees use them too, and run
-  -- under the caller-saves convention, whose classes they change
-  let (P, A) ← match m.classes k c with
+  -- the clobber mutants try caller-saved registers first, so that callees use them too
+  let (P, A) ← match m.classes o with
     | some (k', c', cl) =>
-      let P ← Compile.prep { o with callerFirst := some true, abi := false } cl
-        (Lin.linearize fp p.memBytes)
-      pure (P, ← Sel.select (X64.selector k' c' o.sel (RegAlloc.Live.of P)) P)
+      let P ← Compile.prep o { cl with callerFirst := some true } (Lin.linearize fp p.memBytes)
+      pure (P, ← Sel.select (X64.selector k' c' o.sel (RegAlloc.Live.of P) {} (Sel.fnSym P.main) P) P)
     | none =>
       let P ← Compile.x64Prep o (Lin.linearize fp p.memBytes)
       let P := if m.name == "xidop-trunc" then xIdopTrunc P else P
       let P := if m.name == "xreg-jump-fall" then fallJumps P else P
       let P := if m.name == "xbr-drop" then dropCmp P else P
       let P := if m.name == "xbr-thread" then threadAll P else P
-      pure (P, ← X64.selectFb k c P o.selX64)
+      pure (P, ← X64.selectFb k c P o.sel)
   let A' : Asm.Prog X64.arch := { A with funs := A.funs.map fun f =>
-    { f with entry := m.block f.entry, blocks := f.blocks.map m.block } }
+    let blocks := f.blocks.map m.block
+    { f with entry := m.block f.entry,
+             blocks := if m.name == "xreg-last-arg" then xDropLastArgB blocks else blocks } }
   let obj ← X64.assemble A'
   let img ← Link.link (Compile.linkConfig P) [obj]
   let bs ← x64Linux.fmt.write img
   pure ⟨bs.toArray⟩
-
-/-- `compileXRegMutWith`, under the caller-saves convention for the mutants of its call sequences
-(`xreg-no-save` and `xreg-last-save` drop a caller's save, `xreg-last-arg` an argument move before
-a call) and for a program that the standard convention refuses without the Core passes. -/
-def compileXRegMut (o : Compile.Options) (m : XRegMutant) (p : Program) :
-    Except String ByteArray :=
-  if m.name == "xreg-no-save" || m.name == "xreg-last-save" || m.name == "xreg-last-arg" then
-    compileXRegMutWith { o with abi := false } m p
-  else match compileXRegMutWith o m p with
-    | .ok b => .ok b
-    | .error _ => compileXRegMutWith { o with abi := false } m p
 
 end Millipede.Tests.Differential

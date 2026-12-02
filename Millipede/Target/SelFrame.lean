@@ -97,8 +97,7 @@ structure Conv (A : Asm.Arch) where
   /-- The clobber set of each instruction: the locations its code destroys, which no value live
   after it may occupy unless it defines them (`RegAlloc.Live.clobOk`). -/
   kill : Lin.Instr → Nat → Bool := fun _ _ => false
-  /-- An invariant of the registers in every related state, given the symbol map: on arm64 with
-  `Options.memBase`, that `x29` holds the data region's address. -/
+  /-- An invariant of the registers in every related state, given the symbol map: on arm64, that `x29` holds the data region's address. -/
   regOk : (String → Option UInt64) → A.isa.Regs → Prop := fun _ _ => True
   /-- The stack words of an activation of a function, counted from the activation's first word:
   the save words of its preserved locations and the words of its slots. -/
@@ -145,10 +144,6 @@ structure Conv (A : Asm.Arch) where
   win : Nat := 0
   /-- The oracles for which the system-call code reports a call as the Linux model does. -/
   oracleOk : Oracle → Prop := fun _ => True
-  /-- Whether Lin's data addresses are the machine's: Lin runs with its data region at the address
-  of `mp_mem`, so a Lin address is the machine address itself. Otherwise Lin's data region starts
-  at `0` and Lin address `a` is the machine address `mp_mem + a`. -/
-  absData : Bool := false
   /-- Whether a call to function `g` of program `P` keeps the caller's register location `x` in
   save word `x` of `g`'s frame. A register location the call does not keep there stays in its
   register across the call. -/
@@ -215,16 +210,12 @@ def Conv.Full {A : Asm.Arch} (C : Conv A) : Prop :=
   ∀ P g x, x < C.k → x < calleeFrame P g → C.saves P g x = true
 
 /-- The address at which Lin's data region starts under the convention `C` and the symbol map
-`symTab`: the address of `mp_mem` when `C.absData`, and `0` otherwise. -/
-def Conv.base {A : Asm.Arch} (C : Conv A) (symTab : String → Option UInt64) : UInt64 :=
-  if C.absData then (symTab memSym).getD 0 else 0
-
-theorem Conv.base_eq_zero {A : Asm.Arch} {C : Conv A} {symTab : String → Option UInt64}
-    (h : C.absData = false) : C.base symTab = 0 := by
-  simp [Conv.base, h]
+`symTab`: the address of `mp_mem`, so a Lin address is the machine address itself. -/
+def Conv.base {A : Asm.Arch} (_C : Conv A) (symTab : String → Option UInt64) : UInt64 :=
+  (symTab memSym).getD 0
 
 theorem Conv.base_of {A : Asm.Arch} {C : Conv A} {symTab : String → Option UInt64} {D : UInt64}
-    (h : symTab memSym = some D) : C.base symTab = if C.absData then D else 0 := by
+    (h : symTab memSym = some D) : C.base symTab = D := by
   simp [Conv.base, h]
 
 /-- An instruction that falls through, keeps the stack pointer, the register invariant

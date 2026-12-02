@@ -16,8 +16,8 @@ refuses a program whose selected code the charges do not cover (the target's `bu
 tool searches for small weights for which every test program passes that check. The programs are
 every differential harness, every cost program, every `mpc` instance, the key-value server and
 the test programs below, each as written, with every Core pass on and with every pass but one, and
-each at the three backend settings the gate compiles with (`KAPPA_MODES`, default
-`default,slots,noabi`).
+each at the two backend settings the gate compiles with (`KAPPA_MODES`, default
+`default,slots`).
 
 The search starts from `start`, which gives each construct roughly the instructions of its
 selected code on the common path, and scales all of it until every program is covered. The
@@ -60,11 +60,10 @@ def given : Option (List Nat) :=
 def installed : CostModel := if a64 then A64.costModel else if rv64 then RV64.costModel else X64.costModel
 def frameModel : FrameModel := if a64 then A64.frameModel else if rv64 then RV64.Select.frameModel else X64.frameModel
 
-/-- The settings that the gate compiles with: the default, no preserved register locations and
-calls under the caller-saves convention (`MP_ABI=0`). `KAPPA_MODES` selects some of them by
-name. -/
+/-- The settings that the gate compiles with: the default and no preserved register locations.
+`KAPPA_MODES` selects some of them by name. -/
 def allModes : List (String × Compile.Options) :=
-  [("default", {}), ("slots", { regs := some 0 }), ("noabi", { abi := false })]
+  [("default", {}), ("slots", { regs := some 0 })]
 
 def modes : List (String × Compile.Options) :=
   match (unsafe unsafeIO (IO.getEnv "KAPPA_MODES")).toOption.join with

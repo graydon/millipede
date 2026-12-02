@@ -79,7 +79,7 @@ def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (frameModel : Frame
     match spRange (← IO.FS.readFile log) with
     | none => IO.eprintln s!"{tag}: no rsp in the log"; return false
     | some (s0, lo) =>
-      let kc := X64.kcUsed (Compile.x64K {}) (Compile.x64C {}) P ({} : Compile.Options).selX64
+      let kc := X64.kcUsed (Compile.x64K {}) (Compile.x64C {}) P ({} : Compile.Options).sel
       let bound := P.stackBytes (frameModel.words kc.1 kc.2)
       unless s0 - lo ≤ bound || quiet do
         IO.eprintln s!"{tag}: rsp excursion {s0 - lo} bytes over the bound {bound}"

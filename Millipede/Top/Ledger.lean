@@ -178,10 +178,10 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     (t : Target := x64Linux) (o : Compile.Options := {}) (opt : String := "none")
     (stk : Option Nat := none) : String :=
   let L := LedgerTarget.of t
-  let dflt := o.abi && o.regs == ({} : Compile.Options).regs && o.opt == Opt.Config.all
+  let dflt := o.regs == ({} : Compile.Options).regs && o.opt == Opt.Config.all
   let L := if dflt then L else { L with thm := "Millipede.compileWith_sound" }
   let comp := if dflt then "compile"
-    else s!"(compileWith \{ abi := {o.abi}, regs := {o.regs}, opt := {o.opt.on} })"
+    else s!"(compileWith \{ regs := {o.regs}, opt := {o.opt.on} })"
   let cexts := f.cExts
   let costModel := L.kappa
   let costLines : List String := [

@@ -11,7 +11,7 @@ public import Millipede.RegAlloc.Live
 This module assembles the cases of one Lin step for the x64 selector with `k ≤ 6` preserved and
 `c ≤ 6` caller-saved register locations into the package of laws that the shared simulation
 needs. The `call` and `ret` cases are the shared ones, proved from x64's call operations and
-their laws, `calls_laws` or, under the standard convention, `abiOps_laws`. The loader starts
+their laws, `abiOps_laws`. The loader starts
 `main` from the state `Init` describes, and `sim_entry` runs `main`'s entry from it to a related
 state.
 
@@ -91,53 +91,44 @@ theorem casesP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c
     Sel.Cases (A := arch) linux (conv k c mb pl bt lf) P A symTab lo N ((conv k c mb pl bt lf).flex P)
       ((counts k c mb (lf.live P) pl).ins P)
       (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) pl.cCalls where
-  mov := ((Ops.sim_mov (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel hwf).at _).of_eq
+  mov := ((Ops.sim_mov (selOps_laws (lvo := lf.live P) hk) asmLaws laws hsel.sel hwf).at _).of_eq
     fun _ _ _ _ ⟨_, _, h⟩ => by rcases h with rfl | ⟨rfl, rfl⟩ <;> rfl
-  bin := ((Ops.sim_bin (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel hwf
+  bin := ((Ops.sim_bin (selOps_laws (lvo := lf.live P) hk) asmLaws laws hsel.sel hwf
     hsel.clobOk).stepAt).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  load := ((Ops.sim_load (selOps_laws (lvo := lf.live P) hk hsel.base)
-    (selOps_memLaws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel hwf).step.at
+  load := ((Ops.sim_load (selOps_laws (lvo := lf.live P) hk)
+    (selOps_memLaws (lvo := lf.live P) hk) asmLaws laws hsel.sel hwf).step.at
     _).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  store := ((Ops.sim_store (selOps_laws (lvo := lf.live P) hk hsel.base)
-    (selOps_memLaws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel hwf).step.at
+  store := ((Ops.sim_store (selOps_laws (lvo := lf.live P) hk)
+    (selOps_memLaws (lvo := lf.live P) hk) asmLaws laws hsel.sel hwf).step.at
     _).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
   jmp := (brOps_laws (lvo := lf.live P)).sim_jmp
-    (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel
+    (selOps_laws (lvo := lf.live P) hk) asmLaws laws hsel.sel
     hwf _
   jz := (brOps_laws (lvo := lf.live P)).sim_cmp
-    (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel
+    (selOps_laws (lvo := lf.live P) hk) asmLaws laws hsel.sel
     hwf _ fun _ ⟨o, l, h⟩ => ⟨_, l, h ▸ Ops.cmpAs_jz (fun _ _ _ => rfl) (fun _ _ _ => rfl)⟩
   jcmp := (brOps_laws (lvo := lf.live P)).sim_jcmp
-    (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel
+    (selOps_laws (lvo := lf.live P) hk) asmLaws laws hsel.sel
     hwf _
   call := by
     have hB' : (conv k c mb pl bt lf).need P ≤ 8 * N := by omega
-    cases ha : mb.abi
-    · exact (calls_laws hsel.base ha).sim_call
-        (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
-        hsel.sel hwf hB'
-    · have h := hsel.args ha
-      simp only [abiArgs, Bool.and_eq_true] at h
-      exact (abiOps_laws ha).sim_call
-        (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
-        hsel.sel hwf hB' h.1 (Sel.AbiOps.argsCover_of h.2)
-  ret := by
-    cases ha : mb.abi
-    · exact (calls_laws hsel.base ha).sim_ret
-        (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
-        hsel.sel hwf hsel.clobOk
-    · exact (abiOps_laws ha).sim_ret
-        (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
-        hsel.sel hwf hsel.clobOk
-  exit := ((Ops.sim_exit (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws hsel.sel
+    have h := hsel.args
+    simp only [abiArgs, Bool.and_eq_true] at h
+    exact abiOps_laws.sim_call
+      (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
+      hsel.sel hwf hB' h.1 (Sel.AbiOps.argsCover_of h.2)
+  ret := abiOps_laws.sim_ret
+    (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
+    hsel.sel hwf hsel.clobOk
+  exit := ((Ops.sim_exit (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws hsel.sel
     hwf).stepW (fun _ h => h) (Nat.le_refl _) (.inr hB)).at _ |>.of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
-  write := ((Ops.sim_write (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws hsel.sel
+  write := ((Ops.sim_write (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws hsel.sel
     hwf hsel.clobOk).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, h⟩ => by subst h; rfl
-  writeMem := ((Ops.sim_writeMem (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
+  writeMem := ((Ops.sim_writeMem (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
     hsel.sel hwf hsel.clobOk).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  read := ((Ops.sim_read (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws hsel.sel
+  read := ((Ops.sim_read (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws hsel.sel
     hwf hsel.clobOk).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
-  readMem := ((Ops.sim_readMem (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
+  readMem := ((Ops.sim_readMem (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
     hsel.sel hwf hsel.clobOk).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
   tick _ _ _ _ := ⟨by simp [counts, instrs, selInstr], fun _ _ _ _ h => by
     simp only [selector, selInstr] at h; cases h; rfl⟩
@@ -192,48 +183,41 @@ def InitP (pl : Plat) (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (symTab : S
     m.mem.writable y = true
 
 /-- The adjustment of `rsp` at a function's entry: `sub rsp, 8W` for its frame of `W` words, which
-the standard convention omits when `W = 0`. -/
-def entrySub (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) : List Instr :=
-  if mb.abi then adjSp .sub (fwX k c mb fn) else [.aluRI .sub .rsp (UInt32.ofNat (8 * fwX k c mb fn))]
+is omitted when `W = 0`. -/
+def entrySub (k c : Nat) (fn : Lin.Fn) : List Instr := adjSp .sub (abiW k c fn)
 
-theorem entrySub_cases (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) :
-    (entrySub k c mb fn = [] ∧ fwX k c mb fn = 0) ∨
-      entrySub k c mb fn = [.aluRI .sub .rsp (UInt32.ofNat (8 * fwX k c mb fn))] := by
-  unfold entrySub; split
-  · exact adjSp_cases .sub _
-  · exact Or.inr rfl
+theorem entrySub_cases (k c : Nat) (fn : Lin.Fn) :
+    (entrySub k c fn = [] ∧ abiW k c fn = 0) ∨
+      entrySub k c fn = [.aluRI .sub .rsp (UInt32.ofNat (8 * abiW k c fn))] :=
+  adjSp_cases .sub _
 
-/-- A function's entry is `entrySub` followed, under the standard convention, by the stores of
-its save set. -/
+/-- A function's entry is `entrySub` followed by the stores of its save set. -/
 theorem selector_entry (lvo : Option RegAlloc.LiveSets) (pl : Plat) (ms : String) {fn : Lin.Fn}
     (hc : fn.code ≠ []) :
-    (selector k c mb lvo pl ms P).entry fn = ops (entrySub k c mb fn ++
-      (if mb.abi then Sel.abiSaveList k P fn else []).map fun x => .store (slotMem x) (preg x)) := by
-  cases h : mb.abi <;> simp [selector, h, hc, calls, abiEntry, entrySub, fwX, ops]
+    (selector k c mb lvo pl ms P).entry fn = ops (entrySub k c fn ++
+      (Sel.abiSaveList k P fn).map fun x => .store (slotMem x) (preg x)) := by
+  simp [selector, hc, abiEntry, entrySub, ops]
 
-/-- A function's frame under the chosen convention holds its whole slot frame, unless the
-function is frameless and all its locations are registers. -/
-theorem frameW_le_fwX (fn : Lin.Fn) :
-    Sel.frameW k c fn.frame ≤ fwX k c mb fn ∨ fn.frame ≤ k + c := by
-  unfold fwX; split
-  · rcases abiW_cases k c fn with h | h
-    · exact Or.inr (frameless_frame h.2)
-    · exact Or.inl h.1
-  · exact Or.inl (Nat.le_refl _)
+/-- A function's frame holds its whole slot frame, unless the function is frameless and all its
+locations are registers. -/
+theorem frameW_le_abiW (fn : Lin.Fn) :
+    Sel.frameW k c fn.frame ≤ abiW k c fn ∨ fn.frame ≤ k + c := by
+  rcases abiW_cases k c fn with h | h
+  · exact Or.inr (frameless_frame h.2)
+  · exact Or.inl h.1
 
 /-- The stack region of the initial state has room for `main`'s frame and the return address
 word above it. -/
 theorem main_room {pl : Plat} {m₀ : State} (hIP : InitP pl k c P A symTab lo N m₀)
-    {fn : Lin.Fn} (hfn : P.funs[P.main]? = some fn) : fwX k c mb fn + 1 ≤ N := by
+    {fn : Lin.Fn} (hfn : P.funs[P.main]? = some fn) : abiW k c fn + 1 ≤ N := by
   have h1 := Lin.frameBytes_le (frameModel.words k c) P P.main
   rw [frameBytes_eq hfn] at h1
   have h2 := hIP.1.bound
   simp only [Lin.Prog.stackBytes] at h2
-  have := fwX_le k c mb fn
+  have := abiW_le k c fn
   omega
 
-/-- From the loaded state, `main`'s entry, `sub rsp, 8F` and under the standard convention the
-stores of its save set, runs to a state related to the initial Lin state `P.init`. The selection
+/-- From the loaded state, `main`'s entry, `sub rsp, 8F` and the stores of its save set, runs to a state related to the initial Lin state `P.init`. The selection
 reads any live sets `lf` that the checker accepts, and `main` has code. -/
 theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c mb lf P A pl)
     (hcm : Sel.HasCode P P.main) {oracle : Oracle} {m₀ : State}
@@ -252,21 +236,18 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
   obtain ⟨a, ha, hentry, _⟩ := Sel.fn_code asmLaws hI.loaded (List.mem_of_getElem? hf) hσ
   rw [hσ] at ha; cases ha
   have hok := (fnOk_iff.1 hsf.ok).1
-  obtain ⟨W, hW⟩ : ∃ W, fwX k c mb fn = W := ⟨_, rfl⟩
-  have hWle : W ≤ Sel.frameW k c fn.frame + 1 := hW ▸ fwX_le k c mb fn
+  obtain ⟨W, hW⟩ : ∃ W, abiW k c fn = W := ⟨_, rfl⟩
+  have hWle : W ≤ Sel.frameW k c fn.frame + 1 := hW ▸ abiW_le k c fn
   have hWF : W ≤ fn.frame + 1 := by have := Sel.frameW_le k c fn.frame; omega
-  have hWc : Sel.frameW k c fn.frame ≤ W ∨ fn.frame ≤ k + c := hW ▸ frameW_le_fwX (mb := mb) fn
-  have hroom : W + 1 ≤ N := hW ▸ main_room (mb := mb) hIP hfn
-  obtain ⟨ss, hss⟩ : ∃ ss, (if mb.abi then Sel.abiSaveList k P fn else []) = ss := ⟨_, rfl⟩
-  have hcnt : (counts k c mb (lf.live P)).entry P = (entrySub k c mb fn).length + ss.length := by
-    rw [← hss]; cases h : mb.abi <;> simp [counts, h, hfn, entrySub, abiEntry, fwX, ops]
+  have hWc : Sel.frameW k c fn.frame ≤ W ∨ fn.frame ≤ k + c := hW ▸ frameW_le_abiW fn
+  have hroom : W + 1 ≤ N := hW ▸ main_room hIP hfn
+  obtain ⟨ss, hss⟩ : ∃ ss, Sel.abiSaveList k P fn = ss := ⟨_, rfl⟩
+  have hcnt : (counts k c mb (lf.live P)).entry P = (entrySub k c fn).length + ss.length := by
+    rw [← hss]; simp [counts, hfn, entrySub, abiEntry, ops]
   have hb : ∀ x ∈ ss, x < k ∧ x < W := by
-    rw [← hss]; cases h : mb.abi
-    · simp
-    · intro x hx
-      simp only [ite_true] at hx
-      rw [← saveList_abi (pl := pl) (bt := .main) (lf := lf) h hfn] at hx
-      exact hW ▸ save_bound hfn hx
+    rw [← hss]; intro x hx
+    rw [← saveList_abi (mb := mb) (pl := pl) (bt := .main) (lf := lf) hfn] at hx
+    exact hW ▸ save_bound hfn hx
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
   have hcode := hcm fn hfn
   rw [hsf.entry, selector_entry _ _ _ hcode, hss] at he
@@ -275,7 +256,7 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
   obtain ⟨hcs, hcr⟩ := codeAt_append _ _ _ _ hecode
   have h31 : 8 * W < 2 ^ 31 := by omega
   obtain ⟨m₂, L1, hmem, hw, hsp, hg2, hrip2⟩ := run_subSp (oracle := oracle) (cy := cy) (j := N - W)
-    (hW ▸ entrySub_cases k c mb fn) (by rw [hI.sp, Nat.sub_add_cancel (by omega)]) h31 hcs
+    (hW ▸ entrySub_cases k c fn) (by rw [hI.sp, Nat.sub_add_cancel (by omega)]) h31 hcs
     (by rw [hI.world]; rfl)
   have hregs : ∀ x, m₂.regs.gpr (loc k x) = 0 := fun x => by
     rw [hg2 _ (loc_ne_rsp k x)]
@@ -283,17 +264,17 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
   obtain ⟨m₃, hr3, hw3, hg3, hR3, -, hl3, -, hq3⟩ := run_saveStores (oracle := oracle) (lo := lo) (N := N) (j := N - W) ss m₂
     (fun x hx => by have := hb x hx; exact ⟨by omega, by omega⟩) hsp (by rw [hmem]; exact hI.region)
     (by rw [hw, hI.world]; rfl)
-  obtain ⟨hrun3, hF3, hwx3, hrip3, hall3⟩ := run_straight (oracle := oracle) (cy + (entrySub k c mb fn).length)
+  obtain ⟨hrun3, hF3, hwx3, hrip3, hall3⟩ := run_straight (oracle := oracle) (cy + (entrySub k c fn).length)
     (by rw [hmem]; exact hI.wx) (by rw [hrip2, hmem]; exact hcr)
     (fun i hi => by
       obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi; exact ⟨rfl, by simp [Instr.keepsSp, Instr.writes]⟩) hr3
   have hsp3 : m₃.regs.gpr .rsp = m₂.regs.gpr .rsp := by rw [hg3]
   have L1' : Sel.Leg (A := arch) linux oracle (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨
-      x.regs.gpr .rsp = m₃.regs.gpr .rsp) m₀ cy (entrySub k c mb fn).length m₂ :=
+      x.regs.gpr .rsp = m₃.regs.gpr .rsp) m₀ cy (entrySub k c fn).length m₂ :=
     L1.mono fun x hx => hx.imp (fun h => h.trans (by rw [hI.sp, Nat.sub_add_cancel (by omega)]))
       (fun h => h.trans (hsp3.trans hsp).symm)
   have L2 : Sel.Leg (A := arch) linux oracle (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨
-      x.regs.gpr .rsp = m₃.regs.gpr .rsp) m₂ (cy + (entrySub k c mb fn).length)
+      x.regs.gpr .rsp = m₃.regs.gpr .rsp) m₂ (cy + (entrySub k c fn).length)
       (ss.map fun x => Instr.store (slotMem x) (preg x)).length m₃ :=
     ⟨hrun3, hall3.mono fun x hx => Or.inr (hx.trans hsp3.symm)⟩
   have L := L1'.trans L2
@@ -312,7 +293,7 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
     simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry _ _ _ hcode, hss,
       seqSize_ops, List.flatMap_append, List.length_append, UInt64.ofNat_add, UInt64.add_assoc]
   · show Frames (conv k c mb pl .main lf) P A symTab lo N m₃.mem P.main Flat.Frame.zero [] (N - W) _ _
-    refine ⟨show N - W + fwX k c mb (calleeFn P P.main) = N by
+    refine ⟨show N - W + abiW k c (calleeFn P P.main) = N by
       rw [calleeFn_eq hfn, hW]; omega, fun x hx => ?_⟩
     rw [calleeFrame_eq hfn] at hx
     show (if x < k + c then m₃.regs.gpr (loc k x) else _) = 0
@@ -402,7 +383,6 @@ theorem pkgP_fits {pl : Plat} (hsel : select k c P mb pl = .ok A) {m₀ : State}
   have h47 := Flat.lower_memBytes47 hl
   have htop := hI.region.top
   rw [Sel.pkg_D, Sel.Conv.base]
-  simp only [conv_absData, ite_true]
   cases hD : symTab Sel.memSym with
   | none => simp only [Option.getD_none, UInt64.toNat_zero]; show _ < 2 ^ 64; omega
   | some D =>
