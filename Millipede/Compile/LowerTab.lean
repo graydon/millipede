@@ -52,11 +52,19 @@ structure CallKey where
   fr : Nat
   ret : List Operand
   words : Nat
+  /-- the callee returns its result through a hidden pointer, so its code is wrapped by `sretBody` -/
+  sret : Bool
 deriving DecidableEq
 
 deriving instance Hashable for Loc
 deriving instance Hashable for Tl
 deriving instance Hashable for CallKey
+
+/-- The code of the callee of key `k` around its lowered body: a callee that returns its result
+through a hidden pointer saves the pointer, which arrives in slot `FR`, below its parameters'
+`k.locs.length` words, and copies its result, the `k.n - k.d` bytes at `k.d`, through it. -/
+def CallKey.code (k : CallKey) (body : Stmt) : Stmt :=
+  if k.sret then sretBody k.locs.length (k.d - 8) k.d (k.n - k.d) body else body
 
 /-- The state of the table lowering: the functions made so far, the memo from keys to their
 indices, and the memo of `memNeedT` from callee names to the memory need of their bodies. -/
@@ -110,6 +118,13 @@ def callM (T : FnTable) (k : CallKey) (mb : FM String Nat) (b : LM) (args : List
       let r := addM st
       (.call r.1 args dst, { r.2 with memo := r.2.memo.insert k r.1 })
 
+/-- `sretBody` around a body lowered into the table form. -/
+def sretM (q save res size : Nat) (b : LM) : LM :=
+  seqM (emitM (.store .w64 (.slot BP) (UInt64.ofNat save) (.slot FR)))
+    (seqM (emitM (shiftDown FR q))
+      (seqM b (seqM (emitM (.load .w64 RA (.slot BP) (UInt64.ofNat save)))
+        (emitM (copyB (.slot BP) res (.slot RA) 0 size)))))
+
 /-- `memArm` with its rest lowered into the table form. -/
 def memArmM (sb : Bool) (p : Ty) (K b o n' : Nat) (rest : Loc → LM) : LM :=
   if sb then seqM (emitM (ldSlots (scalarWidth p.size) K (.slot b) o p.slotN)) (rest (.slot n' K p.slotN))
@@ -151,24 +166,28 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varType
     let q := slotsIn ρc
     seqM (emitM (.tick (.call (ctxWords ps + width r))))
       (seqM (emitM (argsPass body.wordParam args locs n 0))
-      (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
-      (if body.Conf (.word callee.firstFree) then
+      (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat (n + callerBytes body)))))
+      (if body.wordRet then
         seqM (callM T ⟨name, .word callee.firstFree, ρc, P + r.size, P,
               callee.firstFree + max r.slotN body.slotNeed, retSlots callee.firstFree r.slotN,
-              (callOps body.wordParam ps).length⟩ (memNeedT T body)
+              (callOpsB false ps).length, false⟩ (memNeedT T body)
             (lowerTA T body body.sbt (.word callee.firstFree) ⟨ρc, P + r.size, P⟩ q)
-            (callOps body.wordParam ps) (match tm with | .word k => k | _ => REXT))
+            (callOpsB false ps) (match tm with | .word k => k | _ => REXT))
           (emitM (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN))
       else
-        seqM (callM T ⟨name, .none, ρc, P + r.size, P, callee.firstFree + body.slotNeed, [],
-              (callOps body.wordParam ps).length⟩
-          (memNeedT T body)
-            (lowerTA T body body.sbt .none ⟨ρc, P + r.size, P⟩ q) (callOps body.wordParam ps) 0)
-          (emitM (match tm with
-           | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + P) r.slotN
-           | _ => copyM (n + P) d r.size)))))
+        seqM (emitM (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
+            (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d)))))
+          (seqM (callM T ⟨name, .none, ρc, P + r.size, P, callee.firstFree + max 1 body.slotNeed,
+                [.slot RA], (callOpsB true ps).length, true⟩
+              (memNeedT T body)
+              (sretM ps.length (P - 8) P r.size
+                (lowerTA T body body.sbt .none ⟨ρc, P + r.size, P⟩ q))
+              (callOpsB true ps) REXT)
+            (emitM (match tm with
+             | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
+             | _ => .skip))))))
   | _, _, .match_ (ε := ε) (α := α) s eE eO, an, tm, ⟨locs, n, d⟩, sρ =>
     let S := (Ty.result ε α).size
     let po := payloadOff (Data.shape (Except ε.carrier α.carrier))
@@ -256,7 +275,7 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varType
       (seqM (emitM (rargsPass (args.wp body) args (callConv body args) locs n))
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
       (seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
-            callee.firstFree + body.slotNeed, [], (callOps (args.wp body) ps).length⟩
+            callee.firstFree + body.slotNeed, [], (callOps (args.wp body) ps).length, false⟩
           (memNeedT T body)
           (lowerTA T body body.sbt (callTl r args) ⟨callee.paramLocs, P + r.size, P⟩ (slotsIn callee.paramLocs))
           (callOps (args.wp body) ps) 0)

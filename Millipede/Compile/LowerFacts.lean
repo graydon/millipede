@@ -107,12 +107,11 @@ theorem Tl.zero_not_mem_up (tm : Tl) : 0 ∉ tm.up.vars := by simp
 theorem Tl.succ_mem_up {tm : Tl} {i : Nat} : i + 1 ∈ tm.up.vars ↔ i ∈ tm.vars := by simp
 
 theorem slotsIn_paramLocs (wp : Nat → Bool) :
-    ∀ (ps : List Ty) (o j : Nat), slotsIn (paramLocs wp ps o j) = (paramWords wp ps j).length
+    ∀ (ps : List Ty) (o j : Nat), slotsIn (paramLocs wp ps o j) = ps.length
   | [], _, _ => rfl
   | _ :: ts, o, j => by
-    simp only [Flat.paramLocs, paramWords, slotsIn_cons, List.length_append,
-      slotsIn_paramLocs wp ts]
-    split <;> simp_all <;> omega
+    simp only [Flat.paramLocs, slotsIn_cons, slotsIn_paramLocs wp ts, List.length_cons]
+    split <;> simp [Loc.nw] <;> omega
 
 /-- A one-word scalar is 8 bytes, accessed as `w64`, or 1 byte, accessed as `w8`. -/
 theorem Ty.wordTy_size {t : Ty} (h : t.wordTy = true) :
@@ -222,7 +221,8 @@ theorem SlotsOk.paramLocs (wp : Nat → Bool) :
   | [], _, _ => trivial
   | _ :: ts, o, j => by
     simp only [Flat.paramLocs]
-    exact ⟨fun k hk => by split at hk <;> simp at hk; exact hk.symm, SlotsOk.paramLocs wp ts _ _⟩
+    exact ⟨fun k hk => by split at hk <;> rename_i hj <;> simp [hj] at hk ⊢ <;> exact hk.symm,
+      SlotsOk.paramLocs wp ts _ _⟩
 
 /-- A slot-resident parameter has one slot. -/
 theorem paramLocs_nw (wp : Nat → Bool) :
@@ -232,7 +232,7 @@ theorem paramLocs_nw (wp : Nat → Bool) :
   | _ :: ts, o, j, 0, _, h => by
     simp only [Flat.paramLocs, List.getD_cons_zero] at h ⊢; split at h
     · rename_i hj; simp [hj]
-    · simp at h
+    · rename_i hj; simp [hj, Loc.nw]
   | _ :: ts, o, j, i + 1, _, h => by
     simp only [Flat.paramLocs, List.getD_cons_succ] at h ⊢; exact paramLocs_nw wp ts _ _ i h
 

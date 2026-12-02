@@ -24,15 +24,15 @@ open Tab
 /-- The memo entry of key `k` at index `g` is right for the functions `fs`. -/
 def KeyOk (T : FnTable) (k : CallKey) (g : Nat) (fs : List Tab.Fn) : Prop :=
   ∀ f, T.get? k.name = some f →
-    (hoistS (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩) fs).2 = fs ∧
-    findFn ⟨k.name, k.fr, k.n + f.body.memNeed, (hoistS (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩) fs).1,
+    (hoistS (k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩)) fs).2 = fs ∧
+    findFn ⟨k.name, k.fr, k.n + f.body.memNeed, (hoistS (k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩)) fs).1,
       k.ret, k.words⟩ fs = some g
 
 theorem KeyOk.mono {T : FnTable} {k : CallKey} {g : Nat} {fs fs' : List Tab.Fn} (h : KeyOk T k g fs)
     (hp : fs <+: fs') : KeyOk T k g fs' := by
   intro f hf
   obtain ⟨h1, h2⟩ := h f hf
-  have hq : (hoistS (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩) fs).2 <+: fs' := by rw [h1]; exact hp
+  have hq : (hoistS (k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩)) fs).2 <+: fs' := by rw [h1]; exact hp
   rw [hoistS_ext _ hp hq]
   exact ⟨rfl, findFn_prefix _ h2 hp⟩
 
@@ -79,6 +79,10 @@ theorem while_sim {T : FnTable} {c : Operand} {a b : LM} {A B : Flat.Stmt} (ha :
   obtain ⟨b1, b2, b3⟩ := hb _ a3
   simp only [whileM, hoistS]
   rw [a1, b1, b2, a2]; exact ⟨rfl, rfl, b3⟩
+
+theorem sretM_sim {T : FnTable} {b : LM} {B : Flat.Stmt} (hb : Sim T b B) (q save res size : Nat) :
+    Sim T (sretM q save res size b) (sretBody q save res size B) :=
+  seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim hb (seq_sim (emit_sim _ _) (emit_sim _ _))))
 
 theorem if_sim {T : FnTable} {c : Prop} [Decidable c] {a b : LM} {A B : Flat.Stmt}
     (ha : c → Sim T a A) (hb : ¬c → Sim T b B) :
@@ -127,7 +131,7 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
     {B : Flat.Stmt} (hb : Sim T b B)
     (hm : FM.Spec (FM.NameR T fun f => f.body.memNeed) (FM.callee T k.name k.name mb) v)
     (hv : ∀ f, T.get? k.name = some f → f.body.memNeed = v)
-    (hB : ∀ f, T.get? k.name = some f → lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩ = B)
+    (hB : ∀ f, T.get? k.name = some f → k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩) = B)
     (args : List Operand) (hw : k.words = args.length) (dst : Nat) :
     Sim T (callM T k mb b args dst) (.call k.name k.fr (k.n + v) B k.ret args dst) := by
   intro st h
@@ -189,9 +193,16 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : T
       simp only [Exp.Coh, hf] at h
       subst h; exact (lowerMA_eq _ _ _ _ _).symm
     refine seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-      (if_sim (fun _ => seq_sim ?_ (emit_sim _ _)) (fun _ => seq_sim ?_ (emit_sim _ _)))))
-    · exact call_sim (ih hc _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ rfl _
-    · exact call_sim (ih hc _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ rfl _
+      (if_sim (fun _ => seq_sim ?_ (emit_sim _ _))
+        (fun _ => seq_sim (emit_sim _ _) (seq_sim ?_ (emit_sim _ _))))))
+    · exact call_sim (ih hc _ _ _ _) hm (coh_val hf)
+        (fun f hf => by simp only [CallKey.code, Bool.false_eq_true, ↓reduceIte]; exact hB _ _ _ _ f hf)
+        _ rfl _
+    · exact call_sim (sretM_sim (ih hc _ _ _ _) _ _ _ _) hm (coh_val hf)
+        (fun f hf => by
+          simp only [CallKey.code, ↓reduceIte, paramLocs_length, Nat.add_sub_cancel_left]
+          rw [hB _ _ _ _ f hf])
+        _ rfl _
   | match_ s eE eO ihE ihO =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]

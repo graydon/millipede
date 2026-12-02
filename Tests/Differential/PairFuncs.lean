@@ -17,7 +17,7 @@ pair borrow passes its fields on to another callee, and a shared pair borrow is 
 harness hashes the whole array afterwards, so a write that is lost or lands in the wrong element
 changes the result. Two more functions pass several `&mut` arguments on one root, one of which is
 written back through a `Slots` cell, and the last passes a whole struct of two words to a callee
-that takes it as the addresses of its two fields.
+that takes it as the addresses of its two fields. The final function passes an array by value.
 -/
 
 namespace Millipede.Tests.Differential
@@ -251,6 +251,29 @@ def refPTwoWhole (a : List UInt64) : UInt64 :=
   let n2 := W (W (n1 * 3) + v2)
   UInt64.ofNat (W (W (W ((v1 ^^^ n1) + W ((v2 ^^^ n2) * 3)) + W (v2 * 5)) + W (n2 * 7)))
 
+/-- A callee that takes an array by value and changes one element before it hashes the array. -/
+mp def pvBump (a : Arr UInt64 8) (d : UInt64) : UInt64 := do
+  let mut a := a
+  let i := d % 8
+  a[i.toUsize] := a[i.toUsize] +% d
+  hash8 a
+
+/-- An array passed by value to a callee after the caller changes one element, and hashed by the
+caller afterwards. The callee reads the changed element only when the caller copies the array's
+current value into the temporary whose address it passes. -/
+mp def pValArg (x y : UInt64) : UInt64 := do
+  let mut a := mkArr x y
+  a[2] := x +% 5
+  let r := pvBump a y
+  r +% hash8 a *% 3
+
+def refPValArg (a : List UInt64) : UInt64 :=
+  let (x, y) := toNat2 a
+  let l := (arrR x y).set 2 (W (x + 5))
+  let i := y % 8
+  let l' := (List.range 8).map fun t => if t = i then W (l[t]! + y) else l[t]!
+  UInt64.ofNat (W (hashR 7 l' + W (hashR 7 l * 3)))
+
 /-- The functions of this file, all of which `compile` accepts. -/
 def pairFuncs : List TestFn :=
   [tfm2 "pSwapRes" pSwapRes.exp (fun a => (pSwapRes a[0]! a[1]!).run) refPSwapRes,
@@ -262,7 +285,8 @@ def pairFuncs : List TestFn :=
    tfm2 "pBorrowShr" pBorrowShr.exp (fun a => (pBorrowShr a[0]! a[1]!).run) refPBorrowShr,
    tfm2 "sCellArgs" sCellArgs.exp (fun a => (sCellArgs a[0]! a[1]!).run) refSCellArgs,
    tfm2 "sTwoCells" sTwoCells.exp (fun a => (sTwoCells a[0]! a[1]!).run) refSTwoCells,
-   tfm2 "pTwoWhole" pTwoWhole.exp (fun a => (pTwoWhole a[0]! a[1]!).run) refPTwoWhole]
+   tfm2 "pTwoWhole" pTwoWhole.exp (fun a => (pTwoWhole a[0]! a[1]!).run) refPTwoWhole,
+   tfm2 "pValArg" pValArg.exp (fun a => (pValArg a[0]! a[1]!).run) refPValArg]
 
 -- The references agree with the functions on a few inputs; the generator checks the rest.
 #guard [(0, 0), (1, 2), (5, 3), (7, 11), (100, 9), (2 ^ 63, 3), (2 ^ 64 - 1, 2 ^ 64 - 1)].all

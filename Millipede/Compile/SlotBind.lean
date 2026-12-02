@@ -724,29 +724,31 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
        | _ => .seq (.bin pc.2.1 RT pc.2.2.1 pc.2.2.2)
           (.store (scalarWidth r.size) (.slot BP) (UInt64.ofNat d) (.slot RT))))
   | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ⟨locs, n, d⟩, _ =>
-    -- word parameters go in the callee's frame slots `FR, …, FR + q - 1`, the others in its region at
-    -- the watermark
+    -- every parameter is a word in the callee's frame slots, a pointer parameter's word the address
+    -- of its temporary at the watermark; a result that is not words goes through a result pointer
     let callee : CalleeFrame := callFrame body
     let q := slotsIn callee.paramLocs
     .seq (.tick (.call (ctxWords ps + width r)))
       (.seq (argsPass body.wordParam args locs n 0)
-      (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (if body.Conf (.word callee.firstFree) then
-        -- a result of slot-resident type is returned as words: the callee computes it into its
-        -- slots from `callee.firstFree`, and the return writes them to the destination slots, or to
-        -- the scratch slots from `REXT` before they are stored
+      (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat (n + callerBytes body))))
+      (if body.wordRet then
         .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.memBytes
-            (lowerMA body body.sbt (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q) (retSlots callee.firstFree r.slotN)
-            (callOps body.wordParam ps) (match tm with | .word k => k | _ => REXT))
+            (lowerMA body body.sbt (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q)
+            (retSlots callee.firstFree r.slotN)
+            (callOpsB false ps) (match tm with | .word k => k | _ => REXT))
           (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
       else
-        .seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
-            (lowerMA body body.sbt .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q) [] (callOps body.wordParam ps) 0)
+        .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
+            (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d))))
+          (.seq (.call name (callee.firstFree + max 1 body.slotNeed) callee.memBytes
+            (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
+              (lowerMA body body.sbt .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q))
+            [.slot RA] (callOpsB true ps) REXT)
           (match tm with
-           | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + callee.paramBytes) r.slotN
-           | _ => copyM (n + callee.paramBytes) d r.size))))
+           | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
+           | _ => .skip)))))
   | _, _, .ok (ε := ε) (α := α) a, _, tm, ⟨locs, _, d⟩, _ =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 1 tm locs d)
   | _, _, .err (ε := ε) (α := α) a, _, tm, ⟨locs, _, d⟩, _ =>

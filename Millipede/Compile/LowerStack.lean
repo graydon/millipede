@@ -214,7 +214,11 @@ theorem placeCheck_cb {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs
 @[simp] theorem argsPass_cb {varTypes : List Ty} {ps : List Ty} (wp : Nat → Bool) (args : Args varTypes ps)
     (locs : List Loc) (d j : Nat) : Stmt.callBytes frameModel (argsPass wp args locs d j) = 0 := by
   induction args generalizing d j <;> simp only [argsPass, Stmt.callBytes] <;> try split
-  all_goals simp_all
+  all_goals simp_all [Stmt.callBytes]
+
+@[simp] theorem shiftDown_cb : ∀ (k n : Nat), Stmt.callBytes frameModel (shiftDown k n) = 0
+  | _, 0 => rfl
+  | k, n + 1 => by simp [shiftDown, Stmt.callBytes, shiftDown_cb (k + 1) n]
 
 @[simp] theorem refArg_cb {varTypes : List Ty} {t : Ty} (c : Bool) (p : Place varTypes t) (locs : List Loc)
     (d : Nat) : Stmt.callBytes frameModel (refArg c p locs d) = 0 := by
@@ -291,27 +295,17 @@ theorem callee_frame_le {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
     have := body.slotNeed_le_slotWords
     simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
-/-- A callee's word parameters take at most the slots that Core charges its parameters. -/
-theorem slotsIn_paramLocs_le (wp : Nat → Bool) :
-    ∀ (ps : List Ty) (o j : Nat), (∀ i, wp (j + i) = true → (ps.getD i .unit).wordTy = true) →
-      slotsIn (paramLocs wp ps o j) ≤ ctxSlotW ps
-  | [], _, _, _ => by simp [paramLocs, slotsIn]
-  | t :: ts, o, j, h => by
-    have ih := slotsIn_paramLocs_le wp ts (o + t.size) (j + 1) fun i hi => by
-      have := h (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi)
-      simpa using this
-    simp only [paramLocs, slotsIn_cons, ctxSlotW_cons]
-    split
-    · rename_i hj
-      have ht := Ty.wordTy_slotTy (t := t) (by simpa using h 0 (by simpa using hj))
-      have := Ty.slotN_pos ht; have := slotN_le_slotW ht
-      simp; omega
-    · simp; omega
+/-- A callee's parameters take at most the slots that Core charges them: each is one word in a
+frame slot, and Core charges every parameter at least one. -/
+theorem paramSlotW_ge_length : ∀ ps : List Ty, ps.length ≤ paramSlotW ps
+  | [] => Nat.le_refl _
+  | t :: ts => by
+    have := paramSlotW_ge_length ts
+    simp only [List.length_cons, paramSlotW_cons, Ty.paramW]; omega
 
 theorem wordParams_le {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
-    slotsIn (paramLocs body.wordParam ps 0 0) ≤ ctxSlotW ps :=
-  slotsIn_paramLocs_le _ ps 0 0 fun i hi => by
-    simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at hi; exact hi.1.2
+    slotsIn (paramLocs body.wordParam ps 0 0) ≤ paramSlotW ps := by
+  rw [slotsIn_paramLocs]; exact paramSlotW_ge_length ps
 
 /-- A callee's frame, `FR` scratch slots, its word parameters and then its slot-resident binders, is
 within the slots that Core charges its activation. -/
@@ -367,6 +361,15 @@ theorem callee_frame_le_word {ps : List Ty} {t : Ty} (body : Exp [] ps t) {k : N
     have := slotN_le_slotW (body.slotTy_of_word hw); have := ctxSlotW_le_paramSlotW ps
     simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
+/-- A callee that returns its result through a hidden pointer declares one slot more than its
+parameters for the pointer's arrival, or its binders' slots if more, within Core's charge. -/
+theorem callee_frame_le_sret {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
+    frameModel.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max 1 body.slotNeed) ≤
+      frameModel.frame (frameWords (calleeWords body)) :=
+  frameModel.mono (by
+    have := body.slotNeed_le_slotWords; have := wordParams_le body
+    simp only [calleeWords, frameWords, FR, scratchWords]; omega)
+
 /-- The loop code of a large constructor makes no call. -/
 theorem mkCode?_callBytes {varTypes ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args varTypes ps}
     {locs : List Loc} {d W : Nat} {code : Stmt} (h : mkCode? c args locs d W = some code) :
@@ -396,15 +399,22 @@ theorem lowerM_callBytes {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
   case call => exact nomatch ‹FMem _ []›
   case callRef => exact nomatch ‹FMem _ []›
   case callB ps r _ body _ ih =>
-    have := callee_frame_le' frameModel body
-    have := ih .none (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps)
-    have := ih (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0)))
-      (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps)
+    -- the callee's frame is within Core's charge on both return paths
+    have := callee_frame_le_sret frameModel body
+    have := ih .none (callFrame body).paramLocs ((callFrame body).paramBytes + r.size)
+      (callFrame body).paramBytes
+    have := ih (.word (callFrame body).firstFree) (callFrame body).paramLocs
+      ((callFrame body).paramBytes + r.size) (callFrame body).paramBytes
     simp only [lowerM, Exp.stackBytes]; split
     · rename_i hw
-      have := callee_frame_le_word frameModel body hw
+      have := callee_frame_le_word frameModel body (k := FR) (by
+        simp only [Exp.wordRet, Bool.and_eq_true] at hw; exact hw.1)
+      simp only [hw, ↓reduceIte, slotsIn_paramLocs, Nat.add_zero] at *
       cases tm <;> simp [Stmt.callBytes] <;> omega
-    · cases tm <;> simp [Stmt.callBytes] <;> omega
+    · rename_i hw
+      simp only [Bool.not_eq_true] at hw
+      simp only [hw, Bool.false_eq_true, ↓reduceIte, slotsIn_paramLocs] at *
+      cases tm <;> simp [Stmt.callBytes, sretBody, shiftDown_cb] <;> omega
   case let_ s _ e₁ e₂ ih₁ ih₂ =>
     have h1 := ih₁ .none locs (n + s.size) n
     have h1' := ih₁ (.word (FR + slotsIn locs)) locs (n + s.size) n
@@ -642,10 +652,6 @@ theorem paramWords_below (wp : Nat → Bool) :
       · have := h 0 (by simpa using ‹wp j = true›); simp at hx; omega
       · simp at hx
 
-theorem callOps_length (wp : Nat → Bool) (ps : List Ty) :
-    (callOps wp ps).length = FR + slotsIn (paramLocs wp ps 0 0) := by
-  simp [callOps, slotsIn_paramLocs, FR]; omega
-
 section
 variable {m : Nat} (hm : FR ≤ m)
 include hm
@@ -833,18 +839,19 @@ theorem argsTo_within {varTypes : List Ty} {ps : List Ty} (args : Args varTypes 
       simp [argsTo, withinB, this, ih]
 
 theorem argsPass_within {varTypes : List Ty} {ps : List Ty} (wp : Nat → Bool) (args : Args varTypes ps)
-    {locs : List Loc} (hρ : SlotsBelow locs m) (d j : Nat)
-    (hwp : ∀ i, wp (j + i) = true → REXT + j + i < FR) :
+    {locs : List Loc} (hρ : SlotsBelow locs m) (d j : Nat) (hj : REXT + j + ps.length ≤ FR) :
     withinB (argsPass wp args locs d j) m = true := by
   induction args generalizing d j with
   | nil => rfl
   | cons a as ih =>
+    simp only [List.length_cons] at hj
     simp only [argsPass, withinB, Bool.and_eq_true]
-    refine ⟨?_, ih _ _ fun i hi => by
-      have := hwp (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi); omega⟩
+    refine ⟨?_, ih _ _ (by omega)⟩
     split
-    · exact atomWord_within hm _ hρ _ (by have := hwp 0 (by simpa using ‹wp j = true›); omega)
-    · exact atomTo_within hm _ hρ _
+    · exact atomWord_within hm _ hρ _ (by omega)
+    · simp only [withinB, Bool.and_eq_true, opsBelowB, List.all_cons, List.all_nil,
+        decide_eq_true_eq]
+      exact ⟨atomTo_within hm _ hρ _, by omega, by simp [regs_lt hm]⟩
 
 theorem refArg_within {varTypes : List Ty} {t : Ty} (c : Bool) (p : Place varTypes t) {locs : List Loc}
     (hρ : SlotsBelow locs m) (d : Nat) : withinB (refArg c p locs d) m = true := by
@@ -1123,34 +1130,69 @@ theorem within_let {s t : Ty} (e₁ : Exp [] varTypes s) (e₂ : Exp [] (s :: va
       ih₂ tm.up (.own n :: locs) (n + s.size) d m (by simp; omega)
         (hρ.cons fun k hk => by simp at hk) (by simpa using hw)]
 
+theorem shiftDown_within {m : Nat} : ∀ (n k : Nat), k + n < m → withinB (shiftDown k n) m = true
+  | 0, _, _ => rfl
+  | n + 1, k, h => by
+    simp only [shiftDown, withinB, opsBelowB, Bool.and_eq_true, List.all_cons, List.all_nil,
+      decide_eq_true_eq]
+    exact ⟨⟨by omega, by simp; omega⟩, shiftDown_within n (k + 1) (by omega)⟩
+
+theorem paramWords_true_below : ∀ (ps : List Ty) (j : Nat), REXT + j + ps.length ≤ FR →
+    ∀ x, Operand.slot x ∈ paramWords (fun _ => true) ps j → x < FR
+  | [], _, _, _, hx => by simp [paramWords] at hx
+  | _ :: ts, j, h, x, hx => by
+    simp only [paramWords, List.mem_append, ite_true, List.mem_singleton, List.length_cons] at hx h
+    rcases hx with hx | hx
+    · exact paramWords_true_below ts (j + 1) (by omega) x hx
+    · cases hx; omega
+
+theorem paramWords_true_len : ∀ (ps : List Ty) (j : Nat),
+    (paramWords (fun _ => true) ps j).length = ps.length
+  | [], _ => rfl
+  | _ :: ts, j => by simp [paramWords, paramWords_true_len ts (j + 1)]
+
+theorem callOpsB_below (rp : Bool) (ps : List Ty) {m : Nat} (hm : FR ≤ m)
+    (hq : REXT + ps.length ≤ FR) : opsBelowB (callOpsB rp ps) m = true := by
+  simp only [opsBelowB, callOpsB, List.all_cons, List.all_append, Bool.and_eq_true,
+    List.all_eq_true]
+  refine ⟨by simp [regs_lt hm], fun o ho => by rw [List.eq_of_mem_replicate ho], fun o ho => ?_,
+    fun o ho => ?_⟩
+  · split at ho
+    · simp only [List.mem_singleton] at ho; subst ho; simp [RRES, regs_lt hm]
+    · simp at ho
+  · cases o with
+    | slot x => have := paramWords_true_below ps 0 (by omega) x ho; simp; omega
+    | imm _ => rfl
+
+theorem callOpsB_length (rp : Bool) (ps : List Ty) :
+    (callOpsB rp ps).length = FR + (if rp then 1 else 0) + ps.length := by
+  simp only [callOpsB, List.length_cons, List.length_append, List.length_replicate,
+    paramWords_true_len]
+  split <;> simp [FR] <;> omega
+
 theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args varTypes ps)
+    (h6 : ps.length + (if body.wordRet then 0 else 1) + 1 ≤ ABIW)
     (ih : WithinAll body) : WithinAll (.callB name body args) := by
   intro tm locs n d m hm hρ hw
+  -- the caller's code: the arguments, the callee's base pointer and the result pointer
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
-  have hwp : ∀ i, body.wordParam (0 + i) = true → REXT + 0 + i < FR := fun i hi => by
-    simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true, decide_eq_true_eq] at hi
-    simp only [REXT, FR] at hi ⊢; omega
-  have hops : opsBelowB (callOps body.wordParam ps) m = true := by
-    simp only [opsBelowB, callOps, List.all_cons, List.all_append, Bool.and_eq_true,
-      List.all_eq_true]
-    refine ⟨by simp [regs_lt hm'], fun o ho => by rw [List.eq_of_mem_replicate ho], fun o ho => ?_⟩
-    cases o with
-    | slot x => have := paramWords_below _ _ _ hwp x ho; simp; omega
-    | imm _ => rfl
-  have hlen := callOps_length body.wordParam ps
-  have hq := wordParams_le body
-  have := ih .none (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps)
-    (FR + slotsIn (paramLocs body.wordParam ps 0 0) + body.slotNeed) (by omega)
-    (SlotsBelow.paramLocs _ _ (by omega)) (by simp)
+  have hq : REXT + ps.length ≤ FR := by simp only [REXT, FR, ABIW] at h6 ⊢; split at h6 <;> omega
+  have hq' := wordParams_le body
+  have hsl := slotsIn_paramLocs body.wordParam ps 0 0
   have := regs_lt hm'
-  have hA := argsPass_within hm' body.wordParam args hρ n 0 hwp
+  have hA := argsPass_within hm' body.wordParam args hρ n 0 (by omega)
+  have hops := fun rp => callOpsB_below rp ps hm' hq
+  have hlen := fun rp => callOpsB_length rp ps
   simp only [lowerM]
   split
-  · rename_i hwc
+  · -- the word path: the callee computes its result into slots and returns them
+    rename_i hwr
+    have hwc : body.Conf (.word FR) = true := by
+      simp only [Exp.wordRet, Bool.and_eq_true] at hwr; exact hwr.1
     have hts := body.slotTy_of_word hwc
     have hcap := Ty.slotN_le hts
-    have hW := ih (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0)))
-      (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps)
+    have hW := fun n d => ih (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0)))
+      (paramLocs body.wordParam ps 0 0) n d
       (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max r.slotN body.slotNeed) (by omega)
       (SlotsBelow.paramLocs _ _ (by omega)) (by simp [Tl.wk]; omega)
     have hrb : opsBelowB (retSlots (FR + slotsIn (paramLocs body.wordParam ps 0 0)) r.slotN)
@@ -1159,20 +1201,35 @@ theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
       intro j hj; simp only [Function.comp, decide_eq_true_eq]; omega
     have hrl : (retSlots (FR + slotsIn (paramLocs body.wordParam ps 0 0)) r.slotN).length =
         r.slotN := by simp [retSlots]
+    have h1 := hops false; have h2 := hlen false
+    simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at h2
     split <;> simp only [withinB, Bool.and_eq_true, decide_eq_true_eq, hrl] <;> and_intros
     all_goals first
-      | rfl | exact hW | exact hops | exact hA | exact this | exact hrb | omega
+      | rfl | exact hW _ _ | exact h1 | exact hA | exact hrb | omega
       | (simp only [Tl.wk] at hw; omega)
       | (exact stSlots_within _ BP _ (regs_lt hm').1 _ _ fun j hj => by
           simp only [REXT, FR, SLOT_CAP] at *; omega)
       | trivial
       | (simp only [REXT]; simp only [FR, SLOT_CAP] at hm' hcap; omega)
       | (simp [opsBelowB, regs_lt hm'] <;> omega)
-  · split <;> simp only [withinB, Bool.and_eq_true, decide_eq_true_eq] <;> and_intros
+      | (simp at h2 ⊢; omega)
+  · -- the result pointer: the callee saves it, shifts its parameters down, and copies through it
+    have hN := fun n d => ih .none (paramLocs body.wordParam ps 0 0) n d
+      (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max 1 body.slotNeed) (by omega)
+      (SlotsBelow.paramLocs _ _ (by omega)) (by simp)
+    have hS := shiftDown_within (m := FR + slotsIn (paramLocs body.wordParam ps 0 0) +
+      max 1 body.slotNeed) ps.length FR (by omega)
+    have h1 := hops true; have h2 := hlen true
+    simp only [↓reduceIte, FR] at h2 hsl
+    split <;> simp only [withinB, sretBody, Bool.and_eq_true, decide_eq_true_eq] <;> and_intros
     all_goals first
-      | rfl | exact hops | exact hA | exact this | omega
-      | exact copyB_within' hm' _ _ _ _ _ (by decide) (by decide)
-      | (simp [opsBelowB, regs_lt hm'] <;> omega)
+      | rfl | exact hA | exact hN _ _ | exact hS | exact h1 | omega
+      | exact copyB_within' (by omega) _ _ _ _ _ (by decide) (by decide)
+      | (simp [opsBelowB, BP, FR, RA]; omega)
+      | (simp [BP, RA]; done)
+      | exact Nat.le_trans (by decide : REXT + 1 ≤ FR) hm'
+      | (simp [regs_lt hm', RRES] <;> omega)
+      | (simp at h2 ⊢; omega)
       | (rename_i k; simp only [Tl.wk] at hw
          exact ldSlots_within _ BP _ (regs_lt hm').1 _ k fun j hj => by omega)
 
@@ -1558,7 +1615,7 @@ theorem lowerM_within {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (h :
   case let_ e₁ e₂ ih₁ ih₂ => exact within_let e₁ e₂ (ih₁ h.1) (ih₂ h.2)
   case ite c e₁ e₂ ih₁ ih₂ => exact within_ite c e₁ e₂ (ih₁ h.1) (ih₂ h.2)
   case prim p args => exact within_prim p args
-  case callB name body args ih => exact within_call name body args (ih h)
+  case callB name body args ih => exact within_call name body args (by simpa using h.2) (ih h.1)
   case ok a => exact within_ok a
   case err a => exact within_err a
   case match_ sc eE eO ihE ihO => exact within_match sc eE eO (ihE h.1) (ihO h.2)

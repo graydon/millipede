@@ -166,7 +166,9 @@ into the words that will be the callee's frame, then calls it. It writes only th
 callee's locations that are live at the callee's entry, since the callee writes the others before
 it reads them. The callee's return loads the returned words into registers and frees the frame,
 and the caller stores them into its own locations. x64 returns up to eight words in `rax`, `rcx`,
-`rdx`, `rsi`, `rdi`, `r8`, `r9` and `r10`. arm64 returns up to fourteen in `x0` to `x13`.
+`rdx`, `rsi`, `rdi`, `r8`, `r9` and `r10`. arm64 returns up to fourteen in `x0` to `x13`. The
+lowering returns at most two words this way and passes a larger result through a hidden result
+pointer.
 
 A register location is a frame slot that register allocation has placed in a machine register. The
 preserved ones are `rbx`, `rbp` and `r12` to `r14` on x64 and `x19` to `x28` on arm64, which
@@ -301,7 +303,7 @@ word parameters, so C calls a function of a module compiled for x64 through the 
 stub, `mpc_` followed by its name. The stub loads the address of the data region into that
 argument's register and jumps to the function, and a test links a C caller of such a stub with
 the module's objects. A function that returns more than two words, takes more than five word
-parameters or keeps a parameter in memory, such as an array passed by value, has no stub and is called only from Millipede code. Calls from C into a program
+parameters or takes a parameter that is not one word, such as an array passed by value, has no stub and is called only from Millipede code. Calls from C into a program
 compiled as a whole, calls into C and a driver option that writes relocatable objects are in
 [../roadmap.md](../roadmap.md).
 

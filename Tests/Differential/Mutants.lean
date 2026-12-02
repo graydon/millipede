@@ -26,7 +26,9 @@ The mutants act on three of the intermediate programs:
   first 64 bytes of its lender, which reads correctly and loses the writes. `copy-borrow` and
   `copy-ref` do this for a scoped borrow and a reference argument, slices included, and find each
   in the Flat code by its shape, which for a reference argument passed as an argument word is the
-  move of its address into a scratch slot before the call. `copy-loop-carried` copies the target of every store through the address register in a
+  move of its address into a scratch slot before the call. `copy-arg` drops the caller's copy of
+  an argument passed by value into its temporary, so the callee reads stale bytes; `aliasFor`
+  names `pValArg` of `PairFuncs.lean`. `copy-loop-carried` copies the target of every store through the address register in a
   loop body, and `ptr-pair-alias` makes the second address of a pair reference equal the first.
   Such a bug shows only when the caller reads the lender afterwards, so `aliasFor` lists the
   harnesses that must fail for each.
@@ -82,7 +84,7 @@ inductive Mutant where
   | none
   | flatEq | flatStoreOff | flatLoadWide | flatTrunc8 | flatZext8
   | ptrFieldOff | ptrDerefLoad | ptrReadOff | ptrWriteOff | ptrStoreAddr
-  | copyBorrow | copyRef
+  | copyBorrow | copyRef | copyArg
   | copyLoopCarried | ptrPairAlias
   | loopFillShort | loopCopyShort
   | slotReadOff | slotStale | slotBranch | slotCntStep | slotAccNext | slotReadNarrow
@@ -98,6 +100,7 @@ def Mutant.name : Mutant → String
   | .ptrFieldOff => "ptr-field-off" | .ptrDerefLoad => "ptr-deref-load"
   | .ptrReadOff => "ptr-read-off" | .ptrWriteOff => "ptr-write-off"
   | .ptrStoreAddr => "ptr-store-addr" | .copyBorrow => "copy-borrow" | .copyRef => "copy-ref"
+  | .copyArg => "copy-arg"
   | .copyLoopCarried => "copy-loop-carried" | .ptrPairAlias => "ptr-pair-alias"
   | .loopFillShort => "loop-fill-short" | .loopCopyShort => "loop-copy-short"
   | .slotReadOff => "slot-read-off" | .slotStale => "slot-stale" | .slotBranch => "slot-branch"
@@ -113,7 +116,7 @@ def Mutant.name : Mutant → String
 /-- All seeded bugs. -/
 def Mutant.all : List Mutant :=
   [.flatEq, .flatStoreOff, .flatLoadWide, .flatTrunc8, .flatZext8, .ptrFieldOff, .ptrDerefLoad, .ptrReadOff, .ptrWriteOff,
-   .ptrStoreAddr, .copyBorrow, .copyRef, .copyLoopCarried,
+   .ptrStoreAddr, .copyBorrow, .copyRef, .copyArg, .copyLoopCarried,
    .ptrPairAlias, .loopFillShort, .loopCopyShort, .slotReadOff, .slotStale, .slotBranch, .slotCntStep, .slotAccNext,
    .slotReadNarrow, .slotCarry, .slotCallRes, .slotArg, .slotTag, .slotAsgOff,
    .slotChunkNarrow, .slotStraddle, .linUlt,
@@ -124,7 +127,7 @@ def Mutant.all : List Mutant :=
 functions of `PtrFuncs.lean` and on the memory functions. -/
 def Mutant.isPtr : Mutant → Bool
   | .ptrFieldOff | .ptrDerefLoad | .ptrReadOff | .ptrWriteOff | .ptrStoreAddr => true
-  | .copyBorrow | .copyRef => true
+  | .copyBorrow | .copyRef | .copyArg => true
   | .copyLoopCarried | .ptrPairAlias => true
   | _ => false
 
@@ -243,6 +246,48 @@ where
         else s :: goList rest
       | _ => goLeaf s :: goList rest
 
+open Flat in
+/-- The effect of a caller that does not copy a by-value argument before a call. The caller copies
+such an argument into a temporary at `BP + d`, by stores to the base pointer, and then moves
+`BP + d` into an argument scratch slot before the call; the mutant drops those stores, so the
+callee reads whatever the temporary held before. -/
+partial def argNoCopyGo (s : Stmt) : Stmt :=
+  rebuild (goList [] (flatten s))
+where
+  goLeaf : Stmt → Stmt
+    | .ite c t e => .ite c (argNoCopyGo t) (argNoCopyGo e)
+    | .while pre c b => .while (argNoCopyGo pre) c (argNoCopyGo b)
+    | .call n fr mem b ret args dst => .call n fr mem (argNoCopyGo b) ret args dst
+    | s => s
+  -- the statements continue, through straight-line code only, to a call of any result kind
+  toCall : List Stmt → Bool
+    | .bin .add x (.slot b) (.imm _) :: .call _ _ _ _ _ (.slot y :: _) _ :: _ =>
+      x == Flat.RX && b == Flat.BP && y == Flat.RX
+    | .tick _ :: _ | .ite .. :: _ | .while .. :: _ | .call .. :: _ | .ext .. :: _ => false
+    | _ :: rest => toCall rest
+    | [] => false
+  -- a statement of an argument copy: a load into `RT`, a store to the base pointer, or the `skip`
+  -- that ends a copy
+  isCopy : Stmt → Bool
+    | .skip => true
+    | .load _ x _ _ => x == Flat.RT
+    | .store _ (.slot b) _ _ => b == Flat.BP
+    | _ => false
+  -- the copy statements just seen, latest first, are kept until it is known what follows them
+  flush (run : List Stmt) (drop : Bool) : List Stmt :=
+    run.reverse.filter fun
+      | .store .. => !drop
+      | _ => true
+  goList (run : List Stmt) : List Stmt → List Stmt
+    | [] => flush run false
+    | s :: rest =>
+      if isCopy s then goList (s :: run) rest
+      else match s with
+        | .bin .add x (.slot b) (.imm _) =>
+          let arg := b == Flat.BP && Flat.REXT ≤ x && x < Flat.FR && toCall rest
+          flush run arg ++ s :: goList [] rest
+        | _ => flush run false ++ goLeaf s :: goList [] rest
+
 /-- The harnesses that must fail under a copy mutant. Each reads the lender after the borrow or the
 callee whose writes the mutant loses. -/
 def aliasFor : Mutant → List String
@@ -259,6 +304,7 @@ def aliasFor : Mutant → List String
       "iPairRev", "iSlotLoop", "iRoot"]
   | .ptrPairAlias => ["pSwapArg", "pBumpArg", "pSumArg", "pBorrowFields", "pBorrowShr",
       "iPairPass", "iPairRev", "svSort", "svRev"]
+  | .copyArg => ["pValArg"]
   | .loopFillShort => ["bFill"]
   | .loopCopyShort => ["bCopy"]
   | .linShareName => ["shTop"]
@@ -529,6 +575,7 @@ def Mutant.flat (m : Mutant) (M : Nat) (s : Flat.Stmt) : Flat.Stmt :=
         else .store .w64 (.slot a) off (.slot b)
       | s => s) s
   | .copyBorrow | .copyRef => copyGo m M s
+  | .copyArg => argNoCopyGo s
   | .copyLoopCarried => loopCopyGo M 0 s
   | .loopFillShort => loopShortGo true s
   | .loopCopyShort => loopShortGo false s

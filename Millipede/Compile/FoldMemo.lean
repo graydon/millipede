@@ -135,8 +135,9 @@ namespace Flat
 def memNeedT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String Nat
   | _, _, .let_ (s := s) e₁ e₂ => FM.bind2 (fun x y => s.size + max x y) (memNeedT T e₁) (memNeedT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 max (memNeedT T e₁) (memNeedT T e₂)
-  | _, _, .callB (ps := ps) (r := r) name body _ =>
-    FM.map (ctxSize ps + r.size + ·) (FM.callee T name name (memNeedT T body))
+  | _, _, .callB (r := r) name body _ =>
+    FM.map (fun x => callerBytes body + ((callFrame body).paramBytes + r.size + x))
+      (FM.callee T name name (memNeedT T body))
   | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
     FM.bind2 (fun x y => (Ty.result ε α).size + max (ε.size + x) (α.size + y)) (memNeedT T eE)
       (memNeedT T eO)
@@ -324,7 +325,8 @@ callee's base pointer that the callee and its own callees use. -/
 def Exp.SiteVals (val : String → Nat) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
   | _, _, .let_ e₁ e₂ => e₁.SiteVals val ∧ e₂.SiteVals val
   | _, _, .ite _ e₁ e₂ => e₁.SiteVals val ∧ e₂.SiteVals val
-  | _, _, .callB (ps := ps) (r := r) name body _ => val name = Flat.ctxSize ps + r.size + body.memNeed
+  | _, _, .callB (r := r) name body _ =>
+    val name = Flat.callerBytes body + ((Flat.callFrame body).paramBytes + r.size + body.memNeed)
   | _, _, .match_ _ eE eO => eE.SiteVals val ∧ eO.SiteVals val
   | _, _, .extMut _ _ k => k.SiteVals val
   | _, _, .assign _ _ k => k.SiteVals val

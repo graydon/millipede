@@ -131,9 +131,10 @@ def Exp.slotWords : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t 
     s.slotW + max (1 + max (max 1 c.slotWords) (max s.slotW body.slotWords)) k.slotWords
 
 /-- The word slots of the frame of a callee with parameters `ps`, result `r` and body `body`:
-the slots of its parameters, and its small result or its binders, whichever needs more. -/
+the slots of its parameters, and then its small result or its binders, whichever needs more, and
+at least one slot, which holds the address of a result returned in memory when it arrives. -/
 def calleeWords {ps : List Ty} {r : Ty} (body : Exp fnSigs ps r) : Nat :=
-  paramSlotW ps + max r.slotW body.slotWords
+  paramSlotW ps + max 1 (max r.slotW body.slotWords)
 
 /-! ## Stack -/
 
@@ -253,15 +254,16 @@ def Exp.footprint : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t 
 
 /-- The bytes of an activation's own data block when `e` runs: the memory-resident locals and the
 temporaries of its calls, along the worst path, with no callee's body counted. A call counts the
-copies of its arguments and its result, and a borrow counts the 16 bytes that hold one or two
-addresses. Each activation's stack block holds its own data, so a callee's data is counted by the
+copies of its arguments and its result, and the callee's entry block, which holds a word for each
+parameter, a word for the address of its result and the result itself. A borrow counts the 16
+bytes that hold one or two addresses. Each activation's stack block holds its own data, so a callee's data is counted by the
 stack measure `Exp.ownStackBytes` instead. -/
 def Exp.ownData : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ (s := s) e₁ e₂ => s.size + max e₁.ownData e₂.ownData
   | _, _, .ite _ e₁ e₂ => max e₁.ownData e₂.ownData
   | _, _, .prim _ _ => 0
-  | _, _, .callB (ps := ps) (r := r) _ _ _ => ctxBytes ps + r.size
+  | _, _, .callB (ps := ps) (r := r) _ _ _ => ctxBytes ps + r.size + (8 * ps.length + 8 + r.size)
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
   | _, _, .match_ (ε := ε) (α := α) _ eE eO =>

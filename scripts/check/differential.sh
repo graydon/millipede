@@ -24,7 +24,8 @@
 #    patch.
 #  * Pipeline mutants (Tests/Differential/Mutants.lean). The pipeline is run pass by pass with a
 #    mutation of the Flat, Lin or Asm program between two passes, and the memory functions must
-#    fail for each mutant. The mutants are seed pointer bugs, copies instead of pointers, a loop
+#    fail for each mutant. The mutants are seed pointer bugs, copies instead of pointers, a caller
+#    that skips the copy of an argument passed by value, a loop
 #    that updates a copy of its carried binder, a pair borrow whose second pointer aliases the
 #    first, and bugs in slot-resident values, including multi-word ones. A copy mutant (a
 #    borrow, a reference argument, a scoped slice borrow or a slice argument that points at a copy

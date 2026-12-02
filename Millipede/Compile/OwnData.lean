@@ -15,18 +15,16 @@ the callees' frames and own data on the stack, `Exp.ownStackBytes`.
 ## Theorem map
 
 `Exp.memNeed_le_ownData` says that the region need of a term is at most its own data plus the
-callees' stack with own data, for every frame model. It rests on `ctxSize_eq_ctxBytes`,
-`RArgs.frame_le_bytes` (a reference parameter takes at most 16 bytes) and `Place.slotW_le`.
+callees' stack with own data, for every frame model. It rests on `tempBytes_add_ptrFrame` (a
+plain call's temporaries and its callee's parameter block take at most the parameters' bytes and a
+word each), `RArgs.frame_le_bytes` (a reference parameter takes at most 16 bytes) and
+`Place.slotW_le`.
 -/
 
 namespace Millipede
 
 open Flat
 
-/-- The lowering's size of a context is the footprint's. -/
-theorem ctxSize_eq_ctxBytes : ∀ ps : List Ty, ctxSize ps = ctxBytes ps
-  | [] => rfl
-  | t :: ts => by simp only [ctxSize, ctxBytes, ctxSize_eq_ctxBytes ts]
 
 /-- The parameters of a reference call take at most their footprint in the callee's region, in
 every convention, because a reference parameter takes 8 or 16 bytes. -/
@@ -46,6 +44,15 @@ theorem RArgs.frame_le_bytes {varTypes : List Ty} :
 theorem Place.slotW_le {varTypes : List Ty} {t : Ty} (p : Place varTypes t) : p.slotW ≤ 16 := by
   unfold Place.slotW; split <;> omega
 
+/-- A plain call's temporaries in its caller and its callee's parameter block together take at
+most the parameters' bytes and one word for each parameter. -/
+theorem tempBytes_add_ptrFrame (wp : Nat → Bool) :
+    ∀ (ps : List Ty) (j : Nat), tempBytes wp ps j + ptrFrame wp ps j ≤ ctxBytes ps + 8 * ps.length
+  | [], _ => Nat.le_refl _
+  | t :: ts, j => by
+    have := tempBytes_add_ptrFrame wp ts (j + 1)
+    simp only [tempBytes, ptrFrame, ctxBytes, List.length_cons]; split <;> omega
+
 /-- The lowering's region need of a term is at most the term's own data plus the stack its callees
 take with their frames and own data, for every frame model. Each case of `Exp.memNeed` matches the
 same case of `Exp.ownData`, except that a call's callee need moves to `Exp.ownStackBytes`. -/
@@ -56,8 +63,9 @@ theorem Exp.memNeed_le_ownData (frameModel : FrameModel) :
   induction e with
   | call m _ => nomatch m
   | callRef m _ _ _ => nomatch m
-  | callB _ body _ =>
-    simp only [Exp.memNeed, Exp.ownData, Exp.ownStackBytes, ctxSize_eq_ctxBytes]; omega
+  | @callB _ ps _ _ body _ =>
+    have := tempBytes_add_ptrFrame body.wordParam ps 0
+    simp only [Exp.memNeed, Exp.ownData, Exp.ownStackBytes]; split <;> omega
   | callRefB _ _ body args k _ ihk =>
     have := args.frame_le_bytes (callConv body args)
     simp only [Exp.memNeed, Exp.ownData, Exp.ownStackBytes]; omega

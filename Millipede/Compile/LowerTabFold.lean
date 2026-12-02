@@ -23,7 +23,9 @@ namespace Flat
 def memOkT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String Bool
   | _, _, .let_ e₁ e₂ => FM.bind2 (· && ·) (memOkT T e₁) (memOkT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 (· && ·) (memOkT T e₁) (memOkT T e₂)
-  | _, _, .callB name body _ => FM.callee T name name (memOkT T body)
+  | _, _, .callB (ps := ps) name body _ =>
+    FM.map (fun x => x && decide (ps.length + (if body.wordRet then 0 else 1) + 1 ≤ ABIW))
+      (FM.callee T name name (memOkT T body))
   | _, _, .match_ _ eE eO => FM.bind2 (· && ·) (memOkT T eE) (memOkT T eO)
   | _, _, .extMut sig args k =>
     FM.map (fun x => sig.mutOk args && args.memOk && decide (args.wordCount ≤ FR - REXT) && x)

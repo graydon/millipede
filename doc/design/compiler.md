@@ -111,6 +111,17 @@ each place in that form, so the key of a callee does not depend on the places it
 the callee is lowered once. A slice is passed as the address of its first element and its length
 as a separate word.
 
+A parameter passed by value is one argument word, as in C. A one-word scalar that the callee never
+addresses is passed as its value, and any other value, such as a structure or an array, is copied
+by the caller into a temporary of the caller's own memory and passed as the temporary's address,
+so the callee reads the copy and the caller's variable is not shared with it. A result of at most
+two words that the callee can compute into frame slots is returned in registers. Any other result
+goes through a hidden result pointer, the address of the caller's destination, which the caller
+passes as the first argument word and the callee returns as its result word. The callee computes
+such a result in its own memory and copies it through the pointer when it returns. A call that
+needs more than six argument words, counting its parameters, the result pointer and the region
+base, is refused.
+
 A program can also be compiled module by module. Each Lean module that declares functions of the
 program becomes a module unit, and its backend compile reads only the signatures of the functions
 it calls in other modules. A signature holds the number of words returned, the frames before and

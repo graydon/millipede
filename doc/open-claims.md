@@ -97,6 +97,8 @@ with what blocks them.
 
 `compile` refuses each of the following with an error that names it, so `compile_sound` is not
 affected.
+- A call that needs more than six argument words, counting its parameters, a hidden result
+  pointer and the region base, is refused, as the lowering never passes arguments on the stack.
 - A reference to a pair of elements is refused when it is used other than through its fields.
 - A `&mut` borrow body or reference callee is refused when it does not hand back its references
   in place, which only Core terms written by hand can do.
@@ -127,6 +129,10 @@ each arena value.
 ## Not built
 
 Each of the following is described in the design or a plan and does not exist in the code.
+
+A callee that returns through a hidden result pointer computes the result in its own memory and
+copies it through the pointer when it returns, where the plan has it compute the result straight
+into the caller's destination.
 
 The arm64, RV64, Windows and macOS backends are out of the default build and gate: their
 soundness theorems, proofs, tests and gate stages are in the library `MillipedeOther`, which

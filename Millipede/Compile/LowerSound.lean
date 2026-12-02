@@ -40,7 +40,7 @@ method is described in doc/design/compiler.md.
 namespace Millipede.Flat
 
 /-- The calls of the term fit the run setting `run`'s hooks. A by-value call whose Flat callee
-`run` hooks has a hook that answers for the callee's body (`HookSound`), and a call whose callee
+`run` hooks has a hook that answers for the callee's body (`CalleeHook`), and a call whose callee
 runs as code has a body whose calls fit in turn. No callee of a call with reference arguments is
 hooked. A closed run, which hooks nothing, fits every term (`Exp.hookOk_of_unhooked`). -/
 def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
@@ -49,7 +49,7 @@ def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t
   | _, _, .match_ _ eE eO => eE.HookOk run ∧ eO.HookOk run
   | _, _, .extMut _ _ k => k.HookOk run
   | _, _, .callB name body _ =>
-    CalleeOk run (calleeOf name body) (body.HookOk run) (HookSound run body (calleeTm body) (calleeRetOps body))
+    CalleeOk run (calleeOf name body) (body.HookOk run) (CalleeHook run body)
   | _, _, .put _ _ _ k => k.HookOk run
   | _, _, .take (dflt := _) _ _ k => k.HookOk run
   | _, _, .borrowShr _ body k => body.HookOk run ∧ k.HookOk run
@@ -96,7 +96,9 @@ theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [
     rcases Bool.or_eq_true _ _ ▸ hp.1.1.1 with hs | hh
     · exact msound_extMut sig args k hs hp.1.1.2 hp.1.2 (ih hp.2 hk)
     · exact msound_extHi sig args k (Bool.and_eq_true _ _ ▸ hh).1 hp.1.1.2 hp.1.2 (ih hp.2 hk)
-  | callB name body args ih => exact msound_call name body args (hk.map (ih hp))
+  | callB name body args ih =>
+    simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
+    exact msound_call name body args (hk.map (ih hp.1)) hp.2
   | mk c args => exact msound_mk c args
   | read p => cases p <;> first | exact msound_read_pair2 _ _ _ hp | exact msound_read _ hp
   | put p i a k ih =>
