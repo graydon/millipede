@@ -289,7 +289,7 @@ theorem Run.x64_block (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     have := (List.getElem?_eq_some_iff.1 hf).1; have := F.lengths.2.2.1; simp only [Src.len]; omega
   have H := R.callAgree Q0 hs ho hp hf
   have hw := F.wf_p hf
-  refine selFn_ren n (fun pc x hx => ?_) ?_ rfl ?_ h
+  refine selFn_ren n (fun pc x hx => ?_) ?_ rfl ?_ h (fun _ si => by cases si <;> rfl)
   · refine x64_selInstr_ren _ _ _ H n hx pc (fun g a d hc => ?_) ?_ (fun _ => by simp)
     · exact R.fwd_callee hs ho hp (by have := wfFn_call hw hc; omega)
     · exact fwd_data out hs hj pc

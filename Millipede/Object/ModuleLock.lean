@@ -138,14 +138,16 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
   guard : T.guard = true
   mem : out.mem = s.top.map (·.2.2)
   noC : noCCalls ps.p = true
+  /-- no function has a data block -/
+  noData : noData ps.p = true
   noBase : noBases (s.fns.map Lin.linFn) = true
   /-- the module records the target and options it was compiled under -/
   opts : out.opts = T.opts
 
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps := by
-  obtain ⟨imps, ps, hi, hp, rfl, he, hm, hg, hmem, hc, hb, hopts⟩ := compile_ok h
-  exact ⟨ps, ⟨hp, he, importSigs_length hi, importSigs_names hi, hm, hg, hmem, hc, hb, hopts⟩⟩
+  obtain ⟨imps, ps, hi, hp, rfl, he, hm, hg, hmem, hc, hd, hb, hopts⟩ := compile_ok h
+  exact ⟨ps, ⟨hp, he, importSigs_length hi, importSigs_names hi, hm, hg, hmem, hc, hd, hb, hopts⟩⟩
 
 /-- The facts of a module's passes that the checks of the program read. -/
 structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
@@ -389,7 +391,7 @@ theorem Run.of_compileAll {T : Tgt} {o : Compile.Options} {srcs : List Src} {out
     fun m s out g sg hs ho hg => ?_⟩
   obtain ⟨out', ho', hco⟩ := hm m s hs
   rw [ho] at ho'; cases ho'
-  obtain ⟨imps, ps, hi, -, rfl, -, -, -, -, -, -, -⟩ := compile_ok hco
+  obtain ⟨imps, ps, hi, -, rfl, -, -, -, -, -, -, -, -⟩ := compile_ok hco
   obtain ⟨n, hn, hsig⟩ := importSigs_get hi hg
   have hA := hO.agree m (by have := (List.getElem?_eq_some_iff.1 hs).1; omega) n
   rcases hA with ⟨-, h0⟩ | ⟨G, h1, h2, h3⟩

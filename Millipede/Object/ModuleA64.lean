@@ -236,7 +236,7 @@ theorem Run.a64_block (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     have := (List.getElem?_eq_some_iff.1 hf).1; have := F.lengths.2.2.1; simp only [Src.len]; omega
   have H := R.callAgree Q0 hs ho hp hf
   have hw := F.wf_p hf
-  refine selFn_ren n (fun pc x hx => ?_) ?_ rfl ?_ h
+  refine selFn_ren n (fun pc x hx => ?_) ?_ rfl ?_ h (fun _ _ => rfl)
   · refine a64_selInstr_ren _ _ _ H (R.a64_far Q0) n hx pc (fun g a d hc => ?_) ?_ (by simp)
     · exact R.fwd_callee hs ho hp (by have := wfFn_call hw hc; omega)
     · exact fwd_data out hs hj pc
@@ -353,7 +353,7 @@ theorem a64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
     fun i fn r hki hf hr => by
       have hi := (List.getElem?_eq_some_iff.1 hf).1
       have Hc := callAgree_keepOnly hk hki hf
-      refine selFn_ren fn.name (fun pc x hx => ?_) ?_ rfl (hρ.1 i hki hi).1 hr
+      refine selFn_ren fn.name (fun pc x hx => ?_) ?_ rfl (hρ.1 i hki hi).1 hr (fun _ _ => rfl)
       · have := a64_selInstr_ren k c mb Hc hfar' fn.name hx pc (symRen := symRen) (symRen' := symRen')
           (fun g a d hg => (hρ.1 g (keep_call hk hki hf hg).2.1 (keep_call hk hki hf hg).2.2).1)
           ((hρ.1 i hki hi).2 pc) (fun _ => hρ.2)

@@ -57,12 +57,15 @@ def selCode (P : Lin.Prog) (i : Nat) (fn : Lin.Fn) :
     let (bs, ds) ← selCode P i fn (pc + 1) rest
     pure (b :: bs, d ++ ds)
 
-/-- Selects function number `i`. -/
+/-- Selects function number `i`. A function with code must select to code of positive size, so
+that its address is its own and no other function's. -/
 def selFn (P : Lin.Prog) (i : Nat) (fn : Lin.Fn) :
     Except String (Asm.Fn A × List (String × List UInt8)) :=
   if D.fnOk fn then do
     let (bs, ds) ← selCode D P i fn 0 fn.code
-    pure (⟨fnSym i, D.entry fn, bs⟩, ds)
+    if fn.code.isEmpty || 0 < Asm.seqSize A (D.entry fn ++ bs.flatten) then
+      pure (⟨fnSym i, D.entry fn, bs⟩, ds)
+    else .error ("select: no instructions for " ++ fn.name)
   else .error ("select: frame or return too large in " ++ fn.name)
 
 /-- Selects the functions from number `i` on, by structural recursion on the list. -/
@@ -149,6 +152,8 @@ structure SelFn (P : Lin.Prog) (i : Nat) (fn : Lin.Fn) (f : Asm.Fn A)
   name : f.name = fnSym i
   entry : f.entry = D.entry fn
   code : ∃ d, selCode D P i fn 0 fn.code = .ok (f.blocks, d) ∧ ∀ x ∈ d, x ∈ ds
+  /-- a function with code has code of positive size -/
+  size : fn.code ≠ [] → 0 < Asm.seqSize A f.code
 
 theorem selFns_spec : ∀ (fs : List Lin.Fn) (i0 : Nat) (afs : List (Asm.Fn A))
     (ds : List (String × List UInt8)), selFns D P i0 fs = .ok (afs, ds) →
@@ -179,16 +184,20 @@ theorem selFns_spec : ∀ (fs : List Lin.Fn) (i0 : Nat) (afs : List (Asm.Fn A))
             · cases hp
             · rename_i r hr
               obtain ⟨bs, d'⟩ := r
-              cases hp
-              exact ⟨_, rfl, ⟨hok, by simp, rfl, ⟨d', by simpa using hr,
-                fun x hx => List.mem_append_left _ hx⟩⟩⟩
+              split at hp
+              · rename_i hsz
+                cases hp
+                exact ⟨_, rfl, ⟨hok, by simp, rfl, ⟨d', by simpa using hr,
+                  fun x hx => List.mem_append_left _ hx⟩, fun hc => by
+                    simpa [hc, Asm.Fn.code] using hsz⟩⟩
+              · cases hp
           · cases hp
         | succ k =>
           obtain ⟨f', h1, h2⟩ := hk k fn' (by simpa using hk')
           refine ⟨f', by simpa using h1, ?_⟩
           rw [show i0 + (k + 1) = i0 + 1 + k by omega]
           exact ⟨h2.ok, h2.name, h2.entry, h2.code.elim fun d' ⟨hc, hd⟩ =>
-            ⟨d', hc, fun x hx => List.mem_append_right _ (hd x hx)⟩⟩
+            ⟨d', hc, fun x hx => List.mem_append_right _ (hd x hx)⟩, h2.size⟩
 
 /-- `select` keeps `main` and its index, and produces one Asm function for each Lin function,
 as `SelFn` describes, followed by the selector's extra functions. -/

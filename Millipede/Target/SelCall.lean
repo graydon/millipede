@@ -26,10 +26,10 @@ result stores are addressable. The laws say what each piece does to the machine 
 saying how, so a pushed return address and one in a link register both fit, and the transfers are
 stated as machine runs of code placed in memory.
 
-From the laws, this module proves once for every ISA that a call block followed by the callee's
-entry re-establishes the relation with the callee's activation (`CallOps.Laws.sim_call`), and that
+From the laws, this module proves once for every ISA what a call block and the callee's entry do
+to the machine (`CallOps.Laws.run_callOps`, `CallOps.Laws.run_callEntry`), and that
 a return block followed by the caller's moves of the returned words re-establishes it with the
-caller's activation, up to the caller-saved locations the call destroys (`CallOps.Laws.sim_ret`).
+caller's activation (`CallOps.Laws.run_retBlock`).
 -/
 
 namespace Millipede.Sel
@@ -495,12 +495,14 @@ theorem Laws.run_argReg (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
           hmv ((hC y rfl (by omega) hyc).trans (hO.get_preg hM hyc hy))
       · have hyW := slot_lt_frameW (k := C.k) (c := C.c) hy (by omega)
         have hroom := hM.room; rw [hL.fw_eq] at hroom
+        have hd0 : fn.dataW = 0 := by simp [Lin.Fn.dataW, hL.fnOk_data fn hok]
         obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := hL.run_ldF (oracle := oracle) (x := y - C.c)
           (r := O.preg x) hok (by omega) (hS.sp.trans hM.sp) hM.ok (by omega) (hS.hmem ▸ hS.region)
           hS.halted hS.ok hd
         refine ⟨t', by simpa [argReg, hyk, hyc] using h1, h2, h3, h4, h5, ?_, h7⟩
         have hl := hM.locs y hy
         rw [ite_eq_right hyc] at hl
+        rw [hd0, Nat.add_zero] at hl
         rw [h6, hS.hmem, hS.slots _ (by omega) (by omega), show j + (y - C.c) = j + y - C.c by omega,
           hl]; rfl
 
@@ -1083,7 +1085,7 @@ theorem Laws.run_callEntry (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt
     (hF₂.wxorx hwx₁) (hw₂ ▸ hh₁)
   have L : Leg abi oracle (SpFrom lo N j') m cy
       ((CO.callOps C.k C.c gf.frame args keep ent).length + 1 + (CO.entry (C.lra gf) W).length) t₃ :=
-    (Leg.trans ⟨hrunA, hallA.mono fun x hx => ⟨j, by omega, hjN, hx.trans hM.sp⟩⟩ L₂).trans L₃
+    (Leg.trans (Leg.of_run hrunA (hallA.mono fun x hx => ⟨j, by omega, hjN, hx.trans hM.sp⟩)) L₂).trans L₃
   have hFm : Memory.Frame m.mem t₃.mem := hF₀₂.trans hF₃
   have hwd : ∀ q, q < N → q ≠ j' + W → word t₃.mem lo q = word t.mem lo q := fun q hq hne => by
     rw [hq₃ q hq hne, hq₂ q hq hne]
@@ -1092,105 +1094,6 @@ theorem Laws.run_callEntry (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt
   exact ⟨t₃, L, hFm, by rw [hw₃, hw₂, hCS.stored.world], hCS.stored.low.trans (hlow₂.trans hlow₃), hR₃,
     hpc₃, hsp₃, hra₃, hB₃, hwd, hkr⟩
 
-
-/-- The case `call g args d`. The call block and the callee's entry run from a related state to
-the callee's first label, related to the Lin state after the call up to the locations that the
-call does not keep. -/
-theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
-    (hsel : select D P = .ok AP) (hwf : P.Wf) (hB : C.need P ≤ 8 * N) :
-    StepOkAt abi C P AP symTab lo N (C.flex P) cnt fun i => ∃ g args d, i = .call g args d ∧ HasCode P g := by
-  intro oracle costModel s s' m cy fn f a j ins _ hM hi ⟨g, args, d, he, hcg⟩ hs
-  subst he
-  obtain ⟨rfl, -⟩ := step_getD hM hi hs
-  obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
-  obtain ⟨hg, hargs, gf, hgf, hal, hdr⟩ := hC.wf
-  obtain ⟨dd, hsi, _⟩ := hC.instr
-  rw [hL.sel_call, hgf] at hsi
-  simp only [callBlock, ite_eq_left hal] at hsi
-  split at hsi
-  rotate_left
-  · cases hsi
-  rename_i rw hsome hrw
-  obtain ⟨mvs, hseq⟩ := Option.isSome_iff_exists.1 hsome
-  simp only [Except.ok.injEq, Prod.mk.injEq] at hsi
-  obtain ⟨rfl, rfl⟩ := hsi
-  obtain ⟨_, _, _, hk', -⟩ := select_spec hsel
-  obtain ⟨fg, hfg, hsfg⟩ := hk' g gf hgf
-  -- the callee's symbol is assigned, because the call to it resolves
-  have hcode₀ := hC.code
-  simp only [callIs, List.append_assoc] at hcode₀
-  obtain ⟨ag, hag⟩ := hL.xfer_sym (seqAt_append hl (seqAt_append hl hcode₀).2).1
-  rw [show f.refAddr symTab a (.sym (fnSym g)) = symTab (fnSym g) from rfl, ← hsfg.name] at hag
-  obtain ⟨ag, hag, hentry, _⟩ := fn_code hl hM.loaded (List.mem_of_getElem? hfg) hag
-  rw [hsfg.entry, hL.sel_entry gf (hcg gf hgf)] at hentry
-  have hgok := hsfg.ok
-  have hok := hC.sel.ok
-  have hjN := (matchAt_room hM).1
-  have hnext : C.next gf ≤ j := by
-    have := hM.room_call hB hi hg hgf; have := C.next_le gf; omega
-  obtain ⟨j', hj⟩ : ∃ j', j' + C.next gf = j := ⟨j - C.next gf, by omega⟩
-  obtain ⟨W, hW⟩ : ∃ W, frameW C.k C.c gf.frame = W := ⟨_, rfl⟩
-  have hgt := hL.fw_lt_next gf
-  have hWG : W = min gf.frame C.k + (gf.frame - (C.k + C.c)) := by rw [← hW]; rfl
-  rw [hL.fw_eq] at hgt; rw [hW] at hgt hentry
-  have hfr := calleeFrame_eq hM.hfn
-  -- the call sequence, the transfer and the callee's entry
-  generalize hkp : RegAlloc.Live.callKeep (C.live.live P) P s.fn s.pc g d args = keep at *
-  generalize hent : RegAlloc.Live.liveIn (C.live.live P) g 0 = ent at *
-  have hka : ∀ y, Operand.slot y ∈ args → keep y = true := fun y hy => by
-    simp [← hkp, RegAlloc.Live.callKeep, RegAlloc.Live.keepCall, hy]
-  obtain ⟨t, hrun, hCS⟩ := hL.run_callOps (oracle := oracle) hO hE hM hok hgok hj hal hargs hka hseq
-  have hokg : C.ok ag lo j' := by
-    rw [show j' = j - C.next gf by omega]
-    exact hL.ok_call hM.ok (hM.syms fg (List.mem_of_getElem? hfg) ag hag) hnext
-  obtain ⟨t₃, E⟩ := hL.run_callEntry (cy := cy) hO hE hl hil hM hcode₀ hrun hCS hentry
-    (List.mem_of_getElem? hfg) hag (by rw [← hsfg.name]; exact hag) hokg hW hj hgt
-  simp only [Lin.exec, Option.getD_some, hgf, Option.map_some, hL.fnOk_data gf hsfg.ok,
-    Blocks.enterHeap_zero]
-  -- the callee's frame as the machine holds it: the arguments in the locations live at entry
-  let cf : Flat.Frame := fun x => if ent x then (args.map (Operand.eval s.frame)).getD x 0
-    else if x < C.k + C.c then C.reg t₃.regs x else word t₃.mem lo (j' + x - C.c)
-  have hM' : MatchAt C P AP symTab lo N ⟨g, 0, cf,
-      ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) keep t₃.mem j' s.frame, d⟩ :: s.stack, s.mem,
-      s.world, s.clock, s.blocks.push 0⟩ t₃ gf fg ag j' := by
-    refine matchAt_call hM hi hg hgf hfg hag hj
-      ⟨by rw [E.world], E.frame, E.low, E.region,
-        hokg,
-        by rw [E.pc]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry gf (hcg gf hgf), hW,
-            Asm.blocksOff, Nat.add_zero],
-        E.sp, E.regOk⟩ (fun x hx => ?_) ?_
-      (fun q hq hq' => by rw [E.words q hq' (by omega)]; exact hCS.keep q hq hq')
-      (fun x hxk hn => by
-        have hx : fn.frame ≤ x := Nat.le_of_not_lt fun h =>
-          hn ⟨h, hL.full P s.fn x hxk (by rw [hfr]; exact h)⟩
-        simp [← hkp, RegAlloc.Live.callKeep, RegAlloc.Live.keepCall, hfr, hx])
-      (fun x hx hkx => ?_) (fun x hxk hs => ?_)
-    · show (if x < C.k + C.c then C.reg t₃.regs x else word t₃.mem lo (j' + x - C.c)) = cf x
-      simp only [cf]
-      by_cases hex : ent x = true
-      · rw [ite_eq_left hex]
-        split
-        · rename_i hxk; rw [E.regs x hxk, hCS.regs x hxk, ite_eq_left ⟨by omega, hex⟩]
-        · have := slot_lt_frameW (k := C.k) (c := C.c) hx (by omega)
-          rw [E.words _ (by omega) (by omega), hCS.margs x (by omega) hx hex]
-      · rw [ite_eq_right hex]
-    · rw [hL.raW_eq, hW, E.ra, hL.retOff, calleeFrame_eq hgf, hkp, hent, callIs, Asm.seqSize_append]
-      simp only [UInt64.ofNat_add, UInt64.add_assoc]
-    · have hx := C.saves_lt _ _ _ hx; rw [calleeFrame_eq hgf] at hx
-      rw [E.words _ (by omega) (by omega), hCS.saves x hx hkx, hO.reg_get _ _ (by omega)]
-    · have hn : ¬ x < min C.k gf.frame := fun h => by
-        rw [hL.full P g x hxk (by rw [calleeFrame_eq hgf]; omega)] at hs; cases hs
-      rw [E.regs x (by omega), hCS.regs x (by omega), ite_eq_right (fun h => by omega),
-        hO.reg_get _ _ (by omega)]
-  refine ⟨_, t₃, E.leg.run, Or.inl ⟨_, ?_, gf, fg, ag, j', hM'⟩, fun h => absurd h (by omega),
-    E.leg.all.mono fun x ⟨i, h1, h2, h3⟩ => spBound_of_match hM' h1 h2 h3,
-    by rw [← hW]; exact hkp ▸ hent ▸ hL.cnt_call s.fn s.pc fn g args d gf hgf⟩
-  refine RegAlloc.Live.R_call P (args := args) (F := calleeFrame P s.fn)
-    (fun x hx => by simp [cf, ← hent, hx, Flat.Frame.ofList]) fun x hx => ?_
-  simp only [savedFrame]
-  rw [ite_eq_right fun h => by
-    have h2 := h.2; rw [← hkp] at h2; unfold RegAlloc.Live.callKeep at h2; rw [hx] at h2; cases h2]
 
 /-! ## The return sequence -/
 
@@ -1707,7 +1610,7 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
     (ra := if C.lra fn then C.ra m.regs else word m.mem lo (j + frameW C.k C.c fn.frame)) hok
     (hsp2.trans (hsp1.trans hM.sp)) hM.ok hjN (by rw [hm₂, runIs_ra hs hrun]) he (by rw [hpcA, hm₂]; exact hcd) (hm₂ ▸ hM.wx) (hm₂ ▸ hM.region)
     (by rw [hw2, hw1]; exact hM.halted) ok2 hraOk
-  refine ⟨t, Leg.trans ⟨hrunA, hallA.mono fun x hx => ⟨j, Nat.le_refl _, by omega, hx.trans hM.sp⟩⟩
+  refine ⟨t, Leg.trans (Leg.of_run hrunA (hallA.mono fun x hx => ⟨j, Nat.le_refl _, by omega, hx.trans hM.sp⟩))
     L₃, hpc₃, hsp₃, hm₃.trans hm₂, by rw [hw₃, hw2, hw1], fun i hi => ?_,
     fun x hx => ?_, hB₃ symTab (runIs_regOk hs hrun hM.regOk)⟩
   · rw [hres₃ i (by omega), hk2 _ fun l _ => hL.resR_ne i _ (by omega) (by omega)]
@@ -1726,101 +1629,6 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
       rw [hk2 _ fun l hl e => by have := hO.preg_inj _ _ (by omega) (by omega) e; omega,
         hk1 _ (fun q _ e => hL.resR_ne q x (by omega) hx e.symm) (hL.tmpR_ne x (by omega)),
         hO.reg_get _ _ (by omega)]
-
-/-- The case `ret`. The callee's return block runs, and then, back in the caller's call block, the
-moves of the returned words into their locations. The machine state after them is related to a
-state related to the Lin state after the return, up to the caller-saved locations that the call
-destroys and does not define. -/
-theorem Laws.sim_ret (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
-    (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
-    StepOkAt abi C P AP symTab lo N (C.flex P) cnt fun i => i = .ret := by
-  intro oracle costModel s s' m cy fn f a j ins _ hM hi he hs
-  subst he
-  obtain ⟨rfl, -⟩ := step_getD hM hi hs
-  cases hst : s.stack with
-  | nil => simp [Lin.step, Lin.exec, hM.run, hM.hfn, hi, hst, Lin.Instr.memOk] at hs
-  | cons act st =>
-  obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
-  obtain ⟨dd, hsi, _⟩ := hC.instr
-  rw [hL.sel_ret] at hsi
-  simp only [retBlock, hL.leaf_eq] at hsi
-  split at hsi
-  · cases hsi
-  rename_i rl hrl
-  simp only [Except.ok.injEq, Prod.mk.injEq] at hsi
-  obtain ⟨rfl, rfl⟩ := hsi
-  obtain ⟨fa, args, fc, addr, hfa, hfc, haddr, hpc0, hcall, hra, hroomc⟩ := hM.caller hst
-  obtain ⟨rv₀, hrv, hCL⟩ := hM.callerLocs hst hfa
-  have hok := hC.sel.ok
-  have hret := hL.fnOk_ret fn hok
-  have hgt := hL.fw_lt_next fn
-  have haddrOk : C.fnAddr addr := hM.syms fc (List.mem_of_getElem? hfc) addr haddr
-  rw [hL.retOff, calleeFrame_eq hM.hfn, hL.raW_eq] at hra
-  obtain ⟨m₃, L₃, hpc₃, hsp₃, hmem₃, hw₃, hres₃, hcv₃, hB₃⟩ :=
-    hL.run_retBlock hO hE hl hil hM hok hC.fwf.1 hrl (by omega) hC.code
-      (fun _ h => hL.ok_pc haddrOk (by rw [h, hra])) cy
-  -- the caller's result moves, in its call block
-  obtain ⟨bc, dc, hbc, hsic, hcodec, hsfc⟩ := block_at hl hsel hM.loaded hfa hfc haddr hcall
-  obtain ⟨_, -, gf, hgf, hal, hdst⟩ := (hwf.2 act.fn fa hfa).2 _ (List.mem_of_getElem? hcall)
-  rw [hM.hfn] at hgf
-  cases hgf
-  rw [hL.sel_call, hM.hfn] at hsic
-  simp only [callBlock, ite_eq_left hal] at hsic
-  split at hsic
-  rotate_left
-  · cases hsic
-  rename_i rw _ hrw
-  simp only [Except.ok.injEq, Prod.mk.injEq] at hsic
-  obtain ⟨rfl, rfl⟩ := hsic
-  obtain ⟨-, hc₂⟩ := seqAt_append hl hcodec
-  have hOk₃ : O.Ok m₃ := hL.ok_pc haddrOk (by rw [hpc₃, hra])
-  obtain ⟨m₄, hr₄, hs₄, hlen₄, hS₄, hsp₄, hslot₄, hq₄, hp₄⟩ := hL.res.run_retW (oracle := oracle) hO hE
-    (List.mem_of_getElem? hfa) hsfc.ok (hL.fw_eq fa ▸ hroomc) hdst hret hrw (hmem₃ ▸ hM.region) hsp₃ (hL.ok_ret hM.ok haddrOk)
-    (by rw [hw₃]; exact hM.halted) hOk₃
-  dsimp only [CallOps.res] at hp₄ hslot₄ hlen₄
-  obtain ⟨hrunS, hFS, hpcS, hallS⟩ := Ops.run_ops (oracle := oracle) hO hl hil
-    (cy + ((rl ++ CO.restores 0 (min C.k fn.frame)).length +
-      (CO.tail (C.lra fn) (frameW C.k C.c fn.frame)).length)) (by rw [hmem₃]; exact hc₂)
-    (by rw [hpc₃, hra, UInt64.ofNat_add, UInt64.add_assoc]) (hmem₃ ▸ hM.wx) hs₄ hr₄
-  have L := L₃.trans ⟨hrunS, hallS.mono fun x hx =>
-    ⟨j + C.next fn, by omega, by omega, hx.trans hsp₃⟩⟩
-  have hLT := ResOps.ret_locs (RO := CO.res) (args := args) hO hM.hfn hroomc
-    (hL.kill_call _ _ _) hCL hres₃
-    (fun x hx => (hcv₃ x hx).trans (hrv x hx).symm) hmem₃ ⟨hslot₄, hq₄, hp₄⟩
-  simp only [Lin.exec, hst, Option.getD_some]
-  obtain ⟨s'', hR'', hM''⟩ := matchAt_ret_kill hM hst hfa hfc haddr
-    (by have := pc_lt hcall; omega) rfl
-    ⟨by rw [hS₄.world, hw₃], hmem₃ ▸ hS₄.frame, hmem₃ ▸ hS₄.low, hS₄.region,
-      hL.ok_ret hM.ok haddrOk,
-      (by
-      have e : fc.labelOff act.pc = fc.labelOff (act.pc - 1) + Asm.seqSize A
-          (CO.callIs C.k C.c s.fn fn.frame args
-            (RegAlloc.Live.callKeep (C.live.live P) P act.fn (act.pc - 1) s.fn act.dst args)
-            (RegAlloc.Live.liveIn (C.live.live P) s.fn 0) ++ rw.map O.op) := by
-        rw [← labelOff_succ fc hbc]; congr 1; omega
-      rw [hpcS, e, Asm.seqSize_append]
-      simp only [UInt64.ofNat_add, UInt64.add_assoc]),
-      hsp₄.trans hsp₃, runIs_regOk hs₄ hr₄ hB₃⟩ hclob hpc0 hcall hLT
-    (fun x hx _ => by
-      have := Nat.min_le_left C.k fa.frame
-      have := hL.fw_eq fa
-      have : min C.k fa.frame ≤ frameW C.k C.c fa.frame := by unfold frameW; omega
-      rw [hq₄ _ (by omega) fun x' h1 _ _ e => by omega, hmem₃])
-    (fun i hi hiN => by
-      rw [hq₄ _ hiN fun x h1 _ h3 e => by
-        have := slot_lt_frameW (k := C.k) (c := C.c) (show x < fa.frame by omega) h1; have := hL.fw_eq fa; omega,
-        hmem₃])
-    (fun x hxk hs => by
-      have hx : fa.frame ≤ x := Nat.le_of_not_lt fun h => by
-        rw [hL.full P act.fn x hxk (by rw [calleeFrame_eq hfa]; exact h)] at hs; cases hs
-      rw [hO.reg_get _ _ (by omega), hp₄ x (by omega), ite_eq_right (by omega), hcv₃ x hxk])
-  refine ⟨_, m₄, L.run, Or.inl ⟨s'', hR'', fa, fc, addr, _, hM''⟩, fun h => absurd h (by
-      have := List.length_pos_iff.2 (hL.tail_ne (C.lra fn) (frameW C.k C.c fn.frame)); omega),
-    L.all.mono fun x ⟨i, h1, h2, h3⟩ => spBound_of_match hM h1 h2 h3, ?_⟩
-  have := hL.cnt_ret s.fn s.pc fn rl act.dst hrl
-  simp only [List.length_append] at this ⊢
-  omega
 
 end CallOps
 

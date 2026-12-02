@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Target.X64.Pipeline
-public import Millipede.Object.ModuleInit
+public import Millipede.Object.ModuleStart
 public import Millipede.Compile.LowerOf
 public import Millipede.RegAlloc.Sound
 

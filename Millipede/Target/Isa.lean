@@ -65,6 +65,10 @@ structure Isa where
   /-- Whether an instruction is the system-call instruction, whose effect is the ABI's
   handler. -/
   isTrap : Instr → Bool
+  /-- The address that a direct call instruction of the given length transfers to, given the
+  registers before it, and `none` for every other instruction. A program's own calls are counted
+  by it. -/
+  callTarget : Instr → Nat → Regs → Option UInt64 := fun _ _ _ => none
 
 namespace Isa
 
@@ -114,6 +118,26 @@ structure Laws : Prop where
   exec_trap : ∀ (trap : MState isa.Regs → Option (MState isa.Regs)) (i : isa.Instr)
     (n : Nat) (s s' : MState isa.Regs), isa.isTrap i = true →
     isa.exec trap i n s = some s' → ∃ t, trap s = some t ∧ s'.mem = t.mem ∧ s'.world = t.world
+  /-- A direct call moves the stack pointer, because it pushes or saves its return address, so a
+  step that keeps the stack pointer is not a direct call. -/
+  call_sp : ∀ (trap : MState isa.Regs → Option (MState isa.Regs)) (i : isa.Instr) (n : Nat)
+    (s s' : MState isa.Regs) (t : UInt64), isa.callTarget i n s.regs = some t →
+    isa.exec trap i n s = some s' → isa.sp s'.regs ≠ isa.sp s.regs
+
+/-- The target of the direct call instruction decoded at `pc`, or `none` when the instruction
+there is not a direct call or does not decode. -/
+def callAt (s : MState isa.Regs) : Option UInt64 :=
+  match isa.fetchDecode s with
+  | some (i, n) => isa.callTarget i n s.regs
+  | none => none
+
+/-- The law of `callTarget`: a direct call moves `pc` to its target. This is proof-only evidence,
+kept apart from `Laws` so that an ISA without a call model need not prove it. -/
+structure CallLaws : Prop where
+  /-- executing a direct call leaves `pc` at its target -/
+  exec_call : ∀ (trap : MState isa.Regs → Option (MState isa.Regs)) (i : isa.Instr) (n : Nat)
+    (s s' : MState isa.Regs) (t : UInt64), isa.callTarget i n s.regs = some t →
+    isa.exec trap i n s = some s' → isa.pc s'.regs = t
 
 variable {isa}
 
@@ -124,6 +148,12 @@ theorem fetchDecode_codeAt (hl : isa.Laws) {i : isa.Instr} {bs : List UInt8}
   unfold fetchDecode
   rw [Memory.fetch_codeAt bs s.mem _ _ hc (hl.encode_length i bs he).2]
   exact hl.decode_encode i bs _ he
+
+/-- If the encoding of `i` sits, executable, at `pc`, the call target there is `i`'s. -/
+theorem callAt_codeAt (hl : isa.Laws) {i : isa.Instr} {bs : List UInt8}
+    {s : MState isa.Regs} (he : isa.encode i = some bs)
+    (hc : s.mem.CodeAt (isa.pc s.regs) bs) : isa.callAt s = isa.callTarget i bs.length s.regs := by
+  simp only [callAt, fetchDecode_codeAt hl he hc]
 
 /-- A machine step respects memory permissions and only extends the trace. -/
 theorem step_respects (hl : isa.Laws) {trap : MState isa.Regs → Option (MState isa.Regs)}

@@ -340,6 +340,10 @@ def flex (P : Prog) (lf : LiveFn := .of) : Flex P where
     cases h : lf.live P <;> simp only [h, R] at hR
     · subst hR; exact ⟨rfl, rfl, rfl⟩
     · exact ⟨hR.fn, hR.pc, hR.world⟩
+  blocks {s t} hR := by
+    cases h : lf.live P <;> simp only [h, R] at hR
+    · subst hR; rfl
+    · exact hR.blocks
 
 /-- A state whose running frame has changed only at locations dead at its position is related to
 the original. -/

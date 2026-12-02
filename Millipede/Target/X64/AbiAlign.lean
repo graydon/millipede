@@ -63,30 +63,31 @@ def BotParity (P : Lin.Prog) : Sel.Bottom → Prop
 the parity `BotParity` gives, the frame relation puts an activation that makes a call at an even
 number of stack words below the top `N`. -/
 theorem frames_even {bt : Sel.Bottom} (hcr : CalleesReturn P)
-    (hbot : BotParity P bt) {mem : Memory} :
-    ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (j : Nat) (rv : RegView) (r : UInt64),
-      Frames (conv k c mb pl bt lf) P A symTab lo N mem g fr st j rv r →
+    (hbot : BotParity P bt) {mem : Memory} {heap : Flat.Heap} {D : UInt64} {M : Nat} :
+    ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (bs : List Block) (j : Nat) (rv : RegView)
+      (r : UInt64),
+      FramesB (conv k c mb pl bt lf) P A symTab lo N mem heap D M g fr st bs j rv r →
       Lin.BChain (frameModel.words k c) P ((conv k c mb pl bt lf).root P) g st →
       Calls (calleeFn P g) → j ≤ N ∧ (N - j) % 2 = 0
-  | [], g, fr, j, rv, r, hF, hC, hcall => by
+  | [], g, fr, bs, j, rv, r, hF, hC, hcall => by
     simp only [Lin.BChain] at hC; subst hC
     have he := abiW_even k c (calleeFn P ((conv k c mb pl bt lf).root P)) (frameless_of_calls hcall)
     cases bt with
     | main =>
-      have hlast : j + (conv k c mb pl).last (calleeFn P P.main) = N := hF.1
+      have hlast : j + (conv k c mb pl).last (calleeFn P P.main) = N := hF.2.2.1
       simp only [BotParity] at hbot
       simp only [Conv.root, conv, hbot, Bool.false_eq_true, ↓reduceIte,
         Nat.add_zero] at hlast he
       omega
     | ext g' ra regs =>
-      have hnext : j + (conv k c mb pl (.ext g' ra regs)).next (calleeFn P g') = N := hF.1.1
+      have hnext : j + (conv k c mb pl (.ext g' ra regs)).next (calleeFn P g') = N := hF.2.2.1.1
       simp only [BotParity] at hbot
       simp only [Conv.root, conv, hbot, ↓reduceIte] at hnext he
       omega
-  | a :: st, g, fr, j, rv, r, hF, hC, hcall => by
-    obtain ⟨-, ⟨fa, args, f, addr, hfa, -, hpc, -⟩, rv', -, hF'⟩ := hF
+  | a :: st, g, fr, bs, j, rv, r, hF, hC, hcall => by
+    obtain ⟨rest, -, -, -, ⟨fa, args, f, addr, hfa, -, hpc, -⟩, rv', -, hF'⟩ := hF
     have hret := hcr _ _ _ _ _ _ hfa hpc hcall
-    have ih := frames_even hcr hbot st a.fn a.frame _ rv' 0 hF' hC.2
+    have ih := frames_even hcr hbot st a.fn a.frame rest _ rv' 0 hF' hC.2
       (.inl ⟨_, _, _, _, by rw [calleeFn_eq hfa]; exact hpc⟩)
     have he := abiW_even k c (calleeFn P g) (frameless_of_calls hcall)
     simp only [conv, hret, ↓reduceIte] at ih he
@@ -102,7 +103,7 @@ theorem abi_align {bt : Sel.Bottom} (htop : (lo + 8 * N) % 16 = 0)
     {f : Asm.Fn arch} {a : UInt64} {j : Nat} (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P A symTab lo N s m fn f a j)
     (hcall : Calls fn) :
     (m.regs.gpr .rsp).toNat % 16 = 0 := by
-  obtain ⟨hj, hev⟩ := frames_even hcr hbot s.stack s.fn s.frame j _ _ hM.frames hM.chain
+  obtain ⟨hj, hev⟩ := frames_even hcr hbot s.stack s.fn s.frame _ j _ _ hM.frames hM.chain
     (by rw [calleeFn_eq hM.hfn]; exact hcall)
   have hsp : m.regs.gpr .rsp = wa lo j := hM.sp
   have htop' := hM.region.top

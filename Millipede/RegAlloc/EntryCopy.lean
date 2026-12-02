@@ -405,7 +405,7 @@ theorem wf (hw : P.Wf) : (insert cp zs P).Wf := by
 theorem stackBytes_le (frameModel : FrameModel) : (insert cp zs P).stackBytes frameModel ≤ P.stackBytes frameModel :=
   stackBytes_le_of rfl (by simp [insert]) fun i fn fn' hf hf' => by
     rw [funs_insert, hf] at hf'; cases hf'
-    refine ⟨Nat.le_refl _, fun g args d hm => ?_, fun ins' hm hpos => ?_⟩
+    refine ⟨Nat.le_refl _, rfl, fun g args d hm => ?_, fun ins' hm hpos => ?_⟩
     · simp only [fnWith, List.mem_append, List.mem_map] at hm
       rcases hm with hm | ⟨ins, hm, h⟩
       · obtain ⟨y, -, h | ⟨-, -, h⟩⟩ := mem_preOf hm <;> cases h

@@ -79,6 +79,33 @@ theorem seqAt_callSym {m : Memory} {refAddr : Asm.Ref → Option UInt64} {p : UI
   | none => simp [SI.resolve, ha] at hc₁
   | some ag => exact ⟨ag, rfl⟩
 
+/-- A state whose code at `rip` encodes an instruction other than `call` is not at a direct
+call, because the machine decodes that instruction there. -/
+theorem noCall_codeAt {t : State} {i : Instr} (hc : t.mem.CodeAt t.regs.rip (encode i))
+    (hi : ∀ r, i ≠ .call r) : Sel.NoCall (A := arch) t := fun _ => by
+  unfold Isa.callAt
+  rw [Isa.fetchDecode_codeAt laws (i := i) rfl hc]
+  cases i <;> first | rfl | exact absurd rfl (hi _)
+
+/-- A state whose code at `rip` encodes `call r` is at a direct call to `rip` plus the call's
+length plus `r`. -/
+theorem callAt_codeAt {t : State} {r : UInt32} (hc : t.mem.CodeAt t.regs.rip (encode (.call r))) :
+    arch.isa.callAt t = some (t.regs.rip + UInt64.ofNat (encode (.call r)).length + sext32 r) := by
+  unfold Isa.callAt
+  rw [Isa.fetchDecode_codeAt laws (i := Instr.call r) rfl hc]
+
+/-- A `call sym` at `rip` is a direct call to the symbol's address. -/
+theorem callAt_callSym {sym : String} {ag p : UInt64} {refAddr : Asm.Ref → Option UInt64}
+    {t : State} (hc : Sel.SeqAt (A := arch) t.mem refAddr p [SI.call (.sym sym)])
+    (hag : refAddr (.sym sym) = some ag) (hpc : t.regs.rip = p) : arch.isa.callAt t = some ag := by
+  obtain ⟨ins, hr, hcode⟩ := seqAt_x64 hc
+  obtain ⟨ic, isc, hc₁, hc₂, rfl⟩ := Asm.resolveAt_cons_inv hr
+  cases hc₂
+  simp only [SI.resolve, hag, Option.bind_some] at hc₁
+  obtain ⟨r, hrel, rfl⟩ := Option.map_eq_some_iff.1 hc₁
+  rw [callAt_codeAt (by rw [hpc]; simpa using hcode), hpc, ← rel32_spec hrel]
+  simp [encode, le32]
+
 /-- `call sym` at `p`, with `rsp` at stack word `i + 1`, pushes the return address into word `i`
 and jumps to the symbol's address `ag`, changing no other word and no register but `rsp`. -/
 theorem step_callSym_bytes {oracle : Oracle} {lo N i cy : Nat} {sym : String} {ag p : UInt64} {refAddr : Asm.Ref → Option UInt64}
@@ -132,7 +159,7 @@ theorem run_retTail {oracle : Oracle} {lo N j W cy : Nat} {ra : UInt64} {code : 
     (hsp : t.regs.gpr .rsp = wa lo j) (hjN : j + W + 1 ≤ N) (hW : 8 * W < 2 ^ 31)
     (hra : word t.mem lo (j + W) = ra) (he : Asm.encodeAll isa (retTail W) = some code)
     (hc : t.mem.CodeAt t.regs.rip code) (hR : Region t.mem lo N) (hh : t.world.halted = false) :
-    ∃ t', Sel.Leg (A := arch) linux oracle (SpFrom lo N j) t cy (retTail W).length t' ∧
+    ∃ t', Sel.LegE (A := arch) linux oracle (SpFrom lo N j) Sel.NoCall t cy (retTail W).length t' ∧
       t'.regs.rip = ra ∧ t'.regs.gpr .rsp = wa lo (j + W + 1) ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ ∀ r, r ≠ .rsp → t'.regs.gpr r = t.regs.gpr r := by
   rw [encodeAll_eq] at he
@@ -141,12 +168,16 @@ theorem run_retTail {oracle : Oracle} {lo N j W cy : Nat} {ra : UInt64} {code : 
     (G := W) (n := (encode (Instr.aluRI .add .rsp (UInt32.ofNat (8 * W)))).length) hsp hW
   obtain ⟨t4, e4, hmem4, hw4, hsp4, hrip4, hoth4⟩ := exec_ret (trap := linux.trap oracle)
     (n := (encode Instr.ret).length) hsp3 (by rw [hmem3]; exact load_wa hR (by omega))
-  have hst3 := step_exec (c := cy) hh (by simpa [retTail] using (codeAt_append _ _ _ _ hc).1) e3
-  have hst4 := step_exec (c := cy + 1) (by rw [hw3]; exact hh)
-    (by rw [hrip3, hmem3]; simpa [retTail, UInt64.add_assoc] using (codeAt_append _ _ _ _ hc).2) e4
-  refine ⟨t4, (Sel.Leg.one hst3 ⟨j, Nat.le_refl _, by omega, hsp⟩
-      ⟨j + W, by omega, by omega, hsp3⟩).trans (Sel.Leg.one hst4 ⟨j + W, by omega, by omega, hsp3⟩
-        ⟨j + W + 1, by omega, by omega, hsp4⟩), hrip4.trans hra, hsp4,
+  have hc3 : t.mem.CodeAt t.regs.rip (encode (.aluRI .add .rsp (UInt32.ofNat (8 * W)))) := by
+    simpa [retTail] using (codeAt_append _ _ _ _ hc).1
+  have hc4 : t3.mem.CodeAt t3.regs.rip (encode .ret) := by
+    rw [hrip3, hmem3]; simpa [retTail, UInt64.add_assoc] using (codeAt_append _ _ _ _ hc).2
+  have hst3 := step_exec (c := cy) hh hc3 e3
+  have hst4 := step_exec (c := cy + 1) (by rw [hw3]; exact hh) hc4 e4
+  refine ⟨t4, (Sel.LegE.one hst3 ⟨j, Nat.le_refl _, by omega, hsp⟩
+      ⟨j + W, by omega, by omega, hsp3⟩ (noCall_codeAt hc3 nofun)).trans
+      (Sel.LegE.one hst4 ⟨j + W, by omega, by omega, hsp3⟩
+        ⟨j + W + 1, by omega, by omega, hsp4⟩ (noCall_codeAt hc4 nofun)), hrip4.trans hra, hsp4,
     by rw [hmem4, hmem3], by rw [hw4, hw3], fun r hr => by rw [hoth4 r hr, hoth3 r hr]⟩
 
 end Laws

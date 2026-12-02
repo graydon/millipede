@@ -675,14 +675,14 @@ theorem hoist_callMax (frameModel : FrameModel) (P : Prog) : ∀ (s : Stmt) (pc 
     simp only [hoistS, linT, Stmt.callBytes] at h ⊢
     have hb := Flat.Tab.hoistS_down body fs hd
     have ha := addFn_down ⟨name, fr, mem, (hoistS body fs).1, ret, args.length, data⟩ _ hb.1 hb.2
-    obtain ⟨fn, hg, hfr, hcode, -⟩ := h _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret, args.length, data⟩ _)
+    obtain ⟨fn, hg, hfr, hcode, -, -, hdata⟩ := h _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret, args.length, data⟩ _)
     have hc : ∀ g' a d, Instr.call g' a d ∈ linT (hoistS body fs).1 0 ++ [.ret] →
         g' < (addFn ⟨name, fr, mem, (hoistS body fs).1, ret, args.length, data⟩ (hoistS body fs).2).1 := by
       intro g' a d hm
       simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false] at hm
       exact linT_calls _ _ ha.2.1 g' a d hm
     simp only [callMax, List.getD_eq_getElem?_getD, needs_get frameModel _ _ _ hg, Option.getD_some,
-      fnNeed, callMax_take _ _ _ hc, hfr, hcode, callMax_append,
+      fnNeed, callMax_take _ _ _ hc, hfr, hcode, callMax_append, Fn.dataW, hdata,
       hoist_callMax frameModel P body 0 fs hd (h.mono (addFn_prefix _ _))]
     omega
   | .ext .., _, _, _, _ => by simp [hoistS, linT, callMax, Stmt.callBytes]
@@ -702,7 +702,7 @@ theorem linearize_stackBytes (frameModel : FrameModel) (fp : Flat.Prog) (M : Nat
     rw [linearize_main_eq]; exact linT_calls _ _ hd.2 g' a d hm
   simp only [Prog.stackBytes, List.getD_eq_getElem?_getD]
   rw [needs_get frameModel _ _ _ (linearize_main fp M)]
-  simp only [Option.getD_some, fnNeed, callMax_take _ _ _ hc, callMax_append,
+  simp only [Option.getD_some, fnNeed, callMax_take _ _ _ hc, callMax_append, Fn.dataW,
     hoist_callMax frameModel _ fp.main 0 [] (fun _ _ h => by simp at h) (agrees_hoist fp M)]
   simp only [callMax]; omega
 

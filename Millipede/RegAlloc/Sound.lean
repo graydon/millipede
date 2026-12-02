@@ -284,7 +284,7 @@ functions the original calls has a stack bound no larger than the original's. -/
 theorem Passed.stackBytes_le {F : Nat → Lin.Fn → Lin.Fn → Bool} {frameModel frameModel' : FrameModel}
     (hc : Passed P P' F)
     (hF : ∀ i fn fn', P.funs[i]? = some fn → P'.funs[i]? = some fn' → F i fn fn' = true →
-      frameModel'.frame fn'.frame ≤ frameModel.frame fn.frame ∧
+      frameModel'.frame fn'.frame ≤ frameModel.frame fn.frame ∧ fn'.data = fn.data ∧
       (∀ g args' d', Instr.call g args' d' ∈ fn'.code → ∃ args d, Instr.call g args d ∈ fn.code) ∧
       ∀ ins' ∈ fn'.code, 0 < ins'.cStack → ∃ ins ∈ fn.code, ins'.cStack ≤ ins.cStack) :
     P'.stackBytes frameModel' ≤ P.stackBytes frameModel :=
@@ -543,7 +543,7 @@ source's, for every frame model. -/
 theorem check_stackBytes {k c : Nat} (h : check P P' maps = true) (hF : frameOk k c P P' = true)
     (frameModel : FrameModel) : P'.stackBytes (frameModel.words k c) ≤ P.stackBytes frameModel := by
   exact (checked_of h).stackBytes_le fun _ _ _ hf hf' hok =>
-    ⟨frameModel.mono (frameOk_spec hF hf hf'), fun _ _ _ hm => call_of_target hok hm,
+    ⟨frameModel.mono (frameOk_spec hF hf hf'), (fnOk_spec hok).2.1, fun _ _ _ hm => call_of_target hok hm,
       fun _ hm _ => cStack_of_target hok hm⟩
 
 theorem opsBelow_sound {ops : List Operand} {n : Nat} (h : opsBelow ops n = true) :

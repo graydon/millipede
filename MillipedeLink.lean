@@ -1,6 +1,8 @@
 module
 
 public import Millipede
+public import Millipede.Target.X64.AbiExt
+public import Millipede.Target.X64.AbiFoot
 public import Millipede.Link.X64Abi
 public import Millipede.Link.X64Link
 public import Millipede.Link.OpenLin

@@ -60,6 +60,7 @@ theorem words_length (i : Instr) : 0 < (words i).length ∧ (words i).length ≤
 
 /-- The 68020 model satisfies the laws of the ISA interface. -/
 theorem laws : isa.Laws where
+  call_sp _ _ _ _ _ _ hc _ := by cases hc
   decode_encode i bs rest h := by
     obtain ⟨hv, rfl⟩ := isa_encode h
     exact decode_encode hv rest

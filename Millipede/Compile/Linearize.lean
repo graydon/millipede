@@ -90,14 +90,14 @@ theorem linearizeTab_hoist (fp : Flat.Prog) (M : Nat) :
     linearizeTab (Flat.hoist fp) M = linearize fp M := rfl
 
 /-- The stack measure at the Flat level, in bytes under `frameModel`, of the deepest chain of calls
-inside `s`, where each call counts its declared frame and a call of a C function `cCallStack` of its
+inside `s`, where each call counts its declared frame and its data block in whole words and a call of a C function `cCallStack` of its
 declared stack.
 -/
 def Stmt.callBytes (frameModel : FrameModel) : Stmt → Nat
   | .seq a b => max (Stmt.callBytes frameModel a) (Stmt.callBytes frameModel b)
   | .ite _ t e => max (Stmt.callBytes frameModel t) (Stmt.callBytes frameModel e)
   | .while pre _ body => max (Stmt.callBytes frameModel pre) (Stmt.callBytes frameModel body)
-  | .call _ fr _ body _ _ _ _ => frameModel.frame fr + Stmt.callBytes frameModel body
+  | .call _ fr _ body _ _ _ data => frameModel.frame fr + 8 * ((data + 7) / 8) + Stmt.callBytes frameModel body
   | .ext _ _ _ _ c => cCallStack c
   | _ => 0
 

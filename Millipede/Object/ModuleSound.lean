@@ -185,6 +185,23 @@ theorem Run.noCCalls (R : Run T o srcs outs pss) : noCCalls (funsP srcs pss) = t
   have := hgc ins₀ h₀
   cases ins₀ <;> simp_all [Lin.Instr.ren, Lin.Instr.isCCall]
 
+/-- No function of the modules' allocated code has a data block, since each module refuses one. -/
+theorem Run.noData (R : Run T o srcs outs pss) : noData (funsP srcs pss) = true := by
+  simp only [funsP, renumber, Mod.noData, List.all_eq_true, List.mem_flatMap, List.mem_map]
+  rintro _ ⟨⟨⟨s, own⟩, ⟨_, at_⟩⟩, hmem, ⟨g, n⟩, hg, rfl⟩
+  have hown : (s, own) ∈ srcs.zip (pss.map (·.p)) := (List.of_mem_zip hmem).1
+  obtain ⟨m, hm⟩ := List.mem_iff_getElem?.1 hown
+  rw [List.getElem?_zip_eq_some] at hm
+  obtain ⟨hs, hp⟩ := hm
+  rw [List.getElem?_map] at hp
+  obtain ⟨ps, hps, rfl⟩ := Option.map_eq_some_iff.1 hp
+  obtain ⟨out, ho⟩ : ∃ out, outs[m]? = some out := by
+    have : m < srcs.length := (List.getElem?_eq_some_iff.1 hs).1
+    exact ⟨_, List.getElem?_eq_getElem (by rw [R.hOuts.length]; exact this)⟩
+  have hd := (R.run m s out ps hs ho hps).noData
+  simp only [Mod.noData, List.all_eq_true] at hd
+  simpa [Lin.Fn.renN] using hd g (List.of_mem_zip hg).1
+
 /-- What the link of the modules that `compileAll` compiled ran, when the module that holds the
 entry comes last. It marks a set of functions `keep` that passes the check of `Lin.keepOk`, so
 the program the modules make together pruned to `keep` refines it, and for every selection of
@@ -226,7 +243,7 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
     (combined srcs).1.main = keep at hkf hnames hlink
   have hk : Lin.keepOk { (combined srcs).1 with funs := funsP srcs pss } keep = true :=
     keepOk_of_fc hkf
-  rw [stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss } R.noCCalls,
+  rw [stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss } R.noCCalls R.noData,
     ← (Lin.keepOnly_renum hk).stackBytes_eq] at hlink
   have hflat : (outs.flatMap (·.exports)).map (·.name) = (fnsOf outs).map (·.1.name) :=
     (fnsOf_names hcl).symm
@@ -284,6 +301,10 @@ theorem compileModular_sound : Mod.compileModular_sound.Statement := by
     rw [hlv, compute_eq]; rfl
   obtain ⟨A', hA', KS⟩ := x64_select_keepOnly hk hlv' (symAgree_unrank _ _ _) hA
   obtain ⟨ho, hent, hlink⟩ := H A' KS
+  -- the kept own functions' renamed names are distinct, because the modules export distinct names
+  have hnd := x64_keepOnly_names_nodup (srcs := srcs) (outs := outs) hA'
+    (by have := (linkImage_ok hli).2.1; rwa [expList_names] at this)
+    (Nat.le_of_eq R.flat_length.symm)
   have hk' : X64.KC (Compile.x64K o) (Compile.x64C o) :=
     ⟨by unfold Compile.x64K; (try split) <;> omega,
       by unfold Compile.x64C; decide⟩
@@ -291,6 +312,6 @@ theorem compileModular_sound : Mod.compileModular_sound.Statement := by
     (Lin.Renum.lockAfter ((hR.lockBack hin hQ).lock.trans L) (Lin.keepOnly_renum hk)
       fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
     (x64_budget_keepOnly hk hlv' (R.x64_budget _ hmain hs' ht))
-    (x64_init hA' ho hlink rfl rfl hent rfl) hw)
+    (x64_init hA' ho hlink rfl rfl hent rfl hnd) hw)
 
 end Millipede

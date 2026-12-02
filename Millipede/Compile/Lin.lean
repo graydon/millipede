@@ -119,6 +119,13 @@ structure Fn where
   data : Nat := 0
 deriving Repr, Inhabited, DecidableEq
 
+/-- The number of stack words of a function's data block: its data bytes rounded up to words. -/
+def Fn.dataW (fn : Fn) : Nat := (fn.data + 7) / 8
+
+/-- A function's data fits in its data words. -/
+theorem Fn.data_le_dataW (fn : Fn) : fn.data ≤ 8 * fn.dataW := by
+  unfold Fn.dataW; omega
+
 /-- A Lin program has functions referred to by index, an entry function, and the size of its data
 region. The program's memory is the `mem` bytes at addresses `[D, D + mem)`, where the semantics
 fixes `D`. They hold the static storage of `lower`, the root and every activation's values, and a
@@ -317,11 +324,11 @@ def Prog.retLens (P : Prog) : Array Nat := (P.funs.map (·.ret.length)).toArray
 
 /-! ## Stack depth -/
 
-/-- The bytes of stack of one activation of function `f` under `frameModel`, which is `0` for a
-missing function. -/
+/-- The bytes of stack of one activation of function `f` under `frameModel`, its frame and its data
+block, which is `0` for a missing function. -/
 def Prog.frameBytes (frameModel : FrameModel) (P : Prog) (f : Nat) : Nat :=
   match P.funs[f]? with
-  | some fn => frameModel.frame fn.frame
+  | some fn => frameModel.frame fn.frame + 8 * fn.dataW
   | none => 0
 
 /-- The stack in bytes: the running activation plus every suspended one. -/
@@ -337,10 +344,10 @@ def callMax (acc : List Nat) : List Instr → Nat
   | .ext _ _ _ _ c :: is => max (cCallStack c) (callMax acc is)
   | _ :: is => callMax acc is
 
-/-- The stack need of function `fn`, its frame plus its deepest callee, given the needs `acc` of
-the functions before it. -/
+/-- The stack need of function `fn`, its frame and data block plus its deepest callee, given the
+needs `acc` of the functions before it. -/
 def fnNeed (frameModel : FrameModel) (acc : List Nat) (fn : Fn) : Nat :=
-  frameModel.frame fn.frame + callMax acc fn.code
+  frameModel.frame fn.frame + 8 * fn.dataW + callMax acc fn.code
 
 /-- The needs of the functions `fs`, appended to `acc`, by structural recursion on `fs`. -/
 def needsFrom (frameModel : FrameModel) (acc : List Nat) : List Fn → List Nat
@@ -362,7 +369,7 @@ def callMaxArr (acc : Array Nat) : List Instr → Nat
 proportional to its code. -/
 def needsArr (frameModel : FrameModel) (acc : Array Nat) : List Fn → Array Nat
   | [] => acc
-  | f :: fs => needsArr frameModel (acc.push (frameModel.frame f.frame + callMaxArr acc f.code)) fs
+  | f :: fs => needsArr frameModel (acc.push (frameModel.frame f.frame + 8 * f.dataW + callMaxArr acc f.code)) fs
 
 theorem callMaxArr_eq (acc : Array Nat) : ∀ code, callMaxArr acc code = callMax acc.toList code
   | [] => rfl

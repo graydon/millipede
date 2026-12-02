@@ -214,7 +214,9 @@ theorem selFn_name {i : Nat} {fn : Lin.Fn} {r : Asm.Fn A × List (String × List
   simp only [Sel.selFn] at h
   split at h
   · obtain ⟨q, -, h⟩ := Link.bind_ok h
-    cases h; rfl
+    split at h
+    · cases h; rfl
+    · cases h
   · cases h
 
 /-- `selFns` succeeds when each function is selected at its position, and each function and
@@ -413,7 +415,7 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
     fun i fn r hki hf hr => by
       have hi := (List.getElem?_eq_some_iff.1 hf).1
       have Hc := callAgree_keepOnly hk hki hf
-      refine selFn_ren fn.name (fun pc x hx => ?_) ?_ rfl (hρ.1 i hki hi).1 hr
+      refine selFn_ren fn.name (fun pc x hx => ?_) ?_ rfl (hρ.1 i hki hi).1 hr (fun _ si => by cases si <;> rfl)
       · have := x64_selInstr_ren k c mb Hc fn.name hx pc (symRen := symRen) (symRen' := symRen')
           (fun g a d hg => (hρ.1 g (keep_call hk hki hf hg).2.1 (keep_call hk hki hf hg).2.2).1)
           ((hρ.1 i hki hi).2 pc) (fun _ => hρ.2)

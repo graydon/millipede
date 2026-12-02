@@ -59,8 +59,6 @@ public import Millipede.Target.X64.SelectProof
 public import Millipede.Target.X64.CallLaws
 public import Millipede.Target.X64.SelectCall
 public import Millipede.Target.X64.AbiAlign
-public import Millipede.Target.X64.AbiExt
-public import Millipede.Target.X64.AbiFoot
 public import Millipede.Object.Link
 public import Millipede.Object.LinkProof
 public import Millipede.Target.X64.Budget
@@ -237,6 +235,7 @@ public import Millipede.Object.ModuleSelect
 public import Millipede.Object.ModuleAsm
 public import Millipede.Object.ModuleInit
 public import Millipede.Object.FnDistinct
+public import Millipede.Object.ModuleStart
 public import Millipede.Object.LoadExt
 public import Millipede.Object.ModuleLink
 public import Millipede.Object.Prune

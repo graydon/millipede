@@ -647,6 +647,10 @@ def _root_.Millipede.Obj.names (o : Obj) : List String :=
 callees alone, so a module refuses every C call, whatever stack it declares. -/
 def noCCalls (fns : List Lin.Fn) : Bool := fns.all fun f => f.code.all (!·.isCCall)
 
+/-- No function of `fns` has a data block. The linker computes a program's stack bound from each
+function's frame and callees alone, so it counts no data blocks. -/
+def noData (fns : List Lin.Fn) : Bool := fns.all (·.data == 0)
+
 /-- No function of `fns` reads the address of the data region with a `base` instruction. A
 module's function other than the entry reaches memory only through the region base that its
 caller passes, so a module refuses a `base` instruction anywhere but in the entry function. -/
@@ -755,6 +759,8 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.lin
   unless noCCalls ps.p do
     throw s!"module {s.name}: calls of C functions are compiled only in a whole program"
+  unless noData ps.p do
+    throw s!"module {s.name}: a function with a data block is compiled only in a whole program"
   let exps := expsOf imps.length s.lin s.mems ps ps.pot.get
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   let cobjs ← T.stubs s exps imps.length (argWordsAt ws imps.length)

@@ -44,7 +44,13 @@ The library `MillipedeLink` holds the proofs of `Millipede/Link` about modules l
 other and with C. It is frozen until the calling convention of design B is in place, so
 `scripts/check.sh` does not build it and `scripts/check/audit.sh` counts neither its theorems as
 proofs nor its statements as open. Its statements are listed here with their files, the open ones
-with what blocks them.
+with what blocks them. The library also builds Millipede/Target/X64/AbiExt.lean and AbiFoot.lean, the run of a
+function entered from outside the program, which only the Link proofs use. AbiExt and the
+Windows start (Millipede/Target/X64/WinInit.lean) still state the frame size without the data block
+that `X64.frameBytes_eq` now counts. The Link files that read the stack bound or the call
+convention, Millipede/Link/EntryStack.lean, CallSym.lean, CDriveProof.lean, LinkShape.lean,
+OpenLin.lean, ModuleOf.lean and SrcStack.lean (`callBytesH`), are not ported to frames that hold a
+data block or to the stack oracle of the machine run, and are ported with the rest of the library.
 - `Comp.X64.CRun.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
 - `Comp.X64.CDrive.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
 - `Comp.X64.CEnv.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.

@@ -31,6 +31,14 @@ def isa : Isa where
   regWrites := Instr.regWrites
   memWrites := Instr.memWrites
   isTrap := Instr.isTrap
+  callTarget i n r := match i with
+    | .call rel => some (r.rip + UInt64.ofNat n + sext32 rel)
+    | _ => none
+
+/-- Pushing a word moves `rsp`. -/
+theorem push_rsp_ne (r : Regs) : (r.set .rsp (r.gpr .rsp - 8)).gpr .rsp ≠ r.gpr .rsp := by
+  rw [Regs.set_gpr_same]; intro h
+  have := congrArg (· + 8) h; simp at this
 
 /-- The x64 model satisfies the ISA laws. -/
 theorem laws : isa.Laws where
@@ -45,5 +53,20 @@ theorem laws : isa.Laws where
   exec_bytes _ _ _ _ _ hi h := exec_bytes hi h
   exec_world _ _ _ _ _ hi h := exec_world (ne_syscall hi) h
   exec_trap _ _ _ _ _ hi h := exec_trap hi h
+  call_sp trap i n s s' t hc h := by
+    cases i <;> simp [isa] at hc
+    simp only [isa, exec] at h
+    cases hm : store64 s.mem (s.regs.gpr .rsp - 8) (s.regs.rip + UInt64.ofNat n) <;>
+      simp only [hm, Option.map_none, Option.map_some] at h <;> cases h
+    exact push_rsp_ne s.regs
+
+/-- `call rel32` moves `rip` to its target. -/
+theorem callLaws : isa.CallLaws where
+  exec_call trap i n s s' t hc h := by
+    cases i <;> simp [isa] at hc
+    simp only [isa, exec] at h
+    cases hm : store64 s.mem (s.regs.gpr .rsp - 8) (s.regs.rip + UInt64.ofNat n) <;>
+      simp only [hm, Option.map_none, Option.map_some] at h <;> cases h
+    simpa [isa] using hc
 
 end Millipede.X64

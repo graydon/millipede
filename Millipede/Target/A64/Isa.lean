@@ -42,6 +42,7 @@ theorem isa_encode {i : Instr} {bs : List UInt8} (h : isa.encode i = some bs) :
 
 /-- The arm64 model satisfies the laws of the ISA interface. -/
 theorem laws : isa.Laws where
+  call_sp _ _ _ _ _ _ hc _ := by cases hc
   decode_encode i bs rest h := by
     obtain ⟨hv, rfl⟩ := isa_encode h
     exact (bytes_length (i : Instr)) ▸ decode_encode hv rest

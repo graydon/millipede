@@ -121,13 +121,13 @@ theorem callMax_le (acc : List Nat) (B : Nat) :
     · exact Nat.max_le.2 ⟨hc _ List.mem_cons_self, ih⟩
 
 /-- Rewriting a program's functions makes its stack bound no larger when every function's frame
-costs no more under `frameModel'` than the original's under `frameModel`, every call in the
+costs no more under `frameModel'` than the original's under `frameModel` and keeps its data block, every call in the
 rewritten code calls a function that the original code calls, and every C call in it declares no
 more stack than some C call of the original. -/
 theorem stackBytes_le_of {frameModel frameModel' : FrameModel} {P P' : Prog} (hmain : P'.main = P.main)
     (hlen : P'.funs.length = P.funs.length)
     (hfn : ∀ (i : Nat) (fn fn' : Lin.Fn), P.funs[i]? = some fn → P'.funs[i]? = some fn' →
-      frameModel'.frame fn'.frame ≤ frameModel.frame fn.frame ∧
+      frameModel'.frame fn'.frame ≤ frameModel.frame fn.frame ∧ fn'.data = fn.data ∧
       (∀ g args' d', Lin.Instr.call g args' d' ∈ fn'.code → ∃ args d, Lin.Instr.call g args d ∈ fn.code) ∧
       ∀ ins' ∈ fn'.code, 0 < ins'.cStack → ∃ ins ∈ fn.code, ins'.cStack ≤ ins.cStack) :
     P'.stackBytes frameModel' ≤ P.stackBytes frameModel := by
@@ -144,7 +144,7 @@ theorem stackBytes_le_of {frameModel frameModel' : FrameModel} {P P' : Prog} (hm
       obtain ⟨fn', hf'⟩ : ∃ fn', P'.funs[i]? = some fn' := by
         have : i < P.funs.length := (List.getElem?_eq_some_iff.1 hf).1
         exact ⟨_, List.getElem?_eq_getElem (hlen ▸ this)⟩
-      obtain ⟨h1, hc, hx⟩ := hfn i fn fn' hf hf'
+      obtain ⟨h1, hd, hc, hx⟩ := hfn i fn fn' hf hf'
       simp only [List.getD_eq_getElem?_getD, Lin.needs_get frameModel _ _ _ hf, Lin.needs_get frameModel' _ _ _ hf',
         Option.getD_some, Lin.fnNeed]
       have h2 : Lin.callMax ((Lin.needs frameModel' P'.funs).take i) fn'.code ≤
@@ -160,7 +160,7 @@ theorem stackBytes_le_of {frameModel frameModel' : FrameModel} {P P' : Prog} (hm
           · rw [h0]; exact Nat.zero_le _
           · obtain ⟨ins, hm', hle⟩ := hx ins' hm hpos
             exact Nat.le_trans hle (Lin.cStack_le_callMax _ _ _ hm')
-      omega
+      simp only [Lin.Fn.dataW, hd]; omega
   unfold Lin.Prog.stackBytes; rw [hmain]; exact key _
 
 /-! ## Refinements -/
@@ -250,6 +250,8 @@ structure Flex (P : Prog) where
   step : ∀ {costModel D oracle s t s'}, R s t → Lin.step costModel D P oracle s = some s' →
     ∃ t', Lin.step costModel D P oracle t = some t' ∧ R s' t'
   same : ∀ {s t}, R s t → t.fn = s.fn ∧ t.pc = s.pc ∧ t.world = s.world
+  /-- related states have the same stack blocks, so the stack oracle and call count agree -/
+  blocks : ∀ {s t}, R s t → t.blocks = s.blocks
 
 namespace Lock
 

@@ -88,7 +88,7 @@ theorem stackBytes_idOps (frameModel : FrameModel) (P : Prog) : (idOps P).stackB
   refine stackBytes_le_of rfl (by simp [idOps]) fun i fn fn' hf hf' => ?_
   simp only [idOps, List.getElem?_map, hf, Option.map_some, Option.some.injEq] at hf'
   subst hf'
-  refine ⟨Nat.le_refl _, fun g a d hm => ⟨a, d, ?_⟩, fun ins' hm _ => ?_⟩
+  refine ⟨Nat.le_refl _, rfl, fun g a d hm => ⟨a, d, ?_⟩, fun ins' hm _ => ?_⟩
   · obtain ⟨i, hi, he⟩ := List.mem_map.1 hm
     unfold idOp at he
     split at he <;> (try split at he) <;> cases he <;> exact hi

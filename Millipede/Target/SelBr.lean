@@ -228,7 +228,7 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
     fun x hx => (hk2 _).trans ((hk1 _ (hO.ne_r1 x hx)).trans (hK0 x hx)),
     hR2 symTab (runIs_regOk hst hrun hR),
     (hO.ra_keep _ _ fun r _ _ => hk2 r).trans (runIs_ra hst hrun), ?_, hOk2⟩
-  · exact Leg.trans ⟨hrun₁, RunAll.mono (fun x h => h.trans hsp) hall₁⟩
+  · exact Leg.trans (Leg.of_run hrun₁ (RunAll.mono (fun x h => h.trans hsp) hall₁))
       (Leg.mono (fun x h => h.trans hsp₁) hleg)
   · rw [hpc2, Asm.seqSize_append, ← hsz₁, ← hsz₂, UInt64.ofNat_add, UInt64.add_assoc]
 
@@ -252,7 +252,7 @@ theorem BrLaws.run_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
           (if cs.all (Lin.Cmp.holds s.frame) then p + UInt64.ofNat (Asm.seqSize A b) else tgt)
   | [], b, p, t, cy, hb, _, hpc, hm, hw, hsp, _, hK, hR, _ => by
     simp only [BrOps.jcmpIs, Option.some.injEq] at hb; subst hb
-    exact ⟨0, t, ⟨rfl, RunAll.zero hsp⟩, Nat.le_refl _, .inr rfl, hm, hw, hK, hR, rfl,
+    exact ⟨0, t, Leg.of_run rfl (RunAll.zero hsp), Nat.le_refl _, .inr rfl, hm, hw, hK, hR, rfl,
       by simp [hpc, Asm.seqSize]⟩
   | q :: qs, b, p, t, cy, hb, hc, hpc, hm, hw, hsp, hOk, hK, hR, ho => by
     simp only [BrOps.jcmpIs, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hb
@@ -287,10 +287,11 @@ theorem BrLaws.silent (hB : O.BrLaws B abi C D cnt jumps) {asm : Asm.Assembler A
     ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s'' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
-      (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi oracle (SpBound C P lo N) (m, c) n ∧ n ≤ K := by
+      (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi oracle (SpBound C P lo N) (m, c) n ∧ n ≤ K ∧
+      Quiet abi P AP symTab oracle m c n := by
   obtain ⟨hj1, hj2⟩ := Bool.and_eq_true_iff.1 hsl
   obtain ⟨h1, h2, h3, h4⟩ := silent_jump hl hsel F (hB.sel_silent hj1 P) hM hi hj hj2 hs
-  exact ⟨0, m, h1, Or.inl h2, fun _ => h3, h4, Nat.zero_le _⟩
+  exact ⟨0, m, h1, Or.inl h2, fun _ => h3, h4, Nat.zero_le _, quiet_zero⟩
 
 end Ops
 
@@ -350,7 +351,7 @@ theorem BrLaws.sim_cmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
     hC.code hM.rip rfl rfl rfl (hO.ok_match hM) (Keeps.refl _) hM.regOk ho
   have hpos : 0 < n := hpos.resolve_right (by simp)
   refine ⟨n, t', hleg.run, Or.inl ⟨_, F.refl _, fn, f, a, j, ?_⟩, fun h => absurd h (by omega),
-    RunAll.mono (fun _ h => spBound_of_keep hM h) hleg.all, ?_⟩
+    RunAll.mono (fun _ h => spBound_of_keep hM h) hleg.all, ?_, quiet_of_keep hil hleg.run hleg.all⟩
   · rw [H.exec]
     refine matchAt_keep hM rfl rfl rfl rfl rfl rfl hm' hw' (hleg.all _ (Nat.le_refl _) _ hleg.run)
       (by show (if (q :: qs).all (Lin.Cmp.holds s.frame) then s.pc + 1 else l) ≤ _
@@ -401,7 +402,8 @@ theorem BrLaws.sim_jmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
     (fun x hx => by rw [hO.reg_get _ _ hx, hO.reg_get _ _ hx, hk]) (hR symTab hM.regOk)
     (hO.ra_keep _ _ fun r _ _ => hk r)⟩,
     fun h => absurd h (by omega), RunAll.one (spBound_of_keep hM rfl) hst (spBound_of_keep hM hsp),
-    by rw [hB.cnt_jmp]; simp [hj]⟩
+    by rw [hB.cnt_jmp]; simp [hj],
+    quiet_of_keep hil (Sem.run_one hst) (RunAll.one (Q := fun y => A.isa.sp y.regs = A.isa.sp m.regs) rfl hst hsp)⟩
 
 end Ops
 

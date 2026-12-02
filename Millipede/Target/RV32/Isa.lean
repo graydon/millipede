@@ -53,6 +53,7 @@ theorem isa_encode {b : Base} {i : Instr} {bs : List UInt8} (h : (isa b).encode 
 
 /-- The RV32 model satisfies the laws of the ISA interface in both base configurations. -/
 theorem laws (b : Base) : (isa b).Laws where
+  call_sp _ _ _ _ _ _ hc _ := by cases hc
   decode_encode i bs rest h := by
     obtain ⟨hv, rfl⟩ := isa_encode h
     exact (bytes_length (i : Instr)) ▸ decode_encode hv rest

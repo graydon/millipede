@@ -226,7 +226,8 @@ theorem selFn_ren (n : String)
       (D.instr V i pc fn x).map (renB ren symRen))
     (hent : (D'.entry (fn.renN renumbering n)).map (ren symRen') = (D.entry fn).map (ren symRen))
     (hok : D'.fnOk (fn.renN renumbering n) = D.fnOk fn) (hname : symRen' (Sel.fnSym i') = symRen (Sel.fnSym i))
-    {r : Asm.Fn A × List (String × List UInt8)} (h : Sel.selFn D V i fn = .ok r) :
+    {r : Asm.Fn A × List (String × List UInt8)} (h : Sel.selFn D V i fn = .ok r)
+    (hsz : ∀ (f : String → String) (si : A.SInstr), A.size (ren f si) = A.size si) :
     ∃ r', Sel.selFn D' P' i' (fn.renN renumbering n) = .ok r' ∧ renS ren symRen' r' = renS ren symRen r := by
   have hc := selCode_ren hins fn.code 0 fun _ h => h
   simp only [Sel.selFn, hok] at h ⊢
@@ -234,6 +235,9 @@ theorem selFn_ren (n : String)
   · rename_i hf
     simp only [hf, ↓reduceIte]
     obtain ⟨q, hq, h⟩ := Link.bind_ok h
+    split at h
+    rotate_left; · cases h
+    rename_i hsz0
     cases h
     rw [hq] at hc
     cases hb : Sel.selCode D' P' i' (fn.renN renumbering n) 0 (fn.code.map (Instr.ren renumbering)) with
@@ -241,8 +245,24 @@ theorem selFn_ren (n : String)
     | ok q' =>
       rw [hb] at hc
       simp only [Except.map, Except.ok.injEq, renC, Prod.mk.injEq] at hc
+      -- renaming keeps sizes, so the renamed function passes the size check too
+      have hsz' : ((fn.renN renumbering n).code.isEmpty ||
+          decide (0 < Asm.seqSize A (D'.entry (fn.renN renumbering n) ++ q'.1.flatten))) = true := by
+        have hs : ∀ (f : String → String) (l : List A.SInstr),
+            Asm.seqSize A (l.map (ren f)) = Asm.seqSize A l := fun f l => by
+          induction l with
+          | nil => rfl
+          | cons si l ih => simp [Asm.seqSize, hsz, ih]
+        have e1 := hs symRen' (D'.entry (fn.renN renumbering n) ++ q'.1.flatten)
+        have e2 := hs symRen (D.entry fn ++ q.1.flatten)
+        rw [List.map_append, hent, List.map_flatten, hc.1, ← List.map_flatten, ← List.map_append, e2] at e1
+        rw [← e1]; simpa [Lin.Fn.renN] using hsz0
       refine ⟨(⟨Sel.fnSym i', D'.entry (fn.renN renumbering n), q'.1⟩, q'.2), ?_, ?_⟩
-      · rw [show (fn.renN renumbering n).code = fn.code.map (Instr.ren renumbering) from rfl, hb]; rfl
+      · rw [show (fn.renN renumbering n).code = fn.code.map (Instr.ren renumbering) from rfl, hb]
+        simp only [bind, Except.bind]
+        split
+        · rfl
+        · rename_i hn; exact absurd hsz' hn
       simp [renS, renFn, hc.1, hc.2, hent, hname]
   · cases h
 

@@ -44,6 +44,7 @@ def isa : Isa where
 
 /-- The i386 model satisfies the laws of the ISA interface. -/
 theorem laws : isa.Laws where
+  call_sp _ _ _ _ _ _ hc _ := by cases hc
   decode_encode i bs rest h := by
     cases h; exact decode_encode i rest
   encode_length i bs h := by

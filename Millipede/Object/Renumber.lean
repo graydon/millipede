@@ -184,11 +184,11 @@ theorem callMax_ren (accP accQ : List Nat) : ∀ code : List Instr,
     | ext => simp only [List.map_cons, Instr.ren, callMax, ih]
     | _ => simpa only [List.map_cons, Instr.ren, callMax] using ih
 
-/-- In a program whose calls go down, a function's need is its frame plus the largest need of its
-callees. -/
+/-- In a program whose calls go down, a function's need is its frame and data block plus the largest
+need of its callees. -/
 theorem need_eq {frameModel : FrameModel} {fs : List Fn} {i : Nat} {fn : Fn} (hf : fs[i]? = some fn)
     (hd : ∀ g a d, Instr.call g a d ∈ fn.code → g < i) :
-    (needs frameModel fs).getD i 0 = frameModel.frame fn.frame + callMax (needs frameModel fs) fn.code := by
+    (needs frameModel fs).getD i 0 = frameModel.frame fn.frame + 8 * fn.dataW + callMax (needs frameModel fs) fn.code := by
   rw [List.getD_eq_getElem?_getD, needs_get frameModel fs i fn hf, Option.getD_some, fnNeed,
     callMax_take _ _ _ hd]
 

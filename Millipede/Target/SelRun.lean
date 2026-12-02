@@ -136,25 +136,90 @@ theorem RunAll.mono {oracle : Oracle} {Q Q' : MState A.isa.Regs → Prop} {t : (
     (hQ : ∀ x, Q x → Q' x) (h : RunAll abi oracle Q t n) : RunAll abi oracle Q' t n :=
   fun k hk t' ht => hQ _ (h k hk t' ht)
 
-/-- A leg of a run is `n` machine steps from `s` at clock `c` to `t`, with every state in `Q`.
-The runs of a case are composed from legs with `Leg.trans`. -/
-structure Leg (abi : Abi A.isa) (oracle : Oracle) (Q : MState A.isa.Regs → Prop) (s : MState A.isa.Regs) (c n : Nat)
-    (t : MState A.isa.Regs) : Prop where
+/-- Every state of the run `t, run t 1, …, run t (n-1)`, before the `n`-th step's result,
+satisfies `Q`. -/
+def RunBefore (abi : Abi A.isa) (oracle : Oracle) (Q : MState A.isa.Regs → Prop) (t : (M abi).State) (n : Nat) : Prop :=
+  ∀ k, k < n → ∀ t', (M abi).run oracle t k = some t' → Q t'.1
+
+/-- A run that has every state before its `n₁`-th in `E`, reaches `t₁` there and goes on with every
+state before its next `n₂` in `E`, has every state before its `n₁ + n₂`-th in `E`. -/
+theorem RunBefore.add {oracle : Oracle} {E : MState A.isa.Regs → Prop} {t t₁ : (M abi).State}
+    {n₁ n₂ : Nat} (h₁ : RunBefore abi oracle E t n₁) (hr : (M abi).run oracle t n₁ = some t₁)
+    (h₂ : RunBefore abi oracle E t₁ n₂) : RunBefore abi oracle E t (n₁ + n₂) := by
+  intro k hk t' ht
+  by_cases hk1 : k < n₁
+  · exact h₁ k hk1 t' ht
+  · obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hk1)
+    rw [Sem.run_add_of hr] at ht
+    exact h₂ d (by omega) t' ht
+
+/-- A one-step run has its only state before the end, its first, in `E` when that state is. -/
+theorem RunBefore.one {oracle : Oracle} {E : MState A.isa.Regs → Prop} {t : (M abi).State}
+    (h : E t.1) : RunBefore abi oracle E t 1 := by
+  intro k hk t' ht
+  obtain rfl : k = 0 := by omega
+  cases ht; exact h
+
+theorem RunBefore.mono {oracle : Oracle} {E E' : MState A.isa.Regs → Prop} {t : (M abi).State}
+    {n : Nat} (hE : ∀ x, E x → E' x) (h : RunBefore abi oracle E t n) : RunBefore abi oracle E' t n :=
+  fun k hk t' ht => hE _ (h k hk t' ht)
+
+/-- A state that is halted or not at a direct call. The legs of a step's run other than a call's
+have every state before their end so. -/
+abbrev NoCall (x : MState A.isa.Regs) : Prop := x.world.halted = false → A.isa.callAt x = none
+
+/-- A leg of a run is `n` machine steps from `s` at clock `c` to `t`, with every state in `Q` and
+every state before the end in `E`. The simulation takes `E` to be "not a counted entry", so a leg
+says where the run's count of calls can grow. The runs of a case are composed from legs with
+`LegE.trans`. This is proof-only evidence. -/
+structure LegE (abi : Abi A.isa) (oracle : Oracle) (Q E : MState A.isa.Regs → Prop) (s : MState A.isa.Regs)
+    (c n : Nat) (t : MState A.isa.Regs) : Prop where
+  /-- the `n` steps from `s` reach `t` -/
   run : (M abi).run oracle (s, c) n = some (t, c + n)
+  /-- every state of the leg, its end included, is in `Q` -/
   all : RunAll abi oracle Q (s, c) n
+  /-- every state before the leg's end is in `E` -/
+  quiet : RunBefore abi oracle E (s, c) n
+
+/-- A leg that says nothing of the states before its end. -/
+abbrev Leg (abi : Abi A.isa) (oracle : Oracle) (Q : MState A.isa.Regs → Prop) (s : MState A.isa.Regs)
+    (c n : Nat) (t : MState A.isa.Regs) : Prop :=
+  LegE abi oracle Q (fun _ => True) s c n t
+
+theorem LegE.trans {oracle : Oracle} {Q E : MState A.isa.Regs → Prop} {s t u : MState A.isa.Regs}
+    {c n₁ n₂ : Nat} (h₁ : LegE abi oracle Q E s c n₁ t) (h₂ : LegE abi oracle Q E t (c + n₁) n₂ u) :
+    LegE abi oracle Q E s c (n₁ + n₂) u :=
+  ⟨(Sem.run_add_of h₁.run _).trans (by rw [h₂.run, Nat.add_assoc]), h₁.all.add h₁.run h₂.all,
+    h₁.quiet.add h₁.run h₂.quiet⟩
+
+theorem LegE.one {oracle : Oracle} {Q E : MState A.isa.Regs → Prop} {s t : MState A.isa.Regs} {c : Nat}
+    (hs : (M abi).step oracle (s, c) = some (t, c + 1)) (hQ : Q s) (hQ' : Q t) (hE : E s) :
+    LegE abi oracle Q E s c 1 t :=
+  ⟨Sem.run_one hs, RunAll.one hQ hs hQ', RunBefore.one hE⟩
+
+theorem LegE.mono {oracle : Oracle} {Q Q' E E' : MState A.isa.Regs → Prop} {s t : MState A.isa.Regs}
+    {c n : Nat} (hQ : ∀ x, Q x → Q' x) (hE : ∀ x, E x → E' x) (h : LegE abi oracle Q E s c n t) :
+    LegE abi oracle Q' E' s c n t :=
+  ⟨h.run, h.all.mono hQ, h.quiet.mono hE⟩
 
 theorem Leg.trans {oracle : Oracle} {Q : MState A.isa.Regs → Prop} {s t u : MState A.isa.Regs}
     {c n₁ n₂ : Nat} (h₁ : Leg abi oracle Q s c n₁ t) (h₂ : Leg abi oracle Q t (c + n₁) n₂ u) :
     Leg abi oracle Q s c (n₁ + n₂) u :=
-  ⟨(Sem.run_add_of h₁.run _).trans (by rw [h₂.run, Nat.add_assoc]), h₁.all.add h₁.run h₂.all⟩
+  LegE.trans h₁ h₂
 
 theorem Leg.one {oracle : Oracle} {Q : MState A.isa.Regs → Prop} {s t : MState A.isa.Regs} {c : Nat}
     (hs : (M abi).step oracle (s, c) = some (t, c + 1)) (hQ : Q s) (hQ' : Q t) : Leg abi oracle Q s c 1 t :=
-  ⟨Sem.run_one hs, RunAll.one hQ hs hQ'⟩
+  LegE.one hs hQ hQ' trivial
 
 theorem Leg.mono {oracle : Oracle} {Q Q' : MState A.isa.Regs → Prop} {s t : MState A.isa.Regs}
     {c n : Nat} (hQ : ∀ x, Q x → Q' x) (h : Leg abi oracle Q s c n t) : Leg abi oracle Q' s c n t :=
-  ⟨h.run, h.all.mono hQ⟩
+  LegE.mono hQ (fun _ h => h) h
+
+/-- A run with every state in `Q` is a leg that says nothing of the states before its end. -/
+theorem Leg.of_run {oracle : Oracle} {Q : MState A.isa.Regs → Prop} {s t : MState A.isa.Regs} {c n : Nat}
+    (hr : (M abi).run oracle (s, c) n = some (t, c + n)) (ha : RunAll abi oracle Q (s, c) n) :
+    Leg abi oracle Q s c n t :=
+  ⟨hr, ha, fun _ _ _ _ => trivial⟩
 
 /-- Under W^X, executable bytes are not writable, so code stays in place under stores. -/
 theorem codeAt_frame {m m' : Memory} (hwx : m.WxorX) (hF : Memory.Frame m m') :
@@ -246,6 +311,43 @@ theorem run_straight (hl : A.isa.Laws) {oracle : Oracle} {is : List A.isa.Instr}
         · rw [List.length_cons, Nat.add_comm]
           exact RunAll.add (RunAll.one rfl hst hsp₁) (Sem.run_one hst)
             (RunAll.mono (fun x hx => hx.trans hsp₁) hall)
+
+
+/-- A running state whose machine step keeps the stack pointer is not at a direct call, because a
+direct call moves the stack pointer (`Isa.Laws.call_sp`). -/
+theorem callAt_of_step (hl : A.isa.Laws) {oracle : Oracle} {t t' : (M abi).State}
+    (hh : t.1.world.halted = false) (hs : (M abi).step oracle t = some t')
+    (hsp : A.isa.sp t'.1.regs = A.isa.sp t.1.regs) : A.isa.callAt t.1 = none := by
+  unfold Isa.callAt
+  cases hd : A.isa.fetchDecode t.1 with
+  | none => rfl
+  | some p =>
+    obtain ⟨i, n⟩ := p
+    cases hc : A.isa.callTarget i n t.1.regs with
+    | none => exact hc
+    | some x =>
+      exfalso
+      simp only [M, Asm.msem, hh, Bool.false_eq_true, ite_false, Isa.step, hd] at hs
+      cases hx : A.isa.exec (abi.trap oracle) i n t.1 with
+      | none => rw [hx] at hs; cases hs
+      | some s' =>
+        rw [hx] at hs; cases hs
+        exact hl.call_sp _ i n t.1 s' x hc hx hsp
+
+/-- A run of `n` steps whose states all keep one stack pointer has no running state before its
+end at a direct call. Each such state steps to the next with the same stack pointer, so
+`callAt_of_step` applies. -/
+theorem RunBefore.of_keep (hl : A.isa.Laws) {oracle : Oracle} {t u : (M abi).State} {n : Nat}
+    {v : UInt64} (hrun : (M abi).run oracle t n = some u)
+    (hall : RunAll abi oracle (fun x => A.isa.sp x.regs = v) t n) :
+    RunBefore abi oracle (fun x => x.world.halted = false → A.isa.callAt x = none) t n := by
+  intro k hk t' ht hh
+  obtain ⟨t₁, h2⟩ := Option.isSome_iff_exists.1
+    (Sem.run_isSome_of_le (S := M abi) (k := k + 1) (Nat.succ_le_of_lt hk) (by rw [hrun]; rfl))
+  have h1 : (M abi).step oracle t' = some t₁ := by
+    rw [Sem.run_add_of ht 1, Sem.run_succ] at h2
+    cases h : (M abi).step oracle t' <;> simp_all [Sem.run]
+  exact callAt_of_step hl hh h1 ((hall (k + 1) hk t₁ h2).trans (hall k (by omega) t' ht).symm)
 
 /-! ## Code location -/
 

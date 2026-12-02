@@ -670,10 +670,10 @@ def abiRes (i : Nat) : Reg := abiRegs.getD i .rax
 /-- Whether function `fn` needs no stack words under the standard convention with `k` preserved
 and `c` caller-saved register locations. It calls no function and no C function, every location
 of its frame is a
-register, and no instruction changes a preserved location, so it has neither slots nor save
-words. -/
+register, it has no data, and no instruction changes a preserved location, so it has neither
+data, slots nor save words. -/
 def frameless (k c : Nat) (fn : Lin.Fn) : Bool :=
-  decide (fn.frame ≤ k + c) && fn.code.all fun ins =>
+  decide (fn.frame ≤ k + c) && fn.data == 0 && fn.code.all fun ins =>
     (match ins with | .call .. => false | .ext _ _ _ _ (some _) => false | _ => true) &&
       (List.range k).all fun x => !RegAlloc.Live.changes (fun _ => 0) default ins x
 
@@ -687,11 +687,12 @@ number of words. -/
 def alignW (r : Bool) (w : Nat) : Nat := w + (w + if r then 1 else 0) % 2
 
 /-- The words of the frame of `fn` under the standard convention, which are none for a frameless
-function. Any other frame is rounded by `alignW`. The process starts with `rsp` a multiple of 16
+function. Any other frame holds the function's data words below its slots and save words, and
+the two together are rounded by `alignW`. The process starts with `rsp` a multiple of 16
 and every `call` is made with `rsp` a multiple of 16, so `rsp` stays a multiple of 16 at every
 call, as System V and Windows x64 require. -/
 def abiW (k c : Nat) (fn : Lin.Fn) : Nat :=
-  if frameless k c fn then 0 else alignW (returns fn) (Sel.frameW k c fn.frame)
+  if frameless k c fn then 0 else alignW (returns fn) (fn.dataW + Sel.frameW k c fn.frame)
 
 /-- `op rsp, 8W`, which moves `rsp` over a frame of `W` words, or nothing when `W = 0`. -/
 def adjSp (op : Alu) (W : Nat) : List Instr :=

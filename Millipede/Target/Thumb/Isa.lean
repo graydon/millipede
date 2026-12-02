@@ -55,6 +55,7 @@ theorem bytes_bounds (i : Instr) : 0 < (bytes i).length ∧ (bytes i).length ≤
 
 /-- The Thumb-2 model satisfies the laws of the ISA interface. -/
 theorem laws : isa.Laws where
+  call_sp _ _ _ _ _ _ hc _ := by cases hc
   decode_encode i bs rest h := by
     obtain ⟨hv, rfl⟩ := isa_encode h
     exact (bytes_length i) ▸ decode_encode hv rest
