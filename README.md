@@ -97,6 +97,10 @@ There should really be nothing surprising in the language.
 
 When costs change, it can change which techniques make sense.
 
+## License
+
+MIT (if this still matters?)
+
 ## Cost and complexity
 
 I bought 1 month of "ultra" time on Anthropic's platform, which is USD $200. I intend to let this run until the end of that month.
