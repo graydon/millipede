@@ -24,8 +24,10 @@ counts as 16 bytes, which covers its one or two addresses.
 
 The own data `Exp.ownData e` is the bytes of the stack block that an activation running `e` holds
 for its memory-resident locals and the copies of its call arguments and results, with no callee's
-data counted. `Exp.stackOwn frameModel e` adds each activation's own data to its frame, so it is
-the stack measure for a layout in which every activation keeps its data in its own block.
+data counted. `Exp.ownStackBytes frameModel e` charges each callee its frame and its whole block,
+which holds the callee's entry words, its result and its own data, rounded up to whole words.
+`Exp.stackOwn frameModel e` adds the activation's own frame and data, so it is the stack measure
+for a layout in which every activation keeps its data in its own block.
 
 ## Theorem map
 
@@ -254,16 +256,15 @@ def Exp.footprint : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t 
 
 /-- The bytes of an activation's own data block when `e` runs: the memory-resident locals and the
 temporaries of its calls, along the worst path, with no callee's body counted. A call counts the
-copies of its arguments and its result, and the callee's entry block, which holds a word for each
-parameter, a word for the address of its result and the result itself. A borrow counts the 16
-bytes that hold one or two addresses. Each activation's stack block holds its own data, so a callee's data is counted by the
-stack measure `Exp.ownStackBytes` instead. -/
+copies of its arguments and the buffer of its result, and a borrow counts the 16 bytes that hold
+one or two addresses. Each activation's stack block holds its own data, so a callee's block is
+counted by the stack measure `Exp.ownStackBytes` instead. -/
 def Exp.ownData : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ (s := s) e₁ e₂ => s.size + max e₁.ownData e₂.ownData
   | _, _, .ite _ e₁ e₂ => max e₁.ownData e₂.ownData
   | _, _, .prim _ _ => 0
-  | _, _, .callB (ps := ps) (r := r) _ _ _ => ctxBytes ps + r.size + (8 * ps.length + 8 + r.size)
+  | _, _, .callB (ps := ps) (r := r) _ _ _ => ctxBytes ps + r.size
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
   | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
@@ -288,15 +289,19 @@ def Exp.ownData : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t �
 
 /-- The stack bytes used by the calls inside `e` beyond the frame and own data of the activation
 that runs `e`, when each activation's block holds its own data. It is `Exp.stackBytes` with each
-inline callee's own data added to its frame. -/
+inline callee's block added to its frame. A plain call's block holds a word for each parameter, a
+word for the address of the result, the result and the callee's own data. A reference call's block
+holds its arguments, at most `RArgs.bytes`, then the result and the callee's own data. Each block
+is rounded up to whole words, as the lowering allocates it. -/
 def Exp.ownStackBytes (frameModel : FrameModel) :
     {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ e₁ e₂ => max (e₁.ownStackBytes frameModel) (e₂.ownStackBytes frameModel)
   | _, _, .ite _ e₁ e₂ => max (e₁.ownStackBytes frameModel) (e₂.ownStackBytes frameModel)
   | _, _, .prim _ _ => 0
-  | _, _, .callB _ body _ =>
-    frameModel.frame (frameWords (calleeWords body)) + body.ownData + body.ownStackBytes frameModel
+  | _, _, .callB (ps := ps) (r := r) _ body _ =>
+    frameModel.frame (frameWords (calleeWords body)) +
+      8 * ((8 * ps.length + 8 + r.size + body.ownData + 7) / 8) + body.ownStackBytes frameModel
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
   | _, _, .match_ _ eE eO => max (eE.ownStackBytes frameModel) (eO.ownStackBytes frameModel)
@@ -310,9 +315,9 @@ def Exp.ownStackBytes (frameModel : FrameModel) :
   | _, _, .take (dflt := _) _ _ k => k.ownStackBytes frameModel
   | _, _, .borrowShr _ body k => max (body.ownStackBytes frameModel) (k.ownStackBytes frameModel)
   | _, _, .borrowMut _ body k => max (body.ownStackBytes frameModel) (k.ownStackBytes frameModel)
-  | _, _, .callRefB _ _ body _ k =>
-    max (frameModel.frame (frameWords (calleeWords body)) + body.ownData +
-        body.ownStackBytes frameModel)
+  | _, _, .callRefB (r := r) _ _ body args k =>
+    max (frameModel.frame (frameWords (calleeWords body)) +
+        8 * ((args.bytes + r.size + body.ownData + 7) / 8) + body.ownStackBytes frameModel)
       (k.ownStackBytes frameModel)
   | _, _, .call _ _ => 0
   | _, _, .callRef _ _ k => k.ownStackBytes frameModel

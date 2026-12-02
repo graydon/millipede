@@ -20,7 +20,8 @@ its trace of extern events, given by finite prefixes: `p.events oracle n` is the
 and `n` steps. The trace stops growing once `exit` has been called, by `events_halted`. The
 resources of a program are `stepCost`, the bound on the steps of one reactor step,
 `stackBytes frameModel`, the main frame and the calls, and `footprint`, the root's bytes plus the
-larger footprint of `init` and `step`.
+larger footprint of `init` and `step`. `stackOwn frameModel` is the stack measure when every
+activation keeps its data in its own block, so `main`'s block of `mainData` bytes holds the root.
 
 ## Theorem map
 
@@ -29,7 +30,8 @@ larger footprint of `init` and `step`.
 `Exp.denote_halted`, and `events_halted` extends it to every later step. `safe_of_total` makes a
 program without partial operations `Safe`, from `Exp.safe_of_total`. The stack lemmas
 `stackBound_eq_some`, `stackBound_of_nil` and `stackBound_none` say when a program has the stack
-bound `stackBytes`.
+bound `stackBytes`, and `stackBytes_le_stackOwn` says that `stackOwn` bounds it, from
+`Exp.stackBytes_le_ownStackBytes`.
 -/
 
 namespace Millipede
@@ -121,6 +123,26 @@ monotone, any layout whose main frame has at most this many slots fits. -/
 def stackBytes (p : Program) (frameModel : FrameModel) : Nat :=
   frameModel.frame (frameWords (max p.init.slotWords p.step.slotWords)) +
     max (p.init.stackBytes frameModel) (p.step.stackBytes frameModel)
+
+/-- The bytes of `main`'s own block: the root, and the larger of `init`'s own data and `step`'s
+own data above a temporary of the root's size. The temporary is charged even for a step that hands
+back its root in place, so the measure does not depend on how the compiler runs a step. -/
+def mainData (p : Program) : Nat :=
+  p.State.size + max p.init.ownData (p.State.size + p.step.ownData)
+
+/-- The stack bound of a program when every activation keeps its data in its own stack block. It is
+`stackBytes` with `main`'s block, rounded up to whole words, and each callee's block added. -/
+def stackOwn (p : Program) (frameModel : FrameModel) : Nat :=
+  frameModel.frame (frameWords (max p.init.slotWords p.step.slotWords)) + 8 * ((p.mainData + 7) / 8) +
+    max (p.init.ownStackBytes frameModel) (p.step.ownStackBytes frameModel)
+
+/-- The stack measure with own data bounds the stack measure without it, because each callee's
+measure grows and `main`'s block is added. -/
+theorem stackBytes_le_stackOwn (p : Program) (frameModel : FrameModel) :
+    p.stackBytes frameModel ≤ p.stackOwn frameModel := by
+  have := p.init.stackBytes_le_ownStackBytes frameModel
+  have := p.step.stackBytes_le_ownStackBytes frameModel
+  simp only [stackBytes, stackOwn]; omega
 
 /-- The C functions that the program calls, each once, with what the program assumes about it. -/
 def cExts (p : Program) : List (String × CExt) := (p.init.cExts ++ p.step.cExts).eraseDups

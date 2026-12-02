@@ -11,7 +11,8 @@ The static step bound `Exp.cost` and the stack bound `Exp.stackBytes` enter a ca
 every call site. `Exp.costT` and `Exp.stackBytesT` compute them with a memo, keyed for the step
 bound by the callee's name and the mode in which it hands back its result. For a term whose call
 sites agree with the table, `Exp.costT_spec` and `Exp.stackBytesT_spec` prove that they are the
-plain bounds.
+plain bounds. `Exp.ownStackBytesT` does the same for the stack measure with own data, by
+`Exp.ownStackBytesT_spec`, and `Program.stackOwnT_eq` lifts it to `Program.stackOwn`.
 -/
 
 namespace Millipede
@@ -137,6 +138,48 @@ theorem Program.stackBytesT_eq {T : FnTable} {p : Program} (h : p.Coh T) (frameM
   simp only [Program.stackBytesT, Program.stackBytes,
     FM.run_eq (FM.bind2_spec max (Exp.stackBytesT_spec frameModel T h.1 _ h.2.1)
       (Exp.stackBytesT_spec frameModel T h.1 _ h.2.2))]
+
+/-- `Exp.ownStackBytes` with each callee of the table visited once. A callee's own data is a
+syntactic quantity of its body that enters no callee, so it is computed directly. -/
+def Exp.ownStackBytesT (frameModel : FrameModel) (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String Nat
+  | _, _, .let_ e₁ e₂ => FM.bind2 max (Exp.ownStackBytesT frameModel T e₁) (Exp.ownStackBytesT frameModel T e₂)
+  | _, _, .ite _ e₁ e₂ => FM.bind2 max (Exp.ownStackBytesT frameModel T e₁) (Exp.ownStackBytesT frameModel T e₂)
+  | _, _, .callB (ps := ps) (r := r) name body _ =>
+    FM.map (frameModel.frame (frameWords (calleeWords body)) +
+        8 * ((8 * ps.length + 8 + r.size + body.ownData + 7) / 8) + ·)
+      (FM.callee T name name (Exp.ownStackBytesT frameModel T body))
+  | _, _, .match_ _ eE eO => FM.bind2 max (Exp.ownStackBytesT frameModel T eE) (Exp.ownStackBytesT frameModel T eO)
+  | _, _, .extMut sig _ k => FM.map (max sig.cStack ·) (Exp.ownStackBytesT frameModel T k)
+  | _, _, .assign _ _ k => FM.map id (Exp.ownStackBytesT frameModel T k)
+  | _, _, .case _ _ eP eQ => FM.bind2 max (Exp.ownStackBytesT frameModel T eP) (Exp.ownStackBytesT frameModel T eQ)
+  | _, _, .put _ _ _ k => FM.map id (Exp.ownStackBytesT frameModel T k)
+  | _, _, .take (dflt := _) _ _ k => FM.map id (Exp.ownStackBytesT frameModel T k)
+  | _, _, .borrowShr _ body k => FM.bind2 max (Exp.ownStackBytesT frameModel T body) (Exp.ownStackBytesT frameModel T k)
+  | _, _, .borrowMut _ body k => FM.bind2 max (Exp.ownStackBytesT frameModel T body) (Exp.ownStackBytesT frameModel T k)
+  | _, _, .callRefB (r := r) name _ body args k =>
+    FM.bind2 (fun x y => max (frameModel.frame (frameWords (calleeWords body)) +
+        8 * ((args.bytes + r.size + body.ownData + 7) / 8) + x) y)
+      (FM.callee T name name (Exp.ownStackBytesT frameModel T body)) (Exp.ownStackBytesT frameModel T k)
+  | _, _, .loop _ _ _ c body k =>
+    FM.bind3 (fun x y z => max (max x y) z) (Exp.ownStackBytesT frameModel T c) (Exp.ownStackBytesT frameModel T body)
+      (Exp.ownStackBytesT frameModel T k)
+  | _, _, e => FM.pure (e.ownStackBytes frameModel)
+
+theorem Exp.ownStackBytesT_spec (frameModel : FrameModel) (T : FnTable) (hT : T.Coh) :
+    ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t), e.Coh T →
+      FM.Spec (FM.NameR T fun f => f.body.ownStackBytes frameModel) (e.ownStackBytesT frameModel T) (e.ownStackBytes frameModel) := by
+  open Flat in fold_spec Exp.ownStackBytesT Exp.ownStackBytes hT
+
+/-- `Program.stackOwn` with each callee of the table visited once. -/
+def Program.stackOwnT (T : FnTable) (p : Program) (frameModel : FrameModel) : Nat :=
+  frameModel.frame (frameWords (max p.init.slotWords p.step.slotWords)) + 8 * ((p.mainData + 7) / 8) +
+    FM.run (FM.bind2 max (p.init.ownStackBytesT frameModel T) (p.step.ownStackBytesT frameModel T))
+
+theorem Program.stackOwnT_eq {T : FnTable} {p : Program} (h : p.Coh T) (frameModel : FrameModel) :
+    p.stackOwnT T frameModel = p.stackOwn frameModel := by
+  simp only [Program.stackOwnT, Program.stackOwn,
+    FM.run_eq (FM.bind2_spec max (Exp.ownStackBytesT_spec frameModel T h.1 _ h.2.1)
+      (Exp.ownStackBytesT_spec frameModel T h.1 _ h.2.2))]
 
 /-- `Program.stepCost` with each callee of the table visited once. -/
 def Program.stepCostT (T : FnTable) (p : Program) (k : Nat) (costModel : CostModel) : Nat :=
