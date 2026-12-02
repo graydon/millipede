@@ -224,12 +224,8 @@ theorem orun_under (a : Act) :
 
 /-- An open run from a halted state stays there. -/
 theorem orun_halted {s : State} (hw : s.world.halted = true) :
-    ∀ (n : Nat) (u : State), (osem costModel D P I).run oracle s n = some u → u = s
-  | 0, _, h => (Option.some.inj h).symm
-  | n + 1, u, h => by
-    rw [Sem.run_succ] at h
-    simp only [osem, ostep, hw, ite_true, Option.bind_some] at h
-    exact orun_halted hw n u h
+    ∀ (n : Nat) (u : State), (osem costModel D P I).run oracle s n = some u → u = s :=
+  fun n _ h => by rw [Comp.X64.ostep_run_halted hw n] at h; exact (Option.some.inj h).symm
 
 /-- A running state at a self-jump with an empty stack keeps its empty stack and its world in the
 open run. -/
@@ -294,14 +290,15 @@ at a call of an import, both sides run the import's meaning in one step; otherwi
 gives Lin steps that make no call of an import, so they are open steps. The only state of the Lin
 steps at a call of an import is the first, when the Flat step is that call. -/
 theorem osim_step (hM : ImpsMatch P imps I) {s : Flat.State} {t : State} (h : Rel P s t)
-    (hmi : MemIn D P.mem s) :
+    (hmi : s.world.halted = false → MemIn D P.mem s) :
     ∃ k t', (osem costModel D P I).run oracle t k = some t' ∧
       Rel P (onext costModel D imps oracle s) t' ∧
+      (0 < k ∨ measure (onext costModel D imps oracle s) < measure s ∨ s.world.halted = true) ∧
       ∀ j u x, j < k → (osem costModel D P I).run oracle t j = some u → u.world.halted = false →
         impAt P I u = some x → j = 0 ∧ impCall imps s = some x := by
   by_cases hw : s.world.halted = true
   · -- a halted state stutters
-    refine ⟨0, t, rfl, ?_, fun j _ _ hj => absurd hj (Nat.not_lt_zero _)⟩
+    refine ⟨0, t, rfl, ?_, .inr (.inr hw), fun j _ _ hj => absurd hj (Nat.not_lt_zero _)⟩
     simp only [onext, hw, ite_true]; exact h
   have hw' : s.world.halted = false := by simpa using hw
   cases hc : impCall imps s with
@@ -327,7 +324,7 @@ theorem osim_step (hM : ImpsMatch P imps I) {s : Flat.State} {t : State} (h : Re
           some (im₀.exec D oracle args₀ d₀ ⟨fn, pc, tframe, stk, tmem, tworld, tclock⟩) := by
         simp only [ostep, hw', Bool.false_eq_true, ite_false, hat]
       refine ⟨1, _, Sem.run_one hst, ⟨rfl, rfl, rfl, rfl,
-        by simp only [Imp.exec, Imp.flatExec]; exact Compiled.skip hcur.valid _, ?_⟩, ?_⟩
+        by simp only [Imp.exec, Imp.flatExec]; exact Compiled.skip hcur.valid _, ?_⟩, .inl Nat.one_pos, ?_⟩
       · simpa [Stmt.len, Imp.exec, Imp.flatExec] using hk
       · intro j u x hj hu _ hx
         have hj0 : j = 0 := by omega
@@ -341,7 +338,7 @@ theorem osim_step (hM : ImpsMatch P imps I) {s : Flat.State} {t : State} (h : Re
     -- any other step: Lin's steps from `sim_step_path` make no call of an import
     have hnext : onext costModel D imps oracle s = Flat.next costModel D oracle s := by
       rw [onext_exec1 hw' hc]; simp [Flat.next, hw']
-    obtain ⟨n, t', hn, hr, -, hpath⟩ := sim_step_path costModel D oracle P s t h hmi
+    obtain ⟨n, t', hn, hr, hprog, hpath⟩ := sim_step_path costModel D oracle P s t h (hmi hw')
     have hnone : ∀ m u, m < n → Steps costModel D P oracle t m u → u.world.halted = false →
         impAt P I u = none := by
       intro m u hm hu huw
@@ -371,7 +368,7 @@ theorem osim_step (hM : ImpsMatch P imps I) {s : Flat.State} {t : State} (h : Re
           rw [hI] at hg'; cases hg'
     have heq := orun_eq_run (I := I) hnone
     refine ⟨n, t', by rw [heq n (Nat.le_refl n)]; exact hn, by rw [hnext]; exact hr,
-      fun j u x hj hu huw hx => ?_⟩
+      by rw [hnext]; exact hprog.imp id .inl, fun j u x hj hu huw hx => ?_⟩
     rw [heq j (by omega)] at hu
     rw [hnone j u hj hu huw] at hx; cases hx
 
@@ -388,7 +385,7 @@ theorem orel_run (hM : ImpsMatch P imps I) :
             Rel P (onextN costModel D imps oracle i s) u
   | 0, _, t, h, _ => ⟨0, t, rfl, h, fun _ _ _ hj => absurd hj (Nat.not_lt_zero _)⟩
   | n + 1, s, t, h, hm => by
-    obtain ⟨k1, t1, h1, hr, ht1⟩ := osim_step (costModel := costModel) hM h (hm 0 (Nat.zero_lt_succ _))
+    obtain ⟨k1, t1, h1, hr, -, ht1⟩ := osim_step (costModel := costModel) hM h fun _ => hm 0 (Nat.zero_lt_succ _)
     obtain ⟨k2, t2, h2, hr2, ht2⟩ := orel_run hM n _ t1 hr fun m hm' => hm (m + 1) (by omega)
     refine ⟨k1 + k2, t2, by rw [Sem.run_add_of h1]; exact h2, hr2, fun j u x hj hu huw hx => ?_⟩
     by_cases hj1 : j < k1
@@ -400,6 +397,115 @@ theorem orel_run (hM : ImpsMatch P imps I) :
       rw [Sem.run_add_of h1] at hu
       obtain ⟨i, hi, hc, hR⟩ := ht2 j' u x (by omega) hu huw hx
       exact ⟨i + 1, by omega, hc, hR⟩
+
+/-- The open Flat run takes its steps one after another. -/
+theorem onextN_succ' (n : Nat) (s : Flat.State) :
+    onextN costModel D imps oracle (n + 1) s = onext costModel D imps oracle (onextN costModel D imps oracle n s) := by
+  induction n generalizing s with
+  | zero => rfl
+  | succ n ih => exact ih (onext costModel D imps oracle s)
+
+/-- Every running state among the first `k` open Lin steps from `t₀` that is at a call of an import
+is related to a state of the open Flat run from `s₀` at a call of the same import. This is
+proof-only evidence. -/
+def OCallsRel (costModel : CostModel) (D : UInt64) (P : Prog) (I : ImpMap) (oracle : Oracle)
+    (imps : Flat.Callee → Option Imp) (t₀ : State) (s₀ : Flat.State) (k : Nat) : Prop :=
+  ∀ j v x, j < k → (osem costModel D P I).run oracle t₀ j = some v → v.world.halted = false →
+    impAt P I v = some x → ∃ i, impCall imps (onextN costModel D imps oracle i s₀) = some x ∧
+      Rel P (onextN costModel D imps oracle i s₀) v
+
+/-- From the Lin state `t`, reached after `k` open steps and related to state `n` of the open Flat
+run, the open Lin run grows by at least one step, or reaches a state related to a halted state of
+the Flat run, keeping its calls of imports related to the Flat run's. The proof is by induction on
+the linearization's measure, which drops at every Flat step that Lin matches by no step. -/
+theorem orel_advance (hM : ImpsMatch P imps I) {s₀ : Flat.State} {t₀ : State}
+    (hm : ∀ m, (onextN costModel D imps oracle m s₀).world.halted = false →
+      MemIn D P.mem (onextN costModel D imps oracle m s₀)) :
+    ∀ (μ n k : Nat) (t : State), measure (onextN costModel D imps oracle n s₀) = μ →
+      (osem costModel D P I).run oracle t₀ k = some t → Rel P (onextN costModel D imps oracle n s₀) t →
+      OCallsRel costModel D P I oracle imps t₀ s₀ k →
+      ∃ n' k' t', (osem costModel D P I).run oracle t₀ k' = some t' ∧
+        Rel P (onextN costModel D imps oracle n' s₀) t' ∧ OCallsRel costModel D P I oracle imps t₀ s₀ k' ∧
+        (k < k' ∨ (onextN costModel D imps oracle n' s₀).world.halted = true) := by
+  intro μ
+  induction μ using Nat.strongRecOn with
+  | _ μ IH =>
+  intro n k t hμ hk hR hC
+  cases hw : (onextN costModel D imps oracle n s₀).world.halted
+  case true => exact ⟨n, k, t, hk, hR, hC, .inr hw⟩
+  -- one open Flat step, matched by open Lin steps
+  obtain ⟨k1, t1, h1, hR1, hprog, hcall⟩ := osim_step (costModel := costModel) (oracle := oracle) hM hR (hm n)
+  rw [← onextN_succ'] at hR1 hprog
+  have hk1 : (osem costModel D P I).run oracle t₀ (k + k1) = some t1 := by rw [Sem.run_add_of hk]; exact h1
+  have hC1 : OCallsRel costModel D P I oracle imps t₀ s₀ (k + k1) := by
+    intro j v x hj hv hvw hx
+    by_cases hlt : j < k
+    · exact hC j v x hlt hv hvw hx
+    · obtain ⟨j', rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hlt)
+      rw [Sem.run_add_of hk] at hv
+      obtain ⟨rfl, hc⟩ := hcall j' v x (by omega) hv hvw hx
+      cases hv
+      exact ⟨n, hc, hR⟩
+  rcases hprog with hpos | hlt | hh
+  · exact ⟨n + 1, k + k1, t1, hk1, hR1, hC1, .inl (by omega)⟩
+  · obtain ⟨n', k', t', a, b, c, d⟩ := IH _ (by omega) (n + 1) (k + k1) t1 rfl hk1 hR1 hC1
+    exact ⟨n', k', t', a, b, c, d.imp (fun h => by omega) id⟩
+  · rw [hw] at hh; cases hh
+
+/-- An open Flat run from `s₀` whose every running state accesses only the data region, related to the Lin state
+`t₀`, gives an open Lin run from `t₀` that is never stuck and whose every running state at a call
+of an import is related to a state of the Flat run at a call of the same import, although neither
+run may end. `orel_advance` lengthens the Lin run past every bound, or reaches a halted state,
+after which the run stays there. -/
+theorem orel_forever (hM : ImpsMatch P imps I) {s₀ : Flat.State} {t₀ : State} (h₀ : Rel P s₀ t₀)
+    (hm : ∀ m, (onextN costModel D imps oracle m s₀).world.halted = false →
+      MemIn D P.mem (onextN costModel D imps oracle m s₀)) :
+    (∀ K, ∃ t, (osem costModel D P I).run oracle t₀ K = some t) ∧
+      ∀ j v x, (osem costModel D P I).run oracle t₀ j = some v → v.world.halted = false →
+        impAt P I v = some x → ∃ i, impCall imps (onextN costModel D imps oracle i s₀) = some x ∧
+          Rel P (onextN costModel D imps oracle i s₀) v := by
+  -- related runs that reach every bound or a halted state
+  have key : ∀ B, ∃ n k t, (osem costModel D P I).run oracle t₀ k = some t ∧
+      Rel P (onextN costModel D imps oracle n s₀) t ∧ OCallsRel costModel D P I oracle imps t₀ s₀ k ∧
+      (B ≤ k ∨ (onextN costModel D imps oracle n s₀).world.halted = true) := by
+    intro B
+    induction B with
+    | zero => exact ⟨0, 0, t₀, rfl, h₀, fun _ _ _ hj => absurd hj (Nat.not_lt_zero _), .inl (Nat.le_refl _)⟩
+    | succ B ih =>
+      obtain ⟨n, k, t, hk, hR, hC, hB⟩ := ih
+      by_cases hle : B + 1 ≤ k
+      · exact ⟨n, k, t, hk, hR, hC, .inl hle⟩
+      · rcases hB with hB | hh
+        · obtain ⟨n', k', t', a, b, c, d⟩ := orel_advance hM hm _ n k t rfl hk hR hC
+          exact ⟨n', k', t', a, b, c, d.imp (fun h => by omega) id⟩
+        · exact ⟨n, k, t, hk, hR, hC, .inr hh⟩
+  -- a run of length `k` that halts stays at its last state
+  have hlen : ∀ K k t, (osem costModel D P I).run oracle t₀ k = some t →
+      (K ≤ k ∨ t.world.halted = true) → ∃ u, (osem costModel D P I).run oracle t₀ K = some u ∧
+        (k ≤ K → u = t) := by
+    intro K k t hr hB
+    by_cases hle : K ≤ k
+    · obtain ⟨u, hu⟩ := Option.isSome_iff_exists.1 (Sem.run_isSome_of_le hle (by rw [hr]; rfl))
+      refine ⟨u, hu, fun h => ?_⟩
+      obtain rfl : K = k := by omega
+      rw [hr] at hu; cases hu; rfl
+    · have hh := hB.resolve_left hle
+      obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_le hle)
+      exact ⟨t, by rw [Sem.run_add_of hr]; exact Comp.X64.ostep_run_halted hh d, fun _ => rfl⟩
+  refine ⟨fun K => ?_, fun j v x hv hvw hx => ?_⟩
+  · obtain ⟨n, k, t, hk, hR, -, hB⟩ := key K
+    obtain ⟨u, hu, -⟩ := hlen K k t hk (hB.imp id fun h => by rw [hR.world]; exact h)
+    exact ⟨u, hu⟩
+  · obtain ⟨n, k, t, hk, hR, hC, hB⟩ := key (j + 1)
+    by_cases hlt : j < k
+    · exact hC j v x hlt hv hvw hx
+    · have hh : t.world.halted = true := by
+        rcases hB with hB | hh
+        · omega
+        · rw [hR.world]; exact hh
+      obtain ⟨u, hu, he⟩ := hlen j k t hk (.inr hh)
+      rw [hv] at hu; cases hu
+      rw [he (by omega), hh] at hvw; cases hvw
 
 end OpenRun
 

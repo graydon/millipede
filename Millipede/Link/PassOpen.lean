@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Link.OpenSim
+public import Millipede.Link.OpenForever
 public import Millipede.RegAlloc.IdOps
 public import Millipede.RegAlloc.Branch
 public import Millipede.RegAlloc.EntryCopy
@@ -107,6 +107,20 @@ def OSim.idOps (P : Lin.Prog) (I : ImpMap) : OSim costModel D P (RegAlloc.idOps 
 
 /-! ## The branch pass -/
 
+/-- The identity refinement matches every step by one step. -/
+def OSim.Progress.id (P : Lin.Prog) (I : ImpMap) : (OSim.id (costModel := costModel) (D := D) P I).Progress :=
+  .ofPos _ fun h _ hi hs => by
+    subst h; obtain ⟨hr, hq⟩ := orun_one hi hs; exact ⟨_, 1, hr, hq, rfl, Nat.one_pos⟩
+
+/-- The identity operations match every step by one step. -/
+def OSim.Progress.idOps (P : Lin.Prog) (I : ImpMap) :
+    (OSim.idOps (costModel := costModel) (D := D) P I).Progress :=
+  .ofPos _ fun h _ hi hs => by
+    subst h
+    obtain ⟨hr, hq⟩ := orun_one (P := RegAlloc.idOps P) (by rw [impAt_idOps]; exact hi)
+      (by rw [RegAlloc.step_idOps]; exact hs)
+    exact ⟨_, 1, hr, hq, rfl, Nat.one_pos⟩
+
 namespace Branch
 
 open RegAlloc RegAlloc.Branch
@@ -161,52 +175,64 @@ theorem agree_eq {F : List Fact} {u t : State} (hA : Agree (StaleIn F) u t) (hn 
   obtain ⟨h1, h2, h3, h4, h5, -⟩ := hA
   subst h1 h2 h3 h4 h5 hfr; rfl
 
+/-- A step of the source that calls no import, from states related with `n` skipped source steps,
+is matched by a quiet run of the target that takes a step, or by none with fewer skipped steps. -/
+theorem step_idx (hc : Checked P P' FS) (I : ImpMap) {oracle : Oracle} {n : Nat} {s t s' : State}
+    (hR : ∃ u, Hops P n s u ∧ Inv P FS u ∧ Agree (StaleIn (factsOf FS u.fn u.pc)) u t)
+    (hi : impAt P I s = none) (hs : Lin.step costModel D P oracle s = some s') :
+    ∃ t' k m, (osem costModel D P' I).run oracle t k = some t' ∧ Quiet costModel D P' I oracle t k ∧
+      (∃ u, Hops P m s' u ∧ Inv P FS u ∧ Agree (StaleIn (factsOf FS u.fn u.pc)) u t') ∧
+      t'.clock + s.clock ≤ t.clock + s'.clock ∧ (0 < k ∨ m < n) := by
+  obtain ⟨u, hH, hI, hA⟩ := hR
+  cases n with
+  | succ n =>
+    -- the source skips a jump, which the target does not take
+    exact ⟨t, 0, n, rfl, Quiet.zero _, ⟨_, hH.step hs, hI,
+      ⟨hA.fn, hA.pc, hA.stack, hA.mem, hA.world, hA.frame⟩⟩,
+      by have := (Lin.step_mono costModel D P oracle s s' hs).2; omega, .inr (by omega)⟩
+  | zero =>
+    cases hH
+    obtain ⟨m, w, t', ht, hm, hI', hA', hclk⟩ := step_sync hc hI hA hs
+    -- the target's instruction is no call of an import, because the source's is none
+    have hq : impAt P' I t = none := by
+      unfold impAt at hi ⊢
+      rw [hA.fn]
+      cases hf' : P'.funs[s.fn]? with
+      | none => rfl
+      | some fn' =>
+        simp only
+        rw [hA.pc]
+        cases hc' : fn'.code[s.pc]? with
+        | none => rfl
+        | some ins' =>
+          cases ins' with
+          | call g args d =>
+            obtain ⟨fn, hf, hok⟩ : ∃ fn, P.funs[s.fn]? = some fn ∧ fnOk FS s.fn fn fn' = true := by
+              cases hf : P.funs[s.fn]? with
+              | none =>
+                have : P'.funs[s.fn]? = none := by
+                  rw [List.getElem?_eq_none_iff] at hf ⊢; rw [hc.len]; exact hf
+                rw [this] at hf'; cases hf'
+              | some fn =>
+                obtain ⟨fn'', h'', hok⟩ := hc.fn _ _ hf
+                rw [hf'] at h''; cases h''; exact ⟨fn, rfl, hok⟩
+            rw [hf] at hi; simp only [call_rw hok hc'] at hi; exact hi
+          | _ => rfl
+    exact ⟨t', 1, m, Sem.run_one (by
+        show ostep _ _ _ _ _ _ = _; rw [ostep_of_quiet fun _ => hq]; exact ht),
+      fun m hm x hx _ => by obtain rfl : m = 0 := by omega
+                            cases hx; exact hq,
+      ⟨w, hm, hI', hA'⟩, by omega, .inl (by omega)⟩
+
 /-- The branch pass, when its checker accepts it, is an open refinement under any imports. -/
 def osim (hc : Checked P P' FS) (I : ImpMap) : OSim costModel D P P' I I where
   R := Rel P FS
   world := fun ⟨_, _, hH, _, hA⟩ => by have e := congrArg State.world hH.same; exact hA.world.trans e
   mem := fun ⟨_, _, hH, _, hA⟩ => by have e := congrArg State.mem hH.same; exact hA.mem.trans e
   step {oracle s t s'} hR hw hi hs := by
-    obtain ⟨n, u, hH, hI, hA⟩ := hR
-    cases n with
-    | succ n =>
-      -- the source skips a jump, which the target does not take
-      exact ⟨t, 0, rfl, Quiet.zero _, ⟨n, _, hH.step hs, hI,
-        ⟨hA.fn, hA.pc, hA.stack, hA.mem, hA.world, hA.frame⟩⟩,
-        by have := (Lin.step_mono costModel D P oracle s s' hs).2; omega⟩
-    | zero =>
-      cases hH
-      obtain ⟨m, w, t', ht, hm, hI', hA', hclk⟩ := step_sync hc hI hA hs
-      -- the target's instruction is no call of an import, because the source's is none
-      have hq : impAt P' I t = none := by
-        unfold impAt at hi ⊢
-        rw [hA.fn]
-        cases hf' : P'.funs[s.fn]? with
-        | none => rfl
-        | some fn' =>
-          simp only
-          rw [hA.pc]
-          cases hc' : fn'.code[s.pc]? with
-          | none => rfl
-          | some ins' =>
-            cases ins' with
-            | call g args d =>
-              obtain ⟨fn, hf, hok⟩ : ∃ fn, P.funs[s.fn]? = some fn ∧ fnOk FS s.fn fn fn' = true := by
-                cases hf : P.funs[s.fn]? with
-                | none =>
-                  have : P'.funs[s.fn]? = none := by
-                    rw [List.getElem?_eq_none_iff] at hf ⊢; rw [hc.len]; exact hf
-                  rw [this] at hf'; cases hf'
-                | some fn =>
-                  obtain ⟨fn'', h'', hok⟩ := hc.fn _ _ hf
-                  rw [hf'] at h''; cases h''; exact ⟨fn, rfl, hok⟩
-              rw [hf] at hi; simp only [call_rw hok hc'] at hi; exact hi
-            | _ => rfl
-      exact ⟨t', 1, Sem.run_one (by
-          show ostep _ _ _ _ _ _ = _; rw [ostep_of_quiet fun _ => hq]; exact ht),
-        fun m hm x hx _ => by obtain rfl : m = 0 := by omega
-                              cases hx; exact hq,
-        ⟨m, w, hm, hI', hA'⟩, by omega⟩
+    obtain ⟨n, hR⟩ := hR
+    obtain ⟨t', k, m, hr, hq, hR', hc', -⟩ := step_idx hc I hR hi hs
+    exact ⟨t', k, hr, hq, ⟨m, hR'⟩, hc'⟩
   call {oracle s t im args d} hR hw hi := by
     obtain ⟨n, u, hH, hI, hA⟩ := hR
     obtain ⟨g, fn, hf, hc'⟩ : ∃ g fn, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.call g args d) := by
@@ -258,6 +284,15 @@ theorem osim_entry (hc : Checked P P' FS) (g : Nat) (f : Frame) (h : Heap) (w : 
       rw [show (linEntry g f h w).pc = 0 from rfl, (fnOk_spec hok).2.2.1]; exact holds_nil _,
     fun _ h => by cases h⟩, Agree.refl _ _⟩
 
+/-- The branch pass's progress index is its count of skipped source steps. -/
+def progress (hc : Checked P P' FS) (I : ImpMap) : (osim (costModel := costModel) (D := D) hc I).Progress where
+  idx n s t := ∃ u, Hops P n s u ∧ Inv P FS u ∧ Agree (StaleIn (factsOf FS u.fn u.pc)) u t
+  of_R h := h
+  to_R h := ⟨_, h⟩
+  step hR _ hi hs := by
+    obtain ⟨t', k, m, hr, hq, hR', -, hk⟩ := step_idx hc I hR hi hs
+    exact ⟨t', k, m, hr, hq, hR', hk⟩
+
 end Branch
 
 namespace EntryCopy
@@ -292,19 +327,28 @@ theorem impAt_rel {I : ImpMap} {s t : State} (hR : Rel cp zs P s t) :
     | none => rfl
     | some ins => cases ins <;> rfl
 
+/-- A step of the source that calls no import is matched by a quiet run of at least one step of
+the program with the entry copies: the source's instruction, then the copies after it. -/
+theorem step_pos {I : ImpMap} {oracle : Oracle} {s t s' : State} (hR : Rel cp zs P s t)
+    (hi : impAt P I s = none) (hs : Lin.step costModel D P oracle s = some s') :
+    ∃ t' n, (osem costModel D (insert cp zs P) I).run oracle t n = some t' ∧
+      Quiet costModel D (insert cp zs P) I oracle t n ∧ Rel cp zs P s' t' ∧ 0 < n := by
+  obtain ⟨t', n, hn, ht, hR', hin⟩ := step_sim hR hs
+  -- the first state is at the source's instruction, the others at copies
+  obtain ⟨ho, hq⟩ := orun_of_lin n ht fun m hm u hu _ => by
+    rcases Nat.eq_zero_or_pos m with rfl | h0
+    · cases hu; rw [impAt_rel hR]; exact hi
+    · exact impAt_none_of_noCall (hin m u h0 hm hu)
+  exact ⟨t', n, ho, hq, hR', hn⟩
+
 /-- The entry-copy pass is an open refinement under any imports, whose relation is the pass's. -/
 def osim (cp : Nat → List Nat) (zs : List (List Nat)) (P : Lin.Prog) (I : ImpMap) :
     OSim costModel D P (insert cp zs P) I I where
   R := Rel cp zs P
   world h := h.world
   mem h := h.mem
-  step {oracle s t s'} hR hw hi hs := by
-    obtain ⟨t', n, -, ht, hR', hin⟩ := step_sim hR hs
-    -- the first state is at the source's instruction, the others at copies
-    obtain ⟨ho, hq⟩ := orun_of_lin n ht fun m hm u hu _ => by
-      rcases Nat.eq_zero_or_pos m with rfl | h0
-      · cases hu; rw [impAt_rel hR]; exact hi
-      · exact impAt_none_of_noCall (hin m u h0 hm hu)
+  step {oracle s t s'} hR _ hi hs := by
+    obtain ⟨t', n, ho, hq, hR', -⟩ := step_pos (D := D) hR hi hs
     exact ⟨t', n, ho, hq, hR', by rw [hR'.clock, hR.clock]; omega⟩
   call {oracle s t im args d} hR hw hi := by
     have hsame := Imp.exec_same (D := D) (oracle := oracle) (im := im) (args := args) (d := d) (d' := d)
@@ -332,6 +376,11 @@ theorem osim_entry {I : ImpMap} {oracle : Oracle} (g : Nat) (f : Frame) (h : Hea
     (s := linEntry g f h w) (t := linEntry g f h w) rfl rfl rfl rfl trivial rfl rfl rfl hw hz
   obtain ⟨ho, hq⟩ := orun_of_lin (I := I) _ h₁ fun m hm u hu _ => impAt_none_of_noCall (hin m u hm hu)
   exact ⟨t₁, ho, hq, hR.clock, hR⟩
+
+/-- The entry copies match every step by at least one step. -/
+def progress (cp : Nat → List Nat) (zs : List (List Nat)) (P : Lin.Prog) (I : ImpMap) :
+    (osim (costModel := costModel) (D := D) cp zs P I).Progress :=
+  .ofPos _ fun hR _ hi hs => step_pos hR hi hs
 
 end EntryCopy
 
@@ -429,6 +478,22 @@ theorem impAt_none (hc : Checked P P' maps) {I I' : ImpMap} (hI : ImpsMoved P ma
         simp [hI.none g hg]
       | _ => rfl
 
+/-- A step of the source that calls no import is matched by one step of the allocated program. -/
+theorem step_pos (hc : Checked P P' maps) {I I' : ImpMap} (hI : ImpsMoved P maps I I') {oracle : Oracle}
+    {s t s' : State} (hR : Rel P maps s t) (hw : s.world.halted = false) (hi : impAt P I s = none)
+    (hs : Lin.step costModel D P oracle s = some s') :
+    ∃ t' n, (osem costModel D P' I').run oracle t n = some t' ∧ Quiet costModel D P' I' oracle t n ∧
+      Rel P maps s' t' ∧ t'.clock + s.clock ≤ t.clock + s'.clock ∧ 0 < n := by
+  rcases hR with hR | ⟨hh, -⟩
+  · obtain ⟨t', ht, hR'⟩ := step_sim hc hR hs
+    have hq := impAt_none hc hI hR hi
+    exact ⟨t', 1, Sem.run_one (by
+        show ostep _ _ _ _ _ _ = _; rw [ostep_of_quiet fun _ => hq]; exact ht),
+      fun m hm x hx _ => by obtain rfl : m = 0 := by omega
+                            cases hx; exact hq,
+      .inl hR', by rw [hR'.clock, hR.clock]; omega, Nat.one_pos⟩
+  · rw [hh] at hw; cases hw
+
 /-- The allocation accepted by the checker is an open refinement when the imports of the allocated
 program are those of the program before it moved to their entry maps. Each step that calls no
 import is the checker's lock step (`step_sim`); a call of an import passes argument words that
@@ -439,16 +504,9 @@ def osim (hc : Checked P P' maps) {I I' : ImpMap} (hI : ImpsMoved P maps I I') :
   R := Rel P maps
   world h := h.elim (·.world) (·.2.1)
   mem h := h.elim (·.mem) (·.2.2.1)
-  step {oracle s t s'} hR hw hi hs := by
-    rcases hR with hR | ⟨hh, -⟩
-    · obtain ⟨t', ht, hR'⟩ := step_sim hc hR hs
-      have hq := impAt_none hc hI hR hi
-      exact ⟨t', 1, Sem.run_one (by
-          show ostep _ _ _ _ _ _ = _; rw [ostep_of_quiet fun _ => hq]; exact ht),
-        fun m hm x hx _ => by obtain rfl : m = 0 := by omega
-                              cases hx; exact hq,
-        .inl hR', by rw [hR'.clock, hR.clock]; omega⟩
-    · rw [hh] at hw; cases hw
+  step hR hw hi hs := by
+    obtain ⟨t', n, hr, hq, hR', hc', -⟩ := step_pos hc hI hR hw hi hs
+    exact ⟨t', n, hr, hq, hR', hc'⟩
   call {oracle s t im args d} hR hw hi := by
     replace hR : RegAlloc.Rel P maps s t := hR.resolve_right fun h => by rw [h.1] at hw; cases hw
     -- the source calls import `g` at its position
@@ -496,6 +554,13 @@ each slot of the function's entry map at its location. -/
 theorem osim_entry {g : Nat} {f f' : Frame} {h : Heap} {w : World} (hA : Agree (mapOf maps g 0) f f') :
     Rel P maps (linEntry g f h w) (linEntry g f' h w) :=
   .inl ⟨rfl, rfl, rfl, rfl, rfl, hA, trivial⟩
+
+/-- The allocation matches every step by one step. -/
+def progress (hc : Checked P P' maps) {I I' : ImpMap} (hI : ImpsMoved P maps I I') :
+    (osim (costModel := costModel) (D := D) hc hI).Progress :=
+  .ofPos _ fun hR hw hi hs => by
+    obtain ⟨t', n, hr, hq, hR', -, hn⟩ := step_pos hc hI hR hw hi hs
+    exact ⟨t', n, hr, hq, hR', hn⟩
 
 end Alloc
 

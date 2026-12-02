@@ -79,6 +79,26 @@ theorem ofinal_unique {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : I
     rw [Sem.run_add_of hm] at hn
     exact (orun_from_final ht hn).symm
 
+/-- Two ends of one open call agree: the same memory, world and clock, and, when the world is
+running, the same returned words. Both runs reach a state where the run stops, which is one state
+(`ofinal_unique`). -/
+theorem oreturns_unique {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {g : Nat} {f : Frame} {h : Heap} {w : World} {o o' : Outcome} {clk clk' : Nat}
+    (h1 : OReturns costModel D P I oracle g f h w o clk) (h2 : OReturns costModel D P I oracle g f h w o' clk') :
+    o'.bytes = o.bytes ∧ o'.world = o.world ∧ clk' = clk ∧ (o.world.halted = false → o'.rets = o.rets) := by
+  obtain ⟨n, s, hn, hc, hm, hw, he⟩ := h1
+  obtain ⟨n', t, hn', hc', hm', hw', he'⟩ := h2
+  have hs : OFinal P s := he.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)
+  have ht : OFinal P t := he'.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)
+  obtain rfl := ofinal_unique hn hs hn' ht
+  refine ⟨hm'.symm.trans hm, hw'.symm.trans hw, hc'.symm.trans hc, fun hr => ?_⟩
+  -- a running end is at `ret`, whose operands give the words
+  rcases he with hh | ⟨fn, -, hf, -, ho⟩
+  · rw [hw, hr] at hh; cases hh
+  rcases he' with hh | ⟨fn', -, hf', -, ho'⟩
+  · rw [hw, hr] at hh; cases hh
+  rw [hf] at hf'; cases hf'; rw [ho, ho']
+
 /-! ## Runs up to dead locations -/
 
 /-- Two states of the open semantics of `P` agree on every location live under the live sets

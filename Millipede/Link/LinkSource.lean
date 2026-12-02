@@ -52,7 +52,7 @@ theorem Mod.driverSplit_spec {o : Compile.Options} {modOf : String → String} {
     · by_cases hlast : srcs'.getLast?.any (·.top.isSome) = true
       · simp only [hck, hlast, ↓reduceIte] at h
         replace h : srcs' = srcs := by
-          revert h; split <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+          revert h; (repeat' split) <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
         subst h
         obtain ⟨ρ, cov, hR, hin, hQ⟩ := Mod.foldCheck_spec hck
         exact ⟨q, hsim, ⟨hm, Opt.Sim.safe hsim hs, ⟨fp, ρ, cov, hfp, hR, hin⟩, hQ⟩⟩

@@ -136,14 +136,15 @@ theorem privatize_fns {modOf : String → String} {top : String} {noInline : Lis
     subst hpr
     exfalso; apply hpct; simp [Mod.copyName, String.toList_append]
 
-/-- Three checks followed by a result give that result only when all three hold. -/
-theorem unless3_ok {α : Type} {a b c : Bool} {e1 e2 e3 : String} {x y : α}
+/-- Four checks followed by a result give that result only when all four hold. -/
+theorem unless4_ok {α : Type} {a b c d : Bool} {e1 e2 e3 e4 : String} {x y : α}
     (h : (do
       unless a do throw e1
       unless b do throw e2
       unless c do throw e3
-      pure x : Except String α) = .ok y) : a = true ∧ b = true ∧ c = true ∧ x = y := by
-  cases a <;> cases b <;> cases c <;>
+      unless d do throw e4
+      pure x : Except String α) = .ok y) : a = true ∧ b = true ∧ c = true ∧ d = true ∧ x = y := by
+  cases a <;> cases b <;> cases c <;> cases d <;>
     simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
 
 /-- The driver accepts its added functions with `Mod.extrasNamed`, and its modules are the result
@@ -164,7 +165,7 @@ theorem driverSplit_split {o : Compile.Options} {modOf : String → String} {top
     split at hc
     · assumption
     · cases hc
-  obtain ⟨-, -, -, rfl⟩ := unless3_ok h
+  obtain ⟨-, -, -, -, rfl⟩ := unless4_ok h
   exact ⟨hnamed, l, _, _, _, _, hs⟩
 
 /-- The driver accepts its added functions' bodies with `Mod.extrasChecked`. -/
@@ -250,7 +251,7 @@ theorem exportWords {o : Compile.Options} {modOf : String → String} {top : Str
   · obtain ⟨fn1, hfn1, hn1, hw1⟩ := privatize_fns hfn0 (by rw [← hn0, hfname]; exact hpct')
     have hxall : ∀ f' ∈ extras, FnTable.get? ([] ++ extras) f'.name = some f' := fun f' hf' => by
       simpa using FnTable.get?_of_mem extras (List.pairwise_map.mp hnodup) f' hf'
-    obtain ⟨g, fn, fs, hfs, hg, -, -, hfnname, -, hfnw⟩ :=
+    obtain ⟨g, fn, fs, hfs, hg, -, -, hfnname, -, hfnw, -⟩ :=
       extrasHoist [] extras l src.fn [] 0 (by simpa using hcoh) hxall hf hmem
     rw [← hfs] at hfn1
     rw [hw0, hw1, nameFns_words hg (by rw [hfnname]; exact hhash') hfn1

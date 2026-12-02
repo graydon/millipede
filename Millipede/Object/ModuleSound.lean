@@ -80,7 +80,7 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
       · by_cases hlast : srcs'.getLast?.any (·.top.isSome) = true
         · simp only [hck, hlast, ↓reduceIte] at hd
           replace hd : srcs' = srcs := by
-            revert hd; split <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+            revert hd; (repeat' split) <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
           subst hd
           obtain ⟨renumbering, cov, hR, hin, hQ⟩ := Mod.foldCheck_spec hck
           exact ⟨T, srcs', _, renumbering, cov, outs, bs, fp, _, rfl, hsim, hm, hfp, hR, hin, hQ, hlast, ho,

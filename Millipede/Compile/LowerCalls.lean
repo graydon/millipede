@@ -202,8 +202,8 @@ theorem MSim.call_step {α β : Type} {name : String} {fr mem : Nat} {body : Stm
       exact (g x (hp x hx).2).trans (hm x (hp x hx).1)
 
 /-- A call of a hooked callee in an open run, in one step. The hook writes its returned words to
-`dst…` and leaves its memory and world, and the caller continues with `c₂`. The clock of an open
-run is a ghost, so the continuation may start from any clock, here the caller's clock plus `n₁`.
+`dst…` and leaves its memory and world, and the caller continues with `c₂`. The hook costs at most
+`n₁`, so the continuation may start from the caller's clock plus `n₁`.
 When the hook leaves the world running, the hook keeps the protected bytes and the written frame
 keeps `BP` and the protected slots. -/
 theorem MSim.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : run.hooks = some hooks)
@@ -212,6 +212,7 @@ theorem MSim.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : ru
     {ops : List Operand} {dst : Nat} {k : List Kont} {c₂ : Stmt} {f : Frame} {h : Heap} {w : World}
     {cl n₁ : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
     (hw : w.halted = false) (hpre : hk.pre (ops.map (Operand.eval f)) h w)
+    (hcost : hk.cost (ops.map (Operand.eval f)) h w ≤ n₁)
     (hhalt : (hk.out (ops.map (Operand.eval f)) h w).world.halted = true →
       r₂.world = (hk.out (ops.map (Operand.eval f)) h w).world)
     (hm : (hk.out (ops.map (Operand.eval f)) h w).world.halted = false →
@@ -226,14 +227,15 @@ theorem MSim.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : ru
         cl + n₁⟩ k Q prot r₂ pf) :
     MSim run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩ k Q prot
       ⟨r₂.val, r₂.world, n₁ + r₂.steps⟩ pf := by
-  -- the run up to the end of the hooked call, with the end's clock set to the caller's
+  -- the run up to the end of the hooked call, with the end's clock the caller's plus `n₁`
   have hent : ReachL run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩
       ⟨.skip, .seq c₂ :: k, f.writes dst (hk.out (ops.map (Operand.eval f)) h w).rets,
-        (hk.out (ops.map (Operand.eval f)) h w).mem, (hk.out (ops.map (Operand.eval f)) h w).world, cl⟩ :=
+        (hk.out (ops.map (Operand.eval f)) h w).mem, (hk.out (ops.map (Operand.eval f)) h w).world, cl + n₁⟩ :=
     ReachL.step' hw (by
       simp only [exec1]
       exact ReachL.hook (hk := hk) (args := ops) (d := dst) hh hw (by simp [hookAt, hc]) hpre trivial
-        (ReachL.erase hh rfl (by simp [eraseClock, CallHook.step]) (ReachL.refl _)))
+        (ReachL.erase hh rfl (by simp [eraseClock, CallHook.step]) (by simp only [CallHook.step]; omega)
+          (ReachL.refl _)))
   cases hh' : (hk.out (ops.map (Operand.eval f)) h w).world.halted with
   | true =>
     refine ⟨_, hent, (hhalt hh').symm, by simp only; omega, Or.inl ?_⟩
@@ -243,7 +245,7 @@ theorem MSim.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : ru
     obtain ⟨s₂, hr₂, hw₂, hc₂, h5⟩ := h₂ hh'
     have hr : ReachL run ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩ s₂ :=
       hent.trans (ReachL.step' hh' (by
-        simp only [exec1]; exact ReachL.erase hh (by simp [eraseClock]) rfl hr₂))
+        simp only [exec1]; exact ReachL.erase hh (by simp [eraseClock]) rfl (by simp) hr₂))
     refine ⟨s₂, hr, hw₂, by simp only at hc₂ ⊢; omega, ?_⟩
     rcases h5 with h | ⟨a, b, cl', d', e, g, g'⟩
     · exact Or.inl h
@@ -355,8 +357,8 @@ def FrameShape.callee (shape : FrameShape) {ps : List Ty} {r : Ty} (body : Exp [
 /-- What a hooked call of `body`, lowered in tail mode `tmc` with return operands `ret`, gives back
 when the hook `hk` runs on the argument words `vs`, memory `h` and world `w` of a callee frame whose
 region starts at `base` and whose parameters denote `penv`. The caller meets the hook's
-precondition, the hook leaves the world of `body`'s Core run, it keeps every byte below `base`, and
-in a running world some callee frame reads the returned words through `ret` and, with the hook's
+precondition, the hook leaves the world of `body`'s Core run and costs at most its steps, and in a running world it keeps
+every byte below `base` and some callee frame reads the returned words through `ret` and, with the hook's
 memory, holds the Core value where tail mode `tmc` puts it. This is proof-only evidence. -/
 structure HookAnswers (run : RunSetting) {ps : List Ty} {r : Ty} (body : Exp [] ps r) (tmc : Tl)
     (ret : List Operand) (hk : CallHook) (base : Nat) (penv : Env ps) (vs : List UInt64) (h : Heap)
@@ -365,8 +367,11 @@ structure HookAnswers (run : RunSetting) {ps : List Ty} {r : Ty} (body : Exp [] 
   pre : hk.pre vs h w
   /-- the hook leaves the world of the Core run -/
   world : (hk.out vs h w).world = (body.exec run.oracle .nil run.costModel .nil .copy penv w).world
-  /-- the hook keeps every byte below the callee's region -/
-  keeps : ∀ a, a < base → (hk.out vs h w).mem (UInt64.ofNat a) = h (UInt64.ofNat a)
+  /-- the hook costs at most the steps of the Core run -/
+  cost : hk.cost vs h w ≤ (body.exec run.oracle .nil run.costModel .nil .copy penv w).steps
+  /-- a hook that leaves the world running keeps every byte below the callee's region -/
+  keeps : (hk.out vs h w).world.halted = false →
+    ∀ a, a < base → (hk.out vs h w).mem (UInt64.ofNat a) = h (UInt64.ofNat a)
   /-- in a running world, the returned words and memory hold the Core value as `tmc` puts it -/
   result : (hk.out vs h w).world.halted = false → ∃ f₁ : Frame,
     ret.map (Operand.eval f₁) = (hk.out vs h w).rets ∧
@@ -524,13 +529,13 @@ theorem call_sim {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp []
     have A := hcall shape (args.denote env) _ h₁ w Hc
     refine MSim.hook_step (Q := Q) (pf := pf) (prot := prot) (r₂ := r₂)
       (n₁ := (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps) hh hhk
-      H.notHalted A.pre (fun hx => by rw [A.world] at hx ⊢; exact hhalt hx)
-      (fun _ a ha => A.keeps a (hp a ha)) (fun hx => ?_) (fun hx => ?_) (fun hx => ?_)
+      H.notHalted A.pre A.cost (fun hx => by rw [A.world] at hx ⊢; exact hhalt hx)
+      (fun hx a ha => A.keeps hx a (hp a ha)) (fun hx => ?_) (fun hx => ?_) (fun hx => ?_)
     all_goals obtain ⟨f₁, hret, hq⟩ := A.result hx
     · rw [← hret]; exact (hbp f₂ f₁ hf₂f).trans hf₂f.symm
     · rw [← hret]; exact fun x hx hpx => (hpf f₂ f₁ x hk₂ hx hpx).trans (hk₂ x hx).symm
     · rw [← hret, A.world]
-      exact h₂ f₁ f₂ _ hf₂f hk₂ hq (fun a ha => (A.keeps a ha).trans (hout₁ a ha)) (A.world ▸ hx)
+      exact h₂ f₁ f₂ _ hf₂f hk₂ hq (fun a ha => (A.keeps hx a ha).trans (hout₁ a ha)) (A.world ▸ hx)
   rename_i hnh
   have hstep := MSim.call_step (name := name) (fr := fr) (mem := mem) (k := k) (Q := Q) (pf := pf)
     (prot := prot) (prot₂ := prot) (r₂ := r₂) H.notHalted hnh

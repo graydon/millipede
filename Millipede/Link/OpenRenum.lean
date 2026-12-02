@@ -24,6 +24,7 @@ Theorem map:
   leads to a kept state; `OpenRenum.run_ren` is the same for runs.
 - `OpenRenum.oreturns` and `OpenRenum.callsMeet`: an open call of a kept function of `V` ends and
   meets its imports' preconditions when the open call of its new number in `Q` does.
+- `OpenRenum.runs`: an open run of a kept state is never stuck when its renamed run is not.
 -/
 
 namespace Millipede.Comp.X64
@@ -210,6 +211,17 @@ theorem callsMeet (R : OpenRenum V Q I J renumbering keep) {s₀ : State} (hk : 
   obtain ⟨hrun, hkept⟩ := R.run_ren (costModel := costModel) (D := D) (oracle := oracle) n _ hk
   rw [hs] at hrun
   exact hQ n (s.ren renumbering) im args d hrun hw (by rw [R.impAt_ren (hkept s hs).1, hi])
+
+/-- The open run of a kept state of `V` is never stuck when the open run of its renamed state in
+`Q` is not, because the runs agree state by state up to the renaming. -/
+theorem runs (R : OpenRenum V Q I J renumbering keep) {s₀ : State} (hk : Kept keep s₀)
+    (hQ : ∀ n, ∃ u, (osem costModel D Q J).run oracle (s₀.ren renumbering) n = some u) :
+    ∀ n, ∃ u, (osem costModel D V I).run oracle s₀ n = some u := by
+  intro n
+  obtain ⟨u, hu⟩ := hQ n
+  rw [(R.run_ren (costModel := costModel) (D := D) (oracle := oracle) n _ hk).1] at hu
+  obtain ⟨v, hv, -⟩ := Option.map_eq_some_iff.1 hu
+  exact ⟨v, hv⟩
 
 end OpenRenum
 

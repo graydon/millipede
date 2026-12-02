@@ -624,6 +624,32 @@ def Mod.openCheck (funs : List Lin.Fn) (n : Nat) (idx : Std.HashMap String Nat)
           fn.code.all fun | .call g _ _ => decide (g < base) || keep g | _ => true
       | none => false)
 
+/-- Whether the entry function of module `s`, when the module holds it, is function `n` of the whole
+program's linearized functions `funs`, which is their entry function, with its calls renumbered as
+`Mod.openCheck` renumbers them, and calls only imports and own functions other than the entry
+function. The renumbering of a module's view into `funs` then keeps its entry function too. -/
+def Mod.openEntryCheck (funs : List Lin.Fn) (n : Nat) (idx : Std.HashMap String Nat)
+    (origOf : String → String) (s : Src) : Bool :=
+  let base := s.imports.length
+  let renumbering := Mod.openRen idx origOf s.imports s.lin
+  let keep := Mod.openKeep base s.lin
+  s.lin.all fun fn => fn.name != entrySym ||
+    match funs[n]? with
+    | some fn' => fn'.frame == fn.frame && fn'.code == fn.code.map (Lin.Instr.ren renumbering) &&
+        fn'.ret == fn.ret && fn.code.all fun | .call g _ _ => decide (g < base) || keep g | _ => true
+    | none => false
+
+/-- Whether the table `tab` of the lowered program with the added functions starts with the
+functions of the lowered program `l` itself, unchanged and at their numbers, so that the added
+functions move no function of the program. -/
+def Mod.keepsTab (l : Compile.Lowered) (tab : Flat.Tab.Prog) : Bool :=
+  tab.funs.take l.tab.funs.length == l.tab.funs
+
+/-- Whether the program `q` calls no added function of `extras` with reference arguments in its
+`init` or `step`, outside the bodies of the added functions it calls. -/
+def Mod.extrasByValue (extras : FnTable) (q : Program) : Bool :=
+  (q.init.refCallees extras ++ q.step.refCallees extras).all fun n => (extras.get? n).isNone
+
 /-- Whether the functions `extras` that the driver adds to a program can be found again by name in
 the modules: their names are distinct and nonempty, none of them is the entry function's name or
 holds the `#` of an instance name or the `%` of a private copy's name, and the table lowering
@@ -649,7 +675,9 @@ def Mod.checkExtras (extras : FnTable) : Except String Unit :=
 lowers it, adds the functions `extras` when `Mod.checkExtras` accepts them, gives each module private copies of the functions of other
 modules that it calls, splits the program with `modOf` and `top`, and refuses the split unless the
 linearized program renumbers into the program the modules make together, the last module holds
-the entry function, and each module's view renumbers into the linearized program with the added
+the entry function, the added functions leave the lowered program's functions at their numbers
+(`Mod.keepsTab`), the program's `init` and `step` pass no references to an added function
+(`Mod.extrasByValue`), and each module's view renumbers into the linearized program with the added
 functions (`Mod.openCheck`). -/
 def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (p : Program) (t : Target) : Except String (List Src) := do
@@ -666,7 +694,10 @@ def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : Str
   let funs := (Lin.linearizeTab tab 0).funs
   let idx := Mod.openIdx funs
   let refs := extras.flatMap fun f => f.body.refCallees extras
-  unless srcs.all (Mod.openCheck funs tab.funs.length idx cp.origOf refs) do
+  unless Mod.keepsTab l tab && Mod.extrasByValue extras q do
+    throw "modules: the added functions move a function of the program, or the program passes references to one"
+  unless srcs.all (fun s => Mod.openCheck funs tab.funs.length idx cp.origOf refs s &&
+      Mod.openEntryCheck funs tab.funs.length idx cp.origOf s) do
     throw "modules: a module's functions do not renumber the program's with the added functions"
   pure srcs
 

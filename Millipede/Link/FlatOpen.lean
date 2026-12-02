@@ -147,20 +147,21 @@ def openRun (costModel : CostModel) (oracle : Oracle) (span : Flat.Span)
   hooks := some (Imp.hooks span.base oracle imps)
 
 /-- A reach in the open run setting is an open Flat run whose end equals the reached state up to
-the clock, whose states before the end access memory in the span, and whose running import calls
+the clock, with a clock at most the reached state's, whose states before the end access memory in the span, and whose running import calls
 before the end meet their imports' preconditions. -/
 theorem ReachL.onextN {costModel : CostModel} {oracle : Oracle} {span : Flat.Span}
     {imps : Flat.Callee → Option Imp} {s s' : Flat.State}
     (h : Flat.ReachL (openRun costModel oracle span imps) s s') :
     ∃ n, Flat.eraseClock (onextN costModel span.base imps oracle n s) = Flat.eraseClock s' ∧
+      (onextN costModel span.base imps oracle n s).clock ≤ s'.clock ∧
       ∀ m, m < n → Flat.AccIn span (onextN costModel span.base imps oracle m s) ∧
         ((onextN costModel span.base imps oracle m s).world.halted = false →
           ∀ (im : Imp) (args : List Operand) (d : Nat),
             impCall imps (onextN costModel span.base imps oracle m s) = some (im, args, d) →
             im.pre oracle span.base (args.map (Operand.eval (onextN costModel span.base imps oracle m s).frame))
               (onextN costModel span.base imps oracle m s).mem (onextN costModel span.base imps oracle m s).world) := by
-  obtain ⟨n, e, hm⟩ := h
-  refine ⟨n, by rw [onextN_eq_stepHN]; exact e, fun m hlt => ?_⟩
+  obtain ⟨n, e, c, hm⟩ := h
+  refine ⟨n, by rw [onextN_eq_stepHN]; exact e, by rw [onextN_eq_stepHN]; exact c, fun m hlt => ?_⟩
   rw [onextN_eq_stepHN]
   refine ⟨(hm m hlt).1, fun hw im args d hc => ?_⟩
   have hc' := hookAt_hooks span.base oracle imps (Flat.stepHN costModel span.base oracle (Imp.hooks span.base oracle imps) m s)

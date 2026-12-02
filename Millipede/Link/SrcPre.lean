@@ -394,8 +394,9 @@ structure CoreAnswers (src : ExportSrc) (scratch : Nat × Nat) (oracle : Oracle)
   world : out.world = (src.fn.body.denote oracle .nil env w).2
   /-- a running call leaves the Core value where the return convention puts it -/
   rets : out.world.halted = false → src.RetAt scratch.1 (src.fn.body.denote oracle .nil env w).1 out
-  /-- the call keeps every byte outside its scratch memory -/
-  keeps : ∀ a : UInt64, (a.toNat < scratch.1 ∨ scratch.1 + scratch.2 ≤ a.toNat) → out.bytes a = h a
+  /-- a running call keeps every byte outside its scratch memory -/
+  keeps : out.world.halted = false →
+    ∀ a : UInt64, (a.toNat < scratch.1 ∨ scratch.1 + scratch.2 ≤ a.toNat) → out.bytes a = h a
 
 /-- The region base `base` of a call of the export `src` leaves room for the callee's frame, its
 result and the memory its body needs, for parameters that are all words inside the data region of `M` bytes at `D`. The lowered body
@@ -417,6 +418,20 @@ def ImpCore (k : Nat) (D : UInt64) (M : Nat) (src : ExportSrc) (need : Nat) (im 
     ArgsDenote D M h env src.kinds (ws.take src.words) → src.fn.body.safe oracle .nil env w →
     w.halted = false →
     CoreAnswers src (base.toNat, need) oracle env h w (im.mean oracle D vs h w)
+
+/-- The cost of the import `im`, a compiled export with source `src` in a module whose frames start
+at slot `k`, is within the steps that `src`'s Core body takes under the x64 cost model, on every
+entry from which `ImpCore` gives its outcome: the C argument words and a region base with room for
+the callee in the argument registers of the frame `vs`, words that denote an environment `env`,
+and a body that is safe from it. A Core call of the function charges these steps on top of the
+call's own charge, so the importer's step bound covers each call of the import. This is proof-only
+evidence. -/
+def ImpCost (k : Nat) (D : UInt64) (M : Nat) (src : ExportSrc) (im : Imp) : Prop :=
+  ∀ oracle (ws : List UInt64) (base : UInt64) h w (vs : List UInt64) (env : Env src.fn.params),
+    ArgsAt k (cArgWords src.kinds ws ++ [base]) (Flat.Frame.ofList vs) → BaseRoom src D M base →
+    ArgsDenote D M h env src.kinds (ws.take src.words) → src.fn.body.safe oracle .nil env w →
+    im.cost oracle D vs h w ≤
+      (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil .copy env w).steps
 
 /-- Import `im` of a module whose frames start at slot `k` is a compiled export with source `src`
 and memory need `need`, in a program whose data region is the `M` bytes at `D`. Its precondition
@@ -440,6 +455,8 @@ structure ImpSrc (k : Nat) (D : UInt64) (M : Nat) (src : ExportSrc) (need : Nat)
   /-- the import's outcome from a running entry is the Core function's result from an environment
   the words denote and from which the body is safe -/
   core : ImpCore k D M src need im
+  /-- the import costs at most the steps of its Core function's body -/
+  cost : ImpCost k D M src im
 
 /-- Two argument lists hold the same words at the locations that the entry map `E` assigns. -/
 def LocsAgree (E : RegAlloc.LocMap) (vs vs' : List UInt64) : Prop :=

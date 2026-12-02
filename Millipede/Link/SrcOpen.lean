@@ -116,14 +116,16 @@ with source `src` (`ImpSrc`) that reads its argument words only at the locations
 `E`, every pair of which pins a C argument word or the region base, answers for a call of `src`'s
 body (`HookSound`). At the call the callee frame's slots hold words that meet the safety
 precondition (`mhyp_importArgs`). A frame `vs'` that holds their C words in the argument registers
-agrees with the callee frame at `E`, so `im` gives the same outcome and precondition on both, and
-the import's contract gives the precondition and the outcome on `vs'`: the Core result's world,
-every byte below the callee's region kept, and the value by the return convention, which the
-converse `ExportSrc.tq_of_retAt` turns into the lowering's postcondition for the callee. -/
+agrees with the callee frame at `E`, so `im` gives the same outcome, cost and precondition on both,
+and the import's contract gives the precondition, the cost and the outcome on `vs'`: a cost within
+the Core body's steps under the x64 cost model, which `run` uses, the Core result's world, and in a
+running world every byte below the callee's region kept and the value by the return convention,
+which the converse `ExportSrc.tq_of_retAt` turns into the lowering's postcondition for the callee. -/
 theorem ImpSrc.hookSound {k : Nat} {D : UInt64} {M : Nat} {src : ExportSrc} {need : Nat} {im : Imp}
     (hI : ImpSrc k D M src need im) {E : RegAlloc.LocMap} {n : Nat} (hr : im.ReadsAt E n)
     (hpin : ∀ p ∈ E, EntryPin k src.fn.params.length p) (hwords : src.fn.params.length ≤ 5)
-    {run : RunSetting} (hspan : D.toNat ≤ run.span.lo ∧ run.span.hi ≤ D.toNat + M) :
+    {run : RunSetting} (hspan : D.toNat ≤ run.span.lo ∧ run.span.hi ≤ D.toNat + M)
+    (hcm : run.costModel = Millipede.X64.costModel) :
     HookSound run src.fn.body (calleeTm src.fn.body) (calleeRetOps src.fn.body)
       ((im.before E).hook D run.oracle) := by
   intro shape penv vs h w H
@@ -183,11 +185,14 @@ theorem ImpSrc.hookSound {k : Nat} {D : UInt64} {M : Nat} {src : ExportSrc} {nee
   refine ⟨hr.pre _ _ _ _ _ _ (fun p hp => (hLA p hp).symm)
       (hI.pre run.oracle ws _ h w vs' hpre hbr hA),
     by show ((im.before E).mean _ _ _ _ _).world = _; rw [hc.world, hworld],
-    fun a ha => ?_, fun hrun => ?_⟩
+    by
+      rw [hcm]
+      exact le_of_eq_of_le (hr.cost _ _ _ _ _ _ hLA) (hI.cost run.oracle ws _ h w vs' penv hA hbr hd H.safe),
+    fun hrun a ha => ?_, fun hrun => ?_⟩
   · -- a byte below the callee's region is outside its scratch memory
     have hat : (UInt64.ofNat a).toNat = a :=
       UInt64.toNat_ofNat_of_lt' (by simp only [UInt64.size] at hhi ⊢; omega)
-    exact hc.keeps _ (Or.inl (by rw [hat]; exact ha))
+    exact hc.keeps hrun _ (Or.inl (by rw [hat]; exact ha))
   · -- the value by the return convention gives the lowering's postcondition
     obtain ⟨fr, hret, hq⟩ := src.tq_of_retAt (paramLocs src.fn.body.wordParam src.fn.params 0 0)
       (ownS (shape.frameBase + shape.frameBytes) (paramOffs src.fn.params 0)) (hc.rets hrun)

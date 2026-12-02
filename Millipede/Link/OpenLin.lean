@@ -109,6 +109,17 @@ abbrev osem (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) : S
   events s := s.world.events
   clock s := s.clock
 
+/-- The open run of a halted state stays at that state. -/
+theorem ostep_run_halted {costModel : CostModel} {D : UInt64} {oracle : Oracle} {P : Lin.Prog} {I : ImpMap}
+    {s : State} (hh : s.world.halted = true) :
+    ∀ n, (osem costModel D P I).run oracle s n = some s
+  | 0 => rfl
+  | n + 1 => by
+    rw [Sem.run_succ]
+    show (ostep costModel D P I oracle s).bind _ = _
+    simp only [ostep, hh, ite_true, Option.bind_some]
+    exact ostep_run_halted hh n
+
 /-- The open call of function `g` of `P` with the imports `I` from frame `f`, heap `h` and world `w`
 ends with outcome `o` after ticks worth `clk`, as `LinReturns` says of a Lin call. -/
 def OReturns (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (g : Nat)

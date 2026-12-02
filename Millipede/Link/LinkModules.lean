@@ -2,6 +2,8 @@ module
 
 public import Millipede.Link.LinkSource
 public import Millipede.Link.SrcLink
+public import Millipede.Link.SrcMain
+public import Millipede.Link.SrcStack
 
 @[expose] public section
 
@@ -15,14 +17,15 @@ module resolves to an earlier module's export compiled from the same Core functi
 The linked file then behaves as the entry module's source program, whose calls of imports run the
 imported Core functions.
 
-`LinkModules.Statement` has no proof yet. The link's import preconditions follow from the
-exporters' own compiles (`SrcLink.impsFromSrc`), but three steps are missing. The entry function is
-a reactor whose run does not end, so `srcPreDom`, which covers a call that ends, does not show that
-its calls of imports meet their preconditions. The trace, stack and step bounds of the file are
-proved today through the lock of the linked program to the linearization of one whole source
-program, and the entry module's source alone has no such lock to the linked program. The stack
-and step bounds also need each import's stack and steps within its Core function's, which the
-import contracts do not state.
+`LinkModules.Statement` has no proof yet. Each import meets its whole contract from the exporter's
+own compile: its precondition, its Core function's result and a cost within that function's steps
+(`SrcLink.impsFromSrc`), and a declared stack within that function's stack charge
+(`SrcLink.impsStack`). Two steps are missing. The entry function is a reactor whose run does not
+end, and `entryCalls_of_coh` shows that its calls of imports meet their preconditions only when the
+optimized program's `init` and `step` call each added function with that function's body, which no
+check gives (`EntryCalls.Statement`). The trace, stack and step bounds of the file are proved today
+through the lock of the linked program to the linearization of one whole source program, and the
+entry module's source alone has no such lock to the linked program.
 -/
 
 namespace Millipede.Comp.X64
@@ -35,8 +38,7 @@ with the conclusion of `compile_sound` for the source program `pT` that `T` was 
 is a module of the driver's split of `pT` with the added functions `extrasOf ps.length`, and every
 import of every module resolves to an earlier module's export compiled from the Core function that
 the importer's added functions name (`SrcLink`, over the link's modules with the imports the link
-resolves), whose outcome is the Core function's result (`ImpCore`, a field of `SrcLink` until
-`ExportCore.Statement` is proved). -/
+resolves). -/
 def LinkModules.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extrasOf : Nat → FnTable)
     (pT : Program) (partsT : List Part) (ps : List Part) (T : Part)

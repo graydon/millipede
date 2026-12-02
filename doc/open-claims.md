@@ -22,19 +22,25 @@ a theorem proves it or when it is listed here.
 - `Comp.X64.srcPreDom` — Millipede/Link/SrcOpenLower.lean — asks `FnTable.Coh` of the added
   functions, which no Bool check decides, because a Core call site holds its callee's `requires`
   as a proposition, so `Exp` has no decidable equality.
-- `Comp.X64.ExportCore.Statement` — Millipede/Link/SrcLink.lean — that a compiled export whose
-  parameters are words kept in frame slots returns its Core function's result (`ImpCore`), the
-  outcome half of an import's contract. The lowering's simulation relates the end of the body's
-  open Flat run to the Core result, but no lemma carries that relation through linearization and
-  the passes to the export's meaning, so `SrcLink` takes `ImpCore` of each import as a hypothesis.
+- `Comp.X64.EntryCalls.Statement` — Millipede/Link/SrcMain.lean — that the entry module of a
+  safe program's split, whose imports meet their contracts, calls each import on its precondition
+  at every step of its open run, which never ends. `entryCalls_of_coh` proves it from one fact that
+  nothing gives: the optimized program's `init` and `step` call each added function with that
+  function's body (`Exp.Coh`). The Core passes rewrite the bodies of called functions, so a body in
+  the optimized program can differ from the added function of its name, and the driver's checks
+  compare only their lowered code.
 - `Comp.X64.LinkModules.Statement` — Millipede/Link/LinkModules.lean — that modules compiled one at
   a time, each from its own source, linked into an x64 Linux ELF file give the conclusion of
-  `compile_sound` for the entry module's source program. Three steps block it. The entry function
-  is a reactor whose run does not end, and `srcPreDom` covers only a call that ends, so nothing
-  shows that the entry's calls of imports meet their preconditions. The trace is proved only
-  through the lock of the linked program to the linearization of one whole source program, which
-  the entry module's source alone does not have. The stack and step bounds need each import's
-  stack and steps within its Core function's, which the import contracts do not state.
+  `compile_sound` for the entry module's source program. Each import meets its whole contract from
+  its exporter's own compile, stack and cost included, and two steps block the statement. The entry
+  module's calls of imports meet their preconditions only given the fact that
+  `Comp.X64.EntryCalls.Statement` lacks. The trace and the file's stack and step bounds are proved
+  only through the lock of the linked program to the linearization of one whole source program,
+  which the entry module's source alone does not have.
+- The per-pass stack lemmas of Millipede/Link/SrcStack.lean (`needsOpen_le_of_shrinks` and the
+  `*_shrinks` lemmas) repeat the per-function steps of the whole-program stack lemmas in
+  Millipede/RegAlloc (`stackBytes_le_of`, `Passed.stackBytes_le`, `stackBytes_le`), which stay
+  separate because restating those as corollaries rebuilds the whole library and its other targets.
 - A module refuses a call that passes reference arguments to a function of another module
   (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
   parameters are all words kept in frame slots. Passing references across modules as C pointers,

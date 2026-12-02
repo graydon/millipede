@@ -325,6 +325,7 @@ public import Millipede.Top.LibSound
 public import Millipede.Link.OpenRun
 public import Millipede.Link.OpenDet
 public import Millipede.Link.OpenSim
+public import Millipede.Link.OpenForever
 public import Millipede.Link.PassOpen
 public import Millipede.Link.SrcAlloc
 public import Millipede.Link.SrcPass
@@ -365,4 +366,7 @@ public import Millipede.Link.ModuleReturns
 public import Millipede.Core.StackOracle
 public import Millipede.Compile.OwnData
 public import Millipede.Link.SrcLink
+public import Millipede.Link.SrcBound
+public import Millipede.Link.SrcStack
+public import Millipede.Link.SrcMain
 public import Millipede.Link.LinkModules
