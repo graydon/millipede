@@ -293,6 +293,8 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
       ∀ r', r' ≠ r → O.get t'.regs r' = O.get t.regs r'
   /-- The transfer instruction has the convention's transfer length. -/
   xfer_len : ∀ g, Asm.seqSize A [AO.xfer g] = C.xferLen
+  /-- The transfer instruction takes at least one byte, so its address lies within its block. -/
+  xfer_pos : 0 < C.xferLen
   /-- The transfer to callee `g` and its entry, as one machine run. From the transfer at `p`
   with the stack pointer at the caller's frame `j' + next F`, the machine reaches the end of the
   callee's entry with the stack pointer at the callee's frame `j'`, the return address in word
@@ -478,9 +480,14 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   -- the call-site state `t` is the counted entry, where the oracle gives the callee's gap
   have hcnt := hL.cnt_call s.fn s.pc fn g args d gf al hgf hal'
   have hrun₀ : t.world.halted = false := by rw [hw, hM.world]; exact hM.run
+  -- the transfer lies within the call's block, so `t` is at a call site of the program
+  have hsite : ownSite P AP symTab (A.isa.pc t.regs) = true := by
+    rw [hpcA]; refine ownSite_of_block hM.hfn hM.hf hM.addr hC.blk ?_
+    simp only [callOps, ite_eq_right hnr, List.append_nil, Asm.seqSize_append, hL.xfer_len]
+    have := hL.xfer_pos; omega
   obtain ⟨hgap, hdrop, hbytes⟩ :=
     hfill g gf fg ag al.length t hgf (hcg gf hgf) hfg hag hrunA (quiet_of_keep hil hrunA hallA)
-      hrun₀ hcallAt
+      hrun₀ hsite hcallAt
   -- the fill's bytes are the machine's at the callee's block, which the entry does not write
   have hoff := C.off_data gf
   have hnx := C.next_ge gf
@@ -513,7 +520,7 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       (fun x hx _ => hreg x hx) ⟨hgap, hdrop, hblk⟩
   -- the transfer is the leg's one counted entry
   have hown : ownEntry P AP symTab t = true := by
-    simp only [ownEntry, hcallAt, List.any_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true',
+    simp only [ownEntry, hcallAt, hsite, List.any_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true',
       show t.world.halted = false by rw [hw, hM.world]; exact hM.run, true_and]
     exact ⟨fg, List.mem_iff_getElem?.2 ⟨g, by
       rw [List.getElem?_take, ite_eq_left (List.getElem?_eq_some_iff.1 hgf).1]; exact hfg⟩, hag⟩

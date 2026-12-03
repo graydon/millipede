@@ -475,6 +475,7 @@ theorem abiOps_laws :
     exact ⟨_, runIs_one hh (show exec _ (.movRI r w) _ t = some (State.upd t r w _) from rfl), h1, h2,
       h3, trivial, h4, h5⟩
   xfer_len _ := rfl
+  xfer_pos := Nat.succ_pos 4
   xfer_sym hc := seqAt_callSym hc
   run_call := abiOps_run_call
   tail_ne _ _ _ := by simp [abiOps, abiTail, abiRetTail]

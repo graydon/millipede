@@ -94,16 +94,43 @@ theorem select_codeSized {D : Selector A} (h : select D P = .ok AP) : CodeSized 
     rw [hf] at hf'; cases hf'
     exact hs.size hc
 
+/-- An address is a call site of the program `AP` loaded at `symTab` when it lies within the code
+of one of the program's own functions, the first `P.funs.length` of `AP`. The stub of an import has
+no code, so no address is a call site of it, and in a link the code of an imported function, which
+lies at the exporter's address, is not a call site of the importer. This is data. -/
+def ownSite (pc : UInt64) : Bool :=
+  (AP.funs.take P.funs.length).any fun g =>
+    (symTab g.name).any fun a => decide ((pc - a).toNat < Asm.seqSize A g.code)
+
 /-- The entry predicate of the machine run of a program `AP` loaded at `symTab`: a running state
-counts when the instruction at its `pc` is a direct call to the address of one of the program's
-own functions, the first `P.funs.length` of `AP`, which include the stubs of a module's imports, so
-a call of an import counts as a call of a hooked callee does in Flat. The process's entry into
-`main`, a jump to a function's first instruction, a call of a runtime helper or a C function, and a
-system call are not counted. This is data. -/
+counts when its `pc` is a call site of the program and the instruction there is a direct call to
+the address of one of the program's own functions, which include the stubs of a module's imports,
+so a call of an import counts as a call of a hooked callee does in Flat. The process's entry into
+`main`, a jump to a function's first instruction, a call of a runtime helper or a C function, a
+call made by imported code and a system call are not counted. This is data. -/
 def ownEntry (t : MState A.isa.Regs) : Bool :=
-  !t.world.halted && match A.isa.callAt t with
+  !t.world.halted && ownSite P AP symTab (A.isa.pc t.regs) && match A.isa.callAt t with
     | some x => (AP.funs.take P.funs.length).any fun g => symTab g.name == some x
     | none => false
+
+variable {P AP symTab} in
+/-- An address within block `l` of own function `fi`, loaded at `a`, is a call site of the
+program. Its distance from `a` is below the block's end, which is at most the function's size. -/
+theorem ownSite_of_block {fi l off : Nat} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
+    {b : List A.SInstr} (hfn : P.funs[fi]? = some fn) (hf : AP.funs[fi]? = some f)
+    (ha : symTab f.name = some a) (hb : f.blocks[l]? = some b) (hoff : off < Asm.seqSize A b) :
+    ownSite P AP symTab (a + UInt64.ofNat (f.labelOff l) + UInt64.ofNat off) = true := by
+  -- the block ends at the next label, which is at most the function's size
+  have hend : f.labelOff l + Asm.seqSize A b ≤ Asm.seqSize A f.code := by
+    rw [← labelOff_succ f hb, Asm.Fn.labelOff, Asm.Fn.code, Asm.seqSize_append]
+    have := Asm.blocksOff_le f.blocks (l + 1); omega
+  have hfi : fi < P.funs.length := (List.getElem?_eq_some_iff.1 hfn).1
+  simp only [ownSite, List.any_eq_true]
+  refine ⟨f, List.mem_iff_getElem?.2 ⟨fi, by rw [List.getElem?_take, ite_eq_left hfi]; exact hf⟩, ?_⟩
+  rw [ha, Option.any_some, decide_eq_true_eq,
+    show a + UInt64.ofNat (f.labelOff l) + UInt64.ofNat off - a =
+      UInt64.ofNat (f.labelOff l + off) by rw [UInt64.ofNat_add]; grind, UInt64.toNat_ofNat']
+  have := Nat.mod_le (f.labelOff l + off) (2 ^ 64); omega
 
 variable {P AP symTab} in
 /-- A state that is halted or not at a direct call is not a counted entry. -/
@@ -112,6 +139,15 @@ theorem ownEntry_of_callAt {t : MState A.isa.Regs}
   cases hh : t.world.halted
   · simp [ownEntry, hh, h hh]
   · simp [ownEntry, hh]
+
+variable {P AP symTab} in
+/-- A direct call whose target is the address of no own function, such as a call of a C function
+placed apart from the program's symbols, is not a counted entry. -/
+theorem ownEntry_of_target {t : MState A.isa.Regs} {x : UInt64} (hcall : A.isa.callAt t = some x)
+    (hx : ∀ g ∈ AP.funs.take P.funs.length, symTab g.name ≠ some x) :
+    ownEntry P AP symTab t = false := by
+  simp only [ownEntry, hcall, Bool.and_eq_false_iff, List.any_eq_false, beq_iff_eq]
+  exact .inr hx
 
 /-- The leg of a step that runs `n` machine steps from `(m, c)` passes no counted entry before its
 end. This is proof-only evidence. -/
@@ -185,14 +221,15 @@ def FillAt (b : Blocks) (gf : Lin.Fn) (t : MState A.isa.Regs) : Prop :=
 
 /-- A call that Lin state `s` makes from machine state `(m, c)` meets the stack oracle at the
 leg's first counted entry. When the leg's first `n` steps pass no counted entry and reach a running
-state `t` whose instruction is a direct call to the address of own function `g`, which has code,
-`t` agrees with the fill as `FillAt` says. This is proof-only evidence, which the run's own oracle
+state `t` at a call site of the program whose instruction is a direct call to the address of own
+function `g`, which has code, `t` agrees with the fill as `FillAt` says. This is proof-only evidence, which the run's own oracle
 provides, because `t` is the leg's first counted entry. -/
 def CallFill (oracle : Oracle) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat) : Prop :=
   ∀ (g : Nat) (gf : Lin.Fn) (fg : Asm.Fn A) (ag : UInt64) (n : Nat) (t : MState A.isa.Regs),
     P.funs[g]? = some gf → gf.code ≠ [] → AP.funs[g]? = some fg → symTab fg.name = some ag →
     (M abi).run oracle (m, c) n = some (t, c + n) → Quiet abi P AP symTab oracle m c n →
-    t.world.halted = false → A.isa.callAt t = some ag → FillAt C s.blocks gf t
+    t.world.halted = false → ownSite P AP symTab (A.isa.pc t.regs) = true →
+    A.isa.callAt t = some ag → FillAt C s.blocks gf t
 
 /-- The machine run from `m₀` under the world oracle `oracle`, as the stack-oracle construction
 sees it: the state after `k` steps is the machine state with clock `k`, `entry` says which states
@@ -647,10 +684,10 @@ theorem callFill_of_run {oracle : Oracle} {fillOf : (M abi).State → Fill} {m�
     (hR : RunAt abi (machRun abi oracle (fun t => ownEntry P AP symTab t.1) fillOf m₀) s (m, c))
     (hF : FillOk abi C P AP symTab fillOf) :
     CallFill abi C P AP symTab oracle s m c := by
-  intro g gf fg ag n t hgf hc hfg hag hrun hq hh hcall
+  intro g gf fg ag n t hgf hc hfg hag hrun hq hh hsite hcall
   have hent : ownEntry P AP symTab t = true := by
     have hg : g < P.funs.length := (List.getElem?_eq_some_iff.1 hgf).1
-    simp only [ownEntry, hh, hcall, Bool.not_false, Bool.true_and, List.any_eq_true, beq_iff_eq]
+    simp only [ownEntry, hh, hsite, hcall, Bool.not_false, Bool.true_and, List.any_eq_true, beq_iff_eq]
     exact ⟨fg, List.mem_iff_getElem?.2 ⟨g, by rw [List.getElem?_take, ite_eq_left hg]; exact hfg⟩, hag⟩
   have hst := machRun_state_add hR.state hrun
   -- no state of the leg before `t` is an entry, so the count there is Lin's

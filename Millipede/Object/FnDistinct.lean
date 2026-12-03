@@ -9,15 +9,17 @@ public import Millipede.Object.PruneSel
 /-!
 # Distinct addresses of linked functions
 
-Two functions of a linked program whose code is not empty sit at different addresses when their
-symbols have different names. The assembler lays a part's functions out end to end in its `.text`
+The code of two functions of a linked program occupies disjoint address ranges when their symbols
+have different names, so two such functions whose code is not empty sit at different addresses. The assembler lays a part's functions out end to end in its `.text`
 section, so a function of positive size ends before the next symbol of the section starts, and the
 linker places the sections of all objects one after another, so two sections do not overlap.
 
 `asmFns_layout` gives the first fact and `place_pairwise` with `layout_pairwise` the second.
-`link_fn_addr_ne` combines them for any objects of a program, and `Mod.x64_fn_addr_ne` restates
-it for the selected x64 program and the symbol assignment of `Mod.x64_init`, when the renaming
-into the linked program's names keeps the program's own functions apart.
+`link_fn_disjoint` combines them for any objects of a program: the code ranges `[a, a + size)` of
+two functions with different names do not overlap, and `link_fn_fits` keeps each range below
+`2^64`. `link_fn_addr_ne` follows for functions with code. `Mod.x64_fn_disjoint` and
+`Mod.x64_fn_addr_ne` restate the two for the selected x64 program, when the renaming into the
+linked program's names keeps the program's own functions apart.
 
 The link of separately compiled modules renames by `globName srcs outs ∘ unrankSym keep N`, and
 `Mod.globName_unrank_inj` shows that this renaming keeps the pruned program's function symbols
@@ -193,28 +195,42 @@ theorem textSym_of (hl : asm.Laws) {P : Prog A} {objs : List Obj} (hO : ObjectsO
       · rw [asmData_sec _ _ t hm] at hts; cases hts
       · rw [asmBss_sec _ _ t hm] at hts; cases hts
 
-/-- Two functions of objects of a program, with different names and code that is not empty, sit at
-different addresses in the linked image. In one object the function whose symbol comes first ends
-before the other starts, and in two objects the two `.text` sections do not overlap. -/
-theorem link_fn_addr_ne (hl : asm.Laws) {P : Prog A} {objs : List Obj}
+/-- The defined address of a function with a text symbol is the address of its object's `.text`
+plus the symbol's offset, as a number below `2^64` that leaves room for the function's code. -/
+theorem TextSym.addr_toNat {P : Prog A} {objs : List Obj} (hO : ObjectsOf asm P objs) {cfg : Config}
+    {j : Nat} {obj : Obj} {f : Fn A} {p o T : Nat} (F : TextSym cfg objs j obj f p o T) {a : UInt64}
+    (ha : defAddr (layout cfg objs) objs f.name = some a) :
+    a.toNat = T + o ∧ a.toNat + seqSize A f.code < 2 ^ 64 := by
+  rw [resolve_defAddr hO.names F.addr] at ha; cases ha
+  obtain ⟨s, -, -, -, hfo, hT64⟩ := F.sec
+  rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+  omega
+
+/-- A function of objects of a program fits below `2^64`: its defined address plus the size of its
+code is below `2^64`, because the linker's image does. -/
+theorem link_fn_fits (hl : asm.Laws) {P : Prog A} {objs : List Obj}
     (hO : ObjectsOf asm P objs) {cfg : Config} {img : Image} (hL : link cfg objs = .ok img)
-    {f g : Fn A} (hf : f ∈ P.funs) (hg : g ∈ P.funs) (hne : f.name ≠ g.name)
-    (hfs : 0 < seqSize A f.code) (hgs : 0 < seqSize A g.code) {a b : UInt64}
+    {f : Fn A} (hf : f ∈ P.funs) {a : UInt64} (ha : defAddr (layout cfg objs) objs f.name = some a) :
+    a.toNat + seqSize A f.code < 2 ^ 64 := by
+  obtain ⟨_, _, _, _, _, F⟩ := textSym_of hl hO hL hf
+  exact (F.addr_toNat hO ha).2
+
+/-- The code ranges of two functions of objects of a program with different names do not overlap:
+the range `[a, a + size)` of one ends at or before the start of the other's. In one object the
+function whose symbol comes first ends before the other's symbol, and in two objects the two
+`.text` sections do not overlap. Code of size zero takes an empty range, so neither function needs
+code. -/
+theorem link_fn_disjoint (hl : asm.Laws) {P : Prog A} {objs : List Obj}
+    (hO : ObjectsOf asm P objs) {cfg : Config} {img : Image} (hL : link cfg objs = .ok img)
+    {f g : Fn A} (hf : f ∈ P.funs) (hg : g ∈ P.funs) (hne : f.name ≠ g.name) {a b : UInt64}
     (ha : defAddr (layout cfg objs) objs f.name = some a)
-    (hb : defAddr (layout cfg objs) objs g.name = some b) : a ≠ b := by
+    (hb : defAddr (layout cfg objs) objs g.name = some b) :
+    a.toNat + seqSize A f.code ≤ b.toNat ∨ b.toNat + seqSize A g.code ≤ a.toNat := by
   obtain ⟨j, obj, p, o, T, F⟩ := textSym_of hl hO hL hf
   obtain ⟨j', obj', p', o', T', G⟩ := textSym_of hl hO hL hg
-  rw [resolve_defAddr hO.names F.addr] at ha; cases ha
-  rw [resolve_defAddr hO.names G.addr] at hb; cases hb
-  obtain ⟨s, hs, hT, hpl, hfo, hT64⟩ := F.sec
-  obtain ⟨s', hs', hT', hpl', hgo, hT64'⟩ := G.sec
-  -- it suffices that the two addresses differ as numbers below `2^64`
-  suffices T + o ≠ T' + o' by
-    intro h
-    have := congrArg UInt64.toNat h
-    rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega),
-      Nat.mod_eq_of_lt (by omega)] at this
-    exact ‹T + o ≠ T' + o'› this
+  rw [(F.addr_toNat hO ha).1, (G.addr_toNat hO hb).1]
+  obtain ⟨s, hs, hT, hpl, hfo, -⟩ := F.sec
+  obtain ⟨s', hs', hT', hpl', hgo, -⟩ := G.sec
   by_cases hj : j = j'
   · -- one object: the symbol that comes first ends before the other
     subst hj
@@ -232,36 +248,46 @@ theorem link_fn_addr_ne (hl : asm.Laws) {P : Prog A} {objs : List Obj}
     rcases pairwise_either (layout_pairwise cfg objs) hpl hpl' (fun h => hit (congrArg Prod.fst h))
       with h | h <;> simp only at h <;> omega
 
+/-- Two functions of objects of a program, with different names and code that is not empty, sit at
+different addresses in the linked image, because their code ranges do not overlap
+(`link_fn_disjoint`). -/
+theorem link_fn_addr_ne (hl : asm.Laws) {P : Prog A} {objs : List Obj}
+    (hO : ObjectsOf asm P objs) {cfg : Config} {img : Image} (hL : link cfg objs = .ok img)
+    {f g : Fn A} (hf : f ∈ P.funs) (hg : g ∈ P.funs) (hne : f.name ≠ g.name)
+    (hfs : 0 < seqSize A f.code) (hgs : 0 < seqSize A g.code) {a b : UInt64}
+    (ha : defAddr (layout cfg objs) objs f.name = some a)
+    (hb : defAddr (layout cfg objs) objs g.name = some b) : a ≠ b := by
+  rintro rfl
+  have := link_fn_disjoint hl hO hL hf hg hne ha hb
+  omega
+
 end Millipede.Asm
 
 namespace Millipede.Mod
 
 open Sel (wa)
 
-/-- Two of a selected x64 program's own functions, at different positions below the Lin
-program's function count and with code that is not empty, sit at different addresses of the image
-linked from the renamed objects, under the symbol assignment of `x64_init`. The hypotheses are
-those of `x64_init` and that the renaming keeps the names of the own functions apart, since two
-functions renamed to one name could share one object symbol. The renamed functions keep their
-sizes, so `Asm.link_fn_addr_ne` applies to them. -/
-theorem x64_fn_addr_ne {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.arch}
+/-- Renaming the symbols of an x64 function keeps the size of its code. -/
+theorem x64_renFn_size (symRen : String → String) (h : Asm.Fn X64.arch) :
+    Asm.seqSize X64.arch (renFn X64.SI.ren symRen h).code = Asm.seqSize X64.arch h.code := by
+  simp only [renFn, Asm.Fn.code]
+  rw [← seqSize_ren x64_renLaws (symRen := symRen) (h.entry ++ h.blocks.flatten)]
+  simp [List.map_flatten]
+
+/-- The code ranges of two of a selected x64 program's own functions, at different positions below
+the Lin program's function count, do not overlap in the image linked from the renamed objects:
+the range `[a, a + size)` of one ends at or before the start of the other's, when the renaming
+keeps the names of the own functions apart. The renamed functions keep their sizes, so
+`Asm.link_fn_disjoint` applies to them. -/
+theorem x64_fn_disjoint {P : Lin.Prog} {A : Asm.Prog X64.arch}
     {symRen : String → String} {objs : List Obj} {cfg : Link.Config} {img : Image}
-    (_hs : X64.select k c P mb = .ok A) (ha : Asm.ObjectsOf X64.asm (renP X64.SI.ren symRen A) objs)
-    (hk : Link.link cfg objs = .ok img) (_hpg : cfg.pageBits = 12)
-    (_htop : cfg.stackTop = 0x7ffffffff000) (_hent : symRen (Sel.fnSym P.main) = cfg.entry)
-    (_hsz : cfg.stackSize = P.stackBytes (X64.frameModel.words k c))
+    (ha : Asm.ObjectsOf X64.asm (renP X64.SI.ren symRen A) objs) (hk : Link.link cfg objs = .ok img)
     (hnd : ((A.funs.take P.funs.length).map fun f => symRen f.name).Nodup)
     {i j : Nat} (hij : i ≠ j) (hi : i < P.funs.length) (hj : j < P.funs.length)
-    {f g : Asm.Fn X64.arch} (hf : A.funs[i]? = some f) (hg : A.funs[j]? = some g)
-    (hfs : 0 < Asm.seqSize X64.arch f.code) (hgs : 0 < Asm.seqSize X64.arch g.code) {a b : UInt64}
+    {f g : Asm.Fn X64.arch} (hf : A.funs[i]? = some f) (hg : A.funs[j]? = some g) {a b : UInt64}
     (hfa : Link.defAddr (Link.layout cfg objs) objs (symRen f.name) = some a)
-    (hgb : Link.defAddr (Link.layout cfg objs) objs (symRen g.name) = some b) : a ≠ b := by
-  have hsize : ∀ h : Asm.Fn X64.arch,
-      Asm.seqSize X64.arch (renFn X64.SI.ren symRen h).code = Asm.seqSize X64.arch h.code := by
-    intro h
-    simp only [renFn, Asm.Fn.code]
-    rw [← seqSize_ren x64_renLaws (symRen := symRen) (h.entry ++ h.blocks.flatten)]
-    simp [List.map_flatten]
+    (hgb : Link.defAddr (Link.layout cfg objs) objs (symRen g.name) = some b) :
+    a.toNat + Asm.seqSize X64.arch f.code ≤ b.toNat ∨ b.toNat + Asm.seqSize X64.arch g.code ≤ a.toNat := by
   have hmem : ∀ {n} {h : Asm.Fn X64.arch}, A.funs[n]? = some h →
       renFn X64.SI.ren symRen h ∈ (renP X64.SI.ren symRen A).funs := fun hn =>
     List.mem_map_of_mem (List.mem_of_getElem? hn)
@@ -278,8 +304,30 @@ theorem x64_fn_addr_ne {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog
     rw [List.getElem?_eq_getElem hli] at hti
     rw [List.getElem?_eq_getElem hlj] at htj
     exact hij (hnd.getElem_inj.1 ((Option.some.inj hti).trans (Option.some.inj htj).symm))
-  exact Asm.link_fn_addr_ne X64.asmLaws ha hk (hmem hf) (hmem hg) hname
-    (by rw [hsize]; exact hfs) (by rw [hsize]; exact hgs) hfa hgb
+  have := Asm.link_fn_disjoint X64.asmLaws ha hk (hmem hf) (hmem hg) hname hfa hgb
+  rwa [x64_renFn_size, x64_renFn_size] at this
+
+/-- Two of a selected x64 program's own functions, at different positions below the Lin
+program's function count and with code that is not empty, sit at different addresses of the image
+linked from the renamed objects, under the symbol assignment of `x64_init`. The hypotheses are
+those of `x64_init` and that the renaming keeps the names of the own functions apart, since two
+functions renamed to one name could share one object symbol. Their code ranges do not overlap
+(`x64_fn_disjoint`). -/
+theorem x64_fn_addr_ne {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.arch}
+    {symRen : String → String} {objs : List Obj} {cfg : Link.Config} {img : Image}
+    (_hs : X64.select k c P mb = .ok A) (ha : Asm.ObjectsOf X64.asm (renP X64.SI.ren symRen A) objs)
+    (hk : Link.link cfg objs = .ok img) (_hpg : cfg.pageBits = 12)
+    (_htop : cfg.stackTop = 0x7ffffffff000) (_hent : symRen (Sel.fnSym P.main) = cfg.entry)
+    (_hsz : cfg.stackSize = P.stackBytes (X64.frameModel.words k c))
+    (hnd : ((A.funs.take P.funs.length).map fun f => symRen f.name).Nodup)
+    {i j : Nat} (hij : i ≠ j) (hi : i < P.funs.length) (hj : j < P.funs.length)
+    {f g : Asm.Fn X64.arch} (hf : A.funs[i]? = some f) (hg : A.funs[j]? = some g)
+    (hfs : 0 < Asm.seqSize X64.arch f.code) (hgs : 0 < Asm.seqSize X64.arch g.code) {a b : UInt64}
+    (hfa : Link.defAddr (Link.layout cfg objs) objs (symRen f.name) = some a)
+    (hgb : Link.defAddr (Link.layout cfg objs) objs (symRen g.name) = some b) : a ≠ b := by
+  rintro rfl
+  have := x64_fn_disjoint ha hk hnd hij hi hj hf hg hfa hgb
+  omega
 
 end Millipede.Mod
 
