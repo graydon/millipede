@@ -30,6 +30,8 @@ Theorem map:
   `ExportRefines.Statement`.
 - `exportFrame` proves `ExportFrame.Statement`: a compiled export's stack holds the frame data of
   the exporting module's added function of its name, from `ExportOpen.stackData`.
+- `SrcLink.before`: an import resolves to an earlier module, from `inOrder_lt` and the link's
+  order check over its map of exported names (`linkOwner`).
 - `SrcLink.imps`: in a link whose every import resolves to an earlier module's export with a source
   (`SrcLink`), every module's imports meet `ImpsFromSrc` and `ImpsBlock`, by induction over link
   order from the three parts moved to the importer's function by `ImpSrc.of_refine`,
@@ -131,22 +133,35 @@ structure ImpLink where
   /-- the export's Core source -/
   src : ExportSrc
 
+/-- The module that exports the name `n` among the modules `outs` of a link, by the link's map of
+exported names. The link check `linkInOrder` builds this map and checks that every module comes
+after the modules it imports from under it. This is data. -/
+def linkOwner (outs : List Mod.Out) (n : String) : Option Nat :=
+  ((Mod.mapOfList (Mod.expList outs))[n]?).map (·.1)
+
+/-- In modules that come after the modules they import from, the module that exports an import's
+name comes before the importing module. -/
+theorem inOrder_lt {outs : List Mod.Out} {owner : String → Option Nat}
+    (h : Mod.inOrder outs owner = true) {m i : Nat} {out : Mod.Out} {s : Mod.Sig}
+    (hm : outs[m]? = some out) (hs : s ∈ out.imports) (ho : owner s.name = some i) : i < m := by
+  simp only [Mod.inOrder, List.all_eq_true] at h
+  have := h (out, m) (List.mem_zipIdx_iff_getElem?.2 (by simpa using hm)) s hs
+  simpa [ho] using this
+
 /-- The import `e` of module `m` of the link `ms`, whose signature is `sg` and whose frames start
-at slot `k`, is the export at `l` of an earlier module, compiled from its own source with the added
+at slot `k`, is the export at `l` of the module that the link's map of exported names gives, compiled from its own source with the added
 functions `extrasOf l.m`, and the importer's added function of the signature's name is the
 exporter's added function of the export's name. This is proof-only evidence. -/
 structure ImpLink.Ok (l : ImpLink) (ms : List (Part × List Export))
     (extrasOf : Nat → FnTable) (m k : Nat) (sg : Mod.Sig) (e : Export) : Prop where
-  /-- the exporting module comes earlier in link order -/
-  before : l.m < m
+  /-- the link's map of exported names gives the exporting module for the signature's name -/
+  owner : linkOwner (ms.map (·.1.out)) sg.name = some l.m
   /-- it is module `l.m` of the link, with imports `l.imps` -/
   get : ms[l.m]? = some (l.site.part, l.imps)
   /-- it was compiled with the added functions the link records for it -/
   extras : l.site.extras = extrasOf l.m
   /-- the export is the compiled export of `l.src` with the import signature's entry map -/
   site : l.site.Ok k l.src sg.entry
-  /-- the exporting module's compile ran its passes and checks, with the contract's additions -/
-  compiled : l.site.part.Compiled
   /-- the export's parameters are words in frame slots -/
   slot : l.src.SlotWords
   /-- the export's return type is canonical, so its value fixes its returned words -/
@@ -175,6 +190,12 @@ theorem ImpLink.Ok.refines (hR : ExportRefines.Statement) {l : ImpLink}
 can stand for its signature and resolves to an earlier module's export with a source (`ImpLink`).
 This is proof-only evidence. -/
 structure SrcLink (ms : List (Part × List Export)) (extrasOf : Nat → FnTable) : Prop where
+  /-- each module's compile ran its passes and checks, with the contract's additions, which
+  `Part.OfCompile.compiled` gives of a module's successful compile -/
+  compiled : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.Compiled
+  /-- each module comes after the modules it imports from under the link's map of exported names,
+  which `linkInOrder_run` gives of a successful link check -/
+  order : Mod.inOrder (ms.map (·.1.out)) (linkOwner (ms.map (·.1.out))) = true
   /-- each module has one import per imported signature -/
   len : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → imps.length = P.base
   /-- each import can stand for its signature -/
@@ -184,6 +205,14 @@ structure SrcLink (ms : List (Part × List Export)) (extrasOf : Nat → FnTable)
   resolves : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
     ∀ (g : Nat) (e : Export) (sg : Mod.Sig), imps[g]? = some e →
     P.out.imports[g]? = some sg → ∃ l : ImpLink, l.Ok ms extrasOf m P.k sg e
+
+/-- An import resolves to a module earlier in link order, because the link checks the order under
+its map of exported names, which gives the exporting module. -/
+theorem SrcLink.before {ms : List (Part × List Export)} {extrasOf : Nat → FnTable}
+    (L : SrcLink ms extrasOf) {m g : Nat} {P : Part} {imps : List Export} {sg : Mod.Sig} {l : ImpLink}
+    {e : Export} (hm : ms[m]? = some (P, imps)) (hsg : P.out.imports[g]? = some sg)
+    (ok : l.Ok ms extrasOf m P.k sg e) : l.m < m :=
+  inOrder_lt L.order (by simp [hm]) (List.mem_of_getElem? hsg) ok.owner
 
 /-- Every import `g` of a module, with signature `sigs[g]`, declares a stack that holds the frame data
 of the added function of `extras` that the signature names. This is proof-only evidence. -/
@@ -456,11 +485,11 @@ theorem SrcLink.imps (hR : ExportRefines.Statement) (hF : ExportFrame.Statement)
       ∃ l : ImpLink, l.Ok ms extrasOf m P.k sg e ∧ l.site.Src P.k l.src sg.entry l.imps l.fn := by
     intro g e sg he hsg
     obtain ⟨l, ok⟩ := L.resolves m P imps hm g e sg he hsg
-    obtain ⟨hI, hB⟩ := IH l.m ok.before l.site.part l.imps ok.get
+    obtain ⟨hI, hB⟩ := IH l.m (L.before hm hsg ok) l.site.part l.imps ok.get
     have hP := SrcLink.pinned hR L l.m l.site.part l.imps ok.get
     rw [← ok.extras] at hI hB hP
     have six := ok.six L hm he
-    exact ⟨l, ok, ⟨ok.site, ok.compiled, ok.slot, hI, L.shape l.m _ _ ok.get, L.len l.m _ _ ok.get,
+    exact ⟨l, ok, ⟨ok.site, L.compiled l.m _ _ ok.get, ok.slot, hI, L.shape l.m _ _ ok.get, L.len l.m _ _ ok.get,
       ok.fn, ok.canon, ok.ar, six, ok.site.entryPin ok.slot.wordRet six, hP, hB⟩⟩
   refine ⟨fun g im sg him hsg => ?_, fun g im sg f him hsg hf => ?_⟩
   all_goals
@@ -516,7 +545,7 @@ theorem SrcLink.impsExtend {ms : List (Part × List Export)} {extrasOf : Nat →
   obtain ⟨sg, hsg⟩ : ∃ sg, P.out.imports[g]? = some sg := ⟨_, List.getElem?_eq_getElem (by
     show g < P.base; rw [← L.len m P imps hm]; exact (List.getElem?_eq_some_iff.1 he).1)⟩
   obtain ⟨l, ok⟩ := L.resolves m P imps hm g e sg he hsg
-  have hIH := IH l.m ok.before l.site.part l.imps ok.get
+  have hIH := IH l.m (L.before hm hsg ok) l.site.part l.imps ok.get
   rw [ok.exp] at hpre ⊢
   exact Part.answers_events hIH (answerOf_spec hpre)
 

@@ -67,5 +67,8 @@ public import Millipede.Link.Headline
 public import Tests.OpenLin
 public import Tests.ModuleOf
 
+public import Millipede.Link.SrcConv
+public import Millipede.Link.SrcConvHook
+
 /-! The library of separately compiled modules linked with each other: the proofs of
 `Millipede/Link`, whose headline theorem is `Comp.X64.linkModules`, and their tests. -/

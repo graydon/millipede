@@ -15,6 +15,10 @@ a theorem proves it or when it is listed here.
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled alone meets its Core function's contract in every link where the module's imports meet
   their interface definitions' contracts: blocked on the same compiler of one module.
+- `importRefHook.Statement` — Millipede/Link/SrcConvHook.lean — that the hook of an import meeting
+  the contract `ImpSrcC` of a function with reference parameters answers for its body at every call
+  site: blocked on the hooked reference call of the lowering (`callRefHook.Statement`), whose proof
+  gives the caller's side of the in-place `&mut` convention.
 - `X64.runNested.Statement` — Millipede/Target/X64/SelectCall.lean — that every Lin state an
   x64-selected program reaches under its machine run's stack oracle has nested blocks: the
   simulation gives it for related states, and a Lin state after the machine halts is not related.
@@ -137,6 +141,11 @@ each arena value.
 ## Not built
 
 Each of the following is described in the design or a plan and does not exist in the code.
+
+No compiled export meets the general convention `ImpSrcC` with a `&mut` parameter or a result in
+memory, because the meaning of a module's export reports the bytes at entry for every address, so
+a callee's writes to the ranges its caller lends never reach the caller. The word-only contract
+is a special case (`ImpSrc.toConv`).
 
 The test of the call count seeds the bug in `Blocks.push`, not in a mutant
 Lin step.

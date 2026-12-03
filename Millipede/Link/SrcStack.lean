@@ -65,7 +65,8 @@ theorem Stmt.callBytesH_of_cb {frameModel : FrameModel} {hooks : String → Opti
 
 /-- Every call of a term whose callee's name `hooks` maps to a number charges at least that number
 in Core: a by-value call `callB name body` charges its callee's frame, its block and its body, as
-`Exp.ownStackBytes` does, and a call with reference arguments calls no hooked callee. This is proof-only evidence. -/
+`Exp.ownStackBytes` does, and so does a call with reference arguments, whose callee's block holds
+the arguments' addresses and words. This is proof-only evidence. -/
 def _root_.Millipede.Exp.StackHooks (frameModel : FrameModel) (hooks : String → Option Nat) :
     {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
   | _, _, .let_ e₁ e₂ => e₁.StackHooks frameModel hooks ∧ e₂.StackHooks frameModel hooks
@@ -84,8 +85,11 @@ def _root_.Millipede.Exp.StackHooks (frameModel : FrameModel) (hooks : String �
   | _, _, .borrowMut2 _ body kont => body.StackHooks frameModel hooks ∧ kont.StackHooks frameModel hooks
   | _, _, .assign _ _ kont => kont.StackHooks frameModel hooks
   | _, _, .case _ _ eP eQ => eP.StackHooks frameModel hooks ∧ eQ.StackHooks frameModel hooks
-  | _, _, .callRefB name _ body _ kont =>
-    hooks name = none ∧ body.StackHooks frameModel hooks ∧ kont.StackHooks frameModel hooks
+  | _, _, .callRefB (r := r) name _ body args kont =>
+    (match hooks name with
+     | some s => s ≤ frameModel.frame (frameWords (calleeWords body)) +
+        8 * ((args.ptrBytes + 8 + r.size + body.ownData + 7) / 8) + body.ownStackBytes frameModel
+     | none => body.StackHooks frameModel hooks) ∧ kont.StackHooks frameModel hooks
   | _, _, .loop _ _ _ c body kont =>
     c.StackHooks frameModel hooks ∧ body.StackHooks frameModel hooks ∧ kont.StackHooks frameModel hooks
   | _, _, _ => True
@@ -138,10 +142,23 @@ theorem lowerM_callBytesH (frameModel : FrameModel) (hooks : String → Option N
     · have := ih₂ hS.2 tm.up (.own n :: locs) (n + s.size) d
       simp only [Stmt.callBytesH]; omega
   case callRefB ps os r u name _ body args k ihb ihk =>
-    -- an unhooked callee whose frame and block are within Core's charge; the continuation runs in
-    -- the caller's frame
+    -- a hooked callee counts its hook and an unhooked one its frame and block, both within Core's
+    -- charge; the continuation runs in the caller's frame
     simp only [Exp.StackHooks] at hS
-    obtain ⟨hh, hb, hk⟩ := hS
+    obtain ⟨hb, hk⟩ := hS
+    have := ihk hk tm.up (.own (n + args.temps body.wordParam 0) :: locs)
+      (n + args.temps body.wordParam 0 + r.size) d
+    have := ihk hk tm.up (.own (n + args.temps body.wordParam 0) :: locs)
+      (n + args.temps body.wordParam 0) d
+    cases hh : hooks name
+    case some s =>
+      -- a hooked call counts its hook, within its Core charge
+      rw [hh] at hb
+      simp only [lowerM, Exp.ownStackBytes]
+      cases hr : resPtr r <;> simp only [hr, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] <;>
+        (try split) <;> simp [Stmt.callBytesH, Stmt.callBytesH_of_cb, hh, sretBody] at * <;> omega
+    -- an unhooked callee
+    rw [hh] at hb
     have hfr : frameModel.frame (max (callOpsR r ps).length
         ((callRefFrame body args).firstFree + body.slotNeed)) ≤
           frameModel.frame (frameWords (calleeWords body)) := frameModel.mono (by
@@ -151,10 +168,6 @@ theorem lowerM_callBytesH (frameModel : FrameModel) (hooks : String → Option N
     have h1 := callRefFrame_data_le body args
     have h2 := ihb hb (callTl r args) (callRefFrame body args).paramLocs
       ((callRefFrame body args).paramBytes + r.size) (callRefFrame body args).paramBytes
-    have := ihk hk tm.up (.own (n + args.temps body.wordParam 0) :: locs)
-      (n + args.temps body.wordParam 0 + r.size) d
-    have := ihk hk tm.up (.own (n + args.temps body.wordParam 0) :: locs)
-      (n + args.temps body.wordParam 0) d
     simp only [lowerM, Exp.ownStackBytes]
     cases hr : resPtr r <;> simp only [hr, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at h1 h2 hfr ⊢ <;>
       (try split) <;>
@@ -385,7 +398,8 @@ theorem Exp.stackHooks_of {frameModel : FrameModel} {hooks : String → Option N
     simp only [Exp.StackHooks]
     simp only [Exp.Coh] at he
     simp only [Exp.refCallees, List.mem_cons, List.mem_append] at hr
-    refine ⟨hr name (Or.inl rfl), ?_, ihk he.2 fun nm hm => hr nm (Or.inr (Or.inr hm))⟩
+    refine ⟨?_, ihk he.2 fun nm hm => hr nm (Or.inr (Or.inr hm))⟩
+    rw [hr name (Or.inl rfl)]
     cases hg : extras.get? name with
     | none =>
       simp only [hg] at he
@@ -766,7 +780,7 @@ theorem SrcLink.impsStack (hstack : ExportStack.Statement) (hR : ExportRefines.S
   obtain ⟨e, he, rfl⟩ := him
   obtain ⟨l, ok⟩ := L.resolves m P imps hm g e sg he hsg
   -- the exporter's imports meet the bound, earlier in link order
-  have hS := IH l.m ok.before l.site.part l.imps ok.get
+  have hS := IH l.m (L.before hm hsg ok) l.site.part l.imps ok.get
   rw [← ok.extras] at hS
   -- the importer's function, which the export's function refines, charges at least its stack
   obtain ⟨f, hf, R⟩ := ok.refines hR
