@@ -50,7 +50,7 @@ def acrossAll (o : Compile.Options) : Compile.Options :=
 function's data block to no bytes, as a module path that drops `main`'s data would. -/
 def entryDataFolds (zero : Bool) : Bool :=
   match Compile.lowerAt C.prog with
-  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l with
+  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs C.prog) with
     | .ok srcs =>
       let srcs := if zero then srcs.map fun s => { s with top := s.top.map ({ · with data := 0 }) } else srcs
       Mod.foldCheck l (Mod.combined srcs).1 id
@@ -82,7 +82,7 @@ def entryDataFolds (zero : Bool) : Bool :=
 reversed. -/
 def orderOn (t : Target) : List Bool :=
   match Mod.Tgt.of? t {}, Compile.lowerAt C.prog with
-  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l with
+  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs C.prog) with
     | .ok srcs => match Mod.compileAll T {} srcs with
       | .ok outs =>
         let ok := fun ms : List Mod.Out =>
@@ -100,7 +100,7 @@ def orderOn (t : Target) : List Bool :=
 def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
   match Compile.lowerAt C.prog with
   | .error _ => none
-  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l, Mod.tableNames l.tab.funs.toArray with
+  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs C.prog), Mod.tableNames l.tab.funs.toArray with
     | .ok srcs, .ok names =>
       let (Q, idx) := Mod.combined srcs
       let renumbering := fun i => if i < l.tab.funs.length then idx.getD (names[i]?.getD "") 0
@@ -170,7 +170,7 @@ functions without the copies would pass it. -/
 def twistCopies (t : Target) : List Bool :=
   let o : Compile.Options := {}
   match Mod.Tgt.of? t o, Compile.lowerAt C.prog with
-  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l with
+  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs C.prog) with
     | .ok (sA :: _) =>
       let ws := Mod.argWordsAt sA.words 0
       match Mod.passes T o (fun _ => none) 0 ws sA.lin with

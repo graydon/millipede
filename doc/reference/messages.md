@@ -174,3 +174,5 @@ The tests are in `Tests/Driver.lean`.
 | ``compile: the unit u is proved safe only for 64-bit sizes, and the target t has 32-bit sizes: …`` | the program has only `p.safe64`, and the message names the chain of `requires` that needs 64-bit sizes (`Tests/Widths.lean`) |
 | ``refused: `p.safe64` is not a proof of `p.Safe` at the widths of the entry`` | an entry claims widths that its proof does not cover |
 | `module m: the stack of [f] exceeds 2^47 bytes` | a function of module `m` uses more than 2^47 bytes of stack, counting the stacks its imports record, so its contract could not place its blocks; shrink the frames or data blocks along its deepest chain of calls (`Tests/Sep/Modular.lean`) |
+| `module m: the result of export f has padding` | function `f` of module `m` returns a type with padding bytes, such as a struct of a byte and a word, which could differ between placements of its stack; return a type whose fields leave no gap (`Tests/ModulePadded.lean`) |
+| `module m: the result type of export f is not given` | the function table handed to the split does not define `f`, so its result type cannot be checked for padding |

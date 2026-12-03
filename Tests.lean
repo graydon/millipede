@@ -152,3 +152,4 @@ public import Tests.Sep.Private
 public import Tests.StackOracle
 public import Tests.StackBlocks
 public import Tests.FrameBlocks
+public import Tests.ModulePadded

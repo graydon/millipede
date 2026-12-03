@@ -114,6 +114,15 @@ affected.
   stack its signature records, exceeds `Mod.maxStack`, 2^47 bytes (Millipede/Object/Module.lean),
   because an export's contract answers only from a placement of its blocks, which exists only for a
   stack that fits below the top of the address space.
+- A module split refuses a function whose result type has padding, such as a struct of a byte and a
+  word, or whose result type the function table does not give (`Mod.split`,
+  Millipede/Top/Modules.lean), because the padding bytes of a result may differ between stack
+  placements and an export's contract needs results that are their encoding.
+  `Mod.split_firstPadded` states that a successful split has neither. The result words of such an
+  export are determined by its value only when the result's `Data` instance is `Data.Canonical`,
+  which `Shape.padFree` of the shape does not give, because `Data.repr` is not tied to the shape;
+  the bridge `Shape.padFree t.data.shape → Data.Canonical t.carrier` holds for the instances of
+  Millipede/Core and is unproved, and an S8 theorem about the result words needs it.
 - A `&mut` borrow body or reference callee is refused when it does not hand back its references
   in place, which only Core terms written by hand can do.
 - A `&mut` argument through a `Slots` cell is refused when the cell is not reached by certified

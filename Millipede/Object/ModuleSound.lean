@@ -48,7 +48,8 @@ theorem Mod.split_last {modOf : String → String} {top prog : String} {info : I
     {l : Compile.Lowered} {T : FnTable} {srcs : List Src}
     (h : Mod.split modOf top prog info l T = .ok srcs) :
     ∃ s main, srcs.getLast? = some s ∧ s.top = some ⟨main, l.tab.frame, l.mainData⟩ := by
-  simp only [Mod.split, bind, Except.bind, pure, Except.pure] at h
+  replace h := Mod.split_units h
+  simp only [Mod.splitUnits, bind, Except.bind, pure, Except.pure] at h
   repeat' split at h
   all_goals first | cases h | skip
   all_goals first | (rename_i hl; simp only [beq_iff_eq] at hl; simp [List.getLast?_map, hl]) | simp_all [throw, throwThe, MonadExceptOf.throw]

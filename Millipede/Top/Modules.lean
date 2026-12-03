@@ -107,11 +107,47 @@ def coreDefsFrom : Nat → FnTable → List FnDef → FnTable
 name, as its Core call sites define them. -/
 def coreDefs (p : Program) : FnTable := coreDefsFrom 100000 [] (p.init.calls ++ p.step.calls)
 
+mutual
+/-- Whether a value of shape `s` has no padding byte, so its bytes are its encoding. A struct has
+none when each field starts at its own alignment, the first after the previous field's end, and
+the last ends at the struct's size. A sum has none when its variants all have the size of the
+largest and follow the tag without a gap. Cells that may be empty are refused. -/
+def _root_.Millipede.Shape.padFree : Shape → Bool
+  | .word _ => true
+  | .prod fs => Shape.padFreeFrom 0 fs && Shape.prodEnd 0 fs == (Shape.prod fs).size
+  | .sum vs => Shape.padFreeL vs &&
+      vs.all (·.size == Shape.sizeMax vs) &&
+      alignUp (tagWidth vs.length).bytes (Shape.alignMax vs) == (tagWidth vs.length).bytes &&
+      (tagWidth vs.length).bytes + Shape.sizeMax vs == (Shape.sum vs).size
+  | .array _ s => s.padFree
+  | .slots _ _ => false
+  | .ghost => true
+/-- Whether the fields `fs` laid out from offset `off` are padding free and leave no gap. -/
+def _root_.Millipede.Shape.padFreeFrom : Nat → List Shape → Bool
+  | _, [] => true
+  | off, s :: ss => s.padFree && alignUp off s.align == off &&
+      Shape.padFreeFrom (off + s.size) ss
+/-- Whether every shape of the list is padding free. -/
+def _root_.Millipede.Shape.padFreeL : List Shape → Bool
+  | [] => true
+  | s :: ss => s.padFree && Shape.padFreeL ss
+end
+
+/-- The function of `T` that gives the result type of the function with table name `n`, which for a
+private copy `f%m` is `f`. -/
+def resultDef (T : FnTable) (n : String) : Option FnDef :=
+  T.get? n <|> T.get? ((n.splitOn "%").headD n)
+
+/-- The first function of `names` whose result type has padding, or whose result type `T` does not
+give, which is a function that no table defines. -/
+def firstPadded (T : FnTable) (names : List String) : Option String :=
+  names.find? fun n => ((resultDef T n).map fun f => !f.ret.data.shape.padFree).getD true
+
 /-- Splits the lowered program `l`, named `prog`, into modules, where `modOf n` is the module of
 the function with table name `n` and `top` the module of the program, which holds the entry
 function. `T` defines the functions, which gives each module the names of its functions whose
 parameters are all words. -/
-def split (modOf : String → String) (top prog : String) (info : Info)
+def splitUnits (modOf : String → String) (top prog : String) (info : Info)
     (l : Compile.Lowered) (T : FnTable := []) : Except String (List Src) := do
   let fs := l.tab.funs.toArray
   let modArr := fs.map fun f => modOf f.name
@@ -153,6 +189,32 @@ def split (modOf : String → String) (top prog : String) (info : Info)
                         some { main := l.tab.main.mapCalls renumbering, frame := l.tab.frame,
                                data := l.mainData } else none,
                       info := if m == top then some info else none }
+
+/-- `splitUnits` after the check that no function of the program that `T` defines returns a type
+with padding, which the error names with its module. -/
+def split (modOf : String → String) (top prog : String) (info : Info)
+    (l : Compile.Lowered) (T : FnTable := []) : Except String (List Src) :=
+  match firstPadded T (l.tab.funs.map (·.name)) with
+  | some f =>
+    .error (if (resultDef T f).isSome then s!"module {modOf f}: the result of export {f} has padding"
+      else s!"module {modOf f}: the result type of export {f} is not given")
+  | none => splitUnits modOf top prog info l T
+
+/-- A successful `split` is a successful `splitUnits`. -/
+theorem split_units {modOf : String → String} {top prog : String} {info : Info}
+    {l : Compile.Lowered} {T : FnTable} {srcs : List Src}
+    (h : split modOf top prog info l T = .ok srcs) : splitUnits modOf top prog info l T = .ok srcs := by
+  unfold split at h
+  cases hp : firstPadded T (l.tab.funs.map (·.name)) <;> simp_all
+
+/-- A split that succeeds has no function of the lowered program, so no export, whose result type
+`T` does not give or has padding. -/
+theorem split_firstPadded {modOf : String → String} {top prog : String} {info : Info}
+    {l : Compile.Lowered} {T : FnTable} {srcs : List Src}
+    (h : split modOf top prog info l T = .ok srcs) :
+    firstPadded T (l.tab.funs.map (·.name)) = none := by
+  unfold split at h
+  cases hp : firstPadded T (l.tab.funs.map (·.name)) <;> simp_all
 
 /-! ## Private copies of `inline` functions
 
