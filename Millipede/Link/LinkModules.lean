@@ -163,7 +163,7 @@ theorem Part.entryForever {T : Part} {I : List Imp} {Q : Lin.Prog} {J : ImpMap}
       ∀ n, ∃ u, (osem Millipede.X64.costModel (viewP T.out T.passes) I).run oracle
         (linEntry g Flat.Frame.zero h w b) n = some u :=
   Part.passesForever hC hp (by simp [impsBefore, hlen]) (Part.impsBefore_moved hC.run hlen hr)
-    (fun _ _ => rfl) (R.runs hk hQrun) (R.callsMeet hk hQ)
+    (fun _ _ => rfl) (fun _ _ => rfl) (R.runs hk hQrun) (R.callsMeet hk hQ)
 
 /-- The driver's checks renumber the view before the passes of the entry module `T` of its split
 into `openProg`, the whole program's linearized functions with the added functions, with the view's
@@ -264,7 +264,7 @@ theorem Part.entryApart {o : Compile.Options} {modOf : String → String} {top :
     (fun _ _ _ h₁ h₂ => by
       simp only [Imp.ofList_apply, impsBefore, List.getElem?_mapIdx, Option.map_eq_some_iff] at h₁
       obtain ⟨_, h, rfl⟩ := h₁; rw [Imp.ofList_apply, h] at h₂; cases h₂; exact Nat.le_refl _)
-    (fun _ _ => rfl) hA)
+    (fun _ _ => rfl) (fun _ _ => rfl) hA)
 
 /-- The start of a Flat program `fp` is related to the start of `openProg`, the linearization of
 its hoisted form with the added functions `extras` and the entry function's data block `mainData`,
@@ -843,7 +843,7 @@ theorem entryRuns : EntryRuns.Statement := by
   -- the passes carry it to the allocated view
   have OP := PassBoundary.chain (f' := Flat.Frame.zero) hC hp (by simp [impsBefore, hlen'])
     (Part.impsBefore_moved hC.run hlen' hr)
-    (hE.before T.passes.maps) hE (fun _ _ => rfl) OV
+    (hE.before T.passes.maps) hE (fun _ _ => rfl) (fun _ _ => rfl) OV
   exact OpenRuns.of_le (Opt.Sim.events (Mod.optimized_sim o x64Linux pT (extras.map (·.name))) oracle)
     (fun k => optimized_pathLe o pT (extras.map (·.name)) oracle k) OP.openRuns
 

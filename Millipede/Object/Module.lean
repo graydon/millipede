@@ -452,6 +452,9 @@ structure Passes where
   p : List Lin.Fn
   fs : Array (Array (List RegAlloc.Branch.Fact))
   cs : Array (List Nat)
+  /-- the slots zeroed at the entry of the module's last function, which are those that the entry
+  function of a module that holds it reads before writing, and none in any other module -/
+  zs : List Nat
   maps : Array (Array LocMap)
   lv : LiveSets
   pot : Sel.Table
@@ -558,11 +561,31 @@ def copiesOwn (cl : RegAlloc.Alloc.Classes) (ws : Nat → Nat) (sigs : Nat → O
   Array.replicate base [] ++
     ((qb.zipIdx base).map fun (fn, i) => RegAlloc.Alloc.copiesFn cl (ws i) (lv.getD i #[]) fn).toArray
 
-/-- The functions `qb`, numbered from `base`, with the copies of the slots `cs` at their entries.
-A function that starts with a conditional jump gets none. -/
-def withCopies (base : Nat) (cs : Array (List Nat)) (qb : List Lin.Fn) : List Lin.Fn :=
-  qb.mapIdx fun j fn =>
-    RegAlloc.EntryCopy.fnWith (if startsJz fn then [] else RegAlloc.EntryCopy.copyPre (cs.getD (base + j) []) fn) fn
+/-- The slots that the entry function reads before writing them, when the module holds the entry
+function (`top`), which is then the last of its functions `qb`, numbered from `base`: the slots
+live at its entry, from the live sets of `qb`. The program starts the entry function in a frame of
+zeros and no function calls it, so a zero written to these slots at its entry changes nothing, and
+after the allocation nothing is live at its entry. -/
+def zerosOwn (sigs : Nat → Option Sig) (base : Nat) (top : Bool) (qb : List Lin.Fn) : List Nat :=
+  if top then
+    RegAlloc.liveAt (liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame0)) qb).retLens) qb)
+      (base + qb.length - 1) 0
+  else []
+
+/-- The instructions at the entry of function `j` of the functions `qb`, numbered from `base`, which
+is `fn`: the zeros of the slots `zs` when `fn` is the last function, then the copies of the slots
+`cs`. A function that starts with a conditional jump gets none. -/
+def entryPre (base : Nat) (cs : Array (List Nat)) (zs : List Nat) (n j : Nat) (fn : Lin.Fn) :
+    List Instr :=
+  if startsJz fn then [] else
+    RegAlloc.EntryCopy.zeroPre true [if j + 1 = n then zs else []] 0 fn ++
+      RegAlloc.EntryCopy.copyPre (cs.getD (base + j) []) fn
+
+/-- The functions `qb`, numbered from `base`, with the instructions of `entryPre` at their
+entries. -/
+def withCopies (base : Nat) (cs : Array (List Nat)) (zs : List Nat) (qb : List Lin.Fn) :
+    List Lin.Fn :=
+  qb.mapIdx fun j fn => RegAlloc.EntryCopy.fnWith (entryPre base cs zs qb.length j fn) fn
 
 /-- The potentials of the allocated functions `p` of a module with live sets `lv`. -/
 def potOf (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (p : List Lin.Fn) (lv : LiveSets) :
@@ -577,28 +600,31 @@ def potOf (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (p : List Lin.Fn) (
 /-- The passes of the backend on one module, up to the budget's potentials, with the module's
 functions `own` before any pass, where function `g` of the view passes `ws g` argument words.
 After the branch pass each function copies at its entry the parameters that a call would destroy
-in their argument locations, as the whole-program allocator does. Allocation is tried with the
+in their argument locations, and the entry function of a module that holds it (`top`) writes a zero
+to each slot it reads before writing, as the whole-program allocator does. Allocation is tried with the
 classes `T.cls` and then `T.cls0`, and the module is refused when the checks fail for both. -/
 def passes (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
-    (ws : Nat → Nat) (own : List Lin.Fn) : Except String Passes := do
+    (ws : Nat → Nat) (top : Bool) (own : List Lin.Fn) : Except String Passes := do
   let f1 := if o.idOps then own.map RegAlloc.idOpsFn else own
   let qf := branchStep o base f1
   unless frontOk o sigs base f1 qf.1 qf.2 do
     throw s!"module: the branch pass or the well-formedness check refuses a function"
   let cs := copiesOwn T.cls ws sigs base qf.1
-  let q := withCopies base cs qf.1
+  let zs := zerosOwn sigs base top qf.1
+  let q := withCopies base cs zs qf.1
   let a := attempt T o sigs base q { T.cls with words := some ws }
   let a ← if a.2.2.2 then pure a else
     let a := attempt T o sigs base q T.cls0
     if a.2.2.2 then pure a
     else throw s!"module: the allocation of a function fails its check"
-  pure { f1, qb := qf.1, q, p := a.1, fs := qf.2, cs, maps := a.2.1, lv := a.2.2.1,
+  pure { f1, qb := qf.1, q, p := a.1, fs := qf.2, cs, zs, maps := a.2.1, lv := a.2.2.1,
          pot := potOf T sigs base a.1 a.2.2.1 }
 
 /-- The signatures that the module `s` imports, looked up by name in `sigs`, or the refusal
 naming one that is missing. -/
 def importSigs (s : Src) (sigs : String → Option Sig) : Except String (List Sig) :=
-  s.imports.mapM fun n => match sigs n with
+  s.imports.mapM fun n => if n == entrySym then throw s!"module {s.name}: imports the entry function" else
+    match sigs n with
     | some sg => if sg.name == n then pure sg
       else throw s!"module {s.name}: the signature of {n} does not match"
     | none => throw s!"module {s.name}: no signature for {n}"
@@ -764,7 +790,7 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   if s.lin.isEmpty then throw s!"module {s.name}: no functions"
   -- only the signatures of the imports are read, by their number in the view
   let ws := s.words
-  let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.lin
+  let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.top.isSome s.lin
   unless noCCalls ps.p do
     throw s!"module {s.name}: calls of C functions are compiled only in a whole program"
   let exps := expsOf imps.length s.lin ps ps.pot.get

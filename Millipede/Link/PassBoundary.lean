@@ -337,7 +337,7 @@ from frame `f`, never gets stuck, meets the preconditions of the imports it call
 reactor-step boundary at each mark within the clock bound `bound`, then so does the open run of
 `g` in the allocated view from every frame `f'` that agrees with `f` under `g`'s entry map, with
 the same events at its marks and within the same events throughout, when both sets of imports
-extend the events.
+extend the events and `f` is zero in each slot that `g` zeroes at its entry.
 
 The proof follows `Part.passesForever`, carrying the marks through each pass with `OSim.keep`,
 since each pass keeps boundaries. The entry copies are a quiet prefix that does not tick
@@ -348,6 +348,7 @@ theorem PassBoundary.chain {P : Part} {I I' : List Imp} {g : Nat} {oracle : Orac
     (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
     (hE : ImpsExtend (I : ImpMap)) (hE' : ImpsExtend (I' : ImpMap))
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) f f')
+    (hz : ∀ y ∈ P.zerosAt.getD g [], f y = 0)
     (O : ORuns costModel P.viewPre I oracle (linEntry g f h w b) events bound) :
     ORuns costModel (viewP P.out P.passes) I' oracle (linEntry g f' h w b) events bound := by
   cases hw : w.halted
@@ -370,11 +371,12 @@ theorem PassBoundary.chain {P : Part} {I I' : List Imp} {g : Nat} {oracle : Orac
     · have hc := RegAlloc.Branch.checked_of (P.branch_check hC.run hb hlin)
       exact (Branch.osim hc I).keep (Branch.progress hc I) (Branch.keepsBoundary hc I) hE
         (Branch.osim_entry hc g f h w b) h₁
-  -- the entry copies: a quiet prefix, then a run related to the one without them
+  -- the entry instructions: a quiet prefix, then a run related to the one without them
   let Vb := P.viewAt P.passes.qb
   obtain ⟨t₁, hr₁, hq₁, hc₁, hR₁⟩ := EntryCopy.osim_entry (costModel := costModel)
-    (cp := P.copiesAt) (zs := []) (P := Vb) (I := I) (oracle := oracle) g f h w b hw (by simp)
-  have h₃ := ((EntryCopy.osim P.copiesAt [] Vb I).keep (EntryCopy.progress P.copiesAt [] Vb I)
+    (cp := P.copiesAt) (zs := P.zerosAt) (P := Vb) (I := I) (oracle := oracle) g f h w b hw
+    (fun y hy _ => hz y hy)
+  have h₃ := ((EntryCopy.osim P.copiesAt P.zerosAt Vb I).keep (EntryCopy.progress P.copiesAt P.zerosAt Vb I)
     (EntryCopy.keepsBoundary _ _ _ _) hE hR₁ h₂).of_prefix hE hr₁ hq₁ (by rw [hc₁]; rfl)
   -- the allocation
   obtain ⟨hck, hI'⟩ := Part.allocMoved hC hp hlen hI

@@ -172,7 +172,7 @@ def twistCopies (t : Target) : List Bool :=
   | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs C.prog) with
     | .ok (sA :: _) =>
       let ws := Mod.argWordsAt sA.words 0
-      match Mod.passes T o (fun _ => none) 0 ws sA.lin with
+      match Mod.passes T o (fun _ => none) 0 ws false sA.lin with
       | .ok ps =>
         let a := Mod.attempt T o (fun _ => none) 0 ps.qb { T.cls with words := some ws }
         [ps.q != ps.qb, T.argsOk ps.lv 0 ps.p, a.2.2.2 && T.argsOk a.2.2.1 0 a.1]

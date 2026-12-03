@@ -25,8 +25,10 @@ the contract assumes it of the machine's placement of the blocks, to the view be
 where the source proof uses it (`OSim.apartBack`).
 
 Theorem map:
-- `Part.viewAt_q`: the view after the entry copies is `EntryCopy.insert` of the view after the
-  branch pass, with the slots `Part.copiesAt`.
+- `Part.viewAt_q`: the view after the entry instructions is `EntryCopy.insert` of the view after
+  the branch pass, with the slots `Part.copiesAt` copied and `Part.zerosAt` zeroed; `Part.zerosOk`
+  gives the pass's check that no call passes a word in a zeroed slot, and `Part.zerosAt_nil` says
+  that an export other than the entry function zeroes nothing.
 - `OSim.KeepsBlocks.trans` and one instance per pass (`OSim.keeps_id`, `OSim.keeps_idOps`,
   `Branch.keeps`, `EntryCopy.keeps`, `Alloc.keeps`).
 - `OSim.followUpTo`: `OSim.follow` for a run whose calls of imports meet their preconditions only
@@ -57,31 +59,97 @@ def Part.copiesAt (P : Part) (g : Nat) : List Nat :=
   if g < P.base then []
   else if (P.passes.qb[g - P.base]?).any startsJz then [] else P.passes.cs.getD g []
 
-/-- The view after the entry copies is the entry-copy pass `EntryCopy.insert` on the view after the
-branch pass, with the slots `Part.copiesAt` and no zeroed slots. -/
+/-- The slots zeroed at the entry of function `g` of a module's view: the module's zeroed slots at
+its last function, which is the entry function when the module holds it, and none elsewhere. This
+is data. -/
+def Part.zerosAt (P : Part) : List (List Nat) :=
+  (List.range (P.base + P.passes.qb.length)).map fun g =>
+    if P.base ≤ g ∧ g + 1 = P.base + P.passes.qb.length then P.passes.zs else []
+
+theorem Part.zerosAt_get (P : Part) (g : Nat) :
+    P.zerosAt.getD g [] =
+      if P.base ≤ g ∧ g + 1 = P.base + P.passes.qb.length then P.passes.zs else [] := by
+  by_cases h : g < P.base + P.passes.qb.length
+  · simp [Part.zerosAt, h]
+  · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by simp [Part.zerosAt]; omega)]
+    split <;> first | rfl | omega
+
+/-- No call of the view after the branch pass passes anything in a zeroed slot of its callee,
+because only the view's last function has zeroed slots, and each call names an earlier function,
+which the well-formedness check reads, or an import, whose stub has no code. -/
+theorem Part.zerosOk {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) :
+    RegAlloc.EntryCopy.zerosOk (P.viewAt P.passes.qb) P.zerosAt = true := by
+  simp only [RegAlloc.EntryCopy.zerosOk, List.all_eq_true]
+  intro fn hfn ins hins
+  obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hfn
+  have hv := view_get P.base (stubAt (P.out.imports.toArray[·]?) (·.frame0)) P.passes.qb g
+  simp only [Part.viewAt] at hg
+  rw [hg] at hv
+  split at hv
+  · -- an import's stub has no code
+    cases hv
+    rw [stubAt_code] at hins; cases hins
+  · -- an own function calls only earlier functions
+    rename_i hgb
+    have hw := (Part.facts run).wf_qb hv.symm
+    simp only [wfFn, Bool.and_eq_true, List.all_eq_true] at hw
+    have hc := hw.2 _ hins
+    split
+    · rename_i c args d
+      simp only [RegAlloc.instrWf, Bool.and_eq_true, decide_eq_true_eq] at hc
+      have hlt := (List.getElem?_eq_some_iff.1 hv.symm).1
+      rw [Part.zerosAt_get, ite_eq_right (by omega)]; rfl
+    · rfl
+
+/-- An export of a compiled module that is not the entry function has no zeroed slots, because
+only the last function of a module that holds the entry function has them, and that function is
+the entry function. -/
+theorem Part.zerosAt_nil {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) {j : Nat}
+    {sg : Mod.Sig} (hj : P.out.exports[j]? = some sg) (hn : sg.name ≠ entrySym) :
+    P.zerosAt.getD (P.base + j) [] = [] := by
+  rw [Part.zerosAt_get]
+  split
+  · rename_i hc
+    cases hz : P.passes.zs with
+    | nil => rfl
+    | cons y ys =>
+      exfalso
+      have hl := Src.lin_last_name (run.top_of_zs (by rw [hz]; exact List.cons_ne_nil y ys))
+      obtain ⟨-, lq, lp, -, lqb⟩ := (Part.facts run).lengths
+      have hnames : P.out.exports.map (·.name) = P.s.lin.map (·.name) := by
+        rw [run.exports, expsOf_names lq lp]
+      rw [show P.s.len - 1 = j by simp only [Src.len]; omega, ← hnames, List.getElem?_map, hj] at hl
+      exact hn (Option.some.inj hl)
+  · rfl
+
+/-- The view after the entry instructions is the entry pass `EntryCopy.insert` on the view after
+the branch pass, with the slots `Part.copiesAt` copied and the slots `Part.zerosAt` zeroed. -/
 theorem Part.viewAt_q {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) :
-    P.viewAt P.passes.q = RegAlloc.EntryCopy.insert P.copiesAt [] (P.viewAt P.passes.qb) := by
+    P.viewAt P.passes.q = RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt (P.viewAt P.passes.qb) := by
   rw [(Part.facts run).qc]
-  simp only [RegAlloc.EntryCopy.insert, Part.viewAt, view, withCopies_length]
+  simp only [RegAlloc.EntryCopy.insert, Part.zerosOk run]
+  simp only [Part.viewAt, view, withCopies_length]
   congr 1
   apply List.ext_getElem?
   intro g
   have hv := view_get P.base (stubAt (P.out.imports.toArray[·]?) (·.frame0))
-    (withCopies P.base P.passes.cs P.passes.qb) g
+    (withCopies P.base P.passes.cs P.passes.zs P.passes.qb) g
   have hv' := view_get P.base (stubAt (P.out.imports.toArray[·]?) (·.frame0)) P.passes.qb g
   simp only [view] at hv hv'
   rw [hv, List.getElem?_mapIdx, hv']
   split
-  · -- an import's stub gets no copies
+  · -- an import's stub gets nothing
     rename_i hg
     have hc := stubAt_code (fun x => P.out.imports.toArray[x]?) (fun x => x.frame0) g
-    simp only [RegAlloc.EntryCopy.preOf, RegAlloc.EntryCopy.copyPre, Part.copiesAt, hg, ite_true,
-      List.filter_nil, List.map_nil, RegAlloc.EntryCopy.zeroPre_nil, List.nil_append, ite_self,
+    have hz : P.zerosAt.getD g [] = [] := by rw [Part.zerosAt_get, ite_eq_right (by omega)]
+    simp only [RegAlloc.EntryCopy.preOf, RegAlloc.EntryCopy.copyPre, RegAlloc.EntryCopy.zeroPre,
+      Part.copiesAt, hg, ite_true, hz, List.filter_nil, List.map_nil, List.nil_append, ite_self,
       Option.map_some, Option.some.injEq]
     revert hc
     generalize stubAt (fun x => P.out.imports.toArray[x]?) (fun x => x.frame0) g = sfn
     intro hc; cases sfn; simp_all [RegAlloc.EntryCopy.fnWith]
-  · -- an own function gets its module's copies, none when it starts with a conditional jump
+  · -- an own function gets its module's zeros and copies, none when it starts with a conditional
+    -- jump
     rename_i hg
     rw [withCopies_get]
     cases hq : P.passes.qb[g - P.base]? with
@@ -89,8 +157,16 @@ theorem Part.viewAt_q {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.pass
     | some fn =>
       simp only [Option.map_some, Option.some.injEq]
       have hgb : P.base + (g - P.base) = g := by omega
-      unfold RegAlloc.EntryCopy.preOf
-      simp only [RegAlloc.EntryCopy.zeroPre_nil, List.nil_append, Part.copiesAt, hg, ite_false, hq,
+      have hlt := (List.getElem?_eq_some_iff.1 hq).1
+      have hz : P.zerosAt.getD g [] =
+          if g - P.base + 1 = P.passes.qb.length then P.passes.zs else [] := by
+        rw [Part.zerosAt_get]
+        by_cases h : g - P.base + 1 = P.passes.qb.length
+        · rw [ite_eq_left ⟨by omega, by omega⟩, ite_eq_left h]
+        · rw [ite_eq_right (by omega), ite_eq_right h]
+      congr 1
+      unfold RegAlloc.EntryCopy.preOf entryPre
+      simp only [RegAlloc.EntryCopy.zeroPre, ite_true, hz, Part.copiesAt, hg, ite_false, hq,
         Option.any_some, hgb]
       by_cases hm : g = P.base + P.passes.qb.length - 1
       · simp only [eq_true hm, ite_true]
@@ -99,7 +175,7 @@ theorem Part.viewAt_q {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.pass
           rw [← hm, hv']; simp only [hg, ite_false, hq])]
         cases startsJz fn <;> simp [RegAlloc.EntryCopy.copyPre]
       · simp only [eq_false hm, ite_false]
-        cases startsJz fn <;> simp [RegAlloc.EntryCopy.copyPre]
+        cases startsJz fn <;> simp [RegAlloc.EntryCopy.copyPre, show ¬ g - P.base + 1 = P.passes.qb.length by omega]
 
 /-- An import returns as many words in the view of any functions before allocation. -/
 theorem Part.retLen_viewAt (P : Part) (fs fs' : List Lin.Fn) {g : Nat} (hg : g < P.base) :
@@ -303,11 +379,11 @@ theorem Part.front_osim {P : Part} (hC : P.Compiled) (hne : P.s.lin ≠ []) (I :
 view before the passes, moved to the allocation's entry maps, are moved for that view too. -/
 theorem Part.allocMoved {P : Part} {I I' : List Imp} (hC : P.Compiled) (hp : P.passes.p ≠ [])
     (hlen : I.length = P.base) (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I') :
-    RegAlloc.Checked (RegAlloc.EntryCopy.insert P.copiesAt [] (P.viewAt P.passes.qb))
+    RegAlloc.Checked (RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt (P.viewAt P.passes.qb))
         (viewP P.out P.passes) P.passes.maps ∧
-      Alloc.ImpsMoved (RegAlloc.EntryCopy.insert P.copiesAt [] (P.viewAt P.passes.qb)) P.passes.maps I I' := by
+      Alloc.ImpsMoved (RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt (P.viewAt P.passes.qb)) P.passes.maps I I' := by
   let Vb := P.viewAt P.passes.qb
-  let Vq := RegAlloc.EntryCopy.insert P.copiesAt [] Vb
+  let Vq := RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt Vb
   refine ⟨RegAlloc.checked_of (by have hc := P.alloc_check hC.run hp; rwa [Part.viewAt_q hC.run] at hc),
     hI.none, fun g im hg => ?_⟩
   obtain ⟨im', h', hm⟩ := hI.some g im hg
@@ -323,13 +399,15 @@ theorem Part.allocMoved {P : Part} {I I' : List Imp} (hC : P.Compiled) (hp : P.p
 /-- The passes relate the entry of function `g` before the passes, in a running world, to a state
 that the allocated entry reaches by a quiet run without ticking, through one open refinement of the
 view before the passes by the allocated view that keeps the block state. The entry frames agree
-under `g`'s entry map. The entry copies run first at the allocated entry (`EntryCopy.osim_entry`),
+under `g`'s entry map, and the frame before the passes is zero in each slot that `g` zeroes at its
+entry. The entry instructions run first at the allocated entry (`EntryCopy.osim_entry`),
 and the allocation carries that run from entries that its relation holds of (`OSim.steps`). -/
 theorem Part.passesEntry {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} {G f : Frame}
     {h : Heap} {w : World} {b : Blocks} (hC : P.Compiled) (hp : P.passes.p ≠ [])
     (hlen : I.length = P.base) (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
     (hS : ∀ g im im', Imp.ofList I g = some im → Imp.ofList I' g = some im' → im.stack ≤ im'.stack)
-    (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) G f) (hw : w.halted = false) :
+    (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) G f)
+    (hz : ∀ y ∈ P.zerosAt.getD g [], G y = 0) (hw : w.halted = false) :
     ∃ (L : OSim costModel P.viewPre (viewP P.out P.passes) I I') (t : Lin.State) (n : Nat),
       L.KeepsBlocks ∧ (osem costModel (viewP P.out P.passes) I').run oracle (linEntry g f h w b) n = some t ∧
       Quiet costModel (viewP P.out P.passes) I' oracle (linEntry g f h w b) n ∧ t.clock = 0 ∧
@@ -338,23 +416,23 @@ theorem Part.passesEntry {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle
     obtain ⟨-, -, hl, -, -⟩ := (Part.facts hC.run).lengths
     rintro h0; rw [h0] at hl; exact hp (List.eq_nil_of_length_eq_zero hl)
   let Vb := P.viewAt P.passes.qb
-  let Vq := RegAlloc.EntryCopy.insert P.copiesAt [] Vb
+  let Vq := RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt Vb
   obtain ⟨hck, hI'⟩ := Part.allocMoved hC hp hlen hI
   obtain ⟨Lf, kf, ef⟩ := Part.front_osim (costModel := costModel) hC hlin I
   let L₄ : OSim costModel Vq (viewP P.out P.passes) I I' := Alloc.osim hck hI'
   -- the entry copies run first
   obtain ⟨t₁, hr₁, hq₁, hc₁, hR₁⟩ := EntryCopy.osim_entry (costModel := costModel)
-    (cp := P.copiesAt) (zs := []) (P := Vb) (I := I) (oracle := oracle) g G h w b hw (by simp)
+    (cp := P.copiesAt) (zs := P.zerosAt) (P := Vb) (I := I) (oracle := oracle) g G h w b hw (fun y hy _ => hz y hy)
   -- the allocation carries that run from the related entries
   obtain ⟨t₂, n₂, hr₂, hq₂, hR₂, hc₂⟩ := L₄.steps _ (Alloc.osim_entry (P := Vq) hA : L₄.R _ _) hr₁ hq₁
-  refine ⟨Lf.trans ((EntryCopy.osim P.copiesAt [] Vb I).trans L₄), t₂, n₂,
+  refine ⟨Lf.trans ((EntryCopy.osim P.copiesAt P.zerosAt Vb I).trans L₄), t₂, n₂,
     kf.trans ((EntryCopy.keeps _ _ _ _).trans (Alloc.keeps hck hI' hS)), hr₂, hq₂,
     by simp only [linEntry] at hc₂; omega, ⟨_, ef _ _ _ _ _, t₁, hR₁, hR₂⟩⟩
 
 /-- The passes keep one open call of a function of a compiled module. Let the imports `I'` of the
 allocated view be the imports `I` of the view before the passes moved to the allocation's entry
 maps, with stacks no smaller, and let the frame `f` agree with the frame `G` under function `g`'s
-entry map. When the open call of `g` before the passes from `G` ends and every call of an import
+entry map, where `G` is zero in each slot that `g` zeroes at its entry. When the open call of `g` before the passes from `G` ends and every call of an import
 that it makes meets the import's precondition, then the open call of `g` in the allocated view from
 `f`, with the same heap, world and blocks, ends with the same outcome, after ticks worth no more,
 and every call of an import that it makes meets the import's precondition too. A halted world stops
@@ -364,6 +442,7 @@ theorem Part.allocCall {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} 
     (hp : P.passes.p ≠ []) (hlen : I.length = P.base) (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
     (hS : ∀ g im im', Imp.ofList I g = some im → Imp.ofList I' g = some im' → im.stack ≤ im'.stack)
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) G f)
+    (hz : ∀ y ∈ P.zerosAt.getD g [], G y = 0)
     (hret : OReturns costModel P.viewPre I oracle g G h w b o clk)
     (hmeet : CallsMeet costModel P.viewPre I oracle (linEntry g G h w b)) :
     ∃ clk', clk' ≤ clk ∧ OReturns costModel (viewP P.out P.passes) I' oracle g f h w b o clk' ∧
@@ -372,7 +451,7 @@ theorem Part.allocCall {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} 
   case true =>
     obtain ⟨h₁, h₂⟩ := oreturns_halted (P' := viewP P.out P.passes) (I' := I') (g' := g) (f' := f) hw hret
     exact ⟨clk, Nat.le_refl _, h₁, h₂⟩
-  obtain ⟨L, t, n, -, hr, hq, hc, h₀⟩ := Part.passesEntry (oracle := oracle) (b := b) hC hp hlen hI hS hA hw
+  obtain ⟨L, t, n, -, hr, hq, hc, h₀⟩ := Part.passesEntry (oracle := oracle) (b := b) hC hp hlen hI hS hA hz hw
   obtain ⟨clk', hle, hO⟩ := L.oreturns_pre hr hc h₀ hret hmeet
   exact ⟨clk', hle, hO, L.callsMeet_pre hr hq h₀ hret hmeet⟩
 
@@ -386,6 +465,7 @@ theorem Part.apartPre {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} {
     (hp : P.passes.p ≠ []) (hlen : I.length = P.base) (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
     (hS : ∀ g im im', Imp.ofList I g = some im → Imp.ofList I' g = some im' → im.stack ≤ im'.stack)
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) G f)
+    (hz : ∀ y ∈ P.zerosAt.getD g [], G y = 0)
     (hG : OApartWhile costModel (viewP P.out P.passes) I' oracle (linEntry g f h w b)) :
     OApartWhile costModel P.viewPre I oracle (linEntry g G h w b) := by
   cases hw : w.halted
@@ -395,7 +475,7 @@ theorem Part.apartPre {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} {
     intro n s hs _
     rw [ostep_run_halted (by simpa [linEntry] using hw) n] at hs; cases hs
     exact ⟨h0.1, fun hw' => by simp [linEntry, hw] at hw'⟩
-  obtain ⟨L, t, n, K, hr, hq, -, h₀⟩ := Part.passesEntry (oracle := oracle) (b := b) hC hp hlen hI hS hA hw
+  obtain ⟨L, t, n, K, hr, hq, -, h₀⟩ := Part.passesEntry (oracle := oracle) (b := b) hC hp hlen hI hS hA hz hw
   exact L.apartBack K h₀ (OApartWhile.of_quiet hr hq hG)
 
 /-- The allocated view gives every function the block size it has in the view before the passes,
@@ -421,7 +501,7 @@ theorem Part.viewP_data {P : Part} (hC : P.Compiled) (hp : P.passes.p ≠ []) (g
     · rw [(Part.facts hC.run).noBranch hb]
     · exact RegAlloc.Branch.data_eq (RegAlloc.Branch.checked_of (P.branch_check hC.run hb hlin)) g
   -- the entry copies and the allocation
-  have hck : RegAlloc.Checked (RegAlloc.EntryCopy.insert P.copiesAt [] (P.viewAt P.passes.qb))
+  have hck : RegAlloc.Checked (RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt (P.viewAt P.passes.qb))
       (viewP P.out P.passes) P.passes.maps :=
     RegAlloc.checked_of (by have hc := P.alloc_check hC.run hp; rwa [Part.viewAt_q hC.run] at hc)
   rw [RegAlloc.data_eq hck g, RegAlloc.EntryCopy.data_insert, h₂, h₁]
@@ -431,7 +511,7 @@ allocated view be the imports `I` of the view before the passes moved to the all
 maps. When the open run of function `g` of the view before the passes, from frame `f`, is never
 stuck and every call of an import that it makes meets the import's precondition, then the same
 holds of the open run of `g` in the allocated view from every frame `f'` that agrees with `f` under
-`g`'s entry map.
+`g`'s entry map, when `f` is zero in each slot that `g` zeroes at its entry.
 
 The proof carries the run through the passes one at a time with `OSim.forever`, which each pass's
 progress index allows. The allocated entry first runs the entry copies, a quiet prefix
@@ -441,6 +521,7 @@ theorem Part.passesForever {P : Part} {I I' : List Imp} {g : Nat}
     (hC : P.Compiled) (hp : P.passes.p ≠ []) (hlen : I.length = P.base)
     (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) f f')
+    (hz : ∀ y ∈ P.zerosAt.getD g [], f y = 0)
     (hrun : ∀ k, ∃ s, (osem costModel P.viewPre I).run oracle (linEntry g f h w b) k = some s)
     (hmeet : CallsMeet costModel P.viewPre I oracle (linEntry g f h w b)) :
     CallsMeet costModel (viewP P.out P.passes) I' oracle (linEntry g f' h w b) ∧
@@ -468,12 +549,12 @@ theorem Part.passesForever {P : Part} {I I' : List Imp} {g : Nat}
       exact (OSim.id _ _).forever (OSim.Progress.id _ _) rfl h₁.1 h₁.2
     · have hc := RegAlloc.Branch.checked_of (P.branch_check hC.run hb hlin)
       exact (Branch.osim hc I).forever (Branch.progress hc I) (Branch.osim_entry hc g f h w b) h₁.1 h₁.2
-  -- the entry copies: a quiet prefix, then a run related to the one without them
+  -- the entry instructions: a quiet prefix, then a run related to the one without them
   let Vb := P.viewAt P.passes.qb
-  let Vq := RegAlloc.EntryCopy.insert P.copiesAt [] Vb
+  let Vq := RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt Vb
   obtain ⟨t₁, hr₁, hq₁, -, hR₁⟩ := EntryCopy.osim_entry (costModel := costModel)
-    (cp := P.copiesAt) (zs := []) (P := Vb) (I := I) (oracle := oracle) g f h w b hw (by simp)
-  have h₃ := (EntryCopy.osim P.copiesAt [] Vb I).forever (EntryCopy.progress P.copiesAt [] Vb I) hR₁ h₂.1 h₂.2
+    (cp := P.copiesAt) (zs := P.zerosAt) (P := Vb) (I := I) (oracle := oracle) g f h w b hw (fun y hy _ => hz y hy)
+  have h₃ := (EntryCopy.osim P.copiesAt P.zerosAt Vb I).forever (EntryCopy.progress P.copiesAt P.zerosAt Vb I) hR₁ h₂.1 h₂.2
   have h₃' := forever_of_prefix hr₁ hq₁ h₃.1 h₃.2
   -- the allocation
   obtain ⟨hck, hI'⟩ := Part.allocMoved hC hp hlen hI

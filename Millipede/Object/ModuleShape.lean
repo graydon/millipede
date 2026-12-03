@@ -72,8 +72,7 @@ theorem PassFacts.keeps {T : Tgt} {o : Compile.Options} {sigs : Nat → Option S
     {own : List Lin.Fn} {ps : Passes} (F : PassFacts T o sigs base own ps) (Q : Lin.Fn → Prop)
     (hid : ∀ fn, Q fn → Q (RegAlloc.idOpsFn fn))
     (hbr : ∀ FS i fn fn', RegAlloc.Branch.fnOk FS i fn fn' = true → Q fn → Q fn')
-    (hcp : ∀ (c : Bool) ys fn, Q fn → Q (RegAlloc.EntryCopy.fnWith
-      (if c then [] else RegAlloc.EntryCopy.copyPre ys fn) fn))
+    (hcp : ∀ base cs zs n j fn, Q fn → Q (RegAlloc.EntryCopy.fnWith (entryPre base cs zs n j fn) fn))
     (hal : ∀ rl maps i fn fn', RegAlloc.fnOk rl maps i fn fn' = true → Q fn → Q fn')
     {j : Nat} {fn₀ fn : Lin.Fn} (h₀ : own[j]? = some fn₀) (hq : Q fn₀) (hj : ps.p[j]? = some fn) :
     Q fn := by
@@ -97,7 +96,7 @@ theorem PassFacts.keeps {T : Tgt} {o : Compile.Options} {sigs : Nat → Option S
   -- the entry copies
   obtain ⟨q, hqj, hqq⟩ : ∃ q, ps.q[j]? = some q ∧ Q q := by
     rw [F.qc, withCopies_get, hb]
-    exact ⟨_, rfl, hcp _ _ _ hqb⟩
+    exact ⟨_, rfl, hcp _ _ _ _ _ _ hqb⟩
   -- the allocation
   have ha := all2_get F.alloc j q fn hqj hj
   simp only [Bool.and_eq_true] at ha
@@ -113,7 +112,7 @@ theorem ModRun.shape {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps :
     simp only [Src.lin]; rw [List.getElem?_append_left (by simpa using hlt)]
     simp [List.getElem?_eq_getElem hlt]
   exact F.keeps HasRet (fun _ => idOpsFn_hasRet) (fun _ _ _ _ => branchFnOk_hasRet)
-    (fun _ _ _ => fnWith_hasRet) (fun _ _ _ _ _ => allocFnOk_hasRet) h₀ (linFn_hasRet _) hj
+    (fun _ _ _ _ _ _ => fnWith_hasRet) (fun _ _ _ _ _ => allocFnOk_hasRet) h₀ (linFn_hasRet _) hj
 
 /-! ## The entry function has no `ret` -/
 
@@ -154,15 +153,16 @@ theorem idOpsFn_noRet {fn : Lin.Fn} (h : NoRet fn) : NoRet (RegAlloc.idOpsFn fn)
     · exact id
   exact h (this ▸ hi)
 
-/-- Entry copies, which are slot copies or nothing, add no `ret`. -/
-theorem fnWith_noRet {ys : List Nat} {fn fn₀ : Lin.Fn} (c : Bool) (h : NoRet fn) :
-    NoRet (RegAlloc.EntryCopy.fnWith
-      (if c then [] else RegAlloc.EntryCopy.copyPre ys fn₀) fn) := by
+/-- Entry zeros and copies, which are slot writes, add no `ret`. -/
+theorem fnWith_noRet {base n j : Nat} {cs : Array (List Nat)} {zs : List Nat} {fn : Lin.Fn}
+    (h : NoRet fn) : NoRet (RegAlloc.EntryCopy.fnWith (entryPre base cs zs n j fn) fn) := by
   intro hx
   rcases List.mem_append.1 hx with hx | hx
-  · split at hx
+  · simp only [entryPre] at hx
+    split at hx
     · cases hx
-    · simp [RegAlloc.EntryCopy.copyPre, RegAlloc.EntryCopy.copyIns] at hx
+    · simp [RegAlloc.EntryCopy.zeroPre, RegAlloc.EntryCopy.zeroIns, RegAlloc.EntryCopy.copyPre,
+        RegAlloc.EntryCopy.copyIns] at hx
   · obtain ⟨i, hi, he⟩ := List.mem_map.1 hx
     cases i <;> simp [RegAlloc.EntryCopy.shift] at he
     exact h hi
@@ -196,7 +196,7 @@ theorem ModRun.top_noRet {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {
   have h₀ : s.lin[s.fns.length]? = some ⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], [], data⟩ := by
     simp [Src.lin, htp]
   refine F.keeps NoRet (fun _ => idOpsFn_noRet) (fun _ _ _ _ => branchFnOk_noRet)
-    (fun c _ _ => fnWith_noRet c) (fun _ _ _ _ _ => allocFnOk_noRet) h₀ ?_ hj
+    (fun _ _ _ _ _ _ => fnWith_noRet) (fun _ _ _ _ _ => allocFnOk_noRet) h₀ ?_ hj
   simp [NoRet, linT_noRet]
 
 /-- A module without the entry function has only functions of its table. -/

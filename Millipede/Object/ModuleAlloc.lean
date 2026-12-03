@@ -13,7 +13,8 @@ make together, the modules' functions after each pass form a program, and the wh
 checkers accept each pass on these programs, because each of their checks is a check of one
 function that the module ran. The checkers' theorems then give a lock-step refinement of the
 program the modules make together by the program of the allocated functions, which `Run.lock`
-states.
+states. The entry function of the module that holds it writes zeros at its entry, which refine the
+program because no call reaches a function that writes them (`Run.zerosOk`, used by `Run.q_eq`).
 -/
 
 namespace Millipede.Mod
@@ -330,7 +331,7 @@ theorem Run.length_f1 (R : Run T o srcs outs pss) :
     (renumber srcs (pss.map (·.f1))).1.length = (combined srcs).1.funs.length := by
   rw [R.f1]; split <;> simp [combined]
 
-/-! ## The entry copies -/
+/-! ## The entry copies and zeros -/
 
 theorem startsJz_renN (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
     startsJz (fn.renN renumbering n) = startsJz fn := by
@@ -342,17 +343,76 @@ theorem mainJumps_of {P : Lin.Prog} {fn : Lin.Fn} (h : P.funs[P.main]? = some fn
     RegAlloc.EntryCopy.mainJumps P = startsJz fn := by
   unfold RegAlloc.EntryCopy.mainJumps startsJz; rw [h]; rfl
 
-theorem fnWith_copyPre_renN (renumbering : Nat → Nat) (n : String) (ys : List Nat) (b : Bool) (fn : Lin.Fn) :
-    (RegAlloc.EntryCopy.fnWith (if b then [] else RegAlloc.EntryCopy.copyPre ys fn) fn).renN renumbering n =
-      RegAlloc.EntryCopy.fnWith (if b then [] else RegAlloc.EntryCopy.copyPre ys (fn.renN renumbering n))
-        (fn.renN renumbering n) := by
-  have hs : ∀ m (i : Lin.Instr), (RegAlloc.EntryCopy.shift m i).ren renumbering = RegAlloc.EntryCopy.shift m (i.ren renumbering) :=
-    fun m i => by cases i <;> rfl
-  have hc : ∀ y, (RegAlloc.EntryCopy.copyIns y).ren renumbering = RegAlloc.EntryCopy.copyIns y := fun _ => rfl
-  cases b <;>
-  simp only [RegAlloc.EntryCopy.fnWith, RegAlloc.EntryCopy.copyPre, Lin.Fn.renN, List.map_append,
-    List.map_map, Function.comp_def, hs, hc, Bool.false_eq_true, ite_false, ite_true,
-    List.nil_append, List.length_nil] <;> rfl
+theorem fnWith_renN (renumbering : Nat → Nat) (n : String) (pre : List Lin.Instr) (fn : Lin.Fn) :
+    (RegAlloc.EntryCopy.fnWith pre fn).renN renumbering n =
+      RegAlloc.EntryCopy.fnWith (pre.map (Lin.Instr.ren renumbering)) (fn.renN renumbering n) := by
+  have hs : ∀ m (i : Lin.Instr), (RegAlloc.EntryCopy.shift m i).ren renumbering =
+      RegAlloc.EntryCopy.shift m (i.ren renumbering) := fun m i => by cases i <;> rfl
+  simp only [RegAlloc.EntryCopy.fnWith, Lin.Fn.renN, List.map_append, List.map_map, Function.comp_def,
+    hs, List.length_map]
+
+/-- The entry instructions of a module's function, which call nothing, are those of the function
+renumbered. -/
+theorem entryPre_renN (renumbering : Nat → Nat) (nm : String) (base : Nat) (cs : Array (List Nat))
+    (zs : List Nat) (n j : Nat) (fn : Lin.Fn) :
+    (entryPre base cs zs n j fn).map (Lin.Instr.ren renumbering) =
+      entryPre base cs zs n j (fn.renN renumbering nm) := by
+  simp only [entryPre, startsJz_renN]
+  split
+  · rfl
+  · simp [RegAlloc.EntryCopy.zeroPre, RegAlloc.EntryCopy.zeroIns, RegAlloc.EntryCopy.copyPre,
+      RegAlloc.EntryCopy.copyIns, Lin.Fn.renN, Lin.Instr.ren, Function.comp_def]; rfl
+
+/-- The slots zeroed at the entry of each function of a module's view, by its number: those of
+`Passes.zs` at the module's last function and none elsewhere. This is data. -/
+def zeroRow (ps : Passes) : Array (List Nat) :=
+  Array.replicate (ps.cs.size - ps.qb.length) [] ++
+    ((List.range ps.qb.length).map fun j => if j + 1 = ps.qb.length then ps.zs else []).toArray
+
+theorem zeroRow_size {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.Fn} {ps : Passes}
+    (F : PassFacts T o sigs base own ps) : (zeroRow ps).size = base + own.length := by
+  have := F.lengths; have := F.cs
+  simp only [zeroRow, Array.size_append, Array.size_replicate, List.size_toArray, List.length_map,
+    List.length_range]
+  omega
+
+theorem zeroRow_get {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.Fn} {ps : Passes}
+    (F : PassFacts T o sigs base own ps) {j : Nat} (hj : j < own.length) :
+    (zeroRow ps).getD (base + j) [] = if j + 1 = own.length then ps.zs else [] := by
+  have hl := F.lengths; have hc := F.cs
+  simp only [zeroRow, Array.getD_eq_getD_getElem?]
+  rw [Array.getElem?_append_right (by simp; omega)]
+  rw [hl.2.2.2.2]
+  simp [show base + j - (ps.cs.size - own.length) = j by omega, hj]
+
+/-- A module whose last function has zeroed slots holds the entry function. -/
+theorem ModRun.top_of_zs {s : Src} {out : Out} {ps : Passes} (M : ModRun T o s out ps)
+    (h : ps.zs ≠ []) : s.top.isSome = true := by
+  obtain ⟨-, -, -, -, -, hz, -⟩ := passes_ok M.passes
+  cases ht : s.top.isSome
+  · rw [hz, ht] at h; simp [zerosOwn] at h
+  · rfl
+
+/-- The last function of a module that holds the entry function is the entry function. -/
+theorem Src.lin_last_name {s : Src} (h : s.top.isSome = true) :
+    (s.lin.map (·.name))[s.len - 1]? = some entrySym := by
+  obtain ⟨t, ht⟩ := Option.isSome_iff_exists.1 h
+  simp [Src.len, Src.lin, ht]
+
+/-- An export of the modules at number `G` is function `j` of a module, under that function's
+name. -/
+theorem Run.export_name (R : Run T o srcs outs pss) {G : Nat} {sg : Sig}
+    (h : (outs.flatMap (·.exports))[G]? = some sg) :
+    ∃ m s ps, srcs[m]? = some s ∧ pss[m]? = some ps ∧
+      ∃ j, j < s.len ∧ G = offAt Src.len srcs m + j ∧ (s.lin.map (·.name))[j]? = some sg.name := by
+  obtain ⟨m, out, j, ho, hj, rfl, he⟩ := getElem?_flatMap_inv (·.exports) (·.exports.length) outs
+    (fun _ _ => rfl) G sg h
+  obtain ⟨s, hs⟩ : ∃ s, srcs[m]? = some s :=
+    ⟨_, List.getElem?_eq_getElem (by rw [← R.hOuts.length]; exact (List.getElem?_eq_some_iff.1 ho).1)⟩
+  obtain ⟨ps, hp⟩ : ∃ ps, pss[m]? = some ps :=
+    ⟨_, List.getElem?_eq_getElem (by rw [R.pss_len]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
+  refine ⟨m, s, ps, hs, hp, j, by rw [← R.hOuts.len hs ho]; exact hj, by rw [R.hOuts.off_eq], ?_⟩
+  rw [← R.hOuts.names m s out hs ho, List.getElem?_map, he]; rfl
 
 /-- The slots copied at the entry of function `G` of the program `Pb` the modules make together
 after the branch pass: those of its module's row, and none when it starts with a conditional
@@ -360,13 +420,103 @@ jump. -/
 def copiesG (srcs : List Src) (pss : List Passes) (Pb : List Lin.Fn) (G : Nat) : List Nat :=
   if (Pb[G]?).any startsJz then [] else (rowsG srcs pss (·.cs)).getD G []
 
-/-- The modules' functions after the entry copies, renumbered, are the entry copies of the program
-the modules make together after the branch pass. -/
+/-- The slots zeroed at the entry of each function `G` of the program `Pb` the modules make together
+after the branch pass: those of its module's row, and none when it starts with a conditional jump.
+-/
+def zerosG (srcs : List Src) (pss : List Passes) (Pb : List Lin.Fn) : List (List Nat) :=
+  (List.range Pb.length).map fun G =>
+    if (Pb[G]?).any startsJz then [] else (rowsG srcs pss zeroRow).getD G []
+
+theorem zerosG_get {Pb : List Lin.Fn} {G : Nat} {f : Lin.Fn} (h : Pb[G]? = some f) :
+    (zerosG srcs pss Pb).getD G [] =
+      if startsJz f then [] else (rowsG srcs pss zeroRow).getD G [] := by
+  obtain ⟨hG, rfl⟩ := List.getElem?_eq_some_iff.1 h
+  simp [zerosG, hG]
+
+theorem zerosG_nil {Pb : List Lin.Fn} {G : Nat} (h : (rowsG srcs pss zeroRow).getD G [] = []) :
+    (zerosG srcs pss Pb).getD G [] = [] := by
+  simp only [Array.getD_eq_getD_getElem?] at h
+  by_cases hG : G < Pb.length
+  · simp [zerosG, hG, h]
+  · simp [zerosG, hG]
+
+/-- The zeroed slots of function `j` of module `m` in the program the modules make together. -/
+theorem Run.zeroRow_eq (R : Run T o srcs outs pss) {m : Nat} {s : Src} {ps : Passes} {out : Out}
+    (hs : srcs[m]? = some s) (hp : pss[m]? = some ps) (M : ModRun T o s out ps) {j : Nat}
+    (hj : j < s.len) :
+    (rowsG srcs pss zeroRow).getD (offAt Src.len srcs m + j) [] =
+      if j + 1 = s.len then ps.zs else [] := by
+  have F := PassFacts.of M.passes
+  rw [R.row_eq (sel := zeroRow) zeroRow_size hs hp M hj, zeroRow_get F (by simpa [Src.len] using hj)]
+  rfl
+
+/-- No call of the program the modules make together after the branch pass passes anything in a
+zeroed slot of its callee, because no function with zeroed slots is called. Such a function is the
+last function of a module that holds the entry function, which is the entry function. A call of a
+module's own function names an earlier function of the module, which the well-formedness check
+reads, and a call of an import names an export of another module, which is not the entry function
+because no module imports it. -/
+theorem Run.zerosOk (R : Run T o srcs outs pss) :
+    RegAlloc.EntryCopy.zerosOk { (combined srcs).1 with funs := (renumber srcs (pss.map (·.qb))).1 }
+      (zerosG srcs pss (renumber srcs (pss.map (·.qb))).1) = true := by
+  simp only [RegAlloc.EntryCopy.zerosOk, List.all_eq_true]
+  intro fn hfn ins hins
+  -- the caller is function `j'` of module `m'`, renumbered
+  obtain ⟨I, hI⟩ := List.mem_iff_getElem?.1 hfn
+  obtain ⟨m', s', ps', j', hs', hp', hj', -, hfb⟩ := glob_inv R.pss_len R.lens_qb hI
+  rw [renBlock_get] at hfb
+  obtain ⟨fb, hfb1, hfb⟩ := Option.bind_eq_some_iff.1 hfb
+  obtain ⟨n, -, rfl⟩ := Option.map_eq_some_iff.1 hfb
+  obtain ⟨out', ho', M', F'⟩ := R.ps_at hs' hp'
+  obtain ⟨ins0, hins0, rfl⟩ := List.mem_map.1 hins
+  cases ins0 with
+  | call g args d =>
+    simp only [Lin.Instr.ren]
+    -- it suffices that the callee has no zeroed slots
+    suffices hz : (rowsG srcs pss zeroRow).getD (atM srcs m' s' g) [] = [] by
+      rw [zerosG_nil hz]; rfl
+    by_cases hg : g < s'.imports.length
+    · -- an import: an export of another module that is not the entry function
+      have hsg : ∃ sg, out'.imports[g]? = some sg :=
+        ⟨_, List.getElem?_eq_getElem (by rw [M'.base]; exact hg)⟩
+      obtain ⟨sg, hsg⟩ := hsg
+      have hne : sg.name ≠ entrySym := by
+        have hn := congrArg (·[g]?) M'.names
+        simp only [List.getElem?_map, hsg, Option.map_some] at hn
+        exact M'.noEntry _ (List.mem_of_getElem? hn.symm)
+      obtain ⟨-, he⟩ := R.imports m' s' out' g sg hs' ho' hsg
+      obtain ⟨m, s, ps, hs, hp, j, hj, hG, hn⟩ := R.export_name he
+      obtain ⟨out, -, M, -⟩ := R.ps_at hs hp
+      rw [hG, R.zeroRow_eq hs hp M hj]
+      split
+      · rename_i hlast
+        cases hz : ps.zs with
+        | nil => rfl
+        | cons y ys =>
+          have hl := Src.lin_last_name (M.top_of_zs (by rw [hz]; exact List.cons_ne_nil y ys))
+          rw [show s.len - 1 = j by omega, hn] at hl
+          exact absurd (Option.some.inj hl) hne
+      · rfl
+    · -- an own function: earlier than the caller, so not the last of the module
+      have hw := F'.wf_qb hfb1
+      simp only [wfFn, Bool.and_eq_true, List.all_eq_true] at hw
+      have hc := hw.2 _ hins0
+      simp only [RegAlloc.instrWf, Bool.and_eq_true, decide_eq_true_eq] at hc
+      have hlt := hc.1.1
+      have hb' := M'.base
+      rw [atM_ge (Nat.le_of_not_lt hg), R.zeroRow_eq hs' hp' M' (by omega)]
+      exact ite_eq_right_iff.2 fun h => absurd h (by omega)
+  | _ => rfl
+
+/-- The modules' functions after the entry instructions, renumbered, are the entry copies and zeros
+of the program the modules make together after the branch pass. -/
 theorem Run.q_eq (R : Run T o srcs outs pss) :
     { (combined srcs).1 with funs := (renumber srcs (pss.map (·.q))).1 } =
-      RegAlloc.EntryCopy.insert (copiesG srcs pss (renumber srcs (pss.map (·.qb))).1) []
+      RegAlloc.EntryCopy.insert (copiesG srcs pss (renumber srcs (pss.map (·.qb))).1)
+        (zerosG srcs pss (renumber srcs (pss.map (·.qb))).1)
         { (combined srcs).1 with funs := (renumber srcs (pss.map (·.qb))).1 } := by
   simp only [RegAlloc.EntryCopy.insert]
+  rw [R.zerosOk]
   congr 1
   apply List.ext_getElem?
   intro G
@@ -385,18 +535,29 @@ theorem Run.q_eq (R : Run T o srcs outs pss) :
     obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.1 hfb
     simp only [hfb1, hn, Option.map_some, Option.bind_some, Option.some.injEq]
     have hrow := R.row_eq (sel := (·.cs)) (fun F => F.cs) hs hp M hj []
-    rw [fnWith_copyPre_renN]
+    rw [fnWith_renN, entryPre_renN _ n]
     congr 1
+    have hlq : ps.qb.length = s.len := by have := F.lengths; simp only [Src.len]; omega
+    -- the copies and the zeros of the program are the module's
     have hcg : copiesG srcs pss (renumber srcs (pss.map (·.qb))).1 (offAt Src.len srcs m + j) =
         if startsJz fb then [] else ps.cs.getD (out.imports.length + j) [] := by
       simp only [copiesG, hb, Option.any_some, startsJz_renN, hrow]
-    simp only [RegAlloc.EntryCopy.preOf]
-    rw [hcg]
+    have hzg : (zerosG srcs pss (renumber srcs (pss.map (·.qb))).1).getD (offAt Src.len srcs m + j) [] =
+        if startsJz fb then [] else if j + 1 = s.len then ps.zs else [] := by
+      rw [zerosG_get hb, startsJz_renN, R.zeroRow_eq hs hp M hj]
+    have hz : RegAlloc.EntryCopy.zeroPre true (zerosG srcs pss (renumber srcs (pss.map (·.qb))).1)
+        (offAt Src.len srcs m + j) (fb.renN (atM srcs m s) n) =
+        if startsJz fb then [] else
+          RegAlloc.EntryCopy.zeroPre true [if j + 1 = ps.qb.length then ps.zs else []] 0
+            (fb.renN (atM srcs m s) n) := by
+      simp only [RegAlloc.EntryCopy.zeroPre, ite_true, hzg, hlq]
+      split <;> simp
+    simp only [RegAlloc.EntryCopy.preOf, entryPre, startsJz_renN, hz, hcg, M.base]
     by_cases hm : offAt Src.len srcs m + j = (combined srcs).1.main
     · have hmj := mainJumps_of (P := { (combined srcs).1 with funs := (renumber srcs (pss.map (·.qb))).1 })
         (by rw [← hm]; exact hb)
       rw [startsJz_renN] at hmj
-      cases hz : startsJz fb <;> simp [hm, hmj, hz, RegAlloc.EntryCopy.copyPre]
+      cases hzj : startsJz fb <;> simp [hm, hmj, hzj, RegAlloc.EntryCopy.copyPre]
     · cases startsJz fb <;> simp [hm, RegAlloc.EntryCopy.copyPre]
 
 /-- Every signature that the outputs export describes the function at its number in the program

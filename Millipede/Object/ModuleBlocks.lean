@@ -161,7 +161,8 @@ namespace Millipede.Mod
 theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) :
     ∃ imps ps, importSigs s sigs = .ok imps ∧
-      passes T o (imps.toArray[·]?) imps.length (argWordsAt s.words imps.length) s.lin = .ok ps ∧ out.imports = imps ∧
+      passes T o (imps.toArray[·]?) imps.length (argWordsAt s.words imps.length) s.top.isSome s.lin = .ok ps ∧
+      out.imports = imps ∧
       out.exports = expsOf imps.length s.lin ps ps.pot.get
         (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) ∧
       (∀ sg ∈ out.exports, sg.stack ≤ maxStack) ∧
@@ -207,10 +208,12 @@ namespace Millipede.Mod
 
 /-- What a successful run of the passes on a module did. -/
 theorem passes_ok {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {base : Nat}
-    {ws : Nat → Nat} {own : List Lin.Fn} {ps : Passes} (h : passes T o sigs base ws own = .ok ps) :
+    {ws : Nat → Nat} {top : Bool} {own : List Lin.Fn} {ps : Passes}
+    (h : passes T o sigs base ws top own = .ok ps) :
     ∃ cl, ps.f1 = (if o.idOps then own.map RegAlloc.idOpsFn else own) ∧
       (ps.qb, ps.fs) = branchStep o base ps.f1 ∧ frontOk o sigs base ps.f1 ps.qb ps.fs = true ∧
-      ps.cs = copiesOwn T.cls ws sigs base ps.qb ∧ ps.q = withCopies base ps.cs ps.qb ∧
+      ps.cs = copiesOwn T.cls ws sigs base ps.qb ∧ ps.zs = zerosOwn sigs base top ps.qb ∧
+      ps.q = withCopies base ps.cs ps.zs ps.qb ∧
       attempt T o sigs base ps.q cl = (ps.p, ps.maps, ps.lv, true) ∧
       ps.pot = potOf T sigs base ps.p ps.lv := by
   simp only [passes] at h
@@ -218,16 +221,18 @@ theorem passes_ok {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {b
   cases hf : frontOk o sigs base (if o.idOps then own.map RegAlloc.idOpsFn else own) qf.1 qf.2
   case false => simp [hf] at h; cases h
   simp only [hf] at h
-  generalize ha : attempt T o sigs base (withCopies base (copiesOwn T.cls ws sigs base qf.1) qf.1)
+  generalize ha : attempt T o sigs base (withCopies base (copiesOwn T.cls ws sigs base qf.1)
+    (zerosOwn sigs base top qf.1) qf.1)
     { T.cls with words := some ws } = a at h
   obtain ⟨p, maps, lv, ok⟩ := a
   cases ok
   case true =>
     simp only [↓reduceIte, pure, Except.pure, bind, Except.bind, Except.ok.injEq] at h
     subst h
-    exact ⟨_, rfl, hq.symm, hf, rfl, rfl, ha, rfl⟩
+    exact ⟨_, rfl, hq.symm, hf, rfl, rfl, rfl, ha, rfl⟩
   case false =>
-    generalize ha' : attempt T o sigs base (withCopies base (copiesOwn T.cls ws sigs base qf.1) qf.1)
+    generalize ha' : attempt T o sigs base (withCopies base (copiesOwn T.cls ws sigs base qf.1)
+    (zerosOwn sigs base top qf.1) qf.1)
       T.cls0 = a at h
     obtain ⟨p', maps', lv', ok'⟩ := a
     cases ok'
@@ -235,7 +240,7 @@ theorem passes_ok {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {b
     · simp only [Bool.false_eq_true, ↓reduceIte, pure, Except.pure, bind, Except.bind,
         Except.ok.injEq] at h
       subst h
-      exact ⟨T.cls0, rfl, hq.symm, hf, rfl, rfl, ha', rfl⟩
+      exact ⟨T.cls0, rfl, hq.symm, hf, rfl, rfl, rfl, ha', rfl⟩
 
 theorem branchStep_len (o : Compile.Options) (base : Nat) (f1 : List Lin.Fn) :
     (branchStep o base f1).1.length = f1.length ∧
@@ -297,20 +302,33 @@ theorem mapM_ok_get {α β : Type} {f : α → Except String β} :
     | zero => simp at hy; subst hy; exact ⟨x, rfl, hy0⟩
     | succ i => simpa using mapM_ok_get hys i y (by simpa using hy)
 
-/-- An import of a module found among the signatures `sigs`. -/
-theorem importSigs_get {s : Src} {sigs : String → Option Sig} {imps : List Sig}
-    (h : importSigs s sigs = .ok imps) {g : Nat} {sg : Sig} (hg : imps[g]? = some sg) :
-    ∃ n, s.imports[g]? = some n ∧ sigs n = some sg := by
-  obtain ⟨n, hn, hf⟩ := mapM_ok_get h g sg hg
-  refine ⟨n, hn, ?_⟩
+/-- The lookup of one import name `n` that `importSigs` makes, when it finds `sg`: `n` is not the
+entry function, and `sigs` gives `sg` under `n`, which is `sg`'s name. -/
+theorem importSigs_one {s : Src} {sigs : String → Option Sig} {n : String} {sg : Sig}
+    (hf : (if n == entrySym then throw s!"module {s.name}: imports the entry function" else
+      match sigs n with
+      | some sg => if sg.name == n then pure sg
+        else throw s!"module {s.name}: the signature of {n} does not match"
+      | none => throw s!"module {s.name}: no signature for {n}" : Except String Sig) = .ok sg) :
+    n ≠ entrySym ∧ sigs n = some sg ∧ sg.name = n := by
+  by_cases he : n = entrySym
+  · simp [he] at hf
+  simp only [he, beq_iff_eq, ite_false] at hf
   revert hf
   cases sigs n with
   | none => intro hf; cases hf
   | some sg' =>
     dsimp only
     split
-    · intro hf; cases hf; rfl
+    · rename_i heq; intro hf; cases hf; exact ⟨he, rfl, by simpa using heq⟩
     · intro hf; cases hf
+
+/-- An import of a module found among the signatures `sigs`. -/
+theorem importSigs_get {s : Src} {sigs : String → Option Sig} {imps : List Sig}
+    (h : importSigs s sigs = .ok imps) {g : Nat} {sg : Sig} (hg : imps[g]? = some sg) :
+    ∃ n, s.imports[g]? = some n ∧ sigs n = some sg := by
+  obtain ⟨n, hn, hf⟩ := mapM_ok_get h g sg hg
+  exact ⟨n, hn, (importSigs_one hf).2.1⟩
 
 /-- The signatures that `importSigs` finds carry the names the module imports. -/
 theorem importSigs_names {s : Src} {sigs : String → Option Sig} {imps : List Sig}
@@ -325,15 +343,19 @@ theorem importSigs_names {s : Src} {sigs : String → Option Sig} {imps : List S
     exact (List.getElem?_eq_none (by have := List.getElem?_eq_none_iff.1 hg; omega)).symm
   | some sg =>
     obtain ⟨n, hn, hf⟩ := mapM_ok_get h g sg hg
-    rw [hn, Option.map_some]
-    revert hf
-    cases sigs n with
-    | none => intro hf; cases hf
-    | some sg' =>
-      dsimp only
-      split
-      · rename_i heq; intro hf; cases hf; simpa using heq
-      · intro hf; cases hf
+    rw [hn, Option.map_some, (importSigs_one hf).2.2]
+
+/-- No module imports the entry function, which `importSigs` checks. -/
+theorem importSigs_noEntry {s : Src} {sigs : String → Option Sig} {imps : List Sig}
+    (h : importSigs s sigs = .ok imps) : ∀ n ∈ s.imports, n ≠ entrySym := by
+  intro n hn
+  obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hn
+  obtain ⟨sg, hsg⟩ : ∃ sg, imps[g]? = some sg := by
+    have := importSigs_length h
+    exact ⟨_, List.getElem?_eq_getElem (by have := (List.getElem?_eq_some_iff.1 hg).1; omega)⟩
+  obtain ⟨n', hn', hf⟩ := mapM_ok_get h g sg hsg
+  rw [hg] at hn'; cases hn'
+  exact (importSigs_one hf).1
 
 theorem layout_append_snd (l' : List Src) : ∀ (l : List Src) (off : Nat) (idx : Std.HashMap String Nat),
     (layout (l ++ l') off idx).2 = (layout l' (off + (l.map Src.len).sum) (layout l off idx).2).2

@@ -128,7 +128,8 @@ namespace Millipede.Mod
 /-- What the compile of module `s` to `out` ran: the passes `ps` against the imported signatures,
 the exports they give and whether it holds the entry function. -/
 structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Passes) : Prop where
-  passes : passes T o (out.imports.toArray[·]?) out.imports.length (argWordsAt s.words out.imports.length) s.lin = .ok ps
+  passes : passes T o (out.imports.toArray[·]?) out.imports.length (argWordsAt s.words out.imports.length)
+    s.top.isSome s.lin = .ok ps
   exports : out.exports = expsOf out.imports.length s.lin ps ps.pot.get
     (stacksOf (T.target.frameModel.words T.k T.c) out.imports ps.p)
   /-- every function's stack is within `maxStack` -/
@@ -140,6 +141,8 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
   /-- each imported signature carries the name the module imports it by, which `importSigs`
   checks -/
   names : out.imports.map (·.name) = s.imports
+  /-- no import is the entry function, which `importSigs` checks -/
+  noEntry : ∀ n ∈ s.imports, n ≠ entrySym
   emit : emit T s out.imports ps out.exports = .ok ((out.fobjs, out.dobj), out.calls)
   guard : T.guard = true
   hasMain : out.hasMain = s.top.isSome
@@ -150,7 +153,8 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps := by
   obtain ⟨imps, ps, hi, hp, rfl, he, hst, hpin, hm, hg, hmain, hc, hopts⟩ := compile_ok h
-  exact ⟨ps, ⟨hp, he, hst, hpin, importSigs_length hi, importSigs_names hi, hm, hg, hmain, hc, hopts⟩⟩
+  exact ⟨ps, ⟨hp, he, hst, hpin, importSigs_length hi, importSigs_names hi, importSigs_noEntry hi, hm, hg,
+    hmain, hc, hopts⟩⟩
 
 /-- In an x64 module compile, the entry map of every export with at most six argument words past the
 fixed ones pins each of them to its C argument register: each pair `(y, x)` has `y = FR + i` for an
@@ -178,7 +182,10 @@ structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) 
   qf : (ps.qb, ps.fs) = branchStep o base ps.f1
   front : frontOk o sigs base ps.f1 ps.qb ps.fs = true
   cs : ps.cs.size = base + own.length
-  qc : ps.q = withCopies base ps.cs ps.qb
+  /-- the slots zeroed at the last function's entry, for a module that holds the entry function or
+  not -/
+  zs : ∃ top, ps.zs = zerosOwn sigs base top ps.qb
+  qc : ps.q = withCopies base ps.cs ps.zs ps.qb
   alloc : allocOk T sigs base ps.q ps.p ps.maps ps.lv = true
   entry : entryMapped base ps.q.length ps.maps ps.lv = true
   maps : ∃ rs : Array RegAlloc.Alloc.FnRes, ps.maps = mapsOf sigs base rs ∧
@@ -190,19 +197,19 @@ theorem copiesOwn_size (cl : RegAlloc.Alloc.Classes) (ws : Nat → Nat) (sigs : 
     (base : Nat) (qb : List Lin.Fn) : (copiesOwn cl ws sigs base qb).size = base + qb.length := by
   simp [copiesOwn]
 
-theorem withCopies_length (base : Nat) (cs : Array (List Nat)) (qb : List Lin.Fn) :
-    (withCopies base cs qb).length = qb.length := by
+theorem withCopies_length (base : Nat) (cs : Array (List Nat)) (zs : List Nat) (qb : List Lin.Fn) :
+    (withCopies base cs zs qb).length = qb.length := by
   simp [withCopies]
 
-theorem withCopies_get {base : Nat} {cs : Array (List Nat)} {qb : List Lin.Fn} {j : Nat} :
-    (withCopies base cs qb)[j]? = (qb[j]?).map fun fn => RegAlloc.EntryCopy.fnWith
-      (if startsJz fn then [] else RegAlloc.EntryCopy.copyPre (cs.getD (base + j) []) fn) fn := by
+theorem withCopies_get {base : Nat} {cs : Array (List Nat)} {zs : List Nat} {qb : List Lin.Fn} {j : Nat} :
+    (withCopies base cs zs qb)[j]? = (qb[j]?).map fun fn =>
+      RegAlloc.EntryCopy.fnWith (entryPre base cs zs qb.length j fn) fn := by
   simp [withCopies, List.getElem?_mapIdx]
 
 theorem PassFacts.of {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {base : Nat}
-    {ws : Nat → Nat} {own : List Lin.Fn} {ps : Passes} (h : passes T o sigs base ws own = .ok ps) :
-    PassFacts T o sigs base own ps := by
-  obtain ⟨cl, h1, h2, h3, hc, hq, h4, h5⟩ := passes_ok h
+    {ws : Nat → Nat} {top : Bool} {own : List Lin.Fn} {ps : Passes}
+    (h : passes T o sigs base ws top own = .ok ps) : PassFacts T o sigs base own ps := by
+  obtain ⟨cl, h1, h2, h3, hc, hz, hq, h4, h5⟩ := passes_ok h
   have hp : (attempt T o sigs base ps.q cl).1 = ps.p := by rw [h4]
   have hm : (attempt T o sigs base ps.q cl).2.1 = ps.maps := by rw [h4]
   have hl : (attempt T o sigs base ps.q cl).2.2.1 = ps.lv := by rw [h4]
@@ -213,7 +220,7 @@ theorem PassFacts.of {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig}
     rw [hc, copiesOwn_size, hb, (branchStep_len o base ps.f1).1, h1]; split <;> simp
   dsimp only [attempt] at hp hm hl ha
   rw [hm, hl, hp, Bool.and_eq_true] at ha
-  refine ⟨h1, h2, h3, hcs, hq, ha.1, ha.2, ?_,
+  refine ⟨h1, h2, h3, hcs, ⟨top, hz⟩, hq, ha.1, ha.2, ?_,
     by rw [← hp]; exact hl.symm, h5⟩
   rw [← hm, ← hp]; exact ⟨_, rfl, by simp⟩
 

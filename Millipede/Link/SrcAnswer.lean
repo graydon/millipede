@@ -163,15 +163,21 @@ theorem exportAnswer {o : Compile.Options} {modOf : String → String} {top : St
   have hAg : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps (P.base + j) 0) G f := agree_slotArgs hpin hf
   have hS := fun g im im' (a : Imp.ofList (impsBefore P.passes.maps I) g = some im)
     (b : Imp.ofList I g = some im') => impsBefore_stack a b
+  -- the export is not the entry function, so it zeroes no slot at its entry
+  have hz : ∀ y ∈ P.zerosAt.getD (P.base + j) [], G y = 0 := by
+    obtain ⟨sg, hsg, hname⟩ := X.exp
+    have hne : sg.name ≠ Mod.entrySym := hname ▸ X.code.entry
+    rw [Part.zerosAt_nil X.compiled.run hsg hne]
+    intro y hy; cases hy
   -- the guard before the passes, and the open call there
-  have hApre := Part.apartPre X.compiled hp hlenPre hmoved hS hAg hA
+  have hApre := Part.apartPre X.compiled hp hlenPre hmoved hS hAg hz hA
   have hwrap : root.base.toNat + root.size < 2 ^ 64 :=
     (hA 0 _ rfl fun _ _ _ _ _ hlt => absurd hlt (Nat.not_lt_zero _)).1.2 _ (Blocks.cur_mem_reach _)
   obtain ⟨out, clk, hO, hM, hclk, hcore⟩ :=
     exportRun (start := rootStart (rootFill h root bytes) so root) X (X.impData hstk) hsafe hw
       (by rw [← X.rootData]; exact hsz) hwrap hG hApre
   -- the passes carry the call to the allocated view
-  obtain ⟨clk', hle, hO', hM'⟩ := Part.allocCall X.compiled hp hlenPre hmoved hS hAg hO hM
+  obtain ⟨clk', hle, hO', hM'⟩ := Part.allocCall X.compiled hp hlenPre hmoved hS hAg hz hO hM
   exact ⟨out, clk', hO', hM', Nat.le_trans hle hclk, fun _ => hcore⟩
 
 /-- The returned words of an export with source `src` are fixed by the value they return: two

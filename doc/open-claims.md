@@ -101,6 +101,10 @@ affected.
   because an export's contract answers only from a placement of its blocks, which exists only for a
   stack that fits below the top of the address space.
 - A reference to a pair of elements is refused when it is used other than through its fields.
+- A module refuses a function other than the entry function that reads a slot before writing it in
+  a slot past its arguments, such as `mop` of Tests/Differential/MemFuncs.lean with the Core passes
+  off (Tests/ModuleEntryZero.lean), because its callers in other modules may pass a word there, so
+  only the entry function, which no function calls, gets zeros at its entry (`Mod.zerosOwn`).
 - A module refuses a call that passes reference arguments to a function of another module
   (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
   parameters are all words kept in frame slots.
