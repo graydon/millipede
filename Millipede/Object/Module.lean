@@ -159,6 +159,17 @@ structure Top where
   data : Nat
 deriving Repr, Inhabited, DecidableEq
 
+/-- The Lean declaration that a function of a module was built from, which the frontend records:
+its full name and a hash of the declaration. The link compares the declaration that an importing
+module took a function to be with the one its exporting module was built from, and it trusts that
+equal names and hashes mean one declaration. -/
+structure Decl where
+  /-- the declaration's full Lean name -/
+  name : String
+  /-- a hash of the declaration's type and value -/
+  hash : UInt64
+deriving Repr, Inhabited, DecidableEq
+
 /-- A module of a program as the frontend writes it: the program's and the module's names, its
 functions in table form, the table names of the functions outside the module that they call, in
 the order of their names, and the modules the imports belong to. A call names import `g` by `g`
@@ -173,7 +184,13 @@ structure Src where
   deps : List String
   top : Option Top
   info : Option Info
+  /-- the declaration that each own function and each import was built from, by table name, for
+  the functions the frontend records one of -/
+  decls : List (String × Decl) := []
 deriving Repr, Inhabited, DecidableEq
+
+/-- The declaration that module `s` records for its function or import named `n`. -/
+def Src.declOf (s : Src) (n : String) : Option Decl := (s.decls.find? (·.1 == n)).map (·.2)
 
 /-- The symbol of the entry function. -/
 def entrySym : String := "mp_main"
@@ -215,6 +232,10 @@ structure Out where
   /-- the exports that C may call, each of which gets the C name `cName` of its name -/
   cNames : List String
   info : Option Info
+  /-- the declaration that each export was built from, in the order of `exports` -/
+  expDecls : List (Option Decl) := []
+  /-- the declaration that the module took each import to be, in the order of `imports` -/
+  impDecls : List (Option Decl) := []
 deriving Repr, Inhabited
 
 /-! ## Views -/
@@ -756,7 +777,8 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   pure { prog := s.prog, name := s.name, opts := T.opts,
          hasMain := s.top.isSome,
-         imports := imps, exports := exps, calls, fobjs, dobj, cNames := cNamesOf T.cEntry exps, info := s.info }
+         imports := imps, exports := exps, calls, fobjs, dobj, cNames := cNamesOf T.cEntry exps, info := s.info,
+         expDecls := exps.map fun sg => s.declOf sg.name, impDecls := s.imports.map s.declOf }
 
 /-! ## Linking -/
 
@@ -835,11 +857,13 @@ def keptObjs (kept : String → Bool) (ms : List Out) : List Obj :=
 def droppedObjs (kept : String → Bool) (ms : List Out) : List Obj :=
   ms.flatMap fun m => m.fobjs.filter fun o => !(o.symbols.any fun sy => kept sy.name)
 
-/-- Links the compiled modules `ms` for target `T`, as the module documentation describes, and
-returns the image. The modules are linked in the given order when each comes after the modules it
-imports from, and otherwise in an order in which they do. -/
-def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
-  let msA := ms.toArray
+/-- The checks of the link of the compiled modules `ms` for target `T` that do not depend on the
+modules' order. Every module was compiled for `T` under its options from one program and has a
+list of callees for each function, exactly one module holds the entry function, no two modules
+export one name, each import names an export of the same signature, which returns at most two
+words and has an instruction bound, and the declaration that each import was taken to be is the
+one its export was built from. -/
+def linkChecks (T : Tgt) (ms : List Out) : Except String Unit := do
   let some first := ms.head? | throw "link: no modules"
   unless (ms.all fun m => m.opts == T.opts && m.prog == first.prog && m.exports.length == m.calls.length) do
     throw "link: modules of different programs, or compiled with other options"
@@ -856,25 +880,52 @@ def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
           throw s!"link: {m.name} was compiled against a signature of {s.name} that its module no longer exports"
         unless decide (s.rets ≤ 2) && s.pot.isSome do
           throw s!"link: {m.name} imports {s.name}, which returns more than two words or has no instruction bound"
-  let owner := fun n => (exps[n]?).map (·.1)
-  let oms ← if inOrder ms owner then pure ms else
-    match orderMods msA owner with
-    | some ord => pure (ord.map fun i => msA[i]!)
-    | none => throw "link: the modules import from one another in a cycle"
+  let declOf := mapOfList (ms.flatMap fun m => (m.exports.zip m.expDecls).map fun (sg, d) => (sg.name, d))
+  match (ms.flatMap fun m => ((m.imports.zip m.impDecls).filter fun (sg, d) =>
+      (declOf[sg.name]?).getD none != d).map fun (sg, _) => (m.name, sg.name)).head? with
+  | some (mn, n) =>
+    throw s!"link: {mn} was built against a declaration of {n} other than the one its exporting module was built from"
+  | none => pure ()
+
+/-- The number of the module of `ms` that exports the name `n`. -/
+def ownerIn (ms : List Out) (n : String) : Option Nat := ((mapOfList (expList ms))[n]?).map (·.1)
+
+/-- Links the compiled modules `ms` for target `T` in the given order, as the module documentation
+describes, and returns the image. It runs the checks of `linkChecks` and checks that each module
+comes after the modules it imports from. -/
+def linkInOrder (T : Tgt) (ms : List Out) : Except String Image := do
+  linkChecks T ms
+  unless inOrder ms (ownerIn ms) do
+    throw "link: a module comes before a module it imports from"
   -- the functions in the order of the modules, and their numbers in the linked program
-  let fns := fnsOf oms
+  let fns := fnsOf ms
   let some main := (idxOf fns)[entrySym]? | throw "link: no entry function"
   let fc := fcOf fns
   let keep := reachFc fc main
   unless keepFcOk fc keep main do throw "link: a function calls one that comes after it"
-  let objs := keptObjs (keptName fns keep) oms
+  let objs := keptObjs (keptName fns keep) ms
   unless Link.namesNodup (objs.flatMap fun o => o.symbols.map (·.name)) do
     throw "link: two objects define one name"
   let names := objs.flatMap fun o => o.symbols.map (·.name)
-  unless (droppedObjs (keptName fns keep) oms).all (·.symbols.all fun sy => !names.contains sy.name) do
+  unless (droppedObjs (keptName fns keep) ms).all (·.symbols.all fun sy => !names.contains sy.name) do
     throw "link: a function left out of the link has the name of a linked object"
   let stack := stackOf (T.target.frameModel.words T.k T.c) fc (fns.map (·.1.data)) main
   Link.link (T.linkCfg entrySym stack) objs
+
+/-- The modules of `ms` in the order that `orderMods` finds, in which each comes after the modules
+it imports from. -/
+def orderOuts (ms : List Out) : Except String (List Out) :=
+  match orderMods ms.toArray (ownerIn ms) with
+  | some ord => pure (ord.map fun i => ms.toArray[i]!)
+  | none => throw "link: the modules import from one another in a cycle"
+
+/-- Links the compiled modules `ms` for target `T`, taken in any order, and returns the image. When
+each module comes after the modules it imports from, this is `linkInOrder` on `ms`; otherwise the
+link runs the checks of `linkChecks` and links the modules in the order of `orderOuts`. -/
+def linkImage (T : Tgt) (ms : List Out) : Except String Image :=
+  if inOrder ms (ownerIn ms) then linkInOrder T ms else do
+    linkChecks T ms
+    linkInOrder T (← orderOuts ms)
 
 /-- Links the compiled modules and writes the executable file. -/
 def link (T : Tgt) (ms : List Out) : Except String (List UInt8) := do

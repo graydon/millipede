@@ -233,7 +233,7 @@ def OpenAbi.Statement : Prop :=
     P.s.top = none →
     (∀ j x, x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0) →
-    ∃ cg : Nat → Nat, Part.Abi { P with cg }
+    ∃ cg : Nat → Nat, Part.Abi { P with cg, lent := fun _ _ => [] }
 
 /-- `Meets`, with every machine state of the run before its end outside `avoid`: the code at `m`
 computes what `R` answers within `cg` instructions more than the answer's clock, within the
@@ -289,7 +289,7 @@ state before a step's end runs own code or lies outside `avoid` (`ocall_ext_foot
 symbol is itself an own site. -/
 theorem Part.meetsQuiet_of {P : Part}
     (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hs : P.Selected) (ht : P.s.top = none)
-    (hcg : P.cg = P.cgOf P.passes.pot.get)
+    (hcg : P.cg = P.cgOf P.passes.pot.get) (hlent : P.lent = fun _ _ => [])
     (hlive : ∀ j x, x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0)
     {imps : List Export} (hI : imps.length = P.base)
@@ -492,7 +492,7 @@ theorem Part.meetsQuiet_of {P : Part}
         simp [hrets, List.getElem?_eq_getElem hi']
       · rintro x ⟨r, hr, -⟩
         rw [← hsgdef] at hr
-        simp [Part.sig] at hr
+        simp [Part.sig, hlent] at hr
       · -- a byte outside the stack bytes is the return address's or outside the stack region
         intro x _ hns
         show t.1.mem.bytes x = s.mem.bytes x
@@ -506,14 +506,14 @@ Lin meaning, under any imports that can stand for the module's signatures: `Part
 with nothing to avoid. -/
 theorem Part.abiFor_of {P : Part}
     (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hs : P.Selected) (ht : P.s.top = none)
-    (hcg : P.cg = P.cgOf P.passes.pot.get)
+    (hcg : P.cg = P.cgOf P.passes.pot.get) (hlent : P.lent = fun _ _ => [])
     (hlive : ∀ j x, x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0)
     {imps : List Export} (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) :
     P.AbiFor imps := by
-  intro j fn hj hex _ h6 symTab Ctx hst hre hl himps hpl a ha'
-  exact (P.meetsQuiet_of M hs ht hcg hlive hI hshape (fun _ => false) hj hex h6 hst hre hl himps
+  intro j fn hj hex h6 symTab Ctx hst hre hl himps hpl a ha'
+  exact (P.meetsQuiet_of M hs ht hcg hlent hlive hI hshape (fun _ => false) hj hex h6 hst hre hl himps
     hpl.distinct hpl.quiet (fun _ _ => rfl) ha').2.meets
 
 /-- Each module compiled for x64 that does not hold the entry function meets the contract with the
@@ -524,7 +524,8 @@ signatures. -/
 theorem openAbi : OpenAbi.Statement := by
   intro P M hs ht hlive
   exact ⟨P.cgOf P.passes.pot.get, fun imps hI hshape =>
-    Part.abiFor_of (P := { P with cg := P.cgOf P.passes.pot.get }) M hs ht rfl hlive hI hshape⟩
+    Part.abiFor_of (P := { P with cg := P.cgOf P.passes.pot.get, lent := fun _ _ => [] }) M hs ht rfl rfl
+      hlive hI hshape⟩
 
 /-- The machine run of each export of a compiled module without the entry function executes no code
 at an address that `avoid` marks, when the module's own code lies outside `avoid` and the run of
@@ -540,10 +541,10 @@ contract because it is quiet, and the export's symbol is an own site and so outs
 theorem Part.exps_quiet {P : Part} {imps : List Export} {symTab : String → Option UInt64}
     {Ctx : Memory → Prop} (avoid : UInt64 → Bool)
     (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hs : P.Selected) (ht : P.s.top = none)
-    (hcg : P.cg = P.cgOf P.passes.pot.get)
+    (hcg : P.cg = P.cgOf P.passes.pot.get) (hlent : P.lent = fun _ _ => [])
     (hlive : ∀ j x, x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0)
-    (har : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6)
+    (har : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → P.ar j ≤ 6)
     (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
     (hst : Stable Ctx) (hre : Restricts Ctx) (hl : ∀ m, Ctx m → P.asm.Loaded symTab m ∧ m.WxorX)
@@ -557,7 +558,7 @@ theorem Part.exps_quiet {P : Part} {imps : List Export} {symTab : String → Opt
   simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
   obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
   have hj : P.passes.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
-  obtain ⟨hsite, hmq⟩ := P.meetsQuiet_of M hs ht hcg hlive hI hshape avoid hj hex (har j fn hj hex).2
+  obtain ⟨hsite, hmq⟩ := P.meetsQuiet_of M hs ht hcg hlent hlive hI hshape avoid hj hex (har j fn hj hex)
     hst hre hl (fun e he b hb => (hquiet e he b hb).1) hdist hquiet hown ha
   exact hmq.quietAt rfl rfl (fun _ _ _ _ _ hd => Part.answers_of_dom hd)
     fun x hx => by rw [hx]; exact hown _ hsite

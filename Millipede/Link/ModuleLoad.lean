@@ -82,7 +82,7 @@ keeps the module's code loaded, in which the imports meet their contracts and wh
 module as `Part.Placed` says, returns what its open Lin call answers, within that call's clock plus
 `P.cg j` instructions and within its signature's stack. -/
 def Part.AbiFor (P : Part) (imps : List Export) : Prop :=
-  ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j → P.ar j ≤ 6 →
+  ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → P.ar j ≤ 6 →
   ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx → Restricts Ctx →
     (∀ m, Ctx m → P.asm.Loaded symTab m ∧ m.WxorX) → (∀ e ∈ imps, Holds symTab Ctx e) →
     P.Placed imps symTab Ctx → ∀ a, symTab (P.name j) = some a →
@@ -94,7 +94,7 @@ places `P` as `Part.Placed` says and in which `P`'s imports meet theirs, when `P
 the contract with their open Lin meanings and its exports' arguments fit the registers. Each
 export's precondition is its domain, on which its open call answers. -/
 theorem Part.exps_hold {P : Part} {imps : List Export} (H : P.AbiFor imps)
-    (har : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6)
+    (har : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → P.ar j ≤ 6)
     {symTab : String → Option UInt64} {Ctx : Memory → Prop} (hst : Stable Ctx) (hre : Restricts Ctx)
     (hl : ∀ m, Ctx m → P.asm.Loaded symTab m ∧ m.WxorX) (himps : ∀ e ∈ imps, Holds symTab Ctx e)
     (hpl : P.Placed imps symTab Ctx) : ∀ e ∈ (moduleOf P imps).exps, Holds symTab Ctx e := by
@@ -102,8 +102,7 @@ theorem Part.exps_hold {P : Part} {imps : List Export} (H : P.AbiFor imps)
   simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
   obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
   have hj : P.passes.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
-  obtain ⟨h0, h6⟩ := har j fn hj hex
-  exact (H j fn hj hex h0 h6 symTab Ctx hst hre hl himps hpl a ha).spec rfl
+  exact (H j fn hj hex (har j fn hj hex) symTab Ctx hst hre hl himps hpl a ha).spec rfl
     fun _ _ _ _ _ hd => Part.answers_of_dom hd
 
 end Millipede.Comp.X64

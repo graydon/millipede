@@ -85,9 +85,7 @@ a theorem proves it or when it is listed here.
   optimised is not covered, although `Comp.X64.compile_exportRefines` (Millipede/Link/SrcRefine.lean)
   proves that it refines its source function; covering it needs the facts that `ExportSite.Ok.get`
   feeds, such as `exportWords` in `ExportSite.Ok.entryPin`, for a function of the optimised
-  program that the driver lowers rather than adds. Each link theorem takes
-  `Part.Compiled` of every module, which no compile constructs; Tests/Sep/Cross.lean decides its
-  fields `live` and `ar` on a split with a call between modules and finds that they hold.
+  program that the driver lowers rather than adds.
 - `Comp.X64.srcPreDom` — Millipede/Link/SrcAnswer.lean — asks `FnTable.Coh` of the added functions through `ExportOpen`, which no Bool check decides, because a Core call site holds its callee's `requires` as a proposition, so `Exp` has no decidable equality.
 - `Comp.X64.ExportSite.Src` — Millipede/Link/SrcLink.lean — its field `canon` asks that the export's return type be canonical (`Data.Canonical`), which `ExportSrc.retsDet_of_canonical` turns into the return value fixing the returned words. The split refuses a result type with padding (`Mod.split_firstPadded`), and a padding-free type is canonical when it is `Ty.Built` (`Ty.Built.canonical_of_padFree`), but nothing records that the result type of an `mp def` is `Ty.Built`, so `canon` stays a premise of `SrcLink`.
 - `Exp.bu` and `Exp.buO` (Millipede/Opt/Rewrite.lean) are two traversals, the first equal to the
@@ -403,3 +401,4 @@ The following duplication is kept on purpose, except the first item, which is to
   `*_shrinks` lemmas) repeat the per-function steps of the whole-program stack lemmas in
   Millipede/RegAlloc (`stackBytes_le_of`, `Passed.stackBytes_le`, `stackBytes_le`), which stay
   separate because restating those as corollaries rebuilds the whole library and its other targets.
+- `Mod.linkChecks` — Millipede/Object/Module.lean — refuses an import whose recorded declaration (`Mod.Decl`, a Lean name and hash) differs from the one its exporting module was built from, and trusts that equal names and hashes mean one declaration. The frontend does not yet fill `Src.decls`, so every recorded declaration is absent and the comparison accepts every link until `#mp_emit_modules` records them.

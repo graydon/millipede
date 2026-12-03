@@ -210,7 +210,7 @@ theorem link_sites_sep {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {cfg 
 /-- A compiled module without the entry function meets the contract with its open Lin meanings
 under every choice of imports that stand for its signatures (`Part.abiFor_of`). -/
 theorem Part.abi {P : Part} (C : P.Compiled) (ht : P.s.top = none) : P.Abi :=
-  fun _ hI hshape => Part.abiFor_of C.run C.sel ht C.cg C.live hI hshape
+  fun _ hI hshape => Part.abiFor_of C.run C.sel ht C.cg C.noLent C.live hI hshape
 
 /-- The imports that compiled module `P` resolves among the contracts `avail` stand for its
 signatures, when every contract of `avail` is an export of a module among `all` and each signature
@@ -271,7 +271,7 @@ theorem link_quiet {all : List Part} {o : Compile.Options}
     -- the exports of `P` run outside the code of the later modules
     have hexp : ∀ e ∈ (moduleOf P imps).exps,
         QuietHolds symTab Ctx (fun t => sitesOf symTab (ps ++ later) t.regs.rip) e :=
-      Part.exps_quiet (sitesOf symTab (ps ++ later)) (C P hP).run (C P hP).sel ht (C P hP).cg
+      Part.exps_quiet (sitesOf symTab (ps ++ later)) (C P hP).run (C P hP).sel ht (C P hP).cg (C P hP).noLent
         (C P hP).live (C P hP).ar (List.length_map _) hshape hst hre
         (fun m h => hl m h P List.mem_cons_self) (hdist P List.mem_cons_self) hout
         fun e he => (hqa e (himps e he)).mono fun t h => by

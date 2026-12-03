@@ -9,9 +9,9 @@ public import Millipede.Object.ModuleProof
 /-!
 # The link of the modules
 
-`linkImage` links the modules' objects in the given order when each module comes after the
-modules it imports from, and the order in which `compileAll` compiles the modules is such an
-order. The linked objects are then the objects of the selected program the modules make together,
+`linkImage` links the modules' objects in the given order, after checking that each module comes
+after the modules it imports from, and the order in which `compileAll` compiles the modules is
+such an order. The linked objects are then the objects of the selected program the modules make together,
 renamed into the names of the linked program, and the link reserves that program's stack bound.
 -/
 
@@ -34,25 +34,15 @@ theorem forIn_ok_all {α : Type} {l : List α} {f : α → Unit → Except Strin
     · exact ⟨_, hx⟩
     · exact ih h b hb
 
-/-- What a successful `linkImage` checked and ran, when the modules come in order. Each import
-names an export of the same signature, which returns at most two words and has an instruction
-bound. -/
-theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
-    (∀ m ∈ ms, m.exports.length = m.calls.length) ∧ ((expList ms).map (·.1)).Nodup ∧
+/-- What a successful `linkChecks` checked. Every module was compiled for the link's target under
+the link's options and has a list of callees for each function, no two modules export one name,
+and each import names an export of the same signature, which returns at most two words and has an
+instruction bound. -/
+theorem linkChecks_ok {T : Tgt} {ms : List Out} {u : Unit} (h : linkChecks T ms = .ok u) :
+    (∀ m ∈ ms, m.opts = T.opts ∧ m.exports.length = m.calls.length) ∧ ((expList ms).map (·.1)).Nodup ∧
     (∀ m ∈ ms, ∀ s ∈ m.imports, ∃ i, (mapOfList (expList ms))[s.name]? = some (i, s) ∧
-      s.rets ≤ 2 ∧ s.pot.isSome = true) ∧
-    (inOrder ms (fun n => ((mapOfList (expList ms))[n]?).map (·.1)) = true →
-      ∃ main, (idxOf (fnsOf ms))[entrySym]? = some main ∧
-        keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true ∧
-        ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
-          fun o => o.symbols.map (·.name)).Nodup ∧
-        (∀ ob ∈ droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms, ∀ sy ∈ ob.symbols,
-          sy.name ∉ (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
-            fun o => o.symbols.map (·.name)) ∧
-        Link.link (T.linkCfg entrySym (stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms))
-          ((fnsOf ms).map (·.1.data)) main))
-          (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms) = .ok img) := by
-  unfold linkImage at h
+      s.rets ≤ 2 ∧ s.pot.isSome = true) := by
+  unfold linkChecks at h
   simp only at h
   split at h
   case h_2 => cases h
@@ -67,9 +57,9 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
   by_cases hnd : Link.namesNodup (List.map (fun x => x.fst) (expList ms)) = true
   case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hnd)] at h; cases h
   rw [ite_eq_left_of_eq_true _ _ (eq_true hnd)] at h
-  obtain ⟨u, hloop, h⟩ := Link.bind_ok h
-  refine ⟨fun m hm => by have := List.all_eq_true.1 hall m hm; simp at this; exact this.2, by simpa [Link.namesNodup] using hnd,
-    ?_, fun hin => ?_⟩
+  obtain ⟨u, hloop, -⟩ := Link.bind_ok h
+  refine ⟨fun m hm => by have := List.all_eq_true.1 hall m hm; simp at this; exact ⟨this.1.1, this.2⟩,
+    by simpa [Link.namesNodup] using hnd, ?_⟩
   · -- the import check: each import's lookup succeeded and passed both checks
     intro m hm s hs
     obtain ⟨x, hx⟩ := forIn_ok_all hloop (fun a x hx => by
@@ -88,8 +78,34 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
       subst h1
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
       exact ⟨i, hlook, h2⟩
-  simp only [hin, ↓reduceIte, pure, Except.pure] at h
+
+/-- What a successful `linkInOrder` checked and ran: the checks of `linkChecks`, the modules' order
+and the link of the objects of the functions that the entry function reaches. -/
+theorem linkInOrder_run {T : Tgt} {ms : List Out} {img : Image} (h : linkInOrder T ms = .ok img) :
+    (∀ m ∈ ms, m.opts = T.opts ∧ m.exports.length = m.calls.length) ∧ ((expList ms).map (·.1)).Nodup ∧
+    (∀ m ∈ ms, ∀ s ∈ m.imports, ∃ i, (mapOfList (expList ms))[s.name]? = some (i, s) ∧
+      s.rets ≤ 2 ∧ s.pot.isSome = true) ∧
+    inOrder ms (fun n => ((mapOfList (expList ms))[n]?).map (·.1)) = true ∧
+      ∃ main, (idxOf (fnsOf ms))[entrySym]? = some main ∧
+        keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true ∧
+        ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
+          fun o => o.symbols.map (·.name)).Nodup ∧
+        (∀ ob ∈ droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms, ∀ sy ∈ ob.symbols,
+          sy.name ∉ (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
+            fun o => o.symbols.map (·.name)) ∧
+        Link.link (T.linkCfg entrySym (stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms))
+          ((fnsOf ms).map (·.1.data)) main))
+          (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms) = .ok img := by
+  unfold linkInOrder at h
+  obtain ⟨u, hc, h⟩ := Link.bind_ok h
+  obtain ⟨hcl, hnd, himp⟩ := linkChecks_ok hc
+  refine ⟨hcl, hnd, himp, ?_⟩
+  -- the order check
+  by_cases hin : inOrder ms (ownerIn ms) = true
+  case neg => simp only [hin] at h; cases h
+  simp only [hin, ↓reduceIte] at h
   dsimp only [bind, Except.bind] at h
+  refine ⟨hin, ?_⟩
   split at h
   · rename_i main hmain
     refine ⟨main, hmain, ?_⟩
@@ -110,22 +126,53 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
     simpa using this
   · cases h
 
+/-- What a successful `linkImage` checked and ran, with the run read when the modules come in
+order. Each import names an export of the same signature, which returns at most two words and has
+an instruction bound. -/
+theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
+    (∀ m ∈ ms, m.exports.length = m.calls.length) ∧ ((expList ms).map (·.1)).Nodup ∧
+    (∀ m ∈ ms, ∀ s ∈ m.imports, ∃ i, (mapOfList (expList ms))[s.name]? = some (i, s) ∧
+      s.rets ≤ 2 ∧ s.pot.isSome = true) ∧
+    (inOrder ms (fun n => ((mapOfList (expList ms))[n]?).map (·.1)) = true →
+      ∃ main, (idxOf (fnsOf ms))[entrySym]? = some main ∧
+        keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true ∧
+        ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
+          fun o => o.symbols.map (·.name)).Nodup ∧
+        (∀ ob ∈ droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms, ∀ sy ∈ ob.symbols,
+          sy.name ∉ (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
+            fun o => o.symbols.map (·.name)) ∧
+        Link.link (T.linkCfg entrySym (stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms))
+          ((fnsOf ms).map (·.1.data)) main))
+          (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms) = .ok img) := by
+  unfold linkImage at h
+  split at h
+  · obtain ⟨hcl, hnd, himp, -, hrun⟩ := linkInOrder_run h
+    exact ⟨fun m hm => (hcl m hm).2, hnd, himp, fun _ => hrun⟩
+  · rename_i hn
+    obtain ⟨u, hc, -⟩ := Link.bind_ok h
+    obtain ⟨hcl, hnd, himp⟩ := linkChecks_ok hc
+    exact ⟨fun m hm => (hcl m hm).2, hnd, himp, fun hin => absurd hin hn⟩
+
+/-- A successful `linkImage` is a successful `linkInOrder` on the modules either in the given
+order or in the order of `orderOuts`. -/
+theorem linkImage_inOrder {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
+    ∃ ms', (ms' = ms ∨ orderOuts ms = .ok ms') ∧ linkInOrder T ms' = .ok img := by
+  unfold linkImage at h
+  split at h
+  · exact ⟨ms, Or.inl rfl, h⟩
+  · obtain ⟨-, -, h⟩ := Link.bind_ok h
+    obtain ⟨ms', ho, h⟩ := Link.bind_ok h
+    exact ⟨ms', Or.inr ho, h⟩
+
 /-- Every module that `linkImage` links was compiled for the link's target under the link's
-options, because the link compares each module's key with its own. -/
+options. -/
 theorem linkImage_opts {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
     ∀ m ∈ ms, m.opts = T.opts := by
   unfold linkImage at h
-  simp only at h
   split at h
-  case h_2 => cases h
-  rename_i first _
-  by_cases hall : (ms.all fun m => m.opts == T.opts && m.prog == first.prog &&
-    m.exports.length == m.calls.length) = true
-  case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hall)] at h; cases h
-  intro m hm
-  have := List.all_eq_true.1 hall m hm
-  simp at this
-  exact this.1.1
+  · exact fun m hm => ((linkInOrder_run h).1 m hm).1
+  · obtain ⟨u, hc, -⟩ := Link.bind_ok h
+    exact fun m hm => ((linkChecks_ok hc).1 m hm).1
 
 /-! ## Lookups by name -/
 

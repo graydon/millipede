@@ -53,6 +53,9 @@ structure Part where
   ar : Nat → Nat
   /-- the instructions each function's code runs beyond its open Lin call's clock, at most -/
   cg : Nat → Nat
+  /-- the address ranges of its caller's memory that each function may write, its lent ranges, as
+  a function of the argument words -/
+  lent : Nat → List UInt64 → List (UInt64 × Nat)
 
 /-- The guard of the open run of `P` with the imports `I` at state `s`: the live blocks are apart,
 and at a call of an import in a running world they stay apart after the push of any block no larger
@@ -136,7 +139,7 @@ def answers (I : List Imp) (j : Nat) : Answers :=
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) ∧
         (o'.world.halted = true →
           o'.rets = List.replicate ((P.passes.p[j]?.map (·.ret.length)).getD 0) 0) ∧
-        o = o'.keep [] h
+        o = o'.keep (P.lent j vs) h
 
 /-- An answer of the module's own function `j` holds of every placement whose root block keeps the
 bytes it has at entry, from a frame with the argument words, within the answer's clock, and that
@@ -153,7 +156,7 @@ theorem answers_own {I : List Imp} {j : Nat} {oracle : Oracle} {vs : List UInt64
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b) ∧
         (o'.world.halted = true →
           o'.rets = List.replicate ((P.passes.p[j]?.map (·.ret.length)).getD 0) 0) ∧
-        o = o'.keep [] h := by
+        o = o'.keep (P.lent j vs) h := by
   obtain ⟨f, hf, -, H⟩ := ha
   refine ⟨f, hf, fun so root hsz => ?_⟩
   have := H so root (rootBytes h root) hsz
@@ -173,7 +176,7 @@ function's entry, and its precondition is its domain. -/
 noncomputable def sig (I : List Imp) (j : Nat) (fn : Lin.Fn) : Sig :=
   { args := P.ar j, rets := fn.ret.length,
     stack := (needsOpen P.frameModel I (viewP P.out P.passes)).getD (P.base + j) 0,
-    data := fun _ => [], cost := (P.answers I j).cost (P.cg j),
+    data := P.lent j, cost := (P.answers I j).cost (P.cg j),
     reads := fun i => decide (P.k + Compile.x64Args.getD i 0 ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0),
     pre := P.Dom I j }
 
@@ -296,10 +299,10 @@ theorem resolve_mem {avail : List Export} {sg : Mod.Sig} (h : ∃ e ∈ avail, e
     simp only [resolve, hf, Option.getD_some]
     exact ⟨h1, by simpa using h2⟩
 
-/-- An export of a compiled module owns no bytes, because its signature lends it no memory. -/
-theorem Part.exp_ownsNone (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) (args : List UInt64)
-    (a : UInt64) : ¬ (P.exp imps j fn).sig.Owned args a := by
-  simp [Part.exp, Part.sig, Sig.Owned]
+/-- An export of a module that lends its functions no memory owns no bytes. -/
+theorem Part.exp_ownsNone (P : Part) (hl : P.lent = fun _ _ => []) (imps : List Export) (j : Nat)
+    (fn : Lin.Fn) (args : List UInt64) (a : UInt64) : ¬ (P.exp imps j fn).sig.Owned args a := by
+  simp [Part.exp, Part.sig, Sig.Owned, hl]
 
 /-- The modules of the compiled modules `ps`, in order after the contracts `avail`: each imports the contracts among `avail` and the exports
 of the modules before it that carry the names of the signatures it was compiled against. -/

@@ -11,29 +11,30 @@ public import Millipede.Link.LinkModules
 module function whose symbol the link defines is a function of `A`, and `A` holds a function
 named by the entry symbol. This module fixes `A` to the modules' functions whose symbol one of the
 linked objects defines (`linkedProg`), which gives the first fact by construction, and derives the
-second from what `Mod.linkImage` ran (`LinkRun`): the entry function is reached from itself, so the
+second from what `Mod.linkInOrder` ran (`LinkRun`): the entry function is reached from itself, so the
 link keeps its object, which defines the entry symbol.
 
 Theorem map.
 - `Part.fobj_symbols`: a compiled module's object of function `j` defines exactly that function's
   name.
-- `linkRun_of_linkImage`: a successful `Mod.linkImage` on modules in order ran a `LinkRun`.
+- `linkRun_of_linkInOrder`: a successful `Mod.linkInOrder` ran a `LinkRun`.
 - `LinkRun.entry_defined`: the objects of a `LinkRun` define the entry function's name, from
   `Part.fobj_symbols` and `keepFcOk`.
-- `imports_avail`: the link's import check and the modules' order place each import's export in a
+- `imports_avail`: the link's import check and order check place each import's export in a
   module before it, among the contracts that module offers; it gives `Resolves`.
 - `sigsAgree_of_link`: the import check and distinct exported names make the signatures agree.
 - `Part.entry_name`: the entry symbol names the entry module's entry function.
 - `LinkRun.stack_eq`: the stack a `LinkRun` reserves is the linked program's stack bound, from
   `Run.fc_eq` and `stackOf_eq`.
-- `link_sound_image`: the corollary of `link_sound_source` for the image `Mod.linkImage` returns.
+- `link_sound_image`: the corollary of `link_sound_source` for the image `Mod.linkInOrder` returns,
+  which is the image `Mod.linkImage` returns for modules in order (`linkImage_inOrder`).
 -/
 
 namespace Millipede.Comp.X64
 
 open Millipede.Mod
 
-/-- What a successful `Mod.linkImage` on the modules `ms`, taken in the given order, ran: the
+/-- What a successful `Mod.linkInOrder` on the modules `ms` ran: the
 entry function is function `main` of the modules, the link keeps every function `main` reaches,
 it links the objects `objs` of the kept functions and the modules' buffers, with a stack of `sz`
 bytes, no two objects define one name, no
@@ -48,12 +49,10 @@ def LinkRun (T : Tgt) (ms : List Mod.Out) (objs : List Obj) (sz : Nat) (img : Im
     sz = stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms)) ((fnsOf ms).map (·.1.data)) main ∧
     Link.link (T.linkCfg entrySym sz) objs = .ok img
 
-/-- A successful `Mod.linkImage` on modules that come in order ran a `LinkRun`. -/
-theorem linkRun_of_linkImage {T : Tgt} {ms : List Mod.Out} {img : Image} (h : linkImage T ms = .ok img)
-    (hord : inOrder ms (fun n => ((mapOfList (expList ms))[n]?).map (·.1)) = true) :
-    ∃ objs sz, LinkRun T ms objs sz img := by
-  obtain ⟨-, -, -, hio⟩ := linkImage_ok h
-  obtain ⟨main, hm, hk, hn, hd, hl⟩ := hio hord
+/-- A successful `Mod.linkInOrder` ran a `LinkRun`. -/
+theorem linkRun_of_linkInOrder {T : Tgt} {ms : List Mod.Out} {img : Image}
+    (h : linkInOrder T ms = .ok img) : ∃ objs sz, LinkRun T ms objs sz img := by
+  obtain ⟨-, -, -, -, main, hm, hk, hn, hd, hl⟩ := linkInOrder_run h
   exact ⟨_, _, main, hm, hk, rfl, hn, hd, rfl, hl⟩
 
 /-- The object of a compiled module's function `j` defines exactly the name of that function of
@@ -335,45 +334,48 @@ theorem defAddr_of_link {cfg : Link.Config} {objs : List Obj} {img : Image}
   obtain ⟨A, hA, -⟩ := Link.secAddr_spec (cfg := cfg) ho (List.getElem?_eq_getElem hsec)
   simp [Link.symAddr, hA]
 
-/-- Every compiled module that `Mod.linkImage` links under the options `o` was compiled under `o`:
+/-- Every compiled module that `Mod.linkInOrder` links under the options `o` was compiled under `o`:
 the link compares each module's recorded target and options with its own, and a compiled module
 records the options of its compile. -/
-theorem opts_of_linkImage {parts : List Part} {o : Compile.Options} {img : Image}
-    (hli : linkImage (x64Tgt o) (outsOf parts) = .ok img) (C : ∀ P ∈ parts, P.Compiled) :
+theorem opts_of_linkInOrder {parts : List Part} {o : Compile.Options} {img : Image}
+    (hli : linkInOrder (x64Tgt o) (outsOf parts) = .ok img) (C : ∀ P ∈ parts, P.Compiled) :
     ∀ P ∈ parts, P.o = o := by
   intro P hP
-  have h := linkImage_opts hli P.out (List.mem_map_of_mem hP)
+  have h := ((linkInOrder_run hli).1 P.out (List.mem_map_of_mem hP)).1
   rw [(C P hP).run.opts] at h
   simpa [x64Tgt] using h
 
-/-- The link theorem from source to the image that `Mod.linkImage` returns. Let `p` be a safe
+/-- The link theorem from source to the image that `Mod.linkInOrder` returns. Let `p` be a safe
 source program, split by `Mod.driverSplit` into the modules `ps` followed by the module `T` that
-holds the entry function, each compiled on its own, and let `Mod.linkImage` link their outputs, in
-the order given, into the image `img` that the ELF writer writes as the bytes `bs`. Then the
-file has the conclusion of `compile_sound` for `p`.
+holds the entry function, each compiled on its own into the part that `Part.ofCompile` reads off
+its compile, and let `Mod.linkInOrder` link their outputs, in the order given, into the image `img`
+that the ELF writer writes as the bytes `bs`. Then the file has the conclusion of `compile_sound`
+for `p`.
 
-The proof is `link_sound_source` with `linkedProg` as the linked program: a module function whose
-symbol the link defines is in `linkedProg` by its definition, `LinkRun.entry_defined` gives
-the entry function, and the link's checks give the facts on imports and signatures
-(`imports_avail`, `sigsAgree_of_link`) and the modules' options (`opts_of_linkImage`). -/
+The proof is `link_sound_source` with `linkedProg` as the linked program: each compile gives its
+part's evidence (`Part.compiled_of_compile`), a module function whose symbol the link defines is in
+`linkedProg` by its definition, `LinkRun.entry_defined` gives the entry function, and the link's
+checks give the modules' order (`linkInOrder_run`), the facts on imports and signatures
+(`imports_avail`, `sigsAgree_of_link`) and the modules' options (`opts_of_linkInOrder`). -/
 theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top : String}
     {extrasOf : Nat → FnTable} {pT : Program} {partsT ps : List Part} {T : Part} {img : Image}
     {bs : List UInt8}
     (hsplit : Mod.driverSplit o modOf top (extrasOf ps.length) pT x64Linux = .ok (srcsOf partsT))
     (hT : T ∈ partsT) (hs : pT.Safe) (hcoh : pT.Coh (extrasOf ps.length))
-    (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
+    (hc : ∀ P ∈ T :: ps, P.OfCompile) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
     (hsrc : SrcLink (linkMods (ps ++ [T])) extrasOf)
-    (hli : linkImage (x64Tgt o) (outsOf (ps ++ [T])) = .ok img)
-    (hord : inOrder (outsOf (ps ++ [T]))
-      (fun n => ((mapOfList (expList (outsOf (ps ++ [T]))))[n]?).map (·.1)) = true)
+    (hli : linkInOrder (x64Tgt o) (outsOf (ps ++ [T])) = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs) :
     SoundFor x64Linux pT bs := by
+  -- each module's compile gives its evidence, and the link's order check its order
+  have C : ∀ P ∈ T :: ps, P.Compiled := fun P hP => (hc P hP).compiled
+  have hord := (linkInOrder_run hli).2.2.2.1
   -- the link's options check gives every module's options
   have ho : ∀ P ∈ T :: ps, P.o = o := fun P hP =>
-    opts_of_linkImage hli (fun P hP => C P (mem_snoc.1 hP)) P (mem_snoc.2 hP)
-  obtain ⟨objs, sz, hrun⟩ := linkRun_of_linkImage hli hord
+    opts_of_linkInOrder hli (fun P hP => C P (mem_snoc.1 hP)) P (mem_snoc.2 hP)
+  obtain ⟨objs, sz, hrun⟩ := linkRun_of_linkInOrder hli
   -- the link's checks give the import and export facts
-  obtain ⟨hcl, hnd, himp, -⟩ := linkImage_ok hli
+  obtain ⟨hcl, hnd, himp, -⟩ := linkInOrder_run hli
   have hnd' : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup := by
     rw [← expList_names]; exact hnd
   have hag : SigsAgree (T :: ps) := fun P hP P' hP' =>
@@ -392,7 +394,7 @@ theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top 
   have R := (SnocLink.of C ho hres htres hag hnd').run
   -- the stack the link reserves is the linked program's bound
   have hst : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.frameModel ≤ sz := by
-    rw [hrun.stack_eq R hcl hnd (s := T.s) (by simp [srcsOf]) htop]
+    rw [hrun.stack_eq R (fun m hm => (hcl m hm).2) hnd (s := T.s) (by simp [srcsOf]) htop]
     rw [Part.frameModel, ho T (by simp)]; exact Nat.le_refl _
   refine linkModules o modOf top extrasOf pT partsT ps T (linkedProg (ps ++ [T]) objs) objs entrySym
     sz img bs hsplit hT hs hcoh C ht htop hsrc

@@ -225,7 +225,7 @@ theorem srcPreDom {o : Compile.Options} {modOf : String → String} {top : Strin
   have hplace' := hplace
   obtain ⟨so₀, root₀, bytes₀, hsz₀, hA₀⟩ := hplace'
   obtain ⟨out₀, -, -, -, -, hcore₀⟩ := exportAnswer X hstk hpin hsafe hG hf hsz₀ hA₀
-  refine Part.dom_of_ends (clk := r.steps) (w' := if w.halted then w else r.world) (rets := out₀.rets)
+  refine Part.dom_of_ends (by rw [X.compiled.noLent]) (clk := r.steps) (w' := if w.halted then w else r.world) (rets := out₀.rets)
     hf hplace fun so root bytes hsz hA => ?_
   -- each apart placement ends within the Core steps
   obtain ⟨out, clk, ⟨n, s, hn, hclk, -, hw, hend⟩, hM, hle, hcore⟩ :=

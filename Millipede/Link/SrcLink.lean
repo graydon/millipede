@@ -83,7 +83,7 @@ theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compi
     obtain ⟨n, e, hn, -, -, -, hend⟩ := hr'
     refine ⟨o', clk', hle, oreturns_flex_of hlv hIF hag hr hc,
       callsMeet_flex hIF (orel_entry hlv hag _ _ _) hc hn
-        (hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)), hhalt, ho⟩
+        (hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)), hhalt, by simpa [C.noLent] using ho⟩
 
 /-- The allocation's entry map of an own function of a compiled module is the one its exported
 signature records. -/
@@ -384,7 +384,7 @@ theorem ExportSite.Src.chosen {x : ExportSite} {k : Nat} {src : ExportSrc} {entr
     (by simp [argWords_length, Part.exp, Part.sig]) hspec ha
   obtain ⟨f, hf, ⟨so, root, bytes, hsz, hap, -⟩, hall⟩ := hspec
   obtain ⟨o', c', -, -, -, -, ho⟩ := hall so root bytes hsz hap
-  exact ⟨e1, e2, e3, fun a => by rw [ho]; simp [Outcome.keep]⟩
+  exact ⟨e1, e2, e3, fun a => by rw [ho]; simp [Outcome.keep, S.compiled.noLent]⟩
 
 /-- Every compiled export with a source gives the outcome its Core function gives: the outcome half
 of the import contract (`ImpCore`). The chosen answer agrees with the one of
