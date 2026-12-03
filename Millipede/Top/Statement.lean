@@ -2,6 +2,7 @@ module
 
 public import Millipede.Core.Program
 public import Millipede.Target.Target
+public import Millipede.Opt.Pass
 
 @[expose] public section
 
@@ -39,6 +40,11 @@ steps, as a `Sem` whose state `k` is the number of reactor steps done, with `ini
 trace is `p.events oracle (k-1)` and its clock is the sum of the steps that the source semantics
 takes in the reactor steps done, which each stay within the static step bound. The passes'
 simulations compose with `FwdSim.comp`, and `Top/Sound.lean` assembles them.
+
+`SoundFor t p bs` is the conclusion of the statement for one program and one list of bytes, with
+no compiler in it, so a corollary stated over it applies to the bytes of any compile, whole
+program or module by module. `SoundFor.of_sim` carries it from an optimised program to the program
+it optimises.
 -/
 
 namespace Millipede
@@ -56,6 +62,36 @@ def CompileSound.Statement (compile : Program → Target → Except String ByteA
         TraceEq m.trace (p.events oracle) ∧
         m.StackWithin (p.stackOwn t.frameModel) ∧
         m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
+
+/-! ## The conclusion for one program and its bytes -/
+
+/-- A stack bound holds for every larger bound. -/
+theorem Machine.Exec.StackWithin.mono {t : Target} {m : Machine.Exec t} {a b : Nat} (h : m.StackWithin a)
+    (hab : a ≤ b) : m.StackWithin b := fun n s hs => Nat.le_trans (h n s hs) hab
+
+/-- A step bound holds for every larger bound. -/
+theorem Machine.Exec.StepsWithin.mono {t : Target} {m : Machine.Exec t} {ev : Nat → List Event}
+    {a b : Nat → Nat} (h : m.StepsWithin ev a) (hab : ∀ k, a k ≤ b k) : m.StepsWithin ev b := by
+  obtain ⟨marks, h0, h⟩ := h
+  exact ⟨marks, h0, fun k => ⟨(h k).1, (h k).2.1, Nat.le_trans (h k).2.2 (Nat.add_le_add_right (hab k) _)⟩⟩
+
+/-- The conclusion of `compile_sound` for program `p`, target `t` and bytes `bs`. -/
+def SoundFor (t : Target) (p : Program) (bs : List UInt8) : Prop :=
+  ∃ s₀, t.fmt.load bs = some s₀ ∧ ∀ oracle : Oracle,
+    let m := Machine.run t s₀ oracle
+    m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackOwn t.frameModel) ∧
+      m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
+
+/-- The conclusion of `compile_sound` for a program carries over to every program of which it is
+an optimisation. -/
+theorem SoundFor.of_sim {t : Target} {p q : Program} {bs : List UInt8} (hq : q.Sim t.costModel t.frameModel p)
+    (h : SoundFor t q bs) : SoundFor t p bs := by
+  obtain ⟨s₀, hl, h⟩ := h
+  refine ⟨s₀, hl, fun oracle => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := h oracle
+  refine ⟨h1, Opt.Sim.events hq oracle ▸ h2, h3.mono (Opt.Sim.stackOwn_le _ _ _ _ hq), ?_⟩
+  rw [← Opt.Sim.events hq oracle]
+  exact h4.mono fun k => Opt.Sim.stepCost_le hq k oracle
 
 /-! ## The reactor-level source semantics and the reduction to a simulation -/
 

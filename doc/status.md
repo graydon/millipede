@@ -28,6 +28,7 @@ proof burden are in [measurements.md](measurements.md).
 
 | feature | state | evidence |
 |---|---|---|
+| the module-at-a-time headline: modules compiled alone and linked give bytes sound for the root program, and each compiled module meets its exports' source contracts | stated, open; the target of the module-only compiler | `ModulesSound.Statement`, `ModuleExport.Statement` (Millipede/Link/Headline.lean) |
 | `CompileSound.Statement compile t` for `x64Linux`, and in `MillipedeOther` for `arm64Linux` and `rv64Linux` | proved, no hypotheses | `Millipede.compile_sound`, `compile_sound_arm64`, `compile_sound_rv64` (Millipede/Top/Sound.lean, SoundA64.lean, SoundRV64.lean) |
 | the statement for every setting of the options | proved | `compileWith_sound` (Millipede/Top/Sound.lean), `compileWith_sound_arm64` (Millipede/Top/SoundA64.lean), `compileWith_sound_rv64` (Millipede/Top/SoundRV64.lean) |
 | `compile` fails with an error naming the functions when the checker refuses their register allocation, so every compiled program is allocated | proved: the allocation pass is a refinement whenever it succeeds | `RegAlloc.Alloc.alloc`, `RegAlloc.alloc_lock` (Millipede/RegAlloc/Alloc.lean, Sound.lean), `Compile.prep_lock` (Millipede/Top/Sound.lean); Tests/RegAlloc.lean |

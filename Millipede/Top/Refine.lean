@@ -25,8 +25,8 @@ would otherwise refine every machine.
 a simulation, which is a relation between the program's root and the machine's state that the
 contract of `init` establishes and the contract of `step` preserves for every oracle, where the
 events of each step are a run of the machine from the related state. The contracts enter through
-`p.reach`, which `mp program` derives from them. `Program.Refines.behaviour` carries the
-refinement to the bytes of a sound compiler. A deterministic machine has one run under each
+`p.reach`, which `mp program` derives from them. `SoundFor.refines` carries the
+refinement to any bytes sound for the program. A deterministic machine has one run under each
 oracle, so the trace of a program that refines it is a prefix of the machine's whole trace
 (`AbsMachine.Det.prefix`).
 -/
@@ -310,19 +310,18 @@ theorem Program.events_prefix (p : Program) (oracle : Oracle) {m n : Nat} (h : m
     obtain ⟨new, he, -⟩ := Exp.denote_syms oracle FEnv.silent_nil p.step (.cons (p.run oracle _).root .nil) (p.run oracle _).world
     exact ⟨new, he.symm⟩
 
-/-- A refinement carried to the bytes. Whatever bytes a sound compiler produced for a safe program
-that refines `M`, they load, and for every oracle `oracle` the machine never gets stuck, every trace
-it shows is accepted by `M` under `oracle`, and for every `n` it shows a trace of at least `n`
-events or the whole trace of a run of `M` that ends with a final call. -/
-theorem Program.Refines.behaviour {cc : Program → Target → Except String ByteArray} {t : Target}
-    (hcc : CompileSound.Statement cc t) {p : Program} (hp : p.Safe) {M : AbsMachine}
-    (h : p.Refines M) {b : ByteArray} (hc : cc p t = .ok b) :
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
+/-- A refinement carried to the bytes. When `bs` is sound for a program that refines `M`, the bytes
+load, and for every oracle `oracle` the machine never gets stuck, every trace it shows is accepted
+by `M` under `oracle`, and for every `n` it shows a trace of at least `n` events or the whole trace
+of a run of `M` that ends with a final call. -/
+theorem SoundFor.refines {t : Target} {p : Program} {bs : List UInt8} (hsound : SoundFor t p bs)
+    {M : AbsMachine} (h : p.Refines M) :
+    ∃ s₀, t.fmt.load bs = some s₀ ∧
       ∀ oracle : Oracle, let m := Machine.run t s₀ oracle
         m.NeverStuck ∧ (∀ k, M.Accepts oracle (m.trace k)) ∧
         ∀ n, ∃ k, n ≤ (m.trace k).length ∨ M.Complete oracle (m.trace k) := by
-  obtain ⟨s₀, hl, hb⟩ := p.behaviour_of_events hcc hp (fun oracle n => p.events oracle n)
-    (fun _ _ => rfl) hc
+  obtain ⟨s₀, hl, hb⟩ := hsound.behaviour_of_events (fun oracle n => p.events oracle n)
+    (fun _ _ => rfl)
   refine ⟨s₀, hl, fun oracle => ⟨(hb oracle).1, fun k => ?_, fun n => ?_⟩⟩
   · obtain ⟨m, hm⟩ := (hb oracle).2.1 k
     exact (h oracle m).1.prefix hm
@@ -341,5 +340,16 @@ theorem Program.Refines.behaviour {cc : Program → Target → Except String Byt
           exact List.prefix_refl _
       have he := hk.eq_of_length (Nat.le_antisymm hk.length_le (hm.trans hfin).length_le)
       exact he ▸ (h oracle n).2.1 hx
+
+/-- `SoundFor.refines` for the bytes `b` that a compiler `cc` satisfying the soundness statement for
+`t` produced for the `Safe` program `p`. -/
+theorem Program.Refines.behaviour {cc : Program → Target → Except String ByteArray} {t : Target}
+    (hcc : CompileSound.Statement cc t) {p : Program} (hp : p.Safe) {M : AbsMachine}
+    (h : p.Refines M) {b : ByteArray} (hc : cc p t = .ok b) :
+    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
+      ∀ oracle : Oracle, let m := Machine.run t s₀ oracle
+        m.NeverStuck ∧ (∀ k, M.Accepts oracle (m.trace k)) ∧
+        ∀ n, ∃ k, n ≤ (m.trace k).length ∨ M.Complete oracle (m.trace k) :=
+  SoundFor.refines (hcc p b hc hp) h
 
 end Millipede

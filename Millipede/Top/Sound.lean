@@ -126,16 +126,6 @@ theorem compile_lawful {o : Compile.Options} {p : Program} {t : Target} {b : Byt
   obtain ⟨B, -, hm, -⟩ := Compile.compile_spec hc
   exact checks_lawful hm
 
-/-- A stack bound holds for every larger bound. -/
-theorem Machine.Exec.StackWithin.mono {t : Target} {m : Machine.Exec t} {a b : Nat} (h : m.StackWithin a)
-    (hab : a ≤ b) : m.StackWithin b := fun n s hs => Nat.le_trans (h n s hs) hab
-
-/-- A step bound holds for every larger bound. -/
-theorem Machine.Exec.StepsWithin.mono {t : Target} {m : Machine.Exec t} {ev : Nat → List Event}
-    {a b : Nat → Nat} (h : m.StepsWithin ev a) (hab : ∀ k, a k ≤ b k) : m.StepsWithin ev b := by
-  obtain ⟨marks, h0, h⟩ := h
-  exact ⟨marks, h0, fun k => ⟨(h k).1, (h k).2.1, Nat.le_trans (h k).2.2 (Nat.add_le_add_right (hab k) _)⟩⟩
-
 /-- The composition behind `compile_sound`. Let `q` be a program that the Core passes made of
 `p` and that passes the checks, and let the passes of a lawful backend take it to the selected
 program `A`. Then any objects of `A` that link to an image the writer turns into `bs` give the

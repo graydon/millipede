@@ -196,24 +196,6 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
 
 /-! ## The image of a run of the backend's passes -/
 
-/-- The conclusion of `compile_sound` for program `p`, target `t` and bytes `bs`. -/
-def SoundFor (t : Target) (p : Program) (bs : List UInt8) : Prop :=
-  ∃ s₀, t.fmt.load bs = some s₀ ∧ ∀ oracle : Oracle,
-    let m := Machine.run t s₀ oracle
-    m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackOwn t.frameModel) ∧
-      m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
-
-/-- The conclusion of `compile_sound` for a program carries over to every program of which it is
-an optimisation. -/
-theorem SoundFor.of_sim {t : Target} {p q : Program} {bs : List UInt8} (hq : q.Sim t.costModel t.frameModel p)
-    (h : SoundFor t q bs) : SoundFor t p bs := by
-  obtain ⟨s₀, hl, h⟩ := h
-  refine ⟨s₀, hl, fun oracle => ?_⟩
-  obtain ⟨h1, h2, h3, h4⟩ := h oracle
-  refine ⟨h1, Opt.Sim.events hq oracle ▸ h2, h3.mono (Opt.Sim.stackOwn_le _ _ _ _ hq), ?_⟩
-  rw [← Opt.Sim.events hq oracle]
-  exact h4.mono fun k => Opt.Sim.stepCost_le hq k oracle
-
 /-- On x64, any refinement of the linearized program by an allocated program whose selection and
 budget check are given, linked into an image whose start is the starting condition of the
 selected program, has the conclusion of `compile_sound` for the file of the image. -/

@@ -8,6 +8,13 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
+- `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone, each
+  from its own functions and the interface definitions of its imports, link to bytes sound for the
+  root program: no compiler of one module from its own source exists yet, so the statement takes
+  it as a parameter `build`.
+- `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
+  compiled alone meets its Core function's contract in every link where the module's imports meet
+  their interface definitions' contracts: blocked on the same compiler of one module.
 - `X64.runNested.Statement` — Millipede/Target/X64/SelectCall.lean — that every Lin state an
   x64-selected program reaches under its machine run's stack oracle has nested blocks: the
   simulation gives it for related states, and a Lin state after the machine halts is not related.
