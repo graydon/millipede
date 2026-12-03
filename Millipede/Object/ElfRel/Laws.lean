@@ -1058,7 +1058,8 @@ theorem link_norm (cfg : Link.Config) (objs : List Obj) :
     exact ⟨fun h s hs => h s (mem_defSyms.mpr hs), fun h s hs => h s (mem_defSyms.mp hs)⟩
   have hg : ∀ g, Link.groupItems g (objs.map Obj.norm) = Link.groupItems g objs := by
     intro g; simp [Link.groupItems, items_norm]
-  unfold Link.link
+  unfold Link.link Link.linkWith
+  dsimp only
   rw [hall, hsec, globalNames_norm, layout_norm]
   by_cases hn : (objs.all fun o => Link.namesNodup (o.symbols.map (·.name))) = true
   · have hn' : ∀ o ∈ objs, (o.symbols.map (·.name)).Nodup := by simpa [Link.namesNodup] using hn

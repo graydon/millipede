@@ -327,7 +327,7 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
     refine ⟨sg, hsg, globName_fnSym hsg, ?_⟩
     have : ((fnsOf outs).map (·.1.name))[i]? = some sg.name := by
       rw [← hflat, List.getElem?_map, hsg]; rfl
-    simp [keptName, idxOf_get (by rw [← hflat]; exact hnd) this]
+    simp [keptName, keptIn, idxOf_get (by rw [← hflat]; exact hnd) this]
   refine ⟨keep, hk, _, fun A' KS => ⟨R.objectsKept RL (fun f hf' => ?_) (fun d hd' => ?_)
     (by rw [KS.bss, hb]) hnames, ?_, hlink⟩⟩
   · obtain ⟨i, g, hki, hil, hg, hgn, hfe⟩ := KS.funs f hf'

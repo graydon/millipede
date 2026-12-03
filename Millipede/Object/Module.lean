@@ -824,29 +824,48 @@ def idxOf (fns : List (Sig × List String)) : Std.HashMap String Nat :=
 
 /-- The frame and the callees of each of the functions `fns`. -/
 def fcOf (fns : List (Sig × List String)) : List (Nat × List Nat) :=
-  fns.map fun (s, cs) => (s.frame, cs.map fun n => (idxOf fns).getD n 0)
+  let idx := idxOf fns
+  fns.map fun (s, cs) => (s.frame, cs.map fun n => idx.getD n 0)
 
 /-- The functions that function `main` reaches through the callees `fc`, marked from the last
 function down, which is exact when every callee comes before its caller. -/
-def reachFc (fc : List (Nat × List Nat)) (main : Nat) : Nat → Bool :=
+def reachMarks (fc : List (Nat × List Nat)) (main : Nat) : Array Bool :=
   let fa := fc.toArray
-  let fl := (List.range fa.size).reverse.foldl
+  (List.range fa.size).reverse.foldl
     (fun k i => if k[i]?.getD false then
         ((fa[i]?.map (·.2)).getD []).foldl (fun k g => k.set! g true) k
       else k)
     ((Array.replicate fa.size false).set! main true)
-  fun i => fl[i]?.getD false
+
+/-- Whether function `i` is marked. It is a separate function so that the marks are computed once
+when `reachFc` is applied, and not again at each call of the predicate. -/
+@[noinline] def markedAt (marks : Array Bool) (i : Nat) : Bool := marks[i]?.getD false
+
+/-- Whether each function is reached from `main`, as a predicate on function numbers. -/
+def reachFc (fc : List (Nat × List Nat)) (main : Nat) : Nat → Bool :=
+  markedAt (reachMarks fc main)
+
+theorem markedAt_reachMarks (fc : List (Nat × List Nat)) (main : Nat) :
+    markedAt (reachMarks fc main) = reachFc fc main := rfl
 
 /-- `keep` keeps `main`, and every callee of a kept function comes before it and is kept. -/
 def keepFcOk (fc : List (Nat × List Nat)) (keep : Nat → Bool) (main : Nat) : Bool :=
   keep main && decide (main < fc.length) &&
     fc.zipIdx.all fun x => !keep x.2 || x.1.2.all fun g => decide (g < x.2) && keep g
 
-/-- Whether the function named `n` among `fns` is kept. -/
-def keptName (fns : List (Sig × List String)) (keep : Nat → Bool) (n : String) : Bool :=
-  match (idxOf fns)[n]? with
+/-- Whether the function named `n` is kept, given the numbers `idx` of the functions by name. It
+is a separate function so that `keptName` builds the table once. -/
+@[noinline] def keptIn (idx : Std.HashMap String Nat) (keep : Nat → Bool) (n : String) : Bool :=
+  match idx[n]? with
   | some G => keep G
   | none => false
+
+/-- Whether the function named `n` among `fns` is kept. -/
+def keptName (fns : List (Sig × List String)) (keep : Nat → Bool) : String → Bool :=
+  keptIn (idxOf fns) keep
+
+theorem keptIn_idxOf (fns : List (Sig × List String)) (keep : Nat → Bool) :
+    keptIn (idxOf fns) keep = keptName fns keep := rfl
 
 /-- The objects of the modules `ms` that the link keeps: the object of each kept function, and
 each module's object of buffers. -/
@@ -899,15 +918,18 @@ def linkInOrder (T : Tgt) (ms : List Out) : Except String Image := do
     throw "link: a module comes before a module it imports from"
   -- the functions in the order of the modules, and their numbers in the linked program
   let fns := fnsOf ms
-  let some main := (idxOf fns)[entrySym]? | throw "link: no entry function"
+  let idx := idxOf fns
+  let some main := idx[entrySym]? | throw "link: no entry function"
   let fc := fcOf fns
-  let keep := reachFc fc main
+  let marks := reachMarks fc main
+  let keep := markedAt marks
   unless keepFcOk fc keep main do throw "link: a function calls one that comes after it"
-  let objs := keptObjs (keptName fns keep) ms
+  let kept := keptIn idx keep
+  let objs := keptObjs kept ms
   unless Link.namesNodup (objs.flatMap fun o => o.symbols.map (·.name)) do
     throw "link: two objects define one name"
   let names := objs.flatMap fun o => o.symbols.map (·.name)
-  unless (droppedObjs (keptName fns keep) ms).all (·.symbols.all fun sy => !names.contains sy.name) do
+  unless (droppedObjs kept ms).all (·.symbols.all fun sy => !names.contains sy.name) do
     throw "link: a function left out of the link has the name of a linked object"
   let stack := stackOf (T.target.frameModel.words T.k T.c) fc (fns.map (·.1.data)) main
   Link.link (T.linkCfg entrySym stack) objs

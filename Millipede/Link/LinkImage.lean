@@ -127,7 +127,7 @@ theorem LinkRun.entry_defined {T : Part} {ps : List Part} {Tg : Tgt} {objs : Lis
     refine List.mem_append_left _ (List.mem_filter.2 ⟨List.mem_of_getElem? hob, ?_⟩)
     have : entrySym ∈ ob.symbols.map (·.name) := by rw [hsym]; simp
     obtain ⟨sy, hsy, hsn⟩ := List.mem_map.1 this
-    exact List.any_eq_true.2 ⟨sy, hsy, by rw [hsn]; unfold keptName; rw [hm]; exact hkm⟩
+    exact List.any_eq_true.2 ⟨sy, hsy, by rw [hsn]; unfold keptName keptIn; rw [hm]; exact hkm⟩
   refine ⟨_, List.mem_filter.2 ⟨List.mem_flatMap.2 ⟨T, by simp, List.mem_of_getElem? hf⟩, ?_⟩, hfn⟩
   rw [hfn, decide_eq_true_iff]
   exact List.mem_flatMap.2 ⟨ob, hmem, by rw [hsym]; simp⟩

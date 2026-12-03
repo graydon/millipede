@@ -217,26 +217,46 @@ theorem globalTable_get (n : String) :
       hp, findSym]
     cases o.symbols.find? (fun s => s.global && s.name == n) <;> rfl
 
+/-- The address of each placed section by object and section number, the first placement of a
+section winning. -/
+def placedTable (L : Layout) : Std.HashMap (Nat × Nat) Nat :=
+  L.placed.foldr (fun p m => m.insert (p.1.obj, p.1.idx) p.2) ∅
+
+theorem placedTable_get (L : Layout) (j i : Nat) :
+    (placedTable L)[(j, i)]? = secAddr L j i := by
+  unfold placedTable secAddr
+  generalize L.placed = l
+  induction l with
+  | nil => simp
+  | cons p ps ih =>
+    simp only [List.foldr_cons, Std.HashMap.getElem?_insert, List.find?_cons]
+    by_cases h : p.1.obj = j ∧ p.1.idx = i
+    · simp [h]
+    · have : ¬ ((p.1.obj, p.1.idx) == (j, i)) = true := by simpa [Prod.ext_iff] using h
+      have h2 : (p.1.obj == j && p.1.idx == i) = false := by simpa using h
+      simp [this, h2, ih]
+
 /-- The symbols of object `j`, each name mapped to its first symbol. -/
 def localTable (objs : List Obj) (j : Nat) : Std.HashMap String Symbol :=
   symTable id (((objs[j]?).map (·.symbols)).getD []) ∅
 
 /-- Symbol resolution for references from object `j` through the tables `loc` of its own symbols
 and `glob` of the global symbols. -/
-def resolveWith (L : Layout) (j : Nat) (loc : Std.HashMap String Symbol)
+def resolveWith (pt : Std.HashMap (Nat × Nat) Nat) (j : Nat) (loc : Std.HashMap String Symbol)
     (glob : Std.HashMap String (Nat × Symbol)) (n : String) : Option UInt64 :=
   match loc[n]? with
-  | some s => (symAddr L j s).map UInt64.ofNat
+  | some s => (pt[(j, s.sec)]?).map fun a => UInt64.ofNat (a + s.offset)
   | none =>
     match glob[n]? with
-    | some (j', s) => (symAddr L j' s).map UInt64.ofNat
+    | some (j', s) => (pt[(j', s.sec)]?).map fun a => UInt64.ofNat (a + s.offset)
     | none => none
 
 theorem resolveWith_eq (L : Layout) (objs : List Obj) (j : Nat) :
-    resolveWith L j (localTable objs j) (globalTable 0 objs) = resolve L objs j := by
+    resolveWith (placedTable L) j (localTable objs j) (globalTable 0 objs) = resolve L objs j := by
   funext n
   simp only [resolveWith, localTable, resolve, globalAddr, symTable_get, globalTable_get,
-    Std.HashMap.getElem?_empty, Option.or_none]
+    Std.HashMap.getElem?_empty, Option.or_none, placedTable_get, symAddr, Option.map_map,
+    Function.comp_def]
   cases objs[j]? <;> simp
 
 /-! ### Fast evaluation of `applyRelocs` and `relocsOk`
@@ -318,15 +338,18 @@ def content (L : Layout) (objs : List Obj) (it : Item) (a : Nat) : Option (List 
   (applyRelocs (resolve L objs it.obj) (UInt64.ofNat a) it.idx it.relocs it.sec.bytes).map
     (· ++ List.replicate it.sec.bssSize 0)
 
-/-- `content` through symbol tables, which is what the compiled code runs. -/
-def contentFast (L : Layout) (objs : List Obj) (it : Item) (a : Nat) : Option (List UInt8) :=
-  let symTab := resolveWith L it.obj (localTable objs it.obj) (globalTable 0 objs)
+/-- `content` through the symbol tables `pt` of the placed sections and `glob` of the global
+symbols, which are built once for all sections. -/
+def contentWith (pt : Std.HashMap (Nat × Nat) Nat) (glob : Std.HashMap String (Nat × Symbol))
+    (objs : List Obj) (it : Item) (a : Nat) : Option (List UInt8) :=
+  let symTab := resolveWith pt it.obj (localTable objs it.obj) glob
   (applyRelocs symTab (UInt64.ofNat a) it.idx it.relocs it.sec.bytes).map
     (· ++ List.replicate it.sec.bssSize 0)
 
-@[csimp] theorem content_eq_fast : @content = @contentFast := by
-  funext L objs it a
-  simp only [content, contentFast, resolveWith_eq]
+theorem content_eq_with (L : Layout) (objs : List Obj) :
+    content L objs = contentWith (placedTable L) (globalTable 0 objs) objs := by
+  funext it a
+  simp only [content, contentWith, resolveWith_eq]
 
 /-- The bytes of a group placed from `cur`, which are the alignment padding and the contents. -/
 def emit (cont : Item → Nat → Option (List UInt8)) : Nat → List Item → Option (List UInt8)
@@ -377,16 +400,17 @@ def relocsOk (L : Layout) (objs : List Obj) (j : Nat) (o : Obj) : Bool :=
 
 /-- `relocsOk` against precomputed section lengths and symbol tables, which is what the compiled
 code runs. -/
-def relocsOkFast (L : Layout) (objs : List Obj) (j : Nat) (o : Obj) : Bool :=
+def relocsOkFast (pt : Std.HashMap (Nat × Nat) Nat) (glob : Std.HashMap String (Nat × Symbol))
+    (objs : List Obj) (j : Nat) (o : Obj) : Bool :=
   let lens := (o.sections.map fun s => s.bytes.length).toArray
-  let symTab := resolveWith L j (localTable objs j) (globalTable 0 objs)
+  let symTab := resolveWith pt j (localTable objs j) glob
   o.relocs.all fun r =>
     match lens[r.sec]? with
     | none => false
     | some n => r.offset + r.kind.width ≤ n && (symTab r.sym).isSome
 
-@[csimp] theorem relocsOk_eq_fast : @relocsOk = @relocsOkFast := by
-  funext L objs j o
+theorem relocsOk_eq_fast (L : Layout) (objs : List Obj) (j : Nat) (o : Obj) :
+    relocsOk L objs j o = relocsOkFast (placedTable L) (globalTable 0 objs) objs j o := by
   simp only [relocsOk, relocsOkFast, List.getElem?_toArray, List.getElem?_map, resolveWith_eq]
   congr; funext r
   cases o.sections[r.sec]? <;> rfl
@@ -396,6 +420,19 @@ def allRelocsOk (L : Layout) (objs : List Obj) : Nat → List Obj → Bool
   | _, [] => true
   | j, o :: os => relocsOk L objs j o && allRelocsOk L objs (j + 1) os
 
+/-- `allRelocsOk` with the tables built once, which is what the compiled code runs. -/
+def allRelocsOkFast (pt : Std.HashMap (Nat × Nat) Nat) (glob : Std.HashMap String (Nat × Symbol))
+    (objs : List Obj) : Nat → List Obj → Bool
+  | _, [] => true
+  | j, o :: os => relocsOkFast pt glob objs j o && allRelocsOkFast pt glob objs (j + 1) os
+
+theorem allRelocsOk_eq_fast (L : Layout) (objs : List Obj) :
+    ∀ (j : Nat) (os : List Obj),
+      allRelocsOk L objs j os = allRelocsOkFast (placedTable L) (globalTable 0 objs) objs j os
+  | _, [] => rfl
+  | j, o :: os => by
+    simp only [allRelocsOk, allRelocsOkFast, relocsOk_eq_fast, allRelocsOk_eq_fast L objs (j + 1) os]
+
 /-- The names of the symbols of the objects that satisfy `p`. -/
 def symNames (p : Symbol → Bool) (objs : List Obj) : List String :=
   objs.flatMap fun o => (o.symbols.filter p).map (·.name)
@@ -403,20 +440,20 @@ def symNames (p : Symbol → Bool) (objs : List Obj) : List String :=
 /-- All global symbol names of the objects. -/
 def globalNames (objs : List Obj) : List String := symNames (·.global) objs
 
-/-- The linker. -/
-def link (cfg : Config) (objs : List Obj) : Except String Image := do
+/-- The linker, given the layout `L`, whether every relocation is well formed, and the bytes of
+each placed section. -/
+def linkWith (cfg : Config) (objs : List Obj) (L : Layout) (relocsAreOk : Bool)
+    (cont : Item → Nat → Option (List UInt8)) : Except String Image := do
   let P := 2 ^ cfg.pageBits
   req (objs.all fun o => namesNodup (o.symbols.map (·.name))) "link: duplicate symbol"
   req (namesNodup (globalNames objs)) "link: duplicate global symbol"
   req (objs.all fun o => o.symbols.all (·.sec < o.sections.length))
     "link: symbol in a missing section"
-  let L := layout cfg objs
-  req (allRelocsOk L objs 0 objs) "link: unresolved symbol or malformed relocation"
+  req relocsAreOk "link: unresolved symbol or malformed relocation"
   req (cfg.base % P == 0) "link: base address not page-aligned"
   req (0 < cfg.stackSize && cfg.stackTop.toNat % P == 0 &&
       stackPages cfg ≤ cfg.stackTop.toNat / P) "link: bad stack"
   req (L.rwEnd ≤ limit cfg) "link: image does not fit below the stack"
-  let cont := content L objs
   match emit cont L.textBase (groupItems .text objs),
       emit cont L.roBase (groupItems .rodata objs),
       emit cont L.rwBase (groupItems .rw objs) with
@@ -431,6 +468,22 @@ def link (cfg : Config) (objs : List Obj) : Except String Image := do
              entry := e
              stackSize := cfg.stackSize }
   | _, _, _ => .error "link: relocation out of range"
+
+/-- The linker. -/
+def link (cfg : Config) (objs : List Obj) : Except String Image :=
+  let L := layout cfg objs
+  linkWith cfg objs L (allRelocsOk L objs 0 objs) (content L objs)
+
+/-- `link` with the symbol tables built once, which is what the compiled code runs. -/
+def linkFast (cfg : Config) (objs : List Obj) : Except String Image :=
+  let L := layout cfg objs
+  let pt := placedTable L
+  let glob := globalTable 0 objs
+  linkWith cfg objs L (allRelocsOkFast pt glob objs 0 objs) (contentWith pt glob objs)
+
+@[csimp] theorem link_eq_fast : @link = @linkFast := by
+  funext cfg objs
+  simp only [link, linkFast, allRelocsOk_eq_fast, content_eq_with]
 
 /-- The linker settings for x64 Linux, with 4 KiB pages, the stack top of `X64.linux`, and text at
 `0x400000`. -/

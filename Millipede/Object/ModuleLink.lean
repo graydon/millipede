@@ -103,24 +103,24 @@ theorem linkInOrder_run {T : Tgt} {ms : List Out} {img : Image} (h : linkInOrder
   -- the order check
   by_cases hin : inOrder ms (ownerIn ms) = true
   case neg => simp only [hin] at h; cases h
-  simp only [hin, ↓reduceIte] at h
+  simp only [hin, ↓reduceIte, markedAt_reachMarks, keptIn_idxOf] at h
   dsimp only [bind, Except.bind] at h
   refine ⟨hin, ?_⟩
   split at h
   · rename_i main hmain
     refine ⟨main, hmain, ?_⟩
     by_cases hk : keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true
-    case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hk)] at h; cases h
-    rw [ite_eq_left_of_eq_true _ _ (eq_true hk)] at h
+    case neg => simp only [hk] at h <;> cases h
+    simp only [hk, ↓reduceIte] at h
     by_cases hob : Link.namesNodup ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main))
       ms).flatMap fun o => o.symbols.map (·.name)) = true
-    case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hob)] at h; cases h
-    rw [ite_eq_left_of_eq_true _ _ (eq_true hob)] at h
+    case neg => simp only [hob] at h <;> cases h
+    simp only [hob, ↓reduceIte] at h
     by_cases hdr : ((droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).all
       fun o => o.symbols.all fun sy => !((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main))
         ms).flatMap fun o => o.symbols.map (·.name)).contains sy.name) = true
-    case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hdr)] at h; cases h
-    rw [ite_eq_left_of_eq_true _ _ (eq_true hdr)] at h
+    case neg => simp only [hdr] at h <;> cases h
+    simp only [hdr, ↓reduceIte] at h
     refine ⟨hk, by simpa [Link.namesNodup] using hob, fun ob hob sy hsy => ?_, h⟩
     have := List.all_eq_true.1 (List.all_eq_true.1 hdr ob hob) sy hsy
     simpa using this
