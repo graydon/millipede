@@ -129,13 +129,11 @@ first argument word. The callee computes the result in its own block and copies 
 pointer when it returns. A call that needs more than six argument words is refused, because the
 lowering never passes arguments on the stack.
 
-A reference to a pair of elements of one array, whose type is a pair of two fields of one shape,
-is passed as two addresses when the callee uses it only through its fields. The caller stores the
-two addresses in a 16-byte temporary of its block and passes the temporary's address, the callee
-copies the two addresses into its own block, and these words come after all the other argument
-words. This calling convention follows from the callee alone, and a caller passes each place in
-that form, so the key of a callee does not depend on the places its callers pass and the callee is
-lowered once.
+A borrow of two elements `let (x, y) := &mut (a[i], a[j])` binds two references, each the address
+of its element, so the body reads and writes both elements in place and passes each reference to
+a callee as one argument word. Every reference parameter is therefore one address, the calling
+convention follows from the callee alone, and the callee is lowered once whatever places its
+callers pass.
 
 A program can also be compiled module by module. Each Lean module that declares functions of the
 program becomes a module unit, and its backend compile reads only the signatures of the functions

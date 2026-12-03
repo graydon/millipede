@@ -329,6 +329,11 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
     let (ke, v) ← emit (bind x u) k
     let c := if excl then ``Exp.borrowMut else ``Exp.borrowShr
     return (mkAppN (mkConst c) #[fsigNil, varTypes, t.toTy, u.toTy, v.toTy, pe, be, ke], v)
+  | .borrow2 _ p t x _ y _ body u z k =>
+    let (pe, _) ← placeExpr ctx p
+    let (be, _) ← emit ({ name := y, ty := t } :: { name := x, ty := t } :: ctx) body
+    let (ke, v) ← emit (bind z u) k
+    return (mkAppN (mkConst ``Exp.borrowMut2) #[fsigNil, varTypes, t.toTy, u.toTy, v.toTy, pe, be, ke], v)
   | .callRef _ f args x k =>
     let (ps, os) := f.psOs
     let (re, _, _) ← rargsExpr ctx (args.reverse.zip ps)
@@ -437,14 +442,14 @@ def commonUnfolds : List Name :=
   [``Atom.denote, ``Args.denote, ``ExtSig.call, ``EArgs.words, ``EArgs.bytesIn, ``EArgs.outCaps,
    ``EArgs.fill, ``List.headD, ``List.tail,
    ``Buf.denote, ``Place.get, ``Place.set, ``Place.check, ``RArgs.denote, ``RArgs.writeBack,
-   ``Guard.denote, ``Lens.fst, ``Lens.snd, ``Ctor.pairMk, ``Ctor.tupMk, ``Ctor.vec, ``Ctor.fill,
+   ``Guard.denote, ``Lens.fst, ``Lens.snd, ``Ctor.pairMk, ``Ctor.pair2Mk, ``Flat.pair2Build, ``Ctor.tupMk, ``Ctor.vec, ``Ctor.fill,
    ``Ctor.slotsEmpty, ``Env.elems, ``Carry.get, ``Carry.set]
 
 /-- Lemmas for the `Id` view, `Exp.run`. -/
 def runLemmas : List Name :=
   [``Exp.run_atom, ``Exp.run_let, ``Exp.run_ite, ``Exp.run_prim, ``Exp.run_call,
    ``Exp.run_ok, ``Exp.run_err, ``Exp.run_match, ``Exp.run_mk, ``Exp.run_read, ``Exp.run_assign,
-   ``Exp.run_case, ``Exp.run_put, ``Exp.run_take, ``Exp.run_borrowShr, ``Exp.run_borrowMut,
+   ``Exp.run_case, ``Exp.run_put, ``Exp.run_take, ``Exp.run_borrowShr, ``Exp.run_borrowMut, ``Exp.run_borrowMut2,
    ``Exp.run_callRef, ``Exp.run_guard, ``Exp.run_loop, ``Exp.run_loop_nil]
 
 /-- Lemmas for the `StateM World` view, `Exp.denoteM`. -/
@@ -453,7 +458,7 @@ def denoteMLemmas : List Name :=
    ``Exp.denoteM_call, ``Exp.denoteM_ok, ``Exp.denoteM_err,
    ``Exp.denoteM_match, ``Exp.denoteM_ext, ``Exp.denoteM_extMut, ``Exp.denoteM_mk, ``Exp.denoteM_read,
    ``Exp.denoteM_assign, ``Exp.denoteM_case, ``Exp.denoteM_put, ``Exp.denoteM_take,
-   ``Exp.denoteM_borrowShr, ``Exp.denoteM_borrowMut, ``Exp.denoteM_callRef,
+   ``Exp.denoteM_borrowShr, ``Exp.denoteM_borrowMut, ``Exp.denoteM_borrowMut2, ``Exp.denoteM_callRef,
    ``Exp.denoteM_guard, ``Exp.denoteM_loop, ``Exp.denoteM_loop_nil]
 
 /-- `Env.get env m` with as many leading `Env.cons` of `env` dropped as `m` has `Mem.there`, which
@@ -501,8 +506,8 @@ dsimproc_decl envSetReduce (Env.set _ _ _) := fun e => do
 the normal form uses as rewrites even where they hold by `rfl`. -/
 def rewriteLemmas : List Name :=
   [``Exp.run_let, ``Exp.run_assign, ``Exp.run_put, ``Exp.run_take, ``Exp.run_borrowShr,
-   ``Exp.run_borrowMut, ``Exp.run_callRef, ``Exp.denoteM_let, ``Exp.denoteM_assign,
-   ``Exp.denoteM_put, ``Exp.denoteM_take, ``Exp.denoteM_borrowShr, ``Exp.denoteM_borrowMut,
+   ``Exp.run_borrowMut, ``Exp.run_borrowMut2, ``Exp.run_callRef, ``Exp.denoteM_let, ``Exp.denoteM_assign,
+   ``Exp.denoteM_put, ``Exp.denoteM_take, ``Exp.denoteM_borrowShr, ``Exp.denoteM_borrowMut, ``Exp.denoteM_borrowMut2,
    ``Exp.denoteM_callRef, ``Exp.denoteM_extMut]
 
 /-- Run `x` with a bound on the depth of recursion that a long function body does not reach.

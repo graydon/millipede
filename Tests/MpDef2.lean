@@ -227,15 +227,6 @@ mp def bumpItem (t0 : Table) : Table := do
 
 example : (bumpItem ⟨0, #v[1, 2, 3, 4]⟩).run = ⟨1, #v[1, 2, 13, 4]⟩ := by decide
 
-/-- `pair` borrows two elements of one array together, with the obligation `i ≠ j` discharged
-from `requires`. -/
-mp def swapElems (a0 : Arr UInt64 4) (i j : UInt64)
-    requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
-  let mut a := a0
-  let _ := (let r := &mut (a.pair i.toUsize j.toUsize); swap (&mut r.fst) (&mut r.snd))
-  a
-
-example : (swapElems #v[1, 2, 3, 4] 0 3).run.1 = #v[4, 2, 3, 1] := by decide
 
 -- A slice of an array, written through.
 mp def sliceSet (a0 : Arr UInt64 4) : Arr UInt64 4 := do
@@ -330,11 +321,11 @@ example : (sliceCaller 1 0).run.1 = (8 + 7) + (1 + 3) := by decide
 example (oracle : Oracle) (w : World) (x k : UInt64) (h : k.toNat ≤ 8) :
     sliceCaller.exp.safeWf oracle .nil (.cons k (.cons x .nil)) w := sliceCaller.safe oracle w x k h
 
-/-- The pair borrow `(a[i], a[j])` is the place `a.pair i j`, with the obligation `i ≠ j`. -/
+/-- `let (x, y) := &mut (a[i], a[j])` borrows two elements, with the obligation `i ≠ j`. -/
 mp def pairBorrow (a0 : Arr UInt64 4) (i j : UInt64)
     requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
-  let _ := (do let r := &mut (a[i.toUsize], a[j.toUsize]); r.fst := r.snd +% 1; ())
+  let _ := (do let (x, y) := &mut (a[i.toUsize], a[j.toUsize]); x := y +% 1; ())
   a
 
 example : (pairBorrow #v[1, 2, 3, 4] 0 3).run.1 = #v[5, 2, 3, 4] := by decide
@@ -378,18 +369,18 @@ mp def useWhileSliced (x : UInt64) : UInt64 := do
   let _ := (do let r := &mut a[0...<2]; r[0] := a[3]; ())
   a[0]
 
-/-- error: `a` is used here while an overlapping place is borrowed with `&mut` by `r`; while `r` is live, no overlapping place may be used except through `r` -/
+/-- error: `a` is used here while an overlapping place is borrowed with `&mut` by `p`; while `p` is live, no overlapping place may be used except through `p` -/
 #guard_msgs in
 mp def pairUseWhile (x i j : UInt64) requires i < 4 ∧ j < 4 ∧ i ≠ j : UInt64 := do
   let mut a := Vector.replicate 4 x
-  let _ := (do let r := &mut (a[i.toUsize], a[j.toUsize]); r.fst := a[0]; ())
+  let _ := (do let (p, q) := &mut (a[i.toUsize], a[j.toUsize]); p := a[0]; ())
   a[0]
 
 /-- error: a pair of places `(a[i], a[j])` needs two elements of the same array -/
 #guard_msgs in
 mp def pairTwoArrays (a b : Arr UInt64 4) : UInt64 := do
   let mut c := a
-  let _ := (let r := &mut (c[0], b[1]); ())
+  let _ := (let (x, y) := &mut (c[0], b[1]); ())
   0
 
 /-- A sub-slice of a slice passed on to a callee, whose obligation `1 ≤ s.len` comes from the

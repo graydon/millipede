@@ -48,6 +48,7 @@ def Exp.isPureS : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t �
   | _, _, .take (dflt := _) _ _ k => k.isPureS
   | _, _, .borrowShr _ body k => body.isPureS && k.isPureS
   | _, _, .borrowMut _ body k => body.isPureS && k.isPureS
+  | _, _, .borrowMut2 _ body k => body.isPureS && k.isPureS
   | _, _, .callRefB _ _ _ _ k => k.isPureS
   | _, _, .call _ _ => false
   | _, _, .callRef _ _ _ => false
@@ -74,6 +75,7 @@ def Exp.totalS : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t →
   | _, _, .take (dflt := _) _ _ _ => false
   | _, _, .borrowShr p body k => p.total && body.totalS && k.totalS
   | _, _, .borrowMut p body k => p.total && body.totalS && k.totalS
+  | _, _, .borrowMut2 p body k => p.total && body.totalS && k.totalS
   | _, _, .callRefB _ _ _ _ _ => false
   | _, _, .call _ _ => false
   | _, _, .callRef _ _ _ => false
@@ -100,6 +102,7 @@ def Exp.symsS : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → 
   | _, _, .take (dflt := _) _ _ k => k.symsS
   | _, _, .borrowShr _ body k => body.symsS ++ k.symsS
   | _, _, .borrowMut _ body k => body.symsS ++ k.symsS
+  | _, _, .borrowMut2 _ body k => body.symsS ++ k.symsS
   | _, _, .callRefB _ _ _ _ k => k.symsS
   | _, _, .call _ _ => []
   | _, _, .callRef _ _ k => k.symsS
@@ -200,6 +203,7 @@ def Exp.Coh (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varType
   | _, _, .take (dflt := _) _ _ k => k.Coh T
   | _, _, .borrowShr _ body k => body.Coh T ∧ k.Coh T
   | _, _, .borrowMut _ body k => body.Coh T ∧ k.Coh T
+  | _, _, .borrowMut2 _ body k => body.Coh T ∧ k.Coh T
   | _, _, .callRefB (ps := ps) (os := os) (r := r) name _ body _ k =>
     (match T.get? name with
      | some f => f = ⟨name, ps, .pair r (.tup os), body⟩
@@ -230,6 +234,7 @@ def Exp.calls : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → List
   | _, _, .take (dflt := _) _ _ k => k.calls
   | _, _, .borrowShr _ body k => body.calls ++ k.calls
   | _, _, .borrowMut _ body k => body.calls ++ k.calls
+  | _, _, .borrowMut2 _ body k => body.calls ++ k.calls
   | _, _, .callRefB (ps := ps) (os := os) (r := r) name _ body _ k =>
     ⟨name, ps, .pair r (.tup os), body⟩ :: k.calls
   | _, _, .call m _ => nomatch m

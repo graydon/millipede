@@ -101,16 +101,20 @@ mp def swapXY (p0 : Pt) : Pt := do
 ```
 
 The checker cannot tell whether two indices differ, so it treats any two elements of an array as
-overlapping. To borrow two elements at once, a function borrows the pair `&mut (a[i], a[j])`,
-which carries the obligation that `i` and `j` are in range and differ, and is used through its
-fields `fst` and `snd`. In the
-following function, `swapPair` swaps the two fields of the pair it is given:
+overlapping. To borrow two elements at once, a function writes `let (x, y) := &mut (a[i], a[j])`,
+which carries the obligation that `i` and `j` are in range and differ and binds two references
+that are used like any other until the end of the block. The obligation may come from `requires`
+or from a test such as `if i != j`, and the shared form `let (x, y) := &(a[i], a[j])` needs no
+such obligation, because two shared borrows of one element do not conflict. In the following
+function, `swap` takes two `&mut UInt64` parameters and exchanges their values:
 
 ```lean
 mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
     requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
-  let _ := swapPair (&mut (a[i.toUsize], a[j.toUsize]))
+  let _ := (do
+    let (x, y) := &mut (a[i.toUsize], a[j.toUsize])
+    swap (&mut x) (&mut y))
   a
 ```
 

@@ -377,7 +377,7 @@ theorem sliceArg_runs (run : RunSetting) {varTypes : List Ty} {N : Nat} (a : Pla
       f' x = UInt64.ofNat (placeA a S env + (lo.denote env).toNat) ∧
       f' (x + 1) = len.denote env ∧ bl.Covers (placeA a S env) (placeA a S env + N) ∧
       rd h (placeA a S env) N = (a.get env).toList := by
-  obtain ⟨f₁, hr₁, hb₁, ha₁, hx₁⟩ := placeAddr_runs (run := run) a hs.contig hf henv hfe hl hs.nh.1 hs.lawful (hs.ext.notPair hl) hnL hnU hab hsep
+  obtain ⟨f₁, hr₁, hb₁, ha₁, hx₁⟩ := placeAddr_runs (run := run) a hs.contig hf henv hfe hl hs.nh.1 hs.lawful hnL hnU hab hsep
   obtain ⟨f₂, hr₂, hb₂, ha₂, hx₂⟩ := elemAddr_runs (run := run) lo Ty.u8.size _ (hb₁.trans hf) ha₁ henv (hfe.keep hr₁.keep) hl hs.lo hnL hnU hab hsep
   have hg := place_get a hs.contig hs.lawful hs.ok henv hl hs.nh.2 hs.ext hs.ns
   rw [arr_u8_size] at hg
@@ -648,7 +648,7 @@ theorem extArgs_wordOut_runs (run : RunSetting) {varTypes : List Ty} {shape : Fr
   -- the place's address goes to `RA`, then to `firstSlot`
   obtain ⟨f₁, addrRuns, base₁, addr₁, keep₁⟩ := placeAddr_runs (run := run) place ok.contig
     entry.basePtr entry.heapRep entry.frameRep layout.lay ok.nh.1 ok.lawful
-    (ok.ext.notPair layout.lay) layout.inSpan noWrap layout.live layout.sep
+    layout.inSpan noWrap layout.live layout.sep
   have argRuns : Runs run bl (.seq (placeAddr place shape.locations) (.mov firstSlot (.slot RA))) frame heap
       (f₁.set firstSlot ((Operand.slot RA).eval f₁)) heap :=
     Runs.seq addrRuns (Runs.mov _ _ _ _ (by unfold FR at *; omega))

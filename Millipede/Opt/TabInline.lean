@@ -253,6 +253,8 @@ def _root_.Millipede.Exp.costN (costModel : CostModel) (C : FnDef → Bool → N
     costModel.ref + p.depth * costModel.place + body.costN costModel C .copy + k.costN costModel C hb.up
   | _, _, hb, .borrowMut p body k =>
     costModel.ref + p.depth * costModel.place + body.costN costModel C .split + k.costN costModel C hb.up
+  | _, _, hb, .borrowMut2 p body k =>
+    costModel.ref + p.depth * costModel.place + body.costN costModel C .split + k.costN costModel C hb.up
   | _, _, hb, .callRefB (ps := ps) (os := os) (r := r) n _ body args k =>
     costModel.call + args.cost costModel + C ⟨n, ps, .pair r (.tup os), body⟩ (!os.isEmpty) + k.costN costModel C hb.up
   | _, _, hb, .loop (ts := ts) (s := s) n _ _ c body k =>
@@ -313,6 +315,7 @@ def _root_.Millipede.Exp.stackN (frameModel : FrameModel) (S : FnDef → SiteCha
   | _, _, .take (dflt := _) _ _ k => k.stackN frameModel S
   | _, _, .borrowShr _ body k => max (body.stackN frameModel S) (k.stackN frameModel S)
   | _, _, .borrowMut _ body k => max (body.stackN frameModel S) (k.stackN frameModel S)
+  | _, _, .borrowMut2 _ body k => max (body.stackN frameModel S) (k.stackN frameModel S)
   | _, _, .callRefB (ps := ps) (os := os) (r := r) n _ body args k =>
     max ((S ⟨n, ps, .pair r (.tup os), body⟩).atCallRefB args.ptrBytes r.size) (k.stackN frameModel S)
   | _, _, .loop _ _ _ c body k => max (max (c.stackN frameModel S) (body.stackN frameModel S)) (k.stackN frameModel S)
@@ -350,6 +353,7 @@ def _root_.Millipede.Exp.foldInert : {varTypes : List Ty} → {t : Ty} → Exp [
   | _, _, .take (dflt := _) _ _ k => k.foldInert
   | _, _, .borrowShr _ body k => body.foldInert && k.foldInert
   | _, _, .borrowMut _ body k => body.foldInert && k.foldInert
+  | _, _, .borrowMut2 _ body k => body.foldInert && k.foldInert
   | _, _, .callRefB _ _ _ _ k => k.foldInert
   | _, _, .loop _ _ _ c body k => c.foldInert && body.foldInert && k.foldInert
   | _, _, _ => true
@@ -834,6 +838,10 @@ def cost : {varTypes : List Ty} → {t : Ty} → (hb : Hb) → (e : Exp [] varTy
     let a := cost .split body (fun f hf => h f (List.mem_append_left _ hf))
     let b := cost hb.up k (fun f hf => h f (List.mem_append_right _ hf))
     ⟨costModel.ref + p.depth * costModel.place + a.1 + b.1, by rw [a.2, b.2]; rfl⟩
+  | _, _, hb, .borrowMut2 p body k, h =>
+    let a := cost .split body (fun f hf => h f (List.mem_append_left _ hf))
+    let b := cost hb.up k (fun f hf => h f (List.mem_append_right _ hf))
+    ⟨costModel.ref + p.depth * costModel.place + a.1 + b.1, by rw [a.2, b.2]; rfl⟩
   | _, _, hb, .callRefB (os := os) n req body args k, h =>
     let hn := h _ (List.mem_cons_self ..)
     let b := cost hb.up k (fun f hf => h f (List.mem_cons_of_mem _ hf))
@@ -937,6 +945,10 @@ def stack : {varTypes : List Ty} → {t : Ty} → (e : Exp [] varTypes t) → e.
     let b := stack k (fun f hf => h f (List.mem_append_right _ hf))
     ⟨max a.1 b.1, by rw [a.2, b.2]; rfl⟩
   | _, _, .borrowMut _ body k, h =>
+    let a := stack body (fun f hf => h f (List.mem_append_left _ hf))
+    let b := stack k (fun f hf => h f (List.mem_append_right _ hf))
+    ⟨max a.1 b.1, by rw [a.2, b.2]; rfl⟩
+  | _, _, .borrowMut2 _ body k, h =>
     let a := stack body (fun f hf => h f (List.mem_append_left _ hf))
     let b := stack k (fun f hf => h f (List.mem_append_right _ hf))
     ⟨max a.1 b.1, by rw [a.2, b.2]; rfl⟩

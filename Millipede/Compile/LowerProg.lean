@@ -87,24 +87,24 @@ theorem stepCode_simH (p : Program) (run : RunSetting) (hH : MemHyp p) (hSS : MS
   have hcl : bl.cur.base.toNat + bl.cur.size < UInt64.size := hsep.2 _ List.mem_cons_self
   generalize hD : bl.cur.base.toNat = D at hcl hv ⊢
   have hfD : f BP = UInt64.ofNat D := by rw [hf, ← hD, UInt64.ofNat_toNat]
-  have henv : MEnvRel m D (.cons v .nil) [.own 0] [⟨D, none, none, none⟩] :=
+  have henv : MEnvRel m D (.cons v .nil) [.own 0] [⟨D, none, none⟩] :=
     ⟨fun _ => VarRel.of_exact (by simpa using hv), trivial, trivial⟩
-  have hvs : ∀ tm : Tl, VS [⟨D, none, none, none⟩] (p.step.VSafe · tm) :=
+  have hvs : ∀ tm : Tl, VS [⟨D, none, none⟩] (p.step.VSafe · tm) :=
     fun _ i h => absurd (by cases i <;> rfl) h
-  have hhole : HoleAv p.step [⟨D, none, none, none⟩] := fun i H h => by
+  have hhole : HoleAv p.step [⟨D, none, none⟩] := fun i H h => by
     cases i <;> simp at h
   have hlive : ∀ fb, p.State.size ≤ fb → fb ≤ bl.cur.size →
-      LiveS bl (D + fb) [p.State] [⟨D, none, none, none⟩] := fun fb h1 h2 =>
+      LiveS bl (D + fb) [p.State] [⟨D, none, none⟩] := fun fb h1 h2 =>
     ⟨⟨Blocks.Covers.cur (by simp; omega) (by simp [SI.sz, SI.lim]; omega),
       by simp [SI.Out, Disj, SI.sz, SI.lim]; omega⟩, trivial⟩
   by_cases hc : p.step.Conf (.whole 0) = true
   · rw [show p.stepHb = .whole 0 by simp [Program.stepHb, ← Exp.conf_whole, hc]]
-    have hlay : Lay D p.State.size [p.State] [.own 0] [⟨D, none, none, none⟩] [true] :=
-      ⟨⟨by simp [Loc.off, Loc.size], ⟨rfl, rfl, rfl⟩, fun _ => rfl, fun H e => by cases e⟩,
+    have hlay : Lay D p.State.size [p.State] [.own 0] [⟨D, none, none⟩] [true] :=
+      ⟨⟨by simp [Loc.off, Loc.size], ⟨rfl, rfl⟩, fun _ => rfl, fun H e => by cases e⟩,
         trivial, trivial⟩
     -- the step runs in place on the root, with the root as its only variable
     have hyp : MHyp run bl p.step (.whole 0)
-        ⟨[.own 0], [⟨D, none, none, none⟩], [true], D, p.State.size⟩ 0 (.cons v .nil) f m w :=
+        ⟨[.own 0], [⟨D, none, none⟩], [true], D, p.State.size⟩ 0 (.cons v .nil) f m w :=
       { conf := hc, tmOk := rfl, restr := hH.stepRestr, lawful := hH.stepLawful
         frozen := hH.stepFrozen, hole := hhole, lay := hlay, dn := by simp [Tl.dsz]
         away := ⟨Or.inl (by simp [Tl.dsz]), Or.inl (by simp [Tl.dsz]), trivial⟩
@@ -113,17 +113,17 @@ theorem stepCode_simH (p : Program) (run : RunSetting) (hH : MemHyp p) (hSS : MS
         sl := SlotHyp.of_none rfl fun i => by cases i <;> rfl
         live := hlive p.State.size (Nat.le_refl _) (by omega) }
     have hS := hSS (.whole 0)
-      ⟨[.own 0], [⟨D, none, none, none⟩], [true], D, p.State.size⟩ 0 (.cons v .nil) k f m w c bl hyp
+      ⟨[.own 0], [⟨D, none, none⟩], [true], D, p.State.size⟩ 0 (.cons v .nil) k f m w c bl hyp
     simp only [stepCode, hc, ↓reduceIte]
     exact (hS.post fun _ _ hq _ => by simpa [TQ] using hq).weaken fun _ h => h.elim
   · rw [show p.stepHb = .copy by simp [Program.stepHb, ← Exp.conf_whole, hc]]
-    have hlay : Lay D (p.State.size + p.State.size) [p.State] [.own 0] [⟨D, none, none, none⟩]
+    have hlay : Lay D (p.State.size + p.State.size) [p.State] [.own 0] [⟨D, none, none⟩]
         [true] :=
-      ⟨⟨by simp [Loc.off, Loc.size], ⟨rfl, rfl, rfl⟩, fun _ => rfl, fun H e => by cases e⟩,
+      ⟨⟨by simp [Loc.off, Loc.size], ⟨rfl, rfl⟩, fun _ => rfl, fun H e => by cases e⟩,
         trivial, trivial⟩
     -- the step writes its result to the temporary above the root
     have hyp : MHyp run bl p.step .none
-        ⟨[.own 0], [⟨D, none, none, none⟩], [true], D, p.State.size + p.State.size⟩
+        ⟨[.own 0], [⟨D, none, none⟩], [true], D, p.State.size + p.State.size⟩
         p.State.size (.cons v .nil) f m w :=
       { conf := p.step.conf_none, tmOk := trivial, restr := hH.stepRestr
         lawful := hH.stepLawful, frozen := hH.stepFrozen, hole := hhole, lay := hlay
@@ -134,7 +134,7 @@ theorem stepCode_simH (p : Program) (run : RunSetting) (hH : MemHyp p) (hSS : MS
         sl := SlotHyp.of_none rfl fun i => by cases i <;> rfl
         live := hlive (p.State.size + p.State.size) (by omega) (by omega) }
     have hS := hSS .none
-      ⟨[.own 0], [⟨D, none, none, none⟩], [true], D, p.State.size + p.State.size⟩
+      ⟨[.own 0], [⟨D, none, none⟩], [true], D, p.State.size + p.State.size⟩
       p.State.size (.cons v .nil) (.seq (copyM p.State.size 0 p.State.size) :: k) f m w c bl hyp
     simp only [stepCode, hc, Bool.false_eq_true, ↓reduceIte]
     -- then `copyM` copies the temporary over the root

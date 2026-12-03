@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerLoop
+public import Millipede.Compile.LowerBorrow2
 
 @[expose] public section
 
@@ -53,6 +54,7 @@ def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t
   | _, _, .take (dflt := _) _ _ k => k.HookOk run
   | _, _, .borrowShr _ body k => body.HookOk run ∧ k.HookOk run
   | _, _, .borrowMut _ body k => body.HookOk run ∧ k.HookOk run
+  | _, _, .borrowMut2 _ body k => body.HookOk run ∧ k.HookOk run
   | _, _, .assign _ _ k => k.HookOk run
   | _, _, .case _ _ eP eQ => eP.HookOk run ∧ eQ.HookOk run
   | _, _, .callRefB name _ body _ k =>
@@ -99,7 +101,7 @@ theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [
     simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
     exact msound_call name body args (hk.map (ih hp.1)) hp.2
   | mk c args => exact msound_mk c args
-  | read p => cases p <;> first | exact msound_read_pair2 _ _ _ hp | exact msound_read _ hp
+  | read p => exact msound_read _ hp
   | put p i a k ih =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp
     exact msound_put p i a k hp.1 (ih hp.2 hk)
@@ -111,42 +113,33 @@ theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [
     obtain ⟨⟨⟨hpo, hpr⟩, hb⟩, hk'⟩ := hp
     cases p
     case range q lo len =>
-      simp only [Place.refOk, Place.borrowOk, Place.contig, Bool.false_or] at hpo hpr
+      simp only [Place.borrowOk, Place.contig, Bool.false_or] at hpo hpr
       exact msound_borrowShr_range q lo len body k hpo hpr (ihb hb hk.1) (ihk hk' hk.2)
-    case pair2 q i j =>
-      simp only [Place.refOk, Place.contig, Bool.false_or] at hpo hpr
-      exact msound_borrowShr_pair2 q i j body k hpo hpr (ihb hb hk.1) (ihk hk' hk.2)
     case rangeS m lo len =>
       simp only [Place.contig, Bool.false_or] at hpr
       exact msound_borrowShr_rangeS m lo len body k hpr (ihb hb hk.1) (ihk hk' hk.2)
-    case pair2S m i j =>
-      simp only [Place.contig, Bool.false_or] at hpr
-      exact msound_borrowShr_pair2S m i j body k hpr (ihb hb hk.1) (ihk hk' hk.2)
+    case pair2 | pair2S => simp [Place.borrowOk, Place.contig] at hpo
     all_goals exact msound_borrowShr _ body k hpo (ihb hb hk.1) (ihk hk' hk.2)
   | borrowMut p body k ihb ihk =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp
     obtain ⟨⟨⟨⟨hpo, hpr⟩, hCb⟩, hb⟩, hk'⟩ := hp
     cases p
     case range q lo len =>
-      simp only [Place.refOk, Place.borrowOk, Place.contig, Place.isRange, Bool.not_true,
+      simp only [Place.borrowOk, Place.contig, Place.isRange, Bool.not_true,
         Bool.false_or, Bool.and_eq_true] at hpo hpr
       exact msound_borrowMut_range q lo len body k hpo hCb hpr.1 hpr.2 (ihb hb hk.1) (ihk hk' hk.2)
-    case pair2 q i j =>
-      simp only [Place.refOk, Place.contig, Place.isRange, Bool.not_false, Bool.true_or,
-        Bool.and_true, Bool.false_or] at hpo hpr
-      exact msound_borrowMut_pair2 q i j body k hpo hCb hpr (ihb hb hk.1) (ihk hk' hk.2)
     case rangeS m lo len =>
       simp only [Place.contig, Place.isRange, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hpr
       exact msound_borrowMut_rangeS m lo len body k hCb hpr.1 hpr.2 (ihb hb hk.1) (ihk hk' hk.2)
-    case pair2S m i j =>
-      simp only [Place.contig, Place.isRange, Bool.not_false, Bool.true_or, Bool.and_true,
-        Bool.false_or] at hpr
-      exact msound_borrowMut_pair2S m i j body k hCb hpr (ihb hb hk.1) (ihk hk' hk.2)
+    case pair2 | pair2S => simp [Place.borrowOk, Place.contig] at hpo
     all_goals exact msound_borrowMut _ body k hpo hCb (ihb hb hk.1) (ihk hk' hk.2)
+  | borrowMut2 p body k ihb ihk =>
+    simp only [Exp.memOk, Bool.and_eq_true] at hp
+    obtain ⟨⟨⟨hpo, hCb⟩, hb⟩, hk'⟩ := hp
+    exact msound_borrowMut2 p body k hpo hCb (ihb hb hk.1) (ihk hk' hk.2)
   | assign p a k ih =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp
-    cases p <;> first
-      | exact msound_assign_pair2 _ _ _ a k hp.1 (ih hp.2 hk) | exact msound_assign _ a k hp.1 (ih hp.2 hk)
+    exact msound_assign _ a k hp.1 (ih hp.2 hk)
   | case s sp eP eQ ihP ihQ =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp
     exact msound_case s sp eP eQ (ihP hp.1.2 hk.1) (ihQ hp.2 hk.2)

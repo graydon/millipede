@@ -100,6 +100,11 @@ def Exp.safe (oracle : Oracle) (calleeSems : FEnv fnSigs) : {varTypes : List Ty}
       k.safe oracle calleeSems (.cons (body.denote oracle calleeSems (.cons (p.get env) env) w).1.1
           (p.set env (body.denote oracle calleeSems (.cons (p.get env) env) w).1.2))
         (body.denote oracle calleeSems (.cons (p.get env) env) w).2
+  | _, _, .borrowMut2 p body k, env, w =>
+    p.ok env ∧ body.safe oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w ∧
+      k.safe oracle calleeSems (.cons (body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.1
+          (p.set env (body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.2))
+        (body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w).2
   | _, _, .callRefB _ req body args k, env, w =>
     args.ok env ∧ req (args.denote env) ∧ (∀ env' w', req env' → body.safe oracle calleeSems env' w') ∧
       k.safe oracle calleeSems (.cons (body.denote oracle calleeSems (args.denote env) w).1.1
@@ -151,6 +156,7 @@ def Exp.total : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → 
   | _, _, .take (dflt := _) _ _ _ => false
   | _, _, .borrowShr p body k => p.total && body.total && k.total
   | _, _, .borrowMut p body k => p.total && body.total && k.total
+  | _, _, .borrowMut2 p body k => p.total && body.total && k.total
   | _, _, .callRefB _ _ _ _ _ => false
   | _, _, .call _ _ => false
   | _, _, .callRef _ _ _ => false

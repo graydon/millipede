@@ -33,7 +33,7 @@ four kinds of hypothesis:
   layout. `compile` refuses a building block without a certificate.
 
 A run may access only the reachable blocks, the live ones and the lent ones, and
-`LiveS bl free varTypes S` says that each piece of every variable's storage lies in one reachable
+`LiveS bl free varTypes S` says that every variable's storage lies in one reachable
 block of `bl` and outside the running block's free part, the
 addresses from the watermark `free` to the block's end. A destination is a region away from every slot and every
 value. The proof method is described in
@@ -59,12 +59,8 @@ structure SI where
   A : Nat
   hole : Option Hole := none
   ext : Option Nat := none
-  /-- For a reference to the pair of elements `p[i], p[j]` borrowed together, `some (f, A2)` says
-  that the value's bytes from `f` on, its second component, live at `A2`, and its first `f` bytes
-  at `A`. -/
-  snd : Option (Nat × Nat) := none
 
-instance : Inhabited SI := ⟨⟨0, none, none, none⟩⟩
+instance : Inhabited SI := ⟨⟨0, none, none⟩⟩
 
 /-- The bytes of a variable's storage, out of `n` nominal ones: all of them, or its extent. -/
 def SI.lim (s : SI) (n : Nat) : Nat :=
@@ -76,8 +72,8 @@ def SI.lim (s : SI) (n : Nat) : Nat :=
 theorem SI.lim_le (s : SI) (n : Nat) : s.lim n ≤ n := by
   unfold SI.lim; split <;> omega
 
-@[simp] theorem SI.lim_mk_none (A : Nat) (H : Option Hole) (P : Option (Nat × Nat)) (n : Nat) :
-    (SI.mk A H none P).lim n = n := rfl
+@[simp] theorem SI.lim_mk_none (A : Nat) (H : Option Hole) (n : Nat) :
+    (SI.mk A H none).lim n = n := rfl
 
 /-- The bytes of the storage of a variable of type `t`. -/
 def SI.sz (s : SI) (t : Ty) : Nat := s.lim t.size
@@ -87,18 +83,13 @@ theorem SI.sz_le (s : SI) (t : Ty) : s.sz t ≤ t.size := s.lim_le t.size
 theorem SI.sz_none {s : SI} (h : s.ext = none) (t : Ty) : s.sz t = t.size := by
   simp [SI.sz, SI.lim, h]
 
-@[simp] theorem SI.sz_mk_none (A : Nat) (H : Option Hole) (P : Option (Nat × Nat)) (t : Ty) :
-    (SI.mk A H none P).sz t = t.size := rfl
+@[simp] theorem SI.sz_mk_none (A : Nat) (H : Option Hole) (t : Ty) :
+    (SI.mk A H none).sz t = t.size := rfl
 
-/-- The address of byte `k` of a variable's value: `A + k`, except for a reference to the pair
-`p[i], p[j]` with `snd = some (f, A2)`, whose bytes from `f` on live at `A2`. -/
-def SI.at (s : SI) (k : Nat) : Nat :=
-  match s.snd with
-  | none => s.A + k
-  | some (f, A2) => if k < f then s.A + k else A2 + (k - f)
+/-- The address of byte `k` of a variable's value. -/
+def SI.at (s : SI) (k : Nat) : Nat := s.A + k
 
-theorem SI.at_none {s : SI} (h : s.snd = none) (k : Nat) : s.at k = s.A + k := by
-  simp [SI.at, h]
+theorem SI.at_eq (s : SI) (k : Nat) : s.at k = s.A + k := rfl
 
 /-- A slice view's value with extent `e`, as a `Slots` value whose full cells are the viewed
 elements. Its full cells are exactly its first `len`, which fill its first `e = len · size` bytes.
@@ -126,82 +117,58 @@ def SI.In (s : SI) (t : Ty) (x : Nat) : Prop := ∃ k, k < s.sz t ∧ s.at k = x
 instance (s : SI) (t : Ty) (x : Nat) : Decidable (s.In t x) :=
   inferInstanceAs (Decidable (∃ k, k < s.sz t ∧ s.at k = x))
 
-theorem SI.In_none {s : SI} (h : s.snd = none) {t : Ty} {x : Nat} :
+theorem SI.In_iff {s : SI} {t : Ty} {x : Nat} :
     s.In t x ↔ InR s.A (s.sz t) x := by
-  simp only [SI.In, SI.at_none h, InR]
+  simp only [SI.In, SI.at, InR]
   constructor
   · rintro ⟨k, hk, rfl⟩; omega
   · intro hx; exact ⟨x - s.A, by omega, by omega⟩
 
 @[simp] theorem SI.In_mk {A : Nat} {H : Option Hole} {E : Option Nat} {t : Ty} {x : Nat} :
-    (SI.mk A H E none).In t x ↔ InR A ((SI.mk A H E none).sz t) x := SI.In_none rfl
+    (SI.mk A H E).In t x ↔ InR A ((SI.mk A H E).sz t) x := SI.In_iff
 
 theorem SI.In_at {s : SI} {t : Ty} {k : Nat} (hk : k < s.sz t) : s.In t (s.at k) := ⟨k, hk, rfl⟩
 
-/-- The storage of a variable, both pieces for a pair reference, is away from `[a, a + len)`. -/
-def SI.Out (s : SI) (t : Ty) (a len : Nat) : Prop :=
-  match s.snd with
-  | none => Disj a len s.A (s.sz t)
-  | some (f, A2) => Disj a len s.A f ∧ Disj a len A2 (s.sz t - f)
+/-- The storage of a variable is away from `[a, a + len)`. -/
+def SI.Out (s : SI) (t : Ty) (a len : Nat) : Prop := Disj a len s.A (s.sz t)
 
-theorem SI.Out_none {s : SI} (h : s.snd = none) {t : Ty} {a len : Nat} :
-    s.Out t a len ↔ Disj a len s.A (s.sz t) := by
-  simp [SI.Out, h]
+theorem SI.Out_iff {s : SI} {t : Ty} {a len : Nat} :
+    s.Out t a len ↔ Disj a len s.A (s.sz t) := Iff.rfl
 
 @[simp] theorem SI.Out_mk {A : Nat} {H : Option Hole} {E : Option Nat} {t : Ty} {a len : Nat} :
-    (SI.mk A H E none).Out t a len ↔ Disj a len A ((SI.mk A H E none).sz t) := Iff.rfl
+    (SI.mk A H E).Out t a len ↔ Disj a len A ((SI.mk A H E).sz t) := Iff.rfl
 
 theorem SI.Out.not_In {s : SI} {t : Ty} {a len x : Nat} (ho : s.Out t a len) (hx : InR a len x) :
     ¬ s.In t x := by
   rintro ⟨k, hk, rfl⟩
-  unfold SI.Out at ho
-  unfold SI.at at hx
-  split at ho
-  · rename_i hs; simp only [hs] at hx; unfold Disj at ho; unfold InR at hx; omega
-  · rename_i f A2 hs
-    simp only [hs] at hx
-    split at hx
-    · unfold Disj at ho; unfold InR at hx; omega
-    · unfold Disj at ho; unfold InR at hx; omega
+  unfold SI.Out Disj at ho; unfold SI.at InR at hx; omega
 
-/-- The storage of a variable, both pieces for a pair reference, ends below `L`. -/
-def SI.Below (s : SI) (t : Ty) (L : Nat) : Prop :=
-  match s.snd with
-  | none => s.A + s.sz t ≤ L
-  | some (f, A2) => s.A + f ≤ L ∧ A2 + (s.sz t - f) ≤ L
+/-- The storage of a variable ends below `L`. -/
+def SI.Below (s : SI) (t : Ty) (L : Nat) : Prop := s.A + s.sz t ≤ L
 
 theorem SI.Below.mono {s : SI} {t : Ty} {L L' : Nat} (h : s.Below t L) (hL : L ≤ L') :
     s.Below t L' := by
-  unfold SI.Below at *; split at h <;> omega
+  unfold SI.Below at *; omega
 
 theorem SI.Below.out {s : SI} {t : Ty} {L a len : Nat} (h : s.Below t L) (ha : L ≤ a) :
     s.Out t a len := by
-  unfold SI.Below SI.Out Disj at *
-  cases hs : s.snd with
-  | none => simp only [hs] at h ⊢; omega
-  | some p => obtain ⟨f, A2⟩ := p; simp only [hs] at h ⊢; omega
+  unfold SI.Below SI.Out Disj at *; omega
 
 theorem SI.Below.lt {s : SI} {t : Ty} {L x : Nat} (h : s.Below t L) (hx : s.In t x) : x < L := by
   obtain ⟨k, hk, rfl⟩ := hx
-  unfold SI.Below SI.at at *
-  cases hs : s.snd with
-  | none => simp only [hs] at h ⊢; omega
-  | some p => obtain ⟨f, A2⟩ := p; simp only [hs] at h ⊢; split <;> omega
+  unfold SI.Below SI.at at *; omega
 
-/-- Each piece of a variable's storage lies in one reachable block of `bl`, and every byte of it lies
-below the watermark `free` or at or above the end of the running block, so outside the running
-block's free part. Storage in the running block lies below the watermark, and storage in a caller's
-block is apart from the running block. -/
+/-- A variable's storage lies in one reachable block of `bl`, and every byte of it lies below the
+watermark `free` or at or above the end of the running block, so outside the running block's free
+part. Storage in the running block lies below the watermark, and storage in a caller's block is
+apart from the running block. -/
 def SI.Live (bl : Blocks) (free : Nat) (t : Ty) (s : SI) : Prop :=
-  (match s.snd with
-   | none => bl.Covers s.A (s.A + s.sz t)
-   | some (f, A2) => bl.Covers s.A (s.A + f) ∧ bl.Covers A2 (A2 + (s.sz t - f))) ∧
-  s.Out t free (bl.cur.base.toNat + bl.cur.size - free)
+  bl.Covers s.A (s.A + s.sz t) ∧ s.Out t free (bl.cur.base.toNat + bl.cur.size - free)
 
 /-- Storage away from a range is away from every range inside it. -/
 theorem SI.Out.sub {s : SI} {t : Ty} {a len a' len' : Nat} (h : s.Out t a len) (ha : a ≤ a')
     (hl : a' + len' ≤ a + len) : s.Out t a' len' := by
-  unfold SI.Out Disj at *; split at h <;> omega
+  unfold SI.Out Disj at *; omega
 
 /-- Every variable's storage is live in `bl` and outside the running block's free part from `free`
 on, as `SI.Live` says. -/
@@ -216,17 +183,14 @@ theorem SI.Live.mono {bl : Blocks} {free free' : Nat} {t : Ty} {s : SI} (h : s.L
 
 /-- Liveness reads only the running, suspended and lent blocks. -/
 theorem SI.Live.congr {b b' : Blocks} {free : Nat} {t : Ty} {s : SI} (hc : b'.cur = b.cur)
-    (hs : b'.saved = b.saved) (hl : b'.lent = b.lent) (h : s.Live b free t) : s.Live b' free t := by
-  refine ⟨?_, by rw [hc]; exact h.2⟩
-  have h1 := h.1; split at h1
-  · exact h1.congr hc hs hl
-  · exact ⟨h1.1.congr hc hs hl, h1.2.congr hc hs hl⟩
+    (hs : b'.saved = b.saved) (hl : b'.lent = b.lent) (h : s.Live b free t) : s.Live b' free t :=
+  ⟨h.1.congr hc hs hl, by rw [hc]; exact h.2⟩
 
 /-- Storage at offset `o` of the running block, below the watermark, is live. -/
 theorem SI.Live.own {bl : Blocks} {bp o n : Nat} {t : Ty} (hb : bl.cur.base.toNat = bp)
     (ho : o + t.size ≤ n) (hn : n ≤ bl.cur.size) :
-    (⟨bp + o, none, none, none⟩ : SI).Live bl (bp + n) t := by
-  have hsz : (⟨bp + o, none, none, none⟩ : SI).sz t = t.size := SI.sz_none rfl t
+    (⟨bp + o, none, none⟩ : SI).Live bl (bp + n) t := by
+  have hsz : (⟨bp + o, none, none⟩ : SI).sz t = t.size := SI.sz_none rfl t
   refine ⟨?_, ?_⟩
   · show bl.Covers (bp + o) (bp + o + _); rw [hsz]; exact Blocks.Covers.cur (by omega) (by omega)
   · rw [SI.Out_mk, hsz]; unfold Disj; omega
@@ -261,66 +225,38 @@ theorem SI.Live.lt {bl : Blocks} {free : Nat} {t : Ty} {s : SI} (h : s.Live bl f
   refine Classical.byContradiction fun hc => h.2.not_In ?_ hx
   simp only [InR]; omega
 
-/-- Live storage without a second piece is covered. -/
-theorem SI.Live.covers {bl : Blocks} {free : Nat} {t : Ty} {s : SI} (h : s.Live bl free t)
-    (hs : s.snd = none) : bl.Covers s.A (s.A + s.sz t) := by
-  have := h.1; simp only [hs] at this; exact this
-
 /-- Live storage is apart from a range of the running block's free part. -/
 theorem SI.Live.out {bl : Blocks} {free : Nat} {t : Ty} {s : SI} (h : s.Live bl free t)
     {a len : Nat} (ha : free ≤ a) (hl : a + len ≤ bl.cur.base.toNat + bl.cur.size) :
     s.Out t a len := h.2.sub ha (by omega)
 
-/-- `[a, a + len)` lies inside one piece of a variable's storage. -/
-def SI.Holds (s : SI) (t : Ty) (a len : Nat) : Prop :=
-  match s.snd with
-  | none => s.A ≤ a ∧ a + len ≤ s.A + s.sz t
-  | some (f, A2) => (s.A ≤ a ∧ a + len ≤ s.A + min f (s.sz t)) ∨ (A2 ≤ a ∧ a + len ≤ A2 + (s.sz t - f))
+/-- `[a, a + len)` lies inside a variable's storage. -/
+def SI.Holds (s : SI) (t : Ty) (a len : Nat) : Prop := s.A ≤ a ∧ a + len ≤ s.A + s.sz t
 
 theorem SI.Out.holds {s : SI} {t : Ty} {a len b lb : Nat} (ho : s.Out t a len)
     (hh : s.Holds t b lb) : Disj a len b lb := by
-  unfold SI.Out at ho; unfold SI.Holds at hh; unfold Disj at *
-  cases hs : s.snd with
-  | none => simp only [hs] at ho hh; omega
-  | some q =>
-    obtain ⟨f, A2⟩ := q
-    simp only [hs] at ho hh
-    rcases hh with hh | hh <;> omega
+  unfold SI.Out at ho; unfold SI.Holds at hh; unfold Disj at *; omega
 
 theorem SI.Holds.sub {s : SI} {t : Ty} {a len a' len' : Nat} (h : s.Holds t a len) (h1 : a ≤ a')
     (h2 : a' + len' ≤ a + len) : s.Holds t a' len' := by
-  unfold SI.Holds at *
-  cases hs : s.snd with
-  | none => simp only [hs] at h ⊢; omega
-  | some q => obtain ⟨f, A2⟩ := q; simp only [hs] at h ⊢; omega
+  unfold SI.Holds at *; omega
 
 theorem SI.Holds.In {s : SI} {t : Ty} {b lb x : Nat} (hh : s.Holds t b lb) (hx : InR b lb x) :
     s.In t x := by
   unfold SI.Holds at hh; unfold InR at hx
-  cases hs : s.snd with
-  | none =>
-    simp only [hs] at hh
-    exact ⟨x - s.A, by omega, by rw [SI.at_none hs]; omega⟩
-  | some q =>
-    obtain ⟨f, A2⟩ := q
-    simp only [hs] at hh
-    rcases hh with hh | hh
-    · exact ⟨x - s.A, by omega, by simp only [SI.at, hs]; rw [ite_eq_left (by omega)]; omega⟩
-    · exact ⟨f + (x - A2), by omega, by simp only [SI.at, hs]; rw [ite_eq_right (by omega)]; omega⟩
+  exact ⟨x - s.A, by omega, by rw [SI.at_eq]; omega⟩
 
-/-- The pointer slot of a location: none for an owned value, `8` bytes at its offset for a
-reference, and `16` for a reference to a pair of elements. -/
+/-- The pointer slot of a location: none for an owned value, and `8` bytes at its offset for a
+reference. -/
 def Loc.ptr : Loc → Option (Nat × Nat)
   | .own _ => none
   | .slot _ _ _ | .aref _ _ => none
   | .ref o => some (o, 8)
-  | .ref2 o => some (o, 16)
 
 @[simp] theorem Loc.ptr_own (o : Nat) : (Loc.own o).ptr = none := rfl
 @[simp] theorem Loc.ptr_slot (o k n : Nat) : (Loc.slot o k n).ptr = none := rfl
 @[simp] theorem Loc.ptr_aref (o k : Nat) : (Loc.aref o k).ptr = none := rfl
 @[simp] theorem Loc.ptr_ref (o : Nat) : (Loc.ref o).ptr = some (o, 8) := rfl
-@[simp] theorem Loc.ptr_ref2 (o : Nat) : (Loc.ref2 o).ptr = some (o, 16) := rfl
 
 theorem Loc.ptr_size {l : Loc} {o w : Nat} (h : l.ptr = some (o, w)) (t : Ty) :
     l.off = o ∧ l.size t = w := by
@@ -463,6 +399,7 @@ def _root_.Millipede.Exp.Lawful : {varTypes : List Ty} → {t : Ty} → Exp [] v
   | _, _, .take (dflt := _) p _ k => p.Lawful ∧ k.Lawful
   | _, _, .borrowShr p body k => p.Lawful ∧ body.Lawful ∧ k.Lawful
   | _, _, .borrowMut p body k => p.Lawful ∧ body.Lawful ∧ k.Lawful
+  | _, _, .borrowMut2 p body k => p.Lawful ∧ body.Lawful ∧ k.Lawful
   | _, _, .callRefB _ _ body args k => args.Lawful ∧ body.Lawful ∧ k.Lawful
   | _, _, .guard g =>
     match g with
@@ -489,14 +426,6 @@ def HoleOK (s : SI) (T : Ty) (H : Hole) : Prop :=
     q.contig = true → q.Lawful → q.ok env' → Sel.overlap H.path q.path = false →
     ∀ k, k < t'.size → ¬ InR H.a H.len (s.at (q.off env' + k))
 
-/-- A reference to the pair of elements `p[i], p[j]`. Its type is a pair of two fields of one shape
-`sh`, its first `sh.size` bytes are at `A` and the others at `A2`, in two disjoint pieces. It has an
-extent, its whole size, so that it is used only through its fields, as a slice view is used only
-through its elements. -/
-def PairSI (t : Ty) (s : SI) : Prop :=
-  ∃ (sh : Shape) (A2 : Nat), t.data.shape = .prod [sh, sh] ∧ s.snd = some (sh.size, A2) ∧
-    s.ext = some t.size ∧ Disj s.A sh.size A2 sh.size
-
 /-- The layout of a pair of two fields of one shape: the second field is at `sh.size` and the whole
 has size `2 · sh.size`, with no padding because a shape's alignment divides its size. -/
 theorem pairShape (sh : Shape) :
@@ -512,47 +441,16 @@ theorem pairShape (sh : Shape) :
   · simp only [Shape.size, Shape.prodEnd, alignUp_zero, Nat.zero_add, e1, hm]
     rw [alignUp_of_dvd hd2 ha]; omega
 
-/-- A pair reference's facts, unfolded. -/
-theorem PairSI.facts {t : Ty} {s : SI} (h : PairSI t s) :
-    ∃ (f A2 : Nat), s.snd = some (f, A2) ∧ s.ext = some t.size ∧ t.size = 2 * f ∧
-      Disj s.A f A2 f := by
-  obtain ⟨sh, A2, hsh, hs, he, hd⟩ := h
-  refine ⟨sh.size, A2, hs, he, ?_, hd⟩
-  show t.data.shape.size = _
-  rw [hsh]; exact (pairShape sh).2
-
-/-- The storage of a pair reference is its whole size, since its extent is its size. -/
-theorem PairSI.sz {t : Ty} {s : SI} (h : PairSI t s) : s.sz t = t.size := by
-  obtain ⟨_, _, _, he, _⟩ := h.facts
-  simp [SI.sz, SI.lim, he]
-
-/-- A variable's run-time knowledge is well formed for its type: one piece, or a pair reference. -/
-def SI.Ok (s : SI) (t : Ty) : Prop := s.snd = none ∨ PairSI t s
-
 /-- Distinct bytes of a variable live at distinct addresses. -/
-theorem SI.at_inj {s : SI} {t : Ty} (hs : s.Ok t) {i j : Nat} (hi : i < t.size) (hj : j < t.size)
-    (h : s.at i = s.at j) : i = j := by
-  rcases hs with hs | hs
-  · rw [SI.at_none hs, SI.at_none hs] at h; omega
-  · obtain ⟨f, A2, hsn, _, hsz, hd⟩ := hs.facts
-    simp only [SI.at, hsn] at h
-    unfold Disj at hd
-    split at h <;> split at h <;> omega
-
-/-- The address of the byte at offset `o` of a variable's value, reached through its field number
-`fi` as the code computes it. A pair reference's second field is at `A2`. -/
-def SI.addr (s : SI) (fi o : Nat) : Nat :=
-  match s.snd with
-  | none => s.A + o
-  | some (f, A2) => if fi = 1 then A2 + (o - f) else s.A + o
+theorem SI.at_inj {s : SI} {i j : Nat} (h : s.at i = s.at j) : i = j := by
+  rw [SI.at_eq, SI.at_eq] at h; omega
 
 /-- The facts about one variable, with slot `l`, run-time knowledge `s` and writable flag `w`. -/
 def Single (bp n : Nat) (t : Ty) (l : Loc) (s : SI) (w : Bool) : Prop :=
   l.off + l.size t ≤ n ∧
   (match l with
-   | .own o | .slot o _ _ => s.A = bp + o ∧ s.ext = none ∧ s.snd = none
-   | .ref o | .aref o _ => s.snd = none ∧ Disj (bp + o) 8 s.A (s.sz t)
-   | .ref2 o => PairSI t s ∧ s.Out t (bp + o) 16) ∧
+   | .own o | .slot o _ _ => s.A = bp + o ∧ s.ext = none
+   | .ref o | .aref o _ => Disj (bp + o) 8 s.A (s.sz t)) ∧
   (w = true → s.hole = none) ∧
   (∀ H, s.hole = some H → (∀ x, InR H.a H.len x → s.In t x) ∧ HoleOK s t H)
 
@@ -602,21 +500,17 @@ def Prot (bp n cap d sz : Nat) (varTypes : List Ty) (S : List SI) (W : List Bool
 /-! ## Representation -/
 
 /-- The variable's value is represented by the bytes of its storage outside its hole, which is its
-extent for a view and its two pieces for a pair reference. A view's value is a view of its extent.
--/
+extent for a view. A view's value is a view of its extent. -/
 def VarRel (h : Heap) (t : Ty) (v : t.carrier) (s : SI) : Prop :=
   ∃ B : List UInt8, Data.reprBytes v B ∧
     (∀ i, i < s.sz t → ¬ s.inHole (s.at i) → h (UInt64.ofNat (s.at i)) = B.getD i 0) ∧
-    ∀ e, s.ext = some e → s.snd = none → ViewOK t v e
+    ∀ e, s.ext = some e → ViewOK t v e
 
-/-- A reference slot holds the address of the value, or for a pair reference the addresses of its
-two pieces. -/
+/-- A reference slot holds the address of the value. -/
 def PtrOk (h : Heap) (bp : Nat) (l : Loc) (s : SI) : Prop :=
   match l with
   | .own _ | .slot _ _ _ | .aref _ _ => True
   | .ref o => decodeLE (rd h (bp + o) 8) = UInt64.ofNat s.A
-  | .ref2 o => decodeLE (rd h (bp + o) 8) = UInt64.ofNat s.A ∧
-      ∀ f A2, s.snd = some (f, A2) → decodeLE (rd h (bp + o + 8) 8) = UInt64.ofNat A2
 
 /-- Each variable in memory has its value represented at its address, and each reference slot
 holds its address. A slot-resident variable's value is in its frame slots instead, and only a
@@ -734,6 +628,8 @@ def _root_.Millipede.Exp.Restr : {varTypes : List Ty} → {t : Ty} → Exp [] va
   | _, _, .borrowShr _ body k, W => body.Restr (false :: noW W) ∧ k.Restr (true :: W)
   | _, _, .borrowMut p body k, W =>
     W.getD p.root false = true ∧ body.Restr (true :: noW W) ∧ k.Restr (true :: W)
+  | _, _, .borrowMut2 p body k, W =>
+    W.getD p.root false = true ∧ body.Restr (true :: true :: noW W) ∧ k.Restr (true :: W)
   | _, _, .callRefB _ _ body args k, W =>
     args.mutW W ∧ body.Restr args.modeW ∧ k.Restr (true :: W)
   | _, _, .guard _, _ => True

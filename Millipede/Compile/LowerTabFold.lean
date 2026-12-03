@@ -29,7 +29,7 @@ def memOkT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes
   | _, _, .extMut sig args k =>
     FM.map (fun x => sig.mutOk args && args.memOk && decide (args.wordCount ≤ FR - REXT) && x)
       (memOkT T k)
-  | _, _, .assign p _ k => FM.map (p.memOk && ·) (memOkT T k)
+  | _, _, .assign p _ k => FM.map (p.contig && ·) (memOkT T k)
   | _, _, .case (t := t) _ _ eP eQ =>
     FM.bind2 (fun x y => (match t.data.shape with
      | .sum vs => decide (vs.length ≤ 2 ^ 8)
@@ -37,11 +37,14 @@ def memOkT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes
   | _, _, .put p _ _ k => FM.map (p.contig && ·) (memOkT T k)
   | _, _, .take (dflt := _) p _ k => FM.map (p.contig && ·) (memOkT T k)
   | _, _, .borrowShr p body k =>
-    FM.bind2 (fun x y => p.refOk && (p.contig || body.VSafe 0 .none) && x && y)
+    FM.bind2 (fun x y => p.borrowOk && (p.contig || body.VSafe 0 .none) && x && y)
       (memOkT T body) (memOkT T k)
   | _, _, .borrowMut (t := t) (u := u) p body k =>
-    FM.bind2 (fun x y => p.refOk && (p.contig || body.VSafe 0 (borrowTl u t) && (!p.isRange || body.HB 0)) &&
+    FM.bind2 (fun x y => p.borrowOk && (p.contig || body.VSafe 0 (borrowTl u t) && (!p.isRange || body.HB 0)) &&
       body.Conf (borrowTl u t) && x && y) (memOkT T body) (memOkT T k)
+  | _, _, .borrowMut2 (t := t) (u := u) p body k =>
+    FM.bind2 (fun x y => p.pairOk && body.Conf (borrowTl2 u t) && x && y)
+      (memOkT T body) (memOkT T k)
   | _, _, .callRefB (ps := ps) (r := r) name _ body args k =>
     FM.bind2 (fun x y => args.memOk && args.mutOk [] && args.viewsOk body &&
       body.Conf (callTl r args) && x && decide (ps.length + (if resPtr r then 1 else 0) ≤ ABIW) &&
@@ -65,6 +68,8 @@ def certifiedT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varT
   | _, _, .borrowShr p body k =>
     FM.bind2 (fun x y => p.certified && x && y) (certifiedT T body) (certifiedT T k)
   | _, _, .borrowMut p body k =>
+    FM.bind2 (fun x y => p.certified && x && y) (certifiedT T body) (certifiedT T k)
+  | _, _, .borrowMut2 p body k =>
     FM.bind2 (fun x y => p.certified && x && y) (certifiedT T body) (certifiedT T k)
   | _, _, .callRefB name _ body args k =>
     FM.bind2 (fun x y => args.certified && x && y) (FM.callee T name name (certifiedT T body))

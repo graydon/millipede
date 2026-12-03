@@ -81,6 +81,12 @@ def SPlace.root : SPlace → Name
   | .var n _ => n
   | .field p .. | .index p .. | .slot p .. | .range p .. | .elem p .. | .pair2 p .. => p.root
 
+/-- Whether a place has two elements `(a[i], a[j])` in its path. -/
+def SPlace.hasPair2 : SPlace → Bool
+  | .var _ _ => false
+  | .field p .. | .index p .. | .slot p .. | .range p .. | .elem p .. => p.hasPair2
+  | .pair2 .. => true
+
 /-- The index atoms of a place, innermost selector first, in the order of `Place.useIdx`. -/
 def SPlace.atoms : SPlace → List SAtom
   | .var _ _ => []
@@ -134,6 +140,10 @@ inductive AExp where
   `body` returns the pair of its result and the final `r`. -/
   | borrow (ref : Syntax) (excl : Bool) (p : SPlace) (t : STy) (r : Name) (rRef : Syntax)
       (body : AExp) (u : STy) (x : Name) (k : AExp)
+  /-- `let z := { let (x, y) := &mut p; body }; k` for a place `p` of two elements of type `t`,
+  where `body` returns its result with the final `x` and `y`, `(res, (x, y))`. -/
+  | borrow2 (ref : Syntax) (p : SPlace) (t : STy) (x : Name) (xRef : Syntax) (y : Name)
+      (yRef : Syntax) (body : AExp) (u : STy) (z : Name) (k : AExp)
   | callRef (ref : Syntax) (f : FnInfo) (args : List RArg) (x : Name) (k : AExp)
   | guard (ref : Syntax) (g : SGuard)
   /-- `let x := (for i in 0...<n do if !c then break; acc := body); k`, writing the loop-carried
@@ -147,7 +157,8 @@ deriving Inhabited
 def AExp.isPure : AExp → Bool
   | .atom _ | .prim _ _ | .ok _ _ _ | .err _ _ _ | .mk .. | .read .. | .guard .. => true
   | .let_ _ _ _ e₁ e₂ | .ite _ _ e₁ e₂ | .match_ _ _ _ _ _ e₁ _ e₂
-  | .case _ _ _ _ _ _ _ _ e₁ _ e₂ | .borrow _ _ _ _ _ _ e₁ _ _ e₂ => e₁.isPure && e₂.isPure
+  | .case _ _ _ _ _ _ _ _ e₁ _ e₂ | .borrow _ _ _ _ _ _ e₁ _ _ e₂
+  | .borrow2 _ _ _ _ _ _ _ e₁ _ _ e₂ => e₁.isPure && e₂.isPure
   | .call f _ => f.isPure
   | .callRef _ f _ _ k => f.isPure && k.isPure
   | .loop _ _ _ _ _ _ _ c b _ k => c.isPure && b.isPure && k.isPure
@@ -158,7 +169,8 @@ def AExp.isPure : AExp → Bool
 def AExp.callees : AExp → List FnInfo
   | .atom _ | .prim _ _ | .ok _ _ _ | .err _ _ _ | .ext _ _ | .mk .. | .read .. | .guard .. => []
   | .let_ _ _ _ e₁ e₂ | .ite _ _ e₁ e₂ | .match_ _ _ _ _ _ e₁ _ e₂
-  | .case _ _ _ _ _ _ _ _ e₁ _ e₂ | .borrow _ _ _ _ _ _ e₁ _ _ e₂ => e₁.callees ++ e₂.callees
+  | .case _ _ _ _ _ _ _ _ e₁ _ e₂ | .borrow _ _ _ _ _ _ e₁ _ _ e₂
+  | .borrow2 _ _ _ _ _ _ _ e₁ _ _ e₂ => e₁.callees ++ e₂.callees
   | .call f _ => [f]
   | .callRef _ f _ _ k => f :: k.callees
   | .loop _ _ _ _ _ _ _ c b _ k => c.callees ++ b.callees ++ k.callees
@@ -169,7 +181,8 @@ def AExp.externs : AExp → List Name
   | .ext x _ => [x.declName]
   | .extMut _ x _ _ k => x.declName :: k.externs
   | .let_ _ _ _ e₁ e₂ | .ite _ _ e₁ e₂ | .match_ _ _ _ _ _ e₁ _ e₂
-  | .case _ _ _ _ _ _ _ _ e₁ _ e₂ | .borrow _ _ _ _ _ _ e₁ _ _ e₂ => e₁.externs ++ e₂.externs
+  | .case _ _ _ _ _ _ _ _ e₁ _ e₂ | .borrow _ _ _ _ _ _ e₁ _ _ e₂
+  | .borrow2 _ _ _ _ _ _ _ e₁ _ _ e₂ => e₁.externs ++ e₂.externs
   | .callRef _ _ _ _ k | .assign _ _ _ _ k | .put _ _ _ _ k | .take _ _ _ _ _ _ k => k.externs
   | .loop _ _ _ _ _ _ _ c b _ k => c.externs ++ b.externs ++ k.externs
   | _ => []
@@ -181,7 +194,8 @@ partial def AExp.dataTerms : AExp → List Expr
   | .read _ p _ => place p
   | .assign _ p _ _ k | .put _ p _ _ k | .take _ p _ _ _ _ k => place p ++ k.dataTerms
   | .case _ _ sp _ _ _ _ _ e₁ _ e₂ => sp :: e₁.dataTerms ++ e₂.dataTerms
-  | .borrow _ _ p _ _ _ e₁ _ _ e₂ => place p ++ e₁.dataTerms ++ e₂.dataTerms
+  | .borrow _ _ p _ _ _ e₁ _ _ e₂ | .borrow2 _ p _ _ _ _ _ e₁ _ _ e₂ =>
+    place p ++ e₁.dataTerms ++ e₂.dataTerms
   | .let_ _ _ _ e₁ e₂ | .ite _ _ e₁ e₂ | .match_ _ _ _ _ _ e₁ _ e₂ =>
     e₁.dataTerms ++ e₂.dataTerms
   | .callRef _ _ args _ k =>
@@ -203,7 +217,8 @@ where
 /-- The number of nodes of an `AExp`, and whether it branches with an `ite`, `match`, `case` or
 `loop`. -/
 partial def AExp.size : AExp → Nat × Bool
-  | .let_ _ _ _ e₁ e₂ | .borrow _ _ _ _ _ _ e₁ _ _ e₂ => add (e₁.size) (e₂.size) false
+  | .let_ _ _ _ e₁ e₂ | .borrow _ _ _ _ _ _ e₁ _ _ e₂ | .borrow2 _ _ _ _ _ _ _ e₁ _ _ e₂ =>
+    add (e₁.size) (e₂.size) false
   | .ite _ _ e₁ e₂ | .match_ _ _ _ _ _ e₁ _ e₂ | .case _ _ _ _ _ _ _ _ e₁ _ e₂ =>
     add (e₁.size) (e₂.size) true
   | .loop _ _ _ _ _ _ _ c b _ k => add (add c.size b.size true) k.size true
@@ -232,6 +247,8 @@ partial def AExp.writes : AExp → List Name
   | .take _ p _ y _ _ k => p.root :: k.writes.filter (· != y)
   | .borrow _ excl p _ r _ body _ y k =>
     (if excl then [p.root] else []) ++ body.writes.filter (· != r) ++ k.writes.filter (· != y)
+  | .borrow2 _ p _ x _ y _ body _ z k =>
+    p.root :: body.writes.filter (fun n => n != x && n != y) ++ k.writes.filter (· != z)
   | .callRef _ _ args y k =>
     args.filterMap (fun | .mut p => some p.root | _ => none) ++ k.writes.filter (· != y)
   | _ => []
@@ -267,6 +284,8 @@ partial def AExp.atomVars : AExp → List Name
   | .put _ _ i a k => i.vars ++ a.vars ++ k.atomVars
   | .take _ _ i y _ _ k => i.vars ++ k.atomVars.filter (· != y)
   | .borrow _ _ _ _ r _ body _ y k => body.atomVars.filter (· != r) ++ k.atomVars.filter (· != y)
+  | .borrow2 _ _ _ x _ y _ body _ z k =>
+    body.atomVars.filter (fun n => n != x && n != y) ++ k.atomVars.filter (· != z)
   | .callRef _ _ args y k =>
     args.flatMap (fun | .own a => a.vars | _ => []) ++ k.atomVars.filter (· != y)
   | .loop _ _ _ init i acc _ c b y k =>
@@ -456,7 +475,11 @@ def stUseAtoms (st : List NB) (as : List SAtom) : ChkM (List NB) :=
 
 /-- Access a place, first its index atoms and then its root along its path, as `Place.access`
 does. -/
-def stPlace (st : List NB) (p : SPlace) (a : NAcc) : ChkM (List NB) := do
+def stPlace (st : List NB) (p : SPlace) (a : NAcc) (twoPlace : Bool := false) :
+    ChkM (List NB) := do
+  -- two elements `(a[i], a[j])` are a place only as the place of a borrow of two places
+  if !twoPlace && p.hasPair2 then
+    throw (p.ref, "two elements of one array are borrowed only by `let (x, y) := &mut (a[i], a[j])`")
   let st ← stUseAtoms st p.atoms
   stAccess st p.root p.path a p.ref
 
@@ -550,6 +573,13 @@ partial def AExp.check : AExp → List NB → ChkM (List NB)
       view := p.wholeView st } :: stEnter (stAddLoan st₀ p.root ⟨excl, p.path, p.ref, some r⟩))
     let sb ← stPop ref sb
     stPop ref (← k.check (NB.fresh x .own u :: stExit st₀ sb))
+  | .borrow2 ref p t x _ y _ body u z k, st => do
+    -- Both references hold one loan on the place, and are both live for the whole body.
+    let st₀ ← stPlace st p .write (twoPlace := true)
+    let sb ← body.check (NB.fresh y .mut t :: NB.fresh x .mut t ::
+      stEnter (stAddLoan st₀ p.root ⟨true, p.path, p.ref, some x⟩))
+    let sb ← stPop ref (← stPop ref sb)
+    stPop ref (← k.check (NB.fresh z .own u :: stExit st₀ sb))
   | .callRef ref f args x k, st => do
     let st₁ ← stRArgs st args.reverse
     stPop ref (← k.check (NB.fresh x .own f.ret :: stExit st st₁))

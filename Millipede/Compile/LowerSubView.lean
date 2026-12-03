@@ -53,13 +53,10 @@ theorem hole_none_of_dyn {t : Ty} {p : Place varTypes t} (hp : p.path = [.dyn])
   | none => rfl
   | some H => have := hnh H e; rw [hp, Sel.overlap_dyn_right] at this; cases this
 
-theorem slots_snd {T : Ty} {N : Nat} (hl : Lay bp n varTypes locs S W) (m : Mem (.slots T N) varTypes) :
-    (S.getD m.idx default).snd = none :=
-  (hl.var m).snd_none_of_ty (slots_not_prod T N)
 
 /-- A full cell of a `Slots` or view variable lies in its storage. For a view the storage is its
 extent, and its full cells are its first ones. -/
-theorem slots_cell_bound (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
+theorem slots_cell_bound (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
     (m : Mem (.slots T N) varTypes) {k : Nat} (hk : (env.get m : Slots T.carrier N).isFull k = true) :
     k * T.size + T.size ≤ (S.getD m.idx default).sz (.slots T N) := by
   have hkN : k < N := by
@@ -72,7 +69,7 @@ theorem slots_cell_bound (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp 
     rw [SI.sz_none he, hsz, ← Nat.succ_mul]; exact Nat.mul_le_mul_right _ hkN
   | some e =>
     obtain ⟨_, _, _, hx⟩ := (henv.get_ty m rfl).1
-    obtain ⟨len, hle, he', hcells⟩ := viewOK_slots (hx e he (slots_snd hl m))
+    obtain ⟨len, hle, he', hcells⟩ := viewOK_slots (hx e he)
     have hck := hcells k hkN
     have hf : ((env.get m : Slots T.carrier N).cells[k]).isSome = true := by
       simpa [Slots.isFull, Slots.cell, vget, hkN] using hk
@@ -83,20 +80,20 @@ theorem slots_cell_bound (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp 
     exact Nat.mul_le_mul_right _ hkl
 
 /-- When the cells below `hi` are full, the first `hi` elements lie in the storage. -/
-theorem slots_run_bound (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
+theorem slots_run_bound (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
     (m : Mem (.slots T N) varTypes) {hi : Nat}
     (hf : ∀ k, k < hi → (env.get m : Slots T.carrier N).isFull k = true) :
     hi * T.size ≤ (S.getD m.idx default).sz (.slots T N) := by
   cases hi with
   | zero => simp
-  | succ k => rw [Nat.succ_mul]; exact slots_cell_bound hl henv m (hf k (by omega))
+  | succ k => rw [Nat.succ_mul]; exact slots_cell_bound henv m (hf k (by omega))
 
 /-- A full cell's bytes represent its content, when the variable has no hole. -/
-theorem slots_var_repr (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
+theorem slots_var_repr (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
     (m : Mem (.slots T N) varTypes) (hH : (S.getD m.idx default).hole = none) {k : Nat} {x : T.carrier}
     (hk : (env.get m : Slots T.carrier N).cell k = some x) :
     Data.reprBytes x (rd h ((S.getD m.idx default).A + k * T.size) T.size) :=
-  (slots_cell_repr _ hk (VarRel.exact_slots (henv.get_ty m rfl).1 hH (slots_snd hl m))).2
+  (slots_cell_repr _ hk (VarRel.exact_slots (henv.get_ty m rfl).1 hH)).2
 
 /-- A sub-slice's view is represented by the bytes from element `lo` on: its cell `k < len` is cell
 `lo + k`, and its other cells are empty, whatever their bytes. -/
@@ -153,7 +150,7 @@ theorem slots_track {bl : Blocks} (hab : LiveS bl (bp + n) varTypes S) (hl : Lay
     (hb : bl.cur.base.toNat = bp) {T : Ty} {N : Nat} (m : Mem (.slots T N) varTypes) {x : Nat}
     (hx : InR (S.getD m.idx default).A ((S.getD m.idx default).sz (.slots T N)) x) :
     InLive bl x ∧ (x < bp + n ∨ bp + bl.cur.size ≤ x) :=
-  LiveS.track hab hl hb m ((SI.In_none (slots_snd hl m)).2 hx)
+  LiveS.track hab hl hb m ((SI.In_iff).2 hx)
 
 /-- Writing a `Slots` or view variable whose storage changed. Memory that is unchanged in the live
 blocks outside the running block's free part and outside the variable's storage, and whose bytes at each full cell of the new value
@@ -170,12 +167,11 @@ theorem slots_set_rel (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env
       ¬ InR (S.getD m.idx default).A ((S.getD m.idx default).sz (.slots T N)) a →
       h' (UInt64.ofNat a) = h (UInt64.ofNat a)) :
     MEnvRel h' bp (env.set m v) locs S := by
-  have hsn := slots_snd hl m
   have hsz : (Ty.slots T N).size = N * T.size := rfl
   refine henv.set_var' m v hl hW hb hn hab
-    (fun a hla ha hn => hout a hla ha (by rwa [← SI.In_none hsn])) fun _ =>
+    (fun a hla ha hn => hout a hla ha (by rwa [← SI.In_iff])) fun _ =>
     ⟨rd h' (S.getD m.idx default).A (N * T.size), ⟨rd_length _ _ _, fun k hk => ?_⟩,
-      fun i hi _ => ?_, fun e he _ => ?_⟩
+      fun i hi _ => ?_, fun e he => ?_⟩
   · show Slots.cellRepr v.cells[k] (slice _ ((Data.shape T.carrier).elemOffset k) _)
     cases hc : v.cells[k] with
     | none => trivial
@@ -183,17 +179,17 @@ theorem slots_set_rel (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env
       have := hcell k x (by simp [Slots.cell, vget, hk, hc])
       simp only [Slots.cellRepr, Shape.elemOffset]
       rw [← rd_slice _ _ _ _ _ (elem_bound hk)]; exact this
-  · rw [SI.at_none hsn]
+  · rw [SI.at_eq]
     exact (rd_getD h' _ _ i (by have := (S.getD m.idx default).sz_le (.slots T N); omega)).symm
   · obtain ⟨_, _, _, hx⟩ := (henv.get_ty m rfl).1
-    exact ViewOK.of_occs (hx e he hsn) hocc
+    exact ViewOK.of_occs (hx e he) hocc
 
 /-! ## The sub-slice `s[lo..lo+len]` -/
 
 /-- The facts about a sub-slice of a `Slots` or view variable without a hole, whose cells below
 `lo + len` are full. Its `len` elements from `A' = A + lo · size` lie inside the variable's
 storage and represent its view. -/
-theorem rangeS_facts (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
+theorem rangeS_facts (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
     (m : Mem (.slots T N) varTypes) (lo len : Atom varTypes .usize) (hok : (Place.rangeS m lo len).ok env)
     (hH : (S.getD m.idx default).hole = none) :
     let A' := (S.getD m.idx default).A + (lo.denote env).toNat * T.size
@@ -203,12 +199,11 @@ theorem rangeS_facts (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env 
       ViewOK (.slots T N) ((Place.rangeS m lo len).get env) ((len.denote env).toNat * T.size) := by
   intro A'
   obtain ⟨hfit, hf⟩ := hok
-  have hsn := slots_snd hl m
-  have hrun := slots_run_bound hl henv m hf
+  have hrun := slots_run_bound henv m hf
   rw [Nat.add_mul] at hrun
   refine ⟨by omega, ?_, ?_, viewOK_sview _ hfit hf⟩
-  · simp only [SI.Holds, hsn, A']; omega
-  · exact sview_repr _ (VarRel.exact_slots (henv.get_ty m rfl).1 hH hsn) hfit
+  · simp only [SI.Holds, A']; omega
+  · exact sview_repr _ (VarRel.exact_slots (henv.get_ty m rfl).1 hH) hfit
 
 /-- Writing a sub-slice back. Memory whose sub-slice elements hold the bytes of the handed-back
 view, all of whose cells `0 … len-1` are full, and which is unchanged elsewhere in the live
@@ -230,8 +225,7 @@ theorem rangeS_set_rel (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp en
   obtain ⟨hfit, hf⟩ := hok
   generalize hlo : (lo.denote env).toNat = lo' at *
   generalize hle : (len.denote env).toNat = len' at *
-  have hsn := slots_snd hl m
-  have hrun := slots_run_bound hl henv m hf
+  have hrun := slots_run_bound henv m hf
   rw [Nat.add_mul] at hrun
   show MEnvRel h' bp (env.set m (sunview (env.get m) (lo.denote env).toNat (len.denote env).toNat v)) locs S
   rw [hlo, hle]
@@ -258,7 +252,7 @@ theorem rangeS_set_rel (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp en
     rw [← e1]; exact hcell
   · rename_i hc
     have hkf : (env.get m : Slots T.carrier N).isFull k = true := by simp [Slots.isFull, hx]
-    have hkb := slots_cell_bound hl henv m hkf
+    have hkb := slots_cell_bound henv m hkf
     have hkin : ¬ (lo' ≤ k ∧ k < lo' + len') := by
       rintro ⟨h1, h2⟩
       have hkN : k < N := by omega
@@ -277,13 +271,13 @@ theorem rangeS_set_rel (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp en
             · exact h1
             · have : (lo' + len') * T.size ≤ k * T.size := Nat.mul_le_mul_right _ h1
               rw [Nat.add_mul] at this; omega))
-    rw [e]; exact slots_var_repr hl henv m hH hx
+    rw [e]; exact slots_var_repr henv m hH hx
 
 /-! ## The pair of cells `s[i], s[j]` -/
 
 /-- The facts about the pair of cells `s[i], s[j]` of a `Slots` or view variable without a hole:
 the cells are disjoint and inside the variable's storage, and they represent their contents. -/
-theorem pair2S_facts (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
+theorem pair2S_facts (henv : MEnvRel h bp env locs S) {T : Ty} {N : Nat}
     [Inhabited T.carrier] (m : Mem (.slots T N) varTypes) (i j : Atom varTypes .usize)
     (hok : (Place.pair2S m i j).ok env) (hH : (S.getD m.idx default).hole = none) :
     let Ai := (S.getD m.idx default).A + (i.denote env).toNat * T.size
@@ -295,19 +289,18 @@ theorem pair2S_facts (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env 
       Data.reprBytes ((Place.pair2S m i j).get env).2 (rd h Aj T.size) := by
   intro Ai Aj
   obtain ⟨hi, hj, hij⟩ := hok
-  have hsn := slots_snd hl m
-  have hbi := slots_cell_bound hl henv m hi
-  have hbj := slots_cell_bound hl henv m hj
+  have hbi := slots_cell_bound henv m hi
+  have hbj := slots_cell_bound henv m hj
   obtain ⟨x, hx⟩ : ∃ x, (env.get m : Slots T.carrier N).cell (i.denote env).toNat = some x :=
     Option.isSome_iff_exists.mp hi
   obtain ⟨y, hy⟩ : ∃ y, (env.get m : Slots T.carrier N).cell (j.denote env).toNat = some y :=
     Option.isSome_iff_exists.mp hj
-  refine ⟨?_, by simp only [SI.Holds, hsn, Ai]; omega, by simp only [SI.Holds, hsn, Aj]; omega, ?_, ?_⟩
+  refine ⟨?_, by simp only [SI.Holds, Ai]; omega, by simp only [SI.Holds, Aj]; omega, ?_, ?_⟩
   · exact elem_disj_of_ne hij
   · show Data.reprBytes ((env.get m : Slots T.carrier N).cell _ |>.getD default) _
-    rw [hx]; exact slots_var_repr hl henv m hH hx
+    rw [hx]; exact slots_var_repr henv m hH hx
   · show Data.reprBytes ((env.get m : Slots T.carrier N).cell _ |>.getD default) _
-    rw [hy]; exact slots_var_repr hl henv m hH hy
+    rw [hy]; exact slots_var_repr henv m hH hy
 
 /-- Writing the pair of cells back: bytes that represent the two components, written over the two
 cells and nowhere else in the live blocks outside the running block's free part, represent the
@@ -328,9 +321,8 @@ theorem pair2S_set_rel (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp en
   obtain ⟨hi, hj, hij⟩ := hok
   generalize hi' : (i.denote env).toNat = i' at *
   generalize hj' : (j.denote env).toNat = j' at *
-  have hsn := slots_snd hl m
-  have hbi := slots_cell_bound hl henv m hi
-  have hbj := slots_cell_bound hl henv m hj
+  have hbi := slots_cell_bound henv m hi
+  have hbj := slots_cell_bound henv m hj
   show MEnvRel h' bp (env.set m (((env.get m : Slots _ _).setCell (i.denote env).toNat (some v.1)).setCell
       (j.denote env).toNat (some v.2))) locs S
   rw [hi', hj']
@@ -349,7 +341,7 @@ theorem pair2S_set_rel (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp en
         subst hx; rw [eki.1]; exact hv1
       · simp only [eki, ↓reduceIte] at hx
         have hkf : (env.get m : Slots T.carrier N).isFull k = true := by simp [Slots.isFull, hx]
-        have hkb := slots_cell_bound hl henv m hkf
+        have hkb := slots_cell_bound henv m hkf
         have hki : k ≠ i' := fun e => by subst e; exact eki ⟨rfl, Slots.lt_of_isFull hi⟩
         have hkj : k ≠ j' := fun e => by subst e; exact ekj ⟨rfl, Slots.lt_of_isFull hj⟩
         have e : rd h' ((S.getD m.idx default).A + k * T.size) T.size =
@@ -359,7 +351,7 @@ theorem pair2S_set_rel (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp en
               (by unfold InR at hin; omega))
             (fun hin => elem_disj hkj (sz := T.size) (x := k * T.size + y) (by omega) (by omega)
               (by unfold InR at hin; omega))
-        rw [e]; exact slots_var_repr hl henv m hH hx
+        rw [e]; exact slots_var_repr henv m hH hx
 
 /-- The pair of cells `s[i], s[j]` of a view variable as a two-element place. Its hole is the
 variable's storage, and the hole's guarantee holds trivially because the path `[dyn]` overlaps
@@ -372,17 +364,16 @@ theorem pair2S_at (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env loc
       ((S.getD m.idx default).A + (j.denote env).toNat * T.size)
       ⟨(S.getD m.idx default).A, (S.getD m.idx default).sz (.slots T N), [.dyn]⟩ := by
   have hH := hole_none_of_dyn (p := Place.pair2S m i j) rfl hnh.2
-  have hsn := slots_snd hl m
-  obtain ⟨hd, hhi, hhj, hgi, hgj⟩ := pair2S_facts hl henv m i j hok hH
+  obtain ⟨hd, hhi, hhj, hgi, hgj⟩ := pair2S_facts henv m i j hok hH
   refine ⟨fun run bl f hf hfe hnL hnU hab hsep => pairAddr_runs (run := run) (bl := bl) hl T
     (.var m) i j f h hf henv hfe rfl trivial
-      ((Place.var m).notPair_of_ty hl (slots_not_prod T N)) trivial hnh.1.1 hnh.1.2 hnL hnU hab hsep,
-    fun _ => rfl, hd, hhi, hhj, hgi, hgj, rfl,
-    fun x hx => (SI.In_none hsn).2 hx, ?_, ?_,
+      trivial hnh.1.1 hnh.1.2 hnL hnU hab hsep,
+    hd, hhi, hhj, hgi, hgj, rfl,
+    fun x hx => (SI.In_iff).2 hx, ?_, ?_,
     fun hW bl hb hn hab m' v hm hv1 hv2 => pair2S_set_rel hl henv hb hn hab m i j hok hH hW m' v hm hv1 hv2⟩
   · intro _ _ q _ _ _ _ _ hov
     rw [Sel.overlap_dyn_left] at hov; cases hov
-  · simp only [SI.Holds, hsn] at hhi hhj
+  · simp only [SI.Holds] at hhi hhj
     show ∀ x, _ → InR (S.getD m.idx default).A ((S.getD m.idx default).sz (.slots T N)) x
     rintro x (hx | hx) <;> unfold InR at hx ⊢ <;> omega
 
@@ -390,27 +381,6 @@ end
 
 section
 variable {run : RunSetting}
-
-/-- `let x := { let r = &(s[i], s[j]); body }; k` for a view variable `s`. -/
-theorem msound_borrowShr_pair2S {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (m : Mem (.slots T N) varTypes) (i j : Atom varTypes .usize) (body : Exp [] (Ty.pair T T :: varTypes) u)
-    (k : Exp [] (u :: varTypes) v) (hVb : body.VSafe 0 .none = true)
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
-    MSoundAt run (.borrowShr (.pair2S m i j) body k) :=
-  msound_borrowShr_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hVb
-    (fun hl henv hok hnh _ _ => ⟨_, _, _, pair2S_at hl henv m i j hok hnh⟩) ihb ihk
-
-/-- `let x := { let r = &mut (s[i], s[j]); body }; k` for a view variable `s`. The two cells are
-updated in place, and when the borrow ends the memory represents the write-back. -/
-theorem msound_borrowMut_pair2S {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (m : Mem (.slots T N) varTypes) (i j : Atom varTypes .usize)
-    (body : Exp [] (Ty.pair T T :: varTypes) (.pair u (Ty.pair T T))) (k : Exp [] (u :: varTypes) v)
-    (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
-    (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
-    MSoundAt run (.borrowMut (.pair2S m i j) body k) :=
-  msound_borrowMut_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb
-    (fun hl henv hok hnh _ _ => ⟨_, _, _, pair2S_at hl henv m i j hok hnh⟩) ihb ihk
 
 end
 

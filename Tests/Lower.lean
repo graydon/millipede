@@ -345,13 +345,12 @@ with the source fails. -/
       fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0, Blocks.any⟩
     rd s.mem 16 8) ≠ (memCore costModel2 oracle0 wholeY (.cons ⟨1, 2⟩ .nil)).1
 
-/-- Writes two elements together, `a[0], a[2] := (7, 9); a`. -/
+/-- An assignment to two elements together, `a[0], a[2] := (7, 9); a`, is refused: the pair
+`p[i], p[j]` is only the place of a two-place borrow. -/
 def pair2Write : Exp [] [.arr .u64 3] (.arr .u64 3) :=
   .let_ (.mk (pairC .u64 .u64) (.cons (.lit 7) (.cons (.lit 9) .nil)))
     (.assign (.pair2 (.var (.there .here)) (.lit 0) (.lit 2)) v0 (.atom v1))
-example : pair2Write.memOk = true := by decide
-#guard memRun costModel2 oracle0 pair2Write (.cons #v[1, 2, 3] .nil) 2000 =
-    memCore costModel2 oracle0 pair2Write (.cons #v[1, 2, 3] .nil)
+example : pair2Write.memOk = false := by decide
 
 /-- An atom in a slot or a literal is stored straight at its place, the second field of
 element 1, whose offset is the displacement of the store:

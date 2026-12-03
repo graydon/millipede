@@ -294,21 +294,21 @@ def refITwo (a : List UInt64) : UInt64 :=
     (setR st.1 i v, W (st.2 + v))) (la, 0)
   UInt64.ofNat (W (hashR 7 la * 3 + hashR 7 lb + r + y % 9))
 
-/-! ## Swaps through a pair borrow inside loops -/
+/-! ## Swaps through two references inside loops -/
 
-mp def ppOrder (r : &mut (UInt64 × UInt64)) : UInt64 := do
-  if r.snd < r.fst then
-    let t := r.fst
-    r.fst := r.snd
-    r.snd := t
+mp def ppOrder (p : &mut UInt64) (q : &mut UInt64) : UInt64 := do
+  if q < p then
+    let t := p
+    p := q
+    q := t
     1
   else 0
 
-/-- A bubble pass whose compare-and-swap takes the pair `(a[i], a[i+1])` by `&mut`. -/
+/-- A bubble pass whose compare-and-swap takes `a[i]` and `a[i+1]` as two references. -/
 mp def ipPass (a : &mut Arr UInt64 8) : UInt64 := do
   let mut n := 0
   for i in (0 : UInt64)...<7 do
-    n := n +% ppOrder (&mut (a[i.toUsize], a[(i +% 1).toUsize]))
+    n := n +% (let (p, q) := &mut (a[i.toUsize], a[(i +% 1).toUsize]); ppOrder (&mut p) (&mut q))
   n
 
 mp def iPairPass (x y : UInt64) : UInt64 := do
@@ -323,13 +323,13 @@ def refIPairPass (a : List UInt64) : UInt64 :=
   let (l, n2) := passR l
   UInt64.ofNat (W (hashR 7 l * 5 + n1 * 3 + n2))
 
-/-- Swap `a[i]` with `a[7 - i]` for each `i` below `min 4 (x % 5)`, through a pair borrow in the
+/-- Swap `a[i]` with `a[7 - i]` for each `i` below `min 4 (x % 5)`, through two references in the
 caller's loop. -/
 mp def iPairRev (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   for i in (0 : UInt64)...<4 do
     if i ≥ x % 5 then break
-    let _ := ppSwap (&mut (a[i.toUsize], a[(7 -% i).toUsize]))
+    let _ := (let (p, q) := &mut (a[i.toUsize], a[(7 -% i).toUsize]); ppSwap2 (&mut p) (&mut q))
   hash8 a
 
 def refIPairRev (a : List UInt64) : UInt64 :=
@@ -426,42 +426,11 @@ def iRoot : TestFn :=
 /-! ## Programs that `compile` refuses
 
 `mp def` accepts each of the following and gives it a meaning, which the reference states, but
-`compile` refuses it with an error. They copy a pair reference whole or pass it on whole, pass a
-`&mut` argument through a `Slots` cell behind an array element after another argument on the
+`compile` refuses it with an error. They pass a `&mut` argument through a `Slots` cell behind an array element after another argument on the
 same root, and re-borrow a view or read it whole. A callee that receives a view whole by `&mut`
 and writes it through a `&mut s[k]` argument, as `iViewCellArg` does, is accepted.
 
 doc/open-claims.md lists these refusals. -/
-
-mp def rPairCopy (x y : UInt64) : UInt64 := do
-  let mut a := mkArr x y
-  let i := x % 8
-  let j := (x +% 1) % 8
-  let s := (do let r := &mut (a[i.toUsize], a[j.toUsize]); let c := r; c.fst *% 3 +% c.snd)
-  s +% hash8 a
-
-def refRPairCopy (a : List UInt64) : UInt64 :=
-  let (x, y) := toNat2 a
-  let l := arrR x y
-  UInt64.ofNat (W (W (l[x % 8]! * 3 + l[W (x + 1) % 8]!) + hashR 7 l))
-
-mp def rpInner (r : &mut (UInt64 × UInt64)) : Unit := do
-  r.fst := r.fst +% 1
-  ()
-
-mp def rpOuter (r : &mut (UInt64 × UInt64)) : Unit :=
-  rpInner (&mut r)
-
-mp def rPairPass (x y : UInt64) : UInt64 := do
-  let mut a := mkArr x y
-  let i := x % 8
-  let j := (x +% 1) % 8
-  let _ := rpOuter (&mut (a[i.toUsize], a[j.toUsize]))
-  hash8 a
-
-def refRPairPass (a : List UInt64) : UInt64 :=
-  let (x, y) := toNat2 a
-  UInt64.ofNat (hashR 7 (setR (arrR x y) (x % 8) (W ((arrR x y)[x % 8]! + 1))))
 
 structure DOuter where
   xs : Vector DArena 2
@@ -543,9 +512,7 @@ def inPlaceFuncs : List TestFn :=
 
 /-- The functions that `compile` must refuse with an error. -/
 def refusedInPlaceFuncs : List TestFn :=
-  [tfm2 "rPairCopy" rPairCopy.exp (fun a => (rPairCopy a[0]! a[1]!).run) refRPairCopy,
-   tfm2 "rPairPass" rPairPass.exp (fun a => (rPairPass a[0]! a[1]!).run) refRPairPass,
-   tfm2 "rDeepSlots" rDeepSlots.exp (fun a => (rDeepSlots a[0]! a[1]!).run) refRDeepSlots,
+  [tfm2 "rDeepSlots" rDeepSlots.exp (fun a => (rDeepSlots a[0]! a[1]!).run) refRDeepSlots,
    tfm2 "rViewReborrow" rViewReborrow.exp (fun a => (rViewReborrow a[0]! a[1]!).run)
      refRViewReborrow,
    tfm2 "rViewCopy" rViewCopy.exp (fun a => (rViewCopy a[0]! a[1]!).run) refRViewCopy]

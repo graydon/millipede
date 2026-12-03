@@ -29,7 +29,7 @@ The mutants act on three of the intermediate programs:
   move of its address into a scratch slot before the call. `copy-arg` drops the caller's copy of
   an argument passed by value into its temporary, so the callee reads stale bytes; `aliasFor`
   names `pValArg` of `PairFuncs.lean`. `copy-loop-carried` copies the target of every store through the address register in a
-  loop body, and `ptr-pair-alias` makes the second address of a pair reference equal the first.
+  loop body, and `ptr-pair-alias` makes the second address of a two-place borrow equal the first.
   Such a bug shows only when the caller reads the lender afterwards, so `aliasFor` lists the
   harnesses that must fail for each.
 * The slot mutants break variables that live in frame slots. They read from the next slot, drop
@@ -299,7 +299,7 @@ def aliasFor : Mutant → List String
   | .copyBorrow => ["alBElem", "alBField", "alBWhole", "alBNest", "pBorrowFields", "alSBorrow",
       "alSTwo", "sSub", "svRev"]
   | .copyRef => ["alRElem", "alRStruct", "alRTwo", "alAThenRef", "sScalar", "rPassWhole", "sPassMut",
-      "lPt", "pSwapArg", "pBumpArg", "pBorrowFields", "iStruct", "iFindRep", "iSubSlice", "iTwo",
+      "lPt", "pSwapArg", "pBumpArg", "iStruct", "iFindRep", "iSubSlice", "iTwo",
       "iPairPass", "iPairRev", "iSlotLoop", "iRoot", "svSort", "svRev", "iViewCellArg", "alAFill",
       "alAScalar", "sFill", "sRev", "sCopy", "lFill", "lRev", "lPrefix", "lCopy", "lFind",
       "iLibFill", "iLibRev", "iLibCopy", "iBubble", "iRot"]
@@ -307,8 +307,9 @@ def aliasFor : Mutant → List String
   | .copyLoopCarried => ["lFill", "lRev", "lPrefix", "lCopy", "lFind", "lPt", "iLibFill", "iLibRev",
       "iLibCopy", "iBubble", "iStruct", "iFindRep", "iRot", "iSubSlice", "iTwo", "iPairPass",
       "iPairRev", "iSlotLoop", "iRoot"]
-  | .ptrPairAlias => ["pSwapArg", "pBumpArg", "pSumArg", "pBorrowFields", "pBorrowShr",
-      "iPairPass", "iPairRev", "svSort", "svRev"]
+  -- the shared form `&(a[i], a[j])` of `pSumArg` and `pBorrowShr` is two one-place borrows
+  | .ptrPairAlias => ["pSwapArg", "pBumpArg", "pBorrowFields", "iPairPass", "iPairRev", "svSort",
+      "svRev"]
   | .copyArg => ["pValArg"]
   | .loopFillShort => ["bFill"]
   | .loopCopyShort => ["bCopy"]
@@ -627,7 +628,7 @@ def Mutant.flat (m : Mutant) (D : Nat) (s : Flat.Stmt) : Flat.Stmt :=
       | .load w x (.slot a) off =>
         if isVarSlot x && a == Flat.RA then .load .w8 x (.slot a) off else .load w x (.slot a) off
       | s => s) s
-  -- the second address of a pair reference is stored as the first, so the pair's elements alias
+  -- the second address of a two-place borrow is stored as the first, so the two references alias
   | .ptrPairAlias => mapFlat (fun
       | .store .w64 (.slot a) off (.slot b) =>
         if a = Flat.BP ∧ b = Flat.RB then .store .w64 (.slot a) off (.slot Flat.RA)

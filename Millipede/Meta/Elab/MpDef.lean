@@ -248,19 +248,17 @@ def addSafeSimp (declName : Name) (expC : Expr) (req? : Option Expr)
       addThm (declName ++ `Safe') (← mkForallFVars #[oracle, env, w, hw] body)
         (← mkLambdaFVars #[oracle, env, w, hw] (safeOf oracle env w hw (mkConst ``True.intro)))
 
-/-- The pair borrows `(a[i], a[j])` and `a.pair i j` in `stx`, as source text. -/
+/-- The two-place borrows `(a[i], a[j])` in `stx`, as source text. -/
 partial def pairBorrows (stx : Syntax) : Array String :=
   let isElem (z : Syntax) : Bool := match z with
     | `($_[$_]) | `($_[$_]!) => true
     | _ => false
   let here : Array String := match stx with
     | `(($x, $y)) => if isElem x && isElem y then #[stx.prettyPrint.pretty] else #[]
-    | `($f:ident $_ $_) =>
-      if f.getId.components.getLast? == some `pair then #[stx.prettyPrint.pretty] else #[]
     | _ => #[]
   here ++ stx.getArgs.flatMap pairBorrows
 
-/-- A hint after obligations left unproved in a function with pair borrows, whose obligations
+/-- A hint after obligations left unproved in a function with two-place borrows, whose obligations
 include that the two indices differ. A goal `False` is what is left of that obligation when the
 indices may be equal. -/
 def pairHint (stx : Syntax) (left : String) : String :=
@@ -268,7 +266,7 @@ def pairHint (stx : Syntax) (left : String) : String :=
   let target := (left.splitOn "⊢ ").getLast!
   if pairs.isEmpty || !((target.splitOn "False").length > 1 || (target.splitOn "≠").length > 1)
   then ""
-  else s!"\nhint: the pair borrow {", ".intercalate (pairs.toList.map (s!"`{·}`"))} takes two \
+  else s!"\nhint: the borrow {", ".intercalate (pairs.toList.map (s!"`{·}`"))} takes two \
     cells of one array, so its obligations include that the two indices differ; a goal `False` \
     here usually means that they may be equal. State it in `requires` (as `i ≠ j`) or test it \
     before the borrow"

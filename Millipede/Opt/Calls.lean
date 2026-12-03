@@ -60,6 +60,7 @@ def Exp.mapCalls (g : BodyMap) : {varTypes : List Ty} → {t : Ty} → Exp [] va
   | _, _, .take (dflt := _) p i k => .take p i (k.mapCalls g)
   | _, _, .borrowShr p b k => .borrowShr p (b.mapCalls g) (k.mapCalls g)
   | _, _, .borrowMut p b k => .borrowMut p (b.mapCalls g) (k.mapCalls g)
+  | _, _, .borrowMut2 p b k => .borrowMut2 p (b.mapCalls g) (k.mapCalls g)
   | _, _, .callRefB n req b args k => .callRefB n req (g b) args (k.mapCalls g)
   | _, _, .guard g' => .guard g'
   | _, _, .loop n cs init c b k => .loop n cs init (c.mapCalls g) (b.mapCalls g) (k.mapCalls g)
@@ -84,6 +85,7 @@ def Exp.buNC (f : TermMap) : {varTypes : List Ty} → {t : Ty} → Exp [] varTyp
   | _, _, .take (dflt := _) p i k => f (.take p i (k.buNC f))
   | _, _, .borrowShr p b k => f (.borrowShr p (b.buNC f) (k.buNC f))
   | _, _, .borrowMut p b k => f (.borrowMut p (b.buNC f) (k.buNC f))
+  | _, _, .borrowMut2 p b k => f (.borrowMut2 p (b.buNC f) (k.buNC f))
   | _, _, .callRefB n req b args k => f (.callRefB n req b args (k.buNC f))
   | _, _, .guard g => f (.guard g)
   | _, _, .loop n cs init c b k => f (.loop n cs init (c.buNC f) (b.buNC f) (k.buNC f))
@@ -143,7 +145,7 @@ theorem Exp.bu_eq_of (R Rn : TermMap) (P : FnDef → Prop) (hRn : KeepsCalls Rn)
     · exact he _ (.inl rfl)
     · exact he f (.inr (Exp.calls_buNC hRn k f hf))
   | let_ _ _ ih₁ ih₂ | ite _ _ _ ih₁ ih₂ | match_ _ _ _ ih₁ ih₂ | case _ _ _ _ ih₁ ih₂
-  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ =>
+  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ | borrowMut2 _ _ _ ih₁ ih₂ =>
     simp only [Exp.calls, List.mem_append] at he
     simp only [Exp.bu, Exp.buNC]
     rw [ih₁ fun f hf => he f (.inl hf), ih₂ fun f hf => he f (.inr hf)]

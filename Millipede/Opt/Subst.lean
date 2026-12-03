@@ -228,6 +228,8 @@ def _root_.Millipede.Exp.subst {fnSigs : List FSig} : {varTypes scopeTypes : Lis
     do some (.borrowShr (← p.subst substMap) (← body.subst (substMap.lift t)) (← k.subst (substMap.lift u)))
   | _, _, _, substMap, .borrowMut (t := t) (u := u) p body k =>
     do some (.borrowMut (← p.subst substMap) (← body.subst (substMap.lift t)) (← k.subst (substMap.lift u)))
+  | _, _, _, substMap, .borrowMut2 (t := t) (u := u) p body k =>
+    do some (.borrowMut2 (← p.subst substMap) (← body.subst ((substMap.lift t).lift t)) (← k.subst (substMap.lift u)))
   | _, _, _, substMap, .callRefB (r := r) name req body args k =>
     do some (.callRefB name req body (← args.subst substMap) (← k.subst (substMap.lift r)))
   | _, _, _, substMap, .guard g => do some (.guard (← g.subst substMap))
@@ -427,6 +429,10 @@ theorem _root_.Millipede.Exp.subst_denote {fnSigs : List FSig} {calleeSems : FEn
     obtain ⟨p, hp, a, ha, b, hb, rfl⟩ := h
     simp only [Exp.denote, Place.subst_get hp hr, ih₁ _ _ (hσ.lift _) ha _ _ (hr.lift _)]
     exact ih₂ _ _ (hσ.lift _) hb _ _ (Sub.Rel.lift (Place.subst_set hσ hp hr _) _) _
+  case borrowMut2 ih₁ ih₂ =>
+    obtain ⟨p, hp, a, ha, b, hb, rfl⟩ := h
+    simp only [Exp.denote, Place.subst_get hp hr, ih₁ _ _ (Sub.Inj.lift (hσ.lift _) _) ha _ _ (Sub.Rel.lift (hr.lift _) _)]
+    exact ih₂ _ _ (hσ.lift _) hb _ _ (Sub.Rel.lift (Place.subst_set hσ hp hr _) _) _
   case callRefB ih₁ ih₂ =>
     obtain ⟨a, ha, b, hb, rfl⟩ := h
     simp only [Exp.denote, RArgs.subst_denote ha hr]
@@ -520,6 +526,12 @@ theorem _root_.Millipede.Exp.subst_safe {fnSigs : List FSig} {calleeSems : FEnv 
     simp only [Exp.safe, Place.subst_get hp hr,
       Exp.subst_denote oracle body₀ _ _ (hσ.lift _) ha _ _ (hr.lift _)] at hs ⊢
     exact ⟨(Place.subst_ok hp hr).2 hs.1, ih₁ _ _ (hσ.lift _) ha _ _ (hr.lift _) _ hs.2.1,
+      ih₂ _ _ (hσ.lift _) hb _ _ (Sub.Rel.lift (Place.subst_set hσ hp hr _) _) _ hs.2.2⟩
+  case borrowMut2 body₀ _ ih₁ ih₂ =>
+    obtain ⟨p, hp, a, ha, b, hb, rfl⟩ := h
+    simp only [Exp.safe, Place.subst_get hp hr,
+      Exp.subst_denote oracle body₀ _ _ (Sub.Inj.lift (hσ.lift _) _) ha _ _ (Sub.Rel.lift (hr.lift _) _)] at hs ⊢
+    exact ⟨(Place.subst_ok hp hr).2 hs.1, ih₁ _ _ (Sub.Inj.lift (hσ.lift _) _) ha _ _ (Sub.Rel.lift (hr.lift _) _) _ hs.2.1,
       ih₂ _ _ (hσ.lift _) hb _ _ (Sub.Rel.lift (Place.subst_set hσ hp hr _) _) _ hs.2.2⟩
   case callRefB ih₁ ih₂ =>
     obtain ⟨a, ha, b, hb, rfl⟩ := h

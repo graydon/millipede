@@ -8,20 +8,20 @@ meta import Millipede.Top.Sound
 @[expose] public section
 
 /-!
-# References to a pair of array elements
+# Two references to two elements of one array
 
-`&mut (a[i.toUsize], a[j.toUsize])` or `&(a[i.toUsize], a[j.toUsize])`, also written `a.pair i j`,
-is a reference to two elements of one array at once, with the obligation `i ≠ j`. `compile` lowers
-it as two addresses, so the reference's fields `r.fst` and `r.snd` are the elements themselves, read
-and written in place, and the whole array is lent while the borrow lives. This holds for scoped
-borrows and for reference arguments, where a callee with a parameter `r : &mut (T × T)` gets the two
-addresses.
+`let (x, y) := &mut (a[i], a[j])` binds two references, one to each of two elements of one array
+or slice, for the rest of the block, with the obligation that `i` and `j` are in range and differ.
+Each reference is used like any `&mut`: it is read, assigned and passed to a callee, and when the
+block ends the two final values are written back to `a[i]` and `a[j]`. The shared form
+`let (x, y) := &(a[i], a[j])` is two nested shared borrows, so it needs no obligation that the
+indices differ.
 
-This suite has a callee that swaps the pair it gets, a callee that updates fields of a pair of
-structs and a shared pair. Their obligations are discharged by `mp def`, they run to the expected
-values and `compile` accepts them, and a reactor whose step swaps two elements of its root
-through a callee compiles. A pair reference used other than through its fields, copied whole or
-carried whole by a loop, would live at two addresses, so `compile` refuses it.
+This suite swaps two elements through two references, discharges the disjointness obligation from
+`requires` and from an `if i != j` guard, updates two cells of a table of structs, passes the two
+references to a callee, reads a shared pair, and swaps two elements of a reactor's root. It also
+checks that a borrow of one element twice and the old whole-pair reference are refused, and that
+the functions and the reactor compile.
 -/
 
 namespace Millipede.Tests.PairRef
@@ -30,65 +30,88 @@ open Millipede
 
 def oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
 
-/-- Swaps the two components of the pair it gets by `&mut`. -/
-mp def swapPair (r : &mut (UInt64 × UInt64)) : Unit := do
-  let t := r.fst
-  r.fst := r.snd
-  r.snd := t
+/-- Swaps two elements of an array through two references. -/
+mp def swapAt (a0 : Arr UInt64 4) (i j : UInt64)
+    requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
+  let mut a := a0
+  let _ := (do
+    let (x, y) := &mut (a[i.toUsize], a[j.toUsize])
+    let t := x
+    x := y
+    y := t
+    ())
+  a
+
+example : (swapAt #v[1, 2, 3, 4] 0 3).run.1 = #v[4, 2, 3, 1] := by decide
+example : (swapAt #v[1, 2, 3, 4] 2 1).run.1 = #v[1, 3, 2, 4] := by decide
+
+/-- Adds one element to another when their indices differ. The guard `i != j` discharges the
+obligation that the two references are disjoint. -/
+mp def addInto (a0 : Arr UInt64 8) (i j : UInt64) requires i < 8 ∧ j < 8 : Arr UInt64 8 := do
+  let mut a := a0
+  if i != j then
+    let _ := (do
+      let (x, y) := &mut (a[i.toUsize], a[j.toUsize])
+      x := x +% y
+      ())
+  a
+
+example : (addInto #v[1, 2, 3, 4, 5, 6, 7, 8] 1 6).run.1 = #v[1, 9, 3, 4, 5, 6, 7, 8] := by decide
+example : (addInto #v[1, 2, 3, 4, 5, 6, 7, 8] 5 5).run.1 = #v[1, 2, 3, 4, 5, 6, 7, 8] := by decide
+
+/-- A callee with two `&mut` parameters, given the two references. -/
+mp def swap (a : &mut UInt64) (b : &mut UInt64) : Unit := do
+  let t := a
+  a := b
+  b := t
   ()
 
-/-- Swaps two elements of an array through a callee that takes the pair
-`&mut (a[i.toUsize], a[j.toUsize])`. -/
 mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
     requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
-  let _ := swapPair (&mut (a[i.toUsize], a[j.toUsize]))
+  let _ := (do
+    let (x, y) := &mut (a[i.toUsize], a[j.toUsize])
+    swap (&mut x) (&mut y))
   a
 
-example : (swapVia #v[1, 2, 3, 4] 0 3).run.1 = #v[4, 2, 3, 1] := by decide
-example : (swapVia #v[1, 2, 3, 4] 2 1).run.1 = #v[1, 3, 2, 4] := by decide
-example : swapVia.exp.memOk = true := by decide
+example : (swapVia #v[1, 2, 3, 4] 1 3).run.1 = #v[1, 4, 3, 2] := by decide
 
 structure Cell where
   v : UInt64
   n : UInt64
 deriving Data, DecidableEq, Repr, Inhabited
 
-/-- Updates two cells of a table at once, writing the pair's components, which are structs,
-field by field. -/
-mp def bumpBoth (r : &mut (Cell × Cell)) (d : UInt64) : UInt64 := do
-  r.fst.v := r.fst.v +% d
-  r.snd.n := r.snd.n +% 1
-  r.fst.n := r.snd.v
-  r.fst.v +% r.snd.n
-
-mp def bumpVia (t0 : Arr Cell 3) (i j : UInt64)
+/-- Updates two cells of a table at once, reading and writing fields through both references. -/
+mp def bumpBoth (t0 : Arr Cell 3) (i j : UInt64) (d : UInt64)
     requires i < 3 ∧ j < 3 ∧ i ≠ j : Arr Cell 3 := do
   let mut t := t0
-  let _ := bumpBoth (&mut (t[i.toUsize], t[j.toUsize])) 10
+  let _ := (do
+    let (x, y) := &mut (t[i.toUsize], t[j.toUsize])
+    x.v := x.v +% d
+    y.n := y.n +% 1
+    x.n := y.v
+    ())
   t
 
-example : (bumpVia #v[⟨1, 2⟩, ⟨3, 4⟩, ⟨5, 6⟩] 2 0).run.1 = #v[⟨1, 3⟩, ⟨3, 4⟩, ⟨15, 1⟩] := by
-  decide
-example : bumpVia.exp.memOk = true := by decide
+example : (bumpBoth #v[⟨1, 2⟩, ⟨3, 4⟩, ⟨5, 6⟩] 2 0 10).run.1 =
+    #v[⟨1, 3⟩, ⟨3, 4⟩, ⟨15, 1⟩] := by decide
 
-/-- A shared pair, read through its fields, and a shared pair argument. -/
-mp def sumPair (r : &(UInt64 × UInt64)) : UInt64 := r.fst *% 10 +% r.snd
+/-- A shared pair, two nested shared borrows, which may be of one element twice. -/
+mp def readPair (a : Arr UInt64 4) (i : UInt64) requires i < 4 : UInt64 :=
+  let s := (let (x, y) := &(a[i.toUsize], a[3]); x *% 10 +% y)
+  let u := (let (x, y) := &(a[i.toUsize], a[i.toUsize]); x +% y)
+  s +% u
 
-mp def readPairs (a : Arr UInt64 4) : UInt64 :=
-  let s := (let r := &(a[0], a[3]); r.fst +% r.snd)
-  s +% sumPair (&(a[2], a[1]))
-
-example : (readPairs #v[1, 2, 3, 4]).run = 5 + 32 := by decide
-example : readPairs.exp.memOk = true := by decide
+example : (readPair #v[1, 2, 3, 4] 1).run.1 = 24 + 4 := by decide
+example : (readPair #v[1, 2, 3, 4] 3).run.1 = 44 + 8 := by decide
 
 /-! ## A reactor swapping two elements of its root -/
 
 mp def rootInit : Arr UInt64 4 := #v[1, 2, 3, 4]
 
 mp def rootStep (r : &mut Arr UInt64 4) : Unit :=
-  let _ := swapPair (&mut (r[0], r[3]))
-  let _ := swapPair (&mut (r[1], r[2]))
+  let _ := (let (x, y) := &mut (r[0], r[3]); swap (&mut x) (&mut y))
+  let _ := (let (x, y) := &mut (r[1], r[2]); swap (&mut x) (&mut y))
   ()
 
 mp program swapProg (root : Arr UInt64 4) init rootInit step rootStep
@@ -96,31 +119,37 @@ mp program swapProg (root : Arr UInt64 4) init rootInit step rootStep
 #guard (swapProg.run oracle0 1).root.toList == [4, 3, 2, 1]
 #guard (swapProg.run oracle0 2).root.toList == [1, 2, 3, 4]
 example : swapProg.Safe := swapProg.safe
-#guard (compile swapProg x64Linux).toBool
 
-/-! ## What stays refused -/
+/-! ## What is refused -/
 
-/-- A pair reference copied whole. The checker and the value semantics accept it, and `compile`
-refuses it because it lives at two addresses. -/
-mp def copyWhole (a0 : Arr UInt64 4) : UInt64 := do
+-- One element borrowed twice leaves the obligation that the indices differ as `False`, which
+-- `mp def` reports with a hint.
+/--
+info: the obligations of `overlap` were not discharged automatically; prove them with `mp prove overlap.safe := …` (the goal is `overlap.SafeGoal`); left:
+⊢ False
+hint: the borrow `(a[0], a[0])` takes two cells of one array, so its obligations include that the two indices differ; a goal `False` here usually means that they may be equal. State it in `requires` (as `i ≠ j`) or test it before the borrow
+-/
+#guard_msgs in
+mp def overlap (a0 : Arr UInt64 4) : Arr UInt64 4 := do
   let mut a := a0
-  let s := (do let r := &mut (a[0], a[1]); let c := r; c.fst +% c.snd)
-  s
-
-example : (copyWhole #v[1, 2, 3, 4]).run = 3 := by decide
-example : copyWhole.exp.memOk = false := by decide
-
-/-- A loop that writes a field of a pair borrow, which would carry the reference whole, is
-refused. -/
-mp def loopField (a0 : Arr UInt64 4) : Arr UInt64 4 := do
-  let mut a := a0
-  let _ := (do
-    let r := &mut (a[0], a[1])
-    for k in (0 : UInt64)...<3 do
-      r.fst := r.fst +% k)
+  let _ := (do let (x, y) := &mut (a[0], a[0]); x := y; ())
   a
 
-example : (loopField #v[1, 2, 3, 4]).run = #v[4, 2, 3, 4] := by decide
-example : loopField.exp.memOk = false := by decide
+-- Two elements are not borrowed as one reference.
+/--
+error: two elements are borrowed as two references, `let (r₁, r₂) := &mut (a[0], a[1])`
+-/
+#guard_msgs in
+mp def whole (a0 : Arr UInt64 4) : Arr UInt64 4 := do
+  let mut a := a0
+  let _ := (do let r := &mut (a[0], a[1]); ())
+  a
+
+/-! ## Lowering -/
+
+#guard (compile swapProg x64Linux).toBool
+example : swapAt.exp.memOk = true := by decide
+example : addInto.exp.memOk = true := by decide
+example : bumpBoth.exp.memOk = true := by decide
 
 end Millipede.Tests.PairRef

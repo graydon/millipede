@@ -289,7 +289,7 @@ def safeUnfoldLemmas : List Name :=
   [``Exp.safe, ``Exp.safeWf, ``Exp.denote, ``Place.ok, ``Place.get, ``Place.set, ``Atom.denote, ``Env.get_here,
    ``Env.get_there, ``Env.set_here, ``Env.set_there, ``Args.denote, ``RArgs.ok, ``RArgs.denote,
    ``RArgs.writeBack, ``EArgs.ok, ``EArgs.fill, ``ExtSig.call, ``EArgs.outCaps, ``Guard.denote,
-   ``Place.check, ``Prim.ok, ``vrange, ``Ctor.pairMk_build, ``vview_isFull,
+   ``Place.check, ``Prim.ok, ``vrange, ``Ctor.pairMk_build, ``Ctor.pair2Mk_build, ``vview_isFull,
    ``Slots.isFull_setCell, ``sview_isFull, ``sunview_isFull, ``Carry.get, ``Carry.set,
    ``Flat.tupBuild_cons, ``Flat.tupBuild_nil, ``Ctor.tupMk, ``true_and, ``and_true,
    ``imp_self_and, ``imp_self, ``and_imp] ++

@@ -224,6 +224,7 @@ def Exp.replCalls (gc : CallMap) (gr : RefMap) : {varTypes : List Ty} → {t : T
   | _, _, .take (dflt := _) p i k => .take p i (k.replCalls gc gr)
   | _, _, .borrowShr p b k => .borrowShr p (b.replCalls gc gr) (k.replCalls gc gr)
   | _, _, .borrowMut p b k => .borrowMut p (b.replCalls gc gr) (k.replCalls gc gr)
+  | _, _, .borrowMut2 p b k => .borrowMut2 p (b.replCalls gc gr) (k.replCalls gc gr)
   | _, _, .callRefB n req b args k => gr n req b args (k.replCalls gc gr)
   | _, _, .guard g => .guard g
   | _, _, .loop n cs init c b k =>
@@ -271,6 +272,13 @@ def Built.borrowMut {T : FnTable} {varTypes : List Ty} {t u v : Ty} (p : Place v
     {b : Exp [] (t :: varTypes) (.pair u t)} {k : Exp [] (u :: varTypes) v} (a : Built T b) (c : Built T k) :
     Built T (.borrowMut p b k) :=
   ⟨(.borrowMut p a.1.1 c.1.1, a.1.2 && c.1.2), by rw [a.2.1, c.2.1], fun hk => by
+    simp only [Bool.and_eq_true] at hk; exact Exp.InT.two rfl (a.2.2 hk.1) (c.2.2 hk.2)⟩
+
+/-- `Built.borrowMut` for a borrow of the two components of a pair place. -/
+def Built.borrowMut2 {T : FnTable} {varTypes : List Ty} {t u v : Ty} (p : Place varTypes (.pair t t))
+    {b : Exp [] (t :: t :: varTypes) (.pair u (.pair t t))} {k : Exp [] (u :: varTypes) v} (a : Built T b)
+    (c : Built T k) : Built T (.borrowMut2 p b k) :=
+  ⟨(.borrowMut2 p a.1.1 c.1.1, a.1.2 && c.1.2), by rw [a.2.1, c.2.1], fun hk => by
     simp only [Bool.and_eq_true] at hk; exact Exp.InT.two rfl (a.2.2 hk.1) (c.2.2 hk.2)⟩
 
 section
@@ -332,6 +340,9 @@ def Exp.replCallsM : {varTypes : List Ty} → {t : Ty} → (e : Exp [] varTypes 
       simp only [Bool.and_eq_true] at hk; exact Exp.InT.two rfl (a.2.2 hk.1) (b.2.2 hk.2)⟩
   | _, _, .borrowMut p body k, h =>
     Built.borrowMut p (body.replCallsM (fun f hf => h f (List.mem_append_left _ hf)))
+      (k.replCallsM (fun f hf => h f (List.mem_append_right _ hf)))
+  | _, _, .borrowMut2 p body k, h =>
+    Built.borrowMut2 p (body.replCallsM (fun f hf => h f (List.mem_append_left _ hf)))
       (k.replCallsM (fun f hf => h f (List.mem_append_right _ hf)))
   | _, _, .callRefB n req body args k, h =>
     hr n req body args (h _ (List.mem_cons_self ..))

@@ -85,6 +85,7 @@ def _root_.Millipede.Exp.certified : {varTypes : List Ty} → {t : Ty} → Exp [
   | _, _, .take (dflt := _) p _ k => p.certified && k.certified
   | _, _, .borrowShr p body k => p.certified && body.certified && k.certified
   | _, _, .borrowMut p body k => p.certified && body.certified && k.certified
+  | _, _, .borrowMut2 p body k => p.certified && body.certified && k.certified
   | _, _, .callRefB _ _ body args k => args.certified && body.certified && k.certified
   | _, _, .guard g =>
     match g with
@@ -162,7 +163,7 @@ theorem _root_.Millipede.Exp.lawful_of_certified {varTypes : List Ty} {t : Ty} (
   | case _ sp _ _ ihP ihQ =>
     simp only [Exp.certified, Bool.and_eq_true] at h
     exact ⟨sp.lawful_of_law h.1.1, ihP h.1.2, ihQ h.2⟩
-  | borrowShr p _ _ ihb ihk | borrowMut p _ _ ihb ihk =>
+  | borrowShr p _ _ ihb ihk | borrowMut p _ _ ihb ihk | borrowMut2 p _ _ ihb ihk =>
     simp only [Exp.certified, Bool.and_eq_true] at h
     exact ⟨p.lawful_of_certified h.1.1, ihb h.1.2, ihk h.2⟩
   | callRefB _ _ _ args _ ihb ihk =>

@@ -189,6 +189,7 @@ def Exp.sbt : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT
   | _, _, .take (dflt := _) _ _ k => .node [k.slotBind] [k.sbt]
   | _, _, .borrowShr _ body k => .node [] [body.sbt, k.sbt]
   | _, _, .borrowMut _ body k => .node [] [body.sbt, k.sbt]
+  | _, _, .borrowMut2 _ body k => .node [] [body.sbt, k.sbt]
   | _, _, .callRefB _ _ _ _ k => .node [] [k.sbt]
   | _, _, .loop _ _ _ c body k => .node [] [c.sbt, body.sbt, k.sbt]
   | _, _, _ => .node [] []
@@ -291,6 +292,11 @@ def Exp.sbGo : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat �
     let rb := SF.scope (body.sbGo (d + 1) (d + 1) (borrowTl u t)) acc
     let rk := SF.scope (k.sbGo (d + 1) rd rt.up) rb.1
     (rk.1, .node [] [rb.2.1, rk.2.1])
+  | _, _, .borrowMut2 (t := t) (u := u) p body k, d, rd, rt, acc =>
+    let acc := SF.upd d rd rt (fun i _ => ⟨p.root != i, p.VSafe i, false⟩) p.vars acc
+    let rb := SF.scope2 (body.sbGo (d + 2) (d + 2) (borrowTl2 u t)) acc
+    let rk := SF.scope (k.sbGo (d + 1) rd rt.up) rb.1
+    (rk.1, .node [] [rb.2, rk.2.1])
   | _, _, .callRefB (r := r) _ _ body args k, d, rd, rt, acc =>
     let acc := SF.upd d rd rt (fun i _ => ⟨args.noAddr i,
       args.VSafe i (fun j => body.VSafe j (.split r.size (args.comps r)))
@@ -617,6 +623,16 @@ theorem Exp.sbGo_spec : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t
     have s₀ := (U acc hs).1
     have s₁ := (hb _ s₀).1
     simp only [Exp.sbGo, Exp.sbt, ab _ s₀, (ak _ s₁).1]
+  | @borrowMut2 varTypes t u v p body k ihb ihk =>
+    intro rd rt hrd
+    obtain ⟨hb, ab⟩ := Exp.SBSpec.reset2 (borrowTl2 u t) ihb
+    obtain ⟨hk, ak⟩ := Exp.SBSpec.up hrd ihk
+    have U := SF.Spec.upd (d := varTypes.length) rd rt (loc := fun i _ =>
+      ⟨p.root != i, p.VSafe i, false⟩) (vs := p.vars) (by sf_one)
+    refine ⟨((U.comp hb).comp hk).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
+    have s₀ := (U acc hs).1
+    have s₁ := (hb _ s₀).1
+    simp only [Exp.sbGo, Exp.sbt, ab _ s₀, (ak _ s₁).1]
   | @callRefB varTypes ps os r u n req body args k _ ihk =>
     intro rd rt hrd
     obtain ⟨hk, ak⟩ := Exp.SBSpec.up hrd ihk
@@ -670,6 +686,7 @@ def Exp.slotNeedA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → 
     if an.b 0 then k.slotNeedA (an.c 0) + t.slotN else k.slotNeedA (an.c 0)
   | _, _, .borrowShr _ body k, an => max (body.slotNeedA (an.c 0)) (k.slotNeedA (an.c 1))
   | _, _, .borrowMut _ body k, an => max (body.slotNeedA (an.c 0)) (k.slotNeedA (an.c 1))
+  | _, _, .borrowMut2 _ body k, an => max (body.slotNeedA (an.c 0)) (k.slotNeedA (an.c 1))
   | _, _, .callRefB _ _ _ _ k, an => k.slotNeedA (an.c 0)
   | _, _, .loop (s := s) _ _ _ c body k, an =>
     let A := if Exp.accSlot c body k then s.slotN else 0
@@ -865,22 +882,25 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
         (memArm (an.b 0) t (FR + sρ) RA 0 n fun l => lowerMA k (an.c 0) tm.up ⟨l :: locs, n + t.size, d⟩ (Loc.nw (l) + sρ))))
   | _, _, .borrowShr (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
     .seq (.tick (.ref p.depth)) (.seq (borrowSet p locs n)
-      (.seq (lowerMA body (an.c 0) .none ⟨p.bindLoc locs n :: locs, n + p.slotW + u.size, n + p.slotW⟩ (Loc.nw (p.bindLoc locs n) + sρ))
-        (lowerMA k (an.c 1) tm.up ⟨.own (n + p.slotW) :: locs, n + p.slotW + u.size, d⟩ (Loc.nw (.own (n + p.slotW)) + sρ))))
+      (.seq (lowerMA body (an.c 0) .none ⟨p.bindLoc locs n :: locs, n + 8 + u.size, n + 8⟩ (Loc.nw (p.bindLoc locs n) + sρ))
+        (lowerMA k (an.c 1) tm.up ⟨.own (n + 8) :: locs, n + 8 + u.size, d⟩ (Loc.nw (.own (n + 8)) + sρ))))
   | _, _, .borrowMut (t := t) (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
     .seq (.tick (.ref p.depth)) (.seq (borrowSet p locs n)
-      (.seq (lowerMA body (an.c 0) (borrowTl u t) ⟨p.bindLoc locs n :: locs, n + p.slotW + u.size, n + p.slotW⟩ (Loc.nw (p.bindLoc locs n) + sρ))
-        (lowerMA k (an.c 1) tm.up ⟨.own (n + p.slotW) :: locs, n + p.slotW + u.size, d⟩ (Loc.nw (.own (n + p.slotW)) + sρ))))
+      (.seq (lowerMA body (an.c 0) (borrowTl u t) ⟨p.bindLoc locs n :: locs, n + 8 + u.size, n + 8⟩ (Loc.nw (p.bindLoc locs n) + sρ))
+        (lowerMA k (an.c 1) tm.up ⟨.own (n + 8) :: locs, n + 8 + u.size, d⟩ (Loc.nw (.own (n + 8)) + sρ))))
+  | _, _, .borrowMut2 (t := t) (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
+    .seq (.tick (.ref p.depth)) (.seq (placeAddr p locs) (.seq (pairStore n)
+      (.seq (lowerMA body (an.c 0) (borrowTl2 u t) ⟨.ref (n + 8) :: .ref n :: locs, n + 16 + u.size, n + 16⟩
+          (Loc.nw (.ref (n + 8)) + (Loc.nw (.ref n) + sρ)))
+        (lowerMA k (an.c 1) tm.up ⟨.own (n + 16) :: locs, n + 16 + u.size, d⟩ (Loc.nw (.own (n + 16)) + sρ)))))
   | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ⟨locs, n, d⟩, sρ =>
     let callee : CalleeFrame := callRefFrame body args
-    let temps := args.temps body.wordParam (callConv body args) 0
-    let ops := callOpsR body args
-    let q := (paramWords (args.wp body) ps 0).length
-    let code := .seq (pairsIn callee.paramLocs (FR + q))
-      (lowerMA body body.sbt (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩
-        (slotsIn callee.paramLocs))
+    let temps := args.temps body.wordParam 0
+    let ops := callOpsR r ps
+    let code := lowerMA body body.sbt (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩
+        (slotsIn callee.paramLocs)
     .seq (.tick (.callR args.depth args.refs args.ownWords))
-      (.seq (rargsPass body.wordParam args (callConv body args) locs n)
+      (.seq (rargsPass body.wordParam args locs n)
       (if resPtr r then
         .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps))))
           (.seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data

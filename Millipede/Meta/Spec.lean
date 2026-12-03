@@ -292,6 +292,11 @@ theorem Env.elems_wf {t : Ty} : (n : Nat) → (env : Env (List.replicate n t)) �
   match env, h with
   | .cons _ (.cons _ .nil), h => (Data.wf_pair _ _).2 ⟨h.1, h.2.1⟩
 
+@[simp] theorem Ctor.pair2Mk_wfLaw (u t : Ty) : (Ctor.pair2Mk u t).WfLaw := fun env h =>
+  match env, h with
+  | .cons _ (.cons _ (.cons _ .nil)), h =>
+    (Data.wf_pair _ _).2 ⟨h.1, (Data.wf_pair _ _).2 ⟨h.2.1, h.2.2.1⟩⟩
+
 /-- The clause of `Exp.WfOk` for a call whose `requires` starts with well-formed arguments, after
 `simp` has taken the `requires` apart into one hypothesis. -/
 @[simp] theorem Env.forall_wf_imp {varTypes : List Ty} (p : Env varTypes → Prop) :

@@ -34,7 +34,7 @@ namespace Millipede.Flat
 
 `SliceAt p … len A Hl` collects what a borrow of a slice place `p` needs in a given state. The place
 is `q[lo..lo+len]` of an array or of a view variable. Its address code computes the address `A` of
-its first element, and its `len` elements lie inside one piece of its root's storage and represent
+its first element, and its `len` elements lie inside its root's storage and represent
 its view while the live blocks outside the running block's free part are unchanged. `Hl` is the hole that a `&mut` borrow of the place makes in its
 root, a region that contains the elements and that every place the body may use avoids. Writing
 back a view whose first `len` cells are full gives the write-back. The proofs for borrows are stated
@@ -48,11 +48,9 @@ structure SliceAt {varTypes : List Ty} {T : Ty} {N : Nat} (p : Place varTypes (.
   code : ∀ (run : RunSetting) (bl : Blocks) (f : Frame), f BP = UInt64.ofNat bp →
     FEnvRel f env locs S → bl.Covers bp (bp + n) → bp + n ≤ UInt64.size → LiveS bl (bp + n) varTypes S →
     bl.Sep → ∃ f', Runs run bl (placeAddr p locs) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat A
-  /-- the reference store writes `RA` to the binder's slot -/
-  store : ∀ d, refStore p locs d = .store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA)
   /-- the slice fits in its array -/
   hle : (len.denote env).toNat ≤ N
-  /-- the elements lie inside one piece of the root's storage -/
+  /-- the elements lie inside the root's storage -/
   holds : (S.getD p.root default).Holds p.rootTy A ((len.denote env).toNat * T.size)
   /-- memory unchanged in the live blocks outside the free part represents the view -/
   rep : ∀ (bl : Blocks) (m : Heap), bl.cur.base.toNat = bp → n ≤ bl.cur.size →
@@ -104,7 +102,7 @@ theorem range_at (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs
   rw [hsz] at hg hhold hinq
   have hfit' : (lo.denote env).toNat * T.size + (len.denote env).toNat * T.size ≤ N * T.size := by
     rw [← Nat.add_mul]; exact Nat.mul_le_mul_right _ hfit
-  refine ⟨fun run bl f hf hfe hnL hnU hab hsep => ?_, fun _ => rfl, by omega,
+  refine ⟨fun run bl f hf hfe hnL hnU hab hsep => ?_, by omega,
     hhold.sub (by omega) (by omega),
     fun bl m hb _ hab hm => vview_repr _ (by
       rw [rd_congr fun j hj => (fun ht => hm _ ht.1 ht.2)
@@ -112,10 +110,10 @@ theorem range_at (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs
     viewOK_of_slots (by omega) (vview_cells _ _ _ hfit),
     fun k hk => by simp [Place.get, vview_isFull]; omega, rfl,
     fun x hx => hinq x (by simp only [InR] at hx ⊢; omega),
-    holeOK_range q env _ _ _ _ hc hL hokq (hl.root q).ok hat hfit, fun _ h => h,
+    holeOK_range q env _ _ _ _ hc hL hokq hat hfit, fun _ h => h,
     fun hW bl hb hn hab m v hm hfull V hV hVm => ?_⟩
   · obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (run := run) (bl := bl) q hc hf henv hfe hl
-      hnhq.1 hL (q.notPair_of_ty hl (arr_not_prod T N)) hnL hnU hab hsep
+      hnhq.1 hL hnL hnU hab hsep
     obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := elemAddr_runs (run := run) (bl := bl) lo T.size _
       (hb₁.trans hf) ha₁ henv (hfe.keep hr₁.keep) hl hnh.1.2.1 hnL hnU hab hsep
     exact ⟨f₂, Runs.seq hr₁ hr₂, hb₂.trans hb₁, ha₂⟩
@@ -135,15 +133,15 @@ theorem rangeS_at (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env loc
       ⟨(S.getD m.idx default).A + (lo.denote env).toNat * T.size, (len.denote env).toNat * T.size,
         [.dyn]⟩ := by
   have hH := hole_none_of_dyn (p := Place.rangeS m lo len) rfl hnh.2
-  obtain ⟨hle, hhold, -, hvok⟩ := rangeS_facts hl henv m lo len hok hH
-  refine ⟨fun run bl f hf hfe hnL hnU hab hsep => ?_, fun _ => rfl, hle, hhold,
-    fun bl m' hb hn hab hm => (rangeS_facts hl (henv.congr fun x hx =>
+  obtain ⟨hle, hhold, -, hvok⟩ := rangeS_facts henv m lo len hok hH
+  refine ⟨fun run bl f hf hfe hnL hnU hab hsep => ?_, hle, hhold,
+    fun bl m' hb hn hab hm => (rangeS_facts (henv.congr fun x hx =>
       (fun ht => hm x ht.1 ht.2) (Lay.vis_live hb hn hl hab hx)) m lo len hok hH).2.2.1, hvok,
     fun k hk => sview_full _ hok.1 hok.2 hk, rfl, fun x hx => hhold.In hx, ?_, fun _ h => h,
     fun hW bl hb hn hab m' v hm hfull V hV hVm => rangeS_set_rel hl henv hb hn hab m lo len hok hH hW m' v
       hfull V hV hVm hm⟩
   · obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (run := run) (bl := bl) (.var m) rfl hf henv
-      hfe hl trivial trivial ((Place.var m).notPair_of_ty hl (slots_not_prod T N)) hnL hnU hab hsep
+      hfe hl trivial trivial hnL hnU hab hsep
     obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := elemAddr_runs (run := run) (bl := bl) lo T.size _
       (hb₁.trans hf) ha₁ henv (hfe.keep hr₁.keep) hl hnh.1.1 hnL hnU hab hsep
     exact ⟨f₂, Runs.seq hr₁ hr₂, hb₂.trans hb₁, ha₂⟩
@@ -162,7 +160,7 @@ theorem slice_ref_runs {varTypes : List Ty} {t₀ : Ty} {e₀ : Exp [] varTypes 
     (H : MHyp run bl e₀ tm shape d env f h w) (hP : SliceAt p len shape.locations shape.slotInfo shape.writable shape.frameBytes shape.frameBase env h A Hl)
     (hc8 : shape.frameBytes + 8 ≤ bl.cur.size) :
     ∃ f₁ f₂ H₂, Runs run bl (placeAddr p shape.locations) f h f₁ h ∧ f₁ BP = f BP ∧
-      Runs run bl (refStore p shape.locations shape.frameBytes) f₁ h f₂ H₂ ∧ f₂ BP = f BP ∧
+      Runs run bl (refStore shape.frameBytes) f₁ h f₂ H₂ ∧ f₂ BP = f BP ∧
       (∀ x, InLive bl x → x < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ x →
         H₂ (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       decodeLE (rd H₂ (shape.frameBase + shape.frameBytes) 8) = UInt64.ofNat A := by
@@ -173,7 +171,7 @@ theorem slice_ref_runs {varTypes : List Ty} {t₀ : Ty} {e₀ : Exp [] varTypes 
   have hst := store_ptr (run := run) (bl := bl) (h := h) (n := shape.frameBytes) hfb₁ ha₁
     (hcv.1.mono (by omega) (by omega)) (by omega)
   have hbase := H.base
-  refine ⟨f₁, _, _, hr₁, hb₁, by rw [hP.store shape.frameBytes]; exact hst, hfb₁.trans H.bpOk.symm,
+  refine ⟨f₁, _, _, hr₁, hb₁, hst, hfb₁.trans H.bpOk.symm,
     fun x hl hx => wr_out (by simp; omega) (hl.lt64 H.sep) (by simp; omega),
     ptr_bytes h shape.frameBase shape.frameBytes A (by omega)⟩
 
@@ -181,14 +179,14 @@ theorem slice_ref_runs {varTypes : List Ty} {t₀ : Ty} {e₀ : Exp [] varTypes 
 the first element, and its storage is the viewed run of elements. -/
 theorem msound_borrowShr_slice {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (p : Place varTypes (.view T N)) (len : Atom varTypes .usize) (body : Exp [] (Ty.view T N :: varTypes) u)
-    (k : Exp [] (u :: varTypes) v) (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o)
+    (k : Exp [] (u :: varTypes) v)
     (hno : ∀ locs, p.alias? locs = none)
     (hVb : body.VSafe 0 .none = true)
     (hP : ∀ {W locs S n bp env h}, Lay bp n varTypes locs S W → MEnvRel h bp env locs S → p.ok env → p.NH S →
       p.Lawful → (locs.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len locs S W n bp env h A Hl)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowShr p body k) := by
-  refine msound_borrowShr_of p body k hW8
+  refine msound_borrowShr_of p body k
     (fun {tm shape d env f h w bl} H => ?_) ihb ihk
   have hbL := H.room; have hbase := H.base; have hab := H.live; have hfit := H.layout.fits
   simp only [Exp.ownData] at hbL
@@ -200,15 +198,15 @@ theorem msound_borrowShr_slice {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty
   have hle := hP.hle; have hhold := hP.holds; have hvok := hP.vok
   generalize (len.denote env).toNat = len' at hle hhold hvok
   -- the binder's storage, the viewed elements, is live because it lies in the root's storage
-  have hAl : (SI.mk A none (some (len' * T.size)) none).Live bl (shape.frameBase + shape.frameBytes)
-      (Ty.view T N) := (hab.root H.lay p).part (by rw [sz_view hle]; exact hhold) rfl
-  rw [p.bindLoc_none (hno shape.locations) shape.frameBytes, hloc shape.frameBytes]
-  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size), none⟩, ⟨borrowSet_ref (hno shape.locations) hr₁ hb₁ hst hb₂, hH₂o,
+  have hAl : (SI.mk A none (some (len' * T.size))).Live bl (shape.frameBase + shape.frameBytes)
+      (Ty.view T N) := (hab.root H.lay p).part (by rw [sz_view hle]; exact hhold)
+  rw [p.bindLoc_none (hno shape.locations) shape.frameBytes]
+  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size)⟩, ⟨borrowSet_ref (hno shape.locations) hr₁ hb₁ hst hb₂, hH₂o,
     Lay.pushRefE (Ty.view T N) false (some (len' * T.size)) H.lay.noW (Nat.le_refl _) (Nat.le_refl _)
       hbase (by omega) hab hAl
       (by rw [sz_view hle]; exact H.lay.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hhold))
       (fun e => by cases e), rfl,
-    ⟨fun _ => VarRel.of_exact' (hP.rep bl _ hbase hfit hab hH₂o) (fun e' he' => by cases he'; exact hvok) rfl, hptr,
+    ⟨fun _ => VarRel.of_exact' (hP.rep bl _ hbase hfit hab hH₂o) (fun e' he' => by cases he'; exact hvok), hptr,
       MEnvRel.above H.envRel H.layout hH₂o⟩,
     ⟨hAl.mono (by omega) (by omega), hab.mono (by omega) (by omega)⟩⟩, .inr hVb⟩
 
@@ -219,14 +217,14 @@ by the hand-back condition, so the memory represents the write-back. -/
 theorem msound_borrowMut_slice {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (p : Place varTypes (.view T N)) (len : Atom varTypes .usize)
     (body : Exp [] (Ty.view T N :: varTypes) (.pair u (Ty.view T N))) (k : Exp [] (u :: varTypes) v)
-    (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o) (hno : ∀ locs, p.alias? locs = none)
+    (hno : ∀ locs, p.alias? locs = none)
     (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (hP : ∀ {W locs S n bp env h}, Lay bp n varTypes locs S W → MEnvRel h bp env locs S → p.ok env → p.NH S →
       p.Lawful → (locs.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len locs S W n bp env h A Hl)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowMut p body k) := by
-  refine msound_borrowMut_of p body k hW8 hCb
+  refine msound_borrowMut_of p body k hCb
     (fun {tm shape d env f h w bl} H => ?_) ihb ihk
   have hbL := H.room; have hbase := H.base; have hab := H.live; have hfit := H.layout.fits
   simp only [Exp.ownData] at hbL
@@ -241,25 +239,25 @@ theorem msound_borrowMut_slice {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty
   have hle := hP.hle; have hhold := hP.holds; have hvok := hP.vok
   have hel := hP.elemsIn; have hpb := hP.back
   generalize (len.denote env).toNat = len' at hle hhold hvok hel hpb hback
-  have hAl : (SI.mk A none (some (len' * T.size)) none).Live bl (shape.frameBase + shape.frameBytes)
-      (Ty.view T N) := (hab.root H.lay p).part (by rw [sz_view hle]; exact hhold) rfl
+  have hAl : (SI.mk A none (some (len' * T.size))).Live bl (shape.frameBase + shape.frameBytes)
+      (Ty.view T N) := (hab.root H.lay p).part (by rw [sz_view hle]; exact hhold)
   have hrA : RefsAway shape.frameBase A (len' * T.size) varTypes shape.locations :=
     H.lay.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hhold)
   obtain ⟨hlh, hvis⟩ := H.lay.lend p Hl hP.holeIn hP.holeOK H.restr.1 _ (fun x hx => hhold.In hx)
     hel (fun x hx => hrA.not_refSlot hx)
-  rw [p.bindLoc_none (hno shape.locations) shape.frameBytes, hloc shape.frameBytes]
-  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size), none⟩, Hl, ⟨borrowSet_ref (hno shape.locations) hr₁ hb₁ hst hb₂, hH₂o,
+  rw [p.bindLoc_none (hno shape.locations) shape.frameBytes]
+  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size)⟩, Hl, ⟨borrowSet_ref (hno shape.locations) hr₁ hb₁ hst hb₂, hH₂o,
     Lay.pushRefE (Ty.view T N) true (some (len' * T.size)) hlh (Nat.le_refl _) (Nat.le_refl _)
       hbase (by omega) (hab.setHoleAt _ _) hAl (by rw [sz_view hle]; exact hrA)
       (fun _ => by rw [sz_view hle]; exact hvis), rfl,
-    ⟨fun _ => VarRel.of_exact' (hP.rep bl _ hbase hfit hab hH₂o) (fun e' he' => by cases he'; exact hvok) rfl, hptr,
+    ⟨fun _ => VarRel.of_exact' (hP.rep bl _ hbase hfit hab hH₂o) (fun e' he' => by cases he'; exact hvok), hptr,
       (MEnvRel.above H.envRel H.layout hH₂o).setHole _ _ ((H.lay.root p).2.2.1 H.restr.1)⟩,
     ⟨hAl.mono (by omega) (by omega), (hab.setHoleAt _ _).mono (by omega) (by omega)⟩⟩,
     hP.holePath, .inr hVb,
     fun x hx => InW.place p H.restr.1 (hhold.In (by rw [SI.In_mk, sz_view hle] at hx; exact hx))
       H.lay.length.2, fun m bs hm hv hsc => ?_⟩
-  rw [rdS_none (s := ⟨A, none, some (len' * T.size), none⟩) rfl,
-    show (SI.mk A none (some (len' * T.size)) none).lim (Ty.view T N).size = len' * T.size from
+  rw [rdS_eq_rd (s := ⟨A, none, some (len' * T.size)⟩),
+    show (SI.mk A none (some (len' * T.size))).lim (Ty.view T N).size = len' * T.size from
       sz_view hle] at hsc
   have hlN : 0 + len' * T.size ≤ (Ty.view T N).size := by
     rw [Nat.zero_add]; exact Nat.mul_le_mul_right T.size hle
@@ -273,7 +271,7 @@ theorem msound_borrowShr_range {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty
     (k : Exp [] (u :: varTypes) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowShr (.range q lo len) body k) :=
-  msound_borrowShr_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hVb
+  msound_borrowShr_slice _ len body k (fun _ => rfl) hVb
     (fun hl henv hok hnh hL hns => ⟨_, _, range_at hl henv q lo len hc hL hok hnh hns⟩) ihb ihk
 
 /-- `let x := { let r = &mut q[lo..lo+len]; body }; k`. The hole of the lender covers exactly the
@@ -286,7 +284,7 @@ theorem msound_borrowMut_range {varTypes : List Ty} {T : Ty} {N : Nat} {u v : Ty
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowMut (.range q lo len) body k) :=
-  msound_borrowMut_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb hHB
+  msound_borrowMut_slice _ len body k (fun _ => rfl) hCb hVb hHB
     (fun hl henv hok hnh hL hns => ⟨_, _, range_at hl henv q lo len hc hL hok hnh hns⟩) ihb ihk
 
 /-- `let x := { let r = &s[lo..lo+len]; body }; k` for a view variable `s`. The binder holds `s`'s
@@ -296,7 +294,7 @@ theorem msound_borrowShr_rangeS {varTypes : List Ty} {T : Ty} {N : Nat} {u v : T
     (k : Exp [] (u :: varTypes) v) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowShr (.rangeS m lo len) body k) :=
-  msound_borrowShr_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hVb
+  msound_borrowShr_slice _ len body k (fun _ => rfl) hVb
     (fun hl henv hok hnh _ _ => ⟨_, _, rangeS_at hl henv m lo len hok hnh⟩) ihb ihk
 
 /-- `let x := { let r = &mut s[lo..lo+len]; body }; k` for a view variable `s`. The body writes the
@@ -308,7 +306,7 @@ theorem msound_borrowMut_rangeS {varTypes : List Ty} {T : Ty} {N : Nat} {u v : T
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowMut (.rangeS m lo len) body k) :=
-  msound_borrowMut_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb hHB
+  msound_borrowMut_slice _ len body k (fun _ => rfl) hCb hVb hHB
     (fun hl henv hok hnh _ _ => ⟨_, _, rangeS_at hl henv m lo len hok hnh⟩) ihb ihk
 
 end

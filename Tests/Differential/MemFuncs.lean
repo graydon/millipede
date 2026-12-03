@@ -409,31 +409,29 @@ def refMLookup (a : List UInt64) : UInt64 :=
   let y := a[1]!.toNat
   UInt64.ofNat (if x < 4 then (y + x) % m else (x + 1000) % m)
 
-/-! ## The pair borrow
+/-! ## Two references to two elements
 
-`rPair` borrows two elements by a scoped `&mut` and writes through its fields, and the borrow is
-held at two addresses. `rPairLoop` writes a field of the pair borrow in a loop, which `compile`
-refuses, and `differential refuse` requires an explicit error for it instead of a binary. -/
+`rPair` borrows two elements as two references and writes through both. `rPairLoop` writes one of
+the two references in a loop, which carries the reference as any other loop-carried variable. -/
 
 mp def rPair (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[1] := y
   let i := x % 4
   let j := (x +% 1) % 4
-  let _ := (do let r := &mut (a.pair i.toUsize j.toUsize); r.fst := r.fst +% 10; r.snd := r.snd *% 2; ())
+  let _ := (do let (p, q) := &mut (a[i.toUsize], a[j.toUsize]); p := p +% 10; q := q *% 2; ())
   a[0] +% a[1] *% 3 +% a[2] *% 5 +% a[3] *% 7
 
-/-- A loop writing a field of a pair borrow, which is refused because the loop would carry the
-pair reference whole. -/
+/-- A loop writing one of two references. -/
 mp def rPairLoop (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[1] := y
   let i := x % 4
   let j := (x +% 1) % 4
   let _ := (do
-    let r := &mut (a.pair i.toUsize j.toUsize)
+    let (p, q) := &mut (a[i.toUsize], a[j.toUsize])
     for k in (0 : UInt64)...<3 do
-      r.fst := r.fst +% k)
+      p := p +% k)
   a[0] +% a[1] *% 3 +% a[2] *% 5 +% a[3] *% 7
 
 def refRPairLoop (a : List UInt64) : UInt64 :=
@@ -544,12 +542,7 @@ def memFuncs : List TestFn :=
    tfm2 "mSwap" mSwap.exp (fun a => (mSwap a[0]! a[1]!).run) refMSwap,
    tfm2 "rSlice" rSlice.exp (fun a => (rSlice a[0]! a[1]!).run) refRSlice,
    tfm2 "mSlice" mSlice.exp (fun a => (mSlice a[0]! a[1]!).run) refMSlice,
-   tfm2 "rPair" rPair.exp (fun a => (rPair a[0]! a[1]!).run) refRPair]
-
-/-- The functions that `compile` must refuse with an error. `rPairLoop` writes a field of a pair
-borrow in a loop, which would carry the pair reference whole although it lives at two addresses.
-The other refused programs are in `refusedInPlaceFuncs`. -/
-def refusedFuncs : List TestFn :=
-  [tfm2 "rPairLoop" rPairLoop.exp (fun a => (rPairLoop a[0]! a[1]!).run) refRPairLoop]
+   tfm2 "rPair" rPair.exp (fun a => (rPair a[0]! a[1]!).run) refRPair,
+   tfm2 "rPairLoop" rPairLoop.exp (fun a => (rPairLoop a[0]! a[1]!).run) refRPairLoop]
 
 end Millipede.Tests.Differential

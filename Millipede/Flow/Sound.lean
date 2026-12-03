@@ -612,6 +612,11 @@ theorem Flows.confined {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTy
     obtain ⟨h1, h2⟩ := ih₁ hpc oracle _ w
     obtain ⟨h3, h4⟩ := ih₂ hpc oracle _ (Exp.denote oracle .nil _ _ w).2
     exact ⟨h1.trans h3, by simp [Exp.elog, h2, h4]⟩
+  | borrowMut2 _ _ _ _ _ ih₁ ih₂ =>
+    intro oracle env w
+    obtain ⟨h1, h2⟩ := ih₁ hpc oracle _ w
+    obtain ⟨h3, h4⟩ := ih₂ hpc oracle _ (Exp.denote oracle .nil _ _ w).2
+    exact ⟨h1.trans h3, by simp [Exp.elog, h2, h4]⟩
   | callRefB hn _ _ _ _ ih₁ ih₂ =>
     intro oracle env w
     obtain ⟨h1, h2⟩ := ih₁ hpc oracle _ w
@@ -955,6 +960,12 @@ theorem Flows.sound {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracl
   | @borrowMut _ _ _ _ _ _ _ p _ _ _ _ _ _ hp _ hpw _ ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw
     exact (ih₁ (e₁ := .cons (p.get e₁) e₁) (e₂ := .cons (p.get e₂) e₂) ⟨hp.agree he, he⟩
+      hw).bind fun ⟨hr, hw'⟩ => ih₂ ⟨hr.1, hpw.agree he hr.2⟩ hw'
+  | @borrowMut2 _ _ _ _ _ _ _ p _ _ _ _ _ _ _ _ hp hle _ hpw _ ih₁ ih₂ =>
+    intro e₁ e₂ w₁ w₂ he hw
+    have hc := hle.agree (hp.agree he)
+    exact (ih₁ (e₁ := .cons (p.get e₁).2 (.cons (p.get e₁).1 e₁))
+      (e₂ := .cons (p.get e₂).2 (.cons (p.get e₂).1 e₂)) ⟨hc.2, hc.1, he⟩
       hw).bind fun ⟨hr, hw'⟩ => ih₂ ⟨hr.1, hpw.agree he hr.2⟩ hw'
   | callRefB hn ha _ hwb _ ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw

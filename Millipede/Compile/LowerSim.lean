@@ -109,8 +109,8 @@ theorem rdS_congr {h h' : Heap} {s : SI} {n : Nat}
     rdS h' s n = rdS h s n :=
   rdS_of_getD (by simp) fun i hi => by rw [hm i hi, rdS_getD h s n i hi]
 
-/-- The bytes of a variable without a second piece are read at its address. -/
-theorem rdS_none {s : SI} (hs : s.snd = none) (h : Heap) (n : Nat) : rdS h s n = rd h s.A n := by
+/-- The bytes of a variable are read at its address. -/
+theorem rdS_eq_rd {s : SI} (h : Heap) (n : Nat) : rdS h s n = rd h s.A n := by
   apply List.ext_getElem (by simp)
   intro i h1 h2
   have e1 := rdS_getD h s n i (by simpa using h1)
@@ -118,7 +118,7 @@ theorem rdS_none {s : SI} (hs : s.snd = none) (h : Heap) (n : Nat) : rdS h s n =
   rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h1] at e1
   rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h2] at e2
   simp only [Option.getD_some] at e1 e2
-  rw [e1, e2, SI.at_none hs]
+  rw [e1, e2, SI.at_eq]
 
 /-- An in-place component of a tail mode, the bytes `off .. off + sz` of the handed-back value
 `bs`, held by a variable at location `l`. In memory, the variable's bytes are the component's. In
@@ -828,68 +828,23 @@ theorem Lay.pair : ∀ {t t' : Ty} {varTypes : List Ty} {locs : List Loc} {S : L
   | _, _, _ :: _, [], _, _, _, _, _, hl => hl.elim
   | _, _, _ :: _, _ :: _, [], _, _, _, _, hl => hl.elim
 
-/-- A variable without an extent has no second piece, since only a pair reference has one and a
-pair reference has an extent. -/
-theorem Single.snd_none {t : Ty} {l : Loc} {s : SI} {w : Bool} (h : Single bp n t l s w)
-    (he : s.ext = none) : s.snd = none := by
-  obtain ⟨_, h2, _⟩ := h
-  cases l with
-  | own o => exact h2.2.2
-  | slot o _ _ => exact h2.2.2
-  | ref o | aref o _ => exact h2.1
-  | ref2 o =>
-    obtain ⟨_, _, _, _, he', _⟩ := h2.1
-    rw [he] at he'; cases he'
-
-/-- A variable with an extent or a second piece, that is a view or a pair reference, is in memory.
--/
+/-- A variable with an extent, that is a view, is in memory. -/
 theorem Single.ns_of_ext {t : Ty} {l : Loc} {s : SI} {w : Bool} (h : Single bp n t l s w)
-    (he : s.ext ≠ none ∨ s.snd ≠ none) : l.isSlot = false := by
+    (he : s.ext ≠ none) : l.isSlot = false := by
   obtain ⟨_, h2, _⟩ := h
   cases l with
-  | slot o k _ =>
-    exfalso; rcases he with he | he
-    · exact he h2.2.1
-    · exact he h2.2.2
+  | slot o k _ => exact absurd h2.2 he
   | _ => rfl
-
-/-- A variable without a second piece is not at a two-address location. -/
-theorem Single.not_ref2 {t : Ty} {l : Loc} {s : SI} {w : Bool} (h : Single bp n t l s w)
-    (hs : s.snd = none) (o : Nat) : l ≠ .ref2 o := by
-  rintro rfl
-  obtain ⟨_, _, _, h2, _⟩ := h.2.1.1
-  rw [hs] at h2; cases h2
-
-/-- A variable whose type is not a pair has no second piece. -/
-theorem Single.snd_none_of_ty {t : Ty} {l : Loc} {s : SI} {w : Bool} (h : Single bp n t l s w)
-    (ht : ∀ fs, t.data.shape ≠ .prod fs) : s.snd = none := by
-  obtain ⟨_, h2, _⟩ := h
-  cases l with
-  | own o => exact h2.2.2
-  | slot o _ _ => exact h2.2.2
-  | ref o | aref o _ => exact h2.1
-  | ref2 o =>
-    obtain ⟨_, _, hsh, _⟩ := h2.1
-    exact absurd hsh (ht _)
 
 /-- A variable whose type is neither a `Slots`, the type of a view, nor a pair has no extent. -/
 theorem VarRel.ext_none {h : Heap} {t : Ty} {v : t.carrier} {s : SI} (hv : VarRel h t v s)
-    (hsnd : s.snd = none) (ht : ∀ cnt sh, t.data.shape ≠ .slots cnt sh) : s.ext = none := by
+    (ht : ∀ cnt sh, t.data.shape ≠ .slots cnt sh) : s.ext = none := by
   obtain ⟨_, _, _, hx⟩ := hv
   cases he : s.ext with
   | none => rfl
   | some e =>
-    obtain ⟨cnt, _, sh, hs, _⟩ := hx e he hsnd
+    obtain ⟨cnt, _, sh, hs, _⟩ := hx e he
     exact absurd hs (ht cnt sh)
-
-/-- A variable's run-time knowledge is well formed for its type. -/
-theorem Single.ok {t : Ty} {l : Loc} {s : SI} {w : Bool} (h : Single bp n t l s w) : s.Ok t := by
-  obtain ⟨_, h2, _⟩ := h
-  cases l with
-  | own o => exact Or.inl h2.2.2
-  | slot o _ _ => exact Or.inl h2.2.2
-  | ref o | aref o _ => exact Or.inl h2.1
-  | ref2 o => exact Or.inr h2.1
 
 /-- A variable's storage is away from its own pointer slot. -/
 theorem Single.ptrOut {t : Ty} {l : Loc} {s : SI} {w : Bool} (h : Single bp n t l s w) :
@@ -902,10 +857,7 @@ theorem Single.ptrOut {t : Ty} {l : Loc} {s : SI} {w : Bool} (h : Single bp n t 
   | aref _ _ => cases e
   | ref o' =>
     simp only [Loc.ptr, Option.some.injEq, Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e
-    rw [SI.Out_none h2.1]; exact h2.2
-  | ref2 o' =>
-    simp only [Loc.ptr, Option.some.injEq, Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e
-    exact h2.2
+    exact h2
 
 theorem Single.slotLe {t : Ty} {l : Loc} {s : SI} {w : Bool} (h : Single bp n t l s w) :
     l.off + l.size t ≤ n := h.1
@@ -1006,12 +958,12 @@ theorem Lay.pushAtL (s : Ty) (b : Bool) {varTypes : List Ty} {locs : List Loc} {
     {W : List Bool} {o m : Nat} {l : Loc} (hlo : l = .own o ∨ ∃ K w, l = .slot o K w)
     (hl : Lay bp n varTypes locs S W) (ha : Away bp o s.size varTypes locs S)
     (ho : o + s.size ≤ m) (hn : n ≤ m) :
-    Lay bp m (s :: varTypes) (l :: locs) (⟨bp + o, none, none, none⟩ :: S) (b :: W) := by
+    Lay bp m (s :: varTypes) (l :: locs) (⟨bp + o, none, none⟩ :: S) (b :: W) := by
   have hoff : l.off = o ∧ l.size s = s.size ∧ l.ptr = none := by
     rcases hlo with rfl | ⟨K, w, rfl⟩ <;> exact ⟨rfl, rfl, rfl⟩
-  refine ⟨⟨by rw [hoff.1, hoff.2.1]; omega, by rcases hlo with rfl | ⟨K, w, rfl⟩ <;> exact ⟨rfl, rfl, rfl⟩,
+  refine ⟨⟨by rw [hoff.1, hoff.2.1]; omega, by rcases hlo with rfl | ⟨K, w, rfl⟩ <;> exact ⟨rfl, rfl⟩,
     fun _ => rfl, fun H h => by cases h⟩, ?_, hl.mono hn⟩
-  show CompatAll bp s l ⟨bp + o, none, none, none⟩ b varTypes locs S W
+  show CompatAll bp s l ⟨bp + o, none, none⟩ b varTypes locs S W
   induction varTypes generalizing locs S W with
   | nil => trivial
   | cons t ts ih =>
@@ -1026,7 +978,7 @@ theorem Lay.pushAtL (s : Ty) (b : Bool) {varTypes : List Ty} {locs : List Loc} {
           (fun o' w e => ?_), (fun _ x hx hx' => ?_), (fun _ x hx hx' => ?_)⟩, ih hl.2.2 ha3⟩
         · obtain ⟨e1, e2⟩ := Loc.ptr_size e t
           rw [e1, e2] at ha1
-          show Disj (bp + o') w (bp + o) ((SI.mk (bp + o) none none none).sz s)
+          show Disj (bp + o') w (bp + o) ((SI.mk (bp + o) none none).sz s)
           rw [SI.sz_mk_none]; unfold Disj at ha1 ⊢; omega
         · exfalso; rw [SI.In_mk, SI.sz_mk_none] at hx; exact ha2.not_In hx hx'
         · exfalso; rw [SI.In_mk, SI.sz_mk_none] at hx'; exact ha2.not_In hx' hx
@@ -1035,7 +987,7 @@ theorem Lay.pushAtL (s : Ty) (b : Bool) {varTypes : List Ty} {locs : List Loc} {
 theorem Lay.pushAt (s : Ty) (b : Bool) {varTypes : List Ty} {locs : List Loc} {S : List SI}
     {W : List Bool} {o m : Nat} (hl : Lay bp n varTypes locs S W) (ha : Away bp o s.size varTypes locs S)
     (ho : o + s.size ≤ m) (hn : n ≤ m) :
-    Lay bp m (s :: varTypes) (.own o :: locs) (⟨bp + o, none, none, none⟩ :: S) (b :: W) :=
+    Lay bp m (s :: varTypes) (.own o :: locs) (⟨bp + o, none, none⟩ :: S) (b :: W) :=
   Lay.pushAtL s b (Or.inl rfl) hl ha ho hn
 
 /-- A fresh owned variable at the watermark, inside the running block. -/
@@ -1043,7 +995,7 @@ theorem Lay.push (s : Ty) (b : Bool) {varTypes : List Ty} {locs : List Loc} {S :
     {W : List Bool} {bl : Blocks} (hl : Lay bp n varTypes locs S W)
     (hv : LiveS bl (bp + n) varTypes S) (hb : bl.cur.base.toNat = bp)
     (hc : n + s.size ≤ bl.cur.size) :
-    Lay bp (n + s.size) (s :: varTypes) (.own n :: locs) (⟨bp + n, none, none, none⟩ :: S) (b :: W) :=
+    Lay bp (n + s.size) (s :: varTypes) (.own n :: locs) (⟨bp + n, none, none⟩ :: S) (b :: W) :=
   Lay.pushAt s b hl (Lay.away hb (Nat.le_refl _) hc hl hv) (Nat.le_refl _) (by omega)
 
 /-- A fresh slot-resident variable with its reserved bytes at the watermark, inside the running
@@ -1052,7 +1004,7 @@ theorem Lay.pushSlot (s : Ty) (b : Bool) (K w : Nat) {varTypes : List Ty} {locs 
     {W : List Bool} {bl : Blocks} (hl : Lay bp n varTypes locs S W)
     (hv : LiveS bl (bp + n) varTypes S) (hb : bl.cur.base.toNat = bp)
     (hc : n + s.size ≤ bl.cur.size) :
-    Lay bp (n + s.size) (s :: varTypes) (.slot n K w :: locs) (⟨bp + n, none, none, none⟩ :: S) (b :: W) :=
+    Lay bp (n + s.size) (s :: varTypes) (.slot n K w :: locs) (⟨bp + n, none, none⟩ :: S) (b :: W) :=
   Lay.pushAtL s b (Or.inr ⟨K, w, rfl⟩) hl (Lay.away hb (Nat.le_refl _) hc hl hv) (Nat.le_refl _)
     (by omega)
 
@@ -1061,12 +1013,12 @@ slot-resident. -/
 theorem Away.pushL {o sz : Nat} (s : Ty) {varTypes : List Ty} {locs : List Loc} {S : List SI} {l : Loc}
     (hl : l.off = n ∧ l.size s = s.size)
     (ha : Away bp o sz varTypes locs S) (ho : o + sz ≤ n) :
-    Away bp o sz (s :: varTypes) (l :: locs) (⟨bp + n, none, none, none⟩ :: S) :=
+    Away bp o sz (s :: varTypes) (l :: locs) (⟨bp + n, none, none⟩ :: S) :=
   ⟨by rw [hl.1, hl.2]; exact Or.inl ho, Or.inl (by show bp + o + sz ≤ bp + n; omega), ha⟩
 
 theorem Away.push {o sz : Nat} (s : Ty) {varTypes : List Ty} {locs : List Loc} {S : List SI}
     (ha : Away bp o sz varTypes locs S) (ho : o + sz ≤ n) :
-    Away bp o sz (s :: varTypes) (.own n :: locs) (⟨bp + n, none, none, none⟩ :: S) :=
+    Away bp o sz (s :: varTypes) (.own n :: locs) (⟨bp + n, none, none⟩ :: S) :=
   Away.pushL s ⟨rfl, rfl⟩ ha ho
 
 end Layout
@@ -1083,21 +1035,20 @@ theorem LiveS.var' {bl : Blocks} {free bp n : Nat} {varTypes : List Ty} {locs : 
 
 /-! ## Representation lemmas -/
 
-/-- Without a hole, an extent or a second piece, a variable's value is represented by its bytes. -/
+/-- Without a hole or an extent, a variable's value is represented by its bytes. -/
 theorem VarRel.exact {h : Heap} {t : Ty} {v : t.carrier} {s : SI} (hv : VarRel h t v s)
-    (hs : s.hole = none) (he : s.ext = none := by rfl) (hsn : s.snd = none := by rfl) :
+    (hs : s.hole = none) (he : s.ext = none := by rfl) :
     Data.reprBytes v (rd h s.A t.size) := by
   obtain ⟨B, hB, hm, _⟩ := hv
   rw [rd_of_getD (Data.reprBytes_length hB) fun i hi => by
     have := hm i (by rw [SI.sz_none he]; exact hi) (by simp [SI.inHole, hs])
-    rwa [SI.at_none hsn] at this]
+    rwa [SI.at_eq] at this]
   exact hB
 
 theorem VarRel.of_exact {h : Heap} {t : Ty} {v : t.carrier} {s : SI}
-    (hv : Data.reprBytes v (rd h s.A t.size)) (he : s.ext = none := by rfl)
-    (hsn : s.snd = none := by rfl) : VarRel h t v s :=
+    (hv : Data.reprBytes v (rd h s.A t.size)) (he : s.ext = none := by rfl) : VarRel h t v s :=
   ⟨_, hv, fun i hi _ => by
-    rw [SI.at_none hsn]; exact (rd_getD h s.A t.size i (by have := s.sz_le t; omega)).symm,
+    rw [SI.at_eq]; exact (rd_getD h s.A t.size i (by have := s.sz_le t; omega)).symm,
     fun e h' => by rw [he] at h'; cases h'⟩
 
 theorem VarRel.congr {h h' : Heap} {t : Ty} {v : t.carrier} {s : SI} (hv : VarRel h t v s)
@@ -1117,11 +1068,6 @@ theorem PtrOk.congr {h h' : Heap} {bp : Nat} {l : Loc} {s : SI} (hp : PtrOk h bp
   | ref o =>
     show decodeLE (rd h' (bp + o) 8) = _
     rw [rd_congr fun i hi => hm o 8 rfl _ ⟨by omega, by omega⟩]; exact hp
-  | ref2 o =>
-    refine ⟨?_, fun f A2 e => ?_⟩
-    · show decodeLE (rd h' (bp + o) 8) = _
-      rw [rd_congr fun i hi => hm o 16 rfl _ ⟨by omega, by omega⟩]; exact hp.1
-    · rw [rd_congr fun i hi => hm o 16 rfl _ ⟨by omega, by omega⟩]; exact hp.2 f A2 e
 
 /-- `x` is in some variable's visible storage or in some pointer slot. -/
 def Vis (bp : Nat) : List Ty → List Loc → List SI → Nat → Prop
@@ -1147,15 +1093,10 @@ or above the running block's end. -/
 theorem SI.Live.in {bl : Blocks} {free : Nat} {t : Ty} {s : SI} {x : Nat} (h : s.Live bl free t)
     (hx : s.In t x) : InLive bl x ∧ (x < free ∨ bl.cur.base.toNat + bl.cur.size ≤ x) := by
   refine ⟨?_, ?_⟩
-  · -- the byte is in one of the storage's covered pieces
+  · -- the byte is in the storage's covered range
     obtain ⟨k, hk, rfl⟩ := hx
-    have h1 := h.1
     unfold InLive SI.at
-    split at h1
-    · exact h1.mono (by omega) (by omega)
-    · split
-      · exact h1.1.mono (by omega) (by omega)
-      · exact h1.2.mono (by omega) (by omega)
+    exact h.1.mono (by omega) (by omega)
   · -- the storage is away from the free part `[free, end)`
     by_cases h1 : x < free
     · exact Or.inl h1

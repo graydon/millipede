@@ -86,6 +86,8 @@ def Exp.costSum (costModel : CostModel) (calleeCosts : CostEnv fnSigs) (summary 
     costModel.ref + p.depth * costModel.place + body.costSum costModel calleeCosts summary .copy + k.costSum costModel calleeCosts summary hb.up
   | _, _, hb, .borrowMut p body k =>
     costModel.ref + p.depth * costModel.place + body.costSum costModel calleeCosts summary .split + k.costSum costModel calleeCosts summary hb.up
+  | _, _, hb, .borrowMut2 p body k =>
+    costModel.ref + p.depth * costModel.place + body.costSum costModel calleeCosts summary .split + k.costSum costModel calleeCosts summary hb.up
   | _, _, hb, .callRefB (ps := ps) (os := os) name _ body args k =>
     costModel.call + args.cost costModel + summary.charge name ps (body.costSum costModel calleeCosts summary (Hb.of !os.isEmpty)) +
       k.costSum costModel calleeCosts summary hb.up
@@ -116,6 +118,7 @@ def Exp.mentions (base : String → String) (n : String) : {varTypes : List Ty} 
   | _, _, .take (dflt := _) _ _ k => k.mentions base n
   | _, _, .borrowShr _ body k => body.mentions base n || k.mentions base n
   | _, _, .borrowMut _ body k => body.mentions base n || k.mentions base n
+  | _, _, .borrowMut2 _ body k => body.mentions base n || k.mentions base n
   | _, _, .callRefB name _ body _ k => base name == n || body.mentions base n || k.mentions base n
   | _, _, .callRef _ _ k => k.mentions base n
   | _, _, .loop _ _ _ c body k => c.mentions base n || body.mentions base n || k.mentions base n
@@ -154,6 +157,7 @@ def Exp.occ (base : String → String) (n : String) : {varTypes : List Ty} → {
   | _, _, .take (dflt := _) _ _ k => k.occ base n
   | _, _, .borrowShr _ body k => body.occ base n + k.occ base n
   | _, _, .borrowMut _ body k => body.occ base n + k.occ base n
+  | _, _, .borrowMut2 _ body k => body.occ base n + k.occ base n
   | _, _, .callRefB name _ body _ k => (if base name = n then 1 else body.occ base n) + k.occ base n
   | _, _, .callRef _ _ k => k.occ base n
   | _, _, .loop m _ _ c body k => m * (c.occ base n + body.occ base n) + k.occ base n
@@ -212,6 +216,7 @@ def Exp.SumWithin (oracle : Oracle) (calleeSems : FEnv fnSigs) (costModel : Cost
   | _, _, .take (dflt := _) _ _ k => k.SumWithin oracle calleeSems costModel calleeCosts summary
   | _, _, .borrowShr _ body k => body.SumWithin oracle calleeSems costModel calleeCosts summary ∧ k.SumWithin oracle calleeSems costModel calleeCosts summary
   | _, _, .borrowMut _ body k => body.SumWithin oracle calleeSems costModel calleeCosts summary ∧ k.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .borrowMut2 _ body k => body.SumWithin oracle calleeSems costModel calleeCosts summary ∧ k.SumWithin oracle calleeSems costModel calleeCosts summary
   | _, _, .callRefB (ps := ps) (os := os) name req body _ k =>
     (match summary name with
       | some b => ∀ env w, req env → (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) env w).steps ≤ b ps
@@ -383,6 +388,13 @@ theorem Exp.exec_steps_le_costSum (oracle : Oracle) (costModel : CostModel) (sum
     have := ihk hcw.2 hb.up _ _ hs.2.2
     omega
   | borrowMut p body k ihb ihk =>
+    intro hb env w hs
+    simp only [Exp.SumWithin, Exp.safe] at hcw hs
+    simp only [Exp.exec, Exp.costSum, Exp.exec_val, Exp.exec_world]
+    have := ihb hcw.1 .split _ w hs.2.1
+    have := ihk hcw.2 hb.up _ _ hs.2.2
+    omega
+  | borrowMut2 p body k ihb ihk =>
     intro hb env w hs
     simp only [Exp.SumWithin, Exp.safe] at hcw hs
     simp only [Exp.exec, Exp.costSum, Exp.exec_val, Exp.exec_world]

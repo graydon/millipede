@@ -86,6 +86,7 @@ def Exp.rename {fnSigs fnSigs' : List FSig} (fnRen : FRen fnSigs fnSigs') : {var
   | _, _, .take (dflt := _) p i k => .take p i (k.rename fnRen)
   | _, _, .borrowShr p b k => .borrowShr p (b.rename fnRen) (k.rename fnRen)
   | _, _, .borrowMut p b k => .borrowMut p (b.rename fnRen) (k.rename fnRen)
+  | _, _, .borrowMut2 p b k => .borrowMut2 p (b.rename fnRen) (k.rename fnRen)
   | _, _, .callRefB n req b args k => .callRefB n req (b.rename fnRen) args (k.rename fnRen)
   | _, _, .callRef m args k => .callRef (fnRen.get m) args (k.rename fnRen)
   | _, _, .guard g => .guard g

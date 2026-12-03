@@ -26,8 +26,7 @@ states it of every body of the table. With both, `hoistTab_eq` proves that the t
 The inputs of a callee's lowering are its tail mode, the locations of its parameters, its memory
 watermark and destination, its frame size and its return operands. They follow from the
 callee's body and parameters, and not from the places a caller passes, because a reference
-parameter takes one or two addresses by the callee's calling convention, `callConv`, and the
-caller passes each place in that form. `CallKey` holds all of them. A function of the table also
+parameter is always one address. `CallKey` holds all of them. A function of the table also
 records the size of its own block, which is the key's watermark plus the own data of the callee's
 body.
 -/
@@ -55,9 +54,6 @@ structure CallKey where
   sret : Bool
   /-- the number of argument words that `sretBody` shifts down over the saved result pointer -/
   sretQ : Nat
-  /-- for a reference callee, the first frame slot after its parameter words, from which `pairsIn`
-  copies each pair parameter's two addresses into its block; `none` for a plain callee -/
-  pairs : Option Nat
   /-- for a reference callee that returns its result as words, the first slot and the number of
   words into which it loads the `n - d` bytes at `d` after its body; `none` otherwise -/
   loadRet : Option (Nat × Nat)
@@ -68,16 +64,13 @@ deriving instance Hashable for Tl
 deriving instance Hashable for CallKey
 
 /-- The code of the callee of key `k` around its lowered body: the callee sets `BP` to its own
-block, a reference callee copies its pair parameters' addresses into the block, and a callee that
+block, a callee that returns its result as words loads them after its body, and a callee that
 returns its result through a hidden pointer saves the pointer and copies its result, the
 `k.n - k.d` bytes at `k.d`, through it. -/
 def CallKey.code (k : CallKey) (body : Stmt) : Stmt :=
-  let inner := match k.pairs with
-    | none => body
-    | some q => .seq (pairsIn k.locs q) body
   let inner := match k.loadRet with
-    | none => inner
-    | some (K, nw) => .seq inner (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw)
+    | none => body
+    | some (K, nw) => .seq body (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw)
   .seq (.block BP) (if k.sret then sretBody k.sretQ (k.d - 8) k.d (k.n - k.d) inner else inner)
 
 /-- The state of the table lowering: the functions made so far and the memo from keys to their
@@ -119,12 +112,9 @@ def sretM (q save res size : Nat) (b : LM) : LM :=
 
 /-- `CallKey.code` around a body lowered into the table form. -/
 def CallKey.codeM (k : CallKey) (b : LM) : LM :=
-  let inner := match k.pairs with
-    | none => b
-    | some q => seqM (emitM (pairsIn k.locs q)) b
   let inner := match k.loadRet with
-    | none => inner
-    | some (K, nw) => seqM inner (emitM (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw))
+    | none => b
+    | some (K, nw) => seqM b (emitM (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw))
   seqM (emitM (.block BP)) (if k.sret then sretM k.sretQ (k.d - 8) k.d (k.n - k.d) inner else inner)
 
 /-- The function of key `k` with a block of `data` bytes and body `b`, added to the functions of
@@ -192,7 +182,7 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varType
       (if body.wordRet then
         seqM (callM T ⟨name, .word callee.firstFree, ρc, P + r.size, P,
               callee.firstFree + max r.slotN body.slotNeed, retSlots callee.firstFree r.slotN,
-              (callOpsB false ps).length, false, ps.length, none, none⟩ body.ownData
+              (callOpsB false ps).length, false, ps.length, none⟩ body.ownData
             (lowerTA T body body.sbt (.word callee.firstFree) ⟨ρc, P + r.size, P⟩ q)
             (callOpsB false ps) (match tm with | .word k => k | _ => REXT))
           (emitM (match tm with
@@ -202,7 +192,7 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varType
         seqM (emitM (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
             (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d)))))
           (seqM (callM T ⟨name, .none, ρc, P + r.size, P, callee.firstFree + max 1 body.slotNeed,
-                [.slot RA], (callOpsB true ps).length, true, ps.length, none, none⟩
+                [.slot RA], (callOpsB true ps).length, true, ps.length, none⟩
               body.ownData
               (lowerTA T body body.sbt .none ⟨ρc, P + r.size, P⟩ q)
               (callOpsB true ps) REXT)
@@ -283,39 +273,43 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varType
         (memArmM (an.b 0) t (FR + sρ) RA 0 n fun l => lowerTA T k (an.c 0) tm.up ⟨l :: locs, n + t.size, d⟩ (Loc.nw (l) + sρ))))
   | _, _, .borrowShr (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
     seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (borrowSet p locs n))
-      (seqM (lowerTA T body (an.c 0) .none ⟨p.bindLoc locs n :: locs, n + p.slotW + u.size, n + p.slotW⟩ (Loc.nw (p.bindLoc locs n) + sρ))
-        (lowerTA T k (an.c 1) tm.up ⟨.own (n + p.slotW) :: locs, n + p.slotW + u.size, d⟩ (Loc.nw (.own (n + p.slotW)) + sρ))))
+      (seqM (lowerTA T body (an.c 0) .none ⟨p.bindLoc locs n :: locs, n + 8 + u.size, n + 8⟩ (Loc.nw (p.bindLoc locs n) + sρ))
+        (lowerTA T k (an.c 1) tm.up ⟨.own (n + 8) :: locs, n + 8 + u.size, d⟩ (Loc.nw (.own (n + 8)) + sρ))))
   | _, _, .borrowMut (t := t) (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
     seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (borrowSet p locs n))
-      (seqM (lowerTA T body (an.c 0) (borrowTl u t) ⟨p.bindLoc locs n :: locs, n + p.slotW + u.size, n + p.slotW⟩ (Loc.nw (p.bindLoc locs n) + sρ))
-        (lowerTA T k (an.c 1) tm.up ⟨.own (n + p.slotW) :: locs, n + p.slotW + u.size, d⟩ (Loc.nw (.own (n + p.slotW)) + sρ))))
+      (seqM (lowerTA T body (an.c 0) (borrowTl u t) ⟨p.bindLoc locs n :: locs, n + 8 + u.size, n + 8⟩ (Loc.nw (p.bindLoc locs n) + sρ))
+        (lowerTA T k (an.c 1) tm.up ⟨.own (n + 8) :: locs, n + 8 + u.size, d⟩ (Loc.nw (.own (n + 8)) + sρ))))
+  | _, _, .borrowMut2 (t := t) (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
+    seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (placeAddr p locs)) (seqM (emitM (pairStore n))
+      (seqM (lowerTA T body (an.c 0) (borrowTl2 u t) ⟨.ref (n + 8) :: .ref n :: locs, n + 16 + u.size, n + 16⟩
+          (Loc.nw (.ref (n + 8)) + (Loc.nw (.ref n) + sρ)))
+        (lowerTA T k (an.c 1) tm.up ⟨.own (n + 16) :: locs, n + 16 + u.size, d⟩ (Loc.nw (.own (n + 16)) + sρ)))))
   | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ⟨locs, n, d⟩, sρ =>
     let callee : CalleeFrame := callRefFrame body args
     let P := callee.paramBytes
-    let temps := args.temps body.wordParam (callConv body args) 0
-    let ops := callOpsR body args
-    let q := (paramWords (args.wp body) ps 0).length
+    let temps := args.temps body.wordParam 0
+    let ops := callOpsR r ps
     let code := lowerTA T body body.sbt (callTl r args) ⟨callee.paramLocs, P + r.size, P⟩
       (slotsIn callee.paramLocs)
     seqM (emitM (.tick (.callR args.depth args.refs args.ownWords)))
-      (seqM (emitM (rargsPass body.wordParam args (callConv body args) locs n))
+      (seqM (emitM (rargsPass body.wordParam args locs n))
       (if resPtr r then
         seqM (emitM (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps)))))
           (seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
                 max ops.length (callee.firstFree + body.slotNeed), [.slot RA], ops.length, true,
-                ops.length - FR - 1, some (FR + q), none⟩
+                ops.length - FR - 1, none⟩
               body.ownData code ops REXT)
             (lowerTA T k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
       else if refWordRet r then
         seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
               max ops.length (callee.firstFree + body.slotNeed),
-              retSlots RX r.slotN, ops.length, false, 0, some (FR + q), some (RX, r.slotN)⟩
+              retSlots RX r.slotN, ops.length, false, 0, some (RX, r.slotN)⟩
             body.ownData code ops REXT)
           (seqM (emitM (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN))
             (lowerTA T k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
       else
         seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
-              max ops.length (callee.firstFree + body.slotNeed), [], ops.length, false, 0, some (FR + q), none⟩
+              max ops.length (callee.firstFree + body.slotNeed), [], ops.length, false, 0, none⟩
             body.ownData code ops 0)
           (lowerTA T k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps, d⟩ (Loc.nw (.own (n + temps)) + sρ))))
   | _, _, .loop (s := s) N cs init c body k, an, tm, ⟨locs, n, d⟩, sρ =>

@@ -138,6 +138,8 @@ def Exp.Avoids : {varTypes : List Ty} → {t : Ty} → Nat → Loan → Exp fnSi
     p.Avoids k l .read ∧ body.Avoids (k + 1) l ∧ e.Avoids (k + 1) l
   | _, _, k, l, .borrowMut p body e =>
     p.Avoids k l .write ∧ body.Avoids (k + 1) l ∧ e.Avoids (k + 1) l
+  | _, _, k, l, .borrowMut2 p body e =>
+    p.Avoids k l .write ∧ body.Avoids (k + 2) l ∧ e.Avoids (k + 1) l
   | _, _, k, l, .callRefB _ _ _ args e => args.Avoids k l ∧ e.Avoids (k + 1) l
   | _, _, k, l, .callRef _ args e => args.Avoids k l ∧ e.Avoids (k + 1) l
   | _, _, k, l, .guard g => g.Avoids k l
@@ -179,6 +181,8 @@ def Exp.Frozen : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t →
     body.Avoids (p.root + 1) ⟨false, p.path⟩ ∧ body.Frozen ∧ e.Frozen
   | _, _, .borrowMut p body e =>
     body.Avoids (p.root + 1) ⟨true, p.path⟩ ∧ body.Frozen ∧ e.Frozen
+  | _, _, .borrowMut2 p body e =>
+    body.Avoids (p.root + 2) ⟨true, p.path⟩ ∧ body.Frozen ∧ e.Frozen
   | _, _, .callRefB _ _ body args e => args.Sep ∧ body.Frozen ∧ e.Frozen
   | _, _, .callRef _ args e => args.Sep ∧ e.Frozen
   | _, _, .guard _ => True
@@ -319,31 +323,31 @@ theorem Args.use_avoids {varTypes : List Ty} :
 
 /-- Split a successful `Place.useIdx` step in hypothesis `h`. -/
 macro "useIdx_step" " at " h:ident : tactic => `(tactic|
-  simp only [Place.useIdx, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq]
-    at $h:ident)
+  simp only [Place.useIdx, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
+    ↓reduceIte, Bool.false_eq_true, reduceCtorEq] at $h:ident)
 
 theorem Place.useIdx_loans {varTypes : List Ty} {t : Ty} (p : Place varTypes t) :
-    ∀ {st st' : List BS}, p.useIdx st = some st' → loansOf st' = loansOf st := by
-  induction p <;> intro st st' h <;> useIdx_step at h
+    ∀ {b : Bool} {st st' : List BS}, p.useIdx b st = some st' → loansOf st' = loansOf st := by
+  induction p <;> intro b st st' h <;> cases b <;> useIdx_step at h
   all_goals first
     | grind [Atom.use_loans]
     | (obtain ⟨_, h1, h2⟩ := h; rw [Atom.use_loans _ h2, Atom.use_loans _ h1])
 
 theorem Place.useIdx_avoids {varTypes : List Ty} {t : Ty} (p : Place varTypes t) :
-    ∀ {st st' : List BS}, p.useIdx st = some st' →
+    ∀ {b : Bool} {st st' : List BS}, p.useIdx b st = some st' →
       ∀ {k : Nat} {l : Loan}, HasLoan st k l → p.IdxAvoids k l := by
-  induction p <;> intro st st' h k l hl <;> useIdx_step at h
+  induction p <;> intro b st st' h k l hl <;> cases b <;> useIdx_step at h
   all_goals grind [Place.IdxAvoids, Atom.use_avoids, HasLoan.of_loans, → Atom.use_loans,
     → Place.useIdx_loans]
 
 theorem Place.access_loans {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {st st' : List BS} {a : Acc}
-    (h : p.access st a = some st') : loansOf st' = loansOf st := by
+    {pair : Bool} (h : p.access st a pair = some st') : loansOf st' = loansOf st := by
   simp only [Place.access, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
   rw [ctxAccess_loans h₂, p.useIdx_loans h₁]
 
 theorem Place.access_avoids {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {st st' : List BS} {a : Acc}
-    (h : p.access st a = some st') {k : Nat} {l : Loan} (hl : HasLoan st k l) :
+    {pair : Bool} (h : p.access st a pair = some st') {k : Nat} {l : Loan} (hl : HasLoan st k l) :
     p.Avoids k l a := by
   simp only [Place.access, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
@@ -352,7 +356,7 @@ theorem Place.access_avoids {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
   exact ctxAccess_blocks h₂ (hl.of_loans (p.useIdx_loans h₁))
 
 theorem Place.access_lt {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {st st' : List BS} {a : Acc}
-    (h : p.access st a = some st') : p.root < st.length := by
+    {pair : Bool} (h : p.access st a pair = some st') : p.root < st.length := by
   simp only [Place.access, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
   have := ctxAccess_lt h₂
@@ -485,7 +489,7 @@ theorem RArgs.use_length {varTypes : List Ty} {ps os : List Ty} (st st' : List B
 
 /-- The loan a borrow adds after accessing its place. -/
 theorem Place.hasLoan_access {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {st s : List BS} {a : Acc}
-    (h : p.access st a = some s) (l : Loan) : HasLoan (addLoan s p.root l) p.root l :=
+    {pair : Bool} (h : p.access st a pair = some s) (l : Loan) : HasLoan (addLoan s p.root l) p.root l :=
   hasLoan_addLoan _ (by rw [loansOf_length (p.access_loans h)]; exact p.access_lt h)
 
 theorem RArgs.use_avoids {varTypes : List Ty} {ps os : List Ty} (st st' : List BS) (as : RArgs varTypes ps os)

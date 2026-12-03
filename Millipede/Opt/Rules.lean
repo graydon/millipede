@@ -320,6 +320,7 @@ def _root_.Millipede.Exp.mkOk {fnSigs : List FSig} : {varTypes : List Ty} → {t
   | _, _, .take (dflt := _) _ _ k => k.mkOk
   | _, _, .borrowShr _ _ k => k.mkOk
   | _, _, .borrowMut _ _ k => k.mkOk
+  | _, _, .borrowMut2 _ _ k => k.mkOk
   | _, _, .callRefB _ _ _ _ k => k.mkOk
   | _, _, .callRef _ _ k => k.mkOk
   | _, _, .loop _ _ _ _ _ k => k.mkOk
@@ -337,6 +338,7 @@ def _root_.Millipede.Exp.nodes {fnSigs : List FSig} : {varTypes : List Ty} → {
   | _, _, .take (dflt := _) _ _ k => 1 + k.nodes
   | _, _, .borrowShr _ b k => 1 + b.nodes + k.nodes
   | _, _, .borrowMut _ b k => 1 + b.nodes + k.nodes
+  | _, _, .borrowMut2 _ b k => 1 + b.nodes + k.nodes
   | _, _, .callRefB _ _ _ _ k => 1 + k.nodes
   | _, _, .callRef _ _ k => 1 + k.nodes
   | _, _, .loop _ _ _ c b k => 1 + c.nodes + b.nodes + k.nodes

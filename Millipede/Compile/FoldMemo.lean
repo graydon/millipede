@@ -166,7 +166,7 @@ macro "fold_spec" fold:ident plain:ident hT:ident : tactic => `(tactic| (
     simp only [$fold:ident, $plain:ident]
     exact FM.bind3_spec _ (ihc h.1) (ihb h.2.1) (ihk h.2.2)
   | let_ _ _ ih₁ ih₂ | ite _ _ _ ih₁ ih₂ | match_ _ _ _ ih₁ ih₂ | case _ _ _ _ ih₁ ih₂
-  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ =>
+  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ | borrowMut2 _ _ _ ih₁ ih₂ =>
     intro h
     simp only [$fold:ident, $plain:ident]
     exact FM.bind2_spec _ (ih₁ h.1) (ih₂ h.2)

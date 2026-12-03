@@ -72,6 +72,9 @@ def Exp.eval : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Env v
   | _, _, .borrowMut p body k, env =>
     k.eval (.cons (body.eval (.cons (p.get env) env)).1
       (p.set env (body.eval (.cons (p.get env) env)).2))
+  | _, _, .borrowMut2 p body k, env =>
+    k.eval (.cons (body.eval (.cons (p.get env).2 (.cons (p.get env).1 env))).1
+      (p.set env (body.eval (.cons (p.get env).2 (.cons (p.get env).1 env))).2))
   | _, _, .callRefB _ _ body args k, env =>
     k.eval (.cons (body.eval (args.denote env)).1 (args.writeBack env (body.eval (args.denote env)).2))
   | _, _, .guard g, env => if g.denote env then .ok () else .error ()
@@ -142,6 +145,10 @@ theorem Exp.denote_of_isPure (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e 
     simp only [Exp.isPure, Bool.and_eq_true] at h
     simp only [Exp.denote, Exp.eval, ihb h.1, ihk h.2]
   | borrowMut p body k ihb ihk =>
+    intro h env w
+    simp only [Exp.isPure, Bool.and_eq_true] at h
+    simp only [Exp.denote, Exp.eval, ihb h.1, ihk h.2]
+  | borrowMut2 p body k ihb ihk =>
     intro h env w
     simp only [Exp.isPure, Bool.and_eq_true] at h
     simp only [Exp.denote, Exp.eval, ihb h.1, ihk h.2]
@@ -353,6 +360,13 @@ theorem Exp.run_borrowMut {varTypes : List Ty} {t u v : Ty} (p : Place varTypes 
     (body : Exp [] (t :: varTypes) (.pair u t)) (k : Exp [] (u :: varTypes) v) (env : Env varTypes) :
     (Exp.borrowMut p body k).run env =
       (do let r ← body.run (.cons (p.get env) env); k.run (.cons r.1 (p.set env r.2))) := rfl
+
+theorem Exp.run_borrowMut2 {varTypes : List Ty} {t u v : Ty} (p : Place varTypes (.pair t t))
+    (body : Exp [] (t :: t :: varTypes) (.pair u (.pair t t))) (k : Exp [] (u :: varTypes) v)
+    (env : Env varTypes) :
+    (Exp.borrowMut2 p body k).run env =
+      (do let r ← body.run (.cons (p.get env).2 (.cons (p.get env).1 env))
+          k.run (.cons r.1 (p.set env r.2))) := rfl
 
 theorem Exp.run_callRef {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
     (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
@@ -698,6 +712,13 @@ theorem Exp.denoteM_borrowMut (oracle : Oracle) {varTypes : List Ty} {t u v : Ty
     (body : Exp [] (t :: varTypes) (.pair u t)) (k : Exp [] (u :: varTypes) v) (env : Env varTypes) :
     (Exp.borrowMut p body k).denoteM oracle env =
       (do let r ← body.denoteM oracle (.cons (p.get env) env)
+          k.denoteM oracle (.cons r.1 (p.set env r.2))) := rfl
+
+theorem Exp.denoteM_borrowMut2 (oracle : Oracle) {varTypes : List Ty} {t u v : Ty}
+    (p : Place varTypes (.pair t t)) (body : Exp [] (t :: t :: varTypes) (.pair u (.pair t t)))
+    (k : Exp [] (u :: varTypes) v) (env : Env varTypes) :
+    (Exp.borrowMut2 p body k).denoteM oracle env =
+      (do let r ← body.denoteM oracle (.cons (p.get env).2 (.cons (p.get env).1 env))
           k.denoteM oracle (.cons r.1 (p.set env r.2))) := rfl
 
 theorem Exp.denoteM_callRef (oracle : Oracle) {varTypes ps os : List Ty} {r u : Ty} (name : String)

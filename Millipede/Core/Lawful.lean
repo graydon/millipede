@@ -24,14 +24,18 @@ byte being the tag, which holds when the sum has at most 256 variants.
 The headline theorems are the general laws `LensLaw.struct`, `CtorLaw.struct`, `CtorLaw.variant`,
 `SplitLaw.whole`, `SplitLaw.pair` and `SplitLaw.unit`, which `deriving Data` cites, and the
 certified building blocks of the core library: the pair lenses `Lens.fst` and `Lens.snd`, and the
-constructors `CtorLaw.pair`, `CtorLaw.tuple`, `CtorLaw.fill` and `CtorLaw.slotsEmpty`.
+constructors `CtorLaw.pair`, `CtorLaw.tuple`, `CtorLaw.pair2`, `CtorLaw.fill` and
+`CtorLaw.slotsEmpty`.
 
 For structs, `fields_slices_of_reprAt`, `fields_reprAt_frame` and `fields_reprAt_splice` state the
 two facts about a struct's bytes, the last with the bundle `FieldReplaced`. `LensBytes.struct` and
 `LensOccs.struct` rest on them and take the facts about a lens's functions as the bundles
 `FieldBytes` and `FieldOccs`, and `LensLaw.struct` combines the two, with `LensLaw.field` as its
 form for `deriving Data`. `CtorLaw.struct`, `CtorLaw.pair` with `pair_of_slices`, and
-`CtorLaw.tuple` with `tup_repr`, `tupOffs_bound` and `tupOffs_disj` are the constructor laws. For
+`CtorLaw.tuple` with `tup_repr`, `tupOffs_bound` and `tupOffs_disj` are the constructor laws.
+`CtorLaw.untup` and `CtorLaw.pair2` transfer the tuple's law to a pair `(a, m)` and a nested pair
+`(a, (x, y))` through `pair_repr_snd` and `repr_of_pairUnit`, and `planOf_pair2` gives the nested
+pair's offsets. For
 sums, `head_of_sumRepr`, `Variants.reprAt_skip` and `Variants.tag_ne` feed `CtorLaw.variant` and the
 split laws, which take the facts about the sum as the bundles `SumOf`, `VariantSplit` and
 `BuildsVariant`, and the forms `CtorLaw.variantAt`, `SplitLaw.wholeAt`, `SplitLaw.unitAt` and
@@ -934,25 +938,50 @@ theorem pairUnit_shape (m : Ty) : (Ty.pair m Ty.unit).align = m.align ∧
   rw [alignUp_zero, Nat.zero_add, alignUp_of_dvd (Nat.one_dvd _) Nat.one_pos, Nat.add_zero,
     show max m.align (max 1 1) = m.align by omega, alignUp_of_dvd hd ha]
 
+/-- The two components of a represented pair are represented by the bytes at their offsets. -/
+theorem pair_slices_of_repr {u t : Ty} (x : (Ty.pair u t).carrier) (bs : List UInt8)
+    (h : Data.reprBytes x bs) : Data.reprBytes x.1 (slice bs 0 u.size) ∧
+      Data.reprBytes x.2 (slice bs (fieldOff (Data.shape (u.carrier × t.carrier)) 1) t.size) := by
+  obtain ⟨_, hr⟩ := h
+  refine ⟨?_, Fields.reprAt_field [⟨Prod.fst⟩, ⟨Prod.snd⟩] x bs hr 1 (by simp)⟩
+  simpa [Shape.fieldOffset, Shape.prodOffsets, alignUp_zero] using
+    Fields.reprAt_field [⟨Prod.fst⟩, ⟨Prod.snd⟩] x bs hr 0 (by simp)
+
+/-- A pair whose second component's type `b` is laid out like `b'` stays represented by the same
+bytes when its second component is replaced by a value of `b'` that every representation of the
+old one represents. -/
+theorem pair_repr_snd {a b b' : Ty} (hal : b.align = b'.align) (hsz : b.size = b'.size)
+    (x : a.carrier) (y : b.carrier) (y' : b'.carrier) (bs : List UInt8)
+    (hy : ∀ cs, Data.reprBytes y cs → Data.reprBytes y' cs)
+    (h : @Data.reprBytes (Ty.pair a b).carrier _ (x, y) bs) :
+    @Data.reprBytes (Ty.pair a b').carrier _ (x, y') bs := by
+  -- the layouts of the two pair types agree, so the components sit at the same slices
+  have hoff : fieldOff (Data.shape (a.carrier × b.carrier)) 1 =
+      fieldOff (Data.shape (a.carrier × b'.carrier)) 1 := by
+    show alignUp (alignUp 0 a.align + a.size) b.align = alignUp (alignUp 0 a.align + a.size) b'.align
+    rw [hal]
+  have hT : (Ty.pair a b).size = (Ty.pair a b').size := by
+    show alignUp (alignUp (alignUp 0 a.align + a.size) b.align + b.size) (max a.align (max b.align 1)) =
+      alignUp (alignUp (alignUp 0 a.align + a.size) b'.align + b'.size) (max a.align (max b'.align 1))
+    rw [hal, hsz]
+  obtain ⟨hx, hy2⟩ := pair_slices_of_repr (u := a) (t := b) (x, y) bs h
+  rw [hoff, hsz] at hy2
+  exact pair_of_slices x y' bs ((Data.reprBytes_length h).trans hT) hx (hy _ hy2)
+
+/-- The pair `(m, ())` is laid out as `m`, so bytes representing it represent its first
+component. -/
+theorem repr_of_pairUnit {m : Ty} (z : m.carrier) (cs : List UInt8)
+    (h : @Data.reprBytes (Ty.pair m Ty.unit).carrier _ (z, ()) cs) : Data.reprBytes z cs := by
+  have hl : cs.length = m.size := (Data.reprBytes_length h).trans (pairUnit_shape m).2
+  have := (pair_slices_of_repr (u := m) (t := Ty.unit) (z, ()) cs h).1
+  rwa [show slice cs 0 m.size = cs by simp [slice, ← hl]] at this
+
 /-- A tuple constructor of `(a, (m, ()))` gives, with the last component projected out, a lawful
 constructor of the pair `(a, m)` with the same placements, because `(m, ())` is laid out as `m`. -/
 theorem CtorLaw.untup {ps : List Ty} {r m : Ty} {b : Env ps → (Ty.pair r (Ty.tup [m])).carrier}
     (h : CtorLaw ps (.pair r (.tup [m])) .tuple b) :
     CtorLaw ps (.pair r m) .tuple fun env => ((b env).1, (b env).2.1) := by
   obtain ⟨hal, hsz⟩ := pairUnit_shape m
-  -- the components of a represented pair
-  have hpr : ∀ {u t : Ty} (x : (Ty.pair u t).carrier) (bs : List UInt8), Data.reprBytes x bs →
-      Data.reprBytes x.1 (slice bs 0 u.size) ∧
-        Data.reprBytes x.2 (slice bs (fieldOff (Data.shape (u.carrier × t.carrier)) 1) t.size) := by
-    intro u t x bs ⟨_, hr⟩
-    refine ⟨?_, Fields.reprAt_field [⟨Prod.fst⟩, ⟨Prod.snd⟩] x bs hr 1 (by simp)⟩
-    simpa [Shape.fieldOffset, Shape.prodOffsets, alignUp_zero] using
-      Fields.reprAt_field [⟨Prod.fst⟩, ⟨Prod.snd⟩] x bs hr 0 (by simp)
-  have hoff : fieldOff (Data.shape (r.carrier × (Ty.tup [m]).carrier)) 1 =
-      fieldOff (Data.shape (r.carrier × m.carrier)) 1 := by
-    show alignUp (alignUp 0 r.align + r.size) (Ty.pair m Ty.unit).align =
-      alignUp (alignUp 0 r.align + r.size) m.align
-    rw [hal]
   have hT : (Ty.pair r (Ty.tup [m])).size = (Ty.pair r m).size := by
     show alignUp (alignUp (alignUp 0 r.align + r.size) (Ty.pair m Ty.unit).align +
         (Ty.pair m Ty.unit).size) (max r.align (max (Ty.pair m Ty.unit).align 1)) =
@@ -965,11 +994,65 @@ theorem CtorLaw.untup {ps : List Ty} {r m : Ty} {b : Env ps → (Ty.pair r (Ty.t
   · rw [← hp]; exact h2
   · rw [← hp, ← hT]; exact h3
   · rw [← hp] at ht ha
-    obtain ⟨hx, hy⟩ := hpr _ bs (h4 env bs (hl.trans hT.symm) ht ha)
-    have hy1 := (hpr (u := m) (t := Ty.unit) _ _ hy).1
-    rw [slice_slice _ _ _ _ _ (by show 0 + m.size ≤ (Ty.pair m Ty.unit).size; omega),
-      Nat.add_zero, hoff] at hy1
-    exact pair_of_slices _ _ bs hl hx hy1
+    have hr := h4 env bs (hl.trans hT.symm) ht ha
+    show Data.reprBytes ((b env).1, (b env).2.1) bs
+    generalize b env = v at hr ⊢
+    obtain ⟨x, y, ⟨⟩⟩ := v
+    exact pair_repr_snd hal hsz x (y, ()) y bs (fun cs => repr_of_pairUnit y cs) hr
+
+/-- The nested pair `(a, (x, y))` of three values. -/
+def pair2Build (u t : Ty) : Env [u, t, t] → (Ty.pair u (Ty.pair t t)).carrier
+  | .cons a (.cons x (.cons y .nil)) => (a, (x, y))
+
+/-- The constructor of the nested pair `(a, (x, y))` places its components where the tuple
+constructor of `(a, x, y)` places them. The proof transfers the tuple's law, because
+`(y, ())` is laid out as `y`, so `(x, (y, ()))` is laid out as `(x, y)`. -/
+theorem CtorLaw.pair2 (u t : Ty) : CtorLaw [u, t, t] (.pair u (.pair t t)) .tuple (pair2Build u t) := by
+  obtain ⟨hal, hsz⟩ := pairUnit_shape t
+  -- `(x, (y, ()))` and `(x, y)` have the same layout
+  have hal2 : (Ty.pair t (Ty.tup [t])).align = (Ty.pair t t).align := by
+    show max t.align (max (Ty.pair t Ty.unit).align 1) = max t.align (max t.align 1); rw [hal]
+  have hsz2 : (Ty.pair t (Ty.tup [t])).size = (Ty.pair t t).size := by
+    show alignUp (alignUp (alignUp 0 t.align + t.size) (Ty.pair t Ty.unit).align +
+        (Ty.pair t Ty.unit).size) (max t.align (max (Ty.pair t Ty.unit).align 1)) =
+      alignUp (alignUp (alignUp 0 t.align + t.size) t.align + t.size) (max t.align (max t.align 1))
+    rw [hal, hsz]
+  have hT : (Ty.tup [u, t, t]).size = (Ty.pair u (Ty.pair t t)).size := by
+    show alignUp (alignUp (alignUp 0 u.align + u.size) (Ty.pair t (Ty.tup [t])).align +
+        (Ty.pair t (Ty.tup [t])).size) (max u.align (max (Ty.pair t (Ty.tup [t])).align 1)) =
+      alignUp (alignUp (alignUp 0 u.align + u.size) (Ty.pair t t).align + (Ty.pair t t).size)
+        (max u.align (max (Ty.pair t t).align 1))
+    rw [hal2, hsz2]
+  have hp : planOf [u, t, t] (Ty.tup [u, t, t]) .tuple = planOf [u, t, t] (.pair u (.pair t t)) .tuple :=
+    rfl
+  obtain ⟨h1, h2, h3, h4⟩ := CtorLaw.tuple u [t, t]
+  refine ⟨?_, ?_, ?_, fun env bs hl ht ha => ?_⟩
+  · rw [← hp, ← hT]; exact h1
+  · rw [← hp]; exact h2
+  · rw [← hp, ← hT]; exact h3
+  · rw [← hp] at ht ha
+    have hr := h4 env bs (hl.trans hT.symm) ht ha
+    match env with
+    | .cons a (.cons x (.cons y .nil)) =>
+      exact pair_repr_snd hal2 hsz2 a (x, (y, ())) (x, y) bs
+        (fun cs => pair_repr_snd hal hsz x (y, ()) y cs (fun ds => repr_of_pairUnit y ds)) hr
+
+/-- The nested pair constructor places its components at the offsets of a pair of a value and a
+pair, `0`, the second field's offset `o₁`, and `o₁` plus the inner pair's second field's offset,
+which are the offsets at which the body of a borrow of two places hands back its result and its
+two references. -/
+theorem planOf_pair2 (u t : Ty) : (planOf [u, t, t] (.pair u (.pair t t)) .tuple).1 =
+    [[0], [fieldOff (Data.shape (u.carrier × (t.carrier × t.carrier))) 1],
+      [fieldOff (Data.shape (u.carrier × (t.carrier × t.carrier))) 1 +
+        fieldOff (Data.shape (t.carrier × t.carrier)) 1]] := by
+  obtain ⟨hal, _⟩ := pairUnit_shape t
+  show [[0], [0 + alignUp (alignUp 0 u.align + u.size) (max t.align (max (Ty.pair t Ty.unit).align 1))],
+      [0 + alignUp (alignUp 0 u.align + u.size) (max t.align (max (Ty.pair t Ty.unit).align 1)) +
+        alignUp (alignUp 0 t.align + t.size) (Ty.pair t Ty.unit).align]] =
+    [[0], [alignUp (alignUp 0 u.align + u.size) (max t.align (max t.align 1))],
+      [alignUp (alignUp 0 u.align + u.size) (max t.align (max t.align 1)) +
+        alignUp (alignUp 0 t.align + t.size) t.align]]
+  rw [hal, Nat.zero_add]
 
 end Millipede.Flat
 
@@ -984,6 +1067,18 @@ because the other values are already in place. -/
 def Ctor.tupMk (t : Ty) (ts : List Ty) : Ctor (t :: ts) (.tup (t :: ts)) :=
   ⟨"tuple", .tuple, Flat.tupBuild (t :: ts), some ⟨Flat.CtorLaw.tuple t ts⟩,
     some ⟨Flat.tupBuild_occs (t :: ts)⟩⟩
+
+/-- The constructor of the nested pair `(a, (x, y))`. The body of a borrow of two places hands
+back such a pair of its result `a` and the final values of its two references, and the memory
+lowering writes only `a`, because the references are already in place. -/
+def Ctor.pair2Mk (u t : Ty) : Ctor [u, t, t] (.pair u (.pair t t)) :=
+  ⟨"tuple", .tuple, Flat.pair2Build u t, some ⟨Flat.CtorLaw.pair2 u t⟩,
+    some ⟨fun | .cons a (.cons x (.cons y .nil)) => (by
+      show Data.occs a ++ ((Data.occs x ++ (Data.occs y ++ [])) ++ []) = _
+      simp [Env.occs])⟩⟩
+
+@[simp] theorem Ctor.pair2Mk_build (u t : Ty) (a : u.carrier) (x y : t.carrier) :
+    (Ctor.pair2Mk u t).build (.cons a (.cons x (.cons y .nil))) = (a, (x, y)) := rfl
 
 /-- The constructor of the pair `(a, m)` that builds what the tuple constructor `c` of
 `(a, (m, ()))` builds, without its last component. A function with one `&mut` parameter hands back

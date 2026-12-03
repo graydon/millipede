@@ -786,11 +786,11 @@ theorem Args.useF_step : ∀ {ps : List Ty} {s s' : St} (as : Args varTypes ps),
     have st₁ := a.useF_step cur hw h₁
     exact st₁.bind (Args.useF_step as st₁.wf h₂)
 
-theorem Place.useIdxF_step {t : Ty} {s s' : St} (p : Place varTypes t) (hw : St.Wf s)
-    (h : p.useIdxF cur s = some s') : Step cur p.dep s s' (p.useIdx (absL cur (St.toList s))) := by
-  induction p generalizing s s' <;>
+theorem Place.useIdxF_step {t : Ty} {s s' : St} (p : Place varTypes t) {b : Bool} (hw : St.Wf s)
+    (h : p.useIdxF cur b s = some s') : Step cur p.dep s s' (p.useIdx b (absL cur (St.toList s))) := by
+  induction p generalizing b s s' <;> cases b <;>
     simp only [Place.useIdxF, Place.useIdx, Place.dep, Option.bind_eq_bind,
-      Option.bind_eq_some_iff, Option.some.injEq] at h ⊢
+      Option.bind_eq_some_iff, Option.some.injEq, ↓reduceIte, Bool.false_eq_true, reduceCtorEq] at h ⊢
   all_goals first
     | (subst h; exact Step.refl cur hw)
     | (rename_i ih; exact ih hw h)
@@ -805,9 +805,9 @@ theorem Place.useIdxF_step {t : Ty} {s s' : St} (p : Place varTypes t) (hw : St.
        have st₁ := Atom.useF_step cur _ hw h₁
        exact st₁.bind (Atom.useF_step cur _ st₁.wf h₂))
 
-theorem Place.accessF_step {t : Ty} {s s' : St} (p : Place varTypes t) {a : Acc} (ha : a ≠ .move)
-    (hw : St.Wf s) (h : p.accessF cur s a = some s') :
-    Step cur p.dep s s' (p.access (absL cur (St.toList s)) a) ∧
+theorem Place.accessF_step {t : Ty} {s s' : St} (p : Place varTypes t) {a : Acc} {pair : Bool}
+    (ha : a ≠ .move) (hw : St.Wf s) (h : p.accessF cur s a pair = some s') :
+    Step cur p.dep s s' (p.access (absL cur (St.toList s)) a pair) ∧
       (a = .write → ∃ b, (St.toList s')[p.root]? = some b ∧ b.mode ≠ .shr ∧ cur ≤ b.writeDepth) := by
   simp only [Place.accessF, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
@@ -1274,6 +1274,47 @@ theorem Exp.chkSound_borrowMut {varTypes : List Ty} {tb u v : Ty} (p : Place var
   rw [← e₁, rb₀, Option.bind_some, pop_abs hIb₀.1 hpb, Option.bind_some, ex, rk₀,
     Option.bind_some, pop_abs hIk₀.1 hpk]
 
+/-- The fast checker is sound on a borrow of the two components of a pair place, given that it is
+sound on the subterms. The proof is that of `Exp.chkSound_borrowMut` with two binders pushed and
+popped. -/
+theorem Exp.chkSound_borrowMut2 {varTypes : List Ty} {tb u v : Ty} (p : Place varTypes (.pair tb tb))
+    (body : Exp fnSigs (tb :: tb :: varTypes) (.pair u (.pair tb tb))) (k : Exp fnSigs (u :: varTypes) v)
+    (ihb : body.ChkSound) (ihk : k.ChkSound) : (Exp.borrowMut2 p body k).ChkSound := by
+  intro cur st st' d hI hS h
+  chk_step at h
+  obtain ⟨s₀, h₀, sb, db, hb, sb₁, hpb₁, sb', hpb, sk, dk, hk, sk', hpk, rfl, rfl⟩ := h
+  simp only [Exp.sites, Sites.All.append] at hS
+  -- the access and the loan, as in `chkSound_borrowMut`
+  obtain ⟨r₀, hI₀, f₀⟩ := (p.accessF_step cur (by decide) hI.1 h₀).1.out hI
+  obtain ⟨hwl, el, ml, vl, wl⟩ := fAddLoan_spec cur p.root ⟨true, p.path⟩ hI₀.1
+  have hIl : SInv (cur + 1) (fAddLoan s₀ p.root ⟨true, p.path⟩) :=
+    ⟨hwl, (hI₀.2.of_wd wl).mono (Nat.le_succ cur)⟩
+  -- the two binders, pushed and popped in turn
+  obtain ⟨ex₁, hIx₁⟩ := push_spec (FB.fresh (cur + 1) .mut tb.linear) hIl (Nat.le_refl _)
+  obtain ⟨eb, hIb⟩ := push_spec (FB.fresh (cur + 1) .mut tb.linear) hIx₁ (Nat.le_refl _)
+  obtain ⟨rb₀, hIb₀, fb₀⟩ := ihb hIb (by
+    rw [eb, ex₁, List.map_cons, List.map_cons, vl, f₀.views]; exact hS.1) hb
+  have a₁ := scope hIx₁.1 ⟨rb₀, hIb₀, fb₀⟩ hpb₁
+  obtain ⟨-, hIb', fb⟩ := scope hwl a₁ hpb
+  -- the continuation
+  obtain ⟨hwx, ex, fx⟩ := fExit_spec cur (cur + 1) (db - 1 - 1) hI₀.1 hIb'.1
+    ((ml.trans fb.movEq).mono (by omega))
+  have hIx : SInv cur (fExit (db - 1 - 1) 0 s₀ sb') := ⟨hwx, hI₀.2.of_fr fx⟩
+  obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hIx (Nat.le_refl cur)
+  obtain ⟨rk₀, hIk₀, fk₀⟩ := ihk hIk (by rw [ek, List.map_cons, fx.views, f₀.views]; exact hS.2) hk
+  obtain ⟨-, hIk', fk⟩ := scope hwx ⟨rk₀, hIk₀, fk₀⟩ hpk
+  refine ⟨?_, hIk', (f₀.trans (fx.trans fk)).mono (by omega)⟩
+  have e₁ : absL (cur + 1) (St.toList (St.cons (FB.fresh (cur + 1) .mut tb.linear)
+      (St.cons (FB.fresh (cur + 1) .mut tb.linear) (fAddLoan s₀ p.root ⟨true, p.path⟩)))) =
+      BS.fresh .mut tb.linear :: BS.fresh .mut tb.linear ::
+        enterBlock (addLoan (absL cur (St.toList s₀)) p.root ⟨true, p.path⟩) := by
+    rw [eb, ex₁, ← el, ← enter_abs (hI₀.2.of_wd wl)]
+    simp [FB.abs, FB.fresh, BS.fresh]
+  rw [ek, absL_cons_fresh] at rk₀
+  simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some]
+  rw [← e₁, rb₀, Option.bind_some, pop_abs hIb₀.1 hpb₁, Option.bind_some, pop_abs a₁.2.1 hpb,
+    Option.bind_some, ex, rk₀, Option.bind_some, pop_abs hIk₀.1 hpk]
+
 /-- The fast checker is sound on a call with reference arguments to a callee checked on its own, given that it is sound on the subterms. -/
 theorem Exp.chkSound_callRefB {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
     (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
@@ -1443,6 +1484,7 @@ theorem Exp.chk_sound {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) 
   | take p i k ih => exact Exp.chkSound_take p i k ih
   | @borrowShr _ tb _ _ p body k ihb ihk => exact Exp.chkSound_borrowShr p body k ihb ihk
   | @borrowMut _ tb _ _ p body k ihb ihk => exact Exp.chkSound_borrowMut p body k ihb ihk
+  | @borrowMut2 _ tb _ _ p body k ihb ihk => exact Exp.chkSound_borrowMut2 p body k ihb ihk
   | callRefB _ _ body args k _ ih => exact Exp.chkSound_callRefB _ _ body args k ih
   | @loop _ _ sl _ n cs init c body k ihc ihb ihk => exact Exp.chkSound_loop n cs init c body k ihc ihb ihk
 

@@ -23,21 +23,21 @@ structure S where
   a : Arr UInt64 8
 deriving Data
 
-mp def sw (p : &mut (UInt64 × UInt64)) : Unit := do
-  p.fst := 1
-  p.snd := 2
+mp def sw (p q : &mut UInt64) : Unit := do
+  p := 1
+  q := 2
 
 /--
 info: the obligations of `swap2` were not discharged automatically; prove them with `mp prove swap2.safe := …` (the goal is `swap2.SafeGoal`); left:
 ⊢ False
-hint: the pair borrow `(s.a[i], s.a[j])` takes two cells of one array, so its obligations include that the two indices differ; a goal `False` here usually means that they may be equal. State it in `requires` (as `i ≠ j`) or test it before the borrow
+hint: the borrow `(s.a[i], s.a[j])` takes two cells of one array, so its obligations include that the two indices differ; a goal `False` here usually means that they may be equal. State it in `requires` (as `i ≠ j`) or test it before the borrow
 -/
 #guard_msgs in
 mp def swap2 (s : &mut S) (i j : usize) requires i < 8 ∧ j < 8 : Unit :=
-  sw (&mut (s.a[i], s.a[j]))
+  let (x, y) := &mut (s.a[i], s.a[j]); sw (&mut x) (&mut y)
 
 mp def swap2' (s : &mut S) (i j : usize) requires i < 8 ∧ j < 8 ∧ i ≠ j : Unit :=
-  sw (&mut (s.a[i], s.a[j]))
+  let (x, y) := &mut (s.a[i], s.a[j]); sw (&mut x) (&mut y)
 example := @swap2'.safe
 
 /--

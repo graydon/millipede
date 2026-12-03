@@ -72,7 +72,7 @@ theorem TQ.up {tm : Tl} {bp d : Nat} {locs : List Loc} {S : List SI} {t : Ty} (l
 `n' ≥ n`. -/
 theorem Prot.push {bp n n' cap d sz : Nat} {varTypes : List Ty} {S : List SI} {W : List Bool} (s : Ty)
     (m : Nat) (hn : n ≤ n') (hc : n' + s.size ≤ cap) {a : Nat} (ha : Prot bp n cap d sz varTypes S W a) :
-    Prot bp (n' + m) cap d sz (s :: varTypes) (⟨bp + n', none, none, none⟩ :: S) (true :: W) a := by
+    Prot bp (n' + m) cap d sz (s :: varTypes) (⟨bp + n', none, none⟩ :: S) (true :: W) a := by
   obtain ⟨h1, h2, h3⟩ := ha
   refine ⟨by omega, h2, ?_⟩
   rintro (⟨_, h5⟩ | h5)
@@ -84,10 +84,10 @@ variable {run : RunSetting} {bl : Blocks}
 
 /-! ## Atoms -/
 
-/-- Live storage in one piece is covered and does not wrap. -/
-theorem SI.Live.covU {free : Nat} {t : Ty} {s : SI} (h : s.Live bl free t) (hs : s.snd = none)
+/-- Live storage is covered and does not wrap. -/
+theorem SI.Live.covU {free : Nat} {t : Ty} {s : SI} (h : s.Live bl free t)
     (hsep : bl.Sep) : bl.Covers s.A (s.A + s.sz t) ∧ s.A + s.sz t ≤ UInt64.size :=
-  ⟨h.covers hs, (h.covers hs).le hsep⟩
+  ⟨h.1, h.1.le hsep⟩
 
 /-- A byte of a live block of unwrapped blocks is an address. -/
 theorem InLive.lt64 {a : Nat} (hsep : bl.Sep) (h : InLive bl a) : a < UInt64.size := h.lt hsep
@@ -432,16 +432,15 @@ theorem atomTo_runs {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : 
   cases a with
   | var m =>
     have hsing := hl.var m
-    have hsn := hsing.snd_none (hne m rfl)
-    obtain ⟨hcv, hdl⟩ := (hab.var' hl m).covU hsn hsep
+    obtain ⟨hcv, hdl⟩ := (hab.var' hl m).covU hsep
     have hlen := hl.length
     have hdj := Away.var m hd hlen.1 hlen.2
-    rw [SI.Out_none hsn] at hdj
+    rw [SI.Out_iff] at hdj
     rw [SI.sz_none (hne m rfl)] at hcv hdl hdj
     simp only [atomTo]
     split
     · rename_i o hρ
-      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl) hsn
+      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl)
       have hA : (S.getD m.idx default).A = bp + o := by have := hsing.2.1; rw [hρ] at this; exact this.1
       have hs : o + t.size ≤ n := by have := hsing.slotLe; rw [hρ] at this; exact this
       have hdj1 : Disj d t.size o t.size := by have := hdj.1; rw [hρ] at this; exact this
@@ -451,7 +450,7 @@ theorem atomTo_runs {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : 
       refine ⟨f', _, fun x h1 _ => hf' x h1, rd_length _ _ _, ?_, hr⟩
       rw [← hA]; exact hv
     · rename_i o hρ
-      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl) hsn
+      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl)
       have hr₁ := ptr_load (run := run) m RP hl henv hρ hf hnL hbn
       have hdj2 := hdj.2
       have hfP : (f.set RP (UInt64.ofNat (S.getD m.idx default).A)) BP = UInt64.ofNat bp := by
@@ -464,7 +463,6 @@ theorem atomTo_runs {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : 
       refine ⟨f', _, fun x h1 h2 => (hf' x h1).trans (Frame.set_ne _ _ h2), rd_length _ _ _, ?_,
         Runs.seq hr₁ (by simpa using hr)⟩
       exact hv
-    · rename_i o hρ; exact absurd hρ (hsing.not_ref2 hsn o)
     · rename_i o k w hρ
       obtain ⟨hty, hnw, hw⟩ := hfe.get m (k := k) (by rw [hρ]; rfl)
       rw [hρ] at hnw; simp only [Loc.nw_slot] at hnw; subst hnw
@@ -472,7 +470,7 @@ theorem atomTo_runs {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs : 
         (hdL.mono (by omega) (by omega)) (by omega)
       exact ⟨f, B, fun _ _ _ => rfl, hBl, hBr, hr⟩
     · rename_i o k hρ
-      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl) hsn
+      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl)
       obtain ⟨hFR, hfk⟩ := hfe.aref_addr hρ
       have hdj2 := hdj.2
       obtain ⟨f', hf', hr⟩ := copyB_runs (run := run) (.slot k) (.slot BP)
@@ -505,15 +503,14 @@ theorem atomWord_word {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs 
   cases a with
   | var m =>
     have hsing := hl.var m
-    have hsn := hsing.snd_none_of_ty hsz
-    obtain ⟨hcv, hdl⟩ := (hab.var' hl m).covU hsn hsep
+    obtain ⟨hcv, hdl⟩ := (hab.var' hl m).covU hsep
     simp only [atomWord]
     split
     · rename_i o hρ
       have hvr := (henv.get m (by rw [hρ]; rfl)).1
-      have hne := hvr.ext_none hsn hss
+      have hne := hvr.ext_none hss
       rw [SI.sz_none hne] at hcv hdl
-      have hv := hvr.exact (hnh m rfl) hne hsn
+      have hv := hvr.exact (hnh m rfl) hne
       have hA : (S.getD m.idx default).A = bp + o := by have := hsing.2.1; rw [hρ] at this; exact this.1
       refine ⟨_, ⟨_, hv, rfl⟩, Reaches.congr (Reaches.load _ _ _ _ _ _ (acc_off
         (b := (scalarWidth t.size).bytes) (by rw [Ty.wordTy_bytes hts, ← hA]; exact hcv)
@@ -525,9 +522,9 @@ theorem atomWord_word {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs 
       · rw [h2, load8_eq, h1]
     · rename_i o hρ
       have hvr := (henv.get m (by rw [hρ]; rfl)).1
-      have hne := hvr.ext_none hsn hss
+      have hne := hvr.ext_none hss
       rw [SI.sz_none hne] at hcv hdl
-      have hv := hvr.exact (hnh m rfl) hne hsn
+      have hv := hvr.exact (hnh m rfl) hne
       have hs : o + 8 ≤ n := by have := hsing.slotLe; rw [hρ] at this; exact this
       have hp := (henv.get' m).2
       rw [hρ] at hp
@@ -545,15 +542,14 @@ theorem atomWord_word {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {locs 
           · rw [h2, load64_eq, h1]
           · rw [h2, load8_eq, h1]
         · rfl
-    · rename_i o hρ; exact absurd hρ (hsing.not_ref2 hsn o)
     · rename_i o k w hρ
       obtain ⟨_, _, hwr⟩ := hfe.get m (k := k) (by rw [hρ]; rfl)
       exact ⟨_, (wordsRel_one (Ty.wordTy_slotN hts)).1 hwr, Reaches.mov _ _ _ _⟩
     · rename_i o k hρ
       have hvr := (henv.get m (by rw [hρ]; rfl)).1
-      have hne := hvr.ext_none hsn hss
+      have hne := hvr.ext_none hss
       rw [SI.sz_none hne] at hcv hdl
-      have hv := hvr.exact (hnh m rfl) hne hsn
+      have hv := hvr.exact (hnh m rfl) hne
       obtain ⟨-, hfk⟩ := hfe.aref_addr hρ
       refine ⟨_, ⟨_, hv, rfl⟩, Reaches.congr (Reaches.load _ _ _ _ _ _ ?_) ?_ rfl⟩
       · simp only [eval_slot, hfk, UInt64.add_zero]
@@ -651,13 +647,12 @@ theorem atomSlots_reach' {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {lo
   cases a with
   | var m =>
     have hsing := hl.var m
-    have hsn := hsing.snd_none (hne m rfl)
-    obtain ⟨hcv, hdl⟩ := (hab.var' hl m).covU hsn hsep
+    obtain ⟨hcv, hdl⟩ := (hab.var' hl m).covU hsep
     rw [SI.sz_none (hne m rfl)] at hcv hdl
     simp only [atomSlots]
     split
     · rename_i o hρ
-      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl) hsn
+      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl)
       have hA : (S.getD m.idx default).A = bp + o := by have := hsing.2.1; rw [hρ] at this; exact this.1
       rw [hA] at hv hcv hdl
       obtain ⟨f', hr, hout, hw⟩ := ldSlots_words (run := run) (K := x) (b := BP)
@@ -665,7 +660,7 @@ theorem atomSlots_reach' {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {lo
       exact ⟨f', hr, hout BP (Or.inl (by simp only [RP, BP] at hx ⊢; omega)),
         fun y _ hy => hout y hy, hw⟩
     · rename_i o hρ
-      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl) hsn
+      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl)
       have hr₁ := ptr_load (run := run) m RP hl henv hρ hf hnL hnU
       obtain ⟨f', hr, hout, hw⟩ := ldSlots_words (run := run) (K := x) (b := RP)
         (o := 0) (A := (S.getD m.idx default).A)
@@ -675,7 +670,6 @@ theorem atomSlots_reach' {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {lo
       refine ⟨f', Reaches.seq hr₁.run hr, ?_, fun y hy hy' => ?_, hw⟩
       · rw [hout BP (Or.inl (by simp only [RP, BP] at hx ⊢; omega)), Frame.set_ne _ _ (by decide)]
       · rw [hout y hy', Frame.set_ne _ _ hy]
-    · rename_i o hρ; exact absurd hρ (hsing.not_ref2 hsn o)
     · rename_i o k w hρ
       obtain ⟨_, hnw, B, hB, hw⟩ := hfe m k rfl (by rw [hρ]; rfl)
       rw [hρ] at hnw; simp only [Loc.nw_slot] at hnw; subst hnw
@@ -686,7 +680,7 @@ theorem atomSlots_reach' {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {lo
         fun y _ hy => hout y hy, B, hB, wordsAt_iff.2 fun j hj => ?_⟩
       rw [hval j hj]; exact wordsAt_iff.1 hw j hj
     · rename_i o k hρ
-      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl) hsn
+      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl)
       have hr₁ : Reaches run bl _ _ _ _ _ := Reaches.mov (run := run) RP (.slot k) f h
       rw [eval_slot, hfa m o k rfl hρ] at hr₁
       obtain ⟨f', hr, hout, hw⟩ := ldSlots_words (run := run) (K := x) (b := RP)
@@ -808,7 +802,7 @@ theorem msound_atom {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) : MSound
     refine MSimAt.tick_done H.notHalted (Runs.skip f h) rfl rfl rfl ?_
       (fun _ _ _ => rfl)
     exact (H.envRel.get m (H.sl.ns_of_tm (by simp [Tl.vars]))).1.exact
-      ((H.lay.var m).2.2.1 H.tmOk) (hne m rfl) ((H.lay.var m).snd_none (hne m rfl))
+      ((H.lay.var m).2.2.1 H.tmOk) (hne m rfl)
   | split f0 cs => exact absurd H.conf (by cases a <;> exact Bool.false_ne_true)
   | word K =>
     have hts : t.slotTy = true := H.conf
@@ -878,7 +872,7 @@ theorem MSoundAt.leaf {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
 `offset`, which ends the frame. This is data, computed from the enclosing frame. -/
 def FrameShape.pushOwn (shape : FrameShape) (s : Ty) (offset : Nat) : FrameShape :=
   { locations := .own offset :: shape.locations
-    slotInfo := ⟨shape.frameBase + offset, none, none, none⟩ :: shape.slotInfo
+    slotInfo := ⟨shape.frameBase + offset, none, none⟩ :: shape.slotInfo
     writable := true :: shape.writable
     frameBase := shape.frameBase
     frameBytes := offset + s.size }
@@ -888,7 +882,7 @@ in the frame slots after the enclosing frame's and whose bytes are reserved at o
 This is data, computed from the enclosing frame. -/
 def FrameShape.pushSlot (shape : FrameShape) (s : Ty) (offset : Nat) : FrameShape :=
   { locations := .slot offset (FR + slotsIn shape.locations) s.slotN :: shape.locations
-    slotInfo := ⟨shape.frameBase + offset, none, none, none⟩ :: shape.slotInfo
+    slotInfo := ⟨shape.frameBase + offset, none, none⟩ :: shape.slotInfo
     writable := true :: shape.writable
     frameBase := shape.frameBase
     frameBytes := offset + s.size }
@@ -939,7 +933,7 @@ theorem MHyp.push (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world
     vs := VS.push _ rfl (H.vs.mono A.vsafe)
     sl := H.sl.push (.own offset) (by simp) ⟨trivial, frameRep⟩ (by simp) A.noAddr
     live := show LiveS bl (shape.frameBase + (offset + s.size)) (s :: varTypes)
-        (⟨shape.frameBase + offset, none, none, none⟩ :: shape.slotInfo) from
+        (⟨shape.frameBase + offset, none, none⟩ :: shape.slotInfo) from
       ⟨SI.Live.own H.base (Nat.le_refl _) (by omega),
         H.live.mono (by omega) (by rw [H.base]; omega)⟩ }
 
@@ -974,7 +968,7 @@ theorem MHyp.pushSlot (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ w
     sl := H.sl.push _ (by simp) ⟨⟨Nat.le_add_right _ _, slotTy, rfl, valueRep⟩, frameRep⟩
       (fun _ => noAddr) A.noAddr
     live := show LiveS bl (shape.frameBase + (offset + s.size)) (s :: varTypes)
-        (⟨shape.frameBase + offset, none, none, none⟩ :: shape.slotInfo) from
+        (⟨shape.frameBase + offset, none, none⟩ :: shape.slotInfo) from
       ⟨SI.Live.own H.base (Nat.le_refl _) (by omega),
         H.live.mono (by omega) (by rw [H.base]; omega)⟩ }
 
@@ -988,8 +982,8 @@ variable {varTypes : List Ty} {u : Ty} {e₀ : Exp [] varTypes u} {tm : Tl} {W :
 simulation for the enclosing term. -/
 theorem MSimAt.unpush {s : State} {k : List Kont} {r : Out u.carrier} {s' : Ty}
     {n' cap : Nat} {l : Loc} (hnn : n ≤ n') (hc : n' + s'.size ≤ cap)
-    (h : MSimAt run bl s k (TQ tm.up bp d (l :: locs) (⟨bp + n', none, none, none⟩ :: S) u)
-      (Prot bp (n' + s'.size) cap d (tm.up.dsz u) (s' :: varTypes) (⟨bp + n', none, none, none⟩ :: S) (true :: W)) r
+    (h : MSimAt run bl s k (TQ tm.up bp d (l :: locs) (⟨bp + n', none, none⟩ :: S) u)
+      (Prot bp (n' + s'.size) cap d (tm.up.dsz u) (s' :: varTypes) (⟨bp + n', none, none⟩ :: S) (true :: W)) r
       (SProt (l :: locs) (true :: W))) :
     MSimAt run bl s k (TQ tm bp d locs S u) (Prot bp n cap d (tm.dsz u) varTypes S W) r (SProt locs W) :=
   (h.post fun _ _ hq _ => (TQ.up _ _ _ _ _).mp hq).weaken (fun a ha => by
@@ -1761,7 +1755,7 @@ theorem scrut_spec {varTypes : List Ty} {t : Ty} (s : Atom varTypes t) {locs : L
       have hs : o + t.size ≤ n := by have := hsing.slotLe; rw [hρ] at this; exact this
       refine ⟨f, h, Runs.skip _ _, rfl, fun _ _ _ => rfl, by omega, ?_⟩
       rw [← hA]; exact (henv.get m (hns m rfl)).1.exact (hnh m rfl) (hne m rfl)
-        (hsing.snd_none (hne m rfl))
+       
     · rename_i o k hρ; have := hns m rfl; rw [hρ] at this; cases this
     · rename_i o hρ
       obtain ⟨f', B, hf', hBl, hBr, hr⟩ := atomTo_runs (run := run) (.var m) (d := n)
@@ -1770,7 +1764,6 @@ theorem scrut_spec {varTypes : List Ty} {t : Ty} (s : Atom varTypes t) {locs : L
       refine ⟨f', _, by simpa [atomTo, hρ] using hr, hf' BP (by decide) (by decide),
         fun a hU ha => wr_out (by omega) hU (by omega), Nat.le_refl _, ?_⟩
       rw [← hBl, rd_wr _ _ _ (by omega)]; exact hBr
-    · rename_i o hρ; exact absurd hρ (hsing.not_ref2 (hsing.snd_none (hne m rfl)) o)
     · rename_i o k hρ
       obtain ⟨f', B, hf', hBl, hBr, hr⟩ := atomTo_runs (run := run) (.var m) (d := n)
         hl (Lay.away hbase (Nat.le_refl _) hroom hl hab) (by omega) (by omega) hf henv hfe hnh

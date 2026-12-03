@@ -295,7 +295,7 @@ returning its result, an assignment, a `put` or a `take`, or starts with a call 
 an argument with `&mut`. Only such terms are spliced. -/
 partial def needsSplice : AExp → Bool
   | .callRef _ _ args y k => borrowsMut args || returnsVar y k
-  | .borrow _ _ _ _ _ _ _ _ y (.atom (.var z _))
+  | .borrow _ _ _ _ _ _ _ _ y (.atom (.var z _)) | .borrow2 _ _ _ _ _ _ _ _ _ y (.atom (.var z _))
   | .take _ _ _ y _ _ (.atom (.var z _)) | .extMut _ _ _ y (.atom (.var z _))
   | .loop _ _ _ _ _ _ _ _ _ y (.atom (.var z _)) => y == z
   | .assign .. | .put .. => true
@@ -318,6 +318,8 @@ partial def splice (a : AExp) (x : Name) (s : STy) (rest : AExp) : AExp :=
     if y == z then .extMut ref f args x rest else dflt
   | .borrow ref ex p t r rr body u y (.atom (.var z _)) =>
     if y == z then .borrow ref ex p t r rr body u x rest else dflt
+  | .borrow2 ref p t r rr r' rr' body u y (.atom (.var z _)) =>
+    if y == z then .borrow2 ref p t r rr r' rr' body u x rest else dflt
   | .take ref p i y yr t (.atom (.var z _)) =>
     if y == z then .take ref p i x yr t rest else dflt
   | .loop ref n s' init i acc cr c b y (.atom (.var z _)) =>
@@ -361,6 +363,7 @@ partial def mapTail (e : AExp) (ty : STy) (k : SAtom → M AExp) : M AExp := do
   | .put r p i a k' => return .put r p i a (← mapTail k' ty k)
   | .take r p i x xr t k' => return .take r p i x xr t (← mapTail k' ty k)
   | .borrow r ex p t rr rref body u x k' => return .borrow r ex p t rr rref body u x (← mapTail k' ty k)
+  | .borrow2 r p t a ar b br body u x k' => return .borrow2 r p t a ar b br body u x (← mapTail k' ty k)
   | .callRef r f args x k' => return .callRef r f args x (← mapTail k' ty k)
   | .extMut r f args x k' => return .extMut r f args x (← mapTail k' ty k)
   | .loop r n s init i acc cr c b x k' => return .loop r n s init i acc cr c b x (← mapTail k' ty k)
@@ -371,6 +374,11 @@ partial def mapTail (e : AExp) (ty : STy) (k : SAtom → M AExp) : M AExp := do
 /-- The pair `(a, b)`. -/
 def mkPairE (a b : STy) (x y : SAtom) : AExp :=
   .mk (mkApp2 (mkConst ``Ctor.pairMk) a.toTy b.toTy) [a, b] (.pair a b) [x, y]
+
+/-- The nested pair `(a, (x, y))`, built by the one constructor `Ctor.pair2Mk`, so that the memory
+lowering keeps `x` and `y` in place. -/
+def mkPair2E (u t : STy) (a x y : SAtom) : AExp :=
+  .mk (mkApp2 (mkConst ``Ctor.pair2Mk) u.toTy t.toTy) [u, t, t] (.pair u (.pair t t)) [a, x, y]
 
 /-- `Ty.tup ts` expanded to pairs `pair t₁ (pair t₂ … unit)`. The body of a function with `&mut`
 parameters is built with these, and its normal form and obligations are computed from it, while

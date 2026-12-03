@@ -24,25 +24,25 @@ open Flat
 
 /-- The parameters of a reference call take at most the callee-block bytes that Core charges for
 them, when every parameter that `wq` keeps by value is at most a word, because an owned parameter
-then takes at most 8 bytes and a reference 8 or 16. -/
+then takes at most 8 bytes and a reference 8. -/
 theorem RArgs.frame_le_ptrBytes {varTypes : List Ty} (wq : Nat → Bool) :
-    ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (cs : List Bool) (j : Nat),
+    ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (j : Nat),
       (∀ i, wq (j + i) = true → (ps.getD i .unit).size ≤ 8) →
-      args.frame wq cs j ≤ args.ptrBytes
-  | _, _, .nil, _, _, _ => by simp [RArgs.frame, RArgs.ptrBytes]
-  | _, _, .own _ as, cs, j, hw => by
-    have := as.frame_le_ptrBytes wq cs.tail (j + 1) (fun i h => by
+      args.frame wq j ≤ args.ptrBytes
+  | _, _, .nil, _, _ => by simp [RArgs.frame, RArgs.ptrBytes]
+  | _, _, .own _ as, j, hw => by
+    have := as.frame_le_ptrBytes wq (j + 1) (fun i h => by
       simpa [Nat.add_assoc, Nat.add_comm 1 i] using hw (i + 1) (by simpa [Nat.add_assoc, Nat.add_comm 1 i] using h))
     have h0 := hw 0
     simp only [RArgs.frame, RArgs.ptrBytes, Nat.add_zero, List.getD_cons_zero] at h0 ⊢
     split <;> simp_all <;> omega
-  | _, _, .shr _ as, cs, j, hw => by
-    have := as.frame_le_ptrBytes wq cs.tail (j + 1) (fun i h => by
+  | _, _, .shr _ as, j, hw => by
+    have := as.frame_le_ptrBytes wq (j + 1) (fun i h => by
       simpa [Nat.add_assoc, Nat.add_comm 1 i] using hw (i + 1) (by simpa [Nat.add_assoc, Nat.add_comm 1 i] using h))
-    simp only [RArgs.frame, RArgs.ptrBytes, refW]; split <;> omega
-  | _, _, .mut _ as, cs, j, hw => by
-    have := as.frame_le_ptrBytes wq cs.tail (j + 1) (fun i h => by
+    simp only [RArgs.frame, RArgs.ptrBytes]; omega
+  | _, _, .mut _ as, j, hw => by
+    have := as.frame_le_ptrBytes wq (j + 1) (fun i h => by
       simpa [Nat.add_assoc, Nat.add_comm 1 i] using hw (i + 1) (by simpa [Nat.add_assoc, Nat.add_comm 1 i] using h))
-    simp only [RArgs.frame, RArgs.ptrBytes, refW]; split <;> omega
+    simp only [RArgs.frame, RArgs.ptrBytes]; omega
 
 end Millipede

@@ -643,13 +643,18 @@ def swapElems : Exp [] [.usize, .usize, .arr .u64 4] (.arr .u64 4) :=
     (.mut (.index (.var (.there (.there .here))) v0) .nil)) (.atom (.var (.there (.there (.there .here)))))
 example : swapElems.wf = false := by decide
 
-/-- … but together as `pair2`, whose obligation is `i ≠ j`. -/
+/-- … but together as the two places of a two-place borrow, whose obligation is `i ≠ j`. -/
 def swapPair2 : Exp [] [.usize, .usize, .arr .u64 4] (.arr .u64 4) :=
-  .borrowMut (.pair2 (.var (.there (.there .here))) v1 v0)
-    (swap2.call (.mut (.field (.var .here) (Lens.fst .u64 .u64))
-        (.mut (.field (.var .here) (Lens.snd .u64 .u64)) .nil))
-      (.mk (pairC .unit (.pair .u64 .u64)) (.cons (.lit ()) (.cons v1 .nil))))
+  .borrowMut2 (.pair2 (.var (.there (.there .here))) v1 v0)
+    (swap2.call (.mut (.var (.there .here)) (.mut (.var .here) .nil))
+      (.let_ (.mk (pairC .u64 .u64) (.cons v2 (.cons v1 .nil)))
+        (.mk (pairC .unit (.pair .u64 .u64)) (.cons (.lit ()) (.cons v0 .nil)))))
     (.atom (.var (.there (.there (.there .here)))))
+/-- The pair as the place of a one-place borrow is refused. -/
+example : (Exp.borrowMut (.pair2 (.var (.there (.there .here))) v1 v0)
+    (.mk (pairC .unit (.pair .u64 .u64)) (.cons (.lit ()) (.cons v0 .nil)))
+    (.atom (.var (.there (.there (.there .here))))) :
+      Exp [] [.usize, .usize, .arr .u64 4] (.arr .u64 4)).wf = false := by decide
 example : swapPair2.wf = true := by decide
 example : (swapPair2.denote oracle0 .nil (.cons 3 (.cons 0 (.cons #v[1, 2, 3, 4] .nil)))
     World.init).1 = #v[4, 2, 3, 1] := by decide +kernel

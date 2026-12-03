@@ -488,6 +488,27 @@ theorem Exp.anSound_borrowMut (oracle : Oracle) {varTypes : List Ty} {t u v : Ty
     rw [← Exp.relax, Exp.relax_denote] at hr
     exact ⟨hr.1, hb.relaxSafe hr.2.1, hk.relaxSafe hr.2.2⟩
 
+/-- The analysis is sound on a borrow of the two components of a pair place, given that it is sound
+on the subterms. The two binders are described by nothing. -/
+theorem Exp.anSound_borrowMut2 (oracle : Oracle) {varTypes : List Ty} {t u v : Ty}
+    (p : Place varTypes (.pair t t)) (body : Exp [] (t :: t :: varTypes) (.pair u (.pair t t)))
+    (k : Exp [] (u :: varTypes) v) (ihb : body.AnSound deep oracle) (ihk : k.AnSound deep oracle) :
+    (Exp.borrowMut2 p body k).AnSound deep oracle := by
+  intro A env w hL hA
+  have hb := ihb _ _ w hL.1 (AEnv.sat_push (AEnv.sat_push hA (AVal.sat_top _ (p.get env).1))
+    (AVal.sat_top _ (p.get env).2))
+  have hag : AgreeOff [p.root] env (p.set env (body.denote oracle .nil
+      (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.2) := agree_set p env _
+  have hk := ihk _ _ (body.denote oracle .nil (.cons (p.get env).2 (.cons (p.get env).1 env)) w).2
+    hL.2 (AEnv.sat_killPush hA hag
+      (body.denote oracle .nil (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.1)
+  refine ⟨AVal.sat_forgetUnshift hag hk.value, fun _ _ => trivial, fun hok => ?_, fun hr => ?_⟩
+  · simp only [Exp.an, Exp.anR, Res.unshift, Bool.and_eq_true] at hok
+    exact ⟨Place.okA_sound hA p hok.1.1, hb.safe hok.1.2, hk.safe hok.2⟩
+  · simp only [Exp.relax, Exp.anR, Exp.safe] at hr
+    rw [← Exp.relax, Exp.relax_denote] at hr
+    exact ⟨hr.1, hb.relaxSafe hr.2.1, hk.relaxSafe hr.2.2⟩
+
 /-- The analysis is sound on a call with reference arguments, given that it is sound on the subterms. -/
 theorem Exp.anSound_callRefB (oracle : Oracle) {varTypes : List Ty} {ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
     (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
@@ -574,6 +595,7 @@ theorem Exp.an_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp []
   | take p i k ih => exact Exp.anSound_take oracle p i k ih
   | borrowShr p body k ihb ihk => exact Exp.anSound_borrowShr oracle p body k ihb ihk
   | borrowMut p body k ihb ihk => exact Exp.anSound_borrowMut oracle p body k ihb ihk
+  | borrowMut2 p body k ihb ihk => exact Exp.anSound_borrowMut2 oracle p body k ihb ihk
   | callRefB _ _ body args k _ ihk => exact Exp.anSound_callRefB oracle _ _ body args k ihk
   | guard => intro A env w _ _; exact SoundAt.top rfl rfl rfl fun _ => trivial
   | loop n cs init c body k ihc ihb ihk => exact Exp.anSound_loop oracle n cs init c body k ihc ihb ihk
@@ -679,6 +701,7 @@ def _root_.Millipede.Exp.oblCount (deep : Bool) : {varTypes : List Ty} → {t : 
   | _, _, .take (dflt := _) _ _ k => k.oblCount deep ⊕ₙ (0, 1)
   | _, _, .borrowShr p body k => body.oblCount deep ⊕ₙ k.oblCount deep ⊕ₙ (0, if p.total then 0 else 1)
   | _, _, .borrowMut p body k => body.oblCount deep ⊕ₙ k.oblCount deep ⊕ₙ (0, if p.total then 0 else 1)
+  | _, _, .borrowMut2 p body k => body.oblCount deep ⊕ₙ k.oblCount deep ⊕ₙ (0, if p.total then 0 else 1)
   | _, _, .callRefB _ _ _ _ k => k.oblCount deep ⊕ₙ (0, 1)
   | _, _, .loop _ _ _ c body k => c.oblCount deep ⊕ₙ body.oblCount deep ⊕ₙ k.oblCount deep
   | _, _, _ => (0, 0)
@@ -702,6 +725,7 @@ def _root_.Millipede.Exp.hasLoop (deep : Bool) : {varTypes : List Ty} → {t : T
   | _, _, .take (dflt := _) _ _ k => k.hasLoop deep
   | _, _, .borrowShr _ body k => body.hasLoop deep || k.hasLoop deep
   | _, _, .borrowMut _ body k => body.hasLoop deep || k.hasLoop deep
+  | _, _, .borrowMut2 _ body k => body.hasLoop deep || k.hasLoop deep
   | _, _, .callRefB _ _ _ _ k => k.hasLoop deep
   | _, _, .loop _ _ _ _ _ _ => true
   | _, _, _ => false
@@ -733,6 +757,7 @@ def _root_.Millipede.Exp.hasOpaque (deep : Bool) : {varTypes : List Ty} → {t :
   | _, _, .case _ _ eP eQ => eP.hasOpaque deep || eQ.hasOpaque deep
   | _, _, .borrowShr p body k => p.opaque || body.hasOpaque deep || k.hasOpaque deep
   | _, _, .borrowMut p body k => p.opaque || body.hasOpaque deep || k.hasOpaque deep
+  | _, _, .borrowMut2 p body k => p.opaque || body.hasOpaque deep || k.hasOpaque deep
   | _, _, .loop _ _ _ c body k => c.hasOpaque deep || body.hasOpaque deep || k.hasOpaque deep
   | _, _, .put _ _ _ _ | _, _, .take (dflt := _) _ _ _ | _, _, .callRefB _ _ _ _ _ => true
   | _, _, _ => false

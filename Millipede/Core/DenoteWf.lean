@@ -137,6 +137,7 @@ def Exp.WfOk : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → P
   | _, _, .take (dflt := _) p _ k => p.WfOk ∧ k.WfOk
   | _, _, .borrowShr p body k => p.WfOk ∧ body.WfOk ∧ k.WfOk
   | _, _, .borrowMut p body k => p.WfOk ∧ body.WfOk ∧ k.WfOk
+  | _, _, .borrowMut2 p body k => p.WfOk ∧ body.WfOk ∧ k.WfOk
   | _, _, .callRefB _ req body args k =>
     (∀ env, req env → Env.wf env) ∧ args.WfOk ∧ body.WfOk ∧ k.WfOk
   | _, _, .callRef _ args k => args.WfOk ∧ k.WfOk
@@ -443,6 +444,12 @@ theorem Exp.denote_wf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes : List
     intro env w he hs
     have hb := (Data.wf_pair _ _).1 (ihb hok.2.1 _ w (Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1 (.inl hs.1), he⟩) hs.2.1)
     exact ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, p.wf_set hok.1 (.inl hs.1) he hb.2⟩) hs.2.2
+  | borrowMut2 p body k ihb ihk =>
+    intro env w he hs
+    have hp := (Data.wf_pair (p.get env).1 (p.get env).2).1 (p.wf_get he hok.1 (.inl hs.1))
+    have hb := (Data.wf_pair _ _).1 (ihb hok.2.1 _ w
+      (Env.wf_cons _ _ |>.2 ⟨hp.2, Env.wf_cons _ _ |>.2 ⟨hp.1, he⟩⟩) hs.2.1)
+    exact ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, p.wf_set hok.1 (.inl hs.1) he hb.2⟩) hs.2.2
   | callRefB _ _ body args k ihb ihk =>
     intro env w he hs
     have hb := (Data.wf_pair _ _).1
@@ -516,6 +523,11 @@ def Exp.safeWf (oracle : Oracle) (calleeSems : FEnv fnSigs) : {varTypes : List T
       k.safeWf oracle calleeSems (.cons (body.denote oracle calleeSems (.cons (p.get env) env) w).1.1
           (p.set env (body.denote oracle calleeSems (.cons (p.get env) env) w).1.2))
         (body.denote oracle calleeSems (.cons (p.get env) env) w).2
+  | _, _, .borrowMut2 p body k, env, w =>
+    p.ok env ∧ body.safeWf oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w ∧
+      k.safeWf oracle calleeSems (.cons (body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.1
+          (p.set env (body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.2))
+        (body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w).2
   | _, _, .callRefB _ req body args k, env, w =>
     args.ok env ∧ ((args.denote env).wf → req (args.denote env)) ∧
       (∀ env' w', req env' → body.safeWf oracle calleeSems env' w') ∧
@@ -568,6 +580,7 @@ def Exp.noCalls : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t �
   | _, _, .take (dflt := _) _ _ k => k.noCalls
   | _, _, .borrowShr _ body k => body.noCalls && k.noCalls
   | _, _, .borrowMut _ body k => body.noCalls && k.noCalls
+  | _, _, .borrowMut2 _ body k => body.noCalls && k.noCalls
   | _, _, .callRefB _ _ _ _ _ => false
   | _, _, .callRef _ _ _ => false
   | _, _, .loop _ _ _ c body k => c.noCalls && body.noCalls && k.noCalls
@@ -658,6 +671,13 @@ theorem Exp.safe_of_safeWf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes :
   | borrowMut p body k ihb ihk =>
     intro env w he hs
     have hbe := Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1 (.inl hs.1), he⟩
+    have hb := ihb hok.2.1 _ w hbe hs.2.1
+    have hv := (Data.wf_pair _ _).1 (Exp.denote_wf oracle hS body hok.2.1 _ w hbe hb)
+    exact ⟨hs.1, hb, ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hv.1, p.wf_set hok.1 (.inl hs.1) he hv.2⟩) hs.2.2⟩
+  | borrowMut2 p body k ihb ihk =>
+    intro env w he hs
+    have hp := (Data.wf_pair (p.get env).1 (p.get env).2).1 (p.wf_get he hok.1 (.inl hs.1))
+    have hbe := Env.wf_cons _ _ |>.2 ⟨hp.2, Env.wf_cons _ _ |>.2 ⟨hp.1, he⟩⟩
     have hb := ihb hok.2.1 _ w hbe hs.2.1
     have hv := (Data.wf_pair _ _).1 (Exp.denote_wf oracle hS body hok.2.1 _ w hbe hb)
     exact ⟨hs.1, hb, ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hv.1, p.wf_set hok.1 (.inl hs.1) he hv.2⟩) hs.2.2⟩

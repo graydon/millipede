@@ -25,13 +25,11 @@ def SlotsOk : List Loc → Prop
 
 @[simp] theorem Loc.slot?_own (o : Nat) : (Loc.own o).slot? = none := rfl
 @[simp] theorem Loc.slot?_ref (o : Nat) : (Loc.ref o).slot? = none := rfl
-@[simp] theorem Loc.slot?_ref2 (o : Nat) : (Loc.ref2 o).slot? = none := rfl
 @[simp] theorem Loc.slot?_slot (o k n : Nat) : (Loc.slot o k n).slot? = some k := rfl
 @[simp] theorem Loc.slot?_aref (o k : Nat) : (Loc.aref o k).slot? = none := rfl
 @[simp] theorem Loc.slot?_default : (default : Loc).slot? = none := rfl
 @[simp] theorem Loc.base?_own (o : Nat) : (Loc.own o).base? = none := rfl
 @[simp] theorem Loc.base?_ref (o : Nat) : (Loc.ref o).base? = none := rfl
-@[simp] theorem Loc.base?_ref2 (o : Nat) : (Loc.ref2 o).base? = none := rfl
 @[simp] theorem Loc.base?_slot (o k n : Nat) : (Loc.slot o k n).base? = some k := rfl
 @[simp] theorem Loc.base?_aref (o k : Nat) : (Loc.aref o k).base? = some k := rfl
 @[simp] theorem Loc.base?_default : (default : Loc).base? = none := rfl
@@ -39,22 +37,18 @@ def SlotsOk : List Loc → Prop
 @[simp] theorem Loc.isAref_aref (o k : Nat) : (Loc.aref o k).isAref = true := rfl
 @[simp] theorem Loc.isAref_own (o : Nat) : (Loc.own o).isAref = false := rfl
 @[simp] theorem Loc.isAref_ref (o : Nat) : (Loc.ref o).isAref = false := rfl
-@[simp] theorem Loc.isAref_ref2 (o : Nat) : (Loc.ref2 o).isAref = false := rfl
 @[simp] theorem Loc.isAref_slot (o k n : Nat) : (Loc.slot o k n).isAref = false := rfl
 @[simp] theorem Loc.isAref_default : (default : Loc).isAref = false := rfl
 @[simp] theorem Loc.nw_aref (o k : Nat) : (Loc.aref o k).nw = 1 := rfl
 @[simp] theorem Loc.holds_aref (o k x : Nat) : (Loc.aref o k).holds x = decide (x = k) := rfl
 @[simp] theorem Loc.isSlot_own (o : Nat) : (Loc.own o).isSlot = false := rfl
 @[simp] theorem Loc.isSlot_ref (o : Nat) : (Loc.ref o).isSlot = false := rfl
-@[simp] theorem Loc.isSlot_ref2 (o : Nat) : (Loc.ref2 o).isSlot = false := rfl
 @[simp] theorem Loc.isSlot_slot (o k n : Nat) : (Loc.slot o k n).isSlot = true := rfl
 @[simp] theorem Loc.nw_own (o : Nat) : (Loc.own o).nw = 0 := rfl
 @[simp] theorem Loc.nw_ref (o : Nat) : (Loc.ref o).nw = 0 := rfl
-@[simp] theorem Loc.nw_ref2 (o : Nat) : (Loc.ref2 o).nw = 0 := rfl
 @[simp] theorem Loc.nw_slot (o k n : Nat) : (Loc.slot o k n).nw = n := rfl
 @[simp] theorem Loc.holds_own (o x : Nat) : (Loc.own o).holds x = false := rfl
 @[simp] theorem Loc.holds_ref (o x : Nat) : (Loc.ref o).holds x = false := rfl
-@[simp] theorem Loc.holds_ref2 (o x : Nat) : (Loc.ref2 o).holds x = false := rfl
 @[simp] theorem Loc.holds_default (x : Nat) : (default : Loc).holds x = false := rfl
 @[simp] theorem Loc.holds_slot (o k n x : Nat) :
     (Loc.slot o k n).holds x = (decide (k ≤ x) && decide (x < k + n)) := rfl
@@ -180,40 +174,36 @@ theorem _root_.Millipede.Place.slotField_some {varTypes : List Ty} {t : Ty} {p :
     | _ => simp [Place.slotField] at h
   | _ => simp [Place.slotField] at h
 
-@[simp] theorem _root_.Millipede.Place.refLoc_slot? {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (o : Nat) :
-    (p.refLoc o).slot? = none := by
-  cases p <;> rfl
-
 theorem _root_.Millipede.Place.bindLoc_cases {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
     (locs : List Loc) (o : Nat) :
-    (∃ o', p.bindLoc locs o = .own o') ∨ (∃ o', p.bindLoc locs o = .ref o') ∨ p.bindLoc locs o = .ref2 o := by
+    (∃ o', p.bindLoc locs o = .own o') ∨ (∃ o', p.bindLoc locs o = .ref o') := by
   cases p with
   | var m =>
     unfold Place.bindLoc Place.alias?
-    cases hl : locs.getD m.idx default <;> simp only [hl] <;> simp [Place.refLoc]
-  | _ => simp [Place.bindLoc, Place.alias?, Place.refLoc]
+    cases hl : locs.getD m.idx default <;> simp only [hl] <;> simp
+  | _ => simp [Place.bindLoc, Place.alias?]
 
 @[simp] theorem _root_.Millipede.Place.bindLoc_slot? {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
     (locs : List Loc) (o : Nat) : (p.bindLoc locs o).slot? = none := by
-  rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
+  rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
 
 @[simp] theorem _root_.Millipede.Place.bindLoc_base? {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
     (locs : List Loc) (o : Nat) : (p.bindLoc locs o).base? = none := by
-  rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
+  rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
 
 @[simp] theorem _root_.Millipede.Place.bindLoc_nw {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
     (locs : List Loc) (o : Nat) : (p.bindLoc locs o).nw = 0 := by
-  rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
+  rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
 
 /-- A callee's parameters are in memory, so none takes a frame slot. -/
 theorem _root_.Millipede.RArgs.locs_base? {varTypes : List Ty} (wq : Nat → Bool) :
-    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o j i : Nat),
-      ((as.locs wq cs o j).getD i default).base? = none
-  | _, _, .nil, _, _, _, _ => rfl
-  | _, _, .own _ as, cs, o, j, i | _, _, .shr _ as, cs, o, j, i | _, _, .mut _ as, cs, o, j, i => by
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (o j i : Nat),
+      ((as.locs wq o j).getD i default).base? = none
+  | _, _, .nil, _, _, _ => rfl
+  | _, _, .own _ as, o, j, i | _, _, .shr _ as, o, j, i | _, _, .mut _ as, o, j, i => by
     cases i with
-    | zero => simp [RArgs.locs, refLocC]; try split <;> rfl
-    | succ i => simp only [RArgs.locs, List.getD_cons_succ]; exact RArgs.locs_base? wq as _ _ _ i
+    | zero => simp [RArgs.locs]; try split <;> rfl
+    | succ i => simp only [RArgs.locs, List.getD_cons_succ]; exact RArgs.locs_base? wq as _ _ i
 
 /-- The word parameters' slots are numbered as `SlotsOk` requires. -/
 theorem SlotsOk.paramLocs (wp : Nat → Bool) :
@@ -299,14 +289,14 @@ theorem slotW_slot (wp : Nat → Bool) (ls : List Loc) (j i : Nat)
 
 /-- A reference call's word parameters take as many slots as the call passes words. -/
 theorem slotsIn_rlocs {varTypes : List Ty} (wp wq : Nat → Bool) :
-    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o j : Nat),
-      slotsIn (slotW wp (as.locs wq cs o j) j) = (paramWords wp ps j).length
-  | _, _, .nil, _, _, _ => rfl
-  | _, _, .own _ as, cs, o, j | _, _, .shr _ as, cs, o, j | _, _, .mut _ as, cs, o, j => by
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (o j : Nat),
+      slotsIn (slotW wp (as.locs wq o j) j) = (paramWords wp ps j).length
+  | _, _, .nil, _, _ => rfl
+  | _, _, .own _ as, o, j | _, _, .shr _ as, o, j | _, _, .mut _ as, o, j => by
     simp only [RArgs.locs, slotW, slotsIn_cons, paramWords, List.length_append,
-      slotsIn_rlocs wp wq as cs.tail _ (j + 1)]
-    split <;> simp only [Loc.nw_toW, Loc.nw_own, List.length_cons, List.length_nil,
-      *] <;> (try unfold refLocC) <;> (try split) <;> simp_all <;> omega
+      slotsIn_rlocs wp wq as _ (j + 1)]
+    split <;> simp only [Loc.nw_toW, List.length_cons, List.length_nil,
+      *] <;> (try split) <;> simp_all <;> omega
 
 theorem Ty.slotN_le {t : Ty} (h : t.slotTy = true) : t.slotN ≤ SLOT_CAP := by
   have := h; unfold Ty.slotTy at this
@@ -372,6 +362,7 @@ theorem _root_.Millipede.Exp.slotTy_of_word {varTypes : List Ty} {t : Ty} (e : E
   case take ih => exact ih h
   case borrowShr _ ih => exact ih h
   case borrowMut _ ih => exact ih h
+  case borrowMut2 _ ih => exact ih h
   case callRefB _ ih => exact ih h
   case extMut ih => exact ih h
   case loop _ _ ih => exact ih h

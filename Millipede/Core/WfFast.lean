@@ -233,16 +233,16 @@ def dep : {t : Ty} → Place varTypes t → Nat
   | _, .pair2S (dflt := _) _ i j => max i.dep j.dep
 
 /-- Reads the index atoms of a place. -/
-def useIdxF (cur : Nat) : {t : Ty} → St → Place varTypes t → Option St
+def useIdxF (cur : Nat) (pair : Bool) : {t : Ty} → St → Place varTypes t → Option St
   | _, st, .var _ => some st
-  | _, st, .field p _ => p.useIdxF cur st
-  | _, st, .index (dflt := _) p i => do let st ← p.useIdxF cur st; i.useF cur st
-  | _, st, .slot (dflt := _) p i => do let st ← p.useIdxF cur st; i.useF cur st
-  | _, st, .range p lo len => do let st ← p.useIdxF cur st; let st ← lo.useF cur st; len.useF cur st
-  | _, st, .pair2 (dflt := _) p i j => do
-    let st ← p.useIdxF cur st; let st ← i.useF cur st; j.useF cur st
+  | _, st, .field p _ => p.useIdxF cur false st
+  | _, st, .index (dflt := _) p i => do let st ← p.useIdxF cur false st; i.useF cur st
+  | _, st, .slot (dflt := _) p i => do let st ← p.useIdxF cur false st; i.useF cur st
+  | _, st, .range p lo len => do let st ← p.useIdxF cur false st; let st ← lo.useF cur st; len.useF cur st
+  | _, st, .pair2 (dflt := _) p i j =>
+    if pair then do let st ← p.useIdxF cur false st; let st ← i.useF cur st; j.useF cur st else none
   | _, st, .rangeS _ lo len => do let st ← lo.useF cur st; len.useF cur st
-  | _, st, .pair2S (dflt := _) _ i j => do let st ← i.useF cur st; j.useF cur st
+  | _, st, .pair2S (dflt := _) _ i j => if pair then do let st ← i.useF cur st; j.useF cur st else none
 
 /-- A view place, as `Place.wholeView` decides. -/
 def wholeViewF : {t : Ty} → St → Place varTypes t → Bool
@@ -252,8 +252,9 @@ def wholeViewF : {t : Ty} → St → Place varTypes t → Bool
   | _, _, _ => false
 
 /-- Accesses a place, as `Place.access` does. -/
-def accessF {t : Ty} (cur : Nat) (st : St) (p : Place varTypes t) (a : Acc) : Option St := do
-  let st ← p.useIdxF cur st
+def accessF {t : Ty} (cur : Nat) (st : St) (p : Place varTypes t) (a : Acc) (pair : Bool := false) :
+    Option St := do
+  let st ← p.useIdxF cur pair st
   fAccess cur st p.root p.path a
 
 end Place
@@ -440,6 +441,15 @@ def Exp.chk : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Na
     let ⟨sk, dk⟩ ← k.chk cur (St.cons (FB.fresh cur .own u.linear) (fExit (db - 1) 0 st₀ sb))
     let sk ← fPop sk
     some ⟨sk, max (max p.dep (db - 1)) (dk - 1)⟩
+  | _, _, .borrowMut2 (t := t) (u := u) p body k, cur, st => do
+    let st₀ ← p.accessF cur st .write true
+    let ⟨sb, db⟩ ← body.chk (cur + 1) (St.cons (FB.fresh (cur + 1) .mut t.linear)
+      (St.cons (FB.fresh (cur + 1) .mut t.linear) (fAddLoan st₀ p.root ⟨true, p.path⟩)))
+    let sb ← fPop sb
+    let sb ← fPop sb
+    let ⟨sk, dk⟩ ← k.chk cur (St.cons (FB.fresh cur .own u.linear) (fExit (db - 1 - 1) 0 st₀ sb))
+    let sk ← fPop sk
+    some ⟨sk, max (max p.dep (db - 1 - 1)) (dk - 1)⟩
   | _, _, .callRefB (r := r) _ _ _ args k, cur, st => do
     let st₁ ← args.useF cur st
     let ⟨sk, dk⟩ ← k.chk cur (St.cons (FB.fresh cur .own r.linear) (fExit args.dep 0 st st₁))
@@ -521,6 +531,7 @@ def Exp.sites : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → 
   | _, _, .take (dflt := _) _ _ k, vw => k.sites (false :: vw)
   | _, _, .borrowShr p body k, vw => body.sites (p.wholeViewV vw :: vw) ++ k.sites (false :: vw)
   | _, _, .borrowMut p body k, vw => body.sites (p.wholeViewV vw :: vw) ++ k.sites (false :: vw)
+  | _, _, .borrowMut2 _ body k, vw => body.sites (false :: false :: vw) ++ k.sites (false :: vw)
   | _, _, @Exp.callRefB _ _ ps os r _ _ _ body args k, vw =>
     ⟨ps, .pair r (.tup os), body, refBinders ps args.modes (args.viewFlags vw)⟩ ::
       k.sites (false :: vw)

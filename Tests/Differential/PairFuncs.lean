@@ -6,14 +6,14 @@ meta import Tests.Differential.SliceFuncs
 @[expose] public section
 
 /-!
-# Differential tests of references to a pair of elements
+# Differential tests of references to two elements
 
-A reference to two elements `a[i], a[j]` of one array is held as two addresses, and its fields
-`r.fst` and `r.snd` are the elements themselves. Each function is an `mp def` over two words that
+`let (x, y) := &mut (a[i], a[j])` binds two references to two elements of one array, and
+`let (x, y) := &(a[i], a[j])` two shared ones. Each function is an `mp def` over two words that
 runs through the whole pipeline under qemu and is compared with a reference in plain Lean. A
-callee swaps the pair it gets by `&mut`, twice and the second time with the indices reversed. A
-callee updates both elements and returns a value, a callee reads a shared pair, a scoped `&mut`
-pair borrow passes its fields on to another callee, and a shared pair borrow is read. Each
+callee swaps two elements it gets as two references, twice and the second time with the indices
+reversed. A callee updates both elements and returns a value, a callee reads two shared
+references, a borrow body swaps the two elements itself, and two shared references are read. Each
 harness hashes the whole array afterwards, so a write that is lost or lands in the wrong element
 changes the result. Two more functions pass several `&mut` arguments on one root, one of which is
 written back through a `Slots` cell, and the last passes a whole struct of two words to a callee
@@ -28,18 +28,12 @@ open Millipede
 -- attempt at their obligations.
 set_option mp.autoSafe false
 
-mp def ppSwap (r : &mut (UInt64 × UInt64)) : Unit := do
-  let t := r.fst
-  r.fst := r.snd
-  r.snd := t
-  ()
+mp def ppBump (a : &mut UInt64) (b : &mut UInt64) (d : UInt64) : UInt64 := do
+  a := a +% d
+  b := b *% 3 +% a
+  a ^^^ b
 
-mp def ppBump (r : &mut (UInt64 × UInt64)) (d : UInt64) : UInt64 := do
-  r.fst := r.fst +% d
-  r.snd := r.snd *% 3 +% r.fst
-  r.fst ^^^ r.snd
-
-mp def ppSum (r : &(UInt64 × UInt64)) : UInt64 := r.fst *% 5 +% r.snd
+mp def ppSum (a : &UInt64) (b : &UInt64) : UInt64 := a *% 5 +% b
 
 mp def ppSwap2 (a : &mut UInt64) (b : &mut UInt64) : Unit := do
   let t := a
@@ -81,14 +75,15 @@ def refPSwapRes (l : List UInt64) : UInt64 :=
   let (b, a) := sc b a 9
   a * 7 + b
 
-/-- Swap `a[i]` and `a[j]` through a callee that takes the pair, and then `a[k]` and `a[j]`. -/
+/-- Swap `a[i]` and `a[j]` through a callee that takes two references, and then `a[k]` and
+`a[j]`. -/
 mp def pSwapArg (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := x % 8
   let j := (x +% 1) % 8
   let k := (j +% 1 +% y % 6) % 8
-  let _ := ppSwap (&mut (a[i.toUsize], a[j.toUsize]))
-  let _ := ppSwap (&mut (a[k.toUsize], a[j.toUsize]))
+  let _ := (let (p, q) := &mut (a[i.toUsize], a[j.toUsize]); ppSwap2 (&mut p) (&mut q))
+  let _ := (let (p, q) := &mut (a[k.toUsize], a[j.toUsize]); ppSwap2 (&mut p) (&mut q))
   hash8 a
 
 def swapR (l : List Nat) (i j : Nat) : List Nat :=
@@ -108,7 +103,7 @@ mp def pBumpArg (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := y % 8
   let j := (y +% 3) % 8
-  let r := ppBump (&mut (a[i.toUsize], a[j.toUsize])) x
+  let r := (let (p, q) := &mut (a[i.toUsize], a[j.toUsize]); ppBump (&mut p) (&mut q) x)
   hash8 a *% 3 +% r
 
 def refPBumpArg (a : List UInt64) : UInt64 :=
@@ -121,12 +116,12 @@ def refPBumpArg (a : List UInt64) : UInt64 :=
   let l := (List.range 8).map fun t => if t = i then f else if t = j then s else l[t]!
   UInt64.ofNat (W (W (hashR 7 l * 3) + (f ^^^ s)))
 
-/-- A shared pair passed to a callee, and the array still read afterwards. -/
+/-- Two shared references passed to a callee, and the array still read afterwards. -/
 mp def pSumArg (x y : UInt64) : UInt64 :=
   let a := mkArr x y
   let i := x % 8
   let j := (x +% 5) % 8
-  let s := ppSum (&(a[i.toUsize], a[j.toUsize]))
+  let s := (let (p, q) := &(a[i.toUsize], a[j.toUsize]); ppSum (&p) (&q))
   s +% hash8 a
 
 def refPSumArg (a : List UInt64) : UInt64 :=
@@ -136,12 +131,17 @@ def refPSumArg (a : List UInt64) : UInt64 :=
   let j := W (x + 5) % 8
   UInt64.ofNat (W (W (W (l[i]! * 5) + l[j]!) + hashR 7 l))
 
-/-- A scoped `&mut` pair borrow whose fields go to a callee as two `&mut` arguments. -/
+/-- A borrow of two elements whose body swaps them itself. -/
 mp def pBorrowFields (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := (x +% y) % 8
   let j := (x +% y +% 1) % 8
-  let _ := (let r := &mut (a[i.toUsize], a[j.toUsize]); ppSwap2 (&mut r.fst) (&mut r.snd))
+  let _ := (do
+    let (p, q) := &mut (a[i.toUsize], a[j.toUsize])
+    let t := p
+    p := q
+    q := t
+    ())
   a[i.toUsize] := a[i.toUsize] +% 1
   hash8 a
 
@@ -153,12 +153,12 @@ def refPBorrowFields (a : List UInt64) : UInt64 :=
   let l := (List.range 8).map fun t => if t = i then W (l[t]! + 1) else l[t]!
   UInt64.ofNat (hashR 7 l)
 
-/-- A scoped shared pair borrow read through its fields. -/
+/-- Two shared references read in the borrow's body. -/
 mp def pBorrowShr (x y : UInt64) : UInt64 :=
   let a := mkArr y x
   let i := y % 8
   let j := (y +% 7) % 8
-  let s := (let r := &(a[i.toUsize], a[j.toUsize]); r.fst *% 9 +% r.snd)
+  let s := (let (p, q) := &(a[i.toUsize], a[j.toUsize]); p *% 9 +% q)
   s ^^^ hash8 a
 
 def refPBorrowShr (a : List UInt64) : UInt64 :=

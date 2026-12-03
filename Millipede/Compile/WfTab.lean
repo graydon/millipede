@@ -35,6 +35,7 @@ def Exp.okAll : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → List
   | _, _, .take (dflt := _) _ _ k, vw => k.okAll (false :: vw)
   | _, _, .borrowShr p body k, vw => body.okAll (p.wholeViewV vw :: vw) && k.okAll (false :: vw)
   | _, _, .borrowMut p body k, vw => body.okAll (p.wholeViewV vw :: vw) && k.okAll (false :: vw)
+  | _, _, .borrowMut2 _ body k, vw => body.okAll (false :: false :: vw) && k.okAll (false :: vw)
   | _, _, @Exp.callRefB _ _ ps _ _ _ _ _ body args k, vw =>
     body.chkBody (fRef ps args.modes (args.viewFlags vw)) &&
       body.okAll ((fRefL ps args.modes (args.viewFlags vw)).map FB.view) && k.okAll (false :: vw)
@@ -94,6 +95,8 @@ def Exp.okAllT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varT
     FM.bind2 (· && ·) (body.okAllT T (p.wholeViewV vw :: vw)) (k.okAllT T (false :: vw))
   | _, _, .borrowMut p body k, vw =>
     FM.bind2 (· && ·) (body.okAllT T (p.wholeViewV vw :: vw)) (k.okAllT T (false :: vw))
+  | _, _, .borrowMut2 _ body k, vw =>
+    FM.bind2 (· && ·) (body.okAllT T (false :: false :: vw)) (k.okAllT T (false :: vw))
   | _, _, @Exp.callRefB _ _ ps _ _ _ name _ body args k, vw =>
     FM.bind2 (· && ·)
       (FM.callee T name ⟨name, some (args.modes, args.viewFlags vw)⟩
@@ -131,7 +134,7 @@ theorem Exp.okAllT_spec (T : FnTable) (hT : T.Coh) {varTypes : List Ty} {t : Ty}
     simp only [Exp.okAllT, Exp.okAll]
     exact FM.bind3_spec _ (ihc _ h.1) (ihb _ h.2.1) (ihk _ h.2.2)
   | let_ _ _ ih₁ ih₂ | ite _ _ _ ih₁ ih₂ | match_ _ _ _ ih₁ ih₂ | case _ _ _ _ ih₁ ih₂
-  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ =>
+  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ | borrowMut2 _ _ _ ih₁ ih₂ =>
     intro vw h
     simp only [Exp.okAllT, Exp.okAll]
     exact FM.bind2_spec _ (ih₁ _ h.1) (ih₂ _ h.2)

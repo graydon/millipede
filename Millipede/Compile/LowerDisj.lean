@@ -280,7 +280,7 @@ theorem _root_.Millipede.Place.off_le {varTypes : List Ty} {t : Ty} (p : Place v
 of the variable whose path does not overlap `p`'s. Here `s` is the variable's run-time knowledge
 and the place's bytes are consecutive from its address `a`. -/
 theorem holeOK_of_place {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes) (s : SI) (a : Nat)
-    (hc : p.contig = true) (hL : p.Lawful) (hok : p.ok env) (hs : s.Ok p.rootTy)
+    (hc : p.contig = true) (hL : p.Lawful) (hok : p.ok env)
     (hp : ∀ k, k < t.size → a + k = s.at (p.off env + k)) :
     HoleOK s p.rootTy ⟨a, t.size, p.path⟩ := by
   intro varTypes' t' q env' hT hc' hL' hok' hov k hk hin
@@ -292,7 +292,7 @@ theorem holeOK_of_place {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (en
   generalize ha : s.at (q.off env' + k) = x at hin
   obtain ⟨k', rfl⟩ : ∃ k', x = a + k' := ⟨x - a, by omega⟩
   rw [hp k' (by omega)] at ha
-  have := s.at_inj hs (by omega) (by omega) ha
+  have := SI.at_inj ha
   unfold Disj at hd; omega
 
 end Millipede.Flat

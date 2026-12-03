@@ -200,6 +200,7 @@ def Exp.tailVar : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t �
   | _, _, .take (dflt := _) _ _ k, x => k.tailVar (x + 1)
   | _, _, .borrowShr _ _ k, x => k.tailVar (x + 1)
   | _, _, .borrowMut _ _ k, x => k.tailVar (x + 1)
+  | _, _, .borrowMut2 _ _ k, x => k.tailVar (x + 1)
   | _, _, .callRefB _ _ _ _ k, x => k.tailVar (x + 1)
   | _, _, .extMut _ _ k, x => k.tailVar (x + 1)
   | _, _, .loop _ _ _ _ _ k, x => k.tailVar (x + 1)
@@ -232,6 +233,8 @@ def Exp.cost (costModel : CostModel) (calleeCosts : CostEnv fnSigs) : {varTypes 
   | _, _, hb, .borrowShr p body k =>
     costModel.ref + p.depth * costModel.place + body.cost costModel calleeCosts .copy + k.cost costModel calleeCosts hb.up
   | _, _, hb, .borrowMut p body k =>
+    costModel.ref + p.depth * costModel.place + body.cost costModel calleeCosts .split + k.cost costModel calleeCosts hb.up
+  | _, _, hb, .borrowMut2 p body k =>
     costModel.ref + p.depth * costModel.place + body.cost costModel calleeCosts .split + k.cost costModel calleeCosts hb.up
   | _, _, hb, .callRefB (os := os) _ _ body args k =>
     costModel.call + args.cost costModel + body.cost costModel calleeCosts (Hb.of !os.isEmpty) + k.cost costModel calleeCosts hb.up
@@ -346,6 +349,10 @@ def Exp.exec (oracle : Oracle) (calleeSems : FEnv fnSigs) (costModel : CostModel
     ⟨rk.val, rk.world, costModel.ref + p.depth * costModel.place + rb.steps + rk.steps⟩
   | _, _, hb, .borrowMut p body k, env, w =>
     let rb := body.exec oracle calleeSems costModel calleeCosts .split (.cons (p.get env) env) w
+    let rk := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons rb.val.1 (p.set env rb.val.2)) rb.world
+    ⟨rk.val, rk.world, costModel.ref + p.depth * costModel.place + rb.steps + rk.steps⟩
+  | _, _, hb, .borrowMut2 p body k, env, w =>
+    let rb := body.exec oracle calleeSems costModel calleeCosts .split (.cons (p.get env).2 (.cons (p.get env).1 env)) w
     let rk := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons rb.val.1 (p.set env rb.val.2)) rb.world
     ⟨rk.val, rk.world, costModel.ref + p.depth * costModel.place + rb.steps + rk.steps⟩
   | _, _, hb, .callRefB (os := os) _ _ body args k, env, w =>

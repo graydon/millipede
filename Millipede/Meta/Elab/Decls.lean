@@ -243,7 +243,7 @@ partial def siteBodies (e : Expr) (acc : Array Expr := #[]) : Option (Array Expr
   | some ``Exp.assign => siteBodies args[6]! acc
   | some ``Exp.case => siteBodies args[9]! (← siteBodies args[8]! acc)
   | some ``Exp.put | some ``Exp.take => siteBodies args[8]! acc
-  | some ``Exp.borrowShr | some ``Exp.borrowMut =>
+  | some ``Exp.borrowShr | some ``Exp.borrowMut | some ``Exp.borrowMut2 =>
     siteBodies args[7]! (← siteBodies args[6]! acc)
   | some ``Exp.callRefB => siteBodies args[10]! (acc.push args[8]!)
   | some ``Exp.loop => siteBodies args[10]! (← siteBodies args[9]! (← siteBodies args[8]! acc))

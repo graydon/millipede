@@ -84,6 +84,8 @@ def Exp.externsT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] va
     FM.bind2 (fun x y => dedup (x ++ y)) (Exp.externsT T body) (Exp.externsT T k)
   | _, _, .borrowMut _ body k =>
     FM.bind2 (fun x y => dedup (x ++ y)) (Exp.externsT T body) (Exp.externsT T k)
+  | _, _, .borrowMut2 _ body k =>
+    FM.bind2 (fun x y => dedup (x ++ y)) (Exp.externsT T body) (Exp.externsT T k)
   | _, _, .callRefB name _ body _ k =>
     FM.bind2 (fun x y => dedup (x ++ y)) (FM.callee T name name (Exp.externsT T body))
       (Exp.externsT T k)
@@ -115,7 +117,7 @@ theorem Exp.externsT_spec (T : FnTable) (hT : T.Coh) {varTypes : List Ty} {t : T
     refine (FM.bind3_spec _ (ihc h.1) (ihb h.2.1) (ihk h.2.2)).congr ?_
     rw [← dedup_append c.externs, ← dedup_append (c.externs ++ _)]
   | let_ _ _ ih₁ ih₂ | ite _ _ _ ih₁ ih₂ | match_ _ _ _ ih₁ ih₂ | case _ _ _ _ ih₁ ih₂
-  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ =>
+  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ | borrowMut2 _ _ _ ih₁ ih₂ =>
     intro h
     simp only [Exp.externsT, Exp.externs]
     exact (FM.bind2_spec _ (ih₁ h.1) (ih₂ h.2)).congr (dedup_append _ _).symm
@@ -159,6 +161,7 @@ def Exp.cExtsT (T : FnTable) :
   | _, _, .take (dflt := _) _ _ k => FM.map id (Exp.cExtsT T k)
   | _, _, .borrowShr _ body k => FM.bind2 (· ++ ·) (Exp.cExtsT T body) (Exp.cExtsT T k)
   | _, _, .borrowMut _ body k => FM.bind2 (· ++ ·) (Exp.cExtsT T body) (Exp.cExtsT T k)
+  | _, _, .borrowMut2 _ body k => FM.bind2 (· ++ ·) (Exp.cExtsT T body) (Exp.cExtsT T k)
   | _, _, .callRefB name _ body _ k =>
     FM.bind2 (· ++ ·) (FM.callee T name name (Exp.cExtsT T body)) (Exp.cExtsT T k)
   | _, _, .loop _ _ _ c body k =>
@@ -186,7 +189,7 @@ theorem Exp.cExtsT_spec (T : FnTable) (hT : T.Coh) {varTypes : List Ty} {t : Ty}
     simp only [Exp.cExtsT, Exp.cExts]
     exact FM.bind3_spec _ (ihc h.1) (ihb h.2.1) (ihk h.2.2)
   | let_ _ _ ih₁ ih₂ | ite _ _ _ ih₁ ih₂ | match_ _ _ _ ih₁ ih₂ | case _ _ _ _ ih₁ ih₂
-  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ =>
+  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ | borrowMut2 _ _ _ ih₁ ih₂ =>
     intro h
     simp only [Exp.cExtsT, Exp.cExts]
     exact FM.bind2_spec _ (ih₁ h.1) (ih₂ h.2)

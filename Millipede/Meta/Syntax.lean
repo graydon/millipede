@@ -24,7 +24,7 @@ elaborated as an ordinary Lean term.
 - `a[lo...<hi]` is the slice of the elements of `a` from `lo` up to, but not including, `hi`. The
   slice parameter types `&[T; n]` and `&mut [T; n]`, also written `Slice T n`, view
   `a[lo...<hi]` for `a : Arr T n`, and a slice has the elements `s[i]` and the length `s.len`.
-- `(a[i], a[j])` is a pair of places borrowed together, the place `a.pair i j`.
+- `let (x, y) := &mut (a[i], a[j])` binds two references to two elements of one array or slice.
 
 It also declares the commands `mp def`, with an optional `requires` clause and, through
 `Millipede.Meta.Contracts`, an optional `ensures` clause, `mp extern`, `mp program`, `mp prove`

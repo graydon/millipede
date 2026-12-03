@@ -50,6 +50,7 @@ def Exp.named {fnSigs : List FSig} : {varTypes : List Ty} → {t : Ty} → Exp f
   | _, _, .take (dflt := _) _ _ k => k.named
   | _, _, .borrowShr _ b k => b.named && k.named
   | _, _, .borrowMut _ b k => b.named && k.named
+  | _, _, .borrowMut2 _ b k => b.named && k.named
   | _, _, .callRefB _ _ _ _ _ => false
   | _, _, .callRef _ _ k => k.named
   | _, _, .loop _ _ _ c b k => c.named && b.named && k.named

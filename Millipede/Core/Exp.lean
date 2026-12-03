@@ -894,6 +894,13 @@ inductive Exp (fnSigs : List FSig) : List Ty → Ty → Type 1 where
   of `*r`, which is written back to `p` -/
   | borrowMut {varTypes : List Ty} {t u v : Ty} : Place varTypes t → Exp fnSigs (t :: varTypes) (.pair u t) →
       Exp fnSigs (u :: varTypes) v → Exp fnSigs varTypes v
+  /-- `let x := { let (r, s) = &mut p; body }; k` for a place `p` of pair type, such as the two
+  elements `a[i], a[j]` of an array, which binds the pair's two components as two references.
+  In `body`, `s` is index 0 and `r` index 1, and `body` returns its result with the final values of
+  `r` and `s`, which are written back to `p`. -/
+  | borrowMut2 {varTypes : List Ty} {t u v : Ty} : Place varTypes (.pair t t) →
+      Exp fnSigs (t :: t :: varTypes) (.pair u (.pair t t)) → Exp fnSigs (u :: varTypes) v →
+      Exp fnSigs varTypes v
   /-- `let x := f(args); k` with reference arguments and the callee's `requires`, where the
   callee returns its result and the updated values of its `mut` parameters -/
   | callRefB {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop) :

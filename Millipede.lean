@@ -120,6 +120,7 @@ public import Millipede.Lib.ByteBuf
 public import Millipede.Compile.LowerLoop
 public import Millipede.Compile.LowerPairRef
 public import Millipede.Compile.LowerSubView
+public import Millipede.Compile.LowerBorrow2
 public import Millipede.Compile.LowerOccs
 public import Millipede.Meta.Spec
 public import Millipede.Meta.Contracts

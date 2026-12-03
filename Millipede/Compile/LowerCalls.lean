@@ -46,7 +46,7 @@ parameter's value is the caller's temporary at `A`, the temporaries following on
 def paramS (wp : Nat → Bool) (bp' : Nat) : List Ty → Nat → Nat → Nat → List SI
   | [], _, _, _ => []
   | t :: ts, o, A, j =>
-    (if wp j then ⟨bp' + o, none, none, none⟩ else ⟨A, none, none, none⟩) ::
+    (if wp j then ⟨bp' + o, none, none⟩ else ⟨A, none, none⟩) ::
       paramS wp bp' ts (o + if wp j then t.size else 8) (A + if wp j then 0 else t.size) (j + 1)
 
 /-- No location is a pointer slot. -/
@@ -65,10 +65,10 @@ theorem Lay.pushAref {bp n : Nat} (s : Ty) (b : Bool) {varTypes : List Ty} {locs
     {W : List Bool} {o m A K : Nat} (hl : Lay bp n varTypes locs S W) (ha : Away bp o 8 varTypes locs S)
     (hd : Disj (bp + o) 8 A s.size) (hout : OutAll A s.size varTypes S)
     (hrs : NoPtrs locs) (ho : o + 8 ≤ m) (hn : n ≤ m) :
-    Lay bp m (s :: varTypes) (.aref o K :: locs) (⟨A, none, none, none⟩ :: S) (b :: W) := by
-  refine ⟨⟨by simp only [Loc.off, Loc.size]; omega, ⟨rfl, by simpa using hd⟩,
+    Lay bp m (s :: varTypes) (.aref o K :: locs) (⟨A, none, none⟩ :: S) (b :: W) := by
+  refine ⟨⟨by simp only [Loc.off, Loc.size]; omega, by simpa using hd,
     fun _ => rfl, fun H h => by cases h⟩, ?_, hl.mono hn⟩
-  show CompatAll bp s (.aref o K) ⟨A, none, none, none⟩ b varTypes locs S W
+  show CompatAll bp s (.aref o K) ⟨A, none, none⟩ b varTypes locs S W
   induction varTypes generalizing locs S W with
   | nil => trivial
   | cons t ts ih =>
@@ -205,7 +205,7 @@ theorem argsPass_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : 
         f₁ BP = f BP ∧ (∀ x, x ≠ RT → x ≠ RP → x ≠ REXT + j → f₁ x = f x) ∧
         (∀ a', a' < UInt64.size → ¬ (bp + n + o ≤ a' ∧ a' < bp + n + o + (if wp j then 0 else t.size)) →
           h₁ (UInt64.ofNat a') = h (UInt64.ofNat a')) ∧
-        (wp j = false → VarRel h₁ t (a.denote env) ⟨bp + n + o, none, none, none⟩) ∧
+        (wp j = false → VarRel h₁ t (a.denote env) ⟨bp + n + o, none, none⟩) ∧
         (wp j = true → WordRel t (a.denote env) (f₁ (REXT + j))) ∧
         (wp j = false → f₁ (REXT + j) = UInt64.ofNat (bp + n + o)) := by
       cases hj : wp j
@@ -1667,17 +1667,16 @@ theorem msound_mk_copy {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : 
         obtain ⟨hnem1, hne'⟩ := hnem shape.slotInfo hne
         have hl := H.lay
         have hsing := hl.var m
-        have hsn := hsing.snd_none hnem1
         have hlen := hl.length
         have hA : (shape.slotInfo.getD m.idx default).A = shape.frameBase + o := by
           have := hsing.2.1; rw [hρ] at this; exact this.1
         have hs : o + e.size ≤ shape.frameBytes := by have := hsing.slotLe; rw [hρ] at this; exact this
-        have hv := (H.envRel.get m (by rw [hρ]; rfl)).1.exact (hnhm shape.slotInfo hnh) hnem1 hsn
+        have hv := (H.envRel.get m (by rw [hρ]; rfl)).1.exact (hnhm shape.slotInfo hnh) hnem1
         rw [hA] at hv
         have hq0 : o1 + e.size ≤ t.size := (hpl (o1, e.size) (by rw [hP]; simp)).1
         have hd1 : Away shape.frameBase (d + o1) e.size varTypes shape.locations shape.slotInfo := hd.sub (by omega) (by omega)
         have hdj := Away.var m hd1 hlen.1 hlen.2
-        rw [SI.Out_none hsn] at hdj
+        rw [SI.Out_iff] at hdj
         have hdj1 : Disj (d + o1) e.size o e.size := by
           have := hdj.1; rw [hρ] at this; simpa only [Loc.off, Loc.size] using this
         have hk8 : 8 * (e.size / 8) = e.size := Nat.mul_div_cancel' (Nat.dvd_of_mod_eq_zero h8)
@@ -2032,7 +2031,7 @@ theorem msound_put {varTypes : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place 
   have hfb₁ : f₁ BP = UInt64.ofNat shape.frameBase := (hf₁ BP (by decide) (by decide)).trans H.bpOk
   have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := placeAddr_runs (run := run) p hc hfb₁ henv₁
-    (H.sl.rel.keep hr₁.keep) H.lay hnhp.1 H.lawful.1 (hpv.notPair H.lay) H.inSpan H.noWrap hab hsep
+    (H.sl.rel.keep hr₁.keep) H.lay hnhp.1 H.lawful.1 H.inSpan H.noWrap hab hsep
   obtain ⟨f₃, hr₃, hb₃, ha₃, _⟩ := elemAddr_runs (run := run) i t.size _
     (hb₂.trans hfb₁) ha₂ henv₁ (H.sl.rel.keep fun x hx => (hr₂.keep x hx).trans (hr₁.keep x hx))
     H.lay (i.noHole fun i' H' h' => (H.hole i' H' h').1) H.inSpan H.noWrap hab hsep
@@ -2102,7 +2101,7 @@ theorem msound_take {varTypes : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited
     simp only [Exp.VSafe, Bool.and_eq_true] at h; exact Place.VSafe_isVarAt h.1.1
   have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := placeAddr_runs (run := run) p hc H.bpOk H.envRel
-    H.sl.rel H.lay hnhp.1 H.lawful.1 (hpv.notPair H.lay) H.inSpan H.noWrap hab hsep
+    H.sl.rel H.lay hnhp.1 H.lawful.1 H.inSpan H.noWrap hab hsep
   obtain ⟨f₃, hr₃, hb₃, ha₃, _⟩ := elemAddr_runs (run := run) i t.size _
     (hb₂.trans H.bpOk) ha₂ H.envRel (H.sl.rel.keep hr₂.keep) H.lay
     (i.noHole fun i' H' h' => (H.hole i' H' h').1) H.inSpan H.noWrap hab hsep

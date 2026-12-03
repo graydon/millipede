@@ -597,6 +597,12 @@ inductive Flows : {varTypes : List Ty} → {t : Ty} → L → LEnv L varTypes �
       {body : Exp [] (t :: varTypes) (.pair u t)} {k : Exp [] (u :: varTypes) v} {rp rt : RL L t} {ru : RL L u}
       {r : RL L v} : PRead Λ p rp → Flows pc (.cons rp Λ) body (.pair ru rt) →
       PWrite Λ p rt Λ' → Flows pc (.cons ru Λ') k r → Flows pc Λ (.borrowMut p body k) r
+  | borrowMut2 {varTypes : List Ty} {t u v : Ty} {pc : L} {Λ Λ' : LEnv L varTypes}
+      {p : Place varTypes (.pair t t)} {body : Exp [] (t :: t :: varTypes) (.pair u (.pair t t))}
+      {k : Exp [] (u :: varTypes) v} {rp rt : RL L (.pair t t)} {r₁ r₂ : RL L t} {ru : RL L u}
+      {r : RL L v} : PRead Λ p rp → RL.Le rp (.pair r₁ r₂) →
+      Flows pc (.cons r₂ (.cons r₁ Λ)) body (.pair ru rt) →
+      PWrite Λ p rt Λ' → Flows pc (.cons ru Λ') k r → Flows pc Λ (.borrowMut2 p body k) r
   | callRefB {varTypes ps os : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L varTypes} {name : String}
       {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))} {args : RArgs varTypes ps os}
       {k : Exp [] (t :: varTypes) u} {Λb : LEnv L ps} {rr : RL L t} {ro : RL L (Ty.tup os)}
@@ -698,6 +704,11 @@ def _root_.Millipede.Exp.elog (E : List String) (oracle : Oracle) :
       k.elog E oracle (.cons (body.denote oracle .nil (.cons (p.get env) env) w).1.1
         (p.set env (body.denote oracle .nil (.cons (p.get env) env) w).1.2))
         (body.denote oracle .nil (.cons (p.get env) env) w).2
+  | _, _, .borrowMut2 p body k, env, w =>
+    body.elog E oracle (.cons (p.get env).2 (.cons (p.get env).1 env)) w ++
+      k.elog E oracle (.cons (body.denote oracle .nil (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.1
+        (p.set env (body.denote oracle .nil (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.2))
+        (body.denote oracle .nil (.cons (p.get env).2 (.cons (p.get env).1 env)) w).2
   | _, _, @Exp.callRefB _ _ _ os r _ name _ body args k, env, w =>
     body.elog E oracle (args.denote env) w ++
       ((if E.any (namesFn · name) then [⟨.pair r (.tup os), (body.denote oracle .nil (args.denote env) w).1⟩]

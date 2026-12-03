@@ -119,6 +119,7 @@ def Exp.close {fnSigs : List FSig} (K : Closure fnSigs) : {varTypes : List Ty} â
   | _, _, .take (dflt := _) p i k => .take p i (k.close K)
   | _, _, .borrowShr p b k => .borrowShr p (b.close K) (k.close K)
   | _, _, .borrowMut p b k => .borrowMut p (b.close K) (k.close K)
+  | _, _, .borrowMut2 p b k => .borrowMut2 p (b.close K) (k.close K)
   | _, _, .callRefB n req b args k => .callRefB n req (b.close K) args (k.close K)
   | _, _, .callRef (req := req) m args k => .callRefB (K.name m) req (K.body m) args (k.close K)
   | _, _, .guard g => .guard g

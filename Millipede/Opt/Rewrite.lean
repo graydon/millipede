@@ -46,6 +46,7 @@ def _root_.Millipede.Exp.bu {fnSigs : List FSig} (f : ∀ {varTypes : List Ty} {
   | _, _, .take (dflt := _) p i k => f (.take p i (k.bu f))
   | _, _, .borrowShr p b k => f (.borrowShr p (b.bu f) (k.bu f))
   | _, _, .borrowMut p b k => f (.borrowMut p (b.bu f) (k.bu f))
+  | _, _, .borrowMut2 p b k => f (.borrowMut2 p (b.bu f) (k.bu f))
   | _, _, .callRefB n req b args k => f (.callRefB n req (b.bu f) args (k.bu f))
   | _, _, .guard g => f (.guard g)
   | _, _, .loop n cs init c b k => f (.loop n cs init (c.bu f) (b.bu f) (k.bu f))

@@ -37,6 +37,7 @@ def Exp.externs : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Li
   | _, _, .take (dflt := _) _ _ k => k.externs
   | _, _, .borrowShr _ body k => body.externs ++ k.externs
   | _, _, .borrowMut _ body k => body.externs ++ k.externs
+  | _, _, .borrowMut2 _ body k => body.externs ++ k.externs
   | _, _, .callRefB _ _ body _ k => body.externs ++ k.externs
   | _, _, .guard _ => []
   | _, _, .loop _ _ _ c body k => c.externs ++ body.externs ++ k.externs

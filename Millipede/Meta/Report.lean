@@ -106,6 +106,8 @@ def exp {varTypes : List Ty} (ms : List Bool) : {t : Ty} â†’ Exp [] varTypes t â
   | _, .take (dflt := _) p i k => (place ms p + marked ms i + (exp (false :: ms) k).1, false)
   | _, .borrowShr p body k | _, .borrowMut p body k =>
     (place ms p + (exp (false :: ms) body).1 + (exp (false :: ms) k).1, false)
+  | _, .borrowMut2 p body k =>
+    (place ms p + (exp (false :: false :: ms) body).1 + (exp (false :: ms) k).1, false)
   | _, .callRefB _ _ _ args k => (rargs ms args + (exp (false :: ms) k).1, false)
   | _, .loop _ _ _ c body k =>
     ((exp (false :: false :: ms) c).1 + (exp (false :: false :: ms) body).1 +

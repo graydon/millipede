@@ -125,6 +125,7 @@ def Exp.slotWords : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t 
   | _, _, .take (t := t) (dflt := _) _ _ k => t.slotW + k.slotWords
   | _, _, .borrowShr _ body k => max body.slotWords k.slotWords
   | _, _, .borrowMut _ body k => max body.slotWords k.slotWords
+  | _, _, .borrowMut2 _ body k => max body.slotWords k.slotWords
   | _, _, .callRefB _ _ _ _ k => k.slotWords
   | _, _, .call _ _ => 0
   | _, _, .callRef _ _ k => k.slotWords
@@ -164,6 +165,7 @@ def Exp.stackBytes (frameModel : FrameModel) : {varTypes : List Ty} → {t : Ty}
   | _, _, .take (dflt := _) _ _ k => k.stackBytes frameModel
   | _, _, .borrowShr _ body k => max (body.stackBytes frameModel) (k.stackBytes frameModel)
   | _, _, .borrowMut _ body k => max (body.stackBytes frameModel) (k.stackBytes frameModel)
+  | _, _, .borrowMut2 _ body k => max (body.stackBytes frameModel) (k.stackBytes frameModel)
   | _, _, .callRefB _ _ body _ k =>
     max (frameModel.frame (frameWords (calleeWords body)) + body.stackBytes frameModel) (k.stackBytes frameModel)
   | _, _, .call _ _ => 0
@@ -191,6 +193,7 @@ def Exp.cExts : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → 
   | _, _, .take (dflt := _) _ _ k => k.cExts
   | _, _, .borrowShr _ body k => body.cExts ++ k.cExts
   | _, _, .borrowMut _ body k => body.cExts ++ k.cExts
+  | _, _, .borrowMut2 _ body k => body.cExts ++ k.cExts
   | _, _, .callRefB _ _ body _ k => body.cExts ++ k.cExts
   | _, _, .callRef _ _ k => k.cExts
   | _, _, .loop _ _ _ c body k => c.cExts ++ body.cExts ++ k.cExts
@@ -254,6 +257,8 @@ def Exp.footprint : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t 
     max (Mode.bytes .shr t + body.footprint) (u.size + k.footprint)
   | _, _, .borrowMut (t := t) (u := u) _ body k =>
     max (Mode.bytes .mut t + body.footprint) (u.size + k.footprint)
+  | _, _, .borrowMut2 (t := t) (u := u) _ body k =>
+    max (Mode.bytes .mut t + body.footprint) (u.size + k.footprint)
   | _, _, .callRefB (r := r) _ _ body args k => max (args.bytes + body.footprint) (r.size + k.footprint)
   | _, _, .call (ps := ps) _ _ => ctxBytes ps
   | _, _, .callRef (r := r) _ args k => max args.bytes (r.size + k.footprint)
@@ -289,6 +294,7 @@ def Exp.ownData : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t �
   | _, _, .take (t := t) (dflt := _) _ _ k => t.size + k.ownData
   | _, _, .borrowShr (u := u) _ body k => 16 + u.size + max body.ownData k.ownData
   | _, _, .borrowMut (u := u) _ body k => 16 + u.size + max body.ownData k.ownData
+  | _, _, .borrowMut2 (u := u) _ body k => 16 + u.size + max body.ownData k.ownData
   | _, _, .callRefB (r := r) _ _ _ args k => args.bytes + r.size + k.ownData
   | _, _, .call (ps := ps) (r := r) _ _ => ctxBytes ps + r.size
   | _, _, .callRef (r := r) _ args k => args.bytes + r.size + k.ownData
@@ -325,6 +331,7 @@ def Exp.ownStackBytes (frameModel : FrameModel) :
   | _, _, .take (dflt := _) _ _ k => k.ownStackBytes frameModel
   | _, _, .borrowShr _ body k => max (body.ownStackBytes frameModel) (k.ownStackBytes frameModel)
   | _, _, .borrowMut _ body k => max (body.ownStackBytes frameModel) (k.ownStackBytes frameModel)
+  | _, _, .borrowMut2 _ body k => max (body.ownStackBytes frameModel) (k.ownStackBytes frameModel)
   | _, _, .callRefB (r := r) _ _ body args k =>
     max (frameModel.frame (frameWords (calleeWords body)) +
         8 * ((args.ptrBytes + 8 + r.size + body.ownData + 7) / 8) + body.ownStackBytes frameModel)

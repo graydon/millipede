@@ -548,6 +548,7 @@ def _root_.Millipede.Exp.refCallees (T : FnTable) :
   | _, _, .take (dflt := _) _ _ k => k.refCallees T
   | _, _, .borrowShr _ body k => body.refCallees T ++ k.refCallees T
   | _, _, .borrowMut _ body k => body.refCallees T ++ k.refCallees T
+  | _, _, .borrowMut2 _ body k => body.refCallees T ++ k.refCallees T
   | _, _, .assign _ _ k => k.refCallees T
   | _, _, .case _ _ eP eQ => eP.refCallees T ++ eQ.refCallees T
   | _, _, .callRefB name _ body _ k =>

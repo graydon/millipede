@@ -98,6 +98,9 @@ def Exp.denote (oracle : Oracle) (calleeSems : FEnv fnSigs) : {varTypes : List T
   | _, _, .borrowMut p body k, env, w =>
     let r := body.denote oracle calleeSems (.cons (p.get env) env) w
     k.denote oracle calleeSems (.cons r.1.1 (p.set env r.1.2)) r.2
+  | _, _, .borrowMut2 p body k, env, w =>
+    let r := body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w
+    k.denote oracle calleeSems (.cons r.1.1 (p.set env r.1.2)) r.2
   | _, _, .callRefB _ _ body args k, env, w =>
     let r := body.denote oracle calleeSems (args.denote env) w
     k.denote oracle calleeSems (.cons r.1.1 (args.writeBack env r.1.2)) r.2

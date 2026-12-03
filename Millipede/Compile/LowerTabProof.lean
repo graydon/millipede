@@ -87,22 +87,15 @@ theorem sretM_sim {T : FnTable} {b : LM} {B : Flat.Stmt} (hb : Sim T b B) (q sav
 theorem codeM_sim {T : FnTable} {b : LM} {B : Flat.Stmt} (hb : Sim T b B) (k : CallKey) :
     Sim T (k.codeM b) (k.code B) := by
   unfold CallKey.codeM CallKey.code
-  have hi : Sim T (match k.pairs with | none => b | some q => seqM (emitM (pairsIn k.locs q)) b)
-      (match k.pairs with | none => B | some q => .seq (pairsIn k.locs q) B) := by
-    cases k.pairs <;> simp only
-    · exact hb
-    · exact seq_sim (emit_sim _ _) hb
   have hi : Sim T (match k.loadRet with
-        | none => (match k.pairs with | none => b | some q => seqM (emitM (pairsIn k.locs q)) b)
-        | some (K, nw) => seqM (match k.pairs with | none => b | some q => seqM (emitM (pairsIn k.locs q)) b)
-            (emitM (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw)))
+        | none => b
+        | some (K, nw) => seqM b (emitM (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw)))
       (match k.loadRet with
-        | none => (match k.pairs with | none => B | some q => .seq (pairsIn k.locs q) B)
-        | some (K, nw) => .seq (match k.pairs with | none => B | some q => .seq (pairsIn k.locs q) B)
-            (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw)) := by
+        | none => B
+        | some (K, nw) => .seq B (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw)) := by
     rcases k.loadRet with _ | ⟨K, nw⟩ <;> simp only
-    · exact hi
-    · exact seq_sim hi (emit_sim _ _)
+    · exact hb
+    · exact seq_sim hb (emit_sim _ _)
   refine seq_sim (emit_sim _ _) ?_
   cases k.sret <;> simp only [Bool.false_eq_true, ↓reduceIte]
   · exact hi
@@ -260,6 +253,10 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : T
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (seq_sim (ihb h.1 _ _ _ _) (ihk h.2 _ _ _ _)))
+  | borrowMut2 p body k ihb ihk =>
+    intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+      (seq_sim (ihb h.1 _ _ _ _) (ihk h.2 _ _ _ _))))
   | callRefB name req body args k ihb ihk =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     obtain ⟨hc, hf⟩ := coh_body hT h.1

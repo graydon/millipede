@@ -186,6 +186,11 @@ theorem _root_.Millipede.Exp.subst_steps {fnSigs : List FSig} {calleeSems : FEnv
     simp only [Exp.exec, Exp.exec_val, Exp.exec_world, Place.subst_depth hp, Place.subst_get hp hr,
       ih₁ _ _ (hσ.lift _) ha _ _ _ (hr.lift _), Exp.subst_denote oracle _ _ _ (hσ.lift _) ha _ _ (hr.lift _)]
     rw [ih₂ _ _ (hσ.lift _) hb' _ _ _ (Sub.Rel.lift (Place.subst_set hσ hp hr _) _)]
+  case borrowMut2 ih₁ ih₂ =>
+    obtain ⟨p, hp, a, ha, b, hb', rfl⟩ := h
+    simp only [Exp.exec, Exp.exec_val, Exp.exec_world, Place.subst_depth hp, Place.subst_get hp hr,
+      ih₁ _ _ (Sub.Inj.lift (hσ.lift _) _) ha _ _ _ (Sub.Rel.lift (hr.lift _) _), Exp.subst_denote oracle _ _ _ (Sub.Inj.lift (hσ.lift _) _) ha _ _ (Sub.Rel.lift (hr.lift _) _)]
+    rw [ih₂ _ _ (hσ.lift _) hb' _ _ _ (Sub.Rel.lift (Place.subst_set hσ hp hr _) _)]
   case callRefB ih₁ ih₂ =>
     obtain ⟨a, ha, b, hb', rfl⟩ := h
     simp only [Exp.exec, Exp.exec_val, Exp.exec_world, RArgs.subst_cost costModel ha, RArgs.subst_denote ha hr]

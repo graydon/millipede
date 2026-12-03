@@ -12,8 +12,8 @@ Each function is an `mp def` over two words that runs through the whole pipeline
 compared with a reference in plain Lean over `Nat` and `List`. `svTok` is a tokenizer over a byte
 slice that takes sub-slices `&s[pos...<e]` of the slice and passes them to a parser. A sub-slice is
 the view's address plus `pos` with a new length, and nothing is copied. `svSort` is an insertion
-sort over a `&mut` slice whose swaps go through the pair `&mut (s[j-1], s[j])` of two of its
-cells. `svRev` reverses a `&mut` slice with the loop bound `s.len / 2`, writes through the
+sort over a `&mut` slice whose swaps go through two references `&mut (s[j-1], s[j])` to two of
+its cells. `svRev` reverses a `&mut` slice with the loop bound `s.len / 2`, writes through the
 sub-slice borrow `&mut s[1..s.len]`, and counts the iterations of a loop bounded by `s.len - 1`,
 which truncates at 0 like `Nat`.
 -/
@@ -58,20 +58,20 @@ def refSvTok (a : List UInt64) : UInt64 :=
     else st
   UInt64.ofNat ((List.range 32).foldl step (0, 0)).2
 
-mp def svSwap (r : &mut (UInt64 × UInt64)) : Unit := do
-  let t := r.fst
-  r.fst := r.snd
-  r.snd := t
+mp def svSwap (x y : &mut UInt64) : Unit := do
+  let t := x
+  x := y
+  y := t
   ()
 
-/-- Insertion sort, swapping through the pair of two cells of the slice. -/
+/-- Insertion sort, swapping through references to two cells of the slice. -/
 mp def svIsort (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len do
     let mut j := i
     for k in 0...<8 do
       if j ≤ 0 then break
       if j < s.len && s[j - 1] > s[j] then
-        let _ := svSwap (&mut (s[j - 1], s[j]))
+        let _ := (let (p, q) := &mut (s[j - 1], s[j]); svSwap (&mut p) (&mut q))
         j := j - 1
       else j := 0
 
@@ -106,10 +106,11 @@ mp def svInc (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len do
     s[i] := s[i] +% 100
 
-/-- Reversal with the loop bound `s.len / 2`, swapping through pairs of cells. -/
+/-- Reversal with the loop bound `s.len / 2`, swapping through references to two cells. -/
 mp def svReverse (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len / 2 do
-    svSwap (&mut (s[i], s[s.len - 1 - i]))
+    let (p, q) := &mut (s[i], s[s.len - 1 - i])
+    svSwap (&mut p) (&mut q)
 
 /-- The tail `s[1..]` incremented in place, through a sub-slice borrow passed on whole. -/
 mp def svTail (s : &mut [UInt64; 8]) : Unit :=
@@ -164,6 +165,7 @@ def subViewFuncs : List TestFn :=
 #guard refSvSort [0x08090A0B0C0D0E0F, 8] != refSvSort [0x08090A0B0C0D0E0F, 0]
 #guard refSvRev [0x0102030405060708, 8] != refSvRev [0x0102030405060708, 7]
 
+-- all of them are in the fragment the pipeline accepts
 #guard subViewFuncs.all fun f => f.exp.memOk
 
 end Millipede.Tests.Differential

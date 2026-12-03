@@ -333,7 +333,7 @@ loop state `st`, the body's value, which gives the accumulator `fst st` and the 
 abbrev loopρ (lc la : Loc) (locs : List Loc) : List Loc := lc :: la :: locs
 
 abbrev loopS (bp a n : Nat) (S : List SI) : List SI :=
-  ⟨bp + (a + 8), none, none, none⟩ :: ⟨bp + n, none, none, none⟩ :: S
+  ⟨bp + (a + 8), none, none⟩ :: ⟨bp + n, none, none⟩ :: S
 
 /-- Inside the loop, with the watermark at `m`, the two loop variables' bytes in the running block
 and the enclosing variables' storage are live. -/
@@ -369,7 +369,7 @@ theorem loop_lay {bp n a m : Nat} {varTypes : List Ty} {s : Ty} {locs : List Loc
     (hla : AccLoc s la n Ka) (ha : a = n + s.size) (b₁ b₂ : Bool) (hm : a + 16 ≤ m)
     (hb : bl.cur.base.toNat = bp) (hc : a + 16 ≤ bl.cur.size) (hS : LiveS bl (bp + n) varTypes S) :
     Lay bp m (.usize :: s :: varTypes) (loopρ lc la locs) (loopS bp a n S) (b₁ :: b₂ :: W) :=
-  have hlA : Lay bp (a + 8) (s :: varTypes) (la :: locs) (⟨bp + n, none, none, none⟩ :: S) (b₂ :: W) :=
+  have hlA : Lay bp (a + 8) (s :: varTypes) (la :: locs) (⟨bp + n, none, none⟩ :: S) (b₂ :: W) :=
     Lay.pushAtL s b₂ hla.loc hl (hl.away hb (Nat.le_refl _) (by omega) hS) (by omega) (by omega)
   Lay.pushAtL Ty.usize b₁ hlc.loc hlA (hlA.away hb (Nat.le_refl _) (by show a + 8 + 8 ≤ _; omega)
       ⟨SI.Live.own hb (by omega) (by omega), hS.mono (by omega) (by omega)⟩)
@@ -553,9 +553,9 @@ theorem rels (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W W
     (hcv : lc = .own (a + 8) → Data.reprBytes (UInt64.ofNat i) (rd h (bp + (a + 8)) 8)) :
     FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S) ∧
       MEnvRel h bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S) := by
-  have hp1 : PtrOk h bp lc ⟨bp + (a + 8), none, none, none⟩ := by
+  have hp1 : PtrOk h bp lc ⟨bp + (a + 8), none, none⟩ := by
     rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e] <;> trivial
-  have hp2 : PtrOk h bp la ⟨bp + n, none, none, none⟩ := by
+  have hp2 : PtrOk h bp la ⟨bp + n, none, none⟩ := by
     rcases G.laOk with e | ⟨_, e⟩ <;> rw [e] <;> trivial
   refine ⟨⟨?_, ?_, hfe⟩, ⟨fun hc => ?_, hp1, fun ha => ?_, hp2, henv⟩⟩
   · rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e]
@@ -999,7 +999,7 @@ theorem carry_rel (layout : FrameLayout bl varTypes ⟨locs, S, W, bp, n⟩) (ho
       | none =>
         replace hc1 := (CompAt.mem hk).1 hc1
         have hvr : VarRel m₁ t v (S.getD x.idx default) := by
-          refine ⟨slice BS b t.size, hp.1, fun i hi _ => ?_, fun e he hsn => ?_⟩
+          refine ⟨slice BS b t.size, hp.1, fun i hi _ => ?_, fun e he => ?_⟩
           · have hi' : i < (S.getD x.idx default).lim t.size := hi
             have hin : (S.getD x.idx default).In t ((S.getD x.idx default).at i) := SI.In_at hi
             have hlt := (layout.live.track hl layout.base x hin).1.lt64 layout.sep
@@ -1009,8 +1009,8 @@ theorem carry_rel (layout : FrameLayout bl varTypes ⟨locs, S, W, bp, n⟩) (ho
             simp only [Carry.set] at hocc
             rw [Carry.set_occsAt_ne cs hd.1, Env.occsAt_set_same, Env.occsAt_get] at hocc
             obtain ⟨_, _, _, hvx⟩ :=
-              (henv.get x ((hl.var x).ns_of_ext (Or.inl (by rw [he]; nofun)))).1
-            exact ViewOK.of_occs (hvx e he hsn) hocc
+              (henv.get x ((hl.var x).ns_of_ext (by rw [he]; nofun))).1
+            exact ViewOK.of_occs (hvx e he) hocc
         refine ⟨f, henv.set_var' x v hl (hW x.idx (by simp [Carry.idxs])) layout.base layout.fits layout.live hout fun _ => hvr,
           hfe.env_congr fun m' hm' => Env.get_set_ne env x m' v fun e => ?_,
           fun i k hk' hi => hfr i k hk' ?_⟩

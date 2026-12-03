@@ -107,7 +107,9 @@ block, which Lin allows for any live block.
 affected.
 - A call that needs more than six argument words, counting its parameters and the hidden result
   pointer of a result larger than two words, is refused, as the lowering never passes arguments on the stack.
-- A reference to a pair of elements is refused when it is used other than through its fields.
+- A borrow of two places, the Core term `Exp.borrowMut2` (Millipede/Core/Exp.lean), is refused by
+  `Exp.memOk` unless its place is two elements `p[i], p[j]` of a contiguous array or a view, because
+  the lowering takes the two addresses from that place's address code.
 - A `&mut` borrow body or reference callee is refused when it does not hand back its references
   in place, which only Core terms written by hand can do.
 - A `&mut` argument through a `Slots` cell is refused when the cell is not reached by certified

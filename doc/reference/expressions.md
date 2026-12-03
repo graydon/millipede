@@ -15,7 +15,7 @@ Millipede gives them their meaning and accepts only the forms described here.
 | `#v[a, b]`, `Vector.replicate n a`, `Slots.empty n` | array and `Slots` values |
 | `&p`, `&mut p` | a shared or exclusive reference |
 | `a[lo...<hi]` | a slice |
-| `&mut (a[i], a[j])`, `a.pair i j` | two elements borrowed together |
+| `let (x, y) := &mut (a[i], a[j])` | two elements borrowed together |
 | `a + b`, `a - b`, `a * b` | arithmetic with an obligation |
 | `a +% b`, `a -% b`, `a *% b` | wrapping arithmetic |
 | `a +? b`, `a -? b`, `a *? b` | checked arithmetic |
@@ -189,19 +189,28 @@ mp def sumText : UInt64 := sumS (&tText) +% sumS (&tText[1...<3])
 An exclusive reference `&mut` needs a place, since a change made through it to a temporary would
 be lost.
 
-## Pairs of elements
+## Two elements at once
 
-Two elements of one array can be borrowed together with `&mut (a[i], a[j])`, which carries the
-obligation `i ≠ j`. The callee receives a reference to a pair and uses its fields `fst` and
-`snd`. `a.pair i j` is the same pair of places.
+`let (x, y) := &mut (a[i], a[j])` borrows two elements of one array or slice until the end of the
+block and binds a reference to each, with the obligation that both indices are in range and
+differ. The references are used like any `&mut`, and a callee receives each of them as an
+ordinary reference parameter. The obligation may come from `requires` or from a test before the
+borrow, as in the following function, taken from a test:
 
 ```lean
-mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
-    requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
+mp def addInto (a0 : Arr UInt64 8) (i j : UInt64) requires i < 8 ∧ j < 8 : Arr UInt64 8 := do
   let mut a := a0
-  let _ := swapPair (&mut (a[i], a[j]))
+  if i != j then
+    let _ := (do
+      let (x, y) := &mut (a[i.toUsize], a[j.toUsize])
+      x := x +% y
+      ())
   a
 ```
+
+The shared form `let (x, y) := &(a[i], a[j])` is two shared borrows, one inside the other, so it
+needs no obligation that the indices differ. Two elements cannot be borrowed as one reference to a
+pair, and they cannot be passed to a call without first binding them this way.
 
 ## Arithmetic
 

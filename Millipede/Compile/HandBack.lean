@@ -815,6 +815,12 @@ theorem Exp.hbv_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [
     simp only [Exp.denote]
     rw [← p.set_occsLen env, ← Env.occsLen_cons _ (p.set env _)]
     exact ihk _ _ h.2 _ _ (p.keeps_full h.1 env hF _)
+  | borrowMut2 p _ _ _ ihk =>
+    intro i xs h env w hF
+    simp only [Exp.HBv, Bool.and_eq_true] at h
+    simp only [Exp.denote]
+    rw [← p.set_occsLen env, ← Env.occsLen_cons _ (p.set env _)]
+    exact ihk _ _ h.2 _ _ (p.keeps_full h.1 env hF _)
   | callRefB name req body args k ihb ihk =>
     exact Exp.hbvSound_callRef oracle len name req body args k ihb ihk
   | extMut _ args _ ihk =>
@@ -1093,6 +1099,13 @@ theorem Exp.hbx_exact (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [
     simp only [Exp.denote]
     rw [← Env.occsLen_cons _ env, ← Env.occsAt_cons_succ _ env]; exact ihk _ _ h _ _ hs.2.2
   | borrowMut p _ _ _ ihk =>
+    intro i xs h env w hs
+    simp only [Exp.HBx, Bool.and_eq_true] at h
+    simp only [Exp.denote]
+    rw [← p.set_occsLen env, ← Env.occsLen_cons _ (p.set env _), ← p.keeps_exact h.1 env hs.1,
+      ← Env.occsAt_cons_succ _ (p.set env _)]
+    exact ihk _ _ h.2 _ _ hs.2.2
+  | borrowMut2 p _ _ _ ihk =>
     intro i xs h env w hs
     simp only [Exp.HBx, Bool.and_eq_true] at h
     simp only [Exp.denote]

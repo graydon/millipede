@@ -263,6 +263,14 @@ theorem Flows.steps {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracl
       .cons (hp.agree he) he
     exact ((ih₁ .split he' hw).and (hb.sound horacle he' hw)).bind fun ⟨hs, hr, hw'⟩ =>
       (ih₂ m.up (.cons hr.1 (hpw.agree he hr.2)) hw').mono fun h => by omega
+  | @borrowMut2 _ _ _ _ _ _ _ p _ _ _ _ _ _ _ _ hp hle hb hpw _ ih₁ ih₂ =>
+    intro m e₁ e₂ w₁ w₂ he hw
+    simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world]
+    have hc := hle.agree (hp.agree he)
+    have he' : EnvAgree o (.cons _ (.cons _ _)) (.cons (p.get e₁).2 (.cons (p.get e₁).1 e₁))
+        (.cons (p.get e₂).2 (.cons (p.get e₂).1 e₂)) := .cons hc.2 (.cons hc.1 he)
+    exact ((ih₁ .split he' hw).and (hb.sound horacle he' hw)).bind fun ⟨hs, hr, hw'⟩ =>
+      (ih₂ m.up (.cons hr.1 (hpw.agree he hr.2)) hw').mono fun h => by omega
   | @callRefB _ _ os _ _ _ _ _ _ _ _ _ _ _ _ _ _ hn ha hb hwb _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world, find_none hn,

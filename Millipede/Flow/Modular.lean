@@ -90,6 +90,7 @@ theorem Flows.mono (hcap : capLe cap' cap = true) {varTypes : List Ty} {t : Ty} 
   | take hr hi hw _ ih => exact fun hp => .take hr hi hw (ih hp)
   | borrowShr hr _ _ ih₁ ih₂ => exact fun hp => .borrowShr hr (ih₁ hp) (ih₂ hp)
   | borrowMut hr _ hw _ ih₁ ih₂ => exact fun hp => .borrowMut hr (ih₁ hp) hw (ih₂ hp)
+  | borrowMut2 hr hle _ hw _ ih₁ ih₂ => exact fun hp => .borrowMut2 hr hle (ih₁ hp) hw (ih₂ hp)
   | callRefB hl ha _ hw _ ih₁ ih₂ => exact fun hp => .callRefB hl ha (ih₁ hp) hw (ih₂ hp)
   | callRefE hl hb ha hs _ hw _ ih₁ ih₂ =>
     exact fun hp => .callRefE hl (Lat.le_trans _ _ _ hp hb) ha hs (ih₁ hp) hw (ih₂ hp)

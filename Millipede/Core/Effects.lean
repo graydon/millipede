@@ -50,6 +50,7 @@ def Exp.syms : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → L
   | _, _, .take (dflt := _) _ _ k => k.syms
   | _, _, .borrowShr _ body k => body.syms ++ k.syms
   | _, _, .borrowMut _ body k => body.syms ++ k.syms
+  | _, _, .borrowMut2 _ body k => body.syms ++ k.syms
   | _, _, .callRefB _ _ body _ k => body.syms ++ k.syms
   | _, _, .callRef _ _ k => k.syms
   | _, _, .guard _ => []
@@ -158,6 +159,8 @@ theorem Exp.denote_syms (oracle : Oracle) (hS : calleeSems.Silent) {varTypes : L
     exact (l (ih₁ _ _) (by simp_all [Exp.syms])).trans (l (ih₂ _ _) (by simp_all [Exp.syms]))
   case borrowMut ih₁ ih₂ =>
     exact (l (ih₁ _ _) (by simp_all [Exp.syms])).trans (l (ih₂ _ _) (by simp_all [Exp.syms]))
+  case borrowMut2 ih₁ ih₂ =>
+    exact (l (ih₁ _ _) (by simp_all [Exp.syms])).trans (l (ih₂ _ _) (by simp_all [Exp.syms]))
   case callRefB ih₁ ih₂ =>
     exact (l (ih₁ _ _) (by simp_all [Exp.syms])).trans (l (ih₂ _ _) (by simp_all [Exp.syms]))
   all_goals exact World.Adds.refl _ _
@@ -222,6 +225,7 @@ def Exp.isPure : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t →
   | _, _, .take (dflt := _) _ _ k => k.isPure
   | _, _, .borrowShr _ body k => body.isPure && k.isPure
   | _, _, .borrowMut _ body k => body.isPure && k.isPure
+  | _, _, .borrowMut2 _ body k => body.isPure && k.isPure
   | _, _, .callRefB _ _ body _ k => body.isPure && k.isPure
   | _, _, .callRef _ _ _ => false
   | _, _, .guard _ => true

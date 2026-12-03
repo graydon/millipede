@@ -409,7 +409,7 @@ def cmdRaStats (ks : String) : IO UInt32 := do
 def cmdRefuse : IO UInt32 := do
   -- each construct outside the pipeline's fragment must be refused with an error
   let mut bad := false
-  for f in refusedFuncs ++ refusedPtrFuncs ++ refusedSliceFuncs ++ refusedInPlaceFuncs ++ refusedAbiFuncs do
+  for f in refusedPtrFuncs ++ refusedSliceFuncs ++ refusedInPlaceFuncs ++ refusedAbiFuncs do
     match ← compileEnv f.program (targetOf (← envTargetName)) with
     | .error e =>
       -- a refusal of the pipeline naming the construct, not some other failure

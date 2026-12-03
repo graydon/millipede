@@ -1312,6 +1312,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     let (rk, hk) ← expr pc (← Λ.cons u rb "a borrow's result") k
     done v rk ``Flows.borrowShr #[hp, hb, hk]
   | ``Exp.borrowMut => exprBorrowMut pc Λ e
+  | ``Exp.borrowMut2 => exprBorrowMut2 pc Λ e
   | ``Exp.callRefB => exprCallRefB pc Λ e
   | ``Exp.guard =>
     let g ← whnf xs[2]!
@@ -1501,6 +1502,28 @@ partial def exprBorrowMut (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := 
   let (Λ', hw) ← pwrite Λ t p rt
   let (rk, hk) ← expr pc (← Λ'.cons u ru "a borrow's result") k
   done v rk ``Flows.borrowMut #[hp, hb', hw, hk]
+
+/-- A mutable borrow of two places. Each reference starts at the label of its component of the
+place, and the place takes the labels of the two final values afterwards. -/
+partial def exprBorrowMut2 (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
+  let xs := e.getAppArgs
+  let done := nodeDone pc Λ e
+  let (t, u, v, p, body, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!)
+  let tt := mkApp2 (mkConst ``Ty.pair) t t
+  -- the place's label, split into the labels of its two components
+  let (rp, hp) ← pread Λ tt p
+  let rp' ← splitPair t t rp
+  let .pair _ _ r₁ r₂ := rp' | throwError "internal error: borrow of two places"
+  let Λb ← (← Λ.cons t r₁ "a borrow").cons t r₂ "a borrow"
+  -- the body's result and the hand-back pair
+  let (rb, hb) ← expr pc Λb body
+  let pt := mkApp2 (mkConst ``Ty.pair) u tt
+  let rb' ← splitPair u tt rb
+  let .pair _ _ ru rt := rb' | throwError "internal error: borrow of two places"
+  let hb' ← subFlows Λb pt pc body rb rb' hb
+  let (Λ', hw) ← pwrite Λ tt p rt
+  let (rk, hk) ← expr pc (← Λ'.cons u ru "a borrow's result") k
+  done v rk ``Flows.borrowMut2 #[hp, ← leProof tt rp rp', hb', hw, hk]
 
 /-- A call with reference arguments. It is as `callB`, and the hand-back values of the references get the callee's result labels. -/
 partial def exprCallRefB (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
@@ -2144,7 +2167,7 @@ statement around it, `near`. -/
 partial def findRef (t : Expr) (near : Syntax) (a : AExp) (e : Expr) : Option Syntax :=
   let own : Option Syntax := match a with
     | .let_ _ r _ _ _ | .ite r _ _ _ | .match_ r .. | .extMut r .. | .read r .. | .assign r ..
-    | .case r .. | .put r .. | .take r .. | .borrow r .. | .callRef r .. | .guard r _
+    | .case r .. | .put r .. | .take r .. | .borrow r .. | .borrow2 r .. | .callRef r .. | .guard r _
     | .loop r .. => some r
     | _ => none
   -- an operation, call or extern without a position of its own takes that of its first argument
@@ -2172,6 +2195,7 @@ partial def findRef (t : Expr) (near : Syntax) (a : AExp) (e : Expr) : Option Sy
   | .case _ _ _ _ _ _ _ _ eP _ eQ => sub [(eP, 7), (eQ, 8)]
   | .put _ _ _ _ k | .take _ _ _ _ _ _ k => sub [(k, 7)]
   | .borrow _ _ _ _ _ _ body _ _ k => sub [(body, 5), (k, 6)]
+  | .borrow2 _ _ _ _ _ _ _ body _ _ k => sub [(body, 6), (k, 7)]
   | .callRef _ _ _ _ k => sub [(k, 9)]
   | .loop _ _ _ _ _ _ _ c b _ k => sub [(c, 7), (b, 8), (k, 9)]
   | _ => none

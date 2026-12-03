@@ -155,7 +155,7 @@ theorem vunview_repr {T : Ty} {N lo len : Nat} (arr : Vector T.carrier N) (s : S
 
 /-- The extent of a view of `len` elements. -/
 theorem sz_view {A : Nat} {T : Ty} {N len : Nat} (hle : len ≤ N) :
-    (SI.mk A none (some (len * T.size)) none).sz (Ty.slots T N) = len * T.size := by
+    (SI.mk A none (some (len * T.size))).sz (Ty.slots T N) = len * T.size := by
   show min (len * T.size) (N * T.size) = len * T.size
   exact Nat.min_eq_left (Nat.mul_le_mul_right _ hle)
 
@@ -163,12 +163,11 @@ theorem sz_view {A : Nat} {T : Ty} {N len : Nat} (hle : len ≤ N) :
 variable whose path does not overlap the slice's. Here `s` is the variable's run-time knowledge, the
 array's bytes are consecutive from `a`, and the hole is the viewed elements. -/
 theorem holeOK_range {varTypes : List Ty} {T : Ty} {N : Nat} (q : Place varTypes (.arr T N)) (env : Env varTypes)
-    (s : SI) (a lo len : Nat) (hc : q.contig = true) (hL : q.Lawful) (hok : q.ok env)
-    (hs : s.Ok q.rootTy) (hp : ∀ k, k < (Ty.arr T N).size → a + k = s.at (q.off env + k))
+    (s : SI) (a lo len : Nat) (hc : q.contig = true) (hL : q.Lawful) (hok : q.ok env) (hp : ∀ k, k < (Ty.arr T N).size → a + k = s.at (q.off env + k))
     (hfit : lo + len ≤ N) :
     HoleOK s q.rootTy ⟨a + lo * T.size, len * T.size, q.path ++ [.dyn]⟩ := by
   intro varTypes' t' q' env' hT hc' hL' hok' hov k hk hin
-  have := holeOK_of_place q env s a hc hL hok hs hp q' env' hT hc' hL' hok'
+  have := holeOK_of_place q env s a hc hL hok hp q' env' hT hc' hL' hok'
     (Sel.overlap_append_dyn _ _ hov) k hk
   have hb : (lo + len) * T.size ≤ N * T.size := Nat.mul_le_mul_right _ hfit
   have hsz : (Ty.arr T N).size = N * T.size := rfl

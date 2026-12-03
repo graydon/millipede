@@ -429,6 +429,7 @@ def _root_.Millipede.Exp.nuwCount : {varTypes : List Ty} → {t : Ty} → Exp []
   | _, _, .take (dflt := _) _ _ k => k.nuwCount
   | _, _, .borrowShr _ body k => body.nuwCount + k.nuwCount
   | _, _, .borrowMut _ body k => body.nuwCount + k.nuwCount
+  | _, _, .borrowMut2 _ body k => body.nuwCount + k.nuwCount
   | _, _, .callRefB _ _ _ _ k => k.nuwCount
   | _, _, .loop _ _ _ c body k => c.nuwCount + body.nuwCount + k.nuwCount
   | _, _, _ => 0
@@ -513,6 +514,11 @@ def _root_.Millipede.Exp.anR (deep : Bool) : {varTypes : List Ty} → {t : Ty} �
     let rk := k.anR deep ((A.kill [p.root]).push {})
     (⟨Place.okA A p && rb.1.ok && rk.1.unshift.ok, rk.1.unshift.v.forget [p.root], []⟩,
       (.borrowMut p rb.2.1 rk.2.1, rb.2.2 ++ rk.2.2))
+  | _, _, .borrowMut2 p body k, A =>
+    let rb := body.anR deep ((A.push {}).push {})
+    let rk := k.anR deep ((A.kill [p.root]).push {})
+    (⟨Place.okA A p && rb.1.ok && rk.1.unshift.ok, rk.1.unshift.v.forget [p.root], []⟩,
+      (.borrowMut2 p rb.2.1 rk.2.1, rb.2.2 ++ rk.2.2))
   -- Not certified, since the obligation is the callee's `requires`. The continuation is still
   -- analysed.
   | _, _, .callRefB name req body args k, A =>
@@ -576,6 +582,7 @@ def _root_.Millipede.Exp.LoopsOk (deep : Bool) : {varTypes : List Ty} → {t : T
   | _, _, .case _ _ eP eQ => eP.LoopsOk deep ∧ eQ.LoopsOk deep
   | _, _, .borrowShr _ body k => body.LoopsOk deep ∧ k.LoopsOk deep
   | _, _, .borrowMut _ body k => body.LoopsOk deep ∧ k.LoopsOk deep
+  | _, _, .borrowMut2 _ body k => body.LoopsOk deep ∧ k.LoopsOk deep
   | _, _, .put _ _ _ k => k.LoopsOk deep
   | _, _, .take (dflt := _) _ _ k => k.LoopsOk deep
   | _, _, .callRefB _ _ _ _ k => k.LoopsOk deep

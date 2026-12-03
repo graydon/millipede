@@ -54,6 +54,9 @@ def Exp.costT (costModel : CostModel) (T : FnTable) : {varTypes : List Ty} → {
   | _, _, hb, .borrowMut p body k =>
     FM.bind2 (fun x y => costModel.ref + p.depth * costModel.place + x + y) (Exp.costT costModel T .split body)
       (Exp.costT costModel T hb.up k)
+  | _, _, hb, .borrowMut2 p body k =>
+    FM.bind2 (fun x y => costModel.ref + p.depth * costModel.place + x + y) (Exp.costT costModel T .split body)
+      (Exp.costT costModel T hb.up k)
   | _, _, hb, .callRefB (os := os) name _ body args k =>
     FM.bind2 (fun x y => costModel.call + args.cost costModel + x + y)
       (FM.callee T name ⟨name, Hb.of !os.isEmpty⟩ (Exp.costT costModel T (Hb.of !os.isEmpty) body))
@@ -89,7 +92,7 @@ theorem Exp.costT_spec (costModel : CostModel) (T : FnTable) (hT : T.Coh) {varTy
     simp only [Exp.costT, Exp.cost]
     exact FM.bind3_spec _ (ihc _ h.1) (ihb _ h.2.1) (ihk _ h.2.2)
   | let_ _ _ ih₁ ih₂ | ite _ _ _ ih₁ ih₂ | match_ _ _ _ ih₁ ih₂ | case _ _ _ _ ih₁ ih₂
-  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ =>
+  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ | borrowMut2 _ _ _ ih₁ ih₂ =>
     intro hb h
     simp only [Exp.costT, Exp.cost]
     exact FM.bind2_spec _ (ih₁ _ h.1) (ih₂ _ h.2)
@@ -115,6 +118,7 @@ def Exp.stackBytesT (frameModel : FrameModel) (T : FnTable) : {varTypes : List T
   | _, _, .take (dflt := _) _ _ k => FM.map id (Exp.stackBytesT frameModel T k)
   | _, _, .borrowShr _ body k => FM.bind2 max (Exp.stackBytesT frameModel T body) (Exp.stackBytesT frameModel T k)
   | _, _, .borrowMut _ body k => FM.bind2 max (Exp.stackBytesT frameModel T body) (Exp.stackBytesT frameModel T k)
+  | _, _, .borrowMut2 _ body k => FM.bind2 max (Exp.stackBytesT frameModel T body) (Exp.stackBytesT frameModel T k)
   | _, _, .callRefB name _ body _ k =>
     FM.bind2 (fun x y => max (frameModel.frame (frameWords (calleeWords body)) + x) y)
       (FM.callee T name name (Exp.stackBytesT frameModel T body)) (Exp.stackBytesT frameModel T k)
@@ -156,6 +160,7 @@ def Exp.ownStackBytesT (frameModel : FrameModel) (T : FnTable) : {varTypes : Lis
   | _, _, .take (dflt := _) _ _ k => FM.map id (Exp.ownStackBytesT frameModel T k)
   | _, _, .borrowShr _ body k => FM.bind2 max (Exp.ownStackBytesT frameModel T body) (Exp.ownStackBytesT frameModel T k)
   | _, _, .borrowMut _ body k => FM.bind2 max (Exp.ownStackBytesT frameModel T body) (Exp.ownStackBytesT frameModel T k)
+  | _, _, .borrowMut2 _ body k => FM.bind2 max (Exp.ownStackBytesT frameModel T body) (Exp.ownStackBytesT frameModel T k)
   | _, _, .callRefB (r := r) name _ body args k =>
     FM.bind2 (fun x y => max (frameModel.frame (frameWords (calleeWords body)) +
         8 * ((args.ptrBytes + 8 + r.size + body.ownData + 7) / 8) + x) y)

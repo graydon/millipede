@@ -228,17 +228,9 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
     return (bs ++ bi, p, e)
   | `($_[$_]!) =>
     throwErrorAt stx "`a[i]` carries the obligation that the index is in range; write it without `!`"
-  | `($f:ident $i $j) =>
-    if f.getId.components.getLast? == some `pair then
-      let (p, t) ← placeOfIdent ctx (mkIdentFrom f (f.getId.components.dropLast.foldl (· ++ ·) .anonymous))
-      let e ← match t with
-        | .arr e _ | .slice e _ => pure e
-        | _ => throwErrorAt f "`pair` needs an array or a slice, but this has type {t}"
-      let (b, as) ← elabAtoms ctx [i, j] [some .usize, some .usize]
-      return (b, .pair2 p as[0]!.1 as[1]!.1 stx, .pair e e)
-    throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo...<hi]` or `a.pair i j`"
   | `(($x, $y)) =>
-    -- The pair borrow `(a[i], a[j])`, or `a.pair i j`, takes two elements of one array together.
+    -- Two elements of one array, `(a[i], a[j])`, which only `let (x, y) := &mut (a[i], a[j])`
+    -- borrows together.
     let elemOf (z : Syntax) : M (Syntax × Syntax) := match z with
       | `($b[$k]) => pure (b, k)
       | _ => throwErrorAt z "a pair of places `(a[i], a[j])` needs two elements of one array"
@@ -280,6 +272,9 @@ partial def elabRefArg (ctx : Ctx) (a : Syntax) (excl toSlice : Bool) :
       let (b, ctx', x) ← bindTemp ctx a
       let (b', p, t) ← elabPlace ctx' x
       pure (b ++ b', p, t)
+  if let .pair2 .. := p then
+    throwErrorAt a "two elements of one array are passed as two references: bind them with \
+      `let (x, y) := {if excl then "&mut" else "&"} {a.prettyPrint}` and pass each"
   match toSlice, t with
   | true, .arr e n =>
     -- The seeded bug `whole-short` leaves out the last element.
@@ -319,7 +314,7 @@ old slice spelling `a[lo:hi]` gets a message naming the new one. -/
 partial def elabPlaceRange (stx : Syntax) : M (Binds × SPlace × STy) := do
   if stx.getKind == `Array.«term__[_:_]» then
     throwErrorAt stx "the slice `a[lo:hi]` is written `a[lo...<hi]`"
-  else throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo...<hi]` or `a.pair i j`"
+  else throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]` or `a[lo...<hi]`"
 
 /-- The slice `a[lo...<hi]` of the elements of `a` from `lo` up to, but not including, `hi`. -/
 partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace × STy) := do
@@ -612,6 +607,7 @@ partial def elabE (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp × ST
   | `($x:ident) => elabIdent ctx stx x exp?
   | `(let $x:ident := $v; $b) => elabLet ctx x none v (elabE · b exp?) .own
   | `(let $x:ident : $ty := $v; $b) => elabLet ctx x (some ty) v (elabE · b exp?) .own
+  | `(let ($x:ident, $y:ident) := $v; $b) => elabLet2 ctx x y v (elabE · b exp?)
   | `(let _ := $v; $b) =>
     let x ← fresh
     elabLet ctx (mkIdentFrom v x) none v (elabE · b exp?) .own
@@ -1017,11 +1013,45 @@ partial def elabLet (ctx : Ctx) (x : TSyntax `ident) (ty? : Option Syntax) (v : 
   let (ba, bt) ← body (mkLocal x.getId x' vt kind :: ctx)
   return (splice va x' vt ba, bt)
 
+/-- `let (x, y) := &mut (a[i], a[j]); b`, which binds two references to two elements of one
+array or slice for the rest of the block `b`, with the obligation that the indices differ, or
+`let (x, y) := &(a[i], a[j]); b`, which is two nested shared borrows and needs no such obligation.
+The body of the mutable form hands back its result with the final `x` and `y`. -/
+partial def elabLet2 (ctx : Ctx) (x y : TSyntax `ident) (v : Syntax)
+    (k : Ctx → M (AExp × STy)) : M (AExp × STy) := do
+  checkShadow ctx x.getId x
+  checkShadow ctx y.getId y
+  if x.getId == y.getId then throwErrorAt y "`{y.getId}` is bound twice"
+  let v := unparen v
+  unless v.getKind == ``mpRefMut || v.getKind == ``mpRefShr do
+    throwErrorAt v "`let (x, y) := …` in `mp def` binds two references, \
+      `&mut (a[i], a[j])` or `&(a[i], a[j])`"
+  let pStx := unparen v[1]
+  unless v.getKind == ``mpRefMut do
+    let `(($a, $b)) := pStx | throwErrorAt pStx "expected two places `(p, q)`"
+    return ← elabBorrow ctx x false v a fun ctx' => elabBorrow ctx' y false v b k
+  let (bs, p, pt) ← elabPlace ctx pStx
+  let .pair2 .. := p | throwErrorAt pStx "`let (x, y) := &mut …` borrows two elements of one \
+    array or slice, `(a[i], a[j])`"
+  let .pair t _ := pt | throwError "internal error: borrow of two places at {pt}"
+  requireMutable ctx p "borrow mutably"
+  let x' ← bindName ctx x.getId
+  let y' ← bindName ctx y.getId
+  -- `y` is innermost, as `Exp.borrowMut2` binds it at index 0
+  let ctx' := mkLocal y.getId y' t .mut :: mkLocal x.getId x' t .mut :: ctx
+  let (ba, u) ← k ctx'
+  let body ← mapTail ba u fun a => pure (mkPair2E u t a (.var x' .missing) (.var y' .missing))
+  let z ← fresh
+  return (wrap bs (.borrow2 v p t x' x y' y body u z (.atom (.var z .missing))), u)
+
 /-- `let r := &mut p; b` or `let r := &p; b`, where the borrow lasts for `b`, the rest of the
 block. -/
 partial def elabBorrow (ctx : Ctx) (r : TSyntax `ident) (excl : Bool) (ref pStx : Syntax)
     (k : Ctx → M (AExp × STy)) : M (AExp × STy) := do
   let (bs, p, t) ← elabPlace ctx pStx
+  if let .pair2 .. := p then
+    throwErrorAt pStx "two elements are borrowed as two references, \
+      `let ({r.getId}₁, {r.getId}₂) := {if excl then "&mut" else "&"} {pStx.prettyPrint}`"
   if excl then requireMutable ctx p "borrow mutably"
   let r' ← bindName ctx r.getId
   let ctx' := { mkLocal r.getId r' t (if excl then .mut else .shr) with len? := placeLen? ctx p }
@@ -1731,6 +1761,12 @@ partial def elabSeqLet (p : SeqPos) : M (AExp × STy) := do
   let exp? := p.exp?
   let iterEnd := p.iterEnd
   let d := it[3][0]
+  if d.getKind == ``Lean.Parser.Term.letPatDecl then
+    if let `(($x:ident, $y:ident)) := d[0] then
+      unless it[1].isNone do throwErrorAt it "`let mut (x, y)` is not supported; references are \
+        written through without `mut`"
+      unless d[2].getNumArgs == 0 do throwErrorAt d[2] "a borrow takes no type ascription"
+      return ← elabLet2 ctx x y d[4] (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd)
   unless d.getKind == ``Lean.Parser.Term.letIdDecl && d[1].getNumArgs == 0 do
     throwErrorAt d "`let` in `mp def` binds one name: `let x := e` or `let x : T := e`"
   let ty? := if d[2].getNumArgs == 0 then none else some d[2][0][1]

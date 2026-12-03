@@ -186,16 +186,19 @@ def path : {t : Ty} → Place varTypes t → List Sel
   | _, .rangeS _ _ _ => [.dyn]
   | _, .pair2S (dflt := _) _ _ _ => [.dyn]
 
-/-- Reads the index atoms of a place. -/
-def useIdx : {t : Ty} → List BS → Place varTypes t → Option (List BS)
+/-- Reads the index atoms of a place. The pair `p[i], p[j]` is refused unless `pair` is set, which
+only the place of a two-place borrow does, so it is refused under any selector and everywhere
+else. -/
+def useIdx (pair : Bool) : {t : Ty} → List BS → Place varTypes t → Option (List BS)
   | _, st, .var _ => some st
-  | _, st, .field p _ => p.useIdx st
-  | _, st, .index (dflt := _) p i => do let st ← p.useIdx st; i.use st
-  | _, st, .slot (dflt := _) p i => do let st ← p.useIdx st; i.use st
-  | _, st, .range p lo len => do let st ← p.useIdx st; let st ← lo.use st; len.use st
-  | _, st, .pair2 (dflt := _) p i j => do let st ← p.useIdx st; let st ← i.use st; j.use st
+  | _, st, .field p _ => p.useIdx false st
+  | _, st, .index (dflt := _) p i => do let st ← p.useIdx false st; i.use st
+  | _, st, .slot (dflt := _) p i => do let st ← p.useIdx false st; i.use st
+  | _, st, .range p lo len => do let st ← p.useIdx false st; let st ← lo.use st; len.use st
+  | _, st, .pair2 (dflt := _) p i j =>
+    if pair then do let st ← p.useIdx false st; let st ← i.use st; j.use st else none
   | _, st, .rangeS _ lo len => do let st ← lo.use st; len.use st
-  | _, st, .pair2S (dflt := _) _ i j => do let st ← i.use st; j.use st
+  | _, st, .pair2S (dflt := _) _ i j => if pair then do let st ← i.use st; j.use st else none
 
 /-- A view place, which is a slice or a view binder itself. Borrowing one or passing it by
 reference makes a view binder, and it is never assigned whole, `put` into or `take`n from. -/
@@ -205,9 +208,11 @@ def wholeView : {t : Ty} → List BS → Place varTypes t → Bool
   | _, _, .rangeS _ _ _ => true
   | _, _, _ => false
 
-/-- Accesses a place by reading its index atoms and then accessing its root along its path. -/
-def access {t : Ty} (st : List BS) (p : Place varTypes t) (a : Acc) : Option (List BS) := do
-  let st ← p.useIdx st
+/-- Accesses a place by reading its index atoms and then accessing its root along its path. The
+pair `p[i], p[j]` is accepted only when `pair` is set. -/
+def access {t : Ty} (st : List BS) (p : Place varTypes t) (a : Acc) (pair : Bool := false) :
+    Option (List BS) := do
+  let st ← p.useIdx pair st
   ctxAccess st p.root p.path a
 
 end Place
@@ -345,6 +350,14 @@ def Exp.check : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → 
     let st₀ ← p.access st .write
     let sb ← body.check ({ BS.fresh .mut t.linear with view := p.wholeView st } ::
       enterBlock (addLoan st₀ p.root ⟨true, p.path⟩))
+    let sb ← popDone sb
+    let sk ← k.check (BS.fresh .own u.linear :: exitBlock st₀ sb)
+    popDone sk
+  | _, _, .borrowMut2 (t := t) (u := u) p body k, st => do
+    let st₀ ← p.access st .write true
+    let sb ← body.check (BS.fresh .mut t.linear :: BS.fresh .mut t.linear ::
+      enterBlock (addLoan st₀ p.root ⟨true, p.path⟩))
+    let sb ← popDone sb
     let sb ← popDone sb
     let sk ← k.check (BS.fresh .own u.linear :: exitBlock st₀ sb)
     popDone sk

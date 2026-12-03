@@ -138,24 +138,24 @@ mp def addBool (b : Bool) : UInt64 := b +% 1
 
 /-! ## Pairs of slice cells and size expressions -/
 
-mp def swapP (r : &mut (UInt64 × UInt64)) : Unit := do
-  let t := r.fst
-  r.fst := r.snd
-  r.snd := t
+mp def swapP (x y : &mut UInt64) : Unit := do
+  let t := x
+  x := y
+  y := t
   ()
 
-/-- The pair of two cells of a slice, passed to a callee. -/
+/-- Two cells of a slice, borrowed together and passed to a callee. -/
 mp def pairSlice (s : &mut [UInt64; 8]) : Unit :=
-  if 1 < s.len then swapP (&mut (s[0], s[1])) else ()
+  if 1 < s.len then (let (x, y) := &mut (s[0], s[1]); swapP (&mut x) (&mut y)) else ()
 
-/-- Insertion sort over a slice, swapping through the pair of two of its cells. -/
+/-- Insertion sort over a slice, swapping through references to two of its cells. -/
 mp def isort (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len do
     let mut j := i
     for k in 0...<8 do
       if j ≤ 0 then break
       if j < s.len && s[j - 1] > s[j] then
-        let _ := swapP (&mut (s[j - 1], s[j]))
+        let _ := (let (x, y) := &mut (s[j - 1], s[j]); swapP (&mut x) (&mut y))
         j := j - 1
       else j := 0
 
@@ -163,7 +163,8 @@ mp def isort (s : &mut [UInt64; 8]) : Unit := do
 whose run-time condition is `i < s.len / 2`. -/
 mp def rev (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len / 2 do
-    swapP (&mut (s[i], s[s.len - 1 - i]))
+    let (x, y) := &mut (s[i], s[s.len - 1 - i])
+    swapP (&mut x) (&mut y)
 
 /-- A size parameter as a loop bound. -/
 def half : Nat := 4
@@ -244,9 +245,9 @@ mp def sortRun (x : UInt64) (n : UInt64) requires n ≤ 8 : UInt64 := do
 example : pairSlice.exp.memOk = true := by decide
 example : isort.exp.memOk = true := by decide
 example : rev.exp.memOk = true := by decide
+example : sortRun.exp.memOk = true := by decide
 example : sumToksS.exp.memOk = true := by decide
 example : sumToks2.exp.memOk = true := by decide
-example : sortRun.exp.memOk = true := by decide
 example : cnts.exp.memOk = true := by decide
 
 end Millipede.Tests.Bytes

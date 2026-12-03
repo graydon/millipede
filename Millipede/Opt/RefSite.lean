@@ -246,6 +246,7 @@ def _root_.Millipede.Exp.retail {r m : Ty} :
   | _, _, .take (dflt := _) p i k, h => (k.retail h).map (.take p i)
   | _, _, .borrowShr p b k, h => (k.retail h).map (.borrowShr p b)
   | _, _, .borrowMut p b k, h => (k.retail h).map (.borrowMut p b)
+  | _, _, .borrowMut2 p b k, h => (k.retail h).map (.borrowMut2 p b)
   | _, _, .callRefB n req b args k, h => (k.retail h).map (.callRefB n req b args)
   | _, _, .loop n cs init c b k, h => (k.retail h).map (.loop n cs init c b)
   | _, _, _, _ => none

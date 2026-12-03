@@ -158,6 +158,9 @@ theorem _root_.Millipede.Exp.restr_clr {varTypes : List Ty} {t : Ty} (e : Exp []
   case borrowMut ihb ihk =>
     exact ⟨hW _ hn.1.1 h.1, ihb (WLeX.cons id WLeX.noW) hn.1.2 ha.1 h.2.1,
       ihk (WLeX.cons id hW) hn.2 ha.2 h.2.2⟩
+  case borrowMut2 ihb ihk =>
+    exact ⟨hW _ hn.1.1 h.1, ihb (WLeX.cons id (WLeX.cons id WLeX.noW)) hn.1.2 ha.1 h.2.1,
+      ihk (WLeX.cons id hW) hn.2 ha.2 h.2.2⟩
   case callRefB ihb ihk =>
     exact ⟨RArgs.mutW_clr hW _ hn.1 h.1, h.2.1, ihk (WLeX.cons id hW) hn.2 ha h.2.2⟩
   case loop ihc ihb ihk =>
@@ -226,21 +229,22 @@ theorem _root_.Millipede.Args.use_flags {varTypes : List Ty} :
     rw [Args.use_flags _ _ as h₂, a.use_flags h₁]
 
 theorem _root_.Millipede.Place.useIdx_flags {varTypes : List Ty} {t : Ty} (p : Place varTypes t) :
-    ∀ {st st' : List BS}, p.useIdx st = some st' → wflags st' = wflags st := by
-  induction p <;> intro st st' h <;> useIdx_step at h
+    ∀ {b : Bool} {st st' : List BS}, p.useIdx b st = some st' → wflags st' = wflags st := by
+  induction p <;> intro b st st' h <;> cases b <;> useIdx_step at h
   all_goals first
     | grind [Atom.use_flags]
     | (obtain ⟨_, h1, h2⟩ := h; rw [Atom.use_flags _ h2, Atom.use_flags _ h1])
 
 theorem _root_.Millipede.Place.access_flags {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
-    {st st' : List BS} {a : Acc} (h : p.access st a = some st') : wflags st' = wflags st := by
+    {st st' : List BS} {a : Acc} {pair : Bool} (h : p.access st a pair = some st') :
+    wflags st' = wflags st := by
   simp only [Place.access, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
   rw [ctxAccess_flags h₂, p.useIdx_flags h₁]
 
 /-- A write access to a place succeeds only if its root is writable. -/
 theorem _root_.Millipede.Place.access_write {varTypes : List Ty} {t : Ty} (p : Place varTypes t)
-    {st st' : List BS} (h : p.access st .write = some st') :
+    {st st' : List BS} {pair : Bool} (h : p.access st .write pair = some st') :
     (wflags st).getD p.root false = true := by
   simp only [Place.access, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨s₁, h₁, h₂⟩ := h
@@ -368,6 +372,13 @@ theorem _root_.Millipede.Exp.restr_check {varTypes : List Ty} {t : Ty} (e : Exp 
       p.access_flags h₀ ▸ WLe.exitBlock s₀ sb'
     exact ⟨⟨p.access_write h₀, Exp.restr_mono _ (WLe.cons (fun _ => rfl) (WLe.of_enterBlock _ _))
       (ihb _ _ hb).1, Exp.restr_mono _ (WLe.fresh hS) (ihk _ _ hk).1⟩, (ihk _ _ hk).2.bind hS h₃⟩
+  case borrowMut2 p _ _ ihb ihk =>
+    obtain ⟨s₀, h₀, sb, hb, sb₁, -, sb', -, sk, hk, h₃⟩ := h
+    have hS : WLe (wflags (exitBlock s₀ sb')) (wflags st) :=
+      p.access_flags h₀ ▸ WLe.exitBlock s₀ sb'
+    exact ⟨⟨p.access_write h₀, Exp.restr_mono _ (WLe.cons (fun _ => rfl) (WLe.cons (fun _ => rfl)
+      (WLe.of_enterBlock _ _))) (ihb _ _ hb).1, Exp.restr_mono _ (WLe.fresh hS) (ihk _ _ hk).1⟩,
+      (ihk _ _ hk).2.bind hS h₃⟩
   case callRefB args _ ihb ihk =>
     obtain ⟨s₁, h₁, hb, sk, hk, h₃⟩ := h
     obtain ⟨sb, hsb⟩ := checkBody_some hb

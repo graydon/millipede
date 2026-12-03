@@ -209,7 +209,7 @@ is no recursion. A loop runs a static number of iterations, each of which first 
 and carries the variables bound outside it that its body writes.
 
 A place is a path into a variable, such as a field, an array element, a `Slots` cell, a slice or a
-pair of elements. A slice is a view of a run of array elements. It cannot be stored, and at the
+pair of two elements of one array. A slice is a view of a run of array elements. It cannot be stored, and at the
 machine it is an address and a length. Primitives mean what the machine does, so arithmetic wraps,
 `x / 0 = 0`, `x % 0 = x`, and a shift amount is taken modulo 64.
 
@@ -308,8 +308,8 @@ consumes nothing bound outside it.
 
 The second rule is borrowing by place. While `&mut p` is live, no place that overlaps `p` is used,
 and while `&p` is live, overlapping places may be read but not written. Distinct fields are
-disjoint. Two elements of an array overlap unless they are borrowed together as a pair, and then
-their distinct indices are an obligation.
+disjoint. Two elements of an array overlap unless they are borrowed together as two references,
+and then their distinct indices are an obligation.
 
 The third rule is the block rule. A block may write only its own variables, so inside the value of
 a `let`, a borrow body or a loop, the variables bound outside are read-only, except those a loop
@@ -587,9 +587,9 @@ everything outside the destination and the term's writable variables unchanged, 
 after `exit`. The proof is by induction on the term, with one lemma for each construct.
 
 A program made by `mp program` carries a table of its named functions, and the frontend checks,
-optimises and lowers each of them once. A reference parameter is passed as one address, or as two
-when it is a pair that the callee uses only through its fields, so the callee alone fixes how its
-parameters are passed and it is lowered once whatever places its callers pass.
+optimises and lowers each of them once. A reference parameter is passed as one address, so the
+callee alone fixes how its parameters are passed and it is lowered once whatever places its
+callers pass.
 
 `compile` refuses a few constructs rather than make a claim about them, each with a message that
 names it, and [open-claims.md](../open-claims.md) lists them.
