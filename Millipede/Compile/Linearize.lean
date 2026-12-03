@@ -95,7 +95,7 @@ def Stmt.callBytes (frameModel : FrameModel) : Stmt → Nat
   | .seq a b => max (Stmt.callBytes frameModel a) (Stmt.callBytes frameModel b)
   | .ite _ t e => max (Stmt.callBytes frameModel t) (Stmt.callBytes frameModel e)
   | .while pre _ body => max (Stmt.callBytes frameModel pre) (Stmt.callBytes frameModel body)
-  | .call _ fr _ body _ _ _ data => frameModel.frame fr + 8 * ((data + 7) / 8) + Stmt.callBytes frameModel body
+  | .call _ fr body _ _ _ data => frameModel.frame fr + 8 * ((data + 7) / 8) + Stmt.callBytes frameModel body
   | .ext _ _ _ _ c => cCallStack c
   | _ => 0
 

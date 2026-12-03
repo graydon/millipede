@@ -121,7 +121,7 @@ def CallKey.codeM (k : CallKey) (b : LM) : LM :=
 `st` unless an equal one is there. -/
 def addKeyM (k : CallKey) (data : Nat) (b : LM) (st : LSt) : Nat × LSt :=
   let rb := b st
-  let r := addFnT ⟨k.name, k.fr, data, rb.1, k.ret, k.words, data⟩ rb.2.t
+  let r := addFnT ⟨k.name, k.fr, rb.1, k.ret, k.words, data⟩ rb.2.t
   (r.1, { rb.2 with t := r.2 })
 
 /-- A call of the callee of key `k`, whose body lowers by `b` inside `k.codeM`, and whose block holds `own` bytes

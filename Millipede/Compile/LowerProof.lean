@@ -224,8 +224,6 @@ structure Callee where
   name : String
   /-- the callee's declared frame size in words -/
   frame : Nat
-  /-- the bytes from the callee's base pointer that it and its own callees use -/
-  mem : Nat
   /-- the callee's lowered body -/
   body : Stmt
   /-- the operands the callee returns, read in its final frame -/
@@ -256,7 +254,7 @@ structure CallHook where
 slot, when that statement is a call of a callee that `hooks` hooks. -/
 def hookAt (hooks : Callee → Option CallHook) (s : State) : Option (CallHook × List Operand × Nat) :=
   match s.cur with
-  | .call name fr mem body ret args d _ => (hooks ⟨name, fr, mem, body, ret⟩).map fun hk => (hk, args, d)
+  | .call name fr body ret args d _ => (hooks ⟨name, fr, body, ret⟩).map fun hk => (hk, args, d)
   | _ => none
 
 /-- The hooked call `hk` with argument operands `args` and destination `d` from state `s`, in one
@@ -320,7 +318,7 @@ def RunSetting.Unhooked (run : RunSetting) : Prop := ∀ c, run.callHook c = non
 state whose statement is not a call. -/
 def NoHook (run : RunSetting) (s : State) : Prop :=
   match s.cur with
-  | .call name fr mem body ret _ _ _ => run.callHook ⟨name, fr, mem, body, ret⟩ = none
+  | .call name fr body ret _ _ _ => run.callHook ⟨name, fr, body, ret⟩ = none
   | _ => True
 
 /-- `Blocks.Sep` held of the blocks at every state of the closed run from `s` up to step `n`. -/
@@ -332,8 +330,8 @@ runs its callee in one step and pushes no block, so this states of the call what
 run would have needed. -/
 def HookSep (hooks : Callee → Option CallHook) (s : State) : Prop :=
   match s.cur with
-  | .call name fr mem body ret _ _ data =>
-    s.world.halted = false → (hooks ⟨name, fr, mem, body, ret⟩).isSome → (s.blocks.push data).Sep
+  | .call name fr body ret _ _ data =>
+    s.world.halted = false → (hooks ⟨name, fr, body, ret⟩).isSome → (s.blocks.push data).Sep
   | _ => True
 
 /-- The guard of an open run at one state: the live blocks are apart, and so would be the blocks

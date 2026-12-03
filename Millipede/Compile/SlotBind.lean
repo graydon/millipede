@@ -748,7 +748,7 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
     .seq (.tick (.call (ctxWords ps + width r)))
       (.seq (argsPass body.wordParam args locs n 0)
       (if body.wordRet then
-        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.data
+        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed)
             (.seq (.block BP) (lowerMA body body.sbt (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q))
             (retSlots callee.firstFree r.slotN)
             (callOpsB false ps) (match tm with | .word k => k | _ => REXT) callee.data)
@@ -758,7 +758,7 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
       else
         .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
             (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d))))
-          (.seq (.call name (callee.firstFree + max 1 body.slotNeed) callee.data
+          (.seq (.call name (callee.firstFree + max 1 body.slotNeed)
             (.seq (.block BP) (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
               (lowerMA body body.sbt .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q)))
             [.slot RA] (callOpsB true ps) REXT callee.data)
@@ -903,20 +903,20 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
       (.seq (rargsPass body.wordParam args locs n)
       (if resPtr r then
         .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps))))
-          (.seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+          (.seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
               (.seq (.block BP) (sretBody (ops.length - FR - 1) (callee.paramBytes - 8)
                 callee.paramBytes r.size code))
               [.slot RA] ops REXT callee.data)
             (lowerMA k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
       else if refWordRet r then
-        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
             (.seq (.block BP) (.seq code
               (ldSlots (scalarWidth r.size) RX (.slot BP) callee.paramBytes r.slotN)))
             (retSlots RX r.slotN) ops REXT callee.data)
           (.seq (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN)
             (lowerMA k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
       else
-        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
             (.seq (.block BP) code) [] ops 0 callee.data)
           (lowerMA k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps, d⟩ (Loc.nw (.own (n + temps)) + sρ))))
   | _, _, .guard g, _, _, ⟨locs, _, d⟩, _ => .seq (.tick (.mem g.depth 0)) (guardCode g locs d)

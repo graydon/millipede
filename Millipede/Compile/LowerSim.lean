@@ -551,13 +551,13 @@ set may depend on the caller's block state, since the callee's base does. A call
 protected and in a live block survives the fill, because the pushed blocks are apart, and the
 callee's run, because it is protected and live in the callee too (`callee_prot` gives `hp`). The
 return pops back to the caller's live blocks, from which the continuation `c₂` runs. -/
-theorem MSimAt.call_step_sep {α β : Type} {name : String} {fr mem : Nat} {body : Stmt}
+theorem MSimAt.call_step_sep {α β : Type} {name : String} {fr : Nat} {body : Stmt}
     {ret : List Operand} {ops : List Operand} {dst data : Nat} {k : List Kont} {c₂ : Stmt}
     {f : Frame} {h : Heap} {w : World} {cl : Nat}
     {Q₁ : Blocks → α → Frame → Heap → Prop} {Q : β → Frame → Heap → Prop}
     {prot₁ : Blocks → Nat → Prop} {prot prot₂ pf₁ pf : Nat → Prop} {r₁ : Out α} {r₂ : Out β}
     (hw : w.halted = false)
-    (hnh : run.callHook ⟨name, fr, mem, .seq (.block BP) body, ret⟩ = none)
+    (hnh : run.callHook ⟨name, fr, .seq (.block BP) body, ret⟩ = none)
     (h₁ : ∀ bl' : Blocks, bl'.cur = bl.cur → bl'.saved = bl.saved → bl'.lent = bl.lent → (bl'.push data).Sep →
       MSimAt run (bl'.push data) ⟨body, .ret ret dst f :: .seq c₂ :: k,
         (Frame.ofList (ops.map (Operand.eval f))).set BP (bl'.push data).cur.base,
@@ -574,12 +574,12 @@ theorem MSimAt.call_step_sep {α β : Type} {name : String} {fr mem : Nat} {body
       r₁.world.halted = false →
       MSimAt run bl ⟨c₂, k, f.writes dst (ret.map (Operand.eval f₁)), m₁, r₁.world,
         cl + r₁.steps, Blocks.any⟩ k Q prot₂ r₂ pf) :
-    MSimAt run bl ⟨.seq (.call name fr mem (.seq (.block BP) body) ret ops dst data) c₂, k, f, h, w,
+    MSimAt run bl ⟨.seq (.call name fr (.seq (.block BP) body) ret ops dst data) c₂, k, f, h, w,
       cl, Blocks.any⟩ k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf := by
   intro bl' hbc hbs hbln
   -- the entry: the call fills the callee's block and pushes it, and `.block BP` sets `BP`
   have hent : ReachLG run
-      { (⟨.seq (.call name fr mem (.seq (.block BP) body) ret ops dst data) c₂, k, f, h, w, cl,
+      { (⟨.seq (.call name fr (.seq (.block BP) body) ret ops dst data) c₂, k, f, h, w, cl,
           Blocks.any⟩ : State) with blocks := bl' }
       (· = ⟨body, .ret ret dst f :: .seq c₂ :: k,
         (Frame.ofList (ops.map (Operand.eval f))).set BP (bl'.push data).cur.base,
@@ -613,7 +613,7 @@ theorem MSimAt.call_step_sep {α β : Type} {name : String} {fr mem : Nat} {body
       fun a hpa hl => (hm a hpa (hl.push data)).trans (enterHeap_live h hsep hl)
     -- the continuation
     have hcont := (h₂ bl' f₁ m₁ hbc hbs hbln hsep hv hm₁ hh bl₁.pop hpc.1 hpc.2.1 hpc.2.2).mono (Q := MPost
-      ⟨.seq (.call name fr mem (.seq (.block BP) body) ret ops dst data) c₂, k, f, h, w, cl, Blocks.any⟩
+      ⟨.seq (.call name fr (.seq (.block BP) body) ret ops dst data) c₂, k, f, h, w, cl, Blocks.any⟩
       bl k Q prot
       ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf) (by
       rintro s₂ ⟨hw₂, hc₂, h5⟩

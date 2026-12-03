@@ -162,14 +162,14 @@ theorem Compiled.single {P : Prog} {f pc : Nat} {s : Stmt} {i : Instr}
     (hs : ∀ fs, linT (hoistS s fs).1 pc = [i]) (h : Compiled P f pc s) : CodeAt P f pc [i] := by
   obtain ⟨fs, _, hc⟩ := h; rw [hs] at hc; exact hc
 
-theorem Compiled.call {P : Prog} {f pc : Nat} {name : String} {fr mem : Nat} {body : Stmt}
-    {ret args : List Operand} {d data : Nat} (h : Compiled P f pc (.call name fr mem body ret args d data)) :
+theorem Compiled.call {P : Prog} {f pc : Nat} {name : String} {fr : Nat} {body : Stmt}
+    {ret args : List Operand} {d data : Nat} (h : Compiled P f pc (.call name fr body ret args d data)) :
     ∃ g fn, CodeAt P f pc [.call g args d] ∧ P.funs[g]? = some fn ∧ fn.ret = ret ∧
       Compiled P g 0 body ∧ CodeAt P g (Stmt.len body) [.ret] ∧ fn.data = data := by
   obtain ⟨fs, hp, hc⟩ := h
   simp only [hoistS, linT] at hp hc
   obtain ⟨fn, hg, -, hcode, hret, -, hdata⟩ :=
-    hp _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret, args.length, data⟩ _)
+    hp _ _ (addFn_get ⟨name, fr, (hoistS body fs).1, ret, args.length, data⟩ _)
   refine ⟨_, fn, hc, hg, hret, ⟨fs, hp.mono (addFn_prefix _ _), fn, hg, [.ret], by simp [hcode]⟩,
     ⟨fn, hg, [], ?_⟩, hdata⟩
   rw [hcode, List.append_nil, ← len_hoistS body fs, ← linT_length _ 0]
@@ -177,14 +177,14 @@ theorem Compiled.call {P : Prog} {f pc : Nat} {name : String} {fr mem : Nat} {bo
 
 /-- The function that the call instruction of a compiled call calls has a name that names the
 call's callee (`NameOf`). -/
-theorem Compiled.call_name {P : Prog} {f pc : Nat} {name : String} {fr mem : Nat} {body : Stmt}
+theorem Compiled.call_name {P : Prog} {f pc : Nat} {name : String} {fr : Nat} {body : Stmt}
     {ret args : List Operand} {d data g : Nat} {args' : List Operand} {d' : Nat}
-    (h : Compiled P f pc (.call name fr mem body ret args d data)) (hc : CodeAt P f pc [.call g args' d']) :
+    (h : Compiled P f pc (.call name fr body ret args d data)) (hc : CodeAt P f pc [.call g args' d']) :
     ∃ fn, P.funs[g]? = some fn ∧ NameOf name fn.name := by
   obtain ⟨fs, hp, hc'⟩ := h
   simp only [hoistS, linT] at hp hc'
   obtain ⟨fn, hg, -, -, -, hname, -⟩ :=
-    hp _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret, args.length, data⟩ _)
+    hp _ _ (addFn_get ⟨name, fr, (hoistS body fs).1, ret, args.length, data⟩ _)
   obtain ⟨fa, hfa, hia⟩ := hc.fetch1
   obtain ⟨fb, hfb, hib⟩ := hc'.fetch1
   rw [hfa] at hfb; cases hfb
@@ -366,7 +366,7 @@ def StepMatch (costModel : CostModel) (oracle : Oracle) (P : Prog) (s next : Fla
   ∃ n t', Steps costModel P oracle t n t' ∧ Rel P next t' ∧
     (0 < n ∨ measure next < measure s) ∧
     (NoCall costModel P oracle t n ∨
-      (∃ name fr mem body ret args d data, s.cur = .call name fr mem body ret args d data) ∧ n = 1)
+      (∃ name fr body ret args d data, s.cur = .call name fr body ret args d data) ∧ n = 1)
 
 /-- A Flat `skip` is matched. Lin jumps to the code of the continuation's next frame and, when
 that frame ends the function, a loop's iteration or a call, runs its one instruction: the stop, the
@@ -442,7 +442,7 @@ theorem sim_step_path (costModel : CostModel) (oracle : Oracle) (P : Prog) (s : 
     ∃ n t', Steps costModel P oracle t n t' ∧ Rel P (Flat.next costModel oracle s) t' ∧
       (0 < n ∨ measure (Flat.next costModel oracle s) < measure s) ∧
       (NoCall costModel P oracle t n ∨
-        (∃ name fr mem body ret args d data, s.cur = .call name fr mem body ret args d data) ∧ n = 1) := by
+        (∃ name fr body ret args d data, s.cur = .call name fr body ret args d data) ∧ n = 1) := by
   obtain ⟨cur, kont, frame, mem, world, clock, blk⟩ := s
   obtain ⟨fn, pc, tframe, stk, tmem, tworld, tclock, tblk⟩ := t
   obtain ⟨hf, hm, hw, hc, hb, hcur, hk⟩ := h
@@ -505,7 +505,7 @@ theorem sim_step_path (costModel : CostModel) (oracle : Oracle) (P : Prog) (s : 
     obtain ⟨fnr, hs⟩ := stepAt' hcall rfl
     refine ⟨1, _, Steps.one (by rw [hs]; rfl), ⟨rfl, by simp [Flat.exec1, hg, hdata], rfl, rfl,
       by simp [Flat.exec1, hg, hdata], hbody, ?_⟩,
-      Or.inl Nat.one_pos, Or.inr ⟨⟨_, _, _, _, _, _, _, _, rfl⟩, rfl⟩⟩
+      Or.inl Nat.one_pos, Or.inr ⟨⟨_, _, _, _, _, _, _, rfl⟩, rfl⟩⟩
     exact MatchK.ret hg hret (by simp only [Flat.exec1, Nat.zero_add]; exact hretc) hk
 
 /-- One Flat step is matched. From related states, Lin takes `n` steps to a state related to
@@ -662,13 +662,13 @@ theorem hoist_callMax (frameModel : FrameModel) (P : Prog) : ∀ (s : Stmt) (pc 
     rw [hoist_callMax frameModel P pre _ fs hd (h.mono (hoistS_prefix body _)),
       hoist_callMax frameModel P body _ _ (Flat.Tab.hoistS_down pre fs hd).1 h]
     simp only [callMax]; omega
-  | .call name fr mem body ret args d data, _, fs, hd, h => by
+  | .call name fr body ret args d data, _, fs, hd, h => by
     simp only [hoistS, linT, Stmt.callBytes] at h ⊢
     have hb := Flat.Tab.hoistS_down body fs hd
-    have ha := addFn_down ⟨name, fr, mem, (hoistS body fs).1, ret, args.length, data⟩ _ hb.1 hb.2
-    obtain ⟨fn, hg, hfr, hcode, -, -, hdata⟩ := h _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret, args.length, data⟩ _)
+    have ha := addFn_down ⟨name, fr, (hoistS body fs).1, ret, args.length, data⟩ _ hb.1 hb.2
+    obtain ⟨fn, hg, hfr, hcode, -, -, hdata⟩ := h _ _ (addFn_get ⟨name, fr, (hoistS body fs).1, ret, args.length, data⟩ _)
     have hc : ∀ g' a d, Instr.call g' a d ∈ linT (hoistS body fs).1 0 ++ [.ret] →
-        g' < (addFn ⟨name, fr, mem, (hoistS body fs).1, ret, args.length, data⟩ (hoistS body fs).2).1 := by
+        g' < (addFn ⟨name, fr, (hoistS body fs).1, ret, args.length, data⟩ (hoistS body fs).2).1 := by
       intro g' a d hm
       simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false] at hm
       exact linT_calls _ _ ha.2.1 g' a d hm
@@ -744,18 +744,18 @@ theorem hoist_wf (P : Prog) : ∀ (s : Stmt) (pc : Nat) (fs : List Flat.Tab.Fn) 
   | .skip, _, _, _, _, _, hw, _, _, _ => by
     simp only [hoistS, linT, Stmt.Within, List.mem_singleton, forall_eq] at *
     grind [Instr.Wf, opsBelow_flat]
-  | .call name fr' mem body ret args d data, pc, fs, i, fr, len, hw, hp, hi, hl => by
+  | .call name fr' body ret args d data, pc, fs, i, fr, len, hw, hp, hi, hl => by
     obtain ⟨hwb, hret, hargs, hargsb, hdst⟩ := hw
     simp only [hoistS, linT] at hp hi ⊢
     have hlt := (List.getElem?_eq_some_iff.1
-      (addFn_get ⟨name, fr', mem, (hoistS body fs).1, ret, args.length, data⟩ (hoistS body fs).2)).1
+      (addFn_get ⟨name, fr', (hoistS body fs).1, ret, args.length, data⟩ (hoistS body fs).2)).1
     obtain ⟨fn, hg, hfr, hcode, hret', -⟩ := hp _ _ (addFn_get _ _)
     have ih := hoist_wf P body 0 fs (hoistS body fs).2.length fr' (Stmt.len body + 1) hwb
       (hp.mono (addFn_prefix _ _)) (Nat.le_refl _) (by omega)
     refine ⟨fun ins hm => ?_, fun j f hj1 hj2 hjf => ?_⟩
     · simp only [List.mem_singleton] at hm; subst hm
       exact ⟨by omega, hargsb, _, hg, by rw [hfr]; exact hargs, by rw [hret']; exact hdst⟩
-    · rcases addFn_cases ⟨name, fr', mem, (hoistS body fs).1, ret, args.length, data⟩ (hoistS body fs).2 with
+    · rcases addFn_cases ⟨name, fr', (hoistS body fs).1, ret, args.length, data⟩ (hoistS body fs).2 with
         ⟨h1, _⟩ | ⟨h1, h2⟩
       · rw [h1] at hj2; exact ih.2 j f hj1 hj2 hjf
       · rw [h1, List.length_append, List.length_singleton] at hj2
@@ -860,7 +860,7 @@ def withinB : Stmt → Nat → Bool
   | .store _ a _ b, n => opsBelowB [a, b] n
   | .ite c a b, n => opsBelowB [c] n && withinB a n && withinB b n
   | .while p c b, n => withinB p n && opsBelowB [c] n && withinB b n
-  | .call _ fr _ body ret args d _, n =>
+  | .call _ fr body ret args d _, n =>
     withinB body fr && opsBelowB ret fr && decide (args.length ≤ fr) && opsBelowB args n &&
       decide (d + ret.length ≤ n)
   | .ext _ _ x args _, n =>
@@ -895,7 +895,7 @@ theorem withinB_spec : ∀ (s : Stmt) (n : Nat), withinB s n = true → s.Within
   | .while p c b, n, h => by
     simp only [withinB, Bool.and_eq_true] at h
     exact ⟨withinB_spec p n h.1.1, opsBelowB_spec h.1.2, withinB_spec b n h.2⟩
-  | .call _ fr _ body ret args d _, n, h => by
+  | .call _ fr body ret args d _, n, h => by
     simp only [withinB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨withinB_spec body fr h.1.1.1.1, opsBelowB_spec h.1.1.1.2, h.1.1.2,
       opsBelowB_spec h.1.2, h.2⟩

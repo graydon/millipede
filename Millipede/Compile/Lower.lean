@@ -1975,7 +1975,7 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → 
         -- a result of at most two words is returned as words: the callee computes it into its
         -- slots from `callee.firstFree`, and the return writes them to the destination slots, or
         -- to the scratch slots from `REXT` before they are stored
-        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.data
+        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed)
             (.seq (.block BP) (lowerM body (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩)) (retSlots callee.firstFree r.slotN)
             (callOpsB false ps) (match tm with | .word k => k | _ => REXT) callee.data)
           (match tm with
@@ -1986,7 +1986,7 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → 
         -- `word` a temporary above the parameters' temporaries, from which it is loaded
         .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
             (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d))))
-          (.seq (.call name (callee.firstFree + max 1 body.slotNeed) callee.data
+          (.seq (.call name (callee.firstFree + max 1 body.slotNeed)
             (.seq (.block BP) (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
               (lowerM body .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩)))
             [.slot RA] (callOpsB true ps) REXT callee.data)
@@ -2133,7 +2133,7 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → 
       (.seq (rargsPass body.wordParam args ρ n)
       (if resPtr r then
         .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps))))
-          (.seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+          (.seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
               (.seq (.block BP) (sretBody (ops.length - FR - 1) (callee.paramBytes - 8)
                 callee.paramBytes r.size code))
               [.slot RA] ops REXT callee.data)
@@ -2141,14 +2141,14 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → 
       else if refWordRet r then
         -- a result of one or two words: the callee loads it from its block into the scratch slots
         -- from `RX` and returns them, and the caller stores them at its watermark
-        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
             (.seq (.block BP) (.seq code
               (ldSlots (scalarWidth r.size) RX (.slot BP) callee.paramBytes r.slotN)))
             (retSlots RX r.slotN) ops REXT callee.data)
           (.seq (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN)
             (lowerM k tm.up ⟨.own (n + temps) :: ρ, n + temps + r.size, d⟩))
       else
-        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
             (.seq (.block BP) code) [] ops 0 callee.data)
           (lowerM k tm.up ⟨.own (n + temps) :: ρ, n + temps, d⟩)))
   | _, _, .guard g, _, ⟨ρ, _, d⟩ => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)

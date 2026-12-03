@@ -2114,7 +2114,7 @@ theorem lowerM_callRefB {varTypes ps os : List Ty} {r u : Ty} (name : String) (r
           .seq (.bin .add RRES (.slot BP)
               (.imm (UInt64.ofNat (n + args.temps body.wordParam 0))))
             (.seq (.call name (max (callOpsR r ps).length
-                  ((callRefFrame body args).firstFree + body.slotNeed)) (callRefFrame body args).data
+                  ((callRefFrame body args).firstFree + body.slotNeed))
                 (.seq (.block BP) (sretBody ((callOpsR r ps).length - FR - 1)
                   ((callRefFrame body args).paramBytes - 8) (callRefFrame body args).paramBytes r.size
                   (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
@@ -2124,7 +2124,7 @@ theorem lowerM_callRefB {varTypes ps os : List Ty} {r u : Ty} (name : String) (r
                 n + args.temps body.wordParam 0 + r.size, d⟩))
         else if refWordRet r then
           .seq (.call name (max (callOpsR r ps).length
-                ((callRefFrame body args).firstFree + body.slotNeed)) (callRefFrame body args).data
+                ((callRefFrame body args).firstFree + body.slotNeed))
               (.seq (.block BP)
                 (.seq (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
                     (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩)
@@ -2136,7 +2136,7 @@ theorem lowerM_callRefB {varTypes ps os : List Ty} {r u : Ty} (name : String) (r
                 n + args.temps body.wordParam 0 + r.size, d⟩))
         else
           .seq (.call name (max (callOpsR r ps).length
-                ((callRefFrame body args).firstFree + body.slotNeed)) (callRefFrame body args).data
+                ((callRefFrame body args).firstFree + body.slotNeed))
               (.seq (.block BP)
                 (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
                     (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩))
@@ -2295,7 +2295,7 @@ theorem callRef_sim_val {varTypes ps os : List Ty} {r u : Ty} {name : String} {r
       rb.world)
     (c₂ := lowerM k tm.up ⟨.own (shape.frameBytes + args.temps body.wordParam 0) ::
       shape.locations, shape.frameBytes + args.temps body.wordParam 0, d⟩)
-    (ret := []) (dst := 0) (mem := (callRefFrame body args).data)
+    (ret := []) (dst := 0)
     (fr := max (callOpsR r ps).length ((callRefFrame body args).firstFree + body.slotNeed))
     H.notHalted (hun _ rfl)
     (fun bl' hbc hbs hbln hsep => by
@@ -2628,7 +2628,7 @@ theorem callRef_sim_sret {varTypes ps os : List Ty} {r u : Ty} {name : String} {
       (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world)
     (c₂ := lowerM k tm.up ⟨.own (shape.frameBytes + args.temps body.wordParam 0) ::
       shape.locations, shape.frameBytes + args.temps body.wordParam 0 + r.size, d⟩)
-    (ret := [.slot RA]) (dst := REXT) (mem := (callRefFrame body args).data)
+    (ret := [.slot RA]) (dst := REXT)
     (fr := max (callOpsR r ps).length ((callRefFrame body args).firstFree + body.slotNeed))
     H.notHalted (hun _ rfl)
     (fun bl' hbc hbs hbln hsep => callRef_sret_code H ihb hCb F pass hrp bl' hbc hbs hbln hsep P rfl _ _)
@@ -2816,7 +2816,7 @@ theorem callRef_sim_word {varTypes ps os : List Ty} {r u : Ty} {name : String} {
         (shape.frameBytes + args.temps body.wordParam 0) REXT r.slotN)
       (lowerM k tm.up ⟨.own (shape.frameBytes + args.temps body.wordParam 0) ::
         shape.locations, shape.frameBytes + args.temps body.wordParam 0 + r.size, d⟩))
-    (ret := retSlots RX r.slotN) (dst := REXT) (mem := (callRefFrame body args).data)
+    (ret := retSlots RX r.slotN) (dst := REXT)
     (fr := max (callOpsR r ps).length ((callRefFrame body args).firstFree + body.slotNeed))
     H.notHalted (hun _ rfl)
     (fun bl' hbc hbs hbln hsep => callRef_word_code H ihb hCb F pass hwr bl' hbc hbs hbln hsep _ _)

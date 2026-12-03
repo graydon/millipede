@@ -283,15 +283,15 @@ theorem MPost.congr {α : Type} {s s' : State} {bl bl' : Blocks} {k : List Kont}
 /-- At a running hooked call in an open run, the caller's simulation may assume that the push of
 the callee's block keeps the blocks apart, since the open run's guard asserts it there. -/
 theorem MSimAt.withPushSep {α : Type} {hooks : Callee → Option CallHook} (hh : run.hooks = some hooks)
-    {name : String} {fr mem data : Nat} {body : Stmt} {ret : List Operand}
-    (hc : (hooks ⟨name, fr, mem, body, ret⟩).isSome)
+    {name : String} {fr data : Nat} {body : Stmt} {ret : List Operand}
+    (hc : (hooks ⟨name, fr, body, ret⟩).isSome)
     {ops : List Operand} {dst : Nat} {k₀ k : List Kont} {c₂ : Stmt} {f : Frame} {h : Heap} {w : World}
     {cl : Nat} {Q : α → Frame → Heap → Prop} {prot pf : Nat → Prop} {r : Out α}
     (hw : w.halted = false)
     (H : ∀ bl' : Blocks, bl'.cur = bl.cur → bl'.saved = bl.saved → bl'.lent = bl.lent → (bl'.push data).Sep →
-      MSimAt run bl' ⟨.seq (.call name fr mem body ret ops dst data) c₂, k₀, f, h, w, cl, Blocks.any⟩
+      MSimAt run bl' ⟨.seq (.call name fr body ret ops dst data) c₂, k₀, f, h, w, cl, Blocks.any⟩
         k Q prot r pf) :
-    MSimAt run bl ⟨.seq (.call name fr mem body ret ops dst data) c₂, k₀, f, h, w, cl, Blocks.any⟩
+    MSimAt run bl ⟨.seq (.call name fr body ret ops dst data) c₂, k₀, f, h, w, cl, Blocks.any⟩
       k Q prot r pf := by
   intro bl' hbc hbs hbln
   by_cases hp : (bl'.push data).Sep
@@ -307,8 +307,8 @@ theorem MSimAt.withPushSep {α : Type} {hooks : Callee → Option CallHook} (hh 
 When the hook leaves the world running, the hook keeps the protected live bytes and the written
 frame keeps `BP` and the protected slots. -/
 theorem MSimAt.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : run.hooks = some hooks)
-    {name : String} {fr mem data : Nat} {body : Stmt} {ret : List Operand} {hk : CallHook}
-    (hc : hooks ⟨name, fr, mem, body, ret⟩ = some hk)
+    {name : String} {fr data : Nat} {body : Stmt} {ret : List Operand} {hk : CallHook}
+    (hc : hooks ⟨name, fr, body, ret⟩ = some hk)
     {ops : List Operand} {dst : Nat} {k : List Kont} {c₂ : Stmt} {f : Frame} {h : Heap} {w : World}
     {cl n₁ : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
     (hw : w.halted = false) (hpre : hk.pre (ops.map (Operand.eval f)) h w)
@@ -326,12 +326,12 @@ theorem MSimAt.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : 
       MSimAt run bl ⟨c₂, k, f.writes dst (hk.out (ops.map (Operand.eval f)) h w).rets,
         (hk.out (ops.map (Operand.eval f)) h w).mem, (hk.out (ops.map (Operand.eval f)) h w).world,
         cl + n₁, Blocks.any⟩ k Q prot r₂ pf) :
-    MSimAt run bl ⟨.seq (.call name fr mem body ret ops dst data) c₂, k, f, h, w, cl, Blocks.any⟩ k Q prot
+    MSimAt run bl ⟨.seq (.call name fr body ret ops dst data) c₂, k, f, h, w, cl, Blocks.any⟩ k Q prot
       ⟨r₂.val, r₂.world, n₁ + r₂.steps⟩ pf := by
   intro bl' hbc hbs hbln
   -- the run up to the end of the hooked call, with the end's clock the caller's plus `n₁`
   have hent : ReachLG run
-      { (⟨.seq (.call name fr mem body ret ops dst data) c₂, k, f, h, w, cl, Blocks.any⟩ : State) with
+      { (⟨.seq (.call name fr body ret ops dst data) c₂, k, f, h, w, cl, Blocks.any⟩ : State) with
         blocks := bl' }
       (· = ⟨.skip, .seq c₂ :: k, f.writes dst (hk.out (ops.map (Operand.eval f)) h w).rets,
         (hk.out (ops.map (Operand.eval f)) h w).mem, (hk.out (ops.map (Operand.eval f)) h w).world,
@@ -625,11 +625,11 @@ abbrev calleeCode {ps : List Ty} {r : Ty} (body : Exp [] ps r) : CodePos :=
 starts by putting its block's base in `BP`. -/
 def calleeOf {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) : Callee :=
   if body.wordRet then
-    ⟨name, (callFrame body).firstFree + max r.slotN body.slotNeed, (callFrame body).data,
+    ⟨name, (callFrame body).firstFree + max r.slotN body.slotNeed,
       .seq (.block BP) (lowerM body (.word (callFrame body).firstFree) (calleeCode body)),
       retSlots (callFrame body).firstFree r.slotN⟩
   else
-    ⟨name, (callFrame body).firstFree + max 1 body.slotNeed, (callFrame body).data,
+    ⟨name, (callFrame body).firstFree + max 1 body.slotNeed,
       .seq (.block BP) (sretBody ps.length ((callFrame body).paramBytes - 8) (callFrame body).paramBytes
         r.size (lowerM body .none (calleeCode body))), [.slot RA]⟩
 
@@ -640,7 +640,7 @@ theorem lowerM_callB {varTypes ps : List Ty} {r : Ty} (name : String) (body : Ex
       .seq (.tick (.call (ctxWords ps + width r)))
         (.seq (argsPass body.wordParam args ρ n 0)
         (if body.wordRet then
-          .seq (.call name ((callFrame body).firstFree + max r.slotN body.slotNeed) (callFrame body).data
+          .seq (.call name ((callFrame body).firstFree + max r.slotN body.slotNeed)
               (.seq (.block BP) (lowerM body (.word (callFrame body).firstFree) (calleeCode body)))
               (retSlots (callFrame body).firstFree r.slotN)
               (callOpsB false ps) (match tm with | .word k => k | _ => REXT) (callFrame body).data)
@@ -650,7 +650,7 @@ theorem lowerM_callB {varTypes ps : List Ty} {r : Ty} (name : String) (body : Ex
         else
           .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
               (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d))))
-            (.seq (.call name ((callFrame body).firstFree + max 1 body.slotNeed) (callFrame body).data
+            (.seq (.call name ((callFrame body).firstFree + max 1 body.slotNeed)
               (.seq (.block BP) (sretBody ps.length ((callFrame body).paramBytes - 8)
                 (callFrame body).paramBytes r.size (lowerM body .none (calleeCode body))))
               [.slot RA] (callOpsB true ps) REXT (callFrame body).data)
@@ -796,7 +796,7 @@ theorem call_sim {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp []
     (hOc : tmc.Ok (allW ps) (paramLocs body.wordParam ps 0 0)) (hvc : tmc.vars = [])
     (hhc : tmc.hb = .copy) (hdc : tmc.dsz r ≤ r.size) (fr : Nat) (ret : List Operand)
     (dst : Nat)
-    (hcall : CalleeOk run ⟨name, fr, (callFrame body).data,
+    (hcall : CalleeOk run ⟨name, fr,
         .seq (.block BP) (lowerM body tmc (calleeCode body)), ret⟩
       (MSoundAt run body) (HookSound run body tmc ret)) {β : Type} {c₂ : Stmt}
     {k : List Kont} {c : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
@@ -817,7 +817,7 @@ theorem call_sim {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp []
         c + (Tick.call (ctxWords ps + width r)).cost run.costModel + (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps, Blocks.any⟩
         k Q prot r₂ pf) :
     MSimAt run bl ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args shape.locations shape.frameBytes 0)
-        (.seq (.call name fr (callFrame body).data (.seq (.block BP) (lowerM body tmc (calleeCode body))) ret
+        (.seq (.call name fr (.seq (.block BP) (lowerM body tmc (calleeCode body))) ret
           (callOpsB false ps) dst (callFrame body).data) c₂)),
         k, f, h, w, c, Blocks.any⟩ k Q prot
       ⟨r₂.val, r₂.world, (Tick.call (ctxWords ps + width r)).cost run.costModel +
@@ -953,7 +953,7 @@ theorem call_ret_word {varTypes ps : List Ty} {r : Ty} (name : String) (body : E
     (h₂ : CallCont run bl body args env w shape.frameBase shape.frameBytes c f h k Q prot pf r₂ c₂ dst r.slotN fun f₂ _ =>
       WordsRel r (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).val f₂ dst) :
     MSimAt run bl ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args shape.locations shape.frameBytes 0)
-        (.seq (.call name ((callFrame body).firstFree + max r.slotN body.slotNeed) (callFrame body).data
+        (.seq (.call name ((callFrame body).firstFree + max r.slotN body.slotNeed)
           (.seq (.block BP) (lowerM body (.word (callFrame body).firstFree) (calleeCode body)))
           (retSlots (callFrame body).firstFree r.slotN) (callOpsB false ps) dst (callFrame body).data) c₂)),
         k, f, h, w, c, Blocks.any⟩ k Q prot
@@ -1031,7 +1031,7 @@ theorem call_sim_sret {varTypes ps : List Ty} {r : Ty} (name : String) (body : E
           (body.exec run.oracle .nil run.costModel .nil .copy (args.denote env) w).steps, Blocks.any⟩ k Q prot r₂ pf) :
     MSimAt run bl ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args shape.locations shape.frameBytes 0)
         (.seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat pd)))
-        (.seq (.call name ((callFrame body).firstFree + max 1 body.slotNeed) (callFrame body).data
+        (.seq (.call name ((callFrame body).firstFree + max 1 body.slotNeed)
           (.seq (.block BP) (sretBody ps.length ((callFrame body).paramBytes - 8) (callFrame body).paramBytes r.size
             (lowerM body .none (calleeCode body)))) [.slot RA] (callOpsB true ps) REXT (callFrame body).data) c₂))),
         k, f, h, w, c, Blocks.any⟩
