@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerLoop
 public import Millipede.Compile.LowerBorrow2
+public import Millipede.Compile.LowerCallRefHook
 
 @[expose] public section
 
@@ -62,6 +63,41 @@ def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t
   | _, _, .loop _ _ _ c body k => c.HookOk run ∧ body.HookOk run ∧ k.HookOk run
   | _, _, _ => True
 
+/-- The calls of the term fit the run setting `run`'s hooks, where a call with reference arguments
+may also be hooked. A by-value call fits as in `Exp.HookOk`. A reference call whose result is one or
+two words has a callee that runs as code whose body's calls fit in turn, or a hook that answers for
+the callee (`RefHookSound`). Any other reference call has an unhooked callee. Every term whose calls
+fit `Exp.HookOk` fits this too (`Exp.HookOk.toR`). -/
+def _root_.Millipede.Exp.HookOkR (run : RunSetting) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
+  | _, _, .let_ e₁ e₂ => e₁.HookOkR run ∧ e₂.HookOkR run
+  | _, _, .ite _ e₁ e₂ => e₁.HookOkR run ∧ e₂.HookOkR run
+  | _, _, .match_ _ eE eO => eE.HookOkR run ∧ eO.HookOkR run
+  | _, _, .extMut _ _ k => k.HookOkR run
+  | _, _, .callB name body _ =>
+    CalleeOk run (calleeOf name body) (body.HookOkR run) (CalleeHook run body)
+  | _, _, .put _ _ _ k => k.HookOkR run
+  | _, _, .take (dflt := _) _ _ k => k.HookOkR run
+  | _, _, .borrowShr _ body k => body.HookOkR run ∧ k.HookOkR run
+  | _, _, .borrowMut _ body k => body.HookOkR run ∧ k.HookOkR run
+  | _, _, .borrowMut2 _ body k => body.HookOkR run ∧ k.HookOkR run
+  | _, _, .assign _ _ k => k.HookOkR run
+  | _, _, .case _ _ eP eQ => eP.HookOkR run ∧ eQ.HookOkR run
+  | _, _, .callRefB (r := r) name _ body args k =>
+    (if refWordRet r = true then
+      CalleeOk run (refCalleeOf name body args) (body.HookOkR run) (RefHookSound run body args.rmodes)
+    else (∀ c : Callee, c.name = name → run.callHook c = none) ∧ body.HookOkR run) ∧ k.HookOkR run
+  | _, _, .loop _ _ _ c body k => c.HookOkR run ∧ body.HookOkR run ∧ k.HookOkR run
+  | _, _, _ => True
+
+/-- A term whose calls fit the run's hooks with every reference callee unhooked fits them with
+reference callees allowed to be hooked. -/
+theorem _root_.Millipede.Exp.HookOk.toR {run : RunSetting} {varTypes : List Ty} {t : Ty}
+    {e : Exp [] varTypes t} (h : e.HookOk run) : e.HookOkR run := by
+  induction e <;> simp_all [Exp.HookOk, Exp.HookOkR]
+  all_goals first
+    | exact h.map ‹_›
+    | (intro _ _; unfold CalleeOk; rw [h.1 _ rfl]; trivial)
+
 /-- A run setting that hooks no callee fits every term. -/
 theorem _root_.Millipede.Exp.hookOk_of_unhooked {run : RunSetting} (hun : run.Unhooked) {varTypes : List Ty} {t : Ty}
     (e : Exp [] varTypes t) : e.HookOk run := by
@@ -69,9 +105,9 @@ theorem _root_.Millipede.Exp.hookOk_of_unhooked {run : RunSetting} (hun : run.Un
   induction e <;> simp_all [Exp.HookOk, CalleeOk]
 
 /-- The memory refinement theorem, for every term that the memory lowering accepts, in every run
-setting whose hooks fit the term's calls. -/
-theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
-    (hp : e.memOk = true) (hk : e.HookOk run) : MSoundAt run e := by
+setting whose hooks fit the term's calls, a call with reference arguments included. -/
+theorem lowerM_soundR (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
+    (hp : e.memOk = true) (hk : e.HookOkR run) : MSoundAt run e := by
   induction e with
   | call m _ => nomatch m
   | callRef m _ _ _ => nomatch m
@@ -143,10 +179,16 @@ theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [
   | case s sp eP eQ ihP ihQ =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp
     exact msound_case s sp eP eQ (ihP hp.1.2 hk.1) (ihQ hp.2 hk.2)
-  | callRefB name req body args k ihb ihk =>
+  | @callRefB _ ps os r u name req body args k ihb ihk =>
     simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
-    exact msound_callRef name req body args k hp.1.1.1.1.1.1 hp.1.1.1.1.1.2 hp.1.1.1.1.2 hp.1.1.1.2
-      (ihb hp.1.1.2 hk.2.1) (ihk hp.2 hk.2.2) hk.1 (by simpa [resPtr] using hp.1.2)
+    cases hwr : refWordRet r
+    · simp only [Exp.HookOkR, hwr, Bool.false_eq_true, ↓reduceIte] at hk
+      exact msound_callRef name req body args k hp.1.1.1.1.1.1 hp.1.1.1.1.1.2 hp.1.1.1.1.2 hp.1.1.1.2
+        (ihb hp.1.1.2 hk.1.2) (ihk hp.2 hk.2) hk.1.1 (by simpa [resPtr] using hp.1.2)
+    · -- a callee that returns words may be hooked
+      simp only [Exp.HookOkR, hwr, ↓reduceIte] at hk
+      exact callRefHook run name req body args k hp.1.1.1.1.1.1 hp.1.1.1.1.1.2 hp.1.1.1.1.2 hp.1.1.1.2
+        hwr (by simpa [resPtr, hwr] using hp.1.2) (ihk hp.2 hk.2) (hk.1.map (ihb hp.1.1.2))
   | guard g =>
     cases g with
     | valid p hck => exact msound_guard p hck hp
@@ -154,5 +196,11 @@ theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [
     simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
     exact msound_loop N cs init c body k hp.1.1.1.1.1 hp.1.1.1.1.2 hp.1.1.1.2 (ihc hp.1.1.2 hk.1)
       (ihb hp.1.2 hk.2.1) (ihk hp.2 hk.2.2)
+
+/-- The memory refinement theorem, for every term that the memory lowering accepts, in every run
+setting whose hooks fit the term's calls. -/
+theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
+    (hp : e.memOk = true) (hk : e.HookOk run) : MSoundAt run e :=
+  lowerM_soundR run e hp hk.toR
 
 end Millipede.Flat

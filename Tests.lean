@@ -157,5 +157,6 @@ public import Tests.FrameBlocks
 public import Tests.ModulePadded
 public import Tests.Sep.Cross
 public import Tests.ModuleExportStack
+public import Tests.Sep.RefView
 public import Tests.ModFront
 public import Tests.Link.SrcConv

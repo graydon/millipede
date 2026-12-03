@@ -2748,6 +2748,121 @@ theorem callRef_word_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
   exact MSimAt.reaches_done hh hld rfl rfl (hout BP (Or.inl (by decide))) ⟨⟨fb, hv⟩, hW⟩
     (fun _ _ _ => rfl) fun _ _ e => e.elim
 
+/-- The Flat callee of a reference call whose result is one or two words: its name, the frame
+slots it needs, its code, which runs its body and loads the result into the scratch slots from
+`RX`, and its return operands. A call site's `call` statement carries it. -/
+def refCalleeOf {varTypes ps os : List Ty} {r : Ty} (name : String) (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) : Callee :=
+  ⟨name, max (callOpsR r ps).length ((callRefFrame body args).firstFree + body.slotNeed),
+    .seq (.block BP) (.seq (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
+        (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩)
+      (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN)),
+    retSlots RX r.slotN⟩
+
+/-- The caller's half of a reference call whose result is returned as words: after the callee
+returns the result's words from its scratch slots from `RX`, with memory `m₁` that keeps the
+caller's live bytes outside the `&mut` arguments' places and holds the handed-back components in
+place, the caller's memory represents the write-backs (`callRef_back`), the caller stores the words
+at its watermark above the temporaries, and the continuation runs with the result's variable at
+those bytes. The callee may have run as code (`callRef_sim_word`) or by a hook. -/
+theorem callRef_word_cont {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
+    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
+    {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
+    (hmo : args.mutOk [] = true) (ihk : MSoundAt run k) (F : CallRefArgFacts shape env body args)
+    (pass : CallRefPassed run bl shape env body args f h f₁ h₁) (hwr : refWordRet r = true)
+    (kk : List Kont) (cl : Nat) (bl' : Blocks) (f' : Frame) (m₁ : Heap)
+    (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
+    (hsep : (bl'.push (callRefFrame body args).data).Sep)
+    (hv : (∃ fq : Frame,
+      TQ (callTl r args) (bl'.push (callRefFrame body args).data).cur.base.toNat
+        (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
+        (args.semS body.wordParam (bl'.push (callRefFrame body args).data).cur.base.toNat shape.slotInfo env
+          0 (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os))
+        (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val fq m₁) ∧
+      WordsRel r (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1 f' RX)
+    (hm : ∀ a, (InLive bl' a ∧ (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
+      ¬ args.InMut shape.slotInfo env a) → InLive bl' a → m₁ (UInt64.ofNat a) = h₁ (UInt64.ofNat a))
+    (hh : (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world.halted = false) :
+    MSimAt run bl ⟨.seq (stSlots (scalarWidth r.size) (.slot BP)
+        (shape.frameBytes + args.temps body.wordParam 0) REXT r.slotN)
+      (lowerM k tm.up ⟨.own (shape.frameBytes + args.temps body.wordParam 0) ::
+        shape.locations, shape.frameBytes + args.temps body.wordParam 0 + r.size, d⟩), kk,
+      f₁.writes REXT ((retSlots RX r.slotN).map (Operand.eval f')), m₁,
+      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world, cl,
+      Blocks.any⟩ kk
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
+      (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo shape.writable)
+      (k.exec run.oracle .nil run.costModel .nil tm.up.hb
+        (.cons (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
+          (args.writeBack env
+            (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.2))
+        (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world)
+      (SProt shape.locations shape.writable) := by
+  have hts : r.slotTy = true := by simp only [refWordRet, Bool.and_eq_true] at hwr; exact hwr.1
+  have hw2 : r.slotN ≤ 2 := by
+    simp only [refWordRet, Bool.and_eq_true, decide_eq_true_eq] at hwr; exact hwr.2
+  have hroom := H.room
+  have hfit := H.sep.2 bl.cur List.mem_cons_self
+  have hbase := H.base
+  have htb := args.temps_le_bytes body.wordParam 0
+  simp only [Exp.ownData] at hroom
+  have hprot : ∀ a, Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo
+      shape.writable a → (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
+      ¬ args.InMut shape.slotInfo env a := fun a ha =>
+    ⟨ha.1, fun e => ha.2.2 (args.inMut_inW H.envRel H.lay F.good.mutGood F.extOk H.restr.1 e)⟩
+  -- the caller's frame after the return: only the scratch slots from `REXT` are written
+  have hlen : ∀ f' : Frame, ((retSlots RX r.slotN).map (Operand.eval f')).length ≤ 2 := fun f' => by
+    rw [(retSlots_eval f' _ _).1]; exact hw2
+  have hwB : ∀ vs : List UInt64, vs.length ≤ 2 → (f₁.writes REXT vs) BP = f BP := fun vs hv =>
+    (Frame.writes_out _ _ _ _ (by simp only [REXT, BP]; omega)).trans pass.basePtr
+  have hwF : ∀ vs : List UInt64, vs.length ≤ 2 → ∀ x, FR ≤ x → (f₁.writes REXT vs) x = f x :=
+    fun vs hv x hx => (Frame.writes_out _ _ _ _ (by simp only [REXT, FR] at hx ⊢; omega)).trans
+      (pass.runs.keep x hx)
+  -- the result's bytes at the watermark above the temporaries
+  let P := shape.frameBase + (shape.frameBytes + args.temps body.wordParam 0)
+  -- the caller's memory after the call, which represents the write-backs
+  obtain ⟨⟨fq, hq'⟩, hW⟩ := hv
+  obtain ⟨hwb, -⟩ := callRef_back H hmo F pass bl' hbc hbs hbln hsep _ hq'
+    fun a hl ha hn => hm a ⟨hl, ha, hn⟩ hl
+  -- the returned words in the caller's slots from `REXT`, stored at `P`
+  have hWR : WordsRel r
+      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
+      (f₁.writes REXT ((retSlots RX r.slotN).map (Operand.eval f'))) REXT := by
+    obtain ⟨B, hB, hWd⟩ := hW
+    refine ⟨B, hB, wordsAt_iff.2 fun j hj => ?_⟩
+    rw [Frame.writes_at _ _ _ _ (by rw [(retSlots_eval f' _ _).1]; exact hj),
+      (retSlots_eval f' _ _).2 j hj]
+    exact wordsAt_iff.1 hWd j hj
+  obtain ⟨B, hBl, hBr, hrun⟩ := stSlots_words (run := run) (bl := bl)
+    (o := shape.frameBytes + args.temps body.wordParam 0) hts
+    ((hwB _ (hlen f')).trans H.bpOk) hWR (Blocks.Covers.cur (by omega) (by omega))
+    (by show _ ≤ 2 ^ 64; omega)
+  have hP : ∀ a, (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) →
+      a < UInt64.size → wr m₁ P B (UInt64.ofNat a) = m₁ (UInt64.ofNat a) := fun a ha hl =>
+    wr_out (by rw [hBl]; show _ ≤ 2 ^ 64; omega) hl (by rw [hBl]; simp only [P]; omega)
+  have hwb' := hwb.congr fun x hx => by
+    have hv := Lay.vis_live H.base (by omega) H.lay H.live hx
+    exact hP x hv.2 (hv.1.lt64 H.sep)
+  have hres : Data.reprBytes
+      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
+      (rd (wr m₁ P B) (shape.frameBase +
+        (shape.frameBytes + args.temps body.wordParam 0)) r.size) := by
+    rw [← hBl, rd_wr _ _ _ (by rw [hBl]; show _ ≤ 2 ^ 64; omega)]; exact hBr
+  have hsk := H.safe.2.2.2
+  rw [← Exp.exec_val run.oracle run.costModel (hb := Hb.of !os.isEmpty),
+    ← Exp.exec_world run.oracle run.costModel (hb := Hb.of !os.isEmpty)] at hsk
+  refine MSimAt.runs hh hrun rfl
+    (fun x hx hl => hP x (hprot x hx).1 (hl.lt64 H.sep)) ?_
+  -- the continuation under the result's binder
+  exact .unpush (by omega) (by omega) (ihk.app (H.push H.callRefK _
+    (offset := shape.frameBytes + args.temps body.wordParam 0)
+    (by omega) (by omega) ((hwB _ (hlen f')).trans H.bpOk) hwb'
+    ((H.sl.rel.keep (hwF _ (hlen f'))).env_congr fun m hm' => RArgs.writeBack_get_ne m args env _ (by
+      have := (H.sl.na _ hm').1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1))
+    hres hsk hh) kk _)
+
 /-- A reference call whose result is returned as words simulates `exec`. The callee returns the
 result's words from its scratch slots (`callRef_word_code`) into the caller's scratch slots from
 `REXT`, the caller's memory represents the write-backs (`callRef_back`), the caller stores the
@@ -2760,7 +2875,7 @@ theorem callRef_sim_word {varTypes ps os : List Ty} {r u : Ty} {name : String} {
     (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
     (hmo : args.mutOk [] = true) (hCb : body.Conf (callTl r args) = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k)
-    (hun : ∀ c : Callee, c.name = name → run.callHook c = none)
+    (hnh : run.callHook (refCalleeOf name body args) = none)
     (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁) (hwr : refWordRet r = true)
     (kk : List Kont) (c : Nat) :
@@ -2818,53 +2933,14 @@ theorem callRef_sim_word {varTypes ps os : List Ty} {r u : Ty} {name : String} {
         shape.locations, shape.frameBytes + args.temps body.wordParam 0 + r.size, d⟩))
     (ret := retSlots RX r.slotN) (dst := REXT)
     (fr := max (callOpsR r ps).length ((callRefFrame body args).firstFree + body.slotNeed))
-    H.notHalted (hun _ rfl)
+    H.notHalted hnh
     (fun bl' hbc hbs hbln hsep => callRef_word_code H ihb hCb F pass hwr bl' hbc hbs hbln hsep _ _)
     (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
     (fun bl' a _ _ _ _ hpa hl => ⟨⟨hl, (hprot a hpa).1, (hprot a hpa).2⟩, hpa⟩)
     (fun f' => (hwB _ (hlen f')).trans pass.basePtr.symm)
     (fun f' x hx _ => (hwF _ (hlen f') x hx).trans (pass.runs.keep x hx).symm)
-    (fun bl' f' m₁ hbc hbs hbln hsep hv hm hh => by
-      -- the caller's memory after the call, which represents the write-backs
-      obtain ⟨⟨fq, hq'⟩, hW⟩ := hv
-      obtain ⟨hwb, -⟩ := callRef_back H hmo F pass bl' hbc hbs hbln hsep _ hq'
-        fun a hl ha hn => hm a ⟨hl, ha, hn⟩ hl
-      -- the returned words in the caller's slots from `REXT`, stored at `P`
-      have hWR : WordsRel r
-          (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
-          (f₁.writes REXT ((retSlots RX r.slotN).map (Operand.eval f'))) REXT := by
-        obtain ⟨B, hB, hWd⟩ := hW
-        refine ⟨B, hB, wordsAt_iff.2 fun j hj => ?_⟩
-        rw [Frame.writes_at _ _ _ _ (by rw [(retSlots_eval f' _ _).1]; exact hj),
-          (retSlots_eval f' _ _).2 j hj]
-        exact wordsAt_iff.1 hWd j hj
-      obtain ⟨B, hBl, hBr, hrun⟩ := stSlots_words (run := run) (bl := bl)
-        (o := shape.frameBytes + args.temps body.wordParam 0) hts
-        ((hwB _ (hlen f')).trans H.bpOk) hWR (Blocks.Covers.cur (by omega) (by omega))
-        (by show _ ≤ 2 ^ 64; omega)
-      have hP : ∀ a, (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) →
-          a < UInt64.size → wr m₁ P B (UInt64.ofNat a) = m₁ (UInt64.ofNat a) := fun a ha hl =>
-        wr_out (by rw [hBl]; show _ ≤ 2 ^ 64; omega) hl (by rw [hBl]; simp only [P]; omega)
-      have hwb' := hwb.congr fun x hx => by
-        have hv := Lay.vis_live H.base (by omega) H.lay H.live hx
-        exact hP x hv.2 (hv.1.lt64 H.sep)
-      have hres : Data.reprBytes
-          (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
-          (rd (wr m₁ P B) (shape.frameBase +
-            (shape.frameBytes + args.temps body.wordParam 0)) r.size) := by
-        rw [← hBl, rd_wr _ _ _ (by rw [hBl]; show _ ≤ 2 ^ 64; omega)]; exact hBr
-      have hsk := H.safe.2.2.2
-      rw [← Exp.exec_val run.oracle run.costModel (hb := Hb.of !os.isEmpty),
-        ← Exp.exec_world run.oracle run.costModel (hb := Hb.of !os.isEmpty)] at hsk
-      refine MSimAt.runs hh hrun rfl
-        (fun x hx hl => hP x (hprot x hx).1 (hl.lt64 H.sep)) ?_
-      -- the continuation under the result's binder
-      exact .unpush (by omega) (by omega) (ihk.app (H.push H.callRefK _
-        (offset := shape.frameBytes + args.temps body.wordParam 0)
-        (by omega) (by omega) ((hwB _ (hlen f')).trans H.bpOk) hwb'
-        ((H.sl.rel.keep (hwF _ (hlen f'))).env_congr fun m hm' => RArgs.writeBack_get_ne m args env _ (by
-          have := (H.sl.na _ hm').1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1))
-        hres hsk hh) kk _))
+    (fun bl' f' m₁ hbc hbs hbln hsep hv hm hh =>
+      callRef_word_cont H hmo ihk F pass hwr kk _ bl' f' m₁ hbc hbs hbln hsep hv hm hh)
   unfold MSimFrom
   rw [FrameShape.code, lowerM_callRefB, ite_eq_right_of_eq_false _ _ (by simp [hrp]),
     ite_eq_left_of_eq_true _ _ (by simp [hwr])]
@@ -2895,7 +2971,7 @@ theorem msound_callRef {varTypes ps os : List Ty} {r u : Ty} (name : String) (re
   cases hrp : resPtr r
   · cases hwr : refWordRet r
     · exact callRef_sim_val H hmo hCb ihb ihk hun F pass hrp hwr kk c
-    · exact callRef_sim_word H hmo hCb ihb ihk hun F pass hwr kk c
+    · exact callRef_sim_word H hmo hCb ihb ihk (hun _ rfl) F pass hwr kk c
   · exact callRef_sim_sret H hmo hCb ihb ihk hun F pass hrp kk c
 
 end
