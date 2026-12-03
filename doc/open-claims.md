@@ -38,16 +38,20 @@ a theorem proves it or when it is listed here.
   `Comp.X64.Part.mainParity`) but not for a program compiled as a whole, because `RegAlloc.Lock`
   relates the allocated program to its source by its runs only, so `rsp` alignment at its calls and
   C calls holds only through those hypotheses.
-- `link_sound_source` and `linkModules` do not cover a driver split with a call from one module
-  into another. They are proved only with two premises that nothing discharges for such a split. `Comp.X64.link_sound_source`
-  (Millipede/Link/LinkModules.lean) is `linkModules` for a driver split and assumes that the
-  optimized program calls each added function with that function's body (`DriverCoh.Statement`)
-  and that each import resolves to an earlier module's export compiled from the Core function
-  that the importer's added function of its name holds (`SrcLink`). With no added functions,
-  `link_sound_source_nil` drops the first premise by `Program.coh_nil`, but `SrcLink` then holds
-  only for modules without imports. With added functions the coherence fails today, because the
-  Core passes rewrite a called function's body at its call sites. Covering every split needs the driver to check the coherence
-  and a lemma that derives `SrcLink` from the checks of `Mod.driverSplit`.
+- `link_sound_source` and `linkModules` do not cover modules compiled independently of one
+  another with a call from one module into another. A driver split of one program compiled module
+  by module, calls between modules included, is covered by `compileModular_sound`
+  (Millipede/Object/ModuleSound.lean). `Comp.X64.link_sound_source` (Millipede/Link/LinkModules.lean)
+  is `linkModules` for a driver split and assumes that the optimized program calls each added
+  function with that function's body (`DriverCoh.Statement`) and that each import resolves to an
+  earlier module's export compiled from the Core function that the importer's added function of its
+  name holds (`SrcLink`). With no added functions, `link_sound_source_nil` drops the first premise by
+  `Program.coh_nil`, but `SrcLink` then holds only for modules without imports. With added functions
+  the coherence fails today, because the Core passes rewrite a called function's body at its call
+  sites. Covering independently compiled modules needs the driver to check the coherence and a lemma
+  that derives `SrcLink` from the checks of `Mod.driverSplit`. Each link theorem takes `Part.Compiled`
+  of every module, which no compile constructs; Tests/Sep/Cross.lean decides its fields `live` and
+  `ar` on a split with a call between modules and finds that they hold.
 - `Comp.X64.srcPreDom` — Millipede/Link/SrcAnswer.lean — asks `FnTable.Coh` of the added functions through `ExportOpen`, which no Bool check decides, because a Core call site holds its callee's `requires` as a proposition, so `Exp` has no decidable equality.
 - `Comp.X64.ExportSite.Src` — Millipede/Link/SrcLink.lean — its field `canon` asks that the export's return type be canonical (`Data.Canonical`), which `ExportSrc.retsDet_of_canonical` turns into the return value fixing the returned words. The split refuses a result type with padding (`Mod.split_firstPadded`), and a padding-free type is canonical when it is `Ty.Built` (`Ty.Built.canonical_of_padFree`), but nothing records that the result type of an `mp def` is `Ty.Built`, so `canon` stays a premise of `SrcLink`.
 - `Comp.X64.DriverCoh.Statement` — Millipede/Link/EntryOwnStack.lean — that the driver's split succeeds

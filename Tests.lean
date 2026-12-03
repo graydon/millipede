@@ -154,3 +154,4 @@ public import Tests.StackOracle
 public import Tests.StackBlocks
 public import Tests.FrameBlocks
 public import Tests.ModulePadded
+public import Tests.Sep.Cross
