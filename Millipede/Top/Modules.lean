@@ -590,7 +590,7 @@ def Mod.openCheck (funs : List Lin.Fn) (n : Nat) (idx : Std.HashMap String Nat)
     (decide (renumbering (base + k) < n) &&
       (List.range base).all (fun g => renumbering g != renumbering (base + k)) &&
       match fa[renumbering (base + k)]? with
-      | some fn' => fn'.name == Mod.origName origOf fn.name && fn'.frame == fn.frame &&
+      | some fn' => fn'.name == Mod.origName origOf fn.name && fn'.frame == fn.frame && fn'.data == fn.data &&
           fn'.code == fn.code.map (Lin.Instr.ren renumbering) && fn'.ret == fn.ret &&
           fn.code.all fun | .call g _ _ => decide (g < base) || keep g | _ => true
       | none => false)
@@ -606,7 +606,7 @@ def Mod.openEntryCheck (funs : List Lin.Fn) (n : Nat) (idx : Std.HashMap String 
   let keep := Mod.openKeep base s.lin
   s.lin.all fun fn => fn.name != entrySym ||
     match funs[n]? with
-    | some fn' => fn'.frame == fn.frame && fn'.code == fn.code.map (Lin.Instr.ren renumbering) &&
+    | some fn' => fn'.frame == fn.frame && fn'.data == fn.data && fn'.code == fn.code.map (Lin.Instr.ren renumbering) &&
         fn'.ret == fn.ret && fn.code.all fun | .call g _ _ => decide (g < base) || keep g | _ => true
     | none => false
 
@@ -662,7 +662,7 @@ def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : Str
   unless srcs.getLast?.any (·.top.isSome) do
     throw "modules: the last module does not hold the entry function"
   let tab := (Mod.withExtras [] extras l).tab
-  let funs := (Lin.linearizeTab tab 0).funs
+  let funs := (Lin.linearizeTab tab l.mainData).funs
   let idx := Mod.openIdx funs
   let refs := extras.flatMap fun f => f.body.refCallees extras
   unless Mod.keepsTab l tab && Mod.extrasByValue extras q do
