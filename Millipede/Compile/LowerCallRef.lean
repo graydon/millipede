@@ -2244,11 +2244,20 @@ theorem callRef_keep {varTypes ps os : List Ty} {r u : Ty} {name : String} {req 
   · exact hn e
 
 
+/-- A tail mode that splits its value keeps its in-place components when it drops the bytes it
+holds at the destination. -/
+theorem TQ.split_zero {f0 : Nat} {cs : List (Nat × Nat × Nat)} {bp d : Nat} {locs : List Loc}
+    {S : List SI} {t : Ty} {v : t.carrier} {f : Frame} {h : Heap}
+    (hv : TQ (.split f0 cs) bp d locs S t v f h) : TQ (.split 0 cs) bp d locs S t v f h := by
+  obtain ⟨bs, hr, -, hc⟩ := hv
+  exact ⟨bs, hr, by simp [slice, rd], hc⟩
+
 /-- After a reference call's callee returns, the caller's memory represents the write-backs of the
-`&mut` arguments and the callee's destination holds the result, provided the callee left the
-handed-back tuple in tail mode `callTl` and kept every byte the caller keeps. Each in-place
-component is the storage of its argument place (`RArgs.compAt_of`), so `writeBack_rel` applies. -/
-theorem callRef_back {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
+`&mut` arguments, provided the callee left each in-place component of the handed-back tuple at its
+argument place and kept every byte the caller keeps; the result's bytes may be anywhere. Each
+in-place component is the storage of its argument place (`RArgs.compAt_of`), so `writeBack_rel`
+applies. -/
+theorem callRef_backM {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
     {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
@@ -2257,7 +2266,7 @@ theorem callRef_back {varTypes ps os : List Ty} {r u : Ty} {name : String} {req 
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁)
     (bl' : Blocks) (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
     (hsep : (bl'.push (callRefFrame body args).data).Sep) (Bn : Nat) {f₂ : Frame} {m₁ : Heap}
-    (hv : TQ (callTl r args) Bn (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
+    (hv : TQ (.split 0 (args.comps r)) Bn (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
       (args.semS body.wordParam Bn shape.slotInfo env 0
         (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os))
       (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val f₂ m₁)
@@ -2265,9 +2274,7 @@ theorem callRef_back {varTypes ps os : List Ty} {r u : Ty} {name : String} {req 
       ¬ args.InMut shape.slotInfo env a → m₁ (UInt64.ofNat a) = h₁ (UInt64.ofNat a)) :
     MEnvRel m₁ shape.frameBase
         (args.writeBack env (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.2)
-        shape.locations shape.slotInfo ∧
-      Data.reprBytes (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
-        (rd m₁ (Bn + (callRefFrame body args).paramBytes) r.size) := by
+        shape.locations shape.slotInfo := by
   have hroom := H.room
   simp only [Exp.ownData] at hroom
   -- the write-back conditions of the slice arguments, from the callee's hand-back condition
@@ -2289,9 +2296,9 @@ theorem callRef_back {varTypes ps os : List Ty} {r u : Ty} {name : String} {req 
     have := args.vsafe_mok 0 j hvs.1 hj
     simp only [Nat.zero_add, Bool.and_eq_true] at this; exact this.2
   rw [Exp.exec_val] at hv ⊢
-  -- the tuple's bytes: the result first, then each in-place component at its argument place
-  obtain ⟨bs, hbr, hs0, hsc⟩ := hv
-  obtain ⟨hv1, hv2⟩ := pair_repr _ bs hbr
+  -- the tuple's bytes: each in-place component lies at its argument place
+  obtain ⟨bs, hbr, -, hsc⟩ := hv
+  obtain ⟨-, hv2⟩ := pair_repr _ bs hbr
   have hcomp := args.compAt_of (m := m₁) (wq := body.wordParam) (bp' := Bn)
     (SS := args.semS body.wordParam Bn shape.slotInfo env 0
       (shape.frameBase + shape.frameBytes) 0)
@@ -2305,10 +2312,37 @@ theorem callRef_back {varTypes ps os : List Ty} {r u : Ty} {name : String} {req 
   have HC : CallerAt bl' shape.frameBase shape.frameBytes (callRefFrame body args).data varTypes
       shape.locations shape.slotInfo shape.writable env h₁ :=
     ⟨H.lay, pass.heapRep, H.live.congr hbc hbs hbln, by rw [hbc, H.base]; omega, hsep⟩
-  refine ⟨writeBack_rel HC (by rw [hbc]; exact H.base) m₁ args env h₁ _ _ [] pass.heapRep
+  exact writeBack_rel HC (by rw [hbc]; exact H.base) m₁ args env h₁ _ _ [] pass.heapRep
     F.good.mutGood F.extOk H.frozen.1 H.restr.1 hmo hbk hvb hv2 hcomp
-    (fun a hl ha hn => hm a hl (by rw [hbc] at ha; exact ha) hn), ?_⟩
-  rw [← hs0]; exact hv1
+    (fun a hl ha hn => hm a hl (by rw [hbc] at ha; exact ha) hn)
+
+/-- After a reference call's callee returns, the caller's memory represents the write-backs of the
+`&mut` arguments (`callRef_backM`) and the callee's destination holds the result, provided the
+callee left the handed-back tuple in tail mode `callTl` and kept every byte the caller keeps. -/
+theorem callRef_back {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
+    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
+    {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
+    (hmo : args.mutOk [] = true) (F : CallRefArgFacts shape env body args)
+    (pass : CallRefPassed run bl shape env body args f h f₁ h₁)
+    (bl' : Blocks) (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
+    (hsep : (bl'.push (callRefFrame body args).data).Sep) (Bn : Nat) {f₂ : Frame} {m₁ : Heap}
+    (hv : TQ (callTl r args) Bn (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
+      (args.semS body.wordParam Bn shape.slotInfo env 0
+        (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os))
+      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val f₂ m₁)
+    (hm : ∀ a, InLive bl' a → (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) →
+      ¬ args.InMut shape.slotInfo env a → m₁ (UInt64.ofNat a) = h₁ (UInt64.ofNat a)) :
+    MEnvRel m₁ shape.frameBase
+        (args.writeBack env (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.2)
+        shape.locations shape.slotInfo ∧
+      Data.reprBytes (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
+        (rd m₁ (Bn + (callRefFrame body args).paramBytes) r.size) := by
+  refine ⟨callRef_backM H hmo F pass bl' hbc hbs hbln hsep Bn hv.split_zero hm, ?_⟩
+  rw [Exp.exec_val] at hv
+  obtain ⟨bs, hbr, hs0, -⟩ := hv
+  rw [Exp.exec_val, ← hs0]; exact (pair_repr _ bs hbr).1
 
 /-- A reference call whose result has no bytes simulates `exec`. The argument code passes the
 arguments, the callee runs in its own pushed block (`callRef_body_sim`) and keeps every byte the
@@ -2672,7 +2706,7 @@ theorem callRef_sret_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
 /-- A reference call whose result has bytes simulates `exec`. The caller passes the arguments and the
 address of the result's bytes at its watermark above the temporaries, the callee copies the result
 there through the pointer (`callRef_sret_code`), the caller's memory represents the write-backs
-(`callRef_back`), and the continuation runs with the result's variable at those bytes. -/
+(`callRef_backM`), and the continuation runs with the result's variable at those bytes. -/
 theorem callRef_sim_sret {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
     {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
@@ -2748,7 +2782,7 @@ theorem callRef_sim_sret {varTypes ps os : List Ty} {r u : Ty} {name : String} {
       obtain ⟨⟨fq, mq, hq', hmq⟩, hres, -⟩ := hv
       have hP : ∀ a, (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) →
           ¬ InR P r.size a := fun a ha e => by unfold InR at e; simp only [P] at e; omega
-      obtain ⟨hwb, -⟩ := callRef_back H hmo F pass bl' hbc hbs hbln hsep _ hq' fun a hl ha hn =>
+      have hwb := callRef_backM H hmo F pass bl' hbc hbs hbln hsep _ hq'.split_zero fun a hl ha hn =>
         (hmq a (hl.lt64 hsep.of_push) (hP a ha)).symm.trans (hm a ⟨hl, ha, hn⟩ hl)
       have hwb' := hwb.congr fun x hx => by
         have hv := Lay.vis_live H.base (by omega) H.lay H.live hx
@@ -2881,7 +2915,7 @@ def refCalleeOf {varTypes ps os : List Ty} {r : Ty} (name : String) (body : Exp 
 /-- The caller's half of a reference call whose result is returned as words: after the callee
 returns the result's words from its scratch slots from `RX`, with memory `m₁` that keeps the
 caller's live bytes outside the `&mut` arguments' places and holds the handed-back components in
-place, the caller's memory represents the write-backs (`callRef_back`), the caller stores the words
+place, the caller's memory represents the write-backs (`callRef_backM`), the caller stores the words
 at its watermark above the temporaries, and the continuation runs with the result's variable at
 those bytes. The callee may have run as code (`callRef_sim_word`) or by a hook. -/
 theorem callRef_word_cont {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
@@ -2895,7 +2929,7 @@ theorem callRef_word_cont {varTypes ps os : List Ty} {r u : Ty} {name : String} 
     (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
     (hsep : (bl'.push (callRefFrame body args).data).Sep)
     (hv : (∃ fq : Frame,
-      TQ (callTl r args) (bl'.push (callRefFrame body args).data).cur.base.toNat
+      TQ (.split 0 (args.comps r)) (bl'.push (callRefFrame body args).data).cur.base.toNat
         (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
         (args.semS body.wordParam (bl'.push (callRefFrame body args).data).cur.base.toNat shape.slotInfo env
           0 (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os))
@@ -2943,7 +2977,7 @@ theorem callRef_word_cont {varTypes ps os : List Ty} {r u : Ty} {name : String} 
   let P := shape.frameBase + (shape.frameBytes + args.temps body.wordParam 0)
   -- the caller's memory after the call, which represents the write-backs
   obtain ⟨⟨fq, hq'⟩, hW⟩ := hv
-  obtain ⟨hwb, -⟩ := callRef_back H hmo F pass bl' hbc hbs hbln hsep _ hq'
+  have hwb := callRef_backM H hmo F pass bl' hbc hbs hbln hsep _ hq'
     fun a hl ha hn => hm a ⟨hl, ha, hn⟩ hl
   -- the returned words in the caller's slots from `REXT`, stored at `P`
   have hWR : WordsRel r
@@ -2984,7 +3018,7 @@ theorem callRef_word_cont {varTypes ps os : List Ty} {r u : Ty} {name : String} 
 
 /-- A reference call whose result is returned as words simulates `exec`. The callee returns the
 result's words from its scratch slots (`callRef_word_code`) into the caller's scratch slots from
-`REXT`, the caller's memory represents the write-backs (`callRef_back`), the caller stores the
+`REXT`, the caller's memory represents the write-backs (`callRef_backM`), the caller stores the
 words at its watermark above the temporaries, and the continuation runs with the result's
 variable at those bytes. -/
 theorem callRef_sim_word {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
@@ -3059,7 +3093,8 @@ theorem callRef_sim_word {varTypes ps os : List Ty} {r u : Ty} {name : String} {
     (fun f' => (hwB _ (hlen f')).trans pass.basePtr.symm)
     (fun f' x hx _ => (hwF _ (hlen f') x hx).trans (pass.runs.keep x hx).symm)
     (fun bl' f' m₁ hbc hbs hbln hsep hv hm hh =>
-      callRef_word_cont H hmo ihk F pass hwr kk _ bl' f' m₁ hbc hbs hbln hsep hv hm hh)
+      callRef_word_cont H hmo ihk F pass hwr kk _ bl' f' m₁ hbc hbs hbln hsep
+        ⟨let ⟨fq, hq⟩ := hv.1; ⟨fq, hq.split_zero⟩, hv.2⟩ hm hh)
   unfold MSimFrom
   rw [FrameShape.code, lowerM_callRefB, ite_eq_right_of_eq_false _ _ (by simp [hrp]),
     ite_eq_left_of_eq_true _ _ (by simp [hwr])]

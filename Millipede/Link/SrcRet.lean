@@ -17,8 +17,9 @@ what the lowering gives.
 Theorem map:
 - `ExportSrc.retAt_of_tq`: the lowering's postcondition `TQ` for the body in mode `calleeTm`, read
   through the function's return operands `calleeRetOps`, is `ExportSrc.RetAt`.
-- `ExportSrc.tq_of_retAt`: the converse, which gives a final callee frame meeting `TQ` from an
-  outcome meeting `ExportSrc.RetAt`.
+- `retSlots_of_words`: words that hold a value are the scratch slots of some frame that holds it.
+- `ExportSrc.tq_of_retAt`: the converse of `ExportSrc.retAt_of_tq`, which gives a final callee frame
+  meeting `TQ` from an outcome meeting `ExportSrc.RetAt`, by `retSlots_of_words`.
 -/
 
 namespace Millipede.Comp.X64
@@ -42,6 +43,23 @@ theorem ExportSrc.retAt_of_tq (src : ExportSrc) (hwr : src.fn.body.wordRet = tru
   rw [Nat.zero_add, ← Flat.wordsAt_iff.1 hW j hj, ← hl.2 j hj]
   rfl
 
+/-- Words that hold a value as `RetAt` reads them are the scratch slots from `k` of some frame, which
+holds the value there. -/
+theorem retSlots_of_words {t : Ty} {v : t.carrier} {rets : List UInt64} (k : Nat)
+    (hlen : rets.length = t.slotN) (hW : WordsRel t v (Flat.Frame.ofList rets) 0) :
+    ∃ fr : Flat.Frame, (Flat.retSlots k t.slotN).map (Flat.Operand.eval fr) = rets ∧ WordsRel t v fr k := by
+  obtain ⟨B, hB, hW⟩ := hW
+  let fr : Flat.Frame := Flat.Frame.writes Flat.Frame.zero k rets
+  have hl := Flat.retSlots_eval fr k t.slotN
+  have hat : ∀ j, j < t.slotN → fr (k + j) = rets.getD j 0 :=
+    fun j hj => Flat.Frame.writes_at _ _ _ _ (by omega)
+  refine ⟨fr, ?_, B, hB, Flat.wordsAt_iff.2 fun j hj => ?_⟩
+  · apply List.ext_getElem (by rw [hl.1, hlen])
+    intro j h1 h2
+    have := hl.2 j (by rw [← hl.1]; exact h1)
+    rw [List.getElem_eq_getD 0, this, hat j (by rw [← hl.1]; exact h1), ← List.getElem_eq_getD 0]
+  · rw [hat j hj, ← Flat.wordsAt_iff.1 hW j hj, Nat.zero_add]; rfl
+
 /-- An outcome that holds the value `v` by the return convention `ExportSrc.RetAt` gives some final
 callee frame that reads the outcome's words through the return operands `calleeRetOps` and, with the
 outcome's memory, meets the lowering's postcondition for tail mode `calleeTm` of a word-returning
@@ -55,16 +73,6 @@ theorem ExportSrc.tq_of_retAt (src : ExportSrc) (hwr : src.fn.body.wordRet = tru
   unfold ExportSrc.RetAt at hr
   unfold calleeRetOps calleeTm
   simp only [hwr, ite_true, TQ]
-  obtain ⟨hlen, B, hB, hW⟩ := hr
-  let fr : Flat.Frame := Flat.Frame.writes Flat.Frame.zero (callFrame src.fn.body).firstFree out.rets
-  have hl := Flat.retSlots_eval fr (callFrame src.fn.body).firstFree src.fn.ret.slotN
-  have hat : ∀ j, j < src.fn.ret.slotN → fr ((callFrame src.fn.body).firstFree + j) = out.rets.getD j 0 :=
-    fun j hj => Flat.Frame.writes_at _ _ _ _ (by omega)
-  refine ⟨fr, ?_, B, hB, Flat.wordsAt_iff.2 fun j hj => ?_⟩
-  · apply List.ext_getElem (by rw [hl.1, hlen])
-    intro j h1 h2
-    have := hl.2 j (by rw [← hl.1]; exact h1)
-    rw [List.getElem_eq_getD 0, this, hat j (by rw [← hl.1]; exact h1), ← List.getElem_eq_getD 0]
-  · rw [hat j hj, ← Flat.wordsAt_iff.1 hW j hj, Nat.zero_add]; rfl
+  exact retSlots_of_words _ hr.1 hr.2
 
 end Millipede.Comp.X64

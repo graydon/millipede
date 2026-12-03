@@ -14,7 +14,12 @@ a theorem proves it or when it is listed here.
   functions. The link theorems (`ImpLink.Ok`) take an exporter's function that refines the
   interface definition, as `LinkSrc` gives, but also need the interface definition's frame to be no
   larger than the exporter's, because an importer's call of an import pushes the interface
-  definition's frame within the export's stack, and `LinkSrc` does not give that bound.
+  definition's frame within the export's stack, and `LinkSrc` does not give that bound. The importer
+  can check the bound itself, because it holds both the interface definition `f` and the recorded
+  signature `sg` of its name: `Mod.build` refuses unless `(Flat.callFrame f.body).data ≤ sg.stack`
+  and, for a function with reference parameters of modes `modes`,
+  `(callRefFrame f.body (varRArgs modes)).data ≤ sg.stack`; `ImpLink.Ok.frame` then takes these
+  bounds in place of `f.BlockFits g`, which no module can check because no module sees both bodies.
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
   imports meet their interface definitions' contracts: blocked on `Part.Compiled` from a compile
@@ -26,13 +31,6 @@ a theorem proves it or when it is listed here.
 - `BuildSrcLink.Statement` — Millipede/Link/ModBuild.lean — that modules `Mod.build` compiled from
   sources that fit together give `SrcLink`: each import's `ImpLink` must be built from the
   exporter's front, whose unit, export number and signature are not yet related to its source.
-- `importRefHook.Statement` — Millipede/Link/SrcConvHook.lean — that the hook of an import meeting
-  the contract `ImpSrcC` of a function with reference parameters answers for its body at every call
-  site (`Flat.RefHookSound`): the lowering's hypotheses `MHyp` of a reference callee must be read
-  back into the contract's terms, each parameter slot holding a word or the address of bytes that
-  represent the value (`ArgsDenote`) with the `&mut` places apart, and the contract's `OutsDenote`
-  turned into the tail mode's postcondition `TQ (callTl r args)` over the caller's slot infos; no
-  lemma yet goes from `MHyp` to these facts, as `mhyp_importArgs` does for word parameters.
 - `X64.runNested.Statement` — Millipede/Target/X64/SelectCall.lean — that every Lin state an
   x64-selected program reaches under its machine run's stack oracle has nested blocks: the
   simulation gives it for related states, and a Lin state after the machine halts is not related.
@@ -177,6 +175,11 @@ No compiled export meets the general convention `ImpSrcC` with a `&mut` paramete
 memory, because the meaning of a module's export reports the bytes at entry for every address, so
 a callee's writes to the ranges its caller lends never reach the caller. The word-only contract
 is a special case (`ImpSrc.toConv`).
+The module front does not refuse an export whose parameters cannot cross a module boundary, which
+the field `ImpSrcC.fit` (`ExportSrc.ParamsFit`) of that contract asks. It should refuse every
+exported function with a parameter `&T` or `&mut T` whose type has `T.data.shape = .slots _ _`, and
+the compile check should give `ownSlots`, that `body.wordParam j` holds of every owned parameter
+`j`, as the entry of a reference function already needs (`RefRootEntry.ownWords`).
 
 The test of the call count seeds the bug in `Blocks.push`, not in a mutant
 Lin step.

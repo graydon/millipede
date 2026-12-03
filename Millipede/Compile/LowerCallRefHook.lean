@@ -73,7 +73,7 @@ def RefHookSound (run : RunSetting) {ps os : List Ty} {r : Ty} (body : Exp [] ps
       (fun a => InLive bl a ∧ (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
         ¬ args.InMut shape.slotInfo env a)
       (fun v f m => (∃ fq : Frame,
-        TQ (callTl r args) (bl.push (callRefFrame body args).data).cur.base.toNat
+        TQ (.split 0 (args.comps r)) (bl.push (callRefFrame body args).data).cur.base.toNat
           (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
           (args.semS body.wordParam (bl.push (callRefFrame body args).data).cur.base.toNat shape.slotInfo env
             0 (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os)) v fq m) ∧

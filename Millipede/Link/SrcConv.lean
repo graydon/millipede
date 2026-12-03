@@ -26,6 +26,11 @@ by `Data.reprBytes`, which leaves the padding of a type unconstrained, so a resu
 returned through memory meets the contract whatever its padding bytes hold. The callee's stack lies
 below the caller's stack pointer and is not among the bytes an outcome reports.
 
+An import's contract `ImpSrcC` also says that the export's parameters can cross a module boundary
+(`ExportSrc.ParamsFit`): each parameter passed by value is a word that the function keeps in a frame
+slot, and no reference parameter has a `Slots` type, so that a caller lends exactly the type's
+bytes.
+
 An export whose parameters are words and whose result comes back in words is the special case
 `ExportConv.ofWords`, and every import that meets the word-only contract `ImpSrc` meets this one.
 
@@ -158,7 +163,7 @@ structure CoreAnswersC (x : ExportConv) (oracle : Oracle) (env : Env x.src.fn.pa
 words `vs`, result address `rp` and memory `h`. It reads the first `src.words` words. This is
 proof-only evidence. -/
 structure SrcPreC (x : ExportConv) (vs : List UInt64) (rp : UInt64) (h : Heap) : Prop where
-  /-- the arguments denote an environment, so no parameter is wild -/
+  /-- the arguments denote an environment -/
   denotes : ∃ env : Env x.src.fn.params, ArgsDenote h env x.src.kinds (vs.take x.src.words)
   /-- every environment they denote meets the source precondition -/
   requires : ∀ env : Env x.src.fn.params, ArgsDenote h env x.src.kinds (vs.take x.src.words) →
@@ -229,10 +234,25 @@ def ImpCostC (k : Nat) (x : ExportConv) (im : Imp) : Prop :=
     im.cost oracle vs h w ≤
       (x.src.fn.body.exec oracle .nil Millipede.X64.costModel .nil (Hb.of !x.outs.isEmpty) env w).steps
 
+/-- The parameters of an export can cross a module boundary. Every parameter passed by value is a
+word that the function keeps in a frame slot, so a caller passes its value and not the address of a
+copy. No reference parameter has a `Slots` type, because a call may pass such a parameter a slice
+view, which covers fewer bytes than the type's size, while a C caller lends the whole type. The
+module front refuses an export that breaks the second field. This is proof-only evidence. -/
+structure ExportSrc.ParamsFit (src : ExportSrc) : Prop where
+  /-- every parameter passed by value is kept in a frame slot -/
+  ownSlots : ∀ j, src.kinds[j]? = some .word → src.fn.body.wordParam j = true
+  /-- no reference parameter has a `Slots` type -/
+  refsWhole : ∀ (j : Nat) (t : Ty) (w : Bool), src.kinds[j]? = some (.ref w) → src.fn.params[j]? = some t →
+    ∀ (cnt : Nat) (sh : Shape), t.data.shape ≠ .slots cnt sh
+
 /-- Import `im` of a module whose frames start at slot `k` is a compiled export with convention
-`x`: its precondition holds wherever the safety precondition does, its outcome is the Core result,
-and it costs at most the Core steps. This is proof-only evidence. -/
+`x`: its parameters can cross a module boundary, its precondition holds wherever the safety
+precondition does, its outcome is the Core result, and it costs at most the Core steps. This is
+proof-only evidence. -/
 structure ImpSrcC (k : Nat) (x : ExportConv) (im : Imp) : Prop where
+  /-- the export's parameters can cross a module boundary -/
+  fit : x.src.ParamsFit
   /-- the import's precondition holds wherever the safety precondition does -/
   pre : ∀ oracle (ws : List UInt64) (rp : UInt64) h w (vs : List UInt64),
     SafePreC x oracle ws rp h w → ArgsAt k (x.cArgs ws rp) (Flat.Frame.ofList vs) →
@@ -273,6 +293,13 @@ theorem CoreAnswers.toConv {src : ExportSrc} (slots : src.SlotWords) {oracle : O
 /-- A word-only import contract is a contract of the word-only convention. -/
 theorem ImpSrc.toConv {k : Nat} {src : ExportSrc} {im : Imp} (hI : ImpSrc k src im) :
     ImpSrcC k (.ofWords src) im where
+  fit := ⟨fun j hk => hI.slot.inSlots j (by
+      obtain ⟨hl, -⟩ := List.getElem?_eq_some_iff.1 hk
+      rwa [show (ExportConv.ofWords src).src = src from rfl, hI.slot.byValue, wordKinds, List.length_map] at hl),
+    fun j t w hk _ => by
+      have hk' := hI.slot.byValue ▸ hk
+      simp only [wordKinds, List.getElem?_map] at hk'
+      cases hj : src.fn.params[j]? <;> simp [hj] at hk'⟩
   pre oracle ws _ h w vs hpre hA :=
     hI.pre oracle ws h w vs (let ⟨env, hd, hs⟩ := hpre.entry; ⟨env, hd, hs⟩) hA
   core oracle ws rp h w vs env E hw :=

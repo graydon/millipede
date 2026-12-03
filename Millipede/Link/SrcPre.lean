@@ -16,14 +16,12 @@ caller can check: every argument denotes a value, the values meet the source fun
 Each parameter has a kind, which says how its value arrives. A word parameter is a scalar of one or
 eight bytes passed in one argument word, which holds the value zero-extended. A reference `&` or
 `&mut` is one argument word holding the address of the value's bytes. A slice is two argument
-words, the address of its first cell and the number of cells it views. A reference or a slice
-denotes a value only when its address is aligned for the referent's type, so an argument with a
-misaligned pointer denotes nothing. A compiled module exports only functions whose parameters and
+words, the address of its first cell and the number of cells it views. A slice denotes a value only
+when its address is aligned for the referent's type, while a reference may hold any address, because
+the lowering reads and writes a referent byte by byte. A compiled module exports only functions whose parameters and
 result are words (`ExportSrc.SlotWords`).
 
 Theorem map:
-- `ParamDenotes.not_wild` and `ArgsDenote.not_wild`: no value is denoted through a misaligned
-  pointer.
 - `decode?_eq_some`, `decode?_isSome`: the noncomputable decode returns a denoted environment, and
   it returns one exactly when one exists.
 - `ParamDenotes.slotRel`: a word parameter's denoted value is the one the lowering's frame relation
@@ -84,13 +82,6 @@ def Aligned (t : Ty) (a : Nat) : Prop := a % max t.align 1 = 0
 
 instance (t : Ty) (a : Nat) : Decidable (Aligned t a) := inferInstanceAs (Decidable (_ = _))
 
-/-- A parameter is wild when the address of the range it lends is misaligned for its type. A word
-parameter is never wild. -/
-def ParamKind.Wild (t : Ty) (k : ParamKind) (ws : List UInt64) : Prop :=
-  match k.range t ws with
-  | some (a, _) => ¬ Aligned t a
-  | none => False
-
 /-- The value `v` of type `t` is represented by the `t.size` bytes of memory `h` at address `A`. -/
 def RefDenotes (h : Heap) (t : Ty) (A : Nat) (v : t.carrier) : Prop :=
   ∃ B, Data.reprBytes v B ∧ rd h A t.size = B
@@ -103,22 +94,14 @@ def SliceDenotes (h : Heap) (t : Ty) (A len : Nat) (v : t.carrier) : Prop :=
 
 /-- The Core value `v` of type `t` that a parameter of kind `k` denotes from its argument words `ws`
 and memory `h`. A word parameter denotes the value its word represents, as `WordRel` reads it. A
-reference or slice denotes the value its bytes represent, when its address is aligned. -/
+reference denotes the value its bytes represent, and a slice the value its bytes represent when its
+address is aligned. -/
 def ParamDenotes (h : Heap) (t : Ty) :
     ParamKind → List UInt64 → t.carrier → Prop
   | .word, [w], v => t.wordTy = true ∧ WordRel t v w
-  | .ref _, [a], v => Aligned t a.toNat ∧ RefDenotes h t a.toNat v
+  | .ref _, [a], v => RefDenotes h t a.toNat v
   | .slice _, [a, n], v => Aligned t a.toNat ∧ SliceDenotes h t a.toNat n.toNat v
   | _, _, _ => False
-
-/-- No value is denoted through a wild parameter. -/
-theorem ParamDenotes.not_wild {h : Heap} {t : Ty} {k : ParamKind}
-    {ws : List UInt64} {v : t.carrier} (hd : ParamDenotes h t k ws v) : ¬ k.Wild t ws := by
-  unfold ParamKind.Wild
-  match k, ws, hd with
-  | .ref _, [_], hd => simpa [ParamKind.range] using hd.1
-  | .slice _, [_, _], hd => simpa [ParamKind.range] using hd.1
-  | .word, [_], _ => simp [ParamKind.range]
 
 /-- The environment `env` of parameters `ps` with kinds `ks` that the argument words `ws` and memory
 `h` denote: each parameter in turn takes its kind's number of words from the front of `ws`, and
@@ -137,11 +120,6 @@ def refRanges : List Ty → List ParamKind → List UInt64 → List (Nat × Nat 
       ((k.range t (ws.take k.words)).map fun r => (r.1, r.2, k.isMut)).toList ++
         refRanges ts ks (ws.drop k.words)
   | _, _, _ => []
-
-/-- Some parameter is wild. -/
-def ArgsWild : List Ty → List ParamKind → List UInt64 → Prop
-  | t :: ts, k :: ks, ws => k.Wild t (ws.take k.words) ∨ ArgsWild ts ks (ws.drop k.words)
-  | _, _, _ => False
 
 /-- Every parameter has its argument words: one kind per parameter, and as many words as each kind
 reads. -/
@@ -174,17 +152,6 @@ theorem KindsFit.length_le : ∀ {ps : List Ty} {ks : List ParamKind} {ws : List
     omega
   | [], _ :: _, _, h => h.elim
   | _ :: _, [], _, h => h.elim
-
-/-- No environment is denoted when some parameter is wild. -/
-theorem ArgsDenote.not_wild {h : Heap} :
-    ∀ {ps : List Ty} {env : Env ps} {ks : List ParamKind} {ws : List UInt64},
-      ArgsDenote h env ks ws → ¬ ArgsWild ps ks ws
-  | _, .nil, [], _, _ => by simp [ArgsWild]
-  | _, .cons _ _, _ :: _, _, hd => by
-    simp only [ArgsWild, not_or]
-    exact ⟨hd.1.not_wild, ArgsDenote.not_wild hd.2⟩
-  | _, .nil, _ :: _, _, hd => hd.elim
-  | _, .cons _ _, [], _, hd => hd.elim
 
 /-- The decode of the arguments: an environment they denote, chosen, and `none` when there is none.
 It is noncomputable, because `Data.repr` is a relation. -/
@@ -250,7 +217,7 @@ theorem ParamDenotes.ref_varRel {h : Heap} {t : Ty} {writable : Bool}
     {a : UInt64} {v : t.carrier} (hd : ParamDenotes h t (.ref writable) [a] v) {bp o : Nat}
     (hp : decodeLE (rd h (bp + o) 8) = a) :
     VarRel h t v ⟨a.toNat, none, none⟩ ∧ PtrOk h bp (.ref o) ⟨a.toNat, none, none⟩ :=
-  ⟨refDenotes_iff_varRel.1 hd.2, by simp [PtrOk, hp]⟩
+  ⟨refDenotes_iff_varRel.1 hd, by simp [PtrOk, hp]⟩
 
 /-- A view's extent lies inside its value's bytes. -/
 theorem ViewOK.le_size {t : Ty} {v : t.carrier} {e : Nat} (hv : ViewOK t v e) : e ≤ t.size := by
@@ -337,15 +304,16 @@ structure ExportSrc.SlotWords (src : ExportSrc) : Prop where
   /-- the function returns its result in words -/
   wordRet : src.fn.body.wordRet = true
 
-/-- Each `&mut` range is apart from every other lent range. -/
+/-- Each `&mut` range shares no byte with any other lent range. An empty range shares no byte with
+any range, wherever its address lies. -/
 def MutDisjoint (rs : List (Nat × Nat × Bool)) : Prop :=
-  ∀ (i j a n b m : Nat) (mb : Bool), i ≠ j → rs[i]? = some (a, n, true) → rs[j]? = some (b, m, mb) → Disj a n b m
+  rs.Pairwise fun x y => (x.2.2 || y.2.2) = true → ∀ z, InR x.1 x.2.1 z → ¬ InR y.1 y.2.1 z
 
 /-- The precondition a caller establishes for an export with source `src`, called with argument
 words `vs` and memory `h`. It reads the first `src.words` words, in the order of `fn.params`. This
 is proof-only evidence. -/
 structure SrcPre (src : ExportSrc) (vs : List UInt64) (h : Heap) : Prop where
-  /-- the arguments denote an environment, so no parameter is wild -/
+  /-- the arguments denote an environment -/
   denotes : ∃ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words)
   /-- every environment they denote meets the source precondition -/
   requires : ∀ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words) → src.requires env
@@ -359,7 +327,7 @@ call keeps the callee's body but not its `requires`, so an importing module can 
 each call of an import from the environment its call passes. This is proof-only evidence. -/
 structure SafePre (src : ExportSrc) (oracle : Oracle) (vs : List UInt64) (h : Heap) (w : World) :
     Prop where
-  /-- the arguments denote an environment, so no parameter is wild, and the body is safe from it -/
+  /-- the arguments denote an environment, and the body is safe from it -/
   entry : ∃ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words) ∧
     src.fn.body.safe oracle .nil env w
 
