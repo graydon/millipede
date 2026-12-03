@@ -113,14 +113,21 @@ private copy `f%m` is `f`. -/
 def resultDef (T : FnTable) (n : String) : Option FnDef :=
   T.get? n <|> T.get? ((n.splitOn "%").headD n)
 
-/-- The first function of `names` whose result type has padding, or whose result type `T` does not
-give, which is a function that no table defines. -/
+/-- The first function of `names` that returns its result in words (`Exp.wordRet`) and whose
+result type has padding, or whose result type `T` does not give, which is a function that no table
+defines. The padding bytes of a result returned in words reach the caller's registers, so they must
+be fixed by the value. A larger result goes through a hidden result pointer into the caller's
+memory, where its padding bytes are unspecified as they are for a C struct, so its padding is not
+refused. -/
 def firstPadded (T : FnTable) (names : List String) : Option String :=
-  names.find? fun n => ((resultDef T n).map fun f => !f.ret.data.shape.padFree).getD true
+  names.find? fun n =>
+    ((resultDef T n).map fun f => f.body.wordRet && !f.ret.data.shape.padFree).getD true
 
-/-- When no name of `names` is padded, `T` gives each one a result type without padding. -/
+/-- When no name of `names` is padded, `T` gives each one a result type, which has no padding
+when the function returns its result in words. -/
 theorem firstPadded_eq_none {T : FnTable} {names : List String} (h : firstPadded T names = none)
-    {n : String} (hn : n ∈ names) : ∃ f, resultDef T n = some f ∧ f.ret.data.shape.padFree = true := by
+    {n : String} (hn : n ∈ names) :
+    ∃ f, resultDef T n = some f ∧ (f.body.wordRet = true → f.ret.data.shape.padFree = true) := by
   unfold firstPadded at h
   have := List.find?_eq_none.mp h n hn
   cases hr : resultDef T n <;> simp_all
@@ -290,8 +297,8 @@ def exportNames (modOf : String → String) (top : String) (l : Compile.Lowered)
   ((fs.toList.flatMap fun f => cross (modOf f.name) f.body.calls) ++
     cross top l.tab.main.calls).eraseDups
 
-/-- `splitUnits` after the check that no export of the program returns a type with padding or a
-type that `T` does not give, which the error names with its module. -/
+/-- `splitUnits` after the check that no export of the program returns in words a type with
+padding, and that `T` gives the result type of every export, which the error names with its module. -/
 def split (modOf : String → String) (top prog : String) (info : Info)
     (l : Compile.Lowered) (T : FnTable := []) : Except String (List Src) :=
   match firstPadded T (exportNames modOf top l) with
@@ -307,7 +314,8 @@ theorem split_units {modOf : String → String} {top prog : String} {info : Info
   unfold split at h
   cases hp : firstPadded T (exportNames modOf top l) <;> simp_all
 
-/-- A split that succeeds has no export whose result type `T` does not give or has padding. -/
+/-- A split that succeeds has no export whose result type `T` does not give, and no export that
+returns in words a result type with padding. -/
 theorem split_firstPadded {modOf : String → String} {top prog : String} {info : Info}
     {l : Compile.Lowered} {T : FnTable} {srcs : List Src}
     (h : split modOf top prog info l T = .ok srcs) :

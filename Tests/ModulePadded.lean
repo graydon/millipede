@@ -17,9 +17,10 @@ words has none, so the split succeeds. A split given no function table refuses, 
 result type to check. The check reads only exports, so when every function is in one module the
 padded result of `sum2` splits. `compileModular` of a program with an `mp def` that returns a byte
 and a word, placed in a module of its own, refuses with the same message, and the program with a
-word pair compiles. So do a function that returns a `Bool` in a module of its own, which the
-program's step calls across modules, and the padded function in a module with the one function
-that calls it.
+word pair compiles. So does a function that returns a `Bool` in a module of its own, which the
+program's step calls across modules, and so does the padded function in a module with the one
+function that calls it. The check reads only results returned in words, so a function in a module
+of its own whose padded result takes three words, and goes through a result pointer, compiles.
 -/
 
 namespace Millipede.Tests.ModulePadded
@@ -96,6 +97,16 @@ mp def bStep (r : &mut UInt64) : Unit := do
   ()
 mp program bProg (root : UInt64) init pInit step bStep
 
+/-- A function whose three-word result has seven bytes of padding, which it returns through a
+hidden result pointer. -/
+mp def wide (x : UInt64) : UInt8 × (UInt64 × UInt64) := ⟨7, ⟨x, x⟩⟩
+/-- Adds a word of `wide`'s result to the root. -/
+mp def wStep (r : &mut UInt64) : Unit := do
+  let p := wide r
+  r := r +% p.2.1
+  ()
+mp program wProg (root : UInt64) init pInit step wStep
+
 /-- Gives `padded` its own module. -/
 def modOfPad (n : String) : String := if (n.splitOn "padded").length > 1 then "pad" else "top"
 
@@ -113,6 +124,7 @@ def driver : String := driverWith pProg modOfPad
 def modOfBool (n : String) : String := if (n.splitOn "isThree").length > 1 then "pad" else "top"
 
 #guard driverWith bProg modOfBool = "ok"
+#guard driverWith wProg (fun n => if (n.splitOn "wide").length > 1 then "pad" else "top") = "ok"
 /-- The options under which `driverWith` compiles `bProg`. -/
 def bOpts : Compile.Options :=
   { opt := { noInline := Opt.noInlineOf bProg modOfBool "top" fun _ => false } }
