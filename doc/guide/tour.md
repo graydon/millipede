@@ -644,8 +644,7 @@ function, position, memory, world and clock at every step and every mapped slot'
 location. Its stack bound is no larger. When the checker refuses, `compile` keeps the program as it
 was, so a bug in the allocator costs speed, never correctness.
 
-By default `compile` uses six preserved register locations on arm64 and five on x64, where `r15`
-is reserved, and caller-saved registers, six on x64 and fourteen on arm64, as
+By default `compile` uses six preserved register locations on arm64 and on x64, and caller-saved registers, six on x64 and fourteen on arm64, as
 locations for values that are not live across a call. A check refuses a value live in a register
 that an instruction destroys.
 

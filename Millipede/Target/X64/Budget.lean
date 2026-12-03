@@ -10,8 +10,8 @@ public import Millipede.Target.Budget
 
 The check of a potential certificate is shared by both ISAs, and x64 supplies its instruction counts
 with `k` preserved and `c` caller-saved register locations. `instrs k c P fn ins` is the number of
-machine instructions one Lin step executes, and `main`'s entry is `sub rsp`, followed by `lea r15`
-with the option `mb`. `budgetOk` is the shared check at these counts and their potential, and it is
+machine instructions one Lin step executes, and `main`'s entry moves `rsp` and
+saves the preserved registers it writes. `budgetOk` is the shared check at these counts and their potential, and it is
 the check `compile` runs.
 -/
 

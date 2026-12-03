@@ -188,7 +188,7 @@ register whose value is dead after the call, unless the register belongs to a de
 holds an argument. A frame therefore does not grow when registers are used, so the stack bound is
 no larger with registers than without. The scratch registers that every block uses, `rax r10` on x64, `x9` and `x15` to `x17` on arm64
 and `t0` to `t4` on RV64, hold no location, and neither do `r11`, which `syscall` destroys on
-hardware but not under qemu, `x18`, which Apple platforms reserve, and `r15`.
+hardware but not under qemu, and `x18`, which Apple platforms reserve.
 
 Calls on the Linux targets use the standard C convention. The allocator
 places word parameter `j` of a function, for `j < 6`, in the `j`-th integer argument register of
@@ -202,7 +202,7 @@ restores them before it returns, and it keeps no frame record.
 
 On x64 the fourth word parameter is in `r10` instead of `rcx`, which is the selector's scratch
 register, `rbp` is a preserved location, so no frame record is kept and `rsp` is not aligned by
-one, and `r15` is reserved and holds no location. On arm64 the arguments are in the registers of
+one. On arm64 the arguments are in the registers of
 the first six caller-saved locations, `x4` to `x7`, `x10` and `x11`, and `x30` is kept in the
 frame's top word, because the default location map is unchanged; `x28` is reserved and `x18` and
 `x29` hold no location. RV64 likewise passes arguments in `t5`, `t6` and `a4` to `a7`, keeps `ra`

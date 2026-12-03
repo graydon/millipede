@@ -321,7 +321,8 @@ def tf3 (name : String) (e : Exp [] [Ty.u64, Ty.u64, Ty.u64] Ty.u64) (fn ref : L
 /-! ### High register pressure
 
 `hpLeaf` is a leaf with twelve values live at once, and `hpCall` keeps eight values live across
-three calls while it computes temporaries between them. They measure the register locations
+three calls while it computes temporaries between them, and `hpNest` keeps eight values live
+across a call of `hpLeaf`, so that both use every preserved register. They measure the register locations
 under pressure (doc/measurements.md). -/
 
 mp def hpLeaf (a b c : UInt64) : UInt64 :=
@@ -384,6 +385,25 @@ def refHpCall (a : List UInt64) : UInt64 :=
   let w3 := ac t4 v7
   w1 + w2 + w3 + t1 + t2 + t3 + t4 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8
 
+mp def hpNest (a b c : UInt64) : UInt64 :=
+  let v1 := a +% b
+  let v2 := a ^^^ c
+  let v3 := b *% 3
+  let v4 := c +% 7
+  let v5 := a -% c
+  let v6 := b ||| c
+  let v7 := a &&& b
+  let v8 := c *% 5
+  let w := hpLeaf v1 v2 v3
+  w +% v1 *% v8 +% (v2 ^^^ v7) +% v3 *% v6 +% (v4 ^^^ v5) +% v5 +% v6 +% v7 +% v8
+
+def refHpNest (a : List UInt64) : UInt64 :=
+  let x := a[0]!; let y := a[1]!; let z := a[2]!
+  let v1 := x + y; let v2 := x ^^^ z; let v3 := y * 3; let v4 := z + 7
+  let v5 := x - z; let v6 := y ||| z; let v7 := x &&& y; let v8 := z * 5
+  let w := refHpLeaf [v1, v2, v3]
+  w + v1 * v8 + (v2 ^^^ v7) + v3 * v6 + (v4 ^^^ v5) + v5 + v6 + v7 + v8
+
 /-- A loop with a test that ends it early and a range test of a byte, whose conditions the
 compiled code tests by branches on the comparisons (`Compile.Options.branches`). -/
 mp def rangeSum (x y : UInt64) : UInt64 := do
@@ -424,6 +444,7 @@ def funcs : List TestFn :=
    tf3 "minmax" minmax.exp (fun a => (minmax a[0]! a[1]! a[2]!).run) refMinmax,
    tf3 "hpLeaf" hpLeaf.exp (fun a => (hpLeaf a[0]! a[1]! a[2]!).run) refHpLeaf,
    tf3 "hpCall" hpCall.exp (fun a => (hpCall a[0]! a[1]! a[2]!).run) refHpCall,
+   tf3 "hpNest" hpNest.exp (fun a => (hpNest a[0]! a[1]! a[2]!).run) refHpNest,
    tf2 "rangeSum" rangeSum.exp (fun a => (rangeSum a[0]! a[1]!).run) refRangeSum]
 
 end Millipede.Tests.Differential

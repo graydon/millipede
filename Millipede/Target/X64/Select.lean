@@ -102,9 +102,7 @@ register (`memX`, `memM`). Otherwise it computes `rax := a + off` with the opera
 `movabs r10, off` and `add`, and accesses `[rax]` (`memAddrR`). A `store w a off b` computes the
 same address and stores `b` or its low byte from its register. A function with data keeps its
 block above its slots and save words, so `block x` is `lea x, [rsp + 8w]` with `w` the words below
-the block. The selector reserves `r15`,
-which is no location's register and which no load writes, so at most five preserved locations
-remain.
+the block, so no register holds a base address and all six preserved registers can be locations.
 
 ## Refusals
 
@@ -989,7 +987,7 @@ which a location live after a call is a caller-saved one that the call does not 
 (`Live.clobOk`), and it refuses a program with a function that has no code. -/
 def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
-  if maxK ≤ k then .error "select: r15 holds the data region's address"
+  if maxK < k then .error "select: more preserved register locations than preserved registers"
   else if P.funs.any (·.code.isEmpty) then .error "select: a function has no code"
   else if abiArgs k c (RegAlloc.Live.of P) P = false then .error abiArgsMsg
   else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (RegAlloc.Live.of P) P = true then
@@ -1030,7 +1028,7 @@ theorem selInstrArr_eq (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveS
 code runs. -/
 def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
-  if maxK ≤ k then .error "select: r15 holds the data region's address"
+  if maxK < k then .error "select: more preserved register locations than preserved registers"
   else if P.funs.any (·.code.isEmpty) then .error "select: a function has no code"
   else
     let lvo := RegAlloc.Live.of P

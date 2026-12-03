@@ -675,8 +675,8 @@ def Reg.scratch (r : Reg) : Bool := r ∈ [Reg.rax, .r10]
 theorem binKill_ne_rsp {op : BinOp} {r : Reg} (h : r ∈ binKill op) : r ≠ .rsp := by
   cases op <;> simp [binKill] at h <;> (try rcases h with rfl | rfl | rfl) <;> (try subst h) <;> decide
 
-/-- A register `binR` writes, its destination or a scratch or killed register, is neither `rsp`
-nor `r15` when its destination is neither. -/
+/-- A register `binR` writes, its destination or a scratch or killed register, is `rsp` or a
+preserved register of no location at or above `k` only when its destination is. -/
 theorem binW_ok {op : BinOp} {d r : Reg} {k : Nat} (hd : Free k d)
     (h : r = d ∨ r.scratch = true ∨ r ∈ binKill op) : Free k r := by
   rcases h with rfl | h | h

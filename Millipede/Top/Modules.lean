@@ -68,13 +68,15 @@ def ownOrder (name : Nat → String) (calls : Nat → List Nat) (fs : List Nat) 
   let byName := fun (l : List Nat) => (l.toArray.qsort fun a b => name a < name b).toList
   let mut done : Std.HashMap Nat Unit := {}
   let mut out : Array Nat := #[]
+  -- a walk pops each function once and reads each call once, so this bounds its steps
+  let fuel := fs.length + (fs.flatMap calls).length + 1
   for r in byName fs do
     -- a depth-first walk with an explicit stack of (function, callees still to visit)
     let mut stack : List (Nat × List Nat) := []
     if !done.contains r then
       done := done.insert r ()
       stack := [(r, byName ((calls r).filter inMod.contains))]
-    for _ in [0:4 * fs.length + 4] do
+    for _ in [0:fuel] do
       match stack with
       | [] => break
       | (i, []) :: rest => out := out.push i; stack := rest

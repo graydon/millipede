@@ -15,6 +15,8 @@ requires each run to fail. The mutants are these:
 
 * `xreg-no-save` stores no preserved register into the frame, so an entry does not save the
   preserved registers its function writes;
+* `xreg-no-save-r15` stores no `r15` into the frame, so a callee that writes `r15` restores it
+  from a frame word it never wrote and its caller loses the value it keeps there;
 * `xreg-restore-word` restores a location register from the wrong frame word at `ret`;
 * `xreg-r10` puts location 0 in `r10`, which holds the second operand and the divisor;
 * `xreg-div` puts location 0 in `rdx`, which division and the length of `write` clobber;
@@ -252,6 +254,9 @@ def xRevMoves (is : List SI) : List SI :=
 
 def xregMutants : List XRegMutant := [
   ⟨"xreg-no-save", ["addClamp", "clamp3", "lcg"], fun is => is.filter (!isSave ·)⟩,
+  ⟨"xreg-no-save-r15", ["hpNest"], fun is => is.filter fun
+    | .op (.store (.base .rsp d) .r15) => negDisp d
+    | _ => true⟩,
   ⟨"xreg-restore-word", ["addClamp", "arith", "cmps"], xPerInstr fun
     | .load r (.base .rsp d) =>
       if xIsLoc r && !negDisp d then [.load r (.base .rsp (d + 8))] else [.load r (.base .rsp d)]

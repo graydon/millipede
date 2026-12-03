@@ -21,6 +21,7 @@ System V argument registers, and a function whose parameter is live across a cal
 its module copies the parameter at the function's entry. Such a function also has its C name, a
 second symbol at its address through which C calls it. A program whose entry function has a data
 block compiles module by module, and the check refuses an entry function without those bytes.
+A function that calls another of its module many times still comes after it in the module.
 -/
 
 namespace Millipede.Tests.Sep.Modular
@@ -61,6 +62,12 @@ def entryDataFolds (zero : Bool) : Bool :=
 #guard entryDataFolds false && !entryDataFolds true
 #guard (Mod.driverSplit {} modOfName "top" [] C.prog x64Linux).toBool
 #guard (compileModular {} modOfName "top" [] C.prog x64Linux).toBool
+
+-- A function that calls another function of its module twenty times comes after it in the
+-- module, because the walk that orders a module's functions reads each call once and runs until
+-- it has placed every function.
+#guard Mod.ownOrder (fun i => if i = 0 then "g" else "f")
+  (fun i => if i = 1 then List.replicate 20 0 else []) [0, 1] == [0, 1]
 
 /-- info: [[true], [true], [true]] -/
 #guard_msgs in

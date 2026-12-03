@@ -106,7 +106,7 @@ namespace Compile
 
 /-- The compiler's options. -/
 structure Options where
-  /-- the number of preserved register locations, at most `X64.maxK - 1`; with 0 every location is a
+  /-- the number of preserved register locations, at most `X64.maxK`; with 0 every location is a
   frame slot, and `none` takes the default `X64.kDefault` -/
   regs : Option Nat := none
   /-- let the allocator give one location to the values that copies make equal
@@ -232,9 +232,9 @@ def bytesOf (B : Backend) (p : Program) : Except String (List UInt8) :=
 
 end Compile
 
-/-- The number of x64 preserved register locations under options `o`. `r15` is reserved, so at
-most five remain. -/
-def Compile.x64K (o : Compile.Options) : Nat := min (o.regs.getD X64.kDefault) (X64.maxK - 1)
+/-- The number of x64 preserved register locations under options `o`, at most `X64.maxK`, one for
+each of `rbx rbp r12 r13 r14 r15`. -/
+def Compile.x64K (o : Compile.Options) : Nat := min (o.regs.getD X64.kDefault) X64.maxK
 
 /-- The caller-saved register locations of x64, all six of them, so that every argument register
 of the standard convention is a location. -/

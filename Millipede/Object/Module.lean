@@ -318,7 +318,7 @@ def x64Tgt (o : Compile.Options) : Tgt :=
   let c := Compile.x64C o
   { target := x64Linux, arch := X64.arch, asm := X64.asm, k, c,
     cls := X64.cls k c (Compile.x64Pins o), cls0 := X64.cls k 0,
-    guard := !decide (X64.maxK ≤ k),
+    guard := !decide (X64.maxK < k),
     maxFrame := 2 ^ 24,
     selFast := fun lvo V T fs _ _ =>
       { X64.selector k c o.sel lvo (P := V) with

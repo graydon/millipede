@@ -437,7 +437,7 @@ theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     R.x64_block Q0 hmain hm.1 hm.2.1 hm.2.2.1 hm.2.2.2
   refine ⟨{ funs := fs, data := ds, main := Q0.main, bss := [] }, ?_, rfl, rfl,
     hf, hd⟩
-  have hg' : ¬X64.maxK ≤ Compile.x64K o := by simpa [x64Tgt] using hg
+  have hg' : ¬X64.maxK < Compile.x64K o := by simpa [x64Tgt] using hg
   have hcl : Compile.x64C o = 0 ∨ RegAlloc.Live.clobOk (X64.cls (Compile.x64K o) (Compile.x64C o)).across
       (RegAlloc.Live.of { Q0 with funs := funsP srcs pss }) { Q0 with funs := funsP srcs pss } = true := by
     by_cases hc : Compile.x64C o = 0

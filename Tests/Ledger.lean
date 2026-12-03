@@ -63,9 +63,9 @@ meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 -- The pipeline line names the backend's passes as they run, with the default number of
 -- register locations, their registers and the selector.
 #guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regs := some 0 }) "regs := (some 0)"
--- `r15` is reserved and is no location's register.
-#guard contains (text x64Linux) s!"validated register allocation with {X64.maxK - 1} register locations rbx rbp r12 r13 r14"
-#guard contains (text x64Linux) s!"select (X64.select {X64.maxK - 1}"
+-- Every preserved register, `r15` included, is a location's register.
+#guard contains (text x64Linux) s!"validated register allocation with {X64.maxK} register locations rbx rbp r12 r13 r14 r15"
+#guard contains (text x64Linux) s!"select (X64.select {X64.maxK}"
 
 -- The ledger lists the kernel's declared cost of each extern: `read` and `write` linear in the
 -- bytes moved, where an error result counts the whole buffer, `exit` constant, and any other

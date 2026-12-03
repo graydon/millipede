@@ -11,6 +11,11 @@ a theorem proves it or when it is listed here.
 - `X64.runNested.Statement` — Millipede/Target/X64/SelectCall.lean — that every Lin state an
   x64-selected program reaches under its machine run's stack oracle has nested blocks: the
   simulation gives it for related states, and a Lin state after the machine halts is not related.
+- `Mod.foldCheck_complete.Statement` — Millipede/Object/ModuleSound.lean — that the check of the
+  modules' numbering accepts every split the driver makes: proving that each module's function,
+  renumbered through the private copies, the module's own numbering and the combined layout, is
+  the linearized function needs the order of a module's functions and the name maps of the split
+  and the copies to be proved correct. `Mod.foldCheck_entry` proves the entry function's part.
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
