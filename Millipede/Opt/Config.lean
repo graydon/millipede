@@ -39,8 +39,14 @@ structure Config where
 deriving Repr, DecidableEq
 
 /-- The registered passes, in the order they run within a round, where `inline` leaves the
-callees `nl` called. -/
-def registry (nl : List String) : List Pass := [inlinePass nl, foldPass, dcePass, strengthPass, scPass]
+callees `nl` called and every pass leaves the bodies of the callees `imports` as they are. A module
+names in `imports` the functions it imports, whose bodies at its call sites must stay those that the
+exporting module was compiled from. -/
+def registry (nl : List String) (imports : List String := []) : List Pass :=
+  match imports with
+  | [] => [inlinePass nl, foldPass, dcePass, strengthPass, scPass]
+  | imports => [inlinePassO imports nl, foldPassO imports, dcePassO imports, strengthPassO imports,
+      scPassO imports]
 
 /-- The names of the switches of the registered passes. -/
 def names : List String := ((registry []).map (·.switch)).eraseDups
@@ -52,19 +58,23 @@ def Config.all : Config := { on := names }
 def Config.none : Config := { on := [] }
 
 /-- The enabled passes, in registry order. -/
-def Config.passes (o : Config) : List Pass := (registry o.noInline).filter (o.on.contains ·.switch)
+def Config.passes (o : Config) (imports : List String := []) : List Pass :=
+  (registry o.noInline imports).filter (o.on.contains ·.switch)
 
 /-- The enabled passes that run under cost model `costModel`. -/
-def Config.passesAt (o : Config) (costModel : CostModel) : List Pass := o.passes.filter (·.costOk costModel)
+def Config.passesAt (o : Config) (costModel : CostModel) (imports : List String := []) : List Pass :=
+  (o.passes imports).filter (·.costOk costModel)
 
 /-- The optimiser, which runs the enabled passes that `costModel` admits `o.rounds` times at cost
-model `costModel` and frame model `frameModel`, each under the resource guard. -/
-def Config.optimize (o : Config) (costModel : CostModel) (frameModel : FrameModel) (p : Program) : Program :=
-  if o.passes.isEmpty then p else Opt.rounds costModel frameModel (o.passesAt costModel) o.rounds p
+model `costModel` and frame model `frameModel`, each under the resource guard and each leaving the
+bodies of the callees `imports` as they are. -/
+def Config.optimize (o : Config) (costModel : CostModel) (frameModel : FrameModel) (p : Program)
+    (imports : List String := []) : Program :=
+  if o.passes.isEmpty then p else Opt.rounds costModel frameModel (o.passesAt costModel imports) o.rounds p
 
 /-- The optimised program is an optimisation of the source. -/
-theorem Config.optimize_sim (o : Config) (costModel : CostModel) (frameModel : FrameModel) (p : Program) :
-    (o.optimize costModel frameModel p).Sim costModel frameModel p := by
+theorem Config.optimize_sim (o : Config) (costModel : CostModel) (frameModel : FrameModel) (p : Program)
+    (imports : List String := []) : (o.optimize costModel frameModel p imports).Sim costModel frameModel p := by
   unfold Config.optimize; split
   · exact Sim.refl p
   · exact rounds_sim costModel frameModel _ _ p

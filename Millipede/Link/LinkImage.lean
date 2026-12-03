@@ -360,7 +360,7 @@ theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top 
     {extrasOf : Nat → FnTable} {pT : Program} {partsT ps : List Part} {T : Part} {img : Image}
     {bs : List UInt8}
     (hsplit : Mod.driverSplit o modOf top (extrasOf ps.length) pT x64Linux = .ok (srcsOf partsT))
-    (hT : T ∈ partsT) (hs : pT.Safe) (hcoh : (Mod.optimized o x64Linux pT).Coh (extrasOf ps.length))
+    (hT : T ∈ partsT) (hs : pT.Safe) (hcoh : pT.Coh (extrasOf ps.length))
     (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
     (hsrc : SrcLink (linkMods (ps ++ [T])) extrasOf)
     (hli : linkImage (x64Tgt o) (outsOf (ps ++ [T])) = .ok img)

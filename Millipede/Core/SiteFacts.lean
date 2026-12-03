@@ -172,6 +172,16 @@ structure FnDef where
   /-- the closed body -/
   body : Exp [] params ret
 
+/-- The stack that a Core call of `fn` charges under the frame model `frameModel` when every
+activation keeps its data in its own block: the callee's frame, holding its parameters and slots,
+its block in whole words, holding its saved parameter words, a result pointer, its result and its
+body's own data, and the calls inside its body, as `Exp.ownStackBytes` charges a call with a
+body. -/
+def FnDef.coreStack (fn : FnDef) (frameModel : FrameModel) : Nat :=
+  frameModel.frame (frameWords (calleeWords fn.body)) +
+    8 * ((8 * fn.params.length + 8 + fn.ret.size + fn.body.ownData + 7) / 8) +
+    fn.body.ownStackBytes frameModel
+
 /-- The table of named functions that the frontend is given. -/
 abbrev FnTable := List FnDef
 

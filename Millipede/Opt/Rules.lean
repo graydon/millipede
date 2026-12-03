@@ -224,9 +224,8 @@ def foldRule : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [
     | .inr y => instOr y eQ (.case (.lit v) sp eP eQ)
   | _, _, e => e
 
-/-- Constant folding and propagation, with dead branches removed. It makes three sweeps, because a
-constant substituted into a binder's scope is folded there by the next sweep. -/
-def foldPass : Pass := (Pass.bu {
+/-- The `fold` rule at one node as a pass. -/
+def foldNode : Pass := {
   name := "fold"
   run := foldRule
   denote := fun oracle _ _ e env w => by
@@ -260,7 +259,14 @@ def foldPass : Pass := (Pass.bu {
     · rename_i v sp _ _
       split <;> rename_i h <;> intro hs <;>
         exact instOr_safe oracle _ _ _ env w hs (by simp_all [Exp.safe, Atom.denote])
-    · exact id }).iter 2
+    · exact id }
+
+/-- Constant folding and propagation, with dead branches removed. It makes three sweeps, because a
+constant substituted into a binder's scope is folded there by the next sweep. -/
+def foldPass : Pass := (Pass.bu foldNode).iter 2
+
+/-- `foldPass` outside the bodies of the callees named in `imports`. -/
+def foldPassO (imports : List String) : Pass := (Pass.buO imports foldNode).iter 2
 
 /-- The `dce` rule at one node. -/
 def dceRule : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
@@ -268,8 +274,8 @@ def dceRule : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp []
     if e₁.pure then (e₂.subst (Sub.under none)).getD (.let_ e₁ e₂) else .let_ e₁ e₂
   | _, _, e => e
 
-/-- Dead `let` elimination. -/
-def dcePass : Pass := Pass.bu {
+/-- The `dce` rule at one node as a pass. -/
+def dceNode : Pass := {
   name := "dce"
   run := dceRule
   denote := fun oracle _ _ e env w => by
@@ -300,6 +306,12 @@ def dcePass : Pass := Pass.bu {
           rwa [Exp.pure_world oracle e₁ hp env w] at this
       · exact id
     · exact id }
+
+/-- Dead `let` elimination. -/
+def dcePass : Pass := Pass.bu dceNode
+
+/-- Dead `let` elimination outside the bodies of the callees named in `imports`. -/
+def dcePassO (imports : List String) : Pass := Pass.buO imports dceNode
 
 /-! ## Inlining -/
 
@@ -415,13 +427,13 @@ function. The rule only proposes,
 and the pass is kept when the program's stack and step bounds do not grow. The callee's body
 must also pass `Exp.mkOk`, because the inlined body runs in the mode of the call site, where a
 tail constructor may hand back its components in place, while the call runs the body in the mode
-that copies its value. -/
-def inlineRule (nl : List String) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
+that copies its value. The pass `fold` folds the inlined body. -/
+def inlineRuleWith (fold : Pass) (nl : List String) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
   | _, _, .callB (ps := ps) (r := r) n body args =>
     if nl.contains n then .callB n body args else
     match body.subst (Sub.args args) with
     | some b =>
-      let b' := foldPass.run b
+      let b' := fold.run b
       if inlFits b' body && body.mkOk then b'
       else .callB n body args
     | none => .callB n body args
@@ -432,12 +444,16 @@ def inlineRule (nl : List String) : {varTypes : List Ty} → {t : Ty} → Exp []
     | none => .callRefB n req body args k
   | _, _, e => e
 
-/-- Inlining, except of the callees named in `nl`. -/
-def inlinePass (nl : List String) : Pass := Pass.bu {
+/-- The `inline` rule at one node, with inlined bodies folded by `foldPass`. -/
+def inlineRule (nl : List String) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t :=
+  inlineRuleWith foldPass nl
+
+/-- The `inline` rule at one node as a pass, where `fold` folds an inlined body. -/
+def inlineNode (fold : Pass) (nl : List String) : Pass := {
   name := "inline"
-  run := inlineRule nl
+  run := inlineRuleWith fold nl
   denote := fun oracle _ _ e env w => by
-    unfold inlineRule; split
+    unfold inlineRuleWith; split
     · rename_i args body
       split; · rfl
       cases h : body.subst (Sub.args args) with
@@ -445,7 +461,7 @@ def inlinePass (nl : List String) : Pass := Pass.bu {
       | some b =>
         simp only
         split
-        · rw [foldPass.denote]; simp only [Exp.denote]
+        · rw [fold.denote]; simp only [Exp.denote]
           exact Exp.subst_denote oracle body _ _ (Sub.args_inj args) h _ _ (Sub.args_rel args env) w
         · rfl
     · split; · rfl
@@ -454,7 +470,7 @@ def inlinePass (nl : List String) : Pass := Pass.bu {
       · rfl
     · rfl
   safe := fun oracle _ _ e env w hs => by
-    revert hs; unfold inlineRule; split
+    revert hs; unfold inlineRuleWith; split
     · rename_i args body
       split; · exact id
       cases h : body.subst (Sub.args args) with
@@ -462,7 +478,7 @@ def inlinePass (nl : List String) : Pass := Pass.bu {
       | some b =>
         simp only
         split
-        · intro hs; apply foldPass.safe
+        · intro hs; apply fold.safe
           exact Exp.subst_safe oracle body _ _ (Sub.args_inj args) h _ _ (Sub.args_rel args env) w hs
         · exact id
     · split; · exact id
@@ -470,6 +486,13 @@ def inlinePass (nl : List String) : Pass := Pass.bu {
       · rename_i h; exact refBody_safe oracle h _ _ _ env w
       · exact id
     · exact id }
+
+/-- Inlining, except of the callees named in `nl`. -/
+def inlinePass (nl : List String) : Pass := Pass.bu (inlineNode foldPass nl)
+
+/-- Inlining, except of the callees named in `nl`, outside the bodies of the callees named in
+`imports`, whose inlined bodies are folded the same way. -/
+def inlinePassO (imports nl : List String) : Pass := Pass.buO imports (inlineNode (foldPassO imports) nl)
 
 /-! ## Strength reduction -/
 
@@ -541,8 +564,8 @@ def strengthRule : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → E
   | _, _, .prim p args => strengthPrim p args
   | _, _, e => e
 
-/-- Strength reduction. -/
-def strengthPass : Pass := Pass.bu {
+/-- The `strength` rule at one node as a pass. -/
+def strengthNode : Pass := {
   name := "strength"
   run := strengthRule
   denote := fun oracle _ _ e env w => by
@@ -561,5 +584,11 @@ def strengthPass : Pass := Pass.bu {
     case prim args p =>
     cases p <;> try exact hs
     all_goals simp only [strengthRule, strengthPrim]; split <;> trivial }
+
+/-- Strength reduction. -/
+def strengthPass : Pass := Pass.bu strengthNode
+
+/-- Strength reduction outside the bodies of the callees named in `imports`. -/
+def strengthPassO (imports : List String) : Pass := Pass.buO imports strengthNode
 
 end Millipede.Opt

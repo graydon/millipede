@@ -33,9 +33,9 @@ theorem Mod.driverSplit_spec {o : Compile.Options} {modOf : String → String} {
     {extras : FnTable} {p : Program} {t : Target} {srcs : List Src}
     (h : Mod.driverSplit o modOf top extras p t = .ok srcs) (hs : p.Safe) :
     ∃ q : Program, q.Sim t.costModel t.frameModel p ∧ Comp.X64.SplitOf q srcs := by
-  have hsim := Mod.optimized_sim o t p
+  have hsim := Mod.optimized_sim o t p (extras.map (·.name))
   unfold Mod.driverSplit at h
-  generalize Mod.optimized o t p = q at h hsim
+  generalize Mod.optimized o t p (extras.map (·.name)) = q at h hsim
   obtain ⟨l, hl, h⟩ := Link.bind_ok h
   unfold Compile.lowerAt at hl
   cases hm : Compile.checks q with

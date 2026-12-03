@@ -96,7 +96,7 @@ def inlRegion (n : String) {varTypes ps : List Ty} {r : Ty} (bj : Exp [] ps r) (
 
 theorem inlineRule_call {varTypes ps : List Ty} {r : Ty} (n : String) (B : Exp [] ps r) (args : Args varTypes ps) :
     (inlineRule nl) (.callB n B args) = (inlRegion nl n (B.mapCalls F3) args).getD (.callB n B args) := by
-  simp only [inlineRule, inlRegion, Exp.subst_mapCalls]
+  simp only [inlineRule, inlineRuleWith, inlRegion, Exp.subst_mapCalls]
   by_cases hn : nl.contains n
   · rw [if_pos hn, if_pos hn]; rfl
   rw [if_neg hn, if_neg hn]
@@ -194,11 +194,11 @@ def refSite (g : BodyMap) {varTypes ps os : List Ty} {r u : Ty} (n : String) (re
   | some rb => rb.borrow k
   | none => .callRefB n req (g B) args k
 
-theorem inlineRule_callRef (g : BodyMap) {varTypes ps os : List Ty} {r u : Ty} (n : String)
+theorem inlineRule_callRef (fold : Pass) (g : BodyMap) {varTypes ps os : List Ty} {r u : Ty} (n : String)
     (req : Env ps → Prop) (B : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
     (K : Exp [] (r :: varTypes) u) :
-    ((inlineRule nl) (.callRefB n req B args K)).mapCalls g = refSite nl g n req B args (K.mapCalls g) := by
-  simp only [inlineRule, refSite, refBody_mapCalls]
+    ((inlineRuleWith fold nl) (.callRefB n req B args K)).mapCalls g = refSite nl g n req B args (K.mapCalls g) := by
+  simp only [inlineRuleWith, refSite, refBody_mapCalls]
   by_cases hn : nl.contains n
   · rw [if_pos hn, if_pos hn]; rfl
   rw [if_neg hn, if_neg hn]
@@ -217,10 +217,11 @@ theorem inline_bu_repl {varTypes : List Ty} {t : Ty} (g : BodyMap) (e : Exp [] v
     (e.bu (inlineRule nl)).mapCalls g = e.replCalls
       (fun n b args => ((inlineRule nl) (.callB n (b.bu (inlineRule nl)) args)).mapCalls g)
       (fun n req b args k => refSite nl g n req (b.bu (inlineRule nl)) args k) := by
+  simp only [inlineRule]
   induction e
   fmem_nil
   all_goals simp only [Exp.bu, Exp.replCalls]
-  all_goals first | rfl | simp only [inlineRule_callRef, *] | simp only [inlineRule, Exp.mapCalls, *]
+  all_goals first | rfl | simp only [inlineRule_callRef, *] | simp only [inlineRuleWith, Exp.mapCalls, *]
 
 theorem inline_bu_repl' {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     e.bu (inlineRule nl) = e.replCalls (fun n b args => (inlineRule nl) (.callB n (b.bu (inlineRule nl)) args))
@@ -851,7 +852,7 @@ def cost : {varTypes : List Ty} → {t : Ty} → (hb : Hb) → (e : Exp [] varTy
       ⟨costModel.call + args.cost costModel + a.1 + b.1, by
         rw [a.2, b.2]
         show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).cost costModel .nil hb
-        simp only [inlineRule, hk, Bool.false_eq_true, ↓reduceIte]; rfl⟩
+        simp only [inlineRule, inlineRuleWith, hk, Bool.false_eq_true, ↓reduceIte]; rfl⟩
     else
     match hx : refBody x.1 args with
     | some rb =>
@@ -860,14 +861,14 @@ def cost : {varTypes : List Ty} → {t : Ty} → (hb : Hb) → (e : Exp [] varTy
         have hx' := hx; rw [x.2] at hx'
         rw [c.2, b.2]
         show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).cost costModel .nil hb
-        simp only [inlineRule, hk, hx', Bool.false_eq_true, ↓reduceIte]; obtain ⟨_, _, _⟩ := rb; rfl⟩
+        simp only [inlineRule, inlineRuleWith, hk, hx', Bool.false_eq_true, ↓reduceIte]; obtain ⟨_, _, _⟩ := rb; rfl⟩
     | none =>
       let a := L.inlCost n body hn (!os.isEmpty)
       ⟨costModel.call + args.cost costModel + a.1 + b.1, by
         have hx' := hx; rw [x.2] at hx'
         rw [a.2, b.2]
         show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).cost costModel .nil hb
-        simp only [inlineRule, hk, hx', Bool.false_eq_true, ↓reduceIte]; rfl⟩
+        simp only [inlineRule, inlineRuleWith, hk, hx', Bool.false_eq_true, ↓reduceIte]; rfl⟩
   | _, _, hb, .loop (ts := ts) (s := s) n _ _ c body k, h =>
     let a := cost .copy c (fun f hf => h f (List.mem_append_left _ (List.mem_append_left _ hf)))
     let b := cost (Hb.of !ts.isEmpty) body
@@ -961,7 +962,7 @@ def stack : {varTypes : List Ty} → {t : Ty} → (e : Exp [] varTypes t) → e.
       ⟨max (a.1.atCallRefB args.ptrBytes r.size) b.1, by
         rw [a.2, b.2]
         show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).ownStackBytes frameModel
-        simp only [inlineRule, hk, Bool.false_eq_true, ↓reduceIte, Exp.ownStackBytes, SiteCharge.atCallRefB,
+        simp only [inlineRule, inlineRuleWith, hk, Bool.false_eq_true, ↓reduceIte, Exp.ownStackBytes, SiteCharge.atCallRefB,
           siteStack]; omega⟩
     else
     match hx : refBody x.1 args with
@@ -971,14 +972,14 @@ def stack : {varTypes : List Ty} → {t : Ty} → (e : Exp [] varTypes t) → e.
         have hx' := hx; rw [x.2] at hx'
         rw [c.2, b.2]
         show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).ownStackBytes frameModel
-        simp only [inlineRule, hk, hx', Bool.false_eq_true, ↓reduceIte]; obtain ⟨_, _, _⟩ := rb; rfl⟩
+        simp only [inlineRule, inlineRuleWith, hk, hx', Bool.false_eq_true, ↓reduceIte]; obtain ⟨_, _, _⟩ := rb; rfl⟩
     | none =>
       let a := L.inlStack n body hn
       ⟨max (a.1.atCallRefB args.ptrBytes r.size) b.1, by
         have hx' := hx; rw [x.2] at hx'
         rw [a.2, b.2]
         show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).ownStackBytes frameModel
-        simp only [inlineRule, hk, hx', Bool.false_eq_true, ↓reduceIte, Exp.ownStackBytes, SiteCharge.atCallRefB,
+        simp only [inlineRule, inlineRuleWith, hk, hx', Bool.false_eq_true, ↓reduceIte, Exp.ownStackBytes, SiteCharge.atCallRefB,
           siteStack]; omega⟩
   | _, _, .loop _ _ _ c body k, h =>
     let a := stack c (fun f hf => h f (List.mem_append_left _ (List.mem_append_left _ hf)))

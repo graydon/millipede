@@ -176,6 +176,10 @@ and writable and lies below 2^47. An export takes and returns words only, and it
 must have no padding, which the split refuses but no theorem derives. The proof of each module's
 contract asks only that the link place the module, with its own functions at distinct addresses
 and each defined import running outside its code, which Millipede's linker is proved to do.
+The link theorem takes each import to be an export compiled from the Core function that the
+importer was compiled against. An export that the Core passes optimised refines that function
+when the source program calls each function it reaches with that function's body, which is
+proved but which the link theorem does not yet use.
 The theorem bounds each reactor step's instructions from above.
 
 What the kernel returns from a system call is not trusted, because the oracle may answer any

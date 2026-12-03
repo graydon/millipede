@@ -367,9 +367,9 @@ theorem driverSplit_named {o : Compile.Options} {modOf : String → String} {top
 theorem driverSplit_keepsTab {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {t : Target} {srcs : List Mod.Src}
     (h : Mod.driverSplit o modOf top extras p t = .ok srcs) :
-    ∃ l, Compile.lowerAt (Mod.optimized o t p) = .ok l ∧
+    ∃ l, Compile.lowerAt (Mod.optimized o t p (extras.map (·.name))) = .ok l ∧
       Mod.keepsTab l (Mod.withExtras [] extras l).tab = true ∧
-      Mod.extrasByValue extras (Mod.optimized o t p) = true := by
+      Mod.extrasByValue extras (Mod.optimized o t p (extras.map (·.name))) = true := by
   unfold Mod.driverSplit at h
   obtain ⟨l, hl, h⟩ := Link.bind_ok h
   obtain ⟨-, -, h⟩ := Link.bind_ok h
@@ -398,7 +398,7 @@ The driver's last check gives it, through `unless4_ok`. -/
 theorem driverSplit_openChecked {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {t : Target} {srcs : List Mod.Src}
     (h : Mod.driverSplit o modOf top extras p t = .ok srcs) :
-    ∃ l, Compile.lowerAt (Mod.optimized o t p) = .ok l ∧ ∀ s ∈ srcs, OpenChecked o modOf top extras l s := by
+    ∃ l, Compile.lowerAt (Mod.optimized o t p (extras.map (·.name))) = .ok l ∧ ∀ s ∈ srcs, OpenChecked o modOf top extras l s := by
   unfold Mod.driverSplit at h
   obtain ⟨l, hl, h⟩ := Link.bind_ok h
   obtain ⟨-, -, h⟩ := Link.bind_ok h
@@ -696,7 +696,7 @@ theorem openLower_prog {o : Compile.Options} {modOf : String → String} {top : 
     (run : Mod.ModRun (Mod.x64Tgt P.o) P.o P.s P.out P.passes) (hx : extras.get? src.fn.name = some src.fn)
     (hcoh : extras.Coh) (hwr : src.fn.body.wordRet = true)
     (hexp : P.out.exports[j]? = some sg) (hsrc : sg.name = src.fn.name)
-    (hl : Compile.lowerAt (Mod.optimized o x64Linux p) = .ok l) (hlen : I.length = P.base) :
+    (hl : Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l) (hlen : I.length = P.base) :
     OpenProgFacts P.viewPre (openProg extras l) (Imp.ofList (impsBefore P.passes.maps I))
       (openImps (openRenOf modOf top o extras l P.s) P.s.imports.length
         (Imp.ofList (impsBefore P.passes.maps I)))
@@ -922,7 +922,7 @@ theorem openProg_impsMatch {o : Compile.Options} {modOf : String → String} {to
     {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {l : Compile.Lowered}
    
     (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (parts.map (·.s))) (hP : P ∈ parts)
-    (hl : Compile.lowerAt (Mod.optimized o x64Linux p) = .ok l) (I : ImpMap) :
+    (hl : Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l) (I : ImpMap) :
     Lin.ImpsMatch (openProg extras l)
       (openCalleeImps (openFuns extras l)
         (openImps (openRenOf modOf top o extras l P.s) P.s.imports.length I))
@@ -941,7 +941,7 @@ theorem openProg_impData {o : Compile.Options} {modOf : String → String} {top 
     {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {l : Compile.Lowered}
     (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (parts.map (·.s))) (hP : P ∈ parts)
     (run : Mod.ModRun (Mod.x64Tgt P.o) P.o P.s P.out P.passes) (hcoh : extras.Coh)
-    (hl : Compile.lowerAt (Mod.optimized o x64Linux p) = .ok l)
+    (hl : Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l)
     {J : ImpMap} {n : Nat} {im : Imp} {gf : Lin.Fn}
     (hn : openImps (openRenOf modOf top o extras l P.s) P.s.imports.length J n = some im)
     (hgf : (openProg extras l).funs[n]? = some gf) :

@@ -42,26 +42,25 @@ a theorem proves it or when it is listed here.
   another with a call from one module into another. A driver split of one program compiled module
   by module, calls between modules included, is covered by `compileModular_sound`
   (Millipede/Object/ModuleSound.lean). `Comp.X64.link_sound_source` (Millipede/Link/LinkModules.lean)
-  is `linkModules` for a driver split and assumes that the optimized program calls each added
-  function with that function's body (`DriverCoh.Statement`) and that each import resolves to an
-  earlier module's export compiled from the Core function that the importer's added function of its
-  name holds (`SrcLink`). With no added functions, `link_sound_source_nil` drops the first premise by
-  `Program.coh_nil`, but `SrcLink` then holds only for modules without imports. With added functions
-  the coherence fails today, because the Core passes rewrite a called function's body at its call
-  sites. Covering independently compiled modules needs the driver to check the coherence and a lemma
-  that derives `SrcLink` from the checks of `Mod.driverSplit`. Each link theorem takes `Part.Compiled`
-  of every module, which no compile constructs; Tests/Sep/Cross.lean decides its fields `live` and
-  `ar` on a split with a call between modules and finds that they hold.
+  is `linkModules` for a driver split and assumes that the source program calls each added
+  function with that function's body (`Program.Coh`), which no Bool check decides because `Exp` has
+  no decidable equality, and that each import resolves to an earlier module's export compiled from
+  the Core function that the importer's added function of its name holds (`SrcLink`). With no added
+  functions, `link_sound_source_nil` drops the first premise by `Program.coh_nil`, but `SrcLink`
+  then holds only for modules without imports. Covering independently compiled modules needs a
+  lemma that derives `SrcLink` from the checks of `Mod.driverSplit`. `ExportSite.Ok` takes each
+  export's Core function to be an added function itself, so an export that the Core passes
+  optimised is not covered, although `Comp.X64.compile_exportRefines` (Millipede/Link/SrcRefine.lean)
+  proves that it refines its source function; covering it needs the facts that `ExportSite.Ok.get`
+  feeds, such as `exportWords` in `ExportSite.Ok.entryPin`, for a function of the optimised
+  program that the driver lowers rather than adds. Each link theorem takes
+  `Part.Compiled` of every module, which no compile constructs; Tests/Sep/Cross.lean decides its
+  fields `live` and `ar` on a split with a call between modules and finds that they hold.
 - `Comp.X64.srcPreDom` — Millipede/Link/SrcAnswer.lean — asks `FnTable.Coh` of the added functions through `ExportOpen`, which no Bool check decides, because a Core call site holds its callee's `requires` as a proposition, so `Exp` has no decidable equality.
 - `Comp.X64.ExportSite.Src` — Millipede/Link/SrcLink.lean — its field `canon` asks that the export's return type be canonical (`Data.Canonical`), which `ExportSrc.retsDet_of_canonical` turns into the return value fixing the returned words. The split refuses a result type with padding (`Mod.split_firstPadded`), and a padding-free type is canonical when it is `Ty.Built` (`Ty.Built.canonical_of_padFree`), but nothing records that the result type of an `mp def` is `Ty.Built`, so `canon` stays a premise of `SrcLink`.
-- `Comp.X64.DriverCoh.Statement` — Millipede/Link/EntryOwnStack.lean — that the driver's split succeeds
-  only when the optimized program's `init` and `step` call each added function with that function's
-  body (`Program.Coh`). `linkModules` takes that coherence of the entry module's split as a
-  hypothesis, which `Program.coh_nil` discharges when the split adds no functions. With added
-  functions the statement fails today: the Core passes rewrite a called function's body at its call
-  sites, so the optimized program's copy differs from the added function of its name. The driver
-  would have to optimize the added functions together with the program's own and add the optimized
-  ones, or check the coherence itself.
+- `Exp.bu` and `Exp.buO` (Millipede/Opt/Rewrite.lean) are two traversals, the first equal to the
+  second with no imports (`Exp.buO_nil`). The table optimiser and its proofs unfold `Exp.bu` by its
+  equations, so `Exp.bu` stays, and its laws are derived from those of `Exp.buO`.
 - The open-call test of an export's domain (`Part.not_dom_of_stuck`, Millipede/Link/ModuleReturns.lean)
   waits for a runner of the open semantics over live blocks.
 
@@ -94,6 +93,12 @@ affected.
   `Data` instance need not be, because the universe of `Data` instances is open, and nothing
   records that the result type of an `mp def` is `Ty.Built`, so an S8 theorem about the result
   words assumes `Data.Canonical` of the result type.
+- A program compiled module by module refuses an export whose optimised definition has a larger
+  Core stack charge than its source or keeps in words a parameter or result that its source does
+  not (`Mod.checkExportStack`), and an export whose recorded stack does not hold its source's block
+  (`Mod.checkExportFrame`, both Millipede/Top/Modules.lean), because a module that imports the
+  function assumes its source definition. The frame check runs only in `compileModular`, because a
+  unit that `mpc --module` compiles does not carry the source definitions.
 - A `&mut` borrow body or reference callee is refused when it does not hand back its references
   in place, which only Core terms written by hand can do.
 - A `&mut` argument through a `Slots` cell is refused when the cell is not reached by certified

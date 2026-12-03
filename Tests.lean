@@ -59,6 +59,7 @@ public import Tests.Generic
 public import Tests.Ledger
 public import Tests.LoopSafe
 public import Tests.Opt
+public import Tests.OptImports
 public import Tests.OptRef
 public import Tests.ShortC
 public import Tests.RegAlloc
@@ -155,3 +156,4 @@ public import Tests.StackBlocks
 public import Tests.FrameBlocks
 public import Tests.ModulePadded
 public import Tests.Sep.Cross
+public import Tests.ModuleExportStack

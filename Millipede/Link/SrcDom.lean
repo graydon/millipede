@@ -20,8 +20,8 @@ Theorem map:
   `SafePre` has one C word per parameter, from `KindsFit.length_le`.
 - `cArgWords_length_le`: C's argument words of the parameters are at most the parameters' words.
 - `ExportSite.Ok` states the facts of an exporting module's own compile, and `ImpsFromSrc` states
-  what an import is: the compiled export of the added function its signature names, with its
-  exporter's `ExportSite.Ok`.
+  what an import is: a compiled export with the contract of the added function its signature
+  names.
 -/
 
 namespace Millipede.Comp.X64
@@ -132,12 +132,9 @@ structure ExportSite.Ok (x : ExportSite) (k : Nat) (src : ExportSrc) (entry : Re
 /-- Every import `g` of a module whose frames start at slot `k`, whose signature is `sigs[g]`, is
 the compiled export of the added function of `extras` that the signature names. Its precondition
 follows from that function's safety precondition and its outcome is one the function gives
-(`ImpSrc`), and it is an export of a module compiled on its own whose entry map is the
-signature's (`ExportSite.Ok`).
-This is proof-only evidence. -/
+(`ImpSrc`). This is proof-only evidence. -/
 def ImpsFromSrc (k : Nat) (extras : FnTable) (sigs : List Mod.Sig) (I : List Imp) : Prop :=
   ∀ (g : Nat) (im : Imp) (sg : Mod.Sig), I[g]? = some im → sigs[g]? = some sg →
-    ∃ src : ExportSrc, extras.get? sg.name = some src.fn ∧ ImpSrc k src im ∧
-      ∃ x : ExportSite, x.Ok k src sg.entry
+    ∃ src : ExportSrc, extras.get? sg.name = some src.fn ∧ ImpSrc k src im
 
 end Millipede.Comp.X64

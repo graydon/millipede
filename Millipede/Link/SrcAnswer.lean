@@ -84,7 +84,7 @@ theorem ExportOpen.impData {o : Compile.Options} {modOf : String → String} {to
     {I : List Imp} (X : ExportOpen o modOf top extras p parts P src j I)
     (hstk : ∀ (g : Nat) (im : Imp) (sg : Mod.Sig) (f : FnDef), I[g]? = some im → P.out.imports[g]? = some sg →
       extras.get? sg.name = some f → (callFrame f.body).data ≤ im.stack) :
-    ∀ l, Compile.lowerAt (Mod.optimized o x64Linux p) = .ok l → ∀ n im gf,
+    ∀ l, Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l → ∀ n im gf,
       openImps (openRenOf modOf top o extras l P.s) P.s.imports.length
         (Imp.ofList (impsBefore P.passes.maps I)) n = some im →
       (openProg extras l).funs[n]? = some gf → gf.data ≤ im.stack := by
@@ -92,7 +92,7 @@ theorem ExportOpen.impData {o : Compile.Options} {modOf : String → String} {to
   obtain ⟨g, sg, hJ, hg, hd⟩ := openProg_impData X.split X.mem X.compiled.run X.coh hl hn hgf
   simp only [Imp.ofList_apply, impsBefore, List.getElem?_mapIdx, Option.map_eq_some_iff] at hJ
   obtain ⟨im₀, hI, rfl⟩ := hJ
-  obtain ⟨src', hx, hsrc, -⟩ := X.imps g im₀ sg hI hg
+  obtain ⟨src', hx, hsrc⟩ := X.imps g im₀ sg hI hg
   rw [hd src'.fn hx hsrc.slot.wordRet]
   exact hstk g im₀ sg src'.fn hI hg hx
 

@@ -309,8 +309,8 @@ def scCostOk (costModel : CostModel) : Bool :=
   decide (costModel.prim ≤ costModel.div) && decide (costModel.ite ≤ costModel.let_ + costModel.prim) &&
     decide (costModel.ite + costModel.atom + costModel.word ≤ costModel.let_ + 2 * costModel.prim) && decide (costModel.word ≤ costModel.let_ + costModel.prim)
 
-/-- Short circuits of `||` and `&&`. -/
-def scPass : Pass := { (Pass.bu {
+/-- The `shortc` rule at one node as a pass. -/
+def scNode : Pass := {
   name := "shortc"
   run := scRule
   denote := fun oracle _ _ e env w => by
@@ -332,6 +332,13 @@ def scPass : Pass := { (Pass.bu {
         | none => exact id
         | some e' => exact scBody_safe oracle h (e₁.scOp_world oracle ho) env w
       · exact id
-    · exact id }).iter 1 with costOk := scCostOk, switch := "strength" }
+    · exact id }
+
+/-- Short circuits of `||` and `&&`. -/
+def scPass : Pass := { (Pass.bu scNode).iter 1 with costOk := scCostOk, switch := "strength" }
+
+/-- Short circuits of `||` and `&&` outside the bodies of the callees named in `imports`. -/
+def scPassO (imports : List String) : Pass :=
+  { (Pass.buO imports scNode).iter 1 with costOk := scCostOk, switch := "strength" }
 
 end Millipede.Opt

@@ -53,19 +53,6 @@ namespace Millipede.Comp.X64
 open Millipede.Mod
 open Millipede.Flat (Stmt.callBytesH)
 
-/-- The driver's split of a program with added functions `extras` succeeds only when the added
-functions call each other by their bodies and the optimized program's `init` and `step` call each
-added function with that function's body (`Program.Coh`). The Core passes rewrite the body of a
-function the program calls at its call sites, so with added functions the optimized program's copy
-of one differs from it, and the statement holds only once the driver optimizes the added functions
-together with the program. `Program.coh_nil` proves it with no added functions, and
-`linkModules` takes it of its one split as a hypothesis. -/
-def DriverCoh.Statement : Prop :=
-  ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable)
-    (pT : Program) (srcs : List Src),
-    Mod.driverSplit o modOf top extras pT x64Linux = .ok srcs →
-    (Mod.optimized o x64Linux pT).Coh extras
-
 /-- The open bound of the entry module `T` of the driver's split of a safe source program `pT`, with
 imports whose declared stacks lie within their Core functions' charges (`ImpsStack`), is within the
 stack that `pT` charges for its own frames, when the optimized program calls each added function
@@ -74,7 +61,7 @@ def EntryOwnStack.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (pT : Program)
     (parts : List Part) (T : Part) (imps : List Export),
     Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts) → T ∈ parts → T.Compiled →
-    T.s.top.isSome = true → pT.Safe → (Mod.optimized o x64Linux pT).Coh extras → imps.length = T.base →
+    T.s.top.isSome = true → pT.Safe → (Mod.optimized o x64Linux pT (extras.map (·.name))).Coh extras → imps.length = T.base →
     (∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e) →
     ImpsStack extras T.out.imports (imps.map (Export.imp T.k)) →
     openBound T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main ≤
@@ -90,7 +77,7 @@ theorem hookStacks_le_core {o : Compile.Options} {modOf : String → String} {to
     {I : List Imp}
     (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (parts.map (·.s))) (hP : P ∈ parts)
     (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
-    (hl : Compile.lowerAt (Mod.optimized o x64Linux p) = .ok l)
+    (hl : Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l)
     (hS : ImpsStack extras P.out.imports I) :
     (∀ (name : String) (st : Nat),
       hookStacks (openProg extras l).funs (openImps (openRenOf modOf top o extras l P.s)
@@ -214,7 +201,7 @@ theorem entryOwnStack : EntryOwnStack.Statement := by
     Mod.openCheck_named hck.check _
   obtain ⟨hooked, refs⟩ := hookStacks_le_core hsplit hT hC.run hl hS
   -- the lowering of the optimized program
-  generalize hq : Mod.optimized o x64Linux pT = q at hl hci hcs hbv
+  generalize hq : Mod.optimized o x64Linux pT (extras.map (·.name)) = q at hl hci hcs hbv
   have hlow : ∃ fp, Flat.lower q = .ok fp ∧ l = ⟨Flat.hoist fp, q.mainData⟩ := by
     unfold Compile.lowerAt at hl
     split at hl
@@ -278,7 +265,7 @@ theorem entryOwnStack : EntryOwnStack.Statement := by
       x64Linux.frameModel.frame (frameWords (max q.init.slotWords q.step.slotWords)) := by
     have := q.init.slotNeed_le_slotWords; have := q.step.slotNeed_le_slotWords
     exact x64Linux.frameModel.mono (by simp only [Flat.lowerProg, frameWords, Flat.FR, scratchWords]; omega)
-  have hsim := hq ▸ Opt.Sim.stackOwn_le _ _ _ _ (Mod.optimized_sim o x64Linux pT)
+  have hsim := hq ▸ Opt.Sim.stackOwn_le _ _ _ _ (Mod.optimized_sim o x64Linux pT (extras.map fun f : FnDef => f.name))
   rw [hbase]
   simp only [Lin.Fn.dataW, hfr, hdat, Program.stackOwn] at H hsim ⊢
   exact Nat.le_trans H (Nat.le_trans (Nat.add_le_add (Nat.add_le_add_right hfm _) hcb) hsim)

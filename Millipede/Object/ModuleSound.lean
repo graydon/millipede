@@ -161,13 +161,15 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
   | some T =>
     rw [hT] at h
     simp only at h
-    have hsim := Mod.optimized_sim o t p
+    have hsim := Mod.optimized_sim o t p (extras.map (·.name))
     obtain ⟨srcs, hd, h⟩ := Link.bind_ok h
+    obtain ⟨-, -, h⟩ := Link.bind_ok h
     obtain ⟨outs, ho, h⟩ := Link.bind_ok h
+    obtain ⟨-, -, h⟩ := Link.bind_ok h
     obtain ⟨bs, hb, h⟩ := Link.bind_ok h
     cases h
     unfold Mod.driverSplit at hd
-    generalize Mod.optimized o t p = q at hd hsim
+    generalize Mod.optimized o t p (extras.map (·.name)) = q at hd hsim
     obtain ⟨l, hl, hd⟩ := Link.bind_ok hd
     unfold Compile.lowerAt at hl
     cases hm : Compile.checks q with

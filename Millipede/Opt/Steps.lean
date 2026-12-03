@@ -26,7 +26,8 @@ each of whose reactor steps takes at most the steps of the source's (`Config.opt
 steps than the source's. It rests on `rounds_pathLe`, `applyAll_pathLe` and `Pass.apply_pathLe`,
 and those on `registry_pathOk`, which collects for each pass that it keeps a tail variable
 (`foldPass_keepsTail` and its kin) and that its rule takes no more steps (`foldPass_stepsOk`
-and its kin). The rule lemmas rest on `bu_stepsLe`, which lifts a rule's bound to `Exp.bu`, and
+and its kin), and `registryO_pathOk` does the same for the passes that leave imported callee
+bodies as they are. The rule lemmas rest on `bu_stepsLe`, which lifts a rule's bound to `Exp.bu`, and
 on `Exp.subst_steps`, which says that substitution keeps the steps.
 -/
 
@@ -246,8 +247,39 @@ theorem loopExec_steps_mono {σ : Type} (costModel : CostModel) (c c' : UInt64 �
       exact ⟨h1, h2, by omega⟩
 
 /-- A rule that keeps the denotation and never takes more steps than its input, applied everywhere
-bottom-up, gives a term that never takes more steps than the original, under one function and
+bottom-up outside the bodies of the callees `imports`, gives a term that never takes more steps than the original, under one function and
 cost environment. -/
+theorem buO_stepsLe_of {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs} (oracle : Oracle) (costModel : CostModel)
+    (imports : List String) (f : ∀ {varTypes : List Ty} {t : Ty}, Exp fnSigs varTypes t → Exp fnSigs varTypes t)
+    (hf : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World),
+      (f e).denote oracle calleeSems env w = e.denote oracle calleeSems env w)
+    (hR : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (hb : Hb) (env : Env varTypes) (w : World),
+      ((f e).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (e.exec oracle calleeSems costModel calleeCosts hb env w).steps)
+    {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : ∀ (hb : Hb) (env : Env varTypes) (w : World),
+      ((e.buO imports f).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (e.exec oracle calleeSems costModel calleeCosts hb env w).steps := by
+  induction e
+  all_goals intro hb env w
+  all_goals rw [Exp.buO]
+  all_goals refine Nat.le_trans (hR _ hb env w) ?_
+  all_goals (try split)
+  case loop varTypes₀ ts₀ s₀ u₀ n cs init c b k ihc ihb ihk =>
+    have hl := loopExec_steps_mono { costModel with iter := costModel.iter + s₀.words * costModel.word }
+      (fun i st w => c.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => (c.buO imports f).exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => b.exec oracle calleeSems costModel calleeCosts (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => (b.buO imports f).exec oracle calleeSems costModel calleeCosts (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i a w => ⟨by simp only [Exp.exec_val, buO_denote_of oracle imports f hf],
+        by simp only [Exp.exec_world, buO_denote_of oracle imports f hf], ihc _ _ _⟩)
+      (fun i a w => ⟨by simp only [Exp.exec_val, buO_denote_of oracle imports f hf],
+        by simp only [Exp.exec_world, buO_denote_of oracle imports f hf], ihb _ _ _⟩) n 0 (init.denote env, cs.get env) w
+    obtain ⟨h1, h2, h3⟩ := hl
+    simp only [Exp.exec, h1, h2]
+    exact Nat.add_le_add (Nat.add_le_add_left h3 _) (ihk _ _ _)
+  all_goals simp only [Exp.exec, Exp.exec_val, Exp.exec_world, buO_denote_of oracle imports f hf]
+  all_goals (try split) <;> grind
+
+/-- A rule that keeps the denotation and never takes more steps than its input, applied everywhere
+bottom-up, gives a term that never takes more steps than the original. -/
 theorem bu_stepsLe_of {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs} (oracle : Oracle) (costModel : CostModel)
     (f : ∀ {varTypes : List Ty} {t : Ty}, Exp fnSigs varTypes t → Exp fnSigs varTypes t)
     (hf : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World),
@@ -255,26 +287,8 @@ theorem bu_stepsLe_of {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCos
     (hR : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (hb : Hb) (env : Env varTypes) (w : World),
       ((f e).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (e.exec oracle calleeSems costModel calleeCosts hb env w).steps)
     {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : ∀ (hb : Hb) (env : Env varTypes) (w : World),
-      ((e.bu f).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (e.exec oracle calleeSems costModel calleeCosts hb env w).steps := by
-  induction e
-  all_goals intro hb env w
-  all_goals rw [Exp.bu]
-  all_goals refine Nat.le_trans (hR _ hb env w) ?_
-  case loop varTypes₀ ts₀ s₀ u₀ n cs init c b k ihc ihb ihk =>
-    have hl := loopExec_steps_mono { costModel with iter := costModel.iter + s₀.words * costModel.word }
-      (fun i st w => c.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => (c.bu f).exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => b.exec oracle calleeSems costModel calleeCosts (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => (b.bu f).exec oracle calleeSems costModel calleeCosts (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i a w => ⟨by simp only [Exp.exec_val, bu_denote_of oracle f hf],
-        by simp only [Exp.exec_world, bu_denote_of oracle f hf], ihc _ _ _⟩)
-      (fun i a w => ⟨by simp only [Exp.exec_val, bu_denote_of oracle f hf],
-        by simp only [Exp.exec_world, bu_denote_of oracle f hf], ihb _ _ _⟩) n 0 (init.denote env, cs.get env) w
-    obtain ⟨h1, h2, h3⟩ := hl
-    simp only [Exp.exec, h1, h2]
-    exact Nat.add_le_add (Nat.add_le_add_left h3 _) (ihk _ _ _)
-  all_goals simp only [Exp.exec, Exp.exec_val, Exp.exec_world, bu_denote_of oracle f hf]
-  all_goals (try split) <;> grind
+      ((e.bu f).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (e.exec oracle calleeSems costModel calleeCosts hb env w).steps :=
+  Exp.buO_nil f e ▸ buO_stepsLe_of oracle costModel [] f hf hR e
 
 /-- A rule whose result never takes more steps than its input, applied everywhere bottom-up,
 gives a term that never takes more steps than the original. -/
@@ -377,6 +391,10 @@ def Pass.StepsOk (costModel : CostModel) (P : Pass) : Prop :=
 theorem Pass.bu_stepsOk {costModel : CostModel} {R : Pass} (h : R.StepsOk costModel) : (Pass.bu R).StepsOk costModel :=
   fun e => bu_stepsLe R costModel h e
 
+theorem Pass.buO_stepsOk {costModel : CostModel} {R : Pass} (h : R.StepsOk costModel) (imports : List String) :
+    (Pass.buO imports R).StepsOk costModel :=
+  fun e oracle => buO_stepsLe_of oracle costModel imports R.run (R.denote oracle) (fun e => h e oracle) e
+
 theorem Pass.comp_stepsOk {costModel : CostModel} {P Q : Pass} (hP : P.StepsOk costModel) (hQ : Q.StepsOk costModel) :
     (P.comp Q).StepsOk costModel := fun e => (hQ _).trans (hP e)
 
@@ -424,6 +442,9 @@ theorem foldRule_stepsLe (costModel : CostModel) {varTypes : List Ty} {t : Ty} (
 theorem foldPass_stepsOk (costModel : CostModel) : foldPass.StepsOk costModel :=
   Pass.iter_stepsOk (Pass.bu_stepsOk (fun e => foldRule_stepsLe costModel e)) 2
 
+theorem foldPassO_stepsOk (costModel : CostModel) (imports : List String) : (foldPassO imports).StepsOk costModel :=
+  Pass.iter_stepsOk (Pass.buO_stepsOk (fun e => foldRule_stepsLe costModel e) imports) 2
+
 /-- A borrow that replaces a call with one `&mut` argument never takes more steps than the call.
 Its body takes the steps of the callee's body, which runs in mode `split` in both, and the borrow
 costs `costModel.ref` and the selectors of its place, which the call's arguments also cost. -/
@@ -451,12 +472,14 @@ theorem refBody_stepsLe (costModel : CostModel) {varTypes ps os : List Ty} {r u 
     omega
   · cases h
 
-/-- `inline` never adds steps. The inlined body takes the steps of the callee's body run in the
-call's mode, which are at most those of the body run in the mode that copies, by `Exp.mkOk`. -/
-theorem inlineRule_stepsLe (costModel : CostModel) (nl : List String) {varTypes : List Ty} {t : Ty}
-    (e : Exp [] varTypes t) : (inlineRule nl e).StepsLe costModel e := by
+/-- `inline` never adds steps when its fold never does. The inlined body takes the steps of the
+callee's body run in the call's mode, which are at most those of the body run in the mode that
+copies, by `Exp.mkOk`. -/
+theorem inlineRuleWith_stepsLe (costModel : CostModel) {fold : Pass} (hfold : fold.StepsOk costModel)
+    (nl : List String) {varTypes : List Ty} {t : Ty}
+    (e : Exp [] varTypes t) : (inlineRuleWith fold nl e).StepsLe costModel e := by
   intro oracle hb env w
-  cases e <;> simp only [inlineRule] <;> try exact Nat.le_refl _
+  cases e <;> simp only [inlineRuleWith] <;> try exact Nat.le_refl _
   case callRefB n req body args k =>
     split; · exact Nat.le_refl _
     split
@@ -470,7 +493,7 @@ theorem inlineRule_stepsLe (costModel : CostModel) (nl : List String) {varTypes 
     simp only
     split
     · rename_i hc
-      refine Nat.le_trans (foldPass_stepsOk costModel b oracle hb env w) ?_
+      refine Nat.le_trans (hfold b oracle hb env w) ?_
       rw [Exp.subst_steps oracle costModel body _ _ (Sub.args_inj args) h hb _ _ (Sub.args_rel args env) w]
       have := body.exec_steps_le_copy (calleeSems := .nil) (calleeCosts := .nil) oracle costModel hb (fun _ => by simp only [Bool.and_eq_true] at hc; exact hc.2) (args.denote env) w
       simp only [Exp.exec]
@@ -559,16 +582,22 @@ the result is. -/
 def Pass.KeepsTail (P : Pass) : Prop :=
   ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (x : Nat), e.tailVar x = true → (P.run e).tailVar x = true
 
-theorem Pass.bu_keepsTail {R : Pass} (h : R.KeepsTail) : (Pass.bu R).KeepsTail := by
+theorem Pass.buO_keepsTail {R : Pass} (h : R.KeepsTail) (imports : List String) :
+    (Pass.buO imports R).KeepsTail := by
   intro varTypes t e
-  show ∀ x, e.tailVar x = true → (e.bu R.run).tailVar x = true
+  show ∀ x, e.tailVar x = true → (e.buO imports R.run).tailVar x = true
   induction e
   fmem_nil
   all_goals intro x hx
-  all_goals rw [Exp.bu]
+  all_goals rw [Exp.buO]
   all_goals apply h
   all_goals (try simp only [Exp.tailVar, Bool.and_eq_true] at hx ⊢)
   all_goals grind
+
+theorem Pass.bu_keepsTail {R : Pass} (h : R.KeepsTail) : (Pass.bu R).KeepsTail := fun e x hx => by
+  have := Pass.buO_keepsTail h [] e x hx
+  simp only [Pass.buO, Exp.buO_nil] at this
+  exact this
 
 theorem Pass.comp_keepsTail {P Q : Pass} (hP : P.KeepsTail) (hQ : Q.KeepsTail) :
     (P.comp Q).KeepsTail := fun e x hx => hQ _ x (hP e x hx)
@@ -585,8 +614,7 @@ theorem instOr_tailVar {varTypes : List Ty} {s t : Ty} (v : s.carrier) (k : Exp 
   | none => exact hd
   | some k' => exact Exp.subst_tailVar k _ _ _ _ (Sub.under_tailTo _ x) h hk
 
-theorem foldPass_keepsTail : foldPass.KeepsTail := by
-  refine Pass.iter_keepsTail (Pass.bu_keepsTail ?_) 2
+theorem foldNode_keepsTail : foldNode.KeepsTail := by
   intro varTypes t e x hx
   show (foldRule e).tailVar x = true
   unfold foldRule; split
@@ -601,8 +629,7 @@ theorem foldPass_keepsTail : foldPass.KeepsTail := by
     split <;> exact instOr_tailVar _ _ _ x (by simp [hx]) (by simp [Exp.tailVar, hx])
   · exact hx
 
-theorem dcePass_keepsTail : dcePass.KeepsTail := by
-  refine Pass.bu_keepsTail ?_
+theorem dceNode_keepsTail : dceNode.KeepsTail := by
   intro varTypes t e x hx
   show (dceRule e).tailVar x = true
   cases e <;> simp only [dceRule] <;> try exact hx
@@ -612,17 +639,14 @@ theorem dcePass_keepsTail : dcePass.KeepsTail := by
     | some k => exact Exp.subst_tailVar _ _ _ _ _ (Sub.under_tailTo _ x) h hx
   · exact hx
 
-theorem strengthPass_keepsTail : strengthPass.KeepsTail := by
-  refine Pass.bu_keepsTail ?_
+theorem strengthNode_keepsTail : strengthNode.KeepsTail := by
   intro varTypes t e x hx
   cases e <;> first | exact hx | simp [Exp.tailVar] at hx
 
-theorem inlinePass_keepsTail (nl : List String) : (inlinePass nl).KeepsTail := by
-  refine Pass.bu_keepsTail ?_
+theorem inlineNode_keepsTail (fold : Pass) (nl : List String) : (inlineNode fold nl).KeepsTail := by
   intro varTypes t e x hx
   cases e <;> first | exact hx | simp [Exp.tailVar] at hx
-  dsimp only
-  simp only [inlineRule]
+  simp only [inlineNode, inlineRuleWith]
   split; · exact hx
   split
   · rename_i rb _; obtain ⟨_, _, _⟩ := rb; exact hx
@@ -667,7 +691,7 @@ theorem strengthPass_stepsOk (costModel : CostModel) (hcostModel : costModel.pri
   Pass.bu_stepsOk (fun e => strengthRule_stepsLe costModel hcostModel e)
 
 theorem inlinePass_stepsOk (costModel : CostModel) (nl : List String) : (inlinePass nl).StepsOk costModel :=
-  Pass.bu_stepsOk (fun e => inlineRule_stepsLe costModel nl e)
+  Pass.bu_stepsOk (fun e => inlineRuleWith_stepsLe costModel (foldPass_stepsOk costModel) nl e)
 
 /-! ## `shortc` -/
 
@@ -836,8 +860,7 @@ theorem scBody_tailVar {s t : Ty} {b : Exp [] varTypes s} {e₂ : Exp [] (s :: v
     · cases he
   · cases he
 
-theorem scPass_keepsTail : scPass.KeepsTail := by
-  refine Pass.iter_keepsTail (Pass.bu_keepsTail ?_) 1
+theorem scNode_keepsTail : scNode.KeepsTail := by
   intro varTypes t e x hx
   show (scRule e).tailVar x = true
   unfold scRule; split
@@ -852,30 +875,57 @@ theorem scPass_keepsTail : scPass.KeepsTail := by
 theorem scPass_stepsOk (costModel : CostModel) (hcostModel : scCostOk costModel = true) : scPass.StepsOk costModel :=
   Pass.iter_stepsOk (Pass.bu_stepsOk (fun e => scRule_stepsLe costModel hcostModel e)) 1
 
+/-- Every registered pass that leaves the bodies of the callees `imports` as they are never adds
+steps and keeps tail variables, when a division costs at least another primitive. Each is its
+node rule applied by `Exp.buO`, so its laws are the node rule's. -/
+theorem registryO_pathOk (costModel : CostModel) (hcostModel : costModel.prim ≤ costModel.div)
+    (nl imports : List String) :
+    (inlinePassO imports nl).PathOk costModel ∧ (foldPassO imports).PathOk costModel ∧
+      (dcePassO imports).PathOk costModel ∧ (strengthPassO imports).PathOk costModel ∧
+      (scCostOk costModel = true → (scPassO imports).PathOk costModel) :=
+  ⟨⟨Pass.buO_stepsOk (fun e => inlineRuleWith_stepsLe costModel (foldPassO_stepsOk costModel imports) nl e) imports,
+      Pass.buO_keepsTail (inlineNode_keepsTail _ nl) imports⟩,
+    ⟨foldPassO_stepsOk costModel imports, Pass.iter_keepsTail (Pass.buO_keepsTail foldNode_keepsTail imports) 2⟩,
+    ⟨Pass.buO_stepsOk (fun e => dceRule_stepsLe costModel e) imports, Pass.buO_keepsTail dceNode_keepsTail imports⟩,
+    ⟨Pass.buO_stepsOk (fun e => strengthRule_stepsLe costModel hcostModel e) imports,
+      Pass.buO_keepsTail strengthNode_keepsTail imports⟩,
+    fun hc => ⟨Pass.iter_stepsOk (Pass.buO_stepsOk (fun e => scRule_stepsLe costModel hc e) imports) 1,
+      Pass.iter_keepsTail (Pass.buO_keepsTail scNode_keepsTail imports) 1⟩⟩
+
 end
 
 /-- Every registered pass never adds steps and keeps tail variables, when a division costs at
 least another primitive. -/
 theorem registry_pathOk (costModel : CostModel) (hcostModel : costModel.prim ≤ costModel.div) :
-    ∀ (nl : List String), ∀ P ∈ registry nl, P.costOk costModel = true → P.PathOk costModel := by
-  intro nl
-  intro P hP hc
-  simp only [registry, List.mem_cons, List.not_mem_nil, or_false] at hP
-  rcases hP with rfl | rfl | rfl | rfl | rfl
-  · exact ⟨inlinePass_stepsOk costModel nl, inlinePass_keepsTail nl⟩
-  · exact ⟨foldPass_stepsOk costModel, foldPass_keepsTail⟩
-  · exact ⟨dcePass_stepsOk costModel, dcePass_keepsTail⟩
-  · exact ⟨strengthPass_stepsOk costModel hcostModel, strengthPass_keepsTail⟩
-  · exact ⟨scPass_stepsOk costModel hc, scPass_keepsTail⟩
+    ∀ (nl imports : List String), ∀ P ∈ registry nl imports, P.costOk costModel = true → P.PathOk costModel := by
+  intro nl imports P hP hc
+  cases imports with
+  | nil =>
+    simp only [registry, List.mem_cons, List.not_mem_nil, or_false] at hP
+    rcases hP with rfl | rfl | rfl | rfl | rfl
+    · exact ⟨inlinePass_stepsOk costModel nl, Pass.bu_keepsTail (inlineNode_keepsTail _ nl)⟩
+    · exact ⟨foldPass_stepsOk costModel, Pass.iter_keepsTail (Pass.bu_keepsTail foldNode_keepsTail) 2⟩
+    · exact ⟨dcePass_stepsOk costModel, Pass.bu_keepsTail dceNode_keepsTail⟩
+    · exact ⟨strengthPass_stepsOk costModel hcostModel, Pass.bu_keepsTail strengthNode_keepsTail⟩
+    · exact ⟨scPass_stepsOk costModel hc, Pass.iter_keepsTail (Pass.bu_keepsTail scNode_keepsTail) 1⟩
+  | cons i is =>
+    have h := registryO_pathOk costModel hcostModel nl (i :: is)
+    simp only [registry, List.mem_cons, List.not_mem_nil, or_false] at hP
+    rcases hP with rfl | rfl | rfl | rfl | rfl
+    · exact h.1
+    · exact h.2.1
+    · exact h.2.2.1
+    · exact h.2.2.2.1
+    · exact h.2.2.2.2 hc
 
 /-- The optimised program's reactor steps take at most the source's steps, when a division costs
 at least another primitive. -/
 theorem Config.optimize_pathLe (o : Config) (costModel : CostModel) (frameModel : FrameModel) (hcostModel : costModel.prim ≤ costModel.div)
-    (p : Program) : (o.optimize costModel frameModel p).PathLe costModel p := by
+    (p : Program) {imports : List String} : (o.optimize costModel frameModel p imports).PathLe costModel p := by
   unfold Config.optimize; split
   · exact Program.PathLe.refl costModel p
   · refine rounds_pathLe costModel frameModel _ (fun P hP => ?_) _ p
     obtain ⟨hP, hc⟩ := List.mem_filter.mp hP
-    exact registry_pathOk costModel hcostModel o.noInline P (List.mem_filter.mp hP).1 hc
+    exact registry_pathOk costModel hcostModel o.noInline imports P (List.mem_filter.mp hP).1 hc
 
 end Millipede.Opt

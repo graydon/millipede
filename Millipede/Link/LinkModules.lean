@@ -18,7 +18,8 @@ public import Millipede.Opt.Steps
 
 The theorem here links modules that are each compiled from their own source program: the entry module's source calls the
 functions of the other modules through added functions, and each import of a module resolves to an
-earlier module's export compiled from the same Core function (`SrcLink`). The linked file then
+earlier module's export whose function refines the importer's added function of that name
+(`SrcLink`, `ExportRefines.Statement`). The linked file then
 behaves as the entry module's source program, whose calls of imports run the imported Core
 functions.
 
@@ -79,18 +80,19 @@ open Millipede.Mod
 one at a time, linked into an x64 Linux ELF file with the linker's facts `LinkFacts`, give a file
 with the conclusion of `compile_sound` for the source program `pT` that `T` was compiled from. `T`
 is a module of the driver's split of `pT` with the added functions `extrasOf ps.length`, and every
-import of every module resolves to an earlier module's export compiled from the Core function that
-the importer's added functions name (`SrcLink`, over the link's modules with the imports the link
-resolves). The optimized program calls each added function with that function's body
-(`Program.Coh`), which holds with no added functions (`Program.coh_nil`) and which the driver does
-not check today (`DriverCoh.Statement`). -/
+import of every module resolves to an earlier module's export whose module was given, under the
+export's name, the importer's added function of the import's name (`SrcLink`, over the link's modules with the imports the link
+resolves). The source program calls each added function with that function's body
+(`Program.Coh`), which holds with no added functions (`Program.coh_nil`), and the optimiser keeps the
+bodies of the added functions at their call sites, so the optimized program does too
+(`Mod.optimized_coh`). -/
 def LinkModules.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extrasOf : Nat → FnTable)
     (pT : Program) (partsT : List Part) (ps : List Part) (T : Part)
     (A : Asm.Prog Millipede.X64.arch) (objs : List Obj) (entry : String) (sz : Nat) (img : Image)
     (bs : List UInt8),
     Mod.driverSplit o modOf top (extrasOf ps.length) pT x64Linux = .ok (srcsOf partsT) →
-    T ∈ partsT → pT.Safe → (Mod.optimized o x64Linux pT).Coh (extrasOf ps.length) →
+    T ∈ partsT → pT.Safe → pT.Coh (extrasOf ps.length) →
     (∀ P ∈ T :: ps, P.Compiled) → (∀ P ∈ ps, P.s.top = none) →
     T.s.top.isSome = true → SrcLink (linkMods (ps ++ [T])) extrasOf →
     LinkFacts ps T o A objs entry sz img bs →
@@ -107,7 +109,7 @@ def EntryOpen.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable)
     (pT : Program) (parts : List Part) (T : Part) (imps : List Export) (entry : String) (sz : Nat),
     Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts) → T ∈ parts → T.Compiled →
-    T.s.top.isSome = true → pT.Safe → (Mod.optimized o x64Linux pT).Coh extras → imps.length = T.base →
+    T.s.top.isSome = true → pT.Safe → (Mod.optimized o x64Linux pT (extras.map (·.name))).Coh extras → imps.length = T.base →
     (∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e) →
     ImpsFromSrc T.k extras T.out.imports (imps.map (Export.imp T.k)) →
     ImpsPinned T.k extras T.out.imports →
@@ -173,7 +175,7 @@ theorem Part.entryRenum {o : Compile.Options} {modOf : String → String} {top :
     {I : List Imp}
     (hsplit : Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts)) (hT : T ∈ parts)
     (hC : T.Compiled) (htop : T.s.top.isSome = true)
-    (hl : Compile.lowerAt (Mod.optimized o x64Linux pT) = .ok l) (hlen : I.length = T.base) :
+    (hl : Compile.lowerAt (Mod.optimized o x64Linux pT (extras.map (·.name))) = .ok l) (hlen : I.length = T.base) :
     ∃ (renumbering : Nat → Nat) (keep : Nat → Bool),
       OpenRenum T.viewPre (openProg extras l) (impsBefore T.passes.maps I)
         (openImps (openRenOf modOf top o extras l T.s) T.s.imports.length
@@ -217,7 +219,7 @@ theorem Part.entryOfOpen {o : Compile.Options} {modOf : String → String} {top 
     {oracle : Oracle} {I : List Imp} {st : Millipede.Start}
     (hsplit : Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts)) (hT : T ∈ parts)
     (hC : T.Compiled) (htop : T.s.top.isSome = true)
-    (hl : Compile.lowerAt (Mod.optimized o x64Linux pT) = .ok l)
+    (hl : Compile.lowerAt (Mod.optimized o x64Linux pT (extras.map (·.name))) = .ok l)
     (hlen : I.length = T.base) (hr : ImpsReadSig T.out.imports I)
     (hQ : CallsMeet Millipede.X64.costModel (openProg extras l)
       (openImps (openRenOf modOf top o extras l T.s) T.s.imports.length (Imp.ofList (impsBefore T.passes.maps I)))
@@ -246,7 +248,7 @@ theorem Part.entryApart {o : Compile.Options} {modOf : String → String} {top :
     {oracle : Oracle} {I : List Imp} {st : Millipede.Start}
     (hsplit : Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts)) (hT : T ∈ parts)
     (hC : T.Compiled) (htop : T.s.top.isSome = true)
-    (hl : Compile.lowerAt (Mod.optimized o x64Linux pT) = .ok l)
+    (hl : Compile.lowerAt (Mod.optimized o x64Linux pT (extras.map (·.name))) = .ok l)
     (hlen : I.length = T.base) (hr : ImpsReadSig T.out.imports I)
     (hA : OApartWhile Millipede.X64.costModel (viewP T.out T.passes) I oracle ((viewP T.out T.passes).init st)) :
     OApartWhile Millipede.X64.costModel (openProg extras l)
@@ -550,12 +552,12 @@ theorem entryOpenProg {o : Compile.Options} {modOf : String → String} {top : S
     {imps : List Export} {st : Millipede.Start}
     (hsplit : Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts)) (hT : T ∈ parts)
     (hC : T.Compiled) (htop : T.s.top.isSome = true) (hsafe : pT.Safe)
-    (hl : Compile.lowerAt (Mod.optimized o x64Linux pT) = .ok l)
+    (hl : Compile.lowerAt (Mod.optimized o x64Linux pT (extras.map (·.name))) = .ok l)
     (hI : ImpsFromSrc T.k extras T.out.imports (imps.map (Export.imp T.k)))
     (hpins : ImpsPinned T.k extras T.out.imports)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
     (himps : imps.length = T.base) (hcoh : extras.Coh)
-    (hci : (Mod.optimized o x64Linux pT).init.Coh extras) (hcs : (Mod.optimized o x64Linux pT).step.Coh extras)
+    (hci : (Mod.optimized o x64Linux pT (extras.map (·.name))).init.Coh extras) (hcs : (Mod.optimized o x64Linux pT (extras.map (·.name))).step.Coh extras)
     (oracle : Oracle) (hroot : st.root.size = l.mainData)
     (hstk : ImpsBlock extras T.out.imports (imps.map (Export.imp T.k)))
     (hA : OApartWhile Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
@@ -566,8 +568,8 @@ theorem entryOpenProg {o : Compile.Options} {modOf : String → String} {top : S
     CallsMeet Millipede.X64.costModel Q J oracle (Q.init st) ∧
       (∀ n, ∃ u, (osem Millipede.X64.costModel Q J).run oracle (Q.init st) n = some u) ∧
       (ImpsExtend J → ORuns Millipede.X64.costModel Q J oracle (Q.init st)
-        ((Mod.optimized o x64Linux pT).events oracle)
-        ((Mod.optimized o x64Linux pT).stepSteps oracle Millipede.X64.costModel)) := by
+        ((Mod.optimized o x64Linux pT (extras.map (·.name))).events oracle)
+        ((Mod.optimized o x64Linux pT (extras.map (·.name))).stepSteps oracle Millipede.X64.costModel)) := by
   intro Q J
   -- the imports' hooks fit the added functions
   have hread := impsReadSig_of hshape
@@ -586,15 +588,15 @@ theorem entryOpenProg {o : Compile.Options} {modOf : String → String} {top : S
     obtain ⟨g, sg, hJ, hg, hd⟩ := openProg_impData hsplit hT hC.run hcoh hl hn hgf
     simp only [Imp.ofList_apply, impsBefore, List.getElem?_mapIdx, Option.map_eq_some_iff] at hJ
     obtain ⟨im₀, hI', rfl⟩ := hJ
-    obtain ⟨src', hx, hsrc, -⟩ := hI g im₀ sg hI' hg
+    obtain ⟨src', hx, hsrc⟩ := hI g im₀ sg hI' hg
     rw [hd src'.fn hx hsrc.slot.wordRet]
     exact hstk g im₀ sg src'.fn hI' hg hx
   -- the driver's checks keep the lowered program's functions in `openProg` and refuse
   -- reference calls of added functions, so of imports, from `init` and `step`
   obtain ⟨l', hl', hk, hbv⟩ := driverSplit_keepsTab hsplit
   rw [hl] at hl'; cases hl'
-  have hnone : ∀ name ∈ ((Mod.optimized o x64Linux pT).init.refCallees extras ++
-      (Mod.optimized o x64Linux pT).step.refCallees extras), ∀ c : Flat.Callee, c.name = name →
+  have hnone : ∀ name ∈ ((Mod.optimized o x64Linux pT (extras.map (·.name))).init.refCallees extras ++
+      (Mod.optimized o x64Linux pT (extras.map (·.name))).step.refCallees extras), ∀ c : Flat.Callee, c.name = name →
       entryCallees modOf top o extras l T imps c = none := by
     intro name hn c hcn
     cases hc : entryCallees modOf top o extras l T imps c with
@@ -604,12 +606,12 @@ theorem entryOpenProg {o : Compile.Options} {modOf : String → String} {top : S
       obtain ⟨src, -, -, -, hx, -⟩ := hhook c im' hc
       have := List.all_eq_true.1 hbv name hn
       rw [← hcn, hx] at this; simp at this
-  have hri := fun name (hn : name ∈ (Mod.optimized o x64Linux pT).init.refCallees extras) =>
+  have hri := fun name (hn : name ∈ (Mod.optimized o x64Linux pT (extras.map (·.name))).init.refCallees extras) =>
     hnone name (List.mem_append_left _ hn)
-  have hrs := fun name (hn : name ∈ (Mod.optimized o x64Linux pT).step.refCallees extras) =>
+  have hrs := fun name (hn : name ∈ (Mod.optimized o x64Linux pT (extras.map (·.name))).step.refCallees extras) =>
     hnone name (List.mem_append_right _ hn)
-  generalize hq : Mod.optimized o x64Linux pT = q at hl hci hcs hri hrs ⊢
-  have hqs : q.Safe := hq ▸ Opt.Sim.safe (Mod.optimized_sim o x64Linux pT) hsafe
+  generalize hq : Mod.optimized o x64Linux pT (extras.map (·.name)) = q at hl hci hcs hri hrs ⊢
+  have hqs : q.Safe := hq ▸ Opt.Sim.safe (Mod.optimized_sim o x64Linux pT (extras.map (·.name))) hsafe
   -- the lowering of the optimized program
   have hlow : Compile.checks q = true ∧ ∃ fp, Flat.lower q = .ok fp ∧ l = ⟨Flat.hoist fp, q.mainData⟩ := by
     unfold Compile.lowerAt at hl
@@ -659,12 +661,12 @@ theorem entryCalls_of_coh {o : Compile.Options} {modOf : String → String} {top
     {imps : List Export} {st : Millipede.Start}
     (hsplit : Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts)) (hT : T ∈ parts)
     (hC : T.Compiled) (htop : T.s.top.isSome = true) (hsafe : pT.Safe)
-    (hl : Compile.lowerAt (Mod.optimized o x64Linux pT) = .ok l)
+    (hl : Compile.lowerAt (Mod.optimized o x64Linux pT (extras.map (·.name))) = .ok l)
     (hI : ImpsFromSrc T.k extras T.out.imports (imps.map (Export.imp T.k)))
     (hpins : ImpsPinned T.k extras T.out.imports)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
     (himps : imps.length = T.base) (hcoh : extras.Coh)
-    (hci : (Mod.optimized o x64Linux pT).init.Coh extras) (hcs : (Mod.optimized o x64Linux pT).step.Coh extras)
+    (hci : (Mod.optimized o x64Linux pT (extras.map (·.name))).init.Coh extras) (hcs : (Mod.optimized o x64Linux pT (extras.map (·.name))).step.Coh extras)
     (oracle : Oracle) (hroot : st.root.size = l.mainData)
     (hstk : ImpsBlock extras T.out.imports (imps.map (Export.imp T.k)))
     (hA : OApartWhile Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
@@ -684,8 +686,8 @@ def EntryCalls.Statement : Prop :=
     (parts : List Part) (T : Part) (l : Compile.Lowered) (imps : List Export) (oracle : Oracle)
     (st : Millipede.Start),
     Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts) → T ∈ parts → T.Compiled →
-    T.s.top.isSome = true → pT.Safe → (Mod.optimized o x64Linux pT).Coh extras →
-    Compile.lowerAt (Mod.optimized o x64Linux pT) = .ok l →
+    T.s.top.isSome = true → pT.Safe → (Mod.optimized o x64Linux pT (extras.map (·.name))).Coh extras →
+    Compile.lowerAt (Mod.optimized o x64Linux pT (extras.map (·.name))) = .ok l →
     ImpsFromSrc T.k extras T.out.imports (imps.map (Export.imp T.k)) →
     ImpsPinned T.k extras T.out.imports →
     (∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e) →
@@ -713,7 +715,7 @@ def EntryData.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable) (pT : Program)
     (parts : List Part) (T : Part) (l : Compile.Lowered),
     Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts) → T ∈ parts → T.Compiled →
-    T.s.top.isSome = true → Compile.lowerAt (Mod.optimized o x64Linux pT) = .ok l →
+    T.s.top.isSome = true → Compile.lowerAt (Mod.optimized o x64Linux pT (extras.map (·.name))) = .ok l →
     (viewP T.out T.passes).mainData = l.mainData
 
 /-- The entry module's allocated `main` has the lowered optimized program's entry data block. The
@@ -760,8 +762,8 @@ theorem entryData : EntryData.Statement := by
 /-- The program that the driver compiles for x64 Linux takes at most the source's steps in each
 reactor step: it is the source, or the source after the Core passes (`Config.optimize_pathLe`),
 since a division costs at least another primitive in the x64 cost model. -/
-theorem optimized_pathLe (o : Compile.Options) (p : Program) :
-    (Mod.optimized o x64Linux p).PathLe Millipede.X64.costModel p := by
+theorem optimized_pathLe (o : Compile.Options) (p : Program) (imports : List String) :
+    (Mod.optimized o x64Linux p imports).PathLe Millipede.X64.costModel p := by
   unfold Mod.optimized; split
   · exact Opt.Config.optimize_pathLe _ _ _ (by decide) p
   · exact Program.PathLe.refl _ p
@@ -784,8 +786,8 @@ def EntryRuns.Statement : Prop :=
     (∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e) →
     ImpsFromSrc T.k extras T.out.imports (imps.map (Export.imp T.k)) →
     ImpsPinned T.k extras T.out.imports → ImpsBlock extras T.out.imports (imps.map (Export.imp T.k)) →
-    extras.Coh → (Mod.optimized o x64Linux pT).init.Coh extras →
-    (Mod.optimized o x64Linux pT).step.Coh extras →
+    extras.Coh → (Mod.optimized o x64Linux pT (extras.map (·.name))).init.Coh extras →
+    (Mod.optimized o x64Linux pT (extras.map (·.name))).step.Coh extras →
     ImpsExtend (imps.map (Export.imp T.k) : ImpMap) →
     st.root.size = (viewP T.out T.passes).mainData →
     OApartWhile Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
@@ -842,8 +844,8 @@ theorem entryRuns : EntryRuns.Statement := by
   have OP := PassBoundary.chain (f' := Flat.Frame.zero) hC hp (by simp [impsBefore, hlen'])
     (Part.impsBefore_moved hC.run hlen' hr)
     (hE.before T.passes.maps) hE (fun _ _ => rfl) OV
-  exact OpenRuns.of_le (Opt.Sim.events (Mod.optimized_sim o x64Linux pT) oracle)
-    (fun k => optimized_pathLe o pT oracle k) OP.openRuns
+  exact OpenRuns.of_le (Opt.Sim.events (Mod.optimized_sim o x64Linux pT (extras.map (·.name))) oracle)
+    (fun k => optimized_pathLe o pT (extras.map (·.name)) oracle k) OP.openRuns
 
 /-- The entry module of the driver's split of a safe program runs it in every link that places it,
 when the driver's optimized program calls the added functions by their bodies (`Program.Coh`).
@@ -873,15 +875,17 @@ theorem entryOpen : EntryOpen.Statement := by
 `compile_sound`'s conclusion for the entry module's source program, as `LinkModules.Statement`
 states. The entry module, whose imports are its entry of `linkMods`, runs `pT` in every link that
 places it by `entryOpen`, with its imports' contracts and pins from `SrcLink.imps` and
-`SrcLink.pinned`, their stacks from `SrcLink.impsStack`, their growth of the events from
+`SrcLink.pinned`, their stacks from `SrcLink.impsStack`, each given `exportRefines` (and `exportFrame` for the stacks' frame data), their growth of the events from
 `SrcLink.impsExtend` and its stack room from `entryRoom`, and `LinkFacts.sound` concludes. -/
 theorem linkModules : LinkModules.Statement := by
   intro o modOf top extrasOf pT partsT ps T A objs entry sz img bs hsplit hT hsafe hcoh C ht htop L F
   -- the entry module's imports are its entry of the link, with contracts read off their sources
   have hlast := linkMods_last ps T
-  obtain ⟨hI, hB⟩ := SrcLink.imps L ps.length T (topImps ps T) hlast
-  have hS := SrcLink.impsStack exportStack L ps.length T (topImps ps T) hlast
-  have hP := SrcLink.pinned L ps.length T (topImps ps T) hlast
+  -- the optimiser keeps the added functions' bodies at their call sites
+  have hcoh := Mod.optimized_coh o x64Linux (p := pT) hcoh
+  obtain ⟨hI, hB⟩ := SrcLink.imps exportRefines exportFrame L ps.length T (topImps ps T) hlast
+  have hS := SrcLink.impsStack exportStack exportRefines L ps.length T (topImps ps T) hlast
+  have hP := SrcLink.pinned exportRefines L ps.length T (topImps ps T) hlast
   have hX := SrcLink.impsExtend L ps.length T (topImps ps T) hlast
   obtain ⟨hlen, hshape⟩ := topImps_shape C F.options F.sigsAgree F.resolves F.topResolves
   -- its open bound fits the linker's stack
@@ -895,9 +899,9 @@ theorem linkModules : LinkModules.Statement := by
 /-- The link of the modules that the driver splits one source program into. Let `p` be a safe
 source program that `Mod.driverSplit` splits, with the added functions `extras`, into the modules
 `ps` followed by the module `T` that holds the entry function, each compiled on its own. When the
-optimized program calls each added function with that function's body (`Program.Coh`), each import
-resolves to an earlier module's export compiled from the same Core function (`SrcLink`), and the
-modules are linked into an x64 Linux ELF file with the facts `LinkFacts`, the file has the
+source program calls each added function with that function's body (`Program.Coh`), each import
+resolves to an earlier module's export whose module was given the same added function (`SrcLink`),
+and the modules are linked into an x64 Linux ELF file with the facts `LinkFacts`, the file has the
 conclusion of `compile_sound` for `p`. It is `linkModules` with every module of the split as one
 of the link's modules. -/
 theorem link_sound_source {o : Compile.Options} {modOf : String → String} {top : String}
@@ -905,7 +909,7 @@ theorem link_sound_source {o : Compile.Options} {modOf : String → String} {top
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
     {bs : List UInt8}
     (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf (ps ++ [T])))
-    (hs : p.Safe) (hcoh : (Mod.optimized o x64Linux p).Coh extras)
+    (hs : p.Safe) (hcoh : p.Coh extras)
     (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
     (hsrc : SrcLink (linkMods (ps ++ [T])) fun _ => extras)
     (L : LinkFacts ps T o A objs entry sz img bs) :

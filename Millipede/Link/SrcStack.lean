@@ -748,11 +748,13 @@ theorem exportStack : ExportStack.Statement := by
 /-- In a link whose imports resolve to earlier modules' exports with sources (`SrcLink`), every
 module's imports declare stacks within the Core charges of the functions they compile, so the
 stack bound of each module's source covers its calls of imports, given `ExportStack.Statement`,
-which `exportStack` proves.
+which `exportStack` proves, and `ExportRefines.Statement`, which `exportRefines` proves.
 
 The proof is by induction over link order. An import resolves to an earlier module's export, whose
-own imports meet the bound by the induction, so `ExportStack.Statement` bounds the export's declared stack. -/
-theorem SrcLink.impsStack (hstack : ExportStack.Statement) {ms : List (Part × List Export)}
+own imports meet the bound by the induction, so `ExportStack.Statement` bounds the export's declared
+stack by its function's charge, which is within the charge of the importer's function it refines. -/
+theorem SrcLink.impsStack (hstack : ExportStack.Statement) (hR : ExportRefines.Statement)
+    {ms : List (Part × List Export)}
     {extrasOf : Nat → FnTable} (L : SrcLink ms extrasOf) :
     ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
       ImpsStack (extrasOf m) P.out.imports (imps.map (Export.imp P.k)) := by
@@ -766,8 +768,11 @@ theorem SrcLink.impsStack (hstack : ExportStack.Statement) {ms : List (Part × L
   -- the exporter's imports meet the bound, earlier in link order
   have hS := IH l.m ok.before l.site.part l.imps ok.get
   rw [← ok.extras] at hS
-  refine ⟨l.src.fn, ok.named, ?_⟩
+  -- the importer's function, which the export's function refines, charges at least its stack
+  obtain ⟨f, hf, R⟩ := ok.refines hR
+  refine ⟨f, hf, ?_⟩
   rw [ok.exp]
-  exact hstack l.site P.k l.src sg.entry l.imps l.fn ok.site ok.slot (L.len l.m _ _ ok.get) hS ok.fn
+  exact Nat.le_trans (hstack l.site P.k l.src sg.entry l.imps l.fn ok.site ok.slot
+    (L.len l.m _ _ ok.get) hS ok.fn) R.stack
 
 end Millipede.Comp.X64

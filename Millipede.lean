@@ -204,6 +204,8 @@ public import Millipede.Opt.Memo
 public import Millipede.Opt.TabPass
 public import Millipede.Opt.TabInline
 public import Millipede.Opt.TabOpt
+public import Millipede.Opt.Imports
+public import Millipede.Opt.SiteLe
 public import Millipede.Top.LedgerTab
 public import Millipede.Flow.Modular
 public import Millipede.Core.Sec

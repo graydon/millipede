@@ -1,5 +1,6 @@
 module
 
+public import Millipede.Opt.SiteLe
 public import Millipede.Object.ModuleFile
 public import Millipede.Top.Driver
 public import Millipede.Object.Renumber
@@ -170,6 +171,111 @@ def splitUnits (modOf : String → String) (top prog : String) (info : Info)
                         some { main := l.tab.main.mapCalls renumbering, frame := l.tab.frame,
                                data := l.mainData } else none,
                       info := if m == top then some info else none }
+
+/-- What an importer that assumes the source function `f0` needs of the optimised function `fe`
+that the exporter ships, under the frame model `frameModel`. This is proof-only evidence. -/
+structure StackRefines (frameModel : FrameModel) (f0 fe : FnDef) : Prop where
+  /-- the Core charge of a call of `fe` is within that of `f0`, which the importer counted -/
+  stack : fe.coreStack frameModel ≤ f0.coreStack frameModel
+  /-- every parameter that `fe` keeps in a frame slot `f0` keeps in one too -/
+  wordParam : ∀ i, i < fe.params.length → fe.body.wordParam i = true → f0.body.wordParam i = true
+  /-- when `fe` returns its result in words, so does `f0` -/
+  wordRet : fe.body.wordRet = true → f0.body.wordRet = true
+
+/-- Whether `StackRefines frameModel f0 fe` holds, which the module compile checks for each
+export with its source `f0` and its optimised definition `fe`. -/
+def stackWithin (frameModel : FrameModel) (f0 fe : FnDef) : Bool :=
+  decide (fe.coreStack frameModel ≤ f0.coreStack frameModel) &&
+    (List.range fe.params.length).all (fun i => !fe.body.wordParam i || f0.body.wordParam i) &&
+    (!fe.body.wordRet || f0.body.wordRet)
+
+/-- A function pair that passes `stackWithin` meets `StackRefines`; each conjunct of the check is
+one field. -/
+theorem stackWithin_spec {frameModel : FrameModel} {f0 fe : FnDef}
+    (h : stackWithin frameModel f0 fe = true) : StackRefines frameModel f0 fe := by
+  simp only [stackWithin, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range,
+    Bool.or_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨hs, hp⟩, hr⟩ := h
+  refine ⟨hs, fun i hi hw => ?_, fun hw => ?_⟩
+  · rcases hp i hi with h | h <;> simp_all
+  · rcases hr with h | h <;> simp_all
+
+/-- The functions among `names` whose optimised definition in `opt` fails `stackWithin` against
+their source definition in `src`, that either table does not define, or that one table defines
+under its own name and the other only as a private copy. A private copy `f%m` is compared as `f`. -/
+def stackExceeds (frameModel : FrameModel) (src opt : FnTable) (names : List String) : List String :=
+  names.filter fun n => match resultDef src n, resultDef opt n with
+    | some f0, some fe => !stackWithin frameModel f0 fe || (src.get? n).isSome != (opt.get? n).isSome
+    | _, _ => true
+
+/-- Refuses the functions `names` unless each optimised definition in `opt` meets what an importer
+that assumes its source definition in `src` needs (`stackWithin`). -/
+def checkExportStack (frameModel : FrameModel) (src opt : FnTable) (names : List String) :
+    Except String Unit :=
+  match stackExceeds frameModel src opt names with
+  | [] => pure ()
+  | bad => throw s!"modules: the optimised functions {bad} need more stack or more words than their source functions, which the modules that import them assume"
+
+/-- What a successful `checkExportStack` gives: every function of `names` has a source definition
+`f0` in `src` and an optimised definition `fe` in `opt` with `StackRefines frameModel f0 fe`. -/
+theorem checkExportStack_ok {frameModel : FrameModel} {src opt : FnTable} {names : List String}
+    (h : checkExportStack frameModel src opt names = .ok ()) : ∀ n ∈ names, ∃ f0 fe,
+      resultDef src n = some f0 ∧ resultDef opt n = some fe ∧ StackRefines frameModel f0 fe := by
+  intro n hn
+  have hnil : stackExceeds frameModel src opt names = [] := by
+    unfold checkExportStack at h; split at h
+    · assumption
+    · cases h
+  have hn' := List.filter_eq_nil_iff.mp hnil n hn
+  revert hn'
+  cases resultDef src n <;> cases resultDef opt n <;> simp
+  exact fun h _ => stackWithin_spec h
+
+/-- A successful `checkExportStack` finds each function of `names` in both tables under its own
+name or in both only as a private copy, so both definitions are read under one name. -/
+theorem checkExportStack_keys {frameModel : FrameModel} {src opt : FnTable} {names : List String}
+    (h : checkExportStack frameModel src opt names = .ok ()) :
+    ∀ n ∈ names, (src.get? n).isSome = (opt.get? n).isSome := by
+  intro n hn
+  have hnil : stackExceeds frameModel src opt names = [] := by
+    unfold checkExportStack at h; split at h
+    · assumption
+    · cases h
+  have hn' := List.filter_eq_nil_iff.mp hnil n hn
+  revert hn'
+  cases resultDef src n <;> cases resultDef opt n <;> simp
+
+/-- The exports of the compiled modules `outs`, other than the entry function, whose recorded stack
+does not hold the block of their source definition in `src`, or that `src` does not define. A
+module that imports a function sets up the block of its source for each call, inside the stack
+that the export records. A private copy `f%m` is compared as `f`. -/
+def frameExceeds (src : FnTable) (outs : List Out) : List String :=
+  outs.flatMap fun out => (out.exports.filter fun sg => sg.name != entrySym &&
+    match resultDef src sg.name with
+    | some f0 => !decide ((Flat.callFrame f0.body).data ≤ sg.stack)
+    | none => true).map (·.name)
+
+/-- Refuses the compiled modules `outs` unless every export's recorded stack holds the block of
+its source definition in `src` (`frameExceeds`). -/
+def checkExportFrame (src : FnTable) (outs : List Out) : Except String Unit :=
+  match frameExceeds src outs with
+  | [] => pure ()
+  | bad => throw s!"modules: the recorded stacks of {bad} do not hold the blocks of their source functions, which the modules that import them set up"
+
+/-- What a successful `checkExportFrame` gives: every export of `outs` other than the entry function
+has a source definition `f0` in `src` whose block fits in the export's recorded stack. -/
+theorem checkExportFrame_ok {src : FnTable} {outs : List Out}
+    (h : checkExportFrame src outs = .ok ()) : ∀ out ∈ outs, ∀ sg ∈ out.exports, sg.name ≠ entrySym →
+      ∃ f0, resultDef src sg.name = some f0 ∧ (Flat.callFrame f0.body).data ≤ sg.stack := by
+  intro out hout sg hsg hne
+  have hnil : frameExceeds src outs = [] := by
+    unfold checkExportFrame at h; split at h
+    · assumption
+    · cases h
+  have hn := List.flatMap_eq_nil_iff.mp hnil out hout
+  have hn' := List.filter_eq_nil_iff.mp (List.map_eq_nil_iff.mp hn) sg hsg
+  revert hn'
+  cases resultDef src sg.name <;> simp [hne]
 
 /-- The table names of the exports of the lowered program `l`, where `modOf n` is the module of the
 function with table name `n` and `top` the module of the program. An export is a function that a
@@ -361,17 +467,74 @@ def Mod.options (o : Compile.Options) : Compile.Options := { o with opt := Opt.C
 def Mod.unitTargets : List Target := targets.filter fun t => (Mod.Tgt.of? t {}).isSome
 
 /-- The program that module compilation compiles for program `p` under options `o` at target `t`.
-It is `p` after the Core passes of `o` at the target's cost and frame models, or `p` itself when
-`p` fails the checks before lowering, which the lowering then reports. -/
-def Mod.optimized (o : Compile.Options) (t : Target) (p : Program) : Program :=
-  if Compile.checks p then o.opt.optimize t.costModel t.frameModel p else p
+It is `p` after the Core passes of `o` at the target's cost and frame models, which leave the
+bodies of the imported callees `imports` as they are, or `p` itself when `p` fails the checks
+before lowering, which the lowering then reports. -/
+def Mod.optimized (o : Compile.Options) (t : Target) (p : Program) (imports : List String := []) : Program :=
+  if Compile.checks p then o.opt.optimize t.costModel t.frameModel p imports else p
 
 /-- The program that module compilation compiles is an optimisation of the source. -/
-theorem Mod.optimized_sim (o : Compile.Options) (t : Target) (p : Program) :
-    (Mod.optimized o t p).Sim t.costModel t.frameModel p := by
+theorem Mod.optimized_sim (o : Compile.Options) (t : Target) (p : Program) (imports : List String := []) :
+    (Mod.optimized o t p imports).Sim t.costModel t.frameModel p := by
   unfold Mod.optimized; split
-  · exact o.opt.optimize_sim t.costModel t.frameModel p
+  · exact o.opt.optimize_sim t.costModel t.frameModel p imports
   · exact Opt.Sim.refl p
+
+/-- A program that calls each function of `extras` with that function's body still does so after
+module compilation's Core passes, when the passes leave the bodies of the functions of `extras`
+as they are. -/
+theorem Mod.optimized_coh (o : Compile.Options) (t : Target) {p : Program} {extras : FnTable}
+    (h : p.Coh extras) : (Mod.optimized o t p (extras.map (·.name))).Coh extras := by
+  unfold Mod.optimized; split
+  · refine o.opt.optimize_coh t.costModel t.frameModel (fun n f hf => ?_) h
+    simp only [List.contains_iff_mem, List.mem_map]
+    exact ⟨f, List.mem_of_find?_eq_some hf, FnTable.get?_name hf⟩
+  · exact h
+
+/-- A property of call sites that holds of the call sites `sites` and of the functions `found`,
+and passes from a function to the call sites of its body, holds of every function that
+`coreDefsFrom` collects. -/
+theorem Mod.coreDefsFrom_all (P : FnDef → Prop) (hP : ∀ f, P f → ∀ g ∈ f.body.calls, P g) :
+    ∀ (fuel : Nat) (found sites : List FnDef), (∀ f ∈ found, P f) → (∀ f ∈ sites, P f) →
+      ∀ f ∈ Mod.coreDefsFrom fuel found sites, P f
+  | 0, found, _, hf, _ => by simpa [Mod.coreDefsFrom] using hf
+  | _ + 1, found, [], hf, _ => by simpa [Mod.coreDefsFrom] using hf
+  | fuel + 1, found, f :: sites, hf, hs => by
+    simp only [Mod.coreDefsFrom]
+    split
+    · exact Mod.coreDefsFrom_all P hP fuel found sites hf (fun g hg => hs g (.tail _ hg))
+    · refine Mod.coreDefsFrom_all P hP fuel _ _ (fun g hg => ?_) (fun g hg => ?_)
+      · rcases List.mem_append.mp hg with hg | hg
+        · exact hf g hg
+        · exact hs g (by simp_all)
+      · rcases List.mem_append.mp hg with hg | hg
+        · exact hs g (.tail _ hg)
+        · exact hP f (hs f (.head _)) g hg
+
+/-- Every function that the program after module compilation's Core passes calls refines a
+coherent table `R` that the source program `p` calls coherently (`FnDef.SiteLe`): where `R` defines
+its name, it is `R`'s function with a body that keeps the meaning of `R`'s body, when a division
+costs at least another primitive. The source program's call sites refine `R`
+(`Exp.sitesLe_of_coh`), the passes keep that (`Config.optimize_sitesLe`), and each function that
+`coreDefs` collects is a call site of the program or of a body it calls. -/
+theorem Mod.optimized_coreDefs_siteLe (o : Compile.Options) (t : Target)
+    (hcost : t.costModel.prim ≤ t.costModel.div) {p : Program} {R : FnTable} (h : p.Coh R)
+    (imports : List String) :
+    ∀ f ∈ Mod.coreDefs (Mod.optimized o t p imports), f.SiteLe t.costModel R := by
+  -- the source program's call sites refine `R`, and so do the optimised program's
+  have hp : p.SitesLe t.costModel R := ⟨Exp.sitesLe_of_coh h.1 _ h.2.1, Exp.sitesLe_of_coh h.1 _ h.2.2⟩
+  have hq : (Mod.optimized o t p imports).SitesLe t.costModel R := by
+    unfold Mod.optimized; split
+    · exact o.opt.optimize_sitesLe t.frameModel hcost hp
+    · exact hp
+  -- each collected function is a call site of `init`, `step` or a body they reach
+  intro f hf
+  refine (Mod.coreDefsFrom_all (fun f => f.SiteLe t.costModel R ∧ f.body.SitesLe t.costModel R)
+    (fun f hf g hg => (Exp.sitesLe_iff_calls f.body).1 hf.2 g hg) _ [] _ (by simp)
+    (fun g hg => ?_) f hf).1
+  rcases List.mem_append.mp hg with hg | hg
+  · exact (Exp.sitesLe_iff_calls _).1 hq.1 g hg
+  · exact (Exp.sitesLe_iff_calls _).1 hq.2 g hg
 
 /-- The program of entry `e` after the Core passes of the default options, in which the inliner
 leaves the entry's `noInline` callees called, at the cost and frame models of target `t`, with its
@@ -462,7 +625,9 @@ def Entry.split (e : Entry) (t : Target) (modOf : String → String) (top : Stri
     let modOf' := cp.modOf modOf
     let unit := if separate then Mod.unitOf modOf' cp.lowered else modOf'
     (Mod.split unit top e.name e.info cp.lowered
-      (((e.lib.map (·.T)).getD []) ++ extras ++ Mod.coreDefs q)).map fun srcs => { srcs, unit }
+      (((e.lib.map (·.T)).getD []) ++ extras ++ Mod.coreDefs q)).bind fun srcs =>
+      (Mod.checkExportStack t.frameModel (extras ++ Mod.coreDefs e.prog) (extras ++ Mod.coreDefs q)
+        (srcs.flatMap fun s => s.fns.map (·.name))).map fun _ => { srcs, unit }
 
 /-- The module that the list `l` of pairs of a name and a module gives to name `n`, or `d`. -/
 def Mod.modOfList (l : List (String × String)) (d n : String) : String :=
@@ -697,8 +862,8 @@ def Mod.checkExtras (extras : FnTable) : Except String Unit :=
     else throw "modules: an added function's body fails the borrow checker or lacks its certificates"
   else throw "modules: two added functions with one name, or an added function the modules cannot name"
 
-/-- The modules that `compileModular` splits program `p` into for target `t`: it optimises `p`,
-lowers it, adds the functions `extras` when `Mod.checkExtras` accepts them, gives each module private copies of the functions of other
+/-- The modules that `compileModular` splits program `p` into for target `t`: it optimises `p`
+with the added functions `extras` as imports, whose bodies the passes keep at their call sites, lowers it, adds the functions `extras` when `Mod.checkExtras` accepts them, gives each module private copies of the functions of other
 modules that it calls, splits the program with `modOf` and `top`, and refuses the split unless the
 linearized program renumbers into the program the modules make together, the last module holds
 the entry function, the added functions leave the lowered program's functions at their numbers
@@ -707,7 +872,7 @@ the entry function, the added functions leave the lowered program's functions at
 functions (`Mod.openCheck`). -/
 def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (p : Program) (t : Target) : Except String (List Src) := do
-  let q := Mod.optimized o t p
+  let q := Mod.optimized o t p (extras.map (·.name))
   let l ← Compile.lowerAt q
   Mod.checkExtras extras
   let cp := Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)
@@ -737,8 +902,109 @@ def compileModular (o : Compile.Options) (modOf : String → String) (top : Stri
     (extras : FnTable) (p : Program) (t : Target) : Except String ByteArray := do
   let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
   let srcs ← Mod.driverSplit o modOf top extras p t
+  Mod.checkExportStack t.frameModel (extras ++ Mod.coreDefs p)
+    (extras ++ Mod.coreDefs (Mod.optimized o t p (extras.map (·.name)))) (srcs.flatMap fun s => s.fns.map (·.name))
   let outs ← Mod.compileAll T o srcs
+  Mod.checkExportFrame (extras ++ Mod.coreDefs p) outs
   let bs ← Mod.link T outs
   pure ⟨bs.toArray⟩
+
+
+namespace Mod
+
+/-- Every function that a successful `compileModular` exports from one of its modules has a source
+definition in program `p` and an optimised definition in the program it compiles that meets what an importer assuming the source
+needs under the target's frame model (`StackRefines`): no larger Core stack charge and the source's word
+parameters and word result. A module that imports the
+function assumes the source definition, so the export fits the importer's assumptions. The proof
+reads the check `checkExportStack` that the compile runs after it splits the program. -/
+theorem compile_exportRefinesStack {o : Compile.Options} {modOf : String → String} {top : String}
+    {extras : FnTable} {p : Program} {t : Target} {b : ByteArray}
+    (h : compileModular o modOf top extras p t = .ok b) :
+    ∃ srcs, driverSplit o modOf top extras p t = .ok srcs ∧
+      ∀ s ∈ srcs, ∀ f ∈ s.fns, ∃ f0 fe,
+        resultDef (extras ++ coreDefs p) f.name = some f0 ∧
+        resultDef (extras ++ coreDefs (optimized o t p (extras.map (·.name)))) f.name = some fe ∧
+        StackRefines t.frameModel f0 fe ∧
+        -- both tables define the name, or both only as a private copy
+        ((extras ++ coreDefs p).get? f.name).isSome =
+          ((extras ++ coreDefs (optimized o t p (extras.map (·.name)))).get? f.name).isSome := by
+  unfold compileModular at h
+  -- the compile ran the split and then the check, or it failed
+  cases hT : Tgt.of? t o with
+  | none => simp [hT, throw, throwThe, MonadExceptOf.throw] at h
+  | some T =>
+    cases hd : driverSplit o modOf top extras p t with
+    | error e => simp [hT, hd, bind, Except.bind] at h
+    | ok srcs =>
+      cases hc : checkExportStack t.frameModel (extras ++ coreDefs p)
+          (extras ++ coreDefs (optimized o t p (extras.map (·.name)))) (srcs.flatMap fun s => s.fns.map (·.name)) with
+      | error e => simp [hT, hd, hc, bind, Except.bind] at h
+      | ok u =>
+        refine ⟨srcs, rfl, fun s hs f hf => ?_⟩
+        have hm : f.name ∈ srcs.flatMap fun s => s.fns.map (·.name) :=
+          List.mem_flatMap.mpr ⟨s, hs, List.mem_map_of_mem hf⟩
+        obtain ⟨f0, fe, h0, he, R⟩ := checkExportStack_ok hc _ hm
+        exact ⟨f0, fe, h0, he, R, checkExportStack_keys hc _ hm⟩
+
+/-- Every export of a module that a successful `compileModular` compiles, other than the entry
+function, has a source definition in program `p` whose block fits in the stack that the export
+records. A module that imports the function sets up that block for each call, so the call stays
+within the stack the importer counted for the export. The proof reads the check
+`checkExportFrame` that the compile runs after it compiles the modules. -/
+theorem compile_exportFrame {o : Compile.Options} {modOf : String → String} {top : String}
+    {extras : FnTable} {p : Program} {t : Target} {b : ByteArray}
+    (h : compileModular o modOf top extras p t = .ok b) :
+    ∃ T srcs outs, Tgt.of? t o = some T ∧ driverSplit o modOf top extras p t = .ok srcs ∧
+      compileAll T o srcs = .ok outs ∧
+      ∀ out ∈ outs, ∀ sg ∈ out.exports, sg.name ≠ entrySym → ∃ f0,
+        resultDef (extras ++ coreDefs p) sg.name = some f0 ∧ (Flat.callFrame f0.body).data ≤ sg.stack := by
+  unfold compileModular at h
+  -- the compile ran the split, the stack check, the module compiles and then the frame check
+  cases hT : Tgt.of? t o with
+  | none => simp [hT, throw, throwThe, MonadExceptOf.throw] at h
+  | some T =>
+    cases hd : driverSplit o modOf top extras p t with
+    | error e => simp [hT, hd, bind, Except.bind] at h
+    | ok srcs =>
+      cases hc : checkExportStack t.frameModel (extras ++ coreDefs p)
+          (extras ++ coreDefs (optimized o t p (extras.map (·.name)))) (srcs.flatMap fun s => s.fns.map (·.name)) with
+      | error e => simp [hT, hd, hc, bind, Except.bind] at h
+      | ok u =>
+        cases ho : compileAll T o srcs with
+        | error e => simp [hT, hd, hc, ho, bind, Except.bind] at h
+        | ok outs =>
+          cases hf : checkExportFrame (extras ++ coreDefs p) outs with
+          | error e => simp [hT, hd, hc, ho, hf, bind, Except.bind] at h
+          | ok v => exact ⟨T, srcs, outs, rfl, rfl, ho, checkExportFrame_ok hf⟩
+
+end Mod
+
+/-- Every function of a unit that a successful `Entry.split` gives has a source definition in the
+entry's program, or among `extras`, and an optimised definition in the program after the Core
+passes that meets what an importer assuming the source needs (`StackRefines`), as `Mod.compile_exportRefinesStack` says for `compileModular`. -/
+theorem Entry.split_exportRefinesStack {e : Entry} {t : Target} {modOf : String → String}
+    {top : String} {extras : FnTable} {separate copies : Bool} {us : Mod.Units}
+    (h : e.split t modOf top extras separate copies = .ok us) :
+    ∀ s ∈ us.srcs, ∀ f ∈ s.fns, ∃ f0 fe,
+      Mod.resultDef (extras ++ Mod.coreDefs e.prog) f.name = some f0 ∧
+      Mod.resultDef (extras ++ Mod.coreDefs (e.optimized t).1) f.name = some fe ∧
+      Mod.StackRefines t.frameModel f0 fe := by
+  unfold Entry.split at h
+  -- the split ran the check on the units it returns
+  generalize e.optimized t = r at h ⊢
+  obtain ⟨q, lowered⟩ := r
+  cases hl : lowered with
+  | error err => simp [hl, Except.map, Except.bind] at h
+  | ok l =>
+    simp only [hl, Except.map, Except.bind] at h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · rename_i srcs _ u hc
+        cases h
+        intro s hs f hf
+        exact Mod.checkExportStack_ok hc _ (List.mem_flatMap.mpr ⟨s, hs, List.mem_map_of_mem hf⟩)
 
 end Millipede

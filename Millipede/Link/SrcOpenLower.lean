@@ -336,7 +336,7 @@ theorem openCallees_fit {o : Compile.Options} {modOf : String → String} {top :
     -- the import before allocation, its source contract and its pins
     simp only [Imp.ofList_apply, impsBefore, List.getElem?_mapIdx, Option.map_eq_some_iff] at hIg
     obtain ⟨im, hig, rfl⟩ := hIg
-    obtain ⟨src, hx, hsrc, -⟩ := hI g im sg hig hsg
+    obtain ⟨src, hx, hsrc⟩ := hI g im sg hig hsg
     obtain ⟨hpin, h6⟩ := hpins g sg src hsg hx
     refine ⟨src, im, sg.entry, sg.rets, by rw [← hname, hnm', ← hsn]; exact hx, hsrc,
       hread g im sg hig hsg, hpin, h6, by rw [Part.mapOf_import hC hsg]⟩
@@ -451,7 +451,7 @@ call in `openProg` (`OpenEndsAt.oreturns`), which the renumbering carries back t
 theorem exportRun {o : Compile.Options} {modOf : String → String} {top : String} {extras : FnTable}
     {p : Program} {parts : List Part} {P : Part} {src : ExportSrc} {j : Nat} {I : List Imp}
     (X : ExportOpen o modOf top extras p parts P src j I)
-    (hdata : ∀ l, Compile.lowerAt (Mod.optimized o x64Linux p) = .ok l → ∀ n im gf,
+    (hdata : ∀ l, Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l → ∀ n im gf,
       openImps (openRenOf modOf top o extras l P.s) P.s.imports.length
         (Imp.ofList (impsBefore P.passes.maps I)) n = some im →
       (openProg extras l).funs[n]? = some gf → gf.data ≤ im.stack)
