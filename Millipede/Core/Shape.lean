@@ -39,7 +39,9 @@ the layout rests on. The placement theorems `Shape.fieldOffset_add_size_le`,
 `Shape.fieldOffset_disjoint`, `Shape.elemOffset_add_size_le`, `Shape.cellOffset_add_size_le` and
 `Shape.payload_add_size_le` say that each part of a value lies inside it and that distinct
 fields do not overlap, which the memory lowering and the laws of `Lawful.lean` cite.
-`tagWidth_fits` says that the tag holds every variant index.
+`tagWidth_fits` says that the tag holds every variant index. `Shape.padFree_of_padFreeFrom` and
+`Shape.padFree_of_padFreeL` say that the fields of a struct and the payloads of a sum without
+padding have none, which `Ty.Built.canonical_of_padFree` in `Data.lean` uses.
 -/
 
 namespace Millipede
@@ -202,6 +204,55 @@ def Shape.tagBytes (vs : List Shape) : Nat := (tagWidth vs.length).bytes
 
 /-- The offset of the payload of `sum vs`. -/
 def Shape.payloadOffset (vs : List Shape) : Nat := alignUp (Shape.tagBytes vs) (Shape.alignMax vs)
+
+mutual
+/-- Whether a value of shape `s` has no padding byte, so its bytes are its encoding. A struct has
+none when each field starts at its own alignment, the first after the previous field's end, and
+the last ends at the struct's size. A sum has none when its variants all have the size of the
+largest and follow the tag without a gap. Cells that may be empty are refused. -/
+def Shape.padFree : Shape → Bool
+  | .word _ => true
+  | .prod fs => Shape.padFreeFrom 0 fs && Shape.prodEnd 0 fs == (Shape.prod fs).size
+  | .sum vs => Shape.padFreeL vs &&
+      vs.all (·.size == Shape.sizeMax vs) &&
+      alignUp (tagWidth vs.length).bytes (Shape.alignMax vs) == (tagWidth vs.length).bytes &&
+      (tagWidth vs.length).bytes + Shape.sizeMax vs == (Shape.sum vs).size
+  | .array _ s => s.padFree
+  | .slots _ _ => false
+  | .ghost => true
+/-- Whether the fields `fs` laid out from offset `off` are padding free and leave no gap. -/
+def Shape.padFreeFrom : Nat → List Shape → Bool
+  | _, [] => true
+  | off, s :: ss => s.padFree && alignUp off s.align == off &&
+      Shape.padFreeFrom (off + s.size) ss
+/-- Whether every shape of the list is padding free. -/
+def Shape.padFreeL : List Shape → Bool
+  | [] => true
+  | s :: ss => s.padFree && Shape.padFreeL ss
+end
+
+/-- A field of a struct without padding has no padding. -/
+theorem Shape.padFree_of_padFreeFrom {s : Shape} {ss : List Shape} (hs : s ∈ ss) :
+    ∀ {off : Nat}, Shape.padFreeFrom off ss = true → s.padFree = true := by
+  induction ss with
+  | nil => cases hs
+  | cons t ts ih =>
+    intro off h
+    simp only [Shape.padFreeFrom, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hs with rfl | hs
+    · exact h.1.1
+    · exact ih hs h.2
+
+/-- A payload of a sum without padding has no padding. -/
+theorem Shape.padFree_of_padFreeL {s : Shape} {ss : List Shape} (hs : s ∈ ss)
+    (h : Shape.padFreeL ss = true) : s.padFree = true := by
+  induction ss with
+  | nil => cases hs
+  | cons t ts ih =>
+    simp only [Shape.padFreeL, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hs with rfl | hs
+    · exact h.1
+    · exact ih hs h.2
 
 /-- The bytes `off … off+len-1` of `bs`. -/
 def slice (bs : List UInt8) (off len : Nat) : List UInt8 := (bs.drop off).take len

@@ -33,6 +33,10 @@ value under the evident hypotheses.
 `Data.struct_determinate` says that a struct's bytes determine it. For sums, `reprAt_spec` states
 what a representation is, and `Data.sum_determinate` says that a sum's bytes determine it. The
 byte-list lemmas `slice_flatMap` and `eq_flatMap_of_slices` serve the array instances.
+`Data.struct_canonical` and `Data.sum_canonical`, fed by
+`Fields.reprAt_canon` and `Variants.reprAt_canon`, say that a struct or sum of canonical parts
+whose shape has no padding (`Shape.padFree`) is canonical, and `Ty.Built.canonical_of_padFree`
+combines them with the array instance for every type built from canonical types.
 `Lawful.lean` proves the laws of the building blocks from these facts.
 -/
 
@@ -230,6 +234,52 @@ theorem Data.struct_determinate {S : Type} (fs : List (Field S))
   @Data.Determinate.mk S (Data.struct fs) fun s t v hs ht =>
     ext s t (Fields.reprAt_inj 0 fs hdet s t v.val hs ht)
 
+/-- A slice splits at any point into two adjacent slices. -/
+theorem slice_add (bs : List UInt8) (off m n : Nat) :
+    slice bs off (m + n) = slice bs off m ++ slice bs (off + m) n := by
+  simp [slice, List.take_add, List.drop_drop]
+
+/-- When canonical fields laid out from `off` leave no gap, the bytes from `off` to their end that
+represent a struct value are its encoding from `off`. The proof walks the fields, and each field's
+bytes are its encoding because its type is canonical and it starts where the last one ended. -/
+theorem Fields.reprAt_canon {S : Type} (fs : List (Field S)) (hcan : ∀ f ∈ fs, Data.Canonical f.T)
+    (s : S) (off : Nat) (bs : List UInt8) (hpad : Shape.padFreeFrom off (Fields.shapes fs) = true)
+    (hr : Fields.reprAt off fs s bs) (hlen : Shape.prodEnd off (Fields.shapes fs) ≤ bs.length) :
+    slice bs off (Shape.prodEnd off (Fields.shapes fs) - off) = Fields.encodeFrom off fs s := by
+  induction fs generalizing off with
+  | nil => simp [slice, Shape.prodEnd, Fields.encodeFrom]
+  | cons f fs ih =>
+    simp only [Fields.shapes_cons, Shape.padFreeFrom, Bool.and_eq_true, beq_iff_eq] at hpad
+    obtain ⟨⟨_, hal⟩, hrest⟩ := hpad
+    replace hal : alignUp off (Data.shape f.T).align = off := hal
+    simp only [Fields.reprAt, Field.shape, hal] at hr
+    simp only [Fields.shapes_cons, Shape.prodEnd, Field.shape, hal] at hlen hrest ⊢
+    have _ := hcan f (List.mem_cons_self ..)
+    -- the field's own bytes are its encoding, and the rest follow by induction
+    have hf : slice bs off (Data.shape f.T).size = Data.encodeBytes (f.get s) :=
+      Data.reprBytes_canon hr.1
+    have hle := Shape.le_prodEnd (off + (Data.shape f.T).size) (Fields.shapes fs)
+    have ht := ih (fun g hg => hcan g (List.mem_cons_of_mem _ hg)) _ hrest hr.2 hlen
+    simp only [Fields.encodeFrom, Field.shape, hal, Nat.sub_self, List.replicate_zero,
+      List.nil_append]
+    rw [show Shape.prodEnd (off + (Data.shape f.T).size) (Fields.shapes fs) - off =
+      (Data.shape f.T).size + (Shape.prodEnd (off + (Data.shape f.T).size) (Fields.shapes fs) -
+        (off + (Data.shape f.T).size)) by omega, slice_add, hf, ht]
+
+/-- A struct of canonical fields whose shape has no padding is canonical. -/
+theorem Data.struct_canonical {S : Type} (fs : List (Field S))
+    (hcan : ∀ f ∈ fs, Data.Canonical f.T) (hpad : (Shape.prod (Fields.shapes fs)).padFree = true) :
+    @Data.Canonical S (Data.struct fs) :=
+  @Data.Canonical.mk S (Data.struct fs) fun s v hs => by
+    simp only [Shape.padFree, Bool.and_eq_true, beq_iff_eq] at hpad
+    have hlen : v.val.length = (Shape.prod (Fields.shapes fs)).size := v.2
+    have h := Fields.reprAt_canon fs hcan s 0 v.val hpad.1 hs (by omega)
+    apply Subtype.ext
+    show v.val = Fields.encodeFrom 0 fs s ++ zeroBytes ((Shape.prod (Fields.shapes fs)).size -
+      Shape.prodEnd 0 (Fields.shapes fs))
+    rw [← h, hpad.2]
+    simp [slice, ← hlen]
+
 /-- Field `i` of a struct value `s` lies at `Shape.fieldOffset`, the offset the memory lowering
 uses. -/
 theorem Fields.reprAt_field {S : Type} (fs : List (Field S)) (s : S) (bs : List UInt8)
@@ -399,6 +449,47 @@ theorem Data.sum_determinate {S : Type} (vs : List (Variant S)) (cover)
     subst hpq
     exact ext _ (List.getElem_mem hk) s t p hp hq
 
+/-- When every payload is canonical and as large as the largest, and the payload follows the tag
+without a gap that ends the sum, the bytes that represent a sum value are its encoding. -/
+theorem Variants.reprAt_canon {S : Type} (sh : List Shape) (vs : List (Variant S)) (s : S)
+    (hcan : ∀ v ∈ vs, Data.Canonical v.T) (hsz : ∀ v ∈ vs, v.shape.size = Shape.sizeMax sh)
+    (hpo : Shape.payloadOffset sh = Shape.tagBytes sh)
+    (hend : Shape.tagBytes sh + Shape.sizeMax sh = (Shape.sum sh).size)
+    (i : Nat) (bs : List UInt8) (hlen : bs.length = (Shape.sum sh).size)
+    (hr : Variants.reprAt sh i vs s bs) : bs = Variants.encodeAt sh i vs s := by
+  induction vs generalizing i with
+  | nil => cases hr
+  | cons v vs ih =>
+    simp only [Variants.reprAt, Variants.encodeAt] at hr ⊢
+    cases hp : v.proj s with
+    | none =>
+      simp only [hp] at hr ⊢
+      exact ih (fun w hw => hcan w (List.mem_cons_of_mem _ hw))
+        (fun w hw => hsz w (List.mem_cons_of_mem _ hw)) _ hr
+    | some p =>
+      simp only [hp] at hr ⊢
+      have _ := hcan v (List.mem_cons_self ..)
+      have hv := hsz v (List.mem_cons_self ..)
+      obtain ⟨htag, hpay⟩ := hr
+      rw [hpo, hv] at hpay
+      -- the tag bytes are the tag and the payload bytes, which end the sum, are its encoding
+      have hpe : slice bs (Shape.tagBytes sh) (Shape.sizeMax sh) = Data.encodeBytes p :=
+        Data.reprBytes_canon hpay
+      have hsplit := slice_add bs 0 (Shape.tagBytes sh) (Shape.sizeMax sh)
+      rw [hend, ← hlen, Nat.zero_add, htag, hpe] at hsplit
+      simp only [slice, List.drop_zero, List.take_length] at hsplit
+      simp [sumBytes, hpo, hsplit, Data.encodeBytes_length, ← hlen]
+
+/-- A sum of canonical payloads whose shape has no padding is canonical. -/
+theorem Data.sum_canonical {S : Type} (vs : List (Variant S)) (cover)
+    (hcan : ∀ v ∈ vs, Data.Canonical v.T) (hpad : (Shape.sum (Variants.shapes vs)).padFree = true) :
+    @Data.Canonical S (Data.sum vs cover) :=
+  @Data.Canonical.mk S (Data.sum vs cover) fun s v hs => by
+    simp only [Shape.padFree, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hpad
+    obtain ⟨⟨⟨_, hall⟩, hpo⟩, hend⟩ := hpad
+    exact Subtype.ext (Variants.reprAt_canon _ vs s hcan
+      (fun w hw => by simpa using hall w.shape (List.mem_map_of_mem hw)) hpo hend 0 v.val v.2 hs)
+
 /-- `Option T`, where variant 0 is `none` with no payload and variant 1 is `some`. -/
 instance {α : Type} [Data α] : Data (Option α) :=
   Data.sum [⟨fun o => match o with | none => some () | some _ => none⟩, ⟨id⟩]
@@ -519,6 +610,11 @@ def Field.ghost (S : Type) : Field S := ⟨fun _ => (⟨()⟩ : Ghost Unit)⟩
 
 instance : Data.Determinate (Ghost Unit) := ⟨fun a b _ _ _ => by cases a; cases b; rfl⟩
 
+instance {α : Type} : Data.Canonical (Ghost α) :=
+  ⟨fun _ v _ => Subtype.ext (List.eq_nil_of_length_eq_zero v.2)⟩
+instance {p : Prop} : Data.Canonical (PLift p) :=
+  ⟨fun _ v _ => Subtype.ext (List.eq_nil_of_length_eq_zero v.2)⟩
+
 /-! ## Object types -/
 
 /-- `Arr T n`. -/
@@ -553,6 +649,44 @@ def Ty.tup : List Ty → Ty
 
 @[simp] theorem Ty.tup_nil : Ty.tup [] = .unit := rfl
 @[simp] theorem Ty.tup_cons (t : Ty) (ts : List Ty) : Ty.tup (t :: ts) = .pair t (Ty.tup ts) := rfl
+
+/-- An object type built from canonical types by the struct and sum builders and arrays, which is
+how `deriving Data` and the instances of this file build every type except `Slots`. This is
+proof-only evidence. -/
+inductive Ty.Built : Ty → Prop where
+  /-- a canonical type, such as a scalar or a ghost -/
+  | canonical (t : Ty) (h : Data.Canonical t.carrier) : Ty.Built t
+  /-- a struct whose field types are built -/
+  | struct {S : Type} (fs : List (Field S)) (hf : ∀ f ∈ fs, Ty.Built (@Ty.mk f.T f.inst)) :
+      Ty.Built (@Ty.mk S (Data.struct fs))
+  /-- a sum whose payload types are built -/
+  | sum {S : Type} (vs : List (Variant S)) (cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome)
+      (hv : ∀ v ∈ vs, Ty.Built (@Ty.mk v.T v.inst)) : Ty.Built (@Ty.mk S (Data.sum vs cover))
+  /-- an array of a built type -/
+  | arr (t : Ty) (n : Nat) (ht : Ty.Built t) : Ty.Built (t.arr n)
+
+/-- A built type whose shape has no padding is canonical, so the bytes that represent a value are
+its encoding. The proof is by induction on how the type is built, and a shape without padding has
+parts without padding. -/
+theorem Ty.Built.canonical_of_padFree {t : Ty} (hb : t.Built)
+    (hpad : t.data.shape.padFree = true) : Data.Canonical t.carrier := by
+  induction hb with
+  | canonical t h => exact h
+  | struct fs _ ih =>
+    have hp : (Shape.prod (Fields.shapes fs)).padFree = true := hpad
+    have hfrom : Shape.padFreeFrom 0 (Fields.shapes fs) = true := by
+      simp only [Shape.padFree, Bool.and_eq_true] at hp; exact hp.1
+    exact Data.struct_canonical fs (fun f hf => ih f hf
+      (Shape.padFree_of_padFreeFrom (List.mem_map_of_mem (f := Field.shape) hf) hfrom)) hp
+  | sum vs cover _ ih =>
+    have hp : (Shape.sum (Variants.shapes vs)).padFree = true := hpad
+    have hl : Shape.padFreeL (Variants.shapes vs) = true := by
+      simp only [Shape.padFree, Bool.and_eq_true] at hp; exact hp.1.1.1
+    exact Data.sum_canonical vs cover (fun v hv => ih v hv
+      (Shape.padFree_of_padFreeL (List.mem_map_of_mem (f := Variant.shape) hv) hl)) hp
+  | arr t n _ ih =>
+    haveI := ih hpad
+    exact inferInstanceAs (Data.Canonical (Vector t.carrier n))
 
 /-! ## Sizes and alignments of the instances -/
 

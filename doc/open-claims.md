@@ -118,11 +118,12 @@ affected.
   word, or whose result type the function table does not give (`Mod.split`,
   Millipede/Top/Modules.lean), because the padding bytes of a result may differ between stack
   placements and an export's contract needs results that are their encoding.
-  `Mod.split_firstPadded` states that a successful split has neither. The result words of such an
-  export are determined by its value only when the result's `Data` instance is `Data.Canonical`,
-  which `Shape.padFree` of the shape does not give, because `Data.repr` is not tied to the shape;
-  the bridge `Shape.padFree t.data.shape → Data.Canonical t.carrier` holds for the instances of
-  Millipede/Core and is unproved, and an S8 theorem about the result words needs it.
+  `Mod.split_firstPadded` states that a successful split has neither. A result type without
+  padding is `Data.Canonical`, so its value fixes its words, when it is `Ty.Built`
+  (`Ty.Built.canonical_of_padFree`, Millipede/Core/Data.lean); a type with a hand-written
+  `Data` instance need not be, because the universe of `Data` instances is open, and nothing
+  records that the result type of an `mp def` is `Ty.Built`, so an S8 theorem about the result
+  words assumes `Data.Canonical` of the result type.
 - A `&mut` borrow body or reference callee is refused when it does not hand back its references
   in place, which only Core terms written by hand can do.
 - A `&mut` argument through a `Slots` cell is refused when the cell is not reached by certified

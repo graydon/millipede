@@ -107,32 +107,6 @@ def coreDefsFrom : Nat → FnTable → List FnDef → FnTable
 name, as its Core call sites define them. -/
 def coreDefs (p : Program) : FnTable := coreDefsFrom 100000 [] (p.init.calls ++ p.step.calls)
 
-mutual
-/-- Whether a value of shape `s` has no padding byte, so its bytes are its encoding. A struct has
-none when each field starts at its own alignment, the first after the previous field's end, and
-the last ends at the struct's size. A sum has none when its variants all have the size of the
-largest and follow the tag without a gap. Cells that may be empty are refused. -/
-def _root_.Millipede.Shape.padFree : Shape → Bool
-  | .word _ => true
-  | .prod fs => Shape.padFreeFrom 0 fs && Shape.prodEnd 0 fs == (Shape.prod fs).size
-  | .sum vs => Shape.padFreeL vs &&
-      vs.all (·.size == Shape.sizeMax vs) &&
-      alignUp (tagWidth vs.length).bytes (Shape.alignMax vs) == (tagWidth vs.length).bytes &&
-      (tagWidth vs.length).bytes + Shape.sizeMax vs == (Shape.sum vs).size
-  | .array _ s => s.padFree
-  | .slots _ _ => false
-  | .ghost => true
-/-- Whether the fields `fs` laid out from offset `off` are padding free and leave no gap. -/
-def _root_.Millipede.Shape.padFreeFrom : Nat → List Shape → Bool
-  | _, [] => true
-  | off, s :: ss => s.padFree && alignUp off s.align == off &&
-      Shape.padFreeFrom (off + s.size) ss
-/-- Whether every shape of the list is padding free. -/
-def _root_.Millipede.Shape.padFreeL : List Shape → Bool
-  | [] => true
-  | s :: ss => s.padFree && Shape.padFreeL ss
-end
-
 /-- The function of `T` that gives the result type of the function with table name `n`, which for a
 private copy `f%m` is `f`. -/
 def resultDef (T : FnTable) (n : String) : Option FnDef :=

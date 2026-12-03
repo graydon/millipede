@@ -204,4 +204,37 @@ instance : Data.Determinate S1 :=
       have ha := h ⟨S1.a⟩ (by simp); have hb := h ⟨S1.b⟩ (by simp)
       simp_all)
 
+/-! ## Canonical layouts -/
+
+/-- `struct S14 { uint32_t a; uint16_t b; uint16_t c; }`, which has no padding. -/
+structure S14 where
+  a : UInt32
+  b : UInt16
+  c : UInt16
+instance : Data S14 := Data.struct [⟨S14.a⟩, ⟨S14.b⟩, ⟨S14.c⟩]
+
+example : (Data.shape S14).padFree = true := by decide
+example : (Data.shape (Arr S14 3)).padFree = true := by decide
+example : (Data.shape (Except UInt8 UInt8)).padFree = true := by decide
+example : (Data.shape (Except UInt64 UInt64)).padFree = false := by decide
+example : (Data.shape S1).padFree = false := by decide
+example : (Data.shape S3).padFree = false := by decide
+example : (Data.shape (Option UInt32)).padFree = false := by decide
+example : (Data.shape S11).padFree = false := by decide
+
+/-- A struct of scalars without padding is canonical, through `Ty.Built`. -/
+example : Data.Canonical (Arr S14 3) :=
+  Ty.Built.canonical_of_padFree (t := (⟨S14⟩ : Ty).arr 3)
+    (.arr _ _ (.struct _ (by
+      intro f hf; simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
+      rcases hf with rfl | rfl | rfl <;> exact .canonical _ inferInstance)))
+    (by decide)
+
+/-- `S1` has padding and is not canonical, because garbage in its padding represents a value
+whose encoding has zeros there. -/
+example : ¬ Data.Canonical S1 := fun h => by
+  have := h.canon (S1.mk 0xAB 1) ⟨[0xAB, 9, 9, 9, 9, 9, 9, 9, 1, 0, 0, 0, 0, 0, 0, 0], rfl⟩
+    ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩, trivial⟩
+  exact absurd (congrArg Subtype.val this) (by decide)
+
 end Millipede.Tests.Layout
