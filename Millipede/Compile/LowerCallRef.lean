@@ -956,11 +956,6 @@ theorem TempsIn.sub {bl : Blocks} {free A len A' len' : Nat} (h : TempsIn bl fre
     (h2 : A' + len' ≤ A + len) : TempsIn bl free A' len' :=
   ⟨by have := h.lo; omega, by have := h.hi; omega, h.covers.mono h1 h2⟩
 
-/-- The caller's temporaries are apart from the callee's block. -/
-theorem TempsIn.out_callee {bl : Blocks} {free A len d o w : Nat} (h : TempsIn bl free A len)
-    (hs : (bl.push d).Sep) (ho : o + w ≤ d) : Disj ((bl.calleeBase d).toNat + o) w A len := by
-  have := Blocks.Covers.out_callee hs h.covers; unfold Disj; omega
-
 /-- Storage inside live storage is live. -/
 theorem SI.Live.part {bl : Blocks} {free : Nat} {t t' : Ty} {r s : SI} (h : r.Live bl free t')
     (hh : r.Holds t' s.A (s.sz t)) : s.Live bl free t :=
@@ -1020,17 +1015,6 @@ def _root_.Millipede.RArgs.RefsApart {varTypes : List Ty} (S : List SI) (env : E
     (w = true → ∀ x, s.In t x → ¬ (q.argSI S env).In t' x) ∧ as.RefsApart S env s t w
   | _, _, .mut (t := t') q as => (∀ x, s.In t x → ¬ (q.argSI S env).In t' x) ∧ as.RefsApart S env s t w
 
-/-- Storage apart from every usable argument place's is apart from the reference arguments. -/
-theorem _root_.Millipede.RArgs.refsApart_of {s : SI} {t : Ty} {w : Bool}
-    (hq : ∀ {t' : Ty} (q : Place varTypes t'), q.ArgGood locs S env →
-      ∀ x, s.In t x → ¬ (q.argSI S env).In t' x) :
-    ∀ {ps os : List Ty} (as : RArgs varTypes ps os), as.Good locs S env → as.ExtOk S →
-      as.RefsApart S env s t w
-  | _, _, .nil, _, _ => trivial
-  | _, _, .own _ as, hg, hx => RArgs.refsApart_of hq as hg.2 hx.2
-  | _, _, .shr q as, hg, hx => ⟨fun _ => hq q hg.1, RArgs.refsApart_of hq as hg.2 hx⟩
-  | _, _, .mut q as, hg, hx => ⟨hq q hg.1, RArgs.refsApart_of hq as hg.2 hx⟩
-
 /-- A reference argument's storage is apart from the later reference arguments that the borrow
 checker separates from it. -/
 theorem _root_.Millipede.RArgs.refsApart_ref (hl : Lay bp n varTypes locs S W)
@@ -1053,62 +1037,120 @@ theorem _root_.Millipede.RArgs.refsApart_ref (hl : Lay bp n varTypes locs S W)
         (fun _ => Or.inr hmw.1) x h1 h2,
       RArgs.refsApart_ref hl henv ph hgh hwh as hg.2 hx hav.2 hmw.2⟩
 
+/-- Proof-only evidence about the storage of a reference call's argument places, as seen from a
+callee whose block is `[B, B + D)` and whose caller's temporaries are `[A, A + L)`. Each argument
+place's storage is covered by a block of `bc`, lies outside the callee's block and the
+temporaries, and shares no byte with a later reference argument's storage when either of the two
+is `&mut`. -/
+def _root_.Millipede.RArgs.RefsOut {varTypes : List Ty} (bc : Blocks) (B D A L : Nat) (S : List SI)
+    (env : Env varTypes) : {ps os : List Ty} → RArgs varTypes ps os → Prop
+  | _, _, .nil => True
+  | _, _, .own _ as => as.RefsOut bc B D A L S env
+  | _, _, .shr (t := t) q as =>
+    bc.Covers (q.argSI S env).A ((q.argSI S env).A + (q.argSI S env).sz t) ∧
+      (q.argSI S env).Out t B D ∧ (q.argSI S env).Out t A L ∧
+      as.RefsApart S env (q.argSI S env) t false ∧ as.RefsOut bc B D A L S env
+  | _, _, .mut (t := t) q as =>
+    bc.Covers (q.argSI S env).A ((q.argSI S env).A + (q.argSI S env).sz t) ∧
+      (q.argSI S env).Out t B D ∧ (q.argSI S env).Out t A L ∧
+      as.RefsApart S env (q.argSI S env) t true ∧ as.RefsOut bc B D A L S env
+
+/-- Storage inside the callee's block or the temporaries is apart from the later reference
+arguments, whose storage lies outside both. -/
+theorem _root_.Millipede.RArgs.refsApart_out {bc : Blocks} {B D A L : Nat} {s : SI} {t : Ty} {w : Bool}
+    (hs : ∀ x, s.In t x → InR B D x ∨ InR A L x) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os), as.RefsOut bc B D A L S env →
+      as.RefsApart S env s t w
+  | _, _, .nil, _ => trivial
+  | _, _, .own _ as, h => RArgs.refsApart_out hs as h
+  | _, _, .shr _ as, h | _, _, .mut _ as, h => by
+    refine ⟨?_, RArgs.refsApart_out hs as h.2.2.2.2⟩
+    first
+      | exact fun _ x h1 h2 => (hs x h1).elim (fun e => h.2.1.not_In e h2) (fun e => h.2.2.1.not_In e h2)
+      | exact fun x h1 h2 => (hs x h1).elim (fun e => h.2.1.not_In e h2) (fun e => h.2.2.1.not_In e h2)
+
+/-- The argument places of a reference call are outside the callee's block and the temporaries, as
+`RefsOut` says, when the caller's facts hold: each place's storage is live in the caller's blocks,
+the temporaries are in the caller's free part, and the borrow checker separates the arguments. -/
+theorem _root_.Millipede.RArgs.refsOut_of (H : CallerAt bl bp n d varTypes locs S W env h) {A L : Nat}
+    (hT : TempsIn bl (bp + n) A L) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os), as.Good locs S env → as.ExtOk S → as.Sep →
+      as.mutW W → as.RefsOut (bl.push d) (bl.calleeBase d).toNat d A L S env
+  | _, _, .nil, _, _, _, _ => trivial
+  | _, _, .own _ as, hg, hx, hs, hm => RArgs.refsOut_of H hT as hg.2 hx.2 hs hm
+  | _, _, .shr q as, hg, hx, hs, hm =>
+    have hlive := q.argSI_live H hg.1
+    ⟨hlive.1.push d, by simpa using hlive.out_callee H.sep (o := 0) (len := d) (by omega),
+      hlive.out hT.lo hT.hi, RArgs.refsApart_ref H.lay H.envRel q hg.1 (fun e => by cases e) as hg.2 hx hs.1 hm,
+      RArgs.refsOut_of H hT as hg.2 hx hs.2 hm⟩
+  | _, _, .mut q as, hg, hx, hs, hm =>
+    have hlive := q.argSI_live H hg.1
+    ⟨hlive.1.push d, by simpa using hlive.out_callee H.sep (o := 0) (len := d) (by omega),
+      hlive.out hT.lo hT.hi, RArgs.refsApart_ref H.lay H.envRel q hg.1 (fun _ => hm.1) as hg.2 hx hs.1 hm.2,
+      RArgs.refsOut_of H hT as hg.2 hx hs.2 hm.2⟩
+
+end
+
+end
+
+section
+variable {bc : Blocks} {B D A₀ L₀ : Nat} {varTypes : List Ty} {S : List SI} {env : Env varTypes}
+
 /-- A parameter with slot `lh` and storage `s` is compatible with the later parameters of the
 callee at `B`, when its slot ends by `o` and holds its pointer, and its storage is apart from the
 callee's bytes from `o` on, from the later temporaries and, as `RefsApart` says, from the later
-reference arguments. -/
-theorem compat_tail (H : CallerAt bl bp n d varTypes locs S W env h) (wq wp : Nat → Bool) {t : Ty}
+reference arguments. The later arguments' storage lies outside the callee's block and the
+temporaries `[A₀, A₀ + L₀)` lie outside the callee's block. -/
+theorem compat_tail (hTo : Disj B D A₀ L₀) (wq wp : Nat → Bool) {t : Ty}
     {lh : Loc} {s : SI} {w : Bool} (hlp : ∀ o' w', lh.ptr = some (o', w') → o' + w' ≤ lh.off + lh.size t)
-    (hB : ∀ o' len, lh.off + lh.size t ≤ o' → o' + len ≤ d → s.Out t ((bl.calleeBase d).toNat + o') len) :
+    (hB : ∀ o' len, lh.off + lh.size t ≤ o' → o' + len ≤ D → s.Out t (B + o') len) :
     ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (o A j : Nat), lh.off + lh.size t ≤ o →
-      o + as.frame wq j ≤ d → TempsIn bl (bp + n) A (as.temps wq j) → s.Out t A (as.temps wq j) →
-      as.Good locs S env → as.ExtOk S → as.RefsApart S env s t w →
-      CompatAll (bl.calleeBase d).toNat t lh s w ps (slotW wp (as.locs wq o j) j)
-        (as.semS wq (bl.calleeBase d).toNat S env o A j) as.modeW
+      o + as.frame wq j ≤ D → A₀ ≤ A → A + as.temps wq j ≤ A₀ + L₀ → s.Out t A (as.temps wq j) →
+      as.RefsOut bc B D A₀ L₀ S env → as.RefsApart S env s t w →
+      CompatAll B t lh s w ps (slotW wp (as.locs wq o j) j) (as.semS wq B S env o A j) as.modeW
   | _, _, .nil, _, _, _, _, _, _, _, _, _, _ => trivial
-  | _, _, .own (t := t') _ as, o, A, j, ho, hd, hT, hTo, hg, hx, hR => by
-    simp only [RArgs.frame, RArgs.temps] at hd hT hTo
+  | _, _, .own (t := t') _ as, o, A, j, ho, hd, hA, hAL, hTo', hO, hR => by
+    simp only [RArgs.frame, RArgs.temps] at hd hAL hTo'
     simp only [RArgs.locs, slotW, RArgs.semS, RArgs.modeW]
-    cases hq : wq j <;> simp only [hq, ite_true, ite_false, Bool.false_eq_true, Nat.add_zero, Nat.zero_add] at hd hT hTo ⊢
+    cases hq : wq j <;> simp only [hq, ite_true, ite_false, Bool.false_eq_true, Nat.add_zero, Nat.zero_add] at hd hAL hTo' ⊢
     · -- a later owned parameter passed as the address of its temporary at `A`
-      have hS : s.Out t A t'.size := hTo.sub (Nat.le_refl _) (by omega)
+      have hS : s.Out t A t'.size := hTo'.sub (Nat.le_refl _) (by omega)
       obtain ⟨hlo, hls, hlq⟩ := locW_ref (b := wp j) (o := o)
         (k := FR + slotsIn (slotW wp (as.locs wq (o + 8) (j + 1)) (j + 1))) t'
       refine ⟨⟨Or.inl ?_, fun o1 w1 e1 => ?_, fun o1 w1 e1 => ?_,
         fun _ x hx hx' => absurd hx (hS.not_In (by simpa only [SI.In_mk, SI.sz_mk_none] using hx')),
         fun _ x hx' hx => absurd hx (hS.not_In (by simpa only [SI.In_mk, SI.sz_mk_none] using hx'))⟩,
-        compat_tail H wq wp hlp hB as _ _ (j + 1) (by omega) (by omega)
-          (hT.sub (by omega) (by omega)) (hTo.sub (by omega) (by omega)) hg.2 hx.2 hR⟩
+        compat_tail hTo wq wp hlp hB as _ _ (j + 1) (by omega) (by omega) (by omega) (by omega)
+          (hTo'.sub (by omega) (by omega)) hO hR⟩
       · rw [hlo, hls]; unfold Disj; omega
       · have := hlp _ _ e1
-        rw [SI.Out_mk, SI.sz_mk_none]
-        exact (hT.sub (Nat.le_refl _) (by omega)).out_callee H.sep (by omega)
+        rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj at hTo ⊢; omega
       · obtain ⟨rfl, rfl⟩ := hlq _ _ e1
         exact hB _ _ ho (by omega)
     · -- a later word parameter, whose bytes are in the callee's block from `o` on
-      have hS : s.Out t ((bl.calleeBase d).toNat + o) t'.size := hB o _ ho (by omega)
+      have hS : s.Out t (B + o) t'.size := hB o _ ho (by omega)
       obtain ⟨hlo, hls, hlq⟩ := locW_own (b := wp j) (o := o)
         (k := FR + slotsIn (slotW wp (as.locs wq (o + t'.size) (j + 1)) (j + 1))) t'
       refine ⟨⟨Or.inl ?_, fun o1 w1 e1 => ?_, fun o1 w1 e1 => (by rw [hlq] at e1; cases e1),
         fun _ x hx hx' => absurd hx (hS.not_In (by simpa only [SI.In_mk, SI.sz_mk_none] using hx')),
         fun _ x hx' hx => absurd hx (hS.not_In (by simpa only [SI.In_mk, SI.sz_mk_none] using hx'))⟩,
-        compat_tail H wq wp hlp hB as _ _ (j + 1) (by omega) (by omega) hT hTo hg.2 hx.2 hR⟩
+        compat_tail hTo wq wp hlp hB as _ _ (j + 1) (by omega) (by omega) hA hAL hTo' hO hR⟩
       · rw [hlo, hls]; unfold Disj; omega
       · have := hlp _ _ e1
         rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj; omega
-  | _, _, .shr (t := t') q as, o, A, j, ho, hd, hT, hTo, hg, hx, hR
-  | _, _, .mut (t := t') q as, o, A, j, ho, hd, hT, hTo, hg, hx, hR => by
+  | _, _, .shr (t := t') q as, o, A, j, ho, hd, hA, hAL, hTo', hO, hR
+  | _, _, .mut (t := t') q as, o, A, j, ho, hd, hA, hAL, hTo', hO, hR => by
     -- a later reference parameter, one address whose referent is its argument place's storage
-    simp only [RArgs.frame, RArgs.temps] at hd hT hTo
+    simp only [RArgs.frame, RArgs.temps] at hd hAL hTo'
     simp only [RArgs.locs, slotW, RArgs.semS, RArgs.modeW]
     obtain ⟨hlo, hls, hlq⟩ := locW_ref (b := wp j) (o := o)
       (k := FR + slotsIn (slotW wp (as.locs wq (o + 8) (j + 1)) (j + 1))) t'
     refine ⟨⟨Or.inl ?_, fun o1 w1 e1 => ?_, fun o1 w1 e1 => ?_,
       fun hw x hx hx' => ?_, fun hw x hx' hx => ?_⟩,
-      compat_tail H wq wp hlp hB as _ _ (j + 1) (by omega) (by omega) hT hTo hg.2 hx hR.2⟩
+      compat_tail hTo wq wp hlp hB as _ _ (j + 1) (by omega) (by omega) hA hAL hTo' hO.2.2.2.2 hR.2⟩
     · rw [hlo, hls]; unfold Disj; first | omega | (left; omega)
     · have := hlp _ _ e1
-      exact (q.argSI_live H hg.1).out_callee H.sep (by omega)
+      exact hO.2.1.sub (by omega) (by omega)
     · obtain ⟨rfl, rfl⟩ := hlq _ _ e1
       exact hB _ _ ho (by omega)
     · simp only [RArgs.RefsApart] at hR
@@ -1116,146 +1158,103 @@ theorem compat_tail (H : CallerAt bl bp n d varTypes locs S W env h) (wq wp : Na
     · simp only [RArgs.RefsApart] at hR
       first | exact absurd hx' (hR.1 x hx) | cases hw
 
-/-- A reference parameter's slot, which holds one address, is apart from its storage, the argument
-place's, which is live in the caller's blocks. -/
-theorem arg_single (H : CallerAt bl bp n d varTypes locs S W env h) {t : Ty}
-    (p : Place varTypes t) (hg : p.ArgGood locs S env) (o m : Nat) (w : Bool) (hm : o + 8 ≤ m) (hd : o + 8 ≤ d) :
-    Single (bl.calleeBase d).toNat m t (.ref o) (p.argSI S env) w := by
-  have hout := (p.argSI_live H hg).out_callee H.sep hd
-  exact ⟨hm, hout, fun _ => Place.argSI_hole S env p,
-    fun H e => by rw [Place.argSI_hole] at e; cases e⟩
-
-/-- The slot that `slotW` gives a reference parameter: at `aref` when it is marked, and otherwise
-as `arg_single` says. -/
-theorem arg_singleW (H : CallerAt bl bp n d varTypes locs S W env h) {t : Ty}
-    (p : Place varTypes t) (hg : p.ArgGood locs S env) (o m : Nat) (w : Bool) (hm : o + 8 ≤ m) (hd : o + 8 ≤ d) (b : Bool) (k : Nat) :
-    Single (bl.calleeBase d).toNat m t (if b then (Loc.ref o).toW k else .ref o)
-      (p.argSI S env) w := by
-  have := arg_single H p hg o m w hm hd
+/-- A reference parameter's slot, which holds one address, plain or moved to a frame slot by
+`slotW`, is apart from its storage `s` when the storage lies outside the callee's block. -/
+theorem arg_single {t : Ty} {s : SI} (hs : s.Out t B D) (hh : s.hole = none) (o m : Nat) (w : Bool)
+    (hm : o + 8 ≤ m) (hd : o + 8 ≤ D) (b : Bool) (k : Nat) :
+    Single B m t (if b then (Loc.ref o).toW k else .ref o) s w := by
+  have : Single B m t (.ref o) s w :=
+    ⟨hm, hs.sub (Nat.le_add_right _ _) (by omega), fun _ => hh, fun H e => by rw [hh] at e; cases e⟩
   cases b <;> exact this
 
-/-- Storage live in the caller's blocks stays live in the blocks once a call pushes the callee's
-block, and outside the callee's free part from any watermark `n'` inside its block. -/
-theorem SI.Live.push {free : Nat} {t : Ty} {s : SI} (hl : s.Live bl free t) {n' : Nat}
-    (hs : (bl.push d).Sep) (hn' : n' ≤ d) : s.Live (bl.push d) ((bl.calleeBase d).toNat + n') t := by
-  have hb : (bl.push d).cur.base.toNat = (bl.calleeBase d).toNat := by simp [Blocks.push]
-  have hsz : (bl.push d).cur.size = d := by simp [Blocks.push]
-  refine ⟨?_, ?_⟩
-  · -- the covered storage stays covered
-    exact hl.1.push d
-  · -- the callee's free part is inside its block, which is apart from the caller's blocks
-    rw [hb, hsz, show (bl.calleeBase d).toNat + d - ((bl.calleeBase d).toNat + n') = d - n' by omega]
-    exact hl.out_callee hs (by omega)
-
-/-- The callee's parameters are live in the blocks after the call pushes the callee's block, and
-outside its free part from its watermark `n'` on. A word parameter's bytes lie in the callee's
-block below `n'`, an owned parameter passed as an address is the caller's temporary, which a
-caller's block covers, and a reference parameter is its argument place's live storage. -/
-theorem LiveS.rparamS (H : CallerAt bl bp n d varTypes locs S W env h) (wq : Nat → Bool) {n' : Nat}
-    (hn' : n' ≤ d) :
+/-- The callee's parameters are live in the callee's block state `bc`, whose running block is
+`[B, B + D)`, and outside its free part from its watermark `n'` on. A word parameter's bytes lie
+in the callee's block below `n'`, an owned parameter passed as an address is the caller's
+temporary, and a reference parameter is its argument place's storage, which `RefsOut` puts outside
+the callee's block. -/
+theorem LiveS.rparamS (hb : bc.cur.base.toNat = B) (hsz : bc.cur.size = D)
+    (hTc : bc.Covers A₀ (A₀ + L₀)) (hTo : Disj B D A₀ L₀) (wq : Nat → Bool) {n' : Nat} (hn' : n' ≤ D) :
     ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (o A j : Nat),
-      o + args.frame wq j ≤ n' → bl.Covers A (A + args.temps wq j) →
-      args.Good locs S env → args.ExtOk S →
-      LiveS (bl.push d) ((bl.calleeBase d).toNat + n') ps
-        (args.semS wq (bl.calleeBase d).toNat S env o A j)
+      o + args.frame wq j ≤ n' → A₀ ≤ A → A + args.temps wq j ≤ A₀ + L₀ →
+      args.RefsOut bc B D A₀ L₀ S env → LiveS bc (B + n') ps (args.semS wq B S env o A j)
   | _, _, .nil, _, _, _, _, _, _, _ => trivial
-  | _, _, .own (t := t) _ as, o, A, j, ho, hA, hg, hx => by
-    have hb : (bl.push d).cur.base.toNat = (bl.calleeBase d).toNat := by simp [Blocks.push]
-    have hsz : (bl.push d).cur.size = d := by simp [Blocks.push]
-    simp only [RArgs.frame, RArgs.temps] at ho hA
+  | _, _, .own (t := t) _ as, o, A, j, ho, hA, hAL, hO => by
+    simp only [RArgs.frame, RArgs.temps] at ho hAL
     simp only [RArgs.semS]
     cases hq : wq j <;> simp only [hq, ite_true, ite_false, Bool.false_eq_true, Nat.add_zero,
-      Nat.zero_add] at ho hA ⊢
+      Nat.zero_add] at ho hAL ⊢
     · -- an owned parameter passed as an address: the caller's temporary, outside the callee's block
-      refine ⟨⟨?_, ?_⟩, LiveS.rparamS H wq hn' as (o + 8) (A + t.size) (j + 1) (by omega)
-        (hA.mono (by omega) (by omega)) hg.2 hx.2⟩
-      · show (bl.push d).Covers A (A + SI.sz _ t); rw [SI.sz_mk_none]
-        exact (hA.mono (Nat.le_refl _) (by omega)).push d
-      · have := Blocks.Covers.out_callee H.sep (hA.mono (Nat.le_refl _) (show A + t.size ≤ _ by omega))
-        rw [SI.Out_mk, SI.sz_mk_none, hb, hsz]; unfold Disj; omega
+      refine ⟨⟨?_, ?_⟩, LiveS.rparamS hb hsz hTc hTo wq hn' as (o + 8) (A + t.size) (j + 1) (by omega)
+        (by omega) (by omega) hO⟩
+      · show bc.Covers A (A + SI.sz _ t); rw [SI.sz_mk_none]
+        exact hTc.mono (by omega) (by omega)
+      · rw [SI.Out_mk, SI.sz_mk_none, hb, hsz]; unfold Disj at hTo ⊢; omega
     · -- a word parameter, in the callee's block below its watermark
       exact ⟨SI.Live.own hb (by omega) (by omega),
-        LiveS.rparamS H wq hn' as (o + t.size) A (j + 1) (by omega) hA hg.2 hx.2⟩
-  | _, _, .shr p as, o, A, j, ho, hA, hg, hx
-  | _, _, .mut p as, o, A, j, ho, hA, hg, hx => by
-    simp only [RArgs.frame, RArgs.temps] at ho hA
-    exact ⟨(p.argSI_live H hg.1).push H.sep hn',
-      LiveS.rparamS H wq hn' as _ _ (j + 1) (by omega) hA hg.2 hx⟩
+        LiveS.rparamS hb hsz hTc hTo wq hn' as (o + t.size) A (j + 1) (by omega) hA hAL hO⟩
+  | _, _, .shr p as, o, A, j, ho, hA, hAL, hO
+  | _, _, .mut p as, o, A, j, ho, hA, hAL, hO => by
+    simp only [RArgs.frame, RArgs.temps] at ho hAL
+    exact ⟨⟨hO.1, by rw [hb, hsz]; exact hO.2.1.sub (by omega) (by omega)⟩,
+      LiveS.rparamS hb hsz hTc hTo wq hn' as _ _ (j + 1) (by omega) hA hAL hO.2.2.2.2⟩
 
-/-- The callee's layout, with its block at `B`, the base of the block that the call pushes: a word
-parameter's bytes are in the callee's block, any other owned parameter is the caller's temporary
-from `A` on, and a reference parameter is its argument place's storage. The callee's bytes, the
-temporaries in the caller's free part and the caller's live storage are apart, and the borrow
-checker separates the reference arguments. -/
-theorem rargs_lay (H : CallerAt bl bp n d varTypes locs S W env h) (wq wp : Nat → Bool) :
+/-- The callee's layout, with its block `[B, B + D)`: a word parameter's bytes are in the callee's
+block, any other owned parameter is the caller's temporary in `[A₀, A₀ + L₀)`, and a reference
+parameter is its argument place's storage. The callee's bytes and the temporaries are apart, and
+the argument places lie outside both and are apart as `RefsOut` says. -/
+theorem rargs_lay (hTo : Disj B D A₀ L₀) (wq wp : Nat → Bool) :
     ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (o A j : Nat),
-      o + args.frame wq j ≤ d → TempsIn bl (bp + n) A (args.temps wq j) →
-      args.Good locs S env → args.ExtOk S → args.Sep → args.mutW W →
-      Lay (bl.calleeBase d).toNat (o + args.frame wq j) ps (slotW wp (args.locs wq o j) j)
-        (args.semS wq (bl.calleeBase d).toNat S env o A j) args.modeW
-  | _, _, .nil, _, _, _, _, _, _, _, _, _ => trivial
-  | _, _, .own (t := t) _ as, o, A, j, hd, hT, hg, hx, hsep, hmw => by
-    simp only [RArgs.frame, RArgs.temps] at hd hT
+      o + args.frame wq j ≤ D → A₀ ≤ A → A + args.temps wq j ≤ A₀ + L₀ →
+      args.RefsOut bc B D A₀ L₀ S env →
+      Lay B (o + args.frame wq j) ps (slotW wp (args.locs wq o j) j)
+        (args.semS wq B S env o A j) args.modeW
+  | _, _, .nil, _, _, _, _, _, _, _ => trivial
+  | _, _, .own (t := t) _ as, o, A, j, hd, hA, hAL, hO => by
+    simp only [RArgs.frame, RArgs.temps] at hd hAL
     simp only [RArgs.frame, RArgs.locs, slotW, RArgs.semS, RArgs.modeW]
-    cases hq : wq j <;> simp only [hq, ite_true, ite_false, Bool.false_eq_true, Nat.add_zero, Nat.zero_add] at hd hT ⊢
-    · -- an owned parameter passed as the address of its temporary at `A`, in the caller's free part
-      have ih := rargs_lay H wq wp as (o + 8) (A + t.size) (j + 1) (by omega)
-        (hT.sub (by omega) (by omega)) hg.2 hx.2 hsep hmw
+    cases hq : wq j <;> simp only [hq, ite_true, ite_false, Bool.false_eq_true, Nat.add_zero, Nat.zero_add] at hd hAL ⊢
+    · -- an owned parameter passed as the address of its temporary at `A`, outside the callee's block
+      have ih := rargs_lay hTo wq wp as (o + 8) (A + t.size) (j + 1) (by omega) (by omega) (by omega) hO
       rw [show o + (8 + as.frame wq (j + 1)) = o + 8 + as.frame wq (j + 1) by omega]
       obtain ⟨hlo, hls, hlq⟩ := locW_ref (b := wp j) (o := o)
         (k := FR + slotsIn (slotW wp (as.locs wq (o + 8) (j + 1)) (j + 1))) t
-      have hA := hT.sub (Nat.le_refl _) (len' := t.size) (by omega)
       refine ⟨⟨by rw [hlo, hls]; omega, ?_, fun _ => rfl, fun _ e => by cases e⟩,
-        compat_tail H wq wp (fun o1 w1 e1 => by obtain ⟨rfl, rfl⟩ := hlq _ _ e1; omega)
-          (fun o' len _ hd' => by rw [SI.Out_mk, SI.sz_mk_none]; exact hA.out_callee H.sep hd') as _ _ (j + 1) (by omega) (by omega)
-          (hT.sub (by omega) (by omega)) (by rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj; omega)
-          hg.2 hx.2
-          (RArgs.refsApart_of (fun q hgq x hx1 hx2 =>
-            ((q.argSI_live H hgq).out hA.lo hA.hi).not_In
-              (by simpa only [SI.In_mk, SI.sz_mk_none] using hx1) hx2) as hg.2 hx.2), ih⟩
-      cases wp j
-      · exact hA.out_callee H.sep (by omega)
-      · exact hA.out_callee H.sep (by omega)
+        compat_tail hTo wq wp (fun o1 w1 e1 => by obtain ⟨rfl, rfl⟩ := hlq _ _ e1; omega)
+          (fun o' len _ hd' => by rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj at hTo ⊢; omega)
+          as _ _ (j + 1) (by omega) (by omega) (by omega) (by omega)
+          (by rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj; omega) hO
+          (RArgs.refsApart_out (fun x hx => Or.inr (by
+            simp only [SI.In_mk, SI.sz_mk_none, InR] at hx ⊢; omega)) as hO), ih⟩
+      cases wp j <;> (show Disj _ _ _ _; simp only [SI.sz_mk_none]; unfold Disj at hTo ⊢; omega)
     · -- a word parameter, whose bytes are in the callee's block at `o`
-      have ih := rargs_lay H wq wp as (o + t.size) A (j + 1) (by omega) hT hg.2 hx.2 hsep hmw
+      have ih := rargs_lay hTo wq wp as (o + t.size) A (j + 1) (by omega) hA hAL hO
       rw [show o + (t.size + as.frame wq (j + 1)) = o + t.size + as.frame wq (j + 1) by omega]
       obtain ⟨hlo, hls, hlq⟩ := locW_own (b := wp j) (o := o)
         (k := FR + slotsIn (slotW wp (as.locs wq (o + t.size) (j + 1)) (j + 1))) t
       refine ⟨⟨by rw [hlo, hls]; omega, ?_, fun _ => rfl, fun _ e => by cases e⟩,
-        compat_tail H wq wp (fun o1 w1 e1 => by rw [hlq] at e1; cases e1)
+        compat_tail hTo wq wp (fun o1 w1 e1 => by rw [hlq] at e1; cases e1)
           (fun o' len ho' _ => by rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj; omega)
-          as _ _ (j + 1) (by omega) (by omega) hT
-          (by have := hT.out_callee H.sep (o := o) (w := t.size) (by omega)
-              rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj at this ⊢; omega)
-          hg.2 hx.2
-          (RArgs.refsApart_of (fun q hgq x hx1 hx2 =>
-            ((q.argSI_live H hgq).out_callee H.sep (o := o) (len := t.size) (by omega)).not_In
-              (by simpa only [SI.In_mk, SI.sz_mk_none] using hx1) hx2) as hg.2 hx.2), ih⟩
+          as _ _ (j + 1) (by omega) (by omega) hA hAL
+          (by rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj at hTo ⊢; omega) hO
+          (RArgs.refsApart_out (fun x hx => Or.inl (by
+            simp only [SI.In_mk, SI.sz_mk_none, InR] at hx ⊢; omega)) as hO), ih⟩
       cases wp j
       · exact ⟨rfl, rfl⟩
       · exact ⟨rfl, rfl⟩
-  | _, _, .shr (t := t) p as, o, A, j, hd, hT, hg, hx, hsep, hmw
-  | _, _, .mut (t := t) p as, o, A, j, hd, hT, hg, hx, hsep, hmw => by
+  | _, _, .shr (t := t) p as, o, A, j, hd, hA, hAL, hO
+  | _, _, .mut (t := t) p as, o, A, j, hd, hA, hAL, hO => by
     -- a reference parameter: one address in the callee's block, whose referent is the argument place
-    simp only [RArgs.frame, RArgs.temps] at hd hT
-    have ih := rargs_lay H wq wp as (o + 8) A (j + 1) (by omega) hT hg.2 hx
-      (by first | exact hsep.2 | exact hsep) (by first | exact hmw.2 | exact hmw)
+    simp only [RArgs.frame, RArgs.temps] at hd hAL
+    have ih := rargs_lay hTo wq wp as (o + 8) A (j + 1) (by omega) hA hAL hO.2.2.2.2
     simp only [RArgs.frame, ← Nat.add_assoc] at ih ⊢
     simp only [RArgs.locs, slotW, RArgs.semS, RArgs.modeW]
-    have hlive := p.argSI_live H hg.1
     obtain ⟨hlo, hls, hlq⟩ := locW_ref (b := wp j) (o := o)
       (k := FR + slotsIn (slotW wp (as.locs wq (o + 8) (j + 1)) (j + 1))) t
-    refine ⟨arg_singleW H p hg.1 o _ _ (by omega) (by omega) _ _,
-      compat_tail H wq wp (fun o1 w1 e1 => by obtain ⟨rfl, rfl⟩ := hlq _ _ e1; rw [hlo, hls]; omega)
-        (fun o' len _ hd' => hlive.out_callee H.sep hd') as _ _ (j + 1)
-        (by rw [hlo, hls]; omega) (by omega) hT
-        (hlive.out (by have := hT.lo; omega) (by have := hT.hi; omega)) hg.2 hx
-        (RArgs.refsApart_ref H.lay H.envRel p hg.1 ?_ as hg.2 hx hsep.1
-          (by first | exact hmw.2 | exact hmw)), ih⟩
-    intro e; cases e
-    all_goals simp only [RArgs.mutW] at hmw; exact hmw.1
-
-end
+    refine ⟨arg_single hO.2.1 (Place.argSI_hole S env p) o _ _ (by omega) (by omega) _ _,
+      compat_tail hTo wq wp (fun o1 w1 e1 => by obtain ⟨rfl, rfl⟩ := hlq _ _ e1; rw [hlo, hls]; omega)
+        (fun o' len _ hd' => hO.2.1.sub (by omega) (by omega)) as _ _ (j + 1)
+        (by rw [hlo, hls]; omega) (by omega) hA hAL (hO.2.2.1.sub (by omega) (by omega))
+        hO.2.2.2.2 hO.2.2.2.1, ih⟩
 
 end
 
@@ -1952,12 +1951,103 @@ theorem _root_.Millipede.RArgs.slotW_wq {varTypes : List Ty} (wq wp : Nat → Bo
       rw [show j + (i + 1) = j + 1 + i by omega]
       exact RArgs.slotW_wq wq wp as _ (j + 1) i h
 
+/-- Proof-only evidence that a reference callee's body can start in the block state `bc`, whose
+running block is the callee's own block. The callee is passed the arguments `args` of a caller
+whose variables have the run-time facts `S` and the values `env`, the callee's parameters have the
+values `env'`, and the caller's temporaries start at address `A`. A call site and the entry of a
+function run from its own block both provide it. -/
+structure RefCalleeAt (run : RunSetting) (bc : Blocks) {varTypes ps os : List Ty} {r : Ty}
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (S : List SI)
+    (env : Env varTypes) (A : Nat) (env' : Env ps) (G : Frame) (h : Heap) (w : World) : Prop where
+  /-- the body can hand back its `&mut` parameters in place -/
+  conf : body.Conf (callTl r args) = true
+  /-- the body writes only its owned and `&mut` parameters -/
+  restr : body.Restr args.modeW
+  /-- the body's building blocks are lawful -/
+  lawful : body.Lawful
+  /-- the body obeys the borrow rules -/
+  frozen : body.Frozen
+  /-- the body is safe from the parameters' values and this world -/
+  safe : body.safe run.oracle .nil env' w
+  /-- the program has not halted -/
+  notHalted : w.halted = false
+  /-- the running block is the callee's own block -/
+  size : bc.cur.size = (callRefFrame body args).data
+  /-- the reachable blocks are apart and none wraps -/
+  sep : bc.Sep
+  /-- slot `BP` holds the callee's block's base -/
+  bpOk : G BP = bc.cur.base
+  /-- a reachable block covers the caller's temporaries -/
+  tempsCov : bc.Covers A (A + args.temps body.wordParam 0)
+  /-- the caller's temporaries are apart from the callee's block -/
+  tempsOut : Disj bc.cur.base.toNat (callRefFrame body args).data A (args.temps body.wordParam 0)
+  /-- the argument places lie outside the callee's block and the temporaries, and are apart -/
+  refs : args.RefsOut bc bc.cur.base.toNat (callRefFrame body args).data A
+    (args.temps body.wordParam 0) S env
+  /-- memory represents the parameters -/
+  envRel : MEnvRel h bc.cur.base.toNat env' (callRefFrame body args).paramLocs
+    (args.semS body.wordParam bc.cur.base.toNat S env 0 A 0)
+  /-- the frame slots represent the parameters -/
+  frameRel : FEnvRel G env' (callRefFrame body args).paramLocs
+    (args.semS body.wordParam bc.cur.base.toNat S env 0 A 0)
+  /-- the body uses every slice view only through its elements -/
+  vs : VS (args.semS body.wordParam bc.cur.base.toNat S env 0 A 0) (body.VSafe · (callTl r args))
+
+/-- The frame of a reference callee whose block starts at `B`, passed the arguments `args` of a
+caller whose variables have the run-time facts `S` and the values `env`, with the caller's
+temporaries from `A` on. -/
+abbrev refCalleeShape {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) (S : List SI) (env : Env varTypes) (B A : Nat) : FrameShape :=
+  { locations := (callRefFrame body args).paramLocs
+    slotInfo := args.semS body.wordParam B S env 0 A 0
+    writable := args.modeW
+    frameBase := B
+    frameBytes := (callRefFrame body args).paramBytes + r.size }
+
+/-- A reference callee's body meets its hypotheses `MHyp` in its own block, with the result at
+`paramBytes`, whenever the entry facts `RefCalleeAt` hold. The layout is `rargs_lay`'s and the
+parameters' storage is live by `LiveS.rparamS`. -/
+theorem refCalleeHyp {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pair r (.tup os))}
+    {args : RArgs varTypes ps os} {S : List SI} {env : Env varTypes} {A : Nat} {env' : Env ps}
+    {G : Frame} {h : Heap} {w : World} {bc : Blocks} (E : RefCalleeAt run bc body args S env A env' G h w) :
+    MHyp run bc body (callTl r args) (refCalleeShape body args S env bc.cur.base.toNat A)
+      (callRefFrame body args).paramBytes env' G h w := by
+  have hfr : 0 + args.frame body.wordParam 0 ≤ (callRefFrame body args).data := by
+    first | omega | (simp only; omega)
+  have hlay0 := rargs_lay E.tempsOut body.wordParam (fun _ => true) args 0 A 0 hfr (Nat.le_refl _)
+    (by omega) E.refs
+  have hlive : ∀ n', n' ≤ (callRefFrame body args).data → args.frame body.wordParam 0 ≤ n' →
+      LiveS bc (bc.cur.base.toNat + n') ps (args.semS body.wordParam bc.cur.base.toNat S env 0 A 0) :=
+    fun n' h1 _ => LiveS.rparamS rfl E.size E.tempsCov E.tempsOut body.wordParam h1 args 0 A 0
+      (by omega) (Nat.le_refl _) (by omega) E.refs
+  exact { conf := E.conf, tmOk := callTl_ok r args _, restr := E.restr, lawful := E.lawful,
+          frozen := E.frozen, hole := HoleAv.none_of (semS_hole args 0 _ 0)
+          lay := hlay0.mono (by simp only; omega)
+          dn := by simp [Tl.dsz]
+          away := by
+            simp only [Tl.dsz]
+            exact Lay.away (bl := bc) rfl (by first | omega | (simp only; omega))
+              (by rw [E.size]; first | omega | (simp only; omega)) hlay0 (hlive _ hfr (by omega))
+          base := rfl, sep := E.sep
+          bpOk := by rw [E.bpOk]; simp only [UInt64.ofNat_toNat]
+          envRel := E.envRel
+          safe := E.safe
+          notHalted := E.notHalted
+          room := by simp only [E.size]; omega
+          vs := E.vs
+          sl := ⟨SlotsOk.slotW _ _ 0 (args.locs_base? _ 0 0), E.frameRel, fun i hi =>
+            ⟨by have := RArgs.slotW_wq _ _ args 0 0 i hi
+                simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at this; exact this.2,
+              by simp [Tl.vars]⟩⟩
+          live := hlive _ (by first | omega | (simp only; omega))
+            (by first | omega | (simp only; omega)) }
+
 /-- After a reference call's argument code, the callee's body meets its hypotheses `MHyp` in the
-block that the call pushes at `B`, in every block state with the caller's running and suspended
-blocks whose live blocks are apart. The callee's frame `G` has `B` in `BP` and the argument words in
-its parameter slots, and its memory `h'` agrees with the caller's on the caller's live blocks. The callee's layout is `rargs_lay`'s, its
-parameters are represented by `MEnvRel.rparams` and `FEnvRel.rparams`, and its storage is live by
-`LiveS.rparamS`. -/
+block that the call pushes, in every block state with the caller's running and suspended blocks
+whose live blocks are apart. The callee's frame `G` has the block's base in `BP` and the argument
+words in its parameter slots, and its memory `h'` agrees with the caller's on the caller's live
+blocks. The entry facts `RefCalleeAt` come from the caller's: the argument places by
+`RArgs.refsOut_of`, the parameters' representation by `MEnvRel.rparams` and `FEnvRel.rparams`. -/
 theorem callRef_calleeHyp {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
     {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
@@ -1976,11 +2066,7 @@ theorem callRef_calleeHyp {varTypes ps os : List Ty} {r u : Ty} {name : String} 
         (bl'.push (callRefFrame body args).data).cur.base.toNat (shape.frameBase + shape.frameBytes)
         ((callRefFrame body args).paramBytes + r.size))
       (callRefFrame body args).paramBytes (args.denote env) G h' w := by
-  -- the callee's block, and the caller's temporaries in the caller's running block
-  have hB : (bl'.push (callRefFrame body args).data).cur.base.toNat =
-      (bl'.calleeBase (callRefFrame body args).data).toNat := by simp [Blocks.push]
-  have hsz : (bl'.push (callRefFrame body args).data).cur.size = (callRefFrame body args).data := by
-    simp [Blocks.push]
+  -- the caller's temporaries, in the caller's running block
   have hroom := H.room
   have htb := args.temps_le_bytes body.wordParam 0
   simp only [Exp.ownData] at hroom
@@ -1998,55 +2084,32 @@ theorem callRef_calleeHyp {varTypes ps os : List Ty} {r u : Ty} {name : String} 
   have hwq : ∀ i, body.wordParam (0 + i) = true → (ps.getD i .unit).wordTy = true := fun i hi => by
     simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at hi
     exact hi.1.2
-  have hfr : 0 + args.frame body.wordParam 0 ≤ (callRefFrame body args).data := by
-    first | omega | (simp only [callRefFrame]; omega)
-  have hlay0 := rargs_lay HC body.wordParam (fun _ => true) args 0
-    (shape.frameBase + shape.frameBytes) 0 hfr hT F.good F.extOk H.frozen.1 H.restr.1
-  have hlive : ∀ n', n' ≤ (callRefFrame body args).data →
-      args.frame body.wordParam 0 ≤ n' →
-      LiveS (bl'.push (callRefFrame body args).data) ((bl'.calleeBase (callRefFrame body args).data).toNat + n') ps
-        (args.semS body.wordParam (bl'.calleeBase (callRefFrame body args).data).toNat shape.slotInfo env
-          0 (shape.frameBase + shape.frameBytes) 0) := fun n' h1 h2 =>
-    LiveS.rparamS HC body.wordParam h1 args 0 _ 0 (by omega) htemp F.good F.extOk
   -- the caller's variables and the temporaries keep their bytes in `h'`
   have henv' : MEnvRel h' shape.frameBase env shape.locations shape.slotInfo :=
     pass.heapRep.congr fun x hx => hh' x ((Lay.vis_live H.base (by omega) H.lay H.live hx).1.congr hbc hbs hbln)
   have hT' := pass.temps.congr args shape.frameBytes 0 fun a h1 h2 =>
     hh' a (htemp.mono (show _ ≤ a by omega) (show a + 1 ≤ _ by omega))
-  have hrel := MEnvRel.rparams H.lay henv' body.wordParam
-    (bl'.push (callRefFrame body args).data).cur.base.toNat args 0 shape.frameBytes 0 hwq F.good F.extOk hT'
-  have hfe := FEnvRel.rparams body.wordParam (fun _ => true) (bl'.push (callRefFrame body args).data).cur.base.toNat
-    f₁ G args 0 (shape.frameBase + shape.frameBytes) 0 hwq pass.words hGp
-  rw [hB] at hrel hfe ⊢
-  exact { conf := hCb, tmOk := callTl_ok r args _, restr := H.restr.2.1, lawful := H.lawful.2.1,
-          frozen := H.frozen.2.1, hole := HoleAv.none_of (semS_hole args 0 _ 0)
-          lay := hlay0.mono (by simp only [FrameShape.refCallee, callRefFrame]; omega)
-          dn := by simp [Tl.dsz, FrameShape.refCallee]
-          away := by
-            simp only [FrameShape.refCallee, Tl.dsz]
-            exact Lay.away (bl := bl'.push (callRefFrame body args).data) hB (by first | omega | (simp only [callRefFrame]; omega))
-              (by rw [hsz]; first | omega | (simp only [callRefFrame]; omega)) hlay0 (hlive _ hfr (by omega))
-          base := hB, sep := hsep
-          bpOk := by rw [hG, ← hB]; simp only [FrameShape.refCallee, UInt64.ofNat_toNat]
-          envRel := hrel
-          safe := H.safe.2.2.1 _ _ H.safe.2.1
-          notHalted := H.notHalted
-          room := by simp only [FrameShape.refCallee, hsz, callRefFrame]; omega
-          vs := fun i hi => by
-            rcases semS_ext args _ _ 0 i F.good hi with ⟨m, hm⟩ | ⟨x, hxe, hv⟩
-            · exact (F.views _ _ hm).1
-            · have := H.vs x hxe
-              simp only [Exp.VSafe, Bool.and_eq_true] at this
-              rcases hv _ _ 0 this.1 with h' | h'
-              · simpa using h'
-              · simp only [Nat.zero_add, Bool.and_eq_true] at h'; exact h'.1
-          sl := ⟨SlotsOk.slotW _ _ 0 (args.locs_base? _ 0 0), hfe, fun i hi =>
-            ⟨by have := RArgs.slotW_wq _ _ args 0 0 i hi
-                simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at this; exact this.2,
-              by simp [Tl.vars]⟩⟩
-          live := by
-            simp only [FrameShape.refCallee]
-            exact hlive _ (by first | omega | (simp only [callRefFrame]; omega)) (by first | omega | (simp only [callRefFrame]; omega)) }
+  exact refCalleeHyp
+    { conf := hCb, restr := H.restr.2.1, lawful := H.lawful.2.1, frozen := H.frozen.2.1
+      safe := H.safe.2.2.1 _ _ H.safe.2.1, notHalted := H.notHalted
+      size := by simp [Blocks.push], sep := hsep, bpOk := hG
+      tempsCov := htemp.push _
+      tempsOut := by
+        have := Blocks.Covers.out_callee hsep htemp
+        show Disj (bl'.calleeBase _).toNat _ _ _; unfold Disj; omega
+      refs := RArgs.refsOut_of HC hT args F.good F.extOk H.frozen.1 H.restr.1
+      envRel := MEnvRel.rparams H.lay henv' body.wordParam _ args 0 shape.frameBytes 0 hwq F.good
+        F.extOk hT'
+      frameRel := FEnvRel.rparams body.wordParam (fun _ => true) _ f₁ G args 0
+        (shape.frameBase + shape.frameBytes) 0 hwq pass.words hGp
+      vs := fun i hi => by
+        rcases semS_ext args _ _ 0 i F.good hi with ⟨m, hm⟩ | ⟨x, hxe, hv⟩
+        · exact (F.views _ _ hm).1
+        · have := H.vs x hxe
+          simp only [Exp.VSafe, Bool.and_eq_true] at this
+          rcases hv _ _ 0 this.1 with h' | h'
+          · simpa using h'
+          · simp only [Nat.zero_add, Bool.and_eq_true] at h'; exact h'.1 }
 
 
 /-- A reference callee's code from its entry, in the block that the call pushes at `B`, runs its
@@ -2665,6 +2728,51 @@ theorem callRef_sim_sret {varTypes ps os : List Ty} {r u : Ty} {name : String} {
   · simp [Exp.exec, Tl.hb_up]
   · simp only [Exp.exec, Tick.cost, RArgs.cost, Tl.hb_up]; omega
 
+/-- A reference callee whose result is one or two words returns the result's words in the scratch
+slots from `RX`. Its body, run in its own block `bc` in the tail mode `callTl`, leaves the result's
+bytes at `paramBytes`, and the load that follows puts their words in the slots. The memory and the
+protected bytes are as the body leaves them. -/
+theorem refWord_load {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pair r (.tup os))}
+    {args : RArgs varTypes ps os} {S' : List SI} {keep pf : Nat → Prop} {bc : Blocks} {G : Frame}
+    {h : Heap} {w : World} {K : List Kont} {cl : Nat} {R : Out (Ty.pair r (.tup os)).carrier}
+    (hwr : refWordRet r = true) (hnh : w.halted = false)
+    (hsz : bc.cur.size = (callRefFrame body args).data) (hsep : bc.Sep) (hG : G BP = bc.cur.base)
+    (hbody : MSimAt run bc
+      ⟨lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
+          (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩,
+        .seq (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN) :: K,
+        G, h, w, cl, Blocks.any⟩
+      (.seq (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN) :: K)
+      (TQ (callTl r args) bc.cur.base.toNat (callRefFrame body args).paramBytes
+        (callRefFrame body args).paramLocs S' (.pair r (.tup os))) keep R pf) :
+    MSimAt run bc
+      ⟨.seq (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
+            (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩)
+          (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN),
+        K, G, h, w, cl, Blocks.any⟩ K
+      (fun v f' m => (∃ fq : Frame,
+        TQ (callTl r args) bc.cur.base.toNat (callRefFrame body args).paramBytes
+          (callRefFrame body args).paramLocs S' (.pair r (.tup os)) v fq m) ∧ WordsRel r v.1 f' RX)
+      keep R (fun _ => False) := by
+  have hts : r.slotTy = true := by simp only [refWordRet, Bool.and_eq_true] at hwr; exact hwr.1
+  have hcb : bc.cur.base.toNat + bc.cur.size < 2 ^ 64 := hsep.2 _ bc.cur_mem_reach
+  have hdata : (callRefFrame body args).data = (callRefFrame body args).paramBytes + r.size + body.ownData := rfl
+  -- the body, then the load
+  refine MSimAt.seq_intro hnh ((MSimAt.bindK hbody (fun _ => rfl) (fun a ha => ⟨ha, ha⟩) ?_
+    (pf₂ := fun _ => False)
+    (r₂ := (⟨R.val, R.world, 0⟩ : Out (Ty.pair r (.tup os)).carrier)) (fun _ h => h.elim)).of_eq rfl rfl
+      (by simp))
+  intro fb mb hfb hv _ hh
+  -- the result's bytes, loaded into the slots from `RX`
+  have hfbB : fb BP = UInt64.ofNat bc.cur.base.toNat := by rw [hfb, UInt64.ofNat_toNat]; exact hG
+  have hres : Data.reprBytes R.val.1 (rd mb (bc.cur.base.toNat + (callRefFrame body args).paramBytes) r.size) := by
+    obtain ⟨bs, hbr, hs0, -⟩ := hv
+    exact hs0 ▸ (pair_repr _ bs hbr).1
+  obtain ⟨f', hld, hout, hW⟩ := ldSlots_words (run := run) (bl := bc) (K := RX) hts hfbB (by decide) hres
+    (Blocks.Covers.cur (by omega) (by rw [hsz]; omega)) (by show _ ≤ 2 ^ 64; omega)
+  exact MSimAt.reaches_done hh hld rfl rfl (hout BP (Or.inl (by decide))) ⟨⟨fb, hv⟩, hW⟩
+    (fun _ _ _ => rfl) fun _ _ e => e.elim
+
 /-- The callee of a reference call whose result is returned as words runs its body and then holds
 the result in the scratch slots from `RX`. It starts with the parameters' words in its slots from
 `FR`, runs `callRef_body_sim`, which leaves the result at `paramBytes` in its block, and loads the
@@ -2698,17 +2806,6 @@ theorem callRef_word_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
       (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w)
       (fun _ => False) := by
   have hrp : resPtr r = false := by simp [resPtr, hwr]
-  have hts : r.slotTy = true := by simp only [refWordRet, Bool.and_eq_true] at hwr; exact hwr.1
-  have hroom := H.room
-  simp only [Exp.ownData] at hroom
-  -- the callee's block at `Bn`, which holds the result at `paramBytes`
-  have hB : (bl'.push (callRefFrame body args).data).cur.base.toNat =
-      (bl'.calleeBase (callRefFrame body args).data).toNat := by simp [Blocks.push]
-  have hsz : (bl'.push (callRefFrame body args).data).cur.size = (callRefFrame body args).data := by
-    simp [Blocks.push]
-  have hcb : (bl'.calleeBase (callRefFrame body args).data).toNat + (callRefFrame body args).data < 2 ^ 64 :=
-    hsep.2 _ List.mem_cons_self
-  have hdata : (callRefFrame body args).data = (callRefFrame body args).paramBytes + r.size + body.ownData := rfl
   -- the callee's body, from the operands in its entry frame
   have hbody := callRef_body_sim H ihb hCb F pass bl'
     ((Frame.ofList ((callOpsR r ps).map (Operand.eval f₁))).set BP
@@ -2724,29 +2821,7 @@ theorem callRef_word_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
     (fun a ha => callRef_keep H bl' hsep a ha.1 ha.2.1 ha.2.2)
     (.seq (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN) :: K) cl
   rw [callTl_hb] at hbody
-  refine MSimAt.seq_intro H.notHalted ((MSimAt.bindK hbody (fun _ => rfl) (fun a ha => ⟨ha, ha⟩) ?_
-    (pf₂ := fun _ => False)
-    (r₂ := (⟨(body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val,
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world, 0⟩ :
-        Out (Ty.pair r (.tup os)).carrier)) (fun _ h => h.elim)).of_eq rfl rfl (by simp))
-  intro fb mb hfb hv _ hh
-  -- the result's bytes, loaded into the slots from `RX`
-  have hfbB : fb BP = UInt64.ofNat (bl'.calleeBase (callRefFrame body args).data).toNat := by
-    rw [hfb, ← hB, UInt64.ofNat_toNat]
-    exact Frame.set_same (Frame.ofList ((callOpsR r ps).map (Operand.eval f₁))) BP _
-  have hres : Data.reprBytes
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
-      (rd mb ((bl'.calleeBase (callRefFrame body args).data).toNat + (callRefFrame body args).paramBytes)
-        r.size) := by
-    obtain ⟨bs, hbr, hs0, -⟩ := hv
-    rw [hB] at hs0
-    exact hs0 ▸ (pair_repr _ bs hbr).1
-  obtain ⟨f', hld, hout, hW⟩ := ldSlots_words (run := run) (bl := bl'.push (callRefFrame body args).data)
-    (K := RX) hts hfbB (by decide) hres
-    (Blocks.Covers.cur (by rw [hB]; omega) (by rw [hB, hsz]; omega))
-    (by show _ ≤ 2 ^ 64; omega)
-  exact MSimAt.reaches_done hh hld rfl rfl (hout BP (Or.inl (by decide))) ⟨⟨fb, hv⟩, hW⟩
-    (fun _ _ _ => rfl) fun _ _ e => e.elim
+  exact refWord_load hwr H.notHalted (by simp [Blocks.push]) hsep (Frame.set_same _ _ _) hbody
 
 /-- The Flat callee of a reference call whose result is one or two words: its name, the frame
 slots it needs, its code, which runs its body and loads the result into the scratch slots from
