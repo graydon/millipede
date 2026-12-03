@@ -1,6 +1,5 @@
 module
 
-public import Millipede.Link.LinkProgram
 public import Millipede.Link.LinkCompiled
 public import Millipede.Object.ModuleAlloc
 
@@ -11,7 +10,9 @@ public import Millipede.Object.ModuleAlloc
 
 The compiled modules of a link, in link order, make one Lin program: each module's allocated
 functions follow those of the modules before it, and each call is renumbered into that program,
-as `Mod.renumber` builds it from the modules' sources and passes. Each module imports, for each
+as `Mod.renumber` builds it from the modules' sources and passes. `Layout ms Q renumbering` states
+that program `Q` is such a program for the modules `ms`, with `renumbering m` numbering the view
+of module `m` in `Q`, and `impsAt` gives the imports of that view as `Q` answers them. Each module imports, for each
 signature it was compiled against, the export of that name among the modules before it.
 `Layout.of_run` shows that this program and the modules' renumberings meet `Layout`, so the
 theorems of `Layout` apply to the link. The modules are those of a run of the module compiles,
@@ -24,16 +25,117 @@ namespace Millipede.Comp.X64
 
 open Millipede.Mod
 
-variable {D : UInt64} {M : Nat}
+/-- A module of a link: a compiled module with the contracts it imports. -/
+abbrev LinkMod := Part × List Export
+
+/-- What a link reads of a module that does not hold the entry function (proof-only). It was compiled and holds no entry, and it imports one
+contract per signature it was compiled against, each of which can stand for its signature. -/
+structure LinkMod.Ok (x : LinkMod) : Prop where
+  compiled : x.1.Compiled
+  top : x.1.s.top = none
+  len : x.2.length = x.1.base
+  shape : ∀ g e, x.2[g]? = some e → ImpShape x.1.k (Compile.x64C x.1.o) x.1.out g e
+
+/-- Program `Q` holds the functions of the compiled modules `ms` in link order, and
+`renumbering m` numbers the view of module `m` in `Q`
+(proof-only). Each own function of a module sits at its number with its calls renamed. Each import
+sits at the number of an exported function of an earlier module, and the import is that function's
+export. Own functions of different modules, or at different positions, have different numbers, and
+no import of a module shares its number with a function of that module. -/
+structure Layout (ms : List LinkMod) (Q : Lin.Prog) (renumbering : Nat → Nat → Nat) :
+    Prop where
+  own : ∀ m P imps, ms[m]? = some (P, imps) → ∀ j fn, P.passes.p[j]? = some fn →
+    ∃ n, Q.funs[renumbering m (P.base + j)]? = some (fn.renN (renumbering m) n)
+  imp : ∀ m P imps, ms[m]? = some (P, imps) → ∀ g e, imps[g]? = some e →
+    ∃ m' P' imps' j fn, m' < m ∧ ms[m']? = some (P', imps') ∧ P'.passes.p[j]? = some fn ∧
+      P'.exported j fn = true ∧ e = P'.exp imps' j fn ∧ renumbering m g = renumbering m' (P'.base + j)
+  inj : ∀ m P imps m' P' imps' j j', ms[m]? = some (P, imps) → ms[m']? = some (P', imps') →
+    j < P.passes.p.length → j' < P'.passes.p.length → renumbering m (P.base + j) = renumbering m' (P'.base + j') →
+    m = m' ∧ j = j'
+  sep : ∀ m P imps, ms[m]? = some (P, imps) → ∀ g g', g < P.base → P.base ≤ g' → renumbering m g ≠ renumbering m g'
+
+/-- The imports of module `m`'s view as `Q` answers them: the number of each import holds the
+import, and every other number is a function of `Q`. -/
+def impsAt (renumbering : Nat → Nat → Nat) (m : Nat) (P : Part) (imps : List Export) : ImpMap :=
+  fun G => ((List.range P.base).find? fun g => renumbering m g == G).bind fun g =>
+    imps[g]?.map fun e => e.imp P.k
+
+/-- The export at a number of a module is what `impsAt` answers there. -/
+theorem impsAt_some {renumbering : Nat → Nat → Nat} {m : Nat} {P : Part} {imps : List Export}
+    {G : Nat} {im : Imp} (h : impsAt renumbering m P imps G = some im) :
+    ∃ g e, g < P.base ∧ renumbering m g = G ∧ imps[g]? = some e ∧ im = e.imp P.k := by
+  unfold impsAt at h
+  cases hf : (List.range P.base).find? (fun g => renumbering m g == G) with
+  | none => rw [hf] at h; cases h
+  | some g =>
+    rw [hf, Option.bind_some, Option.map_eq_some_iff] at h
+    obtain ⟨e, he, rfl⟩ := h
+    exact ⟨g, e, List.mem_range.1 (List.mem_of_find?_eq_some hf),
+      by simpa using List.find?_some hf, he, rfl⟩
+
+namespace Layout
+
+variable {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Nat → Nat → Nat}
+
+/-- Two imports of a module at one number are one export, because both are the export of the
+function at that number. -/
+theorem imp_unique (L : Layout ms Q renumbering) {m : Nat} {P : Part} {imps : List Export}
+    (hm : ms[m]? = some (P, imps)) {g₁ g₂ : Nat} {e₁ e₂ : Export} (h₁ : imps[g₁]? = some e₁)
+    (h₂ : imps[g₂]? = some e₂) (he : renumbering m g₁ = renumbering m g₂) : e₁ = e₂ := by
+  obtain ⟨m₁, P₁, imps₁, j₁, fn₁, -, hm₁, hj₁, -, rfl, hπ₁⟩ := L.imp m P imps hm g₁ e₁ h₁
+  obtain ⟨m₂, P₂, imps₂, j₂, fn₂, -, hm₂, hj₂, -, rfl, hπ₂⟩ := L.imp m P imps hm g₂ e₂ h₂
+  obtain ⟨rfl, rfl⟩ := L.inj _ _ _ _ _ _ _ _ hm₁ hm₂ (List.getElem?_eq_some_iff.1 hj₁).1
+    (List.getElem?_eq_some_iff.1 hj₂).1 (hπ₁.symm.trans (he.trans hπ₂))
+  rw [hm₁] at hm₂; cases hm₂
+  rw [hj₁] at hj₂; cases hj₂
+  rfl
+
+/-- The import of a module at the number of its import `g` is the contract of `g`, because the
+number of an import holds no function of the module. -/
+theorem impsAt_call (L : Layout ms Q renumbering) {t : Nat} {T : Part} {imps : List Export}
+    (ht : ms[t]? = some (T, imps)) (hI : imps.length = T.base) {g' : Nat} {im : Imp}
+    (hJ : impsAt renumbering t T imps (renumbering t g') = some im) : ∃ e, imps[g']? = some e ∧ im = e.imp T.k := by
+  obtain ⟨g₀, e, hg₀, hπ, he, rfl⟩ := impsAt_some hJ
+  have hg' : g' < T.base := by
+    rcases Nat.lt_or_ge g' T.base with h' | h'
+    · exact h'
+    · exact absurd hπ (L.sep t T imps ht g₀ g' hg₀ h')
+  obtain ⟨e', he'⟩ : ∃ e', imps[g']? = some e' :=
+    ⟨_, List.getElem?_eq_getElem (by rw [hI]; exact hg')⟩
+  obtain rfl := L.imp_unique ht he he' hπ
+  exact ⟨e, he', rfl⟩
+
+/-- The number of an import of a module holds its import. -/
+theorem impsAt_imp (L : Layout ms Q renumbering) {m : Nat} {P : Part} {imps : List Export}
+    (hm : ms[m]? = some (P, imps)) (hI : imps.length = P.base) {g : Nat} {e : Export}
+    (he : imps[g]? = some e) : impsAt renumbering m P imps (renumbering m g) = some (e.imp P.k) := by
+  have hg : g < P.base := hI ▸ (List.getElem?_eq_some_iff.1 he).1
+  obtain ⟨g₀, hf⟩ : ∃ g₀, (List.range P.base).find? (fun x => renumbering m x == renumbering m g) = some g₀ :=
+    Option.isSome_iff_exists.1 (List.find?_isSome.2 ⟨g, List.mem_range.2 hg, by simp⟩)
+  have hg₀ : g₀ < P.base := List.mem_range.1 (List.mem_of_find?_eq_some hf)
+  obtain ⟨e₀, he₀⟩ : ∃ e₀, imps[g₀]? = some e₀ := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  rw [L.imp_unique hm he₀ he (by simpa using List.find?_some hf)] at he₀
+  simp [impsAt, hf, he₀]
+
+/-- The number of a function of a module holds no import. -/
+theorem impsAt_own (L : Layout ms Q renumbering) {m : Nat} {P : Part} {imps : List Export}
+    (hm : ms[m]? = some (P, imps)) {g : Nat} (hg : P.base ≤ g) :
+    impsAt renumbering m P imps (renumbering m g) = none := by
+  have : (List.range P.base).find? (fun x => renumbering m x == renumbering m g) = none :=
+    List.find?_eq_none.2 fun x hx => by
+      simpa using L.sep m P imps hm x g (List.mem_range.1 hx) hg
+  simp [impsAt, this]
+
+end Layout
 
 /-- The modules of a link of the compiled modules `parts`, in link order, each with the contracts
 that its imports resolve to among the exports of the modules before it. -/
-noncomputable def linkMods (D : UInt64) (M : Nat) (parts : List Part) : List LinkMod :=
-  parts.zipIdx.map fun (P, m) => (P, P.out.imports.map (resolve (availOf D M [] (parts.take m))))
+noncomputable def linkMods (parts : List Part) : List LinkMod :=
+  parts.zipIdx.map fun (P, m) => (P, P.out.imports.map (resolve (availOf [] (parts.take m))))
 
 theorem linkMods_get {parts : List Part} {m : Nat} :
-    (linkMods D M parts)[m]? =
-      (parts[m]?).map fun P => (P, P.out.imports.map (resolve (availOf D M [] (parts.take m)))) := by
+    (linkMods parts)[m]? =
+      (parts[m]?).map fun P => (P, P.out.imports.map (resolve (availOf [] (parts.take m)))) := by
   simp only [linkMods, List.getElem?_map, List.getElem?_zipIdx, Option.map_map]
   congr 1
   funext P
@@ -41,17 +143,17 @@ theorem linkMods_get {parts : List Part} {m : Nat} :
 
 /-- Resolving one more module adds its exports after those available before. -/
 theorem availOf_append_one : ∀ (avail : List Export) (ps : List Part) (P : Part),
-    availOf D M avail (ps ++ [P]) =
-      availOf D M avail ps ++ (moduleOf P D M (P.out.imports.map (resolve (availOf D M avail ps)))).exps
+    availOf avail (ps ++ [P]) =
+      availOf avail ps ++ (moduleOf P (P.out.imports.map (resolve (availOf avail ps)))).exps
   | _, [], _ => rfl
   | _, _ :: ps, P => availOf_append_one _ ps P
 
 /-- A contract available after the first `m` compiled modules is an export of one of them, with
 the imports that module resolves. -/
 theorem availOf_take {parts : List Part} : ∀ (m : Nat) (e : Export),
-    e ∈ availOf D M [] (parts.take m) → ∃ m' P' j fn, m' < m ∧ parts[m']? = some P' ∧
+    e ∈ availOf [] (parts.take m) → ∃ m' P' j fn, m' < m ∧ parts[m']? = some P' ∧
       P'.passes.p[j]? = some fn ∧ P'.exported j fn = true ∧
-      e = P'.exp D M (P'.out.imports.map (resolve (availOf D M [] (parts.take m')))) j fn
+      e = P'.exp (P'.out.imports.map (resolve (availOf [] (parts.take m')))) j fn
   | 0, e, he => by simp [availOf] at he
   | m + 1, e, he => by
     rw [List.take_add_one] at he
@@ -100,10 +202,10 @@ theorem Layout.of_run {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : 
     {pss : List Passes} (R : Run T o srcs outs pss) {parts : List Part}
     (H : PartsOf srcs outs pss parts) (hnd : ((outs.flatMap (·.exports)).map (·.name)).Nodup)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf D M [] (parts.take m), e.name = sg.name) :
-    Layout D M (linkMods D M parts) (linkProg srcs pss) (linkRen srcs) := by
-  have hget : ∀ {m : Nat} {P : Part} {imps : List Export}, (linkMods D M parts)[m]? = some (P, imps) → parts[m]? = some P ∧
-      imps = P.out.imports.map (resolve (availOf D M [] (parts.take m))) := by
+      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name) :
+    Layout (linkMods parts) (linkProg srcs pss) (linkRen srcs) := by
+  have hget : ∀ {m : Nat} {P : Part} {imps : List Export}, (linkMods parts)[m]? = some (P, imps) → parts[m]? = some P ∧
+      imps = P.out.imports.map (resolve (availOf [] (parts.take m))) := by
     intro m P imps h
     rw [linkMods_get, Option.map_eq_some_iff] at h
     obtain ⟨P', hP, he⟩ := h
@@ -272,7 +374,7 @@ signature it is, when the modules' signatures agree and each import names an exp
 before it. -/
 theorem parts_imports {parts : List Part} (C : ∀ P ∈ parts, P.Compiled) (hag : SigsAgree parts)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf D M [] (parts.take m), e.name = sg.name)
+      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
     {m : Nat} {P : Part} (hP : parts[m]? = some P) {g : Nat} {sg : Mod.Sig}
     (hg : P.out.imports[g]? = some sg) :
     atM (srcsOf parts) m P.s g < offAt Src.len (srcsOf parts) m ∧
@@ -327,7 +429,7 @@ the linker checks. -/
 theorem Run.of_parts {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ parts, P.Compiled)
     (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf D M [] (parts.take m), e.name = sg.name) :
+      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name) :
     Run (x64Tgt o) o (srcsOf parts) (outsOf parts) (pssOf parts) := by
   have get3 : ∀ {m : Nat} {s : Src} {out : Mod.Out}, (srcsOf parts)[m]? = some s →
       (outsOf parts)[m]? = some out → ∃ P, parts[m]? = some P ∧ P.s = s ∧ P.out = out := by
@@ -357,15 +459,15 @@ theorem partsOf_self (parts : List Part) :
 link order. -/
 theorem resolves_of_get : ∀ (avail : List Export) (ps : List Part),
     (∀ (m : Nat) (P : Part), ps[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf D M avail (ps.take m), e.name = sg.name) → Resolves D M avail ps
+      ∃ e ∈ availOf avail (ps.take m), e.name = sg.name) → Resolves avail ps
   | _, [], _ => trivial
   | _, P :: ps, h => ⟨h 0 P rfl, resolves_of_get _ ps fun m P' hP' => h (m + 1) P' hP'⟩
 
 /-- In compiled modules that resolve in link order, each signature of a module names an export of a
 module before it. -/
-theorem Resolves.get : ∀ {avail : List Export} {ps : List Part}, Resolves D M avail ps →
+theorem Resolves.get : ∀ {avail : List Export} {ps : List Part}, Resolves avail ps →
     ∀ (m : Nat) (P : Part), ps[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf D M avail (ps.take m), e.name = sg.name
+      ∃ e ∈ availOf avail (ps.take m), e.name = sg.name
   | _, [], _, _, _, h => by simp at h
   | _, _ :: _, ⟨hi, _⟩, 0, _, h => by cases h; exact hi
   | _, _ :: _, ⟨_, hr⟩, m + 1, P, h => Resolves.get hr m P h
@@ -375,18 +477,18 @@ the modules are compiled under one set of options, their signatures agree, each 
 export of a module before it, and every module but the last holds no entry function and has open
 calls that return. -/
 theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ parts, P.Compiled)
-    (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts) (hDM : D.toNat + M < 2 ^ 64)
+    (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf D M [] (parts.take m), e.name = sg.name)
+      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
     (ht : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length → P.s.top = none) :
-    ∀ m x, (linkMods D M parts)[m]? = some x → m + 1 < (linkMods D M parts).length → x.Ok D M := by
+    ∀ m x, (linkMods parts)[m]? = some x → m + 1 < (linkMods parts).length → x.Ok := by
   intro m x hx hlast
   rw [linkMods_get] at hx
   obtain ⟨P, hP, rfl⟩ := Option.map_eq_some_iff.1 hx
-  have hlen : (linkMods D M parts).length = parts.length := by simp [linkMods]
+  have hlen : (linkMods parts).length = parts.length := by simp [linkMods]
   rw [hlen] at hlast
   have hPm := List.mem_of_getElem? hP
-  have hav := availOf_expOf C ho hag hDM [] (parts.take m)
+  have hav := availOf_expOf C ho hag [] (parts.take m)
     (fun Q hQ => List.mem_of_mem_take hQ)
     (by simp)
     (resolves_of_get [] _ fun i Q hQ => by
@@ -400,46 +502,6 @@ theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ par
   simp only [List.getElem?_map, Option.map_eq_some_iff] at he
   obtain ⟨sg, hsg, rfl⟩ := he
   obtain ⟨hmem, hn⟩ := resolve_mem (hres m P hP sg (List.mem_of_getElem? hsg))
-  exact impShape_of_expOf C ho hag hDM hPm hsg (hav _ hmem) hn
-
-/-- The open run of the entry function of the module `T` that holds it, with `Q`'s data region at
-`D`, follows `Q`'s closed run from the entry function's number, it never gets stuck when that closed
-run never does, and each of its states runs a function of the view that `Q` holds renumbered,
-when every module before `T` meets `LinkMod.Ok`, `T` imports one contract per signature and every
-call of an import that the run makes meets the import's precondition.
-`Layout.entry_answers` answers each import call of the run. -/
-theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Nat → Nat → Nat} {D : UInt64}
-    (L : Layout D Q.mem ms Q renumbering) {k : Nat}
-    (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
-    (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok D Q.mem)
-    {t : Nat} {T : Part} {imps : List Export}
-    (ht : ms[t]? = some (T, imps)) (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passes)
-    (htop : T.s.top.isSome = true) (hI : imps.length = T.base)
-    (oracle : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World)
-    (hC : CallsMeet Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) oracle
-      (linEntry (T.base + T.s.fns.length) f h w)) :
-    Follows Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q (renumbering t) oracle
-        (linEntry (T.base + T.s.fns.length) f h w) ∧
-      ((Lin.sem Millipede.X64.costModel D Q).NeverStuck oracle (linEntry (renumbering t (T.base + T.s.fns.length)) f h w) →
-        (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck oracle
-          (linEntry (T.base + T.s.fns.length) f h w)) ∧
-      ∀ n s, (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run oracle
-        (linEntry (T.base + T.s.fns.length) f h w) n = some s →
-        ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[renumbering t s.fn]? = some (fn.renN (renumbering t) m) := by
-  have G := L.glued ht hI
-  have HV := L.entry_answers hk hok ht hI hC
-  have hlen : (imps.map (Export.imp T.k)).length ≤ T.base + T.s.fns.length := by
-    simp [hI]
-  have hd := Part.callsDown M (I := imps.map (Export.imp T.k)) (by simp [hI]) Q.mem
-  -- the entry function is the view's function after the imports and the module's own functions
-  have hgl : T.base + T.s.fns.length < (T.viewM Q.mem).funs.length := by
-    obtain ⟨tp, htp⟩ := Option.isSome_iff_exists.1 htop
-    have hfn : (T.viewM Q.mem).funs[T.base + T.s.fns.length]? = T.passes.p[T.s.fns.length]? :=
-      viewP_own T.out T.passes _
-    have hl : T.s.fns.length < T.passes.p.length := by
-      rw [(PassFacts.of M.passes).lengths.2.2.1]; simp [Src.lin, htp]
-    exact (List.getElem?_eq_some_iff.1 (hfn.trans (List.getElem?_eq_getElem hl))).1
-  exact ⟨G.follows hlen HV, G.neverStuck hd hlen hgl HV,
-    fun _ _ hn => G.orun_funs hd hlen hgl hn⟩
+  exact impShape_of_expOf C ho hag hPm hsg (hav _ hmem) hn
 
 end Millipede.Comp.X64

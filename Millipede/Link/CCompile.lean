@@ -49,9 +49,9 @@ theorem objLinkCands_ok {β : Type} {get : β → Except String Lowered} {o : Co
     · exact .inr ⟨c', List.mem_cons_of_mem _ hm, hc⟩
 
 /-- A program that `lowerAt` lowers passes the checks, and its lowered program is its Flat lowering
-in table form with the program's static memory. -/
+in table form with the size of `main`'s data. -/
 theorem lowerAt_ok {q : Program} {l : Lowered} (h : Compile.lowerAt q = .ok l) :
-    Compile.checks q = true ∧ ∃ fp, Flat.lower q = .ok fp ∧ l = ⟨Flat.hoist fp, q.memBytes⟩ := by
+    Compile.checks q = true ∧ ∃ fp, Flat.lower q = .ok fp ∧ l = ⟨Flat.hoist fp, q.mainData⟩ := by
   unfold Compile.lowerAt at h
   cases hm : Compile.checks q with
   | false => simp [hm] at h; cases h
@@ -67,7 +67,7 @@ theorem lowerAt_ok {q : Program} {l : Lowered} (h : Compile.lowerAt q = .ok l) :
 `A`, the budget check accepts `P`, and `A` assembles to the object, returned with `P`'s linker
 settings. -/
 theorem objOfLowered_ok {B : Backend} {l : Lowered} {r : Obj × Link.Config}
-    (h : objOfLowered B l = .ok r) : ∃ P A obj, B.prep (Lin.linearizeTab l.tab l.memBytes) = .ok P ∧
+    (h : objOfLowered B l = .ok r) : ∃ P A obj, B.prep (Lin.linearizeTab l.tab l.mainData) = .ok P ∧
       B.select P = .ok A ∧ B.budgetOk P = true ∧ B.assemble A = .ok obj ∧
       r = (obj, B.linkConfig P) := by
   simp only [objOfLowered, bind, Except.bind, pure, Except.pure] at h
@@ -88,6 +88,41 @@ theorem guarded_chk {ε α : Type} {chk : Except ε Unit} {x : Except ε α} {a 
     (h : Compile.guarded chk x = .ok a) : chk = .ok () := by
   cases chk <;> simp_all [Compile.guarded, Except.bind]
 
+/-- The own functions of a selection on `cPlat` have distinct names, `fnSym i` for function `i`. -/
+theorem ownNames_nodupC {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
+    (hs : Millipede.X64.select k c P mb Compile.cPlat = .ok A) :
+    ((A.funs.take P.funs.length).map (·.name)).Nodup := by
+  have he : (A.funs.take P.funs.length).map (·.name) = (List.range P.funs.length).map Sel.fnSym := by
+    obtain ⟨-, -, hlen, hk, -⟩ := Sel.select_spec (Millipede.X64.select_okP hs)
+    apply List.ext_getElem (by simp; omega)
+    intro i h1 h2
+    simp only [List.length_map, List.length_take] at h1
+    obtain ⟨f, hf, hsf⟩ := hk i _ (List.getElem?_eq_getElem (by simp at h2; exact h2))
+    simp only [List.getElem_map, List.getElem_take, List.getElem_range]
+    rw [(List.getElem_eq_iff _).2 hf, hsf.name]
+  rw [he]; unfold List.Nodup; rw [List.pairwise_map]
+  exact List.nodup_range.imp fun hne e => hne (Mod.fnSym_inj e)
+
+/-- The loader's start of the selected program `A` of `P'` on `cPlat` is an `Init` state of the
+backend whose stack region ends at a multiple of 16, when the entry symbol names `A`'s function of
+`P'`'s entry and the stack holds `P'`'s bound. The stack region ends at Linux's stack top, which
+is a multiple of 16. -/
+theorem initC_of_start {k c : Nat} {mb : Sel.Flags} {P' : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
+    {symTab : String → Option UInt64} {entry : String} {sz : Nat} {s₀ : MState Millipede.X64.Regs}
+    (hsel : Millipede.X64.select k c P' mb Compile.cPlat = .ok A)
+    (hld : A.Loaded symTab s₀.mem ∧ s₀.mem.WxorX) (hen : ∃ f, A.funs[P'.main]? = some f ∧ f.name = entry)
+    (hsz : P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz)
+    (hS : Start ⟨A, [], []⟩ symTab entry sz s₀) :
+    ∃ lo N, Millipede.X64.Init k c P' A symTab lo N s₀ ∧ (lo + 8 * N) % 16 = 0 := by
+  obtain ⟨lo, N, hI⟩ := init_of_start (k := k) (c := c) hld hen hsz (ownNames_nodupC hsel) hS
+  refine ⟨lo, N, hI, ?_⟩
+  have h1 : (Sel.wa lo N).toNat = lo + 8 * N := by
+    have := hI.region.top; simp only [Sel.wa, UInt64.toNat_ofNat']; omega
+  have h2 : Sel.wa lo N = Millipede.X64.linux.stackTop := by
+    obtain ⟨a, -, hr⟩ := hS.regs
+    rw [← hI.sp, hr]; rfl
+  rw [h2] at h1; rw [← h1]; rfl
+
 /-- From the start state `s₀`, the machine runs as program `p`, whose compiled Lin program is
 `P'`, with each C call of `P'` one event. For every oracle of the machine there is a source oracle
 under which the machine never gets stuck, its trace collapses onto the source's events with each C
@@ -100,7 +135,7 @@ def CSoundFrom (p : Program) (P' : Lin.Prog) (s₀ : MState Millipede.X64.Regs) 
     let costModel := { x64Linux.costModel with sys := x64Linux.costModel.sys.withC p.cExts }
     ∃ oracle' : Oracle,
       m.NeverStuck ∧ CTraceEq cSyms m.trace (p.events oracle') ∧
-      m.StackWithin (p.stackBytes x64Linux.frameModel) ∧
+      m.StackWithin (p.stackOwn x64Linux.frameModel) ∧
       ∃ marks : Nat → Nat, marks 0 = 0 ∧ ∀ k, marks k ≤ marks (k + 1) ∧
         CCollapse cSyms (m.trace (marks (k + 1))) (p.events oracle' k) ∧
         m.instrs (marks (k + 1)) - m.instrs (marks k) ≤
@@ -111,22 +146,22 @@ def CSoundFrom (p : Program) (P' : Lin.Prog) (s₀ : MState Millipede.X64.Regs) 
 /-- A program that `Compile.objLinkC` compiles to an object runs as its source under C-ABI
 conformance, when every C function it declares gives a cost and a stack. The compile allocates a
 Lin program `P'` and selects code `A` that assembles to the object, with `P'`'s linker settings.
-For every placement of `A` by `symTab` with
-its data region at `D`, every context `Ctx` of memories in which `A` is loaded, and every C code
-that conforms to the C ABI as `CAbi` states for the C functions `cFns p.cExts P'`, a machine
+For every placement of `A` by `symTab`, every context `Ctx` of memories in which `A` is loaded, and every C code
+that conforms to the C ABI as `CAbi` states for the C functions `cFns p.cExts P'` and lies outside
+`A`'s code, a machine
 started at the object's entry symbol with its stack size runs as the source `p`, as
 `CSoundFrom` states. The proof takes the candidate that the compile
-accepted, whose check `cCallsOk` gives the C functions by `CFnsOf.of_cCallsOk`, applies
-`ccallSound` to it, and carries the result to `p` because the candidate is an optimisation of `p`
+accepted, whose check `cCallsOk` gives the C functions by `CFnsOf.of_cCallsOk`, takes the
+backend's start from the loader's by `initC_of_start`, applies `ccallSound` to it, and carries the result to `p` because the candidate is an optimisation of `p`
 with the same events, no larger stack bound and no larger step costs. -/
 theorem objLinkC_sound {p : Program} {o : Compile.Options} {r : Obj × Link.Config}
     (h : Compile.objLinkC p o = .ok r) (hs : p.Safe) (hd : cDeclared p.cExts = true) :
     ∃ (P' : Lin.Prog) (A : Asm.Prog Millipede.X64.arch),
       (x64BackendC o p.cExts).assemble A = .ok r.1 ∧
       r.2 = Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P' ∧
-      (∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64),
-          (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
-          (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D P'.mem (cFns p.cExts P') →
+      (∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx →
+          (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) →
+          CAbi symTab Ctx (CodeAt A symTab) (cFns p.cExts P') →
           ∀ s₀ : MState Millipede.X64.Regs, Ctx s₀.mem →
             Start ⟨A, [], []⟩ symTab r.2.entry r.2.stackSize s₀ →
           CSoundFrom p P' s₀) := by
@@ -154,15 +189,18 @@ theorem objLinkC_sound {p : Program} {o : Compile.Options} {r : Obj × Link.Conf
   have hA2 := Compile.guarded_ok hA1
   obtain ⟨-, hml, -, hfk, -⟩ := Sel.select_spec (Millipede.X64.select_okP hA2)
   obtain ⟨f, hf, hsf⟩ := hfk P'.main _ (List.getElem?_eq_getElem hml)
-  refine ⟨P', A, ho, rfl, fun symTab Ctx D hDs hCtx hld habi s₀ hs₀ hst oracle => ?_⟩
+  refine ⟨P', A, ho, rfl, fun symTab Ctx hCtx hld habi s₀ hs₀ hst oracle => ?_⟩
+  -- the backend's start, from the loader's
+  obtain ⟨lo, N, hI, htop⟩ := initC_of_start (k := Compile.x64K o) (c := Compile.x64C o) hA2
+    (hld _ hs₀) ⟨f, hf, hsf.name⟩ (Nat.le_refl _) hst
   -- the candidate's soundness, carried to `p`
-  obtain ⟨oracle', h1, h2, h3, marks, h0, h4⟩ := ccallSound q fp _ _ P' o.selX64 A _ _
-    (cFns p.cExts P') p.cExts D hm hl (Opt.Sim.safe hq hs) hkc L hA2 hb ⟨f, hf, hsf.name⟩ (Nat.le_refl _)
-    (CFnsOf.of_cCallsOk hcc hd) symTab Ctx hDs hCtx hld ((show P'.mem = q.memBytes from L.mem) ▸ habi) s₀ hs₀ hst oracle
+  obtain ⟨oracle', h1, h2, h3, marks, h0, h4⟩ := ccallSound q fp _ _ P' o.sel A
+    (cFns p.cExts P') p.cExts hm hl (Opt.Sim.safe hq hs) hkc L hA2 hb (CFnsOf.of_cCallsOk hcc hd)
+    symTab Ctx lo N hCtx hld habi s₀ hs₀ hI htop oracle
   have hev : ∀ k, eventsBefore q oracle' k = eventsBefore p oracle' k := by
     intro k; cases k <;> simp [eventsBefore, Opt.Sim.events hq]
   intro m cSyms costModel
-  refine ⟨oracle', h1, by rwa [Opt.Sim.events hq] at h2, h3.mono (Opt.Sim.stackBytes_le hq), marks, h0,
+  refine ⟨oracle', h1, by rwa [Opt.Sim.events hq] at h2, h3.mono (Opt.Sim.stackOwn_le _ _ _ _ hq), marks, h0,
     fun k => ?_⟩
   obtain ⟨h5, h6, h7⟩ := h4 k
   rw [Opt.Sim.events hq] at h6 h7; rw [hev] at h7

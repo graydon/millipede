@@ -1,8 +1,9 @@
 module
 
 public import Millipede.Link.X64Link
-public import Millipede.Link.X64Stub
+public import Millipede.Target.X64.SelectProof
 public import Millipede.Target.X64.AbiFoot
+public import Millipede.Link.Statements
 
 @[expose] public section
 
@@ -19,6 +20,19 @@ number of words, that ends after the return address. The end of that run gives t
 namespace Millipede.Comp.X64
 
 open Millipede.X64 (Reg Regs)
+
+/-! ## A call from outside the program -/
+
+/-- A function of the selected program entered by an outside caller from an `ExtEntry` state runs
+along its Lin run, rooted at its own block with the stack oracle of the machine run from the entry,
+to the end that `ExtEnd` describes, bytes outside the stack window included. This is
+`Millipede.X64.call_ext_out`. -/
+theorem callExt : Millipede.X64.CallExt.Statement := by
+  intro k c mb lf P A symTab lo N g fn costModel Ct v oracle m₀ fr d s cy hk hsel hwf hcode hb hg hB hv
+    hE hfr _ _ _ hrun hend
+  obtain ⟨e, t, hr, hle, hall, hend', -⟩ :=
+    Millipede.X64.call_ext_out hk hsel hwf hcode hb hg hB hv hE hfr hrun hend cy
+  exact ⟨e, t, hr, hle, hall, hend'⟩
 
 /-! ## Stack needs are whole words -/
 
@@ -58,7 +72,7 @@ theorem needsFrom_dvd (frameModel : FrameModel) (hφ : ∀ w, 8 ∣ frameModel.f
     rcases List.mem_append.1 hx with hx | hx
     · exact h x hx
     · rw [List.mem_singleton.1 hx]
-      exact Nat.dvd_add (hφ _) (callMax_dvd acc h f.code)
+      exact Nat.dvd_add (Nat.dvd_add (hφ _) ⟨_, rfl⟩) (callMax_dvd acc h f.code)
 
 /-- The x64 stack need of every function of a program is a whole number of words. -/
 theorem needs_dvd (k c : Nat) (P : Lin.Prog)
@@ -89,17 +103,17 @@ theorem sub_ofNat_lo {sp : UInt64} {S i : Nat} (hS : S ≤ sp.toNat) :
 
 /-- The entry state of a call of function `g` with a signature `sg` whose stack is `w + 1` words
 is an `ExtEntry` state with the stack region of those words, which ends after the return address,
-when the call owns the data region at `D` and that region lies below the call's stack bytes. -/
-theorem extEntry_of_pre {sg : Sig} {w g : Nat} (hw : sg.stack = 8 * (w + 1)) {D a : UInt64}
-    (hD : symTab Sel.memSym = some D) {args : List UInt64} {s : MState Regs}
+when the program's own functions with code lie at distinct addresses and have code of positive
+size. -/
+theorem extEntry_of_pre {sg : Sig} {w g : Nat} (hw : sg.stack = 8 * (w + 1)) {a : UInt64}
+    {args : List UInt64} {s : MState Regs}
     (hC : A.Loaded symTab s.mem ∧ s.mem.WxorX) (ha : symTab (Sel.fnSym g) = some a) (hp : Pre sg a args s)
-    (hown : ∀ i, i < P.mem → sg.Owned (sg.baseOf s.regs args) args (D + UInt64.ofNat i))
-    (hlow : D.toNat + P.mem + sg.stack ≤ (s.regs.gpr .rsp).toNat + 8) :
+    (hdist : Sel.OwnDistinct P A symTab) (hsized : Sel.CodeSized P A) :
     Millipede.X64.ExtEntry k c mb P A symTab ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) g s := by
   have htop := hp.top
   have hsp := (s.regs.gpr .rsp).toNat_lt
   have hS : sg.stack - 8 = 8 * w := by omega
-  refine ⟨hC.1, hC.2, by rw [hp.pc]; exact ha, ?_, ⟨fun i hi => ?_, by omega⟩, ?_, hp.running⟩
+  refine ⟨hC.1, hC.2, by rw [hp.pc]; exact ha, ?_, ⟨fun i hi => ?_, by omega⟩, hdist, hsized, hp.running⟩
   · apply UInt64.toNat_inj.mp
     simp only [Sel.wa, UInt64.toNat_ofNat']
     rw [Nat.mod_eq_of_lt (by omega)]
@@ -122,11 +136,6 @@ theorem extEntry_of_pre {sg : Sig} {w g : Nat} (hw : sg.stack = 8 * (w + 1)) {D 
       obtain ⟨bs, hbs, -⟩ := hra
       rw [he]
       exact ⟨Memory.read_readable 8 _ _ _ hbs _ (by omega), hp.retW _ (by omega)⟩
-  · refine ⟨D, hD, by omega, fun i hi => ?_⟩
-    have hbase : (Millipede.X64.conv k c mb).base symTab = D := by
-      rw [Sel.Conv.base_of hD, Millipede.X64.conv_absData]; rfl
-    obtain ⟨h1, h2⟩ := hp.rw (D + UInt64.ofNat i) (Or.inl (hown i hi))
-    exact ⟨h1, h2, by rw [hbase]; rfl⟩
 
 /-- The stack need of a function of a program is one word or more, and a whole number of words,
 because its frame holds at least the return address. -/
@@ -141,28 +150,19 @@ theorem needOf_words {g : Nat} {fn : Lin.Fn}
     omega
   exact ⟨w - 1, by simp only [needOf] at hw hge ⊢; omega⟩
 
-/-- The entry state of a call of function `g` under signature `linSig` is an `ExtEntry` state
-with the stack region of `g`'s stack need, `w + 1` words, which ends after the return address. -/
-theorem extEntry_of_linSig {g w : Nat} (hw : needOf k c P g = 8 * (w + 1)) {fn : Lin.Fn} {D a : UInt64}
-    (hD : symTab Sel.memSym = some D) {q : Nat} {cost : Cost} {args : List UInt64} {s : MState Regs}
-    (hC : A.Loaded symTab s.mem ∧ s.mem.WxorX) (ha : symTab (Sel.fnSym g) = some a)
-    (hp : Pre (linSig k c P fn g q D cost) a args s) :
-    Millipede.X64.ExtEntry k c mb P A symTab ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) g s :=
-  extEntry_of_pre (k := k) (c := c) (mb := mb) hw hD hC ha hp (fun i hi => by
-      refine Or.inr ⟨(D, P.mem), by simp [linSig], ?_⟩
-      simp only [Memory.InRange]
-      rw [show D + UInt64.ofNat i - D = UInt64.ofNat i by grind, UInt64.toNat_ofNat']
-      exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hi)
-    (by have := hp.low (D, P.mem) (by simp [linSig]); simpa [linSig] using this)
-
-end Entry
-
 /-! ## The contract -/
 
 /-- The register of returned word `i < 2` is the standard convention's. -/
 theorem resReg_eq {i : Nat} (hi : i < 2) : resReg i = Millipede.X64.abiRes i := by
   match i, hi with
   | 0, _ | 1, _ => rfl
+
+/-- The register of the location that the allocator pins argument word `q < 6` to is the standard
+convention's argument register `q`. -/
+theorem stub_reg {q : Nat} (hq : q < 6) :
+    Millipede.X64.creg (Compile.x64Args.getD q 0) = argReg q := by
+  match q, hq with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ => rfl
 
 /-- The preserved registers are the registers of the preserved locations `0 … 5`. -/
 theorem savedRegs_eq : savedRegs = (List.range Millipede.X64.maxK).map Millipede.X64.preg := rfl
@@ -176,29 +176,53 @@ theorem wa_top {sp : UInt64} {w : Nat} (h : 8 * w ≤ sp.toNat) (h' : sp.toNat +
   rw [Nat.mod_eq_of_lt (by omega), show (8 : UInt64).toNat = 8 from rfl, Nat.mod_eq_of_lt (by omega)]
   omega
 
+/-- A byte of the stack region of `extEntry_of_pre` that is not a stack byte of the call is a byte
+of the return address, so a run that leaves the region's last word as it was keeps it. -/
+theorem keep_ret {sp a : UInt64} {w : Nat} {m m' : Memory} (h : 8 * w ≤ sp.toNat)
+    (h' : sp.toNat + 8 ≤ 2 ^ 47)
+    (hin : Memory.InRange (UInt64.ofNat (sp.toNat - 8 * w)) (8 * (w + 1)) a)
+    (hns : ¬ Memory.InRange (sp - UInt64.ofNat (8 * (w + 1) - 8)) (8 * (w + 1) - 8) a)
+    (hra : Sel.word m' (sp.toNat - 8 * w) w = Sel.word m (sp.toNat - 8 * w) w) :
+    m'.bytes a = m.bytes a := by
+  have hsp := sp.toNat_lt
+  have ha := a.toNat_lt
+  simp only [Memory.InRange, UInt64.toNat_sub, UInt64.toNat_ofNat'] at hin hns
+  rw [Nat.mod_eq_of_lt (a := sp.toNat - 8 * w) (by omega)] at hin
+  rw [Nat.mod_eq_of_lt (a := 8 * (w + 1) - 8) (by omega)] at hns
+  have hlo : sp.toNat ≤ a.toNat := by omega
+  have := Sel.word_bytes (i := a.toNat - sp.toNat) hra (by omega)
+  rwa [Sel.wa_add, show sp.toNat - 8 * w + 8 * w + (a.toNat - sp.toNat) = a.toNat by omega,
+    UInt64.ofNat_toNat] at this
+
 /-- Each function of a program compiled as a whole meets the contract with the meaning of its Lin
-code, as `SelectAbi.Statement` says. The entry state is an `ExtEntry` state, the argument
-registers hold the Lin frame's live entry locations, and the end of the run that
-`Millipede.X64.call_ext_foot` gives is the contract's return. -/
+code, as `SelectAbi.Statement` states. The caller's entry is an `ExtEntry` state whose stack window
+ends after the return address, and the Lin run from the machine's own placement of the blocks keeps
+them apart (`Millipede.X64.ext_sep`), so the answer is that run's. `Millipede.X64.call_ext_out`
+runs the machine along it to the end that `ExtEnd` describes. That end is the contract's return:
+the bytes outside the window are the entry's because Lin's heap keeps them, and the bytes of the
+return address are the entry's because the window's last word still holds it. -/
 theorem selectAbi : SelectAbi.Statement := by
-  intro p fp k c P' mb A C ha hm hl hs hk ⟨L⟩ hA hb g fn hg hmain hr hC
+  intro p fp k c P' mb A C hm hl hs hk ⟨L⟩ hA hb g fn hg hmain hr hC
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hC
-  have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
+  have hwf : P'.Wf := L.wf (Lin.lower_linearize_wf hl p.mainData)
+  have hsel := Millipede.X64.SelectedWith.of_select hA
   have hent : RegAlloc.Live.entryIn k c (RegAlloc.Live.of P') = true := by
-    have := Millipede.X64.abiArgs_of_select hA ha
+    have := Millipede.X64.abiArgs_of_select hA
     simp only [Millipede.X64.abiArgs, Bool.and_eq_true] at this
     exact this.1
-  refine ⟨(Millipede.X64.entrySub k c mb fn).length + (Sel.abiSaveList k P' fn).length + v.toNat + 8,
-    ?_⟩
-  intro symTab D a q hD ha' hq hq6 hEA oracle args s o clk hctx hp _ hR
-  obtain ⟨f, hargs, n, s₁, hrun, hclk, hmem, hwo, hend⟩ := hR
+  refine ⟨(Millipede.X64.entrySub k c fn).length + (Sel.abiSaveList k P' fn).length + v.toNat + 8, ?_⟩
+  intro symTab a q hdist ha' hq hq6 hEA oracle args s o clk hctx hp _ hR
+  -- the entry is an `ExtEntry` state with a window of the function's stack
   obtain ⟨w, hw⟩ := needOf_words hg
   have hw' : (Lin.needs (Millipede.X64.frameModel.words k c) P'.funs).getD g 0 = 8 * (w + 1) := hw
-  have hE := extEntry_of_linSig (mb := mb) hw hD hctx ha' hp
+  have hE : Millipede.X64.ExtEntry k c mb P' A symTab ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) g s :=
+    extEntry_of_pre (sg := linSig k c P' fn g q _) hw' hctx ha' hp hdist
+      (Millipede.X64.select_codeSized hA)
   have htop : 8 * w ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47 := by
     have := hp.top; simp only [linSig] at this; rw [hw'] at this
     omega
-  -- the frame agrees with the argument registers on the locations live at the entry
+  -- the frame of the answer agrees with the argument registers on the locations live at the entry
+  obtain ⟨f, hargs, hans⟩ := hR
   have hfr : ∀ x, RegAlloc.Live.liveIn (RegAlloc.Live.of P') g 0 x = true →
       x < k + c ∧ f x = s.regs.gpr (Millipede.X64.loc k x) := by
     intro x hx
@@ -206,14 +230,15 @@ theorem selectAbi : SelectAbi.Statement := by
     obtain ⟨j, hj, rfl⟩ := hEA x hx
     have hjl : j < args.length := by rw [hp.len]; exact hj
     refine ⟨hxk, ?_⟩
-    rw [hargs j hjl, ← hp.argv j hjl rfl, Millipede.X64.loc, ite_eq_right_iff.2 (by omega), Nat.add_sub_cancel_left,
-      stub_reg (by simp only [linSig] at hjl hp; omega)]
-  have hbase : (Millipede.X64.conv k c mb).base symTab = D := by
-    rw [Sel.Conv.base_of hD, Millipede.X64.conv_absData]; rfl
-  have hrun' : (Lin.sem Millipede.X64.costModel ((Millipede.X64.conv k c mb).base symTab) P').run oracle
-      ⟨g, 0, f, [], s.mem.bytes, s.world, 0⟩ n = some s₁ := by rw [hbase]; exact hrun
-  obtain ⟨e, t, hrt, hcost, hall, hend', hfoot⟩ := Millipede.X64.call_ext_foot (costModel := Millipede.X64.costModel)
-    ha hk (.of_select hA) hwf (Millipede.X64.select_code hA) hb hg (by rw [hw']; omega) hv hE hfr hrun'
+    rw [hargs j hjl, ← hp.argv j hjl rfl, Millipede.X64.loc, ite_eq_right_iff.2 (by omega),
+      Nat.add_sub_cancel_left, stub_reg (by simp only [linSig] at hjl hp; omega)]
+  have hB : (Lin.needs (Millipede.X64.frameModel.words k c) P'.funs).getD g 0 ≤ 8 * (w + 1) :=
+    Nat.le_of_eq hw'
+  -- the answer from the machine's own placement, which keeps the blocks apart
+  obtain ⟨o', ⟨n, s₁, hrun, hclk, hmem, hwo, hend⟩, rfl⟩ := hans _ _ rfl
+    (Millipede.X64.ext_sep hk hsel hwf (Millipede.X64.select_code hA) hb hg hB hv hE hfr)
+  obtain ⟨e, t, hrt, hcost, hall, hend', hheap⟩ := Millipede.X64.call_ext_out hk hsel hwf
+    (Millipede.X64.select_code hA) hb hg hB hv hE hfr hrun
     (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩) 0
   have hwa := wa_top htop.1 htop.2
   have hrt : msem.run oracle (s, 0) e = some t := hrt
@@ -231,19 +256,20 @@ theorem selectAbi : SelectAbi.Statement := by
     simpa [linSig] using hb'
   · split
     · rename_i hh
+      change o'.world.halted = true at hh
       rw [← hwo] at hh
       simp only [Millipede.X64.ExtEnd, hh, ite_true] at hend'
-      rw [hend', hwo]
+      rw [hend', hwo]; rfl
     · rename_i hh
+      change ¬ o'.world.halted = true at hh
       rw [← hwo] at hh
+      have hh' : s₁.world.halted = false := Bool.eq_false_iff.mpr hh
       simp only [Millipede.X64.ExtEnd, hh, Bool.false_eq_true, ite_false] at hend'
-      obtain ⟨fn', hfg, hfn', hrip, hsp, hwt, hres, hregs, -, D', hD', -, hrel⟩ := hend'
+      obtain ⟨fn', hfg, hfn', hrip, hsp, hwt, hres, hregs, hra, hout⟩ := hend'
       rw [hfg, hg] at hfn'; cases hfn'
       obtain ⟨fn'', -, hfn'', -, hrets⟩ := hend.resolve_left hh
       rw [hfg, hg] at hfn''; cases hfn''
-      rw [hD] at hD'; cases hD'
-      have hfoot' := hfoot (by rw [hwt]; exact Bool.eq_false_iff.mpr hh)
-      refine ⟨?_, ?_, ?_, ?_, ?_, Millipede.X64.run_frame e _ _ hrt, ?_, ?_, by rw [hwt, hwo]⟩
+      refine ⟨?_, ?_, ?_, ?_, ?_, Millipede.X64.run_frame e _ _ hrt, ?_, ?_, by rw [hwt, hwo]; rfl⟩
       · rw [hE.sp, Sel.readWord_wa hE.region (by omega), hrip]
       · rw [hsp, hwa]
       · intro r hr
@@ -251,49 +277,24 @@ theorem selectAbi : SelectAbi.Statement := by
         obtain ⟨y, hy, rfl⟩ := hr
         rw [List.mem_range] at hy
         exact hregs y hy
-      · rw [hrets, List.length_map]; rfl
-      · intro i hi
+      · show o'.rets.length = fn.ret.length
+        rw [hrets, List.length_map]
+      · show ∀ i (h : i < o'.rets.length), _ = o'.rets[i]
+        intro i hi
         have hi' : i < fn.ret.length := by simpa [hrets] using hi
         rw [resReg_eq (by omega)]
         refine (hres i hi').trans ?_
         simp [hrets, List.getElem?_eq_getElem hi']
-      · intro x hx
-        rcases hx with h0 | ⟨r, hr, hin⟩
-        · exact absurd h0 (Nat.not_lt_zero _)
-        · simp only [linSig, List.mem_singleton] at hr
-          subst hr
-          have hx := (hrel _ hin).2.2
-          rw [UInt64.ofNat_toNat, show D + (x - D) = x by grind] at hx
-          rw [hx, ← hmem]
-          simp only [Sel.hshift]
-          congr 1; grind
-      · intro x hno hns
-        refine hfoot' D hD x (fun hin => hno (Or.inr ⟨(D, P'.mem), by simp [linSig], hin⟩)) ?_
-        refine Classical.or_iff_not_imp_left.2 fun hlo => Classical.byContradiction fun hhi => hns ?_
-        simp only [Sig.Scratch, Memory.InRange, linSig, hw]
-        have hsp := (s.regs.gpr .rsp).toNat_lt
-        have hx := x.toNat_lt
-        simp only [UInt64.toNat_sub, UInt64.toNat_ofNat']
-        rw [Nat.mod_eq_of_lt (a := 8 * (w + 1) - 8) (by omega)]
-        omega
+      · rintro x ⟨r, hr, -⟩
+        simp [linSig] at hr
+      · intro x _ hns
+        show t.1.mem.bytes x = s.mem.bytes x
+        by_cases hin : Memory.InRange (UInt64.ofNat ((s.regs.gpr .rsp).toNat - 8 * w)) (8 * (w + 1)) x
+        · exact keep_ret htop.1 htop.2 hin
+            (by simp only [Sig.Scratch, linSig] at hns; rw [hw'] at hns; exact hns) hra
+        · rw [hout x hin]
+          exact hheap hh' x hin
 
-/-- Each function of a program compiled as a whole meets the contract with the meaning of its Lin
-call wherever that call returns from every entry. -/
-theorem SelectAbi.spec {p : Program} {fp : Flat.Prog} {k c : Nat}
-    {P' : Lin.Prog} {mb : Sel.Flags} {A : Asm.Prog Millipede.X64.arch} {C : Sel.Cert}
-    (ha : mb.abi = true) (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
-    (hk : Millipede.X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
-    (hA : Millipede.X64.select k c P' mb = .ok A)
-    (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.costModel P' C = true)
-    {g : Nat} {fn : Lin.Fn} (hg : P'.funs[g]? = some fn) (hmain : g ≠ P'.main)
-    (hr : fn.ret.length ≤ 2) (hC : (C g 0).isSome = true) : ∃ cg : Nat,
-    ∀ (symTab : String → Option UInt64) (D a : UInt64) (q : Nat), symTab Sel.memSym = some D →
-    symTab (Sel.fnSym g) = some a → 0 < q → q ≤ 6 → EntryArgs k P' g q →
-    (linAnswers k D P' g).Total (fun m => A.Loaded symTab m ∧ m.WxorX)
-      (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg)) a →
-    Spec (fun m => A.Loaded symTab m ∧ m.WxorX) (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg))
-      a (linAnswers k D P' g).mean := by
-  obtain ⟨cg, hcg⟩ := selectAbi p fp k c P' mb A C ha hm hl hs hk ⟨L⟩ hA hb g fn hg hmain hr hC
-  exact ⟨cg, fun symTab D a q hD ha' hq hq' he ht => (hcg symTab D a q hD ha' hq hq' he).spec rfl ht⟩
+end Entry
 
 end Millipede.Comp.X64

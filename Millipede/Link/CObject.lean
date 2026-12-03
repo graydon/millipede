@@ -13,8 +13,7 @@ links with the C code into an executable. Millipede does not model the executabl
 linker writes, so what the system linker and the loader do is an assumption, `SysLink`, stated
 over the selected program `A` whose assembly the object file holds: every memory of the running
 process holds `A`'s code and data at the addresses that the symbol assignment gives them, with no
-page both writable and executable, the data region's symbol is at the address the C functions'
-contracts name, and the process starts at the object's entry symbol with a fresh stack of the
+page both writable and executable, and the process starts at the object's entry symbol with a fresh stack of the
 object's stack size. Together with C-ABI conformance of the C code, `CAbi`, this gives the
 soundness of the program that the object file carries.
 
@@ -37,10 +36,8 @@ not model the executable that the system linker writes. The symbol assignment `s
 system linker placed each of `A`'s symbols and each C function, and `Ctx` holds of every memory the
 process can reach. -/
 structure SysLink (A : Asm.Prog Millipede.X64.arch) (entry : String) (stack : Nat)
-    (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64)
+    (symTab : String → Option UInt64) (Ctx : Memory → Prop)
     (s₀ : MState Millipede.X64.Regs) : Prop where
-  /-- the data region's symbol, when the linker places it, is at `D` -/
-  region : ∀ a, symTab Sel.memSym = some a → a = D
   /-- the stores of the process keep the memories `Ctx` describes -/
   stable : Stable Ctx
   /-- every memory of `Ctx` holds `A`'s code and data, relocated to the addresses of `symTab`, and
@@ -55,7 +52,8 @@ structure SysLink (A : Asm.Prog Millipede.X64.arch) (entry : String) (stack : Na
 declare a cost and a stack holds the assembly of a selected program `A`, which runs as `p`. There
 are a Lin program `P'` and `A` such that the file's bytes are the ELF form of `A`'s assembly, and
 every process that the system linker and the loader start from the file as `SysLink` says, with C
-code that conforms to the C ABI as `CAbi` states for the C functions `cFns p.cExts P'`, runs as `p`,
+code that conforms to the C ABI as `CAbi` states for the C functions `cFns p.cExts P'` and lies
+outside `A`'s code, runs as `p`,
 as `CSoundFrom` states. The proof is `objLinkC_sound`, because `objectC` writes the object of
 `objLinkC` with its entry symbol and stack size. -/
 theorem objectC_sound {p : Program} {o : Compile.Options} {obj : Compile.SysObject}
@@ -63,10 +61,9 @@ theorem objectC_sound {p : Program} {o : Compile.Options} {obj : Compile.SysObje
     ∃ (P' : Lin.Prog) (A : Asm.Prog Millipede.X64.arch) (asmObj : Obj),
       (Compile.x64BackendC o p.cExts).assemble A = .ok asmObj ∧
       ElfRel.writeByteArray ElfRel.x64 asmObj = .ok obj.bytes ∧
-      ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64)
-        (s₀ : MState Millipede.X64.Regs),
-        SysLink A obj.entry obj.stack symTab Ctx D s₀ →
-        CAbi symTab Ctx D P'.mem (cFns p.cExts P') → CSoundFrom p P' s₀ := by
+      ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (s₀ : MState Millipede.X64.Regs),
+        SysLink A obj.entry obj.stack symTab Ctx s₀ →
+        CAbi symTab Ctx (CodeAt A symTab) (cFns p.cExts P') → CSoundFrom p P' s₀ := by
   -- `objectC` is `objLinkC` followed by the ELF writer, which keeps the entry and the stack size
   unfold Compile.objectC Compile.SysObject.ofLink at h
   cases hr : Compile.objLinkC p o with
@@ -79,8 +76,8 @@ theorem objectC_sound {p : Program} {o : Compile.Options} {obj : Compile.SysObje
   simp only [hw, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
   subst h
   obtain ⟨P', A, hA, -, hs'⟩ := objLinkC_sound hr hs hd
-  exact ⟨P', A, r.1, hA, hw, fun symTab Ctx D s₀ L habi =>
-    hs' symTab Ctx D L.region L.stable L.loaded habi s₀ L.init L.start⟩
+  exact ⟨P', A, r.1, hA, hw, fun symTab Ctx s₀ L habi =>
+    hs' symTab Ctx L.stable L.loaded habi s₀ L.init L.start⟩
 
 end Millipede.Comp.X64
 

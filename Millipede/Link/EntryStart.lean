@@ -9,15 +9,17 @@ public import Millipede.Object.ModuleCost
 /-!
 # The start of the entry module
 
-The module that holds the entry function is loaded with its imports and a data region, and the
-loader starts it at the entry function's symbol. This module shows that the loader's start is an
-`EStart` state of the module's view, so that `orun_main` runs the module's selected code along the
-open run of the entry function. The view's selected program is loaded wherever the module's code
-is, under the view's symbol assignment with the data region at the region's own symbol, because
-the module's code names the data region by that symbol. The entry function comes last in the
-view, contains no `ret` and is called by no function, so the stack is aligned at every call as
-the standard convention requires. Every import that a state of the open run calls owns bytes of
-the program's data region only, which is the region the imports' contracts name.
+The module that holds the entry function is loaded with its imports, and the loader starts it at
+the entry function's symbol. This module shows that the loader's start is an `EStart` state of the
+module's view, so that `orun_main` runs the module's selected code along the open run of the entry
+function (`EntryCtx.run`). The view's selected program is loaded wherever the module's code is. The
+entry function comes last in the view, contains no `ret` and is called by no function, so the stack
+is aligned at every call as the standard convention requires. Every import owns no bytes, so each
+state of the open run satisfies `OInv` when the run calls each import on its precondition
+(`Part.entryInv`), and the run keeps its blocks apart while those calls meet their preconditions
+(`EntryCtx.apart`), because the machine's own run places the blocks in its stack. The loader's start places the module's own functions at distinct addresses when
+its exported names are distinct (`Start.ownDistinct`), because an import's stub has no code and the
+symbol of each own function is the name of its export.
 -/
 
 namespace Millipede.Comp.X64
@@ -27,7 +29,7 @@ open Millipede.Mod
 /-- The view's entry function is the module's last function, after the imports and the
 functions of its table. -/
 theorem Part.view_main {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passes)
-    (ht : T.s.top.isSome = true) (mm : Nat) : (T.viewM mm).main = T.base + T.s.fns.length := by
+    (ht : T.s.top.isSome = true) : (viewP T.out T.passes).main = T.base + T.s.fns.length := by
   have h2 := (PassFacts.of M.passes).lengths.2.2.1
   obtain ⟨tp, htp⟩ := Option.isSome_iff_exists.1 ht
   show T.out.imports.length + T.passes.p.length - 1 = _
@@ -44,135 +46,129 @@ theorem Part.top_fn {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passes)
 /-- The entry function at the bottom of the stack does not return, as `BotParity` requires of
 `main`. -/
 theorem Part.mainParity {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passes)
-    (ht : T.s.top.isSome = true) (mm : Nat) : Millipede.X64.BotParity (T.viewM mm) .main := by
-  show Millipede.X64.returns (Sel.calleeFn (T.viewM mm) (T.viewM mm).main) = false
+    (ht : T.s.top.isSome = true) : Millipede.X64.BotParity (viewP T.out T.passes) .main := by
+  show Millipede.X64.returns (Sel.calleeFn (viewP T.out T.passes) (viewP T.out T.passes).main) = false
   obtain ⟨fn, hfn⟩ := Part.top_fn M ht
   unfold Sel.calleeFn
-  rw [Part.view_main M ht, show (T.viewM mm).funs[T.base + T.s.fns.length]? = some fn from
+  rw [Part.view_main M ht, show (viewP T.out T.passes).funs[T.base + T.s.fns.length]? = some fn from
     (viewP_own T.out T.passes _).trans hfn]
   have := M.top_noRet ht hfn
   simpa [Millipede.X64.returns, NoRet] using this
 
-/-- The view's symbol assignment with the data region at the address that `symTab` gives the
-region's symbol is `symTab` after the names of the module's objects. -/
-theorem Part.symAt_self (P : Part) {symTab : String → Option UInt64} {D : UInt64}
-    (hD : symTab Sel.memSym = some D) : P.symAt symTab D = fun s => symTab (fwdOf P.s P.out s) := by
-  funext s
-  by_cases hs : s = Sel.memSym
-  · subst hs; simp [Part.symAt, hD]
-  · simp [Part.symAt, hs]
-
-/-- The selected program of a compiled module's view is loaded wherever the module's code is,
-when the data region's symbol keeps its address. An import's stub has no code, so it is loaded
-wherever its symbol is. -/
-theorem Part.selProg_loaded_self {P : Part} {symTab : String → Option UInt64} {D : UInt64}
-    {mem : Memory} (hl : P.asm.Loaded symTab mem) (hD : symTab Sel.memSym = some D)
-    (mm : Nat) : (P.selProg mm).Loaded (P.symAt symTab D) mem := by
-  have hl' := loaded_ren x64_renLaws (show (renP X64.SI.ren (fwdOf P.s P.out)
-    { funs := P.sel.map (·.1), data := P.sel.flatMap (·.2), main := 0, bss := [] }).Loaded symTab mem
-    from hl)
-  rw [Part.symAt_self P hD]
-  refine ⟨fun f hf => ?_, fun d hd => hl'.2 d hd⟩
-  simp only [Part.selProg, List.mem_append, List.mem_map, List.mem_range] at hf
-  rcases hf with ⟨g, hg, rfl⟩ | ⟨r, hr, rfl⟩
-  · intro a _
-    refine ⟨[], ?_, trivial⟩
-    have hb : (P.stubFn mm g).blocks = [] := rfl
-    simp only [Asm.Fn.bytes, Asm.Fn.resolve, Asm.Fn.code, P.stubFn_entry, hb, List.flatten_nil,
-      List.append_nil, Asm.resolveAt]
-    rfl
-  · exact hl'.1 r.1 (List.mem_map_of_mem hr)
-
 /-- The facts of the loader's start of the entry module `T` that `entryStart` reads (proof-only):
 `T` is compiled and holds the entry function, its imports stand for its signatures and meet
-their contracts, its code is loaded in every memory of the context, the symbol assignment places
-the data region of `M` bytes, which the imports' contracts name, at `D`, and the machine state `s₀`
-is the loader's start with a stack of `sz` bytes, which holds the open bound of the entry
-function. -/
-structure EntryCtx (T : Part) (imps : List Export) (D : UInt64) (M : Nat)
+their contracts, its code is loaded in every memory of the context, and the machine state `s₀` is
+the loader's start with a stack of `sz` bytes, which holds the open bound of the entry function.
+The link places the module as `Part.Placed` says. -/
+structure EntryCtx (T : Part) (imps : List Export)
     (symTab : String → Option UInt64) (Ctx : Memory → Prop) (entry : String) (sz : Nat)
     (s₀ : MState Millipede.X64.Regs) : Prop where
   compiled : T.Compiled
   top : T.s.top.isSome = true
   len : imps.length = T.base
-  shape : ∀ g e, imps[g]? = some e → ImpShape D M T.k (Compile.x64C T.o) T.out g e
-  /-- the data region's symbol, when placed, is at `D` -/
-  region : ∀ a, symTab Sel.memSym = some a → a = D
+  shape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e
   stable : Stable Ctx
-  loaded : ∀ m, Ctx m → (entryModule T imps M).asm.Loaded symTab m ∧ m.WxorX
+  loaded : ∀ m, Ctx m → (entryModule T imps).asm.Loaded symTab m ∧ m.WxorX
   holds : ∀ e ∈ imps, Holds symTab Ctx e
   ctx : Ctx s₀.mem
-  start : Start (entryModule T imps M) symTab entry sz s₀
+  start : Start (entryModule T imps) symTab entry sz s₀
   name : T.name T.s.fns.length = entry
   /-- the stack holds the entry function's open bound; the link's stack bound covers it -/
-  room : openBound T.k (Compile.x64C T.o) (T.viewM M) imps (T.viewM M).main ≤ sz
-  /-- every call of an import that the view's open run from its initial state makes meets the
-  import's precondition -/
-  calls : ∀ oracle, CallsMeet Millipede.X64.costModel D (T.viewM M) (imps.map (Export.imp T.k)) oracle (T.viewM M).init
+  room : openBound T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main ≤ sz
+  /-- every call of an import that the view's open run makes, from an initial state whose root
+  block holds the entry function's data and whose run keeps its blocks apart while its calls meet
+  their preconditions, meets the import's precondition -/
+  calls : ∀ oracle (st : Millipede.Start), st.root.size = (viewP T.out T.passes).mainData →
+    OApartWhile Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
+      ((viewP T.out T.passes).init st) →
+    CallsMeet Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
+      ((viewP T.out T.passes).init st)
+  /-- the link places the module's own functions at distinct addresses, defines each import's
+  symbol and runs no import through the module's code -/
+  placed : T.Placed imps symTab Ctx
+
+/-- Every function of a compiled module's view that has no code has no data: an import's stub has
+neither, and each own function has code. -/
+theorem Part.stubData {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passes) (g' : Nat)
+    (gf : Lin.Fn) (hgf : (viewP T.out T.passes).funs[g']? = some gf) (hcode : gf.code = []) :
+    gf.data = 0 := by
+  rcases Nat.lt_or_ge g' T.base with hg' | hg'
+  · -- an import's stub has no data
+    obtain ⟨sg, hsg⟩ : ∃ sg, T.out.imports[g']? = some sg :=
+      ⟨_, List.getElem?_eq_getElem (show g' < T.out.imports.length from hg')⟩
+    rw [T.view_stub hg' hsg] at hgf; cases hgf; rfl
+  · -- an own function has code
+    obtain ⟨j', rfl⟩ := Nat.exists_eq_add_of_le hg'
+    have : T.passes.p[j']? = some gf := by rw [← viewP_own]; exact hgf
+    exact absurd hcode ((PassFacts.of M.passes).code_p this)
+
+/-- The loader's start of the entry module places the module's own functions at distinct
+addresses, as `Part.Placed` asks, when the module's exported names are distinct. -/
+theorem Start.ownDistinct {T : Part} {imps : List Export} {symTab : String → Option UInt64}
+    {entry : String} {sz : Nat} {s₀ : MState Millipede.X64.Regs} (C : T.Compiled)
+    (hnd : (T.out.exports.map (·.name)).Nodup) (S : Start (entryModule T imps) symTab entry sz s₀) :
+    Sel.OwnDistinct (viewP T.out T.passes) T.selProg (T.symAt symTab) :=
+  Part.ownDistinct C hnd S.distinct
 
 open Millipede.X64 in
-/-- The loader's start of the entry module is an `EStart` state of the module's view with the data
-region at its symbol's address `D`, the stack region of the start, the module's live sets and
-budget certificate, and the imports as the view's first functions. The region lies below the
-stack region, and the certificate's potential at the entry function's entry pays for the entry
+/-- The loader's start of the entry module is an `EStart` state of the module's view with the stack
+region of the start, the module's live sets and budget certificate, and the imports as the view's
+first functions. The certificate's potential at the entry function's entry pays for the entry
 sequence. -/
-theorem EntryCtx.estart {T : Part} {imps : List Export} {D : UInt64} {M : Nat}
+theorem EntryCtx.estart {T : Part} {imps : List Export}
     {symTab : String → Option UInt64} {Ctx : Memory → Prop} {entry : String} {sz : Nat}
-    {s₀ : MState Regs} (E : EntryCtx T imps D M symTab Ctx entry sz s₀) :
-    ∃ D lo N, symTab Sel.memSym = some D ∧ D.toNat + M ≤ lo ∧ Sel.Region s₀.mem lo N ∧
-      EStart T.k (Compile.x64C T.o) T.o.selX64 (T.viewM M) (T.selProg M) (T.symAt symTab D) lo N
+    {s₀ : MState Regs} (E : EntryCtx T imps symTab Ctx entry sz s₀) :
+    ∃ lo N, Sel.Region s₀.mem lo N ∧
+      EStart T.k (Compile.x64C T.o) T.o.sel (viewP T.out T.passes) T.selProg (T.symAt symTab) lo N
         (.fixed T.passes.lv) Ctx imps costModel T.passes.pot.get s₀ ∧
-      ∃ v, T.passes.pot.get (T.viewM M).main 0 = some v ∧
-        ((counts T.k (Compile.x64C T.o) T.o.selX64 (some T.passes.lv)).entry (T.viewM M) : Int) + v ≤ 0 := by
+      ∃ v, T.passes.pot.get (viewP T.out T.passes).main 0 = some v ∧
+        ((counts T.k (Compile.x64C T.o) T.o.sel (some T.passes.lv)).entry (viewP T.out T.passes) : Int) + v ≤ 0 := by
   have C := E.compiled
   have MR := C.run
-  obtain ⟨hw, ⟨a, ha, hr⟩, ⟨lo, N, hR, hz, htop, hN, hbelow⟩, hbss⟩ := E.start
-  obtain ⟨D', hD', -⟩ := hbss (Sel.memSym, M) (List.mem_singleton_self _)
-  have hD : symTab Sel.memSym = some D := by rw [hD', E.region D' hD']
-  have hDlo : D.toNat + M ≤ lo := hbelow _ (List.mem_singleton_self _) D hD
+  obtain ⟨hw, ⟨a, ha, hr⟩, ⟨lo, N, hR, hz, htop, hN, -⟩, -, -⟩ := E.start
   have hne : T.passes.p ≠ [] := by
     obtain ⟨fn, hfn⟩ := Part.top_fn MR E.top
     rintro h; simp [h] at hfn
   have hsgOf : ∀ (g : Nat) (sg : Mod.Sig), T.out.imports[g]? = some sg →
-      ∃ e, imps[g]? = some e ∧ ImpShape D M T.k (Compile.x64C T.o) T.out g e := fun g sg hsg => by
+      ∃ e, imps[g]? = some e ∧ ImpShape T.k (Compile.x64C T.o) T.out g e := fun g sg hsg => by
     have hg : g < imps.length := by rw [E.len]; exact (List.getElem?_eq_some_iff.1 hsg).1
     exact ⟨_, List.getElem?_eq_getElem hg, E.shape _ _ (List.getElem?_eq_getElem hg)⟩
-  have hsel := Part.selectedWith MR C.sel hne C.abi
+  have hsel := Part.selectedWith MR C.sel hne
     (fun g sg hsg => by obtain ⟨e, -, hsh⟩ := hsgOf g sg hsg; exact hsh.fit sg hsg)
-    (fun g sg hsg => by obtain ⟨e, -, hsh⟩ := hsgOf g sg hsg; exact hsh.entryLive sg hsg) M
-  have hlv : (RegAlloc.LiveFn.fixed T.passes.lv).live (T.viewM M) = some T.passes.lv := by
-    simp only [RegAlloc.LiveFn.fixed, MR.viewCheck hne M, ite_true]
-  have hmain := Part.view_main MR E.top M
+    (fun g sg hsg => by obtain ⟨e, -, hsh⟩ := hsgOf g sg hsg; exact hsh.entryLive sg hsg)
+  have hlv : (RegAlloc.LiveFn.fixed T.passes.lv).live (viewP T.out T.passes) = some T.passes.lv := by
+    simp only [RegAlloc.LiveFn.fixed, MR.viewCheck hne, ite_true]
+  have hmain := Part.view_main MR E.top
   have hneed := T.needs_le_open (I := imps.map (Export.imp T.k)) (by simp [E.len])
     (fun g sg im hsg him => by
       obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp T.k = im := by
         simpa [List.getElem?_map] using him
-      exact (E.shape g e he).stack_imp hsg) (T.viewM M).main
+      exact (E.shape g e he).stack_imp hsg) (viewP T.out T.passes).main
   have hroom := E.room
-  have hsN : (T.viewM M).stackBytes (frameModel.words T.k (Compile.x64C T.o)) ≤ 8 * N := by
-    exact Nat.le_trans hneed (Nat.le_trans hroom hN)
+  have hsN : (viewP T.out T.passes).stackBytes (frameModel.words T.k (Compile.x64C T.o)) ≤ 8 * N :=
+    Nat.le_trans hneed (Nat.le_trans hroom hN)
   have hld := E.loaded _ E.ctx
-  have hselL : ∀ m, Ctx m → (T.selProg M).Loaded (T.symAt symTab D) m := fun m hm =>
-    Part.selProg_loaded_self (show T.asm.Loaded symTab m from ⟨(E.loaded m hm).1.1, (E.loaded m hm).1.2⟩)
-      hD M
-  have hσD : T.symAt symTab D Sel.memSym = some D := by simp [Part.symAt]
   obtain ⟨v, hv, hev⟩ := (emit_budget MR.emit).2 E.top
   have hfit : (lo + 8 * N) % 16 = 0 := by
     have h1 : (Sel.wa lo N).toNat = lo + 8 * N := by
       have := hR.top; simp only [Sel.wa, UInt64.toNat_ofNat']; omega
     rw [htop] at h1
     rw [← h1]; rfl
-  have H : OpenHyp T.k (Compile.x64C T.o) T.o.selX64 (T.viewM M) (T.selProg M) (T.symAt symTab D) lo N
-      (.fixed T.passes.lv) Ctx imps costModel T.passes.pot.get .main :=
-    { abi := C.abi
-      kc := Part.kc C.sel hne
+  -- the open run's hypotheses
+  have H : OpenHyp T.k (Compile.x64C T.o) T.o.sel (viewP T.out T.passes) T.selProg (T.symAt symTab) lo N
+      (.fixed T.passes.lv) Ctx imps costModel T.passes.pot.get .main (fun _ => false) :=
+    { kc := Part.kc C.sel hne
       sel := hsel
-      wf := Part.viewWf MR hne _
-      budget := by rw [hlv]; exact Part.budget MR _
+      wf := Part.viewWf MR hne
+      budget := by rw [hlv]; exact Part.budget MR
       stable := E.stable
       imps := fun g e he => by
         have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
-        exact Part.impOk (D := D) MR hne hg' (E.shape g e he) (E.holds e (List.mem_of_getElem? he))
+        exact Part.impOk MR hne hg' (E.shape g e he) (E.holds e (List.mem_of_getElem? he))
+      quiet := fun g e he => by
+        have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
+        rw [T.symAt_fnSym, Part.fwd_imp hg' (E.shape g e he)]
+        exact E.placed.quiet e (List.mem_of_getElem? he)
       cert := fun g e v he hv => by
         obtain ⟨sg', hsg', -, hrets⟩ := (E.shape g e he).sig
         have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
@@ -182,118 +178,151 @@ theorem EntryCtx.estart {T : Part} {imps : List Export} {D : UInt64} {M : Nat}
       room := Nat.le_trans hroom hN
       need := hneed
       top := hfit
-      callees := Part.calleesReturn MR _
-      bot := Part.mainParity MR E.top M
-      own := by show imps.length ≤ (T.viewM M).main; rw [hmain, E.len]; exact Nat.le_add_right _ _
+      callees := Part.calleesReturn MR
+      bot := Part.mainParity MR E.top
+      own := by show imps.length ≤ (viewP T.out T.passes).main; rw [hmain, E.len]; exact Nat.le_add_right _ _
       code := fun g' hg' gf hgf => by
         rw [E.len] at hg'
         obtain ⟨j', rfl⟩ := Nat.exists_eq_add_of_le hg'
         have : T.passes.p[j']? = some gf := by
           rw [← viewP_own]; exact hgf
-        exact (PassFacts.of MR.passes).code_p this }
+        exact (PassFacts.of MR.passes).code_p this
+      size := Sel.select_codeSized hsel.sel
+      stubData := Part.stubData MR }
   obtain ⟨-, -, -, hfs, -⟩ := Sel.select_spec hsel.sel
   obtain ⟨fn0, hfn0⟩ := Part.top_fn MR E.top
-  have hfm : (T.viewM M).funs[(T.viewM M).main]? = some fn0 := by
+  have hfm : (viewP T.out T.passes).funs[(viewP T.out T.passes).main]? = some fn0 := by
     rw [hmain]; exact (viewP_own T.out T.passes _).trans hfn0
   obtain ⟨f, hf, hsf⟩ := hfs _ _ hfm
-  have hI : Init T.k (Compile.x64C T.o) (T.viewM M) (T.selProg M) (T.symAt symTab D) lo N s₀ :=
-    { world := hw, wx := hld.2, loaded := hselL _ E.ctx, region := hR
+  have hI : Init T.k (Compile.x64C T.o) (viewP T.out T.passes) T.selProg (T.symAt symTab) lo N s₀ :=
+    { world := hw, wx := hld.2
+      loaded := Part.selProg_loaded (show T.asm.Loaded symTab s₀.mem from ⟨hld.1.1, hld.1.2⟩)
+      region := hR
       entry := ⟨f, hf, by
         rw [hsf.name, Part.symAt_fnSym, hmain]
         show symTab (T.name T.s.fns.length) = _
         rw [E.name, ha, hr]; rfl⟩
       sp := by rw [hr, ← htop]; rfl
-      zero := fun fn hfn x hx => by
-        have h1 := Lin.frameBytes_le (frameModel.words T.k (Compile.x64C T.o)) (T.viewM M) (T.viewM M).main
+      zero := fun fn hfn x hx hxa => by
+        -- the frame of `main` holds its slot words and fits in the stack region
+        rcases abiW_cases T.k (Compile.x64C T.o) fn with ⟨h0, -⟩ | ⟨hlo, hhi⟩
+        · omega
+        have h1 := Lin.frameBytes_le (frameModel.words T.k (Compile.x64C T.o)) (viewP T.out T.passes)
+          (viewP T.out T.passes).main
         rw [frameBytes_eq hfn] at h1
-        have h2 : (T.viewM M).stackBytes (frameModel.words T.k (Compile.x64C T.o)) =
-            (Lin.needs (frameModel.words T.k (Compile.x64C T.o)) (T.viewM M).funs).getD (T.viewM M).main 0 := rfl
+        have h2 : (viewP T.out T.passes).stackBytes (frameModel.words T.k (Compile.x64C T.o)) =
+            (Lin.needs (frameModel.words T.k (Compile.x64C T.o)) (viewP T.out T.passes).funs).getD
+              (viewP T.out T.passes).main 0 := rfl
+        have hroom : abiW T.k (Compile.x64C T.o) fn ≤ N := by omega
         rw [load_wa hR (by omega), hz _ (by omega)]
       bound := hsN
-      bss := fun b hb => by
-        rw [show (T.selProg M).bss = [(Sel.memSym, M)] from rfl, List.mem_singleton] at hb
-        subst hb
-        obtain ⟨a', ha', hz'⟩ := hbss _ (List.mem_singleton_self _)
-        exact ⟨a', by rw [hσD, ← hD, ha'], hz'⟩
-      below := fun b hb D' hD' => by
-        rw [show (T.selProg M).bss = [(Sel.memSym, M)] from rfl, List.mem_singleton] at hb
-        subst hb
-        rw [hσD] at hD'; cases hD'
-        exact hDlo
-      regs0 := fun r hr' => by rw [hr]; simp [linux, hr'] }
-  exact ⟨D, lo, N, hD, hDlo, hR, ⟨H, hI, E.ctx, by
-    show (T.passes.pot.get (T.viewM M).main 0).isSome = true
-    rw [show (T.viewM M).main = (view T.base (stubAt (T.out.imports.toArray[·]?) (·.frame)) T.passes.p).main
-      from rfl, hv]; rfl⟩, v, hv, hev⟩
+      regs0 := fun r hr' => by rw [hr]; simp [linux, hr']
+      distinct := E.placed.distinct }
+  exact ⟨lo, N, hR, ⟨H, hI, E.ctx, by
+    show (T.passes.pot.get (viewP T.out T.passes).main 0).isSome = true
+    rw [hv]; rfl⟩, v, hv, hev⟩
 
 /-- The open run of the entry function from the view's initial state is its open run from the
-entry with a zero frame, a zero heap and the initial world. -/
+entry with a zero frame, the start's heap and the initial world. -/
 theorem Part.view_init {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passes)
-    (ht : T.s.top.isSome = true) (mm : Nat) :
-    (T.viewM mm).init = linEntry (T.base + T.s.fns.length) Flat.Frame.zero (fun _ => 0) World.init := by
+    (ht : T.s.top.isSome = true) (st : Millipede.Start) :
+    (viewP T.out T.passes).init st =
+      linEntry (T.base + T.s.fns.length) Flat.Frame.zero st.heap World.init (Blocks.start st) := by
   rw [Lin.Prog.init, Part.view_main M ht]; rfl
 
-/-- Every state of the open run of the entry module's view from its initial state satisfies
-`OInv`, with the data region of `M` bytes at `D` that the imports' contracts name, when every call
-of an import that the run makes meets the import's precondition. The open stack stays within the
-entry function's open bound because the module's functions call only functions before them, and
-each import owns bytes of the data region only. -/
-theorem Part.entryInv {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
-    {imps : List Export} (hI : imps.length = T.base) {D : UInt64} {M : Nat}
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape D M T.k (Compile.x64C T.o) T.out g e)
-    {oracle : Oracle}
-    (hcalls : CallsMeet Millipede.X64.costModel D (T.viewM M) (imps.map (Export.imp T.k)) oracle (T.viewM M).init) :
-    ∀ n x, (osem Millipede.X64.costModel D (T.viewM M) (imps.map (Export.imp T.k))).run oracle
-      (T.viewM M).init n = some x →
-      OInv T.k (Compile.x64C T.o) (T.viewM M) imps (T.viewM M).main D oracle x := by
+/-- Every state of the open run of the entry module's view from an initial state has an open stack
+within the entry function's open bound, because the module's functions call only functions before
+them, and its live blocks own no bytes of an import, because each import owns none. -/
+theorem Part.entryDepth {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
+    {imps : List Export} (hI : imps.length = T.base)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
+    {oracle : Oracle} {st : Millipede.Start} :
+    ∀ n x, (osem Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))).run oracle
+      ((viewP T.out T.passes).init st) n = some x →
+      odepth (Millipede.X64.frameModel.words T.k (Compile.x64C T.o)) (viewP T.out T.passes)
+          (imps.map (Export.imp T.k)) x ≤
+        openBound T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main ∧
+      OwnedLive T.k (viewP T.out T.passes) imps x := by
   have MR := C.run
-  rw [Part.view_init MR ht M] at hcalls ⊢
-  rw [Part.view_main MR ht M]
-  exact oinv_of (Part.callsDown MR (by simp [hI]) M) (by rw [hI]; exact Nat.le_add_right _ _)
-    (fun n x hx fn g' args d e hf hc he => (hshape g' e he).region _) hcalls
+  rw [Part.view_init MR ht, Part.view_main MR ht]
+  exact fun n x hx => ⟨odepth_le _ _ (Part.callsDown MR (by simp [hI])) oracle (by simp [hI]) _ _ _ _
+    n x hx, fun _ g' _ _ e _ _ he y hy => absurd hy ((hshape g' e he).ownsNone _ y)⟩
+
+/-- Every state of the open run of the entry module's view from an initial state satisfies `OInv`
+when every call of an import that the run makes meets the import's precondition (`Part.entryDepth`
+gives the rest of `OInv`). -/
+theorem Part.entryInv {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
+    {imps : List Export} (hI : imps.length = T.base)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
+    {oracle : Oracle} {st : Millipede.Start}
+    (hcalls : CallsMeet Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))
+      oracle ((viewP T.out T.passes).init st)) :
+    ∀ n x, (osem Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))).run oracle
+      ((viewP T.out T.passes).init st) n = some x →
+      OInv T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main oracle x :=
+  fun n x hx => ⟨(Part.entryDepth C ht hI hshape n x hx).1, (Part.entryDepth C ht hI hshape n x hx).2,
+    fun im args d hw hi => hcalls n x im args d hx hw hi⟩
 
 open Millipede.X64 in
-/-- The entry module from the loader's start runs along the open run of its entry function. With
-the data region at its symbol's address `D`, when the open
-run of the view from its initial state never gets stuck, the machine from the start never gets
-stuck, produces the open run's events, keeps its stack within the entry function's open bound,
-and at each open state is at a related state whose instruction count plus potential is at most the
-open clock plus the entry sequence and the entry's certified potential. -/
-theorem EntryCtx.run {T : Part} {imps : List Export} {D : UInt64} {M : Nat}
+/-- The open run of the entry module's view from Lin's start at the loader's start keeps its blocks
+apart while its calls of imports meet their preconditions (`OApartWhile`), because the machine
+places the blocks. Each state before such a state satisfies `OInv`, so the state is related by
+`ORc` to a machine state and its live blocks lie apart in the stack window (`orc_sep`), and a call
+of an import there pushes a block within the import's stack apart from them (`orc_hook`). -/
+theorem EntryCtx.apart {T : Part} {imps : List Export}
     {symTab : String → Option UInt64} {Ctx : Memory → Prop} {entry : String} {sz : Nat}
-    {s₀ : MState Regs} (E : EntryCtx T imps D M symTab Ctx entry sz s₀) (oracle : Oracle) :
-    ∃ lo N, symTab Sel.memSym = some D ∧ D.toNat + M ≤ lo ∧
-      (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.passes.lv) .main).base (T.symAt symTab D) = D ∧
-      ((mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM M) (T.symAt symTab D) (.fixed T.passes.lv) imps
-        costModel).NeverStuck oracle (T.viewM M).init →
-      let S := mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM M) (T.symAt symTab D) (.fixed T.passes.lv)
-        imps costModel
+    {s₀ : MState Regs} (E : EntryCtx T imps symTab Ctx entry sz s₀) {lo N : Nat}
+    (S : EStart T.k (Compile.x64C T.o) T.o.sel (viewP T.out T.passes) T.selProg (T.symAt symTab) lo N
+      (.fixed T.passes.lv) Ctx imps costModel T.passes.pot.get s₀) (oracle : Oracle) :
+    OApartWhile costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
+      (mainLin T.k (Compile.x64C T.o) T.o.sel (.fixed T.passes.lv) (viewP T.out T.passes) T.selProg
+        (T.symAt symTab) lo N oracle s₀) := by
+  intro n s hrun hpre
+  -- the machine's start is related to Lin's start by `ORc`, within the open bound
+  obtain ⟨m₁, hst, hR, hall⟩ := S.entry oracle
+  have hsp := hall _ (Nat.le_refl _) _ hst
+  have h0 : (mainLin T.k (Compile.x64C T.o) T.o.sel (.fixed T.passes.lv) (viewP T.out T.passes)
+      T.selProg (T.symAt symTab) lo N oracle s₀).world.halted = false := by
+    rfl
+  -- every state before `s` satisfies `OInv`
+  have hinv : ∀ n' x, n' < n → (osem costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))).run
+      oracle (mainLin T.k (Compile.x64C T.o) T.o.sel (.fixed T.passes.lv) (viewP T.out T.passes)
+        T.selProg (T.symAt symTab) lo N oracle s₀) n' = some x →
+      OInv T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main oracle x :=
+    fun n' x hn hx => ⟨(Part.entryDepth E.compiled E.top E.len E.shape n' x hx).1,
+      (Part.entryDepth E.compiled E.top E.len E.shape n' x hx).2,
+      fun im args d hw hi => hpre n' x im args d hn hx hw hi⟩
+  exact ⟨orc_sep S.hyp hR hsp h0 n s hrun hinv, fun hw im args d hi data hd =>
+    (orc_hook S.hyp hR hsp hrun hinv (Part.entryDepth E.compiled E.top E.len E.shape n s hrun).1 hw
+      hi).1 data hd⟩
+
+open Millipede.X64 in
+/-- The entry module from the loader's start runs along the open run of its entry function. When
+the open run of the view from Lin's start never gets stuck, the machine from the loader's start
+never gets stuck, produces the open run's events, keeps its stack within the entry function's open
+bound, and at each open state is at a related state whose instruction count plus potential is at
+most the open clock plus the entry sequence and the entry's certified potential. -/
+theorem EntryCtx.run {T : Part} {imps : List Export}
+    {symTab : String → Option UInt64} {Ctx : Memory → Prop} {entry : String} {sz : Nat}
+    {s₀ : MState Regs} (E : EntryCtx T imps symTab Ctx entry sz s₀) (oracle : Oracle) :
+    ∃ lo N,
+      let s₁ := mainLin T.k (Compile.x64C T.o) T.o.sel (.fixed T.passes.lv) (viewP T.out T.passes)
+        T.selProg (T.symAt symTab) lo N oracle s₀
+      let S := mainSem T.k (viewP T.out T.passes) imps costModel
+      S.NeverStuck oracle s₁ →
       Millipede.X64.M.NeverStuck oracle (s₀, 0) ∧
-      TraceEq (S.traceAt oracle (T.viewM M).init) (Millipede.X64.M.traceAt oracle (s₀, 0)) ∧
+      TraceEq (S.traceAt oracle s₁) (Millipede.X64.M.traceAt oracle (s₀, 0)) ∧
       (∀ n t, Millipede.X64.M.run oracle (s₀, 0) n = some t →
-        OSp T.k (Compile.x64C T.o) (T.viewM M) imps (T.viewM M).main lo N t.1) ∧
-      ∀ d s, S.run oracle (T.viewM M).init d = some s → ∃ e t q,
+        OSp T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main lo N t.1) ∧
+      ∀ d s, S.run oracle s₁ d = some s → ∃ e t q,
         Millipede.X64.M.run oracle (s₀, 0) e = some t ∧
-        ORc T.k (Compile.x64C T.o) T.o.selX64 (T.viewM M) (T.selProg M) (T.symAt symTab D) lo N
-          (.fixed T.passes.lv) Ctx T.passes.pot.get .main s t q ∧
-        (t.2 : Int) + q ≤ (counts T.k (Compile.x64C T.o) T.o.selX64
-          ((RegAlloc.LiveFn.fixed T.passes.lv).live (T.viewM M))).entry (T.viewM M) +
-          Sel.pot (T.viewM M) T.passes.pot.get (T.viewM M).init + s.clock) := by
-  obtain ⟨D', lo, N, hD', hDlo, hR, S, -⟩ := E.estart
-  have hD : symTab Sel.memSym = some D := by rw [hD', E.region D' hD']
-  have hDD : D = D' := (E.region D' hD').symm
-  subst hDD
-  have hσD : T.symAt symTab D Sel.memSym = some D := by simp [Part.symAt]
-  have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.passes.lv) .main).base (T.symAt symTab D) = D := by
-    rw [Sel.Conv.base_of hσD, conv_absData]; rfl
-  refine ⟨lo, N, hD, hDlo, hbase, fun hns => ?_⟩
-  have hinv := Part.entryInv E.compiled E.top E.len E.shape (E.calls oracle)
-  rw [← hbase] at hinv
-  have hinv' : ∀ n x, (mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM M) (T.symAt symTab D)
-      (.fixed T.passes.lv) imps costModel).run oracle (T.viewM M).init n = some x →
-      OInv T.k (Compile.x64C T.o) (T.viewM M) imps (botRoot (T.viewM M) .main)
-        ((oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.passes.lv) .main).base (T.symAt symTab D)) oracle x :=
-    hinv
-  exact orun_main S oracle hinv' hns
+        ORc T.k (Compile.x64C T.o) T.o.sel (viewP T.out T.passes) T.selProg (T.symAt symTab) lo N
+          (.fixed T.passes.lv) Ctx T.passes.pot.get .main oracle s₀ s t q ∧
+        (t.2 : Int) + q ≤ (counts T.k (Compile.x64C T.o) T.o.sel
+          ((RegAlloc.LiveFn.fixed T.passes.lv).live (viewP T.out T.passes))).entry (viewP T.out T.passes) +
+          Sel.pot (viewP T.out T.passes) T.passes.pot.get s₁ + s.clock := by
+  obtain ⟨lo, N, -, S, -⟩ := E.estart
+  exact ⟨lo, N, orun_main S oracle (Part.entryInv E.compiled E.top E.len E.shape
+    (E.calls oracle _ (Sel.calleeFn_main_data _) (E.apart S oracle)))⟩
 
 end Millipede.Comp.X64

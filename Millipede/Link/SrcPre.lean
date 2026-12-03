@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Link.LinkSource
+public import Millipede.Link.ModuleReturns
 public import Millipede.Compile.LowerCalls
 
 @[expose] public section
@@ -11,18 +11,19 @@ public import Millipede.Compile.LowerCalls
 A C caller sees an export of a compiled module as a function of machine words. This module states
 which Core values those words and the bytes of memory denote, and from that the precondition a
 caller can check: every argument denotes a value, the values meet the source function's
-`requires`, the bytes that `&mut` arguments lend are apart from every other argument's, and every
-lent range ends at or below the callee's scratch memory, where the callee's frame starts.
+`requires`, and the bytes that `&mut` arguments lend are apart from every other argument's.
 
 Each parameter has a kind, which says how its value arrives. A word parameter is a scalar of one or
 eight bytes passed in one argument word, which holds the value zero-extended. A reference `&` or
 `&mut` is one argument word holding the address of the value's bytes. A slice is two argument
 words, the address of its first cell and the number of cells it views. A reference or a slice
-denotes a value only when its bytes lie inside the program's data region and its address is aligned
-for the referent's type, so an argument with a wild pointer denotes nothing.
+denotes a value only when its address is aligned for the referent's type, so an argument with a
+misaligned pointer denotes nothing. A compiled module exports only functions whose parameters and
+result are words (`ExportSrc.SlotWords`).
 
 Theorem map:
-- `ParamDenotes.not_wild` and `ArgsDenote.not_wild`: no value is denoted through a wild pointer.
+- `ParamDenotes.not_wild` and `ArgsDenote.not_wild`: no value is denoted through a misaligned
+  pointer.
 - `decode?_eq_some`, `decode?_isSome`: the noncomputable decode returns a denoted environment, and
   it returns one exactly when one exists.
 - `ParamDenotes.slotRel`: a word parameter's denoted value is the one the lowering's frame relation
@@ -32,7 +33,6 @@ Theorem map:
   that holds the address meets `PtrOk`.
 - `sliceDenotes_iff_varRel` and `ParamDenotes.slice_varRel`: the same for a slice, read at its
   extent.
-- `SrcPre.scratch_disj`: every lent range is apart from the callee's scratch memory.
 - `SrcPre.safePre`: under `ReqSafe`, the source precondition gives the safety precondition
   `SafePre`, which is all that a caller's Core call promises about its callee.
 - `ExportSrc.SlotWords.refRanges_nil`: an export whose parameters are all words lends no range.
@@ -79,22 +79,16 @@ def ParamKind.range (t : Ty) : ParamKind → List UInt64 → Option (Nat × Nat)
   | .slice _, [a, n] => some (a.toNat, sliceBytes t n.toNat)
   | _, _ => none
 
-/-- The `n` bytes at address `a` lie inside the data region of `M` bytes at `D`. -/
-def RangeIn (D : UInt64) (M : Nat) (a n : Nat) : Prop := D.toNat ≤ a ∧ a + n ≤ D.toNat + M
-
-instance (D : UInt64) (M a n : Nat) : Decidable (RangeIn D M a n) :=
-  inferInstanceAs (Decidable (_ ∧ _))
-
 /-- An address is aligned for type `t` when it is a multiple of the type's alignment. -/
 def Aligned (t : Ty) (a : Nat) : Prop := a % max t.align 1 = 0
 
 instance (t : Ty) (a : Nat) : Decidable (Aligned t a) := inferInstanceAs (Decidable (_ = _))
 
-/-- A parameter is wild when the range it lends leaves the data region or its address is
-misaligned for its type. A word parameter is never wild. -/
-def ParamKind.Wild (D : UInt64) (M : Nat) (t : Ty) (k : ParamKind) (ws : List UInt64) : Prop :=
+/-- A parameter is wild when the address of the range it lends is misaligned for its type. A word
+parameter is never wild. -/
+def ParamKind.Wild (t : Ty) (k : ParamKind) (ws : List UInt64) : Prop :=
   match k.range t ws with
-  | some (a, n) => ¬ (RangeIn D M a n ∧ Aligned t a)
+  | some (a, _) => ¬ Aligned t a
   | none => False
 
 /-- The value `v` of type `t` is represented by the `t.size` bytes of memory `h` at address `A`. -/
@@ -108,34 +102,32 @@ def SliceDenotes (h : Heap) (t : Ty) (A len : Nat) (v : t.carrier) : Prop :=
     ∃ B, Data.reprBytes v B ∧ rd h A (sliceBytes t len) = B.take (sliceBytes t len)
 
 /-- The Core value `v` of type `t` that a parameter of kind `k` denotes from its argument words `ws`
-and memory `h`, in a program whose data region is the `M` bytes at `D`. A word parameter denotes
-the value its word represents, as `WordRel` reads it. A reference or slice denotes the value its
-bytes represent, when its range lies in the region and its address is aligned. -/
-def ParamDenotes (D : UInt64) (M : Nat) (h : Heap) (t : Ty) :
+and memory `h`. A word parameter denotes the value its word represents, as `WordRel` reads it. A
+reference or slice denotes the value its bytes represent, when its address is aligned. -/
+def ParamDenotes (h : Heap) (t : Ty) :
     ParamKind → List UInt64 → t.carrier → Prop
   | .word, [w], v => t.wordTy = true ∧ WordRel t v w
-  | .ref _, [a], v => RangeIn D M a.toNat t.size ∧ Aligned t a.toNat ∧ RefDenotes h t a.toNat v
-  | .slice _, [a, n], v => RangeIn D M a.toNat (sliceBytes t n.toNat) ∧ Aligned t a.toNat ∧
-      SliceDenotes h t a.toNat n.toNat v
+  | .ref _, [a], v => Aligned t a.toNat ∧ RefDenotes h t a.toNat v
+  | .slice _, [a, n], v => Aligned t a.toNat ∧ SliceDenotes h t a.toNat n.toNat v
   | _, _, _ => False
 
 /-- No value is denoted through a wild parameter. -/
-theorem ParamDenotes.not_wild {D : UInt64} {M : Nat} {h : Heap} {t : Ty} {k : ParamKind}
-    {ws : List UInt64} {v : t.carrier} (hd : ParamDenotes D M h t k ws v) : ¬ k.Wild D M t ws := by
+theorem ParamDenotes.not_wild {h : Heap} {t : Ty} {k : ParamKind}
+    {ws : List UInt64} {v : t.carrier} (hd : ParamDenotes h t k ws v) : ¬ k.Wild t ws := by
   unfold ParamKind.Wild
   match k, ws, hd with
-  | .ref _, [_], hd => simpa [ParamKind.range] using ⟨hd.1, hd.2.1⟩
-  | .slice _, [_, _], hd => simpa [ParamKind.range] using ⟨hd.1, hd.2.1⟩
+  | .ref _, [_], hd => simpa [ParamKind.range] using hd.1
+  | .slice _, [_, _], hd => simpa [ParamKind.range] using hd.1
   | .word, [_], _ => simp [ParamKind.range]
 
 /-- The environment `env` of parameters `ps` with kinds `ks` that the argument words `ws` and memory
 `h` denote: each parameter in turn takes its kind's number of words from the front of `ws`, and
 they use up `ws`. -/
-def ArgsDenote (D : UInt64) (M : Nat) (h : Heap) :
+def ArgsDenote (h : Heap) :
     {ps : List Ty} → Env ps → List ParamKind → List UInt64 → Prop
   | _, .nil, [], ws => ws = []
   | _, .cons (t := t) v env, k :: ks, ws =>
-      ParamDenotes D M h t k (ws.take k.words) v ∧ ArgsDenote D M h env ks (ws.drop k.words)
+      ParamDenotes h t k (ws.take k.words) v ∧ ArgsDenote h env ks (ws.drop k.words)
   | _, _, _, _ => False
 
 /-- The byte ranges that the reference and slice parameters lend, in parameter order, each with
@@ -147,14 +139,46 @@ def refRanges : List Ty → List ParamKind → List UInt64 → List (Nat × Nat 
   | _, _, _ => []
 
 /-- Some parameter is wild. -/
-def ArgsWild (D : UInt64) (M : Nat) : List Ty → List ParamKind → List UInt64 → Prop
-  | t :: ts, k :: ks, ws => k.Wild D M t (ws.take k.words) ∨ ArgsWild D M ts ks (ws.drop k.words)
+def ArgsWild : List Ty → List ParamKind → List UInt64 → Prop
+  | t :: ts, k :: ks, ws => k.Wild t (ws.take k.words) ∨ ArgsWild ts ks (ws.drop k.words)
   | _, _, _ => False
 
+/-- Every parameter has its argument words: one kind per parameter, and as many words as each kind
+reads. -/
+def KindsFit : List Ty → List ParamKind → List UInt64 → Prop
+  | [], [], _ => True
+  | _ :: ts, k :: ks, ws => k.words ≤ ws.length ∧ KindsFit ts ks (ws.drop k.words)
+  | _, _, _ => False
+
+/-- Denoted arguments have one kind per parameter and the words each kind reads. -/
+theorem ArgsDenote.kindsFit {h : Heap} :
+    ∀ {ps : List Ty} (env : Env ps) (ks : List ParamKind) (ws : List UInt64),
+      ArgsDenote h env ks ws → KindsFit ps ks ws
+  | _, .nil, [], _, _ => trivial
+  | _, .nil, _ :: _, _, hd => by simp [ArgsDenote] at hd
+  | _, .cons _ _, [], _, hd => by simp [ArgsDenote] at hd
+  | _, .cons (t := t) v env, k :: ks, ws, hd => by
+    refine ⟨?_, ArgsDenote.kindsFit env ks _ hd.2⟩
+    have h1 := hd.1
+    cases k <;> rcases ws with _ | ⟨w1, _ | ⟨w2, ws⟩⟩ <;>
+      simp_all [ParamDenotes, ParamKind.words]
+
+/-- Parameters whose kinds fit their words take at most those words, and have one kind each. -/
+theorem KindsFit.length_le : ∀ {ps : List Ty} {ks : List ParamKind} {ws : List UInt64},
+    KindsFit ps ks ws → ks.length = ps.length ∧ (ks.map ParamKind.words).sum ≤ ws.length
+  | [], [], _, _ => by simp
+  | _ :: _, k :: _, ws, ⟨h1, h2⟩ => by
+    have := KindsFit.length_le h2
+    simp only [List.length_drop] at this
+    simp only [List.length_cons, List.map_cons, List.sum_cons]
+    omega
+  | [], _ :: _, _, h => h.elim
+  | _ :: _, [], _, h => h.elim
+
 /-- No environment is denoted when some parameter is wild. -/
-theorem ArgsDenote.not_wild {D : UInt64} {M : Nat} {h : Heap} :
+theorem ArgsDenote.not_wild {h : Heap} :
     ∀ {ps : List Ty} {env : Env ps} {ks : List ParamKind} {ws : List UInt64},
-      ArgsDenote D M h env ks ws → ¬ ArgsWild D M ps ks ws
+      ArgsDenote h env ks ws → ¬ ArgsWild ps ks ws
   | _, .nil, [], _, _ => by simp [ArgsWild]
   | _, .cons _ _, _ :: _, _, hd => by
     simp only [ArgsWild, not_or]
@@ -164,24 +188,24 @@ theorem ArgsDenote.not_wild {D : UInt64} {M : Nat} {h : Heap} :
 
 /-- The decode of the arguments: an environment they denote, chosen, and `none` when there is none.
 It is noncomputable, because `Data.repr` is a relation. -/
-noncomputable def decode? (D : UInt64) (M : Nat) (h : Heap) (ps : List Ty) (ks : List ParamKind)
+noncomputable def decode? (h : Heap) (ps : List Ty) (ks : List ParamKind)
     (ws : List UInt64) : Option (Env ps) :=
   open Classical in
-  if hx : ∃ env : Env ps, ArgsDenote D M h env ks ws then some (Classical.choose hx) else none
+  if hx : ∃ env : Env ps, ArgsDenote h env ks ws then some (Classical.choose hx) else none
 
 /-- The decode returns only denoted environments. -/
-theorem decode?_eq_some {D : UInt64} {M : Nat} {h : Heap} {ps : List Ty} {ks : List ParamKind}
-    {ws : List UInt64} {env : Env ps} (he : decode? D M h ps ks ws = some env) :
-    ArgsDenote D M h env ks ws := by
+theorem decode?_eq_some {h : Heap} {ps : List Ty} {ks : List ParamKind}
+    {ws : List UInt64} {env : Env ps} (he : decode? h ps ks ws = some env) :
+    ArgsDenote h env ks ws := by
   unfold decode? at he
   split at he
   · cases he; exact Classical.choose_spec ‹_›
   · cases he
 
 /-- The decode succeeds exactly when some environment is denoted. -/
-theorem decode?_isSome {D : UInt64} {M : Nat} {h : Heap} {ps : List Ty} {ks : List ParamKind}
+theorem decode?_isSome {h : Heap} {ps : List Ty} {ks : List ParamKind}
     {ws : List UInt64} :
-    (decode? D M h ps ks ws).isSome = true ↔ ∃ env : Env ps, ArgsDenote D M h env ks ws := by
+    (decode? h ps ks ws).isSome = true ↔ ∃ env : Env ps, ArgsDenote h env ks ws := by
   unfold decode?
   split <;> simp_all
 
@@ -197,8 +221,8 @@ theorem rd_getD (h : Heap) : ∀ (a n i : Nat), i < n → (rd h a n).getD i 0 = 
 
 /-- A word parameter's denoted value is what the lowering's frame relation reads from the slot that
 holds the word. -/
-theorem ParamDenotes.slotRel {D : UInt64} {M : Nat} {h : Heap} {t : Ty} {w : UInt64}
-    {v : t.carrier} (hd : ParamDenotes D M h t .word [w] v) {f : Frame} {k o : Nat} (s : SI)
+theorem ParamDenotes.slotRel {h : Heap} {t : Ty} {w : UInt64}
+    {v : t.carrier} (hd : ParamDenotes h t .word [w] v) {f : Frame} {k o : Nat} (s : SI)
     (hk : FR ≤ k) (hf : f k = w) : SlotRel f t v s (.slot o k 1) := by
   obtain ⟨hw, hr⟩ := hd
   refine ⟨hk, Ty.wordTy_slotTy hw, (Ty.wordTy_slotN hw).symm, (wordsRel_one (Ty.wordTy_slotN hw)).2 ?_⟩
@@ -207,7 +231,7 @@ theorem ParamDenotes.slotRel {D : UInt64} {M : Nat} {h : Heap} {t : Ty} {w : UIn
 /-- A value is represented at address `A` exactly when the lowering's memory relation holds of a
 variable stored at `A` with no hole, extent or split. -/
 theorem refDenotes_iff_varRel {h : Heap} {t : Ty} {A : Nat} {v : t.carrier} :
-    RefDenotes h t A v ↔ VarRel h t v ⟨A, none, none, none⟩ := by
+    RefDenotes h t A v ↔ VarRel h t v ⟨A, none, none⟩ := by
   constructor
   · rintro ⟨B, hB, rfl⟩
     refine ⟨_, hB, fun i hi _ => ?_, fun e he => by cases he⟩
@@ -222,11 +246,11 @@ theorem refDenotes_iff_varRel {h : Heap} {t : Ty} {A : Nat} {v : t.carrier} :
 
 /-- A reference parameter's denoted value is what the lowering's memory relation reads at its
 address, and a callee's slot at offset `o` from `bp` that holds the address meets `PtrOk`. -/
-theorem ParamDenotes.ref_varRel {D : UInt64} {M : Nat} {h : Heap} {t : Ty} {writable : Bool}
-    {a : UInt64} {v : t.carrier} (hd : ParamDenotes D M h t (.ref writable) [a] v) {bp o : Nat}
+theorem ParamDenotes.ref_varRel {h : Heap} {t : Ty} {writable : Bool}
+    {a : UInt64} {v : t.carrier} (hd : ParamDenotes h t (.ref writable) [a] v) {bp o : Nat}
     (hp : decodeLE (rd h (bp + o) 8) = a) :
-    VarRel h t v ⟨a.toNat, none, none, none⟩ ∧ PtrOk h bp (.ref o) ⟨a.toNat, none, none, none⟩ :=
-  ⟨refDenotes_iff_varRel.1 hd.2.2, by simp [PtrOk, hp]⟩
+    VarRel h t v ⟨a.toNat, none, none⟩ ∧ PtrOk h bp (.ref o) ⟨a.toNat, none, none⟩ :=
+  ⟨refDenotes_iff_varRel.1 hd.2, by simp [PtrOk, hp]⟩
 
 /-- A view's extent lies inside its value's bytes. -/
 theorem ViewOK.le_size {t : Ty} {v : t.carrier} {e : Nat} (hv : ViewOK t v e) : e ≤ t.size := by
@@ -237,11 +261,11 @@ theorem ViewOK.le_size {t : Ty} {v : t.carrier} {e : Nat} (hv : ViewOK t v e) : 
 /-- A slice's bytes are denoted exactly when the lowering's memory relation holds of a view stored at
 `A` whose extent is the slice's `sliceBytes t len` bytes, with no hole or split. -/
 theorem sliceDenotes_iff_varRel {h : Heap} {t : Ty} {A len : Nat} {v : t.carrier} :
-    SliceDenotes h t A len v ↔ VarRel h t v ⟨A, none, some (sliceBytes t len), none⟩ := by
+    SliceDenotes h t A len v ↔ VarRel h t v ⟨A, none, some (sliceBytes t len)⟩ := by
   constructor
   · rintro ⟨hv, B, hB, hr⟩
     have hle := ViewOK.le_size hv
-    refine ⟨B, hB, fun i hi _ => ?_, fun e he _ => by cases he; exact hv⟩
+    refine ⟨B, hB, fun i hi _ => ?_, fun e he => by cases he; exact hv⟩
     have hi' : i < sliceBytes t len := by
       simp only [SI.sz, SI.lim] at hi; omega
     have h1 := rd_getD h A (sliceBytes t len) i hi'
@@ -250,7 +274,7 @@ theorem sliceDenotes_iff_varRel {h : Heap} {t : Ty} {A len : Nat} {v : t.carrier
     rw [← h1]
     simp [List.getD_eq_getElem?_getD, hi']
   · rintro ⟨B, hB, hm, hview⟩
-    have hv := hview _ rfl rfl
+    have hv := hview _ rfl
     have hle := ViewOK.le_size hv
     have hBl : B.length = t.size := Data.reprBytes_length hB
     refine ⟨hv, B, hB, Flat.rd_of_getD (by simp only [List.length_take]; omega) fun i hi => ?_⟩
@@ -262,12 +286,12 @@ theorem sliceDenotes_iff_varRel {h : Heap} {t : Ty} {A len : Nat} {v : t.carrier
 /-- A slice parameter's denoted value is what the lowering's memory relation reads at its address
 as a view of extent `sliceBytes t n`, and a callee's slot at offset `o` from `bp` that holds the
 address meets `PtrOk`. The cell count `n` is not read by the lowering: it fixes the extent. -/
-theorem ParamDenotes.slice_varRel {D : UInt64} {M : Nat} {h : Heap} {t : Ty} {writable : Bool}
-    {a n : UInt64} {v : t.carrier} (hd : ParamDenotes D M h t (.slice writable) [a, n] v) {bp o : Nat}
+theorem ParamDenotes.slice_varRel {h : Heap} {t : Ty} {writable : Bool}
+    {a n : UInt64} {v : t.carrier} (hd : ParamDenotes h t (.slice writable) [a, n] v) {bp o : Nat}
     (hp : decodeLE (rd h (bp + o) 8) = a) :
-    VarRel h t v ⟨a.toNat, none, some (sliceBytes t n.toNat), none⟩ ∧
-      PtrOk h bp (.ref o) ⟨a.toNat, none, some (sliceBytes t n.toNat), none⟩ :=
-  ⟨sliceDenotes_iff_varRel.1 hd.2.2, by simp [PtrOk, hp]⟩
+    VarRel h t v ⟨a.toNat, none, some (sliceBytes t n.toNat)⟩ ∧
+      PtrOk h bp (.ref o) ⟨a.toNat, none, some (sliceBytes t n.toNat)⟩ :=
+  ⟨sliceDenotes_iff_varRel.1 hd.2, by simp [PtrOk, hp]⟩
 
 /-! ## The source-level precondition -/
 
@@ -302,59 +326,47 @@ def ExportSrc.ReqSafe (src : ExportSrc) : Prop :=
 def wordKinds (ps : List Ty) : List ParamKind := ps.map fun _ => .word
 
 /-- Every parameter of the export arrives by value in one word that its function keeps in a frame
-slot. A module lowers each export as the callee of a by-value call, so its kinds are `wordKinds`,
-and the entry stub only adds the region base after the word parameters, so a parameter that the
-function keeps in memory would not be placed there. This is proof-only evidence. -/
+slot, and the function returns its result in words. A C caller passes and receives words only, so
+a module exports only such functions, and the lowering of a function entered from its own block
+needs both facts. This is proof-only evidence. -/
 structure ExportSrc.SlotWords (src : ExportSrc) : Prop where
   /-- every parameter has kind `word` -/
   byValue : src.kinds = wordKinds src.fn.params
   /-- the function keeps every parameter in a frame slot -/
   inSlots : ∀ i, i < src.fn.params.length → src.fn.body.wordParam i = true
+  /-- the function returns its result in words -/
+  wordRet : src.fn.body.wordRet = true
 
 /-- Each `&mut` range is apart from every other lent range. -/
 def MutDisjoint (rs : List (Nat × Nat × Bool)) : Prop :=
   ∀ (i j a n b m : Nat) (mb : Bool), i ≠ j → rs[i]? = some (a, n, true) → rs[j]? = some (b, m, mb) → Disj a n b m
 
 /-- The precondition a caller establishes for an export with source `src`, called with argument
-words `vs` and memory `h` in a program whose data region is the `M` bytes at `D`, where the callee's
-own scratch memory is the range `scratch`. It reads the first `src.words` words, in the order of `fn.params`. This is proof-only
-evidence. -/
-structure SrcPre (src : ExportSrc) (D : UInt64) (M : Nat) (scratch : Nat × Nat)
-    (vs : List UInt64) (h : Heap) : Prop where
+words `vs` and memory `h`. It reads the first `src.words` words, in the order of `fn.params`. This
+is proof-only evidence. -/
+structure SrcPre (src : ExportSrc) (vs : List UInt64) (h : Heap) : Prop where
   /-- the arguments denote an environment, so no parameter is wild -/
-  denotes : ∃ env : Env src.fn.params, ArgsDenote D M h env src.kinds (vs.take src.words)
+  denotes : ∃ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words)
   /-- every environment they denote meets the source precondition -/
-  requires : ∀ env : Env src.fn.params, ArgsDenote D M h env src.kinds (vs.take src.words) → src.requires env
+  requires : ∀ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words) → src.requires env
   /-- the `&mut` ranges are apart from each other and from every other lent range -/
   disjoint : MutDisjoint (refRanges src.fn.params src.kinds (vs.take src.words))
-  /-- every lent range ends at or below the start of the callee's scratch memory, because the
-  callee's frame lies at that start and the lowering keeps a reference's referent below its frame -/
-  below : ∀ r ∈ refRanges src.fn.params src.kinds (vs.take src.words), r.1 + r.2.1 ≤ scratch.1
-
-/-- Every lent range of an export entered under its source precondition is apart from the callee's
-scratch memory, since it ends where the scratch memory starts. -/
-theorem SrcPre.scratch_disj {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : Nat × Nat}
-    {vs : List UInt64} {h : Heap} (pre : SrcPre src D M scratch vs h) :
-    ∀ r ∈ refRanges src.fn.params src.kinds (vs.take src.words), Disj r.1 r.2.1 scratch.1 scratch.2 :=
-  fun r hr => Or.inl (pre.below r hr)
 
 /-- The safety precondition of an export with source `src`, called with argument words `vs` and
-memory `h` in world `w`, with the oracle `oracle`, in a program whose data region is the `M` bytes
-at `D`: the arguments denote an environment from which the export's body is safe. A Core call of a
-function promises its callee exactly this, because the call keeps the callee's body but not its
-`requires`, so an importing module can establish it at each call of an import from the environment
-its call passes. This is proof-only evidence. -/
-structure SafePre (src : ExportSrc) (D : UInt64) (M : Nat) (oracle : Oracle) (vs : List UInt64)
-    (h : Heap) (w : World) : Prop where
+memory `h` in world `w`, with the oracle `oracle`: the arguments denote an environment from which
+the export's body is safe. A Core call of a function promises its callee exactly this, because the
+call keeps the callee's body but not its `requires`, so an importing module can establish it at
+each call of an import from the environment its call passes. This is proof-only evidence. -/
+structure SafePre (src : ExportSrc) (oracle : Oracle) (vs : List UInt64) (h : Heap) (w : World) :
+    Prop where
   /-- the arguments denote an environment, so no parameter is wild, and the body is safe from it -/
-  entry : ∃ env : Env src.fn.params, ArgsDenote D M h env src.kinds (vs.take src.words) ∧
+  entry : ∃ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words) ∧
     src.fn.body.safe oracle .nil env w
 
 /-- The source precondition of a function whose obligations follow from its `requires` gives its
 safety precondition, with any oracle and world. -/
-theorem SrcPre.safePre {src : ExportSrc} {D : UInt64} {M : Nat} {scratch : Nat × Nat}
-    {vs : List UInt64} {h : Heap} (hreq : src.ReqSafe) (pre : SrcPre src D M scratch vs h)
-    (oracle : Oracle) (w : World) : SafePre src D M oracle vs h w :=
+theorem SrcPre.safePre {src : ExportSrc} {vs : List UInt64} {h : Heap} (hreq : src.ReqSafe)
+    (pre : SrcPre src vs h) (oracle : Oracle) (w : World) : SafePre src oracle vs h w :=
   let ⟨env, hd⟩ := pre.denotes
   ⟨env, hd, hreq oracle env w (pre.requires env hd)⟩
 
@@ -367,96 +379,69 @@ theorem ExportSrc.SlotWords.refRanges_nil {src : ExportSrc} (slots : src.SlotWor
   | nil => rfl
   | cons t ts ih => simp only [wordKinds, List.map_cons, refRanges, ParamKind.range] at ih ⊢; simp [ih]
 
-/-- Whether an export with source `src` returns its result in words. The lowering computes the
-result into the callee's frame slots, and returns them, when the body can produce it in word mode
-at the callee's first free slot; otherwise it leaves the result in memory. -/
-def ExportSrc.retsWords (src : ExportSrc) : Bool :=
-  src.fn.body.Conf (.word (callFrame src.fn.body).firstFree)
-
-/-- The outcome `out` of a call of an export with source `src`, whose scratch memory starts at
-`base`, holds the value `v` where the lowering's return convention puts it. An export that returns
-words returns the little-endian chunks of bytes that represent `v`, one word per slot of the result
-type. Any other export returns no words and leaves the bytes of `v` in memory just above its
-parameters' bytes, at `base + (callFrame src.fn.body).paramBytes`, where its caller reads them. This
-is proof-only evidence. -/
-def ExportSrc.RetAt (src : ExportSrc) (base : Nat) (v : src.fn.ret.carrier) (out : Outcome) : Prop :=
-  if src.retsWords then out.rets.length = src.fn.ret.slotN ∧ WordsRel src.fn.ret v (Frame.ofList out.rets) 0
-  else out.rets = [] ∧ Data.reprBytes v (rd out.bytes (base + (callFrame src.fn.body).paramBytes) src.fn.ret.size)
+/-- The outcome `out` of a call of an export with source `src` holds the value `v` in its returned
+words: the little-endian chunks of bytes that represent `v`, one word per slot of the result type.
+This is proof-only evidence. -/
+def ExportSrc.RetAt (src : ExportSrc) (v : src.fn.ret.carrier) (out : Outcome) : Prop :=
+  out.rets.length = src.fn.ret.slotN ∧ WordsRel src.fn.ret v (Frame.ofList out.rets) 0
 
 /-- The outcome `out` of a call of an export with source `src` is the result of its Core function
-from the environment `env` and the world `w`, when the call starts with memory `h` and its scratch
-memory is the range `scratch`. The outcome's world is the Core result's world. When that world is
-running, the outcome holds the Core value where the return convention puts it (`ExportSrc.RetAt`),
-and the call changes no byte outside its scratch memory. This is proof-only evidence. -/
-structure CoreAnswers (src : ExportSrc) (scratch : Nat × Nat) (oracle : Oracle) (env : Env src.fn.params)
+from the environment `env` and the world `w`, when the call starts with memory `h`. The outcome's
+world is the Core result's world. When that world is running, the outcome returns the Core value in
+words (`ExportSrc.RetAt`) and its bytes are those at entry, because the function writes only its
+own stack, which its caller does not observe. This is proof-only evidence. -/
+structure CoreAnswers (src : ExportSrc) (oracle : Oracle) (env : Env src.fn.params)
     (h : Heap) (w : World) (out : Outcome) : Prop where
   /-- the outcome's world is the Core result's world -/
   world : out.world = (src.fn.body.denote oracle .nil env w).2
-  /-- a running call leaves the Core value where the return convention puts it -/
-  rets : out.world.halted = false → src.RetAt scratch.1 (src.fn.body.denote oracle .nil env w).1 out
-  /-- a running call keeps every byte outside its scratch memory -/
-  keeps : out.world.halted = false →
-    ∀ a : UInt64, (a.toNat < scratch.1 ∨ scratch.1 + scratch.2 ≤ a.toNat) → out.bytes a = h a
+  /-- a running call returns the Core value in words -/
+  rets : out.world.halted = false → src.RetAt (src.fn.body.denote oracle .nil env w).1 out
+  /-- a running call leaves every byte as it was at entry -/
+  keeps : out.world.halted = false → ∀ a : UInt64, out.bytes a = h a
 
-/-- The region base `base` of a call of the export `src` leaves room for the callee's frame, its
-result and the memory its body needs, for parameters that are all words inside the data region of `M` bytes at `D`. The lowered body
-addresses that memory from `base`, and a Lin access outside the data region gets stuck, so no call
-from a base without room ends. This is proof-only evidence. -/
-def BaseRoom (src : ExportSrc) (D : UInt64) (M : Nat) (base : UInt64) : Prop :=
-  D.toNat ≤ base.toNat ∧
-    base.toNat + (ctxSize src.fn.params + src.fn.ret.size) + src.fn.body.memNeed ≤ D.toNat + M
-
-/-- The outcome of import `im`, a compiled export with source `src` and memory need `need` in a
-module whose frames start at slot `k`, is the result of `src`'s Core function, in a program whose
-data region is the `M` bytes at `D`. This holds for every running entry whose words denote an
-environment from which the body is safe, called with the C argument words in the argument
-registers of the frame `vs` and a region base with room for the callee (`BaseRoom`), from which
-the import's scratch memory of `need` bytes starts. This is proof-only evidence. -/
-def ImpCore (k : Nat) (D : UInt64) (M : Nat) (src : ExportSrc) (need : Nat) (im : Imp) : Prop :=
-  ∀ oracle (ws : List UInt64) (base : UInt64) h w (vs : List UInt64) (env : Env src.fn.params),
-    ArgsAt k (cArgWords src.kinds ws ++ [base]) (Flat.Frame.ofList vs) → BaseRoom src D M base →
-    ArgsDenote D M h env src.kinds (ws.take src.words) → src.fn.body.safe oracle .nil env w →
+/-- The outcome of import `im`, a compiled export with source `src` in a module whose frames start
+at slot `k`, is the result of `src`'s Core function. This holds for every running entry whose words
+denote an environment from which the body is safe, called with the C argument words in the
+argument registers of the frame `vs`. This is proof-only evidence. -/
+def ImpCore (k : Nat) (src : ExportSrc) (im : Imp) : Prop :=
+  ∀ oracle (ws : List UInt64) h w (vs : List UInt64) (env : Env src.fn.params),
+    ArgsAt k (cArgWords src.kinds ws) (Flat.Frame.ofList vs) →
+    ArgsDenote h env src.kinds (ws.take src.words) → src.fn.body.safe oracle .nil env w →
     w.halted = false →
-    CoreAnswers src (base.toNat, need) oracle env h w (im.mean oracle D vs h w)
+    CoreAnswers src oracle env h w (im.mean oracle vs h w)
 
 /-- The cost of the import `im`, a compiled export with source `src` in a module whose frames start
 at slot `k`, is within the steps that `src`'s Core body takes under the x64 cost model, on every
-entry from which `ImpCore` gives its outcome: the C argument words and a region base with room for
-the callee in the argument registers of the frame `vs`, words that denote an environment `env`,
-and a body that is safe from it. A Core call of the function charges these steps on top of the
-call's own charge, so the importer's step bound covers each call of the import. This is proof-only
-evidence. -/
-def ImpCost (k : Nat) (D : UInt64) (M : Nat) (src : ExportSrc) (im : Imp) : Prop :=
-  ∀ oracle (ws : List UInt64) (base : UInt64) h w (vs : List UInt64) (env : Env src.fn.params),
-    ArgsAt k (cArgWords src.kinds ws ++ [base]) (Flat.Frame.ofList vs) → BaseRoom src D M base →
-    ArgsDenote D M h env src.kinds (ws.take src.words) → src.fn.body.safe oracle .nil env w →
-    im.cost oracle D vs h w ≤
+entry from which `ImpCore` gives its outcome. A Core call of the function charges these steps on
+top of the call's own charge, so the importer's step bound covers each call of the import. This is
+proof-only evidence. -/
+def ImpCost (k : Nat) (src : ExportSrc) (im : Imp) : Prop :=
+  ∀ oracle (ws : List UInt64) h w (vs : List UInt64) (env : Env src.fn.params),
+    ArgsAt k (cArgWords src.kinds ws) (Flat.Frame.ofList vs) →
+    ArgsDenote h env src.kinds (ws.take src.words) → src.fn.body.safe oracle .nil env w →
+    im.cost oracle vs h w ≤
       (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil .copy env w).steps
 
-/-- Import `im` of a module whose frames start at slot `k` is a compiled export with source `src`
-and memory need `need`, in a program whose data region is the `M` bytes at `D`. Its precondition
-holds wherever its safety precondition `SafePre` does, which an importer can establish from its
-own Core call, and from an entry whose environment the words denote and make the body safe, its
-outcome is one that its Core function gives (`CoreAnswers`). The safety precondition reads the
-parameters' words `ws` in the order of `fn.params`. A call passes them in C's order, `cArgWords`,
-followed by the region base `base`, from which the import's scratch memory of `need` bytes starts,
-and it holds these C words in the argument registers of a frame `vs` (`ArgsAt`), which is the
-frame the import reads. This is the contract a module relies on for each import; the importing
-module proves the safety precondition at each call and the link discharges the rest from the
-callee's own compile. This is proof-only evidence. -/
-structure ImpSrc (k : Nat) (D : UInt64) (M : Nat) (src : ExportSrc) (need : Nat) (im : Imp) : Prop where
-  /-- every parameter of the import is a word kept in a frame slot -/
+/-- Import `im` of a module whose frames start at slot `k` is a compiled export with source `src`.
+Its precondition holds wherever its safety precondition `SafePre` does, which an importer can
+establish from its own Core call, and from an entry whose environment the words denote and make
+the body safe, its outcome is one that its Core function gives (`CoreAnswers`). The safety
+precondition reads the parameters' words `ws` in the order of `fn.params`. A call passes them in
+C's order, `cArgWords`, in the argument registers of a frame `vs` (`ArgsAt`), which is the frame
+the import reads. The importing module proves the safety precondition at each call and the link
+discharges the rest from the callee's own compile. This is proof-only evidence. -/
+structure ImpSrc (k : Nat) (src : ExportSrc) (im : Imp) : Prop where
+  /-- every parameter of the import is a word kept in a frame slot, and its result is words -/
   slot : src.SlotWords
-  /-- the import's precondition holds wherever the safety precondition does, from a base with room
-  for the callee's frame and memory need -/
-  pre : ∀ oracle (ws : List UInt64) (base : UInt64) h w (vs : List UInt64),
-    SafePre src D M oracle ws h w → BaseRoom src D M base →
-    ArgsAt k (cArgWords src.kinds ws ++ [base]) (Flat.Frame.ofList vs) → im.pre oracle D vs h w
+  /-- the import's precondition holds wherever the safety precondition does -/
+  pre : ∀ oracle (ws : List UInt64) h w (vs : List UInt64),
+    SafePre src oracle ws h w →
+    ArgsAt k (cArgWords src.kinds ws) (Flat.Frame.ofList vs) → im.pre oracle vs h w
   /-- the import's outcome from a running entry is the Core function's result from an environment
   the words denote and from which the body is safe -/
-  core : ImpCore k D M src need im
+  core : ImpCore k src im
   /-- the import costs at most the steps of its Core function's body -/
-  cost : ImpCost k D M src im
+  cost : ImpCost k src im
 
 /-- Two argument lists hold the same words at the locations that the entry map `E` assigns. -/
 def LocsAgree (E : RegAlloc.LocMap) (vs vs' : List UInt64) : Prop :=
@@ -467,15 +452,15 @@ words when it leaves the world running, so its meaning, cost and precondition ag
 lists that agree at those locations. This is proof-only evidence. -/
 structure Imp.ReadsAt (E : RegAlloc.LocMap) (n : Nat) (im : Imp) : Prop where
   /-- the meaning reads only the words at the locations of `E` -/
-  mean : ∀ oracle D vs vs' h w, LocsAgree E vs vs' → im.mean oracle D vs h w = im.mean oracle D vs' h w
+  mean : ∀ oracle vs vs' h w, LocsAgree E vs vs' → im.mean oracle vs h w = im.mean oracle vs' h w
   /-- the cost reads only the words at the locations of `E` -/
-  cost : ∀ oracle D vs vs' h w, LocsAgree E vs vs' → im.cost oracle D vs h w = im.cost oracle D vs' h w
+  cost : ∀ oracle vs vs' h w, LocsAgree E vs vs' → im.cost oracle vs h w = im.cost oracle vs' h w
   /-- the precondition reads only the words at the locations of `E` -/
-  pre : ∀ oracle D vs vs' h w, LocsAgree E vs vs' → im.pre oracle D vs h w → im.pre oracle D vs' h w
+  pre : ∀ oracle vs vs' h w, LocsAgree E vs vs' → im.pre oracle vs h w → im.pre oracle vs' h w
   /-- a call from a running world that meets the precondition and leaves the world running returns
   `n` words -/
-  rets : ∀ oracle D vs h w, w.halted = false → im.pre oracle D vs h w →
-    (im.mean oracle D vs h w).world.halted = false → (im.mean oracle D vs h w).rets.length = n
+  rets : ∀ oracle vs h w, w.halted = false → im.pre oracle vs h w →
+    (im.mean oracle vs h w).world.halted = false → (im.mean oracle vs h w).rets.length = n
 
 /-- Each import reads its argument words at the locations of the entry map of its signature in
 `sigs` and returns as many words as the signature records. This is proof-only. -/

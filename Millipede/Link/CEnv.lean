@@ -1,6 +1,7 @@
 module
 
-public import Millipede.Link.CCallSound
+public import Millipede.Link.CCallSim
+public import Millipede.Target.SelLower
 
 @[expose] public section
 
@@ -59,11 +60,11 @@ def ExtAt (P : Lin.Prog) (s : Lin.State) : Prop :=
 is replaced by `cl`, under an oracle that answers at `w`'s events as `oracle` answers at the
 state's own, is the same step with the world extended by the same events and the clock advanced by
 the same amount. -/
-theorem step_swap {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle oracle' : Oracle}
+theorem step_swap {costModel : CostModel} {P : Lin.Prog} {oracle oracle' : Oracle}
     {s s' : Lin.State} {w : World} {cl : Nat} (hh : w.halted = s.world.halted)
     (ho : ExtAt P s → ∀ c, oracle'.answer w.events c = oracle.answer s.world.events c)
-    (h : Lin.step costModel D P oracle s = some s') :
-    Lin.step costModel D P oracle' { s with world := w, clock := cl } =
+    (h : Lin.step costModel P oracle s = some s') :
+    Lin.step costModel P oracle' { s with world := w, clock := cl } =
       some { s' with world := ⟨w.events ++ s'.world.events.drop s.world.events.length, s'.world.halted⟩,
                      clock := cl + (s'.clock - s.clock) } := by
   unfold Lin.step at h ⊢
@@ -78,7 +79,7 @@ theorem step_swap {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle or
       split at h
       · cases h
       · rename_i i hi
-        by_cases hm : i.memOk D P.mem s.frame = true
+        by_cases hm : i.memOk s.blocks s.frame = true
         · simp only [hm, ite_true] at h ⊢
           cases i with
           | ext sym nr x args n =>
@@ -124,31 +125,72 @@ theorem CCollapse.append_cCall {cSyms : List String} {ms ss : List Event} (h : C
 
 /-! ## The source's schedule of the closed Lin run -/
 
-/-- The closed Lin run of a compiled program reaches, at monotone positions `μ (j + 1)`, a state at
-a reactor-step boundary whose events are the source's after reactor step `j`, with the clock
-advanced since `μ j` by at most the source's steps in that reactor step. It is the Lin half of
-`Sel.select_lower_cost`: the composed simulation of the source by the Lin program, scheduled. -/
+/-- The identity simulation of a semantics on the states it reaches from `s₀`, which lets
+`FwdSimOn.close` read a fact of the reached states off the related target state. -/
+def reachId (S : Sem) (oracle : Oracle) (s₀ : S.State) : FwdSim S S oracle where
+  Idx := Unit
+  lt _ _ := False
+  wf := ⟨fun _ => ⟨_, fun _ h => h.elim⟩⟩
+  R _ s t := s = t ∧ ∃ n, S.run oracle s₀ n = some s
+  factor := 1
+  events_eq h := by rw [h.1]
+  step := by
+    rintro _ s t s' ⟨rfl, n, hn⟩ hs
+    exact ⟨(), s', 1, Sem.run_one hs, ⟨rfl, n + 1, by rw [Sem.run_add_of hn 1]; exact Sem.run_one hs⟩,
+      Or.inl Nat.one_pos, by omega⟩
+
+/-- Every Flat state that the lowered program reaches from `start` keeps its live blocks apart,
+when every state of the refined Lin program's run from `start` under the same oracle does. The
+relation of Flat to Lin through linearization and the refinement `L` keeps the blocks, so
+`FwdSimOn.close` carries the separation back along the run, with `lowerAccIn` giving the accesses
+inside live blocks that linearization's step needs. -/
+theorem flatSep_of_lin {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog}
+    (hlow : Flat.lower p = .ok fp) (hH : Flat.MemHyp p)
+    (L : RegAlloc.Lock (Lin.linearize fp p.mainData) P' k c) (costModel : CostModel)
+    (oracle : Oracle) {start : Millipede.Start} (hroot : start.root.size = p.mainData)
+    (hsep : ∀ n u, (Lin.sem costModel P').run oracle (P'.init start) n = some u → u.blocks.Sep) :
+    ∀ s, Flat.Reach costModel oracle (fp.init start) s → s.blocks.Sep := by
+  let sim := (Lin.linSimOn (Lin.linearize fp p.mainData) oracle costModel).comp
+    ((L.sim costModel oracle).comp (reachId (Lin.sem costModel P') oracle (P'.init start)))
+  have h₀ : sim.R (((), (L.init start).choose), Lin.measure (fp.init start)) (fp.init start)
+      (P'.init start) :=
+    ⟨_, ⟨rfl, Lin.rel_init fp p.mainData _⟩, _, (L.init start).choose_spec, rfl, 0, rfl⟩
+  have hc := sim.close (Inv := fun s : Flat.State => s.blocks.Sep)
+    (fun ⟨_, ⟨_, hrel⟩, _, hL, rfl, n, hn⟩ => by
+      rw [← hrel.blocks, ← L.blocks hL]; exact hsep n _ hn)
+    (fun s h => Flat.lowerAccIn p fp hlow hH costModel oracle _ hroot s h) h₀
+  rintro s ⟨n, rfl⟩
+  exact (hc n _ (Flat.run_eq costModel oracle n _)).1
+
+/-- The Lin run of a compiled program from `start`, whose every state keeps its live blocks apart,
+reaches at monotone positions `μ (j + 1)` a state at a reactor-step boundary whose events are the
+source's after reactor step `j`, with the clock advanced since `μ j` by at most the source's steps
+in that reactor step. It is the Lin half of `Sel.select_lower_cost`: the composed simulation of the
+source by the Lin program, scheduled. -/
 theorem lin_sched {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog}
     (hlow : Flat.lower p = .ok fp) (hH : Flat.MemHyp p)
-    (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) (costModel : CostModel) (D : UInt64)
-    (hmem : D.toNat + p.memBytes < UInt64.size) (oracle : Oracle) :
+    (L : RegAlloc.Lock (Lin.linearize fp p.mainData) P' k c) (costModel : CostModel)
+    (oracle : Oracle) {start : Millipede.Start} (hroot : start.root.size = p.mainData)
+    (hsepL : ∀ n u, (Lin.sem costModel P').run oracle (P'.init start) n = some u → u.blocks.Sep) :
     ∃ μ : Nat → Nat, μ 0 = 0 ∧ ∀ j, μ j ≤ μ (j + 1) ∧
-      ∃ u, (Lin.sem costModel D P').run oracle P'.init (μ (j + 1)) = some u ∧
+      ∃ u, (Lin.sem costModel P').run oracle (P'.init start) (μ (j + 1)) = some u ∧
         u.world.events = p.events oracle j ∧ AtBoundary P' u ∧
-        (Lin.sem costModel D P').clockAt oracle P'.init (μ (j + 1)) ≤
-          (Lin.sem costModel D P').clockAt oracle P'.init (μ j) + p.stepSteps oracle costModel j := by
-  have hfp : fp = Flat.lowerProg p := by
-    unfold Flat.lower at hlow
-    split at hlow
-    · exact (Except.ok.inj hlow).symm
-    · cases hlow
+        (Lin.sem costModel P').clockAt oracle (P'.init start) (μ (j + 1)) ≤
+          (Lin.sem costModel P').clockAt oracle (P'.init start) (μ j) + p.stepSteps oracle costModel j := by
+  have hsep := flatSep_of_lin hlow hH L costModel oracle hroot hsepL
+  have hmem : ∀ s, Flat.Reach costModel oracle (fp.init start) s → Lin.MemIn s := by
+    rintro s ⟨n, rfl⟩
+    refine Flat.lowerAccIn p fp hlow hH costModel oracle _ hroot _ ⟨n, Flat.run_eq .., fun m u _ hu => ?_⟩
+    rw [Flat.run_eq] at hu; cases hu; exact hsep _ ⟨m, rfl⟩
   -- the source reactor is simulated by the Lin program with factor 1
-  let sim := ((Flat.lowerSim p oracle costModel hH D hmem).comp
-    (Lin.linearize_sim fp p.memBytes D oracle costModel (Lin.lowerInBounds p fp hlow hH D hmem costModel oracle))).comp
-    (L.sim costModel D oracle)
-  have hR0 : sim.R (L.init.choose, (Lin.measure fp.init, ())) (0 : Nat) P'.init :=
-    ⟨_, ⟨fp.init, show fp.init = (Flat.lowerProg p).init by rw [hfp], rfl,
-      Lin.rel_init fp p.memBytes, Flat.Reach.refl _⟩, L.init.choose_spec⟩
+  obtain ⟨sim₁, hf₁, ⟨i₁, hR₁⟩, hbd⟩ :=
+    Flat.lowerBoundary p fp hlow hH oracle costModel start hroot hsep
+  let sim := (sim₁.comp (Lin.linSimI (Lin.linearize fp p.mainData) oracle costModel
+    (Flat.Reach costModel oracle (fp.init start)) (fun _ h => Lin.reach_next h) hmem)).comp
+    (L.sim costModel oracle)
+  have hR0 : sim.R ((L.init start).choose, (Lin.measure (fp.init start), i₁)) (0 : Nat) (P'.init start) :=
+    ⟨_, ⟨fp.init start, hR₁, ⟨rfl, Lin.rel_init fp p.mainData _⟩, Flat.Reach.refl _⟩,
+      (L.init start).choose_spec⟩
   obtain ⟨μ, hμ0, hμ⟩ := sim.schedule hR0 (p.sem_neverStuck oracle costModel oracle 0)
   refine ⟨μ, hμ0, fun j => ?_⟩
   obtain ⟨hmono, -, hc⟩ := hμ j
@@ -158,12 +200,13 @@ theorem lin_sched {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog}
   subst hs'
   refine ⟨hmono, u, hu, (sim.events_eq hR').symm, fun hh => ?_, ?_⟩
   · -- a reactor-step boundary of the source is one of Lin
-    obtain ⟨u₀, ⟨tf, hRR, -, hrel⟩, hL⟩ := hR'
+    obtain ⟨u₀, ⟨tf, hRR, ⟨-, hrel⟩, -⟩, hL⟩ := hR'
     have hh₀ : u₀.world.halted = false := by rw [← L.world hL]; exact hh
-    obtain ⟨h1, h2⟩ := Sel.memBoundary hRR hrel.1 hh₀
+    obtain ⟨body, hcur, hk⟩ := hbd _ j tf hRR (by rw [← hrel.world]; exact hh₀)
+    obtain ⟨h1, h2⟩ := Sel.memBoundary hcur hk hrel
     exact L.boundary hL h1 h2
   · rw [Program.sem_clockAt, Program.sem_clockAt] at hc
-    have hfac : sim.factor = 1 := rfl
+    have hfac : sim.factor = 1 := by simp [sim, FwdSim.comp, hf₁]; rfl
     rw [hfac] at hc
     have hcp : p.costPrefix oracle costModel (j + 1) =
       p.costPrefix oracle costModel j + p.stepSteps oracle costModel j := rfl
@@ -182,8 +225,8 @@ theorem extRun_world {oracle : Oracle} {sym : String} {nr : Bool} {args : List E
 
 /-- A Lin step from a running world leaves the events as they were or, at an extern call, appends
 one event of the call's symbol. -/
-theorem step_events {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle}
-    {s s' : Lin.State} (h : Lin.step costModel D P oracle s = some s') (hh : s.world.halted = false) :
+theorem step_events {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle}
+    {s s' : Lin.State} (h : Lin.step costModel P oracle s = some s') (hh : s.world.halted = false) :
     s'.world.events = s.world.events ∨ ∃ fn sym nr x args n e, P.funs[s.fn]? = some fn ∧
       fn.code[s.pc]? = some (.ext sym nr x args n) ∧ s'.world.events = s.world.events ++ [e] ∧
       e.sym = sym := by
@@ -195,7 +238,7 @@ theorem step_events {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle 
     split at h
     · cases h
     · rename_i i hi
-      by_cases hm : i.memOk D P.mem s.frame = true
+      by_cases hm : i.memOk s.blocks s.frame = true
       · simp only [hm, ite_true] at h
         cases i with
         | ext sym nr x args n =>
@@ -218,8 +261,8 @@ theorem step_events {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle 
       · simp [hm] at h
 
 /-- A Lin step at an extern call from a running world appends exactly one event. -/
-theorem step_ext_events {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle}
-    {s s' : Lin.State} (hx : ExtAt P s) (h : Lin.step costModel D P oracle s = some s') :
+theorem step_ext_events {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle}
+    {s s' : Lin.State} (hx : ExtAt P s) (h : Lin.step costModel P oracle s = some s') :
     ∃ e, s'.world.events = s.world.events ++ [e] := by
   obtain ⟨hw, fn, hfn, sym, nr, x, args, n, hi⟩ := hx
   simp only [Lin.step, hw, hfn, hi, Bool.false_eq_true, ite_false] at h
@@ -233,9 +276,9 @@ theorem step_ext_events {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {ora
 
 /-- A Lin step at a call of the C function `x` from a running world appends the event of the call
 `cCallOf`, and halts the world exactly when `x` does not return. -/
-theorem step_cCall_world {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle}
+theorem step_cCall_world {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle}
     {s s₁ : Lin.State} {x : CFn} {d : Nat} {args : List ExtArg} {n : Nat}
-    (hat : CCallAt P s x d args n) (h : Lin.step costModel D P oracle s = some s₁) :
+    (hat : CCallAt P s x d args n) (h : Lin.step costModel P oracle s = some s₁) :
     ∃ r, s₁.world = ⟨s.world.events ++
       [(cCallOf x.sym args s.frame s.mem).event r], x.noreturn⟩ := by
   obtain ⟨hw, fn, hfn, hi⟩ := hat
@@ -251,11 +294,11 @@ theorem step_cCall_world {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {or
 
 /-- The step from `s` to `s'` is a call of a C function of `fns` answered by reply `r`, which is
 proof-only evidence of the `cCall` case of `CStep`. -/
-def CCallShape (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (fns : List CFn)
+def CCallShape (costModel : CostModel) (P : Lin.Prog) (fns : List CFn)
     (s s' : Lin.State) (r : Reply) : Prop :=
   ∃ (x : CFn) (d : Nat) (args : List ExtArg) (n : Nat) (es : List Event) (s₁ : Lin.State),
     x ∈ fns ∧ CCallAt P s x d args n ∧ cSig args = some x.kinds ∧
-    Lin.step costModel D P (Oracle.const r) s = some s₁ ∧
+    Lin.step costModel P (Oracle.const r) s = some s₁ ∧
     s' = { s₁ with world := ⟨s.world.events ++ es, x.noreturn⟩,
                    clock := s₁.clock + x.costAt args s.frame s.mem }
 
@@ -265,28 +308,28 @@ def NotC (P : Lin.Prog) (fns : List CFn) (s : Lin.State) : Prop :=
     fn.code[s.pc]? = some (.ext sym nr d args (some n)) → sym ∉ fns.map CFn.sym
 
 /-- A state that is not a running call of a C symbol makes no C call. -/
-theorem NotC.not_shape {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {fns : List CFn}
-    {s s' : Lin.State} (hn : NotC P fns s) : ¬ ∃ r, CCallShape costModel D P fns s s' r := by
+theorem NotC.not_shape {costModel : CostModel} {P : Lin.Prog} {fns : List CFn}
+    {s s' : Lin.State} (hn : NotC P fns s) : ¬ ∃ r, CCallShape costModel P fns s s' r := by
   rintro ⟨r, x, d, args, n, es, s₁, hx, ⟨hw, fn, hfn, hi⟩, -⟩
   exact hn hw fn hfn _ _ _ _ _ hi (List.mem_map_of_mem hx)
 
 /-- A step of `CStep` is Lin's step at a state that is not a running call of a C symbol, or a call
 of a C function answered by some reply. -/
-theorem CStep.cases' {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {fns : List CFn}
-    {oracle : Oracle} {s s' : Lin.State} (h : CStep costModel D P fns oracle s s') :
-    (Lin.step costModel D P oracle s = some s' ∧ NotC P fns s) ∨
-      ∃ r, CCallShape costModel D P fns s s' r := by
+theorem CStep.cases' {costModel : CostModel} {P : Lin.Prog} {fns : List CFn}
+    {oracle : Oracle} {s s' : Lin.State} (h : CStep costModel P fns oracle s s') :
+    (Lin.step costModel P oracle s = some s' ∧ NotC P fns s) ∨
+      ∃ r, CCallShape costModel P fns s s' r := by
   cases h with
   | lin hn hs => exact .inl ⟨hs, hn⟩
   | cCall r es hx hat hk hs => exact .inr ⟨r, _, _, _, _, es, _, hx, hat, hk, hs, rfl⟩
 
-/-- A run of `CStep` and what it is run under, which is data: the cost model, the data region's
-base, the Lin program, its C functions, the machine's oracle and the run. -/
+/-- A run of `CStep` and what it is run under, which is data: the cost model, the run's
+start, the Lin program, its C functions, the machine's oracle and the run. -/
 structure CRunData where
   /-- the cost model of Lin's ticks -/
   costModel : CostModel
-  /-- the data region's base -/
-  D : UInt64
+  /-- the start of the run: its heap and root block -/
+  start : Millipede.Start
   /-- the Lin program -/
   P : Lin.Prog
   /-- the C functions the program calls -/
@@ -304,13 +347,13 @@ open Classical in
 /-- The oracle that step `i` of the run consults: the reply the C code gave, at a call of a C
 function, and otherwise the machine's oracle. -/
 noncomputable def ans (i : Nat) : Oracle :=
-  if h : ∃ r, CCallShape R.costModel R.D R.P R.fns (R.run i) (R.run (i + 1)) r then
+  if h : ∃ r, CCallShape R.costModel R.P R.fns (R.run i) (R.run (i + 1)) r then
     Oracle.const (Classical.choose h) else R.oracle
 
 /-- The state that Lin's step reaches from state `i` under the oracle of step `i`, which records
 the C call's one event where the run records the C code's events. -/
 noncomputable def next (i : Nat) : Lin.State :=
-  (Lin.step R.costModel R.D R.P (R.ans i) (R.run i)).getD (R.run i)
+  (Lin.step R.costModel R.P (R.ans i) (R.run i)).getD (R.run i)
 
 /-- The world of the closed run at position `i`: the events of the run with each C call collapsed
 to its one event. -/
@@ -368,8 +411,8 @@ namespace CRunData
 variable (R : CRunData)
 
 /-- Lin's step from state `i` under the oracle of step `i` reaches `next i`. -/
-theorem step_next (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) (i : Nat) :
-    Lin.step R.costModel R.D R.P (R.ans i) (R.run i) = some (R.next i) := by
+theorem step_next (hrun : CRunOf R.costModel R.P R.fns R.oracle R.start R.run) (i : Nat) :
+    Lin.step R.costModel R.P (R.ans i) (R.run i) = some (R.next i) := by
   rcases CStep.cases' (hrun.2 i) with ⟨hs, hn⟩ | hx
   · have ha : R.ans i = R.oracle := by simp only [ans, hn.not_shape, ↓reduceDIte]
     simp only [next, ha, hs, Option.getD_some]
@@ -381,7 +424,7 @@ theorem step_next (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) (i : 
 and clock, with one halted flag. The run's step is the closed step, adding only events of symbols
 that are not C symbols, or a C call, where the closed step adds the call's one event and the run
 adds the C code's events and the call's declared cost under `sys.withC exts`. -/
-theorem view (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {exts : List (String × CExt)}
+theorem view (hrun : CRunOf R.costModel R.P R.fns R.oracle R.start R.run) {exts : List (String × CExt)}
     (hC : CFnsOf exts R.P R.fns) (sys : SysCost) (i : Nat) :
     (∀ w c, ({ R.run (i + 1) with world := w, clock := c } : Lin.State) =
       { R.next i with world := w, clock := c }) ∧
@@ -432,14 +475,14 @@ theorem W_prefix {i j : Nat} (h : i ≤ j) : (R.W i).events <+: (R.W j).events :
   | step _ ih => exact ih.trans (List.prefix_append _ _)
 
 /-- An extern call of the run adds exactly one collapsed event. -/
-theorem W_ext (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {i : Nat}
+theorem W_ext (hrun : CRunOf R.costModel R.P R.fns R.oracle R.start R.run) {i : Nat}
     (hx : ExtAt R.P (R.run i)) : (R.W (i + 1)).events.length = (R.W i).events.length + 1 := by
   obtain ⟨e, he⟩ := step_ext_events hx (R.step_next hrun i)
   simp [W_events_succ, he]
 
 /-- At most one step of the run makes an extern call at each collapsed history, because each
 extern call adds a collapsed event. -/
-theorem ext_unique (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {i j : Nat}
+theorem ext_unique (hrun : CRunOf R.costModel R.P R.fns R.oracle R.start R.run) {i j : Nat}
     (hi : ExtAt R.P (R.run i)) (hj : ExtAt R.P (R.run j)) (h : (R.W i).events = (R.W j).events) :
     i = j := by
   rcases Nat.lt_trichotomy i j with hij | rfl | hij
@@ -453,7 +496,7 @@ theorem ext_unique (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {i j
 
 /-- At the collapsed history of an extern call of the run, the environment answers as the step's
 oracle does. -/
-theorem env_answer (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {i : Nat}
+theorem env_answer (hrun : CRunOf R.costModel R.P R.fns R.oracle R.start R.run) {i : Nat}
     (hx : ExtAt R.P (R.run i)) (c : Call) :
     R.env.answer (R.W i).events c = (R.ans i).answer (R.run i).world.events c := by
   have hex : ∃ j, ExtAt R.P (R.run j) ∧ (R.W j).events = (R.W i).events := ⟨i, hx, rfl⟩
@@ -464,7 +507,7 @@ theorem env_answer (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {i :
 
 /-- Along the run, the closed world has the run's halted flag and its events are the run's
 collapsed, and the run's clock is the closed clock plus the declared cost of the C calls made. -/
-theorem inv (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {exts : List (String × CExt)}
+theorem inv (hrun : CRunOf R.costModel R.P R.fns R.oracle R.start R.run) {exts : List (String × CExt)}
     (hC : CFnsOf exts R.P R.fns) (sys : SysCost) : ∀ i,
     (R.W i).halted = (R.run i).world.halted ∧
     CCollapse (R.fns.map CFn.sym) (R.run i).world.events (R.W i).events ∧
@@ -478,7 +521,7 @@ theorem inv (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {exts : Lis
   | i + 1 => by
     obtain ⟨-, h2, h3⟩ := inv hrun hC sys i
     obtain ⟨-, -, hcase⟩ := R.view hrun hC sys i
-    have hmono := Lin.step_mono R.costModel R.D R.P (R.ans i) _ _ (R.step_next hrun i)
+    have hmono := Lin.step_mono R.costModel R.P (R.ans i) _ _ (R.step_next hrun i)
     obtain ⟨t, ht⟩ := hmono.1
     have hk : R.K (i + 1) = R.K i + ((R.next i).clock - (R.run i).clock) := rfl
     have hm2 := hmono.2
@@ -500,11 +543,11 @@ theorem inv (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {exts : Lis
         omega
 
 /-- The closed run is the Lin run of the program under the environment `env`. -/
-theorem lockstep (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {exts : List (String × CExt)}
+theorem lockstep (hrun : CRunOf R.costModel R.P R.fns R.oracle R.start R.run) {exts : List (String × CExt)}
     (hC : CFnsOf exts R.P R.fns) :
-    ∀ i, (Lin.sem R.costModel R.D R.P).run R.env R.P.init i = some (R.lin i)
+    ∀ i, (Lin.sem R.costModel R.P).run R.env (R.P.init R.start) i = some (R.lin i)
   | 0 => by
-    show some R.P.init = some { R.run 0 with world := (R.run 0).world, clock := (R.run 0).clock }
+    show some (R.P.init R.start) = some { R.run 0 with world := (R.run 0).world, clock := (R.run 0).clock }
     rw [hrun.1]
   | i + 1 => by
     obtain ⟨hag, hh, -⟩ := R.view hrun hC R.costModel.sys i
@@ -513,7 +556,7 @@ theorem lockstep (hrun : CRunOf R.costModel R.D R.P R.fns R.oracle R.run) {exts 
       (fun hx c => R.env_answer hrun hx c) (R.step_next hrun i)
     rw [Sem.run_add_of (lockstep hrun hC i) 1]
     refine Sem.run_one ?_
-    show Lin.step R.costModel R.D R.P R.env { R.run i with world := R.W i, clock := R.K i } =
+    show Lin.step R.costModel R.P R.env { R.run i with world := R.W i, clock := R.K i } =
       some { R.run (i + 1) with world := R.W (i + 1), clock := R.K (i + 1) }
     rw [hs, hag]
     simp only [W, K, hh]
@@ -527,17 +570,22 @@ collapsed (`CRunData.inv`), so the Lin run's trace equality with the source and 
 (`lin_sched`) carry over, and the run's clock exceeds the closed clock by the declared cost of the
 C calls, which the source's bound charges through `SysCost.withC exts`. -/
 theorem cEnv : CEnv.Statement := by
-  intro p fp k c P' fns exts hm hl hs L hC costModel D oracle run hD hrun cSyms costModel'
-  let R : CRunData := ⟨costModel, D, P', fns, oracle, run⟩
+  intro p fp k c P' fns exts hm hl hs L hC costModel oracle start run hroot hrun hsep cSyms costModel'
+  let R : CRunData := ⟨costModel, start, P', fns, oracle, run⟩
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl
     (by simp only [Compile.checks, Bool.and_eq_true] at hm; exact hm.2) (checks_lawful hm) hs
-  have hlin : ∀ i, (Lin.sem costModel D P').run R.env P'.init i = some (R.lin i) := R.lockstep hrun hC
+  have hlin : ∀ i, (Lin.sem costModel P').run R.env (P'.init start) i = some (R.lin i) :=
+    R.lockstep hrun hC
   have hinv := R.inv hrun hC costModel.sys
+  -- the closed run's states have the run's blocks, so they stay apart
+  have hsepL : ∀ n u, (Lin.sem costModel P').run R.env (P'.init start) n = some u → u.blocks.Sep :=
+    fun n u hu => by rw [hlin] at hu; cases hu; exact hsep n
+  have hsepF := flatSep_of_lin hl hH L costModel R.env hroot hsepL
   -- the Lin run under the environment has the source's trace
-  have hns := Lin.lower_linearize_neverStuck p fp hl hH D hD R.env costModel
-  have hT := (L.traceEq costModel D R.env hns).symm.trans
-    (Lin.lower_linearize_traceEq p fp hl hH D hD R.env costModel)
-  have htr : ∀ i, (Lin.sem costModel D P').traceAt R.env P'.init i = (R.W i).events := fun i => by
+  have hns := Lin.lower_linearize_neverStuck p fp hl hH R.env costModel start hroot hsepF
+  have hT := (L.traceEq costModel R.env start hns).symm.trans
+    (Lin.lower_linearize_traceEq p fp hl hH R.env costModel start hroot hsepF)
+  have htr : ∀ i, (Lin.sem costModel P').traceAt R.env (P'.init start) i = (R.W i).events := fun i => by
     simp only [Sem.traceAt, hlin i]; rfl
   refine ⟨R.env, fun i => ?_, fun j => ?_, ?_⟩
   · obtain ⟨j, hj⟩ := hT.1 i
@@ -545,7 +593,7 @@ theorem cEnv : CEnv.Statement := by
   · obtain ⟨i, hi⟩ := hT.2 j
     exact ⟨i, _, by rw [← htr]; exact hi, (hinv i).2.1⟩
   -- the schedule of the Lin run gives the reactor steps' positions
-  obtain ⟨μ, hμ0, hμ⟩ := lin_sched hl hH L costModel D hD R.env
+  obtain ⟨μ, hμ0, hμ⟩ := lin_sched hl hH L costModel R.env hroot hsepL
   have hev : ∀ j, (R.W (μ (j + 1))).events = p.events R.env j := fun j => by
     obtain ⟨-, u, hu, he, -⟩ := hμ j
     rw [hlin] at hu; cases hu; exact he
@@ -553,7 +601,7 @@ theorem cEnv : CEnv.Statement := by
     cases j with
     | zero => rw [hμ0]; show (run 0).world.events = []; rw [hrun.1]; rfl
     | succ j => exact hev j
-  have hclk : ∀ n, (Lin.sem costModel D P').clockAt R.env P'.init n = R.K n := fun n => by
+  have hclk : ∀ n, (Lin.sem costModel P').clockAt R.env (P'.init start) n = R.K n := fun n => by
     simp only [Sem.clockAt, hlin n]; rfl
   refine ⟨μ, hμ0, fun j => ?_⟩
   obtain ⟨hle, u, hu, -, hbd, hc⟩ := hμ j

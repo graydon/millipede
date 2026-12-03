@@ -162,6 +162,22 @@ writable and executable, and start the program at its entry with the object's st
 program runs as its source. For other objects only tests check that the programs a system linker
 makes behave like those of Millipede's own linker.
 
+A program with C calls assumes that each C function conforms to the x64 C ABI, and this
+assumption is trusted. The linker places each C function outside the program's code, and the
+function returns with the stack pointer and the callee-saved registers as they were, or halts when
+it does not return. It writes no byte of Millipede's memory but its output buffer and its own
+stack, stays within its declared cost and stack, and runs none of the program's code, so it never
+calls back into the program.
+
+The link of modules compiled one at a time assumes what a C caller does at an export's entry: the
+program is loaded with no page both writable and executable, the instruction pointer is at the
+export's symbol, the stack pointer is at the return address, and the stack below it is readable
+and writable and lies below 2^47. An export takes and returns words only, and its result type
+must have no padding, which the split refuses but no theorem derives. The proof of each module's
+contract asks only that the link place the module, with its own functions at distinct addresses
+and each defined import running outside its code, which Millipede's linker is proved to do.
+The theorem bounds each reactor step's instructions from above.
+
 What the kernel returns from a system call is not trusted, because the oracle may answer any
 call with any result and any bytes, and the theorem holds for every oracle.
 

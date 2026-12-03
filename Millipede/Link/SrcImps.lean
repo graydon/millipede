@@ -1,6 +1,9 @@
 module
 
-public import Millipede.Link.SrcLock
+public import Millipede.Link.SrcPass
+public import Millipede.Link.SrcPre
+public import Millipede.Link.ModuleOf
+public import Millipede.Link.PassOpen
 
 @[expose] public section
 
@@ -31,7 +34,7 @@ Theorem map:
 
 namespace Millipede.Comp.X64
 
-open Millipede.Flat
+open Millipede.Flat Millipede.Mod
 
 open Classical in
 /-- The argument words of a call before allocation placed as the entry map `E` moves them: some
@@ -54,19 +57,19 @@ theorem movedArgs_agree {E : RegAlloc.LocMap} {vs vs' : List UInt64}
 /-- The import `im` of the allocated program seen before allocation: it runs `im` on the call's
 words placed by the entry map `E`. This is data, which only proofs read. -/
 noncomputable def Imp.before (E : RegAlloc.LocMap) (im : Imp) : Imp where
-  mean oracle D vs h w := im.mean oracle D (movedArgs E vs) h w
-  cost oracle D vs h w := im.cost oracle D (movedArgs E vs) h w
+  mean oracle vs h w := im.mean oracle (movedArgs E vs) h w
+  cost oracle vs h w := im.cost oracle (movedArgs E vs) h w
   stack := im.stack
-  pre oracle D vs h w := im.pre oracle D (movedArgs E vs) h w
+  pre oracle vs h w := im.pre oracle (movedArgs E vs) h w
 
 /-- An import that reads its words only at the locations of its entry map `E` and returns `n`
 words is the allocation's move of the import `Imp.before E` it makes. -/
 theorem Imp.before_moved {E : RegAlloc.LocMap} {n : Nat} {im : Imp} (hr : im.ReadsAt E n) :
     Alloc.ImpMoved E n (im.before E) im := by
-  intro oracle D vs vs' h w hA
+  intro oracle vs vs' h w hA
   have hl := movedArgs_agree hA
-  exact ⟨(hr.mean _ _ _ _ _ _ hl).symm, (hr.cost _ _ _ _ _ _ hl).symm, hr.pre _ _ _ _ _ _ hl,
-    fun hw hp => hr.rets _ _ _ _ _ hw hp⟩
+  exact ⟨(hr.mean _ _ _ _ _ hl).symm, (hr.cost _ _ _ _ _ hl).symm, hr.pre _ _ _ _ _ hl,
+    fun hw hp => hr.rets _ _ _ _ hw hp⟩
 
 /-- The imports before allocation of the imports `I` of an allocation with entry maps `maps`. This
 is data, which only proofs read. -/
@@ -91,9 +94,9 @@ theorem impsBefore_moved {P : Lin.Prog} {maps : Array (Array RegAlloc.LocMap)} {
 
 /-- The contract's argument words of a call of signature `sg` are the same for two lists of Lin
 words that agree at the locations of an entry map `E` holding every location the signature reads. -/
-theorem argWords_congr {k : Nat} {sg : Sig} {E : RegAlloc.LocMap} {D : UInt64} {vs vs' : List UInt64}
+theorem argWords_congr {k : Nat} {sg : Sig} {E : RegAlloc.LocMap} {vs vs' : List UInt64}
     (hE : ∀ j, j < sg.args → sg.reads j = true → ∃ p ∈ E, p.2 = k + Compile.x64Args.getD j 0)
-    (h : LocsAgree E vs vs') : argWords k sg D vs = argWords k sg D vs' := by
+    (h : LocsAgree E vs vs') : argWords k sg vs = argWords k sg vs' := by
   apply List.ext_getElem (by simp [argWords_length])
   intro j h1 h2
   rw [argWords_getElem, argWords_getElem]
@@ -110,26 +113,26 @@ locations of the import signature's entry map and returns the signature's count 
 only the words its signature marks, which lie in the signature's live set (`ImpShape.reads`), whose
 locations are those of the entry map (`ImpShape.liveMapped`); its count of returned words is the
 signature's (`ImpShape.retsLen`). -/
-theorem ImpShape.readsAt {D : UInt64} {M k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} {sg : Mod.Sig}
-    (hs : ImpShape D M k c out g e) (hsg : out.imports[g]? = some sg) :
+theorem ImpShape.readsAt {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} {sg : Mod.Sig}
+    (hs : ImpShape k c out g e) (hsg : out.imports[g]? = some sg) :
     (e.imp k).ReadsAt sg.entry sg.rets := by
   have hE : ∀ j, j < e.sig.args → e.sig.reads j = true →
       ∃ p ∈ sg.entry, p.2 = k + Compile.x64Args.getD j 0 :=
     fun j hj hr => hs.liveMapped sg hsg _ (hs.reads sg hsg j hj hr)
-  refine ⟨fun oracle D vs vs' h w hA => ?_, fun oracle D vs vs' h w hA => ?_,
-    fun oracle D vs vs' h w hA hp => ?_, fun oracle D vs h w hw hp _ => ?_⟩
-  · simp only [Export.imp, argWords_congr (D := D) hE hA]
-  · simp only [Export.imp, argWords_congr (D := D) hE hA]
-  · simpa only [Export.imp, argWords_congr (D := D) hE hA] using hp
+  refine ⟨fun oracle vs vs' h w hA => ?_, fun oracle vs vs' h w hA => ?_,
+    fun oracle vs vs' h w hA hp => ?_, fun oracle vs h w hw hp _ => ?_⟩
+  · simp only [Export.imp, argWords_congr hE hA]
+  · simp only [Export.imp, argWords_congr hE hA]
+  · simpa only [Export.imp, argWords_congr hE hA] using hp
   · obtain ⟨sg', hsg', -, hr⟩ := hs.sig
     rw [hsg] at hsg'; cases hsg'
     rw [← hr]
-    exact hs.retsLen _ _ _ _ _ (argWords_length ..) hw hp
+    exact hs.retsLen _ _ _ _ (argWords_length ..) hw hp
 
 /-- Exports that can stand for the imports of a compiled module read their argument words where the
 imports' signatures' entry maps put them, as imports of the module's open semantics. -/
-theorem impsReadSig_of {D : UInt64} {M k c : Nat} {out : Mod.Out} {imps : List Export}
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape D M k c out g e) :
+theorem impsReadSig_of {k c : Nat} {out : Mod.Out} {imps : List Export}
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape k c out g e) :
     ImpsReadSig out.imports (imps.map (Export.imp k)) := by
   intro g im sg him hsg
   simp only [List.getElem?_map, Option.map_eq_some_iff] at him
@@ -140,19 +143,19 @@ theorem impsReadSig_of {D : UInt64} {M k c : Nat} {out : Mod.Out} {imps : List E
 `impsBefore` to give the module's imports `I`, when each import reads its words where its
 signature's entry map puts them. The allocation's entry map of an import is its signature's, and
 the import's stub returns the signature's count of words. -/
-theorem Part.impsBefore_moved {P : Part} (hC : P.Compiled) (M : Nat) {I : List Imp}
+theorem Part.impsBefore_moved {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) {I : List Imp}
     (hlen : I.length = P.base) (hr : ImpsReadSig P.out.imports I) :
-    Alloc.ImpsMoved (P.viewPre M) P.passes.maps (impsBefore P.passes.maps I) I := by
+    Alloc.ImpsMoved P.viewPre P.passes.maps (impsBefore P.passes.maps I) I := by
   refine X64.impsBefore_moved fun g im hg => ?_
   have hlt : g < P.base := hlen ▸ (List.getElem?_eq_some_iff.1 hg).1
   obtain ⟨sg, hsg⟩ : ∃ sg, P.out.imports[g]? = some sg := ⟨_, List.getElem?_eq_getElem hlt⟩
   -- the allocation's entry map of an import is its signature's
   have hmap : RegAlloc.mapOf P.passes.maps g 0 = sg.entry := by
-    obtain ⟨rs, hm, -⟩ := hC.facts.maps
+    obtain ⟨rs, hm, -⟩ := (Part.facts run).maps
     simp [hm, RegAlloc.mapOf, Mod.mapsOf, Array.getElem?_append, hlt]
     rw [List.getElem?_eq_getElem hlt] at hsg; cases hsg; rfl
   -- the import's stub returns the signature's count of words
-  have hret : RegAlloc.retLen (P.viewPre M) g = sg.rets := by
+  have hret : RegAlloc.retLen P.viewPre g = sg.rets := by
     rw [List.getElem?_eq_getElem hlt] at hsg; cases hsg
     simp [RegAlloc.retLen, Part.viewPre, Mod.view_get, hlt, Mod.stubAt, Mod.stubOf]
   rw [hmap, hret]

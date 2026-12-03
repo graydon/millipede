@@ -300,7 +300,10 @@ a module compiled for x64 by the function's own code, because every function fol
 convention, and the function's object gives that code a second global symbol, `mpc_` followed by
 its name. A function gets the symbol when it is not the entry function, has a certified instruction
 bound, returns at most two words and reads at entry only word parameters in their argument
-registers, and any other function is called only from Millipede code. Calls from C into a program
+registers, and any other function is called only from Millipede code. The link theorem for modules assumes that a C caller enters such a function as the x64 C
+ABI asks, with the return address at the stack pointer and a stack below it that fits under
+2^47, and its conclusion is the source program's behaviour with each reactor step's
+instructions bounded from above. Calls from C into a program
 compiled as a whole, calls into C and a driver option that writes relocatable objects are in
 [../roadmap.md](../roadmap.md).
 

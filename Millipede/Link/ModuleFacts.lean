@@ -1,8 +1,8 @@
 module
 
 public import Millipede.Link.ModuleLoad
-public import Millipede.Link.OpenRun
 public import Millipede.Object.ModuleShape
+public import Millipede.Target.X64.AbiAlign
 
 @[expose] public section
 
@@ -10,8 +10,7 @@ public import Millipede.Object.ModuleShape
 # Facts of a compiled module's view
 
 A module's compile checks its allocated functions in its view, the program whose first functions
-are code-less stubs of its imports. The facts here carry those checks to the whole view, with any
-data region, in the form the module's open run reads them. Each own function passes the
+are code-less stubs of its imports. The facts here carry those checks to the whole view, in the form the module's open run reads them. Each own function passes the
 well-formedness check in the view, so the view is well formed and each own function calls only
 functions before it. The compile's budget check of each own function, with the module's
 potentials, is the local budget check of the whole view, because a stub has no code to check.
@@ -56,35 +55,28 @@ theorem Part.wfFn_own {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes
 /-- The own functions of a compiled module's view call only functions before them, with any data
 region and any imports of the module's number. -/
 theorem Part.callsDown {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) {I : List Imp}
-    (hI : I.length = P.base) (mm : Nat) : CallsDownOpen (P.viewM mm) I := by
+    (hI : I.length = P.base) : CallsDownOpen (viewP P.out P.passes) I := by
   intro i fn hi hf g args d hc
   rw [hI] at hi
   obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le hi
   have hj : P.passes.p[j]? = some fn := by rw [← viewP_own]; exact hf
   exact wfFn_call (Part.wfFn_own M hj) hc
 
-/-- A compiled module's view with any data region is well formed, when the module has a function of
+/-- A compiled module's view is well formed, when the module has a function of
 its own. -/
 theorem Part.viewWf {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hne : P.passes.p ≠ [])
-    (mm : Nat) : (P.viewM mm).Wf :=
-  RegAlloc.check_wf (M.viewCheck hne mm)
+    : (viewP P.out P.passes).Wf :=
+  RegAlloc.check_wf (M.viewCheck hne)
 
-/-- x64's instruction count of a Lin step does not read the program's data region. -/
-theorem instrs_mem (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (V : Lin.Prog)
-    (m i pc : Nat) (fn : Lin.Fn) (ins : Lin.Instr) :
-    Millipede.X64.instrs k c mb lvo { V with mem := m } i pc fn ins =
-      Millipede.X64.instrs k c mb lvo V i pc fn ins := by
-  rfl
-
-/-- Every certified position of a compiled module's view, with any data region, passes its local
+/-- Every certified position of a compiled module's view, passes its local
 budget check under the module's potentials, because the module's compile checked each of its own
 functions and a stub has no code. -/
-theorem Part.budget {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (mm : Nat) :
-    Sel.funsOk ((Millipede.X64.counts P.k (Compile.x64C P.o) P.o.selX64 (some P.passes.lv)).ins
-      (P.viewM mm)) (RegAlloc.retLen (P.viewM mm)) Millipede.X64.costModel P.passes.pot.get 0 (P.viewM mm).funs
+theorem Part.budget {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) :
+    Sel.funsOk ((Millipede.X64.counts P.k (Compile.x64C P.o) P.o.sel (some P.passes.lv)).ins
+      (viewP P.out P.passes)) (RegAlloc.retLen (viewP P.out P.passes)) Millipede.X64.costModel P.passes.pot.get 0 (viewP P.out P.passes).funs
       = true := by
   have hb := (emit_budget M.emit).1
-  have hag := Millipede.X64.instrsArr_agree P.k (Compile.x64C P.o) P.o.selX64 (some P.passes.lv)
+  have hag := Millipede.X64.instrsArr_agree P.k (Compile.x64C P.o) P.o.sel (some P.passes.lv)
     (viewP P.out P.passes)
   refine funsOk_of_codeOk 0 _ fun g fn hg => ?_
   rw [Nat.zero_add]
@@ -96,23 +88,19 @@ theorem Part.budget {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) 
   · rename_i hlt
     have hc := codeOk_of_funsOk _ _ hb (g - P.base) fn hg'
     rw [Nat.add_sub_cancel' (Nat.le_of_not_lt hlt)] at hc
-    have hcg : ∀ pc ins, (Millipede.X64.counts P.k (Compile.x64C P.o) P.o.selX64 (some P.passes.lv)).ins
-        (P.viewM mm) g pc fn ins = Millipede.X64.instrsArr P.k (Compile.x64C P.o) P.o.selX64
-          (some P.passes.lv) (Sel.ticksOf (viewP P.out P.passes)) (viewP P.out P.passes).frames
-          (viewP P.out P.passes).retLens (viewP P.out P.passes) g pc fn ins := fun pc ins => by
+    have hcg : ∀ pc ins, (Millipede.X64.counts P.k (Compile.x64C P.o) P.o.sel (some P.passes.lv)).ins
+        (viewP P.out P.passes) g pc fn ins = Millipede.X64.instrsArr P.k (Compile.x64C P.o) P.o.sel
+          (some P.passes.lv) (Sel.ticksOf (viewP P.out P.passes)) (viewP P.out P.passes) g pc fn ins := fun pc ins => by
       have := hag g fn hg pc ins
       simp only [Nat.zero_add] at this
-      exact (instrs_mem _ _ _ _ _ _ _ _ _ _).trans this.symm
+      exact this.symm
     rw [Sel.codeOk_congr (ins' := fun i pc fn x => Millipede.X64.instrsArr P.k (Compile.x64C P.o)
-      P.o.selX64 (some P.passes.lv) (Sel.ticksOf (viewP P.out P.passes)) (viewP P.out P.passes).frames
-      (viewP P.out P.passes).retLens (viewP P.out P.passes) i pc fn x) hcg, show RegAlloc.retLen (P.viewM mm) = RegAlloc.retLen (viewP P.out P.passes)
-      from rfl, ← RegAlloc.natAt_retLens_eq]
+      P.o.sel (some P.passes.lv) (Sel.ticksOf (viewP P.out P.passes)) (viewP P.out P.passes) i pc fn x) hcg, ← RegAlloc.natAt_retLens_eq]
     exact hc
 
-/-- Each own function of a compiled module without the entry function contains `ret` and no
-`base` instruction. -/
+/-- Each own function of a compiled module without the entry function contains `ret`. -/
 theorem Part.shape {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (ht : P.s.top = none)
-    {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) : HasRet fn ∧ NoBaseFn fn := by
+    {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) : HasRet fn := by
   refine M.shape hj ?_
   have F := PassFacts.of M.passes
   have := (List.getElem?_eq_some_iff.1 hj).1
@@ -122,9 +110,9 @@ theorem Part.shape {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (
 /-- A function of a compiled module's view that makes a call and comes before the entry function
 is a function of the module's table, which contains `ret`. -/
 theorem Part.returns_of_calls {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
-    (mm g : Nat) (hlt : g < P.base + P.s.fns.length)
-    (hc : Millipede.X64.Calls (Sel.calleeFn (P.viewM mm) g)) :
-    Millipede.X64.returns (Sel.calleeFn (P.viewM mm) g) = true := by
+    (g : Nat) (hlt : g < P.base + P.s.fns.length)
+    (hc : Millipede.X64.Calls (Sel.calleeFn (viewP P.out P.passes) g)) :
+    Millipede.X64.returns (Sel.calleeFn (viewP P.out P.passes) g) = true := by
   obtain ⟨pc, ins, hpc⟩ := hc.code
   unfold Sel.calleeFn at hpc ⊢
   change ((viewP P.out P.passes).funs[g]?.getD default).code[pc]? = _ at hpc
@@ -145,18 +133,18 @@ theorem Part.returns_of_calls {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out 
       have hj : g - P.out.imports.length < P.s.fns.length := by
         have : P.out.imports.length = P.base := rfl
         omega
-      simpa [Millipede.X64.returns, HasRet] using (M.shape hf hj).1
+      simpa [Millipede.X64.returns, HasRet] using M.shape hf hj
 
 /-- In the view of a compiled module, every callee that makes a call returns: a call names a
 function before its caller, so never the entry function, which comes last. -/
-theorem Part.calleesReturn {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (mm : Nat) :
-    Millipede.X64.CalleesReturn (P.viewM mm) := by
+theorem Part.calleesReturn {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) :
+    Millipede.X64.CalleesReturn (viewP P.out P.passes) := by
   intro i fi pc g args d hi hpc hc
   have hstub : P.base ≤ i := by
     refine Nat.le_of_not_lt fun hlt => ?_
     have h := (viewP_get P.out P.passes i)
-    change (P.viewM mm).funs[i]? = _ at h
-    rw [hi, if_pos hlt] at h
+    change (viewP P.out P.passes).funs[i]? = _ at h
+    rw [hi, ite_eq_left_iff.mpr (fun h => absurd hlt h)] at h
     cases h
     simp [stubAt_code] at hpc
   obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le hstub
@@ -171,19 +159,14 @@ theorem Part.calleesReturn {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.p
     simp only [viewP, view, List.length_append, List.length_map, List.length_range] at h1
     have : P.out.imports.length = P.base := rfl
     omega
-  exact Part.returns_of_calls M mm g (by omega) hc
+  exact Part.returns_of_calls M g (by omega) hc
 
 /-- Each own function of a compiled module without the entry function returns. -/
 theorem Part.ownReturns {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
-    (ht : P.s.top = none) {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) (mm : Nat) :
-    Millipede.X64.returns (Sel.calleeFn (P.viewM mm) (P.base + j)) = true := by
+    (ht : P.s.top = none) {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) :
+    Millipede.X64.returns (Sel.calleeFn (viewP P.out P.passes) (P.base + j)) = true := by
   unfold Sel.calleeFn
-  rw [show (P.viewM mm).funs[P.base + j]? = some fn from (viewP_own P.out P.passes j).trans hj]
-  simpa [Millipede.X64.returns, HasRet] using (Part.shape M ht hj).1
-
-/-- No own function of a compiled module without the entry function has a `base` instruction. -/
-theorem Part.noBase {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
-    (ht : P.s.top = none) : P.NoBase :=
-  fun _ _ x hj => (Part.shape M ht hj).2 x
+  rw [show (viewP P.out P.passes).funs[P.base + j]? = some fn from (viewP_own P.out P.passes j).trans hj]
+  simpa [Millipede.X64.returns, HasRet] using Part.shape M ht hj
 
 end Millipede.Comp.X64

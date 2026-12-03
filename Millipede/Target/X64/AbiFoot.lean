@@ -10,14 +10,18 @@ public import Millipede.Target.X64.AbiExt
 A memory narrows another when it holds the same bytes with the same read and execute permissions
 and is writable at fewer addresses. A machine step from a narrowed memory that succeeds also
 succeeds from the wider memory, with the same registers, world and bytes, because a store that
-the narrowed memory allows the wider one allows too. A run of the selected code therefore stores
-only where a narrowed memory lets it store, so a run from the entry state with write permission
-kept only on the data region and the stack region leaves every other byte as it was, and the run
-from the real entry state does the same.
+the narrowed memory allows the wider one allows too (`run_narrow`). A run of the selected code
+from the entry state with write permission kept only on the stack window therefore leaves every
+byte outside the window as it was, and the run from the real entry state stores the same bytes.
 
-The preserved registers that hold no location keep the caller's values, because the x64
-convention's register invariant says so under a caller outside the program and every instruction
-the selector emits keeps that invariant.
+The headline theorem is `call_ext_out`, which adds those bytes to `call_ext`. The narrowed entry
+state starts a machine run of its own, whose stack oracle Lin must use, so the proof also shows
+that the Lin run reaches the same end under that oracle. A Lin step reads the oracle only at a
+call, at the count of calls before it (`step_withOracle`), so a run under an oracle that agrees
+below the end's call count reaches the same end (`run_withOracle`). The narrowed machine run and
+the real one count the same entries and read the same fills as far as the narrowed run reaches
+(`ownRun_narrow`, from `oracle_agree`), and `ext_calls` shows that it reaches each call the Lin
+run makes. `narrow_end` moves the narrowed run's end to the real entry state.
 -/
 
 namespace Millipede
@@ -266,35 +270,219 @@ theorem runAll_narrow {oracle : Oracle} {Q : State → Prop}
   cases hx
   exact hQ y.1 _ rfl (hall k hk y hy)
 
-/-! ## The entry state with write permission only where the call may store -/
+/-! ## A Lin run under a changed stack oracle -/
+
+/-- Lin state `s` with its stack oracle replaced by `O`. -/
+def withOracle (O : StackOracle) (s : Lin.State) : Lin.State :=
+  { s with blocks := { s.blocks with oracle := O } }
+
+/-- How one Lin step from `s` to `s'` relates to the step from `s` under another stack oracle `O`,
+which reaches `s''` (evidence). The step keeps the oracle and counts at most one call, a call is
+counted only from a running state and keeps the world, and the step under `O` counts as many calls
+and reaches the same world. When the step counts a call and `O` agrees with the oracle at the count
+before it, or when it counts none, the step under `O` reaches `s'` under `O`. -/
+structure StepUnder (O : StackOracle) (s s' s'' : Lin.State) : Prop where
+  /-- the step keeps the stack oracle -/
+  oracle : s'.blocks.oracle = s.blocks.oracle
+  /-- the call count does not decrease -/
+  calls_le : s.blocks.calls ≤ s'.blocks.calls
+  /-- the step counts at most one call -/
+  calls_succ : s'.blocks.calls ≤ s.blocks.calls + 1
+  /-- a counted call is made from a running state and keeps the world -/
+  call_running : s.blocks.calls < s'.blocks.calls → s.world.halted = false ∧ s'.world = s.world
+  /-- the step under `O` counts as many calls -/
+  calls_under : s''.blocks.calls = s'.blocks.calls
+  /-- the step under `O` reaches the same world -/
+  world_under : s''.world = s'.world
+  /-- under an oracle that agrees at a counted call the step reaches `s'` with the oracle replaced
+  -/
+  agree : (s.blocks.calls < s'.blocks.calls → O s.blocks.calls = s.blocks.oracle s.blocks.calls) →
+    s'' = withOracle O s'
+
+/-- A Lin step reads the stack oracle only at a call, at the call count before the step, so it
+succeeds under any other oracle as `StepUnder` says. -/
+theorem step_withOracle {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle} {s s' : Lin.State}
+    (h : Lin.step costModel P oracle s = some s') (O : StackOracle) :
+    ∃ s'', Lin.step costModel P oracle (withOracle O s) = some s'' ∧ StepUnder O s s' s'' := by
+  -- an access check reads only the reachable blocks, never the oracle
+  have key : ∀ (b : Blocks) fr (i : Lin.Instr), i.memOk { b with oracle := O } fr = i.memOk b fr := by
+    intro b
+    have hx : ∀ (as : List Flat.ExtArg) fr, Lin.extMemOk { b with oracle := O } fr as = Lin.extMemOk b fr as := by
+      intro as fr; induction as with
+      | nil => rfl
+      | cons a as ih => cases a <;> simp only [Lin.extMemOk, ih] <;> rfl
+    intro fr i; cases i <;> first | rfl | exact hx _ _
+  unfold Lin.step at h ⊢
+  simp only [withOracle]
+  by_cases hw : s.world.halted = true
+  · simp only [hw, ite_true, Option.some.injEq] at h ⊢; subst h
+    exact ⟨_, rfl, rfl, Nat.le_refl _, Nat.le_succ _, fun h => absurd h (Nat.lt_irrefl _), rfl, rfl, fun _ => rfl⟩
+  simp only [hw] at h ⊢
+  cases hf : P.funs[s.fn]? with
+  | none => simp only [hf] at h; cases h
+  | some fn =>
+  simp only [hf] at h ⊢
+  cases hi : fn.code[s.pc]? with
+  | none => simp only [hi] at h; cases h
+  | some i =>
+  simp only [hi, key] at h ⊢
+  cases hm : i.memOk s.blocks s.frame
+  · simp only [hm] at h; cases h
+  simp only [hm, ite_true] at h ⊢
+  cases i <;> simp only [Lin.exec, Option.some.injEq, Bool.false_eq_true, ite_false] at h ⊢
+  case call f args d =>
+    subst h
+    refine ⟨_, rfl, rfl, Nat.le_succ _, Nat.le_refl _, fun _ => ⟨by simpa using hw, rfl⟩, rfl, rfl, fun hO => ?_⟩
+    have h0 := hO (by simp [Blocks.push])
+    simp only [withOracle, Blocks.push, Blocks.enterHeap, Blocks.calleeBase, h0]
+  case ret =>
+    cases hst : s.stack with
+    | nil => simp only [hst] at h; cases h
+    | cons a st =>
+      simp only [hst, Option.some.injEq] at h ⊢; subst h
+      refine ⟨_, rfl, ?_, ?_, ?_, fun h => ?_, ?_, rfl, fun _ => ?_⟩ <;>
+        cases hsv : s.blocks.saved <;> simp_all [Blocks.pop, withOracle]
+  all_goals (subst h; exact ⟨_, rfl, rfl, Nat.le_refl _, Nat.le_succ _, fun h => absurd h (Nat.lt_irrefl _), rfl, rfl, fun _ => rfl⟩)
+
+/-- A Lin run under another stack oracle `O` that agrees with the run's oracle below the call
+count of the run's end reaches that end under `O`. The run keeps its oracle and never decreases
+the call count, so each step reads the oracle below the end's count (`step_withOracle`). -/
+theorem run_withOracle {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle} (O : StackOracle) :
+    ∀ (d : Nat) {s s' : Lin.State}, (Lin.sem costModel P).run oracle s d = some s' →
+      s'.blocks.oracle = s.blocks.oracle ∧ s.blocks.calls ≤ s'.blocks.calls ∧
+      ((∀ i, i < s'.blocks.calls → O i = s.blocks.oracle i) →
+        (Lin.sem costModel P).run oracle (withOracle O s) d = some (withOracle O s'))
+  | 0, s, s', h => by cases h; exact ⟨rfl, Nat.le_refl _, fun _ => rfl⟩
+  | d + 1, s, s', h => by
+    obtain ⟨s₁, hs, hd⟩ := Sem.run_succ_some h
+    obtain ⟨s'', hs'', hU⟩ := step_withOracle hs O
+    obtain ⟨ho, hle, hrun⟩ := run_withOracle O d hd
+    refine ⟨ho.trans hU.oracle, Nat.le_trans hU.calls_le hle, fun hO => ?_⟩
+    have h1 : s'' = withOracle O s₁ := hU.agree fun hi => hO _ (by omega)
+    rw [Sem.run_succ]
+    change (Lin.step costModel P oracle (withOracle O s)).bind _ = _
+    rw [hs'', h1, Option.bind_some]
+    exact hrun fun i hi => (hO i hi).trans (congrFun hU.oracle i).symm
+
+/-! ## The stack oracle of a run with a narrowed memory -/
+
+/-- A count below a run's count of entries before step `e` is the count of a counted entry
+before `e`. -/
+theorem entry_of_lt_count {α : Type} (r : MachineRun α) {n : Nat} :
+    ∀ {e : Nat}, n < r.entryCount e → ∃ k, k < e ∧ r.entryAt k = true ∧ r.entryCount k = n
+  | 0, h => absurd h (Nat.not_lt_zero _)
+  | e + 1, h => by
+    by_cases hn : n < r.entryCount e
+    · obtain ⟨k, hk, h1, h2⟩ := entry_of_lt_count r hn; exact ⟨k, by omega, h1, h2⟩
+    · cases he : r.entryAt e
+      · rw [r.entryCount_succ_of_not_entry he] at h; omega
+      · rw [r.entryCount_succ_of_entry he] at h; exact ⟨e, by omega, he, by omega⟩
+
+/-- Two runs whose counted entries agree before step `e` have the same counts up to `e`. -/
+theorem count_agree {α : Type} (r r' : MachineRun α) {e : Nat}
+    (h : ∀ j, j < e → r'.entryAt j = r.entryAt j) : ∀ j, j ≤ e → r'.entryCount j = r.entryCount j
+  | 0, _ => rfl
+  | j + 1, hj => by
+    simp only [MachineRun.entryCount, count_agree r r' h j (by omega), h j (by omega)]
+
+/-- Run `r'` defines the stack oracle of run `r` below its count of entries before step `e`, when
+the two runs have the same counted entries before `e` and every state of `r'` before `e` has a
+state of `r` at the same step that reads the same fill. Each such count belongs to a counted entry
+of `r'` before `e` (`entry_of_lt_count`), which is a counted entry of `r` with the same count. -/
+theorem oracle_agree {α : Type} (r r' : MachineRun α) {e : Nat}
+    (hent : ∀ j, j < e → r'.entryAt j = r.entryAt j)
+    (hfill : ∀ j y', j < e → r'.state j = some y' → ∃ y, r.state j = some y ∧ r.fillOf y = r'.fillOf y')
+    {n : Nat} (hn : n < r'.entryCount e) : r'.oracle n = r.oracle n := by
+  obtain ⟨k, hk, hent', rfl⟩ := entry_of_lt_count r' hn
+  cases hs : r'.state k with
+  | none => simp [MachineRun.entryAt, hs] at hent'
+  | some y' =>
+    obtain ⟨y, hy, hf⟩ := hfill k y' hk hs
+    rw [r'.oracle_at hent' hs, count_agree r r' hent k (by omega),
+      r.oracle_at (by rw [← hent k hk]; exact hent') hy, hf]
+
+/-- The program's machine run from `m₀` is the machine's run from `m₀` at clock `0`. -/
+theorem ownRun_state (C : Sel.Conv arch) (P : Lin.Prog) (A : Asm.Prog arch)
+    (symTab : String → Option UInt64) (oracle : Oracle) (m₀ : State) :
+    ∀ k, (Sel.ownRun linux C P A symTab oracle m₀).state k = M.run oracle (m₀, 0) k
+  | 0 => rfl
+  | k + 1 => by
+    have ih := ownRun_state C P A symTab oracle m₀ k
+    change (MachineRun.ofStep (M.step oracle) (m₀, 0) k).bind (M.step oracle) = _
+    change MachineRun.ofStep (M.step oracle) (m₀, 0) k = _ at ih
+    rw [ih, Sem.run_add (S := M) oracle (m₀, 0) k 1]
+    cases M.run oracle (m₀, 0) k with
+    | none => rfl
+    | some t =>
+      show M.step oracle t = (M.step oracle t).bind (fun s' => M.run oracle s' 0)
+      cases M.step oracle t <;> rfl
+
+/-- A state with a wider memory is at the same direct call. -/
+theorem callAt_narrow {x : State} {m : Memory} (h : Narrow x.mem m) :
+    arch.isa.callAt { x with mem := m } = arch.isa.callAt x := by
+  unfold Isa.callAt Isa.fetchDecode
+  simp only [← h.fetch]
+
+/-- The program's machine run from an entry state with a narrowed memory defines the stack
+oracle of the run from the entry state below its count of entries before any step it reaches.
+Each state of the narrowed run is a state of the wide run with the same registers and bytes
+(`run_narrow`), so both runs count the same entries and read the same fills. -/
+theorem ownRun_narrow (C : Sel.Conv arch) {P : Lin.Prog} {A : Asm.Prog arch}
+    {symTab : String → Option UInt64} {oracle : Oracle} {m₀ : State} {W : UInt64 → Bool} {e : Nat}
+    {x' : M.State}
+    (he : (Sel.ownRun linux C P A symTab oracle { m₀ with mem := m₀.mem.restrict W }).state e = some x')
+    {n : Nat}
+    (hn : n < (Sel.ownRun linux C P A symTab oracle { m₀ with mem := m₀.mem.restrict W }).entryCount e) :
+    (Sel.ownRun linux C P A symTab oracle { m₀ with mem := m₀.mem.restrict W }).oracle n =
+      (Sel.ownRun linux C P A symTab oracle m₀).oracle n := by
+  -- each state of the narrowed run before `e` is a state of the wide run with a wider memory
+  have hst : ∀ j y', (Sel.ownRun linux C P A symTab oracle { m₀ with mem := m₀.mem.restrict W }).state j =
+      some y' → ∃ m', (Sel.ownRun linux C P A symTab oracle m₀).state j = some ({ y'.1 with mem := m' }, y'.2) ∧
+        Narrow y'.1.mem m' := by
+    intro j y' hj
+    obtain ⟨m', h1, h2⟩ := run_narrow j (p := ({ m₀ with mem := m₀.mem.restrict W }, 0))
+      (restrict_narrow m₀.mem W) ((ownRun_state C P A symTab oracle _ j).symm.trans hj)
+    exact ⟨m', (ownRun_state C P A symTab oracle m₀ j).trans h1, h2⟩
+  have hdef : ∀ j, j < e → ∃ y',
+      (Sel.ownRun linux C P A symTab oracle { m₀ with mem := m₀.mem.restrict W }).state j = some y' := by
+    intro j hj
+    have he' := (ownRun_state C P A symTab oracle _ e).symm.trans he
+    have := Sem.run_isSome_of_le (S := M) (oracle := oracle) (s := ({ m₀ with mem := m₀.mem.restrict W }, 0))
+      (Nat.le_of_lt hj) (by rw [he']; rfl)
+    obtain ⟨y', hy⟩ := Option.isSome_iff_exists.mp this
+    exact ⟨y', (ownRun_state C P A symTab oracle _ j).trans hy⟩
+  refine oracle_agree _ _ (fun j hj => ?_) (fun j y' _ hy => ?_) hn
+  · obtain ⟨y', hy'⟩ := hdef j hj
+    obtain ⟨m', hw, hn'⟩ := hst j y' hy'
+    simp only [MachineRun.entryAt, hy', hw]
+    show Sel.ownEntry P A symTab y'.1 = Sel.ownEntry P A symTab { y'.1 with mem := m' }
+    simp only [Sel.ownEntry, callAt_narrow hn']
+  · obtain ⟨m', hw, hn'⟩ := hst j y' hy
+    refine ⟨_, hw, ?_⟩
+    show Sel.ownFill C P A symTab { y'.1 with mem := m' } = Sel.ownFill C P A symTab y'.1
+    simp only [Sel.ownFill, callAt_narrow hn', ← hn'.bytes]
+
+/-! ## The entry state with write permission only in the stack window -/
 
 section Foot
 open Sel
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
-  {symTab : String → Option UInt64} {lo N : Nat}
+  {symTab : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn}
 
-/-- The addresses where the selected code of a call from outside the program may store: the data
-region of `M` bytes at `D` and the stack region of `N` words from `lo`. -/
-def footW (D : UInt64) (M lo N : Nat) (a : UInt64) : Bool :=
-  decide ((a - D).toNat < M) || decide (lo ≤ a.toNat ∧ a.toNat < lo + 8 * N)
+/-- The addresses where the selected code of a call from outside the program may store: the
+stack window of `N` words from `lo`. -/
+def footW (lo N : Nat) (a : UInt64) : Bool :=
+  decide (lo ≤ a.toNat ∧ a.toNat < lo + 8 * N)
 
-/-- The data region relation holds in a wider memory when it holds in a narrowed one. -/
-theorem dataRel_narrow {D : UInt64} {M : Nat} {m' m : Memory} {h : Flat.Heap} (hn : Narrow m' m)
-    (hr : DataRel D M m' h) : DataRel D M m h := fun i hi =>
-  ⟨(hn.readable _) ▸ (hr i hi).1, hn.writable _ (hr i hi).2.1, hn.bytes ▸ (hr i hi).2.2⟩
-
-/-- The entry state with write permission kept only on the data region and the stack region is
-an entry state too, because the program's code and constants are not writable anyway and the
-data region and the stack region keep their permissions. -/
-theorem extEntry_restrict {g : Nat} {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) {D : UInt64}
-    (hD : symTab memSym = some D) :
-    ExtEntry k c mb P A symTab lo N g { m₀ with mem := m₀.mem.restrict (footW D P.mem lo N) } := by
-  have hn := Memory.restrict_narrow m₀.mem (footW D P.mem lo N)
+/-- The entry state with write permission kept only on the stack window is an entry state too,
+because the program's code and constants are not writable anyway and the window keeps its
+permissions. -/
+theorem extEntry_restrict {g : Nat} {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) :
+    ExtEntry k c mb P A symTab lo N g { m₀ with mem := m₀.mem.restrict (footW lo N) } := by
+  have hn := Memory.restrict_narrow m₀.mem (footW lo N)
   have htop := hE.region.top
-  obtain ⟨D', hD', hle, hrel⟩ := hE.data
-  rw [hD] at hD'; cases hD'
   refine ⟨⟨fun f hf => ?_, fun d hd => ?_⟩, Memory.restrict_wx hE.wx _, hE.pc, hE.sp,
-    ⟨fun i hi => ?_, htop⟩, ⟨D, hD, hle, fun i hi => ?_⟩, hE.running⟩
+    ⟨fun i hi => ?_, htop⟩, hE.distinct, hE.sized, hE.running⟩
   · intro a ha
     obtain ⟨bs, h2, h3⟩ := hE.loaded.1 f hf a ha
     exact ⟨bs, h2, hn.codeAt a bs h3⟩
@@ -303,17 +491,21 @@ theorem extEntry_restrict {g : Nat} {m₀ : State} (hE : ExtEntry k c mb P A sym
     simp only [Memory.restrict_writable, h3 i hi, Bool.false_and]
   · refine ⟨by rw [hn.readable]; exact (hE.region.rw i hi).1, ?_⟩
     simp only [Memory.restrict_writable, (hE.region.rw i hi).2, Bool.true_and, footW,
-      Bool.or_eq_true, decide_eq_true_eq, UInt64.toNat_ofNat']
-    right
+      decide_eq_true_eq, UInt64.toNat_ofNat']
     rw [Nat.mod_eq_of_lt (by omega)]
     omega
-  · obtain ⟨h1, h2, h3⟩ := hrel i hi
-    refine ⟨by rw [hn.readable]; exact h1, ?_, h3⟩
-    simp only [Memory.restrict_writable, h2, Bool.true_and, footW, Bool.or_eq_true,
-      decide_eq_true_eq]
-    left
-    rw [UInt64.add_comm, UInt64.add_sub_cancel, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
-    exact hi
+
+/-- `ExtEndRegs` speaks of the registers, the world and the return-address word of the end state,
+so it holds in a wider memory with the same bytes. -/
+theorem extEndRegs_narrow {g : Nat} {ra : UInt64} {regs : Nat → UInt64} {s : Lin.State} {t : State}
+    {m : Memory} (hn : Narrow t.mem m) (h : ExtEndRegs k c mb P lo N g ra regs s t) :
+    ExtEndRegs k c mb P lo N g ra regs s { t with mem := m } := by
+  unfold ExtEndRegs at h ⊢
+  split
+  · rwa [ite_eq_left ‹_›] at h
+  · rw [ite_eq_right ‹_›] at h
+    obtain ⟨fn, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+    exact ⟨fn, h1, h2, h3, h4, h5, h6, h7, (word_congr fun _ _ => by rw [← hn.bytes]).trans h8⟩
 
 end Foot
 
@@ -335,60 +527,58 @@ theorem run_frame {oracle : Oracle} :
           exact (Abi.step_respects linux laws oracle hs').1
       exact Memory.Frame.trans h1 (run_frame n t₁ t' h)
 
-/-- Byte `i` of the bytes from `a` on is the byte at `a + i`. -/
-theorem bytesFrom_getD (m : Memory) : ∀ (n : Nat) (a : UInt64) (i : Nat), i < n →
-    (bytesFrom m a n).getD i 0 = m.bytes (a + UInt64.ofNat i)
-  | 0, _, _, h => absurd h (Nat.not_lt_zero _)
-  | n + 1, a, 0, _ => by simp [bytesFrom]
-  | n + 1, a, i + 1, h => by
-    simp only [bytesFrom, List.getD_cons_succ]
-    rw [bytesFrom_getD m n (a + 1) i (by omega), add_one_ofNat]
-
-theorem bytesFrom_length (m : Memory) : ∀ (n : Nat) (a : UInt64), (bytesFrom m a n).length = n
-  | 0, _ => rfl
-  | n + 1, a => by simp [bytesFrom, bytesFrom_length m n (a + 1)]
-
-/-- Two memories that hold the same stack word hold the same eight bytes there. -/
-theorem word_bytes {m m' : Memory} {lo k : Nat} (h : word m' lo k = word m lo k) {i : Nat}
-    (hi : i < 8) : m'.bytes (wa lo k + UInt64.ofNat i) = m.bytes (wa lo k + UInt64.ofNat i) := by
-  have hl : ∀ m : Memory, bytesFrom m (wa lo k) 8 = natBytes 8 (word m lo k).toNat := fun m => by
-    have h8 := bytesFrom_length m 8 (wa lo k)
-    have h := natBytes_natOfBytes (bytesFrom m (wa lo k) 8)
-    rw [h8] at h
-    rw [word, decodeLE_toNat _ (by omega)]
-    exact h.symm
-  rw [← bytesFrom_getD m' 8 _ i hi, ← bytesFrom_getD m 8 _ i hi, hl m', hl m, h]
-
-/-- Memories with the same bytes hold the same stack words. -/
-theorem word_of_bytes {m m' : Memory} (h : m'.bytes = m.bytes) (lo k : Nat) :
-    word m' lo k = word m lo k :=
-  word_congr fun _ _ => by rw [h]
-
-section CallFoot
+section CallOut
 open Sel
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
   {symTab : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn}
 
-/-- `ExtEnd` speaks of the registers, the world, the return-address word and the data region of
-the end state, so it holds in a wider memory with the same bytes. -/
-theorem extEnd_narrow {g : Nat} {ra : UInt64} {regs : Nat → UInt64} {s : Lin.State} {t : State}
-    {m : Memory} (hn : Narrow t.mem m) (h : ExtEnd k c mb P symTab lo N g ra regs s t) :
-    ExtEnd k c mb P symTab lo N g ra regs s { t with mem := m } := by
-  unfold ExtEnd at h ⊢
-  split
-  · rwa [ite_eq_left ‹_›] at h
-  · rw [ite_eq_right ‹_›] at h
-    obtain ⟨fn, h1, h2, h3, h4, h5, h6, h7, h8, D, hD, hle, hrel⟩ := h
-    exact ⟨fn, h1, h2, h3, h4, h5, h6, h7, (word_of_bytes hn.bytes.symm lo (N - 1)).trans h8, D, hD,
-      hle, dataRel_narrow hn hrel⟩
+/-- A run from the entry state with write permission kept only on the stack window, which ends as
+`ExtEndRegs` says with a Lin heap that holds the entry's bytes outside the window, is a run from
+the entry state itself that ends as `ExtEnd` says, after as many steps at the same clock, and a
+predicate of the registers that holds along the narrowed run holds along it. The run from the
+entry state stores the same bytes (`run_narrow`), and outside the window the narrowed memory is
+not writable, so there the end keeps the entry's bytes. -/
+theorem narrow_end {g : Nat} {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) {oracle : Oracle}
+    {Q : State → Prop} (hQ : ∀ x y : State, x.regs = y.regs → Q x → Q y) {cy e : Nat} {t : M.State}
+    {ra : UInt64} {regs : Nat → UInt64} {s : Lin.State}
+    (hr : M.run oracle ({ m₀ with mem := m₀.mem.restrict (footW lo N) }, cy) e = some t)
+    (hall : RunAll oracle Q ({ m₀ with mem := m₀.mem.restrict (footW lo N) }, cy) e)
+    (hend : ExtEndRegs k c mb P lo N g ra regs s t.1)
+    (hheap : s.world.halted = false → HeapOut lo N m₀ s.mem) :
+    ∃ t', M.run oracle (m₀, cy) e = some t' ∧ t'.2 = t.2 ∧ RunAll oracle Q (m₀, cy) e ∧
+      ExtEnd k c mb P lo N g ra regs s t'.1 := by
+  have hn := Memory.restrict_narrow m₀.mem (footW lo N)
+  have htop := hE.region.top
+  obtain ⟨m', hr', hn'⟩ := run_narrow e (p := ({ m₀ with mem := m₀.mem.restrict (footW lo N) }, cy)) hn hr
+  refine ⟨({ t.1 with mem := m' }, t.2), hr', rfl, runAll_narrow hQ hn hall (by rw [hr]; rfl),
+    extEnd_of_regs (extEndRegs_narrow hn' hend) fun hh a ha => ?_⟩
+  -- outside the window the narrowed memory is not writable, so the run kept the entry's byte
+  have hw : (m₀.mem.restrict (footW lo N)).writable a = false := by
+    simp only [Memory.restrict_writable, footW, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+    refine Or.inr fun ⟨h1, h2⟩ => ha ?_
+    simp only [Memory.InRange, UInt64.toNat_sub, UInt64.toNat_ofNat']
+    have := a.toNat_lt
+    rw [Nat.mod_eq_of_lt (a := lo) (by omega)]
+    omega
+  exact ((congrFun hn'.bytes a).symm.trans ((run_frame e _ _ hr).2.2 a hw)).trans (hheap hh a ha).symm
 
-/-- The run of `call_ext`, with the same hypotheses, also keeps every byte outside the data
-region and outside the words of the stack region below the return address, unless its world
-halts. With the preserved registers that `ExtEnd` gives, this is all that the call leaves to its
-caller. The run from the entry state with write permission kept only on the data region and the
-stack region gives such a run: it cannot store anywhere else, the run from the real entry state
-stores the same bytes, and the return-address word holds the return address at the end. -/
-theorem call_ext_foot (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
+/-- A call of function `g` under the standard convention from outside the program. From an
+`ExtEntry` state, whenever the Lin run of `g` from a frame that agrees with the location registers
+on every location live at `g`'s entry, the bytes of memory and the world, and the start rooted at
+`g`'s own block with the stack oracle of the machine run from the entry, reaches `ret` with nothing
+suspended or halts, the machine runs to the end that `ExtEnd` describes. Every state of the run is
+within the stack bound, and the machine executes at most `g`'s entry sequence, the certified
+potential of `g`'s entry, the Lin clock and eight more instructions, and a running Lin end has
+the entry's bytes outside the window in its heap.
+The proof runs `call_ext` from the entry state with write permission kept only on the stack
+window, which cannot store outside the window, and moves the run to the real entry state by
+`narrow_end`. The narrowed run's stack oracle agrees with the real one below every call count the
+Lin run reaches: by induction along the Lin run, the step that makes call `i` runs under either
+oracle, and `ext_calls` finds that call among the narrowed run's counted entries
+(`ownRun_narrow`). So the Lin run under the narrowed oracle reaches the same end
+(`run_withOracle`). Outside the window the end's bytes are then the entry's, which Lin's heap
+keeps (`HeapOut`). -/
+theorem call_ext_out (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
     (hcode : ∀ g, Sel.HasCode P g)
     {costModel : CostModel} {Ct : Sel.Cert}
     (hb : Sel.budgetOk (counts k c mb (lf.live P)) costModel P Ct = true)
@@ -398,55 +588,64 @@ theorem call_ext_foot (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P
     (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
       x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
     {d : Nat} {s : Lin.State}
-    (hrun : (Lin.sem costModel ((conv k c mb).base symTab) P).run oracle ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0, Blocks.start ((conv k c mb).start P symTab)⟩ d =
-      some s)
+    (hrun : (Lin.sem costModel P).run oracle (extLin k c mb lf P A symTab lo N g oracle m₀ fr) d = some s)
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
     (cy : Nat) :
     ∃ e t, M.run oracle (m₀, cy) e = some t ∧
       (t.2 : Int) ≤ cy + ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) + v +
         s.clock + 8 ∧
-      RunAll oracle (SpBound (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
-        (fun x => m₀.regs.gpr (preg x))) lf) P lo N) (m₀, cy) e ∧
-      ExtEnd k c mb P symTab lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
-      (t.1.world.halted = false → ∀ D, symTab memSym = some D → ∀ a : UInt64,
-        ¬ Memory.InRange D P.mem a → (a.toNat < lo ∨ lo + 8 * (N - 1) ≤ a.toNat) →
-        t.1.mem.bytes a = m₀.mem.bytes a) := by
-  obtain ⟨D, hD, hDlo, -⟩ := hE.data
-  have hn := Memory.restrict_narrow m₀.mem (footW D P.mem lo N)
-  obtain ⟨e, t, hr, hle, hall, hend'⟩ :=
-    call_ext hk hsel hwf hcode hb hg hB hv (extEntry_restrict hE hD) hfr hrun hend cy
-  obtain ⟨m', hr', hn'⟩ := run_narrow e (p := ({ m₀ with mem := m₀.mem.restrict (footW D P.mem lo N) }, cy)) hn hr
-  have htop := hE.region.top
-  refine ⟨e, ({ t.1 with mem := m' }, t.2), hr', hle,
-    runAll_narrow (fun x y h hx => by unfold SpBound at hx ⊢; rw [← h]; exact hx) hn hall
-      (by rw [hr]; rfl),
-    extEnd_narrow hn' hend', fun hh D' hD' a hno ha => ?_⟩
-  rw [hD] at hD'; cases hD'
-  show m'.bytes a = m₀.mem.bytes a
-  rw [← hn'.bytes]
-  by_cases hhi : lo + 8 * N ≤ a.toNat ∨ a.toNat < lo
-  · -- outside both regions the narrowed memory is not writable, so the run kept the byte
-    have hw : (m₀.mem.restrict (footW D P.mem lo N)).writable a = false := by
-      simp only [Memory.restrict_writable, footW, Bool.and_eq_false_iff, Bool.or_eq_false_iff,
-        decide_eq_false_iff_not]
-      exact Or.inr ⟨hno, by omega⟩
-    exact (run_frame e _ _ hr).2.2 a hw
-  · -- in the return-address word, which holds the return address at the end
-    have hh' : s.world.halted = false := by
-      unfold ExtEnd at hend'
-      split at hend'
-      · rename_i hs; rw [hend'] at hh; rw [hh] at hs; cases hs
-      · exact Bool.eq_false_iff.mpr ‹_›
-    unfold ExtEnd at hend'
-    rw [ite_eq_right (by rw [hh']; decide)] at hend'
-    obtain ⟨-, -, -, -, -, -, -, -, hra, -⟩ := hend'
-    have hN : 1 ≤ N := by omega
-    have := word_bytes (i := a.toNat - (lo + 8 * (N - 1))) hra (by omega)
-    rwa [wa_add, show lo + 8 * (N - 1) + (a.toNat - (lo + 8 * (N - 1))) = a.toNat by omega,
-      UInt64.ofNat_toNat] at this
+      RunAll oracle (SpBound (extConv k c mb lf lo N g m₀) P lo N) (m₀, cy) e ∧
+      ExtEnd k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
+      (s.world.halted = false → HeapOut lo N m₀ s.mem) := by
+  have hE' := extEntry_restrict hE
+  -- the narrowed run's oracle agrees with the real one below every call count of the Lin run
+  have hagree : ∀ j s', (Lin.sem costModel P).run oracle (extLin k c mb lf P A symTab lo N g oracle m₀ fr) j =
+      some s' → ∀ i, i < s'.blocks.calls →
+        (Sel.ownRun linux (extConv k c mb lf lo N g m₀) P A symTab oracle
+          { m₀ with mem := m₀.mem.restrict (footW lo N) }).oracle i =
+        (Sel.ownRun linux (extConv k c mb lf lo N g m₀) P A symTab oracle m₀).oracle i := by
+    intro j
+    induction j with
+    | zero => intro s' h i hi; cases h; exact absurd hi (Nat.not_lt_zero _)
+    | succ j ih =>
+      intro s' h i hi
+      rw [Sem.run_add] at h
+      obtain ⟨s₁, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨s₂, hs, h0⟩ := Sem.run_succ_some h₂
+      have h0' : s₂ = s' := Option.some.inj h0
+      subst h0'
+      obtain ⟨s'', hs'', hU⟩ := step_withOracle hs (Sel.ownRun linux (extConv k c mb lf lo N g m₀) P A
+        symTab oracle { m₀ with mem := m₀.mem.restrict (footW lo N) }).oracle
+      by_cases hlt : i < s₁.blocks.calls
+      · exact ih s₁ h₁ i hlt
+      -- the step from `s₁` makes call `i`
+      have hcall : s₁.blocks.calls < s₂.blocks.calls := by omega
+      have hi' : i = s₁.blocks.calls := by have := hU.calls_succ; omega
+      obtain ⟨hrun₁, hw₁⟩ := hU.call_running hcall
+      obtain ⟨-, -, hre⟩ := run_withOracle (Sel.ownRun linux (extConv k c mb lf lo N g m₀) P A
+        symTab oracle { m₀ with mem := m₀.mem.restrict (footW lo N) }).oracle j h₁
+      have hr₁ := hre fun i' hi' => ih s₁ h₁ i' hi'
+      -- under the narrowed oracle the Lin run passes the call too
+      have hrun' : (Lin.sem costModel P).run oracle (extLin k c mb lf P A symTab lo N g oracle
+          { m₀ with mem := m₀.mem.restrict (footW lo N) } fr) (j + 1) = some s'' :=
+        (Sem.run_add_of hr₁ 1).trans (Sem.run_one (S := Lin.sem costModel P) hs'')
+      obtain ⟨e, t, he, hc⟩ := ext_calls hk hsel hwf hcode hb hg hB hv hE' hfr hrun'
+        (by rw [hU.world_under, hw₁]; exact hrun₁)
+      exact ownRun_narrow _ he (Nat.lt_of_lt_of_eq (by have := hU.calls_under; omega) hc.symm)
+  -- the Lin run under the narrowed oracle reaches the same end
+  obtain ⟨-, -, hre⟩ := run_withOracle (Sel.ownRun linux (extConv k c mb lf lo N g m₀) P A symTab oracle
+    { m₀ with mem := m₀.mem.restrict (footW lo N) }).oracle d hrun
+  have hrun' := hre fun i hi => hagree d s hrun i hi
+  obtain ⟨e, t, hr, hle, hall, hendR, hheap⟩ :=
+    call_ext (m₀ := { m₀ with mem := m₀.mem.restrict (footW lo N) }) hk hsel hwf hcode hb hg hB hv hE'
+      hfr hrun' hend cy
+  -- the run from the real entry state stores the same bytes
+  obtain ⟨t', hr', ht', hall', hend'⟩ :=
+    narrow_end hE (fun x y h hx => by unfold SpBound at hx ⊢; rw [← h]; exact hx) hr hall hendR hheap
+  exact ⟨e, t', hr', by rw [ht']; exact hle, hall', hend', hheap⟩
 
-end CallFoot
+end CallOut
 
 end X64
 

@@ -4,19 +4,20 @@
 # definition must be the type of some `theorem` in Millipede/ (which `#audit` guarantees has no
 # sorry or axiom) or be an entry of the open-claims list in doc/open-claims.md, a line of the form
 # "- `X.Statement` — file — what blocks it". A name mentioned elsewhere in that file does not
-# count. The check reads only the modules that the gate builds, so the frozen libraries
-# MillipedeLink and MillipedeOther neither prove a claim nor need one listed. Exit status 0 means
+# count. The check reads only the modules that the gate builds, so the frozen library
+# MillipedeOther neither proves a claim nor needs one listed. Exit status 0 means
 # every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/host.sh
 export PATH="$HOME/tools/bin:$PATH"
 
-lake build Millipede Millipede.Meta.Audit >/dev/null
+lake build Millipede MillipedeLink Millipede.Meta.Audit >/dev/null
 
-echo "-- #audit (all of Millipede) --"
+echo "-- #audit (all of Millipede and MillipedeLink) --"
 out=$(mp_lean --stdin <<'LEAN' 2>&1
 import Millipede
+import MillipedeLink
 import Millipede.Meta.Audit
 #audit
 #audit_ledger
@@ -78,7 +79,7 @@ missing=0
 # the source files of the modules the gate builds: the import closure of its roots
 gated=$(python3 -I - <<'PY'
 import os, re
-roots = ['Millipede', 'Tests', 'Examples', 'Mpc', 'Tests.Differential.Main', 'Tests.CoSim.Main']
+roots = ['Millipede', 'MillipedeLink', 'Tests', 'Examples', 'Mpc', 'Tests.Differential.Main', 'Tests.CoSim.Main']
 seen, todo = set(), list(roots)
 while todo:
     m = todo.pop()

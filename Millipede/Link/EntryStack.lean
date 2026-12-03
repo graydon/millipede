@@ -29,8 +29,6 @@ namespace Millipede.Comp.X64
 
 open Millipede.Mod
 
-variable {D : UInt64} {M : Nat}
-
 /-- The deepest callee of a function's code under the needs `acc` is at most the deepest callee of
 its renumbered code under the needs `acc'`, when the need of each callee under `acc` is at most
 the need of its renumbered callee under `acc'`. -/
@@ -62,9 +60,9 @@ the modules and of each module's own functions, because module `m`'s own functio
 number of the functions of the modules before it plus `j`. -/
 theorem LinkOrder.of_run {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Mod.Out}
     {pss : List Passes} (R : Run T o srcs outs pss) {parts : List Part}
-    (H : PartsOf srcs outs pss parts) : LinkOrder (linkMods D M parts) (linkRen srcs) := by
+    (H : PartsOf srcs outs pss parts) : LinkOrder (linkMods parts) (linkRen srcs) := by
   -- the module of a link entry and the number of its own function `j`
-  have hget : ∀ {m : Nat} {P : Part} {imps : List Export}, (linkMods D M parts)[m]? = some (P, imps) →
+  have hget : ∀ {m : Nat} {P : Part} {imps : List Export}, (linkMods parts)[m]? = some (P, imps) →
       parts[m]? = some P := by
     intro m P imps h
     rw [linkMods_get, Option.map_eq_some_iff] at h
@@ -103,7 +101,7 @@ the inner induction. A callee that is an import counts the declared stack of an 
 earlier module `m'` rounded up to whole words; that stack is the export's own open bound, a whole
 number of words, which is at most the program's bound by the outer induction. -/
 theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Nat → Nat → Nat}
-    (L : Layout D M ms Q renumbering) (O : LinkOrder ms renumbering) {frameModel : FrameModel}
+    (L : Layout ms Q renumbering) (O : LinkOrder ms renumbering) {frameModel : FrameModel}
     (hφ : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.frameModel = frameModel)
     (hshape : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
       imps.length = P.base ∧
@@ -128,7 +126,7 @@ theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Na
   have hO := needsOpen_get frameModel (I := imps.map (Export.imp P.k)) (by omega) hfv
   obtain ⟨n, hQf⟩ := L.own m P imps hm j fn hfn
   have hQ := Lin.needs_get frameModel Q.funs _ _ hQf
-  simp only [List.getD_eq_getElem?_getD, hO, hQ, Option.getD_some, Lin.fnNeed, Lin.Fn.renN]
+  simp only [List.getD_eq_getElem?_getD, hO, hQ, Option.getD_some, Lin.fnNeed, Lin.Fn.renN, Lin.Fn.dataW]
   suffices Lin.callMax ((needsOpen frameModel (imps.map (Export.imp P.k)) (viewP P.out P.passes)).take (P.base + j))
       fn.code ≤ Lin.callMax ((Lin.needs frameModel Q.funs).take (renumbering m (P.base + j)))
         (fn.code.map (Lin.Instr.ren (renumbering m))) by omega
@@ -142,14 +140,14 @@ theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Na
     obtain ⟨m', P', imps', j', fn', hlt, hm', hj', -, rfl, hπ⟩ := L.imp m P imps hm g e he
     have hj'l : j' < P'.passes.p.length := (List.getElem?_eq_some_iff.1 hj').1
     have hstk := needsOpen_imp frameModel (viewP P.out P.passes)
-      (show (imps.map (Export.imp P.k))[g]? = some ((P'.exp D M imps' j' fn').imp P.k) by simp [he])
+      (show (imps.map (Export.imp P.k))[g]? = some ((P'.exp imps' j' fn').imp P.k) by simp [he])
     have hrec := ihm m' hlt P' imps' hm' j' hj'l
     have hlt' := O m P imps m' P' imps' j j' hm hm' hj hj'l (.inl hlt)
     obtain ⟨w, hw⟩ := (hshape m' P' imps' hm').2.2 j' fn' hj'
     rw [hφ m' P' imps' hm'] at hw
-    have hsig : ((P'.exp D M imps' j' fn').imp P.k).stack =
+    have hsig : ((P'.exp imps' j' fn').imp P.k).stack =
         (needsOpen frameModel (imps'.map (Export.imp P'.k)) (viewP P'.out P'.passes)).getD (P'.base + j') 0 := by
-      have e : (P'.exp D M imps' j' fn').sig.stack =
+      have e : (P'.exp imps' j' fn').sig.stack =
           (needsOpen frameModel (imps'.map (Export.imp P'.k)) (viewP P'.out P'.passes)).getD (P'.base + j') 0 := by
         rw [← hφ m' P' imps' hm']; rfl
       simp only [Export.imp, e, hw]
@@ -169,7 +167,7 @@ theorem Layout.needsOpen_le {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Na
 is at most the bound of the same function in the program the modules make together, under the
 hypotheses of `Layout.needsOpen_le`. -/
 theorem Layout.openBound_le {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Nat → Nat → Nat}
-    (L : Layout D M ms Q renumbering) (O : LinkOrder ms renumbering) {frameModel : FrameModel}
+    (L : Layout ms Q renumbering) (O : LinkOrder ms renumbering) {frameModel : FrameModel}
     (hφ : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.frameModel = frameModel)
     (hshape : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
       imps.length = P.base ∧
@@ -177,14 +175,14 @@ theorem Layout.openBound_le {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Na
       ∀ j fn, P.passes.p[j]? = some fn → ∃ w,
         (needsOpen P.frameModel (imps.map (Export.imp P.k)) (viewP P.out P.passes)).getD (P.base + j) 0 = 8 * (w + 1))
     {t : Nat} {T : Part} {imps : List Export} (ht : ms[t]? = some (T, imps))
-    (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passes) (htop : T.s.top.isSome = true) (mm : Nat) :
-    openBound T.k (Compile.x64C T.o) (T.viewM mm) imps (T.viewM mm).main ≤
+    (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passes) (htop : T.s.top.isSome = true) :
+    openBound T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main ≤
       (Lin.needs frameModel Q.funs).getD (renumbering t (T.base + T.s.fns.length)) 0 := by
   obtain ⟨fn, hfn⟩ := Part.top_fn M htop
   have h := L.needsOpen_le O hφ hshape t T imps ht T.s.fns.length
     (List.getElem?_eq_some_iff.1 hfn).1
   rw [← hφ t T imps ht] at h ⊢
-  rw [Part.view_main M htop mm]
+  rw [Part.view_main M htop]
   exact h
 
 end Millipede.Comp.X64

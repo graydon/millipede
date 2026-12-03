@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# The full gate: builds the library and the tests, runs scripts/check/run-tests.sh and the audit. Exit status 0 means all passed.
+# The full gate: builds the library, the link library MillipedeLink and the tests, runs scripts/check/run-tests.sh and the audit. Exit status 0 means all passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
-echo "== build ==";  lake build Millipede
+echo "== build ==";  lake build Millipede MillipedeLink
 echo "== tests ==";  lake build Tests
 if [ -x scripts/check/run-tests.sh ]; then scripts/check/run-tests.sh; fi
 echo "== audit =="

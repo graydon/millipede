@@ -680,11 +680,16 @@ section Rel
 variable {A : Asm.Arch} (C : Conv A) (P : Lin.Prog) (AP : Asm.Prog A) (symTab : String → Option UInt64)
   (lo N : Nat)
 
-/-- Lin's start for selected code under convention `C`, for a stack oracle and initial heap: the
-root block is `main`'s block in its frame at word `jRoot`, and the root's callees are placed below
-that frame word. -/
+/-- Lin's start for selected code under convention `C` entered at function `root`, for a stack
+oracle and initial heap: the root block is `root`'s block in its frame at word `jRoot`, and the
+root's callees are placed below that frame word. A run of the whole program starts at `main`; a
+call from outside the program starts at the function it calls, whose block no call pushed. -/
+abbrev Conv.startOf (root : Nat) (oracle : StackOracle) (heap : Flat.Heap) (jRoot : Nat) : Start :=
+  ⟨oracle, heap, ⟨wa lo (jRoot + C.off (calleeFn P root)), (calleeFn P root).data, wa lo jRoot⟩⟩
+
+/-- Lin's start for a run of the whole program, whose root is `main`. -/
 def Conv.start (oracle : StackOracle) (heap : Flat.Heap) (jRoot : Nat) : Start :=
-  ⟨oracle, heap, ⟨wa lo (jRoot + C.off (calleeFn P P.main)), (calleeFn P P.main).data, wa lo jRoot⟩⟩
+  C.startOf P lo P.main oracle heap jRoot
 
 /-- The root block's size is `main`'s data. -/
 theorem calleeFn_main_data (P : Lin.Prog) : (calleeFn P P.main).data = P.mainData := by

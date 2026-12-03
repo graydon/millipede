@@ -148,6 +148,15 @@ the signatures the others export, and the compiler checks that the program the m
 together refines the linearized program. The link keeps only the objects of functions that the
 entry reaches, so a library function that nothing calls takes no space in the executable.
 
+The link of modules is proved for x64 Linux when each module is compiled from its own source
+program. Each import must resolve to an earlier module's export compiled from the Core function
+that the importer's added function of that name holds, and the entry module's optimized program
+must call each added function with that function's body. The linked file then has the conclusion of
+`compile_sound` for the entry module's source program, and the same holds for the image that the
+linker returns, whose link facts follow from the linker's own checks. The driver does not check
+the second premise, which holds without added functions, so the proof covers a split of one
+program whose modules import only when both premises are given.
+
 An instance of a generic function is compiled in the module that defines the generic function,
 and when it calls no other function of that module it has a unit of its own in that module's
 directory. Each instance unit is written once, however many units call it. The driver starts from

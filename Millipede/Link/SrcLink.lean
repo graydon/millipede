@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Link.SrcOpenLower
+public import Millipede.Link.SrcAnswer
 public import Millipede.Link.LinkCalls
 
 @[expose] public section
@@ -10,98 +10,105 @@ public import Millipede.Link.LinkCalls
 
 A module compiled on its own relies on a contract for each import (`ImpSrc`): the import's
 precondition holds wherever the safety precondition of its Core function does, its outcome is that
-function's result, and it costs at most that function's steps. This file discharges the three parts from the exporting module's own compile,
-with no closed run of a whole program, and carries them along a link in link order.
+function's result, and it costs at most that function's steps. This file proves the three parts of
+one compiled export with a source (`ExportSite.Src`) and carries them along a link in link order,
+with no closed run of a whole program.
 
 Theorem map:
-- `ExportSite.Ok.impPre`: the export of a compiled module, as the link presents it, meets the
-  precondition half of `ImpSrc`. Its open call from the importer's frame ends with its calls of
-  imports meeting their preconditions (`srcPreRuns`), the frame agrees at the export's live
-  locations with one that holds the contract's argument words (`ExportSite.Ok.agreeArgs`), from
-  which the call ends as well (`oreturns_move`), and `Part.dom_of_ends` gives the domain, which is
-  the precondition.
-- `ExportSite.Ok.answer`: the import's meaning and cost are the answer of the export's open call
-  from the importer's frame. The call ends within the Core body's steps with an outcome that gives
-  the Core result (`srcPreReturns`), the import's meaning picks an answer of the call from a frame
-  that agrees at the live locations, and `oreturns_unique` makes it the same end.
-- `exportCore` proves `ExportCore.Statement`, the outcome half `ImpCore`, from `ExportSite.Ok.answer`
-  and `ExportSrc.RetAt.congr`; `exportCost` proves `ExportCost.Statement`, the cost half `ImpCost`.
-- `SrcLink.impsFromSrc`: in a link whose every import resolves to an earlier module's export with
-  a source (`SrcLink`), every module's imports meet `ImpsFromSrc`, by induction over link order
-  with `ExportSite.Ok.impPre`, `exportCore` and `exportCost`.
-- `SrcLink.exportDom`: an export of a module of such a link lies in its domain on every entry that
-  meets its safety precondition with room for its frame, by `srcPreDom`.
+- `Part.answers_args`: an export's answer moves between two argument lists that agree on the words
+  it reads, from `oapart_flex_back` and `oreturns_flex_of`.
+- `ArgsDenote.envWords`: C's words of parameters passed by value, placed in their slots, hold the
+  environment they denote.
+- `ExportSite.Src.answer`: an export with a source answers from C's words of a safe environment,
+  within the Core steps and with the Core result, from `srcPreDom_placed`, `exportAnswer` and
+  `Part.answers_args`; `ExportSite.Src.chosen` relates it to the answer the contract chooses
+  (`Part.answers_agree`).
+- `exportPre`, `exportCore`, `exportCost`: the three parts of the contract, from
+  `ExportSite.Src.answer` and `ExportSite.Src.chosen`.
+- `SrcLink.imps`: in a link whose every import resolves to an earlier module's export with a source
+  (`SrcLink`), every module's imports meet `ImpsFromSrc` and `ImpsBlock`, by induction over link
+  order from the three parts, `SrcLink.pinned`, `ExportSite.Ok.entryPin` and `ExportOpen.stackData`; `SrcLink.impsFromSrc`
+  is its first half.
+- `SrcLink.impsExtend`: in such a link every module's imports extend the caller's events on their
+  preconditions (`ImpsExtend`), by induction over link order from `Part.answers_events`, which
+  holds because an import's precondition is the exporting function's domain.
 -/
 
 namespace Millipede.Comp.X64
 
 open Millipede.Flat
 
-/-- A frame that holds the argument words which the export at site `x` reads from the frame `vs`
-agrees with `vs` at every location live at the export's entry, because the export reads exactly
-the words at its live argument locations. -/
-theorem ExportSite.Ok.agreeArgs {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
-    (hx : x.Ok k src entry) {D : UInt64} {M : Nat} {imps : List Export} {fn : Lin.Fn}
-    {vs : List UInt64} {f : Frame}
-    (hArgs : ArgsAt x.part.k (argWords x.part.k (x.part.exp D M imps x.j fn).sig D vs) f) :
-    ∀ y ∈ RegAlloc.liveAt x.part.passes.lv (x.part.base + x.j) 0, Frame.ofList vs y = f y := by
-  intro y hy
-  obtain ⟨i, hi, rfl⟩ := hx.compiled.live x.j y hy
-  rw [hArgs i (by rw [argWords_length]; exact hi), argWords_getElem]
-  have hr : (x.part.exp D M imps x.j fn).sig.reads i = true := by
-    simpa [Part.exp, Part.sig, List.getD_eq_getElem?_getD] using hy
-  simp [hr, Frame.ofList]
+/-- An answer of an export of a compiled module moves between two argument lists that agree on the
+words the export reads, those whose argument registers are live at its entry, when the second list
+fits the six argument registers. Each frame that holds the second list agrees with one that holds
+the first at the live locations, so every placement's guard moves back (`oapart_flex_back`), where
+the first answer ends the run, and the end and the calls move forward (`oreturns_flex_of`,
+`callsMeet_flex`). -/
+theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compiled)
+    (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
+    {oracle : Oracle} {vs vs' : List UInt64} {h : Flat.Heap} {w : World} {o : Outcome} {clk : Nat}
+    (hlen : vs'.length ≤ 6)
+    (hread : ∀ i, i < P.ar j → P.k + Compile.x64Args.getD i 0 ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0 →
+      ∃ v, vs[i]? = some v ∧ vs'[i]? = some v)
+    (ha : P.answers (imps.map (Export.imp P.k)) j oracle vs h w o clk) :
+    P.answers (imps.map (Export.imp P.k)) j oracle vs' h w o clk := by
+  obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
+  obtain ⟨f, hf, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := ha
+  obtain ⟨f', hf'⟩ := argsAt_exists P.k vs' hlen
+  -- the two frames agree at the live argument registers
+  have hag : ∀ x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0, f x = f' x := by
+    intro x hx
+    obtain ⟨i, hi, rfl⟩ := C.live j x hx
+    obtain ⟨v, h1, h2⟩ := hread i hi hx
+    obtain ⟨hi1, e1⟩ := List.getElem?_eq_some_iff.1 h1
+    obtain ⟨hi2, e2⟩ := List.getElem?_eq_some_iff.1 h2
+    rw [hf i hi1, hf' i hi2, e1, e2]
+  refine ⟨f', hf', ⟨so, root, bytes, hsz, ?_⟩, fun so' root' bytes' hsz' hap' => ?_⟩
+  · -- the placement that reaches the clock, from the second frame
+    obtain ⟨o₁, c₁, -, hr₁, hc₁, -, -⟩ := hall so root bytes hsz hap
+    exact ⟨oapart_flex hlv hIF hag hap hc₁ hr₁, o₀, oreturns_flex_of hlv hIF hag hr₀ hc₁⟩
+  · -- any placement from the second frame is one from the first
+    obtain ⟨o', clk', hle, hr, hc, hhalt, ho⟩ :=
+      hall so' root' bytes' hsz' (oapart_flex_back hlv hIF hag hap')
+    have hr' := hr
+    obtain ⟨n, e, hn, -, -, -, hend⟩ := hr'
+    refine ⟨o', clk', hle, oreturns_flex_of hlv hIF hag hr hc,
+      callsMeet_flex hIF (orel_entry hlv hag _ _ _) hc hn
+        (hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)), hhalt, ho⟩
 
-/-- The return convention of an export holds of an outcome with the same returned words and the
-same bytes where the result is kept in memory. -/
-theorem ExportSrc.RetAt.congr {src : ExportSrc} {bp : Nat} {v : src.fn.ret.carrier} {out out' : Outcome}
-    (hr : src.RetAt bp v out) (hrets : out'.rets = out.rets)
-    (hb : ∀ i, i < src.fn.ret.size →
-      out'.bytes (UInt64.ofNat (bp + (callFrame src.fn.body).paramBytes + i)) =
-        out.bytes (UInt64.ofNat (bp + (callFrame src.fn.body).paramBytes + i))) :
-    src.RetAt bp v out' := by
-  unfold ExportSrc.RetAt at hr ⊢
-  rw [hrets, Flat.rd_congr hb]; exact hr
+/-- The allocation's entry map of an own function of a compiled module is the one its exported
+signature records. -/
+theorem Part.mapOf_export {P : Part} (hC : P.Compiled) {j : Nat} {sg : Mod.Sig}
+    (hsg : P.out.exports[j]? = some sg) : RegAlloc.mapOf P.passes.maps (P.base + j) 0 = sg.entry := by
+  rw [hC.run.exports] at hsg
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, hent, -⟩ := Mod.expsOf_get hsg
+  exact hent.symm
 
-/-- The export at site `x` of a compiled module, as the link presents it with the imports `imps`
-in a program whose data region is the `M` bytes at `D`, meets its precondition wherever its
-source's safety precondition holds with a region base that has room for its frame, when the C
-argument words and the base sit in the argument registers of the frame `vs`. This is the
-precondition half of the import contract `ImpSrc`, from the exporting module's own compile.
-
-The open call from `vs` ends with its calls of imports meeting their preconditions (`srcPreRuns`).
-The contract reads the frame through `argWords`, so a frame that holds those words agrees with `vs`
-at every location live at the export's entry, the call ends from it as well (`oreturns_move`),
-and `Part.dom_of_ends` gives the domain, which is the export's precondition. -/
-theorem ExportSite.Ok.impPre {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
-    (hx : x.Ok k src entry) (hslot : src.SlotWords) {D : UInt64} {M : Nat}
-    (hD : D.toNat + M < 2 ^ 64) {imps : List Export}
-    (hI : ImpsFromSrc x.part.k D M x.extras x.part.out.imports (imps.map (Export.imp x.part.k)))
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape D M x.part.k (Compile.x64C x.part.o) x.part.out g e)
-    (hlen : imps.length = x.part.base) {fn : Lin.Fn} (hfn : x.part.passes.p[x.j]? = some fn) :
-    ∀ oracle (ws : List UInt64) (base : UInt64) h w (vs : List UInt64),
-      SafePre src D M oracle ws h w → BaseRoom src D M base →
-      ArgsAt k (cArgWords src.kinds ws ++ [base]) (Frame.ofList vs) →
-      (Export.imp k (x.part.exp D M imps x.j fn)).pre oracle D vs h w := by
-  intro oracle ws base h w vs hpre hroom hA
-  obtain rfl := hx.slot
-  have hwords : src.words ≤ 5 := by rw [hslot.words]; exact (hx.pins hslot).2
-  have C := hx.compiled
-  -- the open call from `vs` ends and its calls of imports meet their preconditions
-  obtain ⟨n, s, hn, hs, hM⟩ := srcPreRuns x.o x.modOf x.top x.extras x.p x.parts x.part src x.j x.sig
-    D M imps hx.split hx.mem C hx.get hx.coh hslot hx.exp hx.name hx.stub hD hI hshape hlen hwords
-    oracle ws base h w hpre hroom _ hA
-  -- a frame holding the contract's argument words agrees with `vs` at the live locations
-  have har := C.ar x.j fn hfn (Part.exported_of C hx.exp hx.stub hfn)
-  obtain ⟨f, hArgs⟩ := argsAt_exists x.part.k
-    (argWords x.part.k (x.part.exp D M imps x.j fn).sig D vs) (by rw [argWords_length]; exact har.2)
-  have hne : x.part.passes.p ≠ [] := by rintro hp; simp [hp] at hfn
-  obtain ⟨hlv, hIF⟩ := x.part.viewFlex C hne hlen hshape
-  have hag := hx.agreeArgs hArgs
-  -- the call ends from that frame, which is the domain
-  obtain ⟨o, hR⟩ := oreturns_of_final hn hs
-  obtain ⟨⟨n', s', hn', -, -, -, hend⟩, hC'⟩ := oreturns_move hlv hIF hag hR hM
-  exact Part.dom_of_ends hArgs hn' (hend.imp id fun ⟨fn₁, a, b, c, _⟩ => ⟨fn₁, a, b, c⟩) hC'
+/-- Words that denote an environment of parameters passed by value are one per parameter, and a
+frame that holds them in the reverse order from slot `FR` holds the environment's words, because
+a Core environment lists its parameters last first. -/
+theorem ArgsDenote.envWords {h : Heap} : ∀ {ps : List Ty} (env : Env ps) (ws : List UInt64),
+    ArgsDenote h env (wordKinds ps) ws → ws.length = ps.length ∧
+      ∀ G : Frame, (∀ i, i < ws.length → G (FR + i) = ws.reverse.getD i 0) → EnvWords G env
+  | _, .nil, ws, hd => by
+    simp only [wordKinds, List.map_nil, ArgsDenote] at hd
+    subst hd
+    exact ⟨rfl, fun _ _ => trivial⟩
+  | _, .cons (t := t) (varTypes := ts) v env, ws, hd => by
+    simp only [wordKinds, List.map_cons, ArgsDenote, ParamKind.words] at hd
+    obtain ⟨h1, h2⟩ := hd
+    match ws, h1 with
+    | a :: rest, h1 =>
+      obtain ⟨hl, ih⟩ := ArgsDenote.envWords env rest (by simpa [wordKinds] using h2)
+      simp only [List.take_succ_cons, List.take_zero, ParamDenotes] at h1
+      refine ⟨by simp [hl], fun G hG => ⟨?_, ih G fun i hi => ?_⟩⟩
+      · -- the first parameter's word is the last in the reverse order
+        rw [← hl, hG rest.length (by simp)]
+        simpa [List.getD_eq_getElem?_getD] using h1.2
+      · rw [hG i (by simp; omega)]
+        simp only [List.getD_eq_getElem?_getD, List.reverse_cons]
+        rw [List.getElem?_append_left (by simpa using hi)]
 
 /-- Where an import of a link resolves: the number `m` of the module that exports it, that
 module's compile and export (`site`), its imports `imps`, the export's function `fn` after the
@@ -122,7 +129,7 @@ structure ImpLink where
 at slot `k`, is the export at `l` of an earlier module, compiled from its own source with the added
 functions `extrasOf l.m`, and the importer's added functions hold the same Core function under the
 signature's name. This is proof-only evidence. -/
-structure ImpLink.Ok (l : ImpLink) (D : UInt64) (M : Nat) (ms : List (Part × List Export))
+structure ImpLink.Ok (l : ImpLink) (ms : List (Part × List Export))
     (extrasOf : Nat → FnTable) (m k : Nat) (sg : Mod.Sig) (e : Export) : Prop where
   /-- the exporting module comes earlier in link order -/
   before : l.m < m
@@ -132,215 +139,346 @@ structure ImpLink.Ok (l : ImpLink) (D : UInt64) (M : Nat) (ms : List (Part × Li
   extras : l.site.extras = extrasOf l.m
   /-- the export is the compiled export of `l.src` with the import signature's entry map -/
   site : l.site.Ok k l.src sg.entry
-  /-- its parameters are words kept in frame slots -/
+  /-- the exporting module's compile ran its passes and checks, with the contract's additions -/
+  compiled : l.site.part.Compiled
+  /-- the export's parameters are words in frame slots -/
   slot : l.src.SlotWords
+  /-- the export's return type is canonical, so its value fixes its returned words -/
+  canon : Data.Canonical l.src.fn.ret.carrier
   /-- its function after the passes -/
   fn : l.site.part.passes.p[l.site.j]? = some l.fn
+  /-- the export takes one argument word per parameter of its Core function -/
+  ar : l.site.part.ar l.site.j = l.src.fn.params.length
   /-- the link's import is that export -/
-  exp : e = l.site.part.exp D M l.imps l.site.j l.fn
+  exp : e = l.site.part.exp l.imps l.site.j l.fn
   /-- the importer's added functions hold the export's Core function under the signature's name -/
   named : (extrasOf m).get? sg.name = some l.src.fn
 
-/-- A link `ms` of modules in link order, each with its imports, whose data region is the `M`
-bytes at `D` and whose module `m` was compiled with the added functions `extrasOf m`: every import
+/-- A link `ms` of modules in link order, each with its imports, whose module `m` was compiled with the added functions `extrasOf m`: every import
 can stand for its signature and resolves to an earlier module's export with a source (`ImpLink`).
 This is proof-only evidence. -/
-structure SrcLink (D : UInt64) (M : Nat) (ms : List (Part × List Export)) (extrasOf : Nat → FnTable) :
-    Prop where
-  /-- the data region lies below `2^64` -/
-  region : D.toNat + M < 2 ^ 64
+structure SrcLink (ms : List (Part × List Export)) (extrasOf : Nat → FnTable) : Prop where
   /-- each module has one import per imported signature -/
   len : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → imps.length = P.base
   /-- each import can stand for its signature -/
   shape : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
-    ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e
+    ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e
   /-- each import resolves to an earlier module's export with a source -/
   resolves : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
     ∀ (g : Nat) (e : Export) (sg : Mod.Sig), imps[g]? = some e →
-    P.out.imports[g]? = some sg → ∃ l : ImpLink, l.Ok D M ms extrasOf m P.k sg e
+    P.out.imports[g]? = some sg → ∃ l : ImpLink, l.Ok ms extrasOf m P.k sg e
 
-/-- Every compiled export with a slot-word source, whose module's imports meet their contracts,
-gives the outcome its Core function gives: the outcome half of the import contract (`ImpCore`). -/
-def ExportCore.Statement : Prop :=
-  ∀ (x : ExportSite) (k : Nat) (src : ExportSrc) (entry : RegAlloc.LocMap) (D : UInt64) (M : Nat)
-    (imps : List Export) (fn : Lin.Fn),
-    x.Ok k src entry → src.SlotWords → D.toNat + M < 2 ^ 64 →
-    ImpsFromSrc x.part.k D M x.extras x.part.out.imports (imps.map (Export.imp x.part.k)) →
-    (∀ g e, imps[g]? = some e → ImpShape D M x.part.k (Compile.x64C x.part.o) x.part.out g e) →
-    imps.length = x.part.base → x.part.passes.p[x.j]? = some fn →
-    ∃ need, ImpCore k D M src need (Export.imp k (x.part.exp D M imps x.j fn))
+/-- Every import `g` of a module, with signature `sigs[g]`, declares a stack that holds the frame data
+of the added function of `extras` that the signature names. This is proof-only evidence. -/
+def ImpsBlock (extras : FnTable) (sigs : List Mod.Sig) (I : List Imp) : Prop :=
+  ∀ (g : Nat) (im : Imp) (sg : Mod.Sig) (f : FnDef), I[g]? = some im → sigs[g]? = some sg →
+    extras.get? sg.name = some f → (callFrame f.body).data ≤ im.stack
 
-/-- The outcome and the cost that the import standing for the export at site `x` gives on an entry
-of its contract are the answer of the export's open call from the importer's frame `vs`: the
-outcome is that answer's outcome `o₁`, kept to the data region, whose memory, world and running
-words are those of the end `out` of the open call from `vs`; the cost is the call's clock `clk`,
-within the Core body's steps; and from a running entry `out` gives the Core result (`CoreOut`).
+/-- What the contract of one compiled export rests on: the export at site `x` is the compiled
+export of `src`, in a module compiled with the contract's additions whose imports `imps` meet their
+contracts and stand for its signatures, its function after the passes is `fn`, it takes at most six
+words, one per parameter, which its entry map pins to C's argument registers, and its return type
+is canonical, so the value it returns fixes its returned words. This is proof-only evidence. -/
+structure ExportSite.Src (x : ExportSite) (k : Nat) (src : ExportSrc) (entry : RegAlloc.LocMap)
+    (imps : List Export) (fn : Lin.Fn) : Prop where
+  /-- the export is the compiled export of `src` -/
+  ok : x.Ok k src entry
+  /-- the module's compile ran its passes and checks, with the contract's additions -/
+  compiled : x.part.Compiled
+  /-- the export's parameters are words in frame slots -/
+  slot : src.SlotWords
+  /-- the module's imports meet their contracts -/
+  impsSrc : ImpsFromSrc x.part.k x.extras x.part.out.imports (imps.map (Export.imp x.part.k))
+  /-- each import can stand for its signature -/
+  shape : ∀ g e, imps[g]? = some e → ImpShape x.part.k (Compile.x64C x.part.o) x.part.out g e
+  /-- one import per imported signature -/
+  len : imps.length = x.part.base
+  /-- the export's function after the passes -/
+  get : x.part.passes.p[x.j]? = some fn
+  /-- the export's return type is canonical, so its value fixes its returned words -/
+  canon : Data.Canonical src.fn.ret.carrier
+  /-- the export takes one argument word per parameter -/
+  ar : x.part.ar x.j = src.fn.params.length
+  /-- the export has at most six parameters -/
+  six : src.fn.params.length ≤ 6
+  /-- the export's entry map pins each parameter to its C argument register -/
+  entryPins : ∀ p ∈ entry, EntryPin k src.fn.params.length p
+  /-- each import's entry map pins its parameters, of which it has at most six -/
+  pins : ImpsPinned x.part.k x.extras x.part.out.imports
+  /-- each import's stack holds the frame data of the added function its signature names -/
+  stack : ImpsBlock x.extras x.part.out.imports (imps.map (Export.imp x.part.k))
 
-The open call from `vs` ends with an outcome that gives the Core result (`srcPreReturns`). The
-import's meaning and cost are those of the answer that `answerOf` picks among the answers of the
-export's open call, which exist (`Part.dom_of_ends`). Each answer comes from a frame that agrees
-with `vs` at the export's live locations (`ExportSite.Ok.agreeArgs`), so the call from `vs` ends
-there too (`oreturns_move`) and with the same memory, world, clock and words (`oreturns_unique`). -/
-theorem ExportSite.Ok.answer {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
-    {D : UInt64} {M : Nat} {imps : List Export} {fn : Lin.Fn} (hx : x.Ok k src entry)
-    (hslot : src.SlotWords) (hD : D.toNat + M < 2 ^ 64)
-    (hI : ImpsFromSrc x.part.k D M x.extras x.part.out.imports (imps.map (Export.imp x.part.k)))
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape D M x.part.k (Compile.x64C x.part.o) x.part.out g e)
-    (hlen : imps.length = x.part.base) (hfn : x.part.passes.p[x.j]? = some fn)
-    {oracle : Oracle} {ws : List UInt64} {base : UInt64} {h : Heap} {w : World} {vs : List UInt64}
-    {env : Env src.fn.params} (hA : ArgsAt k (cArgWords src.kinds ws ++ [base]) (Frame.ofList vs))
-    (hroom : BaseRoom src D M base) (hd : ArgsDenote D M h env src.kinds (ws.take src.words))
-    (hsafe : src.fn.body.safe oracle .nil env w) :
-    ∃ (o₁ out : Outcome) (clk : Nat),
-      (Export.imp k (x.part.exp D M imps x.j fn)).mean oracle D vs h w = o₁.keep D M h ∧
-      (Export.imp k (x.part.exp D M imps x.j fn)).cost oracle D vs h w = clk ∧
-      o₁.bytes = out.bytes ∧ o₁.world = out.world ∧ (out.world.halted = false → o₁.rets = out.rets) ∧
+/-- The facts that `exportRun` takes of an export hold of an export with a source. -/
+theorem ExportSite.Src.toOpen {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
+    {imps : List Export} {fn : Lin.Fn} (S : x.Src k src entry imps fn) :
+    ExportOpen x.o x.modOf x.top x.extras x.p x.parts x.part src x.j (imps.map (Export.imp x.part.k)) :=
+  { split := S.ok.split, mem := S.ok.mem, compiled := S.compiled, get := S.ok.get, coh := S.ok.coh,
+    slot := S.slot, exp := ⟨x.sig, S.ok.exp, S.ok.name⟩, imps := S.impsSrc,
+    read := impsReadSig_of S.shape, pins := S.pins, len := by simp [S.len] }
+
+/-- An export with a source answers from C's argument words `ws` of an environment the words
+denote and from which its body is safe, passed in the argument registers of the frame `vs`. Its
+clock is within the Core body's steps, and from a running world its outcome gives the Core result.
+
+The proof builds a frame `G` holding the words in their slots, where `srcPreDom_placed` gives an
+answer from the words in C's order, which `exportAnswer` bounds and relates to the Core result at
+one placement, and `Part.answers_args` moves the answer to the argument words the export reads. -/
+theorem ExportSite.Src.answer {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
+    {imps : List Export} {fn : Lin.Fn} (S : x.Src k src entry imps fn)
+    {oracle : Oracle} {ws : List UInt64} {h : Heap} {w : World} {vs : List UInt64}
+    {env : Env src.fn.params} (hA : ArgsAt k (cArgWords src.kinds ws) (Frame.ofList vs))
+    (hd : ArgsDenote h env src.kinds (ws.take src.words)) (hsafe : src.fn.body.safe oracle .nil env w) :
+    ∃ o clk, x.part.answers (imps.map (Export.imp x.part.k)) x.j oracle
+        (argWords k (x.part.exp imps x.j fn).sig vs) h w o clk ∧
       clk ≤ (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil .copy env w).steps ∧
-      (w.halted = false → CoreOut src base.toNat h
-        (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil (calleeTm src.fn.body).hb env w) out) := by
-  obtain rfl := hx.slot
-  have hwords : src.words ≤ 5 := by rw [hslot.words]; exact (hx.pins hslot).2
-  have C := hx.compiled
-  -- the open call from `vs` ends with an outcome that gives the Core result
-  obtain ⟨out, clk, hR, hM, hclk, hcore⟩ := srcPreReturns x.o x.modOf x.top x.extras x.p x.parts x.part
-    src x.j x.sig D M imps hx.split hx.mem C hx.get hx.coh hslot hx.exp hx.name hx.stub hD hI hshape hlen
-    hwords oracle ws base h w env hd hsafe hroom _ hA
-  have hne : x.part.passes.p ≠ [] := by rintro hp; simp [hp] at hfn
-  obtain ⟨hlv, hIF⟩ := x.part.viewFlex C hne hlen hshape
-  -- the export's open call has an answer on the words that the import reads
-  have har := C.ar x.j fn hfn (Part.exported_of C hx.exp hx.stub hfn)
-  obtain ⟨f, hArgs⟩ := argsAt_exists x.part.k
-    (argWords x.part.k (x.part.exp D M imps x.j fn).sig D vs) (by rw [argWords_length]; exact har.2)
-  obtain ⟨⟨n, s, hn, -, -, -, hend⟩, hC'⟩ := oreturns_move hlv hIF (hx.agreeArgs hArgs) hR hM
-  have hdom := Part.dom_of_ends
-    (b := (x.part.exp D M imps x.j fn).sig.baseOfArgs D (argWords x.part.k (x.part.exp D M imps x.j fn).sig D vs))
-    hArgs hn (hend.imp id fun ⟨fn₁, a, b, c, _⟩ => ⟨fn₁, a, b, c⟩) hC'
-  -- the answer that the meaning picks is the end of the call from `vs`
-  obtain ⟨f₁, o₁, hArgs₁, hR₁, -, -, hchosen⟩ := answerOf_spec hdom
-  obtain ⟨hR', -⟩ := oreturns_move hlv hIF (hx.agreeArgs hArgs₁) hR hM
-  obtain ⟨hbytes, hworld, hclk₁, hrets⟩ := oreturns_unique hR' hR₁
-  have hhb : (calleeTm src.fn.body).hb = .copy := by unfold calleeTm; split <;> rfl
-  rw [hhb] at hclk
-  refine ⟨o₁, out, clk, hchosen, ?_, hbytes, hworld, hrets, hclk, hcore⟩
-  -- the cost is the picked answer's clock: the signature's bound less the part the caller pays
-  first
-    | (show (answerOf _ oracle _ _ h w).2 + x.part.cg x.j - x.part.cg x.j = clk
-       rw [Nat.add_sub_cancel]; exact hclk₁)
-    | (simp only [Export.imp, Part.exp, Part.sig, Answers.cost, Nat.add_sub_cancel]; exact hclk₁)
+      (w.halted = false →
+        CoreOut src (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil .copy env w) o) := by
+  have hk := S.ok.slot
+  subst hk
+  have X := S.toOpen
+  -- the words, one per parameter, in C's order
+  have hkinds := S.slot.byValue
+  have hwords : src.words = src.fn.params.length := S.slot.words
+  rw [hkinds, cArgWords_wordKinds] at hA
+  rw [hwords, hkinds] at hd
+  obtain ⟨hlenW, hEnv⟩ := ArgsDenote.envWords env _ hd
+  -- the frame `G` holding them in their slots
+  let G : Frame := fun y => (ws.take src.fn.params.length).reverse.getD (y - FR) 0
+  have hG : EnvWords G env := hEnv G fun i _ => by simp [G]
+  have hL1 : (slotArgs G src.fn.params.length).reverse = (ws.take src.fn.params.length).reverse := by
+    rw [slotArgs_reverse]
+    apply List.ext_getElem (by simp [hlenW])
+    intro i h1 h2
+    simp only [G, List.getElem_map, List.getElem_range, Nat.add_sub_cancel_left,
+      List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h2, Option.getD_some]
+  obtain ⟨f, hf⟩ := argsAt_exists x.part.k (slotArgs G src.fn.params.length).reverse
+    (by simp [slotArgs]; exact S.six)
+  have hpin : ∀ q ∈ RegAlloc.mapOf x.part.passes.maps (x.part.base + x.j) 0,
+      EntryPin x.part.k src.fn.params.length q := by
+    rw [Part.mapOf_export S.compiled S.ok.exp, S.ok.entry]; exact S.entryPins
+  have := S.canon
+  obtain ⟨o, clk, hans⟩ := srcPreDom_placed X S.shape S.stack hpin
+    (ExportSrc.retsDet_of_canonical src) hsafe hG hf
+  have hb : (calleeTm src.fn.body).hb = .copy := by unfold calleeTm; split <;> rfl
+  -- the answer's clock and outcome, at a placement that reaches the clock
+  have hans' := hans
+  obtain ⟨f₁, hf₁, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := hans'
+  obtain ⟨out, clk', hO, -, hle, hcore⟩ := exportAnswer X S.stack hpin hsafe hG hf₁ hsz hap
+  rw [hb] at hle hcore
+  obtain ⟨-, hwo, hclk, hrets⟩ := oreturns_unique hr₀ hO
+  obtain ⟨o', c', -, hr', -, -, ho⟩ := hall so root bytes hsz hap
+  obtain ⟨-, hw', -, hrets'⟩ := oreturns_unique hr₀ hr'
+  refine ⟨o, clk, Part.answers_args S.compiled X.passes_ne S.len S.shape ?_ ?_ hans, hclk ▸ hle,
+    fun hw => ?_⟩
+  · simp [argWords_length, Part.exp, Part.sig, S.ar, S.six]
+  · -- the export reads its live argument words, which both lists hold
+    intro i hi hlive
+    rw [S.ar] at hi
+    have hv := hA i (by simpa [hlenW] using hi)
+    refine ⟨_, by rw [hL1, List.getElem?_eq_getElem (by simpa [hlenW] using hi)], ?_⟩
+    rw [← hv]
+    have hl' : x.part.k + Compile.x64Args[i]?.getD 0 ∈ RegAlloc.liveAt x.part.passes.lv (x.part.base + x.j) 0 := by
+      simpa [List.getD_eq_getElem?_getD] using hlive
+    simp [argWords, Part.exp, Part.sig, S.ar, hi, hl', Frame.ofList]
+  · -- the outcome holds the Core result
+    have K := hcore hw
+    refine ⟨by rw [ho]; simp only [Outcome.keep]; rw [hw', ← hwo]; exact K.world, fun hrun => ?_⟩
+    have hrun' : o₀.world.halted = false := by rw [← hwo, K.world]; exact hrun
+    have e1 := hrets hrun'
+    have e2 := hrets' hrun'
+    have := K.running hrun
+    rw [ho]
+    simp only [ExportSrc.RetAt, Outcome.keep] at this ⊢
+    rw [e2, ← e1]; exact this
 
-/-- Every compiled export with a slot-word source, whose module's imports meet their contracts,
-gives the outcome its Core function gives (`ImpCore`), with the whole data region above the base as
-its scratch memory. The import's meaning is the picked answer `o₁` kept to the data region, which
-holds the call's bytes there (`ExportSite.Ok.answer`); the call keeps the bytes below the base, and
-the return convention carries over to `o₁` (`ExportSrc.RetAt.congr`). -/
-theorem exportCore : ExportCore.Statement := by
-  intro x k src entry D M imps fn hx hslot hD hI hshape hlen hfn
-  refine ⟨M, fun oracle ws base h w vs env hA hroom hd hsafe hw => ?_⟩
-  obtain ⟨o₁, out, -, hmean, -, hbytes, hworld, hrets, -, hcore⟩ :=
-    hx.answer hslot hD hI hshape hlen hfn hA hroom hd hsafe
+/-- Every compiled export with a source meets its precondition on every entry of its Core
+function's safety precondition: the precondition half of the import contract (`ImpSrc.pre`). The
+entry's environment gives an answer (`ExportSite.Src.answer`), which is the domain. -/
+theorem exportPre {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
+    {imps : List Export} {fn : Lin.Fn} (S : x.Src k src entry imps fn)
+    {oracle : Oracle} {ws : List UInt64} {h : Heap} {w : World} {vs : List UInt64}
+    (hpre : SafePre src oracle ws h w) (hA : ArgsAt k (cArgWords src.kinds ws) (Frame.ofList vs)) :
+    (Export.imp k (x.part.exp imps x.j fn)).pre oracle vs h w := by
+  obtain ⟨env, hd, hsafe⟩ := hpre.entry
+  obtain ⟨o, clk, ha, -⟩ := S.answer hA hd hsafe
+  have hk := S.ok.slot
+  subst hk
+  exact ⟨o, clk, ha⟩
+
+/-- The answer that the meaning and cost of a compiled export with a source choose agrees with the
+one `ExportSite.Src.answer` gives, on the returned words, the world and the clock, and leaves the
+entry's bytes, by `Part.answers_agree`. -/
+theorem ExportSite.Src.chosen {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
+    {imps : List Export} {fn : Lin.Fn} (S : x.Src k src entry imps fn)
+    {oracle : Oracle} {vs : List UInt64} {h : Heap} {w : World} {o : Outcome} {clk : Nat}
+    (ha : x.part.answers (imps.map (Export.imp x.part.k)) x.j oracle
+        (argWords k (x.part.exp imps x.j fn).sig vs) h w o clk) :
+    let A := answerOf (x.part.answers (imps.map (Export.imp x.part.k)) x.j) oracle
+      (argWords k (x.part.exp imps x.j fn).sig vs) h w
+    A.1.rets = o.rets ∧ A.1.world = o.world ∧ A.2 = clk ∧ ∀ a, A.1.bytes a = h a := by
+  intro A
+  have hspec : x.part.answers _ x.j oracle _ h w A.1 A.2 := answerOf_spec ⟨o, clk, ha⟩
+  obtain ⟨e1, e2, e3⟩ := Part.answers_agree S.compiled S.toOpen.passes_ne S.len S.shape
+    (by simp [argWords_length, Part.exp, Part.sig]) hspec ha
+  obtain ⟨f, hf, ⟨so, root, bytes, hsz, hap, -⟩, hall⟩ := hspec
+  obtain ⟨o', c', -, -, -, -, ho⟩ := hall so root bytes hsz hap
+  exact ⟨e1, e2, e3, fun a => by rw [ho]; simp [Outcome.keep]⟩
+
+/-- Every compiled export with a source gives the outcome its Core function gives: the outcome half
+of the import contract (`ImpCore`). The chosen answer agrees with the one of
+`ExportSite.Src.answer` (`ExportSite.Src.chosen`), whose outcome holds the Core result. -/
+theorem exportCore {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
+    {imps : List Export} {fn : Lin.Fn} (S : x.Src k src entry imps fn) :
+    ImpCore k src (Export.imp k (x.part.exp imps x.j fn)) := by
+  intro oracle ws h w vs env hA hd hsafe hw
+  obtain ⟨o, clk, ha, -, hcore⟩ := S.answer hA hd hsafe
+  obtain ⟨e1, e2, -, e4⟩ := S.chosen ha
   have K := hcore hw
-  rw [hmean]
-  -- inside the data region the picked outcome holds the call's bytes
-  have hin : ∀ y : UInt64, D.toNat ≤ y.toNat → y.toNat < D.toNat + M → (o₁.keep D M h).bytes y = out.bytes y := by
-    intro y h1 h2
-    have hc : (y - D).toNat < M := by rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.2 h1)]; omega
-    simp only [Outcome.keep, hc, ↓reduceIte, hbytes]
-  have hroom' := hroom
-  unfold BaseRoom at hroom'
-  have hwd : (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil (calleeTm src.fn.body).hb env w).world =
-      (src.fn.body.denote oracle .nil env w).2 := Exp.exec_world _ _ _ _ _
-  have hvd : (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil (calleeTm src.fn.body).hb env w).val =
-      (src.fn.body.denote oracle .nil env w).1 := Exp.exec_val _ _ _ _ _
-  refine ⟨by
-      show o₁.world = _
-      rw [hworld, K.world, hwd], fun hrun => ?_, fun hrun a ha => ?_⟩
-  all_goals
-    have hout0 : out.world.halted = false := by rw [← hworld]; exact hrun
-    have hr0 := hout0
-    rw [K.world] at hr0
-    obtain ⟨hret, hkeep⟩ := K.running hr0
-  · -- the value by the return convention, read inside the data region
-    rw [← hvd]
-    refine hret.congr (hrets hout0) fun i hi => hin _ ?_ ?_
-    all_goals
-      dsimp only
-      rw [UInt64.toNat_ofNat_of_lt' (by rw [show UInt64.size = 2 ^ 64 from rfl]; omega)]
-      omega
-  · -- a byte below the base is the call's, which keeps it, and one above the region is kept
-    simp only [Outcome.keep]
-    split
-    · rename_i hy
-      rcases ha with ha | ha
-      · rw [hbytes]
-        have := hkeep a.toNat ha
-        simpa using this
-      · have hle : D ≤ a := UInt64.le_iff_toNat_le.2 (by omega)
-        rw [UInt64.toNat_sub_of_le _ _ hle] at hy
-        omega
-    · rfl
+  refine ⟨?_, fun hrun => ?_, fun hrun a => e4 a⟩
+  · show (answerOf (x.part.answers (imps.map (Export.imp x.part.k)) x.j) oracle
+      (argWords k (x.part.exp imps x.j fn).sig vs) h w).1.world = _
+    rw [e2, K.world, Exp.exec_world]
+  · have hrun' : (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil .copy env w).world.halted
+        = false := by
+      rw [← K.world, ← e2]; exact hrun
+    have := K.running hrun'
+    rw [Exp.exec_val] at this
+    show src.RetAt _ (answerOf (x.part.answers (imps.map (Export.imp x.part.k)) x.j) oracle
+      (argWords k (x.part.exp imps x.j fn).sig vs) h w).1
+    unfold ExportSrc.RetAt at this ⊢
+    rw [e1]; exact this
 
-/-- Every compiled export with a slot-word source, whose module's imports meet their contracts,
-costs at most the steps of its Core body (`ImpCost`), the cost half of the import contract. -/
-def ExportCost.Statement : Prop :=
-  ∀ (x : ExportSite) (k : Nat) (src : ExportSrc) (entry : RegAlloc.LocMap) (D : UInt64) (M : Nat)
-    (imps : List Export) (fn : Lin.Fn),
-    x.Ok k src entry → src.SlotWords → D.toNat + M < 2 ^ 64 →
-    ImpsFromSrc x.part.k D M x.extras x.part.out.imports (imps.map (Export.imp x.part.k)) →
-    (∀ g e, imps[g]? = some e → ImpShape D M x.part.k (Compile.x64C x.part.o) x.part.out g e) →
-    imps.length = x.part.base → x.part.passes.p[x.j]? = some fn →
-    ImpCost k D M src (Export.imp k (x.part.exp D M imps x.j fn))
+/-- Every compiled export with a source costs at most the steps of its Core body: the cost half of
+the import contract (`ImpCost`). The chosen answer's clock is the one of
+`ExportSite.Src.answer` (`ExportSite.Src.chosen`), and the export's cost is that clock. -/
+theorem exportCost {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
+    {imps : List Export} {fn : Lin.Fn} (S : x.Src k src entry imps fn) :
+    ImpCost k src (Export.imp k (x.part.exp imps x.j fn)) := by
+  intro oracle ws h w vs env hA hd hsafe
+  obtain ⟨o, clk, ha, hle, -⟩ := S.answer hA hd hsafe
+  obtain ⟨-, -, e3, -⟩ := S.chosen ha
+  show (answerOf (x.part.answers (imps.map (Export.imp x.part.k)) x.j) oracle
+      (argWords k (x.part.exp imps x.j fn).sig vs) h w).2 + x.part.cg x.j - x.part.cg x.j ≤ _
+  omega
 
-/-- A compiled export's cost is the clock of its open call, which the lowering's simulation bounds
-by the Core body's steps when each import costs at most its own Core body's steps
-(`ExportSite.Ok.answer`). -/
-theorem exportCost : ExportCost.Statement := by
-  intro x k src entry D M imps fn hx hslot hD hI hshape hlen hfn oracle ws base h w vs env hA hroom hd hsafe
-  obtain ⟨-, -, clk, -, hcost, -, -, -, hle, -⟩ := hx.answer hslot hD hI hshape hlen hfn hA hroom hd hsafe
-  rw [hcost]; exact hle
+/-- An import that a link resolves to an earlier module's export has at most six parameters,
+because the importer's import can stand for its signature, which fits C's six argument registers,
+and the export takes one word per parameter. -/
+theorem ImpLink.Ok.six {ms : List (Part × List Export)} {extrasOf : Nat → FnTable}
+    (L : SrcLink ms extrasOf) {m : Nat} {P : Part} {imps : List Export} (hm : ms[m]? = some (P, imps))
+    {g : Nat} {e : Export} (he : imps[g]? = some e) {sg : Mod.Sig} {l : ImpLink}
+    (ok : l.Ok ms extrasOf m P.k sg e) : l.src.fn.params.length ≤ 6 := by
+  have := (L.shape m P imps hm g e he).fits.1
+  rw [ok.exp] at this
+  simpa [Part.exp, Part.sig, ok.ar] using this
+
+/-- In a link whose imports resolve to earlier modules' exports with sources (`SrcLink`), the added
+function that each of a module's imports names takes at most six parameters, because the import
+stands for its signature, which fits C's six argument registers (`ImpLink.Ok.six`). -/
+theorem SrcLink.six {ms : List (Part × List Export)} {extrasOf : Nat → FnTable}
+    (L : SrcLink ms extrasOf) {m : Nat} {P : Part} {imps : List Export}
+    (hm : ms[m]? = some (P, imps)) {g : Nat} {sg : Mod.Sig} {src : ExportSrc}
+    (hsg : P.out.imports[g]? = some sg) (hx : (extrasOf m).get? sg.name = some src.fn) :
+    ∃ (e : Export) (l : ImpLink), imps[g]? = some e ∧ l.Ok ms extrasOf m P.k sg e ∧
+      src.fn = l.src.fn ∧ src.fn.params.length ≤ 6 := by
+  obtain ⟨e, he⟩ : ∃ e, imps[g]? = some e := ⟨_, List.getElem?_eq_getElem (by
+    rw [L.len m P imps hm]; exact (List.getElem?_eq_some_iff.1 hsg).1)⟩
+  obtain ⟨l, ok⟩ := L.resolves m P imps hm g e sg he hsg
+  have hf : src.fn = l.src.fn := by rw [ok.named] at hx; exact (Option.some.inj hx).symm
+  exact ⟨e, l, he, ok, hf, hf ▸ ok.six L hm he⟩
 
 /-- In a link whose imports resolve to earlier modules' exports with sources (`SrcLink`), every
-module's imports meet their contracts `ImpsFromSrc`, with no closed run of a whole program.
+module's import pins its parameters, of which it has at most six, because the exporting module's
+compile pins them (`ExportSite.Ok.entryPin`) and the importer's link bounds them by six
+(`SrcLink.six`). The module need not come from a driver's split. -/
+theorem SrcLink.pinned {ms : List (Part × List Export)}
+    {extrasOf : Nat → FnTable} (L : SrcLink ms extrasOf) (m : Nat) (P : Part) (imps : List Export)
+    (hm : ms[m]? = some (P, imps)) : ImpsPinned P.k (extrasOf m) P.out.imports := by
+  intro g sg src hsg hx
+  obtain ⟨_, l, _, ok, hf, six⟩ := L.six hm hsg hx
+  rw [hf] at six ⊢
+  exact ⟨ok.site.entryPin ok.slot.wordRet six, six⟩
+
+/-- In a link whose imports resolve to earlier modules' exports with sources (`SrcLink`), every
+module's imports meet their contracts `ImpsFromSrc` and declare stacks that hold their functions'
+frame data (`ImpsBlock`).
 
 The proof is by induction over link order. An import resolves to an earlier module's export, whose
-own imports meet their contracts by the induction, so its precondition half follows from its
-source's safety precondition (`ExportSite.Ok.impPre`), its outcome half from `exportCore` and its
-cost half from `exportCost`. -/
-theorem SrcLink.impsFromSrc {D : UInt64} {M : Nat} {ms : List (Part × List Export)}
-    {extrasOf : Nat → FnTable} (L : SrcLink D M ms extrasOf) :
+own imports meet both facts by the induction, so the export has a source (`ExportSite.Src`), which
+gives the three halves of the import's contract (`exportPre`, `exportCore`, `exportCost`) and its
+stack (`ExportOpen.stackData`). -/
+theorem SrcLink.imps {ms : List (Part × List Export)}
+    {extrasOf : Nat → FnTable} (L : SrcLink ms extrasOf) :
     ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
-      ImpsFromSrc P.k D M (extrasOf m) P.out.imports (imps.map (Export.imp P.k)) := by
+      ImpsFromSrc P.k (extrasOf m) P.out.imports (imps.map (Export.imp P.k)) ∧
+      ImpsBlock (extrasOf m) P.out.imports (imps.map (Export.imp P.k)) := by
   intro m
   induction m using Nat.strongRecOn with
   | _ m IH =>
-  intro P imps hm g im sg him hsg
-  simp only [List.getElem?_map, Option.map_eq_some_iff] at him
-  obtain ⟨e, he, rfl⟩ := him
-  obtain ⟨l, ok⟩ := L.resolves m P imps hm g e sg he hsg
-  -- the exporter's imports meet their contracts, earlier in link order
-  have hI := IH l.m ok.before l.site.part l.imps ok.get
-  rw [← ok.extras] at hI
-  have hpre := ok.site.impPre ok.slot L.region hI (L.shape l.m _ _ ok.get) (L.len l.m _ _ ok.get) ok.fn
-  obtain ⟨need, hcore⟩ := exportCore l.site P.k l.src sg.entry D M l.imps l.fn ok.site ok.slot L.region hI
-    (L.shape l.m _ _ ok.get) (L.len l.m _ _ ok.get) ok.fn
-  have hcost := exportCost l.site P.k l.src sg.entry D M l.imps l.fn ok.site ok.slot L.region hI
-    (L.shape l.m _ _ ok.get) (L.len l.m _ _ ok.get) ok.fn
-  rw [← ok.exp] at hpre hcore hcost
-  exact ⟨l.src, need, ok.named, ⟨ok.slot, hpre, hcore, hcost⟩, l.site, ok.site⟩
+  intro P imps hm
+  -- each import is an earlier module's export with a source
+  have hsrc : ∀ (g : Nat) (e : Export) (sg : Mod.Sig), imps[g]? = some e → P.out.imports[g]? = some sg →
+      ∃ l : ImpLink, l.Ok ms extrasOf m P.k sg e ∧ l.site.Src P.k l.src sg.entry l.imps l.fn := by
+    intro g e sg he hsg
+    obtain ⟨l, ok⟩ := L.resolves m P imps hm g e sg he hsg
+    obtain ⟨hI, hB⟩ := IH l.m ok.before l.site.part l.imps ok.get
+    have hP := SrcLink.pinned L l.m l.site.part l.imps ok.get
+    rw [← ok.extras] at hI hB hP
+    have six := ok.six L hm he
+    exact ⟨l, ok, ⟨ok.site, ok.compiled, ok.slot, hI, L.shape l.m _ _ ok.get, L.len l.m _ _ ok.get,
+      ok.fn, ok.canon, ok.ar, six, ok.site.entryPin ok.slot.wordRet six, hP, hB⟩⟩
+  refine ⟨fun g im sg him hsg => ?_, fun g im sg f him hsg hf => ?_⟩
+  all_goals
+    simp only [List.getElem?_map, Option.map_eq_some_iff] at him
+    obtain ⟨e, he, rfl⟩ := him
+    obtain ⟨l, ok, S⟩ := hsrc g e sg he hsg
+    rw [ok.exp]
+  · exact ⟨l.src, ok.named, ⟨ok.slot, fun _ _ _ _ _ => exportPre S, exportCore S, exportCost S⟩,
+      l.site, ok.site⟩
+  · rw [ok.named] at hf
+    cases hf
+    exact S.toOpen.stackData ok.fn P.k
 
-/-- An export of module `m` of a link whose imports resolve to earlier modules' exports with
-sources lies in its domain on every entry that meets its safety precondition with room for its
-frame. The module's imports meet their contracts (`SrcLink.impsFromSrc`), so `srcPreDom` applies. -/
-theorem SrcLink.exportDom {D : UInt64} {M : Nat} {ms : List (Part × List Export)}
-    {extrasOf : Nat → FnTable} (L : SrcLink D M ms extrasOf) {m : Nat} {imps : List Export}
-    {x : ExportSite} {src : ExportSrc} {entry : RegAlloc.LocMap} (hm : ms[m]? = some (x.part, imps))
-    (hext : x.extras = extrasOf m) (hx : x.Ok x.part.k src entry) (hslot : src.SlotWords) :
-    ∀ oracle b (ws : List UInt64) (base : UInt64) h w, SafePre src D M oracle ws h w →
-      BaseRoom src D M base →
-      x.part.Dom D M (imps.map (Export.imp x.part.k)) x.j oracle b (cArgWords src.kinds ws ++ [base]) h w := by
-  have hI := L.impsFromSrc m x.part imps hm
-  rw [← hext] at hI
-  exact srcPreDom x.o x.modOf x.top x.extras x.p x.parts x.part src x.j x.sig D M imps hx.split hx.mem
-    hx.compiled hx.get hx.coh hslot hx.exp hx.name hx.stub L.region hI (L.shape m _ _ hm)
-    (L.len m _ _ hm) (by rw [hslot.words]; exact (hx.pins hslot).2)
+/-- In a link whose imports resolve to earlier modules' exports with sources (`SrcLink`), every
+module's imports meet their contracts `ImpsFromSrc` (`SrcLink.imps`). -/
+theorem SrcLink.impsFromSrc {ms : List (Part × List Export)}
+    {extrasOf : Nat → FnTable} (L : SrcLink ms extrasOf) (m : Nat) (P : Part) (imps : List Export)
+    (hm : ms[m]? = some (P, imps)) :
+    ImpsFromSrc P.k (extrasOf m) P.out.imports (imps.map (Export.imp P.k)) :=
+  (SrcLink.imps L m P imps hm).1
+
+/-- An answer of a module's own function, with imports that extend the caller's events, extends the
+entry world's events. The answer's placement gives an open run that returns with the outcome's world
+and whose calls of imports meet their preconditions, so its events only grow (`CallsMeet.events`). -/
+theorem Part.answers_events {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle}
+    {vs : List UInt64} {h : Heap} {w : World} {o : Outcome} {clk : Nat} (hI : ImpsExtend I)
+    (ha : P.answers I j oracle vs h w o clk) : w.events <+: o.world.events := by
+  obtain ⟨f, -, ⟨so, root, bytes, hsz, hap, -⟩, hall⟩ := ha
+  obtain ⟨o', -, -, ⟨n, s, hrun, -, -, hsw, -⟩, hC, -, rfl⟩ := hall so root bytes hsz hap
+  have := CallsMeet.events hI hC (a := 0) (by rw [Sem.run_zero]) n s (by rw [Nat.zero_add]; exact hrun)
+  simpa [Outcome.keep, ← hsw, linEntry] using this
+
+/-- In a link whose imports resolve to earlier modules' exports (`SrcLink`), every module's imports
+extend the caller's events when called on their preconditions. The proof is by induction over link
+order: an import is an earlier module's export, whose precondition is its domain, so the meaning's
+chosen answer is an answer (`answerOf_spec`), which extends the events because the exporting
+module's own imports do (`Part.answers_events`). -/
+theorem SrcLink.impsExtend {ms : List (Part × List Export)} {extrasOf : Nat → FnTable}
+    (L : SrcLink ms extrasOf) :
+    ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
+      ImpsExtend (imps.map (Export.imp P.k) : ImpMap) := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | _ m IH =>
+  intro P imps hm g im him oracle vs h w _ hpre
+  simp only [Imp.ofList_apply, List.getElem?_map, Option.map_eq_some_iff] at him
+  obtain ⟨e, he, rfl⟩ := him
+  -- the import's signature, which the link resolves to an earlier module's export
+  obtain ⟨sg, hsg⟩ : ∃ sg, P.out.imports[g]? = some sg := ⟨_, List.getElem?_eq_getElem (by
+    show g < P.base; rw [← L.len m P imps hm]; exact (List.getElem?_eq_some_iff.1 he).1)⟩
+  obtain ⟨l, ok⟩ := L.resolves m P imps hm g e sg he hsg
+  have hIH := IH l.m ok.before l.site.part l.imps ok.get
+  rw [ok.exp] at hpre ⊢
+  exact Part.answers_events hIH (answerOf_spec hpre)
 
 end Millipede.Comp.X64

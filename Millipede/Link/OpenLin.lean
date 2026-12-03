@@ -16,12 +16,6 @@ meaning. In a module's view the imports are the functions numbered below the len
 meanings, and in the program that several modules make together a module's imports are functions
 of other modules, which can have any numbers.
 
-When every import is a function of the same program and its meaning is its Lin call, the open run
-is the closed run with each call of an import collapsed into one step. `orun_closed` shows that
-each state of the open run is a state of the closed run, or both are halted with the same world,
-memory and clock, and `neverStuck_open` shows that the open run never gets stuck when the closed
-run never does.
-
 The stack of a module's function is its frame plus the largest stack of the functions it calls,
 where an import's stack is the constant `Imp.stack` declared with it. `needsOpen` computes it
 function by function in the module's order, from the imports' constants, as `Lin.needs` does for
@@ -29,6 +23,13 @@ a whole program. `odepth_le` proves that every state of an open run from a funct
 stack within the function's computed bound, the stack of an import that the state calls included,
 and `needsOpen_split` that splitting a program into imports and the rest gives the whole
 program's bounds when the imports' constants are their own bounds.
+
+The open run of a module's entry function runs a source program's reactor loop. `OpenMarks` states
+that the run reaches a reactor-step boundary (`AtBoundary`) after each reactor step, with that
+step's events and within its steps, and `OpenRuns` adds that the run never gets stuck and has the
+source program's trace. When each import extends the world's events on its precondition
+(`ImpsExtend`), an open run whose calls of imports meet their preconditions only extends its events
+(`CallsMeet.events`).
 -/
 
 namespace Millipede.Comp.X64
@@ -36,31 +37,53 @@ namespace Millipede.Comp.X64
 open Lin (State Act Instr)
 open Flat (Operand Frame Heap)
 
-/-- The Lin state at the entry of function `g` with frame `f`, heap `h` and world `w`, called from
-outside the program, so that no activation is suspended. -/
-def linEntry (g : Nat) (f : Frame) (h : Heap) (w : World) : State :=
-  ⟨g, 0, f, [], h, w, 0⟩
+/-- The Lin state at the entry of function `g` with frame `f`, heap `h`, world `w` and block state
+`b`, called from outside the program, so that no activation is suspended. -/
+def linEntry (g : Nat) (f : Frame) (h : Heap) (w : World) (b : Blocks) : State :=
+  ⟨g, 0, f, [], h, w, 0, b⟩
 
-/-- The Lin call of function `g` of `P` from frame `f`, heap `h` and world `w` ends with outcome
+/-- Heap `h` with the bytes of block `root` replaced by `bytes`, read at each offset from the
+block's base. An export's open run starts from it, so the root block's initial bytes come from the
+placement of the export's blocks, as a callee's come from the stack oracle. -/
+def rootFill (h : Heap) (root : Millipede.Block) (bytes : Nat → UInt8) : Heap :=
+  Millipede.Fill.initBlock ⟨0, bytes, 0⟩ h root.base root.size
+
+/-- The bytes of block `root` in heap `h`, by offset from the block's base. -/
+def rootBytes (h : Heap) (root : Millipede.Block) : Nat → UInt8 :=
+  fun off => h (root.base + UInt64.ofNat off)
+
+/-- Filling the root block with the bytes it already holds leaves the heap as it is, so the
+machine's own heap is the heap of the placement that takes the root's bytes from it. -/
+theorem rootFill_rootBytes (h : Heap) (root : Millipede.Block) : rootFill h root (rootBytes h root) = h := by
+  funext a
+  simp only [rootFill, Millipede.Fill.initBlock, rootBytes]
+  split <;> grind
+
+/-- Inside the root block, the filled heap holds the fill's bytes. -/
+theorem rootFill_inside {h : Heap} {root : Millipede.Block} {bytes : Nat → UInt8} {a : UInt64}
+    (ha : (a - root.base).toNat < root.size) : rootFill h root bytes a = bytes (a - root.base).toNat := by
+  simp [rootFill, Millipede.Fill.initBlock, ha]
+
+/-- The Lin call of function `g` of `P` from frame `f`, heap `h`, world `w` and block state `b` ends with outcome
 `o` after ticks worth `clk`: it reaches either a halted world or `ret` of the function it entered,
 with nothing suspended, and `o` holds the returned words, the heap and the world there. -/
-def LinReturns (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (oracle : Oracle) (g : Nat) (f : Frame)
-    (h : Heap) (w : World) (o : Outcome) (clk : Nat) : Prop :=
-  ∃ n s, (Lin.sem costModel D P).run oracle (linEntry g f h w) n = some s ∧ s.clock = clk ∧ s.mem = o.bytes ∧
+def LinReturns (costModel : CostModel) (P : Lin.Prog) (oracle : Oracle) (g : Nat) (f : Frame)
+    (h : Heap) (w : World) (b : Blocks) (o : Outcome) (clk : Nat) : Prop :=
+  ∃ n s, (Lin.sem costModel P).run oracle (linEntry g f h w b) n = some s ∧ s.clock = clk ∧ s.mem = o.bytes ∧
     s.world = o.world ∧
     (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧
       fn.code[s.pc]? = some .ret ∧ o.rets = fn.ret.map (·.eval s.frame))
 
 /-- A function a module imports, as its open semantics sees it: its meaning, its cost in clock
-units as a function of the oracle, the region base, the argument words, the memory and the world
-at entry, and its stack, counted as a Lin activation's stack is, its return address included.
+units as a function of the oracle, the argument words, the memory and the world at entry, and
+its stack, counted as a Lin activation's stack is, its return address included.
 Its precondition says which entries its meaning and cost describe: the open semantics runs the
 meaning at every call, and what a call outside the precondition does is not the callee's. -/
 structure Imp where
   mean : Meaning
-  cost : Oracle → UInt64 → List UInt64 → Heap → World → Nat
+  cost : Oracle → List UInt64 → Heap → World → Nat
   stack : Nat
-  pre : Oracle → UInt64 → List UInt64 → Heap → World → Prop := fun _ _ _ _ _ => True
+  pre : Oracle → List UInt64 → Heap → World → Prop := fun _ _ _ _ => True
 
 /-- The imports of a program's open semantics by function number: function `g` is an import with
 meaning `im` when the map gives `some im`, and a function of the program otherwise. -/
@@ -84,71 +107,111 @@ def impAt (P : Lin.Prog) (I : ImpMap) (s : State) : Option (Imp × List Operand 
     | _ => none
 
 /-- The call of import `im` with argument operands `args` and destination `d` at state `s`, in one
-step, with the region base `D`. -/
-def Imp.exec (im : Imp) (D : UInt64) (oracle : Oracle) (args : List Operand) (d : Nat) (s : State) :
+step. The call counts as an entry of the stack oracle, as a hooked call of the lowering does, so the
+fill at the call's count belongs to the import and the next own call reads the next fill. -/
+def Imp.exec (im : Imp) (oracle : Oracle) (args : List Operand) (d : Nat) (s : State) :
     State :=
   let vs := args.map (Operand.eval s.frame)
-  let o := im.mean oracle D vs s.mem s.world
+  let o := im.mean oracle vs s.mem s.world
   { s with pc := s.pc + 1, frame := s.frame.writes d o.rets, mem := o.bytes, world := o.world,
-           clock := s.clock + im.cost oracle D vs s.mem s.world }
+           clock := s.clock + im.cost oracle vs s.mem s.world,
+           blocks := { s.blocks with calls := s.blocks.calls + 1 } }
 
 /-- One transition of the open semantics: a halted state stutters, a call of an import runs its
 meaning, and every other state steps as in Lin. -/
-def ostep (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s : State) :
+def ostep (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s : State) :
     Option State :=
   if s.world.halted then some s
   else
     match impAt P I s with
-    | some (im, args, d) => some (im.exec D oracle args d s)
-    | none => Lin.step costModel D P oracle s
+    | some (im, args, d) => some (im.exec oracle args d s)
+    | none => Lin.step costModel P oracle s
+
+/-- An import whose meaning, bound and precondition read only the argument words of the locations
+live at the entry of function `g` under the live sets `lvo`. -/
+def Imp.ReadsLive (im : Imp) (lvo : Option RegAlloc.LiveSets) (g : Nat) : Prop :=
+  ∀ oracle (vs vs' : List UInt64), (∀ x, RegAlloc.Live.liveIn lvo g 0 x = true → vs.getD x 0 = vs'.getD x 0) →
+    ∀ h w, im.mean oracle vs h w = im.mean oracle vs' h w ∧ im.cost oracle vs h w = im.cost oracle vs' h w ∧
+      (im.pre oracle vs h w ↔ im.pre oracle vs' h w)
 
 /-- The open semantics of program `P` with the imports `I`. -/
-abbrev osem (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) : Sem where
+abbrev osem (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) : Sem where
   State := State
-  step oracle s := ostep costModel D P I oracle s
+  step oracle s := ostep costModel P I oracle s
   events s := s.world.events
   clock s := s.clock
 
 /-- The open run of a halted state stays at that state. -/
-theorem ostep_run_halted {costModel : CostModel} {D : UInt64} {oracle : Oracle} {P : Lin.Prog} {I : ImpMap}
+theorem ostep_run_halted {costModel : CostModel} {oracle : Oracle} {P : Lin.Prog} {I : ImpMap}
     {s : State} (hh : s.world.halted = true) :
-    ∀ n, (osem costModel D P I).run oracle s n = some s
+    ∀ n, (osem costModel P I).run oracle s n = some s
   | 0 => rfl
   | n + 1 => by
     rw [Sem.run_succ]
-    show (ostep costModel D P I oracle s).bind _ = _
+    show (ostep costModel P I oracle s).bind _ = _
     simp only [ostep, hh, ite_true, Option.bind_some]
     exact ostep_run_halted hh n
 
 /-- The open call of function `g` of `P` with the imports `I` from frame `f`, heap `h` and world `w`
 ends with outcome `o` after ticks worth `clk`, as `LinReturns` says of a Lin call. -/
-def OReturns (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (g : Nat)
-    (f : Frame) (h : Heap) (w : World) (o : Outcome) (clk : Nat) : Prop :=
-  ∃ n s, (osem costModel D P I).run oracle (linEntry g f h w) n = some s ∧ s.clock = clk ∧ s.mem = o.bytes ∧
+def OReturns (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (g : Nat)
+    (f : Frame) (h : Heap) (w : World) (b : Blocks) (o : Outcome) (clk : Nat) : Prop :=
+  ∃ n s, (osem costModel P I).run oracle (linEntry g f h w b) n = some s ∧ s.clock = clk ∧ s.mem = o.bytes ∧
     s.world = o.world ∧
     (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧
       fn.code[s.pc]? = some .ret ∧ o.rets = fn.ret.map (·.eval s.frame))
 
 /-- Every call of an import that the open run from `s₀` makes in a running world meets the
 import's precondition, with the call's argument words, memory and world. -/
-def CallsMeet (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s₀ : State) :
+def CallsMeet (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s₀ : State) :
     Prop :=
-  ∀ n s im args d, (osem costModel D P I).run oracle s₀ n = some s → s.world.halted = false →
-    impAt P I s = some (im, args, d) → im.pre oracle D (args.map (Operand.eval s.frame)) s.mem s.world
+  ∀ n s im args d, (osem costModel P I).run oracle s₀ n = some s → s.world.halted = false →
+    impAt P I s = some (im, args, d) → im.pre oracle (args.map (Operand.eval s.frame)) s.mem s.world
+
+/-- Lin state `s` of program `P` is at a reactor-step boundary: it has halted, or it has no
+activation suspended and is at the reactor loop's test `jz 1`. -/
+def AtBoundary (P : Lin.Prog) (s : Lin.State) : Prop :=
+  s.world.halted = false → s.stack = [] ∧
+    ∃ fn l, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.jz (.imm 1) l)
+
+/-- The open run of program `P` with the imports `I` from `s₁` has a mark after each of `p`'s reactor
+steps: a run length `μ (k + 1)`, no shorter than the mark before it, at which the run's state has
+the events of `p`'s reactor step `k` and is at a reactor-step boundary, after an advance of the open
+clock since the mark `μ k` of at most the steps that `p` takes in that reactor step. -/
+def OpenMarks (p : Program) (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle)
+    (s₁ : Lin.State) : Prop :=
+  ∃ μ : Nat → Nat, μ 0 = 0 ∧ ∀ k, μ k ≤ μ (k + 1) ∧
+    ∃ s, (osem costModel P I).run oracle s₁ (μ (k + 1)) = some s ∧
+      s.world.events = p.events oracle k ∧ AtBoundary P s ∧
+      (osem costModel P I).clockAt oracle s₁ (μ (k + 1)) ≤
+        (osem costModel P I).clockAt oracle s₁ (μ k) + p.stepSteps oracle costModel k
+
+/-- The open run of program `P` with the imports `I` from `s₁` runs the source program `p`
+(proof-only). It never gets stuck and has `p`'s trace, and it is at a reactor-step boundary at
+each of the marks `μ (k + 1)`, with the events of `p`'s reactor step `k`, after an advance of the
+open clock since the mark `μ k` of at most the steps that `p` takes in that reactor step. -/
+structure OpenRuns (p : Program) (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle)
+    (s₁ : Lin.State) : Prop where
+  /-- the open run never gets stuck -/
+  neverStuck : (osem costModel P I).NeverStuck oracle s₁
+  /-- the open run has `p`'s trace -/
+  trace : TraceEq ((osem costModel P I).traceAt oracle s₁) (p.events oracle)
+  /-- the marks of the reactor-step boundaries -/
+  marks : OpenMarks p costModel P I oracle s₁
 
 /-- The calls of imports that a run makes after a step are calls that the run makes from before
 the step. -/
-theorem CallsMeet.step {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    {s s' : State} (h : CallsMeet costModel D P I oracle s) (hs : ostep costModel D P I oracle s = some s') :
-    CallsMeet costModel D P I oracle s' :=
+theorem CallsMeet.step {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {s s' : State} (h : CallsMeet costModel P I oracle s) (hs : ostep costModel P I oracle s = some s') :
+    CallsMeet costModel P I oracle s' :=
   fun n x im args d hx => h (n + 1) x im args d (by
     rw [Sem.run_succ]; simp only [osem] at hs ⊢; rw [hs]; exact hx)
 
 /-- The calls of imports that a run makes after some steps are calls that the run makes from its
 start. -/
-theorem CallsMeet.run {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    {s s' : State} (h : CallsMeet costModel D P I oracle s) {n : Nat}
-    (hs : (osem costModel D P I).run oracle s n = some s') : CallsMeet costModel D P I oracle s' :=
+theorem CallsMeet.run {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {s s' : State} (h : CallsMeet costModel P I oracle s) {n : Nat}
+    (hs : (osem costModel P I).run oracle s n = some s') : CallsMeet costModel P I oracle s' :=
   fun m x im args d hx => h (n + m) x im args d (by rw [Sem.run_add_of hs]; exact hx)
 
 theorem impAt_eq_some {P : Lin.Prog} {I : ImpMap} {s : State} {im : Imp} {args : List Operand}
@@ -174,15 +237,77 @@ theorem Sem.run_succ_right (S : Sem) (oracle : Oracle) (s : S.State) (n : Nat) :
     simp only [Option.bind_some, Sem.run_succ, Sem.run_zero]
     cases S.step oracle t <;> rfl
 
+/-- Each import's meaning, called from a running world on its precondition, extends the world's
+events. This is proof-only. -/
+def ImpsExtend (I : ImpMap) : Prop :=
+  ∀ g im, I g = some im → ∀ oracle vs h (w : World), w.halted = false → im.pre oracle vs h w →
+    w.events <+: (im.mean oracle vs h w).world.events
+
+/-- One open step extends the events when the imports extend them and a call of an import from a
+running world meets its precondition: a halted state stutters, a call of an import takes the
+import's world, and a Lin step extends the events (`Lin.sem_mono`). -/
+theorem ostep_events {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {s s' : State} (hI : ImpsExtend I) (hs : ostep costModel P I oracle s = some s')
+    (hpre : s.world.halted = false → ∀ im args d, impAt P I s = some (im, args, d) →
+      im.pre oracle (args.map (Operand.eval s.frame)) s.mem s.world) :
+    s.world.events <+: s'.world.events := by
+  unfold ostep at hs
+  split at hs
+  · cases hs; exact List.prefix_refl _
+  rename_i hw
+  have hw' : s.world.halted = false := by simpa using hw
+  cases hi : impAt P I s with
+  | some x =>
+    obtain ⟨im, args, d⟩ := x
+    rw [hi] at hs; cases hs
+    obtain ⟨-, g, -, -, hg⟩ := impAt_eq_some.1 hi
+    exact hI g im hg _ _ _ _ hw' (hpre hw' im args d hi)
+  | none => rw [hi] at hs; exact (Lin.sem_mono costModel P).events oracle s s' hs
+
+/-- Along an open run whose calls of imports meet their preconditions, with imports that extend the
+events, the events of a state are a prefix of the events of every later state, by `ostep_events`
+step by step. -/
+theorem CallsMeet.events {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {s₀ u : State} {a : Nat} (hI : ImpsExtend I) (hC : CallsMeet costModel P I oracle s₀)
+    (hu : (osem costModel P I).run oracle s₀ a = some u) :
+    ∀ b v, (osem costModel P I).run oracle s₀ (a + b) = some v → u.world.events <+: v.world.events
+  | 0, v, hv => by rw [Nat.add_zero, hu] at hv; cases hv; exact List.prefix_refl _
+  | b + 1, v, hv => by
+    rw [← Nat.add_assoc, Sem.run_succ_right] at hv
+    cases hx : (osem costModel P I).run oracle s₀ (a + b) with
+    | none => rw [hx] at hv; cases hv
+    | some x =>
+      rw [hx] at hv
+      exact (CallsMeet.events hI hC hu b x hx).trans
+        (ostep_events hI hv fun hw im args d hi => hC _ x im args d hx hw hi)
+
+/-- A step of Lin that does not stutter fetches an instruction whose memory access lies in a
+reachable block and executes it. -/
+theorem step_inv {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle} {s s' : Lin.State}
+    (hw : s.world.halted = false) (h : Lin.step costModel P oracle s = some s') :
+    ∃ fn i, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some i ∧ i.memOk s.blocks s.frame = true ∧
+      Lin.exec costModel oracle P fn i s = some s' := by
+  unfold Lin.step at h
+  simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · cases h
+  · rename_i fn hf
+    split at h
+    · cases h
+    · rename_i i hi
+      split at h
+      · exact ⟨fn, i, hf, hi, by assumption, h⟩
+      · cases h
+
 /-! ## Calls on top of a stack -/
 
 /-- State `s` with the activations `st` under its own and `c` added to its clock. -/
 def lift (st : List Act) (c : Nat) (s : State) : State :=
   { s with stack := s.stack ++ st, clock := s.clock + c }
 
-theorem exec_lift {costModel : CostModel} {D : UInt64} {oracle : Oracle} {fn : Lin.Fn} {i : Instr}
-    {s s' : State} (st : List Act) (c : Nat) (h : Lin.exec costModel D oracle fn i s = some s') :
-    Lin.exec costModel D oracle fn i (lift st c s) = some (lift st c s') := by
+theorem exec_lift {costModel : CostModel} {oracle : Oracle} {P : Lin.Prog} {fn : Lin.Fn} {i : Instr}
+    {s s' : State} (st : List Act) (c : Nat) (h : Lin.exec costModel oracle P fn i s = some s') :
+    Lin.exec costModel oracle P fn i (lift st c s) = some (lift st c s') := by
   cases i <;> simp only [Lin.exec, Option.some.injEq] at h
   case ret =>
     split at h
@@ -193,207 +318,29 @@ theorem exec_lift {costModel : CostModel} {D : UInt64} {oracle : Oracle} {fn : L
   case tick => subst h; simp only [Lin.exec, lift]; congr 2; omega
   all_goals (subst h; rfl)
 
-theorem step_lift {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle} {s s' : State}
-    (st : List Act) (c : Nat) (h : Lin.step costModel D P oracle s = some s') :
-    Lin.step costModel D P oracle (lift st c s) = some (lift st c s') := by
+theorem step_lift {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle} {s s' : State}
+    (st : List Act) (c : Nat) (h : Lin.step costModel P oracle s = some s') :
+    Lin.step costModel P oracle (lift st c s) = some (lift st c s') := by
   by_cases hw : s.world.halted = true
-  · rw [Lin.step_halted _ _ _ _ _ hw] at h
+  · rw [Lin.step_halted _ _ _ _ hw] at h
     cases h
-    exact Lin.step_halted _ _ _ _ _ hw
-  · have hw' := Bool.eq_false_iff.2 hw
-    unfold Lin.step at h
-    simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
-    split at h
-    · cases h
-    · rename_i fn hf
-      split at h
-      · cases h
-      · rename_i i hi
-        split at h
-        · rename_i hm
-          rw [Lin.step_fetch (s := lift st c s) hw' hf hi hm]
-          exact exec_lift st c h
-        · cases h
+    exact Lin.step_halted _ _ _ _ hw
+  · obtain ⟨fn, i, hf, hi, hm, he⟩ := step_inv (Bool.eq_false_iff.2 hw) h
+    rw [Lin.step_fetch (s := lift st c s) (Bool.eq_false_iff.2 hw) hf hi hm]
+    exact exec_lift st c he
 
-theorem run_lift {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle} (st : List Act) (c : Nat) :
-    ∀ (n : Nat) (s s' : State), (Lin.sem costModel D P).run oracle s n = some s' →
-      (Lin.sem costModel D P).run oracle (lift st c s) n = some (lift st c s')
+theorem run_lift {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle} (st : List Act) (c : Nat) :
+    ∀ (n : Nat) (s s' : State), (Lin.sem costModel P).run oracle s n = some s' →
+      (Lin.sem costModel P).run oracle (lift st c s) n = some (lift st c s')
   | 0, _, _, h => by cases h; rfl
   | n + 1, s, s', h => by
     rw [Sem.run_succ] at h ⊢
-    cases hs : Lin.step costModel D P oracle s with
+    cases hs : Lin.step costModel P oracle s with
     | none => simp [hs] at h
     | some s₁ =>
       simp only [hs, Option.bind_some] at h
       simp only [step_lift st c hs, Option.bind_some]
       exact run_lift st c n s₁ s' h
-
-/-! ## The open run is the closed run -/
-
-/-- Import `im`, called as function `g` of `P` with argument words `vs`, memory `h` and world `w`,
-has the outcome and the cost of `g`'s Lin call. -/
-def Imp.Answers (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (oracle : Oracle) (g : Nat) (im : Imp)
-    (vs : List UInt64) (h : Heap) (w : World) : Prop :=
-  LinReturns costModel D P oracle g (Frame.ofList vs) h w (im.mean oracle D vs h w) (im.cost oracle D vs h w)
-
-/-- Import `im` is function `g` of `P`: on every running entry it has the outcome and the cost of
-`g`'s Lin call. -/
-def Imp.IsLin (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (g : Nat) (im : Imp) : Prop :=
-  ∀ oracle vs h w, w.halted = false → im.Answers costModel D P oracle g vs h w
-
-/-- Every call of an import that the open run from `s₀` makes has the outcome and the cost of
-the imported function's Lin call in `P`. -/
-def AnsweredFrom (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle)
-    (s₀ : State) : Prop :=
-  ∀ k s fn g args d im, (osem costModel D P I).run oracle s₀ k = some s → s.world.halted = false →
-    P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g args d) → I g = some im →
-    im.Answers costModel D P oracle g (args.map (Operand.eval s.frame)) s.mem s.world
-
-/-- An open state and a closed state show the same: they are equal, or both have halted with the
-same world, memory and clock. -/
-def Same (s t : State) : Prop :=
-  t = s ∨ (s.world.halted = true ∧ t.world = s.world ∧ t.mem = s.mem ∧ t.clock = s.clock)
-
-/-- A call of an import answered by its Lin call runs, in the closed semantics, to the state the
-open semantics reaches in one step. The closed run takes at least one step, and every closed state
-strictly between has the caller's activation suspended, because it runs inside the callee. -/
-theorem imp_closed {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle} {s : State}
-    {fn : Lin.Fn} {g : Nat} {args : List Operand} {d : Nat} {im : Imp}
-    (hw : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
-    (hc : fn.code[s.pc]? = some (.call g args d))
-    (ha : im.Answers costModel D P oracle g (args.map (Operand.eval s.frame)) s.mem s.world) :
-    ∃ m t, 0 < m ∧ (Lin.sem costModel D P).run oracle s m = some t ∧ Same (im.exec D oracle args d s) t ∧
-      ∀ i x, 0 < i → i < m → (Lin.sem costModel D P).run oracle s i = some x → x.stack ≠ [] := by
-  obtain ⟨n, t, hr, hclk, hmem, hwo, hend⟩ := ha
-  let act : Act := ⟨s.fn, s.pc + 1, s.frame, d⟩
-  have h1 : Lin.step costModel D P oracle s =
-      some (lift (act :: s.stack) s.clock
-        (linEntry g (Frame.ofList (args.map (Operand.eval s.frame))) s.mem s.world)) := by
-    rw [Lin.step_fetch hw hf hc rfl]
-    simp [Lin.exec, lift, linEntry, act]
-  have h2 := run_lift (act :: s.stack) s.clock n _ _ hr
-  have h12 : (Lin.sem costModel D P).run oracle s (1 + n) = some (lift (act :: s.stack) s.clock t) := by
-    rw [Sem.run_add, Sem.run_one h1]; exact h2
-  -- after the call's first step and up to the callee's end, the closed states are lifted
-  have hmid : ∀ i x, 0 < i → i ≤ 1 + n → (Lin.sem costModel D P).run oracle s i = some x → x.stack ≠ [] := by
-    intro i x hi hin hx
-    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.1
-      (Sem.run_isSome_of_le (show i - 1 ≤ n by omega) (by rw [hr]; rfl))
-    rw [show i = 1 + (i - 1) by omega, Sem.run_add, Sem.run_one h1, Option.bind_some,
-      run_lift (act :: s.stack) s.clock (i - 1) _ _ hy] at hx
-    cases hx
-    simp [lift]
-  by_cases hh : t.world.halted = true
-  · refine ⟨1 + n, _, by omega, h12, .inr ⟨?_, ?_, ?_, ?_⟩, fun i x hi him => hmid i x hi (by omega)⟩
-    · simp only [Imp.exec]; rw [← hwo]; exact hh
-    · simp [lift, Imp.exec, hwo]
-    · simp [lift, Imp.exec, hmem]
-    · simp only [lift, Imp.exec, hclk]; omega
-  · obtain ⟨fn', hst, hf', hret, hrets⟩ := hend.resolve_left hh
-    have h3 : Lin.step costModel D P oracle (lift (act :: s.stack) s.clock t) =
-        some (im.exec D oracle args d s) := by
-      rw [Lin.step_fetch (by simpa [lift] using hh) (by simpa [lift] using hf')
-        (by simpa [lift] using hret) rfl]
-      simp only [Lin.exec, lift, hst, List.nil_append, Imp.exec, Option.some.injEq]
-      rw [← hrets, ← hmem, ← hwo, ← hclk, Nat.add_comm t.clock]
-    exact ⟨1 + n + 1, _, by omega, by rw [Sem.run_add, h12]; exact Sem.run_one h3, .inl rfl,
-      fun i x hi him => hmid i x hi (by omega)⟩
-
-/-- One step of the open run from a state `s` that the closed state `u` shows the same is matched
-by at least one closed step from `u`, to a state that shows the same as the next open state, when
-a call of an import at `s` is answered by the callee's Lin call. Every closed state strictly
-between has an activation suspended. -/
-theorem ostep_closed {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    {s s' u : State} (hst : Same s u)
-    (ha : ∀ fn g args d im, s.world.halted = false → P.funs[s.fn]? = some fn →
-      fn.code[s.pc]? = some (.call g args d) → I g = some im →
-      im.Answers costModel D P oracle g (args.map (Operand.eval s.frame)) s.mem s.world)
-    (h : ostep costModel D P I oracle s = some s') :
-    ∃ j u', 0 < j ∧ (Lin.sem costModel D P).run oracle u j = some u' ∧ Same s' u' ∧
-      ∀ i x, 0 < i → i < j → (Lin.sem costModel D P).run oracle u i = some x → x.stack ≠ [] := by
-  unfold ostep at h
-  split at h
-  · -- a halted state stutters in both runs
-    rename_i hw
-    cases h
-    have hu : u.world.halted = true := by
-      rcases hst with rfl | ⟨-, hw', -, -⟩
-      · exact hw
-      · rw [hw']; exact hw
-    exact ⟨1, u, Nat.one_pos, Sem.run_one (Lin.step_halted costModel D P oracle u hu), hst,
-      fun i x hi hi1 => absurd hi1 (by omega)⟩
-  · rename_i hw
-    obtain rfl : u = s := hst.resolve_right fun ⟨hh, _⟩ => hw hh
-    split at h
-    · rename_i im args d hi
-      cases h
-      obtain ⟨fn, g, hf, hc, hI⟩ := impAt_eq_some.1 hi
-      exact imp_closed (Bool.eq_false_iff.2 hw) hf hc
-        (ha fn g args d im (Bool.eq_false_iff.2 hw) hf hc hI)
-    · exact ⟨1, s', Nat.one_pos, Sem.run_one h, .inl rfl, fun i x hi hi1 => absurd hi1 (by omega)⟩
-
-/-- Every call of an import that the open run from `s₀` makes before step `N` has the outcome and
-the cost of the imported function's Lin call in `P`. -/
-def AnsweredBelow (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle)
-    (s₀ : State) (N : Nat) : Prop :=
-  ∀ k s fn g args d im, k < N → (osem costModel D P I).run oracle s₀ k = some s → s.world.halted = false →
-    P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g args d) → I g = some im →
-    im.Answers costModel D P oracle g (args.map (Operand.eval s.frame)) s.mem s.world
-
-/-- The open run is the closed run up to step `N`. When every call of an import that it makes
-before step `N` is answered by the imported function's Lin call in `P`, each state the open run from
-`s₀` reaches within `N` steps is reached by the closed run of `P` from `s₀`, or both runs have
-halted with the same world, memory and clock. -/
-theorem orun_closed_below {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    {s₀ : State} {N : Nat} (H : AnsweredBelow costModel D P I oracle s₀ N) :
-    ∀ (n : Nat) (s : State), n ≤ N → (osem costModel D P I).run oracle s₀ n = some s →
-      ∃ m t, (Lin.sem costModel D P).run oracle s₀ m = some t ∧ Same s t
-  | 0, s, _, h => by cases h; exact ⟨0, s₀, rfl, .inl rfl⟩
-  | n + 1, s', hN, h => by
-    rw [Sem.run_succ_right] at h
-    cases hn : (osem costModel D P I).run oracle s₀ n with
-    | none => simp [hn] at h
-    | some s =>
-      simp only [hn, Option.bind_some] at h
-      obtain ⟨m, t, hm, hst⟩ := orun_closed_below H n s (by omega) hn
-      obtain ⟨j, u', -, hj, hs', -⟩ := ostep_closed hst
-        (fun fn g args d im hw hf hc hI => H n s fn g args d im (by omega) hn hw hf hc hI) h
-      exact ⟨m + j, u', by rw [Sem.run_add_of hm]; exact hj, hs'⟩
-
-/-- The open run is the closed run. When every call of an import that it makes is answered by the
-imported function's Lin call in `P`, each state the open run from `s₀` reaches is reached by the
-closed run of `P` from `s₀`, or both runs have halted with the same world, memory and clock. -/
-theorem orun_closed {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    {s₀ : State} (H : AnsweredFrom costModel D P I oracle s₀) (n : Nat) (s : State)
-    (h : (osem costModel D P I).run oracle s₀ n = some s) :
-    ∃ m t, (Lin.sem costModel D P).run oracle s₀ m = some t ∧ Same s t :=
-  orun_closed_below (N := n) (fun k s fn g args d im _ => H k s fn g args d im) n s (Nat.le_refl n) h
-
-/-- The open run never gets stuck when the closed run never does and every call of an import
-that it makes is answered by the imported function's Lin call. -/
-theorem neverStuck_open {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    {s₀ : State} (H : AnsweredFrom costModel D P I oracle s₀) (hN : (Lin.sem costModel D P).NeverStuck oracle s₀) :
-    (osem costModel D P I).NeverStuck oracle s₀ := by
-  intro n
-  induction n with
-  | zero => rfl
-  | succ n ih =>
-    rw [Sem.run_succ_right]
-    cases hn : (osem costModel D P I).run oracle s₀ n with
-    | none => simp [hn] at ih
-    | some s =>
-      obtain ⟨m, t, hm, hst⟩ := orun_closed H n s hn
-      simp only [Option.bind_some]
-      change (ostep costModel D P I oracle s).isSome
-      unfold ostep
-      split
-      · rfl
-      · rename_i hw
-        obtain rfl : t = s := hst.resolve_right fun ⟨hh, _⟩ => hw hh
-        split
-        · rfl
-        · have := hN (m + 1)
-          rwa [Sem.run_succ_right, hm] at this
 
 /-! ## Stack accounting -/
 
@@ -498,9 +445,9 @@ theorem frame_imp_le (frameModel : FrameModel) {I : List Imp} {P : Lin.Prog} {s 
       omega
     · exact Nat.zero_le _
 
-theorem ochain_step (costModel : CostModel) (D : UInt64) (frameModel : FrameModel) {P : Lin.Prog} {I : List Imp}
+theorem ochain_step (costModel : CostModel) (frameModel : FrameModel) {P : Lin.Prog} {I : List Imp}
     (hP : CallsDownOpen P I) {root : Nat} (oracle : Oracle) {s s' : State}
-    (h : ostep costModel D P I oracle s = some s') (hs : I.length ≤ s.fn ∧ OChain frameModel P I root s.fn s.stack) :
+    (h : ostep costModel P I oracle s = some s') (hs : I.length ≤ s.fn ∧ OChain frameModel P I root s.fn s.stack) :
     I.length ≤ s'.fn ∧ OChain frameModel P I root s'.fn s'.stack := by
   unfold ostep at h
   split at h
@@ -547,13 +494,14 @@ theorem ochain_step (costModel : CostModel) (D : UInt64) (frameModel : FrameMode
 /-- The stack bound of a module's function. From the entry of a function that is not an import,
 every state of the open run has its activations and the stack of the import it calls within the
 function's computed bound, when calls go only to functions with smaller numbers. -/
-theorem odepth_le (costModel : CostModel) (D : UInt64) (frameModel : FrameModel) {P : Lin.Prog} {I : List Imp}
+theorem odepth_le (costModel : CostModel) (frameModel : FrameModel) {P : Lin.Prog} {I : List Imp}
     (hP : CallsDownOpen P I) (oracle : Oracle) {g : Nat} (hg : I.length ≤ g) (f : Frame) (h : Heap)
-    (w : World) (n : Nat) (s : State) (hr : (osem costModel D P I).run oracle (linEntry g f h w) n = some s) :
+    (w : World) (b : Blocks) (n : Nat) (s : State)
+    (hr : (osem costModel P I).run oracle (linEntry g f h w b) n = some s) :
     odepth frameModel P I s ≤ (needsOpen frameModel I P).getD g 0 := by
   suffices ∀ n (s₀ s : State), I.length ≤ s₀.fn ∧ OChain frameModel P I g s₀.fn s₀.stack →
-      (osem costModel D P I).run oracle s₀ n = some s → I.length ≤ s.fn ∧ OChain frameModel P I g s.fn s.stack by
-    have hc := this n (linEntry g f h w) s ⟨hg, rfl⟩ hr
+      (osem costModel P I).run oracle s₀ n = some s → I.length ≤ s.fn ∧ OChain frameModel P I g s.fn s.stack by
+    have hc := this n (linEntry g f h w b) s ⟨hg, rfl⟩ hr
     have h₁ := ochain_le frameModel P I g s.stack s.fn hc.2
     have h₂ := frame_imp_le frameModel (P := P) hc.1
     unfold odepth Lin.State.depth
@@ -564,11 +512,11 @@ theorem odepth_le (costModel : CostModel) (D : UInt64) (frameModel : FrameModel)
   | succ n ih =>
     intro s₀ s hc h
     rw [Sem.run_succ] at h
-    cases hs : ostep costModel D P I oracle s₀ with
+    cases hs : ostep costModel P I oracle s₀ with
     | none => simp [hs] at h
     | some s₁ =>
       simp only [hs, Option.bind_some] at h
-      exact ih s₁ s (ochain_step costModel D frameModel hP oracle hs hc) h
+      exact ih s₁ s (ochain_step costModel frameModel hP oracle hs hc) h
 
 /-- `needsFrom` over two lists of functions continues from the needs of the first. -/
 theorem needsFrom_append (frameModel : FrameModel) :

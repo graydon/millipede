@@ -1,6 +1,7 @@
 module
 
-public import Millipede.Link.CallSym
+public import Millipede.Link.X64Abi
+public import Millipede.Target.X64.SelectCall
 public import Millipede.Object.ElfRel.Objects
 public import Millipede.Compile.CCheck
 
@@ -15,8 +16,8 @@ writes back. The program trusts one thing about the C code, that it conforms to 
 this module states that assumption, `CAbi`. The linker places each C function, and the code at its
 address returns to its caller, or halts when the function is declared not to return, with the
 callee-saved registers and the stack pointer as they were. It writes no byte of Millipede's memory,
-which is the program's data region and its stack, other than its output buffer and the stack below
-its return address, and it stays within its declared cost and stack.
+which is the stack above its return address, other than its output buffer, it runs none of the
+program's code, and it stays within its declared cost and stack.
 
 A C function is described by a `CFn`, which is data: its symbol, the kinds of its parameters, and
 its declared cost and stack. A call passes one argument word for a word parameter and two, the
@@ -185,21 +186,20 @@ def CFn.sig (x : CFn) : Sig where
   args := cWords x.kinds
   rets := 1
   stack := x.stack
-  memNeed := 0
   data := cOutRanges x.kinds
-  cost := fun _ _ vs hp _ => x.costOf vs hp
+  cost := fun _ vs hp _ => x.costOf vs hp
 
-/-- The bytes of Millipede's own memory at a call whose return address is at `sp`: its data
-region, the `M` bytes from `D`, and its stack above the return address, up to `2^47`, the top of a
-Linux process's user addresses. A C function may write anything else it can, such as its own
-statics, because the program does not read it. -/
-def MpMem (D : UInt64) (M : Nat) (sp a : UInt64) : Prop :=
-  Memory.InRange D M a ∨ Memory.InRange (sp + 8) (2 ^ 47 - (sp.toNat + 8)) a
+/-- The bytes of Millipede's own memory at a call whose return address is at `sp`: its stack above
+the return address, up to `2^47`, the top of a Linux process's user addresses. Every frame of the
+program and every function's data block lies there, so a C function may write anything else it
+can, such as its own statics, because the program does not read it. -/
+def MpMem (sp a : UInt64) : Prop :=
+  Memory.InRange (sp + 8) (2 ^ 47 - (sp.toNat + 8)) a
 
 /-- State `s'` is a return, under the C ABI, of the call of the C function `x` entered at `s` with
-argument words `args`, for Millipede's data region of `M` bytes from `D`. This is proof-only
+argument words `args`. This is proof-only
 evidence. The result word and the bytes of the output buffer are whatever the code left. -/
-structure CFn.Returns (x : CFn) (D : UInt64) (M : Nat) (args : List UInt64) (s s' : MState Millipede.X64.Regs) :
+structure CFn.Returns (x : CFn) (args : List UInt64) (s s' : MState Millipede.X64.Regs) :
     Prop where
   /-- the function returns to the address its caller pushed -/
   pc : s.mem.readWord (s.regs.gpr .rsp) 8 = some s'.regs.rip
@@ -213,37 +213,47 @@ structure CFn.Returns (x : CFn) (D : UInt64) (M : Nat) (args : List UInt64) (s s
   running : s'.world.halted = false
   /-- every byte of Millipede's memory outside the call's stack and its output buffer is as it
   was -/
-  keeps : ∀ a, MpMem D M (s.regs.gpr .rsp) a → ¬ x.sig.Scratch (s.regs.gpr .rsp) a →
+  keeps : ∀ a, MpMem (s.regs.gpr .rsp) a → ¬ x.sig.Scratch (s.regs.gpr .rsp) a →
     (∀ r ∈ cOutRanges x.kinds args, ¬ Memory.InRange r.1 r.2 a) → s'.mem.bytes a = s.mem.bytes a
 
-/-- The code at `ag` conforms to the C ABI as the C function `x`, in memories that satisfy `Ctx` and
-for Millipede's data region of `M` bytes from `D`. From every entry that meets `x`'s signature the
+/-- The code at `ag` conforms to the C ABI as the C function `x`, in memories that satisfy `Ctx`.
+From every entry that meets `x`'s signature the
 machine runs, within the declared cost and with `rsp` at every state of the run at most the declared
 stack below the caller's `rsp` before the call, to a state whose world extends the entry's world by
-some events, the C code's own system calls. That state has halted when `x` does not return, and is
-otherwise a return, `CFn.Returns`. -/
-def CFn.Abi (Ctx : Memory → Prop) (D : UInt64) (M : Nat) (x : CFn) (ag : UInt64) : Prop :=
+some events, the C code's own system calls. No state of the run after the entry and before that state
+has its `pc` at an address of `own`, the program's code, so the C code neither calls back into the
+program nor runs any of its instructions. That state has halted when `x` does not return, and is otherwise a return,
+`CFn.Returns`. -/
+def CFn.Abi (Ctx : Memory → Prop) (own : UInt64 → Prop) (x : CFn) (ag : UInt64) : Prop :=
   ∀ (oracle : Oracle) (args : List UInt64) (s : MState Millipede.X64.Regs), Ctx s.mem → Pre x.sig ag args s →
     ∃ n s' c, msem.run oracle (s, 0) n = some (s', c) ∧ c ≤ x.costOf args s.mem.bytes ∧
       (∀ i, i ≤ n → ∃ t, msem.run oracle (s, 0) i = some t ∧
         (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ x.stack) ∧
       (∃ es, s'.world.events = s.world.events ++ es) ∧
-      (if x.noreturn then s'.world.halted = true else x.Returns D M args s s')
+      (∀ i t, 0 < i → i < n → msem.run oracle (s, 0) i = some t → ¬ own t.1.regs.rip) ∧
+      (if x.noreturn then s'.world.halted = true else x.Returns args s s')
 
 /-- The C-ABI conformance of the C functions `fns`, under the symbol assignment `symTab`, in
-memories that satisfy `Ctx` and for Millipede's data region of `M` bytes from `D`. This is the only
+memories that satisfy `Ctx` and for the program's code at the addresses `own`. This is the only
 assumption a program with C calls makes about the C code, and it is trusted. The linker places each
-function, and the code at its address returns, or halts when the function does not return, with the
+function outside the program's code, and the code at its address returns, or halts when the function does not return, with the
 stack pointer and the callee-saved registers as they were, having written no byte of Millipede's
-memory but its output buffer and its stack, within its declared cost and stack. The result word and
+memory but its output buffer and its stack, without running any of the program's code, within its declared cost and stack. The result word and
 the bytes the function writes into its output buffer are free, and so is the function's own memory,
 so the function may keep state of its own. -/
-structure CAbi (symTab : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64) (M : Nat)
+structure CAbi (symTab : String → Option UInt64) (Ctx : Memory → Prop) (own : UInt64 → Prop)
     (fns : List CFn) : Prop where
   /-- the linker gives every C function an address -/
   placed : ∀ x ∈ fns, (symTab x.sym).isSome
   /-- the code at each C function's address conforms to the C ABI -/
-  abi : ∀ x ∈ fns, ∀ ag, symTab x.sym = some ag → x.Abi Ctx D M ag
+  abi : ∀ x ∈ fns, ∀ ag, symTab x.sym = some ag → x.Abi Ctx own ag
+  /-- the linker places each C function outside the program's code, so a call of a C function is
+  a call of none of the program's own functions -/
+  outside : ∀ x ∈ fns, ∀ ag, symTab x.sym = some ag → ¬ own ag
+
+/-- The address `y` lies in the code of a function of `A` placed by `symTab`. -/
+def CodeAt (A : Asm.Prog Millipede.X64.arch) (symTab : String → Option UInt64) (y : UInt64) : Prop :=
+  ∃ g ∈ A.funs, ∃ b, symTab g.name = some b ∧ (y - b).toNat < Asm.seqSize _ g.code
 
 /-- An oracle that answers every call with the reply `r`. -/
 def Oracle.const (r : Reply) : Oracle := ⟨fun _ _ => r⟩
@@ -494,13 +504,13 @@ end Millipede.Comp.X64
 
 namespace Millipede.X64
 
-/-- A C call is selected only on a platform that accepts C calls and under the standard
-convention, and then as the block `cCallBlock`. -/
+/-- A C call is selected only on a platform that accepts C calls and in a program whose frames keep
+the stack aligned at calls, and then as the block `cCallBlock`. -/
 theorem selInstr_cCall {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {P : Lin.Prog}
     {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool} {x : Nat} {args : List Flat.ExtArg}
     {n : Nat} {pl : Plat} {r : List SI × List (String × List UInt8)}
     (h : selInstr k c mb lvo P i pc fn (.ext sym nr x args (some n)) pl = .ok r) :
-    pl.cCalls = true ∧ mb.abi = true ∧ cCallBlock k c i pc fn.frame sym x args = .ok r := by
+    pl.cCalls = true ∧ alignOk P = true ∧ cCallBlock k c i pc fn.frame sym x args = .ok r := by
   simp only [selInstr] at h
   split at h
   · split at h
@@ -670,40 +680,38 @@ def eventsBefore (p : Program) (oracle : Oracle) : Nat → List Event
   | k + 1 => p.events oracle k
 
 /-- The soundness of a program compiled with C calls on x64 Linux, under C-ABI conformance. The
-program's selected code on the platform `cPlat`, as a module that imports the contracts of its C
-functions, runs as the source program does from every start, provided `CAbi` holds. For every
-oracle of the machine there is a source environment `oracle'`, which answers each C call with what
-the C code returned and each system call of the program as the machine's oracle did, such that the
-machine never gets stuck, its traces collapse onto the source's traces under `oracle'`, it keeps
-its stack within the source's bound, and it runs each reactor step within the source's bound. That
-bound counts the machine's instructions, those of the C code included, against the step's static
-cost plus the declared cost of the events the step adds. The declarations `exts` give that cost
-through `SysCost.withC`, so each C call is charged its declared cost and the kernel's cost of the
-C code's own system calls is not counted. At the end of each reactor step the machine trace
-collapses onto the source trace exactly. The hypotheses are those of `entrySound_whole` with the
-platform `cPlat`, and `CFnsOf` relates the C functions to the program's calls and to `exts`.
-`ccallSound_of` derives it from `CRun.Statement`, and `ccallSound` proves it. -/
+program's selected code on the platform `cPlat`, loaded under `symTab` and started at an `Init`
+state whose stack region ends at a multiple of 16, runs as the source program does, provided `CAbi`
+holds. For every oracle of the machine there is a source environment `oracle'`, which answers each
+C call with what the C code returned and each system call of the program as the machine's oracle
+did, such that the machine never gets stuck, its traces collapse onto the source's traces under
+`oracle'`, it keeps its stack within the source's bound and it runs each reactor step within the
+source's bound. That bound counts the machine's instructions, those of the C code included, against
+the step's static cost plus the declared cost of the events the step adds. The declarations `exts`
+give that cost through `SysCost.withC`, so each C call is charged its declared cost and the kernel's
+cost of the C code's own system calls is not counted. At the end of each reactor step the machine
+trace collapses onto the source trace exactly. `CFnsOf` relates the C functions to the program's
+calls and to `exts`. -/
 def CCallSound.Statement : Prop :=
   ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (mb : Sel.Flags)
-    (A : Asm.Prog Millipede.X64.arch) (entry : String) (sz : Nat) (fns : List CFn)
-    (exts : List (String × CExt)) (D : UInt64),
+    (A : Asm.Prog Millipede.X64.arch) (fns : List CFn) (exts : List (String × CExt)),
     Compile.checks p = true → Flat.lower p = .ok fp → p.Safe → Millipede.X64.KC k c →
-    RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c →
+    RegAlloc.Lock (Lin.linearize fp p.mainData) P' k c →
     Millipede.X64.select k c P' mb Compile.cPlat = .ok A →
     Millipede.X64.budgetAt (k, c) Millipede.X64.costModel P' mb Compile.cPlat = true →
-    (∃ f, A.funs[P'.main]? = some f ∧ f.name = entry) →
-    P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz → CFnsOf exts P' fns →
-    ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop),
-      (∀ a, symTab Sel.memSym = some a → a = D) → Stable Ctx →
-      (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) → CAbi symTab Ctx D p.memBytes fns →
-      ∀ s₀ : MState Millipede.X64.Regs, Ctx s₀.mem → Start ⟨A, [], []⟩ symTab entry sz s₀ →
-      ∀ oracle : Oracle,
+    CFnsOf exts P' fns →
+    ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop) (lo N : Nat),
+      Stable Ctx →
+      (∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX) →
+      CAbi symTab Ctx (CodeAt A symTab) fns →
+      ∀ s₀ : MState Millipede.X64.Regs, Ctx s₀.mem → Millipede.X64.Init k c P' A symTab lo N s₀ →
+      (lo + 8 * N) % 16 = 0 → ∀ oracle : Oracle,
         let m := Machine.run x64Linux s₀ oracle
         let cSyms := fns.map CFn.sym
         let costModel := { x64Linux.costModel with sys := x64Linux.costModel.sys.withC exts }
         ∃ oracle' : Oracle,
           m.NeverStuck ∧ CTraceEq cSyms m.trace (p.events oracle') ∧
-          m.StackWithin (p.stackBytes x64Linux.frameModel) ∧
+          m.StackWithin (p.stackOwn x64Linux.frameModel) ∧
           ∃ marks : Nat → Nat, marks 0 = 0 ∧ ∀ k, marks k ≤ marks (k + 1) ∧
             CCollapse cSyms (m.trace (marks (k + 1))) (p.events oracle' k) ∧
             m.instrs (marks (k + 1)) - m.instrs (marks k) ≤ p.stepCost k oracle' x64Linux.costModel +

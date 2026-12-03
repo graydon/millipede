@@ -40,21 +40,21 @@ namespace Millipede.Comp.X64
 open Lin (State Instr)
 open Flat (Operand Frame Heap)
 
-variable {costModel : CostModel} {D : UInt64} {oracle : Oracle}
+variable {costModel : CostModel} {oracle : Oracle}
 
 /-- The first `n` states of the open run of `P` from `t` that are running call no import. -/
-def Quiet (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (t : State)
+def Quiet (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (t : State)
     (n : Nat) : Prop :=
-  ∀ m < n, ∀ u, (osem costModel D P I).run oracle t m = some u → u.world.halted = false →
+  ∀ m < n, ∀ u, (osem costModel P I).run oracle t m = some u → u.world.halted = false →
     impAt P I u = none
 
-theorem Quiet.zero {P : Lin.Prog} {I : ImpMap} (t : State) : Quiet costModel D P I oracle t 0 :=
+theorem Quiet.zero {P : Lin.Prog} {I : ImpMap} (t : State) : Quiet costModel P I oracle t 0 :=
   fun _ h => absurd h (Nat.not_lt_zero _)
 
 /-- A quiet run followed by a quiet run is quiet. -/
 theorem Quiet.append {P : Lin.Prog} {I : ImpMap} {t t₁ : State} {a b : Nat}
-    (ha : Quiet costModel D P I oracle t a) (hr : (osem costModel D P I).run oracle t a = some t₁)
-    (hb : Quiet costModel D P I oracle t₁ b) : Quiet costModel D P I oracle t (a + b) := by
+    (ha : Quiet costModel P I oracle t a) (hr : (osem costModel P I).run oracle t a = some t₁)
+    (hb : Quiet costModel P I oracle t₁ b) : Quiet costModel P I oracle t (a + b) := by
   intro m hm u hu hw
   by_cases hlt : m < a
   · exact ha m hlt u hu hw
@@ -65,50 +65,53 @@ theorem Quiet.append {P : Lin.Prog} {I : ImpMap} {t t₁ : State} {a b : Nat}
 /-- A state that calls no import when it runs steps in the open semantics as in Lin. -/
 theorem ostep_of_quiet {P : Lin.Prog} {I : ImpMap} {s : State}
     (h : s.world.halted = false → impAt P I s = none) :
-    ostep costModel D P I oracle s = Lin.step costModel D P oracle s := by
+    ostep costModel P I oracle s = Lin.step costModel P oracle s := by
   cases hw : s.world.halted
   · simp [ostep, hw, h hw]
   · simp [ostep, Lin.step, hw]
 
 /-- A run of Lin whose running states call no import is a quiet run of the open semantics. -/
 theorem orun_of_lin {P : Lin.Prog} {I : ImpMap} : ∀ (n : Nat) {t t' : State},
-    (Lin.sem costModel D P).run oracle t n = some t' →
-    (∀ m < n, ∀ u, (Lin.sem costModel D P).run oracle t m = some u → u.world.halted = false →
+    (Lin.sem costModel P).run oracle t n = some t' →
+    (∀ m < n, ∀ u, (Lin.sem costModel P).run oracle t m = some u → u.world.halted = false →
       impAt P I u = none) →
-    (osem costModel D P I).run oracle t n = some t' ∧ Quiet costModel D P I oracle t n
+    (osem costModel P I).run oracle t n = some t' ∧ Quiet costModel P I oracle t n
   | 0, _, _, h, _ => ⟨h, Quiet.zero _⟩
   | n + 1, t, t', h, hq => by
     rw [Sem.run_succ] at h
-    cases h₁ : Lin.step costModel D P oracle t with
+    cases h₁ : Lin.step costModel P oracle t with
     | none => simp [h₁] at h
     | some t₁ =>
       simp only [h₁, Option.bind_some] at h
-      have ho : ostep costModel D P I oracle t = some t₁ := by
+      have ho : ostep costModel P I oracle t = some t₁ := by
         rw [ostep_of_quiet (hq 0 (Nat.zero_lt_succ _) t rfl)]; exact h₁
-      have hr1 : (osem costModel D P I).run oracle t 1 = some t₁ := Sem.run_one ho
+      have hr1 : (osem costModel P I).run oracle t 1 = some t₁ := Sem.run_one ho
       obtain ⟨hr, hq'⟩ := orun_of_lin n h fun m hm u hu => hq (m + 1) (by omega) u (by
-        rw [Sem.run_succ]; show (Lin.step costModel D P oracle t).bind _ = _; rw [h₁]; exact hu)
-      have hq1 : Quiet costModel D P I oracle t 1 := fun m hm u hu hw => by
+        rw [Sem.run_succ]; show (Lin.step costModel P oracle t).bind _ = _; rw [h₁]; exact hu)
+      have hq1 : Quiet costModel P I oracle t 1 := fun m hm u hu hw => by
         obtain rfl : m = 0 := by omega
         cases hu; exact hq 0 (Nat.zero_lt_succ _) _ rfl hw
       rw [Nat.add_comm]
       exact ⟨by rw [Sem.run_add_of hr1]; exact hr, hq1.append hr1 hq'⟩
 
-/-- An open refinement of `P` by `P'` under the imports `I`, with the cost model `costModel` and the
-data region at `D`: a relation of states under which each step of the open semantics of `P` is
+/-- An open refinement of `P` by `P'` under the imports `I`, with the cost model `costModel`: a
+relation of states under which each step of the open semantics of `P` is
 matched by the open semantics of `P'`. It is proof-only evidence apart from the relation `R`. -/
-structure OSim (costModel : CostModel) (D : UInt64) (P P' : Lin.Prog) (I I' : ImpMap) where
+structure OSim (costModel : CostModel) (P P' : Lin.Prog) (I I' : ImpMap) where
   /-- the relation of a state of `P` and a state of `P'` -/
   R : State → State → Prop
   /-- related states have the same world -/
   world : ∀ {s t}, R s t → t.world = s.world
   /-- related states have the same memory -/
   mem : ∀ {s t}, R s t → t.mem = s.mem
+  /-- related states have counted as many calls of the stack oracle, so a counted call of `P` is
+  one of `P'`, imports included -/
+  calls : ∀ {s t}, R s t → t.blocks.calls = s.blocks.calls
   /-- a step of `P` that calls no import is matched by a quiet run of `P'`, maybe empty, whose
   clock advances no more -/
   step : ∀ {oracle s t s'}, R s t → s.world.halted = false → impAt P I s = none →
-    Lin.step costModel D P oracle s = some s' →
-    ∃ t' n, (osem costModel D P' I').run oracle t n = some t' ∧ Quiet costModel D P' I' oracle t n ∧
+    Lin.step costModel P oracle s = some s' →
+    ∃ t' n, (osem costModel P' I').run oracle t n = some t' ∧ Quiet costModel P' I' oracle t n ∧
       R s' t' ∧ t'.clock + s.clock ≤ t.clock + s'.clock
   /-- a call of an import is matched by a call of an import of `I'` whose clock advances no more and
   whose precondition holds when the source's does; the states after the two calls are related when
@@ -116,11 +119,11 @@ structure OSim (costModel : CostModel) (D : UInt64) (P P' : Lin.Prog) (I I' : Im
   callee's -/
   call : ∀ {oracle s t im args d}, R s t → s.world.halted = false → impAt P I s = some (im, args, d) →
     ∃ im' args' d', impAt P' I' t = some (im', args', d') ∧
-      (im.pre oracle D (args.map (Operand.eval s.frame)) s.mem s.world →
-        R (im.exec D oracle args d s) (im'.exec D oracle args' d' t)) ∧
-      (im'.exec D oracle args' d' t).clock + s.clock ≤ t.clock + (im.exec D oracle args d s).clock ∧
-      (im.pre oracle D (args.map (Operand.eval s.frame)) s.mem s.world →
-        im'.pre oracle D (args'.map (Operand.eval t.frame)) t.mem t.world)
+      (im.pre oracle (args.map (Operand.eval s.frame)) s.mem s.world →
+        R (im.exec oracle args d s) (im'.exec oracle args' d' t)) ∧
+      (im'.exec oracle args' d' t).clock + s.clock ≤ t.clock + (im.exec oracle args d s).clock ∧
+      (im.pre oracle (args.map (Operand.eval s.frame)) s.mem s.world →
+        im'.pre oracle (args'.map (Operand.eval t.frame)) t.mem t.world)
   /-- a return from the function entered is matched by one with the same returned words -/
   ret : ∀ {s t fn}, R s t → s.world.halted = false → s.stack = [] → P.funs[s.fn]? = some fn →
     fn.code[s.pc]? = some .ret →
@@ -133,9 +136,9 @@ an import discharges the clock and precondition parts of `OSim.call` with it. -/
 theorem Imp.exec_same {s t : State} {im : Imp} {args args' : List Operand} {d d' : Nat}
     (hm : t.mem = s.mem) (hw : t.world = s.world)
     (he : args'.map (Operand.eval t.frame) = args.map (Operand.eval s.frame)) :
-    (im.exec D oracle args' d' t).clock + s.clock ≤ t.clock + (im.exec D oracle args d s).clock ∧
-      (im.pre oracle D (args.map (Operand.eval s.frame)) s.mem s.world →
-        im.pre oracle D (args'.map (Operand.eval t.frame)) t.mem t.world) :=
+    (im.exec oracle args' d' t).clock + s.clock ≤ t.clock + (im.exec oracle args d s).clock ∧
+      (im.pre oracle (args.map (Operand.eval s.frame)) s.mem s.world →
+        im.pre oracle (args'.map (Operand.eval t.frame)) t.mem t.world) :=
   ⟨by simp only [Imp.exec, he, hm, hw]; omega, fun h => by rw [he, hm, hw]; exact h⟩
 
 namespace OSim
@@ -143,23 +146,23 @@ namespace OSim
 variable {P P' P'' : Lin.Prog} {I I' I'' : ImpMap}
 
 /-- A quiet run of `P` is matched by a quiet run of `P'` whose clock advances no more. -/
-theorem steps (L : OSim costModel D P P' I I') : ∀ (n : Nat) {s t s' : State}, L.R s t →
-    (osem costModel D P I).run oracle s n = some s' → Quiet costModel D P I oracle s n →
-    ∃ t' n', (osem costModel D P' I').run oracle t n' = some t' ∧ Quiet costModel D P' I' oracle t n' ∧
+theorem steps (L : OSim costModel P P' I I') : ∀ (n : Nat) {s t s' : State}, L.R s t →
+    (osem costModel P I).run oracle s n = some s' → Quiet costModel P I oracle s n →
+    ∃ t' n', (osem costModel P' I').run oracle t n' = some t' ∧ Quiet costModel P' I' oracle t n' ∧
       L.R s' t' ∧ t'.clock + s.clock ≤ t.clock + s'.clock
   | 0, _, t, _, hR, h, _ => by cases h; exact ⟨t, 0, rfl, Quiet.zero _, hR, Nat.le_refl _⟩
   | n + 1, s, t, s', hR, h, hq => by
     rw [Sem.run_succ] at h
-    cases h₁ : ostep costModel D P I oracle s with
+    cases h₁ : ostep costModel P I oracle s with
     | none => simp [osem, h₁] at h
     | some s₁ =>
       simp only [osem, h₁, Option.bind_some] at h
-      have hr1 : (osem costModel D P I).run oracle s 1 = some s₁ := Sem.run_one h₁
-      have hq' : Quiet costModel D P I oracle s₁ n := fun m hm u hu hw =>
+      have hr1 : (osem costModel P I).run oracle s 1 = some s₁ := Sem.run_one h₁
+      have hq' : Quiet costModel P I oracle s₁ n := fun m hm u hu hw =>
         hq (1 + m) (by omega) u (by rw [Sem.run_add_of hr1]; exact hu) hw
       -- the first step: a halted state stutters, and a running one steps as in Lin
-      obtain ⟨t₁, n₁, hr₁, hq₁, hR₁, hc₁⟩ : ∃ t₁ n₁, (osem costModel D P' I').run oracle t n₁ = some t₁ ∧
-          Quiet costModel D P' I' oracle t n₁ ∧ L.R s₁ t₁ ∧ t₁.clock + s.clock ≤ t.clock + s₁.clock := by
+      obtain ⟨t₁, n₁, hr₁, hq₁, hR₁, hc₁⟩ : ∃ t₁ n₁, (osem costModel P' I').run oracle t n₁ = some t₁ ∧
+          Quiet costModel P' I' oracle t n₁ ∧ L.R s₁ t₁ ∧ t₁.clock + s.clock ≤ t.clock + s₁.clock := by
         cases hw : s.world.halted
         · have hi := hq 0 (Nat.zero_lt_succ _) s rfl hw
           rw [ostep_of_quiet (fun _ => hi)] at h₁
@@ -171,11 +174,12 @@ theorem steps (L : OSim costModel D P P' I I') : ∀ (n : Nat) {s t s' : State},
 
 /-- Two open refinements in sequence are one, whose relation passes through a state of the
 middle program. -/
-def trans (L₁ : OSim costModel D P P' I I') (L₂ : OSim costModel D P' P'' I' I'') :
-    OSim costModel D P P'' I I'' where
+def trans (L₁ : OSim costModel P P' I I') (L₂ : OSim costModel P' P'' I' I'') :
+    OSim costModel P P'' I I'' where
   R s u := ∃ t, L₁.R s t ∧ L₂.R t u
   world := fun ⟨_, h₁, h₂⟩ => (L₂.world h₂).trans (L₁.world h₁)
   mem := fun ⟨_, h₁, h₂⟩ => (L₂.mem h₂).trans (L₁.mem h₁)
+  calls := fun ⟨_, h₁, h₂⟩ => (L₂.calls h₂).trans (L₁.calls h₁)
   step := fun ⟨t, h₁, h₂⟩ hw hi hs => by
     obtain ⟨t', n, hr, hq, hR₁, hc₁⟩ := L₁.step h₁ hw hi hs
     obtain ⟨u', n', hr', hq', hR₂, hc₂⟩ := L₂.steps n h₂ hr hq
@@ -191,31 +195,31 @@ def trans (L₁ : OSim costModel D P P' I I') (L₂ : OSim costModel D P' P'' I'
 
 /-- The calls of imports that the open run of `P'` from `t₀` makes in its first `N` steps meet the
 imports' preconditions. -/
-def Covered (costModel : CostModel) (D : UInt64) (P' : Lin.Prog) (I : ImpMap) (oracle : Oracle) (t₀ : State)
+def Covered (costModel : CostModel) (P' : Lin.Prog) (I : ImpMap) (oracle : Oracle) (t₀ : State)
     (N : Nat) : Prop :=
-  ∀ m < N, ∀ u im args d, (osem costModel D P' I).run oracle t₀ m = some u → u.world.halted = false →
-    impAt P' I u = some (im, args, d) → im.pre oracle D (args.map (Operand.eval u.frame)) u.mem u.world
+  ∀ m < N, ∀ u im args d, (osem costModel P' I).run oracle t₀ m = some u → u.world.halted = false →
+    impAt P' I u = some (im, args, d) → im.pre oracle (args.map (Operand.eval u.frame)) u.mem u.world
 
 /-- Each state of the open run of `P` from `s₀` is related to a state of the open run of `P'` from
 `t₀` when the two starts are related and the calls of imports that the run of `P` makes meet their
 preconditions, the clock of `P'` having advanced no more, and the calls of imports that the run of
 `P'` made before that state meet theirs too. The proof follows the run of `P` step by step: a call
 of an import is matched by the same call, and any other step by a quiet run of `P'`. -/
-theorem follow (L : OSim costModel D P P' I I') {s₀ t₀ : State} (h₀ : L.R s₀ t₀)
-    (hC : CallsMeet costModel D P I oracle s₀) :
-    ∀ (k : Nat) {s : State}, (osem costModel D P I).run oracle s₀ k = some s →
-      ∃ t N, (osem costModel D P' I').run oracle t₀ N = some t ∧ L.R s t ∧
-        t.clock + s₀.clock ≤ t₀.clock + s.clock ∧ Covered costModel D P' I' oracle t₀ N
+theorem follow (L : OSim costModel P P' I I') {s₀ t₀ : State} (h₀ : L.R s₀ t₀)
+    (hC : CallsMeet costModel P I oracle s₀) :
+    ∀ (k : Nat) {s : State}, (osem costModel P I).run oracle s₀ k = some s →
+      ∃ t N, (osem costModel P' I').run oracle t₀ N = some t ∧ L.R s t ∧
+        t.clock + s₀.clock ≤ t₀.clock + s.clock ∧ Covered costModel P' I' oracle t₀ N
   | 0, s, h => by
     cases h
     exact ⟨t₀, 0, rfl, h₀, Nat.le_refl _, fun m hm => absurd hm (Nat.not_lt_zero _)⟩
   | k + 1, s', h => by
     rw [Sem.run_succ_right] at h
-    cases hk : (osem costModel D P I).run oracle s₀ k with
+    cases hk : (osem costModel P I).run oracle s₀ k with
     | none => rw [hk] at h; cases h
     | some s =>
       rw [hk] at h
-      change ostep costModel D P I oracle s = some s' at h
+      change ostep costModel P I oracle s = some s' at h
       obtain ⟨t, N, hr, hR, hc, hcov⟩ := follow L h₀ hC k hk
       cases hw : s.world.halted
       · cases hi : impAt P I s with
@@ -225,7 +229,7 @@ theorem follow (L : OSim costModel D P P' I I') {s₀ t₀ : State} (h₀ : L.R 
           obtain ⟨im', args', d', hi', hR', hc', hp⟩ := L.call hR hw hi
           have htw : t.world.halted = false := by rw [L.world hR]; exact hw
           simp only [ostep, hw, hi, Bool.false_eq_true, ite_false] at h; cases h
-          have hto : ostep costModel D P' I' oracle t = some (im'.exec D oracle args' d' t) := by
+          have hto : ostep costModel P' I' oracle t = some (im'.exec oracle args' d' t) := by
             simp [ostep, htw, hi']
           have hpk := hC k s im args d hk hw hi
           refine ⟨_, N + 1, by rw [Sem.run_add_of hr]; exact Sem.run_one hto, hR' hpk, by omega, ?_⟩
@@ -251,7 +255,7 @@ theorem follow (L : OSim costModel D P P' I I') {s₀ t₀ : State} (h₀ : L.R 
         exact ⟨t, N, hr, hR, hc, hcov⟩
 
 /-- A related state of a state where an open run stops is one where the run of `P'` stops. -/
-theorem final (L : OSim costModel D P P' I I') {s t : State} (hR : L.R s t) (hs : OFinal P s) :
+theorem final (L : OSim costModel P P' I I') {s t : State} (hR : L.R s t) (hs : OFinal P s) :
     OFinal P' t := by
   rcases hs with hh | ⟨fn, hst, hf, hi⟩
   · exact .inl (by rw [L.world hR]; exact hh)
@@ -264,12 +268,12 @@ theorem final (L : OSim costModel D P P' I I') {s t : State} (hR : L.R s t) (hs 
 `P`, an open call of `P` that ends gives an open call of `P'` that ends with the same outcome, after
 ticks worth no more, when the calls of imports of `P` meet their preconditions. A pass that puts
 instructions at a function's entry runs them first. -/
-theorem oreturns_pre (L : OSim costModel D P P' I I') {g g' : Nat} {f f' : Frame} {h : Heap} {w : World}
+theorem oreturns_pre (L : OSim costModel P P' I I') {g g' : Nat} {f f' : Frame} {h : Heap} {w : World} {b : Blocks}
     {o : Outcome} {clk n₀ : Nat} {t₁ : State}
-    (hpre : (osem costModel D P' I').run oracle (linEntry g' f' h w) n₀ = some t₁) (hc₁ : t₁.clock = 0)
-    (h₀ : L.R (linEntry g f h w) t₁) (hret : OReturns costModel D P I oracle g f h w o clk)
-    (hC : CallsMeet costModel D P I oracle (linEntry g f h w)) :
-    ∃ clk', clk' ≤ clk ∧ OReturns costModel D P' I' oracle g' f' h w o clk' := by
+    (hpre : (osem costModel P' I').run oracle (linEntry g' f' h w b) n₀ = some t₁) (hc₁ : t₁.clock = 0)
+    (h₀ : L.R (linEntry g f h w b) t₁) (hret : OReturns costModel P I oracle g f h w b o clk)
+    (hC : CallsMeet costModel P I oracle (linEntry g f h w b)) :
+    ∃ clk', clk' ≤ clk ∧ OReturns costModel P' I' oracle g' f' h w b o clk' := by
   obtain ⟨n, s, hr, hclk, hmem, hwo, hend⟩ := hret
   obtain ⟨t, N, hr', hR, hc, -⟩ := L.follow h₀ hC n hr
   simp only [linEntry] at hc
@@ -285,25 +289,25 @@ theorem oreturns_pre (L : OSim costModel D P P' I I') {g g' : Nat} {f f' : Frame
 /-- From related entries, an open call of `P` that ends with its calls of imports meeting their
 preconditions gives an open call of `P'` that ends with the same outcome, after ticks worth no
 more. -/
-theorem oreturns (L : OSim costModel D P P' I I') {g g' : Nat} {f f' : Frame} {h : Heap} {w : World}
-    {o : Outcome} {clk : Nat} (h₀ : L.R (linEntry g f h w) (linEntry g' f' h w))
-    (hret : OReturns costModel D P I oracle g f h w o clk)
-    (hC : CallsMeet costModel D P I oracle (linEntry g f h w)) :
-    ∃ clk', clk' ≤ clk ∧ OReturns costModel D P' I' oracle g' f' h w o clk' :=
+theorem oreturns (L : OSim costModel P P' I I') {g g' : Nat} {f f' : Frame} {h : Heap} {w : World} {b : Blocks}
+    {o : Outcome} {clk : Nat} (h₀ : L.R (linEntry g f h w b) (linEntry g' f' h w b))
+    (hret : OReturns costModel P I oracle g f h w b o clk)
+    (hC : CallsMeet costModel P I oracle (linEntry g f h w b)) :
+    ∃ clk', clk' ≤ clk ∧ OReturns costModel P' I' oracle g' f' h w b o clk' :=
   L.oreturns_pre (n₀ := 0) rfl rfl h₀ hret hC
 
 /-- When the open run of `P'` from an entry reaches by a quiet run a state related to an entry of
 `P`, and an open call of `P` ends with its calls of imports meeting their preconditions, the calls of
 imports of the open run of `P'` meet them too. Up to the end each call of `P'` is matched by a call
 of `P`, and after it the run of `P'` stays where it stopped. -/
-theorem callsMeet_pre (L : OSim costModel D P P' I I') {g g' : Nat} {f f' : Frame} {h : Heap} {w : World}
+theorem callsMeet_pre (L : OSim costModel P P' I I') {g g' : Nat} {f f' : Frame} {h : Heap} {w : World} {b : Blocks}
     {o : Outcome} {clk n₀ : Nat} {t₁ : State}
-    (hpre : (osem costModel D P' I').run oracle (linEntry g' f' h w) n₀ = some t₁)
-    (hq : Quiet costModel D P' I' oracle (linEntry g' f' h w) n₀)
-    (h₀ : L.R (linEntry g f h w) t₁)
-    (hret : OReturns costModel D P I oracle g f h w o clk)
-    (hC : CallsMeet costModel D P I oracle (linEntry g f h w)) :
-    CallsMeet costModel D P' I' oracle (linEntry g' f' h w) := by
+    (hpre : (osem costModel P' I').run oracle (linEntry g' f' h w b) n₀ = some t₁)
+    (hq : Quiet costModel P' I' oracle (linEntry g' f' h w b) n₀)
+    (h₀ : L.R (linEntry g f h w b) t₁)
+    (hret : OReturns costModel P I oracle g f h w b o clk)
+    (hC : CallsMeet costModel P I oracle (linEntry g f h w b)) :
+    CallsMeet costModel P' I' oracle (linEntry g' f' h w b) := by
   obtain ⟨n, s, hr, -, -, -, hend⟩ := hret
   obtain ⟨t, N, hr', hR, -, hcov⟩ := L.follow h₀ hC n hr
   have hft : OFinal P' t :=
@@ -326,11 +330,11 @@ theorem callsMeet_pre (L : OSim costModel D P P' I I') {g g' : Nat} {f f' : Fram
 
 /-- From related entries, when an open call of `P` ends and its calls of imports meet their
 preconditions, the calls of imports of the open run of `P'` meet them too. -/
-theorem callsMeet (L : OSim costModel D P P' I I') {g g' : Nat} {f f' : Frame} {h : Heap} {w : World}
-    {o : Outcome} {clk : Nat} (h₀ : L.R (linEntry g f h w) (linEntry g' f' h w))
-    (hret : OReturns costModel D P I oracle g f h w o clk)
-    (hC : CallsMeet costModel D P I oracle (linEntry g f h w)) :
-    CallsMeet costModel D P' I' oracle (linEntry g' f' h w) :=
+theorem callsMeet (L : OSim costModel P P' I I') {g g' : Nat} {f f' : Frame} {h : Heap} {w : World} {b : Blocks}
+    {o : Outcome} {clk : Nat} (h₀ : L.R (linEntry g f h w b) (linEntry g' f' h w b))
+    (hret : OReturns costModel P I oracle g f h w b o clk)
+    (hC : CallsMeet costModel P I oracle (linEntry g f h w b)) :
+    CallsMeet costModel P' I' oracle (linEntry g' f' h w b) :=
   L.callsMeet_pre (n₀ := 0) rfl (Quiet.zero _) h₀ hret hC
 
 end OSim
@@ -339,9 +343,9 @@ end OSim
 entered in the same halted world, heap and world ends with the same outcome and clock and calls no
 import. -/
 theorem oreturns_halted {P P' : Lin.Prog} {I I' : ImpMap} {g g' : Nat} {f f' : Frame} {h : Heap}
-    {w : World} {o : Outcome} {clk : Nat} (hw : w.halted = true)
-    (hret : OReturns costModel D P I oracle g f h w o clk) :
-    OReturns costModel D P' I' oracle g' f' h w o clk ∧ CallsMeet costModel D P' I' oracle (linEntry g' f' h w) := by
+    {w : World} {b : Blocks} {o : Outcome} {clk : Nat} (hw : w.halted = true)
+    (hret : OReturns costModel P I oracle g f h w b o clk) :
+    OReturns costModel P' I' oracle g' f' h w b o clk ∧ CallsMeet costModel P' I' oracle (linEntry g' f' h w b) := by
   obtain ⟨n, s, hr, hclk, hmem, hwo, -⟩ := hret
   obtain rfl := orun_from_final (Or.inl hw) hr
   refine ⟨⟨0, _, rfl, hclk, hmem, hwo, .inl hw⟩, fun m u im args d hu huw _ => ?_⟩

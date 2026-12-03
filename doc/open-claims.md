@@ -38,68 +38,28 @@ a theorem proves it or when it is listed here.
   `Comp.X64.Part.mainParity`) but not for a program compiled as a whole, because `RegAlloc.Lock`
   relates the allocated program to its source by its runs only, so `rsp` alignment at its calls and
   C calls holds only through those hypotheses.
-- A module whose imports do not all resolve to exports of the modules before it, or that imports a
-  function returning more than two words or whose entry its module's potentials do not certify,
-  which `moduleOf` does not export, is outside `Comp.X64.link_sound_compiled`
-  (Millipede/Link/EntryTrace.lean). Its corollary `Comp.X64.link_sound_image`
-  (Millipede/Link/LinkImage.lean) is stated for the image `Mod.linkImage` returns and derives
-  every fact of the link, including the options each module was compiled under, from the link's
-  own checks and run.
-
-## Frozen until design B is in place
-
-The library `MillipedeLink` holds the proofs of `Millipede/Link` about modules linked with each
-other and with C. It is frozen until the calling convention of design B is in place, so
-`scripts/check.sh` does not build it and `scripts/check/audit.sh` counts neither its theorems as
-proofs nor its statements as open. Its statements are listed here with their files, the open ones
-with what blocks them. The library also builds Millipede/Target/X64/AbiExt.lean and AbiFoot.lean, the run of a
-function entered from outside the program, which only the Link proofs use. AbiExt and the
-Windows start (Millipede/Target/X64/WinInit.lean) still state the frame size without the data block
-that `X64.frameBytes_eq` now counts. The Link files that read the stack bound or the call
-convention, Millipede/Link/EntryStack.lean, CallSym.lean, CDriveProof.lean, LinkShape.lean,
-OpenLin.lean, ModuleOf.lean and SrcStack.lean (`callBytesH`), are not ported to frames that hold a
-data block or to the stack oracle of the machine run, and are ported with the rest of the library.
-The C-call proof there does not yet cover a C function that writes an out-buffer lying in a stack
-block, which Lin allows for any live block.
-- `Comp.X64.CRun.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
-- `Comp.X64.CDrive.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
-- `Comp.X64.CEnv.Statement` — Millipede/Link/CCallSound.lean — proved in the frozen library.
-- `Comp.X64.CallSym.Statement` — Millipede/Link/CallSym.lean — proved in the frozen library.
-- `Comp.X64.SelectAbi.Statement` — Millipede/Link/X64Link.lean — proved in the frozen library.
-- `Comp.X64.ExportCore.Statement` — Millipede/Link/SrcLink.lean — proved in the frozen library.
-- `Comp.X64.ExportCost.Statement` — Millipede/Link/SrcLink.lean — proved in the frozen library.
-- `Comp.X64.CCallSim.Statement` — Millipede/Link/CCallSim.lean — proved in the frozen library.
-- `Comp.X64.OpenAbi.Statement` — Millipede/Link/ModuleOf.lean — proved in the frozen library.
-- `Comp.X64.ExportStack.Statement` — Millipede/Link/SrcBound.lean — proved in the frozen library.
-- `Comp.X64.CCallSound.Statement` — Millipede/Link/CCall.lean — proved in the frozen library.
-- `Comp.X64.EntryMachine.Statement` — Millipede/Link/LinkEntry.lean — proved in the frozen library.
-- `Comp.X64.CDriveLaws.Statement` — Millipede/Link/CDrive.lean — proved in the frozen library.
-- `Comp.X64.srcPreDom` — Millipede/Link/SrcOpenLower.lean — asks `FnTable.Coh` of the added
-  functions, which no Bool check decides, because a Core call site holds its callee's `requires`
-  as a proposition, so `Exp` has no decidable equality.
-- `Comp.X64.EntryCalls.Statement` — Millipede/Link/SrcMain.lean — that the entry module of a
-  safe program's split, whose imports meet their contracts, calls each import on its precondition
-  at every step of its open run, which never ends. `entryCalls_of_coh` proves it from one fact that
-  nothing gives: the optimized program's `init` and `step` call each added function with that
-  function's body (`Exp.Coh`). The Core passes rewrite the bodies of called functions, so a body in
-  the optimized program can differ from the added function of its name, and the driver's checks
-  compare only their lowered code.
-- `Comp.X64.LinkModules.Statement` — Millipede/Link/LinkModules.lean — that modules compiled one at
-  a time, each from its own source, linked into an x64 Linux ELF file give the conclusion of
-  `compile_sound` for the entry module's source program. Each import meets its whole contract from
-  its exporter's own compile, stack and cost included, and two steps block the statement. The entry
-  module's calls of imports meet their preconditions only given the fact that
-  `Comp.X64.EntryCalls.Statement` lacks. The trace and the file's stack and step bounds are proved
-  only through the lock of the linked program to the linearization of one whole source program,
-  which the entry module's source alone does not have.
-- The per-pass stack lemmas of Millipede/Link/SrcStack.lean (`needsOpen_le_of_shrinks` and the
-  `*_shrinks` lemmas) repeat the per-function steps of the whole-program stack lemmas in
-  Millipede/RegAlloc (`stackBytes_le_of`, `Passed.stackBytes_le`, `stackBytes_le`), which stay
-  separate because restating those as corollaries rebuilds the whole library and its other targets.
-- A module refuses a call that passes reference arguments to a function of another module
-  (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
-  parameters are all words kept in frame slots. Passing references across modules as C pointers,
-  round 1 of the design-B stack model, lifts it.
+- `link_sound_source` and `linkModules` do not cover a driver split with a call from one module
+  into another. They are proved only with two premises that nothing discharges for such a split. `Comp.X64.link_sound_source`
+  (Millipede/Link/LinkModules.lean) is `linkModules` for a driver split and assumes that the
+  optimized program calls each added function with that function's body (`DriverCoh.Statement`)
+  and that each import resolves to an earlier module's export compiled from the Core function
+  that the importer's added function of its name holds (`SrcLink`). With no added functions,
+  `link_sound_source_nil` drops the first premise by `Program.coh_nil`, but `SrcLink` then holds
+  only for modules without imports. With added functions the coherence fails today, because the
+  Core passes rewrite a called function's body at its call sites. Covering every split needs the driver to check the coherence
+  and a lemma that derives `SrcLink` from the checks of `Mod.driverSplit`.
+- `Comp.X64.srcPreDom` — Millipede/Link/SrcAnswer.lean — asks `FnTable.Coh` of the added functions through `ExportOpen`, which no Bool check decides, because a Core call site holds its callee's `requires` as a proposition, so `Exp` has no decidable equality.
+- `Comp.X64.ExportSite.Src` — Millipede/Link/SrcLink.lean — its field `canon` asks that the export's return type be canonical (`Data.Canonical`), which `ExportSrc.retsDet_of_canonical` turns into the return value fixing the returned words. The split refuses a result type with padding (`Mod.split_firstPadded`), and a padding-free type is canonical when it is `Ty.Built` (`Ty.Built.canonical_of_padFree`), but nothing records that the result type of an `mp def` is `Ty.Built`, so `canon` stays a premise of `SrcLink`.
+- `Comp.X64.DriverCoh.Statement` — Millipede/Link/EntryOwnStack.lean — that the driver's split succeeds
+  only when the optimized program's `init` and `step` call each added function with that function's
+  body (`Program.Coh`). `linkModules` takes that coherence of the entry module's split as a
+  hypothesis, which `Program.coh_nil` discharges when the split adds no functions. With added
+  functions the statement fails today: the Core passes rewrite a called function's body at its call
+  sites, so the optimized program's copy differs from the added function of its name. The driver
+  would have to optimize the added functions together with the program's own and add the optimized
+  ones, or check the coherence itself.
+- The open-call test of an export's domain (`Part.not_dom_of_stuck`, Millipede/Link/ModuleReturns.lean)
+  waits for a runner of the open semantics over live blocks.
 
 ## Still refused by `compile` (open)
 
@@ -114,6 +74,10 @@ affected.
   stack its signature records, exceeds `Mod.maxStack`, 2^47 bytes (Millipede/Object/Module.lean),
   because an export's contract answers only from a placement of its blocks, which exists only for a
   stack that fits below the top of the address space.
+- A reference to a pair of elements is refused when it is used other than through its fields.
+- A module refuses a call that passes reference arguments to a function of another module
+  (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
+  parameters are all words kept in frame slots.
 - A module split refuses a function whose result type has padding, such as a struct of a byte and a
   word, or whose result type the function table does not give (`Mod.split`,
   Millipede/Top/Modules.lean), because the padding bytes of a result may differ between stack
@@ -363,7 +327,7 @@ The following duplication is kept on purpose, except the first item, which is to
   Millipede/Object/LoadExt.lean, which the macOS proofs do not use yet.
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
-- `Comp.X64.drive` in Millipede/Link/CDrive.lean repeats the backend's driver behind
+- `Comp.X64.drive` in Millipede/Link/CDriveProof.lean repeats the backend's driver behind
   `Sel.select_lower_sound` for x64 and a step relation. The backend's driver runs Lin's step,
   which is a function, and serves every ISA, so it cannot be derived from `drive`, and a driver
   general in both would edit the shared Millipede/Target/SelSim.lean.
@@ -375,3 +339,15 @@ The following duplication is kept on purpose, except the first item, which is to
 - The key-value server keeps its own machine, trace, simulation and read loop in
   Tests/KVSpec.lean, Tests/KVRefine.lean and Tests/FormatKVSrv.lean, which repeat those of
   Millipede/Format/Serve.lean, because its machine is stated over the abstract store.
+- In Millipede/Link, `extPkg_stepOwn` and `rc_match_with` (OpenRun.lean) restate `extPkg_step` and
+  `rc_match_of` with the run in the program's own code, `hookStacks_le_core` (EntryOwnStack.lean) repeats the
+  hook-stack step of `viewPre_needsOpen_le` (SrcStack.lean), and `Part.passesForever` (SrcLock.lean) and
+  `PassBoundary.chain` each walk the pass chain. They are to be merged.
+- `Sel.AbiOps.Laws.run_botRet_own` and `Comp.X64.ext_begin_own` (Millipede/Link/OpenRun.lean)
+  repeat `Laws.run_botRet` (Millipede/Target/SelAbi.lean) and `ext_begin`
+  (Millipede/Target/X64/AbiExt.lean) with a conjunct that the run stays in the program's own code;
+  they merge once those theorems carry the conjunct, which rebuilds the whole library.
+- The per-pass stack lemmas of Millipede/Link/SrcStack.lean (`needsOpen_le_of_shrinks` and the
+  `*_shrinks` lemmas) repeat the per-function steps of the whole-program stack lemmas in
+  Millipede/RegAlloc (`stackBytes_le_of`, `Passed.stackBytes_le`, `stackBytes_le`), which stay
+  separate because restating those as corollaries rebuilds the whole library and its other targets.

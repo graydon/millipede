@@ -20,17 +20,17 @@ simulation reads of a selection.
 namespace Millipede.Mod
 
 /-- The allocation checker accepts the view of a compiled module after allocation against itself
-with the identity maps of the module's live sets, with any data region, when the module has a
+with the identity maps of the module's live sets when the module has a
 function of its own. A
 stub has no code, so its check is empty, and the check of each own function is one that the
 module's compile ran. -/
 theorem ModRun.viewCheck {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
-    (M : ModRun T o s out ps) (hne : ps.p ≠ []) (m : Nat) :
-    RegAlloc.check { viewP out ps with mem := m } { viewP out ps with mem := m }
+    (M : ModRun T o s out ps) (hne : ps.p ≠ []) :
+    RegAlloc.check (viewP out ps) (viewP out ps)
       (RegAlloc.idMaps ps.lv) = true := by
   have F := PassFacts.of M.passes
   have hown : ∀ j a, ps.p[j]? = some a →
-      RegAlloc.fnOk (RegAlloc.retLen { viewP out ps with mem := m }) (RegAlloc.idMaps ps.lv)
+      RegAlloc.fnOk (RegAlloc.retLen (viewP out ps)) (RegAlloc.idMaps ps.lv)
         (out.imports.length + j) a a = true ∧
       wfFn ((viewP out ps).funs[·]?) (out.imports.length + j) a = true := by
     intro j a ha
@@ -78,16 +78,16 @@ locations, and every call of the view passes each location live at its callee's 
 signature of each import has its live set in the argument locations. A module checks this of its
 own functions; an import's signature records the live set its own module checked. -/
 theorem ModRun.viewArgs {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
-    (M : ModRun (x64Tgt o) o s out ps) (ha : o.abi = true)
+    (M : ModRun (x64Tgt o) o s out ps)
     (himp : ∀ (g : Nat) (sg : Sig), out.imports[g]? = some sg → ∀ x ∈ sg.live,
-      Compile.x64K o ≤ x ∧ x < Compile.x64K o + Compile.x64C o) (m : Nat) :
-    X64.abiArgs (Compile.x64K o) (Compile.x64C o) (some ps.lv) { viewP out ps with mem := m } =
+      Compile.x64K o ≤ x ∧ x < Compile.x64K o + Compile.x64C o) :
+    X64.abiArgs (Compile.x64K o) (Compile.x64C o) (some ps.lv) (viewP out ps) =
       true := by
   have F := PassFacts.of M.passes
   obtain ⟨-, -, -, -, -, hargs⟩ := M.emit_inv
   have hA : ∀ j fn, ps.p[j]? = some fn →
       argsFn (Compile.x64K o) (Compile.x64C o) ps.lv (out.imports.length + j) fn = true :=
-    fun j fn hj => argsFn_of (by simpa [x64Tgt, ha] using hargs) hj
+    fun j fn hj => argsFn_of (by simpa [x64Tgt] using hargs) hj
   simp only [X64.abiArgs, RegAlloc.Live.entryIn, RegAlloc.Live.argsOk, Bool.and_eq_true]
   refine ⟨?_, ?_⟩
   · simp only [RegAlloc.Live.entryOk, Array.all_eq_true, List.all_eq_true, Bool.and_eq_true,
@@ -119,9 +119,9 @@ theorem ModRun.viewArgs {o : Compile.Options} {s : Src} {out : Out} {ps : Passes
 module's live sets. A stub has no code, and each own function passed the check in the module's
 compile. -/
 theorem ModRun.viewClob {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
-    (M : ModRun (x64Tgt o) o s out ps) (m : Nat) :
+    (M : ModRun (x64Tgt o) o s out ps) :
     Compile.x64C o = 0 ∨ RegAlloc.Live.clobOk (X64.cls (Compile.x64K o) (Compile.x64C o)).across
-      (some ps.lv) { viewP out ps with mem := m } = true := by
+      (some ps.lv) (viewP out ps) = true := by
   have F := PassFacts.of M.passes
   by_cases hc : Compile.x64C o = 0
   · exact Or.inl hc
@@ -188,30 +188,30 @@ namespace Millipede.Comp.X64
 open Millipede.Mod
 
 
-/-- The x64 selector of a compiled module's view with the data region of `m` bytes, with the
+/-- The x64 selector of a compiled module's view, with the
 module's live sets. -/
-abbrev Part.selV (P : Part) (m : Nat) : Sel.Selector Millipede.X64.arch :=
-  Millipede.X64.selector P.k (Compile.x64C P.o) P.o.selX64 (some P.passes.lv) {}
-    (Sel.fnSym (P.viewM m).main) (P.viewM m)
+abbrev Part.selV (P : Part) : Sel.Selector Millipede.X64.arch :=
+  Millipede.X64.selector P.k (Compile.x64C P.o) P.o.sel (some P.passes.lv) {}
+    (Sel.fnSym (viewP P.out P.passes).main) (viewP P.out P.passes)
 
 /-- The selected function of import `g`'s stub: the entry sequence of the stub and no code. -/
-def Part.stubFn (P : Part) (m g : Nat) : Asm.Fn Millipede.X64.arch :=
-  ⟨Sel.fnSym g, (P.selV m).entry (stubAt (P.out.imports.toArray[·]?) (·.frame) g), []⟩
+def Part.stubFn (P : Part) (g : Nat) : Asm.Fn Millipede.X64.arch :=
+  ⟨Sel.fnSym g, (P.selV).entry (stubAt (P.out.imports.toArray[·]?) (·.frame) g), []⟩
 
 /-- The selected program of a compiled module's view: the stubs' functions, then the module's
 selected functions with their buffers. -/
-def Part.selProg (P : Part) (m : Nat) : Asm.Prog Millipede.X64.arch :=
-  { funs := (List.range P.base).map (P.stubFn m) ++ P.sel.map (·.1), data := P.sel.flatMap (·.2),
-    main := (P.viewM m).main, bss := [(Sel.memSym, m)] }
+def Part.selProg (P : Part) : Asm.Prog Millipede.X64.arch :=
+  { funs := (List.range P.base).map (P.stubFn) ++ P.sel.map (·.1), data := P.sel.flatMap (·.2),
+    main := (viewP P.out P.passes).main, bss := [] }
 
-/-- Each own function of a compiled module selects in its view with the data region of `m` bytes
+/-- Each own function of a compiled module selects in its view
 as the module's emit selected it. -/
-theorem Part.selFn_own (P : Part) (m : Nat) {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) :
-    Sel.selFn (P.selV m) (P.viewM m) (P.base + j) fn =
+theorem Part.selFn_own (P : Part) {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) :
+    Sel.selFn (P.selV) (viewP P.out P.passes) (P.base + j) fn =
       Sel.selFn (selOf (x64Tgt P.o) P.out P.passes) (viewP P.out P.passes) (P.base + j) fn := by
   have hv : (viewP P.out P.passes).funs[P.base + j]? = some fn := by rw [viewP_own]; exact hj
   refine selFn_congr (fun pc ins => ?_) rfl rfl
-  show _ = Millipede.X64.selInstrArr _ _ _ _ _ _ _ _ _ _ _ _ _ _
+  show _ = Millipede.X64.selInstrArr _ _ _ _ _ _ _ _ _ _ _ _
   rw [Millipede.X64.selInstrArr_eq _ _ _ _ hv]
   cases ins <;> rfl
 
@@ -231,42 +231,41 @@ theorem Part.kc {P : Part} (hs : P.Selected) (hne : P.passes.p ≠ []) :
   unfold Sel.selFn at hf
   split at hf
   · rename_i hok
-    exact ((Millipede.X64.fnOk_iff (mb := P.o.selX64) (lvo := some P.passes.lv) (pl := {}) (ms := "")
+    exact ((Millipede.X64.fnOk_iff (mb := P.o.sel) (lvo := some P.passes.lv) (pl := {}) (ms := "")
       (Ps := viewP P.out P.passes)).1 hok).2.1
   · cases hf
 
 /-- Import `g`'s stub selects to its entry sequence and no code, when its frame and returned
 words are within x64's limits. -/
-theorem Part.selFn_stub (P : Part) (m : Nat) (hk : Millipede.X64.KC P.k (Compile.x64C P.o))
+theorem Part.selFn_stub (P : Part) (hk : Millipede.X64.KC P.k (Compile.x64C P.o))
     {g : Nat} (hfit : ∀ sg : Mod.Sig, P.out.imports[g]? = some sg → sg.frame < 2 ^ 24 ∧ sg.rets ≤ 2) :
-    Sel.selFn (P.selV m) (P.viewM m) g (stubAt (P.out.imports.toArray[·]?) (·.frame) g) =
-      .ok (P.stubFn m g, []) := by
-  have hok : (P.selV m).fnOk (stubAt (P.out.imports.toArray[·]?) (·.frame) g) = true := by
+    Sel.selFn (P.selV) (viewP P.out P.passes) g (stubAt (P.out.imports.toArray[·]?) (·.frame) g) =
+      .ok (P.stubFn g, []) := by
+  have hok : (P.selV).fnOk (stubAt (P.out.imports.toArray[·]?) (·.frame) g) = true := by
     rw [Millipede.X64.fnOk_iff]
     simp only [stubAt]
     split
     · rename_i sg hsg
       have := hfit sg (by simpa using hsg)
-      simp only [stubOf, List.length_replicate]
-      exact ⟨⟨this.1, by omega⟩, hk, Or.inr (by omega)⟩
-    · exact ⟨⟨by decide, by decide⟩, hk, Or.inr (by decide)⟩
+      simp only [stubOf, List.length_replicate, Lin.Fn.dataW]
+      exact ⟨⟨by omega, by omega⟩, hk, Or.inr (by omega)⟩
+    · exact ⟨⟨by simp [Lin.Fn.dataW], by decide⟩, hk, Or.inr (by decide)⟩
   have hc : (stubAt (P.out.imports.toArray[·]?) (·.frame) g).code = [] := by
     simp only [stubAt]; split <;> rfl
-  simp only [Sel.selFn, hok, ite_true, hc, Sel.selCode, bind, Except.bind, pure, Except.pure,
-    Part.stubFn]
+  simp only [Sel.selFn, hok, hc, Sel.selCode, bind, Except.bind, pure, Except.pure,
+    Part.stubFn, List.isEmpty_nil, Bool.true_or, ↓reduceIte]
 
-/-- The view of a compiled module with a function of its own and with the data region of `m`
-bytes is selected, with the module's live sets, to the stubs' entry sequences followed by the
+/-- The view of a compiled module with a function of its own and is selected, with the module's live sets, to the stubs' entry sequences followed by the
 functions and buffers the module's emit selected, when the frame and returned words of each import
 are within x64's limits. An import's signature records the frame of a function its own module
 selected and at most two returned words, which the contract allows. -/
 theorem Part.viewSelect {P : Part} (hs : P.Selected) (hne : P.passes.p ≠ [])
     (hfit : ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg → sg.frame < 2 ^ 24 ∧ sg.rets ≤ 2)
-    (m : Nat) : Sel.select (P.selV m) (P.viewM m) = .ok (P.selProg m) := by
+    : Sel.select (P.selV) (viewP P.out P.passes) = .ok (P.selProg) := by
   have hk := Part.kc hs hne
-  have hst : ∀ n, n ≤ P.base → Sel.selFns (P.selV m) (P.viewM m) 0
+  have hst : ∀ n, n ≤ P.base → Sel.selFns (P.selV) (viewP P.out P.passes) 0
       ((List.range n).map (stubAt (P.out.imports.toArray[·]?) (·.frame))) =
-        .ok ((List.range n).map (P.stubFn m), []) := by
+        .ok ((List.range n).map (P.stubFn), []) := by
     intro n
     induction n with
     | zero => intro _; rfl
@@ -274,11 +273,11 @@ theorem Part.viewSelect {P : Part} (hs : P.Selected) (hne : P.passes.p ≠ [])
       intro hn
       rw [List.range_succ, List.map_append, List.map_append, selFns_append, ih (by omega)]
       simp only [List.length_map, List.length_range, Nat.zero_add, List.map_cons, List.map_nil,
-        Sel.selFns, P.selFn_stub m hk (hfit n), bind, Except.bind, pure, Except.pure,
+        Sel.selFns, P.selFn_stub hk (hfit n), bind, Except.bind, pure, Except.pure,
         List.append_nil]
-  have hown := selFns_of_mapM (D' := P.selV m) (P' := P.viewM m) P.passes.p P.base P.sel
-    (fun j fn r hj h => by rw [P.selFn_own m hj]; exact h) hs
-  have hlen : (P.viewM m).main < (P.viewM m).funs.length := by
+  have hown := selFns_of_mapM (D' := P.selV) (P' := viewP P.out P.passes) P.passes.p P.base P.sel
+    (fun j fn r hj h => by rw [P.selFn_own hj]; exact h) hs
+  have hlen : (viewP P.out P.passes).main < (viewP P.out P.passes).funs.length := by
     have : 0 < P.passes.p.length := List.length_pos_iff.2 hne
     simp [viewP, view]; omega
   have hf : (viewP P.out P.passes).funs =
@@ -286,35 +285,29 @@ theorem Part.viewSelect {P : Part} (hs : P.Selected) (hne : P.passes.p ≠ [])
   have hlen' : (viewP P.out P.passes).main <
       ((List.range P.base).map (stubAt (P.out.imports.toArray[·]?) (·.frame)) ++ P.passes.p).length :=
     hf ▸ hlen
-  have hx : (P.selV m).extraFns = [] := rfl
-  have hb : (P.selV m).extraBss = [] := rfl
+  have hx : (P.selV).extraFns = [] := rfl
+  have hb : (P.selV).extraBss = [] := rfl
   simp only [Sel.select, hf, hlen', ↓reduceIte, selFns_append, hst P.base (Nat.le_refl _),
     List.length_map, List.length_range, Nat.zero_add, hown, bind, Except.bind, pure, Except.pure,
     Part.selProg, hx, hb, List.append_nil, List.nil_append]
 
-/-- A compiled module's view, with the data region of `m` bytes, is a selection with the live sets
+/-- A compiled module's view,, is a selection with the live sets
 the module's compile computed, under the standard convention, when the module has a function of its
 own, each import's frame and returned words are within x64's limits and each import's live set at
 entry lies in the argument locations. The second holds of an import whose own module selected it
 and that returns at most two words; the third holds because its own module checked it. -/
 theorem Part.selectedWith {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
-    (hs : P.Selected) (hne : P.passes.p ≠ []) (ha : P.o.abi = true)
+    (hs : P.Selected) (hne : P.passes.p ≠ [])
     (hfit : ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg → sg.frame < 2 ^ 24 ∧ sg.rets ≤ 2)
     (himp : ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg → ∀ x ∈ sg.live,
-      P.k ≤ x ∧ x < P.k + Compile.x64C P.o) (m : Nat) :
-    Millipede.X64.SelectedWith P.k (Compile.x64C P.o) P.o.selX64 (.fixed P.passes.lv) (P.viewM m)
-      (P.selProg m) := by
-  have hlv : (RegAlloc.LiveFn.fixed P.passes.lv).live (P.viewM m) = some P.passes.lv := by
-    simp only [RegAlloc.LiveFn.fixed, M.viewCheck hne m, ite_true]
-  refine ⟨?_, fun _ => ?_, ?_, fun hm => ?_⟩
-  · rw [hlv]; exact Part.viewSelect hs hne hfit m
-  · rw [hlv]; exact M.viewArgs ha himp m
-  · rw [hlv]; exact M.viewClob m
-  · have hg := M.guard
-    simp only [x64Tgt, Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not,
-      Nat.not_le] at hg
-    rcases hg with hg | hg
-    · simp [Compile.Options.selX64, hg] at hm
-    · exact hg
+      P.k ≤ x ∧ x < P.k + Compile.x64C P.o) :
+    Millipede.X64.SelectedWith P.k (Compile.x64C P.o) P.o.sel (.fixed P.passes.lv) (viewP P.out P.passes)
+      (P.selProg) := by
+  have hlv : (RegAlloc.LiveFn.fixed P.passes.lv).live (viewP P.out P.passes) = some P.passes.lv := by
+    simp only [RegAlloc.LiveFn.fixed, M.viewCheck hne, ite_true]
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hlv]; exact Part.viewSelect hs hne hfit
+  · rw [hlv]; exact M.viewArgs himp
+  · rw [hlv]; exact M.viewClob
 
 end Millipede.Comp.X64
