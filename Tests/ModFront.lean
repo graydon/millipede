@@ -58,12 +58,3 @@ def outs : Except String (List Mod.Out) := outsWith {}
 #eval (Mod.build {} { modA with exports := ["g"] } fun _ => none).toBool
 
 end Millipede.Tests.ModFront
-
-namespace Millipede.Tests.ModFront
-
-/-- Each import of the root module is `A`'s exported function itself, which a module emitter can
-prove per import when it writes the modules, so the link's sources fit together in Lean. -/
-theorem imports_resolve : ∀ f ∈ modRoot.imports, modA.own.get? f.name = some f ∧ f.name ∈ modA.exports := by
-  simp [modRoot, modA, FnTable.get?]
-
-end Millipede.Tests.ModFront

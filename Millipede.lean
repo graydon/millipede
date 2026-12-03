@@ -300,3 +300,4 @@ public import Millipede.Compile.RefEntryStatement
 public import Millipede.Compile.LowerCallRefHook
 public import Millipede.Compile.LowerRefEntry
 public import Millipede.Top.ModFront
+public import Millipede.Top.ModPlan

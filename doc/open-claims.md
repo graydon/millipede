@@ -26,12 +26,6 @@ a theorem proves it or when it is listed here.
 - `BuildSrcLink.Statement` — Millipede/Link/ModBuild.lean — that modules `Mod.build` compiled from
   sources that fit together give `SrcLink`: each import's `ImpLink` must be built from the
   exporter's front, whose unit, export number and signature are not yet related to its source.
-- `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone, each
-  from its own functions and the interface definitions of its imports, link to bytes sound for the
-  root program: no compiler of one module from its own source exists yet, so the statement takes
-  it as a parameter `build`.
-  compiled alone meets its Core function's contract in every link where the module's imports meet
-  their interface definitions' contracts: blocked on the same compiler of one module.
 - `importRefHook.Statement` — Millipede/Link/SrcConvHook.lean — that the hook of an import meeting
   the contract `ImpSrcC` of a function with reference parameters answers for its body at every call
   site (`Flat.RefHookSound`): the lowering's hypotheses `MHyp` of a reference callee must be read
@@ -110,6 +104,19 @@ affected.
 - A module refuses a call that passes reference arguments to a function of another module
   (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
   parameters are all words kept in frame slots.
+- `Mod.build` refuses most module sources that `#mp_mod_srcs` writes for a program whose modules
+  call one another's reference functions or generic instances, such as seven of the eleven
+  modules of `Examples.Httpd` and the root module of `Tests.Sep.C` (Tests/ModSrcs.lean): the
+  front's checks `Mod.openCheck` and `Mod.foldCheck` (Millipede/Top/Modules.lean) refuse imports
+  with reference arguments, lowerings `f#h` and instances, although `LinkSrc` is proved for them.
+- A module compile puts no `y := 0` at a function's entry for a slot that the function reads before
+  writing it, as the whole-program allocator does (`RegAlloc.Alloc.entryZeros`), so the slot is
+  live at entry, the allocator keeps it in a register, and `Mod.compile` refuses an entry function
+  or export whose entry map then holds a location that is no C argument register (`entryPins`,
+  Millipede/Object/Module.lean). This refuses the one-module builds of the differential programs
+  `mop`, `mShape`, `slRet` and `mEnumArr`, and it does not depend on a conditional jump at the
+  start, since the entry function of `mop` starts with none. The zeros belong in `Mod.passes`, with
+  `EntryCopy.lock` for their proof.
 - A module split refuses an export, a function that another module calls, that returns its result
   in words and whose result type has padding, such as a struct of a byte and a word, or whose
   result type the function table does not give (`Mod.split`, Millipede/Top/Modules.lean), because

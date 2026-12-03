@@ -1,0 +1,63 @@
+module
+
+public import Millipede.Meta.Emit
+public import Millipede.Link.Headline
+public import Tests.Sep.C
+public import Examples.Httpd.Main
+meta import Millipede.Meta.Emit
+meta import Millipede.Link.Headline
+meta import Tests.Sep.C
+meta import Examples.Httpd.Main
+
+@[expose] public section
+
+/-!
+# Module sources written by `#mp_mod_srcs`, and the proof that they fit together
+
+The program of `Tests.Sep.C` reaches functions of the Lean modules `Tests.Sep.A`, `Tests.Sep.B`
+and `Tests.Sep.C`, and the HTTP server of `Examples.Httpd` reaches functions of eleven modules.
+`#mp_mod_srcs` declares one source per module and proves `Mod.Resolved` of them, from which
+`LinkSrc.of_resolved` gives `LinkSrc`. A plan list with an import from a later module fails the
+check that the proof rests on.
+-/
+
+namespace Millipede.Tests.ModSrcs
+
+open Millipede
+
+/-- info: declared the sources of 3 modules of `Millipede.Tests.Sep.C.prog` and `Millipede.Tests.Sep.C.prog.modSrcs_resolved` -/
+#guard_msgs in
+#mp_mod_srcs Millipede.Tests.Sep.C.prog
+
+/-- The three modules of `Tests.Sep.C`'s program fit together. -/
+theorem sepC_linkSrc : LinkSrc Sep.C.prog.modSrcs := LinkSrc.of_resolved Sep.C.prog.modSrcs_resolved
+
+-- `A` comes first and imports nothing, `B` imports from `A`, and the program's module `C` comes
+-- last, holds the root program and exports nothing. Each module records the declaration of each of
+-- its functions and imports.
+/-- info: [("Tests.Sep.A", 7, 0, 7, false), ("Tests.Sep.B", 1, 3, 4, false), ("Tests.Sep.C", 0, 6, 7, true)] -/
+#guard_msgs in
+#eval Sep.C.prog.modPlans.map fun pl => (pl.name, pl.exports.length, pl.imports.length, pl.decls.length, pl.isRoot)
+
+-- `A` and `B` compile alone, `B` against the signatures that `A` exports.
+#guard (Mod.buildAll {} (Sep.C.prog.modSrcs.take 2)).toBool
+
+-- The check behind the proof refuses the modules in the reverse order, where `B` imports from `A`
+-- after it, and refuses a plan that imports one of its own functions.
+#guard !Mod.plansOk 9 Sep.C.prog.modPlans.reverse
+#guard !Mod.plansOk 9 (Sep.C.prog.modPlans.map fun pl => { pl with imports := pl.imports ++ pl.own })
+
+/-- info: declared the sources of 11 modules of `Httpd.httpd` and `Httpd.httpd.modSrcs_resolved` -/
+#guard_msgs in
+#mp_mod_srcs Httpd.httpd
+
+/-- The eleven modules of the HTTP server fit together. -/
+theorem httpd_linkSrc : LinkSrc Httpd.httpd.modSrcs := LinkSrc.of_resolved Httpd.httpd.modSrcs_resolved
+
+/-- info: ["Examples.Httpd.OutBuf", "Millipede.Lib.Slice", "Examples.Httpd.Decimal", "Examples.Httpd.InBuf",
+  "Examples.Httpd.Bytes", "Examples.Httpd.Content", "Examples.Httpd.ReqLine", "Examples.Httpd.Response",
+  "Examples.Httpd.Headers", "Examples.Httpd.Server", "Examples.Httpd.Main"] -/
+#guard_msgs in
+#eval Httpd.httpd.modPlans.map (·.name)
+
+end Millipede.Tests.ModSrcs

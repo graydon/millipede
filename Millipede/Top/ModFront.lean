@@ -29,6 +29,17 @@ optimise only the root program and the functions it reaches.
 
 namespace Millipede
 
+/-- The Lean declaration that a function of a module was built from: its full name and a hash of
+its type and value. This is data, which the module's object is to record so that the link can
+compare the declaration an importer took a function to be with the one its exporter was built
+from. -/
+structure Mod.DeclRef where
+  /-- the declaration's full Lean name -/
+  name : String
+  /-- a hash of the declaration's type and value -/
+  hash : UInt64
+deriving Repr, Inhabited, DecidableEq
+
 /-- The source of one module as its compiler sees it. This is data. -/
 structure ModSrc where
   /-- the module's name -/
@@ -43,6 +54,9 @@ structure ModSrc where
   cImports : List (String × CExt)
   /-- the root program, which only the last module of a link holds -/
   root : Option Program
+  /-- the declaration that each own function and each import was built from, by table name, for
+  the functions whose declaration the emitter knows -/
+  decls : List (String × Mod.DeclRef) := []
 
 /-- Function `f` is one of the module's own functions and is exported. -/
 def ModSrc.Public (m : ModSrc) (f : FnDef) : Prop := f ∈ m.own ∧ f.name ∈ m.exports
@@ -80,10 +94,12 @@ def ModSrc.top (m : ModSrc) : String :=
   | some _ => m.name
   | none => m.name ++ "<main>"
 
-/-- The module of each table name in the front's split of module `m`: `m` for an own function that
-is not also an import, and `Mod.importsModule` for every other name. -/
+/-- The module of each table name in the front's split of module `m`: `m` for an own function, or
+a lowering `f#h` of one, that is not also an import, and `Mod.importsModule` for every other
+name. -/
 def ModSrc.modOf (m : ModSrc) (n : String) : String :=
-  if (m.imports.get? n).isNone && (m.own.get? n).isSome then m.name else Mod.importsModule
+  let f := Mod.loweringOf n
+  if (m.imports.get? f).isNone && (m.own.get? f).isSome then m.name else Mod.importsModule
 
 namespace Mod
 
@@ -123,6 +139,16 @@ signatures `sigs` of the functions that earlier modules export, it compiles the 
 def build (o : Compile.Options) (m : ModSrc) (sigs : String → Option Sig) : Except String Out := do
   let s ← front o m
   compile (x64Tgt o) o s sigs
+
+/-- The signature of each function that one of the compiled modules `outs` exports, from the first
+module that exports it. -/
+def sigsOf (outs : List Out) : String → Option Sig :=
+  fun n => (outs.flatMap (·.exports)).find? (·.name == n)
+
+/-- The modules `ms` compiled in order by `Mod.build` under options `o`, each against the
+signatures that the modules before it export, or the first refusal. -/
+def buildAll (o : Compile.Options) (ms : List ModSrc) : Except String (List Out) :=
+  ms.foldlM (fun outs m => do pure (outs ++ [← build o m (sigsOf outs)])) []
 
 /-- A successful build compiled the unit of a successful front. -/
 theorem build_ok {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}

@@ -108,10 +108,14 @@ def coreDefsFrom : Nat → FnTable → List FnDef → FnTable
 name, as its Core call sites define them. -/
 def coreDefs (p : Program) : FnTable := coreDefsFrom 100000 [] (p.init.calls ++ p.step.calls)
 
+/-- The name of the function whose lowering has table name `n`: `f` for a lowering `f#h` of `f`
+and `n` itself otherwise. -/
+def loweringOf (n : String) : String := (n.splitOn "#").headD n
+
 /-- The function of `T` that gives the result type of the function with table name `n`, which for a
-private copy `f%m` is `f`. -/
+private copy `f%m` or a lowering `f#h` is `f`. -/
 def resultDef (T : FnTable) (n : String) : Option FnDef :=
-  T.get? n <|> T.get? ((n.splitOn "%").headD n)
+  T.get? n <|> T.get? (loweringOf ((n.splitOn "%").headD n))
 
 /-- The first function of `names` that returns its result in words (`Exp.wordRet`) and whose
 result type has padding, or whose result type `T` does not give, which is a function that no table

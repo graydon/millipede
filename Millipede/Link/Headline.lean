@@ -4,7 +4,7 @@ public import Millipede.Top.Statement
 public import Millipede.Top.Compile
 public import Millipede.Link.SrcRefine
 public import Millipede.Link.LinkShape
-public import Millipede.Top.ModFront
+public import Millipede.Top.ModPlan
 
 @[expose] public section
 
@@ -22,15 +22,12 @@ names a public function of an earlier module that refines the importer's interfa
 the root program is safe and the link and the ELF writer succeed, the bytes are sound for the root
 program (`SoundFor`). `ModuleExport.Statement` says what one compiled module gives on its
 own: every public function meets the contract of its Core function in every link in which the
-module's imports meet the contracts of their interface definitions.
+module's imports meet the contracts of their interface definitions. `LinkSrc.of_resolved` gives
+the sources' part of these hypotheses, `LinkSrc`, for the module sources that `#mp_mod_srcs`
+writes and proves to fit together.
 -/
 
 namespace Millipede
-
-/-- The signature of each function that one of the compiled modules `outs` exports, from the first
-module that exports it. -/
-def Mod.sigsOf (outs : List Mod.Out) : String → Option Mod.Sig :=
-  fun n => (outs.flatMap (·.exports)).find? (·.name == n)
 
 /-- The modules' sources fit together (proof-only evidence): every import resolves to an earlier
 module's public function that refines its interface definition, and every module's calls agree
@@ -42,6 +39,15 @@ structure LinkSrc (ms : List ModSrc) : Prop where
       f.Refines g
   /-- each module's call sites carry the bodies of its own functions and interface definitions -/
   coh : ∀ m ∈ ms, (m.own ++ m.imports).Coh
+
+/-- Module sources that fit together with each import the exporter's own function itself
+(`Mod.Resolved`), as `#mp_mod_srcs` proves of the modules it writes, fit together, since a
+function refines itself. -/
+theorem LinkSrc.of_resolved {p : Program} {ms : List ModSrc} (h : Mod.Resolved p ms) : LinkSrc ms where
+  resolves i m f hm hf := by
+    obtain ⟨j, m', hj, hm', he, hg⟩ := h.same i m f hm hf
+    exact ⟨j, m', f, hj, hm', he, hg, FnDef.Refines.refl f⟩
+  coh := h.coh
 
 /-- The modules `ms` compiled under `Mod.build` with options `o` to the outputs `outs`, in order, each
 against the signatures of the modules before it, and their sources fit together without C calls

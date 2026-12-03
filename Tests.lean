@@ -161,3 +161,4 @@ public import Tests.Sep.RefView
 public import Tests.ModFront
 public import Tests.Link.SrcConv
 public import Tests.Sep.RefEntryPtr
+public import Tests.ModSrcs

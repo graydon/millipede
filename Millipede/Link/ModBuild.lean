@@ -17,9 +17,9 @@ Theorem map:
 - `driverSplit_lastTop`: the last unit of a split holds the entry function, by the split's check.
 - `Mod.front_root`: the front of a module with a root program splits that program, with the
   interface definitions as added functions, and returns the unit that holds the entry function.
-- `Exp.coh_restrict`: a term that calls coherently with a table of own functions and interface
-  definitions does so with the interface definitions alone, when no own function has the name of
-  one of them.
+- `FnTable.get?_append_apart`: a table of own functions and interface definitions finds each
+  interface definition by its name when no own function has that name, so the root program calls
+  coherently with its interface definitions alone (`Exp.coh_sub`).
 - `link_sound_build`: a root module that `Mod.front` compiled, linked after modules whose
   imports resolve (`SrcLink`), gives bytes sound for its root program. It is `linkModulesWith` with
   the root module's split as the split it takes, from `Mod.front_root`.
@@ -104,46 +104,13 @@ theorem Mod.front_root {o : Compile.Options} {m : ModSrc} {p : Program} {s : Mod
   cases hs'
   exact ⟨srcs, hd, hs, ht⟩
 
-/-- A term that calls coherently with the table `A ++ B` does so with `B` alone, when `A ++ B` is
-coherent and no function of `A` has the name of a function of `B`. A call of a function of `A`
-carries that function's body, which is coherent with `A ++ B`, so the call is coherent with `B` as
-a call that `B` does not name. -/
-theorem Exp.coh_restrict {A B : FnTable} (hA : (A ++ B).Coh) (hd : ∀ f ∈ B, A.get? f.name = none) :
-    ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t), e.Coh (A ++ B) → e.Coh B := by
-  -- the table `A ++ B` gives a name `B`'s function when `B` names it
-  have hget : ∀ n, (A ++ B).get? n = (A.get? n).or (B.get? n) := fun n => by
-    simp [FnTable.get?, List.find?_append, Option.or]
-  have hB : ∀ n g, B.get? n = some g → (A ++ B).get? n = some g := fun n g hg => by
-    rw [hget, show A.get? n = none from FnTable.get?_name hg ▸ hd g (List.mem_of_find?_eq_some hg)]
-    simpa using hg
-  intro varTypes t e
-  induction e with
-  | callB name body _ ih =>
-    simp only [Exp.Coh]
-    intro hc
-    cases hg : B.get? name with
-    | some g => rw [hB name g hg] at hc; exact hc
-    | none =>
-      simp only []
-      cases hf : (A ++ B).get? name with
-      | none => rw [hf] at hc; exact ih hc
-      | some f =>
-        rw [hf] at hc; subst hc
-        exact ih (hA name _ hf)
-  | callRefB name _ body _ k ihb ihk =>
-    simp only [Exp.Coh]
-    intro ⟨hc, hk⟩
-    refine ⟨?_, ihk hk⟩
-    cases hg : B.get? name with
-    | some g => rw [hB name g hg] at hc; exact hc
-    | none =>
-      simp only []
-      cases hf : (A ++ B).get? name with
-      | none => rw [hf] at hc; exact ihb hc
-      | some f =>
-        rw [hf] at hc; subst hc
-        exact ihb (hA name _ hf)
-  | _ => simp_all [Exp.Coh]
+/-- The table `A ++ B` finds each name of `B` in `B`, when no function of `A` has the name of a
+function of `B`. -/
+theorem FnTable.get?_append_apart {A B : FnTable} (hd : ∀ f ∈ B, A.get? f.name = none) :
+    ∀ n g, B.get? n = some g → (A ++ B).get? n = some g := fun n g hg => by
+  have h0 : A.get? n = none := FnTable.get?_name hg ▸ hd g (List.mem_of_find?_eq_some hg)
+  simp only [FnTable.get?, List.find?_append] at h0 hg ⊢
+  simp [h0, hg]
 
 /-- A root module that `Mod.front` compiled into the unit of part `T`, linked after the modules
 `ps` with the linker's facts `LinkFacts`, gives bytes sound for its root program `p` when `p` is
@@ -359,14 +326,10 @@ theorem modules_sound_eq (hS : BuildSrcLink.Statement) {o : Compile.Options} {ms
   obtain ⟨A, objs, entry, sz, L⟩ := buildLink o ps T img bs C htop ht hbefore hli hw
   -- the root program calls its interface definitions coherently with them alone
   have hapart := he.apart r (by simp)
-  have hcoh' : p.Coh r.imports := by
-    have hA : (r.own ++ r.imports).Coh := hcoh.1
-    refine ⟨fun n g hg => ?_, Exp.coh_restrict hA hapart _ hcoh.2.1,
-      Exp.coh_restrict hA hapart _ hcoh.2.2⟩
-    refine Exp.coh_restrict hA hapart _ (hA n g ?_)
-    have h0 : r.own.get? n = none := FnTable.get?_name hg ▸ hapart g (List.mem_of_find?_eq_some hg)
-    simp only [FnTable.get?, List.find?_append] at h0 hg ⊢
-    simp [h0, hg]
+  have hsub := FnTable.get?_append_apart hapart
+  have hA : (r.own ++ r.imports).Coh := hcoh.1
+  have hcoh' : p.Coh r.imports :=
+    ⟨FnTable.coh_sub hA hsub, Exp.coh_sub hA hsub _ hcoh.2.1, Exp.coh_sub hA hsub _ hcoh.2.2⟩
   have hext : ((ms' ++ [r])[ps.length]?.map ModSrc.extras).getD [] = r.imports := by
     simp [hlen, ModSrc.extras, hroot]
   exact link_sound_build hfT hroot hr.safe hcoh' (fun P hP => (C P hP).2) ht
