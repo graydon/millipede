@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Link.LinkModules
+public import Millipede.Link.LinkImage
 public import Millipede.Link.Headline
 
 @[expose] public section
@@ -23,9 +23,16 @@ Theorem map:
 - `link_sound_build`: a root module that `Mod.front` compiled, linked after modules whose
   imports resolve (`SrcLink`), gives bytes sound for its root program. It is `linkModulesWith` with
   the root module's split as the split it takes, from `Mod.front_root`.
+- `buildParts`: a module that `Mod.compile` accepts is a compiled part, by
+  `Part.compiled_of_compile`.
+- `linkInOrder_of_linkImage`: `Mod.linkImage` of modules that import only from modules before them
+  is `Mod.linkInOrder`, and `ModulesBuilt.importsBefore` gives that order for modules that
+  `Mod.build` compiled.
+- `buildLink`: the link of compiled parts has the linker's facts, from `linkInOrder_of_linkImage`
+  and `LinkFacts.of_linkInOrder`.
 - `modules_sound_eq`: modules compiled by `Mod.build`, whose interface definitions are the
-  exporters' own functions, give bytes sound for the root program, from `link_sound_build` and
-  the open statements `BuildParts.Statement`, `BuildLink.Statement` and `BuildSrcLink.Statement`.
+  exporters' own functions, give bytes sound for the root program, from `link_sound_build`,
+  `buildParts`, `buildLink` and the open statement `BuildSrcLink.Statement`.
 -/
 
 namespace Millipede.Mod
@@ -57,7 +64,7 @@ theorem front_lib {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = 
   cases ht : s.top with
   | none => rfl
   | some _ =>
-    have := splitUnits_top (split_units hsp) hs (by simp [ht])
+    have := splitUnits_top (split_units hsp.2) hs (by simp [ht])
     rw [hn hr] at this
     simp only [ModSrc.top, hr] at this
     have := congrArg String.length this
@@ -174,15 +181,73 @@ def BuildParts.Statement : Prop :=
     Mod.compile (Mod.x64Tgt o) o s sigs = .ok out →
     ∃ P : Part, P.o = o ∧ P.s = s ∧ P.out = out ∧ P.Compiled
 
-/-- The compiled parts `ps` followed by the part `T` that alone holds the entry function, linked
-by `Mod.linkImage` and written as an ELF file, have the linker's facts (`LinkFacts`): the link's
-checks give them. -/
+/-- A module that `Mod.compile` accepts is a compiled part: the part that `Part.ofCompile` reads
+off the compile, by `Part.compiled_of_compile`. -/
+theorem buildParts : BuildParts.Statement := fun o s _ out h =>
+  ⟨Part.ofCompile o s out, rfl, rfl, rfl, Part.compiled_of_compile h⟩
+
+/-- Each module of `ms` imports only signatures that a module before it exports. -/
+def ImportsBefore (ms : List Mod.Out) : Prop :=
+  ∀ (i : Nat) (m : Mod.Out), ms[i]? = some m → ∀ sg ∈ m.imports,
+    ∃ (j : Nat) (m' : Mod.Out), j < i ∧ ms[j]? = some m' ∧ sg ∈ m'.exports
+
+/-- `Mod.linkImage` links modules that each import only from modules before them in the order
+given, so it returns the image of `Mod.linkInOrder`. Its checks make the exported names distinct,
+so the owner of each imported name is the module before that exports it, and the order check
+passes. -/
+theorem linkInOrder_of_linkImage {Tg : Mod.Tgt} {ms : List Mod.Out} {img : Image}
+    (hb : ImportsBefore ms) (h : Mod.linkImage Tg ms = .ok img) : Mod.linkInOrder Tg ms = .ok img := by
+  unfold Mod.linkImage at h
+  split at h
+  · exact h
+  rename_i hin
+  obtain ⟨u, hc, -⟩ := Link.bind_ok h
+  have hn := (Mod.linkChecks_ok hc).2.1
+  -- every import's owner is the module before that exports it
+  refine absurd ?_ hin
+  simp only [Mod.inOrder, List.all_eq_true]
+  intro x hx sg hsg
+  obtain ⟨j, m', hj, hm', hmem⟩ := hb x.2 x.1 (List.mem_zipIdx_iff_getElem?.1 hx) sg hsg
+  simp only [Mod.ownerIn, Mod.mapOfList_get hn (Mod.mem_expList hm' hmem)]
+  simpa using hj
+
+/-- The compiled parts `ps` followed by the part `T` that alone holds the entry function, each
+importing only from parts before it, linked by `Mod.linkImage` and written as an ELF file, have the
+linker's facts (`LinkFacts`): the link's checks give them. -/
 def BuildLink.Statement : Prop :=
   ∀ (o : Compile.Options) (ps : List Part) (T : Part) (img : Image) (bs : List UInt8),
     (∀ P ∈ T :: ps, P.o = o ∧ P.Compiled) → T.s.top.isSome = true → (∀ P ∈ ps, P.s.top = none) →
+    ImportsBefore (outsOf (ps ++ [T])) →
     Mod.linkImage (Mod.x64Tgt o) (outsOf (ps ++ [T])) = .ok img → x64Linux.fmt.write img = .ok bs →
     ∃ (A : Asm.Prog Millipede.X64.arch) (objs : List Obj) (entry : String) (sz : Nat),
       LinkFacts ps T o A objs entry sz img bs
+
+/-- Compiled parts that import only from parts before them and that `Mod.linkImage` links have the
+linker's facts: the link is `Mod.linkInOrder` (`linkInOrder_of_linkImage`), whose checks give the
+facts (`LinkFacts.of_linkInOrder`). -/
+theorem buildLink : BuildLink.Statement := by
+  intro o ps T img bs C htop ht hb hli hw
+  obtain ⟨objs, sz, L⟩ := LinkFacts.of_linkInOrder (fun P hP => (C P hP).2) ht htop
+    (linkInOrder_of_linkImage hb hli) hw
+  exact ⟨_, objs, entrySym, sz, L⟩
+
+/-- Modules that `Mod.build` compiled, each against the signatures of the modules before it, import
+only from the modules before them: the compile finds each imported signature among those
+signatures (`importSigs_get`), which are exports of the earlier modules. -/
+theorem _root_.Millipede.ModulesBuilt.importsBefore {o : Compile.Options} {ms : List ModSrc} {outs : List Mod.Out}
+    (hb : ModulesBuilt o ms outs) : ImportsBefore outs := by
+  intro i m hm sg hsg
+  have hi : i < ms.length := hb.length ▸ (List.getElem?_eq_some_iff.1 hm).1
+  obtain ⟨s, -, hc⟩ := Mod.build_ok (hb.built i ms[i] m (by simp) hm)
+  obtain ⟨imps, _, hI, -, himp, -⟩ := Mod.compile_ok hc
+  obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hsg
+  rw [himp] at hg
+  obtain ⟨n, -, hn⟩ := Mod.importSigs_get hI hg
+  -- the signature is an export of a module before `i`
+  obtain ⟨m', hm', hsg'⟩ := List.mem_flatMap.1 (List.mem_of_find?_eq_some hn)
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm'
+  simp only [List.length_take] at hj
+  exact ⟨j, _, by omega, by simp, hsg'⟩
 
 /-- The modules' sources fit together in the form the link theorems read today (proof-only
 evidence): each interface definition is the exporting module's own function itself, takes at most
@@ -247,7 +312,7 @@ theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : Li
   obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.1 hm
   simp only [parts, List.getElem?_ofFn] at hP'
   have hi' : i < ms.length := hi
-  simp only [hi', List.getElem?_ofFn, dite_true, Option.some.injEq] at hP'
+  simp only [hi', dite_true, Option.some.injEq] at hP'
   subst hP'
   obtain ⟨h1, h2, h3, h4, -⟩ := Classical.choose_spec (key i hi')
   exact ⟨h1, h2, h3, h4⟩
@@ -255,23 +320,23 @@ theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : Li
 /-- Modules compiled one at a time by `Mod.build`, whose sources fit together with each interface
 definition the exporting module's own function (`LinkSrcEq`), linked by `Mod.linkImage` and
 written as an ELF file, give bytes sound for the root program. This is `ModulesSound.Statement`
-for interface definitions equal to the exporters' functions, given the three open statements: the
-compiles give compiled parts (`BuildParts.Statement`), the link gives its facts
-(`BuildLink.Statement`) and the sources give `SrcLink` (`BuildSrcLink.Statement`). The root
+for interface definitions equal to the exporters' functions, given the open statement that the
+sources give `SrcLink` (`BuildSrcLink.Statement`): the compiles give compiled parts (`buildParts`)
+and the link gives its facts (`buildLink`). The root
 module's front splits its root program (`link_sound_build`), and the other modules' units hold no
 entry function (`Mod.front_lib`). -/
-theorem modules_sound_eq (hP : BuildParts.Statement) (hL : BuildLink.Statement)
-    (hS : BuildSrcLink.Statement) {o : Compile.Options} {ms : List ModSrc} {outs : List Mod.Out}
+theorem modules_sound_eq (hS : BuildSrcLink.Statement) {o : Compile.Options} {ms : List ModSrc} {outs : List Mod.Out}
     {p : Program} {img : Image} {bs : List UInt8} (hb : ModulesBuilt o ms outs) (hr : RootOf ms p)
     (he : LinkSrcEq ms) (hli : Mod.linkImage (Mod.x64Tgt o) outs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs) : SoundFor x64Linux p bs := by
-  obtain ⟨parts, B, rfl⟩ := partsBuilt_of hP hb
+  have hbefore := hb.importsBefore
+  obtain ⟨parts, B, rfl⟩ := partsBuilt_of buildParts hb
   obtain ⟨r, hlast, hroot, hcoh⟩ := hr.last
   -- the modules end with the root module, and the parts with its part
   obtain ⟨ms', rfl⟩ := List.getLast?_eq_some_iff.1 hlast
   rcases List.eq_nil_or_concat parts with h0 | ⟨ps, T, rfl⟩
   · have := B.length; subst h0; simp at this
-  rw [List.concat_eq_append] at B hli
+  rw [List.concat_eq_append] at B hli hbefore
   have hlen : ps.length = ms'.length := by simpa using B.length
   obtain ⟨hoT, hCT, hfT, -⟩ := B.part ms'.length r T (by simp) (by simp [hlen])
   -- each part before the last is a module without a root program, so it holds no entry function
@@ -291,7 +356,7 @@ theorem modules_sound_eq (hP : BuildParts.Statement) (hL : BuildLink.Statement)
     · exact ⟨hoT, hCT⟩
     · obtain ⟨_, _, h1, h2, _⟩ := hpart P hP; exact ⟨h1, h2⟩
   obtain ⟨-, -, -, htop⟩ := Mod.front_root hfT hroot
-  obtain ⟨A, objs, entry, sz, L⟩ := hL o ps T img bs C htop ht hli hw
+  obtain ⟨A, objs, entry, sz, L⟩ := buildLink o ps T img bs C htop ht hbefore hli hw
   -- the root program calls its interface definitions coherently with them alone
   have hapart := he.apart r (by simp)
   have hcoh' : p.Coh r.imports := by

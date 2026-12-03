@@ -42,6 +42,10 @@ Theorem map:
 - `openCallees_fit`: the callee map of a module's imports in `openProg` meets the hypotheses of
   `Exp.openHooks_of`, from the driver's check (`Mod.openCheck_import`), the import signatures'
   names, `ImpsFromSrc` and `ImpsPinned`.
+- `ExportCode.of_added`: an added function has the facts `ExportCode`, from the driver's checks;
+  `ExportSite.Ok.code` gives them for every compiled export, because a function that the driver
+  lowers from the optimised program carries them. `ExportLowered.Statement` says that the driver's
+  lowering of such a function (`LoweredFn`) gives them.
 - `ExportSite.Ok.entryPin`: a compiled export's entry map pins each parameter to its C argument
   register, which gives `ImpsPinned` for `openCallees_fit`, from `Mod.ModRun.entryPin` and
   `exportWords`.
@@ -287,20 +291,6 @@ def ImpsPinned (k : Nat) (extras : FnTable) (sigs : List Mod.Sig) : Prop :=
     extras.get? sg.name = some src.fn →
     (∀ p ∈ sg.entry, EntryPin k src.fn.params.length p) ∧ src.fn.params.length ≤ 6
 
-/-- The entry map of a compiled export of an added function that returns words and has at most six
-parameters pins each of them to its C argument register. The module compile checks every export's
-entry map against its argument words past the fixed ones (`Mod.ModRun.entryPin`), and the export
-takes the fixed words and one word per parameter (`exportWords`). -/
-theorem ExportSite.Ok.entryPin {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
-    (ok : x.Ok k src entry) (hwr : src.fn.body.wordRet = true) (six : src.fn.params.length ≤ 6) :
-    ∀ p ∈ entry, EntryPin k src.fn.params.length p := by
-  have hw := exportWords ok.split ok.mem ok.run ok.get ok.coh hwr ok.exp ok.name
-  have h := ok.run.entryPin ok.exp x.part.base (by rw [hw]; omega)
-  rw [hw, Nat.add_sub_cancel_left, ok.entry] at h
-  intro p hp
-  obtain ⟨h1, h2, h3⟩ := h p hp
-  exact ⟨h1, h2, by rw [h3, ← ok.slot]⟩
-
 /-- The callee map of a compiled module's imports before allocation, in `openProg`, hooks only
 callees named by added functions with an import's source contract, and no callee named by a call
 with reference arguments of an added function. A hooked callee's name is that of the function at
@@ -371,19 +361,89 @@ theorem driverSplit_memOk {o : Compile.Options} {modOf : String → String} {top
 /-- The body of a function that the driver adds passes the borrow checker and carries its
 certificates, because the driver's check `Mod.extrasChecked` accepts every added function. -/
 theorem driverSplit_exportBody {o : Compile.Options} {modOf : String → String} {top : String}
-    {extras : FnTable} {p : Program} {t : Target} {srcs : List Mod.Src} {src : ExportSrc}
+    {extras : FnTable} {p : Program} {t : Target} {srcs : List Mod.Src} {f : FnDef}
     (hsplit : Mod.driverSplit o modOf top extras p t = .ok srcs)
-    (hx : extras.get? src.fn.name = some src.fn) : ExportBody src := by
+    (hx : extras.get? f.name = some f) : f.body.wf = true ∧ f.body.certified = true := by
   have hc := driverSplit_extras hsplit
   unfold Mod.checkExtras at hc
   split at hc
   · split at hc
     · rename_i hc'
       simp only [Mod.extrasChecked, Bool.and_eq_true, List.all_eq_true] at hc'
-      have := hc' src.fn (List.mem_of_find?_eq_some hx)
+      have := hc' f (List.mem_of_find?_eq_some hx)
       exact ⟨this.1, this.2⟩
     · cases hc
   · cases hc
+
+/-- An added function of a program that the driver splits has the facts `ExportCode`: the driver's
+checks `Mod.extrasNamed` and `Mod.extrasChecked` give its body's checks and its name, the added
+functions' coherence gives its calls, and the table lowering adds it (`driverSplit_hoist`). -/
+theorem ExportCode.of_added {o : Compile.Options} {modOf : String → String} {top : String}
+    {extras : FnTable} {p : Program} {srcs : List Mod.Src} {f : FnDef}
+    (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok srcs) (hcoh : extras.Coh)
+    (hx : extras.get? f.name = some f) : ExportCode o modOf top extras p f := by
+  have hnamed := driverSplit_named hsplit
+  simp only [Mod.extrasNamed, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hnamed
+  obtain ⟨⟨⟨⟨-, hne⟩, hent⟩, hhash⟩, hpct⟩ := hnamed.2 f (List.mem_of_find?_eq_some hx)
+  obtain ⟨hwf, hcert⟩ := driverSplit_exportBody hsplit hx
+  exact { memOk := driverSplit_memOk hsplit hx, wf := hwf, certified := hcert, coh := hcoh _ _ hx,
+          nonempty := by simpa using hne, entry := by simpa using hent, hash := by simpa using hhash,
+          pct := by simpa using hpct, hoist := fun hwr l _ => driverSplit_hoist hsplit hcoh hx hwr l }
+
+/-- A function `f` that the driver lowers from the optimised program and that a module of its split
+exports, with the facts about it that the export's compile records (proof-only evidence). -/
+structure LoweredFn (o : Compile.Options) (modOf : String → String) (top : String)
+    (extras : FnTable) (p : Program) (srcs : List Mod.Src) (f : FnDef) : Prop where
+  /-- the driver splits `p` into the modules `srcs` -/
+  split : Mod.driverSplit o modOf top extras p x64Linux = .ok srcs
+  /-- the program calls each function with that function's body -/
+  coh : p.Coh (extras ++ Mod.coreDefs p)
+  /-- no added function has `f`'s name -/
+  none : extras.get? f.name = none
+  /-- `f` is the optimised program's function of its name -/
+  get : (Mod.coreDefs (Mod.optimized o x64Linux p (extras.map (·.name)))).get? f.name = some f
+  /-- a module holds a function of `f`'s name -/
+  mem : ∃ s ∈ srcs, ∃ fn ∈ s.fns, fn.name = f.name
+  /-- the name is not empty -/
+  nonempty : f.name ≠ ""
+  /-- the name is not the entry function's -/
+  entry : f.name ≠ Mod.entrySym
+  /-- the name holds no `#` -/
+  hash : '#' ∉ f.name.toList
+  /-- the name holds no `%` -/
+  pct : '%' ∉ f.name.toList
+
+/-- A function that the driver lowers from the optimised program and a module exports has the
+facts `ExportCode` that an added function has: its body passes the checks that `Compile.checks`
+runs on the optimised program, it calls each added function with that function's body, and the
+table lowering holds its hoisted body as the table function of its name. -/
+def ExportLowered.Statement : Prop :=
+  ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable)
+    (p : Program) (srcs : List Mod.Src) (f : FnDef),
+    LoweredFn o modOf top extras p srcs f → ExportCode o modOf top extras p f
+
+/-- The function that a compiled export runs has the facts `ExportCode`: an added function by
+`ExportCode.of_added`, and a lowered one carries them (`ExportFn.lowered`). -/
+theorem ExportSite.Ok.code {x : ExportSite} {k : Nat} {src : ExportSrc} {entry : RegAlloc.LocMap}
+    (ok : x.Ok k src entry) : ExportCode x.o x.modOf x.top x.extras x.p src.fn := by
+  cases ok.source with
+  | added hx => exact ExportCode.of_added ok.split ok.coh hx
+  | lowered _ _ code _ _ _ _ => exact code
+
+/-- The entry map of a compiled export whose function returns words and has at most six
+parameters pins each of them to its C argument register. The module compile checks every export's
+entry map against its argument words past the fixed ones (`Mod.ModRun.entryPin`), and the export
+takes the fixed words and one word per parameter (`exportWords`). -/
+theorem ExportSite.Ok.entryPin {x : ExportSite} {k : Nat}
+    {src : ExportSrc} {entry : RegAlloc.LocMap}
+    (ok : x.Ok k src entry) (hwr : src.fn.body.wordRet = true) (six : src.fn.params.length ≤ 6) :
+    ∀ p ∈ entry, EntryPin k src.fn.params.length p := by
+  have hw := exportWords ok.split ok.mem ok.run ok.code hwr ok.exp ok.name
+  have h := ok.run.entryPin ok.exp x.part.base (by rw [hw]; omega)
+  rw [hw, Nat.add_sub_cancel_left, ok.entry] at h
+  intro p hp
+  obtain ⟨h1, h2, h3⟩ := h p hp
+  exact ⟨h1, h2, by rw [h3, ← ok.slot]⟩
 
 /-- The guard `OApartWhile` of the open run of a kept state of `V` holds of the open run of its
 renamed state in `Q`. The runs agree state by state up to the renaming (`OpenRenum.run_ren`), which
@@ -408,8 +468,9 @@ theorem OpenRenum.apart {V Q : Lin.Prog} {I J : ImpMap} {renumbering : Nat → N
   rw [← R.impAt_ren (hkept t ht).1]; exact hi
 
 /-- What `exportRun` takes of a module and its export `j` (proof-only evidence): the module comes
-from the driver's split, export `j` is the added function `src.fn` itself, whose parameters are
-words kept in frame slots, and every import is the compiled export of the added function its
+from the driver's split, export `j` is compiled from `src.fn`, which has the facts `ExportCode`
+and calls by reference only names that added functions call so, whose parameters are words kept
+in frame slots, and every import is the compiled export of the added function its
 signature names, which reads its words at its entry map's pins. -/
 structure ExportOpen (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (p : Program) (parts : List Part) (P : Part) (src : ExportSrc) (j : Nat)
@@ -420,8 +481,11 @@ structure ExportOpen (o : Compile.Options) (modOf : String → String) (top : St
   mem : P ∈ parts
   /-- the module's compile ran -/
   compiled : P.Compiled
-  /-- `src.fn` is an added function -/
-  get : extras.get? src.fn.name = some src.fn
+  /-- the driver's facts about `src.fn` -/
+  code : ExportCode o modOf top extras p src.fn
+  /-- every name that the reference calls of `src.fn` call is called by reference in an added
+  function -/
+  refs : ∀ n ∈ src.fn.body.refCallees extras, ∃ g ∈ extras, n ∈ g.body.refCallees extras
   /-- the added functions are coherent -/
   coh : extras.Coh
   /-- the export's parameters are words in frame slots -/
@@ -472,16 +536,16 @@ theorem exportRun {o : Compile.Options} {modOf : String → String} {top : Strin
   -- the program the body runs in, and the driver's check of the module
   obtain ⟨l, hl, hall⟩ := driverSplit_openChecked X.split
   have hck := hall P.s (List.mem_map_of_mem X.mem)
-  have F := openLower_prog X.split X.mem X.compiled.run X.get X.coh X.slot.wordRet hexp hsrc hl X.len
+  have F := openLower_prog X.split X.mem X.compiled.run X.code X.slot.wordRet hexp hsrc hl X.len
   obtain ⟨lfn, E, hret⟩ := F.entry
   obtain ⟨jf, jpc, hJ⟩ := F.selfJump
   -- the callee map of the imports matches `openProg` and fits the body
   have hM := openProg_impsMatch X.split X.mem hl (Imp.ofList (impsBefore P.passes.maps I))
   obtain ⟨hhook, hrefs⟩ := openCallees_fit hck X.compiled X.imps X.read X.pins
   have H := Exp.openHooks_of (k := P.k) X.coh hhook hrefs src.fn.body
-    (X.coh _ _ X.get) (hrefs src.fn (List.mem_of_find?_eq_some X.get))
+    X.code.coh fun n hn => let ⟨g, hg, hn'⟩ := X.refs n hn; hrefs g hg n hn'
   -- the root entry of the body, and its open Flat run
-  have S := ExportBody.static X.slot (driverSplit_exportBody X.split X.get) (driverSplit_memOk X.split X.get)
+  have S := ExportBody.static X.slot ⟨X.code.wf, X.code.certified⟩ X.code.memOk
   have R : Flat.RootEntry (openRun Millipede.X64.costModel oracle
       (openCallees modOf top o extras l P.s (impsBefore P.passes.maps I))) src.fn.body start env G w :=
     { words := S.words, wordRet := S.wordRet, memOk := S.memOk, hookOk := Exp.hookOk_open _ H,

@@ -18,11 +18,14 @@ Theorem map:
 - `FnDef.Refines.name`, `FnDef.Refines.params`, `FnDef.Refines.ret`: the two functions agree on
   their names and types.
 - `ImpSrc.of_refine`: the contract of an import compiled from `g` is one for `f`.
-- `exportRefines` proves `ExportRefines.Statement`: an export's Core function refines the added
-  function of the exporting module that has its name, here because the two are the same function.
+- `refines_of_stackRefines`: a function of the optimised program refines its source definition
+  when the compile's check `Mod.checkExportStack` relates the two, from `optKeepsBodies`.
+- `exportRefines` proves `ExportRefines.Statement`: an export's Core function refines the source
+  definition of its name in the exporting module's program, the same function for an added
+  function and by `refines_of_stackRefines` for a lowered one.
 - `compile_exportRefines`: every export of a successful `compileModular` for x64 Linux has an
   optimised definition that refines its source definition, from `Mod.compile_exportRefinesStack`
-  for the stack and words and from `optKeepsBodies` for the body. `optKeepsBodies` says that the
+  and `refines_of_stackRefines`. `optKeepsBodies` says that the
   Core passes keep the bodies of the functions a coherent program calls (`FnTable.KeepsBodies`),
   from `Mod.optimized_coreDefs_siteLe`; `FnTable.KeepsBodies.resultDef` reads it through
   `Mod.resultDef` and `BodyLaws.of_le` converts the passes' laws. `Exp.wordParam_lt` bounds a word
@@ -118,20 +121,6 @@ theorem ImpSrc.of_refine {k : Nat} {src : ExportSrc} {im : Imp} {f : FnDef} (hI 
     intro oracle ws h w vs env hA hd hs
     exact Nat.le_trans (hI.cost oracle ws h w vs env hA hd (hb.safe _ _ _ hs)) (hb.steps _ _ _ hs)
 
-/-- An export's Core function refines the added function of the exporting module that has its
-name. The link reads the import's function in the importer from this fact, so an export compiled
-from an optimised function stands for the function that the importer was compiled against. -/
-def ExportRefines.Statement : Prop :=
-  ∀ (x : ExportSite) (k : Nat) (src : ExportSrc) (entry : RegAlloc.LocMap) (f : FnDef),
-    x.Ok k src entry → x.extras.get? src.fn.name = some f → f.Refines src.fn
-
-/-- `ExportRefines.Statement` holds because the exporting module compiles the added function
-itself (`ExportSite.Ok.get`), which refines itself. -/
-theorem exportRefines : ExportRefines.Statement := by
-  intro x k src entry f ok hf
-  rw [ok.get] at hf
-  cases hf
-  exact FnDef.Refines.refl _
 
 /-- A parameter that a body keeps in a frame slot is one of its parameters. -/
 theorem _root_.Millipede.Exp.wordParam_lt {ps : List Ty} {t : Ty} {body : Exp [] ps t} {j : Nat}
@@ -190,6 +179,51 @@ theorem optKeepsBodies (o : Compile.Options) {extras : FnTable} {p : Program}
       (by rw [hn]; simp only [FnTable.get?, List.find?_append, hx, Option.none_or]; exact h0)
     exact ⟨fe.body, rfl, BodyLaws.of_le hb⟩
 
+/-- A function `fe` of the optimised program refines the function `f0` of the source program of the
+same name when the compile's check `Mod.checkExportStack` relates them (`Mod.StackRefines`) and both
+tables define the name alike, given that `p` calls each added function and each function it reaches
+with that function's body. The check gives the stack and the words, `optKeepsBodies` the body. -/
+theorem refines_of_stackRefines (o : Compile.Options) {extras : FnTable} {p : Program}
+    (hcoh : p.Coh (extras ++ Mod.coreDefs p)) {n : String} {f0 fe : FnDef}
+    (h0 : Mod.resultDef (extras ++ Mod.coreDefs p) n = some f0)
+    (he : Mod.resultDef (extras ++ Mod.coreDefs (Mod.optimized o x64Linux p (extras.map (·.name)))) n =
+      some fe)
+    (R : Mod.StackRefines x64Linux.frameModel f0 fe)
+    (hkey : ((extras ++ Mod.coreDefs p).get? n).isSome =
+      ((extras ++ Mod.coreDefs (Mod.optimized o x64Linux p (extras.map (·.name)))).get? n).isSome) :
+    f0.Refines fe := by
+  obtain ⟨b', rfl, L⟩ := (optKeepsBodies o hcoh).resultDef hkey h0 he
+  exact ⟨⟨b', rfl, BodyRefines.mk L (fun i hi => R.wordParam i (Exp.wordParam_lt hi) hi) R.wordRet⟩,
+    R.stack⟩
+
+/-- An export's Core function refines the source definition of its name in the exporting module's
+program. The link reads the import's function in the importer from this fact, so an export compiled
+from an optimised function stands for the function that the importer was compiled against. -/
+def ExportRefines.Statement : Prop :=
+  ∀ (x : ExportSite) (k : Nat) (src : ExportSrc) (entry : RegAlloc.LocMap) (f : FnDef),
+    x.Ok k src entry → Mod.resultDef (x.extras ++ Mod.coreDefs x.p) src.fn.name = some f →
+    f.Refines src.fn
+
+/-- `ExportRefines.Statement` holds. An added function is its own source definition, which refines
+itself. A lowered function is related to its source definition by the compile's check
+`Mod.checkExportStack` (`refines_of_stackRefines`). -/
+theorem exportRefines : ExportRefines.Statement := by
+  intro x k src entry f ok hf
+  cases ok.source with
+  | added hx =>
+    rw [resultDef_append_of_get hx] at hf; cases hf; exact FnDef.Refines.refl _
+  | lowered hn hg _ _ hcoh hstack _ =>
+    -- the optimised table reads `src.fn` under its name
+    have he : Mod.resultDef (x.extras ++ Mod.coreDefs
+        (Mod.optimized x.o x64Linux x.p (x.extras.map (·.name)))) src.fn.name = some src.fn := by
+      simp only [Mod.resultDef, FnTable.get?, List.find?_append] at hn hg ⊢
+      rw [hn, Option.none_or, hg]; rfl
+    obtain ⟨f0, fe, h0, he', R⟩ := Mod.checkExportStack_ok hstack _ (List.mem_singleton_self _)
+    rw [hf] at h0; cases h0
+    rw [he] at he'; cases he'
+    exact refines_of_stackRefines x.o hcoh hf he R
+      (Mod.checkExportStack_keys hstack _ (List.mem_singleton_self _))
+
 /-- Every function that a successful `compileModular` for x64 Linux exports from one of its modules
 has a source definition `f0` in program `p` and an optimised definition `fe` that refines it
 (`FnDef.Refines`), when `p` calls each added function and each function it reaches with that
@@ -209,8 +243,6 @@ theorem compile_exportRefines {o : Compile.Options} {modOf : String → String} 
   refine ⟨srcs, hd, fun s hs' f hf => ?_⟩
   -- the check gives the stack and words, the passes' laws the body
   obtain ⟨f0, fe, h0, he, R, hkey⟩ := hs s hs' f hf
-  obtain ⟨b', rfl, L⟩ := (optKeepsBodies o hcoh).resultDef hkey h0 he
-  exact ⟨f0, _, h0, he, ⟨⟨b', rfl,
-    BodyRefines.mk L (fun i hi => R.wordParam i (Exp.wordParam_lt hi) hi) R.wordRet⟩, R.stack⟩⟩
+  exact ⟨f0, fe, h0, he, refines_of_stackRefines o hcoh h0 he R hkey⟩
 
 end Millipede.Comp.X64

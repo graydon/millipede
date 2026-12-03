@@ -14,19 +14,20 @@ a theorem proves it or when it is listed here.
   the proof needs the lowering's hypotheses `MHyp` built at the root block for parameters whose
   referents are outside every live block, as `callRef_calleeHyp` builds them from a caller's.
 - `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone by
-  `Mod.build` link to bytes sound for the root program: `modules_sound_eq` proves it from three open
-  statements below for interface definitions equal to the exporters' functions, and the link
-  theorems need each import's interface definition to be the exporter's function itself, where
-  `LinkSrc` gives only refinement.
+  `Mod.build` link to bytes sound for the root program: `modules_sound_eq` proves it from the open
+  statement `BuildSrcLink.Statement` below for interface definitions equal to the exporters'
+  functions. The link theorems (`ImpLink.Ok`) take an exporter's function that refines the
+  interface definition, as `LinkSrc` gives, but also need the interface definition's frame to be no
+  larger than the exporter's, because an importer's call of an import pushes the interface
+  definition's frame within the export's stack, and `LinkSrc` does not give that bound.
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
   imports meet their interface definitions' contracts: blocked on `Part.Compiled` from a compile
   and on an export contract stated without the exporting module's split.
-- `BuildParts.Statement` — Millipede/Link/ModBuild.lean — that a module `Mod.compile` accepts is a
-  compiled part: the compile does not record the facts `live`, `ar`, `sel` and `cg` of
-  `Part.Compiled`.
-- `BuildLink.Statement` — Millipede/Link/ModBuild.lean — that a link `Mod.linkImage` accepts has
-  the linker's facts `LinkFacts`: the link's checks are not yet read off as those facts.
+- `ExportLowered.Statement` — Millipede/Link/SrcOpenLower.lean — that a function the driver lowers
+  from the optimised program and a module exports has the facts `ExportCode` of an added function,
+  so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
+  program and the table lowering's hoisted bodies are not yet read off for functions it does not add.
 - `BuildSrcLink.Statement` — Millipede/Link/ModBuild.lean — that modules `Mod.build` compiled from
   sources that fit together give `SrcLink`: each import's `ImpLink` must be built from the
   exporter's front, whose unit, export number and signature are not yet related to its source.
@@ -38,8 +39,11 @@ a theorem proves it or when it is listed here.
   their interface definitions' contracts: blocked on the same compiler of one module.
 - `importRefHook.Statement` — Millipede/Link/SrcConvHook.lean — that the hook of an import meeting
   the contract `ImpSrcC` of a function with reference parameters answers for its body at every call
-  site: blocked on the hooked reference call of the lowering (`callRefHook.Statement`), whose proof
-  gives the caller's side of the in-place `&mut` convention.
+  site (`Flat.RefHookSound`): the lowering's hypotheses `MHyp` of a reference callee must be read
+  back into the contract's terms, each parameter slot holding a word or the address of bytes that
+  represent the value (`ArgsDenote`) with the `&mut` places apart, and the contract's `OutsDenote`
+  turned into the tail mode's postcondition `TQ (callTl r args)` over the caller's slot infos; no
+  lemma yet goes from `MHyp` to these facts, as `mhyp_importArgs` does for word parameters.
 - `X64.runNested.Statement` — Millipede/Target/X64/SelectCall.lean — that every Lin state an
   x64-selected program reaches under its machine run's stack oracle has nested blocks: the
   simulation gives it for related states, and a Lin state after the machine halts is not related.

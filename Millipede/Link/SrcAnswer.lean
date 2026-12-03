@@ -67,7 +67,7 @@ theorem ExportOpen.rootData {o : Compile.Options} {modOf : String → String} {t
     (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data = (callFrame src.fn.body).data := by
   obtain ⟨sg, hexp, hsrc⟩ := X.exp
   obtain ⟨l, hl, -⟩ := driverSplit_openChecked X.split
-  have F := openLower_prog X.split X.mem X.compiled.run X.get X.coh X.slot.wordRet hexp hsrc hl X.len
+  have F := openLower_prog X.split X.mem X.compiled.run X.code X.slot.wordRet hexp hsrc hl X.len
   have h := (Part.viewP_data X.compiled X.passes_ne (P.base + j)).trans F.dataPre
   simp only [Sel.calleeFn]
   revert h

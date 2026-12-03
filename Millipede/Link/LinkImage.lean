@@ -26,6 +26,8 @@ Theorem map.
 - `Part.entry_name`: the entry symbol names the entry module's entry function.
 - `LinkRun.stack_eq`: the stack a `LinkRun` reserves is the linked program's stack bound, from
   `Run.fc_eq` and `stackOf_eq`.
+- `LinkFacts.of_linkInOrder`: the linker's facts from the checks of `Mod.linkInOrder`, from all of
+  the above.
 - `link_sound_image`: the corollary of `link_sound_source` for the image `Mod.linkInOrder` returns,
   which is the image `Mod.linkImage` returns for modules in order (`linkImage_inOrder`).
 -/
@@ -345,30 +347,20 @@ theorem opts_of_linkInOrder {parts : List Part} {o : Compile.Options} {img : Ima
   rw [(C P hP).run.opts] at h
   simpa [x64Tgt] using h
 
-/-- The link theorem from source to the image that `Mod.linkInOrder` returns. Let `p` be a safe
-source program, split by `Mod.driverSplit` into the modules `ps` followed by the module `T` that
-holds the entry function, each compiled on its own into the part that `Part.ofCompile` reads off
-its compile, and let `Mod.linkInOrder` link their outputs, in the order given, into the image `img`
-that the ELF writer writes as the bytes `bs`. Then the file has the conclusion of `compile_sound`
-for `p`.
-
-The proof is `link_sound_source` with `linkedProg` as the linked program: each compile gives its
-part's evidence (`Part.compiled_of_compile`), a module function whose symbol the link defines is in
-`linkedProg` by its definition, `LinkRun.entry_defined` gives the entry function, and the link's
-checks give the modules' order (`linkInOrder_run`), the facts on imports and signatures
-(`imports_avail`, `sigsAgree_of_link`) and the modules' options (`opts_of_linkInOrder`). -/
-theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top : String}
-    {extrasOf : Nat → FnTable} {pT : Program} {partsT ps : List Part} {T : Part} {img : Image}
-    {bs : List UInt8}
-    (hsplit : Mod.driverSplit o modOf top (extrasOf ps.length) pT x64Linux = .ok (srcsOf partsT))
-    (hT : T ∈ partsT) (hs : pT.Safe) (hcoh : pT.Coh (extrasOf ps.length))
-    (hc : ∀ P ∈ T :: ps, P.OfCompile) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
-    (hsrc : SrcLink (linkMods (ps ++ [T])) extrasOf)
-    (hli : linkInOrder (x64Tgt o) (outsOf (ps ++ [T])) = .ok img)
+/-- The compiled modules `ps` followed by the module `T` that alone holds the entry function, linked
+in the order given by `Mod.linkInOrder` into the image `img` that the ELF writer writes as `bs`,
+have the linker's facts `LinkFacts` for the program `linkedProg` of the linked objects. Each fact
+comes from a check of the link: the order check and the import check give the imports' exports
+(`imports_avail`) and the signatures' agreement (`sigsAgree_of_link`), the options check gives the
+options (`opts_of_linkInOrder`), and the run of the linker gives the entry function, the stack and
+the objects (`LinkRun`). A module function whose symbol the link defines is in `linkedProg` by its
+definition. -/
+theorem LinkFacts.of_linkInOrder {o : Compile.Options} {ps : List Part} {T : Part} {img : Image}
+    {bs : List UInt8} (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none)
+    (htop : T.s.top.isSome = true) (hli : linkInOrder (x64Tgt o) (outsOf (ps ++ [T])) = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs) :
-    SoundFor x64Linux pT bs := by
-  -- each module's compile gives its evidence, and the link's order check its order
-  have C : ∀ P ∈ T :: ps, P.Compiled := fun P hP => (hc P hP).compiled
+    ∃ objs sz, LinkFacts ps T o (linkedProg (ps ++ [T]) objs) objs entrySym sz img bs := by
+  -- the link's order check gives the modules' order
   have hord := (linkInOrder_run hli).2.2.2.1
   -- the link's options check gives every module's options
   have ho : ∀ P ∈ T :: ps, P.o = o := fun P hP =>
@@ -396,8 +388,8 @@ theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top 
   have hst : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.frameModel ≤ sz := by
     rw [hrun.stack_eq R (fun m hm => (hcl m hm).2) hnd (s := T.s) (by simp [srcsOf]) htop]
     rw [Part.frameModel, ho T (by simp)]; exact Nat.le_refl _
-  refine linkModules o modOf top extrasOf pT partsT ps T (linkedProg (ps ++ [T]) objs) objs entrySym
-    sz img bs hsplit hT hs hcoh C ht htop hsrc
+  refine ⟨objs, sz, ?_⟩
+  refine
     { options := ho, resolves := hres, topResolves := htres,
       sigsAgree := hag, exportsNodup := hnd', funs := ?_, data := ?_, entryName := hen,
       entryFn := hrun.entry_defined (C T (by simp)) htop hen, stack := hst,
@@ -427,5 +419,31 @@ theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top 
       exact List.mem_flatMap.2 ⟨P, by simp [hP], he ▸ hd⟩
     · simp only [List.mem_singleton] at h; subst h
       exact List.mem_flatMap.2 ⟨T, by simp, by simpa [topModule, entryModule] using hd⟩
+
+
+/-- The link theorem from source to the image that `Mod.linkInOrder` returns. Let `p` be a safe
+source program, split by `Mod.driverSplit` into the modules `ps` followed by the module `T` that
+holds the entry function, each compiled on its own into the part that `Part.ofCompile` reads off
+its compile, and let `Mod.linkInOrder` link their outputs, in the order given, into the image `img`
+that the ELF writer writes as the bytes `bs`. Then the file has the conclusion of `compile_sound`
+for `p`.
+
+The proof is `linkModules` with `linkedProg` as the linked program: each compile gives its part's
+evidence (`Part.OfCompile.compiled`), and the link's checks give the linker's facts
+(`LinkFacts.of_linkInOrder`). -/
+theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top : String}
+    {extrasOf : Nat → FnTable} {pT : Program} {partsT ps : List Part} {T : Part} {img : Image}
+    {bs : List UInt8}
+    (hsplit : Mod.driverSplit o modOf top (extrasOf ps.length) pT x64Linux = .ok (srcsOf partsT))
+    (hT : T ∈ partsT) (hs : pT.Safe) (hcoh : pT.Coh (extrasOf ps.length))
+    (hc : ∀ P ∈ T :: ps, P.OfCompile) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
+    (hsrc : SrcLink (linkMods (ps ++ [T])) extrasOf)
+    (hli : linkInOrder (x64Tgt o) (outsOf (ps ++ [T])) = .ok img)
+    (hw : x64Linux.fmt.write img = .ok bs) :
+    SoundFor x64Linux pT bs := by
+  have C : ∀ P ∈ T :: ps, P.Compiled := fun P hP => (hc P hP).compiled
+  obtain ⟨objs, sz, L⟩ := LinkFacts.of_linkInOrder C ht htop hli hw
+  exact linkModules o modOf top extrasOf pT partsT ps T _ objs entrySym sz img bs hsplit hT hs hcoh C
+    ht htop hsrc L
 
 end Millipede.Comp.X64

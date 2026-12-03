@@ -423,8 +423,9 @@ theorem calleeOf_frame_le (frameModel : FrameModel) {ps : List Ty} {r : Ty} (nam
   simp only [Flat.calleeOf, hwr, ↓reduceIte]
   simpa [Flat.slotsIn_paramLocs] using this
 
-/-- The open bound, before the passes, of a compiled export of a module of the driver's split that
-is an added function `src.fn` returning words is within the stack that a Core call of `src.fn`
+/-- The open bound, before the passes, of a compiled export of a module of the driver's split
+compiled from a function `src.fn` with the facts `ExportCode` that returns words, and that calls by
+reference only names that added functions call so, is within the stack that a Core call of `src.fn`
 charges, block included, when each of the module's imports `I` declares a stack within its Core
 function's charge (`ImpsStack`).
 
@@ -438,8 +439,10 @@ theorem viewPre_needsOpen_le {o : Compile.Options} {modOf : String → String} {
     {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {src : ExportSrc} {j : Nat}
     {sg : Mod.Sig} {I : List Imp}
     (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (parts.map (·.s))) (hP : P ∈ parts)
-    (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hx : extras.get? src.fn.name = some src.fn)
-    (hcoh : extras.Coh) (hwr : src.fn.body.wordRet = true)
+    (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (code : ExportCode o modOf top extras p src.fn)
+    (hcoh : extras.Coh)
+    (hrefs : ∀ n ∈ src.fn.body.refCallees extras, ∃ g ∈ extras, n ∈ g.body.refCallees extras)
+    (hwr : src.fn.body.wordRet = true)
     (hexp : P.out.exports[j]? = some sg) (hsrc : sg.name = src.fn.name) (hlen : I.length = P.base)
     (hS : ImpsStack extras P.out.imports I) :
     (needsOpen x64Linux.frameModel (impsBefore P.passes.maps I) P.viewPre).getD (P.base + j) 0 ≤
@@ -447,7 +450,7 @@ theorem viewPre_needsOpen_le {o : Compile.Options} {modOf : String → String} {
   -- the driver's check of the module, and the export's function in `openProg`
   obtain ⟨l, hl, hall⟩ := driverSplit_openChecked hsplit
   have hck := hall P.s (List.mem_map_of_mem hP)
-  have F := openLower_prog hsplit hP run hx hcoh hwr hexp hsrc hl hlen
+  have F := openLower_prog hsplit hP run code hwr hexp hsrc hl hlen
   have hJ : ImpsNamed (openProg extras l).funs (openImps (openRenOf modOf top o extras l P.s)
       P.s.imports.length (Imp.ofList (impsBefore P.passes.maps I))) := Mod.openCheck_named hck.check _
   obtain ⟨lfn, fs, hq, hA, hfr, hcode⟩ := F.whole
@@ -501,8 +504,8 @@ theorem viewPre_needsOpen_le {o : Compile.Options} {modOf : String → String} {
       unfold openRenOf at hfn; change (openFuns extras l)[_]? = some fn at hfn
       rw [hfn] at hfn'; cases hfn'
       exact hnr (by rw [hname]; exact List.mem_flatMap.2 ⟨f, hf, hn⟩)
-  have hhook := Exp.stackHooks_of hcoh hooked refs src.fn.body (hcoh _ _ hx)
-    (refs src.fn (List.mem_of_find?_eq_some hx))
+  have hhook := Exp.stackHooks_of hcoh hooked refs src.fn.body code.coh
+    fun n hn => let ⟨g, hg, hn'⟩ := hrefs n hn; refs g hg n hn'
   -- the frame, the block and the body's measure are each within Core's charge
   have hfm := calleeOf_frame_le x64Linux.frameModel src.fn.name src.fn.body hwr
   have hdl := Flat.callFrame_data_le src.fn.body
@@ -748,8 +751,8 @@ theorem exportStack : ExportStack.Statement := by
     (by rw [hI]; exact Nat.le_add_right _ _) hfv
   -- after the passes within before them, which is within the Core charge
   have h1 := viewP_needsOpen_le hx.run hI hfn
-  have h2 := viewPre_needsOpen_le (I := imps.map (Export.imp x.part.k)) hx.split hx.mem hx.run hx.get
-    hx.coh hslot.wordRet hx.exp hx.name hI hS
+  have h2 := viewPre_needsOpen_le (I := imps.map (Export.imp x.part.k)) hx.split hx.mem hx.run hx.code
+    hx.coh hx.source.refs hslot.wordRet hx.exp hx.name hI hS
   rw [needsOpen_impsBefore] at h2
   have hw' : (needsOpen x.part.frameModel (imps.map (Export.imp x.part.k))
       (viewP x.part.out x.part.passes)).getD (x.part.base + x.j) 0 = 8 * (w + 1) := hw

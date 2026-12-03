@@ -51,6 +51,7 @@ public import Millipede.Link.SrcLock
 public import Millipede.Link.PassBoundary
 public import Millipede.Link.SrcImps
 public import Millipede.Link.SrcDom
+public import Millipede.Link.ExportCode
 public import Millipede.Link.SrcOpenProg
 public import Millipede.Link.SrcOpenLower
 public import Millipede.Link.SrcAnswer

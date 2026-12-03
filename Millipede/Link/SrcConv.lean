@@ -19,7 +19,9 @@ for it (`RetWay`).
 The contract of a call (`CoreAnswersC`) has four parts. The outcome's world is the Core world. In a
 running world the declared result is in the returned words, or the returned word is the result
 address and the bytes there represent the result. Each `&mut` range then holds its parameter's final
-value, and every byte outside the writable lent ranges keeps its value. The bytes represent a value
+value, and every byte outside the writable lent ranges keeps its value. The precondition asks that no
+lent range wraps past the top of the address space, because the compiled code reaches a referent
+only through a block of memory, and a block does not wrap. The bytes represent a value
 by `Data.reprBytes`, which leaves the padding of a type unconstrained, so a result with padding
 returned through memory meets the contract whatever its padding bytes hold. The callee's stack lies
 below the caller's stack pointer and is not among the bytes an outcome reports.
@@ -163,13 +165,16 @@ structure SrcPreC (x : ExportConv) (vs : List UInt64) (rp : UInt64) (h : Heap) :
     x.src.requires env
   /-- the writable lent ranges are apart from each other and from every other lent range -/
   disjoint : MutDisjoint (x.lent (vs.take x.src.words) rp)
+  /-- no lent range runs past the top of the address space -/
+  noWrap : ∀ b n m, (b, n, m) ∈ x.lent (vs.take x.src.words) rp → b + n ≤ 2 ^ 64
   /-- a result in memory has an address aligned for its type -/
   resAligned : x.way = .ptr → Aligned x.res rp.toNat
 
 /-- The safety precondition of an export with convention `x`: the arguments denote an environment
-from which the body is safe, the writable lent ranges are apart, and a result address is aligned.
-A Core call promises its callee the first, its borrow rules the second, and the importer's own frame
-the third. This is proof-only evidence. -/
+from which the body is safe, the writable lent ranges are apart, no lent range wraps past the top of
+the address space, and a result address is aligned. A Core call promises its callee the first, its
+borrow rules the second, the blocks that hold its places the third, and the importer's own frame
+the fourth. This is proof-only evidence. -/
 structure SafePreC (x : ExportConv) (oracle : Oracle) (vs : List UInt64) (rp : UInt64) (h : Heap)
     (w : World) : Prop where
   /-- the arguments denote an environment from which the body is safe -/
@@ -177,6 +182,8 @@ structure SafePreC (x : ExportConv) (oracle : Oracle) (vs : List UInt64) (rp : U
     x.src.fn.body.safe oracle .nil env w
   /-- the writable lent ranges are apart from each other and from every other lent range -/
   disjoint : MutDisjoint (x.lent (vs.take x.src.words) rp)
+  /-- no lent range runs past the top of the address space -/
+  noWrap : ∀ b n m, (b, n, m) ∈ x.lent (vs.take x.src.words) rp → b + n ≤ 2 ^ 64
   /-- a result in memory has an address aligned for its type -/
   resAligned : x.way = .ptr → Aligned x.res rp.toNat
 
@@ -186,11 +193,11 @@ theorem SrcPreC.safePre {x : ExportConv} {vs : List UInt64} {rp : UInt64} {h : H
     (hreq : x.src.ReqSafe) (pre : SrcPreC x vs rp h) (oracle : Oracle) (w : World) :
     SafePreC x oracle vs rp h w :=
   let ⟨env, hd⟩ := pre.denotes
-  ⟨⟨env, hd, hreq oracle env w (pre.requires env hd)⟩, pre.disjoint, pre.resAligned⟩
+  ⟨⟨env, hd, hreq oracle env w (pre.requires env hd)⟩, pre.disjoint, pre.noWrap, pre.resAligned⟩
 
 /-- The entries from which an import's contract speaks: the C argument words are in the argument
-registers of frame `vs`, the parameter words denote `env`, the writable lent ranges are apart, a
-result address is aligned, and the body is safe. This is proof-only evidence. -/
+registers of frame `vs`, the parameter words denote `env`, the writable lent ranges are apart, no
+lent range wraps, a result address is aligned, and the body is safe. This is proof-only evidence. -/
 structure ConvEntry (k : Nat) (x : ExportConv) (oracle : Oracle) (ws : List UInt64) (rp : UInt64)
     (h : Heap) (w : World) (vs : List UInt64) (env : Env x.src.fn.params) : Prop where
   /-- the frame holds the C argument words in the argument registers -/
@@ -199,6 +206,8 @@ structure ConvEntry (k : Nat) (x : ExportConv) (oracle : Oracle) (ws : List UInt
   denotes : ArgsDenote h env x.src.kinds (ws.take x.src.words)
   /-- the writable lent ranges are apart -/
   disjoint : MutDisjoint (x.lent (ws.take x.src.words) rp)
+  /-- no lent range runs past the top of the address space -/
+  noWrap : ∀ b n m, (b, n, m) ∈ x.lent (ws.take x.src.words) rp → b + n ≤ 2 ^ 64
   /-- a result in memory has an aligned address -/
   resAligned : x.way = .ptr → Aligned x.res rp.toNat
   /-- the body is safe from the environment -/

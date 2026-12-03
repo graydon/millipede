@@ -5,6 +5,7 @@ public import Millipede.Link.OpenRenum
 public import Millipede.Link.SrcPass
 public import Millipede.Link.SrcImps
 public import Millipede.Link.SrcHoist
+public import Millipede.Link.ExportCode
 
 @[expose] public section
 
@@ -31,12 +32,14 @@ Theorem map:
   It, `driverSplit_named` and `driverSplit_keepsTab` read the driver's checks through `unless4_ok`.
 - `Part.exportFn`: an export is its module's table function, from `expsOf_name`; `nameFns_index`
   finds a table function by a name without `#`, from `nameCounts_getD` and `two_le_countP`.
-- `openLower_prog`: an export that is an added function is compiled in `openProg` at the new number
-  of its module function, which the view renumbers into, and `openProg` holds a self-jump, from
-  `extrasHoist`, `Part.exportFn` and `nameFns_index`.
-- `exportWords`: an export that is an added function returning words takes the fixed words and one
-  word per parameter, from `Part.exportFn`, `split_fns`, `privatize_fns`, `nameFns_words` and
-  `extrasHoist`, with `driverSplit_split` reading the driver.
+- `driverSplit_hoist`: the table lowering holds the hoisted body of an added function, from
+  `extrasHoist`; `ExportCode.of_added` reads it as a fact of `ExportCode`.
+- `openLower_prog`: an export whose function has the facts `ExportCode` is compiled in `openProg` at
+  the new number of its module function, which the view renumbers into, and `openProg` holds a
+  self-jump, from `Part.exportFn` and `nameFns_index`.
+- `exportWords`: such an export returning words takes the fixed words and one word per parameter,
+  from `Part.exportFn`, `split_fns`, `privatize_fns` and `nameFns_words`, with `driverSplit_split`
+  reading the driver.
 - `openProg_impsMatch`: the name-keyed callee map of `openProg`'s imports matches its calls of
   imports, from `Mod.openCheck_named` and `impsMatch_named`.
 -/
@@ -594,39 +597,33 @@ theorem driverSplit_split {o : Compile.Options} {modOf : String → String} {top
     {extras : FnTable} {p : Program} {t : Target} {srcs : List Mod.Src}
     (h : Mod.driverSplit o modOf top extras p t = .ok srcs) :
     ∃ (l : Compile.Lowered) (mo : String → String) (info : Mod.Info) (T : FnTable),
-      Mod.split mo top "program" info
+      Compile.lowerAt (Mod.optimized o t p (extras.map (·.name))) = .ok l ∧ Mod.split mo top "program" info
         (Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)).lowered T = .ok srcs := by
   unfold Mod.driverSplit at h
-  obtain ⟨l, -, h⟩ := Link.bind_ok h
+  obtain ⟨l, hl, h⟩ := Link.bind_ok h
   obtain ⟨u, -, h⟩ := Link.bind_ok h
   obtain ⟨srcs', hs, h⟩ := Link.bind_ok h
   obtain ⟨-, -, -, -, rfl⟩ := unless4_ok h
-  exact ⟨l, _, _, _, hs⟩
+  exact ⟨l, _, _, _, hl, hs⟩
 
-/-- A module of the driver records for an export that is an added function `src.fn` returning words
-the words of a call of that function, the fixed words `FR` and one per parameter. The export is the
-module's function `j` (`Part.exportFn`), the split and the private copies keep its name and words
-(`split_fns`, `privatize_fns`), and the named table's only function of that name is the one the
-table lowering adds for the added function (`nameFns_words`, `extrasHoist`), because
-`Mod.extrasNamed` holds. -/
+/-- A module of the driver records for an export of a function `src.fn` with the facts `ExportCode`
+that returns words the words of a call of that function, the fixed words `FR` and one per
+parameter. The export is the module's function `j` (`Part.exportFn`), the split and the private
+copies keep its name and words (`split_fns`, `privatize_fns`), and the named table's only function
+of that name is the one that holds the function's hoisted body (`nameFns_words`,
+`ExportCode.hoist`), because the name holds no `#`. -/
 theorem exportWords {o : Compile.Options} {modOf : String → String} {top : String} {extras : FnTable}
     {p : Program} {parts : List Part} {P : Part} {src : ExportSrc} {j : Nat} {sg : Mod.Sig}
     (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (parts.map (·.s))) (hP : P ∈ parts)
     (run : Mod.ModRun (Mod.x64Tgt P.o) P.o P.s P.out P.passes)
-    (hx : extras.get? src.fn.name = some src.fn) (hcoh : extras.Coh)
-    (hwr : src.fn.body.wordRet = true)
+    (C : ExportCode o modOf top extras p src.fn) (hwr : src.fn.body.wordRet = true)
     (hexp : P.out.exports[j]? = some sg) (hsrc : sg.name = src.fn.name) :
     Mod.argWordsAt P.s.words P.base (P.base + j) = FR + src.fn.params.length := by
-  have hnamed := driverSplit_named hsplit
-  obtain ⟨l, mo, info, T, hspl⟩ := driverSplit_split hsplit
-  simp only [Mod.extrasNamed, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hnamed
-  obtain ⟨hnodup, hall⟩ := hnamed
-  have hf : src.fn ∈ extras := List.mem_of_find?_eq_some hx
-  obtain ⟨⟨⟨⟨hmem, hne⟩, hent⟩, hhash⟩, hpct⟩ := hall src.fn hf
-  have hhash' : '#' ∉ src.fn.name.toList := by simpa using hhash
-  have hpct' : '%' ∉ src.fn.name.toList := by simpa using hpct
+  obtain ⟨l, mo, info, T, hl, hspl⟩ := driverSplit_split hsplit
+  have hhash' : '#' ∉ src.fn.name.toList := C.hash
+  have hpct' : '%' ∉ src.fn.name.toList := C.pct
   -- export `j` is the module's function `j`, which has the export's name
-  obtain ⟨hj, hfname, -⟩ := Part.exportFn run hexp hsrc (by simpa using hent)
+  obtain ⟨hj, hfname, -⟩ := Part.exportFn run hexp hsrc C.entry
   have hw : Mod.argWordsAt P.s.words P.base (P.base + j) = P.s.fns[j].words := by
     simp only [Mod.argWordsAt, show ¬ P.base + j < P.base by omega, ↓reduceIte]
     simp [Mod.Src.words, hj]
@@ -636,17 +633,12 @@ theorem exportWords {o : Compile.Options} {modOf : String → String} {top : Str
     (List.getElem_mem hj)
   rcases hfn0 with hfn0 | rfl
   · obtain ⟨fn1, hfn1, hn1, hw1⟩ := privatize_fns hfn0 (by rw [← hn0, hfname]; exact hpct')
-    have hxall : ∀ f' ∈ extras, FnTable.get? ([] ++ extras) f'.name = some f' := fun f' hf' => by
-      simpa using FnTable.get?_of_mem extras (List.pairwise_map.mp hnodup) f' hf'
-    obtain ⟨g, fn, fs, hfs, hg, -, -, hfnname, -, hfnw, -⟩ :=
-      extrasHoist [] extras l src.fn (by simpa using hcoh) hxall hf hmem hwr
+    obtain ⟨g, fn, fs, hfs, hg, -, -, hfnname, -, hfnw, -⟩ := C.hoist hwr l hl
     rw [← hfs] at hfn1
     rw [hw0, hw1, nameFns_words hg (by rw [hfnname]; exact hhash') hfn1
       (by rw [← hn1, ← hn0, hfname, hfnname]), hfnw, callOpsB_length]
     simp
-  · exfalso
-    rw [← hfname, hn0] at hne
-    exact absurd hne (by decide)
+  · exact absurd (by rw [← hfname, hn0]; rfl) C.nonempty
 
 /-- The facts about `openProg` that an export's open lowering needs: the view renumbers into it,
 the export's function is kept, `openProg` holds the export's body compiled at the function's new
@@ -682,10 +674,10 @@ theorem OpenProgFacts.dataPre {V Q : Lin.Prog} {I J : ImpMap} {renumbering : Nat
   rw [hq] at hl; cases hl
   simpa [hfn, Lin.Fn.renN] using hd
 
-/-- For an export of a compiled module of the driver that is an added function, the module's view
-before the passes renumbers into `openProg`, which holds the export's body compiled at the new
-number of the export's function and a self-jump. The table lowering adds the export's hoisted body
-as table function `g` (`extrasHoist`); the module's function of the export is a table function of
+/-- For an export of a compiled module of the driver whose function has the facts `ExportCode`, the
+module's view before the passes renumbers into `openProg`, which holds the export's body compiled
+at the new number of the export's function and a self-jump. The table lowering holds the export's
+hoisted body as table function `g` (`ExportCode.hoist`); the module's function of the export is a table function of
 the same name (`Part.exportFn`), and the driver's check finds a table function of that name at its
 new number, which is `g` because the naming gives no other function that name (`nameFns_index`).
 The entry function of `openProg` ends in a jump to itself. -/
@@ -693,8 +685,8 @@ theorem openLower_prog {o : Compile.Options} {modOf : String → String} {top : 
     {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {src : ExportSrc} {j : Nat}
     {sg : Mod.Sig} {l : Compile.Lowered} {I : List Imp}
     (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (parts.map (·.s))) (hP : P ∈ parts)
-    (run : Mod.ModRun (Mod.x64Tgt P.o) P.o P.s P.out P.passes) (hx : extras.get? src.fn.name = some src.fn)
-    (hcoh : extras.Coh) (hwr : src.fn.body.wordRet = true)
+    (run : Mod.ModRun (Mod.x64Tgt P.o) P.o P.s P.out P.passes)
+    (code : ExportCode o modOf top extras p src.fn) (hwr : src.fn.body.wordRet = true)
     (hexp : P.out.exports[j]? = some sg) (hsrc : sg.name = src.fn.name)
     (hl : Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l) (hlen : I.length = P.base) :
     OpenProgFacts P.viewPre (openProg extras l) (Imp.ofList (impsBefore P.passes.maps I))
@@ -708,25 +700,17 @@ theorem openLower_prog {o : Compile.Options} {modOf : String → String} {top : 
   rw [hl] at hl'; cases hl'
   have C := hall P.s (List.mem_map_of_mem hP)
   have hbase : P.base = P.s.imports.length := run.base
-  -- the added function's facts
-  have hnamed := driverSplit_named hsplit
-  simp only [Mod.extrasNamed, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hnamed
-  obtain ⟨hnodup, hallx⟩ := hnamed
-  have hf : src.fn ∈ extras := List.mem_of_find?_eq_some hx
-  obtain ⟨⟨⟨⟨hmem, -⟩, hent⟩, hhash⟩, hpct⟩ := hallx src.fn hf
-  have hxall : ∀ f' ∈ extras, FnTable.get? ([] ++ extras) f'.name = some f' := fun f' hf' => by
-    simpa using FnTable.get?_of_mem extras (List.pairwise_map.mp hnodup) f' hf'
-  obtain ⟨g, fn, fs, hfs, hg, hfix, hbody, hfnname, hret, -, hfr, hdat⟩ :=
-    extrasHoist [] extras l src.fn (by simpa using hcoh) hxall hf hmem hwr
+  -- the export's function in the table lowering
+  obtain ⟨g, fn, fs, hfs, hg, hfix, hbody, hfnname, hret, -, hfr, hdat⟩ := code.hoist hwr l hl
   have hE : exportBody src.fn = (calleeOf src.fn.name src.fn.body).body := rfl
   rw [← hE] at hfix hbody
   -- the table's functions agree with `openProg`
   have hA : Lin.Agrees fs (openProg extras l) := openProg_agrees hfs
   -- the export's module function, kept, is at table function `g`
-  obtain ⟨hj, hfname, hlin⟩ := Part.exportFn run hexp hsrc (by simpa using hent)
+  obtain ⟨hj, hfname, hlin⟩ := Part.exportFn run hexp hsrc code.entry
   have hkeep : Mod.openKeep P.s.imports.length P.s.lin (P.s.imports.length + j) = true := by
     simp only [Mod.openKeep, Nat.add_sub_cancel_left, hlin]
-    simpa [Lin.linFn, hfname] using hent
+    simpa [Lin.linFn, hfname] using code.entry
   have F := Mod.openCheck_fn C.check hlin hkeep
   obtain ⟨fn', hq, hname', -⟩ := F.fnAt
   have hrg : openRenOf modOf top o extras l P.s (P.base + j) = g := by
@@ -744,10 +728,9 @@ theorem openLower_prog {o : Compile.Options} {modOf : String → String} {top : 
     | none => rw [hn] at hq; cases hq
     | some e =>
       rw [hn] at hq; cases hq
-      refine nameFns_index hg (by rw [hfnname]; simpa using hhash) hn ?_
+      refine nameFns_index hg (by rw [hfnname]; exact code.hash) hn ?_
       rw [hfnname]
-      have hpct' : '%' ∉ src.fn.name.toList := by simpa using hpct
-      simpa [Lin.linFn, Mod.origName, hfname, hpct'] using hname'
+      simpa [Lin.linFn, Mod.origName, hfname, code.pct] using hname'
   refine ⟨?_, by rw [hbase]; exact hkeep, ?_, ⟨_, _, Lin.jmpSelf_linearizeTab _ _⟩, ?_, ?_⟩
   · -- the renumbering, from the check
     have hv : P.viewPre = Mod.view P.s.imports.length
