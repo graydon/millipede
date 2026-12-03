@@ -114,6 +114,19 @@ def ownEntry (t : MState A.isa.Regs) : Bool :=
     | none => false
 
 variable {P AP symTab} in
+/-- An address within the code of own function `fi`, loaded at `a`, is a call site of the
+program. -/
+theorem ownSite_of_code {fi off : Nat} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
+    (hfn : P.funs[fi]? = some fn) (hf : AP.funs[fi]? = some f) (ha : symTab f.name = some a)
+    (hoff : off < Asm.seqSize A f.code) : ownSite P AP symTab (a + UInt64.ofNat off) = true := by
+  have hfi : fi < P.funs.length := (List.getElem?_eq_some_iff.1 hfn).1
+  simp only [ownSite, List.any_eq_true]
+  refine ⟨f, List.mem_iff_getElem?.2 ⟨fi, by rw [List.getElem?_take, ite_eq_left hfi]; exact hf⟩, ?_⟩
+  rw [ha, Option.any_some, decide_eq_true_eq, show a + UInt64.ofNat off - a = UInt64.ofNat off by grind,
+    UInt64.toNat_ofNat']
+  have := Nat.mod_le off (2 ^ 64); omega
+
+variable {P AP symTab} in
 /-- An address within block `l` of own function `fi`, loaded at `a`, is a call site of the
 program. Its distance from `a` is below the block's end, which is at most the function's size. -/
 theorem ownSite_of_block {fi l off : Nat} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
@@ -124,13 +137,8 @@ theorem ownSite_of_block {fi l off : Nat} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt
   have hend : f.labelOff l + Asm.seqSize A b ≤ Asm.seqSize A f.code := by
     rw [← labelOff_succ f hb, Asm.Fn.labelOff, Asm.Fn.code, Asm.seqSize_append]
     have := Asm.blocksOff_le f.blocks (l + 1); omega
-  have hfi : fi < P.funs.length := (List.getElem?_eq_some_iff.1 hfn).1
-  simp only [ownSite, List.any_eq_true]
-  refine ⟨f, List.mem_iff_getElem?.2 ⟨fi, by rw [List.getElem?_take, ite_eq_left hfi]; exact hf⟩, ?_⟩
-  rw [ha, Option.any_some, decide_eq_true_eq,
-    show a + UInt64.ofNat (f.labelOff l) + UInt64.ofNat off - a =
-      UInt64.ofNat (f.labelOff l + off) by rw [UInt64.ofNat_add]; grind, UInt64.toNat_ofNat']
-  have := Nat.mod_le (f.labelOff l + off) (2 ^ 64); omega
+  rw [UInt64.add_assoc, ← UInt64.ofNat_add]
+  exact ownSite_of_code hfn hf ha (by omega)
 
 variable {P AP symTab} in
 /-- A state that is halted or not at a direct call is not a counted entry. -/
@@ -149,17 +157,57 @@ theorem ownEntry_of_target {t : MState A.isa.Regs} {x : UInt64} (hcall : A.isa.c
   simp only [ownEntry, hcall, Bool.and_eq_false_iff, List.any_eq_false, beq_iff_eq]
   exact .inr hx
 
+/-- The fact `X`, together with `Y` when `own` is set. A case of a Lin step states that its leg runs
+own code as such a `Y`, so a selector whose cases do not prove it sets `own` to `false`. -/
+def AndOwn (own : Bool) (X Y : Prop) : Prop :=
+  match own with
+  | false => X
+  | true => X ∧ Y
+
+theorem AndOwn.left {own : Bool} {X Y : Prop} (h : AndOwn own X Y) : X := by
+  cases own
+  · exact h
+  · exact h.1
+
+theorem AndOwn.right {own : Bool} {X Y : Prop} (h : AndOwn own X Y) (ho : own = true) : Y := by
+  subst ho; exact h.2
+
+theorem AndOwn.mk {own : Bool} {X Y : Prop} (hx : X) (hy : own = true → Y) : AndOwn own X Y := by
+  cases own
+  · exact hx
+  · exact ⟨hx, hy rfl⟩
+
+theorem AndOwn.map {own : Bool} {X Y X' Y' : Prop} (f : X → X') (g : Y → Y') (h : AndOwn own X Y) :
+    AndOwn own X' Y' :=
+  .mk (f h.left) fun ho => g (h.right ho)
+
 /-- The leg of a step that runs `n` machine steps from `(m, c)` passes no counted entry before its
 end. This is proof-only evidence. -/
 abbrev Quiet (oracle : Oracle) (m : MState A.isa.Regs) (c n : Nat) : Prop :=
   RunBefore abi oracle (fun x => ownEntry P AP symTab x = false) (m, c) n
 
+/-- Every state of the leg that runs `n` machine steps from `(m, c)`, before its end, is at a call
+site of the program, so the leg runs the program's own code until it reaches its end. This is
+proof-only evidence. -/
+abbrev OwnBefore (oracle : Oracle) (m : MState A.isa.Regs) (c n : Nat) : Prop :=
+  RunBefore abi oracle (fun x => ownSite P AP symTab (A.isa.pc x.regs) = true) (m, c) n
+
+variable {abi C P AP symTab lo N} in
+/-- A leg from a related state whose states before its end lie in the code of the running block
+runs own code until its end. -/
+theorem ownBefore_of_block {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
+    {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j) {b : List A.SInstr}
+    (hb : f.blocks[s.pc]? = some b) {oracle : Oracle} {c n : Nat}
+    (h : RunBefore abi oracle (PcIn (a + UInt64.ofNat (f.labelOff s.pc)) (Asm.seqSize A b)) (m, c) n) :
+    OwnBefore abi P AP symTab oracle m c n :=
+  h.mono fun _ ⟨_, hoff, he⟩ => he ▸ ownSite_of_block hM.hfn hM.hf hM.addr hb hoff
+
 /-- One Lin step of an instruction satisfying `pred`, under an oracle of `C.oracleOk`, from
 related states, takes exactly
 `cnt fn ins` machine steps to related states or to two halted states. It takes none only when
 the silent instructions ahead decrease, and the stack pointer stays within the bound
-throughout. -/
-def StepOk (pred : Lin.Instr → Prop) : Prop :=
+throughout. When `own` is set, every state of the run before its end is at an own call site. -/
+def StepOk (pred : Lin.Instr → Prop) (own : Bool := false) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), C.oracleOk oracle →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
@@ -168,38 +216,43 @@ def StepOk (pred : Lin.Instr → Prop) : Prop :=
       ((∃ fn f a j, MatchAt C P AP symTab lo N s' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
       (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi oracle (SpBound C P lo N) (m, c) n ∧
-      n = cnt fn ins ∧ Quiet abi P AP symTab oracle m c n
+      n = cnt fn ins ∧ AndOwn own (Quiet abi P AP symTab oracle m c n) (OwnBefore abi P AP symTab oracle m c n)
 
 /-- A step in the running activation takes `cnt fn ins` machine steps, at least one, that keep
-the stack pointer, to a state related to the next Lin state with the same frame word. -/
-def LocalOk (pred : Lin.Instr → Prop) : Prop :=
+the stack pointer, to a state related to the next Lin state with the same frame word. When `own`
+is set, every state of the run before its end is at an own call site. -/
+def LocalOk (pred : Lin.Instr → Prop) (own : Bool := false) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     ins.memOk s.blocks s.frame = true →
     0 < cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
       MatchAt C P AP symTab lo N ((Lin.exec costModel oracle P fn ins s).getD s) m' fn f a j ∧
-      RunAll abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) (cnt fn ins)
+      AndOwn own (RunAll abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) (cnt fn ins))
+        (OwnBefore abi P AP symTab oracle m c (cnt fn ins))
 
 /-- A halting step, under an oracle that satisfies `Q`, takes `cnt fn ins` machine steps, at
 least one, to a halted state with the next Lin state's world, which has halted too. Every state
 of the run has its stack pointer at most `w` bytes below the related state's, which is at least
-`w` bytes above the bottom of the stack region. -/
-def HaltOk (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fun _ => True) : Prop :=
+`w` bytes above the bottom of the stack region. When `own` is set, every state of the run before its
+end is at an own call site. -/
+def HaltOk (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fun _ => True)
+    (own : Bool := false) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q oracle → w ≤ 8 * j →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     0 < cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
       ((Lin.exec costModel oracle P fn ins s).getD s).world.halted = true ∧
       m'.world = ((Lin.exec costModel oracle P fn ins s).getD s).world ∧
-      RunAll abi oracle (SpWin w m) (m, c) (cnt fn ins) ∧ Quiet abi P AP symTab oracle m c (cnt fn ins)
+      RunAll abi oracle (SpWin w m) (m, c) (cnt fn ins) ∧
+      AndOwn own (Quiet abi P AP symTab oracle m c (cnt fn ins)) (OwnBefore abi P AP symTab oracle m c (cnt fn ins))
 
 /-- One Lin step up to dead locations, the form of the fields of `Cases`. It is `StepOk`, except
 that the machine may reach a state related to one that differs from the next Lin state only in
 dead locations, such as a location a call left unsaved, that the count `cnt i pc fn ins` may
 depend on the position, and that the oracle must satisfy `C.oracleOk`. -/
 def StepOkAt (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat)
-    (pred : Lin.Instr → Prop) : Prop :=
+    (pred : Lin.Instr → Prop) (own : Bool := false) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), C.oracleOk oracle →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
@@ -208,7 +261,8 @@ def StepOkAt (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr �
       ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s'' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
       (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi oracle (SpBound C P lo N) (m, c) n ∧
-      n ≤ cnt s.fn s.pc fn ins ∧ Quiet abi P AP symTab oracle m c n
+      n ≤ cnt s.fn s.pc fn ins ∧
+      AndOwn own (Quiet abi P AP symTab oracle m c n) (OwnBefore abi P AP symTab oracle m c n)
 
 /-- The stack oracle's next fill agrees with machine state `t` for a callee `gf`. The fill's gap is
 the bytes from the callee's block down to `t`'s stack pointer, its drop is the bytes from the
@@ -374,7 +428,7 @@ structure LegEntries (oracle : Oracle) (fn : Lin.Fn) (s : Lin.State) (m : MState
 
 /-- `StepOkAt` given that a call meets the stack oracle, the form of the call case. -/
 def StepOkFill (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat)
-    (pred : Lin.Instr → Prop) : Prop :=
+    (pred : Lin.Instr → Prop) (own : Bool := false) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), C.oracleOk oracle →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
@@ -384,7 +438,8 @@ def StepOkFill (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr
       ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s'' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
       (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi oracle (SpBound C P lo N) (m, c) n ∧
-      n ≤ cnt s.fn s.pc fn ins ∧ LegEntries abi P AP symTab oracle fn s m c n
+      n ≤ cnt s.fn s.pc fn ins ∧
+      AndOwn own (LegEntries abi P AP symTab oracle fn s m c n) (OwnBefore abi P AP symTab oracle m c n)
 
 variable {abi P AP symTab} in
 /-- A leg whose states all keep one stack pointer is quiet, because a direct call moves it. -/
@@ -405,6 +460,40 @@ variable {abi P AP symTab} in
 theorem quiet_zero {oracle : Oracle} {m : MState A.isa.Regs} {c : Nat} :
     Quiet abi P AP symTab oracle m c 0 :=
   fun _ hk => absurd hk (Nat.not_lt_zero _)
+
+/-- A state at no direct call that, when `own` is set, lies in the `len` bytes from `base`. The
+states of a leg before its end are so when the leg runs code of one block and `own` asks for the
+block's range. -/
+def OwnIn (own : Bool) (base : UInt64) (len : Nat) (x : MState A.isa.Regs) : Prop :=
+  NoCall x ∧ (own = true → PcIn base len x)
+
+variable {abi C P AP symTab lo N} in
+/-- A leg from a related state whose states before its end are at no direct call and, when `own`
+is set, lie in the code of the running block is quiet and, when `own` is set, runs own code. -/
+theorem andOwn_of_ownIn {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
+    {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j) {b : List A.SInstr}
+    (hb : f.blocks[s.pc]? = some b) {oracle : Oracle} {c n : Nat} {own : Bool}
+    (h : RunBefore abi oracle (OwnIn own (a + UInt64.ofNat (f.labelOff s.pc)) (Asm.seqSize A b)) (m, c) n) :
+    AndOwn own (Quiet abi P AP symTab oracle m c n) (OwnBefore abi P AP symTab oracle m c n) :=
+  .mk (quiet_of_noCall (h.mono fun _ h => h.1)) fun ho =>
+    ownBefore_of_block hM hb (h.mono fun _ h => h.2 ho)
+
+variable {abi C P AP symTab lo N} in
+/-- A leg from a related state whose states before its end are at no direct call and lie in the
+code of the running block is quiet and runs own code. -/
+theorem andOwn_of_block {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
+    {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j) {b : List A.SInstr}
+    (hb : f.blocks[s.pc]? = some b) {oracle : Oracle} {c n : Nat} {own : Bool}
+    (h : RunBefore abi oracle
+      (fun x => NoCall x ∧ PcIn (a + UInt64.ofNat (f.labelOff s.pc)) (Asm.seqSize A b) x) (m, c) n) :
+    AndOwn own (Quiet abi P AP symTab oracle m c n) (OwnBefore abi P AP symTab oracle m c n) :=
+  andOwn_of_ownIn hM hb (h.mono fun _ h => ⟨h.1, fun _ => h.2⟩)
+
+variable {abi P AP symTab} in
+/-- Every leg of no steps runs own code before its end. -/
+theorem andOwn_zero {X : Prop} {oracle : Oracle} {m : MState A.isa.Regs} {c : Nat} {own : Bool}
+    (hx : X) : AndOwn own X (OwnBefore abi P AP symTab oracle m c 0) :=
+  .mk hx fun _ _ hk => absurd hk (Nat.not_lt_zero _)
 
 variable {abi P AP symTab} in
 /-- A quiet leg of an instruction that is not a call has the entries of `LegEntries`: none. -/
@@ -444,20 +533,22 @@ theorem LegEntries.of_call {oracle : Oracle} {fn : Lin.Fn} {s : Lin.State} {m t 
 variable {abi C P AP symTab lo N} in
 /-- A step that needs no oracle fact and is not a call meets `StepOkFill`. -/
 theorem StepOkAt.fill {F : RegAlloc.Flex P} {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat}
-    {pred : Lin.Instr → Prop} (h : StepOkAt abi C P AP symTab lo N F cnt pred)
+    {pred : Lin.Instr → Prop} {own : Bool} (h : StepOkAt abi C P AP symTab lo N F cnt pred own)
     (hnc : ∀ i, pred i → ∀ g args d, i ≠ .call g args d) :
-    StepOkFill abi C P AP symTab lo N F cnt pred := by
+    StepOkFill abi C P AP symTab lo N F cnt pred own := by
   intro oracle costModel s s' m c fn f a j ins hO hM hi hp _ hs
   obtain ⟨n, m', h1, h2, h3, h4, h5, h6⟩ := h oracle costModel s s' m c fn f a j ins hO hM hi hp hs
-  exact ⟨n, m', h1, h2, h3, h4, h5, LegEntries.of_quiet
-    (fun g args d e => hnc ins hp g args d (Option.some.inj (hi.symm.trans e))) h6⟩
+  exact ⟨n, m', h1, h2, h3, h4, h5, h6.map (LegEntries.of_quiet
+    (fun g args d e => hnc ins hp g args d (Option.some.inj (hi.symm.trans e)))) id⟩
 
 /-- `LocalOk` up to dead locations, for a block that destroys locations, such as a system call.
 Under an oracle that satisfies `Q`, the machine takes at least one and at most `cnt fn ins` steps
 to a state related to one that agrees with the next Lin state on the locations live there, as the
 validated live sets say. Every state of the run has its stack pointer at most `w` bytes below the
-related state's, which is at least `w` bytes above the bottom of the stack region. -/
-def LocalOkK (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fun _ => True) : Prop :=
+related state's, which is at least `w` bytes above the bottom of the stack region. When `own` is
+set, every state of the run before its end is at an own call site. -/
+def LocalOkK (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fun _ => True)
+    (own : Bool := false) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q oracle → w ≤ 8 * j →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
@@ -465,7 +556,8 @@ def LocalOkK (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := 
     ∃ n, 0 < n ∧ n ≤ cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       (∃ s'', (C.flex P).R ((Lin.exec costModel oracle P fn ins s).getD s) s'' ∧
         MatchAt C P AP symTab lo N s'' m' fn f a j) ∧
-      RunAll abi oracle (SpWin w m) (m, c) n ∧ Quiet abi P AP symTab oracle m c n
+      RunAll abi oracle (SpWin w m) (m, c) n ∧
+      AndOwn own (Quiet abi P AP symTab oracle m c n) (OwnBefore abi P AP symTab oracle m c n)
 
 /-- The five extern calls a selector accepts. -/
 def ExtShape (sym : String) (nr : Bool) (args : List Flat.ExtArg) : Prop :=
@@ -480,28 +572,28 @@ variable (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr → N
 `cnt` that may depend on the position. When `cOk` is set the selector may also accept calls of C
 functions, whose step is not Lin's step under the machine's oracle, so `Cases.step` covers the other
 steps only. -/
-structure Cases (D : Selector A) (cOk : Bool := false) : Prop where
-  mov : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ x o, i = .mov x o
-  bin : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ op x a b, i = .bin op x a b
-  load : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ w x a off, i = .load w x a off
-  store : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ w a off b, i = .store w a off b
-  jmp : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ l, i = .jmp l
-  jz : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ o l, i = .jz o l
-  jcmp : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ cs l, i = .jcmp cs l
-  call : StepOkFill abi C P AP symTab lo N F cnt fun i => ∃ g args d, i = .call g args d ∧ HasCode P g
-  ret : StepOkAt abi C P AP symTab lo N F cnt fun i => i = .ret
-  exit : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ x o, i = .ext "exit" true x [.word o]
-  write : StepOkAt abi C P AP symTab lo N F cnt fun i =>
-    ∃ x o bs, i = .ext "write" false x [.word o, .bytes bs]
-  writeMem : StepOkAt abi C P AP symTab lo N F cnt fun i =>
-    ∃ x o p l, i = .ext "write" false x [.word o, .mem p l]
-  read : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ x o, i = .ext "read" false x [.word o, .out 1]
-  readMem : StepOkAt abi C P AP symTab lo N F cnt fun i =>
-    ∃ x o p l, i = .ext "read" false x [.word o, .outMem p l]
+structure Cases (D : Selector A) (cOk : Bool := false) (own : Bool := false) : Prop where
+  mov : StepOkAt abi C P AP symTab lo N F cnt (fun i => ∃ x o, i = .mov x o) own
+  bin : StepOkAt abi C P AP symTab lo N F cnt (fun i => ∃ op x a b, i = .bin op x a b) own
+  load : StepOkAt abi C P AP symTab lo N F cnt (fun i => ∃ w x a off, i = .load w x a off) own
+  store : StepOkAt abi C P AP symTab lo N F cnt (fun i => ∃ w a off b, i = .store w a off b) own
+  jmp : StepOkAt abi C P AP symTab lo N F cnt (fun i => ∃ l, i = .jmp l) own
+  jz : StepOkAt abi C P AP symTab lo N F cnt (fun i => ∃ o l, i = .jz o l) own
+  jcmp : StepOkAt abi C P AP symTab lo N F cnt (fun i => ∃ cs l, i = .jcmp cs l) own
+  call : StepOkFill abi C P AP symTab lo N F cnt (fun i => ∃ g args d, i = .call g args d ∧ HasCode P g) own
+  ret : StepOkAt abi C P AP symTab lo N F cnt (fun i => i = .ret) own
+  exit : StepOkAt abi C P AP symTab lo N F cnt (fun i => ∃ x o, i = .ext "exit" true x [.word o]) own
+  write : StepOkAt abi C P AP symTab lo N F cnt (fun i =>
+    ∃ x o bs, i = .ext "write" false x [.word o, .bytes bs]) own
+  writeMem : StepOkAt abi C P AP symTab lo N F cnt (fun i =>
+    ∃ x o p l, i = .ext "write" false x [.word o, .mem p l]) own
+  read : StepOkAt abi C P AP symTab lo N F cnt (fun i => ∃ x o, i = .ext "read" false x [.word o, .out 1]) own
+  readMem : StepOkAt abi C P AP symTab lo N F cnt (fun i =>
+    ∃ x o p l, i = .ext "read" false x [.word o, .outMem p l]) own
   /-- A `tick` is selected to no code and costs nothing. -/
   tick : ∀ i pc fn t, cnt i pc fn (.tick t) = 0 ∧
     ∀ i pc b d, D.instr P i pc fn (.tick t) = .ok (b, d) → b = []
-  block : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ x, i = .block x
+  block : StepOkAt abi C P AP symTab lo N F cnt (fun i => ∃ x, i = .block x) own
   /-- Every extern call the selector accepts is a system call of one of the five shapes, or a call
   of a C function when `cOk` is set. -/
   ext : ∀ i pc fn sym nr x args cs b d, D.instr P i pc fn (.ext sym nr x args cs) = .ok (b, d) →
@@ -713,13 +805,13 @@ theorem step_getD {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : 
   rw [hi] at hi'; cases hi'
   rw [he]; exact ⟨rfl, hmo⟩
 
-theorem LocalOk.step (hl : A.isa.Laws) {pred : Lin.Instr → Prop}
-    (h : LocalOk abi C P AP symTab lo N cnt pred) : StepOk abi C P AP symTab lo N cnt pred := by
+theorem LocalOk.step (hl : A.isa.Laws) {pred : Lin.Instr → Prop} {own : Bool}
+    (h : LocalOk abi C P AP symTab lo N cnt pred own) : StepOk abi C P AP symTab lo N cnt pred own := by
   intro oracle costModel s s' m c fn f a j ins _ hM hi hp hs
   obtain ⟨rfl, hmo⟩ := step_getD hM hi hs
   obtain ⟨hpos, m', h1, h2, h3⟩ := h oracle costModel s m c fn f a j ins hM hi hp hmo
   exact ⟨_, m', h1, Or.inl ⟨fn, f, a, j, h2⟩, fun h => absurd h (by omega),
-    RunAll.mono (fun _ => spBound_of_keep hM) h3, rfl, quiet_of_keep hl h1 h3⟩
+    RunAll.mono (fun _ => spBound_of_keep hM) h3.left, rfl, h3.map (quiet_of_keep hl h1) id⟩
 
 /-- At a related state, a state whose `sp` is at most `w ≤ C.win` bytes below the related
 state's is within the stack bound. -/
@@ -740,10 +832,10 @@ theorem spBound_of_win {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f 
 /-- `HaltOk` with a window `w` of the system-call code, under oracles of `Q`, gives `StepOk`
 when the convention's oracles satisfy `Q`, `w ≤ C.win`, and either `w` is zero or every frame has
 `w` bytes of room below it. -/
-theorem HaltOk.stepW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop}
-    (h : HaltOk abi C P AP symTab lo N cnt pred w Q) (hQ : ∀ oracle, C.oracleOk oracle → Q oracle) (hw : w ≤ C.win)
+theorem HaltOk.stepW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop} {own : Bool}
+    (h : HaltOk abi C P AP symTab lo N cnt pred w Q own) (hQ : ∀ oracle, C.oracleOk oracle → Q oracle) (hw : w ≤ C.win)
     (hB : w = 0 ∨ C.need P + w ≤ 8 * N) :
-    StepOk abi C P AP symTab lo N cnt pred := by
+    StepOk abi C P AP symTab lo N cnt pred own := by
   intro oracle costModel s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   have hr := matchAt_room hM
@@ -751,16 +843,17 @@ theorem HaltOk.stepW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop}
   exact ⟨_, m', h1, Or.inr ⟨h2, h3⟩, fun h => absurd h (by omega),
     RunAll.mono (fun _ h => spBound_of_win hM hw h) h4, rfl, h5⟩
 
-theorem HaltOk.step {pred : Lin.Instr → Prop} (h : HaltOk abi C P AP symTab lo N cnt pred) :
-    StepOk abi C P AP symTab lo N cnt pred :=
+theorem HaltOk.step {pred : Lin.Instr → Prop} {own : Bool}
+    (h : HaltOk abi C P AP symTab lo N cnt pred 0 (fun _ => True) own) :
+    StepOk abi C P AP symTab lo N cnt pred own :=
   h.stepW (fun _ _ => trivial) (Nat.zero_le _) (.inl rfl)
 
 /-- `LocalOkK` with a window `w`, under oracles of `Q`, gives `StepOkAt` on the same conditions
 as `HaltOk.stepW`. -/
-theorem LocalOkK.stepAtW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop}
-    (h : LocalOkK abi C P AP symTab lo N cnt pred w Q) (hQ : ∀ oracle, C.oracleOk oracle → Q oracle) (hw : w ≤ C.win)
+theorem LocalOkK.stepAtW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop} {own : Bool}
+    (h : LocalOkK abi C P AP symTab lo N cnt pred w Q own) (hQ : ∀ oracle, C.oracleOk oracle → Q oracle) (hw : w ≤ C.win)
     (hB : w = 0 ∨ C.need P + w ≤ 8 * N) :
-    StepOkAt abi C P AP symTab lo N (C.flex P) (fun _ _ => cnt) pred := by
+    StepOkAt abi C P AP symTab lo N (C.flex P) (fun _ _ => cnt) pred own := by
   intro oracle costModel s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨rfl, hmo⟩ := step_getD hM hi hs
   have hr := matchAt_room hM
@@ -769,31 +862,39 @@ theorem LocalOkK.stepAtW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → P
   exact ⟨n, m', h1, Or.inl ⟨s'', hR, fn, f, a, j, h2⟩, fun h => absurd h (by omega),
     RunAll.mono (fun _ h => spBound_of_win hM hw h) h3, hn, h4⟩
 
-theorem LocalOkK.stepAt {pred : Lin.Instr → Prop} (h : LocalOkK abi C P AP symTab lo N cnt pred) :
-    StepOkAt abi C P AP symTab lo N (C.flex P) (fun _ _ => cnt) pred :=
+theorem LocalOkK.stepAt {pred : Lin.Instr → Prop} {own : Bool}
+    (h : LocalOkK abi C P AP symTab lo N cnt pred 0 (fun _ => True) own) :
+    StepOkAt abi C P AP symTab lo N (C.flex P) (fun _ _ => cnt) pred own :=
   h.stepAtW (fun _ _ => trivial) (Nat.zero_le _) (.inl rfl)
 
 /-- A step that reaches the next Lin state itself, at a count that ignores the position. -/
-theorem StepOk.at {pred : Lin.Instr → Prop} {cnt : Lin.Fn → Lin.Instr → Nat} (F : RegAlloc.Flex P)
-    (h : StepOk abi C P AP symTab lo N cnt pred) : StepOkAt abi C P AP symTab lo N F (fun _ _ => cnt) pred := by
+theorem StepOk.at {pred : Lin.Instr → Prop} {cnt : Lin.Fn → Lin.Instr → Nat} {own : Bool}
+    (F : RegAlloc.Flex P) (h : StepOk abi C P AP symTab lo N cnt pred own) :
+    StepOkAt abi C P AP symTab lo N F (fun _ _ => cnt) pred own := by
   intro oracle costModel s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨n, m', h1, h2, h3, h4, h5, h6⟩ := h oracle costModel s s' m c fn f a j ins hO hM hi hp hs
   exact ⟨n, m', h1, h2.imp_left fun h => ⟨s', F.refl s', h⟩, h3, h4, Nat.le_of_eq h5, h6⟩
 
-theorem StepOkAt.of_eq {pred : Lin.Instr → Prop} {F : RegAlloc.Flex P}
-    {c₁ c₂ : Nat → Nat → Lin.Fn → Lin.Instr → Nat} (h : StepOkAt abi C P AP symTab lo N F c₁ pred)
+theorem StepOkAt.of_eq {pred : Lin.Instr → Prop} {F : RegAlloc.Flex P} {own : Bool}
+    {c₁ c₂ : Nat → Nat → Lin.Fn → Lin.Instr → Nat} (h : StepOkAt abi C P AP symTab lo N F c₁ pred own)
     (e : ∀ i pc fn ins, pred ins → c₂ i pc fn ins = c₁ i pc fn ins) :
-    StepOkAt abi C P AP symTab lo N F c₂ pred := by
+    StepOkAt abi C P AP symTab lo N F c₂ pred own := by
   intro oracle costModel s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨n, m', h1, h2, h3, h4, h5, h6⟩ := h oracle costModel s s' m c fn f a j ins hO hM hi hp hs
   exact ⟨n, m', h1, h2, h3, h4, Nat.le_trans h5 (Nat.le_of_eq (e _ _ _ _ hp).symm), h6⟩
+
+/-- Cases that hold for a selector that may accept calls of C functions hold when it does not. -/
+theorem Cases.of_cOk {D : Selector A} {F : RegAlloc.Flex P} {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat}
+    {cOk own : Bool} (e : cOk = false) (h : Cases abi C P AP symTab lo N F cnt D cOk own) :
+    Cases abi C P AP symTab lo N F cnt D false own :=
+  e ▸ h
 
 /-- The dispatch: given the cases, every Lin step from a state that agrees on its live locations
 with a related state is matched, with the count of the instruction executed. -/
 theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     (hsel : select D P = .ok AP) (hwf : P.Wf) {F : RegAlloc.Flex P}
-    {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat} {cOk : Bool}
-    (h : Cases abi C P AP symTab lo N F cnt D cOk)
+    {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat} {cOk own : Bool}
+    (h : Cases abi C P AP symTab lo N F cnt D cOk own)
     (oracle : Oracle) (costModel : CostModel) {fillOf : (M abi).State → Fill} {m₀ : MState A.isa.Regs}
     (s₀ s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (hO : C.oracleOk oracle) (s : Lin.State) (hR : F.R s₀ s) (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64)
@@ -808,8 +909,8 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
           (m', c + n) ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
       (n = 0 → ticksAt P s' < ticksAt P s₀) ∧ RunAll abi oracle (SpBound C P lo N) (m, c) n ∧
-      ∀ fn ins, P.funs[s₀.fn]? = some fn → fn.code[s₀.pc]? = some ins →
-        n ≤ cnt s₀.fn s₀.pc fn ins := by
+      AndOwn own (∀ fn ins, P.funs[s₀.fn]? = some fn → fn.code[s₀.pc]? = some ins →
+        n ≤ cnt s₀.fn s₀.pc fn ins) (OwnBefore abi P AP symTab oracle m c n) := by
   obtain ⟨t', hs, hR'⟩ := F.step hR hs₀
   obtain ⟨hfn, hpc, -⟩ := F.same hR
   obtain ⟨-, -, hw'⟩ := F.same hR'
@@ -818,28 +919,28 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   obtain ⟨ins, hi, -, -⟩ := step_fetch_inv hM.run hM.hfn hs
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
-  suffices key : StepOkFill abi C P AP symTab lo N F cnt (· = ins) by
+  suffices key : StepOkFill abi C P AP symTab lo N F cnt (· = ins) own by
     obtain ⟨n, m', h1, h2, h3, h4, h5, h6⟩ :=
       key oracle costModel s t' m c fn f a j ins hO hM hi rfl (callFill_of_run hRA hF) hs
     -- the step's leg keeps the pair in the machine run, and a related state has the same blocks
-    have hRA' := runAt_step hM hRA hs h1 h6.only h6.call h6.once
+    have hRA' := runAt_step hM hRA hs h1 h6.left.only h6.left.call h6.left.once
     refine ⟨n, m', h1, ?_, fun h0 => by rw [← htk hR', ← htk hR]; exact h3 h0, h4,
-      fun fn' ins' hf' hi' => ?_⟩
+      .mk (fun fn' ins' hf' hi' => ?_) h6.right⟩
     · rcases h2 with ⟨s'', h, hM'⟩ | ⟨hh, hw⟩
       · exact Or.inl ⟨s'', F.trans hR' h, ⟨hRA'.state, (F.blocks h).symm ▸ hRA'.oracle,
           (F.blocks h).symm ▸ hRA'.calls⟩, hM'⟩
       · exact Or.inr ⟨hw' ▸ hh, hw.trans hw'⟩
     · rw [← hfn, hM.hfn] at hf'; cases hf'; rw [← hpc, hi] at hi'; cases hi'
       rw [← hfn, ← hpc]; exact h5
-  have mono : ∀ {pred : Lin.Instr → Prop}, StepOkFill abi C P AP symTab lo N F cnt pred → pred ins →
-      StepOkFill abi C P AP symTab lo N F cnt (· = ins) :=
+  have mono : ∀ {pred : Lin.Instr → Prop}, StepOkFill abi C P AP symTab lo N F cnt pred own → pred ins →
+      StepOkFill abi C P AP symTab lo N F cnt (· = ins) own :=
     fun hp hq oracle costModel s s' m c fn f a j i hO hM hi he hf hs =>
       hp oracle costModel s s' m c fn f a j i hO hM hi (he ▸ hq) hf hs
   -- a case other than the call restricted to this instruction, which is not a call
-  have monoAt : ∀ {pred : Lin.Instr → Prop}, StepOkAt abi C P AP symTab lo N F cnt pred → pred ins →
-      (∀ g args d, ins ≠ .call g args d) → StepOkFill abi C P AP symTab lo N F cnt (· = ins) :=
+  have monoAt : ∀ {pred : Lin.Instr → Prop}, StepOkAt abi C P AP symTab lo N F cnt pred own → pred ins →
+      (∀ g args d, ins ≠ .call g args d) → StepOkFill abi C P AP symTab lo N F cnt (· = ins) own :=
     fun hp hq hn => by
-      have h' : StepOkAt abi C P AP symTab lo N F cnt (· = ins) :=
+      have h' : StepOkAt abi C P AP symTab lo N F cnt (· = ins) own :=
         fun o₁ cm₁ s₁ s₁' m₁ c₁ fn₁ f₁ a₁ j₁ i₁ hO₁ hM₁ hi₁ (he₁ : i₁ = ins) hs₁ =>
           hp o₁ cm₁ s₁ s₁' m₁ c₁ fn₁ f₁ a₁ j₁ i₁ hO₁ hM₁ hi₁ (he₁ ▸ hq) hs₁
       have hn' : ∀ i, i = ins → ∀ g args d, i ≠ .call g args d :=
@@ -881,7 +982,32 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     have hM' := matchAt_tick (costModel := costModel) (oracle := oracle) hM hi hC.blk
     exact ⟨0, m, rfl, Or.inl ⟨_, F.refl _, fn, f, a, j, hM'⟩, fun _ => hd,
       RunAll.zero (spBound_of_keep hM rfl), Nat.zero_le _,
-      LegEntries.of_quiet (fun _ _ _ e => by rw [hi] at e; cases e) (fun _ hk => absurd hk (by omega))⟩
+      .mk (LegEntries.of_quiet (fun _ _ _ e => by rw [hi] at e; cases e) (fun _ hk => absurd hk (by omega)))
+        fun _ _ hk => absurd hk (Nat.not_lt_zero _)⟩
+
+/-- `Cases.step` for cases whose legs run own code: every state of the step's run before its end is
+at a call site of the program. -/
+theorem Cases.step_own {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
+    (hsel : select D P = .ok AP) (hwf : P.Wf) {F : RegAlloc.Flex P}
+    {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat} {cOk : Bool}
+    (h : Cases abi C P AP symTab lo N F cnt D cOk true)
+    (oracle : Oracle) (costModel : CostModel) {fillOf : (M abi).State → Fill} {m₀ : MState A.isa.Regs}
+    (s₀ s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
+    (hO : C.oracleOk oracle) (s : Lin.State) (hR : F.R s₀ s) (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64)
+    (j : Nat) (hM : MatchAt C P AP symTab lo N s m fn f a j)
+    (hRA : RunAt abi (machRun abi oracle (fun t => ownEntry P AP symTab t.1) fillOf m₀) s (m, c))
+    (hF : FillOk abi C P AP symTab fillOf)
+    (hs₀ : Lin.step costModel P oracle s₀ = some s') (hcc : CallsCode P s₀)
+    (hnc : cOk = true → ∀ fn, P.funs[s₀.fn]? = some fn → ∀ sym nr x args n,
+      fn.code[s₀.pc]? ≠ some (.ext sym nr x args (some n)) := by intro h; cases h) :
+    ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
+      ((∃ s, F.R s' s ∧ RunAt abi (machRun abi oracle (fun t => ownEntry P AP symTab t.1) fillOf m₀) s
+          (m', c + n) ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s m' fn f a j) ∨
+        (s'.world.halted = true ∧ m'.world = s'.world)) ∧
+      (n = 0 → ticksAt P s' < ticksAt P s₀) ∧ RunAll abi oracle (SpBound C P lo N) (m, c) n ∧
+      (∀ fn ins, P.funs[s₀.fn]? = some fn → fn.code[s₀.pc]? = some ins →
+        n ≤ cnt s₀.fn s₀.pc fn ins) ∧ OwnBefore abi P AP symTab oracle m c n :=
+  h.step hl hsel hwf oracle costModel s₀ s' m c hO s hR fn f a j hM hRA hF hs₀ hcc hnc
 
 /-! ## Silent jumps -/
 

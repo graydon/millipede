@@ -1204,7 +1204,7 @@ theorem sim_leg {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn} {f :
   rw [hpc', hpc, labelOff_succ f hblk, UInt64.ofNat_add, UInt64.add_assoc]
 
 /-- `sim_leg` for a block of straight-line code: the machine reaches the next label in a related
-state and keeps `sp` throughout. -/
+state, keeps `sp` throughout and runs the block's code before its end. -/
 theorem sim_straight {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) {abi : Abi A.isa}
     {oracle : Oracle} {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
     {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j) {b : List A.SInstr}
@@ -1226,12 +1226,17 @@ theorem sim_straight {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) 
     (c : Nat) :
     (M abi).run oracle (m, c) is.length = some (m', c + is.length) ∧
       MatchAt C P AP symTab lo N s' m' fn f a j ∧
-      RunAll abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) is.length := by
+      RunAll abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) is.length ∧
+      RunBefore abi oracle (PcIn (a + UInt64.ofNat (f.labelOff s.pc)) (Asm.seqSize A b)) (m, c) is.length := by
   obtain ⟨hrun', hF, -, hpc', hall⟩ :=
     run_straight (abi := abi) hil c hM.wx he (by rw [hM.rip]; exact hcode) (fun i h => (hs i h).1) hrun
+  have hsz := (Asm.resolveAt_size hl _ _ _ _ hr he).1
   refine ⟨hrun', sim_leg hM hblk hlt (hall _ (Nat.le_refl _) _ hrun') hF ?_ (runIs_regOk hs hrun hM.regOk) hw hh hfn
-    hst hbl hpc hmemL hdat hS hsave hc hreg (fun _ => runIs_ra hs hrun), hall⟩
-  rw [hpc', hM.rip, (Asm.resolveAt_size hl _ _ _ _ hr he).1]
+    hst hbl hpc hmemL hdat hS hsave hc hreg (fun _ => runIs_ra hs hrun), hall, ?_⟩
+  · rw [hpc', hM.rip, hsz]
+  · have := run_straight_pcIn (abi := abi) hil c hM.wx he (by rw [hM.rip]; exact hcode)
+      (fun i h => (hs i h).1) hrun
+    rwa [hM.rip, hsz] at this
 
 end Sel
 end Millipede

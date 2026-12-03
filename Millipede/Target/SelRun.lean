@@ -160,6 +160,12 @@ theorem RunBefore.one {oracle : Oracle} {E : MState A.isa.Regs → Prop} {t : (M
   obtain rfl : k = 0 := by omega
   cases ht; exact h
 
+/-- Two properties of every state before a run's end hold together. -/
+theorem RunBefore.and {oracle : Oracle} {E E' : MState A.isa.Regs → Prop} {t : (M abi).State}
+    {n : Nat} (h : RunBefore abi oracle E t n) (h' : RunBefore abi oracle E' t n) :
+    RunBefore abi oracle (fun x => E x ∧ E' x) t n :=
+  fun k hk t' ht => ⟨h k hk t' ht, h' k hk t' ht⟩
+
 theorem RunBefore.mono {oracle : Oracle} {E E' : MState A.isa.Regs → Prop} {t : (M abi).State}
     {n : Nat} (hE : ∀ x, E x → E' x) (h : RunBefore abi oracle E t n) : RunBefore abi oracle E' t n :=
   fun k hk t' ht => hE _ (h k hk t' ht)
@@ -312,6 +318,56 @@ theorem run_straight (hl : A.isa.Laws) {oracle : Oracle} {is : List A.isa.Instr}
           exact RunAll.add (RunAll.one rfl hst hsp₁) (Sem.run_one hst)
             (RunAll.mono (fun x hx => hx.trans hsp₁) hall)
 
+
+/-- The program counter of a state lies in the `len` bytes from `base`. The states of a leg that
+runs code placed in the program's own functions are so, which places them at own call sites. -/
+def PcIn (base : UInt64) (len : Nat) (x : MState A.isa.Regs) : Prop :=
+  ∃ off, off < len ∧ A.isa.pc x.regs = base + UInt64.ofNat off
+
+theorem PcIn.mono {base : UInt64} {len len' : Nat} {x : MState A.isa.Regs} (h : len ≤ len')
+    (hx : PcIn base len x) : PcIn base len' x :=
+  let ⟨off, h1, h2⟩ := hx; ⟨off, by omega, h2⟩
+
+/-- Bytes from `base + k` lie in the bytes from `base` that reach `k` further. -/
+theorem PcIn.shift {base : UInt64} {k len : Nat} {x : MState A.isa.Regs}
+    (hx : PcIn (base + UInt64.ofNat k) len x) : PcIn base (k + len) x := by
+  obtain ⟨off, h1, h2⟩ := hx
+  exact ⟨k + off, by omega, by rw [h2, UInt64.add_assoc, ← UInt64.ofNat_add]⟩
+
+/-- Instructions at `pc` that fall through and keep `sp` have every state of their run before
+its end at `pc` within their code. The `i`-th state is at the end of the first `i` encodings,
+which is before the end of the code because every encoding is non-empty. -/
+theorem run_straight_pcIn (hl : A.isa.Laws) {oracle : Oracle} {is : List A.isa.Instr}
+    {code : List UInt8} {s s' : MState A.isa.Regs} (c : Nat) (hwx : s.mem.WxorX)
+    (he : Asm.encodeAll A.isa is = some code) (hc : s.mem.CodeAt (A.isa.pc s.regs) code)
+    (hs : ∀ i ∈ is, Straight abi oracle i) (h : runIs abi oracle is s = some s') :
+    RunBefore abi oracle (PcIn (A.isa.pc s.regs) code.length) (s, c) is.length := by
+  induction is generalizing s c code with
+  | nil => intro k hk; exact absurd hk (Nat.not_lt_zero _)
+  | cons i is ih =>
+    obtain ⟨e, es, hei, hes, rfl⟩ := Asm.encodeAll_cons_inv he
+    simp only [runIs] at h
+    split at h
+    · cases h
+    · rename_i hh
+      cases hx : A.isa.exec (abi.trap oracle) i (ilen i) s with
+      | none => rw [hx] at h; cases h
+      | some s₁ =>
+        rw [hx, Option.bind_some] at h
+        obtain ⟨hc₁, hc₂⟩ := codeAt_append _ _ _ _ hc
+        have hlen := ilen_of (A := A) hei
+        have hresp := hl.exec_respects (abi.trap oracle) i _ s s₁ (abi.trap_respects oracle) hx
+        obtain ⟨hpc, -⟩ := hs i List.mem_cons_self s s₁ hx
+        rw [hlen] at hx hpc
+        have hst := step_exec abi hl (c := c) (Bool.not_eq_true _ ▸ hh) hei hc₁ hx
+        -- the first state is at `pc`, the rest are within the code after the first encoding
+        have hrest := ih (c := c + 1) (he := hes) (hwx := hresp.1.wxorx hwx)
+          (hc := by rw [hpc]; exact codeAt_frame hwx hresp.1 _ _ hc₂)
+          (hs := fun j hj => hs j (List.mem_cons_of_mem _ hj)) (h := h)
+        rw [hpc] at hrest
+        rw [List.length_cons, Nat.add_comm, List.length_append]
+        exact RunBefore.add (RunBefore.one ⟨0, by have := (hl.encode_length i e hei).1; omega,
+          by simp⟩) (Sem.run_one hst) (RunBefore.mono (fun _ hx => hx.shift) hrest)
 
 /-- A running state whose machine step keeps the stack pointer is not at a direct call, because a
 direct call moves the stack pointer (`Isa.Laws.call_sp`). -/

@@ -159,7 +159,8 @@ theorem run_retTail {oracle : Oracle} {lo N j W cy : Nat} {ra : UInt64} {code : 
     (hsp : t.regs.gpr .rsp = wa lo j) (hjN : j + W + 1 ≤ N) (hW : 8 * W < 2 ^ 31)
     (hra : word t.mem lo (j + W) = ra) (he : Asm.encodeAll isa (retTail W) = some code)
     (hc : t.mem.CodeAt t.regs.rip code) (hR : Region t.mem lo N) (hh : t.world.halted = false) :
-    ∃ t', Sel.LegE (A := arch) linux oracle (SpFrom lo N j) Sel.NoCall t cy (retTail W).length t' ∧
+    ∃ t', Sel.LegE (A := arch) linux oracle (SpFrom lo N j)
+        (fun x => Sel.NoCall x ∧ Sel.PcIn (A := arch) t.regs.rip code.length x) t cy (retTail W).length t' ∧
       t'.regs.rip = ra ∧ t'.regs.gpr .rsp = wa lo (j + W + 1) ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ ∀ r, r ≠ .rsp → t'.regs.gpr r = t.regs.gpr r := by
   rw [encodeAll_eq] at he
@@ -175,9 +176,10 @@ theorem run_retTail {oracle : Oracle} {lo N j W cy : Nat} {ra : UInt64} {code : 
   have hst3 := step_exec (c := cy) hh hc3 e3
   have hst4 := step_exec (c := cy + 1) (by rw [hw3]; exact hh) hc4 e4
   refine ⟨t4, (Sel.LegE.one hst3 ⟨j, Nat.le_refl _, by omega, hsp⟩
-      ⟨j + W, by omega, by omega, hsp3⟩ (noCall_codeAt hc3 nofun)).trans
+      ⟨j + W, by omega, by omega, hsp3⟩ ⟨noCall_codeAt hc3 nofun, 0, by simp [retTail]; have := (encode_length .ret).1; omega, by simp⟩).trans
       (Sel.LegE.one hst4 ⟨j + W, by omega, by omega, hsp3⟩
-        ⟨j + W + 1, by omega, by omega, hsp4⟩ (noCall_codeAt hc4 nofun)), hrip4.trans hra, hsp4,
+        ⟨j + W + 1, by omega, by omega, hsp4⟩ ⟨noCall_codeAt hc4 nofun, _, by simp [retTail]; exact (encode_length .ret).1, hrip3⟩),
+      hrip4.trans hra, hsp4,
     by rw [hmem4, hmem3], by rw [hw4, hw3], fun r hr => by rw [hoth4 r hr, hoth3 r hr]⟩
 
 end Laws

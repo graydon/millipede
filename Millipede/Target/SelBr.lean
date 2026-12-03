@@ -72,6 +72,13 @@ def CmpRun (br : Nat → List A.SInstr) (c : List A.isa.Instr) (t : MState A.isa
 
 variable {O C abi oracle}
 
+/-- A run of at most one step has at most its first state before its end. -/
+theorem _root_.Millipede.Sel.RunBefore.le_one {E : MState A.isa.Regs → Prop} {t : (M abi).State} {n : Nat}
+    (hn : n ≤ 1) (h : E t.1) : RunBefore abi oracle E t n := by
+  intro k hk t' ht
+  obtain rfl : k = 0 := by omega
+  cases ht; exact h
+
 /-- A branch of one instruction that steps as `BrStep` says runs as `BrRun` says. -/
 theorem BrStep.run (hil : A.isa.Laws) {br : Nat → A.SInstr} {v : Bool} {t : MState A.isa.Regs}
     (h : O.BrStep C abi oracle br v t) : O.BrRun C abi oracle (fun l => [br l]) v t := by
@@ -183,7 +190,9 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
       n ≤ b.length ∧ t'.mem = m.mem ∧ t'.world = m.world ∧ O.Keeps (C.k + C.c) m.regs t'.regs ∧
       C.regOk symTab t'.regs ∧ C.ra t'.regs = C.ra t.regs ∧
       A.isa.pc t'.regs = (if q.holds s.frame then p + UInt64.ofNat (Asm.seqSize A b) else tgt) ∧
-      (q.holds s.frame = true → O.Ok t') := by
+      (q.holds s.frame = true → O.Ok t') ∧
+      ((∀ swap op r o l', (B.br swap op r o l').length ≤ 1) →
+        RunBefore abi oracle (PcIn p (Asm.seqSize A b)) (t, cy) n) := by
   obtain ⟨op, qa, qb⟩ := q
   simp only [BrOps.brIs, hB.r0, hB.src, hB.op, Option.map_eq_some_iff] at hq
   obtain ⟨c, hcw, rfl⟩ := hq
@@ -227,10 +236,26 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
     hw2.trans (hw1.trans (hw0.trans hw)),
     fun x hx => (hk2 _).trans ((hk1 _ (hO.ne_r1 x hx)).trans (hK0 x hx)),
     hR2 symTab (runIs_regOk hst hrun hR),
-    (hO.ra_keep _ _ fun r _ _ => hk2 r).trans (runIs_ra hst hrun), ?_, hOk2⟩
+    (hO.ra_keep _ _ fun r _ _ => hk2 r).trans (runIs_ra hst hrun), ?_, hOk2, fun hone => ?_⟩
   · exact Leg.trans (Leg.of_run hrun₁ (RunAll.mono (fun x h => h.trans hsp) hall₁))
       (Leg.mono (fun x h => h.trans hsp₁) hleg)
   · rw [hpc2, Asm.seqSize_append, ← hsz₁, ← hsz₂, UInt64.ofNat_add, UInt64.add_assoc]
+  -- the straight part runs within its code, then the branch of one instruction starts after it
+  · have hin₁ := run_straight_pcIn (abi := abi) hil cy (hm ▸ hM.wx) he₁ (by rw [hpc, hm]; exact hcd₁)
+      (fun i h => (hst i h).1) hrun
+    rw [hpc] at hin₁
+    obtain ⟨x, xs, hx⟩ : ∃ x xs, B.br swap op (O.src O.r0 (if swap = true then qb else qa)).2
+        (if swap = true then qa else qb) l = x :: xs :=
+      List.exists_cons_of_ne_nil (fun h => by rw [h] at hn; simp at hn; omega)
+    have hn1 : n ≤ 1 := Nat.le_trans hn (hone _ _ _ _ _)
+    rw [hx] at hr₂ hsz₂
+    obtain ⟨i, is', -, -, rfl⟩ := Asm.resolveAt_cons_inv hr₂
+    obtain ⟨e, es, hei, -, rfl⟩ := Asm.encodeAll_cons_inv he₂
+    have he0 := (hil.encode_length i e hei).1
+    refine RunBefore.add (hin₁.mono fun _ h => h.mono (by rw [Asm.seqSize_append, ← hsz₁, hx]; simp at hsz₂; omega))
+      hrun₁ (RunBefore.le_one hn1 ⟨code.length, ?_, ?_⟩)
+    · rw [Asm.seqSize_append, ← hsz₁, hx]; simp at hsz₂; omega
+    · rw [hpc₁, hpc]
 
 /-- The code of the comparisons of a `jcmp` to label `l`, at the `pc` of a state with the memory,
 world, stack pointer and location registers of a related state, keeps all of these in at most one
@@ -249,11 +274,13 @@ theorem BrLaws.run_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
         (0 < n ∨ cs = []) ∧ t'.mem = m.mem ∧ t'.world = m.world ∧
         O.Keeps (C.k + C.c) m.regs t'.regs ∧ C.regOk symTab t'.regs ∧ C.ra t'.regs = C.ra t.regs ∧
         A.isa.pc t'.regs =
-          (if cs.all (Lin.Cmp.holds s.frame) then p + UInt64.ofNat (Asm.seqSize A b) else tgt)
+          (if cs.all (Lin.Cmp.holds s.frame) then p + UInt64.ofNat (Asm.seqSize A b) else tgt) ∧
+        ((∀ swap op r o l', (B.br swap op r o l').length ≤ 1) →
+          RunBefore abi oracle (PcIn p (Asm.seqSize A b)) (t, cy) n)
   | [], b, p, t, cy, hb, _, hpc, hm, hw, hsp, _, hK, hR, _ => by
     simp only [BrOps.jcmpIs, Option.some.injEq] at hb; subst hb
     exact ⟨0, t, Leg.of_run rfl (RunAll.zero hsp), Nat.le_refl _, .inr rfl, hm, hw, hK, hR, rfl,
-      by simp [hpc, Asm.seqSize]⟩
+      by simp [hpc, Asm.seqSize], fun _ _ hk => absurd hk (Nat.not_lt_zero _)⟩
   | q :: qs, b, p, t, cy, hb, hc, hpc, hm, hw, hsp, hOk, hK, hR, ho => by
     simp only [BrOps.jcmpIs, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hb
     obtain ⟨b₁, hq, rest, hrest, rfl⟩ := hb
@@ -262,36 +289,41 @@ theorem BrLaws.run_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
     have hos : Lin.OpsBelow (Lin.Cmp.ops qs) fn.frame := fun y hy => ho y (by
       simp only [Lin.Cmp.ops, List.mem_cons]; exact Or.inr (Or.inr hy))
     obtain ⟨hc₁, hc₂⟩ := seqAt_append hl hc
-    obtain ⟨n₁, t₁, hleg, hpos, hn₁, hm1, hw1, hK1, hR1, hra1, hpc1, hOk1⟩ :=
+    obtain ⟨n₁, t₁, hleg, hpos, hn₁, hm1, hw1, hK1, hR1, hra1, hpc1, hOk1, hin1⟩ :=
       hB.run_brIs hO hl hil hM hok hq ho' hρ hc₁ cy hpc hm hw hsp hOk hK hR
     by_cases hq' : q.holds s.frame = true
     · simp only [hq', ↓reduceIte] at hpc1
-      obtain ⟨n, t', hleg', hn, -, hm', hw', hK', hR', hra', hpc'⟩ :=
+      obtain ⟨n, t', hleg', hn, -, hm', hw', hK', hR', hra', hpc', hin'⟩ :=
         run_jcmp hO hB hl hil hM hok hρ qs rest _ t₁ (cy + n₁) hrest hc₂ hpc1 hm1 hw1
           (hleg.all _ (Nat.le_refl _) _ hleg.run) (hOk1 hq') hK1 hR1 hos
       refine ⟨n₁ + n, t', hleg.trans hleg', by simp; omega, .inl (by omega), hm', hw', hK',
-        hR', hra'.trans hra1, ?_⟩
-      rw [hpc', Asm.seqSize_append]
-      simp only [List.all_cons, hq', Bool.true_and, UInt64.ofNat_add, UInt64.add_assoc]
+        hR', hra'.trans hra1, ?_, fun hone => ?_⟩
+      · rw [hpc', Asm.seqSize_append]
+        simp only [List.all_cons, hq', Bool.true_and, UInt64.ofNat_add, UInt64.add_assoc]
+      -- the first comparison's code, then the rest's after it
+      · rw [Asm.seqSize_append]
+        exact RunBefore.add ((hin1 hone).mono fun _ h => h.mono (by omega)) hleg.run
+          ((hin' hone).mono fun _ h => h.shift)
     · exact ⟨n₁, t₁, hleg, by simp; omega, .inl hpos, hm1, hw1, hK1, hR1, hra1,
-        by simp only [Bool.not_eq_true] at hq'; simpa [hq'] using hpc1⟩
+        by simp only [Bool.not_eq_true] at hq'; simpa [hq'] using hpc1,
+        fun hone => (hin1 hone).mono fun _ h => h.mono (by rw [Asm.seqSize_append]; omega)⟩
 
 /-- A silent jump, when the selector gives every silent instruction no code, is a step of no
 machine instruction. -/
 theorem BrLaws.silent (hB : O.BrLaws B abi C D cnt jumps) {asm : Asm.Assembler A} (hl : asm.Laws)
     (hsel : select D P = .ok AP) (F : RegAlloc.Flex P) {oracle : Oracle} {costModel : CostModel}
     {s s' : Lin.State} {m : MState A.isa.Regs} {c : Nat} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
-    {j : Nat} {ins : Lin.Instr} {l K : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
+    {j : Nat} {ins : Lin.Instr} {l K : Nat} {own : Bool} (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hi : fn.code[s.pc]? = some ins) (hj : IsJump ins l)
     (hsl : (jumps && jumpSilent fn.code s.pc l) = true) (hs : Lin.step costModel P oracle s = some s') :
     ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s'' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
       (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi oracle (SpBound C P lo N) (m, c) n ∧ n ≤ K ∧
-      Quiet abi P AP symTab oracle m c n := by
+      AndOwn own (Quiet abi P AP symTab oracle m c n) (OwnBefore abi P AP symTab oracle m c n) := by
   obtain ⟨hj1, hj2⟩ := Bool.and_eq_true_iff.1 hsl
   obtain ⟨h1, h2, h3, h4⟩ := silent_jump hl hsel F (hB.sel_silent hj1 P) hM hi hj hj2 hs
-  exact ⟨0, m, h1, Or.inl h2, fun _ => h3, h4, Nat.zero_le _, quiet_zero⟩
+  exact ⟨0, m, h1, Or.inl h2, fun _ => h3, h4, Nat.zero_le _, andOwn_zero quiet_zero⟩
 
 end Ops
 
@@ -331,8 +363,9 @@ the label at the first that fails, and with silent jumps on a silent one has no 
 theorem BrLaws.sim_cmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt jumps)
     {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) (hsel : select D P = .ok AP)
     (hwf : P.Wf) (F : RegAlloc.Flex P) {pred : Lin.Instr → Prop}
-    (h : ∀ ins, pred ins → ∃ cs l, CmpAs B D cnt jumps P ins cs l) :
-    StepOkAt abi C P AP symTab lo N F (cnt P) pred := by
+    (h : ∀ ins, pred ins → ∃ cs l, CmpAs B D cnt jumps P ins cs l) {own : Bool}
+    (hown : own = true → ∀ swap op r o l, (B.br swap op r o l).length ≤ 1 := by intro h; cases h) :
+    StepOkAt abi C P AP symTab lo N F (cnt P) pred own := by
   intro oracle costModel s s' m cy fn f a j ins _ hM hi hp hs
   obtain ⟨cs, l, H⟩ := h ins hp
   by_cases hj : (jumps && jumpSilent fn.code s.pc l) = true
@@ -346,12 +379,13 @@ theorem BrLaws.sim_cmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
   obtain ⟨q, qs, rfl⟩ := List.exists_cons_of_ne_nil hne
   obtain ⟨ho, hlt⟩ := H.wf _ _ _ hC.wf
   have hpc := pc_lt hi
-  obtain ⟨n, t', hleg, hn, hpos, hm', hw', hK', hR', hra', hpc'⟩ := hB.run_jcmp hO hl hil hM hC.sel.ok
+  obtain ⟨n, t', hleg, hn, hpos, hm', hw', hK', hR', hra', hpc', hin⟩ := hB.run_jcmp hO hl hil hM hC.sel.ok
     (label_addr (show l ≤ f.blocks.length by rw [hC.nblocks]; omega)) (q :: qs) b _ m cy hb
     hC.code hM.rip rfl rfl rfl (hO.ok_match hM) (Keeps.refl _) hM.regOk ho
   have hpos : 0 < n := hpos.resolve_right (by simp)
   refine ⟨n, t', hleg.run, Or.inl ⟨_, F.refl _, fn, f, a, j, ?_⟩, fun h => absurd h (by omega),
-    RunAll.mono (fun _ h => spBound_of_keep hM h) hleg.all, ?_, quiet_of_keep hil hleg.run hleg.all⟩
+    RunAll.mono (fun _ h => spBound_of_keep hM h) hleg.all, ?_,
+    .mk (quiet_of_keep hil hleg.run hleg.all) fun ho => ownBefore_of_block hM hC.blk (hin (hown ho))⟩
   · rw [H.exec]
     refine matchAt_keep hM rfl rfl rfl rfl rfl rfl hm' hw' (hleg.all _ (Nat.le_refl _) _ hleg.run)
       (by show (if (q :: qs).all (Lin.Cmp.holds s.frame) then s.pc + 1 else l) ≤ _
@@ -367,15 +401,16 @@ theorem BrLaws.sim_cmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
 /-- The case `jcmp cs l`. -/
 theorem BrLaws.sim_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt jumps)
     {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) (hsel : select D P = .ok AP)
-    (hwf : P.Wf) (F : RegAlloc.Flex P) :
-    StepOkAt abi C P AP symTab lo N F (cnt P) fun i => ∃ cs l, i = .jcmp cs l :=
-  hB.sim_cmp hO hl hil hsel hwf F fun _ ⟨cs, l, h⟩ => ⟨cs, l, h ▸ hB.cmpAs_jcmp cs l⟩
+    (hwf : P.Wf) (F : RegAlloc.Flex P) {own : Bool}
+    (hown : own = true → ∀ swap op r o l, (B.br swap op r o l).length ≤ 1 := by intro h; cases h) :
+    StepOkAt abi C P AP symTab lo N F (cnt P) (fun i => ∃ cs l, i = .jcmp cs l) own :=
+  hB.sim_cmp hO hl hil hsel hwf F (fun _ ⟨cs, l, h⟩ => ⟨cs, l, h ▸ hB.cmpAs_jcmp cs l⟩) hown
 
 /-- The case `jmp l`, whose block is one jump to the label, or nothing when the jump is silent. -/
 theorem BrLaws.sim_jmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt jumps)
     {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) (hsel : select D P = .ok AP)
-    (hwf : P.Wf) (F : RegAlloc.Flex P) :
-    StepOkAt abi C P AP symTab lo N F (cnt P) fun i => ∃ l, i = .jmp l := by
+    (hwf : P.Wf) (F : RegAlloc.Flex P) {own : Bool} :
+    StepOkAt abi C P AP symTab lo N F (cnt P) (fun i => ∃ l, i = .jmp l) own := by
   intro oracle costModel s s' m cy fn f a j ins _ hM hi ⟨l, he⟩ hs
   subst he
   by_cases hj : (jumps && jumpSilent fn.code s.pc l) = true
@@ -389,6 +424,7 @@ theorem BrLaws.sim_jmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
   obtain ⟨rfl, rfl⟩ := hsi
   have hlt : l < fn.code.length := hC.wf
   obtain ⟨is, code, hr, he, hcd⟩ := hC.code
+  have hsz := (Asm.resolveAt_size hl _ _ _ _ hr he).1
   obtain ⟨i, is', hri, hr', rfl⟩ := Asm.resolveAt_cons_inv hr
   cases hr'
   obtain ⟨e, es, hei, hes, rfl⟩ := Asm.encodeAll_cons_inv he
@@ -403,7 +439,11 @@ theorem BrLaws.sim_jmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
     (hO.ra_keep _ _ fun r _ _ => hk r)⟩,
     fun h => absurd h (by omega), RunAll.one (spBound_of_keep hM rfl) hst (spBound_of_keep hM hsp),
     by rw [hB.cnt_jmp]; simp [hj],
-    quiet_of_keep hil (Sem.run_one hst) (RunAll.one (Q := fun y => A.isa.sp y.regs = A.isa.sp m.regs) rfl hst hsp)⟩
+    .mk (quiet_of_keep hil (Sem.run_one hst) (RunAll.one (Q := fun y => A.isa.sp y.regs = A.isa.sp m.regs) rfl hst hsp))
+      fun _ => ownBefore_of_block hM hC.blk (RunBefore.one ⟨0, ?_, by rw [hM.rip]; simp⟩)⟩
+  -- the jump's encoding is not empty, so the block's start lies within it
+  have := (hil.encode_length i e hei).1
+  simp only [List.append_nil] at hsz; omega
 
 end Ops
 

@@ -207,6 +207,15 @@ theorem run_straight {oracle : Oracle} {is : List Instr} {s s' : State} (c : Nat
     (fun i hi _ _ hx => ⟨exec_rip (hs i hi).1 hx, exec_keepsSp (hs i hi).2 hx⟩)
     h
 
+/-- The run of `run_straight` has every state before its end within the instructions' code. -/
+theorem run_straight_pcIn {oracle : Oracle} {is : List Instr} {s s' : State} (c : Nat)
+    (hwx : s.mem.WxorX) (hc : s.mem.CodeAt s.regs.rip (is.flatMap encode))
+    (hs : ∀ i ∈ is, i.branches = false ∧ i.keepsSp = true) (h : runIs (A := arch) linux oracle is s = some s') :
+    Sel.RunBefore (A := arch) linux oracle (Sel.PcIn (A := arch) s.regs.rip (is.flatMap encode).length)
+      (s, c) is.length :=
+  Sel.run_straight_pcIn (A := arch) laws c hwx (encodeAll_eq is) hc
+    (fun i hi _ _ hx => ⟨exec_rip (hs i hi).1 hx, exec_keepsSp (hs i hi).2 hx⟩) h
+
 /- These are proved by `simp` rather than by `rfl`, because as `dsimp` steps their proofs would
 not check at reducible transparency when `simp` discharges a hypothesis such as `t.mem = m.mem`
 of `exec_ldI_of`. -/
