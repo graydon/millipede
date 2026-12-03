@@ -2443,11 +2443,119 @@ theorem rparamOps_eval (ps : List Ty) (f : Frame) (v : UInt64) (i : Nat) :
     obtain ⟨j', -, rfl⟩ := paramWords_slot _ _ _ o (List.mem_of_getElem? hx)
     simp only [Option.getD_some, eval_slot]; exact Frame.set_ne _ _ (by simp only [REXT, RRES, RY]; omega)
 
+/-- The code `sretBody` of a reference callee whose result goes through a result pointer, run in its
+own block `bc` from a frame `F` with the pointer `P` in slot `FR`, ends with `P` in `RA` and the
+result's bytes at `P`, and it keeps every byte `keep` marks. Its final memory differs from a memory
+where the body's end condition holds only at `P`. The code saves `P` after the parameters, moves the
+parameters' words down to `FR`, runs the body (`hbody`, which must keep the saved pointer as well),
+then loads `P` back into `RA` and copies the result's bytes through it. The result range lies in a
+reachable block apart from `bc`'s running block, and `keep` marks no byte of it or of the saved
+pointer. -/
+theorem sretBody_sim {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pair r (.tup os))}
+    {args : RArgs varTypes ps os} {S' : List SI} {keep pf : Nat → Prop} {bc : Blocks} {F : Frame}
+    {h : Heap} {w : World} {K : List Kont} {cl P : Nat} {R : Out (Ty.pair r (.tup os)).carrier}
+    (hrp : resPtr r = true) (hnh : w.halted = false)
+    (hsz : bc.cur.size = (callRefFrame body args).data) (hsep : bc.Sep)
+    (hFB : F BP = bc.cur.base) (hFP : F FR = UInt64.ofNat P)
+    (hPcov : bc.Covers P (P + r.size))
+    (hPapart : Disj bc.cur.base.toNat (callRefFrame body args).data P r.size)
+    (hkeep : ∀ a, keep a → InLive bc a → ¬ InR P r.size a ∧
+      ¬ InR (bc.cur.base.toNat + ((callRefFrame body args).paramBytes - 8)) 8 a)
+    (hbody : MSimAt run bc
+      ⟨lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
+          (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩,
+        .seq (.seq (.load .w64 RA (.slot BP) (UInt64.ofNat ((callRefFrame body args).paramBytes - 8)))
+          (copyB (.slot BP) (callRefFrame body args).paramBytes (.slot RA) 0 r.size)) :: K,
+        shiftFrame ((callOpsR r ps).length - FR - 1) F,
+        wr h (bc.cur.base.toNat + ((callRefFrame body args).paramBytes - 8)) (natBytes 8 (UInt64.ofNat P).toNat),
+        w, cl, Blocks.any⟩
+      (.seq (.seq (.load .w64 RA (.slot BP) (UInt64.ofNat ((callRefFrame body args).paramBytes - 8)))
+          (copyB (.slot BP) (callRefFrame body args).paramBytes (.slot RA) 0 r.size)) :: K)
+      (TQ (callTl r args) bc.cur.base.toNat (callRefFrame body args).paramBytes
+        (callRefFrame body args).paramLocs S' (.pair r (.tup os)))
+      (fun a => keep a ∨ InR (bc.cur.base.toNat + ((callRefFrame body args).paramBytes - 8)) 8 a) R pf) :
+    MSimAt run bc
+      ⟨sretBody ((callOpsR r ps).length - FR - 1) ((callRefFrame body args).paramBytes - 8)
+          (callRefFrame body args).paramBytes r.size
+          (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
+              (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩),
+        K, F, h, w, cl, Blocks.any⟩ K
+      (fun v f' m => (∃ (fq : Frame) (mq : Heap),
+        TQ (callTl r args) bc.cur.base.toNat (callRefFrame body args).paramBytes
+          (callRefFrame body args).paramLocs S' (.pair r (.tup os)) v fq mq ∧
+        (∀ a, a < UInt64.size → ¬ InR P r.size a → m (UInt64.ofNat a) = mq (UInt64.ofNat a))) ∧
+        Data.reprBytes v.1 (rd m P r.size) ∧ f' RA = UInt64.ofNat P)
+      keep R (fun _ => False) := by
+  -- the block's bounds, the result range's, and the saved pointer's place
+  have hcb : bc.cur.base.toNat + bc.cur.size < 2 ^ 64 := hsep.2 _ bc.cur_mem_reach
+  have hP64 : P + r.size < 2 ^ 64 := by
+    obtain ⟨blk, hb, -, h2⟩ := hPcov; have := hsep.2 _ hb; omega
+  have hpB : (callRefFrame body args).paramBytes = args.frame body.wordParam 0 + 8 := by simp [hrp]
+  have hdata : (callRefFrame body args).data = (callRefFrame body args).paramBytes + r.size + body.ownData := rfl
+  have hcovB : ∀ x y, bc.cur.base.toNat ≤ x → y ≤ bc.cur.base.toNat + (callRefFrame body args).data →
+      bc.Covers x y := fun x y h1 h2 => Blocks.Covers.cur h1 (by rw [hsz]; omega)
+  have hFB' : F BP = UInt64.ofNat bc.cur.base.toNat := by rw [hFB, UInt64.ofNat_toNat]
+  generalize bc.cur.base.toNat = Bn at hcb hPapart hkeep hbody hcovB hFB' ⊢
+  -- the saved pointer
+  let h₂ := wr h (Bn + ((callRefFrame body args).paramBytes - 8)) (natBytes 8 (UInt64.ofNat P).toNat)
+  have hst : Runs run bc
+      (.store .w64 (.slot BP) (UInt64.ofNat ((callRefFrame body args).paramBytes - 8)) (.slot FR)) F h F h₂ :=
+    Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (b := 8) (bp := Bn)
+      (o := (callRefFrame body args).paramBytes - 8) (hcovB _ _ (by omega) (by omega))
+      (by show _ < 2 ^ 64; omega) hFB'))
+      rfl (by simp only [eval_slot, hFB', hFP, ofNat_add_ofNat]; rw [store64_eq])
+  have hshB : ∀ (n : Nat) (G : Frame), shiftFrame n G BP = G BP := fun n G => by
+    simp only [shiftFrame]; rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [BP, FR]))]
+  refine MSimAt.runs hnh hst rfl (fun a ha hl => wr_out (by rw [natBytes_length]; show _ ≤ 2 ^ 64; omega)
+    (hl.lt64 hsep) (by rw [natBytes_length]; have := (hkeep a ha hl).2; unfold InR at this; omega)) ?_
+  refine MSimAt.reach hnh (shiftDown_reaches FR _ F h₂) (hshB _ _) (fun _ _ _ => rfl)
+    (fun _ _ h => h.elim) ?_
+  -- the body, then the epilogue
+  refine MSimAt.seq_intro hnh ((MSimAt.bindK hbody (fun _ => rfl) (fun a ha => ⟨Or.inl ha, ha⟩) ?_
+    (pf₂ := fun _ => False)
+    (r₂ := (⟨R.val, R.world, 0⟩ : Out (Ty.pair r (.tup os)).carrier))).of_eq rfl rfl (by simp))
+  intro fb mb hfb hv hm hh
+  -- the epilogue: load the saved pointer, copy the result through it
+  have hfbB : fb BP = UInt64.ofNat Bn := hfb.trans ((hshB ((callOpsR r ps).length - FR - 1) F).trans hFB')
+  have hptr : mb.load .w64 (fb BP + UInt64.ofNat ((callRefFrame body args).paramBytes - 8)) = UInt64.ofNat P := by
+    rw [hfbB, ofNat_add_ofNat, load64_eq, rd_congr (h := h₂) fun i hi =>
+      hm _ (Or.inr (by unfold InR; omega)) (hcovB _ _ (by omega) (by omega))]
+    have := rd_wr h (Bn + ((callRefFrame body args).paramBytes - 8))
+      (natBytes 8 (UInt64.ofNat P).toNat)
+      (by rw [natBytes_length]; first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega))
+    rw [natBytes_length] at this
+    rw [this, decodeLE_natBytes8]
+  obtain ⟨fe, hfe, hre⟩ := copyB_runs (run := run) (bl := bc)
+    (.slot BP) (.slot RA) (by decide) (by decide) r.size (callRefFrame body args).paramBytes 0 Bn P
+    (fb.set RA (mb.load .w64 (fb BP + UInt64.ofNat ((callRefFrame body args).paramBytes - 8)))) mb
+    (by simp only [eval_slot]; rw [Frame.set_ne _ _ (by decide)]; exact hfbB)
+    (by simp only [eval_slot, Frame.set_same]; exact hptr)
+    (by first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega))
+    (by first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega)) (by unfold Disj at hPapart; omega)
+    (hcovB _ _ (by omega) (by omega)) (by simpa using hPcov)
+  refine MSimAt.done hh (Runs.seq (Runs.load _ _ _ _ _ _ (acc_off (b := 8) (bp := Bn)
+    (o := (callRefFrame body args).paramBytes - 8) (hcovB _ _ (by omega) (by omega))
+    (by first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega)) hfbB)) hre) rfl rfl ?_ ?_ ?_
+  · rw [hfe BP (by decide), Frame.set_ne _ _ (by decide)]
+  · refine ⟨⟨fb, mb, hv, fun a ha hn => wr_out (by rw [rd_length]; first | (show _ ≤ 2 ^ 64; omega) |
+      (show _ < 2 ^ 64; omega)) ha (by rw [rd_length]; unfold InR at hn; omega)⟩, ?_,
+      by rw [hfe RA (by decide), Frame.set_same, hptr]⟩
+    obtain ⟨bs, hbr, hs0, -⟩ := hv
+    have := rd_wr mb (P + 0) (rd mb (Bn + (callRefFrame body args).paramBytes) r.size)
+      (by simp only [rd_length]; first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega))
+    rw [rd_length] at this
+    simp only [Nat.add_zero] at this ⊢; rw [this, ← hs0]
+    exact (pair_repr _ bs hbr).1
+  · intro a ha hl
+    have := (hkeep a ha hl).1
+    unfold InR at this
+    exact wr_out (by rw [rd_length]; first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega))
+      (hl.lt64 hsep) (by rw [rd_length]; omega)
+
 /-- The callee of a reference call whose result has bytes, which receives the result pointer `P` in
-slot `FR`, simulates its body and copies the result through the pointer. It saves the pointer after
-its parameters, moves the parameters' words down to `FR`, runs `callRef_body_sim`, then loads the
-pointer back and copies the result to `P`. At the end some memory `mq`, which differs from the final
-memory only at `P`, holds the handed-back tuple in tail mode `callTl`, and the bytes at `P`
+slot `FR`, simulates its body and copies the result through the pointer. Its body runs by
+`callRef_body_sim` and the rest by `sretBody_sim`. At the end some memory `mq`, which differs from
+the final memory only at `P`, holds the handed-back tuple in tail mode `callTl`, and the bytes at `P`
 represent the result. Every byte the caller keeps is unchanged. -/
 theorem callRef_sret_code {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
     {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
@@ -2468,13 +2576,13 @@ theorem callRef_sret_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
         K, (Frame.ofList ((callOpsR r ps).map (Operand.eval (f₁.set RRES (UInt64.ofNat P))))).set BP
           (bl'.push (callRefFrame body args).data).cur.base,
         bl'.enterHeap h₁ (callRefFrame body args).data, w, cl, Blocks.any⟩ K
-      (fun v _ m => ∃ (fq : Frame) (mq : Heap),
+      (fun v f' m => (∃ (fq : Frame) (mq : Heap),
         TQ (callTl r args) (bl'.push (callRefFrame body args).data).cur.base.toNat
           (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
           (args.semS body.wordParam (bl'.push (callRefFrame body args).data).cur.base.toNat shape.slotInfo env
             0 (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os)) v fq mq ∧
-        (∀ a, a < UInt64.size → ¬ InR P r.size a → m (UInt64.ofNat a) = mq (UInt64.ofNat a)) ∧
-        Data.reprBytes v.1 (rd m P r.size))
+        (∀ a, a < UInt64.size → ¬ InR P r.size a → m (UInt64.ofNat a) = mq (UInt64.ofNat a))) ∧
+        Data.reprBytes v.1 (rd m P r.size) ∧ f' RA = UInt64.ofNat P)
       (fun a => InLive bl' a ∧
         (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
         ¬ args.InMut shape.slotInfo env a)
@@ -2487,59 +2595,29 @@ theorem callRef_sret_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
   have hbase' : bl'.cur.base.toNat = shape.frameBase := hbc ▸ H.base
   have hcov := Blocks.cov_cur hbase' hsep.of_push
     (show shape.frameBytes + (args.bytes + r.size) ≤ bl'.cur.size by rw [hbc]; omega)
-  have htemp : bl'.Covers (shape.frameBase + shape.frameBytes)
-      (shape.frameBase + shape.frameBytes + args.temps body.wordParam 0) :=
-    hcov.1.mono (by omega) (by omega)
-  have hPcov : bl'.Covers (P + 0) (P + 0 + r.size) := hcov.1.mono (by omega) (by omega)
-  have hcov2 := hcov.2
-  simp only [UInt64.size] at hcov2
-  have hTemp := Blocks.Covers.out_callee hsep htemp
+  have hPcov : bl'.Covers P (P + r.size) := hcov.1.mono (by omega) (by omega)
   have hPapart := Blocks.Covers.out_callee hsep hPcov
+  have hTemp := Blocks.Covers.out_callee hsep (show bl'.Covers (shape.frameBase + shape.frameBytes)
+      (shape.frameBase + shape.frameBytes + args.temps body.wordParam 0) from hcov.1.mono (by omega) (by omega))
   have hB : (bl'.push (callRefFrame body args).data).cur.base.toNat =
       (bl'.calleeBase (callRefFrame body args).data).toNat := by simp [Blocks.push]
-  have hsz : (bl'.push (callRefFrame body args).data).cur.size = (callRefFrame body args).data := by
-    simp [Blocks.push]
   have hcb : (bl'.calleeBase (callRefFrame body args).data).toNat + (callRefFrame body args).data < 2 ^ 64 :=
     hsep.2 _ List.mem_cons_self
-  have hcovB : ∀ x y, (bl'.calleeBase (callRefFrame body args).data).toNat ≤ x →
-      y ≤ (bl'.calleeBase (callRefFrame body args).data).toNat + (callRefFrame body args).data →
-      (bl'.push (callRefFrame body args).data).Covers x y := fun x y h1 h2 =>
-    Blocks.Covers.cur (by rw [hB]; omega) (by rw [hB, hsz]; omega)
   have hout' : ∀ a, InLive bl' a → a < (bl'.calleeBase (callRefFrame body args).data).toNat ∨
       (bl'.calleeBase (callRefFrame body args).data).toNat + (callRefFrame body args).data ≤ a :=
     fun a hl => outside_callee hsep hl
   have hpB : (callRefFrame body args).paramBytes = args.frame body.wordParam 0 + 8 := by
     simp [hrp]
   have hdata : (callRefFrame body args).data = (callRefFrame body args).paramBytes + r.size + body.ownData := rfl
-  generalize (bl'.calleeBase (callRefFrame body args).data).toNat = Bn at hB hcb hTemp hPapart hcovB hout'
   -- the entry frame, with the result pointer in slot `FR`
-  let f₃ := f₁.set RRES (UInt64.ofNat P)
-  let F0 := Frame.ofList ((callOpsR r ps).map (Operand.eval f₃))
+  let F0 := Frame.ofList ((callOpsR r ps).map (Operand.eval (f₁.set RRES (UInt64.ofNat P))))
   let F0' := F0.set BP (bl'.push (callRefFrame body args).data).cur.base
-  have hF0'B : F0' BP = UInt64.ofNat Bn := by
-    simp only [F0']; rw [Frame.set_same, ← hB, UInt64.ofNat_toNat]
   have hF0'P : F0' FR = UInt64.ofNat P := by
     simp only [F0']; rw [Frame.set_ne _ _ (by decide)]
-    have := callOpsR_frame r ps f₃ 0; simp only [Nat.add_zero] at this
-    simp only [F0]; rw [this]; simp [f₃, hrp]
-  -- the saved pointer
-  let h₀ := bl'.enterHeap h₁ (callRefFrame body args).data
-  let h₂' := wr h₀ (Bn + ((callRefFrame body args).paramBytes - 8)) (natBytes 8 (UInt64.ofNat P).toNat)
-  have hst : Runs run (bl'.push (callRefFrame body args).data)
-      (.store .w64 (.slot BP) (UInt64.ofNat ((callRefFrame body args).paramBytes - 8)) (.slot FR)) F0' h₀ F0' h₂' :=
-    Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (b := 8) (bp := Bn)
-      (o := (callRefFrame body args).paramBytes - 8) (hcovB _ _ (by omega) (by omega))
-      (by show _ < 2 ^ 64; omega) hF0'B))
-      rfl (by simp only [eval_slot, hF0'B, hF0'P, ofNat_add_ofNat]; rw [store64_eq])
-  have h₂'_out : ∀ a, InLive bl' a → h₂' (UInt64.ofNat a) = h₀ (UInt64.ofNat a) := fun a hl => by
-    have := hout' a hl
-    exact wr_out (by rw [natBytes_length]; show _ ≤ 2 ^ 64; omega) (hl.lt64 hsep.of_push)
-      (by rw [natBytes_length]; omega)
+    have := callOpsR_frame r ps (f₁.set RRES (UInt64.ofNat P)) 0; simp only [Nat.add_zero] at this
+    simp only [F0]; rw [this]; simp [hrp]
   -- the parameters' words after the callee moves them down
-  have hshB : ∀ (n : Nat) (G : Frame), shiftFrame n G BP = G BP := fun n G => by
-    simp only [shiftFrame]; rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [BP, FR]))]
-  have hlen : (callOpsR r ps).length - FR - 1 =
-      (paramWords (fun _ => true) ps 0).length := by
+  have hlen : (callOpsR r ps).length - FR - 1 = (paramWords (fun _ => true) ps 0).length := by
     simp [callOpsR, hrp]
   have hGall : ∀ i, i < (paramWords (fun _ => true) ps 0).length →
       shiftFrame ((callOpsR r ps).length - FR - 1) F0' (FR + i) =
@@ -2552,20 +2630,28 @@ theorem callRef_sret_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
     simp only [F0]; rw [callOpsR_frame]
     simp only [hrp, ite_true, List.singleton_append, List.getD_cons_succ]
     exact rparamOps_eval ps f₁ _ i
+  have hshB : shiftFrame ((callOpsR r ps).length - FR - 1) F0' BP = F0' BP := by
+    simp only [shiftFrame]; rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp [BP, FR]))]
   -- the callee's body, protecting what the caller keeps and the saved pointer
-  have hbody := callRef_body_sim H ihb hCb F pass bl' (shiftFrame ((callOpsR r ps).length - FR - 1) F0') h₂'
-    hbc hbs hbln hsep (by rw [hshB]; exact Frame.set_same _ _ _)
-    hGall
-    (fun a ha => (h₂'_out a ha).trans (enterHeap_live h₁ hsep ha))
+  have hbody := callRef_body_sim H ihb hCb F pass bl' (shiftFrame ((callOpsR r ps).length - FR - 1) F0')
+    (wr (bl'.enterHeap h₁ (callRefFrame body args).data)
+      ((bl'.push (callRefFrame body args).data).cur.base.toNat + ((callRefFrame body args).paramBytes - 8))
+      (natBytes 8 (UInt64.ofNat P).toNat))
+    hbc hbs hbln hsep (by rw [hshB]; exact Frame.set_same _ _ _) hGall
+    (fun a ha => by
+      have := hout' a ha
+      rw [wr_out (by rw [natBytes_length, hB]; show _ ≤ 2 ^ 64; omega) (ha.lt64 hsep.of_push)
+        (by rw [natBytes_length, hB]; omega)]
+      exact enterHeap_live h₁ hsep ha)
     (fun a => (InLive bl' a ∧
         (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
         ¬ args.InMut shape.slotInfo env a) ∨
-      InR (Bn + args.frame body.wordParam 0) 8 a)
+      InR ((bl'.push (callRefFrame body args).data).cur.base.toNat + ((callRefFrame body args).paramBytes - 8)) 8 a)
     (fun a ha => by
       rcases ha with ha | ha
       · exact callRef_keep H bl' hsep a ha.1 ha.2.1 ha.2.2
       have hdz : (callTl r args).dsz (.pair r (.tup os)) = r.size := rfl
-      rw [hB, hdz]
+      rw [hB] at ha ⊢; rw [hdz]
       unfold InR at ha
       refine ⟨by omega, fun e => by unfold InR at e; omega, fun e => ?_⟩
       rcases args.inW_semS 0 _ 0 e with e | e | e
@@ -2577,53 +2663,11 @@ theorem callRef_sret_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
     (.seq (.seq (.load .w64 RA (.slot BP) (UInt64.ofNat ((callRefFrame body args).paramBytes - 8)))
       (copyB (.slot BP) (callRefFrame body args).paramBytes (.slot RA) 0 r.size)) :: K) cl
   rw [callTl_hb] at hbody
-  refine MSimAt.runs H.notHalted hst rfl (fun a ha _ => h₂'_out a ha.1) ?_
-  refine MSimAt.reach H.notHalted (shiftDown_reaches FR _ F0' h₂') (hshB _ _) (fun _ _ _ => rfl)
-    (fun _ _ h => h.elim) ?_
-  refine MSimAt.seq_intro H.notHalted ((MSimAt.bindK hbody (fun _ => rfl) (fun a ha => ⟨Or.inl ha, ha⟩) ?_
-    (pf₂ := fun _ => False)
-    (r₂ := (⟨(body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val,
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world, 0⟩ :
-        Out (Ty.pair r (.tup os)).carrier))).of_eq rfl rfl (by simp))
-  intro fb mb hfb hv hm hh
-  -- the epilogue: load the saved pointer, copy the result through it
-  have hfbB : fb BP = UInt64.ofNat Bn := hfb.trans ((hshB ((callOpsR r ps).length - FR - 1) F0').trans hF0'B)
-  have hsaveL : ∀ i, i < 8 → InLive (bl'.push (callRefFrame body args).data)
-      (Bn + ((callRefFrame body args).paramBytes - 8) + i) :=
-    fun i hi => hcovB _ _ (by omega) (by omega)
-  have hptr : mb.load .w64 (fb BP + UInt64.ofNat ((callRefFrame body args).paramBytes - 8)) = UInt64.ofNat P := by
-    rw [hfbB, ofNat_add_ofNat, load64_eq, rd_congr (h := h₂') fun i hi =>
-      hm _ (Or.inr (by unfold InR; omega)) (hsaveL i hi)]
-    have := rd_wr h₀ (Bn + ((callRefFrame body args).paramBytes - 8))
-      (natBytes 8 (UInt64.ofNat P).toNat)
-      (by rw [natBytes_length]; first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega))
-    rw [natBytes_length] at this
-    rw [this, decodeLE_natBytes8]
-  obtain ⟨fe, hfe, hre⟩ := copyB_runs (run := run) (bl := bl'.push (callRefFrame body args).data)
-    (.slot BP) (.slot RA) (by decide) (by decide) r.size (callRefFrame body args).paramBytes 0 Bn P
-    (fb.set RA (mb.load .w64 (fb BP + UInt64.ofNat ((callRefFrame body args).paramBytes - 8)))) mb
-    (by simp only [eval_slot]; rw [Frame.set_ne _ _ (by decide)]; exact hfbB)
-    (by simp only [eval_slot, Frame.set_same]; exact hptr)
-    (by first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega))
-    (by first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega)) (by omega)
-    (hcovB _ _ (by omega) (by omega)) (hPcov.push _)
-  refine MSimAt.done hh (Runs.seq (Runs.load _ _ _ _ _ _ (acc_off (b := 8) (bp := Bn)
-    (o := (callRefFrame body args).paramBytes - 8) (hcovB _ _ (by omega) (by omega))
-    (by first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega)) hfbB)) hre) rfl rfl ?_ ?_ ?_
-  · rw [hfe BP (by decide), Frame.set_ne _ _ (by decide)]
-  · refine ⟨fb, mb, hv, fun a ha hn => wr_out (by rw [rd_length]; first | (show _ ≤ 2 ^ 64; omega) |
-      (show _ < 2 ^ 64; omega)) ha (by rw [rd_length]; unfold InR at hn; omega), ?_⟩
-    obtain ⟨bs, hbr, hs0, -⟩ := hv
-    rw [hB] at hs0
-    have := rd_wr mb (P + 0) (rd mb (Bn + (callRefFrame body args).paramBytes) r.size)
-      (by simp only [rd_length]; first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega))
-    rw [rd_length] at this
-    simp only [Nat.add_zero] at this ⊢; rw [this, ← hs0]
-    exact (pair_repr _ bs hbr).1
-  · intro a ha hl
-    have h2 := ha.2.1
-    exact wr_out (by rw [rd_length]; first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega))
-      (hl.lt64 hsep) (by rw [rd_length]; omega)
+  refine sretBody_sim hrp H.notHalted (by simp [Blocks.push]) hsep (Frame.set_same _ _ _) hF0'P
+    (hPcov.push _) (by rw [hB]; unfold Disj; omega) (fun a ha _ => ?_) hbody
+  have := hout' a ha.1
+  have h2 := ha.2.1
+  rw [hB]; unfold InR; omega
 
 /-- A reference call whose result has bytes simulates `exec`. The caller passes the arguments and the
 address of the result's bytes at its watermark above the temporaries, the callee copies the result
@@ -2672,13 +2716,13 @@ theorem callRef_sim_sret {varTypes ps os : List Ty} {r u : Ty} {name : String} {
     (prot₂ := Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo
       shape.writable)
     (pf := SProt shape.locations shape.writable)
-    (Q₁ := fun bl' v _ m => ∃ (fq : Frame) (mq : Heap),
+    (Q₁ := fun bl' v f' m => (∃ (fq : Frame) (mq : Heap),
       TQ (callTl r args) (bl'.push (callRefFrame body args).data).cur.base.toNat
         (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
         (args.semS body.wordParam (bl'.push (callRefFrame body args).data).cur.base.toNat shape.slotInfo env
           0 (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os)) v fq mq ∧
-      (∀ a, a < UInt64.size → ¬ InR P r.size a → m (UInt64.ofNat a) = mq (UInt64.ofNat a)) ∧
-      Data.reprBytes v.1 (rd m P r.size))
+      (∀ a, a < UInt64.size → ¬ InR P r.size a → m (UInt64.ofNat a) = mq (UInt64.ofNat a))) ∧
+      Data.reprBytes v.1 (rd m P r.size) ∧ f' RA = UInt64.ofNat P)
     (prot₁ := fun bl' a => InLive bl' a ∧
       (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
       ¬ args.InMut shape.slotInfo env a)
@@ -2701,7 +2745,7 @@ theorem callRef_sim_sret {varTypes ps os : List Ty} {r u : Ty} {name : String} {
     (fun _ x hx _ => (hwF _ (by simp) x hx).trans (hk₃ x hx).symm)
     (fun bl' f' m₁ hbc hbs hbln hsep hv hm hh => by
       -- the caller's memory after the call, then the continuation under the result's binder
-      obtain ⟨fq, mq, hq', hmq, hres⟩ := hv
+      obtain ⟨⟨fq, mq, hq', hmq⟩, hres, -⟩ := hv
       have hP : ∀ a, (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) →
           ¬ InR P r.size a := fun a ha e => by unfold InR at e; simp only [P] at e; omega
       obtain ⟨hwb, -⟩ := callRef_back H hmo F pass bl' hbc hbs hbln hsep _ hq' fun a hl ha hn =>

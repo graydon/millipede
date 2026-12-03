@@ -8,11 +8,6 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
-- `Flat.lowerRefEntry.Statement` — Millipede/Compile/RefEntryStatement.lean — that the code of a
-  function with reference parameters, run from its own block with its referents in lent blocks,
-  returns its result as words and leaves each `&mut` parameter's final value at its referent:
-  the proof needs the lowering's hypotheses `MHyp` built at the root block for parameters whose
-  referents are outside every live block, as `callRef_calleeHyp` builds them from a caller's.
 - `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone by
   `Mod.build` link to bytes sound for the root program: `modules_sound_eq` proves it from the open
   statement `BuildSrcLink.Statement` below for interface definitions equal to the exporters'
