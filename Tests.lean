@@ -122,6 +122,7 @@ public import Tests.Utf8
 public import Tests.Sugar
 public import Tests.ByName
 public import Tests.Prune
+public import Tests.ModuleEntryPins
 public import Tests.SliceView
 public import Tests.BackOk
 public import Tests.RaStats

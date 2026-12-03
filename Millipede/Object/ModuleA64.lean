@@ -35,7 +35,8 @@ def a64Tgt (o : Compile.Options) : Tgt :=
     costModel := A64.costModel
     linkCfg := Link.Config.a64Linux
     opts := ⟨"arm64-linux", o⟩
-    cEntry := fun _ => false }
+    cEntry := fun _ => false
+    entryPinsOk := fun _ _ => true }
 
 end Millipede.Mod
 -- from Millipede/Object/ModuleSym.lean

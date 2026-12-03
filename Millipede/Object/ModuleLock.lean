@@ -133,6 +133,9 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
     (stacksOf (T.target.frameModel.words T.k T.c) out.imports ps.p)
   /-- every function's stack is within `maxStack` -/
   stackLe : ∀ sg ∈ out.exports, sg.stack ≤ maxStack
+  /-- every export's entry map passes the target's check `entryPinsOk` against its argument words
+  past the fixed ones -/
+  pins : ∀ j sg, out.exports[j]? = some sg → T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg = true
   base : out.imports.length = s.imports.length
   /-- each imported signature carries the name the module imports it by, which `importSigs`
   checks -/
@@ -146,8 +149,27 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
 
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps := by
-  obtain ⟨imps, ps, hi, hp, rfl, he, hst, hm, hg, hmain, hc, hopts⟩ := compile_ok h
-  exact ⟨ps, ⟨hp, he, hst, importSigs_length hi, importSigs_names hi, hm, hg, hmain, hc, hopts⟩⟩
+  obtain ⟨imps, ps, hi, hp, rfl, he, hst, hpin, hm, hg, hmain, hc, hopts⟩ := compile_ok h
+  exact ⟨ps, ⟨hp, he, hst, hpin, importSigs_length hi, importSigs_names hi, hm, hg, hmain, hc, hopts⟩⟩
+
+/-- In an x64 module compile, the entry map of every export with at most six argument words past the
+fixed ones pins each of them to its C argument register: each pair `(y, x)` has `y = FR + i` for an
+`i` below the number of those words and `x` the location of argument register `i`, with `k`
+preserved register locations. The compile's check `entryPinsOk` of the export's signature gives it
+(`ModRun.pins`), read at any number `base` of imports. -/
+theorem ModRun.entryPin {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
+    (M : ModRun (x64Tgt o) o s out ps) {j : Nat} {sg : Sig} (hj : out.exports[j]? = some sg)
+    (base : Nat) (hq : argWordsAt s.words base (base + j) - Flat.FR ≤ 6) :
+    ∀ p ∈ sg.entry, Flat.FR ≤ p.1 ∧ p.1 - Flat.FR < argWordsAt s.words base (base + j) - Flat.FR ∧
+      p.2 = Compile.x64K o + Compile.x64Args.getD (p.1 - Flat.FR) 0 := by
+  have hw : argWordsAt s.words base (base + j) = s.words.getD j 0 := by simp [argWordsAt]; omega
+  have h := M.pins j sg hj
+  rw [hw] at hq ⊢
+  simp only [x64Tgt, entryPins, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
+    List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  rcases h with h | h
+  · exact absurd (by simpa [Compile.x64Args] using hq) h
+  · intro p hp; have := h p hp; exact ⟨this.1.1, this.1.2, this.2⟩
 
 /-- The facts of a module's passes that the checks of the program read. -/
 structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)

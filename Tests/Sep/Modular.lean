@@ -135,9 +135,11 @@ def add2Regs (w : Nat) : Option (List X64.Reg) :=
 
 -- Nothing in its module calls `add2`, and its two word parameters still arrive in `rdi rsi`,
 -- because the pins follow the argument words its source records. With 0 recorded words they
--- arrive elsewhere.
+-- would arrive elsewhere, so the compile refuses the module.
 #guard add2Regs (Flat.FR + 2) == some [.rdi, .rsi]
-#guard (add2Regs 0).isSome && add2Regs 0 != some [.rdi, .rsi]
+#guard match Mod.compile (Mod.x64Tgt {}) {} (add2Src 0) (fun _ => none) with
+  | .ok _ => false
+  | .error e => (e.splitOn "C argument register at entry").length > 1
 
 -- `add2`'s signature names its source function, whose `requires` a caller establishes, and an
 -- instance of a generic function names the generic function.
@@ -155,13 +157,10 @@ def add2CSyms (w : Nat) : List (String × Nat × Nat) :=
       (ob.symbols.filter (·.global)).map fun sy => (sy.name, sy.sec, sy.offset)
   | .error _ => []
 
--- C calls `add2` by its C name `mpc_add2`, a second global symbol at `add2`'s address. Without its
--- recorded argument words `add2` reads its parameters outside the argument registers, so it gets
--- no C name.
+-- C calls `add2` by its C name `mpc_add2`, a second global symbol at `add2`'s address.
 #guard match add2CSyms (Flat.FR + 2) with
   | [(n, s, off), (c, s', off')] => n == "add2" && c == "mpc_add2" && s == s' && off == off'
   | _ => false
-#guard (add2CSyms 0).map (·.1) == ["add2"]
 
 /-- On target `t` under the standard convention, the passes of module A, which holds `twist`,
 whose first parameter is live across its call of `mix`: whether an entry copy was inserted,

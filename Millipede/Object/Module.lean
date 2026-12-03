@@ -271,6 +271,9 @@ structure Tgt where
   opts : OptKey
   /-- whether C may call an exported function with the signature given -/
   cEntry : Sig → Bool
+  /-- whether the entry map of an exported function with the signature given and the number of
+  argument words given past the fixed ones places each argument word where a C caller passes it -/
+  entryPinsOk : Nat → Sig → Bool
 
 /-- The check of the standard convention's arguments on function `i` of a view with live sets
 `lv`, whose code is `fn`: the locations live at its entry lie in the argument locations
@@ -300,6 +303,16 @@ def cCallable (k : Nat) (s : Sig) : Bool :=
       match s.entry.filter (·.2 == x) with
       | [(y, _)] => argAt y x
       | _ => false
+
+/-- Whether the entry map of signature `s` of a function with `q` argument words past the fixed
+ones, under the x64 standard convention with `k` preserved register locations, pins each argument
+word to its C argument register, which a function with more words than C's argument registers is
+not asked. Each pair `(y, x)` of the map then has `y = FR + i` for some `i < q` and `x` the location
+of argument register `i`, so a caller that passes the words in C's argument registers enters the
+function with each word where the function reads it. -/
+def entryPins (k q : Nat) (s : Sig) : Bool :=
+  !decide (q ≤ Compile.x64Args.length) || s.entry.all fun (y, x) =>
+    decide (Flat.FR ≤ y) && decide (y - Flat.FR < q) && x == k + Compile.x64Args.getD (y - Flat.FR) 0
 
 /-- The exports of `exps` that C may call by their C names under `cEntry`, leaving out every
 function whose C name another such function shares. -/
@@ -333,7 +346,8 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     costModel := X64.costModel
     linkCfg := Link.Config.x64Linux
     opts := ⟨"x64-linux", o⟩
-    cEntry := cCallable k }
+    cEntry := cCallable k
+    entryPinsOk := entryPins k }
 
 
 /-- The module backend of target `t` under options `o`. -/
@@ -736,6 +750,9 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
     (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p)
   unless exps.all (fun sg => decide (sg.stack ≤ maxStack)) do
     throw s!"module {s.name}: the stack of {(exps.filter (fun sg => decide (maxStack < sg.stack))).map (·.name)} exceeds 2^47 bytes"
+  let badPins := (exps.zipIdx).filter fun (sg, j) => !T.entryPinsOk (ws.getD j 0 - Flat.FR) sg
+  unless badPins.isEmpty do
+    throw s!"module {s.name}: the register allocation does not keep each argument of {badPins.map (·.1.name)} in its C argument register at entry"
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   pure { prog := s.prog, name := s.name, opts := T.opts,
          hasMain := s.top.isSome,

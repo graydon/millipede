@@ -165,6 +165,7 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
       out.exports = expsOf imps.length s.lin ps ps.pot.get
         (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) ∧
       (∀ sg ∈ out.exports, sg.stack ≤ maxStack) ∧
+      (∀ j sg, out.exports[j]? = some sg → T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg = true) ∧
       emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
       out.hasMain = s.top.isSome ∧ noCCalls ps.p = true ∧
       out.opts = T.opts := by
@@ -185,10 +186,20 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
   cases hs : exps.all (fun sg => decide (sg.stack ≤ maxStack))
   case false => simp [hs] at h; cases h
   simp only [hs] at h
+  cases hb : (exps.zipIdx.filter fun x => !T.entryPinsOk (s.words.getD x.2 0 - Flat.FR) x.1).isEmpty
+  case false => simp only [hb] at h; cases h
+  simp only [hb] at h
   obtain ⟨r, hr, h⟩ := Link.bind_ok h
   cases h
-  refine ⟨imps, ps, hi, hp, rfl, hx.symm, fun sg hsg => ?_, hr, rfl, rfl, hc, rfl⟩
-  simpa using List.all_eq_true.1 hs sg hsg
+  refine ⟨imps, ps, hi, hp, rfl, hx.symm, fun sg hsg => ?_, fun j sg hj => ?_, hr, rfl, rfl, hc, rfl⟩
+  · simpa using List.all_eq_true.1 hs sg hsg
+  · -- the export `j` is the pair `(sg, j)` of `exps.zipIdx`, which the check leaves out
+    have hm : (sg, j) ∈ exps.zipIdx := List.mem_iff_getElem?.2 ⟨j, by simp [List.getElem?_zipIdx, hj]⟩
+    have hf := fun hbad => List.isEmpty_iff.1 hb ▸ List.mem_filter.2 ⟨hm, hbad⟩
+    cases hok : T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg
+    · exact absurd (hf (show (!T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg) = true by
+        rw [hok]; rfl)) List.not_mem_nil
+    · rfl
 
 end Millipede.Mod
 
