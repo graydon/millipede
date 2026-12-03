@@ -66,9 +66,11 @@ open RegAlloc (LocMap LiveSets)
 `frame0` is its frame before register allocation and `frame` after it, `entry` the locations of
 its parameters at its entry, `live` the locations live at its entry, `data` the bytes of its data block,
 `pot` the recorded bound on the instructions that run from its entry before its ticks pay for them,
-rounded up by `sigPot`, or `none` when its entry is never reached, and `source` the name of the
+rounded up by `sigPot`, or `none` when its entry is never reached, `source` the name of the
 source function it compiles, whose `requires` is the precondition a caller establishes, so an
-importer names that precondition without the callee's body. This is data. -/
+importer names that precondition without the callee's body, and `stack` the bytes of stack that a
+call of it uses at most, its return address included, with each function it imports counted at its
+own signature's `stack`. This is data. -/
 structure Sig where
   name : String
   rets : Nat
@@ -79,6 +81,7 @@ structure Sig where
   data : Nat
   pot : Option Int
   source : String
+  stack : Nat
 deriving Repr, DecidableEq, Inhabited
 
 /-- The key under which a compiled module records the target and the options of its compile, and
@@ -116,11 +119,12 @@ theorem le_slack (v : Int) : v ≤ slack v := by
 /-- The potential that a signature records for a function that returns `n` words and whose entry
 has potential `v`. A caller in another module pays it at the call, and it pays for what the
 function's code runs beyond its ticks and beyond the entry sequence and save stores that the
-caller's count of the call includes: the entry's potential, at least 0, the two moves of the
-returned words at most in the function's return, and the moves of the returned words after the
-call beyond one move per word. The sum is rounded up by `slack`. -/
+caller's count of the call includes: the entry's potential, at least 0, eight instructions for the
+moves of the returned words in the function's return, which the run of an outside caller's call
+bounds by the most words a function returns, and the moves of the returned words after the call
+beyond one move per word. The sum is rounded up by `slack`. -/
 def sigPot (n : Nat) (v : Int) : Int :=
-  slack (max v 0 + 2 + ((Sel.CallOps.resFuel n : Int) - n))
+  slack (max v 0 + 8 + ((Sel.CallOps.resFuel n : Int) - n))
 
 theorem resFuel_ge (n : Nat) : n ≤ Sel.CallOps.resFuel n := by
   unfold Sel.CallOps.resFuel; omega
@@ -128,8 +132,8 @@ theorem resFuel_ge (n : Nat) : n ≤ Sel.CallOps.resFuel n := by
 /-- The recorded potential pays for the entry's potential, the moves of the returned words in the
 return and the moves after the call. -/
 theorem over_le_sigPot (n : Nat) (v : Int) :
-    (v.toNat : Int) + 2 + Sel.CallOps.resFuel n ≤ sigPot n v + n := by
-  have := le_slack (max v 0 + 2 + ((Sel.CallOps.resFuel n : Int) - n))
+    (v.toNat : Int) + 8 + Sel.CallOps.resFuel n ≤ sigPot n v + n := by
+  have := le_slack (max v 0 + 8 + ((Sel.CallOps.resFuel n : Int) - n))
   unfold sigPot; omega
 
 theorem le_sigPot (n : Nat) (v : Int) : v ≤ sigPot n v := by
@@ -636,16 +640,26 @@ has no `requires`. -/
 def sourceOf (name : String) : String :=
   if name == entrySym then "" else (name.splitOn "#").headD name
 
+/-- The largest stack in bytes that a module's compile accepts for a function, so that the stack
+of every exported function fits below the top of the address space with room to place it. -/
+def maxStack : Nat := 2 ^ 47
+
+/-- The stack each function of a module uses at most in bytes, by function number, under the frame
+model `frameModel`: an import counts its signature's `stack` rounded up to whole words, and each of
+the module's functions `p` counts its frame, its data block and its deepest callee. -/
+def stacksOf (frameModel : FrameModel) (imps : List Sig) (p : List Lin.Fn) : List Nat :=
+  Lin.needsFrom frameModel (imps.map fun sg => 8 * ((sg.stack - 1) / 8 + 1)) p
+
 /-- The signatures a module exports, from its own functions `own` and the functions after the
-branch pass `q` and after allocation `p`, the maps, live sets and potentials `N` of its passes `ps`,
-numbered from `base`. -/
-def expsOf (base : Nat) (own : List Lin.Fn) (ps : Passes) (N : Sel.Cert) :
+branch pass `q` and after allocation `p`, the maps, live sets and potentials `N` of its passes `ps`
+and the stacks `stk`, numbered from `base`. -/
+def expsOf (base : Nat) (own : List Lin.Fn) (ps : Passes) (N : Sel.Cert) (stk : List Nat) :
     List Sig :=
   ((own.zip ps.q).zip ps.p).zipIdx base |>.map fun (((fo, fq), fp), i) =>
     { name := fo.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
       entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
       data := fp.data, pot := (N i 0).map (sigPot fp.ret.length),
-      source := sourceOf fo.name : Sig }
+      source := sourceOf fo.name, stack := stk.getD i 0 : Sig }
 
 /-- The names that program `P` defines. -/
 def _root_.Millipede.Asm.Prog.defNames {A : Asm.Arch} (P : Asm.Prog A) : List String :=
@@ -719,6 +733,9 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   unless noCCalls ps.p do
     throw s!"module {s.name}: calls of C functions are compiled only in a whole program"
   let exps := expsOf imps.length s.lin ps ps.pot.get
+    (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p)
+  unless exps.all (fun sg => decide (sg.stack ≤ maxStack)) do
+    throw s!"module {s.name}: the stack of {(exps.filter (fun sg => decide (maxStack < sg.stack))).map (·.name)} exceeds 2^47 bytes"
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   pure { prog := s.prog, name := s.name, opts := T.opts,
          hasMain := s.top.isSome,

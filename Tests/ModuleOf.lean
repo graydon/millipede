@@ -95,8 +95,8 @@ example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).byt
 example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 15 = 0 := rfl
 example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 24 = 0 := rfl
 
-#guard Mod.sigPot 2 (-50) == 8
+#guard Mod.sigPot 2 (-50) == 16
 #guard Mod.sigPot 2 6 == 16
-#guard Mod.sigPot 2 100 == 104
+#guard Mod.sigPot 2 100 == 112
 
 end Millipede.Tests.ModuleOf

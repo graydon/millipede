@@ -130,6 +130,9 @@ the exports they give and whether it holds the entry function. -/
 structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Passes) : Prop where
   passes : passes T o (out.imports.toArray[·]?) out.imports.length (argWordsAt s.words out.imports.length) s.lin = .ok ps
   exports : out.exports = expsOf out.imports.length s.lin ps ps.pot.get
+    (stacksOf (T.target.frameModel.words T.k T.c) out.imports ps.p)
+  /-- every function's stack is within `maxStack` -/
+  stackLe : ∀ sg ∈ out.exports, sg.stack ≤ maxStack
   base : out.imports.length = s.imports.length
   /-- each imported signature carries the name the module imports it by, which `importSigs`
   checks -/
@@ -143,8 +146,8 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
 
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps := by
-  obtain ⟨imps, ps, hi, hp, rfl, he, hm, hg, hmain, hc, hopts⟩ := compile_ok h
-  exact ⟨ps, ⟨hp, he, importSigs_length hi, importSigs_names hi, hm, hg, hmain, hc, hopts⟩⟩
+  obtain ⟨imps, ps, hi, hp, rfl, he, hst, hm, hg, hmain, hc, hopts⟩ := compile_ok h
+  exact ⟨ps, ⟨hp, he, hst, importSigs_length hi, importSigs_names hi, hm, hg, hmain, hc, hopts⟩⟩
 
 /-- The facts of a module's passes that the checks of the program read. -/
 structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
@@ -248,8 +251,8 @@ end Millipede.Mod
 
 namespace Millipede.Mod
 
-theorem expsOf_get {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {j : Nat}
-    {sg : Sig} (h : (expsOf base own ps N)[j]? = some sg) :
+theorem expsOf_get {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
+    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk)[j]? = some sg) :
     ∃ fo fq fp, own[j]? = some fo ∧ ps.q[j]? = some fq ∧ ps.p[j]? = some fp ∧
       sg.frame0 = fq.frame ∧ sg.frame = fp.frame ∧ sg.data = fp.data ∧ sg.rets = fp.ret.length ∧
       sg.entry = RegAlloc.mapOf ps.maps (base + j) 0 ∧ sg.live = RegAlloc.liveAt ps.lv (base + j) 0 := by
@@ -258,6 +261,16 @@ theorem expsOf_get {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert}
     simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
   subst h
   exact ⟨_, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by rw [Nat.add_comm], by rw [Nat.add_comm]⟩
+
+/-- The stack that an exported signature records is the stack `stk` gives its function. -/
+theorem expsOf_stack {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
+    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk)[j]? = some sg) :
+    sg.stack = stk.getD (base + j) 0 := by
+  simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
+  cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
+    simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
+  subst h
+  simp [Nat.add_comm]
 
 /-- The renumbering of module `s`, number `m` of `srcs`, into the program they make together. -/
 def atM (srcs : List Src) (m : Nat) (s : Src) : Nat → Nat :=
@@ -352,9 +365,9 @@ structure Run (T : Tgt) (o : Compile.Options) (srcs : List Src) (outs : List Out
     outs[m]? = some out → out.imports[g]? = some sg →
     atM srcs m s g < offAt Src.len srcs m ∧ (outs.flatMap (·.exports))[atM srcs m s g]? = some sg
 
-theorem expsOf_names {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert}
+theorem expsOf_names {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
     (hq : ps.q.length = own.length) (hp : ps.p.length = own.length) :
-    (expsOf base own ps N).map (·.name) = own.map (·.name) := by
+    (expsOf base own ps N stk).map (·.name) = own.map (·.name) := by
   simp only [expsOf, List.map_map]
   apply List.ext_getElem?
   intro j

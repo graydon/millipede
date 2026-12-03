@@ -173,3 +173,4 @@ The tests are in `Tests/Driver.lean`.
 | ``compile refused `p`: …`` | the compiler cannot translate a construct of the program, named in the message |
 | ``compile: the unit u is proved safe only for 64-bit sizes, and the target t has 32-bit sizes: …`` | the program has only `p.safe64`, and the message names the chain of `requires` that needs 64-bit sizes (`Tests/Widths.lean`) |
 | ``refused: `p.safe64` is not a proof of `p.Safe` at the widths of the entry`` | an entry claims widths that its proof does not cover |
+| `module m: the stack of [f] exceeds 2^47 bytes` | a function of module `m` uses more than 2^47 bytes of stack, counting the stacks its imports record, so its contract could not place its blocks; shrink the frames or data blocks along its deepest chain of calls (`Tests/Sep/Modular.lean`) |

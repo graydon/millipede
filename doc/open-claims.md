@@ -110,6 +110,10 @@ affected.
 - A borrow of two places, the Core term `Exp.borrowMut2` (Millipede/Core/Exp.lean), is refused by
   `Exp.memOk` unless its place is two elements `p[i], p[j]` of a contiguous array or a view, because
   the lowering takes the two addresses from that place's address code.
+- A module compiled on its own refuses a function whose stack, with each import counted at the
+  stack its signature records, exceeds `Mod.maxStack`, 2^47 bytes (Millipede/Object/Module.lean),
+  because an export's contract answers only from a placement of its blocks, which exists only for a
+  stack that fits below the top of the address space.
 - A `&mut` borrow body or reference callee is refused when it does not hand back its references
   in place, which only Core terms written by hand can do.
 - A `&mut` argument through a `Slots` cell is refused when the cell is not reached by certified

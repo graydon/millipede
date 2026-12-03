@@ -21,7 +21,9 @@ System V argument registers, and a function whose parameter is live across a cal
 its module copies the parameter at the function's entry. Such a function also has its C name, a
 second symbol at its address through which C calls it. A program whose entry function has a data
 block compiles module by module, and the check refuses an entry function without those bytes.
-A function that calls another of its module many times still comes after it in the module.
+A function that calls another of its module many times still comes after it in the module. A
+module's signature records the stack each function uses with its imports counted at their recorded
+stacks, and the compile refuses a function whose stack exceeds 2^47 bytes.
 -/
 
 namespace Millipede.Tests.Sep.Modular
@@ -188,5 +190,38 @@ def twistCopies (t : Target) : List Bool :=
 /-- info: [[true, true, false]] -/
 #guard_msgs in
 #eval [x64Linux].map twistCopies
+
+/-- `add2`'s signature, compiled with its recorded argument words, with its recorded stack set to
+`n` bytes. -/
+def add2Sig (n : Nat) : Option Mod.Sig :=
+  match Mod.compile (Mod.x64Tgt {}) {} (add2Src (Flat.FR + 2)) (fun _ => none) with
+  | .ok out => out.exports.head?.map fun sg => { sg with stack := n }
+  | .error _ => none
+
+/-- A module of one function, `call2`, which passes its two word parameters to the import `add2`
+and returns its result. -/
+def call2Src : Mod.Src :=
+  { prog := "p", name := "n", imports := ["add2"], deps := ["m"], top := none, info := none,
+    fns := [{ name := "call2", frame := Flat.FR + 3, data := 0, words := Flat.FR + 2,
+              ret := [.slot (Flat.FR + 2)],
+              body := .call 0 ((List.range (Flat.FR + 2)).map .slot) (Flat.FR + 2) }] }
+
+/-- The stacks that `call2`'s module records for its functions, compiled against `add2`'s signature
+with a recorded stack of `n` bytes, or the compile's error. -/
+def call2Stacks (n : Nat) : Except String (List Nat) :=
+  match add2Sig n with
+  | some sg => (Mod.compile (Mod.x64Tgt {}) {} call2Src
+      (fun x => if x == "add2" then some sg else none)).map fun out => out.exports.map (·.stack)
+  | none => .error "add2 does not compile"
+
+-- Against an `add2` that uses 64 bytes of stack, `call2` records 128, which adds its own frame and
+-- return address; against one that uses 2^48 bytes, the compile refuses `call2`.
+/-- info: Except.ok [128] -/
+#guard_msgs in
+#eval call2Stacks 64
+
+/-- info: Except.error "module n: the stack of [call2] exceeds 2^47 bytes" -/
+#guard_msgs in
+#eval call2Stacks (2 ^ 48)
 
 end Millipede.Tests.Sep.Modular

@@ -162,7 +162,9 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
     {out : Out} (h : compile T o s sigs = .ok out) :
     ∃ imps ps, importSigs s sigs = .ok imps ∧
       passes T o (imps.toArray[·]?) imps.length (argWordsAt s.words imps.length) s.lin = .ok ps ∧ out.imports = imps ∧
-      out.exports = expsOf imps.length s.lin ps ps.pot.get ∧
+      out.exports = expsOf imps.length s.lin ps ps.pot.get
+        (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) ∧
+      (∀ sg ∈ out.exports, sg.stack ≤ maxStack) ∧
       emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
       out.hasMain = s.top.isSome ∧ noCCalls ps.p = true ∧
       out.opts = T.opts := by
@@ -178,9 +180,15 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
   cases hc : noCCalls ps.p
   case false => simp [hc] at h; cases h
   simp only [hc] at h
+  generalize hx : expsOf imps.length s.lin ps ps.pot.get
+    (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) = exps at h
+  cases hs : exps.all (fun sg => decide (sg.stack ≤ maxStack))
+  case false => simp [hs] at h; cases h
+  simp only [hs] at h
   obtain ⟨r, hr, h⟩ := Link.bind_ok h
   cases h
-  exact ⟨imps, ps, hi, hp, rfl, rfl, hr, rfl, rfl, hc, rfl⟩
+  refine ⟨imps, ps, hi, hp, rfl, hx.symm, fun sg hsg => ?_, hr, rfl, rfl, hc, rfl⟩
+  simpa using List.all_eq_true.1 hs sg hsg
 
 end Millipede.Mod
 
