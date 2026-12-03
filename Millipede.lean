@@ -295,3 +295,4 @@ public import Millipede.Top.LibSound
 public import Millipede.Core.StackOracle
 public import Millipede.Compile.OwnData
 public import Millipede.Compile.LowerFinal
+public import Millipede.Top.ModFront

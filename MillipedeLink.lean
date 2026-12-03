@@ -64,6 +64,7 @@ public import Millipede.Link.EntryOwnStack
 public import Millipede.Link.LinkModules
 public import Millipede.Link.LinkImage
 public import Millipede.Link.Headline
+public import Millipede.Link.ModBuild
 public import Tests.OpenLin
 public import Tests.ModuleOf
 

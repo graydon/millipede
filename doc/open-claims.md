@@ -8,11 +8,27 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
+- `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone by
+  `Mod.build` link to bytes sound for the root program: `modules_sound_eq` proves it from three open
+  statements below for interface definitions equal to the exporters' functions, and the link
+  theorems need each import's interface definition to be the exporter's function itself, where
+  `LinkSrc` gives only refinement.
+- `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
+  compiled by `Mod.build` meets its Core function's contract in every link where the module's
+  imports meet their interface definitions' contracts: blocked on `Part.Compiled` from a compile
+  and on an export contract stated without the exporting module's split.
+- `BuildParts.Statement` — Millipede/Link/ModBuild.lean — that a module `Mod.compile` accepts is a
+  compiled part: the compile does not record the facts `live`, `ar`, `sel` and `cg` of
+  `Part.Compiled`.
+- `BuildLink.Statement` — Millipede/Link/ModBuild.lean — that a link `Mod.linkImage` accepts has
+  the linker's facts `LinkFacts`: the link's checks are not yet read off as those facts.
+- `BuildSrcLink.Statement` — Millipede/Link/ModBuild.lean — that modules `Mod.build` compiled from
+  sources that fit together give `SrcLink`: each import's `ImpLink` must be built from the
+  exporter's front, whose unit, export number and signature are not yet related to its source.
 - `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone, each
   from its own functions and the interface definitions of its imports, link to bytes sound for the
   root program: no compiler of one module from its own source exists yet, so the statement takes
   it as a parameter `build`.
-- `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled alone meets its Core function's contract in every link where the module's imports meet
   their interface definitions' contracts: blocked on the same compiler of one module.
 - `importRefHook.Statement` — Millipede/Link/SrcConvHook.lean — that the hook of an import meeting
@@ -142,6 +158,8 @@ each arena value.
 
 Each of the following is described in the design or a plan and does not exist in the code.
 
+A function declared `inline` is not inlined into a module that imports it: `Mod.front` keeps
+every import from the inliner, and no annotation lets an import opt in.
 No compiled export meets the general convention `ImpSrcC` with a `&mut` parameter or a result in
 memory, because the meaning of a module's export reports the bytes at entry for every address, so
 a callee's writes to the ranges its caller lends never reach the caller. The word-only contract

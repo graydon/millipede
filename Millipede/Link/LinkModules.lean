@@ -32,7 +32,7 @@ calls run the imports' contracts, which `SrcLink` reads off the exporters' sourc
 
 Theorem map:
 - `entryRoom`: `EntryRoom.Statement`, from `SnocLink.openBound_le` and `Run.linkRen_main`.
-- `linkModules`: `LinkModules.Statement`, from `SrcLink.imps`, `SrcLink.pinned`,
+- `linkModulesWith`, `linkModules`: `LinkModules.Statement`, with the split's options apart from the link's, from `SrcLink.imps`, `SrcLink.pinned`,
   `SrcLink.impsStack`, `SrcLink.impsExtend`, `entryRoom` and `entryOpen`.
 - `Part.entryForever`: the allocated view's run from an entry meets `CallsMeet` and is never stuck
   when the run of a program into which its view renumbers does, by `OpenRenum.callsMeet`,
@@ -873,16 +873,25 @@ theorem entryOpen : EntryOpen.Statement := by
 
 /-- Modules compiled one at a time, each from its own source, linked into an x64 Linux ELF file give
 `compile_sound`'s conclusion for the entry module's source program, as `LinkModules.Statement`
-states. The entry module, whose imports are its entry of `linkMods`, runs `pT` in every link that
+states, where the entry module's split may run under options `oS` other than the link's `o`,
+which the split reads only for its Core passes and private copies. The entry module, whose imports are its entry of `linkMods`, runs `pT` in every link that
 places it by `entryOpen`, with its imports' contracts and pins from `SrcLink.imps` and
 `SrcLink.pinned`, their stacks from `SrcLink.impsStack`, each given `exportRefines` (and `exportFrame` for the stacks' frame data), their growth of the events from
 `SrcLink.impsExtend` and its stack room from `entryRoom`, and `LinkFacts.sound` concludes. -/
-theorem linkModules : LinkModules.Statement := by
-  intro o modOf top extrasOf pT partsT ps T A objs entry sz img bs hsplit hT hsafe hcoh C ht htop L F
+theorem linkModulesWith (oS o : Compile.Options) (modOf : String → String) (top : String)
+    (extrasOf : Nat → FnTable) (pT : Program) (partsT : List Part) (ps : List Part) (T : Part)
+    (A : Asm.Prog Millipede.X64.arch) (objs : List Obj) (entry : String) (sz : Nat) (img : Image)
+    (bs : List UInt8)
+    (hsplit : Mod.driverSplit oS modOf top (extrasOf ps.length) pT x64Linux = .ok (srcsOf partsT))
+    (hT : T ∈ partsT) (hsafe : pT.Safe) (hcoh : pT.Coh (extrasOf ps.length))
+    (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none)
+    (htop : T.s.top.isSome = true) (L : SrcLink (linkMods (ps ++ [T])) extrasOf)
+    (F : LinkFacts ps T o A objs entry sz img bs) :
+    SoundFor x64Linux pT bs := by
   -- the entry module's imports are its entry of the link, with contracts read off their sources
   have hlast := linkMods_last ps T
   -- the optimiser keeps the added functions' bodies at their call sites
-  have hcoh := Mod.optimized_coh o x64Linux (p := pT) hcoh
+  have hcoh := Mod.optimized_coh oS x64Linux (p := pT) hcoh
   obtain ⟨hI, hB⟩ := SrcLink.imps exportRefines exportFrame L ps.length T (topImps ps T) hlast
   have hS := SrcLink.impsStack exportStack exportRefines L ps.length T (topImps ps T) hlast
   have hP := SrcLink.pinned exportRefines L ps.length T (topImps ps T) hlast
@@ -891,10 +900,15 @@ theorem linkModules : LinkModules.Statement := by
   -- its open bound fits the linker's stack
   have hroom := Nat.le_trans (entryRoom ps T o C F.options F.resolves F.topResolves F.sigsAgree htop
     F.exportsNodup) F.stack
-  exact F.sound C ht (entryOpen o modOf top (extrasOf ps.length) pT partsT T (topImps ps T)
+  exact F.sound C ht (entryOpen oS modOf top (extrasOf ps.length) pT partsT T (topImps ps T)
     entry sz hsplit hT (C T List.mem_cons_self) htop hsafe hcoh hlen hshape hI hP hS hB hX F.entryName
     hroom)
 
+/-- `LinkModules.Statement` holds: it is `linkModulesWith` with the split's options the link's. -/
+theorem linkModules : LinkModules.Statement :=
+  fun o modOf top extrasOf pT partsT ps T A objs entry sz img bs hsplit hT hsafe hcoh C ht htop L F =>
+    linkModulesWith o o modOf top extrasOf pT partsT ps T A objs entry sz img bs hsplit hT hsafe hcoh
+      C ht htop L F
 
 /-- The link of the modules that the driver splits one source program into. Let `p` be a safe
 source program that `Mod.driverSplit` splits, with the added functions `extras`, into the modules
