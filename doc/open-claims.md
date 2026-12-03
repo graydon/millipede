@@ -82,11 +82,13 @@ affected.
 - A module refuses a call that passes reference arguments to a function of another module
   (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
   parameters are all words kept in frame slots.
-- A module split refuses a function whose result type has padding, such as a struct of a byte and a
-  word, or whose result type the function table does not give (`Mod.split`,
+- A module split refuses an export, a function that another module calls, whose result type has
+  padding, such as a struct of a byte and a word, or whose result type the function table does not
+  give (`Mod.split`,
   Millipede/Top/Modules.lean), because the padding bytes of a result may differ between stack
   placements and an export's contract needs results that are their encoding.
-  `Mod.split_firstPadded` states that a successful split has neither. A result type without
+  `Mod.split_firstPadded` states that a successful split has neither among its exports
+  (`Mod.exportNames`). A result type without
   padding is `Data.Canonical`, so its value fixes its words, when it is `Ty.Built`
   (`Ty.Built.canonical_of_padFree`, Millipede/Core/Data.lean); a type with a hand-written
   `Data` instance need not be, because the universe of `Data` instances is open, and nothing

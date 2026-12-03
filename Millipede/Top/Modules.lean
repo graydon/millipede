@@ -117,6 +117,13 @@ give, which is a function that no table defines. -/
 def firstPadded (T : FnTable) (names : List String) : Option String :=
   names.find? fun n => ((resultDef T n).map fun f => !f.ret.data.shape.padFree).getD true
 
+/-- When no name of `names` is padded, `T` gives each one a result type without padding. -/
+theorem firstPadded_eq_none {T : FnTable} {names : List String} (h : firstPadded T names = none)
+    {n : String} (hn : n ∈ names) : ∃ f, resultDef T n = some f ∧ f.ret.data.shape.padFree = true := by
+  unfold firstPadded at h
+  have := List.find?_eq_none.mp h n hn
+  cases hr : resultDef T n <;> simp_all
+
 /-- Splits the lowered program `l`, named `prog`, into modules, where `modOf n` is the module of
 the function with table name `n` and `top` the module of the program, which holds the entry
 function. `T` defines the functions, which gives each module the names of its functions whose
@@ -164,11 +171,24 @@ def splitUnits (modOf : String → String) (top prog : String) (info : Info)
                                data := l.mainData } else none,
                       info := if m == top then some info else none }
 
-/-- `splitUnits` after the check that no function of the program that `T` defines returns a type
-with padding, which the error names with its module. -/
+/-- The table names of the exports of the lowered program `l`, where `modOf n` is the module of the
+function with table name `n` and `top` the module of the program. An export is a function that a
+function of another module or, outside `top`, the program's main statement calls, so its result
+words cross a module boundary; these are the names that `splitUnits` lists among the other
+modules' imports. -/
+def exportNames (modOf : String → String) (top : String) (l : Compile.Lowered) : List String :=
+  let fs := l.tab.funs.toArray
+  let modAt := fun (i : Nat) => (fs[i]?.map fun f => modOf f.name).getD top
+  let nameAt := fun (i : Nat) => (fs[i]?.map (·.name)).getD ""
+  let cross := fun (m : String) (calls : List Nat) => (calls.filter fun g => modAt g != m).map nameAt
+  ((fs.toList.flatMap fun f => cross (modOf f.name) f.body.calls) ++
+    cross top l.tab.main.calls).eraseDups
+
+/-- `splitUnits` after the check that no export of the program returns a type with padding or a
+type that `T` does not give, which the error names with its module. -/
 def split (modOf : String → String) (top prog : String) (info : Info)
     (l : Compile.Lowered) (T : FnTable := []) : Except String (List Src) :=
-  match firstPadded T (l.tab.funs.map (·.name)) with
+  match firstPadded T (exportNames modOf top l) with
   | some f =>
     .error (if (resultDef T f).isSome then s!"module {modOf f}: the result of export {f} has padding"
       else s!"module {modOf f}: the result type of export {f} is not given")
@@ -179,16 +199,15 @@ theorem split_units {modOf : String → String} {top prog : String} {info : Info
     {l : Compile.Lowered} {T : FnTable} {srcs : List Src}
     (h : split modOf top prog info l T = .ok srcs) : splitUnits modOf top prog info l T = .ok srcs := by
   unfold split at h
-  cases hp : firstPadded T (l.tab.funs.map (·.name)) <;> simp_all
+  cases hp : firstPadded T (exportNames modOf top l) <;> simp_all
 
-/-- A split that succeeds has no function of the lowered program, so no export, whose result type
-`T` does not give or has padding. -/
+/-- A split that succeeds has no export whose result type `T` does not give or has padding. -/
 theorem split_firstPadded {modOf : String → String} {top prog : String} {info : Info}
     {l : Compile.Lowered} {T : FnTable} {srcs : List Src}
     (h : split modOf top prog info l T = .ok srcs) :
-    firstPadded T (l.tab.funs.map (·.name)) = none := by
+    firstPadded T (exportNames modOf top l) = none := by
   unfold split at h
-  cases hp : firstPadded T (l.tab.funs.map (·.name)) <;> simp_all
+  cases hp : firstPadded T (exportNames modOf top l) <;> simp_all
 
 /-! ## Private copies of `inline` functions
 
