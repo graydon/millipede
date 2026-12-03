@@ -20,8 +20,7 @@ storage or the storage a reference binder points to. The Flat run then either ha
 * the destination holds bytes that represent `exec`'s value, or in a tail mode the handed-back
   references are in place;
 * every address the term may not touch is unchanged, which is everything below the watermark
-  except the destination and the storage of the variables the term may write;
-* every memory access of the run is below `bp + n + e.memNeed`.
+  except the destination and the storage of the variables the term may write.
 
 The hypotheses are the block rule, the borrow discipline that `Exp.wf` gives, lawful building
 blocks, the obligations, and memory that fits below `2^64`.
@@ -152,9 +151,9 @@ theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [
     simp only [Exp.memOk, Bool.and_eq_true] at hp
     exact msound_case s sp eP eQ (ihP hp.1.2 hk.1) (ihQ hp.2 hk.2)
   | callRefB name req body args k ihb ihk =>
-    simp only [Exp.memOk, Bool.and_eq_true] at hp
-    exact msound_callRef name req body args k hp.1.1.1.1.1 hp.1.1.1.1.2 hp.1.1.1.2 hp.1.1.2
-      (ihb hp.1.2 hk.2.1) (ihk hp.2 hk.2.2) hk.1
+    simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
+    exact msound_callRef name req body args k hp.1.1.1.1.1.1 hp.1.1.1.1.1.2 hp.1.1.1.1.2 hp.1.1.1.2
+      (ihb hp.1.1.2 hk.2.1) (ihk hp.2 hk.2.2) hk.1 (by simpa [resPtr] using hp.1.2)
   | guard g =>
     cases g with
     | valid p hck => exact msound_guard p hck hp

@@ -56,8 +56,7 @@ info: [("Millipede.Tests.Sep.A.keep%Millipede.Tests.Sep.C", "Millipede.Tests.Sep
 
 /-- The module units of a program with copies. -/
 def unitsOf (c : Mod.Copies) : List Mod.Src :=
-  (Mod.split (c.modOf Modular.modOfName) topMod "program" ⟨"", "", [], []⟩ C.prog.memForm
-    c.lowered).toOption.getD []
+  (Mod.split (c.modOf Modular.modOfName) topMod "program" ⟨"", "", [], []⟩ c.lowered).toOption.getD []
 
 /-- Whether C's unit holds the copy of `keep` and does not import `keep`, and C's x64 object calls
 the copy and not A's `keep`. -/

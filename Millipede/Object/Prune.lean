@@ -32,7 +32,7 @@ def keepFns (keep : Nat → Bool) (renumbering : Nat → Nat) : Nat → List Fn 
 
 /-- The program of the functions that `keep` keeps, renumbered. -/
 def Prog.keepOnly (P : Prog) (keep : Nat → Bool) : Prog :=
-  { funs := keepFns keep (rank keep) 0 P.funs, main := rank keep P.main, mem := P.mem }
+  { funs := keepFns keep (rank keep) 0 P.funs, main := rank keep P.main }
 
 /-- The calls of `code` go below `i` and to functions that `keep` keeps. -/
 def callsKeptOk (keep : Nat → Bool) (i : Nat) (code : List Instr) : Bool :=
@@ -127,7 +127,7 @@ theorem keepOk_spec {P : Prog} {keep : Nat → Bool} (h : keepOk P keep = true) 
 theorem keepOnly_renum {P : Prog} {keep : Nat → Bool} (h : keepOk P keep = true) :
     Renum P (P.keepOnly keep) (rank keep) keep := by
   obtain ⟨hm, hlt, hc⟩ := keepOk_spec h
-  refine ⟨fun i fn hk hf => ⟨fn.name, ?_⟩, rfl, rfl, fun i fn hk hf g a d hg => ?_, hlt, hm⟩
+  refine ⟨fun i fn hk hf => ⟨fn.name, ?_⟩, rfl, fun i fn hk hf g a d hg => ?_, hlt, hm⟩
   · have := keepFns_get (keep := keep) (rank keep) P.funs 0 i fn hf (by simpa using hk)
     simpa [Prog.keepOnly, rank] using this
   · obtain ⟨hgi, hkg⟩ := hc i fn hk hf g a d hg

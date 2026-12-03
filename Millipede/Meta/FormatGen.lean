@@ -83,8 +83,9 @@ syntax (name := fmtSafe) "fmt_safe" " [" ident,* "]" : tactic
   -- The splitting of `mp_safe`, with the lemmas the automatic attempt passes it, but without its
   -- closing `simp_all` and `grind` calls, which the walk below replaces. Its `simp` is not
   -- contextual, because the contextual one costs several times as much and the walk does not
-  -- need it.
-  let mut ls := #[← simpLemma tn, ← simpLemma ``Lens.fst, ← simpLemma ``Lens.snd]
+  -- need it. Unfolding `LenFmt.ctor` gives the fields of each length prefix the code builds.
+  let mut ls := #[← simpLemma tn, ← simpLemma ``Lens.fst, ← simpLemma ``Lens.snd,
+    ← simpLemma `Millipede.Format.LenFmt.ctor]
   for g in callees do
     if g.hasSafe then ls := ls.push (← simpLemma (g.declName ++ `Safe'))
     if g.isRef then ls := ls.push (← simpLemma (g.declName ++ `req))
@@ -557,6 +558,11 @@ partial def boundsOf : List Node → List String
       | bs => some s!"(r.{x} = {t} → {" ∧ ".intercalate bs})"
     | _ => []) ++ boundsOf r
 
+/-- The statement that binds to `lf` the length prefix of `k` bytes, big-endian when `b`, of at
+most `m`, which `parseLBytes` and `parseLen` take by reference. -/
+def lenFmt (ind : String) (k : Nat) (b : Bool) (m : Nat) : String :=
+  s!"{ind}let lf : LenFmt := \{ k := {k}, big := {b}, max := {m} }"
+
 /-- The statement that binds the constant of the bytes `bs` to `cst`. -/
 def constArr (ind : String) (bs : List Nat) : String :=
   s!"{ind}let cst : Arr UInt8 {bs.length} := #v{bs}"
@@ -576,7 +582,7 @@ partial def parseStmts (seed : Nat) (ind : String) : List Node → StateM (Nat �
       return call s!"parseUint (&s) (&mut pos) {k} {b} (&mut out.{x})" ++
         (← parseStmts seed ind rest)
     | .leaf (some x) (.lbytes k b m) _ =>
-      return call s!"parseLBytes (&s) (&mut pos) {k} {b} {m} (&mut out.{x})" ++
+      return lenFmt ind k b m :: call s!"parseLBytes (&s) (&mut pos) (&lf) (&mut out.{x})" ++
         (← parseStmts seed ind rest)
     | .leaf (some x) (.bytes n) _ =>
       return call s!"parseBytes (&s) (&mut pos) {n} (&mut out.{x})" ++ (← parseStmts seed ind rest)
@@ -604,8 +610,8 @@ partial def parseStmts (seed : Nat) (ind : String) : List Node → StateM (Nat �
       let e := s!"fin{c}"
       -- The seeded bug 3 accepts a nested value that ends before the nested bytes.
       let stop := if seed == 3 then [] else [s!"{ind}if pos != {e} then return false"]
-      return [s!"{ind}let mut {e} : UInt64 := 0"] ++
-        call s!"parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})" ++
+      return [s!"{ind}let mut {e} : UInt64 := 0", lenFmt ind k b m] ++
+        call s!"parseLen (&s) (&mut pos) (&lf) (&mut {e})" ++
         call s!"{S}.parseAt (&s[0...<{e}.toUsize]) (&mut pos) (&mut out.{x})" ++ stop ++
         (← parseStmts seed ind rest)
     | .union x k b arms =>
@@ -653,8 +659,8 @@ partial def validStmts (ind : String) : List Node → StateM Nat (List String)
       let c ← get
       set (c + 1)
       let e := s!"fin{c}"
-      return [s!"{ind}let mut {e} : UInt64 := 0"] ++
-        call s!"parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})" ++
+      return [s!"{ind}let mut {e} : UInt64 := 0", lenFmt ind k b m] ++
+        call s!"parseLen (&s) (&mut pos) (&lf) (&mut {e})" ++
         call s!"{S}.validAt (&s[0...<{e}.toUsize]) (&mut pos)" ++
         [s!"{ind}if pos != {e} then return false"] ++ (← validStmts ind rest)
     | .union _ k b arms =>
@@ -1019,8 +1025,8 @@ def skipStmts (ind : String) (n : Node) : StateM Nat (List String) := do
     let c ← get
     set (c + 1)
     let e := s!"fin{c}"
-    return [s!"{ind}let mut {e} : UInt64 := 0"] ++
-      call s!"parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})" ++ [s!"{ind}pos := {e}"]
+    return [s!"{ind}let mut {e} : UInt64 := 0", lenFmt ind k b m] ++
+      call s!"parseLen (&s) (&mut pos) (&lf) (&mut {e})" ++ [s!"{ind}pos := {e}"]
   | .array _ k b m S _ =>
     let c ← get
     set (c + 1)
@@ -1053,15 +1059,15 @@ partial def readStmts (sub : Name → List Node) (seed : Nat) (ind : String) (tg
       match n with
       | .leaf _ (.uint k b) _ => return call s!"parseUint (&s) (&mut pos) {k} {b} (&mut out)"
       | .leaf _ (.lbytes k b m) _ =>
-        return call s!"parseLBytes (&s) (&mut pos) {k} {b} {m} (&mut out)"
+        return lenFmt ind k b m :: call s!"parseLBytes (&s) (&mut pos) (&lf) (&mut out)"
       | .leaf _ (.bytes w) _ => return call s!"parseBytes (&s) (&mut pos) {w} (&mut out)"
       | .sub _ S _ =>
         if tgt.length == 1 then return call s!"{S}.parseAt (&s) (&mut pos) (&mut out)"
         return call s!"{S}.{readerName tgt.tail} (&s) (&mut pos) (&mut out)"
       | .sized _ k b m S _ =>
         let e := s!"fin{← fresh}"
-        let len := [s!"{ind}let mut {e} : UInt64 := 0",
-          s!"{ind}let ok := parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})",
+        let len := [s!"{ind}let mut {e} : UInt64 := 0", lenFmt ind k b m,
+          s!"{ind}let ok := parseLen (&s) (&mut pos) (&lf) (&mut {e})",
           s!"{ind}if !ok then return false"]
         if tgt.length == 1 then
           return len ++ [s!"{ind}let ok := {S}.parseAt (&s[0...<{e}.toUsize]) (&mut pos) (&mut out)",

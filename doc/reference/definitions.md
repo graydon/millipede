@@ -213,7 +213,7 @@ mp extern c "memchr" cMemchr (s : &[U8]) (c : UInt64) : UInt64
 lengths `s.len` of the buffers it reads, joined by `+` and `*`. `stack` gives the deepest stack the
 function uses in bytes, counted from the stack pointer at the call, with everything it calls and
 the x64 red zone included. Both are trusted, and the ledger and `#mp_report` list them. A call of
-the function adds its stack to the program's stack bound `p.stackBytes`, and a C function without
+the function adds its stack to the program's stack bound `p.stackOwn`, and a C function without
 `stack` leaves the program without a bound, which `p.stackBound` gives as `none`. The kernel's
 cost table of the program, `p.sysCost`, charges each call its declared cost, and a function
 without `cost` has no bound, so the program cannot take part in a claim that counts its work.
@@ -480,7 +480,7 @@ declared with `mp program`:
 mp program brackets (root : Br) init brInit step brStep invariant BrInv
 ```
 
-The root is kept in static storage for the life of the program. The command checks the program,
+The root is kept in the data block of `main`'s stack frame for the life of the program. The command checks the program,
 and when the obligations of `init` and `step` are proved, it proves that every step of the
 program is safe for any input. This proof is named `p.safe`, and the compiler refuses a program
 without it.

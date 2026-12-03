@@ -66,6 +66,7 @@ public import Millipede.Target.SelMem
 public import Millipede.Target.SelRun
 public import Millipede.Target.Budget
 public import Millipede.Target.SelSim
+public import Millipede.Target.SelLower
 public import Millipede.Target.SelFrame
 public import Millipede.Target.SelBlocks
 public import Millipede.Target.PMove
@@ -86,6 +87,7 @@ public import Millipede.Target.X64.Le32
 public import Millipede.Compile.Lower
 public import Millipede.Compile.LowerFacts
 public import Millipede.Compile.LowerProof
+public import Millipede.Compile.LowerStatement
 public import Millipede.Compile.LowerInv
 public import Millipede.Compile.LowerSim
 public import Millipede.Compile.LowerCases
@@ -102,7 +104,6 @@ public import Millipede.Compile.LowerPair2
 public import Millipede.Compile.LowerRestr
 public import Millipede.Compile.LowerSound
 public import Millipede.Compile.LowerProg
-public import Millipede.Target.X64.MemData
 public import Millipede.Target.X64.Pipeline
 public import Millipede.Lib.Linear
 public import Millipede.Lib.Bitmap
@@ -290,3 +291,4 @@ public import Millipede.Core.CloseCoh
 public import Millipede.Top.LibSound
 public import Millipede.Core.StackOracle
 public import Millipede.Compile.OwnData
+public import Millipede.Compile.LowerFinal

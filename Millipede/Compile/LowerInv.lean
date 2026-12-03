@@ -32,8 +32,10 @@ four kinds of hypothesis:
   that hold its arguments at its plan's offsets, and a split's tag test and payloads match the sum
   layout. `compile` refuses a building block without a certificate.
 
-A run may access only a span of memory, and `Above D S` says that every variable's storage starts
-at or above the span's start `D`. A destination is a region away from every slot and every
+A run may access only the reachable blocks, the live ones and the lent ones, and
+`LiveS bl free varTypes S` says that each piece of every variable's storage lies in one reachable
+block of `bl` and outside the running block's free part, the
+addresses from the watermark `free` to the block's end. A destination is a region away from every slot and every
 value. The proof method is described in
 doc/design/compiler.md.
 -/
@@ -186,30 +188,88 @@ theorem SI.Below.lt {s : SI} {t : Ty} {L x : Nat} (h : s.Below t L) (hx : s.In t
   | none => simp only [hs] at h ⊢; omega
   | some p => obtain ⟨f, A2⟩ := p; simp only [hs] at h ⊢; split <;> omega
 
-/-- The storage of a variable, both pieces for a pair reference, starts at or above `D`. -/
-def SI.Above (s : SI) (D : Nat) : Prop :=
-  D ≤ s.A ∧ ∀ f A2, s.snd = some (f, A2) → D ≤ A2
+/-- Each piece of a variable's storage lies in one reachable block of `bl`, and every byte of it lies
+below the watermark `free` or at or above the end of the running block, so outside the running
+block's free part. Storage in the running block lies below the watermark, and storage in a caller's
+block is apart from the running block. -/
+def SI.Live (bl : Blocks) (free : Nat) (t : Ty) (s : SI) : Prop :=
+  (match s.snd with
+   | none => bl.Covers s.A (s.A + s.sz t)
+   | some (f, A2) => bl.Covers s.A (s.A + f) ∧ bl.Covers A2 (A2 + (s.sz t - f))) ∧
+  s.Out t free (bl.cur.base.toNat + bl.cur.size - free)
 
-/-- Every variable's storage starts at or above `D`. -/
-def Above (D : Nat) (S : List SI) : Prop := ∀ s ∈ S, s.Above D
+/-- Storage away from a range is away from every range inside it. -/
+theorem SI.Out.sub {s : SI} {t : Ty} {a len a' len' : Nat} (h : s.Out t a len) (ha : a ≤ a')
+    (hl : a' + len' ≤ a + len) : s.Out t a' len' := by
+  unfold SI.Out Disj at *; split at h <;> omega
 
-theorem Above.cons {D : Nat} {s : SI} {S : List SI} (hs : s.Above D) (hS : Above D S) :
-    Above D (s :: S) := by
-  intro x hx; rcases List.mem_cons.1 hx with rfl | hx
-  · exact hs
-  · exact hS x hx
+/-- Every variable's storage is live in `bl` and outside the running block's free part from `free`
+on, as `SI.Live` says. -/
+def LiveS (bl : Blocks) (free : Nat) : List Ty → List SI → Prop
+  | t :: ts, s :: S => s.Live bl free t ∧ LiveS bl free ts S
+  | _, _ => True
 
-/-- Storage at an offset from the base pointer starts at or above `D` when the base pointer does. -/
-theorem SI.Above.base {D bp : Nat} (h : D ≤ bp) (o : Nat) :
-    (⟨bp + o, none, none, none⟩ : SI).Above D :=
-  ⟨by simp only; omega, fun _ _ e => by cases e⟩
+/-- A higher watermark keeps storage live and outside the free part. -/
+theorem SI.Live.mono {bl : Blocks} {free free' : Nat} {t : Ty} {s : SI} (h : s.Live bl free t)
+    (hf : free ≤ free') (hE : free' ≤ bl.cur.base.toNat + bl.cur.size) : s.Live bl free' t :=
+  ⟨h.1, h.2.sub hf (by omega)⟩
 
-theorem Above.tail {D : Nat} {s : SI} {S : List SI} (h : Above D (s :: S)) : Above D S :=
-  fun x hx => h x (List.mem_cons_of_mem _ hx)
+/-- Liveness reads only the running, suspended and lent blocks. -/
+theorem SI.Live.congr {b b' : Blocks} {free : Nat} {t : Ty} {s : SI} (hc : b'.cur = b.cur)
+    (hs : b'.saved = b.saved) (hl : b'.lent = b.lent) (h : s.Live b free t) : s.Live b' free t := by
+  refine ⟨?_, by rw [hc]; exact h.2⟩
+  have h1 := h.1; split at h1
+  · exact h1.congr hc hs hl
+  · exact ⟨h1.1.congr hc hs hl, h1.2.congr hc hs hl⟩
 
-theorem Above.get {D : Nat} {S : List SI} (h : Above D S) {i : Nat} (hi : i < S.length) :
-    (S.getD i default).Above D := by
-  rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi]; exact h _ (List.getElem_mem hi)
+/-- Storage at offset `o` of the running block, below the watermark, is live. -/
+theorem SI.Live.own {bl : Blocks} {bp o n : Nat} {t : Ty} (hb : bl.cur.base.toNat = bp)
+    (ho : o + t.size ≤ n) (hn : n ≤ bl.cur.size) :
+    (⟨bp + o, none, none, none⟩ : SI).Live bl (bp + n) t := by
+  have hsz : (⟨bp + o, none, none, none⟩ : SI).sz t = t.size := SI.sz_none rfl t
+  refine ⟨?_, ?_⟩
+  · show bl.Covers (bp + o) (bp + o + _); rw [hsz]; exact Blocks.Covers.cur (by omega) (by omega)
+  · rw [SI.Out_mk, hsz]; unfold Disj; omega
+
+theorem LiveS.mono {bl : Blocks} {free free' : Nat} (hf : free ≤ free')
+    (hE : free' ≤ bl.cur.base.toNat + bl.cur.size) :
+    ∀ {ts : List Ty} {S : List SI}, LiveS bl free ts S → LiveS bl free' ts S
+  | _ :: _, _ :: _, h => ⟨h.1.mono hf hE, LiveS.mono hf hE h.2⟩
+  | [], _, _ => trivial
+  | _ :: _, [], _ => trivial
+
+theorem LiveS.congr {b b' : Blocks} {free : Nat} (hc : b'.cur = b.cur) (hs : b'.saved = b.saved)
+    (hl : b'.lent = b.lent) :
+    ∀ {ts : List Ty} {S : List SI}, LiveS b free ts S → LiveS b' free ts S
+  | _ :: _, _ :: _, h => ⟨h.1.congr hc hs hl, LiveS.congr hc hs hl h.2⟩
+  | [], _, _ => trivial
+  | _ :: _, [], _ => trivial
+
+/-- The liveness of variable `m`, when there is run-time knowledge of every variable. -/
+theorem LiveS.var {bl : Blocks} {free : Nat} {s : Ty} :
+    ∀ {ts : List Ty} {S : List SI} (m : Mem s ts), LiveS bl free ts S → ts.length ≤ S.length →
+      (S.getD m.idx default).Live bl free s
+  | _ :: _, _ :: _, .here, h, _ => h.1
+  | _ :: _, _ :: _, .there m, h, hl => by
+    simp only [Mem.idx, List.getD_cons_succ]
+    exact LiveS.var m h.2 (by simp at hl; omega)
+  | _ :: _, [], _, _, hl => by simp at hl
+
+/-- A byte of live storage is below the watermark or above the running block. -/
+theorem SI.Live.lt {bl : Blocks} {free : Nat} {t : Ty} {s : SI} (h : s.Live bl free t) {x : Nat}
+    (hx : s.In t x) : x < free ∨ bl.cur.base.toNat + bl.cur.size ≤ x := by
+  refine Classical.byContradiction fun hc => h.2.not_In ?_ hx
+  simp only [InR]; omega
+
+/-- Live storage without a second piece is covered. -/
+theorem SI.Live.covers {bl : Blocks} {free : Nat} {t : Ty} {s : SI} (h : s.Live bl free t)
+    (hs : s.snd = none) : bl.Covers s.A (s.A + s.sz t) := by
+  have := h.1; simp only [hs] at this; exact this
+
+/-- Live storage is apart from a range of the running block's free part. -/
+theorem SI.Live.out {bl : Blocks} {free : Nat} {t : Ty} {s : SI} (h : s.Live bl free t)
+    {a len : Nat} (ha : free ≤ a) (hl : a + len ≤ bl.cur.base.toNat + bl.cur.size) :
+    s.Out t a len := h.2.sub ha (by omega)
 
 /-- `[a, a + len)` lies inside one piece of a variable's storage. -/
 def SI.Holds (s : SI) (t : Ty) (a len : Nat) : Prop :=
@@ -491,8 +551,8 @@ def Single (bp n : Nat) (t : Ty) (l : Loc) (s : SI) (w : Bool) : Prop :=
   l.off + l.size t ≤ n ∧
   (match l with
    | .own o | .slot o _ _ => s.A = bp + o ∧ s.ext = none ∧ s.snd = none
-   | .ref o | .aref o _ => s.snd = none ∧ s.A + s.sz t ≤ bp + n ∧ Disj (bp + o) 8 s.A (s.sz t)
-   | .ref2 o => PairSI t s ∧ s.Below t (bp + n) ∧ s.Out t (bp + o) 16) ∧
+   | .ref o | .aref o _ => s.snd = none ∧ Disj (bp + o) 8 s.A (s.sz t)
+   | .ref2 o => PairSI t s ∧ s.Out t (bp + o) 16) ∧
   (w = true → s.hole = none) ∧
   (∀ H, s.hole = some H → (∀ x, InR H.a H.len x → s.In t x) ∧ HoleOK s t H)
 
@@ -533,10 +593,11 @@ def Lay (bp n : Nat) : List Ty → List Loc → List SI → List Bool → Prop
       Lay bp n ts locs S W.tail
   | _, _, _, _ => False
 
-/-- The addresses that a term must not change: below the watermark, outside its destination and
+/-- The addresses that a term must not change: outside the running block's free part, the
+addresses from the watermark `bp + n` up to the block's end `bp + cap`, outside its destination and
 outside the storage of the variables it may write. -/
-def Prot (bp n d sz : Nat) (varTypes : List Ty) (S : List SI) (W : List Bool) (a : Nat) : Prop :=
-  a < bp + n ∧ ¬ InR (bp + d) sz a ∧ ¬ InW varTypes S W a
+def Prot (bp n cap d sz : Nat) (varTypes : List Ty) (S : List SI) (W : List Bool) (a : Nat) : Prop :=
+  (a < bp + n ∨ bp + cap ≤ a) ∧ ¬ InR (bp + d) sz a ∧ ¬ InW varTypes S W a
 
 /-! ## Representation -/
 
@@ -703,26 +764,96 @@ structure FrameShape where
 abbrev FrameShape.code (shape : FrameShape) (dest : Nat) : CodePos :=
   { locations := shape.locations, frameBytes := shape.frameBytes, dest }
 
+/-! ## Live blocks across a call -/
+
+/-- A covered range of the caller's blocks is covered after a call pushes a block. -/
+theorem _root_.Millipede.Blocks.Covers.push {bl : Blocks} {x y : Nat} (d : Nat) (h : bl.Covers x y) :
+    (bl.push d).Covers x y := by
+  obtain ⟨blk, hm, h1⟩ := h
+  exact ⟨blk, by rw [Blocks.reach_push]; exact List.mem_cons_of_mem _ hm, h1⟩
+
+theorem InLive.push {bl : Blocks} {a : Nat} (d : Nat) (h : InLive bl a) : InLive (bl.push d) a :=
+  Blocks.Covers.push d h
+
+/-- `InLive` reads only the running, suspended and lent blocks. -/
+theorem InLive.congr {b b' : Blocks} {a : Nat} (hc : b'.cur = b.cur) (hs : b'.saved = b.saved)
+    (hl : b'.lent = b.lent) (h : InLive b a) : InLive b' a := Blocks.Covers.congr hc hs hl h
+
+/-- A byte of a live block lies outside the callee's block when the pushed blocks are apart. -/
+theorem outside_callee {bl : Blocks} {a d : Nat} (hs : (bl.push d).Sep) (h : InLive bl a) :
+    a < (bl.calleeBase d).toNat ∨ (bl.calleeBase d).toNat + d ≤ a := by
+  obtain ⟨blk, hm, h1, h2⟩ := h
+  have hap := (List.pairwise_cons.1 (Blocks.reach_push bl d ▸ hs.1)).1 blk hm
+  simp only [Blocks.push, Block.Apart] at hap
+  omega
+
+theorem InLive.lt {bl : Blocks} {a : Nat} (hs : bl.Sep) (h : InLive bl a) : a < 2 ^ 64 := by
+  have := Blocks.Covers.le hs h; omega
+
+theorem _root_.Millipede.Blocks.Sep.of_push {bl : Blocks} {d : Nat} (hs : (bl.push d).Sep) :
+    bl.Sep := by
+  refine ⟨(List.pairwise_cons.1 (Blocks.reach_push bl d ▸ hs.1)).2, fun blk hm => hs.2 blk ?_⟩
+  rw [Blocks.reach_push]; exact List.mem_cons_of_mem _ hm
+
+/-- Filling a callee's block keeps every byte of the caller's live blocks, when the pushed blocks
+are apart and none wraps. -/
+theorem enterHeap_live {bl : Blocks} {d a : Nat} (h : Heap) (hs : (bl.push d).Sep)
+    (ha : InLive bl a) : bl.enterHeap h d (UInt64.ofNat a) = h (UInt64.ofNat a) := by
+  have ho := outside_callee hs ha
+  have hlt := ha.lt hs.of_push
+  have hcb : (bl.calleeBase d).toNat + d < 2 ^ 64 := hs.2 _ List.mem_cons_self
+  have hb := (bl.calleeBase d).toNat_lt
+  simp only [Blocks.enterHeap, Fill.initBlock]
+  rw [ite_eq_right]
+  rw [UInt64.toNat_sub, UInt64.toNat_ofNat_of_lt' (by simp only [UInt64.size]; omega)]
+  omega
+
+/-- A caller's protected byte in a live block is protected in the callee whose block of `data`
+bytes the call pushes, when the callee's destination lies in its block and its writable storage
+lies in its block or in the caller's writable storage. The call site supplies these two facts. -/
+theorem callee_prot {bl : Blocks} {data bp n cap d sz n' d' sz' a : Nat}
+    {varTypes varTypes' : List Ty} {S S' : List SI} {W W' : List Bool}
+    (hp : Prot bp n cap d sz varTypes S W a) (hl : InLive bl a) (hs : (bl.push data).Sep)
+    (hd : d' + sz' ≤ data)
+    (hW : ∀ x, InW varTypes' S' W' x → InW varTypes S W x ∨
+      InR (bl.push data).cur.base.toNat data x) :
+    Prot (bl.push data).cur.base.toNat n' data d' sz' varTypes' S' W' a := by
+  have ho := outside_callee hs hl
+  simp only [Blocks.push] at hW ⊢
+  refine ⟨by omega, fun h => by simp only [InR] at h; omega, fun h => ?_⟩
+  rcases hW a h with h | h
+  · exact hp.2.2 h
+  · simp only [InR] at h; omega
+
 /-- The frame of a function whose variables have the types `varTypes` lies in memory as the layout
-invariant says, inside `span` and below `2^64`. This is proof-only evidence: each field is a fact
-that the memory refinement's invariant provides at every statement of the function. -/
-structure FrameLayout (span : Span) (varTypes : List Ty) (shape : FrameShape) : Prop where
+invariant says, at the start of the running block of `bl` and inside it, with the live blocks of
+`bl` apart and unwrapped. This is proof-only evidence: each field is a fact that the memory
+refinement's invariant provides at every statement of the function. -/
+structure FrameLayout (bl : Blocks) (varTypes : List Ty) (shape : FrameShape) : Prop where
   /-- the variables' slots and storage obey the layout invariant `Lay` -/
   lay : Lay shape.frameBase shape.frameBytes varTypes shape.locations shape.slotInfo
     shape.writable
-  /-- the frame starts inside the span -/
-  startInSpan : span.lo ≤ shape.frameBase
-  /-- the frame ends inside the span -/
-  endInSpan : shape.frameBase + shape.frameBytes ≤ span.hi
-  /-- the frame's addresses do not wrap around `2^64` -/
-  noWrap : shape.frameBase + shape.frameBytes ≤ UInt64.size
-  /-- every variable's storage starts at or above the span's start -/
-  above : Above span.lo shape.slotInfo
+  /-- the frame starts at the running block's base -/
+  base : bl.cur.base.toNat = shape.frameBase
+  /-- the frame fits in the running block -/
+  fits : shape.frameBytes ≤ bl.cur.size
+  /-- the reachable blocks are apart and none wraps -/
+  sep : bl.Sep
+  /-- every variable's storage is live and outside the running block's free part -/
+  live : LiveS bl (shape.frameBase + shape.frameBytes) varTypes shape.slotInfo
 
-/-- The frame lies inside the span, in the form the lemmas about one argument take. -/
-theorem FrameLayout.inSpan {span : Span} {varTypes : List Ty} {shape : FrameShape}
-    (layout : FrameLayout span varTypes shape) :
-    span.Covers shape.frameBase (shape.frameBase + shape.frameBytes) :=
-  ⟨layout.startInSpan, layout.endInSpan⟩
+/-- The frame is covered by the running block. -/
+theorem FrameLayout.inSpan {bl : Blocks} {varTypes : List Ty} {shape : FrameShape}
+    (layout : FrameLayout bl varTypes shape) :
+    bl.Covers shape.frameBase (shape.frameBase + shape.frameBytes) :=
+  Blocks.Covers.cur (by rw [layout.base]; exact Nat.le_refl _)
+    (by rw [layout.base]; exact Nat.add_le_add_left layout.fits _)
+
+/-- The running block does not wrap around `2^64`. -/
+theorem FrameLayout.noWrap {bl : Blocks} {varTypes : List Ty} {shape : FrameShape}
+    (layout : FrameLayout bl varTypes shape) :
+    shape.frameBase + bl.cur.size ≤ UInt64.size := by
+  have := layout.sep.2 bl.cur List.mem_cons_self; rw [layout.base] at this
+  simp only [UInt64.size]; omega
 
 end Millipede.Flat

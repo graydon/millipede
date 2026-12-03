@@ -27,8 +27,8 @@ SF and OF. Its instructions are 64-bit and byte moves, loads and stores, `lea`, 
 arithmetic and logical operations with `cmp`, `imul` and `div`, shifts by `cl`, `setcc`, `movzx`,
 jumps, `call`, `ret`, `push`, `pop` and `syscall`. A memory operand
 is a base, optionally plus an index (scale 1), with a 32-bit displacement, or relative to `rip`; a
-Lin address is the machine address, so a data access is `[a + off]`, and main's entry loads the
-data region's address by `lea x, [rip + mp_mem]`. Immediates of 32 bits are sign-extended. `div` faults when the divisor is zero,
+Lin address is the machine address, so a data access is `[a + off]`, and the base of the running
+function's data block is `lea x, [rsp + off]`. Immediates of 32 bits are sign-extended. `div` faults when the divisor is zero,
 and an access to a non-canonical address faults. Where Intel leaves a flag undefined the model
 makes a fixed choice, and compiled code never reads such a flag.
 
@@ -38,8 +38,7 @@ flags N, Z, C and V. Every instruction is one 32-bit word. The subset has `movz`
 bit-field moves, conditional selects, loads and stores of every width, `adr` and `adrp`, the
 branches `b`, `bl`, `b.cond` and `cbz`, `ret` and `svc`. Division by zero gives zero.
 A load or store based on `sp` faults when `sp` is not a multiple of 16, as Linux enables that
-check for user code. A Lin address is the machine address, and main loads the data region's
-address by `adrp x, mp_mem; add x, x, :lo12:mp_mem`. A load or store of the data region is
+check for user code. A Lin address is the machine address, and a load or store is
 `[a, #off]` when the offset is below 256 or a multiple of 8 below 4096, and otherwise
 `add x16, a, #off; [x16]`. No code writes `x29`.
 
@@ -52,8 +51,7 @@ while a jump to an address that is not a multiple of 4 faults. Its Linux model t
 number in `a7`, the arguments in `a0` to `a5` and returns the result in `a0`, with the numbers of
 arm64, and its ELF files have the machine `EM_RISCV` and pages of 4 KiB.
 
-A Lin address is the RV64 machine address too, and main loads the data region's address by
-`auipc x, mp_mem; addi x, x, mp_mem`. A load or store of the data region is `off(a)` when the
+A Lin address is the RV64 machine address too, and a load or store is `off(a)` when the
 offset is below 2048, and otherwise `t0 := a + off` and `0(t0)`. No code writes `gp` or `tp`,
 which the ABI reserves. A compare-and-branch reaches 4 KiB, and when
 some branch of a program would not reach its label, every conditional branch of the program
@@ -195,7 +193,8 @@ hardware but not under qemu, `x18`, which Apple platforms reserve, and `r15`.
 Calls on the Linux targets use the standard C convention. The allocator
 places word parameter `j` of a function, for `j < 6`, in the `j`-th integer argument register of
 the C convention, which is `rdi rsi rdx rcx r8 r9` on x64, `x0` to `x5` on arm64 and `a0` to
-`a5` on RV64, and the address of the function's memory region in the next one. The caller
+`a5` on RV64. On x64 a function computes the base of its data block from `rsp`, so no argument
+word carries it. The caller
 passes in its register each word the callee reads at entry and receives the results in `rax`,
 `rdx`, `rcx`, `rsi`, `rdi`, `r8`, `r9` and `r10` on x64 and from `x0` and `a0` on in order on
 arm64 and RV64. The callee saves into its own frame the preserved registers its code writes and
@@ -296,13 +295,12 @@ the one its executable is linked from, which is proved. What a system linker doe
 is not modelled, so the one theorem about a system-linked program, for the x64 Linux object of a
 program with C calls, assumes what the linker does as the hypothesis `SysLink`. Tests link the objects of three
 programs with GNU ld and ld.lld on both machines and compare the programs' behaviour with
-Millipede's own executables, and they link Millipede code with C objects. A compiled function
-takes the address of the memory it may use, its region base, as a hidden argument word after its
-word parameters, so C calls a function of a module compiled for x64 through the function's entry
-stub, `mpc_` followed by its name. The stub loads the address of the data region into that
-argument's register and jumps to the function, and a test links a C caller of such a stub with
-the module's objects. A function that returns more than two words, takes more than five word
-parameters or takes a parameter that is not one word, such as an array passed by value, has no stub and is called only from Millipede code. Calls from C into a program
+Millipede's own executables, and they link Millipede code with C objects. C calls a function of
+a module compiled for x64 by the function's own code, because every function follows the standard
+convention, and the function's object gives that code a second global symbol, `mpc_` followed by
+its name. A function gets the symbol when it is not the entry function, has a certified instruction
+bound, returns at most two words and reads at entry only word parameters in their argument
+registers, and any other function is called only from Millipede code. Calls from C into a program
 compiled as a whole, calls into C and a driver option that writes relocatable objects are in
 [../roadmap.md](../roadmap.md).
 

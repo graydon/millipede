@@ -34,7 +34,6 @@ def blocksProg : Lin.Prog where
       .load .w64 3 (.slot 1) 0, .bin .add 2 (.slot 2) (.slot 3), .ret], [.slot 2], 24⟩,
     ⟨"main", 8, [.call 1 [.imm 5] 1, .ext "exit" true 2 [.word (.slot 1)]], [], 0⟩]
   main := 2
-  mem := 0
 
 /-- The `(rip, rsp)` pairs of a `qemu-x86_64 -d cpu,nochain` log, in order: each `RIP=` line paired
 with the `RSP=` seen before it in the same register dump. -/

@@ -5,7 +5,7 @@
 # and the output with the source program's meaning. It also checks that the ledger is written
 # next to the file. Exit status 0 means every check passed.
 #
-# The instance `pooltally` is a reactor whose root holds a Pool arena in static memory. It reads
+# The instance `pooltally` is a reactor whose root holds a Pool arena in the entry's stack frame. It reads
 # its input byte by byte with `read`, allocates a node with the unchecked `alloc!`, which the
 # root invariant discharges, and frees the node, and its exit status is the sum of the bytes
 # modulo 256. It is run on fixed inputs, on random adversarial inputs whose expected status this
@@ -74,7 +74,8 @@ head -c 200 /dev/urandom > "$tmp/c200"; check_in readcount "$tmp/c200" 200 || fa
 # The pool in the root: pooltally on its inputs.
 "$MPC" pooltally -o "$tmp/pooltally" >/dev/null
 readelf -h "$tmp/pooltally" | grep -q "$ARCH" || { echo "mpc-check: pooltally: not an $ARCH ELF"; fail=1; }
-readelf -lW "$tmp/pooltally" | grep -q "LOAD.*RW" || { echo "mpc-check: pooltally: no read-write data segment"; fail=1; }
+# The root's data, the arena included, lives in the entry's stack frame, so the image has no writable segment.
+if readelf -lW "$tmp/pooltally" | grep -q "LOAD.*RW"; then echo "mpc-check: pooltally: a writable data segment"; fail=1; fi
 grep -q "$LEDGER" "$tmp/pooltally.ledger.txt" || { echo "mpc-check: pooltally: ledger lacks the theorem"; fail=1; }
 grep -A1 "== Open claims" "$tmp/pooltally.ledger.txt" | grep -qx "none" || { echo "mpc-check: pooltally: ledger lists open claims"; fail=1; }
 printf '' > "$tmp/in0";        check_in pooltally "$tmp/in0" 0 || fail=1

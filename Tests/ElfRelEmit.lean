@@ -25,10 +25,10 @@ programs `hello`, `sum` and `revchunks` for both targets, from `Compile.objLink`
 checks that `Compile.objects` writes the same bytes. For each program it also writes the entry
 symbol `NAME.entry` and the executable `NAME.mp` that Millipede's own linker and ELF writer make
 from the same object, so the script can compare it with what the system linker makes. The objects
-`add2f`, `add2d`, `add2s` and `add2r` are the function, the buffers, the entry stub of the x64
-module of `add2` from Tests/Sep/Modular.lean and a data region for it, which the script links with a
-C caller of the stub. The objects `mix3f`, `mix3d`, `mix3s` and `mix3r` are the same for the
-source function `mix3` of this file, compiled in a module of its own, whose three word parameters
+`add2f` and `add2d` are the function, with its C name `mpc_add2` as a second symbol, and the
+buffers of the x64 module of `add2` from Tests/Sep/Modular.lean, which the script links with a C
+caller of `mpc_add2`. The objects `mix3f` and `mix3d` are the same for the source function `mix3`
+of this file, compiled in a module of its own, whose three word parameters
 the script passes from C as `mix3(1, 2, 3)` and which must return 123, so C's argument order reaches
 the source parameters unchanged. `consts.txt` lists the constants and relocation types the writer uses, by
 their names in `<elf.h>`.
@@ -157,15 +157,14 @@ def consts : List (String × Nat) :=
     ("R_AARCH64_LDST128_ABS_LO12_NC", (a64.relType (.word (.lo12 4))).getD 0) ]
 
 /-- The objects of the x64 module of `add2` under the standard convention: its function, its
-buffers, its entry stub and a data region of its memory need. -/
+buffers. The function's object has its C name. -/
 def add2Objs : Except String (List (String × Obj)) := do
   let o : Compile.Options := {}
   let out ← Mod.compile (Mod.x64Tgt o) o (Tests.Sep.Modular.add2Src (Flat.FR + 2)) (fun _ => none)
-  let region ← Asm.assembleObj X64.asm [Sel.memSym]
-    (Mod.regionPart (A := X64.arch) (max 8 ((out.exports.head?.map (·.memNeed)).getD 0)))
-  match out.fobjs, out.cobjs with
-  | [f], [st] => pure [("add2f-x64", f), ("add2d-x64", out.dobj), ("add2s-x64", st), ("add2r-x64", region)]
-  | _, _ => throw "add2: not one function and one stub"
+  unless out.cNames == ["add2"] do throw "add2: C may not call it"
+  match out.cObjs with
+  | [f] => pure [("add2f-x64", f), ("add2d-x64", out.dobj)]
+  | _ => throw "add2: not one function"
 
 /-- A function of three word parameters whose result shows the order in which they arrive. -/
 mp def mix3 (a b c : UInt64) : UInt64 := a *% 100 +% b *% 10 +% c
@@ -179,8 +178,7 @@ and keeps its entry stub. -/
 mp def wordMix (x y : UInt64) : UInt64 := x *% 10 +% y
 
 /-- The objects of the x64 module of `mix3`, added to the program of Tests/Sep/C.lean as a function
-that nothing calls, under the standard convention: its function, its buffers, its entry stub and a
-data region of its memory need. -/
+that nothing calls, under the standard convention: its function with its C name, and its buffers. -/
 def mix3Objs : Except String (List (String × Obj)) := do
   let o : Compile.Options := {}
   let some T := Mod.Tgt.of? x64Linux o | throw "mix3: no x64 target"
@@ -189,15 +187,14 @@ def mix3Objs : Except String (List (String × Obj)) := do
   let outs ← Mod.compileAll T o srcs
   let some out := outs.find? (·.exports.any (·.name == "Millipede.ElfRel.Emit.mix3"))
     | throw "mix3: no module exports it"
-  let region ← Asm.assembleObj X64.asm [Sel.memSym]
-    (Mod.regionPart (A := X64.arch) (max 8 ((out.exports.head?.map (·.memNeed)).getD 0)))
-  match out.fobjs, out.cobjs with
-  | [f], [st] => pure [("mix3f-x64", f), ("mix3d-x64", out.dobj), ("mix3s-x64", st), ("mix3r-x64", region)]
-  | _, _ => throw "mix3: not one function and one stub"
+  unless out.cNames.contains "Millipede.ElfRel.Emit.mix3" do throw "mix3: C may not call it"
+  match out.cObjs with
+  | [f] => pure [("mix3f-x64", f), ("mix3d-x64", out.dobj)]
+  | _ => throw "mix3: not one function"
 
 /-- The objects of the x64 module of `memMix` and `wordMix`, named `memf` and `memg` for the two
-functions, `memd`, `mems` and `memr`. The module has the entry stub of `wordMix` only, because
-`memMix` keeps an array parameter in memory, which a C prototype cannot pass. -/
+functions, and `memd`. Both functions have their C names, and C passes `memMix`'s array parameter
+by the address of its copy. -/
 def memMixObjs : Except String (List (String × Obj)) := do
   let o : Compile.Options := {}
   let some T := Mod.Tgt.of? x64Linux o | throw "memMix: no x64 target"
@@ -207,12 +204,11 @@ def memMixObjs : Except String (List (String × Obj)) := do
   let outs ← Mod.compileAll T o srcs
   let some out := outs.find? (·.exports.any (·.name == "Millipede.ElfRel.Emit.memMix"))
     | throw "memMix: no module exports it"
-  let region ← Asm.assembleObj X64.asm [Sel.memSym]
-    (Mod.regionPart (A := X64.arch) (max 8 (out.exports.foldl (fun m e => max m e.memNeed) 0)))
-  match out.fobjs, out.cobjs with
-  | [f, g], [st] => pure [("memf-x64", f), ("memg-x64", g), ("memd-x64", out.dobj), ("mems-x64", st),
-      ("memr-x64", region)]
-  | _, _ => throw "memMix: expected two functions and one stub"
+  unless ["Millipede.ElfRel.Emit.memMix", "Millipede.ElfRel.Emit.wordMix"].all out.cNames.contains do
+    throw s!"memMix: C may call only {out.cNames}"
+  match out.cObjs with
+  | [f, g] => pure [("memf-x64", f), ("memg-x64", g), ("memd-x64", out.dobj)]
+  | _ => throw "memMix: expected two functions"
 
 /-- The programs whose objects the script links with the system linker. -/
 def programs : List String := ["hello", "sum", "revchunks"]

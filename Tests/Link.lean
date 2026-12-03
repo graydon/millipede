@@ -21,8 +21,8 @@ message, and that the linker's validity and W^X laws hold of the concrete link.
 
 End to end, Core programs are lowered, compiled by the x64 backend, linked and run in the x64
 model from the image's initial state. Their traces equal the source's, and the ELF writer
-accepts their images. The data region is a zero-filled read-write segment below the stack, and
-a reactor's root bytes sit at `mp_mem`, which a check at an offset of one byte shows to fail.
+accepts their images, which have no writable segment because a reactor's root lives on the
+stack.
 The same objects and a program are also linked for arm64, with 64 KiB pages.
 -/
 
@@ -139,7 +139,7 @@ open Millipede.Flat Millipede.Lin Millipede.X64 Millipede.Tests.Core Millipede.T
 allocates, selects, checks the budget, assembles and links. -/
 def memImage (p : Program) : Option Image := do
   let fp ← (lower p).toOption
-  (Compile.backendOf x64Backend (Flat.hoist fp) p.memBytes).toOption
+  (Compile.backendOf x64Backend (Flat.hoist fp) p.mainData).toOption
 
 /-- The events of a program's image run for `fuel` machine steps. -/
 def memEvents (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List Event) := do
@@ -163,41 +163,17 @@ def elfOk (p : Program) : Bool :=
 #guard elfOk counter
 #guard elfOk callProg
 
-/-! ## The data region -/
+/-! ## A program with a root -/
 
-/-- The address of `mp_mem` in a program's image. -/
-def memBase (p : Program) : Option UInt64 := do
-  let fp ← (lower p).toOption
-  let P := Lin.linearize fp p.memBytes
-  let A ← (select 0 0 P).toOption
-  let obj ← (assemble A).toOption
-  resolve (layout (Compile.linkConfig P) [obj]) [obj] 0 X64.memSym
-
-/-- The `n` machine bytes at `mp_mem + off` after `fuel` machine steps. -/
-def memBytesAt (oracle : Oracle) (p : Program) (fuel off n : Nat) : Option (List UInt8) := do
-  let img ← memImage p
-  let D ← memBase p
-  let s ← runImage oracle img fuel
-  pure (bytesFrom s.1.mem (D + UInt64.ofNat off) n)
-
-#guard (memImage ptCount).isSome
--- The data region is a read-write segment below the stack that holds `memBytes` zero bytes at
--- `mp_mem`, after the text and read-only data, which are `r-x` and `r--`.
-#guard (memImage ptCount).map (fun img => img.segments.map (·.perm)) ==
-  some [Perm.rx, Perm.r_, Perm.rw]
+-- The image has text and read-only data only, `r-x` and `r--`, because the root lives in the entry
+-- function's block on the stack.
+#guard (memImage ptCount).map (fun img => img.segments.map (·.perm)) == some [Perm.rx, Perm.r_]
 #guard (memImage ptCount).map (fun img => img.valid linux) == some true
-#guard (do let img ← memImage ptCount; let D ← memBase ptCount
-           pure (bytesFrom (img.init linux).mem D ptCount.memBytes)) ==
-  some (List.replicate ptCount.memBytes 0)
 -- The machine trace is the source trace.
 #guard memEvents histOracle ptCount 20000 == some (ptCount.events histOracle 10)
 #guard memEvents oracle0 ptCount 20000 == some (ptCount.events oracle0 10)
 -- A short run sees a prefix of the source trace.
 #guard (memEvents histOracle ptCount 600).map (·.isPrefixOf (ptCount.events histOracle 10)) == some true
--- The root's bytes at `mp_mem` are the source root's, after the run.
-#guard memBytesAt histOracle ptCount 20000 0 16 == some (Data.encodeBytes (ptCount.run histOracle 3).root)
--- One byte off, the bytes differ.
-#guard memBytesAt histOracle ptCount 20000 1 16 != some (Data.encodeBytes (ptCount.run histOracle 3).root)
 -- The memory image passes the ELF writer.
 #guard (memImage ptCount).map (fun img =>
   (Elf.write Elf.Config.x64Linux 12 linux.stackTop img).toOption.isSome) == some true

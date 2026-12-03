@@ -223,7 +223,7 @@ than to a frame word.
 **relaxed term.** The term `f.expR`, in which the overflow obligations that the analyser
 certified are replaced by wrapping operations. The remaining obligations are proved on it.
 
-**root.** The one value of a program that lives from step to step, kept in static storage.
+**root.** The one value of a program that lives from step to step, kept in the data block of `main`'s stack frame.
 
 **safe.** Said of a program when every obligation of every function holds on every run, for every
 oracle.

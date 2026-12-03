@@ -41,6 +41,9 @@ The mutants act on three of the intermediate programs:
 * The loop mutants stop the store loop of a large constructor one word early: `loop-fill-short`
   for a fill with a literal, `loop-copy-short` for a copied argument. `aliasFor` names `bFill`
   and `bCopy` of `ByteFuncs.lean`.
+* `ref-ret-slot` stores the words that a call returns in registers one scratch slot further than
+  the caller reads them from. `aliasFor` names `rrW`, `rrW2` and `rr6` of `RefRetFuncs.lean`,
+  whose reference calls return one and two words.
 * On the Lin program, unsigned `<` becomes `≤`, and byte and word stores are swapped.
   `lin-share-name` redirects every call to the first function with the callee's callee name
   (its name up to the first `$` or `#`), frame and code length, as a compiler would that shared functions by too weak a test of equality.
@@ -89,6 +92,7 @@ inductive Mutant where
   | loopFillShort | loopCopyShort
   | slotReadOff | slotStale | slotBranch | slotCntStep | slotAccNext | slotReadNarrow
   | slotCarry | slotCallRes | slotArg | slotTag | slotAsgOff | slotChunkNarrow | slotStraddle
+  | refRetSlot
   | linUlt | linStoreWidth | linShareName
   | selSetb | selMovzx | selStore8 | selShl | selSub
 deriving DecidableEq
@@ -108,7 +112,7 @@ def Mutant.name : Mutant → String
   | .slotReadNarrow => "slot-read-narrow" | .slotCarry => "slot-carry"
   | .slotCallRes => "slot-call-res" | .slotArg => "slot-arg" | .slotTag => "slot-tag"
   | .slotAsgOff => "slot-asg-off" | .slotChunkNarrow => "slot-chunk-narrow"
-  | .slotStraddle => "slot-straddle"
+  | .slotStraddle => "slot-straddle" | .refRetSlot => "ref-ret-slot"
   | .linUlt => "lin-ult" | .linStoreWidth => "lin-store-width" | .linShareName => "lin-share-name"
   | .selSetb => "sel-setb" | .selMovzx => "sel-movzx" | .selStore8 => "sel-store8"
   | .selShl => "sel-shl" | .selSub => "sel-sub"
@@ -119,7 +123,7 @@ def Mutant.all : List Mutant :=
    .ptrStoreAddr, .copyBorrow, .copyRef, .copyArg, .copyLoopCarried,
    .ptrPairAlias, .loopFillShort, .loopCopyShort, .slotReadOff, .slotStale, .slotBranch, .slotCntStep, .slotAccNext,
    .slotReadNarrow, .slotCarry, .slotCallRes, .slotArg, .slotTag, .slotAsgOff,
-   .slotChunkNarrow, .slotStraddle, .linUlt,
+   .slotChunkNarrow, .slotStraddle, .refRetSlot, .linUlt,
    .linStoreWidth, .linShareName, .selSetb, .selMovzx,
    .selStore8, .selShl, .selSub]
 
@@ -149,48 +153,45 @@ def rebuild : List Stmt → Stmt
   | s :: rest => .seq s (rebuild rest)
 
 open Flat in
-/-- Whether the statements continue, through straight-line code only, to the address of a callee
-frame and the call, `RX := BP + n; call … [RX, …]`. When they do, the reference stores just seen are
-a call's arguments and do not belong to a borrow. -/
-def reachesCall : List Stmt → Bool
-  | .bin .add x (.slot b) (.imm _) :: .call _ _ _ _ [] (.slot y :: _) _ _ :: _ =>
-    x == Flat.RX && b == Flat.BP && y == Flat.RX
-  | .tick _ :: _ | .ite .. :: _ | .while .. :: _ | .call .. :: _ | .ext .. :: _ => false
-  | _ :: rest => reachesCall rest
+/-- Whether the statements continue through straight-line code to a call that passes slot `x` as an
+argument word. -/
+def callTakes (x : Nat) : List Stmt → Bool
+  | .call _ _ _ _ _ args _ _ :: _ => args.contains (.slot x)
+  | .tick _ :: _ | .ite .. :: _ | .while .. :: _ | .ext .. :: _ => false
+  | _ :: rest => callTakes x rest
   | [] => false
 
-/-- The size of the scratch ring, which is a counter word at `M` followed by 0x4000 bytes of 64-byte
-copies. -/
-def scratchBytes : Nat := 0x4010
+open Flat in
+/-- Whether the reference stored at `BP + off` is a call's argument: the statements continue through
+straight-line code to `x := BP + k`, the address of a one- or two-word argument that holds that
+word, and on to a call that passes `x`. A reference store that is not an argument belongs to a
+borrow. -/
+def reachesCall (off : UInt64) : List Stmt → Bool
+  | .bin .add x (.slot b) (.imm k) :: rest =>
+    (b == Flat.BP && k ≤ off && off ≤ k + 8 && callTakes x rest) || reachesCall off rest
+  | .tick _ :: _ | .ite .. :: _ | .while .. :: _ | .call .. :: _ | .ext .. :: _ => false
+  | _ :: rest => reachesCall off rest
+  | [] => false
+
+/-- The bytes of the copy area that the copy mutants add to the end of every activation's block. -/
+def copyBytes : Nat := 64
 
 open Flat in
-/-- Copy the 64 bytes at the address in `RA` into the next block of the scratch ring and put the
-block's address in `RA`. The lender is not touched again, so writes through the reference are
-lost. -/
-def copyIn (M : Nat) : List Stmt :=
-  [.mov Flat.RB (.imm (UInt64.ofNat M)),
-   .load .w64 Flat.RX (.slot Flat.RB) 0,
-   .bin .add Flat.RX (.slot Flat.RX) (.imm 64),
-   .store .w64 (.slot Flat.RB) 0 (.slot Flat.RX),
-   .bin .band Flat.RX (.slot Flat.RX) (.imm 0x3FC0),
-   .bin .add Flat.RB (.slot Flat.RB) (.imm 8),
-   .bin .add Flat.RB (.slot Flat.RB) (.slot Flat.RX)] ++
+/-- Copy the 64 bytes at the address in `RA` into the copy area of the running activation, which
+starts `D` bytes into its block, and put the area's address in `RA`. The lender is not touched
+again, so writes through the reference are lost. -/
+def copyIn (D : Nat) : List Stmt :=
+  [.block Flat.RP, .bin .add Flat.RP (.slot Flat.RP) (.imm (UInt64.ofNat D))] ++
   (List.range 8).flatMap (fun j =>
     [.load .w64 Flat.RT (.slot Flat.RA) (UInt64.ofNat (8 * j)),
-     .store .w64 (.slot Flat.RB) (UInt64.ofNat (8 * j)) (.slot Flat.RT)]) ++
-  [.mov Flat.RA (.slot Flat.RB)]
+     .store .w64 (.slot Flat.RP) (UInt64.ofNat (8 * j)) (.slot Flat.RT)]) ++
+  [.mov Flat.RA (.slot Flat.RP)]
 
 open Flat in
-/-- `copyIn` for a store inside a loop body. It uses only `RP` and slots 10 and 11, which no loop
+/-- `copyIn` for a store inside a loop body. It uses only `RP` and slot 10, which no loop
 body keeps live across a store, and leaves `RA` pointing at the copy. -/
-def copyInLoop (M : Nat) : List Stmt :=
-  [.mov Flat.RP (.imm (UInt64.ofNat M)),
-   .load .w64 11 (.slot Flat.RP) 0,
-   .bin .add 11 (.slot 11) (.imm 64),
-   .store .w64 (.slot Flat.RP) 0 (.slot 11),
-   .bin .band 11 (.slot 11) (.imm 0x3FC0),
-   .bin .add Flat.RP (.slot Flat.RP) (.imm 8),
-   .bin .add Flat.RP (.slot Flat.RP) (.slot 11)] ++
+def copyInLoop (D : Nat) : List Stmt :=
+  [.block Flat.RP, .bin .add Flat.RP (.slot Flat.RP) (.imm (UInt64.ofNat D))] ++
   (List.range 8).flatMap (fun j =>
     [.load .w64 10 (.slot Flat.RA) (UInt64.ofNat (8 * j)),
      .store .w64 (.slot Flat.RP) (UInt64.ofNat (8 * j)) (.slot 10)]) ++
@@ -199,16 +200,17 @@ def copyInLoop (M : Nat) : List Stmt :=
 open Flat in
 /-- The effect of a loop that updates a copy of its carried binder instead of the binder. Inside
 the body of a source loop, which is a `while` nested in the reactor's loop, every store through
-the address register `RA` goes to a fresh copy of the 64 bytes at that address. Later reads of
-the binder see the stale original. -/
-partial def loopCopyGo (M : Nat) (depth : Nat) : Stmt → Stmt
-  | .seq a b => .seq (loopCopyGo M depth a) (loopCopyGo M depth b)
-  | .ite c t e => .ite c (loopCopyGo M depth t) (loopCopyGo M depth e)
-  | .while pre c b => .while (loopCopyGo M (depth + 1) pre) c (loopCopyGo M (depth + 1) b)
-  | .call n fr mem b ret args dst data => .call n fr mem (loopCopyGo M depth b) ret args dst data
+the address register `RA` goes to a copy of the 64 bytes at that address, in the copy area `D`
+bytes into the running activation's block. Later reads of the binder see the stale original. -/
+partial def loopCopyGo (D : Nat) (depth : Nat) : Stmt → Stmt
+  | .seq a b => .seq (loopCopyGo D depth a) (loopCopyGo D depth b)
+  | .ite c t e => .ite c (loopCopyGo D depth t) (loopCopyGo D depth e)
+  | .while pre c b => .while (loopCopyGo D (depth + 1) pre) c (loopCopyGo D (depth + 1) b)
+  | .call n fr mem b ret args dst data =>
+    .call n fr (mem + copyBytes) (loopCopyGo data depth b) ret args dst (data + copyBytes)
   | .store w (.slot a) off v =>
     -- depth 1 is the reactor's own loop, which every program runs inside, and not a source loop
-    if 2 ≤ depth && a == Flat.RA then rebuild (copyInLoop M ++ [.store w (.slot a) off v])
+    if 2 ≤ depth && a == Flat.RA then rebuild (copyInLoop D ++ [.store w (.slot a) off v])
     else .store w (.slot a) off v
   | s => s
 
@@ -220,37 +222,38 @@ def copyKind : Mutant → Option Bool
   | _ => none
 
 open Flat in
-/-- Rewrite the reference stores of the kind the mutant selects. The code is flattened so that a
-store can see what follows it. -/
-partial def copyGo (m : Mutant) (M : Nat) (s : Stmt) : Stmt :=
+/-- Rewrite the reference stores of the kind the mutant selects, in an activation with `D` bytes of
+data. The code is flattened so that a store can see what follows it. -/
+partial def copyGo (m : Mutant) (D : Nat) (s : Stmt) : Stmt :=
   rebuild (goList (flatten s))
 where
   goLeaf : Stmt → Stmt
-    | .ite c t e => .ite c (copyGo m M t) (copyGo m M e)
-    | .while pre c b => .while (copyGo m M pre) c (copyGo m M b)
-    | .call n fr mem b ret args dst data => .call n fr mem (copyGo m M b) ret args dst data
+    | .ite c t e => .ite c (copyGo m D t) (copyGo m D e)
+    | .while pre c b => .while (copyGo m D pre) c (copyGo m D b)
+    | .call n fr mem b ret args dst data =>
+      .call n fr (mem + copyBytes) (copyGo m data b) ret args dst (data + copyBytes)
     | s => s
   goList : List Stmt → List Stmt
     | [] => []
     | s :: rest =>
       match s with
-      | .store .w64 (.slot b) _ (.slot x) =>
+      | .store .w64 (.slot b) off (.slot x) =>
         if b == Flat.BP && x == Flat.RA &&
-            copyKind m == some (reachesCall rest) then
-          copyIn M ++ s :: goList rest
+            copyKind m == some (reachesCall off rest) then
+          copyIn D ++ s :: goList rest
         else s :: goList rest
       -- a reference argument passed as an argument word: its address moves into a scratch slot
       | .mov x (.slot a) =>
-        if a == Flat.RA && Flat.REXT ≤ x && x < Flat.FR && m == .copyRef && reachesCall rest then
-          copyIn M ++ s :: goList rest
+        if a == Flat.RA && Flat.REXT ≤ x && x < Flat.FR && m == .copyRef && callTakes x rest then
+          copyIn D ++ s :: goList rest
         else s :: goList rest
       | _ => goLeaf s :: goList rest
 
 open Flat in
 /-- The effect of a caller that does not copy a by-value argument before a call. The caller copies
-such an argument into a temporary at `BP + d`, by stores to the base pointer, and then moves
-`BP + d` into an argument scratch slot before the call; the mutant drops those stores, so the
-callee reads whatever the temporary held before. -/
+such an argument into a temporary at `BP + d` in its own block, by stores to the base pointer, then
+computes `BP + d` into an argument scratch slot and passes that slot as an argument word of the
+call; the mutant drops those stores, so the callee reads whatever the temporary held before. -/
 partial def argNoCopyGo (s : Stmt) : Stmt :=
   rebuild (goList [] (flatten s))
 where
@@ -259,12 +262,14 @@ where
     | .while pre c b => .while (argNoCopyGo pre) c (argNoCopyGo b)
     | .call n fr mem b ret args dst data => .call n fr mem (argNoCopyGo b) ret args dst data
     | s => s
-  -- the statements continue, through straight-line code only, to a call of any result kind
-  toCall : List Stmt → Bool
-    | .bin .add x (.slot b) (.imm _) :: .call _ _ _ _ _ (.slot y :: _) _ _ :: _ =>
-      x == Flat.RX && b == Flat.BP && y == Flat.RX
-    | .tick _ :: _ | .ite .. :: _ | .while .. :: _ | .call .. :: _ | .ext .. :: _ => false
-    | _ :: rest => toCall rest
+  -- the statements continue, through straight-line code only, to a call of any result kind that
+  -- passes slot `x` as an argument word
+  toCall (x : Nat) : List Stmt → Bool
+    | .call _ _ _ _ _ args _ _ :: _ => args.contains (.slot x)
+    | .tick _ :: _ | .ite .. :: _ | .while .. :: _ | .ext .. :: _ => false
+    | .mov y _ :: rest | .bin _ y _ _ :: rest | .load _ y _ _ :: rest | .block y :: rest =>
+      y != x && toCall x rest
+    | _ :: rest => toCall x rest
     | [] => false
   -- a statement of an argument copy: a load into `RT`, a store to the base pointer, or the `skip`
   -- that ends a copy
@@ -284,7 +289,7 @@ where
       if isCopy s then goList (s :: run) rest
       else match s with
         | .bin .add x (.slot b) (.imm _) =>
-          let arg := b == Flat.BP && Flat.REXT ≤ x && x < Flat.FR && toCall rest
+          let arg := b == Flat.BP && Flat.REXT ≤ x && x < Flat.FR && toCall x rest
           flush run arg ++ s :: goList [] rest
         | _ => flush run false ++ goLeaf s :: goList [] rest
 
@@ -308,6 +313,7 @@ def aliasFor : Mutant → List String
   | .loopFillShort => ["bFill"]
   | .loopCopyShort => ["bCopy"]
   | .linShareName => ["shTop"]
+  | .refRetSlot => ["rrW", "rrW2", "rr6"]
   | _ => []
 
 /-- The functions of `SlotFuncs.lean` and `LoopFuncs.lean` that exercise the feature a slot mutant
@@ -528,8 +534,10 @@ def loopShortGo (fill : Bool) : Flat.Stmt → Flat.Stmt
   | .while p c b => .while (loopShortGo fill p) c (loopShortGo fill b)
   | s => s
 
-/-- The mutation of the Flat program. -/
-def Mutant.flat (m : Mutant) (M : Nat) (s : Flat.Stmt) : Flat.Stmt :=
+/-- The mutation of the main statement `s` of a Flat program whose entry function has `D` bytes of
+data. The copy mutants place their copy area after each activation's data and enlarge each block
+by `copyBytes`. -/
+def Mutant.flat (m : Mutant) (D : Nat) (s : Flat.Stmt) : Flat.Stmt :=
   match m with
   | .flatEq => mapFlat (fun
       | .bin .eq x a b => .bin .ne x a b
@@ -573,9 +581,15 @@ def Mutant.flat (m : Mutant) (M : Nat) (s : Flat.Stmt) : Flat.Stmt :=
         if a = Flat.BP ∧ b = Flat.RA then .store .w64 (.slot a) off (.slot Flat.RB)
         else .store .w64 (.slot a) off (.slot b)
       | s => s) s
-  | .copyBorrow | .copyRef => copyGo m M s
+  | .copyBorrow | .copyRef => copyGo m D s
   | .copyArg => argNoCopyGo s
-  | .copyLoopCarried => loopCopyGo M 0 s
+  -- a call that returns words in registers puts them one scratch slot further than the caller
+  -- reads them from
+  | .refRetSlot => mapFlat (fun
+      | .call n fr mem b ret args d data =>
+        .call n fr mem b ret args (if !ret.isEmpty && d == Flat.REXT then d + 1 else d) data
+      | s => s) s
+  | .copyLoopCarried => loopCopyGo D 0 s
   | .loopFillShort => loopShortGo true s
   | .loopCopyShort => loopShortGo false s
   -- a slot-resident variable is read from the next slot
@@ -666,8 +680,8 @@ def Mutant.asm (m : Mutant) (A : Asm.Prog X64.arch) : Asm.Prog X64.arch :=
 checks of `image` and the budget check are left out, so that the mutant reaches the machine. -/
 def imageMut (m : Mutant) (p : Program) (o : Compile.Options := {}) : Except String Image := do
   let fp ← Flat.lower p
-  let fp := { fp with main := m.flat p.memBytes fp.main }
-  let P := Lin.linearize fp (p.memBytes + scratchBytes)
+  let fp := { fp with main := m.flat p.mainData fp.main }
+  let P := Lin.linearize fp (p.mainData + copyBytes)
   let P ← Compile.x64Prep o (m.lin P)
   let k := Compile.x64K o
   let c := Compile.x64C o

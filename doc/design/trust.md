@@ -19,7 +19,7 @@ def CompileSound.Statement (compile : Program → Target → Except String ByteA
         let m := Machine.run t s₀ oracle
         m.NeverStuck ∧
         TraceEq m.trace (p.events oracle) ∧
-        m.StackWithin (p.stackBytes t.frameModel) ∧
+        m.StackWithin (p.stackOwn t.frameModel) ∧
         m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
 ```
 
@@ -76,10 +76,11 @@ unless it gets stuck. The run has four properties, which hold for every oracle:
   source program, in the same order and with the same data. Both traces grow as their runs
   proceed and may be infinite, so `TraceEq` compares them as limits: every prefix of one is a
   prefix of the other.
-- `m.StackWithin (p.stackBytes t.frameModel)` says that the stack pointer never goes more than
-  `p.stackBytes t.frameModel` bytes below its initial value. The bound is a number computed from the
+- `m.StackWithin (p.stackOwn t.frameModel)` says that the stack pointer never goes more than
+  `p.stackOwn t.frameModel` bytes below its initial value. The bound is a number computed from the
   program, and `t.frameModel` is the target's frame model, which gives the bytes of stack that one call
-  occupies.
+  occupies. The bound also counts every activation's data block, which holds its values in memory,
+  and `main`'s block holds the root.
 - `m.StepsWithin …` bounds the work of each reactor step. `p.stepCost k oracle t.costModel` is a
   number computed from the source of reactor step `k`, using the target's cost model `t.costModel`,
   which gives the instructions each source construct may take. The machine's work is the
@@ -232,6 +233,6 @@ See [../open-claims.md](../open-claims.md) and [deviations.md](deviations.md).
 | `Machine.run`, `NeverStuck`, `StackWithin`, `StepsWithin` | Millipede/Target/Target.lean |
 | `TraceEq` | Millipede/Compile/Sem.lean |
 | `Oracle`, `Event` | Millipede/Extern/Oracle.lean |
-| `Program`, `Program.Safe`, `Program.stackBytes` | Millipede/Core/Program.lean |
+| `Program`, `Program.Safe`, `Program.stackOwn` | Millipede/Core/Program.lean |
 | `#audit` | Millipede/Meta/Audit.lean |
 | the ledger | Millipede/Top/Ledger.lean |

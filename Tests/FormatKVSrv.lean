@@ -456,30 +456,42 @@ theorem KReq.parseAt_ok {N : Nat} {hN : N < 2 ^ 32} {s : Slots UInt8 N} {sl pos 
   rw [h] at hp
   exact KReq.reqOk (hp.1.okT (by simpa using hpre.1)) (hp.2 rfl).2
 
+/-- The handler's state, which it takes as one record: the position of the next request, the
+store, and the current request and response. -/
+structure KState where
+  /-- The position of the next request in the input. -/
+  pos : UInt64
+  /-- The store. -/
+  tab : Arr Entry 4
+  /-- The request being answered. -/
+  req : KReq
+  /-- The response being written. -/
+  resp : KResp
+deriving Data
+
 set_option mp.autoSafe false in
 set_option mp.autoSpec false in
-/-- Answer the request at `pos` in `s` from the store `tab`, and write the response at the start of
-`out`; the result is the response's length, or 0 when no request parses. -/
-mp def handle (s : &[UInt8; 256]) (pos : &mut UInt64) (q : &mut KReq) (tab : &mut Arr Entry 4)
-    (resp : &mut KResp) (out : &mut [UInt8; 64])
-    requires pos ≤ s.len ∧ TabOk tab ∧ resp.val.len ≤ 32 ∧ 37 ≤ out.len
-    ensures TabOk tab' ∧ resp'.val.len ≤ 32 ∧ result ≤ 37 ∧
-      (result ≠ 0 → pos' ≤ s.len) ∧
-      Handled reqFmt respFmt kvServe (Slots.bytes s s.len) pos (absTab tab) result pos'
-        (absTab tab') out out' :
+/-- Answer the request at `st.pos` in `s` from the store `st.tab`, and write the response at the
+start of `out`; the result is the response's length, or 0 when no request parses. -/
+mp def handle (s : &[UInt8; 256]) (st : &mut KState) (out : &mut [UInt8; 64])
+    requires st.pos ≤ s.len ∧ TabOk st.tab ∧ st.resp.val.len ≤ 32 ∧ 37 ≤ out.len
+    ensures TabOk st'.tab ∧ st'.resp.val.len ≤ 32 ∧ result ≤ 37 ∧
+      (result ≠ 0 → st'.pos ≤ s.len) ∧
+      Handled reqFmt respFmt kvServe (Slots.bytes s s.len) st.pos (absTab st.tab) result st'.pos
+        (absTab st'.tab) out out' :
       UInt64 := do
-  let ok := KReq.parseAt (&s) (&mut pos) (&mut q)
+  let ok := KReq.parseAt (&s) (&mut st.pos) (&mut st.req)
   if !ok then return 0
-  serve (&mut tab) (&q) (&mut resp)
+  serve (&mut st.tab) (&st.req) (&mut st.resp)
   let mut p : UInt64 := 0
-  KResp.writeAt (&mut out) (&mut p) (&resp)
+  KResp.writeAt (&mut out) (&mut p) (&st.resp)
   p
 
 mp prove handle.safe := by
   mp_auto [KReq.parseAt_ok, respFmt_maxSize, ReqOk, KResp.bound_of_len]
 
 mp prove handle.spec := by
-  intro s sl pos q tab resp out ol
+  intro s sl st out ol
   vcgen [handle]
   all_goals try dsimp only at *
   case vc1 hpre => exact ⟨hpre.1.1, hpre.2.1.1, hpre.2.1.2⟩
@@ -513,26 +525,23 @@ mp prove handle.spec := by
 
 /-! ## The server -/
 
-/-- The server's root: the input read so far, the position of the next request, whether the
-input has ended, the store, the current request and response, and the output buffer. -/
+/-- The server's root: the input read so far and its length, whether the input has ended, the
+handler's state, and the output buffer. -/
 structure Srv where
   inb : Arr UInt8 256
   inLen : UInt64
-  pos : UInt64
   eof : UInt64
-  tab : Arr Entry 4
-  req : KReq
-  resp : KResp
+  st : KState
   out : Arr UInt8 64
 deriving Data
 
 /-- The bounds the server keeps. -/
 def SrvInv (r : Srv) : Prop :=
-  r.inLen.toNat ≤ 256 ∧ r.pos.toNat ≤ r.inLen.toNat ∧ TabOk r.tab ∧ r.resp.val.len.toNat ≤ 32
+  r.inLen.toNat ≤ 256 ∧ r.st.pos.toNat ≤ r.inLen.toNat ∧ TabOk r.st.tab ∧ r.st.resp.val.len.toNat ≤ 32
 
 /-- The root as the protocol sees it, with the slots of the store as its state. -/
 def view (r : Srv) : View (List Slot) :=
-  ⟨r.inb.toList, r.inLen.toNat, r.pos.toNat, decide (r.eof ≠ 0), absTab r.tab⟩
+  ⟨r.inb.toList, r.inLen.toNat, r.st.pos.toNat, decide (r.eof ≠ 0), absTab r.st.tab⟩
 
 theorem view_ok {r : Srv} (h : SrvInv r) : (view r).Ok := ⟨by simp [view], h.1, h.2.1⟩
 
@@ -545,21 +554,21 @@ mp def srvStep (r : &mut Srv) requires SrvInv r
     ensures SrvInv r' ∧ StepSpec (fmtAnswer reqFmt respFmt kvServe) oracle history (view r) events
       exited (view r') : Unit := do
   if r.eof == 0 then fill (&mut r.inb) (&mut r.inLen) (&mut r.eof)
-  else if r.pos == r.inLen then
+  else if r.st.pos == r.inLen then
     let _ := srvExit 0
   else
     let n := r.inLen
-    let m := handle (&r.inb[0...<n.toUsize]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
+    let m := handle (&r.inb[0...<n.toUsize]) (&mut r.st)
       (&mut r.out[0...<64])
     if m == 0 then
-      r.pos := n
+      r.st.pos := n
       let _ := srvExit 1
     else
       let _ := srvWrite 1 (&r.out[0...<m.toUsize])
 
 /-- The precondition of `handle` in a step of the server. -/
 theorem handle_pre {r : Srv} (h : SrvInv r) :
-    (r.pos.toNat ≤ r.inLen.toNat ∧ TabOk r.tab ∧ r.resp.val.len.toNat ≤ 32 ∧ 37 ≤ (64 : UInt64).toNat) ∧
+    (r.st.pos.toNat ≤ r.inLen.toNat ∧ TabOk r.st.tab ∧ r.st.resp.val.len.toNat ≤ 32 ∧ 37 ≤ (64 : UInt64).toNat) ∧
       (r.inLen.toNat ≤ 256 ∧ ∀ k < r.inLen.toNat, (vview r.inb 0 r.inLen.toNat).isFull k = true) ∧
       (64 : UInt64).toNat ≤ 64 ∧ ∀ k < (64 : UInt64).toNat, (vview r.out 0 64).isFull k = true := by
   obtain ⟨hl, hp, htab, hrv⟩ := h
@@ -568,8 +577,8 @@ theorem handle_pre {r : Srv} (h : SrvInv r) :
 
 /-- A response fits the output buffer. -/
 theorem handle_le {r : Srv} (h : SrvInv r) :
-    (handle (vview r.inb 0 r.inLen.toNat) r.inLen r.pos r.req r.tab r.resp (vview r.out 0 64) 64).run.fst.toNat ≤ 64 := by
-  have := (handle.post (vview r.inb 0 r.inLen.toNat) r.inLen r.pos r.req r.tab r.resp
+    (handle (vview r.inb 0 r.inLen.toNat) r.inLen r.st (vview r.out 0 64) 64).run.fst.toNat ≤ 64 := by
+  have := (handle.post (vview r.inb 0 r.inLen.toNat) r.inLen r.st
     (vview r.out 0 64) 64 (handle_pre h)).2.2.1
   omega
 
@@ -592,23 +601,22 @@ mp prove srvStep.spec := by
     have heof' : r.eof = 0 := by simpa using heof
     refine ⟨_, rfl, ⟨h2, by dsimp only; omega, hinv.2.2⟩, ?_⟩
     simp only [StepSpec, view, heof', ne_eq, not_true_eq_false, decide_false, ↓reduceIte]
-    exact ⟨trivial, trivial, trivial, trivial, hR.view (p := r.pos.toNat) (p' := r.pos.toNat)
-      (s := absTab r.tab) (s' := absTab r.tab) heof'⟩
+    exact ⟨trivial, trivial, trivial, trivial, hR.view (p := r.st.pos.toNat) (p' := r.st.pos.toNat)
+      (s := absTab r.st.tab) (s' := absTab r.st.tab) heof'⟩
   case vc2 heof hpos =>
     refine ⟨_, rfl, hinv, ?_⟩
     have heof' : r.eof ≠ 0 := by simpa using heof
     simp [StepSpec, view, heof', hpos]; rfl
   all_goals
     rename_i heof hpos hm
-    have hh := handle.post _ r.inLen r.pos r.req r.tab r.resp _ 64 (handle_pre hinv)
-    simp only [UInt64.sub_zero] at hm ⊢
-    generalize (handle (vview r.inb 0 r.inLen.toNat) r.inLen r.pos r.req r.tab r.resp
+    have hh := handle.post _ r.inLen r.st _ 64 (handle_pre hinv)
+    generalize (handle (vview r.inb 0 r.inLen.toNat) r.inLen r.st
       (vview r.out 0 64) 64).run = R at hh hm ⊢
     obtain ⟨n, out', resp', tab', q', pos', u⟩ := R
     obtain ⟨htab', hrv', hle, hpos', hH⟩ := hh
     simp only [Slots.bytes_vview r.inb hinv.1, Handled] at hH
     have heof' : r.eof ≠ 0 := by simpa using heof
-    have hpos'' : r.pos.toNat ≠ r.inLen.toNat := fun e => hpos (UInt64.toNat_inj.mp e)
+    have hpos'' : r.st.pos.toNat ≠ r.inLen.toNat := fun e => hpos (UInt64.toNat_inj.mp e)
     dsimp only at hm hpos' hle ⊢
     simp only [StepSpec, view, View.inp, heof', hpos'', ne_eq, not_false_eq_true, decide_true,
       Bool.true_eq_false, ↓reduceIte, World.call_mk_exit, World.call_mk_live]
@@ -643,8 +651,7 @@ mp prove srvStep.halt := by
   have hpre := handle_pre (r := r)
   vcgen [srvStep, fill]
   all_goals
-    have hh := handle.post _ r.inLen r.pos r.req r.tab r.resp _ 64 (hpre ‹SrvInv r ∧ _›.1)
-    simp only [UInt64.sub_zero] at *
+    have hh := handle.post _ r.inLen r.st _ 64 (hpre ‹SrvInv r ∧ _›.1)
     grind [SrvInv]
 
 /-- An empty byte string. -/
@@ -652,17 +659,21 @@ mp def LBytes.empty16 : LBytes 16 := { len := 0, data := Vector.replicate 16 0 }
 /-- An empty byte string. -/
 mp def LBytes.empty32 : LBytes 32 := { len := 0, data := Vector.replicate 32 0 }
 
+/-- The handler's initial state: no input read, an empty store, and an empty request and
+response. -/
+mp def kState0 : KState :=
+  { pos := 0, tab := Vector.replicate 4 { used := 0, key := LBytes.empty16, val := LBytes.empty32 },
+    req := { id := 0, op := 0, key := LBytes.empty16, val := LBytes.empty32 },
+    resp := { id := 0, status := 0, val := LBytes.empty32, code := 0 } }
+
 set_option mp.autoSpec false in
 /-- The initial root. -/
 mp def srvInit ensures SrvInv result : Srv :=
-  { inb := Vector.replicate 256 0, inLen := 0, pos := 0, eof := 0,
-    tab := Vector.replicate 4 { used := 0, key := LBytes.empty16, val := LBytes.empty32 },
-    req := { id := 0, op := 0, key := LBytes.empty16, val := LBytes.empty32 },
-    resp := { id := 0, status := 0, val := LBytes.empty32, code := 0 },
+  { inb := Vector.replicate 256 0, inLen := 0, eof := 0, st := kState0,
     out := Vector.replicate 64 0 }
 
 mp prove srvInit.spec := by
-  vcgen [srvInit, LBytes.empty16, LBytes.empty32]
+  vcgen [srvInit, kState0, LBytes.empty16, LBytes.empty32]
   simp only [SrvInv, TabOk, vget]
   exact ⟨by decide, by decide, fun j hj => by simp [hj], by decide⟩
 

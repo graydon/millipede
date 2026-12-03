@@ -22,7 +22,8 @@ definition for every slice bound `N < 2 ^ 32`, with contracts stated against the
   the input parsed, and its contract is `Parsed f B pos ok pos' v`, which says nothing about the
   position or the output when the input does not parse; a writer requires room for its bytes, and
   its contract is `Written f d d' pos pos' v`: it wrote `f.write v` at `pos` and left every other
-  cell unchanged. `parseLBytes` also bounds the length it returns by `max`.
+  cell unchanged. `parseLBytes` takes the shape of its length prefix as one `LenFmt` record and
+  also bounds the length it returns by the record's `max`.
   `Parsed` and `Written` compose through `pair` and `union` by the lemmas of this file, so a
   record or a union is a sequence of calls whose proof cites the leaves' contracts.
 -/
@@ -411,6 +412,17 @@ deriving Data
 
 instance {M : Nat} : Inhabited (LBytes M) := ⟨⟨0, Vector.replicate M 0⟩⟩
 
+/-- The length prefix of a byte string or a nested message, which a parser reads through one
+reference: `k` bytes in the byte order `big`, holding a length of at most `max`. -/
+structure LenFmt where
+  /-- The width of the length in bytes. -/
+  k : UInt64
+  /-- Whether the length is big-endian. -/
+  big : Bool
+  /-- The largest length accepted. -/
+  max : UInt64
+deriving Data
+
 /-- The value of a byte string. -/
 def LBytes.toVal {M : Nat} (b : LBytes M) : Val := .bytes (b.data.toList.take b.len.toNat)
 
@@ -675,17 +687,20 @@ mp def writeUint (d : &mut [UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : B
 
 include hM
 
+set_option mp.autoSafe false in
 set_option mp.autoSpec false in
-/-- Parse a byte string with a length of `k ≤ 8` bytes, at most `max ≤ M`, at `pos` into `out`. -/
-mp def parseLBytes (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Bool) (max : UInt64)
-    (out : &mut LBytes M) requires pos.toNat ≤ s.len.toNat ∧ k.toNat ≤ 8 ∧ max.toNat ≤ M
-    ensures Parsed (.lbytes k.toNat (endian big) max.toNat) (Slots.bytes s s.len.toNat) pos result
-      pos' out'.toVal ∧ (result = true → pos'.toNat ≤ s.len.toNat ∧ out'.len.toNat ≤ max.toNat) :
+/-- Parse a byte string at `pos` into `out`, with the length prefix that `lf` describes: `k ≤ 8`
+bytes, at most `max ≤ M`. -/
+mp def parseLBytes (s : &[UInt8; N]) (pos : &mut UInt64) (lf : &LenFmt) (out : &mut LBytes M)
+    requires pos.toNat ≤ s.len.toNat ∧ lf.k.toNat ≤ 8 ∧ lf.max.toNat ≤ M
+    ensures Parsed (.lbytes lf.k.toNat (endian lf.big) lf.max.toNat) (Slots.bytes s s.len.toNat) pos
+      result pos' out'.toVal ∧ (result = true → pos'.toNat ≤ s.len.toNat ∧ out'.len.toNat ≤ lf.max.toNat) :
       Bool := do
+  let k := lf.k
   let p := pos
   if s.len.toUInt64 -% p < k then return false
-  let n := getU (&s) p k big
-  if n > max then return false
+  let n := getU (&s) p k lf.big
+  if n > lf.max then return false
   let q := p +% k
   if s.len.toUInt64 -% q < n then return false
   out.len := n
@@ -713,6 +728,13 @@ variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
 include hN hM
 mp prove writeLBytes.safe := by
   mp_auto [Writes.isFull]
+end
+
+section
+variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
+include hN hM
+mp prove parseLBytes.safe := by
+  mp_auto
 end
 
 section
@@ -771,7 +793,8 @@ section
 variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
 include hN hM
 mp prove parseLBytes.spec := by
-  intro s sl pos k big max out
+  intro s sl pos lf out
+  obtain ⟨k, big, max⟩ := lf
   vcgen [parseLBytes]
   case vc1 hpre hk' =>
     obtain ⟨⟨hp, -, -⟩, -, -⟩ := hpre

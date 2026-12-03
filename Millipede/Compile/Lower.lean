@@ -14,14 +14,15 @@ out by its `Shape` and related to the Core value by `Data.repr`, except a small 
 never addressed, which lives in frame slots instead.
 
 
-Each activation, which is the program's main code or one call, owns a region of memory that starts
-at its base pointer, held in frame slot `BP`. Every variable of the activation has a static
-location `Loc`: its value at an offset from the base pointer, or the 8-byte address of its value
-stored at such an offset when the variable is a reference. Memory is allocated statically by a
-watermark, and because there is no recursion, a callee's region starts at its caller's watermark
-and the whole program needs a fixed number of bytes.
+Each activation, which is the program's main code or one call, owns a block of memory, which the
+semantics places on each call and whose address the activation's first statement `block BP` writes
+to frame slot `BP`. Every variable of the activation has a static location `Loc`: its value at an
+offset from the base pointer, or the 8-byte address of its value stored at such an offset when the
+variable is a reference. A block is allocated statically by a watermark. A call's argument copies
+and result buffer sit in the caller's block at its watermark, and the callee's block holds its
+saved parameter words, its result and its body's own data.
 
-The root of a program is the main activation's offset `0`, in static storage. `init` builds it in
+The root of a program is at offset `0` of the main activation's block. `init` builds it in
 place. A step that hands back its parameter runs on the root in place, and any other step writes
 its result to a temporary above the root, which is then copied over it.
 
@@ -55,9 +56,11 @@ its place in an 8-byte slot, reads and writes through the reference go to the pl
 nothing is copied when the borrow begins or ends. A slice is the address of its first element,
 and a reference to the pair `p[i], p[j]` is the addresses of its two elements. A callee's reference
 parameter is one address or two by the callee's calling convention, `callConv`, which depends on
-the callee alone, and a caller passes each place in that form. One of the first nine parameters
-that is a reference of one address to a referent of at most four words is passed in the argument
-list, and the callee keeps the address in a frame slot.
+the callee alone. A reference call passes every parameter as one argument word, which the callee
+keeps in a frame slot: an owned scalar's value, the address of a copy in the caller's block, or the
+address of a reference's place. A parameter of two addresses is the address of a temporary in the
+caller's block that holds them, and the callee copies the two addresses into its own block. These
+words come after all the others, so only such parameters leave the C order of arguments.
 
 In the value semantics, a borrow body or a callee hands back the final value of each `&mut`
 reference, which is written back into the lender. The lowered code needs no write-back, because
@@ -981,20 +984,29 @@ def paramWords (wp : Nat → Bool) : List Ty → Nat → List Operand
   | [], _ => []
   | _ :: ts, j => paramWords wp ts (j + 1) ++ (if wp j then [.slot (REXT + j)] else [])
 
-/-- The argument words of a call: the callee's base pointer in `RX`, the scratch slots, and then
-its word parameters' words. -/
-def callOps (wp : Nat → Bool) (ps : List Ty) : List Operand :=
-  .slot RX :: (List.replicate (FR - 1) (.imm 0) ++ paramWords wp ps 0)
+/-- A reference call returns a slot-resident result of one or two words in registers, as a plain
+call does and as C returns it. -/
+abbrev refWordRet (r : Ty) : Bool := r.slotTy && decide (r.slotN ≤ 2)
+
+/-- A reference call returns any other result with bytes through a result pointer. -/
+abbrev resPtr (r : Ty) : Bool := decide (0 < r.size) && !refWordRet r
+
+/-- The words of a reference call's parameters that the convention `cs` passes as two addresses,
+counting parameters from `j`, first parameter first: parameter `j`'s word is in scratch slot
+`REXT + j` and holds the address of the caller's temporary with the two addresses. -/
+def pairWords : List Bool → Nat → List Operand
+  | [], _ => []
+  | c :: cs, j => (if c then [.slot (REXT + j)] else []) ++ pairWords cs (j + 1)
 
 /-- The scratch slot that holds a plain call's result pointer until the call. -/
 abbrev RRES : Nat := RY
 
 /-- The argument words of a plain call, in the order of the C calling convention after the fixed
-slots: the result pointer when `rp`, then every parameter's word, the first parameter's first. The
-callee's base pointer is in `RX`. -/
+slots, which are zero: the result pointer when `rp`, then every parameter's word, the first
+parameter's first. -/
 def callOpsB (rp : Bool) (ps : List Ty) : List Operand :=
-  .slot RX :: (List.replicate (FR - 1) (.imm 0) ++
-    ((if rp then [.slot RRES] else []) ++ paramWords (fun _ => true) ps 0))
+  List.replicate FR (.imm 0) ++
+    ((if rp then [.slot RRES] else []) ++ paramWords (fun _ => true) ps 0)
 
 /-- Move the `n` frame slots from `k + 1` down by one, the lowest first. -/
 def shiftDown (k : Nat) : Nat → Stmt
@@ -1028,21 +1040,37 @@ def refLocC (c : Bool) (o : Nat) : Loc := if c then .ref2 o else .ref o
 def refW (c : Bool) : Nat := if c then 16 else 8
 
 /-- The callee's locations of a reference call's parameters in the convention `cs`, from offset
-`o`. An owned argument is copied into the callee's region, and a reference argument is one or two
+`o`, counting parameters from `j`. An owned parameter that `wq` marks as a word keeps its value, any
+other owned parameter is the address of the caller's copy, and a reference parameter is one or two
 addresses. -/
-def _root_.Millipede.RArgs.locs {varTypes : List Ty} :
-    {ps os : List Ty} → RArgs varTypes ps os → List Bool → Nat → List Loc
-  | _, _, .nil, _, _ => []
-  | _, _, .own (t := t) _ as, cs, o => .own o :: as.locs cs.tail (o + t.size)
-  | _, _, .shr _ as, cs, o => refLocC (cs.headD false) o :: as.locs cs.tail (o + refW (cs.headD false))
-  | _, _, .mut _ as, cs, o => refLocC (cs.headD false) o :: as.locs cs.tail (o + refW (cs.headD false))
+def _root_.Millipede.RArgs.locs {varTypes : List Ty} (wq : Nat → Bool) :
+    {ps os : List Ty} → RArgs varTypes ps os → List Bool → Nat → Nat → List Loc
+  | _, _, .nil, _, _, _ => []
+  | _, _, .own (t := t) _ as, cs, o, j =>
+    (if wq j then .own o else .ref o) :: as.locs wq cs.tail (o + if wq j then t.size else 8) (j + 1)
+  | _, _, .shr _ as, cs, o, j =>
+    refLocC (cs.headD false) o :: as.locs wq cs.tail (o + refW (cs.headD false)) (j + 1)
+  | _, _, .mut _ as, cs, o, j =>
+    refLocC (cs.headD false) o :: as.locs wq cs.tail (o + refW (cs.headD false)) (j + 1)
 
-/-- The size of the parameters of a reference call in the convention `cs`. -/
-def _root_.Millipede.RArgs.frame {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → List Bool → Nat
-  | _, _, .nil, _ => 0
-  | _, _, .own (t := t) _ as, cs => t.size + as.frame cs.tail
-  | _, _, .shr _ as, cs => refW (cs.headD false) + as.frame cs.tail
-  | _, _, .mut _ as, cs => refW (cs.headD false) + as.frame cs.tail
+/-- The bytes that a reference callee reserves for its parameters in the convention `cs`, counting
+parameters from `j`: a word parameter's size, 8 for one address and 16 for two. -/
+def _root_.Millipede.RArgs.frame {varTypes : List Ty} (wq : Nat → Bool) :
+    {ps os : List Ty} → RArgs varTypes ps os → List Bool → Nat → Nat
+  | _, _, .nil, _, _ => 0
+  | _, _, .own (t := t) _ as, cs, j => (if wq j then t.size else 8) + as.frame wq cs.tail (j + 1)
+  | _, _, .shr _ as, cs, j => refW (cs.headD false) + as.frame wq cs.tail (j + 1)
+  | _, _, .mut _ as, cs, j => refW (cs.headD false) + as.frame wq cs.tail (j + 1)
+
+/-- The bytes of the temporaries that a reference call writes in its caller's block, counting
+parameters from `j`: a copy of each owned argument that `wq` does not mark as a word, and the two
+addresses of each reference that the convention `cs` passes as two. -/
+def _root_.Millipede.RArgs.temps {varTypes : List Ty} (wq : Nat → Bool) :
+    {ps os : List Ty} → RArgs varTypes ps os → List Bool → Nat → Nat
+  | _, _, .nil, _, _ => 0
+  | _, _, .own (t := t) _ as, cs, j => (if wq j then 0 else t.size) + as.temps wq cs.tail (j + 1)
+  | _, _, .shr _ as, cs, j => (if cs.headD false then 16 else 0) + as.temps wq cs.tail (j + 1)
+  | _, _, .mut _ as, cs, j => (if cs.headD false then 16 else 0) + as.temps wq cs.tail (j + 1)
 
 /-- Pass the reference to place `p` at offset `d` in the convention `c`. When the callee takes two
 addresses and `p` is contiguous, the second is that of `p`'s second field, at half its size. -/
@@ -1051,51 +1079,51 @@ def refArg {varTypes : List Ty} {t : Ty} (c : Bool) (p : Place varTypes t) (locs
       .seq (.bin .add RB (.slot RA) (.imm (UInt64.ofNat (t.size / 2)))) (pairStore d)
     else refStore p locs d)
 
-/-- Copy a reference call's arguments in the convention `cs` to offsets from `d`, counting
-parameters from `j`. An owned atom is copied and the reference to the place of each `&` or `&mut`
-argument is stored, so the referenced value is not copied, unless `wp` marks the parameter as a
-word parameter. -/
-def rargsCopy {varTypes : List Ty} (wp : Nat → Bool) :
+/-- Write a reference call's temporaries in the convention `cs` at offsets from `d`, counting
+parameters from `j`: copy each owned argument that `wq` does not mark as a word, and store the two
+addresses of each reference that `cs` passes as two. -/
+def rargsCopy {varTypes : List Ty} (wq : Nat → Bool) :
     {ps os : List Ty} → RArgs varTypes ps os → List Bool → List Loc → Nat → Nat → Stmt
   | _, _, .nil, _, _, _, _ => .skip
   | _, _, .own (t := t) a as, cs, locs, d, j =>
-    .seq (if wp j then .skip else atomTo a locs d) (rargsCopy wp as cs.tail locs (d + t.size) (j + 1))
+    .seq (if wq j then .skip else atomTo a locs d)
+      (rargsCopy wq as cs.tail locs (d + if wq j then 0 else t.size) (j + 1))
   | _, _, .shr p as, cs, locs, d, j =>
-    .seq (if wp j then .skip else refArg (cs.headD false) p locs d)
-      (rargsCopy wp as cs.tail locs (d + refW (cs.headD false)) (j + 1))
+    .seq (if cs.headD false then refArg true p locs d else .skip)
+      (rargsCopy wq as cs.tail locs (d + if cs.headD false then 16 else 0) (j + 1))
   | _, _, .mut p as, cs, locs, d, j =>
-    .seq (if wp j then .skip else refArg (cs.headD false) p locs d)
-      (rargsCopy wp as cs.tail locs (d + refW (cs.headD false)) (j + 1))
+    .seq (if cs.headD false then refArg true p locs d else .skip)
+      (rargsCopy wq as cs.tail locs (d + if cs.headD false then 16 else 0) (j + 1))
 
 /-- Put the address of a reference argument's place in scratch slot `x`. -/
 def refWord {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (locs : List Loc) (x : Nat) : Stmt :=
   .seq (placeAddr p locs) (.mov x (.slot RA))
 
-/-- Load the word of each argument that `wp` marks, parameter `j` into scratch slot `REXT + j`:
-an owned argument's value, or a reference argument's address. -/
-def rargsWords {varTypes : List Ty} (wp : Nat → Bool) :
-    {ps os : List Ty} → RArgs varTypes ps os → List Loc → Nat → Stmt
-  | _, _, .nil, _, _ => .skip
-  | _, _, .own a as, locs, j =>
-    .seq (if wp j then atomWord a locs (REXT + j) else .skip) (rargsWords wp as locs (j + 1))
-  | _, _, .shr p as, locs, j =>
-    .seq (if wp j then refWord p locs (REXT + j) else .skip) (rargsWords wp as locs (j + 1))
-  | _, _, .mut p as, locs, j =>
-    .seq (if wp j then refWord p locs (REXT + j) else .skip) (rargsWords wp as locs (j + 1))
+/-- Load the word of each argument of a reference call, parameter `j` into scratch slot `REXT + j`,
+with the temporaries from offset `d` as `rargsCopy` writes them: an owned word argument's value, a
+temporary's address, or the address of a reference argument's place. -/
+def rargsWords {varTypes : List Ty} (wq : Nat → Bool) :
+    {ps os : List Ty} → RArgs varTypes ps os → List Bool → List Loc → Nat → Nat → Stmt
+  | _, _, .nil, _, _, _, _ => .skip
+  | _, _, .own (t := t) a as, cs, locs, d, j =>
+    .seq (if wq j then atomWord a locs (REXT + j)
+        else .bin .add (REXT + j) (.slot BP) (.imm (UInt64.ofNat d)))
+      (rargsWords wq as cs.tail locs (d + if wq j then 0 else t.size) (j + 1))
+  | _, _, .shr p as, cs, locs, d, j =>
+    .seq (if cs.headD false then .bin .add (REXT + j) (.slot BP) (.imm (UInt64.ofNat d))
+        else refWord p locs (REXT + j))
+      (rargsWords wq as cs.tail locs (d + if cs.headD false then 16 else 0) (j + 1))
+  | _, _, .mut p as, cs, locs, d, j =>
+    .seq (if cs.headD false then .bin .add (REXT + j) (.slot BP) (.imm (UInt64.ofNat d))
+        else refWord p locs (REXT + j))
+      (rargsWords wq as cs.tail locs (d + if cs.headD false then 16 else 0) (j + 1))
 
-/-- Pass a reference call's arguments in the convention `cs` at offsets from `d`. The arguments
-that `wp` marks are loaded into scratch slots after every other one is passed, so that the code
-passing the others leaves them in place. -/
-def rargsPass {varTypes : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs varTypes ps os) (cs : List Bool)
-    (locs : List Loc) (d : Nat) : Stmt :=
-  .seq (rargsCopy wp args cs locs d 0) (rargsWords wp args locs 0)
-
-/-- Which parameters of a reference call are owned, one flag for each. -/
-def _root_.Millipede.RArgs.owns {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → List Bool
-  | _, _, .nil => []
-  | _, _, .own _ as => true :: as.owns
-  | _, _, .shr _ as => false :: as.owns
-  | _, _, .mut _ as => false :: as.owns
+/-- Pass a reference call's arguments in the convention `cs`, with its temporaries at offsets from
+`d`. The temporaries are written first, because a copy may use the scratch slots from `REXT`, and
+then every argument's word is loaded. -/
+def rargsPass {varTypes : List Ty} {ps os : List Ty} (wq : Nat → Bool) (args : RArgs varTypes ps os)
+    (cs : List Bool) (locs : List Loc) (d : Nat) : Stmt :=
+  .seq (rargsCopy wq args cs locs d 0) (rargsWords wq args cs locs d 0)
 
 /-- The location of a word parameter at `l` whose word is in frame slot `k`: a reference keeps its
 referent's address there, and any other parameter its value. -/
@@ -1676,38 +1704,19 @@ def _root_.Millipede.Exp.wordParam {ps : List Ty} {t : Ty} (body : Exp [] ps t) 
 /-- The number of argument words that the standard calling conventions pass in registers. -/
 abbrev ABIW : Nat := 6
 
-/-- Parameter `j` of a reference call is a reference that the callee may keep in a frame slot,
-because it is among the first `FR - REXT` and it is one address. Core charges every parameter at
-least one frame slot, which holds the address. -/
-def _root_.Millipede.RArgs.refCand {varTypes ps os : List Ty} {r : Ty}
-    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (j : Nat) : Bool :=
-  decide (j < FR - REXT) && !args.owns.getD j true &&
-    !(callConv body args).getD j false
-
-/-- The parameters before which the reference candidates are passed as words. A call passes its
-owned word parameters, the marked references and the address of the callee's region, and the
-references stop being marked where these would exceed the `ABIW` words of the standard calling
-conventions, so a function that read no more than `ABIW` words at entry still does. -/
-def _root_.Millipede.RArgs.refCut {varTypes ps os : List Ty} {r : Ty}
-    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) : Nat :=
-  let own := (List.range (FR - REXT)).countP fun i => body.wordParam i && args.owns.getD i false
-  ((List.range (FR - REXT)).find? fun c =>
-    decide (ABIW < own + (List.range c).countP (args.refCand body) + 2)).getD (FR - REXT)
-
-/-- The word parameters of a reference call: its owned parameters that the callee takes as
-words, and its reference candidates before `refCut`, whose address the callee keeps in a frame
-slot. -/
+/-- The parameters of a reference call that arrive in frame slots: all except those that the
+callee's convention passes as two addresses. Each such parameter is one argument word, an owned
+word parameter's value or an address, and the callee keeps it in a frame slot. -/
 def _root_.Millipede.RArgs.wp {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
     (args : RArgs varTypes ps os) (j : Nat) : Bool :=
-  (body.wordParam j && args.owns.getD j false) ||
-    (decide (j < min (FR - REXT) (args.refCut body)) && !args.owns.getD j true &&
-      !(callConv body args).getD j false)
+  !(callConv body args).getD j false
 
-/-- The callee's locations of a reference call's parameters: the word parameters in frame slots,
-and the others where `RArgs.locs` puts them. -/
+/-- The callee's locations of a reference call's parameters: the parameters that `RArgs.wp` marks
+in frame slots, each an owned word parameter's value or an address, and a parameter of two
+addresses at its offset in the callee's block. -/
 abbrev rlocs {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
     (args : RArgs varTypes ps os) : List Loc :=
-  slotW (args.wp body) (args.locs (callConv body args) 0) 0
+  slotW (args.wp body) (args.locs body.wordParam (callConv body args) 0 0) 0
 
 /-- A whole-word field of variable `i` is read or assigned in the term. -/
 def _root_.Millipede.Exp.fieldUse : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → Bool
@@ -1988,50 +1997,21 @@ compute the result into frame slots. Any other result goes through a hidden resu
 def _root_.Millipede.Exp.wordRet {ps : List Ty} {r : Ty} (body : Exp [] ps r) : Bool :=
   body.Conf (.word FR) && decide (r.slotN ≤ 2)
 
-/-- The bytes that a term needs above its watermark, callees included. -/
-def _root_.Millipede.Exp.memNeed : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
-  | _, _, .atom _ => 0
-  | _, _, .let_ (s := s) e₁ e₂ => s.size + max e₁.memNeed e₂.memNeed
-  | _, _, .ite _ e₁ e₂ => max e₁.memNeed e₂.memNeed
-  | _, _, .prim _ _ => 0
-  | _, _, .callB (ps := ps) (r := r) _ body _ =>
-    (tempBytes body.wordParam ps 0 + if body.wordRet then 0 else r.size) +
-      ((ptrFrame body.wordParam ps 0 + if body.wordRet then 0 else 8) + r.size + body.memNeed)
-  | _, _, .ok _ => 0
-  | _, _, .err _ => 0
-  | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
-    (Ty.result ε α).size + max (ε.size + eE.memNeed) (α.size + eO.memNeed)
-  | _, _, .ext _ _ => 0
-  | _, _, .extMut _ _ k => 8 + k.memNeed
-  | _, _, .mk _ _ => 0
-  | _, _, .read _ => 0
-  | _, _, .assign (t := t) _ _ k => max t.size k.memNeed
-  | _, _, .case (t := t) (p := pt) (q := qt) _ _ eP eQ =>
-    t.size + max (pt.size + eP.memNeed) (qt.size + eQ.memNeed)
-  | _, _, .put (t := t) _ _ _ k => max t.size k.memNeed
-  | _, _, .take (t := t) (dflt := _) _ _ k => t.size + k.memNeed
-  | _, _, .borrowShr (u := u) p body k => p.slotW + u.size + max body.memNeed k.memNeed
-  | _, _, .borrowMut (u := u) p body k => p.slotW + u.size + max body.memNeed k.memNeed
-  | _, _, .callRefB (r := r) _ _ body args k =>
-    args.frame (callConv body args) + r.size + max body.memNeed k.memNeed
-  | _, _, .guard _ => 0
-  | _, _, .loop (s := s) _ _ _ c body k =>
-    s.size + max (17 + s.size + max c.memNeed body.memNeed) k.memNeed
-
 /-- The frame of a callee as one call site lowers it: where the callee's parameters live, where its
 result goes, and how much memory its activation needs. This is data, which the call site computes
 once and which every form of the lowering reads. -/
 structure CalleeFrame where
-  /-- where each parameter lives: in a frame slot from `FR`, or at an offset in the callee's region
+  /-- where each parameter lives: in a frame slot from `FR`, or at an offset in the callee's block
   -/
   paramLocs : List Loc
-  /-- the bytes reserved at the start of the callee's region for its parameters, and for the saved
+  /-- the bytes reserved at the start of the callee's own block for its parameters, and for the saved
   result pointer of a plain call that passes one; the result follows them -/
   paramBytes : Nat
   /-- the first frame slot after the parameters' slots -/
   firstFree : Nat
-  /-- the bytes of the callee's region: its parameters, its result and what its body needs -/
-  memBytes : Nat
+  /-- the bytes of the callee's own block: its saved parameter words, its result and its body's own
+  data -/
+  data : Nat
 
 /-- The callee frame of a plain call of `body`, whose parameters are each one word in a frame slot:
 a value or the address of the caller's copy. A callee that returns through the result pointer
@@ -2040,11 +2020,11 @@ abbrev callFrame {ps : List Ty} {r : Ty} (body : Exp [] ps r) : CalleeFrame :=
   { paramLocs := paramLocs body.wordParam ps 0 0
     paramBytes := ptrFrame body.wordParam ps 0 + if body.wordRet then 0 else 8
     firstFree := FR + slotsIn (paramLocs body.wordParam ps 0 0)
-    memBytes := (ptrFrame body.wordParam ps 0 + if body.wordRet then 0 else 8) + r.size + body.memNeed }
+    data := (ptrFrame body.wordParam ps 0 + if body.wordRet then 0 else 8) + r.size + body.ownData }
 
-/-- The bytes that a plain call of `body` takes in its caller's region at the watermark: the
+/-- The bytes that a plain call of `body` takes in its caller's block at the watermark: the
 temporaries of its pointer parameters, and then the result's when the result goes through the
-result pointer. The callee's region starts above them. -/
+result pointer. -/
 abbrev callerBytes {ps : List Ty} {r : Ty} (body : Exp [] ps r) : Nat :=
   tempBytes body.wordParam ps 0 + if body.wordRet then 0 else r.size
 
@@ -2058,14 +2038,33 @@ def sretBody (q save res size : Nat) (body : Stmt) : Stmt :=
       (.seq body (.seq (.load .w64 RA (.slot BP) (UInt64.ofNat save))
         (copyB (.slot BP) res (.slot RA) 0 size))))
 
+/-- Copy the two addresses of each parameter at a location `Loc.ref2` in `locs` from the caller's
+temporary, whose address arrives in a frame slot from `k`, one slot per such parameter in order,
+into the callee's block. -/
+def pairsIn : List Loc → Nat → Stmt
+  | [], _ => .skip
+  | .ref2 o :: ls, k => .seq (copyB (.slot k) 0 (.slot BP) o 16) (pairsIn ls (k + 1))
+  | _ :: ls, k => pairsIn ls k
+
+/-- The argument words of a reference call of `body` with arguments `args`, which the callee
+receives in its frame slots: zero in the fixed slots, the result pointer when `resPtr` holds, then
+the words of the parameters that `RArgs.wp` marks, last parameter first, and then the address of
+each temporary of two addresses, first parameter first. -/
+def callOpsR {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) : List Operand :=
+  List.replicate FR (.imm 0) ++ ((if resPtr r then [.slot RRES] else []) ++
+    (paramWords (args.wp body) ps 0 ++ pairWords (callConv body args) 0))
+
 /-- The callee frame of a reference call of `body` with arguments `args`, whose parameters are laid
-out by the callee's calling convention `callConv`. -/
+out by the callee's calling convention `callConv`. When the result goes through the result pointer,
+the pointer is saved in the 8 bytes after the parameters'. -/
 abbrev callRefFrame {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
     (args : RArgs varTypes ps os) : CalleeFrame :=
   { paramLocs := rlocs body args
-    paramBytes := args.frame (callConv body args)
+    paramBytes := args.frame body.wordParam (callConv body args) 0 + if resPtr r then 8 else 0
     firstFree := FR + slotsIn (rlocs body args)
-    memBytes := args.frame (callConv body args) + r.size + body.memNeed }
+    data := (args.frame body.wordParam (callConv body args) 0 + if resPtr r then 8 else 0) +
+      r.size + body.ownData }
 
 /-- Where the code of a term is placed in its function's frame. This is data the compiler
 computes with, and no proof is involved. -/
@@ -2111,18 +2110,17 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → 
   | _, _, .callB (ps := ps) (r := r) name body args, tm, ⟨ρ, n, d⟩ =>
     -- every parameter is a word in the callee's frame slots: a word parameter's value, or the
     -- address of a temporary at the watermark into which the argument is copied; the callee's
-    -- region starts above the temporaries
+    -- own block holds its saved parameter words and its result
     let callee : CalleeFrame := callFrame body
     .seq (.tick (.call (ctxWords ps + width r)))
       (.seq (argsPass body.wordParam args ρ n 0)
-      (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat (n + callerBytes body))))
       (if body.wordRet then
         -- a result of at most two words is returned as words: the callee computes it into its
         -- slots from `callee.firstFree`, and the return writes them to the destination slots, or
         -- to the scratch slots from `REXT` before they are stored
-        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.memBytes
-            (lowerM body (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩) (retSlots callee.firstFree r.slotN)
-            (callOpsB false ps) (match tm with | .word k => k | _ => REXT) 0)
+        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.data
+            (.seq (.block BP) (lowerM body (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩)) (retSlots callee.firstFree r.slotN)
+            (callOpsB false ps) (match tm with | .word k => k | _ => REXT) callee.data)
           (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
@@ -2131,13 +2129,13 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → 
         -- `word` a temporary above the parameters' temporaries, from which it is loaded
         .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
             (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d))))
-          (.seq (.call name (callee.firstFree + max 1 body.slotNeed) callee.memBytes
-            (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
-              (lowerM body .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩))
-            [.slot RA] (callOpsB true ps) REXT 0)
+          (.seq (.call name (callee.firstFree + max 1 body.slotNeed) callee.data
+            (.seq (.block BP) (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
+              (lowerM body .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩)))
+            [.slot RA] (callOpsB true ps) REXT callee.data)
           (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
-           | _ => .skip)))))
+           | _ => .skip))))
   | _, _, .ok (ε := ε) (α := α) a, tm, ⟨ρ, _, d⟩ =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 1 tm ρ d)
   | _, _, .err (ε := ε) (α := α) a, tm, ⟨ρ, _, d⟩ =>
@@ -2262,16 +2260,39 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Tl → 
       (.seq (lowerM body (borrowTl u t) ⟨p.bindLoc ρ n :: ρ, n + p.slotW + u.size, n + p.slotW⟩)
         (lowerM k tm.up ⟨.own (n + p.slotW) :: ρ, n + p.slotW + u.size, d⟩)))
   | _, _, .callRefB (ps := ps) (r := r) name _ body args k, tm, ⟨ρ, n, d⟩ =>
-    -- word parameters go in the callee's frame slots from `FR`, the others in its region at the
-    -- watermark, as for a plain call
+    -- every parameter is one word in the callee's frame slots: an owned word argument's value, the
+    -- address of a copy at the watermark, the address of a reference argument's place, or the
+    -- address of a temporary holding a pair's two addresses, which the callee copies into its own
+    -- block; a result of one or two words comes back in registers and any other result with bytes
+    -- goes through the result pointer, into the continuation's variable
     let callee : CalleeFrame := callRefFrame body args
+    let temps := args.temps body.wordParam (callConv body args) 0
+    let ops := callOpsR body args
+    let q := (paramWords (args.wp body) ps 0).length
+    let code := .seq (pairsIn callee.paramLocs (FR + q))
+      (lowerM body (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩)
     .seq (.tick (.callR args.depth args.refs args.ownWords))
-      (.seq (rargsPass (args.wp body) args (callConv body args) ρ n)
-      (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (.seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
-          (lowerM body (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩)
-          [] (callOps (args.wp body) ps) 0 0)
-        (lowerM k tm.up ⟨.own (n + callee.paramBytes) :: ρ, n + callee.paramBytes + r.size, d⟩))))
+      (.seq (rargsPass body.wordParam args (callConv body args) ρ n)
+      (if resPtr r then
+        .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps))))
+          (.seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+              (.seq (.block BP) (sretBody (ops.length - FR - 1) (callee.paramBytes - 8)
+                callee.paramBytes r.size code))
+              [.slot RA] ops REXT callee.data)
+            (lowerM k tm.up ⟨.own (n + temps) :: ρ, n + temps + r.size, d⟩))
+      else if refWordRet r then
+        -- a result of one or two words: the callee loads it from its block into the scratch slots
+        -- from `RX` and returns them, and the caller stores them at its watermark
+        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+            (.seq (.block BP) (.seq code
+              (ldSlots (scalarWidth r.size) RX (.slot BP) callee.paramBytes r.slotN)))
+            (retSlots RX r.slotN) ops REXT callee.data)
+          (.seq (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN)
+            (lowerM k tm.up ⟨.own (n + temps) :: ρ, n + temps + r.size, d⟩))
+      else
+        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+            (.seq (.block BP) code) [] ops 0 callee.data)
+          (lowerM k tm.up ⟨.own (n + temps) :: ρ, n + temps, d⟩)))
   | _, _, .guard g, _, ⟨ρ, _, d⟩ => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
   | _, _, .loop (s := s) N cs init c body k, tm, ⟨ρ, n, d⟩ =>
     -- The accumulator is at `n`, which is the continuation's variable, so nothing is copied at the
@@ -2411,7 +2432,7 @@ def _root_.Millipede.Exp.memOk : {varTypes : List Ty} → {t : Ty} → Exp [] va
   | _, _, .ite _ e₁ e₂ => e₁.memOk && e₂.memOk
   | _, _, .prim _ _ => true
   | _, _, .callB (ps := ps) _ body _ =>
-    body.memOk && decide (ps.length + (if body.wordRet then 0 else 1) + 1 ≤ ABIW)
+    body.memOk && decide (ps.length + (if body.wordRet then 0 else 1) ≤ ABIW)
   | _, _, .ok _ => true
   | _, _, .err _ => true
   | _, _, .match_ _ eE eO => eE.memOk && eO.memOk
@@ -2434,9 +2455,9 @@ def _root_.Millipede.Exp.memOk : {varTypes : List Ty} → {t : Ty} → Exp [] va
     p.refOk && (p.contig || body.VSafe 0 (borrowTl u t) && (!p.isRange || body.HB 0)) &&
       body.Conf (borrowTl u t) &&
       body.memOk && k.memOk
-  | _, _, .callRefB (r := r) _ _ body args k =>
+  | _, _, .callRefB (ps := ps) (r := r) _ _ body args k =>
     args.memOk && args.mutOk [] && args.viewsOk body && body.Conf (callTl r args) && body.memOk &&
-      k.memOk
+      decide (ps.length + (if resPtr r then 1 else 0) ≤ ABIW) && k.memOk
   | _, _, .guard (.valid p _) => (placeCheck p []).isSome
   | _, _, .loop (s := s) N cs _ c body k =>
     decide (N < UInt64.size) && cs.distinct && body.Conf (loopTl s cs) && c.memOk && body.memOk &&
@@ -2463,8 +2484,8 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp [] v
   | _, _, .ite _ e₁ e₂ => e₁.memWhy <|> e₂.memWhy
   | _, _, .prim _ _ => none
   | _, _, .callB (ps := ps) _ body _ =>
-    if ps.length + (if body.wordRet then 0 else 1) + 1 ≤ ABIW then body.memWhy
-    else some "a call that passes more than six words: its parameters, a result pointer and the base pointer"
+    if ps.length + (if body.wordRet then 0 else 1) ≤ ABIW then body.memWhy
+    else some "a call that passes more than six words: its parameters and a result pointer"
   | _, _, .ok _ => none
   | _, _, .err _ => none
   | _, _, .match_ _ eE eO => eE.memWhy <|> eO.memWhy
@@ -2520,7 +2541,7 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp [] v
     else if !body.Conf (borrowTl u t) then
       some "a `&mut` borrow whose body does not hand back its reference in place (Exp.Conf)"
     else body.memWhy <|> k.memWhy
-  | _, _, .callRefB (r := r) _ _ body args k =>
+  | _, _, .callRefB (ps := ps) (r := r) _ _ body args k =>
     match args.memWhy with
     | some m => some m
     | none =>
@@ -2537,7 +2558,8 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp [] v
           fields (it lives at two addresses)"
       else if !body.Conf (callTl r args) then
         some "a callee that does not hand back its `&mut` parameters in place (Exp.Conf)"
-      else body.memWhy <|> k.memWhy
+      else if ps.length + (if resPtr r then 1 else 0) ≤ ABIW then body.memWhy <|> k.memWhy
+      else some "a call that passes more than six words: its parameters and a result pointer"
   | _, _, .guard (.valid p _) =>
     if (placeCheck p []).isSome then none
     else some "a checked guard on a place that cannot be checked at run time"
@@ -2556,11 +2578,6 @@ back its root in place, and otherwise a temporary of the root's size. -/
 def _root_.Millipede.Program.stepTmp (p : Program) : Nat :=
   if p.step.Conf (.whole 0) then 0 else p.State.size
 
-/-- The bytes of static memory that a lowered program uses: the root's size plus the larger of
-the needs of `init` and of `step`, the latter including its temporary. -/
-def _root_.Millipede.Program.memBytes (p : Program) : Nat :=
-  p.State.size + max p.init.memNeed (p.stepTmp + p.step.memNeed)
-
 /-- The code of one reactor step. A step that hands back its root in place, as `mp def` steps that
 take `&mut` state do, runs on the root and copies nothing. Any other step writes its result to a
 temporary right above the root, because the step may read the old root until its end, and the
@@ -2570,26 +2587,20 @@ def stepCode (p : Program) : Stmt :=
   if p.step.Conf (.whole 0) then lowerM p.step (.whole 0) ⟨[.own 0], S, 0⟩
   else .seq (lowerM p.step .none ⟨[.own 0], S + S, S⟩) (copyM S 0 S)
 
-/-- The main code of a lowered program. It first sets the main activation's base pointer to the
-address of the data region, and the root lives at offset `0` from it. `init` builds the root in
+/-- The main code of a lowered program. It first sets the main activation's base pointer to its
+block, and the root lives at offset `0` of that block. `init` builds the root in
 place and each step updates it. -/
 def lowerProg (p : Program) : Prog :=
   let S := p.State.size
-  ⟨.seq (.base BP) (.seq (lowerM p.init .none ⟨[], S, 0⟩) (.while .skip (.imm 1) (stepCode p))),
+  ⟨.seq (.block BP) (.seq (lowerM p.init .none ⟨[], S, 0⟩) (.while .skip (.imm 1) (stepCode p))),
     FR + max p.init.slotNeed p.step.slotNeed⟩
 
-/-- The memory lowering pass. It refuses programs outside the lowered fragment and programs whose
-memory is `2^47` bytes or more, which is more than a user address space holds, so that the data
-region ends below `2^64` wherever a loader places it. -/
+/-- The memory lowering pass. It refuses programs outside the lowered fragment, with the reason
+that `Exp.memWhy` gives. -/
 def lower (p : Program) : Except String Prog :=
-  if p.init.memOk && p.step.memOk && decide (p.memBytes < 2 ^ 47)
+  if p.init.memOk && p.step.memOk
   then .ok (lowerProg p)
   else .error ("lower: " ++
-    match p.init.memWhy <|> p.step.memWhy with
-    | some m => m
-    | none =>
-      if !decide (p.memBytes < 2 ^ 47) then
-        "static memory (the root and the larger frame need) of 2^47 bytes or more, beyond a user address space"
-      else "outside the lowered fragment (Exp.memOk)")
+    (p.init.memWhy <|> p.step.memWhy).getD "outside the lowered fragment (Exp.memOk)")
 
 end Millipede.Flat

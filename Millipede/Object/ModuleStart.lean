@@ -34,7 +34,7 @@ theorem x64_init {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.a
     (by rw [htop]; decide)
   obtain ⟨hmain, hml, _, hfk, -⟩ := Sel.select_spec (X64.select_ok hs)
   refine ⟨_, _, _, ⟨st.world, st.wx, loaded_ren x64_renLaws st.loaded, st.region, ?_, ?_,
-    fun fn hfn x hx => ?_, hsz ▸ st.size, bssAt_ren st.bss, fun b hb D hD => ?_, fun r hr => ?_,
+    fun fn hfn x hx hxa => ?_, hsz ▸ st.size, fun r hr => ?_,
     fun i j f g a b hi hj hij hf hg hfs hgs hfa hgb =>
       x64_fn_addr_ne hs ha hk hpg htop hent hsz hnd hij hi hj hf hg hfs hgs hfa hgb⟩⟩
   · obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
@@ -42,7 +42,10 @@ theorem x64_init {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.a
     refine ⟨f, hf, st.entry (renFn X64.SI.ren symRen f) (List.mem_map_of_mem (List.mem_of_getElem? hf)) ?_⟩
     simp [renFn, hsf.name, hent]
   · exact st.top.symm
-  · have hroom : Sel.frameW k c fn.frame + 1 ≤ Sel.stackWords cfg := by
+  · -- the frame of `main` holds its slot words and fits in the stack region
+    rcases X64.abiW_cases k c fn with ⟨h0, -⟩ | ⟨hlo, hhi⟩
+    · omega
+    have hroom : X64.abiW k c fn ≤ Sel.stackWords cfg := by
       have h1 := Lin.frameBytes_le (X64.frameModel.words k c) P P.main
       rw [X64.frameBytes_eq hfn] at h1
       have h2 : P.stackBytes (X64.frameModel.words k c) = (Lin.needs (X64.frameModel.words k c) P.funs).getD P.main 0 :=
@@ -50,7 +53,6 @@ theorem x64_init {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.a
       have := st.size
       omega
     rw [X64.load_wa st.region (by omega), st.zero _ (by omega)]
-  · exact st.below _ (List.mem_map_of_mem (f := fun b : String × Nat => (symRen b.1, b.2)) hb) D hD
   · simp only [Image.init, X64.linux]
     exact ite_eq_right_iff.2 fun h => absurd h hr
 

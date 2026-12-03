@@ -4,8 +4,6 @@ public import Millipede.Target.SelRun
 public import Millipede.RegAlloc.Lock
 public import Millipede.Target.Budget
 public import Millipede.Compile.LinearizeProof
-public import Millipede.Compile.LowerStack
-public import Millipede.Compile.LinearizeLower
 
 @[expose] public section
 
@@ -21,6 +19,9 @@ parts:
 * `Init m` is what the loader must establish, which includes an empty world and the stack bound.
 * `SpOk m` says the stack pointer is within the static bound.
 * `counts` gives the number of machine instructions of each Lin step.
+* `root` says that from an `Init` state Lin's root block is `main`'s block and does not wrap, and
+  `nested` that the live blocks of a matched Lin state are nested in a stack below `2 ^ 64`, so
+  `SimR.sep` gives separate blocks at every related state.
 * `entry` says that from an `Init` state, `main`'s entry sequence of at least one instruction
   reaches a state related to `P.init S.start`, with `SpOk` throughout.
 * `step` says that from related states a Lin step is matched by at most `counts.ins` machine
@@ -31,8 +32,7 @@ Everything else is proved here once for every ISA. `selectSim` makes `select` a 
 simulation of Lin by the machine without its clock, and `select_sound` and `select_stack` follow:
 when Lin never gets stuck, neither does the machine, the traces are equal, and every state the
 machine reaches satisfies `SpOk`. The cost argument gives each Lin state a potential `pot` and
-shows that each Lin step pays for its machine instructions out of it. Composed with the lowering,
-`select_lower_sound` and `select_lower_cost` state these results from the source program.
+shows that each Lin step pays for its machine instructions out of it.
 
 See doc/design/compiler.md.
 -/
@@ -133,9 +133,9 @@ theorem pc_lt {fn : Lin.Fn} {pc : Nat} {ins : Lin.Instr} (h : fn.code[pc]? = som
   · simp [List.getElem?_eq_none h'] at h
 
 /-- A `tick` decreases `ticksAt`. -/
-theorem ticksAt_tick {P : Lin.Prog} {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s : Lin.State} {fn : Lin.Fn}
+theorem ticksAt_tick {P : Lin.Prog} {costModel : CostModel} {oracle : Oracle} {s : Lin.State} {fn : Lin.Fn}
     {t : Flat.Tick} (hf : P.funs[s.fn]? = some fn) (hi : fn.code[s.pc]? = some (.tick t)) :
-    ticksAt P ((Lin.exec costModel D oracle P fn (.tick t) s).getD s) < ticksAt P s := by
+    ticksAt P ((Lin.exec costModel oracle P fn (.tick t) s).getD s) < ticksAt P s := by
   have hd : fn.code.drop s.pc = .tick t :: fn.code.drop (s.pc + 1) := by
     rw [List.drop_eq_getElem_cons (pc_lt hi)]
     simp only [List.getElem?_eq_getElem (pc_lt hi), Option.some.injEq] at hi
@@ -143,9 +143,9 @@ theorem ticksAt_tick {P : Lin.Prog} {costModel : CostModel} {D : UInt64} {oracle
   simp [ticksAt, Lin.exec, hf, hd, tickPrefix, silentHead]
 
 /-- A move of a location to itself decreases `ticksAt`. -/
-theorem ticksAt_self {P : Lin.Prog} {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s : Lin.State} {fn : Lin.Fn}
+theorem ticksAt_self {P : Lin.Prog} {costModel : CostModel} {oracle : Oracle} {s : Lin.State} {fn : Lin.Fn}
     {x : Nat} (hf : P.funs[s.fn]? = some fn) (hi : fn.code[s.pc]? = some (.mov x (.slot x))) :
-    ticksAt P ((Lin.exec costModel D oracle P fn (.mov x (.slot x)) s).getD s) < ticksAt P s := by
+    ticksAt P ((Lin.exec costModel oracle P fn (.mov x (.slot x)) s).getD s) < ticksAt P s := by
   have hd : fn.code.drop s.pc = .mov x (.slot x) :: fn.code.drop (s.pc + 1) := by
     rw [List.drop_eq_getElem_cons (pc_lt hi)]
     simp only [List.getElem?_eq_getElem (pc_lt hi), Option.some.injEq] at hi
@@ -212,11 +212,11 @@ theorem jumpSilent_lt {code : List Lin.Instr} {p l t : Nat} {i : Lin.Instr} (hc 
   obtain ⟨e, -⟩ := tickPrefix_drop code p (t - p) (by omega)
   rw [show p + (t - p) = t by omega] at e
   omega
-theorem step_fetch_inv {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {oracle : Oracle} {s s' : Lin.State}
+theorem step_fetch_inv {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle} {s s' : Lin.State}
     {fn : Lin.Fn} (hh : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
-    (hs : Lin.step costModel D P oracle s = some s') :
+    (hs : Lin.step costModel P oracle s = some s') :
     ∃ ins, fn.code[s.pc]? = some ins ∧ ins.memOk s.blocks s.frame = true ∧
-      Lin.exec costModel D oracle P fn ins s = some s' := by
+      Lin.exec costModel oracle P fn ins s = some s' := by
   simp only [Lin.step, hh, Bool.false_eq_true, ite_false, hf] at hs
   cases hi : fn.code[s.pc]? with
   | none => rw [hi] at hs; cases hs
@@ -239,25 +239,28 @@ structure SimPkg (abi : Abi A.isa) (P : Lin.Prog) where
   Init : MState A.isa.Regs → Prop
   SpOk : MState A.isa.Regs → Prop
   counts : Counts
-  /-- The address at which Lin's data region starts. -/
-  D : UInt64 := 0
   /-- The oracles under which the selected code runs as Lin does. -/
   Q : Oracle → Prop := fun _ => True
   /-- Lin's start for the run under a world oracle from a machine start state. -/
-  start : Oracle → MState A.isa.Regs → Start := fun _ _ => ⟨StackOracle.zero, fun _ => 0, ⟨D, P.mem, D⟩⟩
+  start : Oracle → MState A.isa.Regs → Start := fun _ _ => ⟨StackOracle.zero, fun _ => 0, ⟨0, P.mainData, 0⟩⟩
 
 /-- The laws of a `SimPkg`. -/
 structure SimPkg.Laws {P : Lin.Prog} (S : SimPkg abi P) : Prop where
   run : ∀ oracle m₀ s t, S.Match oracle m₀ s t → s.world.halted = false ∧ t.1.world = s.world
   init_world : ∀ m, S.Init m → m.world = World.init
   init_sp : ∀ m, S.Init m → S.SpOk m
-  /-- Lin's start has its root block at the data region `[D, D + P.mem)` -/
-  root : ∀ oracle m₀, (S.start oracle m₀).root.base = S.D ∧ (S.start oracle m₀).root.size = P.mem
+  /-- From an `Init` state, Lin's root block is `main`'s block and ends below `2 ^ 64`. -/
+  root : ∀ oracle m₀, S.Init m₀ → (S.start oracle m₀).root.size = P.mainData ∧
+      (S.start oracle m₀).root.base.toNat + P.mainData < 2 ^ 64
+  /-- The live blocks of a Lin state related to a machine state are nested in a stack that ends
+  below `2 ^ 64`. -/
+  nested : ∀ oracle m₀ s t, S.Match oracle m₀ s t →
+      ∃ lo hi, hi < 2 ^ 64 ∧ NestedList lo hi s.blocks.live
   entry : ∀ oracle m₀, S.Init m₀ → ∃ m₁, (M abi).run oracle (m₀, 0) (S.counts.entry P) =
       some (m₁, S.counts.entry P) ∧ S.Match oracle m₀ (P.init (S.start oracle m₀)) (m₁, S.counts.entry P) ∧
       RunAll abi oracle S.SpOk (m₀, 0) (S.counts.entry P)
   step : ∀ oracle m₀ costModel s s' m c, S.Q oracle → S.Match oracle m₀ s (m, c) →
-    Lin.step costModel S.D P oracle s = some s' →
+    Lin.step costModel P oracle s = some s' →
     ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       (S.Match oracle m₀ s' (m', c + n) ∨ (s'.world.halted = true ∧ m'.world = s'.world)) ∧
       (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi oracle S.SpOk (m, c) n ∧
@@ -283,19 +286,52 @@ theorem Mu_run (oracle : Oracle) : ∀ (n : Nat) (t : (M abi).State), (Mu abi).r
 variable {P : Lin.Prog} (S : SimPkg abi P)
 
 /-- The simulation relation holds between running states related by `Match`, with the index
-counting the silent instructions ahead, between halted states with equal worlds, and at the
-start, where the machine at its start state `m₀` has `main`'s entry sequence still to run before
+counting the silent instructions ahead, the live blocks nested and no block lent, between halted states with equal
+worlds and separate blocks, and at the start, where the machine at its start state `m₀` has `main`'s entry sequence still to run before
 Lin's start and the index exceeds the start's, so that an empty entry sequence still makes
 progress. The run is under the world oracle `oracle`. -/
 def SimR (oracle : Oracle) (m₀ : MState A.isa.Regs) (i : Nat) (s : Lin.State) (t : (Mu abi).State) : Prop :=
-  (S.Match oracle m₀ s t ∧ i = ticksAt P s) ∨ (s.world.halted = true ∧ t.1.world = s.world) ∨
+  (S.Match oracle m₀ s t ∧ i = ticksAt P s ∧ (∃ lo hi, hi < 2 ^ 64 ∧ NestedList lo hi s.blocks.live) ∧
+      s.blocks.lent = []) ∨
+    (s.world.halted = true ∧ t.1.world = s.world ∧ s.blocks.Sep) ∨
     (s = P.init (S.start oracle m₀) ∧ t = (m₀, 0) ∧ S.Init m₀ ∧ ticksAt P (P.init (S.start oracle m₀)) < i)
 
 variable {S}
 
+/-- A Lin step that halts a running state keeps its blocks, because only `ext` changes the world
+and it leaves the blocks alone. -/
+theorem _root_.Millipede.Lin.step_halt_blocks {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle}
+    {s s' : Lin.State} (h : Lin.step costModel P oracle s = some s') (hh : s.world.halted = false)
+    (hh' : s'.world.halted = true) : s'.blocks = s.blocks := by
+  -- every instruction keeps the blocks or the world
+  have key : ∀ fn i, Lin.exec costModel oracle P fn i s = some s' →
+      s'.blocks = s.blocks ∨ s'.world = s.world := by
+    intro fn i he
+    cases i <;> simp only [Lin.exec] at he <;> (try split at he) <;> (try split at he) <;>
+      (try cases he) <;> simp
+  simp only [Lin.step, hh, Bool.false_eq_true, ↓reduceIte] at h
+  split at h; · cases h
+  split at h; · cases h
+  split at h
+  · rcases key _ _ h with e | e
+    · exact e
+    · rw [e, hh] at hh'; cases hh'
+  · cases h
+
+/-- Every state that the simulation relation relates has separate blocks. -/
+theorem SimR.sep {oracle : Oracle} {m₀ : MState A.isa.Regs} {i : Nat} {s : Lin.State} {t : (Mu abi).State}
+    (hS : S.Laws) (h : SimR S oracle m₀ i s t) : s.blocks.Sep := by
+  rcases h with ⟨-, -, ⟨lo, hi, hhi, hn⟩, hlent⟩ | ⟨-, -, hsep⟩ | ⟨rfl, -, hI, -⟩
+  · exact NestedList.sep hn hhi hlent
+  · exact hsep
+  · obtain ⟨hsz, hend⟩ := hS.root oracle m₀ hI
+    refine ⟨List.pairwise_singleton _ _, fun blk hb => ?_⟩
+    simp only [Lin.Prog.init, Blocks.start, Blocks.reach, Blocks.live, List.cons_append, List.nil_append, List.mem_singleton] at hb
+    subst hb; rw [hsz]; exact hend
+
 /-- `select` is a forward simulation of Lin by the machine without its instruction counter. -/
 def selectSim (hS : S.Laws) (oracle : Oracle) (m₀ : MState A.isa.Regs) (hQ : S.Q oracle) (costModel : CostModel) :
-    FwdSim (Lin.sem costModel S.D P) (Mu abi) oracle where
+    FwdSim (Lin.sem costModel P) (Mu abi) oracle where
   Idx := Nat
   lt := (· < ·)
   wf := Nat.lt_wfRel.wf
@@ -303,31 +339,33 @@ def selectSim (hS : S.Laws) (oracle : Oracle) (m₀ : MState A.isa.Regs) (hQ : S
   factor := 0
   events_eq := by
     intro i s t h
-    rcases h with ⟨hM, _⟩ | ⟨_, hw⟩ | ⟨rfl, rfl, hI, -⟩
+    rcases h with ⟨hM, _⟩ | ⟨_, hw, -⟩ | ⟨rfl, rfl, hI, -⟩
     · show s.world.events = t.1.world.events; rw [(hS.run _ _ _ _ hM).2]
     · show s.world.events = t.1.world.events; rw [hw]
     · show (P.init (S.start oracle m₀)).world.events = m₀.world.events; rw [hS.init_world _ hI]; rfl
   step := by
     intro i s t s' hR hs
-    change Lin.step costModel S.D P oracle s = some s' at hs
+    change Lin.step costModel P oracle s = some s' at hs
     obtain ⟨m, c⟩ := t
-    rcases hR with ⟨hM, hi⟩ | ⟨hh, hw⟩ | ⟨rfl, ht, hI, hi⟩
+    have hsep := SimR.sep hS hR
+    rcases hR with ⟨hM, hi, -, hlent⟩ | ⟨hh, hw, -⟩ | ⟨rfl, ht, hI, hi⟩
     · obtain ⟨n, m', hrun, hout, hn, -, -⟩ := hS.step oracle m₀ costModel s s' m c hQ hM hs
       refine ⟨ticksAt P s', (m', c + n), n, (Mu_run oracle n (m, c)).trans hrun, ?_, ?_, by simp⟩
       · rcases hout with h | h
-        · exact Or.inl ⟨h, rfl⟩
-        · exact Or.inr (Or.inl h)
+        · exact Or.inl ⟨h, rfl, hS.nested _ _ _ _ h, (Lin.step_lent hs).trans hlent⟩
+        · refine Or.inr (Or.inl ⟨h.1, h.2, ?_⟩)
+          rw [Lin.step_halt_blocks hs (hS.run _ _ _ _ hM).1 h.1]; exact hsep
       · rcases Nat.eq_zero_or_pos n with h0 | h0
         · exact Or.inr (hi ▸ hn h0)
         · exact Or.inl h0
     · have hs' : s' = s := by
-        rw [show Lin.step costModel S.D P oracle s = some s from Lin.step_halted costModel S.D P oracle s hh] at hs
+        rw [show Lin.step costModel P oracle s = some s from Lin.step_halted costModel P oracle s hh] at hs
         exact (Option.some.inj hs).symm
       subst hs'
       have hm : (M abi).step oracle (m, c) = some (m, c) :=
         M_step_halted abi (by show m.world.halted = true; rw [hw]; exact hh)
       exact ⟨i, (m, c), 1, (Mu_run oracle 1 (m, c)).trans (Sem.run_one hm),
-        Or.inr (Or.inl ⟨hh, hw⟩), Or.inl Nat.one_pos, by simp⟩
+        Or.inr (Or.inl ⟨hh, hw, hsep⟩), Or.inl Nat.one_pos, by simp⟩
     · cases ht
       obtain ⟨m₁, hst, hM, -⟩ := hS.entry oracle m₀ hI
       obtain ⟨n, m', hrun, hout, hn, -, -⟩ := hS.step oracle m₀ costModel _ s' m₁ _ hQ hM hs
@@ -337,8 +375,9 @@ def selectSim (hS : S.Laws) (oracle : Oracle) (m₀ : MState A.isa.Regs) (hQ : S
         rw [Sem.run_add_of hst]
         exact hrun
       · rcases hout with h | h
-        · exact Or.inl ⟨h, rfl⟩
-        · exact Or.inr (Or.inl h)
+        · exact Or.inl ⟨h, rfl, hS.nested _ _ _ _ h, Lin.step_lent hs⟩
+        · refine Or.inr (Or.inl ⟨h.1, h.2, ?_⟩)
+          rw [Lin.step_halt_blocks hs (hS.run _ _ _ _ hM).1 h.1]; exact hsep
       · by_cases h0 : S.counts.entry P + n = 0
         · exact Or.inr (Nat.lt_trans (hn (by omega)) hi)
         · exact Or.inl (by omega)
@@ -361,9 +400,9 @@ theorem Mu_traceAt (oracle : Oracle) (t : (M abi).State) (n : Nat) :
 stuck either and produces the same trace. -/
 theorem select_sound (hl : A.isa.Laws) (hS : S.Laws) (oracle : Oracle) (hQ : S.Q oracle) (costModel : CostModel)
     {m₀ : MState A.isa.Regs} (hI : S.Init m₀)
-    (hs : (Lin.sem costModel S.D P).NeverStuck oracle (P.init (S.start oracle m₀))) :
+    (hs : (Lin.sem costModel P).NeverStuck oracle (P.init (S.start oracle m₀))) :
     (M abi).NeverStuck oracle (m₀, 0) ∧
-      TraceEq ((Lin.sem costModel S.D P).traceAt oracle (P.init (S.start oracle m₀)))
+      TraceEq ((Lin.sem costModel P).traceAt oracle (P.init (S.start oracle m₀)))
         ((M abi).traceAt oracle (m₀, 0)) := by
   have hR : (selectSim hS oracle m₀ hQ costModel).R (ticksAt P (P.init (S.start oracle m₀)) + 1)
       (P.init (S.start oracle m₀)) ((m₀, 0) : (Mu abi).State) :=
@@ -383,9 +422,9 @@ within the bound, every machine state the run reaches satisfies `SpOk`. The proo
 induction on the number of machine steps, and inside it on `ticksAt`, because a silent
 instruction may take no machine step. -/
 theorem spOk_run (hS : S.Laws) {oracle : Oracle} {m₀ : MState A.isa.Regs} (hQ : S.Q oracle)
-    {costModel : CostModel} (hns : (Lin.sem costModel S.D P).NeverStuck oracle (P.init (S.start oracle m₀))) :
+    {costModel : CostModel} (hns : (Lin.sem costModel P).NeverStuck oracle (P.init (S.start oracle m₀))) :
     ∀ (k T r : Nat) (s : Lin.State) (t : (M abi).State), ticksAt P s ≤ T →
-      (Lin.sem costModel S.D P).run oracle (P.init (S.start oracle m₀)) r = some s →
+      (Lin.sem costModel P).run oracle (P.init (S.start oracle m₀)) r = some s →
       (S.Match oracle m₀ s t ∨ (t.1.world.halted = true ∧ S.SpOk t.1)) →
       ∀ t', (M abi).run oracle t k = some t' → S.SpOk t'.1 := by
   intro k
@@ -397,13 +436,13 @@ theorem spOk_run (hS : S.Laws) {oracle : Oracle} {m₀ : MState A.isa.Regs} (hQ 
   intro r s t hT hr hG t' ht
   rcases hG with hM | ⟨hh, hb⟩
   · obtain ⟨m, c⟩ := t
-    have hstep : ∃ s', Lin.step costModel S.D P oracle s = some s' := by
+    have hstep : ∃ s', Lin.step costModel P oracle s = some s' := by
       have h1 := hns (r + 1)
       rw [Sem.run_add_of hr 1] at h1
-      cases h2 : Lin.step costModel S.D P oracle s with
+      cases h2 : Lin.step costModel P oracle s with
       | none =>
-        have h3 : (Lin.sem costModel S.D P).run oracle s 1 = none := by
-          rw [Sem.run_succ]; show (Lin.step costModel S.D P oracle s).bind _ = none; rw [h2]; rfl
+        have h3 : (Lin.sem costModel P).run oracle s 1 = none := by
+          rw [Sem.run_succ]; show (Lin.step costModel P oracle s).bind _ = none; rw [h2]; rfl
         rw [h3] at h1; cases h1
       | some s' => exact ⟨s', rfl⟩
     obtain ⟨s', hs⟩ := hstep
@@ -412,8 +451,8 @@ theorem spOk_run (hS : S.Laws) {oracle : Oracle} {m₀ : MState A.isa.Regs} (hQ 
     · exact hall k hkn t' ht
     · obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_le hkn)
       rw [Sem.run_add_of hrun] at ht
-      have hr' : (Lin.sem costModel S.D P).run oracle (P.init (S.start oracle m₀)) (r + 1) = some s' := by
-        rw [Sem.run_add_of hr 1]; exact Sem.run_one (S := Lin.sem costModel S.D P) hs
+      have hr' : (Lin.sem costModel P).run oracle (P.init (S.start oracle m₀)) (r + 1) = some s' := by
+        rw [Sem.run_add_of hr 1]; exact Sem.run_one (S := Lin.sem costModel P) hs
       have hG' : S.Match oracle m₀ s' (m', c + n) ∨
           ((m', c + n).1.world.halted = true ∧ S.SpOk (m', c + n).1) := by
         rcases hout with h | ⟨hh, hw⟩
@@ -432,7 +471,7 @@ theorem spOk_run (hS : S.Laws) {oracle : Oracle} {m₀ : MState A.isa.Regs} (hQ 
 /-- When the Lin program never gets stuck, every state the machine reaches from an `Init` state
 satisfies `SpOk`, including the states inside call and return sequences. -/
 theorem select_stack (hS : S.Laws) {m₀ : MState A.isa.Regs} (hI : S.Init m₀) (oracle : Oracle) (hQ : S.Q oracle)
-    (costModel : CostModel) (hns : (Lin.sem costModel S.D P).NeverStuck oracle (P.init (S.start oracle m₀)))
+    (costModel : CostModel) (hns : (Lin.sem costModel P).NeverStuck oracle (P.init (S.start oracle m₀)))
     (n : Nat) (t : (M abi).State) (h : (M abi).run oracle (m₀, 0) n = some t) : S.SpOk t.1 := by
   obtain ⟨m₁, hst, hM, hall⟩ := hS.entry oracle m₀ hI
   by_cases hn : n ≤ (S.counts.entry P)
@@ -537,11 +576,11 @@ theorem pot_eq {P : Lin.Prog} {N : Cert} {s : Lin.State} {v : Int} (hv : N s.fn 
 /-- One Lin step pays for its machine instructions out of the potential and the advance of the
 Lin clock, using only the local checks of the functions. A step that halts the world, such as an
 `exit`, needs no potential afterwards. -/
-theorem pot_step {C : Counts} {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {N : Cert}
+theorem pot_step {C : Counts} {costModel : CostModel} {P : Lin.Prog} {N : Cert}
     (hb : funsOk (C.ins P) (RegAlloc.retLen P) costModel N 0 P.funs = true) {oracle : Oracle} {s s' : Lin.State} {fn : Lin.Fn}
     {ins : Lin.Instr} (hh : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
     (hi : fn.code[s.pc]? = some ins) (hp : PotOk P N s)
-    (hs : Lin.exec costModel D oracle P fn ins s = some s') :
+    (hs : Lin.exec costModel oracle P fn ins s = some s') :
     (s'.world.halted = true → (C.ins P s.fn s.pc fn ins : Int) + s.clock ≤ pot P N s + s'.clock) ∧
     (s'.world.halted = false → PotOk P N s' ∧
       (C.ins P s.fn s.pc fn ins : Int) + pot P N s' + s.clock ≤ pot P N s + s'.clock) := by
@@ -591,7 +630,7 @@ theorem rc_match_of {costModel : CostModel}
     (hrun : ∀ oracle m₀ s t, S.Match oracle m₀ s t → s.world.halted = false ∧ t.1.world = s.world)
     (hb : funsOk (S.counts.ins P) (RegAlloc.retLen P) costModel N 0 P.funs = true)
     {oracle : Oracle} {m₀ : MState A.isa.Regs} {s s' : Lin.State} {m : MState A.isa.Regs} (hM : S.Match oracle m₀ s (m, c)) (hp : PotOk P N s)
-    (hs : Lin.step costModel S.D P oracle s = some s')
+    (hs : Lin.step costModel P oracle s = some s')
     (hstep : ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       (S.Match oracle m₀ s' (m', c + n) ∨ (s'.world.halted = true ∧ m'.world = s'.world)) ∧
       (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi oracle S.SpOk (m, c) n ∧
@@ -622,7 +661,7 @@ theorem rc_match_of {costModel : CostModel}
 plus the potential grows by at most the advance of the Lin clock. -/
 theorem rc_match {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.counts costModel P N = true)
     {oracle : Oracle} {m₀ : MState A.isa.Regs} (hQ : S.Q oracle) {s s' : Lin.State} {m : MState A.isa.Regs} (hM : S.Match oracle m₀ s (m, c)) (hp : PotOk P N s)
-    (hs : Lin.step costModel S.D P oracle s = some s') :
+    (hs : Lin.step costModel P oracle s = some s') :
     ∃ n t' q', (M abi).run oracle (m, c) n = some t' ∧ RcRun S N oracle m₀ s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ c + pot P N s + s'.clock ∧ RunAll abi oracle S.SpOk (m, c) n :=
   let ⟨n, t', q', h1, h2, h3, h4, _⟩ :=
@@ -632,7 +671,7 @@ theorem rc_match {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.counts c
 /-- The counted step of `rc_match`, from any states related by `Rc`. -/
 theorem rc_step {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.counts costModel P N = true)
     {oracle : Oracle} {m₀ : MState A.isa.Regs} (hQ : S.Q oracle) {s s' : Lin.State} {t : (M abi).State} {q : Int} (hR : Rc S N oracle m₀ s t q)
-    (hs : Lin.step costModel S.D P oracle s = some s') :
+    (hs : Lin.step costModel P oracle s = some s') :
     ∃ n t' q', (M abi).run oracle t n = some t' ∧ RcRun S N oracle m₀ s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock := by
   obtain ⟨m, c⟩ := t
@@ -640,7 +679,7 @@ theorem rc_step {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.counts co
   · obtain ⟨n, t', q', h1, h2, h3, -⟩ := rc_match hS hb hQ hM hp hs
     exact ⟨n, t', q', h1, h2, h3⟩
   · have hs' : s' = s := by
-      rw [Lin.step_halted costModel S.D P oracle s hh] at hs; exact (Option.some.inj hs).symm
+      rw [Lin.step_halted costModel P oracle s hh] at hs; exact (Option.some.inj hs).symm
     subst hs'
     have hm : (M abi).step oracle (m, c) = some (m, c) :=
       M_step_halted abi (by show m.world.halted = true; rw [hw]; exact hh)
@@ -663,7 +702,7 @@ machine clock plus the potential grows by at most the advance of the Lin clock. 
 theorem rc_run {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.counts costModel P N = true)
     {oracle : Oracle} {m₀ : MState A.isa.Regs} (hQ : S.Q oracle) :
     ∀ (d : Nat) {s s' : Lin.State} {t : (M abi).State} {q : Int}, Rc S N oracle m₀ s t q →
-      (Lin.sem costModel S.D P).run oracle s d = some s' →
+      (Lin.sem costModel P).run oracle s d = some s' →
       ∃ e t' q', (M abi).run oracle t e = some t' ∧ Rc S N oracle m₀ s' t' q' ∧
         (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
         (d = 0 → q' = q) ∧ (0 < d → RcRun S N oracle m₀ s' t' q')
@@ -687,7 +726,7 @@ the potential grows by at most the advance of the Lin clock. -/
 theorem rcRun_all {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.counts costModel P N = true)
     {oracle : Oracle} {m₀ : MState A.isa.Regs} (hQ : S.Q oracle) :
     ∀ (d : Nat) {s s' : Lin.State} {t : (M abi).State} {q : Int}, RcRun S N oracle m₀ s t q → S.SpOk t.1 →
-      (Lin.sem costModel S.D P).run oracle s d = some s' →
+      (Lin.sem costModel P).run oracle s d = some s' →
       ∃ e t' q', (M abi).run oracle t e = some t' ∧ RcRun S N oracle m₀ s' t' q' ∧
         (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧ RunAll abi oracle S.SpOk t e
   | 0, s, s', t, q, hR, hsp, h => by
@@ -695,7 +734,7 @@ theorem rcRun_all {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.counts 
     exact ⟨0, t, q, rfl, hR, by omega, RunAll.zero hsp⟩
   | d + 1, s, s', t, q, hR, hsp, h => by
     obtain ⟨s₁, hs, hd⟩ := Sem.run_succ_some h
-    change Lin.step costModel S.D P oracle s = some s₁ at hs
+    change Lin.step costModel P oracle s = some s₁ at hs
     rcases hR with ⟨hM, hp, rfl⟩ | ⟨hh, hw, rfl⟩
     · obtain ⟨m, c⟩ := t
       obtain ⟨n, t₁, q₁, hrun₁, hR₁, hle₁, hall₁⟩ := rc_match hS hb hQ hM hp hs
@@ -704,7 +743,7 @@ theorem rcRun_all {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.counts 
       exact ⟨n + e, t', q', by rw [Sem.run_add_of hrun₁]; exact hrun', hR', by omega,
         hall₁.add hrun₁ hall'⟩
     · have hs' : s₁ = s := by
-        rw [Lin.step_halted costModel S.D P oracle s hh] at hs; exact (Option.some.inj hs).symm
+        rw [Lin.step_halted costModel P oracle s hh] at hs; exact (Option.some.inj hs).symm
       rw [hs'] at hd
       exact rcRun_all hS hb hQ d (Or.inr ⟨hh, hw, rfl⟩) hsp hd
 
@@ -723,166 +762,5 @@ theorem rcRun_boundary {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.co
   · rfl
 
 end Rc
-
-/-! ## Composition with the lowering -/
-
-theorem matchK_nil {P : Lin.Prog} {f : Nat} {k : List Flat.Kont} {pc : Nat} {stk : List Lin.Act}
-    (h : Lin.MatchK P f k pc stk) : k = [] → stk = [] := by
-  induction h with
-  | stop _ => intro; rfl
-  | seq _ _ _ => intro h; cases h
-  | loop _ _ _ _ => intro h; cases h
-  | ret _ _ _ _ _ => intro h; cases h
-  | jmp _ _ ih => exact ih
-
-/-- At a reactor-step boundary, Lin is at the reactor loop's test `jz 1` with an empty
-stack. -/
-theorem memBoundary {p : Program} {D : UInt64} {oracle : Oracle} {P : Lin.Prog} {j : Nat}
-    {t : Flat.State} {u : Lin.State} (hR : Flat.MReactorRel p D oracle (j + 1) t) (hrel : Lin.Rel P t u)
-    (hh : u.world.halted = false) :
-    u.stack = [] ∧ ∃ fn l, P.funs[u.fn]? = some fn ∧ fn.code[u.pc]? = some (.jz (.imm 1) l) := by
-  simp only [Flat.MReactorRel] at hR
-  obtain ⟨-, hR⟩ := hR
-  rcases hR with hh' | ⟨hcur, hk, -⟩
-  · rw [← hrel.world, hh] at hh'; cases hh'
-  have hc := hrel.cur
-  rw [hcur] at hc
-  obtain ⟨-, hjz, -, -⟩ := Lin.Compiled.while hc
-  obtain ⟨fn, hf, hi⟩ := hjz.fetch1
-  refine ⟨?_, fn, _, hf, by simpa [Lin.Stmt.len] using hi⟩
-  have hk2 := hrel.kont
-  rw [hk] at hk2
-  exact matchK_nil hk2 rfl
-
-section Pipeline
-variable {p : Program} {fp : Flat.Prog} {P' : Lin.Prog} {S' : SimPkg abi P'} {kL cL : Nat}
-
-open RegAlloc (Lock)
-
-/-- The machine running the selected code of a lowered program never gets stuck, produces the
-source program's events, and keeps the stack bound. `P'` is any refinement `L` of the
-linearized program, such as the checked register allocation or `Lock.id`, the machine
-starts from an `Init` state of a selection package for `P'`, and the oracle satisfies `S'.Q`. -/
-theorem select_lower_sound (costModel : CostModel) (hl : A.isa.Laws) (hlow : Flat.lower p = .ok fp)
-    (hH : Flat.MemHyp p) (L : Lock (Lin.linearize fp p.memBytes) P' kL cL)
-    (hS : S'.Laws) (hD : S'.D.toNat + p.memBytes < UInt64.size) {m₀ : MState A.isa.Regs}
-    (hI : S'.Init m₀) (oracle : Oracle) (hQ : S'.Q oracle) :
-    (M abi).NeverStuck oracle (m₀, 0) ∧ TraceEq ((M abi).traceAt oracle (m₀, 0)) (p.events oracle) ∧
-      ∀ n t, (M abi).run oracle (m₀, 0) n = some t → S'.SpOk t.1 := by
-  -- Lin starts from the package's start, whose root block is the data region
-  have hroot : (S'.start oracle m₀).root.base = S'.D ∧ (S'.start oracle m₀).root.size = p.memBytes :=
-    ⟨(hS.root oracle m₀).1, (hS.root oracle m₀).2.trans L.mem⟩
-  have hns := Lin.lower_linearize_neverStuck p fp hlow hH S'.D hD oracle costModel (S'.start oracle m₀) hroot
-  have hns' := L.neverStuck costModel S'.D oracle (S'.start oracle m₀) hns
-  obtain ⟨h1, h2⟩ := select_sound hl hS oracle hQ costModel hI hns'
-  exact ⟨h1, h2.symm.trans ((L.traceEq costModel S'.D oracle (S'.start oracle m₀) hns).symm.trans
-    (Lin.lower_linearize_traceEq p fp hlow hH S'.D hD oracle costModel (S'.start oracle m₀) hroot)),
-    fun n t h => select_stack hS hI oracle hQ costModel hns' n t h⟩
-
-/-- A bound on the machine instructions of each reactor step. Take a program that is lowered,
-linearized with its data region, refined by `P'` and selected, and whose selected code passes the
-budget check `budgetOk counts costModel P' N`. From any `Init` state and for every oracle of `S'.Q`,
-there are monotone machine times `marks k` with `marks 0 = 0`, at which the machine's trace is the
-source trace after reactor step `k`, and at most `p.stepSteps oracle costModel k` machine
-instructions run between `marks k` and `marks (k + 1)`, which are the steps the source semantics
-takes in that reactor step and so at most its static bound `p.stepCost k oracle costModel`. -/
-theorem select_lower_cost {costModel : CostModel} (hlow : Flat.lower p = .ok fp) (hH : Flat.MemHyp p)
-    (L : Lock (Lin.linearize fp p.memBytes) P' kL cL)
-    (hS : S'.Laws) (hmem : S'.D.toNat + p.memBytes < UInt64.size) {N : Cert}
-    (hb : budgetOk S'.counts costModel P' N = true) {m₀ : MState A.isa.Regs} (hI : S'.Init m₀)
-    (oracle : Oracle) (hQ : S'.Q oracle) :
-    ∃ marks : Nat → Nat, marks 0 = 0 ∧ ∀ k, marks k ≤ marks (k + 1) ∧
-      (M abi).traceAt oracle (m₀, 0) (marks (k + 1)) = p.events oracle k ∧
-      (M abi).clockAt oracle (m₀, 0) (marks (k + 1)) - (M abi).clockAt oracle (m₀, 0) (marks k) ≤
-        p.stepSteps oracle costModel k := by
-  have hfp : fp = Flat.lowerProg p := by
-    unfold Flat.lower at hlow
-    split at hlow
-    · exact (Except.ok.inj hlow).symm
-    · cases hlow
-  -- the reactor is simulated by the selected Lin program with factor 1
-  have hroot : (S'.start oracle m₀).root.base = S'.D ∧ (S'.start oracle m₀).root.size = p.memBytes :=
-    ⟨(hS.root oracle m₀).1, (hS.root oracle m₀).2.trans L.mem⟩
-  let sim := ((Flat.lowerSim p oracle costModel hH S'.D hmem).comp
-    (Lin.linearize_sim fp p.memBytes S'.D oracle costModel (S'.start oracle m₀) hroot
-      (Lin.lowerInBounds p fp hlow hH S'.D hmem costModel oracle (S'.start oracle m₀)))).comp
-    (L.sim costModel S'.D oracle)
-  have hR0 : sim.R ((L.init (S'.start oracle m₀)).choose, (Lin.measure (fp.init (S'.start oracle m₀)), ())) (0 : Nat)
-      (P'.init (S'.start oracle m₀)) :=
-    ⟨_, ⟨fp.init (S'.start oracle m₀), ⟨(S'.start oracle m₀), by rw [hfp]⟩, rfl,
-      Lin.rel_init fp p.memBytes (S'.start oracle m₀), Flat.Reach.refl _⟩, (L.init (S'.start oracle m₀)).choose_spec⟩
-  obtain ⟨μ, hμ0, hμ⟩ := sim.schedule hR0 (p.sem_neverStuck oracle costModel oracle 0)
-  obtain ⟨⟨v0, hv0, hle0⟩, -⟩ := budgetOk_spec hb
-  let Lc := fun n => (Lin.sem costModel S'.D P').clockAt oracle (P'.init (S'.start oracle m₀)) n
-  let Q : Nat → Nat × (M abi).State × Int → Prop := fun k x =>
-    (M abi).run oracle (m₀, 0) x.1 = some x.2.1 ∧ ∃ u,
-      (Lin.sem costModel S'.D P').run oracle (P'.init (S'.start oracle m₀)) (μ k) = some u ∧ Rc S' N oracle m₀ u x.2.1 x.2.2 ∧ x.2.2 ≤ 0
-  have hQ0 : Q 0 (0, (m₀, 0), (S'.counts.entry P') + v0) := by
-    refine ⟨rfl, _, by rw [hμ0]; rfl, Or.inr ⟨rfl, rfl, hI, ⟨by simp [Lin.Prog.init, hv0], trivial⟩,
-      ?_⟩, by omega⟩
-    simp [pot, Lin.Prog.init, hv0, stackPot]
-  have key : ∀ k (x : Nat × (M abi).State × Int), Q k x → ∃ y : Nat × (M abi).State × Int,
-      Q (k + 1) y ∧ x.1 ≤ y.1 ∧ (y.2.1.2 : Int) + y.2.2 + Lc (μ k) ≤ x.2.1.2 + x.2.2 + Lc (μ (k + 1)) ∧
-      x.2.2 ≤ y.2.2 := by
-    intro k x ⟨hx, u, hu, hRc, hq⟩
-    obtain ⟨hmono, -, -⟩ := hμ k
-    obtain ⟨-, ⟨j, s, u', hs, hu', hR'⟩, -⟩ := hμ (k + 1)
-    obtain ⟨d, hd⟩ := Nat.exists_eq_add_of_le hmono
-    rw [hd, Sem.run_add_of hu] at hu'
-    obtain ⟨e, t', q', hrun, hRc', hle, h0, hpos⟩ := rc_run hS hb hQ d hRc hu'
-    have hq' : q' ≤ 0 ∧ x.2.2 ≤ q' := by
-      rcases Nat.eq_zero_or_pos d with hd0 | hd0
-      · rw [h0 hd0]; exact ⟨hq, Int.le_refl _⟩
-      · have hs' : s = k + 1 := by
-          rw [Program.sem_run, Nat.zero_add] at hs; exact (Option.some.inj hs).symm
-        subst hs'
-        obtain ⟨u₀, ⟨tf, hRR, -, hrel⟩, hL⟩ := hR'
-        have := rcRun_boundary hS hb (hpos hd0) fun hh => by
-          have hh₀ : u₀.world.halted = false := by rw [← L.world hL]; exact hh
-          obtain ⟨h1, h2⟩ := memBoundary hRR hrel.1 hh₀
-          exact L.boundary hL h1 h2
-        omega
-    refine ⟨(x.1 + e, t', q'), ⟨by rw [Sem.run_add_of hx]; exact hrun, u', ?_, hRc', hq'.1⟩,
-      Nat.le_add_right _ _, ?_, hq'.2⟩
-    · rw [hd, Sem.run_add_of hu]; exact hu'
-    · have e1 : Lc (μ k) = u.clock := by simp only [Lc, Sem.clockAt, hu]
-      have e2 : Lc (μ (k + 1)) = u'.clock := by
-        simp only [Lc, Sem.clockAt, hd, Sem.run_add_of hu, hu']
-      rw [e1, e2]; exact hle
-  let f : (k : Nat) → {x : Nat × (M abi).State × Int // Q k x} := fun k =>
-    @Nat.rec (fun k => {x : Nat × (M abi).State × Int // Q k x})
-      ⟨(0, (m₀, 0), (S'.counts.entry P') + v0), hQ0⟩
-      (fun k ih => ⟨Classical.choose (key k ih.1 ih.2),
-        (Classical.choose_spec (key k ih.1 ih.2)).1⟩) k
-  refine ⟨fun k => (f k).1.1, rfl, fun k => ?_⟩
-  have hspec := Classical.choose_spec (key k (f k).1 (f k).2)
-  have hf1 : (f (k + 1)).1 = Classical.choose (key k (f k).1 (f k).2) := rfl
-  obtain ⟨hle, hclk, hqq⟩ := hspec.2
-  rw [← hf1] at hle hclk hqq
-  obtain ⟨hxk, -⟩ := (f k).2
-  obtain ⟨hxk1, u, hu, hRc, -⟩ := (f (k + 1)).2
-  refine ⟨hle, ?_, ?_⟩
-  · obtain ⟨-, ⟨j, s, u', hs, hu', hR'⟩, -⟩ := hμ (k + 1)
-    rw [hu] at hu'; cases hu'
-    have hs' : s = k + 1 := by
-      rw [Program.sem_run, Nat.zero_add] at hs; exact (Option.some.inj hs).symm
-    subst hs'
-    have he := sim.events_eq hR'
-    simp only [Sem.traceAt, hxk1]
-    show (f (k + 1)).1.2.1.1.world.events = _
-    rw [Rc.world hS hRc]
-    exact he.symm
-  · obtain ⟨-, -, hc⟩ := hμ k
-    rw [Program.sem_clockAt, Program.sem_clockAt] at hc
-    have hfac : sim.factor = 1 := rfl
-    rw [hfac] at hc
-    simp only [Sem.clockAt, hxk, hxk1]
-    show (f (k + 1)).1.2.1.2 - (f k).1.2.1.2 ≤ _
-    have hcp : p.costPrefix oracle costModel (k + 1) = p.costPrefix oracle costModel k + p.stepSteps oracle costModel k := rfl
-    have hL : Lc (μ (k + 1)) ≤ Lc (μ k) + p.stepSteps oracle costModel k := by
-      simp only [Lc]; omega
-    omega
-
-end Pipeline
 
 end Millipede.Sel

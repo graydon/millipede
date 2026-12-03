@@ -15,13 +15,12 @@ program before it compiles the modules, and then links them. This file runs it o
 Tests/Sep/C.lean, with each function in the module named by its declaration's namespace, on both
 targets and under several settings of the options. It shows that the check refuses a numbering
 that does not renumber the program, and that the link keeps the order of compilation, in which
-each module comes after the modules it imports from, and reorders the modules otherwise. The link
-sizes the data region from the modules' exported memory needs to `Program.memBytes`, and a wrong
-offset or a missing call site in the top module's form, a callee that no module exports and a
-lowered exported memory need are each refused. Under the standard convention a function that
-nothing in its module calls takes its word parameters in the System V argument registers, and a
-function whose parameter is live across a call compiles because its module copies the parameter
-at the function's entry. Such a function gets an entry stub through which C calls it.
+each module comes after the modules it imports from, and reorders the modules otherwise. Under the
+standard convention a function that nothing in its module calls takes its word parameters in the
+System V argument registers, and a function whose parameter is live across a call compiles because
+its module copies the parameter at the function's entry. Such a function also has its C name, a
+second symbol at its address through which C calls it. A program whose entry function has a data
+block compiles module by module, and the check refuses an entry function without those bytes.
 -/
 
 namespace Millipede.Tests.Sep.Modular
@@ -44,6 +43,25 @@ def acrossAll (o : Compile.Options) : Compile.Options :=
 #eval [x64Linux].map fun t =>
   (compileModular (acrossAll {}) modOfName "top" [] C.prog t).toBool
 
+/-- Whether the modules of `C.prog` renumber its linearized program, when `zero` sets the entry
+function's data block to no bytes, as a module path that drops `main`'s data would. -/
+def entryDataFolds (zero : Bool) : Bool :=
+  match Compile.lowerAt C.prog with
+  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l with
+    | .ok srcs =>
+      let srcs := if zero then srcs.map fun s => { s with top := s.top.map ({ · with data := 0 }) } else srcs
+      Mod.foldCheck l (Mod.combined srcs).1 id
+    | .error _ => false
+  | .error _ => false
+
+-- `main` of `C.prog` has a data block, the module path gives the entry function its bytes and the
+-- program compiles module by module; an entry function without them does not renumber the
+-- program, so the module path refuses it.
+#guard C.prog.mainData > 0
+#guard entryDataFolds false && !entryDataFolds true
+#guard (Mod.driverSplit {} modOfName "top" [] C.prog x64Linux).toBool
+#guard (compileModular {} modOfName "top" [] C.prog x64Linux).toBool
+
 /-- info: [[true], [true], [true]] -/
 #guard_msgs in
 #eval [({ idOps := false, branches := false } : Compile.Options), { regs := some 2 },
@@ -55,7 +73,7 @@ def acrossAll (o : Compile.Options) : Compile.Options :=
 reversed. -/
 def orderOn (t : Target) : List Bool :=
   match Mod.Tgt.of? t {}, Compile.lowerAt C.prog with
-  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l with
+  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l with
     | .ok srcs => match Mod.compileAll T {} srcs with
       | .ok outs =>
         let ok := fun ms : List Mod.Out =>
@@ -73,12 +91,12 @@ def orderOn (t : Target) : List Bool :=
 def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
   match Compile.lowerAt C.prog with
   | .error _ => none
-  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l, Mod.tableNames l.tab.funs.toArray with
+  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l, Mod.tableNames l.tab.funs.toArray with
     | .ok srcs, .ok names =>
       let (Q, idx) := Mod.combined srcs
       let renumbering := fun i => if i < l.tab.funs.length then idx.getD (names[i]?.getD "") 0
         else idx.getD Mod.entrySym 0
-      some (Lin.linearizeTab l.tab l.memBytes, Q, renumbering)
+      some (Lin.linearizeTab l.tab l.mainData, Q, renumbering)
     | _, _ => none
 
 /-- info: (true, false, false) -/
@@ -90,103 +108,12 @@ def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
       Lin.Renum.check P Q fun i => if i = 0 then renumbering 1 else if i = 1 then renumbering 0 else renumbering i)
   | none => (false, true, true)
 
-/-- The lowered program, its modules and their compiles for target `t`. -/
-def mods (t : Target) : Option (Compile.Lowered × List Mod.Src × List Mod.Out) :=
-  match Mod.Tgt.of? t {}, Compile.lowerAt C.prog with
-  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l with
-    | .ok srcs => match Mod.compileAll T {} srcs with
-      | .ok outs => some (l, srcs, outs)
-      | .error _ => none
-    | .error _ => none
-  | _, _ => none
-
-/-- The data region's size that the link computes from the modules' exported memory needs, and
-`Program.memBytes`. -/
-def regions (t : Target) : Option (Nat × Nat) := do
-  let (l, _, outs) ← mods t
-  let f ← Mod.formOf outs
-  pure (Mod.regionOf (Mod.memsOf outs) f, l.memBytes)
-
--- The link's data region is the program's on both targets, and the form has call sites at nonzero
--- offsets.
-/-- info: [true] -/
-#guard_msgs in
-#eval [x64Linux].map fun t => match regions t, mods t with
-  | some (a, b), some (_, _, outs) =>
-    a == b && b > 0 && ((Mod.formOf outs).map fun (f : MemForm) => f.sites.any (·.1 > 0)).getD false
-  | _, _ => false
-
-/-- The data region's size that the module holding the entry function computes from its form, with
-the memory needs of the signatures it was compiled against each raised by `more`, next to the size
-that the program the modules make together gives its data region. -/
-def topNeed (more : Nat) : Option (Nat × Nat) := do
-  let (_, srcs, outs) ← mods x64Linux
-  let s ← srcs.getLast?
-  let out ← outs.getLast?
-  let (_, _, f) ← s.top
-  pure (Mod.regionOf (Mod.mapOfList (out.imports.map (fun sg => (sg.name, sg.memNeed + more)) ++
-    s.memList)) f, (Mod.combined srcs).1.mem)
-
--- The entry's region from the signatures it was compiled against is the program's, and signatures
--- that each claim 8 more bytes give a larger one, which the link's region would not hold.
-/-- info: some (1105, 1105) -/
-#guard_msgs in
-#eval topNeed 0
-
-/-- info: some (1113, 1105) -/
-#guard_msgs in
-#eval topNeed 8
-
-/-- The modules `srcs` with the form `f` of the top module changed by `g`. -/
-def withForm (g : MemForm → MemForm) (srcs : List Mod.Src) : List Mod.Src :=
-  srcs.map fun s => { s with top := s.top.map fun (m, fr, f) => (m, fr, g f) }
-
-/-- The form with every call site at offset zero. -/
-def zeroOffsets (f : MemForm) : MemForm := { f with sites := f.sites.map fun (_, n) => (0, n) }
-
-/-- The form without its call sites at a nonzero offset. -/
-def dropSites (f : MemForm) : MemForm := { f with sites := f.sites.filter (·.1 == 0) }
-
--- A wrong offset or a missing call site in the top module's form gives a data region smaller than
--- the program's, and the check of `compileModular` refuses the program the modules make together.
-/-- info: [(true, false, true), (true, false, true)] -/
-#guard_msgs in
-#eval [zeroOffsets, dropSites].map fun g => match parts, Compile.lowerAt C.prog with
-  | some (P, _, renumbering), .ok l =>
-    match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l with
-    | .ok srcs =>
-      let Q' := (Mod.combined (withForm g srcs)).1
-      (Lin.Renum.check P (Mod.combined srcs).1 renumbering, Lin.Renum.check P Q' renumbering, decide (Q'.mem < P.mem))
-    | .error _ => (false, true, false)
-  | _, _ => (false, true, false)
-
-/-- The modules `outs` with the top module's form changed by `g`. -/
-def outsWithForm (g : MemForm → MemForm) (outs : List Mod.Out) : List Mod.Out :=
-  outs.map fun m => { m with mem := m.mem.map g }
-
-/-- The modules `outs` with the memory need of every exported function lowered by one byte. -/
-def lowerNeeds (outs : List Mod.Out) : List Mod.Out :=
-  outs.map fun m => if m.mem.isSome then m else
-    { m with exports := m.exports.map fun s => { s with memNeed := s.memNeed - 1 } }
-
--- The link refuses a form that names a function no module exports, and a module whose exported
--- memory needs are smaller than those its callers were compiled against.
-/-- info: [[true, false, false]] -/
-#guard_msgs in
-#eval [x64Linux].map fun t => match Mod.Tgt.of? t {}, mods t with
-  | some T, some (_, _, outs) =>
-    [(Mod.link T outs).toBool,
-     (Mod.link T (outsWithForm (fun f => { f with sites := (0, "nosuch") :: f.sites }) outs)).toBool,
-     (Mod.link T (lowerNeeds outs)).toBool]
-  | _, _ => []
-
 /-- A module of one function, `add2`, which adds its two word parameters and which nothing in the
 module calls, where every call of it passes the `w` argument words that the source records. -/
 def add2Src (w : Nat) : Mod.Src :=
   { prog := "p", name := "m", imports := [], deps := [], top := none, info := none,
     fns := [{ name := "add2", frame := Flat.FR + 3, mem := 0, data := 0, words := w, ret := [.slot (Flat.FR + 2)],
-              body := .bin .add (Flat.FR + 2) (.slot Flat.FR) (.slot (Flat.FR + 1)) }],
-    wordFns := ["add2"] }
+              body := .bin .add (Flat.FR + 2) (.slot Flat.FR) (.slot (Flat.FR + 1)) }] }
 
 /-- The registers of `add2`'s two parameters at its entry, as the x64 module compile under the
 standard convention records them in its signature. -/
@@ -209,24 +136,23 @@ def add2Regs (w : Nat) : Option (List X64.Reg) :=
   | .ok out => out.exports.map (·.source) | .error _ => []) == ["add2"]
 #guard Mod.sourceOf "sum#u8" == "sum" && Mod.sourceOf Mod.entrySym == ""
 
-/-- The entry stubs of `add2`'s module under the x64 standard convention, when the source records
-`w` argument words: for each, its symbols, its code bytes with the relocated fields zero, and the
-symbols of its relocations. -/
-def add2Stubs (w : Nat) : List (List String × List UInt8 × List String) :=
+/-- The global symbols of the objects through which C links `add2`'s module under the x64
+standard convention, when the source records `w` argument words: each symbol's name, section and
+offset. -/
+def add2CSyms (w : Nat) : List (String × Nat × Nat) :=
   let o : Compile.Options := {}
   match Mod.compile (Mod.x64Tgt o) o (add2Src w) (fun _ => none) with
-  | .ok out => out.cobjs.map fun ob =>
-      (ob.symbols.map (·.name), (ob.sections.head?.map (·.bytes)).getD [], ob.relocs.map (·.sym))
+  | .ok out => out.cObjs.flatMap fun ob =>
+      (ob.symbols.filter (·.global)).map fun sy => (sy.name, sy.sec, sy.offset)
   | .error _ => []
 
--- C calls `add2` through the stub `mpc_add2`, which puts the data region's address in `rdx`, the
--- argument register after the two parameters, by `lea rdx, [rip + mp_mem]` and jumps to `add2`.
--- Without its recorded argument words `add2` reads its parameters outside the argument registers,
--- so it gets no stub.
-/-- info: [(["mpc_add2"], [72, 141, 21, 0, 0, 0, 0, 233, 0, 0, 0, 0], ["mp_mem", "add2"])] -/
-#guard_msgs in
-#eval add2Stubs (Flat.FR + 2)
-#guard add2Stubs 0 == []
+-- C calls `add2` by its C name `mpc_add2`, a second global symbol at `add2`'s address. Without its
+-- recorded argument words `add2` reads its parameters outside the argument registers, so it gets
+-- no C name.
+#guard match add2CSyms (Flat.FR + 2) with
+  | [(n, s, off), (c, s', off')] => n == "add2" && c == "mpc_add2" && s == s' && off == off'
+  | _ => false
+#guard (add2CSyms 0).map (·.1) == ["add2"]
 
 /-- On target `t` under the standard convention, the passes of module A, which holds `twist`,
 whose first parameter is live across its call of `mix`: whether an entry copy was inserted,
@@ -235,7 +161,7 @@ functions without the copies would pass it. -/
 def twistCopies (t : Target) : List Bool :=
   let o : Compile.Options := {}
   match Mod.Tgt.of? t o, Compile.lowerAt C.prog with
-  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l with
+  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l with
     | .ok (sA :: _) =>
       let ws := Mod.argWordsAt sA.words 0
       match Mod.passes T o (fun _ => none) 0 ws sA.lin with

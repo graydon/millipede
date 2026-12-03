@@ -22,8 +22,8 @@ name, which is its symbol. A function's numbers in other modules do not enter a 
 
 The backend reads of a callee only what its signature `Sig` records. These are the callee's table
 name, the number of words it returns, its frame before and after register allocation, the map
-from its parameters to their locations at its entry, the locations live at its entry, its memory
-need, which is the number of bytes from its base pointer that it and its callees use, and a bound
+from its parameters to their locations at its entry, the locations live at its entry, the bytes
+of its data block, and a bound
 on the instructions that may run from its entry before its own ticks pay for them, which the
 budget check of every caller adds at the call. The bound is recorded rounded up by `slack`, so
 that a small change in the callee's body keeps the recorded value, and the module that defines the
@@ -31,15 +31,12 @@ function checks that its exact value is at most the recorded one. A function's s
 only on its own body and its callees' signatures, so every caller calls the same body with the
 same convention. The module's compile also needs the options of the backend.
 
-C calls a function of a module through an entry stub, because a Millipede function takes the
-address of the memory it may use, its region base, as a hidden argument after its word parameters.
-Under the x64 standard convention each function that returns at most two words, has at most five
-word parameters and reads at entry only its parameters and its region base in their argument
-registers and has no parameter kept in memory, such as an array passed by value, gets a stub named `mpc_` and its name. The stub puts the address of the data region in the
-argument register after the parameters and jumps to the function, so a C prototype of the stub is
-the function's source signature, and every call through a stub uses the data region from its
-start. A function with more result words is called only from Millipede code. The stubs are objects
-of their own, which `link` leaves out because no Millipede code calls them.
+C calls a function of a module by the function's own code, because every Millipede function
+follows the x64 standard convention. A function that is not the entry function, whose entry the
+module's potentials certify, which returns at most two words and which reads at entry only word
+parameters in their argument registers also gets the global symbol `mpc_` and its name at the same
+address, so C names it by an identifier and a C prototype of it is the function's source signature.
+A function with more result words is called only from Millipede code.
 
 `compile` runs the backend on one module. Each pass that the whole-program backend runs on every
 function, it runs on the module's functions. A pass that looks at a callee looks it up in a view,
@@ -53,14 +50,11 @@ functions as its exports.
 import that no module exports, a signature a module was compiled against that differs from the one
 its module exports, modules that import from one another in a cycle, a number of entry functions
 other than one, and modules compiled for another target or with other options. It orders the
-modules so that each comes after those it imports from, computes the stack bound from the frames
-and calls of every function, which needs no recompiling, and marks the functions that the entry
-reaches through calls. It sizes the data region from the memory needs that the modules export,
-because the module that holds the entry records that size as a form over the entry's call sites,
-each naming a callee whose memory need enters at the site's offset. It links the object of each
-marked function, each module's object of buffers and an object of its own that holds the data
-region with Millipede's linker, so a function that nothing calls takes no space in the executable,
-and writes the executable.
+modules so that each comes after those it imports from, computes the stack bound from the frame,
+the data block and the calls of every function, which needs no recompiling, and marks the
+functions that the entry reaches through calls. It links the object of each marked function and
+each module's object of buffers with Millipede's linker, so a function that nothing calls takes no
+space in the executable, and writes the executable.
 -/
 
 namespace Millipede.Mod
@@ -70,7 +64,7 @@ open RegAlloc (LocMap LiveSets)
 
 /-- The backend signature of a function, which is what a caller in another module reads of it.
 `frame0` is its frame before register allocation and `frame` after it, `entry` the locations of
-its parameters at its entry, `live` the locations live at its entry, `memNeed` its memory need,
+its parameters at its entry, `live` the locations live at its entry, `data` the bytes of its data block,
 `pot` the recorded bound on the instructions that run from its entry before its ticks pay for them,
 rounded up by `sigPot`, or `none` when its entry is never reached, and `source` the name of the
 source function it compiles, whose `requires` is the precondition a caller establishes, so an
@@ -82,7 +76,7 @@ structure Sig where
   frame : Nat
   entry : List (Nat × Nat)
   live : List Nat
-  memNeed : Nat
+  data : Nat
   pot : Option Int
   source : String
 deriving Repr, DecidableEq, Inhabited
@@ -151,24 +145,30 @@ structure Info where
   facts : List (String × Nat × Nat × Nat)
 deriving Repr, Inhabited, DecidableEq
 
+/-- The entry function of the module that holds it, data the compiler computes with. -/
+structure Top where
+  /-- the main statement, with calls numbered as in the module -/
+  main : Flat.Tab.Stmt
+  /-- the words of the entry function's frame -/
+  frame : Nat
+  /-- the bytes of the entry function's data block, the program's `mainData` -/
+  data : Nat
+deriving Repr, Inhabited, DecidableEq
+
 /-- A module of a program as the frontend writes it: the program's and the module's names, its
 functions in table form, the table names of the functions outside the module that they call, in
 the order of their names, and the modules the imports belong to. A call names import `g` by `g`
 and the module's own function `j` by the number of imports plus `j`. The module that holds the
-entry function has `top`, which gives the main statement, its frame and the data region's size
-as a form over the main statement's call sites, which names each callee by its table name, and
-`info`; the entry function then comes after the module's other functions. `wordFns` names the
-module's functions whose parameters are all words, which C may call through an entry stub; a
-function that keeps a parameter in memory, such as an array passed by value, is not among them. -/
+entry function has `top` and `info`, and the entry function then comes after the module's other
+functions. -/
 structure Src where
   prog : String
   name : String
   fns : List Flat.Tab.Fn
   imports : List String
   deps : List String
-  top : Option (Flat.Tab.Stmt × Nat × MemForm)
+  top : Option Top
   info : Option Info
-  wordFns : List String := []
 deriving Repr, Inhabited, DecidableEq
 
 /-- The symbol of the entry function. -/
@@ -179,7 +179,7 @@ entry function last in the module that holds it, as `Lin.linearizeTab` makes the
 def Src.lin (s : Src) : List Lin.Fn :=
   s.fns.map Lin.linFn ++
     match s.top with
-    | some (m, fr, _) => [⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], [], 0⟩]
+    | some t => [⟨entrySym, t.frame, Lin.linT t.main 0 ++ [.jmp t.main.len], [], t.data⟩]
     | none => []
 
 /-- The argument words of the module's table functions, in order. -/
@@ -191,25 +191,10 @@ the entry function, which no function calls. -/
 def argWordsAt (ws : Array Nat) (base g : Nat) : Nat :=
   if g < base then 0 else ws.getD (g - base) 0
 
-/-- The memory needs of the module's Lin functions, in the order of `Src.lin`: each function's of
-the table, and zero for the entry function, which no function calls. -/
-def Src.mems (s : Src) : List Nat :=
-  s.fns.map (·.mem) ++
-    match s.top with
-    | some _ => [0]
-    | none => []
-
-/-- The names of the module's Lin functions, each with its memory need. -/
-def Src.memList (s : Src) : List (String × Nat) := (s.lin.map (·.name)).zip s.mems
-
-/-- The data region's size that the form `f` gives, where `mems` maps a function's name to its
-memory need. -/
-def regionOf (mems : Std.HashMap String Nat) (f : MemForm) : Nat := f.eval fun n => mems.getD n 0
-
 /-- A compiled module: its objects and what the linker and the compiles of other modules read.
 `fobjs` holds one object for each of the module's functions, in order, and `dobj` the module's
-constant buffers, so the linker can leave out the object of a function that nothing calls. `mem` is
-the data region's size as a form in the module that holds the entry, `imports` the signatures it was
+constant buffers, so the linker can leave out the object of a function that nothing calls.
+`hasMain` says whether the module holds the entry function, `imports` the signatures it was
 compiled against, `exports` those of its own functions, in order, and `calls` the table names of the
 callees of each of its functions. `opts` names the target and the options of the compile, which
 the link compares field by field. -/
@@ -217,14 +202,14 @@ structure Out where
   prog : String
   name : String
   opts : OptKey
-  mem : Option MemForm
+  hasMain : Bool
   imports : List Sig
   exports : List Sig
   calls : List (List String)
   fobjs : List Obj
   dobj : Obj
-  /-- the objects of the entry stubs through which C calls the module's functions -/
-  cobjs : List Obj
+  /-- the exports that C may call, each of which gets the C name `cName` of its name -/
+  cNames : List String
   info : Option Info
 deriving Repr, Inhabited
 
@@ -239,7 +224,7 @@ def stubOf (fr : Nat) (s : Sig) : Lin.Fn := ⟨s.name, fr, [], List.replicate s.
 `stub g`, and the module's functions `own` follow. Its entry is its last function, which is
 the program's entry when the module holds it. -/
 def view (base : Nat) (stub : Nat → Lin.Fn) (own : List Lin.Fn) : Lin.Prog :=
-  { funs := (List.range base).map stub ++ own, main := base + own.length - 1, mem := 0 }
+  { funs := (List.range base).map stub ++ own, main := base + own.length - 1 }
 
 /-- The stub of function `g` of a view, from the signatures `sigs`, with the frame `fr`. -/
 def stubAt (sigs : Nat → Option Sig) (fr : Sig → Nat) (g : Nat) : Lin.Fn :=
@@ -280,10 +265,8 @@ structure Tgt where
   linkCfg : String → Nat → Link.Config
   /-- the target and options, which `link` compares -/
   opts : OptKey
-  /-- the objects of the entry stubs through which C calls the functions of module `s`, from its
-  exports, numbered from the number given, and the argument words of each function by its
-  number -/
-  stubs : Src → List Sig → Nat → (Nat → Nat) → Except String (List Obj)
+  /-- whether C may call an exported function with the signature given -/
+  cEntry : Sig → Bool
 
 /-- The check of the standard convention's arguments on function `i` of a view with live sets
 `lv`, whose code is `fn`: the locations live at its entry lie in the argument locations
@@ -298,43 +281,35 @@ def argsFn (k c : Nat) (lv : LiveSets) (i : Nat) (fn : Lin.Fn) : Bool :=
 neither a letter nor a digit replaced by `_`. -/
 def cName (n : String) : String := "mpc_" ++ n.map fun ch => if ch.isAlphanum then ch else '_'
 
-/-- Whether C may call a function with signature `s` and `q` word parameters through an entry
-stub, under the x64 standard convention with `k` preserved register locations. The function is not
-the entry function, the module's potentials certify its entry, so C's call of it runs a bounded
-number of instructions, and it returns at most two words, so in `rax rdx`. Its region base has an argument register, and each location
-live at its entry holds one slot, which is word parameter `j` in the location of argument register
-`j` or the region base in that of argument register `q`. Every pair of its entry map, live or not, pins
-such a slot to such a location, so the map relates the stub's argument registers to the whole entry
-frame. A function that keeps a parameter in
-memory, such as an array passed by value, has no stub, because a C prototype cannot pass that
-parameter; `wordsOnly` says that it has none. -/
-def cCallable (k q : Nat) (wordsOnly : Bool) (s : Sig) : Bool :=
-  s.name != entrySym && s.pot.isSome && wordsOnly && decide (s.rets ≤ 2) && decide (q < Compile.x64Args.length) &&
-    s.entry.all (fun (y, x) => (y == 0 && x == k + Compile.x64Args.getD q 0) ||
-      (decide (Flat.FR ≤ y) && decide (y - Flat.FR < q) && x == k + Compile.x64Args.getD (y - Flat.FR) 0)) &&
+/-- Whether C may call a function with signature `s` under the x64 standard convention with `k`
+preserved register locations. The function is not the entry function, the module's potentials
+certify its entry, so C's call of it runs a bounded number of instructions, and it returns at most
+two words, so in `rax rdx`. Each pair of its entry map pins a word parameter `j` to the location of
+argument register `j`, and each location live at its entry holds exactly one such parameter, so a
+C call that passes the parameters in their argument registers enters the function's frame. -/
+def cCallable (k : Nat) (s : Sig) : Bool :=
+  let argAt := fun (y x : Nat) => decide (Flat.FR ≤ y) && decide (y - Flat.FR < Compile.x64Args.length) &&
+    x == k + Compile.x64Args.getD (y - Flat.FR) 0
+  s.name != entrySym && s.pot.isSome && decide (s.rets ≤ 2) &&
+    s.entry.all (fun (y, x) => argAt y x) &&
     s.live.all fun x =>
       match s.entry.filter (·.2 == x) with
-      | [(y, _)] => (y == 0 && x == k + Compile.x64Args.getD q 0) ||
-          (decide (Flat.FR ≤ y) && decide (y - Flat.FR < q) &&
-            x == k + Compile.x64Args.getD (y - Flat.FR) 0)
+      | [(y, _)] => argAt y x
       | _ => false
 
-/-- The objects of the x64 entry stubs of module `s` under options `o`, whose exports `exps` are
-numbered from `base` and whose function `g` takes `ws g` argument words. Each function C may call,
-other than the entry function, gets the stub `X64.cStub` named by its C name, which puts the data
-region's address in the argument register after its word parameters. A C name that two functions
-would share names no stub. -/
-def x64Stubs (o : Compile.Options) (s : Src) (exps : List Sig) (base : Nat) (ws : Nat → Nat) :
-    Except String (List Obj) :=
-  let k := Compile.x64K o
-  let top := base + exps.length - 1
-  let own := (exps.zipIdx base).filter fun (sg, g) =>
-    !(s.top.isSome && g == top) && cCallable k (ws g - Flat.FR) (s.wordFns.contains sg.name) sg
-  let names := own.map fun x => cName x.1.name
-  (own.filter fun x => names.count (cName x.1.name) == 1).mapM fun (sg, g) =>
-    Asm.assembleObj X64.asm [cName sg.name]
-      { funs := [X64.cStub (cName sg.name) sg.name (X64.creg (Compile.x64Args.getD (ws g - Flat.FR) 0))],
-        data := [], main := 0, bss := [] }
+/-- The exports of `exps` that C may call by their C names under `cEntry`, leaving out every
+function whose C name another such function shares. -/
+def cNamesOf (cEntry : Sig → Bool) (exps : List Sig) : List String :=
+  let own := (exps.filter cEntry).map (·.name)
+  own.filter fun n => (own.map cName).count (cName n) == 1
+
+/-- The objects of the module's functions as C links them: each function's object, in which every
+function of `cNames` also has the global symbol of its C name at the same address. -/
+def Out.cObjs (m : Out) : List Obj :=
+  m.fobjs.map fun ob =>
+    let aliases := (ob.symbols.filter fun sy => sy.global && m.cNames.contains sy.name).map
+      fun sy => { sy with name := cName sy.name }
+    { ob with symbols := ob.symbols ++ aliases }
 
 /-- The x64 backend's part of a module compile under options `o`. It allocates parameters to their argument locations, as the whole-program backend does, and
 checks the arguments of each function. -/
@@ -354,7 +329,7 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     costModel := X64.costModel
     linkCfg := Link.Config.x64Linux
     opts := ⟨"x64-linux", o⟩
-    stubs := x64Stubs o }
+    cEntry := cCallable k }
 
 
 /-- The module backend of target `t` under options `o`. -/
@@ -647,16 +622,6 @@ def _root_.Millipede.Obj.names (o : Obj) : List String :=
 callees alone, so a module refuses every C call, whatever stack it declares. -/
 def noCCalls (fns : List Lin.Fn) : Bool := fns.all fun f => f.code.all (!·.isCCall)
 
-/-- No function of `fns` has a data block. The linker computes a program's stack bound from each
-function's frame and callees alone, so it counts no data blocks. -/
-def noData (fns : List Lin.Fn) : Bool := fns.all (·.data == 0)
-
-/-- No function of `fns` reads the address of the data region with a `base` instruction. A
-module's function other than the entry reaches memory only through the region base that its
-caller passes, so a module refuses a `base` instruction anywhere but in the entry function. -/
-def noBases (fns : List Lin.Fn) : Bool :=
-  fns.all fun f => f.code.all fun | .base _ => false | _ => true
-
 /-- The callees of a function. -/
 def callees (fn : Lin.Fn) : List Nat :=
   fn.code.filterMap fun | .call g _ _ => some g | _ => none
@@ -674,12 +639,12 @@ def sourceOf (name : String) : String :=
 /-- The signatures a module exports, from its own functions `own` and the functions after the
 branch pass `q` and after allocation `p`, the maps, live sets and potentials `N` of its passes `ps`,
 numbered from `base`. -/
-def expsOf (base : Nat) (own : List Lin.Fn) (mems : List Nat) (ps : Passes) (N : Sel.Cert) :
+def expsOf (base : Nat) (own : List Lin.Fn) (ps : Passes) (N : Sel.Cert) :
     List Sig :=
   ((own.zip ps.q).zip ps.p).zipIdx base |>.map fun (((fo, fq), fp), i) =>
     { name := fo.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
       entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
-      memNeed := mems.getD (i - base) 0, pot := (N i 0).map (sigPot fp.ret.length),
+      data := fp.data, pot := (N i 0).map (sigPot fp.ret.length),
       source := sourceOf fo.name : Sig }
 
 /-- The names that program `P` defines. -/
@@ -699,10 +664,6 @@ def asmPart (T : Tgt) (mod : String) (fwd : String → String) (part : Asm.Prog 
 /-- The part of a module that holds its constant buffers `data`. -/
 def dataPart {A : Asm.Arch} (data : List (String × List UInt8)) : Asm.Prog A :=
   { funs := [], data, main := 0, bss := [] }
-
-/-- The part that holds the data region of `M` bytes, which the link adds. -/
-def regionPart {A : Asm.Arch} (M : Nat) : Asm.Prog A :=
-  { funs := [], data := [], main := 0, bss := [(Sel.memSym, M)] }
 
 /-- Selects, checks the budget of and assembles the functions of module `s` after its passes `ps`,
 against the imported signatures `imps`, into one object for each function and one for the
@@ -745,35 +706,33 @@ def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
 /-- Compiles module `s` for the target `T` under options `o`, with the signatures `sigs` of the
 functions it imports. It runs the backend's passes on the module's functions, selects and assembles
 them into one object for each function and one for the module's buffers, checks the budget of each
-function against the recorded bounds of its callees, records the exports, and assembles the entry
-stubs through which C calls its functions. -/
+function against the recorded bounds of its callees, and records the exports and the
+names of those that C may call. -/
 def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option Sig) :
     Except String Out := do
   unless T.guard do throw "module: the backend does not select at these register locations"
   let imps ← importSigs s sigs
   if s.lin.isEmpty then throw s!"module {s.name}: no functions"
-  unless noBases (s.fns.map Lin.linFn) do
-    throw s!"module {s.name}: a function other than the entry reads the data region's address"
   -- only the signatures of the imports are read, by their number in the view
   let ws := s.words
   let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.lin
   unless noCCalls ps.p do
     throw s!"module {s.name}: calls of C functions are compiled only in a whole program"
-  unless noData ps.p do
-    throw s!"module {s.name}: a function with a data block is compiled only in a whole program"
-  let exps := expsOf imps.length s.lin s.mems ps ps.pot.get
+  let exps := expsOf imps.length s.lin ps ps.pot.get
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
-  let cobjs ← T.stubs s exps imps.length (argWordsAt ws imps.length)
   pure { prog := s.prog, name := s.name, opts := T.opts,
-         mem := s.top.map (·.2.2),
-         imports := imps, exports := exps, calls, fobjs, dobj, cobjs, info := s.info }
+         hasMain := s.top.isSome,
+         imports := imps, exports := exps, calls, fobjs, dobj, cNames := cNamesOf T.cEntry exps, info := s.info }
 
 /-! ## Linking -/
 
 /-- The stack bound of the linked program in bytes under the frame model `frameModel`: the needs of
-the functions whose frames and callees `fc` gives, at the entry `main`. -/
-def stackOf (frameModel : FrameModel) (fc : List (Nat × List Nat)) (main : Nat) : Nat :=
-  (Lin.needs frameModel (fc.map fun (fr, cs) => (⟨"", fr, cs.map (.call · [] 0), [], 0⟩ : Lin.Fn))).getD main 0
+the functions whose frames and callees `fc` gives and whose data blocks `data` gives, at the entry
+`main`. -/
+def stackOf (frameModel : FrameModel) (fc : List (Nat × List Nat)) (data : List Nat) (main : Nat) :
+    Nat :=
+  (Lin.needs frameModel ((fc.zip data).map fun ((fr, cs), d) =>
+    (⟨"", fr, cs.map (.call · [] 0), [], d⟩ : Lin.Fn))).getD main 0
 
 /-- The modules of `ms` in an order in which each comes after the modules it imports from, where
 `owner n` is the module that exports the name `n`, or `none` when they import from one another in
@@ -842,13 +801,6 @@ def keptObjs (kept : String → Bool) (ms : List Out) : List Obj :=
 def droppedObjs (kept : String → Bool) (ms : List Out) : List Obj :=
   ms.flatMap fun m => m.fobjs.filter fun o => !(o.symbols.any fun sy => kept sy.name)
 
-/-- The memory needs of the functions of the modules `ms`, by name. -/
-def memsOf (ms : List Out) : Std.HashMap String Nat :=
-  mapOfList ((ms.flatMap (·.exports)).map fun s => (s.name, s.memNeed))
-
-/-- The form of the data region's size of the modules `ms`, from the module that holds the entry. -/
-def formOf (ms : List Out) : Option MemForm := (ms.flatMap (·.mem.toList)).getLast?
-
 /-- Links the compiled modules `ms` for target `T`, as the module documentation describes, and
 returns the image. The modules are linked in the given order when each comes after the modules it
 imports from, and otherwise in an order in which they do. -/
@@ -857,7 +809,7 @@ def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
   let some first := ms.head? | throw "link: no modules"
   unless (ms.all fun m => m.opts == T.opts && m.prog == first.prog && m.exports.length == m.calls.length) do
     throw "link: modules of different programs, or compiled with other options"
-  unless (ms.filter (·.mem.isSome)).length == 1 do
+  unless (ms.filter (·.hasMain)).length == 1 do
     throw "link: not exactly one module holds the entry function"
   unless Link.namesNodup ((expList ms).map (·.1)) do throw "link: two modules export one name"
   let exps := mapOfList (expList ms)
@@ -881,19 +833,13 @@ def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
   let fc := fcOf fns
   let keep := reachFc fc main
   unless keepFcOk fc keep main do throw "link: a function calls one that comes after it"
-  -- the data region, sized by the memory needs that the modules export
-  let mems := memsOf oms
-  let some form := formOf oms | throw "link: no module holds the entry function"
-  unless form.sites.all (mems.contains ·.2) do
-    throw "link: the data region's size names a function that no module exports"
-  let region ← Asm.assembleObj T.asm [Sel.memSym] (regionPart (regionOf mems form))
-  let objs := keptObjs (keptName fns keep) oms ++ [region]
+  let objs := keptObjs (keptName fns keep) oms
   unless Link.namesNodup (objs.flatMap fun o => o.symbols.map (·.name)) do
     throw "link: two objects define one name"
   let names := objs.flatMap fun o => o.symbols.map (·.name)
   unless (droppedObjs (keptName fns keep) oms).all (·.symbols.all fun sy => !names.contains sy.name) do
     throw "link: a function left out of the link has the name of a linked object"
-  let stack := stackOf (T.target.frameModel.words T.k T.c) fc main
+  let stack := stackOf (T.target.frameModel.words T.k T.c) fc (fns.map (·.1.data)) main
   Link.link (T.linkCfg entrySym stack) objs
 
 /-- Links the compiled modules and writes the executable file. -/

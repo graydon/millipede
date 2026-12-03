@@ -133,7 +133,7 @@ abbrev fwdOf (s : Src) (out : Out) : String → String :=
   fwdName s.name out.imports.length (out.imports.map (·.name) ++ out.exports.map (·.name)).toArray
 
 /-- What the emit of a module ran: the selection of its functions in its view, the assembly and
-renaming of the part of each selected function and of the part of the buffers and data region,
+renaming of the part of each selected function and of the part of the buffers,
 and the names of each function's callees. -/
 theorem ModRun.emit_inv {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
     (M : ModRun T o s out ps) : ∃ sel,
@@ -290,7 +290,7 @@ theorem Run.x64_block (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   have H := R.callAgree Q0 hs ho hp hf
   have hw := F.wf_p hf
   refine selFn_ren n (fun pc x hx => ?_) ?_ rfl ?_ h (fun _ si => by cases si <;> rfl)
-  · refine x64_selInstr_ren _ _ _ H n hx pc (fun g a d hc => ?_) ?_ (fun _ => by simp)
+  · refine x64_selInstr_ren _ _ _ H n hx pc (fun g a d hc => ?_) ?_
     · exact R.fwd_callee hs ho hp (by have := wfFn_call hw hc; omega)
     · exact fwd_data out hs hj pc
   · simp only [X64.selector, selOf, x64Tgt, H.abiSaveList_eq, abiW_renN]
@@ -416,30 +416,13 @@ theorem Run.x64_abiArgs (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog) :
       { Q0 with funs := funsP srcs pss } = true :=
   R.entryArgs (fun _ _ _ h => by simpa [x64Tgt] using h) Q0
 
-/-- No function of the modules' allocated code has a data block, since each module refuses one. -/
-theorem Run.noData (R : Run T o srcs outs pss) : noData (funsP srcs pss) = true := by
-  simp only [funsP, renumber, Mod.noData, List.all_eq_true, List.mem_flatMap, List.mem_map]
-  rintro _ ⟨⟨⟨s, own⟩, ⟨_, at_⟩⟩, hmem, ⟨g, n⟩, hg, rfl⟩
-  have hown : (s, own) ∈ srcs.zip (pss.map (·.p)) := (List.of_mem_zip hmem).1
-  obtain ⟨m, hm⟩ := List.mem_iff_getElem?.1 hown
-  rw [List.getElem?_zip_eq_some] at hm
-  obtain ⟨hs, hp⟩ := hm
-  rw [List.getElem?_map] at hp
-  obtain ⟨ps, hps, rfl⟩ := Option.map_eq_some_iff.1 hp
-  obtain ⟨out, ho⟩ : ∃ out, outs[m]? = some out := by
-    have : m < srcs.length := (List.getElem?_eq_some_iff.1 hs).1
-    exact ⟨_, List.getElem?_eq_getElem (by rw [R.hOuts.length]; exact this)⟩
-  have hd := (R.run m s out ps hs ho hps).noData
-  simp only [Mod.noData, List.all_eq_true] at hd
-  simpa [Lin.Fn.renN] using hd g (List.of_mem_zip hg).1
-
 /-- On x64, the allocated program the modules make together is selected, and each function and
 buffer of the selected program is, after renaming into the names of the linked program, one that
 a module selected, renamed by the module's renaming. -/
 theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     (hmain : Q0.main < (funsP srcs pss).length) :
     ∃ A, X64.select (Compile.x64K o) (Compile.x64C o) { Q0 with funs := funsP srcs pss } o.sel = .ok A ∧
-      A.main = Q0.main ∧ A.bss = [(Sel.memSym, Q0.mem)] ∧
+      A.main = Q0.main ∧ A.bss = [] ∧
       (∀ f ∈ A.funs, ∃ m s out ps sel, ModSel (x64Tgt o) srcs outs pss m s out ps sel ∧
         ∃ r ∈ sel, renFn X64.SI.ren (globName srcs outs) f = renFn X64.SI.ren (fwdOf s out) r.1) ∧
       (∀ d ∈ A.data, ∃ m s out ps sel, ModSel (x64Tgt o) srcs outs pss m s out ps sel ∧
@@ -452,7 +435,7 @@ theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   have hg := M.guard
   obtain ⟨fs, ds, h, hf, hd⟩ := R.selFns_all Q0 _ X64.SI.ren fun m s out ps sel hm =>
     R.x64_block Q0 hmain hm.1 hm.2.1 hm.2.2.1 hm.2.2.2
-  refine ⟨{ funs := fs, data := ds, main := Q0.main, bss := [(Sel.memSym, Q0.mem)] }, ?_, rfl, rfl,
+  refine ⟨{ funs := fs, data := ds, main := Q0.main, bss := [] }, ?_, rfl, rfl,
     hf, hd⟩
   have hg' : ¬X64.maxK ≤ Compile.x64K o := by simpa [x64Tgt] using hg
   have hcl : Compile.x64C o = 0 ∨ RegAlloc.Live.clobOk (X64.cls (Compile.x64K o) (Compile.x64C o)).across
@@ -463,7 +446,7 @@ theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   have hsel : Sel.select (X64.selector (Compile.x64K o) (Compile.x64C o) o.sel
       (RegAlloc.Live.of { Q0 with funs := funsP srcs pss }) (P := { Q0 with funs := funsP srcs pss }))
       { Q0 with funs := funsP srcs pss } =
-      .ok { funs := fs, data := ds, main := Q0.main, bss := [(Sel.memSym, Q0.mem)] } := by
+      .ok { funs := fs, data := ds, main := Q0.main, bss := [] } := by
     simp only [Sel.select, hmain, ↓reduceIte]; erw [h]
     simp [bind, Except.bind, pure, Except.pure, X64.selector]; erw [List.append_nil]
   have hab : X64.abiArgs (Compile.x64K o) (Compile.x64C o)
@@ -474,12 +457,7 @@ theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     intro fn hfn
     obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hfn
     exact R.code_p hg
-  -- no module has a data block, so neither has `main`
-  have hnd : ((funsP srcs pss)[Q0.main]?).any (·.data != 0) = false := by
-    have := R.noData
-    simp only [Mod.noData, List.all_eq_true, beq_iff_eq] at this
-    simp [List.getElem?_eq_getElem hmain, this _ (List.getElem_mem hmain)]
-  simp only [X64.select, hg', hab, hcl, hcode, hnd, ↓reduceIte]
+  simp only [X64.select, hg', hab, hcl, hcode, ↓reduceIte]
   exact hsel
 
 end

@@ -104,12 +104,11 @@ theorem x64_abiRet_ren (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn)
 
 /-- On x64, the selected code of a renamed instruction of a renamed function, renamed by `symRen'`,
 is the code its module selects from the arrays of its view, renamed by `symRen`, when the renamings
-agree on the callees, the instruction's buffer and the data region. -/
+agree on the callees and the instruction's buffer. -/
 theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' renumbering fn)
     (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) {symRen symRen' : String → String}
     (hfun : ∀ g a d, Instr.call g a d ∈ fn.code → symRen' (Sel.fnSym (renumbering g)) = symRen (Sel.fnSym g))
-    (hdat : symRen' (Sel.dataSym i' pc) = symRen (Sel.dataSym i pc))
-    (hmem : (∃ y, x = .base y) → symRen' Sel.memSym = symRen Sel.memSym) :
+    (hdat : symRen' (Sel.dataSym i' pc) = symRen (Sel.dataSym i pc)) :
     (X64.selInstr k c mb (some lv') P' i' pc (fn.renN renumbering n) (x.ren renumbering)).map (renB X64.SI.ren symRen') =
       (X64.selInstrArr k c mb (some lv) (Sel.ticksOf V) V.funs.toArray V i pc fn
         x).map (renB X64.SI.ren symRen) := by
@@ -139,9 +138,6 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
     · simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and]
       first | rw [(h _ []).2] | rw [(h _ _).1]
     · rfl
-  | base y =>
-    simp [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, Except.map, renB,
-      X64.SI.ren, Asm.Ref.ren, hmem ⟨y, rfl⟩]
   | block y =>
     have hd : (fn.renN renumbering n).data = fn.data := rfl
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, dataOff_renN, hd]

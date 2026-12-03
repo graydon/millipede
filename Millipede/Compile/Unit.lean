@@ -31,10 +31,10 @@ deriving instance DecidableEq for Opt.Config
 deriving instance DecidableEq for Except
 
 /-- A lowered program: the Flat program in table form, with each distinct callee once, and the
-bytes of static memory, the data region that linearization places at address 0. -/
+size in bytes of the data block of the entry function, which holds the program's state. -/
 structure Lowered where
   tab : Flat.Tab.Prog
-  memBytes : Nat
+  mainData : Nat
 deriving Repr, DecidableEq
 
 /-- The backend's input for one target. Each candidate is a configuration of Core passes with its
@@ -53,7 +53,7 @@ def Code.force {α : Type} (c : Code (Thunk α)) : Code α :=
 end Compile
 
 /-- What a unit holds for one target, named by `target`. `stack` is the source program's stack bound
-`p.stackBytes t.frameModel`, and `cost0` and `cost1` bound the instructions of reactor step 0 and of
+`p.stackOwn t.frameModel`, and `cost0` and `cost1` bound the instructions of reactor step 0 and of
 every later step, `p.stepCost k oracle t.costModel` for the oracle answering 0. -/
 structure UnitSec (β : Type) where
   target : String
@@ -67,8 +67,8 @@ deriving Repr, DecidableEq
 of the targets the program is proved safe for, and `narrow` is the chain of `requires` that keeps
 it from the others, empty when it is proved for both. `opt` is the configuration of Core passes
 that the frontend was asked for, `externs` the extern symbols the program calls, `cExts` the C
-functions among them with the cost and stack each declares, and `memBytes` the source program's
-static memory. -/
+functions among them with the cost and stack each declares, and `mainData` the size in
+bytes of the data block of the entry function. -/
 structure UnitOf (β : Type) where
   name : String
   desc : String
@@ -77,7 +77,7 @@ structure UnitOf (β : Type) where
   narrow : String
   externs : List String
   cExts : List (String × CExt)
-  memBytes : Nat
+  mainData : Nat
   opt : Opt.Config
   secs : List (UnitSec β)
 deriving Repr, DecidableEq

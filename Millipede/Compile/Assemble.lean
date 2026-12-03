@@ -15,8 +15,7 @@ of the instruction and of every local label of its function. It returns the
 instruction's bytes and the relocations for its references to symbols, which are other functions
 and data items, and leaves their fields for the linker. It resolves references to local labels
 itself as distances inside the section, or refuses them when they are out of reach. Every
-function and data item gets a symbol at its offset. The zero-initialised regions, such as the data
-region `mp_mem`, go into one `.bss` section, which has a size but no bytes, each at a multiple of
+function and data item gets a symbol at its offset. The zero-initialised regions go into one `.bss` section, which has a size but no bytes, each at a multiple of
 16 with a symbol at its offset. A symbol is global when its name is in the export list `ex` and
 local otherwise, so the linker resolves a local symbol only for references from the same object.
 

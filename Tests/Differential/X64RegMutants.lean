@@ -45,8 +45,8 @@ requires each run to fail. The mutants are these:
 * `xmem-disp` takes 8 from the displacement of every data load `[a + off]` with `off ≥ 8`,
   so that it reads the word before, as a selector that put the wrong offset
   into the displacement would;
-* `xmem-base` drops `main`'s `lea x, [rip + mp_mem]`, so that the root's address is never
-  loaded;
+* `xmem-base` drops `main`'s `lea x, [rsp + d]` that loads the address of its data block, which
+  holds the root, so that the root's address is never loaded;
 * `xstore-imm` keeps the low 16 bits of a word store's immediate and halves a byte store's,
   as an immediate truncated wrongly;
 * `xcmp-imm` compares with an immediate one too large;
@@ -286,9 +286,8 @@ def xregMutants : List XRegMutant := [
     | .load d (.base b e) => [.load d (.base b (if b != .rsp && e ≥ 8 then e - 8 else e))]
     | .load8 d (.base b e) => [.load8 d (.base b (if b != .rsp && e ≥ 8 then e - 8 else e))]
     | i => [i]⟩,
-  ⟨"xmem-base", ["mBump", "sRev", "bCopy"], fun is => is.filter fun
-    | .lea _ (.sym "mp_mem") => false
-    | _ => true⟩,
+  -- `compileXRegMut` drops the instruction from `main` alone, so the rewrite of each block is the identity
+  ⟨"xmem-base", ["mBump", "sRev", "bCopy"], id⟩,
   ⟨"xmem-index", ["mBump", "sRev", "bCopy"], xPerInstr fun
     | .load d (.base b e) => [.load d (.base (if b == .rsp then b else .rax) e)]
     | .load8 d (.base b e) => [.load8 d (.base (if b == .rsp then b else .rax) e)]
@@ -339,18 +338,24 @@ def compileXRegMut (o : Compile.Options) (m : XRegMutant) (p : Program) :
   -- the clobber mutants try caller-saved registers first, so that callees use them too
   let (P, A) ← match m.classes o with
     | some (k', c', cl) =>
-      let P ← Compile.prep o { cl with callerFirst := some true } (Lin.linearize fp p.memBytes)
+      let P ← Compile.prep o { cl with callerFirst := some true } (Lin.linearize fp p.mainData)
       pure (P, ← Sel.select (X64.selector k' c' o.sel (RegAlloc.Live.of P) {} (Sel.fnSym P.main) P) P)
     | none =>
-      let P ← Compile.x64Prep o (Lin.linearize fp p.memBytes)
+      let P ← Compile.x64Prep o (Lin.linearize fp p.mainData)
       let P := if m.name == "xidop-trunc" then xIdopTrunc P else P
       let P := if m.name == "xreg-jump-fall" then fallJumps P else P
       let P := if m.name == "xbr-drop" then dropCmp P else P
       let P := if m.name == "xbr-thread" then threadAll P else P
       pure (P, ← X64.selectFb k c P o.sel)
-  let A' : Asm.Prog X64.arch := { A with funs := A.funs.map fun f =>
-    let blocks := f.blocks.map m.block
-    { f with entry := m.block f.entry,
+  -- the displacement of `main`'s data block, at which `xmem-base` drops the `lea` of its address
+  let mainDisp : Option UInt32 := P.funs[P.main]?.map fun fn => UInt32.ofNat (8 * X64.dataOff k c fn)
+  let dropBase (is : List SI) : List SI := is.filter fun
+    | .op (.lea _ (.base .rsp d)) => !(m.name == "xmem-base" && some d == mainDisp)
+    | _ => true
+  let A' : Asm.Prog X64.arch := { A with funs := A.funs.mapIdx fun i f =>
+    let mb (is : List SI) : List SI := if i == A.main then dropBase (m.block is) else m.block is
+    let blocks := f.blocks.map mb
+    { f with entry := mb f.entry,
              blocks := if m.name == "xreg-last-arg" then xDropLastArgB blocks else blocks } }
   let obj ← X64.assemble A'
   let img ← Link.link (Compile.linkConfig P) [obj]

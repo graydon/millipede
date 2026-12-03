@@ -264,20 +264,19 @@ variable {P P' : Prog} {maps : Array (Array LocMap)}
 function. -/
 structure Passed (P P' : Prog) (F : Nat → Lin.Fn → Lin.Fn → Bool) : Prop where
   main : P'.main = P.main
-  mem : P'.mem = P.mem
   len : P'.funs.length = P.funs.length
   fn : ∀ i fn, P.funs[i]? = some fn → ∃ fn', P'.funs[i]? = some fn' ∧ F i fn fn' = true
   wf : wfCheck P' = true
 
-/-- A check that compares the entry point and memory size, accepts every function with `F`, and
+/-- A check that compares the entry point, accepts every function with `F`, and
 checks `P'` for well-formedness gives the parts of `Passed`. -/
 theorem passed_of {F : Nat → Lin.Fn → Lin.Fn → Bool}
-    (h : (P'.main == P.main && P'.mem == P.mem && all2 F 0 P.funs P'.funs && wfCheck P') = true) :
+    (h : (P'.main == P.main && all2 F 0 P.funs P'.funs && wfCheck P') = true) :
     Passed P P' F := by
   simp only [Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨⟨hm, hmem⟩, hf⟩, hw⟩ := h
+  obtain ⟨⟨hm, hf⟩, hw⟩ := h
   obtain ⟨hl, hk⟩ := all2_spec hf
-  exact ⟨hm, hmem, hl, fun i fn h => by simpa using hk i fn h, hw⟩
+  exact ⟨hm, hl, fun i fn h => by simpa using hk i fn h, hw⟩
 
 /-- A program that passed a check whose accepted functions cost no more frame and call only
 functions the original calls has a stack bound no larger than the original's. -/
@@ -292,6 +291,24 @@ theorem Passed.stackBytes_le {F : Nat → Lin.Fn → Lin.Fn → Bool} {frameMode
     obtain ⟨fn'', hf'', hok⟩ := hc.fn i fn hf
     rw [hf'] at hf''; cases hf''
     exact hF i fn fn' hf hf' hok
+
+/-- A program that passed a check whose accepted functions keep their block size gives `main` the
+source `main`'s block size, because the check also keeps the entry function. -/
+theorem Passed.mainData {F : Nat → Lin.Fn → Lin.Fn → Bool} (hc : Passed P P' F)
+    (hd : ∀ i fn fn', F i fn fn' = true → fn'.data = fn.data) : P'.mainData = P.mainData := by
+  -- `main` is the same index, and the function there has the same `data`
+  simp only [Lin.Prog.mainData, hc.main]
+  cases hf : P.funs[P.main]? with
+  | none =>
+    cases hf' : P'.funs[P.main]? with
+    | none => rfl
+    | some fn' =>
+      have := (List.getElem?_eq_some_iff.mp hf').1
+      have := List.getElem?_eq_none_iff.mp hf
+      have := hc.len; omega
+  | some fn =>
+    obtain ⟨fn', hf', hok⟩ := hc.fn _ fn hf
+    simp [hf', hd _ _ _ hok]
 
 /-- The parts of an accepted check. -/
 abbrev Checked (P P' : Prog) (maps : Array (Array LocMap)) : Prop :=
@@ -369,7 +386,7 @@ theorem data_eq (hc : Checked P P' maps) (g : Nat) :
       rw [List.getElem?_eq_none_iff] at h ⊢; rw [hc.len]; exact h
     simp [this]
 
-/-- The target instruction's memory access is in the data region iff the source's is. -/
+/-- The target instruction's memory access lies in a live or lent block iff the source's does. -/
 theorem memOk_eq {M : LocMap} {f g : Frame} (hA : Agree M f g) (b : Blocks) {i pc : Nat}
     {ret ret' : List Operand} {ins ins' : Instr}
     (hM : M = mapOf maps i pc) (h : instrOk (retLen P) maps i pc ret ret' ins ins' = true) :
@@ -396,17 +413,17 @@ theorem mov_agree {M M₁ : LocMap} {f g : Frame} {x x' : Nat} {a a' : Operand} 
     simp only [Operand.eval, Frame.set_self]; exact nopOk_agree _ hA hn
 
 /-- A source step from related states is matched by one target step to related states. -/
-theorem step_sim (hc : Checked P P' maps) {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s t s' : Lin.State}
-    (hR : Rel P maps s t) (hs : Lin.step costModel D P oracle s = some s') :
-    ∃ t', Lin.step costModel D P' oracle t = some t' ∧ Rel P maps s' t' := by
+theorem step_sim (hc : Checked P P' maps) {costModel : CostModel} {oracle : Oracle} {s t s' : Lin.State}
+    (hR : Rel P maps s t) (hs : Lin.step costModel P oracle s = some s') :
+    ∃ t', Lin.step costModel P' oracle t = some t' ∧ Rel P maps s' t' := by
   obtain ⟨tfn, tpc, tfr, tst, tmem, tw, tclk, tbl⟩ := t
   obtain ⟨hfn, hpc, hmem, hw, hclk, hA, hS, hbl⟩ := hR
   simp only at hfn hpc hmem hw hclk hA hS hbl
   subst hfn hpc hmem hw hclk hbl
   cases hh : s.world.halted
   case true =>
-    rw [Lin.step_halted costModel D P oracle s hh] at hs; cases hs
-    exact ⟨_, Lin.step_halted costModel D P' oracle _ hh, ⟨rfl, rfl, rfl, rfl, rfl, hA, hS, rfl⟩⟩
+    rw [Lin.step_halted costModel P oracle s hh] at hs; cases hs
+    exact ⟨_, Lin.step_halted costModel P' oracle _ hh, ⟨rfl, rfl, rfl, rfl, rfl, hA, hS, rfl⟩⟩
   case false =>
   have hf : ∃ fn, P.funs[s.fn]? = some fn := by
     cases h : P.funs[s.fn]? with
@@ -439,9 +456,6 @@ theorem step_sim (hc : Checked P P' maps) {costModel : CostModel} {D : UInt64} {
     refine ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, hS, rfl⟩
     simp only [opOk_eval hA hins.1.1.2, opOk_eval hA hins.1.2, hins.1.1.1]
     exact defOk_agree hA hins.2 fun _ h => by cases h
-  case base.base x x' =>
-    subst hex
-    exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, defOk_agree hA hins (fun _ h => nomatch h), hS, rfl⟩
   case block.block x x' =>
     subst hex
     exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, defOk_agree hA hins (fun _ h => nomatch h), hS, rfl⟩
@@ -561,7 +575,6 @@ theorem instrWf_sound {Q : Prog} {i fr len : Nat} {ins : Instr} (h : instrWf (Q.
   case load => exact ⟨h.1, opsBelow_sound h.2⟩
   case store => exact opsBelow_sound h
   case jmp => exact h
-  case base => exact h
   case block => exact h
   case jz => exact ⟨opsBelow_sound h.1, h.2⟩
   case jcmp => exact ⟨opsBelow_sound h.1, h.2⟩
@@ -622,11 +635,12 @@ def lockOfCheck {k c : Nat} (h : check P P' maps = true) (hF : frameOk k c P P' 
     init := rel_init (checked_of h)
     step := fun hR hs => step_sim (checked_of h) hR hs
     world := fun h => h.world
+    blocks := fun h => h.blocks
     clock := fun h => h.clock
     boundary := fun hR hs hb => rel_boundary (checked_of h) hR hs hb
     stackBytes := check_stackBytes h hF
     wf := fun _ => check_wf h
-    mem := (checked_of h).mem }
+    mainData := (checked_of h).mainData fun _ _ _ hok => (fnOk_spec hok).2.1 }
 
 /-- The checked allocation is a lock-step refinement, whose stack bound is no larger in the frame
 words of its classes. -/

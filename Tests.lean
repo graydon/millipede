@@ -47,6 +47,8 @@ public import Tests.Brands
 public import Tests.Analysis
 public import Tests.Overflow
 public import Tests.Differential.OverflowFuncs
+public import Tests.Differential.AbiFuncs
+public import Tests.Differential.RefRetFuncs
 public import Tests.Reactor
 public import Tests.A64
 public import Tests.Tutorial

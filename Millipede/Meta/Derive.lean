@@ -23,7 +23,7 @@ A structure may have fields of any type with a `Data` instance, and a field whos
   position, its projection, its update and the certificate of its law, together with the `rfl`
   simp lemmas `S.f.lens_get` and `S.f.lens_set`.
 - `S.ctor : Ctor [T₁, …] ⟨S⟩` of kind `struct`, which takes its arguments in field order, with
-  `S.ctor_build`. It is not generated when a field is a proof, since building such a struct needs
+  the lemma `S.ctor_wfLaw` that it builds a well-formed value from well-formed arguments. It is not generated when a field is a proof, since building such a struct needs
   the proof.
 
 An inductive type needs at least two constructors, each with at most one field, its payload. A

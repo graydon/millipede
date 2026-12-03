@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Compares the proved resource bounds of registered programs with runs under qemu, on both
 # targets. `compile_sound` bounds the instructions of each reactor step by `p.stepCost` and the
-# stack by `p.stackBytes`; `compile_stack_tight` bounds the stack by the size the image asks for in
-# its `PT_GNU_STACK` header, which is at most `p.stackBytes`. Tests/Top.lean checks the bounds on
+# stack by `p.stackOwn`; `compile_stack_tight` bounds the stack by the size the image asks for in
+# its `PT_GNU_STACK` header, which is at most `p.stackOwn`. Tests/Top.lean checks the bounds on
 # the machine model, and this script checks them on qemu-x86_64 and qemu-aarch64, which execute the
 # bytes independently of the model.
 #

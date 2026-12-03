@@ -12,7 +12,7 @@ the footprint.
 
 The stack bound is parameterised by a `FrameModel frameModel`, which gives the bytes of stack that
 an activation with `w` word slots uses. A value of at most `slotCap` words may live in frame slots,
-and a larger one lives in the static data region. `Exp.slotWords e` is the number of word slots of a
+and a larger one lives in the activation's data block. `Exp.slotWords e` is the number of word slots of a
 frame that runs `e` with each small binder in its own slots, and `Exp.stackBytes frameModel e` is
 the stack used by the calls inside `e` beyond that frame. `Exp.stack frameModel e` is the frame of
 `e` together with its calls. Every activation is charged `scratchWords` slots on top of its value
@@ -64,7 +64,7 @@ more. -/
 def frameWords (w : Nat) : Nat := scratchWords + w
 
 /-- The most 8-byte words of bytes that a value kept in frame slots may have. A compiler keeps
-a larger value in the static data region, so its binder takes no frame slot. -/
+a larger value in the activation's data block, so its binder takes no frame slot. -/
 def slotCap : Nat := 4
 
 /-- The frame slots that a binder of type `t` may take, which are its bytes in 8-byte words when
@@ -104,7 +104,7 @@ binder has its own slots. The binders counted are those of a `let`, of the arms 
 `case`, of the continuations of `take` and `extMut`, and a loop's accumulator and counter, each
 with `Ty.slotW` slots. Binders in sequence reuse the same slots, so the count is that of the
 deepest chain of nested binders. Intermediate results live in the scratch slots, and every other
-value lives in the static data region. Callee bodies are excluded, because they run in their own
+value lives in the activation's data block. Callee bodies are excluded, because they run in their own
 frames. -/
 def Exp.slotWords : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
   | _, _, .atom _ => 0
@@ -216,6 +216,15 @@ def RArgs.bytes {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps o
   | _, _, .shr (t := t) _ as => Mode.bytes .shr t + as.bytes
   | _, _, .mut (t := t) _ as => Mode.bytes .mut t + as.bytes
 
+/-- The bytes that a reference callee reserves for its parameters: a word for an owned parameter,
+its value or the address of the caller's copy, and one or two addresses, counted as 16 bytes,
+for a reference. -/
+def RArgs.ptrBytes {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Nat
+  | _, _, .nil => 0
+  | _, _, .own _ as => 8 + as.ptrBytes
+  | _, _, .shr _ as => 16 + as.ptrBytes
+  | _, _, .mut _ as => 16 + as.ptrBytes
+
 /-- The bytes of the values in a context, all owned. -/
 def ctxBytes : List Ty → Nat
   | [] => 0
@@ -291,7 +300,8 @@ def Exp.ownData : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t �
 that runs `e`, when each activation's block holds its own data. It is `Exp.stackBytes` with each
 inline callee's block added to its frame. A plain call's block holds a word for each parameter, a
 word for the address of the result, the result and the callee's own data. A reference call's block
-holds its arguments, at most `RArgs.bytes`, then the result and the callee's own data. Each block
+holds a word for each owned parameter and at most two for each reference, at most
+`RArgs.ptrBytes`, a word for the address of the result, the result and the callee's own data. Each block
 is rounded up to whole words, as the lowering allocates it. -/
 def Exp.ownStackBytes (frameModel : FrameModel) :
     {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
@@ -317,7 +327,7 @@ def Exp.ownStackBytes (frameModel : FrameModel) :
   | _, _, .borrowMut _ body k => max (body.ownStackBytes frameModel) (k.ownStackBytes frameModel)
   | _, _, .callRefB (r := r) _ _ body args k =>
     max (frameModel.frame (frameWords (calleeWords body)) +
-        8 * ((args.bytes + r.size + body.ownData + 7) / 8) + body.ownStackBytes frameModel)
+        8 * ((args.ptrBytes + 8 + r.size + body.ownData + 7) / 8) + body.ownStackBytes frameModel)
       (k.ownStackBytes frameModel)
   | _, _, .call _ _ => 0
   | _, _, .callRef _ _ k => k.ownStackBytes frameModel

@@ -43,7 +43,7 @@ theorem MemHyp.of_checks {p : Program} {fp : Prog} (h : lower p = .ok fp) (hwf :
   · rename_i hok
     simp only [Bool.and_eq_true] at hok
     obtain ⟨hr, hr', hf, hf'⟩ := p.checked hwf
-    exact MemHyp.ofMemOk hok.1.1 hok.1.2 hr hr' hf hf' hL.1 hL.2 hS
+    exact MemHyp.ofMemOk hok.1 hok.2 hr hr' hf hf' hL.1 hL.2 hS
   · cases h
 
 end Millipede.Flat

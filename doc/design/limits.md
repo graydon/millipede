@@ -91,13 +91,12 @@ allocation off, 32 instructions on x64, while with registers it takes 4. The tab
 on the steps the source actually takes in a reactor step, proved from cost contracts on the
 functions it calls, carries to the machine's instructions by `compile_path`.
 
-There are two stack bounds. The clause of `compile_sound` is `p.stackBytes`, computed from the
-source, which charges every value of every frame a stack slot, while the compiled code keeps
-values in its data region and in registers; it is 2.5 to 10 times the stack used by the
-registered programs and 3.4 to 4.7 times for the two larger ones. `compile_stack_tight` and
-`compile_stack_tight_arm64` (Millipede/Top/StackTight.lean) bound the stack by the size the image
-asks the kernel for, which the compiler computes from the selected code after register
-allocation; it is at most `p.stackBytes`, and measured it is 1.0 to 1.5 times the stack used.
+There are two stack bounds. The clause of `compile_sound` is `p.stackOwn`, computed from the
+source, which charges every value of every frame a stack slot and every activation its whole data
+block, while the compiled code keeps small values in registers. `compile_stack_tight`
+(Millipede/Top/StackTight.lean) bounds the stack by the size the image asks the kernel for, which
+the compiler computes from the selected code after register allocation and which is at most
+`p.stackOwn`.
 
 `compile` checks the instruction budget of each program and refuses one whose selected code
 exceeds it, and the proof of the instruction clause uses that check. The weights of `X64.costModel` and
@@ -158,9 +157,7 @@ The compiler favours code that is simple to prove over code that is small or fas
 `gcc -O2` on the audit's filter `upper`, its code is 1.0 KB on x64 and 0.6 KB on arm64 against
 gcc's 0.24 KB, and it executes 2.0 (x64) and 1.8 (arm64) times as many instructions
 ([../measurements.md](../measurements.md)). The slice's address and length are loaded from memory in every
-iteration. A load or
-store of the data region is one instruction on x64 and one or two on arm64, whose addresses are
-both absolute. A constructor of 64 bytes or more that fills an
+iteration. A constructor of 64 bytes or more that fills an
 array with a literal, or takes a large variable from memory, is written by a loop, so the variant
 of the filter with a 64 KiB buffer has almost the same code as the 64-byte one (2.9 against
 2.8 KB on x64) instead of 3.3 MB. Images pad each segment to a page in the file: arm64 files are

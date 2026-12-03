@@ -52,7 +52,6 @@ inductive Stmt where
   | call (g : Nat) (args : List Operand) (dst : Nat)
   | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg) (c : Option Nat := none)
   | tick (t : Tick)
-  | base (x : Nat)
   | block (x : Nat)
 deriving Repr, Inhabited, DecidableEq
 
@@ -90,7 +89,7 @@ theorem Stmt.CallsBelow.mono : ∀ {s : Stmt} {m n : Nat}, s.CallsBelow m → m 
   | .call .., _, _, h, hl => Nat.lt_of_lt_of_le h hl
   | .skip, _, _, _, _ | .mov .., _, _, _, _ | .bin .., _, _, _, _ | .load .., _, _, _, _
   | .store .., _, _, _, _ | .ext .., _, _, _, _ | .tick _, _, _, _, _
-  | .base _, _, _, _, _ | .block _, _, _, _, _ => trivial
+  | .block _, _, _, _, _ => trivial
 
 /-- Every call in the body of function `i` of `fs` names a function below `i`. -/
 abbrev Down (fs : List Fn) : Prop := ∀ (i : Nat) (e : Fn), fs[i]? = some e → e.body.CallsBelow i
@@ -139,7 +138,6 @@ def hoistS : Flat.Stmt → List Fn → Stmt × List Fn
     (.call r.1 args d, r.2)
   | .ext sym nr x args c, fs => (.ext sym nr x args c, fs)
   | .tick t, fs => (.tick t, fs)
-  | .base x, fs => (.base x, fs)
   | .block x, fs => (.block x, fs)
 
 /-- The statement with every call's callee `g` renamed to `f g`. -/
@@ -223,7 +221,7 @@ theorem hoistS_prefix : ∀ (s : Flat.Stmt) (fs : List Fn), fs <+: (hoistS s fs)
     (hoistS_prefix a fs).trans (hoistS_prefix b _)
   | .call _ _ _ body _ _ _ _, fs => (hoistS_prefix body fs).trans (addFn_prefix _ _)
   | .skip, _ | .mov .., _ | .bin .., _ | .load .., _ | .store .., _ | .ext .., _ | .tick _, _
-  | .base _, _ | .block _, _ =>
+  | .block _, _ =>
     List.prefix_refl _
 
 /-- Adding a function whose calls name functions of `fs` keeps the table in order, and the
@@ -257,7 +255,7 @@ theorem hoistS_down : ∀ (s : Flat.Stmt) (fs : List Fn), Down fs →
     have ha := addFn_down ⟨name, fr, mem, (hoistS body fs).1, ret, args.length, data⟩ _ hb.1 hb.2
     exact ⟨ha.1, by simpa only [hoistS, Stmt.CallsBelow] using ha.2.2⟩
   | .skip, _, h | .mov .., _, h | .bin .., _, h | .load .., _, h | .store .., _, h
-  | .ext .., _, h | .tick _, _, h | .base _, _, h | .block _, _, h => ⟨h, trivial⟩
+  | .ext .., _, h | .tick _, _, h | .block _, _, h => ⟨h, trivial⟩
 
 theorem nameFns_length (fs : List Fn) : (nameFns fs).length = fs.length := by
   simp [nameFns]
@@ -320,7 +318,6 @@ def hoistT : Flat.Stmt → FnTab → Stmt × FnTab
     (.call r.1 args d, r.2)
   | .ext sym nr x args c, t => (.ext sym nr x args c, t)
   | .tick tk, t => (.tick tk, t)
-  | .base x, t => (.base x, t)
   | .block x, t => (.block x, t)
 
 theorem findFn_append (fn f : Fn) : ∀ fs : List Fn,
@@ -353,7 +350,7 @@ theorem hoistT_spec : ∀ (s : Flat.Stmt) (t : FnTab), t.Good →
     (hoistT s t).1 = (hoistS s t.fns.toList).1 ∧
       (hoistT s t).2.fns.toList = (hoistS s t.fns.toList).2 ∧ (hoistT s t).2.Good
   | .skip, _, h | .mov .., _, h | .bin .., _, h | .load .., _, h
-  | .store .., _, h | .ext .., _, h | .tick _, _, h | .base _, _, h | .block _, _, h => ⟨rfl, rfl, h⟩
+  | .store .., _, h | .ext .., _, h | .tick _, _, h | .block _, _, h => ⟨rfl, rfl, h⟩
   | .seq a b, t, h | .ite _ a b, t, h | .while a _ b, t, h => by
     obtain ⟨a1, a2, a3⟩ := hoistT_spec a t h
     obtain ⟨b1, b2, b3⟩ := hoistT_spec b _ a3
@@ -411,7 +408,7 @@ theorem hoistS_ext : ∀ (s : Flat.Stmt) {fs fs' : List Fn}, fs <+: fs' → (hoi
     rw [hb, addFn_of_findFn (findFn_prefix _ (findFn_addFn _ _) h2)]
   | .skip, _, _, _, _ | .mov .., _, _, _, _ | .bin .., _, _, _, _ | .load .., _, _, _, _
   | .store .., _, _, _, _ | .ext .., _, _, _, _ | .tick _, _, _, _, _
-  | .base _, _, _, _, _ | .block _, _, _, _, _ => rfl
+  | .block _, _, _, _, _ => rfl
 
 end Tab
 

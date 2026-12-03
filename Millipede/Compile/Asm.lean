@@ -57,8 +57,7 @@ structure Fn (A : Arch) where
   blocks : List (List A.SInstr)
 
 /-- An Asm program has functions, constant data items with names and bytes, the entry function,
-and zero-initialised writable regions with names and sizes in bytes. A program with memory keeps
-its data region in such a region. -/
+and zero-initialised writable regions with names and sizes in bytes. -/
 structure Prog (A : Arch) where
   funs : List (Fn A)
   data : List (String × List UInt8)

@@ -74,11 +74,11 @@ open Millipede Millipede.Flat Millipede.Lin Millipede.RegAlloc Millipede.Tests.L
 
 /-- The events and clock after `fuel` Lin steps. -/
 def runLin (P : Lin.Prog) (fuel : Nat) : Option (List Event × Nat) :=
-  ((Lin.sem costModel2 0 P).run histOracle (P.init (zeroStart P)) fuel).map fun s => (s.world.events, s.clock)
+  ((Lin.sem costModel2 P).run histOracle (P.init (zeroStart P)) fuel).map fun s => (s.world.events, s.clock)
 
 def progs : List Lin.Prog :=
-  [linearize (lowerProg callProg) callProg.memBytes, linearize (lowerProg counter) counter.memBytes,
-   linearize (lowerProg hello) hello.memBytes, linearize (lowerProg resProg) resProg.memBytes,
+  [linearize (lowerProg callProg) callProg.mainData, linearize (lowerProg counter) counter.mainData,
+   linearize (lowerProg hello) hello.mainData, linearize (lowerProg resProg) resProg.mainData,
    linOf clamp3, linOf (sumTo 10), linOf useDiv]
 
 /-- The allocation pass on `P`, or the empty program when the checker refuses it, so that every
@@ -168,10 +168,10 @@ def scrStep (P : Lin.Prog) (lvo : Option LiveSets) (s : Lin.State) : Option Lin.
   match s.stack, (P.funs[s.fn]?).bind (·.code[s.pc]?), (P.funs[s.fn]?).map (·.frame) with
   | _, some (.call g args d), some F =>
     let keep := Live.keepCall lvo s.fn s.pc F d (retLen P g) args
-    (Lin.step costModel2 0 P histOracle s).map fun t => match t.stack with
+    (Lin.step costModel2 P histOracle s).map fun t => match t.stack with
       | a :: st => { t with stack := { a with frame := scramble keep a.frame } :: st }
       | [] => t
-  | _, _, _ => Lin.step costModel2 0 P histOracle s
+  | _, _, _ => Lin.step costModel2 P histOracle s
 
 def runScr (P : Lin.Prog) (lvo : Option LiveSets) : Nat → Lin.State → Option Lin.State
   | 0, s => some s
@@ -226,7 +226,7 @@ def clsBug : Alloc.Classes := { cls with kill := fun _ => ([], []) }
 /-- One Lin step that scrambles, in the frame it reaches, the locations the instruction before
 that position destroys and does not define, after a fall-through or a return. -/
 def kilStep (P : Lin.Prog) (s : Lin.State) : Option Lin.State :=
-  (Lin.step costModel2 0 P histOracle s).map fun t =>
+  (Lin.step costModel2 P histOracle s).map fun t =>
     let back := (t.fn == s.fn && t.pc == s.pc + 1) || t.stack.length + 1 == s.stack.length
     match back, t.pc, (P.funs[t.fn]?).bind (·.code[t.pc - 1]?) with
     | true, _ + 1, some ins =>
@@ -327,7 +327,7 @@ def saveSetBug (P : Lin.Prog) (k : Nat) (fn : Lin.Fn) : List Nat :=
 returns to or stays in, every location below `k` outside that function's save set `ss`. -/
 def keepsUnsaved (P : Lin.Prog) (k : Nat) (ss : Lin.Fn → List Nat) : Nat → Lin.State → Bool
   | 0, _ => true
-  | n + 1, s => match Lin.step costModel2 0 P histOracle s with
+  | n + 1, s => match Lin.step costModel2 P histOracle s with
     | none => true
     | some t =>
       let before : Option Frame :=
@@ -343,10 +343,10 @@ def keepsUnsaved (P : Lin.Prog) (k : Nat) (ss : Lin.Fn → List Nat) : Nat → L
 #guard progs.all fun P => let Q := allocT { k := 10 } P
   keepsUnsaved Q 10 (Live.saveSet (retLen Q) Q 10) 600 (Q.init (zeroStart Q))
 -- Bug 6, and a save set that is always empty, are each seen to miss a changed preserved location
--- on six of the seven programs.
+-- on each of the seven programs.
 #guard (progs.filter fun P => let Q := allocT { k := 10 } P
   !keepsUnsaved Q 10 (saveSetBug Q 10) 600 (Q.init (zeroStart Q)) && !keepsUnsaved Q 10 (fun _ => []) 600 (Q.init (zeroStart Q))).length
-  = 6
+  = 7
 
 /-- The classes of `cls` with the first four slots fixed to the caller-saved locations. -/
 def clsPin : Alloc.Classes := { cls with pins := fun _ => (List.range 4).map fun y => (y, y) }
@@ -366,11 +366,11 @@ def argStep (P : Lin.Prog) (k A : Nat) (chk : Bool) (s : Lin.State) : Option Lin
   | some (.call g _ d) =>
     let keep := Live.keepLive (Live.of P) s.fn s.pc d (retLen P g)
     let inArgs := fun x => decide (k ≤ x ∧ x < k + A) || (chk && !entryAt P k A g)
-    (Lin.step costModel2 0 P histOracle s).map fun t => match t.stack with
+    (Lin.step costModel2 P histOracle s).map fun t => match t.stack with
       | a :: st => { t with frame := scramble inArgs t.frame,
                             stack := { a with frame := scramble keep a.frame } :: st }
       | [] => t
-  | _ => Lin.step costModel2 0 P histOracle s
+  | _ => Lin.step costModel2 P histOracle s
 
 def runArg (P : Lin.Prog) (k A : Nat) (chk : Bool) : Nat → Lin.State → Option Lin.State
   | 0, s => some s
@@ -432,7 +432,6 @@ def acrossCall : Lin.Prog where
         .mov 0 (.imm 5), .call 1 [.slot 0] 1, .jz (.slot 1) 4, .tick .let_, .tick .let_,
         .jmp 5] }]
   main := 2
-  mem := 0
 
 /-- Seeded bug 7: the entry copies of `cp` without moving the jump targets. -/
 def insertBug (cp : Nat → List Nat) (P : Lin.Prog) : Lin.Prog :=
@@ -488,7 +487,6 @@ def fiveArgs : Lin.Prog where
         .mov 0 (.imm 1), .call 0 [.slot 0, .slot 0, .slot 0, .slot 0, .slot 0] 1,
         .jz (.slot 1) 4, .tick .let_] }]
   main := 1
-  mem := 0
 
 /-- A program whose function 0 reads slot 3, beyond the one argument word of its call, before
 writing it, and returns it plus its argument; `main` pays one or two ticks depending on the
@@ -501,7 +499,6 @@ def calleeZero : Lin.Prog where
         .mov 0 (.imm 0), .call 0 [.slot 0] 1, .jz (.slot 1) 4, .tick .let_, .tick .let_,
         .jmp 5] }]
   main := 1
-  mem := 0
 
 -- `useDiv`'s `main` reads a slot before writing it, so its entry set is empty only with the
 -- zeros, and every entry set then lies in the argument locations.

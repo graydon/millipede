@@ -26,15 +26,15 @@ public import Millipede.Compile.WfTab
 
 ```
 Program --checks--> --lower--> Flat.Prog --hoist--> Flat.Tab.Prog
-        --linearize (data region [0, memBytes))--> Lin.Prog --allocate (validated)--> Lin.Prog
-        --select--> Asm.Prog (bss mp_mem) --budget check--> --assemble--> Obj --link--> Image
+        --linearize (main's block of mainData bytes)--> Lin.Prog --allocate (validated)--> Lin.Prog
+        --select--> Asm.Prog --budget check--> --assemble--> Obj --link--> Image
         --write (ELF)--> bytes
 ```
 
 Before lowering, the Core passes of `o.opt` rewrite the program, and the soundness theorem speaks
-of the source program. `Flat.lower` places values in byte memory, except small values that are
-never borrowed, which live in frame slots. The root lives in static storage, at Lin address 0,
-and each reactor step runs on it. Every pass that can refuse returns `Except String`, and
+of the source program. `Flat.lower` places values in the data block of the activation that
+owns them, except small values that are never borrowed, which live in frame slots. The root lives
+in `main`'s block on the stack, and each reactor step runs on it. Every pass that can refuse returns `Except String`, and
 `compile` returns the first refusal and never emits anything else.
 
 The compiler is split after lowering into a frontend and a backend. `Compile.front o p t` runs the
@@ -183,7 +183,7 @@ callees are hoisted into a table. -/
 def lowerAt (p : Program) : Except String Lowered := do
   if checks p = false then throw checksMsg
   let fp ← Flat.lower p
-  pure ⟨Flat.hoist fp, p.memBytes⟩
+  pure ⟨Flat.hoist fp, p.mainData⟩
 
 /-- `checks` with each callee of the table `T` visited once. -/
 def checksT (T : FnTable) (p : Program) : Bool := Flat.certifiedP T p && p.wfT T
@@ -195,11 +195,11 @@ theorem checksT_eq {T : FnTable} {p : Program} (h : p.Coh T) : checksT T p = che
 def lowerAtT (T : FnTable) (p : Program) : Except String Lowered := do
   if checksT T p = false then throw checksMsg
   let tp ← Flat.lowerTab T p
-  pure ⟨tp, Flat.memBytesT T p⟩
+  pure ⟨tp, p.mainData⟩
 
 theorem lowerAtT_eq {T : FnTable} {p : Program} (h : p.Coh T) : lowerAtT T p = lowerAt p := by
   unfold lowerAtT lowerAt
-  rw [checksT_eq h, Flat.lowerTab_eq h, Flat.memBytesT_eq h]
+  rw [checksT_eq h, Flat.lowerTab_eq h]
   cases Flat.lower p <;> rfl
 
 /-- `lowerAt` on the program of an optimiser state. -/
@@ -223,7 +223,7 @@ theorem lowerAtSt_eq {costModel : CostModel} {frameModel : FrameModel} (s : Opt.
 
 /-- The backend's pipeline for one lowered program, from `backendOf` up to the file contents. -/
 def backOf (B : Backend) (l : Lowered) : Except String (List UInt8) := do
-  let img ← backendOf B l.tab l.memBytes
+  let img ← backendOf B l.tab l.mainData
   B.target.fmt.write img
 
 /-- The pipeline of backend `B` up to the file contents. -/
@@ -243,14 +243,12 @@ def Compile.x64C (_o : Compile.Options) : Nat := X64.cDefault
 /-- The parameters an allocator fixes to argument locations under the standard convention in a
 function whose calls pass `w` words, where argument word `j` is in caller-saved location
 `k + L[j]` and `c` caller-saved locations exist. A call passes `Flat.FR` fixed words and then the
-callee's `q = w - Flat.FR` word parameters, and the lowering puts word parameter `j`, counted
-from the first in the source, in slot `Flat.FR + j` and the address of the callee's memory
-region in slot 0. Parameter `j` takes argument word `j`, as in C, and the address the next one.
-A pin whose location is not among the `c` is dropped. -/
+callee's `q = w - Flat.FR` argument words, and the lowering puts argument word `j` in slot
+`Flat.FR + j`, which takes argument location `j`, as in C. Slot 0 is not pinned, because every
+callee sets its base pointer itself. A pin whose location is not among the `c` is dropped. -/
 def Compile.abiPins (L : List Nat) (c w : Nat) : List (Nat × Nat) :=
   let q := w - Flat.FR
-  (((List.range q).map fun j => (Flat.FR + j, L.getD j c)) ++ [(0, L.getD q c)]).filter
-    fun p => p.2 < c
+  ((List.range q).map fun j => (Flat.FR + j, L.getD j c)).filter fun p => p.2 < c
 
 /-- The caller-saved locations of the System V argument registers `rdi rsi rdx rcx r8 r9` on
 x64, whose caller-saved registers are `r8 r9 rcx rdi rsi rdx` in order. -/

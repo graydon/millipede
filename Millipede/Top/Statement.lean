@@ -20,7 +20,7 @@ the format's loader model produces from `b`, and for every oracle `oracle` the m
    call.
 2. It has the same event trace as the source, `TraceEq m.trace (p.events oracle)`, which means the same
    extern calls in the same order with the same data, whether the trace is finite or infinite.
-3. It keeps its stack within `p.stackBytes t.frameModel` bytes.
+3. It keeps its stack within `p.stackOwn t.frameModel` bytes.
 4. Its work in reactor step `k`, which is the instructions it executes plus the kernel's
    declared cost `t.costModel.sys` of the system calls it makes, is at most `p.stepCost k oracle t.costModel` plus the
    declared cost of the extern calls that reactor step makes, with the step boundaries tied to
@@ -54,7 +54,7 @@ def CompileSound.Statement (compile : Program → Target → Except String ByteA
         let m := Machine.run t s₀ oracle
         m.NeverStuck ∧
         TraceEq m.trace (p.events oracle) ∧
-        m.StackWithin (p.stackBytes t.frameModel) ∧
+        m.StackWithin (p.stackOwn t.frameModel) ∧
         m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
 
 /-! ## The reactor-level source semantics and the reduction to a simulation -/

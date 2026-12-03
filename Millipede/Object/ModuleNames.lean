@@ -9,8 +9,8 @@ public import Std.Data.String.ToNat
 # The names a module's object renames
 
 Selection names function `g` of a view `Sel.fnSym g`, the buffer of the extern call at position
-`pc` of function `i` `Sel.dataSym i pc`, and the data region `Sel.memSym`. `fwdName` reads the
-numbers back out of the first two and keeps the third, which these lemmas show.
+`pc` of function `i` `Sel.dataSym i pc`. `fwdName` reads the numbers back out of these names
+and keeps any other name, such as `Sel.memSym`, which these lemmas show.
 -/
 
 namespace Millipede.Mod

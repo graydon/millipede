@@ -31,7 +31,7 @@ def dead : Lin.Fn := ⟨"dead", 1, [.call 0 [] 0, .ret], [.slot 0], 0⟩
 def mid : Lin.Fn := ⟨"mid", 1, [.call 0 [] 0, .ret], [.slot 0], 0⟩
 def top : Lin.Fn := ⟨"top", 1, [.call 2 [] 0, .ret], [.slot 0], 0⟩
 
-def P : Lin.Prog := ⟨[leaf, dead, mid, top], 3, 0⟩
+def P : Lin.Prog := ⟨[leaf, dead, mid, top], 3⟩
 
 /-- The functions the entry reaches. -/
 def keep : Nat → Bool := fun i => i != 1
@@ -76,7 +76,7 @@ whether the link succeeds. -/
 def textBytes (ex : FnTable) (all : Bool) (t : Target) : Option (Nat × Bool) :=
   match Mod.Tgt.of? t {}, Compile.lowerAt Sep.C.prog with
   | some T, .ok l =>
-    match Mod.split Sep.Modular.modOfName "top" "program" ⟨"", "", [], []⟩ Sep.C.prog.memForm (Mod.withExtras [] ex l) with
+    match Mod.split Sep.Modular.modOfName "top" "program" ⟨"", "", [], []⟩ (Mod.withExtras [] ex l) with
     | .ok srcs => match Mod.compileAll T {} srcs with
       | .ok outs =>
         let fns := Mod.fnsOf outs
@@ -105,24 +105,32 @@ def sizes : List (Option (Nat × Bool) × Option (Nat × Bool) × Option (Nat ×
 
 The link refuses modules in which a function it leaves out defines a name that a linked object
 also defines, because the linked program is then not the modules' functions whose name the link
-defines. Renaming the object of `A.extra`, which nothing calls, to the data region's symbol gives
-such a clash, and the link refuses it while it links the unrenamed modules. -/
+defines. Adding a buffer to the entry's module and renaming the object of `A.extra`, which nothing
+calls, to the buffer's name gives such a clash, and the link refuses it while it links the
+unchanged modules. -/
+
+/-- The name of a buffer that the clash adds to the buffers of the entry's module. -/
+def bufSym : String := "mp_buf"
 
 /-- The result of the link of the program of Tests/Sep/C.lean compiled module by module with
-`A.extra` added, with the object of every left-out function renamed to the data region's symbol
+`A.extra` added, with the object of every left-out function renamed to a buffer's name
 when `clash` holds. -/
 def clashLink (clash : Bool) : Except String Unit :=
   match Mod.Tgt.of? x64Linux {}, Compile.lowerAt Sep.C.prog with
   | some T, .ok l =>
-    match Mod.split Sep.Modular.modOfName "top" "program" ⟨"", "", [], []⟩ Sep.C.prog.memForm (Mod.withExtras [] extras l) with
+    match Mod.split Sep.Modular.modOfName "top" "program" ⟨"", "", [], []⟩ (Mod.withExtras [] extras l) with
     | .ok srcs => match Mod.compileAll T {} srcs with
       | .ok outs =>
         let fns := Mod.fnsOf outs
         let main := ((Mod.idxOf fns)[Mod.entrySym]?).getD 0
         let kept := Mod.keptName fns (Mod.reachFc (Mod.fcOf fns) main)
         let rename := fun (o : Obj) => if clash && !(o.symbols.any fun sy => kept sy.name) then
-          o.rename fun _ => Sel.memSym else o
-        let outs' := outs.map fun m => { m with fobjs := m.fobjs.map rename }
+          o.rename fun _ => bufSym else o
+        let outs' := outs.map fun m =>
+          { m with fobjs := m.fobjs.map rename,
+                   dobj := if clash && m.hasMain then
+                     { m.dobj with symbols := m.dobj.symbols ++ [{ name := bufSym, sec := 0, offset := 0 }] }
+                   else m.dobj }
         (Mod.linkImage T outs').map fun _ => ()
       | .error e => .error e
     | .error e => .error e

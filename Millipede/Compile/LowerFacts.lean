@@ -206,14 +206,14 @@ theorem _root_.Millipede.Place.bindLoc_cases {varTypes : List Ty} {t : Ty} (p : 
   rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
 
 /-- A callee's parameters are in memory, so none takes a frame slot. -/
-theorem _root_.Millipede.RArgs.locs_base? {varTypes : List Ty} :
-    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o i : Nat),
-      ((as.locs cs o).getD i default).base? = none
-  | _, _, .nil, _, _, _ => rfl
-  | _, _, .own _ as, cs, o, i | _, _, .shr _ as, cs, o, i | _, _, .mut _ as, cs, o, i => by
+theorem _root_.Millipede.RArgs.locs_base? {varTypes : List Ty} (wq : Nat → Bool) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o j i : Nat),
+      ((as.locs wq cs o j).getD i default).base? = none
+  | _, _, .nil, _, _, _, _ => rfl
+  | _, _, .own _ as, cs, o, j, i | _, _, .shr _ as, cs, o, j, i | _, _, .mut _ as, cs, o, j, i => by
     cases i with
     | zero => simp [RArgs.locs, refLocC]; try split <;> rfl
-    | succ i => simp only [RArgs.locs, List.getD_cons_succ]; exact RArgs.locs_base? as _ _ i
+    | succ i => simp only [RArgs.locs, List.getD_cons_succ]; exact RArgs.locs_base? wq as _ _ _ i
 
 /-- The word parameters' slots are numbered as `SlotsOk` requires. -/
 theorem SlotsOk.paramLocs (wp : Nat → Bool) :
@@ -298,13 +298,13 @@ theorem slotW_slot (wp : Nat → Bool) (ls : List Loc) (j i : Nat)
   · rfl
 
 /-- A reference call's word parameters take as many slots as the call passes words. -/
-theorem slotsIn_rlocs {varTypes : List Ty} (wp : Nat → Bool) :
+theorem slotsIn_rlocs {varTypes : List Ty} (wp wq : Nat → Bool) :
     ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (cs : List Bool) (o j : Nat),
-      slotsIn (slotW wp (as.locs cs o) j) = (paramWords wp ps j).length
+      slotsIn (slotW wp (as.locs wq cs o j) j) = (paramWords wp ps j).length
   | _, _, .nil, _, _, _ => rfl
   | _, _, .own _ as, cs, o, j | _, _, .shr _ as, cs, o, j | _, _, .mut _ as, cs, o, j => by
     simp only [RArgs.locs, slotW, slotsIn_cons, paramWords, List.length_append,
-      slotsIn_rlocs wp as cs.tail _ (j + 1)]
+      slotsIn_rlocs wp wq as cs.tail _ (j + 1)]
     split <;> simp only [Loc.nw_toW, Loc.nw_own, List.length_cons, List.length_nil,
       *] <;> (try unfold refLocC) <;> (try split) <;> simp_all <;> omega
 

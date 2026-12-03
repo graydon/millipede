@@ -112,8 +112,10 @@ def ownOk (measure : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t →
 #guard bufCaller.ownStackBytes wordFrames ==
   wordFrames.frame (frameWords (calleeWords bufCallee)) + 1048
 
-/-- Seeded bug: the region need, which counts the callee's data in the caller. -/
-def mutantOwn {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Nat := e.memNeed
+/-- Seeded bug: the stack measure with frames of no bytes, which counts the callee's data in the
+caller. -/
+def mutantOwn {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Nat :=
+  e.ownStackBytes ⟨fun _ => 0, fun _ => by omega⟩
 
 #guard !ownOk mutantOwn
 

@@ -17,10 +17,7 @@ another module. Each module gets the table names of the functions it calls in ot
 the order of their names, and its own functions in an order that depends only on them: a function
 comes after its callees, and otherwise the functions follow the order of their names. The calls
 are renumbered to the module's own numbers, so a module's unit depends only on its own functions
-and the names it imports. The module of the program also gets the data region's size as a form
-over the call sites of `init` and `step`, in which each site names the table functions that the
-main statement calls under the site's callee name, so the link sizes the region from the memory
-needs that the modules export.
+and the names it imports.
 
 `Mod.privatize` gives a module a private copy of each function of another module that it calls
 and that the inliner may inline, which is a function declared `inline` that a call still names
@@ -95,21 +92,6 @@ def tableNames (fs : Array Flat.Tab.Fn) : Except String (Array String) := do
   unless seen.size == names.size do throw "modules: two functions with one name"
   return names
 
-/-- Whether `n` is a table name of the callee named `cn`: that name, that name with a hash, or the
-name of a private copy of either. -/
-def tableNameOf (cn n : String) : Bool :=
-  n == cn || n.startsWith (cn ++ "#") || n.startsWith (cn ++ "%")
-
-/-- Whether every parameter of the function with table name `n` is a word, from its definition in
-`T`, which is found under `n` or under `n` without the suffixes of a private copy and of an
-instance. A function that `T` does not define counts as having a parameter that is not a word, so
-C gets no entry stub for it. -/
-def wordFn (T : FnTable) (n : String) : Bool :=
-  let copy := (n.splitOn "%").headD n
-  match [n, copy, (copy.splitOn "#").headD copy].findSome? T.get? with
-  | some f => (List.range f.params.length).all f.body.wordParam
-  | none => false
-
 /-- The functions that the call sites of `sites` and of their callees' bodies call, each once under
 its name, after `found`. The walk takes at most `fuel` sites, and a function it does not reach is
 missing from the result. -/
@@ -125,11 +107,9 @@ def coreDefs (p : Program) : FnTable := coreDefsFrom 100000 [] (p.init.calls ++ 
 
 /-- Splits the lowered program `l`, named `prog`, into modules, where `modOf n` is the module of
 the function with table name `n` and `top` the module of the program, which holds the entry
-function. `form` is the program's `Program.memForm`, whose sites name callees by their names in
-Core; each site names instead every function that the main statement calls under that name. `T`
-defines the functions, which gives each module the names of its functions whose parameters are
-all words. -/
-def split (modOf : String → String) (top prog : String) (info : Info) (form : MemForm)
+function. `T` defines the functions, which gives each module the names of its functions whose
+parameters are all words. -/
+def split (modOf : String → String) (top prog : String) (info : Info)
     (l : Compile.Lowered) (T : FnTable := []) : Except String (List Src) := do
   let fs := l.tab.funs.toArray
   let modArr := fs.map fun f => modOf f.name
@@ -152,14 +132,6 @@ def split (modOf : String → String) (top prog : String) (info : Info) (form : 
   let ord ← order names (edges.getD · [])
   unless ord.getLast? == some top do
     throw s!"modules: a function of the program's module {top} is called from another module"
-  let mainCalls := l.tab.main.calls.eraseDups
-  let mut sites : List (Nat × String) := []
-  for (o, cn) in form.sites do
-    let gs := mainCalls.filter fun g => tableNameOf cn (nameAt g)
-    if gs.isEmpty then
-      throw s!"modules: the program calls {cn}, which the main statement does not call"
-    sites := sites ++ gs.map fun g => (o, nameAt g)
-  let topForm : MemForm := { form with sites }
   let byMod : Std.HashMap String (List Nat) := (List.range n).foldr (fun i h =>
     h.insert (modAt i) (i :: h.getD (modAt i) [])) {}
   return ord.map fun m =>
@@ -175,9 +147,10 @@ def split (modOf : String → String) (top prog : String) (info : Info) (form : 
     let own := mine.map fun i => { fs[i]! with body := fs[i]!.body.mapCalls renumbering }
     let deps := ext.foldl (fun acc g => let d := modAt g; if acc.contains d then acc else acc ++ [d]) []
     { prog, name := m, fns := own, imports := ext.map nameAt, deps,
-                      top := if m == top then some (l.tab.main.mapCalls renumbering, l.tab.frame, topForm) else none,
-                      info := if m == top then some info else none,
-                      wordFns := own.map (·.name) |>.filter (wordFn T) }
+                      top := if m == top then
+                        some { main := l.tab.main.mapCalls renumbering, frame := l.tab.frame,
+                               data := l.mainData } else none,
+                      info := if m == top then some info else none }
 
 /-! ## Private copies of `inline` functions
 
@@ -384,7 +357,7 @@ def Mod.withExtras (T : FnTable) (extras : FnTable) (l : Compile.Lowered) : Comp
   -- the table's names without their suffixes `#h`, which the lowering below does not give, so
   -- that a function it lowers again is found, and the functions are named again at the end
   let st0 : Flat.LSt := ⟨l.tab.funs.foldl (fun t f =>
-    (Flat.Tab.addFnT { f with name := (f.name.splitOn "#").headD f.name } t).2) ⟨#[], ∅⟩, ∅, ∅⟩
+    (Flat.Tab.addFnT { f with name := (f.name.splitOn "#").headD f.name } t).2) ⟨#[], ∅⟩, ∅⟩
   let st := extras.foldl (fun st f =>
     if f.body.memOk then
       (Flat.lowerT (T ++ extras) (.callB f.name f.body (varArgs f.params f.params id)) .none
@@ -431,7 +404,7 @@ def Entry.split (e : Entry) (t : Target) (modOf : String → String) (top : Stri
       else { lowered := l, owner := {}, orig := {} }
     let modOf' := cp.modOf modOf
     let unit := if separate then Mod.unitOf modOf' cp.lowered else modOf'
-    (Mod.split unit top e.name e.info q.memForm cp.lowered
+    (Mod.split unit top e.name e.info cp.lowered
       (((e.lib.map (·.T)).getD []) ++ extras ++ Mod.coreDefs q)).map fun srcs => { srcs, unit }
 
 /-- The module that the list `l` of pairs of a name and a module gives to name `n`, or `d`. -/
@@ -470,7 +443,7 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
     "  that the modules it calls export, and links the objects; the stack bound the image asks for is",
     "  computed from every function's frame and callees (Mod.stackOf_eq).",
     (match f with
-     | some (st, c0, c1) => s!"  the source's bounds, which the statement would carry to these bytes: stack p.stackBytes = {st} bytes; reactor step 0 within {c0} instructions, every later step within {c1}"
+     | some (st, c0, c1) => s!"  the source's bounds, which the statement would carry to these bytes: stack p.stackOwn = {st} bytes; reactor step 0 within {c0} instructions, every later step within {c1}"
      | none => "  (no facts for this target)"),
     "",
     "== Trusted ==",
@@ -518,22 +491,17 @@ def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : S
 
 /-- The Lin program that the modules `srcs` make together, in their order: each module's functions
 follow those of the modules before it, a call names its callee's number in this program, the entry
-function comes last, and the data region's size is what the top module's form gives with the
-memory needs of the modules' functions, as the link computes it. With it come the numbers of the
+function comes last. With it come the numbers of the
 functions by name. -/
 def Mod.combined (srcs : List Src) : Lin.Prog × Std.HashMap String Nat :=
   let (funs, idx) := Mod.renumber srcs (srcs.map (·.lin))
-  ({ funs, main := funs.length - 1,
-     mem := match (srcs.flatMap fun s => (s.top.map (·.2.2)).toList).getLast? with
-       | some f => Mod.regionOf (Mod.mapOfList (srcs.flatMap Src.memList)) f
-       | none => 0 },
-    idx)
+  ({ funs, main := funs.length - 1 }, idx)
 
 /-- Whether the linearized program of the lowered program `l` renumbers into `Q`, the program that
 the modules make together, read backwards: each function of `Q` that `l` holds, or that copies one
 of its functions by `origOf`, is that function with its calls renumbered, and `Q` is well formed. -/
 def Mod.foldCheck (l : Compile.Lowered) (Q : Lin.Prog) (origOf : String → String) : Bool :=
-  let P := Lin.linearizeTab l.tab l.memBytes
+  let P := Lin.linearizeTab l.tab l.mainData
   let fold := Mod.foldOf P Q l.tab.funs.length origOf
   Lin.Renum.check Q P fold.num (fun j => decide (j < Q.funs.length) && fold.covered j) &&
     RegAlloc.wfCheck Q
@@ -685,7 +653,7 @@ def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : Str
   let l ← Compile.lowerAt q
   Mod.checkExtras extras
   let cp := Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)
-  let srcs ← Mod.split (cp.modOf modOf) top "program" ⟨"", "", [], []⟩ q.memForm cp.lowered (extras ++ Mod.coreDefs q)
+  let srcs ← Mod.split (cp.modOf modOf) top "program" ⟨"", "", [], []⟩ cp.lowered (extras ++ Mod.coreDefs q)
   unless Mod.foldCheck l (Mod.combined srcs).1 cp.origOf do
     throw "modules: the modules' functions do not renumber the program's"
   unless srcs.getLast?.any (·.top.isSome) do

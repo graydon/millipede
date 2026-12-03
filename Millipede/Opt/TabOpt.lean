@@ -274,11 +274,14 @@ def inlBounds {nl : List String} (tp : TabProg) (L : ILook nl costModel frameMod
   let cs := L.cost hb tp.prog.step tp.stepInT
   let si := L.stack tp.prog.init tp.initInT
   let ss := L.stack tp.prog.step tp.stepInT
-  ⟨(ci.1, cs.1, frameModel.frame (frameWords (max ji.1.1.slotWords js.1.1.slotWords)) + max si.1 ss.1), by
+  -- `main`'s own data counts no callee body, so it is read off the inlined bodies directly
+  let mainData := tp.prog.State.size + max ji.1.1.ownData (tp.prog.State.size + js.1.1.ownData)
+  ⟨(ci.1, cs.1, frameModel.frame (frameWords (max ji.1.1.slotWords js.1.1.slotWords)) +
+      8 * ((mainData + 7) / 8) + max si.1 ss.1), by
     have hhb : hb = (inlProg nl tp.prog).stepHb := by
       simp only [hb, js.2.1, Exp.tailVar_mapCalls, Program.stepHb, inlProg, Pass.onProg]; rfl
-    simp only [Program.bounds, ci.2, cs.2, si.2, ss.2, ji.2.1, js.2.1, Exp.slotWords_mapCalls,
-      hhb, Program.stackBytes]
+    simp only [Program.bounds, ci.2, cs.2, si.2, ss.2, mainData, ji.2.1, js.2.1, Exp.slotWords_mapCalls,
+      Exp.ownData_mapCalls, hhb, Program.stackOwn, Program.mainData]
     rfl⟩
 
 /-- `inline` applied under the resource guard to a program in a table. -/

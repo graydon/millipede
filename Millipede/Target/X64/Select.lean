@@ -82,7 +82,7 @@ The externs are Linux system calls. `exit(code)` is `rdi := code; rax := 60; sys
 the destination location. `read(fd, buf, 1)` uses the destination slot as its one-byte buffer
 and refuses a register location: it clears the slot, calls `read` with `rax := 0` and `rsi`
 pointing at the slot, and computes the call's value without branches, which is the byte read
-when the result is 1 and `2^64 - 1` otherwise. `write` from a buffer in the data region and
+when the result is 1 and `2^64 - 1` otherwise. `write` from a buffer in a live block and
 `read` into one pass `rsi := p` and the length. Other externs are refused.
 
 A platform `Plat` says how the selected code makes a system call: the code `trap` in place of
@@ -94,9 +94,8 @@ and the result in `rax`. It produces exactly the `Call` records that Lin and the
 
 ## Memory
 
-A Lin program's data region of `M` bytes becomes a zero-initialised writable region `mp_mem` of
-`M` bytes, and Lin runs with its data region at the address of `mp_mem`, so a Lin address is the
-machine address itself. `main` starts with `base x`, which is `lea x, [rip + mp_mem]`. With
+A Lin address is the machine address itself, and every function's block, `main`'s included, lies
+in the function's own frame. With
 `off < 2^31`, a `load w x a off` runs `mov d, [a + off]` or
 `movzx d, byte [a + off]` into the result's register, after `rax := a` when `a` is in no
 register (`memX`, `memM`). Otherwise it computes `rax := a + off` with the operand,
@@ -109,9 +108,9 @@ remain.
 
 ## Refusals
 
-`select` refuses with an error a Lin `load` or `store` without a data region, an unknown extern,
-a frame and data block of `2^24` words or more, a `block` in a function without data, a `main`
-with data, more than 8 returned words, six preserved locations with the
+`select` refuses with an error an unknown extern,
+a frame and data block of `2^24` words or more, a `block` in a function without data,
+more than 8 returned words, six preserved locations with the
 option `mb`, a constant buffer of `2^32` bytes or
 more, a call to a missing function, a call with more arguments than the callee's frame, `k > 6`,
 `c > 3`, more than 5 returned words with `c > 0`, a caller-saved location live across a call, and
@@ -208,8 +207,7 @@ def frameModel : FrameModel := ⟨fun w => 8 * (w + 2), fun h => by omega⟩
 that the selected program is covered, with a potential carrying credit from one construct to the
 next within a reactor step, and refuses it otherwise. Each weight is the most instructions the
 selected code of its construct takes, in any register-allocation setting `compile` offers
-(allocation off is the dearest: every Lin slot is a frame word and every Lin load or store of the
-data region is 7 instructions, the address being offset, add, `lea` of the region, add). The
+(allocation off is the dearest, because every Lin slot is then a frame word). The
 counts come from the selectors and from scripts/agent/kappa.lean's programs (doc/phases/kappa-install.md);
 the weights fitted from those programs carry a margin of 10%, rounded up.
 
@@ -253,7 +251,7 @@ def costModel : CostModel where
 
 /-! ## Selection -/
 
-/- The symbols `mp_f<i>`, `mp_d<i>_<pc>` and `mp_mem` are shared with arm64. -/
+/- The symbols `mp_f<i>` and `mp_d<i>_<pc>` are shared with arm64. -/
 export Sel (fnSym dataSym memSym padArgs isC cArgs)
 /-- The memory operand of frame slot `x`: `[rsp + 8x]`. -/
 def slotMem (x : Nat) : Mem := .base .rsp (UInt32.ofNat (8 * x))
@@ -595,7 +593,7 @@ Linux call number in `rax` and the arguments in `rdi`, `rsi` and `rdx`, and whic
 down by up to `sysWin` bytes and write those bytes. It reports a call as the Linux model does for
 the oracles of `oracleOk` and the lengths of `lenOk`, which the selector checks with `lenChk`
 before it passes a length to `trap`. `extraFns` are functions added after the
-selected ones, given the symbol of `main`, and `extraBss` are zero regions added after `mp_mem`.
+selected ones, given the symbol of `main`, and `extraBss` are zero regions it adds.
 `sys` is an invariant of memory that the system-call code relies on, which only permissions and
 bytes that are not writable decide, and `scr` names other bytes besides the call's own that the
 code writes, given the symbol map, the base of the stack region and `rsp`. `cCalls` says whether
@@ -747,12 +745,6 @@ def abiOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.AbiOps arch (sel
   stR _ x r := [.store (slotMem (x - c)) r]
   RBase _ _ _ _ := True
 
-/-- The entry stub `name` through which C calls the function at symbol `body`, which takes its
-region base in register `r`: `lea r, [rip + mp_mem]` puts the address of the data region there and
-`jmp body` enters the function, which returns to the stub's caller. -/
-def cStub (name body : String) (r : Reg) : Asm.Fn arch :=
-  { name, entry := [.lea r (.sym memSym), .jmp (.sym body)], blocks := [] }
-
 /-- The block of `ret` in function `fn` of `P` under the standard convention. -/
 def abiRet (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (pl : Plat := {}) :
     Except String (List SI × List (String × List UInt8)) :=
@@ -875,7 +867,6 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     if x < k + c then .ok (ops (ldTo k c (loc k x) a), [])
     else if a = .slot x then .ok ([], [])
     else .ok (ops ((src k c .rax a).1 ++ [.store (slotMem (x - c)) (src k c .rax a).2]), [])
-  | .base x => .ok (.lea (dreg k c x) (.sym memSym) :: ops (fin k c x (dreg k c x)), [])
   | .bin op x a b =>
     .ok (ops ((src k c .rax a).1 ++ binCodeB k c op (dreg k c x) (src k c .rax a).2 b ++
       fin k c x (binRes op (dreg k c x))), [])
@@ -905,21 +896,21 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
           [(dataSym i pc, bs)])
       else .error "select: constant buffer too large for the platform's system calls"
     | "write", false, [.word a, .mem p l] =>
-      if pl.lenChk P.mem then
+      if pl.lenChk (2 ^ 47) then
         match memTail k c 1 a l with
         | some mv => .ok (memAddrR k c p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
         | none => .error "select: no sequence for the parallel move of the arguments"
-      else .error "select: data region too large for the platform's system calls"
+      else .error "select: a buffer of up to 2^47 bytes is too large for the platform's system calls"
     | "read", false, [.word a, .out 1] =>
       if x < k + c then .error "select: read into a register location"
       else .ok (ops (ldTo k c .rdi a ++ rdPre (x - c)) ++ pl.trap :: ops (rdFix (x - c) ++
         [.store (slotMem (x - c)) .r10]), [])
     | "read", false, [.word a, .outMem p l] =>
-      if pl.lenChk P.mem then
+      if pl.lenChk (2 ^ 47) then
         match memTail k c 0 a l with
         | some mv => .ok (memAddrR k c p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
         | none => .error "select: no sequence for the parallel move of the arguments"
-      else .error "select: data region too large for the platform's system calls"
+      else .error "select: a buffer of up to 2^47 bytes is too large for the platform's system calls"
     | _, _, _ => .error ("select: unsupported extern " ++ sym)
   | .tick _ => .ok ([], [])
   | .block x =>
@@ -992,21 +983,14 @@ def abiArgs (k c : Nat) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) : Bool :
 def abiArgsMsg : String :=
   "select: under the standard convention a function reads a location at entry that is no argument location or that a call does not pass"
 
-/-- The refusal of a program whose `main` has a data block, which the root frame does not hold
-yet: Lin places `main`'s block in the data region. -/
-def mainDataMsg : String := "select: main has a data block, which its frame does not hold yet"
-
 /-- Instruction selection for x64 with `k` preserved and `c` caller-saved register locations,
-where `k = c = 0` puts every location in a frame slot. The data region becomes the
-zero-initialised writable region `mp_mem`. With caller-saved locations it refuses a program in
+where `k = c = 0` puts every location in a frame slot. With caller-saved locations it refuses a program in
 which a location live after a call is a caller-saved one that the call does not define
-(`Live.clobOk`), and it refuses a program with a function that has no code or whose `main` has
-a data block. -/
+(`Live.clobOk`), and it refuses a program with a function that has no code. -/
 def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
   if maxK ≤ k then .error "select: r15 holds the data region's address"
   else if P.funs.any (·.code.isEmpty) then .error "select: a function has no code"
-  else if (P.funs[P.main]?).any (·.data != 0) then .error mainDataMsg
   else if abiArgs k c (RegAlloc.Live.of P) P = false then .error abiArgsMsg
   else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (RegAlloc.Live.of P) P = true then
     Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) P
@@ -1039,7 +1023,7 @@ theorem selInstrArr_eq (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveS
     selInstrArr k c mb lvo (Sel.ticksOf P) P.funs.toArray P i pc fn ins pl =
       selInstr k c mb lvo P i pc fn ins pl := by
   cases ins <;> simp [selInstrArr, selInstr, Sel.jumpLabel, Sel.jumpSilentAt_eq hfn,
-    Sel.calleeFrame, RegAlloc.retLen, Sel.BrOps.jmpBlock,
+    Sel.BrOps.jmpBlock,
     Sel.BrOps.jcmpBlock]
 
 /-- `select` with the selector of `selInstrArr` on arrays built once, which is what the compiled
@@ -1048,7 +1032,6 @@ def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {
     Except String (Asm.Prog arch) :=
   if maxK ≤ k then .error "select: r15 holds the data region's address"
   else if P.funs.any (·.code.isEmpty) then .error "select: a function has no code"
-  else if (P.funs[P.main]?).any (·.data != 0) then .error mainDataMsg
   else
     let lvo := RegAlloc.Live.of P
     if abiArgs k c lvo P = false then .error abiArgsMsg
@@ -1062,7 +1045,6 @@ def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {
 @[csimp] theorem select_eq_fast : @select = @selectFast := by
   funext k c P mb pl
   simp only [select, selectFast]
-  split; · rfl
   split; · rfl
   split; · rfl
   split; · rfl

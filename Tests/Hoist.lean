@@ -64,7 +64,7 @@ def flatSize : Flat.Stmt → Nat
 
 /-- The unit of `p` for x64 without Core passes, so that it has one candidate. -/
 def unitOf (p : Program) : CompUnit :=
-  { name := "dbl", desc := "", safeThm := "", widths := [32, 64], narrow := "", externs := p.externs, cExts := p.cExts, memBytes := p.memBytes,
+  { name := "dbl", desc := "", safeThm := "", widths := [32, 64], narrow := "", externs := p.externs, cExts := p.cExts, mainData := p.mainData,
     opt := Opt.Config.none,
     secs := [{ target := x64Linux.name, stack := 0, cost0 := 0, cost1 := 0,
                code := (Compile.front { opt := Opt.Config.none } p x64Linux).force }] }
@@ -96,7 +96,6 @@ def unhoistS (fs : List Flat.Tab.Fn) : Nat → Flat.Tab.Stmt → Flat.Stmt
   | _, .bin op x a b => .bin op x a b
   | _, .load w x a off => .load w x a off
   | _, .store w a off b => .store w a off b
-  | _, .base x => .base x
   | _, .block x => .block x
   | n, .ite c a b => .ite c (unhoistS fs n a) (unhoistS fs n b)
   | n, .while a c b => .while (unhoistS fs n a) c (unhoistS fs n b)
@@ -137,16 +136,9 @@ def flats : List Flat.Prog :=
 -- the names of every table are distinct
 #guard flats.all fun fp => let ns := (Flat.hoist fp).funs.map (·.name); ns.eraseDups.length = ns.length
 
-/-- The callees of a table statement. -/
-def tabCalls : Flat.Tab.Stmt → List Nat
-  | .seq a b | .ite _ a b | .while a _ b => tabCalls a ++ tabCalls b
-  | .call g _ _ => [g]
-  | _ => []
-
--- A function's memory need covers each callee's, since a callee's region lies inside its caller's,
--- and a callee with memory parameters needs memory.
-#guard flats.all fun fp => let fs := (Flat.hoist fp).funs
-  fs.all fun f => (tabCalls f.body).all fun g => (fs[g]?.map (·.mem)).getD 0 ≤ f.mem
+-- Each callee has its own block, so a function's memory need is its block's size, and a callee
+-- with memory parameters needs memory.
+#guard flats.all fun fp => (Flat.hoist fp).funs.all fun f => f.mem == f.data
 #guard ((Flat.hoist (flatOf shTopProg)).funs.map (·.mem)).any (· > 0)
 -- every table puts callees before callers
 #guard flats.all fun fp =>
@@ -169,7 +161,6 @@ def hoistWith (same : Flat.Tab.Fn → Flat.Tab.Fn → Bool) :
   | .bin op x a b, fs => (.bin op x a b, fs)
   | .load w x a off, fs => (.load w x a off, fs)
   | .store w a off b, fs => (.store w a off b, fs)
-  | .base x, fs => (.base x, fs)
   | .block x, fs => (.block x, fs)
   | .ite c t e, fs =>
     let rt := hoistWith same t fs

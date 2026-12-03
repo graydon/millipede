@@ -26,7 +26,7 @@ def CompileSound.LibStatement (compile : LibProgram → Target → Except String
         let m := Machine.run t s₀ oracle
         m.NeverStuck ∧
         TraceEq m.trace (p.events oracle) ∧
-        m.StackWithin (p.closed.stackBytes t.frameModel) ∧
+        m.StackWithin (p.closed.stackOwn t.frameModel) ∧
         m.StepsWithin (p.events oracle) (fun k => p.closed.stepCost k oracle t.costModel)
 
 /-- A sound compiler of closed programs compiles a library program soundly through its closed

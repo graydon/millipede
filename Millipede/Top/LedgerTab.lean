@@ -213,13 +213,13 @@ theorem Program.cExtsT_eq {T : FnTable} {p : Program} (h : p.Coh T) :
 /-- `Ledger.Facts.of` with each callee of the table visited once. -/
 def Ledger.Facts.ofT (T : FnTable) (p : Program) (t : Target) : Ledger.Facts :=
   let L := LedgerTarget.of t
-  { externs := p.externsT T, memBytes := Flat.memBytesT T p,
-    stack := p.stackBytesT T L.phi, cost0 := p.stepCostT T 0 L.kappa,
+  { externs := p.externsT T, mainData := p.mainData,
+    stack := p.stackOwnT T L.phi, cost0 := p.stepCostT T 0 L.kappa,
     cost1 := p.stepCostT T 1 L.kappa, cExts := p.cExtsT T }
 
 theorem Ledger.Facts.ofT_eq {T : FnTable} {p : Program} (h : p.Coh T) (t : Target) :
     Ledger.Facts.ofT T p t = Ledger.Facts.of p t := by
-  simp only [Ledger.Facts.ofT, Ledger.Facts.of, Flat.memBytesT_eq h, Program.externsT_eq h, Program.stackBytesT_eq h,
+  simp only [Ledger.Facts.ofT, Ledger.Facts.of, Program.externsT_eq h, Program.stackOwnT_eq h,
     Program.cExtsT_eq h,
     Program.stepCostT_eq h _ ⟨fun _ _ => ⟨0, [], 0⟩⟩]
 

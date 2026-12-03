@@ -154,52 +154,31 @@ theorem decInfo_encInfo (i : Mod.Info) (r : List UInt8) : decInfo (encInfo i r) 
     decList_encList _ (fun x _ r => decStr_encStr x r),
     decList_encList _ (fun x _ r => decFact_encFact x r), Dec.pure]
 
-/-- A call site of a memory form: its offset and its callee's name. -/
-def encSite (x : Nat × String) (r : List UInt8) : List UInt8 := encNat x.1 (encStr x.2 r)
+/-- The entry function: the main statement, its frame and its data block's bytes. -/
+def encTop (x : Mod.Top) (r : List UInt8) : List UInt8 :=
+  UnitFile.encTop x.main (encNat x.frame (encNat x.data r))
 
-/-- Reads a call site of a memory form. -/
-def decSite : Dec (Nat × String) :=
-  Dec.bind decNat fun o => Dec.bind decStr fun n => Dec.pure (o, n)
+/-- Reads the entry function. -/
+def decTop : Dec Mod.Top :=
+  Dec.bind UnitFile.decTop fun main => Dec.bind decNat fun frame => Dec.bind decNat fun data =>
+  Dec.pure { main, frame, data }
 
-theorem decSite_encSite (x : Nat × String) (r : List UInt8) : decSite (encSite x r) = .ok (x, r) := by
-  simp [decSite, encSite, Dec.bind, decNat_encNat, decStr_encStr, Dec.pure]
-
-/-- A memory form. -/
-def encForm (f : MemForm) (r : List UInt8) : List UInt8 := encNat f.base (encList encSite f.sites r)
-
-/-- Reads a memory form. -/
-def decForm : Dec MemForm :=
-  Dec.bind decNat fun base => Dec.bind (decList decSite) fun sites => Dec.pure { base, sites }
-
-theorem decForm_encForm (f : MemForm) (r : List UInt8) : decForm (encForm f r) = .ok (f, r) := by
-  simp [decForm, encForm, Dec.bind, decNat_encNat,
-    decList_encList _ (fun x _ r => decSite_encSite x r), Dec.pure]
-
-/-- The main statement, its frame and the data region's form. -/
-def encTop (x : Flat.Tab.Stmt × Nat × MemForm) (r : List UInt8) : List UInt8 :=
-  UnitFile.encTop x.1 (encNat x.2.1 (encForm x.2.2 r))
-
-/-- Reads the main statement, its frame and the data region's form. -/
-def decTop : Dec (Flat.Tab.Stmt × Nat × MemForm) :=
-  Dec.bind UnitFile.decTop fun m => Dec.bind decNat fun f => Dec.bind decForm fun M =>
-  Dec.pure (m, f, M)
-
-theorem decTop_encTop (x : Flat.Tab.Stmt × Nat × MemForm) (r : List UInt8) :
+theorem decTop_encTop (x : Mod.Top) (r : List UInt8) :
     decTop (encTop x r) = .ok (x, r) := by
-  simp [decTop, encTop, Dec.bind, UnitFile.decTop_encTop, decNat_encNat, decForm_encForm, Dec.pure]
+  simp [decTop, encTop, Dec.bind, UnitFile.decTop_encTop, decNat_encNat, Dec.pure]
 
 /-- A module unit's fields. -/
 def encSrc (s : Mod.Src) (r : List UInt8) : List UInt8 :=
   encStr s.prog (encStr s.name (encList encFn s.fns (encList encStr s.imports
-    (encList encStr s.deps (encOpt encTop s.top (encOpt encInfo s.info (encList encStr s.wordFns r)))))))
+    (encList encStr s.deps (encOpt encTop s.top (encOpt encInfo s.info r))))))
 
 /-- Reads a module unit's fields. -/
 def decSrc : Dec Mod.Src :=
   Dec.bind decStr fun prog => Dec.bind decStr fun name =>
   Dec.bind (decList decFn) fun fns => Dec.bind (decList decStr) fun imports =>
   Dec.bind (decList decStr) fun deps => Dec.bind (decOpt decTop) fun top =>
-  Dec.bind (decOpt decInfo) fun info => Dec.bind (decList decStr) fun wordFns =>
-  Dec.pure { prog, name, fns, imports, deps, top, info, wordFns }
+  Dec.bind (decOpt decInfo) fun info =>
+  Dec.pure { prog, name, fns, imports, deps, top, info }
 
 theorem decSrc_encSrc (s : Mod.Src) (r : List UInt8) : decSrc (encSrc s r) = .ok (s, r) := by
   simp [decSrc, encSrc, Dec.bind, decStr_encStr,
@@ -213,15 +192,15 @@ theorem decSrc_encSrc (s : Mod.Src) (r : List UInt8) : decSrc (encSrc s r) = .ok
 /-- A signature. -/
 def encSig (s : Mod.Sig) (r : List UInt8) : List UInt8 :=
   encStr s.name (encNat s.rets (encNat s.frame0 (encNat s.frame
-    (encList encNN s.entry (encNats s.live (encNat s.memNeed (encOpt encInt s.pot
+    (encList encNN s.entry (encNats s.live (encNat s.data (encOpt encInt s.pot
       (encStr s.source r))))))))
 
 /-- Reads a signature. -/
 def decSig : Dec Mod.Sig :=
   Dec.bind decStr fun name => Dec.bind decNat fun rets =>
   Dec.bind decNat fun frame0 => Dec.bind decNat fun frame => Dec.bind (decList decNN) fun entry =>
-  Dec.bind decNats fun live => Dec.bind decNat fun memNeed => Dec.bind (decOpt decInt) fun pot =>
-  Dec.bind decStr fun source => Dec.pure { name, rets, frame0, frame, entry, live, memNeed, pot, source }
+  Dec.bind decNats fun live => Dec.bind decNat fun data => Dec.bind (decOpt decInt) fun pot =>
+  Dec.bind decStr fun source => Dec.pure { name, rets, frame0, frame, entry, live, data, pot, source }
 
 theorem decSig_encSig (s : Mod.Sig) (r : List UInt8) : decSig (encSig s r) = .ok (s, r) := by
   simp [decSig, encSig, Dec.bind, decStr_encStr, decNat_encNat, decNats_encNats,
@@ -324,33 +303,34 @@ theorem decObj_encObj (o : Obj) (r : List UInt8) : decObj (encObj o r) = .ok (o,
 
 /-- A compiled module's fields. -/
 def encOut (m : Mod.Out) (r : List UInt8) : List UInt8 :=
-  encStr m.prog (encStr m.name (encOptKey m.opts (encOpt encForm m.mem
+  encStr m.prog (encStr m.name (encOptKey m.opts (encBool m.hasMain
     (encList encSig m.imports (encList encSig m.exports (encList (encList encStr) m.calls
-    (encList encObj m.fobjs (encObj m.dobj (encList encObj m.cobjs (encOpt encInfo m.info r))))))))))
+    (encList encObj m.fobjs (encObj m.dobj (encList encStr m.cNames (encOpt encInfo m.info r))))))))))
 
 /-- Reads a compiled module's fields. -/
 def decOut : Dec Mod.Out :=
   Dec.bind decStr fun prog => Dec.bind decStr fun name => Dec.bind decOptKey fun opts =>
-  Dec.bind (decOpt decForm) fun mem =>
+  Dec.bind decBool fun hasMain =>
   Dec.bind (decList decSig) fun imports => Dec.bind (decList decSig) fun exports =>
   Dec.bind (decList (decList decStr)) fun calls => Dec.bind (decList decObj) fun fobjs =>
-  Dec.bind decObj fun dobj => Dec.bind (decList decObj) fun cobjs =>
+  Dec.bind decObj fun dobj => Dec.bind (decList decStr) fun cNames =>
   Dec.bind (decOpt decInfo) fun info =>
-  Dec.pure { prog, name, opts, mem, imports, exports, calls, fobjs, dobj, cobjs, info }
+  Dec.pure { prog, name, opts, hasMain, imports, exports, calls, fobjs, dobj, cNames, info }
 
 theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok (m, r) := by
   simp [decOut, encOut, Dec.bind, decStr_encStr, decObj_encObj, decOptKey_encOptKey,
-    decOpt_encOpt _ (fun x _ r => decForm_encForm x r),
+    decBool_encBool,
     decOpt_encOpt _ (fun x _ r => decInfo_encInfo x r),
     decList_encList _ (fun x _ r => decSig_encSig x r),
     decList_encList _ (fun x _ r => decObj_encObj x r),
+    decList_encList _ (fun x _ r => decStr_encStr x r),
     decList_encList _ (fun x _ r =>
       decList_encList x (fun y _ r => decStr_encStr y r) r), Dec.pure]
 
 /-! ## Files -/
 
 /-- The version of the three formats. -/
-def version : Nat := 12
+def version : Nat := 14
 
 /-- A file of kind `tag`: the magic bytes `MP`, the tag, a zero byte, the version and the value
 `enc` writes. -/

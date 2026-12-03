@@ -345,7 +345,7 @@ theorem brackets_sound (b : ByteArray) (hc : compile brackets x64Linux = .ok b) 
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ TraceEq m.trace (brackets.events oracle) ∧
-        m.StackWithin (brackets.stackBytes x64Linux.frameModel) ∧
+        m.StackWithin (brackets.stackOwn x64Linux.frameModel) ∧
         m.StepsWithin (brackets.events oracle) (fun k => brackets.stepCost k oracle x64Linux.costModel) :=
   compile_sound brackets b hc brackets.safe
 -- [/tutorial:sound]

@@ -51,7 +51,7 @@ def loaderA64 (dir : String) (seed : String) : IO UInt32 := do
   let p := ioProg
   let r : Except String _ := do
     let fp ← Flat.lower p
-    let P ← (a64Backend).prep (Lin.linearize fp p.memBytes)
+    let P ← (a64Backend).prep (Lin.linearize fp p.mainData)
     let A ← RegAlloc.A64Reg.selectFb (Compile.a64K {}) (Compile.a64C {}) P ({} : Compile.Options).selA64
     let obj ← Asm.assemble A64.asm A
     let kc := RegAlloc.A64Reg.kcUsed (Compile.a64K {}) (Compile.a64C {}) P ({} : Compile.Options).selA64

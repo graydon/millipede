@@ -53,7 +53,7 @@ def pairwiseApart (bs : List Block) : Bool :=
 callees placed below `0xff0`, the root's data `[0x100, 0x140)` below it, and the given fill, with
 drop 16, for the next call. -/
 def withFill (gap : Nat) : Blocks :=
-  ⟨fun _ => ⟨gap, fun _ => 0, 16⟩, 1, ⟨0x1000, 24, 0xff0⟩, [⟨0x100, 64, 0x2000⟩]⟩
+  ⟨fun _ => ⟨gap, fun _ => 0, 16⟩, 1, ⟨0x1000, 24, 0xff0⟩, [⟨0x100, 64, 0x2000⟩], []⟩
 
 /-- The caller's block lies above its `below`, and the list is nested. -/
 example : nested 0x800 (withFill 48).live = true := by decide
@@ -147,7 +147,7 @@ def machineFill (l : Lay) : Fill := ⟨l.gap, fun off => UInt8.ofNat off, l.drop
 root block `⟨D, M, wa lo jm⟩`. -/
 def rootBlock : Block := ⟨0x400000, 64, wa lo jm⟩
 def afterCalls : Blocks :=
-  ((⟨fun n => if n = 0 then machineFill fL else machineFill gL, 0, rootBlock, []⟩ : Blocks).push
+  ((⟨fun n => if n = 0 then machineFill fL else machineFill gL, 0, rootBlock, [], []⟩ : Blocks).push
     fL.data).push gL.data
 
 /-- Each callee's block is the machine's block above its slot and save words, and its `below` is
@@ -164,7 +164,7 @@ example : nested lo afterCalls.live = true ∧ pairwiseApart afterCalls.live = t
 /-- The reactor `Tests.Lin.callProg`, whose step calls `clamp3`, which calls `clampAdd` twice,
 after the backend's Lin passes with five preserved register locations. -/
 def prepped : Option Lin.Prog :=
-  match Compile.x64Prep { regs := some 5 } (linearize (lowerProg Lin.callProg) Lin.callProg.memBytes) with
+  match Compile.x64Prep { regs := some 5 } (linearize (lowerProg Lin.callProg) Lin.callProg.mainData) with
   | .ok Q => some Q
   | .error _ => none
 
@@ -198,14 +198,14 @@ def callSites : List (UInt64 × Nat) := Id.run do
 /-- The callees of the Lin calls of a run of `fuel` steps, in order. -/
 def linCalls (fuel : Nat) : List Nat := Id.run do
   let some Q := prepped | return []
-  let mut s := Q.init ⟨StackOracle.zero, fun _ => 0, ⟨0, Q.mem, 0⟩⟩
+  let mut s := Q.init ⟨StackOracle.zero, fun _ => 0, ⟨0, Q.mainData, 0⟩⟩
   let mut out : List Nat := []
   for _ in List.range fuel do
     if s.world.halted then break
     match Q.funs[s.fn]?.bind (·.code[s.pc]?) with
     | some (.call g _ _) => out := out ++ [g]
     | _ => pure ()
-    match Lin.step costModel1 0 Q oracle0 s with
+    match Lin.step costModel1 Q oracle0 s with
     | some s' => s := s'
     | none => break
   return out
@@ -231,9 +231,6 @@ def machineCalls (sites : List (UInt64 × Nat)) (fuel : Nat) : List Nat × Nat :
     | none => break
   return (out, atH)
 
--- `clampAdd` is frameless: its entry sequence is empty, so its label 0 is its first
--- instruction, and a Lin jump to position 0 of such a function would land there.
-#guard (asmProg.bind (·.funs[0]?)).map (·.entry.length) == some 0
 -- The reactor runs four steps, each calling `clamp3` once and `clampAdd` twice.
 #guard linCalls 1000 == [1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0]
 -- The machine's call-site states are Lin's calls, in order and by callee.

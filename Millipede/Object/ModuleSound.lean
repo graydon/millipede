@@ -33,7 +33,7 @@ program the modules make together read backwards, under a numbering whose covere
 and that program is well formed. -/
 theorem Mod.foldCheck_spec {l : Compile.Lowered} {Q : Lin.Prog} {origOf : String → String}
     (h : Mod.foldCheck l Q origOf = true) :
-    ∃ renumbering cov, Lin.Renum Q (Lin.linearizeTab l.tab l.memBytes) renumbering cov ∧
+    ∃ renumbering cov, Lin.Renum Q (Lin.linearizeTab l.tab l.mainData) renumbering cov ∧
       (∀ j, cov j = true → j < Q.funs.length) ∧ Q.Wf := by
   simp only [Mod.foldCheck, Bool.and_eq_true] at h
   exact ⟨_, _, Lin.Renum.of_check h.1,
@@ -48,7 +48,7 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
     (h : compileModular o modOf top extras p t = .ok b) :
     ∃ T srcs Q renumbering cov outs bs fp q, Tgt.of? t o = some T ∧ q.Sim t.costModel t.frameModel p ∧
       Compile.checks q = true ∧ Flat.lower q = .ok fp ∧
-      Lin.Renum Q (Lin.linearize fp q.memBytes) renumbering cov ∧ (∀ j, cov j = true → j < Q.funs.length) ∧
+      Lin.Renum Q (Lin.linearize fp q.mainData) renumbering cov ∧ (∀ j, cov j = true → j < Q.funs.length) ∧
       Q.Wf ∧ srcs.getLast?.any (·.top.isSome) = true ∧ Mod.compileAll T o srcs = .ok outs ∧
       Mod.link T outs = .ok bs ∧ Q = (Mod.combined srcs).1 ∧ b = ⟨bs.toArray⟩ := by
   unfold compileModular at h
@@ -74,9 +74,9 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
       cases hl
       obtain ⟨-, -, hd⟩ := Link.bind_ok hd
       obtain ⟨srcs', hs, hd⟩ := Link.bind_ok hd
-      by_cases hck : Mod.foldCheck ⟨Flat.hoist fp, q.memBytes⟩ (Mod.combined srcs').1
+      by_cases hck : Mod.foldCheck ⟨Flat.hoist fp, q.mainData⟩ (Mod.combined srcs').1
           (Mod.privatize modOf top o.opt.noInline
-            (Mod.withExtras [] extras ⟨Flat.hoist fp, q.memBytes⟩)).origOf = true
+            (Mod.withExtras [] extras ⟨Flat.hoist fp, q.mainData⟩)).origOf = true
       · by_cases hlast : srcs'.getLast?.any (·.top.isSome) = true
         · simp only [hck, hlast, ↓reduceIte] at hd
           replace hd : srcs' = srcs := by
@@ -94,7 +94,7 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
 def SoundFor (t : Target) (p : Program) (bs : List UInt8) : Prop :=
   ∃ s₀, t.fmt.load bs = some s₀ ∧ ∀ oracle : Oracle,
     let m := Machine.run t s₀ oracle
-    m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackBytes t.frameModel) ∧
+    m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackOwn t.frameModel) ∧
       m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
 
 /-- The conclusion of `compile_sound` for a program carries over to every program of which it is
@@ -104,7 +104,7 @@ theorem SoundFor.of_sim {t : Target} {p q : Program} {bs : List UInt8} (hq : q.S
   obtain ⟨s₀, hl, h⟩ := h
   refine ⟨s₀, hl, fun oracle => ?_⟩
   obtain ⟨h1, h2, h3, h4⟩ := h oracle
-  refine ⟨h1, Opt.Sim.events hq oracle ▸ h2, h3.mono (Opt.Sim.stackBytes_le hq), ?_⟩
+  refine ⟨h1, Opt.Sim.events hq oracle ▸ h2, h3.mono (Opt.Sim.stackOwn_le _ _ _ _ hq), ?_⟩
   rw [← Opt.Sim.events hq oracle]
   exact h4.mono fun k => Opt.Sim.stepCost_le hq k oracle
 
@@ -114,7 +114,7 @@ selected program, has the conclusion of `compile_sound` for the file of the imag
 theorem x64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog}
     {mb : Sel.Flags} {A : Asm.Prog X64.arch} {N : Sel.Cert} {img : Image}
     {bs : List UInt8} (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
-    (hk : X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
+    (hk : X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.mainData) P' k c)
     (hA : X64.select k c P' mb = .ok A)
     (hb : Sel.budgetOk (X64.counts k c mb (RegAlloc.Live.of P')) X64.costModel P' N = true)
     (hI : ∃ symTab lo N0, X64.Init k c P' A symTab lo N0 (img.init X64.linux))
@@ -122,7 +122,7 @@ theorem x64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
   have hL := checks_lawful hm
   simp only [Compile.checks, Bool.and_eq_true] at hm
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl hm.2 hL hs
-  have hst := Lin.lower_linearize_stackBytes_le x64Linux.frameModel hl p.memBytes
+  have hst := Lin.lower_linearize_stackOwn x64Linux.frameModel hl
   refine ⟨_, (Elf.x64Linux_laws X64.linux).load_write img _ hw, fun oracle => ?_⟩
   obtain ⟨symTab, lo, N0, hI⟩ := hI
   obtain ⟨h1, h2, h3, h4⟩ := X64.run_of_init hk hl hH L hA hb hI oracle
@@ -200,7 +200,7 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
       ∃ r ∈ sel, renFn ren (globName srcs outs) f = renFn ren (fwdOf s out) r.1)
     (hd : ∀ d ∈ A.data, ∃ m s out ps sel, ModSel T srcs outs pss m s out ps sel ∧
       ∃ r ∈ sel, ∃ e ∈ r.2, (globName srcs outs d.1, d.2) = (fwdOf s out e.1, e.2))
-    (hb : A.bss = [(Sel.memSym, (combined srcs).1.mem)]) :
+    (hb : A.bss = []) :
     ∃ keep, Lin.keepOk { (combined srcs).1 with funs := funsP srcs pss } keep = true ∧
       ∃ objs, ∀ A' : Asm.Prog T.arch,
         KeptSel ren keep { (combined srcs).1 with funs := funsP srcs pss } A A' (globName srcs outs)
@@ -213,20 +213,20 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
         Link.link (T.linkCfg entrySym (({ (combined srcs).1 with funs := funsP srcs pss }.keepOnly
           keep).stackBytes (T.target.frameModel.words T.k T.c))) objs = .ok img := by
   obtain ⟨hcl, hnd, -, hio⟩ := linkImage_ok hli
-  obtain ⟨main, hmn, hkf, form, region, hform, hreg, hnames, -, hlink⟩ := hio (R.in_order hnd)
-  rw [← R.combined_mem hform] at hreg
+  obtain ⟨main, hmn, hkf, hnames, -, hlink⟩ := hio (R.in_order hnd)
   rw [expList_names] at hnd
   have he := R.entry_name hlast ht
   have hmain : main = (combined srcs).1.main := by
     rw [idxOf_get (by rw [fnsOf_names hcl]; exact hnd) (by rw [fnsOf_names hcl]; exact he)] at hmn
     exact (Option.some.inj hmn).symm
   subst hmain
+  rw [R.data_eq hcl] at hlink
   rw [R.fc_eq hcl hnd] at hkf hnames hlink
   generalize hkeep : reachFc ((funsP srcs pss).map fun f => (f.frame, callees f))
     (combined srcs).1.main = keep at hkf hnames hlink
   have hk : Lin.keepOk { (combined srcs).1 with funs := funsP srcs pss } keep = true :=
     keepOk_of_fc hkf
-  rw [stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss } R.noCCalls R.noData,
+  rw [stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss } R.noCCalls,
     ← (Lin.keepOnly_renum hk).stackBytes_eq] at hlink
   have hflat : (outs.flatMap (·.exports)).map (·.name) = (fnsOf outs).map (·.1.name) :=
     (fnsOf_names hcl).symm
@@ -241,7 +241,7 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
       rw [← hflat, List.getElem?_map, hsg]; rfl
     simp [keptName, idxOf_get (by rw [← hflat]; exact hnd) this]
   refine ⟨keep, hk, _, fun A' KS => ⟨R.objectsKept RL (fun f hf' => ?_) (fun d hd' => ?_)
-    (by rw [KS.bss, hb]) (by simp) hreg hnames, ?_, hlink⟩⟩
+    (by rw [KS.bss, hb]) hnames, ?_, hlink⟩⟩
   · obtain ⟨i, g, hki, hil, hg, hgn, hfe⟩ := KS.funs f hf'
     obtain ⟨m, s, out, ps, sel, H, r, hr, hre⟩ := hf g (List.mem_of_getElem? hg)
     refine ⟨m, s, out, ps, sel, H, r, hr, hfe.trans hre, ?_⟩

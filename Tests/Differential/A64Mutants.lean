@@ -71,7 +71,7 @@ def compileA64Rw (rw : List A64.SI → List A64.SI) (p : Program) (o : Compile.O
     (lin : Lin.Prog → Lin.Prog := id) : Except String ByteArray := do
   if Compile.checks p = false then throw "checks"
   let fp ← Flat.lower p
-  let P := lin (← Compile.a64Prep o (Lin.linearize fp p.memBytes))
+  let P := lin (← Compile.a64Prep o (Lin.linearize fp p.mainData))
   let A ← RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.selA64
   let A' : Asm.Prog A64.arch := { A with funs := A.funs.map fun f =>
     { f with entry := rw f.entry, blocks := f.blocks.map rw } }
@@ -285,7 +285,7 @@ def compileARegMut (o : Compile.Options) (m : ARegMutant) (p : Program) : Except
           | .ext .. => ((List.range c).erase 9, (cl.kill i).2)
           | i => cl.kill i }
         else { cl with kill := fun i => ([], (cl.kill i).2) })
-      (Lin.linearize fp p.memBytes)
+      (Lin.linearize fp p.mainData)
     let A ← Sel.select (RegAlloc.A64Reg.selector k c o.sel (RegAlloc.Live.of P)) P
     let obj ← Asm.assemble A64.asm A
     let img ← Link.link (Compile.linkConfigA64 P) [obj]

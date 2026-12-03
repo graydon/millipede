@@ -272,7 +272,7 @@ theorem revProg_sound (b : ByteArray) (hc : compile revProg x64Linux = .ok b) :
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ TraceEq m.trace (revProg.events oracle) ∧
-        m.StackWithin (revProg.stackBytes x64Linux.frameModel) ∧
+        m.StackWithin (revProg.stackOwn x64Linux.frameModel) ∧
         m.StepsWithin (revProg.events oracle) (fun k => revProg.stepCost k oracle x64Linux.costModel) :=
   compile_sound revProg b hc revProg.safe
 

@@ -283,7 +283,7 @@ theorem BrLaws.silent (hB : O.BrLaws B abi C D cnt jumps) {asm : Asm.Assembler A
     {s s' : Lin.State} {m : MState A.isa.Regs} {c : Nat} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
     {j : Nat} {ins : Lin.Instr} {l K : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hi : fn.code[s.pc]? = some ins) (hj : IsJump ins l)
-    (hsl : (jumps && jumpSilent fn.code s.pc l) = true) (hs : Lin.step costModel (C.base symTab) P oracle s = some s') :
+    (hsl : (jumps && jumpSilent fn.code s.pc l) = true) (hs : Lin.step costModel P oracle s = some s') :
     ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s'' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
@@ -303,7 +303,7 @@ structure CmpAs {O : Ops A} (B : BrOps A O.Reg) (D : Selector A)
   sel : ∀ i pc fn, D.instr P i pc fn ins = B.jcmpBlock (jumps && jumpSilent fn.code pc l) cs l
   cnt : ∀ i pc fn, cnt P i pc fn ins =
     if jumps && jumpSilent fn.code pc l then 0 else ((B.jcmpIs l cs).getD []).length
-  exec : ∀ costModel D oracle Q fn s, Lin.exec costModel D oracle Q fn ins s = Lin.exec costModel D oracle Q fn (.jcmp cs l) s
+  exec : ∀ costModel oracle Q fn s, Lin.exec costModel oracle Q fn ins s = Lin.exec costModel oracle Q fn (.jcmp cs l) s
   wf : ∀ i fr len, ins.Wf P i fr len → Lin.OpsBelow (Lin.Cmp.ops cs) fr ∧ l < len
 
 namespace Ops
@@ -314,7 +314,7 @@ variable {O : Ops A} {B : BrOps A O.Reg} {abi : Abi A.isa} {C : Conv A} {D : Sel
 
 theorem BrLaws.cmpAs_jcmp (hB : O.BrLaws B abi C D cnt jumps) (cs : List Lin.Cmp) (l : Nat) :
     CmpAs B D cnt jumps P (.jcmp cs l) cs l :=
-  ⟨.inr (.inr ⟨cs, rfl⟩), (hB.sel_jcmp P · · · cs l), (hB.cnt_jcmp P · · · cs l), fun _ _ _ _ _ _ => rfl, fun _ _ _ h => h⟩
+  ⟨.inr (.inr ⟨cs, rfl⟩), (hB.sel_jcmp P · · · cs l), (hB.cnt_jcmp P · · · cs l), fun _ _ _ _ _ => rfl, fun _ _ _ h => h⟩
 
 /-- `jz o l` is the branch on `o ≠ 0` for a selector that selects and counts it so. -/
 theorem cmpAs_jz {o : Operand} {l : Nat}
@@ -323,7 +323,7 @@ theorem cmpAs_jz {o : Operand} {l : Nat}
     (hcnt : ∀ i pc fn, cnt P i pc fn (.jz o l) = if jumps && jumpSilent fn.code pc l then 0
       else ((B.jcmpIs l [⟨.ne, o, .imm 0⟩]).getD []).length) :
     CmpAs B D cnt jumps P (.jz o l) [⟨.ne, o, .imm 0⟩] l :=
-  ⟨.inr (.inl ⟨o, rfl⟩), hsel, hcnt, fun costModel D oracle Q fn s => Lin.exec_jz costModel D oracle Q fn o l s,
+  ⟨.inr (.inl ⟨o, rfl⟩), hsel, hcnt, fun costModel oracle Q fn s => Lin.exec_jz costModel oracle Q fn o l s,
     fun _ _ _ ⟨ho, hl⟩ => ⟨fun y hy => ho y (by simpa [Lin.Cmp.ops] using hy), hl⟩⟩
 
 /-- The case of an instruction selected as a `jcmp`. Its code runs each comparison and branches to

@@ -45,9 +45,9 @@ structure Backend.Laws (B : Backend) : Prop where
     B.target.fmt.load bs = some (img.init B.target.abi)
   run : ∀ {p : Program} {fp : Flat.Prog} {Q : Lin.Prog} {A : Asm.Prog B.arch} {objs : List Obj}
     {img : Image}, Flat.lower p = .ok fp → Flat.MemHyp p →
-    B.prep (Lin.linearize fp p.memBytes) = .ok Q → B.select Q = .ok A → B.budgetOk Q = true →
+    B.prep (Lin.linearize fp p.mainData) = .ok Q → B.select Q = .ok A → B.budgetOk Q = true →
     Asm.ObjectsOf B.asm A objs → Link.link (B.linkConfig Q) objs = .ok img →
-    img.stackSize ≤ (Lin.linearize fp p.memBytes).stackBytes B.target.frameModel ∧
+    img.stackSize ≤ (Lin.linearize fp p.mainData).stackBytes B.target.frameModel ∧
     ∀ oracle : Oracle, let m := Machine.run B.target (img.init B.target.abi) oracle
       m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin img.stackSize ∧
       m.StepsWithin (p.events oracle) (fun k => p.stepSteps oracle B.target.costModel k)
@@ -57,7 +57,7 @@ namespace Compile
 /-- What a successful pipeline of backend `B` did, pass by pass. -/
 theorem bytesOf_spec {B : Backend} {p : Program} {bs : List UInt8} (h : bytesOf B p = .ok bs) :
     ∃ fp Q A obj img, checks p = true ∧ Flat.lower p = .ok fp ∧
-      B.prep (Lin.linearize fp p.memBytes) = .ok Q ∧ B.select Q = .ok A ∧ B.budgetOk Q = true ∧
+      B.prep (Lin.linearize fp p.mainData) = .ok Q ∧ B.select Q = .ok A ∧ B.budgetOk Q = true ∧
       B.assemble A = .ok obj ∧ Link.link (B.linkConfig Q) [obj] = .ok img ∧
       B.target.fmt.write img = .ok bs := by
   unfold bytesOf lowerAt at h
@@ -144,23 +144,23 @@ the objects of a split. -/
 theorem Compile.sound_of_objects {B : Backend} (hB : B.Laws) {p q : Program}
     (hq : q.Sim B.target.costModel B.target.frameModel p) (hs : p.Safe) {fp : Flat.Prog} {A : Asm.Prog B.arch}
     {objs : List Obj} {img : Image} {bs : List UInt8} (hm : checks q = true)
-    (hl : Flat.lower q = .ok fp) {Q : Lin.Prog} (hQ : B.prep (Lin.linearize fp q.memBytes) = .ok Q)
+    (hl : Flat.lower q = .ok fp) {Q : Lin.Prog} (hQ : B.prep (Lin.linearize fp q.mainData) = .ok Q)
     (hA : B.select Q = .ok A) (hbud : B.budgetOk Q = true) (ho : Asm.ObjectsOf B.asm A objs)
     (hk : Link.link (B.linkConfig Q) objs = .ok img)
     (hw : B.target.fmt.write img = .ok bs) :
     ∃ s₀, B.target.fmt.load bs = some s₀ ∧ ∀ oracle : Oracle,
       let m := Machine.run B.target s₀ oracle
-      m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackBytes B.target.frameModel) ∧
+      m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackOwn B.target.frameModel) ∧
         m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle B.target.costModel) := by
   have hL := checks_lawful hm
   simp only [checks, Bool.and_eq_true] at hm
   have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
-  have hst := Lin.lower_linearize_stackBytes_le B.target.frameModel hl q.memBytes
+  have hst := Lin.lower_linearize_stackOwn B.target.frameModel hl
   refine ⟨_, hB.load_write img _ hw, fun oracle => ?_⟩
   obtain ⟨hsz, hrun⟩ := hB.run hl hH hQ hA hbud ho hk
   obtain ⟨h1, h2, h3, h4⟩ := hrun oracle
   refine ⟨h1, Opt.Sim.events hq oracle ▸ h2,
-    h3.mono (Nat.le_trans hsz (Nat.le_trans hst (Opt.Sim.stackBytes_le hq))), ?_⟩
+    h3.mono (Nat.le_trans hsz (Nat.le_trans hst (Opt.Sim.stackOwn_le _ _ _ _ hq))), ?_⟩
   rw [← Opt.Sim.events hq oracle]
   exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost oracle B.target.costModel k)
     (Opt.Sim.stepCost_le hq k oracle)

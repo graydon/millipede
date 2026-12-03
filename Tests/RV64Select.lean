@@ -39,7 +39,7 @@ def runStuck (S : Sem) (oracle : Oracle) : S.State → Nat → S.State
 def linOut {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) (fuel : Nat) : List UInt8 :=
   let P := linOf e
   let bs := envBytes env
-  let s := runStuck (Lin.sem costModel1 0 P) oracle0
+  let s := runStuck (Lin.sem costModel1 P) oracle0
     ⟨P.main, 0, Frame.zero, [], fun a => bs.getD a.toNat 0, World.init, 0⟩ fuel
   rd s.mem (ctxSize varTypes) t.size
 
@@ -201,6 +201,6 @@ def asmAgrees (P : Lin.Prog) (k c : Nat) (far : Bool := false) : Bool :=
     | .error _ => none) == some 2
 
 -- A program with extern calls is selected.
-#guard (RV64.Select.select 0 0 (Lin.linearize (lowerProg hello) hello.memBytes)).toOption.isSome
+#guard (RV64.Select.select 0 0 (Lin.linearize (lowerProg hello) hello.mainData)).toOption.isSome
 
 end Millipede.Tests.RV64Select

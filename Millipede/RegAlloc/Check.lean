@@ -151,7 +151,6 @@ def instrOk (rl : Nat → Nat) (maps : Array (Array LocMap)) (i pc : Nat) (ret r
     sym == sym' && nr == nr' && c == c' && extsOk (mapOf maps i pc) args args' &&
       defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
   | .tick t, .tick t' => t == t' && sub (mapOf maps i (pc + 1)) (mapOf maps i pc)
-  | .base x, .base x' => defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
   | .block x, .block x' => defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
   | _, _ => false
 
@@ -194,7 +193,6 @@ def instrWf (fa : Nat → Option Lin.Fn) (i fr len : Nat) : Instr → Bool
       | .wordOut a => opsBelow [a] fr
       | _ => true
   | .tick _ => true
-  | .base x => decide (x < fr)
   | .block x => decide (x < fr)
 
 /-- `Lin.Prog.Wf`, decided. -/
@@ -203,10 +201,10 @@ def wfCheck (P : Prog) : Bool :=
     all2 (fun i fn _ => opsBelow fn.ret fn.frame &&
       fn.code.all (instrWf (P.funs[·]?) i fn.frame fn.code.length)) 0 P.funs P.funs
 
-/-- The checker, which requires the same entry function and data region, every function checked
+/-- The checker, which requires the same entry function, every function checked
 against its target, and the target well formed. -/
 def check (P P' : Prog) (maps : Array (Array LocMap)) : Bool :=
-  P'.main == P.main && P'.mem == P.mem && all2 (fnOk (retLen P) maps) 0 P.funs P'.funs && wfCheck P'
+  P'.main == P.main && all2 (fnOk (retLen P) maps) 0 P.funs P'.funs && wfCheck P'
 
 /-! ## Lookups in compiled code
 
@@ -225,7 +223,7 @@ def wfCheckFast (P : Prog) : Bool :=
 
 /-- `check` with the returned words in an array, which is what the compiled code runs. -/
 def checkFast (P P' : Prog) (maps : Array (Array LocMap)) : Bool :=
-  P'.main == P.main && P'.mem == P.mem && all2 (fnOk (Lin.natAt P.retLens) maps) 0 P.funs P'.funs &&
+  P'.main == P.main && all2 (fnOk (Lin.natAt P.retLens) maps) 0 P.funs P'.funs &&
     wfCheck P'
 
 @[csimp] theorem check_eq_fast : @check = @checkFast := by

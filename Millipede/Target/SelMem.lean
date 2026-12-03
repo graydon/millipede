@@ -15,8 +15,8 @@ which every ISA's loads and stores reduce to. x64 adds a canonical-address check
 The module covers the bytes at an address, the stack region `Region m lo N` of `8 N` readable and
 writable bytes from `lo` below `2^47`, its words `word m lo k` at addresses `wa lo k`, and the
 fact that a word store changes exactly that word and no byte below the region. It then relates
-Lin's byte memory to the machine's data region through `DataRel`, so that an in-bounds read or
-write of the data region is Lin's read or write. Last come the remainder identity
+a range of machine bytes to Lin's heap at the same addresses through `BlockOk`, so that an
+in-bounds read or write of a related range is Lin's read or write. Last come the remainder identity
 `x - x / y * y = x % y`, by which both ISAs compute a remainder, lemmas about frames, and
 memories that agree outside a set of bytes.
 -/
@@ -322,7 +322,7 @@ theorem umod_eq (x y : UInt64) : x - x / y * y = x % y := by
   rw [Nat.mul_comm] at this
   omega
 
-/-! ## Lin's byte memory in the data region -/
+/-! ## Lin's byte memory in related blocks -/
 
 /-- The bytes of a Lin heap at `a, a+1, …, a+n-1`. -/
 def hbytes (h : Heap) (a : UInt64) (n : Nat) : List UInt8 :=
@@ -338,33 +338,6 @@ buffer. -/
 theorem hwrite_eq : ∀ (h : Heap) (a : UInt64) (bs : List UInt8), hwrite h a bs = h.writeBytes a bs
   | _, _, [] => rfl
   | h, a, b :: bs => hwrite_eq (h.store8 a b) (a + 1) bs
-
-/-- The heap `h` seen from `D`: its byte `i` is `h`'s byte `D + i`. -/
-def hshift (h : Heap) (D : UInt64) : Heap := fun i => h (D + i)
-
-@[simp] theorem hshift_zero (h : Heap) : (hshift h 0) = h := by
-  funext i; simp [hshift]
-
-theorem hshift_store8 (h : Heap) (D a : UInt64) (b : UInt8) :
-    hshift (h.store8 a b) D = (hshift h D).store8 (a - D) b := by
-  funext i
-  simp only [hshift, Heap.store8]
-  by_cases e : i = a - D
-  · subst e; simp [show D + (a - D) = a by grind]
-  · rw [ite_eq_right_iff.mpr fun h' => absurd (by rw [← h']; grind) e,
-      ite_eq_right_iff.mpr fun h' => absurd h' e]
-
-theorem hbytes_shift (h : Heap) (D a : UInt64) (n : Nat) :
-    hbytes (hshift h D) (a - D) n = hbytes h a n := by
-  simp only [hbytes, hshift]
-  exact List.map_congr_left fun i _ => by congr 1; grind
-
-theorem hwrite_shift : ∀ (h : Heap) (D a : UInt64) (bs : List UInt8),
-    hshift (hwrite h a bs) D = hwrite (hshift h D) (a - D) bs
-  | _, _, _, [] => rfl
-  | h, D, a, b :: bs => by
-    simp only [hwrite]
-    rw [hwrite_shift, hshift_store8, show a + 1 - D = a - D + 1 by grind]
 
 /-- Lin's load is the little-endian decoding of the bytes it covers. -/
 theorem heap_load_eq (h : Heap) (w : Flat.Width) (a : UInt64) :
@@ -410,27 +383,17 @@ theorem heap_store_eq (h : Heap) (w : Flat.Width) (a v : UInt64) :
     rw [Flat.Width.bytes, natBytes8_shifts, List.range_eq_range']
     exact this
 
-/-- Lin's load from `a` is the shifted heap's load from `a - D`. -/
-theorem hshift_load (h : Heap) (D : UInt64) (w : Flat.Width) (a : UInt64) :
-    (hshift h D).load w (a - D) = h.load w a := by
-  rw [heap_load_eq, heap_load_eq, hbytes_shift]
-
-/-- Lin's store to `a` is the shifted heap's store to `a - D`. -/
-theorem hshift_store (h : Heap) (D : UInt64) (w : Flat.Width) (a v : UInt64) :
-    hshift (h.store w a v) D = (hshift h D).store w (a - D) v := by
-  rw [heap_store_eq, heap_store_eq, hwrite_shift]
-
 /-- An access of `n` bytes at `a` inside `[B, B + M)` is at offset `a - B`, which leaves room for
 the `n` bytes below `M`. -/
 theorem sub_toNat_le {B a : UInt64} {n M : Nat} (h : B.toNat ≤ a.toNat ∧ a.toNat + n ≤ B.toNat + M) :
     (a - B).toNat + n ≤ M := by
   rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr h.1)]; omega
 
-/-- The data region relation says the `M` machine bytes from `D` are readable and writable and
-hold the Lin heap's bytes `0 … M-1`. -/
-def DataRel (D : UInt64) (M : Nat) (m : Memory) (h : Heap) : Prop :=
-  ∀ i, i < M → m.readable (D + UInt64.ofNat i) = true ∧ m.writable (D + UInt64.ofNat i) = true ∧
-    m.bytes (D + UInt64.ofNat i) = h (UInt64.ofNat i)
+/-- The `n` bytes at `base` are readable, writable and equal to Lin's heap at the same addresses.
+This is proof-only evidence. -/
+def BlockOk (m : Memory) (h : Heap) (base : UInt64) (n : Nat) : Prop :=
+  ∀ t, t < n → m.readable (base + UInt64.ofNat t) = true ∧ m.writable (base + UInt64.ofNat t) = true ∧
+    m.bytes (base + UInt64.ofNat t) = h (base + UInt64.ofNat t)
 
 /-- An address in a range `[b, b + n)` that does not wrap is below `b + n`. -/
 theorem inRange_lt {b y : UInt64} {n : Nat} (_hb : b.toNat + n ≤ 2 ^ 64) (h : Memory.InRange b n y) :
@@ -442,27 +405,15 @@ theorem inRange_lt {b y : UInt64} {n : Nat} (_hb : b.toNat + n ≤ 2 ^ 64) (h : 
       Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)] at h; omega
   · rw [Nat.mod_eq_of_lt (by omega)] at h; omega
 
-/-- A write to `[D + a, D + a + n)` inside the `M` bytes of the data region at `D`, which lies
-below `lo`, leaves every byte from `lo` up unchanged. -/
-theorem high_of_out {m m' : Memory} {D a : UInt64} {n M lo : Nat} (hDlo : D.toNat + M ≤ lo)
-    (hb : a.toNat + n ≤ M) (hout : ∀ y, ¬ Memory.InRange (D + a) n y → m'.bytes y = m.bytes y) :
-    ∀ y : UInt64, lo ≤ y.toNat → m'.bytes y = m.bytes y := by
-  intro y hy
-  have hy' := y.toNat_lt
-  rw [hout y fun hin => ?_]
-  have h := inRange_lt (by rw [UInt64.toNat_add]; have := D.toNat_lt; omega) hin
-  rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)] at h; omega
-
-/-- An in-bounds read of the data region gives Lin's bytes. -/
-theorem read_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : DataRel D M m h)
+/-- An in-bounds read of a related block gives Lin's bytes at the same addresses. -/
+theorem read_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : BlockOk m h D M)
     (hM : M < 2 ^ 64) : ∀ (n : Nat) (a : UInt64), a.toNat + n ≤ M →
-    m.read (D + a) n = some (hbytes h a n)
+    m.read (D + a) n = some (hbytes h (D + a) n)
   | 0, _, _ => rfl
   | n + 1, a, hb => by
     have e0 : D + a = D + UInt64.ofNat a.toNat := by rw [UInt64.ofNat_toNat]
     obtain ⟨hr, -, hby⟩ := hR a.toNat (by omega)
     rw [← e0] at hr hby
-    have ha : a.toNat + 1 < 2 ^ 64 := by omega
     have e1 : D + a + 1 = D + (a + 1) := UInt64.add_assoc _ _ _
     have h1 : (a + 1).toNat = a.toNat + 1 := by
       rw [UInt64.toNat_add]; simp; omega
@@ -470,16 +421,16 @@ theorem read_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : DataRel D
     rw [e1, read_data hR hM n (a + 1) (by omega)]
     simp only [Option.map_some, hby, hbytes, List.range_succ_eq_map, List.map_cons,
       List.map_map, Option.some.injEq, List.cons.injEq]
-    refine ⟨by rw [UInt64.ofNat_toNat, show UInt64.ofNat 0 = 0 from rfl, UInt64.add_zero],
+    refine ⟨by rw [show UInt64.ofNat 0 = 0 from rfl, UInt64.add_zero],
       List.map_congr_left fun i _ => ?_⟩
     simp only [Function.comp_apply]
-    rw [add_one_ofNat]
+    rw [← e1, add_one_ofNat]
 
-/-- An in-bounds write to the data region succeeds and keeps the relation with Lin's heap after
+/-- An in-bounds write to a related block succeeds and keeps the relation with Lin's heap after
 the same write. It changes only the bytes written and keeps the permissions. -/
-theorem write_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : DataRel D M m h)
+theorem write_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : BlockOk m h D M)
     (hDM : D.toNat + M < 2 ^ 64) : ∀ (bs : List UInt8) (a : UInt64), a.toNat + bs.length ≤ M →
-    ∃ m', m.write (D + a) bs = some m' ∧ DataRel D M m' (hwrite h a bs) ∧
+    ∃ m', m.write (D + a) bs = some m' ∧ BlockOk m' (hwrite h (D + a) bs) D M ∧
       Memory.Frame m m' ∧ ∀ y, ¬ Memory.InRange (D + a) bs.length y → m'.bytes y = m.bytes y
   | [], _, _ => ⟨m, rfl, hR, Memory.Frame.refl _, fun _ _ => rfl⟩
   | b :: bs, a, hb => by
@@ -487,20 +438,19 @@ theorem write_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : DataRel 
     have e0 : D + a = D + UInt64.ofNat a.toNat := by rw [UInt64.ofNat_toNat]
     obtain ⟨-, hw, -⟩ := hR a.toNat (by omega)
     rw [← e0] at hw
-    have hR1 : DataRel D M (m.set (D + a) b) (h.store8 a b) := by
+    have hR1 : BlockOk (m.set (D + a) b) (h.store8 (D + a) b) D M := by
       intro i hi
       obtain ⟨r1, w1, b1⟩ := hR i hi
       refine ⟨r1, w1, ?_⟩
       simp only [Memory.set, Heap.store8]
-      by_cases hia : UInt64.ofNat i = a
-      · subst hia; simp
-      · have : D + UInt64.ofNat i ≠ D + a := fun e => hia ((UInt64.add_right_inj D).mp e)
-        simp [this, hia, b1]
+      by_cases hia : D + UInt64.ofNat i = D + a
+      · simp [hia]
+      · simp [hia, b1]
     have e1 : D + a + 1 = D + (a + 1) := UInt64.add_assoc _ _ _
     have h1 : (a + 1).toNat = a.toNat + 1 := by
       rw [UInt64.toNat_add]; simp; omega
     obtain ⟨m', hm', hR', hF, hout⟩ := write_data hR1 hDM bs (a + 1) (by omega)
-    refine ⟨m', ?_, hR', ?_, fun y hy => ?_⟩
+    refine ⟨m', ?_, by simp only [hwrite]; rw [e1]; exact hR', ?_, fun y hy => ?_⟩
     · simp only [Memory.write, hw, ite_true]; rw [e1]; exact hm'
     · exact Memory.Frame.trans (m₂ := m.set (D + a) b) ⟨rfl, rfl, fun a' ha' => by
         simp only [Memory.set]; split
@@ -514,29 +464,18 @@ theorem write_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : DataRel 
       have hne : y ≠ D + a := by intro e; subst e; apply hy; simp [Memory.InRange]
       rw [hout y hy']; simp [Memory.set, hne]
 
-/-- The relation depends only on the region's bytes and the permissions, so it survives stores
-that keep the permissions and leave the region's bytes unchanged. -/
-theorem dataRel_congr {D : UInt64} {M : Nat} {m m' : Memory} {h : Heap} (hR : DataRel D M m h)
-    (hF : Memory.Frame m m') (hb : ∀ i, i < M → m'.bytes (D + UInt64.ofNat i) =
-      m.bytes (D + UInt64.ofNat i)) : DataRel D M m' h := by
-  intro i hi
-  obtain ⟨r, w, b⟩ := hR i hi
-  refine ⟨?_, ?_, by rw [hb i hi, b]⟩
-  · simp only [Memory.readable, Memory.permAt, Memory.page, hF.1, hF.2.1]; exact r
-  · simp only [Memory.writable, Memory.permAt, Memory.page, hF.1, hF.2.1]; exact w
-
-/-- An in-bounds word load from the data region gives Lin's value. -/
-theorem readWord_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : DataRel D M m h)
+/-- An in-bounds word load from a related block gives Lin's value. -/
+theorem readWord_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : BlockOk m h D M)
     (hM : M < 2 ^ 64) (w : Flat.Width) (a : UInt64) (hb : a.toNat + w.bytes ≤ M) :
-    m.readWord (D + a) w.bytes = some (h.load w a) := by
+    m.readWord (D + a) w.bytes = some (h.load w (D + a)) := by
   rw [Memory.readWord, read_data hR hM _ a hb, heap_load_eq]; rfl
 
-/-- An in-bounds word store to the data region succeeds and keeps the relation with Lin's heap
+/-- An in-bounds word store to a related block succeeds and keeps the relation with Lin's heap
 after Lin's store. It changes only the bytes `[D + a, D + a + w.bytes)` and keeps the
 permissions. -/
-theorem writeWord_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : DataRel D M m h)
+theorem writeWord_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : BlockOk m h D M)
     (hDM : D.toNat + M < 2 ^ 64) (w : Flat.Width) (a v : UInt64) (hb : a.toNat + w.bytes ≤ M) :
-    ∃ m', m.writeWord (D + a) w.bytes v = some m' ∧ DataRel D M m' (h.store w a v) ∧
+    ∃ m', m.writeWord (D + a) w.bytes v = some m' ∧ BlockOk m' (h.store w (D + a) v) D M ∧
       Memory.Frame m m' ∧
       ∀ y, ¬ Memory.InRange (D + a) (w.bytes) y → m'.bytes y = m.bytes y := by
   obtain ⟨m', hw, hR', hF, hout⟩ := write_data hR hDM (natBytes (w.bytes) v.toNat) a

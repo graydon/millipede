@@ -7,9 +7,8 @@ public import Millipede.Top.Modules
 /-!
 # What a module's compile and the link establish
 
-The linker computes the stack bound from each function's frame and callees alone, and a module
-compiles only functions without a data block. `stackOf_eq` shows that the linker's bound is then
-the stack bound `Lin.Prog.stackBytes` of the program, so the linked image asks for exactly the
+The linker computes the stack bound from each function's frame, data block and callees alone.
+`stackOf_eq` shows that the linker's bound is `Lin.Prog.stackBytes` of the program, so the linked image asks for exactly the
 stack of its Lin program, as a whole-program image does.
 
 `compile_congr` shows that a module's compile reads the signatures it is given only at the
@@ -44,51 +43,49 @@ theorem callees_calls (n : String) (fr : Nat) (r : List Flat.Operand) : ∀ l : 
     simp only [callees, List.map_cons, List.filterMap_cons] at this ⊢
     rw [this]
 
-/-- The needs of two lists of functions with the same frames and callees and without C calls or
-data blocks are equal. -/
+/-- The needs of two lists of functions with the same frames, data blocks and callees and without C
+calls are equal. -/
 theorem needsFrom_congr (frameModel : FrameModel) : ∀ (fs gs : List Lin.Fn) (acc : List Nat),
-    noCCalls fs = true → noCCalls gs = true → noData fs = true → noData gs = true →
-    fs.map (fun f => (f.frame, callees f)) = gs.map (fun f => (f.frame, callees f)) →
+    noCCalls fs = true → noCCalls gs = true →
+    fs.map (fun f => (f.frame, f.data, callees f)) = gs.map (fun f => (f.frame, f.data, callees f)) →
     Lin.needsFrom frameModel acc fs = Lin.needsFrom frameModel acc gs
-  | [], [], _, _, _, _, _, _ => rfl
-  | [], _ :: _, _, _, _, _, _, h => by simp at h
-  | _ :: _, [], _, _, _, _, _, h => by simp at h
-  | f :: fs, g :: gs, acc, hfs, hgs, hdf, hdg, h => by
+  | [], [], _, _, _, _ => rfl
+  | [], _ :: _, _, _, _, h => by simp at h
+  | _ :: _, [], _, _, _, h => by simp at h
+  | f :: fs, g :: gs, acc, hfs, hgs, h => by
     simp only [List.map_cons, List.cons.injEq, Prod.mk.injEq] at h
     simp only [noCCalls, List.all_cons, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true']
       at hfs hgs
-    simp only [noData, List.all_cons, Bool.and_eq_true, beq_iff_eq] at hdf hdg
-    obtain ⟨⟨hf, hc⟩, hr⟩ := h
+    obtain ⟨⟨hf, hd, hc⟩, hr⟩ := h
     simp only [Lin.needsFrom, Lin.fnNeed]
     have : Lin.callMax acc f.code = Lin.callMax acc g.code := by
       rw [callMax_eq acc f.code fun i hi => Lin.Instr.cStack_eq_zero (hfs.1 i hi),
         callMax_eq acc g.code fun i hi => Lin.Instr.cStack_eq_zero (hgs.1 i hi)]
       simp only [callees] at hc ⊢
       rw [hc]
-    rw [hf, this, show f.dataW = g.dataW by simp [Lin.Fn.dataW, hdf.1, hdg.1]]
+    rw [hf, this, show f.dataW = g.dataW by simp [Lin.Fn.dataW, hd]]
     exact needsFrom_congr frameModel fs gs _ (by simpa [noCCalls] using hfs.2)
-      (by simpa [noCCalls] using hgs.2) (by simpa [noData] using hdf.2) (by simpa [noData] using hdg.2) hr
+      (by simpa [noCCalls] using hgs.2) hr
 
-/-- The linker's stack bound, from the frame and the callees of every function, is the program's
-stack bound when no function has a data block. -/
-theorem stackOf_eq (frameModel : FrameModel) (P : Lin.Prog) (hc : noCCalls P.funs = true)
-    (hd : noData P.funs = true) :
-    stackOf frameModel (P.funs.map fun f => (f.frame, callees f)) P.main = P.stackBytes frameModel := by
+/-- The linker's stack bound, from the frame, the data block and the callees of every function, is
+the program's stack bound when no function calls a C function. -/
+theorem stackOf_eq (frameModel : FrameModel) (P : Lin.Prog) (hc : noCCalls P.funs = true) :
+    stackOf frameModel (P.funs.map fun f => (f.frame, callees f)) (P.funs.map (·.data)) P.main =
+      P.stackBytes frameModel := by
   unfold stackOf Lin.Prog.stackBytes Lin.needs
-  rw [List.map_map]
+  rw [List.zip_map', List.map_map]
   congr 1
-  refine needsFrom_congr _ _ _ _ ?_ hc ?_ hd ?_
+  refine needsFrom_congr _ _ _ _ ?_ hc ?_
   · simp only [noCCalls, List.all_eq_true, List.mem_map]
     rintro _ ⟨f, -, rfl⟩ ins hins
     simp only [Function.comp, List.mem_map] at hins
     obtain ⟨_, -, rfl⟩ := hins
     rfl
-  · simp [noData]
   simp only [List.map_map]
   apply List.map_congr_left
   intro f _
   simp only [Function.comp, Prod.mk.injEq, true_and]
-  exact callees_calls _ _ _ _
+  exact callees_calls "" f.frame [] (callees f)
 
 /-! ## A module's object depends on its imports' signatures only -/
 

@@ -23,12 +23,11 @@ the constructor and the loop's iterations, so the Flat clock is exactly the step
 instrumented semantics `Exp.exec`, and later passes must bound their work by the ticks they inherit.
 
 The semantics is a small-step machine with an explicit continuation stack, in which a call pushes a
-`ret` continuation holding the caller's frame. It takes the address `D` of the data region as a
-parameter, which only the statement `base x` reads, so a lowered program finds its static memory
-wherever the loader places it. `next costModel D oracle s` is the transition, which is total. A
-state whose world has halted steps to itself, and so does a finished program, which is `skip` with
-an empty continuation. `Flat.sem costModel D` is never stuck, because memory is total here and only
-Lin bounds it to a data region.
+`ret` continuation holding the caller's frame. Each activation has a block of bytes, which the
+statement `block x` reads the base of, and the root activation's block holds the program's root.
+`next costModel oracle s` is the transition, which is total. A state whose world has halted steps
+to itself, and so does a finished program, which is `skip` with an empty continuation.
+`Flat.sem costModel` is never stuck, because memory is total here and Flat checks no access.
 
 See doc/design/compiler.md.
 -/
@@ -168,8 +167,6 @@ inductive Stmt where
   | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg) (c : Option Nat := none)
   /-- Pays for one Core construct. -/
   | tick (t : Tick)
-  /-- `x := D`, the address of the data region, which the semantics takes as a parameter. -/
-  | base (x : Nat)
   /-- `x :=` the base of the running activation's block. -/
   | block (x : Nat)
 deriving Repr, Inhabited, DecidableEq
@@ -205,7 +202,7 @@ def Operand.eval (f : Frame) : Operand → UInt64
 @[simp] theorem eval_slot (f : Frame) (x : Nat) : Operand.eval f (.slot x) = f x := rfl
 @[simp] theorem eval_imm (f : Frame) (w : UInt64) : Operand.eval f (.imm w) = w := rfl
 
-/-- Byte-addressed memory. It is total, and Lin bounds it by its data region. -/
+/-- Byte-addressed memory. It is total, and Lin bounds every access to a live block. -/
 abbrev Heap := UInt64 → UInt8
 
 /-- A little-endian load. -/
@@ -344,8 +341,8 @@ theorem extRun_prefix (oracle : Oracle) (sym : String) (nr : Bool) (args : List 
     (h : Heap) (w : World) : w.events <+: (extRun oracle sym nr args f h w).2.2.events := by
   rw [extRun_world_eq]; exact World.call_prefix _ _ _ _
 
-/-- One transition of a running state, one that has not halted, with the data region at `D`. -/
-def exec1 (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) : State :=
+/-- One transition of a running state, one that has not halted. -/
+def exec1 (costModel : CostModel) (oracle : Oracle) (s : State) : State :=
   match s.cur, s.kont with
   | .skip, [] => s
   | .skip, .seq b :: k => { s with cur := b, kont := k }
@@ -373,23 +370,22 @@ def exec1 (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) : S
     let r := extRun oracle sym nr args s.frame s.mem s.world
     { s with cur := .skip, frame := s.frame.set x r.1, mem := r.2.1, world := r.2.2 }
   | .tick t, _ => { s with cur := .skip, clock := s.clock + t.cost costModel }
-  | .base x, _ => { s with cur := .skip, frame := s.frame.set x D }
   | .block x, _ => { s with cur := .skip, frame := s.frame.set x s.blocks.cur.base }
 
 /-- The transition function, in which a halted state stutters. -/
-def next (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) : State :=
-  if s.world.halted then s else exec1 costModel D oracle s
+def next (costModel : CostModel) (oracle : Oracle) (s : State) : State :=
+  if s.world.halted then s else exec1 costModel oracle s
 
 /-- `n` transitions. -/
-def nextN (costModel : CostModel) (D : UInt64) (oracle : Oracle) : Nat → State → State
+def nextN (costModel : CostModel) (oracle : Oracle) : Nat → State → State
   | 0, s => s
-  | n + 1, s => nextN costModel D oracle n (next costModel D oracle s)
+  | n + 1, s => nextN costModel oracle n (next costModel oracle s)
 
-/-- Flat as a `Sem` for cost model `costModel` and the data region at address `D`. Its events are
+/-- Flat as a `Sem` for cost model `costModel`. Its events are
 the world's, its clock is the sum of the ticks executed, and it has no stuck states. -/
-abbrev sem (costModel : CostModel) (D : UInt64) : Sem where
+abbrev sem (costModel : CostModel) : Sem where
   State := State
-  step oracle s := some (next costModel D oracle s)
+  step oracle s := some (next costModel oracle s)
   events s := s.world.events
   clock s := s.clock
 
@@ -407,46 +403,46 @@ def Prog.init (p : Prog) (start : Start) : State :=
 
 /-! ## Basic laws -/
 
-theorem run_eq (costModel : CostModel) (D : UInt64) (oracle : Oracle) :
-    ∀ (n : Nat) (s : State), (sem costModel D).run oracle s n = some (nextN costModel D oracle n s)
+theorem run_eq (costModel : CostModel) (oracle : Oracle) :
+    ∀ (n : Nat) (s : State), (sem costModel).run oracle s n = some (nextN costModel oracle n s)
   | 0, _ => rfl
   | n + 1, s => by
-    rw [Sem.run_succ]; exact run_eq costModel D oracle n (next costModel D oracle s)
+    rw [Sem.run_succ]; exact run_eq costModel oracle n (next costModel oracle s)
 
-theorem nextN_add (costModel : CostModel) (D : UInt64) (oracle : Oracle) :
-    ∀ (m n : Nat) (s : State), nextN costModel D oracle (m + n) s = nextN costModel D oracle n (nextN costModel D oracle m s)
+theorem nextN_add (costModel : CostModel) (oracle : Oracle) :
+    ∀ (m n : Nat) (s : State), nextN costModel oracle (m + n) s = nextN costModel oracle n (nextN costModel oracle m s)
   | 0, n, s => by simp [nextN]
   | m + 1, n, s => by
-    rw [Nat.add_right_comm]; exact nextN_add costModel D oracle m n (next costModel D oracle s)
+    rw [Nat.add_right_comm]; exact nextN_add costModel oracle m n (next costModel oracle s)
 
-theorem exec1_mono (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) :
-    s.world.events <+: (exec1 costModel D oracle s).world.events ∧ s.clock ≤ (exec1 costModel D oracle s).clock := by
+theorem exec1_mono (costModel : CostModel) (oracle : Oracle) (s : State) :
+    s.world.events <+: (exec1 costModel oracle s).world.events ∧ s.clock ≤ (exec1 costModel oracle s).clock := by
   unfold exec1
   split <;> (try split) <;> simp [extRun_prefix]
 
-theorem next_mono (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s : State) :
-    s.world.events <+: (next costModel D oracle s).world.events ∧ s.clock ≤ (next costModel D oracle s).clock := by
+theorem next_mono (costModel : CostModel) (oracle : Oracle) (s : State) :
+    s.world.events <+: (next costModel oracle s).world.events ∧ s.clock ≤ (next costModel oracle s).clock := by
   unfold next; split
   · exact ⟨List.prefix_refl _, Nat.le_refl _⟩
-  · exact exec1_mono costModel D oracle s
+  · exact exec1_mono costModel oracle s
 
 /-- Flat only extends the trace and never decreases the clock. -/
-theorem sem_mono (costModel : CostModel) (D : UInt64) : (sem costModel D).Mono where
-  events oracle s s' h := by cases h; exact (next_mono costModel D oracle s).1
-  clock oracle s s' h := by cases h; exact (next_mono costModel D oracle s).2
+theorem sem_mono (costModel : CostModel) : (sem costModel).Mono where
+  events oracle s s' h := by cases h; exact (next_mono costModel oracle s).1
+  clock oracle s s' h := by cases h; exact (next_mono costModel oracle s).2
 
 /-! ## Reachability -/
 
 /-- `s'` is reachable from `s` in some number of transitions. -/
-def Reach (costModel : CostModel) (D : UInt64) (oracle : Oracle) (s s' : State) : Prop :=
-  ∃ n, nextN costModel D oracle n s = s'
+def Reach (costModel : CostModel) (oracle : Oracle) (s s' : State) : Prop :=
+  ∃ n, nextN costModel oracle n s = s'
 
-theorem Reach.refl {costModel : CostModel} {D : UInt64} {oracle : Oracle} (s : State) : Reach costModel D oracle s s :=
+theorem Reach.refl {costModel : CostModel} {oracle : Oracle} (s : State) : Reach costModel oracle s s :=
   ⟨0, rfl⟩
 
 /-- One transition of a running state is `exec1`. -/
-theorem next_run {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s : State}
-    (h : s.world.halted = false) : next costModel D oracle s = exec1 costModel D oracle s := by simp [next, h]
+theorem next_run {costModel : CostModel} {oracle : Oracle} {s : State}
+    (h : s.world.halted = false) : next costModel oracle s = exec1 costModel oracle s := by simp [next, h]
 
 /-! ## Frame discipline
 
@@ -475,7 +471,6 @@ def Stmt.Within : Stmt → Nat → Prop
     (∀ a l, ExtArg.mem a l ∈ args → OpsBelow [a, l] n) ∧
     ∀ a l, ExtArg.outMem a l ∈ args → OpsBelow [a, l] n
   | .tick _, _ => True
-  | .base x, n => x < n
   | .block x, n => x < n
 
 end Millipede.Flat

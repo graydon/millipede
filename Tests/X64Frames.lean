@@ -34,7 +34,6 @@ def chain (n F : Nat) : Lin.Prog where
         [.slot 2], 0⟩) ++
     [⟨"main", F, [.call (n - 1) [.imm 0] 1, .ext "exit" true 2 [.word (.slot 1)]], [], 0⟩]
   main := n
-  mem := 0
 
 /-- The x64 backend from a Lin program to ELF bytes, without the budget check, together with the
 allocated program. -/

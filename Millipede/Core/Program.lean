@@ -10,7 +10,7 @@ public import Millipede.Core.Safe
 # Programs
 
 A program has no global variables. It owns one value, the root, of type `p.State`, which lives in
-static storage. `init` runs once and produces the root, and `step` then runs again and again, each
+the data block of the entry function `main` on the stack. `init` runs once and produces the root, and `step` then runs again and again, each
 time with `&mut root`. In the value semantics a `mut` parameter is a lens, so `step` receives the
 root's value and hands back its updated value, and its type is `Exp [] [State] State`. Every
 container the program uses is a field of the root or lives in a frame.
@@ -30,7 +30,7 @@ activation keeps its data in its own block, so `main`'s block of `mainData` byte
 `Exp.denote_halted`, and `events_halted` extends it to every later step. `safe_of_total` makes a
 program without partial operations `Safe`, from `Exp.safe_of_total`. The stack lemmas
 `stackBound_eq_some`, `stackBound_of_nil` and `stackBound_none` say when a program has the stack
-bound `stackBytes`, and `stackBytes_le_stackOwn` says that `stackOwn` bounds it, from
+bound `stackOwn`, and `stackBytes_le_stackOwn` says that `stackOwn` bounds `stackBytes`, from
 `Exp.stackBytes_le_ownStackBytes`.
 -/
 
@@ -117,8 +117,8 @@ theorem safe_of_total (p : Program) (hi : p.init.total = true) (hs : p.step.tota
   fun oracle => ⟨Exp.safe_of_total oracle _ hi _ _, fun _ => Exp.safe_of_total oracle _ hs _ _⟩
 
 /-- The stack bound of a program under frame model `frameModel`. `init` and `step` run in one main
-frame, which holds the slots of the larger of the two bodies, since the root lives in static
-storage. The frames of the calls inside `init` or `step` come on top. Since `frameModel` is
+frame, which holds the slots of the larger of the two bodies, and the measure leaves out every
+activation's data block, which `stackOwn` adds. The frames of the calls inside `init` or `step` come on top. Since `frameModel` is
 monotone, any layout whose main frame has at most this many slots fits. -/
 def stackBytes (p : Program) (frameModel : FrameModel) : Nat :=
   frameModel.frame (frameWords (max p.init.slotWords p.step.slotWords)) +
@@ -147,20 +147,21 @@ theorem stackBytes_le_stackOwn (p : Program) (frameModel : FrameModel) :
 /-- The C functions that the program calls, each once, with what the program assumes about it. -/
 def cExts (p : Program) : List (String × CExt) := (p.init.cExts ++ p.step.cExts).eraseDups
 
-/-- The program's stack bound when it has one. It is `stackBytes frameModel` when every C function
+/-- The program's stack bound when it has one. It is `stackOwn frameModel`, the bound that the
+compiled program is proved to keep, when every C function
 the program calls declares its stack, and `none` when one does not, since that function may use any
 amount of stack. -/
 def stackBound (p : Program) (frameModel : FrameModel) : Option Nat :=
-  if p.cExts.all (·.2.stack.isSome) then some (p.stackBytes frameModel) else none
+  if p.cExts.all (·.2.stack.isSome) then some (p.stackOwn frameModel) else none
 
-/-- A stack bound that the program has is `stackBytes`. -/
+/-- A stack bound that the program has is `stackOwn`. -/
 theorem stackBound_eq_some {p : Program} {frameModel : FrameModel} {n : Nat}
-    (h : p.stackBound frameModel = some n) : n = p.stackBytes frameModel := by
+    (h : p.stackBound frameModel = some n) : n = p.stackOwn frameModel := by
   unfold stackBound at h; split at h <;> simp_all
 
-/-- A program that calls no C function has the stack bound `stackBytes`. -/
+/-- A program that calls no C function has the stack bound `stackOwn`. -/
 theorem stackBound_of_nil {p : Program} (frameModel : FrameModel) (h : p.cExts = []) :
-    p.stackBound frameModel = some (p.stackBytes frameModel) := by
+    p.stackBound frameModel = some (p.stackOwn frameModel) := by
   simp [stackBound, h]
 
 /-- A program that calls a C function without a declared stack has no stack bound. -/
@@ -174,8 +175,8 @@ theorem stackBound_none {p : Program} {frameModel : FrameModel} {s : String} {x 
 a cost model of the program uses to charge each C call its declared cost per event. -/
 def sysCost (p : Program) (c : SysCost) : SysCost := c.withC p.cExts
 
-/-- The static memory footprint in bytes, which is the root in static storage plus the larger
-footprint of `init` and `step`. -/
+/-- The static memory footprint in bytes, which is the root plus the larger footprint of `init`
+and `step`. -/
 def footprint (p : Program) : Nat :=
   p.State.size + max p.init.footprint p.step.footprint
 

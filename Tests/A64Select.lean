@@ -46,7 +46,7 @@ def a64Run (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes 
 
 /-- Events of a program compiled for arm64 and run for `fuel` machine steps. -/
 def a64Events (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List Event) := do
-  let img ← a64Image (Lin.linearize (lowerProg p) p.memBytes)
+  let img ← a64Image (Lin.linearize (lowerProg p) p.mainData)
   let s ← (Asm.msem A64.isa A64.linux).run oracle (img.init A64.linux, 0) fuel
   pure s.1.world.events
 

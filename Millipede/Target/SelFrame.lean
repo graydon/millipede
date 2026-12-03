@@ -36,7 +36,7 @@ activation large enough, or else the registers.
 
 This module defines the convention `Conv` and the parts of the frame relation of one activation:
 `LocsOk` for its locations, `callerView` for the view it leaves its caller, `RetOk` and `retVal`
-for its return address, `BotOk` for the bottom activation and `DataOk` for the data region. The
+for its return address and `BotOk` for the bottom activation. The
 relation over the whole stack, `FramesB`, and the relation `MatchAt` of a Lin state to a machine
 state are in Millipede/Target/SelBlocks.lean.
 
@@ -47,8 +47,6 @@ state are in Millipede/Target/SelBlocks.lean.
   after a step that changes the running locations but no save word.
 - `Conv.slot_lt` places a slot below the data block, and `Conv.fw_lt_next` starts the caller's
   frame above the words of a function that stores its return address.
-- `dataOk_init` gives `DataOk` at the start, and `dataOk_keep` keeps it when the region's bytes
-  are unchanged.
 -/
 
 namespace Millipede.Sel
@@ -98,7 +96,7 @@ structure Conv (A : Asm.Arch) where
   xferLen : Nat := 0
   /-- The bytes the stack bound charges for the bottom activation beyond its words. -/
   dtop : Nat
-  /-- Extra invariants of the running function's address, the region base and the frame word. -/
+  /-- Extra invariants of the running function's address, the stack region's base and the frame word. -/
   ok : UInt64 → Nat → Nat → Prop
   /-- An invariant of every function symbol's address, such as 4-byte alignment on arm64. -/
   fnAddr : UInt64 → Prop
@@ -114,7 +112,7 @@ structure Conv (A : Asm.Arch) where
   /-- The clobber set of each instruction: the locations its code destroys, which no value live
   after it may occupy unless it defines them (`RegAlloc.Live.clobOk`). -/
   kill : Lin.Instr → Nat → Bool := fun _ _ => false
-  /-- An invariant of the registers in every related state, given the symbol map: on arm64, that `x29` holds the data region's address. -/
+  /-- An invariant of the registers in every related state, given the symbol map. -/
   regOk : (String → Option UInt64) → A.isa.Regs → Prop := fun _ _ => True
   /-- The data block's first word in an activation of a function, counted from the activation's
   first word. The save words and slots lie below it and the block's words from it on. -/
@@ -234,15 +232,6 @@ whether or not the callee writes it. -/
 def Conv.Full {A : Asm.Arch} (C : Conv A) : Prop :=
   ∀ P g x, x < C.k → x < calleeFrame P g → C.saves P g x = true
 
-/-- The address at which Lin's data region starts under the convention `C` and the symbol map
-`symTab`: the address of `mp_mem`, so a Lin address is the machine address itself. -/
-def Conv.base {A : Asm.Arch} (_C : Conv A) (symTab : String → Option UInt64) : UInt64 :=
-  (symTab memSym).getD 0
-
-theorem Conv.base_of {A : Asm.Arch} {C : Conv A} {symTab : String → Option UInt64} {D : UInt64}
-    (h : symTab memSym = some D) : C.base symTab = D := by
-  simp [Conv.base, h]
-
 /-- An instruction that falls through, keeps the stack pointer, the register invariant
 `C.regOk` and the return-address register. -/
 def StraightC {A : Asm.Arch} (C : Conv A) (abi : Abi A.isa) (oracle : Oracle) (i : A.isa.Instr) : Prop :=
@@ -330,11 +319,6 @@ def BotOk (m : Memory) (g j : Nat) (rv : RegView) (r : UInt64) : Prop :=
   | .ext _ ra regs => j + C.next (calleeFn P g) = N ∧ C.lra (calleeFn P g) = false ∧
       retVal C P lo m g j r = ra ∧ ∀ x, x < C.k → callerView lo (C.saves P g) m j rv x = regs x
 
-/-- The data region `mp_mem` is at some address `D` below the stack region and holds Lin's
-memory from `C.base symTab` on. -/
-def DataOk (m : Memory) (h : Flat.Heap) : Prop :=
-  ∃ D : UInt64, symTab memSym = some D ∧ D.toNat + P.mem ≤ lo ∧ DataRel D P.mem m (hshift h (C.base symTab))
-
 end Rel
 
 variable {A : Asm.Arch} {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
@@ -351,12 +335,10 @@ theorem writable_frame {m m' : Memory} (h : Memory.Frame m m') (a : UInt64) :
 /-- The bytes a system call may write besides its own stay where they were across stores. -/
 theorem scr_frame {m m' : Memory}
     (h : ∀ i y, C.scr symTab lo (wa lo i) y → y.toNat < lo + 8 * i ∧
-      (∀ D, symTab memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat) ∧
       m.writable y = true) (hF : Memory.Frame m m') :
     ∀ i y, C.scr symTab lo (wa lo i) y → y.toNat < lo + 8 * i ∧
-      (∀ D, symTab memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat) ∧
       m'.writable y = true := fun i y hy =>
-  ⟨(h i y hy).1, (h i y hy).2.1, (writable_frame hF y).trans (h i y hy).2.2⟩
+  ⟨(h i y hy).1, (writable_frame hF y).trans (h i y hy).2⟩
 
 /-- `LocsOk` depends on the view only below `k + c`. -/
 theorem locsOk_view {k c : Nat} {rv rv' : RegView} {m : Memory} {j F : Nat} {fr : Flat.Frame}
@@ -459,28 +441,5 @@ did not write. -/
 def savedFrame (lo : Nat) (sv keep : Nat → Bool) (mem : Memory) (j' : Nat) (fr : Flat.Frame) :
     Flat.Frame :=
   fun x => if sv x = true ∧ keep x = false then word mem lo (j' + x) else fr x
-
-/-- The data region survives machine steps that keep the permissions and every byte below the
-stack region. -/
-theorem dataOk_keep {m m' : Memory} {h : Flat.Heap} (hlo : lo ≤ 2 ^ 47) (hD : DataOk C P symTab lo m h)
-    (hF : Memory.Frame m m') (hl : LowSame lo m m') : DataOk C P symTab lo m' h := by
-  obtain ⟨D, hσ, hle, hR⟩ := hD
-  refine ⟨D, hσ, hle, dataRel_congr hR hF fun i hi => hl _ ?_⟩
-  have := D.toNat_lt
-  rw [UInt64.toNat_add]; simp only [UInt64.toNat_ofNat'] at this ⊢
-  have h1 : i % 2 ^ 64 = i := Nat.mod_eq_of_lt (by omega)
-  rw [h1, Nat.mod_eq_of_lt (by omega)]; omega
-
-/-- At the start, the zero-initialised data region `mp_mem` holds Lin's memory of zeros. -/
-theorem dataOk_init_mem {m : Memory} (hb : (memSym, P.mem) ∈ AP.bss) (hB : AP.BssAt symTab m)
-    (hbelow : ∀ b ∈ AP.bss, ∀ D, symTab b.1 = some D → D.toNat + b.2 ≤ lo) :
-    DataOk C P symTab lo m (fun _ => 0) := by
-  obtain ⟨D, hD, hz⟩ := hB _ hb
-  exact ⟨D, hD, hbelow _ hb D hD, fun i hi => hz i hi⟩
-
-theorem dataOk_init {m : Memory} (hbss : AP.bss = [(memSym, P.mem)]) (hB : AP.BssAt symTab m)
-    (hbelow : ∀ b ∈ AP.bss, ∀ D, symTab b.1 = some D → D.toNat + b.2 ≤ lo) :
-    DataOk C P symTab lo m (fun _ => 0) :=
-  dataOk_init_mem (by simp [hbss]) hB hbelow
 
 end Millipede.Sel

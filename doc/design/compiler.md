@@ -63,32 +63,30 @@ refused. The Core optimisation passes then rewrite the program, as described bel
 turns references into pointers, compiles a `match` into a test of the tag, and erases ghost data
 and proofs. A small value that is never borrowed is kept in frame slots instead of memory. On a
 scrutinee in memory, the other arm of a `case` takes the rest of the value as it takes a payload,
-so a rest that fits in frame slots is loaded into them. The root lives in static storage, and each
-reactor step runs on it in place. A constructor of at least 64 bytes that fills an array with a
+so a rest that fits in frame slots is loaded into them. The root lives in `main`'s data block, and a
+reactor step that hands back its parameter runs on it in place. A constructor of at least 64 bytes that fills an array with a
 literal, such as `Vector.replicate n 0`, or that takes a large variable from memory, is written by
 a loop of 8-byte stores or copies, whose iterations charge the tick `words` so that the clock still
 equals Core's step count. `lower` refuses the constructs it cannot lower, each with a
 message naming the construct.
 
-The root and every frame live in the data region `[D, D + M)`, where `M` is the program's static
-memory size. The Flat and Lin semantics take the address `D` as a parameter. The lowered main
-function starts with the instruction `base BP`, which writes `D` into the frame slot `BP`, so every
-address the lowered code forms is `BP` plus an offset or a pointer read from memory. The proofs of
-`lower` and `linearize` therefore hold for every `D` with `D + M < 2^64`. Selection takes for `D`
-the address of the zero-filled region `mp_mem` and selects `base x` as the load of that address, so
-a Lin address is the machine address.
+Each activation of a Flat or Lin run, which is `main` or one call, owns a data block whose size
+is its function's declared data size. The block holds the activation's values that live in
+memory, the copies of its calls' arguments and its calls' results, and `main`'s block holds the
+root at offset 0. The lowered code of every function starts with the instruction `block BP`, which
+writes the base of the running activation's block into the frame slot `BP`, so every address the
+code forms is `BP` plus an offset, or a pointer read from memory. Each variable sits at a static
+offset in its block, which the lowering allocates by a watermark.
 
-Each activation of a Flat or Lin run owns a data block, whose size is its function's declared data
-size, and the state records the blocks of all live activations together with a stack oracle and a
-count of the calls made so far. The root activation's block is the data region, and the root has
-a separate stack base below which `main`'s callees are placed. At a call, the oracle's entry for the
+The semantics places the blocks. The state records the blocks of all live activations together
+with a stack oracle and a count of the calls made so far. At a call, the oracle's entry for the
 current count gives a gap and the block's initial bytes, so the callee's block lies that gap below
-the caller's stack base and starts with the bytes a real stack would hold there. The instruction
-`block x` writes the running activation's block base into slot `x`. In Lin, a load, store or extern
-buffer that does not lie inside a live block gets stuck, while Flat has no such check. Every pass
-from Core to Lin holds for every oracle and every initial root bytes. The lowering gives every
-function data size 0 and emits no `block`, and the x64 selector refuses both a `block` instruction
-and a function with nonzero data.
+the caller's and starts with the bytes a real stack would hold there. The state also holds lent blocks, ranges that another program lends for the whole run, and these
+are empty in every run the compiler's theorems cover today. A load, store or extern buffer of Lin
+that lies inside no live or lent block gets stuck, while Flat has no such check.
+Every pass from Core to Lin holds for every oracle and every initial bytes of the root's block, and
+selection takes the oracle that the machine's own stack gives, so a Lin address is the machine
+address.
 
 `hoist` turns a Flat program, which carries a callee's code at every call site, into a table with
 one function for each distinct callee, in which a call names a function of the table. Two calls
@@ -115,40 +113,39 @@ constant's key is its name, another closed argument's key is a hash of its term,
 no key. An instance therefore has the same name in every module and every program, and each
 instance is a function of the table.
 
-A callee's reference parameter is one address, or two when its type is a pair of two fields of
-one shape and the callee uses it only through its fields, in which case the two addresses are
-those of the fields. This calling convention follows from the callee alone, and a caller passes
-each place in that form, so the key of a callee does not depend on the places its callers pass and
-the callee is lowered once. A slice is passed as the address of its first element and its length
-as a separate word.
+Every call uses the standard C calling convention of the target, in which each parameter is one
+argument word. A one-word scalar that the callee never addresses is passed as its value. A
+reference or slice is passed as the address of its place, so the callee reads and writes the
+caller's memory directly and nothing is copied when the call begins or ends, and a slice's length
+is a hidden parameter of its own. Any other owned value, such as a structure or an array, is copied by
+the caller into a temporary of the caller's block and passed as the temporary's address, so the
+callee reads the copy and the caller's variable is not shared with it.
 
-A parameter passed by value is one argument word, as in C. A one-word scalar that the callee never
-addresses is passed as its value, and any other value, such as a structure or an array, is copied
-by the caller into a temporary of the caller's own memory and passed as the temporary's address,
-so the callee reads the copy and the caller's variable is not shared with it. A result of at most
-two words that the callee can compute into frame slots is returned in registers. Any other result
-goes through a hidden result pointer, the address of the caller's destination, which the caller
-passes as the first argument word and the callee returns as its result word. The callee computes
-such a result in its own memory and copies it through the pointer when it returns. A call that
-needs more than six argument words, counting its parameters, the result pointer and the region
-base, is refused.
+A result of a call without reference parameters that fits in frame slots is returned in
+registers. A call with reference parameters returns a result of one or two words that fits in
+frame slots in registers too, and any other result that has bytes through a hidden result pointer,
+the address of a buffer in the caller's block, which the caller passes as the
+first argument word. The callee computes the result in its own block and copies it through the
+pointer when it returns. A call that needs more than six argument words is refused, because the
+lowering never passes arguments on the stack.
+
+A reference to a pair of elements of one array, whose type is a pair of two fields of one shape,
+is passed as two addresses when the callee uses it only through its fields. The caller stores the
+two addresses in a 16-byte temporary of its block and passes the temporary's address, the callee
+copies the two addresses into its own block, and these words come after all the other argument
+words. This calling convention follows from the callee alone, and a caller passes each place in
+that form, so the key of a callee does not depend on the places its callers pass and the callee is
+lowered once.
 
 A program can also be compiled module by module. Each Lean module that declares functions of the
 program becomes a module unit, and its backend compile reads only the signatures of the functions
 it calls in other modules. A signature holds the number of words returned, the frames before and
 after register allocation, the parameters' locations, the locations live at entry, a bound on
-the instructions that run from the entry, rounded up so that a small change of the callee keeps it,
-and the function's memory need, which is the bytes from its base pointer that it and its callees use.
+the instructions that run from the entry, rounded up so that a small change of the callee keeps it.
 A module names other modules' functions by symbol and compiles to one object for each of its
 functions and one for its constant buffers, so its objects depend only on its own functions and the
-signatures it imports. The top module records the entry's memory need as a constant plus the
-callees it calls at each offset, and the link evaluates that form with the memory needs the modules
-export and emits the data region itself. Only the entry function reads the data region's address,
-and a module is refused when another of its functions does. A module is also refused when a call
-passes its callee a base pointer at which the callee's memory need does not fit in the caller's,
-which a forward analysis of the allocated code tracks and a check of one instruction at a time
-confirms. In the top module the entry's base pointer is the data region's address, and its memory
-need is the value of its form under the memory needs of the module's own functions and imports. The linker checks that every module was compiled against
+signatures it imports. A function with a data block is compiled only in a whole program, because the linker computes the
+stack bound of a program from each function's frame and callees alone. The linker checks that every module was compiled against
 the signatures the others export, and the compiler checks that the program the modules make
 together refines the linearized program. The link keeps only the objects of functions that the
 entry reaches, so a library function that nothing calls takes no space in the executable.
@@ -191,9 +188,13 @@ allocation, and the allocator then drops every move or operation whose value is 
 `select` translates Lin to Asm. Each Lin instruction becomes a fixed block of machine
 instructions. An operand in a register location is used in place, and any other operand is
 loaded into a scratch register. If the selector refuses a program with caller-saved locations, it
-selects it again with preserved ones only, and then with slot locations only. A load or store of
-the data region uses the ISA's form of a register plus a displacement, such as `[a + off]` on
-x64.
+selects it again with preserved ones only, and then with slot locations only. A load or store
+uses the ISA's form of a register plus a displacement, such as `[a + off]` on x64.
+
+A function's frame on x64 holds, from `rsp` up, its slots and the words where it saves preserved
+registers, then its data block, then padding and the return address. The slots and the block
+together are rounded so that `rsp` is a multiple of 16 at every call, and `block x` is selected as
+`lea x, [rsp + 8 * dataOff]`, where `dataOff` is the number of words of slots and saves.
 A forward jump whose target the code reaches by falling through ticks, moves of a
 location to itself and other such jumps is selected as no code (`mpc --no-jumps` turns this
 off). A system call is selected as the target's trap, which on Linux is one instruction and on other
@@ -203,7 +204,7 @@ The budget check, described under cost and stack bounds below, refuses a program
 code may run more instructions in a reactor step than the target's cost model allows.
 
 `assemble` encodes the instructions into a `.text` section and the constant data into a
-`.rodata` section, and records the static data region as a `.bss` section. It resolves the jumps
+`.rodata` section. It resolves the jumps
 inside a function itself and leaves a relocation for every reference to another function or to
 data. Each function and data item gets a symbol, and the object of a whole program exports only its
 entry function. `link`
@@ -319,7 +320,7 @@ bounds the instructions of every reactor step by the steps that the source takes
 pass adds steps to a run, so this holds for every option set.
 
 The stack bound needs no check. A theorem shows, for every frame model, that the static stack
-bound of the Lin program is at most the source bound `p.stackBytes frameModel` described in
+bound of the Lin program is at most the source bound `p.stackOwn frameModel` described in
 [resources.md](resources.md). The linker asks for the stack bound of the selected program after
 register allocation, which the writer records in the file, and the machine stays within that
 size.
@@ -330,7 +331,7 @@ The compiler emits position-independent code only. Every reference from code to 
 is relative to the program counter, so a linked image needs no relocation when it is loaded, and
 the loader models stay simple.
 
-Internal calls use a convention of Millipede's own, which is described with each target in
-[targets.md](targets.md). The shared selection layer uses an ISA's immediate forms where it has
+Every call of a Millipede function or of a C function uses the target's standard C calling
+convention, which [targets.md](targets.md) describes with each target. The shared selection layer uses an ISA's immediate forms where it has
 them, such as x64's sign-extended 32-bit immediates and arm64's `add`, `sub` and `cmp` with an
 immediate below 4096 and stores of zero from `xzr`.

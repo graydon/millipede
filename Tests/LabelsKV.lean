@@ -47,14 +47,13 @@ mp policy kvPol := rawPol
       then returns that request, so the bytes reach the server only as a well-formed request"
     by KReq.parseAt.spec
 
-mp flow handle under kvPol (s : .untrusted) (pos : .trusted) (q : .trusted) (tab : .trusted)
-  (resp : .trusted) (out : .trusted) returns .trusted
+mp flow handle under kvPol (s : .untrusted) (st : .trusted) (out : .trusted) returns .trusted
 
-mp flow srvStep under kvPol {r : inb := .untrusted, inLen := .trusted, pos := .trusted,
-  eof := .trusted, tab := .trusted, req := .trusted, resp := .trusted, out := .trusted}
+mp flow srvStep under kvPol {r : inb := .untrusted, inLen := .trusted, eof := .trusted,
+  st := .trusted, out := .trusted}
 
-mp flow program kvsrv under kvPol {root : inb := .untrusted, inLen := .trusted, pos := .trusted,
-  eof := .trusted, tab := .trusted, req := .trusted, resp := .trusted, out := .trusted}
+mp flow program kvsrv under kvPol {root : inb := .untrusted, inLen := .trusted, eof := .trusted,
+  st := .trusted, out := .trusted}
 
 /-- The exit criterion of the server's information flow: for two oracles that agree on everything
 a trusted observer sees, which is everything but the bytes `read` delivers, after any number of
@@ -62,18 +61,18 @@ steps either the parser returned different requests to the two runs, or the stor
 traces contain the same events with their trusted parts. -/
 example (oracle₁ oracle₂ : Oracle) (horacle : OAgree .trusted kvPol oracle₁ oracle₂) (n : Nat)
     (hlog : kvsrv.elog kvPol.endorsers oracle₁ n = kvsrv.elog kvPol.endorsers oracle₂ n) :
-    (kvsrv.run oracle₁ n).root.tab = (kvsrv.run oracle₂ n).root.tab ∧
+    (kvsrv.run oracle₁ n).root.st.tab = (kvsrv.run oracle₂ n).root.st.tab ∧
       (kvsrv.events oracle₁ n).filterMap (Event.view .trusted kvPol) =
         (kvsrv.events oracle₂ n).filterMap (Event.view .trusted kvPol) := by
   rcases kvsrv.flow_sound .trusted oracle₁ oracle₂ horacle n with hd | ⟨_, hr, hw⟩
   · exact absurd hlog hd.ne
-  · exact ⟨hr.2.2.2.2.1 rfl, hw.2⟩
+  · exact ⟨congrArg KState.tab (hr.2.2.2.1 rfl), hw.2⟩
 
 /-! ## Rejected flows -/
 
 /-- error: the extern "exit" is called under a test of data labelled Integ.untrusted, above its sink, which is labelled Integ.trusted; the data comes from field `inb` of `r` -/
 #guard_msgs in
-mp flow srvStep under rawPol {r : inb := .untrusted, inLen := .trusted, pos := .trusted,
-  eof := .trusted, tab := .trusted, req := .trusted, resp := .trusted, out := .trusted}
+mp flow srvStep under rawPol {r : inb := .untrusted, inLen := .trusted, eof := .trusted,
+  st := .trusted, out := .trusted}
 
 end Millipede.Tests.FormatKV

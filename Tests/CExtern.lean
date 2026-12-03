@@ -107,7 +107,7 @@ A call of `memchr` adds its declared 64 bytes to the bound, a call of the same f
 with no stack use adds one word for the return address that `call` pushes, and `strlen` leaves the
 program without a bound. -/
 
-#guard pMem.stackBound X64.frameModel = some (pZero.stackBytes X64.frameModel + 56)
+#guard pMem.stackBound X64.frameModel = some (pZero.stackOwn X64.frameModel + 56)
 #guard pLen.stackBound X64.frameModel = none
 #guard pMem.cExts = [("memchr", { cost := some (.add (.const 40) (.len 0 "s")), stack := some 64 })]
 
@@ -227,7 +227,7 @@ def cExtsC : List (String × CExt) :=
 /-- The unit of `pC` for x64 without Core passes, as `#mp_emit` writes it. -/
 def unitC : CompUnit :=
   { name := "pC", desc := "calls c_count, c_add and c_pair", safeThm := "", widths := [64], narrow := "",
-    externs := pC.externs, cExts := pC.cExts, memBytes := pC.memBytes, opt := Opt.Config.none,
+    externs := pC.externs, cExts := pC.cExts, mainData := pC.mainData, opt := Opt.Config.none,
     secs := [{ target := x64Linux.name, stack := 0, cost0 := 0, cost1 := 0,
                code := (Compile.front { opt := Opt.Config.none } pC x64Linux).force }] }
 
@@ -264,9 +264,9 @@ message, and the `#guard_msgs` fails. -/
 
 /--
 info: program Millipede.Tests.CExtern.pLen
-  root            4 bytes (static storage)
+  root            4 bytes (in main's data block)
   footprint       28 bytes (root + the larger of init's and step's values)
-  data region     20 bytes
+  main data       24 bytes (the entry function's data block)
   stack           unknown (a C function declares no stack)
   steps           init ≤ 142, each step ≤ 146 instructions (X64.costModel)
                   (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
@@ -283,10 +283,10 @@ functions (stack ≤ bytes under X64.frameModel; obligations; contract)
 
 /--
 info: program Millipede.Tests.CExtern.pMem
-  root            4 bytes (static storage)
+  root            4 bytes (in main's data block)
   footprint       28 bytes (root + the larger of init's and step's values)
-  data region     20 bytes
-  stack           ≤ 368 bytes (p.stackBytes X64.frameModel)
+  main data       24 bytes (the entry function's data block)
+  stack           ≤ 424 bytes (p.stackOwn X64.frameModel)
   steps           init ≤ 142, each step ≤ 146 instructions (X64.costModel)
                   (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
   C functions     memchr (cost 40 + s.len, stack 64 bytes) (trusted, not proved)

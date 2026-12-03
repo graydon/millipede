@@ -47,9 +47,9 @@ def idOpsFn (fn : Lin.Fn) : Lin.Fn := { fn with code := fn.code.map idOp }
 /-- The program with its identity operations as moves. -/
 def idOps (P : Prog) : Prog := { P with funs := P.funs.map idOpsFn }
 
-theorem exec_idOp (costModel : CostModel) (D : UInt64) (oracle : Oracle) (P : Prog) (fn : Lin.Fn) (i : Instr)
+theorem exec_idOp (costModel : CostModel) (oracle : Oracle) (P : Prog) (fn : Lin.Fn) (i : Instr)
     (s : Lin.State) :
-    Lin.exec costModel D oracle (idOps P) (idOpsFn fn) (idOp i) s = Lin.exec costModel D oracle P fn i s := by
+    Lin.exec costModel oracle (idOps P) (idOpsFn fn) (idOp i) s = Lin.exec costModel oracle P fn i s := by
   unfold idOp
   split
   · rename_i op x a w
@@ -66,8 +66,8 @@ theorem memOk_idOp (b : Blocks) (fr : Flat.Frame) (i : Instr) :
   · rfl
 
 /-- The rewritten program steps exactly as the original from every state. -/
-theorem step_idOps (costModel : CostModel) (D : UInt64) (P : Prog) (oracle : Oracle) (s : Lin.State) :
-    Lin.step costModel D (idOps P) oracle s = Lin.step costModel D P oracle s := by
+theorem step_idOps (costModel : CostModel) (P : Prog) (oracle : Oracle) (s : Lin.State) :
+    Lin.step costModel (idOps P) oracle s = Lin.step costModel P oracle s := by
   simp only [Lin.step, idOps, List.getElem?_map]
   split
   · rfl
@@ -80,7 +80,7 @@ theorem step_idOps (costModel : CostModel) (D : UInt64) (P : Prog) (oracle : Ora
       | some i =>
         simp only [Option.map_some, memOk_idOp]
         split
-        · exact exec_idOp costModel D oracle P fn i s
+        · exact exec_idOp costModel oracle P fn i s
         · rfl
 
 /-- The rewrite keeps every call, so its stack bound is no larger. -/
@@ -124,8 +124,9 @@ theorem wf_idOps {P : Prog} (h : P.Wf) : (idOps P).Wf := by
 def Lock.idOps (P : Prog) : Lock P (idOps P) 0 0 := LockStep.lock
   { R := Eq
     init _ := rfl
-    step := fun h hs => ⟨_, h ▸ (step_idOps _ _ P _ _).trans hs, rfl⟩
+    step := fun h hs => ⟨_, h ▸ (step_idOps _ P _ _).trans hs, rfl⟩
     world := fun h => h ▸ rfl
+    blocks := fun h => h ▸ rfl
     clock := fun h => h ▸ rfl
     boundary := fun {s t} h h1 h2 => by
       subst h
@@ -133,6 +134,6 @@ def Lock.idOps (P : Prog) : Lock P (idOps P) 0 0 := LockStep.lock
       exact ⟨h1, idOpsFn fn, l, by simp [RegAlloc.idOps, hf], by simp [idOpsFn, hc, idOp]⟩
     stackBytes := fun frameModel => by rw [FrameModel.words_zero]; exact stackBytes_idOps frameModel P
     wf := wf_idOps
-    mem := rfl }
+    mainData := by simp only [Lin.Prog.mainData, RegAlloc.idOps, List.getElem?_map, Option.map_map]; cases P.funs[P.main]? <;> rfl }
 
 end Millipede.RegAlloc

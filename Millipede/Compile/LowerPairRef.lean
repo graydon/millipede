@@ -84,12 +84,17 @@ theorem pairSI_rdS (h : Heap) (T : Ty) (Ai Aj : Nat) :
   · rw [pairSI_at_ge (by omega), List.getElem?_append_right (by simp; omega), ← List.getD_eq_getElem?_getD,
       rd_length, rd_getD _ _ _ _ (by omega)]
 
-theorem pairSI_Below {T : Ty} {Ai Aj bound : Nat} (hi : Ai + T.size ≤ bound) (hj : Aj + T.size ≤ bound) :
-    (pairSI T Ai Aj).Below (Ty.pair T T) bound := by
-  simp only [SI.Below, pairSI]
-  rw [show (SI.mk Ai none (some (Ty.pair T T).size) (some (T.size, Aj))).sz (Ty.pair T T) =
-    2 * T.size from pairSI_sz T Ai Aj]
-  omega
+/-- A pair reference's storage is live when both elements are covered and apart from the running
+block's free part from `free` on. -/
+theorem pairSI_live {T : Ty} {Ai Aj free : Nat} {bl : Blocks}
+    (hi : bl.Covers Ai (Ai + T.size)) (hj : bl.Covers Aj (Aj + T.size))
+    (hoi : Disj free (bl.cur.base.toNat + bl.cur.size - free) Ai T.size)
+    (hoj : Disj free (bl.cur.base.toNat + bl.cur.size - free) Aj T.size) :
+    (pairSI T Ai Aj).Live bl free (Ty.pair T T) := by
+  have hsz := pairSI_sz T Ai Aj
+  refine ⟨?_, pairSI_Out.2 ⟨hoi, hoj⟩⟩
+  simp only [pairSI] at hsz ⊢
+  rw [hsz, show 2 * T.size - T.size = T.size by omega]; exact ⟨hi, hj⟩
 
 /-! ## Pushing a pair reference binder -/
 
@@ -98,13 +103,13 @@ theorem pairSI_Below {T : Ty} {Ai Aj bound : Nat} (hi : Ai + T.size ≤ bound) (
 if the binder is writable, neither element is any variable's visible storage. -/
 theorem Lay.pushRef2 {bp n : Nat} (T : Ty) (b : Bool) {varTypes : List Ty} {locs : List Loc} {S : List SI}
     {W : List Bool} {o m Ai Aj : Nat} (hl : Lay bp n varTypes locs S (Flat.noW W)) (ho : n ≤ o)
-    (hom : o + 16 ≤ m) (hd : Disj Ai T.size Aj T.size)
-    (hAi : Ai + T.size ≤ bp + n) (hAj : Aj + T.size ≤ bp + n)
+    (hom : o + 16 ≤ m) (hd : Disj Ai T.size Aj T.size) {bl : Blocks}
+    (hbase : bl.cur.base.toNat = bp) (hc : o + 16 ≤ bl.cur.size) (hv : LiveS bl (bp + n) varTypes S)
+    (hAl : (pairSI T Ai Aj).Live bl (bp + n) (Ty.pair T T))
     (hri : RefsAway bp Ai T.size varTypes locs) (hrj : RefsAway bp Aj T.size varTypes locs)
     (hw : b = true → ∀ x, (InR Ai T.size x ∨ InR Aj T.size x) → ¬ Vis bp varTypes locs S x) :
     Lay bp m (Ty.pair T T :: varTypes) (.ref2 o :: locs) (pairSI T Ai Aj :: S) (b :: Flat.noW W) := by
-  refine ⟨⟨by simp [Loc.off, Loc.size]; omega, ⟨pairSI_pair hd, pairSI_Below (by omega) (by omega),
-    pairSI_Out.2 ⟨by unfold Disj; omega, by unfold Disj; omega⟩⟩, fun _ => rfl,
+  refine ⟨⟨by simp [Loc.off, Loc.size]; omega, ⟨pairSI_pair hd, hAl.out (by omega) (by omega)⟩, fun _ => rfl,
     fun H h => by cases h⟩, ?_, hl.mono (by omega)⟩
   show CompatAll bp (Ty.pair T T) (.ref2 o) (pairSI T Ai Aj) b varTypes locs S (Flat.noW W)
   induction varTypes generalizing locs S W with
@@ -117,24 +122,24 @@ theorem Lay.pushRef2 {bp n : Nat} (T : Ty) (b : Bool) {varTypes : List Ty} {locs
       | nil => trivial
       | cons s' S =>
         have h1 := hl.1.slotLe
-        have h2 := hl.1.below
+        have h2 := hv.1
         have hrest := hl.2.2
         rw [noW_tail] at hrest
         refine ⟨⟨.inl (Or.inr (show l.off + l.size t ≤ o by omega)), (fun o' w e => ?_),
           (fun o' w e => pairSI_Out.2 ⟨hri.1 o' w e, hrj.1 o' w e⟩),
           (fun hb x hx hx' => ?_), (fun hb x hx hx' => ?_)⟩, ?_⟩
         · simp only [Loc.ptr, Option.some.injEq, Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e
-          exact h2.out (by omega)
+          exact h2.out (by omega) (by omega)
         · exact Classical.byContradiction fun hc =>
             hw hb x (pairSI_In.1 hx) (Or.inl ⟨hx', hc⟩)
         · rw [noW_headD] at hb; cases hb
         · rw [noW_tail]
-          exact ih hrest hri.2 hrj.2 (fun hb x hx hv => hw hb x hx (Or.inr (Or.inr hv)))
+          exact ih hrest hv.2 hri.2 hrj.2 (fun hb x hx hv => hw hb x hx (Or.inr (Or.inr hv)))
 
 /-! ## Passing the reference: two addresses -/
 
 section
-variable {run : RunSetting}
+variable {run : RunSetting} {bl : Blocks}
 
 /-- The address code of two elements `q[i], q[j]` of a contiguous place `q`, an array or a `Slots`
 variable, puts element `i`'s address into `RA` and element `j`'s into `RB`. -/
@@ -144,28 +149,28 @@ theorem pairAddr_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : 
     (hfe : FEnvRel f env locs S) (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S)
     (hnq : q.IdxNH S)
     (hni : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
-    (hnj : ∀ m, j = .var m → (S.getD m.idx default).hole = none) (hnL : run.span.Covers bp (bp + n))
-    (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
-    ∃ f', Runs run (pairAddrCode (placeAddr q locs) i j locs T.size) f h f' h ∧ f' BP = f BP ∧
+    (hnj : ∀ m, j = .var m → (S.getD m.idx default).hole = none) (hnL : bl.Covers bp (bp + n))
+    (hnU : bp + n ≤ UInt64.size) (hab : LiveS bl (bp + n) varTypes S) (hsep : bl.Sep) :
+    ∃ f', Runs run bl (pairAddrCode (placeAddr q locs) i j locs T.size) f h f' h ∧ f' BP = f BP ∧
       f' RA = UInt64.ofNat (placeA q S env + (i.denote env).toNat * T.size) ∧
       f' RB = UInt64.ofNat (placeA q S env + (j.denote env).toNat * T.size) := by
-  obtain ⟨f₁, hr₁, hb₁, ha₁, -⟩ := placeAddr_runs (run := run) q hc hf henv hfe hl hnq
-    hL hnp hnL hnU hab
-  have hr₂ := Runs.mov (run := run) RB (.slot RA) f₁ h
+  obtain ⟨f₁, hr₁, hb₁, ha₁, -⟩ := placeAddr_runs (run := run) (bl := bl) q hc hf henv hfe hl hnq
+    hL hnp hnL hnU hab hsep
+  have hr₂ := Runs.mov (run := run) (bl := bl) RB (.slot RA) f₁ h
   let f₂ := f₁.set RB ((Operand.slot RA).eval f₁)
   have hb₂ : f₂ BP = UInt64.ofNat bp := by simp [f₂, Frame.set, hb₁, hf]
   have ha₂ : f₂ RA = UInt64.ofNat (placeA q S env) := by simp [f₂, Frame.set, ha₁]
   have hB₂ : f₂ RB = UInt64.ofNat (placeA q S env) := by simp [f₂, ha₁]
-  obtain ⟨f₃, hr₃, hb₃, ha₃, hx₃⟩ := elemAddr_runs (run := run) i T.size _ hb₂ ha₂
-    henv (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hni hnL hnU hab
+  obtain ⟨f₃, hr₃, hb₃, ha₃, hx₃⟩ := elemAddr_runs (run := run) (bl := bl) i T.size _ hb₂ ha₂
+    henv (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hni hnL hnU hab hsep
   have hB₃ : f₃ RB = UInt64.ofNat (placeA q S env) := (hx₃ RB (by decide) (by decide)).trans hB₂
   have hfb₃ : f₃ BP = UInt64.ofNat bp := hb₃.trans hb₂
-  have hr₄ := atomWord_usize (run := run) j RX hfb₃ henv
-    (hfe.keep (Runs.seq hr₁ (Runs.seq hr₂ hr₃)).keep) hl hnj hnL hnU hab
+  have hr₄ := atomWord_usize (run := run) (bl := bl) j RX hfb₃ henv
+    (hfe.keep (Runs.seq hr₁ (Runs.seq hr₂ hr₃)).keep) hl hnj hnL hnU hab hsep
   let f₄ := f₃.set RX (j.denote env)
-  have hr₅ := Runs.bin (run := run) .mul RX (.slot RX) (.imm (UInt64.ofNat T.size)) f₄ h
+  have hr₅ := Runs.bin (run := run) (bl := bl) .mul RX (.slot RX) (.imm (UInt64.ofNat T.size)) f₄ h
   let f₅ := f₄.set RX (BinOp.mul.eval ((Operand.slot RX).eval f₄) ((Operand.imm (UInt64.ofNat T.size)).eval f₄))
-  have hr₆ := Runs.bin (run := run) .add RB (.slot RB) (.slot RX) f₅ h
+  have hr₆ := Runs.bin (run := run) (bl := bl) .add RB (.slot RB) (.slot RX) f₅ h
   let f₆ := f₅.set RB (BinOp.add.eval ((Operand.slot RB).eval f₅) ((Operand.slot RX).eval f₅))
   refine ⟨f₆, Runs.seq hr₁ (Runs.seq hr₂ (Runs.seq hr₃ (Runs.seq hr₄ (Runs.seq hr₅ hr₆)))),
     by simp [f₆, f₅, f₄, Frame.set, hfb₃, hf], ?_, ?_⟩
@@ -178,13 +183,15 @@ theorem pairAddr_runs {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : 
 /-- Storing the two addresses from `RA` and `RB` at `bp + d` and `bp + d + 8`. -/
 theorem pairStore_runs {d bp Ai Aj : Nat} {f : Frame} {h : Heap}
     (hf : f BP = UInt64.ofNat bp) (ha : f RA = UInt64.ofNat Ai) (hb : f RB = UInt64.ofNat Aj)
-    (hU : bp + d + 16 ≤ UInt64.size) (hLd : run.span.Covers bp (bp + d + 16)) :
-    ∃ h', Runs run (pairStore d) f h f h' ∧
+    (hU : bp + d + 16 ≤ UInt64.size) (hLd : bl.Covers (bp + d) (bp + d + 16)) :
+    ∃ h', Runs run bl (pairStore d) f h f h' ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) 16 a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       decodeLE (rd h' (bp + d) 8) = UInt64.ofNat Ai ∧ decodeLE (rd h' (bp + d + 8) 8) = UInt64.ofNat Aj := by
-  have hst₁ := store_word (run := run) (m := d) (h := h) RA _ hf ha (by omega) (by omega)
-  have hst₂ := store_word (run := run) (m := d + 8)
-    (h := wr h (bp + d) (natBytes 8 (UInt64.ofNat Ai).toNat)) RB _ hf hb (by omega) (by omega)
+  have hst₁ := store_word (run := run) (bl := bl) (m := d) (h := h) RA _ hf ha
+    (hLd.mono (by omega) (by omega)) (by omega)
+  have hst₂ := store_word (run := run) (bl := bl) (m := d + 8)
+    (h := wr h (bp + d) (natBytes 8 (UInt64.ofNat Ai).toNat)) RB _ hf hb
+    (hLd.mono (by omega) (by omega)) (by omega)
   refine ⟨_, Runs.seq hst₁ hst₂, fun a ha hn => ?_, ?_, ?_⟩
   · unfold InR at hn
     rw [wr_out (by simp; omega) ha (by simp; omega), wr_out (by simp; omega) ha (by simp; omega)]
@@ -194,17 +201,6 @@ theorem pairStore_runs {d bp Ai Aj : Nat} {f : Frame} {h : Heap}
     exact ptr_bytes _ bp (d + 8) _ (by omega)
 
 end
-
-/-- A range inside a variable's storage starts at or above `D` when the storage does. -/
-theorem SI.Above.of_holds {s : SI} {D : Nat} (h : s.Above D) {t : Ty} {a len : Nat}
-    (hh : s.Holds t a len) : D ≤ a := by
-  unfold SI.Holds at hh
-  cases hs : s.snd with
-  | none => simp only [hs] at hh; have := h.1; omega
-  | some q =>
-    obtain ⟨f, A2⟩ := q
-    simp only [hs] at hh
-    have := h.1; have := h.2 f A2 hs; omega
 
 /-- The value of a pair reference is represented by its two elements' bytes. -/
 theorem pair_varRel {h : Heap} {T : Ty} {Ai Aj : Nat} {x y : T.carrier}
@@ -236,14 +232,12 @@ and arguments are stated once over `PairAt`. -/
 /-- The facts about a two-element place, described above. -/
 structure PairAt {varTypes : List Ty} {T : Ty} (p : Place varTypes (.pair T T)) (locs : List Loc) (S : List SI)
     (W : List Bool) (n bp : Nat) (env : Env varTypes) (h : Heap) (Ai Aj : Nat) (H : Hole) : Prop where
-  code : ∀ (run : RunSetting) (f : Frame), f BP = UInt64.ofNat bp →
-    FEnvRel f env locs S → run.span.Covers bp (bp + n) → bp + n ≤ UInt64.size → Above run.span.lo S →
-    ∃ f', Runs run (placeAddr p locs) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat Ai ∧
+  code : ∀ (run : RunSetting) (bl : Blocks) (f : Frame), f BP = UInt64.ofNat bp →
+    FEnvRel f env locs S → bl.Covers bp (bp + n) → bp + n ≤ UInt64.size → LiveS bl (bp + n) varTypes S →
+    bl.Sep → ∃ f', Runs run bl (placeAddr p locs) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat Ai ∧
       f' RB = UInt64.ofNat Aj
   store : ∀ d, refStore p locs d = pairStore d
   disj : Disj Ai T.size Aj T.size
-  bi : Ai + T.size ≤ bp + n
-  bj : Aj + T.size ≤ bp + n
   hi : (S.getD p.root default).Holds p.rootTy Ai T.size
   hj : (S.getD p.root default).Holds p.rootTy Aj T.size
   gi : Data.reprBytes (p.get env).1 (rd h Ai T.size)
@@ -252,8 +246,10 @@ structure PairAt {varTypes : List Ty} {T : Ty} (p : Place varTypes (.pair T T)) 
   holeIn : ∀ x, InR H.a H.len x → (S.getD p.root default).In p.rootTy x
   holeOK : HoleOK (S.getD p.root default) p.rootTy H
   elemsIn : ∀ x, (InR Ai T.size x ∨ InR Aj T.size x) → InR H.a H.len x
-  back : W.getD p.root false = true → bp + n ≤ UInt64.size → ∀ (m : Heap) (v : (Ty.pair T T).carrier),
-    (∀ x, x < bp + n → ¬ InR Ai T.size x → ¬ InR Aj T.size x → m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
+  back : W.getD p.root false = true → ∀ bl : Blocks, bl.cur.base.toNat = bp → n ≤ bl.cur.size →
+    LiveS bl (bp + n) varTypes S → ∀ (m : Heap) (v : (Ty.pair T T).carrier),
+    (∀ x, InLive bl x → x < bp + n ∨ bp + bl.cur.size ≤ x → ¬ InR Ai T.size x → ¬ InR Aj T.size x →
+      m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
     Data.reprBytes v.1 (rd m Ai T.size) → Data.reprBytes v.2 (rd m Aj T.size) →
     MEnvRel m bp (p.set env v) locs S
 
@@ -270,18 +266,19 @@ theorem pair2_at {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List 
   have hok' := hok
   obtain ⟨hokq, hi, hj, hij⟩ := hok'
   have hpv := extOk_parent_arr q henv hl
-  obtain ⟨-, -, hat, hhold⟩ := place_at q hc hL hokq henv hl hpv
+  obtain ⟨-, hat, hhold⟩ := place_at q hc hL hokq henv hl hpv
   have hsz : (Ty.arr T N).size = N * T.size := rfl
   rw [hsz] at hhold
   have hbi := elem_bound (sz := T.size) hi
   have hbj := elem_bound (sz := T.size) hj
   have hgi := place_get (.index q i) hc hL ⟨hokq, hi⟩ henv hl hnh.2 (Or.inr rfl) hns
   have hgj := place_get (.index q j) hc hL ⟨hokq, hj⟩ henv hl hnh.2 (Or.inr rfl) hns
-  refine ⟨fun run f hf hfe hnL hnU hab => pairAddr_runs hl T q i j f h hf henv hfe hc hL
-      (q.notPair_of_ty hl (arr_not_prod T N)) hnh.1.1 hnh.1.2.1 hnh.1.2.2 hnL hnU hab, fun _ => rfl,
-    ?_, hgi.1, hgj.1, hhold.sub (by omega) (by omega), hhold.sub (by omega) (by omega), hgi.2, hgj.2,
+  refine ⟨fun run bl f hf hfe hnL hnU hab hsep => pairAddr_runs (run := run) (bl := bl) hl T q i j f h hf
+      henv hfe hc hL (q.notPair_of_ty hl (arr_not_prod T N)) hnh.1.1 hnh.1.2.1 hnh.1.2.2 hnL hnU hab hsep,
+    fun _ => rfl, ?_, hhold.sub (by omega) (by omega), hhold.sub (by omega) (by omega), hgi, hgj,
     rfl, fun x hx => place_in q hc hL hokq henv hl hpv (by rw [hsz]; exact hx), ?_, ?_,
-    fun hW hbn m v hm hv1 hv2 => place_set_pair2 q i j hc hL hok henv hl hW hns hbn m v hm hv1 hv2⟩
+    fun hW bl hb hn hab m v hm hv1 hv2 => place_set_pair2 q i j hc hL hok henv hl hW hns hb hn hab m v hm
+      hv1 hv2⟩
   · exact elem_disj_of_ne hij
   · have h0 : HoleOK (S.getD q.root default) q.rootTy
         ⟨placeA q S env + 0 * T.size, N * T.size, q.path ++ [.dyn]⟩ :=
@@ -301,14 +298,20 @@ theorem PairAt.refsAway (hP : PairAt p locs S W n bp env h Ai Aj Hl) (hl : Lay b
     hl.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hP.hj)⟩
 
 /-- The binder's value is represented by the two elements. -/
-theorem PairAt.varRel (hP : PairAt p locs S W n bp env h Ai Aj Hl) {H₁ : Heap}
-    (hH₁ : ∀ x, x < bp + n → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x)) :
+theorem PairAt.varRel (hP : PairAt p locs S W n bp env h Ai Aj Hl) {bl : Blocks}
+    (hl : Lay bp n varTypes locs S W) (hab : LiveS bl (bp + n) varTypes S) (hbase : bl.cur.base.toNat = bp)
+    {H₁ : Heap} (hH₁ : ∀ x, InLive bl x → x < bp + n ∨ bp + bl.cur.size ≤ x →
+      H₁ (UInt64.ofNat x) = h (UInt64.ofNat x)) :
     VarRel H₁ (Ty.pair T T) (p.get env) (pairSI T Ai Aj) := by
   have e : p.get env = ((p.get env).1, (p.get env).2) := rfl
   rw [e]
   refine pair_varRel ?_ ?_
-  · rw [rd_congr fun j hj => hH₁ _ (by have := hP.bi; omega)]; exact hP.gi
-  · rw [rd_congr fun j hj => hH₁ _ (by have := hP.bj; omega)]; exact hP.gj
+  · rw [rd_congr fun j hj =>
+      have hx := hab.trackRoot hl hbase p (hP.hi.In (by unfold InR; omega)); hH₁ _ hx.1 hx.2]
+    exact hP.gi
+  · rw [rd_congr fun j hj =>
+      have hx := hab.trackRoot hl hbase p (hP.hj.In (by unfold InR; omega)); hH₁ _ hx.1 hx.2]
+    exact hP.gj
 
 end
 
@@ -334,12 +337,15 @@ theorem pair_back_repr {T : Ty} {Ai Aj : Nat} {h' : Heap} (v : (Ty.pair T T).car
 
 
 section
-/-- The pair reference to the two elements starts at or above `D` when the root's storage does. -/
-theorem PairAt.above (hP : PairAt p locs S W n bp env h Ai Aj Hl) {D : Nat}
-    (hr : (S.getD p.root default).Above D) : (pairSI T Ai Aj).Above D :=
-  ⟨hr.of_holds hP.hi, fun _ _ e => by
-    simp only [pairSI, Option.some.injEq, Prod.mk.injEq] at e; obtain ⟨-, rfl⟩ := e
-    exact hr.of_holds hP.hj⟩
+/-- The pair reference to the two elements is live wherever the root's storage is, since both
+elements lie in one piece of the root's storage. -/
+theorem PairAt.live {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env varTypes} {h : Heap} {T : Ty} {p : Place varTypes (.pair T T)} {Ai Aj : Nat} {Hl : Hole}
+    (hP : PairAt p locs S W n bp env h Ai Aj Hl) (hl : Lay bp n varTypes locs S W)
+    {bl : Blocks} {free : Nat} (hab : LiveS bl free varTypes S) :
+    (pairSI T Ai Aj).Live bl free (Ty.pair T T) :=
+  have hr := hab.root hl p
+  pairSI_live (hr.holds hP.hi) (hr.holds hP.hj) (hr.2.holds hP.hi) (hr.2.holds hP.hj)
 
 variable {run : RunSetting}
 
@@ -354,25 +360,29 @@ theorem msound_borrowShr_pairG {varTypes : List Ty} {T : Ty} {u v : Ty} (p : Pla
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k hW16
-    (fun {tm shape d env f h w} H => ?_) ihb ihk
-  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
-  simp only [Exp.memNeed, hW16] at hb hbL
+    (fun {tm shape d env f h w bl} H => ?_) ihb ihk
+  have hbL := H.room; have hbase := H.base; have hab := H.live; have hsep := H.sep
+  simp only [Exp.ownData] at hbL
   have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨Ai, Aj, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .read fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
   obtain ⟨hri, hrj⟩ := hP.refsAway H.lay
-  obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := hP.code run f H.bpOk H.sl.rel (by omega) (by omega) hab
-  have hP0 : (pairSI T Ai Aj).Above run.span.lo := hP.above (hab.root H.lay p)
-  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (run := run) (d := shape.frameBytes)
-    (hb₁.trans H.bpOk) ha₁ hB₁ (by omega) (by omega)
-  have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
-    hH₁out x (by omega) (by unfold InR; omega)
+  obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := hP.code run bl f H.bpOk H.sl.rel (H.cov (by omega)).1
+    (H.cov (by omega)).2 hab hsep
+  have hP0 := hP.live H.lay hab
+  have hP16 := hP0.mono (free' := shape.frameBase + (shape.frameBytes + 16)) (by omega) (by omega)
+  have hcv := H.cov (m := shape.frameBytes + 16) (by omega)
+  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (run := run) (bl := bl) (d := shape.frameBytes)
+    (hb₁.trans H.bpOk) ha₁ hB₁ (by omega) (hcv.1.mono (by omega) (by omega))
+  have hH₁o : ∀ x, InLive bl x → x < shape.frameBase + shape.frameBytes ∨
+      shape.frameBase + bl.cur.size ≤ x → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hl hx =>
+    hH₁out x (hl.lt64 hsep) (by unfold InR; omega)
   rw [p.bindLoc_none (hno shape.locations) shape.frameBytes, hloc shape.frameBytes]
   refine ⟨_, H₁, pairSI T Ai Aj, ⟨borrowSet_ref (hno shape.locations) hr₁ hb₁ (by rw [hP.store shape.frameBytes]; exact hst) hb₁, hH₁o,
-    Lay.pushRef2 T false H.lay.noW (Nat.le_refl _) (Nat.le_refl _) hP.disj hP.bi hP.bj hri hrj
-      (fun e => by cases e), rfl,
-    ⟨fun _ => hP.varRel hH₁o, ⟨hp1, fun f' A2 e => ?_⟩, H.envRel.above H.lay hH₁o⟩,
-    hab.cons hP0⟩, .inr hVb⟩
+    Lay.pushRef2 T false H.lay.noW (Nat.le_refl _) (Nat.le_refl _) hP.disj hbase (by omega) hab hP0
+      hri hrj (fun e => by cases e), rfl,
+    ⟨fun _ => hP.varRel H.lay hab hbase hH₁o, ⟨hp1, fun f' A2 e => ?_⟩, MEnvRel.above H.envRel H.layout hH₁o⟩,
+    ⟨hP16, hab.mono (by omega) (by omega)⟩⟩, .inr hVb⟩
   simp only [pairSI, Option.some.injEq, Prod.mk.injEq] at e; obtain ⟨-, rfl⟩ := e; exact hp2
 
 /-- `let x := { let r = &mut p; body }; k` for a two-element place `p`. The binder's slot holds the
@@ -389,30 +399,34 @@ theorem msound_borrowMut_pairG {varTypes : List Ty} {T : Ty} {u v : Ty} (p : Pla
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowMut p body k) := by
   refine msound_borrowMut_of p body k hW16 hCb
-    (fun {tm shape d env f h w} H => ?_) ihb ihk
-  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
-  simp only [Exp.memNeed, hW16] at hb hbL
+    (fun {tm shape d env f h w bl} H => ?_) ihb ihk
+  have hbL := H.room; have hbase := H.base; have hab := H.live; have hsep := H.sep
+  simp only [Exp.ownData] at hbL
   have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨Ai, Aj, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .write fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
   obtain ⟨hri, hrj⟩ := hP.refsAway H.lay
-  obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := hP.code run f H.bpOk H.sl.rel (by omega) (by omega) hab
-  have hP0 : (pairSI T Ai Aj).Above run.span.lo := hP.above (hab.root H.lay p)
-  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (run := run) (d := shape.frameBytes)
-    (hb₁.trans H.bpOk) ha₁ hB₁ (by omega) (by omega)
-  have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
-    hH₁out x (by omega) (by unfold InR; omega)
+  obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := hP.code run bl f H.bpOk H.sl.rel (H.cov (by omega)).1
+    (H.cov (by omega)).2 hab hsep
+  have hP0 := hP.live H.lay hab
+  have hP16 := hP0.mono (free' := shape.frameBase + (shape.frameBytes + 16)) (by omega) (by omega)
+  have hcv := H.cov (m := shape.frameBytes + 16) (by omega)
+  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (run := run) (bl := bl) (d := shape.frameBytes)
+    (hb₁.trans H.bpOk) ha₁ hB₁ (by omega) (hcv.1.mono (by omega) (by omega))
+  have hH₁o : ∀ x, InLive bl x → x < shape.frameBase + shape.frameBytes ∨
+      shape.frameBase + bl.cur.size ≤ x → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hl hx =>
+    hH₁out x (hl.lt64 hsep) (by unfold InR; omega)
   -- the two elements are in the lender's hole, visible to no variable
   obtain ⟨hlh, hvis⟩ := H.lay.lend p Hl hP.holeIn hP.holeOK H.restr.1 _
     (fun x hx => hx.elim (fun h => hP.hi.In h) (fun h => hP.hj.In h)) hP.elemsIn
     (fun x hx => hx.elim (fun h => hri.not_refSlot h) (fun h => hrj.not_refSlot h))
   rw [p.bindLoc_none (hno shape.locations) shape.frameBytes, hloc shape.frameBytes]
   refine ⟨_, H₁, pairSI T Ai Aj, Hl, ⟨borrowSet_ref (hno shape.locations) hr₁ hb₁ (by rw [hP.store shape.frameBytes]; exact hst) hb₁, hH₁o,
-    Lay.pushRef2 T true hlh (Nat.le_refl _) (Nat.le_refl _) hP.disj hP.bi hP.bj hri hrj
-      (fun _ => hvis), rfl,
-    ⟨fun _ => hP.varRel hH₁o, ⟨hp1, fun f' A2 e => ?_⟩,
-      (H.envRel.above H.lay hH₁o).setHole _ _ ((H.lay.root p).2.2.1 H.restr.1)⟩,
-    (hab.setHoleAt _ _).cons hP0⟩,
+    Lay.pushRef2 T true hlh (Nat.le_refl _) (Nat.le_refl _) hP.disj hbase (by omega) (hab.setHoleAt _ _)
+      hP0 hri hrj (fun _ => hvis), rfl,
+    ⟨fun _ => hP.varRel H.lay hab hbase hH₁o, ⟨hp1, fun f' A2 e => ?_⟩,
+      (MEnvRel.above H.envRel H.layout hH₁o).setHole _ _ ((H.lay.root p).2.2.1 H.restr.1)⟩,
+    ⟨hP16, (hab.setHoleAt _ _).mono (by omega) (by omega)⟩⟩,
     hP.holePath, .inr hVb, fun x hx => InW.place p H.restr.1
       ((pairSI_In.1 hx).elim (fun h => hP.hi.In h) (fun h => hP.hj.In h)) H.lay.length.2,
     fun m bs hm hv hsc => ?_⟩
@@ -423,7 +437,7 @@ theorem msound_borrowMut_pairG {varTypes : List Ty} {T : Ty} {u v : Ty} (p : Pla
     obtain ⟨hw1, hw2⟩ := pair_back_repr (Ai := Ai) (Aj := Aj) _ _ hv (by
       rw [slice_full _ _ (by rw [pairSI_sz, ← pair_ty_size T]; exact hlen2)]
       rw [pairSI_sz, ← pair_ty_size] at hsc ⊢; exact hsc)
-    exact hP.back H.restr.1 (by omega) m _ (fun x hx hn1 hn2 => hm x hx fun h5 =>
+    exact hP.back H.restr.1 bl hbase (by omega) hab m _ (fun x hl hx hn1 hn2 => hm x hl hx fun h5 =>
       (pairSI_In.1 h5).elim hn1 hn2) hw1 hw2
 
 /-- `let x := { let r = &(q[i], q[j]); body }; k`. -/

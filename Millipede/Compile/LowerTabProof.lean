@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerTab
+public import Millipede.Compile.FoldMemo
 
 @[expose] public section
 
@@ -25,8 +26,8 @@ open Tab
 def KeyOk (T : FnTable) (k : CallKey) (g : Nat) (fs : List Tab.Fn) : Prop :=
   ∀ f, T.get? k.name = some f →
     (hoistS (k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩)) fs).2 = fs ∧
-    findFn ⟨k.name, k.fr, k.n + f.body.memNeed, (hoistS (k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩)) fs).1,
-      k.ret, k.words, 0⟩ fs = some g
+    findFn ⟨k.name, k.fr, k.n + f.body.ownData, (hoistS (k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩)) fs).1,
+      k.ret, k.words, k.n + f.body.ownData⟩ fs = some g
 
 theorem KeyOk.mono {T : FnTable} {k : CallKey} {g : Nat} {fs fs' : List Tab.Fn} (h : KeyOk T k g fs)
     (hp : fs <+: fs') : KeyOk T k g fs' := by
@@ -36,14 +37,13 @@ theorem KeyOk.mono {T : FnTable} {k : CallKey} {g : Nat} {fs fs' : List Tab.Fn} 
   rw [hoistS_ext _ hp hq]
   exact ⟨rfl, findFn_prefix _ h2 hp⟩
 
-/-- The state's index of functions is right, and so is every entry of both memos. -/
+/-- The state's index of functions is right, and so is every entry of the memo. -/
 def Inv (T : FnTable) (st : LSt) : Prop :=
-  st.t.Good ∧ (∀ k g, st.memo[k]? = some g → KeyOk T k g st.t.fns.toList) ∧
-    FM.Inv (FM.NameR T fun f => f.body.memNeed) st.mm
+  st.t.Good ∧ ∀ k g, st.memo[k]? = some g → KeyOk T k g st.t.fns.toList
 
 theorem Inv.grow {T : FnTable} {st : LSt} {t : FnTab} (h : Inv T st) (hg : t.Good)
     (hp : st.t.fns.toList <+: t.fns.toList) : Inv T { st with t := t } :=
-  ⟨hg, fun k g hk => (h.2.1 k g hk).mono hp, h.2.2⟩
+  ⟨hg, fun k g hk => (h.2 k g hk).mono hp⟩
 
 /-- The table lowering step `m` hoists the Flat statement `s`. -/
 def Sim (T : FnTable) (m : LM) (s : Flat.Stmt) : Prop :=
@@ -84,6 +84,30 @@ theorem sretM_sim {T : FnTable} {b : LM} {B : Flat.Stmt} (hb : Sim T b B) (q sav
     Sim T (sretM q save res size b) (sretBody q save res size B) :=
   seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim hb (seq_sim (emit_sim _ _) (emit_sim _ _))))
 
+theorem codeM_sim {T : FnTable} {b : LM} {B : Flat.Stmt} (hb : Sim T b B) (k : CallKey) :
+    Sim T (k.codeM b) (k.code B) := by
+  unfold CallKey.codeM CallKey.code
+  have hi : Sim T (match k.pairs with | none => b | some q => seqM (emitM (pairsIn k.locs q)) b)
+      (match k.pairs with | none => B | some q => .seq (pairsIn k.locs q) B) := by
+    cases k.pairs <;> simp only
+    · exact hb
+    · exact seq_sim (emit_sim _ _) hb
+  have hi : Sim T (match k.loadRet with
+        | none => (match k.pairs with | none => b | some q => seqM (emitM (pairsIn k.locs q)) b)
+        | some (K, nw) => seqM (match k.pairs with | none => b | some q => seqM (emitM (pairsIn k.locs q)) b)
+            (emitM (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw)))
+      (match k.loadRet with
+        | none => (match k.pairs with | none => B | some q => .seq (pairsIn k.locs q) B)
+        | some (K, nw) => .seq (match k.pairs with | none => B | some q => .seq (pairsIn k.locs q) B)
+            (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw)) := by
+    rcases k.loadRet with _ | ⟨K, nw⟩ <;> simp only
+    · exact hi
+    · exact seq_sim hi (emit_sim _ _)
+  refine seq_sim (emit_sim _ _) ?_
+  cases k.sret <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · exact hi
+  · exact sretM_sim hi _ _ _ _
+
 theorem if_sim {T : FnTable} {c : Prop} [Decidable c] {a b : LM} {A B : Flat.Stmt}
     (ha : c → Sim T a A) (hb : ¬c → Sim T b B) :
     Sim T (if c then a else b) (if c then A else B) := by
@@ -115,43 +139,41 @@ theorem slotArm_sim {T : FnTable} (sb : Bool) (p : Ty) (K src cnt n' : Nat) {res
 theorem addKey_spec {T : FnTable} {k : CallKey} {mem : Nat} {b : LM} {B : Flat.Stmt}
     (hb : Sim T b B) {st : LSt} (h : Inv T st) :
     let rb := hoistS B st.t.fns.toList
-    let r := addFn ⟨k.name, k.fr, mem, rb.1, k.ret, k.words, 0⟩ rb.2
+    let r := addFn ⟨k.name, k.fr, mem, rb.1, k.ret, k.words, mem⟩ rb.2
     (addKeyM k mem b st).1 = r.1 ∧ (addKeyM k mem b st).2.t.fns.toList = r.2 ∧
       (addKeyM k mem b st).2.memo = (b st).2.memo ∧ Inv T (addKeyM k mem b st).2 := by
   obtain ⟨b1, b2, b3⟩ := hb st h
-  obtain ⟨c1, c2, c3⟩ := addFnT_spec ⟨k.name, k.fr, mem, (b st).1, k.ret, k.words, 0⟩ (b st).2.t b3.1
+  obtain ⟨c1, c2, c3⟩ := addFnT_spec ⟨k.name, k.fr, mem, (b st).1, k.ret, k.words, mem⟩ (b st).2.t b3.1
   refine ⟨?_, ?_, rfl, b3.grow c3 ?_⟩
   · show (addFnT _ _).1 = _; rw [c1, b1, b2]
   · show (addFnT _ _).2.fns.toList = _; rw [c2, b1, b2]
   · show _ <+: (addFnT _ _).2.fns.toList; rw [c2]; exact addFn_prefix _ _
 
-/-- A call through the memo hoists the inline call, when the callee of key `k` lowers to `B` and
-the fold `mb` gives the memory need `v` of its body. -/
-theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b : LM}
+/-- A call through the memo hoists the inline call, when the body of the callee of key `k` lowers
+to `B` and has `own` bytes of own data. -/
+theorem call_sim {T : FnTable} {k : CallKey} {own : Nat} {b : LM}
     {B : Flat.Stmt} (hb : Sim T b B)
-    (hm : FM.Spec (FM.NameR T fun f => f.body.memNeed) (FM.callee T k.name k.name mb) v)
-    (hv : ∀ f, T.get? k.name = some f → f.body.memNeed = v)
-    (hB : ∀ f, T.get? k.name = some f → k.code (lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩) = B)
-    (args : List Operand) (hw : k.words = args.length) (dst : Nat) :
-    Sim T (callM T k mb b args dst) (.call k.name k.fr (k.n + v) B k.ret args dst 0) := by
+    (hv : ∀ f, T.get? k.name = some f → f.body.ownData = own)
+    (hB : ∀ f, T.get? k.name = some f → lowerM f.body k.tm ⟨k.locs, k.n, k.d⟩ = B)
+    (args : List Operand) (hw : k.words = args.length) (dst : Nat) {S : Flat.Stmt}
+    (hS : .call k.name k.fr (k.n + own) (k.code B) k.ret args dst (k.n + own) = S) :
+    Sim T (callM T k own b args dst) S := by
+  subst hS
   intro st h
-  obtain ⟨m1, m2⟩ := hm st.mm h.2.2
-  have h' : Inv T { st with mm := (FM.callee T k.name k.name mb st.mm).2 } := ⟨h.1, h.2.1, m2⟩
-  obtain ⟨a1, a2, a3, a4⟩ := addKey_spec (k := k) (mem := k.n + v) hb h'
-  simp only at a1 a2
-  simp only [callM, hoistS, m1]
+  obtain ⟨a1, a2, a3, a4⟩ := addKey_spec (k := k) (mem := k.n + own) (codeM_sim hb k) h
+  simp only [callM, hoistS]
   rw [← hw]
   split
   · exact ⟨by rw [a1], a2, a4⟩
   · rename_i f hf
     split
     · rename_i g hg
-      obtain ⟨k1, k2⟩ := h.2.1 k g hg f hf
+      obtain ⟨k1, k2⟩ := h.2 k g hg f hf
       rw [hB f hf] at k1 k2
       rw [hv f hf] at k2
       rw [k1, addFn_of_findFn k2]
       exact ⟨rfl, rfl, h⟩
-    · refine ⟨by rw [a1], a2, a4.1, fun k' g hk => ?_, a4.2.2⟩
+    · refine ⟨by rw [a1], a2, a4.1, fun k' g hk => ?_⟩
       simp only [Std.HashMap.getElem?_insert, beq_iff_eq] at hk
       split at hk
       · rename_i he
@@ -159,11 +181,11 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
         intro f' hf'
         rw [hf] at hf'; cases hf'
         rw [hB f hf, hv f hf, a2, a1]
-        have hp := addFn_prefix ⟨k.name, k.fr, k.n + v, (hoistS B st.t.fns.toList).1, k.ret, k.words, 0⟩
-          (hoistS B st.t.fns.toList).2
-        rw [hoistS_ext B ((hoistS_prefix _ _).trans hp) hp]
+        have hp := addFn_prefix ⟨k.name, k.fr, k.n + own, (hoistS (k.code B) st.t.fns.toList).1, k.ret,
+          k.words, k.n + own⟩ (hoistS (k.code B) st.t.fns.toList).2
+        rw [hoistS_ext (k.code B) ((hoistS_prefix _ _).trans hp) hp]
         exact ⟨rfl, findFn_addFn _ _⟩
-      · exact (a4.2.1 k' g (a3 ▸ hk)).mono (List.prefix_refl _)
+      · exact (a4.2 k' g (a3 ▸ hk)).mono (List.prefix_refl _)
 
 /-- The table lowering of a term hoists its inline lowering. -/
 theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t),
@@ -186,23 +208,16 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : T
   | callB name body args ih =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     obtain ⟨hc, hf⟩ := coh_body hT h
-    have hm := FM.callee_name_spec name (memNeedT_spec T hT body hc) (coh_val hf)
     have hB : ∀ tm' locs' n' d', ∀ f, T.get? name = some f →
         lowerM f.body tm' ⟨locs', n', d'⟩ = lowerMA body body.sbt tm' ⟨locs', n', d'⟩ (slotsIn locs') := by
       intro tm' locs' n' d' f hf
       simp only [Exp.Coh, hf] at h
       subst h; exact (lowerMA_eq _ _ _ _ _).symm
-    refine seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+    refine seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (if_sim (fun _ => seq_sim ?_ (emit_sim _ _))
-        (fun _ => seq_sim (emit_sim _ _) (seq_sim ?_ (emit_sim _ _))))))
-    · exact call_sim (ih hc _ _ _ _) hm (coh_val hf)
-        (fun f hf => by simp only [CallKey.code, Bool.false_eq_true, ↓reduceIte]; exact hB _ _ _ _ f hf)
-        _ rfl _
-    · exact call_sim (sretM_sim (ih hc _ _ _ _) _ _ _ _) hm (coh_val hf)
-        (fun f hf => by
-          simp only [CallKey.code, ↓reduceIte, paramLocs_length, Nat.add_sub_cancel_left]
-          rw [hB _ _ _ _ f hf])
-        _ rfl _
+        (fun _ => seq_sim (emit_sim _ _) (seq_sim ?_ (emit_sim _ _)))))
+    · exact call_sim (ih hc _ _ _ _) (coh_val hf) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
+    · exact call_sim (ih hc _ _ _ _) (coh_val hf) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
   | match_ s eE eO ihE ihO =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]
@@ -248,16 +263,19 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : T
   | callRefB name req body args k ihb ihk =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     obtain ⟨hc, hf⟩ := coh_body hT h.1
-    have hm := FM.callee_name_spec name (memNeedT_spec T hT body hc) (coh_val hf)
     have hB : ∀ tm' locs' n' d', ∀ f, T.get? name = some f →
         lowerM f.body tm' ⟨locs', n', d'⟩ = lowerMA body body.sbt tm' ⟨locs', n', d'⟩ (slotsIn locs') := by
       intro tm' locs' n' d' f hf
       have h1 := h.1
       simp only [hf] at h1
       subst h1; exact (lowerMA_eq _ _ _ _ _).symm
-    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-      (seq_sim (call_sim (ihb hc _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ rfl _)
-        (ihk h.2 _ _ _ _))))
+    refine seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+      (if_sim (fun _ => seq_sim (emit_sim _ _) (seq_sim ?_ (ihk h.2 _ _ _ _)))
+        (fun _ => if_sim (fun _ => seq_sim ?_ (seq_sim (emit_sim _ _) (ihk h.2 _ _ _ _)))
+          (fun _ => seq_sim ?_ (ihk h.2 _ _ _ _)))))
+    · exact call_sim (ihb hc _ _ _ _) (coh_val hf) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
+    · exact call_sim (ihb hc _ _ _ _) (coh_val hf) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
+    · exact call_sim (ihb hc _ _ _ _) (coh_val hf) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
   | loop N cs init c body k ihc ihb ihk =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim
@@ -288,8 +306,8 @@ theorem hoistTab_eq (T : FnTable) (p : Program) (h : p.Coh T) :
       (fun _ => seq_sim (lowerT_sim T hT _ hs _ _) (emit_sim _ _))
   have hm : Sim T (mainT T p) (lowerProg p).main :=
     seq_sim (emit_sim _ _) (seq_sim (lowerT_sim T hT _ hi _ _) (while_sim (emit_sim _ _) hstep))
-  have h0 : Inv T ⟨⟨#[], ∅⟩, ∅, ∅⟩ :=
-    ⟨fun fn => by simp [findFn], fun k g hk => by simp at hk, fun n v hn => by simp at hn⟩
+  have h0 : Inv T ⟨⟨#[], ∅⟩, ∅⟩ :=
+    ⟨fun fn => by simp [findFn], fun k g hk => by simp at hk⟩
   obtain ⟨m1, m2, -⟩ := hm _ h0
   simp only [hoistTab, hoist]
   rw [m1, m2]; rfl

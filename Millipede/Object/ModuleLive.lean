@@ -145,7 +145,7 @@ theorem Run.ret_p (R : Run T o srcs outs pss) {m : Nat} {s : Src} {out : Out} {p
     (hs : srcs[m]? = some s) (ho : outs[m]? = some out) (hp : pss[m]? = some ps)
     {j : Nat} (hj : j < s.len) {g : Nat} (hg : g < out.imports.length + j) {f : Lin.Fn}
     (hf : (view out.imports.length (stubAt (out.imports.toArray[·]?) (·.frame)) ps.p).funs[g]? = some f) :
-    Lin.natAt (Lin.Prog.retLens ⟨funsP srcs pss, 0, 0⟩) (atM srcs m s g) =
+    Lin.natAt (Lin.Prog.retLens ⟨funsP srcs pss, 0⟩) (atM srcs m s g) =
       Lin.natAt (view out.imports.length (stubAt (out.imports.toArray[·]?) (·.frame)) ps.p).retLens g := by
   obtain ⟨f', h1, -, h3⟩ := R.callee R.lens_p (R.fit_p R.lens_p) hs ho hp hj g f hg hf
   have hf' := hf
@@ -164,7 +164,7 @@ variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {ps
 /-- The live sets that `Live.compute` computes for the allocated program the modules make
 together. -/
 def liveP (srcs : List Src) (pss : List Passes) : LiveSets :=
-  liveOwn (Lin.natAt (Lin.Prog.retLens ⟨funsP srcs pss, 0, 0⟩)) #[] (funsP srcs pss)
+  liveOwn (Lin.natAt (Lin.Prog.retLens ⟨funsP srcs pss, 0⟩)) #[] (funsP srcs pss)
 
 /-- The live sets of function `j` of module `m` in the program the modules make together are the
 module's live sets of the function. -/
@@ -189,7 +189,7 @@ theorem Run.live_rows (R : Run T o srcs outs pss) : ∀ (G m : Nat) (s : Src) (p
   have hsz : acc0.size = s.imports.length := by rw [← hacc, ← M.base]; simp
   have e2 := liveOwn_at (rl := Lin.natAt (view out.imports.length
     (stubAt (out.imports.toArray[·]?) (·.frame)) ps.p).retLens) acc0 ps.p hfp
-  have e1 := liveOwn_at (rl := Lin.natAt (Lin.Prog.retLens ⟨funsP srcs pss, 0, 0⟩)) #[] _ hglob
+  have e1 := liveOwn_at (rl := Lin.natAt (Lin.Prog.retLens ⟨funsP srcs pss, 0⟩)) #[] _ hglob
   rw [hL, ← hsz, e2]
   rw [Array.size_empty, Nat.zero_add] at e1
   rw [liveP, e1]

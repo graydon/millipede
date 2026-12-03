@@ -84,8 +84,8 @@ arguments that meet its precondition takes at most `C` steps of the instrumented
 
 `deriving Data` on a structure `S` adds the instance `S.instData`, which fixes the layout. For
 each field `f` it adds the lens `S.f.lens` with the simp lemmas `S.f.lens_get` and
-`S.f.lens_set`. It adds the constructor `S.ctor` with the lemma `S.ctor_build`, unless a field is
-a proposition.
+`S.f.lens_set`. It adds the constructor `S.ctor` with the lemma `S.ctor_wfLaw`, which says that it builds a
+well-formed value from well-formed arguments, unless a field is a proposition.
 
 On an enum `E` it adds the instance `E.instData`, the constructor `E.c.ctor` for each
 constructor `c`, and the splits that `match` uses. For two constructors the split is `E.split0`,

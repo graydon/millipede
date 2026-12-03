@@ -50,7 +50,7 @@ def shareFuncs : List TestFn :=
 def shTopFns : List String :=
   let p := harnessProgram (wordHarness "shTop" 2 shTop.exp)
   match Flat.lower p with
-  | .ok fp => (Lin.linearize fp p.memBytes).funs.map (·.name)
+  | .ok fp => (Lin.linearize fp p.mainData).funs.map (·.name)
   | .error _ => []
 
 /-- The number of Lin functions with callee name `n` in the harness of `shTop`. -/

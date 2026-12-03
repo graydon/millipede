@@ -185,7 +185,7 @@ structure TabProg where
 /-- The step bounds of `init` and `step` and the stack bound, which the resource guard
 compares. -/
 def _root_.Millipede.Program.bounds (costModel : CostModel) (frameModel : FrameModel) (q : Program) : Nat × Nat × Nat :=
-  (q.init.cost costModel .nil .copy, q.step.cost costModel .nil q.stepHb, q.stackBytes frameModel)
+  (q.init.cost costModel .nil .copy, q.step.cost costModel .nil q.stepHb, q.stackOwn frameModel)
 
 namespace TabProg
 
@@ -196,11 +196,11 @@ theorem coh (tp : TabProg) : tp.prog.Coh tp.table :=
 def bounds (costModel : CostModel) (frameModel : FrameModel) (tp : TabProg) :
     {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel} :=
   ⟨(FM.run (tp.prog.init.costT costModel tp.table .copy), FM.run (tp.prog.step.costT costModel tp.table tp.prog.stepHb),
-    tp.prog.stackBytesT tp.table frameModel), by
+    tp.prog.stackOwnT tp.table frameModel), by
     simp only [Program.bounds,
       FM.run_eq (Exp.costT_spec costModel tp.table tp.coh.1 _ _ tp.coh.2.1),
       FM.run_eq (Exp.costT_spec costModel tp.table tp.coh.1 _ _ tp.coh.2.2),
-      Program.stackBytesT_eq tp.coh frameModel]⟩
+      Program.stackOwnT_eq tp.coh frameModel]⟩
 
 /-- The program rewritten by one sweep, in the rewritten table. -/
 def sweep (S : Sweep) (tp : TabProg) :

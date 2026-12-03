@@ -162,10 +162,10 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
     {out : Out} (h : compile T o s sigs = .ok out) :
     ∃ imps ps, importSigs s sigs = .ok imps ∧
       passes T o (imps.toArray[·]?) imps.length (argWordsAt s.words imps.length) s.lin = .ok ps ∧ out.imports = imps ∧
-      out.exports = expsOf imps.length s.lin s.mems ps ps.pot.get ∧
+      out.exports = expsOf imps.length s.lin ps ps.pot.get ∧
       emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
-      out.mem = s.top.map (·.2.2) ∧ noCCalls ps.p = true ∧ noData ps.p = true ∧
-      noBases (s.fns.map Lin.linFn) = true ∧ out.opts = T.opts := by
+      out.hasMain = s.top.isSome ∧ noCCalls ps.p = true ∧
+      out.opts = T.opts := by
   simp only [compile] at h
   cases hg : T.guard
   case false => simp [hg] at h; cases h
@@ -174,20 +174,13 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
   cases he : s.lin.isEmpty
   case true => simp only [he, ↓reduceIte] at h; obtain ⟨_, h', _⟩ := Link.bind_ok h; cases h'
   simp only [he, Bool.false_eq_true, ↓reduceIte] at h
-  cases hb : noBases (s.fns.map Lin.linFn)
-  case false => simp [hb] at h; cases h
-  simp only [hb] at h
   obtain ⟨ps, hp, h⟩ := Link.bind_ok h
   cases hc : noCCalls ps.p
   case false => simp [hc] at h; cases h
   simp only [hc] at h
-  cases hd : noData ps.p
-  case false => simp [hd] at h; cases h
-  simp only [hd] at h
   obtain ⟨r, hr, h⟩ := Link.bind_ok h
-  obtain ⟨cs, -, h⟩ := Link.bind_ok h
   cases h
-  exact ⟨imps, ps, hi, hp, rfl, rfl, hr, rfl, rfl, hc, hd, rfl, rfl⟩
+  exact ⟨imps, ps, hi, hp, rfl, rfl, hr, rfl, rfl, hc, rfl⟩
 
 end Millipede.Mod
 

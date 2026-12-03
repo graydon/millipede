@@ -11,9 +11,9 @@ A nested message `sized k e max f` is a length of `k` bytes, at most `max`, and 
 bytes, which hold exactly one value of `f`. Its code is generated around the code of `f`, in the
 calling convention of `Millipede/Format/Code.lean`:
 
-- `parseLen` reads the length and checks that it is within `max` and within the input. Its
-  contract `LenParsed` gives the position after the length and the position `fin` where the
-  nested bytes end.
+- `parseLen` reads the length, whose width, byte order and bound `max` it takes as one `LenFmt`
+  record, and checks that it is within `max` and within the input. Its contract `LenParsed` gives
+  the position after the length and the position `fin` where the nested bytes end.
 - The parser of `f` then reads from the sub-slice of the input that ends at `fin`, and the nested
   message parses when that parser accepts and stops exactly at `fin`. The validator works the same
   way with the validator of `f`.
@@ -47,17 +47,17 @@ variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 set_option mp.autoSpec false in
-/-- Read the length of a nested message, `k ≤ 8` bytes at `pos` and at most `max`, and the
-position where the nested bytes end. -/
-mp def parseLen (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Bool) (max : UInt64)
-    (fin : &mut UInt64) requires pos.toNat ≤ s.len.toNat ∧ k.toNat ≤ 8
-    ensures LenParsed k.toNat (endian big) max.toNat (Slots.bytes s s.len.toNat) pos result pos'
-      fin' ∧ (result = true → pos'.toNat ≤ fin'.toNat ∧ fin'.toNat ≤ s.len.toNat) : Bool := do
+/-- Read the length of a nested message at `pos`, in the length prefix that `lf` describes
+(`k ≤ 8` bytes, at most `max`), and the position where the nested bytes end. -/
+mp def parseLen (s : &[UInt8; N]) (pos : &mut UInt64) (lf : &LenFmt) (fin : &mut UInt64)
+    requires pos.toNat ≤ s.len.toNat ∧ lf.k.toNat ≤ 8
+    ensures LenParsed lf.k.toNat (endian lf.big) lf.max.toNat (Slots.bytes s s.len.toNat) pos result
+      pos' fin' ∧ (result = true → pos'.toNat ≤ fin'.toNat ∧ fin'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len.toUInt64 -% p < k then return false
-  let n := getU (&s) p k big
-  if n > max then return false
-  let q := p +% k
+  if s.len.toUInt64 -% p < lf.k then return false
+  let n := getU (&s) p lf.k lf.big
+  if n > lf.max then return false
+  let q := p +% lf.k
   if s.len.toUInt64 -% q < n then return false
   pos := q
   fin := q +% n
@@ -79,7 +79,8 @@ section
 variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 mp prove parseLen.spec := by
-  intro s sl pos k big max fin
+  intro s sl pos lf fin
+  obtain ⟨k, big, max⟩ := lf
   vcgen [parseLen]
   all_goals obtain ⟨⟨hp, hk⟩, hsl, hf⟩ := ‹(_ ∧ _) ∧ _›
   all_goals try dsimp only at *

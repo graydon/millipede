@@ -92,12 +92,8 @@ theorem Entry.front_eq (e : Entry) (o : Compile.Options) (t : Target) :
   · exact Compile.frontL_eq o t _
   · rfl
 
-/-- The static memory of the entry's program, computed with its library's table when it has
-one. -/
-def Entry.memBytes (e : Entry) : Nat :=
-  match e.lib with
-  | some l => Flat.memBytesT l.T e.prog
-  | none => e.prog.memBytes
+/-- The bytes of the data block of `main` of the entry's program. -/
+def Entry.mainData (e : Entry) : Nat := e.prog.mainData
 
 /-- The ledger's facts of the entry's program for target `t`, computed with its library's table
 when it has one. -/
@@ -132,7 +128,7 @@ def Entry.unitOf (e : Entry) (o : Compile.Options) (ts : List Target) :
   narrow := e.narrow
   externs := e.externs
   cExts := e.cExts
-  memBytes := e.memBytes
+  mainData := e.mainData
   opt := o.opt
   secs := ts.map fun t =>
     let f := e.facts t
@@ -188,7 +184,7 @@ theorem Entry.unitOf_compile (e : Entry) (o : Compile.Options) (t : Target)
 
 /-- The facts of section `s` of `u` that the ledger prints. -/
 def UnitOf.facts {β : Type} (u : UnitOf β) (s : UnitSec β) : Ledger.Facts :=
-  ⟨u.externs, u.memBytes, s.stack, s.cost0, s.cost1, u.cExts⟩
+  ⟨u.externs, u.mainData, s.stack, s.cost0, s.cost1, u.cExts⟩
 
 /-- Compiles unit `u` for `t` with options `o`, which by default run every Core pass and register
 allocation. It writes the executable file to `out` and the assumption ledger for `t` to

@@ -29,7 +29,7 @@ open Millipede Millipede.Comp.X64 Millipede.Tests.Sep.Modular
 /-- The module A of Tests/Sep/C.lean. -/
 def srcA : Mod.Src :=
   match Compile.lowerAt Sep.C.prog with
-  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ Sep.C.prog.memForm l with
+  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l with
     | .ok srcs => (srcs.find? (·.name == "Millipede.Tests.Sep.A")).getD default
     | .error _ => default
   | .error _ => default

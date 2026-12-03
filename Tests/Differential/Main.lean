@@ -16,6 +16,8 @@ public import Tests.Differential.SubViewFuncs
 public import Tests.Differential.SlotFuncs
 public import Tests.Differential.UnitFuncs
 public import Tests.Differential.OverflowFuncs
+public import Tests.Differential.AbiFuncs
+public import Tests.Differential.RefRetFuncs
 public import Tests.Differential.IoTest
 public import Tests.Differential.Cost
 public import Tests.Differential.Harness
@@ -39,6 +41,8 @@ meta import Tests.Differential.SubViewFuncs
 meta import Tests.Differential.SlotFuncs
 meta import Tests.Differential.UnitFuncs
 meta import Tests.Differential.OverflowFuncs
+meta import Tests.Differential.AbiFuncs
+meta import Tests.Differential.RefRetFuncs
 meta import Tests.Differential.IoTest
 meta import Tests.Differential.Cost
 meta import Tests.Differential.Harness
@@ -85,7 +89,7 @@ namespace Millipede.Tests.Differential
 open Millipede
 
 /-- Every differential function, the scalar ones first and then those over memory. -/
-def allFuncs : List TestFn := funcs ++ memFuncs ++ ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ byteFuncs ++ subViewFuncs ++ slotFuncs ++ unitFuncs ++ overflowFuncs ++ doFuncs ++ genericFuncs ++ shareFuncs
+def allFuncs : List TestFn := funcs ++ memFuncs ++ ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ byteFuncs ++ subViewFuncs ++ slotFuncs ++ unitFuncs ++ overflowFuncs ++ doFuncs ++ genericFuncs ++ shareFuncs ++ abiFuncs ++ refRetFuncs
 
 /-- Edge values of `U64`. -/
 def edges : List UInt64 :=
@@ -352,7 +356,7 @@ def cmdIo (dir : String) (rest : List String) : IO UInt32 := do
 /-- `differential genmut` writes the harness of a memory function compiled with a seeded bug in one pass. -/
 def cmdGenmut (dir mt name : String) : IO UInt32 := do
   -- the harness of a memory function compiled with a seeded bug in one pass
-  match Mutant.ofName mt, (memFuncs ++ ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ byteFuncs ++ subViewFuncs ++ slotFuncs ++ overflowFuncs ++ shareFuncs).find? (·.name == name) with
+  match Mutant.ofName mt, (memFuncs ++ ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ byteFuncs ++ subViewFuncs ++ slotFuncs ++ overflowFuncs ++ shareFuncs ++ abiFuncs ++ refRetFuncs).find? (·.name == name) with
   | some m, some f =>
     IO.FS.createDirAll dir
     let o ← envOpts
@@ -366,7 +370,7 @@ def cmdTime : IO UInt32 := do
   let o ← envOpts
   let ps := allFuncs.map (·.program)
   let lins := ps.filterMap fun p => match Flat.lower p with
-    | .ok fp => some (Lin.linearize fp p.memBytes) | .error _ => none
+    | .ok fp => some (Lin.linearize fp p.mainData) | .error _ => none
   let t0 ← IO.monoMsNow
   let mut n := 0
   for p in ps do
@@ -405,7 +409,7 @@ def cmdRaStats (ks : String) : IO UInt32 := do
 def cmdRefuse : IO UInt32 := do
   -- each construct outside the pipeline's fragment must be refused with an error
   let mut bad := false
-  for f in refusedFuncs ++ refusedPtrFuncs ++ refusedSliceFuncs ++ refusedInPlaceFuncs do
+  for f in refusedFuncs ++ refusedPtrFuncs ++ refusedSliceFuncs ++ refusedInPlaceFuncs ++ refusedAbiFuncs do
     match ← compileEnv f.program (targetOf (← envTargetName)) with
     | .error e =>
       -- a refusal of the pipeline naming the construct, not some other failure
@@ -443,7 +447,7 @@ def cmdProbe (dir name : String) (rest : List String) : IO UInt32 := do
 /-- `differential budgets` prints the proved bounds of a registered program. -/
 def cmdBudgets (name input : String) : IO UInt32 := do
   -- the proved bounds of a registered program, for scripts/check/bound-check.sh: its stack bound
-  -- `p.stackBytes`, and for each event of its run on `input` the instructions that may have
+  -- `p.stackOwn`, and for each event of its run on `input` the instructions that may have
   -- run when the event happens, which is the sum of the step bounds up to the event's step, and
   -- that step
   match Examples.registry.find? (·.name == name) with
@@ -456,7 +460,7 @@ def cmdBudgets (name input : String) : IO UInt32 := do
     let p := e.prog
     let some n := (List.range 1000).find? (p.halted oracle ·)
       | IO.eprintln s!"{name} does not exit within 1000 reactor steps"; return 1
-    IO.println s!"stack {p.stackBytes t.frameModel}"
+    IO.println s!"stack {p.stackOwn t.frameModel}"
     IO.println s!"steps {n + 1} {p.stepCost 0 oracle costModel} {p.stepCost 1 oracle costModel}"
     let evs := p.events oracle n
     for j in List.range evs.length do

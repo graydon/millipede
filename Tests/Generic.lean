@@ -295,7 +295,7 @@ example (b : ByteArray) (hc : compile gProg x64Linux = .ok b) :
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ TraceEq m.trace (gProg.events oracle) ∧
-        m.StackWithin (gProg.stackBytes x64Linux.frameModel) ∧
+        m.StackWithin (gProg.stackOwn x64Linux.frameModel) ∧
         m.StepsWithin (gProg.events oracle) (fun k => gProg.stepCost k oracle x64Linux.costModel) :=
   compile_sound gProg b hc gProg.safe
 

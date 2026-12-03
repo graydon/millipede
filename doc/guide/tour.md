@@ -33,7 +33,7 @@ A program passes through the following representations on its way to bytes:
      │ check, lower              values in byte memory or frame slots    Compile/Lower*.lean
      ▼
  Flat.Prog untyped words and bytes, structured control, cost ticks       Compile/Flat.lean
-     │ linearize                 the data region [0, memBytes)       Compile/Linearize*.lean
+     │ linearize                 one data block per activation       Compile/Linearize*.lean
      ▼
  Lin.Prog  labels and jumps, numbered functions with fixed frames          Compile/Lin.lean
      │ allocate                  register allocation, validated by a checker     RegAlloc/
@@ -87,7 +87,7 @@ every program `p` and byte string `b`.
 > 2. has the source's event trace, with the same extern calls in the same order with the same
 >    data, whether the run is finite or infinite;
 > 3. stays within the stack bound, so the stack pointer never goes more than
->    `p.stackBytes t.frameModel` bytes below where it started, and never above it;
+>    `p.stackOwn t.frameModel` bytes below where it started, and never above it;
 > 4. stays within the instruction bound of each reactor step. There are machine times
 >    `marks 0 = 0 ≤ marks 1 ≤ …` such that at `marks (k+1)` the machine's trace is exactly the
 >    source's trace after reactor step `k`, and at most `p.stepCost k oracle t.costModel` instructions run
@@ -280,7 +280,7 @@ clocks, all described in [world.md](../design/world.md).
 
 A `Program` is a root type, a term `init` that builds the root, and a term `step` that takes the
 root by `&mut`. There are no global variables, and all state that lasts from one step to the next
-is in the root, which lives in static storage. The static cost of each reactor step, the stack
+is in the root, which lives in `main`'s data block on the stack. The static cost of each reactor step, the stack
 bound and the footprint are computed from the syntax. Every reactor step stays within its cost and
 its stack, and the trace only grows and stops growing after `exit`. Each step terminates, because
 there is no recursion and every loop is bounded, so the reactor step is the unit of cost.
@@ -561,9 +561,9 @@ cost semantics exactly, and later passes must pay for their work out of those ti
 ### 14.1 Currently works
 
 Every Core value lives in byte memory, in the layout of its shape, except the values kept in frame
-slots. Each activation owns a region of memory with each variable at a static offset, and since
-there is no recursion, a callee's region starts where its caller's ends. The root sits at address
-0, and each reactor step updates it in place.
+slots. Each activation owns a data block in its stack frame with each variable at a static offset,
+and a call's argument copies and result buffer sit in the caller's block. The root sits at offset
+0 of `main`'s block, and a reactor step that hands back its parameter updates it in place.
 
 A variable whose address is never formed, and whose type is one byte or one to four words, such as
 a scalar, a `Result` or a small structure, is kept in consecutive frame slots instead. Results of
@@ -612,9 +612,10 @@ smaller number than its caller, so there is no recursion in Lin either. `lineari
 simulation from Flat to Lin in which related states have equal frames, memories, worlds and clocks,
 and the Lin code at the current position is the compiled form of the current Flat statement.
 
-Lin has a data region of the program's static size, and a load or store outside it is stuck, so
-that selection can map Lin's memory onto exactly that many machine bytes. The memory refinement
-bounds every Flat access to the region, and lowered code provably uses only its declared frames.
+Each Lin activation owns a data block, and a load or store outside every live block is stuck, so
+that selection can map Lin's memory onto the blocks in the machine's stack frames. The memory
+refinement bounds every Flat access to a live block, and lowered code provably uses only its
+declared frames.
 
 Where this lives: `Millipede/Compile/`: Lin, Linearize, LinearizeProof (`Lin.linearize_sound`),
 LinearizeLower (`Lin.lowerInBounds`), LowerStack.
@@ -644,7 +645,7 @@ location. Its stack bound is no larger. When the checker refuses, `compile` keep
 was, so a bug in the allocator costs speed, never correctness.
 
 By default `compile` uses six preserved register locations on arm64 and five on x64, where `r15`
-holds the data region's address, and caller-saved registers, six on x64 and fourteen on arm64, as
+is reserved, and caller-saved registers, six on x64 and fourteen on arm64, as
 locations for values that are not live across a call. A check refuses a value live in a register
 that an instruction destroys.
 
@@ -662,7 +663,8 @@ Nothing specific beyond the backend work of Section 17.
 
 Each Lin instruction becomes a fixed block of machine instructions. An operand or result in a
 register location is used in place, and any other goes through a scratch register to or from its
-frame word. Lin's data region becomes a zero-initialised region called `mp_mem`, externs
+frame word. Each data block lies in its function's frame above the slots and save words, and
+`block x` becomes `lea x, [rsp + off]` on x64, externs
 become Linux system calls, which the Windows and macOS targets then replace by calls of a routine,
 and every reference to code or data is relative to the program counter.
 
@@ -680,7 +682,7 @@ addresses are formed by `adrp` and `add`, which reach ±4 GiB. arm64 also adds o
 constant below 4096 as an immediate, and stores a zero from its zero register.
 
 Most of the proof is shared by both ISAs. A frame relation says that the machine's stack holds
-Lin's frames and that the bytes at `mp_mem` are Lin's memory, and the simulation reduces to one
+Lin's frames and that the bytes of each live data block are Lin's memory at the same addresses, and the simulation reduces to one
 fact: from related states, the block of one Lin instruction takes the machine to a state related
 to the next Lin state, in exactly the number of instructions the budget counts. Moves, operations,
 loads, stores and extern calls are proved once from laws each ISA proves about operands and
@@ -732,8 +734,7 @@ The C calling conventions of macOS and Windows.
 
 ### 19.1 Currently works
 
-The assembler is generic. Functions go into `.text`, constants into `.rodata` and the data region
-into `.bss`. Local labels are resolved as distances inside a section, and other symbols become
+The assembler is generic. Functions go into `.text`, constants into `.rodata`. Local labels are resolved as distances inside a section, and other symbols become
 relocations. An ISA proves four laws about one instruction, chiefly that its bytes, once relocated,
 encode the instruction resolved at its address, so decoding at any label gives the intended
 instruction wherever the sections are placed. arm64 uses a word assembler with fixups.
@@ -800,19 +801,21 @@ Weights proved valid once for all programs.
 
 ### 21.1 Currently works
 
-A frame model gives the stack bytes of an activation with `w` word slots. x64's is `8(w + 1)`, the
-slots and the return address. arm64's is the slots and the saved link register, rounded up to 16
+A frame model gives the stack bytes of an activation with `w` word slots. x64's is `8(w + 2)`, the
+slots, the return address and a word of alignment. arm64's is the slots and the saved link register, rounded up to 16
 bytes. Core computes from the syntax the slots of each frame, with 16 scratch slots that the
 compiler uses besides those of the values, and the deepest chain of callee frames, which is finite
-because there is no recursion. The Lin bound is within the source bound for every frame model,
+because there is no recursion. Each activation is also charged its whole data block rounded up to
+whole words, and `main`'s block holds the root, so the bound `p.stackOwn` covers every value in
+memory. The Lin bound is within the source bound for every frame model,
 register allocation never enlarges a frame, and the machine's stack pointer stays within the Lin
 bound, so no check is run for each program. The compiler also computes a smaller bound from the
 selected code, which the linker records in `PT_GNU_STACK`, and `compile_stack_tight` shows that
-the machine stays within it and that it is at most the source bound. Measured, the image asks for
-1.0 to 1.5 times the stack it uses.
+the machine stays within it and that it is at most the source bound.
 
-Where this lives: `Millipede/Core/Stack.lean` (`Exp.stackBytes`),
-`Millipede/Compile/LowerStack.lean` (`Lin.lower_linearize_stackBytes_le`),
+Where this lives: `Millipede/Core/Stack.lean` (`Exp.stackOwn`),
+`Millipede/Core/Program.lean` (`Program.stackOwn`),
+`Millipede/Compile/LowerStack.lean` (`Lin.lower_linearize_stackOwn`),
 `Millipede/RegAlloc/Sound.lean` (`check_stackBytes`), `Millipede/Target/SelSim.lean`
 (`Sel.select_stack`).
 

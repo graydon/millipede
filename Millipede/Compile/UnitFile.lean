@@ -9,7 +9,7 @@ public import Millipede.Compile.Unit
 
 `UnitFile.write u` encodes a compilation unit as bytes, and `UnitFile.read` decodes them, refusing
 with a message every input that is not the encoding of a unit. A file starts with the four bytes
-`MPU\0` and the format's version, which is 9, and holds the unit's fields in the order of their
+`MPU\0` and the format's version, which is 10, and holds the unit's fields in the order of their
 declarations with nothing after them.
 
 Every field is a sequence of bytes built from five encodings. A natural number is written in LEB128,
@@ -303,8 +303,7 @@ def encStmt : Tab.Stmt → List UInt8 → List UInt8
   | .ext sym nr x args c, r =>
     encNat 9 (encStr sym (encBool nr (encNat x (encList encExtArg args (encNat (natOfOpt c) r)))))
   | .tick t, r => encNat 10 (encTick t r)
-  | .base x, r => encNat 11 (encNat x r)
-  | .block x, r => encNat 12 (encNat x r)
+  | .block x, r => encNat 11 (encNat x r)
 
 /-- Reads a statement nested at most `f` deep. -/
 def decStmt : Nat → Dec Tab.Stmt
@@ -329,8 +328,7 @@ def decStmt : Nat → Dec Tab.Stmt
       Dec.bind (decList decExtArg) fun args => Dec.bind decNat fun c =>
         Dec.pure (.ext sym nr x args (optOfNat c))
     | 10 => Dec.bind decTick fun t => Dec.pure (.tick t)
-    | 11 => Dec.bind decNat fun x => Dec.pure (.base x)
-    | 12 => Dec.bind decNat fun x => Dec.pure (.block x)
+    | 11 => Dec.bind decNat fun x => Dec.pure (.block x)
     | _ => Dec.fail "bad statement"
 
 theorem decStmt_encStmt (s : Tab.Stmt) :
@@ -435,7 +433,7 @@ theorem decConfig_encConfig (c : Opt.Config) (r : List UInt8) :
 /-- A lowered program, or the frontend's refusal of it. -/
 def encLowered : Except String Lowered → List UInt8 → List UInt8
   | .error e, r => encNat 0 (encStr e r)
-  | .ok l, r => encNat 1 (encTab l.tab (encNat l.memBytes r))
+  | .ok l, r => encNat 1 (encTab l.tab (encNat l.mainData r))
 
 /-- Reads a lowered program or a refusal. -/
 def decLowered : Dec (Except String Lowered) := Dec.bind decNat fun
@@ -553,16 +551,16 @@ theorem decCExt_encCExt (x : String × CExt) (r : List UInt8) :
 /-- The fields of a unit. -/
 def encUnit (u : CompUnit) (r : List UInt8) : List UInt8 :=
   encStr u.name (encStr u.desc (encStr u.safeThm (encList encNat u.widths (encStr u.narrow
-    (encList encStr u.externs (encList encCExt u.cExts (encNat u.memBytes (encConfig u.opt (encList encSec u.secs r)))))))))
+    (encList encStr u.externs (encList encCExt u.cExts (encNat u.mainData (encConfig u.opt (encList encSec u.secs r)))))))))
 
 /-- Reads the fields of a unit. -/
 def decUnit : Dec CompUnit :=
   Dec.bind decStr fun name => Dec.bind decStr fun desc => Dec.bind decStr fun safeThm =>
   Dec.bind (decList decNat) fun widths => Dec.bind decStr fun narrow =>
   Dec.bind (decList decStr) fun externs => Dec.bind (decList decCExt) fun cExts =>
-  Dec.bind decNat fun memBytes =>
+  Dec.bind decNat fun mainData =>
   Dec.bind decConfig fun opt => Dec.bind (decList decSec) fun secs =>
-  Dec.pure { name, desc, safeThm, widths, narrow, externs, cExts, memBytes, opt, secs }
+  Dec.pure { name, desc, safeThm, widths, narrow, externs, cExts, mainData, opt, secs }
 
 theorem decUnit_encUnit (u : CompUnit) (r : List UInt8) : decUnit (encUnit u r) = .ok (u, r) := by
   simp [decUnit, encUnit, Dec.bind, decNat_encNat, decStr_encStr, decConfig_encConfig,
@@ -575,7 +573,7 @@ theorem decUnit_encUnit (u : CompUnit) (r : List UInt8) : decUnit (encUnit u r) 
 def magic : List UInt8 := [0x4D, 0x50, 0x55, 0x00]
 
 /-- The version of the format that `write` writes and `read` reads. -/
-def version : Nat := 9
+def version : Nat := 10
 
 /-- The unit file of `u`. -/
 def write (u : CompUnit) : List UInt8 := magic ++ encNat version (encUnit u [])
@@ -961,8 +959,7 @@ def fStmt : Nat → FDec Tab.Stmt
       FDec.bind (fList fExtArg) fun args => FDec.bind fNat fun c =>
         FDec.pure (.ext sym nr x args (optOfNat c))
     | 10 => FDec.bind fTick fun t => FDec.pure (.tick t)
-    | 11 => FDec.bind fNat fun x => FDec.pure (.base x)
-    | 12 => FDec.bind fNat fun x => FDec.pure (.block x)
+    | 11 => FDec.bind fNat fun x => FDec.pure (.block x)
     | _ => FDec.fail "bad statement"
 
 theorem reads_stmt : ∀ f, Reads (decStmt f) (fStmt f)
@@ -992,8 +989,7 @@ theorem reads_stmt : ∀ f, Reads (decStmt f) (fStmt f)
       Reads.bind reads_nat fun c => Reads.pure _
     | 10 => exact Reads.bind reads_tick fun t => Reads.pure _
     | 11 => exact Reads.bind reads_nat fun x => Reads.pure _
-    | 12 => exact Reads.bind reads_nat fun x => Reads.pure _
-    | _ + 13 => exact Reads.fail _
+    | _ + 12 => exact Reads.fail _
 
 
 /-- Reads a statement with the depth before it. -/
@@ -1113,9 +1109,9 @@ def fUnit : FDec CompUnit :=
   FDec.bind fStr fun name => FDec.bind fStr fun desc => FDec.bind fStr fun safeThm =>
   FDec.bind (fList fNat) fun widths => FDec.bind fStr fun narrow =>
   FDec.bind (fList fStr) fun externs => FDec.bind (fList fCExt) fun cExts =>
-  FDec.bind fNat fun memBytes =>
+  FDec.bind fNat fun mainData =>
   FDec.bind fConfig fun opt => FDec.bind (fList fSec) fun secs =>
-  FDec.pure { name, desc, safeThm, widths, narrow, externs, cExts, memBytes, opt, secs }
+  FDec.pure { name, desc, safeThm, widths, narrow, externs, cExts, mainData, opt, secs }
 
 theorem reads_unit : Reads decUnit fUnit :=
   Reads.bind reads_str fun _ => Reads.bind reads_str fun _ => Reads.bind reads_str fun _ =>

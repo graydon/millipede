@@ -20,9 +20,9 @@ the application `abbrev P := Reqs.prog Pool8.impl _` of a generic program, or an
 closed or generic.
 
 For a program it prints the evaluated figures for each target. They are the bytes of the root,
-which is static storage, the static footprint `Program.footprint`, which is the root plus the
-larger of the frames' values of `init` and `step`, the static data region `memBytes`, the stack
-bound, the instructions per reactor step, and the size of the compiled image.
+which lives in the data block of the entry function, the static footprint `Program.footprint`, which is the root plus the
+larger of the frames' values of `init` and `step`, the data block of the entry function, the stack
+bound `p.stackOwn` that the compiled program is proved to keep, the instructions per reactor step, and the size of the compiled image.
 
 For each `mp def` of a program, which means `init`, `step` and what they call at the program's
 arguments, it prints the stack bound per target and how the obligations and the contract were
@@ -140,7 +140,7 @@ def cFigures (p : Program) : String :=
 stack size `img`. -/
 def stackFigure (p : Program) (frameModel : FrameModel) (frameName img : String) : String :=
   match p.stackBound frameModel with
-  | some n => s!"≤ {img}{n} bytes (p.stackBytes {frameName})"
+  | some n => s!"≤ {img}{n} bytes (p.stackOwn {frameName})"
   | none => "unknown (a C function declares no stack)"
 
 /-- A function's stack bound `Exp.stack frameModel e` in bytes, or `unknown` when it calls a C
@@ -161,9 +161,9 @@ def programFigures (p : Program) : String :=
       | some n => s!"{n} bytes (the image's stack size), ≤ "
       | none => ""
     | .error _ => ""
-  s!"  root            {p.State.size} bytes (static storage)\n" ++
+  s!"  root            {p.State.size} bytes (in main's data block)\n" ++
   s!"  footprint       {p.footprint} bytes (root + the larger of init's and step's values)\n" ++
-  s!"  data region     {p.memBytes} bytes\n" ++
+  s!"  main data       {p.mainData} bytes (the entry function's data block)\n" ++
   s!"  stack           {stackFigure p X64.frameModel "X64.frameModel" (img x64Linux cx)}\n" ++
   s!"  steps           init ≤ {p.stepCost 0 oracle0 X64.costModel}, each step ≤ {p.stepCost 1 oracle0 X64.costModel} \
     instructions (X64.costModel)\n" ++

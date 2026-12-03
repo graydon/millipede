@@ -342,8 +342,8 @@ theorem kvsrv_refines_events : kvsrv.Refines kvProto.machine ∧
     (fun oracle r evs e hi => by
       obtain ⟨rfl, rfl, rfl⟩ := hi
       refine ⟨rfl, rfl, srvInit.post, view_ok srvInit.post, rfl, rfl, ?_, rfl, by decide, ?_⟩
-      · show Refines (absTab srvInit.run.tab) []
-        simpa [srvInit, absTab, Entry.slot] using Refines.empty
+      · show Refines (absTab srvInit.run.st.tab) []
+        simpa [srvInit, kState0, absTab, Entry.slot] using Refines.empty
       · show srvInit.run.inb.toList = _
         simp [srvInit])
     (fun oracle r h evs e r' hE hI => hE hI)

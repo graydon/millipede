@@ -378,6 +378,13 @@ theorem Exp.slotWords_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : 
   fmem_nil
   all_goals simp only [Exp.mapCalls, Exp.slotWords, *]
 
+/-- Replacing the bodies of a term's call sites keeps its own data, which counts no callee body. -/
+theorem Exp.ownData_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+    (e.mapCalls g).ownData = e.ownData := by
+  induction e
+  fmem_nil
+  all_goals simp only [Exp.mapCalls, Exp.ownData, *]
+
 theorem Exp.tailVar_mapCalls (g : BodyMap) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
     ∀ x, (e.mapCalls g).tailVar x = e.tailVar x := by
   induction e

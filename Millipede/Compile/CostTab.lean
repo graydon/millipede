@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.LowerTabFold
+public import Millipede.Compile.FoldMemo
 
 @[expose] public section
 
@@ -158,7 +158,7 @@ def Exp.ownStackBytesT (frameModel : FrameModel) (T : FnTable) : {varTypes : Lis
   | _, _, .borrowMut _ body k => FM.bind2 max (Exp.ownStackBytesT frameModel T body) (Exp.ownStackBytesT frameModel T k)
   | _, _, .callRefB (r := r) name _ body args k =>
     FM.bind2 (fun x y => max (frameModel.frame (frameWords (calleeWords body)) +
-        8 * ((args.bytes + r.size + body.ownData + 7) / 8) + x) y)
+        8 * ((args.ptrBytes + 8 + r.size + body.ownData + 7) / 8) + x) y)
       (FM.callee T name name (Exp.ownStackBytesT frameModel T body)) (Exp.ownStackBytesT frameModel T k)
   | _, _, .loop _ _ _ c body k =>
     FM.bind3 (fun x y z => max (max x y) z) (Exp.ownStackBytesT frameModel T c) (Exp.ownStackBytesT frameModel T body)

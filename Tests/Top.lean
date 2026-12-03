@@ -86,7 +86,7 @@ def agreesOn (t : Target) (oracle : Oracle) (p : Program) (fuel : Nat) : Bool :=
   match runCompiledOn t oracle p fuel, haltStep oracle p 20 with
   | some (ev, instrs, halted, depth, ats), some k =>
     halted && ev == p.events oracle k && instrs ≤ costUpTo t.costModel oracle p k && eventsInBudget t.costModel oracle p ats &&
-      depth ≤ p.stackBytes t.frameModel
+      depth ≤ p.stackOwn t.frameModel
   | _, _ => false
 
 /-- `agreesOn x64Linux`. -/
@@ -143,7 +143,7 @@ def wideBudget (costModel : CostModel) : Bool :=
   match Flat.lower wideProg with
   | .error _ => false
   | .ok fp =>
-    let P := Lin.linearize fp wideProg.memBytes
+    let P := Lin.linearize fp wideProg.mainData
     X64.budgetOk 0 0 costModel P
 
 #guard wideBudget X64.costModel
@@ -182,7 +182,7 @@ example (b : ByteArray) (h : compile Examples.hello x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧ ∀ oracle : Oracle,
       let m := Machine.run x64Linux s₀ oracle
       m.NeverStuck ∧ TraceEq m.trace (Examples.hello.events oracle) ∧
-        m.StackWithin (Examples.hello.stackBytes x64Linux.frameModel) ∧
+        m.StackWithin (Examples.hello.stackOwn x64Linux.frameModel) ∧
         m.StepsWithin (Examples.hello.events oracle) (fun k => Examples.hello.stepCost k oracle x64Linux.costModel) :=
   compile_sound _ b h (Program.safe_of_total _ (by decide) (by decide))
 
@@ -227,14 +227,14 @@ def abcOracle : Oracle :=
 /-- Runs a Lin program for at most `fuel` steps, stopping when it halts or is stuck. -/
 def linRun (costModel : CostModel) (P : Lin.Prog) (oracle : Oracle) : Nat → Lin.State → Lin.State
   | 0, s => s
-  | n + 1, s => if s.world.halted then s else match Lin.step costModel 0 P oracle s with
+  | n + 1, s => if s.world.halted then s else match Lin.step costModel P oracle s with
     | some s' => linRun costModel P oracle n s'
     | none => s
 
 /-- The final world of `pooltally` taken through the pipeline down to Lin. -/
 def tallyLin (oracle : Oracle) : Option World := Except.toOption do
   let fp ← Flat.lower Examples.PoolTally.prog
-  let P := Lin.linearize fp Examples.PoolTally.prog.memBytes
+  let P := Lin.linearize fp Examples.PoolTally.prog.mainData
   pure (linRun X64.costModel P oracle 200000 (P.init (zeroStart P))).world
 
 -- The Lin run halts with exactly the source trace. It reads three bytes and the end of input,
@@ -252,7 +252,7 @@ example (b : ByteArray)
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧ ∀ oracle : Oracle,
       let m := Machine.run x64Linux s₀ oracle
       m.NeverStuck ∧ TraceEq m.trace (Examples.PoolTally.prog.events oracle) ∧
-        m.StackWithin (Examples.PoolTally.prog.stackBytes x64Linux.frameModel) ∧
+        m.StackWithin (Examples.PoolTally.prog.stackOwn x64Linux.frameModel) ∧
         m.StepsWithin (Examples.PoolTally.prog.events oracle)
           (fun k => Examples.PoolTally.prog.stepCost k oracle x64Linux.costModel) :=
   compile_sound _ b hc Examples.PoolTally.prog.safe

@@ -37,9 +37,9 @@ def parseSteps : Fmt → Nat
   | skip _ => 32
   | unit => 0
   | pair a b => parseSteps a + parseSteps b + 16
-  | lbytes _ _ m => 272 + 20 * m
+  | lbytes _ _ m => 304 + 20 * m
   | array _ _ m f => 248 + m * (parseSteps f + 24)
-  | sized _ _ _ f => 272 + parseSteps f
+  | sized _ _ _ f => 296 + parseSteps f
   | union _ _ arms => 240 + parseSteps arms
   | arm _ f rest => 8 + max (parseSteps f) (parseSteps rest)
   | noArm => 8
@@ -69,7 +69,7 @@ def checkSteps : Fmt → Nat
   | pair a b => checkSteps a + checkSteps b + 16
   | lbytes _ _ _ => 280
   | array _ _ m f => 272 + m * (checkSteps f + 20)
-  | sized _ _ _ f => 296 + checkSteps f
+  | sized _ _ _ f => 312 + checkSteps f
   | union _ _ arms => 280 + checkSteps arms
   | arm _ f rest => 8 + max (checkSteps f) (checkSteps rest)
   | noArm => 8

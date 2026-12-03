@@ -116,11 +116,11 @@ Part of the design ([index](README.md)).
 - **Decision.** The target is a signal of where library lemmas, automation or types need work. Larger multiples are acceptable; around 50:1 would be overwhelming and is the point at which to stop and fix the library.
 - **Consequence.** Reviews measure it ([../measurements.md](../measurements.md)); no gate fails on it.
 
-### 19. Our own internal calling convention
+### 19. One calling convention, the platform's C ABI
 
-- **Context.** The platform ABIs differ and are complex; proving every internal call against them buys nothing.
-- **Decision.** Internal calls use one simple convention of our own; the platform ABI appears only in extern and export wrappers.
-- **Consequence.** [compiler.md](compiler.md), The shape of the generated code; arm64 reuses the internal convention.
+- **Context.** A convention of Millipede's own needs a stub at every boundary with C and a second set of call proofs next to those of C calls.
+- **Decision.** Every call uses the target's standard C calling convention: one argument word per parameter, a reference or an owned aggregate passed as an address, a result of one or two words that fits in frame slots in registers and a larger result of a call with reference parameters through a result pointer, and each activation's data in a block of its own stack frame.
+- **Consequence.** [compiler.md](compiler.md), Representations and passes; the root lives in `main`'s block, and the stack bound `p.stackOwn` counts every block.
 
 ### 20. Never-borrowed small values in frame slots, decided in `lower`
 

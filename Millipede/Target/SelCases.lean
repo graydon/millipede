@@ -96,9 +96,10 @@ theorem select_codeSized {D : Selector A} (h : select D P = .ok AP) : CodeSized 
 
 /-- The entry predicate of the machine run of a program `AP` loaded at `symTab`: a running state
 counts when the instruction at its `pc` is a direct call to the address of one of the program's
-own functions, the first `P.funs.length` of `AP`. The process's entry into `main`, a jump to a
-function's first instruction, a call of a runtime helper, a C function or an import, and a system
-call are not counted. This is data. -/
+own functions, the first `P.funs.length` of `AP`, which include the stubs of a module's imports, so
+a call of an import counts as a call of a hooked callee does in Flat. The process's entry into
+`main`, a jump to a function's first instruction, a call of a runtime helper or a C function, and a
+system call are not counted. This is data. -/
 def ownEntry (t : MState A.isa.Regs) : Bool :=
   !t.world.halted && match A.isa.callAt t with
     | some x => (AP.funs.take P.funs.length).any fun g => symTab g.name == some x
@@ -126,7 +127,7 @@ def StepOk (pred : Lin.Instr → Prop) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), C.oracleOk oracle →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
-    Lin.step costModel (C.base symTab) P oracle s = some s' →
+    Lin.step costModel P oracle s = some s' →
     ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       ((∃ fn f a j, MatchAt C P AP symTab lo N s' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
@@ -141,7 +142,7 @@ def LocalOk (pred : Lin.Instr → Prop) : Prop :=
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     ins.memOk s.blocks s.frame = true →
     0 < cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
-      MatchAt C P AP symTab lo N ((Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s) m' fn f a j ∧
+      MatchAt C P AP symTab lo N ((Lin.exec costModel oracle P fn ins s).getD s) m' fn f a j ∧
       RunAll abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) (cnt fn ins)
 
 /-- A halting step, under an oracle that satisfies `Q`, takes `cnt fn ins` machine steps, at
@@ -153,8 +154,8 @@ def HaltOk (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fu
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q oracle → w ≤ 8 * j →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     0 < cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
-      ((Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s).world.halted = true ∧
-      m'.world = ((Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s).world ∧
+      ((Lin.exec costModel oracle P fn ins s).getD s).world.halted = true ∧
+      m'.world = ((Lin.exec costModel oracle P fn ins s).getD s).world ∧
       RunAll abi oracle (SpWin w m) (m, c) (cnt fn ins) ∧ Quiet abi P AP symTab oracle m c (cnt fn ins)
 
 /-- One Lin step up to dead locations, the form of the fields of `Cases`. It is `StepOk`, except
@@ -166,7 +167,7 @@ def StepOkAt (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr �
   ∀ (oracle : Oracle) (costModel : CostModel) (s s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), C.oracleOk oracle →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
-    Lin.step costModel (C.base symTab) P oracle s = some s' →
+    Lin.step costModel P oracle s = some s' →
     ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s'' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
@@ -204,7 +205,9 @@ def machRun (oracle : Oracle) (entry : (M abi).State → Bool) (fillOf : (M abi)
 function at index `g`, the first own function of positive size at the call's target, whose Lin
 function is `gf`, the gap is `gf`'s activation size in bytes and
 the bytes are the machine's bytes of the callee's block, which ends that many bytes below the
-stack pointer. Any other state reads the default fill. This is data. -/
+stack pointer. A call of an own function with no function of positive size at its target, such as
+an import's stub, reads a gap of the first such callee's data size and a zero drop. Any other state
+reads the default fill. This is data. -/
 def ownFill (t : MState A.isa.Regs) : Fill :=
   match A.isa.callAt t with
   | some x => match (AP.funs.take P.funs.length).findIdx?
@@ -213,7 +216,11 @@ def ownFill (t : MState A.isa.Regs) : Fill :=
       | some gf => { gap := 8 * (C.next gf - C.off gf), drop := 8 * C.off gf, bytes := fun off =>
           t.mem.bytes (A.isa.sp t.regs - UInt64.ofNat (8 * (C.next gf - C.off gf)) + UInt64.ofNat off) }
       | none => default
-    | none => default
+    | none => match (AP.funs.take P.funs.length).findIdx? (fun g => symTab g.name == some x) with
+      | some g => match P.funs[g]? with
+        | some gf => { gap := gf.data, drop := 0, bytes := fun _ => 0 }
+        | none => default
+      | none => default
   | none => default
 
 /-- The machine run of the selected program from `m₀` under the world oracle `oracle`, which counts
@@ -269,6 +276,48 @@ theorem ownFill_ok (hd : OwnDistinct P AP symTab) (hz : CodeSized P AP) :
       exact hd i g _ fg ag ag (by omega) hg (by omega) (by simp) hfg hp hpos he hag rfl
   simp only [ownFill, hcall, hfind, hgf]
 
+/-- A fill reader agrees with the callee at every direct call to an own function without code, such
+as the stub of an import: the fill's gap is the callee's data size and its drop is zero, so the
+callee's block would end at its caller's `below`. This is proof-only evidence, which `ownFill`
+meets when no other own function shares the callee's address and the callee's Asm code is
+empty (`ownFill_import`). -/
+def ImportFillOk (fillOf : (M abi).State → Fill) : Prop :=
+  ∀ (g : Nat) (gf : Lin.Fn) (fg : Asm.Fn A) (ag : UInt64) (t : (M abi).State),
+    P.funs[g]? = some gf → gf.code = [] → AP.funs[g]? = some fg → Asm.seqSize A fg.code = 0 →
+    symTab fg.name = some ag → A.isa.callAt t.1 = some ag →
+    (∀ i f, i < P.funs.length → i ≠ g → AP.funs[i]? = some f → symTab f.name ≠ some ag) →
+    (fillOf t).gap = gf.data ∧ (fillOf t).drop = 0
+
+variable {C P AP symTab} in
+/-- `ownFill` gives the callee's data size as the gap and a zero drop at a call of an own function
+with empty Asm code whose address no other own function has. No function of positive size lies at
+the address, so the fallback search finds the callee. -/
+theorem ownFill_import : ImportFillOk abi P AP symTab (fun t => ownFill C P AP symTab t.1) := by
+  intro g gf fg ag t hgf _ hfg hz hag hcall hapart
+  have hg : g < P.funs.length := (List.getElem?_eq_some_iff.1 hgf).1
+  have hgl : g < (AP.funs.take P.funs.length).length := by
+    have := (List.getElem?_eq_some_iff.1 hfg).1; simp; omega
+  have hget : (AP.funs.take P.funs.length)[g] = fg := by
+    simp only [List.getElem_take]; exact (List.getElem?_eq_some_iff.1 hfg).2
+  -- an own function at `ag` other than the callee does not exist
+  have hother : ∀ i (hi : i < (AP.funs.take P.funs.length).length), i ≠ g →
+      symTab (AP.funs.take P.funs.length)[i].name ≠ some ag := fun i hi hne => by
+    simp only [List.length_take] at hi
+    exact hapart i _ (by omega) hne (by simp only [List.getElem_take]; exact List.getElem?_eq_getElem (by omega))
+  -- the search for a function of positive size fails, the fallback search finds the callee
+  have hnone : (AP.funs.take P.funs.length).findIdx?
+      (fun h => decide (0 < Asm.seqSize A h.code) && symTab h.name == some ag) = none := by
+    refine List.findIdx?_eq_none_iff_findIdx_eq.2 ?_
+    refine List.findIdx_eq_length.2 fun x hx => ?_
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+    by_cases hig : i = g
+    · subst hig; simp [hget, hz]
+    · have := hother i hi hig; simp only [List.getElem_take] at this; simp [this]
+  have hfind : (AP.funs.take P.funs.length).findIdx? (fun h => symTab h.name == some ag) = some g :=
+    List.findIdx?_eq_some_iff_getElem.2 ⟨hgl, by simp [hget, hag], fun i hi => by
+      simpa only [beq_iff_eq] using hother i (by omega) (by omega)⟩
+  simp only [ownFill, hcall, hnone, hfind, hgf, and_self]
+
 /-- The counted entries of a step's leg of `n` machine steps from `(m, c)`, for the instruction at
 Lin state `s` in function `fn`: a state of the leg before its end is a counted entry only when the
 instruction is a call, a call's leg has one, and it has at most one. This is proof-only evidence,
@@ -293,7 +342,7 @@ def StepOkFill (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), C.oracleOk oracle →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     CallFill abi C P AP symTab oracle s m c →
-    Lin.step costModel (C.base symTab) P oracle s = some s' →
+    Lin.step costModel P oracle s = some s' →
     ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s'' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
@@ -377,7 +426,7 @@ def LocalOkK (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := 
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     ins.memOk s.blocks s.frame = true →
     ∃ n, 0 < n ∧ n ≤ cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
-      (∃ s'', (C.flex P).R ((Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s) s'' ∧
+      (∃ s'', (C.flex P).R ((Lin.exec costModel oracle P fn ins s).getD s) s'' ∧
         MatchAt C P AP symTab lo N s'' m' fn f a j) ∧
       RunAll abi oracle (SpWin w m) (m, c) n ∧ Quiet abi P AP symTab oracle m c n
 
@@ -395,7 +444,7 @@ variable (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr → N
 functions, whose step is not Lin's step under the machine's oracle, so `Cases.step` covers the other
 steps only. -/
 structure Cases (D : Selector A) (cOk : Bool := false) : Prop where
-  mov : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ x o, i = .mov x o ∨ (i = .base x ∧ o = .imm 0)
+  mov : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ x o, i = .mov x o
   bin : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ op x a b, i = .bin op x a b
   load : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ w x a off, i = .load w x a off
   store : StepOkAt abi C P AP symTab lo N F cnt fun i => ∃ w a off b, i = .store w a off b
@@ -526,7 +575,7 @@ and keeps it otherwise. -/
 theorem step_blocks {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
     {a : UInt64} {j : Nat} {ins : Lin.Instr} {costModel : CostModel} {oracle : Oracle}
     (hM : MatchAt C P AP symTab lo N s m fn f a j) (hi : fn.code[s.pc]? = some ins)
-    (hs : Lin.step costModel (C.base symTab) P oracle s = some s') :
+    (hs : Lin.step costModel P oracle s = some s') :
     s'.blocks.oracle = s.blocks.oracle ∧
       (∀ g args d, ins = .call g args d → s'.blocks.calls = s.blocks.calls + 1) ∧
       ((∀ g args d, ins ≠ .call g args d) → s'.blocks.calls = s.blocks.calls) := by
@@ -547,7 +596,7 @@ theorem runAt_step {oracle : Oracle} {entry : (M abi).State → Bool} {fillOf : 
     {c n : Nat} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hR : RunAt abi (machRun abi oracle entry fillOf m₀) s (m, c))
-    (hs : Lin.step costModel (C.base symTab) P oracle s = some s')
+    (hs : Lin.step costModel P oracle s = some s')
     (hrun : (M abi).run oracle (m, c) n = some (m', c + n))
     (honly : ∀ n' t', n' < n → (M abi).run oracle (m, c) n' = some (t', c + n') →
       entry (t', c + n') = true → ∃ g args d, fn.code[s.pc]? = some (.call g args d))
@@ -621,8 +670,8 @@ theorem callFill_of_run {oracle : Oracle} {fillOf : (M abi).State → Fill} {m�
 theorem step_getD {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
     {a : UInt64} {j : Nat} {ins : Lin.Instr} {costModel : CostModel} {oracle : Oracle}
     (hM : MatchAt C P AP symTab lo N s m fn f a j) (hi : fn.code[s.pc]? = some ins)
-    (hs : Lin.step costModel (C.base symTab) P oracle s = some s') :
-    s' = (Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s ∧ ins.memOk s.blocks s.frame = true := by
+    (hs : Lin.step costModel P oracle s = some s') :
+    s' = (Lin.exec costModel oracle P fn ins s).getD s ∧ ins.memOk s.blocks s.frame = true := by
   obtain ⟨ins', hi', hmo, he⟩ := step_fetch_inv hM.run hM.hfn hs
   rw [hi] at hi'; cases hi'
   rw [he]; exact ⟨rfl, hmo⟩
@@ -714,7 +763,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     (j : Nat) (hM : MatchAt C P AP symTab lo N s m fn f a j)
     (hRA : RunAt abi (machRun abi oracle (fun t => ownEntry P AP symTab t.1) fillOf m₀) s (m, c))
     (hF : FillOk abi C P AP symTab fillOf)
-    (hs₀ : Lin.step costModel (C.base symTab) P oracle s₀ = some s') (hcc : CallsCode P s₀)
+    (hs₀ : Lin.step costModel P oracle s₀ = some s') (hcc : CallsCode P s₀)
     (hnc : cOk = true → ∀ fn, P.funs[s₀.fn]? = some fn → ∀ sym nr x args n,
       fn.code[s₀.pc]? ≠ some (.ext sym nr x args (some n)) := by intro h; cases h) :
     ∃ n m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
@@ -760,8 +809,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
         fun i hi g args d e => hn g args d (hi ▸ e)
       exact h'.fill hn'
   cases ins with
-  | mov x o => exact monoAt h.mov ⟨x, o, .inl rfl⟩ (fun _ _ _ e => by cases e)
-  | base x => exact monoAt h.mov ⟨x, .imm 0, .inr ⟨rfl, rfl⟩⟩ (fun _ _ _ e => by cases e)
+  | mov x o => exact monoAt h.mov ⟨x, o, rfl⟩ (fun _ _ _ e => by cases e)
   | bin op x o₁ o₂ => exact monoAt h.bin ⟨op, x, o₁, o₂, rfl⟩ (fun _ _ _ e => by cases e)
   | load w x o off => exact monoAt h.load ⟨w, x, o, off, rfl⟩ (fun _ _ _ e => by cases e)
   | store w o off o' => exact monoAt h.store ⟨w, o, off, o', rfl⟩ (fun _ _ _ e => by cases e)
@@ -792,7 +840,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     obtain ⟨h0, hb⟩ := h.tick s.fn s.pc fn t
     obtain rfl := hb _ _ _ _ hsi
     obtain ⟨rfl, -⟩ := step_getD hM hi hs
-    have hd := ticksAt_tick (costModel := costModel) (D := C.base symTab) (oracle := oracle) hM.hfn hi
+    have hd := ticksAt_tick (costModel := costModel) (oracle := oracle) hM.hfn hi
     have hM' := matchAt_tick (costModel := costModel) (oracle := oracle) hM hi hC.blk
     exact ⟨0, m, rfl, Or.inl ⟨_, F.refl _, fn, f, a, j, hM'⟩, fun _ => hd,
       RunAll.zero (spBound_of_keep hM rfl), Nat.zero_le _,
@@ -839,13 +887,13 @@ theorem silent_jump {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} {ins : Lin.Instr} {l : Nat}
     (hM : MatchAt C P AP symTab lo N s m fn f a j) (hi : fn.code[s.pc]? = some ins)
     (hj : IsJump ins l) (hsl : jumpSilent fn.code s.pc l = true)
-    (hs : Lin.step costModel (C.base symTab) P oracle s = some s') :
+    (hs : Lin.step costModel P oracle s = some s') :
     (M abi).run oracle (m, c) 0 = some (m, c + 0) ∧
       (∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP symTab lo N s'' m fn f a j) ∧
       ticksAt P s' < ticksAt P s ∧ RunAll abi oracle (SpBound C P lo N) (m, c) 0 := by
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨t, ht, hte⟩ : ∃ t, (t = l ∨ t = s.pc + 1) ∧
-      (Lin.exec costModel (C.base symTab) oracle P fn ins s).getD s = { s with pc := t } := by
+      (Lin.exec costModel oracle P fn ins s).getD s = { s with pc := t } := by
     rcases hj with rfl | ⟨o, rfl⟩ | ⟨cs, rfl⟩
     · exact ⟨l, Or.inl rfl, rfl⟩
     · refine ⟨if o.eval s.frame = 0 then l else s.pc + 1, ?_, rfl⟩
@@ -869,8 +917,9 @@ variable (abi C P AP symTab lo N)
 
 /-- The package of an ISA whose relation is `MatchAt` at its convention `C`, up to dead
 locations: the machine is related to some state that agrees with the Lin state as `F` says, and
-that state sits in the program's machine run `ownRun`. Lin starts with the run's stack oracle and
-the root block at the data region, whose callees are placed below the stack word `jRoot`. -/
+that state sits in the program's machine run `ownRun`. Lin starts with the run's stack oracle, the
+machine's start memory as its heap and `main`'s block as the root block, in `main`'s frame at stack
+word `jRoot`. -/
 noncomputable def pkg (F : RegAlloc.Flex P) (Init : MState A.isa.Regs → Prop) (counts : Counts) (jRoot : Nat) :
     SimPkg abi P where
   Match oracle m₀ s t := OwnDistinct P AP symTab ∧ ∃ u, F.R s u ∧ RunAt abi (ownRun abi C P AP symTab oracle m₀) u t ∧
@@ -878,14 +927,10 @@ noncomputable def pkg (F : RegAlloc.Flex P) (Init : MState A.isa.Regs → Prop) 
   Init := Init
   SpOk := SpBound C P lo N
   counts := counts
-  D := C.base symTab
   Q := C.oracleOk
-  start oracle m₀ := C.start P symTab lo (ownRun abi C P AP symTab oracle m₀).oracle (fun _ => 0) jRoot
+  start oracle m₀ := C.start P lo (ownRun abi C P AP symTab oracle m₀).oracle m₀.mem.bytes jRoot
 
 variable {abi C P AP symTab lo N}
-
-theorem pkg_D (F : RegAlloc.Flex P) (Init : MState A.isa.Regs → Prop) (counts : Counts) (jRoot : Nat) :
-    (pkg abi C P AP symTab lo N F Init counts jRoot).D = C.base symTab := rfl
 
 /-- A state related by `pkg` is running, with the machine's world equal to Lin's. -/
 theorem pkg_run {F : RegAlloc.Flex P} {Init : MState A.isa.Regs → Prop} {counts : Counts} {jRoot : Nat}
@@ -907,15 +952,27 @@ theorem pkg_laws {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     (hiw : ∀ m, Init m → m.world = World.init) (his : ∀ m, Init m → SpBound C P lo N m)
     (hentry : ∀ oracle (so : StackOracle) m₀, Init m₀ → ∃ m₁,
       (M abi).run oracle (m₀, 0) (counts.entry P) = some (m₁, counts.entry P) ∧
-      (∃ fn f a j, MatchAt C P AP symTab lo N (P.init (C.start P symTab lo so (fun _ => 0) jRoot)) m₁ fn f a j) ∧
+      (∃ fn f a j, MatchAt C P AP symTab lo N (P.init (C.start P lo so m₀.mem.bytes jRoot)) m₁ fn f a j) ∧
       RunAll abi oracle (SpBound C P lo N) (m₀, 0) (counts.entry P) ∧
       Quiet abi P AP symTab oracle m₀ 0 (counts.entry P))
-    (hdist : ∀ m, Init m → OwnDistinct P AP symTab) (hsize : CodeSized P AP) :
+    (hdist : ∀ m, Init m → OwnDistinct P AP symTab) (hsize : CodeSized P AP)
+    (hroot : lo + 8 * (jRoot + C.fw (calleeFn P P.main)) < 2 ^ 64) :
     (pkg abi C P AP symTab lo N F Init counts jRoot).Laws where
   run := pkg_run
   init_world := hiw
   init_sp := his
-  root _ _ := ⟨rfl, rfl⟩
+  root _ _ _ := by
+    -- the root block lies in `main`'s frame words, below `2 ^ 64`
+    have := C.off_data (calleeFn P P.main)
+    have := (calleeFn P P.main).data_le_dataW
+    refine ⟨calleeFn_main_data P, ?_⟩
+    show (wa lo (jRoot + C.off (calleeFn P P.main))).toNat + P.mainData < 2 ^ 64
+    rw [← calleeFn_main_data P, wa, UInt64.toNat_ofNat']
+    rw [Nat.mod_eq_of_lt (by omega)]; omega
+  nested _ _ s t h := by
+    -- the related state's blocks are the matched state's, nested in the stack region
+    obtain ⟨-, u, hR, -, _, _, _, _, hM⟩ := h
+    exact ⟨lo, lo + 8 * N, by have := hM.nested.1; omega, F.blocks hR ▸ hM.nested.2⟩
   entry oracle m₀ hI := by
     obtain ⟨m₁, h1, h2, h3, h4⟩ := hentry oracle (ownRun abi C P AP symTab oracle m₀).oracle m₀ hI
     have h0 : (ownRun abi C P AP symTab oracle m₀).state 0 = some (m₀, 0) := rfl
@@ -1012,11 +1069,11 @@ theorem sim_leg_kill
       word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + C.fw fn ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
-    (hD : DataOk C P symTab lo m'.mem s'.mem) (hra : C.lra fn = true → C.ra m'.regs = C.ra m.regs) :
+    (hra : C.lra fn = true → C.ra m'.regs = C.ra m.regs) :
     ∃ s'', (C.flex P).R s' s'' ∧ MatchAt C P AP symTab lo N s'' m' fn f a j := by
   refine ⟨_, ?_, sim_leg (s' := { s' with frame := killFrame C P ins lo m' j s'.frame })
     hM hblk (pc_lt hi) hsp hF hpc' hB hw hh hfn hst hbl hpc hmemL hdat (locsOk_kill hS) hsave hc hreg
-    hD hra⟩
+    hra⟩
   obtain ⟨fn', pc', fr', st', mem', w', clk', bl'⟩ := s'
   simp only at hfn hpc ⊢
   subst hfn hpc

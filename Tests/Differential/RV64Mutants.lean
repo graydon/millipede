@@ -67,7 +67,7 @@ def compileRV64Rw (rw : List Select.SI → List Select.SI) (p : Program) (o : Co
     Except String ByteArray := do
   if Compile.checks p = false then throw "checks"
   let fp ← Flat.lower p
-  let P ← Compile.rv64Prep o (Lin.linearize fp p.memBytes)
+  let P ← Compile.rv64Prep o (Lin.linearize fp p.mainData)
   let A ← Select.selectFb (Compile.rv64K o) (Compile.rv64C o) P o.selRV64
   let A' : Asm.Prog RV64.arch := { A with funs := A.funs.map fun f =>
     { f with entry := rw f.entry, blocks := f.blocks.map rw } }

@@ -21,7 +21,7 @@ applied pass therefore relates its output `q` to its input `p` by
 `Program.Sim costModel frameModel q p`, which says that they have the same root type and the same
 denotations of `init` and `step`, that `q` is safe when `p` is, and that `q` has no larger cost or
 stack bound. `Sim` is reflexive and transitive, so any sequence of applied passes is `Sim` to the
-source, and `Sim.events`, `Sim.safe`, `Sim.stepCost_le` and `Sim.stackBytes_le` carry the four
+source, and `Sim.events`, `Sim.safe`, `Sim.stepCost_le` and `Sim.stackOwn_le` carry the four
 clauses of `CompileSound.Statement` from the optimised program back to the source.
 
 The compiler checks again on the optimised program what the lowering needs of its input. When the
@@ -32,7 +32,7 @@ the identity.
 ## Theorem map
 
 `Sim.refl` and `Sim.trans` make `Program.Sim` a preorder, and `Sim.events`,
-`Sim.safe`, `Sim.stepCost_le` and `Sim.stackBytes_le` carry its four clauses back to the source.
+`Sim.safe`, `Sim.stepCost_le` and `Sim.stackOwn_le` carry its four clauses back to the source.
 `Pass.apply_sim` says that an applied pass is `Sim` to its input, and `applyAll_sim` and
 `rounds_sim` extend that to a list of passes and to rounds, which `Config.optimize_sim` cites.
 -/
@@ -78,12 +78,12 @@ def Pass.iter (P : Pass) : Nat → Pass
 def Pass.onProg (P : Pass) (p : Program) : Program :=
   { p with init := P.run p.init, step := P.run p.step }
 
-/-- The resource guard, which holds when `q`'s static step bounds and stack bound are at most
-`p`'s. -/
+/-- The resource guard, which holds when `q`'s static step bounds and stack bound with own
+data, `Program.stackOwn`, are at most `p`'s. -/
 def _root_.Millipede.Program.Within (q : Program) (costModel : CostModel) (frameModel : FrameModel) (p : Program) : Bool :=
   decide (q.init.cost costModel .nil .copy ≤ p.init.cost costModel .nil .copy) &&
     decide (q.step.cost costModel .nil q.stepHb ≤ p.step.cost costModel .nil p.stepHb) &&
-    decide (q.stackBytes frameModel ≤ p.stackBytes frameModel)
+    decide (q.stackOwn frameModel ≤ p.stackOwn frameModel)
 
 /-- Applies a pass at cost model `costModel` and frame model `frameModel`, returning its result when
 it is within the input's bounds and the input otherwise. -/
@@ -108,8 +108,8 @@ structure _root_.Millipede.Program.SimFacts (costModel : CostModel) (frameModel 
   initCost : init.cost costModel .nil .copy ≤ p.init.cost costModel .nil .copy
   /-- the step bound of `step` is at most that of `p`'s `step` -/
   stepCost : step.cost costModel .nil q.stepHb ≤ p.step.cost costModel .nil p.stepHb
-  /-- the stack bound of `q` is at most that of `p` -/
-  stackBytes : q.stackBytes frameModel ≤ p.stackBytes frameModel
+  /-- the stack bound of `q`, with each activation's own data, is at most that of `p` -/
+  stackOwn : q.stackOwn frameModel ≤ p.stackOwn frameModel
 
 /-- `q` is an optimisation of `p` at `costModel` and `frameModel`: it is `p` with new bodies
 `init` and `step`, which have the same denotations, at least `p`'s safety, and no larger step
@@ -139,7 +139,7 @@ theorem trans {r q p : Program} (h₁ : r.Sim costModel frameModel q) (h₂ : q.
       stepSafe := fun oracle env w h => inner.stepSafe oracle env w (outer.stepSafe oracle env w h)
       initCost := Nat.le_trans inner.initCost outer.initCost
       stepCost := Nat.le_trans inner.stepCost outer.stepCost
-      stackBytes := Nat.le_trans inner.stackBytes outer.stackBytes }⟩
+      stackOwn := Nat.le_trans inner.stackOwn outer.stackOwn }⟩
 
 /-- The runs of the two programs agree. -/
 theorem run_with {p : Program} {i : Exp [] [] p.State} {s : Exp [] [p.State] p.State}
@@ -169,9 +169,17 @@ theorem stepCost_le {q p : Program} (h : q.Sim costModel frameModel p) (k : Nat)
   · exact facts.initCost
   · exact facts.stepCost
 
-/-- An optimisation has no larger stack bound than its source. -/
-theorem stackBytes_le {q p : Program} (h : q.Sim costModel frameModel p) : q.stackBytes frameModel ≤ p.stackBytes frameModel := by
-  obtain ⟨_, _, rfl, facts⟩ := h; exact facts.stackBytes
+/-- An optimisation has no larger own-data stack bound than its source. `Program.Within`
+tests it, and the stack bound of a compiled program cites it. -/
+def stackOwn_le.Statement : Prop :=
+  ∀ (costModel : CostModel) (frameModel : FrameModel) (q p : Program),
+    q.Sim costModel frameModel p → q.stackOwn frameModel ≤ p.stackOwn frameModel
+
+/-- An optimisation has no larger own-data stack bound than its source, because `SimFacts`
+records it. -/
+theorem stackOwn_le : stackOwn_le.Statement := by
+  intro _ _ _ _ h
+  obtain ⟨_, _, rfl, facts⟩ := h; exact facts.stackOwn
 
 end Sim
 

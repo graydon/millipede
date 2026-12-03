@@ -36,7 +36,7 @@ type that nothing addresses is kept in its slots, which the body assigns.
 iterations. `loopG_of_loop` instantiates it for `Exp.loop`: at the loop head the memory and the
 frame represent the environment with the current carried values and hold the accumulator and the
 counter. After an iteration, `carry_rel` shows that each carried variable holds its component of
-the handed-back value and that nothing else below the watermark changed.
+the handed-back value and that no other live byte outside the running block's free part changed.
 -/
 
 namespace Millipede.Flat
@@ -70,32 +70,34 @@ abbrev loopBodyCM {varTypes : List Ty} {t : Ty} (s : Ty) (a : Nat) (lc la : Loc)
   .seq (.tick (.iter (width s))) (.seq (lowerM body tmb ⟨locs', m, a + 17⟩) (loopNextM s a lc la tmb))
 
 theorem ReachL.seq_reach {a b : Stmt} {K : List Kont} {f f' : Frame} {h h' : Heap} {w : World}
-    {c : Nat} (hw : w.halted = false) (ha : Reaches run a f h f' h') :
-    ReachL run ⟨.seq a b, K, f, h, w, c, bl⟩ ⟨b, K, f', h', w, c, bl⟩ :=
+    {c : Nat} {bl' : Blocks} (hc : bl'.cur = bl.cur) (hs : bl'.saved = bl.saved) (hln : bl'.lent = bl.lent)
+    (hw : w.halted = false) (ha : Reaches run bl a f h f' h') :
+    ReachL run ⟨.seq a b, K, f, h, w, c, bl'⟩ ⟨b, K, f', h', w, c, bl'⟩ :=
   ReachL.step' hw (by
     simp only [exec1]
-    exact (ha (.seq b :: K) w c hw).trans
+    exact (ha bl' hc hs hln (.seq b :: K) w c hw).trans
       (ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _)))
 
 /-- Code that charges no tick at the head of a continuation `seq b`, followed by `b`. -/
-theorem MSim.reach_k {α : Type} {a b : Stmt} {k : List Kont} {f f₁ : Frame} {h h₁ : Heap}
+theorem MSimAt.reach_k {α : Type} {a b : Stmt} {k : List Kont} {f f₁ : Frame} {h h₁ : Heap}
     {w : World} {c : Nat} {Q : α → Frame → Heap → Prop} {prot pf : Nat → Prop} {r : Out α}
-    (hw : w.halted = false) (ha : Reaches run a f h f₁ h₁) (hf : f₁ BP = f BP)
-    (hm : ∀ x, prot x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x))
+    (hw : w.halted = false) (ha : Reaches run bl a f h f₁ h₁) (hf : f₁ BP = f BP)
+    (hm : ∀ x, prot x → InLive bl x → h₁ (UInt64.ofNat x) = h (UInt64.ofNat x))
     (hk : ∀ x, FR ≤ x → pf x → f₁ x = f x)
-    (hb : MSim run ⟨b, k, f₁, h₁, w, c, Blocks.any⟩ k Q prot r pf) :
-    MSim run ⟨a, .seq b :: k, f, h, w, c, Blocks.any⟩ k Q prot r pf :=
-  (MSim.preK (s := ⟨a, .seq b :: k, f, h, w, c, Blocks.any⟩) (δ := 0) hb
-    (fun _ => (ha _ w c hw).trans (ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _))) rfl hf hm
+    (hb : MSimAt run bl ⟨b, k, f₁, h₁, w, c, Blocks.any⟩ k Q prot r pf) :
+    MSimAt run bl ⟨a, .seq b :: k, f, h, w, c, Blocks.any⟩ k Q prot r pf :=
+  (MSimAt.preK (s := ⟨a, .seq b :: k, f, h, w, c, Blocks.any⟩) (δ := 0) hb
+    (fun bl' hc hs hln => (ha bl' hc hs hln _ w c hw).trans (ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _))) rfl hf hm
     hk).of_eq rfl rfl (by simp)
 
 theorem ReachL.while_exit {pre body : Stmt} {o : Operand} {k : List Kont} {f f' : Frame}
-    {h h' : Heap} {w : World} {c : Nat} (hw : w.halted = false) (hp : Reaches run pre f h f' h')
+    {h h' : Heap} {w : World} {c : Nat} {bl' : Blocks} (hc : bl'.cur = bl.cur)
+    (hs : bl'.saved = bl.saved) (hln : bl'.lent = bl.lent) (hw : w.halted = false) (hp : Reaches run bl pre f h f' h')
     (ho : o.eval f' = 0) :
-    ReachL run ⟨.while pre o body, k, f, h, w, c, bl⟩ ⟨.skip, k, f', h', w, c, bl⟩ :=
+    ReachL run ⟨.while pre o body, k, f, h, w, c, bl'⟩ ⟨.skip, k, f', h', w, c, bl'⟩ :=
   ReachL.step' hw (by
     simp only [exec1]
-    exact (hp _ w c hw).trans
+    exact (hp bl' hc hs hln _ w c hw).trans
       (ReachL.step' hw (by simp only [exec1, ho, ↓reduceIte]; exact ReachL.refl _)))
 
 /-! ## The counter and the accumulator
@@ -149,12 +151,12 @@ theorem AccAt.congr {s : Ty} {la : Loc} {bp : Nat} {v : s.carrier} {f f' : Frame
 /-- The counter test: `RX := counter < N`. -/
 theorem cnt_test {lc : Loc} {bp a i N K : Nat} {f : Frame} {hh : Heap} (hlc : CntLoc lc a K)
     (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f hh i) (hN : N < UInt64.size) (hi : i ≤ N)
-    (hbL : run.span.Covers bp (bp + a + 8)) (hbU : bp + a + 8 ≤ UInt64.size) :
-    Runs run (cntTest lc a N) f hh (f.set RX (if i < N then 1 else 0)) hh := by
+    (hbL : bl.Covers bp (bp + a + 8)) (hbU : bp + a + 8 ≤ UInt64.size) :
+    Runs run bl (cntTest lc a N) f hh (f.set RX (if i < N then 1 else 0)) hh := by
   have hlt : (UInt64.ofNat i < UInt64.ofNat N) ↔ i < N := ofNat_lt_ofNat hN hi
   rcases hlc with rfl | ⟨-, rfl⟩
   · simp only [CntAt] at hc
-    refine Runs.congr (Runs.seq (Runs.load _ _ _ _ _ _ (acc_off (by simp only [Width.bytes]; omega)
+    refine Runs.congr (Runs.seq (Runs.load _ _ _ _ _ _ (acc_off (hbL.mono (by omega) (by simp only [Width.bytes]; omega))
       (by omega) hf)) (Runs.bin _ _ _ _ _ _)) ?_ rfl
     funext x
     simp only [Frame.set, eval_slot, eval_imm, hf, ofNat_add_ofNat, BinOp.eval, ↓reduceIte]
@@ -169,9 +171,9 @@ theorem cnt_test {lc : Loc} {bp a i N K : Nat} {f : Frame} {hh : Heap} (hlc : Cn
 8 bytes in memory change. -/
 theorem cnt_enter {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
     (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i)
-    (hbL : run.span.Covers bp (bp + a + 16))
+    (hbL : bl.Covers bp (bp + a + 16))
     (hbU : bp + a + 16 ≤ UInt64.size) :
-    ∃ f' h', Runs run (cntEnter lc a) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Runs run bl (cntEnter lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + (a + 8)) 8 x →
         h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       CntAt lc bp a f' h' i ∧
@@ -186,10 +188,10 @@ theorem cnt_enter {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntL
       fun x hx hn => wr_out (by simp; omega) hx (by simp; unfold InR at hn; omega)
     refine ⟨f.set RT (UInt64.ofNat i), wr h (bp + (a + 8)) (natBytes 8 (UInt64.ofNat i).toNat),
       Runs.seq (f₁ := f.set RT (UInt64.ofNat i)) (h₁ := h)
-        (Runs.congr (Runs.load _ _ _ _ _ _ (acc_off (by simp only [Width.bytes]; omega) (by omega)
+        (Runs.congr (Runs.load _ _ _ _ _ _ (acc_off (hbL.mono (by omega) (by simp only [Width.bytes]; omega)) (by omega)
           hf)) (by simp only [eval_slot, hf, ofNat_add_ofNat]; rw [load64_eq, hc, decodeLE_natBytes8])
           rfl)
-        (Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (by simp only [Width.bytes]; omega) (by omega)
+        (Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (hbL.mono (by omega) (by simp only [Width.bytes]; omega)) (by omega)
           hf₃)) rfl (by
           simp only [eval_slot, Frame.set, ↓reduceIte, show (BP = RT) = False by decide, hf,
             ofNat_add_ofNat]
@@ -202,9 +204,9 @@ theorem cnt_enter {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntL
 /-- Incrementing the counter changes only the counter, which is its slot or the 8 bytes at `a`. -/
 theorem cnt_next {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
     (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i)
-    (hbL : run.span.Covers bp (bp + a + 8))
+    (hbL : bl.Covers bp (bp + a + 8))
     (hbU : bp + a + 8 ≤ UInt64.size) :
-    ∃ f' h', Reaches run (cntNext lc a) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Reaches run bl (cntNext lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → lc.slot? ≠ some x → f' x = f x) ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + a) 8 x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       CntAt lc bp a f' h' (i + 1) := by
@@ -218,16 +220,16 @@ theorem cnt_next {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntLo
         wr h (bp + a) (natBytes 8 (UInt64.ofNat (i + 1)).toNat) (UInt64.ofNat x) =
           h (UInt64.ofNat x) :=
       fun x hx hn => wr_out (by simp; omega) hx (by simp; unfold InR at hn; omega)
-    have hr : Runs run (cntNext (.own (a + 8)) a) f h f₈
+    have hr : Runs run bl (cntNext (.own (a + 8)) a) f h f₈
         (wr h (bp + a) (natBytes 8 (UInt64.ofNat (i + 1)).toNat)) :=
       Runs.seq (f₁ := f.set RT (UInt64.ofNat i)) (h₁ := h)
-        (Runs.congr (Runs.load _ _ _ _ _ _ (acc_off (by simp only [Width.bytes]; omega)
+        (Runs.congr (Runs.load _ _ _ _ _ _ (acc_off (hbL.mono (by omega) (by simp only [Width.bytes]; omega))
           (by omega) hf)) (by simp only [eval_slot, hf, ofNat_add_ofNat]; rw [load64_eq, hc,
             decodeLE_natBytes8]) rfl)
         (Runs.seq (f₁ := f₈) (h₁ := h)
           (Runs.congr (Runs.bin _ _ _ _ (f.set RT (UInt64.ofNat i)) h) (by
             simp only [f₈, eval_slot, eval_imm, BinOp.eval, Frame.set, ↓reduceIte]) rfl)
-          (Runs.congr (Runs.store _ _ _ _ f₈ h (acc_off (by simp only [Width.bytes]; omega)
+          (Runs.congr (Runs.store _ _ _ _ f₈ h (acc_off (hbL.mono (by omega) (by simp only [Width.bytes]; omega))
             (by omega) hf₈)) rfl (by
             simp only [f₈, eval_slot, Frame.set, ↓reduceIte, show (BP = RT) = False by decide,
               hf, ofNat_add_ofNat]
@@ -253,9 +255,9 @@ its slots or its bytes at `n`. -/
 theorem acc_next {s : Ty} {la lb : Loc} {bp n a K : Nat} {v : s.carrier} {f : Frame} {h : Heap}
     (hla : AccLoc s la n K) (hlb : BodyLoc s la lb a) (hK : FR ≤ K) (ha : a = n + s.size)
     (hf : f BP = UInt64.ofNat bp) (hv : AccAt s lb bp f h v)
-    (hbL : run.span.Covers bp (bp + (a + 17 + s.size)))
+    (hbL : bl.Covers bp (bp + (a + 17 + s.size)))
     (hbU : bp + (a + 17 + s.size) ≤ UInt64.size) :
-    ∃ f' h', Reaches run (accNext la lb s.size) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Reaches run bl (accNext la lb s.size) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → la.holds x = false → f' x = f x) ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + n) s.size x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       AccAt s la bp f' h' v := by
@@ -265,14 +267,14 @@ theorem acc_next {s : Ty} {la lb : Loc} {bp n a K : Nat} {v : s.carrier} {f : Fr
     rcases hla with rfl | ⟨hts, rfl⟩
     · obtain ⟨f₇, hf₇, hr₇⟩ := copyB_runs (run := run) (.slot BP) (.slot BP)
         (by decide) (by decide) s.size (a + 17) n bp bp f h hf hf (by omega) (by omega)
-        (Or.inr (by omega)) (by omega) (by omega)
+        (Or.inr (by omega)) (hbL.mono (by omega) (by omega)) (hbL.mono (by omega) (by omega))
       refine ⟨f₇, _, hr₇.run, hf₇ BP (by decide), fun x hx _ => hr₇.keep x hx,
         fun x hx hn => wr_out (by simp; omega) hx (by simp; unfold InR at hn; omega), ?_⟩
       show Data.reprBytes v (rd (wr h (bp + n) (rd h (bp + (a + 17)) s.size)) (bp + n) s.size)
       have := rd_wr h (bp + n) (rd h (bp + (a + 17)) s.size) (by simp; omega)
       rw [rd_length] at this; rw [this]; exact hv
     · obtain ⟨f', hr, hout, hw⟩ := ldSlots_words (run := run) (K := K) (b := BP)
-        (o := a + 17) hts hf (by simp only [FR, BP] at hK ⊢; omega) hv (by omega) (by omega)
+        (o := a + 17) hts hf (by simp only [FR, BP] at hK ⊢; omega) hv (hbL.mono (by omega) (by omega)) (by omega)
       exact ⟨f', h, hr, hout BP (Or.inl (by simp only [FR, BP] at hK ⊢; omega)),
         fun x _ hx => hout x (by
           have := Loc.holds_false (l := .slot n K s.slotN) rfl hx; simpa using this),
@@ -291,24 +293,26 @@ theorem acc_next {s : Ty} {la lb : Loc} {bp n a K : Nat} {v : s.carrier} {f : Fr
 
 /-- The condition failed: charge the iteration and leave the loop. -/
 theorem ReachL.loopTest_false {s : Ty} {a : Nat} {tmc : Tl} {pre body : Stmt} {K : List Kont} {f f' : Frame}
-    {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
-    (hl : Runs run (flagLoad tmc a) f h f' h) (hx : f' RX = 0) :
-    ReachL run ⟨loopTestM s a tmc, .loop pre (.slot RX) body :: K, f, h, w, clk, bl⟩
-      ⟨.skip, K, f', h, w, clk + (Tick.iter (width s)).cost run.costModel, bl⟩ :=
-  (ReachL.seq_reach hw hl.run).trans (ReachL.step' hw (by
+    {h : Heap} {w : World} {clk : Nat} {bl' : Blocks} (hc : bl'.cur = bl.cur)
+    (hs : bl'.saved = bl.saved) (hln : bl'.lent = bl.lent) (hw : w.halted = false)
+    (hl : Runs run bl (flagLoad tmc a) f h f' h) (hx : f' RX = 0) :
+    ReachL run ⟨loopTestM s a tmc, .loop pre (.slot RX) body :: K, f, h, w, clk, bl'⟩
+      ⟨.skip, K, f', h, w, clk + (Tick.iter (width s)).cost run.costModel, bl'⟩ :=
+  (ReachL.seq_reach hc hs hln hw hl.run).trans (ReachL.step' hw (by
     simp only [exec1, eval_slot, hx, ↓reduceIte]; exact ReachL.step' hw (by
       simp only [exec1]; exact ReachL.step' hw (by
         simp only [exec1, eval_slot, hx, ↓reduceIte]; exact ReachL.refl _))))
 
 /-- The condition held: enter the body, which charges the iteration. -/
 theorem ReachL.loopTest_true {s : Ty} {a : Nat} {tmc : Tl} {pre b rest : Stmt} {K : List Kont}
-    {f f' : Frame} {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
-    (hl : Runs run (flagLoad tmc a) f h f' h) (hx : f' RX ≠ 0) :
+    {f f' : Frame} {h : Heap} {w : World} {clk : Nat} {bl' : Blocks} (hc : bl'.cur = bl.cur)
+    (hs : bl'.saved = bl.saved) (hln : bl'.lent = bl.lent) (hw : w.halted = false)
+    (hl : Runs run bl (flagLoad tmc a) f h f' h) (hx : f' RX ≠ 0) :
     ReachL run ⟨loopTestM s a tmc,
-        .loop pre (.slot RX) (.seq (.tick (.iter (width s))) (.seq b rest)) :: K, f, h, w, clk, bl⟩
+        .loop pre (.slot RX) (.seq (.tick (.iter (width s))) (.seq b rest)) :: K, f, h, w, clk, bl'⟩
       ⟨b, .seq rest :: .seq (.while pre (.slot RX) (.seq (.tick (.iter (width s))) (.seq b rest)))
-        :: K, f', h, w, clk + (Tick.iter (width s)).cost run.costModel, bl⟩ :=
-  (ReachL.seq_reach hw hl.run).trans (ReachL.step' hw (by
+        :: K, f', h, w, clk + (Tick.iter (width s)).cost run.costModel, bl'⟩ :=
+  (ReachL.seq_reach hc hs hln hw hl.run).trans (ReachL.step' hw (by
     simp only [exec1, eval_slot, hx, ↓reduceIte]; exact ReachL.step' hw (by
       simp only [exec1, eval_slot, hx, ↓reduceIte]; exact ReachL.step' hw (by
         simp only [exec1]; exact ReachL.step' hw (by
@@ -331,9 +335,14 @@ abbrev loopρ (lc la : Loc) (locs : List Loc) : List Loc := lc :: la :: locs
 abbrev loopS (bp a n : Nat) (S : List SI) : List SI :=
   ⟨bp + (a + 8), none, none, none⟩ :: ⟨bp + n, none, none, none⟩ :: S
 
-theorem Above.loopS {D bp a n : Nat} {S : List SI} (hb : D ≤ bp) (hS : Above D S) :
-    Above D (loopS bp a n S) :=
-  (hS.cons (SI.Above.base hb n)).cons (SI.Above.base hb (a + 8))
+/-- Inside the loop, with the watermark at `m`, the two loop variables' bytes in the running block
+and the enclosing variables' storage are live. -/
+theorem LiveS.loopS {bp a n m : Nat} {varTypes : List Ty} {s : Ty} {S : List SI}
+    (hb : bl.cur.base.toNat = bp) (ha : a = n + s.size) (hm : a + 16 ≤ m) (hc : m ≤ bl.cur.size)
+    (hS : LiveS bl (bp + n) varTypes S) :
+    LiveS bl (bp + m) (.usize :: s :: varTypes) (loopS bp a n S) :=
+  ⟨SI.Live.own hb (show a + 8 + 8 ≤ m by omega) hc, SI.Live.own hb (by omega) hc,
+    hS.mono (by omega) (by omega)⟩
 
 /-- The environment of the condition and the body, with counter `i` and loop state `st`. -/
 abbrev loopEnv {varTypes : List Ty} {s t : Ty} (fst : t.carrier → s.carrier) (E : t.carrier → Env varTypes)
@@ -357,28 +366,23 @@ theorem AccLoc.loc {s : Ty} {la : Loc} {n K : Nat} (h : AccLoc s la n K) :
 /-- The layout inside the loop. -/
 theorem loop_lay {bp n a m : Nat} {varTypes : List Ty} {s : Ty} {locs : List Loc} {S : List SI}
     {W : List Bool} {lc la : Loc} {Kc Ka : Nat} (hl : Lay bp n varTypes locs S W) (hlc : CntLoc lc a Kc)
-    (hla : AccLoc s la n Ka) (ha : a = n + s.size) (b₁ b₂ : Bool) (hm : a + 16 ≤ m) :
+    (hla : AccLoc s la n Ka) (ha : a = n + s.size) (b₁ b₂ : Bool) (hm : a + 16 ≤ m)
+    (hb : bl.cur.base.toNat = bp) (hc : a + 16 ≤ bl.cur.size) (hS : LiveS bl (bp + n) varTypes S) :
     Lay bp m (.usize :: s :: varTypes) (loopρ lc la locs) (loopS bp a n S) (b₁ :: b₂ :: W) :=
   have hlA : Lay bp (a + 8) (s :: varTypes) (la :: locs) (⟨bp + n, none, none, none⟩ :: S) (b₂ :: W) :=
-    Lay.pushAtL s b₂ hla.loc hl (hl.away (Nat.le_refl _)) (by omega) (by omega)
-  Lay.pushAtL Ty.usize b₁ hlc.loc hlA (hlA.away (Nat.le_refl _)) (by show a + 8 + 8 ≤ _; omega)
-    (by omega)
-
-/-- Writable storage lies below the watermark. -/
-theorem InW.lt {bp n x : Nat} : ∀ {varTypes : List Ty} {locs : List Loc} {S : List SI} {W W' : List Bool},
-    Lay bp n varTypes locs S W' → InW varTypes S W x → x < bp + n
-  | _ :: _, _ :: _, _ :: _, _, _, hl, h => h.elim (fun h => hl.1.lt h.2) (InW.lt hl.2.2)
-  | [], _, _, _, _, _, h => h.elim
-  | _ :: _, [], _, _, _, hl, _ => hl.elim
-  | _ :: _, _ :: _, [], _, _, _, h => h.elim
+    Lay.pushAtL s b₂ hla.loc hl (hl.away hb (Nat.le_refl _) (by omega) hS) (by omega) (by omega)
+  Lay.pushAtL Ty.usize b₁ hlc.loc hlA (hlA.away hb (Nat.le_refl _) (by show a + 8 + 8 ≤ _; omega)
+      ⟨SI.Live.own hb (by omega) (by omega), hS.mono (by omega) (by omega)⟩)
+    (by show a + 8 + 8 ≤ _; omega) (by omega)
 
 /-- An address below the counter's variable, outside the accumulator's bytes and the writable
 storage, is protected from the condition and the body. -/
-theorem loop_prot {bp a n m o sz x : Nat} {varTypes : List Ty} {s : Ty} {S : List SI} {W : List Bool}
-    (b₁ b₂ : Bool) (hx : x < bp + (a + 8)) (hd : ¬ InR (bp + n) s.size x) (hW : ¬ InW varTypes S W x)
-    (hm : x < bp + m) (ho : a + 8 ≤ o) :
-    Prot bp m o sz (.usize :: s :: varTypes) (loopS bp a n S) (b₁ :: b₂ :: W) x :=
-  ⟨hm, by unfold InR; omega, by
+theorem loop_prot {bp a n m cap o sz x : Nat} {varTypes : List Ty} {s : Ty} {S : List SI} {W : List Bool}
+    (b₁ b₂ : Bool) (hx : x < bp + (a + 8) ∨ bp + cap ≤ x) (hd : ¬ InR (bp + n) s.size x)
+    (hW : ¬ InW varTypes S W x) (hm : a + 8 ≤ m) (ho : a + 8 ≤ o) (hc : o + sz ≤ cap)
+    (hk : a + 16 ≤ cap) :
+    Prot bp m cap o sz (.usize :: s :: varTypes) (loopS bp a n S) (b₁ :: b₂ :: W) x :=
+  ⟨by omega, by unfold InR; omega, by
     rintro (⟨_, h3⟩ | ⟨_, h3⟩ | h2)
     · simp only [SI.In_mk, InR, show Ty.usize.size = 8 from rfl, SI.sz_mk_none] at h3; omega
     · exact hd (by simpa using h3)
@@ -388,15 +392,22 @@ theorem loop_prot {bp a n m o sz x : Nat} {varTypes : List Ty} {s : Ty} {S : Lis
 variables, the simulations of the condition and the body from any iteration's environment, and how
 the body's value gives the next loop state. The body may write the counter variable only when it
 is in memory. The condition's value is in its byte or in a frame slot. -/
-structure LoopG (run : RunSetting) {varTypes : List Ty} {s t : Ty} (N : Nat)
+structure LoopG (run : RunSetting) (bl : Blocks) {varTypes : List Ty} {s t : Ty} (N : Nat)
     (c : Exp [] (.usize :: s :: varTypes) .bool) (body : Exp [] (.usize :: s :: varTypes) t)
     (fst : t.carrier → s.carrier) (E : t.carrier → Env varTypes) (tmc tmb : Tl) (lc la : Loc) (wc : Bool)
     (bp n a : Nat) (locs : List Loc) (S : List SI) (W Wb : List Bool) : Prop where
   lay : Lay bp n varTypes locs S W
   na : a = n + s.size
-  room : bp + (a + 17 + s.size) ≤ run.span.hi
-  lo : run.span.lo ≤ bp
-  size : bp + (a + 17 + s.size) ≤ UInt64.size
+  /-- The frame starts at the running block's base. -/
+  base : bl.cur.base.toNat = bp
+  /-- The live blocks are apart and none wraps. -/
+  sep : bl.Sep
+  /-- The loop's bytes fit in the running block. -/
+  room : a + 17 + s.size ≤ bl.cur.size
+  /-- The enclosing variables' storage is live and outside the free part above `n`. -/
+  live : LiveS bl (bp + n) varTypes S
+  /-- The body's destination at `a + 17` fits in the accumulator's size. -/
+  dn : tmb.dsz t ≤ s.size
   hN : N < UInt64.size
   /-- The slot-resident variables, none of which is carried, keep their slots. -/
   slots : SlotsOk locs
@@ -411,26 +422,26 @@ structure LoopG (run : RunSetting) {varTypes : List Ty} {s t : Ty} (N : Nat)
     (clk : Nat), f BP = UInt64.ofNat bp → FEnvRel f (loopEnv fst E i st) (loopρ lc la locs) (loopS bp a n S) →
     MEnvRel h bp (loopEnv fst E i st) (loopρ lc la locs) (loopS bp a n S) →
     c.safe run.oracle .nil (loopEnv fst E i st) w → w.halted = false →
-    MSim run ⟨lowerM c tmc ⟨loopρ lc la locs, a + 17 + s.size, a + 16⟩, K, f, h, w, clk, Blocks.any⟩ K
+    MSimAt run bl ⟨lowerM c tmc ⟨loopρ lc la locs, a + 17 + s.size, a + 16⟩, K, f, h, w, clk, Blocks.any⟩ K
       (TQ tmc bp (a + 16) (loopρ lc la locs) (loopS bp a n S) .bool)
-      (Prot bp (a + 17 + s.size) (a + 16) (Tl.dsz .bool tmc) (.usize :: s :: varTypes) (loopS bp a n S)
+      (Prot bp (a + 17 + s.size) bl.cur.size (a + 16) (Tl.dsz .bool tmc) (.usize :: s :: varTypes) (loopS bp a n S)
         (false :: false :: noW W)) (c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
       (SProt (loopρ lc la locs) (false :: false :: noW W))
   bodyS : ∀ (i : UInt64) (st : t.carrier) (f : Frame) (h : Heap) (w : World) (K : List Kont)
     (clk : Nat), f BP = UInt64.ofNat bp → FEnvRel f (loopEnv fst E i st) (loopρ lc la locs) (loopS bp a n S) →
     MEnvRel h bp (loopEnv fst E i st) (loopρ lc la locs) (loopS bp a n S) →
     body.safe run.oracle .nil (loopEnv fst E i st) w → w.halted = false →
-    MSim run ⟨lowerM body tmb ⟨loopρ lc la locs, a + 17 + s.size, a + 17⟩, K, f, h, w, clk, Blocks.any⟩ K
+    MSimAt run bl ⟨lowerM body tmb ⟨loopρ lc la locs, a + 17 + s.size, a + 17⟩, K, f, h, w, clk, Blocks.any⟩ K
       (TQ tmb bp (a + 17) (loopρ lc la locs) (loopS bp a n S) t)
-      (Prot bp (a + 17 + s.size) (a + 17) (tmb.dsz t) (.usize :: s :: varTypes) (loopS bp a n S)
+      (Prot bp (a + 17 + s.size) bl.cur.size (a + 17) (tmb.dsz t) (.usize :: s :: varTypes) (loopS bp a n S)
         (wc :: true :: Wb)) (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w)
       (SProt (loopρ lc la locs) (wc :: true :: Wb))
   step : ∀ (i : UInt64) (st : t.carrier) (w : World) (f f' : Frame) (h h' : Heap),
     MEnvRel h bp (E st) locs S → FEnvRel f (E st) locs S → body.safe run.oracle .nil (loopEnv fst E i st) w →
     TQ tmb bp (a + 17) (loopρ lc la locs) (loopS bp a n S) t
       (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w).val f' h' →
-    (∀ x, Prot bp (a + 17 + s.size) (a + 17) (tmb.dsz t) (.usize :: s :: varTypes) (loopS bp a n S)
-        (wc :: true :: Wb) x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) →
+    (∀ x, Prot bp (a + 17 + s.size) bl.cur.size (a + 17) (tmb.dsz t) (.usize :: s :: varTypes)
+        (loopS bp a n S) (wc :: true :: Wb) x → InLive bl x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) →
     (∀ x, FR ≤ x → SProt (loopρ lc la locs) (wc :: true :: Wb) x → f' x = f x) →
     AccAt s (bodyLoc tmb a s.slotN) bp f' h' (fst (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w).val) ∧
       MEnvRel h' bp (E (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w).val) locs S ∧
@@ -444,7 +455,7 @@ abbrev LoopPost {varTypes : List Ty} (s : Ty) (la : Loc) (bp : Nat) (locs : List
 
 /-- The loop invariant at the loop head, with `mm` iterations left from counter `i`: the memory and
 the frame represent the environment `E st`, and they hold the counter and the accumulator. -/
-def LoopAt (run : RunSetting) (loopCostModel : CostModel) {varTypes : List Ty} {s t : Ty}
+def LoopAt (run : RunSetting) (bl : Blocks) (loopCostModel : CostModel) {varTypes : List Ty} {s t : Ty}
     (N : Nat) (c : Exp [] (.usize :: s :: varTypes) .bool) (body : Exp [] (.usize :: s :: varTypes) t)
     (fst : t.carrier → s.carrier) (E : t.carrier → Env varTypes) (tmc tmb : Tl) (lc la : Loc)
     (bp n a : Nat) (locs : List Loc) (S : List SI) (Wb : List Bool) (K : List Kont) (mm i : Nat) :
@@ -456,10 +467,10 @@ def LoopAt (run : RunSetting) (loopCostModel : CostModel) {varTypes : List Ty} {
       (fun i st w => body.safe run.oracle .nil (loopEnv fst E i st) w)
       (fun i st w => c.denote run.oracle .nil (loopEnv fst E i st) w)
       (fun i st w => body.denote run.oracle .nil (loopEnv fst E i st) w) mm i st w →
-    MSim run ⟨.while (loopPreG N a lc la c tmc locs) (.slot RX) (loopBodyG a lc la body tmb locs), K, f, h,
+    MSimAt run bl ⟨.while (loopPreG N a lc la c tmc locs) (.slot RX) (loopBodyG a lc la body tmb locs), K, f, h,
         w, clk, Blocks.any⟩
       K (LoopPost s la bp locs S fst E)
-      (Prot bp n n s.size varTypes S Wb)
+      (Prot bp n bl.cur.size n s.size varTypes S Wb)
       (loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
         (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm i st w) (SProt locs Wb)
 
@@ -469,8 +480,35 @@ variable {varTypes : List Ty} {s t : Ty} {N : Nat} {c : Exp [] (.usize :: s :: v
   {tmc tmb : Tl}
   {lc la : Loc} {wc : Bool} {bp n a : Nat} {locs : List Loc} {S : List SI} {W Wb : List Bool}
 
+/-- The loop's bytes end below `2 ^ 64`. -/
+theorem size (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) :
+    bp + (a + 17 + s.size) ≤ UInt64.size := by
+  have := G.sep.2 bl.cur List.mem_cons_self; have := G.base; have := G.room
+  simp only [UInt64.size]; omega
+
+/-- The loop's bytes are covered by the running block. -/
+theorem cov (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) :
+    bl.Covers bp (bp + (a + 17 + s.size)) :=
+  have := G.base; have := G.room; Blocks.Covers.cur (by omega) (by omega)
+
+/-- A byte of an enclosing variable's storage is live and outside the free part above `n`. -/
+theorem vis (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {x : Nat}
+    (hv : Vis bp varTypes locs S x) : InLive bl x ∧ (x < bp + n ∨ bp + bl.cur.size ≤ x) :=
+  Lay.vis_live G.base (by have := G.room; have := G.na; omega) G.lay G.live hv
+
+/-- The frame of the condition and the body, with the watermark at `a + 17 + s.size`, is laid out
+in the running block. -/
+theorem layout (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) (b₁ b₂ : Bool) :
+    FrameLayout bl (.usize :: s :: varTypes)
+      ⟨loopρ lc la locs, loopS bp a n S, b₁ :: b₂ :: W, bp, a + 17 + s.size⟩ :=
+  have := G.room; have := G.na
+  { lay := loop_lay G.lay G.lcOk G.laOk G.na b₁ b₂ (m := a + 17 + s.size) (by omega) G.base
+      (by omega) G.live
+    base := G.base, fits := show a + 17 + s.size ≤ _ from G.room, sep := G.sep
+    live := LiveS.loopS (m := a + 17 + s.size) G.base G.na (by omega) G.room G.live }
+
 /-- The slots of the enclosing variables are not those of the two loop variables. -/
-theorem slot_ne (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {i x : Nat}
+theorem slot_ne (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {i x : Nat}
     (hx : (locs.getD i default).holds x = true) : la.holds x = false ∧ lc.slot? ≠ some x := by
   have := G.slots.holds i x hx
   constructor
@@ -479,36 +517,36 @@ theorem slot_ne (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W W
     rcases G.lcOk with e' | ⟨-, e'⟩ <;> rw [e'] at e <;> simp at e
     rcases G.laOk with e' | ⟨_, e'⟩ <;> rw [e'] at e <;> simp at e <;> omega
 
-theorem off_le (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) :
+theorem off_le (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) :
     la.off = n := by
   rcases G.laOk with e | ⟨_, e⟩ <;> rw [e] <;> rfl
 
-theorem lc_ge (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {k : Nat}
+theorem lc_ge (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {k : Nat}
     (hk : lc.slot? = some k) : FR ≤ k := by
   rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e] at hk <;> simp [Loc.slot?] at hk; omega
 
-theorem la_ge (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {x : Nat}
+theorem la_ge (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {x : Nat}
     (hk : la.holds x = true) : FR ≤ x := by
   rcases G.laOk with e | ⟨_, e⟩ <;> rw [e] at hk <;> simp at hk; omega
 
 /-- The counter's slot is held by the counter variable. -/
-theorem lc_holds (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {k : Nat}
+theorem lc_holds (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {k : Nat}
     (hk : lc.slot? = some k) : lc.holds k = true := by
   rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e] at hk ⊢ <;> simp [show Ty.u64.slotN = 1 from rfl] at hk ⊢; omega
 
 /-- The counter's slot is not the accumulator's. -/
-theorem lc_ne_la (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {k : Nat}
+theorem lc_ne_la (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {k : Nat}
     (hk : lc.slot? = some k) : la.holds k = false := by
   rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e] at hk <;> simp at hk
   rcases G.laOk with e' | ⟨_, e'⟩ <;> rw [e'] <;> simp [e', Loc.nw] at hk ⊢; omega
 
-theorem la_ne_lc (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {x : Nat}
+theorem la_ne_lc (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {x : Nat}
     (hx : la.holds x = true) : lc.slot? ≠ some x := fun e => by
   rw [G.lc_ne_la e] at hx; cases hx
 
 /-- Once the counter variable holds the counter, the frame and the memory relate both loop
 variables. -/
-theorem rels (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {i : Nat}
+theorem rels (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {i : Nat}
     {st : t.carrier} {f : Frame} {h : Heap} (hfe : FEnvRel f (E st) locs S)
     (henv : MEnvRel h bp (E st) locs S)
     (hcnt : CntAt lc bp a f h i) (hacc : AccAt s la bp f h (fst st))
@@ -538,52 +576,54 @@ theorem rels (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
 
 /-- From the loop head with counter `i < N` to the condition: the counter variable holds the
 counter, and the memory and the frame represent the iteration's environment. -/
-theorem enter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {i : Nat}
+theorem enter (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {i : Nat}
     {st : t.carrier} {f : Frame} {h : Heap} {w : World} {clk : Nat} {K : List Kont}
     (hw : w.halted = false) (hf : f BP = UInt64.ofNat bp) (hfe : FEnvRel f (E st) locs S)
     (henv : MEnvRel h bp (E st) locs S) (hcnt : CntAt lc bp a f h i)
     (hacc : AccAt s la bp f h (fst st)) (hi : i < N) :
     ∃ f₃ h₃, f₃ BP = f BP ∧ (∀ x, FR ≤ x → f₃ x = f x) ∧
-      (∀ x, x < bp + (a + 8) → h₃ (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
+      (∀ x, x < UInt64.size → ¬ InR (bp + (a + 8)) 8 x → h₃ (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       CntAt lc bp a f₃ h₃ i ∧ AccAt s la bp f₃ h₃ (fst st) ∧
       FEnvRel f₃ (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S) ∧
       MEnvRel h₃ bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S) ∧
-      ∀ bl : Blocks, ReachL run ⟨.while (loopPreG N a lc la c tmc locs) (.slot RX) (loopBodyG a lc la body tmb locs), K,
-          f, h, w, clk, bl⟩
+      ∀ bl' : Blocks, bl'.cur = bl.cur → bl'.saved = bl.saved → bl'.lent = bl.lent →
+        ReachL run ⟨.while (loopPreG N a lc la c tmc locs) (.slot RX) (loopBodyG a lc la body tmb locs), K,
+          f, h, w, clk, bl'⟩
         ⟨lowerM c tmc ⟨loopρ lc la locs, a + 17 + s.size, a + 16⟩,
           .seq (loopTestM s a tmc) :: .loop (loopPreG N a lc la c tmc locs) (.slot RX)
-            (loopBodyG a lc la body tmb locs) :: K, f₃, h₃, w, clk, bl⟩ := by
-  have := G.room; have := G.lo; have := G.size; have := G.na
+            (loopBodyG a lc la body tmb locs) :: K, f₃, h₃, w, clk, bl'⟩ := by
+  have := G.room; have := G.base; have := G.size; have hcov := G.cov; have := G.na
   have hH := G.off_le
-  have hr₁ := cnt_test (run := run) G.lcOk hf hcnt G.hN (by omega) (by omega)
-    (by omega)
+  have hr₁ := cnt_test (run := run) G.lcOk hf hcnt G.hN (by omega)
+    (hcov.mono (by omega) (by omega)) (by omega)
   have hx1 : (f.set RX (if i < N then 1 else 0)) RX = 1 := by simp [Frame.set, hi]
   have hfx : (f.set RX (if i < N then 1 else 0)) BP = UInt64.ofNat bp := by
     rw [Frame.set_ne _ _ (by decide)]; exact hf
   have hkx : ∀ x, FR ≤ x → (f.set RX (if i < N then 1 else 0)) x = f x :=
     Frame.set_keep f _ (by decide)
   obtain ⟨f₃, h₃, hr₂, hf₃, hout, hcnt₃, hcv⟩ := cnt_enter (run := run) G.lcOk hfx
-    (hcnt.congr (fun _ _ => rfl) fun k hk => hkx k (G.lc_ge hk)) (by omega) (by omega)
+    (hcnt.congr (fun _ _ => rfl) fun k hk => hkx k (G.lc_ge hk)) (hcov.mono (by omega) (by omega))
+    (by omega)
   have hk₃ : ∀ x, FR ≤ x → f₃ x = f x := fun x hx => (hr₂.keep x hx).trans (hkx x hx)
   have hacc₃ : AccAt s la bp f₃ h₃ (fst st) :=
     hacc.congr (fun j hj => hout _ (by omega) (by unfold InR; omega)) fun x hx => hk₃ x (G.la_ge hx)
-  have henv₃ : MEnvRel h₃ bp (E st) locs S := henv.above G.lay fun x hx => hout x (by omega)
-    (by unfold InR; omega)
+  have henv₃ : MEnvRel h₃ bp (E st) locs S := henv.congr fun x hx =>
+    have hv := G.vis hx; hout x (hv.1.lt64 G.sep) (by unfold InR; omega)
   obtain ⟨hfe₃, hme₃⟩ := G.rels (hfe.keep hk₃) henv₃ hcnt₃ hacc₃ hcv
   refine ⟨f₃, h₃, hf₃.trans (Frame.set_ne _ _ (by decide)), hk₃,
-    fun x hx => hout x (by omega) (by unfold InR; omega), hcnt₃, hacc₃, hfe₃, hme₃, fun _ => ?_⟩
+    hout, hcnt₃, hacc₃, hfe₃, hme₃, fun _ hc hs hln => ?_⟩
   apply ReachL.step' hw; simp only [exec1]
-  refine (ReachL.seq_reach hw hr₁.run).trans ?_
+  refine (ReachL.seq_reach hc hs hln hw hr₁.run).trans ?_
   apply ReachL.step' hw
   simp only [exec1, eval_slot, hx1, show ((1 : UInt64) = 0) = False by decide, ite_false]
-  refine (ReachL.seq_reach hw hr₂.run).trans ?_
+  refine (ReachL.seq_reach hc hs hln hw hr₂.run).trans ?_
   apply ReachL.step' hw; simp only [exec1]; exact ReachL.refl _
 
 /-- One iteration after the condition held: the body, the new accumulator and the increment, and
 then the loop head with the next counter. -/
-theorem iter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {loopCostModel : CostModel}
+theorem iter (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {loopCostModel : CostModel}
     {K : List Kont} {mm i : Nat}
-    (ih : LoopAt run loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) {st : t.carrier}
+    (ih : LoopAt run bl loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) {st : t.carrier}
     {f : Frame} {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
     (hf : f BP = UInt64.ofNat bp)
     (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S))
@@ -596,11 +636,11 @@ theorem iter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
       (fun i st w => body.denote run.oracle .nil (loopEnv fst E i st) w) mm (i + 1)
       (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
       (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world) :
-    MSim run ⟨lowerM body tmb ⟨loopρ lc la locs, a + 17 + s.size, a + 17⟩,
+    MSimAt run bl ⟨lowerM body tmb ⟨loopρ lc la locs, a + 17 + s.size, a + 17⟩,
         .seq (loopNextM s a lc la tmb) :: .seq (.while (loopPreG N a lc la c tmc locs) (.slot RX)
           (loopBodyG a lc la body tmb locs)) :: K, f, h, w, clk, Blocks.any⟩ K
       (LoopPost s la bp locs S fst E)
-      (Prot bp n n s.size varTypes S Wb)
+      (Prot bp n bl.cur.size n s.size varTypes S Wb)
       ⟨(loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
           (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
           (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
@@ -614,53 +654,57 @@ theorem iter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
           (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
           (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
           (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).steps⟩ (SProt locs Wb) := by
-  have := G.room; have := G.lo; have := G.size; have := G.na; have hH := G.off_le
-  refine MSim.bindKF (G.bodyS _ st f h w _ clk hf hfe henv hsb hw)
+  have := G.room; have := G.base; have := G.size; have hcov := G.cov; have := G.na; have hH := G.off_le
+  refine MSimAt.bindKF (G.bodyS _ st f h w _ clk hf hfe henv hsb hw)
     (fun hh' => loopExec_halted loopCostModel _ _ (fun _ _ _ h => exec_halted run.oracle run.costModel c _ _ h)
       (fun _ _ _ h => exec_halted run.oracle run.costModel body _ _ h) _ _ _ _ hh')
     (fun x hx => ⟨loop_prot wc true (by have := hx.1; omega) hx.2.1 hx.2.2
-      (by have := hx.1; omega) (by omega), hx⟩) (fun x hx => ⟨(hx.push _ _).push _ _, hx⟩)
+      (by omega) (by omega) (by have := G.dn; omega) (by omega), hx⟩) (fun x hx => ⟨(hx.push _ _).push _ _, hx⟩)
     fun f₆ m₆ hf₆ hfk₆ hv₆ hm₆ hh₆ => ?_
   simp only at hf₆ hm₆ hfk₆
   obtain ⟨hacc₆, henv₆, hfe₆⟩ := G.step _ st w f f₆ h m₆ henv.2.2.2.2 hfe.2.2 hsb hv₆ hm₆ hfk₆
   have hcnt₆ : CntAt lc bp a f₆ m₆ i := hcnt.congr
     (fun j hj => hm₆ _ (loop_prot wc true (by omega) (by unfold InR; omega)
-      (fun h2 => by have := InW.lt G.lay h2; omega) (by omega) (by omega)))
+      (fun h2 => by have := (InW.live G.live h2).2; omega) (by omega) (by omega)
+      (by have := G.dn; omega) (by omega)) (hcov.mono (by omega) (by omega)))
     fun k hk => hfk₆ k (G.lc_ge hk) ⟨0, G.lc_holds hk, by
       rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e] at hk <;> simp [Loc.slot?] at hk
       simp [G.wcOk (by rw [e]; rfl)]⟩
   obtain ⟨f₇, m₇, hr₇, hf₇, hk₇, hm₇, hacc₇⟩ := acc_next (run := run)
     (v := fst (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val) G.laOk G.lbOk (by omega) G.na
-    (hf₆.trans hf) hacc₆ ⟨G.lo, G.room⟩ G.size
+    (hf₆.trans hf) hacc₆ hcov G.size
   have hcnt₇ : CntAt lc bp a f₇ m₇ i := hcnt₆.congr
     (fun j hj => hm₇ _ (by omega) (by unfold InR; omega))
     fun k hk => hk₇ k (G.lc_ge hk) (G.lc_ne_la hk)
   obtain ⟨f₈, m₈, hr₈, hf₈, hk₈, hm₈, hcnt₈⟩ := cnt_next (run := run) G.lcOk
-    (by simp only [slotsIn_cons]; omega) (hf₇.trans (hf₆.trans hf)) hcnt₇ (by omega) (by omega)
+    (by simp only [slotsIn_cons]; omega) (hf₇.trans (hf₆.trans hf)) hcnt₇
+    (hcov.mono (by omega) (by omega)) (by omega)
   have hacc₈ := hacc₇.congr (fun j hj => hm₈ _ (by omega) (by unfold InR; omega))
     fun x hx => hk₈ x (G.la_ge hx) (G.la_ne_lc hx)
   have hfρ₈ : ∀ i' x, (locs.getD i' default).holds x = true → f₈ x = f₆ x := fun i' x hx => by
     have hne := G.slot_ne hx
     have hge := (G.slots.holds i' x hx).1
     rw [hk₈ x hge hne.2, hk₇ x hge hne.1]
-  have hm₈₆ : ∀ x, x < bp + n → ¬ InR (bp + n) s.size x →
-      m₈ (UInt64.ofNat x) = m₆ (UInt64.ofNat x) := fun x hx hn => by
-    rw [hm₈ x (by omega) (by unfold InR; omega), hm₇ x (by omega) hn]
-  exact MSim.reach_k hh₆ (Reaches.seq hr₇ hr₈) (hf₈.trans hf₇)
-    (fun x hx => hm₈₆ x hx.1 hx.2.1)
+  have hm₈₆ : ∀ x, InLive bl x → (x < bp + n ∨ bp + bl.cur.size ≤ x) → ¬ InR (bp + n) s.size x →
+      m₈ (UInt64.ofNat x) = m₆ (UInt64.ofNat x) := fun x hl hx hn => by
+    have := hl.lt64 G.sep
+    rw [hm₈ x this (by unfold InR; omega), hm₇ x this hn]
+  exact MSimAt.reach_k hh₆ (Reaches.seq hr₇ hr₈) (hf₈.trans hf₇)
+    (fun x hx hl => hm₈₆ x hl hx.1 hx.2.1)
     (fun x hx hp => by
       have hp' := (hp.push la true).push lc wc
       obtain ⟨i', hi', _⟩ := hp
       rw [hfρ₈ i' x hi', hfk₆ x hx hp'])
     (ih _ f₈ m₈ _ _ (hf₈.trans (hf₇.trans (hf₆.trans hf))) (hfe₆.congr hfρ₈)
-      (henv₆.congr fun x hx => hm₈₆ x (by have := G.lay.vis_lt hx; omega)
-        fun h1 => (G.lay.away (o := n) (sz := s.size) (Nat.le_refl _)).not_vis h1 hx)
+      (henv₆.congr fun x hx => have hv := G.vis hx; hm₈₆ x hv.1 hv.2
+        fun h1 => (G.lay.away (o := n) (sz := s.size) G.base (Nat.le_refl _) (by omega) G.live).not_vis
+          h1 hx)
       hcnt₈ hacc₈ hh₆ hsr)
 
 /-- After the condition, with its value `b` in its byte, either leave the loop or run the body. -/
-theorem test (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {loopCostModel : CostModel}
+theorem test (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {loopCostModel : CostModel}
     {K : List Kont} {mm i : Nat}
-    (ih : LoopAt run loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) {st : t.carrier}
+    (ih : LoopAt run bl loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) {st : t.carrier}
     {b : Bool} {f : Frame} {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
     (hf : f BP = UInt64.ofNat bp)
     (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S))
@@ -674,10 +718,10 @@ theorem test (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
         (fun i st w => body.denote run.oracle .nil (loopEnv fst E i st) w) mm (i + 1)
         (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
         (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world) :
-    MSim run ⟨loopTestM s a tmc, .loop (loopPreG N a lc la c tmc locs) (.slot RX)
+    MSimAt run bl ⟨loopTestM s a tmc, .loop (loopPreG N a lc la c tmc locs) (.slot RX)
         (loopBodyG a lc la body tmb locs) :: K, f, h, w, clk, Blocks.any⟩ K
       (LoopPost s la bp locs S fst E)
-      (Prot bp n n s.size varTypes S Wb)
+      (Prot bp n bl.cur.size n s.size varTypes S Wb)
       (if b then
         ⟨(loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
             (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
@@ -693,44 +737,44 @@ theorem test (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
             (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
             (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).steps⟩
       else ⟨st, w, (Tick.iter (width s)).cost run.costModel⟩) (SProt locs Wb) := by
-  have := G.room; have := G.lo; have := G.size; have := G.na
+  have := G.room; have := G.base; have := G.size; have hcov := G.cov; have := G.na
   have hf₅ : (f.set RX (bword b)) BP = UInt64.ofNat bp := by
     simp only [Frame.set, show (BP = RX) = False by decide, ite_false]; exact hf
   have hk₅ := Frame.set_keep f (bword b) (show RX < FR by decide)
-  have hl8 : Runs run (flagLoad tmc a) f h (f.set RX (bword b)) h := by
+  have hl8 : Runs run bl (flagLoad tmc a) f h (f.set RX (bword b)) h := by
     rcases G.tmcOk with rfl | ⟨T, rfl⟩
     · have hcb : h (UInt64.ofNat (bp + (a + 16))) = UInt8.ofNat ((if b then 1 else 0) % 256) := by
         obtain ⟨_, hv⟩ := hv
         have hv' : rd h (bp + (a + 16)) 1 = natBytes 1 (if b then 1 else 0) := hv
         simpa [rd, natBytes] using hv'
-      exact Runs.congr (Runs.load _ _ _ _ _ _ (acc_off (by simp only [Width.bytes]; omega) (by omega)
+      exact Runs.congr (Runs.load _ _ _ _ _ _ (acc_off (hcov.mono (by omega) (by simp only [Width.bytes]; omega)) (by omega)
         hf)) (by simp only [eval_slot, hf, ofNat_add_ofNat, Heap.load, hcb]; cases b <;> rfl) rfl
     · exact Runs.congr (Runs.mov _ _ _ _) (by
         rw [eval_slot, word_bool ((wordsRel_one rfl).1 hv)]) rfl
   cases b with
   | false =>
     have hx0 : (f.set RX (bword false)) RX = 0 := by simp [bword]
-    exact fun _ => ⟨⟨.skip, K, f.set RX (bword false), h, w, clk + (Tick.iter (width s)).cost run.costModel, _⟩,
-      ReachL.loopTest_false hw hl8 hx0, rfl, by simp, Or.inr ⟨rfl, rfl, by simp, hf₅.trans hf.symm,
+    exact fun _ hc hs hln => (ReachL.loopTest_false hc hs hln hw hl8 hx0).mono fun _ e => e ▸
+      ⟨rfl, by simp, Or.inr ⟨rfl, rfl, by simp, hf₅.trans hf.symm,
         ⟨hacc.congr (fun _ _ => rfl) fun x hx => hk₅ x (G.la_ge hx), henv.2.2.2.2,
-          hfe.2.2.keep hk₅⟩, fun _ _ => rfl, fun x hx _ => hk₅ x hx⟩⟩
+          hfe.2.2.keep hk₅⟩, fun _ _ _ => rfl, fun x hx _ => hk₅ x hx, hc, hs, hln⟩⟩
   | true =>
     have hx1 : (f.set RX (bword true)) RX ≠ 0 := by simp [bword]
     obtain ⟨hsb, hsr⟩ := hsafe rfl
-    exact (MSim.preK (G.iter ih hw hf₅ (hfe.keep hk₅) henv
+    exact (MSimAt.preK (G.iter ih hw hf₅ (hfe.keep hk₅) henv
         (hcnt.congr (fun _ _ => rfl) fun k hk => hk₅ k (G.lc_ge hk)) hsb hsr)
-      (fun _ => ReachL.loopTest_true hw hl8 hx1) rfl (hf₅.trans hf.symm) (fun _ _ => rfl)
+      (fun _ hc hs hln => ReachL.loopTest_true hc hs hln hw hl8 hx1) rfl (hf₅.trans hf.symm) (fun _ _ _ => rfl)
       (fun x hx _ => hk₅ x hx)).of_eq rfl rfl
       (by simp; omega)
 
 /-- One more iteration at the loop head. -/
-theorem succ (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {loopCostModel : CostModel}
+theorem succ (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {loopCostModel : CostModel}
     (hloopCostModel : loopCostModel.iter = run.costModel.iter + width s * run.costModel.word) {K : List Kont} {mm i : Nat}
     (hi : i < N)
-    (ih : LoopAt run loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) :
-    LoopAt run loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K (mm + 1) i := by
+    (ih : LoopAt run bl loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) :
+    LoopAt run bl loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K (mm + 1) i := by
   intro st f hh wd clk hf hfe henv hcnt hacc hwd hsafe
-  have := G.room; have := G.lo; have := G.size; have := G.na; have hH := G.off_le
+  have := G.room; have := G.base; have := G.size; have hcov := G.cov; have := G.na; have hH := G.off_le
   obtain ⟨f₃, h₃, hf₃, hk₃, hout, hcnt₃, hacc₃, hfe₃, henv₃, hhead⟩ :=
     G.enter (K := K) (clk := clk) hwd hf hfe henv hcnt hacc hi
   have hC := G.condS _ st f₃ h₃ wd (.seq (loopTestM s a tmc) :: .loop (loopPreG N a lc la c tmc locs) (.slot RX)
@@ -749,24 +793,26 @@ theorem succ (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
     match j with
     | 0 | 1 => rfl
     | j + 2 => simp only [List.getD_cons_succ, noW_getD]
-  refine (MSim.preK (δ := 0)
-    (MSim.bindKF hC ?_ (fun x hx => ⟨loop_prot false false (by have := hx.1; omega) hx.2.1 InW.noW
-      (by have := hx.1; omega) (by omega), hx⟩) (fun x hx => ⟨(hx.noW.push _ _).push _ _, hx⟩)
+  refine (MSimAt.preK (δ := 0)
+    (MSimAt.bindKF hC ?_ (fun x hx => ⟨loop_prot false false (by have := hx.1; omega) hx.2.1 InW.noW
+      (by omega) (by omega) (by omega) (by omega), hx⟩) (fun x hx => ⟨(hx.noW.push _ _).push _ _, hx⟩)
       fun f₄ m₄ hf₄ hfk₄ hv₄ hm₄ hh₄ => by
       have hk₄ : ∀ i' x, ((loopρ lc la locs).getD i' default).holds x = true → f₄ x = f₃ x :=
         fun i' x hx => hfk₄ x (hfe₃.ge i' x hx) ⟨i', hx, .inl (hW0 i')⟩
-      have hm₄' : ∀ x, x < bp + (a + 16) → m₄ (UInt64.ofNat x) = h₃ (UInt64.ofNat x) :=
+      have hm₄' : ∀ x, x < bp + (a + 16) → InLive bl x → m₄ (UInt64.ofNat x) = h₃ (UInt64.ofNat x) :=
         fun x hx => hm₄ x ⟨by omega, by unfold InR; omega, InW.noW (W := true :: true :: W)⟩
       exact G.test ih hh₄ (hf₄.trans (hf₃.trans hf)) (hfe₃.congr hk₄) hv₄
-        (henv₃.of_prot (W := true :: true :: W) (loop_lay G.lay G.lcOk G.laOk G.na false false
-          (m := a + 17 + s.size) (by omega))
-          ((loop_lay G.lay G.lcOk G.laOk G.na false false (Nat.le_refl _)).away (Nat.le_refl _)) hm₄)
-        (hcnt₃.congr (fun j hj => hm₄' _ (by omega)) fun k hk => hk₄ 0 k (G.lc_holds hk))
+        (henv₃.of_prot (W := true :: true :: W) (G.layout false false)
+          (Lay.away G.base (Nat.le_refl _) (by omega)
+            (loop_lay G.lay G.lcOk G.laOk G.na false false (Nat.le_refl _) G.base (by omega) G.live)
+            (LiveS.loopS G.base G.na (Nat.le_refl _) (by omega) G.live)) hm₄)
+        (hcnt₃.congr (fun j hj => hm₄' _ (by omega) (hcov.mono (by omega) (by omega)))
+          fun k hk => hk₄ 0 k (G.lc_holds hk))
         (hacc₃.congr (fun j hj => hm₄ _ ⟨by omega, by
           unfold InR; omega,
-          InW.noW (W := true :: true :: W)⟩) fun x hx => hk₄ 1 x hx)
+          InW.noW (W := true :: true :: W)⟩ (hcov.mono (by omega) (by omega))) fun x hx => hk₄ 1 x hx)
         hsafe₂)
-    hhead rfl hf₃ (fun x hx => hout x (by have := hx.1; omega))
+    hhead rfl hf₃ (fun x hx hl => hout x (hl.lt64 G.sep) (by have := hx.1; unfold InR; omega))
     (fun x hx _ => hk₃ x hx)).of_eq ?_ ?_ ?_
   · intro hh'; split
     · have hb' := exec_halted run.oracle run.costModel (hb := tmb.hb) body (loopEnv fst E (UInt64.ofNat i) st) _ hh'
@@ -776,27 +822,27 @@ theorem succ (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
   all_goals cases hcv : rc.val <;> simp [loopExec, hcv, hCV, Tick.cost, hloopCostModel] <;> omega
 
 /-- The loop invariant at the loop head, by induction on the remaining iterations. -/
-theorem head (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) (loopCostModel : CostModel)
+theorem head (G : LoopG run bl N c body fst E tmc tmb lc la wc bp n a locs S W Wb) (loopCostModel : CostModel)
     (hloopCostModel : loopCostModel.iter = run.costModel.iter + width s * run.costModel.word) (K : List Kont) :
-    ∀ mm i, i + mm = N → LoopAt run loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm i := by
+    ∀ mm i, i + mm = N → LoopAt run bl loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm i := by
   intro mm
   induction mm with
   | zero =>
     intro i hi st f hh wd clk hf hfe henv hcnt hacc hwd _
-    have := G.room; have := G.lo; have := G.size; have := G.na
-    have hr₁ := cnt_test (run := run) G.lcOk hf hcnt G.hN (by omega) (by omega)
-      (by omega)
+    have := G.room; have := G.base; have := G.size; have hcov := G.cov; have := G.na
+    have hr₁ := cnt_test (run := run) G.lcOk hf hcnt G.hN (by omega)
+      (hcov.mono (by omega) (by omega)) (by omega)
     have hx0 : (f.set RX (if i < N then 1 else 0)) RX = 0 := by simp [Frame.set]; omega
     have hpre := Runs.seq hr₁ (Runs.ite_false (c := .slot RX) (e := .skip)
       (t := .seq (cntEnter lc a) (.seq (lowerM c tmc ⟨loopρ lc la locs, a + 17 + s.size, a + 16⟩)
         (loopTestM s a tmc)))
       (by simpa using hx0) (Runs.skip _ _))
-    exact fun _ => ⟨⟨.skip, K, _, hh, wd, clk, _⟩, ReachL.while_exit hwd hpre.run (by simpa using hx0),
-      rfl, by simp [loopExec], Or.inr ⟨rfl, rfl, by simp [loopExec],
+    exact fun _ hc hs hln => (ReachL.while_exit hc hs hln hwd hpre.run (by simpa using hx0)).mono fun _ e =>
+      e ▸ ⟨rfl, by simp [loopExec], Or.inr ⟨rfl, rfl, by simp [loopExec],
         by simp only; exact Frame.set_ne _ _ (by decide),
         by simp only [loopExec]; exact ⟨hacc.congr (fun _ _ => rfl) fun x hx =>
-          hpre.keep x (G.la_ge hx), henv, hfe.keep hpre.keep⟩, fun _ _ => rfl,
-        fun x hx _ => hpre.keep x hx⟩⟩
+          hpre.keep x (G.la_ge hx), henv, hfe.keep hpre.keep⟩, fun _ _ _ => rfl,
+        fun x hx _ => hpre.keep x hx, hc, hs, hln⟩⟩
   | succ mm ih => exact fun i hi => G.succ hloopCostModel (by omega) (ih (i + 1) (by omega))
 
 end LoopG
@@ -900,10 +946,10 @@ variable {bp n : Nat} {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : 
 
 /-- After a loop body, the memory and the frame represent the carried variables' handed-back
 values. Each carried variable holds its component of the handed-back value, the tuple at offset `b`
-of the bytes `BS`, in its storage or its frame slots. Nothing else below the watermark changes, and
-no other variable's slot. A carried slice view keeps its occupancy, so it is still a view of its
+of the bytes `BS`, in its storage or its frame slots. No other live byte outside the running
+block's free part changes, and no other variable's slot. A carried slice view keeps its occupancy, so it is still a view of its
 extent. -/
-theorem carry_rel (hl : Lay bp n varTypes locs S W) (hbn : bp + n ≤ UInt64.size) (hok : SlotsOk locs)
+theorem carry_rel (layout : FrameLayout bl varTypes ⟨locs, S, W, bp, n⟩) (hok : SlotsOk locs)
     (m : Heap) (f' : Frame) (BS : List UInt8) :
     ∀ {ts : List Ty} (cs : Carry varTypes ts) (b : Nat) (env : Env varTypes) (h : Heap) (f : Frame)
       (vs : (Ty.tup ts).carrier),
@@ -913,18 +959,21 @@ theorem carry_rel (hl : Lay bp n varTypes locs S W) (hbn : bp + n ≤ UInt64.siz
       (∀ c ∈ cs.idxs.zip ((tupOffs ts b).zip (ts.map Ty.size)),
         CompAt BS f' m (locs.getD c.1 default) (S.getD c.1 default) c.2.1 c.2.2) →
       (∀ x ∈ cs.idxs, (S.getD x default).ext ≠ none → (cs.set env vs).occsAt x = env.occsAt x) →
-      (∀ a, a < bp + n → ¬ CIn varTypes S cs.idxs a → m (UInt64.ofNat a) = h (UInt64.ofNat a)) →
+      (∀ a, InLive bl a → (a < bp + n ∨ bp + bl.cur.size ≤ a) → ¬ CIn varTypes S cs.idxs a →
+        m (UInt64.ofNat a) = h (UInt64.ofNat a)) →
       (∀ i y, (locs.getD i default).holds y = true →
         (i ∉ cs.idxs ∨ (locs.getD i default).isAref = true) → f' y = f y) →
       MEnvRel m bp (cs.set env vs) locs S ∧ FEnvRel f' (cs.set env vs) locs S
   | _, .nil, _, env, h, f, _, _, _, henv, hfe, _, _, _, hm, hfr =>
-    ⟨henv.congr fun x hx => hm x (hl.vis_lt hx) (fun ⟨_, hj, _⟩ => by simp [Carry.idxs] at hj),
+    ⟨henv.congr fun x hx => have hv := layout.vis hx
+      hm x hv.1 hv.2 (fun ⟨_, hj, _⟩ => by simp [Carry.idxs] at hj),
       hfe.congr fun i y hy => hfr i y hy (.inl (by simp [Carry.idxs]))⟩
   | _, .cons (t := t) (ts := ts') x cs, b, env, h, f, vs, hd, hW, henv, hfe, hvs, hc, hx, hm,
       hfr => by
     obtain ⟨v, vs'⟩ := vs
     simp only [Carry.distinct, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
       decide_eq_false_iff_not] at hd
+    have hl : Lay bp n varTypes locs S W := layout.lay
     have hlen := Lay.length hl
     -- the components
     have hp := pair_repr (u := t) (t := Ty.tup ts') (v, vs') _ hvs
@@ -939,9 +988,9 @@ theorem carry_rel (hl : Lay bp n varTypes locs S W) (hbn : bp + n ≤ UInt64.siz
     have hm₁ : ∀ a, a < UInt64.size → m₁ (UInt64.ofNat a) =
         if (S.getD x.idx default).In t a then m (UInt64.ofNat a) else h (UInt64.ofNat a) :=
       fun a ha => by simp only [m₁, UInt64.toNat_ofNat', Nat.mod_eq_of_lt ha]
-    have hout : ∀ a, a < bp + n → ¬ (S.getD x.idx default).In t a →
-        m₁ (UInt64.ofNat a) = h (UInt64.ofNat a) := fun a ha hn => by
-      rw [hm₁ a (by omega), ite_eq_right hn]
+    have hout : ∀ a, InLive bl a → (a < bp + n ∨ bp + bl.cur.size ≤ a) →
+        ¬ (S.getD x.idx default).In t a → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a) :=
+      fun a hl' _ hn => by rw [hm₁ a (hl'.lt64 layout.sep), ite_eq_right hn]
     -- `x` is in memory and its storage holds `v`, or in a frame slot that holds `v`'s word
     obtain ⟨f₁, henv₁, hfe₁, hfr₁⟩ : ∃ f₁ : Frame, MEnvRel m₁ bp (env.set x v) locs S ∧
         FEnvRel f₁ (env.set x v) locs S ∧ ∀ i y, (locs.getD i default).holds y = true →
@@ -953,8 +1002,8 @@ theorem carry_rel (hl : Lay bp n varTypes locs S W) (hbn : bp + n ≤ UInt64.siz
           refine ⟨slice BS b t.size, hp.1, fun i hi _ => ?_, fun e he hsn => ?_⟩
           · have hi' : i < (S.getD x.idx default).lim t.size := hi
             have hin : (S.getD x.idx default).In t ((S.getD x.idx default).at i) := SI.In_at hi
-            have hlt := (hl.var x).lt hin
-            rw [hm₁ _ (by omega), ite_eq_left hin, ← rdS_getD m _ _ i hi', ← hc1]
+            have hlt := (layout.live.track hl layout.base x hin).1.lt64 layout.sep
+            rw [hm₁ _ hlt, ite_eq_left hin, ← rdS_getD m _ _ i hi', ← hc1]
             exact slice_getD_lt _ _ _ _ _ hi (SI.lim_le _ _)
           · have hocc := hx x.idx (by simp [Carry.idxs]) (by rw [he]; nofun)
             simp only [Carry.set] at hocc
@@ -962,7 +1011,7 @@ theorem carry_rel (hl : Lay bp n varTypes locs S W) (hbn : bp + n ≤ UInt64.siz
             obtain ⟨_, _, _, hvx⟩ :=
               (henv.get x ((hl.var x).ns_of_ext (Or.inl (by rw [he]; nofun)))).1
             exact ViewOK.of_occs (hvx e he hsn) hocc
-        refine ⟨f, henv.set_var' x v hl (hW x.idx (by simp [Carry.idxs])) hbn hout fun _ => hvr,
+        refine ⟨f, henv.set_var' x v hl (hW x.idx (by simp [Carry.idxs])) layout.base layout.fits layout.live hout fun _ => hvr,
           hfe.env_congr fun m' hm' => Env.get_set_ne env x m' v fun e => ?_,
           fun i k hk' hi => hfr i k hk' ?_⟩
         · rw [e, Loc.isSlot, hk] at hm'; cases hm'
@@ -979,7 +1028,7 @@ theorem carry_rel (hl : Lay bp n varTypes locs S W) (hbn : bp + n ≤ UInt64.siz
           exact hc1.congr fun y h1 h2 => by
             simp only [f₁, Loc.holds_iff.2 ⟨k, Loc.base?_of_slot? hk, h1, by rw [hnw]; exact h2⟩,
               ↓reduceIte]⟩
-        refine ⟨f₁, henv.set_var' x v hl (hW x.idx (by simp [Carry.idxs])) hbn hout
+        refine ⟨f₁, henv.set_var' x v hl (hW x.idx (by simp [Carry.idxs])) layout.base layout.fits layout.live hout
           fun h' => ?_, FEnvRel.set_slots x v hok hk hw (fun y _ hy => by simp only [f₁, hy]; rfl)
             hfe, fun i y hy hi => ?_⟩
         · unfold Loc.isSlot at h'; rw [hk, hts] at h'; simp at h'
@@ -993,7 +1042,7 @@ theorem carry_rel (hl : Lay bp n varTypes locs S W) (hbn : bp + n ≤ UInt64.siz
             rcases hi with hi | hi
             · exact hfr i y hy (.inl (by simp [Carry.idxs, hi, hix]))
             · exact hfr i y hy (.inr hi)
-    have := carry_rel hl hbn hok m f' BS cs
+    have := carry_rel layout hok m f' BS cs
       (b + fieldOff (Data.shape (t.carrier × (Ty.tup ts').carrier)) 1) (env.set x v) m₁ f₁ vs' hd.2
       (fun y hy => hW y (by simp [Carry.idxs, hy])) henv₁ hfe₁ hp.2 hc.2
       (fun y hy hy' => by
@@ -1001,12 +1050,12 @@ theorem carry_rel (hl : Lay bp n varTypes locs S W) (hbn : bp + n ≤ UInt64.siz
         simp only [Carry.set] at this
         rw [this]
         exact (Env.occsAt_set_ne env x v y (fun e => hd.1 (e ▸ hy))).symm)
-      (fun a ha hn => by
-        rw [hm₁ a (by omega)]
+      (fun a hl' ha hn => by
+        rw [hm₁ a (hl'.lt64 layout.sep)]
         split
         · rfl
         · rename_i hin
-          refine hm a ha fun ⟨j, hj, hja⟩ => ?_
+          refine hm a hl' ha fun ⟨j, hj, hja⟩ => ?_
           simp only [Carry.idxs, List.mem_cons] at hj
           rcases hj with rfl | hj
           · exact hin ((InAt.mem x hlen.2).1 hja)
@@ -1065,17 +1114,17 @@ theorem cntLoc_ok (b : Bool) (locs : List Loc) (a : Nat) : CntLoc (cntLoc b locs
 
 /-- Zeroing the counter. -/
 theorem cnt_init {lc : Loc} {bp a K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
-    (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hbL : run.span.Covers bp (bp + a + 8))
+    (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hbL : bl.Covers bp (bp + a + 8))
     (hbU : bp + a + 8 ≤ UInt64.size) :
-    ∃ f' h', Reaches run (cntInit lc a) f h f' h' ∧ f' BP = f BP ∧
+    ∃ f' h', Reaches run bl (cntInit lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → lc.slot? ≠ some x → f' x = f x) ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + a) 8 x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       CntAt lc bp a f' h' 0 := by
   have hKBP : BP ≠ K := by simp only [FR, BP] at hK ⊢; omega
   rcases hlc with rfl | ⟨-, rfl⟩
-  · have hst : Runs run (.store .w64 (.slot BP) (UInt64.ofNat a) (.imm 0)) f h f
+  · have hst : Runs run bl (.store .w64 (.slot BP) (UInt64.ofNat a) (.imm 0)) f h f
         (wr h (bp + a) (natBytes 8 (UInt64.ofNat 0).toNat)) :=
-      Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (by simp only [Width.bytes]; omega) (by omega) hf))
+      Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (hbL.mono (by omega) (by simp only [Width.bytes]; omega)) (by omega) hf))
         rfl (by simp only [eval_slot, eval_imm, hf, ofNat_add_ofNat]; rw [store64_eq]; rfl)
     refine ⟨f, _, hst.run, rfl, fun _ _ _ => rfl,
       fun x hx hn => wr_out (by simp; omega) hx (by simp; unfold InR at hn; omega), ?_⟩
@@ -1090,27 +1139,32 @@ theorem cnt_init {lc : Loc} {bp a K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc 
 accumulator's slots. Only the accumulator and the scratch slots change. -/
 theorem acc_init {varTypes : List Ty} {s : Ty} (init : Atom varTypes s) {la : Loc} {locs : List Loc} {S : List SI}
     {W : List Bool} {n bp K : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (hla : AccLoc s la n K)
-    (hK : FR + slotsIn locs ≤ K) (hok : SlotsOk locs) (hl : Lay bp n varTypes locs S W)
-    (hbn : bp + n + s.size ≤ UInt64.size)
-    (hbL : run.span.Covers bp (bp + n + s.size)) (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env locs S)
+    (hK : FR + slotsIn locs ≤ K) (hok : SlotsOk locs)
+    (layout : FrameLayout bl varTypes ⟨locs, S, W, bp, n⟩) (hroom : n + s.size ≤ bl.cur.size)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env locs S)
     (hfe : FEnvRel f env locs S) (hnh : ∀ m, init = .var m → (S.getD m.idx default).hole = none)
-    (hne : ∀ m, init = .var m → (S.getD m.idx default).ext = none) (hab : Above run.span.lo S) :
-    ∃ f' h', Reaches run (accInit la init locs) f h f' h' ∧ f' BP = f BP ∧
+    (hne : ∀ m, init = .var m → (S.getD m.idx default).ext = none) :
+    ∃ f' h', Reaches run bl (accInit la init locs) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → la.holds x = false → f' x = f x) ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + n) s.size x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       AccAt s la bp f' h' (init.denote env) := by
   have hKBP : BP ≠ K := by simp only [FR, BP] at hK ⊢; omega
+  have hl : Lay bp n varTypes locs S W := layout.lay
+  have hb : bl.cur.base.toNat = bp := layout.base
+  have hbn : bp + n + s.size ≤ UInt64.size := by
+    have := layout.sep.2 bl.cur List.mem_cons_self; simp only [UInt64.size]; omega
+  have hbL : bl.Covers bp (bp + n + s.size) := Blocks.Covers.cur (by omega) (by omega)
   rcases hla with rfl | ⟨hts, rfl⟩
   · obtain ⟨f₁, B, hf₁, hBl, hBr, hr₁⟩ := atomTo_runs (run := run) init (d := n) hl
-      (hl.away (Nat.le_refl _)) (by omega) (by omega) hf henv hfe hnh (by omega) (by omega) hne hab
+      (hl.away hb (Nat.le_refl _) hroom layout.live) (by omega) (by omega) hf henv hfe hnh hbL
+      (hbL.mono (by omega) (by omega)) hne layout.live layout.sep
     refine ⟨f₁, _, hr₁.run, hf₁ BP (by decide) (by decide), fun x hx _ => hr₁.keep x hx,
       fun x hx hn => wr_out (by omega) hx (by rw [hBl]; unfold InR at hn; omega), ?_⟩
     show Data.reprBytes _ (rd (wr h (bp + n) B) (bp + n) s.size)
     have := rd_wr h (bp + n) B (by omega)
     rw [hBl] at this; rw [this]; exact hBr
   · obtain ⟨f', hr, hfb, hout, hw⟩ := atomSlots_reach (run := run) init K hts hf
-      henv hfe hl hnh hne (by omega) (by omega) hab
+      henv hfe hl hnh hne (hbL.mono (by omega) (by omega)) (by omega) layout.live layout.sep
         (by simp only [FR, RP] at hK ⊢; omega) fun m k' _ hk' => Or.inr (by
         have := hok.range m.idx k' (Loc.base?_of_slot? hk')
         obtain ⟨_, hn, _⟩ := hfe.get m hk'
@@ -1260,20 +1314,20 @@ theorem loopG_of_loop {varTypes ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry v
     {k : Exp [] (s :: varTypes) u} (ihc : MSoundAt run c) (ihb : MSoundAt run body) {tm : Tl}
     {shape : FrameShape} {d : Nat} {env : Env varTypes} {f₀ : Frame}
     {h₀ : Heap} {w₀ : World}
-    (H : MHyp run (.loop N cs init c body k) tm shape d env f₀ h₀ w₀)
+    (H : MHyp run bl (.loop N cs init c body k) tm shape d env f₀ h₀ w₀)
     (hN : N < UInt64.size) (hd : cs.distinct = true) (hCb : body.Conf (loopTl s cs) = true)
     {la lc : Loc}
     (hla : accLoc (Exp.accSlot c body k) shape.locations shape.frameBytes s.slotN = la)
     (hlc : cntLoc (Exp.cntSlot c body) (la :: shape.locations) (shape.frameBytes + s.size) = lc) :
-    LoopG run N c body Prod.fst (fun st => cs.set env st.2) (flagTl c (FR + slotsIn (lc :: la :: shape.locations)))
+    LoopG run bl N c body Prod.fst (fun st => cs.set env st.2) (flagTl c (FR + slotsIn (lc :: la :: shape.locations)))
       (bodyTl cs c body k (FR + slotsIn (lc :: la :: shape.locations))) lc la (!Exp.cntSlot c body) shape.frameBase shape.frameBytes
       (shape.frameBytes + s.size) shape.locations shape.slotInfo shape.writable (selW cs.idxs 0 shape.writable) := by
-  have hmc := Nat.le_max_left c.memNeed body.memNeed
-  have hmb := Nat.le_max_right c.memNeed body.memNeed
-  have hmk := Nat.le_max_left (17 + s.size + max c.memNeed body.memNeed) k.memNeed
+  have hmc := Nat.le_max_left c.ownData body.ownData
+  have hmb := Nat.le_max_right c.ownData body.ownData
+  have hmk := Nat.le_max_left (17 + s.size + max c.ownData body.ownData) k.ownData
   have hl := H.lay; have hR := H.restr
-  have hb := H.size; have hbL := H.room
-  have hlo := H.lo; have hab := H.above; simp only [Exp.memNeed] at hb hbL
+  have hb := H.size; have hbL := H.room; have hbase := H.base
+  simp only [Exp.ownData] at hb hbL
   have hV : ∀ i, (shape.slotInfo.getD i default).ext ≠ none →
       c.VSafe (i + 2) .none = true ∧ body.VSafe (i + 2) (loopTl s cs) = true ∧
         (cs.idxs.contains i = true → body.HBx (i + 2) ((cs.after i).map (· + 2)) = true) :=
@@ -1289,7 +1343,10 @@ theorem loopG_of_loop {varTypes ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry v
   have hlaOk : AccLoc s la shape.frameBytes (FR + slotsIn shape.locations) := hla ▸ accLoc_ok (c := c) (body := body) (k := k) shape.locations shape.frameBytes
   have hlcOk : CntLoc lc (shape.frameBytes + s.size) (FR + slotsIn (la :: shape.locations)) := hlc ▸ cntLoc_ok _ _ _
   have hlay := fun {W' : List Bool} (hW' : ∀ i, W'.getD i false = true → shape.writable.getD i false = true) b₁ b₂ m
-    (hm : shape.frameBytes + s.size + 16 ≤ m) => loop_lay (hl.wle hW') hlcOk hlaOk rfl b₁ b₂ hm
+    (hm : shape.frameBytes + s.size + 16 ≤ m) => loop_lay (hl.wle hW') hlcOk hlaOk rfl b₁ b₂ hm H.base
+      (by omega) H.live
+  have hlive := fun (m : Nat) (hm : shape.frameBytes + s.size + 16 ≤ m) (hc : m ≤ bl.cur.size) =>
+    LiveS.loopS (m := m) H.base rfl hm hc H.live
   have hna : ∀ i, (Exp.loop N cs init c body k).noAddr i = true →
       c.noAddr (i + 2) = true ∧ body.noAddr (i + 2) = true := by
     intro i h
@@ -1320,26 +1377,30 @@ theorem loopG_of_loop {varTypes ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry v
   have hbT := bodyTl_ok cs c body k (W := (!Exp.cntSlot c body) :: true :: selW cs.idxs 0 shape.writable)
     H.lay.length.2 hok' hCb
     (loopTl_ok cs hR.1 _ _ _) fun i hi => (hV i hi).2.1
-  refine ⟨hl, rfl, by omega_loop, H.lo, by omega_loop, hN, H.sl.ok, hlaOk, hlcOk, fun h => by simp [hcs h], ?_, ?_,
+  have hdc := hcT.2.2.2.1; have hdb := hbT.2.2.2.1
+  refine ⟨hl, rfl, H.base, H.sep, by omega_loop, H.live, by omega, hN, H.sl.ok, hlaOk, hlcOk, fun h => by simp [hcs h], ?_, ?_,
     fun i st f h w K clk hf hfe henv hs hw => flagTl_hb c _ ▸ ihc.app (shape := shape.loopBody lc la (shape.frameBytes + s.size)
         (false :: false :: noW shape.writable) (shape.frameBytes + s.size + 17 + s.size))
       (d := shape.frameBytes + s.size + 16) ⟨hcT.1, hcT.2.1, hR.2.1,
       H.lawful.1, H.frozen.1, HoleAv.push2 _ _ rfl rfl H.hole fun _ _ h => h.2.2.1,
-      hlay hWc false false _ (by omega_loop), by have := hcT.2.2.2.1; omega_loop,
-      (hlay hWc false false _ (Nat.le_refl _)).away (Nat.le_refl _), by omega_loop, hf, henv, hs, hw,
+      hlay hWc false false _ (by omega_loop), by omega_loop,
+      Lay.away H.base (Nat.le_refl _) (by omega) (hlay hWc false false _ (Nat.le_refl _))
+        (hlive _ (Nat.le_refl _) (by omega)), H.base, H.sep, hf, henv, hs, hw,
       by omega_loop, VS.push2 _ _ rfl rfl hcT.2.2.2.2,
       H.sl.loop hcT.2.2.1 (fun i h => (hna i h).1) hla' hlc' (fun h => (hcs' h).1.1)
-        (fun h => (has' h).1.1.2) hfe, H.lo, H.above.loopS H.lo⟩ K clk,
+        (fun h => (has' h).1.1.2) hfe, hlive (shape.frameBytes + s.size + 17 + s.size) (by omega) (by omega)⟩ K clk,
     fun i st f h w K clk hf hfe henv hs hw => ihb.app
       (shape := shape.loopBody lc la (shape.frameBytes + s.size)
         ((!Exp.cntSlot c body) :: true :: selW cs.idxs 0 shape.writable)
         (shape.frameBytes + s.size + 17 + s.size))
       (d := shape.frameBytes + s.size + 17) ⟨hbT.1, hbT.2.1, hRb, H.lawful.2.1, H.frozen.2.1,
       HoleAv.push2 _ _ rfl rfl H.hole fun _ _ h => h.2.2.2.1, hlay hWb _ true _ (by omega_loop),
-      by have := hbT.2.2.2.1; omega_loop, (hlay hWc false false _ (Nat.le_refl _)).away (by omega_loop),
-      by omega_loop, hf, henv, hs, hw, by omega_loop, VS.push2 _ _ rfl rfl hbT.2.2.2.2,
+      by omega_loop,
+      Lay.away H.base (by omega) (by omega) (hlay hWc false false _ (Nat.le_refl _))
+        (hlive _ (Nat.le_refl _) (by omega)), H.base, H.sep,
+      hf, henv, hs, hw, by omega_loop, VS.push2 _ _ rfl rfl hbT.2.2.2.2,
       H.sl.loop hbT.2.2.1 (fun i h => (hna i h).2) hla' hlc' (fun h => (hcs' h).1.2)
-        (fun h => (has' h).1.2) hfe, H.lo, H.above.loopS H.lo⟩ K clk,
+        (fun h => (has' h).1.2) hfe, hlive (shape.frameBytes + s.size + 17 + s.size) (by omega) (by omega)⟩ K clk,
     fun i st w f f' h h' henv hfe hsb hv hm hfk => ?_⟩
   · exact flagTl_cases c _
   · exact bodyTl_loc cs c body k shape.locations shape.frameBytes hla
@@ -1347,13 +1408,13 @@ theorem loopG_of_loop {varTypes ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry v
   obtain ⟨bs, b, hacc, hvs, hbsc⟩ := body_value cs c body k hv
   refine ⟨hacc, ?_⟩
   rw [← Carry.set_set cs hd env st.2]
-  exact carry_rel hl (by omega) H.sl.ok h' f' bs cs b (cs.set env st.2) h f _ hd hR.1 henv hfe hvs
+  exact carry_rel H.layout H.sl.ok h' f' bs cs b (cs.set env st.2) h f _ hd hR.1 henv hfe hvs
     hbsc
     (fun x hx hxe => cs.exact_step hd hx _ i st.1 _ (by
       rw [Exp.exec_val]
       exact Exp.hbx_exact run.oracle body (x + 2) _ ((hV x hxe).2.2 (by simp [hx])) _ _ hsb))
-    (fun x hx hn => hm x (loop_prot _ true (by omega) (by unfold InR; omega)
-      (fun h2 => hn (InW.selW h2).2) (by omega) (by omega)))
+    (fun x hl' hx hn => hm x (loop_prot _ true (by omega) (by unfold InR; omega)
+      (fun h2 => hn (InW.selW h2).2) (by omega) (by omega) (by omega) (by omega)) hl')
     fun j k' hk hj => hfk k' (H.sl.ok.holds j k' hk).1 ⟨j + 2, by simpa using hk, by
       rcases hj with hj | hj
       · left; rw [List.getD_cons_succ, List.getD_cons_succ, getD_selW, Nat.zero_add]; simp [hj]
@@ -1363,7 +1424,7 @@ theorem MHyp.loopK {varTypes ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry varT
     {c : Exp [] (.usize :: s :: varTypes) .bool} {body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))}
     {k : Exp [] (s :: varTypes) u} {tm : Tl} {shape : FrameShape} {d : Nat}
     {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
-    (H : MHyp run (.loop N cs init c body k) tm shape d env f h w) :
+    (H : MHyp run bl (.loop N cs init c body k) tm shape d env f h w) :
     ArmOk (.loop N cs init c body k) k tm shape.writable :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2,
@@ -1377,11 +1438,11 @@ theorem msound_loop {varTypes ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry var
     (k : Exp [] (s :: varTypes) u) (hN : N < UInt64.size) (hd : cs.distinct = true)
     (hCb : body.Conf (loopTl s cs) = true) (ihc : MSoundAt run c) (ihb : MSoundAt run body)
     (ihk : MSoundAt run k) : MSoundAt run (.loop N cs init c body k) := by
-  refine fun tm shape d env kk f h w clk H => ?_
+  refine fun tm shape d env kk f h w clk bl H => ?_
   have hl := H.lay
-  have hb := H.size; have hbL := H.room
-  have hlo := H.lo; have hab := H.above; simp only [Exp.memNeed] at hb hbL
-  have hmk := Nat.le_max_right (17 + s.size + max c.memNeed body.memNeed) k.memNeed
+  have hb := H.size; have hbL := H.room; have hbase := H.base
+  simp only [Exp.ownData] at hb hbL
+  have hmk := Nat.le_max_right (17 + s.size + max c.ownData body.ownData) k.ownData
   simp only [lowerM]
   generalize hla : accLoc (Exp.accSlot c body k) shape.locations shape.frameBytes s.slotN = la
   generalize hlc : cntLoc (Exp.cntSlot c body) (la :: shape.locations) (shape.frameBytes + s.size) = lc
@@ -1389,15 +1450,17 @@ theorem msound_loop {varTypes ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry var
   have hH := G.off_le
   -- the initial accumulator
   obtain ⟨f₂, H₁, hr₂, hf₂, hk₂, hm₂, hacc₁⟩ := acc_init (run := run) init G.laOk
-    (Nat.le_refl _) H.sl.ok hl
-    (by omega) (by omega) H.bpOk H.envRel H.sl.rel (init.noHole fun i H' h' => (H.hole i H' h').1)
+    (Nat.le_refl _) H.sl.ok H.layout (by omega) H.bpOk H.envRel H.sl.rel
+    (init.noHole fun i H' h' => (H.hole i H' h').1)
     (H.vs.atom init fun i h => by
-      simp only [Exp.VSafe, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.1.1.1) H.above
-  have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
-    hm₂ x (by omega) (by unfold InR; omega)
+      simp only [Exp.VSafe, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.1.1.1)
+  have hH₁o : ∀ x, InLive bl x → x < shape.frameBase + shape.frameBytes ∨
+      shape.frameBase + bl.cur.size ≤ x → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hl' hx =>
+    hm₂ x (hl'.lt64 H.sep) (by unfold InR; omega)
   -- the counter
   obtain ⟨f₃, H₃, hr₃, hf₃, hk₃, hm₃, hcnt⟩ := cnt_init (run := run) G.lcOk
-    (by simp only [slotsIn_cons]; omega) (hf₂.trans H.bpOk) (by omega) (by omega)
+    (by simp only [slotsIn_cons]; omega) (hf₂.trans H.bpOk)
+    ((H.cov (m := shape.frameBytes + s.size + 8) (by omega)).1.mono (Nat.le_refl _) (by omega)) (by omega)
   have hacc : AccAt s la shape.frameBase f₃ H₃ (init.denote env) :=
     hacc₁.congr (fun j hj => hm₃ _ (by omega) (by unfold InR; omega))
       fun x hx => hk₃ x (G.la_ge hx) (G.la_ne_lc hx)
@@ -1407,7 +1470,8 @@ theorem msound_loop {varTypes ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry var
     rw [hk₃ x hge hne.2, hk₂ x hge hne.1]
   have henv₂ : MEnvRel H₃ shape.frameBase (cs.set env (cs.get env)) shape.locations shape.slotInfo := by
     rw [Carry.set_get]
-    exact H.envRel.above hl fun x hx => by rw [hm₃ _ (by omega) (by unfold InR; omega), hH₁o _ hx]
+    exact H.envRel.above H.layout fun x hl' hx => by
+      rw [hm₃ _ (hl'.lt64 H.sep) (by unfold InR; omega), hH₁o _ hl' hx]
   have hs := H.safe
   simp only [Exp.safe] at hs
   let loopCostModel : CostModel := { run.costModel with iter := run.costModel.iter + s.words * run.costModel.word }
@@ -1432,7 +1496,7 @@ theorem msound_loop {varTypes ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry var
     (init.denote env, cs.get env) w = r₁ at hHL hls
   have hWb : ∀ i, (selW cs.idxs 0 shape.writable).getD i false = true → shape.writable.getD i false = true := fun i h => by
     rw [getD_selW] at h; simp only [Bool.and_eq_true] at h; exact h.1
-  have hbind := MSim.bindF (pf := SProt shape.locations shape.writable) (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable)
+  have hbind := MSimAt.bindF (pf := SProt shape.locations shape.writable) (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot₂ := Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo shape.writable)
     (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons r₁.val.1 (cs.set env r₁.val.2)) r₁.world) hHL
     (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
     (fun x hx => ⟨⟨hx.1, by have := hx.1; unfold InR; omega, fun e => hx.2.2 (InW.selW e).1⟩, hx⟩)
@@ -1443,8 +1507,8 @@ theorem msound_loop {varTypes ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry var
         rw [hls.val, hls.world]; exact hs.2
       rcases G.laOk with e | ⟨hts, e⟩
       · subst e
-        exact .unpush (Nat.le_refl _) (ihk.app (H.push H.loopK r₁.val.1
-          (Nat.le_refl _) (by omega) (by omega) (hf₅.trans (hf₃.trans (hf₂.trans H.bpOk))) henv₅ hfeK
+        exact .unpush (Nat.le_refl _) (by omega) (ihk.app (H.push H.loopK r₁.val.1
+          (Nat.le_refl _) (by omega) (hf₅.trans (hf₃.trans (hf₂.trans H.bpOk))) henv₅ hfeK
           hacc₅ hsk hh) kk _)
       · subst e
         have hna0 : k.noAddr 0 = true := by
@@ -1452,19 +1516,19 @@ theorem msound_loop {varTypes ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry var
           split at hla
           · rename_i hs'; simp only [Exp.accSlot, Bool.and_eq_true] at hs'; exact hs'.2
           · cases hla
-        exact .unpush (Nat.le_refl _) (ihk.app (H.pushSlot H.loopK r₁.val.1
-          (Nat.le_refl _) (by omega) (by omega) (hf₅.trans (hf₃.trans (hf₂.trans H.bpOk))) henv₅ hfeK hts
+        exact .unpush (Nat.le_refl _) (by omega) (ihk.app (H.pushSlot H.loopK r₁.val.1
+          (Nat.le_refl _) (by omega) (hf₅.trans (hf₃.trans (hf₂.trans H.bpOk))) henv₅ hfeK hts
           hacc₅.2 hsk hh hna0) kk _))
-  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) varTypes shape.slotInfo shape.writable) H.notHalted
-    (MSim.reach H.notHalted hr₂ hf₂
-      (fun x hx => hm₂ x (by unfold Prot at hx; omega) (by unfold Prot at hx; unfold InR; omega))
+  refine (MSimAt.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo shape.writable) H.notHalted
+    (MSimAt.reach H.notHalted hr₂ hf₂
+      (fun x hx hl' => hm₂ x (hl'.lt64 H.sep) (by unfold Prot at hx; unfold InR; omega))
       (fun x hx hp => by
         obtain ⟨i, hi, _⟩ := hp
         rw [hk₂ x hx (G.slot_ne hi).1])
-    (MSim.reach H.notHalted hr₃ hf₃ (fun x hx => by
-        rw [hm₃ _ (by unfold Prot at hx; omega) (by unfold InR; unfold Prot at hx; omega)])
+    (MSimAt.reach H.notHalted hr₃ hf₃ (fun x hx hl' => by
+        rw [hm₃ _ (hl'.lt64 H.sep) (by unfold InR; unfold Prot at hx; omega)])
       (fun x hx hp => by obtain ⟨i, hi, _⟩ := hp; rw [hk₃ x hx (G.slot_ne hi).2])
-      (MSim.seq_intro H.notHalted hbind)))).of_eq ?_ ?_ ?_
+      (MSimAt.seq_intro H.notHalted hbind)))).of_eq ?_ ?_ ?_
   · simp only [Exp.exec, Tl.hb_up]; rw [hR₁]
   · simp only [Exp.exec, Tl.hb_up]; rw [hR₁]
   · simp only [Exp.exec, Tick.cost, Tl.hb_up]; rw [hR₁]; simp only [width, Ty.words]; omega

@@ -281,9 +281,6 @@ theorem unrankSym_data {keep : Nat → Bool} {N i : Nat} (hk : keep i = true) (h
     unrankSym keep N (Sel.dataSym (rank keep i) pc) = Sel.dataSym i pc := by
   simp [unrankSym, unrank_rank hk hi]
 
-@[simp] theorem unrankSym_mem (keep : Nat → Bool) (N : Nat) : unrankSym keep N Sel.memSym = Sel.memSym := by
-  simp [unrankSym]
-
 /-! ## The selection of the pruned program -/
 
 /-- What the selection of the pruned program `P.keepOnly keep` gives, against the selection `A` of
@@ -300,12 +297,11 @@ structure KeptSel {Ar : Asm.Arch} (ren : (String → String) → Ar.SInstr → A
 /-- The renamings agree on the symbols of kept functions. -/
 def SymAgree (keep : Nat → Bool) (N : Nat) (symRen symRen' : String → String) : Prop :=
   (∀ i, keep i = true → i < N → symRen' (Sel.fnSym (rank keep i)) = symRen (Sel.fnSym i) ∧
-    ∀ pc, symRen' (Sel.dataSym (rank keep i) pc) = symRen (Sel.dataSym i pc)) ∧ symRen' Sel.memSym = symRen Sel.memSym
+    ∀ pc, symRen' (Sel.dataSym (rank keep i) pc) = symRen (Sel.dataSym i pc))
 
 theorem symAgree_unrank (keep : Nat → Bool) (N : Nat) (symRen : String → String) :
     SymAgree keep N symRen (symRen ∘ unrankSym keep N) :=
-  ⟨fun _ hk hi => ⟨by simp [unrankSym_fn hk hi], fun pc => by simp [unrankSym_data hk hi]⟩,
-    by simp⟩
+  fun _ hk hi => ⟨by simp [unrankSym_fn hk hi], fun pc => by simp [unrankSym_data hk hi]⟩
 
 /-- The selection of the pruned program, from the selection of each kept function. -/
 theorem sel_keepOnly {Ar : Asm.Arch} {D D' : Sel.Selector Ar} {ren : (String → String) → Ar.SInstr → Ar.SInstr}
@@ -330,11 +326,11 @@ theorem sel_keepOnly {Ar : Asm.Arch} {D D' : Sel.Selector Ar} {ren : (String →
       obtain ⟨r', h1, h2⟩ := hfn i fn r hki hf hr
       exact ⟨r', by rw [Nat.zero_add]; exact h1, i, r.1, r, hki, (List.getElem?_eq_some_iff.1 hf).1, hg,
         rfl, selFn_name hr, hrd, h2⟩
-    refine ⟨⟨fs', ds', rank keep P.main, (Sel.memSym, P.mem) :: D.extraBss⟩, ?_,
+    refine ⟨⟨fs', ds', rank keep P.main, D.extraBss⟩, ?_,
       ⟨rfl, rfl, fun f hf' => ?_, fun d hd' => ?_⟩⟩
     · simp only [Sel.select, keepOnly_length hk, ↓reduceIte]; rw [h]
       simp [bind, Except.bind, pure, Except.pure, hxD', hxB]
-      refine ⟨?_, ?_⟩ <;> rfl
+      rfl
     · obtain ⟨k, r', ⟨i, g, r, hki, hil, hg, rfl, hn, -, he⟩, rfl⟩ := hf f hf'
       simp only [renS, Prod.mk.injEq] at he
       exact ⟨i, r.1, hki, hil, by simpa [hxD] using hg, hn, he.1⟩
@@ -401,10 +397,9 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
     (hρ : SymAgree keep P.funs.length symRen symRen') (hA : X64.select k c P mb = .ok A) :
     ∃ A', X64.select k c (P.keepOnly keep) mb = .ok A' ∧ KeptSel X64.SI.ren keep P A A' symRen symRen' := by
   have hl' := liveOf_keepOnly hk hl
-  have hsel : Sel.select (X64.selector k c mb (some (RegAlloc.Live.compute P)) (P := P)) P = .ok A := by
+  have hsel : Sel.select (X64.selector k c mb (some (RegAlloc.Live.compute P)) (ms := Sel.fnSym P.main) (P := P)) P = .ok A := by
     have h := hA
     unfold X64.select at h
-    split at h; · cases h
     split at h; · cases h
     split at h; · cases h
     split at h; · cases h
@@ -412,14 +407,14 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
     · rw [hl] at h; exact h
     · cases h
   obtain ⟨A', h, H⟩ := sel_keepOnly (D' := X64.selector k c mb (some (RegAlloc.Live.compute
-    (P.keepOnly keep))) (P := P.keepOnly keep)) (ren := X64.SI.ren) (symRen := symRen) (symRen' := symRen') hk hsel rfl rfl rfl
+    (P.keepOnly keep))) (ms := Sel.fnSym (P.keepOnly keep).main) (P := P.keepOnly keep)) (ren := X64.SI.ren) (symRen := symRen) (symRen' := symRen') hk hsel rfl rfl rfl
     fun i fn r hki hf hr => by
       have hi := (List.getElem?_eq_some_iff.1 hf).1
       have Hc := callAgree_keepOnly hk hki hf
-      refine selFn_ren fn.name (fun pc x hx => ?_) ?_ rfl (hρ.1 i hki hi).1 hr (fun _ si => by cases si <;> rfl)
+      refine selFn_ren fn.name (fun pc x hx => ?_) ?_ rfl (hρ i hki hi).1 hr (fun _ si => by cases si <;> rfl)
       · have := x64_selInstr_ren k c mb Hc fn.name hx pc (symRen := symRen) (symRen' := symRen')
-          (fun g a d hg => (hρ.1 g (keep_call hk hki hf hg).2.1 (keep_call hk hki hf hg).2.2).1)
-          ((hρ.1 i hki hi).2 pc) (fun _ => hρ.2)
+          (fun g a d hg => (hρ g (keep_call hk hki hf hg).2.1 (keep_call hk hki hf hg).2.2).1)
+          ((hρ i hki hi).2 pc)
         rw [X64.selInstrArr_eq k c mb _ hf] at this
         exact this
       · simp only [X64.selector, Hc.abiSaveList_eq, abiW_renN]
@@ -434,17 +429,6 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
   · cases hA
   rename_i hcode
   simp only [code_keepOnly hcode, Bool.false_eq_true, ↓reduceIte]
-  split at hA
-  · cases hA
-  rename_i hmd
-  -- the pruned program's `main` is the program's, renamed, so it has no data block either
-  have hmd' : ((P.keepOnly keep).funs[(P.keepOnly keep).main]?).any (·.data != 0) = false := by
-    have R := Lin.keepOnly_renum hk
-    obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem R.mainLt⟩
-    obtain ⟨n, hn⟩ := R.funs P.main fn R.mainKeep hfn
-    simp only [hfn, Option.any_some, Bool.not_eq_true] at hmd
-    rw [R.main, hn]; simpa [Lin.Fn.renN] using hmd
-  simp only [hmd', Bool.false_eq_true, ↓reduceIte]
   split at hA
   · cases hA
   rename_i hab

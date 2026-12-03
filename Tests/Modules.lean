@@ -109,7 +109,7 @@ example (b : ByteArray) (hc : compile ReqsBump.prog x64Linux = .ok b) :
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ TraceEq m.trace (ReqsBump.prog.events oracle) ∧
-        m.StackWithin (ReqsBump.prog.stackBytes x64Linux.frameModel) ∧
+        m.StackWithin (ReqsBump.prog.stackOwn x64Linux.frameModel) ∧
         m.StepsWithin (ReqsBump.prog.events oracle)
           (fun k => ReqsBump.prog.stepCost k oracle x64Linux.costModel) :=
   compile_sound ReqsBump.prog b hc ReqsBump.prog.safe
@@ -162,10 +162,10 @@ info: Millipede.Tests.Modules.Echo.echo: generic over 1 variable(s); proved once
 
 /--
 info: program Millipede.Examples.ReqsBump.prog
-  root            80 bytes (static storage)
+  root            80 bytes (in main's data block)
   footprint       321 bytes (root + the larger of init's and step's values)
-  data region     409 bytes
-  stack           ≤ 120 bytes (the image's stack size), ≤ 712 bytes (p.stackBytes X64.frameModel)
+  main data       224 bytes (the entry function's data block)
+  stack           ≤ 688 bytes (the image's stack size), ≤ 1496 bytes (p.stackOwn X64.frameModel)
   steps           init ≤ 1217, each step ≤ 4327 instructions (X64.costModel)
                   (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 1217, step 1 283)
   code            8192 bytes (x64 Linux ELF)

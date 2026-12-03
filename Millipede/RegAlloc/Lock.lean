@@ -178,35 +178,39 @@ structure Lock (P P' : Prog) (k c : Nat) where
   ltWf : WellFounded lt
   R : Idx → Lin.State → Lin.State → Prop
   init : ∀ start, ∃ i, R i (P.init start) (P'.init start)
-  step : ∀ {costModel D oracle i s t s'}, R i s t → Lin.step costModel D P oracle s = some s' →
-    (∃ j t' n, 0 < n ∧ (Lin.sem costModel D P').run oracle t n = some t' ∧ R j s' t' ∧
+  step : ∀ {costModel oracle i s t s'}, R i s t → Lin.step costModel P oracle s = some s' →
+    (∃ j t' n, 0 < n ∧ (Lin.sem costModel P').run oracle t n = some t' ∧ R j s' t' ∧
       t'.clock + s.clock ≤ t.clock + s'.clock) ∨
       (∃ j, lt j i ∧ R j s' t)
   world : ∀ {i s t}, R i s t → t.world = s.world
+  /-- related states have the same live blocks -/
+  blocks : ∀ {i s t}, R i s t → t.blocks = s.blocks
   boundary : ∀ {i s t}, R i s t → s.stack = [] →
     (∃ fn l, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.jz (.imm 1) l)) →
     t.stack = [] ∧ ∃ fn l, P'.funs[t.fn]? = some fn ∧ fn.code[t.pc]? = some (.jz (.imm 1) l)
   stackBytes : ∀ frameModel, P'.stackBytes (frameModel.words k c) ≤ P.stackBytes frameModel
   wf : P.Wf → P'.Wf
-  /-- the refinement keeps the size of the data region -/
-  mem : P'.mem = P.mem
+  /-- the refinement keeps the size of `main`'s block, which holds the root -/
+  mainData : P'.mainData = P.mainData
 
 /-- A lock-step refinement: a relation under which `P'` takes one step for each step of `P`, with
 the other laws of `Lock`. -/
 structure LockStep (P P' : Prog) (k c : Nat) where
   R : Lin.State → Lin.State → Prop
   init : ∀ start, R (P.init start) (P'.init start)
-  step : ∀ {costModel D oracle s t s'}, R s t → Lin.step costModel D P oracle s = some s' →
-    ∃ t', Lin.step costModel D P' oracle t = some t' ∧ R s' t'
+  step : ∀ {costModel oracle s t s'}, R s t → Lin.step costModel P oracle s = some s' →
+    ∃ t', Lin.step costModel P' oracle t = some t' ∧ R s' t'
   world : ∀ {s t}, R s t → t.world = s.world
+  /-- related states have the same live blocks -/
+  blocks : ∀ {s t}, R s t → t.blocks = s.blocks
   clock : ∀ {s t}, R s t → t.clock = s.clock
   boundary : ∀ {s t}, R s t → s.stack = [] →
     (∃ fn l, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.jz (.imm 1) l)) →
     t.stack = [] ∧ ∃ fn l, P'.funs[t.fn]? = some fn ∧ fn.code[t.pc]? = some (.jz (.imm 1) l)
   stackBytes : ∀ frameModel, P'.stackBytes (frameModel.words k c) ≤ P.stackBytes frameModel
   wf : P.Wf → P'.Wf
-  /-- the refinement keeps the size of the data region -/
-  mem : P'.mem = P.mem
+  /-- the refinement keeps the size of `main`'s block, which holds the root -/
+  mainData : P'.mainData = P.mainData
 
 /-- A lock-step refinement is a refinement with the index `Unit`. -/
 def LockStep.lock {P P' : Prog} {k c : Nat} (L : LockStep P P' k c) : Lock P P' k c where
@@ -218,26 +222,27 @@ def LockStep.lock {P P' : Prog} {k c : Nat} (L : LockStep P P' k c) : Lock P P' 
   step h hs := let ⟨t', ht, hR⟩ := L.step h hs
     .inl ⟨(), t', 1, Nat.one_pos, Sem.run_one ht, hR, by rw [L.clock hR, L.clock h]; omega⟩
   world := L.world
+  blocks := L.blocks
   boundary := L.boundary
   stackBytes := L.stackBytes
   wf := L.wf
-  mem := L.mem
+  mainData := L.mainData
 
 /-- A lock-step refinement follows a run of `P` with a run of `P'` of the same length. -/
-theorem LockStep.run {P P' : Prog} {k c : Nat} (L : LockStep P P' k c) {costModel : CostModel} {D : UInt64}
-    {oracle : Oracle} : ∀ (n : Nat) {s t s' : Lin.State}, L.R s t → (Lin.sem costModel D P).run oracle s n = some s' →
-      ∃ t', (Lin.sem costModel D P').run oracle t n = some t' ∧ L.R s' t'
+theorem LockStep.run {P P' : Prog} {k c : Nat} (L : LockStep P P' k c) {costModel : CostModel}
+    {oracle : Oracle} : ∀ (n : Nat) {s t s' : Lin.State}, L.R s t → (Lin.sem costModel P).run oracle s n = some s' →
+      ∃ t', (Lin.sem costModel P').run oracle t n = some t' ∧ L.R s' t'
   | 0, _, _, _, h, hs => by cases hs; exact ⟨_, rfl, h⟩
   | n + 1, s, t, s', h, hs => by
     rw [Sem.run_succ] at hs
-    cases h₁ : Lin.step costModel D P oracle s with
+    cases h₁ : Lin.step costModel P oracle s with
     | none => simp [h₁] at hs
     | some s₁ =>
       simp only [h₁, Option.bind_some] at hs
       obtain ⟨t₁, ht₁, hR₁⟩ := L.step h h₁
       obtain ⟨t', ht', hR'⟩ := L.run n hR₁ hs
       refine ⟨t', ?_, hR'⟩
-      rw [Sem.run_succ]; show (Lin.step costModel D P' oracle t).bind _ = _; rw [ht₁]; exact ht'
+      rw [Sem.run_succ]; show (Lin.step costModel P' oracle t).bind _ = _; rw [ht₁]; exact ht'
 
 /-- A self-simulation of `P` up to dead locations, which is a reflexive and transitive relation of
 the states of `P` under which `P` steps in lock-step and which keeps the function, position and
@@ -247,8 +252,8 @@ structure Flex (P : Prog) where
   R : Lin.State → Lin.State → Prop
   refl : ∀ s, R s s
   trans : ∀ {a b c}, R a b → R b c → R a c
-  step : ∀ {costModel D oracle s t s'}, R s t → Lin.step costModel D P oracle s = some s' →
-    ∃ t', Lin.step costModel D P oracle t = some t' ∧ R s' t'
+  step : ∀ {costModel oracle s t s'}, R s t → Lin.step costModel P oracle s = some s' →
+    ∃ t', Lin.step costModel P oracle t = some t' ∧ R s' t'
   same : ∀ {s t}, R s t → t.fn = s.fn ∧ t.pc = s.pc ∧ t.world = s.world
   /-- related states have the same stack blocks, so the stack oracle and call count agree -/
   blocks : ∀ {s t}, R s t → t.blocks = s.blocks
@@ -263,11 +268,12 @@ def id (Q : Prog) (k c : Nat) : Lock Q Q k c := LockStep.lock
     init _ := rfl
     step := fun h hs => ⟨_, h ▸ hs, rfl⟩
     world := fun h => h ▸ rfl
+    blocks := fun h => h ▸ rfl
     clock := fun h => h ▸ rfl
     boundary := fun h h1 h2 => h ▸ ⟨h1, h2⟩
     stackBytes := fun frameModel => Sel.stackBytes_words_le frameModel k c Q
     wf := fun h => h
-    mem := rfl }
+    mainData := rfl }
 
 /-- A refinement whose frames fit in the words of `(k, c)` fits in those of any `(k', c')` that
 give no frame more words. -/
@@ -280,15 +286,16 @@ def weaken (L : Lock Q Q' k c) {k' c' : Nat} (h : ∀ F, Sel.frameW k' c' F ≤ 
   init := L.init
   step := L.step
   world := L.world
+  blocks := L.blocks
   boundary := L.boundary
   stackBytes frameModel := Nat.le_trans (Sel.stackBytes_mono (frameModel₁ := frameModel.words k' c') (frameModel₂ := frameModel.words k c)
     (fun F => frameModel.mono (h F)) Q') (L.stackBytes frameModel)
   wf := L.wf
-  mem := L.mem
+  mainData := L.mainData
 
 /-- The refinement as a forward simulation with factor `1`: some target steps for each step, or
 none while the index decreases. -/
-def sim (L : Lock Q Q' k c) (costModel : CostModel) (D : UInt64) (oracle : Oracle) : FwdSim (Lin.sem costModel D Q) (Lin.sem costModel D Q') oracle where
+def sim (L : Lock Q Q' k c) (costModel : CostModel) (oracle : Oracle) : FwdSim (Lin.sem costModel Q) (Lin.sem costModel Q') oracle where
   Idx := L.Idx
   lt := L.lt
   wf := L.ltWf
@@ -302,7 +309,7 @@ def sim (L : Lock Q Q' k c) (costModel : CostModel) (D : UInt64) (oracle : Oracl
       omega
     · refine ⟨j, t, 0, rfl, hR', Or.inr hlt, ?_⟩
       show t.clock + 1 * s.clock ≤ t.clock + 1 * s'.clock
-      have := (Lin.step_mono costModel D Q oracle s s' hs).2; omega
+      have := (Lin.step_mono costModel Q oracle s s' hs).2; omega
 
 /-- Two refinements in sequence are one whose stack bound in the words of `(k, c)` is `hs`.
 The index is the second's index, then the first's: when the first's target steps and the second
@@ -315,20 +322,21 @@ def transWith {Q'' : Prog} {k₁ c₁ k₂ c₂ : Nat} (L₁ : Lock Q Q' k₁ c�
   ltWf := (Prod.lex ⟨_, L₂.ltWf.transGen⟩ ⟨_, L₁.ltWf⟩).wf
   R i s u := ∃ t, L₁.R i.2 s t ∧ L₂.R i.1 t u
   init start := let ⟨i₁, h₁⟩ := L₁.init start; let ⟨i₂, h₂⟩ := L₂.init start; ⟨(i₂, i₁), _, h₁, h₂⟩
-  step {costModel D oracle _ _ _ _} h hs := by
-    obtain ⟨j, u', n, hu, hR, hn, hc⟩ := ((L₁.sim costModel D oracle).comp (L₂.sim costModel D oracle)).step h hs
+  step {costModel oracle _ _ _ _} h hs := by
+    obtain ⟨j, u', n, hu, hR, hn, hc⟩ := ((L₁.sim costModel oracle).comp (L₂.sim costModel oracle)).step h hs
     rcases Nat.eq_zero_or_pos n with h0 | h0
     · subst h0; cases hu
       exact .inr ⟨j, hn.resolve_left (Nat.lt_irrefl 0), hR⟩
     · exact .inl ⟨j, u', n, h0, hu, hR, by simpa [FwdSim.comp, sim] using hc⟩
   world h := by obtain ⟨t, h₁, h₂⟩ := h; rw [L₂.world h₂, L₁.world h₁]
+  blocks h := by obtain ⟨t, h₁, h₂⟩ := h; rw [L₂.blocks h₂, L₁.blocks h₁]
   boundary h h1 h2 := by
     obtain ⟨t, h₁, h₂⟩ := h
     obtain ⟨ht1, ht2⟩ := L₁.boundary h₁ h1 h2
     exact L₂.boundary h₂ ht1 ht2
   stackBytes := hs
   wf h := L₂.wf (L₁.wf h)
-  mem := L₂.mem.trans L₁.mem
+  mainData := L₂.mainData.trans L₁.mainData
 
 /-- A refinement counted in whole frames (`(0, 0)`), followed by another, is one: the first pass
 changes no frame, so the second's stack bound in the words of `(k, c)` bounds the composition's. -/
@@ -346,16 +354,16 @@ def transZero {Q'' : Prog} (L₁ : Lock Q Q' k c) (L₂ : Lock Q' Q'' 0 0) : Loc
     rw [show (frameModel.words k c).words 0 0 = frameModel.words k c from FrameModel.words_zero _ 0] at h
     exact Nat.le_trans h (L₁.stackBytes frameModel)
 
-theorem neverStuck (L : Lock Q Q' k c) (costModel : CostModel) (D : UInt64) (oracle : Oracle) (start : Start)
-    (hs : (Lin.sem costModel D Q).NeverStuck oracle (Q.init start)) :
-    (Lin.sem costModel D Q').NeverStuck oracle (Q'.init start) :=
-  (L.sim costModel D oracle).neverStuck (i := (L.init start).choose) (L.init start).choose_spec hs
+theorem neverStuck (L : Lock Q Q' k c) (costModel : CostModel) (oracle : Oracle) (start : Start)
+    (hs : (Lin.sem costModel Q).NeverStuck oracle (Q.init start)) :
+    (Lin.sem costModel Q').NeverStuck oracle (Q'.init start) :=
+  (L.sim costModel oracle).neverStuck (i := (L.init start).choose) (L.init start).choose_spec hs
 
-theorem traceEq (L : Lock Q Q' k c) (costModel : CostModel) (D : UInt64) (oracle : Oracle) (start : Start)
-    (hs : (Lin.sem costModel D Q).NeverStuck oracle (Q.init start)) :
-    TraceEq ((Lin.sem costModel D Q).traceAt oracle (Q.init start))
-      ((Lin.sem costModel D Q').traceAt oracle (Q'.init start)) :=
-  (L.sim costModel D oracle).traceEq (Lin.sem_mono costModel D Q') (i := (L.init start).choose)
+theorem traceEq (L : Lock Q Q' k c) (costModel : CostModel) (oracle : Oracle) (start : Start)
+    (hs : (Lin.sem costModel Q).NeverStuck oracle (Q.init start)) :
+    TraceEq ((Lin.sem costModel Q).traceAt oracle (Q.init start))
+      ((Lin.sem costModel Q').traceAt oracle (Q'.init start)) :=
+  (L.sim costModel oracle).traceEq (Lin.sem_mono costModel Q') (i := (L.init start).choose)
     (L.init start).choose_spec hs
 
 end Lock

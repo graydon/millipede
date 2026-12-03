@@ -30,7 +30,7 @@ structure Stats where
 
 def stats (k : Nat) (p : Program) : Except String Stats := do
   let fp ← Flat.lower p
-  let P := Lin.linearize fp p.memBytes
+  let P := Lin.linearize fp p.mainData
   let (P', maps, rs) := Alloc.allocate { k } P
   let pairs := (P.funs.zip P'.funs).flatMap fun (fn, fn') => fn.code.zip fn'.code
   let movs := pairs.filter fun | (.mov _ _, _) => true | _ => false

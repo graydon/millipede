@@ -264,7 +264,7 @@ The clause `invariant BrInv` names a property of the root which `init` must esta
 call of `step` must preserve, so that it holds after any number of steps.
 
 There are no global variables. A value lives either in the frame of a function call, for as long
-as the call runs, or inside the root, which is kept in static storage for the life of the program.
+as the call runs, or inside the root, which is kept in `main`'s stack frame for the life of the program.
 
 A program reaches the outside world through externs. An extern is a function declared with
 `mp extern` and implemented outside the program, and the only externs the compiler can call are

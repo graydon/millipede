@@ -100,8 +100,8 @@ block, which Lin allows for any live block.
 
 `compile` refuses each of the following with an error that names it, so `compile_sound` is not
 affected.
-- A call that needs more than six argument words, counting its parameters, a hidden result
-  pointer and the region base, is refused, as the lowering never passes arguments on the stack.
+- A call that needs more than six argument words, counting its parameters and the hidden result
+  pointer of a result larger than two words, is refused, as the lowering never passes arguments on the stack.
 - A reference to a pair of elements is refused when it is used other than through its fields.
 - A `&mut` borrow body or reference callee is refused when it does not hand back its references
   in place, which only Core terms written by hand can do.
@@ -133,12 +133,8 @@ each arena value.
 
 Each of the following is described in the design or a plan and does not exist in the code.
 
-The lowering does not yet give a function a data block, so every compiled function has data 0,
-and a module compiled on its own refuses data blocks because the linker's stack bound does not
-count them. The x64 selector places a function's data block in its frame above its slots and save
-words, and it refuses `block` in a function without data and a `main` with data, since Lin still
-gives the bottom activation the data region as its block. The test of the call count seeds the
-bug in `Blocks.push`, not in a mutant Lin step.
+The test of the call count seeds the bug in `Blocks.push`, not in a mutant
+Lin step.
 
 A callee that returns through a hidden result pointer computes the result in its own memory and
 copies it through the pointer when it returns, where the plan has it compute the result straight
@@ -240,8 +236,7 @@ Surface and tooling:
   loader models need page-aligned file offsets and segment addresses.
 - Only constructors of 64 bytes or more with one large argument in memory, or a fill with a
   literal whose element divides 8 bytes, are written by loops; a literal atom, a second large
-  argument and other copies are one store per word, and the root's zeros are stored by `init`
-  rather than taken from the zero-filled data region.
+  argument and other copies are one store per word.
 - In `do` blocks, `return` inside a loop needs a result type that is not linear and has a
   default, two or more large variables written in a joined statement are copied, and Lean's
   `for … invariant`, `while`, `repeat`, `try` and `←` are refused.
@@ -302,7 +297,7 @@ Values that stay in memory, which is sound and costs only code size:
   memory, and so does a `case` with a renumbered rest, which only hand-written splits use.
 - Only owned one-word scalars and references of one address are passed as words. Owned parameters
   of several words, references passed as two addresses, and parameters beyond the first
-  `FR - REXT` or past the six argument words are copied into the callee's region.
+  `FR - REXT` or past the six argument words are kept in memory.
 - The accumulator of a loop body with carried variables goes through memory, and the body's value
   goes to slots after the loop variables' and is moved one word at a time.
 - The binders of borrow continuations and of a reference call's result stay in memory.

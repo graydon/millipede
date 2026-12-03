@@ -210,9 +210,9 @@ v`.
 | `putBytes (&mut d) pos (&a) n` | `n` bytes | writes the first `n` elements of `a` at `pos` |
 | `parseUint (&s) (&mut pos) k big (&mut x)` | `uint k _` | `Parsed` |
 | `writeUint (&mut d) (&mut pos) k big v` | `uint k _` | `Written` |
-| `parseLBytes (&s) (&mut pos) k big max (&mut b)` | `lbytes k _ max` into `LBytes M` | `Parsed`, and `b.len ≤ max` when it returns true |
+| `parseLBytes (&s) (&mut pos) (&lf) (&mut b)` | `lbytes k _ max` into `LBytes M`, with `lf : LenFmt` holding `k`, `big` and `max` | `Parsed`, and `b.len ≤ max` when it returns true |
 | `writeLBytes (&mut d) (&mut pos) k big (&b)` | `lbytes k _ _` from `LBytes M` | `Written` |
-| `parseLen (&s) (&mut pos) k big max (&mut fin)` | the length of `sized k _ max _` | `LenParsed`: the position after the length and the end `fin` of the nested bytes |
+| `parseLen (&s) (&mut pos) (&lf) (&mut fin)` | the length of `sized k _ max _` | `LenParsed`: the position after the length and the end `fin` of the nested bytes |
 | `writeLen (&mut d) start k big fin` | the length of `sized k _ _ _` | writes the length of the bytes from `start + k` to `fin` at `start` |
 | `parseConstArr (&s) (&mut pos) (&c)` | `const c.toList`, with `c : Arr UInt8 K` | `Parsed` |
 | `writeConstArr (&mut d) (&mut pos) (&c)` | `const c.toList` | `Written` |

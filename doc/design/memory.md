@@ -184,3 +184,13 @@ mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
 In the meaning of a function, an exclusive borrow reads the place when the borrow begins and
 writes it back when the borrow ends. The compiled code passes a pointer instead, and the
 compiler's correctness theorem shows that both give the same result.
+
+## Where values live
+
+Each call of a function owns a data block in its stack frame, of a size fixed when the function is
+compiled, and every place of the call that is not kept in registers or frame slots sits at a fixed
+offset in that block. The root sits at offset 0 of the block of `main`, so it lives on the stack for
+the whole run, and a program compiled as a whole keeps no values in a static data section. A reference is
+the address of its place, so a callee that receives `&mut x` writes the caller's block directly and
+nothing is copied back when the call returns. A structure or array passed by value is copied into a
+temporary of the caller's block, and the callee receives the temporary's address.

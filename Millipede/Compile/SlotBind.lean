@@ -730,25 +730,24 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
     let q := slotsIn callee.paramLocs
     .seq (.tick (.call (ctxWords ps + width r)))
       (.seq (argsPass body.wordParam args locs n 0)
-      (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat (n + callerBytes body))))
       (if body.wordRet then
-        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.memBytes
-            (lowerMA body body.sbt (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q)
+        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.data
+            (.seq (.block BP) (lowerMA body body.sbt (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q))
             (retSlots callee.firstFree r.slotN)
-            (callOpsB false ps) (match tm with | .word k => k | _ => REXT) 0)
+            (callOpsB false ps) (match tm with | .word k => k | _ => REXT) callee.data)
           (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
       else
         .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
             (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d))))
-          (.seq (.call name (callee.firstFree + max 1 body.slotNeed) callee.memBytes
-            (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
-              (lowerMA body body.sbt .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q))
-            [.slot RA] (callOpsB true ps) REXT 0)
+          (.seq (.call name (callee.firstFree + max 1 body.slotNeed) callee.data
+            (.seq (.block BP) (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
+              (lowerMA body body.sbt .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q)))
+            [.slot RA] (callOpsB true ps) REXT callee.data)
           (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
-           | _ => .skip)))))
+           | _ => .skip))))
   | _, _, .ok (ε := ε) (α := α) a, _, tm, ⟨locs, _, d⟩, _ =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 1 tm locs d)
   | _, _, .err (ε := ε) (α := α) a, _, tm, ⟨locs, _, d⟩, _ =>
@@ -874,14 +873,32 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
         (lowerMA k (an.c 1) tm.up ⟨.own (n + p.slotW) :: locs, n + p.slotW + u.size, d⟩ (Loc.nw (.own (n + p.slotW)) + sρ))))
   | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ⟨locs, n, d⟩, sρ =>
     let callee : CalleeFrame := callRefFrame body args
-    let P := callee.paramBytes
+    let temps := args.temps body.wordParam (callConv body args) 0
+    let ops := callOpsR body args
+    let q := (paramWords (args.wp body) ps 0).length
+    let code := .seq (pairsIn callee.paramLocs (FR + q))
+      (lowerMA body body.sbt (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩
+        (slotsIn callee.paramLocs))
     .seq (.tick (.callR args.depth args.refs args.ownWords))
-      (.seq (rargsPass (args.wp body) args (callConv body args) locs n)
-      (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (.seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
-          (lowerMA body body.sbt (callTl r args) ⟨callee.paramLocs, P + r.size, P⟩ (slotsIn callee.paramLocs)) []
-          (callOps (args.wp body) ps) 0 0)
-        (lowerMA k (an.c 0) tm.up ⟨.own (n + P) :: locs, n + P + r.size, d⟩ (Loc.nw (.own (n + P)) + sρ)))))
+      (.seq (rargsPass body.wordParam args (callConv body args) locs n)
+      (if resPtr r then
+        .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps))))
+          (.seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+              (.seq (.block BP) (sretBody (ops.length - FR - 1) (callee.paramBytes - 8)
+                callee.paramBytes r.size code))
+              [.slot RA] ops REXT callee.data)
+            (lowerMA k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
+      else if refWordRet r then
+        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+            (.seq (.block BP) (.seq code
+              (ldSlots (scalarWidth r.size) RX (.slot BP) callee.paramBytes r.slotN)))
+            (retSlots RX r.slotN) ops REXT callee.data)
+          (.seq (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN)
+            (lowerMA k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
+      else
+        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed)) callee.data
+            (.seq (.block BP) code) [] ops 0 callee.data)
+          (lowerMA k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps, d⟩ (Loc.nw (.own (n + temps)) + sρ))))
   | _, _, .guard g, _, _, ⟨locs, _, d⟩, _ => .seq (.tick (.mem g.depth 0)) (guardCode g locs d)
   | _, _, .loop (s := s) N cs init c body k, an, tm, ⟨locs, n, d⟩, sρ =>
     -- The accumulator is at `n`, which is the continuation's variable, so nothing is copied at the
@@ -927,14 +944,14 @@ theorem lowerMA_eq {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
 
 /-- `lower` with the answers of `slotBind` computed in one pass for each term. -/
 def lowerFast (p : Program) : Except String Prog :=
-  if p.init.memOk && p.step.memOk && decide (p.memBytes < 2 ^ 47)
+  if p.init.memOk && p.step.memOk
   then
     let S := p.State.size
     let ai := p.init.sbt
     let as := p.step.sbt
     let sc := if p.step.Conf (.whole 0) then lowerMA p.step as (.whole 0) ⟨[.own 0], S, 0⟩ (slotsIn [.own 0])
       else .seq (lowerMA p.step as .none ⟨[.own 0], S + S, S⟩ (slotsIn [.own 0])) (copyM S 0 S)
-    .ok ⟨.seq (.base BP) (.seq (lowerMA p.init ai .none ⟨[], S, 0⟩ (slotsIn [])) (.while .skip (.imm 1) sc)),
+    .ok ⟨.seq (.block BP) (.seq (lowerMA p.init ai .none ⟨[], S, 0⟩ (slotsIn [])) (.while .skip (.imm 1) sc)),
       FR + max (p.init.slotNeedA ai) (p.step.slotNeedA as)⟩
   else lower p
 

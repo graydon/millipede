@@ -36,8 +36,8 @@ namespace Millipede.Tests.Branch
 open Millipede Millipede.Flat Millipede.Lin Millipede.RegAlloc Millipede.Tests.Core
   Millipede.Tests.Lin
 
-/-- A program of the one function `code`, with a data region of 16 bytes. -/
-def prog (code : List Instr) : Lin.Prog := { funs := [⟨"main", 8, code, [], 0⟩], main := 0, mem := 16 }
+/-- A program of the one function `code`, whose data block has 16 bytes. -/
+def prog (code : List Instr) : Lin.Prog := { funs := [⟨"main", 8, code, [], 16⟩], main := 0 }
 
 /-- The code of the branch pass's rewrite of `prog code`, which is `code` itself when the checker
 refuses. -/

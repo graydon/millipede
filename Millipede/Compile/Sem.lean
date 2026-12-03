@@ -30,7 +30,10 @@ The main declarations are the following:
 * `S.run oracle s n`, the state after `n` steps, with `NeverStuck`, `traceAt` and `clockAt`;
 * `TraceEq a b`, which says that two growing chains of traces have the same limit;
 * `FwdSim S T oracle`, and the theorems `FwdSim.star` along a source run, `FwdSim.comp` composing two
-  simulations, `FwdSim.neverStuck`, `FwdSim.traceEq` and `FwdSim.schedule`.
+  simulations, `FwdSim.neverStuck`, `FwdSim.traceEq` and `FwdSim.schedule`;
+* `FwdSimOn S T oracle Good`, a simulation whose step needs `Good` of the source state,
+  `FwdSimOn.comp`, which composes it with a `FwdSim` after it, and `FwdSimOn.close`, which gives an invariant `Inv` from the relation and `Good` along the whole
+  run when `Good` holds wherever `Inv` held so far (`Sem.ReachOn`).
 -/
 
 namespace Millipede
@@ -382,5 +385,108 @@ theorem schedule (sim : FwdSim S T oracle) {i : sim.Idx} {s₀ : S.State} {t₀ 
   exact ⟨hspec.1, ⟨_, s, t, h₁, h₂, h₃⟩, hspec.2.2⟩
 
 end FwdSim
+
+/-! ## Simulations whose step needs a guard -/
+
+/-- `s` is reached from `s₀` by a run all of whose states, `s` included, satisfy `Inv`. -/
+def Sem.ReachOn (S : Sem) (Inv : S.State → Prop) (oracle : Oracle) (s₀ s : S.State) : Prop :=
+  ∃ n, S.run oracle s₀ n = some s ∧ ∀ m u, m ≤ n → S.run oracle s₀ m = some u → Inv u
+
+/-- A forward simulation whose step needs `Good` of the source state it starts from. This is
+proof-only evidence; its fields are those of `FwdSim`. -/
+structure FwdSimOn (S T : Sem) (oracle : Oracle) (Good : S.State → Prop) where
+  /-- the type of indices of the relation -/
+  Idx : Type
+  /-- the order in which a target that does not move decreases the index -/
+  lt : Idx → Idx → Prop
+  /-- the order is well-founded -/
+  wf : WellFounded lt
+  /-- the relation of source to target states at an index -/
+  R : Idx → S.State → T.State → Prop
+  /-- the bound on target clock per source clock -/
+  factor : Nat
+  /-- related states have the same events -/
+  events_eq : ∀ {i s t}, R i s t → S.events s = T.events t
+  /-- a step from a related source state where `Good` holds is matched -/
+  step : ∀ {i s t s'}, R i s t → Good s → S.step oracle s = some s' →
+    ∃ i' t' n, T.run oracle t n = some t' ∧ R i' s' t' ∧ (0 < n ∨ lt i' i) ∧
+      T.clock t' + factor * S.clock s ≤ T.clock t + factor * S.clock s'
+
+/-- Every state of a run from a related start satisfies `Inv` and `Good`, when the relation gives
+`Inv` and `Good` holds of each state reached with `Inv` all along. Induction on the run's length:
+the states up to `n` are related, so `Inv` held up to `n`, which gives `Good` at `n`, and the step
+relates the state at `n + 1`. -/
+theorem FwdSimOn.close {S T : Sem} {oracle : Oracle} {Good Inv : S.State → Prop}
+    (sim : FwdSimOn S T oracle Good) {i : sim.Idx} {s₀ : S.State} {t₀ : T.State}
+    (hInv : ∀ {i s t}, sim.R i s t → Inv s)
+    (hGood : ∀ s, S.ReachOn Inv oracle s₀ s → Good s) (h₀ : sim.R i s₀ t₀) :
+    ∀ n s, S.run oracle s₀ n = some s → Inv s ∧ Good s := by
+  -- every state up to `n` is related to some target state
+  have key : ∀ n m u, m ≤ n → S.run oracle s₀ m = some u → ∃ i t, sim.R i u t := by
+    intro n
+    induction n with
+    | zero =>
+      intro m u hm hu
+      obtain rfl : m = 0 := by omega
+      cases hu; exact ⟨i, t₀, h₀⟩
+    | succ n ih =>
+      intro m u hm hu
+      rcases Nat.lt_or_eq_of_le hm with hm | rfl
+      · exact ih m u (by omega) hu
+      -- the last step: the state at `n` is good because `Inv` held up to it
+      rw [Sem.run_add] at hu
+      cases hs : S.run oracle s₀ n with
+      | none => rw [hs] at hu; cases hu
+      | some s =>
+        rw [hs] at hu
+        have hst : S.step oracle s = some u := by
+          simp only [Option.bind_some, Sem.run_succ, Sem.run_zero] at hu
+          cases h : S.step oracle s <;> rw [h] at hu <;> simp_all
+        obtain ⟨i₁, t₁, hR⟩ := ih n s (Nat.le_refl _) hs
+        have hg : Good s := hGood s ⟨n, hs, fun m' u' hm' hu' => by
+          obtain ⟨_, _, h'⟩ := ih m' u' hm' hu'; exact hInv h'⟩
+        obtain ⟨i', t', _, _, hR', _⟩ := sim.step hR hg hst
+        exact ⟨i', t', hR'⟩
+  intro n s hs
+  obtain ⟨_, _, hR⟩ := key n n s (Nat.le_refl _) hs
+  refine ⟨hInv hR, hGood s ⟨n, hs, fun m u hm hu => ?_⟩⟩
+  obtain ⟨_, _, h'⟩ := key n m u hm hu; exact hInv h'
+
+/-- A forward simulation whose step needs `Good` composes with a forward simulation after it into
+one whose step needs `Good`. The proof is `FwdSim.comp`'s, with `Good` passed to the first step. -/
+def FwdSimOn.comp {S T U : Sem} {oracle : Oracle} {Good : S.State → Prop}
+    (s₁₂ : FwdSimOn S T oracle Good) (s₂₃ : FwdSim T U oracle) : FwdSimOn S U oracle Good where
+  Idx := s₂₃.Idx × s₁₂.Idx
+  lt := Prod.Lex (Relation.TransGen s₂₃.lt) s₁₂.lt
+  wf := (Prod.lex ⟨_, s₂₃.wf.transGen⟩ ⟨_, s₁₂.wf⟩).wf
+  R := fun i s u => ∃ t, s₁₂.R i.2 s t ∧ s₂₃.R i.1 t u
+  factor := s₂₃.factor * s₁₂.factor
+  events_eq := fun ⟨_, h₁, h₂⟩ => (s₁₂.events_eq h₁).trans (s₂₃.events_eq h₂)
+  step := by
+    intro i s u s' hR hg hs
+    obtain ⟨t, h₁, h₂⟩ := hR
+    obtain ⟨i₁', t', n, hrun, hR₁', hd₁, hc₁⟩ := s₁₂.step h₁ hg hs
+    obtain ⟨i₂', u', m, hrunU, hR₂', hw, hst, hc₂⟩ := s₂₃.star n h₂ hrun
+    refine ⟨(i₂', i₁'), u', m, hrunU, ⟨t', hR₁', hR₂'⟩, ?_, ?_⟩
+    -- the composite index drops when the target does not move
+    · rcases Nat.eq_zero_or_pos m with hm | hm
+      · rcases Nat.eq_zero_or_pos n with hn | hn
+        · have hlt : s₁₂.lt i₁' i.2 := by
+            rcases hd₁ with h | h
+            · omega
+            · exact h
+          rcases hw with h | h | h
+          · omega
+          · obtain ⟨a, b⟩ := i
+            simp only at h; subst h; exact Or.inr (Prod.Lex.right _ hlt)
+          · obtain ⟨a, b⟩ := i; exact Or.inr (Prod.Lex.left _ _ h)
+        · rcases hst hn with h | h
+          · omega
+          · obtain ⟨a, b⟩ := i; exact Or.inr (Prod.Lex.left _ _ h)
+      · exact Or.inl hm
+    -- the clock clauses multiply
+    · have h3 := Nat.mul_le_mul_left s₂₃.factor hc₁
+      rw [Nat.mul_add, Nat.mul_add, ← Nat.mul_assoc, ← Nat.mul_assoc] at h3
+      omega
 
 end Millipede

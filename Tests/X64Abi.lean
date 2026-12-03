@@ -13,12 +13,11 @@ model, and the run is compared with the source as in `Tests.Top`: the trace, the
 bound and the stack bound. The soundness theorem covers these images. A wrong expected trace is
 noticed.
 
-Without the Core passes `callProg` keeps its calls, and `clamp3` reads its last parameter and its
-memory address after a call, so both are copied at its entry; the image runs as the source, and the
+Without the Core passes `callProg` keeps its calls, and `clamp3` reads its last parameter after a
+call, so it is copied at its entry; the image runs as the source, and the
 same allocation without the copies is refused by the selector. A value that a call passes to a
 parameter is allocated to the parameter's argument location, which saves moves. The three word
-parameters of `clamp3` arrive in `rdi rsi rdx`, in System V order. A leaf function of `callProg`
-needs no stack words, so its entry and return leave `rsp` alone. A call moves only the argument
+parameters of `clamp3` arrive in `rdi rsi rdx`, in System V order. A call moves only the argument
 words its callee reads at entry. A Lin program whose `main` reads a slot before writing it gets that
 slot set to zero at `main`'s entry, so the backend accepts it, and the convention's check refuses it
 without the zeros. Every call of `callProg` runs with `rsp` a multiple of 16.
@@ -68,15 +67,15 @@ def oAbi0 : Compile.Options := { oAbi with opt := {}, fallback := false }
 /-- The linearized program of `p` under options `o`, before the Lin passes. -/
 def linAt (o : Compile.Options) (p : Program) : Lin.Prog :=
   match Compile.lowerAt (o.opt.optimize x64Linux.costModel x64Linux.frameModel p) with
-  | .ok l => Compile.pre o (Lin.linearizeTab l.tab l.memBytes)
+  | .ok l => Compile.pre o (Lin.linearizeTab l.tab l.mainData)
   | .error _ => default
 
 /-- The x64 classes of options `o` without the entry copies and `main`'s zeros. -/
 def noCopy (o : Compile.Options) : RegAlloc.Alloc.Classes :=
   { Compile.x64Cls o (Compile.x64C o) with entryCopy := false }
 
--- `clamp3` (function 1) copies its last parameter, in slot 18, and its memory address at entry.
-#guard RegAlloc.Alloc.entryCopies (Compile.x64Cls oAbi0 6) (linAt oAbi0 callProg) 1 == [18, 0]
+-- `clamp3` (function 1) copies its last parameter, in slot 18, at entry.
+#guard RegAlloc.Alloc.entryCopies (Compile.x64Cls oAbi0 6) (linAt oAbi0 callProg) 1 == [18]
 #guard agreesWith oAbi0 oracle0 callProg 20000
 #guard agreesWith oAbi0 histOracle callProg 20000
 /-- Selects the allocation of `callProg` with the classes `cl` under `oAbi0`. -/
@@ -101,10 +100,6 @@ def allocHint (h : Bool) : Lin.Prog :=
   | .ok Q => Q
   | .error _ => default
 
--- `callProg` has a leaf function that needs no stack words, so the image under the standard
--- convention runs it without moving `rsp`, and the runs above agree with the source.
-#guard (allocHint true).funs.any (X64.frameless (Compile.x64K oAbi0) (Compile.x64C oAbi0))
-
 -- A value passed to a callee's parameter takes the parameter's argument location, so the
 -- selected code is shorter with the hint.
 #guard 0 < selLen (allocHint true) && selLen (allocHint true) < selLen (allocHint false)
@@ -126,10 +121,12 @@ def clamp3Regs (cl : RegAlloc.Alloc.Classes) : Option (List X64.Reg) :=
 #guard clamp3Regs { Compile.x64Cls oAbi0 (Compile.x64C oAbi0) with
   pins := fun _ => [(16, 0), (17, 1), (18, 2), (0, 3)] } == some [.r8, .r9, .rcx]
 
--- A function with five word parameters takes them in `rdi rsi rdx rcx r8` and the address of
--- its memory region in `r9`.
+-- A function with five word parameters takes them in `rdi rsi rdx rcx r8`, and one with six
+-- takes the sixth in `r9`.
 #guard (Compile.x64Pins oAbi (Flat.FR + 5)).map (fun p => (p.1, X64.creg p.2)) ==
-  [(16, .rdi), (17, .rsi), (18, .rdx), (19, .rcx), (20, .r8), (0, .r9)]
+  [(16, .rdi), (17, .rsi), (18, .rdx), (19, .rcx), (20, .r8)]
+#guard (Compile.x64Pins oAbi (Flat.FR + 6)).map (fun p => (p.1, X64.creg p.2)) ==
+  [(16, .rdi), (17, .rsi), (18, .rdx), (19, .rcx), (20, .r8), (21, .r9)]
 
 -- Of six argument words whose callee reads only location `k + 5`, the call moves one: the five
 -- zeros are not loaded.

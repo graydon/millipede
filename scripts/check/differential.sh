@@ -166,7 +166,7 @@ if [ "$selftest" = 1 ]; then
       # `slot-read-off`, which so never reaches the machine
       slot-read-off) sub="$($EXE list-slot | grep -vxE 'slStruct|slCall|slSpan|slCase' | tr '\n' ' ') lNest" ;;
       slot-*) sub="$($EXE list-slot | tr '\n' ' ') lNest" ;; loop-*) sub="bFill bCopy" ;;
-      lin-share-*) sub="shTop" ;; esac
+      lin-share-*) sub="shTop" ;; ref-ret-*) sub="rrW rrW2 rr6" ;; esac
     # shellcheck disable=SC2086
     n="$(mutant_run genmut "$m" "$d" $sub)" || return 1
     if [ "$n" = 0 ]; then echo "selftest: mutant $m NOT caught"; return 1; fi

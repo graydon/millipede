@@ -115,14 +115,14 @@ def backendText (_t : Target) (o : Compile.Options) : String :=
   alloc ++ sel
 
 /-- What the ledger says about the program, computed from the source by `Ledger.Facts.of`: its
-extern symbols, its static memory, its stack bound, the instructions of its reactor steps 0
+extern symbols, the size of `main`'s data block, its stack bound, the instructions of its reactor steps 0
 and 1 under the target's models and the C functions it calls. This is data. -/
 structure Ledger.Facts where
   /-- the extern symbols, each once -/
   externs : List String
-  /-- the bytes of static memory -/
-  memBytes : Nat
-  /-- the stack bound in bytes, `p.stackBytes` under the target's frame model -/
+  /-- the bytes of `main`'s data block, `p.mainData` -/
+  mainData : Nat
+  /-- the stack bound in bytes, `p.stackOwn` under the target's frame model -/
   stack : Nat
   /-- the instructions of reactor step 0 for the oracle answering 0 -/
   cost0 : Nat
@@ -136,8 +136,8 @@ answering 0. -/
 def Ledger.Facts.of (p : Program) (t : Target) : Ledger.Facts :=
   let L := LedgerTarget.of t
   let oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
-  { externs := p.externs, memBytes := p.memBytes,
-    stack := p.stackBytes L.phi, cost0 := p.stepCost 0 oracle0 L.kappa,
+  { externs := p.externs, mainData := p.mainData,
+    stack := p.stackOwn L.phi, cost0 := p.stepCost 0 oracle0 L.kappa,
     cost1 := p.stepCost 1 oracle0 L.kappa, cExts := p.cExts }
 
 /-- The stack size that the image `b` compiled for `t` asks for, as the loader model's parser reads
@@ -191,10 +191,10 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     s!"    (cost model {L.kappaName}: atom {costModel.atom}, let {costModel.let_}, ite {costModel.ite}, prim {costModel.prim}, div {costModel.div}, loop {costModel.loop}, iter {costModel.iter}, call {costModel.call}, ctor {costModel.ctor}, match {costModel.match_}, ext {costModel.ext}, word {costModel.word}, place {costModel.place}, mem {costModel.mem})",
     s!"  (compile checked the instruction budget of the selected code against {L.kappaName}.)"]
   let thm : List String := [
-      "pipeline  : values in byte memory, root in static storage mp_mem: lower, linearize,",
+      "pipeline  : values in the stack block of their activation, root in main's block: lower, linearize,",
       s!"            {backendText t o},",
       "            budget check, assemble, link, write;",
-      s!"            static data region {f.memBytes} bytes",
+      s!"            main's data block {f.mainData} bytes",
       "",
       "== What is proved about these bytes ==",
       s!"{L.thm} ({L.hyp}): the {if L.hyp == "no hypotheses" then "full " else ""}statement CompileSound.Statement {comp}",
@@ -205,16 +205,16 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
       (match stk with
        | some n =>
          s!"  {L.sp} stays within the image's stack size of {n} bytes below its start ({if dflt then stkThm t else "Millipede.compileWith_stack_of_backend"}), " ++
-           s!"which is at most p.stackBytes {L.phiName} = {f.stack}, and:"
+           s!"which is at most p.stackOwn {L.phiName} = {f.stack}, and:"
        | none =>
          if cexts.all (·.2.stack.isSome) then
-           s!"  {L.sp} stays within p.stackBytes {L.phiName} = {f.stack} bytes below its start, and:"
+           s!"  {L.sp} stays within p.stackOwn {L.phiName} = {f.stack} bytes below its start, and:"
          else s!"  {L.sp} has no stack bound, because a C function listed with the externs declares no stack, and:")] ++
       costLines ++ [
       "  compile also checked (decidably): the lowered fragment (Exp.memOk; references are pointers,",
       "  justified by the borrow checker Program.wf, which implies the block rule), the certificates of",
-      "  the building blocks (Exp.certified); the Lin stack bound <= p.stackBytes is a theorem",
-      "  (Lin.linearize_stackBytes_le)."]
+      "  the building blocks (Exp.certified); the Lin stack bound <= p.stackOwn is a theorem",
+      "  (Lin.linearize_stackOwn)."]
   let lines : List String := [
     "Millipede assumption ledger (doc/design/trust.md)",
     "",

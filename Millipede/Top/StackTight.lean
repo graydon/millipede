@@ -7,15 +7,15 @@ public import Millipede.Top.Sound
 /-!
 # The stack the image asks for
 
-`compile_sound` bounds the machine's stack by `p.stackBytes t.frameModel`, which is computed from
-the source and charges every frame its Core size. The compiler computes a second bound after
+`compile_sound` bounds the machine's stack by `p.stackOwn t.frameModel`, which is computed from
+the source and charges every activation its frame and its own data block. The compiler computes a second bound after
 register allocation, the Lin program's `stackBytes`, and writes it into the image as the stack size
 it asks the kernel for. `compile_stack_tight` says that the machine's stack stays within that size,
 and that the size is at most the source bound.
 
 `CompileStack.Statement compile t` states this for a compiler and a target: for a program that
 compiled to the bytes `b` and is `Safe`, there is an image `img` whose initial state the loader
-model produces from `b`, whose stack size is at most `p.stackBytes t.frameModel`, and from whose
+model produces from `b`, whose stack size is at most `p.stackOwn t.frameModel`, and from whose
 initial state the machine keeps its stack within `img.stackSize` bytes for every oracle.
 
 The proof uses the same backend laws as `compile_sound`, which say that the machine keeps its
@@ -30,7 +30,7 @@ def CompileStack.Statement (compile : Program → Target → Except String ByteA
     (t : Target) : Prop :=
   ∀ (p : Program) (b : ByteArray), compile p t = .ok b → p.Safe →
     ∃ img : Image, t.fmt.load b.data.toList = some (img.init t.abi) ∧
-      img.stackSize ≤ p.stackBytes t.frameModel ∧
+      img.stackSize ≤ p.stackOwn t.frameModel ∧
       ∀ oracle : Oracle, (Machine.run t (img.init t.abi) oracle).StackWithin img.stackSize
 
 /-- `CompileStack.Statement` for every lawful backend. -/
@@ -46,11 +46,11 @@ theorem compileWith_stack_of_backend (o : Compile.Options) (B : Backend) (hB : B
   have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
   obtain ⟨hsz, hrun⟩ := hB.run hl hH hQ hA hbud (Asm.objectsOf_assemble ho) hk
   exact ⟨img, hB.load_write img _ hw, Nat.le_trans hsz (Nat.le_trans
-    (Lin.lower_linearize_stackBytes_le B.target.frameModel hl q.memBytes) (Opt.Sim.stackBytes_le hq)),
+    (Lin.lower_linearize_stackOwn B.target.frameModel hl) (Opt.Sim.stackOwn_le _ _ _ _ hq)),
     fun oracle => (hrun oracle).2.2.1⟩
 
 /-- The machine's stack stays within the stack size that the compiled image asks for, which is at
-most the source bound `p.stackBytes X64.frameModel`, for x64 Linux, with no hypotheses. -/
+most the source bound `p.stackOwn X64.frameModel`, for x64 Linux, with no hypotheses. -/
 theorem compile_stack_tight : CompileStack.Statement compile x64Linux :=
   compileWith_stack_of_backend {} x64Backend (x64Backend_laws {}) rfl
 

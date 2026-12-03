@@ -44,15 +44,14 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
     (inOrder ms (fun n => ((mapOfList (expList ms))[n]?).map (·.1)) = true →
       ∃ main, (idxOf (fnsOf ms))[entrySym]? = some main ∧
         keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true ∧
-        ∃ form region, formOf ms = some form ∧
-        Asm.assembleObj T.asm [Sel.memSym] (regionPart (regionOf (memsOf ms) form)) = .ok region ∧
-        ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ++ [region]).flatMap
+        ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
           fun o => o.symbols.map (·.name)).Nodup ∧
         (∀ ob ∈ droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms, ∀ sy ∈ ob.symbols,
-          sy.name ∉ (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ++ [region]).flatMap
+          sy.name ∉ (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
             fun o => o.symbols.map (·.name)) ∧
-        Link.link (T.linkCfg entrySym (stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms)) main))
-          (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ++ [region]) = .ok img) := by
+        Link.link (T.linkCfg entrySym (stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms))
+          ((fnsOf ms).map (·.1.data)) main))
+          (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms) = .ok img) := by
   unfold linkImage at h
   simp only at h
   split at h
@@ -62,7 +61,7 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
     m.exports.length == m.calls.length) = true
   case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hall)] at h; cases h
   rw [ite_eq_left_of_eq_true _ _ (eq_true hall)] at h
-  by_cases hone : ((List.filter (fun x => x.mem.isSome) ms).length == 1) = true
+  by_cases hone : ((List.filter (fun x => x.hasMain) ms).length == 1) = true
   case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hone)] at h; cases h
   rw [ite_eq_left_of_eq_true _ _ (eq_true hone)] at h
   by_cases hnd : Link.namesNodup (List.map (fun x => x.fst) (expList ms)) = true
@@ -97,25 +96,16 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
     by_cases hk : keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true
     case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hk)] at h; cases h
     rw [ite_eq_left_of_eq_true _ _ (eq_true hk)] at h
-    split at h
-    case h_2 => cases h
-    rename_i form hform
-    by_cases hs : (form.sites.all fun x => (memsOf ms).contains x.2) = true
-    case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hs)] at h; cases h
-    rw [ite_eq_left_of_eq_true _ _ (eq_true hs)] at h
-    split at h
-    case h_1 => cases h
-    rename_i region hr
     by_cases hob : Link.namesNodup ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main))
-      ms ++ [region]).flatMap fun o => o.symbols.map (·.name)) = true
+      ms).flatMap fun o => o.symbols.map (·.name)) = true
     case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hob)] at h; cases h
     rw [ite_eq_left_of_eq_true _ _ (eq_true hob)] at h
     by_cases hdr : ((droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).all
       fun o => o.symbols.all fun sy => !((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main))
-        ms ++ [region]).flatMap fun o => o.symbols.map (·.name)).contains sy.name) = true
+        ms).flatMap fun o => o.symbols.map (·.name)).contains sy.name) = true
     case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hdr)] at h; cases h
     rw [ite_eq_left_of_eq_true _ _ (eq_true hdr)] at h
-    refine ⟨hk, form, region, hform, hr, by simpa [Link.namesNodup] using hob, fun ob hob sy hsy => ?_, h⟩
+    refine ⟨hk, by simpa [Link.namesNodup] using hob, fun ob hob sy hsy => ?_, h⟩
     have := List.all_eq_true.1 (List.all_eq_true.1 hdr ob hob) sy hsy
     simpa using this
   · cases h
@@ -182,16 +172,23 @@ theorem expList_names (outs : List Out) :
   rw [← List.zipIdx_map_fst 0 outs, List.flatMap_map, List.zipIdx_map_fst]
   rfl
 
-theorem fnsOf_names {outs : List Out} (hl : ∀ m ∈ outs, m.exports.length = m.calls.length) :
-    (fnsOf outs).map (·.1.name) = (outs.flatMap (·.exports)).map (·.name) := by
+/-- A field `field` of the signatures of the functions the link reads is that field of the modules'
+exports, in order. -/
+theorem fnsOf_map {β : Type} (field : Sig → β) {outs : List Out}
+    (hl : ∀ m ∈ outs, m.exports.length = m.calls.length) :
+    (fnsOf outs).map (fun x => field x.1) = (outs.flatMap (·.exports)).map field := by
   induction outs with
   | nil => rfl
   | cons m ms ih =>
     simp only [fnsOf, List.flatMap_cons, List.map_append] at ih ⊢
     rw [ih (fun x hx => hl x (List.mem_cons_of_mem _ hx))]
-    have : (m.exports.zip m.calls).map (fun x => x.1.name) =
-        ((m.exports.zip m.calls).map Prod.fst).map (·.name) := by rw [List.map_map]; rfl
+    have : (m.exports.zip m.calls).map (fun x => field x.1) =
+        ((m.exports.zip m.calls).map Prod.fst).map field := by rw [List.map_map]; rfl
     rw [this, List.map_fst_zip (by rw [hl m List.mem_cons_self]; exact Nat.le_refl _)]
+
+theorem fnsOf_names {outs : List Out} (hl : ∀ m ∈ outs, m.exports.length = m.calls.length) :
+    (fnsOf outs).map (·.1.name) = (outs.flatMap (·.exports)).map (·.name) :=
+  fnsOf_map (·.name) hl
 
 theorem offAt_mono {ι : Type} (len : ι → Nat) (l : List ι) {i m : Nat} (h : i ≤ m) :
     offAt len l i ≤ offAt len l m := by
@@ -342,6 +339,42 @@ theorem Run.fc_eq (R : Run T o srcs outs pss) (hl : ∀ m ∈ outs, m.exports.le
       simp [List.getElem?_toArray, h2, Std.HashMap.getD_eq_getD_getElem?, hi]
     | _ => cases hg'
 
+/-- The data blocks the link reads from the modules are those of the functions of the program the
+modules make together. Each export records the data block of its function after the passes, and the
+renumbering into the combined program keeps it. -/
+theorem Run.data_eq (R : Run T o srcs outs pss) (hl : ∀ m ∈ outs, m.exports.length = m.calls.length) :
+    (fnsOf outs).map (·.1.data) = (funsP srcs pss).map (·.data) := by
+  rw [fnsOf_map (·.data) hl]
+  apply List.ext_getElem?
+  intro G
+  simp only [List.getElem?_map]
+  cases hf : (funsP srcs pss)[G]? with
+  | none =>
+    have : (outs.flatMap (·.exports))[G]? = none := by
+      rw [List.getElem?_eq_none_iff] at hf ⊢; rw [R.flat_length]; exact hf
+    simp [this]
+  | some f =>
+    -- `f` is function `j` of module `m` after its passes, renumbered
+    obtain ⟨m, s, ps, j, hs, hp, hj, rfl, hb⟩ := glob_inv R.pss_len R.lens_p hf
+    obtain ⟨out, ho, M, -⟩ := R.ps_at hs hp
+    rw [renBlock_get] at hb
+    cases hfp : ps.p[j]? with
+    | none => simp [hfp] at hb
+    | some fp =>
+    cases hn' : (s.lin.map (·.name))[j]? with
+    | none => simp [hfp, hn'] at hb
+    | some nm =>
+    simp only [hfp, hn', Option.bind_some, Option.map_some, Option.some.injEq] at hb
+    subst hb
+    have hje : j < out.exports.length := by rw [R.hOuts.len hs ho]; exact hj
+    obtain ⟨sg, hsg⟩ : ∃ sg, out.exports[j]? = some sg := ⟨_, List.getElem?_eq_getElem hje⟩
+    rw [R.hOuts.off_eq, getElem?_flatMap (·.exports) (·.exports.length) outs (fun _ _ => rfl) m out j ho hje,
+      hsg]
+    rw [M.exports] at hsg
+    obtain ⟨-, -, fp', -, -, hfp', -, -, hd, -⟩ := expsOf_get hsg
+    rw [hfp] at hfp'; cases hfp'
+    simp [hd, Lin.Fn.renN]
+
 /-- The function at the entry's number in the program the modules make together is exported under
 the entry's symbol, when the module that holds the entry comes last. -/
 theorem Run.entry_name (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = some s)
@@ -353,7 +386,7 @@ theorem Run.entry_name (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLa
   rw [show (combined srcs).1.main = ((outs.flatMap (·.exports)).map (·.name)).length - 1 by omega,
     ← List.getLast?_eq_getElem?, R.hOuts.names_flat]
   obtain ⟨ys, rfl⟩ := List.getLast?_eq_some_iff.1 hlast
-  obtain ⟨⟨mn, fr, M⟩, h⟩ := Option.isSome_iff_exists.1 ht
+  obtain ⟨t, h⟩ := Option.isSome_iff_exists.1 ht
   simp [List.flatMap_append, Src.lin, h]
 
 /-- The entry of the program the modules make together is one of its functions, when the module
@@ -365,57 +398,6 @@ theorem Run.main_lt (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast?
     rw [glob_length R.lens_q R.lens_p, glob_length hl1 R.lens_q, R.length_f1]
   have := R.main_succ hlast ht
   omega
-
-theorem expsOf_mems {base : Nat} {own : List Lin.Fn} {mems : List Nat} {ps : Passes}
-    {N : Sel.Cert} (hq : ps.q.length = own.length) (hp : ps.p.length = own.length)
-    (hm : mems.length = own.length) :
-    (expsOf base own mems ps N).map (fun sg => (sg.name, sg.memNeed)) = (own.map (·.name)).zip mems := by
-  simp only [expsOf, List.map_map]
-  apply List.ext_getElem?
-  intro j
-  simp only [List.getElem?_map, List.getElem?_zipIdx, Option.map_map]
-  cases h1 : own[j]? with
-  | none => simp [List.zip, List.getElem?_zipWith, h1]
-  | some f =>
-    have hj := (List.getElem?_eq_some_iff.1 h1).1
-    simp [List.zip, List.getElem?_zipWith, h1, List.getElem?_eq_getElem (show j < ps.q.length by omega),
-      List.getElem?_eq_getElem (show j < ps.p.length by omega),
-      List.getElem?_eq_getElem (show j < mems.length by omega)]
-
-theorem Src.mems_length (s : Src) : s.mems.length = s.lin.length := by
-  simp only [Src.mems, Src.lin, List.length_append, List.length_map]
-  cases s.top <;> simp
-
-/-- The memory needs that the link reads from the modules are those of the modules' functions. -/
-theorem Run.memsOf_eq (R : Run T o srcs outs pss) :
-    memsOf outs = mapOfList (srcs.flatMap Src.memList) := by
-  unfold memsOf
-  rw [List.map_flatMap]
-  congr 1
-  refine flatMap_congr2 outs srcs R.hOuts.length fun m out s ho hs => ?_
-  obtain ⟨ps, hp⟩ : ∃ ps, pss[m]? = some ps :=
-    ⟨_, List.getElem?_eq_getElem (by rw [R.pss_len]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
-  have M := R.run m s out ps hs ho hp
-  have L := (PassFacts.of M.passes).lengths
-  rw [M.exports]
-  exact expsOf_mems L.2.1 L.2.2.1 s.mems_length
-
-/-- The form of the data region's size that the link reads is the one the program the modules
-make together evaluates. -/
-theorem Run.formOf_eq (R : Run T o srcs outs pss) :
-    formOf outs = (srcs.flatMap fun s => (s.top.map (·.2.2)).toList).getLast? := by
-  unfold formOf
-  congr 1
-  refine flatMap_congr2 outs srcs R.hOuts.length fun m out s ho hs => ?_
-  obtain ⟨ps, hp⟩ : ∃ ps, pss[m]? = some ps :=
-    ⟨_, List.getElem?_eq_getElem (by rw [R.pss_len]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
-  rw [(R.run m s out ps hs ho hp).mem]
-
-/-- The data region that the link sizes is that of the program the modules make together. -/
-theorem Run.combined_mem (R : Run T o srcs outs pss) {f : MemForm} (hf : formOf outs = some f) :
-    (combined srcs).1.mem = regionOf (memsOf outs) f := by
-  rw [R.formOf_eq] at hf
-  simp only [combined, hf, R.memsOf_eq]
 
 /-- An object that `asmPart` made is the part renamed by the renaming, assembled. -/
 theorem asmPart_ren {ren : (String → String) → T.arch.SInstr → T.arch.SInstr} (RL : RenLaws T.asm ren)
@@ -449,19 +431,17 @@ theorem Run.objectsKept (R : Run T o srcs outs pss)
       ∃ r ∈ sel, renFn ren symRen f = renFn ren (fwdOf s out) r.1 ∧ kept (symRen f.name) = true)
     (hd : ∀ d ∈ A.data, ∃ m s out ps sel, ModSel T srcs outs pss m s out ps sel ∧
       ∃ r ∈ sel, ∃ e ∈ r.2, (symRen d.1, d.2) = (fwdOf s out e.1, e.2))
-    (hb : A.bss = [(Sel.memSym, (combined srcs).1.mem)]) (hmem : symRen Sel.memSym = Sel.memSym)
-    {region : Obj} {ex : List String}
-    (hr : Asm.assembleObj T.asm ex (regionPart (combined srcs).1.mem) = .ok region)
-    (hnames : ((keptObjs kept outs ++ [region]).flatMap fun o => o.symbols.map (·.name)).Nodup) :
-    Asm.ObjectsOf T.asm (renP ren symRen A) (keptObjs kept outs ++ [region]) := by
+    (hb : A.bss = [])
+    (hnames : ((keptObjs kept outs).flatMap fun o => o.symbols.map (·.name)).Nodup) :
+    Asm.ObjectsOf T.asm (renP ren symRen A) (keptObjs kept outs) := by
   have hdobj : ∀ m s out ps sel, ModSel T srcs outs pss m s out ps sel →
-      ∃ j, Asm.PartObj T.asm (keptObjs kept outs ++ [region])
+      ∃ j, Asm.PartObj T.asm (keptObjs kept outs)
         (renP ren (fwdOf s out) (dataPart (sel.flatMap (·.2)))) j out.dobj := by
     intro m s out ps sel ⟨hs, ho, hp, hsel⟩
     obtain ⟨sel', hsel', -, hdo, -, -⟩ := (R.run m s out ps hs ho hp).emit_inv
     rw [hsel] at hsel'; cases hsel'
-    have hm : out.dobj ∈ keptObjs kept outs ++ [region] :=
-      List.mem_append_left _ (List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, by simp⟩)
+    have hm : out.dobj ∈ keptObjs kept outs :=
+      List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, by simp⟩
     obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hm
     exact ⟨j, hj, (asmPart_ren RL hdo).1⟩
   refine ⟨fun f hf' => ?_, fun d hd' => ?_, fun b hb' => ?_, hnames⟩
@@ -478,8 +458,8 @@ theorem Run.objectsKept (R : Run T o srcs outs pss)
     obtain ⟨hasm, hsym⟩ := asmPart_ren RL hro
     have hname : symRen f.name = fwdOf s out r.1.name := by
       have := congrArg Asm.Fn.name he; simpa [renFn] using this
-    have hm : ob ∈ keptObjs kept outs ++ [region] := by
-      refine List.mem_append_left _ (List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, List.mem_append_left _ ?_⟩)
+    have hm : ob ∈ keptObjs kept outs := by
+      refine List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, List.mem_append_left _ ?_⟩
       refine List.mem_filter.2 ⟨List.mem_of_getElem? hob, List.any_eq_true.2 ?_⟩
       have : fwdOf s out r.1.name ∈ ob.symbols.map (·.name) := by
         rw [hsym]; simp [Asm.Prog.defNames]
@@ -494,10 +474,7 @@ theorem Run.objectsKept (R : Run T o srcs outs pss)
     refine ⟨_, j, out.dobj, hj, ?_⟩
     rw [hde]; simp only [renP, dataPart, List.mem_map, List.mem_flatMap]
     exact ⟨e, ⟨r, hr, he⟩, rfl⟩
-  · simp only [renP, hb, List.map_cons, List.map_nil, hmem, List.mem_singleton] at hb'
-    subst hb'
-    refine ⟨_, (keptObjs kept outs).length, region, ⟨by simp, _, hr⟩, ?_⟩
-    simp [regionPart]
+  · simp [renP, hb] at hb'
 
 end
 

@@ -63,10 +63,10 @@ def BotParity (P : Lin.Prog) : Sel.Bottom → Prop
 the parity `BotParity` gives, the frame relation puts an activation that makes a call at an even
 number of stack words below the top `N`. -/
 theorem frames_even {bt : Sel.Bottom} (hcr : CalleesReturn P)
-    (hbot : BotParity P bt) {mem : Memory} {heap : Flat.Heap} {D : UInt64} {M : Nat} :
+    (hbot : BotParity P bt) {mem : Memory} {heap : Flat.Heap} :
     ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (bs : List Block) (j : Nat) (rv : RegView)
       (r : UInt64),
-      FramesB (conv k c mb pl bt lf) P A symTab lo N mem heap D M g fr st bs j rv r →
+      FramesB (conv k c mb pl bt lf) P A symTab lo N mem heap g fr st bs j rv r →
       Lin.BChain (frameModel.words k c) P ((conv k c mb pl bt lf).root P) g st →
       Calls (calleeFn P g) → j ≤ N ∧ (N - j) % 2 = 0
   | [], g, fr, bs, j, rv, r, hF, hC, hcall => by

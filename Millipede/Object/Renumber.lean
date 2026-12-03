@@ -11,7 +11,7 @@ A program compiled module by module places its functions in another order than t
 compile, so function `i` of the linearized program becomes function `π i` of the program that the
 modules make together, and every call names the callee's new number. `Renum P Q π` states this:
 `Q` holds each function of `P` at its new number with its calls renamed and under any name, the
-entry and the data region are kept, and a call still goes to a function with a smaller number. `Q`
+entry is kept, and a call still goes to a function with a smaller number. `Q`
 may hold further functions, which `P`'s functions never call. `Renum.lockStep` is the lock-step
 refinement of `P` by a well-formed `Q`, whose relation renames the running function and the
 function of every suspended activation. `Renum.check` decides `Renum`. The stack bound of `Q` equals
@@ -59,12 +59,12 @@ def State.ren (renumbering : Nat → Nat) (s : State) : State :=
 
 /-- Executing a renamed instruction of a renamed function in a renamed state renames the result,
 when a call's callee has the same block size in both programs. -/
-theorem exec_ren (renumbering : Nat → Nat) (n : String) (costModel : CostModel) (D : UInt64) (oracle : Oracle)
+theorem exec_ren (renumbering : Nat → Nat) (n : String) (costModel : CostModel) (oracle : Oracle)
     {P Q : Prog} (fn : Fn) (i : Instr) (s : State)
     (hdata : ∀ g a d, i = .call g a d →
       (Q.funs[renumbering g]?.map (·.data)).getD 0 = (P.funs[g]?.map (·.data)).getD 0) :
-    exec costModel D oracle Q (fn.renN renumbering n) (i.ren renumbering) (s.ren renumbering) =
-      (exec costModel D oracle P fn i s).map (State.ren renumbering) := by
+    exec costModel oracle Q (fn.renN renumbering n) (i.ren renumbering) (s.ren renumbering) =
+      (exec costModel oracle P fn i s).map (State.ren renumbering) := by
   cases i with
   | ret =>
     simp only [exec, State.ren, Instr.ren, Fn.renN]
@@ -74,13 +74,12 @@ theorem exec_ren (renumbering : Nat → Nat) (n : String) (costModel : CostModel
   | _ => rfl
 
 /-- `Q` holds each function `i` of `P` that `keep` keeps at number `renumbering i`, with its calls
-renamed and under any name, the entry and the data region are kept, and a call of a kept function
+renamed and under any name, the entry is kept, and a call of a kept function
 goes to a kept function with a smaller number in both. With the default `keep`, every function is
 kept. -/
 structure Renum (P Q : Prog) (renumbering : Nat → Nat) (keep : Nat → Bool := fun _ => true) : Prop where
   funs : ∀ i fn, keep i = true → P.funs[i]? = some fn → ∃ n, Q.funs[renumbering i]? = some (fn.renN renumbering n)
   main : Q.main = renumbering P.main
-  mem : Q.mem = P.mem
   down : ∀ i fn, keep i = true → P.funs[i]? = some fn → ∀ g a d, Instr.call g a d ∈ fn.code →
     g < i ∧ renumbering g < renumbering i ∧ keep g = true
   mainLt : P.main < P.funs.length
@@ -95,8 +94,8 @@ namespace Renum
 variable {P Q : Prog} {renumbering : Nat → Nat} {keep : Nat → Bool}
 
 /-- A step from a state whose functions are kept leads to such a state. -/
-theorem step_kept (h : Renum P Q renumbering keep) {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s s' : State}
-    (hk : Kept keep s) (hs : Lin.step costModel D P oracle s = some s') : Kept keep s' := by
+theorem step_kept (h : Renum P Q renumbering keep) {costModel : CostModel} {oracle : Oracle} {s s' : State}
+    (hk : Kept keep s) (hs : Lin.step costModel P oracle s = some s') : Kept keep s' := by
   unfold Lin.step at hs
   split at hs
   · cases hs; exact hk
@@ -125,11 +124,16 @@ theorem step_kept (h : Renum P Q renumbering keep) {costModel : CostModel} {D : 
         | _ => simp only [exec, Option.some.injEq] at hs; subst hs; exact hk
       · cases hs
 
+/-- A renumbering keeps the size of `main`'s block, because it keeps `main` and its data. -/
+theorem mainData_eq (h : Renum P Q renumbering keep) : Q.mainData = P.mainData := by
+  obtain ⟨n, hq⟩ := h.funs _ _ h.mainKeep (List.getElem?_eq_getElem h.mainLt)
+  simp [Prog.mainData, h.main, hq, Fn.renN, List.getElem?_eq_getElem h.mainLt]
+
 /-- A kept function of `P` that exists runs in `Q` as in `P`: a step of `Q` from the renamed state
 is the renamed step of `P`, and either both are stuck or neither is. -/
-theorem step_ren_eq (h : Renum P Q renumbering keep) {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s : State}
+theorem step_ren_eq (h : Renum P Q renumbering keep) {costModel : CostModel} {oracle : Oracle} {s : State}
     (hk : keep s.fn = true) (hf : (P.funs[s.fn]?).isSome = true) :
-    Lin.step costModel D Q oracle (s.ren renumbering) = (Lin.step costModel D P oracle s).map (State.ren renumbering) := by
+    Lin.step costModel Q oracle (s.ren renumbering) = (Lin.step costModel P oracle s).map (State.ren renumbering) := by
   unfold Lin.step
   by_cases hw : s.world.halted = true
   · simp [State.ren, hw]
@@ -141,7 +145,7 @@ theorem step_ren_eq (h : Renum P Q renumbering keep) {costModel : CostModel} {D 
     cases hc : fn.code[s.pc]? with
     | none => rfl
     | some i =>
-      simp only [Option.map_some, Instr.memOk_ren, h.mem]
+      simp only [Option.map_some, Instr.memOk_ren]
       split
       · have hdata : ∀ g a d, i = .call g a d →
             (Q.funs[renumbering g]?.map (·.data)).getD 0 = (P.funs[g]?.map (·.data)).getD 0 := by
@@ -152,14 +156,14 @@ theorem step_ren_eq (h : Renum P Q renumbering keep) {costModel : CostModel} {D 
             exact ⟨_, List.getElem?_eq_getElem (by have := (List.getElem?_eq_some_iff.1 hfn).1; omega)⟩
           obtain ⟨ng, hqg⟩ := h.funs g gf hkg hgf
           simp [hgf, hqg, Fn.renN]
-        have := exec_ren renumbering n costModel D oracle fn i s hdata
+        have := exec_ren renumbering n costModel oracle fn i s hdata
         simp only [State.ren, Fn.renN] at this
         exact this
       · rfl
 
-theorem step_ren (h : Renum P Q renumbering keep) {costModel : CostModel} {D : UInt64} {oracle : Oracle} {s s' : State}
+theorem step_ren (h : Renum P Q renumbering keep) {costModel : CostModel} {oracle : Oracle} {s s' : State}
     (hk : keep s.fn = true)
-    (hs : Lin.step costModel D P oracle s = some s') : Lin.step costModel D Q oracle (s.ren renumbering) = some (s'.ren renumbering) := by
+    (hs : Lin.step costModel P oracle s = some s') : Lin.step costModel Q oracle (s.ren renumbering) = some (s'.ren renumbering) := by
   by_cases hw : s.world.halted = true
   · simp only [Lin.step, hw, ↓reduceIte, Option.some.injEq] at hs
     subst hs; simp [Lin.step, State.ren, hw]
@@ -259,6 +263,7 @@ def lockStep (h : Renum P Q renumbering keep) (hwf : P.Wf → Q.Wf) : RegAlloc.L
     step := fun hR hs => ⟨_, hR.1 ▸ h.step_ren hR.2.1 hs, rfl, h.step_kept hR.2 hs⟩
     world := fun hR => hR.1 ▸ rfl
     clock := fun hR => hR.1 ▸ rfl
+    blocks := fun hR => hR.1 ▸ rfl
     boundary := fun {s t} hR hst ⟨fn, l, hf, hc⟩ => by
       obtain ⟨rfl, hk, -⟩ := hR
       obtain ⟨nm, hq⟩ := h.funs _ _ hk hf
@@ -266,7 +271,7 @@ def lockStep (h : Renum P Q renumbering keep) (hwf : P.Wf → Q.Wf) : RegAlloc.L
       simp only [Fn.renN, List.getElem?_map, State.ren, hc, Option.map_some, Instr.ren]
     stackBytes := fun frameModel => by rw [FrameModel.words_zero, h.stackBytes_eq]; exact Nat.le_refl _
     wf := hwf
-    mem := h.mem }
+    mainData := h.mainData_eq }
 
 /-- The lock-step refinement of `Q` by `P` when `P` renumbers into `Q`, read backwards: `P` may hold
 several copies of one function of `Q` under different numbers, which `renumbering` sends to that
@@ -277,13 +282,14 @@ def lockBack (h : Renum P Q renumbering keep) (hin : ∀ i, keep i = true → i 
     RegAlloc.LockStep Q P 0 0 :=
   { R := fun u s => u = s.ren renumbering ∧ Kept keep s
     init _ := ⟨by simp [Prog.init, State.ren, h.main], h.mainKeep, by simp [Prog.init]⟩
-    step := fun {_ _ _ u s u'} hR hs => by
+    step := fun {_ _ u s u'} hR hs => by
       obtain ⟨rfl, hk⟩ := hR
       rw [h.step_ren_eq hk.1 (by simp [hin _ hk.1])] at hs
       obtain ⟨s', hs', rfl⟩ := Option.map_eq_some_iff.1 hs
       exact ⟨s', hs', rfl, h.step_kept hk hs'⟩
     world := fun hR => hR.1 ▸ rfl
     clock := fun hR => hR.1 ▸ rfl
+    blocks := fun hR => hR.1 ▸ rfl
     boundary := fun {u s} hR hst ⟨fnQ, l, hfQ, hc⟩ => by
       obtain ⟨rfl, hk, -⟩ := hR
       have hil := hin _ hk
@@ -296,7 +302,7 @@ def lockBack (h : Renum P Q renumbering keep) (hin : ∀ i, keep i = true → i 
       cases x <;> simp_all [Instr.ren]
     stackBytes := fun frameModel => by rw [FrameModel.words_zero, h.stackBytes_eq]; exact Nat.le_refl _
     wf := fun _ => hwf
-    mem := h.mem.symm }
+    mainData := h.mainData_eq.symm }
 
 /-- `lockStep` as a refinement. -/
 def lock (h : Renum P Q renumbering keep) (hwf : P.Wf → Q.Wf) : RegAlloc.Lock P Q 0 0 :=
@@ -311,7 +317,7 @@ def lockAfter {P0 : Prog} {k c : Nat} (L : RegAlloc.Lock P0 P k c) (h : Renum P 
   ltWf := L.ltWf
   R i s u := ∃ t, L.R i s t ∧ (h.lockStep hwf).R t u
   init start := let ⟨i, hi⟩ := L.init start; ⟨i, _, hi, (h.lockStep hwf).init start⟩
-  step {_ _ _ _ _ _ _} hR hs := by
+  step {_ _ _ _ _ _} hR hs := by
     obtain ⟨t, h₁, h₂⟩ := hR
     rcases L.step h₁ hs with ⟨j, t', n, hn, ht, h₁', hc⟩ | ⟨j, hlt, h₁'⟩
     · obtain ⟨u', hu, h₂'⟩ := (h.lockStep hwf).run n h₂ ht
@@ -320,13 +326,15 @@ def lockAfter {P0 : Prog} {k c : Nat} (L : RegAlloc.Lock P0 P k c) (h : Renum P 
     · exact .inr ⟨j, hlt, t, h₁', h₂⟩
   world hR := by
     obtain ⟨t, h₁, h₂⟩ := hR; rw [(h.lockStep hwf).world h₂, L.world h₁]
+  blocks hR := by
+    obtain ⟨t, h₁, h₂⟩ := hR; rw [(h.lockStep hwf).blocks h₂, L.blocks h₁]
   boundary hR h1 h2 := by
     obtain ⟨t, h₁, h₂⟩ := hR
     obtain ⟨ht1, ht2⟩ := L.boundary h₁ h1 h2
     exact (h.lockStep hwf).boundary h₂ ht1 ht2
   stackBytes frameModel := by rw [h.stackBytes_eq]; exact L.stackBytes frameModel
   wf hw := hwf (L.wf hw)
-  mem := h.mem.trans L.mem
+  mainData := h.mainData_eq.trans L.mainData
 
 /-! ### The check -/
 
@@ -339,7 +347,7 @@ def callsDownOk (renumbering : Nat → Nat) (keep : Nat → Bool) (i : Nat) (cod
 def check (P Q : Prog) (renumbering : Nat → Nat) (keep : Nat → Bool := fun _ => true) : Bool :=
   let pa := P.funs.toArray
   let qa := Q.funs.toArray
-  decide (Q.main = renumbering P.main) && decide (Q.mem = P.mem) && decide (P.main < P.funs.length) &&
+  decide (Q.main = renumbering P.main) && decide (P.main < P.funs.length) &&
   keep P.main &&
   (List.range P.funs.length).all (fun i => !keep i || match pa[i]?, qa[renumbering i]? with
      | some fn, some fn' => fn'.frame == fn.frame && fn'.data == fn.data && fn'.code == fn.code.map (Instr.ren renumbering) &&
@@ -349,7 +357,7 @@ def check (P Q : Prog) (renumbering : Nat → Nat) (keep : Nat → Bool := fun _
 theorem of_check (h : check P Q renumbering keep = true) : Renum P Q renumbering keep := by
   simp only [check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range,
     List.getElem?_toArray] at h
-  obtain ⟨⟨⟨⟨hm, hmem⟩, hlt⟩, hkm⟩, hf⟩ := h
+  obtain ⟨⟨⟨hm, hlt⟩, hkm⟩, hf⟩ := h
   have hfun : ∀ i fn, keep i = true → P.funs[i]? = some fn → ∃ fn', Q.funs[renumbering i]? = some fn' ∧
       fn'.frame = fn.frame ∧ fn'.data = fn.data ∧ fn'.code = fn.code.map (Instr.ren renumbering) ∧ fn'.ret = fn.ret ∧
       callsDownOk renumbering keep i fn.code = true := by
@@ -363,7 +371,7 @@ theorem of_check (h : check P Q renumbering keep = true) : Renum P Q renumbering
       rw [hq] at this
       simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at this
       exact ⟨fn', rfl, this.1.1.1.1, this.1.1.1.2, this.1.1.2, this.1.2, this.2⟩
-  refine ⟨fun i fn hk hi => ?_, hm, hmem, fun i fn hk hi g a d hc => ?_, hlt, hkm⟩
+  refine ⟨fun i fn hk hi => ?_, hm, fun i fn hk hi g a d hc => ?_, hlt, hkm⟩
   · obtain ⟨fn', hq, h1, h0, h2, h3, -⟩ := hfun i fn hk hi
     refine ⟨fn'.name, ?_⟩
     rw [hq]; cases fn'; simp_all [Fn.renN]

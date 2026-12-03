@@ -28,7 +28,8 @@ callee's are and `T1` is stable at their names.
 
 `inline_bu_repl` and `inline_bu_repl'` say that `inline`'s rewrite of a term is the rewrite of
 its call sites by the memo, through `inlineRule_call` and `inlineRule_callRef` at one site.
-`Exp.costN_eq` and `Exp.stackN_eq` compute the inlined program's bounds from the memo, and
+`Exp.costN_eq` and `Exp.stackN_eq` compute the inlined program's step bounds and stack measure
+`Exp.ownStackBytes` from the memo, and
 `T1_get?`, `stab_F3` and `f3Fixed_F3` describe the table `T1` that `fold` leaves. TabOpt.lean cites
 them.
 -/
@@ -273,16 +274,37 @@ theorem _root_.Millipede.Exp.costN_eq (costModel : CostModel) (C : FnDef → Boo
   case callRefB n req b args k _ ihk => rw [h _ (.inl rfl), ihk fun f hf => h f (.inr hf)]
   all_goals grind
 
-/-- The stack a call site of function `g` adds: the callee's frame and its own calls. -/
-def siteStack (frameModel : FrameModel) (g : FnDef) : Nat :=
-  frameModel.frame (frameWords (calleeWords g.body)) + g.body.stackBytes frameModel
+/-- What a call site of a function adds to the stack, split so that the site's own charge can be
+computed from it: the callee's frame with the stack of its own calls, and the bytes of its own data.
+This is data the memo of `inline` stores for each function. -/
+structure SiteCharge where
+  /-- the callee's frame and the stack of the calls inside its body -/
+  frameCalls : Nat
+  /-- the bytes of the callee body's own data -/
+  data : Nat
 
-/-- `Exp.stackBytes` with the stack of each call site given by `S`. -/
-def _root_.Millipede.Exp.stackN (frameModel : FrameModel) (S : FnDef → Nat) :
+/-- The stack a call site of function `g` adds, before the site's block is rounded. -/
+def siteStack (frameModel : FrameModel) (g : FnDef) : SiteCharge :=
+  ⟨frameModel.frame (frameWords (calleeWords g.body)) + g.body.ownStackBytes frameModel, g.body.ownData⟩
+
+/-- The stack of a plain call site whose callee has charge `c`, as `Exp.ownStackBytes` counts it:
+the callee's block holds a word per parameter, the result's address, the result and the callee's
+own data, rounded up to whole words. -/
+def SiteCharge.atCallB (c : SiteCharge) (params resultSize : Nat) : Nat :=
+  c.frameCalls + 8 * ((8 * params + 8 + resultSize + c.data + 7) / 8)
+
+/-- The stack of a reference call site whose callee has charge `c`, as `Exp.ownStackBytes` counts
+it: the callee's block holds a pointer word per owned and two per reference parameter, a saved word, the result and the callee's own data, rounded up to
+whole words. -/
+def SiteCharge.atCallRefB (c : SiteCharge) (argBytes resultSize : Nat) : Nat :=
+  c.frameCalls + 8 * ((argBytes + 8 + resultSize + c.data + 7) / 8)
+
+/-- `Exp.ownStackBytes` with the charge of each call site's callee given by `S`. -/
+def _root_.Millipede.Exp.stackN (frameModel : FrameModel) (S : FnDef → SiteCharge) :
     {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
   | _, _, .let_ e₁ e₂ => max (e₁.stackN frameModel S) (e₂.stackN frameModel S)
   | _, _, .ite _ e₁ e₂ => max (e₁.stackN frameModel S) (e₂.stackN frameModel S)
-  | _, _, .callB (ps := ps) (r := r) n body _ => S ⟨n, ps, r, body⟩
+  | _, _, .callB (ps := ps) (r := r) n body _ => (S ⟨n, ps, r, body⟩).atCallB ps.length r.size
   | _, _, .match_ _ eE eO => max (eE.stackN frameModel S) (eO.stackN frameModel S)
   | _, _, .extMut sig _ k => max sig.cStack (k.stackN frameModel S)
   | _, _, .assign _ _ k => k.stackN frameModel S
@@ -291,21 +313,22 @@ def _root_.Millipede.Exp.stackN (frameModel : FrameModel) (S : FnDef → Nat) :
   | _, _, .take (dflt := _) _ _ k => k.stackN frameModel S
   | _, _, .borrowShr _ body k => max (body.stackN frameModel S) (k.stackN frameModel S)
   | _, _, .borrowMut _ body k => max (body.stackN frameModel S) (k.stackN frameModel S)
-  | _, _, .callRefB (ps := ps) (os := os) (r := r) n _ body _ k =>
-    max (S ⟨n, ps, .pair r (.tup os), body⟩) (k.stackN frameModel S)
+  | _, _, .callRefB (ps := ps) (os := os) (r := r) n _ body args k =>
+    max ((S ⟨n, ps, .pair r (.tup os), body⟩).atCallRefB args.ptrBytes r.size) (k.stackN frameModel S)
   | _, _, .loop _ _ _ c body k => max (max (c.stackN frameModel S) (body.stackN frameModel S)) (k.stackN frameModel S)
-  | _, _, e => e.stackBytes frameModel
+  | _, _, e => e.ownStackBytes frameModel
 
-theorem _root_.Millipede.Exp.stackN_eq (frameModel : FrameModel) (S : FnDef → Nat) {varTypes : List Ty}
+theorem _root_.Millipede.Exp.stackN_eq (frameModel : FrameModel) (S : FnDef → SiteCharge) {varTypes : List Ty}
     {t : Ty} (e : Exp [] varTypes t) (h : ∀ f ∈ e.calls, S f = siteStack frameModel f) :
-    e.stackN frameModel S = e.stackBytes frameModel := by
+    e.stackN frameModel S = e.ownStackBytes frameModel := by
   induction e
   fmem_nil
   all_goals simp only [Exp.calls, List.mem_append, List.mem_cons, List.mem_nil_iff,
     or_false] at h
-  all_goals simp only [Exp.stackN, Exp.stackBytes]
-  case callB => rw [h _ rfl]; rfl
-  case callRefB n req b args k _ ihk => rw [h _ (.inl rfl), ihk fun f hf => h f (.inr hf)]; rfl
+  all_goals simp only [Exp.stackN, Exp.ownStackBytes]
+  case callB => rw [h _ rfl]; simp only [SiteCharge.atCallB, siteStack]; omega
+  case callRefB n req b args k _ ihk =>
+    rw [h _ (.inl rfl), ihk fun f hf => h f (.inr hf)]; simp only [SiteCharge.atCallRefB, siteStack]; omega
   all_goals grind
 
 /-! ## Terms that `fold` leaves as they are -/
@@ -378,7 +401,7 @@ def pick (c : Nat × Nat) (b : Bool) : Nat := if b then c.2 else c.1
 
 /-- What the memo of `inline` holds for a function `f`: its body after `inline` with the call sites
 folded by `F3`, its body after `inline` and `F3`, whether the call sites of its body after `inline`
-are good, whether its body after `F3` is stable under `fold`, and the step and stack bounds of its
+are good, whether its body after `F3` is stable under `fold`, and the step bounds and stack charges of its
 body after `inline`, before and after `F3`. This is data the memo stores, and `IV.Rel` states
 what each field is. -/
 structure IV where
@@ -394,10 +417,10 @@ structure IV where
   inlCost : Nat × Nat
   /-- the step bounds of the body after `inline` and `F3`, for the two modes -/
   inlF3Cost : Nat × Nat
-  /-- the stack bound of the function after `inline` -/
-  inlStack : Nat
-  /-- the stack bound of the function after `inline` and `F3` -/
-  inlF3Stack : Nat
+  /-- the stack charge of the function after `inline` -/
+  inlStack : SiteCharge
+  /-- the stack charge of the function after `inline` and `F3` -/
+  inlF3Stack : SiteCharge
   /-- the function after `inline` -/
   inlDef : FnDef
   /-- whether the call sites of the body after `inline` are in the inlined table -/
@@ -457,8 +480,8 @@ theorem inlF3Cost_eq {g : FnDef} (hg : (T1 nl T).get? g.name = some g) (b : Bool
   · rename_i v hv; exact (L.sound _ v hv f hf).inlF3Cost b
   · rfl
 
-/-- The stack of a call site of a function of `T1`. -/
-def inlF3Stack (g : FnDef) : Nat :=
+/-- The stack charge of a call site of a function of `T1`. -/
+def inlF3Stack (g : FnDef) : SiteCharge :=
   match L.look g.name with
   | some v => v.inlF3Stack
   | none => siteStack frameModel g
@@ -630,8 +653,8 @@ theorem cb0_eq {g : FnDef} (hg : (T.mapDefs (BI nl)).get? g.name = some g) (b : 
   · rename_i v hv; exact (L.sound _ v hv f hf).inlCost b
   · rfl
 
-/-- The stack of a call site of a function of the table after `inline`. -/
-def sb0 (g : FnDef) : Nat :=
+/-- The stack charge of a call site of a function of the table after `inline`. -/
+def sb0 (g : FnDef) : SiteCharge :=
   match L.look g.name with
   | some v => v.inlStack
   | none => siteStack frameModel g
@@ -655,10 +678,10 @@ def rcost {scopeTypes ps : List Ty} {r t' : Ty} (n : String) (b : Exp [] ps r) (
 /-- The stack of a term whose call sites are those of the body after `inline` of the function of
 name `n`. -/
 def rstack {scopeTypes ps : List Ty} {r t' : Ty} (n : String) (b : Exp [] ps r) (h : T.get? n = some ⟨n, ps, r, b⟩)
-    (y : Exp [] scopeTypes t') (hy : y.calls = ((BI nl) b).calls) : {c : Nat // c = y.stackBytes frameModel} :=
+    (y : Exp [] scopeTypes t') (hy : y.calls = ((BI nl) b).calls) : {c : Nat // c = y.ownStackBytes frameModel} :=
   if hok : L.inlInTOf n then
     ⟨y.stackN frameModel L.sb0, y.stackN_eq frameModel L.sb0 (fun f hf => L.sb0_eq (L.inlInTOf_inT h hok f (hy ▸ hf)))⟩
-  else ⟨y.stackBytes frameModel, rfl⟩
+  else ⟨y.ownStackBytes frameModel, rfl⟩
 
 theorem f3Fixed_F3 {g : FnDef} (hg : (T.mapDefs (BI nl)).get? g.name = some g)
     (hx : L.f3FixedOf g.name = true) : g.map F3 = g := by
@@ -856,7 +879,7 @@ def cost : {varTypes : List Ty} → {t : Ty} → (hb : Hb) → (e : Exp [] varTy
 /-- The stack of a call site after `inline`. -/
 def scall {varTypes ps : List Ty} {r : Ty} (n : String) (b : Exp [] ps r) (args : Args varTypes ps)
     (h : T.get? n = some ⟨n, ps, r, b⟩) :
-    {c : Nat // c = ((inlineRule nl) (.callB n ((BI nl) b) args)).stackBytes frameModel} :=
+    {c : Nat // c = ((inlineRule nl) (.callB n ((BI nl) b) args)).ownStackBytes frameModel} :=
   match hv : L.look n with
   | none => ⟨_, rfl⟩
   | some v =>
@@ -869,25 +892,25 @@ def scall {varTypes ps : List Ty} {r : Ty} (n : String) (b : Exp [] ps r) (args 
           have hin := region_inT hx' ((L.sound n v hv _ h).ok hok)
           rw [inlineRule_call, hx', Option.getD_some]
           exact x.stackN_eq frameModel L.inlF3Stack (fun f hf => L.inlF3Stack_eq (hin f hf))⟩
-      else ⟨x.stackBytes frameModel, by
+      else ⟨x.ownStackBytes frameModel, by
           have hx' := hx; rw [bj.2] at hx'
           rw [inlineRule_call, hx', Option.getD_some]⟩
     | none =>
-      ⟨v.inlStack, by
+      ⟨v.inlStack.atCallB ps.length r.size, by
           have hx' := hx; rw [bj.2] at hx'
           rw [inlineRule_call, hx', Option.getD_none, (L.sound n v hv _ h).inlStack]
-          rfl⟩
+          simp only [SiteCharge.atCallB, siteStack, FnDef.map, Exp.ownStackBytes]; omega⟩
 
-/-- The stack of a call site with references after `inline`. -/
+/-- The stack charge of the callee of a call site with references after `inline`. -/
 def inlStack {ps : List Ty} {r : Ty} (n : String) (b : Exp [] ps r) (h : T.get? n = some ⟨n, ps, r, b⟩) :
-    {x : Nat // x = siteStack frameModel ⟨n, ps, r, (BI nl) b⟩} :=
+    {x : SiteCharge // x = siteStack frameModel ⟨n, ps, r, (BI nl) b⟩} :=
   match hv : L.look n with
   | some v => ⟨v.inlStack, (L.sound n v hv _ h).inlStack⟩
   | none => ⟨_, rfl⟩
 
-/-- The stack of a term after `inline`, from the source term. -/
+/-- The stack measure `Exp.ownStackBytes` of a term after `inline`, from the source term. -/
 def stack : {varTypes : List Ty} → {t : Ty} → (e : Exp [] varTypes t) → e.InT T →
-    {c : Nat // c = (e.bu (inlineRule nl)).stackBytes frameModel}
+    {c : Nat // c = (e.bu (inlineRule nl)).ownStackBytes frameModel}
   | _, _, .let_ e₁ e₂, h =>
     let a := stack e₁ (fun f hf => h f (List.mem_append_left _ hf))
     let b := stack e₂ (fun f hf => h f (List.mem_append_right _ hf))
@@ -917,16 +940,17 @@ def stack : {varTypes : List Ty} → {t : Ty} → (e : Exp [] varTypes t) → e.
     let a := stack body (fun f hf => h f (List.mem_append_left _ hf))
     let b := stack k (fun f hf => h f (List.mem_append_right _ hf))
     ⟨max a.1 b.1, by rw [a.2, b.2]; rfl⟩
-  | _, _, .callRefB n req body args k, h =>
+  | _, _, .callRefB (r := r) n req body args k, h =>
     let hn := h _ (List.mem_cons_self ..)
     let b := stack k (fun f hf => h f (List.mem_cons_of_mem _ hf))
     let x := L.inlDef n body hn
     if hk : nl.contains n then
       let a := L.inlStack n body hn
-      ⟨max a.1 b.1, by
+      ⟨max (a.1.atCallRefB args.ptrBytes r.size) b.1, by
         rw [a.2, b.2]
-        show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).stackBytes frameModel
-        simp only [inlineRule, hk, Bool.false_eq_true, ↓reduceIte]; rfl⟩
+        show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).ownStackBytes frameModel
+        simp only [inlineRule, hk, Bool.false_eq_true, ↓reduceIte, Exp.ownStackBytes, SiteCharge.atCallRefB,
+          siteStack]; omega⟩
     else
     match hx : refBody x.1 args with
     | some rb =>
@@ -934,15 +958,16 @@ def stack : {varTypes : List Ty} → {t : Ty} → (e : Exp [] varTypes t) → e.
       ⟨max c.1 b.1, by
         have hx' := hx; rw [x.2] at hx'
         rw [c.2, b.2]
-        show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).stackBytes frameModel
+        show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).ownStackBytes frameModel
         simp only [inlineRule, hk, hx', Bool.false_eq_true, ↓reduceIte]; obtain ⟨_, _, _⟩ := rb; rfl⟩
     | none =>
       let a := L.inlStack n body hn
-      ⟨max a.1 b.1, by
+      ⟨max (a.1.atCallRefB args.ptrBytes r.size) b.1, by
         have hx' := hx; rw [x.2] at hx'
         rw [a.2, b.2]
-        show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).stackBytes frameModel
-        simp only [inlineRule, hk, hx', Bool.false_eq_true, ↓reduceIte]; rfl⟩
+        show _ = ((inlineRule nl) (.callRefB n req ((BI nl) body) args (k.bu (inlineRule nl)))).ownStackBytes frameModel
+        simp only [inlineRule, hk, hx', Bool.false_eq_true, ↓reduceIte, Exp.ownStackBytes, SiteCharge.atCallRefB,
+          siteStack]; omega⟩
   | _, _, .loop _ _ _ c body k, h =>
     let a := stack c (fun f hf => h f (List.mem_append_left _ (List.mem_append_left _ hf)))
     let b := stack body (fun f hf => h f (List.mem_append_left _ (List.mem_append_right _ hf)))
@@ -986,13 +1011,13 @@ def imaker (costModel : CostModel) (frameModel : FrameModel) {T : FnTable} (hC :
   let stable := j.1.2 && t1.foldInert && t1.calls.all (fun g => L.stab g.name)
   let c1 : Nat × Nat := if j.1.2 then (t1.costN costModel L.inlF3Cost .copy, t1.costN costModel L.inlF3Cost .split)
     else (t1.cost costModel .nil .copy, t1.cost costModel .nil .split)
-  let s1 := if j.1.2 then t1.stackN frameModel L.inlF3Stack else t1.stackBytes frameModel
+  let s1 := if j.1.2 then t1.stackN frameModel L.inlF3Stack else t1.ownStackBytes frameModel
   let sb := L.stack f.body he
   let b0 := L.bt f.body he
   ⟨⟨⟨f.name, f.params, f.ret, j.1.1⟩, ⟨f.name, f.params, f.ret, t1⟩, j.1.2, stable,
     ((L.cost .copy f.body he).1, (L.cost .split f.body he).1), c1,
-    frameModel.frame (frameWords (calleeWords j.1.1)) + sb.1,
-    frameModel.frame (frameWords (calleeWords t1)) + s1, ⟨f.name, f.params, f.ret, b0.1.1⟩,
+    ⟨frameModel.frame (frameWords (calleeWords j.1.1)) + sb.1, j.1.1.ownData⟩,
+    ⟨frameModel.frame (frameWords (calleeWords t1)) + s1, t1.ownData⟩, ⟨f.name, f.params, f.ret, b0.1.1⟩,
     b0.1.2, b0.1.2 && b0.1.1.foldInert && b0.1.1.calls.all fun g => L.f3FixedOf g.name⟩, by
     refine ⟨by simp only [FnDef.map, j.2.1], by simp only [FnDef.map, ht1], fun hok => ?_,
       fun hs => ?_, fun b => ?_, fun b => ?_, ?_, ?_, by simp only [FnDef.map, b0.2.1],
@@ -1013,7 +1038,7 @@ def imaker (costModel : CostModel) (frameModel : FrameModel) {T : FnTable} (hC :
         rw [← pick_cost]
         simp only [Exp.costN_eq costModel L.inlF3Cost t1 (fun g hg b => L.inlF3Cost_eq (hcalls hok g hg) b)]
       · exact pick_cost costModel t1 b
-    · simp only [siteStack, FnDef.map, sb.2, j.2.1, calleeWords, Exp.slotWords_mapCalls]
+    · simp only [siteStack, FnDef.map, sb.2, j.2.1, calleeWords, Exp.slotWords_mapCalls, Exp.ownData_mapCalls]
     · simp only [siteStack, FnDef.map, ← ht1, s1]
       split
       · rename_i hok

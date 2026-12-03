@@ -113,7 +113,6 @@ def info (rl : Nat → Nat) (fn : Lin.Fn) (entry : Nat → List Nat) (pc : Nat) 
   | .ret => (fn.ret.flatMap opSlots, [], [])
   | .ext _ _ x args _ => (args.flatMap extSlots, [x], [pc + 1])
   | .tick _ => ([], [], [pc + 1])
-  | .base x => ([], [x], [pc + 1])
   | .block x => ([], [x], [pc + 1])
 
 /-- The loop depth of each position of `code`, which counts the back edges `l ≤ pc` around it. -/
@@ -226,7 +225,6 @@ def rewrite (rl : Nat → Nat) (fn : Lin.Fn) (frame : Nat) (maps : Array LocMap)
         | none => .imm 0
       .call g args' (if rl g = 0 then 0 else defLoc pc d)
     | .ext sym nr x args c => .ext sym nr (defLoc pc x) (args.map (renExt (M pc))) c
-    | .base x => .base (defLoc pc x)
     | .block x => .block (defLoc pc x)
     | i => i
   { fn with frame := frame, code := code, ret := fn.ret.map (ren (M retPc)) }

@@ -93,7 +93,7 @@ theorem reqsPool_sound (b : ByteArray) (hc : compile ReqsPool.prog x64Linux = .o
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ TraceEq m.trace (ReqsPool.prog.events oracle) ∧
-        m.StackWithin (ReqsPool.prog.stackBytes x64Linux.frameModel) ∧
+        m.StackWithin (ReqsPool.prog.stackOwn x64Linux.frameModel) ∧
         m.StepsWithin (ReqsPool.prog.events oracle)
           (fun k => ReqsPool.prog.stepCost k oracle x64Linux.costModel) :=
   compile_sound ReqsPool.prog b hc ReqsPool.prog.safe
@@ -104,7 +104,7 @@ theorem reqsBump_sound (b : ByteArray) (hc : compile ReqsBump.prog x64Linux = .o
       ∀ oracle : Oracle,
         let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ TraceEq m.trace (ReqsBump.prog.events oracle) ∧
-        m.StackWithin (ReqsBump.prog.stackBytes x64Linux.frameModel) ∧
+        m.StackWithin (ReqsBump.prog.stackOwn x64Linux.frameModel) ∧
         m.StepsWithin (ReqsBump.prog.events oracle)
           (fun k => ReqsBump.prog.stepCost k oracle x64Linux.costModel) :=
   compile_sound ReqsBump.prog b hc ReqsBump.prog.safe

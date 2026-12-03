@@ -16,8 +16,8 @@ meta import Tests.Lin
 
 This suite lowers, linearizes and selects Core terms and programs to x64 assembly, places them
 in memory and runs them in the x64 ISA model. Functions follow one another from `0x400000`, data
-starts at `0x800000` and the data region `mp_mem` at `0x900000`. The machine's events and result
-bytes are compared with the Lin interpreter and with the source, with no register locations and
+starts at `0x800000`, and each function's data block lies in its stack frame. The machine's
+events and result bytes are compared with the Lin interpreter and with the source, with no register locations and
 with six. A runner that returns wrong bytes makes the same checks fail.
 
 The assembler is checked against the same placement, since applying its relocations to its
@@ -45,7 +45,7 @@ def dataBase : Nat := 0x800000
 def bssBase : Nat := 0x900000
 
 /-- The placement used by the tests, with functions in order from `textBase`, data from
-`dataBase` and the writable regions, such as the data region `mp_mem`, from `bssBase`. -/
+`dataBase` and the writable regions from `bssBase`. -/
 def placement {Ar : Asm.Arch} (A : Asm.Prog Ar) (db : Nat := dataBase) (bb : Nat := bssBase) :
     List (String × Nat) :=
   layout textBase (A.funs.map fun f => (f.name, Asm.seqSize Ar f.code)) ++
@@ -92,27 +92,42 @@ def runImage (oracle : Oracle) (img : Image) (fuel : Nat) : Option (X64.State ×
 
 /-- The events of a program compiled to x64 and run for `fuel` machine steps. -/
 def x64Events (k : Nat) (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List Event) := do
-  let img ← imageOfLin k (linearize (lowerProg p) p.memBytes)
+  let img ← imageOfLin k (linearize (lowerProg p) p.mainData)
   let s ← runImage oracle img fuel
   pure s.1.world.events
 
-/-- `linOf e` with `base BP` first, which points `main`'s base pointer at the data region as
-`lowerProg` does, so that the term's addresses are machine addresses. -/
-def linOfB {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Lin.Prog :=
-  let d := ctxSize varTypes
-  linearize ⟨.seq (.base BP) (lowerM e .none ⟨(paramOffs varTypes 0).map .own, d + t.size, d⟩),
-    FR + e.slotNeed⟩ (d + t.size + e.memNeed)
+/-- Stores of the bytes `bs` into the block whose address slot `BP` holds, one byte each, from
+offset 0. -/
+def storeBytes (bs : List UInt8) : Flat.Stmt :=
+  bs.zipIdx.foldr (fun (b, i) rest => .seq (.store .w8 (.slot BP) (UInt64.ofNat i) (.imm b.toUInt64)) rest) .skip
 
-/-- Runs the x64 code of a Core term for `fuel` machine steps, with its parameters' bytes written
-into the data region at `bssBase` before the start. It returns the result's bytes, read from the
-data region, and the events. -/
+/-- `linOf e` with `block BP` first, which points `main`'s base pointer at its own block as
+`lowerProg` does, and then stores of the bytes of the parameters `env` into the block. -/
+def linOfB {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) : Lin.Prog :=
+  let d := ctxSize varTypes
+  linearize ⟨.seq (.block BP) (.seq (storeBytes (envBytes env))
+      (lowerM e .none ⟨(paramOffs varTypes 0).map .own, d + t.size, d⟩)),
+    FR + e.slotNeed⟩ (d + t.size + e.ownData)
+
+/-- The displacement from `rsp` of `main`'s block in a selected program, read from the `lea` that
+`block BP` selects to at the start of `main`'s body. -/
+def mainBlockDisp (A : Asm.Prog arch) : Option UInt64 := do
+  let f ← A.funs[A.main]?
+  match f.blocks.head?.bind List.head? with
+  | some (.op (.lea _ (.base .rsp disp))) => some disp.toUInt64
+  | _ => none
+
+/-- Runs the x64 code of a Core term for `fuel` machine steps, with its parameters' bytes stored
+into `main`'s block first. It returns the result's bytes, read from `main`'s block at the end, and
+the events. -/
 def x64Run (k : Nat) (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) (fuel : Nat) :
     Option (List UInt8 × List Event) := do
-  let img ← imageOfLin k (linOfB e)
-  let s₀ := img.init linux
-  let mem ← s₀.mem.write (UInt64.ofNat bssBase) (envBytes env)
-  let s ← (Asm.msem isa linux).run oracle ({ s₀ with mem := mem }, 0) fuel
-  pure (bytesFrom s.1.mem (UInt64.ofNat (bssBase + ctxSize varTypes)) t.size, s.1.world.events)
+  let A ← (selectAt k (linOfB e env)).toOption
+  let img ← imageOf A
+  let disp ← mainBlockDisp A
+  let s ← runImage oracle img fuel
+  pure (bytesFrom s.1.mem (s.1.regs.gpr .rsp + disp + UInt64.ofNat (ctxSize varTypes)) t.size,
+    s.1.world.events)
 
 /-- The Lin interpreter's result bytes and events. -/
 def linRes (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) (fuel : Nat) :
@@ -214,23 +229,23 @@ def asmAgrees (P : Lin.Prog) (k : Nat := 0) : Bool :=
         applyRelocs (symOf (placement A)) (UInt64.ofNat textBase) Asm.textSec obj.relocs sec.bytes ==
           textOf A
 
-#guard asmAgrees (linearize (lowerProg hello) hello.memBytes)
-#guard asmAgrees (linearize (lowerProg callProg) callProg.memBytes)
-#guard asmAgrees (linearize (lowerProg counter) counter.memBytes)
+#guard asmAgrees (linearize (lowerProg hello) hello.mainData)
+#guard asmAgrees (linearize (lowerProg callProg) callProg.mainData)
+#guard asmAgrees (linearize (lowerProg counter) counter.mainData)
 #guard asmAgrees (linOf clamp3)
 #guard asmAgrees (linOf sumWhile)
-#guard asmAgrees (linearize (lowerProg callProg) callProg.memBytes) 5
+#guard asmAgrees (linearize (lowerProg callProg) callProg.mainData) 5
 #guard asmAgrees (linOf sumWhile) 5
 -- Each call between functions is a relocation, because `assemble` does not know the callee's
--- address, and so is every reference to the data region `mp_mem`.
+-- address.
 #guard (match selectAt 0 (linOf clamp3) with
-    | .ok A => (assemble A).toOption.map (fun o => (o.relocs.filter (·.sym != memSym)).length)
+    | .ok A => (assemble A).toOption.map (fun o => o.relocs.length)
     | .error _ => none) == some 2
 
-/-! ## The data region and refusals -/
+/-! ## Data blocks and refusals -/
 
--- The data region becomes the writable region `mp_mem`.
-#guard (select 0 0 (memProg 16 8)).toOption.map (·.bss) == some [("mp_mem", 16)]
+-- `main`'s data block lives in its frame, so the program has no writable region.
+#guard (select 0 0 (memProg 16 8)).toOption.map (·.bss) == some []
 -- A store and a byte load are selected to three instructions each, which access `[a + off]`
 -- with `a` in `rax`, and the entry is `sub rsp, 8F` alone.
 #guard (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.map List.length)) ==
@@ -240,20 +255,16 @@ def asmAgrees (P : Lin.Prog) (k : Nat := 0) : Bool :=
       .op (.movRI .r10 0x1122334455667788), .op (.store (.base .rax 0) .r10)]]]
 #guard (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.entry.drop 1)) ==
     some [[]]
--- The assembled object has a `.bss` section of the data region's size, with `mp_mem` in it.
-#guard ((select 0 0 (memProg 16 8)).toOption.bind fun A => (assemble A).toOption).map
-    (fun o => (o.sections[Asm.bssSec]?.map (·.bssSize), o.symbols.filter (·.name == "mp_mem"))) ==
-    some (some 16, [⟨"mp_mem", Asm.bssSec, 0, false⟩])
 /-! ### `write` from a memory buffer
 
 A memory buffer is a pointer and a length. -/
 
-/-- A hand-built Flat program with a 16-byte data region. It puts the region's address into slot
-0 by `base`, computes the little-endian word `"hi!\n"` at run time and stores it at the region's
-start, writes the 4 bytes from there and then the first 2 of them, and exits with status 0.
+/-- A hand-built Flat program whose `main` has a 16-byte block. It puts the block's address into
+slot 0 by `block`, computes the little-endian word `"hi!\n"` at run time and stores it at the
+block's start, writes the 4 bytes from there and then the first 2 of them, and exits with status 0.
 `scripts/check/differential.sh` runs its ELF image under qemu and expects the output `hi!\nhi`. -/
 def membufFlat : Flat.Prog :=
-  ⟨.seq (.base 0)
+  ⟨.seq (.block 0)
     (.seq (.bin .add 1 (.imm 0x0a216900) (.imm 0x68))
     (.seq (.store .w64 (.slot 0) 0 (.slot 1))
     (.seq (.ext "write" false 2 [.word (.imm 1), .mem (.slot 0) (.imm 4)])
@@ -261,46 +272,48 @@ def membufFlat : Flat.Prog :=
     (.ext "exit" true 2 [.word (.imm 0)]))))), 4⟩
 
 /-- The events hold the bytes of the buffers and never their addresses. -/
-example : ((Flat.nextN costModel1 0 oracle0 40 (membufFlat.init Millipede.Tests.Lower.zeroStart)).world.events.map
+example : ((Flat.nextN costModel1 oracle0 40 (membufFlat.init Millipede.Tests.Lower.zeroStart)).world.events.map
     fun e => (e.sym, e.args, e.bytesIn)) =
     [("write", [1], [[104, 105, 33, 10]]), ("write", [1], [[104, 105]]), ("exit", [0], [])] := by
   decide +kernel
 
 -- The selected block of each memory `write` has eight instructions, which compute the address
 -- (with `add rax, imm32`), set `rsi`, `rdi`, `rdx` and `rax := 1`, run `syscall` and store the
--- result. The first block is `base`, which loads the region's address into `rax` and stores it in
--- slot 0, and the second adds an immediate by `add rax, 104`.
+-- result. The first block is `block`, which puts the address of `main`'s block, above its four
+-- slots, into `rax` and stores it in slot 0, and the second adds an immediate by `add rax, 104`.
 #guard (select 0 0 (linearize membufFlat 16)).toOption.map
     (fun A => A.funs.map (·.blocks.map List.length)) == some [[2, 3, 3, 8, 8, 4, 1]]
 #guard (select 0 0 (linearize membufFlat 16)).toOption.map (fun A => A.funs.map (·.blocks.take 2)) ==
-    some [[[.lea .rax (.sym "mp_mem"), .op (.store (.base .rsp 0) .rax)],
+    some [[[.op (.lea .rax (.base .rsp 32)), .op (.store (.base .rsp 0) .rax)],
       [.op (.movRI .rax 0x0a216900), .op (.aluRI .add .rax 104), .op (.store (.base .rsp 8) .rax)]]]
 -- An addition of an immediate into another register is one `lea`, and into the same register
 -- one `add`.
 example : binImm .add .rdx .rbx 0x6a = some [.lea .rdx (.base .rbx 0x6a)] := by decide
 example : binImm .add .rbx .rbx 0x6a = some [.aluRI .add .rbx 0x6a] := by decide
-/-- Lin executes a memory buffer only inside the data region and is stuck outside it, so the
-proof of `select` may assume that the bytes are in `mp_mem`. -/
+/-- Lin executes a memory buffer only inside a live block and is stuck outside it, so the proof of
+`select` may assume that the bytes are in the running activation's block. -/
 example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 12) (.imm 4)]).memOk
     (Blocks.start ⟨StackOracle.zero, fun _ => 0, ⟨0, 16, 0⟩⟩) Flat.Frame.zero = true := by decide
 example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 13) (.imm 4)]).memOk
     (Blocks.start ⟨StackOracle.zero, fun _ => 0, ⟨0, 16, 0⟩⟩) Flat.Frame.zero = false := by decide
 
 -- `.block x` in a function with data selects as `lea` of `rsp` plus the frame words below the
--- block, here one slot, followed by the store into slot 0. In a function without data, `main`
--- among them, it is refused, and so is a `main` with data.
+-- block, here one slot, followed by the store into slot 0. In a function without data it is
+-- refused, and a `main` with data selects it in the same way.
 def blockProg : Lin.Prog :=
-  ⟨[⟨"f", 1, [.block 0, .ret], [], 24⟩, ⟨"m", 1, [.call 0 [] 0, .ext "exit" true 0 [.word (.imm 0)]], [], 0⟩], 1, 0⟩
+  ⟨[⟨"f", 1, [.block 0, .ret], [], 24⟩, ⟨"m", 1, [.call 0 [] 0, .ext "exit" true 0 [.word (.imm 0)]], [], 0⟩], 1⟩
 #guard (select 0 0 blockProg).toOption.map (fun A => (A.funs[0]?.bind (·.blocks[0]?)).bind (·.head?)) ==
   some (some (.op (.lea .rax (.base .rsp 8))))
-#guard (select 0 0 ⟨[⟨"m", 1, [.block 0], [], 0⟩], 0, 0⟩).toOption.isNone == true
-#guard (select 0 0 ⟨[⟨"m", 1, [], [], 24⟩], 0, 0⟩).toOption.isNone == true
+#guard (select 0 0 ⟨[⟨"m", 1, [.block 0], [], 0⟩], 0⟩).toOption.isNone == true
+#guard (select 0 0 ⟨[⟨"m", 1, [.block 0, .ext "exit" true 0 [.word (.imm 0)]], [], 24⟩], 0⟩).toOption.map
+  (fun A => (A.funs[0]?.bind (·.blocks[0]?)).bind (·.head?)) == some (some (.op (.lea .rax (.base .rsp 8))))
 -- An unknown extern is refused.
-#guard (select 0 0 ⟨[⟨"m", 1, [.ext "open" false 0 []], [], 0⟩], 0, 0⟩).toOption.isNone == true
+#guard (select 0 0 ⟨[⟨"m", 1, [.ext "open" false 0 []], [], 0⟩], 0⟩).toOption.isNone == true
 -- A frame too large for 32-bit displacements is refused.
-#guard (select 0 0 ⟨[⟨"m", 2 ^ 24, [], [], 0⟩], 0, 0⟩).toOption.isNone == true
+#guard (select 0 0 ⟨[⟨"m", 2 ^ 24, [], [], 0⟩], 0⟩).toOption.isNone == true
 -- A call with more arguments than the callee's frame is refused.
-#guard (select 0 0 ⟨[⟨"g", 0, [.ret], [], 0⟩, ⟨"m", 1, [.call 0 [.imm 1] 0], [], 0⟩], 1, 0⟩).toOption.isNone
+#guard (select 0 0 ⟨[⟨"g", 0, [.ret], [], 0⟩, ⟨"m", 1, [.call 0 [.imm 1] 0], [], 0⟩], 1⟩).toOption.isNone
     == true
 
 end Millipede.Tests.Select
+

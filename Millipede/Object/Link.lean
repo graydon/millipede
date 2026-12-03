@@ -242,7 +242,7 @@ theorem resolveWith_eq (L : Layout) (objs : List Obj) (j : Nat) :
 /-! ### Fast evaluation of `applyRelocs` and `relocsOk`
 
 The model patches a list once per relocation, which takes time quadratic in the code size because
-every memory access of the compiled code carries a relocation to `mp_mem`. The compiled linker
+the compiled code carries a relocation for each call and each buffer reference. The compiled linker
 instead patches one array in place and checks relocation fields against precomputed section
 lengths, and `@[csimp]` lemmas prove both equal to the model. -/
 
@@ -353,7 +353,7 @@ def dropZeros : List UInt8 → List UInt8
 
 /-- A segment holding `bs` in memory. With `trim`, its trailing zeros are left out of the file,
 while `memSize` keeps the full length and the loader fills the rest with zeros. The linker trims
-the read-write segment, so zero-initialised data such as the data region takes no file bytes. -/
+the read-write segment, so zero-initialised data takes no file bytes. -/
 def mkSeg (base : Nat) (bs : List UInt8) (perm : Perm) (trim := false) : Segment :=
   ⟨UInt64.ofNat base, if trim then dropZeros bs else bs, bs.length, perm⟩
 

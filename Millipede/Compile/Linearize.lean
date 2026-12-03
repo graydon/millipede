@@ -22,8 +22,8 @@ generated code.
 - `call g args d` becomes the instruction `call g args d`.
 
 The table lists callees before their callers, so calls go to smaller indices and there is no
-recursion. `main` comes last, with frame `fp.frame` and code `⟦fp.main⟧ ++ [jmp self]`, and the
-program has the data region `[0, M)`. A Flat program that finishes stutters, and so does its Lin
+recursion. `main` comes last, with frame `fp.frame`, code `⟦fp.main⟧ ++ [jmp self]` and a block of
+`mainData` bytes, which holds the program's root. A Flat program that finishes stutters, and so does its Lin
 image, on the self-jump. `Stmt.callBytes frameModel s` is the stack measure at the Flat level, the
 maximum over call paths of the declared frames in bytes under `frameModel`, and the Lin static stack
 bound equals it exactly.
@@ -41,7 +41,7 @@ def Stmt.len : Stmt → Nat
   | .seq a b => Stmt.len a + Stmt.len b
   | .ite _ t e => Stmt.len t + Stmt.len e + 2
   | .while pre _ body => Stmt.len pre + Stmt.len body + 2
-  | .mov .. | .bin .. | .load .. | .store .. | .call .. | .ext .. | .tick _ | .base _ | .block _ => 1
+  | .mov .. | .bin .. | .load .. | .store .. | .call .. | .ext .. | .tick _ | .block _ => 1
 
 /-- The number of Lin instructions a statement in table form compiles to. -/
 def _root_.Millipede.Flat.Tab.Stmt.len : Flat.Tab.Stmt → Nat
@@ -49,7 +49,7 @@ def _root_.Millipede.Flat.Tab.Stmt.len : Flat.Tab.Stmt → Nat
   | .seq a b => a.len + b.len
   | .ite _ t e => t.len + e.len + 2
   | .while pre _ body => pre.len + body.len + 2
-  | .mov .. | .bin .. | .load .. | .store .. | .call .. | .ext .. | .tick _ | .base _ | .block _ => 1
+  | .mov .. | .bin .. | .load .. | .store .. | .call .. | .ext .. | .tick _ | .block _ => 1
 
 /-- Compiles a statement in table form placed at position `pc`. -/
 def linT : Flat.Tab.Stmt → Nat → List Instr
@@ -68,26 +68,24 @@ def linT : Flat.Tab.Stmt → Nat → List Instr
   | .call g args d, _ => [.call g args d]
   | .ext sym nr x args c, _ => [.ext sym nr x args c]
   | .tick t, _ => [.tick t]
-  | .base x, _ => [.base x]
   | .block x, _ => [.block x]
 
 /-- The Lin function of a function of the table, whose code is its body followed by `ret`. -/
 def linFn (f : Flat.Tab.Fn) : Fn := ⟨f.name, f.frame, linT f.body 0 ++ [.ret], f.ret, f.data⟩
 
 /-- Compiles a program in table form. Function `g` of the table becomes Lin function `g`, and
-`main` comes last, with its frame and its code followed by a self-jump. Its memory is the data
-region `[0, M)` of `M` bytes. -/
-def linearizeTab (tp : Flat.Tab.Prog) (M : Nat) : Prog :=
-  { funs := tp.funs.map linFn ++ [⟨"main", tp.frame, linT tp.main 0 ++ [.jmp tp.main.len], [], 0⟩]
-    main := tp.funs.length
-    mem := M }
+`main` comes last, with its frame, its code followed by a self-jump, and a block of `mainData`
+bytes. -/
+def linearizeTab (tp : Flat.Tab.Prog) (mainData : Nat) : Prog :=
+  { funs := tp.funs.map linFn ++ [⟨"main", tp.frame, linT tp.main 0 ++ [.jmp tp.main.len], [], mainData⟩]
+    main := tp.funs.length }
 
 /-- The `linearize` pass, which hoists the callees of a Flat program into a table and compiles
-the table. For a lowered program `M` is `Program.memBytes`. -/
-def linearize (fp : Flat.Prog) (M : Nat) : Prog := linearizeTab (Flat.hoist fp) M
+the table. For a lowered program `mainData` is `Program.mainData`, the size of `main`'s block. -/
+def linearize (fp : Flat.Prog) (mainData : Nat) : Prog := linearizeTab (Flat.hoist fp) mainData
 
-theorem linearizeTab_hoist (fp : Flat.Prog) (M : Nat) :
-    linearizeTab (Flat.hoist fp) M = linearize fp M := rfl
+theorem linearizeTab_hoist (fp : Flat.Prog) (mainData : Nat) :
+    linearizeTab (Flat.hoist fp) mainData = linearize fp mainData := rfl
 
 /-- The stack measure at the Flat level, in bytes under `frameModel`, of the deepest chain of calls
 inside `s`, where each call counts its declared frame and its data block in whole words and a call of a C function `cCallStack` of its
@@ -120,13 +118,13 @@ theorem linT_length : ∀ (s : Flat.Tab.Stmt) (pc : Nat), (linT s pc).length = s
       List.length_singleton]
     omega
   | .mov .., _ | .bin .., _ | .load .., _ | .store .., _ | .call .., _ | .ext .., _ | .tick _, _
-  | .base _, _ | .block _, _ => rfl
+  | .block _, _ => rfl
 
 /-- A hoisted statement compiles to as many instructions as the Flat statement. -/
 theorem len_hoistS : ∀ (s : Stmt) (fs : List Flat.Tab.Fn), (Flat.Tab.hoistS s fs).1.len = Stmt.len s
   | .seq a b, fs | .ite _ a b, fs | .while a _ b, fs => by
     simp only [Flat.Tab.hoistS, Flat.Tab.Stmt.len, Stmt.len, len_hoistS a, len_hoistS b]
   | .skip, _ | .mov .., _ | .bin .., _ | .load .., _ | .store .., _ | .call .., _ | .ext .., _
-  | .tick _, _ | .base _, _ | .block _, _ => rfl
+  | .tick _, _ | .block _, _ => rfl
 
 end Millipede.Lin

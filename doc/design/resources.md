@@ -16,6 +16,8 @@ is evaluated for a report. The table lists the quantities.
 | size expression | a capacity or loop bound: a literal, a `Nat` constant, a slice's length `s.len`, or arithmetic of these |
 | `Exp.cost costModel hb e` | the steps of term `e`, under a cost model `costModel`, with its value delivered in mode `hb` |
 | `Exp.stackBytes frameModel e` | the stack used by the calls inside `e`, under a frame model `frameModel` |
+| `Exp.ownData e` | the bytes of the data block of an activation that runs `e` |
+| `Program.stackOwn frameModel` | the stack bound of a program, frames and data blocks together |
 | `Program.footprint` | the bytes of the root plus the values bound at once by `init` or `step` |
 
 A cost model `costModel` holds one number for each kind of construct, such as a primitive operation, a
@@ -40,9 +42,18 @@ bound of a term is the frame of the term itself plus the deepest chain of calls 
 is finite because there is no recursion. Each frame is charged 16 scratch slots, because the
 compiler uses that many in every frame. A binder of at most four words takes that many frame
 slots, binders that are not live together share them, and intermediate results and larger values
-take none, because a larger value lives in the static data region. A callee's parameter takes
-the slots of a binder of its type and at least one, so a parameter passed by reference has a slot
-for the address of its referent.
+take none, because a larger value lives in the activation's data block. A callee's parameter
+takes the slots of a binder of its type and at least one, so a parameter passed by reference has a
+slot for the address of its referent.
+
+Every activation keeps the values that live in memory in a data block in its own stack frame, and
+`Exp.ownData e` is the size of that block for an activation that runs `e`: its values in memory and
+the copies of its calls' arguments and results. The stack bound of a program, `p.stackOwn
+frameModel`, is the frame of `main`, `main`'s data block rounded up to whole words, and the deepest
+chain of calls, where each callee is charged its frame and its whole block rounded up to whole
+words. `main`'s block holds the root, so the bound covers the root and every value in memory. The bound is looser than `p.stackBytes
+frameModel`, the bound of frames alone, by the data blocks, because it covers the values that a
+separate data region used to hold, and `stackBytes_le_stackOwn` proves the order.
 
 The reactor semantics counts the steps of the path a step takes, `p.stepSteps oracle costModel k`, and
 `p.stepCost` bounds them. `Exp.CostWithin e costModel hb C` says that every run of `e` from an environment
@@ -92,7 +103,7 @@ it, as described in [compiler.md](compiler.md).
 
 Each weight of `X64.costModel` and `A64.costModel` is the most machine instructions that the selected code of its
 construct takes, in every register-allocation setting `compile` offers. Allocation off is the
-dearest: every value is then in memory, and one load or store of the data region takes 6 or 7
+dearest: every value is then in memory, and one load or store of a data block takes 6 or 7
 instructions. The weights fitted from the test programs carry a margin of 10%. They pay for the
 following, as x64 / arm64 instruction counts before the margin:
 
@@ -138,7 +149,7 @@ contract need not mention it.
 ## Reports
 
 For a closed program, the command `#mp_report` prints the evaluated figures: the bytes of the
-root, the footprint, the static data region, the stack bound and the instructions allowed per
+root, the footprint, the entry function's data block, the stack bound and the instructions allowed per
 reactor step on each target, and the size of the compiled image. The stack bound is also written
 into the image, as the stack size the program asks the kernel for.
 
@@ -153,9 +164,9 @@ is built. See [../open-claims.md](../open-claims.md).
 | item | location |
 |---|---|
 | `CostModel`, `Exp.cost`, `Exp.exec`, `Exp.exec_sound` | Millipede/Core/Cost.lean |
-| `FrameModel`, `Exp.stackBytes`, `Exp.footprint`, their soundness | Millipede/Core/Stack.lean |
+| `FrameModel`, `Exp.stackBytes`, `Exp.ownData`, `Exp.stackOwn`, `Exp.footprint` | Millipede/Core/Stack.lean |
 | `Exp.CostWithin`, `Exp.costSum`, `Exp.exec_steps_le_costSum` | Millipede/Core/CostContract.lean, Millipede/Core/CostSum.lean |
-| `Program.stackBytes`, `Program.footprint`, `Program.stepCost` | Millipede/Core/Program.lean |
+| `Program.stackOwn`, `Program.mainData`, `Program.footprint`, `Program.stepCost` | Millipede/Core/Program.lean |
 | the machine's stack within the image's request, `compile_stack_tight` | Millipede/Top/StackTight.lean |
 | `#mp_report` | Millipede/Meta/Report.lean |
 | figures for the example programs | [../measurements.md](../measurements.md) |

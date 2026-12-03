@@ -11,8 +11,8 @@ public import Millipede.RegAlloc.Lock
 
 Every backend selects a Lin program the same way. Each function `i` becomes an Asm function
 named `fnSym i`, whose entry sequence sets up its frame and whose block `pc` is the code of Lin
-instruction `pc`. The data items the blocks need are collected, and the data region becomes the
-zero-initialised writable region `mp_mem`. An ISA supplies a `Selector`, which gives the block of
+instruction `pc`. The data items the blocks need are collected, and the selector's zero-initialised regions are
+added. An ISA supplies a `Selector`, which gives the block of
 one Lin instruction, the entry sequence and the functions it can select. `select_spec` describes
 what `select D P` produces, and both ISAs' selections are instances of it. The blocks of jumps
 and of branches on comparisons are built the same way on every ISA from the pieces in `BrOps`.
@@ -26,7 +26,8 @@ def fnSym (i : Nat) : String := "mp_f" ++ toString i
 /-- The symbol of the constant buffer of the extern call at position `pc` of function `i`. -/
 def dataSym (i pc : Nat) : String := "mp_d" ++ toString i ++ "_" ++ toString pc
 
-/-- The symbol of the data region, the `M` bytes of a Lin program with `mem = M`. -/
+/-- The symbol `mp_mem`, which object renaming keeps unchanged and which the x64 selection does
+not emit. -/
 def memSym : String := "mp_mem"
 
 /-- What an ISA supplies to the driver. -/
@@ -81,7 +82,7 @@ def selFns (P : Lin.Prog) :
 def select (P : Lin.Prog) : Except String (Asm.Prog A) := do
   if P.main < P.funs.length then
     let (fs, ds) ← selFns D P 0 P.funs
-    pure ⟨fs ++ D.extraFns, ds, P.main, (memSym, P.mem) :: D.extraBss⟩
+    pure ⟨fs ++ D.extraFns, ds, P.main, D.extraBss⟩
   else .error "select: no main function"
 
 /-- Two selectors that give the same blocks for the functions of `P` and agree on entry sequences
@@ -223,10 +224,9 @@ theorem select_spec {AP : Asm.Prog A} (h : select D P = .ok AP) :
       exact ⟨f, by simpa [List.getElem?_append_left hlt] using hf, by simpa using hs⟩
   · cases h
 
-/-- The writable regions of `select`'s output are the data region and the selector's extra
-regions. -/
+/-- The writable regions of `select`'s output are the selector's extra regions. -/
 theorem select_bss {AP : Asm.Prog A} (h : select D P = .ok AP) :
-    AP.bss = (memSym, P.mem) :: D.extraBss := by
+    AP.bss = D.extraBss := by
   simp only [select, bind, Except.bind] at h
   split at h
   · split at h

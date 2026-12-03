@@ -5,7 +5,7 @@ public import Millipede.Target.SelExt
 public import Millipede.Target.SelBr
 public import Millipede.Target.PMove
 public import Millipede.Target.X64.Budget
-public import Millipede.Target.X64.MemData
+public import Millipede.Target.X64.Laws
 
 @[expose] public section
 
@@ -46,6 +46,60 @@ set_option allowUnsafeReducibility true in
 attribute [local reducible] isa
 
 open Sel
+
+/-! ## Loads and stores of a related block -/
+
+/-- An address below `2^47` is canonical. -/
+theorem canonical_lt {a : UInt64} (h : a.toNat < 2 ^ 47) : canonical a = true := by
+  have : a >>> 47 = 0 := by
+    apply UInt64.toNat_inj.mp
+    rw [UInt64.toNat_shiftRight]
+    simp only [UInt64.toNat_zero]
+    have : (47 : UInt64).toNat % 64 = 47 := by decide
+    rw [this, Nat.shiftRight_eq_div_pow]
+    exact Nat.div_eq_of_lt h
+  simp [canonical, this]
+
+/-- The machine load of width `w`. -/
+def loadW (m : Memory) (a : UInt64) : Flat.Width → Option UInt64
+  | .w8 => load8 m a
+  | .w64 => load64 m a
+
+/-- An in-bounds load from a related block below `2^47` gives Lin's value. -/
+theorem load_data {D : UInt64} {M : Nat} {m : Memory} {h : Flat.Heap} (hR : BlockOk m h D M)
+    (hDM : D.toNat + M ≤ 2 ^ 47) (w : Flat.Width) (a : UInt64) (hb : a.toNat + w.bytes ≤ M) :
+    loadW m (D + a) w = some (h.load w (D + a)) := by
+  have hDa : (D + a).toNat = D.toNat + a.toNat := by rw [UInt64.toNat_add]; simp; omega
+  have hrd := readWord_data hR (by omega) w a hb
+  cases w <;> simp only [Flat.Width.bytes] at hb hrd
+  · simp only [loadW, load8, canonical_lt (show (D + a).toNat < 2 ^ 47 by omega), ite_true, hrd]
+  · have h7 : (D + a + 7).toNat = D.toNat + a.toNat + 7 := by
+      rw [UInt64.toNat_add, hDa]; simp; omega
+    simp only [loadW, load64, canonical_lt (show (D + a).toNat < 2 ^ 47 by omega),
+      canonical_lt (show (D + a + 7).toNat < 2 ^ 47 by omega), Bool.and_self, ite_true, hrd]
+
+/-- The machine store of width `w`. -/
+def storeW (m : Memory) (a v : UInt64) : Flat.Width → Option Memory
+  | .w8 => store8 m a v
+  | .w64 => store64 m a v
+
+/-- An in-bounds store to a related block below `2^47` succeeds and keeps the relation with Lin's
+heap after Lin's store. It changes only the bytes `[D + a, D + a + w.bytes)` and keeps the
+permissions. -/
+theorem store_data {D : UInt64} {M : Nat} {m : Memory} {h : Flat.Heap} (hR : BlockOk m h D M)
+    (hDM : D.toNat + M ≤ 2 ^ 47) (w : Flat.Width) (a v : UInt64) (hb : a.toNat + w.bytes ≤ M) :
+    ∃ m', storeW m (D + a) v w = some m' ∧ BlockOk m' (h.store w (D + a) v) D M ∧
+      Memory.Frame m m' ∧
+      ∀ y, ¬ Memory.InRange (D + a) (w.bytes) y → m'.bytes y = m.bytes y := by
+  have hDa : (D + a).toNat = D.toNat + a.toNat := by rw [UInt64.toNat_add]; simp; omega
+  obtain ⟨m', hw, hrest⟩ := writeWord_data hR (by omega) w a v hb
+  refine ⟨m', ?_, hrest⟩
+  cases w <;> simp only [Flat.Width.bytes] at hb hw
+  · simp only [storeW, store8, canonical_lt (show (D + a).toNat < 2 ^ 47 by omega), ite_true, hw]
+  · have h7 : (D + a + 7).toNat = D.toNat + a.toNat + 7 := by
+      rw [UInt64.toNat_add, hDa]; simp; omega
+    simp only [storeW, store64, canonical_lt (show (D + a).toNat < 2 ^ 47 by omega),
+      canonical_lt (show (D + a + 7).toNat < 2 ^ 47 by omega), Bool.and_self, ite_true, hw]
 
 /-! ## Memory words
 
@@ -1093,10 +1147,10 @@ theorem shiftI_correct {oracle : Oracle} (op : Shift) {s : State} {d n : Reg} {w
     · subst hn
       refine ⟨(s.upd .rax (s.regs.gpr .rcx) (encode (.movRR .rax .rcx)).length).upd .rcx w
         (encode (.movRI .rcx w)).length, ?_, by simp, by simp, rfl⟩
-      rw [if_pos rfl, List.singleton_append, runIs_cons' hh exec_mv]
+      rw [ite_eq_left rfl, List.singleton_append, runIs_cons' hh exec_mv]
       exact runIs_one (by simpa using hh) rfl
     · refine ⟨s.upd .rcx w (encode (.movRI .rcx w)).length, ?_, by simp [hn], by simp, rfl⟩
-      rw [if_neg hn, List.nil_append]
+      rw [ite_eq_right hn, List.nil_append]
       exact runIs_one hh rfl
   obtain ⟨s₂, h2, hv2⟩ := shiftR_correct (oracle := oracle) op (s := s₁) (d := d)
     (n := if n = .rcx then .rax else n) (m := .rcx) (by decide) (by rw [hw1.2]; exact hh)
@@ -1380,8 +1434,6 @@ theorem select_okP {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k 
   · cases h
   split at h
   · cases h
-  split at h
-  · cases h
   · split at h
     · cases h
     · split at h
@@ -1415,8 +1467,6 @@ theorem abiArgs_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : se
   · cases h
   split at h
   · cases h
-  split at h
-  · cases h
   · split at h
     · cases h
     · rename_i hn; simpa using hn
@@ -1425,8 +1475,6 @@ theorem abiArgs_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : se
 theorem clob_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A) :
     Sel.ClobOk (conv k c mb pl bt .of) P := by
   unfold select at h; split at h
-  · cases h
-  split at h
   · cases h
   split at h
   · cases h
@@ -1452,29 +1500,20 @@ structure SelectedWith (k c : Nat) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) (P : 
   /-- the argument check of the standard convention -/
   args : abiArgs k c (lf.live P) P = true
   clob : c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (lf.live P) P = true
-  /-- `main` has no data block, since the root frame does not hold one yet -/
-  mainData : ∀ fn, P.funs[P.main]? = some fn → fn.data = 0
 
 /-- An accepted whole-program selection is a selection with the live sets `RegAlloc.Live.of`. -/
 theorem SelectedWith.of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch}
     (h : select k c P mb pl = .ok A) : SelectedWith k c mb .of P A pl := by
-  refine ⟨select_okP h, abiArgs_of_select h, ?_, ?_⟩
-  all_goals unfold select at h; split at h
-  all_goals try cases h
-  all_goals split at h
-  all_goals try cases h
-  · split at h
-    · cases h
-    split at h
-    · cases h
-    split at h
-    · rename_i hc; exact hc
-    · cases h
-  · split at h
-    · cases h
-    rename_i hmd
-    intro fn hfn
-    simpa [hfn] using hmd
+  refine ⟨select_okP h, abiArgs_of_select h, ?_⟩
+  unfold select at h; split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · rename_i hc; exact hc
+  · cases h
 
 /-- The clobber check of a selection with the live sets `lf`. -/
 theorem SelectedWith.clobOk {k c : Nat} {lf : RegAlloc.LiveFn} {P : Lin.Prog} {A : Asm.Prog arch} {pl' : Plat}
@@ -1737,20 +1776,6 @@ theorem cnt_mov (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) (o : Operand)
   simp only [selector] at this
   simp [instrs, this]
 
-theorem sel_base (k c : Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) (x : Nat) :
-    (selector k c mb lvo pl ms (P := Ps)).instr P i pc fn (.base x) = .ok ((selOps k c mb pl).baseAbs (k + c) x, []) := by
-  show selInstr k c mb lvo P i pc fn (.base x) = _
-  by_cases hx : x < k + c <;>
-    simp [selInstr, Sel.Ops.baseAbs, Sel.Ops.dst, Sel.Ops.fin, selOps, hx, ops, dreg, fin, stTo]
-
-theorem cnt_base (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) :
-    instrs k c mb lvo P 0 0 fn (.base x) pl = (selOps k c mb pl).symLen +
-      ((selOps k c mb pl).fin (k + c) x ((selOps k c mb pl).dst (k + c) x)).length := by
-  have := sel_base (lvo := none) (mb := mb) (Ps := P) (pl := pl) (ms := "") k c P 0 0 fn x
-  simp only [selector] at this
-  simp [instrs, this, Sel.Ops.baseAbs, selOps]
-  omega
-
 theorem cnt_bin (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (op : BinOp) (x : Nat) (a b : Operand) :
     instrs k c mb lvo P 0 0 fn (.bin op x a b) pl = ((selOps k c mb pl).binIs (k + c) op x a b).length := by
   have := sel_bin (lvo := none) (mb := mb) (Ps := P) (pl := pl) (ms := "") k c P 0 0 fn op x a b
@@ -1824,13 +1849,13 @@ theorem run_stTo_slot {oracle : Oracle} {k c : Nat} {P : Lin.Prog} {AP : Asm.Pro
     h2, h3, by rw [h4], fun _ _ => by rw [h4]⟩
 
 theorem run_stWR {oracle : Oracle} (w : Flat.Width) {r : Reg} (o : Operand) (off : UInt64)
-    {t : State} {Dm : UInt64} {M : Nat} {h : Flat.Heap} {ad v : UInt64} (hR : DataRel Dm M t.mem h)
+    {t : State} {Dm : UInt64} {M : Nat} {h : Flat.Heap} {ad v : UInt64} (hR : BlockOk t.mem h Dm M)
     (hDM : Dm.toNat + M ≤ 2 ^ 47) (hb : ad.toNat + w.bytes ≤ M)
     (hv : (if disp off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) =
       Dm + ad)
     (hv' : t.regs.gpr r = v) (hh : t.world.halted = false) :
     ∃ t' : State, runIs (A := arch) linux oracle [stWR w r (memM k c o off)] t = some t' ∧
-      DataRel Dm M t'.mem (h.store w ad v) ∧ Memory.Frame t.mem t'.mem ∧
+      BlockOk t'.mem (h.store w (Dm + ad) v) Dm M ∧ Memory.Frame t.mem t'.mem ∧
       (∀ y, ¬ Memory.InRange (Dm + ad) w.bytes y → t'.mem.bytes y = t.mem.bytes y) ∧
       t'.world = t.world ∧ t'.regs.gpr .rsp = t.regs.gpr .rsp ∧ t'.regs.gpr = t.regs.gpr := by
   obtain ⟨mem', hst, hR', hF, hout⟩ := store_data hR hDM w ad v hb
@@ -1839,13 +1864,13 @@ theorem run_stWR {oracle : Oracle} (w : Flat.Width) {r : Reg} (o : Operand) (off
 
 theorem run_ldWR {oracle : Oracle} (w : Flat.Width) {d : Reg} (hd : d ≠ .rsp) (o : Operand)
     (off : UInt64) {t : State} {Dm : UInt64} {M : Nat} {h : Flat.Heap} {ad : UInt64}
-    (hR : DataRel Dm M t.mem h) (hDM : Dm.toNat + M ≤ 2 ^ 47) (hb : ad.toNat + w.bytes ≤ M)
+    (hR : BlockOk t.mem h Dm M) (hDM : Dm.toNat + M ≤ 2 ^ 47) (hb : ad.toNat + w.bytes ≤ M)
     (hv : (if disp off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) =
       Dm + ad)
     (hh : t.world.halted = false) :
     ∃ t' : State, runIs (A := arch) linux oracle [ldWR w d (memM k c o off)] t = some t' ∧
       t'.mem = t.mem ∧ t'.world = t.world ∧ t'.regs.gpr .rsp = t.regs.gpr .rsp ∧
-      t'.regs.gpr d = h.load w ad ∧ ∀ r, r ≠ d → t'.regs.gpr r = t.regs.gpr r :=
+      t'.regs.gpr d = h.load w (Dm + ad) ∧ ∀ r, r ≠ d → t'.regs.gpr r = t.regs.gpr r :=
   ⟨_, runIs_one hh (exec_ldWR _ (by rw [memM_addr, hv]; exact load_data hR hDM w ad hb)),
     upd_facts hd _ _⟩
 
@@ -1874,11 +1899,11 @@ theorem store8_low (m : Memory) (a v : UInt64) : store8 m a v.toUInt8.toUInt64 =
 theorem run_stImm {oracle : Oracle} {k c : Nat} {w : Flat.Width} {v : UInt64}
     {o : Operand} {off : UInt64} {is : List Instr} (h : stImm k c w v o off = some is)
     {t : State} {Dm : UInt64} {M : Nat} {hp : Flat.Heap} {ad : UInt64}
-    (hR : DataRel Dm M t.mem hp) (hDM : Dm.toNat + M ≤ 2 ^ 47) (hb : ad.toNat + w.bytes ≤ M)
+    (hR : BlockOk t.mem hp Dm M) (hDM : Dm.toNat + M ≤ 2 ^ 47) (hb : ad.toNat + w.bytes ≤ M)
     (hv : (if disp off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) =
       Dm + ad) (hh : t.world.halted = false) :
     ∃ t' : State, runIs (A := arch) linux oracle is t = some t' ∧
-      DataRel Dm M t'.mem (hp.store w ad v) ∧ Memory.Frame t.mem t'.mem ∧
+      BlockOk t'.mem (hp.store w (Dm + ad) v) Dm M ∧ Memory.Frame t.mem t'.mem ∧
       (∀ y, ¬ Memory.InRange (Dm + ad) w.bytes y → t'.mem.bytes y = t.mem.bytes y) ∧
       t'.world = t.world ∧ t'.regs.gpr .rsp = t.regs.gpr .rsp ∧ t'.regs.gpr = t.regs.gpr := by
   obtain ⟨mem', hst, hR', hF, hout⟩ := store_data hR hDM w ad v hb
@@ -1906,9 +1931,6 @@ theorem selOps_laws {k c : Nat} (hk : KC k c) :
   sel_mov := sel_mov k c
   sel_bin := sel_bin k c
   cnt_mov := cnt_mov k c
-  sel_baseAbs := sel_base k c
-  cnt_baseAbs := cnt_base k c
-  symLen_pos := Nat.one_pos
   cnt_bin := cnt_bin k c
   reg_get _ _ _ := rfl
   preg_inj x y hx hy h := loc_inj hk hx hy h
@@ -2005,7 +2027,7 @@ theorem selOps_memLaws {k c : Nat} (hk : KC k c) :
   sel_store := sel_store k c
   cnt_load := cnt_load k c
   cnt_store := cnt_store k c
-  run_memX {oracle P AP symTab lo N s m fn f a j o off Dm L is code} hM hok ho hDm hr hen := by
+  run_memX {oracle P AP symTab lo N s m fn f a j o off L is code} hM hok ho hr hen := by
     change Asm.resolveAt arch _ _ (memX k c o off ++ L.map SI.op) = some is at hr
     by_cases hd : disp off = true
     · rw [memX, ite_eq_left hd] at hr
@@ -2013,11 +2035,10 @@ theorem selOps_memLaws {k c : Nat} (hk : KC k c) :
       refine ⟨pre, t, h1, by simp [h2, selOps, memX, hd, ops], scw h3, h4, h5, h6, h7, trivial, ?_,
         fun z hz => h9 z hz⟩
       show (if disp off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) = _
-      rw [ite_eq_left hd, h8, Sel.Conv.base_of hDm]
-      rw [UInt64.add_comm Dm, UInt64.sub_add_cancel]
+      rw [ite_eq_left hd, h8]
     · rw [memX, ite_eq_right hd, ← memPre_eq (mb := mb)] at hr
       obtain ⟨pre, t, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
-        (selOps_laws (lvo := lvo) (mb := mb) hk).run_memAt (oracle := oracle) hM hok ho hDm hr hen
+        (selOps_laws (lvo := lvo) (mb := mb) hk).run_memAt (oracle := oracle) hM hok ho hr hen
       refine ⟨pre, t, h1, ?_, h3, h4, h5, h6, h7, h8, ?_, h10⟩
       · rw [h2]; simp only [Sel.Ops.memLenAt]; rw [← memPre_length]; simp [selOps, memX, hd]
       · show (if disp off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) = _
@@ -2185,11 +2206,11 @@ theorem sel_memTail {k c : Nat} {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {x : N
       (sym = "read" ∧ n = 0 ∧ args = [.word o, .outMem p l])) {b : List SI}
     {d : List (String × List UInt8)} :
     selInstr k c mb lvo P i pc fn (.ext sym false x args) pl = .ok (b, d) ↔
-      pl.lenChk P.mem = true ∧ ∃ mv, memTail k c n o l = some mv ∧
+      pl.lenChk (2 ^ 47) = true ∧ ∃ mv, memTail k c n o l = some mv ∧
         b = memAddrR k c p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)) ∧ d = [] := by
   rcases hs with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
   · simp only [selInstr]
-    by_cases hc : pl.lenChk P.mem = true <;> simp only [hc, ite_true, Bool.false_eq_true, ite_false,
+    by_cases hc : pl.lenChk (2 ^ 47) = true <;> simp only [hc, ite_true, Bool.false_eq_true, ite_false,
       true_and, false_and, reduceCtorEq] <;> cases memTail k c _ o l <;> simp [eq_comm]
 
 theorem straight_rdPre {oracle : Oracle} (x : Nat) : ∀ i ∈ rdPre x, Sel.Straight (A := arch) linux oracle i := by
@@ -2334,7 +2355,7 @@ theorem selOps_cnt_writeMem (hpl : PlatOk pl) :
   obtain ⟨i, pc, b, d, ha⟩ := ha
   have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
     (x := x) (p := p) (pl := pl) (Or.inl ⟨rfl, rfl, rfl⟩)).2
-      ⟨((sel_memTail (lvo := lvo) (mb := mb) (i := i) (pc := pc) (fn := fn) (Or.inl ⟨rfl, rfl, rfl⟩)).1 ha).1, mv,
+      ⟨((sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn) (Or.inl ⟨rfl, rfl, rfl⟩)).1 ha).1, mv,
         (memTail_eq k c pl _ _ _).symm.trans h, rfl, rfl⟩
   show (match selInstr k c mb none P 0 0 fn _ pl with | .ok (b, _) => b.length + _ | .error _ => 0) = _
   rw [e]; dsimp only; rw [List.length_append, ← memPre_eq (mb := mb) (pl := pl)]
@@ -2358,7 +2379,7 @@ theorem selOps_cnt_readMem (hpl : PlatOk pl) :
   obtain ⟨i, pc, b, d, ha⟩ := ha
   have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
     (x := x) (p := p) (pl := pl) (Or.inr ⟨rfl, rfl, rfl⟩)).2
-      ⟨((sel_memTail (lvo := lvo) (mb := mb) (i := i) (pc := pc) (fn := fn) (Or.inr ⟨rfl, rfl, rfl⟩)).1 ha).1, mv,
+      ⟨((sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn) (Or.inr ⟨rfl, rfl, rfl⟩)).1 ha).1, mv,
         (memTail_eq k c pl _ _ _).symm.trans h, rfl, rfl⟩
   show (match selInstr k c mb none P 0 0 fn _ pl with | .ok (b, _) => b.length + _ | .error _ => 0) = _
   rw [e]; dsimp only; rw [List.length_append, ← memPre_eq (mb := mb) (pl := pl)]

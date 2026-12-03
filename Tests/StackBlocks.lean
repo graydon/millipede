@@ -42,8 +42,9 @@ def fnMain : Lin.Fn where
   frame := 1
   code := [.call 0 [] 0, .call 0 [] 0, .jmp 2]
   ret := []
+  data := 64
 
-def prog : Lin.Prog := ⟨[fnF, fnMain], 1, 64⟩
+def prog : Lin.Prog := ⟨[fnF, fnMain], 1⟩
 
 /-- The root data address, as for `mp_mem`, and the root stack base. -/
 def rootData : UInt64 := 0x400000
@@ -59,7 +60,7 @@ def costModel1 : CostModel := ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, .s
 
 /-- The events after 20 steps from `startOf stackOracle`, or `none` if the run is stuck. -/
 def eventsOf (stackOracle : StackOracle) : Option (List Event) :=
-  ((Lin.sem costModel1 rootData prog).run oracle0 (prog.init (startOf stackOracle)) 20).map
+  ((Lin.sem costModel1 prog).run oracle0 (prog.init (startOf stackOracle)) 20).map
     (·.world.events)
 
 /-- The block base of `f` and the byte it writes, per call. -/

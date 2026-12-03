@@ -9,7 +9,7 @@ meta import Tests.Top
 # The stack bounds against the stack a run uses
 
 Two theorems bound the machine's stack. `compile_sound` bounds it by the source bound
-`p.stackBytes t.frameModel`, and `compile_stack_tight` by the stack size that the image asks for.
+`p.stackOwn t.frameModel`, and `compile_stack_tight` by the stack size that the image asks for.
 This suite holds the second close to the stack that a run of the image that `compile` writes uses,
 on the target's machine model, for x64 and arm64 Linux. Tests/Top.lean checks that runs stay within
 the bounds, so together the suites pin the image's stack size between the stack used and
