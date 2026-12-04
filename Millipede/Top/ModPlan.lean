@@ -116,13 +116,15 @@ def refDefsOf (p : Program) (T : FnTable) : List RefDef :=
   (p.init.refCalls ++ p.step.refCalls ++ T.flatMap (·.body.refCalls)).foldl
     (fun acc d => if acc.any (·.name == d.name) then acc else acc ++ [d]) []
 
-/-- The source of the module that plan `pl` describes, over the table `T` of the program `p`. -/
+/-- The source of the module that plan `pl` describes, over the table `T` of the program `p`. The
+module declares the C functions that its own functions reach and, when it holds the root program,
+those the program reaches. -/
 def Plan.src (p : Program) (T : FnTable) (pl : Plan) : ModSrc where
   name := pl.name
   own := pl.own.map (fnAt T)
   exports := pl.exports.map fun k => (fnAt T k).name
   imports := pl.imports.map (fnAt T)
-  cImports := []
+  cImports := ((if pl.isRoot then p.cExts else []) ++ pl.own.flatMap fun k => (fnAt T k).body.cExts).eraseDups
   root := if pl.isRoot then some p else none
   decls := pl.decls
   refs := (refDefsOf p T).filter fun d => (pl.own ++ pl.imports).any fun k => (fnAt T k).name == d.name

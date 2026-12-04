@@ -317,7 +317,10 @@ Surface and tooling:
   frontend lowers every call of that program at its site (Tests/LibClash.lean). After `inline` without a following
   `fold`, a program in which `fold` would change an inlined body's call sites is lowered at each.
 - A generic function is lowered only at the instances the program reaches, so a client that reaches
-  a new instance recompiles the module that defines the function. The link of modules leaves out the
+  a new instance recompiles the module that defines the function. A module that imports an instance holds the
+  instance's body as its interface definition, and its recorded declaration of the generic function
+  hashes the generic's body, so an edit of that body recompiles the clients as well as the defining
+  module until calls lower by signature (Tests/GenModules.lean). The link of modules leaves out the
   functions that the entry does not reach, but it keeps the constant buffers of every function of a
   module, so a program linked from modules holds buffers it never reads.
 - There is no label polymorphism: a function whose signature declares labels may be called only with

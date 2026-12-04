@@ -165,6 +165,10 @@ public import Tests.ModuleEntryZero
 public import Tests.Sep.RefEntryPtr
 public import Tests.ModSrcs
 public import Tests.RefExport
+public import Tests.Gen.Lib
+public import Tests.Gen.Mid
+public import Tests.Gen.Main
+public import Tests.GenModules
 public import Tests.Debug
 public import Tests.FramePtr
 public import Tests.Contract.Probe

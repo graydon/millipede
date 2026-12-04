@@ -57,6 +57,8 @@ stages=(
   "scripts/check/refexport-check.sh"   # reference exports of a module compiled alone by Mod.build, called by C and by the root
   "scripts/check/modbuild-check.sh"   # programs of modules compiled alone by Mod.build (Tests.Sep.C, three server modules with C), linked and run
   "scripts/check/modbuild-check.sh --selftest"
+  "scripts/check/genmod-check.sh"   # instances of generic functions emitted in the defining module, called from other modules and from C
+  "scripts/check/genmod-check.sh --selftest"
   "scripts/check/debug-check.sh"   # DWARF of a module object: llvm-dwarfdump --verify, gdb breaks at a source line and prints a struct field
   "scripts/check/fp-check.sh"   # the x64 frame-pointer chain across three modules and C: an in-process walk and gdb's backtrace
   "scripts/check/fp-check.sh --selftest"
