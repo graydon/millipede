@@ -40,29 +40,6 @@ namespace Millipede.Comp.X64
 
 open Millipede.Flat
 
-/-- How a parameter of an export arrives in its argument words. This is data. -/
-inductive ParamKind where
-  /-- a scalar of one or eight bytes, zero-extended in one word -/
-  | word
-  /-- a reference, one word holding the address; `writable` says whether it is `&mut` -/
-  | ref (writable : Bool)
-  /-- a slice, the address of its first cell and the number of cells it views; `writable` says whether
-  it is `&mut` -/
-  | slice (writable : Bool)
-deriving DecidableEq, Repr
-
-/-- The number of argument words a parameter of this kind takes. -/
-def ParamKind.words : ParamKind → Nat
-  | .word => 1
-  | .ref _ => 1
-  | .slice _ => 2
-
-/-- Whether the callee may write through a parameter of this kind. -/
-def ParamKind.isMut : ParamKind → Bool
-  | .word => false
-  | .ref m => m
-  | .slice m => m
-
 /-- The bytes a slice of `len` cells of type `t` views: `len` cells of its element shape, and none
 when `t` is not a `Slots` type. -/
 def sliceBytes (t : Ty) (len : Nat) : Nat :=
@@ -72,7 +49,7 @@ def sliceBytes (t : Ty) (len : Nat) : Nat :=
 
 /-- The byte range `[address, address + size)` that a reference or slice parameter of type `t`
 lends, read from its argument words, and `none` for a word parameter. -/
-def ParamKind.range (t : Ty) : ParamKind → List UInt64 → Option (Nat × Nat)
+def _root_.Millipede.ParamKind.range (t : Ty) : ParamKind → List UInt64 → Option (Nat × Nat)
   | .ref _, [a] => some (a.toNat, t.size)
   | .slice _, [a, n] => some (a.toNat, sliceBytes t n.toNat)
   | _, _ => none

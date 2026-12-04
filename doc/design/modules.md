@@ -150,7 +150,10 @@ listed in [../open-claims.md](../open-claims.md).
 
 A program's functions are compiled module by module when it is emitted with `#mp_emit_modules`,
 which writes one unit for each Lean module that declares a function of the program. A module
-whose functions and imported signatures are unchanged keeps its object and is relinked. A function
+whose functions and imported signatures are unchanged keeps its object and is relinked. When a
+module is compiled from its own source, the signature of each export records how each parameter arrives, as a word, a reference or a
+slice, and whether its result comes back in words, through a result pointer or not at all, so a
+caller in another module reads the calling convention without the function's body. A function
 with reference parameters is compiled once, whatever places its callers pass, so a client that
 passes a reference argument in another way is the only module compiled again.
 

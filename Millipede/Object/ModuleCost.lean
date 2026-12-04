@@ -95,8 +95,8 @@ open RegAlloc (LiveSets)
 
 variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {pss : List Passes}
 
-theorem expsOf_pot {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
-    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk)[j]? = some sg) :
+theorem expsOf_pot {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat} {conv : String → SigConv}
+    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
     sg.pot = (N (base + j) 0).map (sigPot sg.rets) := by
   simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
   cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
@@ -118,7 +118,7 @@ theorem Run.sig_pot (R : Run T o srcs outs pss) {G : Nat} {sg : Sig}
   obtain ⟨ps, hp⟩ : ∃ ps, pss[m]? = some ps :=
     ⟨_, List.getElem?_eq_getElem (by rw [R.pss_len]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
   have M := R.run m s out ps hs ho hp
-  rw [M.exports] at he
+  rw [M.exports.choose_spec] at he
   exact ⟨m, s, ps, j, hs, hp, by rw [← R.hOuts.len hs ho]; exact hj, by rw [R.hOuts.off_eq],
     by rw [expsOf_pot he, M.base]⟩
 

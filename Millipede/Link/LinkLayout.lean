@@ -357,7 +357,7 @@ theorem insSigs_outs : ∀ (outs : List Mod.Out) (h : Std.HashMap String Mod.Sig
 theorem Part.outs_names {P : Part} (C : P.Compiled) :
     P.out.exports.map (·.name) = P.s.lin.map (·.name) := by
   have L := (PassFacts.of C.run.passes).lengths
-  rw [C.run.exports, expsOf_names L.2.1 L.2.2.1]
+  rw [C.run.exports.choose_spec, expsOf_names L.2.1 L.2.2.1]
 
 /-- A run of the module compiles over modules compiled one at a time: their sources, outputs and
 passes, in link order. -/
@@ -472,6 +472,43 @@ theorem Resolves.get : ∀ {avail : List Export} {ps : List Part}, Resolves avai
   | _, _ :: _, ⟨hi, _⟩, 0, _, h => by cases h; exact hi
   | _, _ :: _, ⟨_, hr⟩, m + 1, P, h => Resolves.get hr m P h
 
+/-- Every import of a module of a link of modules compiled one at a time can stand for its
+signature, when the modules are compiled under one set of options, their signatures agree and each
+import names an export of a module before it: the import is that export (`resolve_mem`), which
+`impShape_of_expOf` relates to the signature. -/
+theorem linkMods_shape {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ parts, P.Compiled)
+    (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts)
+    (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
+      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
+    {m : Nat} {P : Part} {imps : List Export} (hx : (linkMods parts)[m]? = some (P, imps)) :
+    ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e := by
+  rw [linkMods_get] at hx
+  obtain ⟨P', hP, hx⟩ := Option.map_eq_some_iff.1 hx
+  cases hx
+  -- every contract available before module `m` is an export of a module of the link
+  have hav := availOf_expOf C ho hag [] (parts.take m)
+    (fun Q hQ => List.mem_of_mem_take hQ)
+    (by simp)
+    (resolves_of_get [] _ fun i Q hQ => by
+      have hi : i < m := by
+        have := (List.getElem?_eq_some_iff.1 hQ).1
+        simp at this; omega
+      rw [List.getElem?_take_of_lt hi] at hQ
+      rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hi)]
+      exact hres i Q hQ)
+  intro g e he
+  simp only [List.getElem?_map, Option.map_eq_some_iff] at he
+  obtain ⟨sg, hsg, rfl⟩ := he
+  obtain ⟨hmem, hn⟩ := resolve_mem (hres m P hP sg (List.mem_of_getElem? hsg))
+  exact impShape_of_expOf C ho hag (List.mem_of_getElem? hP) hsg (hav _ hmem) hn
+
+/-- The outputs of the modules of a link are the outputs of its compiled modules. -/
+theorem linkMods_outs (parts : List Part) : (linkMods parts).map (·.1.out) = outsOf parts := by
+  apply List.ext_getElem?
+  intro i
+  simp only [List.getElem?_map, linkMods_get, outsOf, Option.map_map]
+  rfl
+
 /-- Every module but the last of a link of modules compiled one at a time meets `LinkMod.Ok`, when
 the modules are compiled under one set of options, their signatures agree, each import names an
 export of a module before it, and every module but the last holds no entry function and has open
@@ -483,25 +520,11 @@ theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ par
     (ht : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length → P.s.top = none) :
     ∀ m x, (linkMods parts)[m]? = some x → m + 1 < (linkMods parts).length → x.Ok := by
   intro m x hx hlast
+  have hshape := linkMods_shape C ho hag hres hx
   rw [linkMods_get] at hx
   obtain ⟨P, hP, rfl⟩ := Option.map_eq_some_iff.1 hx
   have hlen : (linkMods parts).length = parts.length := by simp [linkMods]
   rw [hlen] at hlast
-  have hPm := List.mem_of_getElem? hP
-  have hav := availOf_expOf C ho hag [] (parts.take m)
-    (fun Q hQ => List.mem_of_mem_take hQ)
-    (by simp)
-    (resolves_of_get [] _ fun i Q hQ => by
-      have hi : i < m := by
-        have := (List.getElem?_eq_some_iff.1 hQ).1
-        simp at this; omega
-      rw [List.getElem?_take_of_lt hi] at hQ
-      rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hi)]
-      exact hres i Q hQ)
-  refine ⟨C P hPm, ht m P hP hlast, by simp, fun g e he => ?_⟩
-  simp only [List.getElem?_map, Option.map_eq_some_iff] at he
-  obtain ⟨sg, hsg, rfl⟩ := he
-  obtain ⟨hmem, hn⟩ := resolve_mem (hres m P hP sg (List.mem_of_getElem? hsg))
-  exact impShape_of_expOf C ho hag hPm hsg (hav _ hmem) hn
+  exact ⟨C P (List.mem_of_getElem? hP), ht m P hP hlast, by simp, hshape⟩
 
 end Millipede.Comp.X64

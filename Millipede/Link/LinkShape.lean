@@ -110,11 +110,11 @@ theorem Part.compiled_of_compile {o : Compile.Options} {s : Mod.Src}
   · -- the entry map holds `x`, and the check `entryPinsOk` pins its pair to an argument word
     obtain ⟨pr, hpr, rfl⟩ := entryMapped_spec F.entry (by have := F.lengths; omega) hx
     have hlen : j < (expsOf out.imports.length s.lin ps ps.pot.get
-        (stacksOf ((x64Tgt o).target.frameModel.words (x64Tgt o).k (x64Tgt o).c) out.imports ps.p)).length := by
+        (stacksOf ((x64Tgt o).target.frameModel.words (x64Tgt o).k (x64Tgt o).c) out.imports ps.p) M.exports.choose).length := by
       have := F.lengths; simp [expsOf]; omega
-    obtain ⟨sg, hsg⟩ : ∃ sg, out.exports[j]? = some sg := ⟨_, by rw [M.exports]; exact List.getElem?_eq_getElem hlen⟩
+    obtain ⟨sg, hsg⟩ : ∃ sg, out.exports[j]? = some sg := ⟨_, by rw [M.exports.choose_spec]; exact List.getElem?_eq_getElem hlen⟩
     have hsg' := hsg
-    rw [M.exports] at hsg'
+    rw [M.exports.choose_spec] at hsg'
     obtain ⟨-, -, -, -, -, -, -, -, -, -, hent, -⟩ := expsOf_get hsg'
     have hw : argWordsAt s.words out.imports.length (out.imports.length + j) = s.words.getD j 0 := by
       simp only [argWordsAt, show ¬ out.imports.length + j < out.imports.length by omega, ↓reduceIte,
@@ -228,7 +228,7 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI :
     ImpShape P.k (Compile.x64C P.o) out g (P.exp imps j fn) := by
   have MR := C.run
   have hsg' := hsg
-  rw [MR.exports] at hsg'
+  rw [MR.exports.choose_spec] at hsg'
   obtain ⟨-, -, fp, -, -, hp, -, hfr, -, hrets, hent, hlv⟩ := expsOf_get hsg'
   rw [hj] at hp; cases hp
   have hpot := expsOf_pot hsg'
@@ -368,7 +368,7 @@ theorem impShape_of_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈
   have MR := (C P' hP').run
   have hlen : P'.out.exports.length = P'.passes.p.length := by
     have L := (PassFacts.of MR.passes).lengths
-    rw [MR.exports]
+    rw [MR.exports.choose_spec]
     simp only [expsOf, List.length_map, List.length_zipIdx, List.length_zip]
     omega
   obtain ⟨sg', hsg'⟩ : ∃ sg', P'.out.exports[j]? = some sg' :=

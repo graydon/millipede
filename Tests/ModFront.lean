@@ -79,4 +79,24 @@ def zeroStack : Except String (String → Option Mod.Sig) := do
 #guard !(do Mod.build {} modRoot (← zeroStack)).toBool
 #guard (do Mod.compile (Mod.x64Tgt {}) {} (← Mod.front {} modRoot) (← zeroStack)).toBool
 
+-- `A`'s signature of `f` records `f`'s convention, one word parameter and the result in words, and
+-- a signature file keeps it, as it keeps a reference parameter's kind and a result through memory.
+#guard (do let a ← Mod.build {} modA fun _ => none
+           pure (a.exports.map (fun (sg : Mod.Sig) => (sg.kinds, sg.ret)) ==
+             [(fDef.params.map fun _ => ParamKind.word, RetWay.words)])) ==
+  .ok true
+#guard (do let a ← Mod.build {} modA fun _ => none
+           let sgs := a.exports.map fun (sg : Mod.Sig) =>
+             { sg with kinds := [.ref true, .slice false, .word], sizes := [16, 1, 0], ret := .ptr, resSize := 24 }
+           pure (match ModuleFile.readSigs (ModuleFile.writeSigs sgs) with
+             | .ok r => r == sgs
+             | .error _ => false)) == .ok true
+
+-- A call lends a function the result's bytes at the hidden first word and each `&mut` referent at
+-- its parameter's word, which C passes last parameter first; a function by value is lent nothing.
+#guard ({ kinds := [.ref true, .word], sizes := [16, 0], ret := .ptr, resSize := 24 } : SigConv).lent
+  [100, 7, 200] == [(100, 24), (200, 16)]
+#guard ({ kinds := [.slice true, .ref false], sizes := [4, 8] } : SigConv).lent [300, 40, 5] == [(40, 20)]
+#guard fDef.conv.lent [1, 2, 3] == []
+
 end Millipede.Tests.ModFront

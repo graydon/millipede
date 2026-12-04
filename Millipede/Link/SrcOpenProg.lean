@@ -465,8 +465,8 @@ theorem nameFns_index {fs : List Flat.Tab.Fn} {g i : Nat} {fn fn' : Flat.Tab.Fn}
       simp; omega
 
 /-- Export `j` of a module has the name of the module's function `j`. -/
-theorem expsOf_name {base : Nat} {own : List Lin.Fn} {ps : Mod.Passes} {N : Sel.Cert} {stk : List Nat}
-    {j : Nat} {sg : Mod.Sig} (h : (Mod.expsOf base own ps N stk)[j]? = some sg) :
+theorem expsOf_name {base : Nat} {own : List Lin.Fn} {ps : Mod.Passes} {N : Sel.Cert} {stk : List Nat} {conv : String → SigConv}
+    {j : Nat} {sg : Mod.Sig} (h : (Mod.expsOf base own ps N stk conv)[j]? = some sg) :
     ∃ fo, own[j]? = some fo ∧ sg.name = fo.name := by
   simp only [Mod.expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
   cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
@@ -481,7 +481,7 @@ theorem Part.exportFn {P : Part} (run : Mod.ModRun (Mod.x64Tgt P.o) P.o P.s P.ou
     {sg : Mod.Sig} {name : String} (hexp : P.out.exports[j]? = some sg) (hsg : sg.name = name)
     (hent : name ≠ Mod.entrySym) :
     ∃ hj : j < P.s.fns.length, P.s.fns[j].name = name ∧ P.s.lin[j]? = some (Lin.linFn P.s.fns[j]) := by
-  rw [run.exports] at hexp
+  rw [run.exports.choose_spec] at hexp
   obtain ⟨fo, hfo, hname⟩ := expsOf_name hexp
   have hj : j < P.s.fns.length := by
     -- past the table's functions is only the entry function

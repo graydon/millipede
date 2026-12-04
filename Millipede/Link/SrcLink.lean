@@ -3,6 +3,7 @@ module
 public import Millipede.Link.SrcAnswer
 public import Millipede.Link.LinkCalls
 public import Millipede.Link.SrcRefine
+public import Millipede.Link.SrcConv
 
 @[expose] public section
 
@@ -90,7 +91,7 @@ theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compi
 signature records. -/
 theorem Part.mapOf_export {P : Part} (hC : P.Compiled) {j : Nat} {sg : Mod.Sig}
     (hsg : P.out.exports[j]? = some sg) : RegAlloc.mapOf P.passes.maps (P.base + j) 0 = sg.entry := by
-  rw [hC.run.exports] at hsg
+  rw [hC.run.exports.choose_spec] at hsg
   obtain ⟨-, -, -, -, -, -, -, -, -, -, hent, -⟩ := Mod.expsOf_get hsg
   exact hent.symm
 
@@ -121,7 +122,8 @@ theorem ArgsDenote.envWords {h : Heap} : ∀ {ps : List Ty} (env : Env ps) (ws :
 
 /-- Where an import of a link resolves: the number `m` of the module that exports it, that
 module's compile and export (`site`), its imports `imps`, the export's function `fn` after the
-passes and its Core source `src`. This is data the link's proof reads. -/
+passes and its calling convention `conv`, which holds its Core source. This is data the link's
+proof reads. -/
 structure ImpLink where
   /-- the exporting module's number in link order -/
   m : Nat
@@ -131,8 +133,11 @@ structure ImpLink where
   imps : List Export
   /-- the export's function after the passes -/
   fn : Lin.Fn
-  /-- the export's Core source -/
-  src : ExportSrc
+  /-- the export's calling convention, which holds its Core source -/
+  conv : ExportConv
+
+/-- The Core source of the export an import resolves to. -/
+abbrev ImpLink.src (l : ImpLink) : ExportSrc := l.conv.src
 
 /-- The module that exports the name `n` among the modules `outs` of a link, by the link's map of
 exported names. The link check `linkInOrder` builds this map and checks that every module comes
@@ -164,10 +169,8 @@ structure ImpLink.Ok (l : ImpLink) (ms : List (Part × List Export))
   extras : l.site.extras = extrasOf l.m
   /-- the export is the compiled export of `l.src` with the import signature's entry map -/
   site : l.site.Ok k l.src sg.entry
-  /-- the export's parameters are words in frame slots -/
-  slot : l.src.SlotWords
-  /-- the export's return type is canonical, so its value fixes its returned words -/
-  canon : Data.Canonical l.src.fn.ret.carrier
+  /-- the export uses the word convention, because the importer calls every import by value -/
+  words : l.conv.Words
   /-- its function after the passes -/
   fn : l.site.part.passes.p[l.site.j]? = some l.fn
   /-- the export takes one argument word per parameter of its Core function -/
@@ -470,7 +473,7 @@ theorem SrcLink.pinned (hR : ExportRefines.Statement) {ms : List (Part × List E
   intro g sg src hsg hx
   obtain ⟨_, l, _, ok, R, six⟩ := L.six hR hm hsg hx
   rw [← R.params] at six ⊢
-  exact ⟨ok.site.entryPin ok.slot.wordRet six, six⟩
+  exact ⟨ok.site.entryPin ok.words.slot.wordRet six, six⟩
 
 /-- In a link whose imports resolve to earlier modules' exports with sources (`SrcLink`), every
 module's imports meet their contracts `ImpsFromSrc` and declare stacks that hold their functions'
@@ -498,8 +501,8 @@ theorem SrcLink.imps (hR : ExportRefines.Statement) (hF : ExportFrame.Statement)
     have hP := SrcLink.pinned hR L l.m l.site.part l.imps ok.get
     rw [← ok.extras] at hI hB hP
     have six := ok.six L hm he
-    exact ⟨l, ok, ⟨ok.site, L.compiled l.m _ _ ok.get, ok.slot, hI, L.shape l.m _ _ ok.get, L.len l.m _ _ ok.get,
-      ok.fn, ok.canon, ok.ar, six, ok.site.entryPin ok.slot.wordRet six, hP, hB⟩⟩
+    exact ⟨l, ok, ⟨ok.site, L.compiled l.m _ _ ok.get, ok.words.slot, hI, L.shape l.m _ _ ok.get, L.len l.m _ _ ok.get,
+      ok.fn, ok.words.canon, ok.ar, six, ok.site.entryPin ok.words.slot.wordRet six, hP, hB⟩⟩
   refine ⟨fun g im sg him hsg => ?_, fun g im sg f him hsg hf => ?_⟩
   all_goals
     simp only [List.getElem?_map, Option.map_eq_some_iff] at him
@@ -509,7 +512,7 @@ theorem SrcLink.imps (hR : ExportRefines.Statement) (hF : ExportFrame.Statement)
   · -- the export's contract, moved to the importer's function, which it refines
     obtain ⟨f, hf, R⟩ := ok.refines hR
     obtain ⟨src₀, rfl, hI⟩ := ImpSrc.of_refine
-      ⟨ok.slot, fun _ _ _ _ _ => exportPre S, exportCore S, exportCost S⟩ R
+      ⟨ok.words.slot, fun _ _ _ _ _ => exportPre S, exportCore S, exportCost S⟩ R
     exact ⟨src₀, hf, hI⟩
   · -- the export's stack holds the frame data of the importer's function
     obtain ⟨-, g, -, hx, -⟩ := ok.named

@@ -3,6 +3,7 @@ module
 public import Millipede.Top.Compile
 public import Std.Data.HashMap
 public import Millipede.Object.Renumber
+public import Millipede.Compile.SigConv
 
 @[expose] public section
 
@@ -71,7 +72,9 @@ rounded up by `sigPot`, or `none` when its entry is never reached, `source` the 
 source function it compiles, whose `requires` is the precondition a caller establishes, so an
 importer names that precondition without the callee's body, and `stack` the bytes of stack that a
 call of it uses at most, its return address included, with each function it imports counted at its
-own signature's `stack`. This is data. -/
+own signature's `stack`. `kinds`, `sizes`, `ret` and `resSize` are its convention (`SigConv`): the
+kind of each parameter, the bytes of each referent, the way its declared result comes back and the
+result's bytes, which a caller in another module and C use. This is data. -/
 structure Sig where
   name : String
   rets : Nat
@@ -84,7 +87,14 @@ structure Sig where
   pot : Option Int
   source : String
   stack : Nat
+  kinds : List ParamKind := []
+  sizes : List Nat := []
+  ret : RetWay := .words
+  resSize : Nat := 0
 deriving Repr, DecidableEq, Inhabited
+
+/-- The convention signature `sg` records. -/
+def Sig.conv (sg : Sig) : SigConv := ⟨sg.kinds, sg.sizes, sg.ret, sg.resSize⟩
 
 /-- The key under which a compiled module records the target and the options of its compile, and
 which the link compares with its own, so that every linked module was compiled for the link's
@@ -189,7 +199,14 @@ structure Src where
   /-- the declaration that each own function and each import was built from, by table name, for
   the functions the frontend records one of -/
   decls : List (String × Decl) := []
+  /-- the convention of each own function, by table name, for the functions the frontend records
+  one of -/
+  convs : List (String × SigConv) := []
 deriving Repr, Inhabited, DecidableEq
+
+/-- The convention that module `s` records for its function named `n`, and the empty one, with
+no parameter kinds and the result in words, for a function it records none of. -/
+def Src.convOf (s : Src) (n : String) : SigConv := ((s.convs.find? (·.1 == n)).map (·.2)).getD {}
 
 /-- The declaration that module `s` records for its function or import named `n`. -/
 def Src.declOf (s : Src) (n : String) : Option Decl := (s.decls.find? (·.1 == n)).map (·.2)
@@ -729,16 +746,17 @@ def stacksOf (frameModel : FrameModel) (imps : List Sig) (p : List Lin.Fn) : Lis
   Lin.needsFrom frameModel (imps.map fun sg => 8 * ((sg.stack - 1) / 8 + 1)) p
 
 /-- The signatures a module exports, from its own functions `own` and the functions after the
-branch pass `q` and after allocation `p`, the maps, live sets and potentials `N` of its passes `ps`
-and the stacks `stk`, numbered from `base`. -/
-def expsOf (base : Nat) (own : List Lin.Fn) (ps : Passes) (N : Sel.Cert) (stk : List Nat) :
-    List Sig :=
+branch pass `q` and after allocation `p`, the maps, live sets and potentials `N` of its passes `ps`,
+the stacks `stk` and the conventions `conv` by name, numbered from `base`. -/
+def expsOf (base : Nat) (own : List Lin.Fn) (ps : Passes) (N : Sel.Cert) (stk : List Nat)
+    (conv : String → SigConv) : List Sig :=
   ((own.zip ps.q).zip ps.p).zipIdx base |>.map fun (((fo, fq), fp), i) =>
     { name := fo.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
       entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
       zeros := ps.zs.getD (i - base) [],
       data := fp.data, pot := (N i 0).map (sigPot fp.ret.length),
-      source := sourceOf fo.name, stack := stk.getD i 0 : Sig }
+      source := sourceOf fo.name, stack := stk.getD i 0, kinds := (conv fo.name).kinds,
+      sizes := (conv fo.name).sizes, ret := (conv fo.name).ret, resSize := (conv fo.name).resSize : Sig }
 
 /-- The names that program `P` defines. -/
 def _root_.Millipede.Asm.Prog.defNames {A : Asm.Arch} (P : Asm.Prog A) : List String :=
@@ -814,7 +832,7 @@ def compileCalls (T : Tgt) (o : Compile.Options) (cOk : List Lin.Fn → Bool) (s
   unless cOk ps.p do
     throw s!"module {s.name}: a call of a C function that the module does not declare or that Millipede's linker would have to resolve"
   let exps := expsOf imps.length s.lin ps ps.pot.get
-    (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p)
+    (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) s.convOf
   unless exps.all (fun sg => decide (sg.stack ≤ maxStack)) do
     throw s!"module {s.name}: the stack of {(exps.filter (fun sg => decide (maxStack < sg.stack))).map (·.name)} exceeds 2^47 bytes"
   let badPins := (exps.zipIdx).filter fun (sg, j) => !T.entryPinsOk (ws.getD j 0 - Flat.FR) sg

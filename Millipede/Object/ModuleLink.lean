@@ -368,7 +368,7 @@ theorem Run.fc_eq (R : Run T o srcs outs pss) (hl : ∀ m ∈ outs, m.exports.le
       rw [hcalls, List.getElem?_map, hfp]; rfl
     rw [R.hOuts.off_eq, fnsOf, getElem?_flatMap (fun m : Out => m.exports.zip m.calls) (·.exports.length) outs
       (fun x hx => by simp [hl x hx]) m out j ho hje, zip_get hsg hcj]
-    rw [M.exports] at hsg
+    rw [M.exports.choose_spec] at hsg
     obtain ⟨-, -, fp', -, -, hfp', -, hfr, -⟩ := expsOf_get hsg
     rw [hfp] at hfp'; cases hfp'
     simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, callees_renN, List.map_map]
@@ -417,7 +417,7 @@ theorem Run.data_eq (R : Run T o srcs outs pss) (hl : ∀ m ∈ outs, m.exports.
     obtain ⟨sg, hsg⟩ : ∃ sg, out.exports[j]? = some sg := ⟨_, List.getElem?_eq_getElem hje⟩
     rw [R.hOuts.off_eq, getElem?_flatMap (·.exports) (·.exports.length) outs (fun _ _ => rfl) m out j ho hje,
       hsg]
-    rw [M.exports] at hsg
+    rw [M.exports.choose_spec] at hsg
     obtain ⟨-, -, fp', -, -, hfp', -, -, hd, -⟩ := expsOf_get hsg
     rw [hfp] at hfp'; cases hfp'
     simp [hd, Lin.Fn.renN]

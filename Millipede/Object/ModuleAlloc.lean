@@ -483,7 +483,7 @@ theorem Run.zerosOk (R : Run T o srcs outs pss) :
       obtain ⟨out₂, ho₂, M, -⟩ := R.ps_at hs hp
       rw [ho] at ho₂; cases ho₂
       rw [hG, R.zeroRow_eq hs hp M hj] at hy'
-      rw [M.exports] at hex
+      rw [M.exports.choose_spec] at hex
       simp only [zerosAtView, show g < out'.imports.length by rw [M'.base]; exact hg, ↓reduceIte,
         Array.getElem?_toList, List.getElem?_toArray, hsg, Option.map_some, Option.getD_some]
       rw [expsOf_zeros hex]; exact hy'

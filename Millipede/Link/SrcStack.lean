@@ -789,7 +789,7 @@ theorem SrcLink.impsStack (hstack : ExportStack.Statement) (hR : ExportRefines.S
   obtain ⟨f, hf, R⟩ := ok.refines hR
   refine ⟨f, hf, ?_⟩
   rw [ok.exp]
-  exact Nat.le_trans (hstack l.site P.k l.src sg.entry l.imps l.fn ok.site ok.slot
+  exact Nat.le_trans (hstack l.site P.k l.src sg.entry l.imps l.fn ok.site ok.words.slot
     (L.len l.m _ _ ok.get) hS ok.fn) R.stack
 
 end Millipede.Comp.X64

@@ -38,7 +38,8 @@ Theorem map:
 - `mutParams_wordKinds` and `ExportConv.ofWords_lent`: a word-only export has no `&mut` parameter
   and lends no range.
 - `CoreAnswers.toConv`, from `mutParams_wordKinds`: the word-only answer is the general one.
-- `ImpSrc.toConv`: a word-only import contract is a general one, from `CoreAnswers.toConv`.
+- `ImpSrc.toConv`: a word-only import contract is a general one, from `CoreAnswers.toConv`, and
+  `ImpSrcC.toWords` is the converse for an export of the word convention (`ExportConv.Words`).
 - `SrcPreC.safePre`: under `ReqSafe` the source precondition gives the safety precondition.
 - `ExportConv.retsDet_ptr`: the returned words of a result in memory are fixed by the result's
   address, so a padded result in memory needs no canonical type.
@@ -47,15 +48,6 @@ Theorem map:
 namespace Millipede.Comp.X64
 
 open Millipede.Flat
-
-/-- How an export hands its declared result to its caller. This is data. -/
-inductive RetWay where
-  /-- in the returned words, one word per slot of the result type -/
-  | words
-  /-- through memory: the caller passes the address of the result's bytes as a hidden first
-  argument word, and the callee writes the result there and returns the address -/
-  | ptr
-deriving DecidableEq, Repr
 
 /-- The convention of an export: its source, the declared result type `res`, the types `outs` of its
 `&mut` parameters in parameter order, how the Core result splits into the declared result and their
@@ -95,7 +87,7 @@ def ExportConv.ofRef (src : ExportSrc) {r : Ty} {os : List Ty}
 /-- The number of argument words the export takes: its parameters' words, and one more for the
 result's address when the result comes back through memory. -/
 def ExportConv.words (x : ExportConv) : Nat :=
-  x.src.words + match x.way with | .words => 0 | .ptr => 1
+  x.src.words + match x.way with | .words => 0 | .ptr => 1 | .none => 0
 
 /-- The C argument words of a call with parameter words `ws` in the order of `fn.params` and result
 address `rp`: the result's address first when the result comes back through memory, then the
@@ -104,6 +96,7 @@ def ExportConv.cArgs (x : ExportConv) (ws : List UInt64) (rp : UInt64) : List UI
   match x.way with
   | .words => cArgWords x.src.kinds ws
   | .ptr => rp :: cArgWords x.src.kinds ws
+  | .none => cArgWords x.src.kinds ws
 
 /-- The range a result in memory occupies at address `rp`, writable, and none for a result in
 words. -/
@@ -111,6 +104,7 @@ def ExportConv.resRange (x : ExportConv) (rp : UInt64) : List (Nat × Nat × Boo
   match x.way with
   | .words => []
   | .ptr => [(rp.toNat, x.res.size, true)]
+  | .none => []
 
 /-- The ranges a call lends its callee, each with whether the callee may write it: the ranges of
 the reference and slice parameters, then the result's range. -/
@@ -132,12 +126,14 @@ def OutsDenote (h : Heap) : List (Ty × ParamKind × List UInt64) → (os : List
   | _, _, _ => False
 
 /-- The outcome `out` of a call with result address `rp` holds the declared result `v`: in its
-returned words, or as the one returned word `rp` with the bytes at `rp` representing `v`. This is
+returned words, as the one returned word `rp` with the bytes at `rp` representing `v`, or, for a
+result without bytes, as no returned word. This is
 proof-only evidence. -/
 def ExportConv.RetAt (x : ExportConv) (v : x.res.carrier) (rp : UInt64) (out : Outcome) : Prop :=
   match x.way with
   | .words => out.rets.length = x.res.slotN ∧ WordsRel x.res v (Frame.ofList out.rets) 0
   | .ptr => out.rets = [rp] ∧ RefDenotes out.bytes x.res rp.toNat v
+  | .none => out.rets = []
 
 /-- The outcome `out` of a call of an export with convention `x` is the result of its Core function
 from the environment `env` and world `w`, when the call starts with memory `h`, parameter words `ws`
@@ -305,6 +301,43 @@ theorem ImpSrc.toConv {k : Nat} {src : ExportSrc} {im : Imp} (hI : ImpSrc k src 
   core oracle ws rp h w vs env E hw :=
     (hI.core oracle ws h w vs env E.args E.denotes E.safe hw).toConv hI.slot _ rp
   cost oracle ws _ h w vs env E := hI.cost oracle ws h w vs env E.args E.denotes E.safe
+
+/-- An export uses the word convention: the convention is `ExportConv.ofWords` of its source,
+every parameter is a word in a frame slot, the function returns its result in words, and the result
+type is canonical, so the value it returns fixes its returned words. A caller that calls by value
+needs this of the export it calls. This is proof-only evidence. -/
+structure ExportConv.Words (x : ExportConv) : Prop where
+  /-- the convention is the word convention of its source -/
+  eq : x = .ofWords x.src
+  /-- every parameter is a word in a frame slot, and the result comes back in words -/
+  slot : x.src.SlotWords
+  /-- the result type is canonical -/
+  canon : Data.Canonical x.src.fn.ret.carrier
+
+/-- An import contract of the word convention is a word-only import contract, the converse of
+`ImpSrc.toConv`. The word convention lends no range, so the safety precondition of the general
+contract is the word-only one, every byte is kept, and the declared result is the whole Core
+result, which the cost model runs without handing back `&mut` parameters. -/
+theorem ImpSrcC.toWords {k : Nat} {src : ExportSrc} {im : Imp} (slots : src.SlotWords)
+    (hC : ImpSrcC k (.ofWords src) im) : ImpSrc k src im := by
+  -- the word convention lends no range, so its side conditions on ranges hold
+  have hl : ∀ ws rp, (ExportConv.ofWords src).lent ws rp = [] := ExportConv.ofWords_lent slots
+  have side : ∀ ws rp, MutDisjoint ((ExportConv.ofWords src).lent ws rp) ∧
+      (∀ b n m, (b, n, m) ∈ (ExportConv.ofWords src).lent ws rp → b + n ≤ 2 ^ 64) ∧
+      ((ExportConv.ofWords src).way = .ptr → Aligned (ExportConv.ofWords src).res rp.toNat) :=
+    fun ws rp => ⟨by rw [hl]; exact List.Pairwise.nil, by simp [hl], fun h => nomatch h⟩
+  refine ⟨slots, fun oracle ws h w vs hpre hA => ?_, fun oracle ws h w vs env hA hd hsafe hw => ?_,
+    fun oracle ws h w vs env hA hd hsafe => ?_⟩
+  · -- the precondition
+    obtain ⟨d, n, a⟩ := side (ws.take src.words) 0
+    exact hC.pre oracle ws 0 h w vs ⟨hpre.entry, d, n, a⟩ hA
+  · -- the outcome: the word convention's answer is the word-only answer
+    obtain ⟨d, n, a⟩ := side (ws.take src.words) 0
+    have K := hC.core oracle ws 0 h w vs env ⟨hA, hd, d, n, a, hsafe⟩ hw
+    exact ⟨K.world, K.rets, fun hr y => K.keeps hr y (by simp [hl])⟩
+  · -- the cost: without `&mut` parameters the cost model copies results
+    obtain ⟨d, n, a⟩ := side (ws.take src.words) 0
+    exact hC.cost oracle ws 0 h w vs env ⟨hA, hd, d, n, a, hsafe⟩
 
 /-! ## Results in memory -/
 

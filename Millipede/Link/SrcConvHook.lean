@@ -36,14 +36,6 @@ namespace Millipede.Comp.X64
 
 open Millipede.Flat
 
-/-- The kind of each parameter of modes `modes`: an owned parameter is a word, `&t` a read-only
-reference and `&mut t` a writable one. This is data. -/
-def _root_.Millipede.RModes.paramKinds : {ps os : List Ty} → RModes ps os → List ParamKind
-  | _, _, .nil => []
-  | _, _, .own m => .word :: m.paramKinds
-  | _, _, .shr m => .ref false :: m.paramKinds
-  | _, _, .mut m => .ref true :: m.paramKinds
-
 /-! ## The callee frame's parameter words -/
 
 /-- The `&mut` parameters of a call with arguments `args`, as `mutParams` reads them from the

@@ -188,11 +188,66 @@ theorem decNamedDecl_encNamedDecl (x : String × Mod.Decl) (r : List UInt8) :
     decNamedDecl (encNamedDecl x r) = .ok (x, r) := by
   simp [decNamedDecl, encNamedDecl, Dec.bind, decStr_encStr, decDecl_encDecl, Dec.pure]
 
+/-- The number that encodes a parameter kind. -/
+def kindNum : ParamKind → Nat
+  | .word => 0 | .ref false => 1 | .ref true => 2 | .slice false => 3 | .slice true => 4
+
+/-- Reads a parameter kind. -/
+def decParamKind : Dec ParamKind := Dec.bind decNat fun
+  | 0 => Dec.pure .word | 1 => Dec.pure (.ref false) | 2 => Dec.pure (.ref true)
+  | 3 => Dec.pure (.slice false) | 4 => Dec.pure (.slice true)
+  | _ => Dec.fail "bad parameter kind"
+
+/-- A parameter kind. -/
+def encParamKind (k : ParamKind) (r : List UInt8) : List UInt8 := encNat (kindNum k) r
+
+theorem decParamKind_encParamKind (k : ParamKind) (r : List UInt8) :
+    decParamKind (encParamKind k r) = .ok (k, r) := by
+  rcases k with _ | ⟨_ | _⟩ | ⟨_ | _⟩ <;>
+    simp [decParamKind, encParamKind, kindNum, Dec.bind, decNat_encNat, Dec.pure]
+
+/-- The number that encodes a way of returning a result. -/
+def retNum : RetWay → Nat
+  | .words => 0 | .ptr => 1 | .none => 2
+
+/-- Reads a way of returning a result. -/
+def decRetWay : Dec RetWay := Dec.bind decNat fun
+  | 0 => Dec.pure .words | 1 => Dec.pure .ptr | 2 => Dec.pure .none
+  | _ => Dec.fail "bad result way"
+
+theorem decRetWay_encNat (w : RetWay) (r : List UInt8) :
+    decRetWay (encNat (retNum w) r) = .ok (w, r) := by
+  cases w <;> simp [decRetWay, retNum, Dec.bind, decNat_encNat, Dec.pure]
+
+/-- A convention: its parameter kinds and sizes, and its result's way and size. -/
+def encConv (c : SigConv) (r : List UInt8) : List UInt8 :=
+  encList encParamKind c.kinds (encNats c.sizes (encNat (retNum c.ret) (encNat c.resSize r)))
+
+/-- Reads a convention. -/
+def decConv : Dec SigConv :=
+  Dec.bind (decList decParamKind) fun kinds => Dec.bind decNats fun sizes =>
+  Dec.bind decRetWay fun ret => Dec.bind decNat fun resSize => Dec.pure { kinds, sizes, ret, resSize }
+
+theorem decConv_encConv (c : SigConv) (r : List UInt8) : decConv (encConv c r) = .ok (c, r) := by
+  simp [decConv, encConv, Dec.bind, decRetWay_encNat, decNats_encNats, decNat_encNat,
+    decList_encList _ (fun x _ r => decParamKind_encParamKind x r), Dec.pure]
+
+/-- A table name with its convention. -/
+def encNamedConv (x : String × SigConv) (r : List UInt8) : List UInt8 := encStr x.1 (encConv x.2 r)
+
+/-- Reads a table name with its convention. -/
+def decNamedConv : Dec (String × SigConv) :=
+  Dec.bind decStr fun n => Dec.bind decConv fun c => Dec.pure (n, c)
+
+theorem decNamedConv_encNamedConv (x : String × SigConv) (r : List UInt8) :
+    decNamedConv (encNamedConv x r) = .ok (x, r) := by
+  simp [decNamedConv, encNamedConv, Dec.bind, decStr_encStr, decConv_encConv, Dec.pure]
+
 /-- A module unit's fields. -/
 def encSrc (s : Mod.Src) (r : List UInt8) : List UInt8 :=
   encStr s.prog (encStr s.name (encList encFn s.fns (encList encStr s.imports
     (encList encStr s.deps (encOpt encTop s.top (encOpt encInfo s.info
-    (encList encNamedDecl s.decls r)))))))
+    (encList encNamedDecl s.decls (encList encNamedConv s.convs r))))))))
 
 /-- Reads a module unit's fields. -/
 def decSrc : Dec Mod.Src :=
@@ -200,7 +255,8 @@ def decSrc : Dec Mod.Src :=
   Dec.bind (decList decFn) fun fns => Dec.bind (decList decStr) fun imports =>
   Dec.bind (decList decStr) fun deps => Dec.bind (decOpt decTop) fun top =>
   Dec.bind (decOpt decInfo) fun info => Dec.bind (decList decNamedDecl) fun decls =>
-  Dec.pure ⟨prog, name, fns, imports, deps, top, info, decls⟩
+  Dec.bind (decList decNamedConv) fun convs =>
+  Dec.pure ⟨prog, name, fns, imports, deps, top, info, decls, convs⟩
 
 theorem decSrc_encSrc (s : Mod.Src) (r : List UInt8) : decSrc (encSrc s r) = .ok (s, r) := by
   simp [decSrc, encSrc, Dec.bind, decStr_encStr,
@@ -208,7 +264,8 @@ theorem decSrc_encSrc (s : Mod.Src) (r : List UInt8) : decSrc (encSrc s r) = .ok
     decList_encList _ (fun x _ r => decStr_encStr x r),
     decOpt_encOpt _ (fun x _ r => decTop_encTop x r),
     decOpt_encOpt _ (fun x _ r => decInfo_encInfo x r),
-    decList_encList _ (fun x _ r => decNamedDecl_encNamedDecl x r), Dec.pure]
+    decList_encList _ (fun x _ r => decNamedDecl_encNamedDecl x r),
+    decList_encList _ (fun x _ r => decNamedConv_encNamedConv x r), Dec.pure]
 
 /-! ## Signatures and objects -/
 
@@ -216,7 +273,8 @@ theorem decSrc_encSrc (s : Mod.Src) (r : List UInt8) : decSrc (encSrc s r) = .ok
 def encSig (s : Mod.Sig) (r : List UInt8) : List UInt8 :=
   encStr s.name (encNat s.rets (encNat s.frame0 (encNat s.frame
     (encList encNN s.entry (encNats s.live (encNats s.zeros (encNat s.data (encOpt encInt s.pot
-      (encStr s.source (encNat s.stack r))))))))))
+      (encStr s.source (encNat s.stack (encList encParamKind s.kinds (encNats s.sizes
+      (encNat (retNum s.ret) (encNat s.resSize r))))))))))))))
 
 /-- Reads a signature. -/
 def decSig : Dec Mod.Sig :=
@@ -224,12 +282,15 @@ def decSig : Dec Mod.Sig :=
   Dec.bind decNat fun frame0 => Dec.bind decNat fun frame => Dec.bind (decList decNN) fun entry =>
   Dec.bind decNats fun live => Dec.bind decNats fun zeros => Dec.bind decNat fun data => Dec.bind (decOpt decInt) fun pot =>
   Dec.bind decStr fun source => Dec.bind decNat fun stack =>
-  Dec.pure { name, rets, frame0, frame, entry, live, zeros, data, pot, source, stack }
+  Dec.bind (decList decParamKind) fun kinds => Dec.bind decNats fun sizes =>
+  Dec.bind decRetWay fun ret => Dec.bind decNat fun resSize =>
+  Dec.pure { name, rets, frame0, frame, entry, live, zeros, data, pot, source, stack, kinds, sizes, ret, resSize }
 
 theorem decSig_encSig (s : Mod.Sig) (r : List UInt8) : decSig (encSig s r) = .ok (s, r) := by
   simp [decSig, encSig, Dec.bind, decStr_encStr, decNat_encNat, decNats_encNats,
     decList_encList _ (fun x _ r => decNN_encNN x r),
-    decOpt_encOpt _ (fun x _ r => decInt_encInt x r), Dec.pure]
+    decOpt_encOpt _ (fun x _ r => decInt_encInt x r), decRetWay_encNat,
+    decList_encList _ (fun x _ r => decParamKind_encParamKind x r), Dec.pure]
 
 /-- The tag of a section kind. -/
 def kindTag : SecKind → Nat
@@ -358,7 +419,7 @@ theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok
 /-! ## Files -/
 
 /-- The version of the three formats. -/
-def version : Nat := 17
+def version : Nat := 18
 
 /-- A file of kind `tag`: the magic bytes `MP`, the tag, a zero byte, the version and the value
 `enc` writes. -/

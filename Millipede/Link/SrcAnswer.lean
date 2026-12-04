@@ -54,7 +54,7 @@ theorem ExportOpen.passes_ne {o : Compile.Options} {modOf : String → String} {
     {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {src : ExportSrc} {j : Nat}
     {I : List Imp} (X : ExportOpen o modOf top extras p parts P src j I) : P.passes.p ≠ [] := by
   obtain ⟨sg, hexp, -⟩ := X.exp
-  rw [X.compiled.run.exports] at hexp
+  rw [X.compiled.run.exports.choose_spec] at hexp
   intro h0
   simp [Mod.expsOf, h0] at hexp
 

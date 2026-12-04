@@ -43,7 +43,7 @@ theorem sepC_linkSrc : LinkSrc Sep.C.prog.modSrcs := LinkSrc.of_resolved Sep.C.p
 -- slice, which a call may pass a view of fewer bytes than a C caller lends.
 #guard Sep.C.prog.modSrcs.map (·.refs.map (·.name)) ==
   [["Millipede.Tests.Sep.A.sum2"], [], ["Millipede.Tests.Sep.C.cStep", "Millipede.Tests.Sep.A.sum2"]]
-/-- info: Except.error "module Tests.Sep.A: export Millipede.Tests.Sep.A.sum2 has a parameter by value that is not kept in a frame slot or a reference to cells, which cannot cross a module boundary" -/
+/-- info: Except.error "module Tests.Sep.A: export Millipede.Tests.Sep.A.sum2: parameter 1 is a reference to cells, which cannot cross a module boundary" -/
 #guard_msgs in
 #eval match Sep.C.prog.modSrcs with
   | a :: _ => (Mod.build {} a fun _ => none).map fun _ => ()

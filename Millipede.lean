@@ -298,6 +298,7 @@ public import Millipede.Compile.LowerFinal
 public import Millipede.Top.BuildOne
 public import Millipede.Compile.RefDef
 public import Millipede.Compile.RefEntryStatement
+public import Millipede.Compile.SigConv
 public import Millipede.Compile.LowerCallRefHook
 public import Millipede.Compile.LowerRefEntry
 public import Millipede.Top.ModFront

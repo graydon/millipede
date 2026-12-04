@@ -65,14 +65,14 @@ open Millipede.Flat
 the signature that the compile records for it (`Mod.expsOf_get`). -/
 theorem Part.passesFn {P : Part} (hC : P.Compiled) {j : Nat} {sg : Mod.Sig}
     (hexp : P.out.exports[j]? = some sg) : ∃ fn : Lin.Fn, P.passes.p[j]? = some fn := by
-  rw [hC.run.exports] at hexp
+  rw [hC.run.exports.choose_spec] at hexp
   obtain ⟨-, -, fp, -, -, hfp, -⟩ := Mod.expsOf_get hexp
   exact ⟨fp, hfp⟩
 
 /-- The signature that a module compile records for its own function `j` carries the function's
 name and the potential that the certificate gives its entry. -/
 theorem expsOf_name_pot {base : Nat} {own : List Lin.Fn} {ps : Mod.Passes}
-    {N : Sel.Cert} {stk : List Nat} {j : Nat} {sg : Mod.Sig} (h : (Mod.expsOf base own ps N stk)[j]? = some sg) :
+    {N : Sel.Cert} {stk : List Nat} {conv : String → SigConv} {j : Nat} {sg : Mod.Sig} (h : (Mod.expsOf base own ps N stk conv)[j]? = some sg) :
     ∃ fo, own[j]? = some fo ∧ sg.name = fo.name ∧ sg.pot = (N (base + j) 0).map (Mod.sigPot sg.rets) := by
   simp only [Mod.expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
   cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
@@ -89,7 +89,7 @@ theorem Part.exported_of {P : Part} (hC : P.Compiled) {j : Nat} {sg : Mod.Sig}
     {fn : Lin.Fn} (hexp : P.out.exports[j]? = some sg) (hstub : Mod.cCallable P.k sg = true)
     (hfn : P.passes.p[j]? = some fn) : P.exported j fn = true := by
   have hsg := hexp
-  rw [hC.run.exports] at hsg
+  rw [hC.run.exports.choose_spec] at hsg
   obtain ⟨-, -, fp, -, -, hfp, -, -, -, hrets, -, -⟩ := Mod.expsOf_get hsg
   obtain ⟨fo, hfo, hname, hpot⟩ := expsOf_name_pot hsg
   rw [hfn] at hfp; cases hfp

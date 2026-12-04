@@ -66,6 +66,17 @@ def ModSrc.Public (m : ModSrc) (f : FnDef) : Prop := f ∈ m.own ∧ f.name ∈ 
 parameters. -/
 def ModSrc.refOf (m : ModSrc) (n : String) : Option RefDef := m.refs.find? (·.name == n)
 
+/-- The convention module `m` records for its own function named `n`: that of its reference view
+when it has one, and that of its function with parameters by value otherwise. -/
+def ModSrc.convOf (m : ModSrc) (n : String) : Option SigConv :=
+  match m.refOf n with
+  | some d => some d.conv
+  | none => (m.own.get? n).map FnDef.conv
+
+/-- The conventions of the exports of module `m`, by name, which its compiled signatures record. -/
+def ModSrc.convs (m : ModSrc) : List (String × SigConv) :=
+  m.exports.filterMap fun n => (m.convOf n).map (n, ·)
+
 /-- Whether a value of type `t` is laid out as a run of cells, which a slice may view in part. -/
 def Ty.isSlots (t : Ty) : Bool :=
   match t.data.shape with
@@ -101,6 +112,21 @@ def ModSrc.exportFits (m : ModSrc) (n : String) : Bool :=
   | none => match m.own.get? n with
     | some f => (List.range f.params.length).all f.body.wordParam
     | none => false
+
+/-- Why the export named `n` of module `m` cannot cross a module boundary: the number of its first
+parameter that `RefDef.paramFits` or a frame slot refuses, and whether it is passed by value or is a
+reference to cells. -/
+def ModSrc.exportMisfit (m : ModSrc) (n : String) : String :=
+  match m.refOf n with
+  | some d =>
+    match (List.range d.params.length).find? (!d.paramFits ·) with
+    | some j => match d.modes.kinds[j]? with
+      | some .own => s!"export {n}: parameter {j} is passed by value and not kept in a frame slot"
+      | _ => s!"export {n}: parameter {j} is a reference to cells"
+    | none => s!"export {n}"
+  | none => match m.own.get? n with
+    | some f => s!"export {n}: parameter {((List.range f.params.length).find? (!f.body.wordParam ·)).getD 0} is passed by value and not kept in a frame slot"
+    | none => s!"export {n} is not one of the module's functions"
 
 /-- Every export of module `m` can cross a module boundary (proof-only evidence): a reference
 function meets `RefDef.ParamsFit`, and a function with value parameters only is one of the module's
@@ -224,7 +250,8 @@ def frontOptions (o : Compile.Options) (m : ModSrc) : Compile.Options :=
 exports a name that is not one of its own functions or a function whose result is returned in
 words and has padding, and a root module that exports. It runs `Mod.driverSplit` on the module's
 program with the added functions `m.extras` under `frontOptions o m`, at x64 Linux's models, and takes the module that holds
-the entry function when `m` has a root program, and `m`'s module otherwise. -/
+the entry function when `m` has a root program, and `m`'s module otherwise, with the conventions of
+`m`'s exports recorded in it. -/
 def front (o : Compile.Options) (m : ModSrc) : Except String Src := do
   unless m.cImports.isEmpty do
     throw s!"module {m.name}: calls of C functions are compiled only in a whole program"
@@ -242,7 +269,7 @@ def front (o : Compile.Options) (m : ModSrc) : Except String Src := do
     | none => throw s!"module {m.name}: no functions"
   | none =>
     match srcs.find? (·.name == m.name) with
-    | some s => pure s
+    | some s => pure { s with convs := m.convs }
     | none => throw s!"module {m.name}: no functions"
 
 /-- Output `out` with the declarations `decls` recorded for its exports and imports, each found by
@@ -258,7 +285,7 @@ signatures `sigs` of the functions that earlier modules export, it compiles the 
 output. -/
 def build (o : Compile.Options) (m : ModSrc) (sigs : String → Option Sig) : Except String Out := do
   unless m.exports.all m.exportFits do
-    throw s!"module {m.name}: export {(m.exports.find? (!m.exportFits ·)).getD ""} has a parameter by value that is not kept in a frame slot or a reference to cells, which cannot cross a module boundary"
+    throw s!"module {m.name}: {m.exportMisfit ((m.exports.find? (!m.exportFits ·)).getD "")}, which cannot cross a module boundary"
   if let some f := m.firstBlockOver sigs then
     throw s!"module {m.name}: the block that a call of import {f} pushes exceeds the stack its signature records"
   let s ← front o m
@@ -307,10 +334,11 @@ theorem build_ok {o : Compile.Options} {m : ModSrc} {sigs : String → Option Si
 
 /-- A successful front ran `Mod.driverSplit` on the module's program with its added functions, and
 returned one of the units of that split: the last when the module has a root program, and the
-module's own otherwise. -/
+module's own, with the conventions of its exports recorded, otherwise. -/
 theorem front_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .ok s) :
-    ∃ srcs, driverSplit (frontOptions o m) m.modOf m.top m.extras m.program x64Linux = .ok srcs ∧ s ∈ srcs ∧
-      (m.root.isSome = true → srcs.getLast? = some s) ∧ (m.root = none → s.name = m.name) := by
+    ∃ srcs, driverSplit (frontOptions o m) m.modOf m.top m.extras m.program x64Linux = .ok srcs ∧
+      (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
+      (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) := by
   unfold front at h
   -- the four refusals before the split
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
@@ -327,12 +355,12 @@ theorem front_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .
     · split at h
       · rename_i hr _ s' hl
         cases h
-        exact ⟨List.mem_of_getLast? hl, fun _ => hl, by simp [hr]⟩
+        exact ⟨fun _ => ⟨List.mem_of_getLast? hl, hl⟩, by simp [hr]⟩
       · cases h
     · split at h
       · rename_i hr _ s' hl
         cases h
-        exact ⟨List.mem_of_find?_eq_some hl, by simp [hr], fun _ => by simpa using List.find?_some hl⟩
+        exact ⟨by simp [hr], fun _ => ⟨s', List.mem_of_find?_eq_some hl, by simpa using List.find?_some hl, rfl⟩⟩
       · cases h
 
 end Mod

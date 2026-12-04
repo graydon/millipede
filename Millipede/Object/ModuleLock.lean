@@ -130,8 +130,10 @@ the exports they give and whether it holds the entry function. -/
 structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Passes) : Prop where
   passes : passes T o (out.imports.toArray[·]?) out.imports.length (argWordsAt s.words out.imports.length)
     s.lin = .ok ps
-  exports : out.exports = expsOf out.imports.length s.lin ps ps.pot.get
-    (stacksOf (T.target.frameModel.words T.k T.c) out.imports ps.p)
+  /-- the exports are the signatures the passes give, each with the calling convention the module
+  records for its name -/
+  exports : ∃ conv : String → SigConv, out.exports = expsOf out.imports.length s.lin ps ps.pot.get
+    (stacksOf (T.target.frameModel.words T.k T.c) out.imports ps.p) conv
   /-- every function's stack is within `maxStack` -/
   stackLe : ∀ sg ∈ out.exports, sg.stack ≤ maxStack
   /-- every export's entry map passes the target's check `entryPinsOk` against its argument words
@@ -153,8 +155,15 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps := by
   obtain ⟨imps, ps, hi, hp, rfl, he, hst, hpin, hm, hg, hmain, hc, hopts⟩ := compile_ok h
-  exact ⟨ps, ⟨hp, he, hst, hpin, importSigs_length hi, importSigs_names hi, importSigs_noEntry hi, hm, hg,
+  exact ⟨ps, ⟨hp, ⟨_, he⟩, hst, hpin, importSigs_length hi, importSigs_names hi, importSigs_noEntry hi, hm, hg,
     hmain, hc, hopts⟩⟩
+
+/-- The facts of a compile do not read the conventions that the module records in its unit, so
+they hold of the unit with any other conventions. -/
+theorem ModRun.withConvs {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
+    (M : ModRun T o s out ps) (c : List (String × SigConv)) : ModRun T o { s with convs := c } out ps :=
+  ⟨M.passes, M.exports, M.stackLe, M.pins, M.base, M.names, M.noEntry, M.emit, M.guard, M.hasMain, M.noC,
+    M.opts⟩
 
 /-- In an x64 module compile, the entry map of every export with at most six argument words past the
 fixed ones pins each of them to its C argument register: each pair `(y, x)` has `y = FR + i` for an
@@ -281,8 +290,8 @@ end Millipede.Mod
 
 namespace Millipede.Mod
 
-theorem expsOf_get {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
-    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk)[j]? = some sg) :
+theorem expsOf_get {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat} {conv : String → SigConv}
+    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
     ∃ fo fq fp, own[j]? = some fo ∧ ps.q[j]? = some fq ∧ ps.p[j]? = some fp ∧
       sg.frame0 = fq.frame ∧ sg.frame = fp.frame ∧ sg.data = fp.data ∧ sg.rets = fp.ret.length ∧
       sg.entry = RegAlloc.mapOf ps.maps (base + j) 0 ∧ sg.live = RegAlloc.liveAt ps.lv (base + j) 0 := by
@@ -292,10 +301,20 @@ theorem expsOf_get {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert}
   subst h
   exact ⟨_, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by rw [Nat.add_comm], by rw [Nat.add_comm]⟩
 
+/-- Each signature that `expsOf` gives records the convention `conv` gives for its name. -/
+theorem expsOf_conv {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
+    {conv : String → SigConv} {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
+    sg.conv = conv sg.name := by
+  simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
+  cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
+    simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
+  subst h
+  rfl
+
 /-- The slots that an exported signature records as zeroed at its entry are those its module's
 passes zero at its function's entry. -/
 theorem expsOf_zeros {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
-    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk)[j]? = some sg) :
+    {conv : String → SigConv} {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
     sg.zeros = ps.zs.getD j [] := by
   simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
   cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
@@ -304,8 +323,8 @@ theorem expsOf_zeros {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cer
   simp [Nat.add_comm]
 
 /-- The stack that an exported signature records is the stack `stk` gives its function. -/
-theorem expsOf_stack {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
-    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk)[j]? = some sg) :
+theorem expsOf_stack {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat} {conv : String → SigConv}
+    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
     sg.stack = stk.getD (base + j) 0 := by
   simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
   cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
@@ -407,8 +426,9 @@ structure Run (T : Tgt) (o : Compile.Options) (srcs : List Src) (outs : List Out
     atM srcs m s g < offAt Src.len srcs m ∧ (outs.flatMap (·.exports))[atM srcs m s g]? = some sg
 
 theorem expsOf_names {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
+    {conv : String → SigConv}
     (hq : ps.q.length = own.length) (hp : ps.p.length = own.length) :
-    (expsOf base own ps N stk).map (·.name) = own.map (·.name) := by
+    (expsOf base own ps N stk conv).map (·.name) = own.map (·.name) := by
   simp only [expsOf, List.map_map]
   apply List.ext_getElem?
   intro j
@@ -437,7 +457,7 @@ theorem Run.of_compileAll {T : Tgt} {o : Compile.Options} {srcs : List Src} {out
       ⟨_, List.getElem?_eq_getElem (by rw [hpl]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
     have R := hpss m ps hps s out hs ho
     have L := (PassFacts.of R.passes).lengths
-    rw [R.exports, expsOf_names L.2.1 L.2.2.1]⟩
+    rw [R.exports.choose_spec, expsOf_names L.2.1 L.2.2.1]⟩
   refine ⟨pss, hO, hpl, fun m s out ps hs ho hp => hpss m ps hp s out hs ho,
     fun m s out g sg hs ho hg => ?_⟩
   obtain ⟨out', ho', hco⟩ := hm m s hs
@@ -476,7 +496,7 @@ theorem Run.sig {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List O
   obtain ⟨ps, hp⟩ : ∃ ps, pss[m]? = some ps :=
     ⟨_, List.getElem?_eq_getElem (by rw [R.pss_len]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
   have M := R.run m s out ps hs ho hp
-  rw [M.exports] at he
+  rw [M.exports.choose_spec] at he
   obtain ⟨fo, fq, fp, h1, h2, h3, e1, e2, -, e3, e4, e5⟩ := expsOf_get he
   have F := PassFacts.of M.passes
   have hfn := all2_get F.alloc j fq fp h2 h3

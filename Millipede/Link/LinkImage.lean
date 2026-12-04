@@ -272,7 +272,7 @@ theorem imports_avail {ps : List Part} {T : Part} (C : ∀ P ∈ T :: ps, P.Comp
   -- the export is the contract of P's own function `j`, which `exported` keeps
   obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hsg'
   have hj' := hj
-  rw [C'.run.exports] at hj'
+  rw [C'.run.exports.choose_spec] at hj'
   obtain ⟨-, -, fp, -, -, hfp, -, -, -, hr, -⟩ := expsOf_get hj'
   have hpot' : (P'.passes.pot.get (P'.base + j) 0).isSome = true := by
     simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map,

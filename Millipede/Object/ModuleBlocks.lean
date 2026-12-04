@@ -164,7 +164,7 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
       passes T o (imps.toArray[·]?) imps.length (argWordsAt s.words imps.length) s.lin = .ok ps ∧
       out.imports = imps ∧
       out.exports = expsOf imps.length s.lin ps ps.pot.get
-        (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) ∧
+        (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) s.convOf ∧
       (∀ sg ∈ out.exports, sg.stack ≤ maxStack) ∧
       (∀ j sg, out.exports[j]? = some sg → T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg = true) ∧
       emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
@@ -186,7 +186,7 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
   case false => simp [hc] at h; cases h
   simp only [hc] at h
   generalize hx : expsOf imps.length s.lin ps ps.pot.get
-    (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) = exps at h
+    (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) s.convOf = exps at h
   cases hs : exps.all (fun sg => decide (sg.stack ≤ maxStack))
   case false => simp [hs] at h; cases h
   simp only [hs] at h

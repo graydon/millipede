@@ -185,7 +185,7 @@ theorem Part.sig_stack_le {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.pa
   have hdrop : (viewP P.out P.passes).funs.drop (imps.map (Export.imp P.k)).length = P.passes.p := by
     simp [viewP, view, hI]
   have hst : sg.stack = (Mod.stacksOf P.frameModel P.out.imports P.passes.p).getD (P.base + j) 0 := by
-    rw [M.exports] at hsg; exact Mod.expsOf_stack hsg
+    rw [M.exports.choose_spec] at hsg; exact Mod.expsOf_stack hsg
   rw [hst]
   show (needsOpen P.frameModel _ _).getD (P.base + j) 0 ≤ _
   unfold needsOpen Mod.stacksOf

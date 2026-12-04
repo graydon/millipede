@@ -14,7 +14,7 @@ a theorem proves it or when it is listed here.
   it as a parameter `build`.
 - `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone by
   `Mod.build` link to bytes sound for the root program: `modules_sound_eq` proves it from the open
-  statement `BuildSrcLink.Statement` below for interface definitions equal to the exporters'
+  statement `BuildResolves.Statement` below for interface definitions equal to the exporters'
   functions. The link theorems (`ImpLink.Ok`) take an exporter's function that refines the
   interface definition, as `LinkSrc` gives, but also need the interface definition's frame to be no
   larger than the exporter's, because an importer's call of an import pushes the interface
@@ -26,8 +26,14 @@ a theorem proves it or when it is listed here.
   bounds in place of `f.BlockFits g`, which no module can check because no module sees both bodies.
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
-  imports meet their interface definitions' contracts: blocked on `Part.Compiled` from a compile
-  and on an export contract stated without the exporting module's split.
+  imports meet their interface definitions' contracts. A compile gives `Part.Compiled`
+  (`Part.compiled_of_compile`), but the export contract is proved only at an `ExportSite`, which
+  needs the exporting module's split. The statement covers word exports only: every compiled part
+  lends nothing (`Part.Compiled.noLent`), which the module ABI (`Part.abiFor_of`, `Part.exps_quiet`)
+  and `LinkFacts.of_linkInOrder` need, so a reference export's `&mut` writes cannot meet `ImpSrcC`
+  until those proofs and `Part.answers` cover the lent ranges that each export's signature records
+  (`SigConv.lent` of `Mod.Sig.conv`), and an importer hooks only calls by
+  value, so `ImpLink.Ok` asks the word convention (`ExportConv.Words`).
 - `ModulesSoundC.Statement` — Millipede/Link/HeadlineC.lean — that modules compiled alone by
   `Mod.buildC` and written by `Mod.objectC` give an object whose processes run as the root program
   under `SysLink` and `CAbi`: blocked on `ModulesSound.Statement` and on a C case of the open run
@@ -41,9 +47,13 @@ a theorem proves it or when it is listed here.
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
   program and the table lowering's hoisted bodies are not yet read off for functions it does not add.
-- `BuildSrcLink.Statement` — Millipede/Link/ModBuild.lean — that modules `Mod.build` compiled from
-  sources that fit together give `SrcLink`: each import's `ImpLink` must be built from the
-  exporter's front, whose unit, export number and signature are not yet related to its source.
+- `BuildResolves.Statement` — Millipede/Link/ModBuild.lean — that each import of a link of modules
+  `Mod.build` compiled resolves to an earlier module's export with a source (`ImpLink.Ok`); the link's
+  checks give the rest of `SrcLink` (`buildSrcLink`). Each built part's unit is a unit of its
+  front's split (`PartBuilt.unit`), as an `ExportSite` needs; what remains is to build the site of
+  the export that the link's map of exported names gives for each import, with its export number,
+  word convention and argument count, and the importer's interface definition from the
+  importer's added functions.
 - `X64.runNested.Statement` — Millipede/Target/X64/SelectCall.lean — that every Lin state an
   x64-selected program reaches under its machine run's stack oracle has nested blocks: the
   simulation gives it for related states, and a Lin state after the machine halts is not related.

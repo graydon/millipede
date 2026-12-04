@@ -135,7 +135,7 @@ theorem Part.ren_mem {T : Part} (hs : T.Selected) {j : Nat} {r : SelFn} (hr : T.
 theorem Part.sel_length {T : Part} (C : T.Compiled) : T.sel.length = T.out.exports.length := by
   have L := (PassFacts.of C.run.passes).lengths
   have hsl : T.sel.length = T.passes.p.length := (length_mapM_ok C.sel).trans List.length_zipIdx
-  rw [hsl, C.run.exports]
+  rw [hsl, C.run.exports.choose_spec]
   simp only [expsOf, List.length_map, List.length_zipIdx, List.length_zip]
   omega
 
