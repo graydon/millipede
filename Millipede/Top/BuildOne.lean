@@ -46,6 +46,18 @@ def buildOne (o : Compile.Options) (p : Program) (t : Target) : Except String By
     let (bs, _) ← buildLowered o t l (coreDefs q)
     pure ⟨bs.toArray⟩
 
+/-- Writes the executable file of `p` for x64 Linux under options `o` to `out`, built by
+`Mod.buildOne`, and marks it executable. It throws the refusal when `p` does not build. -/
+def writeOne (p : Program) (out : String) (o : Compile.Options := {}) : IO Unit := do
+  match buildOne o p x64Linux with
+  | .error e => throw (IO.userError e)
+  | .ok b =>
+    IO.FS.writeBinFile out b
+    IO.setAccessRights out
+      { user := { read := true, write := true, execution := true },
+        group := { read := true, execution := true },
+        other := { read := true, execution := true } }
+
 end Mod
 
 end Millipede

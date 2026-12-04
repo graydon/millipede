@@ -2,10 +2,12 @@ module
 
 public import Tests.FormatKV
 public import Millipede.Meta.Emit
+public import Millipede.Top.BuildOne
 public import Millipede.Meta.Report
 public import Millipede.Format.ServeCode
 meta import Tests.FormatKV
 meta import Millipede.Meta.Emit
+meta import Millipede.Top.BuildOne
 meta import Millipede.Meta.Report
 meta import Millipede.Format.ServeCode
 -- A proof below unfolds functions of these modules.
@@ -683,6 +685,6 @@ example := @kvsrv.events_reach
 
 example : kvsrv.Safe := kvsrv.safe
 
-#mp_compile kvsrv ".lake/kvsrv-x64"
+#eval Mod.writeOne kvsrv ".lake/kvsrv-x64"
 
 end Millipede.Tests.FormatKV

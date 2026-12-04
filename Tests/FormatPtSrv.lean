@@ -3,10 +3,12 @@ module
 public import Millipede.Format.ServeCode
 public import Millipede.Meta.FormatGen
 public import Millipede.Meta.Emit
+public import Millipede.Top.BuildOne
 public import Millipede.Top.Behaviour
 meta import Millipede.Format.ServeCode
 meta import Millipede.Meta.FormatGen
 meta import Millipede.Meta.Emit
+meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Behaviour
 -- A proof below unfolds functions of these modules.
 import all Millipede.Format.ServeCode
@@ -389,7 +391,7 @@ mp program ptsrv (root : PSrv) init pInit step pStep invariant PInv
 
 example : ptsrv.Safe := ptsrv.safe
 
-#mp_compile ptsrv ".lake/ptsrv-x64"
+#eval Mod.writeOne ptsrv ".lake/ptsrv-x64"
 
 /-! ## The trace -/
 

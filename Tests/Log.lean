@@ -204,8 +204,7 @@ open Millipede.Tests.RevChunks (chunks written exited)
 
 #guard (Mod.buildOne {} logProg x64Linux).toBool
 
-#guard_msgs (drop info) in
-#mp_compile logProg ".lake/test-log"
+#eval Mod.writeOne logProg ".lake/test-log"
 
 
 end Millipede.Tests.Log

@@ -2,7 +2,7 @@
 # Runs the key-value server of Tests/FormatKVSrv.lean, whose request parser and response serialiser
 # are proved against the format descriptions `reqFmt` and `respFmt`, on sample inputs, for x64
 # and arm64, each natively on a host of its architecture and under qemu elsewhere. Building
-# Tests.FormatKVSrv writes the images .lake/kvsrv-x64 and .lake/kvsrv-a64 with `#mp_compile`. The expected output and exit status of
+# Tests.FormatKVSrv writes the images .lake/kvsrv-x64 and .lake/kvsrv-a64 with `Mod.writeOne`. The expected output and exit status of
 # each input are computed by a reference written here in Python, independently of the Lean model:
 # the server answers each request in order and exits 0 at the end of the input, or exits 1 at the
 # first malformed request, after the answers to the requests before it.
