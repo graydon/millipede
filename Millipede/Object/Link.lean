@@ -236,8 +236,8 @@ theorem placedTable_get (L : Layout) (j i : Nat) :
       have h2 : (p.1.obj == j && p.1.idx == i) = false := by simpa using h
       simp [this, h2, ih]
 
-/-- The symbols of object `j`, each name mapped to its first symbol. -/
-def localTable (objs : List Obj) (j : Nat) : Std.HashMap String Symbol :=
+/-- The symbols of object `j` of the array `objs`, each name mapped to its first symbol. -/
+def localTable (objs : Array Obj) (j : Nat) : Std.HashMap String Symbol :=
   symTable id (((objs[j]?).map (·.symbols)).getD []) ∅
 
 /-- Symbol resolution for references from object `j` through the tables `loc` of its own symbols
@@ -252,11 +252,11 @@ def resolveWith (pt : Std.HashMap (Nat × Nat) Nat) (j : Nat) (loc : Std.HashMap
     | none => none
 
 theorem resolveWith_eq (L : Layout) (objs : List Obj) (j : Nat) :
-    resolveWith (placedTable L) j (localTable objs j) (globalTable 0 objs) = resolve L objs j := by
+    resolveWith (placedTable L) j (localTable objs.toArray j) (globalTable 0 objs) = resolve L objs j := by
   funext n
   simp only [resolveWith, localTable, resolve, globalAddr, symTable_get, globalTable_get,
     Std.HashMap.getElem?_empty, Option.or_none, placedTable_get, symAddr, Option.map_map,
-    Function.comp_def]
+    Function.comp_def, List.getElem?_toArray]
   cases objs[j]? <;> simp
 
 /-! ### Fast evaluation of `applyRelocs` and `relocsOk`
@@ -341,13 +341,13 @@ def content (L : Layout) (objs : List Obj) (it : Item) (a : Nat) : Option (List 
 /-- `content` through the symbol tables `pt` of the placed sections and `glob` of the global
 symbols, which are built once for all sections. -/
 def contentWith (pt : Std.HashMap (Nat × Nat) Nat) (glob : Std.HashMap String (Nat × Symbol))
-    (objs : List Obj) (it : Item) (a : Nat) : Option (List UInt8) :=
+    (objs : Array Obj) (it : Item) (a : Nat) : Option (List UInt8) :=
   let symTab := resolveWith pt it.obj (localTable objs it.obj) glob
   (applyRelocs symTab (UInt64.ofNat a) it.idx it.relocs it.sec.bytes).map
     (· ++ List.replicate it.sec.bssSize 0)
 
 theorem content_eq_with (L : Layout) (objs : List Obj) :
-    content L objs = contentWith (placedTable L) (globalTable 0 objs) objs := by
+    content L objs = contentWith (placedTable L) (globalTable 0 objs) objs.toArray := by
   funext it a
   simp only [content, contentWith, resolveWith_eq]
 
@@ -401,7 +401,7 @@ def relocsOk (L : Layout) (objs : List Obj) (j : Nat) (o : Obj) : Bool :=
 /-- `relocsOk` against precomputed section lengths and symbol tables, which is what the compiled
 code runs. -/
 def relocsOkFast (pt : Std.HashMap (Nat × Nat) Nat) (glob : Std.HashMap String (Nat × Symbol))
-    (objs : List Obj) (j : Nat) (o : Obj) : Bool :=
+    (objs : Array Obj) (j : Nat) (o : Obj) : Bool :=
   let lens := (o.sections.map fun s => s.bytes.length).toArray
   let symTab := resolveWith pt j (localTable objs j) glob
   o.relocs.all fun r =>
@@ -410,7 +410,7 @@ def relocsOkFast (pt : Std.HashMap (Nat × Nat) Nat) (glob : Std.HashMap String 
     | some n => r.offset + r.kind.width ≤ n && (symTab r.sym).isSome
 
 theorem relocsOk_eq_fast (L : Layout) (objs : List Obj) (j : Nat) (o : Obj) :
-    relocsOk L objs j o = relocsOkFast (placedTable L) (globalTable 0 objs) objs j o := by
+    relocsOk L objs j o = relocsOkFast (placedTable L) (globalTable 0 objs) objs.toArray j o := by
   simp only [relocsOk, relocsOkFast, List.getElem?_toArray, List.getElem?_map, resolveWith_eq]
   congr; funext r
   cases o.sections[r.sec]? <;> rfl
@@ -422,13 +422,13 @@ def allRelocsOk (L : Layout) (objs : List Obj) : Nat → List Obj → Bool
 
 /-- `allRelocsOk` with the tables built once, which is what the compiled code runs. -/
 def allRelocsOkFast (pt : Std.HashMap (Nat × Nat) Nat) (glob : Std.HashMap String (Nat × Symbol))
-    (objs : List Obj) : Nat → List Obj → Bool
+    (objs : Array Obj) : Nat → List Obj → Bool
   | _, [] => true
   | j, o :: os => relocsOkFast pt glob objs j o && allRelocsOkFast pt glob objs (j + 1) os
 
 theorem allRelocsOk_eq_fast (L : Layout) (objs : List Obj) :
     ∀ (j : Nat) (os : List Obj),
-      allRelocsOk L objs j os = allRelocsOkFast (placedTable L) (globalTable 0 objs) objs j os
+      allRelocsOk L objs j os = allRelocsOkFast (placedTable L) (globalTable 0 objs) objs.toArray j os
   | _, [] => rfl
   | j, o :: os => by
     simp only [allRelocsOk, allRelocsOkFast, relocsOk_eq_fast, allRelocsOk_eq_fast L objs (j + 1) os]
@@ -479,7 +479,8 @@ def linkFast (cfg : Config) (objs : List Obj) : Except String Image :=
   let L := layout cfg objs
   let pt := placedTable L
   let glob := globalTable 0 objs
-  linkWith cfg objs L (allRelocsOkFast pt glob objs 0 objs) (contentWith pt glob objs)
+  let objArr := objs.toArray
+  linkWith cfg objs L (allRelocsOkFast pt glob objArr 0 objs) (contentWith pt glob objArr)
 
 @[csimp] theorem link_eq_fast : @link = @linkFast := by
   funext cfg objs

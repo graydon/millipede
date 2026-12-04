@@ -48,8 +48,8 @@ check() {
 }
 
 # one_check BOUND WANT: compiles the unit as one module linked alone (`mpc --one`, x64 only) within
-# BOUND seconds of CPU time and runs the image. The module path took 22.5 s of CPU time on an idle
-# machine when this was measured, about ten times the whole-program compile, so its bound is apart.
+# BOUND seconds of CPU time and runs the image. The module path takes about as long as the
+# whole-program compile, so it has the same bound.
 one_check() {
   local bound="$1" want="$2" secs rc=0
   if ! /usr/bin/time -f %U -o "$tmp/time-one" timeout "$WALL" "$MPC" --no-opt --target x64-linux --one \
@@ -82,11 +82,11 @@ if [ "$mode" = --selftest ]; then
   if read_check 0.01 > "$tmp/out0"; then echo "scale-check selftest: a read bound of 0.01s passed"; fail=1; fi
   if check 0.01 "$want" > "$tmp/out1"; then echo "scale-check selftest: a bound of 0.01s passed"; fail=1; fi
   if one_check 0.01 "$want" > "$tmp/out3"; then echo "scale-check selftest: a one-module bound of 0.01s passed"; fail=1; fi
-  if one_check "${SCALE_ONE_BOUND:-60}" "$(( (want + 1) % 256 ))" > "$tmp/out4"; then
+  if one_check "${SCALE_BOUND:-11}" "$(( (want + 1) % 256 ))" > "$tmp/out4"; then
     echo "scale-check selftest: a wrong one-module exit status passed"; fail=1; fi
   if check "${SCALE_BOUND:-11}" "$(( (want + 1) % 256 ))" > "$tmp/out2"; then
     echo "scale-check selftest: a wrong exit status passed"; fail=1; fi
   [ "$fail" = 0 ] && echo "scale-check selftest: OK (a tight bound and a wrong exit status are caught)"
   exit "$fail"
 fi
-read_check "${READ_BOUND:-1.5}" && check "${SCALE_BOUND:-11}" "$want" && one_check "${SCALE_ONE_BOUND:-60}" "$want" && echo "scale-check: OK (12,000 functions on both targets within ${SCALE_BOUND:-11}s each)"
+read_check "${READ_BOUND:-1.5}" && check "${SCALE_BOUND:-11}" "$want" && one_check "${SCALE_BOUND:-11}" "$want" && echo "scale-check: OK (12,000 functions on both targets and as one module within ${SCALE_BOUND:-11}s each)"

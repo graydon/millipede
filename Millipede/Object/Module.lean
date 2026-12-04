@@ -360,6 +360,29 @@ def cNamesOf (cEntry : Sig → Bool) (exps : List Sig) : List String :=
   let own := (exps.filter cEntry).map (·.name)
   own.filter fun n => (own.map cName).count (cName n) == 1
 
+/-- The number of times each string occurs in `l`, added to the counts `m`. -/
+def countsOf (m : Std.HashMap String Nat) (l : List String) : Std.HashMap String Nat :=
+  l.foldl (fun m x => m.insert x (m.getD x 0 + 1)) m
+
+theorem countsOf_getD (k : String) :
+    ∀ (l : List String) (m : Std.HashMap String Nat), (countsOf m l).getD k 0 = m.getD k 0 + l.count k
+  | [], _ => by simp [countsOf]
+  | x :: xs, m => by
+    have ih := countsOf_getD k xs (m.insert x (m.getD x 0 + 1))
+    simp only [countsOf, List.foldl_cons] at ih ⊢
+    rw [ih, Std.HashMap.getD_insert, List.count_cons]
+    by_cases h : x = k <;> simp [h] <;> omega
+
+/-- `cNamesOf` with the C names counted once in a table, which is what the compiled code runs. -/
+def cNamesOfFast (cEntry : Sig → Bool) (exps : List Sig) : List String :=
+  let own := (exps.filter cEntry).map (·.name)
+  let counts := countsOf {} (own.map cName)
+  own.filter fun n => counts.getD (cName n) 0 == 1
+
+@[csimp] theorem cNamesOf_eq_fast : @cNamesOf = @cNamesOfFast := by
+  funext cEntry exps
+  simp only [cNamesOf, cNamesOfFast, countsOf_getD, Std.HashMap.getD_empty, Nat.zero_add]
+
 /-- The objects of the module's functions as C links them: each function's object, in which every
 function of `cNames` also has the global symbol of its C name at the same address. -/
 def Out.cObjs (m : Out) : List Obj :=
