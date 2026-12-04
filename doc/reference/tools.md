@@ -12,6 +12,8 @@ the proofs it rests on, together with the compiler backend `mpc`.
 | `#mp_emit p "file"`, `#mp_emit p "file" "arm64-linux"` | writes a program's unit file |
 | `#mp_emit_modules p "dir"` | writes a program's module units |
 | `lake exe mpc --module UNIT --sigs DIR -o OBJ`, `mpc --link OBJ… -o FILE` | compiles one module unit, links module objects |
+| `#mp_emit_mods p "dir"` | writes a program's build units, one per module |
+| `lake exe mpc --build UNIT… -o FILE` | compiles build units in order and links them |
 | `mp_entry% "name" "desc" p` | a registry entry, whose unit `mpc NAME` compiles |
 | `#audit`, `#audit X` | checks the axioms that theorems depend on |
 | `#audit_ledger` | prints the skeleton of the assumption ledger |
@@ -126,6 +128,31 @@ and writes the object and the module's own signature file, `mpc --imports` print
 a unit imports, and `mpc --link` links the objects and writes the ELF file and its ledger.
 `scripts/check/modules.sh --target T UNITDIR BUILDDIR OUT` reads the units of `UNITDIR/T`, compiles only
 the modules whose unit or imported signatures changed, and relinks.
+
+## #mp_emit_mods
+
+`#mp_emit_mods p "dir"` writes a build unit `dir/M.mpb` for each module `M` of the program `p` and
+`dir/modules.txt`, which lists the unit files in the order of compilation. The modules are those of
+`#mp_mod_srcs`, one for each Lean module that declares a function of the program, and the command
+declares them first when they are missing. Under `set_option mp.emit.oneModule true`, and for a
+program without a library of named functions, the program is one module named `main` that holds
+every function. Each unit holds its module after the Core passes and lowering, with the size of
+the block that each call of an import pushes, the C functions the program calls, and the names of
+the program's safety theorem and of the theorem that its modules fit together. The command refuses
+a program the way `#mp_compile` does, a program proved safe only for 32-bit sizes, and a module
+that `Mod.build` refuses before it reads other modules' signatures, and then it writes nothing.
+The options `mp.opt.inline` to `mp.opt.strength` choose the Core passes. This test writes the
+three units of a program whose step calls functions of two other modules:
+
+```lean
+#mp_emit_mods mbProg ".lake/test-modbuild"
+```
+
+`lake exe mpc --build UNIT… -o FILE` compiles the units in the order given, each against the
+signatures of the units before it, and links them into the ELF file `FILE`. One argument that names
+a directory stands for the units of its `modules.txt`. When the units declare C functions, `FILE`
+is instead a relocatable object for the system linker, and `mpc` prints its entry symbol and stack
+bound. The ledger next to `FILE` names the program's theorems and the entry function's stack.
 
 ## mp_entry%
 

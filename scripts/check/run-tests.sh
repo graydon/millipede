@@ -66,6 +66,8 @@ stages=(
   "scripts/check/fp-check.sh --selftest"
   "scripts/check/contract-check.sh"   # C calls compiled code with read-only and writable lent memory placed as the draft lent-memory contract allows
   "scripts/check/contract-check.sh --selftest"
+  "scripts/check/build-check.sh"   # build units of three modules written by #mp_emit_mods, compiled and linked by mpc --build
+  "scripts/check/build-check.sh --selftest"
   "scripts/check/unit-check.sh"   # unit files compiled by mpc against compile in process, both targets
   "scripts/check/unit-check.sh --selftest"
   "scripts/check/scale-check.sh"   # 12,000 functions compiled by mpc within a bound on CPU time, both targets

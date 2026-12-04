@@ -2,6 +2,7 @@ module
 
 public import Millipede.Top.Modules
 public import Millipede.Top.BuildOne
+public import Millipede.Top.ModUnit
 
 @[expose] public section
 
@@ -43,6 +44,14 @@ relocatable x64 Linux object `OBJ`, whose undefined symbols are those C function
 ledger next to it. The system linker links the object with the C code, and no theorem covers what
 it makes. The driver prints the object's entry symbol and its stack bound, or says that the object
 relies on the system linker's default stack when a C function declares no stack.
+
+`lake exe mpc --build UNIT… -o FILE` compiles the build units that `#mp_emit_mods` writes, in the
+order given, each with `Mod.build`'s backend against the signatures of the units before it, and links
+them with Millipede's linker into the executable `FILE`. When the units declare C functions it
+writes instead a relocatable object for the system linker with `Mod.objectC` and prints its entry
+symbol and stack bound. A single argument that names a directory stands for the units its
+`modules.txt` lists. The ledger, written next to `FILE`, names the program's theorems. The Core
+passes are those the units were written with, and the backend options act as for a unit.
 -/
 
 open Millipede
@@ -53,7 +62,7 @@ def unitDir : IO System.FilePath := do
 
 /-- The help text. -/
 def usage : String :=
-  "usage: mpc [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n       mpc [--target T] --module <unit> --sigs <dir> -o <obj>\n       mpc [--target T] --link <obj>... -o <file>\n       mpc --imports <unit> --sigs <dir>\n       mpc --object <unit> -o <obj>\n       mpc [--target T] --one <unit> -o <file>\n" ++
+  "usage: mpc [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n       mpc [--target T] --module <unit> --sigs <dir> -o <obj>\n       mpc [--target T] --link <obj>... -o <file>\n       mpc --imports <unit> --sigs <dir>\n       mpc --object <unit> -o <obj>\n       mpc [--target T] --one <unit> -o <file>\n       mpc [--target T] --build <unit>... -o <file>\n" ++
     "<unit>: a unit file written by #mp_emit, or the name of one in .lake/units (or $MP_UNITS)\n" ++
     "passes: " ++ ", ".intercalate Opt.names ++ "\n" ++
     "targets: " ++ ", ".intercalate (targets.map (·.name)) ++
@@ -233,6 +242,53 @@ def linkModules (target : Option String) (objs : List String) (out : String) (o 
     IO.println s!"mpc: linked {ms.size} modules to {out} ({bs.length} bytes, {tname})"
     return 0
 
+/-- The build unit files that the arguments `args` name: the files `modules.txt` lists when the one
+argument is a directory, and the arguments themselves otherwise. -/
+def unitFiles (args : List String) : IO (List System.FilePath) := do
+  match args with
+  | [d] =>
+    if ← System.FilePath.isDir d then
+      let names := (← IO.FS.readFile (System.FilePath.mk d / "modules.txt")).splitOn "\n"
+      let kept : List String := names.filter (· ≠ "")
+      return kept.map fun (n : String) => (System.FilePath.mk d) / n
+    else return [d]
+  | _ => return args.map System.FilePath.mk
+
+/-- Compiles the build units `args` in order and links them to `out`, with the ledger next to it. -/
+def buildUnits (target : Option String) (args : List String) (out : String) (o : Compile.Options) :
+    IO UInt32 := do
+  match Target.ofOption (← targetName target) with
+  | .error err => IO.eprintln s!"mpc: {err}\n{usage}"; return 2
+  | .ok t =>
+  unless t.name == x64Linux.name do
+    IO.eprintln s!"mpc: no module backend for {t.name}"; return 1
+  let mut us : Array ModUnit := #[]
+  for f in ← unitFiles args do
+    match ← readWith ModUnitFile.read f with
+    | .error err => IO.eprintln s!"mpc: {err}"; return 1
+    | .ok u => us := us.push u
+  match ModUnit.buildAll o us.toList with
+  | .error err => IO.eprintln s!"mpc: {err}"; return 1
+  | .ok outs =>
+  match ModUnit.link o us.toList outs with
+  | .error err => IO.eprintln s!"mpc: {err}"; return 1
+  | .ok (.image bs) =>
+    IO.FS.writeBinFile out ⟨bs.toArray⟩
+    IO.setAccessRights out
+      { user := { read := true, write := true, execution := true },
+        group := { read := true, execution := true },
+        other := { read := true, execution := true } }
+    IO.FS.writeFile (out ++ ".ledger.txt") (ModUnit.ledger us.toList outs "executable" bs.length)
+    IO.println s!"mpc: built {us.size} modules into {out} ({bs.length} bytes, {t.name}) and {out}.ledger.txt"
+    return 0
+  | .ok (.object obj) =>
+    IO.FS.writeBinFile out obj.bytes
+    IO.FS.writeFile (out ++ ".ledger.txt")
+      (ModUnit.ledger us.toList outs s!"object, entry {obj.entry}" obj.bytes.size)
+    IO.println s!"mpc: built {us.size} modules into {out} ({obj.bytes.size} bytes, x64-linux object, entry {obj.entry}) and {out}.ledger.txt"
+    IO.println s!"mpc: stack {objStackText (us.toList.flatMap (·.cImports)).eraseDups obj.stack}"
+    return 0
+
 /-- Apply the optimisation flags `--no-opt` and `--no-opt-<pass>` to `o`, and return the other
 arguments. -/
 def optFlags (o : Opt.Config) : List String → Except String (Opt.Config × List String)
@@ -281,6 +337,13 @@ def main (args0 : List String) : IO UInt32 := do
   | ["--one", u, "-o", out] => buildOneModule none u out o
   | ["--target", t, "--one", u, "-o", out] => buildOneModule (some t) u out o
   | ["--target", t, "--module", u, "--sigs", d, "-o", out] => buildModule (some t) u d out o
+  | "--build" :: rest | "--target" :: _ :: "--build" :: rest =>
+    let t := match args.filter (fun a => !flags.contains a) with
+      | "--target" :: t :: _ => some t
+      | _ => none
+    match rest.reverse with
+    | out :: "-o" :: us@(_ :: _) => buildUnits t us.reverse out o
+    | _ => IO.eprintln usage; return 2
   | "--link" :: rest | "--target" :: _ :: "--link" :: rest =>
     let t := match args.filter (fun a => !flags.contains a) with
       | "--target" :: t :: _ => some t

@@ -5,7 +5,8 @@
 # unit on both targets, each compile within `SCALE_BOUND` seconds of CPU time (11 by default, while
 # a backend whose passes look functions up in lists takes several times the bound), and the images
 # run, each natively on a host of its architecture and under qemu elsewhere, and exit with that
-# status.
+# status. `mpc --build` compiles the program's build unit `.lake/test-scale-units` within the same
+# bound, and that image exits with the same status.
 # `--selftest` requires the check to fail with a bound of 0.01 seconds and with a wrong exit status.
 # The default bound is measured on the x86_64 host: a compile takes 2.1 to 2.9 s of CPU time on an
 # idle machine and 5.4 to 7.3 s while the rest of scripts/check/run-tests.sh runs beside it, which
@@ -19,7 +20,8 @@ cd "$(dirname "$0")/../.."
 source scripts/host.sh
 mode="${1:-}"
 mp_build mpc Tests.Scale >/dev/null
-[ -s .lake/test-scale.mpu ] && [ -s .lake/test-scale.expect ] || mp_lean Tests/Scale.lean >/dev/null
+[ -s .lake/test-scale.mpu ] && [ -s .lake/test-scale.expect ] && [ -s .lake/test-scale-units/modules.txt ] ||
+  mp_lean Tests/Scale.lean >/dev/null
 MPC=.lake/build/bin/mpc
 # A compile that runs longer than WALL seconds of wall-clock time is killed and counts as refused,
 # so a backend that no longer terminates in reasonable time fails the check instead of hanging it.
@@ -47,13 +49,13 @@ check() {
   return "$fail"
 }
 
-# one_check BOUND WANT: compiles the unit as one module linked alone (`mpc --one`, x64 only) within
-# BOUND seconds of CPU time and runs the image. The module path takes about as long as the
-# whole-program compile, so it has the same bound.
+# one_check BOUND WANT: compiles the program's build unit, one module linked alone (`mpc --build`,
+# x64 only), within BOUND seconds of CPU time and runs the image. The module path takes about as
+# long as the whole-program compile, so it has the same bound.
 one_check() {
   local bound="$1" want="$2" secs rc=0
-  if ! /usr/bin/time -f %U -o "$tmp/time-one" timeout "$WALL" "$MPC" --no-opt --target x64-linux --one \
-      .lake/test-scale.mpu -o "$tmp/img-one" > /dev/null; then echo "scale-check: one module: refused"; return 1; fi
+  if ! /usr/bin/time -f %U -o "$tmp/time-one" timeout "$WALL" "$MPC" --build \
+      .lake/test-scale-units -o "$tmp/img-one" > /dev/null; then echo "scale-check: one module: refused"; return 1; fi
   secs="$(tail -n 1 "$tmp/time-one")"
   echo "scale-check: one module: ${secs}s of CPU time"
   awk -v s="$secs" -v b="$bound" 'BEGIN { exit !(s <= b) }' ||

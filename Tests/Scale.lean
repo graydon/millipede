@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Top.Driver
+public import Millipede.Top.ModUnit
 meta import Millipede.Top.Driver
+meta import Millipede.Top.ModUnit
 
 @[expose] public section
 
@@ -16,8 +18,9 @@ step exits with the word that `f1` returns for the root 0.
 
 Building this file writes the unit file `.lake/test-scale.mpu` of `treeProg scaleN` for both
 targets, made by the frontend with every Core pass off so that no call is inlined, and the
-expected exit status to `.lake/test-scale.expect`. The script compiles the unit with `mpc` on both
-targets within a bound on CPU time and runs the images.
+expected exit status to `.lake/test-scale.expect`. It also writes the program as one build unit to
+`.lake/test-scale-units`, again with every Core pass off. The script compiles the unit file with
+`mpc` and the build unit with `mpc --build`, each within a bound on CPU time, and runs the images.
 -/
 
 namespace Millipede.Tests.Scale
@@ -79,6 +82,9 @@ def scaleUnit : CompUnit :=
 #guard_msgs in
 #eval show IO Bool from do
   IO.FS.writeBinFile ".lake/test-scale.mpu" (UnitFile.writeBytes scaleUnit)
+  -- the program as one build unit, without Core passes
+  let .ok 1 ← ModUnit.writeAll { opt := Opt.Config.none } ".lake/test-scale-units" (treeProg scaleN)
+      [ModUnit.oneSrc "main" (treeProg scaleN)] ("treeProg", "timing") [] | return false
   IO.FS.writeFile ".lake/test-scale.expect" s!"{(treeVal scaleN 64 1 0).toNat % 256}\n"
   -- every function of the tree is a distinct function of the lowered program
   return scaleUnit.secs.all fun s => s.code.cands.all fun c => match c.2 with

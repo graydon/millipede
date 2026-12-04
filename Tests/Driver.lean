@@ -1,9 +1,9 @@
 module
 
 public import Millipede.Top.Examples
-public import Millipede.Meta.Emit
+public import Millipede.Meta.EmitMods
 meta import Millipede.Top.Examples
-meta import Millipede.Meta.Emit
+meta import Millipede.Meta.EmitMods
 
 @[expose] public section
 
@@ -11,15 +11,14 @@ meta import Millipede.Meta.Emit
 # Tests for the driver's safety check
 
 The compiler's soundness theorem takes `p.Safe` as a premise, so the driver refuses a program
-whose `p.safe` is not proved. `#mp_compile` and `mp_entry%`, which fills the registry of `mpc`,
-name the missing theorem, and an `Entry` cannot be built without the proof. A program with
-`p.safe` compiles to the bytes that `Entry.emit`, the driver's path through the entry's unit,
-writes for it.
+whose `p.safe` is not proved. `#mp_emit_mods`, which writes a program's build units, and
+`mp_entry%`, which fills the registry of `mpc`, name the missing theorem, and an `Entry` cannot be
+built without the proof. The build unit of a program with `p.safe` names that theorem for the
+ledger.
 
 The refused programs are one with no safety proof, two whose step or invariant has open goals,
 one whose `safe` is the incomplete-proof marker and one whose `safe` rests on a user axiom. Each
-`#guard_msgs` fails if its command succeeds, and the byte comparison fails if `#mp_compile` and
-`Entry.emit` disagree. Unknown target names are refused too.
+`#guard_msgs` fails if its command succeeds. Unknown target names are refused too.
 -/
 
 namespace Millipede.Tests.Driver
@@ -31,7 +30,7 @@ def noSafe : Program := Examples.exit42
 
 /-- error: refused: `Millipede.Tests.Driver.noSafe.safe` is not proved. `compile_sound` needs `Millipede.Tests.Driver.noSafe.Safe`, so an image of `Millipede.Tests.Driver.noSafe` would carry no guarantee. -/
 #guard_msgs in
-#mp_compile noSafe ".lake/test-driver-nosafe"
+#mp_emit_mods noSafe ".lake/test-driver-nosafe"
 
 /-- error: refused: `Millipede.Tests.Driver.noSafe.safe` is not proved. `compile_sound` needs `Millipede.Tests.Driver.noSafe.Safe`, so an image of `Millipede.Tests.Driver.noSafe` would carry no guarantee. -/
 #guard_msgs in
@@ -55,7 +54,7 @@ mp program half (root : UInt64) init hInit step hStep
 
 /-- error: refused: `Millipede.Tests.Driver.half.safe` is not proved. `compile_sound` needs `Millipede.Tests.Driver.half.Safe`, so an image of `Millipede.Tests.Driver.half` would carry no guarantee. Missing: `Millipede.Tests.Driver.hStep.safe` (see the messages at their definitions; prove each with `mp prove`). -/
 #guard_msgs in
-#mp_compile half ".lake/test-driver-half"
+#mp_emit_mods half ".lake/test-driver-half"
 
 -- A program whose invariant goals are open.
 set_option mp.autoSpec false in
@@ -67,7 +66,7 @@ mp program halfInv (root : UInt64) init hInit step hStep invariant (fun r => r <
 
 /-- error: refused: `Millipede.Tests.Driver.halfInv.safe` is not proved. `compile_sound` needs `Millipede.Tests.Driver.halfInv.Safe`, so an image of `Millipede.Tests.Driver.halfInv` would carry no guarantee. Missing: `Millipede.Tests.Driver.hStep.safe`, `Millipede.Tests.Driver.halfInv.inv_init`, `Millipede.Tests.Driver.halfInv.inv_step` (see the messages at their definitions; prove each with `mp prove`). -/
 #guard_msgs in
-#mp_compile halfInv ".lake/test-driver-halfinv"
+#mp_emit_mods halfInv ".lake/test-driver-halfinv"
 
 /-! ## A `p.safe` that is not a complete proof is refused
 
@@ -95,7 +94,7 @@ run_cmd liftCoreM do
 
 /-- error: refused: `Millipede.Tests.Driver.sorried.safe` depends on [sorryAx] (`sorryAx`: an incomplete proof, or one with elaboration errors), axioms `#audit` rejects; the ledger would claim a safety proof that does not exist -/
 #guard_msgs in
-#mp_compile sorried ".lake/test-driver-sorried"
+#mp_emit_mods sorried ".lake/test-driver-sorried"
 
 /-- error: refused: `Millipede.Tests.Driver.sorried.safe` depends on [sorryAx] (`sorryAx`: an incomplete proof, or one with elaboration errors), axioms `#audit` rejects; the ledger would claim a safety proof that does not exist -/
 #guard_msgs in
@@ -103,7 +102,7 @@ example : Entry := mp_entry% "sorried" "" sorried
 
 /-- error: refused: `Millipede.Tests.Driver.axed.safe` depends on [Millipede.Tests.Driver.trustMe], axioms `#audit` rejects; the ledger would claim a safety proof that does not exist -/
 #guard_msgs in
-#mp_compile axed ".lake/test-driver-axed"
+#mp_emit_mods axed ".lake/test-driver-axed"
 
 /-- error: refused: `Millipede.Tests.Driver.axed.safe` depends on [Millipede.Tests.Driver.trustMe], axioms `#audit` rejects; the ledger would claim a safety proof that does not exist -/
 #guard_msgs in
@@ -111,6 +110,7 @@ example : Entry := mp_entry% "axed" "" axed
 
 /-! ## Target names: one spelling, unknown names refused
 
+<<<<<<< ours
 `#mp_compile p "out" "T"`, `mpc --target T` and `MP_TARGET=T` all take a target's full name,
 `x64-linux`, and refuse any other name before writing a file. -/
 
@@ -121,28 +121,31 @@ example : Entry := mp_entry% "axed" "" axed
 /-- info: false -/
 #guard_msgs in
 #eval System.FilePath.pathExists ".lake/test-driver-arm65"
+=======
+`mpc --target T` and `MP_TARGET=T` take a target's full name, `x64-linux`, and refuse any other
+name before writing a file. -/
+>>>>>>> theirs
 
+#guard (Target.ofOption (some "arm65")).toBool == false
 #guard (Target.ofOption (some "arm64")).toBool == false
 #guard (Target.ofOption (some "a64")).toBool == false
 #guard ((Target.ofOption (some "arm64-linux")).toOption.map (·.name)) == some "arm64-linux"
 #guard ((Target.ofOption none).toOption.map (·.name)) == some "x64-linux"
 
-/-! ## A proved program compiles to the bytes `mpc` writes -/
+/-! ## A proved program's unit names its safety theorem -/
 
+set_option mp.emit.oneModule true in
 #guard_msgs (drop info) in
-#mp_compile Examples.PoolTally.prog ".lake/test-driver-pooltally"
+#mp_emit_mods Examples.PoolTally.prog ".lake/test-driver-pooltally"
 
 /-- info: true -/
 #guard_msgs in
 #eval show IO Bool from do
-  let a ← IO.FS.readBinFile ".lake/test-driver-pooltally"
-  -- the backend on the entry's unit, as `lake exe mpc pooltally -o FILE` runs it from the file
-  let some e := Examples.registry.find? (·.name == "pooltally") | return false
-  let .ok _ ← e.emit ".lake/test-driver-mpc-pooltally" | return false
-  let b ← IO.FS.readBinFile ".lake/test-driver-mpc-pooltally"
-  let l ← IO.FS.readFile ".lake/test-driver-pooltally.ledger.txt"
-  return a.data == b.data && a.size > 0 &&
-    (l.splitOn "safety    : Millipede.Examples.PoolTally.prog.safe : p.Safe").length == 2
+  let bs ← IO.FS.readBinFile ".lake/test-driver-pooltally/main.mpb"
+  let .ok u := ModUnitFile.read bs.data.toList | return false
+  let ledger := ModUnit.ledger [u] [] "" 0
+  return u.thms == ["Millipede.Examples.PoolTally.prog.safe"] &&
+    (ledger.splitOn "theorems  : Millipede.Examples.PoolTally.prog.safe").length == 2
 
 -- Every registered instance names its safety theorem.
 #guard Examples.registry.all (·.safeThm.endsWith ".safe")

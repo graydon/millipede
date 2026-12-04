@@ -1,0 +1,129 @@
+module
+
+public import Millipede.Meta.EmitMods
+public import Millipede.Top.Examples
+public import Millipede.Top.BuildOne
+public import Tests.Sep.B
+meta import Millipede.Meta.EmitMods
+meta import Millipede.Top.Examples
+meta import Millipede.Top.BuildOne
+meta import Tests.Sep.B
+
+@[expose] public section
+
+/-!
+# Build units
+
+`#mp_emit_mods` writes one build unit per module of a program, and `mpc --build` compiles the
+units in order and links them. The program `mbProg` here calls `blend` of the Lean module
+`Tests.Sep.B`, which calls `mix`, `twist` and `addN` of `Tests.Sep.A`, so it has three modules.
+The suite writes its units to `.lake/test-modbuild`, builds them from the files in process and
+requires the bytes of `Mod.buildAll` on the module sources, linked, and writes those bytes to
+`.lake/test-modbuild.ref`. `scripts/check/build-check.sh` requires `mpc --build` to write the same
+bytes and runs them. One-module units of `pooltally` give the bytes of `Mod.buildOne`. The
+command refuses a program without a safety proof, and building the units in the wrong order is
+refused because an import has no signature yet.
+-/
+
+namespace Millipede.Tests.ModBuild
+
+open Millipede Millipede.Tests.Sep
+
+mp extern noreturn "exit" mbExit (code : UInt64) : UInt64
+
+/-- The root starts at 0. -/
+mp def mbInit : UInt64 := 0
+
+/-- Counts the steps, and at the third exits with the status `blend 3 + mix 1`. -/
+mp def mbStep (r : &mut UInt64) : Unit := do
+  r := r +% 1
+  if r == 3 then
+    let _x := mbExit (B.blend r +% A.mix 1)
+    ()
+  else ()
+
+mp program mbProg (root : UInt64) init mbInit step mbStep
+
+/-! ## Units of three modules -/
+
+/-- info: declared the sources of 3 modules of `Millipede.Tests.ModBuild.mbProg` and `Millipede.Tests.ModBuild.mbProg.modSrcs_resolved`
+---
+info: wrote 3 build units to .lake/test-modbuild; safety: `Millipede.Tests.ModBuild.mbProg.safe` -/
+#guard_msgs in
+#mp_emit_mods mbProg ".lake/test-modbuild"
+
+/-- The exit status of the program, computed in Lean: `blend 3 + mix 1`, where `addN (n := 3) 0`
+is 3. -/
+def expected : UInt64 :=
+  let mix := fun (x : UInt64) => x * 3 + 7
+  let twist := fun (x y : UInt64) => mix x + mix y * 5
+  (twist 3 4 + mix 3 + 3 + mix 1) % 256
+
+/-- The units listed in the file `modules.txt` of directory `dir`, read from their files. -/
+def readUnits (dir : String) : IO (Except String (List ModUnit)) := do
+  let names := ((← IO.FS.readFile (dir ++ "/modules.txt")).splitOn "\n").filter (· ≠ "")
+  let mut us : Array ModUnit := #[]
+  for n in names do
+    match ModUnitFile.read (← IO.FS.readBinFile (dir ++ "/" ++ n)).data.toList with
+    | .ok u => us := us.push u
+    | .error e => return .error e
+  return .ok us.toList
+
+/-- The image of the program's module sources compiled by `Mod.buildAll` and linked, in process. -/
+def refImage : Except String (List UInt8) := do
+  Mod.link (Mod.x64Tgt {}) (← Mod.buildAll {} mbProg.modSrcs)
+
+/-- The image that the units read from `dir` build and link to, as `mpc --build` builds them. -/
+def unitImage (dir : String) : IO (Except String (List UInt8)) := do
+  match ← readUnits dir with
+  | .error e => return .error e
+  | .ok us => return do
+    let outs ← ModUnit.buildAll {} us
+    match ← ModUnit.link {} us outs with
+    | .image bs => pure bs
+    | .object _ => throw "an object"
+
+-- The units are the three modules in the order of compilation, each with its imports, and the root
+-- module comes last.
+/-- info: Except.ok [("Tests.Sep.A", 0), ("Tests.Sep.B", 3), ("Tests.ModBuild", 2)] -/
+#guard_msgs in
+#eval show IO _ from do
+  return (← readUnits ".lake/test-modbuild").map (·.map fun u => (u.name, u.blocks.length))
+
+-- The units read from the files build the bytes of `Mod.buildAll` on the sources, which are
+-- written, with the exit status, for scripts/check/build-check.sh.
+/-- info: true -/
+#guard_msgs in
+#eval show IO Bool from do
+  let .ok bs ← unitImage ".lake/test-modbuild" | return false
+  let .ok ref := refImage | return false
+  IO.FS.writeBinFile ".lake/test-modbuild.ref" ⟨ref.toArray⟩
+  IO.FS.writeFile ".lake/test-modbuild.expect" s!"{expected}\n"
+  return bs == ref
+
+-- Built in the reverse order, the root module finds no signature for its imports.
+#guard_msgs (drop info) in
+#eval show IO Bool from do
+  let .ok us ← readUnits ".lake/test-modbuild" | return false
+  return !(ModUnit.buildAll {} us.reverse).toBool
+
+/-! ## One module -/
+
+set_option mp.emit.oneModule true in
+/-- info: wrote 1 build units to .lake/test-modbuild-pool; safety: `Millipede.Examples.PoolTally.prog.safe` -/
+#guard_msgs in
+#mp_emit_mods Examples.PoolTally.prog ".lake/test-modbuild-pool"
+
+-- One module that holds every function builds the bytes of `Mod.buildOne`.
+/-- info: true -/
+#guard_msgs in
+#eval show IO Bool from do
+  let .ok bs ← unitImage ".lake/test-modbuild-pool" | return false
+  return match Mod.buildOne {} Examples.PoolTally.prog x64Linux with
+    | .ok ref => bs == ref.data.toList
+    | .error _ => false
+
+/-- Reading a build unit file gives back the unit written. -/
+example (u : ModUnit) : ModUnitFile.read (ModUnitFile.write u) = .ok u := ModUnitFile.read_write u
+
+end Millipede.Tests.ModBuild

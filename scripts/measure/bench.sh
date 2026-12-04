@@ -75,14 +75,23 @@ for p in $PROGS; do
       unit="$OUT/$p.mpu" ;;
     httpd)
       lake build Examples.Httpd.Image >/dev/null
-      if ! newer .lake/httpd.mpu .lake/build/lib/libmillipede_Millipede.so; then mp_lean Examples/Httpd/Image.lean >/dev/null; fi
+      if ! newer .lake/httpd.mpu .lake/build/lib/libmillipede_Millipede.so || [ ! -d .lake/httpd-units ]; then
+        mp_lean Examples/Httpd/Image.lean >/dev/null; fi
       unit=.lake/httpd.mpu ;;
     revchunks)
       scripts/check/units.sh >/dev/null
+      if ! newer "$OUT/revchunks-units/modules.txt" bench/mp/Revchunks.lean .lake/build/lib/libmillipede_Millipede.so; then
+        mp_lean bench/mp/Revchunks.lean >/dev/null; fi
       unit=revchunks ;;
   esac
   for a in $ARCHS; do
-    "$MPC" ${MPC_FLAGS:-} --target "$a-linux" "$unit" -o "$OUT/mp/$p.$a" >/dev/null
+    # x64 Linux compiles the program's build units, written next to its unit file, with `mpc --build`
+    units="${unit%.mpu}-units"; [ "$p" = revchunks ] && units="$OUT/revchunks-units"
+    if [ "$a" = x64 ] && [ -d "$units" ]; then
+      "$MPC" ${MPC_FLAGS:-} --build "$units" -o "$OUT/mp/$p.$a" >/dev/null
+    else
+      "$MPC" ${MPC_FLAGS:-} --target "$a-linux" "$unit" -o "$OUT/mp/$p.$a" >/dev/null
+    fi
   done
 done
 

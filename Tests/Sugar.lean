@@ -1,9 +1,9 @@
 module
 
 public import Millipede.Meta.MpDef
-public import Millipede.Meta.Emit
+public import Millipede.Meta.EmitMods
 meta import Millipede.Meta.MpDef
-meta import Millipede.Meta.Emit
+meta import Millipede.Meta.EmitMods
 
 @[expose] public section
 
@@ -15,7 +15,7 @@ Each of these forms is elaborated to a term that could be written by hand withou
 suite checks the value of each form on examples and that `f.safe` and `f.spec` are proved
 automatically for a function that uses it. For each form a copy of one function is elaborated
 with a seeded bug in that form's translation, and the copy fails an example that the original
-passes. A program that uses a Lean constant is written as a unit file by `#mp_emit`, which
+passes. A program that uses a Lean constant is written as a build unit by `#mp_emit_mods`, which
 evaluates the constant to a number.
 -/
 
@@ -96,13 +96,14 @@ def countProg : Program := ⟨Ty.u64, cInit.exp, cStep.exp⟩
 theorem countProg.safe : countProg.Safe := Program.safe_of_total _ (by decide) (by decide)
 
 #guard_msgs (drop info) in
-#mp_emit countProg ".lake/test-sugar-count.mpu"
+#mp_emit_mods countProg ".lake/test-sugar-count"
 
 /-- info: true -/
 #guard_msgs in
 #eval show IO Bool from do
-  let .ok u ← CompUnit.readFile ".lake/test-sugar-count.mpu" | return false
-  return u.name == "Millipede.Tests.Sugar.countProg"
+  let bs ← IO.FS.readBinFile ".lake/test-sugar-count/main.mpb"
+  let .ok u := ModUnitFile.read bs.data.toList | return false
+  return u.prog.1 == "Millipede.Tests.Sugar.countProg"
 
 /-! ## References to temporaries and whole arrays as slices -/
 
