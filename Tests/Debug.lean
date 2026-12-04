@@ -2,10 +2,10 @@ module
 
 public import Millipede.Meta.MpDef
 public import Millipede.Meta.DebugLines
-public import Millipede.Top.ModFrontC
+public import Millipede.Top.ModFront
 public import Millipede.Object.DebugObj
 meta import Millipede.Meta.MpDef
-meta import Millipede.Top.ModFrontC
+meta import Millipede.Top.ModFront
 meta import Millipede.Object.DebugObj
 
 @[expose] public section
@@ -57,7 +57,7 @@ def modD : ModSrc :=
   { name := "dbg", own := Mod.coreDefs pD, exports := [], imports := [],
     cImports := pD.cExts, root := some pD }
 
-def outD : Except String Mod.Out := Mod.buildC { opt := Opt.Config.none } modD fun _ => none
+def outD : Except String Mod.Out := Mod.build { opt := Opt.Config.none } modD fun _ => none
 
 /-- The type table: the two integer types of `Pt`'s fields, `Pt`, a pointer to it and an array of
 four bytes. -/

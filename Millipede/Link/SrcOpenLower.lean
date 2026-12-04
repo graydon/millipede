@@ -428,7 +428,7 @@ theorem ExportSite.Ok.code {x : ExportSite} {k : Nat} {src : ExportSrc} {entry :
     (ok : x.Ok k src entry) : ExportCode x.o x.modOf x.top x.extras x.p src.fn := by
   cases ok.source with
   | added hx => exact ExportCode.of_added ok.split ok.coh hx
-  | lowered _ _ code _ _ _ _ => exact code
+  | lowered _ _ code _ _ _ => exact code
 
 /-- The entry map of a compiled export whose function returns words and has at most six
 parameters pins each of them to its C argument register. The module compile checks every export's

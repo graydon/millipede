@@ -57,6 +57,13 @@ def outs : Except String (List Mod.Out) := outsWith {}
 #guard_msgs in
 #eval (Mod.build {} { modA with exports := ["g"] } fun _ => none).toBool
 
+-- A module with an own function of the name of one of its interface definitions is refused by the
+-- front's check of its names, so a name it calls means one function; the unit itself splits.
+/-- info: (true, false) -/
+#guard_msgs in
+#eval ((Mod.frontUnit {} { modRoot with own := fDef :: modRoot.own }).toBool,
+  (Mod.front {} { modRoot with own := fDef :: modRoot.own }).toBool)
+
 /-- The two modules compiled with the declarations `da` recorded for `f` in `A` and `dr` in the
 root module, and linked. -/
 def linkDecls (da dr : Mod.Decl) : Except String Image := do

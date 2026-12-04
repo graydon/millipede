@@ -204,6 +204,38 @@ theorem Part.sig_stack_le {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.pa
     simp only [hsg', Option.map_some, Option.getD_some, Export.imp]
     omega
 
+/-- The stack of export `j` of a compiled module is the stack its signature records when each
+import declares the stack its own signature records, because both are the module's need with each
+import counted at the same stack rounded to words. -/
+theorem Part.sig_stack_eq {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
+    {imps : List Export} (hI : imps.length = P.base)
+    (hst : ∀ (g : Nat) (e : Export) (sg : Mod.Sig), imps[g]? = some e → P.out.imports[g]? = some sg →
+      e.sig.stack = sg.stack)
+    {j : Nat} {fn : Lin.Fn} {sg : Mod.Sig} (hsg : P.out.exports[j]? = some sg) :
+    (P.sig (imps.map (Export.imp P.k)) j fn).stack = sg.stack := by
+  have hdrop : (viewP P.out P.passes).funs.drop (imps.map (Export.imp P.k)).length = P.passes.p := by
+    simp [viewP, view, hI]
+  have hrec : sg.stack = (Mod.stacksOf P.frameModel P.out.imports P.passes.p).getD (P.base + j) 0 := by
+    rw [M.exports.choose_spec] at hsg; exact Mod.expsOf_stack hsg
+  rw [hrec]
+  show (needsOpen P.frameModel _ _).getD (P.base + j) 0 = _
+  unfold needsOpen Mod.stacksOf
+  rw [hdrop]
+  -- the imports' stacks, rounded to words, are the recorded ones, rounded
+  congr 2
+  apply List.ext_getElem?
+  intro i
+  simp only [List.getElem?_map]
+  cases he : imps[i]? with
+  | none =>
+    have : P.out.imports[i]? = none := List.getElem?_eq_none (by
+      have := List.getElem?_eq_none_iff.1 he; simp only [base] at hI; omega)
+    simp [this]
+  | some e =>
+    obtain ⟨sg', hsg'⟩ : ∃ sg', P.out.imports[i]? = some sg' := ⟨_, List.getElem?_eq_getElem (by
+      have := (List.getElem?_eq_some_iff.1 he).1; simp only [base] at hI; omega)⟩
+    simp [hsg', Export.imp, hst i e sg' he hsg']
+
 /-! ## The contract of each export -/
 
 /-- The constant of export `j`'s bound under the certificate `Ct`: its entry sequence, its save

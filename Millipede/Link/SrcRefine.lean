@@ -212,7 +212,7 @@ theorem exportRefines : ExportRefines.Statement := by
   cases ok.source with
   | added hx =>
     rw [resultDef_append_of_get hx] at hf; cases hf; exact FnDef.Refines.refl _
-  | lowered hn hg _ _ hcoh hstack _ =>
+  | lowered hn hg _ _ hcoh hstack =>
     -- the optimised table reads `src.fn` under its name
     have he : Mod.resultDef (x.extras ++ Mod.coreDefs
         (Mod.optimized x.o x64Linux x.p (x.extras.map (·.name)))) src.fn.name = some src.fn := by

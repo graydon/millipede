@@ -6,7 +6,7 @@
 # executable must exit with status 42. The unit of pC, written to a unit file, goes through
 # `lake exe mpc --object` too, whose object must link and exit with 42 in the same way and whose
 # ledger must list the C functions' declared costs and stacks. The modules lib and root of
-# Tests/CExtern.lean, compiled for the system linker by Mod.buildC and written as one object by
+# Tests/CExtern.lean, compiled for the system linker by Mod.build and written as one object by
 # Mod.objectC, must link and exit with 42 in the same way.
 # Exit status 0 means every check passed.
 set -euo pipefail

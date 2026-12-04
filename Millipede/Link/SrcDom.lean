@@ -109,9 +109,7 @@ structure ExportSite where
 evidence). An added function is compiled as it is. Any other export is a function of the optimised
 program, which the driver lowers, and it comes with the facts `ExportCode` of the driver's lowering
 and the facts that relate it to its source definition: the program calls each function with that
-function's body, the compile's check `Mod.checkExportStack` accepts the export, and the export's
-block holds the block of its source definition, by value and by reference, which an importer
-compiled against that definition sets up for each call. `ExportLowered.Statement` says that the
+function's body, and the compile's check `Mod.checkExportStack` accepts the export. `ExportLowered.Statement` says that the
 driver's lowering gives the facts `ExportCode`. -/
 inductive ExportFn (x : ExportSite) (f : FnDef) : Prop
   /-- `f` is an added function of the driver -/
@@ -124,7 +122,6 @@ inductive ExportFn (x : ExportSite) (f : FnDef) : Prop
       (coh : x.p.Coh (x.extras ++ Mod.coreDefs x.p))
       (stack : Mod.checkExportStack x64Linux.frameModel (x.extras ++ Mod.coreDefs x.p)
         (x.extras ++ Mod.coreDefs (Mod.optimized x.o x64Linux x.p (x.extras.map (·.name)))) [f.name] = .ok ())
-      (frame : ∀ f0, Mod.resultDef (x.extras ++ Mod.coreDefs x.p) f.name = some f0 → f0.BlockFits f)
 
 /-- The export at `x` is the compiled export of the function `src.fn`,
 in a module whose frames start at slot `k`, and its signature's entry map is `entry`. These are
@@ -156,7 +153,7 @@ added function, so the driver's check keeps it from being an import of the modul
 theorem ExportFn.refs {x : ExportSite} {f : FnDef} :
     ExportFn x f → ∀ n ∈ f.body.refCallees x.extras, ∃ g ∈ x.extras, n ∈ g.body.refCallees x.extras
   | .added hx => fun _ hn => ⟨f, List.mem_of_find?_eq_some hx, hn⟩
-  | .lowered _ _ _ refs _ _ _ => refs
+  | .lowered _ _ _ refs _ _ => refs
 
 /-- A table whose functions `T₁` come first reads a function of `T₁` by its name through
 `Mod.resultDef`. -/
@@ -164,13 +161,6 @@ theorem resultDef_append_of_get {T₁ T₂ : FnTable} {n : String} {f : FnDef} (
     Mod.resultDef (T₁ ++ T₂) n = some f := by
   simp only [Mod.resultDef, FnTable.get?, List.find?_append] at h ⊢
   rw [h]; rfl
-
-/-- The block of the export's function holds the block of the source definition of its name. -/
-theorem ExportFn.frame {x : ExportSite} {f : FnDef} :
-    ExportFn x f → ∀ f0, Mod.resultDef (x.extras ++ Mod.coreDefs x.p) f.name = some f0 → f0.BlockFits f
-  | .added hx => fun f0 h0 => by
-    rw [resultDef_append_of_get hx] at h0; cases h0; exact FnDef.BlockFits.refl _
-  | .lowered _ _ _ _ _ _ frame => frame
 
 /-- Every import `g` of a module whose frames start at slot `k`, whose signature is `sigs[g]`, is
 the compiled export of the added function of `extras` that the signature names. Its precondition

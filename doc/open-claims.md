@@ -13,16 +13,13 @@ a theorem proves it or when it is listed here.
   root program: no compiler of one module from its own source exists yet, so the statement takes
   it as a parameter `build`.
 - `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone by
-  `Mod.build` link to bytes sound for the root program: `modules_sound_eq` proves it for interface
-  definitions equal to the exporters' functions. The link theorems (`ImpLink.Ok`) take an
-  exporter's function that refines the interface definition, as `LinkSrc` gives, but also need the interface definition's frame to be no
-  larger than the exporter's, because an importer's call of an import pushes the interface
-  definition's frame within the export's stack, and `LinkSrc` does not give that bound. The importer
-  can check the bound itself, because it holds both the interface definition `f` and the recorded
-  signature `sg` of its name: `Mod.build` refuses unless `(Flat.callFrame f.body).data ≤ sg.stack`
-  and, for a function with reference parameters of modes `modes`,
-  `(callRefFrame f.body (varRArgs modes)).data ≤ sg.stack`; `ImpLink.Ok.frame` then takes these
-  bounds in place of `f.BlockFits g`, which no module can check because no module sees both bodies.
+  `Mod.build` link to bytes sound for the root program: `modules_sound_words` (Millipede/Link/ModBuild.lean)
+  proves it when every exported function is word-only (`LinkWords`: no reference view, at most six
+  parameters, a canonical result returned in words, and no reference view of an interface
+  definition). Reference exports and imports need the lent ranges of each export's signature in
+  the link proofs (`Part.lent`, `Part.answers`), the export run over `ExportConv` and the
+  importer's hooked reference calls; a by-value export returning through a result pointer needs
+  the same export run.
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
   imports meet their interface definitions' contracts. A compile gives `Part.Compiled`
@@ -34,12 +31,12 @@ a theorem proves it or when it is listed here.
   (`SigConv.lent` of `Mod.Sig.conv`), and an importer hooks only calls by
   value, so `ImpLink.Ok` asks the word convention (`ExportConv.Words`).
 - `ModulesSoundC.Statement` — Millipede/Link/HeadlineC.lean — that modules compiled alone by
-  `Mod.buildC` and written by `Mod.objectC` give an object whose processes run as the root program
+  `Mod.build` and written by `Mod.objectC` give an object whose processes run as the root program
   under `SysLink` and `CAbi`: blocked on `ModulesSound.Statement` and on a C case of the open run
   (`orc_step` in Millipede/Link/OpenRun.lean), which takes `ccallSim` for a selection on
   `Compile.cPlat` whose C calls `Mod.alignOkMod` guards in place of the whole-program `alignOk`.
 - `ModuleC.Statement` — Millipede/Link/HeadlineC.lean — `ModulesSoundC.Statement` for one module
-  that holds the root program and imports nothing: blocked on relating `Mod.buildC`'s selection of
+  that holds the root program and imports nothing: blocked on relating `Mod.build`'s selection of
   the module's view on `Mod.x64TgtC` to the `cPlat` selection that `ccallSound` takes, and
   `Obj.concat` of the module's objects to the assembler's object of that selection.
 - `ExportLowered.Statement` — Millipede/Link/SrcOpenLower.lean — that a function the driver lowers
@@ -156,7 +153,7 @@ affected.
   no symbol outside the program; `Compile.objectC`, which `mpc --object` runs, compiles the program to an object for
   the system linker on x64 Linux, whose run is proved sound under an assumption about what the
   system linker and the loader do. Arm64 and RV64 refuse C calls, and so does a module compiled for Millipede's linker;
-  `Mod.buildC` compiles a module that calls C functions on x64 Linux for the system linker, with
+  `Mod.build` compiles a module that declares C functions on x64 Linux for the system linker, with
   `Mod.objectC` writing the modules as one object, whose run is not yet proved. A C function that returns two
   words declares its second word as a `&mut UInt64` parameter, and the result type
   `(UInt64 × UInt64)` is refused because Core binds one result word. The x64 selector accepts such

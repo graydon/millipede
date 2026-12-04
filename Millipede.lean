@@ -304,7 +304,6 @@ public import Millipede.Compile.LowerRefEntry
 public import Millipede.Top.ModFront
 public import Millipede.Top.ModPlan
 public import Millipede.Object.ModuleC
-public import Millipede.Top.ModFrontC
 public import Millipede.Meta.DebugLines
 public import Millipede.Object.DebugDwarf
 public import Millipede.Object.DebugObj

@@ -337,6 +337,14 @@ theorem importSigs_get {s : Src} {sigs : String → Option Sig} {imps : List Sig
   obtain ⟨n, hn, hf⟩ := mapM_ok_get h g sg hg
   exact ⟨n, hn, (importSigs_one hf).2.1⟩
 
+/-- Each import of a module is the signature that `sigs` gives under its name. -/
+theorem importSigs_name {s : Src} {sigs : String → Option Sig} {imps : List Sig}
+    (h : importSigs s sigs = .ok imps) {sg : Sig} (hs : sg ∈ imps) : sigs sg.name = some sg := by
+  obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hs
+  obtain ⟨n, -, hf⟩ := mapM_ok_get h g sg hg
+  obtain ⟨-, h1, h2⟩ := importSigs_one hf
+  rw [h2]; exact h1
+
 /-- The signatures that `importSigs` finds carry the names the module imports. -/
 theorem importSigs_names {s : Src} {sigs : String → Option Sig} {imps : List Sig}
     (h : importSigs s sigs = .ok imps) : imps.map (·.name) = s.imports := by

@@ -2,14 +2,14 @@ module
 
 public import Millipede.Link.Headline
 public import Millipede.Link.CObject
-public import Millipede.Top.ModFrontC
+public import Millipede.Top.ModFront
 
 @[expose] public section
 
 /-!
 # The headline theorem of modules that call C functions
 
-Modules that call C functions are compiled one at a time by `Mod.buildC` and written by
+Modules that call C functions are compiled one at a time by `Mod.build` and written by
 `Mod.objectC` as one relocatable object, which the system linker links with the C code. A C call
 is one event of the source semantics, answered by the oracle with the C code's result words and
 the bytes it writes into its output buffer. Millipede assumes two things it does not prove: what
@@ -26,13 +26,13 @@ namespace Millipede
 
 open Comp.X64
 
-/-- The modules `ms` compiled for the system linker under `Mod.buildC` with options `o` to the
+/-- The modules `ms` compiled for the system linker under `Mod.build` with options `o` to the
 outputs `outs`, in order, each against the signatures of the modules before it, with sources that
 fit together and C functions that each declare a cost and a stack (proof-only evidence). -/
 structure ModulesBuiltC (o : Compile.Options) (ms : List ModSrc) (outs : List Mod.Out) : Prop where
   /-- module `i` compiled to output `i` against the signatures of the outputs before it -/
   built : ∀ (i : Nat) (m : ModSrc) (out : Mod.Out), ms[i]? = some m → outs[i]? = some out →
-    Mod.buildC o m (Mod.sigsOf (outs.take i)) = .ok out
+    Mod.build o m (Mod.sigsOf (outs.take i)) = .ok out
   /-- there is one output per module -/
   length : outs.length = ms.length
   /-- the sources fit together -/
@@ -54,7 +54,7 @@ def SysSound (p : Program) (obj : Compile.SysObject) : Prop :=
       CAbi symTab Ctx (CodeAt A symTab) (cFns p.cExts P') → CSoundFrom p P' s₀
 
 /-- The headline statement of modules that call C functions, on x64 Linux: modules compiled alone
-by `Mod.buildC` and written by `Mod.objectC` give an object whose processes run as the root
+by `Mod.build` and written by `Mod.objectC` give an object whose processes run as the root
 program, under `SysLink` and `CAbi`. -/
 def ModulesSoundC.Statement : Prop :=
   ∀ (o : Compile.Options) (ms : List ModSrc) (outs : List Mod.Out) (p : Program)
@@ -67,7 +67,7 @@ calls C functions that each declare a cost and a stack: its object for the syste
 def ModuleC.Statement : Prop :=
   ∀ (o : Compile.Options) (m : ModSrc) (out : Mod.Out) (p : Program) (obj : Compile.SysObject),
     m.imports = [] → m.root = some p → p.Coh m.own → p.Safe → cDeclared m.cImports = true →
-    Mod.buildC o m (fun _ => none) = .ok out →
+    Mod.build o m (fun _ => none) = .ok out →
     Mod.objectC (Mod.x64TgtC o) [out] = .ok obj → SysSound p obj
 
 end Millipede

@@ -3,6 +3,7 @@ module
 public import Millipede.Top.Modules
 public import Millipede.Extern.CExt
 public import Millipede.Compile.RefDef
+public import Millipede.Object.ModuleC
 
 @[expose] public section
 
@@ -20,8 +21,10 @@ the imported functions as added functions whose bodies the passes keep at their 
 it, splits off the functions of the imports and returns the module's own unit. A module with a
 root program is compiled as that program, whose module holds the entry function. A module without
 one is compiled as a program that does nothing, with its own functions added, so each of them is
-lowered and exported. `Mod.build` then compiles the unit with `Mod.compile` and records the
-module's declarations in the output.
+lowered and exported. `Mod.build` then compiles the unit and records the module's declarations in
+the output. A module that declares no C functions is compiled with `Mod.compile` for Millipede's
+linker, and one that declares C functions with `Mod.compileC` for the system linker, which resolves
+the calls of those functions.
 
 Before the front, `Mod.build` refuses a module unless every export can cross a module boundary and
 every import's block fits in the stack its signature records. An export crosses when each parameter
@@ -246,15 +249,13 @@ the inliner, so each call of an import stays a call into the module that exports
 def frontOptions (o : Compile.Options) (m : ModSrc) : Compile.Options :=
   { o with opt := { o.opt with noInline := o.opt.noInline ++ m.imports.map (·.name) } }
 
-/-- The unit of module `m` before the backend, under options `o`. It refuses a module that calls C,
+/-- The unit of module `m` before the backend, under options `o`. It refuses a module that
 exports a name that is not one of its own functions or a function whose result is returned in
 words and has padding, and a root module that exports. It runs `Mod.driverSplit` on the module's
 program with the added functions `m.extras` under `frontOptions o m`, at x64 Linux's models, and takes the module that holds
 the entry function when `m` has a root program, and `m`'s module otherwise, with the conventions of
 `m`'s exports recorded in it. -/
 def frontUnit (o : Compile.Options) (m : ModSrc) : Except String Src := do
-  unless m.cImports.isEmpty do
-    throw s!"module {m.name}: calls of C functions are compiled only in a whole program"
   unless m.exports.all fun n => (m.own.get? n).isSome do
     throw s!"module {m.name}: an export is not one of the module's functions"
   if m.root.isSome && !m.exports.isEmpty then
@@ -272,12 +273,16 @@ def frontUnit (o : Compile.Options) (m : ModSrc) : Except String Src := do
     | some s => pure { s with convs := m.convs }
     | none => throw s!"module {m.name}: no functions"
 
-/-- The unit of module `m` that `Mod.frontUnit` gives, after two checks of its names. Every name the
-unit imports must be the name of one of `m`'s interface definitions, so each call that leaves the
-module is a call of an import, and for a module without a root program every export must be a
-function of the unit, so the compiled module exports it under its own name. -/
+/-- The unit of module `m` that `Mod.frontUnit` gives, after three checks of its names. No own
+function of `m` may have the name of one of its interface definitions, so a name the module calls
+means one function. Every name the unit imports must be the name of one of `m`'s interface
+definitions, so each call that leaves the module is a call of an import, and for a module without
+a root program every export must be a function of the unit, so the compiled module exports it
+under its own name. -/
 def front (o : Compile.Options) (m : ModSrc) : Except String Src := do
   let s ← frontUnit o m
+  unless m.imports.all fun f => (m.own.get? f.name).isNone do
+    throw s!"module {m.name}: own function {((m.imports.find? fun f => (m.own.get? f.name).isSome).map (·.name)).getD ""} has the name of an imported function"
   unless s.imports.all fun n => (m.imports.get? n).isSome do
     throw s!"module {m.name}: the unit calls {(s.imports.find? fun n => (m.imports.get? n).isNone).getD ""}, which is not an imported function"
   unless m.root.isSome || m.exports.all fun n => s.fns.any (·.name == n) do
@@ -293,15 +298,17 @@ def Out.recordDecls (out : Out) (decls : List (String × Decl)) : Out :=
 
 /-- The compiler of one module for x64 Linux: from options `o`, the module's source `m` and the
 signatures `sigs` of the functions that earlier modules export, it compiles the unit that
-`Mod.front` gives with `Mod.compile`, or refuses, and records the declarations `m.decls` in the
-output. -/
+`Mod.front` gives, or refuses, and records the declarations `m.decls` in the output. A module that
+declares no C functions is compiled with `Mod.compile`, whose output Millipede's linker links, and
+one that declares C functions with `Mod.compileC` against those declarations, whose output
+`Mod.objectC` writes for the system linker. -/
 def build (o : Compile.Options) (m : ModSrc) (sigs : String → Option Sig) : Except String Out := do
   unless m.exports.all m.exportFits do
     throw s!"module {m.name}: {m.exportMisfit ((m.exports.find? (!m.exportFits ·)).getD "")}, which cannot cross a module boundary"
   if let some f := m.firstBlockOver sigs then
     throw s!"module {m.name}: the block that a call of import {f} pushes exceeds the stack its signature records"
   let s ← front o m
-  let out ← compile (x64Tgt o) o s sigs
+  let out ← if m.cImports.isEmpty then compile (x64Tgt o) o s sigs else compileC o m.cImports s sigs
   pure (out.recordDecls m.decls)
 
 /-- A successful build checked that every export of the module can cross a module boundary and
@@ -325,24 +332,39 @@ signatures that the modules before it export, or the first refusal. -/
 def buildAll (o : Compile.Options) (ms : List ModSrc) : Except String (List Out) :=
   ms.foldlM (fun outs m => do pure (outs ++ [← build o m (sigsOf outs)])) []
 
-/-- A successful build compiled the unit of a successful front and recorded the module's
-declarations in the compile's output. -/
-theorem build_ok {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
-    (h : build o m sigs = .ok out) : ∃ s out₀, front o m = .ok s ∧ compile (x64Tgt o) o s sigs = .ok out₀ ∧
-      out = out₀.recordDecls m.decls := by
+/-- A successful build compiled the unit of a successful front, with `Mod.compile` when the module
+declares no C functions and with `Mod.compileC` otherwise, and recorded the module's declarations
+in the compile's output. -/
+theorem build_run {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
+    (h : build o m sigs = .ok out) : ∃ s out₀, front o m = .ok s ∧
+      (if m.cImports.isEmpty then compile (x64Tgt o) o s sigs else compileC o m.cImports s sigs) =
+        .ok out₀ ∧ out = out₀.recordDecls m.decls := by
   unfold build at h
   -- the two checks before the front
   cases hx : m.exports.all m.exportFits <;> cases hb : m.firstBlockOver sigs <;>
     simp only [hx, hb, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
       ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
   cases hf : front o m with
-  | error e => simp [hf, bind, Except.bind] at h
+  | error e => simp [hf] at h
   | ok s =>
-    cases hc : compile (x64Tgt o) o s sigs with
-    | error e => simp [hf, hc, bind, Except.bind] at h
-    | ok out₀ =>
-      simp only [hf, hc, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
-      exact ⟨s, out₀, rfl, hc, h.symm⟩
+    -- the compile of the unit, on the target the module's C declarations choose
+    refine ⟨s, ?_⟩
+    cases hce : m.cImports.isEmpty <;>
+    · simp only [hf, hce, Bool.false_eq_true, ite_false, ite_true] at h ⊢
+      split at h
+      · cases h
+      · rename_i out₀ hc
+        cases h; exact ⟨out₀, trivial, hc, rfl⟩
+
+/-- A successful build of a module that declares no C functions compiled the unit of a successful
+front with `Mod.compile` and recorded the module's declarations in the compile's output. -/
+theorem build_ok {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
+    (hc : m.cImports = []) (h : build o m sigs = .ok out) :
+    ∃ s out₀, front o m = .ok s ∧ compile (x64Tgt o) o s sigs = .ok out₀ ∧
+      out = out₀.recordDecls m.decls := by
+  obtain ⟨s, out₀, hf, hr, ho⟩ := build_run h
+  simp only [hc, List.isEmpty_nil, ite_true] at hr
+  exact ⟨s, out₀, hf, hr, ho⟩
 
 /-- A successful `frontUnit` ran `Mod.driverSplit` on the module's program with its added functions, and
 returned one of the units of that split: the last when the module has a root program, and the
@@ -352,9 +374,8 @@ theorem frontUnit_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : frontUnit
       (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
       (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) := by
   unfold frontUnit at h
-  -- the four refusals before the split
+  -- the three refusals before the split
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
-  split at h <;> try cases h
   split at h <;> try cases h
   split at h <;> try cases h
   split at h <;> try cases h
@@ -376,21 +397,25 @@ theorem frontUnit_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : frontUnit
       · cases h
 
 /-- A successful front returned the unit of a successful `frontUnit` whose names passed the
-front's two checks: each name it imports is the name of an interface definition, and for a module
-without a root program each export is the name of one of its functions. -/
+front's three checks: no own function has the name of an interface definition, each name the unit
+imports is the name of an interface definition, and for a module without a root program each
+export is the name of one of its functions. -/
 theorem front_names {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .ok s) :
-    frontUnit o m = .ok s ∧ (∀ n ∈ s.imports, ∃ f, m.imports.get? n = some f) ∧
+    frontUnit o m = .ok s ∧ (∀ f ∈ m.imports, m.own.get? f.name = none) ∧
+      (∀ n ∈ s.imports, ∃ f, m.imports.get? n = some f) ∧
       (m.root = none → ∀ n ∈ m.exports, ∃ fn ∈ s.fns, fn.name = n) := by
   unfold front at h
   cases hs' : frontUnit o m with
   | error e => simp [hs', bind, Except.bind] at h
   | ok s' =>
     -- each check refuses unless it holds
-    cases hi : s'.imports.all fun n => (m.imports.get? n).isSome <;>
+    cases ha : m.imports.all fun f => (m.own.get? f.name).isNone <;>
+      cases hi : s'.imports.all fun n => (m.imports.get? n).isSome <;>
       cases he : m.root.isSome || m.exports.all fun n => s'.fns.any (·.name == n) <;>
-      simp only [hs', hi, he, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
+      simp only [hs', ha, hi, he, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
         ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
-    refine ⟨rfl, fun n hn => Option.isSome_iff_exists.1 (List.all_eq_true.1 hi n hn), fun hr n hn => ?_⟩
+    refine ⟨rfl, fun f hf => Option.isNone_iff_eq_none.1 (List.all_eq_true.1 ha f hf),
+      fun n hn => Option.isSome_iff_exists.1 (List.all_eq_true.1 hi n hn), fun hr n hn => ?_⟩
     simp only [hr, Option.isSome_none, Bool.false_or, List.all_eq_true, List.any_eq_true, beq_iff_eq] at he
     exact he n hn
 
@@ -402,6 +427,19 @@ theorem front_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .
       (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
       (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) :=
   frontUnit_ok (front_names h).1
+
+/-- A module with a root program that passed the front exports nothing, which `Mod.frontUnit`
+checks. -/
+theorem front_root_exports {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .ok s)
+    (hr : m.root.isSome = true) : m.exports = [] := by
+  have hu := (front_names h).1
+  unfold frontUnit at hu
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hu
+  split at hu <;> try cases hu
+  split at hu
+  · cases hu
+  · rename_i hne
+    simpa [hr] using hne
 
 end Mod
 

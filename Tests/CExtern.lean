@@ -6,14 +6,14 @@ public import Millipede.Top.Ledger
 public import Millipede.Object.ElfRel.Objects
 public import Millipede.Top.Modules
 public import Millipede.Top.BuildOne
-public import Millipede.Top.ModFrontC
+public import Millipede.Top.ModFront
 meta import Millipede.Meta.MpDef
 meta import Millipede.Meta.Report
 meta import Millipede.Top.Ledger
 meta import Millipede.Object.ElfRel.Objects
 meta import Millipede.Top.Modules
 meta import Millipede.Top.BuildOne
-meta import Millipede.Top.ModFrontC
+meta import Millipede.Top.ModFront
 
 @[expose] public section
 
@@ -261,7 +261,7 @@ function, whether the C function declares a stack of 64 bytes, a stack of 0 byte
 
 /-! ## Modules for the system linker
 
-`Mod.buildC` compiles a module that calls C functions for the system linker, and `Mod.objectC`
+`Mod.build` compiles a module that calls C functions for the system linker, and `Mod.objectC`
 writes compiled modules as one relocatable object whose undefined symbols are the C functions.
 The module `lib` exports `libAdd`, which calls `c_add`, and the root module of `pC2` counts with
 `c_count`, adds with `libAdd` and splits with `c_pair`, as `pC` does, so the linked program exits
@@ -302,8 +302,8 @@ def modRoot : ModSrc :=
 
 /-- The two modules compiled in order for the system linker, the root against `lib`'s signatures. -/
 def outsC : Except String (List Mod.Out) := do
-  let a ← Mod.buildC {} modLib fun _ => none
-  let r ← Mod.buildC {} modRoot fun n => a.exports.find? (·.name == n)
+  let a ← Mod.build {} modLib fun _ => none
+  let r ← Mod.build {} modRoot fun n => a.exports.find? (·.name == n)
   pure [a, r]
 
 /-- The object of the two modules for the system linker. -/
@@ -323,7 +323,7 @@ def objC : Except String Compile.SysObject := do Mod.objectC (Mod.x64TgtC {}) (�
   | .ok _ => false
   | .error _ => true
 -- A module that calls a C function it does not declare is refused.
-#guard (Mod.buildC {} { modLib with cImports := [] } fun _ => none) matches .error _
+#guard (Mod.build {} { modLib with cImports := [] } fun _ => none) matches .error _
 
 /-! ## The report and the ledger -/
 

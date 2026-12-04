@@ -79,6 +79,30 @@ theorem linkChecks_ok {T : Tgt} {ms : List Out} {u : Unit} (h : linkChecks T ms 
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
       exact ⟨i, hlook, h2⟩
 
+/-- A successful `linkChecks` found exactly one module that holds the entry function. -/
+theorem linkChecks_main {T : Tgt} {ms : List Out} {u : Unit} (h : linkChecks T ms = .ok u) :
+    (ms.filter (·.hasMain)).length = 1 := by
+  unfold linkChecks at h
+  simp only at h
+  split at h
+  case h_2 => cases h
+  rename_i first _
+  by_cases hall : (ms.all fun m => m.opts == T.opts && m.prog == first.prog &&
+    m.exports.length == m.calls.length) = true
+  case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hall)] at h; cases h
+  rw [ite_eq_left_of_eq_true _ _ (eq_true hall)] at h
+  by_cases hone : ((List.filter (fun x => x.hasMain) ms).length == 1) = true
+  case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hone)] at h; cases h
+  simpa using hone
+
+/-- A successful `linkInOrder` found exactly one module that holds the entry function, which
+`linkChecks` checks. -/
+theorem linkInOrder_main {T : Tgt} {ms : List Out} {img : Image} (h : linkInOrder T ms = .ok img) :
+    (ms.filter (·.hasMain)).length = 1 := by
+  unfold linkInOrder at h
+  obtain ⟨u, hc, -⟩ := Link.bind_ok h
+  exact linkChecks_main hc
+
 /-- What a successful `linkInOrder` checked and ran: the checks of `linkChecks`, the modules' order
 and the link of the objects of the functions that the entry function reaches. -/
 theorem linkInOrder_run {T : Tgt} {ms : List Out} {img : Image} (h : linkInOrder T ms = .ok img) :

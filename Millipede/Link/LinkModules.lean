@@ -876,7 +876,7 @@ theorem entryOpen : EntryOpen.Statement := by
 states, where the entry module's split may run under options `oS` other than the link's `o`,
 which the split reads only for its Core passes and private copies. The entry module, whose imports are its entry of `linkMods`, runs `pT` in every link that
 places it by `entryOpen`, with its imports' contracts and pins from `SrcLink.imps` and
-`SrcLink.pinned`, their stacks from `SrcLink.impsStack`, each given `exportRefines` (and `exportFrame` for the stacks' frame data), their growth of the events from
+`SrcLink.pinned`, their stacks from `SrcLink.impsStack`, each given `exportRefines`, their growth of the events from
 `SrcLink.impsExtend` and its stack room from `entryRoom`, and `LinkFacts.sound` concludes. -/
 theorem linkModulesWith (oS o : Compile.Options) (modOf : String → String) (top : String)
     (extrasOf : Nat → FnTable) (pT : Program) (partsT : List Part) (ps : List Part) (T : Part)
@@ -892,7 +892,7 @@ theorem linkModulesWith (oS o : Compile.Options) (modOf : String → String) (to
   have hlast := linkMods_last ps T
   -- the optimiser keeps the added functions' bodies at their call sites
   have hcoh := Mod.optimized_coh oS x64Linux (p := pT) hcoh
-  obtain ⟨hI, hB⟩ := SrcLink.imps exportRefines exportFrame L ps.length T (topImps ps T) hlast
+  obtain ⟨hI, hB, -⟩ := SrcLink.imps exportRefines L ps.length T (topImps ps T) hlast
   have hS := SrcLink.impsStack exportStack exportRefines L ps.length T (topImps ps T) hlast
   have hP := SrcLink.pinned exportRefines L ps.length T (topImps ps T) hlast
   have hX := SrcLink.impsExtend L ps.length T (topImps ps T) hlast
