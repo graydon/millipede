@@ -276,6 +276,15 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   with each callee's `post` as a hypothesis.
 - `BuildI.Compiled.Statement` — Millipede/Link/BuildIStub.lean — that a module build which sees its
   imports only through their interfaces outputs a compiled `Part`; the body-free build does not exist yet.
+- `BuildISim.Statement` — Millipede/Link/IfaceImp.lean — that each module a body-free build accepts
+  gives a compiled `Part` with `ModuleSimI`: at every meaning of its imports that meets their
+  postconditions, the module meets its machine contract, each export meets its interface at the
+  module's meaning, and the root module runs its root's programs. It needs the body-free build, the
+  lowering of a call by signature and its simulation, and `MpDef.LSafe.Statement`.
+- `LinkComposeI.Statement` — Millipede/Link/HeadlineI.lean — the machine half of the link of modules
+  compiled by interface, which gives `modulesI_sound` its conclusion. It needs `BuildISim.Statement`
+  and a `Part.Compiled` that admits exports with reference parameters, because its field `words`
+  still asks every module without the entry function to take only words.
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
 meaning, a safety condition and a cost, but `Exp.stackBytes` counts nothing for them and the
 lowering of a term does not accept them. `mp def f` emits `f.lexp`, which calls by signature, next

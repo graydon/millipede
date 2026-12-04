@@ -340,3 +340,7 @@ public import Millipede.Compile.LowerPadCanon
 public import Millipede.Compile.PadStores
 public import Millipede.Link.PadExitVal
 public import Millipede.Core.Iface
+public import Millipede.Link.Iface
+public import Millipede.Link.IfaceExport
+public import Millipede.Link.IfaceImp
+public import Millipede.Link.HeadlineI

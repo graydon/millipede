@@ -1,0 +1,129 @@
+module
+
+public import Millipede.Link.HeadlineI
+public import Tests.RefExport
+import all Tests.RefExport
+
+@[expose] public section
+
+/-!
+# One import of a reference export, by interface
+
+The module `libI` exports `bump` of Tests/RefExport.lean, which adds 5 to the word its `&mut`
+parameter refers to, and publishes an interface whose postcondition says so. The module `useI`
+imports `bump` by that interface alone. The two sources fit together (`linkSrc`): the import
+resolves to the export, and the export meets its interface, which `bump.close_eq` and the meaning
+of `bump.exp` give. With a postcondition of `x + 6` in place of `x + 5`, `bump_meets` and `use_bump`
+fail. At the link's meaning, then, `useI`'s import of `bump` leaves its referent
+5 larger (`use_bump`), and a compiled part of `libI` that realizes its export gives `useI` a
+machine import that meets `bump`'s interface at that meaning (`use_bump_imp`). The interface hands
+the referent's final value back in place, at the address the caller lent, and returns no words.
+-/
+
+namespace Millipede.Tests.IfaceLink
+
+open Millipede Millipede.Comp.X64 Millipede.Tests.RefExport
+
+/-- The Core signature of `bump`: one word, and the pair of no result and the word's final value. -/
+def bumpSig : FSig := ⟨[.u64], .pair .unit (.tup [.u64]), fun _ => True⟩
+
+/-- `bump`'s postcondition: the world is unchanged and the referent's final value is 5 more. -/
+def bumpPost : Env bumpSig.params → World → bumpSig.ret.carrier × World → Prop
+  | .cons x .nil, w, r => r.2 = w ∧ r.1.2.1 = x + 5
+
+/-- The interface `libI` publishes for `bump`, with its `&mut` parameter passed by address. -/
+def bumpDecl : IfaceDecl where
+  name := "bump"
+  fsig := bumpSig
+  post := bumpPost
+  conv := ⟨[.ref true], [8], RetWay.ofRef .unit, 0⟩
+  decl := ⟨"Millipede.Tests.RefExport.bump", 0⟩
+
+/-- `bump`'s interface with the split of its Core result into no result and the final value. -/
+def bumpConv : IfaceConv := IfaceConv.ofRef bumpDecl rfl
+
+/-- The module that implements and exports `bump`. -/
+def libI : ModSrcI where
+  name := "lib"
+  imports := []
+  ownSigs := [bumpSig]
+  own := .cons .nil "bump" bumpSig .nil bump.lexp
+  exports := [⟨bumpConv, .here⟩]
+  root := none
+  cImports := []
+  decls := []
+
+/-- The module that imports `bump` by its interface alone. -/
+def useI : ModSrcI where
+  name := "use"
+  imports := [bumpConv]
+  ownSigs := IfaceConv.sigs [bumpConv]
+  own := .nil
+  exports := []
+  root := none
+  cImports := []
+  decls := []
+
+/-- An environment of no functions is the empty one. -/
+theorem nil_eq (a : FEnv []) : a = .nil := by cases a; rfl
+
+/-- `libI`'s export of `bump` meets its interface. Its member means what `bump.exp` means, by
+`bump.close_eq`, and that meaning, which kernel reduction computes, meets the postcondition. -/
+theorem bump_meets : ExportIfaceOk libI ⟨bumpConv, .here⟩ := by
+  refine ExportIfaceOk.of_closed _ bump.exp (fun oracle calleeSems => ?_) (fun oracle env w _ _ => ?_)
+  · -- the member is `bump.lexp` under the meaning of `bump.closure`'s no callees
+    funext env w
+    refine Eq.trans ?_ ((congrArg (fun e => e.denote oracle .nil env w) bump.close_eq).symm.trans
+      (Exp.close_denote oracle bump.closure bump.lexp env w)).symm
+    rw [nil_eq (bump.closure.sem oracle)]
+    rfl
+  · cases env with
+    | cons x rest =>
+      cases rest
+      show bumpPost (.cons x .nil) w _
+      simp only [bumpPost]; exact ⟨rfl, rfl⟩
+
+/-- The two modules fit together: `useI`'s import resolves to `libI`'s export, whose interface is
+the import's, and the export meets its interface. -/
+theorem linkSrc : LinkSrcI [libI, useI] where
+  resolves i hi x hx := by
+    match i, hi with
+    | 0, _ => simp [libI] at hx
+    | 1, _ =>
+      simp only [List.getElem_cons_succ, List.getElem_cons_zero, useI, List.mem_singleton] at hx
+      subst hx
+      exact ⟨0, by decide, ⟨bumpConv, .here⟩, List.mem_singleton_self _, IfaceDecl.Implies.refl _, rfl⟩
+  meets m hm e he := by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with rfl | rfl
+    · obtain rfl := List.mem_singleton.1 he
+      exact bump_meets
+    · exact absurd he List.not_mem_nil
+
+/-- At the link's meaning, `useI`'s import of `bump`, called from a running world, leaves its
+referent 5 larger and the world unchanged. It is `bump`'s postcondition, which the link's meaning
+meets (`linkSems_meets`). -/
+theorem use_bump (oracle : Oracle) (x : UInt64) (w : World) (hw : w.halted = false) :
+    let r := (linkSems linkSrc 1 (by decide) oracle).get .here (.cons x .nil) w
+    r.2 = w ∧ r.1.2.1 = x + 5 := by
+  have h := (linkSems_meets linkSrc 1 (by decide) oracle).2 .here (.cons x .nil) w trivial hw
+  exact h
+
+/-- A compiled part `P` of `libI` that realizes `bump` at `libI`'s meaning gives `useI` a machine
+import of `bump` that meets `bump`'s interface at the link's meaning, when `useI`'s machine imports
+hold `P`'s exports. This is the per-import step of the link, from `LinkMeaning.impsIface`. -/
+theorem use_bump_imp (P : Part) (libImps imps : List Export)
+    (hR : ExportRealizes P libImps bumpConv fun oracle => (libI.own.sem oracle .nil).get .here)
+    (hsub : ∀ ex ∈ (moduleOf P libImps).exps, ex ∈ imps) (k : Nat) :
+    ∃ costs stacks : CostEnv (IfaceConv.sigs useI.imports),
+      ImpsIface k imps useI.imports (linkSems linkSrc 1 (by decide) ) costs stacks := by
+  refine LinkMeaning.impsIface (linkSems_meaning linkSrc) 1 (by decide) (fun _ _ => P) (fun _ => libImps)
+    (fun j hj e he => ?_) imps (fun j hj => ?_) k
+  · obtain rfl : j = 0 := by omega
+    obtain rfl := List.mem_singleton.1 he
+    have hs : ∀ oracle, linkSems linkSrc 0 (by decide) oracle = .nil := fun oracle => nil_eq _
+    simpa only [hs, List.getElem_cons_zero] using hR
+  · obtain rfl : j = 0 := by omega
+    exact hsub
+
+end Millipede.Tests.IfaceLink
