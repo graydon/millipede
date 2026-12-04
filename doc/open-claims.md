@@ -13,10 +13,9 @@ a theorem proves it or when it is listed here.
   root program: no compiler of one module from its own source exists yet, so the statement takes
   it as a parameter `build`.
 - `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone by
-  `Mod.build` link to bytes sound for the root program: `modules_sound_eq` proves it from the open
-  statement `BuildResolves.Statement` below for interface definitions equal to the exporters'
-  functions. The link theorems (`ImpLink.Ok`) take an exporter's function that refines the
-  interface definition, as `LinkSrc` gives, but also need the interface definition's frame to be no
+  `Mod.build` link to bytes sound for the root program: `modules_sound_eq` proves it for interface
+  definitions equal to the exporters' functions. The link theorems (`ImpLink.Ok`) take an
+  exporter's function that refines the interface definition, as `LinkSrc` gives, but also need the interface definition's frame to be no
   larger than the exporter's, because an importer's call of an import pushes the interface
   definition's frame within the export's stack, and `LinkSrc` does not give that bound. The importer
   can check the bound itself, because it holds both the interface definition `f` and the recorded
@@ -47,13 +46,6 @@ a theorem proves it or when it is listed here.
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
   program and the table lowering's hoisted bodies are not yet read off for functions it does not add.
-- `BuildResolves.Statement` — Millipede/Link/ModBuild.lean — that each import of a link of modules
-  `Mod.build` compiled resolves to an earlier module's export with a source (`ImpLink.Ok`); the link's
-  checks give the rest of `SrcLink` (`buildSrcLink`). Each built part's unit is a unit of its
-  front's split (`PartBuilt.unit`), as an `ExportSite` needs; what remains is to build the site of
-  the export that the link's map of exported names gives for each import, with its export number,
-  word convention and argument count, and the importer's interface definition from the
-  importer's added functions.
 - `X64.runNested.Statement` — Millipede/Target/X64/SelectCall.lean — that every Lin state an
   x64-selected program reaches under its machine run's stack oracle has nested blocks: the
   simulation gives it for related states, and a Lin state after the machine halts is not related.

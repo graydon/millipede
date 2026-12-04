@@ -252,7 +252,7 @@ words and has padding, and a root module that exports. It runs `Mod.driverSplit`
 program with the added functions `m.extras` under `frontOptions o m`, at x64 Linux's models, and takes the module that holds
 the entry function when `m` has a root program, and `m`'s module otherwise, with the conventions of
 `m`'s exports recorded in it. -/
-def front (o : Compile.Options) (m : ModSrc) : Except String Src := do
+def frontUnit (o : Compile.Options) (m : ModSrc) : Except String Src := do
   unless m.cImports.isEmpty do
     throw s!"module {m.name}: calls of C functions are compiled only in a whole program"
   unless m.exports.all fun n => (m.own.get? n).isSome do
@@ -271,6 +271,18 @@ def front (o : Compile.Options) (m : ModSrc) : Except String Src := do
     match srcs.find? (·.name == m.name) with
     | some s => pure { s with convs := m.convs }
     | none => throw s!"module {m.name}: no functions"
+
+/-- The unit of module `m` that `Mod.frontUnit` gives, after two checks of its names. Every name the
+unit imports must be the name of one of `m`'s interface definitions, so each call that leaves the
+module is a call of an import, and for a module without a root program every export must be a
+function of the unit, so the compiled module exports it under its own name. -/
+def front (o : Compile.Options) (m : ModSrc) : Except String Src := do
+  let s ← frontUnit o m
+  unless s.imports.all fun n => (m.imports.get? n).isSome do
+    throw s!"module {m.name}: the unit calls {(s.imports.find? fun n => (m.imports.get? n).isNone).getD ""}, which is not an imported function"
+  unless m.root.isSome || m.exports.all fun n => s.fns.any (·.name == n) do
+    throw s!"module {m.name}: export {(m.exports.find? fun n => !s.fns.any (·.name == n)).getD ""} is not a function of the module's unit"
+  pure s
 
 /-- Output `out` with the declarations `decls` recorded for its exports and imports, each found by
 its name, so that the link compares the declaration an importer was built against with the one its
@@ -332,14 +344,14 @@ theorem build_ok {o : Compile.Options} {m : ModSrc} {sigs : String → Option Si
       simp only [hf, hc, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
       exact ⟨s, out₀, rfl, hc, h.symm⟩
 
-/-- A successful front ran `Mod.driverSplit` on the module's program with its added functions, and
+/-- A successful `frontUnit` ran `Mod.driverSplit` on the module's program with its added functions, and
 returned one of the units of that split: the last when the module has a root program, and the
 module's own, with the conventions of its exports recorded, otherwise. -/
-theorem front_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .ok s) :
+theorem frontUnit_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : frontUnit o m = .ok s) :
     ∃ srcs, driverSplit (frontOptions o m) m.modOf m.top m.extras m.program x64Linux = .ok srcs ∧
       (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
       (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) := by
-  unfold front at h
+  unfold frontUnit at h
   -- the four refusals before the split
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   split at h <;> try cases h
@@ -362,6 +374,34 @@ theorem front_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .
         cases h
         exact ⟨by simp [hr], fun _ => ⟨s', List.mem_of_find?_eq_some hl, by simpa using List.find?_some hl, rfl⟩⟩
       · cases h
+
+/-- A successful front returned the unit of a successful `frontUnit` whose names passed the
+front's two checks: each name it imports is the name of an interface definition, and for a module
+without a root program each export is the name of one of its functions. -/
+theorem front_names {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .ok s) :
+    frontUnit o m = .ok s ∧ (∀ n ∈ s.imports, ∃ f, m.imports.get? n = some f) ∧
+      (m.root = none → ∀ n ∈ m.exports, ∃ fn ∈ s.fns, fn.name = n) := by
+  unfold front at h
+  cases hs' : frontUnit o m with
+  | error e => simp [hs', bind, Except.bind] at h
+  | ok s' =>
+    -- each check refuses unless it holds
+    cases hi : s'.imports.all fun n => (m.imports.get? n).isSome <;>
+      cases he : m.root.isSome || m.exports.all fun n => s'.fns.any (·.name == n) <;>
+      simp only [hs', hi, he, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
+        ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
+    refine ⟨rfl, fun n hn => Option.isSome_iff_exists.1 (List.all_eq_true.1 hi n hn), fun hr n hn => ?_⟩
+    simp only [hr, Option.isSome_none, Bool.false_or, List.all_eq_true, List.any_eq_true, beq_iff_eq] at he
+    exact he n hn
+
+/-- A successful front split the module's program and returned one of the units of that split:
+the last when the module has a root program, and the module's own, with the conventions of its
+exports recorded, otherwise. -/
+theorem front_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .ok s) :
+    ∃ srcs, driverSplit (frontOptions o m) m.modOf m.top m.extras m.program x64Linux = .ok srcs ∧
+      (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
+      (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) :=
+  frontUnit_ok (front_names h).1
 
 end Mod
 

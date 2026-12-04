@@ -32,11 +32,16 @@ Theorem map:
   `Mod.build` compiled.
 - `buildLink`: the link of compiled parts has the linker's facts, from `linkInOrder_of_linkImage`
   and `LinkFacts.of_linkInOrder`.
-- `buildSrcLink`: the link's checks give every field of `SrcLink` but the resolution of each import,
-  which `BuildResolves.Statement` states.
+- `PartBuilt.exports`, `PartBuilt.imports`: the front's checks of its unit's names, read off a
+  built part.
+- `buildResolves`: each import of a link of built modules resolves to an earlier module's export
+  whose source is the importer's interface definition itself (`ImpLink.Ok`), from the link's map
+  of exported names, `availOf_take`, `LinkSrcEq` and the two lemmas above.
+- `buildSrcLink`: the link's checks give every field of `SrcLink`, the resolution of each import by
+  `buildResolves`.
 - `modules_sound_eq`: modules compiled by `Mod.build`, whose interface definitions are the
   exporters' own functions, give bytes sound for the root program, from `link_sound_build`,
-  `buildParts`, `buildLink`, `buildSrcLink` and the open statement `BuildResolves.Statement`.
+  `buildParts`, `buildLink` and `buildSrcLink`.
 -/
 
 namespace Millipede.Mod
@@ -152,12 +157,13 @@ module. -/
 def BuildParts.Statement : Prop :=
   ∀ (o : Compile.Options) (s : Mod.Src) (sigs : String → Option Mod.Sig) (out : Mod.Out),
     Mod.compile (Mod.x64Tgt o) o s sigs = .ok out →
-    ∃ P : Part, P.o = o ∧ P.s = s ∧ P.out = out ∧ P.Compiled
+    ∃ P : Part, P.o = o ∧ P.s = s ∧ P.out = out ∧ P.Compiled ∧
+      P.ar = fun j => min 6 (s.words.getD j 0 - Flat.FR)
 
 /-- A module that `Mod.compile` accepts is a compiled part: the part that `Part.ofCompile` reads
 off the compile, by `Part.compiled_of_compile`. -/
 theorem buildParts : BuildParts.Statement := fun o s _ out h =>
-  ⟨Part.ofCompile o s out, rfl, rfl, rfl, Part.compiled_of_compile h⟩
+  ⟨Part.ofCompile o s out, rfl, rfl, rfl, Part.compiled_of_compile h, rfl⟩
 
 /-- Each module of `ms` imports only signatures that a module before it exports. -/
 def ImportsBefore (ms : List Mod.Out) : Prop :=
@@ -253,6 +259,8 @@ structure PartBuilt (o : Compile.Options) (m : ModSrc) (sigs : String → Option
   opts : P.o = o
   /-- the part is compiled -/
   compiled : P.Compiled
+  /-- each function takes its argument words past the fixed ones, at most six -/
+  ar : P.ar = fun j => min 6 (P.s.words.getD j 0 - Flat.FR)
   /-- the part's unit is a unit of the front's split -/
   unit : ∃ srcs, Mod.driverSplit (Mod.frontOptions o m) m.modOf m.top m.extras m.program x64Linux =
     .ok srcs ∧ P.s ∈ srcs
@@ -272,24 +280,162 @@ structure PartsBuilt (o : Compile.Options) (ms : List ModSrc) (parts : List Part
   part : ∀ (i : Nat) (m : ModSrc) (P : Part), ms[i]? = some m → parts[i]? = some P →
     PartBuilt o m (Mod.sigsOf ((outsOf parts).take i)) P
 
-/-- In a link of modules that `Mod.build` compiled, whose sources fit together and which
-`Mod.linkInOrder` links, every import of a module resolves to an earlier module's export with a
-source (`ImpLink.Ok`), where module `i` was given the added functions that its front adds
-(`ModSrc.extras`). -/
-def BuildResolves.Statement : Prop :=
-  ∀ (o : Compile.Options) (ms : List ModSrc) (parts : List Part) (img : Image), PartsBuilt o ms parts →
-    LinkSrc ms → LinkSrcEq ms → Mod.linkInOrder (Mod.x64Tgt o) (outsOf parts) = .ok img →
-    ∀ (m : Nat) (P : Part) (imps : List Export), (linkMods parts)[m]? = some (P, imps) →
-    ∀ (g : Nat) (e : Export) (sg : Mod.Sig), imps[g]? = some e → P.out.imports[g]? = some sg →
-    ∃ l : ImpLink, l.Ok (linkMods parts) (fun i => ((ms[i]?).map ModSrc.extras).getD []) m P.k sg e
+/-- The front's unit of a module without a root program holds, among the signatures the module
+exports, one of the name of each of its exports, because the front checks that each export is a
+function of the unit and a compiled module exports every function of its unit under its name. -/
+theorem PartBuilt.exports {o : Compile.Options} {m : ModSrc} {sigs : String → Option Mod.Sig} {P : Part}
+    (B : PartBuilt o m sigs P) (hr : m.root = none) {n : String} (hn : n ∈ m.exports) :
+    ∃ sg ∈ P.out.exports, sg.name = n := by
+  obtain ⟨s, hf, hs, -⟩ := B.front
+  obtain ⟨fn, hfn, rfl⟩ := (Mod.front_names hf).2.2 hr n hn
+  have hmem : fn.name ∈ P.out.exports.map (·.name) := by
+    rw [Part.outs_names B.compiled, hs]
+    exact List.mem_map.2 ⟨Lin.linFn fn, List.mem_append_left _ (List.mem_map_of_mem hfn), rfl⟩
+  simpa using hmem
+
+/-- Each name that the front's unit of a module imports names one of the module's interface
+definitions, which the front checks. -/
+theorem PartBuilt.imports {o : Compile.Options} {m : ModSrc} {sigs : String → Option Mod.Sig} {P : Part}
+    (B : PartBuilt o m sigs P) {sg : Mod.Sig} (hsg : sg ∈ P.out.imports) :
+    ∃ f, m.imports.get? sg.name = some f := by
+  obtain ⟨s, hf, hs, -⟩ := B.front
+  have hn : sg.name ∈ P.s.imports := B.compiled.run.names ▸ List.mem_map_of_mem hsg
+  rw [hs] at hn
+  exact (Mod.front_names hf).2.1 _ hn
+
+/-- In a link of modules that `Mod.build` compiled, whose sources fit together, which
+`Mod.linkInOrder` links and whose imports each name an export of an earlier module, every import
+of a module resolves to an earlier module's export with a source (`ImpLink.Ok`), where module `i`
+was given the added functions that its front adds (`ModSrc.extras`).
+
+The import's contract is the export that the link's map of exported names gives, of module `i`
+(`availOf_take`, `mapOfList_get`). The importer's front checks that the import names an interface
+definition `f`, which is the own function of an earlier module that exports its name
+(`LinkSrcEq.same`); that module's front checks that it exports `f` under its name, so the map's
+distinct names make it module `i`. Module `i` has no root program, so `f` is one of its added
+functions, and the export's source is `f` itself under the word convention. -/
+theorem buildResolves {o : Compile.Options} {ms : List ModSrc} {parts : List Part} {img : Image}
+    (B : PartsBuilt o ms parts) (hs : LinkSrc ms) (he : LinkSrcEq ms)
+    (hli : Mod.linkInOrder (Mod.x64Tgt o) (outsOf parts) = .ok img)
+    (hav : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
+      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
+    {m : Nat} {P : Part} {imps : List Export} (hm : (linkMods parts)[m]? = some (P, imps))
+    {g : Nat} {e : Export} {sg : Mod.Sig} (hg : imps[g]? = some e) (hsg : P.out.imports[g]? = some sg) :
+    ∃ l : ImpLink, l.Ok (linkMods parts) (fun i => ((ms[i]?).map ModSrc.extras).getD []) m P.k sg e := by
+  obtain ⟨-, hnd, himp, -⟩ := linkInOrder_run hli
+  -- the importing module's part and build
+  rw [linkMods_get] at hm
+  obtain ⟨P0, hP, hPeq⟩ := Option.map_eq_some_iff.1 hm
+  simp only [Prod.mk.injEq] at hPeq
+  obtain ⟨rfl, rfl⟩ := hPeq
+  have hml : m < ms.length := B.length ▸ (List.getElem?_eq_some_iff.1 hP).1
+  have Bm := B.part m ms[m] P0 (by simp) hP
+  have hsgm : sg ∈ P0.out.imports := List.mem_of_getElem? hsg
+  -- the import resolves to export `j` of module `i`, whose signature the link's map gives
+  obtain ⟨hemem, hename⟩ := resolve_mem (hav m P0 hP sg hsgm)
+  simp only [List.getElem?_map, hsg, Option.map_some, Option.some.injEq] at hg
+  subst hg
+  obtain ⟨i, Q, j, fn, hlt, hQ, hfn, -, hexp⟩ := availOf_take m _ hemem
+  have hil : i < ms.length := by omega
+  have Bi := B.part i ms[i] Q (by simp) hQ
+  have CQ := Bi.compiled
+  obtain ⟨sg', hsg'⟩ : ∃ sg', Q.out.exports[j]? = some sg' := by
+    refine ⟨_, List.getElem?_eq_getElem ?_⟩
+    have L := (PassFacts.of CQ.run.passes).lengths
+    have := congrArg List.length (Part.outs_names CQ)
+    simp only [List.length_map] at this
+    have := (List.getElem?_eq_some_iff.1 hfn).1
+    omega
+  have hname' : sg'.name = sg.name := by rw [← Part.name_eq hsg', ← hename, hexp]; rfl
+  have hout : ∀ {k : Nat} {R : Part}, parts[k]? = some R → (outsOf parts)[k]? = some R.out := fun h => by
+    simp [outsOf, h]
+  obtain ⟨i0, hi0, -, -⟩ := himp P0.out (List.mem_map_of_mem (List.mem_of_getElem? hP)) sg hsgm
+  have hmap := Mod.mapOfList_get hnd (Mod.mem_expList (hout hQ) (List.mem_of_getElem? hsg'))
+  rw [hname', hi0] at hmap
+  simp only [Option.some.injEq, Prod.mk.injEq] at hmap
+  obtain ⟨h1, h2⟩ := hmap
+  subst i0 sg'
+  -- the importer's interface definition `f` of the import's name
+  obtain ⟨f, hf⟩ := Bm.imports hsgm
+  have hfmem : f ∈ ms[m].imports := List.mem_of_find?_eq_some hf
+  have hfname : f.name = sg.name := FnTable.get?_name hf
+  -- `f` is an own function of module `i`, which has no root program
+  obtain ⟨i', mi', hi'lt, hmi', hexpo, hown⟩ := he.same m ms[m] f (by simp) hfmem
+  have hlib' : mi' ∈ ms.dropLast := List.mem_iff_getElem?.2 ⟨i', by
+    rw [List.getElem?_dropLast]; simp [show i' < ms.length - 1 by omega, hmi']⟩
+  obtain ⟨Q', hQ'⟩ : ∃ Q', parts[i']? = some Q' :=
+    ⟨_, List.getElem?_eq_getElem (by rw [B.length]; exact (List.getElem?_eq_some_iff.1 hmi').1)⟩
+  obtain ⟨sgq, hsgq, hsgqn⟩ := (B.part i' mi' Q' hmi' hQ').exports (he.libs mi' hlib') hexpo
+  have hmap' := Mod.mapOfList_get hnd (Mod.mem_expList (hout hQ') hsgq)
+  rw [hsgqn, hfname, hi0] at hmap'
+  simp only [Option.some.injEq, Prod.mk.injEq] at hmap'
+  obtain ⟨h3, -⟩ := hmap'
+  subst i'
+  have hmi := hmi'
+  simp only [List.getElem?_eq_getElem hil, Option.some.injEq] at hmi
+  subst hmi
+  have hlib : ms[i].root = none := he.libs _ hlib'
+  have hxget : ms[i].extras.get? f.name = some f := by
+    simp [ModSrc.extras, hlib, FnTable.get?, List.find?_append, show ms[i].own.find? (·.name == f.name) = some f from hown]
+  have hfext : FnTable.get? (((ms[m]?).map ModSrc.extras).getD []) sg.name = some f := by
+    have hm' : ms[m]? = some ms[m] := by simp
+    rw [hm']
+    simp only [Option.map_some, Option.getD_some, ModSrc.extras]
+    split
+    · exact hf
+    · exact FnTable.get?_append_apart (he.apart _ (List.getElem_mem hml)) _ _ hf
+  -- the export's site in module `i`'s split
+  obtain ⟨srcs, hsplit, hQs⟩ := Bi.unit
+  let src : ExportSrc := { fn := f, kinds := wordKinds f.params, requires := fun _ => True }
+  -- module `i`'s compile options, split inputs and split, with `Q` for every unit
+  let x : ExportSite := ⟨Mod.frontOptions o ms[i], ms[i].modOf, ms[i].top, ms[i].extras, ms[i].program,
+    srcs.map fun s => { Q with s }, Q, j, sg⟩
+  have ok : x.Ok P0.k src sg.entry :=
+    { split := by simpa [x, List.map_map, Function.comp_def] using hsplit
+      mem := List.mem_map.2 ⟨Q.s, hQs, by cases Q; rfl⟩
+      run := CQ.run
+      slot := by show Compile.x64K Q.o = Compile.x64K P0.o; rw [Bi.opts, Bm.opts]
+      source := .added hxget
+      coh := by
+        have := hs.coh ms[i] (List.getElem_mem hil)
+        simpa [x, ModSrc.extras, hlib] using this
+      exp := hsg'
+      name := hfname.symm
+      entry := rfl }
+  obtain ⟨hsix, hslots, hret, hcanon⟩ := he.words ms[m] (List.getElem_mem hml) f hfmem
+  have hw := exportWords ok.split ok.mem ok.run ok.code hret ok.exp ok.name
+  refine ⟨⟨i, x, Q.out.imports.map (resolve (availOf [] (parts.take i))), fn, .ofWords src⟩, ?_⟩
+  exact
+    { owner := by rw [linkMods_outs]; simp [linkOwner, hi0]
+      get := by rw [linkMods_get]; simp [hQ, x]
+      extras := by simp [x, List.getElem?_eq_getElem hil]
+      site := ok
+      words := ⟨rfl, ⟨rfl, hslots, hret⟩, hcanon⟩
+      fn := hfn
+      ar := by
+        show Q.ar j = f.params.length
+        rw [Bi.ar]
+        have hw' : Q.s.words.getD j 0 = Flat.FR + f.params.length := by
+          have hw0 : Mod.argWordsAt Q.s.words Q.base (Q.base + j) = Flat.FR + f.params.length := hw
+          simpa [Mod.argWordsAt, show ¬ Q.base + j < Q.base by omega] using hw0
+        simp only [hw', Nat.add_sub_cancel_left]
+        omega
+      exp := hexp
+      named := ⟨f, f, hfext, resultDef_append_of_get hxget, FnDef.Refines.refl f⟩
+      frame := fun f0 g0 h0 h1 => by
+        rw [hfext] at h0
+        change Mod.resultDef (ms[i].extras ++ Mod.coreDefs ms[i].program) f.name = some g0 at h1
+        rw [resultDef_append_of_get hxget] at h1
+        cases h0; cases h1
+        exact FnDef.BlockFits.refl _ }
 
 /-- In a link of compiled parts `ps` followed by the part `T` that alone holds the entry function,
 which `Mod.build` compiled from sources that fit together and `Mod.linkInOrder` links, every import
-can stand for its signature and resolves to an earlier module's export with a source (`SrcLink`),
-given `BuildResolves.Statement` for the resolution. The link's order check gives the order, its
-import and options checks give each import's shape (`linkMods_shape`, from `imports_avail` and
-`sigsAgree_of_link`). -/
-theorem buildSrcLink (hR : BuildResolves.Statement) {o : Compile.Options} {ms : List ModSrc}
+can stand for its signature and resolves to an earlier module's export with a source (`SrcLink`).
+The link's order check gives the order, its import and options checks give each import's shape
+(`linkMods_shape`, from `imports_avail` and `sigsAgree_of_link`), and `buildResolves` gives each
+import's resolution. -/
+theorem buildSrcLink {o : Compile.Options} {ms : List ModSrc}
     {ps : List Part} {T : Part} {img : Image} (B : PartsBuilt o ms (ps ++ [T])) (hs : LinkSrc ms)
     (he : LinkSrcEq ms) (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none)
     (hli : Mod.linkInOrder (Mod.x64Tgt o) (outsOf (ps ++ [T])) = .ok img) :
@@ -310,7 +456,7 @@ theorem buildSrcLink (hR : BuildResolves.Statement) {o : Compile.Options} {ms : 
     cases h
     exact ⟨List.mem_of_getElem? hP', rfl⟩
   refine ⟨fun m P imps h => C' P (hget h).1, ?_, fun m P imps h => ?_,
-    fun m P imps h => linkMods_shape C' ho hag hav h, hR o ms _ img B hs he hli⟩
+    fun m P imps h => linkMods_shape C' ho hag hav h, fun m P imps h g e sg hg hsg => buildResolves B hs he hli hav h hg hsg⟩
   · rw [linkMods_outs]; exact hord
   · rw [(hget h).2]; simp
 
@@ -336,20 +482,20 @@ theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : Li
   have key : ∀ i (hi : i < ms.length), ∃ P : Part, PartBuilt o ms[i] (Mod.sigsOf (outs.take i)) P ∧
       P.out = outs[i]'(hb.length ▸ hi) := fun i hi => by
     obtain ⟨s, out₀, hf, hc, hout⟩ := Mod.build_ok (hb.built i ms[i] (outs[i]'(hb.length ▸ hi)) (by simp) (by simp))
-    obtain ⟨P, ho, hs, hP0, hC⟩ := hP o s _ _ hc
+    obtain ⟨P, ho, hs, hP0, hC, har⟩ := hP o s _ _ hc
     subst hs
     obtain ⟨srcs, hd, hroot, hlib⟩ := Mod.front_ok hf
     cases hr : ms[i].root with
     | some _ =>
       -- the root module's front returns a unit of the split
-      exact ⟨{ P with out := P.out.recordDecls ms[i].decls }, ⟨ho, hC.recordDecls _,
+      exact ⟨{ P with out := P.out.recordDecls ms[i].decls }, ⟨ho, hC.recordDecls _, har,
         ⟨srcs, hd, (hroot (by simp [hr])).1⟩, ⟨P.s, hf, rfl, fun _ => rfl, out₀, hc, by simp [hP0]⟩⟩,
         by simp [hP0, hout]⟩
     | none =>
       -- a library module's front records the module's conventions in a unit of the split
       obtain ⟨s₀, hs₀, -, hs⟩ := hlib hr
       refine ⟨{ P with s := { P.s with convs := s₀.convs }, out := P.out.recordDecls ms[i].decls },
-        ⟨ho, (hC.recordDecls _).withConvs _, ⟨srcs, hd, ?_⟩, ⟨P.s, hf, rfl, by simp [hr], out₀, hc,
+        ⟨ho, (hC.recordDecls _).withConvs _, har, ⟨srcs, hd, ?_⟩, ⟨P.s, hf, rfl, by simp [hr], out₀, hc,
           by simp [hP0]⟩⟩, by simp [hP0, hout]⟩
       rw [hs]; exact hs₀
   let parts := List.ofFn fun i : Fin ms.length => Classical.choose (key i i.2)
@@ -370,12 +516,11 @@ theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : Li
 /-- Modules compiled one at a time by `Mod.build`, whose sources fit together with each interface
 definition the exporting module's own function (`LinkSrcEq`), linked by `Mod.linkImage` and
 written as an ELF file, give bytes sound for the root program. This is `ModulesSound.Statement`
-for interface definitions equal to the exporters' functions, given the open statement that the
-imports resolve (`BuildResolves.Statement`, which `buildSrcLink` turns into `SrcLink`): the compiles give compiled parts (`buildParts`)
-and the link gives its facts (`buildLink`). The root
+for interface definitions equal to the exporters' functions: the compiles give compiled parts
+(`buildParts`), the link gives its facts (`buildLink`) and its imports resolve (`buildSrcLink`). The root
 module's front splits its root program (`link_sound_build`), and the other modules' units hold no
 entry function (`Mod.front_lib`). -/
-theorem modules_sound_eq (hR : BuildResolves.Statement) {o : Compile.Options} {ms : List ModSrc} {outs : List Mod.Out}
+theorem modules_sound_eq {o : Compile.Options} {ms : List ModSrc} {outs : List Mod.Out}
     {p : Program} {img : Image} {bs : List UInt8} (hb : ModulesBuilt o ms outs) (hr : RootOf ms p)
     (he : LinkSrcEq ms) (hli : Mod.linkImage (Mod.x64Tgt o) outs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs) : SoundFor x64Linux p bs := by
@@ -422,6 +567,6 @@ theorem modules_sound_eq (hR : BuildResolves.Statement) {o : Compile.Options} {m
   have hext : ((ms' ++ [r])[ps.length]?.map ModSrc.extras).getD [] = r.imports := by
     simp [hlen, ModSrc.extras, hroot]
   exact link_sound_build hfT hroot hr.safe hcoh' (fun P hP => (C P hP).2) ht
-    (buildSrcLink hR B hb.src he (fun P hP => (C P hP).2) ht (linkInOrder_of_linkImage hbefore hli)) hext L
+    (buildSrcLink B hb.src he (fun P hP => (C P hP).2) ht (linkInOrder_of_linkImage hbefore hli)) hext L
 
 end Millipede.Comp.X64
