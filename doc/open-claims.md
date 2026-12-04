@@ -214,12 +214,14 @@ each arena value.
 
 Each of the following is described in the design or a plan and does not exist in the code.
 
-Debug information is partial. No target keeps a frame-pointer chain, because `rbp` and `x29` are
-allocatable or unused, so a debugger has no way to walk the stack. A line table has one row per
-function, since Core, Lin and the selected code carry no source position. Type entries come from a
-type table written by hand rather than from the `deriving Data` structures, and only modules
-linked by the system linker get them, through a second object, because `ElfRel.write` has no
-section kind for unallocated sections and `Mod.linkImage` writes no debug sections.
+Debug information is partial. Only x64 keeps a frame-pointer chain, since arm64 code writes no
+`x29` record. A function's line table places its statements only when its selected code has a
+cost tick for each node of its Core term, so a function that a Core pass rewrote, such as one
+inlined into or a generic instance whose term differs from its source, gets one row, at its first
+instruction. Type entries describe structures, arrays, integers and references, while an enum is a
+structure without members and a parameter after one that is not a single word has no location.
+A program that Millipede's linker links gets its debug information in a separate debug file,
+which the debugger must be told to load, because the executable has no section headers.
 
 A function declared `inline` is not inlined into a module that imports it: `Mod.front` keeps
 every import from the inliner, and no annotation lets an import opt in.

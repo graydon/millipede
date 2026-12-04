@@ -15,10 +15,10 @@ writes it as the DWARF 4 sections `.debug_abbrev`, `.debug_info`, `.debug_line` 
 addresses, so that a tool finds the compile unit of an address.
 
 `.debug_info` holds one compile unit, whose language is C99 so that a debugger prints fields as
-`p->x`. A type of the table is a base type, a structure laid out as a C compiler lays it out, an
-array or a pointer. A field or element refers to a type by its index in the table, and the layout
-of a structure reads the sizes of earlier entries, so a structure's fields come before it. Each
-function is a `subprogram` entry with one `formal_parameter` per register parameter.
+`p->x`. A type of the table is a base type, a structure with its size and the offset of each
+field, an array or a pointer. A field, an element or a pointer refers to a type by its index in
+the table. Each function is a `subprogram` entry with one `formal_parameter` per register
+parameter.
 
 `.debug_line` holds one sequence per function, because each function is its own `.text` section in
 a module object and so has its own address once linked. A sequence sets the address to the
@@ -30,12 +30,22 @@ code that runs does not depend on them.
 
 namespace Millipede.Debug
 
+/-- A field of a structure in a unit's type table. -/
+structure DField where
+  /-- the source name -/
+  name : String
+  /-- the index of its type in the table -/
+  ty : Nat
+  /-- its offset in bytes from the start of the structure -/
+  offset : Nat
+deriving Repr, Inhabited
+
 /-- A type of a unit's type table. Field and element types are indices into the table. -/
 inductive DTy where
   /-- an integer of `size` bytes -/
   | base (name : String) (size : Nat) (signed : Bool)
-  /-- a structure with its fields in declaration order, each a name and a type index -/
-  | struct (name : String) (fields : List (String × Nat))
+  /-- a structure of `size` bytes with its fields in declaration order -/
+  | struct (name : String) (size : Nat) (fields : List DField)
   /-- `count` elements of the type `elem` -/
   | array (elem : Nat) (count : Nat)
   /-- a pointer to the type `elem` -/
@@ -148,32 +158,6 @@ def sleb (i : Int) : List UInt8 := slebF 10 i
 /-- A NUL-terminated UTF-8 string. -/
 def cstr (s : String) : List UInt8 := s.toUTF8.data.toList ++ [0]
 
-/-! ## Layout of the type table -/
-
-/-- The size and alignment of each entry of the type table, where `done` holds those of the
-entries before. A reference to a later entry counts as a one-byte type. -/
-def layout (done : Array (Nat × Nat)) : List DTy → Array (Nat × Nat)
-  | [] => done
-  | t :: ts =>
-    let at_ (i : Nat) : Nat × Nat := done.getD i (1, 1)
-    let sa : Nat × Nat := match t with
-      | .base _ n _ => (n, n)
-      | .struct _ fs =>
-        let (end_, al) := fs.foldl (fun (acc : Nat × Nat) (f : String × Nat) =>
-          let (sz, a) := at_ f.2
-          (Link.alignUp acc.1 a + sz, max acc.2 a)) (0, 1)
-        (Link.alignUp end_ al, al)
-      | .array e n => ((at_ e).1 * n, (at_ e).2)
-      | .ptr _ => (8, 8)
-    layout (done.push sa) ts
-
-/-- The offset of each field of a structure, under the sizes and alignments `la`. -/
-def fieldOffsets (la : Array (Nat × Nat)) (fs : List (String × Nat)) : List Nat :=
-  (fs.foldl (fun (acc : List Nat × Nat) (f : String × Nat) =>
-    let (sz, a) := la.getD f.2 (1, 1)
-    let off := Link.alignUp acc.2 a
-    (acc.1 ++ [off], off + sz)) ([], 0)).1
-
 /-! ## `.debug_abbrev` -/
 
 /-- The abbreviation codes. -/
@@ -218,23 +202,21 @@ def cuHead (u : DebugUnit) : List Chunk :=
    .bytes (uleb abCU ++ cstr "millipede" ++ le 2 0x0c ++ cstr u.file ++ cstr u.compDir),
    .fix (.sec 2) 4, .bytes (le 8 0), .fix (.sec 3) 4]
 
-/-- The entry of type `t` of `size` bytes, where `la` holds the table's layout and `ref i` the
-offset of entry `i` from the start of the unit. -/
-def tyDie (la : Array (Nat × Nat)) (ref : Nat → Nat) (size : Nat) : DTy → List UInt8
+/-- The entry of type `t`, where `ref i` is the offset of entry `i` from the start of the unit. -/
+def tyDie (ref : Nat → Nat) : DTy → List UInt8
   | .base n sz signed => uleb abBase ++ cstr n ++ [if signed then 0x05 else 0x07, sz.toUInt8]
-  | .struct n fs =>
+  | .struct n size fs =>
     uleb abStruct ++ cstr n ++ le 4 size ++
-      (List.zipWith (fun (f : String × Nat) off => uleb abMember ++ cstr f.1 ++ le 4 (ref f.2) ++
-        le 4 off) fs (fieldOffsets la fs)).flatten ++ [0]
+      (fs.flatMap fun f => uleb abMember ++ cstr f.name ++ le 4 (ref f.ty) ++ le 4 f.offset) ++ [0]
   | .array e n => uleb abArray ++ le 4 (ref e) ++ uleb abRange ++ le 4 n ++ [0]
   | .ptr e => uleb abPtr ++ [8] ++ le 4 (ref e)
 
 /-- The offsets of the entries of the table `tys` whose first entry is at offset `start`. The
 length of an entry does not depend on the offsets and sizes it holds, which are fixed-width fields,
 so `tyDie` with all of them 0 measures it. -/
-def tyOffsets (la : Array (Nat × Nat)) (start : Nat) (tys : List DTy) : List Nat :=
+def tyOffsets (start : Nat) (tys : List DTy) : List Nat :=
   (tys.foldl (fun (acc : List Nat × Nat) t =>
-    (acc.1 ++ [acc.2], acc.2 + (tyDie la (fun _ => 0) 0 t).length)) ([], start)).1
+    (acc.1 ++ [acc.2], acc.2 + (tyDie (fun _ => 0) t).length)) ([], start)).1
 
 /-- The entry of function `f`, where `ref i` is the offset of type `i`. -/
 def fnDie (ref : Nat → Nat) (f : DFn) : List Chunk :=
@@ -248,12 +230,11 @@ def fnDie (ref : Nat → Nat) (f : DFn) : List Chunk :=
 /-- `.debug_info`: the unit header, the compile unit's entry, the types, the functions and the
 end of the compile unit's children. The unit length counts everything after its own 4 bytes. -/
 def infoSec (u : DebugUnit) : Sec :=
-  let la := layout #[] u.tys
   let head := assemble (cuHead u)
   -- the types start after the 4-byte unit length and the head
-  let offs := tyOffsets la (4 + head.bytes.length) u.tys
+  let offs := tyOffsets (4 + head.bytes.length) u.tys
   let ref (i : Nat) : Nat := offs.getD i 0
-  let body := cuHead u ++ u.tys.zipIdx.map (fun (t, i) => .bytes (tyDie la ref (la.getD i (0, 0)).1 t)) ++
+  let body := cuHead u ++ u.tys.map (fun t => .bytes (tyDie ref t)) ++
     u.fns.flatMap (fnDie ref) ++ [.bytes [0]]
   let s := assemble body
   { bytes := le 4 s.bytes.length ++ s.bytes,

@@ -60,6 +60,8 @@ stages=(
   "scripts/check/genmod-check.sh"   # instances of generic functions emitted in the defining module, called from other modules and from C
   "scripts/check/genmod-check.sh --selftest"
   "scripts/check/debug-check.sh"   # DWARF of a module object: llvm-dwarfdump --verify, gdb breaks at a source line and prints a struct field
+  "scripts/check/debug-check.sh"   # DWARF of a module object: llvm-dwarfdump --verify, gdb breaks at a source line, prints a struct field and steps through statements
+  "scripts/check/debug-check.sh --selftest"
   "scripts/check/fp-check.sh"   # the x64 frame-pointer chain across three modules and C: an in-process walk and gdb's backtrace
   "scripts/check/fp-check.sh --selftest"
   "scripts/check/contract-check.sh"   # C calls compiled code with read-only and writable lent memory placed as the draft lent-memory contract allows

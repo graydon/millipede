@@ -2,6 +2,8 @@ module
 
 public import Millipede.Meta.Elab.Invariants
 public meta import Millipede.Meta.Elab.Invariants
+public import Millipede.Meta.DebugLines
+public meta import Millipede.Meta.DebugLines
 
 @[expose] public meta section
 
@@ -451,6 +453,7 @@ def addExpTerms (d : DefSite) : TermElabM Expr := do
   -- so that the kernel and `simp` compare them by pointer.
   let expVal := ShareCommon.shareCommon' expVal
   modifyEnv (loopNamesExt.addEntry · (declName, ← loopNamesRef.get))
+  recordNodeLines declName body
   let expName := declName ++ `exp
   let expTy := mkApp3 (mkConst ``Exp) fsigNil varTypes info0.expTyExpr
   -- An `inline` function's term is in the interface, so importers may inline it.

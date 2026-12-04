@@ -307,8 +307,10 @@ public import Millipede.Top.ModFront
 public import Millipede.Top.ModPlan
 public import Millipede.Object.ModuleC
 public import Millipede.Meta.DebugLines
+public import Millipede.Meta.DebugTypes
 public import Millipede.Object.DebugDwarf
 public import Millipede.Object.DebugObj
+public import Millipede.Object.DebugImage
 public import Millipede.Target.X64.Lent.Match
 public import Millipede.Target.X64.Lent.Step
 public import Millipede.Target.X64.Lent.Adapt
