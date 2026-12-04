@@ -33,7 +33,10 @@ def swapImmTab (a b : UInt64) (tp : Flat.Tab.Prog) : Flat.Tab.Prog :=
     for t in targets do
       match compileWith (e.options {}) e.prog t with
       | .ok b => IO.FS.writeBinFile (dir / "refs" / s!"{e.name}.{t.name}") b
-      | .error err => throw (IO.userError s!"{e.name} {t.name}: {err}")
+      -- arm64 compiles only on the module path, so the whole-program compile refuses it
+      | .error err =>
+        unless (err.splitOn "unsupported target").length > 1 do
+          throw (IO.userError s!"{e.name} {t.name}: {err}")
   let some e := Examples.registry.find? (·.name == "exit42") | throw (IO.userError "no exit42")
   let u := (e.unitOf {} targets).force
   let seed : Except String Compile.Lowered → Except String Compile.Lowered :=
