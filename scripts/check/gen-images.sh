@@ -27,7 +27,7 @@ if [[ " $* " == *" httpd "* ]]; then
   for t in x64:x64-linux $([ "$MP_IMGS" = x64 ] || echo a64:arm64-linux); do
     img=".lake/httpd-${t%%:*}"
     if [ ! -x "$img" ] || [ "$img" -ot .lake/httpd.mpu ] || [ "$img" -ot "$MPC" ]; then
-      "$MPC" --target "${t#*:}" .lake/httpd.mpu -o "$img" >/dev/null & pids+=($!)
+      "$MPC" --target "${t#*:}" $(mp_one "${t#*:}") .lake/httpd.mpu -o "$img" >/dev/null & pids+=($!)
     fi
   done
 fi

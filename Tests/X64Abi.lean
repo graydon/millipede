@@ -1,7 +1,9 @@
 module
 
 public import Tests.Top
+public import Millipede.Top.BuildOne
 meta import Tests.Top
+meta import Millipede.Top.BuildOne
 
 @[expose] public section
 
@@ -35,7 +37,7 @@ returns the final events, the instruction count, whether the machine halted, the
 and the instruction count at each event. -/
 def runWith (o : Compile.Options) (oracle : Oracle) (p : Program) (fuel : Nat) :
     Option (List Event × Nat × Bool × Nat × List Nat) := do
-  let b ← (compileWith o p x64Linux).toOption
+  let b ← (Mod.buildOne o p x64Linux).toOption
   let s₀ ← x64Linux.fmt.load b.data.toList
   let (s, d, ats) ← runTrack x64Linux oracle (x64Linux.isa.sp s₀.regs) fuel (s₀, 0) 0 []
   pure (s.1.world.events, s.2, s.1.world.halted, d, ats)
@@ -57,7 +59,7 @@ example : CompileSound.Statement (compileWith oAbi) x64Linux :=
 #guard agreesWith oAbi oracle0 callProg 20000
 #guard agreesWith oAbi histOracle callProg 20000
 -- The program compiles with every Core pass, without falling back.
-#guard (compileWith { oAbi with fallback := false } callProg x64Linux).toBool
+#guard (Mod.buildOne { oAbi with fallback := false } callProg x64Linux).toBool
 -- A wrong expected trace is noticed.
 #guard !agreesWith oAbi histOracle callProg 20000 (fun k => (callProg.events histOracle k).drop 1)
 
@@ -147,7 +149,7 @@ def clamp3Regs (cl : RegAlloc.Alloc.Classes) : Option (List X64.Reg) :=
 the new `rsp` the address of an instruction that follows the step's own, its return address. -/
 def callSps (o : Compile.Options) (oracle : Oracle) (p : Program) (fuel : Nat) (skew : UInt64 := 0) :
     Option (List UInt64) := do
-  let b ← (compileWith o p x64Linux).toOption
+  let b ← (Mod.buildOne o p x64Linux).toOption
   let s₀ ← x64Linux.fmt.load b.data.toList
   go fuel ({ s₀ with regs := s₀.regs.set .rsp (s₀.regs.gpr .rsp - skew) }, 0) []
 where

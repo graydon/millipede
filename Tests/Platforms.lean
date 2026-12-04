@@ -1,10 +1,12 @@
 module
 
 public import Millipede.Top.Examples
+public import Tests.Build
 public import Millipede.Object.Elf.Laws
 public import Tests.MachO
 public import Millipede.Top.Platforms
 meta import Millipede.Top.Examples
+meta import Tests.Build
 meta import Millipede.Object.Elf.Laws
 meta import Tests.MachO
 meta import Millipede.Top.Platforms
@@ -249,7 +251,7 @@ def live : Program := ⟨Ty.unit, liveInit.exp, Examples.keepUnit.exp⟩
 
 /-- The image of `p` for target `t`, from its registered backend. -/
 def imageOf (t : Target) (p : Program) : Except String (List UInt8) :=
-  (compile p t).map (·.data.toList)
+  (Tests.buildFor {} p t).map (·.data.toList)
 
 /-- The arm64 Linux backend on a platform whose system calls do not keep `x30`, as on macOS. Every
 function then saves its return address in its frame, as every function of a macOS image does,
@@ -392,7 +394,7 @@ def main (args : List String) : IO UInt32 := do
   | ["emit", dir] => emit dir
   | ["model", "win"] =>
     return if (← compareAll x64Linux x64Windows X64.Win.sysInstrs
-      fun p => (compileWith { abi := false } p x64Linux).map (·.data.toList)) = 0 then 0 else 1
+      fun p => (Mod.buildOne { abi := false } p x64Linux).map (·.data.toList)) = 0 then 0 else 1
   | ["model", "mac"] =>
     return if (← compareAll arm64Linux arm64MacOS A64.MacLib.sysInstrs imageSavesRa) = 0 then 0 else 1
   | ["selftest", "win"] => return if (← selftest x64Windows) = 0 then 0 else 1

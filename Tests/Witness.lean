@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Top.Accept
+public import Millipede.Top.BuildOne
 meta import Millipede.Top.Accept
+meta import Millipede.Top.BuildOne
 
 @[expose] public section
 
@@ -92,6 +94,6 @@ example := exit42_runs x64Linux rfl
 /-! ## The default compiler's acceptance, by compiled evaluation (`CompileAccepts.Statement`) -/
 
 #guard [exit42, hello, revProg].all fun p =>
-  (compile p x64Linux).toBool
+  (Mod.buildOne {} p x64Linux).toBool
 
 end Millipede.Examples.WitnessTest

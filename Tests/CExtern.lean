@@ -5,12 +5,14 @@ public import Millipede.Meta.Report
 public import Millipede.Top.Ledger
 public import Millipede.Object.ElfRel.Objects
 public import Millipede.Top.Modules
+public import Millipede.Top.BuildOne
 public import Millipede.Top.ModFrontC
 meta import Millipede.Meta.MpDef
 meta import Millipede.Meta.Report
 meta import Millipede.Top.Ledger
 meta import Millipede.Object.ElfRel.Objects
 meta import Millipede.Top.Modules
+meta import Millipede.Top.BuildOne
 meta import Millipede.Top.ModFrontC
 
 @[expose] public section
@@ -143,9 +145,9 @@ program's call of `c_count` faults and scripts/check/cext-check.sh fails. With t
 `c_pair`'s struct swapped in Tests/cext/cext.c, which is what a selection that read `rax` and `rdx`
 the wrong way round would see, the program exits with 214 and the check fails. -/
 
-/-- info: "select: a call of the C function memchr, which only the system linker resolves, so the program compiles only to an object" -/
+/-- info: "module main: a call of a C function that the module does not declare or that Millipede's linker would have to resolve" -/
 #guard_msgs in
-#eval match compile pMem x64Linux with
+#eval match Mod.buildOne {} pMem x64Linux with
   | .ok _ => "compiled"
   | .error e => e
 

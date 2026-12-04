@@ -1,8 +1,10 @@
 module
 
 public import Millipede.Meta.MpDef
+public import Millipede.Top.BuildOne
 public import Millipede.Top.Sound
 meta import Millipede.Meta.MpDef
+meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Sound
 
 @[expose] public section
@@ -147,7 +149,7 @@ mp def whole (a0 : Arr UInt64 4) : Arr UInt64 4 := do
 
 /-! ## Lowering -/
 
-#guard (compile swapProg x64Linux).toBool
+#guard (Mod.buildOne {} swapProg x64Linux).toBool
 example : swapAt.exp.memOk = true := by decide
 example : addInto.exp.memOk = true := by decide
 example : bumpBoth.exp.memOk = true := by decide

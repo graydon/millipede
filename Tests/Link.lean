@@ -1,10 +1,12 @@
 module
 
 public import Millipede.Object.LinkProof
+public import Millipede.Top.BuildOne
 public import Millipede.Object.Elf.Laws
 public import Millipede.Top.Sound
 public import Tests.Select
 meta import Millipede.Object.LinkProof
+meta import Millipede.Top.BuildOne
 meta import Millipede.Object.Elf.Laws
 meta import Millipede.Top.Sound
 meta import Tests.Select
@@ -208,7 +210,7 @@ def memCostModel : CostModel :=
 The hand-written lenses of `Pt` in `ptCount` carry no certificate of their law, so `compile`
 refuses the program, although the backend that `compile` runs after its checks accepts it. -/
 
-#guard !(compile ptCount x64Linux).toBool
+#guard !(Mod.buildOne {} ptCount x64Linux).toBool
 #guard !Compile.checks ptCount
 
 end Millipede.Tests.Link

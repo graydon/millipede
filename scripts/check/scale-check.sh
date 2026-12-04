@@ -47,6 +47,22 @@ check() {
   return "$fail"
 }
 
+# one_check BOUND WANT: compiles the unit as one module linked alone (`mpc --one`, x64 only) within
+# BOUND seconds of CPU time and runs the image. The module path took 22.5 s of CPU time on an idle
+# machine when this was measured, about ten times the whole-program compile, so its bound is apart.
+one_check() {
+  local bound="$1" want="$2" secs rc=0
+  if ! /usr/bin/time -f %U -o "$tmp/time-one" timeout "$WALL" "$MPC" --no-opt --target x64-linux --one \
+      .lake/test-scale.mpu -o "$tmp/img-one" > /dev/null; then echo "scale-check: one module: refused"; return 1; fi
+  secs="$(tail -n 1 "$tmp/time-one")"
+  echo "scale-check: one module: ${secs}s of CPU time"
+  awk -v s="$secs" -v b="$bound" 'BEGIN { exit !(s <= b) }' ||
+    { echo "scale-check: one module: ${secs}s is over the bound of ${bound}s"; return 1; }
+  [ -x "$tmp/img-one" ] || return 0
+  $RUN_X64 "$tmp/img-one" > /dev/null || rc=$?
+  [ "$rc" = "$want" ] || { echo "scale-check: one module: exit $rc, expected $want"; return 1; }
+}
+
 # read_check BOUND: the reader refuses the truncated unit within BOUND seconds of CPU time
 read_check() {
   local bound="$1" secs
@@ -65,9 +81,12 @@ if [ "$mode" = --selftest ]; then
   fail=0
   if read_check 0.01 > "$tmp/out0"; then echo "scale-check selftest: a read bound of 0.01s passed"; fail=1; fi
   if check 0.01 "$want" > "$tmp/out1"; then echo "scale-check selftest: a bound of 0.01s passed"; fail=1; fi
+  if one_check 0.01 "$want" > "$tmp/out3"; then echo "scale-check selftest: a one-module bound of 0.01s passed"; fail=1; fi
+  if one_check "${SCALE_ONE_BOUND:-60}" "$(( (want + 1) % 256 ))" > "$tmp/out4"; then
+    echo "scale-check selftest: a wrong one-module exit status passed"; fail=1; fi
   if check "${SCALE_BOUND:-11}" "$(( (want + 1) % 256 ))" > "$tmp/out2"; then
     echo "scale-check selftest: a wrong exit status passed"; fail=1; fi
   [ "$fail" = 0 ] && echo "scale-check selftest: OK (a tight bound and a wrong exit status are caught)"
   exit "$fail"
 fi
-read_check "${READ_BOUND:-1.5}" && check "${SCALE_BOUND:-11}" "$want" && echo "scale-check: OK (12,000 functions on both targets within ${SCALE_BOUND:-11}s each)"
+read_check "${READ_BOUND:-1.5}" && check "${SCALE_BOUND:-11}" "$want" && one_check "${SCALE_ONE_BOUND:-60}" "$want" && echo "scale-check: OK (12,000 functions on both targets within ${SCALE_BOUND:-11}s each)"

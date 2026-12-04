@@ -38,7 +38,7 @@ printf 'hello, world, this is forty bytes long!\n' > "$tmp/input"
 # check NAME TARGET QEMU SPREG: compile, run under qemu, compare with the bounds
 check() {
   local name="$1" target="$2" qemu="$3" spreg="$4" img="$tmp/$1.$2"
-  "$MPC" --target "$target" "$name" -o "$img" >/dev/null
+  "$MPC" --target "$target" $(mp_one "$target") "$name" -o "$img" >/dev/null
   MP_TARGET="$target" "$EXE" budgets "$name" "$tmp/input" > "$img.bounds"
   local st=0
   "$qemu" -one-insn-per-tb -d exec,cpu,strace,nochain -D "$img.log" "$img" < "$tmp/input" > /dev/null || st=$?

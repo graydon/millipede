@@ -295,6 +295,7 @@ public import Millipede.Top.LibSound
 public import Millipede.Core.StackOracle
 public import Millipede.Compile.OwnData
 public import Millipede.Compile.LowerFinal
+public import Millipede.Top.BuildOne
 public import Millipede.Compile.RefDef
 public import Millipede.Compile.RefEntryStatement
 public import Millipede.Compile.LowerCallRefHook

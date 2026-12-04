@@ -1,7 +1,9 @@
 module
 
 public import Millipede
+public import Millipede.Top.BuildOne
 meta import Millipede
+meta import Millipede.Top.BuildOne
 
 @[expose] public section
 
@@ -106,7 +108,7 @@ mp def scStep (r : &mut UInt64) : Unit := do
 
 mp program scProg (root : UInt64) init scInit step scStep
 
-#guard (compileWith { opt := Opt.Config.all, fallback := false } scProg x64Linux).toBool
+#guard (Mod.buildOne { opt := Opt.Config.all, fallback := false } scProg x64Linux).toBool
 
 /-! ## A seeded bug -/
 

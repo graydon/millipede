@@ -1,9 +1,11 @@
 module
 
 public import Millipede.Lib.ByteBuf
+public import Millipede.Top.BuildOne
 public import Tests.Differential.Harness
 public import Tests.ByteBuf
 meta import Millipede.Lib.ByteBuf
+meta import Millipede.Top.BuildOne
 meta import Tests.Differential.Harness
 meta import Tests.ByteBuf
 
@@ -111,7 +113,7 @@ mp program ioProg (root : ByteBuf 16) init ioInit step ioStep
 
 example : ioProg.Safe := ioProg.safe
 
-#guard (compile ioProg x64Linux).toBool
+#guard (Mod.buildOne {} ioProg x64Linux).toBool
 
 open Millipede.Tests.RevChunks in
 -- the source trace: each chunk read comes out reversed

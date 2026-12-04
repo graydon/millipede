@@ -1,9 +1,11 @@
 module
 
 public import Millipede.Meta.MpDef
+public import Millipede.Top.BuildOne
 public import Millipede.Meta.Emit
 public import Tests.Host
 meta import Millipede.Meta.MpDef
+meta import Millipede.Top.BuildOne
 meta import Millipede.Meta.Emit
 meta import Tests.Host
 
@@ -67,7 +69,7 @@ def cEntry : Entry := mp_entry% "libclash" "" cProg
 
 -- the program compiles, and its image exits with the source's status
 #eval show IO Unit from do
-  let .ok b := compile cProg x64Linux | throw (IO.userError "cProg is refused")
+  let .ok b := Mod.buildOne {} cProg x64Linux | throw (IO.userError "cProg is refused")
   let f := ".lake/test-libclash"
   IO.FS.writeBinFile f b
   IO.setAccessRights f { user := { read := true, write := true, execution := true } }

@@ -1,8 +1,10 @@
 module
 
 public import Tests.Top
+public import Tests.Build
 public import Millipede.Top.PathBound
 meta import Tests.Top
+meta import Tests.Build
 meta import Millipede.Top.PathBound
 
 @[expose] public section
@@ -28,7 +30,7 @@ def noOpt : Compile.Options := { opt := Opt.Config.none }
 /-- The instruction count at each event of a run of `p` compiled with options `o` for `t`. -/
 def eventTimes (o : Compile.Options) (t : Target) (oracle : Oracle) (p : Program) :
     Option (List Nat) := do
-  let b ← (compileWith o p t).toOption
+  let b ← (Tests.buildFor o p t).toOption
   let s₀ ← t.fmt.load b.data.toList
   let (_, _, ats) ← runTrack t oracle (t.isa.sp s₀.regs) 20000 (s₀, 0) 0 []
   pure ats

@@ -1,11 +1,13 @@
 module
 
 public import Millipede.Lib.ByteBuf
+public import Millipede.Top.BuildOne
 public import Millipede.Lib.Cap
 public import Millipede.Top.Sound
 public import Millipede.Top.NoCalls
 public import Tests.RevChunks
 meta import Millipede.Lib.ByteBuf
+meta import Millipede.Top.BuildOne
 meta import Millipede.Lib.Cap
 meta import Millipede.Top.Sound
 meta import Millipede.Top.NoCalls
@@ -200,7 +202,7 @@ open Millipede.Tests.RevChunks (chunks written exited)
 #guard exited 1 (logProg.events (chunks [(List.range 17).map (·.toUInt8)]) 3)
 #guard written (logProg.events (chunks [(List.range 17).map (·.toUInt8)]) 3) = []
 
-#guard (compile logProg x64Linux).toBool
+#guard (Mod.buildOne {} logProg x64Linux).toBool
 
 #guard_msgs (drop info) in
 #mp_compile logProg ".lake/test-log"

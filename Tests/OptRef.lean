@@ -1,7 +1,9 @@
 module
 
 public import Millipede
+public import Millipede.Top.BuildOne
 meta import Millipede
+meta import Millipede.Top.BuildOne
 
 @[expose] public section
 
@@ -72,7 +74,7 @@ mp program refProg (root : UInt64) init rInit step rStep
 #guard callRefs (Opt.Config.all.optimize X64.costModel X64.frameModel refProg).step == 0
 #guard borrows (Opt.Config.all.optimize X64.costModel X64.frameModel refProg).step == 2
 
-#guard (compileWith { opt := Opt.Config.all, fallback := false } refProg x64Linux).toBool
+#guard (Mod.buildOne { opt := Opt.Config.all, fallback := false } refProg x64Linux).toBool
 
 /-! ## An owned argument that is the root of the borrowed place -/
 
@@ -87,6 +89,6 @@ mp program dProg (root : UInt64) init rInit step dStep
 -- `addTo (&mut r) r` reads `r` as an owned argument, which a borrow of `r` would make
 -- unreadable, so the call is kept, and the program compiles with no fallback.
 #guard callRefs dStep.exp == 1 && callRefs ((inlinePass []).run dStep.exp) == 1
-#guard (compileWith { opt := Opt.Config.all, fallback := false } dProg x64Linux).toBool
+#guard (Mod.buildOne { opt := Opt.Config.all, fallback := false } dProg x64Linux).toBool
 
 end Millipede.Tests.OptRef

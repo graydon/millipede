@@ -1,8 +1,10 @@
 module
 
 public import Tests.Differential.Funcs
+public import Millipede.Top.BuildOne
 public import Tests.Differential.Harness
 meta import Tests.Differential.Funcs
+meta import Millipede.Top.BuildOne
 meta import Tests.Differential.Harness
 
 @[expose] public section
@@ -153,7 +155,7 @@ def refusedAbiFuncs : List TestFn :=
 
 /-- The x64 compile of the harness of `f`. -/
 def abiCompile (f : TestFn) : Except String ByteArray :=
-  compile (harnessProgram (wordHarness f.name f.arity f.exp)) x64Linux
+  Mod.buildOne {} (harnessProgram (wordHarness f.name f.arity f.exp)) x64Linux
 
 /-- The refusal of a call that passes more than six words. -/
 def sevenWords : String := "a call that passes more than six words: its parameters and a result pointer"

@@ -1,9 +1,11 @@
 module
 
 public import Millipede.Lib.Units
+public import Millipede.Top.BuildOne
 public import Millipede.Top.Examples
 public import Millipede.Top.Compile
 meta import Millipede.Lib.Units
+meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Examples
 meta import Millipede.Top.Compile
 
@@ -97,7 +99,7 @@ example : eraseT.exp = eraseU.exp := rfl
 
 /-- The compiled image of a program whose `init` is the given term. -/
 def image (init : Exp [] [] Ty.unit) : Option (List UInt8) :=
-  ((compile ⟨Ty.unit, init, Examples.keepUnit.exp⟩ x64Linux).toOption).map (·.data.toList)
+  ((Mod.buildOne {} ⟨Ty.unit, init, Examples.keepUnit.exp⟩ x64Linux).toOption).map (·.data.toList)
 
 #guard (image eraseT.exp).isSome && image eraseT.exp == image eraseU.exp
 

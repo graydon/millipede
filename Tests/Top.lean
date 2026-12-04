@@ -1,10 +1,12 @@
 module
 
 public import Millipede.Top.Ledger
+public import Millipede.Top.BuildOne
 public import Millipede.Top.Examples
 public import Millipede.Top.Sound
 public import Tests.Lin
 meta import Millipede.Top.Ledger
+meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Examples
 meta import Millipede.Top.Sound
 meta import Tests.Lin
@@ -51,7 +53,7 @@ def runTrack (t : Target) (oracle : Oracle) (sp₀ : UInt64) :
 whether the machine halted, the deepest stack and the instruction count at each event. -/
 def runCompiledOn (t : Target) (oracle : Oracle) (p : Program) (fuel : Nat) :
     Option (List Event × Nat × Bool × Nat × List Nat) := do
-  let b ← (compile p t).toOption
+  let b ← (Mod.buildOne {} p t).toOption
   let s₀ ← t.fmt.load b.data.toList
   let (s, d, ats) ← runTrack t oracle (t.isa.sp s₀.regs) fuel (s₀, 0) 0 []
   pure (s.1.world.events, s.2, s.1.world.halted, d, ats)
@@ -135,7 +137,7 @@ def wideProg : Program where
   step := .atom v0
 
 #guard (Flat.lower wideProg).toBool
-#guard (compile wideProg x64Linux).toBool
+#guard (Mod.buildOne {} wideProg x64Linux).toBool
 
 /-- Whether the budget check accepts the selected code of `wideProg` under `costModel`. It accepts
 under `X64.costModel` and refuses when the per-word weight is 0. -/
@@ -168,7 +170,7 @@ def narrowProg : Program where
 
 -- A target without a registered backend has none, and `compile` refuses it.
 #guard (Backend.of? { x64Linux with name := "riscv64-linux" }).isNone
-#guard match compile Examples.exit42 { x64Linux with name := "riscv64-linux" } with
+#guard match Mod.buildOne {} Examples.exit42 { x64Linux with name := "riscv64-linux" } with
   | .error _ => true
   | .ok _ => false
 -- Each registered target determines its backend.
@@ -194,7 +196,7 @@ example (b : ByteArray) (h : compile Examples.hello x64Linux = .ok b) :
 -- Lawfulness is no premise, because the building blocks are certified and `compile` checks it.
 #guard ((ledger "pooltally" "" Examples.PoolTally.prog 8192).splitOn "Program.Lawful p").length == 1
 #guard ((ledger "pooltally" "" Examples.PoolTally.prog 8192).splitOn "Exp.certified").length == 3
-#guard (compile Examples.PoolTally.prog x64Linux).toBool
+#guard (Mod.buildOne {} Examples.PoolTally.prog x64Linux).toBool
 
 /-! ### Uncertified building blocks
 
@@ -213,10 +215,10 @@ def certProg (l : Lens (.pair .u64 .u64) .u64) : Program where
 def badFst : Lens (.pair .u64 .u64) .u64 := ⟨"fst", 0, Prod.snd, fun p x => (x, p.2), none⟩
 
 #guard Compile.checks (certProg (Lens.fst _ _))
-#guard (compile (certProg (Lens.fst _ _)) x64Linux).toBool
+#guard (Mod.buildOne {} (certProg (Lens.fst _ _)) x64Linux).toBool
 #guard !Compile.checks (certProg { Lens.fst .u64 .u64 with law := none })
 #guard !Compile.checks (certProg badFst)
-#guard match compile (certProg badFst) x64Linux with
+#guard match Mod.buildOne {} (certProg badFst) x64Linux with
   | .error e => (e.splitOn "without a certificate of its law").length == 2
   | .ok _ => false
 
@@ -266,7 +268,7 @@ def dropResult : Program :=
     .let_ (.ok (ε := Ty.unit) (.lit (t := Ty.u64) 0)) (.atom (.var (.there .here)))⟩
 #guard !dropResult.wf
 #guard (Flat.lower dropResult).toBool
-#guard match compile dropResult x64Linux with
+#guard match Mod.buildOne {} dropResult x64Linux with
   | .error e => (e.splitOn "a term the borrow checker rejects").length == 2
   | .ok _ => false
 example (b : ByteArray) (h : compile dropResult x64Linux = .ok b) : False := by

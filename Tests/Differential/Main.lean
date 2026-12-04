@@ -1,6 +1,7 @@
 module
 
 public import Tests.Differential.Funcs
+public import Tests.Build
 public import Tests.Rand
 public import Tests.Differential.MemFuncs
 public import Tests.Differential.PtrFuncs
@@ -26,6 +27,7 @@ public import Tests.Select
 public import Tests.Differential.X64RegMutants
 public import Tests.RaStats
 meta import Tests.Differential.Funcs
+meta import Tests.Build
 meta import Tests.Rand
 meta import Tests.Differential.MemFuncs
 meta import Tests.Differential.PtrFuncs
@@ -188,7 +190,7 @@ def envOpts : IO Compile.Options := do
 
 /-- Compile with the options that the environment selects. -/
 def compileEnv (p : Program) (t : Target) : IO (Except String ByteArray) := do
-  return compileWith (← envOpts) p t
+  return Tests.buildFor (← envOpts) p t
 
 /-- The name of the target that `MP_TARGET` names, `x64-linux` when it is unset; any other value
 is refused. -/
@@ -270,7 +272,7 @@ def cmdGen (dir name : String) (rest : List String) : IO UInt32 := do
     match Target.ofOption (← IO.getEnv "MP_TARGET") with
     | .error e => throw (IO.userError e)
     | .ok t =>
-    let ok ← genHarness (fun p => compileWith o p t) dir limit f f.step
+    let ok ← genHarness (fun p => Tests.buildFor o p t) dir limit f f.step
     return if ok then 0 else 1
 
 /-- `differential fires` prints, for each function, the Core passes that lower the cost of its first test program. -/
@@ -340,7 +342,7 @@ def cmdIo (dir : String) (rest : List String) : IO UInt32 := do
     | [mt] => match Mutant.ofName mt with
       | some m => compileMut m ioProg o
       | none => .error s!"unknown mutant {mt}"
-    | _ => compileWith o ioProg t
+    | _ => Tests.buildFor o ioProg t
   match comp with
   | .error e => IO.eprintln s!"differential io: compile failed: {e}"; return 1
   | .ok b =>
@@ -374,7 +376,7 @@ def cmdTime : IO UInt32 := do
   let t0 ← IO.monoMsNow
   let mut n := 0
   for p in ps do
-    if (compileWith o p x64Linux).toBool then n := n + 1
+    if (Mod.buildOne o p x64Linux).toBool then n := n + 1
   let t1 ← IO.monoMsNow
   let mut c := 0
   for P in lins do
@@ -432,7 +434,7 @@ def cmdProbe (dir name : String) (rest : List String) : IO UInt32 := do
     let e : Exp [] [] Ty.unit :=
       .let_ (.callB f.name f.exp (mkArgs f.arity xs.reverse))
         (.let_ (.ext ExtSig.exit (.word (.var .here) .nil)) (.atom (.lit (t := Ty.unit) ())))
-    match compileWith (← envOpts) ⟨Ty.unit, e, Examples.keepUnit.exp⟩ x64Linux with
+    match Tests.buildFor (← envOpts) ⟨Ty.unit, e, Examples.keepUnit.exp⟩ x64Linux with
     | .error m => IO.eprintln m; return 1
     | .ok b =>
       let path := s!"{dir}/probe.elf"

@@ -44,7 +44,7 @@ JOBS="${JOBS:-8}"
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
 # Every program is compiled with the passes of $MP_OPT (default: all) and must be accepted as
-# optimised, with no fallback to a shorter prefix of the passes (`compileRun`).
+# optimised, with no fallback to a shorter prefix of the passes.
 [ "$selftest" = 0 ] && export MP_OPT_STRICT=1
 mp_build differential >/dev/null
 EXE=".lake/build/bin/differential"

@@ -22,6 +22,16 @@ if [ "${MP_TARGET:-}" = arm64-linux ]; then RUN="$RUN_A64"; ARCH="AArch64"; LEDG
 if [ "${MP_TARGET:-}" = rv64-linux ]; then RUN="${QEMU_RV64:-qemu-riscv64 -cpu rv64,c=false}"; ARCH="RISC-V"; LEDGER="Millipede.compile_sound_rv64 (no hypotheses)"; fi
 mp_build mpc >/dev/null
 MPC=.lake/build/bin/mpc
+# `both NAME OUT` writes the image OUT, which the checks run, and the ledger OUT.ledger.txt. On x64
+# the image is the unit compiled as one module and linked alone (`mpc --one`), whose ledger says
+# that nothing is proved of its bytes, so the ledger is that of the whole-program compile of the
+# same unit; on the other targets both come from `mpc NAME -o OUT`.
+both() {
+  if [ "${MP_TARGET:-x64-linux}" = x64-linux ]; then
+    "$MPC" --one "$1" -o "$2" >/dev/null && "$MPC" "$1" -o "$2.whole" >/dev/null || return 1
+    cp "$2.whole.ledger.txt" "$2.ledger.txt"
+  else "$MPC" "$1" -o "$2" >/dev/null; fi
+}
 scripts/check/units.sh >/dev/null
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -29,7 +39,7 @@ fail=0
 # each line of the table: instance, expected exit status, expected stdout (a printf format)
 check() {
   local name="$1" code="$2" out="$3"
-  "$MPC" "$name" -o "$tmp/$name" >/dev/null
+  both "$name" "$tmp/$name"
   [ -s "$tmp/$name.ledger.txt" ] || { echo "mpc-check: $name: no ledger"; fail=1; }
   grep -q "$LEDGER" "$tmp/$name.ledger.txt" || { echo "mpc-check: $name: ledger lacks the theorem"; fail=1; }
   grep -q "^safety    : .*\.safe : p.Safe" "$tmp/$name.ledger.txt" || { echo "mpc-check: $name: ledger lacks the safety theorem"; fail=1; }
@@ -55,7 +65,7 @@ check hello 0 'hello, world\n'
 check sum 45 ''
 check ticks 3 'tick\ntick\ntick\ntick\n'
 # readcount reads its input through `read`; its exit status is the number of input bytes
-"$MPC" readcount -o "$tmp/readcount" >/dev/null
+both readcount "$tmp/readcount"
 grep -q "$LEDGER" "$tmp/readcount.ledger.txt" || { echo "mpc-check: readcount: ledger lacks the theorem"; fail=1; }
 if "$MPC" nosuch -o "$tmp/x" >/dev/null 2>&1; then echo "mpc-check: unknown instance accepted"; fail=1; fi
 # Every instance compiles with every Core pass on, without the fallback to a shorter prefix of
@@ -72,7 +82,7 @@ printf 'hello' > "$tmp/c5"; check_in readcount "$tmp/c5" 5 || fail=1
 head -c 200 /dev/urandom > "$tmp/c200"; check_in readcount "$tmp/c200" 200 || fail=1
 
 # The pool in the root: pooltally on its inputs.
-"$MPC" pooltally -o "$tmp/pooltally" >/dev/null
+both pooltally "$tmp/pooltally"
 readelf -h "$tmp/pooltally" | grep -q "$ARCH" || { echo "mpc-check: pooltally: not an $ARCH ELF"; fail=1; }
 # The root's data, the arena included, lives in the entry's stack frame, so the image has no writable segment.
 if readelf -lW "$tmp/pooltally" | grep -q "LOAD.*RW"; then echo "mpc-check: pooltally: a writable data segment"; fail=1; fi
@@ -94,7 +104,7 @@ rc=0; $RUN "$tmp/pooltally" <&- >/dev/null 2>&1 || rc=$?
 # chunk in place through a slice passed to a helper, writes it out (`write` of a slice), and
 # exits 0 at end of input. The expected output, computed here independently, is each 16-byte
 # block of the input reversed, because a regular file is read in full blocks.
-"$MPC" revchunks -o "$tmp/revchunks" >/dev/null
+both revchunks "$tmp/revchunks"
 grep -q "$LEDGER" "$tmp/revchunks.ledger.txt" || { echo "mpc-check: revchunks: ledger lacks the theorem"; fail=1; }
 grep -A1 "== Open claims" "$tmp/revchunks.ledger.txt" | grep -qx "none" || { echo "mpc-check: revchunks: ledger lists open claims"; fail=1; }
 revexp() { python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); sys.stdout.buffer.write(b"".join(d[i:i+16][::-1] for i in range(0,len(d),16)))' "$1"; }
@@ -125,7 +135,7 @@ rc=0; $RUN "$tmp/revchunks" <&- > "$tmp/revout" 2>/dev/null || rc=$?
 sumreq() { od -An -v -tu1 "$1" | awk '{for(i=1;i<=NF;i++) s+=3*$i+3} END {print s % 256}'; }
 nq=0
 for impl in reqspool reqsbump; do
-  "$MPC" "$impl" -o "$tmp/$impl" >/dev/null
+  both "$impl" "$tmp/$impl"
   grep -q "$LEDGER" "$tmp/$impl.ledger.txt" || { echo "mpc-check: $impl: ledger lacks the theorem"; fail=1; }
   grep -A1 "== Open claims" "$tmp/$impl.ledger.txt" | grep -qx "none" || { echo "mpc-check: $impl: ledger lists open claims"; fail=1; }
 done

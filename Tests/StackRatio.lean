@@ -1,7 +1,9 @@
 module
 
 public import Tests.Top
+public import Tests.Build
 meta import Tests.Top
+meta import Tests.Build
 
 @[expose] public section
 
@@ -48,7 +50,7 @@ def stackFactor : Nat := 3
 /-- The deepest stack of a run of `p` compiled for `t` with options `o`, under the oracle `oracle`.
 -/
 def depthWith (o : Compile.Options) (t : Target) (p : Program) (oracle : Oracle := oracle0) : Option Nat := do
-  let b ← (compileWith o p t).toOption
+  let b ← (Tests.buildFor o p t).toOption
   let s₀ ← t.fmt.load b.data.toList
   let (_, d, _) ← runTrack t oracle (t.isa.sp s₀.regs) 20000 (s₀, 0) 0 []
   pure d
@@ -56,7 +58,7 @@ def depthWith (o : Compile.Options) (t : Target) (p : Program) (oracle : Oracle 
 /-- Whether the stack size of the image that `compile` writes for `p` on `t` is within
 `stackFactor` times the deepest stack of its run. -/
 def imageOk (t : Target) (p : Program) (oracle : Oracle := oracle0) : Bool :=
-  match (compile p t).toOption.bind (imageStack t), depthWith {} t p oracle with
+  match (Tests.buildFor {} p t).toOption.bind (imageStack t), depthWith {} t p oracle with
   | some n, some d => 0 < d && n ≤ stackFactor * d
   | _, _ => false
 

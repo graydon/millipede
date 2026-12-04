@@ -1,8 +1,10 @@
 module
 
 public import Millipede.Meta.MpDef
+public import Millipede.Top.BuildOne
 public import Millipede.Top.Sound
 meta import Millipede.Meta.MpDef
+meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Sound
 
 @[expose] public section
@@ -142,7 +144,7 @@ def letters (k : Nat) : Oracle :=
 -- With two bytes nothing is dropped.
 #guard (rings.events (letters 2) 3).getLast?.map (·.args) = some [97]
 -- The reactor compiles for each target.
-#guard (compile rings x64Linux).isOk
+#guard (Mod.buildOne {} rings x64Linux).isOk
 -- Another input gives another trace.
 #guard (rings.events (letters 6) 7) != rings.events (letters 5) 6
 

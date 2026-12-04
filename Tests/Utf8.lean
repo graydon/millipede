@@ -1,10 +1,12 @@
 module
 
 public import Millipede.Lib.Utf8
+public import Tests.Build
 public import Millipede.Lib.ByteBuf
 public import Millipede.Top.Sound
 public import Tests.Host
 meta import Millipede.Lib.Utf8
+meta import Tests.Build
 meta import Millipede.Lib.ByteBuf
 meta import Millipede.Top.Sound
 meta import Tests.Host
@@ -204,7 +206,7 @@ def expected (cs : List (List UInt8)) : List UInt8 :=
 /-- Compile `p` for `t`, run it and compare its output with `want`. -/
 def runs (p : Program) (t : Target) (a : Host.Arch) (name : String) (want : List UInt8) :
     IO Bool := do
-  match compile p t with
+  match Tests.buildFor {} p t with
   | .error e => IO.eprintln s!"{name}: refused: {e}"; return false
   | .ok b =>
     let f := s!".lake/test-utf8-{name}"

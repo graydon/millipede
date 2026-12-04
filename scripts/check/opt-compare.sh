@@ -2,7 +2,7 @@
 # Compares the optimised pipeline with the unoptimised one. Images of differential functions are
 # generated twice, with every Core pass off (MP_OPT=none) and with the passes of $OPT (default
 # `all`). The optimised build sets MP_OPT_STRICT, so the pipeline must accept the optimised
-# program itself: `compileRun` may not fall back to a shorter prefix of the passes, and a refusal
+# program itself: the compile may not fall back to a shorter prefix of the passes, and a refusal
 # is a failure. Both builds are run with `run_one`, which expects exactly the right dots, and the
 # static instructions of the executable segment of each function's first image are summed. The
 # script prints the totals and their ratio, and with -v one line per function. Exit status is

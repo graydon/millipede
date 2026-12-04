@@ -1,9 +1,11 @@
 module
 
 public import Millipede.Lib.Bump
+public import Millipede.Top.BuildOne
 public import Millipede.Top.Sound
 public import Millipede.Meta.Emit
 meta import Millipede.Lib.Bump
+meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Sound
 meta import Millipede.Meta.Emit
 -- `outside8` is checked by evaluating the bump arena's operations, which have no `wf` theorem.
@@ -344,7 +346,7 @@ mp def outside8 (v : UInt64) : UInt64 := Ctx.first (A := Bump8.impl) v
 /-! ## 5. Negative checks -/
 
 -- The images of the two instances differ.
-#guard (match compile gProg x64Linux, compile gProg4 x64Linux with
+#guard (match Mod.buildOne {} gProg x64Linux, Mod.buildOne {} gProg4 x64Linux with
   | .ok a, .ok b => a.data != b.data
   | _, _ => false)
 

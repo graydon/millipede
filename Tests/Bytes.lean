@@ -1,8 +1,10 @@
 module
 
 public import Millipede.Meta.MpDef
+public import Millipede.Top.BuildOne
 public import Millipede.Top.Sound
 meta import Millipede.Meta.MpDef
+meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Sound
 
 @[expose] public section
@@ -120,7 +122,7 @@ mp def tStep (t : &mut T) : Unit := do
   t.out := v +% w.toUInt64
   ()
 mp program tProg (root : T) init tInit step tStep
-#guard (compile tProg x64Linux).toBool
+#guard (Mod.buildOne {} tProg x64Linux).toBool
 
 /-! ## Refusals -/
 

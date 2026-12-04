@@ -1,8 +1,10 @@
 module
 
 public import Tests.Differential.Funcs
+public import Millipede.Top.BuildOne
 public import Tests.Differential.Harness
 meta import Tests.Differential.Funcs
+meta import Millipede.Top.BuildOne
 meta import Tests.Differential.Harness
 
 @[expose] public section
@@ -126,6 +128,6 @@ def refRetFuncs : List TestFn :=
   | .error _ => false
 -- all three compile, `rr6` with its six argument words and no result pointer
 #guard refRetFuncs.all fun f =>
-  (compile (harnessProgram (wordHarness f.name f.arity f.exp)) x64Linux).toBool
+  (Mod.buildOne {} (harnessProgram (wordHarness f.name f.arity f.exp)) x64Linux).toBool
 
 end Millipede.Tests.Differential

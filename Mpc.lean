@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Top.Modules
+public import Millipede.Top.BuildOne
 
 @[expose] public section
 
@@ -33,6 +34,10 @@ other options, and an object compiled against a signature that the module defini
 no longer exports. The target and the backend options act as for a unit, and the Core passes do
 not run on modules.
 
+`lake exe mpc --one UNIT -o FILE` compiles a unit as one module that imports nothing, takes its first
+candidate that the module compile accepts, links the module alone and writes the ledger of the
+link next to `FILE`; the Core passes run in the frontend, as for `mpc UNIT -o FILE`.
+
 `lake exe mpc --object UNIT -o OBJ` compiles a unit whose program calls C functions to a
 relocatable x64 Linux object `OBJ`, whose undefined symbols are those C functions, and writes the
 ledger next to it. The system linker links the object with the C code, and no theorem covers what
@@ -48,7 +53,7 @@ def unitDir : IO System.FilePath := do
 
 /-- The help text. -/
 def usage : String :=
-  "usage: mpc [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n       mpc [--target T] --module <unit> --sigs <dir> -o <obj>\n       mpc [--target T] --link <obj>... -o <file>\n       mpc --imports <unit> --sigs <dir>\n       mpc --object <unit> -o <obj>\n" ++
+  "usage: mpc [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n       mpc [--target T] --module <unit> --sigs <dir> -o <obj>\n       mpc [--target T] --link <obj>... -o <file>\n       mpc --imports <unit> --sigs <dir>\n       mpc --object <unit> -o <obj>\n       mpc [--target T] --one <unit> -o <file>\n" ++
     "<unit>: a unit file written by #mp_emit, or the name of one in .lake/units (or $MP_UNITS)\n" ++
     "passes: " ++ ", ".intercalate Opt.names ++ "\n" ++
     "targets: " ++ ", ".intercalate (targets.map (·.name)) ++
@@ -99,6 +104,43 @@ def buildObject (u out : String) (o : Compile.Options := {}) : IO UInt32 := do
     | .ok obj =>
       IO.println s!"mpc: wrote {out} ({obj.bytes.size} bytes, x64-linux object, entry {obj.entry}) and {out}.ledger.txt"
       IO.println s!"mpc: stack {objStackText cu.cExts obj.stack}"
+      return 0
+
+/-- Compiles the unit `u` names as one module that imports nothing, linked alone, to `out` with its
+ledger next to it. The program is the first candidate of the unit's section for the target that
+the module compile accepts, the candidates being those that `UnitOf.codeFor` gives. -/
+def buildOneModule (target : Option String) (u out : String) (o : Compile.Options := {}) :
+    IO UInt32 := do
+  let env ← IO.getEnv "MP_TARGET"
+  match Target.ofOption (target <|> env) with
+  | .error err => IO.eprintln s!"mpc: {err}\n{usage}"; return 2
+  | .ok t =>
+  let path ← unitPath u
+  unless ← path.pathExists do
+    IO.eprintln s!"mpc: no unit file {path} (scripts/check/units.sh writes the units of the registry)\n{usage}"
+    return 2
+  match ← CompUnit.readFile path with
+  | .error err => IO.eprintln s!"mpc: {path}: {err}"; return 1
+  | .ok cu =>
+    if t.wordBits ∉ cu.widths then IO.eprintln s!"mpc: {cu.widthMsg t}"; return 1
+    match cu.sec? t.name with
+    | none => IO.eprintln s!"mpc: the unit {cu.name} holds no program for the target {t.name}"; return 1
+    | some s =>
+    let cands := (cu.codeFor s o).cands
+    let r := cands.foldl (fun (acc : Except String _) c => match acc with
+      | .ok r => .ok r
+      | .error _ => c.2.bind fun l => (Mod.buildLowered o t l).map fun (bs, outs) => (c.1, bs, outs))
+      (.error s!"the unit {cu.name} holds no program optimised by {o.opt.describe}")
+    match r with
+    | .error err => IO.eprintln s!"mpc: {err}"; return 1
+    | .ok (_, bs, outs) =>
+      IO.FS.writeBinFile out ⟨bs.toArray⟩
+      IO.setAccessRights out
+        { user := { read := true, write := true, execution := true },
+          group := { read := true, execution := true },
+          other := { read := true, execution := true } }
+      IO.FS.writeFile (out ++ ".ledger.txt") (Mod.ledger outs t bs.length)
+      IO.println s!"mpc: wrote {out} ({bs.length} bytes, {t.name}, one module) and {out}.ledger.txt (safety: {cu.safeThm})"
       return 0
 
 /-- The target named by the option `target` or by `MP_TARGET`. -/
@@ -236,6 +278,8 @@ def main (args0 : List String) : IO UInt32 := do
   | ["--module", u, "--sigs", d, "-o", out] => buildModule none u d out o
   | ["--imports", u, "--sigs", d] => printImports u d
   | ["--object", u, "-o", out] => buildObject u out o
+  | ["--one", u, "-o", out] => buildOneModule none u out o
+  | ["--target", t, "--one", u, "-o", out] => buildOneModule (some t) u out o
   | ["--target", t, "--module", u, "--sigs", d, "-o", out] => buildModule (some t) u d out o
   | "--link" :: rest | "--target" :: _ :: "--link" :: rest =>
     let t := match args.filter (fun a => !flags.contains a) with

@@ -8,6 +8,10 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
+- `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone, each
+  from its own functions and the interface definitions of its imports, link to bytes sound for the
+  root program: no compiler of one module from its own source exists yet, so the statement takes
+  it as a parameter `build`.
 - `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone by
   `Mod.build` link to bytes sound for the root program: `modules_sound_eq` proves it from the open
   statement `BuildSrcLink.Statement` below for interface definitions equal to the exporters'

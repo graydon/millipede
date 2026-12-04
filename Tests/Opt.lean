@@ -1,7 +1,9 @@
 module
 
 public import Millipede
+public import Millipede.Top.BuildOne
 meta import Millipede
+meta import Millipede.Top.BuildOne
 
 @[expose] public section
 
@@ -127,8 +129,8 @@ def writes : (k : Nat) → Nat → Exp [] (List.replicate k Ty.u64) Ty.unit
 
 def writesProg (n : Nat) : Program := ⟨Ty.unit, writes 0 n, Examples.keepUnit.exp⟩
 
-#guard (compileWith { opt := Opt.Config.none, fallback := false } (writesProg 20) x64Linux).toBool
-#guard (compileWith { opt := Opt.Config.all, fallback := false } (writesProg 20) x64Linux).toBool
+#guard (Mod.buildOne { opt := Opt.Config.none, fallback := false } (writesProg 20) x64Linux).toBool
+#guard (Mod.buildOne { opt := Opt.Config.all, fallback := false } (writesProg 20) x64Linux).toBool
 
 /-! ## The headline theorems hold for the compiler with every pass on -/
 
