@@ -184,6 +184,13 @@ each arena value.
 
 Each of the following is described in the design or a plan and does not exist in the code.
 
+Debug information is partial. No target keeps a frame-pointer chain, because `rbp` and `x29` are
+allocatable or unused, so a debugger has no way to walk the stack. A line table has one row per
+function, since Core, Lin and the selected code carry no source position. Type entries come from a
+type table written by hand rather than from the `deriving Data` structures, and only modules
+linked by the system linker get them, through a second object, because `ElfRel.write` has no
+section kind for unallocated sections and `Mod.linkImage` writes no debug sections.
+
 A function declared `inline` is not inlined into a module that imports it: `Mod.front` keeps
 every import from the inliner, and no annotation lets an import opt in.
 No compiled export meets the general convention `ImpSrcC` with a `&mut` parameter or a result in

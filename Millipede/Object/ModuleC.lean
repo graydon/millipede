@@ -83,13 +83,11 @@ end Millipede
 
 namespace Millipede.Mod
 
-/-- Links the compiled modules `ms` for the system linker on target `T`. It runs the checks of
-`linkChecks`, orders the modules as `linkImage` does, keeps the functions that the entry function
-reaches, each with the global symbol of its C name when C may call it (`Out.cObjs`), and writes
-their objects and the modules' buffers as one relocatable ELF object, whose undefined symbols are
-the C functions. The object starts at the entry function and declares the entry function's
-recorded stack. -/
-def objectC (T : Tgt) (ms : List Out) : Except String Compile.SysObject := do
+/-- The object that `objectC` writes for the compiled modules `ms` on target `T`, with the entry
+function's recorded stack. It runs the checks of `linkChecks`, orders the modules as `linkImage`
+does, keeps the functions that the entry function reaches, each with the global symbol of its C
+name when C may call it (`Out.cObjs`), and concatenates their objects and the modules' buffers. -/
+def objectCObj (T : Tgt) (ms : List Out) : Except String (Obj × Nat) := do
   linkChecks T ms
   let ms ← if inOrder ms (ownerIn ms) then pure ms else orderOuts ms
   let fns := fnsOf ms
@@ -103,7 +101,14 @@ def objectC (T : Tgt) (ms : List Out) : Except String Compile.SysObject := do
     m.cObjs.filter (fun ob => ob.symbols.any fun sy => kept sy.name) ++ [m.dobj]
   unless Link.namesNodup (objs.flatMap fun ob => ob.symbols.map (·.name)) do
     throw "link: two objects define one name"
-  let bytes ← ElfRel.writeByteArray ElfRel.x64 (Obj.concat objs)
-  pure ⟨bytes, entrySym, ((fns[main]?).map (·.1.stack)).getD 0⟩
+  pure (Obj.concat objs, ((fns[main]?).map (·.1.stack)).getD 0)
+
+/-- Links the compiled modules `ms` for the system linker on target `T`: it writes the object of
+`objectCObj` as one relocatable ELF object, whose undefined symbols are the C functions. The object
+starts at the entry function and declares the entry function's recorded stack. -/
+def objectC (T : Tgt) (ms : List Out) : Except String Compile.SysObject := do
+  let (obj, stack) ← objectCObj T ms
+  let bytes ← ElfRel.writeByteArray ElfRel.x64 obj
+  pure ⟨bytes, entrySym, stack⟩
 
 end Millipede.Mod

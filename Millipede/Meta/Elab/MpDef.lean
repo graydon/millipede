@@ -1071,6 +1071,8 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   let doc? : Option (TSyntax ``Parser.Command.docComment) :=
     if stx[0].getNumArgs == 1 then some ⟨stx[0][0]⟩ else none
   let nameStx := stx[3]
+  -- The source range of the command, which debug line tables and go-to-definition read.
+  addDeclarationRangesFromSyntax ((← getCurrNamespace) ++ nameStx.getId) stx nameStx
   let ns ← getCurrNamespace
   let declName := ns ++ nameStx.getId
   let short := nameStx.getId

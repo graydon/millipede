@@ -113,7 +113,8 @@ their behaviour.
 
 The project leaves these out:
 
-- an optimising compiler beyond a few proved passes, debug information or unwind tables;
+- an optimising compiler beyond a few proved passes;
+- unwind tables such as `.eh_frame`, CFI or compact unwind information;
 - threads or shared-memory concurrency;
 - a heap, garbage collection, reference counting, stored references or first-class closures;
 - floating point, SIMD, 32-bit targets or big-endian targets;
@@ -126,5 +127,7 @@ statement about the compiled code and a `declassify` primitive would extend the 
 [security.md](security.md) beyond the source.
 The design also calls for a list of allowed system calls derived from a program's externs, and
 for an exercise in which agents given the ledger, the models and the binaries try to produce
-behaviour that the theorem forbids. See [world.md](world.md),
+behaviour that the theorem forbids. Debug information is planned as frame pointers on every
+target, so that a debugger walks the stack without unwind tables, together with DWARF line tables
+and type entries for structures, fields and arrays in each module object. See [world.md](world.md),
 [protocols.md](protocols.md), [security.md](security.md) and [../roadmap.md](../roadmap.md).
