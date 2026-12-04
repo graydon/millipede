@@ -594,7 +594,7 @@ theorem Part.meetsQuiet_of {P : Part}
       simpa [RegAlloc.Live.liveIn] using hx
     obtain ⟨i, hi, rfl⟩ := hlive j x hxl
     have hil : i < args.length := by rw [hp.len, ← hsgdef]; exact hi
-    have hrd : sg.reads i = true := by rw [← hsgdef]; simpa [Part.sig] using hxl
+    have hrd : sg.reads i = true := by rw [← hsgdef]; simp only [Part.sig, Bool.or_eq_true, decide_eq_true_eq]; exact .inl (by simpa [List.getD_eq_getElem?_getD] using hxl)
     refine ⟨hxk, ?_⟩
     rw [hargs i hil, ← hp.argv i hil hrd, loc, ite_eq_right_iff.2 (by omega), Nat.add_sub_cancel_left,
       stub_reg (by omega)]

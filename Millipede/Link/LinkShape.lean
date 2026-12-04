@@ -262,7 +262,7 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI :
       overLe := fun _ _ _ _ => Nat.le_add_left _ _
       reads := fun sg' h i _ hr => by
         rw [hsame sg' h, hlv]
-        simpa [Part.exp, Part.sig] using hr
+        simpa [Part.exp, Part.sig, SigConv.lendsAt_words hw] using hr
       stackLe := fun sg' h => by
         rw [hsame sg' h]
         exact (Part.sig_stack_le MR hI hshape hsg).1

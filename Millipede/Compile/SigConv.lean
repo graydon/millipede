@@ -185,6 +185,29 @@ def SigConv.ranges (c : SigConv) (vs : List UInt64) : List (UInt64 × Nat × Boo
   | .ptr => (vs.headD 0, c.resSize, true) :: argRanges c.kinds.reverse c.sizes.reverse (vs.drop 1)
   | _ => argRanges c.kinds.reverse c.sizes.reverse vs
 
+/-- Which of the argument words `ws` of parameters of kinds `ks`, listed in C order as `argRanges`
+reads them, a lent range depends on: the address of a reference or a slice, and the length word
+that follows a slice. This is data. -/
+def argLends : List ParamKind → List Bool
+  | [] => []
+  | .slice _ :: _ :: ks => true :: true :: argLends ks
+  | k :: ks => (k != .word) :: argLends ks
+
+/-- Parameters that are all words lend through no argument word. -/
+theorem argLends_words : ∀ {ks : List ParamKind}, (∀ k ∈ ks, k = .word) → ∀ i : Nat, (argLends ks)[i]?.getD false = false
+  | [], _, i => by simp [argLends]
+  | k :: ks, h, i => by
+    obtain rfl := h k List.mem_cons_self
+    cases i <;> simp [argLends, argLends_words (fun k hk => h k (List.mem_cons_of_mem _ hk)) _]
+
+/-- Whether C argument word `i` of a call of a function of convention `c` is one that a lent range
+depends on: the result's address when the result comes back through memory, and otherwise as
+`argLends` says of the parameters, whose words C passes last parameter first. This is data. -/
+def SigConv.lendsAt (c : SigConv) (i : Nat) : Bool :=
+  match c.ret with
+  | .ptr => (true :: argLends c.kinds.reverse)[i]?.getD false
+  | _ => (argLends c.kinds.reverse)[i]?.getD false
+
 /-- The writable ranges among those a call of a function of convention `c` lends it, each as an
 address and a number of bytes. This is data. -/
 def SigConv.lent (c : SigConv) (vs : List UInt64) : List (UInt64 × Nat) :=
@@ -233,6 +256,15 @@ theorem SigConv.ranges_words {c : SigConv} (h : c.Words) (vs : List UInt64) : c.
   · exact argRanges_words _ _ fun k hk => h.words k (List.mem_reverse.1 hk)
   · exact absurd hc h.noPtr
   · exact argRanges_words _ _ fun k hk => h.words k (List.mem_reverse.1 hk)
+
+/-- No argument word of a function that takes only words carries a lent range. -/
+theorem SigConv.lendsAt_words {c : SigConv} (h : c.Words) (i : Nat) : c.lendsAt i = false := by
+  have hw := argLends_words (ks := c.kinds.reverse) (fun k hk => h.words k (List.mem_reverse.1 hk)) i
+  unfold SigConv.lendsAt
+  cases hc : c.ret
+  · exact hw
+  · exact absurd hc h.noPtr
+  · exact hw
 
 /-- A call of a function that takes only words lends it no writable range. -/
 theorem SigConv.lent_words {c : SigConv} (h : c.Words) (vs : List UInt64) : c.lent vs = [] := by

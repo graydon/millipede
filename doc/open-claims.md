@@ -238,6 +238,10 @@ the field `ImpSrcC.fit` (`ExportSrc.ParamsFit`) of that contract asks. It should
 exported function with a parameter `&T` or `&mut T` whose type has `T.data.shape = .slots _ _`, and
 the compile check should give `ownSlots`, that `body.wordParam j` holds of every owned parameter
 `j`, as the entry of a reference function already needs (`RefRootEntry.ownWords`).
+An export's signature marks as read every argument word that a lent range depends on, live at
+entry or not (`SigConv.lendsAt`), so a caller of an export with reference parameters must pass
+those words in their registers. The module compile does not yet keep them live at the callee's
+entry, which `ImpShape.reads` asks of an import, so `Part.impShape_exp` covers word-only exports.
 
 The test of the call count seeds the bug in `Blocks.push`, not in a mutant
 Lin step.

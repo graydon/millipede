@@ -324,14 +324,24 @@ def Dom (I : List Imp) (j : Nat) : EntryCond :=
 
 /-- The signature of the module's own function `j` with code `fn` and imports `I`. The function
 writes no memory outside its stack and its writable lent ranges, and reads its shared ones. It
-reads the argument words whose pinned locations are live at the
-function's entry, and its precondition is its domain. -/
+reads the argument words whose pinned locations are live at the function's entry and every word
+that a lent range depends on, so a reference parameter that the body never reads still lends its
+range at the address the caller passes. Its precondition is its domain. -/
 noncomputable def sig (I : List Imp) (j : Nat) (fn : Lin.Fn) : Sig :=
   { args := P.ar j, rets := fn.ret.length,
     stack := (needsOpen P.frameModel I (viewP P.out P.passes)).getD (P.base + j) 0,
     data := P.lent j, shared := P.shared j, cost := (P.answers I j).cost (P.cg j),
-    reads := fun i => decide (P.k + Compile.x64Args.getD i 0 ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0),
+    reads := fun i => decide (P.k + Compile.x64Args.getD i 0 ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0)
+      || (P.conv j).lendsAt i,
     pre := P.Dom I j }
+
+/-- An argument word that a lent range of function `j` depends on reaches the import of its
+export unchanged, live at entry or not, so a reference parameter that the body never reads lends its
+range at the address that the caller passes. -/
+theorem Part.argWords_lends (P : Part) (I : List Imp) {j : Nat} (fn : Lin.Fn) (vs : List UInt64)
+    {i : Nat} (hi : i < P.ar j) (hl : (P.conv j).lendsAt i = true) :
+    (argWords P.k (P.sig I j fn) vs)[i]? = some (vs.getD (P.k + Compile.x64Args.getD i 0) 0) := by
+  simp [argWords, Part.sig, hi, hl]
 
 /-- The export of the module's own function `j` with code `fn`, with the imports `imps`. The part of its bound that a caller's budget
 pays is the constant `P.cg j`, so the export's cost in a caller's open semantics is the clock of
