@@ -15,10 +15,10 @@ import all Tests.ModBuild
 @[expose] public section
 
 /-!
-# Soundness of module builds of two programs
+# Soundness of the module build of a three-module program
 
-`hello` built as one module by `Mod.buildOne` and the three modules of `mbProg` built by
-`Mod.buildAll` and by `mpc --build` give bytes that are sound for the program. Each theorem
+The three modules of `mbProg` built by `Mod.buildAll` and by `mpc --build` give bytes that are
+sound for the program. Each theorem
 applies a headline of `Millipede/Top/BuildSound.lean` with every fact about the sources proved:
 the program's safety theorem, `#mp_mod_srcs`'s proofs that the sources fit together and are
 built, and checks that the kernel decides.
@@ -27,17 +27,6 @@ built, and checks that the kernel decides.
 namespace Millipede.Tests.BuildSound
 
 open Millipede Millipede.Examples Millipede.Tests.ModBuild
-
-/-- `hello` calls no function, so its calls agree with the empty table that `Mod.coreDefs`
-collects. -/
-theorem hello_coh : hello.Coh (Mod.coreDefs hello) := by
-  have h : Mod.coreDefs hello = [] := (rfl)
-  rw [h]; exact Program.coh_nil hello
-
-/-- The bytes of `hello` built as one module for x64 Linux are sound for `hello`. -/
-theorem hello_buildOne_sound {b : ByteArray} (h : Mod.buildOne {} hello x64Linux = .ok b) :
-    SoundFor x64Linux hello b.data.toList :=
-  Mod.buildOne_sound h hello.safe hello_coh
 
 /-- The three module sources of `mbProg` fit together, the last holds the root program, the
 program is safe and the exports `mix` and `blend` cross module boundaries as words. -/

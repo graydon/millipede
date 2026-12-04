@@ -15,7 +15,7 @@ not hold its source's block. The suite gives the first check a source function t
 constant and an optimised function of the same name that first binds a pair of words, which
 enlarges its stack charge. The check refuses the larger function as the optimised one, passes the
 smaller one and a function compared with itself, and refuses a function that either table does not
-define. The modules of Tests/Sep/C.lean pass both checks, and `compileModular` compiles them. The
+define. The modules of Tests/Sep/C.lean pass both checks, and `Tests.splitCompile` compiles them. The
 seeded bugs give the export `sum2` the body of the larger `big`: as its optimised definition, as an
 inliner that raised its stack would, the first check refuses it, and as its source definition,
 whose block the recorded stack of `sum2` does not hold, the second check refuses it.
@@ -70,7 +70,7 @@ def optTable : FnTable := Mod.coreDefs (Mod.optimized {} x64Linux Sep.C.prog)
 
 #guard exports.contains fname
 #guard outcome srcTable optTable exports = "ok"
-#guard (compileModular {} modOfName "top" [] Sep.C.prog x64Linux).toBool
+#guard (Tests.splitCompile {} modOfName "top" [] Sep.C.prog x64Linux).toBool
 
 /-- The function `sum2` with the body of `big`, which needs more stack. -/
 def raised : Option FnDef :=

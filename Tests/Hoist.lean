@@ -2,8 +2,10 @@ module
 
 public import Tests.Differential.ShareFuncs
 public import Millipede.Top.Driver
+public import Millipede.Top.BuildOne
 meta import Tests.Differential.ShareFuncs
 meta import Millipede.Top.Driver
+meta import Millipede.Top.BuildOne
 
 @[expose] public section
 
@@ -14,7 +16,7 @@ meta import Millipede.Top.Driver
 with one function per distinct callee. This suite checks it on three kinds of program. For the
 family `dbl0, …, dbl12`, in which `dbl(i+1)` calls `dbl i` twice, the Flat program grows with the
 call tree, as `2^12` copies of `dbl0`, while the table has one function per definition and the
-unit file grows by a few hundred bytes per level. For the harness of `shTop`, which calls two
+executable grows by at most a page from 8 to 12 levels. For the harness of `shTop`, which calls two
 instances of `gTri`, the call sites carry the names `gTri$4` and `gTri$9` and the table keeps one
 function for each. For every program of the registry, the table has distinct names and puts
 callees first.
@@ -62,15 +64,11 @@ def flatSize : Flat.Stmt → Nat
   | .call _ _ b _ _ _ _ => flatSize b + 1
   | _ => 1
 
-/-- The unit of `p` for x64 without Core passes, so that it has one candidate. -/
-def unitOf (p : Program) : CompUnit :=
-  { name := "dbl", desc := "", safeThm := "", widths := [32, 64], narrow := "", externs := p.externs, cExts := p.cExts, mainData := p.mainData,
-    opt := Opt.Config.none,
-    secs := [{ target := x64Linux.name, stack := 0, cost0 := 0, cost1 := 0,
-               code := (Compile.front { opt := Opt.Config.none } p x64Linux).force }] }
-
-/-- The size of the unit file of `p`. -/
-def unitSize (p : Program) : Nat := (UnitFile.write (unitOf p)).length
+/-- The size of the executable file of `p` built as one module for x64 without Core passes. -/
+def imageSize (p : Program) : Nat :=
+  match Mod.buildOne { opt := Opt.Config.none } p x64Linux with
+  | .ok b => b.size
+  | .error _ => 1000000
 
 /-! ## The doubling family -/
 
@@ -81,9 +79,10 @@ def fp12 : Flat.Prog := flatOf (dblProg dbl12.exp)
 #guard flatSize fp12.main > 100000
 #guard (Flat.hoist fp12).funs.length = 12
 #guard (Flat.hoist fp12).funs.map (·.name) = (List.range 12).map fun i => s!"Millipede.Tests.Hoist.dbl{i}"
--- the unit file grows by a few hundred bytes per level, not with the call tree
-#guard unitSize (dblProg dbl12.exp) < 8000
-#guard unitSize (dblProg dbl12.exp) < unitSize (dblProg dbl8.exp) + 2000
+-- the executable, whose segments are padded to pages, grows by at most a page from 8 to 12 levels,
+-- not with the call tree
+#guard imageSize (dblProg dbl12.exp) < 20000
+#guard imageSize (dblProg dbl12.exp) ≤ imageSize (dblProg dbl8.exp) + 4096
 
 /-! ## Inlining the table back -/
 

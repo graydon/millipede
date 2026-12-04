@@ -4,10 +4,12 @@ public import Lean
 public import Millipede.Meta.MpDef
 public import Millipede.Meta.Audit
 public import Millipede.Top.Ledger
+public import Millipede.Top.BuildOne
 public import Millipede.Meta.Endorse
 public meta import Millipede.Meta.MpDef
 public meta import Millipede.Meta.Audit
 public meta import Millipede.Top.Ledger
+public meta import Millipede.Top.BuildOne
 public meta import Millipede.Meta.Endorse
 
 @[expose] public meta section
@@ -153,11 +155,11 @@ def stackText {fnSigs : List FSig} {varTypes : List Ty} {t : Ty} (frameModel : F
 /-- The evaluated figures of a program. -/
 def programFigures (p : Program) : String :=
   let oracle0 : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
-  let cx := compile p x64Linux
+  let cx := Mod.buildOne {} p x64Linux
   let code := match cx with
     | .ok b => s!"{b.size} bytes (x64 Linux ELF)"
     | .error e => s!"not compiled: {e}"
-  -- The image's stack size, which `compile_stack_tight` proves the machine stays within.
+  -- The stack size that the image asks the kernel for.
   let img (t : Target) : Except String ByteArray → String
     | .ok b => match imageStack t b with
       | some n => s!"{n} bytes (the image's stack size), ≤ "
@@ -170,7 +172,7 @@ def programFigures (p : Program) : String :=
   s!"  steps           init ≤ {p.stepCost 0 oracle0 X64.costModel}, each step ≤ {p.stepCost 1 oracle0 X64.costModel} \
     instructions (X64.costModel)\n" ++
   s!"                  (a bound, not a measurement: the Core term's cost under the cost model \
-    X64.costModel, which compile checks the selected code against; on the oracle answering 0 the \
+    X64.costModel, which the backend checks the selected code against; on the oracle answering 0 the \
     source semantics charges init {p.stepSteps oracle0 X64.costModel 0}, step 1 {p.stepSteps oracle0 X64.costModel 1})\n" ++
   cFigures p ++
   s!"  code            {code}"

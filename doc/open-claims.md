@@ -88,14 +88,22 @@ a theorem proves it or when it is listed here.
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
   program and the table lowering's hoisted bodies are not yet read off for functions it does not add.
-- `Mod.foldCheck_complete.Statement` — Millipede/Object/ModuleSound.lean — that the check of the
-  modules' numbering accepts every split the driver makes: proving that each module's function,
-  renumbered through the private copies, the module's own numbering and the combined layout, is
-  the linearized function needs the order of a module's functions and the name maps of the split
-  and the copies to be proved correct. `Mod.foldCheck_entry` proves the entry function's part.
-- `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
-  `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
-  Checked by `#guard` in Tests/Witness.lean.
+- `BuildOneAccepts.Statement` — Millipede/Top/Behaviour.lean — that `Mod.buildOne` accepts `hello`
+  and `exit42`: the kernel has not been run on the module build, whose front and register
+  allocation are larger than what `decide +kernel` finished for the earlier compiler. Checked by
+  `#guard` in Tests/BuildSoundUses.lean.
+- `BuildOneChecks.Statement` — Millipede/Top/ModuleBounds.lean — that every program `Mod.buildOne`
+  builds passes the borrow checker and is lawful: the module front's checks are not yet read off
+  through `Mod.build`'s result. Tested by the refusals of Tests/Top.lean.
+- `ModulePath.Statement` — Millipede/Top/ModuleBounds.lean — that a bound on the steps the source
+  takes in each reactor step carries to the instructions of the bytes `Mod.buildOne` builds, which
+  would give the HTTP server's per-step instruction bound from `httpd.stepBound`: `Mod.buildOne_sound`
+  carries only the static cost `p.stepCost`, and the path bound needs the backend's bound by the
+  optimised program's steps restated for the module build.
+- `ModuleStack.Statement` — Millipede/Top/ModuleBounds.lean — that the machine's stack stays within
+  the stack size that the image built by `Mod.buildOne` asks for: the module link's stack bound
+  (`Mod.stackOf_eq`) is not yet related to the image's `PT_GNU_STACK` size in a theorem. Tested
+  under qemu by scripts/check/bound-check.sh.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
@@ -117,8 +125,7 @@ a theorem proves it or when it is listed here.
   C calls holds only through those hypotheses.
 - `link_sound_source` and `linkModules` do not cover modules compiled independently of one
   another with a call from one module into another. A driver split of one program compiled module
-  by module, calls between modules included, is covered by `compileModular_sound`
-  (Millipede/Object/ModuleSound.lean). `Comp.X64.link_sound_source` (Millipede/Link/LinkModules.lean)
+  by module, calls between modules included, is not covered by a theorem. `Comp.X64.link_sound_source` (Millipede/Link/LinkModules.lean)
   is `linkModules` for a driver split and assumes that the source program calls each added
   function with that function's body (`Program.Coh`), which no Bool check decides because `Exp` has
   no decidable equality, and that each import resolves to an earlier module's export compiled from
@@ -139,10 +146,10 @@ a theorem proves it or when it is listed here.
 - The open-call test of an export's domain (`Part.not_dom_of_stuck`, Millipede/Link/ModuleReturns.lean)
   waits for a runner of the open semantics over live blocks.
 
-## Still refused by `compile` (open)
+## Still refused by the compiler (open)
 
-`compile` refuses each of the following with an error that names it, so `compile_sound` is not
-affected.
+The compiler refuses each of the following with an error that names it, so the soundness theorems
+are not affected.
 - A call that needs more than six argument words, counting its parameters and the hidden result
   pointer of a result larger than two words, is refused, as the lowering never passes arguments on the stack.
 - `Mod.build` refuses an export whose code would follow another convention than its types give
@@ -204,8 +211,9 @@ affected.
   Core stack charge than its source or keeps in words a parameter or result that its source does
   not (`Mod.checkExportStack`), and an export whose recorded stack does not hold its source's block
   (`Mod.checkExportFrame`, both Millipede/Top/Modules.lean), because a module that imports the
-  function assumes its source definition. The frame check runs only in `compileModular`, because a
-  unit that `mpc --module` compiles does not carry the source definitions.
+  function assumes its source definition. The frame check runs only in the in-process split of the
+  tests (`Tests.splitCompile`), because a unit that `mpc --module` compiles does not carry the
+  source definitions.
 - A `&mut` borrow body or reference callee is refused when it does not hand back its references
   in place, which only Core terms written by hand can do.
 - A `&mut` argument through a `Slots` cell is refused when the cell is not reached by certified
@@ -272,10 +280,9 @@ copies it through the pointer when it returns, where the plan has it compute the
 into the caller's destination.
 
 arm64 Linux is compiled module by module only, by the selector of Millipede/Target/A64/SelB.lean,
-whose call laws are the open `A64.abiOps_*` statements above; `compile` has no arm64 backend. The older
-whole-program arm64 backend and the RV64, Windows and macOS backends are out of the default build
-and gate: their soundness theorems, proofs, tests and gate stages are in the library
-`MillipedeOther`, which `scripts/check-all.sh` builds and which may fail to build. Bringing a
+whose call laws are the open `A64.abiOps_*` statements above. The RV64, Windows and macOS
+selectors are out of the default build and gate, in the library `MillipedeOther`, which
+`scripts/check-all.sh` builds and which may fail to build, and they have no module target. Bringing a
 target back means moving it to the standard convention as x64 is, with its laws restated over a
 `prep` that may refuse, its mutant and differential stages green under the recalibrated cost
 model, and its module compilation where x64 has one, and then moving its modules, tests and
@@ -351,8 +358,8 @@ Surface and tooling:
   `Word.max`. So a `step` with `requires Word.max = 2^64 - 1` gets `p.safe64` only in a program
   without an invariant (Millipede/Meta/Program.lean, Tests/Widths.lean).
 - A module unit of `#mp_emit_modules` does not record the widths of its program, so `mpc --module`
-  does not refuse a program proved safe for 64-bit sizes alone; the unit file of `#mp_emit` does
-  (Millipede/Top/Modules.lean, Millipede/Object/Module.lean).
+  does not refuse a program proved safe for 64-bit sizes alone, and neither does `Mod.build`, since
+  no module target has 32-bit sizes (Millipede/Top/Modules.lean, Millipede/Object/Module.lean).
 - `a == b` on two enum variables runs the `match` on `a` before one test of `b`. One comparison of
   the two tags needs a charge that depends on the tags, because Flat's ticks are fixed when the
   program is compiled and must equal Core's steps. A value of 2 bytes, such as `Cls` in

@@ -7,31 +7,23 @@ The document lists them and names the test that backs each one.
 
 ## The statement
 
-The statement is a Lean proposition about a compiler and a target. It is defined in
-Millipede/Top/Statement.lean as follows:
+The statement is a Lean proposition about a target, a program and the bytes the compiler gave for
+it. It is defined in Millipede/Top/Statement.lean as follows:
 
 ```lean
-def CompileSound.Statement (compile : Program → Target → Except String ByteArray)
-    (t : Target) : Prop :=
-  ∀ (p : Program) (b : ByteArray), compile p t = .ok b → p.Safe →
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle,
-        let m := Machine.run t s₀ oracle
-        m.NeverStuck ∧
-        TraceEq m.trace (p.events oracle) ∧
-        m.StackWithin (p.stackOwn t.frameModel) ∧
-        m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
+def SoundFor (t : Target) (p : Program) (bs : List UInt8) : Prop :=
+  ∃ s₀, t.fmt.load bs = some s₀ ∧ ∀ oracle : Oracle,
+    let m := Machine.run t s₀ oracle
+    m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackOwn t.frameModel) ∧
+      m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
 ```
 
-Three theorems prove it for Millipede's compiler `compile`, with no hypotheses:
-`Millipede.compile_sound` at `x64Linux`, `Millipede.compile_sound_arm64` at `arm64Linux` and
-`Millipede.compile_sound_rv64` at `rv64Linux`. `Millipede.compileWith_sound` and
-`Millipede.compileWith_sound_rv64` prove the statement on the Linux targets for every setting of
-the compiler's options, so they also cover code compiled with the optimisation passes or register
-allocation turned off. For arm64 macOS, `Millipede.compile_sound_macos` proves it for the default options. For x64
-Windows the statement is false, because every failed call returns `2^64 - 1`, and
-`Millipede.compile_sound_windows` proves it for the default options and the oracles of
-`Oracle.WinResults`, whose result words are below `2^63` or equal to `2^64 - 1`.
+`SoundFor t p bs` is this conclusion for the bytes `bs`. `Mod.buildOne_sound_lib` proves it at
+`x64Linux` for the bytes of a safe program built as one module by `Mod.buildOne`, when `mp program`
+gave the program a library, and `Mod.buildOne_sound` when the program's calls agree with its table.
+For a program of several modules compiled one at a time and linked, `modules_sound_words` proves it
+when every export passes only words, and the statement with reference exports is open
+(`ModulesSound.Statement`).
 
 ## Programs, oracles and traces
 
@@ -102,16 +94,14 @@ the trace specifications of `hello` and `revchunks`, which `hello_behaviour` and
 `revProg_behaviour` (Millipede/Top/Behaviour.lean) state for every oracle and carry to the
 bytes, and that of the key-value server `kvsrv`, which `kvsrv_answers` (Tests/KVRefine.lean)
 states against an abstract key-value store. [limits.md](limits.md) lists them. These theorems hold for any bytes `b` with
-`compile p t = .ok b`. That `compile` accepts a program is shown by running it as compiled code.
-Lean's kernel checks it only for `exit42` and `hello` (Millipede/Top/Accept.lean), because for
-larger programs the instruction-budget check does not evaluate in the kernel in reasonable time.
+`Mod.buildOne {} p x64Linux = .ok b`. That the build accepts a program is shown by running it as
+compiled code, and the kernel does not check it (`BuildOneAccepts.Statement`, open).
 
 ## What the proof assumes
 
-`compile_sound` depends on Lean's three standard axioms, propext, Classical.choice and
-Quot.sound, and on nothing else. `compile_sound_arm64` depends on them and on the axioms that the
-tactic `bv_decide` adds for the lemmas it proves. `bv_decide` is used only for lemmas about
-encoding and decoding arm64 instructions, in two modules. No other axiom is used, and no proof in the library is left
+The soundness theorems depend on Lean's three standard axioms, propext, Classical.choice and
+Quot.sound, and on nothing else. The tactic `bv_decide` is used only for lemmas about encoding and
+decoding arm64 instructions, in two modules, and adds its axioms to them alone. No other axiom is used, and no proof in the library is left
 unfinished with `sorry`. The command `#audit` checks this over the whole library, and
 scripts/check/audit.sh prints the axioms each headline theorem depends on and fails if any other
 appears.
@@ -121,7 +111,7 @@ program when one fails. It runs the borrow checker, and it checks that every fie
 constructor and variant test of a structure or enum carries a proof that it agrees with the
 data layout. After instruction selection it checks that the selected code fits the instruction
 budget of each reactor step. These checks run inside
-`compile`, so a program that fails one is refused and the theorem needs no hypothesis about it.
+the build, so a program that fails one is refused and the theorem needs no hypothesis about it.
 
 ## What is trusted
 
@@ -134,8 +124,8 @@ following parts of the argument are trusted:
 - Lean's kernel, which checks every proof;
 - for arm64, the lemmas proved by `bv_decide`, whose proofs are checked by code that Lean compiles rather
   than by the kernel alone;
-- Lean's compiler and runtime, because the bytes come from running `compile` as compiled code,
-  while the theorem is about `compile` as a Lean function. The compiled code runs array and
+- Lean's compiler and runtime, because the bytes come from running the compiler as compiled code,
+  while the theorem is about it as a Lean function. The compiled code runs array and
   hash-map versions of `hoist`, of the backend's lookups of functions by index, of the allocation
   checker, of the budget check and of the linker's symbol resolution, and it selects instructions
   once for the selection, the budget check and the linker settings, all of which `@[csimp]`
@@ -205,7 +195,7 @@ below except scripts/targets/x64-encode-check.sh is shown to catch seeded bugs, 
 | PE32+ loader model and the model of kernel32.dll | scripts/targets/pe-check.sh compares files with `llvm-readobj` and with files made by `lld-link`, runs them under wine, and checks that corrupted files are refused; no file has run on Windows, and wine accepts files that Windows refuses | none |
 | Mach-O loader model and the macOS system-call model | none | scripts/targets/macho-check.sh checks files with `llvm-readobj`, `llvm-otool`, `llvm-objdump`, an independent Python checker that recomputes the signature, and ld64.lld, and checks that corrupted files are refused; the three good files ran as expected on an arm64 Mac once, by hand |
 | system linker on Millipede's relocatable objects, not modelled | scripts/targets/elfrel-check.sh links three programs with GNU ld and ld.lld, runs them natively and compares them with Millipede's own executables; the files are checked with `readelf`, `llvm-readobj`, an independent Python reader and the section flags GNU as gives | the same with GNU ld and ld.lld, run under `qemu-aarch64`; a C object calls into Millipede code and a hand-made object calls a C function on both machines |
-| system-call model | scripts/check/mpc-check.sh and scripts/check/differential.sh run compiled programs natively | `MP_TARGET=arm64-linux scripts/check/mpc-check.sh` and scripts/check/differential-a64.sh run compiled programs under `qemu-aarch64` |
+| system-call model | scripts/check/registry-check.sh and scripts/check/differential.sh run compiled programs natively | `MP_TARGET=arm64-linux scripts/check/registry-check.sh` and scripts/check/differential-a64.sh run compiled programs under `qemu-aarch64` |
 | Lean's compiler | the differential suites compare compiled functions with independent reference implementations | the same suites, compiled for arm64 |
 
 The host is an x86_64 Linux machine, so arm64 code runs under the emulator `qemu-aarch64` rather
@@ -221,13 +211,10 @@ scripts/check/bound-check.sh compares the instruction and stack bounds of two re
 their runs under `qemu-x86_64` and `qemu-aarch64`, which execute the bytes independently of the
 models.
 
-Every compiled image comes with an assumption ledger, a text file that `mpc` and `#mp_compile` write next
-to the image as `<file>.ledger.txt`. `mpc` cannot check a proof, so it trusts that a unit file was
-written by `#mp_emit`, which requires the program's safety proof. It names the program and its extern calls, the target and its
-models, the theorem that covers the bytes, the stack and instruction bounds as numbers, and the
-trusted parts with the evidence for each. Tests/Ledger.lean checks that every script and test
-file the ledger names exists, and that the ledger of each target names that target's
-co-simulation, encoder check and model run.
+Every image that `mpc` links comes with an assumption ledger, a text file written next to the
+image as `<file>.ledger.txt`. `mpc` cannot check a proof, so it trusts that a build unit was
+written by `#mp_emit_mods`, which requires the program's safety proof. The ledger names the
+program and its extern calls, the target, the theorems that cover the bytes, and the trusted parts.
 
 ## Limits
 
@@ -247,9 +234,9 @@ See [../open-claims.md](../open-claims.md) and [deviations.md](deviations.md).
 
 | item | location |
 |---|---|
-| `CompileSound.Statement` | Millipede/Top/Statement.lean |
-| `compile_sound`, `compile_sound_of_backend` | Millipede/Top/Sound.lean |
-| `compile_sound_arm64`, `compileWith_sound` | Millipede/Top/SoundA64.lean |
+| `SoundFor` | Millipede/Top/Statement.lean |
+| `Mod.buildOne_sound`, `Mod.buildOne_sound_lib` | Millipede/Top/BuildSound.lean |
+| `modules_sound_words` | Millipede/Link/ModBuild.lean |
 | `Machine.run`, `NeverStuck`, `StackWithin`, `StepsWithin` | Millipede/Target/Target.lean |
 | `TraceEq` | Millipede/Compile/Sem.lean |
 | `Oracle`, `Event` | Millipede/Extern/Oracle.lean |

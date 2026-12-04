@@ -13,8 +13,7 @@ holds the lemmas that a proof of one program's trace uses:
 
 * `Program.events_of_init_halts`: a program whose `init` exits has the trace of `init`;
 * `SoundFor.behaviour_of_events`, which composes a trace theorem with bytes sound for the
-  program, and `Program.behaviour_of_events`, its form for a compiler's soundness statement: if
-  the source trace is `S oracle n` for every oracle, then the loaded machine never gets
+  program: if the source trace is `S oracle n` for every oracle, then the loaded machine never gets
   stuck and its trace is the limit of `S oracle`. For a trace that ends with `exit`,
   `TraceEq.const` reads this as: every machine trace is a prefix of the final trace, and some
   machine trace is the final trace.
@@ -64,15 +63,5 @@ theorem SoundFor.behaviour_of_events {t : Target} {p : Program} {bs : List UInt8
   refine ⟨s₀, hl, fun oracle => ⟨(h oracle).1, ?_⟩⟩
   have he : p.events oracle = S oracle := funext (hS oracle)
   exact he ▸ (h oracle).2.1
-
-/-- `SoundFor.behaviour_of_events` for the bytes `b` that a compiler `cc` satisfying the soundness
-statement for `t` produced for the `Safe` program `p`. -/
-theorem Program.behaviour_of_events {cc : Program → Target → Except String ByteArray}
-    {t : Target} (hcc : CompileSound.Statement cc t) (p : Program) (hp : p.Safe)
-    (S : Oracle → Nat → List Event) (hS : ∀ oracle n, p.events oracle n = S oracle n) {b : ByteArray}
-    (hc : cc p t = .ok b) :
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle, (Machine.run t s₀ oracle).NeverStuck ∧ TraceEq (Machine.run t s₀ oracle).trace (S oracle) :=
-  SoundFor.behaviour_of_events (hcc p b hc hp) S hS
 
 end Millipede

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Module compilation for arm64 Linux. `mpc --one` compiles the registered programs exit42, hello,
-# sum and ticks as one module each for x64 and arm64 Linux, and each arm64 image runs under
+# Module compilation for arm64 Linux. scripts/check/units.sh builds the registered programs exit42,
+# hello, sum and ticks as one module each for x64 and arm64 Linux, and each arm64 image runs under
 # qemu-aarch64 and must give the standard output and exit status of the x64 image. The
 # three-module program of Tests/Sep/ is written as module units by `#mp_emit_modules`, compiled
 # and linked by scripts/check/modules.sh for both targets, and both images must exit with 39. The
@@ -21,7 +21,8 @@ fail=0
 progs=(exit42 hello sum ticks)
 for p in "${progs[@]}"; do
   for t in x64-linux arm64-linux; do
-    "$MPC" --target "$t" --one "$p" -o "$tmp/$p.$t" >/dev/null || { echo "a64-modules: $p for $t: refused"; fail=1; }
+    src=".lake/images/$p"; [ "$t" = x64-linux ] || src="$src.$t"
+    cp "$src" "$tmp/$p.$t" || { echo "a64-modules: $p for $t: no image"; fail=1; }
   done
 done
 # run_image IMAGE RUNNER leaves the image's output and exit status in IMAGE.out and IMAGE.rc

@@ -1,5 +1,6 @@
 module
 
+public import Tests.Build
 public import Millipede.Meta.MpDef
 public import Millipede.Meta.Report
 public import Millipede.Top.Ledger
@@ -7,6 +8,7 @@ public import Millipede.Object.ElfRel.Objects
 public import Millipede.Top.Modules
 public import Millipede.Top.BuildOne
 public import Millipede.Top.ModFront
+meta import Tests.Build
 meta import Millipede.Meta.MpDef
 meta import Millipede.Meta.Report
 meta import Millipede.Top.Ledger
@@ -23,8 +25,8 @@ meta import Millipede.Top.ModFront
 `mp extern c` declares a C function. The program `pMem` calls `memchr` with a declared cost and
 stack, `pZero` calls the same function declared with no stack use, and `pLen` calls `strlen`,
 which declares neither. The suite checks the errors of the declaration, the stack bound of each
-program, the declared cost of a C event, the report and the ledger, and that the compiler refuses
-a program that calls a C function.
+program, the declared cost of a C event, the report and the ledger's facts, and that a module compiled
+for Millipede's linker refuses a call of a C function.
 
 Seeded bugs, checked by hand: when a C call adds no stack (`ExtSig.cStack` is `0`), the stack
 bound of `pMem` equals that of `pZero` and the `#guard` on it fails; when the report prints
@@ -131,19 +133,12 @@ example : (pMem.sysCost .std).event memEvent = 44 := by decide
 
 /-! ## Compiling C calls
 
-`compile` makes an executable with Millipede's own linker, which resolves no symbol outside the
-program, so it refuses a call of a C function. `Compile.objectC` compiles the program to a
-relocatable object instead. The program `pC` counts the bytes equal to 3 in its root with
-`c_count` and adds 39 with `c_add`, which gives 42. It passes the sum to `c_pair`, a C function
-that returns a struct of two words, the sum doubled in `rax` and the sum in `rdx`, and it exits with
-the first word less the second, which is 42 again. scripts/check/cext-check.sh links
-its object with the C functions of Tests/cext/cext.c by the system linker and checks the exit
-status.
-
-Seeded bug, checked by hand: with the argument registers of a C call in the order `rsi rdi`, the
-program's call of `c_count` faults and scripts/check/cext-check.sh fails. With the two words of
-`c_pair`'s struct swapped in Tests/cext/cext.c, which is what a selection that read `rax` and `rdx`
-the wrong way round would see, the program exits with 214 and the check fails. -/
+`Mod.buildOne` makes an executable with Millipede's own linker, which resolves no symbol outside
+the program, so it refuses a call of a C function. The program `pC` counts the bytes equal to 3 in
+its root with `c_count` and adds 39 with `c_add`, which gives 42. It passes the sum to `c_pair`, a C
+function that returns a struct of two words, the sum doubled in `rax` and the sum in `rdx`, and it
+exits with the first word less the second, which is 42 again. The modules for the system linker
+below compute the same way. -/
 
 /-- info: "module main: a call of a C function that the module does not declare or that Millipede's linker would have to resolve" -/
 #guard_msgs in
@@ -177,47 +172,11 @@ mp def cStep (a : &mut Arr UInt8 4) : Unit := do
 
 mp program pC (root : Arr UInt8 4) init cInit step cStep
 
-/-- The undefined symbols of `pC`'s object are its two C functions. -/
-def undefsC : List String :=
-  match Compile.objLinkC pC with
-  | .ok (obj, _) => ElfRel.undefs obj
-  | .error _ => []
+/-! ## The declared C functions of a program
 
-#guard undefsC = ["c_count", "c_add", "c_pair"]
-#guard (Compile.objectC pC).isOk
-
-/-- The compile checks each C call against the program's declarations with `cCallsOk`, so `pC`
-compiled against no declarations or against a declaration of `c_add` with a different stack is
-refused, and `pC` declares a cost and a stack for each of its C functions, as `objLinkC_sound`
-asks. -/
-def pCAgainst (exts : List (String × CExt)) : Bool :=
-  (Compile.objLinkCands Thunk.get {} exts (Compile.front {} pC x64Linux).cands).isOk
-
-#guard pCAgainst pC.cExts
-#guard !pCAgainst []
-#guard !pCAgainst (pC.cExts.map fun x => if x.1 == "c_add" then (x.1, { x.2 with stack := some 8 }) else x)
-#guard Comp.X64.cDeclared pC.cExts
-
-/-- The relocation types that the object of `pC` writes for its references to undefined symbols,
-read from the `r_info` word of each relocation entry. Each is `R_X86_64_PLT32`, as the psABI asks
-of a call of a function the object does not define. Seeded bug, checked by hand: with `x64`'s
-`relTypeUndef` set to its `relType`, the list holds `R_X86_64_PC32` and the guard fails. -/
-def undefTypesC : List Nat :=
-  match Compile.objLinkC pC with
-  | .ok (obj, _) =>
-    (obj.relocs.filter (fun r => (ElfRel.undefs obj).contains r.sym)).map fun r =>
-      (ElfRel.relaEnt ElfRel.x64 obj r).getD 1 0 % 2 ^ 32
-  | .error _ => []
-
-#guard !undefTypesC.isEmpty && undefTypesC.all (· == ElfRel.R_X86_64_PLT32)
-
-/-! ## The driver's object of a unit
-
-`lake exe mpc --object` compiles a unit whose program calls C functions to the object of
-`Compile.objectC`. The unit records the C functions with their declared cost and stack, which the
-ledger's facts compute with each callee of the program's table visited once. Seeded bug, checked by
-hand: with `objStackText` naming the C functions that declare a stack, the last two guards
-fail. -/
+The ledger's facts compute the C functions of a program with their declared cost and stack, with
+each callee of the program's table visited once. Seeded bug, checked by hand: with `objStackText`
+naming the C functions that declare a stack, the last two guards fail. -/
 
 /-- The C functions of `pC` with their declarations, in the order of their calls. -/
 def cExtsC : List (String × CExt) :=
@@ -228,21 +187,6 @@ def cExtsC : List (String × CExt) :=
 #guard pC.cExtsT pC.compLib.T == cExtsC && pC.cExts == cExtsC
 #guard (Ledger.Facts.ofT pC.compLib.T pC x64Linux).cExts == cExtsC
 
-/-- The unit of `pC` for x64 without Core passes, as `#mp_emit` writes it. -/
-def unitC : CompUnit :=
-  { name := "pC", desc := "calls c_count, c_add and c_pair", safeThm := "", widths := [64], narrow := "",
-    externs := pC.externs, cExts := pC.cExts, mainData := pC.mainData, opt := Opt.Config.none,
-    secs := [{ target := x64Linux.name, stack := 0, cost0 := 0, cost1 := 0,
-               code := (Compile.front { opt := Opt.Config.none } pC x64Linux).force }] }
-
--- The unit file keeps the declared costs, and the unit compiles to `objectC`'s object.
-#guard UnitFile.readBytes (UnitFile.writeBytes unitC) == .ok unitC
-#guard match unitC.objectC id { opt := Opt.Config.none }, Compile.objectC pC { opt := Opt.Config.none } with
-  | .ok a, .ok b => a.bytes.data == b.bytes.data && a.entry == b.entry && a.stack == b.stack
-  | _, _ => false
-
--- A C function without a declared stack leaves the stack to the system linker's default, and
--- the driver names it.
 #guard objStackText [("f", {}), ("g", { stack := some 8 })] 96 ==
   "no bound: the object relies on the system linker's default stack, because f declares no stack"
 #guard objStackText cExtsC 96 == "at most 96 bytes"
@@ -255,7 +199,7 @@ function, whether the C function declares a stack of 64 bytes, a stack of 0 byte
 /-- info: ["module m: a call of a C function that the module does not declare or that Millipede's linker would have to resolve"] -/
 #guard_msgs in
 #eval ([pMem, pZero, pLen].map fun p =>
-  match compileModular {} (fun _ => "m") "m" [] p x64Linux with
+  match Tests.splitCompile {} (fun _ => "m") "m" [] p x64Linux with
   | .ok _ => "compiled"
   | .error e => e).eraseDups
 
@@ -377,11 +321,11 @@ info: program Millipede.Tests.CExtern.pLen
   main data       24 bytes (the entry function's data block)
   stack           unknown (a C function declares no stack)
   steps           init ≤ 142, each step ≤ 146 instructions (X64.costModel)
-                  (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
+                  (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which the backend checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
   C functions     strlen (cost unbounded, stack unknown) (trusted, not proved)
                   work unbounded: no declared cost for strlen
                   stack unbounded: no declared stack for strlen
-  code            not compiled: select: a call of the C function strlen, which only the system linker resolves, so the program compiles only to an object
+  code            not compiled: module main: a call of a C function that the module does not declare or that Millipede's linker would have to resolve
 safe for sizes of bits: none proved
 functions (stack ≤ bytes under X64.frameModel; obligations; contract)
   Millipede.Tests.CExtern.lStep: stack x64 unknown; obligations open; contract none
@@ -396,7 +340,7 @@ info: program Millipede.Tests.CExtern.pMem
   main data       24 bytes (the entry function's data block)
   stack           ≤ 440 bytes (p.stackOwn X64.frameModel)
   steps           init ≤ 142, each step ≤ 146 instructions (X64.costModel)
-                  (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
+                  (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which the backend checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
   C functions     memchr (cost 40 + s.len, stack 64 bytes) (trusted, not proved)
                   each C call adds its declared cost to the step's work
 -/
@@ -406,11 +350,12 @@ info: program Millipede.Tests.CExtern.pMem
 /-- Whether `s` contains `t`. -/
 def has (s t : String) : Bool := (s.splitOn t).length > 1
 
-#guard has (ledger "pMem" "memchr" pMem 0)
-  "externs   : memchr (C function, cost 40 + s.len, stack 64 bytes)"
-#guard !has (ledger "pMem" "memchr" pMem 0) "unbounded"
-#guard has (ledger "pLen" "strlen" pLen 0) "has no stack bound"
-#guard has (ledger "pLen" "strlen" pLen 0) "- Work unbounded: no declared cost for strlen."
-#guard has (ledger "pLen" "strlen" pLen 0) "- Stack unbounded: no declared stack for strlen."
+/-- The ledger's text of the externs of `p`. -/
+def externs (p : Program) : String :=
+  externsText (Ledger.Facts.of p x64Linux) (LedgerTarget.of x64Linux).kappa.sys
+
+#guard has (externs pMem) "memchr (C function, cost 40 + s.len, stack 64 bytes)"
+#guard !has (externs pMem) "unbounded"
+#guard has (externs pLen) "strlen"
 
 end Millipede.Tests.CExtern

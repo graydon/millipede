@@ -23,9 +23,7 @@ Theorem map:
 - `exportRefines` proves `ExportRefines.Statement`: an export's Core function refines the source
   definition of its name in the exporting module's program, the same function for an added
   function and by `refines_of_stackRefines` for a lowered one.
-- `compile_exportRefines`: every export of a successful `compileModular` for x64 Linux has an
-  optimised definition that refines its source definition, from `Mod.compile_exportRefinesStack`
-  and `refines_of_stackRefines`. `optKeepsBodies` says that the
+- `optKeepsBodies` says that the
   Core passes keep the bodies of the functions a coherent program calls (`FnTable.KeepsBodies`),
   from `Mod.optimized_coreDefs_siteLe`; `FnTable.KeepsBodies.resultDef` reads it through
   `Mod.resultDef` and `BodyLaws.of_le` converts the passes' laws. `Exp.wordParam_lt` bounds a word
@@ -153,7 +151,7 @@ theorem _root_.Millipede.FnTable.KeepsBodies.resultDef {T T' : FnTable} (hk : T.
   · exact hk _ _ _ h0 he
   · subst h0 he; exact hk _ _ _ h1 h2
 
-/-- The Core passes that `compileModular` runs on a program `p` with the added functions `extras`
+/-- The Core passes that `Mod.optimized` runs on a program `p` with the added functions `extras`
 for x64 Linux keep the functions that `p` calls (`FnTable.KeepsBodies`), when `p` calls each added
 function and each function it reaches with that function's body. An added function is the same
 on both sides, and every other function that the optimised program calls is a call site whose
@@ -223,26 +221,5 @@ theorem exportRefines : ExportRefines.Statement := by
     rw [he] at he'; cases he'
     exact refines_of_stackRefines x.o hcoh hf he R
       (Mod.checkExportStack_keys hstack _ (List.mem_singleton_self _))
-
-/-- Every function that a successful `compileModular` for x64 Linux exports from one of its modules
-has a source definition `f0` in program `p` and an optimised definition `fe` that refines it
-(`FnDef.Refines`), when `p` calls each added function and each function it reaches with that
-function's body. A module that imports the function was compiled against `f0`, so the export
-stands for it. The stack and the word parameters and result come from the compile's check
-(`Mod.compile_exportRefinesStack`), and the value, safety and steps from `optKeepsBodies`. -/
-theorem compile_exportRefines {o : Compile.Options} {modOf : String → String} {top : String}
-    {extras : FnTable} {p : Program} {b : ByteArray}
-    (h : compileModular o modOf top extras p x64Linux = .ok b)
-    (hcoh : p.Coh (extras ++ Mod.coreDefs p)) :
-    ∃ srcs, Mod.driverSplit o modOf top extras p x64Linux = .ok srcs ∧
-      ∀ s ∈ srcs, ∀ f ∈ s.fns, ∃ f0 fe,
-        Mod.resultDef (extras ++ Mod.coreDefs p) f.name = some f0 ∧
-        Mod.resultDef (extras ++ Mod.coreDefs (Mod.optimized o x64Linux p (extras.map (·.name))))
-          f.name = some fe ∧ f0.Refines fe := by
-  obtain ⟨srcs, hd, hs⟩ := Mod.compile_exportRefinesStack h
-  refine ⟨srcs, hd, fun s hs' f hf => ?_⟩
-  -- the check gives the stack and words, the passes' laws the body
-  obtain ⟨f0, fe, h0, he, R, hkey⟩ := hs s hs' f hf
-  exact ⟨f0, fe, h0, he, refines_of_stackRefines o hcoh h0 he R hkey⟩
 
 end Millipede.Comp.X64

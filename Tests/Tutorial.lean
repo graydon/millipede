@@ -4,6 +4,7 @@ public import Millipede.Lib.Pool
 public import Millipede.Lib.Units
 public import Millipede.Meta.Report
 public import Millipede.Meta.Emit
+public import Millipede.Top.BuildSound
 meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Units
 meta import Millipede.Meta.Report
@@ -336,18 +337,13 @@ example : ∀ oracle n, BrInv (brackets.run oracle n).root := brackets.inv
 /-! ## Step 10: compile; what the theorem says about this binary -/
 
 -- [tutorial:compile]
-#mp_compile brackets ".lake/brackets"
+#eval Mod.writeOne brackets ".lake/brackets"
 -- [/tutorial:compile]
 
 -- [tutorial:sound]
-theorem brackets_sound (b : ByteArray) (hc : compile brackets x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle,
-        let m := Machine.run x64Linux s₀ oracle
-        m.NeverStuck ∧ TraceEq m.trace (brackets.events oracle) ∧
-        m.StackWithin (brackets.stackOwn x64Linux.frameModel) ∧
-        m.StepsWithin (brackets.events oracle) (fun k => brackets.stepCost k oracle x64Linux.costModel) :=
-  compile_sound brackets b hc brackets.safe
+theorem brackets_sound {b : ByteArray} (hb : Mod.buildOne {} brackets x64Linux = .ok b) :
+    SoundFor x64Linux brackets b.data.toList :=
+  Mod.buildOne_sound_lib brackets.compLib hb brackets.safe
 -- [/tutorial:sound]
 
 /-! ## Step 11: measuring

@@ -3,7 +3,7 @@
 # the program in C), on both targets. The script copies the three Lean files into a scratch
 # directory, builds them there with `lean`, writes the module units with `#mp_emit_modules` and
 # compiles and links them with scripts/check/modules.sh. It checks that
-#   (a) the linked image exits with the status that #mp_compile's whole-program image gives and
+#   (a) the linked image exits with the status that the program built as one module gives and
 #       that Lean computes, and no unit holds C's `init`, `cInit`, which nothing calls;
 #       C's object calls its private copy `A.big%Tests.Sep.C` of the `inline` function `big`, which is
 #       too large to inline, and neither C's unit nor its object names A's `big`;
@@ -63,7 +63,7 @@ runImg() {
 }
 
 # builds the copies of the modules named in "$@", in order, and writes the units and the
-# whole-program images
+# image of the program built as one module
 leanBuild() {
   for m in "$@"; do
     LEAN_PATH="$T:$lp" "$lean" -R "$T" -o "$T/Tests/Sep/$m.olean" "$T/Tests/Sep/$m.lean" >/dev/null
@@ -71,9 +71,10 @@ leanBuild() {
   rm -rf "$T/units"
   cat > "$T/emit.lean" <<EOF
 import Tests.Sep.C
+import Millipede.Top.BuildOne
 ${EMIT_PRE:-}
 #mp_emit_modules Millipede.Tests.Sep.C.prog "$T/units"
-#mp_compile Millipede.Tests.Sep.C.prog "$T/whole-x64-linux"
+#eval Millipede.Mod.writeOne Millipede.Tests.Sep.C.prog "$T/whole-x64-linux"
 EOF
   LEAN_PATH="$T:$lp" "$lean" "$T/emit.lean" > "$T/emit.log" || { cat "$T/emit.log"; fail "the frontend refused the program"; }
 }
@@ -92,14 +93,14 @@ build() {
   grep ' compiled$' "$T/log-$1" | awk '{print $2}' | sort | tr '\n' ' '
 }
 
-# checks that both targets' images and the whole-program images exit with status $1
+# checks that both targets' images and the one-module image exit with status $1
 checkRun() {
   for t in $MP_TARGETS; do
     local got whole
     got="$(runImg "$T/prog-$t" "$t")"
     whole="$(runImg "$T/whole-$t" "$t")"
     [ "$got" = "$1" ] || fail "$t: the linked image exits with $got, expected $1"
-    [ "$whole" = "$1" ] || fail "$t: the whole-program image exits with $whole, expected $1"
+    [ "$whole" = "$1" ] || fail "$t: the one-module image exits with $whole, expected $1"
   done
 }
 
@@ -221,7 +222,7 @@ checkRun 39
 grep -rq 'Tests.Sep.A.mix' "$T/units" || fail "the units do not name A's function mix"
 ! grep -rq 'cInit' "$T/units" || fail "a unit holds the program's init"
 checkCopy
-echo "modules-check: (a) linked images exit 39 on both targets, as the whole-program images"
+echo "modules-check: (a) linked images exit 39 on both targets, as the one-module image"
 
 # (b) an edit of the client's body
 record b

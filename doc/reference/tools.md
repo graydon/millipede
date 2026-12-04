@@ -8,17 +8,13 @@ the proofs it rests on, together with the compiler backend `mpc`.
 | `#mp_cost f`, `#mp_cost f with costModel` | prints the static cost bound of `f` |
 | `#mp_analyse f` | prints what the analyser certified for `f` |
 | `#mp_report X` | prints a program's figures and how each proof was made |
-| `#mp_compile p "out"`, `#mp_compile p "out" "arm64-linux"` | compiles a program to an executable file |
-| `#mp_emit p "file"`, `#mp_emit p "file" "arm64-linux"` | writes a program's unit file |
 | `#mp_emit_modules p "dir"` | writes a program's module units |
 | `lake exe mpc --module UNIT --sigs DIR -o OBJ`, `mpc --link OBJ… -o FILE` | compiles one module unit, links module objects |
 | `#mp_emit_mods p "dir"` | writes a program's build units, one per module |
 | `lake exe mpc --build UNIT… -o FILE` | compiles build units in order and links them |
-| `mp_entry% "name" "desc" p` | a registry entry, whose unit `mpc NAME` compiles |
+| `mp_entry% "name" "desc" p` | a registry entry, which scripts/check/units.sh builds |
 | `#audit`, `#audit X` | checks the axioms that theorems depend on |
 | `#audit_ledger` | prints the skeleton of the assumption ledger |
-| `lake exe mpc UNIT -o FILE` | compiles a unit file to an ELF file |
-| `lake exe mpc --object UNIT -o OBJ` | compiles a unit whose program calls C functions to an object for the system linker |
 
 ## #mp_cost
 
@@ -72,24 +68,7 @@ them (figures: at a closed instance, `#mp_report` of a program)
   obligations automatic; contract automatic
 ```
 
-## #mp_compile
-
-`#mp_compile p "out"` compiles the program `p` for x64 Linux. It writes the executable file `out`, and
-next to it the assumption ledger, a list of what the binary relies on, in a file whose name ends
-in `.ledger.txt`. A third argument names the target, `"x64-linux"`, `"arm64-linux"`, `"rv64-linux"`, `"x64-windows"` or
-`"arm64-macos"`, and an unknown name is refused before anything is written. The Windows target
-writes a PE32+ console image and the macOS target a Mach-O executable with an ad-hoc signature.
-
-The command refuses a program whose `p.safe` is not proved, and its message names what is
-missing. A program proved safe only for 64-bit sizes, by `p.safe64`, is compiled only for a target
-whose sizes have 64 bits, and the unit file records the widths, so `mpc` refuses it for another
-target with the chain of `requires` that needs the wider size. It also refuses a `p.safe` that depends on `sorryAx` or on an axiom of the user, which
-`#audit` would reject. The compiler itself may refuse a program it cannot translate, with a
-message that names the construct. From `Tests/Tutorial.lean`:
-
-```lean
-#mp_compile brackets ".lake/brackets"
-```
+## Core passes and the library
 
 The options `mp.opt.inline`, `mp.opt.fold`, `mp.opt.dce` and `mp.opt.strength` switch the Core
 optimisation pass of that name on or off, and all four are on by default. The correctness
@@ -100,18 +79,8 @@ calls. `mp program` places each function's by-name term in the library, after it
 proves from each function's `f.close_eq` that the library's closure holds the functions' terms. The
 compiler lowers the library program's closed program through the table of that closure, which is
 coherent because every body of the library calls by name and the names are distinct, so `mp
-program` builds the library without reading a body. `#mp_compile`, `#mp_emit` and `mp_entry%`
-build it where they emit a program that has none, such as an instance of a generic `mp program`.
-
-## #mp_emit
-
-A unit file holds a program after the compiler's checks, Core passes and lowering, as plain data
-that the backend `mpc` compiles without Lean. `#mp_emit p "file"` writes the unit file of the
-program `p` for every target, and `lake exe mpc file -o out` then writes the executable file and ledger
-that `#mp_compile p "out"` writes. A third argument names the one target to write. The command
-refuses a program the way `#mp_compile` does, and the options `mp.opt.inline` to
-`mp.opt.strength` act as they do there. The file holds the program optimised by the passes left on and by each
-shorter prefix of them, so that `mpc` can fall back to fewer passes.
+program` builds the library without reading a body. `#mp_emit_mods` and `mp_entry%` build it
+where they emit a program that has none, such as an instance of a generic `mp program`.
 
 ## #mp_emit_modules
 
@@ -139,7 +108,7 @@ program without a library of named functions, the program is one module named `m
 every function. Each unit holds its module after the Core passes and lowering, with the size of
 the block that each call of an import pushes, the C functions the program calls, and the names of
 the program's safety theorem and of the theorem that its modules fit together. The command refuses
-a program the way `#mp_compile` does, a program proved safe only for 32-bit sizes, and a module
+a program whose `p.safe` is not proved, a program proved safe only for 32-bit sizes, and a module
 that `Mod.build` refuses before it reads other modules' signatures, and then it writes nothing.
 The options `mp.opt.inline` to `mp.opt.strength` choose the Core passes. This test writes the
 three units of a program whose step calls functions of two other modules:
@@ -157,7 +126,7 @@ bound. The ledger next to `FILE` names the program's theorems and the entry func
 ## mp_entry%
 
 `mp_entry% "name" "description" p` is a term that makes an entry of the registry from the
-program `p` and its proof `p.safe`. It refuses a program the way `#mp_compile` does. The registry
+program `p` and its proof `p.safe`. It refuses a program whose `p.safe` is not proved, naming what is missing,. The registry
 is `Examples.registry` in `Millipede/Top/Examples.lean`:
 
 ```lean
@@ -166,24 +135,14 @@ mp_entry% "exit42" "exit(42)" exit42
 
 ## mpc
 
-`lake exe mpc UNIT -o FILE` compiles a unit file and writes the ELF file and its ledger. `UNIT`
-is a path, or the name of a unit in `.lake/units`, which `scripts/check/units.sh` fills with the units
-of the registry and `lake exe mpc --list` lists. `--target T` selects the target, which is
-`x64-linux`, `arm64-linux`, `rv64-linux`, `x64-windows` or `arm64-macos`, and whose default is `x64-linux` or
-the value of the environment variable `MP_TARGET`; any other name is refused. `--no-opt` and
-`--no-opt-PASS` choose a configuration of Core passes whose program the unit holds. Calls follow
-the standard C calling convention. `--no-idops`, `--no-copies`, `--no-jumps` and `--no-branches`
-each turn off one backend improvement. The variable `MP_OPT` also selects passes.
-
-`lake exe mpc --object UNIT -o OBJ` compiles a unit for `x64-linux` to a relocatable object, whose
-undefined symbols are the C functions the program calls, and writes the ledger next to it. The
-system linker links the object with the C code. The ledger names the theorem that covers the
-object, which assumes that the system linker loads the object's code and data at the addresses of
-their symbols and starts the program at its entry, and it lists the cost and stack each C function
-declares. `mpc` prints the object's entry
-symbol and its stack bound. When a C function declares no stack the program's stack has no bound,
-and `mpc` and the ledger say that the object relies on the system linker's default stack and name
-that function.
+`lake exe mpc --build UNIT… -o FILE` compiles build units in order and links them into the ELF
+file `FILE`, and writes its ledger next to it; when the units declare C functions it writes a
+relocatable object for the system linker instead and prints its entry symbol and stack bound. The
+module-unit commands `--module` and `--link` are those of `#mp_emit_modules` above. `--target T`
+selects the target, which is `x64-linux` or `arm64-linux`, and whose default is `x64-linux` or the
+value of the environment variable `MP_TARGET`; any other name is refused. Calls follow the standard
+C calling convention. `--no-idops`, `--no-copies`, `--no-jumps` and `--no-branches` each turn off
+one backend improvement.
 
 ## #audit
 

@@ -438,15 +438,14 @@ any number of steps, `brackets.inv`, and that every obligation of every step hol
 
 ## 10. Compiling and running
 
-`#mp_compile` writes the x64 Linux ELF file and its assumption ledger, the list of what the
-binary relies on. It refuses a program whose `safe` is not proved, and names the missing proof.
+`Mod.writeOne` builds the program as one module and writes the x64 Linux ELF file.
 
 ```lean
 -- [tutorial:compile]
-#mp_compile brackets ".lake/brackets"
+#eval Mod.writeOne brackets ".lake/brackets"
 ```
 
-Checking the file writes `.lake/brackets` and its ledger. Run the program under qemu:
+Checking the file writes `.lake/brackets`. Run the program under qemu:
 
 ```sh
 printf 'f(a[b]{c})' | ~/tools/bin/qemu-x86_64 .lake/brackets; echo "exit $?"
@@ -455,21 +454,17 @@ printf 'f(a[b]{c})' | ~/tools/bin/qemu-x86_64 .lake/brackets; echo "exit $?"
 ```
 
 On an x64 Linux machine, run `.lake/brackets` directly. What the proofs say about this binary is
-`compile_sound` applied to it:
+`Mod.buildOne_sound_lib` applied to it:
 
 ```lean
 -- [tutorial:sound]
-theorem brackets_sound (b : ByteArray) (hc : compile brackets x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle,
-        let m := Machine.run x64Linux s₀ oracle
-        m.NeverStuck ∧ TraceEq m.trace (brackets.events oracle) ∧
-        m.StackWithin (brackets.stackOwn x64Linux.frameModel) ∧
-        m.StepsWithin (brackets.events oracle) (fun k => brackets.stepCost k oracle x64Linux.costModel) :=
-  compile_sound brackets b hc brackets.safe
+theorem brackets_sound {b : ByteArray} (hb : Mod.buildOne {} brackets x64Linux = .ok b) :
+    SoundFor x64Linux brackets b.data.toList :=
+  Mod.buildOne_sound_lib brackets.compLib hb brackets.safe
 ```
 
-If `compile` produced the bytes `b`, then the model of the ELF loader loads them. For every input
+`SoundFor` says that if the build produced the bytes `b`, then the model of the ELF loader loads
+them. For every input
 `oracle`, the machine never gets stuck, makes exactly the system calls that the source program makes,
 stays within the program's stack bound, and runs at most a computed number of instructions per
 step. The theorem holds of models of the x64 instructions, of Linux's `read`, `write` and `exit`,

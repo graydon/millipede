@@ -10,7 +10,7 @@ meta import Millipede.Meta.EmitMods
 /-!
 # Tests for the driver's safety check
 
-The compiler's soundness theorem takes `p.Safe` as a premise, so the driver refuses a program
+The soundness theorems take `p.Safe` as a premise, so the driver refuses a program
 whose `p.safe` is not proved. `#mp_emit_mods`, which writes a program's build units, and
 `mp_entry%`, which fills the registry of `mpc`, name the missing theorem, and an `Entry` cannot be
 built without the proof. The build unit of a program with `p.safe` names that theorem for the
@@ -28,11 +28,11 @@ open Millipede Std.WP
 /-- A program with no safety proof at all. -/
 def noSafe : Program := Examples.exit42
 
-/-- error: refused: `Millipede.Tests.Driver.noSafe.safe` is not proved. `compile_sound` needs `Millipede.Tests.Driver.noSafe.Safe`, so an image of `Millipede.Tests.Driver.noSafe` would carry no guarantee. -/
+/-- error: refused: `Millipede.Tests.Driver.noSafe.safe` is not proved. the soundness theorems need `Millipede.Tests.Driver.noSafe.Safe`, so an image of `Millipede.Tests.Driver.noSafe` would carry no guarantee. -/
 #guard_msgs in
 #mp_emit_mods noSafe ".lake/test-driver-nosafe"
 
-/-- error: refused: `Millipede.Tests.Driver.noSafe.safe` is not proved. `compile_sound` needs `Millipede.Tests.Driver.noSafe.Safe`, so an image of `Millipede.Tests.Driver.noSafe` would carry no guarantee. -/
+/-- error: refused: `Millipede.Tests.Driver.noSafe.safe` is not proved. the soundness theorems need `Millipede.Tests.Driver.noSafe.Safe`, so an image of `Millipede.Tests.Driver.noSafe` would carry no guarantee. -/
 #guard_msgs in
 example : Entry := mp_entry% "nosafe" "" noSafe
 
@@ -52,7 +52,7 @@ mp def hStep (r : &mut UInt64) : Unit := do
 #guard_msgs in
 mp program half (root : UInt64) init hInit step hStep
 
-/-- error: refused: `Millipede.Tests.Driver.half.safe` is not proved. `compile_sound` needs `Millipede.Tests.Driver.half.Safe`, so an image of `Millipede.Tests.Driver.half` would carry no guarantee. Missing: `Millipede.Tests.Driver.hStep.safe` (see the messages at their definitions; prove each with `mp prove`). -/
+/-- error: refused: `Millipede.Tests.Driver.half.safe` is not proved. the soundness theorems need `Millipede.Tests.Driver.half.Safe`, so an image of `Millipede.Tests.Driver.half` would carry no guarantee. Missing: `Millipede.Tests.Driver.hStep.safe` (see the messages at their definitions; prove each with `mp prove`). -/
 #guard_msgs in
 #mp_emit_mods half ".lake/test-driver-half"
 
@@ -64,7 +64,7 @@ info: `halfInv.inv_step` was not proved automatically; prove it with `mp prove h
 #guard_msgs in
 mp program halfInv (root : UInt64) init hInit step hStep invariant (fun r => r < 5)
 
-/-- error: refused: `Millipede.Tests.Driver.halfInv.safe` is not proved. `compile_sound` needs `Millipede.Tests.Driver.halfInv.Safe`, so an image of `Millipede.Tests.Driver.halfInv` would carry no guarantee. Missing: `Millipede.Tests.Driver.hStep.safe`, `Millipede.Tests.Driver.halfInv.inv_init`, `Millipede.Tests.Driver.halfInv.inv_step` (see the messages at their definitions; prove each with `mp prove`). -/
+/-- error: refused: `Millipede.Tests.Driver.halfInv.safe` is not proved. the soundness theorems need `Millipede.Tests.Driver.halfInv.Safe`, so an image of `Millipede.Tests.Driver.halfInv` would carry no guarantee. Missing: `Millipede.Tests.Driver.hStep.safe`, `Millipede.Tests.Driver.halfInv.inv_init`, `Millipede.Tests.Driver.halfInv.inv_step` (see the messages at their definitions; prove each with `mp prove`). -/
 #guard_msgs in
 #mp_emit_mods halfInv ".lake/test-driver-halfinv"
 

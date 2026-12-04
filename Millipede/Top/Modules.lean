@@ -25,12 +25,11 @@ and that the inliner may inline, which is a function declared `inline` that a ca
 after the Core passes. The module then calls its copy, so its object does not call the defining
 module for that function. A copy is named `f%M` after the function `f` and the module `M`.
 
-`compileModular o mod p t` runs the Core passes of `o` on `p` at the target's models, lowers it,
-makes the private copies, splits it, compiles the modules in order, each against the signatures
-that the modules before it export, and links them. Before it compiles, `Mod.foldCheck` checks
-that the linearized program renumbers into the program the modules make together, read backwards
-so that a copy is numbered as the function it copies. It is the pipeline that
-`#mp_emit_modules`, `mpc --module` and `mpc --link` run through files, with the units of each
+`Mod.driverSplit o mod p t` runs the Core passes of `o` on `p` at the target's models, lowers it,
+makes the private copies and splits it. Before it returns, `Mod.foldCheck` checks that the
+linearized program renumbers into the program the modules make together, read backwards so that a
+copy is numbered as the function it copies. `#mp_emit_modules` writes the modules it gives to
+files, which `mpc --module` compiles one at a time and `mpc --link` links, with the units of each
 target made at that target's cost model (`Entry.optimized`).
 -/
 
@@ -566,7 +565,7 @@ def Entry.optimized (e : Entry) (t : Target) : Program × Except String Compile.
       (st.prog, Compile.lowerAtSt st)
   | none => let q := Mod.optimized o t e.prog; (q, Compile.lowerAt q)
 
-/-- An entry without a library is optimised for target `t` as `compileModular` optimises its
+/-- An entry without a library is optimised for target `t` as `Mod.optimized` optimises a
 program for `t`, at that target's cost and frame models. -/
 theorem Entry.optimized_eq (e : Entry) (t : Target) (h : e.lib = none) :
     (e.optimized t).1 = Mod.optimized (e.options {}) t e.prog := by
@@ -654,8 +653,7 @@ def Mod.inList (l : List String) (n : String) : Bool := l.contains n
 
 /-- The assumption ledger of a program linked from the module objects `ms` for target `t` into
 `size` bytes. It names the theorem that covers module compilation and the facts of the top
-module's `Info`, and refers to the ledger of the whole-program compile for what is trusted, which
-is the same. -/
+module's `Info`, and what is trusted. -/
 def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
   let info := (ms.findSome? (·.info)).getD ⟨"", "", [], []⟩
   let f := (info.facts.find? (·.1 == t.name)).map (·.2)
@@ -670,11 +668,8 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
     s!"safety    : {if info.safeThm.isEmpty then "NOT CHECKED" else info.safeThm ++ " : p.Safe"}",
     "",
     "== What is proved about these bytes ==",
-    "NOT PROVED for these bytes: compileModular_sound proves CompileSound.Statement for compileModular, which",
-    "  splits the program itself, compiles every module and links the objects with this link; here the",
-    "  objects are read from files compiled separately, and nothing proves that they are the modules of one",
-    "  program. The tests of scripts/check/modules-check.sh compare these images with compile's. The",
-    "  pipeline runs the Core passes at the target's cost model, lowers the program, gives each module",
+    "NOT PROVED for these bytes: the objects are read from files compiled separately, and nothing",
+    "  proves that they are the modules of one program. The pipeline runs the Core passes at the target's cost model, lowers the program, gives each module",
     "  a private copy of each inline function of another module that it still calls, compiles each",
     "  module against the signatures",
     "  that the modules it calls export, and links the objects; the stack bound the image asks for is",
@@ -684,8 +679,7 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
      | none => "  (no facts for this target)"),
     "",
     "== Trusted ==",
-    "The same as for compile: the Lean kernel and compiler, the ISA, loader and system-call models; see",
-    "the ledger that #mp_compile writes for the same program and target.",
+    "The Lean kernel and compiler, and the ISA, loader and system-call models of the target.",
     ""]
 
 /-- Writes the module units of entry `e` with the functions `extras` added for each target of
@@ -877,7 +871,7 @@ def Mod.checkExtras (extras : FnTable) : Except String Unit :=
     else throw "modules: an added function's body fails the borrow checker or lacks its certificates"
   else throw "modules: two added functions with one name, or an added function the modules cannot name"
 
-/-- The modules that `compileModular` splits program `p` into for target `t`: it optimises `p`
+/-- The modules that program `p` splits into for target `t`: it optimises `p`
 with the added functions `extras` as imports, whose bodies the passes keep at their call sites, lowers it, adds the functions `extras` when `Mod.checkExtras` accepts them, gives each module private copies of the functions of other
 modules that it calls, splits the program with `modOf` and `top`, and refuses the split unless the
 linearized program renumbers into the program the modules make together, the last module holds
@@ -907,97 +901,9 @@ def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : Str
     throw "modules: a module's functions do not renumber the program's with the added functions"
   pure srcs
 
-/-- The compiler that compiles program `p` module by module, as the driver does: it runs the Core
-passes of `o`, lowers the program, adds the functions `extras`, gives each module a private copy of
-each function of another module that it calls and that `o` does not keep from the inliner, splits
-the program with `modOf` and `top` as `Mod.split` does, checks that the linearized program
-renumbers into the program the modules make together with its copies, checks that the last module
-holds the entry function, compiles each module and links the objects. -/
-def compileModular (o : Compile.Options) (modOf : String → String) (top : String)
-    (extras : FnTable) (p : Program) (t : Target) : Except String ByteArray := do
-  let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
-  let srcs ← Mod.driverSplit o modOf top extras p t
-  Mod.checkExportStack t.frameModel (extras ++ Mod.coreDefs p)
-    (extras ++ Mod.coreDefs (Mod.optimized o t p (extras.map (·.name)))) (srcs.flatMap fun s => s.fns.map (·.name))
-  let outs ← Mod.compileAll T o srcs
-  Mod.checkExportFrame (extras ++ Mod.coreDefs p) outs
-  let bs ← Mod.link T outs
-  pure ⟨bs.toArray⟩
-
-
-namespace Mod
-
-/-- Every function that a successful `compileModular` exports from one of its modules has a source
-definition in program `p` and an optimised definition in the program it compiles that meets what an importer assuming the source
-needs under the target's frame model (`StackRefines`): no larger Core stack charge and the source's word
-parameters and word result. A module that imports the
-function assumes the source definition, so the export fits the importer's assumptions. The proof
-reads the check `checkExportStack` that the compile runs after it splits the program. -/
-theorem compile_exportRefinesStack {o : Compile.Options} {modOf : String → String} {top : String}
-    {extras : FnTable} {p : Program} {t : Target} {b : ByteArray}
-    (h : compileModular o modOf top extras p t = .ok b) :
-    ∃ srcs, driverSplit o modOf top extras p t = .ok srcs ∧
-      ∀ s ∈ srcs, ∀ f ∈ s.fns, ∃ f0 fe,
-        resultDef (extras ++ coreDefs p) f.name = some f0 ∧
-        resultDef (extras ++ coreDefs (optimized o t p (extras.map (·.name)))) f.name = some fe ∧
-        StackRefines t.frameModel f0 fe ∧
-        -- both tables define the name, or both only as a private copy
-        ((extras ++ coreDefs p).get? f.name).isSome =
-          ((extras ++ coreDefs (optimized o t p (extras.map (·.name)))).get? f.name).isSome := by
-  unfold compileModular at h
-  -- the compile ran the split and then the check, or it failed
-  cases hT : Tgt.of? t o with
-  | none => simp [hT, throw, throwThe, MonadExceptOf.throw] at h
-  | some T =>
-    cases hd : driverSplit o modOf top extras p t with
-    | error e => simp [hT, hd, bind, Except.bind] at h
-    | ok srcs =>
-      cases hc : checkExportStack t.frameModel (extras ++ coreDefs p)
-          (extras ++ coreDefs (optimized o t p (extras.map (·.name)))) (srcs.flatMap fun s => s.fns.map (·.name)) with
-      | error e => simp [hT, hd, hc, bind, Except.bind] at h
-      | ok u =>
-        refine ⟨srcs, rfl, fun s hs f hf => ?_⟩
-        have hm : f.name ∈ srcs.flatMap fun s => s.fns.map (·.name) :=
-          List.mem_flatMap.mpr ⟨s, hs, List.mem_map_of_mem hf⟩
-        obtain ⟨f0, fe, h0, he, R⟩ := checkExportStack_ok hc _ hm
-        exact ⟨f0, fe, h0, he, R, checkExportStack_keys hc _ hm⟩
-
-/-- Every export of a module that a successful `compileModular` compiles, other than the entry
-function, has a source definition in program `p` whose block fits in the stack that the export
-records. A module that imports the function sets up that block for each call, so the call stays
-within the stack the importer counted for the export. The proof reads the check
-`checkExportFrame` that the compile runs after it compiles the modules. -/
-theorem compile_exportFrame {o : Compile.Options} {modOf : String → String} {top : String}
-    {extras : FnTable} {p : Program} {t : Target} {b : ByteArray}
-    (h : compileModular o modOf top extras p t = .ok b) :
-    ∃ T srcs outs, Tgt.of? t o = some T ∧ driverSplit o modOf top extras p t = .ok srcs ∧
-      compileAll T o srcs = .ok outs ∧
-      ∀ out ∈ outs, ∀ sg ∈ out.exports, sg.name ≠ entrySym → ∃ f0,
-        resultDef (extras ++ coreDefs p) sg.name = some f0 ∧ (Flat.callFrame f0.body).data ≤ sg.stack := by
-  unfold compileModular at h
-  -- the compile ran the split, the stack check, the module compiles and then the frame check
-  cases hT : Tgt.of? t o with
-  | none => simp [hT, throw, throwThe, MonadExceptOf.throw] at h
-  | some T =>
-    cases hd : driverSplit o modOf top extras p t with
-    | error e => simp [hT, hd, bind, Except.bind] at h
-    | ok srcs =>
-      cases hc : checkExportStack t.frameModel (extras ++ coreDefs p)
-          (extras ++ coreDefs (optimized o t p (extras.map (·.name)))) (srcs.flatMap fun s => s.fns.map (·.name)) with
-      | error e => simp [hT, hd, hc, bind, Except.bind] at h
-      | ok u =>
-        cases ho : compileAll T o srcs with
-        | error e => simp [hT, hd, hc, ho, bind, Except.bind] at h
-        | ok outs =>
-          cases hf : checkExportFrame (extras ++ coreDefs p) outs with
-          | error e => simp [hT, hd, hc, ho, hf, bind, Except.bind] at h
-          | ok v => exact ⟨T, srcs, outs, rfl, rfl, ho, checkExportFrame_ok hf⟩
-
-end Mod
-
 /-- Every function of a unit that a successful `Entry.split` gives has a source definition in the
 entry's program, or among `extras`, and an optimised definition in the program after the Core
-passes that meets what an importer assuming the source needs (`StackRefines`), as `Mod.compile_exportRefinesStack` says for `compileModular`. -/
+passes that meets what an importer assuming the source needs (`StackRefines`). -/
 theorem Entry.split_exportRefinesStack {e : Entry} {t : Target} {modOf : String → String}
     {top : String} {extras : FnTable} {separate copies : Bool} {us : Mod.Units}
     (h : e.split t modOf top extras separate copies = .ok us) :

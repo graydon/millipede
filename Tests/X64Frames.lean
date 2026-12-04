@@ -1,8 +1,8 @@
 module
 
-public import Millipede.Top.Compile
+public import Tests.Build
 public import Tests.Host
-meta import Millipede.Top.Compile
+meta import Tests.Build
 meta import Tests.Host
 
 @[expose] public section
@@ -38,11 +38,11 @@ def chain (n F : Nat) : Lin.Prog where
 /-- The x64 backend from a Lin program to ELF bytes, without the budget check, together with the
 allocated program. -/
 def build (P0 : Lin.Prog) : Except String (List UInt8 × Lin.Prog) := do
-  let P ← x64Backend.prep P0
-  let A ← x64Backend.select P
-  let obj ← x64Backend.assemble A
-  let img ← Link.link (x64Backend.linkConfig P) [obj]
-  return (← x64Backend.target.fmt.write img, P)
+  let P ← Compile.x64Prep {} P0
+  let A ← Tests.x64Select {} P
+  let obj ← Asm.assemble X64.asm A
+  let img ← Link.link (Compile.linkConfigW (Compile.x64K {}) (Compile.x64C {}) P) [obj]
+  return (← x64Linux.fmt.write img, P)
 
 /-- The value of a hexadecimal number, or `none` for a non-digit. -/
 def hex (cs : List Char) : Option Nat :=

@@ -59,7 +59,7 @@ and the machine's state, is established by the contract of `init` and preserved 
 of `step` for every oracle. Each step makes at least one call and at most a fixed number, and
 these calls form a run of the machine. `Program.Simulation.refines` proves once that every trace
 of such a program is a trace of the machine under that oracle, and a whole trace of the machine
-once the program exits, and `Program.Refines.behaviour` carries this to the compiled bytes. The
+once the program exits, and `SoundFor.refines` carries this to bytes sound for the program. The
 server `kvsrv` of Tests/FormatKVSrv.lean refines the machine `kvProto.machine` of its protocol `kvProto` (Tests/KVSpec.lean),
 which is deterministic, so the server's trace is the machine's one trace. An echo server refines
 its machine in the same way in Tests/MachineEcho.lean. A protocol is a machine whose actions are sending and receiving

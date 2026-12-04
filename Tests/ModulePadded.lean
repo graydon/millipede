@@ -17,7 +17,7 @@ which module C calls, given a result type. A pair of a byte and a word has seven
 after the byte, so `Mod.split` refuses it and names the module and the function. A pair of two
 words has none, so the split succeeds. A split given no function table refuses, because it has no
 result type to check. The check reads only exports, so when every function is in one module the
-padded result of `sum2` splits. `compileModular` of a program with an `mp def` that returns a byte
+padded result of `sum2` splits. `Tests.splitCompile` of a program with an `mp def` that returns a byte
 and a word, placed in a module of its own, refuses with the same message, and the program with a
 word pair compiles. So does a function that returns a `Bool` in a module of its own, which the
 program's step calls across modules, and so does the padded function in a module with the one
@@ -114,9 +114,9 @@ mp program wProg (root : UInt64) init pInit step wStep
 /-- Gives `padded` its own module. -/
 def modOfPad (n : String) : String := if (n.splitOn "padded").length > 1 then "pad" else "top"
 
-/-- The message of `compileModular` of `prog` with the module assignment `modOf`, or `ok`. -/
+/-- The message of `Tests.splitCompile` of `prog` with the module assignment `modOf`, or `ok`. -/
 def driverWith (prog : Program) (modOf : String → String) : String :=
-  match compileModular { opt := { noInline := Opt.noInlineOf prog modOf "top" fun _ => false } } modOf "top" [] prog x64Linux with
+  match Tests.splitCompile { opt := { noInline := Opt.noInlineOf prog modOf "top" fun _ => false } } modOf "top" [] prog x64Linux with
   | .ok _ => "ok"
   | .error e => e
 

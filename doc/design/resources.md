@@ -69,7 +69,7 @@ event and may have any shape. `read` and `write` cost 4,000 instructions plus 1 
 moves, and `exit` costs 4,000, because the process the kernel tears down has a size fixed by the
 image. A symbol without a declared bound is unbounded, and the backends accept only the three
 symbols above. The machine's work is its instructions plus the declared cost of the system calls
-it has made, and `compile_sound` bounds the work of reactor step `k` by `p.stepCost k oracle t.costModel` plus
+it has made, and `SoundFor` bounds the work of reactor step `k` by `p.stepCost k oracle t.costModel` plus
 the declared cost of the calls that step makes.
 
 A bound on each reactor step does not stop a peer that sends one byte per `read` from buying a
@@ -102,7 +102,7 @@ checks each program's selected code against the target's `costModel` and refuses
 it, as described in [compiler.md](compiler.md).
 
 Each weight of `X64.costModel` and `A64.costModel` is the most machine instructions that the selected code of its
-construct takes, in every register-allocation setting `compile` offers. Allocation off is the
+construct takes, in every register-allocation setting the compiler offers. Allocation off is the
 dearest: every value is then in memory, and one load or store of a data block takes 6 or 7
 instructions. The weights fitted from the test programs carry a margin of 10%. They pay for the
 following, as x64 / arm64 instruction counts before the margin:
@@ -167,6 +167,6 @@ is built. See [../open-claims.md](../open-claims.md).
 | `FrameModel`, `Exp.stackBytes`, `Exp.ownData`, `Exp.stackOwn`, `Exp.footprint` | Millipede/Core/Stack.lean |
 | `Exp.CostWithin`, `Exp.costSum`, `Exp.exec_steps_le_costSum` | Millipede/Core/CostContract.lean, Millipede/Core/CostSum.lean |
 | `Program.stackOwn`, `Program.mainData`, `Program.footprint`, `Program.stepCost` | Millipede/Core/Program.lean |
-| the machine's stack within the image's request, `compile_stack_tight` | Millipede/Top/StackTight.lean |
+| the machine's stack within the image's request, `ModuleStack.Statement` (open) | Millipede/Top/ModuleBounds.lean |
 | `#mp_report` | Millipede/Meta/Report.lean |
 | figures for the example programs | [../measurements.md](../measurements.md) |

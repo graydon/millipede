@@ -21,52 +21,21 @@ public import Millipede.Compile.WfTab
 @[expose] public section
 
 /-!
-# The compiler, its backends and targets
-
-`compile p t` runs one pipeline for every program:
-
-```
-Program --checks--> --lower--> Flat.Prog --hoist--> Flat.Tab.Prog
-        --linearize (main's block of mainData bytes)--> Lin.Prog --allocate (validated)--> Lin.Prog
-        --select--> Asm.Prog --budget check--> --assemble--> Obj --link--> Image
-        --write (ELF)--> bytes
-```
-
-Before lowering, the Core passes of `o.opt` rewrite the program, and the soundness theorem speaks
-of the source program. `Flat.lower` places values in the data block of the activation that
-owns them, except small values that are never borrowed, which live in frame slots. The root lives
-in `main`'s block on the stack, and each reactor step runs on it. Every pass that can refuse returns `Except String`, and
-`compile` returns the first refusal and never emits anything else.
-
-The compiler is split after lowering into a frontend and a backend. `Compile.front o p t` runs the
-checks, the Core passes and `lower`, and gives the candidates of a `Compile.Code`, each the Flat
-program of one configuration of Core passes, and `Compile.back o t` compiles the first candidate
-that the backend accepts. `compileRun` is the second applied to the first, and a compilation
-unit, which holds the candidates as data, carries them from one to the other through a file.
-
-The passes after lowering form a `Backend`, which bundles the Lin passes before selection,
-instruction selection, the budget check, the assembler and the linker settings, while the ELF
-writer belongs to the target. Compiled code runs the Lin passes, the selection, the budget check and
-the linker settings through `Backend.run`, which shares one selection between them, and a
-`@[csimp]` lemma proves the pipeline equal. `backends o` registers one backend per target, and
-`compileWith o p t` runs the backend registered under `t.name` and refuses every other target.
-The Lin pass before selection is validated register allocation. An untrusted allocator renames
-every frame slot to a location of a smaller frame, a checker validates the proposal, and a refused
-proposal leaves the program as it was.
-
-`compile` refuses, with a message, a program that the borrow checker rejects, that has a lens,
-constructor or split without a certificate of its law, or that uses a construct outside the
-fragment the memory lowering supports. It also refuses a program whose static memory does not
-fit the address space, whose selected code needs more instructions per reactor step than the
-target's cost model charges, that calls an extern the selector does not cover, or that exceeds
-the size limits of the assembler and the linker. The stack bound and the frame discipline of the
-lowered code are theorems, so they need no check. The linker enters at `main`'s symbol and asks
-for exactly the Lin stack bound as the stack size, which the ELF writer records in
-`PT_GNU_STACK`.
+# Targets, compiler options and the steps shared by every compile
 
 `x64Linux` bundles the x64 ISA model, the Linux system-call model, the static ELF64 format with its
-loader model, the cost model `X64.costModel` and the frame model `X64.frameModel`. The soundness
-theorem is proved once for every lawful backend in `Top/Sound.lean`.
+loader model, the cost model `X64.costModel` and the frame model `X64.frameModel`, and `arm64Linux`
+does the same for arm64. `Compile.Options` holds the settings of one compile: the Core passes to run,
+the register budget and the backend improvements that can be turned off.
+
+The module compiler (`Mod.build`) runs the steps defined here on each function of a module.
+`Compile.lowerAt` runs the checks before lowering and then `lower`, and refuses, with a message, a
+program that the borrow checker rejects or that has a lens, constructor or split without a
+certificate of its law. `Compile.prep` is the Lin pass before selection, which is validated
+register allocation: an untrusted allocator renames every frame slot to a location of a smaller
+frame, a checker validates the proposal, and a refused proposal fails the compile. The x64
+settings of the allocation, the argument registers of the standard C calling convention and the
+linker settings follow.
 -/
 
 namespace Millipede
@@ -82,8 +51,7 @@ def x64Linux : Target where
   frameModel := X64.frameModel
 
 /-- The arm64 Linux target, which bundles the arm64 ISA model, the Linux system-call ABI, static
-ELF64 with 64 KiB layout pages and the frame model of the C convention. It has no backend, so
-`compile` refuses it, and programs are compiled for it module by module. -/
+ELF64 with 64 KiB layout pages and the frame model of the C convention. -/
 def arm64Linux : Target where
   name := "arm64-linux"
   isa := A64.isa
@@ -91,28 +59,6 @@ def arm64Linux : Target where
   fmt := Elf.a64Linux A64.linux
   costModel := A64.cCostModel
   frameModel := A64.cFrameModel
-
-/-- A backend, which is what `compile` runs for one target after lowering. It holds the passes
-before selection, instruction selection into an assembly program of its symbolic layer `arch`, the
-budget check at the target's cost model with its refusal message, the architecture's part of the
-assembler and the linker settings, all applied to the program that `prep` made of the linearized
-one, when `prep` accepts it. The ELF writer is the target's `fmt.write`, and `Backend.Laws` is what
-a backend proves. -/
-structure Backend where
-  target : Target
-  arch : Asm.Arch
-  /-- the Lin passes before selection, which perform validated register allocation and refuse the
-  program when the checker refuses the allocation -/
-  prep : Lin.Prog → Except String Lin.Prog
-  select : Lin.Prog → Except String (Asm.Prog arch)
-  /-- the budget check of the selected code at `target.costModel` -/
-  budgetOk : Lin.Prog → Bool
-  budgetMsg : String
-  asm : Asm.Assembler arch
-  linkConfig : Lin.Prog → Link.Config
-/-- The assembler of backend `B`, which assembles a whole program into one object. -/
-abbrev Backend.assemble (B : Backend) (A : Asm.Prog B.arch) : Except String Obj :=
-  Asm.assemble B.asm A
 
 namespace Compile
 
@@ -176,16 +122,6 @@ checker. -/
 def checks (p : Program) : Bool :=
   p.init.certified && p.step.certified && p.wf
 
-/-- The pipeline of backend `B` from a Flat program in table form with `M` bytes of static memory
-up to the linked image. It linearizes, runs `B.prep` and `B.select`, checks the instruction
-budget, assembles and links. -/
-def backendOf (B : Backend) (tp : Flat.Tab.Prog) (M : Nat) : Except String Image := do
-  let P ← B.prep (Lin.linearizeTab tp M)
-  let A ← B.select P
-  if B.budgetOk P = false then throw B.budgetMsg
-  let obj ← B.assemble A
-  Link.link (B.linkConfig P) [obj]
-
 /-- The refusal of a program that fails the checks before lowering. -/
 def checksMsg : String :=
   "compile: a term the borrow checker rejects, or a lens, constructor or split without a certificate of its law"
@@ -232,15 +168,6 @@ theorem lowerAtSt_eq {costModel : CostModel} {frameModel : FrameModel} (s : Opt.
     · rename_i tp _; rw [lowerAtT_eq tp.1.coh, tp.2]
     · rfl
   | plain => rfl
-
-/-- The backend's pipeline for one lowered program, from `backendOf` up to the file contents. -/
-def backOf (B : Backend) (l : Lowered) : Except String (List UInt8) := do
-  let img ← backendOf B l.tab l.mainData
-  B.target.fmt.write img
-
-/-- The pipeline of backend `B` up to the file contents. -/
-def bytesOf (B : Backend) (p : Program) : Except String (List UInt8) :=
-  (lowerAt p).bind (backOf B)
 
 end Compile
 
@@ -303,31 +230,8 @@ def Compile.x64AbiOk (o : Compile.Options) (P : Lin.Prog) : Except String Unit :
 def Compile.x64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog :=
   Compile.prep o (Compile.x64Cls o (Compile.x64C o))
 
-/-- The x64 backend, which allocates with `x64K o` preserved and `x64C o` caller-saved register
-locations, selects at those locations with `X64.select`, checks its budget at `X64.costModel`, and
-assembles with `X64.asm`. -/
-def x64Backend (o : Compile.Options := {}) : Backend where
-  target := x64Linux
-  arch := X64.arch
-  prep := Compile.x64Prep o
-  select P := Compile.guarded (Compile.x64AbiOk o P)
-    (X64.select (Compile.x64K o) (Compile.x64C o) P o.sel)
-  budgetOk P := X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.costModel P o.sel
-  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.costModel charges"
-  asm := X64.asm
-  linkConfig P := Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P
-
-/-- The backends, one per target name. -/
-def backends (o : Compile.Options := {}) : List Backend :=
-  [x64Backend o]
-
-/-- The backend of a target, which is the one registered under its name. -/
-def Backend.of? (t : Target) (o : Compile.Options := {}) : Option Backend :=
-  (backends o).find? (·.target.name == t.name)
-
-/-- The known targets, which `mpc --target`, `MP_TARGET` and `#mp_compile` accept by name: those of
-the backends, and arm64 Linux, which only module compilation supports. -/
-def targets : List Target := (backends).map (·.target) ++ [arm64Linux]
+/-- The known targets, which `mpc --target` and `MP_TARGET` accept by name. -/
+def targets : List Target := [x64Linux, arm64Linux]
 
 /-- The target named `n`, or `none` for an unknown name, which every driver refuses. -/
 def Target.ofName? (n : String) : Option Target := targets.find? (·.name == n)
@@ -341,161 +245,5 @@ def Target.ofOption (v : Option String) : Except String Target :=
   | some n => match Target.ofName? n with
     | some t => .ok t
     | none => .error s!"unknown target '{n}' (known: {", ".intercalate (targets.map (·.name))})"
-
-/-- The backend's pipeline on the first of the candidates `cs` whose lowered program, given by
-`get`, it accepts, with that candidate's configuration. It returns `e` when there is no candidate
-and the last refusal when it accepts none. -/
-def Compile.runCands {β : Type} (get : β → Except String Compile.Lowered) (B : Backend) :
-    List (Opt.Config × β) → Except String (List UInt8 × Opt.Config) →
-    Except String (List UInt8 × Opt.Config)
-  | [], e => e
-  | (c, l) :: cs, _ => match (get l).bind (Compile.backOf B) with
-    | .ok bs => .ok (bs, c)
-    | .error e => Compile.runCands get B cs (.error e)
-
-/-- The frontend of the compiler with options `o` for target `t`, which gives the candidates that
-the backend tries in turn. When `o` enables no pass, or the source fails the checks before
-lowering, the one candidate is the source. Otherwise the first candidate is the program optimised
-by the passes of `o`, followed when `o.fallback` holds by the program optimised by ever shorter
-prefixes of them, down to the source. A refusal of the optimised program is reported as such when
-there is no fallback. Each candidate is lowered when the backend first asks for it. -/
-def Compile.front (o : Compile.Options) (p : Program) (t : Target) :
-    Compile.Code (Thunk (Except String Compile.Lowered)) :=
-  if o.opt.passes.isEmpty || !Compile.checks p then
-    ⟨[(Opt.Config.none, ⟨fun _ => Compile.lowerAt p⟩)], false⟩
-  else
-    ⟨(o.opt :: if o.fallback then o.opt.prefixes else []).map
-      fun c => (c, ⟨fun _ => Compile.lowerAt (c.optimize t.costModel t.frameModel p)⟩), !o.fallback⟩
-
-/-- `Compile.front` for a program over a library. It lowers the library program's closed program,
-in which a call by name carries its callee's closed body, through the table of the library, so
-that each function of the library is lowered once per key of its call sites and each call of it
-becomes a call of that function. A candidate without Core passes is lowered by `lowerAtT`, and an
-optimised candidate is optimised and lowered with each function of the table visited once while
-the program stays in a table. -/
-def Compile.frontL (o : Compile.Options) {p : Program} (t : Target) (l : Compile.Lib p) :
-    Compile.Code (Thunk (Except String Compile.Lowered)) :=
-  let q := l.lp.closed
-  let T := l.T
-  if o.opt.passes.isEmpty || !Compile.checksT T q then
-    ⟨[(Opt.Config.none, ⟨fun _ => Compile.lowerAtT T q⟩)], false⟩
-  else
-    ⟨(o.opt :: if o.fallback then o.opt.prefixes else []).map
-      fun c => (c, ⟨fun _ => if c.passes.isEmpty then Compile.lowerAtT T q
-        else Compile.lowerAtSt (c.optimizeT t.costModel t.frameModel q T l.coh l.T_distinct)⟩), !o.fallback⟩
-
-/-- The frontend over a library gives the candidates of the frontend on the closed program, so the
-library changes the time the frontend takes and never its result. -/
-theorem Compile.frontL_eq (o : Compile.Options) {p : Program} (t : Target) (l : Compile.Lib p) :
-    Compile.frontL o t l = Compile.front o p t := by
-  rw [show Compile.front o p t = Compile.front o l.lp.closed t by rw [l.closed]]
-  unfold Compile.frontL Compile.front
-  simp only [Compile.checksT_eq l.coh, Compile.lowerAtT_eq l.coh]
-  split
-  · rfl
-  · congr 1
-    refine List.map_congr_left fun c _ => ?_
-    split
-    · rename_i hc; simp [Opt.Config.optimize, hc]
-    · rw [Compile.lowerAtSt_eq, Opt.Config.optimizeT_prog]
-
-/-- The backend of the compiler with options `o` for target `t`: the backend registered for `t`
-runs on the candidates of `c`, and every other target is refused. It returns the image and the
-configuration of Core passes of the candidate it compiled. -/
-def Compile.back {β : Type} (o : Compile.Options) (t : Target)
-    (get : β → Except String Compile.Lowered) (c : Compile.Code β) :
-    Except String (ByteArray × Opt.Config) :=
-  match Backend.of? t o with
-  | some B =>
-    match Compile.runCands get B c.cands (.error "compile: no program to compile") with
-    | .ok (bs, c') => .ok (⟨bs.toArray⟩, c')
-    | .error e => .error (if c.wrap then "compile: the optimised program is refused: " ++ e else e)
-  | none => .error ("compile: unsupported target " ++ t.name)
-
-/-- The compiler with options `o`, which returns the image and the configuration of Core passes
-whose program was compiled. It is the backend applied to the frontend's candidates, so it runs the
-Core passes that `o` enables and then the backend registered for `t`, and it refuses any other
-target. When the pipeline refuses the optimised program, it tries the program optimised by ever
-shorter prefixes of the enabled passes, down to the source program, so a pass never makes an
-accepted program refused. With `o.fallback` off it reports the refusal instead. The source must
-pass the checks before lowering whether or not it is optimised, and with every pass off this is
-the unoptimised compiler. -/
-def compileRun (o : Compile.Options) (p : Program) (t : Target) :
-    Except String (ByteArray × Opt.Config) :=
-  Compile.back o t Thunk.get (Compile.front o p t)
-
-/-- The compiler with options `o`, which returns the image of `compileRun`. -/
-def compileWith (o : Compile.Options) (p : Program) (t : Target) : Except String ByteArray :=
-  (compileRun o p t).map (·.1)
-
-/-- The compiler with the default options, which run every Core pass and register allocation. -/
-def compile (p : Program) (t : Target) : Except String ByteArray := compileWith {} p t
-
-namespace Compile
-
-theorem runCands_ok {β : Type} {get : β → Except String Lowered} {B : Backend}
-    {bs : List UInt8} {c : Opt.Config} :
-    ∀ {cs : List (Opt.Config × β)} {e : String}, runCands get B cs (.error e) = .ok (bs, c) →
-      ∃ l, (c, l) ∈ cs ∧ (get l).bind (backOf B) = .ok bs
-  | [], _, h => by cases h
-  | (c', l) :: cs, _, h => by
-    unfold runCands at h; split at h
-    · rename_i hq; cases h; exact ⟨l, List.mem_cons_self, hq⟩
-    · obtain ⟨l', hm, hl⟩ := runCands_ok h
-      exact ⟨l', List.mem_cons_of_mem _ hm, hl⟩
-
-/-- Every candidate of the frontend is the source optimised by its configuration, and the source
-passes the checks before lowering unless the candidate is the source itself. -/
-theorem front_mem {o : Options} {p : Program} {t : Target} {c : Opt.Config}
-    {l : Thunk (Except String Lowered)} (h : (c, l) ∈ (front o p t).cands) :
-    l.get = lowerAt (c.optimize t.costModel t.frameModel p) ∧ (checks p = true ∨ c = Opt.Config.none) := by
-  unfold front at h
-  split at h
-  · simp only [List.mem_singleton, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact ⟨by rw [Opt.Config.optimize_none]; rfl, .inr rfl⟩
-  · rename_i hc
-    simp only [List.mem_map, Prod.mk.injEq] at h
-    obtain ⟨c', -, rfl, rfl⟩ := h
-    simp only [Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, not_or] at hc
-    exact ⟨rfl, .inl (by simpa using hc.2)⟩
-
-/-- What a successful `compileRun` compiled: the pipeline of the backend registered for `t` on
-the source optimised by the configuration it returns. -/
-theorem compileRun_spec {o : Options} {p : Program} {t : Target} {B : Backend}
-    {bs : ByteArray} {c : Opt.Config} (hB : Backend.of? t o = some B)
-    (h : compileRun o p t = .ok (bs, c)) :
-    bytesOf B (c.optimize t.costModel t.frameModel p) = .ok bs.data.toList ∧
-      (checks p = true ∨ c = Opt.Config.none) := by
-  unfold compileRun back at h
-  rw [hB] at h
-  dsimp only at h
-  split at h
-  · rename_i bs' c' hr
-    cases h
-    obtain ⟨l, hm, hl⟩ := runCands_ok hr
-    obtain ⟨hg, hc⟩ := front_mem hm
-    rw [hg] at hl
-    exact ⟨by simpa [bytesOf] using hl, hc⟩
-  · cases h
-
-theorem compileRun_bytesOf {o : Options} {p : Program} {t : Target} {B : Backend}
-    {bs : ByteArray} {c : Opt.Config} (hB : Backend.of? t o = some B)
-    (h : compileRun o p t = .ok (bs, c)) :
-    bytesOf B (c.optimize t.costModel t.frameModel p) = .ok bs.data.toList :=
-  (compileRun_spec hB h).1
-
-/-- The backend on forced candidates is the backend on the candidates it forces. -/
-theorem back_force {α : Type} (o : Options) (t : Target) (get : α → Except String Lowered)
-    (c : Code (Thunk α)) : back o t get c.force = back o t (fun l => get l.get) c := by
-  suffices h : ∀ (cs : List (Opt.Config × Thunk α)) B e,
-      runCands get B (cs.map fun x => (x.1, x.2.get)) e = runCands (fun l => get l.get) B cs e by
-    unfold back Code.force; simp only [h]
-  intro cs B e
-  induction cs generalizing e with
-  | nil => rfl
-  | cons x cs ih => obtain ⟨c, l⟩ := x; simp only [List.map_cons, runCands, ih]
-
-end Compile
 
 end Millipede

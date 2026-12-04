@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Meta.MpDef
-public import Millipede.Top.Sound
+public import Millipede.Top.Statement
 public import Millipede.Lib.Pool
 public import Millipede.Lib.Bump
 -- The programs declared here read the bodies of all their functions.
@@ -25,7 +25,8 @@ the implementation.
 The contracts of `Reqs.serve`, `Reqs.init` and `Reqs.step` and the safety of `Reqs.prog` are
 proved once, for every `A : Alloc UInt64` with `3 ≤ A.cap`, from the interface's contracts alone.
 `ReqsPool.prog` applies the module to the bitmap pool and `ReqsBump.prog` to the bump arena, so
-their safety is `Reqs.prog.safe` applied, and `compile_sound` covers both.
+their safety is `Reqs.prog.safe` applied, and `reqsPool_sound` and `reqsBump_sound` in
+Millipede/Top/Examples.lean carry it to the bytes of each built as one module.
 -/
 
 namespace Millipede.Examples
@@ -83,30 +84,5 @@ theorem ReqsPool.prog.safe : ReqsPool.prog.Safe := Reqs.prog.safe _ _
 /-- The client over the bump arena. -/
 abbrev ReqsBump.prog : Program := Reqs.prog Bump8.impl (by decide)
 theorem ReqsBump.prog.safe : ReqsBump.prog.Safe := Reqs.prog.safe _ _
-
-/-- The compiled bytes of both instances are correct, with no hypotheses beyond the compiler's
-output. Their obligations hold for every oracle, which `mp program` derives from the contracts
-instantiated from the module's generic ones, and `compile_sound` covers every program that
-`compile` accepts. -/
-theorem reqsPool_sound (b : ByteArray) (hc : compile ReqsPool.prog x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle,
-        let m := Machine.run x64Linux s₀ oracle
-        m.NeverStuck ∧ TraceEq m.trace (ReqsPool.prog.events oracle) ∧
-        m.StackWithin (ReqsPool.prog.stackOwn x64Linux.frameModel) ∧
-        m.StepsWithin (ReqsPool.prog.events oracle)
-          (fun k => ReqsPool.prog.stepCost k oracle x64Linux.costModel) :=
-  compile_sound ReqsPool.prog b hc ReqsPool.prog.safe
-
-@[inherit_doc reqsPool_sound]
-theorem reqsBump_sound (b : ByteArray) (hc : compile ReqsBump.prog x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle,
-        let m := Machine.run x64Linux s₀ oracle
-        m.NeverStuck ∧ TraceEq m.trace (ReqsBump.prog.events oracle) ∧
-        m.StackWithin (ReqsBump.prog.stackOwn x64Linux.frameModel) ∧
-        m.StepsWithin (ReqsBump.prog.events oracle)
-          (fun k => ReqsBump.prog.stepCost k oracle x64Linux.costModel) :=
-  compile_sound ReqsBump.prog b hc ReqsBump.prog.safe
 
 end Millipede.Examples

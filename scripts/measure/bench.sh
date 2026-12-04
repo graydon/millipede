@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compares the code Millipede generates with hand-written C. The programs are upper, revchunks,
-# frame, kvsrv and the HTTP server of Examples/Httpd. Millipede's side is compiled by `mpc` for
+# frame, kvsrv and the HTTP server of Examples/Httpd. Millipede's side is compiled by `mpc --build` for
 # x64-linux, arm64-linux and rv64-linux. The C side (bench/c) is freestanding, with raw system
 # calls, and is built at -O1 and -O2 by gcc for x64 and aarch64, and by clang for riscv64 because
 # no riscv64 gcc is installed (-fstack-usage does not exist there, so its stack column is empty).
@@ -61,37 +61,30 @@ slow_in() {  # inputs also fed one byte at a time
 row_names() { case "$1" in httpd) echo "httpd httpd-mixed" ;; *) echo "$1" ;; esac; }
 row_in() { case "$1" in httpd-mixed) echo bench/corpus/httpd-mixed.in ;; *) bench_in "$1" ;; esac; }
 
-# ---- Millipede side: unit files, then images
+# ---- Millipede side: build units, then images
 newer() { [ -f "$1" ] && [ -z "$(find "${@:2}" -newer "$1" 2>/dev/null | head -1)" ]; }
 lake build mpc >/dev/null
 for p in $PROGS; do
   case "$p" in
     upper|frame)
-      if ! newer "$OUT/$p.mpu" "bench/mp/${p^}.lean" .lake/build/lib/libmillipede_Millipede.so; then mp_lean "bench/mp/${p^}.lean" >/dev/null; fi
-      unit="$OUT/$p.mpu" ;;
+      units="$OUT/$p-units"
+      if ! newer "$units/modules.txt" "bench/mp/${p^}.lean" .lake/build/lib/libmillipede_Millipede.so; then mp_lean "bench/mp/${p^}.lean" >/dev/null; fi ;;
     kvsrv)
       lake build Tests.FormatKVSrv >/dev/null
-      if ! newer "$OUT/$p.mpu" bench/mp/Kvsrv.lean .lake/build/lib/libmillipede_Millipede.so; then mp_lean bench/mp/Kvsrv.lean >/dev/null; fi
-      unit="$OUT/$p.mpu" ;;
+      units="$OUT/$p-units"
+      if ! newer "$units/modules.txt" bench/mp/Kvsrv.lean .lake/build/lib/libmillipede_Millipede.so; then mp_lean bench/mp/Kvsrv.lean >/dev/null; fi ;;
     httpd)
       lake build Examples.Httpd.Image >/dev/null
-      if ! newer .lake/httpd.mpu .lake/build/lib/libmillipede_Millipede.so || [ ! -d .lake/httpd-units ]; then
-        mp_lean Examples/Httpd/Image.lean >/dev/null; fi
-      unit=.lake/httpd.mpu ;;
+      units=.lake/httpd-units
+      if ! newer "$units/modules.txt" .lake/build/lib/libmillipede_Millipede.so; then mp_lean Examples/Httpd/Image.lean >/dev/null; fi ;;
     revchunks)
-      scripts/check/units.sh >/dev/null
-      if ! newer "$OUT/revchunks-units/modules.txt" bench/mp/Revchunks.lean .lake/build/lib/libmillipede_Millipede.so; then
-        mp_lean bench/mp/Revchunks.lean >/dev/null; fi
-      unit=revchunks ;;
+      units="$OUT/revchunks-units"
+      if ! newer "$units/modules.txt" bench/mp/Revchunks.lean .lake/build/lib/libmillipede_Millipede.so; then
+        mp_lean bench/mp/Revchunks.lean >/dev/null; fi ;;
   esac
+  # the program's build units, compiled for x64 Linux with `mpc --build`
   for a in $ARCHS; do
-    # x64 Linux compiles the program's build units, written next to its unit file, with `mpc --build`
-    units="${unit%.mpu}-units"; [ "$p" = revchunks ] && units="$OUT/revchunks-units"
-    if [ "$a" = x64 ] && [ -d "$units" ]; then
-      "$MPC" ${MPC_FLAGS:-} --build "$units" -o "$OUT/mp/$p.$a" >/dev/null
-    else
-      "$MPC" ${MPC_FLAGS:-} --target "$a-linux" "$unit" -o "$OUT/mp/$p.$a" >/dev/null
-    fi
+    "$MPC" ${MPC_FLAGS:-} --target "$a-linux" --build "$units" -o "$OUT/mp/$p.$a" >/dev/null
   done
 done
 

@@ -14,9 +14,6 @@ stack of its Lin program, as a whole-program image does.
 `compile_congr` shows that a module's compile reads the signatures it is given only at the
 functions it imports, so a change of a function's body that keeps its signature leaves the objects
 of the modules that import it unchanged.
-
-`compileModular_sound` in Millipede/Object/ModuleSound.lean proves the statement of
-`compile_sound` for the compiler that compiles module by module, which this file states.
 -/
 
 namespace Millipede.Mod
@@ -112,13 +109,3 @@ theorem compile_congr (T : Tgt) (o : Compile.Options) (s : Src) {sigs sigs' : St
 
 end Millipede.Mod
 
-namespace Millipede
-
-/-- The statement of `compile_sound` for the compiler that compiles a program module by module, as
-the driver does, on x64 Linux, for every setting of the options, every assignment of functions to
-modules and every set of further functions that the modules hold. -/
-def Mod.compileModular_sound.Statement : Prop :=
-  ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable),
-    CompileSound.Statement (compileModular o modOf top extras) x64Linux
-
-end Millipede

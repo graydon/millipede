@@ -22,8 +22,8 @@ Program ──checks──▶ Program ──Core passes──▶ Program ──l
 ```
 
 The stages up to `write` are the compiler. Loading and running are models of what the system and
-the processor do with the file, where the correctness theorem makes its claims. `compile` stops
-at the first stage that fails.
+the processor do with the file, where the correctness theorem makes its claims. The compiler
+stops at the first stage that fails.
 
 The stages after `lower` are grouped as a backend, one per target, so that the targets share
 everything before it. The backends of the three Linux targets differ in the registers that
@@ -33,12 +33,10 @@ the platform's call, and are otherwise those of Linux. A target also fixes the w
 and the driver refuses a unit whose program is not proved safe at that width.
 
 The compiler is split at the same place into a frontend and a backend. The frontend runs the
-checks, the Core passes and `lower`, and it gives the Flat program of each configuration of passes
-that the compiler may try, as a table of functions. The backend compiles the first of these that
-it accepts. A compilation unit holds the Flat programs as plain data, with one section per target
-because the Core passes weigh their rewrites with the target's cost model. `#mp_emit` writes a
-unit to a file, and `mpc`, which does not load the frontend, compiles the file to the bytes that
-`compile` gives.
+checks, the Core passes and `lower`, and it gives the Flat program as a table of functions. The
+backend compiles each module's functions from that table and holds no Lean function or proof, so
+`#mp_emit_mods` writes a module's front to a build unit and `mpc`, which does not load the
+frontend, compiles the unit.
 
 ## Representations and passes
 
@@ -151,8 +149,8 @@ entry reaches, so a library function that nothing calls takes no space in the ex
 The link of modules is proved for x64 Linux when each module is compiled from its own source
 program. Each import must resolve to an earlier module's export compiled from the Core function
 that the importer's added function of that name holds, and the entry module's optimized program
-must call each added function with that function's body. The linked file then has the conclusion of
-`compile_sound` for the entry module's source program, and the same holds for the image that the
+must call each added function with that function's body. The linked file is then sound (`SoundFor`) for
+the entry module's source program, and the same holds for the image that the
 linker returns, whose link facts follow from the linker's own checks. The driver does not check
 the second premise, which holds without added functions, so the proof covers a split of one
 program whose modules import only when both premises are given.

@@ -212,7 +212,7 @@ frame's top word, because the default location map is unchanged; `x28` is reserv
 `x29` hold no location. RV64 likewise passes arguments in `t5`, `t6` and `a4` to `a7`, keeps `ra`
 in the frame's top word, and reserves `s11` and `s0`. A result of more than `maxRet` words has no
 laws under the standard convention, and RV64 has no module compilation. When the selector refuses an allocation,
-`compile` refuses the program.
+the compiler refuses the program.
 
 ## Cost and frame models
 

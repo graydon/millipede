@@ -1,7 +1,9 @@
 module
 
+public import Tests.Build
 public import Tests.Sep.C
 public import Millipede.Object.ModuleProof
+meta import Tests.Build
 meta import Tests.Sep.C
 meta import Millipede.Object.ModuleProof
 
@@ -10,7 +12,7 @@ meta import Millipede.Object.ModuleProof
 /-!
 # The compiler that compiles module by module, in process
 
-`compileModular` checks that the program the modules make together renumbers the linearized
+`Tests.splitCompile` checks that the program the modules make together renumbers the linearized
 program before it compiles the modules, and then links them. This file runs it on the program of
 Tests/Sep/C.lean, with each function in the module named by its declaration's namespace, on both
 targets and under several settings of the options. It shows that the check refuses a numbering
@@ -44,7 +46,7 @@ def acrossAll (o : Compile.Options) : Compile.Options :=
 /-- info: [true] -/
 #guard_msgs in
 #eval [x64Linux].map fun t =>
-  (compileModular (acrossAll {}) modOfName "top" [] C.prog t).toBool
+  (Tests.splitCompile (acrossAll {}) modOfName "top" [] C.prog t).toBool
 
 /-- Whether the modules of `C.prog` renumber its linearized program, when `zero` sets the entry
 function's data block to no bytes, as a module path that drops `main`'s data would. -/
@@ -63,7 +65,7 @@ def entryDataFolds (zero : Bool) : Bool :=
 #guard C.prog.mainData > 0
 #guard entryDataFolds false && !entryDataFolds true
 #guard (Mod.driverSplit {} modOfName "top" [] C.prog x64Linux).toBool
-#guard (compileModular {} modOfName "top" [] C.prog x64Linux).toBool
+#guard (Tests.splitCompile {} modOfName "top" [] C.prog x64Linux).toBool
 
 -- A function that calls another function of its module twenty times comes after it in the
 -- module, because the walk that orders a module's functions reads each call once and runs until
@@ -76,7 +78,7 @@ def entryDataFolds (zero : Bool) : Bool :=
 #eval [({ idOps := false, branches := false } : Compile.Options), { regs := some 2 },
     { jumps := false, copies := false }].map fun o =>
   [x64Linux].map fun t =>
-    (compileModular (acrossAll o) modOfName "top" [] C.prog t).toBool
+    (Tests.splitCompile (acrossAll o) modOfName "top" [] C.prog t).toBool
 
 /-- Whether the modules come in order and whether they link, in the order of compilation and
 reversed. -/
@@ -192,7 +194,7 @@ def twistCopies (t : Target) : List Bool :=
 /-- info: [true] -/
 #guard_msgs in
 #eval [x64Linux].map fun t =>
-  (compileModular (acrossAll {}) modOfName "top" [] C.prog t).toBool
+  (Tests.splitCompile (acrossAll {}) modOfName "top" [] C.prog t).toBool
 /-- info: [[true, true, false]] -/
 #guard_msgs in
 #eval [x64Linux].map twistCopies

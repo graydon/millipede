@@ -3,7 +3,8 @@ module
 public import Examples.Httpd.ClassifyCost
 public import Examples.Httpd.ServeCost
 public import Examples.Httpd.Main
-public import Millipede.Top.PathBound
+public import Millipede.Opt.Steps
+public import Millipede.Top.Sound
 -- The bound reads the bodies of the step and of the two functions it inlines.
 import all Examples.Httpd.Server
 import all Examples.Httpd.Main
@@ -20,8 +21,8 @@ Examples/Httpd/ServeCost.lean or Examples/Httpd/ClassifyCost.lean, so the static
 charged 13,672,168 steps, which bounds the calls that meet its precondition. Since the server is
 safe, every call meets its callee's precondition, so `Exp.exec_steps_le_costSum` bounds each step by
 that static cost, which is 25,726,583 steps. `httpd.stepBound` states the round bound of
-100,000,000, and `httpd.machineBound` carries it to the instructions that the x64 Linux image runs
-in each reactor step.
+100,000,000. `ModulePath.Statement` would carry it to the instructions that the x64 Linux image
+runs in each reactor step.
 -/
 
 namespace Httpd
@@ -69,16 +70,5 @@ theorem step_costSum : httpd.step.costSum X64.costModel .nil stepσ httpd.stepHb
 theorem httpd.stepBound (oracle : Oracle) (k : Nat) : httpd.stepSteps oracle X64.costModel (k + 1) ≤ 100000000 :=
   Nat.le_trans (Program.stepSteps_le_costSum httpd httpd.safe oracle X64.costModel stepσ (step_calls oracle) k)
     (step_costSum ▸ (by decide))
-
-/-- On x64 Linux, the image of the server runs at most 100,000,000 instructions in each reactor
-step, and at most the static cost of `init` before the first. -/
-theorem httpd.machineBound (b : ByteArray) (hb : compile httpd x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧ ∀ oracle : Oracle,
-      (Machine.run x64Linux s₀ oracle).StepsWithin (httpd.events oracle)
-        (fun k => if k = 0 then httpd.init.cost X64.costModel .nil .copy else 100000000) :=
-  compile_path httpd b _ hb httpd.safe fun oracle k => by
-    cases k with
-    | zero => exact Program.stepSteps_le_stepCost httpd oracle X64.costModel 0
-    | succ k => exact httpd.stepBound oracle k
 
 end Httpd

@@ -49,19 +49,18 @@ Still by hand: the induction over the steps that compares the states the contrac
 specification (`revProg_reach`). The contracts of library functions such as `Slice.reverse` and the arenas specify
 values, and reach a trace through the contract of a function that calls them.
 
-## Acceptance by `compile`
+## Acceptance by the build
 
-The theorem holds for every program that `compile` accepts. That `compile` accepts a particular
-program is shown by running it as compiled code, in `#guard`s of Tests/Top.lean and by `mpc`, and
-the per-program corollaries keep `compile p t = .ok b` as a hypothesis. Lean's kernel has
-evaluated the compiler with its default options on two programs, `exit42` and `hello`, on both
-targets, which gives `Examples.exit42_runs` and `Examples.hello_runs` without that hypothesis.
-For larger programs, `revchunks` among them, the instruction-budget check is too slow in the
-kernel.
+The theorem holds for every program that the build accepts. That `Mod.buildOne` accepts a
+particular program is shown by running it as compiled code, in `#guard`s of
+Tests/BuildSoundUses.lean and by scripts/check/units.sh, and the per-program corollaries keep
+`Mod.buildOne {} p x64Linux = .ok b` as a hypothesis. The kernel does not evaluate the build
+(`BuildOneAccepts.Statement`, open).
 
-`compile` itself does not require a proof of the program's obligations, and called directly it
+The build itself does not require a proof of the program's obligations, and called directly it
 compiles a program whose obligations are unproved. The theorem has the premise `p.Safe`, and the
-driver `mpc` and the command `#mp_compile` accept only a program that carries a proof of it.
+commands `#mp_emit_mods` and `#mp_emit_modules`, which write the units that `mpc` compiles, accept
+only a program that carries a proof of it.
 
 ## What a `write` event records
 
@@ -89,16 +88,16 @@ construct's worst case: a primitive is charged as if both operands were read thr
 allocation off, 32 instructions on x64, while with registers it takes 4. The tables are in
 [../measurements.md](../measurements.md), "Bounds against measured runs". A tighter bound
 on the steps the source actually takes in a reactor step, proved from cost contracts on the
-functions it calls, carries to the machine's instructions by `compile_path`.
+functions it calls, would carry to the machine's instructions by `ModulePath.Statement`, which is
+open.
 
-There are two stack bounds. The clause of `compile_sound` is `p.stackOwn`, computed from the
-source, which charges every value of every frame a stack slot and every activation its whole data
-block, while the compiled code keeps small values in registers. `compile_stack_tight`
-(Millipede/Top/StackTight.lean) bounds the stack by the size the image asks the kernel for, which
-the compiler computes from the selected code after register allocation and which is at most
-`p.stackOwn`.
+The stack clause of `SoundFor` is `p.stackOwn`, computed from the source, which charges every
+value of every frame a stack slot and every activation its whole data block, while the compiled
+code keeps small values in registers. A second bound, the size the image asks the kernel for,
+which the compiler computes from the selected code after register allocation, is tested under qemu
+and stated as the open `ModuleStack.Statement`.
 
-`compile` checks the instruction budget of each program and refuses one whose selected code
+The backend checks the instruction budget of each program and refuses one whose selected code
 exceeds it, and the proof of the instruction clause uses that check. The weights of `X64.costModel` and
 `A64.costModel` are counts of each target's selected code, with a margin of 10% on those taken from the
 test programs; scripts/agent/kappa.lean checks that no test program is refused.

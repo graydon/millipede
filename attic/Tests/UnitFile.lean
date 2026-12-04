@@ -64,7 +64,7 @@ theorem unitProg.safe : unitProg.Safe := Program.safe_of_total _ (by decide) (by
 /-- A program with no safety proof. -/
 def noSafe : Program := unitProg
 
-/-- error: refused: `Millipede.Tests.UnitFile.noSafe.safe` is not proved. `compile_sound` needs `Millipede.Tests.UnitFile.noSafe.Safe`, so an image of `Millipede.Tests.UnitFile.noSafe` would carry no guarantee. -/
+/-- error: refused: `Millipede.Tests.UnitFile.noSafe.safe` is not proved. the soundness theorems need `Millipede.Tests.UnitFile.noSafe.Safe`, so an image of `Millipede.Tests.UnitFile.noSafe` would carry no guarantee. -/
 #guard_msgs in
 #mp_emit noSafe ".lake/test-unitfile-nosafe.mpu"
 

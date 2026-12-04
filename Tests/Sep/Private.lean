@@ -14,7 +14,7 @@ The program of Tests/Sep/C.lean calls `A.keep`, which is declared `inline`, from
 every Core pass off the inliner leaves that call in place, so module compilation gives C a private
 copy of `keep`, named `Millipede.Tests.Sep.A.keep%Millipede.Tests.Sep.C`, and C's object calls the
 copy instead of A's `keep`. No other function gets a copy, because every other function that a
-module calls in another module is on the entry's `noInline` list. `compileModular` compiles the
+module calls in another module is on the entry's `noInline` list. `Tests.splitCompile` compiles the
 program on both targets, which runs the check that the program the modules make together, with
 the copy, follows the linearized program. Two seeded bugs are caught. Copies whose callers still
 call A's `keep` leave C importing `keep` and its object calling A's symbol, and a copy whose frame
@@ -74,7 +74,7 @@ def callsCopy (c : Mod.Copies) : Bool :=
 -- the seeded bug: the copies are made but C still calls A's `keep`
 #guard !callsCopy { copies with lowered := low }
 
-/-- Whether the check of `compileModular` passes for the modules of a program with copies. -/
+/-- Whether the check of `Tests.splitCompile` passes for the modules of a program with copies. -/
 def foldOk (c : Mod.Copies) : Bool := Mod.foldCheck low (Mod.combined (unitsOf c)).1 c.origOf
 
 #guard foldOk copies
@@ -87,6 +87,6 @@ def foldOk (c : Mod.Copies) : Bool := Mod.foldCheck low (Mod.combined (unitsOf c
 /-- info: [true] -/
 #guard_msgs in
 #eval [x64Linux].map fun t =>
-  (compileModular noInl Modular.modOfName topMod [] C.prog t).toBool
+  (Tests.splitCompile noInl Modular.modOfName topMod [] C.prog t).toBool
 
 end Millipede.Tests.Sep.Private

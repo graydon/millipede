@@ -3,12 +3,12 @@ module
 public import Millipede.Top.Ledger
 public import Millipede.Top.BuildOne
 public import Millipede.Top.Examples
-public import Millipede.Top.Sound
+public import Millipede.Top.Behaviour
 public import Tests.Lin
 meta import Millipede.Top.Ledger
 meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Examples
-meta import Millipede.Top.Sound
+meta import Millipede.Top.Behaviour
 meta import Tests.Lin
 -- The checks below evaluate programs whose functions are defined in these modules.
 import all Millipede.Top.Examples
@@ -27,7 +27,7 @@ than the program's stack bound below its start. With a cost model that charges n
 instruction check fails.
 
 The suite also checks that a program with a wide state compiles, because Core's cost charges
-each word moved, and that `compile` refuses an unknown target, a building block without a
+each word moved, and that `Mod.buildOne` refuses an unknown target, a building block without a
 certificate of its law and a term the borrow checker rejects. The native images are run by
 `scripts/check/mpc-check.sh`.
 -/
@@ -168,37 +168,20 @@ def narrowProg : Program where
 
 #guard agrees oracle0 narrowProg 20000
 
--- A target without a registered backend has none, and `compile` refuses it.
-#guard (Backend.of? { x64Linux with name := "riscv64-linux" }).isNone
+-- A target without a module backend is refused.
+#guard (Mod.Tgt.of? { x64Linux with name := "riscv64-linux" } {}).isNone
 #guard match Mod.buildOne {} Examples.exit42 { x64Linux with name := "riscv64-linux" } with
   | .error _ => true
   | .ok _ => false
--- Each registered backend is the backend of its target, and arm64 Linux, which is compiled module
--- by module only, has none.
-#guard (backends).all fun B => (Backend.of? B.target).map (·.target.name) == some B.target.name
-#guard (Backend.of? arm64Linux).isNone
+-- arm64 Linux has a module backend.
 #guard (Mod.Tgt.of? arm64Linux {}).isSome
 
-/-! ## The soundness theorem for the registered targets -/
+/-! ## The soundness theorem for the bytes built as one module -/
 
-example : CompileSound.Statement compile x64Linux := compile_sound
+example {b : ByteArray} (h : Mod.buildOne {} Examples.hello x64Linux = .ok b) :
+    SoundFor x64Linux Examples.hello b.data.toList :=
+  Examples.hello_buildOne_sound h
 
-example (b : ByteArray) (h : compile Examples.hello x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧ ∀ oracle : Oracle,
-      let m := Machine.run x64Linux s₀ oracle
-      m.NeverStuck ∧ TraceEq m.trace (Examples.hello.events oracle) ∧
-        m.StackWithin (Examples.hello.stackOwn x64Linux.frameModel) ∧
-        m.StepsWithin (Examples.hello.events oracle) (fun k => Examples.hello.stepCost k oracle x64Linux.costModel) :=
-  compile_sound _ b h (Program.safe_of_total _ (by decide) (by decide))
-
--- The ledger names the unconditional theorem and no open claim.
-#guard ((ledger "sum" "" Examples.sum 8192).splitOn "Millipede.compile_sound (no hypotheses)").length == 2
-#guard ((ledger "sum" "" Examples.sum 8192).splitOn
-  "== Open claims (doc/open-claims.md) ==\nnone\n").length == 2
-#guard ((ledger "pooltally" "" Examples.PoolTally.prog 8192).splitOn "Millipede.compile_sound (no hypotheses)").length == 2
--- Lawfulness is no premise, because the building blocks are certified and `compile` checks it.
-#guard ((ledger "pooltally" "" Examples.PoolTally.prog 8192).splitOn "Program.Lawful p").length == 1
-#guard ((ledger "pooltally" "" Examples.PoolTally.prog 8192).splitOn "Exp.certified").length == 3
 #guard (Mod.buildOne {} Examples.PoolTally.prog x64Linux).toBool
 
 /-! ### Uncertified building blocks
@@ -206,7 +189,7 @@ example (b : ByteArray) (h : compile Examples.hello x64Linux = .ok b) :
 `certProg l` reads the field `l` of its root, a pair, and exits with it. With the certified
 `Lens.fst` the pipeline's checks pass. With the same lens stripped of its certificate, or with
 an unlawful lens whose `get` reads the second component while the lowering reads the bytes at
-offset 0, the checks fail and `compile` refuses the program, which would otherwise compile to
+offset 0, the checks fail and `Mod.buildOne` refuses the program, which would otherwise compile to
 code that disagrees with its source. -/
 def certProg (l : Lens (.pair .u64 .u64) .u64) : Program where
   State := .pair .u64 .u64
@@ -251,21 +234,16 @@ def tallyLin (oracle : Oracle) : Option World := Except.toOption do
 -- The trace differs from that of another input.
 #guard tallyLin abcOracle != some ⟨Examples.PoolTally.prog.events oracle0 5, true⟩
 
-/-- What is proved about the bytes of `pooltally`, the full statement with no hypotheses. -/
-example (b : ByteArray)
-    (hc : compile Examples.PoolTally.prog x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧ ∀ oracle : Oracle,
-      let m := Machine.run x64Linux s₀ oracle
-      m.NeverStuck ∧ TraceEq m.trace (Examples.PoolTally.prog.events oracle) ∧
-        m.StackWithin (Examples.PoolTally.prog.stackOwn x64Linux.frameModel) ∧
-        m.StepsWithin (Examples.PoolTally.prog.events oracle)
-          (fun k => Examples.PoolTally.prog.stepCost k oracle x64Linux.costModel) :=
-  compile_sound _ b hc Examples.PoolTally.prog.safe
+/-- The bytes of `pooltally` built as one module are sound for it, with no hypothesis beyond the
+build's output. -/
+theorem poolTally_sound {b : ByteArray} (hb : Mod.buildOne {} Examples.PoolTally.prog x64Linux = .ok b) :
+    SoundFor x64Linux Examples.PoolTally.prog b.data.toList :=
+  Mod.buildOne_sound_lib Examples.PoolTally.prog.compLib hb Examples.PoolTally.prog.safe
 
-/-! ## `compile` requires the borrow checker -/
+/-! ## The build requires the borrow checker -/
 
 /-- A program whose step drops a `Result`, which is linear, so the borrow checker rejects the
-unused `let`. Lowering alone accepts the program, and `compile` refuses it. -/
+unused `let`. Lowering alone accepts the program, and `Mod.buildOne` refuses it. -/
 def dropResult : Program :=
   ⟨Ty.u64, .atom (.lit (t := Ty.u64) 0),
     .let_ (.ok (ε := Ty.unit) (.lit (t := Ty.u64) 0)) (.atom (.var (.there .here)))⟩
@@ -274,7 +252,5 @@ def dropResult : Program :=
 #guard match Mod.buildOne {} dropResult x64Linux with
   | .error e => (e.splitOn "a term the borrow checker rejects").length == 2
   | .ok _ => false
-example (b : ByteArray) (h : compile dropResult x64Linux = .ok b) : False := by
-  have := compile_wf h; simp [show dropResult.wf = false by decide] at this
 
 end Millipede.Tests.Top

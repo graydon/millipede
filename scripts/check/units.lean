@@ -1,8 +1,6 @@
 import Millipede
-
-/-! Writes the unit files of the programs of `Examples.registry` to the directory that the
-environment variable `MP_UNITS` names, `.lake/units` by default, where `mpc NAME` reads them.
-`scripts/check/units.sh` runs this file. -/
-
+/-! Writes the executable files of the programs of `Examples.registry`, each built as one module for
+x64 and arm64 Linux, to the directory that the environment variable `MP_IMAGES` names,
+`.lake/images` by default. `scripts/check/units.sh` runs this file. -/
 #eval show IO Unit from do
-  Millipede.Examples.writeUnits ((← IO.getEnv "MP_UNITS").getD ".lake/units")
+  Millipede.Examples.writeImages ((← IO.getEnv "MP_IMAGES").getD ".lake/images")

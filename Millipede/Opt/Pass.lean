@@ -22,7 +22,7 @@ applied pass therefore relates its output `q` to its input `p` by
 denotations of `init` and `step`, that `q` is safe when `p` is, and that `q` has no larger cost or
 stack bound. `Sim` is reflexive and transitive, so any sequence of applied passes is `Sim` to the
 source, and `Sim.events`, `Sim.safe`, `Sim.stepCost_le` and `Sim.stackOwn_le` carry the four
-clauses of `CompileSound.Statement` from the optimised program back to the source.
+clauses of `SoundFor` from the optimised program back to the source.
 
 The compiler checks again on the optimised program what the lowering needs of its input. When the
 optimised pipeline refuses, the compiler falls back to the source program, so a pass never makes

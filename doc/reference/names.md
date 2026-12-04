@@ -71,7 +71,7 @@ after the function's own result. `f.safe` exists only once the obligations are p
 | `p.lib` | the library of the named functions that `init` and `step` reach, each calling its callees by name and placed after them |
 | `p.lib_closure` | the proof that the closure of `p.lib` holds each function's term `g.exp` |
 | `p.libProg` | the program over `p.lib`, whose `init` and `step` call by name |
-| `p.closed_eq` | the proof `p.libProg.closed = p`, through which `compile_sound_lib` applies to `p.libProg` |
+| `p.closed_eq` | the proof `p.libProg.closed = p`, through which a theorem about `p` applies to `p.libProg` |
 | `p.lib_distinct` | the proof that the names of `p.lib` are distinct |
 | `p.lib_named` | the proof that `p.libProg` calls only by name |
 | `p.compLib` | `p.libProg`, `p.closed_eq`, `p.lib_named` and `p.lib_distinct` together, which the compiler's frontend reads to lower each function of `p.lib` once |

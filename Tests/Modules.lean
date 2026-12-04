@@ -3,6 +3,7 @@ module
 public import Millipede.Lib.Pool
 public import Millipede.Lib.Bump
 public import Millipede.Top.Requests
+public import Millipede.Top.Examples
 public import Millipede.Meta.Report
 meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Bump
@@ -102,17 +103,11 @@ example : ∀ (A : Alloc UInt64) (h : 3 ≤ A.cap) (oracle : Oracle) (r : A.S ×
 example : ∀ (b : Bump8) (x y z : UInt64), ⦃b.Inv ∧ b.used + 3 ≤ 8⦄
     Reqs.serve Bump8.impl (by decide) b x y z ⦃fun r => r.1 = x + y + z ∧ r.2.1.Inv⦄ :=
   Reqs.serve.spec Bump8.impl (by decide)
-/-- The soundness theorem for the bump instance, with no hypothesis beyond the compiler's output,
-and the safety that it needs for the pool instance. -/
-example (b : ByteArray) (hc : compile ReqsBump.prog x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle,
-        let m := Machine.run x64Linux s₀ oracle
-        m.NeverStuck ∧ TraceEq m.trace (ReqsBump.prog.events oracle) ∧
-        m.StackWithin (ReqsBump.prog.stackOwn x64Linux.frameModel) ∧
-        m.StepsWithin (ReqsBump.prog.events oracle)
-          (fun k => ReqsBump.prog.stepCost k oracle x64Linux.costModel) :=
-  compile_sound ReqsBump.prog b hc ReqsBump.prog.safe
+/-- The soundness of the bump instance's bytes built as one module, with no hypothesis beyond the
+build's output, and the safety that it needs for the pool instance. -/
+example {b : ByteArray} (hb : Mod.buildOne {} ReqsBump.prog x64Linux = .ok b) :
+    SoundFor x64Linux ReqsBump.prog b.data.toList :=
+  Examples.reqsBump_sound hb
 example : ReqsPool.prog.Safe := ReqsPool.prog.safe
 
 /-- A 2-cell arena, which does not meet the hypothesis `3 ≤ A.cap` of `Reqs`, so a call at it is
@@ -167,7 +162,7 @@ info: program Millipede.Examples.ReqsBump.prog
   main data       224 bytes (the entry function's data block)
   stack           ≤ 704 bytes (the image's stack size), ≤ 1528 bytes (p.stackOwn X64.frameModel)
   steps           init ≤ 1217, each step ≤ 4327 instructions (X64.costModel)
-                  (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 1217, step 1 283)
+                  (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which the backend checks the selected code against; on the oracle answering 0 the source semantics charges init 1217, step 1 283)
   code            8192 bytes (x64 Linux ELF)
 safe for sizes of bits: 32 and 64 (`safe`)
 functions (stack ≤ bytes under X64.frameModel; obligations; contract)

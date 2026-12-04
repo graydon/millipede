@@ -20,7 +20,7 @@ The library is under `Millipede/`, one directory per part:
 | `Millipede/Target/` | ISA and ABI models, targets, the selection proof shared by every instruction set, the budget check; `X64/`, `A64/` and `RV64/` for each target's instruction set, and `RV32/`, `Thumb/`, `X86/` and `M68k/` for the models without a selector |
 | `Millipede/Object/` | relocatable objects, images, the linker, and the writers and loader models of each format: `Elf/`, `Pe/`, and `MachO/` with SHA-256, and the writer and reader model of ELF relocatable objects in `ElfRel/` |
 | `Millipede/Extern/` | extern events and oracles |
-| `Millipede/Top/` | `compile`, the correctness theorem and its proof, the registered example programs, the assumption ledger |
+| `Millipede/Top/` | the module compiler's driver and front, the soundness of a module build, the registered example programs, the assumption ledger |
 
 Only `Millipede/Meta/` imports Lean's own library, because only the elaborators need it.
 
@@ -28,7 +28,8 @@ The rest of the repository is laid out as follows.
 
 | path | contents |
 |---|---|
-| `Mpc.lean` | the compiler backend `mpc`, which compiles unit files |
+| `Mpc.lean` | the compiler backend `mpc`, which compiles build units and module units |
+| `attic/` | the whole-program compiler, its proofs, tests and scripts, which nothing builds; attic/README.md says why they are kept |
 | `Tests/` | test modules, the differential harnesses in `Tests/Differential/`, and the co-simulation generators |
 | `Examples/` | programs of several modules; `Examples/Httpd/` is an HTTP server |
 | `scripts/` | the gate and its entry points, with `check/` (script-level tests), `targets/` (per-target checks), `measure/` (benchmarks and hashes) and `agent/` (inspection tools) |
@@ -59,19 +60,14 @@ messages without a full build.
 
 ## Compiling a program
 
-`scripts/check/units.sh` writes the unit file of each registered program to `.lake/units`, and `mpc`
-compiles a unit to an executable file and writes the assumption ledger next to it. These commands write
-the units, list them and compile one for each target.
+`#mp_emit_mods p "dir"` writes the build units of a program `p` to the directory `dir`, one per
+module, and `mpc --build` compiles them in order and links them into an executable file with the
+assumption ledger next to it. The command requires a proof of the program's safety.
 
 ```
-scripts/check/units.sh
-lake exe mpc --list
-lake exe mpc revchunks -o revchunks
-lake exe mpc --target arm64-linux revchunks -o revchunks-arm64
+lake exe mpc --build .lake/httpd-units -o httpd
 ```
 
 The target is x64 Linux unless `--target` or the environment variable `MP_TARGET` names
-`arm64-linux`, `rv64-linux`, `x64-windows` or `arm64-macos`. The option `--no-opt`
-turns the Core passes off. A program that is not registered is compiled from Lean with
-`#mp_compile p "out"`, or written as a unit file with `#mp_emit p "file"` and compiled with
-`lake exe mpc file -o out`. Both commands require a proof of the program's safety.
+`arm64-linux`. `scripts/check/units.sh` builds each registered program as one module and writes
+its executable file to `.lake/images`.

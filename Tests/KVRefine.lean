@@ -3,6 +3,7 @@ module
 public import Tests.KVSpec
 public import Tests.FormatKVSrv
 public import Millipede.Top.Behaviour
+public import Millipede.Top.BuildSound
 meta import Tests.KVSpec
 meta import Tests.FormatKVSrv
 meta import Millipede.Top.Behaviour
@@ -360,16 +361,29 @@ theorem kvsrv_events (oracle : Oracle) (n : Nat) : kvsrv.events oracle n = (kvPr
 
 /-! ## The bytes -/
 
-/-- Whatever bytes a sound compiler produced for `kvsrv`, they load, and for every oracle the
-machine never gets stuck, every trace it shows is a prefix of `kvProto.trace oracle`, and it shows
-the whole of it: the reads, a write of each response of the abstract store, and the exit. -/
-theorem kvsrv_behaviour {cc : Program → Target → Except String ByteArray} {t : Target}
-    (hcc : Examples.Sound cc t) (b : ByteArray) (hc : cc kvsrv t = .ok b) :
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle, let m := Machine.run t s₀ oracle
+/-- The bytes of the key-value server built as one module by `Mod.buildOne` are sound for it. -/
+theorem kvsrv_sound {b : ByteArray} (hb : Mod.buildOne {} kvsrv x64Linux = .ok b) :
+    SoundFor x64Linux kvsrv b.data.toList :=
+  Mod.buildOne_sound_lib kvsrv.compLib hb kvsrv.safe
+
+/-- Every trace that the bytes of the key-value server built as one module show is accepted by its
+protocol's machine, and the machine never gets stuck, by the refinement `kvsrv_refines`. -/
+theorem kvsrv_bytes_refine {b : ByteArray} (hb : Mod.buildOne {} kvsrv x64Linux = .ok b) :
+    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
+      ∀ oracle : Oracle, let m := Machine.run x64Linux s₀ oracle
+        m.NeverStuck ∧ (∀ k, kvProto.machine.Accepts oracle (m.trace k)) ∧
+        ∀ n, ∃ k, n ≤ (m.trace k).length ∨ kvProto.machine.Complete oracle (m.trace k) :=
+  (kvsrv_sound hb).refines kvsrv_refines
+
+/-- The bytes of the key-value server built as one module load, and for every oracle the machine
+never gets stuck, every trace it shows is a prefix of `kvProto.trace oracle`, and it shows the whole
+of it: the reads, a write of each response of the abstract store, and the exit. -/
+theorem kvsrv_behaviour {b : ByteArray} (hb : Mod.buildOne {} kvsrv x64Linux = .ok b) :
+    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
+      ∀ oracle : Oracle, let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ (∀ n, m.trace n <+: kvProto.trace oracle) ∧ ∃ n, m.trace n = kvProto.trace oracle := by
-  obtain ⟨s₀, hl, h⟩ := kvsrv.behaviour_of_events hcc kvsrv.safe (fun oracle n => (kvProto.trace oracle).take n)
-    kvsrv_events hc
+  obtain ⟨s₀, hl, h⟩ := (kvsrv_sound hb).behaviour_of_events
+    (fun oracle n => (kvProto.trace oracle).take n) kvsrv_events
   exact ⟨s₀, hl, fun oracle => ⟨(h oracle).1, TraceEq.const (TraceEq.take (h oracle).2)⟩⟩
 
 /-- The trace when the input is the bytes of the well-formed requests `qs`, followed by nothing or
@@ -392,16 +406,15 @@ load, and for every oracle whose reads deliver the bytes of well-formed requests
 nothing or by bytes that do not begin with a request, the machine never gets stuck, every trace it
 shows is a prefix of the reads, then a `write(1, …)` of each of the abstract store's responses to
 `qs` from the empty store, then `exit` with 0 or 1, and it shows the whole of it. -/
-theorem kvsrv_answers {cc : Program → Target → Except String ByteArray} {t : Target}
-    (hcc : Examples.Sound cc t) (b : ByteArray) (hc : cc kvsrv t = .ok b) :
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
+theorem kvsrv_answers {b : ByteArray} (hb : Mod.buildOne {} kvsrv x64Linux = .ok b) :
+    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
       ∀ (oracle : Oracle) (qs : List (Nat × Req)) (tail : List UInt8), (∀ x ∈ qs, x.2.Ok x.1) →
         (Proto.reads oracle).2 = encode qs ++ tail → (tail = [] ∨ (tail ≠ [] ∧ reqFmt.parse tail = none)) →
         let tr := (Proto.reads oracle).1 ++ Proto.writes oracle (Proto.reads oracle).1 (Store.run [] qs) ++
           [Examples.exitEvent (if tail = [] then 0 else 1)]
-        let m := Machine.run t s₀ oracle
+        let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ (∀ n, m.trace n <+: tr) ∧ ∃ n, m.trace n = tr := by
-  obtain ⟨s₀, hl, h⟩ := kvsrv_behaviour hcc b hc
+  obtain ⟨s₀, hl, h⟩ := kvsrv_behaviour hb
   refine ⟨s₀, hl, fun oracle qs tail hok hin htail => ?_⟩
   rw [← trace_of_input oracle qs hok tail hin htail]
   exact h oracle
@@ -420,9 +433,8 @@ theorem mem_writes (oracle : Oracle) (h : List Event) {rs : List (List UInt8)} {
 /-- A get of `k` after a put of `k` that the store had room for, with no put or delete of `k`
 between them, is answered with the value put, by the compiled server: for every oracle whose reads
 deliver those requests, the machine writes the response `value v` to the get. -/
-theorem kvsrv_put_get {cc : Program → Target → Except String ByteArray} {t : Target}
-    (hcc : Examples.Sound cc t) (b : ByteArray) (hc : cc kvsrv t = .ok b) :
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
+theorem kvsrv_put_get {b : ByteArray} (hb : Mod.buildOne {} kvsrv x64Linux = .ok b) :
+    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
       ∀ (oracle : Oracle) (pre mid post : List (Nat × Req)) (id id' : Nat) (k : Key) (v : Value)
         (tail : List UInt8),
         let qs := pre ++ (id, .put k v) :: mid ++ (id', .get k) :: post
@@ -430,9 +442,9 @@ theorem kvsrv_put_get {cc : Program → Target → Except String ByteArray} {t :
         (tail = [] ∨ (tail ≠ [] ∧ reqFmt.parse tail = none)) →
         ((Store.after [] pre).get k).isSome ∨ (Store.after [] pre).length < capacity →
         (∀ x ∈ mid, ¬ x.2.Touches k) →
-        ∃ n, ∃ e ∈ (Machine.run t s₀ oracle).trace n,
+        ∃ n, ∃ e ∈ (Machine.run x64Linux s₀ oracle).trace n,
           e.sym = "write" ∧ e.args = [1] ∧ e.bytesIn = [(Resp.value v).bytes id'] := by
-  obtain ⟨s₀, hl, h⟩ := kvsrv_answers hcc b hc
+  obtain ⟨s₀, hl, h⟩ := kvsrv_answers hb
   refine ⟨s₀, hl, fun oracle pre mid post id id' k v tail hok hin htail hroom hmid => ?_⟩
   obtain ⟨-, -, n, hn⟩ := h oracle _ tail hok hin htail
   refine ⟨n, ?_⟩
@@ -442,15 +454,6 @@ theorem kvsrv_put_get {cc : Program → Target → Except String ByteArray} {t :
     simp
   obtain ⟨e, he, hs⟩ := mem_writes oracle (Proto.reads oracle).1 hr
   exact ⟨e, List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inr he))), hs⟩
-
-/-- `kvsrv_answers` for the bytes of `compile` on x64 Linux. -/
-example (b : ByteArray) (hc : compile kvsrv x64Linux = .ok b) :=
-  kvsrv_answers Examples.sound_compile b hc
-
-/-- The refinement of `kvProto.machine`, carried to the bytes of `compile` on x64 Linux by the
-theorem proved once for every refinement. -/
-example (b : ByteArray) (hc : compile kvsrv x64Linux = .ok b) :=
-  kvsrv_refines.behaviour Examples.sound_compile kvsrv.safe hc
 
 /-! ## Tests
 

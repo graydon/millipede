@@ -117,8 +117,8 @@ def namedBy (n : Name) (tok : String) : Bool :=
 
 /-- The theorems whose proofs are the headline results, exempt from the use counts. -/
 def headlines : List Name :=
-  [`Millipede.modules_sound_words, `Millipede.compile_sound, `Millipede.compileWith_sound,
-   `Millipede.compileModular_sound]
+  [`Millipede.Comp.X64.modules_sound_words, `Millipede.Mod.buildOne_sound,
+   `Millipede.Mod.buildOne_sound_lib]
 
 /-- The suffixes that make a beside pair. -/
 def pairSuffixes : List String := ["R", "C", "L", "P", "T", "W", "'", "2", "Ref"]

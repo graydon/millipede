@@ -16,11 +16,10 @@ function `f1` of a binary tree of `n` distinct functions, numbered as in a heap:
 functions `2i` and `2i + 1` when they exist, and every function takes and returns one word. The
 step exits with the word that `f1` returns for the root 0.
 
-Building this file writes the unit file `.lake/test-scale.mpu` of `treeProg scaleN` for both
-targets, made by the frontend with every Core pass off so that no call is inlined, and the
-expected exit status to `.lake/test-scale.expect`. It also writes the program as one build unit to
-`.lake/test-scale-units`, again with every Core pass off. The script compiles the unit file with
-`mpc` and the build unit with `mpc --build`, each within a bound on CPU time, and runs the images.
+Building this file writes `treeProg scaleN` as one build unit to `.lake/test-scale-units`, with
+every Core pass off so that no call is inlined, and the expected exit status to
+`.lake/test-scale.expect`. The script compiles the build unit with `mpc --build` within a bound on
+CPU time and runs the image.
 -/
 
 namespace Millipede.Tests.Scale
@@ -66,28 +65,15 @@ def treeProg (n : Nat) : Program :=
 /-- The number of functions of the program that `scripts/check/scale-check.sh` compiles. -/
 def scaleN : Nat := 12000
 
-/-- The unit of `treeProg scaleN` for both targets, made with every Core pass off. -/
-def scaleUnit : CompUnit :=
-  let p := treeProg scaleN
-  let o : Compile.Options := { opt := Opt.Config.none }
-  ({ name := "treeProg", desc := s!"a binary tree of calls of {scaleN} distinct functions",
-     safeThm := "none: a program for timing the backend", widths := [32, 64], narrow := "",
-     externs := p.externs, cExts := p.cExts,
-     mainData := p.mainData, opt := o.opt,
-     secs := targets.map fun t =>
-       { target := t.name, stack := 0, cost0 := 0, cost1 := 0, code := Compile.front o p t } } :
-    UnitOf (Thunk (Except String Compile.Lowered))).force
-
 /-- info: true -/
 #guard_msgs in
 #eval show IO Bool from do
-  IO.FS.writeBinFile ".lake/test-scale.mpu" (UnitFile.writeBytes scaleUnit)
   -- the program as one build unit, without Core passes
   let .ok 1 ← ModUnit.writeAll { opt := Opt.Config.none } ".lake/test-scale-units" (treeProg scaleN)
       [ModUnit.oneSrc "main" (treeProg scaleN)] ("treeProg", "timing") [] | return false
   IO.FS.writeFile ".lake/test-scale.expect" s!"{(treeVal scaleN 64 1 0).toNat % 256}\n"
   -- every function of the tree is a distinct function of the lowered program
-  return scaleUnit.secs.all fun s => s.code.cands.all fun c => match c.2 with
+  return match Compile.lowerAt (treeProg scaleN) with
     | .ok l => l.tab.funs.length == scaleN
     | .error _ => false
 

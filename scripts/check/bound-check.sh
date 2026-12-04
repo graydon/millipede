@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Compares the proved resource bounds of registered programs with runs under qemu, on both
-# targets. `compile_sound` bounds the instructions of each reactor step by `p.stepCost` and the
-# stack by `p.stackOwn`; `compile_stack_tight` bounds the stack by the size the image asks for in
-# its `PT_GNU_STACK` header, which is at most `p.stackOwn`. Tests/Top.lean checks the bounds on
-# the machine model, and this script checks them on qemu-x86_64 and qemu-aarch64, which execute the
-# bytes independently of the model.
+# targets. Bytes sound for a program (`SoundFor`) bound the instructions of each reactor step by
+# `p.stepCost` and the stack by `p.stackOwn`, and the stack also stays within the size the image
+# asks for in its `PT_GNU_STACK` header (`ModuleStack.Statement`, open). Tests/Top.lean checks the
+# bounds on the machine model, and this script checks them on qemu-x86_64 and qemu-aarch64, which
+# execute the bytes independently of the model.
 #
-# For each program and target, `mpc` compiles the image and `differential budgets` prints the
+# For each program and target, scripts/check/units.sh builds the image as one module and `differential budgets` prints the
 # stack bound and, for each event of the source run on the input file, the sum of the step bounds
 # up to the event's reactor step, and that step. qemu runs the image on the same input and logs
 # every executed instruction with the registers before it (`-one-insn-per-tb -d
@@ -27,9 +27,8 @@ cd "$(dirname "$0")/../.."
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
 source scripts/host.sh
-mp_build mpc differential >/dev/null
+mp_build differential >/dev/null
 scripts/check/units.sh >/dev/null
-MPC=.lake/build/bin/mpc
 EXE=.lake/build/bin/differential
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -38,7 +37,7 @@ printf 'hello, world, this is forty bytes long!\n' > "$tmp/input"
 # check NAME TARGET QEMU SPREG: compile, run under qemu, compare with the bounds
 check() {
   local name="$1" target="$2" qemu="$3" spreg="$4" img="$tmp/$1.$2"
-  "$MPC" --target "$target" $(mp_one "$target") "$name" -o "$img" >/dev/null
+  if [ "$target" = x64-linux ]; then cp ".lake/images/$name" "$img"; else cp ".lake/images/$name.$target" "$img"; fi
   MP_TARGET="$target" "$EXE" budgets "$name" "$tmp/input" > "$img.bounds"
   local st=0
   "$qemu" -one-insn-per-tb -d exec,cpu,strace,nochain -D "$img.log" "$img" < "$tmp/input" > /dev/null || st=$?

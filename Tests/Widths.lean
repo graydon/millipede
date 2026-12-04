@@ -13,9 +13,8 @@ meta import Millipede.Meta.Report
 The largest size `Word.max` is `2^32 - 1` or `2^64 - 1`, and a program is proved safe for the
 targets of each width whose value its proof can use. This suite declares a program whose `step`
 needs 64-bit sizes and a program that needs neither. The first gets only `p.safe64`, the message
-at `mp program` names its chain of `requires`, its unit records the width 64 and survives the unit
-file, and the backend refuses it for a target with 32-bit sizes. The second gets `p.safe` and
-compiles for both. `#mp_report` lists the functions that need 64-bit sizes. With the seeded bug
+at `mp program` names its chain of `requires`, and its driver entry records the width 64. The
+second gets `p.safe` and its entry records both widths. `#mp_report` lists the functions that need 64-bit sizes. With the seeded bug
 `width-both`, the entry of the first program records both widths, and the kernel refuses it.
 -/
 
@@ -85,29 +84,6 @@ def narrowEntry : Entry := mp_entry% "narrow" "a step whose sizes fit 32 bits" n
 #guard wideEntry.widths == [64]
 #guard narrowEntry.widths == [32, 64]
 #guard narrowEntry.narrow == ""
-
-/-- The unit of the wide program for x64, without Core passes. -/
-def wideUnit : CompUnit := (wideEntry.unitOf { opt := Opt.Config.none } [x64Linux]).force
-
--- the widths and the chain survive the unit file
-#guard UnitFile.read (UnitFile.write wideUnit) == .ok wideUnit
-#guard wideUnit.widths == [64]
-
--- compiled for a 64-bit target, refused for a 32-bit one with the chain of `requires`
-#guard (wideUnit.compile id { opt := Opt.Config.none } x64Linux).toBool
-
-/-- info: "compile: the unit wide is proved safe only for 64-bit sizes, and the target x64-linux has 32-bit sizes: `Millipede.Tests.Widths.wideStep` requires `Word.max = 2^64 - 1`, through `Millipede.Tests.Widths.wideStep` → `Millipede.Tests.Widths.big`" -/
-#guard_msgs in
-#eval match wideUnit.compile id { opt := Opt.Config.none } narrowTest with
-  | .error e => e
-  | .ok _ => "accepted"
-
--- the refusal depends on the recorded widths: a unit that claims both is compiled
-#guard ({ wideUnit with widths := [32, 64] }.compile id { opt := Opt.Config.none } narrowTest).toBool
-
--- the portable program compiles for both widths
-#guard ((narrowEntry.unitOf { opt := Opt.Config.none } [narrowTest]).force.compile id
-  { opt := Opt.Config.none } narrowTest).toBool
 
 /-! ## The report -/
 

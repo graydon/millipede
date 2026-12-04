@@ -2,11 +2,11 @@ module
 
 public import Millipede.Lib.Bump
 public import Millipede.Top.BuildOne
-public import Millipede.Top.Sound
+public import Millipede.Top.BuildSound
 public import Millipede.Meta.Emit
 meta import Millipede.Lib.Bump
 meta import Millipede.Top.BuildOne
-meta import Millipede.Top.Sound
+meta import Millipede.Top.BuildSound
 meta import Millipede.Meta.Emit
 -- `outside8` is checked by evaluating the bump arena's operations, which have no `wf` theorem.
 import all Millipede.Lib.Bump
@@ -291,15 +291,11 @@ mp def gStep4 (r : &mut (GBump UInt64 4 × UInt64)) requires GBump.Inv UInt64 4 
 mp program gProg4 (root : GBump UInt64 4 × UInt64) init gInit4 step gStep4
   invariant (fun r => GBump.Inv UInt64 4 r.1)
 
-/-- The compiler's soundness theorem applies to the instance as it is. -/
-example (b : ByteArray) (hc : compile gProg x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle,
-        let m := Machine.run x64Linux s₀ oracle
-        m.NeverStuck ∧ TraceEq m.trace (gProg.events oracle) ∧
-        m.StackWithin (gProg.stackOwn x64Linux.frameModel) ∧
-        m.StepsWithin (gProg.events oracle) (fun k => gProg.stepCost k oracle x64Linux.costModel) :=
-  compile_sound gProg b hc gProg.safe
+/-- The bytes of the program over the generic bump allocator, built as one module, are sound for
+it: the soundness theorem applies to the instance as it is. -/
+theorem gProg_sound {b : ByteArray} (hb : Mod.buildOne {} gProg x64Linux = .ok b) :
+    SoundFor x64Linux gProg b.data.toList :=
+  Mod.buildOne_sound_lib gProg.compLib hb gProg.safe
 
 /-! ### Inference from the context -/
 

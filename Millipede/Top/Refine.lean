@@ -341,15 +341,4 @@ theorem SoundFor.refines {t : Target} {p : Program} {bs : List UInt8} (hsound : 
       have he := hk.eq_of_length (Nat.le_antisymm hk.length_le (hm.trans hfin).length_le)
       exact he ▸ (h oracle n).2.1 hx
 
-/-- `SoundFor.refines` for the bytes `b` that a compiler `cc` satisfying the soundness statement for
-`t` produced for the `Safe` program `p`. -/
-theorem Program.Refines.behaviour {cc : Program → Target → Except String ByteArray} {t : Target}
-    (hcc : CompileSound.Statement cc t) {p : Program} (hp : p.Safe) {M : AbsMachine}
-    (h : p.Refines M) {b : ByteArray} (hc : cc p t = .ok b) :
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle, let m := Machine.run t s₀ oracle
-        m.NeverStuck ∧ (∀ k, M.Accepts oracle (m.trace k)) ∧
-        ∀ n, ∃ k, n ≤ (m.trace k).length ∨ M.Complete oracle (m.trace k) :=
-  SoundFor.refines (hcc p b hc hp) h
-
 end Millipede

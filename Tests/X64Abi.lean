@@ -1,8 +1,10 @@
 module
 
 public import Tests.Top
+public import Tests.Build
 public import Millipede.Top.BuildOne
 meta import Tests.Top
+meta import Tests.Build
 meta import Millipede.Top.BuildOne
 
 @[expose] public section
@@ -51,10 +53,6 @@ def agreesWith (o : Compile.Options) (oracle : Oracle) (p : Program) (fuel : Nat
     halted && ev' == ev k && instrs ≤ costUpTo x64Linux.costModel oracle p k &&
       eventsInBudget x64Linux.costModel oracle p ats && depth ≤ p.stackBytes x64Linux.frameModel
   | _, _ => false
-
-/-- The soundness theorem holds with the option set. -/
-example : CompileSound.Statement (compileWith oAbi) x64Linux :=
-  compileWith_sound_of_backend oAbi (x64Backend oAbi) (x64Backend_laws oAbi) rfl
 
 #guard agreesWith oAbi oracle0 callProg 20000
 #guard agreesWith oAbi histOracle callProg 20000
@@ -140,7 +138,7 @@ def clamp3Regs (cl : RegAlloc.Alloc.Classes) : Option (List X64.Reg) :=
 -- `useDiv`'s `main` reads a slot before writing it; with the zeros the backend accepts it, and
 -- without them the convention's check refuses its allocation.
 #guard (RegAlloc.Alloc.entryZeros (linOf useDiv)).getD (linOf useDiv).main [] != [] &&
-  (((x64Backend oAbi).prep (linOf useDiv)).bind (x64Backend oAbi).select).toBool
+  ((Compile.x64Prep oAbi (linOf useDiv)).bind (Tests.x64Select oAbi)).toBool
 #guard !((RegAlloc.Alloc.alloc (noCopy oAbi) (Compile.pre oAbi (linOf useDiv))).bind
   (RegAlloc.Live.abiCheck (noCopy oAbi))).toBool
 

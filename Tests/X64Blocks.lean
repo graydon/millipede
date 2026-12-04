@@ -82,12 +82,12 @@ def seedFrames (P : Lin.Prog) (A : Asm.Prog X64.arch) : Asm.Prog X64.arch × Nat
 /-- The x64 backend of `X64Frames.build`, with `seedFrames` applied to the selected program when
 `seed` holds, and the number of instructions the seed changed. -/
 def buildWith (seed : Bool) (P0 : Lin.Prog) : Except String (List UInt8 × Nat) := do
-  let P ← x64Backend.prep P0
-  let A ← x64Backend.select P
+  let P ← Compile.x64Prep {} P0
+  let A ← Tests.x64Select {} P
   let (A, n) := if seed then seedFrames P A else (A, 0)
-  let obj ← x64Backend.assemble A
-  let img ← Link.link (x64Backend.linkConfig P) [obj]
-  return (← x64Backend.target.fmt.write img, n)
+  let obj ← Asm.assemble X64.asm A
+  let img ← Link.link (Compile.linkConfigW (Compile.x64K {}) (Compile.x64C {}) P) [obj]
+  return (← x64Linux.fmt.write img, n)
 
 /-- Builds `blocksProg`, with `seedFrames` when `seed` holds, runs it under qemu and gives the
 first check that fails, if any: the exit status `117`, at least the two own calls, and `rsp` a

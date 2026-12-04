@@ -5,6 +5,7 @@ public import Millipede.Meta.FormatGen
 public import Millipede.Meta.Emit
 public import Millipede.Top.BuildOne
 public import Millipede.Top.Behaviour
+public import Millipede.Top.BuildSound
 meta import Millipede.Format.ServeCode
 meta import Millipede.Meta.FormatGen
 meta import Millipede.Meta.Emit
@@ -420,8 +421,13 @@ trace. -/
 theorem ptsrv_events (oracle : Oracle) (n : Nat) : ptsrv.events oracle n = (ptProto.trace oracle).take n :=
   ptsrv_refines.2 oracle n
 
-/-- The refinement carried to the bytes of `compile` on x64 Linux. -/
-example (b : ByteArray) (hc : compile ptsrv x64Linux = .ok b) :=
-  ptsrv_refines.1.behaviour Examples.sound_compile ptsrv.safe hc
+/-- Every trace that the bytes of the pass-through server built as one module show is accepted by
+its protocol's machine, and the machine never gets stuck. -/
+theorem ptsrv_behaviour {b : ByteArray} (hb : Mod.buildOne {} ptsrv x64Linux = .ok b) :
+    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
+      ∀ oracle : Oracle, let m := Machine.run x64Linux s₀ oracle
+        m.NeverStuck ∧ (∀ k, ptProto.machine.Accepts oracle (m.trace k)) ∧
+        ∀ n, ∃ k, n ≤ (m.trace k).length ∨ ptProto.machine.Complete oracle (m.trace k) :=
+  (Mod.buildOne_sound_lib ptsrv.compLib hb ptsrv.safe).refines ptsrv_refines.1
 
 end Millipede.Tests.PtSrv

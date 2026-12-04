@@ -9,11 +9,8 @@ public import Millipede.Opt.Pass
 /-!
 # The top-level statement
 
-`CompileSound.Statement compile t` is the statement of `compile_sound`, parameterised by the
-compiler so that it is stated independently of any one compiler. `Millipede.compile_sound` in
-`Top/Sound.lean` proves it for `compile` and `x64Linux` without hypotheses.
-
-For a program `p` that compiled to the bytes `b` and is `Safe`, there is a machine state `s₀` that
+`SoundFor t p bs` is what the compiler proves of the bytes `bs` it gives for a `Safe` program `p`
+on target `t`: there is a machine state `s₀` that
 the format's loader model produces from `b`, and for every oracle `oracle` the machine run `m` from
 `s₀` has four properties:
 
@@ -49,20 +46,6 @@ it optimises.
 
 namespace Millipede
 
-/-! ## The statement -/
-
-/-- The statement of `compile_sound` for a compiler `compile` and a target `t`. -/
-def CompileSound.Statement (compile : Program → Target → Except String ByteArray)
-    (t : Target) : Prop :=
-  ∀ (p : Program) (b : ByteArray), compile p t = .ok b → p.Safe →
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle,
-        let m := Machine.run t s₀ oracle
-        m.NeverStuck ∧
-        TraceEq m.trace (p.events oracle) ∧
-        m.StackWithin (p.stackOwn t.frameModel) ∧
-        m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
-
 /-! ## The conclusion for one program and its bytes -/
 
 /-- A stack bound holds for every larger bound. -/
@@ -75,14 +58,14 @@ theorem Machine.Exec.StepsWithin.mono {t : Target} {m : Machine.Exec t} {ev : Na
   obtain ⟨marks, h0, h⟩ := h
   exact ⟨marks, h0, fun k => ⟨(h k).1, (h k).2.1, Nat.le_trans (h k).2.2 (Nat.add_le_add_right (hab k) _)⟩⟩
 
-/-- The conclusion of `compile_sound` for program `p`, target `t` and bytes `bs`. -/
+/-- The conclusion of the soundness theorems for program `p`, target `t` and bytes `bs`. -/
 def SoundFor (t : Target) (p : Program) (bs : List UInt8) : Prop :=
   ∃ s₀, t.fmt.load bs = some s₀ ∧ ∀ oracle : Oracle,
     let m := Machine.run t s₀ oracle
     m.NeverStuck ∧ TraceEq m.trace (p.events oracle) ∧ m.StackWithin (p.stackOwn t.frameModel) ∧
       m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
 
-/-- The conclusion of `compile_sound` for a program carries over to every program of which it is
+/-- The soundness of bytes for a program carries over to every program of which it is
 an optimisation. -/
 theorem SoundFor.of_sim {t : Target} {p q : Program} {bs : List UInt8} (hq : q.Sim t.costModel t.frameModel p)
     (h : SoundFor t q bs) : SoundFor t p bs := by

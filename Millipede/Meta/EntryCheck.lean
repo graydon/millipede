@@ -111,7 +111,7 @@ def mkEntry (p : Name) (name desc : String) : TermElabM Expr := do
     throwError "`{p}` is not a program (`mp program`, or a constant of type `Program`)"
   let thm := [p ++ `safe, p ++ `safe64, p ++ `safe32].find? env.contains |>.getD (p ++ `safe)
   unless env.contains thm do
-    throwError "refused: `{thm}` is not proved. `compile_sound` needs `{p}.Safe`, so an image of \
+    throwError "refused: `{thm}` is not proved. the soundness theorems need `{p}.Safe`, so an image of \
       `{p}` would carry no guarantee.{← safeMissingWhy p}"
   let (widths, safe, narrow) ← if thm == p ++ `safe then
       pure (Lean.mkConst ``Entry.allWidths, ← mkAppM ``Entry.safe_all #[Lean.mkConst thm], "")

@@ -3,12 +3,12 @@ module
 public import Millipede.Object.LinkProof
 public import Millipede.Top.BuildOne
 public import Millipede.Object.Elf.Laws
-public import Millipede.Top.Sound
+public import Tests.Build
 public import Tests.Select
 meta import Millipede.Object.LinkProof
 meta import Millipede.Top.BuildOne
 meta import Millipede.Object.Elf.Laws
-meta import Millipede.Top.Sound
+meta import Tests.Build
 meta import Tests.Select
 
 @[expose] public section
@@ -141,7 +141,7 @@ open Millipede.Flat Millipede.Lin Millipede.X64 Millipede.Tests.Core Millipede.T
 allocates, selects, checks the budget, assembles and links. -/
 def memImage (p : Program) : Option Image := do
   let fp ← (lower p).toOption
-  (Compile.backendOf x64Backend (Flat.hoist fp) p.mainData).toOption
+  (Tests.x64Image {} (Flat.hoist fp) p.mainData).toOption
 
 /-- The events of a program's image run for `fuel` machine steps. -/
 def memEvents (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List Event) := do

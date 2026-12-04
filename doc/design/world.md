@@ -61,7 +61,7 @@ reaches a symbol of a class it does not hold is rejected where it is written. Th
 the theorem, so for the trace property a reader needs to trust neither that check nor the
 sealing of tokens. A symbol that belongs to no class may be called by any function, and a
 program that is not declared with `mp program`, or a class declared after it, is covered by no
-such theorem. `compile` accepts any program, so the claim is exactly the theorem proved for it.
+such theorem. The compiler accepts any program, so the claim is exactly the theorem proved for it.
 
 A class is a set of symbols because an event records only its symbol. Two externs with one
 symbol are therefore one class, so a class cannot tell writing a file from writing a socket.

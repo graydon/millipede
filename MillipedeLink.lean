@@ -17,8 +17,6 @@ public import Millipede.Link.CCallSound
 public import Millipede.Link.CEnv
 public import Millipede.Link.CReach
 public import Millipede.Link.CDriveProof
-public import Millipede.Link.CCompile
-public import Millipede.Link.CObject
 public import Millipede.Link.ModuleOf
 public import Millipede.Link.ModuleView
 public import Millipede.Link.X64Call

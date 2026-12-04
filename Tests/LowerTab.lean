@@ -18,9 +18,9 @@ and `Flat.lowerTab_eq` proves it equal to `hoist` of `lower` when the program's 
 with the table. This suite checks four things.
 
 The doubling family `e0, …, e24`, in which `e(i+1)` calls `e i` twice, reaches its callee 2^24
-times. Lowered inline and hoisted it would take hours, and its frontend and backend together run
-here within a minute, because `mp program` gives the program a library of its 26 named functions.
-Built as one module over the same library by `Mod.buildLib`, it also builds within a minute.
+times. Lowered inline and hoisted it would take hours, and built as one module over its library by
+`Mod.buildLib` it builds here within a minute, because `mp program` gives the program a library of
+its 26 named functions.
 
 For every program of the registry and every function of the differential suite, the table path
 gives the same table program as the inline path. A registry program made by `mp program` uses the
@@ -33,9 +33,9 @@ program made by `mp program` whose generic callee has two instances under one na
 and is lowered at each call site, which Tests/LibClash.lean checks.
 
 With the Core passes on, the frontend applies each pass to every function of the table once and
-lowers the optimised program from the table of optimised bodies. The doubling family compiles with
-every pass and every fallback candidate within a minute. The frontend's candidates equal the
-inline path's on the registry and on `wProg`, whose wrapper `wWrap` is inlined so that `wBig` is
+lowers the optimised program from the table of optimised bodies. The doubling family builds with
+every pass within a minute. The module front's lowering equals the inline path's on the registry
+and on `wProg`, whose wrapper `wWrap` is inlined so that `wBig` is
 called inside an inlined body, and the optimised `wProg` stays in a table. Right after `inline`,
 `wProg` calls `wBig` with its body after `inline` at one site and with that body folded at the
 inlined ones, and the table path, which lowers one body per name, then gives a wrong program. The
@@ -123,26 +123,6 @@ def withinCpu (what : String) (bound : Nat) (act : IO Unit) : IO Unit := do
   | .error _ => pure ()
   | .ok _ => throw (IO.userError "the CPU-time guard did not fire")
 
--- The frontend makes the unit and the backend compiles it within a minute of CPU time.
-#eval withinCpu "depth 24" 60000 do
-  let u := (eEntry.unitOf noOpt [x64Linux]).force
-  let size := (UnitFile.write u).length
-  match u.compile id noOpt x64Linux with
-  | .error e => throw (IO.userError e)
-  | .ok (img, _) =>
-    unless size < 20000 do throw (IO.userError s!"the unit has {size} bytes")
-    unless img.size > 0 do throw (IO.userError "empty image")
-
--- With every pass and every fallback candidate, the unit is made and compiled within a minute,
--- and the optimised program stays in a table.
-#eval withinCpu "depth 24 with the passes" 60000 do
-  let u := (eEntry.unitOf {} [x64Linux]).force
-  let _ := (UnitFile.write u).length
-  match u.compile id {} x64Linux with
-  | .error e => throw (IO.userError e)
-  | .ok (img, c) =>
-    unless c.on == Opt.Config.all.on do throw (IO.userError "a fallback candidate was compiled")
-    unless img.size > 0 do throw (IO.userError "empty image")
 
 /-- Fails unless `eProg` builds as one module under options `o`, over the table of its library,
 within `bound` milliseconds of CPU time, into a nonempty file of fewer than `size` bytes. The options
@@ -247,14 +227,6 @@ def inlTab {costModel : CostModel} {frameModel : FrameModel} : Opt.OptSt costMod
 -- after `inline` alone the doubling family is lowered through the table of the inlined bodies,
 -- since `fold` changes none of them, and it compiles within a minute
 #guard inlTab (optLib inlOnly eProg.compLib)
-#eval withinCpu "depth 24 with inline alone" 60000 do
-  let o : Compile.Options := { opt := inlOnly }
-  let u := (eEntry.unitOf o [x64Linux]).force
-  match u.compile id o x64Linux with
-  | .error e => throw (IO.userError e)
-  | .ok (img, _) =>
-    unless img.size > 0 do throw (IO.userError "empty image")
-
 -- The module path reads the program after `inline` alone from the table of inlined bodies too.
 #eval buildsWithin "module depth 24 with inline alone" { opt := inlOnly } 20000
 
@@ -295,10 +267,14 @@ def gTriName : String := (``gTri).toString
 #guard Examples.registry.all fun e =>
   sameTab (match e.lib with | some l => l.T | none => collectP e.prog) e.prog
 #guard allFuncs.all fun f => sameTab (collectP f.program) f.program
-/-- The frontend's candidates for options `o` and target `t` are the inline path's. -/
+/-- The module front's lowering of entry `e` for options `o` and target `t`, over the table of its
+library when it has one, is the inline path's: the lowering of the program that `Mod.optimized`
+gives. -/
 def sameFront (e : Entry) (o : Compile.Options) (t : Target) : Bool :=
-  (e.front o t).cands.map (fun c => (c.1.on, c.2.get)) ==
-    (Compile.front o e.prog t).cands.map (fun c => (c.1.on, c.2.get))
+  match e.lib with
+  | some l => (Mod.optimizedL o t l.lp.closed [] (some l.progTab)).lowered ==
+      Compile.lowerAt (Mod.optimized o t e.prog [])
+  | none => true
 
 #guard Examples.registry.all fun e => sameFront e {} x64Linux
 

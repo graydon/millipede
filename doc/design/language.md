@@ -271,8 +271,8 @@ A program reaches the outside world through externs. An extern is a function dec
 the Linux system calls `write`, `read` and `exit`. An `init` may take capability tokens as its
 parameters, which are the program's authority to call the externs of their classes.
 
-The command `#mp_compile brackets ".lake/brackets"` compiles a program to an executable for x64
-Linux, and a third argument `"arm64-linux"` selects the other target. It also writes a ledger
+The command `#mp_emit_mods p "dir"` writes the build units of a program to a directory, and
+`lake exe mpc --build dir -o out` compiles them to an executable for x64 Linux and writes a ledger
 listing what the executable's correctness rests on. A program whose obligations are not all
 proved is refused, with a message that names the missing proofs.
 

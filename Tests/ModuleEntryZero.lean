@@ -1,7 +1,9 @@
 module
 
+public import Tests.Build
 public import Tests.Differential.MemFuncs
 public import Tests.Differential.SlotFuncs
+meta import Tests.Build
 meta import Tests.Differential.MemFuncs
 meta import Tests.Differential.SlotFuncs
 
@@ -33,7 +35,7 @@ open Millipede Millipede.Tests.Differential
 named `name`, with every function in one module, under the options `o`, or `ok`. -/
 def modular (o : Compile.Options) (name : String) (e : Exp [] (List.replicate 2 Ty.u64) Ty.u64) :
     String :=
-  match compileModular o (fun _ => "top") "top" [] (harnessProgram (wordHarness name 2 e)) x64Linux with
+  match Tests.splitCompile o (fun _ => "top") "top" [] (harnessProgram (wordHarness name 2 e)) x64Linux with
   | .ok _ => "ok"
   | .error msg => msg
 

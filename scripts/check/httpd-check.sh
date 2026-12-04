@@ -4,9 +4,8 @@
 # its access log and its exit status byte for byte with a reference written here in Python,
 # independently of the Lean specification.
 # Building Examples.Httpd.Image writes the server's build units .lake/httpd-units with
-# `#mp_emit_mods` and its unit file .lake/httpd.mpu with `#mp_emit`, and scripts/check/gen-images.sh
-# compiles the units with `mpc --build` into .lake/httpd-x64 and the unit file with `mpc` into
-# .lake/httpd-a64.
+# `#mp_emit_mods`, and scripts/check/gen-images.sh compiles them with `mpc --build` into
+# .lake/httpd-x64 and .lake/httpd-a64.
 #
 # The server reads requests on descriptor 0, writes responses on descriptor 1 and one log line per
 # request on descriptor 2, and exits with 0 when the peer closes or a response closes the

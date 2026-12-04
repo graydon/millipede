@@ -132,11 +132,4 @@ def writesProg (n : Nat) : Program := ⟨Ty.unit, writes 0 n, Examples.keepUnit.
 #guard (Mod.buildOne { opt := Opt.Config.none, fallback := false } (writesProg 20) x64Linux).toBool
 #guard (Mod.buildOne { opt := Opt.Config.all, fallback := false } (writesProg 20) x64Linux).toBool
 
-/-! ## The headline theorems hold for the compiler with every pass on -/
-
-example : CompileSound.Statement compile x64Linux := compile_sound
-/-- The soundness theorem holds for every configuration of the switches. -/
-example (o : Compile.Options) : CompileSound.Statement (compileWith o) x64Linux :=
-  compileWith_sound_of_backend o (x64Backend o) (x64Backend_laws o) rfl
-
 end Millipede.Tests.Opt

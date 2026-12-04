@@ -82,6 +82,7 @@ public import Millipede.Opt.Rules
 public import Millipede.Opt.ShortC
 public import Millipede.Top.Compile
 public import Millipede.Top.Sound
+public import Millipede.Target.X64.Pipeline
 public import Millipede.Top.Examples
 public import Millipede.Top.Ledger
 public import Millipede.Top.Driver
@@ -106,7 +107,6 @@ public import Millipede.Compile.LowerPair2
 public import Millipede.Compile.LowerRestr
 public import Millipede.Compile.LowerSound
 public import Millipede.Compile.LowerProg
-public import Millipede.Target.X64.Pipeline
 public import Millipede.Lib.Linear
 public import Millipede.Lib.Bitmap
 public import Millipede.Lib.Pool
@@ -177,8 +177,6 @@ public import Millipede.Format.Code
 public import Millipede.Top.NoCalls
 public import Millipede.Top.Trace
 public import Millipede.Top.Behaviour
-public import Millipede.Top.Accept
-public import Millipede.Top.StackTight
 public import Millipede.Target.CallArgs
 public import Millipede.Object.ElfRel.Format
 public import Millipede.Object.ElfRel.Write
@@ -193,7 +191,6 @@ public import Millipede.Compile.LowerFill
 public import Millipede.Meta.Reach
 public import Millipede.Compile.Unit
 public import Millipede.Compile.Encode
-public import Millipede.Compile.UnitFile
 public import Millipede.Top.Refine
 public import Millipede.Format.Nested
 public import Millipede.Flow.Label
@@ -226,7 +223,6 @@ public import Millipede.Format.Cost
 public import Millipede.Format.Serve
 public import Millipede.Format.ServeCode
 public import Millipede.Core.CostContract
-public import Millipede.Top.PathBound
 public import Millipede.Object.Module
 public import Millipede.Object.ModuleFile
 public import Millipede.Top.Modules
@@ -239,7 +235,6 @@ public import Millipede.Meta.Cost
 public import Millipede.Opt.Steps
 public import Millipede.Object.Renumber
 public import Millipede.Object.ModuleSplit
-public import Millipede.Object.ModuleSound
 public import Millipede.RegAlloc.ModCongr
 public import Millipede.Object.ModuleBlocks
 public import Millipede.Object.ModuleLock
@@ -307,12 +302,12 @@ public import Millipede.Opt.LibInline
 public import Millipede.Compile.CCheck
 public import Millipede.Core.LibProgram
 public import Millipede.Core.CloseCoh
-public import Millipede.Top.LibSound
 public import Millipede.Core.StackOracle
 public import Millipede.Compile.OwnData
 public import Millipede.Compile.LowerFinal
 public import Millipede.Top.BuildOne
 public import Millipede.Top.BuildSound
+public import Millipede.Top.ModuleBounds
 public import Millipede.Compile.RefDef
 public import Millipede.Compile.RefEntryStatement
 public import Millipede.Compile.SigConv

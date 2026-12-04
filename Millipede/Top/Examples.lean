@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Meta.MpDef
-public import Millipede.Top.Sound
+public import Millipede.Top.BuildSound
 public import Millipede.Lib.Pool
 public import Millipede.Lib.Bump
 public import Millipede.Lib.Slice
@@ -20,8 +20,7 @@ import all Millipede.Top.Tally
 /-!
 # Example programs
 
-This file defines the small reactors that the `mpc` driver compiles with
-`lake exe mpc <instance> -o <file>`. They are the following:
+This file defines small reactors that the test scripts build and run. They are the following:
 
 * `exit42` calls `exit(42)`.
 * `hello` writes `hello, world` and exits with status 0.
@@ -41,8 +40,8 @@ This file defines the small reactors that the `mpc` driver compiles with
 
 `Examples.registry` lists the driver's entries, each with a name, a description, the program and
 the proof of its safety, so a program without a proof of safety cannot be registered.
-`Examples.writeUnits dir` writes the unit file of each entry to `dir`, where `mpc` finds it by the
-entry's name.
+`Examples.writeImages dir` builds each entry as one module and writes its executable file to
+`dir` under the entry's name.
 -/
 
 namespace Millipede.Examples
@@ -138,7 +137,7 @@ input, when `read` returns 0, the program exits with status 0, and on an error, 
 with status 1. No byte is copied between the buffer, the helper and the externs, since every slice
 is passed as a pointer, with its length to an extern. `mp def` discharges its obligations. What its
 trace is, for every oracle, is `revProg_events` in `Millipede/Top/Behaviour.lean`, and
-`revProg_behaviour` there carries it to any bytes that `compile` produces. -/
+`revProg_behaviour` there carries it to the bytes built as one module. -/
 
 /-- `read(fd, buf, cap)` into a mutable byte slice, which returns the count read or `-errno`. -/
 mp extern "read" sysReadInto (fd : UInt64) (buf : &mut [U8]) : UInt64
@@ -263,18 +262,12 @@ mp def revStep (r : &mut Chunk)
 set_option maxRecDepth 8192 in
 mp program revProg (root : Chunk) init chunkInit step revStep
 
-/-- `compile_sound` for `revchunks`: for any bytes `b` that `compile` produces, the bytes load and
-the machine matches the source. Its obligations hold for every oracle and were discharged when
-`mp def` elaborated `Slice.reverse` and `revStep`. That `compile` accepts `revchunks` is checked by
-compiled evaluation (`CompileAccepts.Statement`), not by the kernel. -/
-theorem revProg_sound (b : ByteArray) (hc : compile revProg x64Linux = .ok b) :
-    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle,
-        let m := Machine.run x64Linux s₀ oracle
-        m.NeverStuck ∧ TraceEq m.trace (revProg.events oracle) ∧
-        m.StackWithin (revProg.stackOwn x64Linux.frameModel) ∧
-        m.StepsWithin (revProg.events oracle) (fun k => revProg.stepCost k oracle x64Linux.costModel) :=
-  compile_sound revProg b hc revProg.safe
+/-- The bytes of `revchunks` built as one module by `Mod.buildOne` are sound for it. Its
+obligations hold for every oracle and were discharged when `mp def` elaborated `Slice.reverse` and
+`revStep`, and `mp program` gives it the library that `Mod.buildOne_sound_lib` takes. -/
+theorem revProg_sound {b : ByteArray} (hb : Mod.buildOne {} revProg x64Linux = .ok b) :
+    SoundFor x64Linux revProg b.data.toList :=
+  Mod.buildOne_sound_lib revProg.compLib hb revProg.safe
 
 /-! ## Safety of the programs built without `mp program` -/
 
@@ -298,13 +291,38 @@ def registry : List Entry :=
    mp_entry% "reqspool" "reactor, a client of the allocator interface over the bitmap pool (Reqs Pool8.impl): per input byte c serves (c, c+1, c+2) in a fresh arena; exit status = sum of (3c + 3) mod 256" ReqsPool.prog,
    mp_entry% "reqsbump" "the same client over the bump arena (Reqs Bump8.impl): same behaviour" ReqsBump.prog]
 
-/-- Writes the unit file `dir/NAME.mpu` of every entry of the registry, for every target, made by
-the frontend with every Core pass and the fallback. -/
-def writeUnits (dir : System.FilePath) : IO Unit := do
+/-- The bytes of the request server over the pool allocator built as one module by `Mod.buildOne`
+are sound for it. Its obligations hold for every oracle, which `mp program` derives from the
+contracts instantiated from the module's generic ones. The registry gives the program the library
+that `Mod.buildOne_sound_lib` takes. -/
+theorem reqsPool_sound {b : ByteArray} (hb : Mod.buildOne {} ReqsPool.prog x64Linux = .ok b) :
+    SoundFor x64Linux ReqsPool.prog b.data.toList :=
+  Mod.buildOne_sound_lib ReqsPool.prog.compLib hb ReqsPool.prog.safe
+
+/-- The bytes of the request server over the bump allocator built as one module are sound for it. -/
+theorem reqsBump_sound {b : ByteArray} (hb : Mod.buildOne {} ReqsBump.prog x64Linux = .ok b) :
+    SoundFor x64Linux ReqsBump.prog b.data.toList :=
+  Mod.buildOne_sound_lib ReqsBump.prog.compLib hb ReqsBump.prog.safe
+
+/-- Writes the executable file of every entry of the registry for each target of `ts`, built as
+one module by `Mod.buildOne` over the entry's library when it has one, to `dir/NAME` for x64 Linux
+and to `dir/NAME.T` for another target `T`. -/
+def writeImages (dir : System.FilePath) (ts : List Target := [x64Linux, arm64Linux]) : IO Unit := do
   IO.FS.createDirAll dir
   for e in registry do
-    match ← e.writeUnit (dir / (e.name ++ ".mpu")).toString with
-    | .ok _ => pure ()
-    | .error err => throw (IO.userError s!"{e.name}: {err}")
+    for t in ts do
+      let o := e.options {}
+      let r := match e.lib with
+        | some l => Mod.buildLib o l t
+        | none => Mod.buildOne o e.prog t
+      match r with
+      | .error err => throw (IO.userError s!"{e.name} for {t.name}: {err}")
+      | .ok b =>
+        let out := (dir / (if t.name == x64Linux.name then e.name else e.name ++ "." ++ t.name)).toString
+        IO.FS.writeBinFile out b
+        IO.setAccessRights out
+          { user := { read := true, write := true, execution := true },
+            group := { read := true, execution := true },
+            other := { read := true, execution := true } }
 
 end Millipede.Examples

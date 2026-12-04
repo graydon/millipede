@@ -69,6 +69,3 @@ export MP_TARGETS MP_IMGS
 export HOST_ARCH QEMU_X64 QEMU_A64 QEMU_RV64 RUN_X64 RUN_A64 RUN_RV64 OBJDUMP_RV64 RUN_WIN64 WINE64 GDB_A64 \
   CC_X64 AS_X64 LD_X64 OBJDUMP_X64 OBJCOPY_X64 CC_A64 AS_A64 LD_A64 OBJDUMP_A64 OBJCOPY_A64
 
-# `mp_one TARGET` prints `--one`, which makes `mpc` compile a unit as one module linked alone, when
-# TARGET is x64-linux, the one target the module path supports, and nothing for another target.
-mp_one() { if [ "${1:-x64-linux}" = x64-linux ]; then echo --one; fi; }

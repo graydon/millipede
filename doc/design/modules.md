@@ -203,7 +203,7 @@ only when it changes the set of callees. Code that runs while a module is
 elaborated needs a `meta import`, which makes the importer depend on the compiled code of the
 imported module and of every module that one imports, so the importer is rebuilt after an edit of
 any body there. A module of functions therefore imports the modules it calls with `public import`
-alone, and `#mp_emit`, which runs the compiled program, writes the server's unit file from
+alone, and `#mp_emit_mods`, which runs the compiled program, writes the server's build units from
 Examples/Httpd/Image.lean, a module that holds no proof and imports the server with `meta
 import`. The server's step bound charges each call
 outside the path from the step to `parseHeaders` a bound proved once in another module, so it
