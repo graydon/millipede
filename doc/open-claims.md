@@ -36,13 +36,25 @@ a theorem proves it or when it is listed here.
   `ImpLink.Ok` asks the word convention (`ExportConv.Words`).
 - `ModulesSoundC.Statement` — Millipede/Link/HeadlineC.lean — that modules compiled alone by
   `Mod.build` and written by `Mod.objectC` give an object whose processes run as the root program
-  under `SysLink` and `CAbi`: blocked on `ModulesSound.Statement` and on a C case of the open run
-  (`orc_step` in Millipede/Link/OpenRun.lean), which takes `ccallSim` for a selection on
-  `Compile.cPlat` whose C calls `Mod.alignOkMod` guards in place of the whole-program `alignOk`.
+  under `SysLink` and `CAbi`: blocked on `ModulesSound.Statement`, on a call of an import from a
+  module selected on `Compile.cPlat` (the import case of the open step, `orc_imp`, and CallSym's
+  `callSymAt` hold only on the platform `{}`), and on the selector: `ccallSim` needs the selection
+  of `X64.selector` on `cPlat`, which refuses a C call in a view that fails `X64.alignOk`, as every
+  library module whose root function returns does, while `Mod.x64TgtC` checks `Mod.alignOkMod`
+  there. The same mismatch makes `x64TgtC`'s instruction count charge such a C call nothing
+  (`countC_cCall`, Millipede/Link/C/SelectC.lean), so the budget check of a library module leaves
+  out the call's block. A field of `X64.Plat` for the platform's alignment check, set to `alignOk`
+  in `cPlat` and to `alignOkMod` in a module platform, would make `x64TgtC` the selector and count
+  of that platform and remove both.
 - `ModuleC.Statement` — Millipede/Link/HeadlineC.lean — `ModulesSoundC.Statement` for one module
-  that holds the root program and imports nothing: blocked on relating `Mod.build`'s selection of
-  the module's view on `Mod.x64TgtC` to the `cPlat` selection that `ccallSound` takes, and
-  `Obj.concat` of the module's objects to the assembler's object of that selection.
+  that holds the root program and imports nothing. The machine side is proved from a selection on
+  `cPlat` (`cDriveMain`, Millipede/Link/C/EntryC.lean). Three links are missing: that the root
+  module's view passes `X64.alignOk`, so that `x64TgtC`'s selection is the `cPlat` selection
+  (`selFnC_eq`); the source side, that the module's Lin states from Lin's start meet
+  `CReachLaws` and that a run of `CStep` of the module's Lin program collapses onto the root
+  program's events as `CEnv.Statement` gives for a whole program; and that `Obj.concat` of the
+  module's objects holds the assembly of that selection, with `SysLink`'s start giving
+  `X64.Init` for the view.
 - `ExportLowered.Statement` — Millipede/Link/SrcOpenLower.lean — that a function the driver lowers
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
@@ -436,6 +448,15 @@ The following duplication is kept on purpose, except the first item, which is to
   `rc_match_of` with the run in the program's own code, `hookStacks_le_core` (EntryOwnStack.lean) repeats the
   hook-stack step of `viewPre_needsOpen_le` (SrcStack.lean), and `Part.passesForever` (SrcLock.lean) and
   `PassBoundary.chain` each walk the pass chain. They are to be merged.
+- The files of a module that calls C functions restate lemmas on the platform `Compile.cPlat` and
+  any live sets: `X64.extPkgP`, `extPkgP_stepOwn`, `flex_memP`, `reach_win_ofP` and `extShape_ofP`
+  (Millipede/Target/X64/AbiExtC.lean) generalise `extPkg`, `extPkg_stepOwn`, `flex_mem`,
+  `reach_win_of` and `extShape_of` from the platform `{}`; `flexL_same`, `flexL_set`, `flexL_clock`,
+  `cStep_flexL` and `depth_cCallL` (Millipede/Link/C/OpenRunC.lean) generalise CDriveProof's
+  `flex_same`, `flex_set`, `flex_clock`, `cStep_flex` and `depth_cCall_le` from the live sets
+  `RegAlloc.Live.of` and `main` at the bottom; and `main_beginC` (Millipede/Link/C/EntryC.lean)
+  repeats EntryRun's `main_begin` on `cPlat`. The old ones go when OpenRun and CDriveProof are
+  restated on the general ones, which the streams editing those files do.
 - `Sel.AbiOps.Laws.run_botRet_own` and `Comp.X64.ext_begin_own` (Millipede/Link/OpenRun.lean)
   repeat `Laws.run_botRet` (Millipede/Target/SelAbi.lean) and `ext_begin`
   (Millipede/Target/X64/AbiExt.lean) with a conjunct that the run stays in the program's own code;
