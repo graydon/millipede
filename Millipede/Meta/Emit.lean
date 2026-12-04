@@ -327,11 +327,28 @@ as the module doc describes. -/
 syntax (name := mpModSrcs) "#mp_mod_srcs " ident : command
 
 /-- The declaration that the function of table name `n` was built from: the `mp def` that `n`
-names, or whose instance it is. -/
+names, or whose instance it is. Its hash covers the function's interface, which is its type, its
+`requires` on environments `f.req`, the statement of its contract (`f.spec`, or `f.SpecGoal` while
+the contract is unproved) and, for an `mp def inline` function, its Core term and normal form. The
+body of any other function is left out, so an edit of that body that keeps the interface keeps the
+hash and leaves the importers' recorded declarations as they were. The terms are hashed with the
+function's own name and the names generated from it replaced by one fixed name, so the hash does not
+depend on the name, which the declaration records on its own. -/
 def declRefOf (env : Environment) (n : String) : Option Mod.Decl := do
   let d := (siteBase n).toName
   let ci ← env.find? d
-  some { name := d.toString, hash := mixHash (hash ci.type) (hash (ci.value?.getD (mkConst d))) }
+  let anon (e : Expr) : UInt64 := hash <| e.replace fun
+    | .const m ls => if d.isPrefixOf m then some (.const (m.replacePrefix d `_self) ls) else none
+    | _ => none
+  let valueOf (m : Name) : UInt64 := ((env.find? m).bind (·.value?)).map anon |>.getD 0
+  let typeOf (m : Name) : UInt64 := ((env.find? m).map (anon ·.type)).getD 0
+  let contract := if env.contains (d ++ `spec) then typeOf (d ++ `spec) else valueOf (d ++ `SpecGoal)
+  let inline := match lookupEntry env d with
+    | some (.fn i) => i.isInline
+    | _ => false
+  let body := if inline then mixHash (valueOf d) (valueOf (d ++ `exp)) else 0
+  some { name := d.toString,
+         hash := [valueOf (d ++ `req), contract, body].foldl mixHash (anon ci.type) }
 
 /-- The plans of the modules of a program whose library has the call graph `g`, where `modOf` gives
 each table name its module and `top` is the module of the program: each module's own functions,

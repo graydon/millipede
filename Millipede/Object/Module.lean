@@ -172,13 +172,14 @@ structure Top where
 deriving Repr, Inhabited, DecidableEq
 
 /-- The Lean declaration that a function of a module was built from, which the frontend records:
-its full name and a hash of the declaration. The link compares the declaration that an importing
-module took a function to be with the one its exporting module was built from, and it trusts that
-equal names and hashes mean one declaration. -/
+its full name and a hash of the declaration's interface. The link compares the declaration that an
+importing module took a function to be with the one its exporting module was built from, and it
+trusts that equal names and hashes mean one interface. -/
 structure Decl where
   /-- the declaration's full Lean name -/
   name : String
-  /-- a hash of the declaration's type and value -/
+  /-- a hash of the declaration's type, `requires` and `ensures`, and of its body only when it is
+  declared `inline` -/
   hash : UInt64
 deriving Repr, Inhabited, DecidableEq
 

@@ -322,9 +322,8 @@ Surface and tooling:
   `fold`, a program in which `fold` would change an inlined body's call sites is lowered at each.
 - A generic function is lowered only at the instances the program reaches, so a client that reaches
   a new instance recompiles the module that defines the function. A module that imports an instance holds the
-  instance's body as its interface definition, and its recorded declaration of the generic function
-  hashes the generic's body, so an edit of that body recompiles the clients as well as the defining
-  module until calls lower by signature (Tests/GenModules.lean). The link of modules leaves out the
+  instance's body as its interface definition, so an edit of that body recompiles the clients as
+  well as the defining module until calls lower by signature (Tests/GenModules.lean). The link of modules leaves out the
   functions that the entry does not reach, but it keeps the constant buffers of every function of a
   module, so a program linked from modules holds buffers it never reads.
 - There is no label polymorphism: a function whose signature declares labels may be called only with
@@ -487,4 +486,4 @@ The following duplication is kept on purpose, except the first item, which is to
   `*_shrinks` lemmas) repeat the per-function steps of the whole-program stack lemmas in
   Millipede/RegAlloc (`stackBytes_le_of`, `Passed.stackBytes_le`, `stackBytes_le`), which stay
   separate because restating those as corollaries rebuilds the whole library and its other targets.
-- `Mod.linkChecks` — Millipede/Object/Module.lean — refuses an import whose recorded declaration (`Mod.Decl`, a Lean name and hash) differs from the one its exporting module was built from, and trusts that equal names and hashes mean one declaration. `Mod.build` records the declarations of its module's source (`ModSrc.decls`, which `#mp_mod_srcs` fills), while `#mp_emit_modules` records none, so the comparison accepts every link of its units.
+- `Mod.linkChecks` — Millipede/Object/Module.lean — refuses an import whose recorded declaration (`Mod.Decl`, a Lean name and hash) differs from the one its exporting module was built from, and trusts that equal names and hashes mean one interface. The hash covers the function's type, `requires` and `ensures` and the body only of an `inline` function (`declRefOf`, Millipede/Meta/Emit.lean; Tests/DeclHash.lean), so the check no longer ties an importer's object to the exporter's body: an importer built before a body edit that keeps the contract links with the rebuilt exporter, while `LinkSrc` and the `FnDef.Refines` proofs of the link still state the importer's calls by the exporter's body until calls are stated by contract. `Mod.build` records the declarations of its module's source (`ModSrc.decls`, which `#mp_mod_srcs` fills), while `#mp_emit_modules` records none, so the comparison accepts every link of its units.

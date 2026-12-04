@@ -176,3 +176,4 @@ public import Tests.ModBuild
 public import Tests.Contract.PadProbe
 public import Tests.ModBuildRun
 public import Tests.Sep.RefExportScope
+public import Tests.DeclHash
