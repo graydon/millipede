@@ -36,7 +36,7 @@ abbrev SelFn := Asm.Fn Millipede.X64.arch × List (String × List UInt8)
 
 /-- What a module's x64 compile ran, with what the contract adds: the options, the module's source,
 output and passes, its selected functions, the argument words under the contract of each of its
-functions and a constant per function that bounds the instructions its
+functions, the calling convention of each and a constant per function that bounds the instructions its
 code runs beyond its open Lin call's clock. This is data, which the link proofs read. -/
 structure Part where
   /-- the options of the compile -/
@@ -53,9 +53,9 @@ structure Part where
   ar : Nat → Nat
   /-- the instructions each function's code runs beyond its open Lin call's clock, at most -/
   cg : Nat → Nat
-  /-- the address ranges of its caller's memory that each function may write, its lent ranges, as
-  a function of the argument words -/
-  lent : Nat → List UInt64 → List (UInt64 × Nat)
+  /-- the calling convention of each function, by function number, from which the ranges of its
+  caller's memory that a call lends it are read off the argument words -/
+  conv : Nat → SigConv
 
 /-- The guard of the open run of `P` with the imports `I` at state `s`: the live blocks are apart,
 and at a call of an import in a running world they stay apart after the push of any block no larger
@@ -108,6 +108,36 @@ def exported (j : Nat) (fn : Lin.Fn) : Bool :=
   decide (fn.ret.length ≤ 2) && !(P.s.top.isSome && j + 1 == P.passes.p.length) &&
     (P.passes.pot.get (P.base + j) 0).isSome
 
+/-- The ranges of its caller's memory that a call of the module's own function `j` with argument
+words `vs` lends it and that it may write, its lent ranges. -/
+def lent (j : Nat) (vs : List UInt64) : List (UInt64 × Nat) := (P.conv j).lent vs
+
+/-- The blocks that a call of the module's own function `j` with argument words `vs` lends it, one
+per range that its convention reads off the words, read-only ones included. -/
+def lentBlocks (j : Nat) (vs : List UInt64) : List Millipede.Block :=
+  ((P.conv j).ranges vs).map fun r => ⟨r.1, r.2.1, r.1⟩
+
+/-- The block state at the entry of the module's own function `j` with argument words `vs`, placed
+by the stack oracle `so` and the root block `root` over the heap `h`: the root block runs, and the
+blocks the caller lends are reachable. -/
+def blocksAt (j : Nat) (vs : List UInt64) (h : Flat.Heap) (so : StackOracle) (root : Millipede.Block) :
+    Blocks :=
+  { Blocks.start (rootStart h so root) with lent := P.lentBlocks j vs }
+
+/-- Every function of the module takes only words and returns no result through memory, so no call
+lends it a range of its caller's memory. The link theorems cover such modules today. -/
+def Words : Prop := ∀ j, (P.conv j).Words
+
+/-- A function that takes only words is lent no range. -/
+theorem lent_words {j : Nat} (hw : (P.conv j).Words) (vs : List UInt64) : P.lent j vs = [] :=
+  SigConv.lent_words hw vs
+
+/-- A function that takes only words starts from the root block alone. -/
+theorem blocksAt_words {j : Nat} (hw : (P.conv j).Words) (vs : List UInt64) (h : Flat.Heap)
+    (so : StackOracle) (root : Millipede.Block) :
+    P.blocksAt j vs h so root = Blocks.start (rootStart h so root) := by
+  simp [blocksAt, lentBlocks, SigConv.ranges_words hw, Blocks.start]
+
 /-- What the open Lin call of the module's own function `j` answers, with the imports `I`: from a
 frame with the argument words in their pinned locations, the outcome with which it returns from
 every placement of its blocks, when every call of an import that it makes meets the import's
@@ -117,21 +147,21 @@ bytes there as the stack oracle's bytes fill a callee's block, from which the op
 guard `OSepAt` while its calls of imports meet their preconditions. The clock is reached from one
 placement and bounds the clock from every other, so it is unique, and the machine's own placement,
 which is one of them, returns within it. An entry from which no placement exists answers nothing.
-The outcome's bytes are those at entry, which is all that the contract lets a caller observe,
-because every parameter of an exported function is a word, so the function lends no memory from its
-caller and writes only its stack. A call that halts returns zero words of the function's number,
+The open run starts with the blocks the caller lends the function as its lent blocks, and the
+outcome's bytes are those at entry outside the writable ones among them, which is all that the
+contract lets a caller observe, because the function writes only its stack and those ranges. A call that halts returns zero words of the function's number,
 because the contract reads none from it and the outcome is then unique. -/
 def answers (I : List Imp) (j : Nat) : Answers :=
   fun oracle vs h w o clk => ∃ f, ArgsAt P.k vs f ∧
     (∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data ∧
       OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
-        (linEntry (P.base + j) f (rootFill h root bytes) w (Blocks.start (rootStart h so root))) ∧
+        (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)) ∧
       ∃ o', OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f
-        (rootFill h root bytes) w (Blocks.start (rootStart h so root)) o' clk) ∧
+        (rootFill h root bytes) w (P.blocksAt j vs h so root) o' clk) ∧
     ∀ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data →
-      let b := Blocks.start (rootStart h so root)
+      let b := P.blocksAt j vs h so root
       let h₀ := rootFill h root bytes
       OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) →
       ∃ o' clk', clk' ≤ clk ∧
@@ -149,7 +179,7 @@ theorem answers_own {I : List Imp} {j : Nat} {oracle : Oracle} {vs : List UInt64
     {w : World} {o : Outcome} {clk : Nat} (ha : P.answers I j oracle vs h w o clk) :
     ∃ f, ArgsAt P.k vs f ∧ ∀ (so : StackOracle) (root : Millipede.Block),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data →
-      let b := Blocks.start (rootStart h so root)
+      let b := P.blocksAt j vs h so root
       OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b) →
       ∃ o' clk', clk' ≤ clk ∧
         OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f h w b o' clk' ∧
@@ -170,7 +200,7 @@ def Dom (I : List Imp) (j : Nat) : EntryCond :=
   fun oracle vs h w => ∃ o clk, P.answers I j oracle vs h w o clk
 
 /-- The signature of the module's own function `j` with code `fn` and imports `I`. The function
-writes no memory outside its stack, because every parameter of an exported function is a word. It
+writes no memory outside its stack and its lent ranges. It
 reads the argument words whose pinned locations are live at the
 function's entry, and its precondition is its domain. -/
 noncomputable def sig (I : List Imp) (j : Nat) (fn : Lin.Fn) : Sig :=
@@ -299,10 +329,10 @@ theorem resolve_mem {avail : List Export} {sg : Mod.Sig} (h : ∃ e ∈ avail, e
     simp only [resolve, hf, Option.getD_some]
     exact ⟨h1, by simpa using h2⟩
 
-/-- An export of a module that lends its functions no memory owns no bytes. -/
-theorem Part.exp_ownsNone (P : Part) (hl : P.lent = fun _ _ => []) (imps : List Export) (j : Nat)
+/-- An export of a function that takes only words owns no bytes. -/
+theorem Part.exp_ownsNone (P : Part) (imps : List Export) {j : Nat} (hw : (P.conv j).Words)
     (fn : Lin.Fn) (args : List UInt64) (a : UInt64) : ¬ (P.exp imps j fn).sig.Owned args a := by
-  simp [Part.exp, Part.sig, Sig.Owned, hl]
+  simp [Part.exp, Part.sig, Sig.Owned, P.lent_words hw]
 
 /-- The modules of the compiled modules `ps`, in order after the contracts `avail`: each imports the contracts among `avail` and the exports
 of the modules before it that carry the names of the signatures it was compiled against. -/

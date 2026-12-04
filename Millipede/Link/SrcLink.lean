@@ -52,7 +52,7 @@ the first at the live locations, so every placement's guard moves back (`oapart_
 the first answer ends the run, and the end and the calls move forward (`oreturns_flex_of`,
 `callsMeet_flex`). -/
 theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compiled)
-    (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
+    (hw : (P.conv j).Words) (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
     {oracle : Oracle} {vs vs' : List UInt64} {h : Flat.Heap} {w : World} {o : Outcome} {clk : Nat}
     (hlen : vs'.length ≤ 6)
@@ -61,6 +61,7 @@ theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compi
     (ha : P.answers (imps.map (Export.imp P.k)) j oracle vs h w o clk) :
     P.answers (imps.map (Export.imp P.k)) j oracle vs' h w o clk := by
   obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
+  simp only [Part.answers, P.blocksAt_words hw] at ha ⊢
   obtain ⟨f, hf, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := ha
   obtain ⟨f', hf'⟩ := argsAt_exists P.k vs' hlen
   -- the two frames agree at the live argument registers
@@ -82,7 +83,7 @@ theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compi
     obtain ⟨n, e, hn, -, -, -, hend⟩ := hr'
     refine ⟨o', clk', hle, oreturns_flex_of hlv hIF hag hr hc,
       callsMeet_flex hIF (orel_entry hlv hag _ _ _) hc hn
-        (hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)), hhalt, by simpa [C.noLent] using ho⟩
+        (hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)), hhalt, by simpa [P.lent_words hw] using ho⟩
 
 /-- The allocation's entry map of an own function of a compiled module is the one its exported
 signature records. -/
@@ -171,6 +172,8 @@ structure ImpLink.Ok (l : ImpLink) (ms : List (Part × List Export))
   sig : l.site.sig = sg
   /-- the export uses the word convention, because the importer calls every import by value -/
   words : l.conv.Words
+  /-- the exporter's convention of the export takes only words -/
+  partWords : (l.site.part.conv l.site.j).Words
   /-- its function after the passes -/
   fn : l.site.part.passes.p[l.site.j]? = some l.fn
   /-- the export takes one argument word per parameter of its Core function -/
@@ -248,6 +251,8 @@ structure ExportSite.Src (x : ExportSite) (k : Nat) (src : ExportSrc) (entry : R
   compiled : x.part.Compiled
   /-- the export's parameters are words in frame slots -/
   slot : src.SlotWords
+  /-- the export's convention takes only words, so a call lends it no memory -/
+  words : (x.part.conv x.j).Words
   /-- the module's imports meet their contracts -/
   impsSrc : ImpsFromSrc x.part.k x.extras x.part.out.imports (imps.map (Export.imp x.part.k))
   /-- each import can stand for its signature -/
@@ -275,7 +280,7 @@ theorem ExportSite.Src.toOpen {x : ExportSite} {k : Nat} {src : ExportSrc} {entr
     ExportOpen x.o x.modOf x.top x.extras x.p x.parts x.part src x.j (imps.map (Export.imp x.part.k)) :=
   { split := S.ok.split, mem := S.ok.mem, compiled := S.compiled, code := S.ok.code, refs := S.ok.source.refs,
     coh := S.ok.coh,
-    slot := S.slot, exp := ⟨x.sig, S.ok.exp, S.ok.name⟩, imps := S.impsSrc,
+    slot := S.slot, words := S.words, exp := ⟨x.sig, S.ok.exp, S.ok.name⟩, imps := S.impsSrc,
     read := impsReadSig_of S.shape, pins := S.pins, len := by simp [S.len] }
 
 /-- An export with a source answers from C's argument words `ws` of an environment the words
@@ -324,13 +329,14 @@ theorem ExportSite.Src.answer {x : ExportSite} {k : Nat} {src : ExportSrc} {entr
   have hb : (calleeTm src.fn.body).hb = .copy := by unfold calleeTm; split <;> rfl
   -- the answer's clock and outcome, at a placement that reaches the clock
   have hans' := hans
+  simp only [Part.answers, x.part.blocksAt_words S.words] at hans'
   obtain ⟨f₁, hf₁, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := hans'
   obtain ⟨out, clk', hO, -, hle, hcore⟩ := exportAnswer X S.stack hpin hsafe hG hf₁ hsz hap
   rw [hb] at hle hcore
   obtain ⟨-, hwo, hclk, hrets⟩ := oreturns_unique hr₀ hO
   obtain ⟨o', c', -, hr', -, -, ho⟩ := hall so root bytes hsz hap
   obtain ⟨-, hw', -, hrets'⟩ := oreturns_unique hr₀ hr'
-  refine ⟨o, clk, Part.answers_args S.compiled X.passes_ne S.len S.shape ?_ ?_ hans, hclk ▸ hle,
+  refine ⟨o, clk, Part.answers_args S.compiled S.words X.passes_ne S.len S.shape ?_ ?_ hans, hclk ▸ hle,
     fun hw => ?_⟩
   · simp [argWords_length, Part.exp, Part.sig, S.ar, S.six]
   · -- the export reads its live argument words, which both lists hold
@@ -380,11 +386,11 @@ theorem ExportSite.Src.chosen {x : ExportSite} {k : Nat} {src : ExportSrc} {entr
     A.1.rets = o.rets ∧ A.1.world = o.world ∧ A.2 = clk ∧ ∀ a, A.1.bytes a = h a := by
   intro A
   have hspec : x.part.answers _ x.j oracle _ h w A.1 A.2 := answerOf_spec ⟨o, clk, ha⟩
-  obtain ⟨e1, e2, e3⟩ := Part.answers_agree S.compiled S.toOpen.passes_ne S.len S.shape
+  obtain ⟨e1, e2, e3⟩ := Part.answers_agree S.compiled S.words S.toOpen.passes_ne S.len S.shape
     (by simp [argWords_length, Part.exp, Part.sig]) hspec ha
   obtain ⟨f, hf, ⟨so, root, bytes, hsz, hap, -⟩, hall⟩ := hspec
   obtain ⟨o', c', -, -, -, -, ho⟩ := hall so root bytes hsz hap
-  exact ⟨e1, e2, e3, fun a => by rw [ho]; simp [Outcome.keep, S.compiled.noLent]⟩
+  exact ⟨e1, e2, e3, fun a => by rw [ho]; simp [Outcome.keep, x.part.lent_words S.words]⟩
 
 /-- Every compiled export with a source gives the outcome its Core function gives: the outcome half
 of the import contract (`ImpCore`). The chosen answer agrees with the one of
@@ -495,7 +501,7 @@ theorem SrcLink.imps (hR : ExportRefines.Statement) {ms : List (Part × List Exp
     have hst : e.sig.stack = sg.stack := by
       rw [ok.exp, ← ok.sig]
       exact Part.sig_stack_eq ok.site.run (L.len l.m _ _ ok.get) hE ok.site.exp
-    exact ⟨l, ok, ⟨ok.site, L.compiled l.m _ _ ok.get, ok.words.slot, hI, L.shape l.m _ _ ok.get, L.len l.m _ _ ok.get,
+    exact ⟨l, ok, ⟨ok.site, L.compiled l.m _ _ ok.get, ok.words.slot, ok.partWords, hI, L.shape l.m _ _ ok.get, L.len l.m _ _ ok.get,
       ok.fn, ok.words.canon, ok.ar, six, ok.site.entryPin ok.words.slot.wordRet six, hP, hB⟩, hst⟩
   refine ⟨fun g im sg him hsg => ?_, fun g im sg f him hsg hf => ?_, fun g e sg he hsg => by
     obtain ⟨-, -, -, hst⟩ := hsrc g e sg he hsg; exact hst⟩

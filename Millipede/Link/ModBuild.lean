@@ -122,13 +122,14 @@ module. -/
 def BuildParts.Statement : Prop :=
   ∀ (o : Compile.Options) (s : Mod.Src) (sigs : String → Option Mod.Sig) (out : Mod.Out),
     Mod.compile (Mod.x64Tgt o) o s sigs = .ok out →
+    (s.top = none → ∀ sg ∈ out.exports, sg.conv.Words) →
     ∃ P : Part, P.o = o ∧ P.s = s ∧ P.out = out ∧ P.Compiled ∧
       P.ar = fun j => min 6 (s.words.getD j 0 - Flat.FR)
 
 /-- A module that `Mod.compile` accepts is a compiled part: the part that `Part.ofCompile` reads
 off the compile, by `Part.compiled_of_compile`. -/
-theorem buildParts : BuildParts.Statement := fun o s _ out h =>
-  ⟨Part.ofCompile o s out, rfl, rfl, rfl, Part.compiled_of_compile h, rfl⟩
+theorem buildParts : BuildParts.Statement := fun o s _ out h hw =>
+  ⟨Part.ofCompile o s out, rfl, rfl, rfl, Part.compiled_of_compile h hw, rfl⟩
 
 /-- Each module of `ms` imports only signatures that a module before it exports. -/
 def ImportsBefore (ms : List Mod.Out) : Prop :=
@@ -205,6 +206,48 @@ structure LinkWords (ms : List ModSrc) : Prop where
     m.refOf g.name = none ∧ g.params.length ≤ 6 ∧ g.body.wordRet = true ∧ Data.Canonical g.ret.carrier
   /-- no interface definition has a reference view -/
   imports : ∀ m ∈ ms, ∀ f ∈ m.imports, m.refOf f.name = none
+  /-- no exported name has a reference view -/
+  noRefs : ∀ m ∈ ms, ∀ n ∈ m.exports, m.refOf n = none
+
+/-- Under `LinkWords`, the convention a module records for one of its exports takes only words. -/
+theorem LinkWords.convWords {ms : List ModSrc} (hw : LinkWords ms) {m : ModSrc} (hm : m ∈ ms)
+    {n : String} {c : SigConv} (hn : n ∈ m.exports) (hc : m.convOf n = some c) : c.Words := by
+  simp only [ModSrc.convOf, hw.noRefs m hm n hn] at hc
+  obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.1 hc
+  have hgn : g.name = n := FnTable.get?_name hg
+  obtain ⟨-, -, hret, -⟩ := hw.exports m hm g (by rw [hgn]; exact hn) (by rw [hgn]; exact hg)
+  exact FnDef.conv_words hret
+
+/-- A unit that records the conventions of module `m` records for each name a convention that takes
+only words, when every convention `m` records for one of its exports does, because `m` records
+conventions only for its exports and the default convention takes only words. -/
+theorem ModSrc.convOf_words {m : ModSrc} {s : Mod.Src} (hs : s.convs = m.convs) (n : String)
+    (h : ∀ c, n ∈ m.exports → m.convOf n = some c → c.Words) : (s.convOf n).Words := by
+  unfold Mod.Src.convOf; rw [hs]
+  cases hf : m.convs.find? (·.1 == n) with
+  | none => exact SigConv.words_default
+  | some p =>
+    have hn : p.1 = n := by simpa using List.find?_some hf
+    obtain ⟨n', hn', hp⟩ := List.mem_filterMap.1 (List.mem_of_find?_eq_some hf)
+    obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.1 hp
+    simp only at hn; subst hn
+    simpa using h c hn' hc
+
+/-- Under `LinkWords`, every signature of a library module's compile records a convention that takes
+only words: the front records the module's conventions in the unit, and the compile records for each
+function the unit's convention of its name (`Mod.expsOf_conv`). -/
+theorem LinkWords.compile_words {o : Compile.Options} {ms : List ModSrc} (hw : LinkWords ms)
+    {m : ModSrc} (hm : m ∈ ms) (hlib : m.root = none) {s : Mod.Src}
+    {sigs : String → Option Mod.Sig} {out : Mod.Out} (hf : Mod.front o m = .ok s)
+    (hc : Mod.compile (Mod.x64Tgt o) o s sigs = .ok out) : ∀ sg ∈ out.exports, sg.conv.Words := by
+  obtain ⟨_, _, _, _, _, hex, _⟩ := Mod.compile_ok hc
+  obtain ⟨_, _, _, hlibs⟩ := Mod.front_ok hf
+  obtain ⟨s₀, -, -, rfl⟩ := hlibs hlib
+  intro sg hsg
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hsg
+  rw [hex] at hj
+  rw [Mod.expsOf_conv hj]
+  exact ModSrc.convOf_words rfl _ fun c hn hc => hw.convWords hm hn hc
 
 /-- The part `P` is the compile that `Mod.build` made of module `m` under options `o` against the
 imported signatures `sigs` (proof-only evidence). Its unit is a unit of the front's split. The
@@ -399,6 +442,15 @@ theorem buildResolves {o : Compile.Options} {ms : List ModSrc} {parts : List Par
       site := ok
       sig := rfl
       words := ⟨rfl, ⟨rfl, hslots, hret⟩, hcanon⟩
+      partWords := by
+        -- the export's convention is the one its signature records, which the front read off the
+        -- module's word-only export
+        obtain ⟨s, hfr, -, -, out₀, hc0, hQo⟩ := Bi.front
+        have hmem : sg ∈ out₀.exports := by
+          have := List.mem_of_getElem? hsg'; rw [hQo] at this; simpa [Mod.Out.recordDecls] using this
+        show (Q.conv j).Words
+        rw [CQ.conv]; simp only [hsg', Option.map_some, Option.getD_some]
+        exact hw.compile_words (List.getElem_mem hil) hlib hfr hc0 sg hmem
       fn := hfn
       ar := by
         show Q.ar j = fg.params.length
@@ -444,7 +496,8 @@ theorem buildSrcLink {o : Compile.Options} {ms : List ModSrc}
     cases h
     exact ⟨List.mem_of_getElem? hP', rfl⟩
   refine ⟨fun m P imps h => C' P (hget h).1, ?_, fun m P imps h => ?_,
-    fun m P imps h => linkMods_shape C' ho hag hav h, fun m P imps h g e sg hg hsg => buildResolves B hs hw hli hav h hg hsg⟩
+    fun m P imps h => linkMods_shape C' ho hag hav (fun k R hR hlt => ht R (by
+      rw [List.getElem?_append_left (by simp at hlt; omega)] at hR; exact List.mem_of_getElem? hR)) h, fun m P imps h g e sg hg hsg => buildResolves B hs hw hli hav h hg hsg⟩
   · rw [linkMods_outs]; exact hord
   · rw [(hget h).2]; simp
 
@@ -453,18 +506,18 @@ theorem buildSrcLink {o : Compile.Options} {ms : List ModSrc}
 theorem Part.Compiled.recordDecls {P : Part} (C : P.Compiled) (decls : List (String × Mod.Decl)) :
     ({ P with out := P.out.recordDecls decls } : Part).Compiled :=
   ⟨⟨C.run.passes, C.run.exports, C.run.stackLe, C.run.pins, C.run.base, C.run.names, C.run.noEntry, C.run.emit,
-    C.run.guard, C.run.hasMain, C.run.noC, C.run.opts⟩, C.sel, C.live, C.ar, C.cg, C.noLent⟩
+    C.run.guard, C.run.hasMain, C.run.noC, C.run.opts⟩, C.sel, C.live, C.ar, C.cg, C.conv, C.words⟩
 
 /-- A compiled part stays compiled when its unit records other conventions, since no fact of
 `Part.Compiled` reads them. -/
 theorem Part.Compiled.withConvs {P : Part} (C : P.Compiled) (c : List (String × SigConv)) :
     ({ P with s := { P.s with convs := c } } : Part).Compiled :=
-  ⟨C.run.withConvs c, C.sel, C.live, C.ar, C.cg, C.noLent⟩
+  ⟨C.run.withConvs c, C.sel, C.live, C.ar, C.cg, C.conv, fun ht j => C.words ht j⟩
 
 /-- The outputs of modules that `Mod.build` compiled are the outputs of compiled parts, given
 `BuildParts.Statement`. -/
 theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : List ModSrc}
-    {outs : List Mod.Out} (hb : ModulesBuilt o ms outs) :
+    {outs : List Mod.Out} (hb : ModulesBuilt o ms outs) (hw : LinkWords ms) :
     ∃ parts, PartsBuilt o ms parts ∧ outsOf parts = outs := by
   -- one compiled part for each module, chosen from its build, with the split's unit as its unit
   have key : ∀ i (hi : i < ms.length), ∃ P : Part, PartBuilt o ms[i] (Mod.sigsOf (outs.take i)) P ∧
@@ -476,7 +529,12 @@ theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : Li
     have hsig : ∀ sg ∈ out₀.imports, Mod.sigsOf (outs.take i) sg.name = some sg := by
       obtain ⟨imps, _, hI, -, himp, -⟩ := Mod.compile_ok hc
       rw [himp]; exact fun sg h => Mod.importSigs_name hI h
-    obtain ⟨P, ho, hs, hP0, hC, har⟩ := hP o s _ _ hc
+    -- a library module's functions take only words, and the root module's unit holds the entry
+    have hwd : s.top = none → ∀ sg ∈ out₀.exports, sg.conv.Words := fun ht => by
+      cases hr : ms[i].root with
+      | some p => obtain ⟨_, _, _, htop⟩ := Mod.front_root hf hr; simp [ht] at htop
+      | none => exact hw.compile_words (List.getElem_mem hi) hr hf hc
+    obtain ⟨P, ho, hs, hP0, hC, har⟩ := hP o s _ _ hc hwd
     subst hs
     have hsig' : ∀ sg ∈ (P.out.recordDecls ms[i].decls).imports, Mod.sigsOf (outs.take i) sg.name = some sg :=
       fun sg h => hsig sg (by simpa [Mod.Out.recordDecls, hP0] using h)
@@ -530,7 +588,7 @@ theorem modules_sound_words {o : Compile.Options} {ms : List ModSrc} {outs : Lis
     (hw : LinkWords ms) (hli : Mod.linkImage (Mod.x64Tgt o) outs = .ok img)
     (hwr : x64Linux.fmt.write img = .ok bs) : SoundFor x64Linux p bs := by
   have hbefore := hb.importsBefore
-  obtain ⟨parts, B, rfl⟩ := partsBuilt_of buildParts hb
+  obtain ⟨parts, B, rfl⟩ := partsBuilt_of buildParts hb hw
   obtain ⟨r, hlast, hroot, hcoh⟩ := hr.last
   -- the modules end with the root module, and the parts with its part
   obtain ⟨ms', rfl⟩ := List.getLast?_eq_some_iff.1 hlast

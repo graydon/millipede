@@ -16,20 +16,24 @@ a theorem proves it or when it is listed here.
   `Mod.build` link to bytes sound for the root program: `modules_sound_words` (Millipede/Link/ModBuild.lean)
   proves it when every exported function is word-only (`LinkWords`: no reference view, at most six
   parameters, a canonical result returned in words, and no reference view of an interface
-  definition). Reference exports and imports need the lent ranges of each export's signature in
-  the link proofs (`Part.lent`, `Part.answers`), the export run over `ExportConv` and the
-  importer's hooked reference calls; a by-value export returning through a result pointer needs
-  the same export run.
+  definition). Reference exports and imports need `LentAbi.Statement`, the export run over
+  `ExportConv` and the importer's hooked reference calls; a by-value export returning through a
+  result pointer needs the same export run.
+- `LentAbi.Statement` — Millipede/Link/ModuleAbi.lean — that each export of a compiled library
+  module meets its contract when calls lend it memory: `Part.answers` starts the open run with the
+  blocks the export's signature lends (`Part.blocksAt`), but `Part.abiFor_of` asks that every
+  function take only words (`Part.Words`), because the x64 backend's simulation relates only runs
+  without lent blocks. As stated it is false: `Part.AbiFor`'s precondition says nothing of the lent
+  ranges, so it admits calls whose lent bytes are not those the export reads. The contract for lent
+  memory is being redefined before this statement is restated.
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
   imports meet their interface definitions' contracts. A compile gives `Part.Compiled`
   (`Part.compiled_of_compile`), but the export contract is proved only at an `ExportSite`, which
-  needs the exporting module's split. The statement covers word exports only: every compiled part
-  lends nothing (`Part.Compiled.noLent`), which the module ABI (`Part.abiFor_of`, `Part.exps_quiet`)
-  and `LinkFacts.of_linkInOrder` need, so a reference export's `&mut` writes cannot meet `ImpSrcC`
-  until those proofs and `Part.answers` cover the lent ranges that each export's signature records
-  (`SigConv.lent` of `Mod.Sig.conv`), and an importer hooks only calls by
-  value, so `ImpLink.Ok` asks the word convention (`ExportConv.Words`).
+  needs the exporting module's split. The statement covers word exports only: a library part is
+  compiled only when its functions take only words (`Part.Compiled.words`), which the module ABI
+  needs until `LentAbi.Statement` is proved, and an importer hooks only calls by value, so
+  `ImpLink.Ok` asks the word convention (`ExportConv.Words`).
 - `ModulesSoundC.Statement` — Millipede/Link/HeadlineC.lean — that modules compiled alone by
   `Mod.build` and written by `Mod.objectC` give an object whose processes run as the root program
   under `SysLink` and `CAbi`: blocked on `ModulesSound.Statement` and on a C case of the open run

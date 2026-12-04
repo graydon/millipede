@@ -490,6 +490,8 @@ structure ExportOpen (o : Compile.Options) (modOf : String → String) (top : St
   coh : extras.Coh
   /-- the export's parameters are words in frame slots -/
   slot : src.SlotWords
+  /-- the export's convention takes only words, so a call lends it no memory -/
+  words : (P.conv j).Words
   /-- the module's export `j` is named by `src.fn` -/
   exp : ∃ sg, P.out.exports[j]? = some sg ∧ sg.name = src.fn.name
   /-- each import has a source contract -/

@@ -48,12 +48,12 @@ the contracts available before are, when the modules are compiled under one set 
 imports resolve and their signatures agree as the linker checks. -/
 theorem availOf_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all, P.Compiled)
     (ho : ∀ P ∈ all, P.o = o) (hag : SigsAgree all) :
-    ∀ (avail : List Export) (ps : List Part), (∀ P ∈ ps, P ∈ all) →
+    ∀ (avail : List Export) (ps : List Part), (∀ P ∈ ps, P ∈ all ∧ P.s.top = none) →
       (∀ e ∈ avail, ExpOf all e) →
       Resolves avail ps → ∀ e ∈ availOf avail ps, ExpOf all e
   | _, [], _, hav, _ => hav
   | avail, P :: ps, hsub, hav, ⟨hi, hr⟩ => by
-    have hP := hsub P List.mem_cons_self
+    obtain ⟨hP, ht⟩ := hsub P List.mem_cons_self
     have hlen : (P.out.imports.map (resolve avail)).length = P.base := by simp
     have hshape : ∀ g e, (P.out.imports.map (resolve avail))[g]? = some e →
         ImpShape P.k (Compile.x64C P.o) P.out g e := by
@@ -69,7 +69,8 @@ theorem availOf_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all
     · simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
       obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
       have hj : P.passes.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
-      exact ⟨P, hP, _, j, fn, hj, hex, hlen, rfl, Part.expsRead (C P hP) _ j fn hlen hshape hj hex, hshape⟩
+      exact ⟨P, hP, _, j, fn, hj, hex, hlen, rfl, (C P hP).words ht j,
+        Part.expsRead (C P hP) _ j fn ((C P hP).words ht j) hlen hshape hj hex, hshape⟩
 
 /-- A quiet run that passes no state of `avoid` passes no state of a smaller predicate `avoid'`. -/
 theorem QuietAt.mono {addr : UInt64} {Ctx : Memory → Prop}
@@ -210,7 +211,7 @@ theorem link_sites_sep {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {cfg 
 /-- A compiled module without the entry function meets the contract with its open Lin meanings
 under every choice of imports that stand for its signatures (`Part.abiFor_of`). -/
 theorem Part.abi {P : Part} (C : P.Compiled) (ht : P.s.top = none) : P.Abi :=
-  fun _ hI hshape => Part.abiFor_of C.run C.sel ht C.cg C.noLent C.live hI hshape
+  fun _ hI hshape => Part.abiFor_of C.run C.sel ht C.cg (C.words ht) C.live hI hshape
 
 /-- The imports that compiled module `P` resolves among the contracts `avail` stand for its
 signatures, when every contract of `avail` is an export of a module among `all` and each signature
@@ -271,7 +272,7 @@ theorem link_quiet {all : List Part} {o : Compile.Options}
     -- the exports of `P` run outside the code of the later modules
     have hexp : ∀ e ∈ (moduleOf P imps).exps,
         QuietHolds symTab Ctx (fun t => sitesOf symTab (ps ++ later) t.regs.rip) e :=
-      Part.exps_quiet (sitesOf symTab (ps ++ later)) (C P hP).run (C P hP).sel ht (C P hP).cg (C P hP).noLent
+      Part.exps_quiet (sitesOf symTab (ps ++ later)) (C P hP).run (C P hP).sel ht (C P hP).cg ((C P hP).words ht)
         (C P hP).live (C P hP).ar (List.length_map _) hshape hst hre
         (fun m h => hl m h P List.mem_cons_self) (hdist P List.mem_cons_self) hout
         fun e he => (hqa e (himps e he)).mono fun t h => by
@@ -287,7 +288,8 @@ theorem link_quiet {all : List Part} {o : Compile.Options}
           obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
           have hj : P.passes.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
           exact ⟨P, hP, _, j, fn, hj, hex, by simp, rfl,
-            Part.expsRead (C P hP) _ j fn (by simp) hshape hj hex, hshape⟩)
+            ((C P hP).words ht) j,
+            Part.expsRead (C P hP) _ j fn ((C P hP).words ht j) (by simp) hshape hj hex, hshape⟩)
         hr
         (fun e he => (List.mem_append.1 he).elim (fun he => (hqa e he).mono fun t h => hmono _ h)
           fun he => hexp e he)
@@ -319,7 +321,7 @@ compile read, under the conditions of `availOf_expOf`, when each of its signatur
 contract available after the other modules. -/
 theorem topImps_shape {ps : List Part} {T : Part} {o : Compile.Options}
     (C : ∀ P ∈ T :: ps, P.Compiled) (ho : ∀ P ∈ T :: ps, P.o = o) (hag : SigsAgree (T :: ps))
-    (hres : Resolves [] ps)
+    (hres : Resolves [] ps) (ht : ∀ P ∈ ps, P.s.top = none)
     (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf [] ps, e.name = sg.name) :
     (topImps ps T).length = T.base ∧
       ∀ g e, (topImps ps T)[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e := by
@@ -328,7 +330,7 @@ theorem topImps_shape {ps : List Part} {T : Part} {o : Compile.Options}
   obtain ⟨sg, hsg, rfl⟩ := he
   obtain ⟨hmem, hn⟩ := resolve_mem (hT sg (List.mem_of_getElem? hsg))
   exact impShape_of_expOf C ho hag List.mem_cons_self hsg
-    (availOf_expOf C ho hag [] ps (fun P hP => List.mem_cons_of_mem _ hP) (by simp) hres _ hmem) hn
+    (availOf_expOf C ho hag [] ps (fun P hP => ⟨List.mem_cons_of_mem _ hP, ht P hP⟩) (by simp) hres _ hmem) hn
 
 /-- In link order, the contracts available after compiled modules `ps` meet their contracts at
 symbol assignment `symTab` in context `Ctx` when those available before do and each module's

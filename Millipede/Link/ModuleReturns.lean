@@ -65,9 +65,9 @@ theorem not_dom_of_stuck {P : Part} {I : List Imp} {j : Nat}
     (hstuck : ∀ f, ArgsAt P.k vs f → ∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data ∧
       OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
-        (linEntry (P.base + j) f (rootFill h root bytes) w (Blocks.start (rootStart h so root))) ∧
+        (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)) ∧
       ∃ k t, (osem Millipede.X64.costModel (viewP P.out P.passes) I).run oracle
-          (linEntry (P.base + j) f (rootFill h root bytes) w (Blocks.start (rootStart h so root))) k = some t ∧
+          (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)) k = some t ∧
         ¬ OFinal (viewP P.out P.passes) t ∧
         ostep Millipede.X64.costModel (viewP P.out P.passes) I oracle t = none) :
     ¬ P.Dom I j oracle vs h w := by
@@ -92,10 +92,10 @@ theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : 
     (hplace : ∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data ∧
       OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
-        (linEntry (P.base + j) f (rootFill h root bytes) w (Blocks.start (rootStart h so root))))
+        (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)))
     (hend : ∀ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data →
-      let b := Blocks.start (rootStart h so root)
+      let b := P.blocksAt j vs h so root
       let h₀ := rootFill h root bytes
       OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) →
       ∃ n s, (osem Millipede.X64.costModel (viewP P.out P.passes) I).run oracle
@@ -113,12 +113,12 @@ theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : 
   have hret : ∀ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data →
       OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
-        (linEntry (P.base + j) f (rootFill h root bytes) w (Blocks.start (rootStart h so root))) →
+        (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)) →
       ∃ (m : Heap) (c : Nat), c ≤ clk ∧
         OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f
-          (rootFill h root bytes) w (Blocks.start (rootStart h so root)) ⟨r, m, w'⟩ c ∧
+          (rootFill h root bytes) w (P.blocksAt j vs h so root) ⟨r, m, w'⟩ c ∧
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle
-          (linEntry (P.base + j) f (rootFill h root bytes) w (Blocks.start (rootStart h so root))) := by
+          (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)) := by
     intro so root bytes hsz hap
     obtain ⟨n, s, hn, hs, hclk, hw, hrets, hC⟩ := hend so root bytes hsz hap
     refine ⟨s.mem, s.clock, hclk, ⟨n, s, hn, rfl, rfl, hw, ?_⟩, hC⟩
@@ -134,9 +134,9 @@ theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : 
   let Ends : Nat → Prop := fun c => ∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
     root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data ∧
     OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
-      (linEntry (P.base + j) f (rootFill h root bytes) w (Blocks.start (rootStart h so root))) ∧
+      (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)) ∧
     ∃ o', OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f
-      (rootFill h root bytes) w (Blocks.start (rootStart h so root)) o' c
+      (rootFill h root bytes) w (P.blocksAt j vs h so root) o' c
   have hub : ∀ c, Ends c → c ≤ clk := by
     rintro c ⟨so, root, bytes, hsz, hap, o', hr⟩
     obtain ⟨m, c', hle, hr', -⟩ := hret so root bytes hsz hap

@@ -896,7 +896,7 @@ theorem linkModulesWith (oS o : Compile.Options) (modOf : String → String) (to
   have hS := SrcLink.impsStack exportStack exportRefines L ps.length T (topImps ps T) hlast
   have hP := SrcLink.pinned exportRefines L ps.length T (topImps ps T) hlast
   have hX := SrcLink.impsExtend L ps.length T (topImps ps T) hlast
-  obtain ⟨hlen, hshape⟩ := topImps_shape C F.options F.sigsAgree F.resolves F.topResolves
+  obtain ⟨hlen, hshape⟩ := topImps_shape C F.options F.sigsAgree F.resolves ht F.topResolves
   -- its open bound fits the linker's stack
   have hroom := Nat.le_trans (entryRoom ps T o C F.options F.resolves F.topResolves F.sigsAgree htop
     F.exportsNodup) F.stack

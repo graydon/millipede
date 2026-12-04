@@ -50,9 +50,12 @@ structure Part.Compiled (P : Part) : Prop where
     ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0
   ar : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → P.ar j ≤ 6
   cg : P.cg = P.cgOf P.passes.pot.get
-  /-- the module lends its functions no memory of their callers, because every parameter of an
-  exported function is a word -/
-  noLent : P.lent = fun _ _ => []
+  /-- each function's convention is the one its signature records, and the default one for a
+  function past the signatures -/
+  conv : P.conv = fun j => ((P.out.exports[j]?).map Mod.Sig.conv).getD {}
+  /-- every function of a module without the entry function takes only words, which is what the
+  contracts of its exports cover -/
+  words : P.s.top = none → P.Words
 
 /-- The part of the x64 compile of module `s` under options `o` that returned `out` (data). It
 reruns the compile's passes and selection, takes as the argument words of function `j` its words
@@ -71,7 +74,7 @@ noncomputable def Part.ofCompile (o : Compile.Options) (s : Mod.Src) (out : Mod.
     | .ok sel => sel
     | .error _ => []
   let P : Part := ⟨o, s, out, ps, sel, fun j => min 6 (s.words.getD j 0 - Flat.FR), fun _ => 0,
-    fun _ _ => []⟩
+    fun j => ((out.exports[j]?).map Mod.Sig.conv).getD {}⟩
   { P with cg := P.cgOf P.passes.pot.get }
 
 /-- A successful x64 compile of a module gives the evidence `Part.Compiled` for its part
@@ -81,19 +84,25 @@ argument check; when the function has at most six argument words it is moreover 
 entry pair by `entryMapped`, which the compile's check `entryPinsOk` pins to the register of an
 argument word below the function's count. -/
 theorem Part.compiled_of_compile {o : Compile.Options} {s : Mod.Src}
-    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : Mod.compile (x64Tgt o) o s sigs = .ok out) :
+    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : Mod.compile (x64Tgt o) o s sigs = .ok out)
+    (hw : s.top = none → ∀ sg ∈ out.exports, sg.conv.Words) :
     (Part.ofCompile o s out).Compiled := by
   -- the compile ran the passes `ps` and the selection `sel`, which the part reruns
   obtain ⟨ps, M⟩ := ModRun.of_compile h
   obtain ⟨sel, hsel, -, -, -, hargs⟩ := M.emit_inv
   have hP : Part.ofCompile o s out =
       let P : Part := ⟨o, s, out, ps, sel, fun j => min 6 (s.words.getD j 0 - Flat.FR), fun _ => 0,
-    fun _ _ => []⟩
+    fun j => ((out.exports[j]?).map Mod.Sig.conv).getD {}⟩
       { P with cg := P.cgOf P.passes.pot.get } := by
     simp only [Part.ofCompile, M.passes, hsel]
   rw [hP]
   have F := PassFacts.of M.passes
-  refine ⟨M, hsel, fun j x hx => ?_, fun j fn _ _ => by dsimp only; omega, rfl, rfl⟩
+  refine ⟨M, hsel, fun j x hx => ?_, fun j fn _ _ => by dsimp only; omega, rfl, rfl, fun ht j => by
+    -- a function past the signatures has the default convention, which takes only words
+    show (((out.exports[j]?).map Mod.Sig.conv).getD {}).Words
+    cases hsg : out.exports[j]? with
+    | none => exact SigConv.words_default
+    | some sg => exact hw ht sg (List.mem_of_getElem? hsg)⟩
   change x ∈ RegAlloc.liveAt ps.lv (out.imports.length + j) 0 at hx
   show ∃ i, i < min 6 (s.words.getD j 0 - Flat.FR) ∧ x = Compile.x64K o + Compile.x64Args.getD i 0
   -- a function past the module's own has no live set
@@ -133,11 +142,14 @@ structure Part.OfCompile (P : Part) : Prop where
   ok : ∃ sigs, Mod.compile (x64Tgt P.o) P.o P.s sigs = .ok P.out
   /-- the part's passes, selection, argument words and constants are those `Part.ofCompile` takes -/
   eq : P = Part.ofCompile P.o P.s P.out
+  /-- every signature of a module without the entry function records a function that takes only
+  words -/
+  words : P.s.top = none → ∀ sg ∈ P.out.exports, sg.conv.Words
 
 /-- The part of a successful x64 compile has the evidence `Part.Compiled`. -/
 theorem Part.OfCompile.compiled {P : Part} (h : P.OfCompile) : P.Compiled := by
-  obtain ⟨⟨_, hc⟩, he⟩ := h
-  rw [he]; exact Part.compiled_of_compile hc
+  obtain ⟨⟨_, hc⟩, he, hw⟩ := h
+  rw [he]; exact Part.compiled_of_compile hc hw
 
 /-- The frame and data words of each own function of a compiled module fit x64's limit, which the
 selector checked when it selected the function. -/
@@ -175,10 +187,10 @@ structure Part.ExpRead (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) :
   /-- the precondition reads no byte -/
   preOnOwned : (P.exp imps j fn).PreOnOwned
 
-/-- The meaning of each export of a module that lends its functions no memory leaves every byte as
-it was, because the outcome it answers keeps the bytes of the entry outside the lent ranges and so
-does the meaning of an entry without an answer. -/
-theorem Part.exp_keeps (P : Part) (hl : P.lent = fun _ _ => []) (imps : List Export) (j : Nat)
+/-- The meaning of each export of a function that takes only words leaves every byte as it was,
+because the outcome it answers keeps the bytes of the entry outside the lent ranges, of which there
+are none, and so does the meaning of an entry without an answer. -/
+theorem Part.exp_keeps (P : Part) (imps : List Export) {j : Nat} (hw : (P.conv j).Words)
     (fn : Lin.Fn) : (P.exp imps j fn).Keeps := by
   intro oracle vs h w y _
   simp only [Part.exp, Answers.mean, answerOf]
@@ -187,7 +199,7 @@ theorem Part.exp_keeps (P : Part) (hl : P.lent = fun _ _ => []) (imps : List Exp
     obtain ⟨f, -, ⟨so, root, bytes, hsz, hap, -⟩, H⟩ := Classical.choose_spec hx
     obtain ⟨o', -, -, -, -, -, ho⟩ := H so root bytes hsz hap
     rw [ho]
-    simp [Outcome.keep, hl]
+    simp [Outcome.keep, P.lent_words hw]
   · rfl
 
 /-- On its domain, the meaning of an export of a compiled module returns the function's number of
@@ -223,7 +235,7 @@ the recorded one (`Part.sig_stack_le`). -/
 theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
     {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) (hex : P.exported j fn = true)
-    (hread : P.ExpRead imps j fn) {out : Mod.Out} {g : Nat} {sg : Mod.Sig}
+    (hw : (P.conv j).Words) (hread : P.ExpRead imps j fn) {out : Mod.Out} {g : Nat} {sg : Mod.Sig}
     (hg : out.imports[g]? = some sg) (hsg : P.out.exports[j]? = some sg) :
     ImpShape P.k (Compile.x64C P.o) out g (P.exp imps j fn) := by
   have MR := C.run
@@ -239,11 +251,11 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI :
     rw [hg] at h; cases h; rfl
   refine
     { sig := ⟨sg, hg, Part.name_eq hsg, hrets.symm⟩
-      ownsNone := P.exp_ownsNone C.noLent imps j fn
+      ownsNone := P.exp_ownsNone imps hw fn
       fits := ⟨h6, hr2⟩
       onOwned := hread.onOwned
       preOnOwned := hread.preOnOwned
-      keeps := P.exp_keeps C.noLent imps j fn
+      keeps := P.exp_keeps imps hw fn
       retsLen := Part.exp_retsLen hj
       overLe := fun _ _ _ _ => Nat.le_add_left _ _
       reads := fun sg' h i _ hr => by
@@ -340,19 +352,19 @@ are equal. The linker checks this of the modules it links, which export each nam
 def SigsAgree (ps : List Part) : Prop :=
   ∀ P ∈ ps, ∀ P' ∈ ps, ∀ sg ∈ P.out.imports, ∀ sg' ∈ P'.out.exports, sg'.name = sg.name → sg' = sg
 
-/-- Export `e` is the export of an own function of a module among `all`, built with as many imports
-as that module has, each of which can stand for the signature that module's compile read, that
-reads no byte of memory on the entries that meet its precondition (proof-only). -/
+/-- Export `e` is the export of an own function of a module among `all` that takes only words, built
+with as many imports as that module has, each of which can stand for the signature that module's
+compile read, and it reads no byte of memory on the entries that meet its precondition (proof-only). -/
 def ExpOf (all : List Part) (e : Export) : Prop :=
   ∃ P ∈ all, ∃ (imps : List Export) (j : Nat) (fn : Lin.Fn), P.passes.p[j]? = some fn ∧
-    P.exported j fn = true ∧ imps.length = P.base ∧ e = P.exp imps j fn ∧ P.ExpRead imps j fn ∧
-    ∀ g e', imps[g]? = some e' → ImpShape P.k (Compile.x64C P.o) P.out g e'
+    P.exported j fn = true ∧ imps.length = P.base ∧ e = P.exp imps j fn ∧ (P.conv j).Words ∧
+    P.ExpRead imps j fn ∧ ∀ g e', imps[g]? = some e' → ImpShape P.k (Compile.x64C P.o) P.out g e'
 
 /-- Each export of compiled module `P` reads no byte of memory on the entries that meet its
 precondition, with any imports that can stand for the signatures `P` was compiled against
 (proof-only). -/
 def Part.ExpsRead (P : Part) : Prop :=
-  ∀ (imps : List Export) (j : Nat) (fn : Lin.Fn), imps.length = P.base →
+  ∀ (imps : List Export) (j : Nat) (fn : Lin.Fn), (P.conv j).Words → imps.length = P.base →
     (∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) →
     P.passes.p[j]? = some fn → P.exported j fn = true → P.ExpRead imps j fn
 
@@ -363,7 +375,7 @@ theorem impShape_of_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈
     (ho : ∀ P ∈ all, P.o = o) (hag : SigsAgree all) {P : Part} (hP : P ∈ all) {g : Nat}
     {sg : Mod.Sig} (hg : P.out.imports[g]? = some sg) {e : Export} (he : ExpOf all e)
     (hn : e.name = sg.name) : ImpShape P.k (Compile.x64C P.o) P.out g e := by
-  obtain ⟨P', hP', imps, j, fn, hj, hex, hI, rfl, hread, hsh⟩ := he
+  obtain ⟨P', hP', imps, j, fn, hj, hex, hI, rfl, hw, hread, hsh⟩ := he
   have MR := (C P' hP').run
   have hlen : P'.out.exports.length = P'.passes.p.length := by
     have L := (PassFacts.of MR.passes).lengths
@@ -375,7 +387,7 @@ theorem impShape_of_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈
   have heq : sg' = sg := hag P hP P' hP' sg (List.mem_of_getElem? hg) sg' (List.mem_of_getElem? hsg')
     (by rw [← Part.name_eq hsg']; exact hn)
   subst heq
-  have h := Part.impShape_exp (C P' hP') hI hsh hj hex hread hg hsg'
+  have h := Part.impShape_exp (C P' hP') hI hsh hj hex hw hread hg hsg'
   show ImpShape (Compile.x64K P.o) (Compile.x64C P.o) P.out g _
   rw [ho P hP, ← ho P' hP']
   exact h
@@ -493,7 +505,7 @@ alike in both memories, or bytes it wrote itself (`writtenBeforeRead_root`), so 
 ends it alike. Then `oreturns_flex` ends the run from the second frame alike, and the second answer
 bounds that run's clock. -/
 theorem Part.answers_le {P : Part} {imps : List Export} {j : Nat} (C : P.Compiled)
-    (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
+    (hw : (P.conv j).Words) (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
     {oracle : Oracle} {vs : List UInt64}
     {h h' : Flat.Heap} {w : World} {o o' : Outcome} {clk clk' : Nat} (hlen : vs.length = P.ar j)
@@ -505,6 +517,7 @@ theorem Part.answers_le {P : Part} {imps : List Export} {j : Nat} (C : P.Compile
     obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp P.k = im := by
       simpa [List.getElem?_map] using him
     exact (hshape g e he).blind
+  simp only [Part.answers, P.blocksAt_words hw] at ha ha'
   -- the placement that reaches the first answer's clock
   obtain ⟨f₁, hA₁, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall₁⟩ := ha
   obtain ⟨f₂, hA₂, -, hall₂⟩ := ha'
@@ -538,22 +551,22 @@ theorem Part.answers_le {P : Part} {imps : List Export} {j : Nat} (C : P.Compile
 world agree on the returned words, the world and the clock, because each clock is at most the
 other (`Part.answers_le`). -/
 theorem Part.answers_agree {P : Part} {imps : List Export} {j : Nat} (C : P.Compiled)
-    (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
+    (hw : (P.conv j).Words) (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
     {oracle : Oracle} {vs : List UInt64}
     {h h' : Flat.Heap} {w : World} {o o' : Outcome} {clk clk' : Nat} (hlen : vs.length = P.ar j)
     (ha : P.answers (imps.map (Export.imp P.k)) j oracle vs h w o clk)
     (ha' : P.answers (imps.map (Export.imp P.k)) j oracle vs h' w o' clk') :
     o.rets = o'.rets ∧ o.world = o'.world ∧ clk = clk' := by
-  obtain ⟨hr, hw, hle⟩ := Part.answers_le C hne hI hshape hlen ha ha'
-  exact ⟨hr, hw, Nat.le_antisymm hle (Part.answers_le C hne hI hshape hlen ha' ha).2.2⟩
+  obtain ⟨hr, hwd, hle⟩ := Part.answers_le C hw hne hI hshape hlen ha ha'
+  exact ⟨hr, hwd, Nat.le_antisymm hle (Part.answers_le C hw hne hI hshape hlen ha' ha).2.2⟩
 
 /-- An export of a compiled module, with imports that can stand for its signatures, reads no byte on
 the entries that meet its precondition when its domain reads no byte. The precondition is the
 domain, so entries from two memories both have answers, which agree (`Part.answers_agree`), and the
 export owns no byte. -/
 theorem Part.expRead_of {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn} (C : P.Compiled)
-    (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
+    (hw : (P.conv j).Words) (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
     (hdom : ∀ oracle (vs : List UInt64) (h h' : Flat.Heap) w, vs.length = P.ar j →
       P.Dom (imps.map (Export.imp P.k)) j oracle vs h w → P.Dom (imps.map (Export.imp P.k)) j oracle vs h' w) :
@@ -562,9 +575,9 @@ theorem Part.expRead_of {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn} 
     ⟨hdom oracle vs h h' w hlen, hdom oracle vs h' h w hlen⟩⟩
   -- the answers chosen from the two memories agree, and the export owns no byte
   simp only [Part.exp, Part.sig] at hlen hp hp' ⊢
-  obtain ⟨hr, hw, hc⟩ := Part.answers_agree C hne hI hshape hlen (answerOf_spec hp) (answerOf_spec hp')
-  refine ⟨hr, hw, fun y hy => ?_, ?_⟩
-  · obtain ⟨r, hr, -⟩ := hy; simp [C.noLent] at hr
+  obtain ⟨hr, hwd, hc⟩ := Part.answers_agree C hw hne hI hshape hlen (answerOf_spec hp) (answerOf_spec hp')
+  refine ⟨hr, hwd, fun y hy => ?_, ?_⟩
+  · obtain ⟨r, hr, -⟩ := hy; simp [P.lent_words hw] at hr
   · simp only [Answers.cost] at hc ⊢; rw [hc]
 
 /-- The domain of an export of a compiled module reads no byte: an entry with the same words, oracle
@@ -576,7 +589,7 @@ from the second memory moves back to the first (`oapart_back`), where the first 
 which then moves forward again. -/
 theorem Part.dom_move {P : Part} {imps : List Export} {j : Nat}
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
-    {oracle : Oracle} {vs : List UInt64} {h h' : Flat.Heap} {w : World} (hl : P.lent j vs = [])
+    {oracle : Oracle} {vs : List UInt64} {h h' : Flat.Heap} {w : World} (hw : (P.conv j).Words)
     (hd : P.Dom (imps.map (Export.imp P.k)) j oracle vs h w) :
     P.Dom (imps.map (Export.imp P.k)) j oracle vs h' w := by
   have hblind : ∀ g im, Imp.ofList (imps.map (Export.imp P.k)) g = some im → im.Blind := by
@@ -588,6 +601,7 @@ theorem Part.dom_move {P : Part} {imps : List Export} {j : Nat}
   have hW : ∀ (root : Millipede.Block) (bytes : Nat → UInt8) (hA hB : Flat.Heap) y,
       (y - root.base).toNat < root.size → rootFill hA root bytes y = rootFill hB root bytes y :=
     fun root bytes hA hB y hy => by rw [rootFill_inside hy, rootFill_inside hy]
+  simp only [Part.Dom, Part.answers, P.blocksAt_words hw] at hd ⊢
   obtain ⟨o, clk, f, hf, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := hd
   refine ⟨{ o with bytes := h' }, clk, f, hf, ⟨so, root, bytes, hsz, ?_⟩, fun so' root' bytes' hsz' hap' => ?_⟩
   · -- the placement that reaches the clock, from the second memory
@@ -606,15 +620,15 @@ theorem Part.dom_move {P : Part} {imps : List Export} {j : Nat}
     refine ⟨o₂, clk', hle, hr₂, callsMeet_agree (m := rootFill h' root' bytes') hblind
       (hW root' bytes' h h') hwb hc, fun hh => ?_, ?_⟩
     · rw [hrets]; exact hhalt (by rw [← hworld]; exact hh)
-    · simp only [Outcome.keep, hl, List.any_nil, Bool.false_eq_true, ite_false]
+    · simp only [Outcome.keep, P.lent_words hw, List.any_nil, Bool.false_eq_true, ite_false]
       cases o₂; cases o'; simp_all
 
 /-- Each export of a compiled module reads no byte on the entries that meet its precondition, by
 `Part.expRead_of` with the domain moved between memories by `Part.dom_move`. -/
 theorem Part.expsRead {P : Part} (C : P.Compiled) : P.ExpsRead := by
-  intro imps j fn hI hshape hfn _
+  intro imps j fn hw hI hshape hfn _
   have hne : P.passes.p ≠ [] := by rintro h; rw [h] at hfn; simp at hfn
-  exact Part.expRead_of C hne hI hshape fun _ _ _ _ _ _ hd => Part.dom_move hshape (by rw [C.noLent]) hd
+  exact Part.expRead_of C hw hne hI hshape fun _ _ _ _ _ _ hd => Part.dom_move hshape hw hd
 
 /-- A run of the open semantics from states related by `ORel` is matched by a run of the same
 length to related states, when every call of an import that the first run makes before its last

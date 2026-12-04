@@ -11,9 +11,10 @@ A caller in another module sees a function only through its signature, so the si
 how each parameter arrives in the argument words and how the declared result comes back. A
 parameter is a word, a reference or a slice (`ParamKind`). The result comes back in the returned
 words, through memory at an address the caller passes as a hidden first argument word, or not at
-all when it has no bytes (`RetWay`). `SigConv.lent` reads the writable ranges a call lends the
-function off its C argument words, and a function that is lent none owns all it writes
-(`SigConv.lent_owned`). `RefDef.conv` reads this convention off the parameter modes and
+all when it has no bytes (`RetWay`). `SigConv.ranges` reads the ranges a call lends the
+function off its C argument words, and `SigConv.lent` the writable ones among them. A function that
+has no `&mut` parameter and no result in memory is lent no writable range (`SigConv.lent_owned`),
+and one that takes only words is lent none at all (`SigConv.ranges_words`). `RefDef.conv` reads this convention off the parameter modes and
 the declared result of a function with reference parameters, and `FnDef.conv` off a function whose
 parameters are all passed by value.
 -/
@@ -101,36 +102,55 @@ def FnDef.conv (f : FnDef) : SigConv :=
   ⟨f.params.map fun _ => .word, f.params.map fun _ => 0,
     if f.body.wordRet then .words else if 0 < f.ret.size then .ptr else .none, f.ret.size⟩
 
-/-- The writable ranges that parameters of kinds `ks` and sizes `ns` lend, each as an address and
-a number of bytes, read from their argument words `ws`, which hold each parameter's words in turn:
-a `&mut` reference lends its referent's bytes at its address, and a `&mut` slice the bytes of the
-cells it views. This is data. -/
-def mutRanges : List ParamKind → List Nat → List UInt64 → List (UInt64 × Nat)
+/-- The ranges that parameters of kinds `ks` and sizes `ns` lend, each as an address, a number of
+bytes and whether the callee may write it, read from their argument words `ws`, which hold each
+parameter's words in turn: a reference lends its referent's bytes at its address, and a slice the
+bytes of the cells it views. This is data. -/
+def argRanges : List ParamKind → List Nat → List UInt64 → List (UInt64 × Nat × Bool)
   | k :: ks, n :: ns, ws =>
     (match k, ws with
-      | .ref true, a :: _ => [(a, n)]
-      | .slice true, a :: c :: _ => [(a, c.toNat * n)]
-      | _, _ => []) ++ mutRanges ks ns (ws.drop k.words)
+      | .ref m, a :: _ => [(a, n, m)]
+      | .slice m, a :: c :: _ => [(a, c.toNat * n, m)]
+      | _, _ => []) ++ argRanges ks ns (ws.drop k.words)
   | _, _, _ => []
 
-/-- Parameters none of whose kinds is writable lend no writable range. -/
-theorem mutRanges_nil : ∀ {ks : List ParamKind} (ns : List Nat) (ws : List UInt64),
-    (∀ k ∈ ks, k.isMut = false) → mutRanges ks ns ws = []
-  | [], _, _, _ => by simp [mutRanges]
-  | _ :: _, [], _, _ => by simp [mutRanges]
-  | k :: ks, n :: ns, ws, h => by
-    have hk := h k (by simp)
-    have ih := mutRanges_nil (ks := ks) ns (ws.drop k.words) fun k' hk' => h k' (List.mem_cons_of_mem k hk')
-    rcases k with _ | ⟨_ | _⟩ | ⟨_ | _⟩ <;> simp_all [mutRanges, ParamKind.isMut]
+/-- A writable range lent by parameters comes from a writable parameter. -/
+theorem argRanges_mut : ∀ {ks : List ParamKind} {ns : List Nat} {ws : List UInt64} {r : UInt64 × Nat × Bool},
+    r ∈ argRanges ks ns ws → r.2.2 = true → ∃ k ∈ ks, k.isMut = true
+  | [], _, _, _, h, _ => by simp [argRanges] at h
+  | _ :: _, [], _, _, h, _ => by simp [argRanges] at h
+  | k :: ks, n :: ns, ws, r, h, hm => by
+    simp only [argRanges, List.mem_append] at h
+    rcases h with h | h
+    · refine ⟨k, List.mem_cons_self, ?_⟩
+      rcases k with _ | m | m <;> rcases ws with _ | ⟨a, _ | ⟨c, _⟩⟩ <;>
+        simp_all [ParamKind.isMut]
+    · obtain ⟨k', hk', h'⟩ := argRanges_mut h hm
+      exact ⟨k', List.mem_cons_of_mem _ hk', h'⟩
 
-/-- The writable ranges that a call of a function of convention `c` lends it, read from its C
-argument words `vs`: the result's bytes at the address in the first word when the result comes
-back through memory, then the ranges of the `&mut` parameters, whose words C passes last parameter
-first. This is data. -/
-def SigConv.lent (c : SigConv) (vs : List UInt64) : List (UInt64 × Nat) :=
+/-- Parameters that are all words lend no range. -/
+theorem argRanges_words : ∀ {ks : List ParamKind} (ns : List Nat) (ws : List UInt64),
+    (∀ k ∈ ks, k = .word) → argRanges ks ns ws = []
+  | [], _, _, _ => by simp [argRanges]
+  | _ :: _, [], _, _ => by simp [argRanges]
+  | k :: ks, n :: ns, ws, h => by
+    obtain rfl := h k List.mem_cons_self
+    simpa [argRanges, ParamKind.words] using
+      argRanges_words ns (ws.drop 1) fun k' hk' => h k' (List.mem_cons_of_mem _ hk')
+
+/-- The ranges that a call of a function of convention `c` lends it, read from its C argument words
+`vs`, each with whether the function may write it: the result's bytes at the address in the first
+word when the result comes back through memory, writable, then the referents of the reference and
+slice parameters, whose words C passes last parameter first. This is data. -/
+def SigConv.ranges (c : SigConv) (vs : List UInt64) : List (UInt64 × Nat × Bool) :=
   match c.ret with
-  | .ptr => (vs.headD 0, c.resSize) :: mutRanges c.kinds.reverse c.sizes.reverse (vs.drop 1)
-  | _ => mutRanges c.kinds.reverse c.sizes.reverse vs
+  | .ptr => (vs.headD 0, c.resSize, true) :: argRanges c.kinds.reverse c.sizes.reverse (vs.drop 1)
+  | _ => argRanges c.kinds.reverse c.sizes.reverse vs
+
+/-- The writable ranges among those a call of a function of convention `c` lends it, each as an
+address and a number of bytes. This is data. -/
+def SigConv.lent (c : SigConv) (vs : List UInt64) : List (UInt64 × Nat) :=
+  (c.ranges vs).filterMap fun r => if r.2.2 then some (r.1, r.2.1) else none
 
 /-- A function of convention `c` owns all it writes: it has no `&mut` parameter and returns no
 result through memory. This is proof-only evidence. -/
@@ -140,16 +160,46 @@ structure SigConv.Owned (c : SigConv) : Prop where
   /-- the result does not come back through memory -/
   noPtr : c.ret ≠ .ptr
 
-/-- A function that owns all it writes is lent no range. -/
+/-- A function that owns all it writes is lent no writable range. -/
 theorem SigConv.lent_owned {c : SigConv} (h : c.Owned) (vs : List UInt64) : c.lent vs = [] := by
-  unfold SigConv.lent
-  cases hr : c.ret
-  · exact mutRanges_nil _ _ fun k hk => h.noMut k (List.mem_reverse.1 hk)
-  · exact absurd hr h.noPtr
-  · exact mutRanges_nil _ _ fun k hk => h.noMut k (List.mem_reverse.1 hk)
+  -- every range comes from a parameter, and none is writable
+  have hr : ∀ r ∈ c.ranges vs, r.2.2 = false := by
+    intro r hr
+    cases hm : r.2.2
+    · rfl
+    · have hr' : r ∈ argRanges c.kinds.reverse c.sizes.reverse
+          (match c.ret with | .ptr => vs.drop 1 | _ => vs) := by
+        unfold SigConv.ranges at hr; cases hc : c.ret <;> simp_all; exact absurd hc h.noPtr
+      obtain ⟨k, hk, hkm⟩ := argRanges_mut hr' hm
+      simp [h.noMut k (List.mem_reverse.1 hk)] at hkm
+  simp only [SigConv.lent, List.filterMap_eq_nil_iff]
+  intro r hm; simp [hr r hm]
 
-/-- A function with parameters by value whose result comes back in words owns all it writes. -/
-theorem FnDef.conv_owned {f : FnDef} (h : f.body.wordRet = true) : f.conv.Owned :=
-  ⟨by simp [FnDef.conv, ParamKind.isMut], by simp [FnDef.conv, h]⟩
+/-- A function of convention `c` takes only words and returns no result through memory, so a call
+lends it no range at all. This is proof-only evidence. -/
+structure SigConv.Words (c : SigConv) : Prop where
+  /-- every parameter is a word -/
+  words : ∀ k ∈ c.kinds, k = .word
+  /-- the result does not come back through memory -/
+  noPtr : c.ret ≠ .ptr
+
+/-- A call of a function that takes only words lends it no range. -/
+theorem SigConv.ranges_words {c : SigConv} (h : c.Words) (vs : List UInt64) : c.ranges vs = [] := by
+  unfold SigConv.ranges
+  cases hc : c.ret
+  · exact argRanges_words _ _ fun k hk => h.words k (List.mem_reverse.1 hk)
+  · exact absurd hc h.noPtr
+  · exact argRanges_words _ _ fun k hk => h.words k (List.mem_reverse.1 hk)
+
+/-- A call of a function that takes only words lends it no writable range. -/
+theorem SigConv.lent_words {c : SigConv} (h : c.Words) (vs : List UInt64) : c.lent vs = [] := by
+  simp [SigConv.lent, SigConv.ranges_words h]
+
+/-- The default convention, of a function that the signature records nothing for, takes only words. -/
+theorem SigConv.words_default : ({} : SigConv).Words := ⟨by simp, by simp⟩
+
+/-- A function with parameters by value whose result comes back in words takes only words. -/
+theorem FnDef.conv_words {f : FnDef} (h : f.body.wordRet = true) : f.conv.Words :=
+  ⟨by simp [FnDef.conv], by simp [FnDef.conv, h]⟩
 
 end Millipede

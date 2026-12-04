@@ -480,14 +480,20 @@ theorem linkMods_shape {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ 
     (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
       ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
+    (ht : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length → P.s.top = none)
     {m : Nat} {P : Part} {imps : List Export} (hx : (linkMods parts)[m]? = some (P, imps)) :
     ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e := by
   rw [linkMods_get] at hx
   obtain ⟨P', hP, hx⟩ := Option.map_eq_some_iff.1 hx
   cases hx
   -- every contract available before module `m` is an export of a module of the link
+  have hm : m < parts.length := by simpa using (List.getElem?_eq_some_iff.1 hP).1
   have hav := availOf_expOf C ho hag [] (parts.take m)
-    (fun Q hQ => List.mem_of_mem_take hQ)
+    (fun Q hQ => by
+      -- a module before module `m` is not the last, so it holds no entry function
+      obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hQ
+      simp only [List.length_take] at hi
+      exact ⟨List.mem_of_mem_take hQ, ht i _ (by simp [List.getElem?_take, show i < m by omega]) (by omega)⟩)
     (by simp)
     (resolves_of_get [] _ fun i Q hQ => by
       have hi : i < m := by
@@ -520,7 +526,7 @@ theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ par
     (ht : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length → P.s.top = none) :
     ∀ m x, (linkMods parts)[m]? = some x → m + 1 < (linkMods parts).length → x.Ok := by
   intro m x hx hlast
-  have hshape := linkMods_shape C ho hag hres hx
+  have hshape := linkMods_shape C ho hag hres ht hx
   rw [linkMods_get] at hx
   obtain ⟨P, hP, rfl⟩ := Option.map_eq_some_iff.1 hx
   have hlen : (linkMods parts).length = parts.length := by simp [linkMods]
