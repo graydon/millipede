@@ -75,6 +75,10 @@ public import Tests.ModuleOf
 
 public import Millipede.Link.SrcConv
 public import Millipede.Link.SrcConvHook
+public import Millipede.Link.SrcOpenHooksR
+public import Millipede.Link.RefLink
+public import Millipede.Link.RefAnswer
+public import Millipede.Link.SrcDomRef
 public import Millipede.Link.HeadlineC
 public import Millipede.Target.X64.AbiExtC
 public import Millipede.Link.C.OpenRunC

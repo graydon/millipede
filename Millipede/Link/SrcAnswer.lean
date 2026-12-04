@@ -49,14 +49,18 @@ theorem impsBefore_stack {maps : Array (Array RegAlloc.LocMap)} {I : List Imp} {
   rw [h'] at hg; cases hg
   exact Nat.le_refl _
 
+/-- A part that compiled some export runs the passes on some function. -/
+theorem Part.exports_ne {P : Part} (hC : P.Compiled) {j : Nat} {sg : Mod.Sig}
+    (hexp : P.out.exports[j]? = some sg) : P.passes.p ≠ [] := by
+  rw [hC.run.exports.choose_spec] at hexp
+  intro h0
+  simp [Mod.expsOf, h0] at hexp
+
 /-- A compiled export runs the passes on some function. -/
 theorem ExportOpen.passes_ne {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {src : ExportSrc} {j : Nat}
-    {I : List Imp} (X : ExportOpen o modOf top extras p parts P src j I) : P.passes.p ≠ [] := by
-  obtain ⟨sg, hexp, -⟩ := X.exp
-  rw [X.compiled.run.exports.choose_spec] at hexp
-  intro h0
-  simp [Mod.expsOf, h0] at hexp
+    {I : List Imp} (X : ExportOpen o modOf top extras p parts P src j I) : P.passes.p ≠ [] :=
+  Part.exports_ne X.compiled X.exp.choose_spec.1
 
 /-- A compiled export's function in the allocated view has the block size of the frame of the
 added function's body. The passes keep the block size of the function in the view before them
@@ -262,7 +266,7 @@ theorem srcPreDom {o : Compile.Options} {modOf : String → String} {top : Strin
   obtain ⟨out, clk, ⟨n, s, hn, hclk, -, hw, hend⟩, hM, hle, hcore⟩ :=
     exportAnswer X hstk hpin hsafe hG hf hsz hA
   refine ⟨n, s, hn, hend.imp id fun ⟨fn, a, b, c, _⟩ => ⟨fn, a, b, c⟩, hclk ▸ hle, ?_, ?_, hM,
-    fun y hy => by simp [P.lent_words X.words] at hy⟩
+    fun _ y hy => by simp [P.lent_words X.words] at hy⟩
   all_goals cases hwh : w.halted
   · -- a running world ends with the Core world
     simp only [Bool.false_eq_true, ↓reduceIte]; rw [hw]; exact (hcore hwh).world

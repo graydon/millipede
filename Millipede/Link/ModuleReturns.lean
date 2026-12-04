@@ -82,8 +82,8 @@ the argument words in their pinned locations, some placement of the export's blo
 guard `OSepAt` while its calls of imports meet their preconditions, and the open run from every such
 placement reaches its end within the clock `clk`, with the world `w'` and, unless the world has
 halted, the returned words `rets`, and every call of an import that it makes meets the import's
-precondition, and the end's memory holds the bytes `lent` in the export's writable lent ranges,
-when the export has no shared lent range. The outcome is `endOf` such an end, as `answers` asks: a
+precondition, and a running end's memory holds the bytes `lent` in the export's writable lent
+ranges, when the export has no shared lent range. The outcome is `endOf` such an end, as `answers` asks: a
 returning end gives those words, the bytes `lent` in the writable lent ranges and the bytes at entry
 elsewhere, and a halted one zeros and the entry's bytes. A function lent no range meets the
 condition on the bytes with any `lent`.
@@ -108,7 +108,8 @@ theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : 
         (s.world.halted = false → ∃ fn, (viewP P.out P.passes).funs[s.fn]? = some fn ∧
           fn.ret.map (·.eval s.frame) = rets) ∧
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) ∧
-        ∀ y, (P.lent j vs).any (fun r => (y - r.1).toNat < r.2) = true → s.mem y = lent y) :
+        (s.world.halted = false → ∀ y, (P.lent j vs).any (fun r => (y - r.1).toNat < r.2) = true →
+          s.mem y = lent y)) :
     P.Dom I j oracle vs h w := by
   classical
   -- the returned words: zeros when the world has halted, `rets` otherwise
@@ -124,10 +125,11 @@ theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : 
           (rootFill h root bytes) w (P.blocksAt j vs h so root) ⟨r, m, w'⟩ c ∧
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle
           (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)) ∧
-        ∀ y, (P.lent j vs).any (fun r => (y - r.1).toNat < r.2) = true → m y = lent y := by
+        (w'.halted = false → ∀ y, (P.lent j vs).any (fun r => (y - r.1).toNat < r.2) = true →
+          m y = lent y) := by
     intro so root bytes hsz hap
     obtain ⟨n, s, hn, hs, hclk, hw, hrets, hC, hlb⟩ := hend so root bytes hsz hap
-    refine ⟨s.mem, s.clock, hclk, ⟨n, s, hn, rfl, rfl, hw, ?_⟩, hC, hlb⟩
+    refine ⟨s.mem, s.clock, hclk, ⟨n, s, hn, rfl, rfl, hw, ?_⟩, hC, fun hh => hlb (hw ▸ hh)⟩
     -- a running end is at `ret` of the function whose returned words are `rets`
     by_cases hh : s.world.halted = true
     · exact Or.inl hh
@@ -185,7 +187,7 @@ theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : 
       and_true]
     funext y
     split
-    · next hy => exact (hlb y hy).symm
+    · next hy => exact (hlb (Bool.eq_false_iff.2 hh) y hy).symm
     · rfl
 
 end Part

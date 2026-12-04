@@ -8,24 +8,24 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
-- `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone, each
-  from its own functions and the interface definitions of its imports, link to bytes sound for the
-  root program: no compiler of one module from its own source exists yet, so the statement takes
-  it as a parameter `build`.
 - `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone by
   `Mod.build` link to bytes sound for the root program: `modules_sound_words` (Millipede/Link/ModBuild.lean)
   proves it when every exported function is word-only (`LinkWords`: no reference view, at most six
   parameters, a canonical result returned in words, and no reference view of an interface
-  definition). Reference exports and imports need the export run over
-  `ExportConv` and the importer's hooked reference calls; a by-value export returning through a
-  result pointer needs the same export run. The front compiles a reference export as `refRootCode`,
-  and its open Lin call in a module of the front's split ends with the Core result
-  (`exportRunRef_split`, Millipede/Link/SrcOpenRefProg.lean), but nothing yet turns `RefEnd` into
-  `CoreAnswersC`, and the build proofs (`Mod.front_ok_words`) still read the split of a module
-  without reference exports. `Part.answers` also asks every placement for one outcome, so
-  `Part.dom_of_ends` needs every end to leave the same bytes in the writable lent ranges, which
-  Core fixes neither at a halted end nor in the padding of a written referent or of a result in
-  memory.
+  definition). For a reference export whose result comes back in words, whose `&mut` referents
+  and result have canonical types, which takes no shared reference and whose signature passes no
+  slice and no owned parameter by address (`RefDef.wholeConv`), `srcPreDomRef`
+  (Millipede/Link/SrcDomRef.lean) puts a C caller's entry in the export's domain, but no link proof
+  uses it yet: the export contract (`ImpSrcC`) still needs the chosen answer related to the Core
+  result, importers need `OpenHooksR` from the link, and the build proofs (`Mod.front_ok_words`)
+  still read the split of a module without reference exports. A shared reference parameter needs
+  `Part.dom_of_ends` to give `SharedApart`, the run property that no store hits a shared range,
+  which no pass lemma carries yet.
+- `RefViewsAgree.Statement` — Millipede/Link/RefLink.lean — that the front accepts only modules
+  whose reference views agree with their added functions (`ModSrc.ViewsAgree`: the table finds
+  `d.toFnDef` by the name of each view `d`). The front cannot compare a function with a view's
+  `toFnDef` because Core terms have no decidable equality, so the agreement must come from how
+  `#mp_mod_srcs` builds a module's functions from its views.
 - `BuildConvs.Statement` — Millipede/Link/BuildConvs.lean — that every export of a module built
   by `Mod.build` meets the contract of the convention its signature records: slices lending the
   cells their length word counts, owned parameters outside frame slots passed as the addresses of
@@ -37,14 +37,6 @@ a theorem proves it or when it is listed here.
   answers at every call site, including views of some of a slice's cells: `importRefHook` proves
   it only at call sites with whole views (`RefHookSoundW`) and for kinds without slices or copies
   (`RModes.paramKinds`), and it needs the same `ParamDenotes` change.
-- `LentAbi.Statement` — Millipede/Link/ModuleAbi.lean — that each export of a compiled library
-  module meets its contract when calls lend it memory. `Part.abiFor_of` proves it for functions
-  that take only words (`Part.Words`); the general case needs the x64 backend's simulation to relate
-  an open run with lent blocks to the machine's run, keeping the lent bytes on either side of the
-  stack but for Lin's stores, with stores into writable memory from `SharedApart` and `Pre.lent`.
-  A `&` or `&mut` parameter of an array type is recorded as one word (`.ref`), as the code passes it,
-  so its lent range is the whole type's bytes even when the caller lends a shorter view; recording it
-  as a slice needs the code to pass the view's length.
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
   imports meet their interface definitions' contracts. A compile gives `Part.Compiled`
