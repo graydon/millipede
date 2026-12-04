@@ -339,7 +339,7 @@ theorem abiOps_laws (hk : k ≤ 10 ∧ c ≤ 14) (hab : mb.abi = true) :
     refine ⟨t₂, by simpa using (⟨hrun1, hall1.mono fun x hx => ⟨j, Nat.le_refl _, by omega,
         hx.trans hsp'⟩⟩ : Sel.Leg (A := arch) linux oracle (Sel.SpFrom lo N j) t cy _ t₁).trans L₂,
       hpc2, by simpa [conv] using hsp2, by rw [hm2, hm1], by rw [hw2, hw1], fun i hi => ?_,
-      fun y hy => ?_, fun _ _ => trivial⟩
+      fun y hy => ?_, trivial, fun _ _ => trivial⟩
     · have hi' : i < 14 := hi
       show Regs.getZ _ (BitVec.ofNat 5 i) = Regs.getZ _ (BitVec.ofNat 5 i)
       rw [show Regs.getZ t₂.regs (BitVec.ofNat 5 i) = Regs.getZ t₁.regs (BitVec.ofNat 5 i) from hres2 i hi]

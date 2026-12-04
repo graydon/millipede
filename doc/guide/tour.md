@@ -800,8 +800,8 @@ Weights proved valid once for all programs.
 
 ### 21.1 Currently works
 
-A frame model gives the stack bytes of an activation with `w` word slots. x64's is `8(w + 2)`, the
-slots, the return address and a word of alignment. arm64's is the slots and the saved link register, rounded up to 16
+A frame model gives the stack bytes of an activation with `w` word slots. x64's is `8(w + 3)`, the
+slots, the saved frame pointer, the return address and a word of alignment. arm64's is the slots and the saved link register, rounded up to 16
 bytes. Core computes from the syntax the slots of each frame, with 16 scratch slots that the
 compiler uses besides those of the values, and the deepest chain of callee frames, which is finite
 because there is no recursion. Each activation is also charged its whole data block rounded up to

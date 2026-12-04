@@ -1408,7 +1408,7 @@ theorem ccallSim : CCallSim.Statement := by
     have Seg2 : Sel.SegE (A := arch) linux oracle C symTab W E u
         (t + ((ms.flatMap (emit k c)).length + Xl.length)) (1 + c₃) t₃ :=
       ⟨L23.mono (fun _ h => Sel.spWin_congr hspU.symm h) (fun _ h => h), hRt.sp,
-        hRt.frame, fun h => KeepsCaller.of_eq (fun y _ hy => hRt.pregs y hy) h, rfl⟩
+        hRt.frame, fun h => KeepsCaller.of_eq (fun y _ hy => hRt.pregs y (by simp only [maxK] at hy; omega)) h, rfl⟩
     obtain ⟨m', hrun', hR', hall', hq'⟩ := Sel.Ops.sim_setE hO asmLaws laws hM hok hC.blk hi hdx
       (fun y h => by simpa [RegAlloc.Live.defs] using h) hsel.clobOk
       (hO.saves_of hM hi (by simp [RegAlloc.Live.defs]) hdx (by simp))

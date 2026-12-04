@@ -66,7 +66,8 @@ theorem Laws.run_botRet_own (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cn
       A.isa.pc t.regs = ra ∧ A.isa.sp t.regs = wa lo N ∧ t.mem = m.mem ∧ t.world = m.world ∧
       (∀ i, i < fn.ret.length →
         O.get t.regs (AO.resR i) = (fn.ret.map (Flat.Operand.eval s.frame)).getD i 0) ∧
-      (∀ x, x < C.k → O.get t.regs (O.preg x) = regs x) ∧ C.regOk symTab t.regs ∧
+      (∀ x, x < C.k → O.get t.regs (O.preg x) = regs x) ∧ C.tailOut lo m.mem j fn t.regs ∧
+      C.botKeep lo m.mem j fn regs ∧ C.regOk symTab t.regs ∧
       OwnBefore abi P AP symTab oracle m cy n := by
   -- the selected return block is `rl` and the tail; `run_retBlock` runs it within its code
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
@@ -83,14 +84,15 @@ theorem Laws.run_botRet_own (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cn
   have hB := hF.2.2.1
   unfold BotOk at hB
   rw [hbot] at hB
-  obtain ⟨hjN, hlra, hret, hregs⟩ := hB
-  rw [calleeFn_eq hM.hfn] at hjN hlra
+  obtain ⟨hjN, hlra, hret, hregs, hkeep⟩ := hB
+  rw [calleeFn_eq hM.hfn] at hjN hlra hkeep
   simp only [retVal, calleeFn_eq hM.hfn, hlra, Bool.false_eq_true, ite_false] at hret
-  obtain ⟨t, L, hin, hpc, hsp, hmem, hw, hres, hcv, hB'⟩ :=
+  obtain ⟨t, L, hin, hpc, hsp, hmem, hw, hres, hcv, hT, hB'⟩ :=
     hL.run_retBlock hO hE hl hil hM hC.sel.ok hC.fwf.1 hrl (by omega) hC.code
       (fun t h => hraOk t (by rw [h, hlra]; simpa using hret)) cy
   refine ⟨_, t, L, ?_, ?_, by rw [hpc, hlra]; simpa using hret, by rw [hsp, hjN], hmem, hw,
-    hres, fun x hx => by rw [hcv x hx, ← hregs x hx], hB', ownBefore_of_block hM hC.blk (hin hown)⟩
+    hres, fun x hx => by rw [hcv x hx, ← hregs x hx], hT, hkeep, hB',
+    ownBefore_of_block hM hC.blk (hin hown)⟩
   · have := List.length_pos_iff.2 (hL.tail_ne (AO.record P s.fn) (C.fw fn) (saveList C P s.fn))
     omega
   · have := hL.cnt_ret s.fn s.pc fn rl 0 hM.hfn hrl
@@ -190,7 +192,7 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   call's count includes: the potential that a compiled export's signature records covers its
   entry potential and the moves of its returned words -/
   cert : ∀ g' e v, es[g']? = some e → Ct g' 0 = some v →
-    (Sel.CallOps.resFuel e.sig.rets : Int) + e.over ≤ 1 + min k (Sel.calleeFrame P g') + v + e.sig.rets
+    (Sel.CallOps.resFuel e.sig.rets : Int) + e.over ≤ Millipede.X64.fpEntry.length + 1 + min k (Sel.calleeFrame P g') + v + e.sig.rets
   /-- the stack region has room for the open bound -/
   room : openBound k c P es (botRoot P bt) ≤ 8 * N
   /-- the bottom function's Lin need, with each import counted as its stub, is within the open
@@ -374,7 +376,7 @@ theorem orc_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt av
       rw [hok.keeps _ _ _ _ _ hno]; exact hH y hy
     have hn' : (n : Int) + mk ≤ ((counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) : Int) +
         (Sel.CallOps.resFuel e.sig.rets : Int) + ((e.imp k).cost oracle
-          (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) + e.over - 1 := by
+          (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) + e.over - (fpEntry.length + 1) := by
       rw [← hcost]; omega
     refine ⟨n, (m', cy + n), w + Sel.stackPot P Ct s.fn s.stack, hrunm, hpos,
       Or.inl ⟨⟨⟨hd, s'', ((oC k c mb lf bt).flex P).trans hR1 hR'', hRA'', fn', f', a', j', hM''⟩, hheap⟩,
@@ -388,8 +390,8 @@ theorem orc_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt av
     rw [hfu, hpcu] at hnh
     have hnh' : (n : Int) + mk ≤ ((counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) : Int) +
         ((e.imp k).cost oracle (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) +
-          e.over - 1 := by
-      have hn2 : n + (1 + mk) ≤ (counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) +
+          e.over - (fpEntry.length + 1) := by
+      have hn2 : n + (fpEntry.length + 1 + mk) ≤ (counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) +
           (e.imp k).cost oracle (args.map (Flat.Operand.eval u.frame)) u.mem u.world + e.over := by
         rw [← hmk]; exact hnh
       rw [← hcost]; omega
@@ -735,7 +737,7 @@ theorem orun_ext (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ex
     have hfnu : P.funs[u.fn]? = some fn' := by rw [hfu]; exact hfn'
     rw [hMu.hfn] at hfnu; cases hfnu
     have hiu : fn.code[u.pc]? = some .ret := by rw [hpcu]; exact hi
-    obtain ⟨n, t, L, -, hn, hpc, hsp', hmem, hwt, hres, hregs, hro, hown⟩ :=
+    obtain ⟨n, t, L, -, hn, hpc, hsp', hmem, hwt, hres, hregs, hto, hbk, hro, hown⟩ :=
       (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main)).run_botRet_own
         (selOps_laws (lvo := lf.live P) (lf := lf) H.kc) (selOps_extP H.kc platOk_linux)
         abiOps_ownLaws asmLaws laws H.sel.sel H.wf rfl hMu hstu hiu (fun _ _ => trivial) c₁
@@ -764,18 +766,25 @@ theorem orun_ext (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ex
         by rw [← hfu]; exact hMu.hfn, hpc, hsp', by rw [hwt, hMu.world, hwu], fun i hi => ?_,
         fun y hy => ?_, ?_⟩
       · rw [← hretu]; exact hres i hi
-      · by_cases hyk : y < k
-        · rw [← loc_of_lt hyk]; exact hregs y hyk
-        · exact hro y (by omega) hy
+      · rcases Nat.lt_or_ge y maxK with hyK | hyK
+        · rw [keptReg_of_lt hyK]
+          by_cases hyk : y < k
+          · rw [← loc_of_lt hyk]; exact hregs y hyk
+          · exact hro y (by omega) hyK
+        · -- the return tail restores `rbp` from the word the entry saved it in
+          obtain rfl : y = maxK := by omega
+          have hto' : t.regs.gpr .rbp = word m₁.mem lo (j + abiW k c fn) := hto
+          have hbk' : word m₁.mem lo (j + abiW k c fn) = regs maxK := hbk
+          rw [keptReg_maxK, hto', hbk']
       · -- the return-address word is the bottom activation's return address
         have hbot := hMu.frames
         rw [hstu] at hbot
-        obtain ⟨-, -, ⟨hjN, hlra, hra, -⟩, -⟩ := hbot
+        obtain ⟨-, -, ⟨hjN, hlra, hra, -, -⟩, -⟩ := hbot
         simp only [retVal, hlra, Bool.false_eq_true, ite_false] at hra
         rw [hmem, ← hra]
         congr 1
-        change j + (abiW k c (calleeFn P u.fn) + 1) = N at hjN
-        change N - 1 = j + abiW k c (calleeFn P u.fn)
+        change j + (abiW k c (calleeFn P u.fn) + 2) = N at hjN
+        change N - 1 = j + (abiW k c (calleeFn P u.fn) + 1)
         omega
   · -- the open run halts
     refine ⟨e, (m₁, c₁), hrun₁, by have := hh; omega, hall₁, ?_, (fun h => by rw [hh] at h; cases h), hob₁⟩
@@ -784,15 +793,14 @@ theorem orun_ext (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ex
 
 open Millipede.X64 Sel in
 /-- The entry sequence of function `g`, entered by an outside caller from an `ExtEntry` state, runs
-`g`'s own code at every state before its end. The sequence is the frame's `sub` and the save
-stores, which lie at the start of `g`'s code: the `sub` is the entry state itself, at `g`'s symbol,
-and the stores are straight-line code that runs within its bytes (`run_straight_pcIn`). -/
+`g`'s own code at every state before its end, because the sequence lies at the start of `g`'s
+code and `run_entryIs` keeps each of its states within its bytes. -/
 theorem ext_begin_own (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn}
     (hg : P.funs[g]? = some fn) (hcode : fn.code ≠ [])
     (hB : (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N) {oracle : Oracle}
     {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) :
     OwnBefore linux P A symTab oracle m₀ 0
-      ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) := by
+      ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) := by
   -- `g`'s selected code at `rip`, its entry first
   obtain ⟨-, -, -, hk, -⟩ := Sel.select_spec hsel.sel
   obtain ⟨f, hf, hsf⟩ := hk g fn hg
@@ -804,54 +812,30 @@ theorem ext_begin_own (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
   rw [hsf.entry, selector_entry _ _ _ hcode] at he
   obtain rfl := resolveAt_ops_inv he
-  rw [List.flatMap_append] at hecode
-  obtain ⟨hcs, hcr⟩ := codeAt_append _ _ _ _ hecode
   -- the entry's bytes are a prefix of `g`'s code
-  have hsize : ∀ off, off < (((entrySub k c fn).flatMap encode) ++
-      ((Sel.abiSaveList k P fn).map fun x => Instr.store (slotMem x) (preg x)).flatMap encode).length →
+  have hsize : ∀ off, off < ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).flatMap encode).length →
       ownSite P A symTab (m₀.regs.rip + UInt64.ofNat off) = true := fun off hoff =>
     ownSite_of_code hg hf hsym (by
-      rw [Asm.Fn.code, Asm.seqSize_append, hsf.entry, selector_entry _ _ _ hcode, seqSize_ops,
-        List.flatMap_append]
+      rw [Asm.Fn.code, Asm.seqSize_append, hsf.entry, selector_entry _ _ _ hcode, seqSize_ops]
       omega)
   -- the frame's word count fits the window and a 32-bit immediate
   have := Sel.frameW_le k c fn.frame
-  obtain ⟨W, hW⟩ : ∃ W, abiW k c fn = W := ⟨_, rfl⟩
-  have hWle : W ≤ Sel.frameW k c fn.frame + fn.dataW + 1 := hW ▸ abiW_le k c fn
-  have hroom : W + 1 ≤ N := by
+  have hWle : abiW k c fn ≤ Sel.frameW k c fn.frame + fn.dataW + 1 := abiW_le k c fn
+  have hroom : abiW k c fn + 2 ≤ N := by
     have h1 := Lin.frameBytes_le (frameModel.words k c) P g
     rw [frameBytes_eq hg] at h1
     omega
   have htop := hE.region.top
-  have h31 : 8 * W < 2 ^ 31 := by omega
-  -- the `sub` leg, then the save stores
-  obtain ⟨m₂, L1, hmem, hw, hsp, -, hrip2⟩ := run_subSp (oracle := oracle) (cy := 0)
-    (j := N - (W + 1)) (hW ▸ entrySub_cases k c fn) (by rw [hE.sp]; congr 1; omega) h31 hcs hE.running
-  obtain ⟨m₃, hr3, -⟩ := run_saveStores (oracle := oracle) (lo := lo) (N := N)
-    (j := N - (W + 1)) (Sel.abiSaveList k P fn) m₂
+  -- every state of the entry before its end lies within the entry's code
+  obtain ⟨_, L, -⟩ := run_entryIs (oracle := oracle) (cy := 0) (j := N - (abiW k c fn + 2))
     (fun x hx => by
       rw [← saveList_abi (mb := mb) (pl := {}) (bt := .main) (lf := lf) hg] at hx
-      have := hW ▸ save_bound (bt := .main) (lf := lf) hg hx; exact ⟨by omega, by omega⟩)
-    hsp (by rw [hmem]; exact hE.region) (by rw [hw]; exact hE.running)
-  have hst : ∀ i ∈ (Sel.abiSaveList k P fn).map (fun x => Instr.store (slotMem x) (preg x)),
-      i.branches = false ∧ i.keepsSp = true := fun i hi => by
-    obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi; exact ⟨rfl, by simp [Instr.keepsSp, Instr.writes]⟩
-  have hin3 := run_straight_pcIn (oracle := oracle) (entrySub k c fn).length
-    (by rw [hmem]; exact hE.wx) (by rw [hrip2, hmem]; exact hcr) hst hr3
-  rw [List.length_map] at hin3
-  -- the `sub` leg's states are its start, at `g`'s symbol
-  have hin1 : OwnBefore linux P A symTab oracle m₀ 0 (entrySub k c fn).length := by
-    intro i hi u hu
-    rcases entrySub_cases k c fn with ⟨h0, -⟩ | h1
-    · rw [h0] at hi; exact absurd hi (Nat.not_lt_zero _)
-    · rw [h1] at hi
-      obtain rfl : i = 0 := by simpa using hi
-      cases hu
-      show ownSite P A symTab m₀.regs.rip = true
-      simpa using hsize 0 (by rw [h1]; simp only [List.flatMap_cons, List.length_append, encode, encW, List.length_cons]; omega)
-  refine hin1.add (by rw [L1.run, Nat.zero_add]; rfl) (hin3.mono fun x ⟨off, hoff, hx⟩ => ?_)
-  rw [hx, hrip2, UInt64.add_assoc, ← UInt64.ofNat_add]
-  exact hsize _ (by simp only [List.length_append]; omega)
+      exact (save_bound (bt := .main) (lf := lf) hg hx).2)
+    (by rw [hE.sp]; congr 1; omega) (by omega) (by omega) hecode hE.region hE.wx hE.running
+  refine L.quiet.mono fun x hx => ?_
+  obtain ⟨off, hoff, hx⟩ := hx.2
+  show ownSite P A symTab x.regs.rip = true
+  rw [show x.regs.rip = _ from hx]; exact hsize off hoff
 
 open Millipede.X64 Sel in
 /-- An outside caller's call of function `g` from an `ExtEntry` state `m₀` whose memory is in the
@@ -860,20 +844,20 @@ certified potential of `g`'s entry, within the open bound at every state. The en
 Lin's entry in relation (`ext_begin`), and its stores keep the context. -/
 theorem ocall_begin {m₀ : State}
     (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g (word m₀.mem lo (N - 1))
-      (fun x => m₀.regs.gpr (preg x))) avoid)
+      (fun x => m₀.regs.gpr (keptReg x))) avoid)
     {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {oracle : Oracle}
     (hE : ExtEntry k c mb P A symTab lo N g m₀) (hc : Ctx m₀.mem) {fr : Flat.Frame}
     (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
       x < k + c ∧ fr x = m₀.regs.gpr (loc k x)) :
-    ∃ m₁, M.run oracle (m₀, 0) ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) =
-        some (m₁, (entrySub k c fn).length + (Sel.abiSaveList k P fn).length) ∧
-      RunAll oracle (OSp k c P es g lo N) (m₀, 0) ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) ∧
-      ORc k c mb P A symTab lo N lf Ctx Ct (.ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)))
+    ∃ m₁, M.run oracle (m₀, 0) ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) =
+        some (m₁, (entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) ∧
+      RunAll oracle (OSp k c P es g lo N) (m₀, 0) ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) ∧
+      ORc k c mb P A symTab lo N lf Ctx Ct (.ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)))
         oracle m₀ (extLin k c mb lf P A symTab lo N g oracle m₀ fr)
-        (m₁, (entrySub k c fn).length + (Sel.abiSaveList k P fn).length) v ∧
+        (m₁, (entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) v ∧
       OSp k c P es g lo N m₁ ∧
       Sel.RunBefore (A := arch) linux oracle (OwnOr P A symTab avoid) (m₀, 0)
-        ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) := by
+        ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) := by
   have hB : (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N := by
     have := H.need; have := H.room; simp only [botRoot] at *; omega
   obtain ⟨m₁, hL, hall₀, hM⟩ := ext_begin H.sel (H.code g H.own) hg hB hE hfr (oracle := oracle)
@@ -898,7 +882,7 @@ instructions, and a running end has the entry's bytes outside the window in its 
 sequence puts Lin's entry in relation (`ext_begin`) and `orun_ext` runs on from there. -/
 theorem ocall_ext {m₀ : State}
     (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g (word m₀.mem lo (N - 1))
-      (fun x => m₀.regs.gpr (preg x))) avoid)
+      (fun x => m₀.regs.gpr (keptReg x))) avoid)
     {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {oracle : Oracle}
     (hE : ExtEntry k c mb P A symTab lo N g m₀) (hc : Ctx m₀.mem) {fr : Flat.Frame}
     (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
@@ -911,9 +895,9 @@ theorem ocall_ext {m₀ : State}
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret) :
     ∃ e t, M.run oracle (m₀, 0) e = some t ∧
-      (t.2 : Int) ≤ ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) + v + s.clock + 8 ∧
+      (t.2 : Int) ≤ ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
       RunAll oracle (OSp k c P es g lo N) (m₀, 0) e ∧
-      ExtEndRegs k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
+      ExtEndRegs k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)) s t.1 ∧
       (s.world.halted = false → HeapOut lo N m₀ s.mem) ∧
       Sel.RunBefore (A := arch) linux oracle (OwnOr P A symTab avoid) (m₀, 0) e := by
   obtain ⟨m₁, hL, hall₀, hR, hsp1, hob₀⟩ := ocall_begin H hg hv hE hc hfr (oracle := oracle)
@@ -986,7 +970,7 @@ count of entries is the state's count of calls. The entry sequence relates Lin's
 (`ocall_begin`) and `openRunAt` follows the open run. -/
 theorem ocall_runAt {m₀ : State}
     (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g (word m₀.mem lo (N - 1))
-      (fun x => m₀.regs.gpr (preg x))) avoid)
+      (fun x => m₀.regs.gpr (keptReg x))) avoid)
     {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {oracle : Oracle}
     (hE : ExtEntry k c mb P A symTab lo N g m₀) (hc : Ctx m₀.mem) {fr : Flat.Frame}
     (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
@@ -1029,7 +1013,7 @@ that calls an own function into a running world runs under either oracle (`ostep
 the two oracles agree below the call count of every running state. -/
 theorem ocall_narrow {m₀ : State}
     (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g (word m₀.mem lo (N - 1))
-      (fun x => m₀.regs.gpr (preg x))) avoid)
+      (fun x => m₀.regs.gpr (keptReg x))) avoid)
     {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {oracle : Oracle}
     (hE : ExtEntry k c mb P A symTab lo N g m₀) (hc : Ctx (m₀.mem.restrict (footW lo N)))
     {fr : Flat.Frame}
@@ -1125,7 +1109,7 @@ outside the window, along the same open run with the oracle replaced (`ocall_nar
 the machine run to `m₀` by `narrow_end`. -/
 theorem ocall_ext_foot {m₀ : State}
     (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g (word m₀.mem lo (N - 1))
-      (fun x => m₀.regs.gpr (preg x))) avoid)
+      (fun x => m₀.regs.gpr (keptReg x))) avoid)
     {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {oracle : Oracle}
     (hE : ExtEntry k c mb P A symTab lo N g m₀) (hc : Ctx (m₀.mem.restrict (footW lo N)))
     {fr : Flat.Frame}
@@ -1139,9 +1123,9 @@ theorem ocall_ext_foot {m₀ : State}
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret) :
     ∃ e t, M.run oracle (m₀, 0) e = some t ∧
-      (t.2 : Int) ≤ ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) + v + s.clock + 8 ∧
+      (t.2 : Int) ≤ ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
       RunAll oracle (OSp k c P es g lo N) (m₀, 0) e ∧
-      ExtEnd k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
+      ExtEnd k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)) s t.1 ∧
       (s.world.halted = false → HeapOut lo N m₀ s.mem) ∧
       Sel.RunBefore (A := arch) linux oracle (OwnOr P A symTab avoid) (m₀, 0) e := by
   have hnar := ocall_narrow H hg hv hE hc hfr hinv
@@ -1190,7 +1174,7 @@ passes the import's counted entry, so its oracle agrees with the wide one at the
 (`ownRun_narrow`), which is the only fill the push reads. -/
 theorem ocall_sep {m₀ : State}
     (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g (word m₀.mem lo (N - 1))
-      (fun x => m₀.regs.gpr (preg x))) avoid)
+      (fun x => m₀.regs.gpr (keptReg x))) avoid)
     {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {oracle : Oracle}
     (hE : ExtEntry k c mb P A symTab lo N g m₀) (hc : Ctx (m₀.mem.restrict (footW lo N)))
     {fr : Flat.Frame}
@@ -1209,7 +1193,7 @@ theorem ocall_sep {m₀ : State}
   replace hc : Ctx ({ m₀ with mem := m₀.mem.restrict (footW lo N) } : State).mem := hc
   generalize hmN : ({ m₀ with mem := m₀.mem.restrict (footW lo N) } : State) = mN at hE' hc hnar
   have H' : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g (word mN.mem lo (N - 1))
-      (fun x => mN.regs.gpr (preg x))) avoid := by subst hmN; exact H
+      (fun x => mN.regs.gpr (keptReg x))) avoid := by subst hmN; exact H
   obtain ⟨m₁, -, -, hR, hsp1, -⟩ := ocall_begin H' hg hv hE' hc (by subst hmN; exact hfr) (oracle := oracle)
   -- each state of the narrowed run before step `n` is one of the wide run under the narrowed
   -- oracle, and satisfies `OInv` as the wide one does

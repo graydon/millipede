@@ -88,15 +88,18 @@ deriving Repr
 /-- The data words of a frame. -/
 def Lay.dW (l : Lay) : Nat := (l.data + 7) / 8
 
-/-- The frame words below the return address: slots and saves, then data, rounded by `alignW`. -/
+/-- The frame words below the saved frame pointer: slots and saves, then data, rounded by
+`alignW`. -/
 def Lay.abiW (l : Lay) : Nat := alignW l.returns (l.fw + l.dW)
 
-/-- The words from an activation's first word to its caller's. -/
-def Lay.next (l : Lay) : Nat := l.abiW + 1
+/-- The words from an activation's first word to its caller's: the frame, the saved frame pointer
+and the return address. -/
+def Lay.next (l : Lay) : Nat := l.abiW + 2
 
-/-- Word intervals of one frame at word `j`: slots and saves, data, return address. -/
+/-- Word intervals of one frame at word `j`: slots and saves, data, saved frame pointer and return
+address. -/
 def Lay.parts (l : Lay) (j : Nat) : List (Nat × Nat) :=
-  [(j, j + l.fw), (j + l.fw, j + l.fw + l.dW), (j + l.abiW, j + l.abiW + 1)]
+  [(j, j + l.fw), (j + l.fw, j + l.fw + l.dW), (j + l.abiW, j + l.abiW + 2)]
 
 /-- The fill's gap: the bytes from the caller's frame bottom down to the callee's block, which
 starts after the callee's slot and save words. -/
@@ -116,19 +119,21 @@ def gL : Lay := ⟨24, 0, true⟩
 def fL : Lay := ⟨24, 1, true⟩
 def mainL : Lay := ⟨0, 1, false⟩
 
-/-- The stack region is words `[0, N)` from `lo`; `main`'s frame ends at `N` (`BotOk .main`). -/
+/-- The stack region is words `[0, N)` from `lo`; `main`'s frame ends below its saved frame pointer
+at word `N - 1` (`BotOk .main`). -/
 def lo : Nat := 0x7ff00000
 def N : Nat := 1000
-def jm : Nat := N - mainL.abiW
+def jm : Nat := N - 1 - mainL.abiW
 def jf : Nat := jm - fL.next
 def jg : Nat := jf - gL.next
 
-/-- `f`'s frame is 40 bytes below its return address: one save word, 24 of data, no padding. -/
-example : (8 * fL.next, 8 * gL.abiW, 8 * mainL.abiW) = (48, 24, 16) := by decide
-/-- The fill at `f`'s call of `g` depends on `g` alone: `g`'s block starts 32 bytes below `f`'s
+/-- `f`'s frame is 32 bytes below its saved frame pointer: one save word, 24 of data, no padding.
+`g`'s 24 bytes of data are padded to 32, and `main`'s one save word needs no padding. -/
+example : (8 * fL.next, 8 * gL.abiW, 8 * mainL.abiW) = (48, 32, 8) := by decide
+/-- The fill at `f`'s call of `g` depends on `g` alone: `g`'s block starts 48 bytes below `f`'s
 frame bottom and is `g`'s frame bottom, as `g` has no slot or save words. The fill at `main`'s call
 of `f` places `f`'s block 40 bytes below `main`'s frame bottom and `f`'s frame bottom 8 below it. -/
-example : (gL.gap, gL.drop, fL.gap, fL.drop) = (32, 0, 40, 8) := by decide
+example : (gL.gap, gL.drop, fL.gap, fL.drop) = (48, 0, 40, 8) := by decide
 /-- Frames do not overlap and a calling function's `rsp` is 16-aligned. -/
 example : disjoint (gL.parts jg ++ fL.parts jf ++ mainL.parts jm) = true := by decide
 example : (lo + 8 * jf) % 16 = 0 ∧ (lo + 8 * jm) % 16 = 0 ∧ (lo + 8 * N) % 16 = 0 := by decide

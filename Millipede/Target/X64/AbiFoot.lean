@@ -593,10 +593,10 @@ theorem call_ext_out (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
     (cy : Nat) :
     ∃ e t, M.run oracle (m₀, cy) e = some t ∧
-      (t.2 : Int) ≤ cy + ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) + v +
+      (t.2 : Int) ≤ cy + ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) + v +
         s.clock + 8 ∧
       RunAll oracle (SpBound (extConv k c mb lf lo N g m₀) P lo N) (m₀, cy) e ∧
-      ExtEnd k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 ∧
+      ExtEnd k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)) s t.1 ∧
       (s.world.halted = false → HeapOut lo N m₀ s.mem) := by
   have hE' := extEntry_restrict hE
   -- the narrowed run's oracle agrees with the real one below every call count of the Lin run

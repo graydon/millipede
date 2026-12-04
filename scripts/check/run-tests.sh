@@ -55,6 +55,8 @@ stages=(
   "scripts/targets/elfrel-check.sh --selftest"   # ELF relocatable objects: tools, system linkers, C (doc/phases/p5-elfrel.md)
   "scripts/check/cext-check.sh"   # calls of C functions: the object of Compile.objectC linked with C code by GNU ld and ld.lld
   "scripts/check/debug-check.sh"   # DWARF of a module object: llvm-dwarfdump --verify, gdb breaks at a source line and prints a struct field
+  "scripts/check/fp-check.sh"   # the x64 frame-pointer chain across three modules and C: an in-process walk and gdb's backtrace
+  "scripts/check/fp-check.sh --selftest"
   "scripts/check/unit-check.sh"   # unit files compiled by mpc against compile in process, both targets
   "scripts/check/unit-check.sh --selftest"
   "scripts/check/scale-check.sh"   # 12,000 functions compiled by mpc within a bound on CPU time, both targets
@@ -95,7 +97,7 @@ fi
 lake build Millipede differential cosim mpc Examples.Httpd.Image Tests.Elf Tests.X64 Tests.A64 \
   Tests.RV64 Tests.RV64CoSim Tests.RV32 Tests.RV32CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 \
   Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.FormatKVSrv Tests.KVRefine \
-  Tests.FormatGenProg Tests.FormatPtSrv Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C \
+  Tests.FormatGenProg Tests.FormatPtSrv Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C Tests.FramePtr \
   "${extra[@]}" >/dev/null
 scripts/check/units.sh >/dev/null
 scripts/check/gen-images.sh format httpd

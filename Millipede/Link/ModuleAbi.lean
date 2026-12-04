@@ -243,8 +243,8 @@ stores, the certified potential at its entry and the eight instructions that the
 outside caller's call adds at most beyond the open clock. -/
 noncomputable def Part.cgOf (P : Part) (Ct : Sel.Cert) (j : Nat) : Nat :=
   match P.passes.p[j]? with
-  | some fn => (Millipede.X64.entrySub P.k (Compile.x64C P.o) fn).length +
-      (Sel.abiSaveList P.k (viewP P.out P.passes) fn).length + ((Ct (P.base + j) 0).getD 0).toNat + 8
+  | some fn => (Millipede.X64.entryIs (Millipede.X64.abiW P.k (Compile.x64C P.o) fn)
+      (Sel.abiSaveList P.k (viewP P.out P.passes) fn)).length + ((Ct (P.base + j) 0).getD 0).toNat + 8
   | none => 0
 
 /-- The functions of compiled module `P` meet the contract with their open Lin meanings for every
@@ -374,7 +374,7 @@ theorem Part.meetsQuiet_of {P : Part}
       (P.symAt symTab) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (.fixed P.passes.lv) Ctx imps
       Millipede.X64.costModel P.passes.pot.get (.ext (P.base + j)
       (Sel.word s.mem ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1 - 1))
-      (fun x => s.regs.gpr (preg x))) avoid :=
+      (fun x => s.regs.gpr (keptReg x))) avoid :=
     { kc := Part.kc hs hne
       sel := hsel
       wf := Part.viewWf M hne

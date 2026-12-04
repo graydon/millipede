@@ -112,7 +112,7 @@ def costModel0 : CostModel := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, .s
 #guard (runCompiled oracle0 Examples.sum 20000).map (·.1) = some [⟨"exit", [45], [], 0, []⟩]
 #guard (runCompiled histOracle Examples.ticks 20000).map (fun r => r.1.length) = some 5
 -- The instruction count at each event of `ticks`, which writes once per step and then exits.
-#guard (runCompiled histOracle Examples.ticks 20000).map (fun r => r.2.2.2.2) = some [12, 31, 50, 69, 77]
+#guard (runCompiled histOracle Examples.ticks 20000).map (fun r => r.2.2.2.2) = some [14, 33, 52, 71, 79]
 
 -- A partial run sees a prefix of the source trace.
 #guard (runCompiled histOracle Examples.ticks 28).map (·.1) = some (Examples.ticks.events histOracle 1)

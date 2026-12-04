@@ -278,9 +278,8 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI :
         rw [hsame sg' h] at hv ⊢
         rw [hpot] at hv
         obtain ⟨v₀, hv₀, rfl⟩ := Option.map_eq_some_iff.1 hv
-        have hent1 : (Millipede.X64.entrySub P.k (Compile.x64C P.o) fn).length ≤ 1 := by
-          rcases Millipede.X64.entrySub_cases P.k (Compile.x64C P.o) fn with h | h <;>
-            simp [h]
+        have hent1 := Millipede.X64.entryIs_length_le (Millipede.X64.abiW P.k (Compile.x64C P.o) fn)
+          (Sel.abiSaveList P.k (viewP P.out P.passes) fn)
         have hsv := Sel.abiSaveList_length_le P.k (viewP P.out P.passes) fn
         have hov := over_le_sigPot sg.rets v₀
         simp only [Part.exp, C.cg, Part.cgOf, hj, hv₀, Option.getD_some]

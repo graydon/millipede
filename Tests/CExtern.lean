@@ -351,7 +351,7 @@ info: program Millipede.Tests.CExtern.pMem
   root            4 bytes (in main's data block)
   footprint       28 bytes (root + the larger of init's and step's values)
   main data       24 bytes (the entry function's data block)
-  stack           ≤ 424 bytes (p.stackOwn X64.frameModel)
+  stack           ≤ 440 bytes (p.stackOwn X64.frameModel)
   steps           init ≤ 142, each step ≤ 146 instructions (X64.costModel)
                   (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
   C functions     memchr (cost 40 + s.len, stack 64 bytes) (trusted, not proved)

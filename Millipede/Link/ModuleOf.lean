@@ -372,7 +372,7 @@ structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop whe
   liveMapped : ∀ sg, out.imports[g]? = some sg → ∀ x ∈ sg.live, ∃ p ∈ sg.entry, p.2 = x
   overLe : ∀ oracle vs h w, e.over ≤ e.sig.cost oracle vs h w
   pot : ∀ sg, out.imports[g]? = some sg → ∀ v, sg.pot = some v →
-    (Sel.CallOps.resFuel sg.rets : Int) + e.over ≤ 1 + min k sg.frame + v + sg.rets
+    (Sel.CallOps.resFuel sg.rets : Int) + e.over ≤ Millipede.X64.fpEntry.length + 1 + min k sg.frame + v + sg.rets
 
 /-- The stack that the open semantics counts for an import that can stand for a signature covers
 the frame of the signature's stub. -/

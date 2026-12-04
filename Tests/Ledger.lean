@@ -64,7 +64,7 @@ meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 -- register locations, their registers and the selector.
 #guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regs := some 0 }) "regs := (some 0)"
 -- Every preserved register, `r15` included, is a location's register.
-#guard contains (text x64Linux) s!"validated register allocation with {X64.maxK} register locations rbx rbp r12 r13 r14 r15"
+#guard contains (text x64Linux) s!"validated register allocation with {X64.maxK} register locations rbx r12 r13 r14 r15"
 #guard contains (text x64Linux) s!"select (X64.select {X64.maxK}"
 
 -- The ledger lists the kernel's declared cost of each extern: `read` and `write` linear in the

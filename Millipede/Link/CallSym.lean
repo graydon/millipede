@@ -692,14 +692,14 @@ def CallSymAt.At (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Mill
       odepth C.frameModel P I s ≤ (needsOpen C.frameModel I P).getD (C.root P) 0 →
       ostep costModel P I oracle s = some s' →
       ∃ n m', (Sel.M (A := Millipede.X64.arch) Millipede.X64.linux).run oracle (m, t) n = some (m', t + n) ∧
-        0 < n ∧ n + (1 + min k (Sel.calleeFrame P g)) ≤
+        0 < n ∧ n + (Millipede.X64.fpEntry.length + 1 + min k (Sel.calleeFrame P g)) ≤
           (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) +
           Sel.CallOps.resFuel e.sig.rets + (e.imp k).cost oracle vs s.mem s.world + e.over ∧
         ((∃ s'', (C.flex P).R s' s'' ∧ Sel.RunAt Millipede.X64.linux run s'' (m', t + n) ∧
             ∃ fn' f' a' j', Sel.MatchAt C P AP symTab lo N s'' m' fn' f' a' j') ∧
           ((e.imp k).mean oracle vs s.mem s.world).rets.length = e.sig.rets ∨
           (s'.world.halted = true ∧ m'.world = s'.world ∧
-            n + (1 + min k (Sel.calleeFrame P g)) ≤
+            n + (Millipede.X64.fpEntry.length + 1 + min k (Sel.calleeFrame P g)) ≤
               (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) +
               (e.imp k).cost oracle vs s.mem s.world + e.over)) ∧
         Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux oracle
@@ -914,7 +914,7 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
       obtain ⟨z, hz, hz1⟩ := run_shift_fst hy
       rw [hz1]; exact .inr (Bool.or_eq_false_iff.1 (hq3A r z (by omega) hz)).1
   have hcnt : (counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) =
-      ((abiOps k c mb {}).callOps c d gf.ret.length al).length + 1 + (1 + min k gf.frame) := by
+      ((abiOps k c mb {}).callOps c d gf.ret.length al).length + 1 + (fpEntry.length + 1 + min k gf.frame) := by
     have h := hal'
     simp only [conv_k, conv_c, conv_live] at h
     simp only [counts, instrs, hgf, h]

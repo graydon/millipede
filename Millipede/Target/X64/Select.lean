@@ -15,9 +15,9 @@ public import Millipede.Target.SelAbi
 /-!
 # Instruction selection for x64
 
-`select k c` translates a Lin program into an x64 Asm program with `k ≤ 6` preserved and `c ≤ 3`
+`select k c` translates a Lin program into an x64 Asm program with `k ≤ 5` preserved and `c ≤ 6`
 caller-saved register locations. After register allocation, location `x < k` of every frame is the
-register `preg x`, one of `rbx rbp r12 r13 r14 r15`, location `k + i` for `i < c` is `r8`, `r9` or
+register `preg x`, one of `rbx r12 r13 r14 r15`, location `k + i` for `i < c` is `r8`, `r9` or
 `r10` (`loc`), and every other location is its frame slot, so `k = c = 0` keeps every location on
 the stack. A call destroys the caller-saved registers, so `select` refuses a program in which a
 caller-saved location is live after a call that does not define it. Each Lin instruction becomes a
@@ -33,32 +33,23 @@ is relative to the instruction pointer, so the generated code is position-indepe
 `rel32 target next` is the signed 32-bit distance, or `none` when the target is out of reach, in
 which case the assembler refuses the program.
 
-## The internal calling convention
+## The calling convention
 
-A function with a Lin frame of `F` words starts with `sub rsp, 8F`, after which slot `x` is the
-word at `[rsp + 8x]`. The return address is just above the frame at `[rsp + 8F]`, and the
-caller's frame is above that.
+Calls follow the standard C convention. A function whose frame has `W` words starts with
+`push rbp; mov rbp, rsp`, then `sub rsp, 8W` when `W` is not zero, then stores each preserved
+register its code changes into that register's save word (`abiEntry`). Slot `x` is then the word
+at `[rsp + 8x]`, the caller's `rbp` is just above the frame at `[rsp + 8W]` and the return
+address above that, so `rbp` and the saved words form the chain of frame records that a debugger
+or profiler walks. A call passes the argument words the callee reads at entry in the registers of
+its caller-saved locations (`abiOps`). `ret` loads the returned words into
+`rax rdx rcx rsi rdi r8 r9 r10`, restores the saved preserved registers, and runs
+`add rsp, 8W; pop rbp; ret` (`abiTail`).
 
-To call `g` with a frame of `G` words, the caller first saves its registers `preg x` for
-`x < min k G` into `g`'s frame words `x`, which `g` does not use because those locations are its
-registers. It then writes the other words of the callee frame, the argument words followed by
-zeros, at `[rsp - 8 - 8G + 8j]`, which is where `g`'s slot `j` will be once `call` has pushed
-the return address and `g` has run `sub rsp, 8G`. Then it loads the register arguments directly
-into `preg j`, reading an argument whose register was already overwritten back from its save
-word. The arguments for `g`'s caller-saved locations come last: those held in caller-saved
-registers by a parallel move through `rax` (`Sel.CallOps.cSeq`), the others after it. Then
-it runs `call g`. Of `g`'s locations it writes only those live at `g`'s entry; the
-others `g` writes before it reads them.
-
-`ret` loads the returned words into `rax rcx rdx rsi rdi r8 r9 r10`, at most 8 of them and
-at most 5 with caller-saved locations, restores
-`preg x` for `x < min k F` from its frame words, and runs `add rsp, 8F; ret`. Back in the caller,
-the block copies or stores the returned words into their locations. So the location registers
-are saved through the callee's frame words, and frames do not grow. Selected code writes
-`rbx rbp r12 … r15` only as locations. The scratch registers are `rax`, `r10` and `r11`. `syscall`
-overwrites `rcx` and `r11`, a shift writes the count into `rcx`, and division writes `rdx`, so the
-allocator treats an extern call as destroying location `rcx`, a shift as destroying it unless it
-is the shift's destination, and a division as destroying `rdx`.
+Selected code writes `rbx r12 … r15` only as locations and `rbp` only in a function's entry and
+return. The scratch registers are `rax`, `r10` and `r11`. `syscall` overwrites `rcx` and `r11`, a
+shift writes the count into `rcx`, and division writes `rdx`, so the allocator treats an extern
+call as destroying location `rcx`, a shift as destroying it unless it is the shift's destination,
+and a division as destroying `rdx`.
 
 ## Primitives
 
@@ -102,23 +93,23 @@ register (`memX`, `memM`). Otherwise it computes `rax := a + off` with the opera
 `movabs r10, off` and `add`, and accesses `[rax]` (`memAddrR`). A `store w a off b` computes the
 same address and stores `b` or its low byte from its register. A function with data keeps its
 block above its slots and save words, so `block x` is `lea x, [rsp + 8w]` with `w` the words below
-the block, so no register holds a base address and all six preserved registers can be locations.
+the block, so no register holds a base address and all five preserved registers can be locations.
 
 ## Refusals
 
 `select` refuses with an error an unknown extern,
 a frame and data block of `2^24` words or more, a `block` in a function without data,
-more than 8 returned words, six preserved locations with the
-option `mb`, a constant buffer of `2^32` bytes or
-more, a call to a missing function, a call with more arguments than the callee's frame, `k > 6`,
+more than 8 returned words, a constant buffer of `2^32` bytes or
+more, a call to a missing function, a call with more arguments than the callee's frame, `k > 5`,
 `c > 3`, more than 5 returned words with `c > 0`, a caller-saved location live across a call, and
 a one-byte `read` into a register location. On a refusal `selectFb` selects again with `(k, 0)` and
 then with slot locations only (`kcUsed`).
 
 ## Resource hooks
 
-`X64.frameModel` charges an activation with `w` slots `8(w + 2)` bytes: its frame, its return
-address and the word that may pad its frame so that `rsp` is a multiple of 16 at every call.
+`X64.frameModel` charges an activation with `w` slots `8(w + 3)` bytes: its frame, the saved frame
+pointer, its return address and the word that may pad its frame so that `rsp` is a multiple of 16
+at every call.
 `X64.costModel` is the x64 cost model, and `compile` checks that the selected code fits it.
 
 See doc/design/compiler.md.
@@ -196,10 +187,10 @@ def linux : Abi isa where
 
 /-! ## Resource hooks -/
 
-/-- The x64 frame model charges `w` slots, the return address and one word of padding, 8 bytes
-each. The padding lets the standard convention round a frame so that `rsp` is a multiple of 16
+/-- The x64 frame model charges `w` slots, the saved frame pointer, the return address and one
+word of padding, 8 bytes each. The padding lets the standard convention round a frame so that `rsp` is a multiple of 16
 at every call. -/
-def frameModel : FrameModel := ⟨fun w => 8 * (w + 2), fun h => by omega⟩
+def frameModel : FrameModel := ⟨fun w => 8 * (w + 3), fun h => by omega⟩
 
 /-- The x64 cost model, which charges machine instructions per Core construct. `compile` checks
 that the selected program is covered, with a potential carrying credit from one construct to the
@@ -257,16 +248,16 @@ def slotMem (x : Nat) : Mem := .base .rsp (UInt32.ofNat (8 * x))
 /-- Plain instructions as symbolic ones. -/
 def ops (is : List Instr) : List SI := is.map .op
 
-/-- The largest number of register locations, one for each of `rbx rbp r12 r13 r14 r15`. -/
-def maxK : Nat := 6
+/-- The largest number of register locations, one for each of `rbx r12 r13 r14 r15`. `rbp` is
+the frame pointer and holds no location. -/
+def maxK : Nat := 5
 
 /-- The register of register location `x < maxK`. -/
 def preg : Nat → Reg
   | 0 => .rbx
-  | 1 => .rbp
-  | 2 => .r12
-  | 3 => .r13
-  | 4 => .r14
+  | 1 => .r12
+  | 2 => .r13
+  | 3 => .r14
   | _ => .r15
 
 /-- The largest number of caller-saved register locations, one for each of `r8 r9 rcx rdi rsi
@@ -526,9 +517,6 @@ def storeCode (k c : Nat) (w : Flat.Width) (a : Operand) (off : UInt64) (b : Ope
   | .imm v => (stImm k c w v a off).getD reg
   | _ => reg
 
-/-- The return sequence of a function whose frame has `W` words: `add rsp, 8W; ret`. -/
-def retTail (W : Nat) : List Instr := [.aluRI .add .rsp (UInt32.ofNat (8 * W)), .ret]
-
 /-- The code of `read(fd, buf, 1)` into slot `x` after `rdi := fd`, where the buffer is slot `x`
 itself. It sets `rax` to 0, the number of `read`, clears the slot, and sets `rsi := &slot` and
 `rdx := 1`. -/
@@ -680,10 +668,10 @@ def frameless (k c : Nat) (fn : Lin.Fn) : Bool :=
 returns is entered by a `call`, which pushes its return address. -/
 def returns (fn : Lin.Fn) : Bool := fn.code.contains .ret
 
-/-- The `w` words of a frame rounded up by one word when needed so that the frame and the return
-address of a function that returns, `r`, or the frame alone of one that does not, are an even
-number of words. -/
-def alignW (r : Bool) (w : Nat) : Nat := w + (w + if r then 1 else 0) % 2
+/-- The `w` words of a frame rounded up by one word when needed so that the frame, the saved frame
+pointer and the return address of a function that returns, `r`, or the frame and the saved frame
+pointer of one that does not, are an even number of words. -/
+def alignW (r : Bool) (w : Nat) : Nat := w + (w + if r then 0 else 1) % 2
 
 /-- The words of the frame of `fn` under the standard convention, which are none for a frameless
 function. Any other frame holds the function's slots and save words from `rsp` up and its data
@@ -702,15 +690,19 @@ def dataOff (k c : Nat) (fn : Lin.Fn) : Nat :=
 def adjSp (op : Alu) (W : Nat) : List Instr :=
   if W = 0 then [] else [.aluRI op .rsp (UInt32.ofNat (8 * W))]
 
-/-- The entry of a function under the standard convention whose frame has `W` words: `sub rsp,
-8W` when `W` is not zero, then a store of the register of each preserved location `x` of `ss`
-into frame word `x`. -/
+/-- The frame record's entry, `push rbp; mov rbp, rsp`, which links the new frame into the chain
+of frame pointers that debuggers and profilers walk. -/
+def fpEntry : List Instr := [.push .rbp, .movRR .rbp .rsp]
+
+/-- The entry of a function under the standard convention whose frame has `W` words: the frame
+record's entry `fpEntry`, `sub rsp, 8W` when `W` is not zero, then a store of the register of each
+preserved location `x` of `ss` into frame word `x`. -/
 def abiEntry (W : Nat) (ss : List Nat) : List SI :=
-  ops (adjSp .sub W) ++ ss.map fun x => .op (.store (slotMem x) (preg x))
+  ops (fpEntry ++ adjSp .sub W) ++ ss.map fun x => .op (.store (slotMem x) (preg x))
 
 /-- The return of a function under the standard convention whose frame has `W` words: `add rsp,
-8W` when `W` is not zero, then `ret`. -/
-def abiRetTail (W : Nat) : List Instr := adjSp .add W ++ [.ret]
+8W` when `W` is not zero, then `pop rbp`, which restores the caller's frame pointer, and `ret`. -/
+def abiRetTail (W : Nat) : List Instr := adjSp .add W ++ [.pop .rbp, .ret]
 
 /-- The return tail under the standard convention: a load of each preserved location `x` of `ss`
 from frame word `x`, then `abiRetTail W`. -/
@@ -1052,7 +1044,7 @@ def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {
 
 /-- The number of preserved register locations `compile` uses on x64 by default, the one that
 executes the fewest instructions in measurement. -/
-def kDefault : Nat := 6
+def kDefault : Nat := 5
 
 /-- The number of caller-saved register locations `compile` uses on x64 by default, all six:
 `r8 r9 r10 rdi rsi rdx`. -/

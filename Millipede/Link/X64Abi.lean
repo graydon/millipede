@@ -41,7 +41,7 @@ def argRegs : List Reg := [.rdi, .rsi, .rdx, .rcx, .r8, .r9]
 def resRegs : List Reg := [.rax, .rdx]
 
 /-- The registers a callee keeps, besides `rsp`. -/
-def savedRegs : List Reg := [.rbx, .rbp, .r12, .r13, .r14, .r15]
+def savedRegs : List Reg := [.rbx, .r12, .r13, .r14, .r15, .rbp]
 
 /-- The register of argument word `i`. -/
 def argReg (i : Nat) : Reg := argRegs.getD i .rax

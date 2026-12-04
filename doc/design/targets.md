@@ -169,7 +169,7 @@ lowering returns at most two words this way and passes a larger result through a
 pointer.
 
 A register location is a frame slot that register allocation has placed in a machine register. The
-preserved ones are `rbx`, `rbp` and `r12` to `r14` on x64 and `x19` to `x28` on arm64, which
+preserved ones are `rbx` and `r12` to `r15` on x64 and `x19` to `x28` on arm64, which
 nothing else uses, and they are saved through the callee's frame. The caller-saved ones are `r8`,
 `r9`, `rcx`, `rdi`, `rsi` and `rdx` on x64, `x0` to `x8` and `x10` to `x14` on arm64, and `t5`,
 `t6` and `a0` to `a7` on RV64, where the preserved ones are `s0` to `s11`. A call destroys every
@@ -198,11 +198,15 @@ word carries it. The caller
 passes in its register each word the callee reads at entry and receives the results in `rax`,
 `rdx`, `rcx`, `rsi`, `rdi`, `r8`, `r9` and `r10` on x64 and from `x0` and `a0` on in order on
 arm64 and RV64. The callee saves into its own frame the preserved registers its code writes and
-restores them before it returns, and it keeps no frame record.
+restores them before it returns. On x64 every function, `main` included, also keeps a frame
+record, as a C compiler does with frame pointers: its entry is `push rbp; mov rbp, rsp` before the
+`sub rsp` of its frame, and its return pops `rbp` just before `ret`. So `rbp` holds no location,
+and the word it points at holds the caller's `rbp` with the return address above it, which is the
+chain that a debugger or a profiler walks, across separately compiled modules and C code alike.
 
 On x64 the fourth word parameter is in `r10` instead of `rcx`, which is the selector's scratch
-register, `rbp` is a preserved location, so no frame record is kept and `rsp` is not aligned by
-one. On arm64 the arguments are in the registers of
+register, and a frame is rounded so that its words, the saved `rbp` and the return address are an
+even number of words, which keeps `rsp` a multiple of 16 at every call. On arm64 the arguments are in the registers of
 the first six caller-saved locations, `x4` to `x7`, `x10` and `x11`, and `x30` is kept in the
 frame's top word, because the default location map is unchanged; `x28` is reserved and `x18` and
 `x29` hold no location. RV64 likewise passes arguments in `t5`, `t6` and `a4` to `a7`, keeps `ra`
@@ -214,8 +218,9 @@ laws under the standard convention, and RV64 has no module compilation. When the
 
 Each target supplies a cost model `costModel`, which gives the number of instructions allowed for each
 kind of source construct, and a frame model `frameModel`, which gives the bytes of stack occupied by a
-call with `w` frame slots, such as `8(w + 2)` on x64 for the slots, the return address and a
-word that the standard convention may add so that `rsp` is a multiple of 16 at every call. The
+call with `w` frame slots, such as `8(w + 3)` on x64 for the slots, the saved frame pointer, the
+return address and a word that the standard convention may add so that `rsp` is a multiple of 16
+at every call. The
 compiler checks each program's selected code against `costModel`, and the frame model enters the stack
 bound by a theorem. Both are described in [resources.md](resources.md).
 

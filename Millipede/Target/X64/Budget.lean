@@ -33,7 +33,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
   | .call g args d =>
     match P.funs[g]?, (abiOps k c mb pl).argLd k c 0 (RegAlloc.Live.liveIn lvo g 0) (args.drop k) with
     | some gf, some al => ((abiOps k c mb pl).callOps c d gf.ret.length al).length + 1 +
-        (1 + min k gf.frame)
+        (fpEntry.length + 1 + min k gf.frame)
     | _, _ => 0
   | .ret =>
     (List.append (((abiOps k c mb pl).retLd k c fn.ret).getD [])

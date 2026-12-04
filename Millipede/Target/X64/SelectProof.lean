@@ -13,8 +13,8 @@ public import Millipede.Target.X64.Laws
 # Correctness of x64 instruction selection
 
 This module proves that the code the x64 selector emits for one Lin instruction behaves as the
-instruction does, for any number `k ≤ 6` of register locations. Location `x < k` of the running
-function lives in one of `rbx rbp r12 r13 r14 r15`, and every other location in a frame slot, so
+instruction does, for any number `k ≤ 5` of register locations. Location `x < k` of the running
+function lives in one of `rbx r12 r13 r14 r15`, and every other location in a frame slot, so
 `k = 0` keeps every location on the stack. The call and return code satisfies the shared call
 laws by `CallLaws.lean`, and `SelectCall.lean` assembles all the cases and `main`'s entry into the
 laws of the shared simulation.
@@ -468,12 +468,12 @@ theorem abiW_cases (k c : Nat) (fn : Lin.Fn) :
 theorem abiW_le (k c : Nat) (fn : Lin.Fn) : abiW k c fn ≤ Sel.frameW k c fn.frame + fn.dataW + 1 := by
   rcases abiW_cases k c fn with h | h <;> omega
 
-/-- Under the standard convention a frame that is not empty, with the return address of a
-function that returns, is an even number of words, so a function entered with `rsp` a multiple
-of 16, less the return address its `call` pushed when it returns, keeps `rsp` a multiple of 16
-after its entry and at each of its calls. -/
+/-- Under the standard convention a frame that is not empty, with the saved frame pointer and the
+return address of a function that returns, is an even number of words, so a function entered with
+`rsp` a multiple of 16, less the return address its `call` pushed when it returns, keeps `rsp` a
+multiple of 16 after its entry and at each of its calls. -/
 theorem abiW_even (k c : Nat) (fn : Lin.Fn) (h : frameless k c fn = false) :
-    (abiW k c fn + if returns fn then 1 else 0) % 2 = 0 := by
+    (abiW k c fn + 1 + if returns fn then 1 else 0) % 2 = 0 := by
   unfold abiW alignW; simp only [h, Bool.false_eq_true, ↓reduceIte]; split <;> omega
 
 /-- The data block starts after the slots and save words and ends within the frame. -/
@@ -505,6 +505,15 @@ theorem abiSaves_lt_abiW {k c : Nat} {P : Lin.Prog} {g x : Nat}
       simp [hg, frameless_saves hw] at h
   · omega
 
+/-- The register of kept-register slot `y` of an outside caller: the preserved register `preg y`
+for `y < maxK`, and the frame pointer `rbp` at `maxK`. The caller's value of each is in the
+outside caller's `regs y`. -/
+def keptReg (y : Nat) : Reg := if y < maxK then preg y else .rbp
+
+@[simp] theorem keptReg_of_lt {y : Nat} (h : y < maxK) : keptReg y = preg y := if_pos h
+
+@[simp] theorem keptReg_maxK : keptReg maxK = .rbp := rfl
+
 /-- Registers `r` hold, in each preserved register `preg y` that is no location because `k ≤ y`,
 the value that the caller below the bottom activation `bt` left there. With `main` at the bottom
 there is no caller, so nothing is required. -/
@@ -535,9 +544,10 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) (bt : Sel.Bottom := .mai
   fw_call fn _ _ _ h := by
     simp only [abiW, frameless_call h]; have := (alignW_bounds (returns fn) (Sel.frameW k c fn.frame + fn.dataW)).1
     simp only [Bool.false_eq_true, ↓reduceIte]; omega
-  raW := abiW k c
-  next fn := abiW k c fn + 1
-  last := abiW k c
+  raW fn := abiW k c fn + 1
+  raW_ge _ := Nat.le_succ _
+  next fn := abiW k c fn + 2
+  last fn := abiW k c fn + 1
   retOff P _ _ g args d :=
     match P.funs[g]?, (abiOps k c mb pl).argLd k c 0 (RegAlloc.Live.liveIn (lf.live P) g 0) (args.drop k) with
     | some gf, some al => Asm.seqSize arch
@@ -561,11 +571,14 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) (bt : Sel.Bottom := .mai
   saves P g x := Sel.abiSaves k P g x
   saves_lt _ _ _ h := Sel.abiSaves_lt h
   save_lt _ _ _ h := abiSaves_lt_abiW h
-  next_ge _ := Nat.le_succ _
+  next_ge _ := Nat.le_add_right _ _
   next_gt _ _ := Nat.lt_succ_self _
-  last_ge _ := Nat.le_refl _
+  last_ge _ := Nat.le_succ _
   next_le fn := by have := abiW_le k c fn; simp [FrameModel.words, frameModel]; omega
   last_le fn := by have := abiW_le k c fn; simp [FrameModel.words, frameModel]; omega
+  botKeep lo m j fn regs := word m lo (j + abiW k c fn) = regs maxK
+  botKeep_congr _ _ _ _ _ _ h hk := (h _ (Nat.le_refl _) (by omega)).trans hk
+  tailOut lo m j fn r := r.gpr .rbp = word m lo (j + abiW k c fn)
   bot := bt
   live := lf
 
@@ -578,9 +591,15 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) (bt : Sel.Bottom := .mai
 
 @[simp] theorem conv_fw {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl bt lf).fw fn = abiW k c fn := rfl
 
-@[simp] theorem conv_raW {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl bt lf).raW fn = abiW k c fn := rfl
+@[simp] theorem conv_raW {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl bt lf).raW fn = abiW k c fn + 1 := rfl
 
-@[simp] theorem conv_next {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl bt lf).next fn = abiW k c fn + 1 := rfl
+theorem conv_botKeep {k c lo j : Nat} {m : Memory} {fn : Lin.Fn} {regs : Nat → UInt64} :
+    (conv k c mb pl bt lf).botKeep lo m j fn regs = (word m lo (j + abiW k c fn) = regs maxK) := rfl
+
+theorem conv_tailOut {k c lo j : Nat} {m : Memory} {fn : Lin.Fn} {r : Regs} :
+    (conv k c mb pl bt lf).tailOut lo m j fn r = (r.gpr .rbp = word m lo (j + abiW k c fn)) := rfl
+
+@[simp] theorem conv_next {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl bt lf).next fn = abiW k c fn + 2 := rfl
 
 /-- The simulation relation between a Lin state and an x64 state, with `k` register
 locations. -/
@@ -593,14 +612,14 @@ abbrev MatchAt (k c : Nat) (mb : Sel.Flags) (pl : Plat) (P : Lin.Prog) (A : Asm.
 /-- The registers that are no location's. They are the scratch registers `rax r10`, `r11`, which
 `syscall` overwrites, and `rsp`. -/
 def Reg.notLoc (r : Reg) : Bool :=
-  r ∈ [Reg.rax, .r10, .r11, .rsp]
+  r ∈ [Reg.rax, .r10, .r11, .rsp, .rbp]
 
 theorem preg_ne {x : Nat} {r : Reg} (hr : r.notLoc = true) : preg x ≠ r := by
   intro h; subst h
   unfold preg at hr; split at hr <;> simp [Reg.notLoc] at hr
 
 theorem preg_inj {x y : Nat} (hx : x < maxK) (hy : y < maxK) (h : preg x = preg y) : x = y := by
-  have : ∀ a b : Fin 6, preg a = preg b → a = b := by decide
+  have : ∀ a b : Fin 5, preg a = preg b → a = b := by decide
   exact congrArg Fin.val (this ⟨x, hx⟩ ⟨y, hy⟩ h)
 
 /-- The bounds on the numbers of locations. -/
@@ -639,18 +658,18 @@ theorem preg_ne_loc {k x y : Nat} (hy : k ≤ y) : preg x ≠ loc k y := by
   · omega
   · exact preg_ne_creg _ _
 
-theorem preg_mem (y : Nat) : preg y ∈ [Reg.rbx, .rbp, .r12, .r13, .r14, .r15] := by
+theorem preg_mem (y : Nat) : preg y ∈ [Reg.rbx, .r12, .r13, .r14, .r15] := by
   unfold preg; split <;> simp
 
 /-- A register that is neither `rsp` nor a preserved register is free. -/
 theorem free_of {k : Nat} {r : Reg}
-    (h : r ∉ [Reg.rsp, .rbx, .rbp, .r12, .r13, .r14, .r15] := by decide) : Free k r :=
+    (h : r ∉ [Reg.rsp, .rbx, .r12, .r13, .r14, .r15] := by decide) : Free k r :=
   ⟨fun e => h (by rw [e]; exact List.mem_cons_self),
     fun y _ _ e => h (List.mem_cons_of_mem _ (e ▸ preg_mem y))⟩
 
 /-- Registers none of which is `rsp` or a preserved register are free. -/
 theorem free_all {k : Nat} {l : List Reg}
-    (h : ∀ r ∈ l, r ∉ [Reg.rsp, .rbx, .rbp, .r12, .r13, .r14, .r15] := by simp [Instr.writes, Alu.writes]) :
+    (h : ∀ r ∈ l, r ∉ [Reg.rsp, .rbx, .r12, .r13, .r14, .r15] := by simp [Instr.writes, Alu.writes]) :
     ∀ r ∈ l, Free k r := fun r hr => free_of (h r hr)
 
 /-- A location's register is free. -/
@@ -665,9 +684,11 @@ theorem free_loc (k x : Nat) : Free k (loc k x) := by
 @[simp] theorem preg_ne_rax (x : Nat) : preg x ≠ .rax := preg_ne rfl
 @[simp] theorem preg_ne_rcx (x : Nat) : preg x ≠ .rcx := by unfold preg; split <;> decide
 @[simp] theorem preg_ne_r10 (x : Nat) : preg x ≠ .r10 := preg_ne rfl
+@[simp] theorem preg_ne_rbp (x : Nat) : preg x ≠ .rbp := preg_ne rfl
 @[simp] theorem loc_ne_rsp (k x : Nat) : loc k x ≠ .rsp := loc_ne rfl
 @[simp] theorem loc_ne_rax (k x : Nat) : loc k x ≠ .rax := loc_ne rfl
 @[simp] theorem loc_ne_r10 (k x : Nat) : loc k x ≠ .r10 := loc_ne rfl
+@[simp] theorem loc_ne_rbp (k x : Nat) : loc k x ≠ .rbp := loc_ne rfl
 
 /-- The location of caller-saved register `i`: a location whose register is `creg i` is `k + i`. -/
 theorem loc_eq_creg {k c x i : Nat} (hk : KC k c) (hx : x < k + c) (hi : i < maxC)
@@ -876,6 +897,29 @@ theorem exec_call {trap : State → Option State} {s : State} {lo k n : Nat} {r 
       s'.regs.gpr .rsp = wa lo (k - 1) ∧ s'.regs.rip = s.regs.rip + UInt64.ofNat n + sext32 r := by
   simp only [exec, hsp, wa_pred hk, hst, Option.map_some]
   exact ⟨_, rfl, rfl, rfl, by simp, rfl⟩
+
+/-- `push src` with `rsp` at stack word `k` stores `src` in word `k - 1`, moves `rsp` there and
+keeps every other register. -/
+theorem exec_push {trap : State → Option State} {s : State} {lo k n : Nat} {src : Reg}
+    {mem' : Memory} (hsp : s.regs.gpr .rsp = wa lo k) (hk : 0 < k)
+    (hst : store64 s.mem (wa lo (k - 1)) (s.regs.gpr src) = some mem') :
+    ∃ s', exec trap (.push src) n s = some s' ∧ s'.mem = mem' ∧ s'.world = s.world ∧
+      s'.regs.gpr .rsp = wa lo (k - 1) ∧ s'.regs.rip = s.regs.rip + UInt64.ofNat n ∧
+      ∀ r, r ≠ .rsp → s'.regs.gpr r = s.regs.gpr r := by
+  simp only [exec, hsp, wa_pred hk, hst, Option.map_some]
+  exact ⟨_, rfl, rfl, rfl, by simp, rfl, fun r hr => by simp [hr]⟩
+
+/-- `pop d` with `rsp` at stack word `k` loads word `k` into `d`, moves `rsp` up one word and keeps
+every other register. -/
+theorem exec_pop {trap : State → Option State} {s : State} {lo k n : Nat} {d : Reg} {v : UInt64}
+    (hd : d ≠ .rsp) (hsp : s.regs.gpr .rsp = wa lo k) (hv : load64 s.mem (wa lo k) = some v) :
+    ∃ s', exec trap (.pop d) n s = some s' ∧ s'.mem = s.mem ∧ s'.world = s.world ∧
+      s'.regs.gpr .rsp = wa lo (k + 1) ∧ s'.regs.gpr d = v ∧
+      s'.regs.rip = s.regs.rip + UInt64.ofNat n ∧
+      ∀ r, r ≠ .rsp → r ≠ d → s'.regs.gpr r = s.regs.gpr r := by
+  simp only [exec, hsp, hv, Option.bind_some]
+  exact ⟨_, rfl, rfl, rfl, by simp [hd.symm, wa_succ], by simp, rfl,
+    fun r h1 h2 => by simp [h1, h2]⟩
 
 /-- `runIs_cons` with the instruction's length taken from its encoding. -/
 theorem runIs_cons' {oracle : Oracle} {i : Instr} {is : List Instr} {t t₁ : State}
@@ -1930,7 +1974,7 @@ theorem run_stImm {oracle : Oracle} {k c : Nat} {w : Flat.Width} {v : UInt64}
 
 theorem bin_add' : binRes .add .rax = .rax := by simp [binRes, binCode]
 
-/-- x64's operations satisfy the shared laws for any `k ≤ 6` preserved and `c ≤ 3` caller-saved
+/-- x64's operations satisfy the shared laws for any `k ≤ 5` preserved and `c ≤ 3` caller-saved
 register locations. -/
 theorem selOps_laws {k c : Nat} (hk : KC k c) :
     (selOps k c mb pl).Laws linux (conv k c mb pl bt lf) (selector k c mb lvo pl ms (P := Ps)) (fun P fn ins => instrs k c mb lvo P 0 0 fn ins pl) where
@@ -2398,7 +2442,7 @@ theorem selOps_cnt_readMem (hpl : PlatOk pl) :
     show (selOps k c mb pl).st x (selOps k c mb pl).res = stTo k c x .rax from rfl]
   grind
 
-/-- x64's system calls satisfy the shared laws for any `k ≤ 6` register locations, on a platform
+/-- x64's system calls satisfy the shared laws for any `k ≤ 5` register locations, on a platform
 whose system-call code satisfies `PlatOk`. -/
 theorem selOps_extP {k c : Nat} (hk : KC k c) (hpl : PlatOk pl) :
     (selOps k c mb pl).ExtLaws linux (conv k c mb pl bt lf) (selector k c mb lvo pl ms (P := Ps))

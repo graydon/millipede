@@ -247,13 +247,13 @@ def asmAgrees (P : Lin.Prog) (k : Nat := 0) : Bool :=
 -- `main`'s data block lives in its frame, so the program has no writable region.
 #guard (select 0 0 (memProg 16 8)).toOption.map (·.bss) == some []
 -- A store and a byte load are selected to three instructions each, which access `[a + off]`
--- with `a` in `rax`, and the entry is `sub rsp, 8F` alone.
+-- with `a` in `rax`, and the entry is `push rbp; mov rbp, rsp; sub rsp, 8F` alone.
 #guard (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.map List.length)) ==
     some [[3, 3, 3, 1]]
 #guard (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.take 1)) ==
     some [[[.op (.movRI .rax 8),
       .op (.movRI .r10 0x1122334455667788), .op (.store (.base .rax 0) .r10)]]]
-#guard (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.entry.drop 1)) ==
+#guard (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.entry.drop 3)) ==
     some [[]]
 /-! ### `write` from a memory buffer
 

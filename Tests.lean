@@ -165,3 +165,4 @@ public import Tests.ModuleEntryZero
 public import Tests.Sep.RefEntryPtr
 public import Tests.ModSrcs
 public import Tests.Debug
+public import Tests.FramePtr

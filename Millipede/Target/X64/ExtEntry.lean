@@ -53,13 +53,15 @@ def frameAt (k c lo : Nat) (t : State) (j : Nat) : Flat.Frame := fun x =>
   if x < k + c then t.regs.gpr (loc k x) else word t.mem lo (j + x - c)
 
 /-- The stack word of the frame of function `g`, entered from outside the program with the return
-address at the window's last word `N - 1`: the frame's `abiW` words end just below that word. -/
-def extRootWord (k c : Nat) (P : Lin.Prog) (g N : Nat) : Nat := N - 1 - abiW k c (calleeFn P g)
+address at the window's last word `N - 1`: the frame's `abiW` words end just below the word that
+holds the caller's frame pointer, which lies just below the return address. -/
+def extRootWord (k c : Nat) (P : Lin.Prog) (g N : Nat) : Nat := N - 2 - abiW k c (calleeFn P g)
 
 /-- How a run of function `g` entered by an outside caller ends: in a halted world equal to Lin's,
 or, with Lin back in `g`, at the caller's return address `ra` with the stack pointer at the top `N`
 of the stack window, the world Lin returns with, `g`'s returned words in `rax`, `rdx` and on, the
-caller's value `regs y` in each preserved register `preg y`, `ra` still in the window's last word,
+caller's value `regs y` in each kept register `keptReg y`, the preserved registers and `rbp`, `ra`
+still in the window's last word,
 and Lin's heap in every byte outside the window. -/
 def ExtEnd (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (lo N g : Nat)
     (ra : UInt64) (regs : Nat → UInt64) (s : Lin.State) (t : State) : Prop :=
@@ -68,7 +70,7 @@ def ExtEnd (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (lo N g : Nat)
       t.world = s.world ∧
       (∀ i, i < fn.ret.length →
         t.regs.gpr ((abiOps k c mb).resR i) = (fn.ret.map (Flat.Operand.eval s.frame)).getD i 0) ∧
-      (∀ y, y < maxK → t.regs.gpr (preg y) = regs y) ∧ word t.mem lo (N - 1) = ra ∧
+      (∀ y, y < maxK + 1 → t.regs.gpr (keptReg y) = regs y) ∧ word t.mem lo (N - 1) = ra ∧
       ∀ a, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) a → t.mem.bytes a = s.mem a
 
 end Millipede.X64

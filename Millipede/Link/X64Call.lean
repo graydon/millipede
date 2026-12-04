@@ -164,8 +164,10 @@ theorem stub_reg {q : Nat} (hq : q < 6) :
   match q, hq with
   | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ => rfl
 
-/-- The preserved registers are the registers of the preserved locations `0 … 5`. -/
-theorem savedRegs_eq : savedRegs = (List.range Millipede.X64.maxK).map Millipede.X64.preg := rfl
+/-- The registers a callee keeps are the kept registers `0 … 5`: the five preserved location
+registers and `rbp`. -/
+theorem savedRegs_eq : savedRegs = (List.range (Millipede.X64.maxK + 1)).map Millipede.X64.keptReg := by
+  decide
 
 /-- The top of the stack region of `extEntry_of_pre` is the caller's `rsp` before the call. -/
 theorem wa_top {sp : UInt64} {w : Nat} (h : 8 * w ≤ sp.toNat) (h' : sp.toNat + 8 ≤ 2 ^ 47) :
@@ -210,7 +212,7 @@ theorem selectAbi : SelectAbi.Statement := by
     have := Millipede.X64.abiArgs_of_select hA
     simp only [Millipede.X64.abiArgs, Bool.and_eq_true] at this
     exact this.1
-  refine ⟨(Millipede.X64.entrySub k c fn).length + (Sel.abiSaveList k P' fn).length + v.toNat + 8, ?_⟩
+  refine ⟨(Millipede.X64.entryIs (Millipede.X64.abiW k c fn) (Sel.abiSaveList k P' fn)).length + v.toNat + 8, ?_⟩
   intro symTab a q hdist ha' hq hq6 hEA oracle args s o clk hctx hp _ hR
   -- the entry is an `ExtEntry` state with a window of the function's stack
   obtain ⟨w, hw⟩ := needOf_words hg

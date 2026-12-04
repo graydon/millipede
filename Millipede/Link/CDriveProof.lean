@@ -479,9 +479,7 @@ theorem cPkg_entry (hsel : Millipede.X64.select k c P mb Compile.cPlat = .ok A) 
       exact (Sel.machRun_entryAt (Sel.machRun_state_add h0 ht)).trans
         (Sel.quiet_of_noCall L.quiet i hi _ ht)
     rw [Nat.zero_add] at this; rw [this]; rfl
-  · exact L.all.mono fun x hx => hx.elim
-      (fun h => show (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤ _ by rw [h, hI.sp]; simp)
-      (fun h => Sel.spBound_of_match hM (Nat.le_refl _) (Sel.matchAt_room hM).1 (h.trans hM.sp))
+  · exact L.all.mono fun x ⟨i, h1, h2, h3⟩ => Sel.spBound_of_match hM h1 h2 h3
 
 /-- A Lin step that is not a call of a C function, from a state related by the package's
 `Match`, is matched by the backend's cases on `cPlat`, as the package's laws state for a platform

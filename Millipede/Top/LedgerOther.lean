@@ -161,7 +161,7 @@ def backendTextOther (t : Target) (o : Compile.Options) : String :=
   else
     let k := Compile.x64K o
     let c := Compile.x64C o
-    let regs := ["rbx", "rbp", "r12", "r13", "r14", "r15"].take k
+    let regs := ["rbx", "r12", "r13", "r14", "r15"].take k
     let cs := s!" and {c} caller-saved register locations ({" ".intercalate (["r8", "r9", "r10", "rdi", "rsi", "rdx"].take c)}, not live across an instruction that destroys them)"
     let alloc := s!"validated register allocation with {k} register locations {" ".intercalate regs}{cs}, the rest frame slots (RegAlloc.check, a refused proposal is not used), "
     let sel := s!"select (X64.select {k} {c}; if it refuses, allocation again with {k} and no caller-saved register locations, then X64.select {k} {c}, X64.select {k} 0 or slot locations)"

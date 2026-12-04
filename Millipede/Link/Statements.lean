@@ -46,14 +46,14 @@ def CallExt.Statement : Prop :=
     Ct g 0 = some v → ExtEntry k c mb P A symTab lo N g m₀ →
     (∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true → x < k + c ∧ fr x = m₀.regs.gpr (loc k x)) →
     let ra := word m₀.mem lo (N - 1)
-    let regs := fun x => m₀.regs.gpr (preg x)
+    let regs := fun x => m₀.regs.gpr (keptReg x)
     let C := conv k c mb {} (.ext g ra regs) lf
     (Lin.sem costModel P).run oracle ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0,
         Blocks.start (C.startOf P lo g (Sel.ownRun linux C P A symTab oracle m₀).oracle m₀.mem.bytes
           (extRootWord k c P g N))⟩ d = some s →
     (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret) →
     ∃ e t, M.run oracle (m₀, cy) e = some t ∧
-      (t.2 : Int) ≤ cy + ((entrySub k c fn).length + (Sel.abiSaveList k P fn).length) + v + s.clock + 8 ∧
+      (t.2 : Int) ≤ cy + ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
       RunAll oracle (SpBound C P lo N) (m₀, cy) e ∧
       ExtEnd k c mb P lo N g ra regs s t.1
 
@@ -63,9 +63,9 @@ def extDemo : Lin.Prog :=
   { funs := [{ name := "main", frame := 0, code := [.ret], ret := [] },
              { name := "x", frame := 8, code := [.ret], ret := [], data := 24 }], main := 0 }
 
-/-- The export's frame ends just below the return address word `N - 1` of a 64-word window, and its
-block of 24 bytes, at word `extRootWord + dataOff`, lies inside that frame. -/
-example : extRootWord 3 2 extDemo 1 64 + abiW 3 2 (calleeFn extDemo 1) = 63 ∧
+/-- The export's frame ends just below the saved frame-pointer word `N - 2` of a 64-word window,
+and its block of 24 bytes, at word `extRootWord + dataOff`, lies inside that frame. -/
+example : extRootWord 3 2 extDemo 1 64 + abiW 3 2 (calleeFn extDemo 1) = 62 ∧
     8 * (extRootWord 3 2 extDemo 1 64 + dataOff 3 2 (calleeFn extDemo 1)) + 24 ≤
       8 * (extRootWord 3 2 extDemo 1 64 + abiW 3 2 (calleeFn extDemo 1)) := by decide
 

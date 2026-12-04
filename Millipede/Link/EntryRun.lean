@@ -87,8 +87,7 @@ theorem main_begin (hsel : SelectedWith k c mb lf P A) (hcm : Sel.HasCode P P.ma
     {oracle : Oracle} {m₀ : State} (hI : Init k c P A symTab lo N m₀) :
     ∃ m₁, M.run oracle (m₀, 0) ((counts k c mb (lf.live P)).entry P) =
         some (m₁, (counts k c mb (lf.live P)).entry P) ∧
-      RunAll oracle (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
-        (m₀, 0) ((counts k c mb (lf.live P)).entry P) ∧
+      RunAll oracle (Sel.SpBound (oC k c mb lf .main) P lo N) (m₀, 0) ((counts k c mb (lf.live P)).entry P) ∧
       (∃ fn f a j, Sel.MatchAt (oC k c mb lf .main) P A symTab lo N
         (mainLin k c mb lf P A symTab lo N oracle m₀) m₁ fn f a j) ∧
       (extPkg k c mb P A symTab lo N .main lf).Match oracle m₀
@@ -108,7 +107,7 @@ theorem main_begin (hsel : SelectedWith k c mb lf P A) (hcm : Sel.HasCode P P.ma
       exact (Sel.machRun_entryAt (Sel.machRun_state_add h0 ht)).trans
         (Sel.quiet_of_noCall (P := P) (AP := A) (symTab := symTab) L.quiet i hi _ ht)
   rw [Nat.zero_add] at hcnt
-  exact ⟨m₁, hL, L.all, ⟨fn, f, a, j, hM⟩,
+  exact ⟨m₁, hL, L.all.mono fun x ⟨i, h1, h2, h3⟩ => Sel.spBound_of_match hM h1 h2 h3, ⟨fn, f, a, j, hM⟩,
     ⟨hI.distinct, _, ((oC k c mb lf .main).flex P).refl _, ⟨hst, rfl, (hcnt.trans rfl).symm⟩,
       fn, f, a, j, hM⟩, fun _ _ => rfl⟩
 
@@ -181,10 +180,7 @@ theorem EStart.entry {m₀ : State} (S : EStart k c mb P A symTab lo N lf Ctx es
   have hF : Memory.Frame m₀.mem m₁.mem := run_frame _ _ _ hst
   refine ⟨m₁, hst, Or.inl ⟨hX, ⟨by simpa [Lin.Prog.init] using S.pot0, trivial⟩, rfl,
     H.stable _ _ hF S.ctx⟩, ?_⟩
-  exact hall.mono fun x hx => hx.elim
-    (fun h => H.osp x (show (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤ _ by rw [h, S.init.sp]; simp))
-    (fun h => H.osp x (Sel.spBound_of_match hM (Nat.le_refl _) (Sel.matchAt_room hM).1
-      (h.trans hM.sp)))
+  exact hall.mono fun x hx => H.osp x hx
 
 /-- The relation of the entry module's simulation, from the machine state `m₀` at the loader's
 start and with the entry cost `E` (proof-only). The Lin state is reached by the open run from

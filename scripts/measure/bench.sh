@@ -22,6 +22,7 @@
 #   BENCH_PROGS="upper frame"   restrict to some programs
 #   BENCH_ARCHS="x64"           restrict to some targets
 #   MPC_FLAGS="--no-jumps"      options passed to every mpc compile
+#   MPC=path/to/mpc             the compiler to measure, by default the one lake builds
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/host.sh
@@ -29,7 +30,7 @@ mode="${1:-}"
 : "${QEMU_RV64:=qemu-riscv64 -cpu rv64,c=false}"
 RUN_RV64="$QEMU_RV64"
 OUT=.lake/bench
-MPC=.lake/build/bin/mpc
+MPC="${MPC:-.lake/build/bin/mpc}"
 PROGS="${BENCH_PROGS:-upper revchunks frame kvsrv httpd}"
 ARCHS="${BENCH_ARCHS:-x64 arm64 rv64}"
 if [ "$mode" = --selftest ]; then PROGS=upper; ARCHS=x64; fi

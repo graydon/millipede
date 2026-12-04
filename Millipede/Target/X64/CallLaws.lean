@@ -149,39 +149,4 @@ theorem step_callSym {oracle : Oracle} {lo N i cy : Nat} {sym : String} {ag p : 
     step_callSym_bytes (oracle := oracle) (cy := cy) hc hag hpc hsp hiN hR hh
   exact ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
 
-section Laws
-variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {pl : Plat} {ms : String} {bt : Sel.Bottom}
-  {lf : RegAlloc.LiveFn}
-
-/-- `add rsp, 8W; ret` frees a frame of `W` words and returns to the address in the word above
-it. -/
-theorem run_retTail {oracle : Oracle} {lo N j W cy : Nat} {ra : UInt64} {code : List UInt8} {t : State}
-    (hsp : t.regs.gpr .rsp = wa lo j) (hjN : j + W + 1 ≤ N) (hW : 8 * W < 2 ^ 31)
-    (hra : word t.mem lo (j + W) = ra) (he : Asm.encodeAll isa (retTail W) = some code)
-    (hc : t.mem.CodeAt t.regs.rip code) (hR : Region t.mem lo N) (hh : t.world.halted = false) :
-    ∃ t', Sel.LegE (A := arch) linux oracle (SpFrom lo N j)
-        (fun x => Sel.NoCall x ∧ Sel.PcIn (A := arch) t.regs.rip code.length x) t cy (retTail W).length t' ∧
-      t'.regs.rip = ra ∧ t'.regs.gpr .rsp = wa lo (j + W + 1) ∧ t'.mem = t.mem ∧
-      t'.world = t.world ∧ ∀ r, r ≠ .rsp → t'.regs.gpr r = t.regs.gpr r := by
-  rw [encodeAll_eq] at he
-  cases he
-  obtain ⟨t3, e3, hmem3, hw3, hsp3, hrip3, hoth3⟩ := exec_addSp (trap := linux.trap oracle)
-    (G := W) (n := (encode (Instr.aluRI .add .rsp (UInt32.ofNat (8 * W)))).length) hsp hW
-  obtain ⟨t4, e4, hmem4, hw4, hsp4, hrip4, hoth4⟩ := exec_ret (trap := linux.trap oracle)
-    (n := (encode Instr.ret).length) hsp3 (by rw [hmem3]; exact load_wa hR (by omega))
-  have hc3 : t.mem.CodeAt t.regs.rip (encode (.aluRI .add .rsp (UInt32.ofNat (8 * W)))) := by
-    simpa [retTail] using (codeAt_append _ _ _ _ hc).1
-  have hc4 : t3.mem.CodeAt t3.regs.rip (encode .ret) := by
-    rw [hrip3, hmem3]; simpa [retTail, UInt64.add_assoc] using (codeAt_append _ _ _ _ hc).2
-  have hst3 := step_exec (c := cy) hh hc3 e3
-  have hst4 := step_exec (c := cy + 1) (by rw [hw3]; exact hh) hc4 e4
-  refine ⟨t4, (Sel.LegE.one hst3 ⟨j, Nat.le_refl _, by omega, hsp⟩
-      ⟨j + W, by omega, by omega, hsp3⟩ ⟨noCall_codeAt hc3 nofun, 0, by simp [retTail]; have := (encode_length .ret).1; omega, by simp⟩).trans
-      (Sel.LegE.one hst4 ⟨j + W, by omega, by omega, hsp3⟩
-        ⟨j + W + 1, by omega, by omega, hsp4⟩ ⟨noCall_codeAt hc4 nofun, _, by simp [retTail]; exact (encode_length .ret).1, hrip3⟩),
-      hrip4.trans hra, hsp4,
-    by rw [hmem4, hmem3], by rw [hw4, hw3], fun r hr => by rw [hoth4 r hr, hoth3 r hr]⟩
-
-end Laws
-
 end Millipede.X64

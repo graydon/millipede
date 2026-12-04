@@ -175,6 +175,17 @@ structure Conv (A : Asm.Arch) where
     intro _ _ _ h; exact of_decide_eq_true h
   /-- A save word lies below the callee's data block. -/
   save_lt : ∀ P g x, saves P g x = true → x < off (calleeFn P g)
+  /-- What the bottom activation of function `fn` at word `j` keeps for an outside caller whose
+  kept registers are `regs`, in the words from the end of its frame to its caller, given the base
+  `lo` of the stack region: on x64, the caller's frame pointer in the word above the frame. -/
+  botKeep : Nat → Memory → Nat → Lin.Fn → (Nat → UInt64) → Prop := fun _ _ _ _ _ => True
+  /-- `botKeep` reads only the words from the end of the frame to the caller. -/
+  botKeep_congr : ∀ lo m m' j fn regs, (∀ i, j + fw fn ≤ i → i < j + next fn →
+      word m' lo i = word m lo i) → botKeep lo m j fn regs → botKeep lo m' j fn regs := by
+    intros; trivial
+  /-- What the return tail of an activation of function `fn` at word `j` restores from memory `m`
+  into the registers it returns with: on x64, `rbp` from the word above the frame. -/
+  tailOut : Nat → Memory → Nat → Lin.Fn → A.isa.Regs → Prop := fun _ _ _ _ _ => True
   /-- The caller of the bottom activation. -/
   bot : Bottom := .main
   /-- The live sets the selector reads. -/
@@ -311,13 +322,14 @@ def callerView (sv : Nat → Bool) (m : Memory) (j : Nat) (rv : RegView) : RegVi
 /-- The bottom activation, of function `g` with its frame at word `j`, view `rv` and
 return-address register `r`, meets its caller. Under `main` its words end at word `N`. Under an
 outside caller its return-address word is the last word below `N` and holds the caller's return
-address, and the caller's preserved registers are in the view that the caller would see, as for a
-suspended activation. -/
+address, the caller's preserved registers are in the view that the caller would see, as for a
+suspended activation, and the words above the frame keep what `botKeep` says. -/
 def BotOk (m : Memory) (g j : Nat) (rv : RegView) (r : UInt64) : Prop :=
   match C.bot with
   | .main => j + C.last (calleeFn P g) = N
   | .ext _ ra regs => j + C.next (calleeFn P g) = N ∧ C.lra (calleeFn P g) = false ∧
-      retVal C P lo m g j r = ra ∧ ∀ x, x < C.k → callerView lo (C.saves P g) m j rv x = regs x
+      retVal C P lo m g j r = ra ∧ (∀ x, x < C.k → callerView lo (C.saves P g) m j rv x = regs x) ∧
+      C.botKeep lo m j (calleeFn P g) regs
 
 end Rel
 
@@ -416,8 +428,8 @@ theorem BotOk.update {m m' : Memory} {g j : Nat} {rv rv' : RegView} {r r' : UInt
     BotOk C P lo N m' g j rv' r' := by
   unfold BotOk at h ⊢; split at h
   · exact h
-  · obtain ⟨h1, h2, h3, h4⟩ := h
-    refine ⟨h1, h2, ?_, fun x hx => ?_⟩
+  · obtain ⟨h1, h2, h3, h4, h5⟩ := h
+    refine ⟨h1, h2, ?_, fun x hx => ?_, C.botKeep_congr _ _ _ _ _ _ (fun i hi hi' => hc i hi (by omega)) h5⟩
     · rw [retVal_mem hr, retVal_congr (fun i hi hi' => hc i hi (by omega))]; exact h3
     · rw [← h4 x hx]; simp only [callerView]
       cases hs : C.saves P g x

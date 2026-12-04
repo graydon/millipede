@@ -334,7 +334,7 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
   tail_ne : ∀ r W ss, AO.tail r W ss ≠ []
   /-- The return tail of function `g` restores the registers of its save set from their save
   words, frees the frame and the record and reaches the return address `ra`, keeping the result
-  registers and every other preserved register. -/
+  registers and every other preserved register, and restores what `tailOut` says. -/
   run_tail : ∀ {oracle lo N j g cy} {ra : UInt64} {fn : Lin.Fn} {code : List UInt8}
       {t : MState A.isa.Regs} {a : UInt64}, P.funs[g]? = some fn → D.fnOk fn = true →
     A.isa.sp t.regs = wa lo j → C.ok a lo j → j + C.next fn ≤ N →
@@ -350,6 +350,7 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
       (∀ i, i < AO.maxRet → O.get t'.regs (AO.resR i) = O.get t.regs (AO.resR i)) ∧
       (∀ y, y < C.k → O.get t'.regs (O.preg y) =
         if C.saves P g y then word t.mem lo (j + y) else O.get t.regs (O.preg y)) ∧
+      C.tailOut lo t.mem j fn t'.regs ∧
       ∀ symTab, C.regOk symTab t.regs → C.regOk symTab t'.regs
 
 /-- Where the transfer and the return tail run, which places the states of a call's and a
@@ -625,7 +626,7 @@ theorem Laws.run_retBlock (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
         O.get t.regs (AO.resR i) = (fn.ret.map (Operand.eval s.frame)).getD i 0) ∧
       (∀ x, x < C.k →
         O.get t.regs (O.preg x) = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) ∧
-      C.regOk symTab t.regs := by
+      C.tailOut lo m.mem j fn t.regs ∧ C.regOk symTab t.regs := by
   have hret := hL.fnOk_ret fn hok
   have R := hL.res
   have hret' : fn.ret.length ≤ AO.res.maxRet := hL.fnOk_ret fn hok
@@ -639,7 +640,7 @@ theorem Laws.run_retBlock (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
   obtain ⟨ins, code, hr, he, hcd⟩ := hc₂
   rw [hO.resolveAt_op] at hr
   cases hr
-  obtain ⟨t, L₃, hpc₃, hsp₃, hm₃, hw₃, hres₃, hpreg₃, hB₃⟩ := hL.run_tail (oracle := oracle)
+  obtain ⟨t, L₃, hpc₃, hsp₃, hm₃, hw₃, hres₃, hpreg₃, hT₃, hB₃⟩ := hL.run_tail (oracle := oracle)
     (cy := cy + rl.length) (ra := if C.lra fn then C.ra m.regs else word m.mem lo (j + C.raW fn)) hM.hfn hok
     (hsp1.trans hM.sp) hM.ok hjN (by rw [hm1, runIs_ra hs1 h1]) he (by rw [hpcA, hm1]; exact hcd) (hm1 ▸ hM.wx)
     (hm1 ▸ hM.region) (by rw [hw1]; exact hM.halted) ok1 hraOk
@@ -659,7 +660,7 @@ theorem Laws.run_retBlock (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
       |>.add hrunA (h₂.mono fun _ h => h.shift)
   refine ⟨t, LegE.trans ⟨hrunA, hallA.mono fun x hx => ⟨j, Nat.le_refl _, by omega,
     hx.trans hM.sp⟩, RunBefore.of_keep hil hrunA hallA⟩ L₃, hin, hpc₃, hsp₃, hm₃.trans hm1, by rw [hw₃, hw1], fun i hi => ?_,
-    fun x hx => ?_, hB₃ symTab (runIs_regOk hs1 h1 hM.regOk)⟩
+    fun x hx => ?_, hm1 ▸ hT₃, hB₃ symTab (runIs_regOk hs1 h1 hM.regOk)⟩
   · rw [hres₃ i (by omega)]; simpa [AbiOps.res] using hv1 i hi
   · rw [hpreg₃ x hx]
     simp only [callerView]
@@ -732,7 +733,7 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨rfl, rfl⟩ := hsic
   rw [hL.retOff _ _ _ _ _ fn al hM.hfn hal'] at hra
   -- the callee's return block
-  obtain ⟨m₃, L₃, hin₃, hpc₃, hsp₃, hmem₃, hw₃, hres₃, hcv₃, hB₃⟩ :=
+  obtain ⟨m₃, L₃, hin₃, hpc₃, hsp₃, hmem₃, hw₃, hres₃, hcv₃, -, hB₃⟩ :=
     hL.run_retBlock hO hE hl hil hM hok hC.fwf.1 hrl (by omega) hC.code
       (fun _ h => hL.ok_pc haddrOk (by rw [h, hra])) cy
   -- the caller's result moves
@@ -809,8 +810,8 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
 to run `ret` with no activation suspended, when an outside caller entered function `g` with
 return address `ra` and preserved registers `regs`, the return block reaches `ra` with the stack
 pointer at the top `N` of the stack region, the returned words in the result registers, every
-register location below `k` holding the outside caller's value, and memory and the world as they
-were. -/
+register location below `k` holding the outside caller's value, what `tailOut` and `botKeep` say
+of the registers and the words above the frame, and memory and the world as they were. -/
 theorem Laws.run_botRet (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
     (hsel : select D P = .ok AP) (hwf : P.Wf) {g : Nat} {ra : UInt64} {regs : Nat → UInt64}
@@ -822,7 +823,8 @@ theorem Laws.run_botRet (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       A.isa.pc t.regs = ra ∧ A.isa.sp t.regs = wa lo N ∧ t.mem = m.mem ∧ t.world = m.world ∧
       (∀ i, i < fn.ret.length →
         O.get t.regs (AO.resR i) = (fn.ret.map (Operand.eval s.frame)).getD i 0) ∧
-      (∀ x, x < C.k → O.get t.regs (O.preg x) = regs x) ∧ C.regOk symTab t.regs := by
+      (∀ x, x < C.k → O.get t.regs (O.preg x) = regs x) ∧ C.tailOut lo m.mem j fn t.regs ∧
+      C.botKeep lo m.mem j fn regs ∧ C.regOk symTab t.regs := by
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨dd, hsi, _⟩ := hC.instr
   rw [hL.sel_ret _ _ _ hM.hfn] at hsi
@@ -837,14 +839,14 @@ theorem Laws.run_botRet (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   have hB := hF.2.2.1
   unfold BotOk at hB
   rw [hbot] at hB
-  obtain ⟨hjN, hlra, hret, hregs⟩ := hB
-  rw [calleeFn_eq hM.hfn] at hjN hlra
+  obtain ⟨hjN, hlra, hret, hregs, hkeep⟩ := hB
+  rw [calleeFn_eq hM.hfn] at hjN hlra hkeep
   simp only [retVal, calleeFn_eq hM.hfn, hlra, Bool.false_eq_true, ite_false] at hret
-  obtain ⟨t, L, -, hpc, hsp, hmem, hw, hres, hcv, hB'⟩ :=
+  obtain ⟨t, L, -, hpc, hsp, hmem, hw, hres, hcv, hT, hB'⟩ :=
     hL.run_retBlock hO hE hl hil hM hC.sel.ok hC.fwf.1 hrl (by omega) hC.code
       (fun t h => hraOk t (by rw [h, hlra]; simpa using hret)) cy
   refine ⟨_, t, L, ?_, ?_, by rw [hpc, hlra]; simpa using hret, by rw [hsp, hjN], hmem, hw,
-    hres, fun x hx => by rw [hcv x hx, ← hregs x hx], hB'⟩
+    hres, fun x hx => by rw [hcv x hx, ← hregs x hx], hT, hkeep, hB'⟩
   · have := List.length_pos_iff.2 (hL.tail_ne (AO.record P s.fn) (C.fw fn) (saveList C P s.fn))
     omega
   · have := hL.cnt_ret s.fn s.pc fn rl 0 hM.hfn hrl
