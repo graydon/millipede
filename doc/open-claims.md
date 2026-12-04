@@ -60,18 +60,26 @@ a theorem proves it or when it is listed here.
   under `SysLink` and `CAbi`: blocked on `ModulesSound.Statement`, on a call of an import from a
   module selected on a C platform (the import case of the open step, `orc_imp` in
   Millipede/Link/Lent/OpenDrive.lean, and CallSym's `callSymAt` hold only on the platform `{}`), and
-  on `rsp` alignment at a C call: `ccallSim` takes the module platform `Mod.cPlatMod`, whose
-  selection and instruction count `Mod.x64TgtC` uses, but `abi_align_cCall` derives the alignment
-  from `alignOk` with `main` at the bottom, not from `Mod.alignOkMod` with an outside caller there.
+  on `rsp` alignment at a C call below an outside caller: `CArm.align`
+  (Millipede/Link/C/OpenRunC.lean) asks the bottom function to return (`BotParity`), which
+  `Mod.alignOkMod` gives only for a function that makes a call.
 - `ModuleC.Statement` — Millipede/Link/HeadlineC.lean — `ModulesSoundC.Statement` for one module
-  that holds the root program and imports nothing. The machine side is proved from a selection on
-  `cPlat` (`cDriveMain`, Millipede/Link/C/EntryC.lean). Three links are missing: relating the
-  module's selection on `Mod.cPlatMod` to that `cPlat` selection (`selFnC_eq` gives it when the view
-  passes `X64.alignOk`); the source side, that the module's Lin states from Lin's start meet
-  `CReachLaws` and that a run of `CStep` of the module's Lin program collapses onto the root
-  program's events as `CEnv.Statement` gives for a whole program; and that `Obj.concat` of the
-  module's objects holds the assembly of that selection, with `SysLink`'s start giving
-  `X64.Init` for the view.
+  that holds the root program and imports nothing. `moduleC_of` (Millipede/Link/C/ModuleCProof.lean)
+  proves it from `ModCSel.Statement` and `ModCSrc.Statement`, which are open.
+- `ModCSel.Statement` — Millipede/Link/C/ModuleCProof.lean — that the build and the object of a root
+  module without imports give a view of its passes, a selection of it on `Mod.cPlatMod` whose
+  objects `Obj.concat` writes, and the facts `RootCSel`. It needs a `Part.Compiled` for a compile on
+  `Mod.x64TgtC` (`ModRun` fixes `x64Tgt` and `noCCalls`, and the passes' potentials read the
+  target's instruction counts), the budget and entry checks read as `Sel.funsOk` and the entry's
+  potential, `CFnsOf` from `cCallsOkFns`, and `ObjectsOf` of the kept objects that
+  `Mod.objectCObj_inv` (Millipede/Link/C/ObjectC.lean) reads off the object, for a selection
+  restricted to the functions the entry reaches.
+- `ModCSrc.Statement` — Millipede/Link/C/ModuleCProof.lean — that the view of a root module without
+  imports runs as its root program (`RootCSrc`): the states that the runs of `CStep` reach meet
+  `CReachLaws`, and each run collapses onto the root program's events as `CEnv.Statement` gives for
+  a whole program. The module path relates its view to the source only through the open run of
+  `entryRuns` (Millipede/Link/LinkModules.lean), over `Part.Compiled` on `x64Tgt` and Lin's step
+  without `CStep`'s C calls.
 - `ExportLowered.Statement` — Millipede/Link/SrcOpenLower.lean — that a function the driver lowers
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised

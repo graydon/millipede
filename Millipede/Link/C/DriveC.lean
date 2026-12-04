@@ -7,7 +7,7 @@ public import Millipede.Link.C.OpenRunC
 /-!
 # The run of a module that calls C functions
 
-A module selected on the platform `Compile.cPlat` runs, from any machine state related to a Lin
+A module selected on a platform `Compile.cPlatOf al err` runs, from any machine state related to a Lin
 state, as a run of `CStep`, in which the C code answers each call of a C function. This is the
 module's counterpart of the whole-program driver `cDrive`: it takes the module's facts `CArm` and
 the laws `CReachLaws` of the Lin states the run reaches, which say that every `CStep` keeps them
@@ -23,7 +23,7 @@ namespace Millipede.Comp.X64
 open Millipede.X64 (Regs)
 
 section DriveC
-variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
+variable {al : Lin.Prog → Bool} {err : String} {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
   {symTab : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn} {Ctx : Memory → Prop}
   {costModel : CostModel} {Ct : Sel.Cert} {bt : Sel.Bottom} {fns : List CFn}
 
@@ -37,22 +37,22 @@ structure CReachLaws (costModel : CostModel) (P : Lin.Prog) (fns : List CFn) (or
   /-- Lin steps from every state of the invariant, whatever the oracle -/
   progress : ∀ s, Inv s → ∀ o, ∃ s₁, Lin.step costModel P o s = some s₁
 
-variable (k c mb P A symTab lo N lf Ctx Ct bt) in
+variable (al err k c mb P A symTab lo N lf Ctx Ct bt) in
 /-- `ORcC` with the machine's stack within the bound (proof-only). -/
 def ORcSp (oracle : Oracle) (m₀ : MState Regs) (s : Lin.State) (t : MX.State) (q : Int) : Prop :=
-  ORcC k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q ∧
-    (cExtPkg k c mb P A symTab lo N bt lf).SpOk t.1
+  ORcC al err k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q ∧
+    (cExtPkg al err k c mb P A symTab lo N bt lf).SpOk t.1
 
 /-- The driver's laws for a module that calls C functions: related states have one trace, and from
 a related state of the invariant the machine runs along a `CStep` (`orcC_step`), paid by the
 potential and the clock's advance, keeping the stack within the bound and making progress in the
 ticks ahead. -/
-theorem cDriveLaws {exts : List (String × CExt)} (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
+theorem cDriveLaws {exts : List (String × CExt)} (H : CArm al err k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
     (hC : CFnsOf exts P fns) {oracle : Oracle} {m₀ : MState Regs} {Inv : Lin.State → Prop}
     (I : CReachLaws costModel P fns oracle Inv) :
     DriveLaws oracle (CStep costModel P fns oracle) Inv
-      (ORcSp k c mb P A symTab lo N lf Ctx Ct bt oracle m₀) (Sel.ticksAt P)
-      (cExtPkg k c mb P A symTab lo N bt lf).SpOk where
+      (ORcSp al err k c mb P A symTab lo N lf Ctx Ct bt oracle m₀) (Sel.ticksAt P)
+      (cExtPkg al err k c mb P A symTab lo N bt lf).SpOk where
   events s t q h := by
     rcases h.1 with ⟨cl, hM, -⟩ | ⟨-, hw, -⟩
     · exact congrArg World.events (Sel.pkg_run _ _ _ _ hM.1).2
@@ -70,19 +70,19 @@ such that the machine never gets stuck and keeps its stack within the bound, the
 `τ i` is related to `run i` and has its events, every trace of the machine is a prefix of the events
 of some `run i`, and the instructions between two times plus the potentials are paid by the Lin
 clock's advance. -/
-theorem cDriveC {exts : List (String × CExt)} (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
+theorem cDriveC {exts : List (String × CExt)} (H : CArm al err k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
     (hC : CFnsOf exts P fns) {oracle : Oracle} {Inv : Lin.State → Prop}
     (I : CReachLaws costModel P fns oracle Inv) {s₀ : Lin.State} {m₀ : MState Regs} {q₀ : Int}
-    (hI : Inv s₀) (hR : ORcC k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s₀ (m₀, 0) q₀)
-    (hsp : (cExtPkg k c mb P A symTab lo N bt lf).SpOk m₀) :
+    (hI : Inv s₀) (hR : ORcC al err k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s₀ (m₀, 0) q₀)
+    (hsp : (cExtPkg al err k c mb P A symTab lo N bt lf).SpOk m₀) :
     let m := Machine.run x64Linux m₀ oracle
     ∃ (run : Nat → Lin.State) (τ : Nat → Nat) (Q : Nat → Int),
       run 0 = s₀ ∧ (∀ i, CStep costModel P fns oracle (run i) (run (i + 1))) ∧ (∀ i, Inv (run i)) ∧
       Q 0 = q₀ ∧ m.NeverStuck ∧
-      (∀ n s, m.state n = some s → (cExtPkg k c mb P A symTab lo N bt lf).SpOk s) ∧
+      (∀ n s, m.state n = some s → (cExtPkg al err k c mb P A symTab lo N bt lf).SpOk s) ∧
       τ 0 = 0 ∧ (∀ i j, i ≤ j → τ i ≤ τ j) ∧
       (∀ i, ∃ t, MX.run oracle (m₀, 0) (τ i) = some t ∧
-        ORcC k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ (run i) t (Q i)) ∧
+        ORcC al err k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ (run i) t (Q i)) ∧
       (∀ i, m.trace (τ i) = (run i).world.events) ∧
       (∀ n, ∃ i, m.trace n <+: (run i).world.events) ∧
       ∀ i j, i ≤ j → (m.instrs (τ j) : Int) + Q j + (run i).clock ≤ m.instrs (τ i) + Q i + (run j).clock := by

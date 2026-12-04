@@ -9,14 +9,14 @@ public import Millipede.Link.OpenRun
 /-!
 # The open run of a module that calls C functions
 
-A module that calls C functions is selected on the platform `Compile.cPlat`, and a call of a C
-function is one step of its semantics that the C code answers (`CStep`): Lin's `ext` step under
+A module that calls C functions is selected on a platform `Compile.cPlatOf al err`, which accepts a
+C call only in a program that passes the alignment check `al`, and a call of a C function is one step of its semantics that the C code answers (`CStep`): Lin's `ext` step under
 the C code's reply, with the world extended by the C code's own events and the clock by the
 function's declared cost. This file runs one such step of the module's selected code from a machine
 state related to the Lin state, below any bottom activation and with any live sets, which is what a
 module's run needs beyond the whole-program driver of CDriveProof.
 
-The relation `ORcC` is the open driver's `ORc` on `cPlat` with the Lin clock left free, because a C
+The relation `ORcC` is the open driver's `ORc` on `cPlatOf al err` with the Lin clock left free, because a C
 call advances Lin's clock by its declared cost while the machine's relation keeps the clock of the
 state before the call. `CArm` bundles the facts about the module's selection that the steps read.
 
@@ -28,6 +28,7 @@ Theorem map.
 - `heapOut_cCall`: a C call writes Lin's heap only inside reachable blocks, so it keeps the bytes
   outside the stack window that `extPkgP`'s relation fixes.
 - `orcC_own`: a step that is not a C call, by `extPkgP_stepOwn` and `rc_match_with`.
+- `cCall_align`: `rsp` is a multiple of 16 at a selected C call, by `abi_align` with `CArm.align`.
 - `orcC_cCall`: a C call, by `ccallSim`, whose own-symbol premises come from `CAbi.outside`.
 - `orcC_step`: one `CStep` of a module without imports, from the two above.
 -/
@@ -188,47 +189,47 @@ theorem heapOut_cCall {lo N : Nat} {m₀ : Millipede.X64.State} {s : Lin.State} 
 /-! ## The relation and the steps -/
 
 section Arm
-variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
+variable {al : Lin.Prog → Bool} {err : String} {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
   {symTab : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn} {Ctx : Memory → Prop}
   {costModel : CostModel} {Ct : Sel.Cert} {bt : Sel.Bottom} {fns : List CFn}
 
-/-- x64's convention on the platform `Compile.cPlat` below the bottom activation `bt`, with the live
+/-- x64's convention on the platform `(Compile.cPlatOf al err)` below the bottom activation `bt`, with the live
 sets `lf`. -/
-abbrev cConv (k c : Nat) (mb : Sel.Flags) (bt : Sel.Bottom) (lf : RegAlloc.LiveFn) :
+abbrev cConv (al : Lin.Prog → Bool) (err : String) (k c : Nat) (mb : Sel.Flags) (bt : Sel.Bottom) (lf : RegAlloc.LiveFn) :
     Sel.Conv Millipede.X64.arch :=
-  Millipede.X64.conv k c mb Compile.cPlat bt lf
+  Millipede.X64.conv k c mb (Compile.cPlatOf al err) bt lf
 
-/-- `extPkgP` on the platform `Compile.cPlat`. -/
-noncomputable abbrev cExtPkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch)
+/-- `extPkgP` on the platform `(Compile.cPlatOf al err)`. -/
+noncomputable abbrev cExtPkg (al : Lin.Prog → Bool) (err : String) (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch)
     (symTab : String → Option UInt64) (lo N : Nat) (bt : Sel.Bottom) (lf : RegAlloc.LiveFn) :
     Sel.SimPkg (A := Millipede.X64.arch) Millipede.X64.linux P :=
-  Millipede.X64.extPkgP Compile.cPlat k c mb P A symTab lo N bt lf
+  Millipede.X64.extPkgP (Compile.cPlatOf al err) k c mb P A symTab lo N bt lf
 
-variable (k c mb P A symTab lo N lf Ctx costModel Ct bt fns) in
-/-- What the steps of a module selected on `cPlat` read of it (proof-only evidence): the selection
+variable (al err k c mb P A symTab lo N lf Ctx costModel Ct bt fns) in
+/-- What the steps of a module selected on `cPlatOf al err` read of it (proof-only evidence): the selection
 with the live sets `lf`, the budget of the certificate `Ct`, a stack region with room for the
 bottom function's need and aligned so that every C call is made with `rsp` a multiple of 16, code in
 every function, and C functions `fns` that conform to the C ABI outside the module's code. -/
 structure CArm : Prop where
   /-- the register counts are within x64's -/
   kc : Millipede.X64.KC k c
-  /-- `A` is the selection of `P` on `cPlat` with the live sets `lf` -/
-  sel : Millipede.X64.SelectedWith k c mb lf P A Compile.cPlat
+  /-- `A` is the selection of `P` on `cPlatOf al err` with the live sets `lf` -/
+  sel : Millipede.X64.SelectedWith k c mb lf P A (Compile.cPlatOf al err)
   /-- `P` is well formed -/
   wf : P.Wf
   /-- every certified position passes its local budget check -/
-  budget : Sel.funsOk ((Millipede.X64.counts k c mb (lf.live P) Compile.cPlat).ins P)
+  budget : Sel.funsOk ((Millipede.X64.counts k c mb (lf.live P) (Compile.cPlatOf al err)).ins P)
     (RegAlloc.retLen P) costModel Ct 0 P.funs = true
   /-- the context survives every machine step -/
   stable : Stable Ctx
   /-- the stack region has room for the bottom function's need -/
-  room : (cConv k c mb bt lf).need P ≤ 8 * N
+  room : (cConv al err k c mb bt lf).need P ≤ 8 * N
   /-- the top of the stack region is aligned to 16 bytes -/
   top : (lo + 8 * N) % 16 = 0
-  /-- every callee that makes a call returns -/
-  callees : Millipede.X64.CalleesReturn P
-  /-- the bottom function returns exactly when an outside caller entered it -/
-  bot : Millipede.X64.BotParity P bt
+  /-- when `P` passes the platform's check of alignment, which the selector asks before it accepts a
+  C call, every callee that makes a call returns and the bottom function returns exactly when an
+  outside caller entered it -/
+  align : al P = true → Millipede.X64.CalleesReturn P ∧ Millipede.X64.BotParity P bt
   /-- every function has code, as in a module without imports -/
   code : ∀ g, Sel.HasCode P g
   /-- every function selects to code of positive size -/
@@ -236,14 +237,14 @@ structure CArm : Prop where
   /-- the C functions conform to the C ABI and lie outside the module's code -/
   abi : CAbi symTab Ctx (CodeAt A symTab) fns
 
-variable (k c mb P A symTab lo N lf Ctx Ct bt) in
-/-- The open driver's relation for a module selected on `cPlat` (proof-only): a running state
+variable (al err k c mb P A symTab lo N lf Ctx Ct bt) in
+/-- The open driver's relation for a module selected on `cPlatOf al err` (proof-only): a running state
 related, at some clock, by `cExtPkg` to the machine's state, with its potential certified and the
 machine's memory in the context, or halted states with one world and potential `0`. The clock is
 free because a C call advances Lin's clock by its declared cost. -/
 def ORcC (oracle : Oracle) (m₀ : MState Regs) (s : Lin.State) (t : Millipede.X64.M.State) (q : Int) :
     Prop :=
-  (∃ cl : Nat, (cExtPkg k c mb P A symTab lo N bt lf).Match oracle m₀ { s with clock := cl } t ∧
+  (∃ cl : Nat, (cExtPkg al err k c mb P A symTab lo N bt lf).Match oracle m₀ { s with clock := cl } t ∧
       Sel.PotOk P Ct s ∧ q = Sel.pot P Ct s ∧ Ctx t.1.mem) ∨
     (s.world.halted = true ∧ t.1.world = s.world ∧ q = 0)
 
@@ -252,18 +253,18 @@ def ORcC (oracle : Oracle) (m₀ : MState Regs) (s : Lin.State) (t : Millipede.X
 `ORcC`, paid by the potential and the clock's advance, every machine state within the bound. A run
 of no instruction decreases the ticks ahead. A running state steps from the related state's clock
 (`step_clock`) by `extPkgP_stepOwn`, and a halted machine steps in place. -/
-theorem orcC_own (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns) {oracle : Oracle}
+theorem orcC_own (H : CArm al err k c mb P A symTab lo N lf Ctx costModel Ct bt fns) {oracle : Oracle}
     {m₀ : MState Regs} {s s' : Lin.State} {t : Millipede.X64.M.State} {q : Int}
-    (hR : ORcC k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q)
-    (hsp : (cExtPkg k c mb P A symTab lo N bt lf).SpOk t.1)
+    (hR : ORcC al err k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q)
+    (hsp : (cExtPkg al err k c mb P A symTab lo N bt lf).SpOk t.1)
     (hnc : s.world.halted = false → ∀ fn, P.funs[s.fn]? = some fn → ∀ sym nr d args n,
       fn.code[s.pc]? ≠ some (.ext sym nr d args (some n)))
     (hs : Lin.step costModel P oracle s = some s') :
     ∃ n t' q', Millipede.X64.M.run oracle t n = some t' ∧
-      ORcC k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s' t' q' ∧
+      ORcC al err k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
       Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux oracle
-        (cExtPkg k c mb P A symTab lo N bt lf).SpOk t n ∧
+        (cExtPkg al err k c mb P A symTab lo N bt lf).SpOk t n ∧
       (n = 0 → Sel.ticksAt P s' < Sel.ticksAt P s) := by
   obtain ⟨m, cy⟩ := t
   rcases hR with ⟨cl, hM, hp, rfl, hc⟩ | ⟨hh, hw, hq⟩
@@ -272,11 +273,11 @@ theorem orcC_own (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns) {o
     have hs₀ := step_clock cl hs
     have hmono := (Lin.step_mono _ _ _ _ _ hs).2
     obtain ⟨n, t', q', hrun', hR', hle, hall, -, hprog⟩ :=
-      rc_match_with (S := cExtPkg k c mb P A symTab lo N bt lf)
+      rc_match_with (S := cExtPkg al err k c mb P A symTab lo N bt lf)
         (fun n => n = 0 → Sel.ticksAt P s' < Sel.ticksAt P s)
         (fun o m₀ s t h => Sel.pkg_run o m₀ s t h.1) H.budget hM hp hs₀ (by
           obtain ⟨n, m', h1, h2, h3, h4, h5, -⟩ := Millipede.X64.extPkgP_stepOwn H.kc
-            (Millipede.X64.platOk_linuxC true) ⟨rfl, rfl⟩ H.sel H.wf H.size
+            (Millipede.X64.platOk_linuxC true al err) ⟨rfl, rfl⟩ H.sel H.wf H.size
             (by exact H.room) trivial cy hM hs₀ (fun _ g _ _ _ _ => H.code g) (hnc hh)
           exact ⟨n, m', h1, h2, h3, h4, h5, h3⟩)
     refine ⟨n, t', q', hrun', ?_, ?_, hall, hprog⟩
@@ -296,38 +297,55 @@ theorem orcC_own (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns) {o
     exact ⟨1, (m, cy), q, Sem.run_one hm, .inr ⟨hh, hw, hq⟩, by simp,
       Sel.RunAll.one hsp hm hsp, fun h => absurd h (by omega)⟩
 
+/-- Under the convention on `cPlatOf al err`, `rsp` is a multiple of 16 at a selected call of a C
+function: the selector accepted the call only because `P` passes `al`, which `CArm.align` turns into
+the hypotheses of `abi_align`. -/
+theorem cCall_align (H : CArm al err k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
+    {u : Lin.State} {m : MState Regs} {fn : Lin.Fn} {f : Asm.Fn Millipede.X64.arch} {a : UInt64}
+    {j : Nat} {sym : String} {nr : Bool} {d : Nat} {args : List Flat.ExtArg} {n : Nat}
+    (hM : Sel.MatchAt (cConv al err k c mb bt lf) P A symTab lo N u m fn f a j)
+    (hi : fn.code[u.pc]? = some (.ext sym nr d args (some n))) :
+    (m.regs.gpr .rsp).toNat % 16 = 0 := by
+  -- the selector's block of the call shows that `P` passes `al`
+  obtain ⟨b, hC⟩ := Sel.ctx_of Millipede.X64.asmLaws H.sel.sel H.wf hM hi
+  obtain ⟨dd, hsi, -⟩ := hC.instr
+  have hsi' : Millipede.X64.selInstr k c mb (lf.live P) P u.fn u.pc fn (.ext sym nr d args (some n))
+      (Compile.cPlatOf al err) = .ok (b, dd) := hsi
+  obtain ⟨hcr, hbot⟩ := H.align (Millipede.X64.alignOk_of_selInstr hsi')
+  exact Millipede.X64.abi_align H.top hcr hbot hM (.inr ⟨_, _, _, _, _, _, hi⟩)
+
 /-- The machine's run along one call of a C function, from a Lin state `u` that the machine matches
-on `cPlat` below the bottom activation `bt`. Take `u` at a running call of the C function `x ∈ fns`,
+on `cPlatOf al err` below the bottom activation `bt`. Take `u` at a running call of the C function `x ∈ fns`,
 matched by a machine state in the module's machine run whose memory is in the context, with `u`'s
 potential certified, Lin's heap outside the stack window that of `m₀`, and a Lin step from `u` under
 every reply. Then there is a `CStep` successor `u'` of `u` to which the machine runs in at least one
 instruction, keeping its memory in the context and its stack within the bound. Either `u'` is
 running, its potential is certified and pays with the clock's advance, and `u'` at `u`'s clock is
 related to a matched state in the run whose heap outside the window is still `m₀`'s, or both have
-halted with one world. The proof is CDriveProof's `cCall_step` with the alignment from `abi_align`
+halted with one world. The proof is CDriveProof's `cCall_step` with the alignment from `cCall_align`
 and the heap from `heapOut_cCall`. -/
-theorem cCall_stepL (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
+theorem cCall_stepL (H : CArm al err k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
     {oracle : Oracle} {m₀ : MState Regs} {u : Lin.State} {m : MState Regs} {t : Nat} {fn : Lin.Fn}
     {f : Asm.Fn Millipede.X64.arch} {a : UInt64} {j : Nat} {x : CFn} {d : Nat}
     {args : List Flat.ExtArg} (hx : x ∈ fns) (hat : CCallAt P u x d args x.stack)
     (hf : P.funs[u.fn]? = some fn) (hi : fn.code[u.pc]? = some (.ext x.sym x.noreturn d args (some x.stack)))
     (hkind : cSig args = some x.kinds) (hc : Ctx m.mem)
-    (hM : Sel.MatchAt (cConv k c mb bt lf) P A symTab lo N u m fn f a j)
+    (hM : Sel.MatchAt (cConv al err k c mb bt lf) P A symTab lo N u m fn f a j)
     (hRA : Sel.RunAt Millipede.X64.linux
-      (Sel.ownRun Millipede.X64.linux (cConv k c mb bt lf) P A symTab oracle m₀) u (m, t))
+      (Sel.ownRun Millipede.X64.linux (cConv al err k c mb bt lf) P A symTab oracle m₀) u (m, t))
     (hp : Sel.PotOk P Ct u) (hH : Millipede.X64.HeapOut lo N m₀ u.mem)
     (hprog : ∀ r, ∃ u₁, Lin.step costModel P (Oracle.const r) u = some u₁) :
     ∃ u' n' m', CStep costModel P fns oracle u u' ∧ MX.run oracle (m, t) n' = some (m', t + n') ∧
       0 < n' ∧ Ctx m'.mem ∧
       Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux oracle
-        (Sel.SpBound (cConv k c mb bt lf) P lo N) (m, t) n' ∧
+        (Sel.SpBound (cConv al err k c mb bt lf) P lo N) (m, t) n' ∧
       ((u'.world.halted = false ∧ Sel.PotOk P Ct u' ∧
           (n' : Int) + Sel.pot P Ct u' + u.clock ≤ Sel.pot P Ct u + u'.clock ∧
           ∃ s'', (RegAlloc.Live.flex P lf).R { u' with clock := u.clock } s'' ∧
             Millipede.X64.HeapOut lo N m₀ s''.mem ∧
             Sel.RunAt Millipede.X64.linux (Sel.ownRun Millipede.X64.linux
-              (cConv k c mb bt lf) P A symTab oracle m₀) s'' (m', t + n') ∧
-            ∃ fn' f' a' j', Sel.MatchAt (cConv k c mb bt lf) P A symTab lo N s'' m' fn' f' a' j') ∨
+              (cConv al err k c mb bt lf) P A symTab oracle m₀) s'' (m', t + n') ∧
+            ∃ fn' f' a' j', Sel.MatchAt (cConv al err k c mb bt lf) P A symTab lo N s'' m' fn' f' a' j') ∨
         (u'.world.halted = true ∧ m'.world = u'.world ∧
           (n' : Int) + u.clock ≤ Sel.pot P Ct u + u'.clock)) := by
   have hh := hat.1
@@ -335,10 +353,10 @@ theorem cCall_stepL (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
   obtain ⟨ag, hag⟩ := Option.isSome_iff_exists.mp (H.abi.placed x hx)
   have hnot := H.abi.outside x hx ag hag
   -- the call's stack fits the bottom function's need, which the stack region holds
-  have hdep : u.depth (cConv k c mb bt lf).frameModel P + 8 * ((x.stack - 1) / 8 + 1) ≤
-      (cConv k c mb bt lf).need P + (cConv k c mb bt lf).win :=
+  have hdep : u.depth (cConv al err k c mb bt lf).frameModel P + 8 * ((x.stack - 1) / 8 + 1) ≤
+      (cConv al err k c mb bt lf).need P + (cConv al err k c mb bt lf).win :=
     Nat.le_trans (depth_cCallL hM hi) (Nat.le_add_right _ _)
-  have hbN : (cConv k c mb bt lf).need P + (cConv k c mb bt lf).win ≤ 8 * N := H.room
+  have hbN : (cConv al err k c mb bt lf).need P + (cConv al err k c mb bt lf).win ≤ 8 * N := H.room
   -- the call's buffers lie in live blocks, which Lin's step checks
   obtain ⟨u₀, hu₀⟩ := hprog ⟨0, [], 0⟩
   obtain ⟨ins, hi', hmo, -⟩ := Sel.step_fetch_inv hh hf hu₀
@@ -347,9 +365,9 @@ theorem cCall_stepL (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
     first | exact hmo | simpa [Lin.Instr.memOk] using hmo
   -- the machine runs the call
   obtain ⟨r, es, n', m', hrun, hpos, hcnt, hres, hall, -⟩ :=
-    ccallSim k c mb Millipede.X64.alignOk Millipede.X64.alignMsg P A symTab lo N Ctx (CodeAt A symTab) bt lf _ H.kc H.stable H.sel H.wf hbN
+    ccallSim k c mb al err P A symTab lo N Ctx (CodeAt A symTab) bt lf _ H.kc H.stable H.sel H.wf hbN
       oracle m₀ u m t fn f a j x d args x.stack ag hc hM hRA
-      (Millipede.X64.abi_align H.top H.callees H.bot hM (.inr ⟨_, _, _, _, _, _, hi⟩)) hi hkind
+      (cCall_align H hM hi) hi hkind
       hmo' hag (H.abi.abi x hx ag hag) (fun _ h => codeAt_of_ownSite h) hnot
       (ownSym_ne H.code H.size hnot) hdep
   -- the Lin step under the reply, and its potential
@@ -364,7 +382,7 @@ theorem cCall_stepL (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
       { u₁ with world := ⟨u.world.events ++ es, x.noreturn⟩, clock := u₁.clock + cost } :=
     .cCall r es hx hat hkind hu₁
   have hctx : Ctx m'.mem := H.stable _ _ (Millipede.X64.run_frame _ _ _ hrun) hc
-  have hn : (n' : Int) ≤ ((Millipede.X64.counts k c mb (lf.live P) Compile.cPlat).ins P u.fn u.pc fn
+  have hn : (n' : Int) ≤ ((Millipede.X64.counts k c mb (lf.live P) (Compile.cPlatOf al err)).ins P u.fn u.pc fn
       (.ext x.sym x.noreturn d args (some x.stack)) : Int) + cost := by exact_mod_cast hcnt
   refine ⟨_, n', m', hstep, hrun, hpos, hctx, hall, ?_⟩
   rcases hres with ⟨hnr, s'', hR, hRA', hMa⟩ | ⟨hnr, hw⟩
@@ -392,18 +410,18 @@ machine runs at least one instruction to a state related by `ORcC` to a `CStep` 
 paid by `q` and the clock's advance, keeping the stack within the bound. The proof runs the call
 from the related state by `cCall_stepL` and carries its `CStep` back to `s` by `cStep_flexL` and
 `cStep_clock`. -/
-theorem orcC_cCall {exts : List (String × CExt)} (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
+theorem orcC_cCall {exts : List (String × CExt)} (H : CArm al err k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
     (hC : CFnsOf exts P fns) {oracle : Oracle} {m₀ : MState Regs} {s : Lin.State}
     {t : Millipede.X64.M.State} {q : Int}
     (hprog : ∀ o, ∃ s₁, Lin.step costModel P o s = some s₁)
-    (hR : ORcC k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q) (hh : s.world.halted = false)
+    (hR : ORcC al err k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q) (hh : s.world.halted = false)
     {fn : Lin.Fn} (hf : P.funs[s.fn]? = some fn) {sym : String} {nr : Bool} {d : Nat}
     {args : List Flat.ExtArg} {n : Nat} (hi : fn.code[s.pc]? = some (.ext sym nr d args (some n))) :
     ∃ s' e t' q', CStep costModel P fns oracle s s' ∧ MX.run oracle t e = some t' ∧
-      ORcC k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s' t' q' ∧
+      ORcC al err k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
       Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux oracle
-        (cExtPkg k c mb P A symTab lo N bt lf).SpOk t e ∧ 0 < e := by
+        (cExtPkg al err k c mb P A symTab lo N bt lf).SpOk t e ∧ 0 < e := by
   -- the C function of the call and its kinds
   have hmf := List.mem_of_getElem? hf
   have hmi := List.mem_of_getElem? hi
@@ -453,7 +471,7 @@ theorem orcC_cCall {exts : List (String × CExt)} (H : CArm k c mb P A symTab lo
   · -- the call returns: the successor is matched up to dead locations
     rw [hclu'] at hRs''
     have hR2 := (RegAlloc.Live.flex P lf).trans (flexL_clock hRA' cl) hRs''
-    have hmem := Millipede.X64.flex_memP (pl := Compile.cPlat) (k := k) (c := c) (mb := mb)
+    have hmem := Millipede.X64.flex_memP (pl := (Compile.cPlatOf al err)) (k := k) (c := c) (mb := mb)
       (bt := bt) hR2
     refine ⟨_, n', (m', τ + n'), Sel.pot P Ct s', hstS, hrun,
       .inl ⟨cl, ⟨⟨hd, s'', hR2, hRA'', fn', f', a'', j', hM'⟩, by rw [hmem] at hHs''; exact hHs''⟩,
@@ -471,17 +489,17 @@ runs to a state related by `ORcC` to a `CStep` successor of `s`, paid by the pot
 clock's advance, every machine state within the bound, and a run of no instruction decreases the
 ticks ahead. A call of a C function is `orcC_cCall`,
 and every other step, including the step of a halted state, is `orcC_own`. -/
-theorem orcC_step {exts : List (String × CExt)} (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
+theorem orcC_step {exts : List (String × CExt)} (H : CArm al err k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
     (hC : CFnsOf exts P fns) {oracle : Oracle} {m₀ : MState Regs} {s : Lin.State}
     {t : Millipede.X64.M.State} {q : Int}
-    (hR : ORcC k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q)
-    (hsp : (cExtPkg k c mb P A symTab lo N bt lf).SpOk t.1)
+    (hR : ORcC al err k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q)
+    (hsp : (cExtPkg al err k c mb P A symTab lo N bt lf).SpOk t.1)
     (hprog : ∀ o, ∃ s₁, Lin.step costModel P o s = some s₁) :
     ∃ s' e t' q', CStep costModel P fns oracle s s' ∧ MX.run oracle t e = some t' ∧
-      ORcC k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s' t' q' ∧
+      ORcC al err k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
       Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux oracle
-        (cExtPkg k c mb P A symTab lo N bt lf).SpOk t e ∧ (e = 0 → Sel.ticksAt P s' < Sel.ticksAt P s) := by
+        (cExtPkg al err k c mb P A symTab lo N bt lf).SpOk t e ∧ (e = 0 → Sel.ticksAt P s' < Sel.ticksAt P s) := by
   -- a running call of a C function
   by_cases hcall : s.world.halted = false ∧ ∃ fn, P.funs[s.fn]? = some fn ∧
       ∃ sym nr d args n, fn.code[s.pc]? = some (.ext sym nr d args (some n))

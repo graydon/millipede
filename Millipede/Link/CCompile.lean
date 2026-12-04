@@ -22,6 +22,8 @@ the declared cost of its C calls.
   the budget check and the assembler.
 - `guarded_chk` says that an accepted guarded selection passed its check, which for the backend on
   `cPlat` is `cCallsOk`, so `CFnsOf.of_cCallsOk` gives the program's C functions.
+- `init16_of_start` gives the backend's `Init` state, with a stack region that ends at a multiple
+  of 16, from the loader's start, and `initC_of_start` is its case for a selection on `cPlat`.
 - `objLinkC_sound` applies `ccallSound` to the candidate, and carries its traces, stack bound and
   step costs to the source by the optimiser's simulation `Program.Sim`.
 -/
@@ -103,18 +105,18 @@ theorem ownNames_nodupC {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Pro
   rw [he]; unfold List.Nodup; rw [List.pairwise_map]
   exact List.nodup_range.imp fun hne e => hne (Mod.fnSym_inj e)
 
-/-- The loader's start of the selected program `A` of `P'` on `cPlat` is an `Init` state of the
-backend whose stack region ends at a multiple of 16, when the entry symbol names `A`'s function of
-`P'`'s entry and the stack holds `P'`'s bound. The stack region ends at Linux's stack top, which
-is a multiple of 16. -/
-theorem initC_of_start {k c : Nat} {mb : Sel.Flags} {P' : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
+/-- The loader's start of a selected program `A` of `P` is an `Init` state whose stack region ends
+at a multiple of 16, when the entry symbol names `A`'s function of `P`'s entry, the stack holds
+`P`'s bound and the names of `A`'s functions of `P` are distinct. The stack region ends at Linux's
+stack top, which is a multiple of 16. -/
+theorem init16_of_start {k c : Nat} {P : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
     {symTab : String → Option UInt64} {entry : String} {sz : Nat} {s₀ : MState Millipede.X64.Regs}
-    (hsel : Millipede.X64.select k c P' mb Compile.cPlat = .ok A)
-    (hld : A.Loaded symTab s₀.mem ∧ s₀.mem.WxorX) (hen : ∃ f, A.funs[P'.main]? = some f ∧ f.name = entry)
-    (hsz : P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz)
+    (hld : A.Loaded symTab s₀.mem ∧ s₀.mem.WxorX) (hen : ∃ f, A.funs[P.main]? = some f ∧ f.name = entry)
+    (hsz : P.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz)
+    (hnd : ((A.funs.take P.funs.length).map (·.name)).Nodup)
     (hS : Start ⟨A, [], []⟩ symTab entry sz s₀) :
-    ∃ lo N, Millipede.X64.Init k c P' A symTab lo N s₀ ∧ (lo + 8 * N) % 16 = 0 := by
-  obtain ⟨lo, N, hI⟩ := init_of_start (k := k) (c := c) hld hen hsz (ownNames_nodupC hsel) hS
+    ∃ lo N, Millipede.X64.Init k c P A symTab lo N s₀ ∧ (lo + 8 * N) % 16 = 0 := by
+  obtain ⟨lo, N, hI⟩ := init_of_start (k := k) (c := c) hld hen hsz hnd hS
   refine ⟨lo, N, hI, ?_⟩
   have h1 : (Sel.wa lo N).toNat = lo + 8 * N := by
     have := hI.region.top; simp only [Sel.wa, UInt64.toNat_ofNat']; omega
@@ -122,6 +124,19 @@ theorem initC_of_start {k c : Nat} {mb : Sel.Flags} {P' : Lin.Prog} {A : Asm.Pro
     obtain ⟨a, -, hr⟩ := hS.regs
     rw [← hI.sp, hr]; rfl
   rw [h2] at h1; rw [← h1]; rfl
+
+/-- The loader's start of the selected program `A` of `P'` on `cPlat` is an `Init` state of the
+backend whose stack region ends at a multiple of 16, when the entry symbol names `A`'s function of
+`P'`'s entry and the stack holds `P'`'s bound: `init16_of_start`, with the names of `A`'s functions
+distinct by `ownNames_nodupC`. -/
+theorem initC_of_start {k c : Nat} {mb : Sel.Flags} {P' : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
+    {symTab : String → Option UInt64} {entry : String} {sz : Nat} {s₀ : MState Millipede.X64.Regs}
+    (hsel : Millipede.X64.select k c P' mb Compile.cPlat = .ok A)
+    (hld : A.Loaded symTab s₀.mem ∧ s₀.mem.WxorX) (hen : ∃ f, A.funs[P'.main]? = some f ∧ f.name = entry)
+    (hsz : P'.stackBytes (Millipede.X64.frameModel.words k c) ≤ sz)
+    (hS : Start ⟨A, [], []⟩ symTab entry sz s₀) :
+    ∃ lo N, Millipede.X64.Init k c P' A symTab lo N s₀ ∧ (lo + 8 * N) % 16 = 0 :=
+  init16_of_start hld hen hsz (ownNames_nodupC hsel) hS
 
 /-- From the start state `s₀`, the machine runs as program `p`, whose compiled Lin program is
 `P'`, with each C call of `P'` one event. For every oracle of the machine there is a source oracle
