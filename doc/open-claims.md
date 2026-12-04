@@ -118,11 +118,16 @@ affected.
 - A module that calls an import with a reference view compiles the call as a reference call of the
   code the exporter compiles in place (`Mod.driverSplitRef` with `ModSrc.importRefs`,
   Tests/RefExport.lean), but no proof covers such a module: `modules_sound_words` takes `LinkWords`,
-  which excludes reference imports, and the hooked import call (`importRefHook`, whose answer
-  `RefHookSoundW` holds at call sites with whole views, `RArgs.Whole`) is not yet joined to
-  `Flat.callRefHook`, which asks `RefHookSound` at every call site. The front's check
-  `Place.viewsAll` accepts a slice `a[0..n]` of a whole array, whose extent is the type's size,
-  while `RArgs.Whole` asks for no extent.
+  which excludes reference imports. A single hooked call of such an import is proved
+  (`callRefHookW`, Millipede/Link/SrcConvHook.lean), but the open run's hook check
+  `Exp.OpenHooks` (Millipede/Link/SrcOpenLower.lean) still requires every reference callee to run
+  as code.
+- The end of a reference export's run gives its contract's Core answer (`RefEnd.answersC`,
+  Millipede/Link/SrcAnswerRef.lean) only for a result that comes back in words, and it takes the
+  outcome's kept ranges as a hypothesis (`LentKeep`) that no lemma yet derives from the convention's
+  `SigConv.lent` over the C argument words. `RefExportAdded` (Millipede/Link/SrcOpenRefProg.lean)
+  is not derived from a module source, because nothing checks that each reference view's function
+  `RefDef.toFnDef` is the module's function of its name, and `FnDef` has no decidable equality.
 - `Mod.build` (Millipede/Top/ModFront.lean) refuses the modules of `Examples.Httpd` and the root of
   `Tests.Sep.C` that `#mp_mod_srcs` writes (Tests/ModSrcs.lean). `Tests.Sep.C` and the server's
   `Decimal` pass an import's slice parameter a view of part of a referent, which an export lending

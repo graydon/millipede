@@ -66,7 +66,7 @@ def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t
 /-- The calls of the term fit the run setting `run`'s hooks, where a call with reference arguments
 may also be hooked. A by-value call fits as in `Exp.HookOk`. A reference call whose result is one or
 two words has a callee that runs as code whose body's calls fit in turn, or a hook that answers for
-the callee (`RefHookSound`). Any other reference call has an unhooked callee. Every term whose calls
+the callee at the call's arguments (`RefHookSoundAt`). Any other reference call has an unhooked callee. Every term whose calls
 fit `Exp.HookOk` fits this too (`Exp.HookOk.toR`). -/
 def _root_.Millipede.Exp.HookOkR (run : RunSetting) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
   | _, _, .let_ e₁ e₂ => e₁.HookOkR run ∧ e₂.HookOkR run
@@ -84,7 +84,7 @@ def _root_.Millipede.Exp.HookOkR (run : RunSetting) : {varTypes : List Ty} → {
   | _, _, .case _ _ eP eQ => eP.HookOkR run ∧ eQ.HookOkR run
   | _, _, .callRefB (r := r) name _ body args k =>
     (if refWordRet r = true then
-      CalleeOk run (refCalleeOf name body args) (body.HookOkR run) (RefHookSound run body args.rmodes)
+      CalleeOk run (refCalleeOf name body args) (body.HookOkR run) (RefHookSoundAt run body args)
     else (∀ c : Callee, c.name = name → run.callHook c = none) ∧ body.HookOkR run) ∧ k.HookOkR run
   | _, _, .loop _ _ _ c body k => c.HookOkR run ∧ body.HookOkR run ∧ k.HookOkR run
   | _, _, _ => True

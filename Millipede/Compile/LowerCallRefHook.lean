@@ -12,15 +12,16 @@ In an open run, a call of a function of another module runs in one step by a hoo
 which returns the callee's words and memory. A call with reference arguments passes every reference
 as an address and its callee writes the `&mut` referents in place, so the hook's memory must hold
 the final values of the `&mut` parameters at their referents, and the caller's other live bytes
-must be unchanged. `RefHookSound` says that a hook answers in this way for a reference callee
-whose result is one or two words, from every entry of the callee that a call site makes.
+must be unchanged. `RefHookSoundAt` says that a hook answers in this way for a reference callee
+whose result is one or two words, from every entry of the callee that a call with given arguments
+makes.
 `callRefHook.Statement` says that such a hooked call simulates the Core call, as `msound_callRef`
 does for a callee that runs as code.
 
 Theorem map:
 - `callRefHook` proves `callRefHook.Statement`. A callee that runs as code is `callRef_sim_word`.
   A hooked callee meets the lowering's hypotheses in the block a call would push
-  (`callRef_calleeHyp`), so its hook answers by `RefHookSound`, and the caller's half
+  (`callRef_calleeHyp`), so its hook answers by `RefHookSoundAt`, and the caller's half
   `callRef_word_cont` runs the continuation from the hook's words and memory.
 - `lowerM_soundR` (Millipede/Compile/LowerSound.lean) uses `callRefHook` for the reference calls
   that `Exp.HookOkR` lets a run hook.
@@ -52,17 +53,14 @@ structure RefHookAnswers (run : RunSetting) {ps os : List Ty} {r : Ty} (body : E
     (retSlots RX r.slotN).map (Operand.eval f₁) = (hk.out vs h w).rets ∧
     Res (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) penv w).val f₁ (hk.out vs h w).mem
 
-/-- The hook `hk` answers for a reference callee `body` with parameter modes `modes` whose result is
-returned as words, from every call site with arguments of these modes whose callee meets the
-lowering's hypotheses in the block that the call pushes: it keeps the caller's live bytes outside
-its free part and outside the `&mut` arguments' places, returns the result's words, and leaves
-each `&mut` parameter's final value in place, as the callee's code does (`callRef_word_code`). This
-is proof-only evidence. -/
-def RefHookSound (run : RunSetting) {ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
-    (modes : RModes ps os) (hk : CallHook) : Prop :=
-  ∀ {varTypes : List Ty} (args : RArgs varTypes ps os) (shape : FrameShape) (env : Env varTypes)
-    (bl : Blocks) (vs : List UInt64) (h : Heap) (w : World),
-    args.rmodes = modes →
+/-- The hook `hk` answers for a reference callee `body` at the call sites that pass it the arguments
+`args`, whenever the callee meets the lowering's hypotheses in the block that the call pushes: it
+keeps the caller's live bytes outside its free part and outside the `&mut` arguments' places,
+returns the result's words, and leaves each `&mut` parameter's final value in place, as the callee's
+code does (`callRef_word_code`). This is proof-only evidence. -/
+def RefHookSoundAt (run : RunSetting) {varTypes ps os : List Ty} {r : Ty}
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (hk : CallHook) : Prop :=
+  ∀ (shape : FrameShape) (env : Env varTypes) (bl : Blocks) (vs : List UInt64) (h : Heap) (w : World),
     MHyp run (bl.push (callRefFrame body args).data) body (callTl r args)
       (shape.refCallee args body.wordParam (fun _ => true) env
         (bl.push (callRefFrame body args).data).cur.base.toNat (shape.frameBase + shape.frameBytes)
@@ -82,20 +80,20 @@ def RefHookSound (run : RunSetting) {ps os : List Ty} {r : Ty} (body : Exp [] ps
 
 /-- A call with reference arguments whose result is one or two words simulates the Core call when
 its callee runs as code whose body simulates, or when the run hooks the callee with a hook that
-answers for it (`RefHookSound`). -/
+answers for it at this call's arguments (`RefHookSoundAt`). -/
 def callRefHook.Statement : Prop :=
   ∀ (run : RunSetting) {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
     (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u),
     args.memOk = true → args.mutOk [] = true → args.viewsOk body = true →
     body.Conf (callTl r args) = true → refWordRet r = true → ps.length ≤ ABIW →
     MSoundAt run k →
-    CalleeOk run (refCalleeOf name body args) (MSoundAt run body) (RefHookSound run body args.rmodes) →
+    CalleeOk run (refCalleeOf name body args) (MSoundAt run body) (RefHookSoundAt run body args) →
     MSoundAt run (.callRefB name req body args k)
 
 /-- A call with reference arguments whose result is one or two words simulates `exec` when its
 callee runs as code (`callRef_sim_word`) or by a hook that answers for it. In the hooked case the
 call is one step: the callee's hypotheses in the block that a call would push (`callRef_calleeHyp`)
-give the hook's answers (`RefHookSound`), which keep the caller's protected live bytes and return
+give the hook's answers (`RefHookSoundAt`), which keep the caller's protected live bytes and return
 the result's words, and the caller's half (`callRef_word_cont`) runs the continuation. -/
 theorem callRefHook : callRefHook.Statement := by
   intro run varTypes ps os r u name req body args k hm hmo hvw hCb hwr hw6 ihk hcall
@@ -162,7 +160,7 @@ theorem callRefHook : callRefHook.Statement := by
         rw [Frame.set_ne _ _ (by simp only [BP, FR]; omega), callOpsR_frame]
         simp only [hrp, Bool.false_eq_true, ↓reduceIte, List.nil_append, List.getD_eq_getElem?_getD])
       (fun _ _ => rfl)
-    have A := hcall args shape env bl' _ h₁ w rfl Hc
+    have A := hcall shape env bl' _ h₁ w Hc
     refine MSimAt.hook_step (bl := bl') hh hhk H.notHalted A.pre A.cost
       (fun hx => by rw [A.world] at hx ⊢; exact exec_halted run.oracle run.costModel k _ _ hx)
       (fun hx a ha hl => A.keeps hx a ⟨hl, by rw [hbc]; exact (hprot a ha).1, (hprot a ha).2⟩)

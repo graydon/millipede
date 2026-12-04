@@ -15,6 +15,7 @@ the lowering's postcondition read through the return operands, so `CoreAnswers.r
 what the lowering gives.
 
 Theorem map:
+- `wordsRel_retSlots`: a value in the scratch slots from `k` is the value of the returned words.
 - `ExportSrc.retAt_of_tq`: the lowering's postcondition `TQ` for the body in mode `calleeTm`, read
   through the function's return operands `calleeRetOps`, is `ExportSrc.RetAt`.
 - `retSlots_of_words`: words that hold a value are the scratch slots of some frame that holds it.
@@ -25,6 +26,16 @@ Theorem map:
 namespace Millipede.Comp.X64
 
 open Millipede.Flat Millipede.Flat.Tab Millipede.Flat.LT
+
+/-- A value held in the scratch slots from `k` of a frame is held, from slot 0, by the frame of the
+words that those slots return. -/
+theorem wordsRel_retSlots {t : Ty} {v : t.carrier} {fr : Flat.Frame} {k : Nat} (h : WordsRel t v fr k) :
+    WordsRel t v (Flat.Frame.ofList ((Flat.retSlots k t.slotN).map (Flat.Operand.eval fr))) 0 := by
+  obtain ⟨B, hB, hW⟩ := h
+  have hl := Flat.retSlots_eval fr k t.slotN
+  refine ⟨B, hB, Flat.wordsAt_iff.2 fun j hj => ?_⟩
+  rw [Nat.zero_add, ← Flat.wordsAt_iff.1 hW j hj, ← hl.2 j hj]
+  rfl
 
 /-- The lowering's postcondition for a word-returning export's body in its tail mode `calleeTm`
 gives the return convention `ExportSrc.RetAt` of the outcome that reads the function's return
@@ -37,11 +48,7 @@ theorem ExportSrc.retAt_of_tq (src : ExportSrc) (hwr : src.fn.body.wordRet = tru
   unfold ExportSrc.RetAt calleeRetOps
   unfold calleeTm at hq
   simp only [hwr, ite_true, TQ] at hq ⊢
-  obtain ⟨B, hB, hW⟩ := hq
-  have hl := Flat.retSlots_eval fr (callFrame src.fn.body).firstFree src.fn.ret.slotN
-  refine ⟨hl.1, B, hB, Flat.wordsAt_iff.2 fun j hj => ?_⟩
-  rw [Nat.zero_add, ← Flat.wordsAt_iff.1 hW j hj, ← hl.2 j hj]
-  rfl
+  exact ⟨(Flat.retSlots_eval fr _ _).1, wordsRel_retSlots hq⟩
 
 /-- Words that hold a value as `RetAt` reads them are the scratch slots from `k` of some frame, which
 holds the value there. -/

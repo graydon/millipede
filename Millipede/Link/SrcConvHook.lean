@@ -4,6 +4,7 @@ public import Millipede.Link.SrcConv
 public import Millipede.Link.SrcImps
 public import Millipede.Link.SrcOpen
 public import Millipede.Compile.LowerCallRefHook
+public import Millipede.Top.RefImports
 
 @[expose] public section
 
@@ -13,23 +14,30 @@ public import Millipede.Compile.LowerCallRefHook
 An importing module runs a call of an import in one step, by the hook of the import's meaning
 (`Imp.hook`). A call with reference arguments passes each reference as an address, and the callee
 leaves each `&mut` parameter's final value in place, so the hook's memory holds those values and the
-caller's other live bytes keep theirs. `Flat.RefHookSound` says that a hook answers in this way for
-a callee whose result comes back in one or two words, from every call site whose arguments have
-given modes, and `Flat.callRefHook` proves that a call through such a hook simulates the Core call.
-`importRefHook` proves that the hook of an import that meets the contract `ImpSrcC` of a reference
-function answers so, for the modes that the export's parameter kinds spell (`RModes.paramKinds`).
+caller's other live bytes keep theirs. `Flat.RefHookSoundAt` says that a hook answers in this way
+for a callee whose result comes back in one or two words, at the call sites with given arguments,
+and `Flat.callRefHook` proves that a call through such a hook simulates the Core call. An export
+lends the whole type of each reference parameter, so the hook of an import answers only where the
+arguments view their whole referents (`RefHookSoundW`), which the front checks at every call of an
+import (`RArgs.wholeViews`).
 
 Theorem map:
-- `importRefHook` is the reference analogue of `ImpSrc.hookSound`. At a call site the callee frame's
-  parameter words denote the callee's environment and the ranges they lend are the argument places'
-  storage (`RArgs.hookArgs`, which needs the reference parameters to have neither extent nor hole,
-  `RArgs.semS_whole`). The `&mut` ranges are apart by the callee's layout invariant
-  (`RArgs.lentR_apart`, from `RArgs.lentR_compat`), so the words meet the contract's safety
-  precondition. The contract's answer then keeps every byte outside the `&mut` places
-  (`RArgs.inMut_of_lentR`), returns the result's words (`retSlots_of_words`), and holds each `&mut`
-  parameter's final value at its place, from which `RArgs.outs_comps` (with `pair_bytes` and
-  `comps_shift`) builds the bytes of the handed-back tuple whose in-place components are those
-  places.
+- `importRefHook` proves `RefHookSoundW` for the hook of an import that meets the contract `ImpSrcC`
+  of a reference function, for the modes that the export's parameter kinds spell
+  (`RModes.paramKinds`). It is the reference analogue of `ImpSrc.hookSound`. At a call site the
+  callee frame's parameter words denote the callee's environment and the ranges they lend are the
+  argument places' storage (`RArgs.hookArgs`, which needs each reference parameter's storage to
+  hold all of its type's bytes, `RArgs.Full`, from `RArgs.full_of_whole`). The `&mut` ranges are
+  apart by the callee's layout invariant (`RArgs.lentR_apart`, from `RArgs.lentR_compat`), so the
+  words meet the contract's safety precondition. The contract's answer then keeps every byte
+  outside the `&mut` places (`RArgs.inMut_of_lentR`), returns the result's words
+  (`retSlots_of_words`), and holds each `&mut` parameter's final value at its place, from which
+  `RArgs.outs_comps` (with `pair_bytes`, `comps_shift` and `RArgs.lim_comps`) builds the bytes of
+  the handed-back tuple whose in-place components are those places.
+- `callRefHookW` joins the two: a hooked call of an import whose arguments pass the front's check
+  (`RArgs.whole_of_views`, from `Place.sz_of_viewsAll`: a slice `a[0..n]` of an array of `n`
+  elements has the extent of its whole type) simulates the Core call (`RefHookSoundW.at`,
+  `Flat.callRefHook`).
 -/
 
 namespace Millipede.Comp.X64
@@ -84,14 +92,23 @@ theorem _root_.Millipede.RModes.paramKinds_length : ∀ {ps os : List Ty} (modes
   | _, _, .own m | _, _, .shr m | _, _, .mut m => by simp [RModes.paramKinds, m.paramKinds_length]
 
 /-- Every reference argument of `args` whose type is laid out as cells views its whole referent:
-its storage has no extent, so the callee may read and write all of the type's bytes. A call that
-passes such a parameter a shorter slice view does not meet this. This is proof-only evidence. -/
+the bytes of its storage are all of the type's, so the callee may read and write each of them. A
+call that passes such a parameter a shorter slice view does not meet this. This is proof-only
+evidence. -/
 def _root_.Millipede.RArgs.Whole {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
     {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => True
   | _, _, .own _ as => as.Whole S env
   | _, _, .shr (t := t) p as | _, _, .mut (t := t) p as =>
-    ((∃ cnt sh, t.data.shape = .slots cnt sh) → (p.argSI S env).ext = none) ∧ as.Whole S env
+    ((∃ cnt sh, t.data.shape = .slots cnt sh) → (p.argSI S env).sz t = t.size) ∧ as.Whole S env
+
+/-- Every reference argument's storage holds all of its type's bytes, whatever the type. This is
+proof-only evidence. -/
+def _root_.Millipede.RArgs.Full {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
+    {ps os : List Ty} → RArgs varTypes ps os → Prop
+  | _, _, .nil => True
+  | _, _, .own _ as => as.Full S env
+  | _, _, .shr (t := t) p as | _, _, .mut (t := t) p as => (p.argSI S env).sz t = t.size ∧ as.Full S env
 
 /-- Arguments whose parameters have no type laid out as cells view their whole referents. -/
 theorem _root_.Millipede.RArgs.whole_of_noSlots {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
@@ -103,32 +120,62 @@ theorem _root_.Millipede.RArgs.whole_of_noSlots {varTypes : List Ty} (S : List S
     ⟨fun ⟨cnt, sh, hs⟩ => absurd hs (h _ List.mem_cons_self cnt sh),
       as.whole_of_noSlots S env fun t ht => h t (List.mem_cons_of_mem _ ht)⟩
 
-/-- Every reference parameter of the callee frame of a call has neither an extent nor a hole when
-the arguments view their whole referents (`RArgs.Whole`): the storage of an argument place has no
-hole, a variable of a type other than `Slots` has no extent (`VarRel.ext_none`), and a `Slots`
-argument has none by `RArgs.Whole`. An owned parameter's storage has neither. -/
-theorem _root_.Millipede.RArgs.semS_whole {varTypes : List Ty} {h : Heap} {B : Nat} (wq : Nat → Bool)
+/-- An argument place that views the whole of its type (`Place.viewsAll`) has storage of all the
+type's bytes when the type is laid out as cells: such a place is a slice `a[0..n]` of an array of
+`n` elements, whose extent `n · size` is the view type's size, or a place with no extent. -/
+theorem _root_.Millipede.Place.sz_of_viewsAll {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
+    ∀ {t : Ty} (p : Place varTypes t), p.viewsAll = true →
+      (∃ cnt sh, t.data.shape = .slots cnt sh) → (p.argSI S env).sz t = t.size
+  | _, .range (t := T) (n := n) q lo len, hv, _ => by
+    cases lo <;> cases len <;> simp only [Place.viewsAll, Bool.false_eq_true] at hv
+    simp only [Bool.and_eq_true, beq_iff_eq] at hv
+    simp only [Place.argSI, Atom.denote, hv.2]
+    exact sz_view (Nat.le_refl n)
+  | _, .rangeS _ _ _, hv, _ => by simp [Place.viewsAll] at hv
+  | t, .var m, hv, ⟨cnt, sh, hs⟩ => by simp [Place.viewsAll, hs] at hv
+  | _, .field _ _, _, _ => rfl
+  | _, .index (dflt := _) _ _, _, _ => rfl
+  | _, .slot (dflt := _) _ _, _, _ => rfl
+  | _, .pair2 (dflt := _) _ _ _, _, _ => rfl
+  | _, .pair2S (dflt := _) _ _ _, _, _ => rfl
+
+/-- Arguments that view the whole of their types (`RArgs.wholeViews`, which the front checks at a
+call of an import) view their whole referents in every run. -/
+theorem _root_.Millipede.RArgs.whole_of_views {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
+    ∀ {ps os : List Ty} (args : RArgs varTypes ps os), args.wholeViews = true → args.Whole S env
+  | _, _, .nil, _ => trivial
+  | _, _, .own _ as, h => as.whole_of_views S env h
+  | _, _, .shr p as, h | _, _, .mut p as, h => by
+    simp only [RArgs.wholeViews, Bool.and_eq_true] at h
+    exact ⟨p.sz_of_viewsAll S env h.1, as.whole_of_views S env h.2⟩
+
+/-- A representation whose storage holds all of the type's bytes is one with no extent. -/
+theorem VarRel.dropExt {h : Heap} {t : Ty} {v : t.carrier} {s : SI} (hv : VarRel h t v s)
+    (hs : s.sz t = t.size) : VarRel h t v ⟨s.A, s.hole, none⟩ := by
+  obtain ⟨B, hB, hb, -⟩ := hv
+  exact ⟨B, hB, fun i hi hh => hb i (by rw [hs]; exact hi) hh, by simp⟩
+
+/-- Every reference parameter of the callee frame of a call holds all of its type's bytes when the
+arguments view their whole referents (`RArgs.Whole`): a variable of a type other than `Slots` has no
+extent (`VarRel.ext_none`), and a `Slots` argument holds them by `RArgs.Whole`. -/
+theorem _root_.Millipede.RArgs.full_of_whole {varTypes : List Ty} {h : Heap} {B : Nat} (wq : Nat → Bool)
     {S : List SI} {env : Env varTypes} :
     ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (penv : Env ps) (o A j : Nat),
       args.Whole S env →
       MEnvRel h B penv (slotW (fun _ => true) (args.locs wq o j) j) (args.semS wq B S env o A j) →
-      ∀ s ∈ args.semS wq B S env o A j, s.ext = none ∧ s.hole = none
-  | _, _, .nil, _, _, _, _, _, _ => by simp [RArgs.semS]
+      args.Full S env
+  | _, _, .nil, _, _, _, _, _, _ => trivial
   | _, _, .own _ as, .cons _ penv, o, A, j, hs, he => by
-    simp only [RArgs.semS, RArgs.locs, slotW, ite_true, MEnvRel, List.mem_cons] at he ⊢
-    rintro s (rfl | hm)
-    · split <;> simp
-    · exact as.semS_whole wq penv _ _ _ hs he.2.2 s hm
+    simp only [RArgs.semS, RArgs.locs, slotW, ite_true, MEnvRel] at he
+    exact as.full_of_whole wq penv _ _ _ hs he.2.2
   | _, _, .shr (t := t) p as, .cons v penv, o, A, j, hs, he
   | _, _, .mut (t := t) p as, .cons v penv, o, A, j, hs, he => by
-    simp only [RArgs.semS, RArgs.locs, slotW, ite_true, MEnvRel, List.mem_cons] at he ⊢
-    rintro s (rfl | hm)
-    · refine ⟨?_, p.argSI_hole S env⟩
-      by_cases hsl : ∃ cnt sh, t.data.shape = .slots cnt sh
-      · exact hs.1 hsl
-      · exact VarRel.ext_none (he.1 (Or.inl (by simp [Loc.toW, Loc.isSlot, Loc.slot?])))
-          fun cnt sh h' => hsl ⟨cnt, sh, h'⟩
-    · exact as.semS_whole wq penv _ _ _ hs.2 he.2.2 s hm
+    simp only [RArgs.semS, RArgs.locs, slotW, ite_true, MEnvRel] at he
+    refine ⟨?_, as.full_of_whole wq penv _ _ _ hs.2 he.2.2⟩
+    by_cases hsl : ∃ cnt sh, t.data.shape = .slots cnt sh
+    · exact hs.1 hsl
+    · exact SI.sz_none (VarRel.ext_none (he.1 (Or.inl (by simp [Loc.toW, Loc.isSlot, Loc.slot?])))
+        fun cnt sh h' => hsl ⟨cnt, sh, h'⟩) t
 
 /-- What the parameter words of a reference callee's frame `G` and the memory `h` give: they denote
 the callee's environment, the ranges they lend are the argument places' storage, as are the `&mut`
@@ -145,7 +192,7 @@ structure HookArgs (h : Heap) (G : Frame) {varTypes ps os : List Ty} (S : List S
   noWrap : ∀ x ∈ args.lentR S env, x.1 + x.2.1 ≤ 2 ^ 64
 
 /-- The callee frame of a reference call whose owned parameters are words kept in frame slots, and
-whose reference parameters have neither extent nor hole, gives `HookArgs`. An owned parameter's
+whose reference parameters hold all of their types' bytes (`RArgs.Full`), gives `HookArgs`. An owned parameter's
 word is its value (`SlotRel` of a slot), a reference parameter's word is its referent's address
 (`SlotRel` of an address slot), and the referent is live, so its address does not wrap and the
 memory relation `VarRel` at it is `RefDenotes` (`refDenotes_iff_varRel`). -/
@@ -153,7 +200,7 @@ theorem _root_.Millipede.RArgs.hookArgs {varTypes : List Ty} {h : Heap} {G : Fra
     {bl : Blocks} {free : Nat} (hsep : bl.Sep) (wq : Nat → Bool) {S : List SI} {env : Env varTypes} :
     ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (penv : Env ps) (o A j : Nat),
       (∀ i, args.rmodes.paramKinds[i]? = some .word → wq (j + i) = true ∧ (ps.getD i .unit).wordTy = true) →
-      (∀ s ∈ args.semS wq B S env o A j, s.ext = none ∧ s.hole = none) →
+      args.Full S env →
       MEnvRel h B penv (slotW (fun _ => true) (args.locs wq o j) j) (args.semS wq B S env o A j) →
       FEnvRel G penv (slotW (fun _ => true) (args.locs wq o j) j) (args.semS wq B S env o A j) →
       LiveS bl free ps (args.semS wq B S env o A j) →
@@ -163,13 +210,13 @@ theorem _root_.Millipede.RArgs.hookArgs {varTypes : List Ty} {h : Heap} {G : Fra
   | _, _, .own (t := t) _ as, .cons v penv, o, A, j, hw, hx, he, hf, hl => by
     obtain ⟨h0, ht⟩ := hw 0 (by simp [RArgs.rmodes, RModes.paramKinds])
     simp only [Nat.add_zero, List.getD_cons_zero] at h0 ht
-    simp only [RArgs.semS, RArgs.locs, slotW, h0, ite_true, MEnvRel, FEnvRel, LiveS, List.mem_cons,
-      Loc.toW] at he hf hl hx
+    simp only [RArgs.semS, RArgs.locs, slotW, h0, ite_true, MEnvRel, FEnvRel, LiveS,
+      Loc.toW] at he hf hl
     rw [slotsIn_rlocs, paramWords_true_length] at hf
     have ih := as.hookArgs hsep wq penv _ _ _ (fun i hi => by
         have := hw (i + 1) (by simpa [RArgs.rmodes, RModes.paramKinds] using hi)
         rw [show j + (i + 1) = j + 1 + i by omega] at this; simpa using this)
-      (fun s hs => hx s (Or.inr hs)) he.2.2 hf.2 hl.2
+      hx he.2.2 hf.2 hl.2
     obtain ⟨-, -, -, hW⟩ := hf.1
     refine ⟨?_, ?_, ?_, ih.noWrap⟩
     · simp only [RArgs.rmodes, RModes.paramKinds, ArgsDenote, List.length_cons, slotArgs_succ,
@@ -181,25 +228,23 @@ theorem _root_.Millipede.RArgs.hookArgs {varTypes : List Ty} {h : Heap} {G : Fra
         slotArgs_succ, RArgs.mutR] using ih.muts
   | _, _, .shr (t := t) (ps := ps) p as, .cons v penv, o, A, j, hw, hx, he, hf, hl
   | _, _, .mut (t := t) (ps := ps) p as, .cons v penv, o, A, j, hw, hx, he, hf, hl => by
-    simp only [RArgs.semS, RArgs.locs, slotW, ite_true, MEnvRel, FEnvRel, LiveS, List.mem_cons,
-      Loc.toW, List.headD_cons, List.tail_cons] at he hf hl hx
+    simp only [RArgs.semS, RArgs.locs, slotW, ite_true, MEnvRel, FEnvRel, LiveS,
+      Loc.toW, List.headD_cons, List.tail_cons] at he hf hl
     rw [slotsIn_rlocs, paramWords_true_length] at hf
     have ih := as.hookArgs hsep wq penv _ _ _ (fun i hi => by
         have := hw (i + 1) (by simpa [RArgs.rmodes, RModes.paramKinds] using hi)
         rw [show j + (i + 1) = j + 1 + i by omega] at this; simpa using this)
-      (fun s hs => hx s (Or.inr hs)) he.2.2 hf.2 hl.2
-    obtain ⟨hxe, hxh⟩ := hx _ (Or.inl rfl)
+      hx.2 he.2.2 hf.2 hl.2
     -- the referent is live, so its address does not wrap
-    have hsz : (p.argSI S env).sz t = t.size := SI.sz_none hxe t
+    have hsz : (p.argSI S env).sz t = t.size := hx.1
     have hlt := hl.1.1.lt hsep
     have hle := hl.1.1.le hsep
     rw [hsz] at hlt hle
     have hG : (G (FR + ps.length)).toNat = (p.argSI S env).A := by
       rw [hf.1.2, UInt64.toNat_ofNat_of_lt' (by show _ < 2 ^ 64; omega)]
     have hv : VarRel h t v ⟨(p.argSI S env).A, none, none⟩ := by
-      have := he.1 (Or.inl (by simp [Loc.isSlot, Loc.slot?]))
-      rwa [show p.argSI S env = ⟨(p.argSI S env).A, none, none⟩ by
-        cases hq : p.argSI S env; simp_all] at this
+      have := VarRel.dropExt (he.1 (Or.inl (by simp [Loc.isSlot, Loc.slot?]))) hsz
+      rwa [p.argSI_hole S env] at this
     refine ⟨?_, ?_, ?_, fun x hx => ?_⟩
     all_goals simp only [RArgs.rmodes, RModes.paramKinds, ArgsDenote, refRanges, mutParams,
       RArgs.lentR, RArgs.mutR, List.length_cons, slotArgs_succ, ParamKind.words, ParamKind.range,
@@ -212,35 +257,34 @@ theorem _root_.Millipede.RArgs.hookArgs {varTypes : List Ty} {h : Heap} {G : Fra
       · show _ + _ ≤ 2 ^ 64; omega
       · exact ih.noWrap x hx
 
-/-- Storage `s` with neither extent nor hole, of type `t`, that a later parameter's facts `CompatAll`
+/-- Storage `s` of all of type `t`'s bytes with no hole, that a later parameter's facts `CompatAll`
 keep apart from each writable reference argument when `s` or the argument is writable, shares no
 byte with any range that a later reference argument lends, when one of them is writable. -/
 theorem _root_.Millipede.RArgs.lentR_compat {varTypes : List Ty} {bp B : Nat} (wq : Nat → Bool)
     {S : List SI} {env : Env varTypes} {t : Ty} {l : Loc} {s : SI} {w : Bool}
-    (hs : s.ext = none ∧ s.hole = none) :
+    (hs : s.sz t = t.size ∧ s.hole = none) :
     ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (o A j : Nat),
-      (∀ s' ∈ args.semS wq B S env o A j, s'.ext = none ∧ s'.hole = none) →
+      args.Full S env →
       CompatAll bp t l s w ps (slotW (fun _ => true) (args.locs wq o j) j) (args.semS wq B S env o A j)
         args.modeW →
       ∀ y ∈ args.lentR S env, (w || y.2.2) = true → ∀ z, InR s.A t.size z → ¬ InR y.1 y.2.1 z
   | _, _, .nil, _, _, _, _, _ => by simp [RArgs.lentR]
   | _, _, .own _ as, o, A, j, hx, hc => by
-    simp only [RArgs.semS, RArgs.locs, slotW, ite_true, CompatAll, RArgs.modeW, RArgs.lentR,
-      List.mem_cons] at hx hc ⊢
-    exact as.lentR_compat wq hs _ _ _ (fun s' h' => hx s' (Or.inr h')) hc.2
+    simp only [RArgs.semS, RArgs.locs, slotW, ite_true, CompatAll, RArgs.modeW, RArgs.lentR] at hc ⊢
+    exact as.lentR_compat wq hs _ _ _ hx hc.2
   | _, _, .shr (t := t') p as, o, A, j, hx, hc | _, _, .mut (t := t') p as, o, A, j, hx, hc => by
     simp only [RArgs.semS, RArgs.locs, slotW, ite_true, CompatAll, RArgs.modeW, RArgs.lentR,
-      List.mem_cons, List.headD_cons, List.tail_cons] at hx hc ⊢
-    obtain ⟨hxe, hxh⟩ := hx _ (Or.inl rfl)
+      List.mem_cons, List.headD_cons, List.tail_cons] at hc ⊢
+    have hxh := p.argSI_hole S env
     rintro y (rfl | hy)
     · -- the head argument: `Compat` keeps the two storages apart outside their holes, which are empty
       intro hwm z hz hz'
-      have h1 : s.In t z := SI.In_iff.2 (by rwa [SI.sz_none hs.1])
-      have h2 : (p.argSI S env).In t' z := SI.In_iff.2 (by rwa [SI.sz_none hxe])
+      have h1 : s.In t z := SI.In_iff.2 (by rwa [hs.1])
+      have h2 : (p.argSI S env).In t' z := SI.In_iff.2 (by rwa [hx.1])
       rcases Bool.or_eq_true_iff.1 hwm with hw | hw
       · have := hc.1.2.2.2.1 hw z h1 h2; simp [SI.inHole, hxh] at this
       · have := hc.1.2.2.2.2 (by revert hw; simp) z h2 h1; simp [SI.inHole, hs.2] at this
-    · exact as.lentR_compat wq hs _ _ _ (fun s' h' => hx s' (Or.inr h')) hc.2 y hy
+    · exact as.lentR_compat wq hs _ _ _ hx.2 hc.2 y hy
 
 /-- The ranges that the reference arguments of a callee frame obeying the layout invariant lend are
 apart as `MutDisjoint` asks: each reference parameter is `Compat` with every later one
@@ -248,44 +292,38 @@ apart as `MutDisjoint` asks: each reference parameter is `Compat` with every lat
 theorem _root_.Millipede.RArgs.lentR_apart {varTypes : List Ty} {bp n B : Nat} (wq : Nat → Bool)
     {S : List SI} {env : Env varTypes} :
     ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (o A j : Nat),
-      (∀ s' ∈ args.semS wq B S env o A j, s'.ext = none ∧ s'.hole = none) →
+      args.Full S env →
       Lay bp n ps (slotW (fun _ => true) (args.locs wq o j) j) (args.semS wq B S env o A j) args.modeW →
       MutDisjoint (args.lentR S env)
   | _, _, .nil, _, _, _, _, _ => by simp [RArgs.lentR, MutDisjoint]
   | _, _, .own _ as, o, A, j, hx, hl => by
-    simp only [RArgs.semS, RArgs.locs, slotW, ite_true, Lay, RArgs.modeW, RArgs.lentR,
-      List.mem_cons] at hx hl ⊢
-    exact as.lentR_apart wq _ _ _ (fun s' h' => hx s' (Or.inr h')) hl.2.2
+    simp only [RArgs.semS, RArgs.locs, slotW, ite_true, Lay, RArgs.modeW, RArgs.lentR] at hl ⊢
+    exact as.lentR_apart wq _ _ _ hx hl.2.2
   | _, _, .shr p as, o, A, j, hx, hl | _, _, .mut p as, o, A, j, hx, hl => by
     simp only [RArgs.semS, RArgs.locs, slotW, ite_true, Lay, RArgs.modeW, RArgs.lentR,
-      List.mem_cons, List.headD_cons, List.tail_cons] at hx hl ⊢
-    exact List.pairwise_cons.2 ⟨fun y hy => as.lentR_compat wq (hx _ (Or.inl rfl)) _ _ _
-      (fun s' h' => hx s' (Or.inr h')) hl.2.1 y hy,
-      as.lentR_apart wq _ _ _ (fun s' h' => hx s' (Or.inr h')) hl.2.2⟩
+      List.headD_cons, List.tail_cons] at hl ⊢
+    exact List.pairwise_cons.2 ⟨fun y hy => as.lentR_compat wq ⟨hx.1, p.argSI_hole S env⟩ _ _ _
+      hx.2 hl.2.1 y hy, as.lentR_apart wq _ _ _ hx.2 hl.2.2⟩
 
 /-- A byte of a writable range that the reference arguments lend is a byte of a `&mut` argument
-place's storage, when the storage has no extent. -/
-theorem _root_.Millipede.RArgs.inMut_of_lentR {varTypes : List Ty} {B : Nat} (wq : Nat → Bool)
-    {S : List SI} {env : Env varTypes} {x : Nat} :
-    ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (o A j : Nat),
-      (∀ s' ∈ args.semS wq B S env o A j, s'.ext = none ∧ s'.hole = none) →
+place's storage, when the storage holds all of its type's bytes. -/
+theorem _root_.Millipede.RArgs.inMut_of_lentR {varTypes : List Ty} {S : List SI} {env : Env varTypes}
+    {x : Nat} : ∀ {ps os : List Ty} (args : RArgs varTypes ps os), args.Full S env →
       ∀ b n, (b, n, true) ∈ args.lentR S env → InR b n x → args.InMut S env x
-  | _, _, .nil, _, _, _, _ => by simp [RArgs.lentR]
-  | _, _, .own _ as, o, A, j, hx | _, _, .shr _ as, o, A, j, hx => by
-    simp only [RArgs.semS, RArgs.lentR, RArgs.InMut, List.mem_cons] at hx ⊢
-    intro b n hm hr
-    first
-      | exact as.inMut_of_lentR wq _ _ _ (fun s' h' => hx s' (Or.inr h')) b n hm hr
-      | (rcases hm with hm | hm
-         · simp at hm
-         · exact as.inMut_of_lentR wq _ _ _ (fun s' h' => hx s' (Or.inr h')) b n hm hr)
-  | _, _, .mut (t := t) p as, o, A, j, hx => by
-    simp only [RArgs.semS, RArgs.lentR, RArgs.InMut, List.mem_cons] at hx ⊢
+  | _, _, .nil, _ => by simp [RArgs.lentR]
+  | _, _, .own _ as, hx => fun b n hm hr => as.inMut_of_lentR hx b n hm hr
+  | _, _, .shr _ as, hx => by
+    simp only [RArgs.lentR, RArgs.InMut, List.mem_cons]
+    rintro b n (hm | hm) hr
+    · simp at hm
+    · exact as.inMut_of_lentR hx.2 b n hm hr
+  | _, _, .mut (t := t) p as, hx => by
+    simp only [RArgs.lentR, RArgs.InMut, List.mem_cons]
     rintro b n (hm | hm) hr
     · simp only [Prod.mk.injEq] at hm
       obtain ⟨rfl, rfl, -⟩ := hm
-      exact Or.inl (SI.In_iff.2 (by rwa [SI.sz_none (hx _ (Or.inl rfl)).1]))
-    · exact Or.inr (as.inMut_of_lentR wq _ _ _ (fun s' h' => hx s' (Or.inr h')) b n hm hr)
+      exact Or.inl (SI.In_iff.2 (by rwa [hx.1]))
+    · exact Or.inr (as.inMut_of_lentR hx.2 b n hm hr)
 
 /-! ## The handed-back tuple from the referents' bytes -/
 
@@ -388,8 +426,36 @@ theorem _root_.Millipede.RArgs.outs_comps {varTypes : List Ty} {m : Heap} {S : L
     · simp only [h0]; rw [hs0, ← hrd, rd_toNat_ofNat]
     · exact comps_shift (P := fun i n => rd m (SS.getD i default).A n) hs1 hc c hc'
 
-/-- `RefHookSound` at the call sites whose reference arguments view their whole referents
-(`RArgs.Whole`): the hook of an export, which lends the whole type of each reference parameter,
+/-- The storage of each in-place component of a call's handed-back tuple, which is a `&mut` argument
+place's, holds all of the component's bytes when every reference argument's storage holds all of
+its type's (`RArgs.Full`). -/
+theorem _root_.Millipede.RArgs.lim_comps {varTypes : List Ty} {S : List SI} {env : Env varTypes}
+    (SS : List SI) (wq : Nat → Bool) (B : Nat) :
+    ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (o A j : Nat) (offs : List Nat),
+      (∀ i, SS.getD (j + i) default = (args.semS wq B S env o A j).getD i default) →
+      args.Full S env →
+      ∀ c ∈ (args.mutIdx j).zip (offs.zip (os.map Ty.size)), (SS.getD c.1 default).lim c.2.2 = c.2.2
+  | _, _, .nil, _, _, _, _, _, _ => by simp [RArgs.mutIdx]
+  | _, _, .own (t := t) _ as, o, A, j, offs, hS, hF =>
+    as.lim_comps SS wq B (o + if wq j then t.size else 8) (A + if wq j then 0 else t.size) (j + 1) offs
+      (fun i => by rw [show j + 1 + i = j + (i + 1) by omega, hS (i + 1)]; simp [RArgs.semS]) hF
+  | _, _, .shr _ as, o, A, j, offs, hS, hF =>
+    as.lim_comps SS wq B (o + 8) A (j + 1) offs
+      (fun i => by rw [show j + 1 + i = j + (i + 1) by omega, hS (i + 1)]; simp [RArgs.semS]) hF.2
+  | _, _, .mut (t := t) p as, o, A, j, offs, hS, hF => by
+    have ih := as.lim_comps (S := S) (env := env) SS wq B (o + 8) A (j + 1)
+    cases offs with
+    | nil => simp
+    | cons o' offs =>
+      have h0 : SS.getD j default = p.argSI S env := by simpa [RArgs.semS] using hS 0
+      simp only [RArgs.mutIdx, List.map_cons, List.zip_cons_cons, List.mem_cons]
+      rintro c (rfl | hc)
+      · rw [h0]; exact hF.1
+      · exact ih offs (fun i => by rw [show j + 1 + i = j + (i + 1) by omega, hS (i + 1)]; simp [RArgs.semS])
+          hF.2 c hc
+
+/-- `RefHookSoundAt` at every call site with arguments of modes `modes` that view their whole
+referents (`RArgs.Whole`): the hook of an export, which lends the whole type of each reference parameter,
 answers only at those. This is proof-only evidence. -/
 def RefHookSoundW (run : RunSetting) {ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
     (modes : RModes ps os) (hk : CallHook) : Prop :=
@@ -413,13 +479,30 @@ def RefHookSoundW (run : RunSetting) {ps os : List Ty} {r : Ty} (body : Exp [] p
         WordsRel r v.1 f RX)
       (args.denote env) vs h w
 
-/-- A hook that answers at the call sites whose arguments view their whole referents answers at
-every call site when no parameter has a type laid out as cells. -/
-theorem RefHookSoundW.sound {run : RunSetting} {ps os : List Ty} {r : Ty}
+/-- A hook that answers at the call sites whose arguments view their whole referents answers for a
+call with arguments `args` of its modes that view their whole referents in every run, which
+`RArgs.whole_of_views` gives from the front's check and `RArgs.whole_of_noSlots` when no parameter
+has a type laid out as cells. -/
+theorem RefHookSoundW.at {run : RunSetting} {varTypes ps os : List Ty} {r : Ty}
     {body : Exp [] ps (.pair r (.tup os))} {modes : RModes ps os} {hk : CallHook}
-    (h : RefHookSoundW run body modes hk) (hps : ∀ t ∈ ps, ∀ cnt sh, t.data.shape ≠ .slots cnt sh) :
-    RefHookSound run body modes hk :=
-  fun args shape env bl vs hp w hm => h args shape env bl vs hp w hm (args.whole_of_noSlots _ _ hps)
+    (h : RefHookSoundW run body modes hk) {args : RArgs varTypes ps os} (hm : args.rmodes = modes)
+    (hw : ∀ S env, args.Whole S env) : RefHookSoundAt run body args hk :=
+  fun shape env bl vs hp w => h args shape env bl vs hp w hm (hw _ _)
+
+/-- A hooked reference call of an import whose arguments view the whole of their types
+(`RArgs.wholeViews`, the front's check at calls of imports) simulates the Core call, when the hook
+answers at whole-view call sites (`RefHookSoundW`, which `importRefHook` gives). -/
+theorem callRefHookW {run : RunSetting} {varTypes ps os : List Ty} {r u : Ty} {name : String}
+    {req : Env ps → Prop} {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os}
+    {k : Exp [] (r :: varTypes) u}
+    (hm : args.memOk = true) (hmo : args.mutOk [] = true) (hvw : args.viewsOk body = true)
+    (hCb : body.Conf (callTl r args) = true) (hwr : refWordRet r = true) (hw6 : ps.length ≤ ABIW)
+    (hwv : args.wholeViews = true) (ihk : MSoundAt run k)
+    (hcall : CalleeOk run (refCalleeOf name body args) (MSoundAt run body)
+      (RefHookSoundW run body args.rmodes)) :
+    MSoundAt run (.callRefB name req body args k) :=
+  callRefHook run name req body args k hm hmo hvw hCb hwr hw6 ihk
+    (hcall.mapH fun _ h => h.at rfl fun S env => args.whole_of_views S env hwv)
 
 /-- The hook of an import that meets the contract of a reference function answers for the
 function's body. The import is a compiled export of `src`, whose Core function `name` has parameters
@@ -439,7 +522,7 @@ def importRefHook.Statement : Prop :=
 
 /-- The hook of the import `im.before E` seen before allocation, where `im` meets the contract
 `ImpSrcC` of a function with reference parameters, answers for the function's body at every call
-site (`RefHookSound`). The callee frame of the call holds the parameter words: an owned parameter's
+site whose arguments view their whole referents (`RefHookSoundW`). The callee frame of the call holds the parameter words: an owned parameter's
 value and each reference argument place's address (`RArgs.hookArgs`). They denote the callee's
 environment, their `&mut` ranges are apart (`RArgs.lentR_apart`) and none wraps, so they meet the
 safety precondition. A frame `vs'` that holds their C words in the argument registers agrees with
@@ -456,7 +539,7 @@ theorem importRefHook : importRefHook.Statement := by
   subst hmodes
   have hown : ∀ j, args.rmodes.paramKinds[j]? = some .word → body.wordParam j = true := hI.fit.ownSlots
   -- the callee frame's reference parameters have neither extent nor hole
-  have hx := args.semS_whole body.wordParam (args.denote env) 0 _ 0 hwhole H.envRel
+  have hx := args.full_of_whole body.wordParam (args.denote env) 0 _ 0 hwhole H.envRel
   -- the parameter words of the callee frame
   have HA := args.hookArgs H.sep body.wordParam (args.denote env) 0 _ 0 (fun i hi => by
       have := hown i hi
@@ -505,7 +588,7 @@ theorem importRefHook : importRefHook.Statement := by
   · -- a byte outside the `&mut` places lies in no writable lent range
     obtain ⟨hl, -, hnm⟩ := hka
     have ha : a < 2 ^ 64 := (hl.push _).lt H.sep
-    refine hcore.keeps hrun _ fun b m hm hin => hnm (args.inMut_of_lentR body.wordParam 0 _ 0 hx b m
+    refine hcore.keeps hrun _ fun b m hm hin => hnm (args.inMut_of_lentR hx b m
       (by rw [← hlent]; exact hm) ?_)
     rwa [UInt64.toNat_ofNat_of_lt' (by show a < 2 ^ 64; exact ha)] at hin
   · -- the result's words, and the tuple's in-place components from the `&mut` parameters' values
@@ -527,13 +610,10 @@ theorem importRefHook : importRefHook.Statement := by
     rw [CompAt.mem (by first
       | simpa [Loc.isSlot] using hns.2
       | simpa [Loc.isSlot, Option.isSome_eq_false_iff] using hns.2)]
-    have hsx : ((args.semS body.wordParam (bl.push (callRefFrame body args).data).cur.base.toNat
-        shape.slotInfo env 0 (shape.frameBase + shape.frameBytes) 0).getD c.1 default).ext = none := by
-      rw [List.getD_eq_getElem?_getD]
-      cases hq : (args.semS body.wordParam _ shape.slotInfo env 0 _ 0)[c.1]? with
-      | none => rfl
-      | some s => exact (hx s (List.mem_of_getElem? hq)).1
-    simp only [SI.lim, hsx, rdS_eq_rd]
+    have hsx := args.lim_comps (args.semS body.wordParam (bl.push (callRefFrame body args).data).cur.base.toNat
+        shape.slotInfo env 0 (shape.frameBase + shape.frameBytes) 0) body.wordParam _ 0 _ 0 _
+      (fun i => by rw [Nat.zero_add]) hx c hcm'
+    rw [hsx, rdS_eq_rd]
     exact comps_shift (P := fun i m' => rd (im.mean run.oracle (movedArgs E vs) h w).bytes
       ((args.semS body.wordParam (bl.push (callRefFrame body args).data).cur.base.toNat shape.slotInfo env 0
         (shape.frameBase + shape.frameBytes) 0).getD i default).A m') hs1 hcT c hcm'
