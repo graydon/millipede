@@ -110,21 +110,8 @@ example : Entry := mp_entry% "axed" "" axed
 
 /-! ## Target names: one spelling, unknown names refused
 
-<<<<<<< ours
-`#mp_compile p "out" "T"`, `mpc --target T` and `MP_TARGET=T` all take a target's full name,
-`x64-linux`, and refuse any other name before writing a file. -/
-
-/-- error: unknown target 'arm65' (known: x64-linux, arm64-linux) -/
-#guard_msgs in
-#mp_compile Examples.PoolTally.prog ".lake/test-driver-arm65" "arm65"
-
-/-- info: false -/
-#guard_msgs in
-#eval System.FilePath.pathExists ".lake/test-driver-arm65"
-=======
 `mpc --target T` and `MP_TARGET=T` take a target's full name, `x64-linux`, and refuse any other
 name before writing a file. -/
->>>>>>> theirs
 
 #guard (Target.ofOption (some "arm65")).toBool == false
 #guard (Target.ofOption (some "arm64")).toBool == false
