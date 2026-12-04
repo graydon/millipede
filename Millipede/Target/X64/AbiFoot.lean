@@ -270,6 +270,21 @@ theorem runAll_narrow {oracle : Oracle} {Q : State → Prop}
   cases hx
   exact hQ y.1 _ rfl (hall k hk y hy)
 
+/-- A predicate of the registers that holds at every state before step `e` of a run from a narrowed
+memory holds at every state before step `e` of the run from the wider memory, as `runAll_narrow`
+says of every state. -/
+theorem runBefore_narrow {oracle : Oracle} {Q : State → Prop}
+    (hQ : ∀ x y : State, x.regs = y.regs → Q x → Q y) {e : Nat} {p : M.State} {m : Memory}
+    (h : Memory.Narrow p.1.mem m) (hb : Sel.RunBefore (A := arch) linux oracle Q p e)
+    (hr : (M.run oracle p e).isSome) :
+    Sel.RunBefore (A := arch) linux oracle Q ({ p.1 with mem := m }, p.2) e := by
+  intro k hk x hx
+  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (Sem.run_isSome_of_le (Nat.le_of_lt hk) hr)
+  obtain ⟨m', hy', -⟩ := run_narrow k h hy
+  rw [hy'] at hx
+  cases hx
+  exact hQ y.1 _ rfl (hb k hk y hy)
+
 /-! ## A Lin run under a changed stack oracle -/
 
 /-- Lin state `s` with its stack oracle replaced by `O`. -/

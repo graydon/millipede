@@ -111,6 +111,44 @@ def SharedApart (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s₀ : Lin.State)
     (∀ im args d, impAt P I s = some (im, args, d) →
       ∀ x ∈ im.data (args.map (Flat.Operand.eval s.frame)), ∀ y ∈ shared, RangesApart x y)
 
+/-- Every running state of the open run of `P` with the imports `I` from `s₀` before step `d`
+writes no byte of the ranges `sh`: its store's bytes and its extern call's output buffers are apart
+from each of them. -/
+def WritesApartWhile (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle)
+    (s₀ : Lin.State) (sh : List (UInt64 × Nat)) (d : Nat) : Prop :=
+  ∀ n x, n < d → (osem costModel P I).run oracle s₀ n = some x → x.world.halted = false →
+    ∀ fn i, P.funs[x.fn]? = some fn → fn.code[x.pc]? = some i →
+      ∀ w ∈ writesOf x.frame i, ∀ y ∈ sh, RangesApart w y
+
+/-- Every state of the open run of `P` with the imports `I` from `s₀` satisfies the guard `OSepAt`
+while every earlier call of an import in a running world meets the import's precondition and every
+earlier running state writes no byte of the ranges `sh`. A machine keeps its placement of the
+blocks apart only while the run writes no byte of a range lent read-only, because a store to
+read-only memory stops it, so this is what a machine's placement gives when `sh` are the shared
+ranges. -/
+def OApartSafeWhile (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle)
+    (s₀ : Lin.State) (sh : List (UInt64 × Nat)) : Prop :=
+  ∀ n s, (osem costModel P I).run oracle s₀ n = some s →
+    (∀ m x im args d, m < n → (osem costModel P I).run oracle s₀ m = some x →
+      x.world.halted = false → impAt P I x = some (im, args, d) →
+      im.pre oracle (args.map (Flat.Operand.eval x.frame)) x.mem x.world) →
+    WritesApartWhile costModel P I oracle s₀ sh n →
+    OSepAt P I s
+
+/-- The guard `OApartWhile` gives `OApartSafeWhile` for any ranges, whose clause on writes it does
+not need. -/
+theorem OApartWhile.safe {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {s₀ : Lin.State} (sh : List (UInt64 × Nat)) (h : OApartWhile costModel P I oracle s₀) :
+    OApartSafeWhile costModel P I oracle s₀ sh :=
+  fun n s hr hpre _ => h n s hr hpre
+
+/-- With no ranges, `OApartSafeWhile` is `OApartWhile`, because a run writes no byte of no range. -/
+@[simp] theorem oApartSafeWhile_nil {costModel : CostModel} {P : Lin.Prog} {I : ImpMap}
+    {oracle : Oracle} {s₀ : Lin.State} :
+    OApartSafeWhile costModel P I oracle s₀ [] = OApartWhile costModel P I oracle s₀ :=
+  propext ⟨fun h n s hr hpre => h n s hr hpre (fun _ _ _ _ _ _ _ _ _ _ _ _ hy => by simp at hy),
+    OApartWhile.safe []⟩
+
 /-- A run writes no byte of no range. -/
 theorem SharedApart.nil {P : Lin.Prog} {I : ImpMap} {oracle : Oracle} {s₀ : Lin.State} :
     SharedApart P I oracle s₀ [] := fun _ _ _ _ => ⟨by simp, by simp⟩
@@ -186,9 +224,11 @@ words `vs` lends it only to read, its shared ranges. -/
 def shared (j : Nat) (vs : List UInt64) : List (UInt64 × Nat) := (P.conv j).shared vs
 
 /-- The blocks that a call of the module's own function `j` with argument words `vs` lends it, one
-per range that its convention reads off the words, read-only ones included. -/
+per nonempty range that its convention reads off the words, read-only ones included. An empty range
+has no byte to access, so it lends no block, and an empty slice may then lie anywhere, inside
+another lent range included, without its block overlapping another. -/
 def lentBlocks (j : Nat) (vs : List UInt64) : List Millipede.Block :=
-  ((P.conv j).ranges vs).map fun r => ⟨r.1, r.2.1, r.1⟩
+  ((P.conv j).ranges vs).filterMap fun r => if r.2.1 = 0 then none else some ⟨r.1, r.2.1, r.1⟩
 
 /-- The block state at the entry of the module's own function `j` with argument words `vs`, placed
 by the stack oracle `so` and the root block `root` over the heap `h`: the root block runs, and the
@@ -221,7 +261,8 @@ every placement of its blocks, when every call of an import that it makes meets 
 precondition, and the largest clock among those returns. A placement is a stack oracle, a root
 block of the function's own data size and the root block's initial bytes, which replace the entry's
 bytes there as the stack oracle's bytes fill a callee's block, from which the open run satisfies the
-guard `OSepAt` while its calls of imports meet their preconditions. The clock is reached from one
+guard `OSepAt` while its calls of imports meet their preconditions and it writes no byte of its
+shared ranges (`OApartSafeWhile`). The clock is reached from one
 placement and bounds the clock from every other, so it is unique, and the machine's own placement,
 which is one of them, returns within it. An entry from which no placement exists answers nothing.
 The open run starts with the blocks the caller lends the function as its lent blocks, and writes
@@ -233,38 +274,44 @@ def answers (I : List Imp) (j : Nat) : Answers :=
   fun oracle vs h w o clk => ∃ f, ArgsAt P.k vs f ∧
     (∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data ∧
-      OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
-        (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)) ∧
+      OApartSafeWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
+        (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)) (P.shared j vs) ∧
       ∃ o', OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f
         (rootFill h root bytes) w (P.blocksAt j vs h so root) o' clk) ∧
     ∀ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data →
       let b := P.blocksAt j vs h so root
       let h₀ := rootFill h root bytes
-      OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) →
+      OApartSafeWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b)
+        (P.shared j vs) →
       ∃ o' clk', clk' ≤ clk ∧
         OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f h₀ w b o' clk' ∧
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) ∧
         SharedApart (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) (P.shared j vs) ∧
         o = endOf (P.lent j vs) h ((P.passes.p[j]?.map (·.ret.length)).getD 0) o'
 
-/-- An answer of the module's own function `j` holds of every placement whose root block keeps the
-bytes it has at entry, from a frame with the argument words, within the answer's clock, and that
+/-- An answer of the module's own function `j` has a placement that meets its guard, and holds of
+every placement whose root block keeps the bytes it has at entry, from a frame with the argument words, within the answer's clock, and that
 placement starts the open run from the entry's own heap. The machine's run is such a placement, because the root block lies in
 the machine's memory. -/
 theorem answers_own {I : List Imp} {j : Nat} {oracle : Oracle} {vs : List UInt64} {h : Flat.Heap}
     {w : World} {o : Outcome} {clk : Nat} (ha : P.answers I j oracle vs h w o clk) :
-    ∃ f, ArgsAt P.k vs f ∧ ∀ (so : StackOracle) (root : Millipede.Block),
+    ∃ f, ArgsAt P.k vs f ∧
+      (∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
+        OApartSafeWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
+          (linEntry (P.base + j) f (rootFill h root bytes) w (P.blocksAt j vs h so root)) (P.shared j vs)) ∧
+      ∀ (so : StackOracle) (root : Millipede.Block),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data →
       let b := P.blocksAt j vs h so root
-      OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b) →
+      OApartSafeWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b)
+        (P.shared j vs) →
       ∃ o' clk', clk' ≤ clk ∧
         OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f h w b o' clk' ∧
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b) ∧
         SharedApart (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b) (P.shared j vs) ∧
         o = endOf (P.lent j vs) h ((P.passes.p[j]?.map (·.ret.length)).getD 0) o' := by
-  obtain ⟨f, hf, -, H⟩ := ha
-  refine ⟨f, hf, fun so root hsz => ?_⟩
+  obtain ⟨f, hf, ⟨so, root, bytes, -, hsep, -⟩, H⟩ := ha
+  refine ⟨f, hf, ⟨so, root, bytes, hsep⟩, fun so root hsz => ?_⟩
   have := H so root (rootBytes h root) hsz
   simp only [rootFill_rootBytes] at this
   exact this

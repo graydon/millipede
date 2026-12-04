@@ -74,7 +74,7 @@ theorem not_dom_of_stuck {P : Part} {I : List Imp} {j : Nat}
     ¬ P.Dom I j oracle vs h w := by
   rintro ⟨o, clk, f, hf, -, H⟩
   obtain ⟨so, root, bytes, hsz, hap, k, t, hk, hfin, hst⟩ := hstuck f hf
-  obtain ⟨o', clk', -, hr, -⟩ := H so root bytes hsz hap
+  obtain ⟨o', clk', -, hr, -⟩ := H so root bytes hsz (hap.safe _)
   exact not_oreturns_of_stuck hk hfin hst o' clk' hr
 
 /-- An entry of export `j` lies in its domain with the imports `I` when, from some frame holding
@@ -170,8 +170,10 @@ theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : 
     have := htop c hc; have := hne c hc
     omega
   obtain ⟨so₀, root₀, bytes₀, hsz₀, hap₀, o₀, hr₀⟩ := hreach
-  refine ⟨endOf (P.lent j vs) h ((P.passes.p[j]?.map (·.ret.length)).getD 0) ⟨r, lent, w'⟩, top, f, hf, ⟨so₀, root₀, bytes₀, hsz₀, hap₀, o₀, hr₀⟩,
+  refine ⟨endOf (P.lent j vs) h ((P.passes.p[j]?.map (·.ret.length)).getD 0) ⟨r, lent, w'⟩, top, f, hf, ⟨so₀, root₀, bytes₀, hsz₀, hap₀.safe _, o₀, hr₀⟩,
     fun so root bytes hsz hap => ?_⟩
+  -- no range is shared, so the guard is `OApartWhile`
+  rw [hs, oApartSafeWhile_nil] at hap
   obtain ⟨m, c, -, hr, hC, hlb⟩ := hret so root bytes hsz hap
   refine ⟨⟨r, m, w'⟩, c, htop c ⟨so, root, bytes, hsz, hap, _, hr⟩, hr, hC,
     by rw [hs]; exact SharedApart.nil, ?_⟩

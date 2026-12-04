@@ -61,7 +61,7 @@ theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compi
     (ha : P.answers (imps.map (Export.imp P.k)) j oracle vs h w o clk) :
     P.answers (imps.map (Export.imp P.k)) j oracle vs' h w o clk := by
   obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
-  simp only [Part.answers, P.blocksAt_words hw] at ha ⊢
+  simp only [Part.answers, P.blocksAt_words hw, P.shared_words hw, oApartSafeWhile_nil] at ha ⊢
   obtain ⟨f, hf, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := ha
   obtain ⟨f', hf'⟩ := argsAt_exists P.k vs' hlen
   -- the two frames agree at the live argument registers
@@ -84,7 +84,7 @@ theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compi
     refine ⟨o', clk', hle, oreturns_flex_of hlv hIF hag hr hc,
       callsMeet_flex hIF (orel_entry hlv hag _ _ _) hc hn
         (hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)),
-      by rw [P.shared_words hw]; exact SharedApart.nil, by simpa [P.lent_words hw] using ho⟩
+      SharedApart.nil, by simpa [P.lent_words hw] using ho⟩
 
 /-- The allocation's entry map of an own function of a compiled module is the one its exported
 signature records. -/
@@ -330,7 +330,7 @@ theorem ExportSite.Src.answer {x : ExportSite} {k : Nat} {src : ExportSrc} {entr
   have hb : (calleeTm src.fn.body).hb = .copy := by unfold calleeTm; split <;> rfl
   -- the answer's clock and outcome, at a placement that reaches the clock
   have hans' := hans
-  simp only [Part.answers, x.part.blocksAt_words S.words] at hans'
+  simp only [Part.answers, x.part.blocksAt_words S.words, x.part.shared_words S.words, oApartSafeWhile_nil] at hans'
   obtain ⟨f₁, hf₁, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := hans'
   obtain ⟨out, clk', hO, -, hle, hcore⟩ := exportAnswer X S.stack hpin hsafe hG hf₁ hsz hap
   rw [hb] at hle hcore

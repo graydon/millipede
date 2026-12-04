@@ -16,7 +16,7 @@ a theorem proves it or when it is listed here.
   `Mod.build` link to bytes sound for the root program: `modules_sound_words` (Millipede/Link/ModBuild.lean)
   proves it when every exported function is word-only (`LinkWords`: no reference view, at most six
   parameters, a canonical result returned in words, and no reference view of an interface
-  definition). Reference exports and imports need `LentAbi.Statement`, the export run over
+  definition). Reference exports and imports need the export run over
   `ExportConv` and the importer's hooked reference calls; a by-value export returning through a
   result pointer needs the same export run. The front compiles a reference export as `refRootCode`,
   and its open Lin call in a module of the front's split ends with the Core result
@@ -26,21 +26,13 @@ a theorem proves it or when it is listed here.
   `Part.dom_of_ends` needs every end to leave the same bytes in the writable lent ranges, which
   Core fixes neither at a halted end nor in the padding of a written referent or of a result in
   memory.
-- `LentAbi.Statement` — Millipede/Link/ModuleAbi.lean — that each export of a compiled library
-  module meets its contract when calls lend it memory. `Part.abiFor_of` proves it for functions
-  that take only words (`Part.Words`); the general case needs the x64 backend's simulation to relate
-  an open run with lent blocks to the machine's run, keeping the lent bytes on either side of the
-  stack but for Lin's stores, with stores into writable memory from `SharedApart` and `Pre.lent`.
-  A `&` or `&mut` parameter of an array type is recorded as one word (`.ref`), as the code passes it,
-  so its lent range is the whole type's bytes even when the caller lends a shorter view; recording it
-  as a slice needs the code to pass the view's length.
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
   imports meet their interface definitions' contracts. A compile gives `Part.Compiled`
   (`Part.compiled_of_compile`), but the export contract is proved only at an `ExportSite`, which
   needs the exporting module's split. The statement covers word exports only: a library part is
-  compiled only when its functions take only words (`Part.Compiled.words`), which the module ABI
-  needs until `LentAbi.Statement` is proved, and an importer hooks only calls by value, so
+  compiled only when its functions take only words (`Part.Compiled.words`), which the export run
+  over `ExportConv` needs, and an importer hooks only calls by value, so
   `ImpLink.Ok` asks the word convention (`ExportConv.Words`).
 - `ModulesSoundC.Statement` — Millipede/Link/HeadlineC.lean — that modules compiled alone by
   `Mod.build` and written by `Mod.objectC` give an object whose processes run as the root program

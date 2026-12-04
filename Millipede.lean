@@ -309,3 +309,14 @@ public import Millipede.Object.ModuleC
 public import Millipede.Meta.DebugLines
 public import Millipede.Object.DebugDwarf
 public import Millipede.Object.DebugObj
+public import Millipede.Target.X64.Lent.Match
+public import Millipede.Target.X64.Lent.Step
+public import Millipede.Target.X64.Lent.Adapt
+public import Millipede.Target.X64.Lent.Pkg
+public import Millipede.Target.X64.Lent.Foot
+public import Millipede.Link.Lent.OpenRun
+public import Millipede.Link.Lent.CallSymL
+public import Millipede.Link.Lent.OpenDrive
+public import Millipede.Target.X64.Lent.Rebase
+public import Millipede.Target.X64.Lent.Mem
+public import Millipede.Target.X64.Lent.Ext

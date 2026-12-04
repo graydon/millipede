@@ -519,7 +519,7 @@ theorem Part.answers_le {P : Part} {imps : List Export} {j : Nat} (C : P.Compile
     obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp P.k = im := by
       simpa [List.getElem?_map] using him
     exact (hshape g e he).blind
-  simp only [Part.answers, P.blocksAt_words hw] at ha ha'
+  simp only [Part.answers, P.blocksAt_words hw, P.shared_words hw, oApartSafeWhile_nil] at ha ha'
   -- the placement that reaches the first answer's clock
   obtain ⟨f₁, hA₁, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall₁⟩ := ha
   obtain ⟨f₂, hA₂, -, hall₂⟩ := ha'
@@ -605,7 +605,7 @@ theorem Part.dom_move {P : Part} {imps : List Export} {j : Nat}
   have hW : ∀ (root : Millipede.Block) (bytes : Nat → UInt8) (hA hB : Flat.Heap) y,
       (y - root.base).toNat < root.size → rootFill hA root bytes y = rootFill hB root bytes y :=
     fun root bytes hA hB y hy => by rw [rootFill_inside hy, rootFill_inside hy]
-  simp only [Part.Dom, Part.answers, P.blocksAt_words hw] at hd ⊢
+  simp only [Part.Dom, Part.answers, P.blocksAt_words hw, P.shared_words hw, oApartSafeWhile_nil] at hd ⊢
   obtain ⟨o, clk, f, hf, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := hd
   refine ⟨{ o with bytes := h' }, clk, f, hf, ⟨so, root, bytes, hsz, ?_⟩, fun so' root' bytes' hsz' hap' => ?_⟩
   · -- the placement that reaches the clock, from the second memory
@@ -622,7 +622,7 @@ theorem Part.dom_move {P : Part} {imps : List Export} {j : Nat}
     obtain ⟨o₂, hr₂, hrets, hworld⟩ := oreturns_agree (h' := rootFill h' root' bytes') hblind
       (hW root' bytes' h h') hwb hc hr
     refine ⟨o₂, clk', hle, hr₂, callsMeet_agree (m := rootFill h' root' bytes') hblind
-      (hW root' bytes' h h') hwb hc, by rw [P.shared_words hw]; exact SharedApart.nil, ?_⟩
+      (hW root' bytes' h h') hwb hc, SharedApart.nil, ?_⟩
     -- the two ends have the same words and world, and the outcome keeps the second entry's bytes
     rw [P.lent_words hw]
     cases o₂; cases o'
