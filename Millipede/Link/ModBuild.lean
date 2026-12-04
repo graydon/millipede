@@ -66,19 +66,45 @@ theorem driverSplit_lastTop {o : Compile.Options} {modOf : String → String} {t
   | none => simp [hl] at hb
   | some s => exact ⟨s, rfl, by simpa [hl] using hb⟩
 
+/-- `driverSplit_lastTop` for `Mod.driverSplitRef`. -/
+theorem driverSplitRef_lastTop {o : Compile.Options} {modOf : String → String} {top : String}
+    {extras : FnTable} {refs : List RefDef} {p : Program} {t : Target} {srcs : List Mod.Src}
+    (h : Mod.driverSplitRef o modOf top extras refs p t = .ok srcs) :
+    ∃ s, srcs.getLast? = some s ∧ s.top.isSome = true := by
+  unfold Mod.driverSplitRef at h
+  obtain ⟨l, -, h⟩ := Link.bind_ok h
+  obtain ⟨-, -, h⟩ := Link.bind_ok h
+  obtain ⟨srcs', -, h⟩ := Link.bind_ok h
+  obtain ⟨-, hb, -, -, rfl⟩ := unless4_ok h
+  cases hl : srcs'.getLast? with
+  | none => simp [hl] at hb
+  | some s => exact ⟨s, rfl, by simpa [hl] using hb⟩
+
 /-- The front of a module with root program `p` splits `p`, with the module's interface definitions
 as the added functions, and returns the last unit of the split, which holds the entry function. -/
 theorem Mod.front_root {o : Compile.Options} {m : ModSrc} {p : Program} {s : Mod.Src}
-    (h : Mod.front o m = .ok s) (hr : m.root = some p) :
+    (h : Mod.front o m = .ok s) (hr : m.root = some p) (hi : ∀ f ∈ m.imports, m.refOf f.name = none) :
     ∃ srcs, Mod.driverSplit (Mod.frontOptions o m) m.modOf m.name m.imports p x64Linux = .ok srcs ∧ s ∈ srcs ∧
       s.top.isSome = true := by
-  obtain ⟨srcs, hd, hl, -⟩ := Mod.front_ok h
+  have hx : ∀ n ∈ m.exports, m.refOf n = none := by
+    simp [Mod.front_root_exports h (by simp [hr])]
+  obtain ⟨srcs, hd, hl, -⟩ := Mod.front_ok_words h hx hi
   obtain ⟨hs, hl⟩ := hl (by simp [hr])
   simp only [ModSrc.extras, ModSrc.top, ModSrc.program, hr, Option.getD_some] at hd
   obtain ⟨s', hs', ht⟩ := driverSplit_lastTop hd
   rw [hl] at hs'
   cases hs'
   exact ⟨srcs, hd, hs, ht⟩
+
+/-- The front of a module with a root program returns a unit that holds the entry function. -/
+theorem Mod.front_root_top {o : Compile.Options} {m : ModSrc} {p : Program} {s : Mod.Src}
+    (h : Mod.front o m = .ok s) (hr : m.root = some p) : s.top.isSome = true := by
+  obtain ⟨srcs, hd, hl, -⟩ := Mod.front_ok h
+  obtain ⟨-, hl⟩ := hl (by simp [hr])
+  obtain ⟨s', hs', ht⟩ := driverSplitRef_lastTop hd
+  rw [hl] at hs'
+  cases hs'
+  exact ht
 
 /-- The table `A ++ B` finds each name of `B` in `B`, when no function of `A` has the name of a
 function of `B`. -/
@@ -100,12 +126,13 @@ theorem link_sound_build {o : Compile.Options} {m : ModSrc} {p : Program}
     {extrasOf : Nat → FnTable} {ps : List Part} {T : Part}
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
     {bs : List UInt8}
-    (hf : Mod.front o m = .ok T.s) (hroot : m.root = some p) (hs : p.Safe) (hcoh : p.Coh m.imports)
+    (hf : Mod.front o m = .ok T.s) (hroot : m.root = some p) (hi : ∀ f ∈ m.imports, m.refOf f.name = none)
+    (hs : p.Safe) (hcoh : p.Coh m.imports)
     (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none)
     (hsrc : SrcLink (linkMods (ps ++ [T])) extrasOf) (hext : extrasOf ps.length = m.imports)
     (L : LinkFacts ps T o A objs entry sz img bs) :
     SoundFor x64Linux p bs := by
-  obtain ⟨srcs, hd, hmem, htop⟩ := Mod.front_root hf hroot
+  obtain ⟨srcs, hd, hmem, htop⟩ := Mod.front_root hf hroot hi
   -- the split's units as parts, with `T` as the root module's unit
   have hsrcs : srcsOf (srcs.map fun s => { T with s }) = srcs := by simp [srcsOf, List.map_map, Function.comp_def]
   have hT : T ∈ srcs.map fun s => { T with s } := List.mem_map.2 ⟨T.s, hmem, by cases T; rfl⟩
@@ -532,13 +559,13 @@ theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : Li
     -- a library module's functions take only words, and the root module's unit holds the entry
     have hwd : s.top = none → ∀ sg ∈ out₀.exports, sg.conv.Words := fun ht => by
       cases hr : ms[i].root with
-      | some p => obtain ⟨_, _, _, htop⟩ := Mod.front_root hf hr; simp [ht] at htop
+      | some p => have htop := Mod.front_root_top hf hr; simp [ht] at htop
       | none => exact hw.compile_words (List.getElem_mem hi) hr hf hc
     obtain ⟨P, ho, hs, hP0, hC, har⟩ := hP o s _ _ hc hwd
     subst hs
     have hsig' : ∀ sg ∈ (P.out.recordDecls ms[i].decls).imports, Mod.sigsOf (outs.take i) sg.name = some sg :=
       fun sg h => hsig sg (by simpa [Mod.Out.recordDecls, hP0] using h)
-    obtain ⟨srcs, hd, hroot, hlib⟩ := Mod.front_ok hf
+    obtain ⟨srcs, hd, hroot, hlib⟩ := Mod.front_ok_words hf (hw.noRefs _ (List.getElem_mem hi)) (hw.imports _ (List.getElem_mem hi))
     cases hr : ms[i].root with
     | some _ =>
       -- the root module's front returns a unit of the split
@@ -609,7 +636,7 @@ theorem modules_sound_words {o : Compile.Options} {ms : List ModSrc} {outs : Lis
       have Bi := B.part i ms'[i] ps[i] (by simp [List.getElem?_append_left (hlen ▸ hi)])
         (by simp [List.getElem?_append_left hi])
       exact ⟨Bi.opts, Bi.compiled⟩
-  obtain ⟨-, -, -, htop⟩ := Mod.front_root hfT hroot
+  have htop := Mod.front_root_top hfT hroot
   -- the link holds one module with the entry function, the root module, so no other part holds it
   have hli' := linkInOrder_of_linkImage hbefore hli
   have ht : ∀ P ∈ ps, P.s.top = none := fun P hP => by
@@ -625,7 +652,7 @@ theorem modules_sound_words {o : Compile.Options} {ms : List ModSrc} {outs : Lis
     ⟨FnTable.coh_sub hA hsub, Exp.coh_sub hA hsub _ hcoh.2.1, Exp.coh_sub hA hsub _ hcoh.2.2⟩
   have hext : ((ms' ++ [r])[ps.length]?.map ModSrc.extras).getD [] = r.imports := by
     simp [hlen, ModSrc.extras, hroot]
-  exact link_sound_build hfT hroot hr.safe hcoh' (fun P hP => (C P hP).2) ht
+  exact link_sound_build hfT hroot (hw.imports r (by simp)) hr.safe hcoh' (fun P hP => (C P hP).2) ht
     (buildSrcLink B hb.src hw (fun P hP => (C P hP).2) ht hli') hext L
 
 end Millipede.Comp.X64

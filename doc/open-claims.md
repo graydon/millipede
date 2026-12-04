@@ -18,7 +18,14 @@ a theorem proves it or when it is listed here.
   parameters, a canonical result returned in words, and no reference view of an interface
   definition). Reference exports and imports need `LentAbi.Statement`, the export run over
   `ExportConv` and the importer's hooked reference calls; a by-value export returning through a
-  result pointer needs the same export run.
+  result pointer needs the same export run. The front compiles a reference export as `refRootCode`,
+  and its open Lin call in a module of the front's split ends with the Core result
+  (`exportRunRef_split`, Millipede/Link/SrcOpenRefProg.lean), but nothing yet turns `RefEnd` into
+  `CoreAnswersC`, and the build proofs (`Mod.front_ok_words`) still read the split of a module
+  without reference exports. `Part.answers` also asks every placement for one outcome, so
+  `Part.dom_of_ends` needs every end to leave the same bytes in the writable lent ranges, which
+  Core fixes neither at a halted end nor in the padding of a written referent or of a result in
+  memory.
 - `LentAbi.Statement` — Millipede/Link/ModuleAbi.lean — that each export of a compiled library
   module meets its contract when calls lend it memory. `Part.abiFor_of` proves it for functions
   that take only words (`Part.Words`); the general case needs the x64 backend's simulation to relate
@@ -116,21 +123,26 @@ affected.
   because an export's contract answers only from a placement of its blocks, which exists only for a
   stack that fits below the top of the address space.
 - A reference to a pair of elements is refused when it is used other than through its fields.
-- A module refuses a call that passes reference arguments to a function of another module
-  (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
-  parameters are all words kept in frame slots.
-- `Mod.build` (Millipede/Top/ModFront.lean) refuses every module of `Examples.Httpd` and of
-  `Tests.Sep.C` that `#mp_mod_srcs` writes (Tests/ModSrcs.lean). An export with a reference to a
-  type laid out as cells, an array or a slice, is refused (`ModSrc.exportFits`), because a call may
-  pass a slice view of fewer bytes than a C caller lends; this refuses `Tests.Sep.A` and eight
-  modules of the server. The front's checks `Mod.openCheck` and `Mod.foldCheck`
-  (Millipede/Top/Modules.lean) refuse imports with reference arguments, lowerings `f#h` and
-  instances, which refuses the others, although `LinkSrc` is proved for them.
-- `Mod.build` (Millipede/Top/ModFront.lean) refuses an export whose recorded convention takes a
-  reference or slice parameter or returns its result through a result pointer
-  (`ModSrc.exportWords`, Tests/RefExport.lean), because the front compiles every function of a
-  library module as a callee by value (`Mod.withExtras`), so its code reads the address a caller
-  passes as the value. Lifting it needs the front to compile such an export by its reference view.
+- A module that calls an import with a reference view compiles the call as a reference call of the
+  code the exporter compiles in place (`Mod.driverSplitRef` with `ModSrc.importRefs`,
+  Tests/RefExport.lean), but no proof covers such a module: `modules_sound_words` takes `LinkWords`,
+  which excludes reference imports, and the hooked import call (`importRefHook`, whose answer
+  `RefHookSoundW` holds at call sites with whole views, `RArgs.Whole`) is not yet joined to
+  `Flat.callRefHook`, which asks `RefHookSound` at every call site. The front's check
+  `Place.viewsAll` accepts a slice `a[0..n]` of a whole array, whose extent is the type's size,
+  while `RArgs.Whole` asks for no extent.
+- `Mod.build` (Millipede/Top/ModFront.lean) refuses the modules of `Examples.Httpd` and the root of
+  `Tests.Sep.C` that `#mp_mod_srcs` writes (Tests/ModSrcs.lean). `Tests.Sep.C` and the server's
+  `Decimal` pass an import's slice parameter a view of part of a referent, which an export lending
+  the whole type does not accept (`Exp.shortRefCall`). Six server modules export a function whose
+  `&mut` referent or result has padding or comes back through memory, two pass a parameter by value
+  that no frame slot keeps, and `Main` lacks the signatures of the refused modules.
+- `Mod.build` (Millipede/Top/ModFront.lean) refuses an export without a reference view whose
+  result comes back through a result pointer (`ModSrc.exportConvOk`, Tests/RefExport.lean),
+  because the front compiles such an export as a callee by value, and an export with a reference
+  view whose `&mut` referent or result has padding, whose bytes Core does not fix. A module whose
+  root calls an import with reference arguments is refused by its split (`Mod.foldCheck`), so a
+  reference export is called across modules only from C and from inside its own module.
 - A module split refuses an export, a function that another module calls, that returns its result
   in words and whose result type has padding, such as a struct of a byte and a word, or whose
   result type the function table does not give (`Mod.split`, Millipede/Top/Modules.lean), because

@@ -1,6 +1,8 @@
 module
 
 public import Millipede.Top.Modules
+public import Millipede.Top.RefExtras
+public import Millipede.Top.RefImports
 public import Millipede.Extern.CExt
 public import Millipede.Compile.RefDef
 public import Millipede.Object.ModuleC
@@ -28,14 +30,16 @@ the calls of those functions.
 
 Before the front, `Mod.build` refuses a module unless every export can cross a module boundary and
 every import's block fits in the stack its signature records. An export crosses when each parameter
-passed by value is kept in a frame slot and no reference parameter has a type laid out as cells,
-which `ModSrc.ExportsFit` states. An export must also take only words and return no result
-through memory, because the front compiles every function of a library module as a callee by value,
-so its code would read the address that a reference parameter's caller passes as the value itself
-(`ModSrc.exportWords`). A call of an import pushes the block of the import's reference
-view, or of a call by value for a function without reference parameters, and `ModSrc.ImportBlocksFit`
-says that block fits. `Mod.build_fits` gives both facts from a successful build, and
-`Mod.build_words` gives the exports' word conventions.
+passed by value is kept in a frame slot, which `ModSrc.ExportsFit` states, and each reference
+parameter lends the whole of its type's bytes, a slice parameter all its cells. The front compiles an export with a reference view in place, so
+its code takes each referent's address, writes its `&mut` referents and returns only its declared
+result, and the build refuses such an export when a `&mut` referent or its result has padding,
+whose bytes Core does not fix. Every other export is compiled as a callee by value and must take only
+words and return no result through memory (`ModSrc.exportConvOk`). A call of an import pushes the
+block of the import's reference view, or of a call by value for a function without reference
+parameters, and `ModSrc.ImportBlocksFit` says that block fits. `Mod.build_fits` gives both facts
+from a successful build, and `Mod.build_conv` gives the word conventions of the exports without a
+reference view.
 
 The front keeps every import from the inliner, so a call of an imported function stays a call into
 the module that exports it, while the module's own functions may still be inlined. The own
@@ -80,35 +84,51 @@ def ModSrc.convOf (m : ModSrc) (n : String) : Option SigConv :=
   | some d => some d.conv
   | none => (m.own.get? n).map FnDef.conv
 
+/-- The reference views of module `m`'s exports, which the front compiles in place. -/
+def ModSrc.exportRefs (m : ModSrc) : List RefDef := m.refs.filter fun d => m.exports.contains d.name
+
+/-- A module none of whose exports has a reference view compiles none in place. -/
+theorem ModSrc.exportRefs_nil {m : ModSrc} (h : ∀ n ∈ m.exports, m.refOf n = none) :
+    m.exportRefs = [] := by
+  unfold ModSrc.exportRefs
+  refine List.filter_eq_nil_iff.2 fun d hd he => ?_
+  have hn := h d.name (by simpa using he)
+  simp only [ModSrc.refOf, List.find?_eq_none, beq_iff_eq] at hn
+  exact hn d hd rfl
+
+/-- The reference views of module `m`'s imports, whose calls the importer lowers as reference calls
+of the code that the exporter compiles in place. -/
+def ModSrc.importRefs (m : ModSrc) : List RefDef :=
+  m.refs.filter fun d => m.imports.any (·.name == d.name)
+
+/-- A module none of whose imports has a reference view has no import reference views. -/
+theorem ModSrc.importRefs_nil {m : ModSrc} (h : ∀ f ∈ m.imports, m.refOf f.name = none) :
+    m.importRefs = [] := by
+  unfold ModSrc.importRefs
+  refine List.filter_eq_nil_iff.2 fun d hd he => ?_
+  obtain ⟨f, hf, hn⟩ := List.any_eq_true.1 he
+  have hn' := h f hf
+  simp only [ModSrc.refOf, List.find?_eq_none, beq_iff_eq] at hn'
+  exact hn' d hd (beq_iff_eq.1 hn).symm
+
 /-- The conventions of the exports of module `m`, by name, which its compiled signatures record. -/
 def ModSrc.convs (m : ModSrc) : List (String × SigConv) :=
   m.exports.filterMap fun n => (m.convOf n).map (n, ·)
 
-/-- Whether a value of type `t` is laid out as a run of cells, which a slice may view in part. -/
-def Ty.isSlots (t : Ty) : Bool :=
-  match t.data.shape with
-  | .slots _ _ => true
-  | _ => false
-
 /-- The parameters of reference function `d` can cross a module boundary (proof-only evidence):
 every parameter passed by value is a word that the function keeps in a frame slot, so a caller
-passes its value, and no reference parameter has a type laid out as cells, because a call may pass
-such a parameter a slice view that covers fewer bytes than the type, while a C caller lends the
-whole type. -/
+passes its value. A reference parameter lends the whole of its type's bytes, also one whose type is
+laid out as cells, so a caller in another module must pass it a view of the whole referent. -/
 structure RefDef.ParamsFit (d : RefDef) : Prop where
   /-- every parameter passed by value is kept in a frame slot -/
   ownSlots : ∀ j, d.modes.kinds[j]? = some .own → d.body.wordParam j = true
-  /-- no reference parameter has a type laid out as cells -/
-  refsWhole : ∀ (j : Nat) (k : Mode) (t : Ty), d.modes.kinds[j]? = some k → k ≠ .own →
-    d.params[j]? = some t → ∀ (cnt : Nat) (sh : Shape), t.data.shape ≠ .slots cnt sh
 
 /-- Whether parameter `j` of reference function `d` can cross a module boundary, as
 `RefDef.ParamsFit` says. -/
 def RefDef.paramFits (d : RefDef) (j : Nat) : Bool :=
-  match d.modes.kinds[j]?, d.params[j]? with
-  | some .own, _ => d.body.wordParam j
-  | some _, some t => !t.isSlots
-  | _, _ => true
+  match d.modes.kinds[j]? with
+  | some .own => d.body.wordParam j
+  | _ => true
 
 /-- Whether the export named `n` of module `m` can cross a module boundary: for a reference
 function, `RefDef.paramFits` of each parameter, and for a function with value parameters only,
@@ -121,41 +141,46 @@ def ModSrc.exportFits (m : ModSrc) (n : String) : Bool :=
     | none => false
 
 /-- Why the export named `n` of module `m` cannot cross a module boundary: the number of its first
-parameter that `RefDef.paramFits` or a frame slot refuses, and whether it is passed by value or is a
-reference to cells. -/
+parameter passed by value that no frame slot keeps. -/
 def ModSrc.exportMisfit (m : ModSrc) (n : String) : String :=
   match m.refOf n with
   | some d =>
     match (List.range d.params.length).find? (!d.paramFits ·) with
-    | some j => match d.modes.kinds[j]? with
-      | some .own => s!"export {n}: parameter {j} is passed by value and not kept in a frame slot"
-      | _ => s!"export {n}: parameter {j} is a reference to cells"
+    | some j => s!"export {n}: parameter {j} is passed by value and not kept in a frame slot"
     | none => s!"export {n}"
   | none => match m.own.get? n with
     | some f => s!"export {n}: parameter {((List.range f.params.length).find? (!f.body.wordParam ·)).getD 0} is passed by value and not kept in a frame slot"
     | none => s!"export {n} is not one of the module's functions"
 
-/-- Whether the export named `n` of module `m` takes only words and returns no result through
-memory, by the convention its signature records. The front compiles every function of a library
-module as a callee by value, so an export whose signature records a reference parameter or a
-hidden result pointer would read an address where its code expects a value. -/
-def ModSrc.exportWords (m : ModSrc) (n : String) : Bool :=
-  match m.convOf n with
-  | some c => c.kinds.all (· == .word) && c.ret != .ptr
-  | none => true
+/-- Whether the export named `n` of module `m` has a convention the front compiles. An export with
+a reference view is compiled in place, and its `&mut` referents and its result must have no padding,
+because Core fixes no padding byte that the export would leave in its caller's memory. Any other
+export is compiled as a callee by value, so the convention its signature records must take only
+words and return no result through memory. -/
+def ModSrc.exportConvOk (m : ModSrc) (n : String) : Bool :=
+  match m.refOf n with
+  | some d => d.outs.all (·.data.shape.padFree) && d.ret.data.shape.padFree
+  | none =>
+    match m.convOf n with
+    | some c => c.kinds.all (· == .word) && c.ret != .ptr
+    | none => true
 
-/-- Why the export named `n` of module `m` fails `ModSrc.exportWords`. -/
-def ModSrc.exportWordsMisfit (m : ModSrc) (n : String) : String :=
-  match m.convOf n with
-  | some c => if c.kinds.all (· == .word) then s!"export {n} returns its result through memory"
-    else s!"export {n} takes a reference parameter"
-  | none => s!"export {n}"
+/-- Why the export named `n` of module `m` fails `ModSrc.exportConvOk`. -/
+def ModSrc.exportConvMisfit (m : ModSrc) (n : String) : String :=
+  match m.refOf n with
+  | some _ => s!"export {n} writes a referent or returns a result with padding"
+  | none =>
+    match m.convOf n with
+    | some c => if c.kinds.all (· == .word) then s!"export {n} returns its result through memory"
+      else s!"export {n} takes a reference parameter without a reference view"
+    | none => s!"export {n}"
 
-/-- What `ModSrc.exportWords` accepts: the convention recorded for the export takes only words. -/
-theorem ModSrc.exportWords_spec {m : ModSrc} {n : String} (h : m.exportWords n = true) :
-    ∀ c, m.convOf n = some c → c.Words := by
+/-- What `ModSrc.exportConvOk` accepts of an export without a reference view: the convention
+recorded for it takes only words. -/
+theorem ModSrc.exportConvOk_spec {m : ModSrc} {n : String} (h : m.exportConvOk n = true)
+    (hr : m.refOf n = none) : ∀ c, m.convOf n = some c → c.Words := by
   intro c hc
-  simp only [ModSrc.exportWords, hc, Bool.and_eq_true, List.all_eq_true, beq_iff_eq,
+  simp only [ModSrc.exportConvOk, hr, hc, Bool.and_eq_true, List.all_eq_true, beq_iff_eq,
     bne_iff_ne, ne_eq] at h
   exact ⟨h.1, h.2⟩
 
@@ -173,15 +198,11 @@ theorem RefDef.paramsFit_of {d : RefDef} (h : ∀ j, j < d.params.length → d.p
   have hlen : ∀ {ps os : List Ty} (md : RModes ps os), md.kinds.length = ps.length := by
     intro ps os md; induction md <;> simp_all [RModes.kinds]
   constructor
-  · intro j hj
-    have hlt : j < d.params.length := hlen d.modes ▸ (List.getElem?_eq_some_iff.1 hj).1
-    have := h j hlt
-    simp only [RefDef.paramFits, hj] at this
-    exact this
-  · intro j k t hk hne ht cnt sh hs
-    have hlt : j < d.params.length := (List.getElem?_eq_some_iff.1 ht).1
-    have := h j hlt
-    cases k <;> simp_all [RefDef.paramFits, Ty.isSlots]
+  intro j hj
+  have hlt : j < d.params.length := hlen d.modes ▸ (List.getElem?_eq_some_iff.1 hj).1
+  have := h j hlt
+  simp only [RefDef.paramFits, hj] at this
+  exact this
 
 /-- What `ModSrc.exportFits` accepts: the export meets `ModSrc.ExportsFit`'s clause for its
 name. -/
@@ -280,7 +301,8 @@ def frontOptions (o : Compile.Options) (m : ModSrc) : Compile.Options :=
 /-- The unit of module `m` before the backend, under options `o`. It refuses a module that
 exports a name that is not one of its own functions or a function whose result or `&mut` referent
 has padding, and a root module that exports. It runs `Mod.driverSplit` on the module's
-program with the added functions `m.extras` under `frontOptions o m`, at x64 Linux's models, and takes the module that holds
+program with the added functions `m.extras` under `frontOptions o m`, at x64 Linux's models, with
+the reference views of the exports compiled in place (`Mod.driverSplitRef`), and takes the module that holds
 the entry function when `m` has a root program, and `m`'s module otherwise, with the conventions of
 `m`'s exports recorded in it. -/
 def frontUnit (o : Compile.Options) (m : ModSrc) : Except String Src := do
@@ -290,7 +312,9 @@ def frontUnit (o : Compile.Options) (m : ModSrc) : Except String Src := do
     throw s!"module {m.name}: the module with the root program exports"
   if let some f := firstPadded m.own m.exports true then
     throw s!"module {m.name}: the result or a `&mut` referent of export {f} has padding"
-  let srcs ← driverSplit (frontOptions o m) m.modOf m.top m.extras m.program x64Linux
+  if let some f := m.program.shortRefCall (m.importRefs.map (·.name)) m.own then
+    throw s!"module {m.name}: a call of import {f} passes a view of part of a referent"
+  let srcs ← driverSplitRef (frontOptions o m) m.modOf m.top m.extras (m.exportRefs ++ m.importRefs) m.program x64Linux
   match m.root with
   | some _ =>
     match srcs.getLast? with
@@ -333,8 +357,8 @@ one that declares C functions with `Mod.compileC` against those declarations, wh
 def build (o : Compile.Options) (m : ModSrc) (sigs : String → Option Sig) : Except String Out := do
   unless m.exports.all m.exportFits do
     throw s!"module {m.name}: {m.exportMisfit ((m.exports.find? (!m.exportFits ·)).getD "")}, which cannot cross a module boundary"
-  unless m.exports.all m.exportWords do
-    throw s!"module {m.name}: {m.exportWordsMisfit ((m.exports.find? (!m.exportWords ·)).getD "")}, which separately compiled modules do not support yet"
+  unless m.exports.all m.exportConvOk do
+    throw s!"module {m.name}: {m.exportConvMisfit ((m.exports.find? (!m.exportConvOk ·)).getD "")}, which separately compiled modules do not support yet"
   if let some f := m.firstBlockOver sigs then
     throw s!"module {m.name}: the block that a call of import {f} pushes exceeds the stack its signature records"
   let s ← front o m
@@ -347,22 +371,23 @@ theorem build_fits {o : Compile.Options} {m : ModSrc} {sigs : String → Option 
     (h : build o m sigs = .ok out) : m.ExportsFit ∧ m.ImportBlocksFit sigs := by
   unfold build at h
   -- each check refuses unless it holds
-  cases hx : m.exports.all m.exportFits <;> cases hw : m.exports.all m.exportWords <;>
+  cases hx : m.exports.all m.exportFits <;> cases hw : m.exports.all m.exportConvOk <;>
     cases hb : m.firstBlockOver sigs <;>
     simp only [hx, hw, hb, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
       ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
   exact ⟨fun n hn => ModSrc.exportFits_spec (List.all_eq_true.1 hx n hn), ModSrc.importBlocksFit_of hb⟩
 
-/-- A successful build recorded for each export a convention that takes only words and returns no
-result through memory, because the build refuses any other export. -/
-theorem build_words {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
-    (h : build o m sigs = .ok out) : ∀ n ∈ m.exports, ∀ c, m.convOf n = some c → c.Words := by
+/-- A successful build recorded for each export without a reference view a convention that takes
+only words and returns no result through memory, because the build refuses any other such export. -/
+theorem build_conv {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
+    (h : build o m sigs = .ok out) :
+    ∀ n ∈ m.exports, m.refOf n = none → ∀ c, m.convOf n = some c → c.Words := by
   unfold build at h
   -- the check of the exports' conventions refuses unless it holds
-  cases hx : m.exports.all m.exportFits <;> cases hw : m.exports.all m.exportWords <;>
+  cases hx : m.exports.all m.exportFits <;> cases hw : m.exports.all m.exportConvOk <;>
     simp only [hx, hw, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
       ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
-  exact fun n hn => ModSrc.exportWords_spec (List.all_eq_true.1 hw n hn)
+  exact fun n hn => ModSrc.exportConvOk_spec (List.all_eq_true.1 hw n hn)
 
 /-- The signature of each function that one of the compiled modules `outs` exports, from the first
 module that exports it. -/
@@ -383,7 +408,7 @@ theorem build_run {o : Compile.Options} {m : ModSrc} {sigs : String → Option S
         .ok out₀ ∧ out = out₀.recordDecls m.decls := by
   unfold build at h
   -- the two checks before the front
-  cases hx : m.exports.all m.exportFits <;> cases hw : m.exports.all m.exportWords <;>
+  cases hx : m.exports.all m.exportFits <;> cases hw : m.exports.all m.exportConvOk <;>
     cases hb : m.firstBlockOver sigs <;>
     simp only [hx, hw, hb, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
       ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
@@ -409,16 +434,18 @@ theorem build_ok {o : Compile.Options} {m : ModSrc} {sigs : String → Option Si
   simp only [hc, List.isEmpty_nil, ite_true] at hr
   exact ⟨s, out₀, hf, hr, ho⟩
 
-/-- A successful `frontUnit` ran `Mod.driverSplit` on the module's program with its added functions, and
+/-- A successful `frontUnit` ran `Mod.driverSplitRef` on the module's program with its added
+functions and its exports' reference views, and
 returned one of the units of that split: the last when the module has a root program, and the
 module's own, with the conventions of its exports recorded, otherwise. -/
 theorem frontUnit_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : frontUnit o m = .ok s) :
-    ∃ srcs, driverSplit (frontOptions o m) m.modOf m.top m.extras m.program x64Linux = .ok srcs ∧
+    ∃ srcs, driverSplitRef (frontOptions o m) m.modOf m.top m.extras (m.exportRefs ++ m.importRefs) m.program x64Linux = .ok srcs ∧
       (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
       (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) := by
   unfold frontUnit at h
-  -- the three refusals before the split
+  -- the four refusals before the split
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  split at h <;> try cases h
   split at h <;> try cases h
   split at h <;> try cases h
   split at h <;> try cases h
@@ -466,10 +493,20 @@ theorem front_names {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m 
 the last when the module has a root program, and the module's own, with the conventions of its
 exports recorded, otherwise. -/
 theorem front_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .ok s) :
-    ∃ srcs, driverSplit (frontOptions o m) m.modOf m.top m.extras m.program x64Linux = .ok srcs ∧
+    ∃ srcs, driverSplitRef (frontOptions o m) m.modOf m.top m.extras (m.exportRefs ++ m.importRefs) m.program x64Linux = .ok srcs ∧
       (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
       (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) :=
   frontUnit_ok (front_names h).1
+
+/-- `front_ok` for a module none of whose exports and imports has a reference view, whose split is
+that of `Mod.driverSplit`. -/
+theorem front_ok_words {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .ok s)
+    (hr : ∀ n ∈ m.exports, m.refOf n = none) (hi : ∀ f ∈ m.imports, m.refOf f.name = none) :
+    ∃ srcs, driverSplit (frontOptions o m) m.modOf m.top m.extras m.program x64Linux = .ok srcs ∧
+      (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
+      (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) := by
+  have := front_ok h
+  rwa [ModSrc.exportRefs_nil hr, ModSrc.importRefs_nil hi, List.append_nil, driverSplitRef_nil] at this
 
 /-- A module with a root program that passed the front exports nothing, which `Mod.frontUnit`
 checks. -/

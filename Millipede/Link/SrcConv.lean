@@ -230,17 +230,12 @@ def ImpCostC (k : Nat) (x : ExportConv) (im : Imp) : Prop :=
     im.cost oracle vs h w ≤
       (x.src.fn.body.exec oracle .nil Millipede.X64.costModel .nil (Hb.of !x.outs.isEmpty) env w).steps
 
-/-- The parameters of an export can cross a module boundary. Every parameter passed by value is a
+/-- The parameters of an export can cross a module boundary: every parameter passed by value is a
 word that the function keeps in a frame slot, so a caller passes its value and not the address of a
-copy. No reference parameter has a `Slots` type, because a call may pass such a parameter a slice
-view, which covers fewer bytes than the type's size, while a C caller lends the whole type. The
-module front refuses an export that breaks the second field. This is proof-only evidence. -/
+copy. A reference parameter lends the whole of its type's bytes. This is proof-only evidence. -/
 structure ExportSrc.ParamsFit (src : ExportSrc) : Prop where
   /-- every parameter passed by value is kept in a frame slot -/
   ownSlots : ∀ j, src.kinds[j]? = some .word → src.fn.body.wordParam j = true
-  /-- no reference parameter has a `Slots` type -/
-  refsWhole : ∀ (j : Nat) (t : Ty) (w : Bool), src.kinds[j]? = some (.ref w) → src.fn.params[j]? = some t →
-    ∀ (cnt : Nat) (sh : Shape), t.data.shape ≠ .slots cnt sh
 
 /-- Import `im` of a module whose frames start at slot `k` is a compiled export with convention
 `x`: its parameters can cross a module boundary, its precondition holds wherever the safety
@@ -291,11 +286,7 @@ theorem ImpSrc.toConv {k : Nat} {src : ExportSrc} {im : Imp} (hI : ImpSrc k src 
     ImpSrcC k (.ofWords src) im where
   fit := ⟨fun j hk => hI.slot.inSlots j (by
       obtain ⟨hl, -⟩ := List.getElem?_eq_some_iff.1 hk
-      rwa [show (ExportConv.ofWords src).src = src from rfl, hI.slot.byValue, wordKinds, List.length_map] at hl),
-    fun j t w hk _ => by
-      have hk' := hI.slot.byValue ▸ hk
-      simp only [wordKinds, List.getElem?_map] at hk'
-      cases hj : src.fn.params[j]? <;> simp [hj] at hk'⟩
+      rwa [show (ExportConv.ofWords src).src = src from rfl, hI.slot.byValue, wordKinds, List.length_map] at hl)⟩
   pre oracle ws _ h w vs hpre hA :=
     hI.pre oracle ws h w vs (let ⟨env, hd, hs⟩ := hpre.entry; ⟨env, hd, hs⟩) hA
   core oracle ws rp h w vs env E hw :=

@@ -39,11 +39,11 @@ theorem sepC_linkSrc : LinkSrc Sep.C.prog.modSrcs := LinkSrc.of_resolved Sep.C.p
 #guard_msgs in
 #eval Sep.C.prog.modPlans.map fun pl => (pl.name, pl.exports.length, pl.imports.length, pl.decls.length, pl.isRoot)
 
--- `A` records the reference view of `sum2`, which `C` calls. `A` is refused, because `sum2` takes a
--- slice, which a call may pass a view of fewer bytes than a C caller lends.
+-- `A` records the reference view of `sum2`, which `C` calls, and compiles alone; `sum2`'s slice
+-- parameter lends all four cells.
 #guard Sep.C.prog.modSrcs.map (·.refs.map (·.name)) ==
   [["Millipede.Tests.Sep.A.sum2"], [], ["Millipede.Tests.Sep.C.cStep", "Millipede.Tests.Sep.A.sum2"]]
-/-- info: Except.error "module Tests.Sep.A: export Millipede.Tests.Sep.A.sum2: parameter 1 is a reference to cells, which cannot cross a module boundary" -/
+/-- info: Except.ok () -/
 #guard_msgs in
 #eval match Sep.C.prog.modSrcs with
   | a :: _ => (Mod.build {} a fun _ => none).map fun _ => ()

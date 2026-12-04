@@ -83,15 +83,34 @@ theorem _root_.Millipede.RModes.paramKinds_length : ∀ {ps os : List Ty} (modes
   | _, _, .nil => rfl
   | _, _, .own m | _, _, .shr m | _, _, .mut m => by simp [RModes.paramKinds, m.paramKinds_length]
 
+/-- Every reference argument of `args` whose type is laid out as cells views its whole referent:
+its storage has no extent, so the callee may read and write all of the type's bytes. A call that
+passes such a parameter a shorter slice view does not meet this. This is proof-only evidence. -/
+def _root_.Millipede.RArgs.Whole {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
+    {ps os : List Ty} → RArgs varTypes ps os → Prop
+  | _, _, .nil => True
+  | _, _, .own _ as => as.Whole S env
+  | _, _, .shr (t := t) p as | _, _, .mut (t := t) p as =>
+    ((∃ cnt sh, t.data.shape = .slots cnt sh) → (p.argSI S env).ext = none) ∧ as.Whole S env
+
+/-- Arguments whose parameters have no type laid out as cells view their whole referents. -/
+theorem _root_.Millipede.RArgs.whole_of_noSlots {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
+    ∀ {ps os : List Ty} (args : RArgs varTypes ps os),
+      (∀ t ∈ ps, ∀ cnt sh, t.data.shape ≠ .slots cnt sh) → args.Whole S env
+  | _, _, .nil, _ => trivial
+  | _, _, .own _ as, h => as.whole_of_noSlots S env fun t ht => h t (List.mem_cons_of_mem _ ht)
+  | _, _, .shr _ as, h | _, _, .mut _ as, h =>
+    ⟨fun ⟨cnt, sh, hs⟩ => absurd hs (h _ List.mem_cons_self cnt sh),
+      as.whole_of_noSlots S env fun t ht => h t (List.mem_cons_of_mem _ ht)⟩
+
 /-- Every reference parameter of the callee frame of a call has neither an extent nor a hole when
-no reference parameter has a `Slots` type: the storage of an argument place has no hole, and a
-variable of a type other than `Slots` has no extent (`VarRel.ext_none`). An owned parameter's
-storage has neither. -/
+the arguments view their whole referents (`RArgs.Whole`): the storage of an argument place has no
+hole, a variable of a type other than `Slots` has no extent (`VarRel.ext_none`), and a `Slots`
+argument has none by `RArgs.Whole`. An owned parameter's storage has neither. -/
 theorem _root_.Millipede.RArgs.semS_whole {varTypes : List Ty} {h : Heap} {B : Nat} (wq : Nat → Bool)
     {S : List SI} {env : Env varTypes} :
     ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (penv : Env ps) (o A j : Nat),
-      (∀ (i : Nat) (t : Ty) (w : Bool), args.rmodes.paramKinds[i]? = some (.ref w) → ps[i]? = some t →
-        ∀ (cnt : Nat) (sh : Shape), t.data.shape ≠ .slots cnt sh) →
+      args.Whole S env →
       MEnvRel h B penv (slotW (fun _ => true) (args.locs wq o j) j) (args.semS wq B S env o A j) →
       ∀ s ∈ args.semS wq B S env o A j, s.ext = none ∧ s.hole = none
   | _, _, .nil, _, _, _, _, _, _ => by simp [RArgs.semS]
@@ -99,16 +118,17 @@ theorem _root_.Millipede.RArgs.semS_whole {varTypes : List Ty} {h : Heap} {B : N
     simp only [RArgs.semS, RArgs.locs, slotW, ite_true, MEnvRel, List.mem_cons] at he ⊢
     rintro s (rfl | hm)
     · split <;> simp
-    · exact as.semS_whole wq penv _ _ _ (fun i t w hk hp => hs (i + 1) t w
-        (by simpa [RArgs.rmodes, RModes.paramKinds] using hk) (by simpa using hp)) he.2.2 s hm
-  | _, _, .shr p as, .cons v penv, o, A, j, hs, he | _, _, .mut p as, .cons v penv, o, A, j, hs, he => by
+    · exact as.semS_whole wq penv _ _ _ hs he.2.2 s hm
+  | _, _, .shr (t := t) p as, .cons v penv, o, A, j, hs, he
+  | _, _, .mut (t := t) p as, .cons v penv, o, A, j, hs, he => by
     simp only [RArgs.semS, RArgs.locs, slotW, ite_true, MEnvRel, List.mem_cons] at he ⊢
     rintro s (rfl | hm)
-    · refine ⟨VarRel.ext_none (he.1 (Or.inl (by simp [Loc.toW, Loc.isSlot, Loc.slot?])))
-        (hs 0 _ _ (by simp only [RArgs.rmodes, RModes.paramKinds, List.getElem?_cons_zero]; rfl) rfl),
-        p.argSI_hole S env⟩
-    · exact as.semS_whole wq penv _ _ _ (fun i t w hk hp => hs (i + 1) t w
-        (by simpa [RArgs.rmodes, RModes.paramKinds] using hk) (by simpa using hp)) he.2.2 s hm
+    · refine ⟨?_, p.argSI_hole S env⟩
+      by_cases hsl : ∃ cnt sh, t.data.shape = .slots cnt sh
+      · exact hs.1 hsl
+      · exact VarRel.ext_none (he.1 (Or.inl (by simp [Loc.toW, Loc.isSlot, Loc.slot?])))
+          fun cnt sh h' => hsl ⟨cnt, sh, h'⟩
+    · exact as.semS_whole wq penv _ _ _ hs.2 he.2.2 s hm
 
 /-- What the parameter words of a reference callee's frame `G` and the memory `h` give: they denote
 the callee's environment, the ranges they lend are the argument places' storage, as are the `&mut`
@@ -368,6 +388,39 @@ theorem _root_.Millipede.RArgs.outs_comps {varTypes : List Ty} {m : Heap} {S : L
     · simp only [h0]; rw [hs0, ← hrd, rd_toNat_ofNat]
     · exact comps_shift (P := fun i n => rd m (SS.getD i default).A n) hs1 hc c hc'
 
+/-- `RefHookSound` at the call sites whose reference arguments view their whole referents
+(`RArgs.Whole`): the hook of an export, which lends the whole type of each reference parameter,
+answers only at those. This is proof-only evidence. -/
+def RefHookSoundW (run : RunSetting) {ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (modes : RModes ps os) (hk : CallHook) : Prop :=
+  ∀ {varTypes : List Ty} (args : RArgs varTypes ps os) (shape : FrameShape) (env : Env varTypes)
+    (bl : Blocks) (vs : List UInt64) (h : Heap) (w : World),
+    args.rmodes = modes → args.Whole shape.slotInfo env →
+    MHyp run (bl.push (callRefFrame body args).data) body (callTl r args)
+      (shape.refCallee args body.wordParam (fun _ => true) env
+        (bl.push (callRefFrame body args).data).cur.base.toNat (shape.frameBase + shape.frameBytes)
+        ((callRefFrame body args).paramBytes + r.size))
+      (callRefFrame body args).paramBytes (args.denote env)
+      ((Frame.ofList vs).set BP (bl.push (callRefFrame body args).data).cur.base) h w →
+    RefHookAnswers run body hk
+      (fun a => InLive bl a ∧ (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
+        ¬ args.InMut shape.slotInfo env a)
+      (fun v f m => (∃ fq : Frame,
+        TQ (.split 0 (args.comps r)) (bl.push (callRefFrame body args).data).cur.base.toNat
+          (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
+          (args.semS body.wordParam (bl.push (callRefFrame body args).data).cur.base.toNat shape.slotInfo env
+            0 (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os)) v fq m) ∧
+        WordsRel r v.1 f RX)
+      (args.denote env) vs h w
+
+/-- A hook that answers at the call sites whose arguments view their whole referents answers at
+every call site when no parameter has a type laid out as cells. -/
+theorem RefHookSoundW.sound {run : RunSetting} {ps os : List Ty} {r : Ty}
+    {body : Exp [] ps (.pair r (.tup os))} {modes : RModes ps os} {hk : CallHook}
+    (h : RefHookSoundW run body modes hk) (hps : ∀ t ∈ ps, ∀ cnt sh, t.data.shape ≠ .slots cnt sh) :
+    RefHookSound run body modes hk :=
+  fun args shape env bl vs hp w hm => h args shape env bl vs hp w hm (args.whole_of_noSlots _ _ hps)
+
 /-- The hook of an import that meets the contract of a reference function answers for the
 function's body. The import is a compiled export of `src`, whose Core function `name` has parameters
 `ps`, whose kinds are those of the modes `modes`, and the Core result of the declared result `r`
@@ -382,7 +435,7 @@ def importRefHook.Statement : Prop :=
     ImpSrcC k (.ofRef src (show src.fn.ret = .pair r (.tup os) by rw [hfn]) .words) im → im.ReadsAt E n →
     (∀ p ∈ E, EntryPin k ps.length p) → ps.length ≤ 6 → refWordRet r = true →
     run.costModel = Millipede.X64.costModel →
-    RefHookSound run body modes ((im.before E).hook run.oracle)
+    RefHookSoundW run body modes ((im.before E).hook run.oracle)
 
 /-- The hook of the import `im.before E` seen before allocation, where `im` meets the contract
 `ImpSrcC` of a function with reference parameters, answers for the function's body at every call
@@ -399,11 +452,9 @@ theorem importRefHook : importRefHook.Statement := by
   obtain ⟨fn, kinds, req⟩ := src
   dsimp only at hfn hkinds
   subst hfn hkinds
-  intro varTypes args shape env bl vs h w hmodes H
+  intro varTypes args shape env bl vs h w hmodes hwhole H
   subst hmodes
   have hown : ∀ j, args.rmodes.paramKinds[j]? = some .word → body.wordParam j = true := hI.fit.ownSlots
-  have hwhole : ∀ (j : Nat) (t : Ty) (w : Bool), args.rmodes.paramKinds[j]? = some (.ref w) →
-      ps[j]? = some t → ∀ (cnt : Nat) (sh : Shape), t.data.shape ≠ .slots cnt sh := hI.fit.refsWhole
   -- the callee frame's reference parameters have neither extent nor hole
   have hx := args.semS_whole body.wordParam (args.denote env) 0 _ 0 hwhole H.envRel
   -- the parameter words of the callee frame

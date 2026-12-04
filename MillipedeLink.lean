@@ -55,6 +55,9 @@ public import Millipede.Link.ExportCode
 public import Millipede.Link.SrcOpenProg
 public import Millipede.Link.SrcOpenLower
 public import Millipede.Link.SrcAnswer
+public import Millipede.Link.SrcOpenRef
+public import Millipede.Link.SrcHoistRef
+public import Millipede.Link.SrcOpenRefProg
 public import Millipede.Link.SrcPlace
 public import Millipede.Link.SrcRefine
 public import Millipede.Link.SrcLink

@@ -54,6 +54,7 @@ stages=(
   "scripts/check/format-check.sh --selftest"
   "scripts/targets/elfrel-check.sh --selftest"   # ELF relocatable objects: tools, system linkers, C (doc/phases/p5-elfrel.md)
   "scripts/check/cext-check.sh"   # calls of C functions: the object of Compile.objectC linked with C code by GNU ld and ld.lld
+  "scripts/check/refexport-check.sh"   # reference exports of a module compiled alone by Mod.build, called by C and by the root
   "scripts/check/debug-check.sh"   # DWARF of a module object: llvm-dwarfdump --verify, gdb breaks at a source line and prints a struct field
   "scripts/check/fp-check.sh"   # the x64 frame-pointer chain across three modules and C: an in-process walk and gdb's backtrace
   "scripts/check/fp-check.sh --selftest"
