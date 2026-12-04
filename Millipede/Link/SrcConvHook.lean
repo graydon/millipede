@@ -4,7 +4,6 @@ public import Millipede.Link.SrcConv
 public import Millipede.Link.SrcImps
 public import Millipede.Link.SrcOpen
 public import Millipede.Compile.LowerCallRefHook
-public import Millipede.Top.RefImports
 
 @[expose] public section
 
@@ -18,8 +17,8 @@ caller's other live bytes keep theirs. `Flat.RefHookSoundAt` says that a hook an
 for a callee whose result comes back in one or two words, at the call sites with given arguments,
 and `Flat.callRefHook` proves that a call through such a hook simulates the Core call. An export
 lends the whole type of each reference parameter, so the hook of an import answers only where the
-arguments view their whole referents (`RefHookSoundW`), which the front checks at every call of an
-import (`RArgs.wholeViews`).
+arguments view their whole referents (`RefHookSoundW`), a property of a call site that
+`RArgs.wholeViews` checks from the argument places alone.
 
 Theorem map:
 - `importRefHook` proves `RefHookSoundW` for the hook of an import that meets the contract `ImpSrcC`
@@ -34,11 +33,32 @@ Theorem map:
   (`retSlots_of_words`), and holds each `&mut` parameter's final value at its place, from which
   `RArgs.outs_comps` (with `pair_bytes`, `comps_shift` and `RArgs.lim_comps`) builds the bytes of
   the handed-back tuple whose in-place components are those places.
-- `callRefHookW` joins the two: a hooked call of an import whose arguments pass the front's check
+- `callRefHookW` joins the two: a hooked call of an import whose arguments view their whole types
   (`RArgs.whole_of_views`, from `Place.sz_of_viewsAll`: a slice `a[0..n]` of an array of `n`
   elements has the extent of its whole type) simulates the Core call (`RefHookSoundW.at`,
   `Flat.callRefHook`).
 -/
+
+namespace Millipede
+
+/-- Whether an argument place views the whole of its type: it is a slice `a[0..n]` of an array of
+`n` elements, or it is not a slice and not a variable of a type laid out as cells. -/
+def Place.viewsAll {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
+  | _, .range (n := n) _ (.lit lo) (.lit len) => lo.toNat == 0 && len.toNat == n
+  | _, .range _ _ _ => false
+  | _, .rangeS _ _ _ => false
+  | t, .var _ => match t.data.shape with
+    | .slots _ _ => false
+    | _ => true
+  | _, _ => true
+
+/-- Whether every reference argument of `args` views the whole of its type (`Place.viewsAll`). -/
+def RArgs.wholeViews {varTypes : List Ty} : {ps os : List Ty} → RArgs varTypes ps os → Bool
+  | _, _, .nil => true
+  | _, _, .own _ as => as.wholeViews
+  | _, _, .shr p as | _, _, .mut p as => p.viewsAll && as.wholeViews
+
+end Millipede
 
 namespace Millipede.Comp.X64
 
@@ -139,8 +159,7 @@ theorem _root_.Millipede.Place.sz_of_viewsAll {varTypes : List Ty} (S : List SI)
   | _, .pair2 (dflt := _) _ _ _, _, _ => rfl
   | _, .pair2S (dflt := _) _ _ _, _, _ => rfl
 
-/-- Arguments that view the whole of their types (`RArgs.wholeViews`, which the front checks at a
-call of an import) view their whole referents in every run. -/
+/-- Arguments that view the whole of their types (`RArgs.wholeViews`) view their whole referents in every run. -/
 theorem _root_.Millipede.RArgs.whole_of_views {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
     ∀ {ps os : List Ty} (args : RArgs varTypes ps os), args.wholeViews = true → args.Whole S env
   | _, _, .nil, _ => trivial
@@ -481,7 +500,7 @@ def RefHookSoundW (run : RunSetting) {ps os : List Ty} {r : Ty} (body : Exp [] p
 
 /-- A hook that answers at the call sites whose arguments view their whole referents answers for a
 call with arguments `args` of its modes that view their whole referents in every run, which
-`RArgs.whole_of_views` gives from the front's check and `RArgs.whole_of_noSlots` when no parameter
+`RArgs.whole_of_views` gives from `RArgs.wholeViews` and `RArgs.whole_of_noSlots` when no parameter
 has a type laid out as cells. -/
 theorem RefHookSoundW.at {run : RunSetting} {varTypes ps os : List Ty} {r : Ty}
     {body : Exp [] ps (.pair r (.tup os))} {modes : RModes ps os} {hk : CallHook}
@@ -490,7 +509,7 @@ theorem RefHookSoundW.at {run : RunSetting} {varTypes ps os : List Ty} {r : Ty}
   fun shape env bl vs hp w => h args shape env bl vs hp w hm (hw _ _)
 
 /-- A hooked reference call of an import whose arguments view the whole of their types
-(`RArgs.wholeViews`, the front's check at calls of imports) simulates the Core call, when the hook
+(`RArgs.wholeViews`) simulates the Core call, when the hook
 answers at whole-view call sites (`RefHookSoundW`, which `importRefHook` gives). -/
 theorem callRefHookW {run : RunSetting} {varTypes ps os : List Ty} {r u : Ty} {name : String}
     {req : Env ps → Prop} {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os}

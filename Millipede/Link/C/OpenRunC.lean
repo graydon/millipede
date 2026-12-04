@@ -271,7 +271,7 @@ theorem orcC_own (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns) {o
     have hh : s.world.halted = false := (Sel.pkg_run _ _ _ _ hM.1).1
     have hs₀ := step_clock cl hs
     have hmono := (Lin.step_mono _ _ _ _ _ hs).2
-    obtain ⟨n, t', q', hrun', hR', hle, hall, hprog⟩ :=
+    obtain ⟨n, t', q', hrun', hR', hle, hall, -, hprog⟩ :=
       rc_match_with (S := cExtPkg k c mb P A symTab lo N bt lf)
         (fun n => n = 0 → Sel.ticksAt P s' < Sel.ticksAt P s)
         (fun o m₀ s t h => Sel.pkg_run o m₀ s t h.1) H.budget hM hp hs₀ (by

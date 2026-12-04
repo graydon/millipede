@@ -39,8 +39,8 @@ def BuildConvs.Statement : Prop :=
 
 /-- The hook of an import that meets the contract of a reference function under the convention its
 signature records (`RModes.convKinds`), whose declared result comes back in one or two words,
-answers for the function's body at every call site (`RefHookSound`), also one that passes a slice
-parameter a view of some of its cells. -/
+answers for the function's body at every call site with arguments of the signature's modes
+(`RefHookSoundAt`), also one that passes a slice parameter a view of some of its cells. -/
 def importConvHook.Statement : Prop :=
   ∀ (k : Nat) (src : ExportSrc) {ps os : List Ty} {r : Ty} (name : String)
     (body : Exp [] ps (.pair r (.tup os))) (hfn : src.fn = ⟨name, ps, .pair r (.tup os), body⟩)
@@ -49,6 +49,7 @@ def importConvHook.Statement : Prop :=
     ImpSrcC k (.ofRef src (show src.fn.ret = .pair r (.tup os) by rw [hfn]) .words) im → im.ReadsAt E n →
     (∀ p ∈ E, EntryPin k ps.length p) → ps.length ≤ 6 → Flat.refWordRet r = true →
     run.costModel = Millipede.X64.costModel →
-    Flat.RefHookSound run body modes ((im.before E).hook run.oracle)
+    ∀ {varTypes : List Ty} (args : RArgs varTypes ps os), args.rmodes = modes →
+      Flat.RefHookSoundAt run body args ((im.before E).hook run.oracle)
 
 end Millipede
