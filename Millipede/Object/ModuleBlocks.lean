@@ -157,9 +157,10 @@ end Millipede.Mod
 
 namespace Millipede.Mod
 
-/-- What a successful compile of a module did, up to the passes and its exports. -/
-theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
-    {out : Out} (h : compile T o s sigs = .ok out) :
+/-- What a successful compile of a module that accepts the C calls `cOk` accepts did, up to the
+passes and its exports. -/
+theorem compileCalls_ok {T : Tgt} {o : Compile.Options} {cOk : List Lin.Fn → Bool} {s : Src}
+    {sigs : String → Option Sig} {out : Out} (h : compileCalls T o cOk s sigs = .ok out) :
     ∃ imps ps, importSigs s sigs = .ok imps ∧
       passes T o (imps.toArray[·]?) imps.length (argWordsAt s.words imps.length) s.lin = .ok ps ∧
       out.imports = imps ∧
@@ -168,9 +169,9 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
       (∀ sg ∈ out.exports, sg.stack ≤ maxStack) ∧
       (∀ j sg, out.exports[j]? = some sg → T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg = true) ∧
       emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
-      out.hasMain = s.top.isSome ∧ noCCalls ps.p = true ∧
+      out.hasMain = s.top.isSome ∧ cOk ps.p = true ∧
       out.opts = T.opts := by
-  simp only [compile, compileCalls] at h
+  simp only [compileCalls] at h
   cases hg : T.guard
   case false => simp [hg] at h; cases h
   simp only [hg, ↓reduceIte] at h
@@ -182,7 +183,7 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
   case false => simp [hwf] at h; cases h
   simp only [hwf] at h
   obtain ⟨ps, hp, h⟩ := Link.bind_ok h
-  cases hc : noCCalls ps.p
+  cases hc : cOk ps.p
   case false => simp [hc] at h; cases h
   simp only [hc] at h
   generalize hx : expsOf imps.length s.lin ps ps.pot.get
@@ -204,6 +205,21 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
     · exact absurd (hf (show (!T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg) = true by
         rw [hok]; rfl)) List.not_mem_nil
     · rfl
+
+/-- What a successful compile of a module did, up to the passes and its exports. -/
+theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
+    {out : Out} (h : compile T o s sigs = .ok out) :
+    ∃ imps ps, importSigs s sigs = .ok imps ∧
+      passes T o (imps.toArray[·]?) imps.length (argWordsAt s.words imps.length) s.lin = .ok ps ∧
+      out.imports = imps ∧
+      out.exports = expsOf imps.length s.lin ps ps.pot.get
+        (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) s.convOf ∧
+      (∀ sg ∈ out.exports, sg.stack ≤ maxStack) ∧
+      (∀ j sg, out.exports[j]? = some sg → T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg = true) ∧
+      emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
+      out.hasMain = s.top.isSome ∧ noCCalls ps.p = true ∧
+      out.opts = T.opts :=
+  compileCalls_ok h
 
 end Millipede.Mod
 

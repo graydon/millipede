@@ -135,8 +135,8 @@ abbrev fwdOf (s : Src) (out : Out) : String → String :=
 /-- What the emit of a module ran: the selection of its functions in its view, the assembly and
 renaming of the part of each selected function and of the part of the buffers,
 and the names of each function's callees. -/
-theorem ModRun.emit_inv {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
-    (M : ModRun T o s out ps) : ∃ sel,
+theorem ModRunC.emit_inv {T : Tgt} {o : Compile.Options} {cOk : List Lin.Fn → Bool} {s : Src}
+    {out : Out} {ps : Passes} (M : ModRunC T o cOk s out ps) : ∃ sel,
       (ps.p.zipIdx out.imports.length).mapM (fun x => Sel.selFn (selOf T out ps) (viewP out ps) x.2 x.1)
         = .ok sel ∧
       sel.mapM (fun r => asmPart T s.name (fwdOf s out)

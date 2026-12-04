@@ -9,23 +9,32 @@ public import Millipede.Link.C.SelectC
 /-!
 # A root module that calls C functions, linked by the system linker
 
-A module that holds the root program and imports nothing is compiled by `Mod.build` and written by
-`Mod.objectC` as one relocatable object. This file proves `ModuleC.Statement`, that the processes the
-system linker starts from that object run as the root program, from two statements about the
-module's compile. `ModCSel.Statement` says what the compile and the object give the machine: a view
-`P` of the module's passes, its selection `A` on `Mod.cPlatMod`, whose objects the object file
-holds, and the facts `RootCSel` the machine's run reads. `ModCSrc.Statement` says what the view's Lin
-run gives the source: the laws of the states it reaches and the collapse of each of its runs of
-`CStep` onto the root program's events, bundled as `RootCSrc`.
+A module that holds the root program, imports nothing and declares C functions is compiled by
+`Mod.build` with `Mod.compileC` and written by `Mod.objectC` as one relocatable object. This file
+proves `ModuleC.Statement`, that the processes the system linker starts from that object run as the
+root program, from two statements about the module's compile. `ModCSel.Statement` says what the
+compile and the object give the machine: a view `P` of the module's passes cut down to the functions
+the entry reaches, its selection `A` on `Mod.cPlatMod`, whose objects the object file holds with
+their symbols renamed by `symRen` and with C names for some of them, and the facts `RootCSel` the
+machine's run reads. `ModCSrc.Statement` says what the view's Lin run gives the source: the laws of
+the states it reaches and the collapse of each of its runs of `CStep` onto the root program's
+events, bundled as `RootCSrc`.
+
+The process runs the renamed selection, and the backend's theorems speak of `A` itself under the
+linker's placement composed with `symRen`, which places `A`'s functions where the process has them.
 
 Theorem map.
+- `build_okC`: a build of a module that declares C functions gives the compile's facts `ModRunC` on
+  `Mod.x64TgtC`.
+- `codeAt_ren`, `cAbi_ren`, `start_ren`: the code addresses, the C-ABI conformance and the loader's
+  start of the renamed selection are those of `A` under the composed placement.
 - `RootCSel.arm`: the facts `CArm` of the module run on `cPlatMod`, with the alignment from
   `align_of_alignOkMod`.
 - `orcMain_boundary`: at a reactor-step boundary the potential of a state related by `ORcMain` is
   `0`, from the budget and the entry's check.
 - `moduleC_of`: `ModuleC.Statement` from `ModCSel.Statement` and `ModCSrc.Statement`, by
-  `cDriveMain`, `RootCSrc.reach` and `RootCSrc.collapse`, as `cRun_of` joins the two halves of a
-  whole program.
+  `start_ren` and `init16_of_start` for the backend's start, `cDriveMain`, `RootCSrc.reach` and
+  `RootCSrc.collapse`, as `cRun_of` joins the two halves of a whole program.
 -/
 
 namespace Millipede.Comp.X64
@@ -33,19 +42,22 @@ namespace Millipede.Comp.X64
 open Millipede.X64 (Regs)
 
 /-- The view `P` is the allocated view of the compile of the module `m`, which imports nothing,
-under options `o` for the system linker: the front gives the unit `s`, and the passes of
-`Mod.x64TgtC o` on `s` give `ps`, whose functions `P` views. -/
+under options `o` for the system linker, cut down to the functions that a set `keep` closed under
+calls marks: the front gives the unit `s`, the passes of `Mod.x64TgtC o` on `s` give `ps`, and `P`
+keeps the functions of `ps`'s view that `keep` marks. -/
 def ModCView (o : Compile.Options) (m : ModSrc) (P : Lin.Prog) : Prop :=
-  ∃ (s : Mod.Src) (out : Mod.Out) (ps : Mod.Passes), Mod.front o m = .ok s ∧ out.imports = [] ∧
+  ∃ (s : Mod.Src) (out : Mod.Out) (ps : Mod.Passes) (keep : Nat → Bool), Mod.front o m = .ok s ∧
+    out.imports = [] ∧
     Mod.passes (Mod.x64TgtC o) o (out.imports.toArray[·]?) 0 (Mod.argWordsAt s.words 0) s.lin =
-      .ok ps ∧ P = Mod.viewP out ps
+      .ok ps ∧ Lin.keepOk (Mod.viewP out ps) keep = true ∧ P = (Mod.viewP out ps).keepOnly keep
 
 /-- What the compile of a root module and its object give the machine's run (proof-only
 evidence). `P` is the module's view and `A` its selection on `Mod.cPlatMod` with the flags `mb`,
 the live sets `lf` and the certificate of potentials `Ct`, under the register counts `k` and `c`;
-`obj` is the object file and `p` the root program, whose C functions in `P` are `fns`. -/
+the object file `obj` holds `A` with its symbols renamed by `symRen`, and `p` is the root program,
+whose C functions in `P` are `fns`. -/
 structure RootCSel (k c : Nat) (p : Program) (obj : Compile.SysObject) (P : Lin.Prog)
-    (A : Asm.Prog Millipede.X64.arch) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) (Ct : Sel.Cert)
+    (A : Asm.Prog Millipede.X64.arch) (symRen : String → String) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) (Ct : Sel.Cert)
     (fns : List CFn) : Prop where
   /-- the register counts are within x64's -/
   kc : Millipede.X64.KC k c
@@ -65,8 +77,12 @@ structure RootCSel (k c : Nat) (p : Program) (obj : Compile.SysObject) (P : Lin.
   size : Sel.CodeSized P A
   /-- the names of `A`'s functions of `P` are distinct -/
   names : ((A.funs.take P.funs.length).map (·.name)).Nodup
-  /-- the object's entry symbol names `A`'s function of `P`'s entry -/
-  entrySym : ∃ f, A.funs[P.main]? = some f ∧ f.name = obj.entry
+  /-- the renaming keeps the names of `A`'s functions apart -/
+  renInj : ∀ f ∈ A.funs, ∀ g ∈ A.funs, symRen f.name = symRen g.name → f.name = g.name
+  /-- the renaming keeps the symbol of each C function -/
+  cSyms : ∀ x ∈ fns, symRen x.sym = x.sym
+  /-- the object's entry symbol is the renamed name of `A`'s function of `P`'s entry -/
+  entrySym : ∃ f, A.funs[P.main]? = some f ∧ symRen f.name = obj.entry
   /-- the object's stack holds `P`'s bound -/
   stack : P.stackBytes (Millipede.X64.frameModel.words k c) ≤ obj.stack
   /-- `P`'s bound is within the root program's -/
@@ -108,35 +124,95 @@ structure RootCSrc (p : Program) (P : Lin.Prog) (fns : List CFn) : Prop where
 
 /-- The compile side of `ModuleC.Statement`: a root module without imports, compiled by `Mod.build`
 and written by `Mod.objectC`, gives a view `P` of its passes, a selection `A` of it on `cPlatMod`
-whose objects the object file holds in one relocatable ELF file, and the facts `RootCSel`. -/
+whose objects, with their symbols renamed by some `symRen` and further names for some of them, the
+object file holds in one relocatable ELF file, and the facts `RootCSel`. -/
 def ModCSel.Statement : Prop :=
   ∀ (o : Compile.Options) (m : ModSrc) (out : Mod.Out) (p : Program) (obj : Compile.SysObject),
-    m.imports = [] → m.root = some p → p.Coh m.own → p.Safe → cDeclared m.cImports = true →
-    Mod.build o m (fun _ => none) = .ok out →
+    m.imports = [] → m.cImports ≠ [] → m.root = some p → p.Coh m.own → p.Safe →
+    cDeclared m.cImports = true → Mod.build o m (fun _ => none) = .ok out →
     Mod.objectC (Mod.x64TgtC o) [out] = .ok obj →
-    ∃ (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch) (objs : List Obj) (mb : Sel.Flags)
-      (lf : RegAlloc.LiveFn) (Ct : Sel.Cert),
-      Asm.ObjectsOf Millipede.X64.asm A objs ∧
-      ElfRel.writeByteArray ElfRel.x64 (Obj.concat objs) = .ok obj.bytes ∧
-      RootCSel (Compile.x64K o) (Compile.x64C o) p obj P A mb lf Ct (cFns p.cExts P) ∧
+    ∃ (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch) (symRen : String → String)
+      (objs objs' : List Obj) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) (Ct : Sel.Cert),
+      Asm.ObjectsOf Millipede.X64.asm (Mod.renP Millipede.X64.SI.ren symRen A) objs ∧
+      Obj.AliasedAll objs objs' ∧
+      ElfRel.writeByteArray ElfRel.x64 (Obj.concat objs') = .ok obj.bytes ∧
+      RootCSel (Compile.x64K o) (Compile.x64C o) p obj P A symRen mb lf Ct (cFns p.cExts P) ∧
       ModCView o m P
 
 /-- The source side of `ModuleC.Statement`: the view `P` of a root module without imports, whose
 C functions are the root program's, runs as the root program, as `RootCSrc` states. -/
 def ModCSrc.Statement : Prop :=
   ∀ (o : Compile.Options) (m : ModSrc) (p : Program) (P : Lin.Prog),
-    m.imports = [] → m.root = some p → p.Coh m.own → p.Safe → cDeclared m.cImports = true →
-    ModCView o m P → CFnsOf p.cExts P (cFns p.cExts P) → RootCSrc p P (cFns p.cExts P)
+    m.imports = [] → m.cImports ≠ [] → m.root = some p → p.Coh m.own → p.Safe →
+    cDeclared m.cImports = true → ModCView o m P → CFnsOf p.cExts P (cFns p.cExts P) → RootCSrc p P (cFns p.cExts P)
+
+/-- A successful build of a module that declares C functions ran the front, which gave the unit
+`s`, and `Mod.compileC` on `s`, whose facts `ModRunC` on the target `Mod.x64TgtC` hold of some
+passes `ps`, and recorded the module's declarations in the output. -/
+theorem build_okC {o : Compile.Options} {m : ModSrc} {sigs : String → Option Mod.Sig} {out : Mod.Out}
+    (hc : m.cImports ≠ []) (h : Mod.build o m sigs = .ok out) :
+    ∃ s out₀ ps, Mod.front o m = .ok s ∧
+      Mod.ModRunC (Mod.x64TgtC o) o (Mod.cCallsOkFns m.cImports) s out₀ ps ∧
+      out = out₀.recordDecls m.decls := by
+  obtain ⟨s, out₀, hf, hr, ho⟩ := Mod.build_run h
+  have he : m.cImports.isEmpty = false := by cases h' : m.cImports <;> simp_all
+  simp only [he, Bool.false_eq_true, ite_false] at hr
+  obtain ⟨ps, M⟩ := Mod.ModRunC.of_compileCalls hr
+  exact ⟨s, out₀, ps, hf, M, ho⟩
+
+section Ren
+variable {A : Asm.Prog Millipede.X64.arch} {symRen : String → String}
+
+/-- An address lies in the code of a function of the selection `A` renamed by `symRen` and placed
+by `symTab` exactly when it lies in the code of a function of `A` placed by `symTab` after
+`symRen`, because renaming keeps the size of each function's code. -/
+theorem codeAt_ren (symTab : String → Option UInt64) :
+    CodeAt (Mod.renP Millipede.X64.SI.ren symRen A) symTab = CodeAt A fun s => symTab (symRen s) := by
+  funext y
+  simp only [CodeAt, Mod.renP, List.mem_map]
+  apply propext
+  constructor
+  · rintro ⟨_, ⟨g, hg, rfl⟩, b, hb, hy⟩
+    exact ⟨g, hg, b, hb, by rwa [Mod.x64_renFn_size] at hy⟩
+  · rintro ⟨g, hg, b, hb, hy⟩
+    exact ⟨_, ⟨g, hg, rfl⟩, b, hb, by rwa [Mod.x64_renFn_size]⟩
+
+/-- The C-ABI conformance of the C functions `fns` for the renamed selection is that for `A` under
+the placement composed with the renaming, when the renaming keeps each C function's symbol. -/
+theorem cAbi_ren {symTab : String → Option UInt64} {Ctx : Memory → Prop} {fns : List CFn}
+    (hc : ∀ x ∈ fns, symRen x.sym = x.sym)
+    (h : CAbi symTab Ctx (CodeAt (Mod.renP Millipede.X64.SI.ren symRen A) symTab) fns) :
+    CAbi (fun s => symTab (symRen s)) Ctx (CodeAt A fun s => symTab (symRen s)) fns := by
+  rw [codeAt_ren] at h
+  exact ⟨fun x hx => by rw [hc x hx]; exact h.placed x hx,
+    fun x hx ag hag => h.abi x hx ag (by rwa [hc x hx] at hag),
+    fun x hx ag hag => h.outside x hx ag (by rwa [hc x hx] at hag)⟩
+
+/-- The loader's start of the renamed selection, entered at the renamed name of `entry`, is a start
+of `A` entered at `entry` under the placement composed with the renaming, when the renaming keeps
+the names of `A`'s functions apart. -/
+theorem start_ren {symTab : String → Option UInt64} {entry : String} {sz : Nat}
+    {s₀ : MState Regs}
+    (hinj : ∀ f ∈ A.funs, ∀ g ∈ A.funs, symRen f.name = symRen g.name → f.name = g.name)
+    (hS : Start ⟨Mod.renP Millipede.X64.SI.ren symRen A, [], []⟩ symTab (symRen entry) sz s₀) :
+    Start ⟨A, [], []⟩ (fun s => symTab (symRen s)) entry sz s₀ := by
+  obtain ⟨hw, hr, ⟨lo, N, hR, hz, htop, hN, hb⟩, hbss, hdist⟩ := hS
+  refine ⟨hw, hr, ⟨lo, N, hR, hz, htop, hN, fun b hb' D hD => hb _ (List.mem_map_of_mem hb') D hD⟩,
+    Mod.bssAt_ren hbss, fun f hf g hg hne hfs hgs a b ha hb' => ?_⟩
+  exact hdist _ (List.mem_map_of_mem hf) _ (List.mem_map_of_mem hg) (fun h => hne (hinj f hf g hg h))
+    (by rwa [Mod.x64_renFn_size]) (by rwa [Mod.x64_renFn_size]) a b ha hb'
+
+end Ren
 
 section Root
 variable {k c : Nat} {p : Program} {obj : Compile.SysObject} {P : Lin.Prog}
-  {A : Asm.Prog Millipede.X64.arch} {mb : Sel.Flags} {lf : RegAlloc.LiveFn} {Ct : Sel.Cert}
+  {A : Asm.Prog Millipede.X64.arch} {symRen : String → String} {mb : Sel.Flags} {lf : RegAlloc.LiveFn} {Ct : Sel.Cert}
   {fns : List CFn}
 
 /-- The facts `CArm` of the run of a root module's selection on `cPlatMod` with `main` at the
 bottom, in a context of memories `Ctx` that the C functions `fns` keep, from an `Init` state whose
 stack region ends at a multiple of 16. -/
-theorem RootCSel.arm (H : RootCSel k c p obj P A mb lf Ct fns) {symTab : String → Option UInt64}
+theorem RootCSel.arm (H : RootCSel k c p obj P A symRen mb lf Ct fns) {symTab : String → Option UInt64}
     {Ctx : Memory → Prop} {lo N : Nat} {m₀ : MState Regs} (hst : Stable Ctx)
     (hI : Millipede.X64.Init k c P A symTab lo N m₀) (htop : (lo + 8 * N) % 16 = 0)
     (habi : CAbi symTab Ctx (CodeAt A symTab) fns) :
@@ -158,7 +234,7 @@ state there is at the reactor loop's test with no activation suspended, whose ce
 the budget check sets to `0`; a halted state has potential `0`; and at the loader's start the
 potential is the entry sequence's length plus that of Lin's start, which is `0` there, and the
 entry's check bounds the sum by `0`. -/
-theorem orcMain_boundary (H : RootCSel k c p obj P A mb lf Ct fns) {symTab : String → Option UInt64}
+theorem orcMain_boundary (H : RootCSel k c p obj P A symRen mb lf Ct fns) {symTab : String → Option UInt64}
     {Ctx : Memory → Prop} {lo N : Nat} {oracle : Oracle} {m₀ : MState Regs} {s : Lin.State}
     {t : MX.State} {q : Int}
     (hR : ORcMain Mod.alignOkMod Mod.cPlatMod.alignErr k c mb P A symTab lo N lf Ctx Ct oracle m₀ s t q)
@@ -191,19 +267,29 @@ theorem orcMain_boundary (H : RootCSel k c p obj P A mb lf Ct fns) {symTab : Str
     omega
 
 /-- `ModuleC.Statement` follows from its compile side `ModCSel.Statement` and its source side
-`ModCSrc.Statement`. The loader's start is an `Init` state of the selection (`init16_of_start`, Millipede/Link/CCompile.lean),
-from which the machine follows a run of `CStep` from Lin's start (`cDriveMain`, with the laws of
+`ModCSrc.Statement`. The process runs the renamed selection, so the selection runs under the
+linker's placement composed with the renaming, where the loader's start is an `Init` state of it
+(`start_ren`, `init16_of_start`), from which the machine follows a run of `CStep` from Lin's start (`cDriveMain`, with the laws of
 `RootCSrc.reach`), and that run collapses onto the root program's events (`RootCSrc.collapse`). The
 marks of a reactor step are the machine times of the Lin positions at its boundaries, where the
 potential is `0` (`orcMain_boundary`), and the stack stays within the view's bound, which is within
 the root program's. -/
 theorem moduleC_of (hS : ModCSel.Statement) (hR : ModCSrc.Statement) : ModuleC.Statement := by
-  intro o m out p obj him hroot hcoh hsafe hdecl hb hobj
-  obtain ⟨P, A, objs, mb, lf, Ct, hO, hW, H, hV⟩ := hS o m out p obj him hroot hcoh hsafe hdecl hb hobj
-  have Src := hR o m p P him hroot hcoh hsafe hdecl hV H.cfns
-  refine ⟨P, A, objs, hO, hW, fun symTab Ctx s₀ L habi oracle => ?_⟩
+  intro o m out p obj him hci hroot hcoh hsafe hdecl hb hobj
+  obtain ⟨P, A, symRen, objs, objs', mb, lf, Ct, hO, hA, hW, H, hV⟩ :=
+    hS o m out p obj him hci hroot hcoh hsafe hdecl hb hobj
+  have Src := hR o m p P him hci hroot hcoh hsafe hdecl hV H.cfns
+  refine ⟨P, _, objs, objs', hO, hA, hW, fun symTab₀ Ctx s₀ L habi₀ oracle => ?_⟩
+  -- `A` runs under the linker's placement composed with the renaming
+  obtain ⟨symTab, hsym⟩ : ∃ t : String → Option UInt64, t = fun s => symTab₀ (symRen s) := ⟨_, rfl⟩
+  have hld : A.Loaded symTab s₀.mem ∧ s₀.mem.WxorX := by
+    subst hsym; exact ⟨Mod.loaded_ren Mod.x64_renLaws (L.loaded _ L.init).1, (L.loaded _ L.init).2⟩
+  have habi : CAbi symTab Ctx (CodeAt A symTab) (cFns p.cExts P) := by subst hsym; exact cAbi_ren H.cSyms habi₀
   -- the backend's start, from the loader's, and the facts of the module's run
-  obtain ⟨lo, N, hI, htop⟩ := init16_of_start (L.loaded _ L.init) H.entrySym H.stack H.names L.start
+  obtain ⟨f, hf, hfe⟩ := H.entrySym
+  have hS0 : Start ⟨A, [], []⟩ symTab f.name obj.stack s₀ := by
+    subst hsym; exact start_ren H.renInj (hfe ▸ L.start)
+  obtain ⟨lo, N, hI, htop⟩ := init16_of_start hld ⟨f, hf, rfl⟩ H.stack H.names hS0
   have Arm := H.arm L.stable hI htop habi
   -- Lin's start: certified, with the root program's entry block and its blocks apart
   obtain ⟨v, hv, -⟩ := H.entry

@@ -64,22 +64,26 @@ a theorem proves it or when it is listed here.
   (Millipede/Link/C/OpenRunC.lean) asks the bottom function to return (`BotParity`), which
   `Mod.alignOkMod` gives only for a function that makes a call.
 - `ModuleC.Statement` — Millipede/Link/HeadlineC.lean — `ModulesSoundC.Statement` for one module
-  that holds the root program and imports nothing. `moduleC_of` (Millipede/Link/C/ModuleCProof.lean)
-  proves it from `ModCSel.Statement` and `ModCSrc.Statement`, which are open.
+  that holds the root program, imports nothing and declares C functions. `moduleC_of`
+  (Millipede/Link/C/ModuleCProof.lean) proves it from `ModCSel.Statement` and `ModCSrc.Statement`,
+  which are open.
 - `ModCSel.Statement` — Millipede/Link/C/ModuleCProof.lean — that the build and the object of a root
-  module without imports give a view of its passes, a selection of it on `Mod.cPlatMod` whose
-  objects `Obj.concat` writes, and the facts `RootCSel`. It needs a `Part.Compiled` for a compile on
-  `Mod.x64TgtC` (`ModRun` fixes `x64Tgt` and `noCCalls`, and the passes' potentials read the
-  target's instruction counts), the budget and entry checks read as `Sel.funsOk` and the entry's
-  potential, `CFnsOf` from `cCallsOkFns`, and `ObjectsOf` of the kept objects that
-  `Mod.objectCObj_inv` (Millipede/Link/C/ObjectC.lean) reads off the object, for a selection
-  restricted to the functions the entry reaches.
-- `ModCSrc.Statement` — Millipede/Link/C/ModuleCProof.lean — that the view of a root module without
-  imports runs as its root program (`RootCSrc`): the states that the runs of `CStep` reach meet
-  `CReachLaws`, and each run collapses onto the root program's events as `CEnv.Statement` gives for
-  a whole program. The module path relates its view to the source only through the open run of
-  `entryRuns` (Millipede/Link/LinkModules.lean), over `Part.Compiled` on `x64Tgt` and Lin's step
-  without `CStep`'s C calls.
+  module without imports give a view of its passes cut down to the functions the entry reaches, a
+  selection of that view on `Mod.cPlatMod` whose renamed objects, with the C names `Out.cObjs` adds,
+  `Obj.concat` writes, and the facts `RootCSel`. `build_okC` gives the compile's facts `ModRunC` on
+  `Mod.x64TgtC`. Still missing: the selection of the view with the module's live sets on
+  `cPlatMod` (`Part.viewSelect` and `Part.budget` hold only for `x64Tgt`), its transfer to the
+  cut-down view (`x64_select_keepOnly` and `x64_budget_keepOnly` hold only on the platform `{}`),
+  `ObjectsOf` of the kept objects (`Run.objectsKept` for one module on `x64TgtC`), and the facts
+  that read the front: the entry's potential, the root program's stack bound and entry data, the
+  `CFnsOf` relation from `cCallsOkFns`, and that the renaming fixes each C function's symbol, which
+  `Mod.cNameOk` gives.
+- `ModCSrc.Statement` — Millipede/Link/C/ModuleCProof.lean — that the cut-down view of a root module
+  without imports runs as its root program (`RootCSrc`): the states that the runs of `CStep` reach
+  meet `CReachLaws`, and each run collapses onto the root program's events as `CEnv.Statement`
+  gives for a whole program. The module path relates its view to the source only through the open
+  run of `entryRuns` (Millipede/Link/LinkModules.lean), over `Part.Compiled` on `x64Tgt` and Lin's
+  step without `CStep`'s C calls.
 - `ExportLowered.Statement` — Millipede/Link/SrcOpenLower.lean — that a function the driver lowers
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised

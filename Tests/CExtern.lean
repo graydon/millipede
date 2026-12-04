@@ -324,6 +324,12 @@ def objC : Except String Compile.SysObject := do Mod.objectC (Mod.x64TgtC {}) (â
   | .error _ => true
 -- A module that calls a C function it does not declare is refused.
 #guard (Mod.build {} { modLib with cImports := [] } fun _ => none) matches .error _
+-- A module that declares a C function named like a selected function's symbol is refused, because
+-- the object's renaming would turn a call of it into a call of the module's own function.
+#guard (Mod.build {} { modLib with cImports := pC2.cExts ++
+    [("mp_f0", { cost := some (.const 1), stack := some 8 })] } fun _ => none) matches .error _
+#guard (Mod.build {} { modLib with cImports := pC2.cExts ++
+    [("mp_g0", { cost := some (.const 1), stack := some 8 })] } fun _ => none) matches .ok _
 
 /-! ## The instructions of a C call in a module's budget
 

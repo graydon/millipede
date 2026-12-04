@@ -125,9 +125,12 @@ end Millipede.Mod
 
 namespace Millipede.Mod
 
-/-- What the compile of module `s` to `out` ran: the passes `ps` against the imported signatures,
-the exports they give and whether it holds the entry function. -/
-structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Passes) : Prop where
+/-- What the compile of module `s` to `out`, accepting the C calls that `cOk` accepts, ran: the
+passes `ps` against the imported signatures, the exports they give and whether it holds the entry
+function (proof-only evidence). -/
+structure ModRunC (T : Tgt) (o : Compile.Options) (cOk : List Lin.Fn → Bool) (s : Src) (out : Out)
+    (ps : Passes) : Prop where
+  /-- the passes ran on the module's functions against the imported signatures -/
   passes : passes T o (out.imports.toArray[·]?) out.imports.length (argWordsAt s.words out.imports.length)
     s.lin = .ok ps
   /-- the exports are the signatures the passes give, each with the calling convention the module
@@ -148,21 +151,40 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
   emit : emit T s out.imports ps out.exports = .ok ((out.fobjs, out.dobj), out.calls)
   guard : T.guard = true
   hasMain : out.hasMain = s.top.isSome
-  noC : noCCalls ps.p = true
+  /-- the allocated functions pass the check of C calls -/
+  calls : cOk ps.p = true
   /-- the module records the target and options it was compiled under -/
   opts : out.opts = T.opts
 
-theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
-    {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps := by
-  obtain ⟨imps, ps, hi, hp, rfl, he, hst, hpin, hm, hg, hmain, hc, hopts⟩ := compile_ok h
+/-- What the compile of module `s` to `out` for Millipede's linker ran, which calls no C
+function. -/
+abbrev ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Passes) : Prop :=
+  ModRunC T o noCCalls s out ps
+
+/-- A module compiled for Millipede's linker calls no C function. -/
+theorem ModRun.noC {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
+    (M : ModRun T o s out ps) : noCCalls ps.p = true :=
+  M.calls
+
+/-- A successful compile of a module that accepts the C calls `cOk` accepts gives the facts
+`ModRunC` of its passes. -/
+theorem ModRunC.of_compileCalls {T : Tgt} {o : Compile.Options} {cOk : List Lin.Fn → Bool} {s : Src}
+    {sigs : String → Option Sig} {out : Out} (h : compileCalls T o cOk s sigs = .ok out) :
+    ∃ ps, ModRunC T o cOk s out ps := by
+  obtain ⟨imps, ps, hi, hp, rfl, he, hst, hpin, hm, hg, hmain, hc, hopts⟩ := compileCalls_ok h
   exact ⟨ps, ⟨hp, ⟨_, he⟩, hst, hpin, importSigs_length hi, importSigs_names hi, importSigs_noEntry hi, hm, hg,
     hmain, hc, hopts⟩⟩
 
+theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
+    {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps :=
+  ModRunC.of_compileCalls h
+
 /-- The facts of a compile do not read the conventions that the module records in its unit, so
 they hold of the unit with any other conventions. -/
-theorem ModRun.withConvs {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
-    (M : ModRun T o s out ps) (c : List (String × SigConv)) : ModRun T o { s with convs := c } out ps :=
-  ⟨M.passes, M.exports, M.stackLe, M.pins, M.base, M.names, M.noEntry, M.emit, M.guard, M.hasMain, M.noC,
+theorem ModRunC.withConvs {T : Tgt} {o : Compile.Options} {cOk : List Lin.Fn → Bool} {s : Src}
+    {out : Out} {ps : Passes} (M : ModRunC T o cOk s out ps) (c : List (String × SigConv)) :
+    ModRunC T o cOk { s with convs := c } out ps :=
+  ⟨M.passes, M.exports, M.stackLe, M.pins, M.base, M.names, M.noEntry, M.emit, M.guard, M.hasMain, M.calls,
     M.opts⟩
 
 /-- In an x64 module compile, the entry map of every export with at most six argument words past the

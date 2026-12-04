@@ -54,10 +54,16 @@ def x64TgtC (o : Compile.Options) : Tgt :=
     counts := fun lvo => X64.counts k c o.sel lvo cPlatMod
     insFast := fun lvo T _ _ V => X64.instrsArr k c o.sel lvo T V (pl := cPlatMod) }
 
-/-- Whether every instruction of the functions `fns` agrees with the declarations `exts` of the C
-functions, as `Comp.X64.cCallsOk` checks of a whole program. -/
+/-- Whether `n` may name a C function of a module. The renaming of a module's object changes every
+name of the form of a selected function's symbol or a buffer's symbol, so a C function with such a
+name would be called at the module's own function or buffer. -/
+def cNameOk (n : String) : Bool := (fnNum? n).isNone && (dataNum? n).isNone
+
+/-- Whether the declarations `exts` of the C functions name each of them as `cNameOk` allows and
+every instruction of the functions `fns` agrees with them, as `Comp.X64.cCallsOk` checks of a whole
+program. -/
 def cCallsOkFns (exts : List (String × CExt)) (fns : List Lin.Fn) : Bool :=
-  fns.all fun fn => fn.code.all (Comp.X64.cInstrOk exts)
+  exts.all (cNameOk ·.1) && fns.all fun fn => fn.code.all (Comp.X64.cInstrOk exts)
 
 /-- Compiles module `s` under options `o` for the system linker, with the signatures `sigs` of the
 functions it imports and the declarations `exts` of the C functions it calls. -/
