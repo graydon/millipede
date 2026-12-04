@@ -4,6 +4,7 @@ public import Millipede.Top.Compile
 public import Std.Data.HashMap
 public import Millipede.Object.Renumber
 public import Millipede.Compile.SigConv
+public import Millipede.Core.Iface
 
 @[expose] public section
 
@@ -169,18 +170,6 @@ structure Top where
   frame : Nat
   /-- the bytes of the entry function's data block, the program's `mainData` -/
   data : Nat
-deriving Repr, Inhabited, DecidableEq
-
-/-- The Lean declaration that a function of a module was built from, which the frontend records:
-its full name and a hash of the declaration's interface. The link compares the declaration that an
-importing module took a function to be with the one its exporting module was built from, and it
-trusts that equal names and hashes mean one interface. -/
-structure Decl where
-  /-- the declaration's full Lean name -/
-  name : String
-  /-- a hash of the declaration's type, `requires` and `ensures`, and of its body only when it is
-  declared `inline` -/
-  hash : UInt64
 deriving Repr, Inhabited, DecidableEq
 
 /-- A module of a program as the frontend writes it: the program's and the module's names, its

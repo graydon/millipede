@@ -271,10 +271,15 @@ model, and its module compilation where x64 has one, and then moving its modules
 stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.sh back into
 `Millipede`, `Tests` and the gate.
 
+- `MpDef.LSafe.Statement` — Millipede/Core/Iface.lean — that `f.lexp` meets its obligations under every
+  callee environment that meets the callees' postconditions; `mp def` does not yet derive it from `f.safe`
+  with each callee's `post` as a hypothesis.
+- `BuildI.Compiled.Statement` — Millipede/Link/BuildIStub.lean — that a module build which sees its
+  imports only through their interfaces outputs a compiled `Part`; the body-free build does not exist yet.
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
 meaning, a safety condition and a cost, but `Exp.stackBytes` counts nothing for them and the
 lowering of a term does not accept them. `mp def f` emits `f.lexp`, which calls by signature, next
-to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. The lowering of a call still
+to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone, but no module compile builds one yet. The lowering of a call still
 reads the callee's closed body for the layout of its parameters and result, and a program over a
 library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed program, so its
 stack and step bounds are the closed program's. Over libraries these gaps remain:
