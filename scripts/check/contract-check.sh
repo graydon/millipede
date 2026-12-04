@@ -3,7 +3,7 @@
 # the signature's `data` and `shared` ranges in Millipede/Link/X64Abi.lean). The object of Tests/Contract/Probe.lean holds `sum2`,
 # which reads a slice through a shared reference, and `tri`, which increments a word through a
 # `&mut` reference and returns three words through the result pointer. Tests/cext/contract.c lends
-# `sum2` its array's 32 bytes read-only at the end of a mapped page and in .rodata, and lends `tri` writable
+# `sum2` a slice of two cells and its length, read-only at the end of a mapped page and in .rodata, and lends `tri` writable
 # memory at the end of a page and in .bss, and checks the results and the bytes around each range.
 # With --selftest it turns the first load of `sum2` into a store to the same address, a body that
 # writes a shared byte, and requires the run to fail. Exit status 0 means every check passed.

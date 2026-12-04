@@ -26,6 +26,25 @@ a theorem proves it or when it is listed here.
   `Part.dom_of_ends` needs every end to leave the same bytes in the writable lent ranges, which
   Core fixes neither at a halted end nor in the padding of a written referent or of a result in
   memory.
+- `BuildConvs.Statement` — Millipede/Link/BuildConvs.lean — that every export of a module built
+  by `Mod.build` meets the contract of the convention its signature records: slices lending the
+  cells their length word counts, owned parameters outside frame slots passed as the addresses of
+  caller copies, and results through the result pointer, which Tests/RefExport.lean exercises from
+  C and across modules. It needs the export run over `ExportConv` for by-value code and for
+  `refRootCode` with slice extents, and `ParamDenotes` (Millipede/Link/SrcPre.lean) to read a
+  slice's length from the following parameter's word, as `SigConv.ranges` does.
+- `importConvHook.Statement` — Millipede/Link/BuildConvs.lean — that the hook of a reference import
+  answers at every call site, including views of some of a slice's cells: `importRefHook` proves
+  it only at call sites with whole views (`RefHookSoundW`) and for kinds without slices or copies
+  (`RModes.paramKinds`), and it needs the same `ParamDenotes` change.
+- `LentAbi.Statement` — Millipede/Link/ModuleAbi.lean — that each export of a compiled library
+  module meets its contract when calls lend it memory. `Part.abiFor_of` proves it for functions
+  that take only words (`Part.Words`); the general case needs the x64 backend's simulation to relate
+  an open run with lent blocks to the machine's run, keeping the lent bytes on either side of the
+  stack but for Lin's stores, with stores into writable memory from `SharedApart` and `Pre.lent`.
+  A `&` or `&mut` parameter of an array type is recorded as one word (`.ref`), as the code passes it,
+  so its lent range is the whole type's bytes even when the caller lends a shorter view; recording it
+  as a slice needs the code to pass the view's length.
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
   imports meet their interface definitions' contracts. A compile gives `Part.Compiled`
@@ -140,18 +159,14 @@ affected.
   `SigConv.lent` over the C argument words. `RefExportAdded` (Millipede/Link/SrcOpenRefProg.lean)
   is not derived from a module source, because nothing checks that each reference view's function
   `RefDef.toFnDef` is the module's function of its name, and `FnDef` has no decidable equality.
-- `Mod.build` (Millipede/Top/ModFront.lean) refuses the modules of `Examples.Httpd` and the root of
-  `Tests.Sep.C` that `#mp_mod_srcs` writes (Tests/ModSrcs.lean). `Tests.Sep.C` and the server's
-  `Decimal` pass an import's slice parameter a view of part of a referent, which an export lending
-  the whole type does not accept (`Exp.shortRefCall`). Six server modules export a function whose
-  `&mut` referent or result has padding or comes back through memory, two pass a parameter by value
-  that no frame slot keeps, and `Main` lacks the signatures of the refused modules.
-- `Mod.build` (Millipede/Top/ModFront.lean) refuses an export without a reference view whose
-  result comes back through a result pointer (`ModSrc.exportConvOk`, Tests/RefExport.lean),
-  because the front compiles such an export as a callee by value, and an export with a reference
-  view whose `&mut` referent or result has padding, whose bytes Core does not fix. A module whose
-  root calls an import with reference arguments is refused by its split (`Mod.foldCheck`), so a
-  reference export is called across modules only from C and from inside its own module.
+- `Mod.build` (Millipede/Top/ModFront.lean) refuses an export that may leave bytes Core does not
+  fix in its caller's memory (`ModSrc.firstPadded`): a `&mut` referent, a result through memory or
+  a copied by-value parameter whose type has padding, because the export contract gives one outcome
+  per call. A slice of cells without padding is accepted. Of the modules that `#mp_mod_srcs` writes
+  (Tests/ModSrcs.lean), the three of `Tests.Sep.C` and the server's `OutBuf`, `Lib.Slice` and
+  `Decimal` build; `InBuf`, `ReqLine`, `Headers` and `Server` have `&mut` referents with trailing
+  padding (the input buffer's last field is a byte), `Bytes` passes a copy of a padded sum, and
+  `Content`, `Response` and `Main` import from refused modules.
 - A module split refuses an export, a function that another module calls, that returns its result
   in words and whose result type has padding, such as a struct of a byte and a word, or whose
   result type the function table does not give (`Mod.split`, Millipede/Top/Modules.lean), because

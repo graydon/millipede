@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Checks that a library module's exports with reference parameters, compiled alone by Mod.build,
-# update and read their caller's memory. The modules lib and root of Tests/RefExport.lean, written
-# as one object by Mod.objectC, are linked by GNU ld and by ld.lld with Tests/cext/refexport.c,
-# whose c_refs calls lib's exports bump (`&mut UInt64`), peek (`&Pair`) and sum2 (`&[UInt64; 4]`
-# and its length) with the addresses of its locals, while root, compiled alone, calls them directly
-# and through lib's word export viaRefs. Each executable must exit with status 87. With --selftest the check links
-# objByValue instead, lib compiled without its reference views, and passes only if that program
-# does not exit with 87.
+# Checks that a library module's exports, compiled alone by Mod.build, update and read their
+# caller's memory. The modules lib and root of Tests/RefExport.lean, written as one object by
+# Mod.objectC, are linked by GNU ld and by ld.lld with Tests/cext/refexport.c, whose c_refs calls
+# lib's exports with the addresses of its locals: bump (`&mut UInt64`), peek (`&Pair`), sum2 (a
+# slice of words and its length), triple (three words returned through a result pointer) and
+# second (a pair passed as the address of a copy). Root, compiled alone, calls them directly, sum2
+# also with a view of the middle of an array, and through lib's word export viaRefs. Each
+# executable must exit with status 104. With --selftest the check links objByValue instead, lib
+# compiled without its reference views, and passes only if that program does not exit with 104.
 # Exit status 0 means every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -44,9 +45,9 @@ for ld in "$LD_X64" ld.lld; do
   fi
   rc=0; $RUN_X64 "$work/ref.exe" </dev/null >/dev/null 2>&1 || rc=$?
   if [ "$selftest" = 1 ]; then
-    if [ "$rc" != 87 ]; then note "ok: the seeded bug is caught ($ld: exit $rc)"
-    else note "FAIL: the seeded bug exits with 87 ($ld)"; fail=1; fi
-  elif [ "$rc" = 87 ]; then note "ok: $ld, exit 87"
-  else note "FAIL: $ld: exit $rc, expected 87"; fail=1; fi
+    if [ "$rc" != 104 ]; then note "ok: the seeded bug is caught ($ld: exit $rc)"
+    else note "FAIL: the seeded bug exits with 104 ($ld)"; fail=1; fi
+  elif [ "$rc" = 104 ]; then note "ok: $ld, exit 104"
+  else note "FAIL: $ld: exit $rc, expected 104"; fail=1; fi
 done
 exit "$fail"

@@ -225,12 +225,16 @@ theorem _root_.Millipede.ModulesBuilt.importsBefore {o : Compile.Options} {ms : 
 
 /-- The functions that the modules export cross a module boundary as words (proof-only evidence):
 each exported function has no reference view, takes at most six parameters and returns a result
-of a canonical type in words, and no module records a reference view of one of its interface definitions. -/
+of a canonical type in words, and keeps every parameter in a frame slot, and no module records a
+reference view of one of its interface definitions. -/
 structure LinkWords (ms : List ModSrc) : Prop where
   /-- each exported function has no reference view, takes at most six parameters and returns a
   canonical result in words -/
   exports : ∀ m ∈ ms, ∀ g : FnDef, g.name ∈ m.exports → m.own.get? g.name = some g →
     m.refOf g.name = none ∧ g.params.length ≤ 6 ∧ g.body.wordRet = true ∧ Data.Canonical g.ret.carrier
+  /-- each exported function keeps every parameter in a frame slot, so its callers pass words -/
+  slots : ∀ m ∈ ms, ∀ g : FnDef, g.name ∈ m.exports → m.own.get? g.name = some g →
+    ∀ j, j < g.params.length → g.body.wordParam j = true
   /-- no interface definition has a reference view -/
   imports : ∀ m ∈ ms, ∀ f ∈ m.imports, m.refOf f.name = none
   /-- no exported name has a reference view -/
@@ -243,7 +247,7 @@ theorem LinkWords.convWords {ms : List ModSrc} (hw : LinkWords ms) {m : ModSrc} 
   obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.1 hc
   have hgn : g.name = n := FnTable.get?_name hg
   obtain ⟨-, -, hret, -⟩ := hw.exports m hm g (by rw [hgn]; exact hn) (by rw [hgn]; exact hg)
-  exact FnDef.conv_words hret
+  exact FnDef.conv_words (hw.slots m hm g (by rw [hgn]; exact hn) (by rw [hgn]; exact hg)) hret
 
 /-- A unit that records the conventions of module `m` records for each name a convention that takes
 only words, when every convention `m` records for one of its exports does, because `m` records
@@ -296,8 +300,6 @@ structure PartBuilt (o : Compile.Options) (m : ModSrc) (sigs : String → Option
   front : ∃ s, Mod.front o m = .ok s ∧ P.s = { s with convs := P.s.convs } ∧
     (m.root.isSome = true → s = P.s) ∧ ∃ out₀, Mod.compile (Mod.x64Tgt o) o s sigs = .ok out₀ ∧
       P.out = out₀.recordDecls m.decls
-  /-- every export of the module can cross a module boundary, which the build checks -/
-  exportsFit : m.ExportsFit
   /-- the block that a call of each import pushes fits in its signature's stack, which the build
   checks -/
   blocksFit : m.ImportBlocksFit sigs
@@ -439,9 +441,8 @@ theorem buildResolves {o : Compile.Options} {ms : List ModSrc} {parts : List Par
     · exact FnTable.get?_append_apart Bm.apart _ _ hf
   -- the exported function is word-only: its words, its result and its slots
   obtain ⟨hnoref, hsix, hret, hcanon⟩ := hw.exports ms[i] (List.getElem_mem hil) fg (hgname ▸ hexpo) hown'
-  have hslots : ∀ k, k < fg.params.length → fg.body.wordParam k = true := by
-    obtain ⟨f', hf', hk⟩ := (Bi.exportsFit fg.name (hgname ▸ hexpo)).2 hnoref
-    rw [hown'] at hf'; cases hf'; exact hk
+  have hslots : ∀ k, k < fg.params.length → fg.body.wordParam k = true :=
+    hw.slots ms[i] (List.getElem_mem hil) fg (hgname ▸ hexpo) hown'
   -- the export's site in module `i`'s split
   obtain ⟨srcs, hsplit, hQs⟩ := Bi.unit
   let src : ExportSrc := { fn := fg, kinds := wordKinds fg.params, requires := fun _ => True }
@@ -550,7 +551,7 @@ theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : Li
   have key : ∀ i (hi : i < ms.length), ∃ P : Part, PartBuilt o ms[i] (Mod.sigsOf (outs.take i)) P ∧
       P.out = outs[i]'(hb.length ▸ hi) := fun i hi => by
     have hbuild := hb.built i ms[i] (outs[i]'(hb.length ▸ hi)) (by simp) (by simp)
-    obtain ⟨hxf, hbf⟩ := Mod.build_fits hbuild
+    have hbf := Mod.build_fits hbuild
     obtain ⟨s, out₀, hf, hc, hout⟩ := Mod.build_ok (hb.noC _ (List.getElem_mem hi)) hbuild
     -- each imported signature is the one the signatures give under its name
     have hsig : ∀ sg ∈ out₀.imports, Mod.sigsOf (outs.take i) sg.name = some sg := by
@@ -571,13 +572,13 @@ theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : Li
       -- the root module's front returns a unit of the split
       exact ⟨{ P with out := P.out.recordDecls ms[i].decls }, ⟨ho, hC.recordDecls _, har,
         ⟨srcs, hd, (hroot (by simp [hr])).1⟩, ⟨P.s, hf, rfl, fun _ => rfl, out₀, hc, by simp [hP0]⟩,
-        hxf, hbf, hsig'⟩, by simp [hP0, hout]⟩
+        hbf, hsig'⟩, by simp [hP0, hout]⟩
     | none =>
       -- a library module's front records the module's conventions in a unit of the split
       obtain ⟨s₀, hs₀, -, hs⟩ := hlib hr
       refine ⟨{ P with s := { P.s with convs := s₀.convs }, out := P.out.recordDecls ms[i].decls },
         ⟨ho, (hC.recordDecls _).withConvs _, har, ⟨srcs, hd, ?_⟩, ⟨P.s, hf, rfl, by simp [hr], out₀, hc,
-          by simp [hP0]⟩, hxf, hbf, hsig'⟩, by simp [hP0, hout]⟩
+          by simp [hP0]⟩, hbf, hsig'⟩, by simp [hP0, hout]⟩
       rw [hs]; exact hs₀
   let parts := List.ofFn fun i : Fin ms.length => Classical.choose (key i i.2)
   have hout : outsOf parts = outs := by

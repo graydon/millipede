@@ -219,7 +219,6 @@ public import Millipede.Object.Module
 public import Millipede.Object.ModuleFile
 public import Millipede.Top.Modules
 public import Millipede.Top.RefExtras
-public import Millipede.Top.RefImports
 public import Millipede.Object.ModuleProof
 public import Millipede.Core.CostSum
 public import Millipede.Meta.Cost
@@ -320,3 +319,4 @@ public import Millipede.Link.Lent.OpenDrive
 public import Millipede.Target.X64.Lent.Rebase
 public import Millipede.Target.X64.Lent.Mem
 public import Millipede.Target.X64.Lent.Ext
+public import Millipede.Link.BuildConvs

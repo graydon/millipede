@@ -19,26 +19,25 @@ the address of each referent, writes its `&mut` referents and returns only its d
 its signature records. Here the module `lib` exports `bump`, which adds 5 to the word its `&mut`
 parameter refers to, `peek`, which reads a struct through a shared reference, `sum2`, which reads
 two cells of a slice, and the word function `viaRefs`, which calls all three inside `lib`. A slice
-parameter lends the whole of its type's bytes and is followed by its length as a word. The root
-module, compiled alone against `lib`'s signatures, calls `viaRefs`, its own `triple`, the
-reference exports `bump`, `peek` and `sum2` directly with its own locals, and the C function
-`c_refs` of Tests/cext/refexport.c, which calls `bump`, `peek` and `sum2` by their C names with the
-addresses of its own locals. The linked program exits with
-`viaRefs 10 + c_refs 10 + 1 + 9 + 6`, which is `29 + 42 + 1 + 9 + 6 = 87` when the exports update
-and read their caller's memory.
+parameter is followed by its length as a word and lends the cells its length counts. `lib` also
+exports two functions by value: `triple`, whose result comes back through a result pointer, and
+`second`, whose struct parameter arrives as the address of a copy that its caller makes. The root
+module, compiled alone against `lib`'s signatures, calls `viaRefs`, `triple`, `second`, the
+reference exports `bump`, `peek` and `sum2` directly with its own locals, `sum2` also with a view
+of two cells from the middle of an array, and the C function `c_refs` of Tests/cext/refexport.c,
+which calls `bump`, `peek`, `sum2`, `triple` and `second` by their C names with the addresses of
+its own locals. The linked program exits with
+`viaRefs 10 + c_refs 10 + 1 + 9 + 6 + 5 + 2`, which is `29 + 52 + 1 + 9 + 6 + 5 + 2 = 104` when
+the exports update and read their caller's memory.
 scripts/check/refexport-check.sh links the object with the C file by the system linker and runs it.
 
 `Mod.build` refuses an export with a reference view whose `&mut` referent has padding, here `setZ`,
-because Core does not fix the padding bytes the export leaves in its caller's memory. An export
-without a reference view is compiled as a callee by value, so `Mod.build` refuses one that returns
-its result through memory, here `triple`. The front refuses a module that passes a slice parameter
-of an import a view of fewer cells than its type has, here `pShort`'s call of `sum2`, because the
-export may read all of them.
+because Core does not fix the padding bytes the export leaves in its caller's memory.
 
 Without its reference views the front refuses `lib`, because the export by value and the callee
 of `viaRefs`'s reference call are two functions of one name. The seeded bug of the script's
 `--selftest` is `objByValue`, `lib` with `bump`, `peek` and `sum2` replaced by those callees by value, which
-read the address their caller passes as the value itself, so the program does not exit with 87.
+read the address their caller passes as the value itself, so the program does not exit with 104.
 -/
 
 namespace Millipede.Tests.RefExport
@@ -61,7 +60,7 @@ mp def bump (x : &mut UInt64) : Unit := do
 mp def peek (p : &Pair) : UInt64 := p.a +% p.b +% 1
 
 /-- The first cell of a slice plus twice the second, an export with a slice parameter, which lends
-the whole of its type's 32 bytes. -/
+the 8 bytes of each cell its length counts. -/
 mp def sum2 (s : &[UInt64; 4]) requires 2 ≤ s.len.toNat : UInt64 :=
   s[0] +% s[1] *% 2
 
@@ -77,6 +76,9 @@ mp def setZ (p : &mut Padded) : Unit := do
 
 /-- Three copies of a word, a result too large for the returned words. -/
 mp def triple (x : UInt64) : UInt64 × UInt64 × UInt64 := ⟨x, ⟨x, x⟩⟩
+
+/-- The second word of a pair, which arrives as the address of a copy because it takes two words. -/
+mp def second (p : Pair) : UInt64 := p.b
 
 /-- Bumps a copy of `x`, peeks at the pair of the bumped copy and `x`, and adds `sum2` of a slice
 of ones: `x + 5 + x + 1 + 3`. -/
@@ -97,8 +99,9 @@ mp extern noreturn "exit" cxExit (code : UInt64) : UInt64
 /-- The root starts at 0. -/
 mp def rInit : UInt64 := 0
 
-/-- Exits with `viaRefs 10 + c_refs 10 + 1 + 9 + 6`: the 1 from `triple`, the 9 from `peek` of the
-pair of 1 bumped by `bump` and 2, and the 6 from `sum2` of a whole array of twos. -/
+/-- Exits with `viaRefs 10 + c_refs 10 + 1 + 9 + 6 + 5 + 2`: the 1 from `triple`, the 9 from `peek`
+of the pair of 1 bumped by `bump` and 2, the 6 from `sum2` of a whole array of twos, the 5 from
+`sum2` of cells 1 and 2 of the array 1, 1, 2, 9, and the 2 from `second`. -/
 mp def rStep (r : &mut UInt64) : Unit := do
   let a := viaRefs 10
   let c := cRefs 10
@@ -111,20 +114,13 @@ mp def rStep (r : &mut UInt64) : Unit := do
   let pk := peek (&pr)
   let twos : Arr UInt64 4 := Vector.replicate 4 2
   let s2 := sum2 (&twos[0...<4])
-  let _x := cxExit (a +% c +% t.fst +% pk +% s2)
+  let mixed : Arr UInt64 4 := #v[1, 1, 2, 9]
+  let s3 := sum2 (&mixed[1...<3])
+  let sc := second pr
+  let _x := cxExit (a +% c +% t.fst +% pk +% s2 +% s3 +% sc)
   ()
 
 mp program pRef (root : UInt64) init rInit step rStep
-
-/-- Exits with `sum2` of the first two cells of an array of twos, a call that lends `sum2` fewer
-bytes than its parameter's type. -/
-mp def shortStep (r : &mut UInt64) : Unit := do
-  let twos : Arr UInt64 4 := Vector.replicate 4 2
-  let s2 := sum2 (&twos[0...<2])
-  let _x := cxExit s2
-  ()
-
-mp program pShort (root : UInt64) init rInit step shortStep
 
 /-- A Core function of `pRef` by name. -/
 def defOf (n : String) : FnDef :=
@@ -137,10 +133,12 @@ def modLib (names : List String) : ModSrc :=
   { name := "lib", own := fns, exports := fns.map (·.name), imports := [], cImports := [], root := none,
     refs := Mod.refDefsOf pRef (Mod.coreDefs pRef) }
 
-/-- The root module of `pRef`, which imports `viaRefs` and the reference exports `bump`, `peek` and
-`sum2`, and declares `c_refs`. -/
+/-- The exports of `lib` that the root module imports. -/
+def libNames : List String := ["bump", "peek", "sum2", "viaRefs", "triple", "second"]
+
+/-- The root module of `pRef`, which imports `lib`'s functions `libNames` and declares `c_refs`. -/
 def modRoot : ModSrc :=
-  let lib := ["bump", "peek", "sum2", "viaRefs"].map defOf
+  let lib := libNames.map defOf
   { name := "root", own := (Mod.coreDefs pRef).filter (fun f => !lib.any (·.name == f.name)),
     exports := [], imports := lib, cImports := pRef.cExts, root := some pRef,
     refs := Mod.refDefsOf pRef (Mod.coreDefs pRef) }
@@ -155,20 +153,16 @@ def built (names : List String) : Except String Unit :=
     let out ← Mod.build {} (modLib ["bump", "peek"]) fun _ => none
     pure (out.exports.map fun (sg : Mod.Sig) => sg.conv.kinds)) |>.toOption) ==
       some ([[.ref true], [.ref false]] : List (List ParamKind))
--- A slice parameter is recorded as a reference that lends the whole type, 4 cells of 8 bytes, and
--- its hidden length as a word.
+-- `second` takes the address of a 16-byte copy, a slice parameter is recorded as a slice of 8-byte
+-- cells and its hidden length as a word, and `triple` returns its result through the result pointer.
 #guard ((do
-    let out ← Mod.build {} (modLib ["sum2"]) fun _ => none
-    pure (out.exports.map fun (sg : Mod.Sig) => (sg.conv.kinds, sg.conv.sizes))) |>.toOption) ==
-      some [([.word, .ref false], [0, 32])]
+    let out ← Mod.build {} (modLib ["sum2", "triple", "second"]) fun _ => none
+    pure (out.exports.map fun (sg : Mod.Sig) => (sg.conv.kinds, sg.conv.sizes, sg.conv.ret))) |>.toOption) ==
+      some [([.ref true], [16], .words), ([.word, .slice false], [0, 8], .words), ([.word], [0], .ptr)]
 
-/-- info: Except.error "module lib: export Millipede.Tests.RefExport.setZ writes a referent or returns a result with padding, which separately compiled modules do not support yet" -/
+/-- info: Except.error "module lib: the result, a `&mut` referent or a parameter copy of export Millipede.Tests.RefExport.setZ has padding" -/
 #guard_msgs in
 #eval built ["setZ"]
-
-/-- info: Except.error "module lib: export Millipede.Tests.RefExport.triple returns its result through memory, which separately compiled modules do not support yet" -/
-#guard_msgs in
-#eval built ["triple"]
 
 /-- The two modules compiled in order, the root against `lib`'s signatures, with `lib` compiled
 from `m`. -/
@@ -179,14 +173,14 @@ def outsWith (m : ModSrc) : Except String (List Mod.Out) := do
 
 /-- The object of the two modules for the system linker. -/
 def objRef : Except String Compile.SysObject := do
-  Mod.objectC (Mod.x64TgtC {}) (← outsWith (modLib ["bump", "peek", "sum2", "viaRefs"]))
+  Mod.objectC (Mod.x64TgtC {}) (← outsWith (modLib libNames))
 
 /-- The seeded bug: `lib` with `bump` and `peek` replaced by the callees by value that the front
 makes of them without their reference views, so each reads the address its caller passes as the
 value itself. -/
 def objByValue : Except String Compile.SysObject := do
   let byValue ← Mod.front {} { modLib ["bump", "peek", "sum2"] with refs := [] }
-  let s ← Mod.front {} (modLib ["bump", "peek", "sum2", "viaRefs"])
+  let s ← Mod.front {} (modLib libNames)
   let fns := s.fns.map fun f => (byValue.fns.find? (·.name == f.name)).getD f
   let a ← Mod.compile (Mod.x64Tgt {}) {} { s with fns } fun _ => none
   let r ← Mod.build {} modRoot fun n => a.exports.find? (·.name == n)
@@ -200,13 +194,6 @@ def objByValue : Except String Compile.SysObject := do
 
 #guard objRef.toBool
 
--- A root module that passes an import's slice parameter a view of two of its four cells is refused,
--- because the export may read all four.
-/-- info: Except.error "module root: a call of import Millipede.Tests.RefExport.sum2 passes a view of part of a referent" -/
-#guard_msgs in
-#eval (Mod.front {} { modRoot with
-    own := (Mod.coreDefs pShort).filter (·.name != (defOf "sum2").name), imports := [defOf "sum2"],
-    root := some pShort, refs := Mod.refDefsOf pShort (Mod.coreDefs pShort) }).map fun _ => ()
 #guard objByValue.toBool
 
 end Millipede.Tests.RefExport

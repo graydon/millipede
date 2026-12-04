@@ -168,3 +168,4 @@ public import Tests.RefExport
 public import Tests.Debug
 public import Tests.FramePtr
 public import Tests.Contract.Probe
+public import Tests.ModBuildRun

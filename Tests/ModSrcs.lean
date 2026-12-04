@@ -40,7 +40,7 @@ theorem sepC_linkSrc : LinkSrc Sep.C.prog.modSrcs := LinkSrc.of_resolved Sep.C.p
 #eval Sep.C.prog.modPlans.map fun pl => (pl.name, pl.exports.length, pl.imports.length, pl.decls.length, pl.isRoot)
 
 -- `A` records the reference view of `sum2`, which `C` calls, and compiles alone; `sum2`'s slice
--- parameter lends all four cells.
+-- parameter lends the cells its length counts.
 #guard Sep.C.prog.modSrcs.map (·.refs.map (·.name)) ==
   [["Millipede.Tests.Sep.A.sum2"], [], ["Millipede.Tests.Sep.C.cStep", "Millipede.Tests.Sep.A.sum2"]]
 /-- info: Except.ok () -/
@@ -67,8 +67,5 @@ theorem httpd_linkSrc : LinkSrc Httpd.httpd.modSrcs := LinkSrc.of_resolved Httpd
 #guard_msgs in
 #eval Httpd.httpd.modPlans.map (·.name)
 
--- Every module of the HTTP server that exports a function taking a reference to an array is
--- refused, so of the first two modules neither compiles.
-#guard Httpd.httpd.modSrcs.take 2 |>.all fun m => !(Mod.build {} m fun _ => none).toBool
 
 end Millipede.Tests.ModSrcs

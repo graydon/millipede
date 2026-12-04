@@ -144,8 +144,8 @@ def wideMod : ModSrc :=
   { name := "pad", own := [d], exports := [d.name], imports := [], cImports := [], root := none }
 
 -- a module compiled on its own refuses the padded result in memory that a whole-program split keeps
-#guard (match Mod.front {} wideMod with
+#guard (match Mod.build {} wideMod fun _ => none with
   | .ok _ => "ok" | .error e => e) =
-  "module pad: the result or a `&mut` referent of export Millipede.Tests.ModulePadded.wide has padding"
+  "module pad: the result, a `&mut` referent or a parameter copy of export Millipede.Tests.ModulePadded.wide has padding"
 
 end Millipede.Tests.ModulePadded

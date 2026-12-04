@@ -27,8 +27,8 @@ inductive ParamKind where
   | word
   /-- a reference, one word holding the address; `writable` says whether it is `&mut` -/
   | ref (writable : Bool)
-  /-- a slice, the address of its first cell and the number of cells it views; `writable` says whether
-  it is `&mut` -/
+  /-- a slice, one word holding the address of its first cell, whose number of cells is the word of
+  the length parameter that follows it; `writable` says whether it is `&mut` -/
   | slice (writable : Bool)
 deriving DecidableEq, Repr, Inhabited
 
@@ -36,7 +36,7 @@ deriving DecidableEq, Repr, Inhabited
 def ParamKind.words : ParamKind → Nat
   | .word => 1
   | .ref _ => 1
-  | .slice _ => 2
+  | .slice _ => 1
 
 /-- Whether the callee may write through a parameter of this kind. -/
 def ParamKind.isMut : ParamKind → Bool
@@ -77,12 +77,47 @@ def RModes.paramKinds : {ps os : List Ty} → RModes ps os → List ParamKind
   | _, _, .shr m => .ref false :: m.paramKinds
   | _, _, .mut m => .ref true :: m.paramKinds
 
-/-- The bytes of the referent of each parameter of modes `modes`, and 0 for an owned parameter. -/
-def RModes.paramSizes : {ps os : List Ty} → RModes ps os → List Nat
-  | _, _, .nil => []
-  | _, _, .own m => 0 :: m.paramSizes
-  | _, _, .shr (t := t) m => t.size :: m.paramSizes
-  | _, _, .mut (t := t) m => t.size :: m.paramSizes
+/-- The kind of a reference parameter of type `t`, `&mut` when `writable`: a slice when `t` is laid
+out as cells, since a caller may pass a view of some of them with its length, and otherwise a
+reference to the whole referent. -/
+def ParamKind.ofRef (t : Ty) (writable : Bool) : ParamKind :=
+  match t.data.shape with
+  | .slots _ _ => .slice writable
+  | _ => .ref writable
+
+/-- The bytes a reference parameter of type `t` lends per unit of its extent: one cell's for a slice,
+whose extent is a number of cells, and the whole referent's otherwise. -/
+def Ty.lentUnit (t : Ty) : Nat :=
+  match t.data.shape with
+  | .slots _ sh => sh.size
+  | _ => t.size
+
+/-- The kind of each parameter of modes `modes` as a signature records it, parameter `j` first, where
+`wq` says which owned parameters the function keeps in a frame slot: such a parameter is a word, any
+other owned parameter arrives as the address of a copy that the caller makes and the function may
+write, and a reference parameter has `ParamKind.ofRef` of its type. This is data. -/
+def RModes.convKinds (wq : Nat → Bool) : {ps os : List Ty} → RModes ps os → Nat → List ParamKind
+  | _, _, .nil, _ => []
+  | _, _, .own m, j => (if wq j then .word else .ref true) :: m.convKinds wq (j + 1)
+  | _, _, .shr (t := t) m, j => ParamKind.ofRef t false :: m.convKinds wq (j + 1)
+  | _, _, .mut (t := t) m, j => ParamKind.ofRef t true :: m.convKinds wq (j + 1)
+
+/-- The lent bytes per unit of each parameter of modes `modes`, parameter `j` first: 0 for an owned
+parameter in a frame slot, the bytes of the copy for any other owned parameter, and `Ty.lentUnit`
+for a reference parameter. -/
+def RModes.convSizes (wq : Nat → Bool) : {ps os : List Ty} → RModes ps os → Nat → List Nat
+  | _, _, .nil, _ => []
+  | _, _, .own (t := t) m, j => (if wq j then 0 else t.size) :: m.convSizes wq (j + 1)
+  | _, _, .shr (t := t) m, j => t.lentUnit :: m.convSizes wq (j + 1)
+  | _, _, .mut (t := t) m, j => t.lentUnit :: m.convSizes wq (j + 1)
+
+/-- Whether each slice among parameter kinds `ks`, listed in C order, is followed by a word, which
+carries its length. -/
+def ParamKind.lensFollow : List ParamKind → Bool
+  | .slice _ :: .word :: ks => ParamKind.lensFollow ks
+  | .slice _ :: _ => false
+  | _ :: ks => ParamKind.lensFollow ks
+  | [] => true
 
 /-- The way the code of a call returns a declared result of type `r` from a function with
 reference parameters: in words when `Flat.refWordRet r` holds, through the result pointer when
@@ -90,22 +125,25 @@ reference parameters: in words when `Flat.refWordRet r` holds, through the resul
 def RetWay.ofRef (r : Ty) : RetWay :=
   if Flat.refWordRet r then .words else if Flat.resPtr r then .ptr else .none
 
-/-- The convention of reference function `d`: its parameters' kinds from their modes, and its
-declared result's way. -/
+/-- The convention of reference function `d`: its parameters' kinds and lent bytes from their modes
+(`RModes.convKinds`), and its declared result's way. -/
 def RefDef.conv (d : RefDef) : SigConv :=
-  ⟨d.modes.paramKinds, d.modes.paramSizes, RetWay.ofRef d.ret, d.ret.size⟩
+  ⟨d.modes.convKinds d.body.wordParam 0, d.modes.convSizes d.body.wordParam 0, RetWay.ofRef d.ret,
+    d.ret.size⟩
 
-/-- The convention of function `f` with parameters by value: each parameter a word, and the result
-in words when `Exp.wordRet` holds of its body, through the result pointer when it has bytes, and
-otherwise not at all. -/
+/-- The convention of function `f` with parameters by value: a parameter that `f` keeps in a frame
+slot is a word, and any other is the address of a copy that the caller makes and `f` may write, as
+a call by value passes it. The result comes back in words when `Exp.wordRet` holds of its body,
+through the result pointer when it has bytes, and otherwise not at all. -/
 def FnDef.conv (f : FnDef) : SigConv :=
-  ⟨f.params.map fun _ => .word, f.params.map fun _ => 0,
+  ⟨(List.range f.params.length).map fun j => if f.body.wordParam j then .word else .ref true,
+    (List.range f.params.length).map fun j => if f.body.wordParam j then 0 else (f.params.getD j .unit).size,
     if f.body.wordRet then .words else if 0 < f.ret.size then .ptr else .none, f.ret.size⟩
 
 /-- The ranges that parameters of kinds `ks` and sizes `ns` lend, each as an address, a number of
 bytes and whether the callee may write it, read from their argument words `ws`, which hold each
 parameter's words in turn: a reference lends its referent's bytes at its address, and a slice the
-bytes of the cells it views. This is data. -/
+bytes of the cells it views, as many as the next word, its length parameter's, says. This is data. -/
 def argRanges : List ParamKind → List Nat → List UInt64 → List (UInt64 × Nat × Bool)
   | k :: ks, n :: ns, ws =>
     (match k, ws with
@@ -203,8 +241,10 @@ theorem SigConv.lent_words {c : SigConv} (h : c.Words) (vs : List UInt64) : c.le
 /-- The default convention, of a function that the signature records nothing for, takes only words. -/
 theorem SigConv.words_default : ({} : SigConv).Words := ⟨by simp, by simp⟩
 
-/-- A function with parameters by value whose result comes back in words takes only words. -/
-theorem FnDef.conv_words {f : FnDef} (h : f.body.wordRet = true) : f.conv.Words :=
-  ⟨by simp [FnDef.conv], by simp [FnDef.conv, h]⟩
+/-- A function with parameters by value that keeps every parameter in a frame slot and returns its
+result in words takes only words. -/
+theorem FnDef.conv_words {f : FnDef} (hp : ∀ j, j < f.params.length → f.body.wordParam j = true)
+    (h : f.body.wordRet = true) : f.conv.Words :=
+  ⟨by simp +contextual [FnDef.conv, hp], by simp [FnDef.conv, h]⟩
 
 end Millipede

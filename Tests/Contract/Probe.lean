@@ -19,8 +19,8 @@ reference, and `tri` of `Tests/Sep/RefEntryPtr.lean`, which increments a word th
 reference and returns a three-word struct through the result pointer. The program is compiled as
 one root module for the system linker, so the object holds the code of both functions, and
 scripts/check/contract-check.sh calls that code from C with lent memory placed as the export
-contract allows. The guards read the ranges that the recorded conventions lend: `sum2` its array's
-32 bytes read-only, and `tri` the result's 24 bytes and the word, both writable.
+contract allows. The guards read the ranges that the recorded conventions lend: `sum2` the cells
+its length counts, 8 bytes each, read-only, and `tri` the result's 24 bytes and the word, both writable.
 -/
 
 namespace Millipede.Tests.Contract.Probe
@@ -66,10 +66,11 @@ def callees : List RefDef := probeStep.exp.refCalls
 def convOf (n : String) : SigConv :=
   ((callees.find? (·.name == n)).map RefDef.conv).getD {}
 
--- `sum2` takes one word and lends the whole array type, 32 bytes, read-only, and nothing writable
-#guard (convOf "Millipede.Tests.Sep.A.sum2").ranges [0x2000] == [(0x2000, 32, false)]
-#guard (convOf "Millipede.Tests.Sep.A.sum2").shared [0x2000] == [(0x2000, 32)]
-#guard (convOf "Millipede.Tests.Sep.A.sum2").lent [0x2000] == []
+-- `sum2` takes a slice and its length, here 2, and lends the two cells' 16 bytes read-only, and
+-- nothing writable
+#guard (convOf "Millipede.Tests.Sep.A.sum2").ranges [0x2000, 2] == [(0x2000, 16, false)]
+#guard (convOf "Millipede.Tests.Sep.A.sum2").shared [0x2000, 2] == [(0x2000, 16)]
+#guard (convOf "Millipede.Tests.Sep.A.sum2").lent [0x2000, 2] == []
 -- `tri` lends the result's 24 bytes at the first word and the word at the second, both writable
 #guard (convOf "Millipede.Tests.Sep.RefEntryPtr.tri").ranges [0x1000, 0x2000] ==
   [(0x1000, 24, true), (0x2000, 8, true)]

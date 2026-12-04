@@ -1,12 +1,12 @@
 /* Calls sum2 and tri of Tests/Contract/Probe.lean from C with lent memory placed as the export
-   contract allows (Pre.lent in Millipede/Link/X64Abi.lean): the shared range of sum2, its array's
-   32 bytes, in read-only memory, both on a mapped page that ends where an unmapped page begins and
+   contract allows (Pre.lent in Millipede/Link/X64Abi.lean): the shared range of sum2, the two
+   cells its length counts, in read-only memory, both on a mapped page that ends where an unmapped page begins and
    in the object's .rodata, below the stack; a writable range and a result range on such pages and in .bss. Each check that fails
    exits with its own status; a write to a read-only byte or a read past a range faults. */
 typedef unsigned long u64;
 
 struct tri { u64 a, b, c; };
-extern u64 Millipede_sum2(const u64 *s) __asm__("Millipede.Tests.Sep.A.sum2");
+extern u64 Millipede_sum2(const u64 *s, u64 len) __asm__("Millipede.Tests.Sep.A.sum2");
 extern void Millipede_tri(struct tri *res, u64 *x) __asm__("Millipede.Tests.Sep.RefEntryPtr.tri");
 
 static long sys(long n, long a, long b, long c, long d, long e, long f) {
@@ -18,7 +18,7 @@ static long sys(long n, long a, long b, long c, long d, long e, long f) {
 }
 static void die(long code) { sys(60, code, 0, 0, 0, 0, 0); for (;;) {} }
 
-static const u64 roData[4] = {5, 7, 0, 0};
+static const u64 roData[2] = {5, 7};
 static u64 bssX;
 static struct tri bssRes;
 
@@ -31,16 +31,16 @@ static unsigned char *pages(void) {
 }
 
 void _start(void) {
-  /* sum2 of an array of four cells at the end of a read-only page */
+  /* sum2 of a slice of two cells at the end of a read-only page */
   unsigned char *p = pages();
-  u64 *s = (u64 *)(p + 4096 - 32);
-  s[0] = 3; s[1] = 4; s[2] = 0; s[3] = 0;
-  p[4096 - 33] = 0xA5;
+  u64 *s = (u64 *)(p + 4096 - 16);
+  s[0] = 3; s[1] = 4;
+  p[4096 - 17] = 0xA5;
   if (sys(10, (long)p, 4096, 1, 0, 0, 0) != 0) die(92);
-  if (Millipede_sum2(s) != 3 + 4 * 2) die(1);
-  if (s[0] != 3 || s[1] != 4 || p[4096 - 33] != 0xA5) die(2);
+  if (Millipede_sum2(s, 2) != 3 + 4 * 2) die(1);
+  if (s[0] != 3 || s[1] != 4 || p[4096 - 17] != 0xA5) die(2);
   /* sum2 of a slice in .rodata, below the stack */
-  if (Millipede_sum2(roData) != 5 + 7 * 2) die(3);
+  if (Millipede_sum2(roData, 2) != 5 + 7 * 2) die(3);
   /* tri with the word and the result at the end of writable pages, beside guard bytes */
   unsigned char *q = pages();
   u64 *x = (u64 *)(q + 4096 - 8);
