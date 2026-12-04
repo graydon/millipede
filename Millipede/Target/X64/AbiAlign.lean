@@ -126,22 +126,20 @@ theorem align_of_alignOk {P : Lin.Prog} (h : alignOk P = true) :
   have hins := List.all_eq_true.1 hf _ (List.mem_of_getElem? hpc)
   simpa [makesCall_of_calls hcall] using hins
 
-/-- A selected call of a C function on a platform whose check of alignment is `alignOk` means the
-program meets `abi_align`'s whole-program hypotheses with `main` at the bottom, because the
-selector accepts a C call only in a program that passes the platform's check. -/
+/-- A selected call of a C function means the program meets `abi_align`'s whole-program
+hypotheses with `main` at the bottom, because the selector accepts a C call only in a program
+that passes `alignOk`. -/
 theorem align_of_selInstr {lvo : Option RegAlloc.LiveSets} {i pc : Nat} {fn : Lin.Fn}
     {sym : String} {nr : Bool} {d : Nat} {args : List Flat.ExtArg} {n : Nat}
     {r : List SI × List (String × List UInt8)}
-    (hpl : pl.align = alignOk)
     (h : selInstr k c mb lvo P i pc fn (.ext sym nr d args (some n)) pl = .ok r) :
     CalleesReturn P ∧ BotParity P .main :=
-  align_of_alignOk (hpl ▸ alignOk_of_selInstr h)
+  align_of_alignOk (alignOk_of_selInstr h)
 
 /-- Under the standard convention `rsp` is a multiple of 16 at a selected call of a C function
 with `main` at the bottom of the stack, when the stack region's top is a multiple of 16:
-`abi_align` with its whole-program hypotheses from `align_of_selInstr`, on a platform whose check
-of alignment is `alignOk`. -/
-theorem abi_align_cCall (htop : (lo + 8 * N) % 16 = 0) (hpl : pl.align = alignOk)
+`abi_align` with its whole-program hypotheses from `align_of_selInstr`. -/
+theorem abi_align_cCall (htop : (lo + 8 * N) % 16 = 0)
     (hsel : SelectedWith k c mb lf P A pl) (hwf : P.Wf) {s : Lin.State} {m : State} {fn : Lin.Fn}
     {f : Asm.Fn arch} {a : UInt64} {j : Nat}
     (hM : MatchAt (bt := .main) (lf := lf) k c mb pl P A symTab lo N s m fn f a j)
@@ -152,7 +150,7 @@ theorem abi_align_cCall (htop : (lo + 8 * N) % 16 = 0) (hpl : pl.align = alignOk
   obtain ⟨dd, hsi, -⟩ := hC.instr
   have hsi' : selInstr k c mb (lf.live P) P s.fn s.pc fn (.ext sym nr d args (some n)) pl =
       .ok (b, dd) := hsi
-  obtain ⟨hcr, hbot⟩ := align_of_selInstr hpl hsi'
+  obtain ⟨hcr, hbot⟩ := align_of_selInstr hsi'
   exact abi_align htop hcr hbot hM (.inr ⟨_, _, _, _, _, _, hi⟩)
 
 end Millipede.X64

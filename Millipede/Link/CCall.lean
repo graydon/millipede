@@ -504,13 +504,13 @@ end Millipede.Comp.X64
 
 namespace Millipede.X64
 
-/-- A C call is selected only on a platform that accepts C calls and in a program that passes the
-platform's check of alignment, and then as the block `cCallBlock`. -/
+/-- A C call is selected only on a platform that accepts C calls and in a program whose frames keep
+the stack aligned at calls, and then as the block `cCallBlock`. -/
 theorem selInstr_cCall {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {P : Lin.Prog}
     {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool} {x : Nat} {args : List Flat.ExtArg}
     {n : Nat} {pl : Plat} {r : List SI × List (String × List UInt8)}
     (h : selInstr k c mb lvo P i pc fn (.ext sym nr x args (some n)) pl = .ok r) :
-    pl.cCalls = true ∧ pl.align P = true ∧ cCallBlock k c i pc fn.frame sym x args = .ok r := by
+    pl.cCalls = true ∧ alignOk P = true ∧ cCallBlock k c i pc fn.frame sym x args = .ok r := by
   simp only [selInstr] at h
   split at h
   · split at h

@@ -56,16 +56,20 @@ a theorem proves it or when it is listed here.
 - `ModulesSoundC.Statement` — Millipede/Link/HeadlineC.lean — that modules compiled alone by
   `Mod.build` and written by `Mod.objectC` give an object whose processes run as the root program
   under `SysLink` and `CAbi`: blocked on `ModulesSound.Statement`, on a call of an import from a
-  module selected on a C platform (the import case of the open step, `orc_imp` in
-  Millipede/Link/Lent/OpenDrive.lean, and CallSym's `callSymAt` hold only on the platform `{}`), and
-  on `rsp` alignment at a C call: `ccallSim` takes the module platform `Mod.cPlatMod`, whose
-  selection and instruction count `Mod.x64TgtC` uses, but `abi_align_cCall` derives the alignment
-  from `alignOk` with `main` at the bottom, not from `Mod.alignOkMod` with an outside caller there.
+  module selected on `Compile.cPlat` (the import case of the open step, `orc_imp` in Millipede/Link/Lent/OpenDrive.lean, and CallSym's
+  `callSymAt` hold only on the platform `{}`), and on the selector: `ccallSim` needs the selection
+  of `X64.selector` on `cPlat`, which refuses a C call in a view that fails `X64.alignOk`, as every
+  library module whose root function returns does, while `Mod.x64TgtC` checks `Mod.alignOkMod`
+  there. The same mismatch makes `x64TgtC`'s instruction count charge such a C call nothing
+  (`countC_cCall`, Millipede/Link/C/SelectC.lean), so the budget check of a library module leaves
+  out the call's block. A field of `X64.Plat` for the platform's alignment check, set to `alignOk`
+  in `cPlat` and to `alignOkMod` in a module platform, would make `x64TgtC` the selector and count
+  of that platform and remove both.
 - `ModuleC.Statement` — Millipede/Link/HeadlineC.lean — `ModulesSoundC.Statement` for one module
   that holds the root program and imports nothing. The machine side is proved from a selection on
-  `cPlat` (`cDriveMain`, Millipede/Link/C/EntryC.lean). Three links are missing: relating the
-  module's selection on `Mod.cPlatMod` to that `cPlat` selection (`selFnC_eq` gives it when the view
-  passes `X64.alignOk`); the source side, that the module's Lin states from Lin's start meet
+  `cPlat` (`cDriveMain`, Millipede/Link/C/EntryC.lean). Three links are missing: that the root
+  module's view passes `X64.alignOk`, so that `x64TgtC`'s selection is the `cPlat` selection
+  (`selFnC_eq`); the source side, that the module's Lin states from Lin's start meet
   `CReachLaws` and that a run of `CStep` of the module's Lin program collapses onto the root
   program's events as `CEnv.Statement` gives for a whole program; and that `Obj.concat` of the
   module's objects holds the assembly of that selection, with `SysLink`'s start giving

@@ -699,9 +699,9 @@ theorem cCall_step {fns : List CFn} (H : CSetup k c mb P A symTab lo N Ctx Nc fn
   rw [hi] at hi'; cases hi'
   -- the machine runs the call
   obtain ⟨r, es, n', m', hrun, hpos, hcnt, hres, hall, -⟩ :=
-    ccallSim k c mb Millipede.X64.alignOk Millipede.X64.alignMsg P A symTab lo N Ctx (CodeAt A symTab) .main .of _ H.kc H.ctx (.of_select H.sel) H.wf hbN
+    ccallSim k c mb P A symTab lo N Ctx (CodeAt A symTab) .main .of _ H.kc H.ctx (.of_select H.sel) H.wf hbN
       oracle m₀ u m t fn f a j x d args x.stack ag hc hM hRA
-      (Millipede.X64.abi_align_cCall H.top rfl (.of_select H.sel) H.wf hM hi) hi hkind
+      (Millipede.X64.abi_align_cCall H.top (.of_select H.sel) H.wf hM hi) hi hkind
       (by first | exact hmo | simpa [Lin.Instr.memOk] using hmo) hag
       (H.abi.abi x hx ag hag) (fun _ h => codeAt_of_ownSite h) hnot
       (ownSym_ne (Millipede.X64.select_code H.sel) (Millipede.X64.select_codeSized H.sel) hnot) hdep

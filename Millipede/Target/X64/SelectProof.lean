@@ -2312,9 +2312,8 @@ structure PlatOk (pl : Plat) : Prop where
   len_one : pl.lenOk 1
 
 /-- Linux's `syscall` satisfies `PlatOk`, whether or not the platform accepts calls of C
-functions and whatever check of alignment it makes before it accepts one. -/
-theorem platOk_linuxC (cc : Bool) (align : Lin.Prog → Bool := alignOk) (alignErr : String := alignMsg) :
-    PlatOk { cCalls := cc, align, alignErr } where
+functions. -/
+theorem platOk_linuxC (cc : Bool) : PlatOk { cCalls := cc } where
   pos := ⟨Nat.one_pos, Nat.one_pos⟩
   sys := Sel.Ops.SysCall.one asmLaws laws (i := .syscall) rfl (fun _ _ => rfl) rfl rfl
       (fun _ _ => by simp [selOps, linuxRegs]) (fun _ => straightC_syscall) fun oracle t t' _ h => by

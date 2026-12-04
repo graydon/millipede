@@ -393,13 +393,13 @@ theorem cCallBlock_inv {k c i pc : Nat} {sym : String} {x : Nat} {args : List Fl
           exact ⟨ca, hca, Nat.le_of_not_lt h6, rfl, ms, hms, hs, hhs, rfl⟩
 
 /-- The count of a C call's instructions is the length of its block. -/
-theorem counts_cCall {k c : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err : String} {lvo : Option RegAlloc.LiveSets} {P : Lin.Prog}
+theorem counts_cCall {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {P : Lin.Prog}
     {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool} {d n : Nat} {args : List Flat.ExtArg}
     {ks : List CKind} (hk : cSig args = some ks) {b : List Millipede.X64.SI}
     {items : List (String × List UInt8)}
-    (h : Millipede.X64.selInstr k c mb lvo P i pc fn (.ext sym nr d args (some n)) (Compile.cPlatOf al err) =
+    (h : Millipede.X64.selInstr k c mb lvo P i pc fn (.ext sym nr d args (some n)) Compile.cPlat =
       .ok (b, items)) :
-    (Millipede.X64.counts k c mb lvo (Compile.cPlatOf al err)).ins P i pc fn (.ext sym nr d args (some n)) =
+    (Millipede.X64.counts k c mb lvo Compile.cPlat).ins P i pc fn (.ext sym nr d args (some n)) =
       b.length := by
   -- the block at position `0 0` differs from the block at `i pc` only in the names of data items
   obtain ⟨-, ha, hb⟩ := Millipede.X64.selInstr_cCall h
@@ -413,18 +413,18 @@ theorem counts_cCall {k c : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err 
     intro hs
     simp only [Millipede.X64.cCallBlock, hca, hs] at hb
     split at hb <;> simp_all
-  have h0 : Millipede.X64.selInstr k c mb none P 0 0 fn (.ext sym nr d args (some n)) (Compile.cPlatOf al err) =
+  have h0 : Millipede.X64.selInstr k c mb none P 0 0 fn (.ext sym nr d args (some n)) Compile.cPlat =
       .ok (Millipede.X64.ops (ms.flatMap (Millipede.X64.emit k c)) ++
         cLeasOf Millipede.X64.cArgRegs ca'.words ++
         .call (.sym sym) :: (hs ++ Millipede.X64.ops (Millipede.X64.stTo k c d .rax)), ca'.items) := by
     simp only [Millipede.X64.selInstr, ha, Millipede.X64.cCallBlock, hca']
     have h6' : ¬ 6 < ca'.words.length := by omega
     have hms' : Sel.PMove.seq (.inl .r10) 16 (cMoves k c ca'.words) = some ms := by rw [hmv]; exact hms
-    simp [Compile.cPlatOf, h6', hmp]
+    simp [Compile.cPlat, h6', hmp]
     split
     · rename_i heq; exact absurd (heq.symm.trans hms') (by simp)
     · rename_i ms' heq; cases heq.symm.trans hms'; simp [hhs]; rfl
-  show Millipede.X64.instrs k c mb lvo P i pc fn _ (Compile.cPlatOf al err) = _
+  show Millipede.X64.instrs k c mb lvo P i pc fn _ Compile.cPlat = _
   simp only [Millipede.X64.instrs, h0, List.length_append, List.length_cons, cLeasOf_length_erase _ _ _ he]
   rfl
 
@@ -588,12 +588,12 @@ open Millipede.X64 in
 /-- The moves of a C call's block, from a machine state related to the Lin state, put operand
 word `i` into argument register `i`, keep every register but the argument registers and `r10`,
 the memory, the world and `rsp`, and are straight-line code. -/
-theorem run_cMoves {k c : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err : String} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn}
+theorem run_cMoves {k c : Nat} {mb : Sel.Flags} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn}
     {P : Lin.Prog} {AP : Asm.Prog arch} {symTab : String → Option UInt64} {lo N : Nat}
     (hk : KC k c) {oracle : Oracle}
     {s : Lin.State} {m : MState Regs} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat}
-    (hM : Sel.MatchAt (conv k c mb (Compile.cPlatOf al err) bt lf) P AP symTab lo N s m fn f a j)
-    (hok : (selector k c mb (lf.live P) (Compile.cPlatOf al err) (Sel.fnSym P.main) P).fnOk fn = true)
+    (hM : Sel.MatchAt (conv k c mb Compile.cPlat bt lf) P AP symTab lo N s m fn f a j)
+    (hok : (selector k c mb (lf.live P) Compile.cPlat (Sel.fnSym P.main) P).fnOk fn = true)
     {ws : List CWord} (hos : ∀ o, CWord.op o ∈ ws → Lin.OpsBelow [o] fn.frame) (h6 : ws.length ≤ 6)
     {ms : List (Millipede.X64.Place × Millipede.X64.Place)}
     (hms : Sel.PMove.seq (.inl .r10) 16 (cMoves k c ws) = some ms) :
@@ -602,13 +602,13 @@ theorem run_cMoves {k c : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err : 
       (∀ i (h : i < ws.length) o, ws[i] = .op o → t₁.regs.gpr (argReg i) = o.eval s.frame) ∧
       (∀ r, r ∉ cArgRegs → r ≠ .r10 → t₁.regs.gpr r = m.regs.gpr r) ∧
       ∀ i ∈ ms.flatMap (emit k c),
-        Sel.StraightC (conv k c mb (Compile.cPlatOf al err) bt lf) linux oracle i := by
-  have hO := selOps_laws (k := k) (c := c) (mb := mb) (pl := (Compile.cPlatOf al err)) (bt := bt) (lf := lf)
+        Sel.StraightC (conv k c mb Compile.cPlat bt lf) linux oracle i := by
+  have hO := selOps_laws (k := k) (c := c) (mb := mb) (pl := Compile.cPlat) (bt := bt) (lf := lf)
     (lvo := lf.live P) (ms := Sel.fnSym P.main) (Ps := P) hk
   have hE := selOps_extP (k := k) (c := c) (mb := mb) (bt := bt) (lf := lf) (lvo := lf.live P)
-    (ms := Sel.fnSym P.main) (Ps := P) hk (platOk_linuxC true al err)
+    (ms := Sel.fnSym P.main) (Ps := P) hk (platOk_linuxC true)
   -- every move is into an argument register, from an operand's place
-  have hmsOk : ∀ p ∈ cMoves k c ws, (selOps k c mb (Compile.cPlatOf al err)).EmitOk (k + c) fn.frame p := by
+  have hmsOk : ∀ p ∈ cMoves k c ws, (selOps k c mb Compile.cPlat).EmitOk (k + c) fn.frame p := by
     intro p hp
     simp only [cMoves, List.mem_filterMap] at hp
     obtain ⟨⟨r, w⟩, hrw, hg⟩ := hp
@@ -617,15 +617,15 @@ theorem run_cMoves {k c : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err : 
     | op o =>
       cases hg
       have hr := List.of_mem_zip hrw
-      refine ⟨⟨r, rfl, ?_⟩, Sel.Ops.emitOk_place (O := selOps k c mb (Compile.cPlatOf al err)) (hos o hr.2)⟩
+      refine ⟨⟨r, rfl, ?_⟩, Sel.Ops.emitOk_place (O := selOps k c mb Compile.cPlat) (hos o hr.2)⟩
       have h1 := hr.1
       simp only [cArgRegs, List.mem_cons, List.not_mem_nil, or_false] at h1
       rcases h1 with rfl | rfl | rfl | rfl | rfl | rfl <;> exact free_of
   obtain ⟨hl, t₁, h1, h2, h3, h4, -, h5⟩ := hE.run_seq hO hM hok (tmp := .r10) free_of hms hmsOk
     (cMoves_nodup k c ws) (cMoves_ne_r10 k c ws) (t := m) rfl rfl hM.halted trivial
-  refine ⟨t₁, by rw [← emit_eq (mb := mb) (pl := (Compile.cPlatOf al err))]; exact h1, h2, h3, h4,
+  refine ⟨t₁, by rw [← emit_eq (mb := mb) (pl := Compile.cPlat)]; exact h1, h2, h3, h4,
     fun i hi o hw => ?_, fun r hr hr10 => ?_,
-    by rw [← emit_eq (mb := mb) (pl := (Compile.cPlatOf al err))]; exact hE.straight_emit hO oracle ms hl⟩
+    by rw [← emit_eq (mb := mb) (pl := Compile.cPlat)]; exact hE.straight_emit hO oracle ms hl⟩
   · exact ((h5 (argReg i) (argReg_ne_r10 i)).trans (par_cMoves_arg k c ws _ hi h6 hw)).trans
       (hO.view_place hM (hos o (hw ▸ List.getElem_mem hi)) (fun _ _ _ => rfl))
   · exact (h5 r hr10).trans (par_cMoves_other k c ws _ hr)
@@ -640,11 +640,11 @@ theorem cLeasOf_nil (rs : List Reg) : cLeasOf rs [] = [] := by simp [cLeasOf]
 
 open Millipede.X64 in
 /-- With no `lea`s, a state is a segment of no instructions to itself. -/
-theorem seg_nil {k c : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err : String} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} {oracle : Oracle}
+theorem seg_nil {k c : Nat} {mb : Sel.Flags} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} {oracle : Oracle}
     {symTab : String → Option UInt64} {refAddr : Asm.Ref → Option UInt64} {W : Nat} {rest : List SI}
     {t : MState Regs} (cy : Nat) (hc : Sel.SeqAt (A := arch) t.mem refAddr t.regs.rip rest)
     (hwx : t.mem.WxorX) :
-    Sel.Seg (A := arch) linux oracle (conv k c mb (Compile.cPlatOf al err) bt lf) symTab W t cy 0 t := by
+    Sel.Seg (A := arch) linux oracle (conv k c mb Compile.cPlat bt lf) symTab W t cy 0 t := by
   have hc0 := (Sel.seqAt_append (xs := []) asmLaws hc).1
   exact (Sel.Ops.seg_straight (is := []) asmLaws laws cy hc0 rfl hwx (by simp) rfl).1
 
@@ -652,13 +652,13 @@ open Millipede.X64 in
 /-- The `lea`s of a C call's block, from a state at their code, load the address of each constant
 buffer's data item into its register and keep every other register, the memory, the world and
 `rsp`, as one segment of straight-line code. -/
-theorem run_cLeas {k c : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err : String} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} {oracle : Oracle}
+theorem run_cLeas {k c : Nat} {mb : Sel.Flags} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} {oracle : Oracle}
     {symTab : String → Option UInt64} {refAddr : Asm.Ref → Option UInt64} {W : Nat} :
     ∀ (rs : List Reg) (ws : List CWord) (rest : List SI) (t : MState Regs) (cy : Nat),
       Sel.SeqAt (A := arch) t.mem refAddr t.regs.rip (cLeasOf rs ws ++ rest) → t.mem.WxorX →
       t.world.halted = false → (∀ r ∈ rs, r ∈ cArgRegs) → rs.Nodup →
       (∀ nm, CWord.data nm ∈ ws → refAddr (.sym nm) = some ((symTab nm).getD 0)) →
-      ∃ t', Sel.Seg (A := arch) linux oracle (conv k c mb (Compile.cPlatOf al err) bt lf) symTab W t cy
+      ∃ t', Sel.Seg (A := arch) linux oracle (conv k c mb Compile.cPlat bt lf) symTab W t cy
           (cLeasOf rs ws).length t' ∧
         t'.regs.rip = t.regs.rip + UInt64.ofNat (Asm.seqSize arch (cLeasOf rs ws)) ∧
         t'.mem = t.mem ∧ t'.world = t.world ∧
@@ -707,7 +707,7 @@ theorem run_cLeas {k c : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err : S
     subst hins
     obtain ⟨i0, rfl⟩ := List.length_eq_one_iff.1 hlen1
     obtain ⟨t1, hrun1, hm1, hw1, hsp1, hr1, hk1⟩ := hrun [] t rfl (by simp) hh
-    have hsC : ∀ i ∈ [i0], Sel.StraightC (conv k c mb (Compile.cPlatOf al err) bt lf) linux oracle i :=
+    have hsC : ∀ i ∈ [i0], Sel.StraightC (conv k c mb Compile.cPlat bt lf) linux oracle i :=
       scw fun i hi => ⟨(hpre i hi).2.1, (hpre i hi).2.2.1, by rw [(hpre i hi).2.2.2]; exact wr1 hfree⟩
     obtain ⟨S1, hpc1⟩ := Sel.Ops.seg_straight (w := W) (symTab := symTab) asmLaws laws cy ⟨[i0], code, hr, he, hcd⟩ hr hwx hsC hrun1
     -- the rest of the `lea`s from there
@@ -783,8 +783,8 @@ theorem runAt_quiet {A : Asm.Arch} {abi : Abi A.isa} {P : Lin.Prog} {AP : Asm.Pr
     exact hq i hi _ hx).symm
 
 /-- The simulation case of a call of a C function on x64 under the standard convention, for a
-program `P` selected on the platform `cPlatOf al err`, which accepts C calls in the programs that
-pass `al`, with live sets `lf` and any bottom activation `bt`. The C function `x` sits at `ag`, where its code conforms to the C ABI. From a machine state related
+program `P` selected on the platform `cPlat` with live sets `lf` and any bottom activation `bt`.
+The C function `x` sits at `ag`, where its code conforms to the C ABI. From a machine state related
 to a Lin state at a call of `x` whose argument kinds are `x`'s and whose buffers lie in live blocks,
 as Lin's step requires, with `rsp` a multiple of 16 and with the stack of the call within `bound`,
 which the stack region covers,
@@ -795,12 +795,12 @@ to destroyed locations to `cAfter s d o`, where `o` is the outcome of Lin's step
 `r` with the world extended by `es`, or, when `x` does not return, to a halted state with `o`'s
 world. Every machine state of the run has its stack pointer within `bound` below the stack top. -/
 def CCallSim.Statement : Prop :=
-  ∀ (k c : Nat) (mb : Sel.Flags) (al : Lin.Prog → Bool) (err : String) (P : Lin.Prog) (AP : Asm.Prog Millipede.X64.arch)
+  ∀ (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Millipede.X64.arch)
     (symTab : String → Option UInt64) (lo N : Nat) (Ctx : Memory → Prop) (own : UInt64 → Prop)
     (bt : Sel.Bottom) (lf : RegAlloc.LiveFn) (bound : Nat),
     Millipede.X64.KC k c → Stable Ctx →
-    Millipede.X64.SelectedWith k c mb lf P AP (Compile.cPlatOf al err) → P.Wf → bound ≤ 8 * N →
-    let C := Millipede.X64.conv k c mb (Compile.cPlatOf al err) bt lf
+    Millipede.X64.SelectedWith k c mb lf P AP Compile.cPlat → P.Wf → bound ≤ 8 * N →
+    let C := Millipede.X64.conv k c mb Compile.cPlat bt lf
     ∀ (oracle : Oracle) (m₀ : MState Regs) (s : Lin.State) (m : MState Regs) (t : Nat) (fn : Lin.Fn)
       (f : Asm.Fn Millipede.X64.arch) (a : UInt64) (j : Nat) (x : CFn) (d : Nat)
       (args : List Flat.ExtArg) (n : Nat) (ag : UInt64),
@@ -817,7 +817,7 @@ def CCallSim.Statement : Prop :=
       let o := cOutcome x s args r es
       ∃ n' m', (Sel.M (A := Millipede.X64.arch) Millipede.X64.linux).run oracle (m, t) n' =
           some (m', t + n') ∧ 0 < n' ∧
-        n' ≤ (Millipede.X64.counts k c mb (lf.live P) (Compile.cPlatOf al err)).ins P s.fn s.pc fn
+        n' ≤ (Millipede.X64.counts k c mb (lf.live P) Compile.cPlat).ins P s.fn s.pc fn
             (.ext x.sym x.noreturn d args (some n)) + x.costAt args s.frame s.mem ∧
         ((x.noreturn = false ∧ ∃ s'', (C.flex P).R (cAfter s d o) s'' ∧
             Sel.RunAt Millipede.X64.linux (Sel.ownRun Millipede.X64.linux C P AP symTab oracle m₀) s''
@@ -829,9 +829,9 @@ def CCallSim.Statement : Prop :=
 
 open Millipede.X64 in
 /-- A C call destroys every caller-saved location. -/
-theorem kill_cCall {k c : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err : String} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn}
+theorem kill_cCall {k c : Nat} {mb : Sel.Flags} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn}
     {sym : String} {nr : Bool} {d n z : Nat} {args : List Flat.ExtArg} (h1 : k ≤ z) (h2 : z < k + c) :
-    (conv k c mb (Compile.cPlatOf al err) bt lf).kill (.ext sym nr d args (some n)) z = true := by
+    (conv k c mb Compile.cPlat bt lf).kill (.ext sym nr d args (some n)) z = true := by
   first
     | simp [conv, RegAlloc.Alloc.Classes.across, cls]; omega
 
@@ -986,12 +986,12 @@ theorem cCall_bytesKept {x : CFn} {lo N j : Nat} {ag : UInt64} {vs : List UInt64
 open Millipede.X64 in
 /-- After a C call every location that survives it holds what it held before the block: a
 preserved register, which the moves and the callee keep. -/
-theorem cCall_keepLocs {k c : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err : String} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn}
+theorem cCall_keepLocs {k c : Nat} {mb : Sel.Flags} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn}
     {x : CFn} {d n : Nat} {args : List Flat.ExtArg} (hk : KC k c) {m t₁ t₃ : MState Regs}
     (hpregs : ∀ y, y < 6 → t₃.regs.gpr (preg y) = t₁.regs.gpr (preg y))
     (hother : ∀ r, r ∉ cArgRegs → r ≠ .r10 → t₁.regs.gpr r = m.regs.gpr r) :
     ∀ z, z < k + c → z ≠ d →
-      (z < k ∨ (conv k c mb (Compile.cPlatOf al err) bt lf).kill (.ext x.sym x.noreturn d args (some n)) z = false) →
+      (z < k ∨ (conv k c mb Compile.cPlat bt lf).kill (.ext x.sym x.noreturn d args (some n)) z = false) →
       t₃.regs.gpr (loc k z) = m.regs.gpr (loc k z) := by
   intro z hz _ hzk
   have hzk' : z < k := by
@@ -1164,7 +1164,7 @@ open Millipede.X64 in
 preserved registers hold the frame `f`'s slots, and whose destination lies in a block that the
 state's memory holds as Lin's memory `hp`, stores `rdx` as `hiStore` does. It is one segment of
 straight-line code that keeps every register, the world and every byte outside `hiRange`. -/
-theorem run_cHiStore {k c fr : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {err : String} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn}
+theorem run_cHiStore {k c fr : Nat} {mb : Sel.Flags} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn}
     {oracle : Oracle} {symTab : String → Option UInt64} {refAddr : Asm.Ref → Option UInt64} {W : Nat}
     {args : List Flat.ExtArg} {hs rest : List SI} (hhs : cHiStore k fr args = some hs)
     {f : Flat.Frame} {hp : Flat.Heap} {t : MState Regs}
@@ -1172,7 +1172,7 @@ theorem run_cHiStore {k c fr : Nat} {mb : Sel.Flags} {al : Lin.Prog → Bool} {e
     (hh : t.world.halted = false) (hloc : ∀ y, y < k → y < fr → t.regs.gpr (loc k y) = f y)
     (hblk : ∀ a, Flat.extHiArg args = some a → ∃ (B : UInt64) (sz : Nat), Sel.BlockOk t.mem hp B sz ∧
       B.toNat + sz ≤ 2 ^ 47 ∧ (a.eval f - B).toNat + 8 ≤ sz) (cy : Nat) :
-    ∃ t', Sel.Seg (A := arch) linux oracle (conv k c mb (Compile.cPlatOf al err) bt lf) symTab W t cy hs.length t' ∧
+    ∃ t', Sel.Seg (A := arch) linux oracle (conv k c mb Compile.cPlat bt lf) symTab W t cy hs.length t' ∧
       t'.regs.rip = t.regs.rip + UInt64.ofNat (Asm.seqSize arch hs) ∧ Memory.Frame t.mem t'.mem ∧
       (∀ y, ¬ Memory.InRange (hiRange args f).1 (hiRange args f).2 y → t'.mem.bytes y = t.mem.bytes y) ∧
       (∀ y, Memory.InRange (hiRange args f).1 (hiRange args f).2 y →
@@ -1225,15 +1225,15 @@ open Millipede.X64 in
 /-- `CCallSim.Statement` holds: the block of a C call and the callee run as the Lin step answered by
 the reply that the callee gave. The proof runs the moves, the call and the callee as one segment, and lets `Sel.Ops.sim_set` store the result and rebuild the relation. -/
 theorem ccallSim : CCallSim.Statement := by
-  intro k c mb al err P AP symTab lo N Ctx own bt lf bound hk hCtx hsel hwf hbN C oracle m₀ s m t fn f a j x d
+  intro k c mb P AP symTab lo N Ctx own bt lf bound hk hCtx hsel hwf hbN C oracle m₀ s m t fn f a j x d
     args n ag hc hM hRA hal16 hi hkind hmo hag habi hownS hnotOwn hsym hdep
-  have hO := selOps_laws (k := k) (c := c) (mb := mb) (pl := (Compile.cPlatOf al err)) (bt := bt) (lf := lf)
+  have hO := selOps_laws (k := k) (c := c) (mb := mb) (pl := Compile.cPlat) (bt := bt) (lf := lf)
     (lvo := lf.live P) (ms := Sel.fnSym P.main) (Ps := P) hk
   -- the block: the moves, the `lea`s, the call and the store of `rax`
   obtain ⟨b, hC⟩ := Sel.ctx_of asmLaws hsel.sel hwf hM hi
   obtain ⟨dd, hsi, hdata⟩ := hC.instr
   have hsi' : selInstr k c mb (lf.live P) P s.fn s.pc fn (.ext x.sym x.noreturn d args (some n))
-      (Compile.cPlatOf al err) = .ok (b, dd) := hsi
+      Compile.cPlat = .ok (b, dd) := hsi
   obtain ⟨-, -, hcb⟩ := selInstr_cCall hsi'
   obtain ⟨ca, hca, h6, hdd, ms, hms, hs, hhs, hb⟩ := cCallBlock_inv hkind hcb
   have hho : Flat.extHiArg args = none ∨ Flat.extOutArg args = none := by
@@ -1372,7 +1372,7 @@ theorem ccallSim : CCallSim.Statement := by
     -- the callee's return
     have hRt := hE.ret hP
     have hF13 : Memory.Frame m.mem t₃.mem := hmemU ▸ hRt.frame
-    have hK := cCall_keepLocs (mb := mb) (al := al) (err := err) (bt := bt) (lf := lf) (x := x) (d := d) (n := n)
+    have hK := cCall_keepLocs (mb := mb) (bt := bt) (lf := lf) (x := x) (d := d) (n := n)
       (args := args) hk hRt.pregs hotherU
     -- the store of the second word, after the call, into a live block that the call left alone
     have hc₄' : Sel.SeqAt (A := arch) t₃.mem (f.refAddr symTab a) t₃.regs.rip
