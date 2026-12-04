@@ -25,6 +25,8 @@ Theorem map:
   the root module's split as the split it takes, from `Mod.front_root`.
 - `buildParts`: a module that `Mod.compile` accepts is a compiled part, by
   `Part.compiled_of_compile`.
+- `Part.Compiled.recordDecls`: a compiled part stays compiled when `Mod.build` records the module's
+  declarations in its output.
 - `linkInOrder_of_linkImage`: `Mod.linkImage` of modules that import only from modules before them
   is `Mod.linkInOrder`, and `ModulesBuilt.importsBefore` gives that order for modules that
   `Mod.build` compiled.
@@ -205,9 +207,10 @@ theorem _root_.Millipede.ModulesBuilt.importsBefore {o : Compile.Options} {ms : 
     (hb : ModulesBuilt o ms outs) : ImportsBefore outs := by
   intro i m hm sg hsg
   have hi : i < ms.length := hb.length ▸ (List.getElem?_eq_some_iff.1 hm).1
-  obtain ⟨s, -, hc⟩ := Mod.build_ok (hb.built i ms[i] m (by simp) hm)
+  obtain ⟨s, out₀, -, hc, rfl⟩ := Mod.build_ok (hb.built i ms[i] m (by simp) hm)
   obtain ⟨imps, _, hI, -, himp, -⟩ := Mod.compile_ok hc
   obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hsg
+  change out₀.imports[g]? = some sg at hg
   rw [himp] at hg
   obtain ⟨n, -, hn⟩ := Mod.importSigs_get hI hg
   -- the signature is an export of a module before `i`
@@ -242,10 +245,12 @@ evidence). -/
 structure PartsBuilt (o : Compile.Options) (ms : List ModSrc) (parts : List Part) : Prop where
   /-- one part per module -/
   length : parts.length = ms.length
-  /-- part `i` is module `i`'s front and compile, and is compiled -/
+  /-- part `i` is module `i`'s front and compile, with the module's declarations recorded, and is
+  compiled -/
   part : ∀ (i : Nat) (m : ModSrc) (P : Part), ms[i]? = some m → parts[i]? = some P →
-    P.o = o ∧ P.Compiled ∧ Mod.front o m = .ok P.s ∧
-      Mod.compile (Mod.x64Tgt o) o P.s (Mod.sigsOf ((outsOf parts).take i)) = .ok P.out
+    P.o = o ∧ P.Compiled ∧ Mod.front o m = .ok P.s ∧ ∃ out₀,
+      Mod.compile (Mod.x64Tgt o) o P.s (Mod.sigsOf ((outsOf parts).take i)) = .ok out₀ ∧
+      P.out = out₀.recordDecls m.decls
 
 /-- In a link of modules that `Mod.build` compiled, whose sources fit together, every import can
 stand for its signature and resolves to an earlier module's export with a source (`SrcLink`),
@@ -255,6 +260,13 @@ def BuildSrcLink.Statement : Prop :=
     LinkSrc ms → LinkSrcEq ms →
     SrcLink (linkMods parts) fun i => ((ms[i]?).map ModSrc.extras).getD []
 
+/-- A compiled part stays compiled when its output records other declarations, since no fact of
+`Part.Compiled` reads them. -/
+theorem Part.Compiled.recordDecls {P : Part} (C : P.Compiled) (decls : List (String × Mod.Decl)) :
+    ({ P with out := P.out.recordDecls decls } : Part).Compiled :=
+  ⟨⟨C.run.passes, C.run.exports, C.run.stackLe, C.run.pins, C.run.base, C.run.names, C.run.noEntry, C.run.emit,
+    C.run.guard, C.run.hasMain, C.run.noC, C.run.opts⟩, C.sel, C.live, C.ar, C.cg, C.noLent⟩
+
 /-- The outputs of modules that `Mod.build` compiled are the outputs of compiled parts, given
 `BuildParts.Statement`. -/
 theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : List ModSrc}
@@ -262,12 +274,15 @@ theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : Li
     ∃ parts, PartsBuilt o ms parts ∧ outsOf parts = outs := by
   -- one compiled part for each module, chosen from its build
   have key : ∀ i (hi : i < ms.length), ∃ P : Part, P.o = o ∧ P.Compiled ∧ Mod.front o ms[i] = .ok P.s ∧
-      Mod.compile (Mod.x64Tgt o) o P.s (Mod.sigsOf (outs.take i)) = .ok P.out ∧
+      (∃ out₀, Mod.compile (Mod.x64Tgt o) o P.s (Mod.sigsOf (outs.take i)) = .ok out₀ ∧
+        P.out = out₀.recordDecls ms[i].decls) ∧
       P.out = outs[i]'(hb.length ▸ hi) := fun i hi => by
-    obtain ⟨s, hf, hc⟩ := Mod.build_ok (hb.built i ms[i] (outs[i]'(hb.length ▸ hi)) (by simp) (by simp))
-    obtain ⟨P, ho, hs, hout, hC⟩ := hP o s _ _ hc
+    obtain ⟨s, out₀, hf, hc, hout⟩ := Mod.build_ok (hb.built i ms[i] (outs[i]'(hb.length ▸ hi)) (by simp) (by simp))
+    obtain ⟨P, ho, hs, hP0, hC⟩ := hP o s _ _ hc
     subst hs
-    exact ⟨P, ho, hC, hf, hout ▸ hc, hout⟩
+    -- the part of the compile, with the module's declarations recorded in its output
+    exact ⟨{ P with out := P.out.recordDecls ms[i].decls }, ho, hC.recordDecls _, hf,
+      ⟨out₀, hc, by simp [hP0]⟩, by simp [hP0, hout]⟩
   let parts := List.ofFn fun i : Fin ms.length => Classical.choose (key i i.2)
   have hout : outsOf parts = outs := by
     apply List.ext_getElem (by simp [parts, outsOf, hb.length])

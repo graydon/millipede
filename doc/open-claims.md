@@ -106,11 +106,13 @@ affected.
 - A module refuses a call that passes reference arguments to a function of another module
   (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
   parameters are all words kept in frame slots.
-- `Mod.build` refuses most module sources that `#mp_mod_srcs` writes for a program whose modules
-  call one another's reference functions or generic instances, such as seven of the eleven
-  modules of `Examples.Httpd` and the root module of `Tests.Sep.C` (Tests/ModSrcs.lean): the
-  front's checks `Mod.openCheck` and `Mod.foldCheck` (Millipede/Top/Modules.lean) refuse imports
-  with reference arguments, lowerings `f#h` and instances, although `LinkSrc` is proved for them.
+- `Mod.build` (Millipede/Top/ModFront.lean) refuses every module of `Examples.Httpd` and of
+  `Tests.Sep.C` that `#mp_mod_srcs` writes (Tests/ModSrcs.lean). An export with a reference to a
+  type laid out as cells, an array or a slice, is refused (`ModSrc.exportFits`), because a call may
+  pass a slice view of fewer bytes than a C caller lends; this refuses `Tests.Sep.A` and eight
+  modules of the server. The front's checks `Mod.openCheck` and `Mod.foldCheck`
+  (Millipede/Top/Modules.lean) refuse imports with reference arguments, lowerings `f#h` and
+  instances, which refuses the others, although `LinkSrc` is proved for them.
 - A module compile puts no `y := 0` at a function's entry for a slot that the function reads before
   writing it, as the whole-program allocator does (`RegAlloc.Alloc.entryZeros`), so the slot is
   live at entry, the allocator keeps it in a register, and `Mod.compile` refuses an entry function
@@ -414,4 +416,4 @@ The following duplication is kept on purpose, except the first item, which is to
   `*_shrinks` lemmas) repeat the per-function steps of the whole-program stack lemmas in
   Millipede/RegAlloc (`stackBytes_le_of`, `Passed.stackBytes_le`, `stackBytes_le`), which stay
   separate because restating those as corollaries rebuilds the whole library and its other targets.
-- `Mod.linkChecks` — Millipede/Object/Module.lean — refuses an import whose recorded declaration (`Mod.Decl`, a Lean name and hash) differs from the one its exporting module was built from, and trusts that equal names and hashes mean one declaration. The frontend does not yet fill `Src.decls`, so every recorded declaration is absent and the comparison accepts every link until `#mp_emit_modules` records them.
+- `Mod.linkChecks` — Millipede/Object/Module.lean — refuses an import whose recorded declaration (`Mod.Decl`, a Lean name and hash) differs from the one its exporting module was built from, and trusts that equal names and hashes mean one declaration. `Mod.build` records the declarations of its module's source (`ModSrc.decls`, which `#mp_mod_srcs` fills), while `#mp_emit_modules` records none, so the comparison accepts every link of its units.

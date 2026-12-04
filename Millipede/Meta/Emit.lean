@@ -328,7 +328,7 @@ syntax (name := mpModSrcs) "#mp_mod_srcs " ident : command
 
 /-- The declaration that the function of table name `n` was built from: the `mp def` that `n`
 names, or whose instance it is. -/
-def declRefOf (env : Environment) (n : String) : Option Mod.DeclRef := do
+def declRefOf (env : Environment) (n : String) : Option Mod.Decl := do
   let d := (siteBase n).toName
   let ci ← env.find? d
   some { name := d.toString, hash := mixHash (hash ci.type) (hash (ci.value?.getD (mkConst d))) }
@@ -360,10 +360,10 @@ def modPlans (env : Environment) (g : Mod.CallGraph) (modOf : String → String)
 
 /-- The term of a plan. -/
 def planExpr (pl : Mod.Plan) : TermElabM Expr := do
-  let declTy := mkApp2 (Lean.mkConst ``Prod [0, 0]) (Lean.mkConst ``String) (Lean.mkConst ``Mod.DeclRef)
+  let declTy := mkApp2 (Lean.mkConst ``Prod [0, 0]) (Lean.mkConst ``String) (Lean.mkConst ``Mod.Decl)
   let decls ← mkListLit declTy (pl.decls.map fun (n, d) =>
-    mkApp4 (Lean.mkConst ``Prod.mk [0, 0]) (Lean.mkConst ``String) (Lean.mkConst ``Mod.DeclRef) (toExpr n)
-      (mkApp2 (Lean.mkConst ``Mod.DeclRef.mk) (toExpr d.name) (toExpr d.hash)))
+    mkApp4 (Lean.mkConst ``Prod.mk [0, 0]) (Lean.mkConst ``String) (Lean.mkConst ``Mod.Decl) (toExpr n)
+      (mkApp2 (Lean.mkConst ``Mod.Decl.mk) (toExpr d.name) (toExpr d.hash)))
   pure <| mkAppN (Lean.mkConst ``Mod.Plan.mk) #[toExpr pl.name, toExpr pl.own, toExpr pl.exports,
     toExpr pl.imports, toExpr pl.isRoot, decls]
 

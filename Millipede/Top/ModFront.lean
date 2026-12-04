@@ -2,6 +2,7 @@ module
 
 public import Millipede.Top.Modules
 public import Millipede.Extern.CExt
+public import Millipede.Compile.RefDef
 
 @[expose] public section
 
@@ -19,7 +20,15 @@ the imported functions as added functions whose bodies the passes keep at their 
 it, splits off the functions of the imports and returns the module's own unit. A module with a
 root program is compiled as that program, whose module holds the entry function. A module without
 one is compiled as a program that does nothing, with its own functions added, so each of them is
-lowered and exported. `Mod.build` then compiles the unit with `Mod.compile`.
+lowered and exported. `Mod.build` then compiles the unit with `Mod.compile` and records the
+module's declarations in the output.
+
+Before the front, `Mod.build` refuses a module unless every export can cross a module boundary and
+every import's block fits in the stack its signature records. An export crosses when each parameter
+passed by value is kept in a frame slot and no reference parameter has a type laid out as cells,
+which `ModSrc.ExportsFit` states. A call of an import pushes the block of the import's reference
+view, or of a call by value for a function without reference parameters, and `ModSrc.ImportBlocksFit`
+says that block fits. `Mod.build_fits` gives both facts from a successful build.
 
 The front keeps every import from the inliner, so a call of an imported function stays a call into
 the module that exports it, while the module's own functions may still be inlined. The own
@@ -28,17 +37,6 @@ optimise only the root program and the functions it reaches.
 -/
 
 namespace Millipede
-
-/-- The Lean declaration that a function of a module was built from: its full name and a hash of
-its type and value. This is data, which the module's object is to record so that the link can
-compare the declaration an importer took a function to be with the one its exporter was built
-from. -/
-structure Mod.DeclRef where
-  /-- the declaration's full Lean name -/
-  name : String
-  /-- a hash of the declaration's type and value -/
-  hash : UInt64
-deriving Repr, Inhabited, DecidableEq
 
 /-- The source of one module as its compiler sees it. This is data. -/
 structure ModSrc where
@@ -56,10 +54,124 @@ structure ModSrc where
   root : Option Program
   /-- the declaration that each own function and each import was built from, by table name, for
   the functions whose declaration the emitter knows -/
-  decls : List (String × Mod.DeclRef) := []
+  decls : List (String × Mod.Decl) := []
+  /-- the reference view of each own function and import with reference parameters, which gives
+  the modes of its parameters -/
+  refs : List RefDef := []
 
 /-- Function `f` is one of the module's own functions and is exported. -/
 def ModSrc.Public (m : ModSrc) (f : FnDef) : Prop := f ∈ m.own ∧ f.name ∈ m.exports
+
+/-- The reference view that module `m` records for the function named `n`, if it has reference
+parameters. -/
+def ModSrc.refOf (m : ModSrc) (n : String) : Option RefDef := m.refs.find? (·.name == n)
+
+/-- Whether a value of type `t` is laid out as a run of cells, which a slice may view in part. -/
+def Ty.isSlots (t : Ty) : Bool :=
+  match t.data.shape with
+  | .slots _ _ => true
+  | _ => false
+
+/-- The parameters of reference function `d` can cross a module boundary (proof-only evidence):
+every parameter passed by value is a word that the function keeps in a frame slot, so a caller
+passes its value, and no reference parameter has a type laid out as cells, because a call may pass
+such a parameter a slice view that covers fewer bytes than the type, while a C caller lends the
+whole type. -/
+structure RefDef.ParamsFit (d : RefDef) : Prop where
+  /-- every parameter passed by value is kept in a frame slot -/
+  ownSlots : ∀ j, d.modes.kinds[j]? = some .own → d.body.wordParam j = true
+  /-- no reference parameter has a type laid out as cells -/
+  refsWhole : ∀ (j : Nat) (k : Mode) (t : Ty), d.modes.kinds[j]? = some k → k ≠ .own →
+    d.params[j]? = some t → ∀ (cnt : Nat) (sh : Shape), t.data.shape ≠ .slots cnt sh
+
+/-- Whether parameter `j` of reference function `d` can cross a module boundary, as
+`RefDef.ParamsFit` says. -/
+def RefDef.paramFits (d : RefDef) (j : Nat) : Bool :=
+  match d.modes.kinds[j]?, d.params[j]? with
+  | some .own, _ => d.body.wordParam j
+  | some _, some t => !t.isSlots
+  | _, _ => true
+
+/-- Whether the export named `n` of module `m` can cross a module boundary: for a reference
+function, `RefDef.paramFits` of each parameter, and for a function with value parameters only,
+every parameter kept in a frame slot. -/
+def ModSrc.exportFits (m : ModSrc) (n : String) : Bool :=
+  match m.refOf n with
+  | some d => (List.range d.params.length).all d.paramFits
+  | none => match m.own.get? n with
+    | some f => (List.range f.params.length).all f.body.wordParam
+    | none => false
+
+/-- Every export of module `m` can cross a module boundary (proof-only evidence): a reference
+function meets `RefDef.ParamsFit`, and a function with value parameters only is one of the module's
+own functions and keeps every parameter in a frame slot. -/
+def ModSrc.ExportsFit (m : ModSrc) : Prop :=
+  ∀ n ∈ m.exports, (∀ d, m.refOf n = some d → d.ParamsFit) ∧
+    (m.refOf n = none → ∃ f, m.own.get? n = some f ∧ ∀ j, j < f.params.length → f.body.wordParam j = true)
+
+/-- A reference function whose every parameter passes `RefDef.paramFits` meets
+`RefDef.ParamsFit`. -/
+theorem RefDef.paramsFit_of {d : RefDef} (h : ∀ j, j < d.params.length → d.paramFits j = true) :
+    d.ParamsFit := by
+  have hlen : ∀ {ps os : List Ty} (md : RModes ps os), md.kinds.length = ps.length := by
+    intro ps os md; induction md <;> simp_all [RModes.kinds]
+  constructor
+  · intro j hj
+    have hlt : j < d.params.length := hlen d.modes ▸ (List.getElem?_eq_some_iff.1 hj).1
+    have := h j hlt
+    simp only [RefDef.paramFits, hj] at this
+    exact this
+  · intro j k t hk hne ht cnt sh hs
+    have hlt : j < d.params.length := (List.getElem?_eq_some_iff.1 ht).1
+    have := h j hlt
+    cases k <;> simp_all [RefDef.paramFits, Ty.isSlots]
+
+/-- What `ModSrc.exportFits` accepts: the export meets `ModSrc.ExportsFit`'s clause for its
+name. -/
+theorem ModSrc.exportFits_spec {m : ModSrc} {n : String} (h : m.exportFits n = true) :
+    (∀ d, m.refOf n = some d → d.ParamsFit) ∧
+      (m.refOf n = none → ∃ f, m.own.get? n = some f ∧ ∀ j, j < f.params.length → f.body.wordParam j = true) := by
+  unfold ModSrc.exportFits at h
+  cases hr : m.refOf n with
+  | some d =>
+    simp only [hr, List.all_eq_true, List.mem_range] at h
+    exact ⟨fun d' hd => (by cases hd; exact RefDef.paramsFit_of h), fun h' => (by cases h')⟩
+  | none =>
+    simp only [hr] at h
+    refine ⟨fun _ h' => (by cases h'), fun _ => ?_⟩
+    cases hf : m.own.get? n with
+    | none => simp [hf] at h
+    | some f =>
+      simp only [hf, List.all_eq_true, List.mem_range] at h
+      exact ⟨f, rfl, h⟩
+
+/-- The block that a call of import `f` of module `m` pushes: the block of its reference view when
+`m` records one, and the block of a call by value otherwise. -/
+def ModSrc.importBlock (m : ModSrc) (f : FnDef) : Nat :=
+  match m.refOf f.name with
+  | some d => d.frame.data
+  | none => (Flat.callFrame f.body).data
+
+/-- Each import of module `m` whose signature `sigs` gives has a block that fits in the signature's
+recorded stack (proof-only evidence). The exporter's stack then holds the block the importer
+pushes for each call, whichever definition the exporter compiled. -/
+def ModSrc.ImportBlocksFit (m : ModSrc) (sigs : String → Option Mod.Sig) : Prop :=
+  ∀ f ∈ m.imports, ∀ sg, sigs f.name = some sg → m.importBlock f ≤ sg.stack
+
+/-- The first import of module `m` whose block does not fit in the stack that its signature in
+`sigs` records. -/
+def ModSrc.firstBlockOver (m : ModSrc) (sigs : String → Option Mod.Sig) : Option String :=
+  (m.imports.find? fun f => match sigs f.name with
+    | some sg => !decide (m.importBlock f ≤ sg.stack)
+    | none => false).map (·.name)
+
+/-- When no import's block is over, every import's block fits. -/
+theorem ModSrc.importBlocksFit_of {m : ModSrc} {sigs : String → Option Mod.Sig}
+    (h : m.firstBlockOver sigs = none) : m.ImportBlocksFit sigs := by
+  intro f hf sg hs
+  unfold ModSrc.firstBlockOver at h
+  have := List.find?_eq_none.1 (Option.map_eq_none_iff.1 h) f hf
+  simpa [hs] using this
 
 namespace Mod
 
@@ -133,12 +245,36 @@ def front (o : Compile.Options) (m : ModSrc) : Except String Src := do
     | some s => pure s
     | none => throw s!"module {m.name}: no functions"
 
+/-- Output `out` with the declarations `decls` recorded for its exports and imports, each found by
+its name, so that the link compares the declaration an importer was built against with the one its
+exporter was built from. -/
+def Out.recordDecls (out : Out) (decls : List (String × Decl)) : Out :=
+  let declOf := fun n => (decls.find? (·.1 == n)).map (·.2)
+  { out with expDecls := out.exports.map (declOf ·.name), impDecls := out.imports.map (declOf ·.name) }
+
 /-- The compiler of one module for x64 Linux: from options `o`, the module's source `m` and the
 signatures `sigs` of the functions that earlier modules export, it compiles the unit that
-`Mod.front` gives with `Mod.compile`, or refuses. -/
+`Mod.front` gives with `Mod.compile`, or refuses, and records the declarations `m.decls` in the
+output. -/
 def build (o : Compile.Options) (m : ModSrc) (sigs : String → Option Sig) : Except String Out := do
+  unless m.exports.all m.exportFits do
+    throw s!"module {m.name}: export {(m.exports.find? (!m.exportFits ·)).getD ""} has a parameter by value that is not kept in a frame slot or a reference to cells, which cannot cross a module boundary"
+  if let some f := m.firstBlockOver sigs then
+    throw s!"module {m.name}: the block that a call of import {f} pushes exceeds the stack its signature records"
   let s ← front o m
-  compile (x64Tgt o) o s sigs
+  let out ← compile (x64Tgt o) o s sigs
+  pure (out.recordDecls m.decls)
+
+/-- A successful build checked that every export of the module can cross a module boundary and
+that the block of each import fits in the stack its signature records. -/
+theorem build_fits {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
+    (h : build o m sigs = .ok out) : m.ExportsFit ∧ m.ImportBlocksFit sigs := by
+  unfold build at h
+  -- each check refuses unless it holds
+  cases hx : m.exports.all m.exportFits <;> cases hb : m.firstBlockOver sigs <;>
+    simp only [hx, hb, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
+      ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
+  exact ⟨fun n hn => ModSrc.exportFits_spec (List.all_eq_true.1 hx n hn), ModSrc.importBlocksFit_of hb⟩
 
 /-- The signature of each function that one of the compiled modules `outs` exports, from the first
 module that exports it. -/
@@ -150,13 +286,24 @@ signatures that the modules before it export, or the first refusal. -/
 def buildAll (o : Compile.Options) (ms : List ModSrc) : Except String (List Out) :=
   ms.foldlM (fun outs m => do pure (outs ++ [← build o m (sigsOf outs)])) []
 
-/-- A successful build compiled the unit of a successful front. -/
+/-- A successful build compiled the unit of a successful front and recorded the module's
+declarations in the compile's output. -/
 theorem build_ok {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
-    (h : build o m sigs = .ok out) : ∃ s, front o m = .ok s ∧ compile (x64Tgt o) o s sigs = .ok out := by
+    (h : build o m sigs = .ok out) : ∃ s out₀, front o m = .ok s ∧ compile (x64Tgt o) o s sigs = .ok out₀ ∧
+      out = out₀.recordDecls m.decls := by
   unfold build at h
+  -- the two checks before the front
+  cases hx : m.exports.all m.exportFits <;> cases hb : m.firstBlockOver sigs <;>
+    simp only [hx, hb, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
+      ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
   cases hf : front o m with
   | error e => simp [hf, bind, Except.bind] at h
-  | ok s => exact ⟨s, rfl, by simpa [hf, bind, Except.bind] using h⟩
+  | ok s =>
+    cases hc : compile (x64Tgt o) o s sigs with
+    | error e => simp [hf, hc, bind, Except.bind] at h
+    | ok out₀ =>
+      simp only [hf, hc, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+      exact ⟨s, out₀, rfl, hc, h.symm⟩
 
 /-- A successful front ran `Mod.driverSplit` on the module's program with its added functions, and
 returned one of the units of that split: the last when the module has a root program, and the

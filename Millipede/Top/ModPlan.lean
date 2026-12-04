@@ -108,7 +108,13 @@ structure Plan where
   /-- whether the module holds the root program -/
   isRoot : Bool
   /-- the declaration that each own function and each import was built from, by table name -/
-  decls : List (String × DeclRef) := []
+  decls : List (String × Decl) := []
+
+/-- The reference views of the functions that the program `p` and the functions of its table `T`
+call with reference arguments, each name once, from its first call site. -/
+def refDefsOf (p : Program) (T : FnTable) : List RefDef :=
+  (p.init.refCalls ++ p.step.refCalls ++ T.flatMap (·.body.refCalls)).foldl
+    (fun acc d => if acc.any (·.name == d.name) then acc else acc ++ [d]) []
 
 /-- The source of the module that plan `pl` describes, over the table `T` of the program `p`. -/
 def Plan.src (p : Program) (T : FnTable) (pl : Plan) : ModSrc where
@@ -119,6 +125,7 @@ def Plan.src (p : Program) (T : FnTable) (pl : Plan) : ModSrc where
   cImports := []
   root := if pl.isRoot then some p else none
   decls := pl.decls
+  refs := (refDefsOf p T).filter fun d => (pl.own ++ pl.imports).any fun k => (fnAt T k).name == d.name
 
 /-- A function of a program's table and the names of the functions its body calls. This is
 data. -/

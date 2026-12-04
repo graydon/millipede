@@ -57,4 +57,26 @@ def outs : Except String (List Mod.Out) := outsWith {}
 #guard_msgs in
 #eval (Mod.build {} { modA with exports := ["g"] } fun _ => none).toBool
 
+/-- The two modules compiled with the declarations `da` recorded for `f` in `A` and `dr` in the
+root module, and linked. -/
+def linkDecls (da dr : Mod.Decl) : Except String Image := do
+  let a ← Mod.build {} { modA with decls := [(fDef.name, da)] } fun _ => none
+  let r ← Mod.build {} { modRoot with decls := [(fDef.name, dr)] } fun n => a.exports.find? (·.name == n)
+  Mod.linkImage (Mod.x64Tgt {}) [a, r]
+
+-- The link accepts an import built against the declaration its exporter was built from, and
+-- refuses one built against a declaration of another hash.
+#guard (linkDecls ⟨"A.f", 1⟩ ⟨"A.f", 1⟩).toBool
+#guard !(linkDecls ⟨"A.f", 1⟩ ⟨"A.f", 2⟩).toBool
+
+/-- The signatures of `A`'s exports with a recorded stack of no bytes. -/
+def zeroStack : Except String (String → Option Mod.Sig) := do
+  let a ← Mod.build {} modA fun _ => none
+  pure fun n => (a.exports.find? (·.name == n)).map ({ · with stack := 0 })
+
+-- The root module is refused against a signature of `f` whose recorded stack does not hold the
+-- block that a call of `f` pushes, which the compile of its unit alone would accept.
+#guard !(do Mod.build {} modRoot (← zeroStack)).toBool
+#guard (do Mod.compile (Mod.x64Tgt {}) {} (← Mod.front {} modRoot) (← zeroStack)).toBool
+
 end Millipede.Tests.ModFront

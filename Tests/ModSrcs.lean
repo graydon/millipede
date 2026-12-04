@@ -39,8 +39,15 @@ theorem sepC_linkSrc : LinkSrc Sep.C.prog.modSrcs := LinkSrc.of_resolved Sep.C.p
 #guard_msgs in
 #eval Sep.C.prog.modPlans.map fun pl => (pl.name, pl.exports.length, pl.imports.length, pl.decls.length, pl.isRoot)
 
--- `A` and `B` compile alone, `B` against the signatures that `A` exports.
-#guard (Mod.buildAll {} (Sep.C.prog.modSrcs.take 2)).toBool
+-- `A` records the reference view of `sum2`, which `C` calls. `A` is refused, because `sum2` takes a
+-- slice, which a call may pass a view of fewer bytes than a C caller lends.
+#guard Sep.C.prog.modSrcs.map (·.refs.map (·.name)) ==
+  [["Millipede.Tests.Sep.A.sum2"], [], ["Millipede.Tests.Sep.C.cStep", "Millipede.Tests.Sep.A.sum2"]]
+/-- info: Except.error "module Tests.Sep.A: export Millipede.Tests.Sep.A.sum2 has a parameter by value that is not kept in a frame slot or a reference to cells, which cannot cross a module boundary" -/
+#guard_msgs in
+#eval match Sep.C.prog.modSrcs with
+  | a :: _ => (Mod.build {} a fun _ => none).map fun _ => ()
+  | [] => .ok ()
 
 -- The check behind the proof refuses the modules in the reverse order, where `B` imports from `A`
 -- after it, and refuses a plan that imports one of its own functions.
@@ -59,5 +66,9 @@ theorem httpd_linkSrc : LinkSrc Httpd.httpd.modSrcs := LinkSrc.of_resolved Httpd
   "Examples.Httpd.Headers", "Examples.Httpd.Server", "Examples.Httpd.Main"] -/
 #guard_msgs in
 #eval Httpd.httpd.modPlans.map (·.name)
+
+-- Every module of the HTTP server that exports a function taking a reference to an array is
+-- refused, so of the first two modules neither compiles.
+#guard Httpd.httpd.modSrcs.take 2 |>.all fun m => !(Mod.build {} m fun _ => none).toBool
 
 end Millipede.Tests.ModSrcs
