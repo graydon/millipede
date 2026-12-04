@@ -99,11 +99,18 @@ def invTac (f : FnInfo) (step : Bool) (g : Expr) : TermElabM Syntax := do
     by $vc:tactic⟩))
   else `(tactic| (intros; $vc:tactic))
 
+/-- The number of bits `b` of the conjunct `Word.max = 2^b - 1` of `f`'s `requires`, or `none`
+when it has no such conjunct. -/
+def widthOf (f : Name) : CoreM (Option Nat) := do
+  let some v := ((← getEnv).find? (f ++ `SafeGoal)).bind (·.value?) | return none
+  let some eq := v.find? fun x => x.isAppOfArity ``Eq 3 && x.appFn!.appArg!.isConstOf ``Word.max
+    | return none
+  let some n ← (Meta.evalNat eq.appArg!).run' | return none
+  return some (Nat.log2 (n + 1))
+
 /-- Whether `f`'s `requires` has a conjunct `Word.max = n`, which `requires Word.max = 2^64 - 1`
 states for a function that needs 64-bit sizes. -/
-def needsWidth (f : Name) : CoreM Bool := do
-  let some v := ((← getEnv).find? (f ++ `SafeGoal)).bind (·.value?) | return false
-  return (v.find? fun x => x.isAppOfArity ``Eq 3 && x.appFn!.appArg!.isConstOf ``Word.max).isSome
+def needsWidth (f : Name) : CoreM Bool := return (← widthOf f).isSome
 
 /-- The chain of calls from `f` down to the function whose own obligations need the `requires
 Word.max = …` that `f` states, each function in it stating the same, or `[]` when `f` does not
@@ -124,7 +131,8 @@ def widthWhy (fi fs : Name) : CoreM String := do
     let ch ← withoutExporting (widthChain f)
     unless ch.isEmpty do
       let names := ch.map fun n => s!"`{n}`"
-      return s!"{names.head!} requires `Word.max = 2^64 - 1`" ++
+      let bits := (← widthOf ch.getLast!).getD 64
+      return s!"{names.head!} requires `Word.max = 2^{bits} - 1`" ++
         (if ch.length > 1 then s!", through {" → ".intercalate names}" else "")
   return ""
 

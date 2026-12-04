@@ -57,7 +57,8 @@ mp def thinStep (r : &mut WR) requires Word.max = 2 ^ 32 - 1 : Unit := do
   r.n := r.n % 65536
   ()
 
-#guard_msgs (drop info) in
+/-- info: `thinProg` is proved safe only for 32-bit sizes, as `Millipede.Tests.Widths.thinProg.safe32`, and is compiled only for such targets: `Millipede.Tests.Widths.thinStep` requires `Word.max = 2^32 - 1` -/
+#guard_msgs in
 mp program thinProg (root : WR) init wInit step thinStep
 
 /-! ## Build units
