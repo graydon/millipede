@@ -29,9 +29,13 @@ the calls of those functions.
 Before the front, `Mod.build` refuses a module unless every export can cross a module boundary and
 every import's block fits in the stack its signature records. An export crosses when each parameter
 passed by value is kept in a frame slot and no reference parameter has a type laid out as cells,
-which `ModSrc.ExportsFit` states. A call of an import pushes the block of the import's reference
+which `ModSrc.ExportsFit` states. An export must also take only words and return no result
+through memory, because the front compiles every function of a library module as a callee by value,
+so its code would read the address that a reference parameter's caller passes as the value itself
+(`ModSrc.exportWords`). A call of an import pushes the block of the import's reference
 view, or of a call by value for a function without reference parameters, and `ModSrc.ImportBlocksFit`
-says that block fits. `Mod.build_fits` gives both facts from a successful build.
+says that block fits. `Mod.build_fits` gives both facts from a successful build, and
+`Mod.build_words` gives the exports' word conventions.
 
 The front keeps every import from the inliner, so a call of an imported function stays a call into
 the module that exports it, while the module's own functions may still be inlined. The own
@@ -130,6 +134,30 @@ def ModSrc.exportMisfit (m : ModSrc) (n : String) : String :=
   | none => match m.own.get? n with
     | some f => s!"export {n}: parameter {((List.range f.params.length).find? (!f.body.wordParam ·)).getD 0} is passed by value and not kept in a frame slot"
     | none => s!"export {n} is not one of the module's functions"
+
+/-- Whether the export named `n` of module `m` takes only words and returns no result through
+memory, by the convention its signature records. The front compiles every function of a library
+module as a callee by value, so an export whose signature records a reference parameter or a
+hidden result pointer would read an address where its code expects a value. -/
+def ModSrc.exportWords (m : ModSrc) (n : String) : Bool :=
+  match m.convOf n with
+  | some c => c.kinds.all (· == .word) && c.ret != .ptr
+  | none => true
+
+/-- Why the export named `n` of module `m` fails `ModSrc.exportWords`. -/
+def ModSrc.exportWordsMisfit (m : ModSrc) (n : String) : String :=
+  match m.convOf n with
+  | some c => if c.kinds.all (· == .word) then s!"export {n} returns its result through memory"
+    else s!"export {n} takes a reference parameter"
+  | none => s!"export {n}"
+
+/-- What `ModSrc.exportWords` accepts: the convention recorded for the export takes only words. -/
+theorem ModSrc.exportWords_spec {m : ModSrc} {n : String} (h : m.exportWords n = true) :
+    ∀ c, m.convOf n = some c → c.Words := by
+  intro c hc
+  simp only [ModSrc.exportWords, hc, Bool.and_eq_true, List.all_eq_true, beq_iff_eq,
+    bne_iff_ne, ne_eq] at h
+  exact ⟨h.1, h.2⟩
 
 /-- Every export of module `m` can cross a module boundary (proof-only evidence): a reference
 function meets `RefDef.ParamsFit`, and a function with value parameters only is one of the module's
@@ -305,6 +333,8 @@ one that declares C functions with `Mod.compileC` against those declarations, wh
 def build (o : Compile.Options) (m : ModSrc) (sigs : String → Option Sig) : Except String Out := do
   unless m.exports.all m.exportFits do
     throw s!"module {m.name}: {m.exportMisfit ((m.exports.find? (!m.exportFits ·)).getD "")}, which cannot cross a module boundary"
+  unless m.exports.all m.exportWords do
+    throw s!"module {m.name}: {m.exportWordsMisfit ((m.exports.find? (!m.exportWords ·)).getD "")}, which separately compiled modules do not support yet"
   if let some f := m.firstBlockOver sigs then
     throw s!"module {m.name}: the block that a call of import {f} pushes exceeds the stack its signature records"
   let s ← front o m
@@ -317,10 +347,22 @@ theorem build_fits {o : Compile.Options} {m : ModSrc} {sigs : String → Option 
     (h : build o m sigs = .ok out) : m.ExportsFit ∧ m.ImportBlocksFit sigs := by
   unfold build at h
   -- each check refuses unless it holds
-  cases hx : m.exports.all m.exportFits <;> cases hb : m.firstBlockOver sigs <;>
-    simp only [hx, hb, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
+  cases hx : m.exports.all m.exportFits <;> cases hw : m.exports.all m.exportWords <;>
+    cases hb : m.firstBlockOver sigs <;>
+    simp only [hx, hw, hb, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
       ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
   exact ⟨fun n hn => ModSrc.exportFits_spec (List.all_eq_true.1 hx n hn), ModSrc.importBlocksFit_of hb⟩
+
+/-- A successful build recorded for each export a convention that takes only words and returns no
+result through memory, because the build refuses any other export. -/
+theorem build_words {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
+    (h : build o m sigs = .ok out) : ∀ n ∈ m.exports, ∀ c, m.convOf n = some c → c.Words := by
+  unfold build at h
+  -- the check of the exports' conventions refuses unless it holds
+  cases hx : m.exports.all m.exportFits <;> cases hw : m.exports.all m.exportWords <;>
+    simp only [hx, hw, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
+      ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
+  exact fun n hn => ModSrc.exportWords_spec (List.all_eq_true.1 hw n hn)
 
 /-- The signature of each function that one of the compiled modules `outs` exports, from the first
 module that exports it. -/
@@ -341,8 +383,9 @@ theorem build_run {o : Compile.Options} {m : ModSrc} {sigs : String → Option S
         .ok out₀ ∧ out = out₀.recordDecls m.decls := by
   unfold build at h
   -- the two checks before the front
-  cases hx : m.exports.all m.exportFits <;> cases hb : m.firstBlockOver sigs <;>
-    simp only [hx, hb, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
+  cases hx : m.exports.all m.exportFits <;> cases hw : m.exports.all m.exportWords <;>
+    cases hb : m.firstBlockOver sigs <;>
+    simp only [hx, hw, hb, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
       ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
   cases hf : front o m with
   | error e => simp [hf] at h

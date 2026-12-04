@@ -125,6 +125,11 @@ affected.
   modules of the server. The front's checks `Mod.openCheck` and `Mod.foldCheck`
   (Millipede/Top/Modules.lean) refuse imports with reference arguments, lowerings `f#h` and
   instances, which refuses the others, although `LinkSrc` is proved for them.
+- `Mod.build` (Millipede/Top/ModFront.lean) refuses an export whose recorded convention takes a
+  reference or slice parameter or returns its result through a result pointer
+  (`ModSrc.exportWords`, Tests/RefExport.lean), because the front compiles every function of a
+  library module as a callee by value (`Mod.withExtras`), so its code reads the address a caller
+  passes as the value. Lifting it needs the front to compile such an export by its reference view.
 - A module split refuses an export, a function that another module calls, that returns its result
   in words and whose result type has padding, such as a struct of a byte and a word, or whose
   result type the function table does not give (`Mod.split`, Millipede/Top/Modules.lean), because

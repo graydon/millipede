@@ -153,7 +153,9 @@ which writes one unit for each Lean module that declares a function of the progr
 whose functions and imported signatures are unchanged keeps its object and is relinked. When a
 module is compiled from its own source, the signature of each export records how each parameter arrives, as a word, a reference or a
 slice, and whether its result comes back in words, through a result pointer or not at all, so a
-caller in another module reads the calling convention without the function's body. A function
+caller in another module reads the calling convention without the function's body. That
+compiler compiles each function of a library module as a callee by value, so it refuses an export
+whose signature records a reference or slice parameter or a result through a result pointer. A function
 with reference parameters is compiled once, whatever places its callers pass, so a client that
 passes a reference argument in another way is the only module compiled again.
 
