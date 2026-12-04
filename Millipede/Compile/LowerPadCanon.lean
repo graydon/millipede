@@ -33,6 +33,7 @@ Theorem map:
   addresses, `RModes.padZ_in` puts every zeroed address in a writable referent, and
   `RModes.outs_pad` gives each referent's bytes after the stores by `rd_of_zeroEff` and
   `PadCanon.zero`.
+- `zeroRes_enc` gives a result range's bytes after the stores that zero its padding.
 - `padExit_end` runs all the stores from an end of the code without them, and `padExit` joins it to
   `lowerRefEntry`.
 -/
@@ -619,6 +620,25 @@ def PadExit.Statement : Prop :=
             s'.mem (UInt64.ofNat a) = start.heap (UInt64.ofNat a)) ∧
           s'.blocks.lent = lent))
 
+/-- A range at `A` that represents `v` of type `t` before stores that zero, among its bytes, exactly
+those that `Shape.padBits` flags still represents `v` after them, and holds `v`'s encoding when `t`
+is built with padding at fixed offsets, provided a flagged byte means that `t` is such a type. With
+a flag, `PadCanon.zero` gives the encoding; without one, the stores leave the range unchanged. -/
+theorem zeroRes_enc {t : Ty} {v : t.carrier} {Z : Nat → Prop} {m m' : Heap} {A : Nat}
+    (hz : ZeroEff Z m m') (hZr : ∀ a, InR A t.size a → (Z a ↔ flagsAt A (Shape.padBits t.data.shape) a))
+    (hA : A + t.size ≤ 2 ^ 64) (hrep : Data.reprBytes v (rd m A t.size))
+    (ok : (∃ b ∈ Shape.padBits t.data.shape, b = true) → t.Built ∧ t.data.shape.padStatic = true) :
+    Data.reprBytes v (rd m' A t.size) ∧
+      (t.Built → t.data.shape.padStatic = true → rd m' A t.size = Data.encodeBytes v) := by
+  have hrd := rd_of_zeroEff hz hZr hA
+  by_cases hfl : ∃ b ∈ Shape.padBits t.data.shape, b = true
+  · obtain ⟨hbt, hst⟩ := ok hfl
+    have henc : rd m' A t.size = Data.encodeBytes v := by rw [hrd]; exact PadCanon.zero hbt hst _ _ hrep
+    exact ⟨henc ▸ Data.reprBytes_encode _, fun _ _ => henc⟩
+  · have hsame : rd m' A t.size = rd m A t.size := by rw [hrd, zeroFlagged_false _ _ (flags_false hfl)]
+    refine ⟨hsame ▸ hrep, fun hbt hst => ?_⟩
+    rw [hsame, ← PadCanon.zero hbt hst _ _ hrep, zeroFlagged_false _ _ (flags_false hfl)]
+
 /-- The exit stores of a reference function run from the end of its code and leave the encoding of
 each padded `&mut` referent and result. From an end with frame `F` and memory `m` that holds what
 `lowerRefEntry.Statement` says, the stores zero exactly the flagged bytes of the referents and the
@@ -703,17 +723,8 @@ theorem padExit_end {run : RunSetting} {d : RefDef} {start : Start} {lent : List
         have hd := hap.2.2 _ hm _ (hresM hrp) (by simp)
         simp only at hd; unfold Disj at hd; unfold InR at hin hi; omega
       · exact hf
-    have hrd := rd_of_zeroEff r.zero hZr (hcovL _ _ true (List.mem_append_right _ (hresM hrp))).2
-    refine ⟨(r.frame RA (by decide)).trans hRA, ?_⟩
-    by_cases hfl : ∃ b ∈ Shape.padBits d.ret.data.shape, b = true
-    · obtain ⟨hbt, hst⟩ := ok.ret hrp hfl
-      have henc : rd m' (G FR).toNat d.ret.size = Data.encodeBytes v.1 := by
-        rw [hrd]; exact PadCanon.zero hbt hst _ _ hrep
-      exact ⟨henc ▸ Data.reprBytes_encode _, fun _ _ => henc⟩
-    · have hsame : rd m' (G FR).toNat d.ret.size = rd m (G FR).toNat d.ret.size := by
-        rw [hrd, zeroFlagged_false _ _ (flags_false hfl)]
-      refine ⟨hsame ▸ hrep, fun hbt hst => ?_⟩
-      rw [hsame, ← PadCanon.zero hbt hst _ _ hrep, zeroFlagged_false _ _ (flags_false hfl)]
+    exact ⟨(r.frame RA (by decide)).trans hRA, zeroRes_enc r.zero hZr
+      (hcovL _ _ true (List.mem_append_right _ (hresM hrp))).2 hrep (ok.ret hrp)⟩
   · exact hout.1
   · exact hout.2
   · -- a byte outside the writable ranges is not zeroed

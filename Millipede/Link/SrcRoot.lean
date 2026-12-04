@@ -28,11 +28,12 @@ theorem start_sep {st : Start} (h : st.root.base.toNat + st.root.size < 2 ^ 64) 
     (Blocks.start st).Sep :=
   ⟨by simp [Blocks.start, Blocks.reach, Blocks.live], by simp [Blocks.start, Blocks.reach, Blocks.live]; omega⟩
 
-/-- Word parameters have no pointer bytes: `ptrFrame` is their sizes. -/
-theorem rootLive {wp : Nat → Bool} {st : Start} :
+/-- Word parameters have no pointer bytes: `ptrFrame` is their sizes, so they are live in any
+block state whose running block holds them. -/
+theorem rootLive {wp : Nat → Bool} {bl : Blocks} :
     ∀ (ps : List Ty) (o j n : Nat), (∀ i, wp (j + i) = true ∨ ps.length ≤ i) →
-      o + ptrFrame wp ps j ≤ n → n ≤ st.root.size →
-      LiveS (Blocks.start st) (st.root.base.toNat + n) ps (paramS wp st.root.base.toNat ps o 0 j)
+      o + ptrFrame wp ps j ≤ n → n ≤ bl.cur.size →
+      LiveS bl (bl.cur.base.toNat + n) ps (paramS wp bl.cur.base.toNat ps o 0 j)
   | [], _, _, _, _, _, _ => trivial
   | t :: ts, o, j, n, hw, ho, hn => by
     have hj : wp j = true := by simpa using hw 0
@@ -42,7 +43,7 @@ theorem rootLive {wp : Nat → Bool} {st : Start} :
       · exact Or.inr (by simp at h; omega)
     simp only [ptrFrame, hj, ite_true] at ho
     simp only [Flat.paramS, hj, ite_true, Nat.add_zero]
-    exact ⟨SI.Live.own rfl (by omega) (by simpa [Blocks.start] using hn),
+    exact ⟨SI.Live.own rfl (by omega) hn,
       rootLive ts (o + t.size) (j + 1) n hw' (by omega) hn⟩
 
 /-- The frame represents word parameters whose words it holds. -/
@@ -88,6 +89,24 @@ theorem rootMEnv {wp : Nat → Bool} {h : Heap} {bp : Nat} :
     · simp [Loc.isSlot, Loc.slot?] at hc
     · rw [Ty.wordTy_slotTy ht] at hc; cases hc
 
+/-- Word parameters need no temporaries. -/
+theorem tempBytes_words {wp : Nat → Bool} :
+    ∀ (qs : List Ty) (j : Nat), (∀ i, wp (j + i) = true ∨ qs.length ≤ i) → tempBytes wp qs j = 0
+  | [], _, _ => rfl
+  | t :: ts, j, hj => by
+    have h0 : wp j = true := by simpa using hj 0
+    simp only [tempBytes, h0, ite_true, Nat.zero_add]
+    exact tempBytes_words ts (j + 1) fun i => by
+      rcases hj (i + 1) with h | h
+      · exact Or.inl (by rw [show j + 1 + i = j + (i + 1) by omega]; exact h)
+      · exact Or.inr (by simp at h; omega)
+
+/-- Setting `BP`, which lies below `FR`, keeps the parameters' words. -/
+theorem EnvWords.set_BP {G : Frame} {b : UInt64} :
+    ∀ {qs : List Ty} (e : Env qs), EnvWords G e → EnvWords (G.set BP b) e
+  | _, .nil, _ => trivial
+  | _, .cons _ e, hh => ⟨by rw [Frame.set_ne _ _ (by simp only [BP, FR]; omega)]; exact hh.1, EnvWords.set_BP e hh.2⟩
+
 /-- `MHyp` holds at the root block for a function whose parameters are all words, entered with
 their words in its frame and the block's base in `BP`. The proof follows `call_entry`'s callee
 half with no caller temporaries. -/
@@ -112,25 +131,10 @@ theorem rootHyp {run : RunSetting} {ps : List Ty} {r : Ty} {body : Exp [] ps r} 
     rw [Exp.conf_word body _ FR]; exact hwr.1
   have hpb : (callFrame body).paramBytes = ptrFrame body.wordParam ps 0 := by simp [hwr]
   have hlay0 := Lay.paramLocs body.wordParam st.root.base.toNat ps 0 0 0 (allW ps)
-    (by
-      have : tempBytes body.wordParam ps 0 = 0 := by
-        clear hwp hconf htm hsep
-        suffices ∀ (qs : List Ty) (j : Nat), (∀ i, body.wordParam (j + i) = true ∨ qs.length ≤ i) →
-            tempBytes body.wordParam qs j = 0 from this ps 0 hw0
-        intro qs; induction qs with
-        | nil => intro _ _; rfl
-        | cons t ts ih =>
-          intro j hj
-          have h0 : body.wordParam j = true := by simpa using hj 0
-          simp only [tempBytes, h0, ite_true, Nat.zero_add]
-          exact ih (j + 1) fun i => by
-            rcases hj (i + 1) with h | h
-            · exact Or.inl (by rw [show j + 1 + i = j + (i + 1) by omega]; exact h)
-            · exact Or.inr (by simp at h; omega)
-      rw [this]; unfold Disj; omega)
+    (by rw [tempBytes_words ps 0 hw0]; unfold Disj; omega)
   simp only [Nat.zero_add] at hlay0
-  have hlive := rootLive (st := st) ps 0 0 (ptrFrame body.wordParam ps 0 + r.size) hw0
-    (by omega) (by rw [hsz]; simp only; omega)
+  have hlive := rootLive (bl := Blocks.start st) ps 0 0 (ptrFrame body.wordParam ps 0 + r.size) hw0
+    (by omega) (by rw [hcs]; simp only; omega)
   exact { conf := hconf
           tmOk := by rw [htm]; exact word_ok_params _
           restr := E.restr, lawful := E.lawful, frozen := E.frozen
@@ -140,8 +144,8 @@ theorem rootHyp {run : RunSetting} {ps : List Ty} {r : Ty} {body : Exp [] ps r} 
           away := by
             simp only [rootShape, htm, Tl.dsz]
             exact Lay.away (bl := Blocks.start st) hbase (by omega) (by rw [hcs]; simp only; omega)
-              hlay0 (rootLive (st := st) ps 0 0 (ptrFrame body.wordParam ps 0) hw0 (by omega)
-                (by rw [hsz]; simp only; omega))
+              hlay0 (rootLive (bl := Blocks.start st) ps 0 0 (ptrFrame body.wordParam ps 0) hw0 (by omega)
+                (by rw [hcs]; simp only; omega))
           base := hbase
           sep := hsep
           bpOk := by simp [rootShape]
@@ -151,23 +155,12 @@ theorem rootHyp {run : RunSetting} {ps : List Ty} {r : Ty} {body : Exp [] ps r} 
           room := by simp only [rootShape]; rw [hcs]; simp only; omega
           vs := VS.of_none (paramS_ext _ _ _ _ _ _)
           sl := ⟨SlotsOk.paramLocs _ _ _ _,
-            rootFEnv env 0 0 hw0 hwp (by
-              -- `BP` is below `FR`, so setting it keeps the parameters' slots
-              have hk := E.frame
-              clear hwp hconf hlay0 hlive
-              suffices ∀ {qs : List Ty} (e : Env qs), EnvWords G e → EnvWords (G.set BP st.root.base) e from
-                this env hk
-              intro qs e; induction e with
-              | nil => intro _; trivial
-              | cons v e ih =>
-                intro hh
-                refine ⟨?_, ih hh.2⟩
-                rw [Frame.set_ne _ _ (by simp only [BP, FR]; omega)]; exact hh.1),
+            rootFEnv env 0 0 hw0 hwp (EnvWords.set_BP env E.frame),
             fun i hi => ⟨by have := paramLocs_slot _ _ _ _ i hi
                             simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at this
                             exact this.2,
               by rw [htm]; exact List.not_mem_nil⟩⟩
-          live := by simpa [rootShape, hwr] using hlive }
+          live := by simpa [rootShape, hwr, Blocks.start] using hlive }
 
 /-- `lowerEntry.Statement` holds: the entry's `.block BP` puts the root block's base in `BP`, and
 then `lowerM_sound` applies at the root block, whose hypotheses `rootHyp` gives. -/

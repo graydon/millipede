@@ -22,17 +22,17 @@ a theorem proves it or when it is listed here.
   `Part.dom_of_ends` to give `SharedApart`, the run property that no store hits a shared range,
   which no pass lemma carries yet. The exit stores fix the padding of a written referent and of a result in memory
   (`Flat.padExit`, Millipede/Compile/LowerPadCanon.lean), but the front appends them to a unit after
-  the split (`ModSrc.padExits`), so `exportRunRef_split` still describes the code without them.
+  the split (`ModSrc.padExits`), so `exportRunRef_split` still describes the code without them. The
+  stores go into the table function that the export's name names, which a reference call of the
+  export from its own module with the same call key also reaches, so a theorem about the emitted
+  code needs the stores in that call's callee code as well (Millipede/Compile/LowerCallRef.lean) or
+  a separate function for the export, whose naming the importers' check `Mod.openImpsNamed` must
+  then admit.
 - `RefViewsAgree.Statement` — Millipede/Link/RefLink.lean — that the front accepts only modules
   whose reference views agree with their added functions (`ModSrc.ViewsAgree`: the table finds
   `d.toFnDef` by the name of each view `d`). The front cannot compare a function with a view's
   `toFnDef` because Core terms have no decidable equality, so the agreement must come from how
   `#mp_mod_srcs` builds a module's functions from its views.
-- `PadExitVal.Statement` — Millipede/Link/PadExitVal.lean — that an export by value whose result
-  goes through the result pointer, followed by the stores that zero the result's padding through
-  `RA` (`valExportCode`), returns the pointer and leaves the result's encoding there. It needs a
-  run of the plain callee's `sretBody` from its own block, which only reference callees have
-  (`sretBody_sim`); the stores' run is `padStores_run`.
 - `BuildConvs.Statement` — Millipede/Link/BuildConvs.lean — that every export of a module built
   by `Mod.build` meets the contract of the convention its signature records: slices lending the
   cells their length word counts, owned parameters outside frame slots passed as the addresses of
