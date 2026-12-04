@@ -151,7 +151,17 @@ a theorem proves it or when it is listed here.
 The compiler refuses each of the following with an error that names it, so the soundness theorems
 are not affected.
 - A call that needs more than six argument words, counting its parameters and the hidden result
-  pointer of a result larger than two words, is refused, as the lowering never passes arguments on the stack.
+  pointer of a result larger than two words, is refused, because the backend passes no word on the
+  stack. The convention of a type (`Ty.wordAt`, Millipede/Core/Iface.lean) and the x64 contract
+  (`Comp.X64.Pre`, Millipede/Link/X64Abi.lean) already follow the C rule, in which word 7 and up lie
+  in order above the return address. The code does not: the caller would store those words below
+  `rsp`, lower `rsp` by an even number of words before the call and raise it after the return, and
+  the callee would load each word it reads from `[rbp + 16 + 8i]` at entry. The selector's call and
+  return laws (`Sel.AbiOps.Laws.run_call`, `run_tail`) place the callee's activation right below
+  the caller's, and the stack bound (`Lin.Prog.stackBytes`) charges an activation its frame and its
+  data block only, so both must change with it, and so must the call of a C function
+  (`X64.cCallBlock`, Millipede/Link/CCallSim.lean), whose trusted ABI (`CFn.Returns`) must let the C
+  function write its stack words.
 - `Mod.build` refuses an export whose code would follow another convention than its types give
   (`ModSrc.exportConvOk`, Millipede/Top/ModFront.lean). The lowering reads a callee's convention
   off its body (`Exp.wordParam`, `Exp.wordRet`, Millipede/Compile/Lower.lean), so the refused

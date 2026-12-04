@@ -232,8 +232,9 @@ theorem selectAbi : SelectAbi.Statement := by
     obtain ⟨j, hj, rfl⟩ := hEA x hx
     have hjl : j < args.length := by rw [hp.len]; exact hj
     refine ⟨hxk, ?_⟩
-    rw [hargs j hjl, ← hp.argv j hjl rfl, Millipede.X64.loc, ite_eq_right_iff.2 (by omega),
-      Nat.add_sub_cancel_left, stub_reg (by simp only [linSig] at hjl hp; omega)]
+    have hj6 : j < 6 := by simp only [linSig] at hjl hp; omega
+    rw [hargs j hjl, ← hp.argv j hjl hj6 rfl, Millipede.X64.loc, ite_eq_right_iff.2 (by omega),
+      Nat.add_sub_cancel_left, stub_reg hj6]
   have hB : (Lin.needs (Millipede.X64.frameModel.words k c) P'.funs).getD g 0 ≤ 8 * (w + 1) :=
     Nat.le_of_eq hw'
   -- the answer from the machine's own placement, which keeps the blocks apart

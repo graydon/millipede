@@ -18,8 +18,8 @@ postconditions (`FEnv.Meets`).
 The calling convention of an interface is a function of the Lean signature's types alone, so an
 edit of a body that keeps its type keeps its convention. `SigConv.ofTypes` gives it for a function
 whose parameters are all passed by value and `SigConv.ofModes` for one with reference parameters.
-A one-word scalar among the first `FR - REXT` parameters is passed as a word, and any other owned
-parameter as the address of a copy that the caller makes. The result comes back in words when it
+A one-word scalar parameter is passed as a word, wherever it stands in the list, as C passes it,
+and any other owned parameter as the address of a copy that the caller makes. The result comes back in words when it
 is a slot type of at most two words and through memory when it has other bytes. A result with no
 bytes comes back as no words from a function whose parameters are all passed by value, and not at
 all from a function with reference parameters.
@@ -64,15 +64,24 @@ end Mod
 /-! ## The calling convention from the types -/
 
 /-- Whether parameter `j` of types `params` is passed as a word, which it is when it is a one-word
-scalar among the first `FR - REXT` parameters. -/
+scalar. The C rule has no limit on the position, so the word of a parameter past the argument
+registers is passed on the stack. -/
 def Ty.wordAt (params : List Ty) (j : Nat) : Bool :=
-  decide (j < Flat.FR - Flat.REXT) && (params.getD j .unit).wordTy
+  (params.getD j .unit).wordTy
 
 /-- The way a function whose parameters are all passed by value returns a result of type `r`: in
 words when the result is a slot type of at most two words or has no bytes, and otherwise through
 the result pointer. -/
 def RetWay.ofValue (r : Ty) : RetWay :=
   if Flat.refWordRet r || r.size == 0 then .words else .ptr
+
+/-- A `Result ε α` that frame slots can hold (`Ty.slotSum`) and that has at most two words comes
+back in words, as C returns a two-word value in two registers. Such a sum is a slot type, which
+is what `RetWay.ofValue` asks. -/
+theorem RetWay.ofValue_slotSum {ε α : Ty} (h : Ty.slotSum ε α = true)
+    (hn : (Ty.result ε α).slotN ≤ 2) : RetWay.ofValue (Ty.result ε α) = .words := by
+  simp only [Ty.slotSum, Bool.and_eq_true] at h
+  simp [RetWay.ofValue, Flat.refWordRet, h.1.1.1, hn]
 
 /-- The convention of a function with parameters of types `params`, all passed by value, and result
 type `ret`, read from the types alone. A parameter is a word when `Ty.wordAt` says so and otherwise

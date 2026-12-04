@@ -9,8 +9,9 @@ public import Millipede.Target.X64.AbiLaws
 /-!
 # The x64 calling contract of one function
 
-A function that another module calls is entered by the System V call: the argument words are in
-`rdi rsi rdx rcx r8 r9`, the return address is at `[rsp]` and `rsp + 8` is a multiple of 16. The
+A function that another module calls is entered by the System V call: the first six argument words
+are in `rdi rsi rdx rcx r8 r9` and any further ones in the stack above the return address, in
+order, the return address is at `[rsp]` and `rsp + 8` is a multiple of 16. The
 function returns to that address with `rsp` raised by 8, with `rbx rbp r12 r13 r14 r15` as they
 were, with its result words in `rax rdx`, and with memory changed only in the data it may write and
 the stack below the return address.
@@ -45,6 +46,11 @@ def savedRegs : List Reg := [.rbx, .r12, .r13, .r14, .r15, .rbp]
 
 /-- The register of argument word `i`. -/
 def argReg (i : Nat) : Reg := argRegs.getD i .rax
+
+/-- The address of argument word `i`, for `6 ≤ i`, at the entry of a call whose `rsp` is `sp`. The
+words past the six argument registers lie in order just above the return address, so word 6 is at
+`sp + 8`. -/
+def stackArg (sp : UInt64) (i : Nat) : UInt64 := sp + 8 + UInt64.ofNat (8 * (i - 6))
 
 /-- The register of result word `i`. -/
 def resReg (i : Nat) : Reg := resRegs.getD i .rax
@@ -145,8 +151,15 @@ structure Pre (sg : Sig) (m : UInt64) (args : List UInt64) (s : MState Regs) : P
   pc : s.regs.rip = m
   align : (s.regs.gpr .rsp).toNat % 16 = 8
   len : args.length = sg.args
-  /-- the register of each argument word that the callee reads holds the word -/
-  argv : ∀ i (h : i < args.length), sg.reads i = true → s.regs.gpr (argReg i) = args[i]
+  /-- the register of each of the first six argument words that the callee reads holds the word -/
+  argv : ∀ i (h : i < args.length), i < 6 → sg.reads i = true → s.regs.gpr (argReg i) = args[i]
+  /-- each further argument word that the callee reads is in the stack at `stackArg` -/
+  stackv : ∀ i (h : i < args.length), 6 ≤ i → sg.reads i = true →
+    s.mem.readWord (stackArg (s.regs.gpr .rsp) i) 8 = some args[i]
+  /-- the further argument words end below `2^47` -/
+  stackTop : (s.regs.gpr .rsp).toNat + 8 + 8 * (sg.args - 6) ≤ 2 ^ 47
+  /-- the callee owns no byte of the further argument words, so it returns with them as they were -/
+  stackApart : ∀ a, Memory.InRange (s.regs.gpr .rsp + 8) (8 * (sg.args - 6)) a → ¬ sg.Owned args a
   /-- the return address is readable at `[rsp]` -/
   ret : ∃ ra, s.mem.readWord (s.regs.gpr .rsp) 8 = some ra
   /-- the return address is writable, as it is in the stack that the caller's `call` pushed it
@@ -166,6 +179,17 @@ structure Pre (sg : Sig) (m : UInt64) (args : List UInt64) (s : MState Regs) : P
   running : s.world.halted = false
   /-- the memory the caller lends is placed as `LentPre` says -/
   lent : LentPre sg args s
+
+/-- A call of at most six argument words has none in the stack, so the stack parts of `Pre` hold
+at every entry whose return address ends below `2^47`. -/
+theorem stackPre_of_six {sg : Sig} {args : List UInt64} {s : MState Regs}
+    (hlen : args.length = sg.args) (h6 : sg.args ≤ 6) (htop : (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47) :
+    (∀ i (h : i < args.length), 6 ≤ i → sg.reads i = true →
+      s.mem.readWord (stackArg (s.regs.gpr .rsp) i) 8 = some args[i]) ∧
+    (s.regs.gpr .rsp).toNat + 8 + 8 * (sg.args - 6) ≤ 2 ^ 47 ∧
+    (∀ a, Memory.InRange (s.regs.gpr .rsp + 8) (8 * (sg.args - 6)) a → ¬ sg.Owned args a) :=
+  ⟨fun i h h6' _ => absurd h (by omega), by omega,
+    fun a ha => absurd ha (by unfold Memory.InRange; omega)⟩
 
 /-- State `s'` is the return of the call entered at `s` with argument words `args`, with outcome
 `o`. -/

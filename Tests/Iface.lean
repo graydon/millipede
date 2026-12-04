@@ -70,6 +70,13 @@ example : (FEnv.cons (s := mixSig) (fun env w => (mixAt env, w)) .nil).Meets
 /-- The type of `mix` passes its argument and result as words. -/
 example : SigConv.ofTypes [.u64] .u64 = ⟨[.word], [0], .words, 8⟩ := by decide
 
+/-- Every one-word scalar parameter is a word, the tenth as the first, as C passes words past its
+argument registers on the stack. -/
+example : (SigConv.ofTypes (List.replicate 10 .u64) .u64).kinds = List.replicate 10 .word := by decide
+
+/-- A `Result` of two words comes back in words. -/
+example : (SigConv.ofTypes [.u64] (Ty.result .u64 .u64)).ret = .words := by decide
+
 /-- The convention the compiler reads from `mix`'s body is the one its type gives. -/
 example : FnDef.conv ⟨"mix", [.u64], .u64, Tests.Sep.A.mix.exp⟩ = SigConv.ofTypes [.u64] .u64 := by
   decide

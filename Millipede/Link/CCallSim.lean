@@ -866,6 +866,8 @@ structure CEntry (lo N j : Nat) (x : CFn) (ag : UInt64) (vs : List UInt64) (t : 
   len : vs.length = cWords x.kinds
   /-- each argument register holds its word -/
   argv : ∀ i (h : i < vs.length), t.regs.gpr (argReg i) = vs[i]
+  /-- the words fit the six argument registers -/
+  six : vs.length ≤ 6
   /-- the output buffers lie from the caller's stack word up to `2^47` and are readable and
   writable -/
   out : ∀ r ∈ cOutRanges x.kinds vs, ∀ y, Memory.InRange r.1 r.2 y →
@@ -901,11 +903,16 @@ theorem CEntry.pre {lo N j : Nat} {x : CFn} {ag : UInt64} {vs : List UInt64} {t 
   -- the bytes the function owns are its output buffers, from stack word `j` up
   have hown : ∀ y, x.sig.Owned vs y → ∃ r ∈ cOutRanges x.kinds vs, Memory.InRange r.1 r.2 y :=
     fun _ hy => hy
+  obtain ⟨hsv, hst, hsa⟩ := stackPre_of_six (sg := x.sig) he.len (by have := he.six; rw [he.len] at this; exact this)
+    (s := t) (by rw [he.sp, hwaj1]; omega)
   exact
     { pc := he.pc
       align := by rw [he.sp, hwaj1]; have := he.align; omega
       len := he.len
-      argv := fun i h _ => he.argv i h
+      argv := fun i h _ _ => he.argv i h
+      stackv := hsv
+      stackTop := hst
+      stackApart := hsa
       ret := ⟨_, by rw [he.sp]; exact Sel.readWord_wa he.region (by omega)⟩
       retW := fun i hi => by
         rw [he.sp, Sel.wa_add, Nat.add_assoc]; exact (he.region.rw _ (by omega)).2
@@ -1076,7 +1083,7 @@ theorem cCall_enter {oracle : Oracle} {lo N j T : Nat} {x : CFn} {ag p : UInt64}
     (hag : refAddr (.sym x.sym) = some ag) (hpc : t₁.regs.rip = p) (hsp : t₁.regs.gpr .rsp = Sel.wa lo j)
     (hR : Sel.Region t₁.mem lo N) (hh : t₁.world.halted = false) (hal : (lo + 8 * j) % 16 = 0)
     (hroom : 1 ≤ j ∧ x.stack ≤ 8 * j ∧ j ≤ N) (hlen : vs.length = cWords x.kinds)
-    (hargv : ∀ i (h : i < vs.length), t₁.regs.gpr (argReg i) = vs[i])
+    (hargv : ∀ i (h : i < vs.length), t₁.regs.gpr (argReg i) = vs[i]) (h6 : vs.length ≤ 6)
     (hout : ∀ m', Memory.Frame t₁.mem m' → ∀ r ∈ cOutRanges x.kinds vs, ∀ y, Memory.InRange r.1 r.2 y →
       lo + 8 * j ≤ y.toNat ∧ y.toNat < 2 ^ 47 ∧ m'.readable y = true ∧ m'.writable y = true) :
     ∃ t₂, CCallEntry oracle lo N j x ag vs T (p + UInt64.ofNat (Asm.seqSize arch [SI.call (.sym x.sym)]))
@@ -1090,6 +1097,7 @@ theorem cCall_enter {oracle : Oracle} {lo N j T : Nat} {x : CFn} {ag p : UInt64}
   refine ⟨t₂,
     { pc := hrip2, sp := hsp2, align := hal, room := hroom, region := hR2, len := hlen
       argv := fun i h => by rw [hg2 _ (argReg_ne_rsp i), hargv i h]
+      six := h6
       out := hout _ hF2
       running := by rw [hw2]; exact hh },
     hst2, hra2, hq2, hby2, hg2, hw2, hF2, ?_, callAt_callSym hc hag hpc⟩
@@ -1311,6 +1319,7 @@ theorem ccallSim : CCallSim.Statement := by
         | op o =>
           rw [hoL i h1 h2 o hw, argReg_eq (show i < 6 by omega), hargv1 i h2 o hw]; rfl
         | data nm => rw [hdL i h1 h2 nm hw]; rfl)
+      (by simp only [List.length_map]; omega)
       (fun m' hF r hr y hy => by
         rw [hmemU] at hF
         obtain ⟨h1, h2, h3, h4, -⟩ := hout r hr y hy

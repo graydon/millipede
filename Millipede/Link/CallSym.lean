@@ -400,7 +400,7 @@ are apart from the stack bytes and the return address. -/
 theorem importPre {sg : Sig} {ag : UInt64} {vs : List UInt64} {t : MState Regs} {lo N j : Nat}
     {live : List Block} (hrip : t.regs.rip = ag) (hsp : t.regs.gpr .rsp = Sel.wa lo (j - 1))
     (hj : 0 < j) (hjN : j ≤ N) (hR : Sel.Region t.mem lo N) (hal : (lo + 8 * j) % 16 = 0)
-    (hstk : sg.stack ≤ 8 * j) (hlen : vs.length = sg.args)
+    (hstk : sg.stack ≤ 8 * j) (hlen : vs.length = sg.args) (h6 : sg.args ≤ 6)
     (hargv : ∀ i (h : i < vs.length), sg.reads i = true → t.regs.gpr (argReg i) = vs[i])
     (hown : ∀ y, sg.Owned vs y → ∃ blk ∈ live, Memory.InRange blk.base blk.size y)
     (hpl : ∀ blk ∈ live, lo + 8 * j ≤ blk.base.toNat ∧ blk.base.toNat + blk.size ≤ lo + 8 * N)
@@ -429,11 +429,15 @@ theorem importPre {sg : Sig} {ag : UInt64} {vs : List UInt64} {t : MState Regs} 
     rwa [show lo + (y.toNat - lo) = y.toNat by omega, UInt64.ofNat_toNat] at this
   have hret : ∀ i, i < 8 → (t.regs.gpr .rsp + UInt64.ofNat i).toNat = lo + 8 * (j - 1) + i :=
     fun i hi => by rw [hsp, Sel.wa_add, UInt64.toNat_ofNat']; omega
+  obtain ⟨hsv, hst, hsa⟩ := stackPre_of_six hlen h6 (s := t) (by rw [hspn]; omega)
   exact
     { pc := hrip
       align := by rw [hspn]; omega
       len := hlen
-      argv := hargv
+      argv := fun i h _ => hargv i h
+      stackv := hsv
+      stackTop := hst
+      stackApart := hsa
       ret := ⟨_, by rw [hsp]; exact Sel.readWord_wa hR (by omega)⟩
       retW := fun i hi => (hrw _ (by have := hret i hi; omega) (by have := hret i hi; omega)).2
       top := by rw [hspn]; omega
@@ -837,7 +841,7 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
   have hpre : Pre e.sig ag (argWords k e.sig vs) t₂ :=
     importPre hrip2 hsp2 hj0 hjN hR2
       (by have h16 := hal16; rw [show m.regs.gpr .rsp = Sel.wa lo j from hM.sp, hwaj] at h16; exact h16)
-      hj8 (argWords_length _ _ _) hargv hown hpl
+      hj8 (argWords_length _ _ _) hfits.1 hargv hown hpl
       (fun blk hb y hy => by
         obtain ⟨r, w, -⟩ := blockOk_at (hBk blk hb) hy
         refine ⟨?_, by rw [Sel.writable_frame hF02]; exact w⟩

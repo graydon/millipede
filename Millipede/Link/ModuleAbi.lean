@@ -596,7 +596,7 @@ theorem Part.meetsQuiet_of {P : Part}
     have hil : i < args.length := by rw [hp.len, ← hsgdef]; exact hi
     have hrd : sg.reads i = true := by rw [← hsgdef]; simp only [Part.sig, Bool.or_eq_true, decide_eq_true_eq]; exact .inl (by simpa [List.getD_eq_getElem?_getD] using hxl)
     refine ⟨hxk, ?_⟩
-    rw [hargs i hil, ← hp.argv i hil hrd, loc, ite_eq_right_iff.2 (by omega), Nat.add_sub_cancel_left,
+    rw [hargs i hil, ← hp.argv i hil (by omega) hrd, loc, ite_eq_right_iff.2 (by omega), Nat.add_sub_cancel_left,
       stub_reg (by omega)]
   have hc' : Ctx (s.mem.restrict (footL ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (P.lent j args))) :=
     hre _ _ hc
