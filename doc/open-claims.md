@@ -286,7 +286,10 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   callee environment that meets the callees' postconditions; `mp def` does not yet derive it from `f.safe`
   with each callee's `post` as a hypothesis.
 - `BuildI.Compiled.Statement` — Millipede/Link/BuildIStub.lean — that a module build which sees its
-  imports only through their interfaces outputs a compiled `Part`; the body-free build does not exist yet.
+  imports only through their interfaces outputs a compiled `Part`. `Mod.buildIW_compiled`
+  (Millipede/Top/ModFrontI.lean) proves it for `Mod.buildIW`, which refuses a module with C functions or
+  a library module with an export that takes a reference. It does not hold of `Mod.buildI` itself, which
+  compiles reference exports, until `Part.Compiled.words` (Millipede/Link/LinkShape.lean) admits them.
 - `BuildISim.Statement` — Millipede/Link/IfaceImp.lean — that each module a body-free build accepts
   gives a compiled `Part` with `ModuleSimI`: at every meaning of its imports that meets their
   postconditions, the module meets its machine contract, each export meets its interface at the
@@ -306,7 +309,7 @@ meaning, a safety condition and a cost. `Exp.stackBytes` counts nothing for them
 uses it yet. A cost environment (`CostEnv`) gives each callee one number, so a cost bound written over
 the arguments (`IfaceDecl.cost`) cannot be charged at a call: `Exp.exec` could read it at the
 call's arguments, but the static measure `Exp.cost` has no environment to read it at. `mp def f` emits `f.lexp`, which calls by signature, next
-to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone, but no module compile builds one yet. The lowering of a call still
+to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone. `Mod.buildI` (Millipede/Top/ModFrontI.lean) compiles a module from its `IfaceDecl`s, but it lowers a closed form of the module in which each import is a stub built from its interface, a body that returns a fixed value of the result type, so the source must give a value of each import's result type (`ImpStub`), and the stubs are lowered and dropped with the split's module of imports. It runs no Core pass. The lowering of a call still
 reads the callee's closed body for the layout of its parameters and result, and a program over a
 library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed program, so its
 stack and step bounds are the closed program's. `lowerTASig` (Millipede/Compile/LowerTabSig.lean) lowers a term

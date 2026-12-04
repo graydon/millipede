@@ -348,3 +348,6 @@ public import Millipede.Link.IfaceExport
 public import Millipede.Link.IfaceImp
 public import Millipede.Link.HeadlineI
 public import Millipede.Core.StackSig
+public import Millipede.Top.ModSrcI
+public import Millipede.Top.ModFrontI
+public import Millipede.Object.ModuleIfaceView

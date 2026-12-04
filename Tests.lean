@@ -183,3 +183,4 @@ public import Tests.Sep.RefExportScope
 public import Tests.DeclHash
 public import Tests.Iface
 public import Tests.IfaceLink
+public import Tests.ModSrcI
