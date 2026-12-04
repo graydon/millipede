@@ -33,3 +33,11 @@ Millipede.Comp.X64.exportAnswer Millipede.Comp.X64.exportAnswerRef merge in Z4: 
 Millipede.Comp.X64.exportRun Millipede.Comp.X64.exportRunRef merge in Z4: the reference-export side survives
 Millipede.Comp.X64.srcPreDom Millipede.Comp.X64.srcPreDomRef merge in Z4: the reference-export side survives
 Millipede.ModulesBuilt Millipede.ModulesBuiltC merge in Z4: ModulesBuiltC survives
+Millipede.Mod.driverSplitRef Millipede.Mod.driverSplitRefL keep: the L form reads each function of the module's table once, and driverSplitRefL_eq states it is the plain split
+Millipede.Mod.optimized Millipede.Mod.optimizedL keep: the L form optimises and lowers over the module's table, and the plain form is its specification
+Millipede.Mod.extrasByRef Millipede.Mod.extrasByRefT keep: the T form reads each callee of the table once, and the plain form is its specification
+Millipede.Mod.checkExtras Millipede.Mod.checkExtrasT keep: the T form reads each callee of the table once, and the plain form is its specification
+Millipede.Mod.checkExtras Millipede.Mod.checkExtrasL keep: the L form is the T form when the module has a table
+Millipede.Mod.byValueCallees Millipede.Mod.byValueCalleesT keep: the T form reads each callee of the table once, and the plain form is its specification
+Millipede.Mod.byValueCallees Millipede.Mod.byValueCalleesL keep: the L form is the T form when the module has a table
+Millipede.Exp.refCallees Millipede.Exp.refCalleesT keep: the T form reads each callee of the table once, and the plain form is its specification

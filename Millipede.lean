@@ -228,6 +228,8 @@ public import Millipede.Object.Module
 public import Millipede.Object.ModuleFile
 public import Millipede.Top.Modules
 public import Millipede.Top.RefExtras
+public import Millipede.Top.ModTab
+public import Millipede.Top.ExtrasTab
 public import Millipede.Object.ModuleProof
 public import Millipede.Core.CostSum
 public import Millipede.Meta.Cost

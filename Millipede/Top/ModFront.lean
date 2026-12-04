@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Top.Modules
-public import Millipede.Top.RefExtras
+public import Millipede.Top.ModTab
 public import Millipede.Extern.CExt
 public import Millipede.Compile.RefDef
 public import Millipede.Compile.LowerPadCanon
@@ -52,6 +52,34 @@ optimise only the root program and the functions it reaches.
 
 namespace Millipede
 
+/-- The functions that the front adds to the program of a module with root program `root`, own
+functions `own` and imports `imports`: the imports, preceded for a module without a root program by
+its own functions. A root program reaches the own functions it needs through its calls. -/
+def Mod.extrasOf (root : Option Program) (own imports : FnTable) : FnTable :=
+  match root with
+  | some _ => imports
+  | none => own ++ imports
+
+theorem Mod.extrasOf_sub {root : Option Program} {own imports : FnTable} {f : FnDef}
+    (h : f ∈ Mod.extrasOf root own imports) : f ∈ own ++ imports := by
+  cases root <;> simp_all [Mod.extrasOf]
+
+/-- Data with evidence: a table of named functions that agrees with a module's root program `root`
+and with the body of each function `extras` that the front adds to the module's program, so that
+the front checks, optimises and lowers each function of the table once. `T` is the data and the
+other fields are proofs. -/
+structure Mod.SrcTab (root : Option Program) (extras : FnTable) where
+  /-- the functions, each under its name with its closed body -/
+  T : FnTable
+  /-- no two functions of `T` have one name -/
+  distinct : T.Distinct
+  /-- every body of `T` agrees with `T` -/
+  coh : T.Coh
+  /-- the root program's call sites agree with `T` -/
+  rootCoh : ∀ p, root = some p → p.Coh T
+  /-- the body of each added function agrees with `T` -/
+  extrasCoh : ∀ f ∈ extras, f.body.Coh T
+
 /-- The source of one module as its compiler sees it. This is data. -/
 structure ModSrc where
   /-- the module's name -/
@@ -72,6 +100,8 @@ structure ModSrc where
   /-- the reference view of each own function and import with reference parameters, which gives
   the modes of its parameters -/
   refs : List RefDef := []
+  /-- a table of named functions that agrees with the root program and the added functions -/
+  tab : Option (Mod.SrcTab root (Mod.extrasOf root own imports)) := none
 
 /-- Function `f` is one of the module's own functions and is exported. -/
 def ModSrc.Public (m : ModSrc) (f : FnDef) : Prop := f ∈ m.own ∧ f.name ∈ m.exports
@@ -214,13 +244,26 @@ end Mod
 /-- The program the front compiles for module `m`: its root program, or `Mod.libProgram`. -/
 def ModSrc.program (m : ModSrc) : Program := m.root.getD Mod.libProgram
 
+/-- A table that agrees with itself and with the root program, if any, agrees with the program the
+front compiles. -/
+theorem Mod.getD_coh {T : FnTable} {root : Option Program} (hT : T.Coh)
+    (h : ∀ p, root = some p → p.Coh T) : (root.getD Mod.libProgram).Coh T := by
+  cases root with
+  | some p => exact h p rfl
+  | none => exact ⟨hT, trivial, trivial⟩
+
 /-- The functions the front adds to the program of module `m`: the interface definitions of its
-imports, preceded for a module without a root program by its own functions. A root program reaches
-the own functions it needs through its calls. -/
+imports, preceded for a module without a root program by its own functions (`Mod.extrasOf`). -/
 def ModSrc.extras (m : ModSrc) : FnTable :=
   match m.root with
   | some _ => m.imports
   | none => m.own ++ m.imports
+
+/-- The table of the program that the front compiles for module `m` and of its added functions,
+when `m` has a table. A module without a root program compiles `Mod.libProgram`, which calls no
+function. -/
+def ModSrc.splitTab (m : ModSrc) : Option (Mod.SplitTab m.program m.extras) :=
+  m.tab.map fun tab => ⟨⟨tab.T, Mod.getD_coh tab.coh tab.rootCoh, tab.distinct⟩, tab.extrasCoh⟩
 
 /-- The module that holds the entry function in the front's split of module `m`: `m` itself when it
 has a root program, and otherwise a module of its own, which the front drops. -/
@@ -287,7 +330,8 @@ theorem _root_.Millipede.ModSrc.padExits_none {m : ModSrc}
 exports a name that is not one of its own functions or a function that may leave bytes Core does
 not fix in its caller's memory (`ModSrc.firstPadded`), and a root module that exports. It runs `Mod.driverSplit` on the module's
 program with the added functions `m.extras` under `frontOptions o m`, at x64 Linux's models, with
-the reference views of the exports compiled in place (`Mod.driverSplitRef`), and takes the module that holds
+the reference views of the exports compiled in place (`Mod.driverSplitRef`) and over the table of
+the module's table when it has one (`Mod.driverSplitRefL`), and takes the module that holds
 the entry function when `m` has a root program, and `m`'s module otherwise, with the conventions of
 `m`'s exports recorded in it. -/
 def frontUnit (o : Compile.Options) (m : ModSrc) : Except String Src := do
@@ -297,7 +341,8 @@ def frontUnit (o : Compile.Options) (m : ModSrc) : Except String Src := do
     throw s!"module {m.name}: the module with the root program exports"
   if let some f := m.firstPadded then
     throw s!"module {m.name}: the result, a `&mut` referent or a parameter copy of export {f} has padding"
-  let srcs ← driverSplitRef (frontOptions o m) m.modOf m.top m.extras (m.exportRefs ++ m.importRefs) m.program x64Linux
+  let srcs ← driverSplitRefL (frontOptions o m) m.modOf m.top m.extras (m.exportRefs ++ m.importRefs) m.program
+    m.splitTab x64Linux
   match m.root with
   | some _ =>
     match srcs.getLast? with
@@ -324,6 +369,12 @@ def front (o : Compile.Options) (m : ModSrc) : Except String Src := do
     throw s!"module {m.name}: export {(m.exports.find? fun n => !s.fns.any (·.name == n)).getD ""} is not a function of the module's unit"
   pure s
 
+/-- The front of a module is the front of the module without its table, so
+the table changes the time the front takes and never its result (`Mod.driverSplitRefL_eq`). -/
+theorem front_tab (o : Compile.Options) (m : ModSrc) :
+    front o m = front o { m with tab := none } := by
+  simp only [front, frontUnit, driverSplitRefL_eq]; rfl
+
 /-- Output `out` with the declarations `decls` recorded for its exports and imports, each found by
 its name, so that the link compares the declaration an importer was built against with the one its
 exporter was built from. -/
@@ -345,6 +396,12 @@ def build (o : Compile.Options) (m : ModSrc) (sigs : String → Option Sig) : Ex
   let s ← front o m
   let out ← if m.cImports.isEmpty then compile (x64Tgt o) o s sigs else compileC o m.cImports s sigs
   pure (out.recordDecls m.decls)
+
+/-- The build of a module is the build of the module without its table
+(`Mod.front_tab`). -/
+theorem build_tab (o : Compile.Options) (m : ModSrc) (sigs : String → Option Sig) :
+    build o m sigs = build o { m with tab := none } sigs := by
+  unfold build; rw [front_tab]; rfl
 
 /-- A successful build checked that the block of each import fits in the stack its signature
 records. -/
@@ -410,6 +467,7 @@ theorem frontUnit_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : frontUnit
       (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
       (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = m.padExits { s₀ with convs := m.convs }) := by
   unfold frontUnit at h
+  rw [driverSplitRefL_eq] at h
   -- the three refusals before the split
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   split at h <;> try cases h

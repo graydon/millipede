@@ -101,6 +101,14 @@ def noFn : FnDef := ⟨"", [], .unit, .atom (.lit ())⟩
 /-- The function at position `k` of table `T`. -/
 def fnAt (T : FnTable) (k : Nat) : FnDef := T[k]?.getD noFn
 
+/-- The body of every function at a position of a coherent table of distinct names agrees with the
+table. -/
+theorem fnAt_coh {T : FnTable} (hT : T.Coh) (hd : T.Distinct) (k : Nat) : (fnAt T k).body.Coh T := by
+  unfold fnAt
+  cases h : T[k]? with
+  | none => simp [noFn, Exp.Coh]
+  | some f => exact hT _ _ (FnTable.get?_of_mem T hd f (List.mem_of_getElem? h))
+
 /-- The plan of one module of a program split by Lean module. This is data, whose functions are
 positions in the program's table of named functions. -/
 structure Plan where
@@ -123,18 +131,44 @@ def refDefsOf (p : Program) (T : FnTable) : List RefDef :=
   (p.init.refCalls ++ p.step.refCalls ++ T.flatMap (·.body.refCalls)).foldl
     (fun acc d => if acc.any (·.name == d.name) then acc else acc ++ [d]) []
 
-/-- The source of the module that plan `pl` describes, over the table `T` of the program `p`. The
-module declares the C functions that its own functions reach and, when it holds the root program,
-those the program reaches. -/
-def Plan.src (p : Program) (T : FnTable) (pl : Plan) : ModSrc where
+/-- The C functions that the module of plan `pl` declares: those that the library's closed program
+reaches when the module holds it, and those that its own functions reach, each once. The kernel
+reduces this walk, and compiled code runs `Plan.cImportsT` in its place (`Plan.cImports_eq_T`). -/
+def Plan.cImports {p : Program} (l : Compile.Lib p) (pl : Plan) : List (String × CExt) :=
+  ((if pl.isRoot then l.lp.closed.cExts else []) ++ pl.own.flatMap fun k => (fnAt l.T k).body.cExts).eraseDups
+
+/-- `Plan.cImports` with each callee of the library's table read once. -/
+def Plan.cImportsT {p : Program} (l : Compile.Lib p) (pl : Plan) : List (String × CExt) :=
+  ((if pl.isRoot then l.lp.closed.cExtsT l.T else []) ++
+    FM.run (FM.flatL pl.own fun k => (fnAt l.T k).body.cExtsT l.T)).eraseDups
+
+/-- The C functions of `Plan.cImportsT` are those that a walk of each body finds, so compiled code
+computes `Plan.cImports` over the table. -/
+@[csimp] theorem Plan.cImports_eq_T : @Plan.cImports = @Plan.cImportsT := by
+  funext p l pl
+  simp only [Plan.cImports, Plan.cImportsT, Program.cExtsT_eq l.coh,
+    FM.run_eq (FM.flatL_spec (xs := pl.own) fun k _ => Exp.cExtsT_spec l.T l.coh.1 _ (fnAt_coh l.coh.1 l.T_distinct k))]
+
+/-- The source of the module that plan `pl` describes, over the table of the library `l` of the
+program `p`. The module declares the C functions that its own functions reach and, when it holds
+the root program, those the program reaches and the library's table, over which the front lowers
+each of the program's functions once. The root program is the library's closed program, which is
+`p` and shares each callee's body among its call sites in memory. -/
+def Plan.src (p : Program) (l : Compile.Lib p) (pl : Plan) : ModSrc where
   name := pl.name
-  own := pl.own.map (fnAt T)
-  exports := pl.exports.map fun k => (fnAt T k).name
-  imports := pl.imports.map (fnAt T)
-  cImports := ((if pl.isRoot then p.cExts else []) ++ pl.own.flatMap fun k => (fnAt T k).body.cExts).eraseDups
-  root := if pl.isRoot then some p else none
+  own := pl.own.map (fnAt l.T)
+  exports := pl.exports.map fun k => (fnAt l.T k).name
+  imports := pl.imports.map (fnAt l.T)
+  cImports := Plan.cImports l pl
+  root := if pl.isRoot then some l.lp.closed else none
   decls := pl.decls
-  refs := (refDefsOf p T).filter fun d => (pl.own ++ pl.imports).any fun k => (fnAt T k).name == d.name
+  refs := (refDefsOf l.lp.closed l.T).filter fun d => (pl.own ++ pl.imports).any fun k => (fnAt l.T k).name == d.name
+  tab := some ⟨l.T, l.T_distinct, l.coh.1, fun q h => by
+      split at h <;> cases h
+      exact l.coh,
+    fun f hf => by
+      rcases List.mem_append.1 (Mod.extrasOf_sub hf) with h | h <;>
+        obtain ⟨k, -, rfl⟩ := List.mem_map.1 h <;> exact fnAt_coh l.coh.1 l.T_distinct k⟩
 
 /-- A function of a program's table and the names of the functions its body calls. This is
 data. -/
@@ -227,9 +261,9 @@ structure Resolved (p : Program) (ms : List ModSrc) : Prop where
 
 /-- Every own function and import of the source of a plan that `plansOk` accepts is a function
 of the table. -/
-theorem Plan.src_sub {p : Program} {T : FnTable} {pls : List Plan} (hok : plansOk T.length pls = true)
-    {i : Nat} {pl : Plan} (hi : pls[i]? = some pl) :
-    ∀ g ∈ (pl.src p T).own ++ (pl.src p T).imports, g ∈ T := by
+theorem Plan.src_sub {p : Program} {l : Compile.Lib p} {pls : List Plan}
+    (hok : plansOk l.T.length pls = true) {i : Nat} {pl : Plan} (hi : pls[i]? = some pl) :
+    ∀ g ∈ (pl.src p l).own ++ (pl.src p l).imports, g ∈ l.T := by
   intro g hg
   obtain ⟨h1, -⟩ := plansOk_at hok hi
   simp only [Plan.src, List.mem_append, List.mem_map] at hg
@@ -243,17 +277,17 @@ which is coherent with the program, so a module finds each of its functions by n
 coherent (`FnTable.get?_of_sub`, `Exp.coh_sub`); `plansOk` gives each import an earlier exporter
 and keeps the imports apart from the own functions. -/
 theorem Plan.resolved {p : Program} (l : Compile.Lib p) {pls : List Plan} {n : Nat}
-    (hn : l.T.length = n) (hok : plansOk n pls = true) : Resolved p (pls.map (·.src p l.T)) := by
+    (hn : l.T.length = n) (hok : plansOk n pls = true) : Resolved p (pls.map (·.src p l)) := by
   subst hn
   have hT : l.T.Distinct := l.distinct
   have hpc : p.Coh l.T := by have := l.coh; rwa [l.closed] at this
   -- every function of a plan's source is a function of the table
-  have hsub : ∀ (i : Nat) (pl : Plan), pls[i]? = some pl → ∀ g ∈ (pl.src p l.T).own ++ (pl.src p l.T).imports, g ∈ l.T :=
+  have hsub : ∀ (i : Nat) (pl : Plan), pls[i]? = some pl → ∀ g ∈ (pl.src p l).own ++ (pl.src p l).imports, g ∈ l.T :=
     fun _ _ hi => Plan.src_sub hok hi
-  have hget : ∀ (i : Nat) (pl : Plan), pls[i]? = some pl → ∀ n g, ((pl.src p l.T).own ++ (pl.src p l.T).imports).get? n = some g →
+  have hget : ∀ (i : Nat) (pl : Plan), pls[i]? = some pl → ∀ n g, ((pl.src p l).own ++ (pl.src p l).imports).get? n = some g →
       l.T.get? n = some g := fun i pl hi _ _ => FnTable.get?_sub hT (hsub i pl hi)
   -- a source of the list is the source of a plan at a position
-  have hmem : ∀ m ∈ pls.map (·.src p l.T), ∃ (i : Nat) (pl : Plan), pls[i]? = some pl ∧ m = pl.src p l.T := by
+  have hmem : ∀ m ∈ pls.map (·.src p l), ∃ (i : Nat) (pl : Plan), pls[i]? = some pl ∧ m = pl.src p l := by
     intro m hm
     obtain ⟨pl, hpl, rfl⟩ := List.mem_map.1 hm
     obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hpl
@@ -271,8 +305,8 @@ theorem Plan.resolved {p : Program} (l : Compile.Lib p) {pls : List Plan} {n : N
       obtain ⟨-, -, h3, -⟩ := plansOk_at hok hi
       obtain ⟨-, j, pl', hj, hj', hke⟩ := h3 k hk
       obtain ⟨-, h2', -, -⟩ := plansOk_at hok hj'
-      refine ⟨j, pl'.src p l.T, hj, by simp [hj'], List.mem_map.2 ⟨k, hke, rfl⟩, ?_⟩
-      have hS : ∀ g ∈ (pl'.src p l.T).own, g ∈ l.T := fun g hg => hsub j pl' hj' g (List.mem_append_left _ hg)
+      refine ⟨j, pl'.src p l, hj, by simp [hj'], List.mem_map.2 ⟨k, hke, rfl⟩, ?_⟩
+      have hS : ∀ g ∈ (pl'.src p l).own, g ∈ l.T := fun g hg => hsub j pl' hj' g (List.mem_append_left _ hg)
       exact FnTable.get?_of_sub hT hS (List.mem_map.2 ⟨k, h2' k hke, rfl⟩)
   · intro m hm
     obtain ⟨i, pl, hi, rfl⟩ := hmem m hm
@@ -282,7 +316,7 @@ theorem Plan.resolved {p : Program} (l : Compile.Lib p) {pls : List Plan} {n : N
     obtain ⟨i, pl, hi, rfl⟩ := hmem m hm
     obtain ⟨h1, -, h3, -⟩ := plansOk_at hok hi
     obtain ⟨k, hk, rfl⟩ := List.mem_map.1 hf
-    cases hg : (pl.src p l.T).own.get? (fnAt l.T k).name with
+    cases hg : (pl.src p l).own.get? (fnAt l.T k).name with
     | none => rfl
     | some g =>
       obtain ⟨k', hk', rfl⟩ := List.mem_map.1 (List.mem_of_find?_eq_some hg)
@@ -306,6 +340,7 @@ theorem Plan.resolved {p : Program} (l : Compile.Lib p) {pls : List Plan} {n : N
     simp only [Plan.src] at hq
     split at hq
     · cases hq
+      rw [l.closed]
       exact ⟨rfl, FnTable.coh_sub hpc.1 (hget i pl hi), Exp.coh_sub hpc.1 (hget i pl hi) _ hpc.2.1,
         Exp.coh_sub hpc.1 (hget i pl hi) _ hpc.2.2⟩
     · cases hq
@@ -318,7 +353,7 @@ def Built (ms : List ModSrc) : Prop := ∀ m ∈ ms, ∀ f ∈ m.own ++ m.import
 /-- Plans that `plansOk` accepts over a library whose functions are built give module sources whose
 functions are built, since each function of a source is a function of the library's table. -/
 theorem Plan.built {p : Program} (l : Compile.Lib p) (hb : l.Built) {pls : List Plan} {n : Nat}
-    (hn : l.T.length = n) (hok : plansOk n pls = true) : Built (pls.map (·.src p l.T)) := by
+    (hn : l.T.length = n) (hok : plansOk n pls = true) : Built (pls.map (·.src p l)) := by
   subst hn
   intro m hm f hf
   obtain ⟨pl, hpl, rfl⟩ := List.mem_map.1 hm

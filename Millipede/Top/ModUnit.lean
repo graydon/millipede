@@ -60,7 +60,8 @@ namespace Mod
 the same front. -/
 theorem front_opt {o o' : Compile.Options} (h : o.opt = o'.opt) (m : ModSrc) :
     front o m = front o' m := by
-  unfold front frontUnit frontOptions driverSplitRef optimized; rw [h]
+  simp only [front, frontUnit, driverSplitRefL_eq]
+  unfold frontOptions driverSplitRef optimized; rw [h]
 
 end Mod
 

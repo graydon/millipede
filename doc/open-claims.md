@@ -427,6 +427,18 @@ Values that stay in memory, which is sound and costs only code size:
   goes to slots after the loop variables' and is moved one word at a time.
 - The binders of borrow continuations and of a reference call's result stay in memory.
 
+The module front reads each function of a library once only in part, and the following walks
+still enter a callee's body at every call site, so they take time exponential in the depth of a
+call chain such as the doubling family of Tests/LowerTab.lean. A module with imports that runs the
+Core passes optimises and lowers its program as a whole, because the passes that keep the bodies of
+imports (`Exp.buO`) have no table form, and the root module of the doubling family that imports
+`e0` takes more than 240 s of CPU time with every pass. When the front adds a module's imports, and
+for a library module its own functions, to the lowered program (`Mod.withRefExtras`), it runs
+`Exp.memOk` on each body and lowers each body over a table of the added functions alone. A library
+module that holds `e24, …, e0` and the root module that imports `e24` from it therefore take 204 s
+of CPU time together without the passes. Both walks read the bodies of imports, which the front pulls
+into a module, so they disappear when the front stops reading import bodies.
+
 ## Automation limits
 
 Each of the following is provable but not proved automatically.
@@ -465,6 +477,9 @@ Each of the following is provable but not proved automatically.
 The following duplication is kept on purpose, except the first item, which is to be merged.
 - `A64.MacLib.Fixed` in Millipede/Target/A64/MacLib.lean duplicates `Load.Fixed` of
   Millipede/Object/LoadExt.lean, which the macOS proofs do not use yet.
+- `Mod.driverSplitRefL` in Millipede/Top/ModTab.lean repeats the body of `Mod.driverSplitRef` after
+  the lowering, because Millipede/Link/ModBuild.lean unfolds `Mod.driverSplitRef`. It merges into
+  `Mod.driverSplitRef` once those proofs read the front through `Mod.driverSplitRefL_eq`.
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
 - `Comp.X64.drive` in Millipede/Link/CDriveProof.lean repeats the backend's driver behind

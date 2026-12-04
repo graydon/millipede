@@ -71,7 +71,8 @@ def objGen : Except String Compile.SysObject := do Mod.objectC (Mod.x64TgtC {}) 
 /-- Module source `m` with the bodies of its own functions named `a` and `b` swapped, names kept. -/
 def swap (a b : String) (m : ModSrc) : ModSrc :=
   let byName := fun n f => ((m.own.get? n).map fun (g : FnDef) => { g with name := f.name }).getD f
-  { m with own := m.own.map fun f => if f.name == a then byName b f else if f.name == b then byName a f else f }
+  { m with own := m.own.map (fun f => if f.name == a then byName b f else if f.name == b then byName a f else f),
+           tab := none }
 
 /-- The seeded bug: the defining module compiled with the bodies of `addN` at 3 and at 7 under each
 other's names. -/
