@@ -1,5 +1,6 @@
 import Tests.FormatKVSrv
 import Millipede.Meta.EmitMods
+import Millipede.Meta.Emit
 
 /-! The build unit and the unit file of the key-value server of Tests/FormatKVSrv.lean, which
 `scripts/measure/bench.sh` compiles for x64 Linux and for the other targets. -/

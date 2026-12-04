@@ -29,25 +29,6 @@ soundness of the program that the object file carries.
 
 namespace Millipede.Comp.X64
 
-/-- What the system linker and the loader do with an object file that holds the assembly of the
-selected program `A`, with entry symbol `entry` and stack size `stack`, when they start a process in
-the machine state `s₀`. This is proof-only evidence and a trusted assumption, because Millipede does
-not model the executable that the system linker writes. The symbol assignment `symTab` is where the
-system linker placed each of `A`'s symbols and each C function, and `Ctx` holds of every memory the
-process can reach. -/
-structure SysLink (A : Asm.Prog Millipede.X64.arch) (entry : String) (stack : Nat)
-    (symTab : String → Option UInt64) (Ctx : Memory → Prop)
-    (s₀ : MState Millipede.X64.Regs) : Prop where
-  /-- the stores of the process keep the memories `Ctx` describes -/
-  stable : Stable Ctx
-  /-- every memory of `Ctx` holds `A`'s code and data, relocated to the addresses of `symTab`, and
-  has no page both writable and executable -/
-  loaded : ∀ m, Ctx m → A.Loaded symTab m ∧ m.WxorX
-  /-- the starting memory is one of `Ctx` -/
-  init : Ctx s₀.mem
-  /-- the process starts at `entry` with a zeroed stack of `stack` bytes and the world's start -/
-  start : Start ⟨A, [], []⟩ symTab entry stack s₀
-
 /-- The object file that `Compile.objectC` writes for a safe program `p` whose C functions all
 declare a cost and a stack holds the assembly of a selected program `A`, which runs as `p`. There
 are a Lin program `P'` and `A` such that the file's bytes are the ELF form of `A`'s assembly, and

@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Object.Module
-public import Millipede.Compile.UnitFile
+public import Millipede.Compile.Encode
 
 @[expose] public section
 

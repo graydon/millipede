@@ -87,6 +87,7 @@ public import Millipede.Link.C.DriveC
 public import Millipede.Link.C.EntryC
 public import Millipede.Link.C.ModuleCProof
 public import Millipede.Link.C.ObjectC
+public import Millipede.Link.C.SysLink
 
 /-! The library of separately compiled modules linked with each other: the proofs of
 `Millipede/Link`, whose headline theorem is `Comp.X64.linkModules`, and their tests. -/

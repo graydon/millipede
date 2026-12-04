@@ -152,6 +152,7 @@ public import Millipede.Target.A64.SelBProof
 public import Millipede.Target.A64.SelBLaws
 public import Millipede.Target.A64.SelBCall
 public import Millipede.Target.A64.SelBAbi
+public import Millipede.Meta.EntryCheck
 public import Millipede.Meta.Emit
 public import Millipede.Meta.GenericLaws
 public import Millipede.Meta.Iface
@@ -191,6 +192,7 @@ public import Millipede.Format.Leaves
 public import Millipede.Compile.LowerFill
 public import Millipede.Meta.Reach
 public import Millipede.Compile.Unit
+public import Millipede.Compile.Encode
 public import Millipede.Compile.UnitFile
 public import Millipede.Top.Refine
 public import Millipede.Format.Nested
@@ -231,6 +233,7 @@ public import Millipede.Core.CostSum
 public import Millipede.Meta.Cost
 public import Millipede.Opt.Steps
 public import Millipede.Object.Renumber
+public import Millipede.Object.ModuleSplit
 public import Millipede.Object.ModuleSound
 public import Millipede.RegAlloc.ModCongr
 public import Millipede.Object.ModuleBlocks

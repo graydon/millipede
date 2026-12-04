@@ -2,8 +2,10 @@ module
 
 public import Examples.Httpd.Main
 public import Millipede.Meta.EmitMods
+public import Millipede.Meta.Emit
 meta import Examples.Httpd.Main
 meta import Millipede.Meta.EmitMods
+meta import Millipede.Meta.Emit
 
 @[expose] public section
 

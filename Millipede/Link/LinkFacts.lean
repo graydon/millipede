@@ -1,7 +1,10 @@
 module
 
 public import Millipede.Link.LinkEntry
-public import Millipede.Object.ModuleSound
+public import Millipede.Object.ModuleSplit
+public import Millipede.Object.ModuleLink
+public import Millipede.Object.PruneSel
+public import Millipede.Top.Sound
 
 @[expose] public section
 

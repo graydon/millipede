@@ -1,6 +1,7 @@
 import Millipede.Lib.ByteBuf
 import Millipede.Meta.Report
 import Millipede.Meta.EmitMods
+import Millipede.Meta.Emit
 
 /-! Audit program 1: `tr a-z A-Z` over stdin -> stdout, with a partial-write retry loop. -/
 

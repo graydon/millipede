@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Link.Headline
-public import Millipede.Link.CObject
+public import Millipede.Link.C.SysLink
 public import Millipede.Top.ModFront
 
 @[expose] public section

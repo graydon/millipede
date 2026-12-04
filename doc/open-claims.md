@@ -88,9 +88,6 @@ a theorem proves it or when it is listed here.
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
   program and the table lowering's hoisted bodies are not yet read off for functions it does not add.
-- `X64.runNested.Statement` — Millipede/Target/X64/SelectCall.lean — that every Lin state an
-  x64-selected program reaches under its machine run's stack oracle has nested blocks: the
-  simulation gives it for related states, and a Lin state after the machine halts is not related.
 - `Mod.foldCheck_complete.Statement` — Millipede/Object/ModuleSound.lean — that the check of the
   modules' numbering accepts every split the driver makes: proving that each module's function,
   renumbered through the private copies, the module's own numbering and the combined layout, is

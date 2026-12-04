@@ -1,7 +1,10 @@
 module
 
 public import Millipede.Link.OpenLin
-public import Millipede.Object.ModuleSound
+public import Millipede.Object.ModuleSplit
+public import Millipede.Object.ModuleLink
+public import Millipede.Object.PruneSel
+public import Millipede.Top.Sound
 public import Millipede.Target.X64.AbiFoot
 
 @[expose] public section
