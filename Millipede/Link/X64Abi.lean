@@ -58,8 +58,9 @@ world at entry. -/
 abbrev EntryCond := Oracle → List UInt64 → (UInt64 → UInt8) → World → Prop
 
 /-- The signature of a function under the contract (data). `data` gives the address ranges that the
-callee may write, as a function of the argument words, such as the bytes an `&mut` argument lends
-and the module's own statics. -/
+callee may write, as a function of the argument words, such as the bytes an `&mut` argument or the
+result pointer lends and the module's own statics, and `shared` the ranges that the caller lends it
+only to read, such as the referent of a `&` argument. -/
 structure Sig where
   args : Nat
   rets : Nat
@@ -77,6 +78,9 @@ structure Sig where
   /-- the entries the contract covers: the callee promises nothing of an entry outside them, so a
   caller must establish this condition at each call -/
   pre : EntryCond := fun _ _ _ _ => True
+  /-- the address ranges the caller lends the callee only to read, as a function of the argument
+  words; a caller may lend read-only memory there -/
+  shared : List UInt64 → List (UInt64 × Nat) := fun _ => []
 
 /-- A signature fits the registers: at most six argument words and at most two result words. -/
 def Sig.Fits (sg : Sig) : Prop := sg.args ≤ 6 ∧ sg.rets ≤ 2
@@ -105,6 +109,36 @@ less the 8 bytes of the return address. Their contents at return are unspecified
 def Sig.Scratch (sg : Sig) (sp a : UInt64) : Prop :=
   Memory.InRange (sp - UInt64.ofNat (sg.stack - 8)) (sg.stack - 8) a
 
+/-- Byte `a` lies in a range that the caller lends the callee only to read. -/
+def Sig.Shared (sg : Sig) (args : List UInt64) (a : UInt64) : Prop :=
+  ∃ r ∈ sg.shared args, Memory.InRange r.1 r.2 a
+
+/-- What the entry of a call with argument words `args` at machine state `s` gives of the memory
+the caller lends: every shared byte is readable, none is a byte the callee may write, none lies in
+the call's stack bytes or its return address, and every lent byte, shared or owned, lies below
+`2^47`, so that the callee reaches it at a canonical address. A shared byte need not be writable,
+so a C caller may lend read-only memory, and lent memory may lie on either side of the stack, as
+the heap and the statics lie below it and a caller's frame above. This is proof-only evidence. -/
+structure LentPre (sg : Sig) (args : List UInt64) (s : MState Regs) : Prop where
+  /-- every shared byte is readable -/
+  readable : ∀ a, sg.Shared args a → s.mem.readable a = true
+  /-- no shared byte is owned -/
+  apart : ∀ a, sg.Shared args a → ¬ sg.Owned args a
+  /-- no shared byte is a stack byte of the call or a byte of its return address -/
+  window : ∀ a, sg.Shared args a →
+    ¬ sg.Scratch (s.regs.gpr .rsp) a ∧ ¬ Memory.InRange (s.regs.gpr .rsp) 8 a
+  /-- every shared or owned byte lies below `2^47` -/
+  canon : ∀ a, sg.Shared args a ∨ sg.Owned args a → a.toNat < 2 ^ 47
+
+/-- A call that lends no shared range and whose owned bytes lie below `2^47` meets `LentPre`. -/
+theorem LentPre.of_noShared {sg : Sig} {args : List UInt64} {s : MState Regs}
+    (hs : sg.shared args = []) (hown : ∀ a, sg.Owned args a → a.toNat < 2 ^ 47) :
+    LentPre sg args s where
+  readable a ha := by obtain ⟨r, hr, -⟩ := ha; simp [hs] at hr
+  apart a ha := by obtain ⟨r, hr, -⟩ := ha; simp [hs] at hr
+  window a ha := by obtain ⟨r, hr, -⟩ := ha; simp [hs] at hr
+  canon a ha := ha.elim (fun ⟨r, hr, _⟩ => by simp [hs] at hr) (hown a)
+
 /-- Machine state `s` is at the entry of a call of the code at `m` with signature `sg` and
 argument words `args`. -/
 structure Pre (sg : Sig) (m : UInt64) (args : List UInt64) (s : MState Regs) : Prop where
@@ -130,6 +164,8 @@ structure Pre (sg : Sig) (m : UInt64) (args : List UInt64) (s : MState Regs) : P
   retApart : ∀ i, i < 8 → ¬ sg.Owned args (s.regs.gpr .rsp + UInt64.ofNat i) ∧
     ¬ sg.Scratch (s.regs.gpr .rsp) (s.regs.gpr .rsp + UInt64.ofNat i)
   running : s.world.halted = false
+  /-- the memory the caller lends is placed as `LentPre` says -/
+  lent : LentPre sg args s
 
 /-- State `s'` is the return of the call entered at `s` with argument words `args`, with outcome
 `o`. -/

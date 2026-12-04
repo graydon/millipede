@@ -25,6 +25,13 @@ address; and modules built in link order, each importing the exports of the modu
 are `Ordered`. An export's precondition is its domain `Part.Dom`, the entries from which its open call ends with every call of an import meeting
 that import's precondition, so the contract promises nothing of an entry from which the call does
 not end.
+
+A call may lend an export memory: the referent of a `&mut` parameter and the result's bytes at the
+hidden result pointer, which the export may write and which are its signature's `data`, and the
+referent of a `&` parameter, which it may only read and which are its signature's `shared` ranges.
+The open run of an answer writes no shared byte (`SharedApart`), and the outcome it answers is
+`endOf` the run's end, which fixes every byte of a halted call, so that every placement of the
+export's blocks gives the same outcome.
 -/
 
 namespace Millipede.Comp.X64
@@ -78,6 +85,68 @@ def OApartWhile (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Or
       im.pre oracle (args.map (Flat.Operand.eval x.frame)) x.mem x.world) →
     OSepAt P I s
 
+/-- The ranges that instruction `i` writes in frame `fr`: a store's bytes and the output buffers of
+an extern call. -/
+def writesOf (fr : Flat.Frame) : Lin.Instr → List (UInt64 × Nat)
+  | .store w a off _ => [(a.eval fr + off, w.bytes)]
+  | .ext _ _ _ args _ => args.filterMap fun
+      | .outMem a cap => some (a.eval fr, (cap.eval fr).toNat)
+      | .wordOut a => some (a.eval fr, 8)
+      | _ => none
+  | _ => []
+
+/-- Two ranges of addresses share no byte. -/
+def RangesApart (x y : UInt64 × Nat) : Prop :=
+  ∀ a, Memory.InRange x.1 x.2 a → ¬ Memory.InRange y.1 y.2 a
+
+/-- The open run of `P` with the imports `I` from `s₀` writes no byte of the ranges `shared`: in
+every running state, the ranges the instruction writes and, at a call of an import, the ranges the
+import may write are apart from each of them. A machine that runs the code needs this, because a
+caller may lend those ranges in read-only memory, where a store faults. -/
+def SharedApart (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s₀ : Lin.State)
+    (shared : List (UInt64 × Nat)) : Prop :=
+  ∀ n s, (osem Millipede.X64.costModel P I).run oracle s₀ n = some s → s.world.halted = false →
+    (∀ fn i, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some i →
+      ∀ x ∈ writesOf s.frame i, ∀ y ∈ shared, RangesApart x y) ∧
+    (∀ im args d, impAt P I s = some (im, args, d) →
+      ∀ x ∈ im.data (args.map (Flat.Operand.eval s.frame)), ∀ y ∈ shared, RangesApart x y)
+
+/-- A run writes no byte of no range. -/
+theorem SharedApart.nil {P : Lin.Prog} {I : ImpMap} {oracle : Oracle} {s₀ : Lin.State} :
+    SharedApart P I oracle s₀ [] := fun _ _ _ _ => ⟨by simp, by simp⟩
+
+/-- The outcome that a caller observes of an open run that ends with `o'`, from entry bytes `h`,
+with the writable lent ranges `lent` and `n` result words. When the run returns, it is the run's
+outcome with every byte outside `lent` as at entry. When the run halts, it is the halted world
+with `n` zero words and the entry's bytes, because the contract reads only the world of a halted
+call and Core fixes none of its bytes, so every placement's halted run gives the same outcome. -/
+def endOf (lent : List (UInt64 × Nat)) (h : UInt64 → UInt8) (n : Nat) (o' : Outcome) : Outcome :=
+  if o'.world.halted then ⟨List.replicate n 0, h, o'.world⟩ else o'.keep lent h
+
+/-- The outcome a caller observes has the run's world. -/
+@[simp] theorem endOf_world (lent : List (UInt64 × Nat)) (h : UInt64 → UInt8) (n : Nat) (o' : Outcome) :
+    (endOf lent h n o').world = o'.world := by
+  unfold endOf; split <;> rfl
+
+/-- A halted run gives zero words. -/
+theorem endOf_rets_halted {lent : List (UInt64 × Nat)} {h : UInt64 → UInt8} {n : Nat} {o' : Outcome}
+    (hh : o'.world.halted = true) : (endOf lent h n o').rets = List.replicate n 0 := by
+  simp [endOf, hh]
+
+/-- A returning run gives its own words. -/
+theorem endOf_rets_running {lent : List (UInt64 × Nat)} {h : UInt64 → UInt8} {n : Nat} {o' : Outcome}
+    (hh : o'.world.halted = false) : (endOf lent h n o').rets = o'.rets := by
+  simp [endOf, hh, Outcome.keep]
+
+/-- With no writable lent range, every end keeps the entry's bytes. -/
+theorem endOf_bytes_nil (h : UInt64 → UInt8) (n : Nat) (o' : Outcome) : (endOf [] h n o').bytes = h := by
+  unfold endOf; split <;> simp [Outcome.keep]
+
+/-- With no writable lent range, the outcome of a returning run keeps the entry's bytes. -/
+theorem endOf_nil {h : UInt64 → UInt8} {n : Nat} {o' : Outcome} (hr : o'.world.halted = false) :
+    endOf [] h n o' = ⟨o'.rets, h, o'.world⟩ := by
+  simp [endOf, hr, Outcome.keep]
+
 namespace Part
 
 variable (P : Part)
@@ -112,6 +181,10 @@ def exported (j : Nat) (fn : Lin.Fn) : Bool :=
 words `vs` lends it and that it may write, its lent ranges. -/
 def lent (j : Nat) (vs : List UInt64) : List (UInt64 × Nat) := (P.conv j).lent vs
 
+/-- The ranges of its caller's memory that a call of the module's own function `j` with argument
+words `vs` lends it only to read, its shared ranges. -/
+def shared (j : Nat) (vs : List UInt64) : List (UInt64 × Nat) := (P.conv j).shared vs
+
 /-- The blocks that a call of the module's own function `j` with argument words `vs` lends it, one
 per range that its convention reads off the words, read-only ones included. -/
 def lentBlocks (j : Nat) (vs : List UInt64) : List Millipede.Block :=
@@ -132,6 +205,10 @@ def Words : Prop := ∀ j, (P.conv j).Words
 theorem lent_words {j : Nat} (hw : (P.conv j).Words) (vs : List UInt64) : P.lent j vs = [] :=
   SigConv.lent_words hw vs
 
+/-- A function that takes only words is lent no shared range. -/
+theorem shared_words {j : Nat} (hw : (P.conv j).Words) (vs : List UInt64) : P.shared j vs = [] := by
+  simp [shared, SigConv.shared, SigConv.ranges_words hw]
+
 /-- A function that takes only words starts from the root block alone. -/
 theorem blocksAt_words {j : Nat} (hw : (P.conv j).Words) (vs : List UInt64) (h : Flat.Heap)
     (so : StackOracle) (root : Millipede.Block) :
@@ -147,10 +224,11 @@ bytes there as the stack oracle's bytes fill a callee's block, from which the op
 guard `OSepAt` while its calls of imports meet their preconditions. The clock is reached from one
 placement and bounds the clock from every other, so it is unique, and the machine's own placement,
 which is one of them, returns within it. An entry from which no placement exists answers nothing.
-The open run starts with the blocks the caller lends the function as its lent blocks, and the
-outcome's bytes are those at entry outside the writable ones among them, which is all that the
-contract lets a caller observe, because the function writes only its stack and those ranges. A call that halts returns zero words of the function's number,
-because the contract reads none from it and the outcome is then unique. -/
+The open run starts with the blocks the caller lends the function as its lent blocks, and writes
+no byte of its shared ranges (`SharedApart`). The outcome is `endOf` the run's: its bytes are those
+at entry outside the writable lent ranges, which is all that the contract lets a caller observe,
+because the function writes only its stack and those ranges, and a call that halts gives the
+halted world with zero words and the entry's bytes, so the outcome is unique. -/
 def answers (I : List Imp) (j : Nat) : Answers :=
   fun oracle vs h w o clk => ∃ f, ArgsAt P.k vs f ∧
     (∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
@@ -167,9 +245,8 @@ def answers (I : List Imp) (j : Nat) : Answers :=
       ∃ o' clk', clk' ≤ clk ∧
         OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f h₀ w b o' clk' ∧
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) ∧
-        (o'.world.halted = true →
-          o'.rets = List.replicate ((P.passes.p[j]?.map (·.ret.length)).getD 0) 0) ∧
-        o = o'.keep (P.lent j vs) h
+        SharedApart (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) (P.shared j vs) ∧
+        o = endOf (P.lent j vs) h ((P.passes.p[j]?.map (·.ret.length)).getD 0) o'
 
 /-- An answer of the module's own function `j` holds of every placement whose root block keeps the
 bytes it has at entry, from a frame with the argument words, within the answer's clock, and that
@@ -184,9 +261,8 @@ theorem answers_own {I : List Imp} {j : Nat} {oracle : Oracle} {vs : List UInt64
       ∃ o' clk', clk' ≤ clk ∧
         OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f h w b o' clk' ∧
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b) ∧
-        (o'.world.halted = true →
-          o'.rets = List.replicate ((P.passes.p[j]?.map (·.ret.length)).getD 0) 0) ∧
-        o = o'.keep (P.lent j vs) h := by
+        SharedApart (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b) (P.shared j vs) ∧
+        o = endOf (P.lent j vs) h ((P.passes.p[j]?.map (·.ret.length)).getD 0) o' := by
   obtain ⟨f, hf, -, H⟩ := ha
   refine ⟨f, hf, fun so root hsz => ?_⟩
   have := H so root (rootBytes h root) hsz
@@ -200,13 +276,13 @@ def Dom (I : List Imp) (j : Nat) : EntryCond :=
   fun oracle vs h w => ∃ o clk, P.answers I j oracle vs h w o clk
 
 /-- The signature of the module's own function `j` with code `fn` and imports `I`. The function
-writes no memory outside its stack and its lent ranges. It
+writes no memory outside its stack and its writable lent ranges, and reads its shared ones. It
 reads the argument words whose pinned locations are live at the
 function's entry, and its precondition is its domain. -/
 noncomputable def sig (I : List Imp) (j : Nat) (fn : Lin.Fn) : Sig :=
   { args := P.ar j, rets := fn.ret.length,
     stack := (needsOpen P.frameModel I (viewP P.out P.passes)).getD (P.base + j) 0,
-    data := P.lent j, cost := (P.answers I j).cost (P.cg j),
+    data := P.lent j, shared := P.shared j, cost := (P.answers I j).cost (P.cg j),
     reads := fun i => decide (P.k + Compile.x64Args.getD i 0 ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0),
     pre := P.Dom I j }
 
@@ -334,6 +410,11 @@ theorem Part.exp_ownsNone (P : Part) (imps : List Export) {j : Nat} (hw : (P.con
     (fn : Lin.Fn) (args : List UInt64) (a : UInt64) : ¬ (P.exp imps j fn).sig.Owned args a := by
   simp [Part.exp, Part.sig, Sig.Owned, P.lent_words hw]
 
+/-- An export of a function that takes only words is lent no read-only range. -/
+theorem Part.exp_sharesNone (P : Part) (imps : List Export) {j : Nat} (hw : (P.conv j).Words)
+    (fn : Lin.Fn) (args : List UInt64) : (P.exp imps j fn).sig.shared args = [] := by
+  simp [Part.exp, Part.sig, Part.shared, SigConv.shared, SigConv.ranges_words hw]
+
 /-- The modules of the compiled modules `ps`, in order after the contracts `avail`: each imports the contracts among `avail` and the exports
 of the modules before it that carry the names of the signatures it was compiled against. -/
 noncomputable def modulesOf : List Export → List Part → List Module
@@ -385,6 +466,9 @@ structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop whe
   sig : ∃ sg, out.imports[g]? = some sg ∧ e.name = sg.name ∧ e.sig.rets = sg.rets
   /-- the import owns no bytes, because every parameter of a compiled export is a word -/
   ownsNone : ∀ args a, ¬ e.sig.Owned args a
+  /-- the import is lent no read-only range, because every parameter of a compiled export is a
+  word -/
+  sharesNone : ∀ args, e.sig.shared args = []
   fits : e.sig.Fits
   onOwned : e.OnOwned
   preOnOwned : e.PreOnOwned

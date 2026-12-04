@@ -77,13 +77,14 @@ theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compi
     obtain ⟨o₁, c₁, -, hr₁, hc₁, -, -⟩ := hall so root bytes hsz hap
     exact ⟨oapart_flex hlv hIF hag hap hc₁ hr₁, o₀, oreturns_flex_of hlv hIF hag hr₀ hc₁⟩
   · -- any placement from the second frame is one from the first
-    obtain ⟨o', clk', hle, hr, hc, hhalt, ho⟩ :=
+    obtain ⟨o', clk', hle, hr, hc, -, ho⟩ :=
       hall so' root' bytes' hsz' (oapart_flex_back hlv hIF hag hap')
     have hr' := hr
     obtain ⟨n, e, hn, -, -, -, hend⟩ := hr'
     refine ⟨o', clk', hle, oreturns_flex_of hlv hIF hag hr hc,
       callsMeet_flex hIF (orel_entry hlv hag _ _ _) hc hn
-        (hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)), hhalt, by simpa [P.lent_words hw] using ho⟩
+        (hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)),
+      by rw [P.shared_words hw]; exact SharedApart.nil, by simpa [P.lent_words hw] using ho⟩
 
 /-- The allocation's entry map of an own function of a compiled module is the one its exported
 signature records. -/
@@ -350,14 +351,15 @@ theorem ExportSite.Src.answer {x : ExportSite} {k : Nat} {src : ExportSrc} {entr
     simp [argWords, Part.exp, Part.sig, S.ar, hi, hl', Frame.ofList]
   · -- the outcome holds the Core result
     have K := hcore hw
-    refine ⟨by rw [ho]; simp only [Outcome.keep]; rw [hw', ← hwo]; exact K.world, fun hrun => ?_⟩
+    refine ⟨by rw [ho, endOf_world, hw', ← hwo]; exact K.world, fun hrun => ?_⟩
     have hrun' : o₀.world.halted = false := by rw [← hwo, K.world]; exact hrun
     have e1 := hrets hrun'
     have e2 := hrets' hrun'
     have := K.running hrun
+    have hrun'' : o'.world.halted = false := by rw [hw']; exact hrun'
     rw [ho]
-    simp only [ExportSrc.RetAt, Outcome.keep] at this ⊢
-    rw [e2, ← e1]; exact this
+    simp only [ExportSrc.RetAt] at this ⊢
+    rw [endOf_rets_running hrun'', e2, ← e1]; exact this
 
 /-- Every compiled export with a source meets its precondition on every entry of its Core
 function's safety precondition: the precondition half of the import contract (`ImpSrc.pre`). The
@@ -390,7 +392,7 @@ theorem ExportSite.Src.chosen {x : ExportSite} {k : Nat} {src : ExportSrc} {entr
     (by simp [argWords_length, Part.exp, Part.sig]) hspec ha
   obtain ⟨f, hf, ⟨so, root, bytes, hsz, hap, -⟩, hall⟩ := hspec
   obtain ⟨o', c', -, -, -, -, ho⟩ := hall so root bytes hsz hap
-  exact ⟨e1, e2, e3, fun a => by rw [ho]; simp [Outcome.keep, x.part.lent_words S.words]⟩
+  exact ⟨e1, e2, e3, fun a => by rw [ho, x.part.lent_words S.words, endOf_bytes_nil]⟩
 
 /-- Every compiled export with a source gives the outcome its Core function gives: the outcome half
 of the import contract (`ImpCore`). The chosen answer agrees with the one of

@@ -88,7 +88,7 @@ The answer's clock is the largest clock with which a placement's run ends. The c
 `clk`, so a least bound exists, and it is reached: otherwise one less would bound them too. -/
 theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : List UInt64}
     {h : Heap} {w : World} {f : Frame} {clk : Nat} {w' : World} {rets : List UInt64}
-    (hl : P.lent j vs = []) (hf : ArgsAt P.k vs f)
+    (hl : P.lent j vs = []) (hs : P.shared j vs = []) (hf : ArgsAt P.k vs f)
     (hplace : ∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data ∧
       OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
@@ -167,9 +167,12 @@ theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : 
   refine ⟨(⟨r, h, w'⟩ : Outcome).keep (P.lent j vs) h, top, f, hf, ⟨so₀, root₀, bytes₀, hsz₀, hap₀, o₀, hr₀⟩,
     fun so root bytes hsz hap => ?_⟩
   obtain ⟨m, c, -, hr, hC⟩ := hret so root bytes hsz hap
-  refine ⟨⟨r, m, w'⟩, c, htop c ⟨so, root, bytes, hsz, hap, _, hr⟩, hr, hC, fun hh => ?_, ?_⟩
-  · simp only at hh; simp [r, hh, zeros]
-  · simp [Outcome.keep, hl]
+  refine ⟨⟨r, m, w'⟩, c, htop c ⟨so, root, bytes, hsz, hap, _, hr⟩, hr, hC,
+    by rw [hs]; exact SharedApart.nil, ?_⟩
+  -- a halted end gives zero words and the entry's bytes, a returning one the words `rets`
+  by_cases hh : w'.halted = true
+  · simp [endOf, Outcome.keep, hl, hh, r, zeros]
+  · simp [endOf, Outcome.keep, hl, hh, r]
 
 end Part
 

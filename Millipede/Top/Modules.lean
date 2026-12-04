@@ -117,15 +117,18 @@ private copy `f%m` or a lowering `f#h` is `f`. -/
 def resultDef (T : FnTable) (n : String) : Option FnDef :=
   T.get? n <|> T.get? (loweringOf ((n.splitOn "%").headD n))
 
-/-- The first function of `names` that returns its result in words (`Exp.wordRet`) and whose
-result type has padding, or whose result type `T` does not give, which is a function that no table
-defines. The padding bytes of a result returned in words reach the caller's registers, so they must
-be fixed by the value. A larger result goes through a hidden result pointer into the caller's
-memory, where its padding bytes are unspecified as they are for a C struct, so its padding is not
-refused. -/
-def firstPadded (T : FnTable) (names : List String) : Option String :=
+/-- The first function of `names` whose result type has padding and that returns its result in
+words (`Exp.wordRet`), or in any way when `inMemory` holds, or whose result type `T` does not give,
+which is a function that no table defines. The padding bytes of a result returned in words reach
+the caller's registers, so they must be fixed by the value. A larger result goes through a hidden
+result pointer into the caller's memory, where its padding bytes are unspecified as they are for a C
+struct. A program split into modules as a whole does not refuse that padding, while a module
+compiled on its own refuses it with `inMemory`, because the export contract there gives one outcome
+per call and so fixes every byte that the call writes, which a result in memory, or a `&mut`
+referent that the Core result holds, writes. -/
+def firstPadded (T : FnTable) (names : List String) (inMemory : Bool := false) : Option String :=
   names.find? fun n =>
-    ((resultDef T n).map fun f => f.body.wordRet && !f.ret.data.shape.padFree).getD true
+    ((resultDef T n).map fun f => (inMemory || f.body.wordRet) && !f.ret.data.shape.padFree).getD true
 
 /-- When no name of `names` is padded, `T` gives each one a result type, which has no padding
 when the function returns its result in words. -/

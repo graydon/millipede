@@ -198,8 +198,7 @@ theorem Part.exp_keeps (P : Part) (imps : List Export) {j : Nat} (hw : (P.conv j
   · rename_i hx
     obtain ⟨f, -, ⟨so, root, bytes, hsz, hap, -⟩, H⟩ := Classical.choose_spec hx
     obtain ⟨o', -, -, -, -, -, ho⟩ := H so root bytes hsz hap
-    rw [ho]
-    simp [Outcome.keep, P.lent_words hw]
+    rw [ho, P.lent_words hw, endOf_bytes_nil]
   · rfl
 
 /-- On its domain, the meaning of an export of a compiled module returns the function's number of
@@ -214,11 +213,13 @@ theorem Part.exp_retsLen {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn}
   simp only [Part.exp, Answers.mean]
   generalize answerOf (P.answers (imps.map (Export.imp P.k)) j) oracle vs h w = p at hs
   obtain ⟨f, -, ⟨so, root, bytes, hsz, hap, -⟩, H⟩ := hs
-  obtain ⟨o', -, -, ⟨n, s, hr, -, -, hwo, hend⟩, -, hhalt, hp⟩ := H so root bytes hsz hap
+  obtain ⟨o', -, -, ⟨n, s, hr, -, -, hwo, hend⟩, -, -, hp⟩ := H so root bytes hsz hap
   rw [hp]
-  simp only [Outcome.keep]
-  rcases hend with hh | ⟨fn', hst, hf, -, hrets⟩
-  · rw [hhalt (hwo ▸ hh)]; simp [Part.sig, hj]
+  by_cases hh : o'.world.halted = true
+  · rw [endOf_rets_halted hh]; simp [Part.sig, hj]
+  rw [endOf_rets_running (Bool.eq_false_iff.2 hh)]
+  rcases hend with hh' | ⟨fn', hst, hf, -, hrets⟩
+  · exact absurd (hwo ▸ hh') hh
   rw [orun_root hr hst] at hf
   have hv : (viewP P.out P.passes).funs[P.base + j]? = some fn := by
     rw [viewP_own]; exact hj
@@ -252,6 +253,7 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI :
   refine
     { sig := ⟨sg, hg, Part.name_eq hsg, hrets.symm⟩
       ownsNone := P.exp_ownsNone imps hw fn
+      sharesNone := P.exp_sharesNone imps hw fn
       fits := ⟨h6, hr2⟩
       onOwned := hread.onOwned
       preOnOwned := hread.preOnOwned
@@ -521,7 +523,7 @@ theorem Part.answers_le {P : Part} {imps : List Export} {j : Nat} (C : P.Compile
   -- the placement that reaches the first answer's clock
   obtain ⟨f₁, hA₁, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall₁⟩ := ha
   obtain ⟨f₂, hA₂, -, hall₂⟩ := ha'
-  obtain ⟨p₁, c₁, -, hr₁, hc₁, hh₁, rfl⟩ := hall₁ so root bytes hsz hap
+  obtain ⟨p₁, c₁, -, hr₁, hc₁, -, rfl⟩ := hall₁ so root bytes hsz hap
   have hc₁eq : c₁ = clk := (oreturns_unique hr₀ hr₁).2.2.1
   have hwb := writtenBeforeRead_root Millipede.X64.costModel (viewP P.out P.passes)
     (imps.map (Export.imp P.k)) oracle (P.base + j) f₁ (rootFill h root bytes) w (rootStart h so root)
@@ -539,13 +541,15 @@ theorem Part.answers_le {P : Part} {imps : List Export} {j : Nat} (C : P.Compile
     obtain ⟨i, hi, rfl⟩ := C.live j x hx
     rw [hA₁ i (by omega), hA₂ i (by omega)]
   have hap₂ := oapart_flex hlv hIF hag hap' hC' hrq
-  obtain ⟨p₂, c₂, hle₂, hr₂, -, hh₂, rfl⟩ := hall₂ so root bytes hsz hap₂
+  obtain ⟨p₂, c₂, hle₂, hr₂, -, -, rfl⟩ := hall₂ so root bytes hsz hap₂
   obtain ⟨hclk, -, hw, hrets⟩ := oreturns_flex hlv hIF hag hrq hC' hr₂
-  refine ⟨?_, by show p₁.world = p₂.world; rw [hw, hqw], by omega⟩
-  show p₁.rets = p₂.rets
+  refine ⟨?_, by simp only [endOf_world]; rw [hw, hqw], by omega⟩
+  -- both runs halt, with zero words, or both return the same words
   cases hh : p₁.world.halted
-  · rw [hrets (by rw [hqw]; exact hh), hqr]
-  · rw [hh₁ hh, hh₂ (by rw [hw, hqw]; exact hh)]
+  · have hh₂ : p₂.world.halted = false := by rw [hw, hqw]; exact hh
+    rw [endOf_rets_running hh, endOf_rets_running hh₂, hrets (by rw [hqw]; exact hh), hqr]
+  · have hh₂ : p₂.world.halted = true := by rw [hw, hqw]; exact hh
+    rw [endOf_rets_halted hh, endOf_rets_halted hh₂]
 
 /-- Two answers of an export of a compiled module from entries with the same words, oracle and
 world agree on the returned words, the world and the clock, because each clock is at most the
@@ -614,14 +618,18 @@ theorem Part.dom_move {P : Part} {imps : List Export} {j : Nat}
     have hwb := writtenBeforeRead_root Millipede.X64.costModel (viewP P.out P.passes)
       (imps.map (Export.imp P.k)) oracle (P.base + j) f (rootFill h root' bytes') w (rootStart h so' root')
     have hapb := oapart_back (m := rootFill h' root' bytes') hblind (hW root' bytes' h h') hwb hap'
-    obtain ⟨o', clk', hle, hr, hc, hhalt, rfl⟩ := hall so' root' bytes' hsz' hapb
+    obtain ⟨o', clk', hle, hr, hc, -, rfl⟩ := hall so' root' bytes' hsz' hapb
     obtain ⟨o₂, hr₂, hrets, hworld⟩ := oreturns_agree (h' := rootFill h' root' bytes') hblind
       (hW root' bytes' h h') hwb hc hr
     refine ⟨o₂, clk', hle, hr₂, callsMeet_agree (m := rootFill h' root' bytes') hblind
-      (hW root' bytes' h h') hwb hc, fun hh => ?_, ?_⟩
-    · rw [hrets]; exact hhalt (by rw [← hworld]; exact hh)
-    · simp only [Outcome.keep, P.lent_words hw, List.any_nil, Bool.false_eq_true, ite_false]
-      cases o₂; cases o'; simp_all
+      (hW root' bytes' h h') hwb hc, by rw [P.shared_words hw]; exact SharedApart.nil, ?_⟩
+    -- the two ends have the same words and world, and the outcome keeps the second entry's bytes
+    rw [P.lent_words hw]
+    cases o₂; cases o'
+    simp only at hrets hworld
+    subst hrets hworld
+    unfold endOf
+    split <;> simp [Outcome.keep]
 
 /-- Each export of a compiled module reads no byte on the entries that meet its precondition, by
 `Part.expRead_of` with the domain moved between memories by `Part.dom_move`. -/

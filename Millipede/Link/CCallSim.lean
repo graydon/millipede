@@ -927,7 +927,10 @@ theorem CEntry.pre {lo N j : Nat} {x : CFn} {ag : UInt64} {vs : List UInt64} {t 
         · obtain ⟨r, hr, ho⟩ := hown _ ho
           have := (he.out r hr _ ho).1; omega
         · have := he.scratch hs; omega
-      running := he.running }
+      running := he.running
+      lent := LentPre.of_noShared (by simp [CFn.sig]) fun y ho => by
+        obtain ⟨r, hr, hy⟩ := hown y ho
+        exact (he.out r hr y hy).2.1 }
 
 /-- The run of a C function's code from its entry is a leg on which every state meets `Q`, when
 `Q` holds of every state whose stack pointer is within the declared stack. -/

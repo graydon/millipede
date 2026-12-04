@@ -20,12 +20,13 @@ a theorem proves it or when it is listed here.
   `ExportConv` and the importer's hooked reference calls; a by-value export returning through a
   result pointer needs the same export run.
 - `LentAbi.Statement` — Millipede/Link/ModuleAbi.lean — that each export of a compiled library
-  module meets its contract when calls lend it memory: `Part.answers` starts the open run with the
-  blocks the export's signature lends (`Part.blocksAt`), but `Part.abiFor_of` asks that every
-  function take only words (`Part.Words`), because the x64 backend's simulation relates only runs
-  without lent blocks. As stated it is false: `Part.AbiFor`'s precondition says nothing of the lent
-  ranges, so it admits calls whose lent bytes are not those the export reads. The contract for lent
-  memory is being redefined before this statement is restated.
+  module meets its contract when calls lend it memory. `Part.abiFor_of` proves it for functions
+  that take only words (`Part.Words`); the general case needs the x64 backend's simulation to relate
+  an open run with lent blocks to the machine's run, keeping the lent bytes on either side of the
+  stack but for Lin's stores, with stores into writable memory from `SharedApart` and `Pre.lent`.
+  A `&` or `&mut` parameter of an array type is recorded as one word (`.ref`), as the code passes it,
+  so its lent range is the whole type's bytes even when the caller lends a shorter view; recording it
+  as a slice needs the code to pass the view's length.
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
   imports meet their interface definitions' contracts. A compile gives `Part.Compiled`

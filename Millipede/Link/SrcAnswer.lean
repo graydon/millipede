@@ -255,7 +255,7 @@ theorem srcPreDom {o : Compile.Options} {modOf : String → String} {top : Strin
   have hplace' := hplace
   obtain ⟨so₀, root₀, bytes₀, hsz₀, hA₀⟩ := hplace'
   obtain ⟨out₀, -, -, -, -, hcore₀⟩ := exportAnswer X hstk hpin hsafe hG hf hsz₀ hA₀
-  refine Part.dom_of_ends (P.lent_words X.words _) (clk := r.steps) (w' := if w.halted then w else r.world) (rets := out₀.rets)
+  refine Part.dom_of_ends (P.lent_words X.words _) (P.shared_words X.words _) (clk := r.steps) (w' := if w.halted then w else r.world) (rets := out₀.rets)
     hf (by simpa only [P.blocksAt_words X.words] using hplace) fun so root bytes hsz hA => ?_
   simp only [P.blocksAt_words X.words] at hA ⊢
   -- each apart placement ends within the Core steps

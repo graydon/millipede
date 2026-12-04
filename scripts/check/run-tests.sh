@@ -57,6 +57,8 @@ stages=(
   "scripts/check/debug-check.sh"   # DWARF of a module object: llvm-dwarfdump --verify, gdb breaks at a source line and prints a struct field
   "scripts/check/fp-check.sh"   # the x64 frame-pointer chain across three modules and C: an in-process walk and gdb's backtrace
   "scripts/check/fp-check.sh --selftest"
+  "scripts/check/contract-check.sh"   # C calls compiled code with read-only and writable lent memory placed as the draft lent-memory contract allows
+  "scripts/check/contract-check.sh --selftest"
   "scripts/check/unit-check.sh"   # unit files compiled by mpc against compile in process, both targets
   "scripts/check/unit-check.sh --selftest"
   "scripts/check/scale-check.sh"   # 12,000 functions compiled by mpc within a bound on CPU time, both targets

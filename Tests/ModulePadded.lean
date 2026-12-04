@@ -2,8 +2,10 @@ module
 
 public import Tests.Sep.Modular
 public import Millipede.Meta.Emit
+public import Millipede.Top.ModFront
 meta import Tests.Sep.Modular
 meta import Millipede.Meta.Emit
+meta import Millipede.Top.ModFront
 
 @[expose] public section
 
@@ -20,7 +22,9 @@ and a word, placed in a module of its own, refuses with the same message, and th
 word pair compiles. So does a function that returns a `Bool` in a module of its own, which the
 program's step calls across modules, and so does the padded function in a module with the one
 function that calls it. The check reads only results returned in words, so a function in a module
-of its own whose padded result takes three words, and goes through a result pointer, compiles.
+of its own whose padded result takes three words, and goes through a result pointer, compiles,
+while the same function exported by a library module that `Mod.build` compiles on its own is
+refused, because that module's export contract fixes every byte its call writes.
 -/
 
 namespace Millipede.Tests.ModulePadded
@@ -133,5 +137,15 @@ def bOpts : Compile.Options :=
     (Mod.exportNames modOfBool "top" l).any fun n => modOfBool n == "pad") = some true
 #guard driverWith hProg (fun n => if (n.splitOn "added").length > 1 then "pad" else "top") = "ok"
 #guard driver = "module pad: the result of export Millipede.Tests.ModulePadded.padded has padding"
+
+/-- `wide` as the one export of a library module compiled on its own. -/
+def wideMod : ModSrc :=
+  let d := ((Mod.coreDefs wProg).get? "Millipede.Tests.ModulePadded.wide").getD ⟨"", [], .unit, .atom (.lit ())⟩
+  { name := "pad", own := [d], exports := [d.name], imports := [], cImports := [], root := none }
+
+-- a module compiled on its own refuses the padded result in memory that a whole-program split keeps
+#guard (match Mod.front {} wideMod with
+  | .ok _ => "ok" | .error e => e) =
+  "module pad: the result or a `&mut` referent of export Millipede.Tests.ModulePadded.wide has padding"
 
 end Millipede.Tests.ModulePadded

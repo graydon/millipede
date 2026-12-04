@@ -152,6 +152,11 @@ address and a number of bytes. This is data. -/
 def SigConv.lent (c : SigConv) (vs : List UInt64) : List (UInt64 × Nat) :=
   (c.ranges vs).filterMap fun r => if r.2.2 then some (r.1, r.2.1) else none
 
+/-- The read-only ranges among those a call of a function of convention `c` lends it, each as an
+address and a number of bytes. This is data. -/
+def SigConv.shared (c : SigConv) (vs : List UInt64) : List (UInt64 × Nat) :=
+  (c.ranges vs).filterMap fun r => if r.2.2 then none else some (r.1, r.2.1)
+
 /-- A function of convention `c` owns all it writes: it has no `&mut` parameter and returns no
 result through memory. This is proof-only evidence. -/
 structure SigConv.Owned (c : SigConv) : Prop where

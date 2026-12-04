@@ -78,12 +78,16 @@ def LinReturns (costModel : CostModel) (P : Lin.Prog) (oracle : Oracle) (g : Nat
 units as a function of the oracle, the argument words, the memory and the world at entry, and
 its stack, counted as a Lin activation's stack is, its return address included.
 Its precondition says which entries its meaning and cost describe: the open semantics runs the
-meaning at every call, and what a call outside the precondition does is not the callee's. -/
+meaning at every call, and what a call outside the precondition does is not the callee's. Its data
+gives the ranges it may write, from its argument words, so that a caller can show that a call
+writes none of the ranges lent to the caller only to read. -/
 structure Imp where
   mean : Meaning
   cost : Oracle → List UInt64 → Heap → World → Nat
   stack : Nat
   pre : Oracle → List UInt64 → Heap → World → Prop := fun _ _ _ _ => True
+  /-- the address ranges the import may write, as a function of the argument words -/
+  data : List UInt64 → List (UInt64 × Nat) := fun _ => []
 
 /-- The imports of a program's open semantics by function number: function `g` is an import with
 meaning `im` when the map gives `some im`, and a function of the program otherwise. -/

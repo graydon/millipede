@@ -167,3 +167,4 @@ public import Tests.ModSrcs
 public import Tests.RefExport
 public import Tests.Debug
 public import Tests.FramePtr
+public import Tests.Contract.Probe

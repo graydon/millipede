@@ -278,8 +278,8 @@ def frontOptions (o : Compile.Options) (m : ModSrc) : Compile.Options :=
   { o with opt := { o.opt with noInline := o.opt.noInline ++ m.imports.map (·.name) } }
 
 /-- The unit of module `m` before the backend, under options `o`. It refuses a module that
-exports a name that is not one of its own functions or a function whose result is returned in
-words and has padding, and a root module that exports. It runs `Mod.driverSplit` on the module's
+exports a name that is not one of its own functions or a function whose result or `&mut` referent
+has padding, and a root module that exports. It runs `Mod.driverSplit` on the module's
 program with the added functions `m.extras` under `frontOptions o m`, at x64 Linux's models, and takes the module that holds
 the entry function when `m` has a root program, and `m`'s module otherwise, with the conventions of
 `m`'s exports recorded in it. -/
@@ -288,8 +288,8 @@ def frontUnit (o : Compile.Options) (m : ModSrc) : Except String Src := do
     throw s!"module {m.name}: an export is not one of the module's functions"
   if m.root.isSome && !m.exports.isEmpty then
     throw s!"module {m.name}: the module with the root program exports"
-  if let some f := firstPadded m.own m.exports then
-    throw s!"module {m.name}: the result of export {f} has padding"
+  if let some f := firstPadded m.own m.exports true then
+    throw s!"module {m.name}: the result or a `&mut` referent of export {f} has padding"
   let srcs ← driverSplit (frontOptions o m) m.modOf m.top m.extras m.program x64Linux
   match m.root with
   | some _ =>

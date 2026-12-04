@@ -76,9 +76,11 @@ For a compiled export
 the cost is the clock of the export's own open call, so the open clock counts the ticks of every
 call, as the source's clock does. -/
 def Export.imp (k : Nat) (e : Export) : Imp :=
-  ⟨fun oracle vs => e.mean oracle (argWords k e.sig vs),
-    fun oracle vs h w => e.sig.cost oracle (argWords k e.sig vs) h w - e.over, 8 * ((e.sig.stack - 1) / 8 + 1),
-    fun oracle vs h w => e.sig.pre oracle (argWords k e.sig vs) h w⟩
+  { mean := fun oracle vs => e.mean oracle (argWords k e.sig vs)
+    cost := fun oracle vs h w => e.sig.cost oracle (argWords k e.sig vs) h w - e.over
+    stack := 8 * ((e.sig.stack - 1) / 8 + 1)
+    pre := fun oracle vs h w => e.sig.pre oracle (argWords k e.sig vs) h w
+    data := fun vs => e.sig.data (argWords k e.sig vs) }
 
 /-- The stack of an import is a whole number of words. -/
 theorem Export.imp_stack_dvd (k : Nat) (e : Export) : 8 ∣ (e.imp k).stack := ⟨_, rfl⟩
@@ -156,6 +158,8 @@ structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (symTab : String → Optio
   /-- the part of the bound that the caller's budget pays is within the bound, as a compiled
   export's bound is its open clock plus that part -/
   overLe : ∀ oracle vs h w, e.over ≤ e.sig.cost oracle vs h w
+  /-- the callee is lent no read-only range, because an importer lends its imports only words -/
+  sharesNone : ∀ vs, e.sig.shared vs = []
 
 
 /-! ## Runs and stack arithmetic -/
@@ -400,7 +404,7 @@ theorem importPre {sg : Sig} {ag : UInt64} {vs : List UInt64} {t : MState Regs} 
     (hpl : ∀ blk ∈ live, lo + 8 * j ≤ blk.base.toNat ∧ blk.base.toNat + blk.size ≤ lo + 8 * N)
     (hblk : ∀ blk ∈ live, ∀ y, Memory.InRange blk.base blk.size y →
       t.mem.readable y = true ∧ t.mem.writable y = true)
-    (hrun : t.world.halted = false) : Pre sg ag vs t := by
+    (hrun : t.world.halted = false) (hsh : sg.shared vs = []) : Pre sg ag vs t := by
   have htop := hR.top
   have hspn : (t.regs.gpr .rsp).toNat = lo + 8 * (j - 1) := by rw [hsp]; exact wa_toNat (by omega)
   -- an owned byte lies from word `j` up
@@ -438,7 +442,11 @@ theorem importPre {sg : Sig} {ag : UInt64} {vs : List UInt64} {t : MState Regs} 
       apart := fun y hy ho => by have := hscr y hy; have := hownN y ho; omega
       retApart := fun i hi => ⟨fun ho => by have := hownN _ ho; have := hret i hi; omega,
         fun hs => by have := hscr _ hs; have := hret i hi; omega⟩
-      running := hrun }
+      running := hrun
+      lent := LentPre.of_noShared hsh fun y ho => by
+        obtain ⟨blk, hb, hin⟩ := hown y ho
+        have := hpl blk hb
+        have := toNat_inRange (by omega) hin; unfold Memory.InRange at hin; omega }
 
 /-- The memory after the call of an import holds Lin's heap after the call in every live block,
 and every other byte from the caller's frame up as before the call, when the callee wrote its
@@ -838,7 +846,7 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
         refine ⟨?_, by rw [Sel.writable_frame hF02]; exact w⟩
         simp only [Memory.readable, Memory.permAt, Memory.page] at r ⊢
         rw [hF02.1, hF02.2.1]; exact r)
-      (by rw [hw2, hw1]; exact hM.halted)
+      (by rw [hw2, hw1]; exact hM.halted) (hok.sharesNone _)
   have hagree : ∀ y, e.sig.Owned (argWords k e.sig vs) y → t₂.mem.bytes y = s.mem y := fun y hy => by
     obtain ⟨blk, hb, hin⟩ := hown y hy
     have := hpl blk hb

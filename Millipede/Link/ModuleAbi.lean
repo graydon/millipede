@@ -98,7 +98,7 @@ theorem Part.impOk {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) {
   have F := PassFacts.of M.passes
   obtain ⟨sg, hsg, hname, hrets⟩ := hsh.sig
   refine ⟨?_, hsh.fits, ⟨_, P.view_stub hg hsg, by simp [stubOf, hrets]⟩, fun i hi hr => ?_,
-    hsh.onOwned, hsh.preOnOwned, hsh.keeps, hsh.overLe⟩
+    hsh.onOwned, hsh.preOnOwned, hsh.keeps, hsh.overLe, hsh.sharesNone⟩
   · intro a ha
     rw [Part.symAt_fnSym, Part.fwd_imp hg hsh] at ha
     exact hh a ha
@@ -269,8 +269,13 @@ def OpenAbi.Statement : Prop :=
 
 /-- Each module compiled for x64 that does not hold the entry function meets the contract with the
 open Lin meanings of its functions as `OpenAbi.Statement` states, also when calls lend its functions
-memory of their callers. The open run then starts with the lent blocks (`Part.blocksAt`), which
-the x64 backend's simulation does not yet relate to the machine's run. -/
+memory of their callers. The contract gives what such a call needs: the entry makes every shared
+lent byte readable and keeps it apart from the owned bytes and the call's stack, and every lent
+byte lies below `2^47` (`Pre.lent`), and an answer's open run writes no shared byte
+(`SharedApart`), so the machine's stores land only in writable memory and every shared byte is as
+at entry. The proof needs the x64 backend's simulation to relate an open run that starts with lent
+blocks (`Part.blocksAt`) to the machine's run, with the lent bytes on either side of the stack
+kept but for Lin's stores. -/
 def LentAbi.Statement : Prop :=
   ∀ P : Part, ModRun (x64Tgt P.o) P.o P.s P.out P.passes → P.Selected →
     P.s.top = none →
@@ -502,12 +507,13 @@ theorem Part.meetsQuiet_of {P : Part}
   · -- the end: a halted world, or the return with the answer's words
     split
     · rename_i hh
-      change o'.world.halted = true at hh
+      rw [endOf_world] at hh ⊢
       rw [← hwo] at hh
       simp only [ExtEnd, hh, ite_true] at hend'
-      rw [hend', hwo]; rfl
+      rw [hend', hwo]
     · rename_i hh
-      change ¬ o'.world.halted = true at hh
+      rw [endOf_world] at hh
+      simp only [endOf, hh, if_false]
       rw [← hwo] at hh
       have hh' : s₁.world.halted = false := Bool.eq_false_iff.mpr hh
       simp only [ExtEnd, hh, Bool.false_eq_true, ite_false] at hend'
