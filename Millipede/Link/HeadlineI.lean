@@ -59,7 +59,7 @@ theorem FnMeets.transport {x : IfaceConv} {d : IfaceDecl} (hI : x.decl.Implies d
   dsimp only at hp hr hreq hpost
   subst hp hr
   exact ⟨fun env w hw => h.halts env w hw,
-    fun env w hq hw => hpost env w _ hq (h.post env w (hreq env hq) hw)⟩
+    fun env w hq => hpost env w _ hq (h.post env w (hreq env hq))⟩
 
 /-- The environment of interfaces `xs` that gives each interface the meaning `F` assigns it. -/
 noncomputable def FEnv.ofMem : (xs : List IfaceConv) →
@@ -78,10 +78,10 @@ theorem FEnv.ofMem_meets : (xs : List IfaceConv) →
   | x :: xs, F, oracle, h => by
     have ih := FEnv.ofMem_meets xs (fun y hy => F y (List.mem_cons_of_mem _ hy)) oracle
       (fun y hy => h y (List.mem_cons_of_mem _ hy))
-    refine ⟨⟨(h x List.mem_cons_self).halts, ih.1⟩, fun m env w hq hw => ?_⟩
+    refine ⟨⟨(h x List.mem_cons_self).halts, ih.1⟩, fun m env w hq => ?_⟩
     cases m with
-    | here => exact (h x List.mem_cons_self).post env w hq hw
-    | there m => exact ih.2 m env w hq hw
+    | here => exact (h x List.mem_cons_self).post env w hq
+    | there m => exact ih.2 m env w hq
 
 /-- `P` holds of each member of the environment `sems` of interfaces `xs` and its interface. -/
 def FEnv.AllOf (P : ∀ x : IfaceConv, (Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) → Prop) :
@@ -242,7 +242,7 @@ theorem ImpsIface.of_allOf (k : Nat) (imps : List Export) : (xs : List IfaceConv
   | [], _, _ => ⟨.nil, .nil, trivial⟩
   | _ :: xs, _, ⟨⟨ex, hex, hn, cost, stack, h⟩, hs⟩ =>
     let ⟨costs, stacks, ih⟩ := ImpsIface.of_allOf k imps xs _ hs
-    ⟨.cons cost costs, .cons stack stacks, ⟨ex, hex, hn, h⟩, ih⟩
+    ⟨.consts cost costs, .consts stack stacks, ⟨ex, hex, hn, h⟩, fun _ => Nat.le_refl _, ih⟩
 
 /-- At a meaning of the link, the imports of module `i` meet their interfaces with machine imports
 `imps` that hold the exports of the earlier modules' compiled parts, when each of those parts

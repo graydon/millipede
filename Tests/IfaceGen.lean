@@ -18,8 +18,8 @@ postcondition, read at the result of a call: a call that returns 20 does not mee
 `f.lsafe` holds for `mix`, which calls nothing, for `twist`, which calls `mix` twice and has
 obligations that need nothing of the results, for the reference function `sum2`, and for `useAdd`,
 which calls an instance of the generic `addN`. `quad`, whose `y * 4` needs the bound of `small`,
-has `quad.safe` but no `quad.lsafe`, because the interface gives that bound only at a world that
-has not exited.
+has `quad.safe` but no `quad.lsafe`, because the attempt that `mp def` makes does not yet use a
+callee's postcondition.
 
 The seeded bug `iface-post` gives every interface the default postcondition, and the check that
 `small`'s interface rules out the result 20 catches it.
@@ -63,7 +63,7 @@ example := @mix.dspec
 
 -- `quad` has no `quad.lsafe`.
 run_meta do
-  if (← getEnv).contains `Millipede.Tests.IfaceGen.quad.lsafe then throwError "quad.lsafe should not be provable"
+  if (← getEnv).contains `Millipede.Tests.IfaceGen.quad.lsafe then throwError "quad.lsafe was generated: the attempt now uses callee posts, so turn this check into `example := @quad.lsafe`"
 
 -- The interface of `small` rules out the result 20, and the interface of `mix` allows every
 -- result.

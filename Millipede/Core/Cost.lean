@@ -238,8 +238,8 @@ def Exp.cost (costModel : CostModel) (calleeCosts : CostEnv fnSigs) : {varTypes 
     costModel.ref + p.depth * costModel.place + body.cost costModel calleeCosts .split + k.cost costModel calleeCosts hb.up
   | _, _, hb, .callRefB (os := os) _ _ body args k =>
     costModel.call + args.cost costModel + body.cost costModel calleeCosts (Hb.of !os.isEmpty) + k.cost costModel calleeCosts hb.up
-  | _, _, _, .call (ps := ps) (r := r) m _ => costModel.call + (ctxWords ps + r.words) * costModel.word + calleeCosts.get m
-  | _, _, hb, .callRef m args k => costModel.call + args.cost costModel + calleeCosts.get m + k.cost costModel calleeCosts hb.up
+  | _, _, _, .call (ps := ps) (r := r) m _ => costModel.call + (ctxWords ps + r.words) * costModel.word + (calleeCosts.get m).ceil
+  | _, _, hb, .callRef m args k => costModel.call + args.cost costModel + (calleeCosts.get m).ceil + k.cost costModel calleeCosts hb.up
   | _, _, _, .guard g => costModel.mem + g.depth * costModel.place
   | _, _, hb, .loop (ts := ts) (s := s) n _ _ c body k =>
     costModel.loop + s.words * costModel.word +
@@ -361,11 +361,13 @@ def Exp.exec (oracle : Oracle) (calleeSems : FEnv fnSigs) (costModel : CostModel
     ⟨rk.val, rk.world, costModel.call + args.cost costModel + rb.steps + rk.steps⟩
   | _, _, _, .call (ps := ps) (r := rt) m args, env, w =>
     let r := calleeSems.get m (args.denote env) w
-    ⟨r.1, r.2, costModel.call + (ctxWords ps + rt.words) * costModel.word + calleeCosts.get m⟩
+    ⟨r.1, r.2, costModel.call + (ctxWords ps + rt.words) * costModel.word +
+      min ((calleeCosts.get m).atArgs (args.denote env)) (calleeCosts.get m).ceil⟩
   | _, _, hb, .callRef m args k, env, w =>
     let rb := calleeSems.get m (args.denote env) w
     let rk := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons rb.1.1 (args.writeBack env rb.1.2)) rb.2
-    ⟨rk.val, rk.world, costModel.call + args.cost costModel + calleeCosts.get m + rk.steps⟩
+    ⟨rk.val, rk.world, costModel.call + args.cost costModel +
+      min ((calleeCosts.get m).atArgs (args.denote env)) (calleeCosts.get m).ceil + rk.steps⟩
   | _, _, _, .guard g, env, w =>
     ⟨if g.denote env then .ok () else .error (), w, costModel.mem + g.depth * costModel.place⟩
   | _, _, hb, .loop (ts := ts) (s := s) n cs init c body k, env, w =>

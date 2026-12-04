@@ -96,15 +96,16 @@ structure SigHookAnswers (c : SigConv) (r : Ty) (hk : CallHook) (out : r.carrier
   result : (hk.out vs h w).world.halted = false → SigRetAt c r out.1 rp (hk.out vs h w)
 
 /-- The hook `hk` realizes the meaning `sem` of a function with parameters `ps`, result `r`,
-precondition `req`, convention `c` and cost bound `bound`. From every running entry whose parameter
-words `ws` and memory hold an environment that meets `req`, and whose lent ranges are apart, the
-hook answers as the meaning does (`SigHookAnswers`). This is proof-only evidence. -/
+precondition `req`, convention `c` and call charge `bound`. From every running entry whose parameter
+words `ws` and memory hold an environment `penv` that meets `req`, and whose lent ranges are apart,
+the hook answers as the meaning does (`SigHookAnswers`) within the charge at `penv`, the smaller of
+`bound.atArgs penv` and `bound.ceil`. This is proof-only evidence. -/
 def SigHookSound (c : SigConv) {ps : List Ty} {r : Ty} (req : Env ps → Prop)
-    (sem : Env ps → World → r.carrier × World) (bound : Nat) (hk : CallHook) : Prop :=
+    (sem : Env ps → World → r.carrier × World) (bound : CallCost ps) (hk : CallHook) : Prop :=
   ∀ (penv : Env ps) (ws : List UInt64) (rp : UInt64) (h : Heap) (w : World),
     ArgsHold c.wordParam h penv ws 0 → req penv → w.halted = false →
     RangesApart (sigLent c ps r ws rp) →
-    SigHookAnswers c r hk (sem penv w) bound (sigLent c ps r ws rp) rp (sigWords c ws rp) h w
+    SigHookAnswers c r hk (sem penv w) (min (bound.atArgs penv) bound.ceil) (sigLent c ps r ws rp) rp (sigWords c ws rp) h w
 
 /-- The facts at a call site of a call by signature with arguments `args`, result `r` and callee
 precondition `req`, delivered in tail mode `tm` at destination `dest` of a frame `shape`, from the
@@ -146,7 +147,7 @@ structure CallSiteHyp (bl : Blocks) {varTypes ps : List Ty} (r : Ty) (req : Env 
 
 /-- The lowered call by signature of member `m` of the callee signatures simulates the Core call
 `.call m args` in every open run whose hook for the callee realizes the member's meaning
-`calleeSems.get m` within its bound `calleeCosts.get m` (`SigHookSound`), when the convention fits
+`calleeSems.get m` within its charge `calleeCosts.get m` (`SigHookSound`), when the convention fits
 the member's types, from every call site that meets `CallSiteHyp`. The simulation is the one that
 `MSoundAt` asks of a term. -/
 def LowerCallSig.Statement : Prop :=

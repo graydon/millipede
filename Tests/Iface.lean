@@ -62,7 +62,7 @@ example : ¬ mixIface.Implies mixTooStrong := by
 postcondition. -/
 example : (FEnv.cons (s := mixSig) (fun env w => (mixAt env, w)) .nil).Meets
     (IfaceDecl.posts [mixIface]) :=
-  ⟨⟨fun _ _ _ => rfl, trivial⟩, fun m env w _ _ => by
+  ⟨⟨fun _ _ _ => rfl, trivial⟩, fun m env w _ => by
     cases m with
     | here => exact ⟨rfl, rfl⟩
     | there m => cases m⟩

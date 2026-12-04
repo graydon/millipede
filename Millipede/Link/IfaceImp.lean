@@ -35,15 +35,16 @@ open Millipede.Mod
 
 /-- The machine-level imports `imps` of a module whose frames start at slot `k` meet the interfaces
 `xs`, at the meanings `calleeSems`, within the cost bounds `costs` and stack bounds `stacks`: for each
-interface there is an import of its name that meets it. This is proof-only. -/
+interface there is an import of its name that meets it within the ceilings of its charges, and its
+cost charge at every argument is its ceiling. This is proof-only. -/
 def ImpsIface (k : Nat) (imps : List Export) :
     (xs : List IfaceConv) → (Oracle → FEnv (IfaceConv.sigs xs)) → CostEnv (IfaceConv.sigs xs) →
       CostEnv (IfaceConv.sigs xs) → Prop
   | [], _, _, _ => True
   | x :: xs, sems, .cons c cs, .cons st sts =>
     (∃ e ∈ imps, e.name = x.decl.name ∧
-      ImpIface k x (fun oracle => match sems oracle with | .cons f _ => f) c st (e.imp k)) ∧
-    ImpsIface k imps xs (fun oracle => match sems oracle with | .cons _ fs => fs) cs sts
+      ImpIface k x (fun oracle => match sems oracle with | .cons f _ => f) c.ceil st.ceil (e.imp k)) ∧
+    (∀ env, c.ceil ≤ c.atArgs env) ∧ ImpsIface k imps xs (fun oracle => match sems oracle with | .cons _ fs => fs) cs sts
 
 /-- The export of a compiled module with interface `x` realizes the meaning `sem`: among the module's
 machine exports with imports `imps` there is one of the interface's name which, as an import of

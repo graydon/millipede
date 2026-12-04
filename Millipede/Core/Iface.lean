@@ -29,7 +29,9 @@ every such word parameter unaddressed and can compute such a result into frame s
 The bounds of an interface are `CostExp`s over the call's arguments, in which `word i` is the value
 of parameter `i` when it is a scalar and `len j` the number of elements of parameter `j` when it is
 an array. A bound is meant to be linear in these magnitudes (`CostExp.isLinear`), and a missing
-bound means that the interface gives none.
+bound means that the interface gives none. A call of an import is charged the smaller of the
+interface's cost bound at its arguments and a ceiling that bounds every call
+(`IfaceDecl.callCost`).
 
 ## Theorem map
 
@@ -184,8 +186,10 @@ structure IfaceDecl where
   name : String
   /-- the parameter types, the result type and the precondition -/
   fsig : FSig
-  /-- the postcondition, which relates the arguments and the world at a call from a world that has
-  not exited to the result and the world after it -/
+  /-- the postcondition, which relates the arguments and the world at a call to the result and the
+  world after it, at every world, so that a caller's obligations after an `exit` may use it too;
+  a call from a world that has exited leaves that world unchanged, so a postcondition about
+  events holds them under `w.halted = false` -/
   post : Env fsig.params → World → fsig.ret.carrier × World → Prop
   /-- the calling convention, by default the one the types give -/
   conv : SigConv := SigConv.ofTypes fsig.params fsig.ret
@@ -219,11 +223,12 @@ def IfaceDecl.posts : (ds : List IfaceDecl) → PostEnv (IfaceDecl.sigs ds)
   | d :: ds => .cons d.post (IfaceDecl.posts ds)
 
 /-- A function environment meets the postconditions `posts` when each member leaves a halted world
-unchanged and a call that meets its member's precondition, from a world that has not exited, meets
-its member's postcondition. -/
+unchanged and a call that meets its member's precondition, from any world, meets its member's
+postcondition. The postcondition is asked at halted worlds too, because `Exp.safe` asks a caller's
+obligations after a call at every world that evaluation reaches, exited ones included. -/
 def FEnv.Meets {fnSigs : List FSig} (calleeSems : FEnv fnSigs) (posts : PostEnv fnSigs) : Prop :=
   calleeSems.Halts ∧ ∀ {s : FSig} (m : FMem s fnSigs) (env : Env s.params) (w : World),
-    s.req env → w.halted = false → posts.get m env w (calleeSems.get m env w)
+    s.req env → posts.get m env w (calleeSems.get m env w)
 
 /-- The exporter's interface `exp` gives everything the importer's interface `imp` assumes: the same
 name, types and convention, a precondition that `imp`'s implies, a postcondition that implies
@@ -252,6 +257,11 @@ structure IfaceDecl.Implies (exp imp : IfaceDecl) : Prop where
 theorem IfaceDecl.Implies.refl (d : IfaceDecl) : d.Implies d :=
   ⟨rfl, rfl, rfl, rfl, fun _ h => h, fun _ _ _ _ h => h, fun env _ => CostExp.leAt_refl env _,
     fun env _ => CostExp.leAt_refl env _⟩
+
+/-- The charge for one call of `d` under ceiling `ceil`: at the arguments, `d`'s cost bound read
+over them, or `ceil` when `d` gives no bound. -/
+def IfaceDecl.callCost (d : IfaceDecl) (ceil : Nat) : CallCost d.fsig.params :=
+  ⟨ceil, fun env => (d.cost.map (·.evalArgs env)).getD ceil⟩
 
 /-! ## Open statements -/
 

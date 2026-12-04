@@ -18,6 +18,11 @@ fail. At the link's meaning, then, `useI`'s import of `bump` leaves its referent
 5 larger (`use_bump`), and a compiled part of `libI` that realizes its export gives `useI` a
 machine import that meets `bump`'s interface at that meaning (`use_bump_imp`). The interface hands
 the referent's final value back in place, at the address the caller lent, and returns no words.
+
+A caller by interface may need the postcondition for its own obligations. `useBumpBody` divides by
+the change that `bump` makes to its referent, and it meets its obligations at every meaning of the
+import that meets `bump`'s postcondition (`useBump_lsafe`), because that postcondition holds at
+every world, exited ones included.
 -/
 
 namespace Millipede.Tests.IfaceLink
@@ -70,7 +75,7 @@ theorem nil_eq (a : FEnv []) : a = .nil := by cases a; rfl
 /-- `libI`'s export of `bump` meets its interface. Its member means what `bump.exp` means, by
 `bump.close_eq`, and that meaning, which kernel reduction computes, meets the postcondition. -/
 theorem bump_meets : ExportIfaceOk libI ⟨bumpConv, .here⟩ := by
-  refine ExportIfaceOk.of_closed _ bump.exp (fun oracle calleeSems => ?_) (fun oracle env w _ _ => ?_)
+  refine ExportIfaceOk.of_closed _ bump.exp (fun oracle calleeSems => ?_) (fun oracle env w _ => ?_)
   · -- the member is `bump.lexp` under the meaning of `bump.closure`'s no callees
     funext env w
     refine Eq.trans ?_ ((congrArg (fun e => e.denote oracle .nil env w) bump.close_eq).symm.trans
@@ -100,13 +105,13 @@ theorem linkSrc : LinkSrcI [libI, useI] where
       exact bump_meets
     · exact absurd he List.not_mem_nil
 
-/-- At the link's meaning, `useI`'s import of `bump`, called from a running world, leaves its
+/-- At the link's meaning, `useI`'s import of `bump`, called from any world, leaves its
 referent 5 larger and the world unchanged. It is `bump`'s postcondition, which the link's meaning
 meets (`linkSems_meets`). -/
-theorem use_bump (oracle : Oracle) (x : UInt64) (w : World) (hw : w.halted = false) :
+theorem use_bump (oracle : Oracle) (x : UInt64) (w : World) :
     let r := (linkSems linkSrc 1 (by decide) oracle).get .here (.cons x .nil) w
     r.2 = w ∧ r.1.2.1 = x + 5 := by
-  have h := (linkSems_meets linkSrc 1 (by decide) oracle).2 .here (.cons x .nil) w trivial hw
+  have h := (linkSems_meets linkSrc 1 (by decide) oracle).2 .here (.cons x .nil) w trivial
   exact h
 
 /-- A compiled part `P` of `libI` that realizes `bump` at `libI`'s meaning gives `useI` a machine
@@ -125,5 +130,33 @@ theorem use_bump_imp (P : Part) (libImps imps : List Export)
     simpa only [hs, List.getElem_cons_zero] using hR
   · obtain rfl : j = 0 := by omega
     exact hsub
+
+/-- A caller of `bump` by its interface: it copies `x` to `y`, bumps `y` through the import and
+divides 100 by `y - x`, whose divisor is nonzero only because of `bump`'s postcondition. -/
+def useBumpBody : Exp [bumpSig] [.u64] .u64 :=
+  .let_ (.atom (.var .here))
+    (.callRef .here (.mut (.var .here) .nil)
+      (.let_ (.prim .sub (.cons (.var (.there .here)) (.cons (.var (.there (.there .here))) .nil)))
+        (.prim .udivNz (.cons (.lit 100) (.cons (.var .here) .nil)))))
+
+/-- `useBumpBody` meets its obligations at every meaning of `useI`'s import that meets `bump`'s
+postcondition, from every world. The divisor `y - x` is `(x + 5) - x`, which is 5 by the
+postcondition at the call's world, whether or not that world has exited. -/
+theorem useBump_lsafe : MpDef.LSafe.Statement useBumpBody (fun _ => True) useI.posts := by
+  intro oracle calleeSems hM env w _
+  cases env with
+  | cons x rest =>
+    cases rest
+    -- the postcondition of the call that `useBumpBody` makes, at its world
+    have h : bumpPost (.cons x .nil) w (calleeSems.get .here (.cons x .nil) w) :=
+      hM.2 .here (.cons x .nil) w trivial
+    simp only [bumpPost] at h
+    -- the divisor is `(x + 5) - x`
+    simp [useBumpBody, Exp.safe, Exp.denote, RArgs.ok, Place.ok, RArgs.denote, RArgs.writeBack, Place.set,
+      Place.get, Args.denote, Atom.denote, Prim.ok, Prim.denote]
+    show ¬ ((calleeSems.get .here (.cons x .nil) w).1.2.1 - x = 0)
+    rw [h.2]
+    rw [UInt64.add_comm, UInt64.add_sub_cancel]
+    decide
 
 end Millipede.Tests.IfaceLink

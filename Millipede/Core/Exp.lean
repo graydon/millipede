@@ -822,14 +822,30 @@ def FEnv.pull {fnSigs' : List FSig} (calleeSems : FEnv fnSigs') : {fnSigs : List
   | nil => rfl
   | cons m fnRen ih => simp only [FRen.weaken, FEnv.pull, FEnv.get, ih]
 
-/-- A cost environment gives each member of `fnSigs` a bound on the cost of one call of it, which a
-caller is charged in place of the callee's body. -/
+/-- The charge for one call of a function with parameter types `ps`. This is data: `ceil` bounds
+every call, and `atArgs` bounds a call at its arguments, so a call is charged the smaller of the two
+and the static cost, which cannot see the arguments, charges `ceil`. -/
+structure CallCost (ps : List Ty) where
+  /-- the bound of one call at every argument -/
+  ceil : Nat
+  /-- the bound of one call at the arguments given -/
+  atArgs : Env ps → Nat
+
+/-- The charge `c` at every argument. -/
+def CallCost.const {ps : List Ty} (c : Nat) : CallCost ps := ⟨c, fun _ => c⟩
+
+/-- A cost environment gives each member of `fnSigs` the charge for one call of it, which a caller
+is charged in place of the callee's body. -/
 inductive CostEnv : List FSig → Type 1 where
   | nil : CostEnv []
-  | cons {s : FSig} {fnSigs : List FSig} : Nat → CostEnv fnSigs → CostEnv (s :: fnSigs)
+  | cons {s : FSig} {fnSigs : List FSig} : CallCost s.params → CostEnv fnSigs → CostEnv (s :: fnSigs)
 
-/-- The bound of one member. -/
-def CostEnv.get : {s : FSig} → {fnSigs : List FSig} → CostEnv fnSigs → FMem s fnSigs → Nat
+/-- A cost environment whose first member is charged `c` at every argument. -/
+abbrev CostEnv.consts {s : FSig} {fnSigs : List FSig} (c : Nat) (C : CostEnv fnSigs) : CostEnv (s :: fnSigs) :=
+  .cons (.const c) C
+
+/-- The charge of one member. -/
+def CostEnv.get : {s : FSig} → {fnSigs : List FSig} → CostEnv fnSigs → FMem s fnSigs → CallCost s.params
   | _, _, .cons c _, .here => c
   | _, _, .cons _ C, .there m => C.get m
 

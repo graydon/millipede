@@ -100,6 +100,7 @@ theorem inlineCall_steps (costModel : CostModel) (calleeCosts₀ : CostEnv impor
   refine Nat.le_trans (Exp.exec_steps_le oracle costModel _ _ _) ?_
   simp only [Exp.exec]
   rw [FLib.body_cost costModel L m calleeCosts₀ B hB]
+  simp only [CallCost.const, Nat.min_self]
   omega
 
 theorem inlineRuleL_denote {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World) :

@@ -91,8 +91,8 @@ def Exp.costSum (costModel : CostModel) (calleeCosts : CostEnv fnSigs) (summary 
   | _, _, hb, .callRefB (ps := ps) (os := os) name _ body args k =>
     costModel.call + args.cost costModel + summary.charge name ps (body.costSum costModel calleeCosts summary (Hb.of !os.isEmpty)) +
       k.costSum costModel calleeCosts summary hb.up
-  | _, _, _, .call (ps := ps) (r := r) m _ => costModel.call + (ctxWords ps + r.words) * costModel.word + calleeCosts.get m
-  | _, _, hb, .callRef m args k => costModel.call + args.cost costModel + calleeCosts.get m + k.costSum costModel calleeCosts summary hb.up
+  | _, _, _, .call (ps := ps) (r := r) m _ => costModel.call + (ctxWords ps + r.words) * costModel.word + (calleeCosts.get m).ceil
+  | _, _, hb, .callRef m args k => costModel.call + args.cost costModel + (calleeCosts.get m).ceil + k.costSum costModel calleeCosts summary hb.up
   | _, _, _, .guard g => costModel.mem + g.depth * costModel.place
   | _, _, hb, .loop (ts := ts) (s := s) n _ _ c body k =>
     costModel.loop + s.words * costModel.word +
@@ -413,13 +413,14 @@ theorem Exp.exec_steps_le_costSum (oracle : Oracle) (costModel : CostModel) (sum
     · have := hc1 (args.denote env) w hs.2.1; omega
   | @loop _ ts s _ m cs init cd body k ihc ihb ihk =>
     exact Exp.stepsBound_loop oracle costModel summary m cs init cd body k ihc ihb ihk hcw
-  | call m args => intro hb env w _; simp [Exp.exec, Exp.costSum]
+  | call m args => intro hb env w _; simp [Exp.exec, Exp.costSum, Nat.min_le_right]
   | callRef m args k ih =>
     intro hb env w hs
     simp only [Exp.safe] at hs
     simp only [Exp.SumWithin] at hcw
     simp only [Exp.exec, Exp.costSum, Exp.exec_val, Exp.exec_world]
     have := ih hcw hb.up _ _ hs.2.2
+    have := Nat.min_le_right ((calleeCosts.get m).atArgs (args.denote env)) (calleeCosts.get m).ceil
     omega
   | _ => intro hb env w _; simp [Exp.exec, Exp.costSum]
 

@@ -42,7 +42,7 @@ variable {importSigs : List FSig}
   | here => cases fnRen; rfl
   | there k ih => cases fnRen; exact ih _
 
-@[simp] theorem CostEnv.pull_weaken {s' : FSig} {fnSigs fnSigs' : List FSig} (c : Nat) (calleeCosts : CostEnv fnSigs')
+@[simp] theorem CostEnv.pull_weaken {s' : FSig} {fnSigs fnSigs' : List FSig} (c : CallCost s'.params) (calleeCosts : CostEnv fnSigs')
     (fnRen : FRen fnSigs fnSigs') : (CostEnv.cons (s := s') c calleeCosts).pull fnRen.weaken = calleeCosts.pull fnRen := by
   induction fnRen with
   | nil => rfl
@@ -231,12 +231,12 @@ theorem FLib.map_safe (oracle : Oracle) (calleeSems : FEnv importSigs)
 /-- The static step bound of each body, under the bounds of the bodies before it. -/
 def FLib.cost (costModel : CostModel) : {fnSigs : List FSig} → FLib importSigs fnSigs → CostEnv importSigs → CostEnv fnSigs
   | _, .nil, C => C
-  | _, .cons L _ _ fnRen b, C => .cons (b.cost costModel ((L.cost costModel C).pull fnRen) .copy) (L.cost costModel C)
+  | _, .cons L _ _ fnRen b, C => .consts (b.cost costModel ((L.cost costModel C).pull fnRen) .copy) (L.cost costModel C)
 
-/-- A library member's bound is its body's static bound. -/
+/-- A library member's charge is its body's static bound at every argument. -/
 theorem FLib.body_cost (costModel : CostModel) {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs) (m : FMem s fnSigs)
     (calleeCosts : CostEnv importSigs) (B : BodyAt fnSigs s) (h : L.body m = some B) :
-    (L.cost costModel calleeCosts).get m = B.body.cost costModel ((L.cost costModel calleeCosts).pull B.fnRen) .copy := by
+    (L.cost costModel calleeCosts).get m = .const (B.body.cost costModel ((L.cost costModel calleeCosts).pull B.fnRen) .copy) := by
   induction L with
   | nil => simp [FLib.body] at h
   | cons L n s' fnRen b ih =>

@@ -142,7 +142,7 @@ theorem _root_.Millipede.Exp.subst_steps {fnSigs : List FSig} {calleeSems : FEnv
     split <;> simp only [ih₁ _ _ hσ ha _ _ _ hr, ih₂ _ _ hσ hb' _ _ _ hr]
   case prim => obtain ⟨a, ha, rfl⟩ := h; rfl
   case callB => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.exec, Args.subst_denote ha hr]
-  case call => obtain ⟨a, ha, rfl⟩ := h; rfl
+  case call => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.exec, Args.subst_denote ha hr]
   case callRef ih =>
     obtain ⟨a, ha, b, hb', rfl⟩ := h
     simp only [Exp.exec, RArgs.subst_cost costModel ha, RArgs.subst_denote ha hr]

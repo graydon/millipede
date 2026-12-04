@@ -102,15 +102,15 @@ abbrev ModSrcI.posts (m : ModSrcI) : PostEnv (IfaceConv.sigs m.imports) := Iface
 /-- The interfaces a module publishes. -/
 def ModSrcI.ifaces (m : ModSrcI) : List IfaceConv := m.exports.map (·.conv)
 
-/-- A meaning meets interface `d` when it leaves a halted world unchanged and, from a running world
+/-- A meaning meets interface `d` when it leaves a halted world unchanged and, from any world
 with arguments that meet `d`'s precondition, gives a result that meets `d`'s postcondition. This is
 proof-only. -/
 structure FnMeets (d : IfaceDecl) (sem : Env d.fsig.params → World → d.fsig.ret.carrier × World) :
     Prop where
   /-- a halted world stays as it is -/
   halts : ∀ env w, w.halted = true → (sem env w).2 = w
-  /-- a call on the precondition from a running world meets the postcondition -/
-  post : ∀ env w, d.fsig.req env → w.halted = false → d.post env w (sem env w)
+  /-- a call on the precondition from any world meets the postcondition -/
+  post : ∀ env w, d.fsig.req env → d.post env w (sem env w)
 
 /-- Export `e` of module `m` meets its interface: at every oracle and every environment of the
 imports that meets their postconditions, the meaning of `e`'s member meets `e`'s interface. This is
@@ -150,12 +150,12 @@ theorem ExportIfaceOk.of_closed {m : ModSrcI} (e : ExportI m.ownSigs)
     (exp : Exp [] e.conv.decl.fsig.params e.conv.decl.fsig.ret)
     (hsem : ∀ oracle calleeSems, (m.own.sem oracle calleeSems).get e.mem =
       fun env w => exp.denote oracle .nil env w)
-    (hpost : ∀ oracle env w, e.conv.decl.fsig.req env → w.halted = false →
+    (hpost : ∀ oracle env w, e.conv.decl.fsig.req env →
       e.conv.decl.post env w (exp.denote oracle .nil env w)) :
     ExportIfaceOk m e := by
   intro oracle calleeSems _
   rw [hsem oracle calleeSems]
   exact ⟨fun env w hw => Exp.denote_halted oracle FEnv.halts_nil exp env w hw,
-    fun env w hr hw => hpost oracle env w hr hw⟩
+    fun env w hr => hpost oracle env w hr⟩
 
 end Millipede.Comp.X64

@@ -292,14 +292,12 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
 - `MpDef.LSafe.Statement` — Millipede/Core/Iface.lean — that `f.lexp` meets its obligations under every
   callee environment that meets the callees' postconditions. `mp def` proves it as `f.lsafe` for a function
   without calls (from `f.Safe`) and for one whose obligations need no callee's postcondition (by `mp_safe`).
-  It is false for a function whose obligations use a callee's postcondition, such as `y * 4` after
-  `let y := small2 x` with `ensures result < 16`, because `FEnv.Meets` gives a postcondition only at a world
-  that has not exited, while `Exp.safe` demands the obligations at every world. The repair is in
-  Core/Iface: `Meets` at every world for a contract that is not about events (`f.post` holds at every
-  world), or the statement over worlds that have not exited.
+  A caller whose obligations use a callee's postcondition meets it too, as `useBump_lsafe`
+  (Tests/IfaceLink.lean) shows by hand, but `mp def`'s attempt does not prove it yet, so a function such as
+  `y * 4` after `let y := small2 x` with `ensures result < 16` gets no `f.lsafe` (Tests/IfaceGen.lean).
 - `IfaceDecl` of an `mp def` — Millipede/Meta/Elab/IfaceGen.lean — `f.iface` has no cost or stack bound
-  (`none`), because no inference of a `CostExp` from a body exists and `CostEnv` still gives one number per
-  callee (P2, P5), and a contract about events gets the default postcondition `True`.
+  (`none`), because no inference of a `CostExp` from a body exists, and a contract about events gets the
+  default postcondition `True`.
 - `BuildI.Compiled.Statement` — Millipede/Link/BuildIStub.lean — that a module build which sees its
   imports only through their interfaces outputs a compiled `Part`. `Mod.buildIW_compiled`
   (Millipede/Top/ModFrontI.lean) proves it for `Mod.buildIW`, which refuses a module with C functions or
@@ -321,9 +319,12 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
 meaning, a safety condition and a cost. `Exp.stackBytes` counts nothing for them; `Exp.stackBytesSig`
 (Millipede/Core/StackSig.lean) counts the bytes a `StackEnv` gives each callee, but no stack theorem
-uses it yet. A cost environment (`CostEnv`) gives each callee one number, so a cost bound written over
-the arguments (`IfaceDecl.cost`) cannot be charged at a call: `Exp.exec` could read it at the
-call's arguments, but the static measure `Exp.cost` has no environment to read it at. `mp def f` emits `f.lexp`, which calls by signature, next
+uses it yet. A cost environment (`CostEnv`) gives each callee a `CallCost`, a ceiling and a bound at
+the arguments: `Exp.cost` charges a call the ceiling and `Exp.exec` the smaller of the two, so
+`Exp.call_costWithinI` charges a call its callee's bound at its arguments. `IfaceDecl.callCost` reads
+the bound from `IfaceDecl.cost`, but no module fills `IfaceDecl.cost` yet, and a machine import
+(`ImpsIface`, Millipede/Link/IfaceImp.lean) is bounded only by the ceiling, so it asks that the charge
+at every argument be the ceiling. `mp def f` emits `f.lexp`, which calls by signature, next
 to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone. `Mod.buildI` (Millipede/Top/ModFrontI.lean) compiles a module from its `IfaceDecl`s, but it lowers a closed form of the module in which each import is a stub built from its interface, a body that returns a fixed value of the result type, so the source must give a value of each import's result type (`ImpStub`), and the stubs are lowered and dropped with the split's module of imports. It runs no Core pass. The lowering of a call still
 reads the callee's closed body for the layout of its parameters and result, and a program over a
 library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed program, so its
