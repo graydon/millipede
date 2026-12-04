@@ -105,8 +105,14 @@ and writes the object, whose undefined symbols are the C functions, and returns 
 of its entry function and the stack bound of its Lin program. The system linker links the object
 with the C code, and nothing is proved of what it makes. -/
 
-/-- The x64 platform that accepts calls of C functions. -/
-def cPlat : X64.Plat := { cCalls := true }
+/-- The x64 platform that accepts calls of C functions in the programs that pass `align`, and
+refuses a C call elsewhere with the message `alignErr`. -/
+def cPlatOf (align : Lin.Prog → Bool) (alignErr : String) : X64.Plat :=
+  { cCalls := true, align, alignErr }
+
+/-- The x64 platform that accepts calls of C functions in a whole program that passes
+`X64.alignOk`. -/
+def cPlat : X64.Plat := cPlatOf X64.alignOk X64.alignMsg
 
 /-- The x64 backend with options `o` on the platform `cPlat`, for a program whose C functions are
 declared by `exts`. Before it selects, it checks the program's C calls against `exts`. -/

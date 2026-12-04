@@ -34,24 +34,25 @@ def alignOkMod (P : Lin.Prog) : Bool :=
   P.funs.all fun fn =>
     if fn.name == entrySym then !X64.returns fn else !X64.makesCall fn || X64.returns fn
 
+/-- The x64 platform of a module that calls C functions, which accepts a C call when the module's
+frames keep `rsp` aligned at calls (`alignOkMod`). -/
+def cPlatMod : X64.Plat :=
+  Compile.cPlatOf alignOkMod
+    "module: a function other than the entry function makes a call and does not return, or the entry function returns, so a call of a C function would not be aligned"
+
 /-- The x64 module target under options `o` whose selector accepts calls of C functions, which
 only the system linker resolves. It is `x64Tgt o` with the selector and the instruction counts of
-the platform `Compile.cPlat`, except that a C call is selected when the module's frames keep `rsp`
-aligned at calls (`alignOkMod`). Its options key is that of `x64Tgt o`, so modules compiled on
-either target link together. -/
+the platform `cPlatMod`, so the budget check of a module counts the instructions of each C call.
+Its options key is that of `x64Tgt o`, so modules compiled on either target link together. -/
 def x64TgtC (o : Compile.Options) : Tgt :=
   let k := Compile.x64K o
   let c := Compile.x64C o
   { x64Tgt o with
     selFast := fun lvo V T fs _ _ =>
-      { X64.selector k c o.sel lvo Compile.cPlat (P := V) with
-        instr := fun P i pc fn ins => match ins with
-          | .ext sym _ x args (some _) =>
-            if alignOkMod P then X64.cCallBlock k c i pc fn.frame sym x args
-            else .error s!"module: a function other than the entry function that calls {sym} does not return, or the entry function returns, so the call would not be aligned"
-          | _ => X64.selInstrArr k c o.sel lvo T fs P i pc fn ins Compile.cPlat }
-    counts := fun lvo => X64.counts k c o.sel lvo Compile.cPlat
-    insFast := fun lvo T _ _ V => X64.instrsArr k c o.sel lvo T V (pl := Compile.cPlat) }
+      { X64.selector k c o.sel lvo cPlatMod (P := V) with
+        instr := fun P => X64.selInstrArr k c o.sel lvo T fs P (pl := cPlatMod) }
+    counts := fun lvo => X64.counts k c o.sel lvo cPlatMod
+    insFast := fun lvo T _ _ V => X64.instrsArr k c o.sel lvo T V (pl := cPlatMod) }
 
 /-- Whether every instruction of the functions `fns` agrees with the declarations `exts` of the C
 functions, as `Comp.X64.cCallsOk` checks of a whole program. -/

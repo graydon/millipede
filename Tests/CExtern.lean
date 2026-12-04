@@ -325,6 +325,43 @@ def objC : Except String Compile.SysObject := do Mod.objectC (Mod.x64TgtC {}) (â
 -- A module that calls a C function it does not declare is refused.
 #guard (Mod.build {} { modLib with cImports := [] } fun _ => none) matches .error _
 
+/-! ## The instructions of a C call in a module's budget
+
+The budget check of a module counts the instructions of each C call. A library module's view
+fails the whole-program check `X64.alignOk`, because its functions return, so this test takes a
+library view, `viewL`, whose function calls `c_add` and returns, and checks that the module
+target's count of the call is the length of the block its selector gives. Under a cost model that
+charges an extern call 6 instructions, the ticks of `libAdd` do not pay for the call of `c_add`, so
+the bound that `lib` records for `libAdd` grows from 8 to 16 to cover the call's instructions.
+
+Seeded bug, checked by hand: when `x64TgtC` counts on the whole-program platform `Compile.cPlat`,
+both guards fail, because the count of the call is 0 and the recorded bound stays 8. -/
+
+/-- A library function that calls `c_add` on its two slots and returns. -/
+def fnL : Lin.Fn :=
+  { name := "lib", frame := 2, ret := [.slot 0],
+    code := [.ext "c_add" false 0 [.word (.slot 0), .word (.slot 1)] (some 16), .ret] }
+
+/-- The view of a library module whose one function is `fnL`. -/
+def viewL : Lin.Prog := { funs := [fnL], main := 0 }
+
+#guard X64.alignOk viewL == false && Mod.alignOkMod viewL
+#guard
+  let ins := Lin.Instr.ext "c_add" false 0 [.word (.slot 0), .word (.slot 1)] (some 16)
+  let T := Mod.x64TgtC {}
+  match (T.selFast none viewL (Sel.ticksOf viewL) viewL.funs.toArray #[] #[]).instr viewL 0 0 fnL ins with
+  | .ok (b, _) => (T.counts none).ins viewL 0 0 fnL ins == b.length && b.length > 0
+  | .error _ => false
+
+/-- `x64TgtC` with a cost model that charges an extern call 6 instructions. -/
+def tgtExt6 : Mod.Tgt := { Mod.x64TgtC {} with costModel := { X64.costModel with ext := 6 } }
+
+#guard match (do
+    let s â† Mod.front {} modLib
+    Mod.compileCalls tgtExt6 {} (Mod.cCallsOkFns modLib.cImports) s fun _ => none) with
+  | .ok a => a.exports.map (fun (g : Mod.Sig) => g.pot) == [some 16]
+  | .error _ => false
+
 /-! ## The report and the ledger -/
 
 /--

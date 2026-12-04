@@ -573,6 +573,32 @@ def sysArg : Nat → Reg
   | 1 => .rsi
   | _ => .rdx
 
+/-- Whether function `fn` returns, which every function but `main` does. A function that
+returns is entered by a `call`, which pushes its return address. -/
+def returns (fn : Lin.Fn) : Bool := fn.code.contains .ret
+
+/-- Whether a function makes a call: it holds a `call` or a call of a C function, so it has a
+frame that the standard convention aligns for its calls. -/
+def makesCall (fn : Lin.Fn) : Bool :=
+  fn.code.any fun ins => match ins with
+    | .call .. => true
+    | .ext _ _ _ _ (some _) => true
+    | _ => false
+
+/-- The whole-program check that keeps `rsp` a multiple of 16 at a call of a C function. The
+frame of a function is rounded by whether it contains `ret`, so every function that a `call`
+names and that makes a call must contain `ret`, because the `call` pushed a return address, and
+`main`, which starts with `rsp` a multiple of 16, must not. -/
+def alignOk (P : Lin.Prog) : Bool :=
+  (P.funs.all fun fn => fn.code.all fun ins => match ins with
+    | .call g _ _ => !makesCall (Sel.calleeFn P g) || returns (Sel.calleeFn P g)
+    | _ => true) &&
+    !returns (Sel.calleeFn P P.main)
+
+/-- The message of a refusal by `alignOk`. -/
+def alignMsg : String :=
+  "select: a program that calls a C function needs every called function that makes a call to return and main not to return"
+
 /-- How a platform makes system calls and what it adds to every program. `trap` is the code of a
 system call, which runs for at most `sysSteps` machine steps, or `exitSteps` for `exit`, with the
 Linux call number in `rax` and the arguments in `rdi`, `rsi` and `rdx`, and which may move `rsp`
@@ -584,7 +610,9 @@ selected ones, given the symbol of `main`, and `extraBss` are zero regions it ad
 bytes that are not writable decide, and `scr` names other bytes besides the call's own that the
 code writes, given the symbol map, the base of the stack region and `rsp`. `cCalls` says whether
 the selector accepts calls of C functions, which only the system linker resolves, so the platform
-of `compile` refuses them. On Linux `trap` is `syscall` and the rest is empty. -/
+of `compile` refuses them. A C call is selected only in a program that passes `align`, which keeps
+`rsp` a multiple of 16 at the call, and otherwise refused with the message `alignErr`. On Linux
+`trap` is `syscall`, `align` is the whole-program check `alignOk` and the rest is empty. -/
 structure Plat where
   trap : SI := .op .syscall
   sysSteps : Nat := 1
@@ -600,6 +628,8 @@ structure Plat where
   lenChk : Nat → Bool := fun _ => true
   lenChk_ok : ∀ n, lenChk n = true → lenOk n := by intros; trivial
   cCalls : Bool := false
+  align : Lin.Prog → Bool := alignOk
+  alignErr : String := alignMsg
 
 /-- x64's operations for the shared selection proofs, with `k` register locations. The scratch
 registers are `rax` and `r10`. An operand in a register location is used in place by `src` or
@@ -663,10 +693,6 @@ def frameless (k c : Nat) (fn : Lin.Fn) : Bool :=
   decide (fn.frame ≤ k + c) && fn.data == 0 && fn.code.all fun ins =>
     (match ins with | .call .. => false | .ext _ _ _ _ (some _) => false | _ => true) &&
       (List.range k).all fun x => !RegAlloc.Live.changes (fun _ => 0) default ins x
-
-/-- Whether function `fn` returns, which every function but `main` does. A function that
-returns is entered by a `call`, which pushes its return address. -/
-def returns (fn : Lin.Fn) : Bool := fn.code.contains .ret
 
 /-- The `w` words of a frame rounded up by one word when needed so that the frame, the saved frame
 pointer and the return address of a function that returns, `r`, or the frame and the saved frame
@@ -825,28 +851,6 @@ def cCallBlock (k c i pc fr : Nat) (sym : String) (x : Nat) (args : List ExtArg)
           .ok (ops (ms.flatMap (emit k c)) ++ leas ++ .call (.sym sym) :: (hs ++ ops (stTo k c x .rax)),
             ca.items)
 
-/-- Whether a function makes a call: it holds a `call` or a call of a C function, so it has a
-frame that the standard convention aligns for its calls. -/
-def makesCall (fn : Lin.Fn) : Bool :=
-  fn.code.any fun ins => match ins with
-    | .call .. => true
-    | .ext _ _ _ _ (some _) => true
-    | _ => false
-
-/-- The whole-program check that keeps `rsp` a multiple of 16 at a call of a C function. The
-frame of a function is rounded by whether it contains `ret`, so every function that a `call`
-names and that makes a call must contain `ret`, because the `call` pushed a return address, and
-`main`, which starts with `rsp` a multiple of 16, must not. -/
-def alignOk (P : Lin.Prog) : Bool :=
-  (P.funs.all fun fn => fn.code.all fun ins => match ins with
-    | .call g _ _ => !makesCall (Sel.calleeFn P g) || returns (Sel.calleeFn P g)
-    | _ => true) &&
-    !returns (Sel.calleeFn P P.main)
-
-/-- The message of a refusal by `alignOk`. -/
-def alignMsg : String :=
-  "select: a program that calls a C function needs every called function that makes a call to return and main not to return"
-
 /-- The block of one Lin instruction at position `pc` of function number `i`, whose code is
 `fn`, with `k` preserved and `c` caller-saved register locations, together with the data
 items it needs. -/
@@ -872,7 +876,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
   | .ret => abiRet k c mb P fn pl
   | .ext sym nr x args (some _) =>
     if pl.cCalls then
-      if alignOk P then cCallBlock k c i pc fn.frame sym x args else .error alignMsg
+      if pl.align P then cCallBlock k c i pc fn.frame sym x args else .error pl.alignErr
     else .error ("select: a call of the C function " ++ sym ++
       ", which only the system linker resolves, so the program compiles only to an object")
   | .ext sym nr x args none =>
@@ -908,12 +912,13 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     else .ok (.op (.lea (dreg k c x) (.base .rsp (UInt32.ofNat (8 * dataOff k c fn)))) ::
       ops (fin k c x (dreg k c x)), [])
 
-/-- The selector accepts a call of a C function only in a program that passes `alignOk`. -/
+/-- The selector accepts a call of a C function only in a program that passes the platform's
+check `align`. -/
 theorem alignOk_of_selInstr {lvo : Option RegAlloc.LiveSets} {i pc : Nat} {fn : Lin.Fn}
     {sym : String} {nr : Bool} {d : Nat} {args : List Flat.ExtArg} {n : Nat}
     {r : List SI × List (String × List UInt8)}
     (h : selInstr k c mb lvo P i pc fn (.ext sym nr d args (some n)) pl = .ok r) :
-    alignOk P = true := by
+    pl.align P = true := by
   simp only [selInstr] at h
   split at h
   · split at h
