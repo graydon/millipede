@@ -18,16 +18,6 @@ frozen in the library `MillipedeOther` until the standard calling convention is 
 
 namespace Millipede
 
-/-- The arm64 Linux target, which bundles the arm64 ISA model, the Linux system-call ABI and static
-ELF64 with 64 KiB layout pages. -/
-def arm64Linux : Target where
-  name := "arm64-linux"
-  isa := A64.isa
-  abi := A64.linux
-  fmt := Elf.a64Linux A64.linux
-  costModel := A64.costModel
-  frameModel := A64.frameModel
-
 /-- The RV64 Linux target, which bundles the RV64 ISA model, the Linux system-call ABI and static
 ELF64 with 4 KiB pages. -/
 def rv64Linux : Target where

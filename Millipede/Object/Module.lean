@@ -412,10 +412,33 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     cEntry := cCallable k
     entryPinsOk := entryPins k }
 
+/-- The arm64 backend's part of a module compile under options `o`, with `o.regs` preserved
+register locations, at most ten, and all fourteen caller-saved ones. It pins the first six
+parameters to `x0 … x5`, as C passes them, and checks the arguments of each function. C may not
+call its exports yet. -/
+def a64Tgt (o : Compile.Options) : Tgt :=
+  let k := min (o.regs.getD A64.kDefault) A64.maxK
+  let c := A64.cDefault
+  { target := arm64Linux, arch := A64.arch, asm := A64.asm, k, c,
+    cls := A64.cls k c (Compile.abiPins A64.cArgs c), cls0 := A64.cls k 0,
+    guard := !decide (A64.maxK < k),
+    maxFrame := 2 ^ 20,
+    selFast := fun lvo V T fs _ _ =>
+      { A64.selector k c o.sel lvo (P := V) with
+        instr := fun P => A64.selInstrArr k c o.sel lvo T fs P }
+    counts := fun lvo => A64.counts k c o.sel lvo
+    insFast := fun lvo T _ _ V => A64.instrsArr k c o.sel lvo T V
+    argsOk := fun lv base p => (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
+    costModel := A64.cCostModel
+    linkCfg := Link.Config.a64Linux
+    opts := ⟨"arm64-linux", o⟩
+    cEntry := fun _ => false
+    entryPinsOk := fun _ _ => true }
 
 /-- The module backend of target `t` under options `o`. -/
 def Tgt.of? (t : Target) (o : Compile.Options) : Option Tgt :=
   if t.name == x64Linux.name then some (x64Tgt o)
+  else if t.name == arm64Linux.name then some (a64Tgt o)
   else none
 
 /-! ## The checks of one function

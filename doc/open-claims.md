@@ -12,6 +12,7 @@ a theorem proves it or when it is listed here.
   `Mod.build` link to bytes sound for the root program: `modules_sound_words` (Millipede/Link/ModBuild.lean)
   proves it when every exported function is word-only (`LinkWords`: no reference view, at most six
   parameters, a canonical result returned in words, and no reference view of an interface
+<<<<<<< ours
   definition). For a reference export whose result comes back in words, whose `&mut` referents
   and result have canonical types, which takes no shared reference and whose signature passes no
   slice and no owned parameter by address (`RefDef.wholeConv`), `srcPreDomRef`
@@ -44,6 +45,29 @@ a theorem proves it or when it is listed here.
   answers at every call site, including views of some of a slice's cells: `importRefHook` proves
   it only at call sites with whole views (`RefHookSoundW`) and for kinds without slices or copies
   (`RModes.paramKinds`), and it needs the same `ParamDenotes` change.
+=======
+  definition). Reference exports and imports need `LentAbi.Statement`, the export run over
+  `ExportConv` and the importer's hooked reference calls; a by-value export returning through a
+  result pointer needs the same export run. The front compiles a reference export as `refRootCode`,
+  and its open Lin call in a module of the front's split ends with the Core result
+  (`exportRunRef_split`, Millipede/Link/SrcOpenRefProg.lean), but nothing yet turns `RefEnd` into
+  `CoreAnswersC`, and the build proofs (`Mod.front_ok_words`) still read the split of a module
+  without reference exports. `Part.answers` also asks every placement for one outcome, so
+  `Part.dom_of_ends` needs every end to leave the same bytes in the writable lent ranges, which
+  Core fixes neither at a halted end nor in the padding of a written referent or of a result in
+  memory.
+- `A64.abiOps_laws.Statement` — Millipede/Target/A64/SelBProof.lean — the call and return laws of the arm64 module selector. The result moves' laws are proved (`A64.CSel.resLaws`, Millipede/Target/A64/SelBAbi.lean). The law `run_call` is blocked in the shared layer: it asks that the state at `bl` be at a direct call (`isa.callAt t = some ag`), but arm64's `isa` has no `callTarget`, because `Isa.Laws.call_sp` (Millipede/Target/Isa.lean) requires a direct call to move the stack pointer and `bl` does not, and `RunBefore.of_keep` derives `NoCall` from an unchanged stack pointer. The runs of the entry and of the return tail also wait.
+- `A64.cCostModel` — Millipede/Target/A64/SelB.lean — not calibrated: scripts/agent/kappa.lean calibrates the whole-program backends' models, and its weights are the larger of `X64.costModel`'s and `A64.costModel`'s. Only its atom weight is set for arm64, to cover `main`'s entry, which saves the preserved registers its code changes.
+- `A64.abiOps_ownLaws.Statement` — Millipede/Target/A64/SelBProof.lean — the laws of calls into and returns from the running module on arm64; waits for the arm64 instance of `X64.abiOps_ownLaws`.
+- `LentAbi.Statement` — Millipede/Link/ModuleAbi.lean — that each export of a compiled library
+  module meets its contract when calls lend it memory. `Part.abiFor_of` proves it for functions
+  that take only words (`Part.Words`); the general case needs the x64 backend's simulation to relate
+  an open run with lent blocks to the machine's run, keeping the lent bytes on either side of the
+  stack but for Lin's stores, with stores into writable memory from `SharedApart` and `Pre.lent`.
+  A `&` or `&mut` parameter of an array type is recorded as one word (`.ref`), as the code passes it,
+  so its lent range is the whole type's bytes even when the caller lends a shorter view; recording it
+  as a slice needs the code to pass the view's length.
+>>>>>>> theirs
 - `ModuleExport.Statement` — Millipede/Link/Headline.lean — that every public function of a module
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
   imports meet their interface definitions' contracts. A compile gives `Part.Compiled`
@@ -202,8 +226,9 @@ affected.
   has no output slice, and an event does not record the second word, so a trace shows a two-word
   call's first word only. A constant buffer of
   2^64 bytes or more passed to a C function is refused, because its length must fit a word.
-- On arm64, a frame of 2,096,640 slots or more, data more than 4 GiB from the code, and a
-  constant `write` buffer of 2^32 bytes or more are refused. On x64 the frame limit is 2^24 slots.
+- On arm64, a frame and data block of 2^20 words or more, data more than 4 GiB from the code, a
+  constant `write` buffer of 2^32 bytes or more and calls of C functions are refused, and C may
+  not call an arm64 module's exports. On x64 the frame limit is 2^24 slots.
 
 Other refusals follow from the design or a resource limit: terms the borrow checker rejects,
 building blocks without a certificate, forms outside the language, the limits of the 64-bit
@@ -242,13 +267,16 @@ A callee that returns through a hidden result pointer computes the result in its
 copies it through the pointer when it returns, where the plan has it compute the result straight
 into the caller's destination.
 
-The arm64, RV64, Windows and macOS backends are out of the default build and gate: their
-soundness theorems, proofs, tests and gate stages are in the library `MillipedeOther`, which
-`scripts/check-all.sh` builds and which may fail to build. Bringing a target back means moving it
-to the standard convention as x64 is, with its laws restated over a `prep` that may refuse, its
-mutant and differential stages green under the recalibrated cost model, and its module
-compilation where x64 has one, and then moving its modules, tests and stages from `MillipedeOther`
-and the `other` stages of scripts/check/run-tests.sh back into `Millipede`, `Tests` and the gate.
+arm64 Linux is compiled module by module only, by the selector of Millipede/Target/A64/SelB.lean,
+whose call laws are the open `A64.abiOps_*` statements above; `compile` has no arm64 backend. The older
+whole-program arm64 backend and the RV64, Windows and macOS backends are out of the default build
+and gate: their soundness theorems, proofs, tests and gate stages are in the library
+`MillipedeOther`, which `scripts/check-all.sh` builds and which may fail to build. Bringing a
+target back means moving it to the standard convention as x64 is, with its laws restated over a
+`prep` that may refuse, its mutant and differential stages green under the recalibrated cost
+model, and its module compilation where x64 has one, and then moving its modules, tests and
+stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.sh back into
+`Millipede`, `Tests` and the gate.
 
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
 meaning, a safety condition and a cost, but `Exp.stackBytes` counts nothing for them and the

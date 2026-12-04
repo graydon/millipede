@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The differential suite on arm64. Every test function of Tests/Differential (`differential list`)
-# is compiled with `compile … arm64Linux` (`MP_TARGET=arm64-linux differential gen`) and its ELFs
-# run, natively on an arm64 host and under qemu-aarch64 elsewhere. A function passes when its
+# is compiled as one module for arm64Linux (`MP_TARGET=arm64-linux differential gen`, which runs
+# `Tests.buildFor`) and its ELFs run, natively on an arm64 host and under qemu-aarch64 elsewhere. A function passes when its
 # output is exactly one dot per case and its exit status is 0, as in scripts/check/differential.sh.
 #
 # With `--selftest`, each arm64 selection mutant (`a64Mutants` in Tests/Differential/Mutants.lean,

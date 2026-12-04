@@ -173,8 +173,11 @@ def narrowProg : Program where
 #guard match Mod.buildOne {} Examples.exit42 { x64Linux with name := "riscv64-linux" } with
   | .error _ => true
   | .ok _ => false
--- Each registered target determines its backend.
-#guard targets.all fun t => (Backend.of? t).map (·.target.name) == some t.name
+-- Each registered backend is the backend of its target, and arm64 Linux, which is compiled module
+-- by module only, has none.
+#guard (backends).all fun B => (Backend.of? B.target).map (·.target.name) == some B.target.name
+#guard (Backend.of? arm64Linux).isNone
+#guard (Mod.Tgt.of? arm64Linux {}).isSome
 
 /-! ## The soundness theorem for the registered targets -/
 

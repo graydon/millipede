@@ -5,6 +5,7 @@ public import Millipede.Compile.LowerLawful
 public import Millipede.Compile.Hoist
 public import Millipede.Compile.AssembleProof
 public import Millipede.Target.X64.Budget
+public import Millipede.Target.A64.SelB
 public import Millipede.Object.Link
 public import Millipede.Object.Elf.Laws
 public import Millipede.Opt.Config
@@ -79,6 +80,17 @@ def x64Linux : Target where
   fmt := Elf.x64Linux X64.linux
   costModel := X64.costModel
   frameModel := X64.frameModel
+
+/-- The arm64 Linux target, which bundles the arm64 ISA model, the Linux system-call ABI, static
+ELF64 with 64 KiB layout pages and the frame model of the C convention. It has no backend, so
+`compile` refuses it, and programs are compiled for it module by module. -/
+def arm64Linux : Target where
+  name := "arm64-linux"
+  isa := A64.isa
+  abi := A64.linux
+  fmt := Elf.a64Linux A64.linux
+  costModel := A64.cCostModel
+  frameModel := A64.cFrameModel
 
 /-- A backend, which is what `compile` runs for one target after lowering. It holds the passes
 before selection, instruction selection into an assembly program of its symbolic layer `arch`, the
@@ -313,8 +325,9 @@ def backends (o : Compile.Options := {}) : List Backend :=
 def Backend.of? (t : Target) (o : Compile.Options := {}) : Option Backend :=
   (backends o).find? (·.target.name == t.name)
 
-/-- The known targets, which `mpc --target`, `MP_TARGET` and `#mp_compile` accept by name. -/
-def targets : List Target := (backends).map (·.target)
+/-- The known targets, which `mpc --target`, `MP_TARGET` and `#mp_compile` accept by name: those of
+the backends, and arm64 Linux, which only module compilation supports. -/
+def targets : List Target := (backends).map (·.target) ++ [arm64Linux]
 
 /-- The target named `n`, or `none` for an unknown name, which every driver refuses. -/
 def Target.ofName? (n : String) : Option Target := targets.find? (·.name == n)

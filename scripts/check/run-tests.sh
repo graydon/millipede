@@ -72,6 +72,8 @@ stages=(
   "scripts/check/scale-check.sh --selftest"
   "scripts/check/modules-check.sh"   # a program of three modules compiled one at a time, rebuilt after edits, both targets
   "scripts/check/modules-check.sh --selftest"
+  "scripts/check/a64-modules.sh"   # arm64 Linux module by module under qemu-aarch64 against x64: four programs as one module, Tests/Sep as three
+  "scripts/check/a64-modules.sh --selftest"
   "scripts/check/httpd-check.sh"   # the HTTP server of Examples/Httpd against a reference, both targets
   "scripts/check/httpd-check.sh --selftest"
 )

@@ -146,6 +146,11 @@ public import Millipede.Target.A64.Laws
 public import Millipede.Target.A64.Isa
 public import Millipede.Target.SelDriver
 public import Millipede.Target.A64.Word
+public import Millipede.Target.A64.SelB
+public import Millipede.Target.A64.SelBProof
+public import Millipede.Target.A64.SelBLaws
+public import Millipede.Target.A64.SelBCall
+public import Millipede.Target.A64.SelBAbi
 public import Millipede.Meta.Emit
 public import Millipede.Meta.GenericLaws
 public import Millipede.Meta.Iface

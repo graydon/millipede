@@ -57,7 +57,7 @@ theorem unitProg.safe : unitProg.Safe := Program.safe_of_total _ (by decide) (by
   let .ok u ← CompUnit.readFile ".lake/test-unitfile-prog.mpu" | return false
   return u.name == "Millipede.Tests.UnitFile.unitProg" &&
     u.safeThm == "Millipede.Tests.UnitFile.unitProg.safe" &&
-    u.secs.map (·.target) == ["x64-linux"] && u.externs == ["write", "exit"]
+    u.secs.map (·.target) == ["x64-linux", "arm64-linux"] && u.externs == ["write", "exit"]
 
 /-! ## Refusals of `#mp_emit` -/
 
@@ -68,7 +68,7 @@ def noSafe : Program := unitProg
 #guard_msgs in
 #mp_emit noSafe ".lake/test-unitfile-nosafe.mpu"
 
-/-- error: unknown target 'arm65' (known: x64-linux) -/
+/-- error: unknown target 'arm65' (known: x64-linux, arm64-linux) -/
 #guard_msgs in
 #mp_emit unitProg ".lake/test-unitfile-arm65.mpu" "arm65"
 

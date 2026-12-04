@@ -233,7 +233,7 @@ def emitArgs (stx : Syntax) (all : Bool) : TermElabM (Name × String × Expr × 
   let p ← realizeGlobalConstNoOverloadWithInfo stx[1]
   let out := stx[2].isStrLit?.getD ""
   let tname := if stx[3].isNone then none else stx[3][0].isStrLit?
-  let known := targets.zip [``x64Linux]
+  let known := targets.zip [``x64Linux, ``arm64Linux]
   let ts ← match tname with
     | none => pure (if all then known.map (·.2) else [``x64Linux])
     | some n => match known.find? (·.1.name == n) with
