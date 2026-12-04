@@ -72,9 +72,23 @@ def decObj : Except String Compile.SysObject := do
 #guard sepObj.toBool
 #guard decObj.toBool
 
--- The server's first three modules compile alone, and the fourth, whose input buffer has a byte of
--- padding after its last field, is refused.
-#guard (Mod.buildAll {} (Httpd.httpd.modSrcs.take 3)).toBool
-#guard !(Mod.buildAll {} (Httpd.httpd.modSrcs.take 4)).toBool
+-- The server's first eight modules compile alone, the input buffer's exports zeroing the padding
+-- after its last field. `scan` takes a copy of a byte class, a sum whose padding depends on the
+-- variant, which it only reads, so the copy keeps its caller's bytes; `fill` writes its copy of the
+-- input buffer. The ninth module, `Headers`, is refused: two copies of its functions take a seventh
+-- argument word, and the convention passes six in registers.
+/-- The flags of parameter `j` of export `n` of module number `i` of the server: whether its type
+has no padding and whether the body never writes it. -/
+def copyFlags (i : Nat) (n : String) (j : Nat) : Option (Bool × Bool) :=
+  match Httpd.httpd.modSrcs[i]? with
+  | none => none
+  | some m => (m.own.get? n).map fun (g : FnDef) =>
+    (referentPadFree (g.params.getD j .unit), g.body.noWrite j)
+#guard copyFlags 4 "Httpd.scan$1024" 1 = some (false, true)
+#guard copyFlags 3 "Httpd.InBuf.fill$1024" 0 = some (false, false)
+#guard (Mod.buildAll {} (Httpd.httpd.modSrcs.take 8)).toBool
+#guard match Mod.buildAll {} (Httpd.httpd.modSrcs.take 9) with
+  | .error e => (e.splitOn "module Examples.Httpd.Headers: under the calling convention").length > 1
+  | .ok _ => false
 
 end Millipede.Tests.ModBuildRun

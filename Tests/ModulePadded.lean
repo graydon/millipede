@@ -143,9 +143,10 @@ def wideMod : ModSrc :=
   let d := ((Mod.coreDefs wProg).get? "Millipede.Tests.ModulePadded.wide").getD ⟨"", [], .unit, .atom (.lit ())⟩
   { name := "pad", own := [d], exports := [d.name], imports := [], cImports := [], root := none }
 
--- a module compiled on its own refuses the padded result in memory that a whole-program split keeps
+-- a module compiled on its own ends the export with a byte load and a word store that zero the seven
+-- bytes of padding after the result's first byte
 #guard (match Mod.build {} wideMod fun _ => none with
-  | .ok _ => "ok" | .error e => e) =
-  "module pad: the result, a `&mut` referent or a parameter copy of export Millipede.Tests.ModulePadded.wide has padding"
+  | .ok _ => "ok" | .error e => e) = "ok"
+#guard ((Mod.front {} wideMod).toOption.map fun s => (s.fns.map wideMod.padExitStores).flatten.length) == some 2
 
 end Millipede.Tests.ModulePadded

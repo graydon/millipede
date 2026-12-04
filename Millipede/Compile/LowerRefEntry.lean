@@ -212,6 +212,40 @@ theorem _root_.Millipede.RModes.frameRel_root {h : Heap} {B : Nat} (wq : Nat →
     exact ⟨⟨Nat.le_add_right _ _, by simp⟩,
       RModes.frameRel_root wq m _ env _ _ (j + 1) (he.tail rfl) (hw.tail rfl) hpa.2⟩
 
+/-- Each slot of a referent's address lies in the slot of a reference parameter, which holds an
+address: a slot from `FR` on that the body's code keeps (`SProt`). -/
+theorem _root_.Millipede.RModes.mutSlots_aref {varTypes : List Ty} (wq : Nat → Bool) :
+    ∀ {ps os : List Ty} (m : RModes ps os) (emb : {t : Ty} → Mem t ps → Mem t varTypes) (o j x : Nat),
+      x ∈ m.mutSlots → ∃ i, ((slotW (fun _ => true) ((varRArgsF emb m).locs wq o j) j).getD i default).holds x = true ∧
+        ((slotW (fun _ => true) ((varRArgsF emb m).locs wq o j) j).getD i default).isAref = true
+  | _, _, .nil, _, _, _, _, hx => by simp [RModes.mutSlots] at hx
+  | _, _, .own m, _, o, j, x, hx | _, _, .shr m, _, o, j, x, hx => by
+    obtain ⟨i, hh, ha⟩ := RModes.mutSlots_aref wq m _ _ (j + 1) x hx
+    exact ⟨i + 1, by simpa [varRArgsF, RArgs.locs, slotW] using hh, by simpa [varRArgsF, RArgs.locs, slotW] using ha⟩
+  | _, _, .mut (ps := ts) m, _, o, j, x, hx => by
+    rcases List.mem_cons.1 hx with rfl | hx
+    · refine ⟨0, ?_, ?_⟩ <;> simp only [varRArgsF, RArgs.locs, slotW, ite_true, List.getD_cons_zero, Loc.toW_ref]
+      · rw [slotsIn_rlocs, paramWords_true_length]; simp [Loc.holds]
+      · rfl
+    · obtain ⟨i, hh, ha⟩ := RModes.mutSlots_aref wq m _ _ (j + 1) x hx
+      exact ⟨i + 1, by simpa [varRArgsF, RArgs.locs, slotW] using hh, by simpa [varRArgsF, RArgs.locs, slotW] using ha⟩
+
+/-- The slots of the referents' addresses lie from `FR` on. -/
+theorem _root_.Millipede.RModes.mutSlots_ge : ∀ {ps os : List Ty} (m : RModes ps os) (x : Nat),
+    x ∈ m.mutSlots → FR ≤ x
+  | _, _, .nil, _, hx => by simp [RModes.mutSlots] at hx
+  | _, _, .own m, x, hx | _, _, .shr m, x, hx => RModes.mutSlots_ge m x hx
+  | _, _, .mut m, x, hx => by
+    rcases List.mem_cons.1 hx with rfl | hx
+    · omega
+    · exact RModes.mutSlots_ge m x hx
+
+/-- A reference function's body keeps the slots of its referents' addresses. -/
+theorem _root_.Millipede.RefDef.mutSlots_sprot (d : RefDef) (W : List Bool) {x : Nat} (hx : x ∈ d.modes.mutSlots) :
+    FR ≤ x ∧ SProt d.frame.paramLocs W x := by
+  obtain ⟨i, hh, ha⟩ := RModes.mutSlots_aref d.body.wordParam d.modes id 0 0 x hx
+  exact ⟨RModes.mutSlots_ge d.modes x hx, i, hh, Or.inr ha⟩
+
 /-- A parameter of a function run from its own block has an extent only when it is a reference
 parameter whose extent `ext` gives one. -/
 theorem _root_.Millipede.RModes.ext_root {B : Nat} (wq : Nat → Bool) :
@@ -410,6 +444,8 @@ theorem refEntry_post {run : RunSetting} {d : RefDef} {start : Start} {lent : Li
       (resPtr d.ret = true → f RA = G FR ∧ Data.reprBytes v.1 (rd m (G FR).toNat d.ret.size)))
     (hprot : ∀ a, InLive (Blocks.lending start lent) a → ¬ InR start.root.base.toNat start.root.size a →
       (∀ b n, (b, n, true) ∈ d.lentRanges G ext → ¬ InR b n a) → prot a)
+    (hslot : ∀ x ∈ d.modes.mutSlots, ∀ v f m, Q v f m → (∀ y, FR ≤ y → pf y → f y = F y) →
+      f x = d.argFrame G x)
     {s' : State}
     (hM : MPost ⟨X, k, F, start.heap, w, c, Blocks.any⟩ (Blocks.lending start lent) k Q prot
       (d.body.exec run.oracle .nil run.costModel .nil (Hb.of !d.outs.isEmpty) env w) pf s') :
@@ -424,12 +460,14 @@ theorem refEntry_post {run : RunSetting} {d : RefDef} {start : Start} {lent : Li
           (∀ a, InLive (Blocks.lending start lent) a → ¬ InR start.root.base.toNat start.root.size a →
             (∀ b n, (b, n, true) ∈ d.lentRanges G ext → ¬ InR b n a) →
             s'.mem (UInt64.ofNat a) = start.heap (UInt64.ofNat a)) ∧
-          s'.blocks.lent = lent)) := by
+          s'.blocks.lent = lent ∧
+          ∀ x ∈ d.modes.mutSlots, s'.frame x = d.argFrame G x)) := by
   obtain ⟨hwd, hcl, hrest⟩ := hM
-  refine ⟨hwd, hcl, hrest.imp_right fun ⟨hsk, hk, _, _, hq, hkeep, _, _, _, hln⟩ => ?_⟩
+  refine ⟨hwd, hcl, hrest.imp_right fun ⟨hsk, hk, _, _, hq, hkeep, hpf, _, _, hln⟩ => ?_⟩
   have he : Emb (d.argFrame G) ext 0 (d.modes.rootS (d.argFrame G) ext 0) d.modes (fun x => x) := fun _ => rfl
   obtain ⟨⟨fq, mq, ⟨bs, hbr, -, hsc⟩, hmq⟩, hW, hP⟩ := hQ _ _ _ hq
-  refine ⟨hsk, hk, hW, hP, ?_, fun a ha hr hm => hkeep a (hprot a ha hr hm) ha, hln⟩
+  refine ⟨hsk, hk, hW, hP, ?_, fun a ha hr hm => hkeep a (hprot a ha hr hm) ha, hln,
+    fun x hx => hslot x hx _ _ _ hq hpf⟩
   -- each `&mut` referent holds its component of the handed-back bytes
   have hcomp := d.selfArgs.compAt_of (m := mq) (wq := d.body.wordParam) (bp' := start.root.base.toNat)
     (SS := d.selfArgs.semS d.body.wordParam start.root.base.toNat (d.modes.rootS (d.argFrame G) ext 0) env 0
@@ -511,8 +549,12 @@ theorem lowerRefEntry : lowerRefEntry.Statement := by
         unfold InR at hx ⊢; omega)⟩) hbody
     simp only [refRootCode]; rw [ite_eq_left hrp]
     refine hentry _ _ ((hsim _ rfl rfl rfl).mono fun s' hs' => refEntry_post (fun v f m hq => ?_)
-      (fun a _ hr hm => ⟨hr, hm⟩) hs')
-    obtain ⟨⟨fq, mq, hq, hmq⟩, hrep, hRA⟩ := hq
+      (fun a _ hr hm => ⟨hr, hm⟩) (fun x hx v f m hq _ => by
+        -- the slots of the referents' addresses, kept by the body, which runs from the moved words
+        obtain ⟨hge, hsp⟩ := d.mutSlots_sprot (d.selfArgs.modeW) hx
+        rw [hq.2.2.2 x hge hsp, shiftFrame_set_BP, Frame.set_ne _ _ (by simp only [BP, FR] at hge ⊢; omega), hAF])
+      hs')
+    obtain ⟨⟨fq, mq, hq, hmq⟩, hrep, hRA, -⟩ := hq
     refine ⟨⟨fq, mq, by rw [hAF]; exact hq, fun b n hbn x hx => hmq x ?_ fun hP => ?_⟩, fun h => absurd h (by simp [hwr]),
       fun _ => ⟨by rw [hRA, UInt64.ofNat_toNat], hrep⟩⟩
     · obtain ⟨hc, -⟩ := E.lentIn (List.mem_append_left _ hbn)
@@ -529,6 +571,13 @@ theorem lowerRefEntry : lowerRefEntry.Statement := by
   have hprot : ∀ a, InLive (Blocks.lending start lent) a → ¬ InR start.root.base.toNat start.root.size a →
       (∀ b n, (b, n, true) ∈ d.lentRanges G ext → ¬ InR b n a) → _ := fun a _ hr hm =>
     refRoot_prot E (Or.inl hr) fun b n hbn => hm b n (by rw [RefDef.lentRanges]; exact List.mem_append_left _ hbn)
+  -- the body keeps the slots of the referents' addresses, which the entry frame holds
+  have hslot_word : ∀ (Q : (Ty.pair d.ret (.tup d.outs)).carrier → Frame → Heap → Prop),
+      ∀ x ∈ d.modes.mutSlots, ∀ v f m, Q v f m →
+        (∀ y, FR ≤ y → SProt d.frame.paramLocs d.selfArgs.modeW y → f y = G.set BP start.root.base y) →
+        f x = d.argFrame G x := fun _ x hx _ _ _ _ hk => by
+    obtain ⟨hge, hsp⟩ := d.mutSlots_sprot (d.selfArgs.modeW) hx
+    rw [hk x hge hsp, Frame.set_ne _ _ (by simp only [BP, FR] at hge ⊢; omega), hAF]
   by_cases hwr : refWordRet d.ret = true
   · -- a word result: the body, then the load into the slots from `RX`
     have hld := refWord_load (run := run) (bc := Blocks.lending start lent) (K := k) hwr hw E.size E.sep
@@ -537,12 +586,12 @@ theorem lowerRefEntry : lowerRefEntry.Statement := by
     refine hentry _ _ ((hld _ rfl rfl rfl).mono fun s' hs' => ?_)
     exact refEntry_post (fun _ _ m hq => ⟨⟨hq.1.choose, m, by rw [hAF]; exact hq.1.choose_spec,
       fun _ _ _ _ _ => rfl⟩, fun _ => hq.2, fun h => absurd h hrp⟩) (fun a ha hr hm => by
-        have := hprot a ha hr hm; rw [hAF] at this; exact this) hs'
+        have := hprot a ha hr hm; rw [hAF] at this; exact this) (hslot_word _) hs'
   · -- no result words: the body alone
     simp only [refRootCode]; rw [ite_eq_right hrp, ite_eq_right hwr]
     refine hentry _ _ ((hsim k c _ rfl rfl rfl).mono fun s' hs' => ?_)
     exact refEntry_post (fun _ f m hq => ⟨⟨f, m, by rw [hAF]; exact hq, fun _ _ _ _ _ => rfl⟩,
       fun h => absurd h hwr, fun h => absurd h hrp⟩) (fun a ha hr hm => by
-        have := hprot a ha hr hm; rw [hAF] at this; exact this) hs'
+        have := hprot a ha hr hm; rw [hAF] at this; exact this) (hslot_word _) hs'
 
 end Millipede.Flat

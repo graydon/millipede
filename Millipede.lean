@@ -7,6 +7,7 @@ public import Millipede.Core.LE
 public import Millipede.Core.Ty
 public import Millipede.Core.Shape
 public import Millipede.Core.Data
+public import Millipede.Core.PadCanon
 public import Millipede.Core.Exp
 public import Millipede.Core.Place
 public import Millipede.Core.Denote
@@ -319,3 +320,5 @@ public import Millipede.Target.X64.Lent.Rebase
 public import Millipede.Target.X64.Lent.Mem
 public import Millipede.Target.X64.Lent.Ext
 public import Millipede.Link.BuildConvs
+public import Millipede.Compile.LowerPadCanon
+public import Millipede.Link.PadExitVal

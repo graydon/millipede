@@ -20,12 +20,19 @@ a theorem proves it or when it is listed here.
   result, importers need `OpenHooksR` from the link, and the build proofs (`Mod.front_ok_words`)
   still read the split of a module without reference exports. A shared reference parameter needs
   `Part.dom_of_ends` to give `SharedApart`, the run property that no store hits a shared range,
-  which no pass lemma carries yet.
+  which no pass lemma carries yet. The exit stores fix the padding of a written referent and of a result in memory
+  (`Flat.padExit`, Millipede/Compile/LowerPadCanon.lean), but the front appends them to a unit after
+  the split (`ModSrc.padExits`), so `exportRunRef_split` still describes the code without them.
 - `RefViewsAgree.Statement` — Millipede/Link/RefLink.lean — that the front accepts only modules
   whose reference views agree with their added functions (`ModSrc.ViewsAgree`: the table finds
   `d.toFnDef` by the name of each view `d`). The front cannot compare a function with a view's
   `toFnDef` because Core terms have no decidable equality, so the agreement must come from how
   `#mp_mod_srcs` builds a module's functions from its views.
+- `PadExitVal.Statement` — Millipede/Link/PadExitVal.lean — that an export by value whose result
+  goes through the result pointer, followed by the stores that zero the result's padding through
+  `RA` (`valExportCode`), returns the pointer and leaves the result's encoding there. It needs a
+  run of the plain callee's `sretBody` from its own block, which only reference callees have
+  (`sretBody_sim`); the stores' run is `padStores_run`.
 - `BuildConvs.Statement` — Millipede/Link/BuildConvs.lean — that every export of a module built
   by `Mod.build` meets the contract of the convention its signature records: slices lending the
   cells their length word counts, owned parameters outside frame slots passed as the addresses of
@@ -148,21 +155,21 @@ affected.
   is not derived from a module source, because nothing checks that each reference view's function
   `RefDef.toFnDef` is the module's function of its name, and `FnDef` has no decidable equality.
 - `Mod.build` (Millipede/Top/ModFront.lean) refuses an export that may leave bytes Core does not
-  fix in its caller's memory (`ModSrc.firstPadded`): a `&mut` referent, a result through memory or
-  a copied by-value parameter whose type has padding, because the export contract gives one outcome
-  per call. A slice of cells without padding is accepted. Of the modules that `#mp_mod_srcs` writes
-  (Tests/ModSrcs.lean), the three of `Tests.Sep.C` and the server's `OutBuf`, `Lib.Slice` and
-  `Decimal` build; `InBuf`, `ReqLine`, `Headers` and `Server` have `&mut` referents with trailing
-  padding (the input buffer's last field is a byte), `Bytes` passes a copy of a padded sum, and
-  `Content`, `Response` and `Main` import from refused modules.
+  fix in its caller's memory (`ModSrc.firstPadded`): a `&mut` referent or a result through memory
+  whose padding the exit stores cannot zero, or a copied by-value parameter of a padded type that
+  the body writes, because the export contract gives one outcome per call. Of the server's modules
+  that `#mp_mod_srcs` writes (Tests/ModSrcs.lean), the first eight build (Tests/ModBuildRun.lean);
+  `Headers` is refused because two copies of its functions take a seventh argument word, which the
+  six-register convention does not pass, and `Server` and `Main` import from it.
 - A module split refuses an export, a function that another module calls, that returns its result
   in words and whose result type has padding, such as a struct of a byte and a word, or whose
   result type the function table does not give (`Mod.split`, Millipede/Top/Modules.lean), because
   the padding bytes of a result may differ between stack placements and an export's contract needs
   returned words that are its encoding. `Mod.split_firstPadded` states that a successful split has
   neither among its exports (`Mod.exportNames`). An export whose result goes through a hidden
-  result pointer may have padding, which the lowering writes with byte stores and leaves as the
-  caller's buffer held it; the link theorem covers only exports that return words, so it does not
+  result pointer may have padding, which the lowering builds in the callee's frame with byte stores
+  and copies out by whole words, so the padding holds stale stack bytes that differ between stack
+  placements (scripts/check/padding-check.sh); the link theorem covers only exports that return words, so it does not
   speak of these bytes. A result type without
   padding is `Data.Canonical`, so its value fixes its words, when it is `Ty.Built`
   (`Ty.Built.canonical_of_padFree`, Millipede/Core/Data.lean); a type with a hand-written

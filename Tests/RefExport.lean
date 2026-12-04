@@ -31,8 +31,10 @@ its own locals. The linked program exits with
 the exports update and read their caller's memory.
 scripts/check/refexport-check.sh links the object with the C file by the system linker and runs it.
 
-`Mod.build` refuses an export with a reference view whose `&mut` referent has padding, here `setZ`,
-because Core does not fix the padding bytes the export leaves in its caller's memory.
+An export whose `&mut` referent has padding at fixed offsets, here `setZ`, ends with stores that
+zero that padding, so it leaves the referent's encoding in its caller's memory. `Mod.build` refuses
+an export that would have to zero the padding of every cell of a slice, here `setFirst`, whose
+stores would grow with the slice.
 
 Without its reference views the front refuses `lib`, because the export by value and the callee
 of `viaRefs`'s reference call are two functions of one name. The seeded bug of the script's
@@ -68,11 +70,15 @@ mp def sum2 (s : &[UInt64; 4]) requires 2 ≤ s.len.toNat : UInt64 :=
 structure Padded where
   x : UInt64
   z : UInt8
-deriving Data
+deriving Data, Inhabited
 
 /-- Sets the byte of the struct that `p` refers to, which leaves its padding as it was. -/
 mp def setZ (p : &mut Padded) : Unit := do
   p.z := 1
+
+/-- Sets the first of a slice of padded structs. -/
+mp def setFirst (s : &mut [Padded; 2]) requires 1 ≤ s.len : Unit := do
+  s[0] := { x := 1, z := 1 }
 
 /-- Three copies of a word, a result too large for the returned words. -/
 mp def triple (x : UInt64) : UInt64 × UInt64 × UInt64 := ⟨x, ⟨x, x⟩⟩
@@ -108,6 +114,8 @@ mp def rStep (r : &mut UInt64) : Unit := do
   let t := triple 1
   let mut q : Padded := { x := 0, z := 0 }
   setZ (&mut q)
+  let mut ps : Arr Padded 2 := Vector.replicate 2 { x := 0, z := 0 }
+  setFirst (&mut ps[0...<2])
   let mut u : UInt64 := 1
   bump (&mut u)
   let pr : Pair := { a := u, b := 2 }
@@ -160,9 +168,10 @@ def built (names : List String) : Except String Unit :=
     pure (out.exports.map fun (sg : Mod.Sig) => (sg.conv.kinds, sg.conv.sizes, sg.conv.ret))) |>.toOption) ==
       some [([.ref true], [16], .words), ([.word, .slice false], [0, 8], .words), ([.word], [0], .ptr)]
 
-/-- info: Except.error "module lib: the result, a `&mut` referent or a parameter copy of export Millipede.Tests.RefExport.setZ has padding" -/
+#guard (built ["setZ"]).toBool
+/-- info: Except.error "module lib: the result, a `&mut` referent or a parameter copy of export Millipede.Tests.RefExport.setFirst has padding" -/
 #guard_msgs in
-#eval built ["setZ"]
+#eval built ["setFirst"]
 
 /-- The two modules compiled in order, the root against `lib`'s signatures, with `lib` compiled
 from `m`. -/

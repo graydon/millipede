@@ -650,18 +650,59 @@ def Ty.tup : List Ty → Ty
 @[simp] theorem Ty.tup_nil : Ty.tup [] = .unit := rfl
 @[simp] theorem Ty.tup_cons (t : Ty) (ts : List Ty) : Ty.tup (t :: ts) = .pair t (Ty.tup ts) := rfl
 
+/-! ## Canonical padding -/
+
+mutual
+/-- The bytes `bs` of a value of shape `s` with every padding byte zero. A scalar keeps its bytes,
+a struct its fields' canonical bytes at their offsets, an array its elements', and a sum the tag
+and the canonical bytes of the payload of the variant the tag names. Cells that may be empty and
+ghosts keep their bytes. Because it reads a sum's tag from the bytes, compiled code can compute it
+with stores of zero at fixed offsets and one branch per sum. -/
+def Shape.canonBytes : Shape → List UInt8 → List UInt8
+  | .word _, bs => bs
+  | .prod fs, bs =>
+    let fields := Shape.canonFields 0 fs bs
+    fields ++ zeroBytes ((Shape.prod fs).size - fields.length)
+  | .sum vs, bs =>
+    let tag := slice bs 0 (Shape.tagBytes vs)
+    let payload := Shape.canonVariant (natOfBytes tag) vs (bs.drop (Shape.payloadOffset vs))
+    tag ++ zeroBytes (Shape.payloadOffset vs - Shape.tagBytes vs) ++ payload ++
+      zeroBytes ((Shape.sum vs).size - Shape.payloadOffset vs - payload.length)
+  | .array n s, bs => (List.range n).flatMap fun i => Shape.canonBytes s (slice bs (i * s.size) s.size)
+  | .slots _ _, bs => bs
+  | .ghost, bs => bs
+
+/-- The canonical bytes of the fields `fs` laid out from offset `off` in `bs`, with the padding
+before each field zero, up to the end of the last field. -/
+def Shape.canonFields : Nat → List Shape → List UInt8 → List UInt8
+  | _, [], _ => []
+  | off, s :: ss, bs =>
+    zeroBytes (alignUp off s.align - off) ++ Shape.canonBytes s (slice bs (alignUp off s.align) s.size) ++
+      Shape.canonFields (alignUp off s.align + s.size) ss bs
+
+/-- The canonical bytes of the payload of variant `i` of `vs`, which starts `bs`. -/
+def Shape.canonVariant : Nat → List Shape → List UInt8 → List UInt8
+  | _, [], _ => []
+  | 0, s :: _, bs => Shape.canonBytes s (bs.take s.size)
+  | i + 1, _ :: ss, bs => Shape.canonVariant i ss bs
+end
+
 /-- An object type built from canonical types by the struct and sum builders and arrays, which is
 how `deriving Data` and the instances of this file build every type except `Slots`. This is
 proof-only evidence. -/
 inductive Ty.Built : Ty → Prop where
-  /-- a canonical type, such as a scalar or a ghost -/
-  | canonical (t : Ty) (h : Data.Canonical t.carrier) : Ty.Built t
+  /-- a canonical type, such as a scalar or a ghost, whose encoding has zero padding and whose
+  shape flags no byte as padding -/
+  | canonical (t : Ty) (h : Data.Canonical t.carrier)
+      (fix : ∀ x : t.carrier, Shape.canonBytes t.data.shape (Data.encodeBytes x) = Data.encodeBytes x)
+      (nopad : ∀ b ∈ Shape.padBits t.data.shape, b = false) :
+      Ty.Built t
   /-- a struct whose field types are built -/
   | struct {S : Type} (fs : List (Field S)) (hf : ∀ f ∈ fs, Ty.Built (@Ty.mk f.T f.inst)) :
       Ty.Built (@Ty.mk S (Data.struct fs))
   /-- a sum whose payload types are built -/
   | sum {S : Type} (vs : List (Variant S)) (cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome)
-      (hv : ∀ v ∈ vs, Ty.Built (@Ty.mk v.T v.inst)) : Ty.Built (@Ty.mk S (Data.sum vs cover))
+      (few : vs.length ≤ 2 ^ 64) (hv : ∀ v ∈ vs, Ty.Built (@Ty.mk v.T v.inst)) : Ty.Built (@Ty.mk S (Data.sum vs cover))
   /-- an array of a built type -/
   | arr (t : Ty) (n : Nat) (ht : Ty.Built t) : Ty.Built (t.arr n)
 
@@ -671,14 +712,14 @@ parts without padding. -/
 theorem Ty.Built.canonical_of_padFree {t : Ty} (hb : t.Built)
     (hpad : t.data.shape.padFree = true) : Data.Canonical t.carrier := by
   induction hb with
-  | canonical t h => exact h
+  | canonical t h _ _ => exact h
   | struct fs _ ih =>
     have hp : (Shape.prod (Fields.shapes fs)).padFree = true := hpad
     have hfrom : Shape.padFreeFrom 0 (Fields.shapes fs) = true := by
       simp only [Shape.padFree, Bool.and_eq_true] at hp; exact hp.1
     exact Data.struct_canonical fs (fun f hf => ih f hf
       (Shape.padFree_of_padFreeFrom (List.mem_map_of_mem (f := Field.shape) hf) hfrom)) hp
-  | sum vs cover _ ih =>
+  | sum vs cover _ _ ih =>
     have hp : (Shape.sum (Variants.shapes vs)).padFree = true := hpad
     have hl : Shape.padFreeL (Variants.shapes vs) = true := by
       simp only [Shape.padFree, Bool.and_eq_true] at hp; exact hp.1.1.1

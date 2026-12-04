@@ -17,8 +17,9 @@ words: the callee saves the pointer, runs its body, copies the result's bytes th
 and returns the pointer in `RA`. `refRootCode` is that code for a `RefDef`.
 `lowerRefEntry.Statement` says what it does when it runs from the root block of a start, with the
 referents of its reference parameters and its result range in blocks that the caller lends: it
-returns the declared result, each `&mut` referent then holds the parameter's final value, and every
-other byte of the lent blocks keeps its value. `Flat.lowerRefEntry` proves it.
+returns the declared result, each `&mut` referent then holds the parameter's final value, every
+other byte of the lent blocks keeps its value, and the slots that hold the referents' addresses still
+hold them. `Flat.lowerRefEntry` proves it.
 
 The facts at the entry are `RefRootEntry`. Every owned parameter is a word, a reference parameter's
 word is the address of its referent, and the referents and the result range lie in the lent blocks
@@ -67,6 +68,14 @@ def _root_.Millipede.RModes.refRanges (G : Frame) (ext : Nat → Option Nat) (j 
     ((G (FR + ts.length)).toNat, viewBytes t (ext j), false) :: m.refRanges G ext (j + 1)
   | _, _, .mut (t := t) (ps := ts) m =>
     ((G (FR + ts.length)).toNat, viewBytes t (ext j), true) :: m.refRanges G ext (j + 1)
+
+/-- The frame slots that hold the addresses of the referents of the `&mut` parameters, where the
+last parameter's word is in slot `FR` as `callOpsR` lays them out. -/
+def _root_.Millipede.RModes.mutSlots : {ps os : List Ty} → RModes ps os → List Nat
+  | _, _, .nil => []
+  | _, _, .own m => m.mutSlots
+  | _, _, .shr m => m.mutSlots
+  | _, _, .mut (ps := ts) m => (FR + ts.length) :: m.mutSlots
 
 /-- The frame `G` and memory `h` hold the parameters `env`, counted from parameter number `j`: an
 owned parameter's value is the word in its frame slot, and a reference parameter's slot holds the
@@ -155,8 +164,8 @@ runs while the live blocks stay apart to a state in the Core run's world at most
 steps later. Unless that world has halted, the state is back at the continuation and holds the
 result: its words in the scratch slots from `RX` when the result is one or two words, and
 otherwise, when it has bytes, its bytes at the result pointer, which is also in `RA`. Each `&mut`
-referent holds the parameter's final value, and every byte of a lent block outside the writable
-lent ranges is unchanged. -/
+referent holds the parameter's final value, every byte of a lent block outside the writable
+lent ranges is unchanged, and the slots of the referents' addresses still hold them. -/
 def lowerRefEntry.Statement : Prop :=
   ∀ (run : RunSetting) (d : RefDef) (start : Start) (lent : List Block) (ext : Nat → Option Nat)
     (env : Env d.params) (G : Frame) (w : World) (k : List Kont) (c : Nat),
@@ -173,6 +182,7 @@ def lowerRefEntry.Statement : Prop :=
           (∀ a, InLive (Blocks.lending start lent) a → ¬ InR start.root.base.toNat start.root.size a →
             (∀ b n, (b, n, true) ∈ d.lentRanges G ext → ¬ InR b n a) →
             s'.mem (UInt64.ofNat a) = start.heap (UInt64.ofNat a)) ∧
-          s'.blocks.lent = lent))
+          s'.blocks.lent = lent ∧
+          ∀ x ∈ d.modes.mutSlots, s'.frame x = d.argFrame G x))
 
 end Millipede.Flat

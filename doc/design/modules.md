@@ -155,9 +155,13 @@ module is compiled from its own source, the signature of each export records how
 slice, and whether its result comes back in words, through a result pointer or not at all, so a
 caller in another module reads the calling convention without the function's body. That
 compiler compiles an export with reference parameters in place, so a caller, in another module or in
-C, passes the address of each referent and the export writes its `&mut` referents there; it refuses
-such an export when a `&mut` referent or the result has padding. It compiles every other export as a
-callee by value and refuses one whose result comes back through a result pointer. A function
+C, passes the address of each referent and the export writes its `&mut` referents there. It compiles
+every other export as a callee by value. An export ends with stores of zero into the padding of each
+`&mut` referent and of a result that comes back through the result pointer, so the bytes it leaves
+in its caller's memory are the encoding of the values, and the compiler refuses an export whose
+padding there lies at offsets the value decides, as in a sum or in every cell of an array or slice.
+A parameter that the export receives by address as a copy keeps its caller's bytes when the body
+never writes it, and the compiler refuses an export that writes such a copy of a padded type. A function
 with reference parameters is compiled once, whatever places its callers pass, so a client that
 passes a reference argument in another way is the only module compiled again.
 

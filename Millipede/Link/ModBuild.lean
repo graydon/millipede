@@ -88,7 +88,8 @@ theorem Mod.front_root {o : Compile.Options} {m : ModSrc} {p : Program} {s : Mod
       s.top.isSome = true := by
   have hx : ∀ n ∈ m.exports, m.refOf n = none := by
     simp [Mod.front_root_exports h (by simp [hr])]
-  obtain ⟨srcs, hd, hl, -⟩ := Mod.front_ok_words h hx hi
+  obtain ⟨srcs, hd, hl, -⟩ := Mod.front_ok_words h hx hi fun n hn => by
+    simp [Mod.front_root_exports h (by simp [hr])] at hn
   obtain ⟨hs, hl⟩ := hl (by simp [hr])
   simp only [ModSrc.extras, ModSrc.top, ModSrc.program, hr, Option.getD_some] at hd
   obtain ⟨s', hs', ht⟩ := driverSplit_lastTop hd
@@ -566,7 +567,10 @@ theorem partsBuilt_of (hP : BuildParts.Statement) {o : Compile.Options} {ms : Li
     subst hs
     have hsig' : ∀ sg ∈ (P.out.recordDecls ms[i].decls).imports, Mod.sigsOf (outs.take i) sg.name = some sg :=
       fun sg h => hsig sg (by simpa [Mod.Out.recordDecls, hP0] using h)
-    obtain ⟨srcs, hd, hroot, hlib⟩ := Mod.front_ok_words hf (hw.noRefs _ (List.getElem_mem hi)) (hw.imports _ (List.getElem_mem hi))
+    obtain ⟨srcs, hd, hroot, hlib⟩ := Mod.front_ok_words hf (hw.noRefs _ (List.getElem_mem hi))
+      (hw.imports _ (List.getElem_mem hi)) fun n hn g hg => by
+        obtain rfl : g.name = n := FnTable.get?_name hg
+        exact (hw.exports _ (List.getElem_mem hi) g hn hg).2.2.1
     cases hr : ms[i].root with
     | some _ =>
       -- the root module's front returns a unit of the split

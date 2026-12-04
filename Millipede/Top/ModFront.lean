@@ -4,6 +4,7 @@ public import Millipede.Top.Modules
 public import Millipede.Top.RefExtras
 public import Millipede.Extern.CExt
 public import Millipede.Compile.RefDef
+public import Millipede.Compile.LowerPadCanon
 public import Millipede.Object.ModuleC
 
 @[expose] public section
@@ -39,8 +40,9 @@ Before the front, `Mod.build` refuses a module with a slice parameter that its l
 follow (`ModSrc.exportConvOk`) or with an import whose block exceeds the stack its signature
 records, and `Mod.build_fits` gives that every import's block fits (`ModSrc.ImportBlocksFit`).
 The front refuses an export that may leave bytes Core does not fix in its caller's memory
-(`ModSrc.firstPadded`): a `&mut` referent, a result through memory or a copied parameter whose type
-has padding, except a slice of cells without padding.
+(`ModSrc.firstPadded`): a `&mut` referent or a result through memory whose padding its exit stores
+cannot zero, or a parameter copy with padding that the body writes, except a slice of cells
+without padding.
 
 The front keeps every import from the inliner, so a call of an imported function stays a call into
 the module that exports it, while the module's own functions may still be inlined. The own
@@ -124,26 +126,43 @@ def referentPadFree (t : Ty) : Bool :=
   | .slots _ sh => sh.padFree
   | sh => sh.padFree
 
+/-- Whether the export's exit stores leave a `&mut` referent of type `t` with bytes Core fixes: it
+has no padding (`referentPadFree`), or its padding lies at fixed offsets (`Shape.padStatic`), which
+`RefDef.padExit` zeroes. An array or slice of padded elements is neither. -/
+def referentCanon (t : Ty) : Bool := referentPadFree t || t.data.shape.padStatic
+
+/-- Whether the export's exit stores leave the result of type `r` with bytes Core fixes: it has no
+padding, or it goes through the result pointer and its padding lies at fixed offsets. A result in
+words with padding would carry its padding bytes in registers. -/
+def resultCanon (r : Ty) : Bool := r.data.shape.padFree || (Flat.resPtr r && r.data.shape.padStatic)
+
 /-- Whether a function with parameters by value leaves fixed bytes in the copies its callers make
-of the parameters that no frame slot keeps: each such parameter's type passes `referentPadFree`. -/
+of the parameters that no frame slot keeps: each such parameter's type passes `referentPadFree`,
+or the body never writes the parameter (`Exp.noWrite`), so the copy keeps the caller's bytes
+(`Exp.restr_noWrite`). -/
 def FnDef.copiesPadFree (f : FnDef) : Bool :=
-  (List.range f.params.length).all fun j => f.body.wordParam j || referentPadFree (f.params.getD j .unit)
+  (List.range f.params.length).all fun j =>
+    f.body.wordParam j || referentPadFree (f.params.getD j .unit) || f.body.noWrite j
 
 /-- Whether reference function `d` leaves fixed bytes in the copies its callers make of its owned
-parameters that no frame slot keeps: each such parameter's type passes `referentPadFree`. -/
+parameters that no frame slot keeps: each such parameter's type passes `referentPadFree`, or the
+body never writes the parameter. -/
 def RefDef.copiesPadFree (d : RefDef) : Bool :=
   (List.range d.params.length).all fun j =>
-    d.modes.kinds[j]? != some .own || d.body.wordParam j || referentPadFree (d.params.getD j .unit)
+    d.modes.kinds[j]? != some .own || d.body.wordParam j || referentPadFree (d.params.getD j .unit) ||
+      d.body.noWrite j
 
 /-- The name of an export of module `m` that may leave bytes Core does not fix in its caller's
 memory, if there is one. An export with a reference view leaves its `&mut` referents, its result
-and the copies of its owned parameters there, and any other export leaves its result, when it
-returns it through memory (`Mod.firstPadded`), and the copies of its parameters. -/
+and the copies of its owned parameters there, and its exit stores zero the padding of the first
+two when it lies at fixed offsets (`referentCanon`, `resultCanon`). Any other export leaves its
+result, when it returns it through memory (`Mod.firstPadded`), and the copies of its parameters. -/
 def ModSrc.firstPadded (m : ModSrc) : Option String :=
   m.exports.find? fun n =>
     match m.refOf n with
-    | some d => !(d.outs.all referentPadFree && d.ret.data.shape.padFree && d.copiesPadFree)
-    | none => (Mod.firstPadded m.own [n] true).isSome || !((m.own.get? n).map FnDef.copiesPadFree).getD true
+    | some d => !(d.outs.all referentCanon && resultCanon d.ret && d.copiesPadFree)
+    | none => !((m.own.get? n).map fun g => (g.ret.data.shape.padFree || (!g.body.wordRet && g.ret.data.shape.padStatic)) &&
+        g.copiesPadFree).getD false
 
 /-- Whether the export named `n` of module `m` has a convention the front compiles: an export with a
 reference view is compiled in place, and each of its slices must be followed by its length. -/
@@ -227,6 +246,51 @@ the inliner, so each call of an import stays a call into the module that exports
 def frontOptions (o : Compile.Options) (m : ModSrc) : Compile.Options :=
   { o with opt := { o.opt with noInline := o.opt.noInline ++ m.imports.map (·.name) } }
 
+/-- The stores at the exit of function `fn` of a unit of module `m` that zero the padding it leaves
+in its caller's memory: those of its reference view (`RefDef.padExit`) for an export that has one,
+and for any other export that returns its result through the result pointer, which is then in `RA`,
+those of the result. -/
+def _root_.Millipede.ModSrc.padExitStores (m : ModSrc) (fn : Flat.Tab.Fn) : List Flat.Stmt :=
+  if m.exports.contains fn.name then
+    match m.refOf fn.name with
+    | some d => d.padExit
+    | none =>
+      match m.own.get? fn.name with
+      | some g =>
+        if !g.body.wordRet && fn.ret == [.slot Flat.RA] then
+          Flat.padStores (Shape.padBits g.ret.data.shape) (.slot Flat.RA)
+        else []
+      | none => []
+  else []
+
+/-- Function `fn` of a unit of module `m`, with its exit stores (`ModSrc.padExitStores`) appended
+to its code. -/
+def _root_.Millipede.ModSrc.padExitFn (m : ModSrc) (fn : Flat.Tab.Fn) : Flat.Tab.Fn :=
+  if (m.padExitStores fn).isEmpty then fn
+  else { fn with body := .seq fn.body (Flat.Tab.hoistS (Flat.seqAll (m.padExitStores fn)) []).1 }
+
+/-- Unit `s` with the exit stores of each export of `m` appended to its code, so that the export
+leaves the encoding of each padded `&mut` referent and result in its caller's memory. -/
+def _root_.Millipede.ModSrc.padExits (m : ModSrc) (s : Src) : Src :=
+  { s with fns := s.fns.map m.padExitFn }
+
+/-- A module whose exports have no reference views and return their results in words gets no exit
+stores. -/
+theorem _root_.Millipede.ModSrc.padExits_none {m : ModSrc} (hr : ∀ n ∈ m.exports, m.refOf n = none)
+    (hret : ∀ n ∈ m.exports, ∀ g, m.own.get? n = some g → g.body.wordRet = true) (s : Src) :
+    m.padExits s = s := by
+  have hf : ∀ fn ∈ s.fns, m.padExitFn fn = fn := fun fn _ => by
+    unfold ModSrc.padExitFn ModSrc.padExitStores
+    by_cases he : m.exports.contains fn.name = true
+    · have hn := List.contains_iff_mem.1 he
+      rw [if_pos he, hr _ hn]
+      cases hg : m.own.get? fn.name with
+      | none => simp
+      | some g => simp [hret _ hn g hg]
+    · simp only [if_neg he, List.isEmpty_nil, ite_true]
+  unfold ModSrc.padExits
+  rw [List.map_congr_left hf, List.map_id']
+
 /-- The unit of module `m` before the backend, under options `o`. It refuses a module that
 exports a name that is not one of its own functions or a function that may leave bytes Core does
 not fix in its caller's memory (`ModSrc.firstPadded`), and a root module that exports. It runs `Mod.driverSplit` on the module's
@@ -249,7 +313,7 @@ def frontUnit (o : Compile.Options) (m : ModSrc) : Except String Src := do
     | none => throw s!"module {m.name}: no functions"
   | none =>
     match srcs.find? (·.name == m.name) with
-    | some s => pure { s with convs := m.convs }
+    | some s => pure (m.padExits { s with convs := m.convs })
     | none => throw s!"module {m.name}: no functions"
 
 /-- The unit of module `m` that `Mod.frontUnit` gives, after three checks of its names. No own
@@ -352,7 +416,7 @@ module's own, with the conventions of its exports recorded, otherwise. -/
 theorem frontUnit_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : frontUnit o m = .ok s) :
     ∃ srcs, driverSplitRef (frontOptions o m) m.modOf m.top m.extras (m.exportRefs ++ m.importRefs) m.program x64Linux = .ok srcs ∧
       (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
-      (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) := by
+      (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = m.padExits { s₀ with convs := m.convs }) := by
   unfold frontUnit at h
   -- the three refusals before the split
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
@@ -405,18 +469,20 @@ exports recorded, otherwise. -/
 theorem front_ok {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .ok s) :
     ∃ srcs, driverSplitRef (frontOptions o m) m.modOf m.top m.extras (m.exportRefs ++ m.importRefs) m.program x64Linux = .ok srcs ∧
       (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
-      (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) :=
+      (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = m.padExits { s₀ with convs := m.convs }) :=
   frontUnit_ok (front_names h).1
 
 /-- `front_ok` for a module none of whose exports and imports has a reference view, whose split is
 that of `Mod.driverSplit`. -/
 theorem front_ok_words {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o m = .ok s)
-    (hr : ∀ n ∈ m.exports, m.refOf n = none) (hi : ∀ f ∈ m.imports, m.refOf f.name = none) :
+    (hr : ∀ n ∈ m.exports, m.refOf n = none) (hi : ∀ f ∈ m.imports, m.refOf f.name = none)
+    (hret : ∀ n ∈ m.exports, ∀ g, m.own.get? n = some g → g.body.wordRet = true) :
     ∃ srcs, driverSplit (frontOptions o m) m.modOf m.top m.extras m.program x64Linux = .ok srcs ∧
       (m.root.isSome = true → s ∈ srcs ∧ srcs.getLast? = some s) ∧
       (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) := by
   have := front_ok h
-  rwa [ModSrc.exportRefs_nil hr, ModSrc.importRefs_nil hi, List.append_nil, driverSplitRef_nil] at this
+  rw [ModSrc.exportRefs_nil hr, ModSrc.importRefs_nil hi, List.append_nil, driverSplitRef_nil] at this
+  simpa only [ModSrc.padExits_none hr hret] using this
 
 /-- A module with a root program that passed the front exports nothing, which `Mod.frontUnit`
 checks. -/

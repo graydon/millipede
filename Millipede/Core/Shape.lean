@@ -481,4 +481,114 @@ theorem slice_append_mid' {pre mid post : List UInt8} {off len : Nat} (h : pre.l
     (hm : mid.length = len) : slice (pre ++ mid ++ post) off len = mid := by
   subst h hm; exact slice_append_mid pre mid post
 
+
+/-! ## Padding bytes at fixed offsets -/
+
+mutual
+/-- Whether the padding bytes of shape `s` lie at offsets that do not depend on its bytes: every
+sum and every array or slots inside it has no padding. -/
+def Shape.padStatic : Shape → Bool
+  | .word _ => true
+  | .prod fs => Shape.padStaticL fs
+  | .sum vs => (Shape.sum vs).padFree
+  | .array n s => (Shape.array n s).padFree
+  | .slots n s => (Shape.slots n s).padFree
+  | .ghost => true
+/-- `Shape.padStatic` of every shape in a list. -/
+def Shape.padStaticL : List Shape → Bool
+  | [] => true
+  | s :: ss => Shape.padStatic s && Shape.padStaticL ss
+end
+
+mutual
+/-- One flag per byte of shape `s`, true at the padding bytes of a struct, and false elsewhere,
+which is every byte of a scalar, a sum, an array or slots. -/
+def Shape.padBits : Shape → List Bool
+  | .word w => List.replicate w.bytes false
+  | .prod fs =>
+    let fields := Shape.padBitsFields 0 fs
+    fields ++ List.replicate ((Shape.prod fs).size - fields.length) true
+  | s => List.replicate s.size false
+/-- The flags of the fields `fs` laid out from offset `off`, with the padding before each field
+marked, up to the end of the last field. -/
+def Shape.padBitsFields : Nat → List Shape → List Bool
+  | _, [] => []
+  | off, s :: ss =>
+    List.replicate (alignUp off s.align - off) true ++ Shape.padBits s ++
+      Shape.padBitsFields (alignUp off s.align + s.size) ss
+end
+
+mutual
+/-- A shape has one padding flag per byte. -/
+theorem Shape.padBits_length : ∀ s : Shape, (Shape.padBits s).length = s.size
+  | .word _ => by simp [Shape.padBits, Shape.size]
+  | .prod fs => by
+    have h := Shape.padBitsFields_length 0 fs
+    have := le_alignUp (Shape.prodEnd 0 fs) _ (Shape.alignMax_pos fs)
+    simp only [Shape.padBits, List.length_append, List.length_replicate, Shape.size] at h ⊢
+    omega
+  | .sum _ | .array _ _ | .slots _ _ | .ghost => by simp [Shape.padBits]
+/-- The flags of fields laid out from `off` run up to the end of the last field. -/
+theorem Shape.padBitsFields_length : ∀ (off : Nat) (ss : List Shape),
+    (Shape.padBitsFields off ss).length + off = Shape.prodEnd off ss
+  | _, [] => by simp [Shape.padBitsFields, Shape.prodEnd]
+  | off, s :: ss => by
+    have h1 := Shape.padBits_length s
+    have h2 := Shape.padBitsFields_length (alignUp off s.align + s.size) ss
+    have := le_alignUp off s.align (Shape.align_pos s)
+    simp only [Shape.padBitsFields, Shape.prodEnd, List.length_append, List.length_replicate] at h2 ⊢
+    omega
+end
+
+/-- The bytes `bs` with each byte whose flag in `bits` is true set to zero. A byte past the last
+flag is kept. -/
+def zeroFlagged : List Bool → List UInt8 → List UInt8
+  | [], bs => bs
+  | _ :: _, [] => []
+  | f :: fs, b :: bs => (if f then 0 else b) :: zeroFlagged fs bs
+
+/-- Byte `i` of `zeroFlagged bits bs` is zero when flag `i` is set and byte `i` of `bs` otherwise. -/
+theorem zeroFlagged_getD : ∀ (bits : List Bool) (bs : List UInt8) (i : Nat),
+    (zeroFlagged bits bs)[i]?.getD 0 = if bits[i]?.getD false then 0 else bs[i]?.getD 0
+  | [], bs, i => by simp [zeroFlagged]
+  | _ :: _, [], i => by simp [zeroFlagged]
+  | f :: fs, b :: bs, 0 => by simp [zeroFlagged]
+  | f :: fs, b :: bs, i + 1 => by simp [zeroFlagged, zeroFlagged_getD fs bs i]
+
+@[simp] theorem zeroFlagged_nil_right : ∀ bits : List Bool, zeroFlagged bits [] = []
+  | [] => rfl
+  | _ :: _ => rfl
+
+@[simp] theorem zeroFlagged_length : ∀ (bits : List Bool) (bs : List UInt8),
+    (zeroFlagged bits bs).length = bs.length
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+  | _ :: fs, _ :: bs => by simp [zeroFlagged, zeroFlagged_length fs bs]
+
+/-- Zeroing by the flags of a concatenation zeroes each part of the bytes by its own flags. -/
+theorem zeroFlagged_append : ∀ (A B : List Bool) (bs : List UInt8),
+    zeroFlagged (A ++ B) bs = zeroFlagged A (bs.take A.length) ++ zeroFlagged B (bs.drop A.length)
+  | [], B, bs => by simp [zeroFlagged]
+  | _ :: _, B, [] => by simp
+  | f :: A, B, b :: bs => by simp [zeroFlagged, zeroFlagged_append A B bs]
+
+/-- No flag set keeps every byte. -/
+theorem zeroFlagged_false : ∀ (bits : List Bool) (bs : List UInt8), (∀ b ∈ bits, b = false) →
+    zeroFlagged bits bs = bs
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | f :: fs, b :: bs, h => by
+    simp only [zeroFlagged, h f List.mem_cons_self, Bool.false_eq_true, ite_false,
+      zeroFlagged_false fs bs fun x hx => h x (List.mem_cons_of_mem _ hx)]
+
+/-- Every flag set, over at least as many flags as bytes, zeroes every byte. -/
+theorem zeroFlagged_true : ∀ (bits : List Bool) (bs : List UInt8), (∀ b ∈ bits, b = true) →
+    bs.length ≤ bits.length → zeroFlagged bits bs = List.replicate bs.length 0
+  | [], [], _, _ => rfl
+  | [], _ :: _, _, h => by simp at h
+  | _ :: _, [], _, _ => rfl
+  | f :: fs, b :: bs, h, hl => by
+    simp only [zeroFlagged, h f List.mem_cons_self, ite_true, List.length_cons, List.replicate_succ,
+      zeroFlagged_true fs bs (fun x hx => h x (List.mem_cons_of_mem _ hx)) (by simp at hl; omega)]
+
 end Millipede

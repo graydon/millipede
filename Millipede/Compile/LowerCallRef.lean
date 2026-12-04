@@ -2518,7 +2518,8 @@ theorem sretBody_sim {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pai
         TQ (callTl r args) bc.cur.base.toNat (callRefFrame body args).paramBytes
           (callRefFrame body args).paramLocs S' (.pair r (.tup os)) v fq mq ∧
         (∀ a, a < UInt64.size → ¬ InR P r.size a → m (UInt64.ofNat a) = mq (UInt64.ofNat a))) ∧
-        Data.reprBytes v.1 (rd m P r.size) ∧ f' RA = UInt64.ofNat P)
+        Data.reprBytes v.1 (rd m P r.size) ∧ f' RA = UInt64.ofNat P ∧
+        ∀ x, FR ≤ x → pf x → f' x = shiftFrame ((callOpsR r ps).length - FR - 1) F x)
       keep R (fun _ => False) := by
   -- the block's bounds, the result range's, and the saved pointer's place
   have hcb : bc.cur.base.toNat + bc.cur.size < 2 ^ 64 := hsep.2 _ bc.cur_mem_reach
@@ -2545,10 +2546,10 @@ theorem sretBody_sim {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pai
   refine MSimAt.reach hnh (shiftDown_reaches FR _ F h₂) (hshB _ _) (fun _ _ _ => rfl)
     (fun _ _ h => h.elim) ?_
   -- the body, then the epilogue
-  refine MSimAt.seq_intro hnh ((MSimAt.bindK hbody (fun _ => rfl) (fun a ha => ⟨Or.inl ha, ha⟩) ?_
-    (pf₂ := fun _ => False)
+  refine MSimAt.seq_intro hnh ((MSimAt.bindKF hbody (fun _ => rfl) (fun a ha => ⟨Or.inl ha, ha⟩)
+    (fun _ h => h.elim) ?_ (pf₂ := fun _ => False)
     (r₂ := (⟨R.val, R.world, 0⟩ : Out (Ty.pair r (.tup os)).carrier))).of_eq rfl rfl (by simp))
-  intro fb mb hfb hv hm hh
+  intro fb mb hfb hpf hv hm hh
   -- the epilogue: load the saved pointer, copy the result through it
   have hfbB : fb BP = UInt64.ofNat Bn := hfb.trans ((hshB ((callOpsR r ps).length - FR - 1) F).trans hFB')
   have hptr : mb.load .w64 (fb BP + UInt64.ofNat ((callRefFrame body args).paramBytes - 8)) = UInt64.ofNat P := by
@@ -2573,7 +2574,9 @@ theorem sretBody_sim {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pai
   · rw [hfe BP (by decide), Frame.set_ne _ _ (by decide)]
   · refine ⟨⟨fb, mb, hv, fun a ha hn => wr_out (by rw [rd_length]; first | (show _ ≤ 2 ^ 64; omega) |
       (show _ < 2 ^ 64; omega)) ha (by rw [rd_length]; unfold InR at hn; omega)⟩, ?_,
-      by rw [hfe RA (by decide), Frame.set_same, hptr]⟩
+      by rw [hfe RA (by decide), Frame.set_same, hptr], fun x hx hp => by
+        rw [hfe x (by simp only [RT, FR] at hx ⊢; omega), Frame.set_ne _ _ (by simp only [RA, FR] at hx ⊢; omega)]
+        exact hpf x hx hp⟩
     obtain ⟨bs, hbr, hs0, -⟩ := hv
     have := rd_wr mb (P + 0) (rd mb (Bn + (callRefFrame body args).paramBytes) r.size)
       (by simp only [rd_length]; first | (show _ ≤ 2 ^ 64; omega) | (show _ < 2 ^ 64; omega))
@@ -2697,8 +2700,9 @@ theorem callRef_sret_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
     (.seq (.seq (.load .w64 RA (.slot BP) (UInt64.ofNat ((callRefFrame body args).paramBytes - 8)))
       (copyB (.slot BP) (callRefFrame body args).paramBytes (.slot RA) 0 r.size)) :: K) cl
   rw [callTl_hb] at hbody
-  refine sretBody_sim hrp H.notHalted (by simp [Blocks.push]) hsep (Frame.set_same _ _ _) hF0'P
-    (hPcov.push _) (by rw [hB]; unfold Disj; omega) (fun a ha _ => ?_) hbody
+  refine MSimAt.post (sretBody_sim hrp H.notHalted (by simp [Blocks.push]) hsep (Frame.set_same _ _ _) hF0'P
+    (hPcov.push _) (by rw [hB]; unfold Disj; omega) (fun a ha _ => ?_) hbody)
+    fun _ _ hq _ => ⟨hq.1, hq.2.1, hq.2.2.1⟩
   have := hout' a ha.1
   have h2 := ha.2.1
   rw [hB]; unfold InR; omega
@@ -2831,14 +2835,14 @@ theorem refWord_load {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pai
       (fun v f' m => (∃ fq : Frame,
         TQ (callTl r args) bc.cur.base.toNat (callRefFrame body args).paramBytes
           (callRefFrame body args).paramLocs S' (.pair r (.tup os)) v fq m) ∧ WordsRel r v.1 f' RX)
-      keep R (fun _ => False) := by
+      keep R pf := by
   have hts : r.slotTy = true := by simp only [refWordRet, Bool.and_eq_true] at hwr; exact hwr.1
   have hcb : bc.cur.base.toNat + bc.cur.size < 2 ^ 64 := hsep.2 _ bc.cur_mem_reach
   have hdata : (callRefFrame body args).data = (callRefFrame body args).paramBytes + r.size + body.ownData := rfl
   -- the body, then the load
   refine MSimAt.seq_intro hnh ((MSimAt.bindK hbody (fun _ => rfl) (fun a ha => ⟨ha, ha⟩) ?_
-    (pf₂ := fun _ => False)
-    (r₂ := (⟨R.val, R.world, 0⟩ : Out (Ty.pair r (.tup os)).carrier)) (fun _ h => h.elim)).of_eq rfl rfl
+    (pf₂ := pf)
+    (r₂ := (⟨R.val, R.world, 0⟩ : Out (Ty.pair r (.tup os)).carrier)) (fun _ h => ⟨h, h⟩)).of_eq rfl rfl
       (by simp))
   intro fb mb hfb hv _ hh
   -- the result's bytes, loaded into the slots from `RX`
@@ -2849,7 +2853,9 @@ theorem refWord_load {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pai
   obtain ⟨f', hld, hout, hW⟩ := ldSlots_words (run := run) (bl := bc) (K := RX) hts hfbB (by decide) hres
     (Blocks.Covers.cur (by omega) (by rw [hsz]; omega)) (by show _ ≤ 2 ^ 64; omega)
   exact MSimAt.reaches_done hh hld rfl rfl (hout BP (Or.inl (by decide))) ⟨⟨fb, hv⟩, hW⟩
-    (fun _ _ _ => rfl) fun _ _ e => e.elim
+    (fun _ _ _ => rfl) fun x hx _ => hout x (Or.inr (by
+      have := hwr; simp only [refWordRet, Bool.and_eq_true, decide_eq_true_eq] at this
+      simp only [RX, FR] at hx ⊢; omega))
 
 /-- The callee of a reference call whose result is returned as words runs its body and then holds
 the result in the scratch slots from `RX`. It starts with the parameters' words in its slots from
@@ -2899,7 +2905,8 @@ theorem callRef_word_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
     (fun a ha => callRef_keep H bl' hsep a ha.1 ha.2.1 ha.2.2)
     (.seq (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN) :: K) cl
   rw [callTl_hb] at hbody
-  exact refWord_load hwr H.notHalted (by simp [Blocks.push]) hsep (Frame.set_same _ _ _) hbody
+  exact (refWord_load hwr H.notHalted (by simp [Blocks.push]) hsep (Frame.set_same _ _ _) hbody).weaken
+    fun _ h => h
 
 /-- The Flat callee of a reference call whose result is one or two words: its name, the frame
 slots it needs, its code, which runs its body and loads the result into the scratch slots from
