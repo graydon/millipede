@@ -174,6 +174,7 @@ public import Tests.Debug
 public import Tests.FramePtr
 public import Tests.Contract.Probe
 public import Tests.ModBuild
+public import Tests.BuildSound
 public import Tests.Contract.PadProbe
 public import Tests.ModBuildRun
 public import Tests.Sep.RefExportScope
