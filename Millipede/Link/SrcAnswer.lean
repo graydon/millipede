@@ -117,6 +117,16 @@ theorem ExportOpen.stackData {o : Compile.Options} {modOf : String → String} {
   rw [hs, Lin.fnNeed]
   omega
 
+/-- Words of an environment in the slots of a frame are its words in the slots of any frame that
+agrees with it on the slots of the environment's parameters. -/
+theorem EnvWords.congr {G G' : Frame} :
+    {ps : List Ty} → (env : Env ps) → (∀ i < ps.length, G' (FR + i) = G (FR + i)) →
+      EnvWords G env → EnvWords G' env
+  | _, .nil, _, _ => trivial
+  | _, .cons (varTypes := ts) _ env, h, hw => by
+    simp only [EnvWords] at hw ⊢
+    exact ⟨by rw [h ts.length (by simp)]; exact hw.1, EnvWords.congr env (fun i hi => h i (by simp; omega)) hw.2⟩
+
 /-- The open call of a compiled export of an added function in the allocated view ends from every
 placement of its blocks that keeps them apart, with every call of an import meeting the import's
 precondition, within the Core body's steps, and with the Core result when the world is running.
@@ -147,6 +157,19 @@ theorem exportAnswer {o : Compile.Options} {modOf : String → String} {top : St
       clk ≤ (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil (calleeTm src.fn.body).hb env w).steps ∧
       (w.halted = false →
         CoreOut src (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil (calleeTm src.fn.body).hb env w) out) := by
+  -- a frame that agrees with `G` on the parameters' slots and holds zero in every other slot
+  obtain ⟨G, hG, hf, hG0⟩ : ∃ G' : Frame, EnvWords G' env ∧
+      ArgsAt P.k (slotArgs G' src.fn.params.length).reverse f ∧
+      ∀ y, y < FR ∨ FR + src.fn.params.length ≤ y → G' y = 0 := by
+    refine ⟨fun y => if FR ≤ y ∧ y < FR + src.fn.params.length then G y else 0,
+      EnvWords.congr env (fun i hi => by simp; omega) hG, ?_, fun y hy => by simp; omega⟩
+    have hs : slotArgs (fun y => if FR ≤ y ∧ y < FR + src.fn.params.length then G y else 0)
+        src.fn.params.length = slotArgs G src.fn.params.length := by
+      simp only [slotArgs]
+      apply List.map_congr_left
+      intro i hi
+      simp at hi; simp; omega
+    rw [hs]; exact hf
   cases hw : w.halted
   case true =>
     -- a halted world stops the call at its entry
@@ -163,12 +186,13 @@ theorem exportAnswer {o : Compile.Options} {modOf : String → String} {top : St
   have hAg : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps (P.base + j) 0) G f := agree_slotArgs hpin hf
   have hS := fun g im im' (a : Imp.ofList (impsBefore P.passes.maps I) g = some im)
     (b : Imp.ofList I g = some im') => impsBefore_stack a b
-  -- the export is not the entry function, so it zeroes no slot at its entry
+  -- the export zeroes at its entry only fixed slots and slots past its parameters, which hold zero
   have hz : ∀ y ∈ P.zerosAt.getD (P.base + j) [], G y = 0 := by
     obtain ⟨sg, hsg, hname⟩ := X.exp
-    have hne : sg.name ≠ Mod.entrySym := hname ▸ X.code.entry
-    rw [Part.zerosAt_nil X.compiled.run hsg hne]
-    intro y hy; cases hy
+    have hw := exportWords X.split X.mem X.compiled.run X.code X.slot.wordRet hsg hname
+    intro y hy
+    have := Part.zerosAt_outside X.compiled.run hy
+    exact hG0 y (by omega)
   -- the guard before the passes, and the open call there
   have hApre := Part.apartPre X.compiled hp hlenPre hmoved hS hAg hz hA
   have hwrap : root.base.toNat + root.size < 2 ^ 64 :=

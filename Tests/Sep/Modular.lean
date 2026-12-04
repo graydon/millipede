@@ -133,13 +133,20 @@ def add2Regs (w : Nat) : Option (List X64.Reg) :=
       [Flat.FR, Flat.FR + 1].mapM fun y => (s.entry.lookup y).map (X64.loc (Compile.x64K o))
   | .error _ => none
 
+/-- The slots that `add2` zeroes at its entry, as its signature records them. -/
+def add2Zeros (w : Nat) : Option (List Nat) :=
+  match Mod.compile (Mod.x64Tgt {}) {} (add2Src w) (fun _ => none) with
+  | .ok out => out.exports.head?.map (·.zeros)
+  | .error _ => none
+
 -- Nothing in its module calls `add2`, and its two word parameters still arrive in `rdi rsi`,
--- because the pins follow the argument words its source records. With 0 recorded words they
--- would arrive elsewhere, so the compile refuses the module.
+-- because the pins follow the argument words its source records, and it zeroes nothing at its
+-- entry. With 0 recorded words its zeros would cover its parameters, so the compile refuses it.
 #guard add2Regs (Flat.FR + 2) == some [.rdi, .rsi]
+#guard add2Zeros (Flat.FR + 2) == some []
 #guard match Mod.compile (Mod.x64Tgt {}) {} (add2Src 0) (fun _ => none) with
   | .ok _ => false
-  | .error e => (e.splitOn "C argument register at entry").length > 1
+  | .error e => (e.splitOn "fewer argument words than the fixed slots").length > 1
 
 -- `add2`'s signature names its source function, whose `requires` a caller establishes, and an
 -- instance of a generic function names the generic function.
@@ -172,7 +179,7 @@ def twistCopies (t : Target) : List Bool :=
   | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs C.prog) with
     | .ok (sA :: _) =>
       let ws := Mod.argWordsAt sA.words 0
-      match Mod.passes T o (fun _ => none) 0 ws false sA.lin with
+      match Mod.passes T o (fun _ => none) 0 ws sA.lin with
       | .ok ps =>
         let a := Mod.attempt T o (fun _ => none) 0 ps.qb { T.cls with words := some ws }
         [ps.q != ps.qb, T.argsOk ps.lv 0 ps.p, a.2.2.2 && T.argsOk a.2.2.1 0 a.1]

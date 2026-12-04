@@ -64,7 +64,8 @@ open RegAlloc (LocMap LiveSets)
 
 /-- The backend signature of a function, which is what a caller in another module reads of it.
 `frame0` is its frame before register allocation and `frame` after it, `entry` the locations of
-its parameters at its entry, `live` the locations live at its entry, `data` the bytes of its data block,
+its parameters at its entry, `live` the locations live at its entry, `zeros` the slots it writes a
+zero to at its entry, in which every caller passes zero, `data` the bytes of its data block,
 `pot` the recorded bound on the instructions that run from its entry before its ticks pay for them,
 rounded up by `sigPot`, or `none` when its entry is never reached, `source` the name of the
 source function it compiles, whose `requires` is the precondition a caller establishes, so an
@@ -78,6 +79,7 @@ structure Sig where
   frame : Nat
   entry : List (Nat × Nat)
   live : List Nat
+  zeros : List Nat
   data : Nat
   pot : Option Int
   source : String
@@ -452,9 +454,9 @@ structure Passes where
   p : List Lin.Fn
   fs : Array (Array (List RegAlloc.Branch.Fact))
   cs : Array (List Nat)
-  /-- the slots zeroed at the entry of the module's last function, which are those that the entry
-  function of a module that holds it reads before writing, and none in any other module -/
-  zs : List Nat
+  /-- the slots zeroed at the entry of each of the module's functions, by its number in the module:
+  those it reads before writing that hold no argument word -/
+  zs : List (List Nat)
   maps : Array (Array LocMap)
   lv : LiveSets
   pot : Sel.Table
@@ -561,31 +563,44 @@ def copiesOwn (cl : RegAlloc.Alloc.Classes) (ws : Nat → Nat) (sigs : Nat → O
   Array.replicate base [] ++
     ((qb.zipIdx base).map fun (fn, i) => RegAlloc.Alloc.copiesFn cl (ws i) (lv.getD i #[]) fn).toArray
 
-/-- The slots that the entry function reads before writing them, when the module holds the entry
-function (`top`), which is then the last of its functions `qb`, numbered from `base`: the slots
-live at its entry, from the live sets of `qb`. The program starts the entry function in a frame of
-zeros and no function calls it, so a zero written to these slots at its entry changes nothing, and
-after the allocation nothing is live at its entry. -/
-def zerosOwn (sigs : Nat → Option Sig) (base : Nat) (top : Bool) (qb : List Lin.Fn) : List Nat :=
-  if top then
-    RegAlloc.liveAt (liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame0)) qb).retLens) qb)
-      (base + qb.length - 1) 0
-  else []
+/-- The slots that each of the functions `qb`, numbered from `base`, reads before writing them and
+in which no caller passes an argument word, where function `g` passes `ws g` argument words: the
+slots live at its entry, from the live sets of `qb`, that are fixed slots or lie past its argument
+words. Every call passes zero in the fixed slots and in the slots past the callee's argument
+words, and the program starts the entry function in a frame of zeros, so a zero written to these
+slots at a function's entry changes nothing, and after the allocation only argument words are live
+at its entry. -/
+def zerosOwn (sigs : Nat → Option Sig) (base : Nat) (ws : Nat → Nat) (qb : List Lin.Fn) :
+    List (List Nat) :=
+  let lv := liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame0)) qb).retLens) qb
+  (List.range qb.length).map fun j =>
+    (RegAlloc.liveAt lv (base + j) 0).filter fun y => decide (y < Flat.FR) || decide (ws (base + j) ≤ y)
 
 /-- The instructions at the entry of function `j` of the functions `qb`, numbered from `base`, which
-is `fn`: the zeros of the slots `zs` when `fn` is the last function, then the copies of the slots
-`cs`. A function that starts with a conditional jump gets none. -/
-def entryPre (base : Nat) (cs : Array (List Nat)) (zs : List Nat) (n j : Nat) (fn : Lin.Fn) :
+is `fn`: the zeros of the slots `zs[j]`, then the copies of the slots `cs`. A function that starts
+with a conditional jump gets none. -/
+def entryPre (base : Nat) (cs : Array (List Nat)) (zs : List (List Nat)) (j : Nat) (fn : Lin.Fn) :
     List Instr :=
   if startsJz fn then [] else
-    RegAlloc.EntryCopy.zeroPre true [if j + 1 = n then zs else []] 0 fn ++
-      RegAlloc.EntryCopy.copyPre (cs.getD (base + j) []) fn
+    RegAlloc.EntryCopy.zeroPre true zs j fn ++ RegAlloc.EntryCopy.copyPre (cs.getD (base + j) []) fn
 
 /-- The functions `qb`, numbered from `base`, with the instructions of `entryPre` at their
 entries. -/
-def withCopies (base : Nat) (cs : Array (List Nat)) (zs : List Nat) (qb : List Lin.Fn) :
+def withCopies (base : Nat) (cs : Array (List Nat)) (zs : List (List Nat)) (qb : List Lin.Fn) :
     List Lin.Fn :=
-  qb.mapIdx fun j fn => RegAlloc.EntryCopy.fnWith (entryPre base cs zs qb.length j fn) fn
+  qb.mapIdx fun j fn => RegAlloc.EntryCopy.fnWith (entryPre base cs zs j fn) fn
+
+/-- The slots in which function `g` of a view with `base` imports zeroes at its entry: those its
+signature in `sigs` records for an import, and `zs[g - base]` for one of the module's own. -/
+def zerosAtView (sigs : Nat → Option Sig) (base : Nat) (zs : List (List Nat)) (g : Nat) : List Nat :=
+  if g < base then ((sigs g).map (·.zeros)).getD [] else zs.getD (g - base) []
+
+/-- Every call of the functions `fns` passes zero in each slot that its callee zeroes at its entry,
+by `zt`, as the immediate `0` or by passing fewer words. -/
+def callsPassZeros (zt : Nat → List Nat) (fns : List Lin.Fn) : Bool :=
+  fns.all fun fn => fn.code.all fun
+    | .call g args _ => (zt g).all fun y => args.getD y (.imm 0) == .imm 0
+    | _ => true
 
 /-- The potentials of the allocated functions `p` of a module with live sets `lv`. -/
 def potOf (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (p : List Lin.Fn) (lv : LiveSets) :
@@ -600,17 +615,19 @@ def potOf (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (p : List Lin.Fn) (
 /-- The passes of the backend on one module, up to the budget's potentials, with the module's
 functions `own` before any pass, where function `g` of the view passes `ws g` argument words.
 After the branch pass each function copies at its entry the parameters that a call would destroy
-in their argument locations, and the entry function of a module that holds it (`top`) writes a zero
-to each slot it reads before writing, as the whole-program allocator does. Allocation is tried with the
+in their argument locations and writes a zero to each slot it reads before writing that holds no
+argument word, once every call of the module passes zero in those slots of its callee. Allocation is tried with the
 classes `T.cls` and then `T.cls0`, and the module is refused when the checks fail for both. -/
 def passes (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
-    (ws : Nat → Nat) (top : Bool) (own : List Lin.Fn) : Except String Passes := do
+    (ws : Nat → Nat) (own : List Lin.Fn) : Except String Passes := do
   let f1 := if o.idOps then own.map RegAlloc.idOpsFn else own
   let qf := branchStep o base f1
   unless frontOk o sigs base f1 qf.1 qf.2 do
     throw s!"module: the branch pass or the well-formedness check refuses a function"
   let cs := copiesOwn T.cls ws sigs base qf.1
-  let zs := zerosOwn sigs base top qf.1
+  let zs := zerosOwn sigs base ws qf.1
+  unless callsPassZeros (zerosAtView sigs base zs) qf.1 do
+    throw s!"module: a call passes a word in a slot that its callee zeroes at its entry"
   let q := withCopies base cs zs qf.1
   let a := attempt T o sigs base q { T.cls with words := some ws }
   let a ← if a.2.2.2 then pure a else
@@ -719,6 +736,7 @@ def expsOf (base : Nat) (own : List Lin.Fn) (ps : Passes) (N : Sel.Cert) (stk : 
   ((own.zip ps.q).zip ps.p).zipIdx base |>.map fun (((fo, fq), fp), i) =>
     { name := fo.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
       entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
+      zeros := ps.zs.getD (i - base) [],
       data := fp.data, pot := (N i 0).map (sigPot fp.ret.length),
       source := sourceOf fo.name, stack := stk.getD i 0 : Sig }
 
@@ -788,9 +806,11 @@ def compileCalls (T : Tgt) (o : Compile.Options) (cOk : List Lin.Fn → Bool) (s
   unless T.guard do throw "module: the backend does not select at these register locations"
   let imps ← importSigs s sigs
   if s.lin.isEmpty then throw s!"module {s.name}: no functions"
+  unless s.words.all (Flat.FR ≤ ·) do
+    throw s!"module {s.name}: a function records fewer argument words than the fixed slots, so its zeros at entry would cover its arguments"
   -- only the signatures of the imports are read, by their number in the view
   let ws := s.words
-  let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.top.isSome s.lin
+  let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.lin
   unless cOk ps.p do
     throw s!"module {s.name}: a call of a C function that the module does not declare or that Millipede's linker would have to resolve"
   let exps := expsOf imps.length s.lin ps ps.pot.get

@@ -108,10 +108,6 @@ affected.
   because an export's contract answers only from a placement of its blocks, which exists only for a
   stack that fits below the top of the address space.
 - A reference to a pair of elements is refused when it is used other than through its fields.
-- A module refuses a function other than the entry function that reads a slot before writing it in
-  a slot past its arguments, such as `mop` of Tests/Differential/MemFuncs.lean with the Core passes
-  off (Tests/ModuleEntryZero.lean), because its callers in other modules may pass a word there, so
-  only the entry function, which no function calls, gets zeros at its entry (`Mod.zerosOwn`).
 - A module refuses a call that passes reference arguments to a function of another module
   (`Mod.openImpsNamed`, Millipede/Top/Modules.lean), because `srcPreDom` covers imports whose
   parameters are all words kept in frame slots.
@@ -122,14 +118,6 @@ affected.
   modules of the server. The front's checks `Mod.openCheck` and `Mod.foldCheck`
   (Millipede/Top/Modules.lean) refuse imports with reference arguments, lowerings `f#h` and
   instances, which refuses the others, although `LinkSrc` is proved for them.
-- A module compile puts no `y := 0` at a function's entry for a slot that the function reads before
-  writing it, as the whole-program allocator does (`RegAlloc.Alloc.entryZeros`), so the slot is
-  live at entry, the allocator keeps it in a register, and `Mod.compile` refuses an entry function
-  or export whose entry map then holds a location that is no C argument register (`entryPins`,
-  Millipede/Object/Module.lean). This refuses the one-module builds of the differential programs
-  `mop`, `mShape`, `slRet` and `mEnumArr`, and it does not depend on a conditional jump at the
-  start, since the entry function of `mop` starts with none. The zeros belong in `Mod.passes`, with
-  `EntryCopy.lock` for their proof.
 - A module split refuses an export, a function that another module calls, that returns its result
   in words and whose result type has padding, such as a struct of a byte and a word, or whose
   result type the function table does not give (`Mod.split`, Millipede/Top/Modules.lean), because

@@ -27,8 +27,8 @@ where the source proof uses it (`OSim.apartBack`).
 Theorem map:
 - `Part.viewAt_q`: the view after the entry instructions is `EntryCopy.insert` of the view after
   the branch pass, with the slots `Part.copiesAt` copied and `Part.zerosAt` zeroed; `Part.zerosOk`
-  gives the pass's check that no call passes a word in a zeroed slot, and `Part.zerosAt_nil` says
-  that an export other than the entry function zeroes nothing.
+  gives the pass's check that no call passes a word in a zeroed slot, and `Part.zerosAt_outside`
+  says that a function zeroes only fixed slots and slots past its argument words.
 - `OSim.KeepsBlocks.trans` and one instance per pass (`OSim.keeps_id`, `OSim.keeps_idOps`,
   `Branch.keeps`, `EntryCopy.keeps`, `Alloc.keeps`).
 - `OSim.followUpTo`: `OSim.follow` for a run whose calls of imports meet their preconditions only
@@ -59,24 +59,42 @@ def Part.copiesAt (P : Part) (g : Nat) : List Nat :=
   if g < P.base then []
   else if (P.passes.qb[g - P.base]?).any startsJz then [] else P.passes.cs.getD g []
 
-/-- The slots zeroed at the entry of function `g` of a module's view: the module's zeroed slots at
-its last function, which is the entry function when the module holds it, and none elsewhere. This
-is data. -/
+/-- The slots zeroed at the entry of function `g` of a module's view: none for an import or for a
+function that starts with a conditional jump, and the module's zeroed slots otherwise. This is
+data. -/
 def Part.zerosAt (P : Part) : List (List Nat) :=
-  (List.range (P.base + P.passes.qb.length)).map fun g =>
-    if P.base ≤ g ∧ g + 1 = P.base + P.passes.qb.length then P.passes.zs else []
+  List.replicate P.base [] ++
+    P.passes.qb.mapIdx fun j fn => if startsJz fn then [] else P.passes.zs.getD j []
 
 theorem Part.zerosAt_get (P : Part) (g : Nat) :
-    P.zerosAt.getD g [] =
-      if P.base ≤ g ∧ g + 1 = P.base + P.passes.qb.length then P.passes.zs else [] := by
-  by_cases h : g < P.base + P.passes.qb.length
-  · simp [Part.zerosAt, h]
-  · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by simp [Part.zerosAt]; omega)]
-    split <;> first | rfl | omega
+    P.zerosAt.getD g [] = if g < P.base then [] else
+      ((P.passes.qb[g - P.base]?).map fun fn => if startsJz fn then [] else
+        P.passes.zs.getD (g - P.base) []).getD [] := by
+  simp only [Part.zerosAt, List.getD_eq_getElem?_getD]
+  split
+  · rw [List.getElem?_append_left (by simpa using ‹g < P.base›)]; simp [*]
+  · rw [List.getElem?_append_right (by simp; omega)]; simp [List.getElem?_mapIdx]
+
+/-- A slot zeroed at function `g` of a module's view is one of the module's zeroed slots of its
+own function `g`. -/
+theorem Part.zerosAt_sub {P : Part} {g y : Nat} (hy : y ∈ P.zerosAt.getD g []) :
+    ¬ g < P.base ∧ y ∈ P.passes.zs.getD (g - P.base) [] := by
+  rw [Part.zerosAt_get] at hy
+  split at hy
+  · cases hy
+  · refine ⟨‹_›, ?_⟩
+    revert hy
+    cases P.passes.qb[g - P.base]? with
+    | none => intro hy; cases hy
+    | some fn =>
+      simp only [Option.map_some, Option.getD_some]
+      split
+      · intro hy; cases hy
+      · exact id
 
 /-- No call of the view after the branch pass passes anything in a zeroed slot of its callee,
-because only the view's last function has zeroed slots, and each call names an earlier function,
-which the well-formedness check reads, or an import, whose stub has no code. -/
+because the compile checks that each call of the module passes zero in the slots its callee
+zeroes, and an import's stub has no code. -/
 theorem Part.zerosOk {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) :
     RegAlloc.EntryCopy.zerosOk (P.viewAt P.passes.qb) P.zerosAt = true := by
   simp only [RegAlloc.EntryCopy.zerosOk, List.all_eq_true]
@@ -89,38 +107,33 @@ theorem Part.zerosOk {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passe
   · -- an import's stub has no code
     cases hv
     rw [stubAt_code] at hins; cases hins
-  · -- an own function calls only earlier functions
-    rename_i hgb
-    have hw := (Part.facts run).wf_qb hv.symm
-    simp only [wfFn, Bool.and_eq_true, List.all_eq_true] at hw
-    have hc := hw.2 _ hins
+  · -- an own function: the compile's check of its calls
+    have hchk := (Part.facts run).zeroCalls
+    simp only [callsPassZeros, List.all_eq_true] at hchk
+    have hc := hchk fn (List.mem_of_getElem? hv.symm) ins hins
     split
     · rename_i c args d
-      simp only [RegAlloc.instrWf, Bool.and_eq_true, decide_eq_true_eq] at hc
-      have hlt := (List.getElem?_eq_some_iff.1 hv.symm).1
-      rw [Part.zerosAt_get, ite_eq_right (by omega)]; rfl
+      simp only [List.all_eq_true] at hc ⊢
+      intro y hy
+      apply hc y
+      obtain ⟨hcb, hy⟩ := Part.zerosAt_sub hy
+      simp only [zerosAtView]
+      rw [ite_eq_right_iff.2 fun h => absurd h hcb]; exact hy
     · rfl
 
-/-- An export of a compiled module that is not the entry function has no zeroed slots, because
-only the last function of a module that holds the entry function has them, and that function is
-the entry function. -/
-theorem Part.zerosAt_nil {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) {j : Nat}
-    {sg : Mod.Sig} (hj : P.out.exports[j]? = some sg) (hn : sg.name ≠ entrySym) :
-    P.zerosAt.getD (P.base + j) [] = [] := by
-  rw [Part.zerosAt_get]
-  split
-  · rename_i hc
-    cases hz : P.passes.zs with
-    | nil => rfl
-    | cons y ys =>
-      exfalso
-      have hl := Src.lin_last_name (run.top_of_zs (by rw [hz]; exact List.cons_ne_nil y ys))
-      obtain ⟨-, lq, lp, -, lqb⟩ := (Part.facts run).lengths
-      have hnames : P.out.exports.map (·.name) = P.s.lin.map (·.name) := by
-        rw [run.exports, expsOf_names lq lp]
-      rw [show P.s.len - 1 = j by simp only [Src.len]; omega, ← hnames, List.getElem?_map, hj] at hl
-      exact hn (Option.some.inj hl)
-  · rfl
+/-- The slots that a module's function `j` zeroes at its entry are fixed slots or lie past its
+argument words, because the passes zero only such slots. -/
+theorem Part.zerosAt_outside {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) {j y : Nat}
+    (hy : y ∈ P.zerosAt.getD (P.base + j) []) :
+    y < Flat.FR ∨ argWordsAt P.s.words P.base (P.base + j) ≤ y := by
+  obtain ⟨-, -, -, -, -, hz, -⟩ := passes_ok run.passes
+  have hy := (Part.zerosAt_sub hy).2
+  rw [Nat.add_sub_cancel_left, hz] at hy
+  by_cases hj : j < P.passes.qb.length
+  · simp only [zerosOwn, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range hj,
+      Option.map_some, Option.getD_some, List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hy
+    exact hy.2
+  · simp [zerosOwn, hj] at hy
 
 /-- The view after the entry instructions is the entry pass `EntryCopy.insert` on the view after
 the branch pass, with the slots `Part.copiesAt` copied and the slots `Part.zerosAt` zeroed. -/
@@ -141,7 +154,7 @@ theorem Part.viewAt_q {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.pass
   · -- an import's stub gets nothing
     rename_i hg
     have hc := stubAt_code (fun x => P.out.imports.toArray[x]?) (fun x => x.frame0) g
-    have hz : P.zerosAt.getD g [] = [] := by rw [Part.zerosAt_get, ite_eq_right (by omega)]
+    have hz : P.zerosAt.getD g [] = [] := by rw [Part.zerosAt_get, ite_eq_left hg]
     simp only [RegAlloc.EntryCopy.preOf, RegAlloc.EntryCopy.copyPre, RegAlloc.EntryCopy.zeroPre,
       Part.copiesAt, hg, ite_true, hz, List.filter_nil, List.map_nil, List.nil_append, ite_self,
       Option.map_some, Option.some.injEq]
@@ -158,12 +171,8 @@ theorem Part.viewAt_q {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.pass
       simp only [Option.map_some, Option.some.injEq]
       have hgb : P.base + (g - P.base) = g := by omega
       have hlt := (List.getElem?_eq_some_iff.1 hq).1
-      have hz : P.zerosAt.getD g [] =
-          if g - P.base + 1 = P.passes.qb.length then P.passes.zs else [] := by
-        rw [Part.zerosAt_get]
-        by_cases h : g - P.base + 1 = P.passes.qb.length
-        · rw [ite_eq_left ⟨by omega, by omega⟩, ite_eq_left h]
-        · rw [ite_eq_right (by omega), ite_eq_right h]
+      have hz : P.zerosAt.getD g [] = if startsJz fn then [] else P.passes.zs.getD (g - P.base) [] := by
+        rw [Part.zerosAt_get, ite_eq_right hg, hq]; rfl
       congr 1
       unfold RegAlloc.EntryCopy.preOf entryPre
       simp only [RegAlloc.EntryCopy.zeroPre, ite_true, hz, Part.copiesAt, hg, ite_false, hq,
@@ -175,7 +184,7 @@ theorem Part.viewAt_q {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P.pass
           rw [← hm, hv']; simp only [hg, ite_false, hq])]
         cases startsJz fn <;> simp [RegAlloc.EntryCopy.copyPre]
       · simp only [eq_false hm, ite_false]
-        cases startsJz fn <;> simp [RegAlloc.EntryCopy.copyPre, show ¬ g - P.base + 1 = P.passes.qb.length by omega]
+        cases startsJz fn <;> simp [RegAlloc.EntryCopy.copyPre]
 
 /-- An import returns as many words in the view of any functions before allocation. -/
 theorem Part.retLen_viewAt (P : Part) (fs fs' : List Lin.Fn) {g : Nat} (hg : g < P.base) :

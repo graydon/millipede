@@ -207,8 +207,7 @@ the first six caller-saved locations, `x4` to `x7`, `x10` and `x11`, and `x30` i
 frame's top word, because the default location map is unchanged; `x28` is reserved and `x18` and
 `x29` hold no location. RV64 likewise passes arguments in `t5`, `t6` and `a4` to `a7`, keeps `ra`
 in the frame's top word, and reserves `s11` and `s0`. A result of more than `maxRet` words has no
-laws under the standard convention, a module compiled under it puts no zeros at any function's
-entry, and RV64 has no module compilation. When the selector refuses an allocation,
+laws under the standard convention, and RV64 has no module compilation. When the selector refuses an allocation,
 `compile` refuses the program.
 
 ## Cost and frame models

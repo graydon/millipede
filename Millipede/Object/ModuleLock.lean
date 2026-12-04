@@ -129,7 +129,7 @@ namespace Millipede.Mod
 the exports they give and whether it holds the entry function. -/
 structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Passes) : Prop where
   passes : passes T o (out.imports.toArray[·]?) out.imports.length (argWordsAt s.words out.imports.length)
-    s.top.isSome s.lin = .ok ps
+    s.lin = .ok ps
   exports : out.exports = expsOf out.imports.length s.lin ps ps.pot.get
     (stacksOf (T.target.frameModel.words T.k T.c) out.imports ps.p)
   /-- every function's stack is within `maxStack` -/
@@ -182,9 +182,10 @@ structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) 
   qf : (ps.qb, ps.fs) = branchStep o base ps.f1
   front : frontOk o sigs base ps.f1 ps.qb ps.fs = true
   cs : ps.cs.size = base + own.length
-  /-- the slots zeroed at the last function's entry, for a module that holds the entry function or
-  not -/
-  zs : ∃ top, ps.zs = zerosOwn sigs base top ps.qb
+  /-- the slots zeroed at each function's entry, against some argument words -/
+  zs : ∃ ws, ps.zs = zerosOwn sigs base ws ps.qb
+  /-- every call passes zero in the slots that its callee zeroes at its entry -/
+  zeroCalls : callsPassZeros (zerosAtView sigs base ps.zs) ps.qb = true
   qc : ps.q = withCopies base ps.cs ps.zs ps.qb
   alloc : allocOk T sigs base ps.q ps.p ps.maps ps.lv = true
   entry : entryMapped base ps.q.length ps.maps ps.lv = true
@@ -197,19 +198,19 @@ theorem copiesOwn_size (cl : RegAlloc.Alloc.Classes) (ws : Nat → Nat) (sigs : 
     (base : Nat) (qb : List Lin.Fn) : (copiesOwn cl ws sigs base qb).size = base + qb.length := by
   simp [copiesOwn]
 
-theorem withCopies_length (base : Nat) (cs : Array (List Nat)) (zs : List Nat) (qb : List Lin.Fn) :
+theorem withCopies_length (base : Nat) (cs : Array (List Nat)) (zs : List (List Nat)) (qb : List Lin.Fn) :
     (withCopies base cs zs qb).length = qb.length := by
   simp [withCopies]
 
-theorem withCopies_get {base : Nat} {cs : Array (List Nat)} {zs : List Nat} {qb : List Lin.Fn} {j : Nat} :
+theorem withCopies_get {base : Nat} {cs : Array (List Nat)} {zs : List (List Nat)} {qb : List Lin.Fn} {j : Nat} :
     (withCopies base cs zs qb)[j]? = (qb[j]?).map fun fn =>
-      RegAlloc.EntryCopy.fnWith (entryPre base cs zs qb.length j fn) fn := by
+      RegAlloc.EntryCopy.fnWith (entryPre base cs zs j fn) fn := by
   simp [withCopies, List.getElem?_mapIdx]
 
 theorem PassFacts.of {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {base : Nat}
-    {ws : Nat → Nat} {top : Bool} {own : List Lin.Fn} {ps : Passes}
-    (h : passes T o sigs base ws top own = .ok ps) : PassFacts T o sigs base own ps := by
-  obtain ⟨cl, h1, h2, h3, hc, hz, hq, h4, h5⟩ := passes_ok h
+    {ws : Nat → Nat} {own : List Lin.Fn} {ps : Passes}
+    (h : passes T o sigs base ws own = .ok ps) : PassFacts T o sigs base own ps := by
+  obtain ⟨cl, h1, h2, h3, hc, hz, hzc, hq, h4, h5⟩ := passes_ok h
   have hp : (attempt T o sigs base ps.q cl).1 = ps.p := by rw [h4]
   have hm : (attempt T o sigs base ps.q cl).2.1 = ps.maps := by rw [h4]
   have hl : (attempt T o sigs base ps.q cl).2.2.1 = ps.lv := by rw [h4]
@@ -220,7 +221,7 @@ theorem PassFacts.of {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig}
     rw [hc, copiesOwn_size, hb, (branchStep_len o base ps.f1).1, h1]; split <;> simp
   dsimp only [attempt] at hp hm hl ha
   rw [hm, hl, hp, Bool.and_eq_true] at ha
-  refine ⟨h1, h2, h3, hcs, ⟨top, hz⟩, hq, ha.1, ha.2, ?_,
+  refine ⟨h1, h2, h3, hcs, ⟨ws, hz⟩, hzc, hq, ha.1, ha.2, ?_,
     by rw [← hp]; exact hl.symm, h5⟩
   rw [← hm, ← hp]; exact ⟨_, rfl, by simp⟩
 
@@ -290,6 +291,17 @@ theorem expsOf_get {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert}
     simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
   subst h
   exact ⟨_, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by rw [Nat.add_comm], by rw [Nat.add_comm]⟩
+
+/-- The slots that an exported signature records as zeroed at its entry are those its module's
+passes zero at its function's entry. -/
+theorem expsOf_zeros {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
+    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk)[j]? = some sg) :
+    sg.zeros = ps.zs.getD j [] := by
+  simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
+  cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
+    simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
+  subst h
+  simp [Nat.add_comm]
 
 /-- The stack that an exported signature records is the stack `stk` gives its function. -/
 theorem expsOf_stack {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}

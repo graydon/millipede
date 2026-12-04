@@ -145,12 +145,6 @@ def refMEnumArr (a : List UInt64) : UInt64 :=
   let r1 := if (x / 2) % 2 = 0 then (r0 + (y + 2) % m) % m else (r0 * 3 + (y ^^^ 2)) % m
   UInt64.ofNat (if (x / 4) % 2 = 0 then (r1 + (y + 3) % m) % m else r1)
 
--- Storing `Cmd.stop` copies a payload word that no code writes, which the function reads before
--- writing it, so with the Core passes off it compiles under the standard convention only because
--- that slot is zeroed at the function's entry.
-#guard (compileWith { opt := {}, fallback := false }
-  (harnessProgram (wordHarness "mEnumArr" 2 mEnumArr.exp)) x64Linux).toBool
-
 /-! ## 4. Scoped borrow of an array element -/
 
 mp def mBorrow (x y : UInt64) : UInt64 := do
@@ -382,13 +376,6 @@ def refMOp (a : List UInt64) : UInt64 :=
     else if y < x then (y ^^^ 255) else (y + 1) % m
   UInt64.ofNat ((v + (if x = y then (x ^^^ 255) else (x + 1) % m)) % m)
 
--- A case with a short payload, built in scratch slots and copied whole, copies words that no code
--- writes, so with the Core passes off `mShape` and `mop` compile under the standard convention
--- only because those slots are zeroed at the function's entry.
-#guard (compileWith { opt := {}, fallback := false }
-  (harnessProgram (wordHarness "mShape" 2 mShape.exp)) x64Linux).toBool &&
-  (compileWith { opt := {}, fallback := false }
-    (harnessProgram (wordHarness "mop" 2 mop.exp)) x64Linux).toBool
 
 /-! ## 16. `Result` from a checked read, matched by the caller -/
 

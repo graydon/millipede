@@ -62,7 +62,7 @@ argument check keeps every location live at a function's entry among the six arg
 noncomputable def Part.ofCompile (o : Compile.Options) (s : Mod.Src) (out : Mod.Out) : Part :=
   let ps : Mod.Passes :=
     match Mod.passes (x64Tgt o) o (out.imports.toArray[·]?) out.imports.length
-        (argWordsAt s.words out.imports.length) s.top.isSome s.lin with
+        (argWordsAt s.words out.imports.length) s.lin with
     | .ok ps => ps
     | .error _ => ⟨[], [], [], [], #[], #[], [], #[], #[], #[]⟩
   let sel : List SelFn :=
