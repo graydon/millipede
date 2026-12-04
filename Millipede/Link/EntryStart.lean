@@ -284,17 +284,18 @@ theorem EntryCtx.apart {T : Part} {imps : List Export}
   have h0 : (mainLin T.k (Compile.x64C T.o) T.o.sel (.fixed T.passes.lv) (viewP T.out T.passes)
       T.selProg (T.symAt symTab) lo N oracle s₀).world.halted = false := by
     rfl
-  -- every state before `s` satisfies `OInv`
+  -- every state before `s` satisfies `OInv`, and no range is lent
   have hinv : ∀ n' x, n' < n → (osem costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))).run
       oracle (mainLin T.k (Compile.x64C T.o) T.o.sel (.fixed T.passes.lv) (viewP T.out T.passes)
         T.selProg (T.symAt symTab) lo N oracle s₀) n' = some x →
-      OInv T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main oracle x :=
-    fun n' x hn hx => ⟨(Part.entryDepth E.compiled E.top E.len E.shape n' x hx).1,
+      OInv T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main oracle x ∧
+        (x.world.halted = false → WritesApartAt (viewP T.out T.passes) [] x) :=
+    fun n' x hn hx => ⟨⟨(Part.entryDepth E.compiled E.top E.len E.shape n' x hx).1,
       (Part.entryDepth E.compiled E.top E.len E.shape n' x hx).2,
-      fun im args d hw hi => hpre n' x im args d hn hx hw hi⟩
-  exact ⟨orc_sep S.hyp hR hsp h0 n s hrun hinv, fun hw im args d hi data hd =>
-    (orc_hook S.hyp hR hsp hrun hinv (Part.entryDepth E.compiled E.top E.len E.shape n s hrun).1 hw
-      hi).1 data hd⟩
+      fun im args d hw hi => hpre n' x im args d hn hx hw hi⟩, fun _ => .nil⟩
+  exact ⟨orc_sep S.hyp (by simp) .nil hR hsp h0 n s hrun hinv, fun hw im args d hi data hd =>
+    (orc_hook S.hyp (by simp) .nil hR hsp hrun hinv
+      (Part.entryDepth E.compiled E.top E.len E.shape n s hrun).1 hw hi).1 data hd⟩
 
 open Millipede.X64 in
 /-- The entry module from the loader's start runs along the open run of its entry function. When
@@ -317,7 +318,7 @@ theorem EntryCtx.run {T : Part} {imps : List Export}
       ∀ d s, S.run oracle s₁ d = some s → ∃ e t q,
         Millipede.X64.M.run oracle (s₀, 0) e = some t ∧
         ORc T.k (Compile.x64C T.o) T.o.sel (viewP T.out T.passes) T.selProg (T.symAt symTab) lo N
-          (.fixed T.passes.lv) Ctx T.passes.pot.get .main oracle s₀ s t q ∧
+          (.fixed T.passes.lv) Ctx T.passes.pot.get .main [] [] oracle s₀ s t q ∧
         (t.2 : Int) + q ≤ (counts T.k (Compile.x64C T.o) T.o.sel
           ((RegAlloc.LiveFn.fixed T.passes.lv).live (viewP T.out T.passes))).entry (viewP T.out T.passes) +
           Sel.pot (viewP T.out T.passes) T.passes.pot.get s₁ + s.clock := by

@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Link.OpenRun
+public import Millipede.Link.Lent.OpenDrive
 
 @[expose] public section
 
@@ -19,8 +19,13 @@ and produces the open run's events, every machine state keeps its stack within t
 that state is at most the open clock plus the cost of `main`'s entry sequence and its certified
 entry potential.
 
-Theorem map. `main_begin` runs `main`'s entry sequence to Lin's start `mainLin`, related by `extPkg`;
-`orc_step_progress` is one open step with the progress the simulation's index needs; `entrySim`
+The open driver's relation `ORc` serves the entry module with no lent blocks, because nothing calls
+`main` and so nothing lends it memory.
+
+Theorem map. `main_begin` runs `main`'s entry sequence to Lin's start `mainLin`, related by
+`LentRel`, which asks that the machine hold Lin's bytes outside the stack region; the entry sequence
+keeps those bytes, as its run from the loader's memory narrowed by `init_restrict` shows. The open
+driver's `orc_step` is one open step with the progress the simulation's index needs; `entrySim`
 builds the forward simulation from them and `orun_main` reads its consequences off.
 -/
 
@@ -73,16 +78,39 @@ noncomputable abbrev mainLin (k c : Nat) (mb : Sel.Flags) (lf : RegAlloc.LiveFn)
 /-- Related states have one world. -/
 theorem ORc.world {oracle : Oracle} {m₀ : Millipede.X64.State} {s : Lin.State}
     {t : Millipede.X64.M.State} {q : Int}
-    (h : ORc k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q) : t.1.world = s.world := by
+    (h : ORc k c mb P A symTab lo N lf Ctx Ct bt [] [] oracle m₀ s t q) : t.1.world = s.world := by
   rcases h with ⟨hM, -⟩ | ⟨-, hw, -⟩
   · exact (Sel.pkg_run _ _ _ _ hM.1).2
   · exact hw
 
 open Millipede.X64 in
-/-- From the loader's start `m₀`, `main`'s entry sequence runs to a state related by `extPkg` to
-Lin's start `mainLin`, within the stack bound throughout. The entry sequence passes no counted
-call, so Lin's start sits at the beginning of the module's machine run, and Lin's heap is the
-loader's memory, so it agrees with `m₀` outside the stack window. -/
+/-- The loader's start stays a loader's start when write permission is kept only on the stack
+region, because the region stays writable and nothing else in `Init` reads write permission. -/
+theorem init_restrict {m₀ : State} (hI : Init k c P A symTab lo N m₀) :
+    Init k c P A symTab lo N { m₀ with mem := m₀.mem.restrict (footW lo N) } := by
+  have hn := Memory.restrict_narrow m₀.mem (footW lo N)
+  have htop := hI.region.top
+  refine ⟨hI.world, Memory.restrict_wx hI.wx _, ⟨fun f hf => ?_, fun d hd => ?_⟩,
+    ⟨fun i hi => ?_, htop⟩, hI.entry, hI.sp, fun fn hf x h1 h2 => ?_, hI.bound, hI.regs0, hI.distinct⟩
+  · intro a ha
+    obtain ⟨bs, h2, h3⟩ := hI.loaded.1 f hf a ha
+    exact ⟨bs, h2, hn.codeAt a bs h3⟩
+  · obtain ⟨a, h1, h2, h3⟩ := hI.loaded.2 d hd
+    refine ⟨a, h1, by rw [hn.read]; exact h2, fun i hi => ?_⟩
+    simp only [Memory.restrict_writable, h3 i hi, Bool.false_and]
+  · refine ⟨by rw [hn.readable]; exact (hI.region.rw i hi).1, ?_⟩
+    simp only [Memory.restrict_writable, (hI.region.rw i hi).2, Bool.true_and, footW,
+      decide_eq_true_eq, UInt64.toNat_ofNat']
+    rw [Nat.mod_eq_of_lt (by omega)]
+    omega
+  · simp only [load64, hn.readWord]; exact hI.zero fn hf x h1 h2
+
+open Millipede.X64 in
+/-- From the loader's start `m₀`, `main`'s entry sequence runs to a state related by `LentRel`,
+with no lent blocks, to Lin's start `mainLin`, within the stack bound throughout. The entry
+sequence passes no counted call, so Lin's start sits at the beginning of the module's machine run.
+Lin's heap is the loader's memory, and the entry sequence keeps every byte outside the stack region,
+because it runs as well from the loader's memory with write permission kept only on the region. -/
 theorem main_begin (hsel : SelectedWith k c mb lf P A) (hcm : Sel.HasCode P P.main)
     {oracle : Oracle} {m₀ : State} (hI : Init k c P A symTab lo N m₀) :
     ∃ m₁, M.run oracle (m₀, 0) ((counts k c mb (lf.live P)).entry P) =
@@ -90,7 +118,7 @@ theorem main_begin (hsel : SelectedWith k c mb lf P A) (hcm : Sel.HasCode P P.ma
       RunAll oracle (Sel.SpBound (oC k c mb lf .main) P lo N) (m₀, 0) ((counts k c mb (lf.live P)).entry P) ∧
       (∃ fn f a j, Sel.MatchAt (oC k c mb lf .main) P A symTab lo N
         (mainLin k c mb lf P A symTab lo N oracle m₀) m₁ fn f a j) ∧
-      (extPkg k c mb P A symTab lo N .main lf).Match oracle m₀
+      LentRel k c mb P A symTab lo N .main lf [] oracle m₀
         (mainLin k c mb lf P A symTab lo N oracle m₀) (m₁, (counts k c mb (lf.live P)).entry P) := by
   obtain ⟨m₁, fn, f, a, j, L, hM⟩ := sim_entryW (pl := {}) hsel hcm ⟨hI, trivial, fun _ _ h => h.elim⟩
     (oracle := oracle) (so := (Sel.ownRun linux (oC k c mb lf .main) P A symTab oracle m₀).oracle) 0
@@ -107,47 +135,17 @@ theorem main_begin (hsel : SelectedWith k c mb lf P A) (hcm : Sel.HasCode P P.ma
       exact (Sel.machRun_entryAt (Sel.machRun_state_add h0 ht)).trans
         (Sel.quiet_of_noCall (P := P) (AP := A) (symTab := symTab) L.quiet i hi _ ht)
   rw [Nat.zero_add] at hcnt
+  -- the entry sequence keeps every byte outside the stack region
+  obtain ⟨m₁W, _, _, _, _, LW, -⟩ := sim_entryW (pl := {}) hsel hcm
+    ⟨init_restrict hI, trivial, fun _ _ h => h.elim⟩ (oracle := oracle)
+    (so := (Sel.ownRun linux (oC k c mb lf .main) P A symTab oracle m₀).oracle) 0
+  have hLW : M.run oracle ({ m₀ with mem := m₀.mem.restrict (footW lo N) }, 0)
+      ((counts k c mb (lf.live P)).entry P) = some (m₁W, (counts k c mb (lf.live P)).entry P) := by
+    have h := LW.run; simp only [Nat.zero_add] at h; exact h
+  have hout := run_keepsOut (by have := hI.region.top; omega) hL hLW
   exact ⟨m₁, hL, L.all.mono fun x ⟨i, h1, h2, h3⟩ => Sel.spBound_of_match hM h1 h2 h3, ⟨fn, f, a, j, hM⟩,
-    ⟨hI.distinct, _, ((oC k c mb lf .main).flex P).refl _, ⟨hst, rfl, (hcnt.trans rfl).symm⟩,
-      fn, f, a, j, hM⟩, fun _ _ => rfl⟩
-
-open Millipede.X64 in
-/-- One step of the open run from a running state related by `ORc` makes progress: it is
-`orc_step` with, in addition, that a step the machine matches with no instruction lowers the count
-of silent instructions ahead. -/
-theorem orc_step_progress (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
-    {oracle : Oracle} {m₀ : State} {s s' : Lin.State} {t : M.State} {q : Int}
-    (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q)
-    (hsp : OSp k c P es (botRoot P bt) lo N t.1) (hinv : OInv k c P es (botRoot P bt) oracle s)
-    (hh : s.world.halted = false)
-    (hs : ostep costModel P (es.map (Export.imp k)) oracle s = some s') :
-    ∃ n t' q', M.run oracle t n = some t' ∧ ORc k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s' t' q' ∧
-      (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
-      Sel.RunAll (A := arch) linux oracle (OSp k c P es (botRoot P bt) lo N) t n ∧
-      (n = 0 → Sel.ticksAt P s' < Sel.ticksAt P s) := by
-  obtain ⟨m, cy⟩ := t
-  rcases hR with ⟨hM, hp, rfl, hc⟩ | ⟨hh', -, -⟩
-  · cases himp : impAt P (es.map (Export.imp k)) s with
-    | some x =>
-      -- a call of an import runs at least the call instruction
-      obtain ⟨im, args, d⟩ := x
-      obtain ⟨n, t', q', h1, hn, h2, h3, h4⟩ := orc_imp H cy hM hp hc hinv himp hs
-      exact ⟨n, t', q', h1, h2, h3, h4.1, fun h => absurd h (by omega)⟩
-    | none =>
-      -- a step of the module's own code, by the backend's cases
-      simp only [ostep, hh, Bool.false_eq_true, ite_false, himp] at hs
-      have hB : (conv k c mb {} bt lf).need P ≤ 8 * N := by
-        show (Lin.needs (frameModel.words k c) P.funs).getD (botRoot P bt) 0 ≤ 8 * N
-        have := H.need; have := H.room; omega
-      obtain ⟨n, t', q', hrun', hR', hle, hall, hprog⟩ :=
-        Sel.rc_match_of (S := extPkg k c mb P A symTab lo N bt lf)
-          (fun o m₀ s t h => Sel.pkg_run o m₀ s t h.1) H.budget hM hp hs
-          (extPkg_step H.kc H.sel H.wf H.size hB cy hM hs (H.callsCode himp))
-      refine ⟨n, t', q', hrun', ?_, hle, hall.mono fun x hx => H.osp x hx, hprog⟩
-      rcases hR' with ⟨hM', hp', hq'⟩ | ⟨hh', hw', hq'⟩
-      · exact Or.inl ⟨hM', hp', hq', H.stable _ _ (run_frame n _ _ hrun') hc⟩
-      · exact Or.inr ⟨hh', hw', hq'⟩
-  · rw [hh] at hh'; cases hh'
+    ⟨⟨hI.distinct, _, ((oC k c mb lf .main).flex P).refl _, ⟨hst, rfl, (hcnt.trans rfl).symm⟩,
+      fn, f, a, j, hM⟩, ⟨nofun, nofun, nofun, nofun⟩, hout⟩⟩
 
 /-- The start state of the entry module's machine run: the loader's start `Init` of the selected
 code with `main` at the bottom, in a memory of the context (evidence). -/
@@ -169,7 +167,7 @@ the open bound, with the potential of `main`'s entry. -/
 theorem EStart.entry {m₀ : State} (S : EStart k c mb P A symTab lo N lf Ctx es costModel Ct m₀) (oracle : Oracle) :
     ∃ m₁, M.run oracle (m₀, 0) ((counts k c mb (lf.live P)).entry P) =
         some (m₁, (counts k c mb (lf.live P)).entry P) ∧
-      ORc k c mb P A symTab lo N lf Ctx Ct .main oracle m₀ (mainLin k c mb lf P A symTab lo N oracle m₀)
+      ORc k c mb P A symTab lo N lf Ctx Ct .main [] [] oracle m₀ (mainLin k c mb lf P A symTab lo N oracle m₀)
         (m₁, (counts k c mb (lf.live P)).entry P)
         (Sel.pot P Ct (mainLin k c mb lf P A symTab lo N oracle m₀)) ∧
       Sel.RunAll (A := arch) linux oracle (OSp k c P es (botRoot P .main) lo N) (m₀, 0)
@@ -178,7 +176,7 @@ theorem EStart.entry {m₀ : State} (S : EStart k c mb P A symTab lo N lf Ctx es
   obtain ⟨m₁, hst, hall, ⟨fn, f, a, j, hM⟩, hX⟩ := main_begin H.sel (H.code P.main H.own) S.init
     (oracle := oracle)
   have hF : Memory.Frame m₀.mem m₁.mem := run_frame _ _ _ hst
-  refine ⟨m₁, hst, Or.inl ⟨hX, ⟨by simpa [Lin.Prog.init] using S.pot0, trivial⟩, rfl,
+  refine ⟨m₁, hst, Or.inl ⟨hX, rfl, ⟨by simpa [Lin.Prog.init] using S.pot0, trivial⟩, rfl,
     H.stable _ _ hF S.ctx⟩, ?_⟩
   exact hall.mono fun x hx => H.osp x hx
 
@@ -196,7 +194,7 @@ def ERel (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64
   (∃ K, Millipede.X64.M.run oracle (m₀, 0) K = some t ∧
     Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux oracle (OSp k c P es (botRoot P .main) lo N)
       (m₀, 0) K) ∧
-  ((∃ q, ORc k c mb P A symTab lo N lf Ctx Ct .main oracle m₀ s t q ∧ (t.2 : Int) + q ≤ E + s.clock ∧
+  ((∃ q, ORc k c mb P A symTab lo N lf Ctx Ct .main [] [] oracle m₀ s t q ∧ (t.2 : Int) + q ≤ E + s.clock ∧
       (s.world.halted = false → i = Sel.ticksAt P s)) ∨
     (s = mainLin k c mb lf P A symTab lo N oracle m₀ ∧ t = (m₀, 0) ∧
       Sel.ticksAt P (mainLin k c mb lf P A symTab lo N oracle m₀) < i))
@@ -243,20 +241,20 @@ def entrySim {m₀ : State} (S : EStart k c mb P A symTab lo N lf Ctx es costMod
         · have hq := hKall K (Nat.le_refl _) t hK
           exact hKall.add hK (Sel.RunAll.one hq (Sel.M_step_halted linux hth) hq)
       | false =>
-        obtain ⟨n, t', q', hrun, hR', hle', hall, hprog⟩ :=
-          orc_step_progress H hR (hKall K (Nat.le_refl _) t hK) (hinv r s hr) hh hs
+        obtain ⟨n, t', q', hrun, hR', hle', hall, -, hprog⟩ :=
+          orc_step H (by simp) hR (hKall K (Nat.le_refl _) t hK) (hinv r s hr) (fun _ => .nil) hs
         refine ⟨Sel.ticksAt P s', t', n, (Sel.Mu_run (A := arch) (abi := linux) oracle n t).trans hrun,
           ⟨⟨r + 1, hr'⟩, ⟨K + n, by rw [Sem.run_add_of hK]; exact hrun, hKall.add hK hall⟩,
             Or.inl ⟨q', hR', by omega, fun _ => rfl⟩⟩, ?_, by simp⟩
         rw [hi hh]
         by_cases h0 : n = 0
-        · exact Or.inr (hprog h0)
+        · exact Or.inr (hprog hh h0)
         · exact Or.inl (by omega)
     · obtain ⟨m₁, hst, hR₁, hall₁⟩ := S.entry oracle
       have hsp₁ : OSp k c P es (botRoot P .main) lo N m₁ :=
         hall₁ _ (Nat.le_refl _) _ hst
-      obtain ⟨n, t', q', hrun, hR', hle', hall, hprog⟩ :=
-        orc_step_progress H hR₁ hsp₁ (hinv 0 _ rfl) rfl hs
+      obtain ⟨n, t', q', hrun, hR', hle', hall, -, hprog⟩ :=
+        orc_step H (by simp) hR₁ hsp₁ (hinv 0 _ rfl) (fun _ => .nil) hs
       have hrun' : M.run oracle (m₀, 0) ((counts k c mb (lf.live P)).entry P + n) = some t' := by
         rw [Sem.run_add_of hst]; exact hrun
       refine ⟨Sel.ticksAt P s', t', _ + n, (Sel.Mu_run (A := arch) (abi := linux) oracle _ (m₀, 0)).trans hrun',
@@ -267,7 +265,7 @@ def entrySim {m₀ : State} (S : EStart k c mb P A symTab lo N lf Ctx es costMod
         push_cast at hle' ⊢
         omega
       · by_cases h0 : n = 0
-        · exact Or.inr (by have := hprog h0; omega)
+        · exact Or.inr (by have := hprog rfl h0; omega)
         · exact Or.inl (by omega)
 
 open Millipede.X64 in
@@ -286,7 +284,7 @@ theorem orun_main {m₀ : State} (S : EStart k c mb P A symTab lo N lf Ctx es co
         (M.traceAt oracle (m₀, 0)) ∧
       (∀ n t, M.run oracle (m₀, 0) n = some t → OSp k c P es (botRoot P .main) lo N t.1) ∧
       ∀ d s, (mainSem k P es costModel).run oracle (mainLin k c mb lf P A symTab lo N oracle m₀) d = some s →
-        ∃ e t q, M.run oracle (m₀, 0) e = some t ∧ ORc k c mb P A symTab lo N lf Ctx Ct .main oracle m₀ s t q ∧
+        ∃ e t q, M.run oracle (m₀, 0) e = some t ∧ ORc k c mb P A symTab lo N lf Ctx Ct .main [] [] oracle m₀ s t q ∧
         (t.2 : Int) + q ≤ (counts k c mb (lf.live P)).entry P +
           Sel.pot P Ct (mainLin k c mb lf P A symTab lo N oracle m₀) + s.clock := by
   let sim := entrySim S oracle hinv

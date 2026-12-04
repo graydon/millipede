@@ -1,22 +1,22 @@
 module
 
-public import Millipede.Link.Lent.CallSymL
+public import Millipede.Link.Lent.OpenRun
 
 @[expose] public section
 
 /-!
-# The open run of a module's code entered with lent memory
+# The open run of a module's selected code
 
-A function of a module compiled on its own may be entered by an outside caller that lends it
-memory. This module runs the function's selected code along the open run from `extLinL`, as the
-open driver of `OpenRun` does without lent blocks, and so proves the two open claims of
-`Lent/OpenRun`. A Lin state and a machine state are related by `ORcL`: the relation `LentRel` of the
-one-step simulation `lentStep`, the state's lent blocks, its potential and a memory in the context.
-A step of the module's own code is matched by `lentStep`, which asks that the step write only in the
-stack region or in a writable lent range; that holds because Lin's step accesses only reachable
-blocks and the run writes no byte of a range lent read-only. A call of an import is matched as
-`callSymAtL` says, which keeps the machine's bytes outside the stack region, so the lent blocks stay
-related.
+A function of a module compiled on its own runs from its entry, and an outside caller may lend it
+memory. This module runs the function's selected code along the open run, one open step at a time,
+and so proves the two open claims of `Lent/OpenRun`; the entry module, which nothing calls, runs
+the same driver with no lent blocks. A Lin state and a machine state are related by `ORc`: the
+relation `LentRel` of the one-step simulation `lentStep`, the state's lent blocks, its potential and
+a memory in the context. A step of the module's own code is matched by `lentStep`, which asks that
+the step write only in the stack region or in a writable lent range; that holds because Lin's step
+accesses only reachable blocks and the run writes no byte of a range lent read-only. A call of an
+import is matched as `callSymAt_at` says, which keeps the machine's bytes outside the stack region,
+so the lent blocks stay related.
 
 The machine runs from the entry state with write permission kept only on the footprint `footL`,
 as the contract's context gives it, so every byte outside the footprint keeps its entry value. The
@@ -24,12 +24,13 @@ open run from the real entry passes through the same states with the stack oracl
 (`ocall_narrowL`), because each call of an own function reads a fill that the narrowed machine run
 counts with the same bytes.
 
-Theorem map. `writesIn_of` gives `lentStep` its premise; `orcL_imp` (from `callSymAtL_at`) and
-`lentStep` give `orcL_step`, which `orcL_upto` iterates. `ocall_beginL` relates the entry,
-`orun_extL` runs to the end, and `ocall_extL` joins them. `ocall_narrowL` moves the open run to the
-narrowed entry, and `ocall_ext_footL` and `ocall_sepL` prove `OCallExtFootL.Statement` and
-`OCallSepL.Statement` from it, with `orcL_sep` and `orcL_hook` (from `callSym_push`, `callSym_place`
-and `sep_of_win`) for the blocks.
+Theorem map. `writesIn_of` gives `lentStep` its premise; `orc_imp` (from `callSymAt_at`) and
+`lentStep` give `orc_step`, which `orc_upto` iterates. `run_keepsOut` shows that an entry sequence
+keeps the bytes outside the stack region. `ocall_beginL` relates the entry, `orun_extL` runs to the
+end, and `ocall_extL` joins them. `ocall_narrowL` moves the open run to the narrowed entry, and
+`ocall_ext_footL` and `ocall_sepL` prove `OCallExtFootL.Statement` and `OCallSepL.Statement` from
+it, with `orc_sep` and `orc_hook` (from `callSym_push`, `callSym_place` and `sep_of_win`) for the
+blocks.
 -/
 
 namespace Millipede.Comp.X64
@@ -74,6 +75,10 @@ def WritesApartAt (P : Lin.Prog) (sh : List (UInt64 × Nat)) (s : Lin.State) : P
   ∀ fn i, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some i →
     ∀ w ∈ writesOf s.frame i, ∀ y ∈ sh, RangesApart w y
 
+/-- A state writes no byte of an empty list of ranges. -/
+theorem WritesApartAt.nil {P : Lin.Prog} {s : Lin.State} : WritesApartAt P [] s :=
+  fun _ _ _ _ _ _ _ h => nomatch h
+
 /-- Blocks are apart when their live blocks are apart and lie in the stack region of `N` words
 from `lo`, and their lent blocks are apart, below `2 ^ 47` and apart from the region. -/
 theorem sep_of_win {b : Blocks} {lo N : Nat} (hN : lo + 8 * N < 2 ^ 64)
@@ -116,7 +121,7 @@ noncomputable abbrev lentPkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : As
 the writable lent ranges `wr` and the lent blocks `lent` (evidence): a running state related to the
 machine's by `LentRel`, with the lent blocks `lent`, its potential and a memory in the context, or
 halted states with one world and potential 0. -/
-def ORcL (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch)
+def ORc (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch)
     (symTab : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
     (Ct : Sel.Cert) (bt : Sel.Bottom) (wr : List (UInt64 × Nat)) (lent : List Block)
     (oracle : Oracle) (m₀ : State) (s : Lin.State) (t : M.State) (q : Int) : Prop :=
@@ -124,10 +129,10 @@ def ORcL (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch)
       Sel.PotOk P Ct s ∧ q = Sel.pot P Ct s ∧ Ctx t.1.mem) ∨
     (s.world.halted = true ∧ t.1.world = s.world ∧ q = 0)
 
-/-- A running state related by `ORcL` sits in the machine run from `m₀`, because the state without
+/-- A running state related by `ORc` sits in the machine run from `m₀`, because the state without
 lent blocks that `LentRel` relates has the same oracle and count of calls. -/
-theorem ORcL.runAt {oracle : Oracle} {m₀ : State} {s : Lin.State} {t : M.State} {q : Int}
-    (h : ORcL k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q)
+theorem ORc.runAt {oracle : Oracle} {m₀ : State} {s : Lin.State} {t : M.State} {q : Int}
+    (h : ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q)
     (hs : s.world.halted = false) :
     Sel.RunAt linux (Sel.ownRun linux (oC k c mb lf bt) P A symTab oracle m₀) s t := by
   rcases h with ⟨⟨⟨-, u, hu, hRA, -⟩, -⟩, -⟩ | ⟨hh, -⟩
@@ -168,20 +173,21 @@ theorem writesIn_of {oracle : Oracle} {m₀ : State} {s s' : Lin.State} {t : M.S
     · exact .inr ⟨_, hwr, hyb⟩
 
 /-- A call of an import from a state related by `LentRel` is matched by the call block, the callee
-and the result moves, to a state related by `ORcL` to the open semantics' next state, and the
-machine clock plus the potential grows by at most the advance of the Lin clock. The proof is
+and the result moves, to a state related by `ORc` to the open semantics' next state, and the
+machine clock plus the potential grows by at most the advance of the Lin clock. The machine runs at
+least one instruction. The proof is
 `orc_imp`'s on the state without lent blocks; the import owns only bytes of live blocks, inside the
-stack region, and `callSymAtL` keeps the machine's bytes outside it, so the lent blocks stay related
+stack region, and `callSymAt_at` keeps the machine's bytes outside it, so the lent blocks stay related
 and the machine still holds Lin's bytes outside the region. -/
-theorem orcL_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
+theorem orc_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
     {oracle : Oracle} {m₀ : State} {s s' : Lin.State} {m : State} (cy : Nat)
     (hM : LentRel k c mb P A symTab lo N bt lf wr oracle m₀ s (m, cy)) (hl : s.blocks.lent = lent)
     (hp : Sel.PotOk P Ct s) (hc : Ctx m.mem) (hinv : OInv k c P es (botRoot P bt) oracle s)
     {im : Imp} {args : List Flat.Operand} {d : Nat}
     (himp : impAt P (es.map (Export.imp k)) s = some (im, args, d))
     (hs : ostep costModel P (es.map (Export.imp k)) oracle s = some s') :
-    ∃ n t' q', M.run oracle (m, cy) n = some t' ∧
-      ORcL k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s' t' q' ∧
+    ∃ n t' q', M.run oracle (m, cy) n = some t' ∧ 0 < n ∧
+      ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ cy + Sel.pot P Ct s + s'.clock ∧
       Sel.RunAll (A := arch) linux oracle (OSp k c P es (botRoot P bt) lo N) (m, cy) n ∧
       Sel.RunBefore (A := arch) linux oracle (OwnOr P A symTab avoid) (m, cy) n := by
@@ -232,7 +238,7 @@ theorem orcL_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt a
       some ((e.imp k).exec oracle args d u) := by
     simp only [ostep, hMu.run, Bool.false_eq_true, ite_false, himpu]
   obtain ⟨n, m', hrunm, hpos, hn, hout, hall, -, -, hobN⟩ :=
-    (callSymAtL_at (k := k) (c := c) (mb := mb) (P := P) (AP := A) (symTab := symTab) (lo := lo)
+    (callSymAt_at (k := k) (c := c) (mb := mb) (P := P) (AP := A) (symTab := symTab) (lo := lo)
       (N := N) (Ctx := Ctx) (es := es) (bt := bt) (lf := lf) (avoid := avoid))
       H.kc H.stable H.sel H.wf (by rw [root_oC]; exact H.room) H.imps H.quiet H.size H.stubData
       oracle costModel m₀ u _ m cy fn₀ f₀ a₀ j₀ g' args d e hc hMu hRA hal hiu he hown hpre hdep hstepu
@@ -282,7 +288,7 @@ theorem orcL_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt a
         (Sel.CallOps.resFuel e.sig.rets : Int) + ((e.imp k).cost oracle
           (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) + e.over - (fpEntry.length + 1) := by
       rw [← hcost]; omega
-    refine ⟨n, (m', cy + n), w + Sel.stackPot P Ct s.fn s.stack, hrunm,
+    refine ⟨n, (m', cy + n), w + Sel.stackPot P Ct s.fn s.stack, hrunm, hpos,
       Or.inl ⟨⟨⟨hd, s'', ((oC k c mb lf bt).flex P).trans hR1 hR'', hRA'', fn', f', a', j', hM''⟩,
           Sel.lentOk_keep htop hLO rfl hFr hkeepB,
           fun y hy => by rw [(hkeepB y hy).1, (hkeepB y hy).2]; exact hMO y hy⟩, hl,
@@ -290,7 +296,7 @@ theorem orcL_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt a
       ?_, (hall.mono fun x hx => by rw [root_oC] at hx; exact hx), hobN⟩
     rw [hpot, hclk]; push_cast; omega
   · -- the import halted
-    refine ⟨n, (m', cy + n), 0, hrunm,
+    refine ⟨n, (m', cy + n), 0, hrunm, hpos,
       Or.inr ⟨by rw [← hworld]; exact hh, by rw [hwm, hworld], rfl⟩, ?_,
       (hall.mono fun x hx => by rw [root_oC] at hx; exact hx), hobN⟩
     rw [hfu, hpcu] at hnh
@@ -305,45 +311,51 @@ theorem orcL_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt a
       simp only [Sel.CallOps.resFuel]; omega
     rw [hpot, hclk]; push_cast; omega
 
-/-- One step of the open run from states related by `ORcL`, where the Lin state satisfies `OInv`,
+/-- One step of the open run from states related by `ORc`, where the Lin state satisfies `OInv`,
 writes no byte of a range lent read-only and has its lent blocks each lent read-only or writable,
 and the machine's stack pointer is within the open bound, is matched by machine steps to states
-related by `ORcL`. The machine clock plus the potential grows by at most the advance of the Lin
+related by `ORc`. The machine clock plus the potential grows by at most the advance of the Lin
 clock, every machine state of the steps is within the open bound, and every one before the end runs
-own code or lies outside `avoid`. A call of an import is `orcL_imp`, and any other step `lentStep`. -/
-theorem orcL_step (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
+own code or lies outside `avoid`. From a running state, a step that the machine matches with no
+instruction lowers the count of silent instructions ahead. A call of an import is `orc_imp`, which
+runs at least the call instruction, and any other step `lentStep`. -/
+theorem orc_step (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
     (hcov : ∀ blk ∈ lent, (blk.base, blk.size) ∈ sh ∨ (blk.base, blk.size) ∈ wr)
     {oracle : Oracle} {m₀ : State} {s s' : Lin.State} {t : M.State} {q : Int}
-    (hR : ORcL k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q)
+    (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q)
     (hsp : OSp k c P es (botRoot P bt) lo N t.1) (hinv : OInv k c P es (botRoot P bt) oracle s)
     (hap : s.world.halted = false → WritesApartAt P sh s)
     (hs : ostep costModel P (es.map (Export.imp k)) oracle s = some s') :
     ∃ n t' q', M.run oracle t n = some t' ∧
-      ORcL k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s' t' q' ∧
+      ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
       Sel.RunAll (A := arch) linux oracle (OSp k c P es (botRoot P bt) lo N) t n ∧
-      Sel.RunBefore (A := arch) linux oracle (OwnOr P A symTab avoid) t n := by
+      Sel.RunBefore (A := arch) linux oracle (OwnOr P A symTab avoid) t n ∧
+      (s.world.halted = false → n = 0 → Sel.ticksAt P s' < Sel.ticksAt P s) := by
   obtain ⟨m, cy⟩ := t
   rcases hR with ⟨hM, hl, hp, rfl, hc⟩ | ⟨hh, hw, hq⟩
   · have hrun : s.world.halted = false := (Sel.pkg_run _ _ _ _ hM.1).1
     cases himp : impAt P (es.map (Export.imp k)) s with
     | some x =>
       obtain ⟨im, args, d⟩ := x
-      exact orcL_imp H cy hM hl hp hc hinv himp hs
+      -- a call of an import runs at least the call instruction
+      obtain ⟨n, t', q', h1, hn, h2, h3, h4, h5⟩ := orc_imp H cy hM hl hp hc hinv himp hs
+      exact ⟨n, t', q', h1, h2, h3, h4, h5, fun _ h => absurd h (by omega)⟩
     | none =>
       -- a step of the module's own code, by the one-step simulation with lent blocks
       simp only [ostep, hrun, Bool.false_eq_true, ite_false, himp] at hs
       have hB : (conv k c mb {} bt lf).need P ≤ 8 * N := by
         show (Lin.needs (frameModel.words k c) P.funs).getD (botRoot P bt) 0 ≤ 8 * N
         have := H.need; have := H.room; omega
-      obtain ⟨n, t', q', hrun', hR', hle, hall, hown⟩ :=
+      obtain ⟨n, t', q', hrun', hR', hle, hall, hprog, hown⟩ :=
         rc_match_with (S := lentPkg k c mb P A symTab lo N bt lf wr)
           (Sel.OwnBefore (A := arch) Millipede.X64.linux P A symTab oracle m cy)
           (fun o m₀ s t h => Sel.pkg_run o m₀ (Sel.strip s) t h.1) H.budget hM hp hs (by
             obtain ⟨n, m', h1, h2, h3, h4, h5, h6⟩ := lentStep H.kc H.sel H.wf H.size hB hM
               (writesIn_of hM hl hcov (hap hrun) hs) hs (H.callsCode himp)
             exact ⟨n, m', h1, h2, h3, h4, h5, h6⟩)
-      refine ⟨n, t', q', hrun', ?_, hle, hall.mono fun x hx => H.osp x hx, hown.mono fun _ h => .inl h⟩
+      refine ⟨n, t', q', hrun', ?_, hle, hall.mono fun x hx => H.osp x hx, hown.mono fun _ h => .inl h,
+        fun _ => hprog⟩
       rcases hR' with ⟨hM', hp', hq'⟩ | ⟨hh', hw', hq'⟩
       · exact Or.inl ⟨hM', (Lin.step_lent hs).trans hl, hp', hq',
           H.stable _ _ (run_frame n _ _ hrun') hc⟩
@@ -352,22 +364,22 @@ theorem orcL_step (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt 
       simp only [ostep, hh, ite_true, Option.some.injEq] at hs; exact hs.symm
     subst hs'
     exact ⟨0, (m, cy), q, rfl, Or.inr ⟨hh, hw, hq⟩, by simp, Sel.RunAll.zero hsp,
-      fun _ hk => absurd hk (Nat.not_lt_zero _)⟩
+      fun _ hk => absurd hk (Nat.not_lt_zero _), fun h => by rw [hh] at h; cases h⟩
 
-/-- `d` steps of the open run from states related by `ORcL`, where every running state of the open
+/-- `d` steps of the open run from states related by `ORc`, where every running state of the open
 run before step `d` satisfies `OInv` and writes no byte of a range lent read-only, are matched by
-machine steps to states related by `ORcL`, as `orcL_step` matches one. -/
-theorem orcL_upto (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
+machine steps to states related by `ORc`, as `orc_step` matches one. -/
+theorem orc_upto (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
     (hcov : ∀ blk ∈ lent, (blk.base, blk.size) ∈ sh ∨ (blk.base, blk.size) ∈ wr)
     {oracle : Oracle} {m₀ : State} :
     ∀ (d : Nat) {s s' : Lin.State} {t : M.State} {q : Int},
-      ORcL k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q →
+      ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q →
       OSp k c P es (botRoot P bt) lo N t.1 →
       (∀ n x, n < d → (osem costModel P (es.map (Export.imp k))).run oracle s n = some x →
         OInv k c P es (botRoot P bt) oracle x ∧ (x.world.halted = false → WritesApartAt P sh x)) →
       (osem costModel P (es.map (Export.imp k))).run oracle s d = some s' →
       ∃ e t' q', M.run oracle t e = some t' ∧
-        ORcL k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s' t' q' ∧
+        ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s' t' q' ∧
         (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
         Sel.RunAll (A := arch) linux oracle (OSp k c P es (botRoot P bt) lo N) t e ∧
         Sel.RunBefore (A := arch) linux oracle (OwnOr P A symTab avoid) t e
@@ -377,8 +389,8 @@ theorem orcL_upto (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt 
   | d + 1, s, s', t, q, hR, hsp, hinv, h => by
     obtain ⟨s₁, hs, hd⟩ := Sem.run_succ_some h
     have h0 := hinv 0 s (by omega) rfl
-    obtain ⟨n, t₁, q₁, hrun₁, hR₁, hle₁, hall₁, hob₁⟩ := orcL_step H hcov hR hsp h0.1 h0.2 hs
-    obtain ⟨e, t', q', hrun', hR', hle', hall', hob'⟩ := orcL_upto H hcov d hR₁
+    obtain ⟨n, t₁, q₁, hrun₁, hR₁, hle₁, hall₁, hob₁, -⟩ := orc_step H hcov hR hsp h0.1 h0.2 hs
+    obtain ⟨e, t', q', hrun', hR', hle', hall', hob'⟩ := orc_upto H hcov d hR₁
       (hall₁ n (Nat.le_refl _) t₁ hrun₁)
       (fun n' x hn hx => hinv (n' + 1) x (by omega)
         (by rw [Sem.run_succ]; simp only [osem] at hs ⊢; rw [hs]; exact hx))
@@ -402,15 +414,15 @@ theorem lentRel_sep {oracle : Oracle} {m₀ : State} {s : Lin.State} {t : M.Stat
   have h := NestedList.pairwise hn
   rw [hb] at h; exact h
 
-/-- Every state of the open run from a running state related by `ORcL` keeps its blocks apart when
+/-- Every state of the open run from a running state related by `ORc` keeps its blocks apart when
 every state before it satisfies `OInv` and writes no byte of a range lent read-only. A running state
-is related by `ORcL` (`orcL_upto`, `lentRel_sep`), and a halted one has the blocks of the state
+is related by `ORc` (`orc_upto`, `lentRel_sep`), and a halted one has the blocks of the state
 before it. -/
-theorem orcL_sep (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
+theorem orc_sep (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
     (hcov : ∀ blk ∈ lent, (blk.base, blk.size) ∈ sh ∨ (blk.base, blk.size) ∈ wr)
     (hpw : lent.Pairwise Block.Apart) {oracle : Oracle} {m₀ : State} {s₀ : Lin.State}
     {t₀ : M.State} {q₀ : Int}
-    (hR : ORcL k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s₀ t₀ q₀)
+    (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s₀ t₀ q₀)
     (hsp : OSp k c P es (botRoot P bt) lo N t₀.1) (h0 : s₀.world.halted = false) :
     ∀ n s, (osem costModel P (es.map (Export.imp k))).run oracle s₀ n = some s →
       (∀ n' x, n' < n → (osem costModel P (es.map (Export.imp k))).run oracle s₀ n' = some x →
@@ -425,7 +437,7 @@ theorem orcL_sep (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt a
     · rw [h0] at hh; cases hh
   | succ n ih =>
     intro s h hinv
-    obtain ⟨-, t, q, -, hRs, -, -⟩ := orcL_upto H hcov (n + 1) hR hsp hinv h
+    obtain ⟨-, t, q, -, hRs, -, -⟩ := orc_upto H hcov (n + 1) hR hsp hinv h
     rcases hRs with ⟨hMs, hls, -⟩ | ⟨hh, -⟩
     · exact lentRel_sep hMs hls hpw
     -- the halted state has the blocks of the state before it
@@ -445,17 +457,17 @@ theorem orcL_sep (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt a
       | none => simp only [hi] at hs; rw [Lin.step_halt_blocks hs hh₁ hh]; exact ih₁
     · simp only [hh₁, ite_true, Option.some.injEq] at hs; subst hs; exact ih₁
 
-/-- A running state of the open run from a running state related by `ORcL` that calls an import
+/-- A running state of the open run from a running state related by `ORc` that calls an import
 keeps its blocks apart after the push of any block no larger than the import's stack, and the
 module's machine run passes the call's counted entry, when every state before it satisfies `OInv`
 and writes no byte of a range lent read-only and its own stack with the import's is within the
 open bound. `callSym_push` gives the live blocks after the push apart and `callSym_place` the
 pushed block inside the stack region, which the lent blocks lie apart from. -/
-theorem orcL_hook (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
+theorem orc_hook (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
     (hcov : ∀ blk ∈ lent, (blk.base, blk.size) ∈ sh ∨ (blk.base, blk.size) ∈ wr)
     (hpw : lent.Pairwise Block.Apart) {oracle : Oracle} {m₀ : State} {s₀ s : Lin.State}
     {t₀ : M.State} {q₀ : Int} {n : Nat}
-    (hR : ORcL k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s₀ t₀ q₀)
+    (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s₀ t₀ q₀)
     (hsp : OSp k c P es (botRoot P bt) lo N t₀.1)
     (hrun : (osem costModel P (es.map (Export.imp k))).run oracle s₀ n = some s)
     (hinv : ∀ n' x, n' < n → (osem costModel P (es.map (Export.imp k))).run oracle s₀ n' = some x →
@@ -466,7 +478,7 @@ theorem orcL_hook (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt 
     (∀ dr, dr ≤ im.stack → (s.blocks.push dr).Sep) ∧ ∃ e x,
       (Sel.ownRun linux (oC k c mb lf bt) P A symTab oracle m₀).state e = some x ∧
       s.blocks.calls < (Sel.ownRun linux (oC k c mb lf bt) P A symTab oracle m₀).entryCount e := by
-  obtain ⟨-, ⟨m, cy⟩, q, -, hRs, -, -⟩ := orcL_upto H hcov n hR hsp hinv hrun
+  obtain ⟨-, ⟨m, cy⟩, q, -, hRs, -, -⟩ := orc_upto H hcov n hR hsp hinv hrun
   rcases hRs with ⟨⟨⟨-, u, hu, hRA, fn₀, f₀, a₀, j₀, hMu⟩, hLO, -⟩, hl, -⟩ | ⟨hh, -⟩
   · -- the related state `u` has the blocks of `s` without lent ones and calls the same import
     obtain ⟨hfu, hpcu, -⟩ := ((oC k c mb lf bt).flex P).same hu
@@ -504,19 +516,19 @@ theorem orcL_hook (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt 
   · rw [hs] at hh; cases hh
 
 /-- Along the open run from a related state, every running state sits in the module's machine run
-from `m₀`, with a machine state related to it by `ORcL` (`orcL_upto`, `ORcL.runAt`). -/
-theorem openRunAtL (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
+from `m₀`, with a machine state related to it by `ORc` (`orc_upto`, `ORc.runAt`). -/
+theorem openRunAt (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
     (hcov : ∀ blk ∈ lent, (blk.base, blk.size) ∈ sh ∨ (blk.base, blk.size) ∈ wr)
     {oracle : Oracle} {m₀ : State} {s₀ s : Lin.State} {t₀ : M.State} {q₀ : Int} {n : Nat}
-    (hR : ORcL k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s₀ t₀ q₀)
+    (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s₀ t₀ q₀)
     (hsp : OSp k c P es (botRoot P bt) lo N t₀.1)
     (hinv : ∀ n' x, n' < n → (osem costModel P (es.map (Export.imp k))).run oracle s₀ n' = some x →
       OInv k c P es (botRoot P bt) oracle x ∧ (x.world.halted = false → WritesApartAt P sh x))
     (hrun : (osem costModel P (es.map (Export.imp k))).run oracle s₀ n = some s) :
-    ∃ t q, ORcL k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q ∧
+    ∃ t q, ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q ∧
       (s.world.halted = false →
         Sel.RunAt linux (Sel.ownRun linux (oC k c mb lf bt) P A symTab oracle m₀) s t) := by
-  obtain ⟨-, t, q, -, hR', -, -⟩ := orcL_upto H hcov n hR hsp hinv hrun
+  obtain ⟨-, t, q, -, hR', -, -⟩ := orc_upto H hcov n hR hsp hinv hrun
   exact ⟨t, q, hR', hR'.runAt⟩
 
 open Sel in
@@ -528,7 +540,7 @@ at the caller's return address once the open run reaches `ret` with no activatio
 a halted world. Every state of the run is within the open bound, the machine executes at most the
 open clock's advance plus the starting potential and eight, a running end holds Lin's bytes outside
 the stack region, and every state before the end runs own code or lies outside `avoid`. The proof
-follows the run with `orcL_upto`. -/
+follows the run with `orc_upto`. -/
 theorem orun_extL {ra : UInt64} {regs : Nat → UInt64}
     (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g ra regs) avoid)
     (hcov : ∀ blk ∈ lent, (blk.base, blk.size) ∈ sh ∨ (blk.base, blk.size) ∈ wr)
@@ -546,7 +558,7 @@ theorem orun_extL {ra : UInt64} {regs : Nat → UInt64}
       ExtEndRegs k c mb P lo N g ra regs s t.1 ∧ (s.world.halted = false → MemOut lo N s t.1.mem) ∧
       Sel.RunBefore (A := arch) linux oracle (OwnOr P A symTab avoid) (m, cy) e := by
   obtain ⟨e, ⟨m₁, c₁⟩, q₁, hrun₁, hR₁, hle₁, hall₁, hob₁⟩ :=
-    orcL_upto H hcov d (Or.inl ⟨hM, hl, hp, rfl, hc⟩) hsp hinv hrun
+    orc_upto H hcov d (Or.inl ⟨hM, hl, hp, rfl, hc⟩) hsp hinv hrun
   rcases hR₁ with ⟨⟨⟨-, u, hu, -, fn, f, a, j, hMu⟩, -, hMO⟩, -, hpu, rfl, -⟩ | ⟨hh, hw, rfl⟩
   · -- the open run returns from the function the caller entered
     have hrunning : s.world.halted = false := by
@@ -651,9 +663,30 @@ theorem lentEntry_restrict {m : Memory} (h : LentEntry lo N sh wr m lent) :
   writable r hr t ht := by
     rw [Memory.restrict_writable, h.writable r hr t ht, footL_of_wr hr ht]; rfl
 
+/-- A machine run from `m₀` keeps every byte outside the stack region of `N` words from `lo` when
+the same number of steps also runs from `m₀` with write permission kept only on that region. The
+narrowed run stores the same bytes (`run_narrow`), and it cannot write outside the region. -/
+theorem run_keepsOut {oracle : Oracle} {m₀ m₁ m₁W : State} {n c c' : Nat} (hN : lo + 8 * N < 2 ^ 64)
+    (hL : M.run oracle (m₀, 0) n = some (m₁, c))
+    (hLW : M.run oracle ({ m₀ with mem := m₀.mem.restrict (footW lo N) }, 0) n = some (m₁W, c')) :
+    ∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y → m₁.mem.bytes y = m₀.mem.bytes y := by
+  have hnW := Memory.restrict_narrow m₀.mem (footW lo N)
+  obtain ⟨m', hr', hn'⟩ := run_narrow _ hnW hLW
+  have heq := hL.symm.trans hr'
+  have h1 : m₁.mem = m' := by injection heq with h; injection h with h1; rw [h1]
+  intro y hy
+  rw [h1, ← congrFun hn'.bytes y, (run_frame _ _ _ hLW).2.2 y (by
+    simp only [Memory.restrict_writable, footW, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+    refine Or.inr fun ⟨h1, h2⟩ => hy ?_
+    simp only [Memory.InRange, UInt64.toNat_sub, UInt64.toNat_ofNat']
+    have := y.toNat_lt
+    rw [Nat.mod_eq_of_lt (a := lo) (by omega)]
+    omega)]
+  rfl
+
 open Sel in
 /-- An outside caller's call of function `g` from an `ExtEntry` state `m₀` that lends the blocks
-`lent`, whose memory is in the context, runs `g`'s entry sequence to a state related by `ORcL` to
+`lent`, whose memory is in the context, runs `g`'s entry sequence to a state related by `ORc` to
 Lin's entry `extLinL`, with the certified potential of `g`'s entry, within the open bound at every
 state. The entry sequence relates the state without lent blocks (`ext_begin`) and keeps every byte
 outside the stack region, which the same sequence run from the memory with write permission kept
@@ -669,7 +702,7 @@ theorem ocall_beginL {m₀ : State}
     ∃ m₁, M.run oracle (m₀, 0) ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) =
         some (m₁, (entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) ∧
       RunAll oracle (OSp k c P es g lo N) (m₀, 0) ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) ∧
-      ORcL k c mb P A symTab lo N lf Ctx Ct (.ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)))
+      ORc k c mb P A symTab lo N lf Ctx Ct (.ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)))
         wr lent oracle m₀ (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent)
         (m₁, (entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) v ∧
       OSp k c P es g lo N m₁ ∧
@@ -680,24 +713,10 @@ theorem ocall_beginL {m₀ : State}
   have htop := hE.region.top
   obtain ⟨m₁, hL, hall₀, hM⟩ := ext_begin H.sel (H.code g H.own) hg hB hE hfr (oracle := oracle)
   obtain ⟨-, _u, -, -, fn₀, f₀, a₀, j₀, hM₀⟩ := id hM.1
-  -- the entry sequence keeps every byte outside the stack region: run from the memory with write
-  -- permission kept only on the region, it stores the same bytes
-  have hout : ∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y → m₁.mem.bytes y = m₀.mem.bytes y := by
-    have hnW := Memory.restrict_narrow m₀.mem (footW lo N)
-    obtain ⟨m₁W, hLW, -⟩ := ext_begin H.sel (H.code g H.own) hg hB (extEntry_restrict hE) hfr
-      (oracle := oracle)
-    obtain ⟨m', hr', hn'⟩ := run_narrow _ hnW hLW
-    have heq := hL.symm.trans hr'
-    have h1 : m₁.mem = m' := by injection heq with h; injection h with h1; rw [h1]
-    intro y hy
-    rw [h1, ← congrFun hn'.bytes y, (run_frame _ _ _ hLW).2.2 y (by
-      simp only [Memory.restrict_writable, footW, Bool.and_eq_false_iff, decide_eq_false_iff_not]
-      refine Or.inr fun ⟨h1, h2⟩ => hy ?_
-      simp only [Memory.InRange, UInt64.toNat_sub, UInt64.toNat_ofNat']
-      have := y.toNat_lt
-      rw [Nat.mod_eq_of_lt (a := lo) (by omega)]
-      omega)]
-    rfl
+  -- the entry sequence keeps every byte outside the stack region
+  obtain ⟨m₁W, hLW, -⟩ := ext_begin H.sel (H.code g H.own) hg hB (extEntry_restrict hE) hfr
+    (oracle := oracle)
+  have hout := run_keepsOut (by omega) hL hLW
   have hL0 : LentOk lo N wr (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent) m₀.mem :=
     ⟨fun blk hb t ht => ⟨hLE.readable blk hb t ht, rfl⟩, hLE.apart, hLE.canon, hLE.writable⟩
   have hpot : pot P Ct (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent) = v := by
@@ -750,7 +769,7 @@ theorem ocall_extL {m₀ : State}
 open Sel in
 /-- Every running state of the open run of an outside caller's call with lent memory sits in the
 module's machine run from the entry state: the run reaches a state whose count of entries is the
-state's count of calls (`ocall_beginL`, `openRunAtL`). -/
+state's count of calls (`ocall_beginL`, `openRunAt`). -/
 theorem ocall_runAtL {m₀ : State}
     (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct (.ext g (word m₀.mem lo (N - 1))
       (fun x => m₀.regs.gpr (keptReg x))) avoid)
@@ -770,7 +789,7 @@ theorem ocall_runAtL {m₀ : State}
     ∃ e t, (ownRun linux (extConv k c mb lf lo N g m₀) P A symTab oracle m₀).state e = some t ∧
       (ownRun linux (extConv k c mb lf lo N g m₀) P A symTab oracle m₀).entryCount e = s.blocks.calls := by
   obtain ⟨m₁, -, -, hR, hsp1, -⟩ := ocall_beginL H hg hv hE hc hLE hfr (oracle := oracle)
-  obtain ⟨t, q, -, hRA⟩ := openRunAtL H hcov hR hsp1 hinv hrun
+  obtain ⟨t, q, -, hRA⟩ := openRunAt H hcov hR hsp1 hinv hrun
   exact ⟨t.2, t, (hRA hs).state, (hRA hs).calls.symm⟩
 
 /-- The hypotheses of the open driver along the open run, before step `d`, carried to the run from
@@ -932,8 +951,8 @@ open Sel in
 /-- `OCallSepL.Statement` holds: every state of the open run of an outside caller's call with lent
 memory keeps its blocks apart, and at a call of an import in a running world after the push of any
 block within the import's stack. With the stack oracle replaced, the state is one of the open run
-from the narrowed entry (`ocall_narrowL`), which `ORcL` relates to the narrowed machine run
-(`ocall_beginL`), so `orcL_sep` and `orcL_hook` apply there; the push reads the oracle only at the
+from the narrowed entry (`ocall_narrowL`), which `ORc` relates to the narrowed machine run
+(`ocall_beginL`), so `orc_sep` and `orc_hook` apply there; the push reads the oracle only at the
 call's count, where the narrowed and the real oracle agree (`ownRun_narrow`). -/
 theorem ocall_sepL : OCallSepL.Statement := by
   intro k c mb P A symTab lo N lf Ctx es costModel Ct avoid g m₀ sh wr lent H fn hg v hv oracle hE hc
@@ -956,10 +975,10 @@ theorem ocall_sepL : OCallSepL.Statement := by
       (x.world.halted = false → WritesApartAt P sh x)) (fun _ h => h)
     (fun n' x hn hx => (hnar n' x hn hx).1) (by rw [hrun]; rfl) hinv'
   have hrunN := (hnar n s (Nat.le_refl _) hrun).1
-  have hsep := orcL_sep H' hLE.cover hLE.sep hR hsp1 hE'.running n _ hrunN hinvN
+  have hsep := orc_sep H' hLE.cover hLE.sep hR hsp1 hE'.running n _ hrunN hinvN
   refine ⟨hsep, fun hdep hw im args d himp dr hdr => ?_⟩
   -- the narrowed state calls the import at the count where the narrowed and real oracles agree
-  obtain ⟨hpush, e, x, he, hlt⟩ := orcL_hook H' hLE.cover hLE.sep hR hsp1 hrunN hinvN hdep hw himp
+  obtain ⟨hpush, e, x, he, hlt⟩ := orc_hook H' hLE.cover hLE.sep hR hsp1 hrunN hinvN hdep hw himp
   have hag : (Sel.ownRun linux (extConv k c mb lf lo N g m₀) P A symTab oracle
       { regs := m₀.regs, mem := m₀.mem.restrict (footL lo N wr), world := m₀.world }).oracle s.blocks.calls =
       s.blocks.oracle s.blocks.calls := by

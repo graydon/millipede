@@ -314,7 +314,6 @@ public import Millipede.Target.X64.Lent.Adapt
 public import Millipede.Target.X64.Lent.Pkg
 public import Millipede.Target.X64.Lent.Foot
 public import Millipede.Link.Lent.OpenRun
-public import Millipede.Link.Lent.CallSymL
 public import Millipede.Link.Lent.OpenDrive
 public import Millipede.Target.X64.Lent.Rebase
 public import Millipede.Target.X64.Lent.Mem

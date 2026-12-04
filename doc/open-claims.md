@@ -56,7 +56,7 @@ a theorem proves it or when it is listed here.
 - `ModulesSoundC.Statement` — Millipede/Link/HeadlineC.lean — that modules compiled alone by
   `Mod.build` and written by `Mod.objectC` give an object whose processes run as the root program
   under `SysLink` and `CAbi`: blocked on `ModulesSound.Statement`, on a call of an import from a
-  module selected on `Compile.cPlat` (the import case of the open step, `orc_imp`, and CallSym's
+  module selected on `Compile.cPlat` (the import case of the open step, `orc_imp` in Millipede/Link/Lent/OpenDrive.lean, and CallSym's
   `callSymAt` hold only on the platform `{}`), and on the selector: `ccallSim` needs the selection
   of `X64.selector` on `cPlat`, which refuses a C call in a view that fails `X64.alignOk`, as every
   library module whose root function returns does, while `Mod.x64TgtC` checks `Mod.alignOkMod`
@@ -459,8 +459,8 @@ The following duplication is kept on purpose, except the first item, which is to
 - The key-value server keeps its own machine, trace, simulation and read loop in
   Tests/KVSpec.lean, Tests/KVRefine.lean and Tests/FormatKVSrv.lean, which repeat those of
   Millipede/Format/Serve.lean, because its machine is stated over the abstract store.
-- In Millipede/Link, `extPkg_stepOwn` and `rc_match_with` (OpenRun.lean) restate `extPkg_step` and
-  `rc_match_of` with the run in the program's own code, `hookStacks_le_core` (EntryOwnStack.lean) repeats the
+- In Millipede/Link, `rc_match_with` (OpenRun.lean) restates `rc_match_of` with a property of the
+  machine steps carried along, `hookStacks_le_core` (EntryOwnStack.lean) repeats the
   hook-stack step of `viewPre_needsOpen_le` (SrcStack.lean), and `Part.passesForever` (SrcLock.lean) and
   `PassBoundary.chain` each walk the pass chain. They are to be merged.
 - The files of a module that calls C functions restate lemmas on the platform `Compile.cPlat` and

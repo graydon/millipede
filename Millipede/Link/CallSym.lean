@@ -11,10 +11,11 @@ public import Millipede.Link.X64Call
 
 A module calls a function of another module through the function's symbol, and the callee meets
 the x64 contract. In the module's open semantics the call is one step that runs the callee's
-meaning. `CallSymAt.Statement` states the backend's simulation case for that step: from a machine
+meaning. `CallSymAt.At` states the backend's simulation case for that step: from a machine
 state related to the Lin state at the call, the call block and the callee run to a state related
 to the open semantics' next state, within the call block's instructions plus the callee's bound,
-with the stack pointer within the module's open stack bound throughout.
+with the stack pointer within the module's open stack bound throughout and every byte outside the
+stack region kept.
 
 A Lin call passes one word for each location of the callee's frame that it reads at its entry, and
 the allocator pins the contract's argument word `j` to the location `k + x64Args[j]`, whose
@@ -31,8 +32,9 @@ bytes the callee owns lie in live blocks of the caller, where the Lin memory is 
 the import's bound is the same at the machine's entry of the call and at the Lin state, and the
 statement charges it at the Lin state, as the open semantics does.
 
-Theorem map. `callSymAt` proves `CallSymAt.Statement` from `callSymAt_at`, the case for one module
-and convention, which composes these lemmas. `importPre` builds the callee's precondition at the state
+Theorem map. `callSymAt_at` proves `CallSymAt.At` by composing these lemmas, and the bytes outside
+the stack region by running the result moves again from the memory with write permission kept only
+on the region (`run_narrow`). `importPre` builds the callee's precondition at the state
 after the call instruction. `importHeap` reads the callee's contract as the memory facts that
 `matchAt_heap` asks, and `matchAt_heap`, by `framesB_heap`, relates the machine after the callee
 to Lin's state with the callee's heap. `runAt_oneEntry` keeps the pair in the machine run when the
@@ -43,7 +45,7 @@ callee keeps every byte of the caller's frame. The backend's `sim_leg_kill` then
 machine after the result moves to Lin's state after the call. `ownFill_gap_zero` computes the fill
 that the call reads, which with `push_sep_of_fits` gives `callSym_push`: at a call of an import,
 whether or not it meets the import's precondition, the push of a block no larger than the import's
-stack keeps Lin's blocks apart.
+stack keeps Lin's blocks apart, and `callSym_place` that the pushed block lies in the stack region.
 -/
 
 namespace Millipede.Comp.X64
@@ -668,7 +670,8 @@ following holds. The machine runs at least one instruction, and at most the call
 count, the result moves of the import's words and the import's bound less the entry sequence and
 save stores of a callee with the import's frame, which the call's count includes, to a state related
 to the open semantics' next Lin state up to dead locations, where the import's meaning returned the
-callee's number of words, or both have halted with one world. The related state after the
+callee's number of words and every byte outside the stack region keeps its value, or both have
+halted with one world. The related state after the
 call sits in the machine run too, because the call block makes one counted call and neither the
 import's run nor the result moves make any, so the run's count grows by one as Lin's does. A call
 that halts runs no result moves, so its instructions are within the same bound less those moves. The import's bound is its
@@ -705,7 +708,8 @@ def CallSymAt.At (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Mill
           Sel.CallOps.resFuel e.sig.rets + (e.imp k).cost oracle vs s.mem s.world + e.over ∧
         ((∃ s'', (C.flex P).R s' s'' ∧ Sel.RunAt Millipede.X64.linux run s'' (m', t + n) ∧
             ∃ fn' f' a' j', Sel.MatchAt C P AP symTab lo N s'' m' fn' f' a' j') ∧
-          ((e.imp k).mean oracle vs s.mem s.world).rets.length = e.sig.rets ∨
+          ((e.imp k).mean oracle vs s.mem s.world).rets.length = e.sig.rets ∧
+          (∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y → m'.mem.bytes y = m.mem.bytes y) ∨
           (s'.world.halted = true ∧ m'.world = s'.world ∧
             n + (Millipede.X64.fpEntry.length + 1 + min k (Sel.calleeFrame P g)) ≤
               (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) +
@@ -716,13 +720,6 @@ def CallSymAt.At (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Mill
         run.state (t + n) = some (m', t + n) ∧ s.blocks.calls < run.entryCount (t + n) ∧
         Sel.RunBefore (A := Millipede.X64.arch) Millipede.X64.linux oracle
           (fun x : MState Regs => Sel.ownSite P AP symTab x.regs.rip = true ∨ avoid x.regs.rip = false) (m, t) n
-
-/-- `CallSymAt.At` for every module and convention. -/
-def CallSymAt.Statement : Prop :=
-  ∀ (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Millipede.X64.arch)
-    (symTab : String → Option UInt64) (lo N : Nat) (Ctx : Memory → Prop) (es : List Export)
-    (bt : Sel.Bottom) (lf : RegAlloc.LiveFn) (avoid : UInt64 → Bool),
-    CallSymAt.At k c mb P AP symTab lo N Ctx es bt lf avoid
 
 open Millipede.X64 in
 /-- The simulation case of a call by symbol holds for one module and convention. The call block's
@@ -1099,12 +1096,56 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
     have hpre0 : ((abiOps k c mb {}).resPre d).length = 0 := rfl
     have hlen₅ : rw.length ≤ Sel.CallOps.resFuel e.sig.rets := by rw [← hgr]; omega
     refine ⟨al.length + 1 + c₃ + rw.length, m₄, L.run, by omega, by omega,
-      Or.inl ⟨⟨s'', hRR, ⟨hRA.state, hb ▸ hRA.oracle, hb ▸ hRA.calls⟩, fn, f, a, j, hM''⟩, ?_⟩, L.all,
+      Or.inl ⟨⟨s'', hRR, ⟨hRA.state, hb ▸ hRA.oracle, hb ▸ hRA.calls⟩, fn, f, a, j, hM''⟩, ?_, ?_⟩, L.all,
       Sel.machRun_state_add hR.state L.run, hcntN _ (by omega), hE123.add L123.run hES⟩
-    rw [← hon.1]; exact hP.len
+    · rw [← hon.1]; exact hP.len
+    -- the bytes outside the region: kept by the `call`, by the import, which owns only bytes of
+    -- live blocks, and by the result moves, which store only inside the region
+    intro y hy
+    have hyo : y.toNat < lo ∨ lo + 8 * N ≤ y.toNat := by
+      refine Classical.byContradiction fun hc => hy ?_
+      simp only [Memory.InRange, UInt64.toNat_sub, UInt64.toNat_ofNat']
+      have := y.toNat_lt; rw [Nat.mod_eq_of_lt (a := lo) (by omega)]; omega
+    have h2 : t₂.mem.bytes y = m.mem.bytes y := by
+      rw [hby2 y (fun hin => by
+        have := toNat_inRange (by omega) hin; unfold Memory.InRange at hin; omega), hmem1]
+    have h3 : t₃.mem.bytes y = m.mem.bytes y := by
+      rw [hP.other y (fun ho => by
+          obtain ⟨blk, hb, hin⟩ := hown y ho
+          have := hpl blk hb
+          have := toNat_inRange (by omega) hin
+          unfold Memory.InRange at hin; omega)
+        (fun hs => by have := scratch_range hsp2 (by omega) hN64 (by omega) y hs; omega)]
+      exact h2
+    -- the result moves run from the memory with write permission kept only on the region too
+    have hnR := Memory.restrict_narrow t₃.mem (footW lo N)
+    have hR3N : Sel.Region (t₃.mem.restrict (footW lo N)) lo N := by
+      refine ⟨fun i hi => ⟨by rw [hnR.readable]; exact (hR3.rw i hi).1, ?_⟩, hR3.top⟩
+      simp only [Memory.restrict_writable, (hR3.rw i hi).2, Bool.true_and, footW,
+        decide_eq_true_eq, UInt64.toNat_ofNat']
+      rw [Nat.mod_eq_of_lt (by omega)]
+      omega
+    obtain ⟨m₄N, hr₄N, hs₄N, -⟩ := hL.res.run_retW (oracle := oracle) (a := a) hO hE
+      (List.mem_of_getElem? hM.hfn) hok'
+      (Nat.le_trans (Nat.add_le_add_left (C.fw_call fn _ _ _ (List.mem_of_getElem? hi)) j) hM.room) hdst
+      (Nat.le_of_not_lt hnr) hrw (t := { t₃ with mem := t₃.mem.restrict (footW lo N) }) hR3N hsp3
+      trivial hh3 trivial
+    obtain ⟨hrunSN, -⟩ := Sel.Ops.run_ops (oracle := oracle) (t := { t₃ with mem := t₃.mem.restrict (footW lo N) })
+      hO asmLaws laws (t + (al.length + 1 + c₃))
+      (by obtain ⟨i1, i2, i3, i4, i5⟩ := hc₃
+          exact ⟨i1, i2, i3, i4, hnR.codeAt _ _ (Sel.codeAt_frame hM.wx hF03 _ _ i5)⟩)
+      hrip3.symm (Memory.restrict_wx hwx3 _) hs₄N hr₄N
+    obtain ⟨m', hrw', hn'⟩ := run_narrow _ hnR hrunSN
+    have heq := hrunS.symm.trans hrw'
+    have h4 : m₄.mem = m' := by
+      injection heq with h; injection h with h1; rw [h1]
+    rw [h4]
+    show m'.bytes y = m.mem.bytes y
+    rw [← congrFun hn'.bytes y, (run_frame _ _ _ hrunSN).2.2 y (by
+      simp only [Memory.restrict_writable, footW, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+      exact Or.inr (by omega))]
+    exact h3
 
-/-- The simulation case of a call by symbol holds for every module and convention. -/
-theorem callSymAt : CallSymAt.Statement := fun _ _ _ _ _ _ _ _ _ _ _ _ _ => callSymAt_at
 
 open Millipede.X64 in
 /-- At a call of an import from a Lin state related to the module's machine run, the blocks stay
@@ -1225,5 +1266,123 @@ theorem callSym_push {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
     rw [Sem.run_add_of hrunA 1]; exact Sem.run_one hst2
   · have := run.entryCount_succ_of_entry hent1
     rw [hcnt1] at this; rw [← Nat.add_assoc, this]; omega
+
+open Millipede.X64 in
+/-- At a call of an import from a Lin state related to the module's machine run, the block Lin
+pushes for the import, of any size no larger than the import's stack, lies in the stack region.
+The proof is `callSym_push`'s: the fill read at the call has gap 0, so the block ends at the
+running block's `below`, and the open stack bound puts its start inside the region. -/
+theorem callSym_place {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch}
+    {symTab : String → Option UInt64} {lo N : Nat} {es : List Export} {bt : Sel.Bottom}
+    {lf : RegAlloc.LiveFn} (hk : KC k c) (hsel : SelectedWith k c mb lf P AP) (hwf : P.Wf)
+    (hNB : (needsOpen (conv k c mb {} bt lf).frameModel (es.map (Export.imp k)) P).getD
+      ((conv k c mb {} bt lf).root P) 0 ≤ 8 * N)
+    (hsiteI : ∀ g e, es[g]? = some e → ∀ a, symTab (Sel.fnSym g) = some a →
+      Sel.ownSite P AP symTab a = false)
+    (hsized : Sel.CodeSized P AP)
+    (hstub : ∀ (g : Nat) (gf : Lin.Fn), P.funs[g]? = some gf → gf.code = [] → gf.data = 0)
+    {oracle : Oracle} {m₀ : MState Regs} {s : Lin.State} {m : MState Regs} {t : Nat} {fn : Lin.Fn}
+    {f : Asm.Fn arch} {a : UInt64} {j g : Nat} {args : List Flat.Operand} {d : Nat} {e : Export}
+    (hM : Sel.MatchAt (conv k c mb {} bt lf) P AP symTab lo N s m fn f a j)
+    (hR : Sel.RunAt linux (Sel.ownRun linux (conv k c mb {} bt lf) P AP symTab oracle m₀) s (m, t))
+    (hi : fn.code[s.pc]? = some (.call g args d)) (he : es[g]? = some e)
+    (hdep : odepth (conv k c mb {} bt lf).frameModel P (es.map (Export.imp k)) s ≤
+      (needsOpen (conv k c mb {} bt lf).frameModel (es.map (Export.imp k)) P).getD
+        ((conv k c mb {} bt lf).root P) 0) :
+    ∀ dr, dr ≤ (e.imp k).stack →
+      lo ≤ (s.blocks.calleeBase dr).toNat ∧ (s.blocks.calleeBase dr).toNat + dr ≤ lo + 8 * N := by
+  have hL := abiOps_laws (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf) (P := P)
+    (ms := Sel.fnSym P.main)
+  have hO := selOps_laws (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf)
+    (lvo := lf.live P) (ms := Sel.fnSym P.main) (Ps := P) hk
+  have hE := selOps_extP (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf)
+    (lvo := lf.live P) (ms := Sel.fnSym P.main) (Ps := P) hk platOk_linux
+  have himp : impAt P (es.map (Export.imp k)) s = some (e.imp k, args, d) :=
+    impAt_eq_some.2 ⟨fn, g, hM.hfn, hi, by simp [he]⟩
+  -- the call block's argument moves reach the `call`
+  obtain ⟨b, hC⟩ := Sel.ctx_of asmLaws hsel.sel hwf hM hi
+  obtain ⟨hg, hargs, gf, hgf, -, hdst⟩ := hC.wf
+  obtain ⟨dd, hsi, _⟩ := hC.instr
+  rw [hL.sel_call, hgf] at hsi
+  simp only [Sel.AbiOps.callBlock] at hsi
+  split at hsi
+  rotate_left
+  · cases hsi
+  rename_i hlen
+  split at hsi
+  rotate_left
+  · cases hsi
+  rename_i al rw hal' hrw
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hsi
+  obtain ⟨rfl, rfl⟩ := hsi
+  have hok' := hC.sel.ok
+  obtain ⟨_, _, _, hk', -⟩ := Sel.select_spec hsel.sel
+  obtain ⟨fg, hfg, hsfg⟩ := hk' g gf hgf
+  have hnr : ¬ (abiOps k c mb {}).maxRet < gf.ret.length := Nat.not_lt.2 (hL.fnOk_ret gf hsfg.ok)
+  obtain ⟨t₁, hrun1, hst1, hmem1, hw1, hsp1, -, -, -⟩ := hL.run_argLd (oracle := oracle) hO hE hM
+    hok' (fun x hx => hargs x (List.mem_of_mem_drop hx))
+    (by simp only [List.length_drop, Nat.zero_add]; have := hlen.2; omega) hal'
+  have hcode := hC.code
+  simp only [Sel.AbiOps.callOps, ite_eq_right hnr, List.append_nil, List.append_assoc] at hcode
+  obtain ⟨hc₁, hc₂⟩ := Sel.seqAt_append asmLaws hcode
+  obtain ⟨hc₂, -⟩ := Sel.seqAt_append asmLaws hc₂
+  obtain ⟨hrunA, -, hpcA, hallA⟩ := Sel.Ops.run_ops (oracle := oracle) hO asmLaws laws t hc₁ hM.rip hM.wx hst1 hrun1
+  -- the import's stack lies below the running frame's word
+  have hdep' : s.depth (conv k c mb {} bt lf).frameModel P + (e.imp k).stack ≤
+      (needsOpen (conv k c mb {} bt lf).frameModel (es.map (Export.imp k)) P).getD
+        ((conv k c mb {} bt lf).root P) 0 := by
+    simpa only [odepth, himp] using hdep
+  have hdl := hM.depth_le
+  have htop := hM.region.top
+  have hjN := (Sel.matchAt_room hM).1
+  have hjS : (e.imp k).stack ≤ 8 * j := by omega
+  have hj0 : 0 < j := by simp only [Export.imp] at hdep'; omega
+  have hN64 : lo + 8 * N < 2 ^ 64 := by omega
+  -- the `call` is a counted entry, whose fill has gap 0
+  obtain ⟨ag, hag'⟩ := seqAt_callSym hc₂
+  have hagS : symTab (Sel.fnSym g) = some ag := hag'
+  obtain ⟨t₂, hst2, -⟩ :=
+    step_callSym_bytes (oracle := oracle) (cy := t + al.length) (lo := lo) (N := N) (i := j - 1)
+      (hmem1 ▸ hc₂) hag' hpcA (by rw [show j - 1 + 1 = j by omega]; exact hsp1.trans hM.sp) (by omega)
+      (hmem1 ▸ hM.region) (by rw [hw1]; exact hM.halted)
+  have hcallAt : arch.isa.callAt t₁ = some ag := callAt_callSym (hmem1 ▸ hc₂) hag' hpcA
+  have hsite : Sel.ownSite P AP symTab (arch.isa.pc t₁.regs) = true := by
+    rw [hpcA]; refine Sel.ownSite_of_block hM.hfn hM.hf hM.addr hC.blk ?_
+    have h1 := hL.xfer_len g; have := hL.xfer_pos
+    simp only [Sel.AbiOps.callOps, ite_eq_right hnr, List.append_nil]
+    rw [Asm.seqSize_append, Asm.seqSize_append, h1]; omega
+  have hentry1 : Sel.ownEntry P AP symTab t₁ = true := by
+    simp only [Sel.ownEntry, hcallAt, hsite, List.any_eq_true, beq_iff_eq, Bool.and_eq_true,
+      Bool.not_eq_true', show t₁.world.halted = false by rw [hw1]; exact hM.halted, true_and]
+    exact ⟨fg, List.mem_iff_getElem?.2 ⟨g, by
+      rw [List.getElem?_take, ite_eq_left (List.getElem?_eq_some_iff.1 hgf).1]; exact hfg⟩,
+      by rw [hsfg.name]; exact hagS⟩
+  let run := Sel.ownRun linux (conv k c mb {} bt lf) P AP symTab oracle m₀
+  have hst1R : run.state (t + al.length) = some (t₁, t + al.length) :=
+    Sel.machRun_state_add hR.state hrunA
+  have hent1 : run.entryAt (t + al.length) = true := (Sel.machRun_entryAt hst1R).trans hentry1
+  have hcnt1 : run.entryCount (t + al.length) = s.blocks.calls := by
+    rw [hR.calls]
+    exact Sel.entryCount_none _ fun i hi => by
+      obtain ⟨y, hy⟩ := Sel.M_run_mid hrunA (Nat.le_of_lt hi)
+      exact (Sel.machRun_entryAt (Sel.machRun_state_add hR.state hy)).trans
+        (Sel.quiet_of_keep laws hrunA hallA i hi _ hy)
+  have hgap : (s.blocks.oracle s.blocks.calls).gap = 0 := by
+    rw [hR.oracle, ← hcnt1, MachineRun.oracle_at _ hent1 hst1R]
+    exact ownFill_gap_zero hcallAt (hsiteI g e he ag hagS) hsized hstub
+  -- the pushed block ends at the running block's `below`
+  obtain ⟨blk, rest, hbs, hbelow⟩ := Sel.framesB_head hM.frames
+  have hcur : s.blocks.cur = blk := (List.cons.inj hbs).1
+  have hwaj : (Sel.wa lo j).toNat = lo + 8 * j := wa_toNat (by omega)
+  -- with gap 0 the block starts `dr` below the running block's `below`, the running frame's word
+  intro dr hdr
+  have hbel : s.blocks.cur.below.toNat = lo + 8 * j := by rw [hcur, hbelow, hwaj]
+  have hcb : (s.blocks.calleeBase dr).toNat = lo + 8 * j - dr := by
+    simp only [Blocks.calleeBase, Fill.calleeBase, clampGap, gapCap, hgap]
+    rw [UInt64.toNat_sub_of_le, UInt64.toNat_ofNat_of_lt'] <;>
+      first | omega | (simp only [UInt64.size] at *; omega) |
+        (rw [UInt64.le_iff_toNat_le, UInt64.toNat_ofNat_of_lt'] <;>
+          first | omega | (simp only [UInt64.size] at *; omega))
+  omega
 
 end Millipede.Comp.X64

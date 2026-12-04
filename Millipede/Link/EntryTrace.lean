@@ -21,7 +21,7 @@ Theorem map:
 - `ORc.zero_of_boundary`: at a reactor-step boundary the potential of a related state is `0`.
 - `EntryCtx.steps`: the machine runs each reactor step within the source's steps. Between two
   boundaries the machine's count plus the potential grows by at most the open clock's advance
-  (`orcRun_all`), and the potential is `0` at a boundary (`ORc.zero_of_boundary`).
+  (`orc_upto`), and the potential is `0` at a boundary (`ORc.zero_of_boundary`).
 - `EntryCtx.sound`: the conclusion of `EntrySound` for one start, from `EntryCtx.run` (never stuck,
   trace, stack) and `EntryCtx.steps`.
 -/
@@ -63,9 +63,10 @@ there has no activation suspended and is at the reactor loop's test `jz 1`, whos
 potential the budget check sets to `0`, and a halted state has potential `0`. -/
 theorem ORc.zero_of_boundary (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
     {oracle : Oracle} {m₀ : MState Millipede.X64.Regs} {s : Lin.State}
-    {t : Millipede.X64.M.State} {q : Int} (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt oracle m₀ s t q)
+    {t : Millipede.X64.M.State} {q : Int} {wr : List (UInt64 × Nat)} {lent : List Block}
+    (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q)
     (hb : AtBoundary P s) : q = 0 := by
-  rcases hR with ⟨hM, hp, rfl, -⟩ | ⟨-, -, rfl⟩
+  rcases hR with ⟨hM, -, hp, rfl, -⟩ | ⟨-, -, rfl⟩
   · obtain ⟨hst, fn, l, hf, hi⟩ := hb (Sel.pkg_run _ _ _ _ hM.1).1
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hp.1
     have hok := Sel.funsOk_local H.budget s.fn fn hf s.pc _ hi v hv
@@ -82,7 +83,7 @@ within the steps the source semantics takes in it, when the open run of its entr
 Lin's start runs `p` (`OpenRuns`) as long as it keeps its blocks apart while its calls of imports meet
 their preconditions (`OApartWhile`), which the start gives (`EntryCtx.apart`). The marks are the machine times at which the machine reaches
 states related to the open run's boundary states. Between two marks the machine's count plus the
-potential grows by at most the open clock's advance (`orcRun_all`), and the potential is `0` at a
+potential grows by at most the open clock's advance (`orc_upto`), and the potential is `0` at a
 boundary. Before the first mark the entry sequence is paid by `main`'s certified entry potential. -/
 theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export}
     {symTab : String → Option UInt64} {Ctx : Memory → Prop} {entry : String} {sz : Nat}
@@ -109,7 +110,7 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export}
   let Pk : Nat → Nat × M.State × Int → Prop := fun k x =>
     ∃ s, O.run oracle s₁ (μ k) = some s ∧ M.run oracle (s₀, 0) x.1 = some x.2.1 ∧
       ORc T.k (Compile.x64C T.o) T.o.sel P T.selProg (T.symAt symTab) lo N (.fixed T.passes.lv) Ctx
-        T.passes.pot.get .main oracle s₀ s x.2.1 x.2.2 ∧
+        T.passes.pot.get .main [] [] oracle s₀ s x.2.1 x.2.2 ∧
       OSp T.k (Compile.x64C T.o) P imps (botRoot P .main) lo N x.2.1.1
   have key : ∀ k x, Pk k x → ∃ y, Pk (k + 1) y ∧ x.1 ≤ y.1 ∧
       (y.2.1.2 : Int) + y.2.2 + O.clockAt oracle s₁ (μ k) ≤
@@ -118,8 +119,8 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export}
     obtain ⟨hle, s', hs', -, hb, -⟩ := hμ k
     have hd : O.run oracle s (μ (k + 1) - μ k) = some s' := by
       rw [← Sem.run_add_of hs, Nat.add_sub_cancel' hle]; exact hs'
-    obtain ⟨e, t', q', hrun, hRc', hle', hall⟩ := orcRun_all H (μ (k + 1) - μ k) hRc hsp
-      (fun n y hy => hinv (μ k + n) y (by rw [Sem.run_add_of hs]; exact hy)) hd
+    obtain ⟨e, t', q', hrun, hRc', hle', hall, -⟩ := orc_upto H (by simp) (μ (k + 1) - μ k) hRc hsp
+      (fun n y _ hy => ⟨hinv (μ k + n) y (by rw [Sem.run_add_of hs]; exact hy), fun _ => .nil⟩) hd
     have hc : ∀ {j : Nat} {w : Lin.State}, O.run oracle s₁ j = some w → O.clockAt oracle s₁ j = w.clock :=
       fun hw => by simp only [Sem.clockAt, hw]; rfl
     refine ⟨(x.1 + e, t', q'), ⟨s', hs', by rw [Sem.run_add_of hx]; exact hrun, hRc',
