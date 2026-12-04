@@ -81,7 +81,7 @@ module compiles, and they lie in the program they make together as `Layout` stat
 structure SnocLink (ps : List Part) (T : Part) (o : Compile.Options) :
     Prop where
   /-- every module is compiled -/
-  compiled : ∀ P ∈ ps ++ [T], P.Compiled
+  compiled : ∀ P ∈ ps ++ [T], P.CompiledI
   /-- every module is compiled under `o` -/
   opts : ∀ P ∈ ps ++ [T], P.o = o
   /-- the modules' signatures agree -/
@@ -99,11 +99,11 @@ structure SnocLink (ps : List Part) (T : Part) (o : Compile.Options) :
 whose imports resolve in link order and whose exported names are distinct, as the linker checks,
 make a `SnocLink`. -/
 theorem SnocLink.of {ps : List Part} {T : Part} {o : Compile.Options}
-    (C : ∀ P ∈ T :: ps, P.Compiled) (ho : ∀ P ∈ T :: ps, P.o = o) (hres : Resolves [] ps)
+    (C : ∀ P ∈ T :: ps, P.CompiledI) (ho : ∀ P ∈ T :: ps, P.o = o) (hres : Resolves [] ps)
     (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
     (hnd : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup) :
     SnocLink ps T o := by
-  have C' : ∀ P ∈ ps ++ [T], P.Compiled := fun P hP => C P (mem_snoc.1 hP)
+  have C' : ∀ P ∈ ps ++ [T], P.CompiledI := fun P hP => C P (mem_snoc.1 hP)
   have ho' : ∀ P ∈ ps ++ [T], P.o = o := fun P hP => ho P (mem_snoc.1 hP)
   have hag' : SigsAgree (ps ++ [T]) := fun P hP P' hP' =>
     hag P (mem_snoc.1 hP) P' (mem_snoc.1 hP')

@@ -311,17 +311,17 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
 - `BuildI.Compiled.Statement` — Millipede/Link/BuildIStub.lean — that a module build which sees its
   imports only through their interfaces outputs a compiled `Part`. `Mod.buildIW_compiled`
   (Millipede/Top/ModFrontI.lean) proves it for `Mod.buildIW`, which refuses a module with C functions or
-  a library module with an export that takes a reference. It does not hold of `Mod.buildI` itself, which
-  compiles reference exports, until `Part.Compiled.words` (Millipede/Link/LinkShape.lean) admits them.
+  a library module with an export that takes a reference. The interface link reads `Part.CompiledI`
+  instead, which admits reference exports; its proof for the body-free build waits for that build.
 - `BuildISim.Statement` — Millipede/Link/IfaceImp.lean — that each module a body-free build accepts
-  gives a compiled `Part` with `ModuleSimI`: at every meaning of its imports that meets their
-  postconditions, the module meets its machine contract, each export meets its interface at the
-  module's meaning, and the root module runs its root's programs. It needs the body-free build, the
-  lowering of a call by signature and its simulation, and `MpDef.LSafe.Statement`.
-- `LinkComposeI.Statement` — Millipede/Link/HeadlineI.lean — the machine half of the link of modules
-  compiled by interface, which gives `modulesI_sound` its conclusion. It needs `BuildISim.Statement`
-  and a `Part.Compiled` that admits exports with reference parameters, because its field `words`
-  still asks every module without the entry function to take only words.
+  gives a compiled part (`BuiltPartI`, `Part.CompiledI`) with `ModuleSimI`: at every meaning of its
+  imports that meets their postconditions, the module meets its contracts wherever a link places it
+  (`ModulePlaced`), each export meets its interface at the module's meaning, and the root module runs
+  every program whose events, step bounds and stack bound (`LibRootI.stackBound`) cover the root's.
+  It needs the body-free build, the lowering of a call by signature and its simulation, and
+  `MpDef.LSafe.Statement`. `RootOfI` asks a program to cover the root's bounds at every cost and
+  stack of the imports, which only a root that calls no import meets until the imports' declared
+  costs and stacks replace that quantifier.
 - `LowerCallSig.Statement` — Millipede/Compile/LowerSigSim.lean — that the lowered call by signature
   (`callSigCode`) simulates `.call m args` in an open run whose hook realizes the callee's meaning
   (`SigHookSound`); the proof, which composes the argument passing of a plain call with

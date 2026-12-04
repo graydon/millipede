@@ -139,7 +139,7 @@ its copy's bound in the linked program (`SnocLink.openBound_le`), and the entry 
 the linked program's entry (`Run.linkRen_main`). -/
 theorem entryRoom : EntryRoom.Statement := by
   intro ps T o C ho hres hT hag htop hnd
-  have S := SnocLink.of C ho hres hT hag hnd
+  have S := SnocLink.of (fun P hP => (C P hP).toI) ho hres hT hag hnd
   have hmain := Run.linkRen_main S.run (s := T.s) (out := T.out) (by simp) (by simp) ⟨T.passes, by simp⟩ htop
   exact S.openBound_le htop (by simpa using hmain)
 

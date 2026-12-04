@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Core.Iface
+public import Millipede.Top.ModSrcI
 public import Millipede.Link.SrcConv
 
 @[expose] public section
@@ -34,35 +34,9 @@ than computed from a body.
   function's types and convention and the function's obligations follow from its precondition.
 -/
 
-namespace Millipede.Comp.X64
+namespace Millipede.IfaceConv
 
-open Millipede.Flat
-
-/-- An interface with the split of its Core result into the declared result, which the caller
-receives, and the final values of the `&mut` parameters, which stay at their addresses. A function
-without `&mut` parameters has no final values and its declared result is its whole Core result.
-This is data. -/
-structure IfaceConv where
-  /-- the interface -/
-  decl : IfaceDecl
-  /-- the declared result type -/
-  res : Ty
-  /-- the types of the `&mut` parameters, in parameter order -/
-  outs : List Ty
-  /-- the declared result and the `&mut` parameters' final values of a Core result -/
-  split : decl.fsig.ret.carrier → res.carrier × (Ty.tup outs).carrier
-
-namespace IfaceConv
-
-/-- The convention of an interface whose function has no `&mut` parameter: the declared result is
-the whole Core result. -/
-def ofValue (d : IfaceDecl) : IfaceConv := ⟨d, d.fsig.ret, [], fun v => (v, ())⟩
-
-/-- The convention of an interface of a function with reference parameters, whose Core result is the
-pair of the declared result `r` and the tuple of the `&mut` parameters' final values of types `os`. -/
-def ofRef (d : IfaceDecl) {r : Ty} {os : List Ty} (hret : d.fsig.ret = .pair r (.tup os)) :
-    IfaceConv :=
-  ⟨d, r, os, fun v => cast (congrArg Ty.carrier hret) v⟩
+open Millipede.Flat Millipede.Comp.X64
 
 variable (x : IfaceConv)
 
@@ -106,7 +80,25 @@ def RetAt (v : x.res.carrier) (rp : UInt64) (out : Outcome) : Prop :=
   | .ptr => out.rets = [rp] ∧ RefDenotes out.bytes x.res rp.toNat v
   | .none => out.rets = []
 
-end IfaceConv
+/-- The convention of the importer's interface `d` that the exporter's convention `x` gives, when
+the exporter's interface implies `d`: the same split, read through the equal result types. -/
+def transport (x : IfaceConv) (d : IfaceDecl) (h : x.decl.Implies d) : IfaceConv :=
+  ⟨d, x.res, x.outs, fun v => x.split (cast (congrArg Ty.carrier h.ret.symm) v)⟩
+
+/-- The meaning of the exporter's interface read as a meaning of the importer's interface `d`, when
+the exporter's interface implies `d`: the arguments and the result cross the equal types. -/
+def transportSem (x : IfaceConv) {d : IfaceDecl} (h : x.decl.Implies d)
+    (sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) :
+    Oracle → Env d.fsig.params → World → d.fsig.ret.carrier × World :=
+  fun oracle env w =>
+    let r := sem oracle (cast (congrArg Env h.params.symm) env) w
+    (cast (congrArg Ty.carrier h.ret) r.1, r.2)
+
+end Millipede.IfaceConv
+
+namespace Millipede.Comp.X64
+
+open Millipede.Flat
 
 /-- The outcome `out` of a call with parameter words `ws`, result address `rp` and memory `h` holds
 the Core result `r` under the convention `x`. The outcome's world is the result's world. When that
@@ -171,20 +163,6 @@ theorem ImpIface.mono {k : Nat} {x : IfaceConv}
     Nat.le_trans h.stack hs⟩
 
 /-! ## Transport along `IfaceDecl.Implies` -/
-
-/-- The convention of the importer's interface `d` that the exporter's convention `x` gives, when
-the exporter's interface implies `d`: the same split, read through the equal result types. -/
-def IfaceConv.transport (x : IfaceConv) (d : IfaceDecl) (h : x.decl.Implies d) : IfaceConv :=
-  ⟨d, x.res, x.outs, fun v => x.split (cast (congrArg Ty.carrier h.ret.symm) v)⟩
-
-/-- The meaning of the exporter's interface read as a meaning of the importer's interface `d`, when
-the exporter's interface implies `d`: the arguments and the result cross the equal types. -/
-def IfaceConv.transportSem (x : IfaceConv) {d : IfaceDecl} (h : x.decl.Implies d)
-    (sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) :
-    Oracle → Env d.fsig.params → World → d.fsig.ret.carrier × World :=
-  fun oracle env w =>
-    let r := sem oracle (cast (congrArg Env h.params.symm) env) w
-    (cast (congrArg Ty.carrier h.ret) r.1, r.2)
 
 /-- An import that meets the exporter's interface meets the importer's interface `d` that it
 implies, with the meaning read through the equal types. The two interfaces have the same types and

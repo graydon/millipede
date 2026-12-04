@@ -345,6 +345,8 @@ public import Millipede.Link.Iface
 public import Millipede.Link.IfaceExport
 public import Millipede.Link.IfaceImp
 public import Millipede.Link.HeadlineI
+public import Millipede.Link.LinkPlacedI
+public import Millipede.Link.LinkComposeI
 public import Millipede.Core.StackSig
 public import Millipede.Top.ModSrcI
 public import Millipede.Top.ModFrontI

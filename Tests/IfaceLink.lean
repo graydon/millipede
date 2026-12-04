@@ -57,6 +57,7 @@ def libI : ModSrcI where
   root := none
   cImports := []
   decls := []
+  stubs := .nil
 
 /-- The module that imports `bump` by its interface alone. -/
 def useI : ModSrcI where
@@ -68,6 +69,7 @@ def useI : ModSrcI where
   root := none
   cImports := []
   decls := []
+  stubs := .cons (.val ((), (0, ()))) .nil
 
 /-- An environment of no functions is the empty one. -/
 theorem nil_eq (a : FEnv []) : a = .nil := by cases a; rfl

@@ -60,7 +60,7 @@ theorem linkRun_of_linkInOrder {T : Tgt} {ms : List Mod.Out} {img : Image}
 /-- The object of a compiled module's function `j` defines exactly the name of that function of
 the module's code. The emit assembles each selected function on its own and renames the object's
 names as it renames the code. -/
-theorem Part.fobj_symbols {P : Part} (C : P.Compiled) {j : Nat} {f : Asm.Fn Millipede.X64.arch}
+theorem Part.fobj_symbols {P : Part} (C : P.CompiledI) {j : Nat} {f : Asm.Fn Millipede.X64.arch}
     (hf : P.asm.funs[j]? = some f) :
     ∃ ob, P.out.fobjs[j]? = some ob ∧ ob.symbols.map (·.name) = [f.name] := by
   obtain ⟨sel, hsel, hfo, -, -, -⟩ := C.run.emit_inv
@@ -102,7 +102,7 @@ theorem asm_of_mem_modulesOf :
 of that name. The entry function reaches itself, so the link keeps its object, which defines the
 function's name. -/
 theorem LinkRun.entry_defined {T : Part} {ps : List Part} {Tg : Tgt} {objs : List Obj} {sz : Nat}
-    {img : Image} (hrun : LinkRun Tg (outsOf (ps ++ [T])) objs sz img) (C : T.Compiled)
+    {img : Image} (hrun : LinkRun Tg (outsOf (ps ++ [T])) objs sz img) (C : T.CompiledI)
     (htop : T.s.top.isSome = true) (hname : T.name T.s.fns.length = entrySym) :
     ∃ f ∈ (linkedProg (ps ++ [T]) objs).funs, f.name = entrySym := by
   obtain ⟨main, hm, hk, rfl, -, -, -, -⟩ := hrun
@@ -138,7 +138,7 @@ because the link refuses a left-out function whose name a linked object defines 
 of a function defines exactly its name, so `Run.objectsKept` applies with no renaming. -/
 theorem LinkRun.objects {parts : List Part} {o : Compile.Options} {objs : List Obj} {sz : Nat}
     {img : Image} (hrun : LinkRun (x64Tgt o) (outsOf parts) objs sz img)
-    (C : ∀ P ∈ parts, P.Compiled) (ho : ∀ P ∈ parts, P.o = o)
+    (C : ∀ P ∈ parts, P.CompiledI) (ho : ∀ P ∈ parts, P.o = o)
     (R : Run (x64Tgt o) o (srcsOf parts) (outsOf parts) (pssOf parts)) :
     Asm.ObjectsOf Millipede.X64.asm (linkedProg parts objs) objs := by
   obtain ⟨main, -, -, rfl, hn, hdrop, -, -⟩ := hrun
@@ -240,7 +240,7 @@ available after the modules before `m`, when the link's import check passed and 
 in order. The check finds the export of the import's name in a module before `m`, which is not the
 entry module, so the export returns at most two words, has an instruction bound and is not the
 entry function, and is therefore one of that module's contracts. -/
-theorem imports_avail {ps : List Part} {T : Part} (C : ∀ P ∈ T :: ps, P.Compiled)
+theorem imports_avail {ps : List Part} {T : Part} (C : ∀ P ∈ T :: ps, P.CompiledI)
     (ht : ∀ P ∈ ps, P.s.top = none) (himp : ImportsChecked (ps ++ [T]))
     (hord : inOrder (outsOf (ps ++ [T]))
       (fun n => ((mapOfList (expList (outsOf (ps ++ [T]))))[n]?).map (·.1)) = true) :
@@ -295,7 +295,7 @@ theorem imports_avail {ps : List Part} {T : Part} (C : ∀ P ∈ T :: ps, P.Comp
   exact availOf_append _ _ _ _ hin
 
 /-- The entry symbol names the entry function of a compiled module that holds it. -/
-theorem Part.entry_name {T : Part} (C : T.Compiled) (htop : T.s.top.isSome = true) :
+theorem Part.entry_name {T : Part} (C : T.CompiledI) (htop : T.s.top.isSome = true) :
     T.name T.s.fns.length = entrySym := by
   obtain ⟨⟨mn, fr, M⟩, h⟩ := Option.isSome_iff_exists.1 htop
   have hn : (T.out.exports.map (·.name))[T.s.fns.length]? = some entrySym := by
@@ -340,7 +340,7 @@ theorem defAddr_of_link {cfg : Link.Config} {objs : List Obj} {img : Image}
 the link compares each module's recorded target and options with its own, and a compiled module
 records the options of its compile. -/
 theorem opts_of_linkInOrder {parts : List Part} {o : Compile.Options} {img : Image}
-    (hli : linkInOrder (x64Tgt o) (outsOf parts) = .ok img) (C : ∀ P ∈ parts, P.Compiled) :
+    (hli : linkInOrder (x64Tgt o) (outsOf parts) = .ok img) (C : ∀ P ∈ parts, P.CompiledI) :
     ∀ P ∈ parts, P.o = o := by
   intro P hP
   have h := ((linkInOrder_run hli).1 P.out (List.mem_map_of_mem hP)).1
@@ -356,7 +356,7 @@ options (`opts_of_linkInOrder`), and the run of the linker gives the entry funct
 the objects (`LinkRun`). A module function whose symbol the link defines is in `linkedProg` by its
 definition. -/
 theorem LinkFacts.of_linkInOrder {o : Compile.Options} {ps : List Part} {T : Part} {img : Image}
-    {bs : List UInt8} (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none)
+    {bs : List UInt8} (C : ∀ P ∈ T :: ps, P.CompiledI) (ht : ∀ P ∈ ps, P.s.top = none)
     (htop : T.s.top.isSome = true) (hli : linkInOrder (x64Tgt o) (outsOf (ps ++ [T])) = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs) :
     ∃ objs sz, LinkFacts ps T o (linkedProg (ps ++ [T]) objs) objs entrySym sz img bs := by
@@ -442,7 +442,7 @@ theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top 
     (hw : x64Linux.fmt.write img = .ok bs) :
     SoundFor x64Linux pT bs := by
   have C : ∀ P ∈ T :: ps, P.Compiled := fun P hP => (hc P hP).compiled
-  obtain ⟨objs, sz, L⟩ := LinkFacts.of_linkInOrder C ht htop hli hw
+  obtain ⟨objs, sz, L⟩ := LinkFacts.of_linkInOrder (fun P hP => (C P hP).toI) ht htop hli hw
   exact linkModules o modOf top extrasOf pT partsT ps T _ objs entrySym sz img bs hsplit hT hs hcoh C
     ht htop hsrc L
 

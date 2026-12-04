@@ -133,7 +133,7 @@ theorem Part.ren_mem {T : Part} (hs : T.Selected) {j : Nat} {r : SelFn} (hr : T.
   exact ⟨r, List.mem_of_getElem? hr, rfl⟩
 
 /-- A compiled module selects as many own functions as it exports. -/
-theorem Part.sel_length {T : Part} (C : T.Compiled) : T.sel.length = T.out.exports.length := by
+theorem Part.sel_length {T : Part} (C : T.CompiledI) : T.sel.length = T.out.exports.length := by
   have L := (PassFacts.of C.run.passes).lengths
   have hsl : T.sel.length = T.passes.p.length := (length_mapM_ok C.sel).trans List.length_zipIdx
   rw [hsl, C.run.exports.choose_spec]
@@ -141,12 +141,12 @@ theorem Part.sel_length {T : Part} (C : T.Compiled) : T.sel.length = T.out.expor
   omega
 
 /-- The selected own function `j` of a compiled module has an export `j`. -/
-theorem Part.export_of_sel {T : Part} (C : T.Compiled) {j : Nat} {r : SelFn}
+theorem Part.export_of_sel {T : Part} (C : T.CompiledI) {j : Nat} {r : SelFn}
     (hr : T.sel[j]? = some r) : ∃ sg, T.out.exports[j]? = some sg :=
   ⟨_, List.getElem?_eq_getElem (by have := (List.getElem?_eq_some_iff.1 hr).1; rw [← Part.sel_length C]; exact this)⟩
 
 /-- The name of a selected own function of a compiled module is one of its exported names. -/
-theorem Part.name_mem {T : Part} (C : T.Compiled) {j : Nat} {r : SelFn} (hr : T.sel[j]? = some r) :
+theorem Part.name_mem {T : Part} (C : T.CompiledI) {j : Nat} {r : SelFn} (hr : T.sel[j]? = some r) :
     T.name j ∈ T.out.exports.map (·.name) := by
   obtain ⟨sg, hsg⟩ := Part.export_of_sel C hr
   rw [Part.name_eq hsg]
@@ -174,7 +174,7 @@ the code of two of them. The own functions of the modules have distinct names, a
 functions with distinct names at disjoint ranges (`Asm.link_fn_disjoint`) that fit below `2^64`. -/
 theorem link_sites_sep {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {cfg : Link.Config}
     {img : Image} (hA : Asm.ObjectsOf Millipede.X64.asm A objs) (hk : Link.link cfg objs = .ok img) :
-    ∀ qs : List Part, (∀ P ∈ qs, P.Compiled) →
+    ∀ qs : List Part, (∀ P ∈ qs, P.CompiledI) →
       (∀ P ∈ qs, ∀ f ∈ P.asm.funs, ∀ a,
         Link.defAddr (Link.layout cfg objs) objs f.name = some a → f ∈ A.funs) →
       (qs.flatMap fun P => P.out.exports.map (·.name)).Nodup →
@@ -362,7 +362,7 @@ theorem asm_mem_modulesOf : ∀ (avail : List Export) (ps : List Part), ∀ P �
 positive size of its code do and its exported names are distinct. The proof: a function of
 positive size of the selected program is an own function, because an import's stub has no code,
 and the symbol of own function `j` is the name of its export `j`. -/
-theorem Part.ownDistinct {T : Part} (C : T.Compiled) (hnd : (T.out.exports.map (·.name)).Nodup)
+theorem Part.ownDistinct {T : Part} (C : T.CompiledI) (hnd : (T.out.exports.map (·.name)).Nodup)
     {symTab : String → Option UInt64}
     (hS : ∀ f ∈ T.asm.funs, ∀ g ∈ T.asm.funs, f.name ≠ g.name →
       0 < Asm.seqSize Millipede.X64.arch f.code → 0 < Asm.seqSize Millipede.X64.arch g.code →
@@ -431,7 +431,7 @@ theorem link_avail_holds {ps later : List Part} {o : Compile.Options}
     fun m h P hP => ⟨loaded_sub h.1 (hfuns P (sub P hP)) (hdata P hP), h.2⟩
   -- the link places each module's own functions at distinct addresses
   have hdist : ∀ P ∈ ps, Sel.OwnDistinct (viewP P.out P.passes) P.selProg (P.symAt symTab) :=
-    fun P hP => Part.ownDistinct (C P (sub P hP))
+    fun P hP => Part.ownDistinct (C P (sub P hP)).toI
       (nodup_of_mem_flatMap (f := fun P => P.out.exports.map (·.name)) hnd (sub P hP))
       fun f hf g hg hne hfs hgs a b ha hb =>
         Asm.link_fn_addr_ne Millipede.X64.asmLaws hA hk (hfuns P (sub P hP) f hf a ha)
@@ -439,7 +439,7 @@ theorem link_avail_holds {ps later : List Part} {o : Compile.Options}
   -- each import whose symbol is defined runs outside its importer's code and every available
   -- contract outside `later`'s
   have hquiet := link_quiet C ho hag hst hre later [] ps (fun P hP => ⟨sub P hP, ht P hP⟩) hl hdist
-    (link_sites_sep hA hk (ps ++ later) C hfuns hnd) (by simp) hres (by simp)
+    (link_sites_sep hA hk (ps ++ later) (fun P hP => (C P hP).toI) hfuns hnd) (by simp) hres (by simp)
   refine fun e he => ⟨link_holds [] ps hres (fun N hN himps => ?_) (by simp) e he, hquiet.2 e he⟩
   obtain ⟨P', hP', hNP, hlen, hsh, hq'⟩ := hquiet.1 N hN
   have hpl : P'.Placed N.imps symTab Ctx := { distinct := hdist P' hP', quiet := hq' }
@@ -530,7 +530,7 @@ theorem link_sound_entry {p : Program} {ps : List Part}
   -- the link places the entry module
   have hpl : T.Placed (topImps ps T) (linkSyms objs entry sz)
       (fun m => A.Loaded (linkSyms objs entry sz) m ∧ m.WxorX) :=
-    { distinct := Part.ownDistinct (C T List.mem_cons_self)
+    { distinct := Part.ownDistinct (C T List.mem_cons_self).toI
         (nodup_of_mem_flatMap (f := fun P : Part => P.out.exports.map (·.name)) hnd
           (List.mem_append_right _ (List.mem_singleton_self _))) hdist
       quiet := fun e he => (hall e (himps e he)).2.mono fun t h => by simpa [sitesOf, Part.site] using h }

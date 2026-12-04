@@ -200,7 +200,7 @@ linker's facts: the link is `Mod.linkInOrder` (`linkInOrder_of_linkImage`), whos
 facts (`LinkFacts.of_linkInOrder`). -/
 theorem buildLink : BuildLink.Statement := by
   intro o ps T img bs C htop ht hb hli hw
-  obtain ⟨objs, sz, L⟩ := LinkFacts.of_linkInOrder (fun P hP => (C P hP).2) ht htop
+  obtain ⟨objs, sz, L⟩ := LinkFacts.of_linkInOrder (fun P hP => (C P hP).2.toI) ht htop
     (linkInOrder_of_linkImage hb hli) hw
   exact ⟨_, objs, entrySym, sz, L⟩
 
@@ -326,7 +326,7 @@ theorem PartBuilt.exports {o : Compile.Options} {m : ModSrc} {sigs : String → 
   obtain ⟨s, hf, hs, -⟩ := B.front
   obtain ⟨fn, hfn, rfl⟩ := (Mod.front_names hf).2.2.2 hr n hn
   have hmem : fn.name ∈ P.out.exports.map (·.name) := by
-    rw [Part.outs_names B.compiled, hs]
+    rw [Part.outs_names B.compiled.toI, hs]
     exact List.mem_map.2 ⟨Lin.linFn fn, List.mem_append_left _ (List.mem_map_of_mem hfn), rfl⟩
   simpa using hmem
 
@@ -396,7 +396,7 @@ theorem buildResolves {o : Compile.Options} {ms : List ModSrc} {parts : List Par
   obtain ⟨sg', hsg'⟩ : ∃ sg', Q.out.exports[j]? = some sg' := by
     refine ⟨_, List.getElem?_eq_getElem ?_⟩
     have L := (PassFacts.of CQ.run.passes).lengths
-    have := congrArg List.length (Part.outs_names CQ)
+    have := congrArg List.length (Part.outs_names CQ.toI)
     simp only [List.length_map] at this
     have := (List.getElem?_eq_some_iff.1 hfn).1
     omega
@@ -513,9 +513,9 @@ theorem buildSrcLink {o : Compile.Options} {ms : List ModSrc}
   have hord := (linkInOrder_run hli).2.2.2.1
   obtain ⟨-, hnd, himp, -⟩ := linkInOrder_run hli
   have C' : ∀ P ∈ ps ++ [T], P.Compiled := fun P hP => C P (mem_snoc.1 hP)
-  have ho := opts_of_linkInOrder hli C'
+  have ho := opts_of_linkInOrder hli (fun P hP => (C' P hP).toI)
   have hag := sigsAgree_of_link himp hnd
-  have hav := imports_avail C ht himp hord
+  have hav := imports_avail (fun P hP => (C P hP).toI) ht himp hord
   -- each module of the link is a compiled part with one import per signature
   have hget : ∀ {m : Nat} {P : Part} {imps : List Export}, (linkMods (ps ++ [T]))[m]? = some (P, imps) →
       P ∈ ps ++ [T] ∧ imps = P.out.imports.map (resolve (availOf [] ((ps ++ [T]).take m))) := by

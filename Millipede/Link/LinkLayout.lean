@@ -354,7 +354,7 @@ theorem insSigs_outs : ∀ (outs : List Mod.Out) (h : Std.HashMap String Mod.Sig
     · obtain ⟨y, hy, -⟩ := key (.inr hs); right; simp [hy]
 
 /-- Each signature that a compiled module exports carries the name of its own function. -/
-theorem Part.outs_names {P : Part} (C : P.Compiled) :
+theorem Part.outs_names {P : Part} (C : P.CompiledI) :
     P.out.exports.map (·.name) = P.s.lin.map (·.name) := by
   have L := (PassFacts.of C.run.passes).lengths
   rw [C.run.exports.choose_spec, expsOf_names L.2.1 L.2.2.1]
@@ -372,7 +372,7 @@ abbrev pssOf (parts : List Part) : List Passes := parts.map (·.passes)
 /-- Each signature of a compiled module names, among the modules before it, a function whose
 signature it is, when the modules' signatures agree and each import names an export of a module
 before it. -/
-theorem parts_imports {parts : List Part} (C : ∀ P ∈ parts, P.Compiled) (hag : SigsAgree parts)
+theorem parts_imports {parts : List Part} (C : ∀ P ∈ parts, P.CompiledI) (hag : SigsAgree parts)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
       ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
     {m : Nat} {P : Part} (hP : parts[m]? = some P) {g : Nat} {sg : Mod.Sig}
@@ -426,7 +426,7 @@ theorem parts_imports {parts : List Part} (C : ∀ P ∈ parts, P.Compiled) (hag
 /-- Modules compiled one at a time under one set of options are the modules of a run of the module
 compiles, when their signatures agree and each import names an export of a module before it, as
 the linker checks. -/
-theorem Run.of_parts {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ parts, P.Compiled)
+theorem Run.of_parts {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ parts, P.CompiledI)
     (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
       ∃ e ∈ availOf [] (parts.take m), e.name = sg.name) :

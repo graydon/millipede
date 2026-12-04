@@ -38,6 +38,27 @@ namespace Millipede.Comp.X64
 
 open Millipede.Mod
 
+/-- What the link theorems read of a compiled module beyond its compile, for a module whose
+exports may take references (proof-only evidence). The compile ran, and its selection gave `sel`.
+Every location live at an export's entry is the pinned location of one of its argument words. Each
+export has at most six argument words, the constant of each export's bound is `cgOf` of the
+module's potentials, and each function's convention is the one its signature records. -/
+structure Part.CompiledI (P : Part) : Prop where
+  /-- the module compile ran on the part's unit and gave its output and passes -/
+  run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes
+  /-- the selection of the module's functions gave the part's selected functions -/
+  sel : P.Selected
+  /-- every location live at a function's entry is the pinned location of an argument word -/
+  live : ∀ j x, x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0 →
+    ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0
+  /-- each export has at most six argument words -/
+  ar : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → P.ar j ≤ 6
+  /-- the constant of each export's bound is `cgOf` of the module's potentials -/
+  cg : P.cg = P.cgOf P.passes.pot.get
+  /-- each function's convention is the one its signature records, and the default one for a
+  function past the signatures -/
+  conv : P.conv = fun j => ((P.out.exports[j]?).map Mod.Sig.conv).getD {}
+
 /-- What the link theorems read of a compiled module beyond its compile (proof-only evidence).
 The compile ran, and its selection gave `P.sel`. Every location live
 at an export's entry is the pinned location of one of its argument words. Each export has at most
@@ -56,6 +77,10 @@ structure Part.Compiled (P : Part) : Prop where
   /-- every function of a module without the entry function takes only words, which is what the
   contracts of its exports cover -/
   words : P.s.top = none → P.Words
+
+/-- A compiled module whose library exports take only words is a compiled module. -/
+theorem Part.Compiled.toI {P : Part} (C : P.Compiled) : P.CompiledI :=
+  ⟨C.run, C.sel, C.live, C.ar, C.cg, C.conv⟩
 
 /-- The part of the x64 compile of module `s` under options `o` that returned `out` (data). It
 reruns the compile's passes and selection, takes as the argument words of function `j` its words

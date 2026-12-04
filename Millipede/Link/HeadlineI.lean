@@ -17,14 +17,14 @@ of the two interfaces, and it meets the imports' postconditions. `linkSems` is t
 `LinkMeaning` says what it is, and each module's theorems are used at it, so the proof of the link
 reads each body only inside its own module's theorems.
 
-`modulesI_sound` says that modules compiled by a body-free build, whose sources fit together and
-whose last module holds a root that the program `p` is at the link's meaning (`RootOfI`), linked by
-`Mod.linkImage` and written as an ELF file, give bytes sound for `p`. It takes two open statements:
-`BuildISim.Statement`, what one compile gives, and `LinkComposeI.Statement`, the machine half of the
-link, which places the compiled modules and runs the root module at the link's meaning.
+`LinkComposeI.Statement` is the machine half of the link: modules compiled by a body-free build,
+whose last module holds a root that the program `p` is at a meaning of the link (`RootOfI`), linked by
+`Mod.linkImage` and written as an ELF file, give bytes sound for `p`. Link/LinkComposeI.lean proves it
+and states the headline `modulesI_sound` at the meaning `linkSems`.
 
 ## Theorem map
 
+- `FEnv.AllOf.mono_mem`: a property of each member of an environment gives a weaker one.
 - `FnMeets.transport`: a meaning that meets the exporter's interface meets every interface it
   implies, read across the equal types.
 - `FEnv.ofMem` and `FEnv.ofMem_meets`: an environment built one member per interface meets the
@@ -37,8 +37,6 @@ link, which places the compiled modules and runs the root module at the link's m
   `ExportRealizes.iface`.
 - `ImpsIface.of_allOf` and `LinkMeaning.impsIface`: at a meaning of the link, every import of a module
   has such a machine import, from `MeansExport.realizes`, which the machine half of the link needs.
-- `modulesI_sound`: the headline, from `BuildISim.Statement`, `LinkComposeI.Statement` and the
-  two above.
 -/
 
 namespace Millipede.Comp.X64
@@ -225,12 +223,15 @@ theorem MeansExport.realizes {x : IfaceConv}
   obtain ⟨ex, hex, hn, cost, stack, hk⟩ := (hR e he).iface hRe.1
   exact ⟨ex, hex, hn, cost, stack, fun k => ImpIface.of_resolves hRe (hk k)⟩
 
-/-- A property of each member of an environment gives every weaker one. -/
-theorem FEnv.AllOf.mono {P Q : ∀ x : IfaceConv, (Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) → Prop}
-    (hPQ : ∀ x f, P x f → Q x f) :
-    {xs : List IfaceConv} → {sems : Oracle → FEnv (IfaceConv.sigs xs)} → FEnv.AllOf P xs sems → FEnv.AllOf Q xs sems
-  | [], _, _ => trivial
-  | _ :: _, _, ⟨h, hs⟩ => ⟨hPQ _ _ h, FEnv.AllOf.mono hPQ hs⟩
+/-- A property of each member of an environment of interfaces `xs` gives every weaker one that may
+read that the interface is among `xs`. -/
+theorem FEnv.AllOf.mono_mem
+    {P Q : ∀ x : IfaceConv, (Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) → Prop} :
+    {xs : List IfaceConv} → (∀ x ∈ xs, ∀ f, P x f → Q x f) → {sems : Oracle → FEnv (IfaceConv.sigs xs)} →
+      FEnv.AllOf P xs sems → FEnv.AllOf Q xs sems
+  | [], _, _, _ => trivial
+  | _ :: _, hPQ, _, ⟨h, hs⟩ =>
+    ⟨hPQ _ List.mem_cons_self _ h, FEnv.AllOf.mono_mem (fun x hx => hPQ x (List.mem_cons_of_mem _ hx)) hs⟩
 
 /-- Imports each of which has a machine export of its name among `imps` that meets its interface at
 its member's meaning, within some bounds, meet the interfaces within the bounds that those give. -/
@@ -259,7 +260,7 @@ theorem LinkMeaning.impsIface {ms : List ModSrcI}
     (hsub : ∀ j (hj : j < i), ∀ ex ∈ (moduleOf (parts j (Nat.lt_trans hj hi)) (impsOf j)).exps, ex ∈ imps)
     (k : Nat) : ∃ costs stacks : CostEnv (IfaceConv.sigs ms[i].imports),
       ImpsIface k imps ms[i].imports (S i hi) costs stacks := by
-  refine ImpsIface.of_allOf k imps _ _ (FEnv.AllOf.mono (fun x f hx => ?_) (hS i hi))
+  refine ImpsIface.of_allOf k imps _ _ (FEnv.AllOf.mono_mem (fun x _ f hx => ?_) (hS i hi))
   obtain ⟨j, hj, hM⟩ := hx
   obtain ⟨ex, hex, hn, cost, stack, hk⟩ := hM.realizes (hR j hj)
   exact ⟨ex, hsub j hj ex hex, hn, cost, stack, hk k⟩
@@ -280,13 +281,15 @@ structure ModulesBuiltI (build : ModSrcI → (String → Option Mod.Sig) → Exc
 
 /-- The last of the modules `ms` holds a root that program `p` is at every meaning of the link
 (proof-only evidence): `p` has the root's events at every `LinkMeaning`, and its step bounds cover
-the root's at the library's bounds over every bounds of the imports. -/
+the root's, and its stack bound the root's, at the library's bounds over every bounds of the
+imports. -/
 structure RootOfI (ms : List ModSrcI) (p : Program) : Prop where
   /-- the last module holds a root that `p` runs as at every meaning of the link -/
   last : ∃ (i : Nat) (hi : i < ms.length) (r : LibRootI ms[i].ownSigs), i + 1 = ms.length ∧
     ms[i].root = some r ∧
-    ∀ S, LinkMeaning ms S → ∀ costs : CostEnv (IfaceConv.sigs ms[i].imports),
-      RootIs r (fun oracle => ms[i].own.sem oracle (S i hi oracle)) (ms[i].own.cost Millipede.X64.costModel costs) p
+    ∀ S, LinkMeaning ms S → ∀ costs stacks : CostEnv (IfaceConv.sigs ms[i].imports),
+      RootIs r (fun oracle => ms[i].own.sem oracle (S i hi oracle)) (ms[i].own.cost Millipede.X64.costModel costs)
+        (ms[i].own.stacks x64Linux.frameModel stacks.ceils) p
   /-- the program's obligations hold -/
   safe : p.Safe
 
@@ -295,7 +298,7 @@ each a compiled part with `ModuleSimI`, under a meaning of the link at which eve
 meet their postconditions, with the last module's root a program `p` at that meaning, linked by
 `Mod.linkImage` and written as an ELF file, give bytes sound for `p`. It places each module's
 machine imports at the exports of the earlier modules, which realize their meanings
-(`ExportRealizes.iface`), and runs the root module by `RootRuns`. It is open. -/
+(`ExportRealizes.iface`), and runs the root module by `RootRuns`. `linkComposeI` proves it. -/
 def LinkComposeI.Statement : Prop :=
   ∀ (o : Compile.Options) (build : ModSrcI → (String → Option Mod.Sig) → Except String Mod.Out)
     (ms : List ModSrcI) (outs : List Mod.Out) (p : Program) (img : Image) (bs : List UInt8)
@@ -304,19 +307,5 @@ def LinkComposeI.Statement : Prop :=
     (∀ i hi oracle, (S i hi oracle).Meets ms[i].posts) → RootOfI ms p →
     Mod.linkImage (Mod.x64Tgt o) outs = .ok img → x64Linux.fmt.write img = .ok bs →
     SoundFor x64Linux p bs
-
-/-- Modules compiled one at a time by a body-free build, whose sources fit together and whose last
-module holds a root that `p` is at the link's meaning, linked by `Mod.linkImage` and written as an
-ELF file, give bytes sound for `p`. The link's meaning `linkSems` composes the modules in link order
-and meets every module's imports' postconditions (`linkSems_meets`, `linkSems_meaning`), and the
-machine half of the link (`LinkComposeI.Statement`) and what each compile gives
-(`BuildISim.Statement`) do the rest. -/
-theorem modulesI_sound (hC : LinkComposeI.Statement) {o : Compile.Options}
-    {build : ModSrcI → (String → Option Mod.Sig) → Except String Mod.Out} (hB : BuildISim.Statement o build)
-    {ms : List ModSrcI} {outs : List Mod.Out} {p : Program} {img : Image} {bs : List UInt8}
-    (hb : ModulesBuiltI build ms outs) (hroot : RootOfI ms p) (hl : LinkSrcI ms)
-    (himg : Mod.linkImage (Mod.x64Tgt o) outs = .ok img) (hw : x64Linux.fmt.write img = .ok bs) :
-    SoundFor x64Linux p bs :=
-  hC o build ms outs p img bs (linkSems hl) hB hb hl (linkSems_meaning hl) (linkSems_meets hl) hroot himg hw
 
 end Millipede.Comp.X64

@@ -108,7 +108,7 @@ theorem Start.ownDistinct {T : Part} {imps : List Export} {symTab : String → O
     {entry : String} {sz : Nat} {s₀ : MState Millipede.X64.Regs} (C : T.Compiled)
     (hnd : (T.out.exports.map (·.name)).Nodup) (S : Start (entryModule T imps) symTab entry sz s₀) :
     Sel.OwnDistinct (viewP T.out T.passes) T.selProg (T.symAt symTab) :=
-  Part.ownDistinct C hnd S.distinct
+  Part.ownDistinct C.toI hnd S.distinct
 
 open Millipede.X64 in
 /-- The loader's start of the entry module is an `EStart` state of the module's view with the stack
