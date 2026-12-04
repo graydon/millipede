@@ -347,7 +347,7 @@ theorem cCall_stepL (H : CArm k c mb P A symTab lo N lf Ctx costModel Ct bt fns)
     first | exact hmo | simpa [Lin.Instr.memOk] using hmo
   -- the machine runs the call
   obtain ⟨r, es, n', m', hrun, hpos, hcnt, hres, hall, -⟩ :=
-    ccallSim k c mb P A symTab lo N Ctx (CodeAt A symTab) bt lf _ H.kc H.stable H.sel H.wf hbN
+    ccallSim k c mb Millipede.X64.alignOk Millipede.X64.alignMsg P A symTab lo N Ctx (CodeAt A symTab) bt lf _ H.kc H.stable H.sel H.wf hbN
       oracle m₀ u m t fn f a j x d args x.stack ag hc hM hRA
       (Millipede.X64.abi_align H.top H.callees H.bot hM (.inr ⟨_, _, _, _, _, _, hi⟩)) hi hkind
       hmo' hag (H.abi.abi x hx ag hag) (fun _ h => codeAt_of_ownSite h) hnot
