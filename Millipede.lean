@@ -206,6 +206,9 @@ public import Millipede.Compile.SlotBind
 public import Millipede.Compile.LowerTab
 public import Millipede.Compile.LowerTabProof
 public import Millipede.Compile.LowerTabFold
+public import Millipede.Compile.LowerSig
+public import Millipede.Compile.LowerTabSig
+public import Millipede.Compile.LowerSigSim
 public import Millipede.Compile.CostTab
 public import Millipede.Compile.WfTab
 public import Millipede.Opt.Calls
@@ -344,3 +347,4 @@ public import Millipede.Link.Iface
 public import Millipede.Link.IfaceExport
 public import Millipede.Link.IfaceImp
 public import Millipede.Link.HeadlineI
+public import Millipede.Core.StackSig

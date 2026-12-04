@@ -153,7 +153,11 @@ which writes one unit for each Lean module that declares a function of the progr
 whose functions and imported signatures are unchanged keeps its object and is relinked. When a
 module is compiled from its own source, the signature of each export records how each parameter arrives, as a word, a reference or a
 slice, and whether its result comes back in words, through a result pointer or not at all, so a
-caller in another module reads the calling convention without the function's body. That
+caller in another module reads the calling convention without the function's body. The convention
+is the one the export's types give, and the compiler refuses an export whose code would follow
+another, which happens when the body addresses a word parameter or computes a result of at most
+two words in a way that its code cannot return in registers, so an edit of a body never changes a
+signature. That
 compiler compiles an export with reference parameters in place, so a caller, in another module or in
 C, passes the address of each referent and the export writes its `&mut` referents there. It compiles
 every other export as a callee by value. An export ends with stores of zero into the padding of each

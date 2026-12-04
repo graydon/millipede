@@ -150,6 +150,7 @@ public import Tests.OptLib
 public import Tests.X64Abi
 public import Tests.CExtern
 public import Tests.LibProgram
+public import Tests.LowerSig
 public import Tests.LibClash
 public import Tests.Sep.Private
 public import Tests.StackOracle

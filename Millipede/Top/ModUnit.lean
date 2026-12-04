@@ -89,7 +89,7 @@ same refusals, and the front. -/
 def of (o : Compile.Options) (m : ModSrc) (prog : String × String := ("", ""))
     (thms : List String := []) : Except String ModUnit := do
   unless m.exports.all m.exportConvOk do
-    throw s!"module {m.name}: export {(m.exports.find? (!m.exportConvOk ·)).getD ""} has a slice parameter that its length does not follow"
+    throw (m.exportConvMsg ((m.exports.find? (!m.exportConvOk ·)).getD ""))
   let s ← Mod.front o m
   pure { name := m.name, opt := o.opt, src := s, blocks := blocksOf m, cImports := m.cImports,
          decls := m.decls, prog, thms }

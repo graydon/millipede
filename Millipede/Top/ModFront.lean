@@ -4,6 +4,7 @@ public import Millipede.Top.Modules
 public import Millipede.Top.ModTab
 public import Millipede.Extern.CExt
 public import Millipede.Compile.RefDef
+public import Millipede.Core.Iface
 public import Millipede.Compile.LowerPadCanon
 public import Millipede.Object.ModuleC
 
@@ -36,9 +37,12 @@ some of an array's cells. Every other export is compiled as a callee by value. I
 parameter that the function keeps in no frame slot arrives as the address of a copy that the
 caller makes, and a result without a word form comes back through the result pointer.
 
-Before the front, `Mod.build` refuses a module with a slice parameter that its length does not
-follow (`ModSrc.exportConvOk`) or with an import whose block exceeds the stack its signature
-records, and `Mod.build_fits` gives that every import's block fits (`ModSrc.ImportBlocksFit`).
+Before the front, `Mod.build` refuses a module with an export whose code would follow another
+convention than its types give, or with a slice parameter that its length does not follow
+(`ModSrc.exportConvOk`), or with an import whose block exceeds the stack its signature records.
+`Mod.build_conv` gives that every export of a compiled module has the convention of its types
+(`ModSrc.typeConvOf`), so a body edit that keeps an export's type keeps its signature, and
+`Mod.build_fits` gives that every import's block fits (`ModSrc.ImportBlocksFit`).
 The front refuses an export that may leave bytes Core does not fix in its caller's memory
 (`ModSrc.firstPadded`): a `&mut` referent or a result through memory whose padding its exit stores
 cannot zero, or a parameter copy with padding that the body writes, except a slice of cells
@@ -194,12 +198,39 @@ def ModSrc.firstPadded (m : ModSrc) : Option String :=
     | none => !((m.own.get? n).map fun g => (g.ret.data.shape.padFree || (!g.body.wordRet && g.ret.data.shape.padStatic)) &&
         g.copiesPadFree).getD false
 
-/-- Whether the export named `n` of module `m` has a convention the front compiles: an export with a
-reference view is compiled in place, and each of its slices must be followed by its length. -/
-def ModSrc.exportConvOk (m : ModSrc) (n : String) : Bool :=
+/-- The convention that the types of module `m`'s own function named `n` give it, which a caller in
+another module or in C reads off its signature: `SigConv.ofModes` of its reference view when it
+has one, and `SigConv.ofTypes` of its parameters and result otherwise. -/
+def ModSrc.typeConvOf (m : ModSrc) (n : String) : Option SigConv :=
   match m.refOf n with
-  | some d => ParamKind.lensFollow d.conv.kinds.reverse
-  | none => true
+  | some d => some (SigConv.ofModes d.modes d.ret)
+  | none => (m.own.get? n).map fun f => SigConv.ofTypes f.params f.ret
+
+/-- Whether the export named `n` of module `m` has a convention the front compiles. The convention
+its code follows (`ModSrc.convOf`) must be the one its types give (`ModSrc.typeConvOf`), so that a
+body edit that keeps the export's type keeps its signature, and an export with a reference view,
+which is compiled in place, must have each of its slices followed by its length. -/
+def ModSrc.exportConvOk (m : ModSrc) (n : String) : Bool :=
+  m.convOf n == m.typeConvOf n &&
+    match m.refOf n with
+    | some d => ParamKind.lensFollow d.conv.kinds.reverse
+    | none => true
+
+/-- The message of a refusal by `ModSrc.exportConvOk` of export `n` of module `m`. -/
+def ModSrc.exportConvMsg (m : ModSrc) (n : String) : String :=
+  if m.convOf n == m.typeConvOf n then
+    s!"module {m.name}: export {n} has a slice parameter that its length does not follow"
+  else
+    s!"module {m.name}: export {n} has a calling convention that its type does not give: its body \
+      addresses a word parameter, or computes a result of at most two words in a way its code cannot \
+      return in registers"
+
+/-- Every export of a module that passes `ModSrc.exportConvOk` has the convention its types give. -/
+theorem ModSrc.convOf_typed {m : ModSrc} (h : m.exports.all m.exportConvOk = true) {n : String}
+    (hn : n ∈ m.exports) : m.convOf n = m.typeConvOf n := by
+  have := List.all_eq_true.1 h n hn
+  simp only [ModSrc.exportConvOk, Bool.and_eq_true, beq_iff_eq] at this
+  exact this.1
 
 /-- The block that a call of import `f` of module `m` pushes: the block of its reference view when
 `m` records one, and the block of a call by value otherwise. -/
@@ -390,7 +421,7 @@ one that declares C functions with `Mod.compileC` against those declarations, wh
 `Mod.objectC` writes for the system linker. -/
 def build (o : Compile.Options) (m : ModSrc) (sigs : String → Option Sig) : Except String Out := do
   unless m.exports.all m.exportConvOk do
-    throw s!"module {m.name}: export {(m.exports.find? (!m.exportConvOk ·)).getD ""} has a slice parameter that its length does not follow"
+    throw (m.exportConvMsg ((m.exports.find? (!m.exportConvOk ·)).getD ""))
   if let some f := m.firstBlockOver sigs then
     throw s!"module {m.name}: the block that a call of import {f} pushes exceeds the stack its signature records"
   let s ← front o m
@@ -413,6 +444,36 @@ theorem build_fits {o : Compile.Options} {m : ModSrc} {sigs : String → Option 
     simp only [hw, hb, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
       ↓reduceIte, Bool.false_eq_true] at h <;> try cases h
   exact ModSrc.importBlocksFit_of hb
+
+/-- Every export of a module that `Mod.build` compiles has the convention its types give, so its
+recorded signature does not depend on its body. -/
+theorem build_conv {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
+    (h : build o m sigs = .ok out) {n : String} (hn : n ∈ m.exports) :
+    m.convOf n = m.typeConvOf n := by
+  unfold build at h
+  -- the first check refuses unless every export's convention is its types'
+  cases hw : m.exports.all m.exportConvOk
+  · simp only [hw, bind, Except.bind, throw, throwThe, MonadExceptOf.throw, ↓reduceIte,
+      Bool.false_eq_true] at h; cases h
+  · exact ModSrc.convOf_typed hw hn
+
+/-- An export by value of a module that `Mod.build` compiles has the convention
+`SigConv.ofTypes` of its parameters and result. -/
+theorem build_conv_ofTypes {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
+    (h : build o m sigs = .ok out) {g : FnDef} (hn : g.name ∈ m.exports) (hr : m.refOf g.name = none)
+    (hg : m.own.get? g.name = some g) : g.conv = SigConv.ofTypes g.params g.ret := by
+  have hc := build_conv h hn
+  simp only [ModSrc.convOf, ModSrc.typeConvOf, hr, hg, Option.map_some, Option.some.injEq] at hc
+  exact hc
+
+/-- An export with a reference view `d` of a module that `Mod.build` compiles has the convention
+`SigConv.ofModes` of its modes and result. -/
+theorem build_conv_ofModes {o : Compile.Options} {m : ModSrc} {sigs : String → Option Sig} {out : Out}
+    (h : build o m sigs = .ok out) {n : String} (hn : n ∈ m.exports) {d : RefDef}
+    (hr : m.refOf n = some d) : d.conv = SigConv.ofModes d.modes d.ret := by
+  have hc := build_conv h hn
+  simp only [ModSrc.convOf, ModSrc.typeConvOf, hr, Option.some.injEq] at hc
+  exact hc
 
 /-- The signature of each function that one of the compiled modules `outs` exports, from the first
 module that exports it. -/

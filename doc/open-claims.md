@@ -145,6 +145,17 @@ a theorem proves it or when it is listed here.
 affected.
 - A call that needs more than six argument words, counting its parameters and the hidden result
   pointer of a result larger than two words, is refused, as the lowering never passes arguments on the stack.
+- `Mod.build` refuses an export whose code would follow another convention than its types give
+  (`ModSrc.exportConvOk`, Millipede/Top/ModFront.lean). The lowering reads a callee's convention
+  off its body (`Exp.wordParam`, `Exp.wordRet`, Millipede/Compile/Lower.lean), so the refused
+  exports are those whose body addresses a one-word parameter among the first `FR - REXT`, whose
+  result of at most two words in frame slots or of no bytes is not computed into slots
+  (`Exp.Conf`), or whose result of at most two words is computed into slots but is not of a
+  slot type. The callee-side fix stores an addressed word parameter into its own block at entry,
+  loads a slot-type result from memory into its result words, and returns any other result
+  through the result pointer; it changes the callee code of `lowerM`'s `callB` arm and its
+  simulation `call_sim` (Millipede/Compile/LowerCalls.lean), the frame bounds of
+  Millipede/Compile/LowerStack.lean and the root entry of Millipede/Link/SrcRoot.lean.
 - A borrow of two places, the Core term `Exp.borrowMut2` (Millipede/Core/Exp.lean), is refused by
   `Exp.memOk` unless its place is two elements `p[i], p[j]` of a contiguous array or a view, because
   the lowering takes the two addresses from that place's address code.
@@ -285,13 +296,25 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   compiled by interface, which gives `modulesI_sound` its conclusion. It needs `BuildISim.Statement`
   and a `Part.Compiled` that admits exports with reference parameters, because its field `words`
   still asks every module without the entry function to take only words.
+- `LowerCallSig.Statement` — Millipede/Compile/LowerSigSim.lean — that the lowered call by signature
+  (`callSigCode`) simulates `.call m args` in an open run whose hook realizes the callee's meaning
+  (`SigHookSound`); the proof, which composes the argument passing of a plain call with
+  `MSimAt.hook_step`, is not written yet.
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
-meaning, a safety condition and a cost, but `Exp.stackBytes` counts nothing for them and the
-lowering of a term does not accept them. `mp def f` emits `f.lexp`, which calls by signature, next
+meaning, a safety condition and a cost. `Exp.stackBytes` counts nothing for them; `Exp.stackBytesSig`
+(Millipede/Core/StackSig.lean) counts the bytes a `StackEnv` gives each callee, but no stack theorem
+uses it yet. A cost environment (`CostEnv`) gives each callee one number, so a cost bound written over
+the arguments (`IfaceDecl.cost`) cannot be charged at a call: `Exp.exec` could read it at the
+call's arguments, but the static measure `Exp.cost` has no environment to read it at. `mp def f` emits `f.lexp`, which calls by signature, next
 to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone, but no module compile builds one yet. The lowering of a call still
 reads the callee's closed body for the layout of its parameters and result, and a program over a
 library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed program, so its
-stack and step bounds are the closed program's. Over libraries these gaps remain:
+stack and step bounds are the closed program's. `lowerTASig` (Millipede/Compile/LowerTabSig.lean) lowers a term
+over `fnSigs` with each `.call` as a call of the callee's symbol by its convention (`lowerCallSig`),
+but no module compile uses it yet, no theorem relates it to `lowerTA`, and it does not lower a
+`callRef` by signature, whose code it leaves empty (`Exp.callRefFree` must hold). `addFnSig` makes a
+function of the module that is entered and returns by its convention whatever its body chooses; no
+theorem describes it. Over libraries these gaps remain:
 - no stack measure of a library exists, so inlining a call by signature has no stack theorem; it admits only bodies
   that `inlFits` accepts;
 - a `callRef` by signature is not inlined;

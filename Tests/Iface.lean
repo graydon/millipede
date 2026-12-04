@@ -2,6 +2,8 @@ module
 
 public import Millipede.Core.Iface
 public import Tests.Sep.A
+public import Millipede.Top.ModFront
+meta import Millipede.Top.ModFront
 -- The test compares the convention of `mix`'s body with the one its type gives, so it reads the
 -- body, which a module that imports `mix` never does.
 import all Tests.Sep.A
@@ -16,7 +18,10 @@ signature with no precondition, the postcondition that the result is `x *% 3 +% 
 is unchanged, the convention its type gives, and a cost bound linear in its argument. It checks
 that the interface implies itself and not a stronger view, that an environment computing `mix`
 meets the postcondition, that the type's convention is the one `FnDef.conv` reads from `mix`'s
-body, and that a bound is evaluated at a call's arguments.
+body, and that a bound is evaluated at a call's arguments. It then compiles a module that exports a
+function of type `u64 → u64` with two bodies, one that returns its parameter and one that reads it
+through a place, which addresses it. The first compiles and records the convention the type gives;
+the second is refused, so a body edit never changes an export's signature.
 -/
 
 namespace Millipede.Tests.Iface
@@ -73,5 +78,32 @@ example : FnDef.conv ⟨"mix", [.u64], .u64, Tests.Sep.A.mix.exp⟩ = SigConv.of
 example : mixIface.cost.map CostExp.isLinear = some true := by decide
 example : (CostExp.add (.const 3) (.word 0 "x")).evalArgs (Env.cons (t := .u64) (5 : UInt64) .nil) = 8 := by
   decide
+
+/-- The identity on a word, returning its parameter as an atom. -/
+def idAtom : FnDef := ⟨"idw", [.u64], .u64, .atom (.var .here)⟩
+
+/-- The identity on a word, reading its parameter through a place, which addresses it. -/
+def idRead : FnDef := ⟨"idw", [.u64], .u64, .read (.var .here)⟩
+
+/-- A module that exports its one function `f`. -/
+def modOf (f : FnDef) : ModSrc :=
+  { name := "W", own := [f], exports := [f.name], imports := [], cImports := [], root := none }
+
+/-- The body that addresses its parameter would take it as the address of a copy. -/
+example : idRead.conv ≠ SigConv.ofTypes [.u64] .u64 := by decide
+example : idAtom.conv = SigConv.ofTypes [.u64] .u64 := by decide
+
+-- The export that returns its parameter compiles, and its signature records the type's convention.
+/-- info: some true -/
+#guard_msgs in
+#eval (Mod.build {} (modOf idAtom) fun _ => none).toOption.map fun out =>
+  out.exports.any fun sg => sg.name == "idw" && sg.conv == SigConv.ofTypes [.u64] .u64
+
+-- The edit that addresses the parameter is refused, so it cannot change the signature.
+/-- info: "module W: export idw has a calling convention that its type does not give: its body addresses a word parameter, or computes a result of at most two words in a way its code cannot return in registers" -/
+#guard_msgs in
+#eval match Mod.build {} (modOf idRead) fun _ => none with
+  | .error e => e
+  | .ok _ => "compiled"
 
 end Millipede.Tests.Iface
