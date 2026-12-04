@@ -510,7 +510,7 @@ mp def tooLarge (r : &mut UInt64) (x : UInt64) : UInt64 := do
     r := r +% i
   0
 
-/-- error: `mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean, Tests/Sugar.lean, Tests/Usize.lean, Tests/Cursor.lean, Tests/CursorParam.lean, Tests/Usability.lean, Tests/Widths.lean, Tests/ByName.lean and Tests/LibClash.lean -/
+/-- error: `mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean, Tests/Sugar.lean, Tests/Usize.lean, Tests/Cursor.lean, Tests/CursorParam.lean, Tests/Usability.lean, Tests/Widths.lean, Tests/ByName.lean, Tests/LibClash.lean and Tests/BuiltTypes.lean -/
 #guard_msgs in
 set_option mp.selftest.doMutant "break-ignored" in
 mp def seededHere (x : UInt64) : UInt64 := do

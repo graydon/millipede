@@ -46,7 +46,7 @@ mp program mbProg (root : UInt64) init mbInit step mbStep
 
 /-! ## Units of three modules -/
 
-/-- info: declared the sources of 3 modules of `Millipede.Tests.ModBuild.mbProg` and `Millipede.Tests.ModBuild.mbProg.modSrcs_resolved`
+/-- info: declared the sources of 3 modules of `Millipede.Tests.ModBuild.mbProg` and `Millipede.Tests.ModBuild.mbProg.modSrcs_resolved` and `Millipede.Tests.ModBuild.mbProg.modSrcs_built`
 ---
 info: wrote 3 build units to .lake/test-modbuild; safety: `Millipede.Tests.ModBuild.mbProg.safe` -/
 #guard_msgs in

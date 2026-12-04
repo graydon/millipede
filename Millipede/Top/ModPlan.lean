@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Top.ModFront
+public import Millipede.Core.Built
 
 @[expose] public section
 
@@ -24,6 +25,12 @@ Theorem map:
   module's call sites agree with its functions, no own function shares a name with an import, and
   only the last module holds the root program. It combines the two lemmas above with the
   distinct names and the coherence of the program's library (`Compile.Lib`).
+- `Mod.Plan.built`: the same plans over a library whose functions are built (`Compile.Lib.Built`,
+  which `mp program` proves as `p.lib_built`) give module sources whose functions are built
+  (`Mod.Built`); `Mod.Plan.src_sub`, that a source's functions are functions of the table, feeds
+  it and `Mod.Plan.resolved`.
+- `Mod.Built.canon`: an own function of a built module source whose result type has no padding has
+  a canonical result type, which a link proof asks of the result of an export returned in words.
 -/
 
 namespace Millipede
@@ -218,6 +225,18 @@ structure Resolved (p : Program) (ms : List ModSrc) : Prop where
   functions and imports -/
   root : ∀ m ∈ ms, ∀ q, m.root = some q → q = p ∧ q.Coh (m.own ++ m.imports)
 
+/-- Every own function and import of the source of a plan that `plansOk` accepts is a function
+of the table. -/
+theorem Plan.src_sub {p : Program} {T : FnTable} {pls : List Plan} (hok : plansOk T.length pls = true)
+    {i : Nat} {pl : Plan} (hi : pls[i]? = some pl) :
+    ∀ g ∈ (pl.src p T).own ++ (pl.src p T).imports, g ∈ T := by
+  intro g hg
+  obtain ⟨h1, -⟩ := plansOk_at hok hi
+  simp only [Plan.src, List.mem_append, List.mem_map] at hg
+  rcases hg with ⟨k, hk, rfl⟩ | ⟨k, hk, rfl⟩
+  · exact fnAt_mem (h1 k (List.mem_append_left _ hk))
+  · exact fnAt_mem (h1 k (List.mem_append_right _ hk))
+
 /-- Plans that `plansOk` accepts over the table of a program's library give module sources that
 fit together. Every function of a source is a function of the table, whose names are distinct and
 which is coherent with the program, so a module finds each of its functions by name and is
@@ -229,13 +248,8 @@ theorem Plan.resolved {p : Program} (l : Compile.Lib p) {pls : List Plan} {n : N
   have hT : l.T.Distinct := l.distinct
   have hpc : p.Coh l.T := by have := l.coh; rwa [l.closed] at this
   -- every function of a plan's source is a function of the table
-  have hsub : ∀ (i : Nat) (pl : Plan), pls[i]? = some pl → ∀ g ∈ (pl.src p l.T).own ++ (pl.src p l.T).imports, g ∈ l.T := by
-    intro i pl hi g hg
-    obtain ⟨h1, -⟩ := plansOk_at hok hi
-    simp only [Plan.src, List.mem_append, List.mem_map] at hg
-    rcases hg with ⟨k, hk, rfl⟩ | ⟨k, hk, rfl⟩
-    · exact fnAt_mem (h1 k (List.mem_append_left _ hk))
-    · exact fnAt_mem (h1 k (List.mem_append_right _ hk))
+  have hsub : ∀ (i : Nat) (pl : Plan), pls[i]? = some pl → ∀ g ∈ (pl.src p l.T).own ++ (pl.src p l.T).imports, g ∈ l.T :=
+    fun _ _ hi => Plan.src_sub hok hi
   have hget : ∀ (i : Nat) (pl : Plan), pls[i]? = some pl → ∀ n g, ((pl.src p l.T).own ++ (pl.src p l.T).imports).get? n = some g →
       l.T.get? n = some g := fun i pl hi _ _ => FnTable.get?_sub hT (hsub i pl hi)
   -- a source of the list is the source of a plan at a position
@@ -295,6 +309,28 @@ theorem Plan.resolved {p : Program} (l : Compile.Lib p) {pls : List Plan} {n : N
       exact ⟨rfl, FnTable.coh_sub hpc.1 (hget i pl hi), Exp.coh_sub hpc.1 (hget i pl hi) _ hpc.2.1,
         Exp.coh_sub hpc.1 (hget i pl hi) _ hpc.2.2⟩
     · cases hq
+
+/-- The own functions and imports of every module source are built (proof-only evidence): each
+parameter type is built or a slice view of a built type, and the result type is built.
+`#mp_mod_srcs` proves it of the sources it writes as `p.modSrcs_built`. -/
+def Built (ms : List ModSrc) : Prop := ∀ m ∈ ms, ∀ f ∈ m.own ++ m.imports, f.Built
+
+/-- Plans that `plansOk` accepts over a library whose functions are built give module sources whose
+functions are built, since each function of a source is a function of the library's table. -/
+theorem Plan.built {p : Program} (l : Compile.Lib p) (hb : l.Built) {pls : List Plan} {n : Nat}
+    (hn : l.T.length = n) (hok : plansOk n pls = true) : Built (pls.map (·.src p l.T)) := by
+  subst hn
+  intro m hm f hf
+  obtain ⟨pl, hpl, rfl⟩ := List.mem_map.1 hm
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hpl
+  exact hb f (Plan.src_sub hok hi f hf)
+
+/-- An own function of a built module source whose result type has no padding has a canonical
+result type, so the bytes that represent its result are the result's encoding. -/
+theorem Built.canon {ms : List ModSrc} (hb : Built ms) {m : ModSrc} (hm : m ∈ ms) {g : FnDef}
+    (hg : m.own.get? g.name = some g) (hpad : g.ret.data.shape.padFree = true) :
+    Data.Canonical g.ret.carrier :=
+  (hb m hm g (List.mem_append_left _ (List.mem_of_find?_eq_some hg))).canon hpad
 
 end Mod
 

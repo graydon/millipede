@@ -135,7 +135,7 @@ a theorem proves it or when it is listed here.
   feeds, such as `exportWords` in `ExportSite.Ok.entryPin`, for a function of the optimised
   program that the driver lowers rather than adds.
 - `Comp.X64.srcPreDom` — Millipede/Link/SrcAnswer.lean — asks `FnTable.Coh` of the added functions through `ExportOpen`, which no Bool check decides, because a Core call site holds its callee's `requires` as a proposition, so `Exp` has no decidable equality.
-- `Comp.X64.ExportSite.Src` — Millipede/Link/SrcLink.lean — its field `canon` asks that the export's return type be canonical (`Data.Canonical`), which `ExportSrc.retsDet_of_canonical` turns into the return value fixing the returned words. The split refuses a result type with padding (`Mod.split_firstPadded`), and a padding-free type is canonical when it is `Ty.Built` (`Ty.Built.canonical_of_padFree`), but nothing records that the result type of an `mp def` is `Ty.Built`, so `canon` stays a premise of `SrcLink`.
+- `Comp.X64.ExportSite.Src` — Millipede/Link/SrcLink.lean — its field `canon` asks that the export's return type be canonical (`Data.Canonical`), which `ExportSrc.retsDet_of_canonical` turns into the return value fixing the returned words. `#mp_mod_srcs` proves the module sources' functions built (`p.modSrcs_built : Mod.Built p.modSrcs`, Millipede/Top/ModPlan.lean), and `Mod.Built.canon` gives `canon` of an export whose result type has no padding, which `Mod.split_firstPadded` gives of an export that returns words. The field is filled from `LinkWords.exports` (Millipede/Link/ModBuild.lean), which still takes `Data.Canonical` as a premise; deriving it needs `modules_sound_words` to take `Mod.Built` and read the padding from the split.
 - `Exp.bu` and `Exp.buO` (Millipede/Opt/Rewrite.lean) are two traversals, the first equal to the
   second with no imports (`Exp.buO_nil`). The table optimiser and its proofs unfold `Exp.bu` by its
   equations, so `Exp.bu` stays, and its laws are derived from those of `Exp.buO`.
@@ -186,11 +186,14 @@ affected.
   and copies out by whole words, so the padding holds stale stack bytes that differ between stack
   placements (scripts/check/padding-check.sh); the link theorem covers only exports that return words, so it does not
   speak of these bytes. A result type without
-  padding is `Data.Canonical`, so its value fixes its words, when it is `Ty.Built`
-  (`Ty.Built.canonical_of_padFree`, Millipede/Core/Data.lean); a type with a hand-written
-  `Data` instance need not be, because the universe of `Data` instances is open, and nothing
-  records that the result type of an `mp def` is `Ty.Built`, so an S8 theorem about the result
-  words assumes `Data.Canonical` of the result type.
+  padding is `Data.Canonical`, so its value fixes its words, when it is built (`Ty.Built`,
+  Millipede/Core/Data.lean). `mp def` proves the types of each function built (`f.built`,
+  Millipede/Core/Built.lean) and warns of a type with a hand-written `Data` instance, which need
+  not be built because the universe of `Data` instances is open (Tests/BuiltTypes.lean). `Except`
+  is such a type, so a function that takes or returns a `Result` has no `f.built`, and a program
+  that calls one has no `p.lib_built`. The reference views of a module (`ModSrc.refs`) carry no
+  proof that their `&mut` referent types are built, because they are not tied to the functions of
+  the table (`RefViewsAgree.Statement`), so `PadExitOk` stays a premise of the exit stores.
 - A program compiled module by module refuses an export whose optimised definition has a larger
   Core stack charge than its source or keeps in words a parameter or result that its source does
   not (`Mod.checkExportStack`), and an export whose recorded stack does not hold its source's block

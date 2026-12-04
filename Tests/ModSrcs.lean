@@ -17,7 +17,9 @@ meta import Examples.Httpd.Main
 The program of `Tests.Sep.C` reaches functions of the Lean modules `Tests.Sep.A`, `Tests.Sep.B`
 and `Tests.Sep.C`, and the HTTP server of `Examples.Httpd` reaches functions of eleven modules.
 `#mp_mod_srcs` declares one source per module and proves `Mod.Resolved` of them, from which
-`LinkSrc.of_resolved` gives `LinkSrc`. A plan list with an import from a later module fails the
+`LinkSrc.of_resolved` gives `LinkSrc`, and for `Tests.Sep.C` it proves the sources' functions built
+(`Mod.Built`), which gives an export's result without padding a canonical type. The HTTP server
+has a function whose types are not built, so it has no such proof. A plan list with an import from a later module fails the
 check that the proof rests on.
 -/
 
@@ -25,12 +27,18 @@ namespace Millipede.Tests.ModSrcs
 
 open Millipede
 
-/-- info: declared the sources of 3 modules of `Millipede.Tests.Sep.C.prog` and `Millipede.Tests.Sep.C.prog.modSrcs_resolved` -/
+/-- info: declared the sources of 3 modules of `Millipede.Tests.Sep.C.prog` and `Millipede.Tests.Sep.C.prog.modSrcs_resolved` and `Millipede.Tests.Sep.C.prog.modSrcs_built` -/
 #guard_msgs in
 #mp_mod_srcs Millipede.Tests.Sep.C.prog
 
 /-- The three modules of `Tests.Sep.C`'s program fit together. -/
 theorem sepC_linkSrc : LinkSrc Sep.C.prog.modSrcs := LinkSrc.of_resolved Sep.C.prog.modSrcs_resolved
+
+/-- An own function of `Tests.Sep.C`'s modules whose result type has no padding has a canonical
+result type, from the proof that the sources' functions are built. -/
+theorem sepC_canon {m : ModSrc} (hm : m ∈ Sep.C.prog.modSrcs) {g : FnDef} (hg : m.own.get? g.name = some g)
+    (hpad : g.ret.data.shape.padFree = true) : Data.Canonical g.ret.carrier :=
+  Sep.C.prog.modSrcs_built.canon hm hg hpad
 
 -- `A` comes first and imports nothing, `B` imports from `A`, and the program's module `C` comes
 -- last, holds the root program and exports nothing. Each module records the declaration of each of
@@ -54,7 +62,7 @@ theorem sepC_linkSrc : LinkSrc Sep.C.prog.modSrcs := LinkSrc.of_resolved Sep.C.p
 #guard !Mod.plansOk 9 Sep.C.prog.modPlans.reverse
 #guard !Mod.plansOk 9 (Sep.C.prog.modPlans.map fun pl => { pl with imports := pl.imports ++ pl.own })
 
-/-- info: declared the sources of 11 modules of `Httpd.httpd` and `Httpd.httpd.modSrcs_resolved` -/
+/-- info: declared the sources of 11 modules of `Httpd.httpd` and `Httpd.httpd.modSrcs_resolved`; a function of the library has a type that is not built, so there is no `Httpd.httpd.modSrcs_built` -/
 #guard_msgs in
 #mp_mod_srcs Httpd.httpd
 

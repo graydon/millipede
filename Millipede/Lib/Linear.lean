@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Core.Data
+public import Millipede.Core.Built
 
 @[expose] public section
 
@@ -36,6 +37,8 @@ instance : Data LinTok where
   encode_repr _ := trivial
 
 instance : Data.Determinate LinTok := ⟨fun _ _ _ _ _ => rfl⟩
+instance : Data.Canonical LinTok := ⟨fun _ v _ => Subtype.ext (List.eq_nil_of_length_eq_zero v.2)⟩
+instance : Data.Built LinTok := ⟨Ty.Built.ofEmpty (.inl rfl)⟩
 
 @[simp] theorem LinTok.size : (Data.shape LinTok).size = 0 := rfl
 @[simp] theorem LinTok.linear : Data.linear LinTok = true := rfl

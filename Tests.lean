@@ -14,6 +14,7 @@ public import Tests.Top
 public import Tests.Differential.Funcs
 public import Tests.MpDef2
 public import Tests.Derive
+public import Tests.BuiltTypes
 public import Tests.Lib
 public import Tests.Differential.MemFuncs
 public import Tests.Differential.Mutants

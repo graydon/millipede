@@ -28,6 +28,7 @@ parameter or a precondition, and some names exist only for such functions.
 | `f.syms` | the proof that every extern symbol the term can call is in the listed symbols |
 | `f.SafeGoal` | the statement of the obligations under the precondition |
 | `f.safe` | the proof of `f.SafeGoal` |
+| `f.built` | the proof `Sig.Built varTypes outs t` that each parameter type is built (`Ty.Built`) or a slice view of a built type and that each `&mut` referent type and the result type are built; absent when a type is not built, and a warning names a type whose hand-written `Data` instance makes it so |
 | `f.Safe`, `f.Safe'` | safety of the bundle, and the form that callers' proofs use |
 | `f.analysed` | the analyser's certificate that every obligation holds |
 | `f.expR`, `f.relaxed` | the term with the obligations the analyser certified removed, and its equation |
@@ -74,6 +75,7 @@ after the function's own result. `f.safe` exists only once the obligations are p
 | `p.lib_distinct` | the proof that the names of `p.lib` are distinct |
 | `p.lib_named` | the proof that `p.libProg` calls only by name |
 | `p.compLib` | `p.libProg`, `p.closed_eq`, `p.lib_named` and `p.lib_distinct` together, which the compiler's frontend reads to lower each function of `p.lib` once |
+| `p.lib_built` | the proof `p.compLib.Built` that the parameter and result types of every function of `p.lib` are built; absent when one is not |
 
 `mp cost f ≤ C := proof` adds `f.cost`, the theorem that, for every cost model, a run of `f` from
 arguments that meet its precondition takes at most `C` steps of the instrumented semantics.
@@ -82,12 +84,14 @@ arguments that meet its precondition takes at most `C` steps of the instrumented
 
 ## Data types
 
-`deriving Data` on a structure `S` adds the instance `S.instData`, which fixes the layout. For
+`deriving Data` on a structure `S` adds the instance `S.instData`, which fixes the layout, and the
+instance `S.instBuilt : Data.Built S` when every field type is built. For
 each field `f` it adds the lens `S.f.lens` with the simp lemmas `S.f.lens_get` and
 `S.f.lens_set`. It adds the constructor `S.ctor` with the lemma `S.ctor_wfLaw`, which says that it builds a
 well-formed value from well-formed arguments, unless a field is a proposition.
 
-On an enum `E` it adds the instance `E.instData`, the constructor `E.c.ctor` for each
+On an enum `E` it adds the instances `E.instData` and, when every payload type is built,
+`E.instBuilt`, the constructor `E.c.ctor` for each
 constructor `c`, and the splits that `match` uses. For two constructors the split is `E.split0`,
 and for `k` constructors, when `k` is 3 or more, the splits are `E.split0`, `E.split1` and so on
 up to the last constructor's number. It also adds `E.mpMatch`, which is a Lean `match` on the

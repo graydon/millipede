@@ -32,7 +32,7 @@ namespace Millipede.Tests.GenModules
 
 open Millipede
 
-/-- info: declared the sources of 3 modules of `Millipede.Tests.Gen.Main.prog` and `Millipede.Tests.Gen.Main.prog.modSrcs_resolved` -/
+/-- info: declared the sources of 3 modules of `Millipede.Tests.Gen.Main.prog` and `Millipede.Tests.Gen.Main.prog.modSrcs_resolved` and `Millipede.Tests.Gen.Main.prog.modSrcs_built` -/
 #guard_msgs in
 #mp_mod_srcs Millipede.Tests.Gen.Main.prog
 
