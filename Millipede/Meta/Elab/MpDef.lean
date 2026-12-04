@@ -4,6 +4,8 @@ public import Millipede.Meta.Elab.Invariants
 public meta import Millipede.Meta.Elab.Invariants
 public import Millipede.Meta.DebugLines
 public meta import Millipede.Meta.DebugLines
+public import Millipede.Meta.Elab.IfaceGen
+public meta import Millipede.Meta.Elab.IfaceGen
 
 @[expose] public meta section
 
@@ -1207,8 +1209,15 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   | none =>
     reportUnproved d att prfE
   -- A generic function is registered with its variables abstracted, and instantiated at a use.
+  let infoAt := info
   let info := info.abstractGen gvs
   modifyEnv (registry.addEntry · (.fn info))
+  -- The safety of the term that calls by signature, and without `ensures` the default contract
+  -- and the interface, which `addContractDecls` adds otherwise once the contract is proved.
+  addLSafe infoAt
+  if (← ensuresStxRef.get).isNone then withCurrHeartbeats do
+    if doNf then addDefaultSpec infoAt
+    addIface infoAt none
 
 /-- The slice and cursor parameters of an `mp def` command, each with whether it is a cursor and
 the syntax of its element type. -/

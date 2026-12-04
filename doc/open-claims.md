@@ -290,8 +290,16 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
 `Millipede`, `Tests` and the gate.
 
 - `MpDef.LSafe.Statement` — Millipede/Core/Iface.lean — that `f.lexp` meets its obligations under every
-  callee environment that meets the callees' postconditions; `mp def` does not yet derive it from `f.safe`
-  with each callee's `post` as a hypothesis.
+  callee environment that meets the callees' postconditions. `mp def` proves it as `f.lsafe` for a function
+  without calls (from `f.Safe`) and for one whose obligations need no callee's postcondition (by `mp_safe`).
+  It is false for a function whose obligations use a callee's postcondition, such as `y * 4` after
+  `let y := small2 x` with `ensures result < 16`, because `FEnv.Meets` gives a postcondition only at a world
+  that has not exited, while `Exp.safe` demands the obligations at every world. The repair is in
+  Core/Iface: `Meets` at every world for a contract that is not about events (`f.post` holds at every
+  world), or the statement over worlds that have not exited.
+- `IfaceDecl` of an `mp def` — Millipede/Meta/Elab/IfaceGen.lean — `f.iface` has no cost or stack bound
+  (`none`), because no inference of a `CostExp` from a body exists and `CostEnv` still gives one number per
+  callee (P2, P5), and a contract about events gets the default postcondition `True`.
 - `BuildI.Compiled.Statement` — Millipede/Link/BuildIStub.lean — that a module build which sees its
   imports only through their interfaces outputs a compiled `Part`. `Mod.buildIW_compiled`
   (Millipede/Top/ModFrontI.lean) proves it for `Mod.buildIW`, which refuses a module with C functions or

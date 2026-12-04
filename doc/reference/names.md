@@ -16,6 +16,8 @@ parameter or a precondition, and some names exist only for such functions.
 | `f.closure` | the site name and the term `g.exp` of each callee in `fnSigs`, of type `Closure fnSigs`, in the module's interface |
 | `f.close_eq` | the proof that `f.lexp` closed under `f.closure` is `f.exp` |
 | `f.lexp_named` | the proof that `f.lexp` calls only by name |
+| `f.iface` | the interface of `f`, an `IfaceDecl`: its symbol, the signature that call sites carry, the postcondition of its contract read over the arguments (`True` without `ensures` and for a contract about events), the calling convention of its types and the declaration with its hash; declared when the contract is proved |
+| `f.lsafe` | the proof of `MpDef.LSafe.Statement` for `f.lexp`: its obligations hold for every meaning of the callees that meets their interfaces' postconditions; declared when `mp def` proves it, under `mp.autoLSafe` |
 | `f` | the normal form, an ordinary Lean function that computes the same result |
 | `f.exp_run`, `f.exp_denoteM` | the equation between the monadic meaning of the term and `f`, for a pure and an effectful function |
 | `f.exp_denote` | the equation between the meaning of `f.exp` and `f` |
@@ -41,6 +43,7 @@ parameter or a precondition, and some names exist only for such functions.
 | `f.ct_sound` | equal step counts of `f` at the source, with `constant_time` |
 | `p.flows_init`, `p.flows_step`, `p.flow_sound` | the derivations for a program's `init` and `step` and its noninterference, from `mp flow program` or from `mp program` under `mp policy`; `p.flow_sound` lists the policy's endorsers by name |
 | `f.post` | the contract as a fact about the result of `f`; for a contract about events, about the run from a world with any history that has not exited |
+| `f.dspec` | the default contract of a function without `ensures`, a `vcgen` specification that allows every result, which a caller's `vcgen` in another module is given instead of unfolding `f` |
 | `f.noCalls` | the proof that no run of `f` calls a symbol of a capability class it does not hold, when one is declared |
 
 The normal form `f` returns its value in `Id` when the function calls no extern, directly or

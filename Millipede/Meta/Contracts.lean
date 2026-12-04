@@ -651,7 +651,7 @@ only its state part, and the live branch of each callee's contract is closed by 
 world, so `vcgen` steps through the calls as for an event contract and `grind` proves `S`. -/
 def haltTac (declName : Name) (goal : Expr) : TermElabM Syntax := do
   let env ← getEnv
-  let unfold := (← calleesOf declName).filter fun g => !env.contains (g ++ `spec)
+  let unfold := (← calleesOf declName).filterMap (vcgenCalleeArg env)
   let ids ← (#[declName] ++ unfold).mapM fun n =>
     `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
   let preds ← (← contractPreds goal).mapM fun n =>
@@ -755,6 +755,7 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Bool := do
           #[α, R, prog, E, mkAppN spec args.pop])
   addThm (declName ++ `post) postTy (postPrf.beta #[live])
   addDocStringCore (declName ++ `post) s!"The contract of `{short}` as a fact about its value."
+  addIface info (some specTy)
   return true
 
 /-- Rejects a parameter of an `mp def … ensures` whose name `ensures` gives a meaning to: `result`,
@@ -783,7 +784,7 @@ def ensuresAutoProof (declName : Name) (info : FnInfo) (specTy : Expr) (eventLoo
   let opts ← getOptions
   if !mp.autoSpec.get opts then return .error ""
   let env ← getEnv
-  let unfold := (← calleesOf declName).filter fun g => !env.contains (g ++ `spec)
+  let unfold := (← calleesOf declName).filterMap (vcgenCalleeArg env)
   let ids ← (#[declName] ++ unfold).mapM fun n =>
     `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
   let preds ← (← contractPreds specTy).mapM fun n =>
@@ -882,7 +883,7 @@ def reportUnprovedEnsures (stx : Syntax) (declName : Name) (info : FnInfo) (spec
         info.params.toList.map fun (x, _, _) => x.toString.replace "." "_"
       let intro := if xs.isEmpty then "" else s!"intro {" ".intercalate xs}; "
       let env ← getEnv
-      let unf := (← calleesOf declName).filter fun g => !env.contains (g ++ `spec)
+      let unf := (← calleesOf declName).filterMap (vcgenCalleeArg env)
       let ns ← getCurrNamespace
       let unf := ", ".intercalate ((#[f] ++ unf.map (·.replacePrefix ns .anonymous)).toList.map
         toString)

@@ -11,6 +11,7 @@ the proofs it rests on, together with the compiler backend `mpc`.
 | `#mp_emit_modules p "dir"` | writes a program's module units |
 | `lake exe mpc --module UNIT --sigs DIR -o OBJ`, `mpc --link OBJ… -o FILE` | compiles one module unit, links module objects |
 | `#mp_emit_mods p "dir"` | writes a program's build units, one per module |
+| `#mp_emit_mod "dir"` | writes the interface unit of the Lean module it ends |
 | `lake exe mpc --build UNIT… -o FILE` | compiles build units in order and links them |
 | `mp_entry% "name" "desc" p` | a registry entry, which scripts/check/units.sh builds |
 | `#audit`, `#audit X` | checks the axioms that theorems depend on |
@@ -97,6 +98,15 @@ and writes the object and the module's own signature file, `mpc --imports` print
 a unit imports, and `mpc --link` links the objects and writes the ELF file and its ledger.
 `scripts/check/modules.sh --target T UNITDIR BUILDDIR OUT` reads the units of `UNITDIR/T`, compiles only
 the modules whose unit or imported signatures changed, and relinks.
+
+## #mp_emit_mod
+
+`#mp_emit_mod "dir"` ends a Lean module and writes `dir/M.mpb`, the interface unit of that module
+`M`. The unit lists the module's functions that have an interface `f.iface` and the functions of
+other modules that they call, each by its symbol with the declaration it was built from and that
+declaration's hash. An import's entry is read from the public constant `g.iface` of its module,
+so the command reads no body of another module, and an edit of a body that keeps the function's
+type and contract leaves the unit's bytes as they were. The unit holds no compiled code.
 
 ## #mp_emit_mods
 

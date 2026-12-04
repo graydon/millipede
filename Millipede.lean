@@ -317,6 +317,9 @@ public import Millipede.Top.ModFront
 public import Millipede.Top.ModPlan
 public import Millipede.Top.ModUnit
 public import Millipede.Meta.EmitMods
+public import Millipede.Meta.EmitMod
+public import Millipede.Meta.IfaceSpec
+public import Millipede.Meta.Elab.IfaceGen
 public import Millipede.Object.ModuleC
 public import Millipede.Meta.DebugLines
 public import Millipede.Meta.DebugTypes
