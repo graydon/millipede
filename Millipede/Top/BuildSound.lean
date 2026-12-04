@@ -35,6 +35,12 @@ Theorem map:
   C function.
 - `Mod.buildOne_sound`: the bytes of a program built as one module are sound for it, when the
   program is safe and its calls agree with the functions it calls.
+- `Mod.buildOne_sound_lib`: the same for a library program with no premise on its calls, by
+  `Compile.Lib.coh_coreDefs`. That lemma takes the library's coherence (`Compile.Lib.coh`) to the
+  table `Mod.coreDefs p` through `Mod.coh_coreDefs`, which rests on `Mod.coreDefsFrom_sub` (each
+  function that the table's walk collects is the library's function of its name, given
+  `Exp.close_sitesIn` and `FLib.closure_sitesIn`) and on `Exp.coh_mono` (coherence moves to a table
+  whose functions the coherent table finds).
 -/
 
 namespace Millipede
@@ -84,6 +90,122 @@ theorem Comp.X64.LinkWords.of_check {ms : List ModSrc} (hb : Mod.Built ms) (hc :
     slots := fun m hm g hn hg => (hexp m hm g hn hg).2.2.2.2
     imports := fun m hm f hf => (hc m hm).2 f hf
     noRefs := fun m hm n hn => ((hc m hm).1 n hn).1 }
+
+/-! ## Coherence of the one-module table -/
+
+/-- Evidence: every call site of term `e` that does not enter callee bodies carries the function
+that table `T` finds under its name. -/
+def Exp.SitesIn (T : FnTable) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Prop :=
+  ∀ f ∈ e.calls, T.get? f.name = some f
+
+/-- A term closed under a closure that table `T` finds, and that called only by name, has each call
+site in `T`, because closing turns each call by name into a call of the closure's member. -/
+theorem Exp.close_sitesIn {T : FnTable} {fnSigs : List FSig} {K : Closure fnSigs} (hK : K.Found T)
+    {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (he : e.named = true) :
+    (e.close K).SitesIn T := by
+  induction e <;> simp only [Exp.named, Bool.and_eq_true, Bool.false_eq_true] at he <;>
+    simp_all [Exp.SitesIn, Exp.close, Exp.calls, or_imp, hK _]
+
+/-- Every body of the closure of a library whose bodies call only by name has each call site in a
+table of distinct names that holds every function of the closure. -/
+theorem FLib.closure_sitesIn {T : FnTable} (hT : T.Distinct) {fnSigs : List FSig} (L : FLib [] fnSigs)
+    (hn : L.Named) (hsub : ∀ f ∈ L.closure.table, f ∈ T) :
+    ∀ f ∈ L.closure.table, f.body.SitesIn T := by
+  induction L with
+  | nil => intro f hf; cases hf
+  | cons L n s ρ b ih =>
+    have hL : ∀ f ∈ L.closure.table, f ∈ T := fun f hf => hsub f (List.mem_cons_of_mem _ hf)
+    intro f hf
+    rcases List.mem_cons.1 hf with rfl | hf
+    · refine Exp.close_sitesIn (Closure.found_of_mem hT fun _ m => ?_) b hn.2
+      rw [Closure.pull_name, Closure.pull_body]
+      exact hL _ (Closure.mem_table _ _)
+    · exact ih hn.1 hL f hf
+
+/-- A term coherent with a coherent table `T` is coherent with every table `T'` whose functions
+`T` finds under the same names. A site that `T'` finds is `T`'s function, and the body of a site
+that `T'` does not find is coherent with `T` either way, so induction on the term applies. -/
+theorem Exp.coh_mono {T T' : FnTable} (hT : T.Coh) (hsub : ∀ n f, T'.get? n = some f → T.get? n = some f)
+    {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (he : e.Coh T) : e.Coh T' := by
+  -- the body of a site that `T'` does not find is coherent with `T`
+  have hbody : ∀ {name : String} {ps : List Ty} {r : Ty} {body : Exp [] ps r},
+      (match T.get? name with | some f => f = ⟨name, ps, r, body⟩ | none => body.Coh T) →
+      body.Coh T := by
+    intro name ps r body h
+    cases hg : T.get? name with
+    | none => rw [hg] at h; exact h
+    | some f => rw [hg] at h; subst h; exact hT _ _ hg
+  -- a site that `T'` finds is the function that `T` finds
+  have hsite : ∀ {name : String} {ps : List Ty} {r : Ty} {body : Exp [] ps r},
+      (match T.get? name with | some f => f = ⟨name, ps, r, body⟩ | none => body.Coh T) →
+      (body.Coh T → body.Coh T') →
+      (match T'.get? name with | some f => f = ⟨name, ps, r, body⟩ | none => body.Coh T') := by
+    intro name ps r body h ih
+    cases hg : T'.get? name with
+    | none => exact ih (hbody h)
+    | some f => rw [hsub _ _ hg] at h; exact h
+  induction e
+  case callB ih => exact hsite he ih
+  case callRefB ihb ihk => exact ⟨hsite he.1 ihb, ihk he.2⟩
+  all_goals simp_all [Exp.Coh]
+
+namespace Mod
+
+/-- The walk `coreDefsFrom` takes each function from table `T` when `T` finds every site it
+starts from and every call site of the bodies that `T` finds: a function in its result is the one
+`T` finds under its name. -/
+theorem coreDefsFrom_sub {T : FnTable} (hb : ∀ f, T.get? f.name = some f → f.body.SitesIn T) :
+    ∀ (fuel : Nat) (found sites : List FnDef), (∀ g ∈ found ++ sites, T.get? g.name = some g) →
+      ∀ g ∈ coreDefsFrom fuel found sites, T.get? g.name = some g
+  | 0, found, sites, h => by
+    simp only [coreDefsFrom]; exact fun g hg => h g (List.mem_append_left _ hg)
+  | fuel + 1, found, [], h => by
+    simp only [coreDefsFrom]; exact fun g hg => h g (List.mem_append_left _ hg)
+  | fuel + 1, found, f :: sites, h => by
+    simp only [coreDefsFrom]
+    have hf : T.get? f.name = some f := h f (by simp)
+    split
+    · exact coreDefsFrom_sub hb fuel found sites fun g hg => h g (by simp_all [or_comm, or_left_comm])
+    · refine coreDefsFrom_sub hb fuel (found ++ [f]) (sites ++ f.body.calls) fun g hg => ?_
+      simp only [List.mem_append, List.mem_singleton] at hg
+      rcases hg with (hg | rfl) | hg | hg
+      · exact h g (by simp [hg])
+      · exact hf
+      · exact h g (by simp [hg])
+      · exact hb f hf g hg
+
+/-- A program coherent with a table `T` of distinct names, whose `init`, `step` and bodies of `T`
+call only functions of `T`, is coherent with `coreDefs p`, the table that `buildOne` compiles,
+because `coreDefs p` takes each of its functions from `T`. -/
+theorem coh_coreDefs {p : Program} {T : FnTable} (hcoh : p.Coh T)
+    (hb : ∀ f, T.get? f.name = some f → f.body.SitesIn T) (hi : p.init.SitesIn T)
+    (hs : p.step.SitesIn T) : p.Coh (coreDefs p) := by
+  -- a function that `coreDefs p` finds is in it, under its name, so `T` finds it
+  have hsub : ∀ n f, (coreDefs p).get? n = some f → T.get? n = some f := by
+    intro n f hf
+    have hm := List.mem_of_find?_eq_some hf
+    have hn : f.name = n := by simpa using List.find?_some hf
+    subst hn
+    exact coreDefsFrom_sub hb _ [] _ (fun g hg => by
+      simp only [List.nil_append, List.mem_append] at hg
+      rcases hg with hg | hg
+      · exact hi g hg
+      · exact hs g hg) f hm
+  exact ⟨fun n f hf => Exp.coh_mono hcoh.1 hsub _ (hcoh.1 n f (hsub n f hf)),
+    Exp.coh_mono hcoh.1 hsub _ hcoh.2.1, Exp.coh_mono hcoh.1 hsub _ hcoh.2.2⟩
+
+end Mod
+
+/-- The program of a library program is coherent with `coreDefs p`: the library's table holds
+every function its closed program calls, and `coh_coreDefs` moves the library's coherence to
+`coreDefs p`. -/
+theorem Compile.Lib.coh_coreDefs {p : Program} (l : Compile.Lib p) : p.Coh (Mod.coreDefs p) := by
+  obtain ⟨lp, rfl, hn, hd⟩ := l
+  have hf : lp.lib.closure.Found lp.lib.closure.table :=
+    Closure.found_of_mem hd fun _ m => Closure.mem_table _ m
+  refine Mod.coh_coreDefs (LibProgram.coh_of rfl rfl hn hd) (fun f hf => ?_)
+    (Exp.close_sitesIn hf lp.init hn.2.1) (Exp.close_sitesIn hf lp.step hn.2.2)
+  exact FLib.closure_sitesIn hd lp.lib hn.1 (fun _ h => h) f (List.mem_of_find?_eq_some hf)
 
 namespace Mod
 
@@ -210,6 +332,13 @@ theorem buildOne_sound {o : Compile.Options} {p : Program} {b : ByteArray}
         slots := fun m hm g hn => by simp only [List.mem_singleton] at hm; subst hm hsrc; simp at hn
         imports := fun m hm f hf => by simp only [List.mem_singleton] at hm; subst hm hsrc; simp at hf
         noRefs := fun m hm n hn => by simp only [List.mem_singleton] at hm; subst hm hsrc; simp at hn } }
+
+/-- The bytes of a library program `p` built as one module by `Mod.buildOne` for x64 Linux are
+sound for `p` when `p` is safe. A library program is coherent with the table that `buildOne`
+compiles (`Compile.Lib.coh_coreDefs`), so `buildOne_sound` applies. -/
+theorem buildOne_sound_lib {o : Compile.Options} {p : Program} {b : ByteArray} (l : Compile.Lib p)
+    (h : buildOne o p x64Linux = .ok b) (hsafe : p.Safe) : SoundFor x64Linux p b.data.toList :=
+  buildOne_sound h hsafe l.coh_coreDefs
 
 end Mod
 
