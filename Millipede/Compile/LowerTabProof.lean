@@ -84,6 +84,13 @@ theorem sretM_sim {T : FnTable} {b : LM} {B : Flat.Stmt} (hb : Sim T b B) (q sav
     Sim T (sretM q save res size b) (sretBody q save res size B) :=
   seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim hb (seq_sim (emit_sim _ _) (emit_sim _ _))))
 
+theorem if_sim {T : FnTable} {c : Prop} [Decidable c] {a b : LM} {A B : Flat.Stmt}
+    (ha : c → Sim T a A) (hb : ¬c → Sim T b B) :
+    Sim T (if c then a else b) (if c then A else B) := by
+  by_cases hc : c
+  · simp only [hc, ite_true]; exact ha hc
+  · simp only [hc, ite_false]; exact hb hc
+
 theorem codeM_sim {T : FnTable} {b : LM} {B : Flat.Stmt} (hb : Sim T b B) (k : CallKey) :
     Sim T (k.codeM b) (k.code B) := by
   unfold CallKey.codeM CallKey.code
@@ -96,17 +103,11 @@ theorem codeM_sim {T : FnTable} {b : LM} {B : Flat.Stmt} (hb : Sim T b B) (k : C
     rcases k.loadRet with _ | ⟨K, nw⟩ <;> simp only
     · exact hb
     · exact seq_sim hb (emit_sim _ _)
-  refine seq_sim (emit_sim _ _) ?_
-  cases k.sret <;> simp only [Bool.false_eq_true, ↓reduceIte]
-  · exact hi
-  · exact sretM_sim hi _ _ _ _
-
-theorem if_sim {T : FnTable} {c : Prop} [Decidable c] {a b : LM} {A B : Flat.Stmt}
-    (ha : c → Sim T a A) (hb : ¬c → Sim T b B) :
-    Sim T (if c then a else b) (if c then A else B) := by
-  by_cases hc : c
-  · simp only [hc, ite_true]; exact ha hc
-  · simp only [hc, ite_false]; exact hb hc
+  -- the exit stores, when there are any, follow the code without them
+  refine if_sim (fun _ => ?_) (fun _ => seq_sim ?_ (emit_sim _ _)) <;>
+    refine seq_sim (emit_sim _ _) ?_ <;>
+    cases k.sret <;> simp only [Bool.false_eq_true, ↓reduceIte] <;>
+    first | exact hi | exact sretM_sim hi _ _ _ _
 
 theorem memArm_sim {T : FnTable} (sb : Bool) (p : Ty) (K b o n' : Nat) {rest : Loc → LM}
     {restF : Loc → Flat.Stmt} (h : ∀ l, Sim T (rest l) (restF l)) :

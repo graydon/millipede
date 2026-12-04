@@ -37,6 +37,8 @@ namespace Flat
 
 open Tab
 
+deriving instance Hashable for Stmt
+
 /-- What a callee's lowering depends on besides its body: the callee's name, the tail mode, the
 locations of its parameters, the watermark and destination of its result, its frame size, its
 return operands, the number of argument words a call passes, and the code around its body. This
@@ -57,6 +59,9 @@ structure CallKey where
   /-- for a reference callee that returns its result as words, the first slot and the number of
   words into which it loads the `n - d` bytes at `d` after its body; `none` otherwise -/
   loadRet : Option (Nat × Nat)
+  /-- the stores that the callee runs after everything else, which for an export zero the padding
+  it leaves in its caller's memory; empty for every callee of a call in a program -/
+  exit : List Stmt
 deriving DecidableEq
 
 deriving instance Hashable for Loc
@@ -66,12 +71,13 @@ deriving instance Hashable for CallKey
 /-- The code of the callee of key `k` around its lowered body: the callee sets `BP` to its own
 block, a callee that returns its result as words loads them after its body, and a callee that
 returns its result through a hidden pointer saves the pointer and copies its result, the
-`k.n - k.d` bytes at `k.d`, through it. -/
+`k.n - k.d` bytes at `k.d`, through it, and a callee with exit stores runs them last. -/
 def CallKey.code (k : CallKey) (body : Stmt) : Stmt :=
   let inner := match k.loadRet with
     | none => body
     | some (K, nw) => .seq body (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw)
-  .seq (.block BP) (if k.sret then sretBody k.sretQ (k.d - 8) k.d (k.n - k.d) inner else inner)
+  let main : Stmt := .seq (.block BP) (if k.sret then sretBody k.sretQ (k.d - 8) k.d (k.n - k.d) inner else inner)
+  if k.exit.isEmpty then main else .seq main (k.exit.foldr .seq .skip)
 
 /-- The state of the table lowering: the functions made so far and the memo from keys to their
 indices. This is data. -/
@@ -115,7 +121,8 @@ def CallKey.codeM (k : CallKey) (b : LM) : LM :=
   let inner := match k.loadRet with
     | none => b
     | some (K, nw) => seqM b (emitM (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw))
-  seqM (emitM (.block BP)) (if k.sret then sretM k.sretQ (k.d - 8) k.d (k.n - k.d) inner else inner)
+  let main := seqM (emitM (.block BP)) (if k.sret then sretM k.sretQ (k.d - 8) k.d (k.n - k.d) inner else inner)
+  if k.exit.isEmpty then main else seqM main (emitM (k.exit.foldr .seq .skip))
 
 /-- The function of key `k` with a block of `data` bytes and body `b`, added to the functions of
 `st` unless an equal one is there. -/
@@ -182,7 +189,7 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varType
       (if body.wordRet then
         seqM (callM T ⟨name, .word callee.firstFree, ρc, P + r.size, P,
               callee.firstFree + max r.slotN body.slotNeed, retSlots callee.firstFree r.slotN,
-              (callOpsB false ps).length, false, ps.length, none⟩ body.ownData
+              (callOpsB false ps).length, false, ps.length, none, []⟩ body.ownData
             (lowerTA T body body.sbt (.word callee.firstFree) ⟨ρc, P + r.size, P⟩ q)
             (callOpsB false ps) (match tm with | .word k => k | _ => REXT))
           (emitM (match tm with
@@ -192,7 +199,7 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varType
         seqM (emitM (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
             (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d)))))
           (seqM (callM T ⟨name, .none, ρc, P + r.size, P, callee.firstFree + max 1 body.slotNeed,
-                [.slot RA], (callOpsB true ps).length, true, ps.length, none⟩
+                [.slot RA], (callOpsB true ps).length, true, ps.length, none, []⟩
               body.ownData
               (lowerTA T body body.sbt .none ⟨ρc, P + r.size, P⟩ q)
               (callOpsB true ps) REXT)
@@ -297,19 +304,19 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varType
         seqM (emitM (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps)))))
           (seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
                 max ops.length (callee.firstFree + body.slotNeed), [.slot RA], ops.length, true,
-                ops.length - FR - 1, none⟩
+                ops.length - FR - 1, none, []⟩
               body.ownData code ops REXT)
             (lowerTA T k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
       else if refWordRet r then
         seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
               max ops.length (callee.firstFree + body.slotNeed),
-              retSlots RX r.slotN, ops.length, false, 0, some (RX, r.slotN)⟩
+              retSlots RX r.slotN, ops.length, false, 0, some (RX, r.slotN), []⟩
             body.ownData code ops REXT)
           (seqM (emitM (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN))
             (lowerTA T k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
       else
         seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
-              max ops.length (callee.firstFree + body.slotNeed), [], ops.length, false, 0, none⟩
+              max ops.length (callee.firstFree + body.slotNeed), [], ops.length, false, 0, none, []⟩
             body.ownData code ops 0)
           (lowerTA T k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps, d⟩ (Loc.nw (.own (n + temps)) + sρ))))
   | _, _, .loop (s := s) N cs init c body k, an, tm, ⟨locs, n, d⟩, sρ =>

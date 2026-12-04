@@ -77,9 +77,10 @@ def probed : List String :=
     "Millipede.Tests.Contract.PadProbe.padSwap", "Httpd.InBuf.compact$16", "Httpd.InBuf.new$16"]
 
 /-- The probed functions as the exports of a library module `lib`, with the reference views of
-those that take references. -/
+those that take references. The program's step stays in the root module, because a module may not
+call an export whose exit stores zero padding. -/
 def modLib : ModSrc :=
-  { name := "lib", own := Mod.coreDefs pPad, exports := probed, imports := [],
+  { name := "lib", own := (Mod.coreDefs pPad).filter (probed.contains ·.name), exports := probed, imports := [],
     cImports := pPad.cExts, root := none, refs := Mod.refDefsOf pPad (Mod.coreDefs pPad) }
 
 /-- The options of the compile: the optimiser leaves the probed functions called. -/

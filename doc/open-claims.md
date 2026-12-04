@@ -20,14 +20,14 @@ a theorem proves it or when it is listed here.
   result, importers need `OpenHooksR` from the link, and the build proofs (`Mod.front_ok_words`)
   still read the split of a module without reference exports. A shared reference parameter needs
   `Part.dom_of_ends` to give `SharedApart`, the run property that no store hits a shared range,
-  which no pass lemma carries yet. The exit stores fix the padding of a written referent and of a result in memory
-  (`Flat.padExit`, Millipede/Compile/LowerPadCanon.lean), but the front appends them to a unit after
-  the split (`ModSrc.padExits`), so `exportRunRef_split` still describes the code without them. The
-  stores go into the table function that the export's name names, which a reference call of the
-  export from its own module with the same call key also reaches, so a theorem about the emitted
-  code needs the stores in that call's callee code as well (Millipede/Compile/LowerCallRef.lean) or
-  a separate function for the export, whose naming the importers' check `Mod.openImpsNamed` must
-  then admit.
+  which no pass lemma carries yet. A reference export's function is its self call's code with the
+  exit stores (`refExportKey`, Millipede/Top/RefExtras.lean), which `exportRunRef_split` describes
+  when its stores can run (`PadExitOk`); nothing records that a padded referent's type is
+  `Ty.Built`, so `PadExitOk` and the field `padOk` of `RefStatic` stay premises. A module that calls
+  its own export with exit stores gets a second function of the export's name and is refused. The
+  stores of an export by value whose result goes through the result pointer are appended to its
+  function after the split (`ModSrc.padExits`), so no theorem describes that code yet
+  (`Flat.padExitVal` proves what it does).
 - `RefViewsAgree.Statement` — Millipede/Link/RefLink.lean — that the front accepts only modules
   whose reference views agree with their added functions (`ModSrc.ViewsAgree`: the table finds
   `d.toFnDef` by the name of each view `d`). The front cannot compare a function with a view's

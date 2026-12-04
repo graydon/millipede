@@ -34,7 +34,7 @@ its calls of an import meets the import's precondition. The call starts from a f
 with the frame of slots `G` at the export's entry map, where `G` holds zero in each slot that the
 export zeroes at entry, from the root and lent blocks of `start`, when the reference function's
 entry facts hold at `G` (`RefRootEntry`) in the open run of the module's imports before the
-passes, and when the placement stays apart in the allocated view. -/
+passes, when its exit stores can run (`PadExitOk`), and when the placement stays apart in the allocated view. -/
 theorem exportAnswerRef {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {refs : List RefDef} {p : Program} {parts : List Part} {P : Part}
     {f : FnDef} {d : RefDef} {j : Nat} {sg : Mod.Sig} {l : Compile.Lowered} {I : List Imp}
@@ -45,15 +45,16 @@ theorem exportAnswerRef {o : Compile.Options} {modOf : String → String} {top :
     (hlen : I.length = P.base) (hread : ImpsReadSig P.out.imports I)
     (hdata : ∀ g im gf, openImps (openRenOfRef modOf top o extras refs l P.s) P.s.imports.length
         (Imp.ofList (impsBefore P.passes.maps I)) g = some im →
-      (openProgRef extras refs l).funs[g]? = some gf → gf.data ≤ im.stack)
+      (openProgRef modOf extras refs l).funs[g]? = some gf → gf.data ≤ im.stack)
     {oracle : Oracle} {start : Millipede.Start} {lent : List Block} {ext : Nat → Option Nat}
     {env : Env d.params} {G f' : Frame} {w : World}
     (hAg : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps (P.base + j) 0) G f')
     (hz : ∀ y ∈ P.zerosAt.getD (P.base + j) [], G y = 0)
     (R : RefRootEntry (openRun Millipede.X64.costModel oracle
-      (openCalleeImps (openFunsRef extras refs l)
+      (openCalleeImps (openFunsRef modOf extras refs l)
         (openImps (openRenOfRef modOf top o extras refs l P.s) P.s.imports.length
           (Imp.ofList (impsBefore P.passes.maps I))))) d start lent ext env G w)
+    (hpad : PadExitOk d ext)
     (hA : OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
       (linEntry (P.base + j) f' start.heap w (Blocks.lending start lent))) :
     ∃ (s : Flat.State) (clk : Nat),
@@ -72,7 +73,7 @@ theorem exportAnswerRef {o : Compile.Options} {modOf : String → String} {top :
     (b : Imp.ofList I g = some im') => impsBefore_stack a b
   -- the guard before the passes, the open call there, and the call carried forward
   have hApre := Part.apartPre hC hp hlenPre hmoved hS hAg hz hA
-  obtain ⟨s, hO, hM, hclk, hE⟩ := exportRunRef_split hsplit hP hC.run A hexp hsrc hl hlen hdata R hApre
+  obtain ⟨s, hO, hM, hclk, hE⟩ := exportRunRef_split hsplit hP hC.run A hexp hsrc hl hlen hdata R hpad hApre
   obtain ⟨clk', hle, hO', hM'⟩ := Part.allocCall hC hp hlenPre hmoved hS hAg hz hO hM
   exact ⟨s, clk', hO', hM', Nat.le_trans hle hclk, hE⟩
 

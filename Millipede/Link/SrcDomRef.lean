@@ -200,8 +200,8 @@ theorem refRanges_allMut : ∀ {ts : List Ty} {ks : List ParamKind} {ws : List U
 
 /-- The facts about a reference function `d` alone that its run from its own block needs, and the
 shape of the exports this file covers (proof-only evidence): the result comes back in words of a
-canonical type, the `&mut` referent types are canonical, no parameter is a shared reference, and
-every referent has a byte. -/
+canonical type, the `&mut` referent types are canonical, no parameter is a shared reference,
+every referent has a byte, and the exit stores can zero each referent's padding. -/
 structure RefStatic (d : RefDef) : Prop where
   /-- every owned parameter is passed as a word in a frame slot -/
   ownWords : ∀ j, d.modes.kinds[j]? = some .own → d.body.wordParam j = true
@@ -228,6 +228,9 @@ structure RefStatic (d : RefDef) : Prop where
   noShared : ∀ k ∈ d.modes.paramKinds, k.isMut = false → k = .word
   /-- every referent has a byte -/
   pos : ∀ G r, r ∈ d.lentRanges G (fun _ => none) → 0 < r.2.1
+  /-- each `&mut` referent with padding is of a built type with padding at fixed offsets, so the
+  exit stores leave its encoding -/
+  padOk : d.modes.PadOk (fun _ => none) 0
 
 /-- The facts about the module's export `j` of reference function `d`, with added function `f`, in
 the driver's split that `srcPreDomRef` takes (proof-only evidence). -/
@@ -254,11 +257,11 @@ structure ExportOpenRef (o : Compile.Options) (modOf : String → String) (top :
   data : ∀ l, Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l →
     ∀ g im gf, openImps (openRenOfRef modOf top o extras refs l P.s) P.s.imports.length
         (Imp.ofList (impsBefore P.passes.maps I)) g = some im →
-      (openProgRef extras refs l).funs[g]? = some gf → gf.data ≤ im.stack
+      (openProgRef modOf extras refs l).funs[g]? = some gf → gf.data ≤ im.stack
   /-- the open run's hooks fit the body's calls -/
   hooks : ∀ l, Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l →
     ∀ oracle, d.body.HookOkR (openRun Millipede.X64.costModel oracle
-      (openCalleeImps (openFunsRef extras refs l)
+      (openCalleeImps (openFunsRef modOf extras refs l)
         (openImps (openRenOfRef modOf top o extras refs l P.s) P.s.imports.length
           (Imp.ofList (impsBefore P.passes.maps I)))))
   /-- the export's convention is `d`'s -/
@@ -293,7 +296,7 @@ module's imports `I` moved before the passes. -/
 noncomputable abbrev refOpenRun (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable)
     (refs : List RefDef) (l : Compile.Lowered) (P : Part) (I : List Imp) (oracle : Oracle) : RunSetting :=
   openRun Millipede.X64.costModel oracle
-    (openCalleeImps (openFunsRef extras refs l)
+    (openCalleeImps (openFunsRef modOf extras refs l)
       (openImps (openRenOfRef modOf top o extras refs l P.s) P.s.imports.length
         (Imp.ofList (impsBefore P.passes.maps I))))
 
@@ -421,7 +424,8 @@ theorem srcPreDomRef {o : Compile.Options} {modOf : String → String} {top : St
           (linEntry (P.base + j) f' (rootFill h root bytes) w
             (P.blocksAt j (slotArgs G d.params.length).reverse h so root))) =>
       exportAnswerRef (start := rootStart (rootFill h root bytes) so root) X.split X.mem X.compiled X.added
-        hexp hsrc hl X.len X.read (X.data l hl) hAg hz (X.entry hl E hw hsz hA) hA
+        hexp hsrc hl X.len X.read (X.data l hl) hAg hz (X.entry hl E hw hsz hA)
+        ⟨S.padOk, fun h => absurd h (by simp [hrp])⟩ hA
     obtain ⟨so₀, root₀, bytes₀, hsz₀, hA₀⟩ := hplace
     obtain ⟨s₀, -, -, -, -, E₀⟩ := run so₀ root₀ bytes₀ hsz₀ hA₀
     refine Part.dom_of_ends s₀.mem (X.shared_nil G)

@@ -3,6 +3,7 @@ module
 public import Millipede.Link.SrcOpen
 public import Millipede.Link.SrcOpenLower
 public import Millipede.Compile.LowerRefEntry
+public import Millipede.Link.SrcHoistRef
 
 @[expose] public section
 
@@ -12,20 +13,22 @@ public import Millipede.Compile.LowerRefEntry
 A reference function takes some parameters by reference and hands back its `&mut` parameters'
 final values in place. A C caller enters such an export with no Flat `call` pushing its block, so
 the root block of the start is the function's own block, and the blocks the caller lends hold the
-referents and the result range. The lowering's simulation of the function from that block
-(`Flat.lowerRefEntry`) in the open run setting of the module's imports is an open Flat run that,
+referents and the result range. The lowering's simulation of the function from that block,
+with the exit stores that zero the padding it leaves in its caller's memory
+(`Flat.padExit`), in the open run setting of the module's imports is an open Flat run that,
 while the live blocks stay apart, makes each access in a live block, meets each import's
 precondition, and ends with the Core result: the declared result in words or at the result
 pointer, each `&mut` referent holding its final value, and every other byte of the lent blocks
 unchanged.
 
 Theorem map:
-- `openEndsAtRef_of`: the open Flat run of a reference export's code `refRootCode` from its root
-  block with lent blocks ends (`OpenEndsAt`) with the Core result (`RefEnd`), by
-  `Flat.lowerRefEntry` and `ReachLG.onextN`.
+- `refAddedEntry`: the code of an added reference function, `refAddedCode`, with the exit stores
+  (`Flat.padExit`) or without them (`Flat.lowerRefEntry`), ends with the Core result.
+- `openEndsAtRef_of`: the open Flat run of that code from its root block with lent blocks ends
+  (`OpenEndsAt`) with the Core result (`RefEnd`), by `refAddedEntry` and `ReachLG.onextN`.
 - `exportRunRef`: the open Lin call of a reference export in a module's view ends, meets its
   imports' preconditions and holds the Core result (`RefEnd`) within the Core steps, when the
-  linearized program that the view renumbers into holds the export's code `refRootCode`
+  linearized program that the view renumbers into holds the export's code `refAddedCode`
   (`OpenProgFacts`), by `openEndsAtRef_of`, `OpenRenum.apart`, `OpenEndsAt.oreturns`,
   `OpenEndsAt.sepH` and the renumbering's `OpenRenum.oreturns` and `OpenRenum.callsMeet`.
 -/
@@ -57,6 +60,35 @@ structure RefEnd (d : RefDef) (start : Millipede.Start) (lent : List Block) (ext
     (∀ b n, (b, n, true) ∈ d.lentRanges G ext → ¬ InR b n a) →
     s.mem (UInt64.ofNat a) = start.heap (UInt64.ofNat a)
 
+/-- The code of an added function with reference view `d`, with or without the exit stores, run
+from the root block of a start with lent blocks, ends with the declared result, each `&mut` referent
+holding its final value and every other byte of the lent blocks kept. Without the stores this is
+`Flat.lowerRefEntry`, and with them `Flat.padExit`, which asks that the stores can run
+(`PadExitOk`). -/
+theorem refAddedEntry {run : RunSetting} {d : RefDef} {start : Millipede.Start} {lent : List Block}
+    {ext : Nat → Option Nat} {env : Env d.params} {G : Frame} {w : World} {exits : Bool}
+    (R : RefRootEntry run d start lent ext env G w) (hpad : exits = true → PadExitOk d ext)
+    (k : List Kont) (c : Nat) :
+    let out := d.body.exec run.oracle .nil run.costModel .nil (Hb.of !d.outs.isEmpty) env w
+    ReachLG run ⟨refAddedCode d exits, k, G, start.heap, w, c, Blocks.lending start lent⟩ fun s' =>
+      s'.world = out.world ∧ s'.clock ≤ c + out.steps ∧
+      (out.world.halted = true ∨
+        (s'.cur = .skip ∧ s'.kont = k ∧
+          (refWordRet d.ret = true → WordsRel d.ret out.val.1 s'.frame RX) ∧
+          (resPtr d.ret = true → s'.frame RA = G FR ∧
+            Data.reprBytes out.val.1 (rd s'.mem (G FR).toNat d.ret.size)) ∧
+          d.modes.OutsAt (d.argFrame G) s'.mem ext 0 out.val.2 ∧
+          (∀ a, InLive (Blocks.lending start lent) a → ¬ InR start.root.base.toNat start.root.size a →
+            (∀ b n, (b, n, true) ∈ d.lentRanges G ext → ¬ InR b n a) →
+            s'.mem (UInt64.ofNat a) = start.heap (UInt64.ofNat a)) ∧
+          s'.blocks.lent = lent)) := by
+  intro out
+  cases exits
+  · exact (Flat.lowerRefEntry run d start lent ext env G w k c R).mono fun s' ⟨h1, h2, h3⟩ =>
+      ⟨h1, h2, h3.imp_right fun ⟨a, b, e, f, g, i, j, _⟩ => ⟨a, b, e, f, g, i, j⟩⟩
+  · exact (Flat.padExit run d start lent ext env G w k c R (hpad rfl)).mono fun s' ⟨h1, h2, h3⟩ =>
+      ⟨h1, h2, h3.imp_right fun ⟨a, b, e, f, g, _, i, j⟩ => ⟨a, b, e, fun hr => (f hr).imp_right And.left, g, i, j⟩⟩
+
 /-- The open Flat run of a reference export's code from its own block, the root block of `start`,
 with the blocks `lent` that its caller lends, ends with every access in a live block and every call
 of an import meeting its precondition (`OpenEndsAt`), and its end, within the Core body's steps,
@@ -64,19 +96,20 @@ holds the body's Core result (`RefEnd`), as long as the live blocks stay apart. 
 simulation `Flat.lowerRefEntry` as an open Flat run (`ReachLG.onextN`). -/
 theorem openEndsAtRef_of {d : RefDef} {imps : Flat.Callee → Option Imp} {oracle : Oracle}
     {start : Millipede.Start} {lent : List Block} {ext : Nat → Option Nat} {env : Env d.params}
-    {G : Frame} {w : World}
+    {G : Frame} {w : World} {exits : Bool}
     (R : RefRootEntry (openRun Millipede.X64.costModel oracle imps) d start lent ext env G w)
+    (hpad : exits = true → PadExitOk d ext)
     (ops : List Operand) (dst : Nat) (saved : Frame) :
     ∃ n, OpenEndsAt Millipede.X64.costModel imps oracle
-        (Lin.callState (refRootCode d) ops dst saved G start.heap w (Blocks.lending start lent))
+        (Lin.callState (refAddedCode d exits) ops dst saved G start.heap w (Blocks.lending start lent))
         ops dst saved n ∧
       (Flat.SepH (openRun Millipede.X64.costModel oracle imps) (Imp.hooks oracle imps) n
-          (Lin.callState (refRootCode d) ops dst saved G start.heap w (Blocks.lending start lent)) →
+          (Lin.callState (refAddedCode d exits) ops dst saved G start.heap w (Blocks.lending start lent)) →
         let s := onextN Millipede.X64.costModel imps oracle n
-          (Lin.callState (refRootCode d) ops dst saved G start.heap w (Blocks.lending start lent))
+          (Lin.callState (refAddedCode d exits) ops dst saved G start.heap w (Blocks.lending start lent))
         let r := d.body.exec oracle .nil Millipede.X64.costModel .nil (Hb.of !d.outs.isEmpty) env w
         s.clock ≤ r.steps ∧ RefEnd d start lent ext G r s) := by
-  have hsim := Flat.lowerRefEntry _ d start lent ext env G w [.ret ops dst saved] 0 R
+  have hsim := refAddedEntry R hpad [.ret ops dst saved] 0
   obtain ⟨n, hm, he⟩ := ReachLG.onextN hsim
   simp only [Lin.callState]
   refine ⟨n, ⟨fun m hlt hs => (hm m hlt hs).1, fun m im args d' hlt hs hw hc => (hm m hlt hs).2 hw im args d' hc,
@@ -104,19 +137,20 @@ theorem openEndsAtRef_of {d : RefDef} {imps : Flat.Callee → Option Imp} {oracl
 preconditions from an entry with frame `G`, the root block and memory of `start` and the lent
 blocks `lent`, when the call keeps its blocks apart (`OApartWhile`). Its outcome comes from an open
 Flat state within the Core body's steps that holds the Core result (`RefEnd`). The view renumbers
-into a linearized program `Q` that holds the export's code `refRootCode d` (`OpenProgFacts`), whose
+into a linearized program `Q` that holds the export's code `refAddedCode d exits` (`OpenProgFacts`), whose
 calls of imports match the callee map `imps` of the open run, and every import's stack holds its
 function's data block. The open Flat run of the code ends (`openEndsAtRef_of`), and the guard,
 carried from the view to `Q` (`OpenRenum.apart`), lifts the run to the open Lin call in `Q`
 (`OpenEndsAt.oreturns`), which the renumbering carries back to the view. -/
 theorem exportRunRef {V Q : Lin.Prog} {I J : ImpMap} {renumbering : Nat → Nat} {keep : Nat → Bool}
-    {g : Nat} {d : RefDef} {ops : List Operand} {frame dataSize : Nat}
-    (F : OpenProgFacts V Q I J renumbering keep g (refRootCode d) ops frame dataSize)
+    {g : Nat} {d : RefDef} {exits : Bool} {ops : List Operand} {frame dataSize : Nat}
+    (F : OpenProgFacts V Q I J renumbering keep g (refAddedCode d exits) ops frame dataSize)
     {imps : Flat.Callee → Option Imp} (hM : Lin.ImpsMatch Q imps J)
     (hdata : ∀ g im gf, J g = some im → Q.funs[g]? = some gf → gf.data ≤ im.stack)
     {oracle : Oracle} {start : Millipede.Start} {lent : List Block} {ext : Nat → Option Nat}
     {env : Env d.params} {G : Frame} {w : World}
     (R : RefRootEntry (openRun Millipede.X64.costModel oracle imps) d start lent ext env G w)
+    (hpad : exits = true → PadExitOk d ext)
     (hA : OApartWhile Millipede.X64.costModel V I oracle
       (linEntry g G start.heap w (Blocks.lending start lent))) :
     ∃ s : Flat.State,
@@ -130,7 +164,7 @@ theorem exportRunRef {V Q : Lin.Prog} {I J : ImpMap} {renumbering : Nat → Nat}
   obtain ⟨lfn, E, hret⟩ := F.entry
   obtain ⟨jf, jpc, hJ⟩ := F.selfJump
   -- the open Flat run of the code ends with the Core result
-  obtain ⟨n, hrun, hpost⟩ := openEndsAtRef_of R ops 0 (fun _ => 0)
+  obtain ⟨n, hrun, hpost⟩ := openEndsAtRef_of R hpad ops 0 (fun _ => 0)
   rw [← hret] at hrun hpost
   -- the guard in `Q`, which removes the guard of the Flat run
   have hk0 : Lin.Kept keep (linEntry g G start.heap w (Blocks.lending start lent)) :=

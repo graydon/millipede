@@ -10,10 +10,10 @@ public import Millipede.Link.SrcOpenRef
 # The open program of a reference export
 
 The front splits a library module with `Mod.driverSplitRef`, which adds each export with a
-reference view `d` as the hoisted `refRootCode d` (`refExtrasHoist`). This file gives, for such an
+reference view `d` as the hoisted `refAddedCode d`, which has the exit stores for one of the module's own functions (`refExtrasHoist`). This file gives, for such an
 export of a module of that split, the facts `OpenProgFacts` that `exportRunRef` takes: the module's
 view renumbers into the whole program's linearized functions with the added functions, which holds
-`refRootCode d` compiled at the export's new number.
+`refAddedCode d` compiled at the export's new number.
 
 Theorem map:
 - `driverSplitRef_named`, `driverSplitRef_openChecked`: the driver's checks, as for
@@ -35,20 +35,20 @@ open Millipede.Flat
 /-- The whole program's linearized functions with the functions `extras` added to the lowered
 program `l` by `Mod.withRefExtras` with the reference views `refs`: the table's functions, then
 the entry function. This is data. -/
-def openFunsRef (extras : FnTable) (refs : List RefDef) (l : Compile.Lowered) : List Lin.Fn :=
-  (Lin.linearizeTab (Mod.withRefExtras [] extras refs l).tab l.mainData).funs
+def openFunsRef (modOf : String → String) (extras : FnTable) (refs : List RefDef) (l : Compile.Lowered) : List Lin.Fn :=
+  (Lin.linearizeTab (Mod.withRefExtras [] extras refs (Mod.exitsOf modOf) l).tab l.mainData).funs
 
 /-- The program in which a reference export's body runs open: `openFunsRef` with the lowered
 program's data block for the entry function. This is data. -/
-def openProgRef (extras : FnTable) (refs : List RefDef) (l : Compile.Lowered) : Lin.Prog :=
-  Lin.linearizeTab (Mod.withRefExtras [] extras refs l).tab l.mainData
+def openProgRef (modOf : String → String) (extras : FnTable) (refs : List RefDef) (l : Compile.Lowered) : Lin.Prog :=
+  Lin.linearizeTab (Mod.withRefExtras [] extras refs (Mod.exitsOf modOf) l).tab l.mainData
 
 /-- The number in `openProgRef` of each function of the view of module `s`, as the driver's check
 `Mod.openCheck` reads it. -/
 def openRenOfRef (modOf : String → String) (top : String) (o : Compile.Options) (extras : FnTable)
     (refs : List RefDef) (l : Compile.Lowered) (s : Mod.Src) : Nat → Nat :=
-  Mod.openRen (Mod.openIdx (openFunsRef extras refs l))
-    (Mod.privatize modOf top o.opt.noInline (Mod.withRefExtras [] extras refs l)).origOf s.imports s.lin
+  Mod.openRen (Mod.openIdx (openFunsRef modOf extras refs l))
+    (Mod.privatize modOf top o.opt.noInline (Mod.withRefExtras [] extras refs (Mod.exitsOf modOf) l)).origOf s.imports s.lin
 
 /-- The driver accepts its added functions with `Mod.extrasNamed`. -/
 theorem driverSplitRef_named {o : Compile.Options} {modOf : String → String} {top : String}
@@ -67,14 +67,14 @@ theorem driverSplitRef_named {o : Compile.Options} {modOf : String → String} {
 structure OpenCheckedRef (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (refs : List RefDef) (l : Compile.Lowered) (s : Mod.Src) : Prop where
   /-- the view renumbers into the program -/
-  check : Mod.openCheck (openFunsRef extras refs l) (Mod.withRefExtras [] extras refs l).tab.funs.length
-    (Mod.openIdx (openFunsRef extras refs l))
-    (Mod.privatize modOf top o.opt.noInline (Mod.withRefExtras [] extras refs l)).origOf
+  check : Mod.openCheck (openFunsRef modOf extras refs l) (Mod.withRefExtras [] extras refs (Mod.exitsOf modOf) l).tab.funs.length
+    (Mod.openIdx (openFunsRef modOf extras refs l))
+    (Mod.privatize modOf top o.opt.noInline (Mod.withRefExtras [] extras refs (Mod.exitsOf modOf) l)).origOf
     (Mod.byValueCallees extras refs) s = true
   /-- the entry function, when the module holds it, renumbers into the program's -/
-  entry : Mod.openEntryCheck (openFunsRef extras refs l) (Mod.withRefExtras [] extras refs l).tab.funs.length
-    (Mod.openIdx (openFunsRef extras refs l))
-    (Mod.privatize modOf top o.opt.noInline (Mod.withRefExtras [] extras refs l)).origOf s = true
+  entry : Mod.openEntryCheck (openFunsRef modOf extras refs l) (Mod.withRefExtras [] extras refs (Mod.exitsOf modOf) l).tab.funs.length
+    (Mod.openIdx (openFunsRef modOf extras refs l))
+    (Mod.privatize modOf top o.opt.noInline (Mod.withRefExtras [] extras refs (Mod.exitsOf modOf) l)).origOf s = true
 
 /-- The driver checks every module it gives against `openFunsRef` (`OpenCheckedRef`). -/
 theorem driverSplitRef_openChecked {o : Compile.Options} {modOf : String → String} {top : String}
@@ -95,8 +95,8 @@ theorem driverSplitRef_openChecked {o : Compile.Options} {modOf : String → Str
 /-- The table functions `fs` whose naming gives the table of `Mod.withRefExtras` agree with
 `openProgRef`, which linearizes that table function by function. -/
 theorem openProgRef_agrees {extras : FnTable} {refs : List RefDef} {l : Compile.Lowered}
-    {fs : List Flat.Tab.Fn} (hfs : Flat.Tab.nameFns fs = (Mod.withRefExtras [] extras refs l).tab.funs) :
-    Lin.Agrees fs (openProgRef extras refs l) := by
+    {fs : List Flat.Tab.Fn} (hfs : Flat.Tab.nameFns fs = (Mod.withRefExtras [] extras refs (Mod.exitsOf modOf) l).tab.funs) :
+    Lin.Agrees fs (openProgRef modOf extras refs l) := by
   intro i e hi
   obtain ⟨n, hn, hname⟩ := Lin.nameFns_nameOf hi
   have hlt : i < (Flat.Tab.nameFns fs).length := (List.getElem?_eq_some_iff.1 hn).1
@@ -118,9 +118,9 @@ structure RefExportAdded (extras : FnTable) (refs : List RefDef) (f : FnDef) (d 
   views : ∀ f' ∈ extras, ∀ d', RefDef.find? refs f'.name = some d' → extras.get? d'.name = some d'.toFnDef
 
 /-- For an export of a module of the driver's split whose function has the reference view `d`,
-the module's view before the passes renumbers into `openProgRef`, which holds `refRootCode d`
+the module's view before the passes renumbers into `openProgRef`, which holds `refAddedCode d`
 compiled at the new number of the export's function, with the frame, return operands and block of
-`d`'s self call, and a self-jump. The table lowering holds the hoisted `refRootCode d` as table
+`d`'s self call, and a self-jump. The table lowering holds the hoisted `refAddedCode d` as table
 function `g` (`refExtrasHoist`); the module's function of the export is a table function of the
 same name (`Part.exportFn`), and the driver's check finds a table function of that name at its new
 number, which is `g` because the naming gives no other function that name (`nameFns_index`). -/
@@ -133,11 +133,11 @@ theorem openLowerRef_prog {o : Compile.Options} {modOf : String → String} {top
     (hexp : P.out.exports[j]? = some sg) (hsrc : sg.name = d.name)
     (hl : Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l)
     (hlen : I.length = P.base) :
-    OpenProgFacts P.viewPre (openProgRef extras refs l) (Imp.ofList (impsBefore P.passes.maps I))
+    OpenProgFacts P.viewPre (openProgRef modOf extras refs l) (Imp.ofList (impsBefore P.passes.maps I))
       (openImps (openRenOfRef modOf top o extras refs l P.s) P.s.imports.length
         (Imp.ofList (impsBefore P.passes.maps I)))
       (openRenOfRef modOf top o extras refs l P.s) (Mod.openKeep P.s.imports.length P.s.lin) (P.base + j)
-      (refRootCode d) (refKey d).ret (refKey d).fr ((refKey d).n + d.body.ownData) := by
+      (refAddedCode d (Mod.exitsOf modOf d.name)) (refKey d).ret (refKey d).fr ((refKey d).n + d.body.ownData) := by
   -- the driver's checks of the module
   obtain ⟨l', hl', hall⟩ := driverSplitRef_openChecked hsplit
   rw [hl] at hl'; cases hl'
@@ -159,10 +159,10 @@ theorem openLowerRef_prog {o : Compile.Options} {modOf : String → String} {top
   have hdn : d.name = f.name := by rw [hfd]; rfl
   have hdm : d.body.memOk = true := by rw [hfd] at hmem; exact hmem
   -- the export's function in the table lowering
-  obtain ⟨g, fs, hfs, hg, hfix⟩ := refExtrasHoist [] extras refs l (by simpa using A.coh)
+  obtain ⟨g, fs, hfs, hg, hfix⟩ := refExtrasHoist [] extras refs (Mod.exitsOf modOf) l (by simpa using A.coh)
     ⟨fun f' hf' => by simpa using hget f' hf', fun f' hf' d' hd' => by simpa using A.views f' hf' d' hd'⟩
     A.mem A.view hdm
-  have hA : Lin.Agrees fs (openProgRef extras refs l) := openProgRef_agrees hfs
+  have hA : Lin.Agrees fs (openProgRef modOf extras refs l) := openProgRef_agrees hfs
   -- the export's module function, kept, is at table function `g`
   have hentry : d.name ≠ Mod.entrySym := by rw [hdn]; simpa using hent
   obtain ⟨hj, hfname, hlin⟩ := Part.exportFn run hexp hsrc hentry
@@ -173,12 +173,12 @@ theorem openLowerRef_prog {o : Compile.Options} {modOf : String → String} {top
   obtain ⟨fn', hq, hname', -⟩ := F.fnAt
   have hrg : openRenOfRef modOf top o extras refs l P.s (P.base + j) = g := by
     rw [hbase]
-    show Mod.openRen (Mod.openIdx (openFunsRef extras refs l))
-      (Mod.privatize modOf top o.opt.noInline (Mod.withRefExtras [] extras refs l)).origOf P.s.imports P.s.lin
+    show Mod.openRen (Mod.openIdx (openFunsRef modOf extras refs l))
+      (Mod.privatize modOf top o.opt.noInline (Mod.withRefExtras [] extras refs (Mod.exitsOf modOf) l)).origOf P.s.imports P.s.lin
       (P.s.imports.length + j) = g
     have hlt := F.lt
-    generalize Mod.openRen (Mod.openIdx (openFunsRef extras refs l))
-      (Mod.privatize modOf top o.opt.noInline (Mod.withRefExtras [] extras refs l)).origOf P.s.imports P.s.lin
+    generalize Mod.openRen (Mod.openIdx (openFunsRef modOf extras refs l))
+      (Mod.privatize modOf top o.opt.noInline (Mod.withRefExtras [] extras refs (Mod.exitsOf modOf) l)).origOf P.s.imports P.s.lin
       (P.s.imports.length + j) = r at hq hlt ⊢
     simp only [openFunsRef, Lin.linearizeTab] at hq
     rw [List.getElem?_append_left (by simpa using hlt), List.getElem?_map, ← hfs] at hq
@@ -195,7 +195,7 @@ theorem openLowerRef_prog {o : Compile.Options} {modOf : String → String} {top
         (Mod.stubAt (P.out.imports.toArray[·]?) (·.frame0)) P.s.lin := by
       simp only [Part.viewPre, Part.base, hbase]
     rw [hv]
-    refine Mod.openCheck_renum (Q := openProgRef extras refs l) C.check rfl fun g' => ?_
+    refine Mod.openCheck_renum (Q := openProgRef modOf extras refs l) C.check rfl fun g' => ?_
     simp only [Imp.ofList, impsBefore, List.getElem?_mapIdx, Option.isSome_map]
     rw [← show I.length = P.s.imports.length from hlen.trans hbase]
     by_cases hg : g' < I.length <;> simp [hg]
@@ -223,13 +223,13 @@ theorem openProgRef_impsMatch {o : Compile.Options} {modOf : String → String} 
     {l : Compile.Lowered}
     (hsplit : Mod.driverSplitRef o modOf top extras refs p x64Linux = .ok (parts.map (·.s))) (hP : P ∈ parts)
     (hl : Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l) (I : ImpMap) :
-    Lin.ImpsMatch (openProgRef extras refs l)
-      (openCalleeImps (openFunsRef extras refs l)
+    Lin.ImpsMatch (openProgRef modOf extras refs l)
+      (openCalleeImps (openFunsRef modOf extras refs l)
         (openImps (openRenOfRef modOf top o extras refs l P.s) P.s.imports.length I))
       (openImps (openRenOfRef modOf top o extras refs l P.s) P.s.imports.length I) := by
   obtain ⟨l', hl', hall⟩ := driverSplitRef_openChecked hsplit
   rw [hl] at hl'; cases hl'
-  exact impsMatch_named (P := openProgRef extras refs l)
+  exact impsMatch_named (P := openProgRef modOf extras refs l)
     (Mod.openCheck_named (hall P.s (List.mem_map_of_mem hP)).check I)
 
 /-- The open Lin call of an export with reference view `d` of a module of the driver's split, in
@@ -237,7 +237,7 @@ the module's view before the passes, ends and meets its imports' preconditions f
 frame `G`, the root block and memory of `start` and the lent blocks `lent`, when the call keeps its
 blocks apart and every import's stack holds its function's data block. Its outcome comes from an
 open Flat state within the Core body's steps that holds the Core result (`RefEnd`). The split's
-program holds `refRootCode d` at the export's new number (`openLowerRef_prog`), its imports match
+program holds `refAddedCode d` at the export's new number (`openLowerRef_prog`), its imports match
 the name-keyed callee map (`openProgRef_impsMatch`), and `exportRunRef` runs the code. -/
 theorem exportRunRef_split {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {refs : List RefDef} {p : Program} {parts : List Part} {P : Part}
@@ -250,13 +250,14 @@ theorem exportRunRef_split {o : Compile.Options} {modOf : String → String} {to
     (hlen : I.length = P.base)
     (hdata : ∀ g im gf, openImps (openRenOfRef modOf top o extras refs l P.s) P.s.imports.length
         (Imp.ofList (impsBefore P.passes.maps I)) g = some im →
-      (openProgRef extras refs l).funs[g]? = some gf → gf.data ≤ im.stack)
+      (openProgRef modOf extras refs l).funs[g]? = some gf → gf.data ≤ im.stack)
     {oracle : Oracle} {start : Millipede.Start} {lent : List Block} {ext : Nat → Option Nat}
     {env : Env d.params} {G : Frame} {w : World}
     (R : RefRootEntry (openRun Millipede.X64.costModel oracle
-      (openCalleeImps (openFunsRef extras refs l)
+      (openCalleeImps (openFunsRef modOf extras refs l)
         (openImps (openRenOfRef modOf top o extras refs l P.s) P.s.imports.length
           (Imp.ofList (impsBefore P.passes.maps I))))) d start lent ext env G w)
+    (hpad : PadExitOk d ext)
     (hA : OApartWhile Millipede.X64.costModel P.viewPre (Imp.ofList (impsBefore P.passes.maps I)) oracle
       (linEntry (P.base + j) G start.heap w (Blocks.lending start lent))) :
     ∃ s : Flat.State,
@@ -269,6 +270,6 @@ theorem exportRunRef_split {o : Compile.Options} {modOf : String → String} {to
       RefEnd d start lent ext G
         (d.body.exec oracle .nil Millipede.X64.costModel .nil (Hb.of !d.outs.isEmpty) env w) s :=
   exportRunRef (openLowerRef_prog hsplit hP run A hexp hsrc hl hlen)
-    (openProgRef_impsMatch hsplit hP hl _) hdata R hA
+    (openProgRef_impsMatch hsplit hP hl _) hdata R (fun _ => hpad) hA
 
 end Millipede.Comp.X64

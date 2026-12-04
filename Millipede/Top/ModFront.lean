@@ -208,9 +208,6 @@ def libProgram : Program where
   init := .atom (.lit ())
   step := .atom (.var .here)
 
-/-- The name of the module that the front gives the imported functions and the functions their
-interface definitions call. No module of a link has it, because it is not an identifier. -/
-def importsModule : String := "<imports>"
 
 end Mod
 
@@ -246,21 +243,18 @@ the inliner, so each call of an import stays a call into the module that exports
 def frontOptions (o : Compile.Options) (m : ModSrc) : Compile.Options :=
   { o with opt := { o.opt with noInline := o.opt.noInline ++ m.imports.map (·.name) } }
 
-/-- The stores at the exit of function `fn` of a unit of module `m` that zero the padding it leaves
-in its caller's memory: those of its reference view (`RefDef.padExit`) for an export that has one,
-and for any other export that returns its result through the result pointer, which is then in `RA`,
-those of the result. -/
+/-- The stores at the exit of function `fn` of a unit of module `m` that zero the padding of its
+result in its caller's memory, for an export without a reference view that returns its result
+through the result pointer, which is then in `RA`. The table lowering puts the exit stores of an
+export with a reference view in its code (`Mod.withRefExtras`). -/
 def _root_.Millipede.ModSrc.padExitStores (m : ModSrc) (fn : Flat.Tab.Fn) : List Flat.Stmt :=
-  if m.exports.contains fn.name then
-    match m.refOf fn.name with
-    | some d => d.padExit
-    | none =>
-      match m.own.get? fn.name with
-      | some g =>
-        if !g.body.wordRet && fn.ret == [.slot Flat.RA] then
-          Flat.padStores (Shape.padBits g.ret.data.shape) (.slot Flat.RA)
-        else []
-      | none => []
+  if m.exports.contains fn.name && (m.refOf fn.name).isNone then
+    match m.own.get? fn.name with
+    | some g =>
+      if !g.body.wordRet && fn.ret == [.slot Flat.RA] then
+        Flat.padStores (Shape.padBits g.ret.data.shape) (.slot Flat.RA)
+      else []
+    | none => []
   else []
 
 /-- Function `fn` of a unit of module `m`, with its exit stores (`ModSrc.padExitStores`) appended
@@ -269,25 +263,23 @@ def _root_.Millipede.ModSrc.padExitFn (m : ModSrc) (fn : Flat.Tab.Fn) : Flat.Tab
   if (m.padExitStores fn).isEmpty then fn
   else { fn with body := .seq fn.body (Flat.Tab.hoistS (Flat.seqAll (m.padExitStores fn)) []).1 }
 
-/-- Unit `s` with the exit stores of each export of `m` appended to its code, so that the export
-leaves the encoding of each padded `&mut` referent and result in its caller's memory. -/
+/-- Unit `s` with the exit stores of each export of `m` by value appended to its code, so that the
+export leaves the encoding of a padded result in its caller's memory. -/
 def _root_.Millipede.ModSrc.padExits (m : ModSrc) (s : Src) : Src :=
   { s with fns := s.fns.map m.padExitFn }
 
-/-- A module whose exports have no reference views and return their results in words gets no exit
-stores. -/
-theorem _root_.Millipede.ModSrc.padExits_none {m : ModSrc} (hr : ∀ n ∈ m.exports, m.refOf n = none)
+/-- A module whose exports return their results in words gets no exit stores. -/
+theorem _root_.Millipede.ModSrc.padExits_none {m : ModSrc}
     (hret : ∀ n ∈ m.exports, ∀ g, m.own.get? n = some g → g.body.wordRet = true) (s : Src) :
     m.padExits s = s := by
   have hf : ∀ fn ∈ s.fns, m.padExitFn fn = fn := fun fn _ => by
     unfold ModSrc.padExitFn ModSrc.padExitStores
     by_cases he : m.exports.contains fn.name = true
     · have hn := List.contains_iff_mem.1 he
-      rw [if_pos he, hr _ hn]
       cases hg : m.own.get? fn.name with
-      | none => simp
-      | some g => simp [hret _ hn g hg]
-    · simp only [if_neg he, List.isEmpty_nil, ite_true]
+      | none => simp [hg]
+      | some g => simp [hg, hret _ hn g hg]
+    · simp only [he, Bool.false_and, Bool.false_eq_true, ite_false, List.isEmpty_nil, ite_true]
   unfold ModSrc.padExits
   rw [List.map_congr_left hf, List.map_id']
 
@@ -482,7 +474,7 @@ theorem front_ok_words {o : Compile.Options} {m : ModSrc} {s : Src} (h : front o
       (m.root = none → ∃ s₀ ∈ srcs, s₀.name = m.name ∧ s = { s₀ with convs := m.convs }) := by
   have := front_ok h
   rw [ModSrc.exportRefs_nil hr, ModSrc.importRefs_nil hi, List.append_nil, driverSplitRef_nil] at this
-  simpa only [ModSrc.padExits_none hr hret] using this
+  simpa only [ModSrc.padExits_none hret] using this
 
 /-- A module with a root program that passed the front exports nothing, which `Mod.frontUnit`
 checks. -/
