@@ -38,7 +38,7 @@ Theorem map:
 namespace Millipede.Comp.X64
 
 open Millipede.Flat
-open Millipede.Mod (viewP)
+open Millipede.Mod (viewP ModRun x64Tgt)
 
 /-- An import before allocation has the stack of the allocated import it moves. -/
 theorem impsBefore_stack {maps : Array (Array RegAlloc.LocMap)} {I : List Imp} {g : Nat} {im im' : Imp}
@@ -50,9 +50,9 @@ theorem impsBefore_stack {maps : Array (Array RegAlloc.LocMap)} {I : List Imp} {
   exact Nat.le_refl _
 
 /-- A part that compiled some export runs the passes on some function. -/
-theorem Part.exports_ne {P : Part} (hC : P.Compiled) {j : Nat} {sg : Mod.Sig}
+theorem Part.exports_ne {P : Part} (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) {j : Nat} {sg : Mod.Sig}
     (hexp : P.out.exports[j]? = some sg) : P.passes.p ≠ [] := by
-  rw [hC.run.exports.choose_spec] at hexp
+  rw [hC.exports.choose_spec] at hexp
   intro h0
   simp [Mod.expsOf, h0] at hexp
 
@@ -60,7 +60,7 @@ theorem Part.exports_ne {P : Part} (hC : P.Compiled) {j : Nat} {sg : Mod.Sig}
 theorem ExportOpen.passes_ne {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {src : ExportSrc} {j : Nat}
     {I : List Imp} (X : ExportOpen o modOf top extras p parts P src j I) : P.passes.p ≠ [] :=
-  Part.exports_ne X.compiled X.exp.choose_spec.1
+  Part.exports_ne X.compiled.run X.exp.choose_spec.1
 
 /-- A compiled export's function in the allocated view has the block size of the frame of the
 added function's body. The passes keep the block size of the function in the view before them
@@ -72,7 +72,7 @@ theorem ExportOpen.rootData {o : Compile.Options} {modOf : String → String} {t
   obtain ⟨sg, hexp, hsrc⟩ := X.exp
   obtain ⟨l, hl, -⟩ := driverSplit_openChecked X.split
   have F := openLower_prog X.split X.mem X.compiled.run X.code X.slot.wordRet hexp hsrc hl X.len
-  have h := (Part.viewP_data X.compiled X.passes_ne (P.base + j)).trans F.dataPre
+  have h := (Part.viewP_data X.compiled.run X.passes_ne (P.base + j)).trans F.dataPre
   simp only [Sel.calleeFn]
   revert h
   cases (viewP P.out P.passes).funs[P.base + j]? with
@@ -198,14 +198,14 @@ theorem exportAnswer {o : Compile.Options} {modOf : String → String} {top : St
     have := Part.zerosAt_outside X.compiled.run hy
     exact hG0 y (by omega)
   -- the guard before the passes, and the open call there
-  have hApre := Part.apartPre X.compiled hp hlenPre hmoved hS hAg hz hA
+  have hApre := Part.apartPre X.compiled.run hp hlenPre hmoved hS hAg hz hA
   have hwrap : root.base.toNat + root.size < 2 ^ 64 :=
     (hA 0 _ rfl fun _ _ _ _ _ hlt => absurd hlt (Nat.not_lt_zero _)).1.2 _ (Blocks.cur_mem_reach _)
   obtain ⟨out, clk, hO, hM, hclk, hcore⟩ :=
     exportRun (start := rootStart (rootFill h root bytes) so root) X (X.impData hstk) hsafe hw
       (by rw [← X.rootData]; exact hsz) hwrap hG hApre
   -- the passes carry the call to the allocated view
-  obtain ⟨clk', hle, hO', hM'⟩ := Part.allocCall X.compiled hp hlenPre hmoved hS hAg hz hO hM
+  obtain ⟨clk', hle, hO', hM'⟩ := Part.allocCall X.compiled.run hp hlenPre hmoved hS hAg hz hO hM
   exact ⟨out, clk', hO', hM', Nat.le_trans hle hclk, fun _ => hcore⟩
 
 /-- The returned words of an export with source `src` are fixed by the value they return: two

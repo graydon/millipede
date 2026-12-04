@@ -364,13 +364,13 @@ theorem OApartWhile.of_quiet {P : Lin.Prog} {I : ImpMap} {oracle : Oracle} {t₀
 an open refinement of the view before the passes by the view after the branch pass, under any
 imports, which keeps the block state and whose relation holds between the entries of any function
 in the same frame, heap, world and blocks. -/
-theorem Part.front_osim {P : Part} (hC : P.Compiled) (hne : P.s.lin ≠ []) (I : ImpMap) :
+theorem Part.front_osim {P : Part} (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hne : P.s.lin ≠ []) (I : ImpMap) :
     ∃ L : OSim costModel P.viewPre (P.viewAt P.passes.qb) I I, L.KeepsBlocks ∧
       ∀ g f h w b, L.R (linEntry g f h w b) (linEntry g f h w b) := by
   -- the identity operations
   obtain ⟨L₁, k₁, e₁⟩ : ∃ L : OSim costModel (P.viewAt P.s.lin) (P.viewAt P.passes.f1) I I,
       L.KeepsBlocks ∧ ∀ g f h w b, L.R (linEntry g f h w b) (linEntry g f h w b) := by
-    have e := Part.viewAt_f1 hC.run
+    have e := Part.viewAt_f1 hC
     cases hid : P.o.idOps <;> simp only [hid] at e <;> rw [e]
     · exact ⟨OSim.id _ _, OSim.keeps_id _ _, fun _ _ _ _ _ => rfl⟩
     · exact ⟨OSim.idOps _ _, OSim.keeps_idOps _ _, fun _ _ _ _ _ => rfl⟩
@@ -378,22 +378,22 @@ theorem Part.front_osim {P : Part} (hC : P.Compiled) (hne : P.s.lin ≠ []) (I :
   obtain ⟨L₂, k₂, e₂⟩ : ∃ L : OSim costModel (P.viewAt P.passes.f1) (P.viewAt P.passes.qb) I I,
       L.KeepsBlocks ∧ ∀ g f h w b, L.R (linEntry g f h w b) (linEntry g f h w b) := by
     cases hb : Mod.branchesOn P.o
-    · rw [(Part.facts hC.run).noBranch hb]
+    · rw [(Part.facts hC).noBranch hb]
       exact ⟨OSim.id _ _, OSim.keeps_id _ _, fun _ _ _ _ _ => rfl⟩
-    · have hc := RegAlloc.Branch.checked_of (P.branch_check hC.run hb hne)
+    · have hc := RegAlloc.Branch.checked_of (P.branch_check hC hb hne)
       exact ⟨Branch.osim hc I, Branch.keeps hc I, fun g f h w b => Branch.osim_entry hc g f h w b⟩
   exact ⟨L₁.trans L₂, k₁.trans k₂, fun g f h w b => ⟨_, e₁ g f h w b, e₂ g f h w b⟩⟩
 
 /-- The allocation's check holds from the view after the entry copies, and the imports of the
 view before the passes, moved to the allocation's entry maps, are moved for that view too. -/
-theorem Part.allocMoved {P : Part} {I I' : List Imp} (hC : P.Compiled) (hp : P.passes.p ≠ [])
+theorem Part.allocMoved {P : Part} {I I' : List Imp} (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hp : P.passes.p ≠ [])
     (hlen : I.length = P.base) (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I') :
     RegAlloc.Checked (RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt (P.viewAt P.passes.qb))
         (viewP P.out P.passes) P.passes.maps ∧
       Alloc.ImpsMoved (RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt (P.viewAt P.passes.qb)) P.passes.maps I I' := by
   let Vb := P.viewAt P.passes.qb
   let Vq := RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt Vb
-  refine ⟨RegAlloc.checked_of (by have hc := P.alloc_check hC.run hp; rwa [Part.viewAt_q hC.run] at hc),
+  refine ⟨RegAlloc.checked_of (by have hc := P.alloc_check hC hp; rwa [Part.viewAt_q hC] at hc),
     hI.none, fun g im hg => ?_⟩
   obtain ⟨im', h', hm⟩ := hI.some g im hg
   have hgb : g < P.base := by
@@ -412,7 +412,7 @@ under `g`'s entry map, and the frame before the passes is zero in each slot that
 entry. The entry instructions run first at the allocated entry (`EntryCopy.osim_entry`),
 and the allocation carries that run from entries that its relation holds of (`OSim.steps`). -/
 theorem Part.passesEntry {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} {G f : Frame}
-    {h : Heap} {w : World} {b : Blocks} (hC : P.Compiled) (hp : P.passes.p ≠ [])
+    {h : Heap} {w : World} {b : Blocks} (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hp : P.passes.p ≠ [])
     (hlen : I.length = P.base) (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
     (hS : ∀ g im im', Imp.ofList I g = some im → Imp.ofList I' g = some im' → im.stack ≤ im'.stack)
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) G f)
@@ -422,7 +422,7 @@ theorem Part.passesEntry {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle
       Quiet costModel (viewP P.out P.passes) I' oracle (linEntry g f h w b) n ∧ t.clock = 0 ∧
       L.R (linEntry g G h w b) t := by
   have hlin : P.s.lin ≠ [] := by
-    obtain ⟨-, -, hl, -, -⟩ := (Part.facts hC.run).lengths
+    obtain ⟨-, -, hl, -, -⟩ := (Part.facts hC).lengths
     rintro h0; rw [h0] at hl; exact hp (List.eq_nil_of_length_eq_zero hl)
   let Vb := P.viewAt P.passes.qb
   let Vq := RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt Vb
@@ -447,7 +447,7 @@ that it makes meets the import's precondition, then the open call of `g` in the 
 and every call of an import that it makes meets the import's precondition too. A halted world stops
 both calls at their entry; otherwise `Part.passesEntry` gives the related states. -/
 theorem Part.allocCall {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} {G f : Frame}
-    {h : Heap} {w : World} {b : Blocks} {o : Outcome} {clk : Nat} (hC : P.Compiled)
+    {h : Heap} {w : World} {b : Blocks} {o : Outcome} {clk : Nat} (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
     (hp : P.passes.p ≠ []) (hlen : I.length = P.base) (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
     (hS : ∀ g im im', Imp.ofList I g = some im → Imp.ofList I' g = some im' → im.stack ≤ im'.stack)
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) G f)
@@ -470,7 +470,7 @@ hypotheses of `Part.allocCall`, when the open run of `g` in the allocated view f
 at its entry, whose blocks are the same in both; otherwise `OSim.apartBack` carries the guard from
 the state that `Part.passesEntry` relates to the entry. -/
 theorem Part.apartPre {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} {G f : Frame}
-    {h : Heap} {w : World} {b : Blocks} (hC : P.Compiled)
+    {h : Heap} {w : World} {b : Blocks} (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
     (hp : P.passes.p ≠ []) (hlen : I.length = P.base) (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
     (hS : ∀ g im im', Imp.ofList I g = some im → Imp.ofList I' g = some im' → im.stack ≤ im'.stack)
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) G f)
@@ -491,15 +491,15 @@ theorem Part.apartPre {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} {
 because no pass changes a function's block size: the identity operations and the entry copies
 rewrite only code, and the branch pass and the allocation check that a function keeps its block
 (`Branch.data_eq`, `RegAlloc.data_eq`). -/
-theorem Part.viewP_data {P : Part} (hC : P.Compiled) (hp : P.passes.p ≠ []) (g : Nat) :
+theorem Part.viewP_data {P : Part} (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hp : P.passes.p ≠ []) (g : Nat) :
     ((viewP P.out P.passes).funs[g]?.map (·.data)).getD 0 = (P.viewPre.funs[g]?.map (·.data)).getD 0 := by
   have hlin : P.s.lin ≠ [] := by
-    obtain ⟨-, -, hl, -, -⟩ := (Part.facts hC.run).lengths
+    obtain ⟨-, -, hl, -, -⟩ := (Part.facts hC).lengths
     rintro h0; rw [h0] at hl; exact hp (List.eq_nil_of_length_eq_zero hl)
   -- the identity operations
   have h₁ : ((P.viewAt P.passes.f1).funs[g]?.map (·.data)).getD 0 =
       (P.viewPre.funs[g]?.map (·.data)).getD 0 := by
-    rw [Part.viewAt_f1 hC.run, Part.viewPre_eq]
+    rw [Part.viewAt_f1 hC, Part.viewPre_eq]
     split
     · simp only [RegAlloc.idOps, List.getElem?_map, Option.map_map]; rfl
     · rfl
@@ -507,12 +507,12 @@ theorem Part.viewP_data {P : Part} (hC : P.Compiled) (hp : P.passes.p ≠ []) (g
   have h₂ : ((P.viewAt P.passes.qb).funs[g]?.map (·.data)).getD 0 =
       ((P.viewAt P.passes.f1).funs[g]?.map (·.data)).getD 0 := by
     cases hb : Mod.branchesOn P.o
-    · rw [(Part.facts hC.run).noBranch hb]
-    · exact RegAlloc.Branch.data_eq (RegAlloc.Branch.checked_of (P.branch_check hC.run hb hlin)) g
+    · rw [(Part.facts hC).noBranch hb]
+    · exact RegAlloc.Branch.data_eq (RegAlloc.Branch.checked_of (P.branch_check hC hb hlin)) g
   -- the entry copies and the allocation
   have hck : RegAlloc.Checked (RegAlloc.EntryCopy.insert P.copiesAt P.zerosAt (P.viewAt P.passes.qb))
       (viewP P.out P.passes) P.passes.maps :=
-    RegAlloc.checked_of (by have hc := P.alloc_check hC.run hp; rwa [Part.viewAt_q hC.run] at hc)
+    RegAlloc.checked_of (by have hc := P.alloc_check hC hp; rwa [Part.viewAt_q hC] at hc)
   rw [RegAlloc.data_eq hck g, RegAlloc.EntryCopy.data_insert, h₂, h₁]
 
 /-- The passes keep a run of a compiled module that may never end. Let the imports `I'` of the
@@ -527,7 +527,7 @@ progress index allows. The allocated entry first runs the entry copies, a quiet 
 (`forever_of_prefix`), and a halted world stops every run at its entry (`forever_halted`). -/
 theorem Part.passesForever {P : Part} {I I' : List Imp} {g : Nat}
     {oracle : Oracle} {f f' : Frame} {h : Heap} {w : World} {b : Blocks}
-    (hC : P.Compiled) (hp : P.passes.p ≠ []) (hlen : I.length = P.base)
+    (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hp : P.passes.p ≠ []) (hlen : I.length = P.base)
     (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) f f')
     (hz : ∀ y ∈ P.zerosAt.getD g [], f y = 0)
@@ -538,14 +538,14 @@ theorem Part.passesForever {P : Part} {I I' : List Imp} {g : Nat}
   cases hw : w.halted
   case true => exact forever_halted (by simpa [linEntry] using hw)
   have hlin : P.s.lin ≠ [] := by
-    obtain ⟨-, -, hl, -, -⟩ := (Part.facts hC.run).lengths
+    obtain ⟨-, -, hl, -, -⟩ := (Part.facts hC).lengths
     rintro h0; rw [h0] at hl; exact hp (List.eq_nil_of_length_eq_zero hl)
   -- the identity operations
   have h₁ : CallsMeet costModel (P.viewAt P.passes.f1) I oracle (linEntry g f h w b) ∧
       ∀ k, ∃ t, (osem costModel (P.viewAt P.passes.f1) I).run oracle (linEntry g f h w b) k =
         some t := by
     rw [Part.viewPre_eq] at hrun hmeet
-    have e := Part.viewAt_f1 hC.run
+    have e := Part.viewAt_f1 hC
     cases hid : P.o.idOps <;> simp only [hid] at e <;> rw [e]
     · exact (OSim.id _ _).forever (OSim.Progress.id _ _) rfl hmeet hrun
     · exact (OSim.idOps _ _).forever (OSim.Progress.idOps _ _) rfl hmeet hrun
@@ -554,9 +554,9 @@ theorem Part.passesForever {P : Part} {I I' : List Imp} {g : Nat}
       ∀ k, ∃ t, (osem costModel (P.viewAt P.passes.qb) I).run oracle (linEntry g f h w b) k =
         some t := by
     cases hb : Mod.branchesOn P.o
-    · rw [(Part.facts hC.run).noBranch hb]
+    · rw [(Part.facts hC).noBranch hb]
       exact (OSim.id _ _).forever (OSim.Progress.id _ _) rfl h₁.1 h₁.2
-    · have hc := RegAlloc.Branch.checked_of (P.branch_check hC.run hb hlin)
+    · have hc := RegAlloc.Branch.checked_of (P.branch_check hC hb hlin)
       exact (Branch.osim hc I).forever (Branch.progress hc I) (Branch.osim_entry hc g f h w b) h₁.1 h₁.2
   -- the entry instructions: a quiet prefix, then a run related to the one without them
   let Vb := P.viewAt P.passes.qb

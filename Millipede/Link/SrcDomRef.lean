@@ -32,7 +32,7 @@ Theorem map:
 namespace Millipede.Comp.X64
 
 open Millipede.Flat
-open Millipede.Mod (viewP)
+open Millipede.Mod (viewP ModRun x64Tgt)
 
 /-- The ranges that the reference parameters of modes `modes` lend as whole referents, read off the
 frame `G`, are those that the parameter words in `G`'s slots lend. -/
@@ -241,8 +241,8 @@ structure ExportOpenRef (o : Compile.Options) (modOf : String → String) (top :
   split : Mod.driverSplitRef o modOf top extras refs p x64Linux = .ok (parts.map (·.s))
   /-- the part is one of the split's -/
   mem : P ∈ parts
-  /-- the part is compiled -/
-  compiled : P.Compiled
+  /-- the part's compile ran its passes and gave its exports -/
+  run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes
   /-- the export's function is added with the reference view `d` -/
   added : RefExportAdded extras refs f d
   /-- export `j` has `d`'s name -/
@@ -415,7 +415,7 @@ theorem srcPreDomRef {o : Compile.Options} {modOf : String → String} {top : St
   -- the frame agrees with `G` at the entry map, and `G` is zero in the slots the entry zeroes
   have hAg := agree_slotArgs hpin hf
   have hz : ∀ y ∈ P.zerosAt.getD (P.base + j) [], G y = 0 := fun y hy => E.zero y (by
-    have := Part.zerosAt_outside X.compiled.run hy; rw [X.argWords] at this; exact this)
+    have := Part.zerosAt_outside X.run hy; rw [X.argWords] at this; exact this)
   cases hw : w.halted
   · -- a running world: each placement's call ends with the Core result
     have run := fun (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8)
@@ -423,7 +423,7 @@ theorem srcPreDomRef {o : Compile.Options} {modOf : String → String} {top : St
         (hA : OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
           (linEntry (P.base + j) f' (rootFill h root bytes) w
             (P.blocksAt j (slotArgs G d.params.length).reverse h so root))) =>
-      exportAnswerRef (start := rootStart (rootFill h root bytes) so root) X.split X.mem X.compiled X.added
+      exportAnswerRef (start := rootStart (rootFill h root bytes) so root) X.split X.mem X.run X.added
         hexp hsrc hl X.len X.read (X.data l hl) hAg hz (X.entry hl E hw hsz hA)
         ⟨S.padOk, fun h => absurd h (by simp [hrp])⟩ hA
     obtain ⟨so₀, root₀, bytes₀, hsz₀, hA₀⟩ := hplace

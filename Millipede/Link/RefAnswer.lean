@@ -26,7 +26,7 @@ Theorem map:
 namespace Millipede.Comp.X64
 
 open Millipede.Flat
-open Millipede.Mod (viewP)
+open Millipede.Mod (viewP ModRun x64Tgt)
 
 /-- The open call of a reference export `d` of a compiled module of the driver's split, in the
 allocated view, ends within the steps of the Core body with the Core result (`RefEnd`), and each of
@@ -39,7 +39,7 @@ theorem exportAnswerRef {o : Compile.Options} {modOf : String → String} {top :
     {extras : FnTable} {refs : List RefDef} {p : Program} {parts : List Part} {P : Part}
     {f : FnDef} {d : RefDef} {j : Nat} {sg : Mod.Sig} {l : Compile.Lowered} {I : List Imp}
     (hsplit : Mod.driverSplitRef o modOf top extras refs p x64Linux = .ok (parts.map (·.s)))
-    (hP : P ∈ parts) (hC : P.Compiled) (A : RefExportAdded extras refs f d)
+    (hP : P ∈ parts) (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (A : RefExportAdded extras refs f d)
     (hexp : P.out.exports[j]? = some sg) (hsrc : sg.name = d.name)
     (hl : Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l)
     (hlen : I.length = P.base) (hread : ImpsReadSig P.out.imports I)
@@ -67,13 +67,13 @@ theorem exportAnswerRef {o : Compile.Options} {modOf : String → String} {top :
         (d.body.exec oracle .nil Millipede.X64.costModel .nil (Hb.of !d.outs.isEmpty) env w) s := by
   -- the passes' facts: the imports before the passes and their stacks
   have hp : P.passes.p ≠ [] := Part.exports_ne hC hexp
-  have hmoved := Part.impsBefore_moved hC.run (by simpa [impsBefore] using hlen) hread
+  have hmoved := Part.impsBefore_moved hC (by simpa [impsBefore] using hlen) hread
   have hlenPre : (impsBefore P.passes.maps I).length = P.base := by simp [impsBefore, hlen]
   have hS := fun g im im' (a : Imp.ofList (impsBefore P.passes.maps I) g = some im)
     (b : Imp.ofList I g = some im') => impsBefore_stack a b
   -- the guard before the passes, the open call there, and the call carried forward
   have hApre := Part.apartPre hC hp hlenPre hmoved hS hAg hz hA
-  obtain ⟨s, hO, hM, hclk, hE⟩ := exportRunRef_split hsplit hP hC.run A hexp hsrc hl hlen hdata R hpad hApre
+  obtain ⟨s, hO, hM, hclk, hE⟩ := exportRunRef_split hsplit hP hC A hexp hsrc hl hlen hdata R hpad hApre
   obtain ⟨clk', hle, hO', hM'⟩ := Part.allocCall hC hp hlenPre hmoved hS hAg hz hO hM
   exact ⟨s, clk', hO', hM', Nat.le_trans hle hclk, hE⟩
 

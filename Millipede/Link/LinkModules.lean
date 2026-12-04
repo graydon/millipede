@@ -162,7 +162,7 @@ theorem Part.entryForever {T : Part} {I : List Imp} {Q : Lin.Prog} {J : ImpMap}
     CallsMeet Millipede.X64.costModel (viewP T.out T.passes) I oracle (linEntry g Flat.Frame.zero h w b) ∧
       ∀ n, ∃ u, (osem Millipede.X64.costModel (viewP T.out T.passes) I).run oracle
         (linEntry g Flat.Frame.zero h w b) n = some u :=
-  Part.passesForever hC hp (by simp [impsBefore, hlen]) (Part.impsBefore_moved hC.run hlen hr)
+  Part.passesForever hC.run hp (by simp [impsBefore, hlen]) (Part.impsBefore_moved hC.run hlen hr)
     (fun _ _ => rfl) (fun _ _ => rfl) (R.runs hk hQrun) (R.callsMeet hk hQ)
 
 /-- The driver's checks renumber the view before the passes of the entry module `T` of its split
@@ -260,7 +260,7 @@ theorem Part.entryApart {o : Compile.Options} {modOf : String → String} {top :
   obtain ⟨hk, hren⟩ := hst st
   rw [Part.view_init hC.run htop st] at hk hren hA
   rw [← hren]
-  exact R.apart hk (Part.apartPre hC hp (by simp [impsBefore, hlen]) (Part.impsBefore_moved hC.run hlen hr)
+  exact R.apart hk (Part.apartPre hC.run hp (by simp [impsBefore, hlen]) (Part.impsBefore_moved hC.run hlen hr)
     (fun _ _ _ h₁ h₂ => by
       simp only [Imp.ofList_apply, impsBefore, List.getElem?_mapIdx, Option.map_eq_some_iff] at h₁
       obtain ⟨_, h, rfl⟩ := h₁; rw [Imp.ofList_apply, h] at h₂; cases h₂; exact Nat.le_refl _)
@@ -756,7 +756,7 @@ theorem entryData : EntryData.Statement := by
   have hv : T.viewPre = Mod.view T.s.imports.length
       (Mod.stubAt (T.out.imports.toArray[·]?) (·.frame0)) T.s.lin := by
     simp only [Part.viewPre, Part.base, hbase]
-  rw [Lin.Prog.mainData, Part.view_main hC.run htop, Part.viewP_data hC hp, hv, hbase, hview]
+  rw [Lin.Prog.mainData, Part.view_main hC.run htop, Part.viewP_data hC.run hp, hv, hbase, hview]
   exact hd
 
 /-- The program that the driver compiles for x64 Linux takes at most the source's steps in each

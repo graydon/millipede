@@ -379,7 +379,7 @@ theorem PassBoundary.chain {P : Part} {I I' : List Imp} {g : Nat} {oracle : Orac
   have h₃ := ((EntryCopy.osim P.copiesAt P.zerosAt Vb I).keep (EntryCopy.progress P.copiesAt P.zerosAt Vb I)
     (EntryCopy.keepsBoundary _ _ _ _) hE hR₁ h₂).of_prefix hE hr₁ hq₁ (by rw [hc₁]; rfl)
   -- the allocation
-  obtain ⟨hck, hI'⟩ := Part.allocMoved hC hp hlen hI
+  obtain ⟨hck, hI'⟩ := Part.allocMoved hC.run hp hlen hI
   exact (Alloc.osim hck hI').keep (Alloc.progress hck hI') (Alloc.keepsBoundary hck hI') hE'
     (Alloc.osim_entry hA) h₃
 
