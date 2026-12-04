@@ -24,6 +24,15 @@ a theorem proves it or when it is listed here.
   compiled by `Mod.build` meets its Core function's contract in every link where the module's
   imports meet their interface definitions' contracts: blocked on `Part.Compiled` from a compile
   and on an export contract stated without the exporting module's split.
+- `ModulesSoundC.Statement` — Millipede/Link/HeadlineC.lean — that modules compiled alone by
+  `Mod.buildC` and written by `Mod.objectC` give an object whose processes run as the root program
+  under `SysLink` and `CAbi`: blocked on `ModulesSound.Statement` and on a C case of the open run
+  (`orc_step` in Millipede/Link/OpenRun.lean), which takes `ccallSim` for a selection on
+  `Compile.cPlat` whose C calls `Mod.alignOkMod` guards in place of the whole-program `alignOk`.
+- `ModuleC.Statement` — Millipede/Link/HeadlineC.lean — `ModulesSoundC.Statement` for one module
+  that holds the root program and imports nothing: blocked on relating `Mod.buildC`'s selection of
+  the module's view on `Mod.x64TgtC` to the `cPlat` selection that `ccallSound` takes, and
+  `Obj.concat` of the module's objects to the assembler's object of that selection.
 - `ExportLowered.Statement` — Millipede/Link/SrcOpenLower.lean — that a function the driver lowers
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
@@ -152,7 +161,9 @@ affected.
 - `compile` refuses a call of a C function (`mp extern c`), because Millipede's linker resolves
   no symbol outside the program; `Compile.objectC`, which `mpc --object` runs, compiles the program to an object for
   the system linker on x64 Linux, whose run is proved sound under an assumption about what the
-  system linker and the loader do. Arm64, RV64 and module-by-module compiles refuse C calls. A C function that returns two
+  system linker and the loader do. Arm64 and RV64 refuse C calls, and so does a module compiled for Millipede's linker;
+  `Mod.buildC` compiles a module that calls C functions on x64 Linux for the system linker, with
+  `Mod.objectC` writing the modules as one object, whose run is not yet proved. A C function that returns two
   words declares its second word as a `&mut UInt64` parameter, and the result type
   `(UInt64 × UInt64)` is refused because Core binds one result word. The x64 selector accepts such
   a call only when the address of the second word's place is in a preserved register and the call

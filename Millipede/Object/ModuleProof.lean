@@ -107,7 +107,7 @@ of an imported function's body that keeps its signature gives the importing modu
 object bytes. -/
 theorem compile_congr (T : Tgt) (o : Compile.Options) (s : Src) {sigs sigs' : String → Option Sig}
     (h : ∀ n ∈ s.imports, sigs n = sigs' n) : compile T o s sigs = compile T o s sigs' := by
-  unfold compile
+  unfold compile compileCalls
   rw [importSigs_congr h]
 
 end Millipede.Mod

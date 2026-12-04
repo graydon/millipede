@@ -170,7 +170,7 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
       emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
       out.hasMain = s.top.isSome ∧ noCCalls ps.p = true ∧
       out.opts = T.opts := by
-  simp only [compile] at h
+  simp only [compile, compileCalls] at h
   cases hg : T.guard
   case false => simp [hg] at h; cases h
   simp only [hg, ↓reduceIte] at h

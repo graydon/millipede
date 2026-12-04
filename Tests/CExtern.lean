@@ -5,11 +5,13 @@ public import Millipede.Meta.Report
 public import Millipede.Top.Ledger
 public import Millipede.Object.ElfRel.Objects
 public import Millipede.Top.Modules
+public import Millipede.Top.ModFrontC
 meta import Millipede.Meta.MpDef
 meta import Millipede.Meta.Report
 meta import Millipede.Top.Ledger
 meta import Millipede.Object.ElfRel.Objects
 meta import Millipede.Top.Modules
+meta import Millipede.Top.ModFrontC
 
 @[expose] public section
 
@@ -245,20 +247,81 @@ def unitC : CompUnit :=
 
 /-! ## Modules
 
-A module refuses every call of a C function, because the link computes the stack bound from
-frames and callees alone. It refuses the call whether the C function declares a stack of 64
-bytes, a stack of 0 bytes or no stack.
+Millipede's linker resolves no C function, so a module compiled for it refuses every call of a C
+function, whether the C function declares a stack of 64 bytes, a stack of 0 bytes or no stack. -/
 
-Seeded bug, checked by hand: when the module check accepts a C call that declares a stack of 0
-bytes, the module of `pZero` reaches instruction selection, which refuses it with another
-message, and the `#guard_msgs` fails. -/
-
-/-- info: ["module m: calls of C functions are compiled only in a whole program"] -/
+/-- info: ["module m: a call of a C function that the module does not declare or that Millipede's linker would have to resolve"] -/
 #guard_msgs in
 #eval ([pMem, pZero, pLen].map fun p =>
   match compileModular {} (fun _ => "m") "m" [] p x64Linux with
   | .ok _ => "compiled"
   | .error e => e).eraseDups
+
+/-! ## Modules for the system linker
+
+`Mod.buildC` compiles a module that calls C functions for the system linker, and `Mod.objectC`
+writes compiled modules as one relocatable object whose undefined symbols are the C functions.
+The module `lib` exports `libAdd`, which calls `c_add`, and the root module of `pC2` counts with
+`c_count`, adds with `libAdd` and splits with `c_pair`, as `pC` does, so the linked program exits
+with 42. scripts/check/cext-check.sh links the object with Tests/cext/cext.c by the system linker
+and runs it, and `c_add` adds `rsp` modulo 16 at its entry to its sum, which is 0 only when the
+caller's `call` was aligned as the C ABI requires.
+
+Seeded bugs, checked by hand: when `Obj.append` leaves the section numbers of the appended
+object's relocations unshifted, GNU ld refuses the object and the program that ld.lld links exits
+with 254; when `c_add` reads `rsp` as if every caller were misaligned by one word, every program of
+the check exits with 50. -/
+
+mp def libAdd (a : UInt64) (b : UInt64) : UInt64 := cAdd a b
+
+mp def stepMod (a : &mut Arr UInt8 4) : Unit := do
+  let n := cCount (&a[0...<4]) 3
+  let v := libAdd n 39
+  let mut hi : UInt64 := 0
+  let lo := cPair v (&mut hi)
+  let _x := cxExit (lo - hi)
+  ()
+
+mp program pC2 (root : Arr UInt8 4) init cInit step stepMod
+
+/-- `libAdd` as a Core function. -/
+def libAddDef : FnDef :=
+  ((Mod.coreDefs pC2).get? "Millipede.Tests.CExtern.libAdd").getD ⟨"", [], .unit, .atom (.lit ())⟩
+
+/-- The module `lib`: `libAdd`, exported, which calls the C function `c_add`. -/
+def modLib : ModSrc :=
+  { name := "lib", own := [libAddDef], exports := [libAddDef.name], imports := [],
+    cImports := pC2.cExts, root := none }
+
+/-- The root module of `pC2`, which imports `libAdd`. -/
+def modRoot : ModSrc :=
+  { name := "root", own := (Mod.coreDefs pC2).filter (·.name != libAddDef.name), exports := [],
+    imports := [libAddDef], cImports := pC2.cExts, root := some pC2 }
+
+/-- The two modules compiled in order for the system linker, the root against `lib`'s signatures. -/
+def outsC : Except String (List Mod.Out) := do
+  let a ← Mod.buildC {} modLib fun _ => none
+  let r ← Mod.buildC {} modRoot fun n => a.exports.find? (·.name == n)
+  pure [a, r]
+
+/-- The object of the two modules for the system linker. -/
+def objC : Except String Compile.SysObject := do Mod.objectC (Mod.x64TgtC {}) (← outsC)
+
+-- The stack that `lib` records for `libAdd` counts the 16 bytes that `c_add` declares, and the
+-- root's entry function counts `libAdd`'s stack.
+#guard match outsC with
+  | .ok [a, r] => a.exports.map (fun (g : Mod.Sig) => (g.name, g.stack)) == [(libAddDef.name, 104)] &&
+      r.exports.map (fun (g : Mod.Sig) => (g.name, g.stack)) == [(Mod.entrySym, 240)]
+  | _ => false
+#guard match objC with
+  | .ok o => o.entry == Mod.entrySym && o.stack == 240
+  | .error _ => false
+-- Millipede's linker refuses the modules, because it resolves no C function.
+#guard match (do Mod.linkImage (Mod.x64Tgt {}) (← outsC)) with
+  | .ok _ => false
+  | .error _ => true
+-- A module that calls a C function it does not declare is refused.
+#guard (Mod.buildC {} { modLib with cImports := [] } fun _ => none) matches .error _
 
 /-! ## The report and the ledger -/
 

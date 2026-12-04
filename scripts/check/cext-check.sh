@@ -5,7 +5,9 @@
 # ld.lld with the C functions of Tests/cext/cext.c, which the system C compiler compiles, and each
 # executable must exit with status 42. The unit of pC, written to a unit file, goes through
 # `lake exe mpc --object` too, whose object must link and exit with 42 in the same way and whose
-# ledger must list the C functions' declared costs and stacks.
+# ledger must list the C functions' declared costs and stacks. The modules lib and root of
+# Tests/CExtern.lean, compiled for the system linker by Mod.buildC and written as one object by
+# Mod.objectC, must link and exit with 42 in the same way.
 # Exit status 0 means every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -28,7 +30,12 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.writeBinFile (args[0]! ++ "/pc.o") o.bytes
     IO.FS.writeFile (args[0]! ++ "/pc.entry") o.entry
     IO.FS.writeBinFile (args[0]! ++ "/pc.mpu") (UnitFile.writeBytes Tests.CExtern.unitC)
-    pure 0
+    match Tests.CExtern.objC with
+    | .error e => IO.eprintln e; pure 1
+    | .ok m =>
+      IO.FS.writeBinFile (args[0]! ++ "/pc-mod.o") m.bytes
+      IO.FS.writeFile (args[0]! ++ "/pc-mod.entry") m.entry
+      pure 0
 LEAN
 
 mp_lean --run "$src/Emit.lean" "$work" || { note "FAIL: emit"; exit 1; }
@@ -42,8 +49,8 @@ note "ok: mpc --object"
 "$CC_X64" -c -O2 -ffreestanding -fno-pic -fno-stack-protector -fno-asynchronous-unwind-tables \
   -o "$work/cext.co" Tests/cext/cext.c
 fail=0
-for obj in pc pc-mpc; do
-  e=$entry; [ "$obj" = pc-mpc ] && e=$entry_mpc
+for obj in pc pc-mpc pc-mod; do
+  e=$entry; [ "$obj" = pc-mpc ] && e=$entry_mpc; [ "$obj" = pc-mod ] && e=$(cat "$work/pc-mod.entry")
   for ld in "$LD_X64" ld.lld; do
     if ! "$ld" -static -e "$e" -o "$work/$obj.exe" "$work/$obj.o" "$work/cext.co"; then
       note "FAIL: $ld refuses the link of $obj.o"; fail=1; continue

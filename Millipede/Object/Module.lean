@@ -683,8 +683,8 @@ def fwdName (mod : String) (base : Nat) (names : Array String) (s : String) : St
 def _root_.Millipede.Obj.names (o : Obj) : List String :=
   o.symbols.map (·.name) ++ o.relocs.map (·.sym)
 
-/-- No function of `fns` calls a C function. The linker computes the stack bound from frames and
-callees alone, so a module refuses every C call, whatever stack it declares. -/
+/-- No function of `fns` calls a C function. Millipede's linker resolves no C symbol and computes the
+stack bound from frames and callees alone, so a module it links refuses every C call. -/
 def noCCalls (fns : List Lin.Fn) : Bool := fns.all fun f => f.code.all (!·.isCCall)
 
 /-- The callees of a function. -/
@@ -779,20 +779,20 @@ def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
   pure ((fobjs, dobj), ps.p.map fun fn => (callees fn).map nameAt)
 
 /-- Compiles module `s` for the target `T` under options `o`, with the signatures `sigs` of the
-functions it imports. It runs the backend's passes on the module's functions, selects and assembles
-them into one object for each function and one for the module's buffers, checks the budget of each
-function against the recorded bounds of its callees, and records the exports and the
-names of those that C may call. -/
-def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option Sig) :
-    Except String Out := do
+functions it imports, accepting the calls of C functions that `cOk` accepts. It runs the backend's
+passes on the module's functions, selects and assembles them into one object for each function and
+one for the module's buffers, checks the budget of each function against the recorded bounds of its
+callees, and records the exports and the names of those that C may call. -/
+def compileCalls (T : Tgt) (o : Compile.Options) (cOk : List Lin.Fn → Bool) (s : Src)
+    (sigs : String → Option Sig) : Except String Out := do
   unless T.guard do throw "module: the backend does not select at these register locations"
   let imps ← importSigs s sigs
   if s.lin.isEmpty then throw s!"module {s.name}: no functions"
   -- only the signatures of the imports are read, by their number in the view
   let ws := s.words
   let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.top.isSome s.lin
-  unless noCCalls ps.p do
-    throw s!"module {s.name}: calls of C functions are compiled only in a whole program"
+  unless cOk ps.p do
+    throw s!"module {s.name}: a call of a C function that the module does not declare or that Millipede's linker would have to resolve"
   let exps := expsOf imps.length s.lin ps ps.pot.get
     (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p)
   unless exps.all (fun sg => decide (sg.stack ≤ maxStack)) do
@@ -805,6 +805,12 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
          hasMain := s.top.isSome,
          imports := imps, exports := exps, calls, fobjs, dobj, cNames := cNamesOf T.cEntry exps, info := s.info,
          expDecls := exps.map fun sg => s.declOf sg.name, impDecls := s.imports.map s.declOf }
+
+/-- Compiles module `s` for Millipede's linker, which resolves no symbol outside the modules, so the
+module calls no C function. -/
+def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option Sig) :
+    Except String Out :=
+  compileCalls T o noCCalls s sigs
 
 /-! ## Linking -/
 
