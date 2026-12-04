@@ -8,7 +8,8 @@ public import Millipede.Meta.Sem
 /-!
 # The interface of the Core passes
 
-A pass `Opt.Pass` rewrites Core terms and proves two laws for every oracle, environment and world.
+A pass `Opt.Pass` rewrites Core terms over any callee signatures and proves two laws for every oracle,
+meaning of the callees, environment and world.
 `denote` says that the result has the same value and world as the input, and so the same event
 trace. `safe` says that the input's obligations imply the result's, so a pass may drop
 obligations but never add one.
@@ -45,27 +46,29 @@ structure Pass where
   /-- the pass's name -/
   name : String
   /-- the rewrite of a term -/
-  run : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Exp [] varTypes t
-  /-- the rewritten term has the term's meaning -/
-  denote : ∀ (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) (w : World),
-    (run e).denote oracle .nil env w = e.denote oracle .nil env w
-  /-- the rewritten term's obligations hold where the term's do -/
-  safe : ∀ (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) (w : World),
-    e.safe oracle .nil env w → (run e).safe oracle .nil env w
+  run : {fnSigs : List FSig} → {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Exp fnSigs varTypes t
+  /-- the rewritten term has the term's meaning, at every meaning of the callees -/
+  denote : ∀ (oracle : Oracle) {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {varTypes : List Ty} {t : Ty}
+    (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World),
+    (run e).denote oracle calleeSems env w = e.denote oracle calleeSems env w
+  /-- the rewritten term's obligations hold where the term's do, at every meaning of the callees -/
+  safe : ∀ (oracle : Oracle) {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {varTypes : List Ty} {t : Ty}
+    (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World),
+    e.safe oracle calleeSems env w → (run e).safe oracle calleeSems env w
   /-- the cost models under which the pass runs -/
   costOk : CostModel → Bool := fun _ => true
   /-- the name of the switch that turns the pass on, which several passes may share -/
   switch : String := name
 
 /-- The identity pass. -/
-def Pass.id : Pass := ⟨"id", fun e => e, fun _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ h => h, fun _ => true, "id"⟩
+def Pass.id : Pass := ⟨"id", fun e => e, fun _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ h => h, fun _ => true, "id"⟩
 
 /-- The pass that runs `Q` after `P`. -/
 def Pass.comp (P Q : Pass) : Pass where
   name := P.name ++ ";" ++ Q.name
   run e := Q.run (P.run e)
-  denote oracle _ _ e env w := (Q.denote oracle _ env w).trans (P.denote oracle e env w)
-  safe oracle _ _ e env w h := Q.safe oracle _ env w (P.safe oracle e env w h)
+  denote oracle _ _ _ _ e env w := (Q.denote oracle _ env w).trans (P.denote oracle e env w)
+  safe oracle _ _ _ _ e env w h := Q.safe oracle _ env w (P.safe oracle e env w h)
   costOk costModel := P.costOk costModel && Q.costOk costModel
   switch := P.switch
 

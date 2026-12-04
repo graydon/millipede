@@ -35,18 +35,20 @@ namespace Millipede.Opt
 
 open Millipede
 
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs}
+
 /-- Every run of `e'` takes at most the steps of the run of `e` from the same environment and world,
 in every mode. -/
-def _root_.Millipede.Exp.StepsLe (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e' e : Exp [] varTypes t) : Prop :=
-  ∀ (oracle : Oracle) (hb : Hb) (env : Env varTypes) (w : World),
-    (e'.exec oracle .nil costModel .nil hb env w).steps ≤ (e.exec oracle .nil costModel .nil hb env w).steps
+def _root_.Millipede.Exp.StepsLe (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e' e : Exp fnSigs varTypes t) : Prop :=
+  ∀ (oracle : Oracle) (calleeSems : FEnv fnSigs) (calleeCosts : CostEnv fnSigs) (hb : Hb) (env : Env varTypes) (w : World),
+    (e'.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (e.exec oracle calleeSems costModel calleeCosts hb env w).steps
 
-theorem _root_.Millipede.Exp.StepsLe.refl (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
-    e.StepsLe costModel e := fun _ _ _ _ => Nat.le_refl _
+theorem _root_.Millipede.Exp.StepsLe.refl (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
+    e.StepsLe costModel e := fun _ _ _ _ _ _ => Nat.le_refl _
 
 theorem _root_.Millipede.Exp.StepsLe.trans {costModel : CostModel} {varTypes : List Ty} {t : Ty}
-    {e'' e' e : Exp [] varTypes t} (h₁ : e''.StepsLe costModel e') (h₂ : e'.StepsLe costModel e) : e''.StepsLe costModel e :=
-  fun oracle hb env w => Nat.le_trans (h₁ oracle hb env w) (h₂ oracle hb env w)
+    {e'' e' e : Exp fnSigs varTypes t} (h₁ : e''.StepsLe costModel e') (h₂ : e'.StepsLe costModel e) : e''.StepsLe costModel e :=
+  fun oracle sems costs hb env w => Nat.le_trans (h₁ oracle sems costs hb env w) (h₂ oracle sems costs hb env w)
 
 theorem _root_.Millipede.Out.ext' {α : Type} {a b : Out α} (h₁ : a.val = b.val)
     (h₂ : a.world = b.world) (h₃ : a.steps = b.steps) : a = b := by
@@ -293,9 +295,9 @@ theorem bu_stepsLe_of {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCos
 /-- A rule whose result never takes more steps than its input, applied everywhere bottom-up,
 gives a term that never takes more steps than the original. -/
 theorem bu_stepsLe (R : Pass) (costModel : CostModel)
-    (hR : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t), (R.run e).StepsLe costModel e) {varTypes : List Ty} {t : Ty}
-    (e : Exp [] varTypes t) : (e.bu R.run).StepsLe costModel e :=
-  fun oracle => bu_stepsLe_of oracle costModel R.run (R.denote oracle) (fun e => hR e oracle) e
+    (hR : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t), (R.run e).StepsLe costModel e) {varTypes : List Ty} {t : Ty}
+    (e : Exp fnSigs varTypes t) : (e.bu R.run).StepsLe costModel e :=
+  fun oracle _ _ => bu_stepsLe_of oracle costModel R.run (R.denote oracle) (fun e => hR e oracle _ _) e
 
 /-! ## Modes -/
 
@@ -347,19 +349,19 @@ theorem _root_.Millipede.Exp.exec_steps_up {fnSigs : List FSig} {calleeSems : FE
 /-- A scope with its binder substituted by `Sub.under` takes the steps of the scope run with the
 binder's value. -/
 theorem subst_under_steps (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {s t : Ty}
-    {h : Option (Atom varTypes s)} (hh : ∀ y, h ≠ some (.var y)) {k : Exp [] (s :: varTypes) t} {k' : Exp [] varTypes t}
+    {h : Option (Atom varTypes s)} (hh : ∀ y, h ≠ some (.var y)) {k : Exp fnSigs (s :: varTypes) t} {k' : Exp fnSigs varTypes t}
     (hk : k.subst (Sub.under h) = some k') (env : Env varTypes) (v : s.carrier)
     (hv : ∀ a, h = some a → a.denote env = v) (hb : Hb) (w : World) :
-    (k'.exec oracle .nil costModel .nil hb env w).steps = (k.exec oracle .nil costModel .nil hb.up (.cons v env) w).steps := by
+    (k'.exec oracle calleeSems costModel calleeCosts hb env w).steps = (k.exec oracle calleeSems costModel calleeCosts hb.up (.cons v env) w).steps := by
   rw [Exp.exec_steps_up]
   exact Exp.subst_steps oracle costModel k _ _ (Sub.under_inj hh) hk hb _ _ (Sub.under_rel hv) w
 
 /-! ## The rules -/
 
 /-- `dce` never adds steps. -/
-theorem dceRule_stepsLe (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+theorem dceRule_stepsLe (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     (dceRule e).StepsLe costModel e := by
-  intro oracle hb env w
+  intro oracle calleeSems calleeCosts hb env w
   cases e <;> simp only [dceRule] <;> try exact Nat.le_refl _
   rename_i e₁ e₂
   split
@@ -368,14 +370,14 @@ theorem dceRule_stepsLe (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e
     | none => exact Nat.le_refl _
     | some k =>
       simp only [Option.getD_some, Exp.exec, Exp.exec_val, Exp.exec_world, Exp.pure_world oracle e₁ hp]
-      rw [subst_under_steps oracle costModel (by simp) h env (e₁.denote oracle .nil env w).1 (by simp) hb w]
+      rw [subst_under_steps oracle costModel (by simp) h env (e₁.denote oracle calleeSems env w).1 (by simp) hb w]
       omega
   · exact Nat.le_refl _
 
 /-- `strength` never adds steps when a division costs at least another primitive. -/
 theorem strengthRule_stepsLe (costModel : CostModel) (hcostModel : costModel.prim ≤ costModel.div) {varTypes : List Ty} {t : Ty}
-    (e : Exp [] varTypes t) : (strengthRule e).StepsLe costModel e := by
-  intro oracle hb env w
+    (e : Exp fnSigs varTypes t) : (strengthRule e).StepsLe costModel e := by
+  intro oracle calleeSems calleeCosts hb env w
   cases e with
   | prim p args =>
     cases p <;> simp only [strengthRule, strengthPrim] <;> try exact Nat.le_refl _
@@ -386,14 +388,14 @@ theorem strengthRule_stepsLe (costModel : CostModel) (hcostModel : costModel.pri
 
 /-- Every result of the pass takes at most the steps of its input, from every environment. -/
 def Pass.StepsOk (costModel : CostModel) (P : Pass) : Prop :=
-  ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t), (P.run e).StepsLe costModel e
+  ∀ {fnSigs : List FSig} {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t), (P.run e).StepsLe costModel e
 
 theorem Pass.bu_stepsOk {costModel : CostModel} {R : Pass} (h : R.StepsOk costModel) : (Pass.bu R).StepsOk costModel :=
   fun e => bu_stepsLe R costModel h e
 
 theorem Pass.buO_stepsOk {costModel : CostModel} {R : Pass} (h : R.StepsOk costModel) (imports : List String) :
     (Pass.buO imports R).StepsOk costModel :=
-  fun e oracle => buO_stepsLe_of oracle costModel imports R.run (R.denote oracle) (fun e => h e oracle) e
+  fun e oracle _ _ => buO_stepsLe_of oracle costModel imports R.run (R.denote oracle) (fun e => h e oracle _ _) e
 
 theorem Pass.comp_stepsOk {costModel : CostModel} {P Q : Pass} (hP : P.StepsOk costModel) (hQ : Q.StepsOk costModel) :
     (P.comp Q).StepsOk costModel := fun e => (hQ _).trans (hP e)
@@ -408,9 +410,9 @@ theorem Pass.iter_stepsOk {costModel : CostModel} {P : Pass} (hP : P.StepsOk cos
 /-- The arm `instOr v k d` takes at most the steps of `d` when `k` run with the binder's value
 does. -/
 theorem instOr_steps (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {s t : Ty} (v : s.carrier)
-    (k : Exp [] (s :: varTypes) t) (d : Exp [] varTypes t) (hb : Hb) (env : Env varTypes) (w : World)
-    (hd : (k.exec oracle .nil costModel .nil hb.up (.cons v env) w).steps ≤ (d.exec oracle .nil costModel .nil hb env w).steps) :
-    ((instOr v k d).exec oracle .nil costModel .nil hb env w).steps ≤ (d.exec oracle .nil costModel .nil hb env w).steps := by
+    (k : Exp fnSigs (s :: varTypes) t) (d : Exp fnSigs varTypes t) (hb : Hb) (env : Env varTypes) (w : World)
+    (hd : (k.exec oracle calleeSems costModel calleeCosts hb.up (.cons v env) w).steps ≤ (d.exec oracle calleeSems costModel calleeCosts hb env w).steps) :
+    ((instOr v k d).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (d.exec oracle calleeSems costModel calleeCosts hb env w).steps := by
   unfold instOr
   cases h : k.subst (Sub.under (some (.lit v))) with
   | none => exact Nat.le_refl _
@@ -419,9 +421,9 @@ theorem instOr_steps (oracle : Oracle) (costModel : CostModel) {varTypes : List 
     exact hd
 
 /-- `fold` never adds steps. -/
-theorem foldRule_stepsLe (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+theorem foldRule_stepsLe (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     (foldRule e).StepsLe costModel e := by
-  intro oracle hb env w
+  intro oracle calleeSems calleeCosts hb env w
   unfold foldRule; split
   · rename_i b _ _; cases b <;> simp [Exp.exec, Atom.denote]
   · rename_i e₁ e₂
@@ -449,10 +451,10 @@ theorem foldPassO_stepsOk (costModel : CostModel) (imports : List String) : (fol
 Its body takes the steps of the callee's body, which runs in mode `split` in both, and the borrow
 costs `costModel.ref` and the selectors of its place, which the call's arguments also cost. -/
 theorem refBody_stepsLe (costModel : CostModel) {varTypes ps os : List Ty} {r u : Ty}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {rb : RefBody varTypes r}
-    (h : refBody body args = some rb) (n : String) (req : Env ps → Prop) (k : Exp [] (r :: varTypes) u) :
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {rb : RefBody fnSigs varTypes r}
+    (h : refBody body args = some rb) (n : String) (req : Env ps → Prop) (k : Exp fnSigs (r :: varTypes) u) :
     (rb.borrow k).StepsLe costModel (.callRefB n req body args k) := by
-  intro oracle hb env w
+  intro oracle calleeSems calleeCosts hb env w
   simp only [refBody, Option.bind_eq_some_iff] at h
   obtain ⟨om, hom, b, hsb, b', hb', h⟩ := h
   split at h
@@ -462,7 +464,7 @@ theorem refBody_stepsLe (costModel : CostModel) {varTypes ps os : List Ty} {r u 
     subst hos
     simp only [RefBody.borrow, Exp.exec, List.isEmpty_cons, Bool.not_false, Hb.of, ite_true]
     rw [Exp.retail_steps oracle costModel b _ hb', Exp.subst_steps oracle costModel body substMap b g.inj hsb .split _ _ (g.rel env)]
-    have hv := Exp.retail_denote oracle b _ hb' (.cons (p.get env) env) w
+    have hv := Exp.retail_denote (calleeSems := calleeSems) oracle b _ hb' (.cons (p.get env) env) w
     rw [Exp.subst_denote oracle body substMap b g.inj hsb _ _ (g.rel env)] at hv
     simp only [Exp.exec_val, Exp.exec_world, hv, g.back, untupV, cast_eq]
     have hc : costModel.ref + p.depth * costModel.place ≤ costModel.call + args.cost costModel := by
@@ -477,13 +479,13 @@ callee's body run in the call's mode, which are at most those of the body run in
 copies, by `Exp.mkOk`. -/
 theorem inlineRuleWith_stepsLe (costModel : CostModel) {fold : Pass} (hfold : fold.StepsOk costModel)
     (nl : List String) {varTypes : List Ty} {t : Ty}
-    (e : Exp [] varTypes t) : (inlineRuleWith fold nl e).StepsLe costModel e := by
-  intro oracle hb env w
+    (e : Exp fnSigs varTypes t) : (inlineRuleWith fold nl e).StepsLe costModel e := by
+  intro oracle calleeSems calleeCosts hb env w
   cases e <;> simp only [inlineRuleWith] <;> try exact Nat.le_refl _
   case callRefB n req body args k =>
     split; · exact Nat.le_refl _
     split
-    · rename_i h; exact refBody_stepsLe costModel h n req k oracle hb env w
+    · rename_i h; exact refBody_stepsLe costModel h n req k oracle _ _ hb env w
     · exact Nat.le_refl _
   rename_i n args body
   split; · exact Nat.le_refl _
@@ -493,9 +495,9 @@ theorem inlineRuleWith_stepsLe (costModel : CostModel) {fold : Pass} (hfold : fo
     simp only
     split
     · rename_i hc
-      refine Nat.le_trans (hfold b oracle hb env w) ?_
+      refine Nat.le_trans (hfold b oracle _ _ hb env w) ?_
       rw [Exp.subst_steps oracle costModel body _ _ (Sub.args_inj args) h hb _ _ (Sub.args_rel args env) w]
-      have := body.exec_steps_le_copy (calleeSems := .nil) (calleeCosts := .nil) oracle costModel hb (fun _ => by simp only [Bool.and_eq_true] at hc; exact hc.2) (args.denote env) w
+      have := body.exec_steps_le_copy (calleeSems := calleeSems) (calleeCosts := calleeCosts) oracle costModel hb (fun _ => by simp only [Bool.and_eq_true] at hc; exact hc.2) (args.denote env) w
       simp only [Exp.exec]
       omega
     · exact Nat.le_refl _
@@ -522,16 +524,16 @@ theorem Pass.onProg_pathLe {costModel : CostModel} {P : Pass} (hP : P.StepsOk co
     (hhb : (P.onProg p).stepHb = p.stepHb ∨ p.stepHb = .copy) : (P.onProg p).PathLe costModel p := by
   intro oracle k
   cases k with
-  | zero => exact hP p.init oracle .copy .nil World.init
+  | zero => exact hP p.init oracle .nil .nil .copy .nil World.init
   | succ j =>
     have hrun : (P.onProg p).run oracle j = p.run oracle j :=
       Sim.run_with (fun oracle => P.denote oracle _) (fun oracle => P.denote oracle _) oracle j
     simp only [Program.stepSteps, hrun]
     rcases hhb with h | h
-    · rw [h]; exact hP p.step oracle _ _ _
+    · rw [h]; exact hP p.step oracle _ _ _ _ _
     · rw [h]
       refine Nat.le_trans (Exp.exec_steps_le_copy oracle costModel _ _ (fun hs => absurd hs ((P.onProg p).stepHb_ne_split)) _ _) ?_
-      exact hP p.step oracle _ _ _
+      exact hP p.step oracle _ _ _ _ _
 
 /-! ## The mode of the step
 
@@ -559,8 +561,8 @@ theorem Sub.under_tailTo {varTypes : List Ty} {s : Ty} (h : Option (Atom varType
   | here => simp [Mem.idx] at hm
   | there m => exact ⟨m, rfl, by simpa [Mem.idx] using hm⟩
 
-theorem _root_.Millipede.Exp.subst_tailVar {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
-    ∀ {scopeTypes : List Ty} (substMap : Sub varTypes scopeTypes) (e' : Exp [] scopeTypes t) (x y : Nat), substMap.TailTo x y →
+theorem _root_.Millipede.Exp.subst_tailVar {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ {scopeTypes : List Ty} (substMap : Sub varTypes scopeTypes) (e' : Exp fnSigs scopeTypes t) (x y : Nat), substMap.TailTo x y →
       e.subst substMap = some e' → e.tailVar x = true → e'.tailVar y = true := by
   induction e <;> intro scopeTypes substMap e' x y hσ h ht <;>
     simp only [Exp.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h <;>
@@ -580,14 +582,13 @@ theorem _root_.Millipede.Exp.subst_tailVar {varTypes : List Ty} {t : Ty} (e : Ex
 /-- The pass keeps every tail variable: when every tail of a term is variable `x`, every tail of
 the result is. -/
 def Pass.KeepsTail (P : Pass) : Prop :=
-  ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (x : Nat), e.tailVar x = true → (P.run e).tailVar x = true
+  ∀ {fnSigs : List FSig} {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (x : Nat), e.tailVar x = true → (P.run e).tailVar x = true
 
 theorem Pass.buO_keepsTail {R : Pass} (h : R.KeepsTail) (imports : List String) :
     (Pass.buO imports R).KeepsTail := by
-  intro varTypes t e
+  intro fnSigs varTypes t e
   show ∀ x, e.tailVar x = true → (e.buO imports R.run).tailVar x = true
   induction e
-  fmem_nil
   all_goals intro x hx
   all_goals rw [Exp.buO]
   all_goals apply h
@@ -606,7 +607,7 @@ theorem Pass.iter_keepsTail {P : Pass} (hP : P.KeepsTail) : ∀ n, (P.iter n).Ke
   | 0 => hP
   | n + 1 => Pass.comp_keepsTail hP (Pass.iter_keepsTail hP n)
 
-theorem instOr_tailVar {varTypes : List Ty} {s t : Ty} (v : s.carrier) (k : Exp [] (s :: varTypes) t) (d : Exp [] varTypes t)
+theorem instOr_tailVar {varTypes : List Ty} {s t : Ty} (v : s.carrier) (k : Exp fnSigs (s :: varTypes) t) (d : Exp fnSigs varTypes t)
     (x : Nat) (hk : k.tailVar (x + 1) = true) (hd : d.tailVar x = true) :
     (instOr v k d).tailVar x = true := by
   unfold instOr
@@ -615,7 +616,7 @@ theorem instOr_tailVar {varTypes : List Ty} {s t : Ty} (v : s.carrier) (k : Exp 
   | some k' => exact Exp.subst_tailVar k _ _ _ _ (Sub.under_tailTo _ x) h hk
 
 theorem foldNode_keepsTail : foldNode.KeepsTail := by
-  intro varTypes t e x hx
+  intro fnSigs varTypes t e x hx
   show (foldRule e).tailVar x = true
   unfold foldRule; split
   · rename_i b _ _; simp only [Exp.tailVar, Bool.and_eq_true] at hx; cases b <;> simp [hx]
@@ -630,7 +631,7 @@ theorem foldNode_keepsTail : foldNode.KeepsTail := by
   · exact hx
 
 theorem dceNode_keepsTail : dceNode.KeepsTail := by
-  intro varTypes t e x hx
+  intro fnSigs varTypes t e x hx
   show (dceRule e).tailVar x = true
   cases e <;> simp only [dceRule] <;> try exact hx
   split
@@ -640,11 +641,11 @@ theorem dceNode_keepsTail : dceNode.KeepsTail := by
   · exact hx
 
 theorem strengthNode_keepsTail : strengthNode.KeepsTail := by
-  intro varTypes t e x hx
+  intro fnSigs varTypes t e x hx
   cases e <;> first | exact hx | simp [Exp.tailVar] at hx
 
 theorem inlineNode_keepsTail (fold : Pass) (nl : List String) : (inlineNode fold nl).KeepsTail := by
-  intro varTypes t e x hx
+  intro fnSigs varTypes t e x hx
   cases e <;> first | exact hx | simp [Exp.tailVar] at hx
   simp only [inlineNode, inlineRuleWith]
   split; · exact hx
@@ -704,27 +705,27 @@ theorem atomW_bool_le (hb : Hb) : hb.atomW Ty.bool ≤ 1 := by
 /-- The hypotheses on the bound term `b` of a short circuit: a run in any mode takes at most the
 steps of a run that copies its value, and a conditional and a literal take at most a `let`, a
 primitive and the steps of `b`. -/
-def ScLow (oracle : Oracle) (costModel : CostModel) {s : Ty} (b : Exp [] varTypes s) : Prop :=
-  (∀ hb env w, (b.exec oracle .nil costModel .nil hb env w).steps ≤ (b.exec oracle .nil costModel .nil .copy env w).steps) ∧
-    ∀ env w, costModel.ite + costModel.atom + costModel.word ≤ costModel.let_ + costModel.prim + (b.exec oracle .nil costModel .nil .copy env w).steps
+def ScLow (oracle : Oracle) (calleeSems : FEnv fnSigs) (calleeCosts : CostEnv fnSigs) (costModel : CostModel) {s : Ty} (b : Exp fnSigs varTypes s) : Prop :=
+  (∀ hb env w, (b.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (b.exec oracle calleeSems costModel calleeCosts .copy env w).steps) ∧
+    ∀ env w, costModel.ite + costModel.atom + costModel.word ≤ costModel.let_ + costModel.prim + (b.exec oracle calleeSems costModel calleeCosts .copy env w).steps
 
 section
-variable (oracle : Oracle) (costModel : CostModel) {s : Ty} {b : Exp [] varTypes s} (hl : ScLow oracle costModel b)
+variable (oracle : Oracle) (costModel : CostModel) {s : Ty} {b : Exp fnSigs varTypes s} (hl : ScLow oracle calleeSems calleeCosts costModel b)
   (h₁ : costModel.ite ≤ costModel.let_ + costModel.prim)
 include hl h₁
 
 theorem scPrim?_steps {ps : List Ty} {r : Ty} {p : Prim ps r} {args : Args (s :: varTypes) ps}
-    {h : Exp [] varTypes r} (hh : scPrim? b p args = some h) (hb : Hb) (env : Env varTypes) (w : World) :
-    (h.exec oracle .nil costModel .nil hb env w).steps ≤ costModel.let_ + (b.exec oracle .nil costModel .nil .copy env w).steps + p.cost costModel := by
+    {h : Exp fnSigs varTypes r} (hh : scPrim? b p args = some h) (hb : Hb) (env : Env varTypes) (w : World) :
+    (h.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ costModel.let_ + (b.exec oracle calleeSems costModel calleeCosts .copy env w).steps + p.cost costModel := by
   have hw := Nat.mul_le_mul_right costModel.word (atomW_bool_le hb)
   unfold scPrim? at hh
   split at hh
   · simp only [Option.map_eq_some_iff] at hh
     obtain ⟨ab, hab, rfl⟩ := hh
     revert hl
-    refine scArgs?_elim hab (fun b _ ab => ScLow oracle costModel b →
-      ((Exp.ite ab.1 (.atom (.lit true)) ab.2).exec oracle .nil costModel .nil hb env w).steps ≤
-        costModel.let_ + (b.exec oracle .nil costModel .nil .copy env w).steps + Prim.or.cost costModel) ?_
+    refine scArgs?_elim hab (fun b _ ab => ScLow oracle calleeSems calleeCosts costModel b →
+      ((Exp.ite ab.1 (.atom (.lit true)) ab.2).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤
+        costModel.let_ + (b.exec oracle calleeSems costModel calleeCosts .copy env w).steps + Prim.or.cost costModel) ?_
     intro b a a' ha hl
     have := hl.1 hb env w
     have := hl.2 env w
@@ -733,9 +734,9 @@ theorem scPrim?_steps {ps : List Ty} {r : Ty} {p : Prim ps r} {args : Args (s ::
   · simp only [Option.map_eq_some_iff] at hh
     obtain ⟨ab, hab, rfl⟩ := hh
     revert hl
-    refine scArgs?_elim hab (fun b _ ab => ScLow oracle costModel b →
-      ((Exp.ite ab.1 ab.2 (.atom (.lit false))).exec oracle .nil costModel .nil hb env w).steps ≤
-        costModel.let_ + (b.exec oracle .nil costModel .nil .copy env w).steps + Prim.and.cost costModel) ?_
+    refine scArgs?_elim hab (fun b _ ab => ScLow oracle calleeSems calleeCosts costModel b →
+      ((Exp.ite ab.1 ab.2 (.atom (.lit false))).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤
+        costModel.let_ + (b.exec oracle calleeSems costModel calleeCosts .copy env w).steps + Prim.and.cost costModel) ?_
     intro b a a' ha hl
     have := hl.1 hb env w
     have := hl.2 env w
@@ -743,11 +744,11 @@ theorem scPrim?_steps {ps : List Ty} {r : Ty} {p : Prim ps r} {args : Args (s ::
     split <;> dsimp only <;> omega
   · cases hh
 
-theorem scBody_steps (hbw : ∀ env w, (b.denote oracle .nil env w).2 = w) {t : Ty} {e₂ : Exp [] (s :: varTypes) t}
-    {e' : Exp [] varTypes t} (he : scBody b e₂ = some e') (hb : Hb) (env : Env varTypes) (w : World) :
-    (e'.exec oracle .nil costModel .nil hb env w).steps ≤ ((Exp.let_ b e₂).exec oracle .nil costModel .nil hb env w).steps := by
+theorem scBody_steps (hbw : ∀ env w, (b.denote oracle calleeSems env w).2 = w) {t : Ty} {e₂ : Exp fnSigs (s :: varTypes) t}
+    {e' : Exp fnSigs varTypes t} (he : scBody b e₂ = some e') (hb : Hb) (env : Env varTypes) (w : World) :
+    (e'.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ ((Exp.let_ b e₂).exec oracle calleeSems costModel calleeCosts hb env w).steps := by
   have hw := hbw env w
-  have hr : (Sub.under (none : Option (Atom varTypes s))).Rel (.cons (b.denote oracle .nil env w).1 env) env :=
+  have hr : (Sub.under (none : Option (Atom varTypes s))).Rel (.cons (b.denote oracle calleeSems env w).1 env) env :=
     under_rel_none _ _
   unfold scBody at he
   split at he
@@ -758,7 +759,7 @@ theorem scBody_steps (hbw : ∀ env w, (b.denote oracle .nil env w).2 = w) {t : 
     obtain ⟨h, hh, k', hk, rfl⟩ := he
     have := scPrim?_steps oracle costModel hl h₁ hh .copy env w
     simp only [Exp.exec, Exp.exec_val, Exp.exec_world, scPrim?_denote oracle hh hbw]
-    rw [Exp.subst_steps oracle costModel _ _ _ (Sub.skip_inj _ _) hk _ _ _ (Sub.skip_rel _ (b.denote oracle .nil env w).1 _), hw,
+    rw [Exp.subst_steps oracle costModel _ _ _ (Sub.skip_inj _ _) hk _ _ _ (Sub.skip_rel _ (b.denote oracle calleeSems env w).1 _), hw,
       Exp.exec_steps_up oracle costModel _ hb.up]
     omega
   · split at he
@@ -768,7 +769,7 @@ theorem scBody_steps (hbw : ∀ env w, (b.denote oracle .nil env w).2 = w) {t : 
       all_goals
         rename_i hx
         simp only [Exp.exec, Exp.exec_val, Exp.exec_world, hcd]
-        rw [Exp.subst_steps oracle costModel _ _ _ (Sub.skip_inj _ _) hk _ _ _ (Sub.skip_rel _ (b.denote oracle .nil env w).1 _),
+        rw [Exp.subst_steps oracle costModel _ _ _ (Sub.skip_inj _ _) hk _ _ _ (Sub.skip_rel _ (b.denote oracle calleeSems env w).1 _),
           Exp.exec_steps_up oracle costModel _ hb.up]
         simp only [hw]
         split <;> (try simp only [Hb.up]) <;>
@@ -789,7 +790,7 @@ theorem scBody_steps (hbw : ∀ env w, (b.denote oracle .nil env w).2 = w) {t : 
 
 end
 
-theorem scOp_mkOk {t : Ty} (e : Exp [] varTypes t) (h : e.scOp = true) : e.mkOk = true := by
+theorem scOp_mkOk {t : Ty} (e : Exp fnSigs varTypes t) (h : e.scOp = true) : e.mkOk = true := by
   induction e <;> simp only [Exp.scOp, Bool.and_eq_true, Bool.or_eq_true, reduceCtorEq] at h <;>
     simp only [Exp.mkOk, Bool.and_eq_true]
   case let_ ih₁ ih₂ => exact ih₂ h.2
@@ -799,13 +800,13 @@ theorem scOp_mkOk {t : Ty} (e : Exp [] varTypes t) (h : e.scOp = true) : e.mkOk 
 
 /-- A run of a term that `Exp.scOp` admits takes at least a primitive's steps or a conditional's
 and an atom's. -/
-theorem scOp_steps (oracle : Oracle) (costModel : CostModel) (hd : costModel.prim ≤ costModel.div) {t : Ty} (e : Exp [] varTypes t)
-    (h : e.scOp = true) : ∀ env w, min costModel.prim (costModel.ite + costModel.atom) ≤ (e.exec oracle .nil costModel .nil .copy env w).steps := by
+theorem scOp_steps (oracle : Oracle) (costModel : CostModel) (hd : costModel.prim ≤ costModel.div) {t : Ty} (e : Exp fnSigs varTypes t)
+    (h : e.scOp = true) : ∀ env w, min costModel.prim (costModel.ite + costModel.atom) ≤ (e.exec oracle calleeSems costModel calleeCosts .copy env w).steps := by
   induction e <;> intro env w <;>
     simp only [Exp.scOp, Bool.and_eq_true, Bool.or_eq_true, reduceCtorEq] at h
   case prim p args => simp only [Exp.exec]; cases p <;> simp [Prim.cost] <;> omega
   case let_ e₁ e₂ ih₁ ih₂ =>
-    have := ih₂ h.2 (.cons (e₁.exec oracle .nil costModel .nil .copy env w).val env) (e₁.exec oracle .nil costModel .nil .copy env w).world
+    have := ih₂ h.2 (.cons (e₁.exec oracle calleeSems costModel calleeCosts .copy env w).val env) (e₁.exec oracle calleeSems costModel calleeCosts .copy env w).world
     simp only [Exp.exec, Hb.up]; omega
   case ite c e₁ e₂ ih₁ ih₂ =>
     simp only [Exp.exec]
@@ -818,11 +819,11 @@ theorem scOp_steps (oracle : Oracle) (costModel : CostModel) (hd : costModel.pri
       · have := ih₂ h₂ env w; dsimp only; omega
 
 /-- `shortc` never adds steps under a cost model that `scCostOk` admits. -/
-theorem scRule_stepsLe (costModel : CostModel) (hcostModel : scCostOk costModel = true) {t : Ty} (e : Exp [] varTypes t) :
+theorem scRule_stepsLe (costModel : CostModel) (hcostModel : scCostOk costModel = true) {t : Ty} (e : Exp fnSigs varTypes t) :
     (scRule e).StepsLe costModel e := by
   simp only [scCostOk, Bool.and_eq_true, decide_eq_true_eq] at hcostModel
   obtain ⟨⟨⟨hd, h₁⟩, h₂⟩, h₃⟩ := hcostModel
-  intro oracle hb env w
+  intro oracle calleeSems calleeCosts hb env w
   unfold scRule; split
   · rename_i e₁ e₂
     split
@@ -833,12 +834,12 @@ theorem scRule_stepsLe (costModel : CostModel) (hcostModel : scCostOk costModel 
         refine scBody_steps oracle costModel ⟨fun hb env w => ?_, fun env w => ?_⟩ h₁ (e₁.scOp_world oracle ho) h hb
           env w
         · exact e₁.exec_steps_le_copy oracle costModel hb (fun _ => scOp_mkOk e₁ ho) env w
-        · have := scOp_steps oracle costModel hd e₁ ho env w
+        · have := scOp_steps (calleeSems := calleeSems) (calleeCosts := calleeCosts) oracle costModel hd e₁ ho env w
           omega
     · exact Nat.le_refl _
   · exact Nat.le_refl _
 
-theorem scBody_tailVar {s t : Ty} {b : Exp [] varTypes s} {e₂ : Exp [] (s :: varTypes) t} {e' : Exp [] varTypes t}
+theorem scBody_tailVar {s t : Ty} {b : Exp fnSigs varTypes s} {e₂ : Exp fnSigs (s :: varTypes) t} {e' : Exp fnSigs varTypes t}
     (he : scBody b e₂ = some e') (x : Nat) (ht : e₂.tailVar (x + 1) = true) :
     e'.tailVar x = true := by
   have hσ := Sub.TailTo.lift (Sub.under_tailTo (varTypes := varTypes) (s := s) none x)
@@ -861,7 +862,7 @@ theorem scBody_tailVar {s t : Ty} {b : Exp [] varTypes s} {e₂ : Exp [] (s :: v
   · cases he
 
 theorem scNode_keepsTail : scNode.KeepsTail := by
-  intro varTypes t e x hx
+  intro fnSigs varTypes t e x hx
   show (scRule e).tailVar x = true
   unfold scRule; split
   · rename_i e₁ e₂

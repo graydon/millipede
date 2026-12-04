@@ -1212,8 +1212,10 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   let infoAt := info
   let info := info.abstractGen gvs
   modifyEnv (registry.addEntry · (.fn info))
-  -- The safety of the term that calls by signature, and without `ensures` the default contract
-  -- and the interface, which `addContractDecls` adds otherwise once the contract is proved.
+  -- The bounds of one call, the safety of the term that calls by signature, and without
+  -- `ensures` the default contract and the interface, which `addContractDecls` adds otherwise
+  -- once the contract is proved.
+  addCallBounds infoAt
   addLSafe infoAt
   if (← ensuresStxRef.get).isNone then withCurrHeartbeats do
     if doNf then addDefaultSpec infoAt
@@ -1372,14 +1374,6 @@ def isByteSliceTy (t : Syntax) : Bool :=
   match t with
   | `([U8]) | `([UInt8]) => true
   | _ => false
-
-/-- The `CostExp` term of a cost expression. -/
-def costExpExpr : CostExp → Expr
-  | .const n => mkApp (mkConst ``CostExp.const) (toExpr n)
-  | .word i x => mkApp2 (mkConst ``CostExp.word) (toExpr i) (toExpr x)
-  | .len j x => mkApp2 (mkConst ``CostExp.len) (toExpr j) (toExpr x)
-  | .add a b => mkApp2 (mkConst ``CostExp.add) (costExpExpr a) (costExpExpr b)
-  | .mul a b => mkApp2 (mkConst ``CostExp.mul) (costExpExpr a) (costExpExpr b)
 
 /-- The `Option CExt` term of a C extern's assumptions. -/
 def cExtExpr (x : CExt) : Expr :=

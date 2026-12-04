@@ -142,27 +142,29 @@ theorem bu_safe_of
 
 end
 
-theorem bu_denote (R : Pass) (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
-    ∀ (env : Env varTypes) (w : World), (e.bu R.run).denote oracle .nil env w = e.denote oracle .nil env w :=
+theorem bu_denote (R : Pass) (oracle : Oracle) {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {varTypes : List Ty} {t : Ty}
+    (e : Exp fnSigs varTypes t) :
+    ∀ (env : Env varTypes) (w : World), (e.bu R.run).denote oracle calleeSems env w = e.denote oracle calleeSems env w :=
   bu_denote_of oracle R.run (R.denote oracle) e
 
-theorem bu_safe (R : Pass) (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
-    ∀ (env : Env varTypes) (w : World), e.safe oracle .nil env w → (e.bu R.run).safe oracle .nil env w :=
+theorem bu_safe (R : Pass) (oracle : Oracle) {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {varTypes : List Ty} {t : Ty}
+    (e : Exp fnSigs varTypes t) :
+    ∀ (env : Env varTypes) (w : World), e.safe oracle calleeSems env w → (e.bu R.run).safe oracle calleeSems env w :=
   bu_safe_of oracle R.run (R.denote oracle) (R.safe oracle) e
 
 /-- A local rule applied everywhere, bottom-up. -/
 def Pass.bu (R : Pass) : Pass where
   name := R.name
   run e := e.bu R.run
-  denote oracle _ _ e := bu_denote R oracle e
-  safe oracle _ _ e := bu_safe R oracle e
+  denote oracle _ _ _ _ e := bu_denote R oracle e
+  safe oracle _ _ _ _ e := bu_safe R oracle e
 
 /-- A local rule applied everywhere, bottom-up, except inside the bodies of the callees named in
 `imports`. -/
 def Pass.buO (imports : List String) (R : Pass) : Pass where
   name := R.name
   run e := e.buO imports R.run
-  denote oracle _ _ e := buO_denote_of oracle imports R.run (R.denote oracle) e
-  safe oracle _ _ e := buO_safe_of oracle imports R.run (R.denote oracle) (R.safe oracle) e
+  denote oracle _ _ _ _ e := buO_denote_of oracle imports R.run (R.denote oracle) e
+  safe oracle _ _ _ _ e := buO_safe_of oracle imports R.run (R.denote oracle) (R.safe oracle) e
 
 end Millipede.Opt

@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.ModSrcI
+public import Millipede.Top.ModOpt
 public import Millipede.Link.BuildIStub
 public import Millipede.Link.ModBuild
 
@@ -12,9 +12,11 @@ public import Millipede.Link.ModBuild
 `Mod.buildI` compiles one module from a `ModSrcI`, which holds the module's own functions and the
 interfaces of its imports, and from the signatures that the earlier modules' compiles recorded for
 their exports. No body of another module reaches it. `Mod.frontI` is the part before the backend.
-It checks the module's conventions against the interfaces and lowers the closed form of the module
-(`ModSrcI.toModSrc`), in which each import is a stub built from its interface, without the Core
-passes, which do not yet run over a module that calls by signature.
+It first optimises the module's own functions and root with the Core passes (`ModSrcI.optimize`),
+which leave each call of an import a call. It then checks the module's conventions against the
+interfaces and lowers the closed form of the module (`ModSrcI.toModSrc`), in which each import is a
+stub built from its interface. When the optimised module is refused, the source module is compiled
+instead.
 
 The front refuses a module in five cases, before it lowers anything. The interface of each export must
 name the member that implements it. An export whose interface
@@ -29,7 +31,8 @@ interface (`ModSrcI.firstSigOff`).
 ## Theorem map
 
 `Mod.buildI_run` says what a successful build ran: the front, then `Mod.compile` or `Mod.compileC`.
-`Mod.frontI_ok` says that a successful front is the existing front of the closed form, and
+`Mod.frontI_ok` says that a successful front is the existing front of the closed form of the
+optimised or the source module, and
 `Mod.frontI_top` that a module with a root program keeps the entry function. They feed
 `Mod.buildIW_compiled`, the proof of `BuildI.Compiled.Statement` for `Mod.buildIW`, the build of
 the modules that the link theorems cover: a module without C functions whose exports take only
@@ -87,12 +90,12 @@ end ModSrcI
 
 namespace Mod
 
-/-- The unit of module `m` before the backend, under options `o`. It refuses an export that is not
-updated in place (`ModSrcI.inPlaceOk`), an export compiled at another convention than its
-interface's, an import whose call sites are lowered at another convention than its interface's and
-a slice parameter that its length does not follow. It then runs `Mod.front` on the closed form of
-`m` with the Core passes off (`Mod.options`). -/
-def frontI (o : Compile.Options) (m : ModSrcI) : Except String Src := do
+/-- The unit of module `m` before the backend, under options `o`, without the Core passes. It
+refuses an export that is not updated in place (`ModSrcI.inPlaceOk`), an export compiled at another
+convention than its interface's, an import whose call sites are lowered at another convention than
+its interface's and a slice parameter that its length does not follow. It then runs `Mod.front` on
+the closed form of `m`, which `Mod.options` leaves unoptimised. -/
+def frontIOf (o : Compile.Options) (m : ModSrcI) : Except String Src := do
   if let some n := m.firstMemOff then
     throw s!"module {m.name}: the interface of export {n} names another function than its member"
   if let some n := m.exportNames.find? (!m.inPlaceOk ·) then
@@ -104,6 +107,18 @@ def frontI (o : Compile.Options) (m : ModSrcI) : Except String Src := do
   unless m.exportNames.all m.toModSrc.exportConvOk do
     throw s!"module {m.name}: export {(m.exportNames.find? (!m.toModSrc.exportConvOk ·)).getD ""} has a slice parameter that its length does not follow"
   front (Mod.options o) m.toModSrc
+
+/-- The optimiser of a module compiled under options `o`: the enabled Core passes at the x64 cost
+model, run on the module's library before it is closed. -/
+def libOpt (o : Compile.Options) : Opt.LibOpt := o.opt.libOpt Millipede.X64.costModel
+
+/-- The unit of module `m` before the backend, under options `o`: `Mod.frontIOf` of the module
+optimised by `Mod.libOpt o`, or of the source module when that refuses the optimised one, so the
+passes never make an accepted module refused. -/
+def frontI (o : Compile.Options) (m : ModSrcI) : Except String Src :=
+  match frontIOf o (m.optimize (libOpt o)) with
+  | .ok s => .ok s
+  | .error _ => frontIOf o m
 
 /-- The compiler of one module for x64 Linux from its own functions and its imports' interfaces:
 from options `o`, the module's source `m` and the signatures `sigs` of the functions that earlier
@@ -137,11 +152,11 @@ def buildIW (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) :
     throw s!"module {m.name}: it declares C functions or a library export does not take only words"
   pure out
 
-/-- A successful `Mod.frontI` is the existing front of the module's closed form with the Core
+/-- A successful `Mod.frontIOf` is the existing front of the module's closed form with the Core
 passes off. -/
-theorem frontI_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : frontI o m = .ok s) :
+theorem frontIOf_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : frontIOf o m = .ok s) :
     front (Mod.options o) m.toModSrc = .ok s := by
-  unfold frontI at h
+  unfold frontIOf at h
   -- the five refusals pass, and what remains is the front
   simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
   split at h <;> try cases h
@@ -149,6 +164,16 @@ theorem frontI_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : frontI o m 
   split at h <;> try cases h
   split at h <;> try cases h
   split at h <;> first | cases h | exact h
+
+/-- A successful `Mod.frontI` is the existing front of the closed form of the module optimised by
+`Mod.libOpt o` or of the source module, either of which has the source's meaning
+(`ModSrcI.optimize_sem`). -/
+theorem frontI_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : frontI o m = .ok s) :
+    ∃ m', (m' = m.optimize (libOpt o) ∨ m' = m) ∧ front (Mod.options o) m'.toModSrc = .ok s := by
+  unfold frontI at h
+  split at h
+  · rename_i h'; cases h; exact ⟨_, .inl rfl, frontIOf_ok h'⟩
+  · exact ⟨m, .inr rfl, frontIOf_ok h⟩
 
 /-- A successful build compiled the unit of a successful front, with `Mod.compile` when the module
 declares no C functions and with `Mod.compileC` otherwise, and recorded the module's declarations
@@ -175,8 +200,11 @@ theorem buildI_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option
 /-- A module with a root program that passed the front keeps the entry function in its unit. -/
 theorem frontI_top {o : Compile.Options} {m : ModSrcI} {s : Src} (h : frontI o m = .ok s)
     (hr : m.root.isSome = true) : s.top.isSome = true := by
-  obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 hr
-  exact Comp.X64.Mod.front_root_top (frontI_ok h) (p := m.rootProgram r) (by simp [ModSrcI.toModSrc, hr])
+  obtain ⟨m', hm', hf⟩ := frontI_ok h
+  -- the optimised module keeps the source's root
+  have hr' : m'.root.isSome = true := by rcases hm' with rfl | rfl <;> simp [ModSrcI.optimize, hr]
+  obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 hr'
+  exact Comp.X64.Mod.front_root_top hf (p := m'.rootProgram r) (by simp [ModSrcI.toModSrc, hr])
 
 /-- Every output of `Mod.buildIW` is the output of a compiled part (`Part.Compiled`). The build
 ran `Mod.compile` on the front's unit, and `Part.ofCompile` of that compile is compiled, because

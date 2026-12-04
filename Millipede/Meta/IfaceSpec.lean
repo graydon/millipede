@@ -3,16 +3,23 @@ module
 public import Millipede.Meta.Spec
 public import Millipede.Core.Iface
 public import Millipede.Core.LibProgram
+public import Millipede.Core.StackSig
+public import Millipede.Target.X64.Select
 
 @[expose] public section
 
 /-!
-# The default contract
+# The default contract and the bounds of an interface
 
 A function declared without `ensures` has the default contract, whose postcondition holds of every
 result. `mp def` states it as `f.dspec`, so a caller's `vcgen` is given it at a call of a function of
 another module instead of unfolding the function, and the call's result is then any value. The two
 theorems below prove the default contract of a pure and of an effectful function.
+
+An interface also bounds the steps and the stack bytes of one call. `mp def` rounds an inferred
+bound up with `roundBound`, and a bound written over the arguments is at least its value at zero
+words (`CostExp.floorAt_le_evalArgs`), which is how `mp_cost_static` proves a written bound that
+the static cost does not exceed at zero words.
 -/
 
 namespace Millipede
@@ -29,6 +36,31 @@ theorem Spec.triple_trueM {α : Type} (pre : World → Prop) (prog : StateM Worl
     ⦃pre⦄ prog ⦃fun _ _ => True⦄ :=
   ⟨fun _ _ => trivial⟩
 
+/-! ## Bounds -/
+
+/-- The bound `v` rounded up to the grid on which a module records its bounds, whose step is 8 or
+an eighth of a power of two near `v`. It is `Mod.slack` on natural numbers, which
+Tests/IfaceGen.lean checks, so an edit that keeps a bound below the next grid point keeps the
+rounded value. -/
+def roundBound (v : Nat) : Nat :=
+  let step := max 8 (2 ^ (Nat.log2 v - 3))
+  (v + step - 1) / step * step
+
+/-- The value of a bound when every word argument is 0, for arguments of types `ps`. -/
+def CostExp.floorAt (ps : List Ty) : CostExp → Nat
+  | .const n => n
+  | .word _ _ => 0
+  | .len j _ => Ty.cellsAt ps j
+  | .add a b => a.floorAt ps + b.floorAt ps
+  | .mul a b => a.floorAt ps * b.floorAt ps
+
+/-- A bound at any arguments is at least its value at zero words, because every word enters it
+through sums and products of natural numbers. -/
+theorem CostExp.floorAt_le_evalArgs {ps : List Ty} (env : Env ps) (c : CostExp) :
+    c.floorAt ps ≤ c.evalArgs env := by
+  induction c with
+  | mul a b iha ihb => exact Nat.mul_le_mul iha ihb
+  | _ => simp_all [floorAt, CostExp.evalArgs] <;> omega
 
 /-! ## The safety of a term without calls -/
 

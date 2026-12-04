@@ -16,7 +16,9 @@ parameter or a precondition, and some names exist only for such functions.
 | `f.closure` | the site name and the term `g.exp` of each callee in `fnSigs`, of type `Closure fnSigs`, in the module's interface |
 | `f.close_eq` | the proof that `f.lexp` closed under `f.closure` is `f.exp` |
 | `f.lexp_named` | the proof that `f.lexp` calls only by name |
-| `f.iface` | the interface of `f`, an `IfaceDecl`: its symbol, the signature that call sites carry, the postcondition of its contract read over the arguments (`True` without `ensures` and for a contract about events), the calling convention of its types and the declaration with its hash; declared when the contract is proved |
+| `f.iface` | the interface of `f`, an `IfaceDecl`: its symbol, the signature that call sites carry, the postcondition of its contract read over the arguments (`True` without `ensures` and for a contract about events), the calling convention of its types, the bounds of one call in steps and stack bytes, and the declaration with its hash; declared when the contract is proved |
+| `f.callCost` | the charge for one call of `f`, a `CallCost`: its ceiling is `f`'s static cost under the x64 cost model, each callee charged its own ceiling, rounded up by `roundBound`, and at the arguments it is the bound written before `f`, or the ceiling; absent for a generic function |
+| `f.callStack` | the stack bytes of one call of `f`, its frame and its deepest call, rounded up by `roundBound`; absent for a generic function |
 | `f.lsafe` | the proof of `MpDef.LSafe.Statement` for `f.lexp`: its obligations hold for every meaning of the callees that meets their interfaces' postconditions; declared when `mp def` proves it, under `mp.autoLSafe` |
 | `f` | the normal form, an ordinary Lean function that computes the same result |
 | `f.exp_run`, `f.exp_denoteM` | the equation between the monadic meaning of the term and `f`, for a pure and an effectful function |
@@ -81,7 +83,9 @@ after the function's own result. `f.safe` exists only once the obligations are p
 | `p.lib_built` | the proof `p.compLib.Built` that the parameter and result types of every function of `p.lib` are built; absent when one is not |
 
 `mp cost f ≤ C := proof` adds `f.cost`, the theorem that, for every cost model, a run of `f` from
-arguments that meet its precondition takes at most `C` steps of the instrumented semantics.
+arguments that meet its precondition takes at most `C` steps of the instrumented semantics. Written
+before `mp def f`, with `C` linear in the word parameters and the lengths `a.len` of the array
+parameters, it gives `f`'s interface bound, and `mp def f` adds `f.cost` for the x64 cost model.
 
 `mp capability C` adds the token type `C` and the list `C.syms` of the class's extern symbols.
 

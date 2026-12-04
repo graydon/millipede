@@ -8,6 +8,10 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
+- `LibOpt.optimize_cost.Statement` — Millipede/Opt/Lib.lean — that the library optimiser never raises
+  a member's static step bound (`FLib.cost`) at any bounds of the imports. Each pass is proved to keep
+  a run's steps (`Pass.StepsOk`, `LibOpt.body_steps`); the static bound `Exp.cost` needs the same
+  per-pass lemmas, starting with the static form of `Exp.subst_steps`.
 - `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone by
   `Mod.build` link to bytes sound for the root program: `modules_sound_words` (Millipede/Link/ModBuild.lean)
   proves it when every exported function is word-only (`LinkWords`: no reference view, at most six
@@ -301,13 +305,16 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
 
 - `MpDef.LSafe.Statement` — Millipede/Core/Iface.lean — that `f.lexp` meets its obligations under every
   callee environment that meets the callees' postconditions. `mp def` proves it as `f.lsafe` for a function
-  without calls (from `f.Safe`) and for one whose obligations need no callee's postcondition (by `mp_safe`).
-  A caller whose obligations use a callee's postcondition meets it too, as `useBump_lsafe`
-  (Tests/IfaceLink.lean) shows by hand, but `mp def`'s attempt does not prove it yet, so a function such as
-  `y * 4` after `let y := small2 x` with `ensures result < 16` gets no `f.lsafe` (Tests/IfaceGen.lean).
-- `IfaceDecl` of an `mp def` — Millipede/Meta/Elab/IfaceGen.lean — `f.iface` has no cost or stack bound
-  (`none`), because no inference of a `CostExp` from a body exists, and a contract about events gets the
-  default postcondition `True`.
+  without calls (from `f.Safe`) and otherwise by `mp_safe` with each callee's postcondition as a hypothesis,
+  which covers `quad` of Tests/IfaceGen.lean, whose `y * 4` needs its callee's bound. A function whose
+  obligations that attempt does not prove gets no `f.lsafe`.
+- `IfaceDecl` of an `mp def` — Millipede/Meta/Elab/IfaceGen.lean — a generic function, and a caller of a
+  function without inferred bounds, gets `none` as its cost and stack bounds; a contract about events gets
+  the default postcondition `True`; a bound is written only for a function without references. The
+  inferred bounds are not yet proved to bound the compiled code (that is the link's `ExportIfaceOk`).
+  `roundBound` (Millipede/Meta/IfaceSpec.lean) repeats `Mod.slack` on natural numbers, checked equal by
+  Tests/IfaceGen.lean, because `Mod.slack` lives in Millipede/Object/Module.lean, whose imports are the
+  whole compiler; moving `slackStep`, `slack` and `le_slack` to a light module removes the copy.
 - `BuildI.Compiled.Statement` — Millipede/Link/BuildIStub.lean — that a module build which sees its
   imports only through their interfaces outputs a compiled `Part`. `Mod.buildIW_compiled`
   (Millipede/Top/ModFrontI.lean) proves it for `Mod.buildIW`, which refuses a module with C functions or
@@ -332,10 +339,10 @@ meaning, a safety condition and a cost. `Exp.stackBytes` counts nothing for them
 uses it yet. A cost environment (`CostEnv`) gives each callee a `CallCost`, a ceiling and a bound at
 the arguments: `Exp.cost` charges a call the ceiling and `Exp.exec` the smaller of the two, so
 `Exp.call_costWithinI` charges a call its callee's bound at its arguments. `IfaceDecl.callCost` reads
-the bound from `IfaceDecl.cost`, but no module fills `IfaceDecl.cost` yet, and a machine import
+the bound from `IfaceDecl.cost`, which `mp def` fills, and a machine import
 (`ImpsIface`, Millipede/Link/IfaceImp.lean) is bounded only by the ceiling, so it asks that the charge
 at every argument be the ceiling. `mp def f` emits `f.lexp`, which calls by signature, next
-to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone. `Mod.buildI` (Millipede/Top/ModFrontI.lean) compiles a module from its `IfaceDecl`s, but it lowers a closed form of the module in which each import is a stub built from its interface, a body that returns a fixed value of the result type, so the source must give a value of each import's result type (`ImpStub`), and the stubs are lowered and dropped with the split's module of imports. It runs no Core pass. The lowering of a call still
+to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone. `Mod.buildI` (Millipede/Top/ModFrontI.lean) compiles a module from its `IfaceDecl`s, but it lowers a closed form of the module in which each import is a stub built from its interface, a body that returns a fixed value of the result type, so the source must give a value of each import's result type (`ImpStub`), and the stubs are lowered and dropped with the split's module of imports. It runs the Core passes on the module's library before closing it (`ModSrcI.optimize`, Millipede/Top/ModOpt.lean), and they leave each call of an import a call. The lowering of a call still
 reads the callee's closed body for the layout of its parameters and result, and a program over a
 library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed program, so its
 stack and step bounds are the closed program's. `lowerTASig` (Millipede/Compile/LowerTabSig.lean) lowers a term

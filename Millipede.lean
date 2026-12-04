@@ -299,6 +299,8 @@ public import Millipede.Target.X64.AbiLaws
 public import Millipede.RegAlloc.EntryCopy
 public import Millipede.Core.LibMap
 public import Millipede.Opt.LibInline
+public import Millipede.Opt.Lib
+public import Millipede.Top.ModOpt
 public import Millipede.Compile.CCheck
 public import Millipede.Core.LibProgram
 public import Millipede.Core.CloseCoh

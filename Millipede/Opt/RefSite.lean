@@ -29,7 +29,7 @@ namespace Millipede.Opt
 
 open Millipede
 
-variable {varTypes : List Ty}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs} {varTypes : List Ty}
 
 /-! ## The substitution of the parameters -/
 
@@ -233,7 +233,7 @@ def untupV {r m : Ty} (x : (Ty.pair r (Ty.tup [m])).carrier) : (Ty.pair r m).car
 /-- The term with each tail constructor `c` of a tuple `(a, (m, ()))` replaced by `c.untup`, which
 builds the pair `(a, m)`, or `none` when some tail is not a tuple constructor with a law. -/
 def _root_.Millipede.Exp.retail {r m : Ty} :
-    {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → t = .pair r (.tup [m]) → Option (Exp [] varTypes (.pair r m))
+    {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → t = .pair r (.tup [m]) → Option (Exp fnSigs varTypes (.pair r m))
   | _, _, .mk c args, h =>
     if c.kind = .tuple ∧ c.law.isSome then some (.mk (h ▸ c).untup args) else none
   | _, _, .let_ e₁ e₂, h => (e₂.retail h).map (.let_ e₁)
@@ -252,9 +252,9 @@ def _root_.Millipede.Exp.retail {r m : Ty} :
   | _, _, _, _ => none
 
 theorem _root_.Millipede.Exp.retail_denote (oracle : Oracle) {r m : Ty} {varTypes : List Ty} {t : Ty}
-    (e : Exp [] varTypes t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp [] varTypes (.pair r m)}, e.retail h = some e' →
-      ∀ env w, e'.denote oracle .nil env w =
-        (untupV (cast (congrArg Ty.carrier h) (e.denote oracle .nil env w).1), (e.denote oracle .nil env w).2) := by
+    (e : Exp fnSigs varTypes t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp fnSigs varTypes (.pair r m)}, e.retail h = some e' →
+      ∀ env w, e'.denote oracle calleeSems env w =
+        (untupV (cast (congrArg Ty.carrier h) (e.denote oracle calleeSems env w).1), (e.denote oracle calleeSems env w).2) := by
   induction e <;> intro h e' he env w <;> simp only [Exp.retail, Option.map_eq_some_iff,
     Option.bind_eq_some_iff] at he
   case mk c args =>
@@ -277,8 +277,8 @@ theorem _root_.Millipede.Exp.retail_denote (oracle : Oracle) {r m : Ty} {varType
     simp only [Exp.denote]; cases sp.split (s.denote env) <;> simp only [Sum.elim, ih₁ _ ha, ih₂ _ hb]
 
 theorem _root_.Millipede.Exp.retail_safe (oracle : Oracle) {r m : Ty} {varTypes : List Ty} {t : Ty}
-    (e : Exp [] varTypes t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp [] varTypes (.pair r m)}, e.retail h = some e' →
-      ∀ env w, e.safe oracle .nil env w → e'.safe oracle .nil env w := by
+    (e : Exp fnSigs varTypes t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp fnSigs varTypes (.pair r m)}, e.retail h = some e' →
+      ∀ env w, e.safe oracle calleeSems env w → e'.safe oracle calleeSems env w := by
   induction e <;> intro h e' he env w hs <;> simp only [Exp.retail, Option.map_eq_some_iff,
     Option.bind_eq_some_iff] at he
   case mk c args =>
@@ -302,9 +302,9 @@ theorem _root_.Millipede.Exp.retail_safe (oracle : Oracle) {r m : Ty} {varTypes 
 /-- A term with its tails replaced takes the steps of the original in the mode `split`, where a
 tail constructor writes only its first argument. -/
 theorem _root_.Millipede.Exp.retail_steps (oracle : Oracle) (costModel : CostModel) {r m : Ty} {varTypes : List Ty}
-    {t : Ty} (e : Exp [] varTypes t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp [] varTypes (.pair r m)},
+    {t : Ty} (e : Exp fnSigs varTypes t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp fnSigs varTypes (.pair r m)},
       e.retail h = some e' → ∀ env w,
-        (e'.exec oracle .nil costModel .nil .split env w).steps = (e.exec oracle .nil costModel .nil .split env w).steps := by
+        (e'.exec oracle calleeSems costModel calleeCosts .split env w).steps = (e.exec oracle calleeSems costModel calleeCosts .split env w).steps := by
   induction e <;> intro h e' he env w <;> simp only [Exp.retail, Option.map_eq_some_iff,
     Option.bind_eq_some_iff] at he
   case mk c args =>

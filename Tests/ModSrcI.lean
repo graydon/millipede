@@ -17,8 +17,8 @@ own functions are its `mp def`s' terms that call by member, `f.lexp`, and each i
 `IfaceConv`, an `IfaceDecl` with the split of its result, that names the function, its signature and its convention, so no module's source holds
 a body of another module. `Mod.buildAllI` compiles A, then B against A's signatures, then C
 against both, and `Mod.link` links the three. The image and the image of the current module path
-are written to `.lake/test-modsrci`, and scripts/check/modsrci-check.sh runs both and checks
-that each exits with `Sep.C.expected`.
+are written to `.lake/test-modsrci` with the image built with every Core pass off, and
+scripts/check/modsrci-check.sh runs the three and checks that each exits with `Sep.C.expected`.
 
 The interfaces here have the postcondition `True`, which the compile does not read.
 -/
@@ -138,6 +138,15 @@ def outsI : Except String (List Mod.Out) := Mod.buildAllI {} [srcA, srcB, srcC]
 /-- The image of the three modules linked. -/
 def imageI : Except String (List UInt8) := do Mod.link (Mod.x64Tgt {}) (← outsI)
 
+/-- The options with every Core pass off. -/
+def optNone : Compile.Options := { opt := Opt.Config.none }
+
+/-- The outputs of the three modules compiled with every Core pass off. -/
+def outsN : Except String (List Mod.Out) := Mod.buildAllI optNone [srcA, srcB, srcC]
+
+/-- The image of the three modules compiled with every Core pass off. -/
+def imageN : Except String (List UInt8) := do Mod.link (Mod.x64Tgt optNone) (← outsN)
+
 /-- The image of the current module path, from the sources that `#mp_mod_srcs` writes. -/
 def imageCur : Except String (List UInt8) := do Mod.link (Mod.x64Tgt {}) (← Mod.buildAll {} Sep.C.prog.modSrcs)
 
@@ -154,9 +163,19 @@ def imageCur : Except String (List UInt8) := do Mod.link (Mod.x64Tgt {}) (← Mo
   let .ok cur := imageCur | return false
   IO.FS.createDirAll ".lake/test-modsrci"
   IO.FS.writeBinFile ".lake/test-modsrci/bodyfree" ⟨bs.toArray⟩
+  let .ok unopt := imageN | return false
   IO.FS.writeBinFile ".lake/test-modsrci/current" ⟨cur.toArray⟩
+  IO.FS.writeBinFile ".lake/test-modsrci/unopt" ⟨unopt.toArray⟩
   IO.FS.writeFile ".lake/test-modsrci/expected" s!"{C.expected}\n"
   return true
+
+-- Each module's optimised form passes the front, so the build compiles it and not the source, and
+-- the optimised image differs from the image without Core passes.
+#guard [srcA, srcB, srcC].all fun m =>
+  match Mod.frontIOf {} (m.optimize (Mod.libOpt {})) with | .ok _ => true | .error _ => false
+#guard match imageI, imageN with
+  | .ok bs, .ok ns => bs != ns
+  | _, _ => false
 
 -- The signature that A records for each export enters and reads only the ABI view of its
 -- convention.

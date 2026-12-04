@@ -63,6 +63,13 @@ arguments. `mp cost f ≤ C := proof` proves the cost contract `f.cost`, in whic
 the parameters of `f`, the cost model and `result`, and a caller cites it for the steps of a call.
 `scan` of the HTTP server has one, by the bytes from `lo` to `hi`.
 
+A module that calls `f` from another module charges each call what `f`'s interface declares, so it
+reads no body. `mp def f` infers the ceiling, the static cost of `f` with each callee charged its
+own ceiling, and rounds it up to a grid, so that an edit of `f`'s body that stays below the next
+grid point keeps the interface. A bound written as `mp cost f ≤ C := proof` before `mp def f`, linear
+in `f`'s word parameters and array lengths, becomes the interface's charge at the arguments, and a
+call is charged the smaller of the two. The interface bounds stack bytes the same way.
+
 The kernel's work for a system call is outside the machine model, so each target's cost model
 declares it as `costModel.sys`, a trusted bound for each extern symbol that is a function of the call's
 event and may have any shape. `read` and `write` cost 4,000 instructions plus 1 per byte the call

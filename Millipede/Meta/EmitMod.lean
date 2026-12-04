@@ -95,6 +95,9 @@ def importIfacesOf (f : Name) : TermElabM (Array Name) := do
 /-- The interface unit of the module being elaborated. -/
 def modIfaceUnit : TermElabM ModIfaceUnit := do
   let env ← getEnv
+  -- An interface bound written for a function that the module never defines is an error.
+  if let some (f, p) := (ifaceCostExt.getState env).pending.toList.head? then
+    throwErrorAt p.bound "mp cost: `{f}` is not defined, so its interface bound is not proved"
   -- the module's own interfaces, in the order of their names
   let own := env.constants.map₂.foldl (fun acc n _ =>
     if n.componentsRev.head? == some `iface && (env.find? n.getPrefix).isSome then acc.push n else acc) #[]

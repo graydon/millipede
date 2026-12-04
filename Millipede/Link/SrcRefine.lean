@@ -131,7 +131,7 @@ theorem _root_.Millipede.Exp.wordParam_lt {ps : List Ty} {t : Ty} {body : Exp []
 /-- A body that keeps another's meaning under the x64 cost model (`Opt.BodyLe`) meets its laws. -/
 theorem BodyLaws.of_le {ps : List Ty} {r : Ty} {b b' : Exp [] ps r}
     (h : Opt.BodyLe Millipede.X64.costModel b b') : BodyLaws b b' :=
-  ⟨h.denote, h.safe, fun oracle env w _ => h.steps oracle .copy env w⟩
+  ⟨h.denote, h.safe, fun oracle env w _ => h.steps oracle .nil .nil .copy env w⟩
 
 /-- The optimised table `T'` keeps the functions of the source table `T`: every name that both
 define names in `T'` the source function with a body that keeps its meaning (`BodyLaws`). This is

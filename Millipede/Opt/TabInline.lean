@@ -160,7 +160,7 @@ theorem _root_.Millipede.Exp.retail_calls {r m : Ty} {varTypes : List Ty} {t : T
     | (obtain ⟨k', hk, rfl⟩ := he; grind [Exp.calls])
 
 /-- A `RefBody` with its call sites rebuilt by `g`. -/
-def RefBody.mapCalls (g : BodyMap) {varTypes : List Ty} {r : Ty} : RefBody varTypes r → RefBody varTypes r
+def RefBody.mapCalls (g : BodyMap) {varTypes : List Ty} {r : Ty} : RefBody [] varTypes r → RefBody [] varTypes r
   | ⟨t, p, b⟩ => ⟨t, p, b.mapCalls g⟩
 
 theorem inlFits_mapCalls (g : BodyMap) {varTypes ps : List Ty} {r r' : Ty} (b : Exp [] varTypes r')
@@ -176,7 +176,7 @@ theorem refBody_mapCalls (g : BodyMap) {varTypes ps os : List Ty} {r : Ty}
   split <;> rfl
 
 theorem refBody_calls {varTypes ps os : List Ty} {r : Ty} {B : Exp [] ps (.pair r (.tup os))}
-    {args : RArgs varTypes ps os} {rb : RefBody varTypes r} (h : refBody B args = some rb) :
+    {args : RArgs varTypes ps os} {rb : RefBody [] varTypes r} (h : refBody B args = some rb) :
     rb.2.2.calls = B.calls := by
   simp only [refBody, Option.bind_eq_some_iff] at h
   obtain ⟨om, -, b, hb, b', hb', h⟩ := h
@@ -208,7 +208,7 @@ theorem inlineRule_callRef (fold : Pass) (g : BodyMap) {varTypes ps os : List Ty
 
 /-- The region of a call with references: the borrow's body has the call sites of the callee's
 body. -/
-theorem RefBody.borrow_calls {varTypes : List Ty} {r u : Ty} (rb : RefBody varTypes r) (k : Exp [] (r :: varTypes) u) :
+theorem RefBody.borrow_calls {varTypes : List Ty} {r u : Ty} (rb : RefBody [] varTypes r) (k : Exp [] (r :: varTypes) u) :
     (rb.borrow k).calls = rb.2.2.calls ++ k.calls := by
   obtain ⟨_, _, _⟩ := rb; rfl
 
