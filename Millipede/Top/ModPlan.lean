@@ -311,7 +311,7 @@ theorem Plan.resolved {p : Program} (l : Compile.Lib p) {pls : List Plan} {n : N
     · cases hq
 
 /-- The own functions and imports of every module source are built (proof-only evidence): each
-parameter type is built or a slice view of a built type, and the result type is built.
+parameter type and the result type is built.
 `#mp_mod_srcs` proves it of the sources it writes as `p.modSrcs_built`. -/
 def Built (ms : List ModSrc) : Prop := ∀ m ∈ ms, ∀ f ∈ m.own ++ m.imports, f.Built
 

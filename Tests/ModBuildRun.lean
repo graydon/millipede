@@ -55,7 +55,7 @@ mp def dStep (r : &mut UInt64) : Unit := do
 
 mp program pDec (root : UInt64) init dInit step dStep
 
-/-- info: declared the sources of 4 modules of `Millipede.Tests.ModBuildRun.pDec` and `Millipede.Tests.ModBuildRun.pDec.modSrcs_resolved`; a function of the library has a type that is not built, so there is no `Millipede.Tests.ModBuildRun.pDec.modSrcs_built` -/
+/-- info: declared the sources of 4 modules of `Millipede.Tests.ModBuildRun.pDec` and `Millipede.Tests.ModBuildRun.pDec.modSrcs_resolved` and `Millipede.Tests.ModBuildRun.pDec.modSrcs_built` -/
 #guard_msgs in
 #mp_mod_srcs Millipede.Tests.ModBuildRun.pDec
 

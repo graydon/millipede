@@ -12,7 +12,7 @@ public import Millipede.Core.PadCanon
 A function that a C caller or another module calls may leave a padded struct in memory the caller
 lends, as a `&mut` referent or as the result behind the result pointer. The body leaves whatever
 bytes its frame held in the padding, so the export ends with stores of zero into the padding
-bytes of each such range, after which the range holds the value's encoding (`PadCanon.canon`).
+bytes of each such range, after which the range holds the value's encoding (`PadCanon.zero`).
 
 The padding of a shape is at fixed offsets when the shape is built from scalars and structs, and a
 sum or an array inside it has no padding (`Shape.padStatic`); the compiler refuses an export that

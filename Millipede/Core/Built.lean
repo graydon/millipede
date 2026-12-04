@@ -7,15 +7,14 @@ public import Millipede.Core.CloseCoh
 /-!
 # Built types of functions
 
-A type is built (`Ty.Built`) when it is made from canonical types by the struct and sum builders
-and arrays, which is what the padding proofs need: the bytes of a value of a built type with its
-padding zeroed are its encoding. The class `Data.Built α` records that the carrier `α` with its
-`Data` instance is built. This file gives the class its instances for the scalars, `Unit`, sizes,
-ghosts, pairs, `Option`, arrays and the tuples of `&mut` results, and `deriving Data` adds one for
-each struct and enum it derives. A type with a hand-written `Data` instance, such as `Except` or a
-token type, has none, because the universe of `Data` instances is open and its `repr` may read
-padding. `Slots` has none either, since its empty cells may hold anything, so a slice parameter is
-built when its element type is (`Ty.ParamBuilt`).
+A type is built (`Ty.Built`) when it is made from canonical types by the struct and sum builders,
+arrays and slots, which is what the padding proofs need: zeroing the padding bytes at fixed offsets
+of a value of a built type gives its encoding. The class `Data.Built α` records that the carrier
+`α` with its `Data` instance is built. This file gives the class its instances for the scalars,
+`Unit`, sizes, ghosts, pairs, `Option`, `Except`, arrays, slots and the tuples of `&mut` results,
+and `deriving Data` adds one for each struct and enum it derives. Any other type with a
+hand-written `Data` instance, such as a token type, has none, because the universe of `Data`
+instances is open and its `repr` may read padding.
 
 `mp def` proves of each function that its parameter, `&mut` referent and result types are built
 (`f.built : Sig.Built …`), by instance search over these classes, and it flags a type with a
@@ -30,6 +29,8 @@ Theorem map:
   `Sig.Built.toRef` uses for the signature of a reference function in a library.
 - `Closure.table_built`: the table of a closure whose signatures are built has built functions,
   which `Compile.Lib.built_of` turns into `Compile.Lib.Built` for `mp program`.
+- `Ty.Built.same` gives the instance of `Except`, whose `Data` instance has the layout of the sum of
+  its two variants (`Except.variants`).
 - `FnDef.Built.canon`: a built function whose result type has no padding has a canonical result
   type (`Ty.Built.canonical_of_padFree`).
 -/
@@ -50,25 +51,16 @@ theorem Ty.built (t : Ty) [h : Data.Built t.carrier] : t.Built := h.built
 /-- A canonical type of one word is built, since a word has no padding. -/
 theorem Ty.Built.ofWord {α : Type} [Data α] [hc : Data.Canonical α] (w : Width)
     (hs : Data.shape α = .word w) : Ty.Built ⟨α⟩ :=
-  .canonical ⟨α⟩ hc (fun x => by
-      show Shape.canonBytes (Data.shape α) _ = _
-      rw [hs]; rfl)
-    (fun b hb => by
+  .canonical ⟨α⟩ hc (fun b hb => by
       change b ∈ Shape.padBits (Data.shape α) at hb
       rw [hs] at hb; simp only [Shape.padBits, List.mem_replicate] at hb; exact hb.2)
 
 /-- A canonical type of no bytes whose shape is a ghost or the empty struct is built. -/
 theorem Ty.Built.ofEmpty {α : Type} [Data α] [hc : Data.Canonical α]
-    (hs : Data.shape α = .ghost ∨ Data.shape α = .prod []) : Ty.Built ⟨α⟩ := by
-  refine .canonical ⟨α⟩ hc (fun x => ?_) (fun b hb => ?_)
-  · have hl : (Data.encodeBytes x).length = (Data.shape α).size := (Data.encode x).2
-    show Shape.canonBytes (Data.shape α) _ = _
-    rcases hs with hs | hs <;> rw [hs] at hl ⊢
-    · rfl
-    · have : Data.encodeBytes x = [] := List.eq_nil_of_length_eq_zero hl
-      rw [this]; rfl
-  · change b ∈ Shape.padBits (Data.shape α) at hb
-    rcases hs with hs | hs <;> rw [hs] at hb <;> simp [Shape.padBits, Shape.padBitsFields, Shape.size, Shape.prodEnd, Shape.alignMax, alignUp] at hb
+    (hs : Data.shape α = .ghost ∨ Data.shape α = .prod []) : Ty.Built ⟨α⟩ :=
+  .canonical ⟨α⟩ hc (fun b hb => by
+    change b ∈ Shape.padBits (Data.shape α) at hb
+    rcases hs with hs | hs <;> rw [hs] at hb <;> simp [Shape.padBits, Shape.padBitsFields, Shape.size, Shape.prodEnd, Shape.alignMax, alignUp] at hb)
 
 /-- A scalar is built. -/
 theorem Data.scalar_built {α : Type} (w : Width) (toNat : α → Nat) :
@@ -150,8 +142,25 @@ instance {α : Type} [Data α] [Data.Built α] : Data.Built (Option α) :=
   Data.sum_built _ _ (by simp) (by simp only [List.mem_cons, List.not_mem_nil, or_false]
                                    rintro v (rfl | rfl) <;> exact Data.Built.built)
 
+/-- The variants of `Except ε α`: an error, then a success. -/
+def Except.variants (ε α : Type) [Data ε] [Data α] : List (Variant (Except ε α)) :=
+  [⟨fun r => match r with | .error e => some e | .ok _ => none⟩,
+   ⟨fun r => match r with | .ok a => some a | .error _ => none⟩]
+
+/-- `Except ε α` of built types is built, since its `Data` instance has the shape, representation
+and encoding of the sum of its two variants and differs from it only in being linear. -/
+instance {ε α : Type} [Data ε] [Data α] [Data.Built ε] [Data.Built α] : Data.Built (Except ε α) :=
+  ⟨Ty.Built.same instDataExcept (Data.sum (Except.variants ε α) (fun r => by cases r <;> simp [Except.variants]))
+    (Ty.Built.sum _ _ (by simp [Except.variants]) (by
+      simp only [Except.variants, List.mem_cons, List.not_mem_nil, or_false]
+      rintro v (rfl | rfl) <;> exact Data.Built.built))
+    rfl (fun r _ => by cases r <;> exact Iff.rfl) (fun r => by cases r <;> rfl)⟩
+
 instance {α : Type} [Data α] [Data.Built α] (n : Nat) : Data.Built (Vector α n) :=
   ⟨Ty.Built.arr ⟨α⟩ n Data.Built.built⟩
+
+instance {α : Type} [Data α] [Data.Built α] (n : Nat) : Data.Built (Slots α n) :=
+  ⟨Ty.Built.slots ⟨α⟩ n Data.Built.built⟩
 
 /-- The tuple of no `&mut` results is built. -/
 instance : Data.Built (Ty.tup []).carrier := inferInstanceAs (Data.Built Unit)
@@ -163,53 +172,30 @@ instance {t : Ty} {ts : List Ty} [Data.Built t.carrier] [Data.Built (Ty.tup ts).
 
 /-! ## Signatures -/
 
-/-- A parameter type is built, or is a slice view whose element type is built. This is proof-only
-evidence. -/
-inductive Ty.ParamBuilt : Ty → Prop where
-  /-- a built type -/
-  | built {t : Ty} (h : t.Built) : Ty.ParamBuilt t
-  /-- the cells of a slice view of a built element type -/
-  | slots {t : Ty} (n : Nat) (h : t.Built) : Ty.ParamBuilt (t.slots n)
-
-/-- Every parameter type of a list is built or a slice view of a built type, which instance
-search proves of a closed list of types. This is proof-only evidence. -/
-class Tys.ParamsBuilt (ts : List Ty) : Prop where
-  /-- each type is built or a slice view of a built type -/
-  built : ∀ t ∈ ts, t.ParamBuilt
-
 /-- Every type of a list is built, which instance search proves of a closed list of types. This
 is proof-only evidence. -/
 class Tys.Built (ts : List Ty) : Prop where
   /-- each type is built -/
   built : ∀ t ∈ ts, t.Built
 
-instance : Tys.ParamsBuilt [] := ⟨by simp⟩
 instance : Tys.Built [] := ⟨by simp⟩
-
-instance (priority := low) {t : Ty} {ts : List Ty} [Data.Built t.carrier] [h : Tys.ParamsBuilt ts] :
-    Tys.ParamsBuilt (t :: ts) :=
-  ⟨by simp only [List.mem_cons, forall_eq_or_imp]; exact ⟨.built (Ty.built t), h.built⟩⟩
-
-instance {α : Type} [Data α] [hα : Data.Built α] {n : Nat} {ts : List Ty} [h : Tys.ParamsBuilt ts] :
-    Tys.ParamsBuilt (⟨Slots α n⟩ :: ts) :=
-  ⟨by simp only [List.mem_cons, forall_eq_or_imp]; exact ⟨.slots (t := ⟨α⟩) n hα.built, h.built⟩⟩
 
 instance {t : Ty} {ts : List Ty} [Data.Built t.carrier] [h : Tys.Built ts] : Tys.Built (t :: ts) :=
   ⟨by simp only [List.mem_cons, forall_eq_or_imp]; exact ⟨Ty.built t, h.built⟩⟩
 
-/-- The types of a function's signature are built: each parameter type is built or a slice view
-of a built type, and each `&mut` referent type and the result type are built. This is proof-only
-evidence, which `mp def` proves of each function as `f.built`. -/
+/-- The types of a function's signature are built: each parameter type, each `&mut` referent
+type and the result type. This is proof-only evidence, which `mp def` proves of each function as
+`f.built`. -/
 structure Sig.Built (params outs : List Ty) (ret : Ty) : Prop where
-  /-- each parameter type is built or a slice view of a built type -/
-  params : ∀ t ∈ params, t.ParamBuilt
+  /-- each parameter type is built -/
+  params : ∀ t ∈ params, t.Built
   /-- each `&mut` referent type is built -/
   outs : ∀ t ∈ outs, t.Built
   /-- the result type is built -/
   ret : ret.Built
 
 /-- The signature types of closed types are built when instance search finds them so. -/
-theorem Sig.Built.ofInst (params outs : List Ty) (ret : Ty) [hp : Tys.ParamsBuilt params]
+theorem Sig.Built.ofInst (params outs : List Ty) (ret : Ty) [hp : Tys.Built params]
     [ho : Tys.Built outs] [Data.Built ret.carrier] : Sig.Built params outs ret :=
   ⟨hp.built, ho.built, Ty.built ret⟩
 

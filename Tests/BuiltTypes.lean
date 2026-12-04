@@ -10,7 +10,7 @@ meta import Millipede.Meta.MpDef
 
 A type is built when `deriving Data` or a built-in instance makes it from canonical types, and
 `mp def` then proves `f.built`, that the parameter, `&mut` referent and result types of `f` are
-built. A struct with a hand-written `Data` instance whose `repr` reads a padding byte is not
+built. `Result` and slices of built types are built too. A struct with a hand-written `Data` instance whose `repr` reads a padding byte is not
 built, so `mp def` flags a function that returns it and declares no `f.built`. The seeded bug
 `built-silent` drops the flag, and the test of the flag catches it.
 -/
@@ -41,6 +41,18 @@ mp def pick (s : Shape2) (a : UInt64) : UInt64 :=
 /-- The parameter and result types of the derived types' functions are built. -/
 example : Sig.Built [.u64, .u8] [] ⟨Padded⟩ := mkPadded.built
 example : Sig.Built [.u64, ⟨Shape2⟩] [] .u64 := pick.built
+
+mp def getChk (a : Arr UInt64 4) (i : usize) : Result Unit UInt64 := a[i]?
+
+mp def bumpLast (s : &mut [UInt64; 8]) (d : UInt64) : Unit := do
+  if 0 < s.len then
+    s[s.len - 1] := s[s.len - 1] +% d
+    ()
+  else ()
+
+/-- A function that returns a `Result`, and one whose `&mut` referent is a slice, are built. -/
+example : (Ty.result .unit .u64).Built := getChk.built.ret
+example : (Ty.u64.slots 8).Built := bumpLast.built.outs _ List.mem_cons_self
 
 /-- The same struct with a hand-written instance whose `repr` reads the padding byte after `tag`,
 which must be zero: the layout of `Padded`, but not built. -/

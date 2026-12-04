@@ -626,8 +626,8 @@ partial def handWritten? (carrier : Expr) : MetaM (Option Expr) := do
       if let some r ← handWritten? (← whnfR a) then return some r
   return none
 
-/-- Add `f.built`, the proof that each parameter type of `f` is built (`Ty.Built`) or a slice view
-of a built type, and that each `&mut` referent type and the result type are built, which instance
+/-- Add `f.built`, the proof that each parameter type, `&mut` referent type and the result type
+of `f` is built (`Ty.Built`), which instance
 search over `Data.Built` finds. A function with a type that is not built gets no `f.built`, and a
 warning names the type when a module outside the library gives it a hand-written `Data` instance,
 whose `repr` may read padding. A type that holds a type parameter of a generic definition is

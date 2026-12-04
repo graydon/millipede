@@ -28,7 +28,7 @@ parameter or a precondition, and some names exist only for such functions.
 | `f.syms` | the proof that every extern symbol the term can call is in the listed symbols |
 | `f.SafeGoal` | the statement of the obligations under the precondition |
 | `f.safe` | the proof of `f.SafeGoal` |
-| `f.built` | the proof `Sig.Built varTypes outs t` that each parameter type is built (`Ty.Built`) or a slice view of a built type and that each `&mut` referent type and the result type are built; absent when a type is not built, and a warning names a type whose hand-written `Data` instance makes it so |
+| `f.built` | the proof `Sig.Built varTypes outs t` that each parameter type, `&mut` referent type and the result type is built (`Ty.Built`); absent when a type is not built, and a warning names a type whose hand-written `Data` instance makes it so |
 | `f.Safe`, `f.Safe'` | safety of the bundle, and the form that callers' proofs use |
 | `f.analysed` | the analyser's certificate that every obligation holds |
 | `f.expR`, `f.relaxed` | the term with the obligations the analyser certified removed, and its equation |

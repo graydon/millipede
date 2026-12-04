@@ -186,9 +186,7 @@ affected.
   padding is `Data.Canonical`, so its value fixes its words, when it is built (`Ty.Built`,
   Millipede/Core/Data.lean). `mp def` proves the types of each function built (`f.built`,
   Millipede/Core/Built.lean) and warns of a type with a hand-written `Data` instance, which need
-  not be built because the universe of `Data` instances is open (Tests/BuiltTypes.lean). `Except`
-  is such a type, so a function that takes or returns a `Result` has no `f.built`, and a program
-  that calls one has no `p.lib_built`. The reference views of a module (`ModSrc.refs`) carry no
+  not be built because the universe of `Data` instances is open (Tests/BuiltTypes.lean). The reference views of a module (`ModSrc.refs`) carry no
   proof that their `&mut` referent types are built, because they are not tied to the functions of
   the table (`RefViewsAgree.Statement`), so `PadExitOk` stays a premise of the exit stores.
 - A program compiled module by module refuses an export whose optimised definition has a larger

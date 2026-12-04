@@ -227,7 +227,7 @@ example : Data.Canonical (Arr S14 3) :=
   Ty.Built.canonical_of_padFree (t := (⟨S14⟩ : Ty).arr 3)
     (.arr _ _ (.struct _ (by
       intro f hf; simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
-      rcases hf with rfl | rfl | rfl <;> exact .canonical _ inferInstance (fun _ => (rfl)) (by decide))))
+      rcases hf with rfl | rfl | rfl <;> exact .canonical _ inferInstance (by decide))))
     (by decide)
 
 /-- `S1` has padding and is not canonical, because garbage in its padding represents a value

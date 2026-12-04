@@ -62,7 +62,7 @@ theorem sepC_canon {m : ModSrc} (hm : m ∈ Sep.C.prog.modSrcs) {g : FnDef} (hg 
 #guard !Mod.plansOk 9 Sep.C.prog.modPlans.reverse
 #guard !Mod.plansOk 9 (Sep.C.prog.modPlans.map fun pl => { pl with imports := pl.imports ++ pl.own })
 
-/-- info: declared the sources of 11 modules of `Httpd.httpd` and `Httpd.httpd.modSrcs_resolved`; a function of the library has a type that is not built, so there is no `Httpd.httpd.modSrcs_built` -/
+/-- info: declared the sources of 11 modules of `Httpd.httpd` and `Httpd.httpd.modSrcs_resolved` and `Httpd.httpd.modSrcs_built` -/
 #guard_msgs in
 #mp_mod_srcs Httpd.httpd
 
