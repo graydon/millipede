@@ -18,7 +18,7 @@ signature it was compiled against, the export of that name among the modules bef
 theorems of `Layout` apply to the link. The modules are those of a run of the module compiles,
 whose exported names are distinct, as the linker checks. Modules compiled one at a time make such
 a run when their signatures agree and each import names an export of a module before it, which
-`Run.of_parts` shows, and then every module before the last meets `LinkMod.Ok`.
+`Run.of_parts` shows.
 -/
 
 namespace Millipede.Comp.X64
@@ -27,14 +27,6 @@ open Millipede.Mod
 
 /-- A module of a link: a compiled module with the contracts it imports. -/
 abbrev LinkMod := Part × List Export
-
-/-- What a link reads of a module that does not hold the entry function (proof-only). It was compiled and holds no entry, and it imports one
-contract per signature it was compiled against, each of which can stand for its signature. -/
-structure LinkMod.Ok (x : LinkMod) : Prop where
-  compiled : x.1.CompiledI
-  top : x.1.s.top = none
-  len : x.2.length = x.1.base
-  shape : ∀ g e, x.2[g]? = some e → ImpShapeW x.1.k (Compile.x64C x.1.o) x.1.out g e
 
 /-- Program `Q` holds the functions of the compiled modules `ms` in link order, and
 `renumbering m` numbers the view of module `m` in `Q`

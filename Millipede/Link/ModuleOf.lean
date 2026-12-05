@@ -501,20 +501,6 @@ structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop whe
   pot : ∀ sg, out.imports[g]? = some sg → ∀ v, sg.pot = some v →
     (Sel.CallOps.resFuel sg.rets : Int) + e.over ≤ Millipede.X64.fpEntry.length + 1 + min k sg.frame + v + sg.rets
 
-/-- An import that can stand for a signature and is lent no byte (proof-only): it owns no byte and
-shares no range, as an export of a module whose functions take only words. -/
-structure ImpShapeW (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop
-    extends ImpShape k c out g e where
-  /-- the import owns no byte -/
-  ownsNone : ∀ args a, ¬ e.sig.Owned args a
-  /-- the import is lent no read-only range -/
-  sharesNone : ∀ args, e.sig.shared args = []
-
-/-- An import lent no byte lends bytes that lie in any blocks. -/
-theorem ImpShapeW.lentNone {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e)
-    {vs : List UInt64} {live lent : List Block} : LentIn e vs live lent :=
-  LentIn.ofNone (h.ownsNone vs) (h.sharesNone vs)
-
 /-- The stack that the open semantics counts for an import that can stand for a signature covers
 the frame of the signature's stub. -/
 theorem ImpShape.stack_imp {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export}

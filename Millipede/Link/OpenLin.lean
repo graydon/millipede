@@ -24,10 +24,10 @@ stack within the function's computed bound, the stack of an import that the stat
 and `needsOpen_split` that splitting a program into imports and the rest gives the whole
 program's bounds when the imports' constants are their own bounds.
 
-The open run of a module's entry function runs a source program's reactor loop. `OpenMarks` states
-that the run reaches a reactor-step boundary (`AtBoundary`) after each reactor step, with that
-step's events and within its steps, and `OpenRuns` adds that the run never gets stuck and has the
-source program's trace. When each import extends the world's events on its precondition
+The open run of a module's entry function runs a reactor loop. `OMarks` states that the run
+reaches a reactor-step boundary (`AtBoundary`) after each reactor step, with that step's events and
+within a bound per step, and `ORuns` adds that the run never gets stuck, calls each import on its
+precondition and stays within the given events. When each import extends the world's events on its precondition
 (`ImpsExtend`), an open run whose calls of imports meet their preconditions only extends its events
 (`CallsMeet.events`).
 -/
@@ -233,30 +233,51 @@ def AtBoundary (P : Lin.Prog) (s : Lin.State) : Prop :=
   s.world.halted = false → s.stack = [] ∧
     ∃ fn l, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.jz (.imm 1) l)
 
-/-- The open run of program `P` with the imports `I` from `s₁` has a mark after each of `p`'s reactor
-steps: a run length `μ (k + 1)`, no shorter than the mark before it, at which the run's state has
-the events of `p`'s reactor step `k` and is at a reactor-step boundary, after an advance of the open
-clock since the mark `μ k` of at most the steps that `p` takes in that reactor step. -/
-def OpenMarks (p : Program) (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle)
-    (s₁ : Lin.State) : Prop :=
+/-- The open run of program `P` with the imports `I` from `s₁` reaches a reactor-step boundary at
+each of the marks `μ (k + 1)`, no earlier than the mark before it, with the events `events k`, after
+an advance of the open clock since the mark `μ k` of at most `bound k` (proof-only). -/
+def OMarks (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s₁ : State)
+    (events : Nat → List Event) (bound : Nat → Nat) : Prop :=
   ∃ μ : Nat → Nat, μ 0 = 0 ∧ ∀ k, μ k ≤ μ (k + 1) ∧
     ∃ s, (osem costModel P I).run oracle s₁ (μ (k + 1)) = some s ∧
-      s.world.events = p.events oracle k ∧ AtBoundary P s ∧
+      s.world.events = events k ∧ AtBoundary P s ∧
       (osem costModel P I).clockAt oracle s₁ (μ (k + 1)) ≤
-        (osem costModel P I).clockAt oracle s₁ (μ k) + p.stepSteps oracle costModel k
+        (osem costModel P I).clockAt oracle s₁ (μ k) + bound k
 
-/-- The open run of program `P` with the imports `I` from `s₁` runs the source program `p`
-(proof-only). It never gets stuck and has `p`'s trace, and it is at a reactor-step boundary at
-each of the marks `μ (k + 1)`, with the events of `p`'s reactor step `k`, after an advance of the
-open clock since the mark `μ k` of at most the steps that `p` takes in that reactor step. -/
-structure OpenRuns (p : Program) (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle)
-    (s₁ : Lin.State) : Prop where
-  /-- the open run never gets stuck -/
-  neverStuck : (osem costModel P I).NeverStuck oracle s₁
-  /-- the open run has `p`'s trace -/
-  trace : TraceEq ((osem costModel P I).traceAt oracle s₁) (p.events oracle)
-  /-- the marks of the reactor-step boundaries -/
-  marks : OpenMarks p costModel P I oracle s₁
+/-- The events of the open run of program `P` with the imports `I` from `s₁` after every number of
+steps are a prefix of some `events m` (proof-only). -/
+def OTrace (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s₁ : State)
+    (events : Nat → List Event) : Prop :=
+  ∀ n, ∃ m, (osem costModel P I).traceAt oracle s₁ n <+: events m
+
+/-- The open run of program `P` with the imports `I` from `s₁` runs the events `events` within
+`bound` per reactor step (proof-only): its calls of imports meet their preconditions, it is defined
+at every length, it has the marks `OMarks`, and its events stay within `events`. -/
+structure ORuns (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s₁ : State)
+    (events : Nat → List Event) (bound : Nat → Nat) : Prop where
+  /-- every call of an import meets its precondition -/
+  meet : CallsMeet costModel P I oracle s₁
+  /-- the run is defined at every length -/
+  run : ∀ k, ∃ s, (osem costModel P I).run oracle s₁ k = some s
+  /-- the reactor-step boundaries -/
+  marks : OMarks costModel P I oracle s₁ events bound
+  /-- the events after every number of steps are a prefix of some `events m` -/
+  trace : OTrace costModel P I oracle s₁ events
+
+/-- An open run with `ORuns` never gets stuck and has the trace `events`, since the events at each
+mark are those of one reactor step. -/
+theorem ORuns.traceEq {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {s₁ : State} {events : Nat → List Event} {bound : Nat → Nat}
+    (O : ORuns costModel P I oracle s₁ events bound) :
+    (osem costModel P I).NeverStuck oracle s₁ ∧
+      TraceEq ((osem costModel P I).traceAt oracle s₁) events := by
+  refine ⟨fun n => by obtain ⟨u, hu⟩ := O.run n; rw [hu]; rfl, O.trace, fun m => ?_⟩
+  obtain ⟨μ, -, hμ⟩ := O.marks
+  obtain ⟨-, s, hs, hev, -⟩ := hμ m
+  refine ⟨μ (m + 1), ?_⟩
+  unfold Sem.traceAt; rw [hs]
+  show events m <+: s.world.events
+  rw [hev]; exact List.prefix_refl _
 
 /-- The calls of imports that a run makes after a step are calls that the run makes from before
 the step. -/

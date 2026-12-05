@@ -14,9 +14,9 @@ the entry function's symbol. This module shows that the loader's start is an `ES
 module's view, so that `orun_main` runs the module's selected code along the open run of the entry
 function (`EntryCtx.run`). The view's selected program is loaded wherever the module's code is. The
 entry function comes last in the view, contains no `ret` and is called by no function, so the stack
-is aligned at every call as the standard convention requires. Every import owns no bytes, so each
-state of the open run satisfies `OInv` when the run calls each import on its precondition
-(`Part.entryInv`), and the run keeps its blocks apart while those calls meet their preconditions
+is aligned at every call as the standard convention requires. Each state of the open run satisfies
+`OInv` when the run calls each import on its precondition and lends it bytes of the run's blocks
+(`Part.entryInv`), and the run keeps its blocks apart while its earlier calls do so
 (`EntryCtx.apart`), because the machine's own run places the blocks in its stack. The loader's start places the module's own functions at distinct addresses when
 its exported names are distinct (`Start.ownDistinct`), because an import's stub has no code and the
 symbol of each own function is the name of its export.
@@ -66,7 +66,7 @@ structure EntryCtx (T : Part) (imps : List Export)
   compiled : T.CompiledI
   top : T.s.top.isSome = true
   len : imps.length = T.base
-  shape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e
+  shape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e
   stable : Stable Ctx
   loaded : ∀ m, Ctx m → (entryModule T imps).asm.Loaded symTab m ∧ m.WxorX
   holds : ∀ e ∈ imps, Holds symTab Ctx e
@@ -77,11 +77,14 @@ structure EntryCtx (T : Part) (imps : List Export)
   room : openBound T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main ≤ sz
   /-- every call of an import that the view's open run makes, from an initial state whose root
   block holds the entry function's data and whose run keeps its blocks apart while its calls meet
-  their preconditions, meets the import's precondition -/
+  their preconditions and lend bytes of its blocks, meets the import's precondition and lends bytes
+  of the run's blocks -/
   calls : ∀ oracle (st : Millipede.Start), st.root.size = (viewP T.out T.passes).mainData →
-    OApartWhile Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
-      ((viewP T.out T.passes).init st) →
+    OApartSafeWhile Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
+      ((viewP T.out T.passes).init st) [] →
     CallsMeet Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
+      ((viewP T.out T.passes).init st) ∧
+    CallsLend Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
       ((viewP T.out T.passes).init st)
   /-- the link places the module's own functions at distinct addresses, defines each import's
   symbol and runs no import through the module's code -/
@@ -130,7 +133,7 @@ theorem EntryCtx.estart {T : Part} {imps : List Export}
     obtain ⟨fn, hfn⟩ := Part.top_fn MR E.top
     rintro h; simp [h] at hfn
   have hsgOf : ∀ (g : Nat) (sg : Mod.Sig), T.out.imports[g]? = some sg →
-      ∃ e, imps[g]? = some e ∧ ImpShapeW T.k (Compile.x64C T.o) T.out g e := fun g sg hsg => by
+      ∃ e, imps[g]? = some e ∧ ImpShape T.k (Compile.x64C T.o) T.out g e := fun g sg hsg => by
     have hg : g < imps.length := by rw [E.len]; exact (List.getElem?_eq_some_iff.1 hsg).1
     exact ⟨_, List.getElem?_eq_getElem hg, E.shape _ _ (List.getElem?_eq_getElem hg)⟩
   have hsel := Part.selectedWith MR C.sel hne
@@ -164,10 +167,10 @@ theorem EntryCtx.estart {T : Part} {imps : List Export}
       stable := E.stable
       imps := fun g e he => by
         have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
-        exact Part.impOk MR hne hg' (E.shape g e he).toImpShape (E.holds e (List.mem_of_getElem? he))
+        exact Part.impOk MR hne hg' (E.shape g e he) (E.holds e (List.mem_of_getElem? he))
       quiet := fun g e he => by
         have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
-        rw [T.symAt_fnSym, Part.fwd_imp hg' (E.shape g e he).toImpShape]
+        rw [T.symAt_fnSym, Part.fwd_imp hg' (E.shape g e he)]
         exact E.placed.quiet e (List.mem_of_getElem? he)
       cert := fun g e v he hv => by
         obtain ⟨sg', hsg', -, hrets⟩ := (E.shape g e he).sig
@@ -232,41 +235,38 @@ theorem Part.view_init {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passe
 
 /-- Every state of the open run of the entry module's view from an initial state has an open stack
 within the entry function's open bound, because the module's functions call only functions before
-them, and its live blocks own no bytes of an import, because each import owns none. -/
+them. -/
 theorem Part.entryDepth {T : Part} (C : T.CompiledI) (ht : T.s.top.isSome = true)
-    {imps : List Export} (hI : imps.length = T.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e)
-    {oracle : Oracle} {st : Millipede.Start} :
+    {imps : List Export} (hI : imps.length = T.base) {oracle : Oracle} {st : Millipede.Start} :
     ∀ n x, (osem Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))).run oracle
       ((viewP T.out T.passes).init st) n = some x →
       odepth (Millipede.X64.frameModel.words T.k (Compile.x64C T.o)) (viewP T.out T.passes)
           (imps.map (Export.imp T.k)) x ≤
-        openBound T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main ∧
-      ImpLentIn T.k (viewP T.out T.passes) imps x := by
+        openBound T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main := by
   have MR := C.run
   rw [Part.view_init MR ht, Part.view_main MR ht]
-  exact fun n x hx => ⟨odepth_le _ _ (Part.callsDown MR (by simp [hI])) oracle (by simp [hI]) _ _ _ _
-    n x hx, fun _ g' _ _ e _ _ he => (hshape g' e he).lentNone⟩
+  exact odepth_le _ _ (Part.callsDown MR (by simp [hI])) oracle (by simp [hI]) _ _ _ _
 
 /-- Every state of the open run of the entry module's view from an initial state satisfies `OInv`
-when every call of an import that the run makes meets the import's precondition (`Part.entryDepth`
-gives the rest of `OInv`). -/
+when every call of an import that the run makes meets the import's precondition and lends bytes of
+the run's blocks (`Part.entryDepth` gives the rest of `OInv`). -/
 theorem Part.entryInv {T : Part} (C : T.CompiledI) (ht : T.s.top.isSome = true)
-    {imps : List Export} (hI : imps.length = T.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e)
-    {oracle : Oracle} {st : Millipede.Start}
+    {imps : List Export} (hI : imps.length = T.base) {oracle : Oracle} {st : Millipede.Start}
     (hcalls : CallsMeet Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))
+      oracle ((viewP T.out T.passes).init st))
+    (hlend : CallsLend Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))
       oracle ((viewP T.out T.passes).init st)) :
     ∀ n x, (osem Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))).run oracle
       ((viewP T.out T.passes).init st) n = some x →
       OInv T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main oracle x :=
-  fun n x hx => ⟨(Part.entryDepth C ht hI hshape n x hx).1, fun _ => (Part.entryDepth C ht hI hshape n x hx).2,
+  fun n x hx => ⟨Part.entryDepth C ht hI n x hx, fun hw => (hlend n x hx hw).impLentIn,
     fun im args d hw hi => hcalls n x im args d hx hw hi⟩
 
 open Millipede.X64 in
 /-- The open run of the entry module's view from Lin's start at the loader's start keeps its blocks
-apart while its calls of imports meet their preconditions (`OApartWhile`), because the machine
-places the blocks. Each state before such a state satisfies `OInv`, so the state is related by
+apart while its calls of imports meet their preconditions and lend bytes of its blocks
+(`OApartSafeWhile`, lending nothing read-only), because the machine places the blocks. Each state
+before such a state satisfies `OInv`, so the state is related by
 `ORc` to a machine state and its live blocks lie apart in the stack window (`orc_sep`), and a call
 of an import there pushes a block within the import's stack apart from them (`orc_hook`). -/
 theorem EntryCtx.apart {T : Part} {imps : List Export}
@@ -274,29 +274,29 @@ theorem EntryCtx.apart {T : Part} {imps : List Export}
     {s₀ : MState Regs} (E : EntryCtx T imps symTab Ctx entry sz s₀) {lo N : Nat}
     (S : EStart T.k (Compile.x64C T.o) T.o.sel (viewP T.out T.passes) T.selProg (T.symAt symTab) lo N
       (.fixed T.passes.lv) Ctx imps costModel T.passes.pot.get s₀) (oracle : Oracle) :
-    OApartWhile costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
+    OApartSafeWhile costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
       (mainLin T.k (Compile.x64C T.o) T.o.sel (.fixed T.passes.lv) (viewP T.out T.passes) T.selProg
-        (T.symAt symTab) lo N oracle s₀) := by
-  intro n s hrun hpre
+        (T.symAt symTab) lo N oracle s₀) [] := by
+  intro n s hrun hpre hlend _
   -- the machine's start is related to Lin's start by `ORc`, within the open bound
   obtain ⟨m₁, hst, hR, hall⟩ := S.entry oracle
   have hsp := hall _ (Nat.le_refl _) _ hst
   have h0 : (mainLin T.k (Compile.x64C T.o) T.o.sel (.fixed T.passes.lv) (viewP T.out T.passes)
       T.selProg (T.symAt symTab) lo N oracle s₀).world.halted = false := by
     rfl
-  -- every state before `s` satisfies `OInv`, and no range is lent
+  -- every state before `s` satisfies `OInv`, and the module itself is lent no range
   have hinv : ∀ n' x, n' < n → (osem costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))).run
       oracle (mainLin T.k (Compile.x64C T.o) T.o.sel (.fixed T.passes.lv) (viewP T.out T.passes)
         T.selProg (T.symAt symTab) lo N oracle s₀) n' = some x →
       OInv T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main oracle x ∧
         (x.world.halted = false →
           WritesApartAt (viewP T.out T.passes) (imps.map (Export.imp T.k)) [] x) :=
-    fun n' x hn hx => ⟨⟨(Part.entryDepth E.compiled E.top E.len E.shape n' x hx).1,
-      fun _ => (Part.entryDepth E.compiled E.top E.len E.shape n' x hx).2,
+    fun n' x hn hx => ⟨⟨Part.entryDepth E.compiled E.top E.len n' x hx,
+      fun hw => (hlend n' x hn hx hw).impLentIn,
       fun im args d hw hi => hpre n' x im args d hn hx hw hi⟩, fun _ => .nil⟩
   exact ⟨orc_sep S.hyp (by simp) .nil hR hsp h0 n s hrun hinv, fun hw im args d hi data hd =>
     (orc_hook S.hyp (by simp) .nil hR hsp hrun hinv
-      (Part.entryDepth E.compiled E.top E.len E.shape n s hrun).1 hw hi).1 data hd⟩
+      (Part.entryDepth E.compiled E.top E.len n s hrun) hw hi).1 data hd⟩
 
 open Millipede.X64 in
 /-- The entry module from the loader's start runs along the open run of its entry function. When
@@ -324,7 +324,7 @@ theorem EntryCtx.run {T : Part} {imps : List Export}
           ((RegAlloc.LiveFn.fixed T.passes.lv).live (viewP T.out T.passes))).entry (viewP T.out T.passes) +
           Sel.pot (viewP T.out T.passes) T.passes.pot.get s₁ + s.clock := by
   obtain ⟨lo, N, -, S, -⟩ := E.estart
-  exact ⟨lo, N, orun_main S oracle (Part.entryInv E.compiled E.top E.len E.shape
-    (E.calls oracle _ (Sel.calleeFn_main_data _) (E.apart S oracle)))⟩
+  obtain ⟨hmeet, hlend⟩ := E.calls oracle _ (Sel.calleeFn_main_data _) (E.apart S oracle)
+  exact ⟨lo, N, orun_main S oracle (Part.entryInv E.compiled E.top E.len hmeet hlend)⟩
 
 end Millipede.Comp.X64

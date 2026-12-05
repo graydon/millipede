@@ -183,10 +183,23 @@ are not affected.
   neither the alignment nor the view (`ViewOK`) that the interface's entry asks of a slice.
 - `RootPart.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of a module's root runs
   every program whose events, step bounds and stack bound (`LibRootI.stackBound`) cover the root's,
-  with each import charged its declared charge and stack. It needs the open run of the entry function
-  against the imports' hooks. `buildISim_of_pieces` derives
-  `BuildISim.Statement` for `Mod.buildPart` from these two; modules that call C functions are left
-  out until C interop compiles them to the same target.
+  with each import charged its declared charge and stack. `rootPart_of_pieces`
+  (Millipede/Link/BuildISim/Root.lean) proves it from the three open pieces below, through
+  `EntryCtx.sound` and `PartBuilt.rootStack`. `buildISim_of_pieces` derives
+  `BuildISim.Statement` for `Mod.buildPart` from it and `MemberExport.Statement`; modules that call C
+  functions are left out until C interop compiles them to the same target.
+- `RootPre.Statement` — Millipede/Link/BuildISim/Root.lean — that the open run of the root part's
+  entry function before the passes, under the imports `Part.impsPre`, runs the root's reactor within
+  `LibRootI.stepCost` per step (`ORuns`). It needs the body simulation that `MemberPre.Statement`
+  needs, applied to the lowered `init` and `step` (`Mod.mainL`), and the reactor loop's boundary
+  marks.
+- `RootPass.Statement` — Millipede/Link/BuildISim/Root.lean — that the four passes carry `ORuns`
+  from the view before them to the allocated view. Each pass needs a progress index and to keep
+  reactor-step boundaries; the run that never ends needs `OSim.forever`. These are cut from the
+  restored passes (`OpenForever` and `PassBoundary` in `e094984d^`).
+- `RootPlace.Statement` — Millipede/Link/BuildISim/Root.lean — that the root's open run in the
+  allocated view, under the machine's guard `OApartSafeWhile`, meets `OApartWhile` and lends bytes of
+  its blocks at each call of an import (`CallsLend`), as `MemberPlace.Statement` states for a member.
 - `Part.dom_of_ends` — Millipede/Link/ModuleReturns.lean — puts an entry in an export's domain only when
   its imports are lent no byte. An export's answer says that each call of an import it makes lends bytes
   of its live or lent blocks (`CallsLend`), which the machine needs to run the call, so a source proof of

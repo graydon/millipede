@@ -48,7 +48,8 @@ def MemberExport.Statement (o : Compile.Options) : Prop :=
     ImpsAt m P calleeSems imps → ExportsRealize m P calleeSems imps
 
 /-- The compiled part of a module's root runs as the root's programs do at every meaning of its
-imports that its machine imports stand for (`RootRealizes`). It is open. -/
+imports that its machine imports stand for (`RootRealizes`). It is open; `rootPart_of_pieces`
+proves it from the pieces of the root's open run. -/
 def RootPart.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
