@@ -313,9 +313,6 @@ def RunSetting.callHook (run : RunSetting) (c : Callee) : Option CallHook :=
   | none => none
   | some hooks => hooks c
 
-/-- No callee of the run setting `run` is hooked. -/
-def RunSetting.Unhooked (run : RunSetting) : Prop := ∀ c, run.callHook c = none
-
 /-- The state `s` is not at a call of a callee hooked in `run`. It holds by `trivial` for every
 state whose statement is not a call. -/
 def NoHook (run : RunSetting) (s : State) : Prop :=
@@ -436,9 +433,6 @@ theorem NoHook.hookAt {hooks : Callee → Option CallHook} {s : State} (hh : run
   unfold NoHook at hn; unfold Flat.hookAt
   split <;> simp_all [RunSetting.callHook]
 
-theorem blocks_eq_of_erase {a b : State} (h : eraseClock a = eraseClock b) : a.blocks = b.blocks := by
-  have := congrArg State.blocks h; simpa [eraseClock] using this
-
 /-- A run to `P` is a run to every consequence of `P`. -/
 theorem ReachLG.mono {s : State} {P Q : State → Prop} (h : ReachLG run s P)
     (hPQ : ∀ s', P s' → Q s') : ReachLG run s Q := by
@@ -538,16 +532,6 @@ theorem acc_ofNat {A b : Nat} (h1 : bl.Covers A (A + b)) (h2 : A < UInt64.size) 
     bl.Covers ((UInt64.ofNat A).toNat) ((UInt64.ofNat A).toNat + b) := by
   simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt h2]; exact h1
 
-/-- A run whose start's blocks are not apart holds vacuously, so a proof of a run may assume
-`Blocks.Sep` of its start. -/
-theorem ReachLG.withSep {s : State} {P : State → Prop} (h : s.blocks.Sep → ReachLG run s P) :
-    ReachLG run s P := by
-  by_cases hs : s.blocks.Sep
-  · exact h hs
-  · unfold ReachLG; rcases hh : run.hooks with _ | hooks <;> simp only
-    · exact ⟨0, fun _ h => absurd h (Nat.not_lt_zero _), fun g => absurd (by simpa [nextN] using g 0 (Nat.le_refl _)) hs⟩
-    · exact ⟨0, fun _ h => absurd h (Nat.not_lt_zero _), fun g => absurd (by simpa [stepHN] using (g 0 (Nat.le_refl _)).1) hs⟩
-
 /-- In an open run, a run from `s` to `P` is a run from every `t` equal to `s` up to the clock to
 `Q`, when each state satisfying `P` has a counterpart satisfying `Q` equal to it up to the clock and
 whose clock exceeds it by at least `t`'s excess over `s`. The steps do not read the clock, so the
@@ -569,16 +553,6 @@ theorem ReachLG.erase {hooks : Callee → Option CallHook} (hh : run.hooks = som
     obtain ⟨t', e', c', hQ'⟩ := hQ s' hP
     have hcl := stepHN_clock run.costModel run.oracle hooks n hs
     exact ⟨t', by rw [← hr n hs, e, e'], by omega, hQ'⟩
-
-/-- In an open run, a run from `s` may assume `HookSep` of `s`, since its guard asserts it at the
-start. -/
-theorem ReachLG.withHookSep {hooks : Callee → Option CallHook} (hh : run.hooks = some hooks)
-    {s : State} {P : State → Prop} (h : HookSep hooks s → ReachLG run s P) : ReachLG run s P := by
-  by_cases hs : HookSep hooks s
-  · exact h hs
-  · unfold ReachLG; rw [hh]
-    exact ⟨0, fun _ h => absurd h (Nat.not_lt_zero _),
-      fun g => absurd (by simpa [stepHN] using (g 0 (Nat.le_refl _)).2) hs⟩
 
 /-- In an open run, a running state at a hooked call that meets the hook's precondition steps by
 the hook. -/

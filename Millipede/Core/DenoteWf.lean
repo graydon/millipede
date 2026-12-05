@@ -24,9 +24,8 @@ file, one for each lens, constructor, split, argument list and primitive, and on
 `loopDenote_keeps` and `Data.wf_counter` for loops. `Exp.safeWf_of_safe` and `Exp.safe_of_safeWf`
 compare the obligations of `Exp.safe` with those of `Exp.safeWf`. `Exp.safeArgs` adds to those of
 `Exp.safe` that each call by signature has well-formed arguments, which a callee compiled on its own
-needs. `Exp.safeArgs_of_safeWf` uses `Exp.denote_wf` and `loopSafe_of_inv`, and gives both
-`Exp.safe_of_safeWf` and `Exp.safeArgs_of_safe`; `Exp.safeArgs_of_safe_nil` needs no premise for a
-term that makes no call by signature. For programs, `Program.wf_run` applies `Exp.denote_wf` to every root,
+needs. `Exp.safeArgs_of_safeWf` uses `Exp.denote_wf` and `loopSafe_of_inv`, and gives
+`Exp.safe_of_safeWf`. For programs, `Program.wf_run` applies `Exp.denote_wf` to every root,
 `Program.safe_of_wf` follows from it, and `Program.safe_of_safeWf` combines it with
 `Exp.safe_of_safeWf`.
 -/
@@ -757,25 +756,6 @@ theorem Exp.safe_of_safeWf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes :
     (hok : e.WfOk) (env : Env varTypes) (w : World) (he : env.wf) (hs : e.safeWf oracle calleeSems env w) :
     e.safe oracle calleeSems env w :=
   e.safe_of_safeArgs oracle env w (e.safeArgs_of_safeWf oracle hS hok env w he hs)
-
-/-- In a well-formed environment, the obligations of `Exp.safe` of a term that satisfies
-`Exp.WfOk` give those of `Exp.safeArgs`, under callee meanings that return well-formed values. -/
-theorem Exp.safeArgs_of_safe (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes : List Ty} {t : Ty}
-    (e : Exp fnSigs varTypes t) (hok : e.WfOk) (env : Env varTypes) (w : World) (he : env.wf)
-    (hs : e.safe oracle calleeSems env w) : e.safeArgs oracle calleeSems env w :=
-  e.safeArgs_of_safeWf oracle hS hok env w he (e.safeWf_of_safe oracle env w hs)
-
-/-- The obligations of `Exp.safe` of a term over no callee signatures are those of
-`Exp.safeArgs`, since such a term makes no call by signature. -/
-theorem Exp.safeArgs_of_safe_nil (oracle : Oracle) {calleeSems : FEnv []} {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
-    ∀ (env : Env varTypes) (w : World), e.safe oracle calleeSems env w → e.safeArgs oracle calleeSems env w := by
-  induction e with
-  | call m => exact nomatch m
-  | callRef m => exact nomatch m
-  | loop n cs init c body k ihc ihb ihk =>
-    exact fun env w hs => ⟨loopSafe_imp _ _ _ _ _ _ (fun _ _ _ => ihc _ _)
-      (fun _ _ _ => ihb _ _) _ _ _ _ hs.1, ihk _ _ hs.2⟩
-  | _ => intro env w hs; simp_all [Exp.safe, Exp.safeArgs] <;> grind
 
 /-! ## Functions -/
 

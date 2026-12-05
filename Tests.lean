@@ -114,11 +114,8 @@ public import Tests.StackBlocks
 public import Tests.FrameBlocks
 public import Tests.Sep.Cross
 public import Tests.ModuleExportStack
-public import Tests.Sep.RefView
 public import Tests.Link.SrcConv
-public import Tests.Sep.RefEntryPtr
 public import Tests.ModBuild
-public import Tests.Sep.RefExportScope
 public import Tests.Iface
 public import Tests.IfaceLink
 public import Tests.IfaceWitness

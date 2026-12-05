@@ -10,7 +10,7 @@ The library is under `Millipede/`, one directory per part:
 
 | directory | contents |
 |---|---|
-| `Millipede/Core/` | types, layouts, terms, the value and instrumented semantics, the borrow checker, obligations, cost, stack and footprint, quantities |
+| `Millipede/Core/` | types, layouts, terms, the value and instrumented semantics, the borrow checker, obligations, cost and stack, quantities |
 | `Millipede/Analysis/` | the verified interval analyser and its soundness |
 | `Millipede/Meta/` | the elaborators: `mp def`, `deriving Data`, contracts, `mp program`, interfaces, units, the proof tactics, `#audit` and the `#mp_` commands |
 | `Millipede/Lib/` | code written in Millipede with its proofs that the format code builds on: the pool, the allocator interface, bitmaps, slice helpers and the capability tokens |

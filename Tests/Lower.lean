@@ -1,11 +1,9 @@
 module
 
-public import Millipede.Compile.LowerProg
-public import Millipede.Compile.LowerOf
 public import Tests.Core
-meta import Millipede.Compile.LowerProg
-meta import Millipede.Compile.LowerOf
+public import Millipede.Compile.LowerSound
 meta import Tests.Core
+meta import Millipede.Compile.LowerSound
 
 @[expose] public section
 
@@ -447,7 +445,6 @@ def ptFresh : Program where
       (.let_ (.read (.field (.var (.there .here)) Pt.ly))
         (.let_ (bin .add v0 (.lit 1)) (.mk Pt.ctor (.cons v0 (.cons v2 .nil)))))
 example : (lower ptFresh).toBool = true := by decide +kernel
-example : ptFresh.stepTmp = 16 := by decide
 /-- Each step swaps the fields and increments one, reading the old root while it builds the new
 one. -/
 example : rootAfter costModel2 oracle0 ptFresh 300 = Data.encodeBytes (ptFresh.run oracle0 3).root := by decide +kernel
@@ -489,13 +486,6 @@ theorem Pt.ctor_lawful : Pt.ctor.Lawful := by
 
 theorem ptProg_lower : lower ptProg = .ok (lowerProg ptProg) := by
   unfold lower; rw [ite_eq_left_iff.mpr (fun h => absurd (by decide +kernel) h)]
-
-/-- `ptProg`, whose root holds a record with lawful layouts, meets the hypotheses of the memory
-refinement, so the closed pipeline's soundness theorem `compile_sound` applies to it. -/
-theorem ptProg_hyp : MemHyp ptProg :=
-  MemHyp.of_checks ptProg_lower (by decide)
-    ⟨Pt.ctor_lawful, ⟨trivial, Pt.lx_lawful⟩, trivial, ⟨trivial, Pt.lx_lawful⟩, trivial⟩
-    (Program.safe_of_total _ (by decide) (by decide))
 
 /-! ## A checked slice bound -/
 

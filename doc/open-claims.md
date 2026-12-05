@@ -209,8 +209,7 @@ Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environme
 meaning, a safety condition and a cost. The lowered code of a call by signature is charged the stack
 that a `StackEnv` gives its callee through `Exp.ownStackBytesSig`, but no stack theorem of the lowered code
 uses that bound yet. A cost environment (`CostEnv`) gives each callee a `CallCost`, a ceiling and a bound at
-the arguments: `Exp.cost` charges a call the ceiling and `Exp.exec` the smaller of the two, so
-`Exp.call_costWithinI` charges a call its callee's bound at its arguments. `IfaceDecl.callCost` reads
+the arguments: `Exp.cost` charges a call the ceiling and `Exp.exec` the smaller of the two. `IfaceDecl.callCost` reads
 the bound from `IfaceDecl.cost` and the ceiling from `IfaceDecl.ceil`, both of which `mp def` fills.
 `mp def f` emits `f.lexp`, which calls by signature, next
 to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone. The lowering of a call still
@@ -229,8 +228,8 @@ the contract of its hook is `RefSigHookSound` (Millipede/Compile/LowerCallRefSig
 refinement of the lowering (`lowerM_sound`, Millipede/Compile/LowerSound.lean) holds at every
 `fnSigs`, for a call by signature, with or without reference arguments, whose open run hooks its
 callee with a hook that realizes the callee's meaning within its charge (`lowerCallSig_sound`,
-Millipede/Compile/LowerSigSim.lean, and `lowerCallRefSig_sound`). `addFnSig`
-(Millipede/Compile/LowerSig.lean) makes a function of the module that is entered and returns by
+Millipede/Compile/LowerSigSim.lean, and `lowerCallRefSig_sound`). `Mod.addFn`
+(Millipede/Top/ModFrontL.lean) makes a function of the module that is entered and returns by
 its convention whatever its body chooses, but the body's simulation hypotheses
 are not yet derived from the caller's argument words, so no theorem says the function meets its
 signature's contract. Table coherence has two predicates, `Exp.Coh` over closed terms and `Exp.CohS`
@@ -331,7 +330,7 @@ Modules and brands:
 - `main` gets no zeros when it starts with a conditional jump or is called, so `Live.entryIn`
   fails for such a `main` that reads a slot before writing it. `Live.entryIn` allows `main` the
   same argument locations as every other function, although nothing passes `main` arguments.
-- The analyser and the stack, cost and footprint figures exist only for closed definitions.
+- The analyser and the stack and cost figures exist only for closed definitions.
 - `compile` decides `Program.wf` of code over an implementation variable per instance.
 - An implementation variable that unification does not find must be named at the call, as in
   `f (A := impl) …`.
@@ -461,6 +460,25 @@ theorems below left the build with them, each with what replaces it.
   (Top/Behaviour.lean, deleted): the traces of `hello` and `revchunks` for every
   oracle, stated of the program whose calls carry their callees' bodies; the same traces of the
   library program `revProg.libProg` are not stated.
+- `padExit`, `PadExit.Statement`, `PadCanon.zero` and `lowerRefEntry.Statement`
+  (Compile/LowerPadCanon.lean, LowerRefEntry.lean, RefEntryStatement.lean and Core/PadCanon.lean,
+  deleted): they ran `refExportCode`, the export code of a function with reference parameters that
+  `Mod.build` does not emit. `Mod.build` puts the same `padStores` at an export's exit, and that
+  they leave each lent range holding its value's encoding is not stated.
+- `Flat.lowerSim`, `Flat.lowerProg_accIn` and `MemHyp.of_checks` (Compile/LowerProg.lean,
+  LowerOf.lean, deleted): the reactor simulation of `lowerProg`, the lowering of a closed program.
+  Each function's lowering is still related to its meaning by `Flat.lowerM_sound`.
+- `Flat.LT.lowerTA_sim`, that the memo lowering `lowerTA` which `Mod.addFn` runs hoists `lowerMA`,
+  and `Flat.hoistTab_eq`, `Program.wfT_eq` and `Compile.lowerAtT_eq` (Compile/LowerTabProof.lean,
+  WfTab.lean, LowerTabFold.lean, FoldMemo.lean and Top/Compile.lean), the table form of the closed
+  pipeline, and `LibProgram.closed_run`, `LibProgram.closed_safe`, `FLib.table_coh` and
+  `Compile.Lib.coh` (Core/LibProgram.lean, CloseCoh.lean), which compiled a library program through
+  its closed program.
+- Source-level facts that no part of the compiler or its proofs used: `Program.stepSteps_le_stepCost`,
+  `Program.stackBound_eq_some`, `Program.footprint` and `Exp.footprint`, `Exp.CostWithin` with
+  `Exp.call_costWithin`, `Exp.stackBytesSig`, `Exp.readChk_safe` and `RArgs.writeBack_idx`.
+- `Asm.wordAsm` (Compile/AssembleWord.lean, deleted), the assembler of fixed-width instruction words
+  for the arm64 and RV64 ports in attic/.
 - The differential suite (Tests/Differential, its mutants and `scripts/check/differential.sh`,
   `bound-check.sh`, `opt-compare.sh`, now in attic/) and Tests/Hoist, LibClash and ModuleEntryZero:
   they compiled programs whose calls carry their callees' bodies. Compiled functions are no longer

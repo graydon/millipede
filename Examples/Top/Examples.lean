@@ -6,6 +6,7 @@ public import Millipede.Top.Driver
 public import Millipede.Lib.Pool
 public import Examples.Lib.Bump
 public import Millipede.Lib.Slice
+public import Millipede.Compile.LowerExt
 public import Examples.Top.Requests
 public import Examples.Top.Tally
 meta import Millipede.Lib.Pool

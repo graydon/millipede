@@ -25,18 +25,15 @@ an `&p` argument they do not write or move anything overlapping it.
 
 `Exp.frozen_of_wf` proves that every term with `e.wf = true` is frozen. The proof follows the
 checker, which returns the loans it was given and checks every access against a state that
-still holds them. `RArgs.writeBack_idx` draws the consequence for calls: under separation, the
-sequential write-backs of the value semantics store to the places as they were passed at the
-call, which are the addresses the machine computed.
+still holds them.
 
 ## Theorem map
 
-The headline theorems are `Exp.frozen_of_wf` and `RArgs.writeBack_idx`. `Exp.frozen_of_wf`
+The headline theorem is `Exp.frozen_of_wf`. It
 follows from `Exp.frozen_of_check`, which rests on `Exp.check_avoids` for borrows and on
 `RArgs.use_sep` for the reference arguments of calls. `Exp.check_avoids` in turn rests on
 `Exp.check_loans`, which says that the checker keeps the loans it was given, and on the `use_avoids`
-lemmas of atoms, places and arguments, one per kind of access. `RArgs.writeBack_idx` rests on
-`Place.get_set_ne` and `RArgs.writeBackAt_congr`.
+lemmas of atoms, places and arguments, one per kind of access.
 
 The design is described in doc/design/memory.md.
 -/
@@ -628,68 +625,6 @@ theorem Place.get_set_ne {varTypes : List Ty} {t s : Ty} (p : Place varTypes t) 
 def EqExcept {varTypes : List Ty} (k : Nat) (env env' : Env varTypes) : Prop :=
   ∀ {s : Ty} (m : Mem s varTypes), m.idx ≠ k → env.get m = env'.get m
 
-/-- Reads a place with its index atoms evaluated in `envI` and its root's value taken from `env`,
-so that `Place.getAt env p env = p.get env`. -/
-def Place.getAt {varTypes : List Ty} (envI : Env varTypes) : {t : Ty} → Place varTypes t → Env varTypes → t.carrier
-  | _, .var m, env => env.get m
-  | _, .field p l, env => l.get (p.getAt envI env)
-  | _, .index (dflt := _) p i, env => vget (p.getAt envI env) (i.denote envI).toNat default
-  | _, .slot (dflt := _) p i, env =>
-    ((p.getAt envI env : Slots _ _).cell (i.denote envI).toNat).getD default
-  | _, .range p lo len, env =>
-    vview (p.getAt envI env) (lo.denote envI).toNat (len.denote envI).toNat
-  | _, .pair2 (dflt := _) p i j, env =>
-    (vget (p.getAt envI env) (i.denote envI).toNat default,
-      vget (p.getAt envI env) (j.denote envI).toNat default)
-  | _, .rangeS m lo len, env => sview (env.get m) (lo.denote envI).toNat (len.denote envI).toNat
-  | _, .pair2S (dflt := _) m i j, env =>
-    (((env.get m : Slots _ _).cell (i.denote envI).toNat).getD default,
-      ((env.get m : Slots _ _).cell (j.denote envI).toNat).getD default)
-
-/-- Writes a place with its index atoms evaluated in `envI`, so that
-`Place.setAt env p env = p.set env`. -/
-def Place.setAt {varTypes : List Ty} (envI : Env varTypes) : {t : Ty} → Place varTypes t → Env varTypes → t.carrier → Env varTypes
-  | _, .var m, env, v => env.set m v
-  | _, .field p l, env, v => p.setAt envI env (l.set (p.getAt envI env) v)
-  | _, .index (dflt := _) p i, env, v =>
-    p.setAt envI env (vset (p.getAt envI env) (i.denote envI).toNat v)
-  | _, .slot (dflt := _) p i, env, v =>
-    p.setAt envI env (Slots.setCell (p.getAt envI env) (i.denote envI).toNat (some v))
-  | _, .range p lo len, env, v =>
-    p.setAt envI env (vunview (p.getAt envI env) (lo.denote envI).toNat (len.denote envI).toNat v)
-  | _, .pair2 (dflt := _) p i j, env, v =>
-    p.setAt envI env
-      (vset (vset (p.getAt envI env) (i.denote envI).toNat v.1) (j.denote envI).toNat v.2)
-  | _, .rangeS m lo len, env, v =>
-    env.set m (sunview (env.get m) (lo.denote envI).toNat (len.denote envI).toNat v)
-  | _, .pair2S (dflt := _) m i j, env, v =>
-    env.set m (((env.get m : Slots _ _).setCell (i.denote envI).toNat (some v.1)).setCell
-      (j.denote envI).toNat (some v.2))
-
-theorem Place.getAt_self {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes) :
-    p.getAt env env = p.get env := by
-  induction p with
-  | var => rfl
-  | field p l ih => simp [Place.getAt, Place.get, ih]
-  | index p i ih => simp [Place.getAt, Place.get, ih]
-  | slot p i ih => simp [Place.getAt, Place.get, ih]
-  | range p lo len ih => simp [Place.getAt, Place.get, ih]
-  | pair2 p i j ih => simp [Place.getAt, Place.get, ih]
-  | rangeS => rfl
-  | pair2S => rfl
-
-theorem Place.setAt_self {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (env : Env varTypes) (v : t.carrier) :
-    p.setAt env env v = p.set env v := by
-  induction p with
-  | var => rfl
-  | field p l ih => simp [Place.setAt, Place.set, ih, Place.getAt_self]
-  | index p i ih => simp [Place.setAt, Place.set, ih, Place.getAt_self]
-  | slot p i ih => simp [Place.setAt, Place.set, ih, Place.getAt_self]
-  | range p lo len ih => simp [Place.setAt, Place.set, ih, Place.getAt_self]
-  | pair2 p i j ih => simp [Place.setAt, Place.set, ih, Place.getAt_self]
-  | rangeS => rfl
-  | pair2S => rfl
-
 theorem Atom.denote_eqExcept {varTypes : List Ty} {t : Ty} {k : Nat} {path : List Sel} (a : Atom varTypes t)
     (ha : a.Avoids k ⟨true, path⟩) {env env' : Env varTypes} (he : EqExcept k env env') :
     a.denote env = a.denote env' := by
@@ -699,51 +634,5 @@ theorem Atom.denote_eqExcept {varTypes : List Ty} {t : Ty} {k : Nat} {path : Lis
     have := ha hk
     simp [Loan.blocks, Sel.overlap_nil_right] at this
   | lit => rfl
-
-/-- The index environment matters only through the index atoms. -/
-theorem Place.getAt_setAt_congr {varTypes : List Ty} {t : Ty} {k : Nat} {path : List Sel} (p : Place varTypes t)
-    (hp : p.IdxAvoids k ⟨true, path⟩) {envI envI' : Env varTypes} (he : EqExcept k envI envI') :
-    (∀ env, p.getAt envI env = p.getAt envI' env) ∧
-      (∀ env v, p.setAt envI env v = p.setAt envI' env v) := by
-  induction p <;> simp only [Place.IdxAvoids] at hp
-  all_goals grind [Place.getAt, Place.setAt, Atom.denote_eqExcept]
-
-/-- The write-backs of a call with every argument place's index atoms evaluated in `envI`, the
-environment at the call. This is what the machine does when it stores through the addresses it
-computed when it passed the arguments. -/
-def RArgs.writeBackAt {varTypes : List Ty} (envI : Env varTypes) :
-    {ps os : List Ty} → RArgs varTypes ps os → Env varTypes → (Ty.tup os).carrier → Env varTypes
-  | _, _, .nil, env, _ => env
-  | _, _, .own _ as, env, vs => as.writeBackAt envI env vs
-  | _, _, .shr _ as, env, vs => as.writeBackAt envI env vs
-  | _, _, .mut p as, env, vs => as.writeBackAt envI (p.setAt envI env vs.1) vs.2
-
-theorem RArgs.writeBackAt_congr {varTypes : List Ty} {k : Nat} {path : List Sel} :
-    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.Avoids k ⟨true, path⟩ →
-      ∀ {envI envI' : Env varTypes}, EqExcept k envI envI' →
-      ∀ env vs, as.writeBackAt envI env vs = as.writeBackAt envI' env vs
-  | _, _, .nil, _, _, _, _, _, _ => rfl
-  | _, _, .own _ as, h, _, _, he, env, vs => as.writeBackAt_congr h.2 he env vs
-  | _, _, .shr _ as, h, _, _, he, env, vs => as.writeBackAt_congr h.2 he env vs
-  | _, _, .mut p as, h, envI, envI', he, env, vs => by
-    simp only [RArgs.writeBackAt]
-    rw [((p.getAt_setAt_congr h.1.1 he).2 env vs.1)]
-    exact as.writeBackAt_congr h.2 he _ _
-
-/-- Under the separation that the checker guarantees, the sequential write-backs of a call store
-through the argument places as they were passed. Each argument place's index atoms evaluate, at
-the moment of its write-back, to their values at the call, so the write-backs go to the
-addresses that the machine computed once at the call. -/
-theorem RArgs.writeBack_idx {varTypes : List Ty} :
-    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.Sep →
-      ∀ (env : Env varTypes) (vs : (Ty.tup os).carrier), as.writeBack env vs = as.writeBackAt env env vs
-  | _, _, .nil, _, _, _ => rfl
-  | _, _, .own _ as, h, env, vs => RArgs.writeBack_idx as h env vs
-  | _, _, .shr _ as, h, env, vs => RArgs.writeBack_idx as h.2 env vs
-  | _, _, .mut p as, h, env, vs => by
-    simp only [RArgs.writeBack, RArgs.writeBackAt]
-    rw [RArgs.writeBack_idx as h.2, Place.setAt_self]
-    refine as.writeBackAt_congr h.1 (k := p.root) (fun m hm => ?_) _ _
-    exact Place.get_set_ne p env vs.1 m hm
 
 end Millipede

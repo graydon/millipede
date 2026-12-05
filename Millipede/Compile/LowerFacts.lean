@@ -73,10 +73,6 @@ theorem Loc.isAref_of_holds {l : Loc} {y : Nat} (h : l.slot? = none) (hy : l.hol
     l.isAref = true := by
   cases l <;> simp_all
 
-theorem Loc.slot?_of_base? {l : Loc} {k : Nat} (h : l.base? = some k) (hs : l.isSlot = true) :
-    l.slot? = some k := by
-  cases l <;> simp_all
-
 /-- A slot-resident variable's slot is not the base pointer's. -/
 theorem slot_ne_BP (j : Nat) : FR + j ≠ BP := by simp only [FR, BP]; omega
 
@@ -85,12 +81,6 @@ theorem slot_ne_BP (j : Nat) : FR + j ≠ BP := by simp only [FR, BP]; omega
 
 theorem Loc.isSlot_iff {l : Loc} : l.isSlot = true ↔ ∃ k, l.slot? = some k := by
   cases l <;> simp
-
-theorem Loc.holds_of_base? {l : Loc} (h : l.base? = none) (x : Nat) : l.holds x = false := by
-  cases l <;> simp_all
-
-theorem Loc.slot?_of_base?_none {l : Loc} (h : l.base? = none) : l.slot? = none := by
-  cases l <;> simp_all
 
 @[simp] theorem slotsIn_cons (l : Loc) (locs : List Loc) :
     slotsIn (l :: locs) = l.nw + slotsIn locs := rfl
@@ -197,16 +187,6 @@ theorem _root_.Millipede.Place.bindLoc_cases {varTypes : List Ty} {t : Ty} (p : 
     (locs : List Loc) (o : Nat) : (p.bindLoc locs o).nw = 0 := by
   rcases p.bindLoc_cases locs o with ⟨_, e⟩ | ⟨_, e⟩ <;> rw [e] <;> rfl
 
-/-- A callee's parameters are in memory, so none takes a frame slot. -/
-theorem _root_.Millipede.RArgs.locs_base? {varTypes : List Ty} (wq : Nat → Bool) :
-    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (o j i : Nat),
-      ((as.locs wq o j).getD i default).base? = none
-  | _, _, .nil, _, _, _ => rfl
-  | _, _, .own _ as, o, j, i | _, _, .shr _ as, o, j, i | _, _, .mut _ as, o, j, i => by
-    cases i with
-    | zero => simp [RArgs.locs]; try split <;> rfl
-    | succ i => simp only [RArgs.locs, List.getD_cons_succ]; exact RArgs.locs_base? wq as _ _ i
-
 /-- The word parameters' slots are numbered as `SlotsOk` requires. -/
 theorem SlotsOk.paramLocs (wp : Nat → Bool) :
     ∀ (ps : List Ty) (o j : Nat), SlotsOk (paramLocs wp ps o j)
@@ -215,18 +195,6 @@ theorem SlotsOk.paramLocs (wp : Nat → Bool) :
     simp only [Flat.paramLocs]
     exact ⟨fun k hk => by split at hk <;> rename_i hj <;> simp [hj] at hk ⊢ <;> exact hk.symm,
       SlotsOk.paramLocs wp ts _ _⟩
-
-/-- A slot-resident parameter has one slot. -/
-theorem paramLocs_nw (wp : Nat → Bool) :
-    ∀ (ps : List Ty) (o j i : Nat) {k : Nat}, ((paramLocs wp ps o j).getD i default).base? = some k →
-      ((paramLocs wp ps o j).getD i default).nw = 1
-  | [], _, _, i, _, h => by simp [Flat.paramLocs] at h
-  | _ :: ts, o, j, 0, _, h => by
-    simp only [Flat.paramLocs, List.getD_cons_zero] at h ⊢; split at h
-    · rename_i hj; simp [hj]
-    · rename_i hj; simp [hj, Loc.nw]
-  | _ :: ts, o, j, i + 1, _, h => by
-    simp only [Flat.paramLocs, List.getD_cons_succ] at h ⊢; exact paramLocs_nw wp ts _ _ i h
 
 @[simp] theorem Loc.base?_toW (l : Loc) (k : Nat) : (l.toW k).base? = some k := by
   cases l <;> rfl
@@ -255,50 +223,6 @@ theorem SlotsOk.slotW (wp : Nat → Bool) :
     split at hk
     · simp at hk; exact hk.symm
     · have := h 0; simp only [List.getD_cons_zero] at this; rw [this] at hk; cases hk
-
-/-- A parameter that `slotW` moves to a frame slot has one slot. -/
-theorem slotW_nw (wp : Nat → Bool) :
-    ∀ (ls : List Loc) (j : Nat), (∀ i, (ls.getD i default).base? = none) →
-      ∀ i {k : Nat}, ((slotW wp ls j).getD i default).base? = some k →
-      ((slotW wp ls j).getD i default).nw = 1
-  | [], _, _, i, _, hk => by simp [Flat.slotW] at hk
-  | l :: ls, j, h, 0, _, hk => by
-    simp only [Flat.slotW, List.getD_cons_zero] at hk ⊢
-    split at hk
-    · rename_i hj; simp [hj]
-    · have := h 0; simp only [List.getD_cons_zero] at this; rw [this] at hk; cases hk
-  | _ :: ls, j, h, i + 1, _, hk => by
-    simp only [Flat.slotW, List.getD_cons_succ] at hk ⊢
-    exact slotW_nw wp ls (j + 1) (fun i => by simpa using h (i + 1)) i hk
-
-/-- `slotW` leaves a parameter that `wp` does not mark where it was. -/
-theorem slotW_getD (wp : Nat → Bool) : ∀ (ls : List Loc) (j i : Nat), wp (j + i) = false →
-    (slotW wp ls j).getD i default = ls.getD i default
-  | [], _, _, _ => rfl
-  | _ :: _, j, 0, h => by simp only [Nat.add_zero] at h; simp [Flat.slotW, h]
-  | _ :: ls, j, i + 1, h => by
-    simp only [Flat.slotW, List.getD_cons_succ]
-    exact slotW_getD wp ls (j + 1) i (by rw [show j + 1 + i = j + (i + 1) by omega]; exact h)
-
-/-- A parameter that `slotW` puts in a frame slot is one that `wp` marks. -/
-theorem slotW_slot (wp : Nat → Bool) (ls : List Loc) (j i : Nat)
-    (hn : ∀ i, (ls.getD i default).base? = none)
-    (hs : ((slotW wp ls j).getD i default).isSlot = true) : wp (j + i) = true := by
-  cases e : wp (j + i)
-  · rw [slotW_getD wp ls j i e] at hs
-    obtain ⟨k, hk⟩ := Loc.isSlot_iff.1 hs; rw [Loc.slot?_of_base?_none (hn i)] at hk; cases hk
-  · rfl
-
-/-- A reference call's word parameters take as many slots as the call passes words. -/
-theorem slotsIn_rlocs {varTypes : List Ty} (wp wq : Nat → Bool) :
-    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (o j : Nat),
-      slotsIn (slotW wp (as.locs wq o j) j) = (paramWords wp ps j).length
-  | _, _, .nil, _, _ => rfl
-  | _, _, .own _ as, o, j | _, _, .shr _ as, o, j | _, _, .mut _ as, o, j => by
-    simp only [RArgs.locs, slotW, slotsIn_cons, paramWords, List.length_append,
-      slotsIn_rlocs wp wq as _ (j + 1)]
-    split <;> simp only [Loc.nw_toW, List.length_cons, List.length_nil,
-      *] <;> (try split) <;> simp_all <;> omega
 
 theorem Ty.slotN_le {t : Ty} (h : t.slotTy = true) : t.slotN ≤ SLOT_CAP := by
   have := h; unfold Ty.slotTy at this
@@ -340,35 +264,6 @@ theorem SlotsOk.range : ∀ {locs : List Loc}, SlotsOk locs → ∀ i k, (locs.g
   | _ :: _, h, i + 1, k, hk => by
     have := SlotsOk.range h.2 i k (by simpa using hk)
     simp only [slotsIn_cons, List.getD_cons_succ]; omega
-
-/-- A term whose tails compute into slots has a slot-resident type. -/
-theorem _root_.Millipede.Exp.slotTy_of_word {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
-    ∀ {k : Nat}, e.Conf (.word k) = true → t.slotTy = true := by
-  induction e <;> intro k h <;> simp only [Exp.Conf, Tl.up, Bool.and_eq_true] at h
-  case atom => exact h
-  case prim p _ => exact Ty.wordTy_slotTy p.wordTy
-  case read => exact h.2
-  case ext => rfl
-  case call => exact absurd h Bool.false_ne_true
-  case callRef ih => exact ih h
-  case callB => exact h
-  case mk => simp only [Ctor.slotOk, Bool.and_eq_true] at h; exact h.1.1
-  case ok => exact (slotSum_facts h).1
-  case err => exact (slotSum_facts h).1
-  case let_ _ ih => exact ih h
-  case ite ih _ => exact ih h.1
-  case match_ ih _ => exact ih h.1
-  case assign ih => exact ih h
-  case case ih _ => exact ih h.1
-  case put ih => exact ih h
-  case take ih => exact ih h
-  case borrowShr _ ih => exact ih h
-  case borrowMut _ ih => exact ih h
-  case borrowMut2 _ ih => exact ih h
-  case callRefB _ ih => exact ih h
-  case extMut ih => exact ih h
-  case loop _ _ ih => exact ih h
-  all_goals cases h
 
 /-! ## Repeated bytes -/
 

@@ -17,7 +17,7 @@ function the table form holds for it.
 
 A function of the module that other code calls by signature is entered and returns as its
 convention says, which the types give, and adapts inside its own code when its body would choose
-otherwise (`addFnSig`). A word parameter that the body addresses arrives in a slot and is stored to
+otherwise (`Mod.addFn`). A word parameter that the body addresses arrives in a slot and is stored to
 the function's own memory at entry (`paramEntry`). A result that the convention returns in words
 but the body cannot compute into slots is computed in memory and loaded into the returned slots,
 and a result that the convention returns through memory is computed in memory and copied to the
@@ -89,41 +89,6 @@ def fnFrameSig (c : SigConv) {ps : List Ty} {r : Ty} (body : Exp fnSigs ps r) : 
     paramBytes := pb
     firstFree := FR + slotsIn locs
     data := pb + r.size + body.ownData }
-
-/-- The code of a function of the module with convention `c` and body `body`, whose entry and
-result follow `c` whatever the body does. The entry moves the parameters to their locations
-(`paramEntry`). A result that `c` returns through memory is computed at the function's destination
-and copied to the caller's address, as `sretBody` does. A result that `c` returns in words is
-computed into the first free slots when the body can compute it there, and otherwise computed at
-the destination and loaded into those slots. -/
-def fnCodeSig (T : FnTable) (targets : List CallTarget) (c : SigConv) {ps : List Ty} {r : Ty}
-    (body : Exp fnSigs ps r) : LM :=
-  let fr := fnFrameSig c body
-  let entry := emitM (paramEntry c.wordParam body.wordParam ps 0 0)
-  let pos : CodePos := ⟨fr.paramLocs, fr.paramBytes + r.size, fr.paramBytes⟩
-  let sρ := slotsIn fr.paramLocs
-  seqM (emitM (.block BP))
-    (if c.retPtr then
-      sretM ps.length (fr.paramBytes - 8) fr.paramBytes r.size
-        (seqM entry (lowerTA (targets := targets) T body body.sbt .none pos sρ))
-    else if body.Conf (.word FR) then
-      seqM entry (lowerTA (targets := targets) T body body.sbt (.word fr.firstFree) pos sρ)
-    else
-      seqM entry (seqM (lowerTA (targets := targets) T body body.sbt .none pos sρ)
-        (emitM (ldSlots (scalarWidth r.size) fr.firstFree (.slot BP) fr.paramBytes r.slotN))))
-
-/-- The function of the table form for the function `tg` of the module with body `body`, added to
-the functions made so far unless an equal one is there, with its index. Its argument words are
-those a call by signature passes (`sigOps`), so a caller that knows only the signature calls it. -/
-def addFnSig (T : FnTable) (targets : List CallTarget) (tg : CallTarget) {ps : List Ty} {r : Ty}
-    (body : Exp fnSigs ps r) (st : LSt) : Nat × LSt :=
-  let fr := fnFrameSig tg.conv body
-  let rb := fnCodeSig T targets tg.conv body st
-  let frame := max (sigOps tg.conv ps).length
-    (fr.firstFree + max (if tg.conv.retPtr then 1 else r.slotN) body.slotNeed)
-  let ret := if tg.conv.retPtr then [.slot RA] else retSlots fr.firstFree r.slotN
-  let added := Tab.addFnT ⟨tg.sym, frame, rb.1, ret, (sigOps tg.conv ps).length, fr.data⟩ rb.2.t
-  (added.1, { rb.2 with t := added.2 })
 
 /-! ## Empty callees -/
 

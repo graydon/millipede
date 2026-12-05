@@ -1156,13 +1156,17 @@ def _root_.Millipede.Exp.Conf : {varTypes : List Ty} → {t : Ty} → Exp fnSigs
   | _, _, _, _ => false
 
 /-- A term conforms to handing back variable `x` in place exactly when every tail of it is `x`,
-which is how the cost semantics decides the reactor step's mode. -/
+which is how the cost semantics decides the reactor step's mode. Its proof also realizes the
+equation lemmas of `Exp.Conf` in this module, which `simp_all [Exp.Conf]` in LowerPlace needs to
+stay within its heartbeats. -/
 theorem _root_.Millipede.Exp.conf_whole {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (x : Nat) :
     e.Conf (.whole x) = e.tailVar x := by
   induction e generalizing x with
   | atom a => cases a <;> rfl
   | call => rfl
   | _ => simp only [Exp.Conf, Exp.tailVar, Tl.up] <;> simp only [*]
+
+/-! ## Slice views: used only through their elements -/
 
 /-! ## Slice views: used only through their elements -/
 
@@ -1425,25 +1429,10 @@ abbrev loopTl {varTypes ts : List Ty} (s : Ty) (cs : Carry varTypes ts) : Tl := 
 back in place. -/
 abbrev callTl {varTypes ps os : List Ty} (r : Ty) (as : RArgs varTypes ps os) : Tl := .split r.size (as.comps r)
 
-theorem _root_.Millipede.RArgs.mutIdx_length {varTypes : List Ty} :
-    {ps os : List Ty} → (as : RArgs varTypes ps os) → (i : Nat) → (as.mutIdx i).length = os.length
-  | _, _, .nil, _ => rfl
-  | _, _, .own _ as, i => as.mutIdx_length (i + 1)
-  | _, _, .shr _ as, i => as.mutIdx_length (i + 1)
-  | _, _, .mut _ as, i => by simp [RArgs.mutIdx, as.mutIdx_length (i + 1)]
-
 theorem _root_.Millipede.Carry.idxs_length {varTypes : List Ty} :
     {ts : List Ty} → (cs : Carry varTypes ts) → cs.idxs.length = ts.length
   | _, .nil => rfl
   | _, .cons _ cs => by simp [Carry.idxs, cs.idxs_length]
-
-/-- A callee hands back components in place, and is charged as `split`, exactly when it has
-`&mut` parameters. -/
-theorem callTl_hb {varTypes ps os : List Ty} (r : Ty) (as : RArgs varTypes ps os) :
-    (callTl r as).hb = Hb.of !os.isEmpty := by
-  have h : (as.comps r).length = os.length := by
-    simp [RArgs.comps, as.mutIdx_length, tupOffs_length]
-  unfold callTl; cases hc : as.comps r <;> cases os <;> simp_all [Tl.hb, Hb.of]
 
 /-- A loop body in tail mode `split` hands back components in place exactly when the loop carries
 variables. -/
@@ -1590,12 +1579,6 @@ def _root_.Millipede.Exp.wordParam {ps : List Ty} {t : Ty} (body : Exp fnSigs ps
 
 /-- The number of argument words that the standard calling conventions pass in registers. -/
 abbrev ABIW : Nat := 6
-
-/-- The callee's locations of a reference call's parameters, each in a frame slot: an owned word
-parameter's value or an address. -/
-abbrev rlocs {varTypes ps os : List Ty} {r : Ty} (body : Exp fnSigs ps (.pair r (.tup os)))
-    (args : RArgs varTypes ps os) : List Loc :=
-  slotW (fun _ => true) (args.locs body.wordParam 0 0) 0
 
 /-- A whole-word field of variable `i` is read or assigned in the term. -/
 def _root_.Millipede.Exp.fieldUse : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat → Bool
@@ -1908,12 +1891,6 @@ abbrev callFrame {ps : List Ty} {r : Ty} (body : Exp fnSigs ps r) : CalleeFrame 
     firstFree := FR + slotsIn (paramLocs body.wordParam ps 0 0)
     data := (ptrFrame body.wordParam ps 0 + if body.wordRet then 0 else 8) + r.size + body.ownData }
 
-/-- The bytes that a plain call of `body` takes in its caller's block at the watermark: the
-temporaries of its pointer parameters, and then the result's when the result goes through the
-result pointer. -/
-abbrev callerBytes {ps : List Ty} {r : Ty} (body : Exp fnSigs ps r) : Nat :=
-  tempBytes body.wordParam ps 0 + if body.wordRet then 0 else r.size
-
 /-- The code of a callee that returns its result through the hidden result pointer, which arrives
 in slot `FR` before its `q` parameters' words. It saves the pointer at offset `save` of its region
 and moves the parameters' words down to `FR`, runs `body`, which leaves the result at offset `res`,
@@ -1923,23 +1900,6 @@ def sretBody (q save res size : Nat) (body : Stmt) : Stmt :=
     (.seq (shiftDown FR q)
       (.seq body (.seq (.load .w64 RA (.slot BP) (UInt64.ofNat save))
         (copyB (.slot BP) res (.slot RA) 0 size))))
-
-/-- The argument words of a reference call whose callee has parameters `ps` and result `r`, which
-the callee receives in its frame slots: zero in the fixed slots, the result pointer when `resPtr`
-holds, then the words of the parameters, last parameter first. -/
-def callOpsR (r : Ty) (ps : List Ty) : List Operand :=
-  List.replicate FR (.imm 0) ++ ((if resPtr r then [.slot RRES] else []) ++
-    paramWords (fun _ => true) ps 0)
-
-/-- The callee frame of a reference call of `body` with arguments `args`. When the result goes through the result pointer,
-the pointer is saved in the 8 bytes after the parameters'. -/
-abbrev callRefFrame {varTypes ps os : List Ty} {r : Ty} (body : Exp fnSigs ps (.pair r (.tup os)))
-    (args : RArgs varTypes ps os) : CalleeFrame :=
-  { paramLocs := rlocs body args
-    paramBytes := args.frame body.wordParam 0 + if resPtr r then 8 else 0
-    firstFree := FR + slotsIn (rlocs body args)
-    data := (args.frame body.wordParam 0 + if resPtr r then 8 else 0) +
-      r.size + body.ownData }
 
 /-- Where the code of a term is placed in its function's frame. This is data the compiler
 computes with, and no proof is involved. -/
@@ -2483,11 +2443,6 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp fnSi
       else some "a call that passes more than six words: its parameters and a result pointer"
 
 /-! ## Programs -/
-
-/-- The bytes that a reactor step needs above the root before its own frame: none when it hands
-back its root in place, and otherwise a temporary of the root's size. -/
-def _root_.Millipede.Program.stepTmp (p : Program) : Nat :=
-  if p.step.Conf (.whole 0) then 0 else p.State.size
 
 /-- The code of one reactor step. A step that hands back its root in place, as `mp def` steps that
 take `&mut` state do, runs on the root and copies nothing. Any other step writes its result to a

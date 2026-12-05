@@ -571,92 +571,6 @@ theorem MSimAt.bindF {s : State} {k : List Kont} {c₂ : Stmt} {Q₁ : α → Fr
     MSimAt run bl s k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf :=
   MSimAt.bindKF h₁ hhalt hp hpf h₂
 
-/-- Entering and returning from a call whose callee has a block of `data` bytes and whose code
-starts with `.block BP`. The call fills the callee's block and pushes it, and `.block BP` puts the
-block's base in `BP`, so the callee's simulation is required from every pushed block state whose
-live blocks are apart, with that base in `BP` and the heap the fill leaves; its postcondition and protected
-set may depend on the caller's block state, since the callee's base does. A caller byte that is
-protected and in a live block survives the fill, because the pushed blocks are apart, and the
-callee's run, because it is protected and live in the callee too (`callee_prot` gives `hp`). The
-return pops back to the caller's live blocks, from which the continuation `c₂` runs. -/
-theorem MSimAt.call_step_sep {α β : Type} {name : String} {fr : Nat} {body : Stmt}
-    {ret : List Operand} {ops : List Operand} {dst data : Nat} {k : List Kont} {c₂ : Stmt}
-    {f : Frame} {h : Heap} {w : World} {cl : Nat}
-    {Q₁ : Blocks → α → Frame → Heap → Prop} {Q : β → Frame → Heap → Prop}
-    {prot₁ : Blocks → Nat → Prop} {prot prot₂ pf₁ pf : Nat → Prop} {r₁ : Out α} {r₂ : Out β}
-    (hw : w.halted = false)
-    (hnh : run.callHook ⟨name, fr, .seq (.block BP) body, ret⟩ = none)
-    (h₁ : ∀ bl' : Blocks, bl'.cur = bl.cur → bl'.saved = bl.saved → bl'.lent = bl.lent → (bl'.push data).Sep →
-      MSimAt run (bl'.push data) ⟨body, .ret ret dst f :: .seq c₂ :: k,
-        (Frame.ofList (ops.map (Operand.eval f))).set BP (bl'.push data).cur.base,
-        bl'.enterHeap h data, w, cl, Blocks.any⟩
-        (.ret ret dst f :: .seq c₂ :: k) (Q₁ bl') (prot₁ bl') r₁ pf₁)
-    (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
-    (hp : ∀ (bl' : Blocks) a, bl'.cur = bl.cur → bl'.saved = bl.saved → bl'.lent = bl.lent → (bl'.push data).Sep →
-      prot a → InLive bl' a → prot₁ bl' a ∧ prot₂ a)
-    (hbp : ∀ f₁ : Frame, (f.writes dst (ret.map (Operand.eval f₁))) BP = f BP)
-    (hpf : ∀ (f₁ : Frame) x, FR ≤ x → pf x → (f.writes dst (ret.map (Operand.eval f₁))) x = f x)
-    (h₂ : ∀ (bl' : Blocks) f₁ m₁, bl'.cur = bl.cur → bl'.saved = bl.saved → bl'.lent = bl.lent → (bl'.push data).Sep →
-      Q₁ bl' r₁.val f₁ m₁ →
-      (∀ a, prot₁ bl' a → InLive bl' a → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
-      r₁.world.halted = false →
-      MSimAt run bl ⟨c₂, k, f.writes dst (ret.map (Operand.eval f₁)), m₁, r₁.world,
-        cl + r₁.steps, Blocks.any⟩ k Q prot₂ r₂ pf) :
-    MSimAt run bl ⟨.seq (.call name fr (.seq (.block BP) body) ret ops dst data) c₂, k, f, h, w,
-      cl, Blocks.any⟩ k Q prot ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf := by
-  intro bl' hbc hbs hbln
-  -- the entry: the call fills the callee's block and pushes it, and `.block BP` sets `BP`
-  have hent : ReachLG run
-      { (⟨.seq (.call name fr (.seq (.block BP) body) ret ops dst data) c₂, k, f, h, w, cl,
-          Blocks.any⟩ : State) with blocks := bl' }
-      (· = ⟨body, .ret ret dst f :: .seq c₂ :: k,
-        (Frame.ofList (ops.map (Operand.eval f))).set BP (bl'.push data).cur.base,
-        bl'.enterHeap h data, w, cl, bl'.push data⟩) :=
-    ReachLG.step' hw (by
-      simp only [exec1]; exact ReachLG.step' hw (by
-        simp only [exec1]; exact ReachLG.step' hw (by
-          simp only [exec1]; exact ReachLG.step' hw (by
-            simp only [exec1]; exact ReachLG.step' hw (by
-              simp only [exec1]; exact ReachLG.refl rfl)))) trivial hnh)
-  refine hent.bind ?_
-  rintro _ rfl
-  refine ReachLG.withSep fun hsep => ?_
-  have hsep : (bl'.push data).Sep := hsep
-  -- the callee's run
-  refine ReachLG.bind (h₁ bl' hbc hbs hbln hsep _ rfl rfl rfl) ?_
-  rintro ⟨cur, kont, f₁, m₁, w₁, c₁, bl₁⟩ ⟨hw₁, hc₁, h4⟩
-  simp only at hw₁ hc₁ h4
-  cases hh : r₁.world.halted with
-  | true =>
-    refine ReachLG.refl ⟨by simp only; rw [hhalt hh]; exact hw₁, by simp only; omega, ?_⟩
-    left; simp only; rw [hhalt hh]; exact hh
-  | false =>
-    rcases h4 with h | ⟨hcur, hk, hcl, -, hv, hm, -, hbc₁, hbs₁, hbln₁⟩
-    · rw [hh] at h; cases h
-    subst hcur hk hcl hw₁
-    -- the return pops back to the caller's live blocks
-    have hpc : bl₁.pop.cur = bl.cur ∧ bl₁.pop.saved = bl.saved ∧ bl₁.pop.lent = bl.lent := by
-      simp [Blocks.pop, hbs₁, hbln₁, Blocks.push, hbc, hbs, hbln]
-    have hm₁ : ∀ a, prot₁ bl' a → InLive bl' a → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a) :=
-      fun a hpa hl => (hm a hpa (hl.push data)).trans (enterHeap_live h hsep hl)
-    -- the continuation
-    have hcont := (h₂ bl' f₁ m₁ hbc hbs hbln hsep hv hm₁ hh bl₁.pop hpc.1 hpc.2.1 hpc.2.2).mono (Q := MPost
-      ⟨.seq (.call name fr (.seq (.block BP) body) ret ops dst data) c₂, k, f, h, w, cl, Blocks.any⟩
-      bl k Q prot
-      ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf) (by
-      rintro s₂ ⟨hw₂, hc₂, h5⟩
-      refine ⟨hw₂, by simp only at hc₂ ⊢; omega, ?_⟩
-      rcases h5 with h | ⟨a, b, cl', d', e, g, g', gc, gs, gl⟩
-      · exact Or.inl h
-      · refine Or.inr ⟨a, b, by simp only at cl' ⊢; omega, d'.trans (hbp f₁), e,
-          fun x hx hl => ?_, fun x hx hp' => (g' x hx hp').trans (hpf f₁ x hx hp'),
-          gc, gs, gl⟩
-        have hl' : InLive bl' x := hl.congr hbc hbs hbln
-        have hpx := hp bl' x hbc hbs hbln hsep hx hl'
-        exact (g x hpx.2 hl).trans (hm₁ x hpx.1 hl'))
-    exact ReachLG.step' hh (by
-      simp only [exec1]; exact ReachLG.step' hh (by simp only [exec1]; exact hcont))
-
 /-- Code with no subterm that reaches `f'` and `h'`, writing no protected frame slot. -/
 theorem MSimAt.reaches_done {st : Stmt} {k : List Kont} {f f' : Frame} {h h' : Heap} {w : World}
     {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α} (hw : w.halted = false)
@@ -924,17 +838,6 @@ theorem Lay.noW : ∀ {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : 
   | [], [], _ :: _, _, hl => hl.elim
   | _ :: _, [], _, _, hl => hl.elim
   | _ :: _, _ :: _, [], _, hl => hl.elim
-
-theorem CompatAll.congrW {t : Ty} {l : Loc} {s : SI} {w : Bool} :
-    ∀ {ts : List Ty} {locs : List Loc} {S : List SI} {W W' : List Bool},
-    (∀ i, W.getD i false = W'.getD i false) →
-    CompatAll bp t l s w ts locs S W → CompatAll bp t l s w ts locs S W'
-  | _ :: _, _ :: _, _ :: _, W, W', hW, h => by
-    refine ⟨by rw [headD_eq_getD, ← hW 0, ← headD_eq_getD]; exact h.1, ?_⟩
-    exact CompatAll.congrW (fun i => by rw [tail_getD, tail_getD, hW]) h.2
-  | [], _, _, _, _, _, _ => trivial
-  | _ :: _, [], _, _, _, _, _ => trivial
-  | _ :: _, _ :: _, [], _, _, _, _ => trivial
 
 theorem Lay.mono {m : Nat} : ∀ {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool},
     Lay bp n varTypes locs S W → n ≤ m → Lay bp m varTypes locs S W
@@ -1344,16 +1247,6 @@ theorem FEnvRel.congr {f f' : Frame} : ∀ {varTypes : List Ty} {env : Env varTy
     | _ => trivial
   | _, .cons _ _, [], _, hr, _ => hr.elim
 
-/-- A context without slot-resident variables: any frame represents them. -/
-theorem FEnvRel.of_none {f : Frame} : ∀ {varTypes : List Ty} {env : Env varTypes} {locs : List Loc} {S : List SI},
-    locs.length = varTypes.length → (∀ i, (locs.getD i default).base? = none) → FEnvRel f env locs S
-  | _, .nil, _, _, hl, _ => List.eq_nil_of_length_eq_zero hl
-  | _, .cons _ _, l :: _, _, hl, hn => by
-    refine ⟨?_, FEnvRel.of_none (by simpa using hl) fun i => by simpa using hn (i + 1)⟩
-    have := hn 0
-    cases l <;> simp_all [SlotRel]
-  | _, .cons _ _, [], _, hl, _ => by simp at hl
-
 theorem SlotsOk.holds {locs : List Loc} (h : SlotsOk locs) (i x : Nat)
     (hx : (locs.getD i default).holds x = true) : FR ≤ x ∧ x < FR + slotsIn locs := by
   obtain ⟨k, hk, h1, h2⟩ := Loc.holds_iff.1 hx
@@ -1541,18 +1434,6 @@ theorem SlotsOk.sprot_ne {locs : List Loc} {W : List Bool} {i y : Nat} (hok : Sl
 theorem SProt.lt {locs : List Loc} {W : List Bool} {x : Nat} (hok : SlotsOk locs) (h : SProt locs W x) :
     x < FR + slotsIn locs :=
   let ⟨i, h1, _⟩ := h; (hok.holds i x h1).2
-
-theorem SlotsOk.of_none : ∀ {locs : List Loc}, (∀ i, (locs.getD i default).base? = none) → SlotsOk locs
-  | [], _ => trivial
-  | _ :: _, h => ⟨(fun k hk => by have := h 0; simp at this; rw [this] at hk; cases hk),
-      SlotsOk.of_none fun i => by simpa using h (i + 1)⟩
-
-/-- A context without slot-resident variables, such as a callee's parameters. -/
-theorem SlotHyp.of_none {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}
-    {env : Env varTypes} {f : Frame} (hρ : locs.length = varTypes.length)
-    (h : ∀ i, (locs.getD i default).base? = none) : SlotHyp e tm locs S env f :=
-  ⟨SlotsOk.of_none h, FEnvRel.of_none hρ h, fun i hi => by
-    obtain ⟨k, hk⟩ := Loc.isSlot_iff.1 hi; rw [Loc.slot?_of_base?_none (h i)] at hk; cases hk⟩
 
 /-- A variable the term addresses is in memory. -/
 theorem SlotHyp.ns_of_addr {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}

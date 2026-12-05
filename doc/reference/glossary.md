@@ -94,9 +94,6 @@ operating system.
 **Flat.** The intermediate language after Core. Its values are untyped words and bytes, and its
 control flow is still structured.
 
-**footprint.** A static bound on the memory a program uses outside the stack: the root and the
-larger of the values of `init` and `step`.
-
 **format description.** A Lean value of type `Fmt` that says how a value is laid out as bytes,
 from which a parser, a writer and a validator get their meaning (`Fmt.parse`, `Fmt.write`,
 `Fmt.check`) and their theorems. See [library.md](library.md).

@@ -402,12 +402,6 @@ def Prog.init (p : Prog) (start : Start) : State :=
 
 /-! ## Basic laws -/
 
-theorem run_eq (costModel : CostModel) (oracle : Oracle) :
-    ∀ (n : Nat) (s : State), (sem costModel).run oracle s n = some (nextN costModel oracle n s)
-  | 0, _ => rfl
-  | n + 1, s => by
-    rw [Sem.run_succ]; exact run_eq costModel oracle n (next costModel oracle s)
-
 theorem nextN_add (costModel : CostModel) (oracle : Oracle) :
     ∀ (m n : Nat) (s : State), nextN costModel oracle (m + n) s = nextN costModel oracle n (nextN costModel oracle m s)
   | 0, n, s => by simp [nextN]

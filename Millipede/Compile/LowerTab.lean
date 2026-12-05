@@ -20,8 +20,7 @@ the key is new. A call whose name is not in the table is lowered at its site, as
 The memo is right only when every call site that carries a name of the table carries that name's
 body, since Core terms hold Lean functions and cannot be compared. `Exp.Coh T e` states this of
 the call sites of `e`, entering the bodies of callees outside the table, and `FnTable.Coh T`
-states it of every body of the table. With both, `hoistTab_eq` proves that the table lowering is
-`hoist` of the inline lowering, names included.
+states it of every body of the table.
 
 The inputs of a callee's lowering are its tail mode, the locations of its parameters, its memory
 watermark and destination, its frame size and its return operands. They follow from the
@@ -132,20 +131,6 @@ def addKeyM (k : CallKey) (data : Nat) (b : LM) (st : LSt) : Nat × LSt :=
   let rb := b st
   let r := addFnT ⟨k.name, k.fr, rb.1, k.ret, k.words, data⟩ rb.2.t
   (r.1, { rb.2 with t := r.2 })
-
-/-- A call of the callee of key `k`, whose body lowers by `b` inside `k.codeM`, and whose block holds `own` bytes
-of the body's own data above the key's watermark. A callee of the table is lowered the first time
-its key is seen and found in the memo after that, and any other callee is lowered at its site. -/
-def callM (T : FnTable) (k : CallKey) (own : Nat) (b : LM) (args : List Operand)
-    (dst : Nat) : LM := fun st =>
-  let addM := addKeyM k (k.n + own) (k.codeM b)
-  match T.get? k.name with
-  | none => let r := addM st; (.call r.1 args dst, r.2)
-  | some _ => match st.memo[k]? with
-    | some g => (.call g args dst, st)
-    | none =>
-      let r := addM st
-      (.call r.1 args dst, { r.2 with memo := r.2.memo.insert k r.1 })
 
 /-- `memArm` with its rest lowered into the table form. -/
 def memArmM (sb : Bool) (p : Ty) (K b o n' : Nat) (rest : Loc → LM) : LM :=
@@ -293,22 +278,6 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs var
 /-- `lowerTA` with the answers of `slotBind` computed for the term. -/
 def lowerT (T : FnTable) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (tm : Tl) (pos : CodePos) : LM :=
   lowerTA T e e.sbt tm pos (slotsIn pos.locations)
-
-/-- `stepCode` into the table form. -/
-def stepCodeT (T : FnTable) (p : Program) : LM :=
-  let S := p.State.size
-  if p.step.Conf (.whole 0) then lowerT T p.step (.whole 0) ⟨[.own 0], S, 0⟩
-  else seqM (lowerT T p.step .none ⟨[.own 0], S + S, S⟩) (emitM (copyM S 0 S))
-
-/-- The main code of `lowerProg` into the table form. -/
-def mainT (T : FnTable) (p : Program) : LM :=
-  seqM (emitM (.block BP))
-    (seqM (lowerT T p.init .none ⟨[], p.State.size, 0⟩) (whileM (emitM .skip) (.imm 1) (stepCodeT T p)))
-
-/-- The table form of the lowered program, with each callee of the table lowered once per key. -/
-def hoistTab (T : FnTable) (p : Program) : Tab.Prog :=
-  let r := mainT T p ⟨⟨#[], ∅⟩, ∅⟩
-  ⟨nameFns r.2.t.fns.toList, r.1, FR + max p.init.slotNeed p.step.slotNeed⟩
 
 end Flat
 

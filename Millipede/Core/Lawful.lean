@@ -34,8 +34,7 @@ two facts about a struct's bytes, the last with the bundle `FieldReplaced`. `Len
 form for `deriving Data`. `CtorLaw.struct`, `CtorLaw.pair` with `pair_of_slices`, and
 `CtorLaw.tuple` with `tup_repr`, `tupOffs_bound` and `tupOffs_disj` are the constructor laws.
 `CtorLaw.untup` and `CtorLaw.pair2` transfer the tuple's law to a pair `(a, m)` and a nested pair
-`(a, (x, y))` through `pair_repr_snd` and `repr_of_pairUnit`, and `planOf_pair2` gives the nested
-pair's offsets. For
+`(a, (x, y))` through `pair_repr_snd` and `repr_of_pairUnit`. For
 sums, `head_of_sumRepr`, `Variants.reprAt_skip` and `Variants.tag_ne` feed `CtorLaw.variant` and the
 split laws, which take the facts about the sum as the bundles `SumOf`, `VariantSplit` and
 `BuildsVariant`, and the forms `CtorLaw.variantAt`, `SplitLaw.wholeAt`, `SplitLaw.unitAt` and
@@ -1036,23 +1035,6 @@ theorem CtorLaw.pair2 (u t : Ty) : CtorLaw [u, t, t] (.pair u (.pair t t)) .tupl
     | .cons a (.cons x (.cons y .nil)) =>
       exact pair_repr_snd hal2 hsz2 a (x, (y, ())) (x, y) bs
         (fun cs => pair_repr_snd hal hsz x (y, ()) y cs (fun ds => repr_of_pairUnit y ds)) hr
-
-/-- The nested pair constructor places its components at the offsets of a pair of a value and a
-pair, `0`, the second field's offset `o₁`, and `o₁` plus the inner pair's second field's offset,
-which are the offsets at which the body of a borrow of two places hands back its result and its
-two references. -/
-theorem planOf_pair2 (u t : Ty) : (planOf [u, t, t] (.pair u (.pair t t)) .tuple).1 =
-    [[0], [fieldOff (Data.shape (u.carrier × (t.carrier × t.carrier))) 1],
-      [fieldOff (Data.shape (u.carrier × (t.carrier × t.carrier))) 1 +
-        fieldOff (Data.shape (t.carrier × t.carrier)) 1]] := by
-  obtain ⟨hal, _⟩ := pairUnit_shape t
-  show [[0], [0 + alignUp (alignUp 0 u.align + u.size) (max t.align (max (Ty.pair t Ty.unit).align 1))],
-      [0 + alignUp (alignUp 0 u.align + u.size) (max t.align (max (Ty.pair t Ty.unit).align 1)) +
-        alignUp (alignUp 0 t.align + t.size) (Ty.pair t Ty.unit).align]] =
-    [[0], [alignUp (alignUp 0 u.align + u.size) (max t.align (max t.align 1))],
-      [alignUp (alignUp 0 u.align + u.size) (max t.align (max t.align 1)) +
-        alignUp (alignUp 0 t.align + t.size) t.align]]
-  rw [hal, Nat.zero_add]
 
 end Millipede.Flat
 

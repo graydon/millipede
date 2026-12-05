@@ -4,7 +4,8 @@ public import Millipede.Top.Modules
 public import Millipede.Extern.CExt
 public import Millipede.Compile.RefDef
 public import Millipede.Core.Iface
-public import Millipede.Compile.LowerPadCanon
+public import Millipede.Compile.PadStores
+public import Millipede.Compile.LowerSig
 
 @[expose] public section
 
@@ -30,7 +31,7 @@ def referentPadFree (t : Ty) : Bool :=
 
 /-- Whether the export's exit stores leave a `&mut` referent of type `t` with bytes Core fixes: it
 has no padding (`referentPadFree`), or its padding lies at fixed offsets (`Shape.padStatic`), which
-`RefDef.padExit` zeroes. An array or slice of padded elements is neither. -/
+`RModes.padExit` zeroes. An array or slice of padded elements is neither. -/
 def referentCanon (t : Ty) : Bool := referentPadFree t || t.data.shape.padStatic
 
 /-- Whether the export's exit stores leave the result of type `r` with bytes Core fixes: it has no

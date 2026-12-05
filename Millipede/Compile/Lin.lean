@@ -534,57 +534,6 @@ theorem need_call (frameModel : FrameModel) (P : Prog) (i : Nat) (fn : Fn) (hf :
     Prog.frameBytes, hf] at h₁ h₂ ⊢
   omega
 
-theorem chain_step (costModel : CostModel) (frameModel : FrameModel) (P : Prog) (b : Nat) (hP : P.CallsDown)
-    (oracle : Oracle) (s s' : State) (h : step costModel P oracle s = some s') (hc : BChain frameModel P b s.fn s.stack) :
-    BChain frameModel P b s'.fn s'.stack := by
-  unfold step at h
-  split at h
-  · cases h; exact hc
-  · split at h
-    · cases h
-    · rename_i fn hf
-      split at h
-      · cases h
-      · rename_i i hi
-        have hmem : i ∈ fn.code := List.mem_of_getElem? hi
-        cases hmo : i.memOk s.blocks s.frame with
-        | false => simp [hmo] at h
-        | true =>
-          simp only [hmo, ite_true] at h
-          clear hmo
-          cases i <;> simp only [exec, Option.some.injEq] at h
-          case call g args d =>
-            subst h
-            exact ⟨need_call frameModel P s.fn fn hf g args d hmem (hP _ _ hf _ _ _ hmem), hc⟩
-          case ret =>
-            split at h
-            · cases h
-            · rename_i a st hst
-              cases h; rw [hst] at hc; exact hc.2
-          all_goals (subst h; exact hc)
-
-/-- The stack bound. In a program whose calls go down, every state reached from `P.init start` has stack
-depth at most `P.stackBytes frameModel`, for every frame model `frameModel`. -/
-theorem depth_le (costModel : CostModel) (frameModel : FrameModel) (P : Prog) (hP : P.CallsDown)
-    (oracle : Oracle) (start : Start) (n : Nat) (s : State)
-    (h : (sem costModel P).run oracle (P.init start) n = some s) :
-    s.depth frameModel P ≤ P.stackBytes frameModel := by
-  suffices ∀ n (s₀ s : State), BChain frameModel P P.main s₀.fn s₀.stack →
-      (sem costModel P).run oracle s₀ n = some s →
-      BChain frameModel P P.main s.fn s.stack from
-    depth_le_of_bchain frameModel P P.main s (this n (P.init start) s rfl h)
-  intro n
-  induction n with
-  | zero => intro s₀ s hc h; cases h; exact hc
-  | succ n ih =>
-    intro s₀ s hc h
-    rw [Sem.run_succ] at h
-    cases hs : step costModel P oracle s₀ with
-    | none => simp [hs] at h
-    | some s₁ =>
-      simp only [hs, Option.bind_some] at h
-      exact ih s₁ s (chain_step costModel frameModel P P.main hP oracle s₀ s₁ hs hc) h
-
 theorem callMax_append (acc : List Nat) :
     ∀ (a b : List Instr), callMax acc (a ++ b) = max (callMax acc a) (callMax acc b)
   | [], b => by simp [callMax]

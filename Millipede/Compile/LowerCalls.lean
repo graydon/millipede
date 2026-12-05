@@ -15,7 +15,7 @@ never takes the address of is passed instead as a word into a slot of the callee
 result that the callee computes in tail mode `Tl.word` is returned as words, and any other result
 is left at the callee's destination. In an open run that hooks the callee (`calleeOf`), the call
 runs in one step instead, and the hook's contract `HookSound` stands for the callee's simulation
-(`MSim.hook_step`, the hooked branch of `call_sim`).
+(`MSim.hook_step`).
 
 A constructor copies each argument to its placements and then writes the tag byte. In a tail mode
 that hands back references, it writes only the first argument, because the others are the
@@ -282,27 +282,6 @@ theorem MPost.congr {α : Type} {s s' : State} {bl bl' : Blocks} {k : List Kont}
   refine ⟨hw, hcl, h3.imp id fun ⟨a, b, c, d, e, g, g', gc, gs, gl⟩ => ⟨a, b, c, d, e,
     fun x hx hl => g x hx (hl.congr hc hs hln), g', gc.trans hc, gs.trans hs, gl.trans hln⟩⟩
 
-/-- At a running hooked call in an open run, the caller's simulation may assume that the push of
-the callee's block keeps the blocks apart, since the open run's guard asserts it there. -/
-theorem MSimAt.withPushSep {α : Type} {hooks : Callee → Option CallHook} (hh : run.hooks = some hooks)
-    {name : String} {fr data : Nat} {body : Stmt} {ret : List Operand}
-    (hc : (hooks ⟨name, fr, body, ret⟩).isSome)
-    {ops : List Operand} {dst : Nat} {k₀ k : List Kont} {c₂ : Stmt} {f : Frame} {h : Heap} {w : World}
-    {cl : Nat} {Q : α → Frame → Heap → Prop} {prot pf : Nat → Prop} {r : Out α}
-    (hw : w.halted = false)
-    (H : ∀ bl' : Blocks, bl'.cur = bl.cur → bl'.saved = bl.saved → bl'.lent = bl.lent → (bl'.push data).Sep →
-      MSimAt run bl' ⟨.seq (.call name fr body ret ops dst data) c₂, k₀, f, h, w, cl, Blocks.any⟩
-        k Q prot r pf) :
-    MSimAt run bl ⟨.seq (.call name fr body ret ops dst data) c₂, k₀, f, h, w, cl, Blocks.any⟩
-      k Q prot r pf := by
-  intro bl' hbc hbs hbln
-  by_cases hp : (bl'.push data).Sep
-  · exact (H bl' hbc hbs hbln hp bl' rfl rfl rfl).mono fun _ => MPost.congr hbc hbs hbln
-  · -- the run's guard fails at the call, so the run holds vacuously from there
-    refine ReachLG.step' hw ?_
-    simp only [exec1]
-    exact ReachLG.withHookSep hh fun hs => absurd (hs hw hc) hp
-
 /-- A call of a hooked callee in an open run, in one step. The hook writes its returned words to
 `dst…` and leaves its memory and world, and the caller continues with `c₂`. The hook costs at most
 `n₁`, so the continuation may start from the caller's clock plus `n₁`.
@@ -360,32 +339,6 @@ theorem MSimAt.hook_step {β : Type} {hooks : Callee → Option CallHook} (hh : 
         fun x hx hl => (g x hx hl).trans (hm hh' x hx hl), fun x hx hp => (g' x hx hp).trans (hpf hh' x hx hp),
         gc, gs⟩
 
-/-- A variable of a plain call's callee lies in its temporary, in the `tempBytes` from `A`, or in
-its reserved bytes in the callee's region at `bp' + o`. -/
-theorem InW.paramS_ge (wp : Nat → Bool) {bp' x : Nat} : ∀ {ps : List Ty} {o A j : Nat} {W : List Bool},
-    InW ps (paramS wp bp' ps o A j) W x →
-      (A ≤ x ∧ x < A + tempBytes wp ps j) ∨ (bp' + o ≤ x ∧ x < bp' + o + ptrFrame wp ps j)
-  | _ :: _, o, A, j, W, h => by
-    simp only [paramS] at h
-    simp only [tempBytes, ptrFrame]
-    rcases h with ⟨_, h⟩ | h
-    · split at h <;> rename_i hj <;> simp only [SI.In_mk, SI.sz_mk_none, InR] at h <;>
-        simp only [hj, ite_true, ite_false, Bool.false_eq_true] <;> omega
-    · have := InW.paramS_ge wp h
-      cases hj : wp j <;> simp only [hj, ite_true, ite_false, Bool.false_eq_true] at this ⊢ <;> omega
-  | [], _, _, _, _, h => (h : False).elim
-
-theorem HoleAv.none_of {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t} {S : List SI}
-    (h : ∀ i, (S.getD i default).hole = none) : HoleAv e S :=
-  fun i H hH => by rw [h i] at hH; cases hH
-
-theorem paramS_hole (wp : Nat → Bool) (bp' : Nat) :
-    ∀ (ps : List Ty) (o A j i : Nat), ((paramS wp bp' ps o A j).getD i default).hole = none
-  | [], _, _, _, _ => rfl
-  | _ :: _, _, _, j, 0 => by simp only [paramS, List.getD_cons_zero]; split <;> rfl
-  | _ :: ts, _, _, _, i + 1 => by
-    simp only [paramS, List.getD_cons_succ]; exact paramS_hole wp bp' ts _ _ _ i
-
 theorem paramS_ext (wp : Nat → Bool) (bp' : Nat) :
     ∀ (ps : List Ty) (o A j i : Nat), ((paramS wp bp' ps o A j).getD i default).ext = none
   | [], _, _, _, _ => rfl
@@ -424,9 +377,6 @@ theorem LiveS.paramS (wp : Nat → Bool) {d n' : Nat} (hs : (bl.push d).Sep) (hn
     · exact ⟨SI.Live.own hb (by omega) (by omega),
         by simpa [hj] using (LiveS.paramS wp hs hn' ts (o + t.size) A (j + 1) (by omega) (by simpa using hA))⟩
 
-theorem VS.of_none {S : List SI} {P : Nat → Bool} (h : ∀ i, (S.getD i default).ext = none) :
-    VS S P := fun i hi => absurd (h i) hi
-
 theorem paramWords_true_length : ∀ (ps : List Ty) (j : Nat),
     (paramWords (fun _ => true) ps j).length = ps.length
   | [], _ => rfl
@@ -464,38 +414,6 @@ theorem FEnvRel.params {varTypes : List Ty} {env : Env varTypes} (wp : Nat → B
     · rw [hG i (by simp; omega)]
       simp only [paramWords, List.getD_eq_getElem?_getD]
       rw [List.getElem?_append_left (by rw [paramWords_true_length]; exact hi)]
-
-/-- A frame whose `q` slots from `FR` are moved down by one, as `shiftDown FR q` leaves it. -/
-def shiftFrame (q : Nat) (F : Frame) : Frame := fun x => if FR ≤ x ∧ x < FR + q then F (x + 1) else F x
-
-/-- `shiftDown k n` moves the `n` slots from `k + 1` down by one. -/
-theorem shiftDown_reaches {run : RunSetting} (k : Nat) : ∀ (n : Nat) (F : Frame) (h : Heap),
-    Reaches run bl (shiftDown k n) F h (fun x => if k ≤ x ∧ x < k + n then F (x + 1) else F x) h
-  | 0, F, h => Reaches.congr (Runs.skip F h).run (by funext x; simp; omega) rfl
-  | n + 1, F, h => by
-    refine Reaches.congr (Reaches.seq (Reaches.mov k (.slot (k + 1)) F h)
-      (shiftDown_reaches (k + 1) n _ h)) ?_ rfl
-    funext x
-    simp only [Frame.set, eval_slot]
-    split <;> split <;> (try split) <;> first | rfl | (exfalso; omega) | (congr 1; omega)
-
-/-- A slot-resident parameter is a word parameter. -/
-theorem paramLocs_slot (wp : Nat → Bool) :
-    ∀ (ps : List Ty) (o j i : Nat), ((paramLocs wp ps o j).getD i default).isSlot = true →
-      wp (j + i) = true
-  | [], _, _, i, h => by simp [Flat.paramLocs, Loc.isSlot] at h
-  | _ :: ts, o, j, 0, h => by
-    simp only [Flat.paramLocs, List.getD_cons_zero] at h; split at h
-    · simpa using ‹wp j = true›
-    · simp [Loc.isSlot, Loc.slot?] at h
-  | _ :: ts, o, j, i + 1, h => by
-    simp only [Flat.paramLocs, List.getD_cons_succ] at h
-    rw [show j + (i + 1) = j + 1 + i by omega]; exact paramLocs_slot wp ts _ _ i h
-
-/-- The callee's tail mode for a word result is its slot `FR + q`, above the parameters'. -/
-theorem word_ok_params {ps : List Ty} (wp : Nat → Bool) :
-    (Tl.word (FR + slotsIn (paramLocs wp ps 0 0))).Ok (allW ps) (paramLocs wp ps 0 0) :=
-  Tl.Ok.word_top _ (SlotsOk.paramLocs wp ps 0 0)
 
 /-- The frame of a callee `body` whose caller's frame is `shape` and whose own block starts at
 `base`: the caller's temporaries lie at the caller's watermark, the callee's block holds its
@@ -545,22 +463,6 @@ theorem Frame.writes_at : ∀ (f : Frame) (d : Nat) (vs : List UInt64) (j : Nat)
   | f, d, v :: vs, j + 1, h => by
     simp only [Frame.writes]
     rw [show d + (j + 1) = d + 1 + j by omega, Frame.writes_at _ _ _ j (by simpa using h)]; simp
-
-theorem retSlots_eval (f : Frame) (k n : Nat) :
-    ((retSlots k n).map (Operand.eval f)).length = n ∧
-      ∀ j, j < n → ((retSlots k n).map (Operand.eval f)).getD j 0 = f (k + j) := by
-  simp [retSlots, List.getD_eq_getElem?_getD]
-  intro j hj; simp [hj]
-
-/-- Every word of `paramWords` is a scratch slot `REXT + j'` with `j' ≥ j`. -/
-theorem paramWords_slot (wp : Nat → Bool) : ∀ (ps : List Ty) (j : Nat) (o : Operand),
-    o ∈ paramWords wp ps j → ∃ j', j ≤ j' ∧ o = .slot (REXT + j')
-  | [], _, _, h => by simp [paramWords] at h
-  | _ :: ts, j, o, h => by
-    simp only [paramWords, List.mem_append] at h
-    rcases h with h | h
-    · obtain ⟨j', h1, h2⟩ := paramWords_slot wp ts (j + 1) o h; exact ⟨j', by omega, h2⟩
-    · split at h <;> simp at h; exact ⟨j, Nat.le_refl _, h⟩
 
 /-! ## Constructors -/
 

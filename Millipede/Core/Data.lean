@@ -623,12 +623,8 @@ abbrev Ty.arr (t : Ty) (n : Nat) : Ty := ⟨Vector t.carrier n⟩
 abbrev Ty.slots (t : Ty) (n : Nat) : Ty := ⟨Slots t.carrier n⟩
 /-- The pair type. -/
 abbrev Ty.pair (a b : Ty) : Ty := ⟨a.carrier × b.carrier⟩
-/-- `Option T`. -/
-abbrev Ty.option (t : Ty) : Ty := ⟨Option t.carrier⟩
 /-- Ghost data of any Lean type. -/
 abbrev Ty.ghost (α : Type) : Ty := ⟨Ghost α⟩
-/-- A ghost index below `n`, which is a 64-bit word at run time. -/
-abbrev Ty.fin (n : Nat) : Ty := ⟨Fin n⟩
 /-- The value of a slice view of at most `n` elements of type `t`.
 
 A slice is not a type of values, so it has no `Data` instance and no value holds one. A slice is a

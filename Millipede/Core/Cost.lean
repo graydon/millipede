@@ -43,7 +43,7 @@ variable, which is mode `whole`, and such a tail atom pays no words.
 The headline theorem is `Exp.exec_sound`, which `Exp.exec_val`, `Exp.exec_world` and
 `Exp.exec_steps_le` split into its three parts for callers. Its loop case rests on
 `loopExec_sound`, which compares the instrumented loop driver with the value semantics' driver
-iteration by iteration. `Program.stepSteps_le_stepCost` and the compiler's cost proofs cite
+iteration by iteration. The compiler's cost proofs cite
 `Exp.exec_steps_le`.
 -/
 

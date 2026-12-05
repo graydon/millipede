@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerProof
 public import Millipede.Core.WfSound
+public import Millipede.Compile.Certified
 
 @[expose] public section
 
@@ -288,14 +289,6 @@ def _root_.Millipede.Place.off {varTypes : List Ty} : {t : Ty} → Place varType
 /-- A lens's target is its field: field number `index` of the structure has the target's shape. -/
 def _root_.Millipede.Lens.Aligned {s t : Ty} (l : Lens s t) : Prop :=
   ∃ fs, s.data.shape = .prod fs ∧ fs[l.index]? = some t.data.shape
-
-/-- `Lens.Aligned`, decided. -/
-def _root_.Millipede.Lens.aligned {s t : Ty} (l : Lens s t) : Bool :=
-  match s.data.shape with
-  | .prod fs => match fs[l.index]? with
-    | some sh => Shape.eqb sh t.data.shape
-    | none => false
-  | _ => false
 
 theorem _root_.Millipede.Lens.aligned_spec {s t : Ty} (l : Lens s t) (h : l.aligned = true) :
     l.Aligned := by
@@ -681,51 +674,8 @@ theorem InLive.push {bl : Blocks} {a : Nat} (d : Nat) (h : InLive bl a) : InLive
 theorem InLive.congr {b b' : Blocks} {a : Nat} (hc : b'.cur = b.cur) (hs : b'.saved = b.saved)
     (hl : b'.lent = b.lent) (h : InLive b a) : InLive b' a := Blocks.Covers.congr hc hs hl h
 
-/-- A byte of a live block lies outside the callee's block when the pushed blocks are apart. -/
-theorem outside_callee {bl : Blocks} {a d : Nat} (hs : (bl.push d).Sep) (h : InLive bl a) :
-    a < (bl.calleeBase d).toNat ∨ (bl.calleeBase d).toNat + d ≤ a := by
-  obtain ⟨blk, hm, h1, h2⟩ := h
-  have hap := (List.pairwise_cons.1 (Blocks.reach_push bl d ▸ hs.1)).1 blk hm
-  simp only [Blocks.push, Block.Apart] at hap
-  omega
-
 theorem InLive.lt {bl : Blocks} {a : Nat} (hs : bl.Sep) (h : InLive bl a) : a < 2 ^ 64 := by
   have := Blocks.Covers.le hs h; omega
-
-theorem _root_.Millipede.Blocks.Sep.of_push {bl : Blocks} {d : Nat} (hs : (bl.push d).Sep) :
-    bl.Sep := by
-  refine ⟨(List.pairwise_cons.1 (Blocks.reach_push bl d ▸ hs.1)).2, fun blk hm => hs.2 blk ?_⟩
-  rw [Blocks.reach_push]; exact List.mem_cons_of_mem _ hm
-
-/-- Filling a callee's block keeps every byte of the caller's live blocks, when the pushed blocks
-are apart and none wraps. -/
-theorem enterHeap_live {bl : Blocks} {d a : Nat} (h : Heap) (hs : (bl.push d).Sep)
-    (ha : InLive bl a) : bl.enterHeap h d (UInt64.ofNat a) = h (UInt64.ofNat a) := by
-  have ho := outside_callee hs ha
-  have hlt := ha.lt hs.of_push
-  have hcb : (bl.calleeBase d).toNat + d < 2 ^ 64 := hs.2 _ List.mem_cons_self
-  have hb := (bl.calleeBase d).toNat_lt
-  simp only [Blocks.enterHeap, Fill.initBlock]
-  rw [ite_eq_right]
-  rw [UInt64.toNat_sub, UInt64.toNat_ofNat_of_lt' (by simp only [UInt64.size]; omega)]
-  omega
-
-/-- A caller's protected byte in a live block is protected in the callee whose block of `data`
-bytes the call pushes, when the callee's destination lies in its block and its writable storage
-lies in its block or in the caller's writable storage. The call site supplies these two facts. -/
-theorem callee_prot {bl : Blocks} {data bp n cap d sz n' d' sz' a : Nat}
-    {varTypes varTypes' : List Ty} {S S' : List SI} {W W' : List Bool}
-    (hp : Prot bp n cap d sz varTypes S W a) (hl : InLive bl a) (hs : (bl.push data).Sep)
-    (hd : d' + sz' ≤ data)
-    (hW : ∀ x, InW varTypes' S' W' x → InW varTypes S W x ∨
-      InR (bl.push data).cur.base.toNat data x) :
-    Prot (bl.push data).cur.base.toNat n' data d' sz' varTypes' S' W' a := by
-  have ho := outside_callee hs hl
-  simp only [Blocks.push] at hW ⊢
-  refine ⟨by omega, fun h => by simp only [InR] at h; omega, fun h => ?_⟩
-  rcases hW a h with h | h
-  · exact hp.2.2 h
-  · simp only [InR] at h; omega
 
 /-- The frame of a function whose variables have the types `varTypes` lies in memory as the layout
 invariant says, at the start of the running block of `bl` and inside it, with the live blocks of

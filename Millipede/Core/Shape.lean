@@ -547,14 +547,6 @@ def zeroFlagged : List Bool → List UInt8 → List UInt8
   | _ :: _, [] => []
   | f :: fs, b :: bs => (if f then 0 else b) :: zeroFlagged fs bs
 
-/-- Byte `i` of `zeroFlagged bits bs` is zero when flag `i` is set and byte `i` of `bs` otherwise. -/
-theorem zeroFlagged_getD : ∀ (bits : List Bool) (bs : List UInt8) (i : Nat),
-    (zeroFlagged bits bs)[i]?.getD 0 = if bits[i]?.getD false then 0 else bs[i]?.getD 0
-  | [], bs, i => by simp [zeroFlagged]
-  | _ :: _, [], i => by simp [zeroFlagged]
-  | f :: fs, b :: bs, 0 => by simp [zeroFlagged]
-  | f :: fs, b :: bs, i + 1 => by simp [zeroFlagged, zeroFlagged_getD fs bs i]
-
 @[simp] theorem zeroFlagged_nil_right : ∀ bits : List Bool, zeroFlagged bits [] = []
   | [] => rfl
   | _ :: _ => rfl
@@ -564,31 +556,5 @@ theorem zeroFlagged_getD : ∀ (bits : List Bool) (bs : List UInt8) (i : Nat),
   | [], _ => rfl
   | _ :: _, [] => rfl
   | _ :: fs, _ :: bs => by simp [zeroFlagged, zeroFlagged_length fs bs]
-
-/-- Zeroing by the flags of a concatenation zeroes each part of the bytes by its own flags. -/
-theorem zeroFlagged_append : ∀ (A B : List Bool) (bs : List UInt8),
-    zeroFlagged (A ++ B) bs = zeroFlagged A (bs.take A.length) ++ zeroFlagged B (bs.drop A.length)
-  | [], B, bs => by simp [zeroFlagged]
-  | _ :: _, B, [] => by simp
-  | f :: A, B, b :: bs => by simp [zeroFlagged, zeroFlagged_append A B bs]
-
-/-- No flag set keeps every byte. -/
-theorem zeroFlagged_false : ∀ (bits : List Bool) (bs : List UInt8), (∀ b ∈ bits, b = false) →
-    zeroFlagged bits bs = bs
-  | [], _, _ => rfl
-  | _ :: _, [], _ => rfl
-  | f :: fs, b :: bs, h => by
-    simp only [zeroFlagged, h f List.mem_cons_self, Bool.false_eq_true, ite_false,
-      zeroFlagged_false fs bs fun x hx => h x (List.mem_cons_of_mem _ hx)]
-
-/-- Every flag set, over at least as many flags as bytes, zeroes every byte. -/
-theorem zeroFlagged_true : ∀ (bits : List Bool) (bs : List UInt8), (∀ b ∈ bits, b = true) →
-    bs.length ≤ bits.length → zeroFlagged bits bs = List.replicate bs.length 0
-  | [], [], _, _ => rfl
-  | [], _ :: _, _, h => by simp at h
-  | _ :: _, [], _, _ => rfl
-  | f :: fs, b :: bs, h, hl => by
-    simp only [zeroFlagged, h f List.mem_cons_self, ite_true, List.length_cons, List.replicate_succ,
-      zeroFlagged_true fs bs (fun x hx => h x (List.mem_cons_of_mem _ hx)) (by simp at hl; omega)]
 
 end Millipede

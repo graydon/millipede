@@ -1,9 +1,9 @@
 module
 
-public import Millipede.Compile.LowerSig
+public import Millipede.Top.ModFrontL
 public import Millipede.Core.StackSig
 public import Tests.LibProgram
-meta import Millipede.Compile.LowerSig
+meta import Millipede.Top.ModFrontL
 meta import Millipede.Core.StackSig
 meta import Tests.LibProgram
 
@@ -54,7 +54,7 @@ def ok (targets : List CallTarget) : Bool :=
 /-- The function `sub` of the module made from its body under the convention `c`, from an empty
 table. -/
 def subFn (c : SigConv) : Option Tab.Fn :=
-  let r := addFnSig [] [] ⟨"sub", c⟩ subBody ⟨⟨#[], ∅⟩, ∅⟩
+  let r := Mod.addFn [] ⟨"sub", c⟩ (s := sig2) none subBody ⟨⟨#[], ∅⟩, ∅⟩
   r.2.t.fns[r.1]?
 
 /-- `sub` under a convention that returns its result through memory. -/
@@ -79,15 +79,9 @@ def storesFR : Tab.Stmt → Bool
 
 -- the addressed word parameter arrives in slot `FR` and the entry stores it to its own bytes
 #guard !addrBody.wordParam 0
-#guard ((addFnSig [] [] ⟨"addr", SigConv.ofTypes [.u64] .u64⟩ addrBody ⟨⟨#[], ∅⟩, ∅⟩).2.t.fns[0]?.map
+#guard ((Mod.addFn [] ⟨"addr", SigConv.ofTypes [.u64] .u64⟩ (s := sig1) none addrBody ⟨⟨#[], ∅⟩, ∅⟩).2.t.fns[0]?.map
   (storesFR ·.body)) == some true
 -- a parameter the body keeps in its slot is not stored
-#guard ((addFnSig [] [] subTarget subBody ⟨⟨#[], ∅⟩, ∅⟩).2.t.fns[0]?.map (storesFR ·.body)) == some false
-
-/-- Each call of `twice` counts the 64 stack bytes that the environment gives `sub`. -/
-example (frameModel : FrameModel) : twiceBody.stackBytesSig frameModel (.cons 64 .nil) = 64 := rfl
-
-/-- Without the environment, a call by signature counts nothing. -/
-example (frameModel : FrameModel) : twiceBody.stackBytes frameModel = 0 := rfl
+#guard ((Mod.addFn [] subTarget (s := sig2) none subBody ⟨⟨#[], ∅⟩, ∅⟩).2.t.fns[0]?.map (storesFR ·.body)) == some false
 
 end Millipede.Tests.LowerSig

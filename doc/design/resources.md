@@ -15,10 +15,9 @@ is evaluated for a report. The table lists the quantities.
 | `size T` | the bytes a value of type `T` occupies, from its layout |
 | size expression | a capacity or loop bound: a literal, a `Nat` constant, a slice's length `s.len`, or arithmetic of these |
 | `Exp.cost costModel hb e` | the steps of term `e`, under a cost model `costModel`, with its value delivered in mode `hb` |
-| `Exp.stackBytes frameModel e` | the stack used by the calls inside `e`, under a frame model `frameModel` |
+| `Exp.ownStackBytes frameModel e` | the stack used by the calls inside `e`, under a frame model `frameModel` |
 | `Exp.ownData e` | the bytes of the data block of an activation that runs `e` |
 | `Program.stackOwn frameModel` | the stack bound of a program, frames and data blocks together |
-| `Program.footprint` | the bytes of the root plus the values bound at once by `init` or `step` |
 
 A cost model `costModel` holds one number for each kind of construct, such as a primitive operation, a
 call or a loop iteration. A construct that copies a value also pays a number per 64-bit word of
@@ -51,15 +50,11 @@ Every activation keeps the values that live in memory in a data block in its own
 the copies of its calls' arguments and results. The stack bound of a program, `p.stackOwn
 frameModel`, is the frame of `main`, `main`'s data block rounded up to whole words, and the deepest
 chain of calls, where each callee is charged its frame and its whole block rounded up to whole
-words. `main`'s block holds the root, so the bound covers the root and every value in memory. The bound is looser than `p.stackBytes
-frameModel`, the bound of frames alone, by the data blocks, because it covers the values that a
-separate data region used to hold, and `stackBytes_le_stackOwn` proves the order.
+words. `main`'s block holds the root, so the bound covers the root and every value in memory.
 
 The reactor semantics counts the steps of the path a step takes, `p.stepSteps oracle costModel k`, and
-`p.stepCost` bounds them. `Exp.CostWithin e costModel hb C` says that every run of `e` from an environment
-`env` takes at most `C env` steps, and a call is charged its callee's contract at its arguments.
-The static cost is such a contract, and a function may be given a smaller one that depends on its
-arguments. `mp cost f ≤ C := proof` proves the cost contract `f.cost`, in which `C` may mention
+`p.stepCost` bounds them. A function may be given a cost contract smaller than its static cost, which
+depends on its arguments. `mp cost f ≤ C := proof` proves the cost contract `f.cost`, in which `C` may mention
 the parameters of `f`, the cost model and `result`, and a caller cites it for the steps of a call.
 `scan` of the HTTP server has one, by the bytes from `lo` to `hi`.
 
@@ -136,8 +131,8 @@ references with allocation off, and the weight is the latter.
 
 ## Three kinds of statement
 
-The first kind is computed and proved automatically for every term. The cost, the stack bound
-and the footprint are computed from syntax. An instrumented semantics follows the path a run
+The first kind is computed and proved automatically for every term. The cost and the stack bound
+are computed from syntax. An instrumented semantics follows the path a run
 actually takes and counts its steps, and `Exp.exec_sound` shows that the steps are at most the
 cost on every run.
 
@@ -156,7 +151,7 @@ contract need not mention it.
 ## Reports
 
 For a closed program, the figures are the bytes of the
-root, the footprint, the entry function's data block, the stack bound and the instructions allowed per
+root, the entry function's data block, the stack bound and the instructions allowed per
 reactor step on each target, and the size of the compiled image. The stack bound is also written
 into the image, as the stack size the program asks the kernel for.
 
@@ -171,8 +166,8 @@ is built. See [../open-claims.md](../open-claims.md).
 | item | location |
 |---|---|
 | `CostModel`, `Exp.cost`, `Exp.exec`, `Exp.exec_sound` | Millipede/Core/Cost.lean |
-| `FrameModel`, `Exp.stackBytes`, `Exp.ownData`, `Exp.stackOwn`, `Exp.footprint` | Millipede/Core/Stack.lean |
-| `Exp.CostWithin`, `Exp.costSum`, `Exp.exec_steps_le_costSum` | Millipede/Core/CostContract.lean, Millipede/Core/CostSum.lean |
-| `Program.stackOwn`, `Program.mainData`, `Program.footprint`, `Program.stepCost` | Millipede/Core/Program.lean |
+| `FrameModel`, `Exp.ownData`, `Exp.ownStackBytes` | Millipede/Core/Stack.lean |
+| `Exp.costSum`, `Exp.exec_steps_le_costSum` | Millipede/Core/CostContract.lean, Millipede/Core/CostSum.lean |
+| `Program.stackOwn`, `Program.mainData`, `Program.stepCost` | Millipede/Core/Program.lean |
 | the machine's stack within the image's request, `ModuleStack.Statement` (open) | Millipede/Top/ModuleBounds.lean |
 | figures for the example programs | [../measurements.md](../measurements.md) |

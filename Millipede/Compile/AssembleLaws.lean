@@ -267,26 +267,6 @@ theorem resolveAt_size (hl : asm.Laws) {refAddr : Ref → Option UInt64} :
     simp only [List.length_append, List.length_cons, seqSize, hl.resolve_size _ _ _ _ _ h₁ he,
       this.1, this.2, and_self]
 
-/-- The code of the first `k` resolved instructions has the size of the first `k` symbolic
-ones, and instruction `k` follows it. -/
-theorem resolveAt_split (hl : asm.Laws) {refAddr : Ref → Option UInt64} :
-    ∀ (is : List A.SInstr) (a : UInt64) (ins : List A.isa.Instr) (code : List UInt8),
-      resolveAt A refAddr a is = some ins → encodeAll A.isa ins = some code →
-      ∀ k (hk : k < ins.length), ∃ pre e post, A.isa.encode ins[k] = some e ∧
-        code = pre ++ e ++ post ∧ pre.length = seqSize A (is.take k)
-  | [], _, ins, code, h, _, k, hk => by cases h; simp at hk
-  | i :: is, a, ins, code, h, hc, k, hk => by
-    obtain ⟨i', is', h₁, h₂, rfl⟩ := resolveAt_cons_inv h
-    obtain ⟨e, es, he, hes, rfl⟩ := encodeAll_cons_inv hc
-    cases k with
-    | zero => exact ⟨[], e, es, he, rfl, by simp [seqSize]⟩
-    | succ k =>
-      obtain ⟨pre, e', post, he', rfl, hpre⟩ :=
-        resolveAt_split hl is _ is' es h₂ hes k (by simp at hk; omega)
-      refine ⟨e ++ pre, e', post, he', by simp, ?_⟩
-      simp only [List.length_append, hpre, List.take_succ_cons, seqSize,
-        hl.resolve_size _ _ _ _ _ h₁ he]
-
 /-- After the relocations, each function's bytes are its resolved code. -/
 theorem asmFns_spec (hl : asm.Laws) {ex : List String} {symTab : String → Option UInt64}
     {base : UInt64} {N : Nat} (hw : base.toNat + N < 2 ^ 64) :
@@ -356,19 +336,6 @@ theorem assembleObj_inv {ex : List String} {P : Prog A} {obj : Obj}
     · cases h
   · cases h
 
-/-- The symbols of an assembled object have distinct names. -/
-theorem assembleObj_names {ex : List String} {P : Prog A} {obj : Obj}
-    (h : assembleObj asm ex P = .ok obj) : (obj.symbols.map (·.name)).Nodup := by
-  simp only [assembleObj, bind, Except.bind] at h
-  split at h
-  · cases h
-  simp only [pure, Except.pure] at h
-  split at h
-  · split at h
-    · rename_i hn; cases h; simpa [Link.namesNodup] using hn
-    · cases h
-  · cases h
-
 /-- The assembler law. For any placement `base` of `.text` that does not wrap around the address
 space and any symbol assignment `symTab`, once the relocations are applied, the bytes at each
 function's symbol are exactly that function's code resolved at that address. -/
@@ -388,34 +355,6 @@ theorem assembleObj_text (hl : asm.Laws) {ex : List String} {P : Prog A} {obj : 
   obtain ⟨o, code, hs, hb, hp⟩ := hf f hfm
   exact ⟨o, code, List.mem_append_left _ (List.mem_append_left _ hs), hb, hp⟩
 
-/-- After relocation, decoding `.text` at the offset from `f`'s symbol of instruction `k` of `f`
-yields that instruction, resolved at its address. -/
-theorem assembleObj_decode (hl : asm.Laws) {ex : List String} {P : Prog A} {obj : Obj}
-    (h : assembleObj asm ex P = .ok obj) :
-    ∃ text, obj.sections[textSec]? = some ⟨".text", .text, asm.align, text, 0⟩ ∧
-      ∀ (symTab : String → Option UInt64) (base : UInt64) (X : List UInt8),
-        base.toNat + text.length < 2 ^ 64 → applyRelocs symTab base textSec obj.relocs text = some X →
-        ∀ f ∈ P.funs, ∃ (o : Nat) (ins : List A.isa.Instr),
-          (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ obj.symbols ∧
-          f.resolve symTab (base + UInt64.ofNat o) = some ins ∧ ins.length = f.code.length ∧
-          ∀ k (hk : k < ins.length), ∃ e, A.isa.encode ins[k] = some e ∧
-            A.isa.decode (X.drop (o + seqSize A (f.code.take k))) = some (ins[k], e.length) := by
-  obtain ⟨text, hsec, _, hlaw⟩ := assembleObj_text hl h
-  refine ⟨text, hsec, fun symTab base X hw hX f hf => ?_⟩
-  obtain ⟨o, code, hs, hb, hp⟩ := (hlaw symTab base X hw hX).2 f hf
-  simp only [Fn.bytes] at hb
-  cases hr : f.resolve symTab (base + UInt64.ofNat o) with
-  | none => rw [hr] at hb; cases hb
-  | some ins =>
-    rw [hr] at hb
-    refine ⟨o, ins, hs, hr, (resolveAt_size hl _ _ _ _ hr hb).2, fun k hk => ?_⟩
-    obtain ⟨pre, e, post, he, rfl, hpre⟩ := resolveAt_split hl _ _ _ _ hr hb k hk
-    obtain ⟨t, ht⟩ := hp
-    refine ⟨e, he, ?_⟩
-    rw [← hpre, ← List.drop_drop, ← ht]
-    simp only [List.append_assoc, List.drop_left]
-    exact hl.isa.decode_encode _ _ _ he
-
 /-! ## The objects of a program -/
 
 /-- Object `o`, number `j` of `objs`, is the part `Q` of a program assembled with some exports. -/
@@ -430,12 +369,5 @@ structure ObjectsOf (asm : Assembler A) (P : Prog A) (objs : List Obj) : Prop wh
   data : ∀ d ∈ P.data, ∃ Q j o, PartObj asm objs Q j o ∧ d ∈ Q.data
   bss : ∀ b ∈ P.bss, ∃ Q j o, PartObj asm objs Q j o ∧ b ∈ Q.bss
   names : (objs.flatMap fun o => o.symbols.map (·.name)).Nodup
-
-/-- The object of a whole program is an object of it. -/
-theorem objectsOf_assemble {P : Prog A} {obj : Obj} (h : assemble asm P = .ok obj) :
-    ObjectsOf asm P [obj] := by
-  have hp : PartObj asm [obj] P 0 obj := ⟨rfl, _, h⟩
-  exact ⟨fun f hf => ⟨P, 0, obj, hp, hf⟩, fun d hd => ⟨P, 0, obj, hp, hd⟩,
-    fun b hb => ⟨P, 0, obj, hp, hb⟩, by simpa using assembleObj_names h⟩
 
 end Millipede.Asm

@@ -1,9 +1,9 @@
 module
 
 public import Millipede.Core.StackOracle
-public import Millipede.Compile.OwnData
+public import Millipede.Compile.Lower
 meta import Millipede.Core.StackOracle
-meta import Millipede.Compile.OwnData
+meta import Millipede.Compile.Lower
 
 @[expose] public section
 

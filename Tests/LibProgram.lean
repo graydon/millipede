@@ -12,7 +12,7 @@ A library program calls `sub x y`, which is `x - y`, and `twice x`, which calls 
 name. Its root starts at 50, and each step applies `twice` and then subtracts 1 with `sub`, so after
 `n` steps the root is `50 - 3 * n`. The closed program, whose calls carry their callees' bodies,
 computes the same roots, checked by `decide` because closing runs in the kernel. The closed `init`
-and `step` call nothing by name. The theorem `closed_run` gives the same equality for every oracle.
+and `step` call nothing by name.
 
 A seeded bug closes the step with a closure that drops the calls inside `twice`, so its closed body
 returns its argument. The closed step then gives a different root, which the comparison catches.
@@ -52,7 +52,6 @@ def oracle₀ : Oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩
 
 example : (prog.run oracle₀ 4).root = (38 : UInt64) := rfl
 example : (prog.closed.run oracle₀ 4).root = (38 : UInt64) := rfl
-example (oracle : Oracle) (n : Nat) : prog.closed.run oracle n = prog.run oracle n := prog.closed_run oracle n
 
 /-- The calls by name left in a closed term, which closing removes. -/
 def callsByName : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat

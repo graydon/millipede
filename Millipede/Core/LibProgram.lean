@@ -15,17 +15,12 @@ callee's body.
 
 The closed program `p.closed` replaces each call by name with a call that carries its callee's body.
 A `Closure fnSigs` holds one closed body per member of `fnSigs`, and `FLib.closure` builds it from
-the library, each body closed under the closures of the bodies before it. The closed program runs as
-the library program does, by `LibProgram.closed_run`, and it is `Safe` when the library program is,
-by `LibProgram.closed_safe`, so the compiler of closed programs compiles a library program through
-`p.closed`.
+the library, each body closed under the closures of the bodies before it.
 
 ## Theorem map
 
-`Exp.close_denote` and `Exp.close_safe` relate a closed term to the term under the meaning of the
-closed bodies, and `FLib.closure_sem` and `FLib.closure_safe` say that the closed bodies mean what
-the library means and meet their obligations. The headline theorems `LibProgram.closed_run`,
-`LibProgram.closed_events` and `LibProgram.closed_safe` follow from these four.
+`Exp.close_denote` relates a closed term to the term under the meaning of the closed bodies, and
+`FLib.closure_sem` says that the closed bodies mean what the library means.
 -/
 
 namespace Millipede
@@ -133,20 +128,6 @@ theorem Exp.close_denote {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes 
     ∀ (env : Env varTypes) (w : World), (e.close K).denote oracle .nil env w = e.denote oracle (K.sem oracle) env w := by
   induction e <;> intro env w <;> simp only [Exp.close, Exp.denote, Closure.sem_get, *]
 
-/-- A term that meets its obligations under the meaning of closed bodies that meet theirs closes
-to a term that meets its obligations. -/
-theorem Exp.close_safe (hK : K.Safe oracle) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
-    ∀ (env : Env varTypes) (w : World), e.safe oracle (K.sem oracle) env w → (e.close K).safe oracle .nil env w := by
-  induction e <;> intro env w h
-  case call m args => exact hK m _ w h
-  case callRef m args k ih =>
-    simp only [Exp.close, Exp.safe, Closure.sem_get] at h ⊢
-    exact ⟨h.1, h.2.1, fun env' w' hr => hK m env' w' hr, ih _ _ h.2.2⟩
-  all_goals simp only [Exp.close, Exp.safe, Exp.close_denote] at h ⊢
-  case loop ihc ihb ihk =>
-    exact ⟨loopSafe_imp _ _ _ _ _ _ (fun _ _ _ h => ihc _ _ h) (fun _ _ _ h => ihb _ _ h) _ _ _ _
-      h.1, ihk _ _ h.2⟩
-  all_goals grind
 end
 
 /-! ## The closure of a library -/
@@ -164,21 +145,6 @@ theorem FLib.closure_sem (oracle : Oracle) {fnSigs : List FSig} (L : FLib [] fnS
   | nil => rfl
   | cons L n s ρ b ih =>
     simp only [FLib.closure, Closure.sem, FLib.sem, Exp.close_denote, Closure.sem_pull, ih]
-
-/-- The closed bodies of a library whose bodies meet their obligations meet theirs. -/
-theorem FLib.closure_safe (oracle : Oracle) {fnSigs : List FSig} (L : FLib [] fnSigs) (hL : L.Safe oracle .nil) :
-    L.closure.Safe oracle := by
-  induction L with
-  | nil => intro s m; cases m
-  | cons L n s ρ b ih =>
-    have hK := ih hL.1
-    intro s' m env w h
-    cases m with
-    | here =>
-      refine Exp.close_safe oracle _ (hK.pull ρ) b env w ?_
-      rw [Closure.sem_pull, FLib.closure_sem]
-      exact hL.2 env w h
-    | there m => exact hK m env w h
 
 /-! ## Library programs -/
 
@@ -219,26 +185,6 @@ every step meet theirs, for every oracle. -/
 def Safe (p : LibProgram) : Prop :=
   ∀ oracle : Oracle, p.lib.Safe oracle .nil ∧ p.init.safe oracle (p.lib.sem oracle .nil) .nil World.init ∧
     ∀ n, p.step.safe oracle (p.lib.sem oracle .nil) (.cons (p.run oracle n).root .nil) (p.run oracle n).world
-
-/-- The closed program runs as the library program does. -/
-theorem closed_run (p : LibProgram) (oracle : Oracle) (n : Nat) : p.closed.run oracle n = p.run oracle n := by
-  induction n with
-  | zero => simp only [Program.run, closed, run, Exp.close_denote, FLib.closure_sem]
-  | succ n ih => simp only [Program.run, closed, run, Exp.close_denote, FLib.closure_sem, ← ih]
-
-/-- The closed program has the library program's event trace. -/
-theorem closed_events (p : LibProgram) (oracle : Oracle) : p.closed.events oracle = p.events oracle := by
-  funext n; simp only [Program.events, events, closed_run]
-
-/-- The closed program of a safe library program is safe. -/
-theorem closed_safe {p : LibProgram} (h : p.Safe) : p.closed.Safe := by
-  intro oracle
-  obtain ⟨hL, hi, hs⟩ := h oracle
-  have hK := FLib.closure_safe oracle p.lib hL
-  refine ⟨Exp.close_safe oracle _ hK p.init _ _ ?_, fun n => ?_⟩
-  · rw [FLib.closure_sem]; exact hi
-  · rw [closed_run]
-    exact Exp.close_safe oracle _ hK p.step _ _ (by rw [FLib.closure_sem]; exact hs n)
 
 end LibProgram
 

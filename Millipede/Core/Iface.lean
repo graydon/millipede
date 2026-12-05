@@ -38,9 +38,7 @@ charged the smaller of the interface's cost bound at its arguments and its ceili
 
 `IfaceDecl.Implies` relates an exporter's interface to an importer's view of it, and the link
 proof uses it; `IfaceDecl.Implies.refl` says that an interface implies itself.
-`FnDef.conv_ofTypes` and `RefDef.conv_ofModes` say that the body's convention is the types' when
-the body keeps exactly the word parameters in frame slots and returns exactly the word results in
-words. `MpDef.LSafe.Statement` is the open safety of a body that calls by signature, under every
+`MpDef.LSafe.Statement` is the open safety of a body that calls by signature, under every
 environment that meets the callees' postconditions.
 -/
 
@@ -76,14 +74,6 @@ the result pointer. -/
 def RetWay.ofValue (r : Ty) : RetWay :=
   if Flat.refWordRet r || r.size == 0 then .words else .ptr
 
-/-- A `Result ε α` that frame slots can hold (`Ty.slotSum`) and that has at most two words comes
-back in words, as C returns a two-word value in two registers. Such a sum is a slot type, which
-is what `RetWay.ofValue` asks. -/
-theorem RetWay.ofValue_slotSum {ε α : Ty} (h : Ty.slotSum ε α = true)
-    (hn : (Ty.result ε α).slotN ≤ 2) : RetWay.ofValue (Ty.result ε α) = .words := by
-  simp only [Ty.slotSum, Bool.and_eq_true] at h
-  simp [RetWay.ofValue, Flat.refWordRet, h.1.1.1, hn]
-
 /-- The convention of a function with parameters of types `params`, all passed by value, and result
 type `ret`, read from the types alone. A parameter is a word when `Ty.wordAt` says so and otherwise
 the address of a copy that the caller makes, and the result comes back by `RetWay.ofValue`. -/
@@ -94,32 +84,10 @@ def SigConv.ofTypes (params : List Ty) (ret : Ty) : SigConv :=
     RetWay.ofValue ret, ret.size⟩
 
 /-- The convention of a function with parameter modes `modes` and declared result type `ret`, read
-from the types and modes alone. It is `RefDef.conv` with `Ty.wordAt` in place of the body's choice
-of word parameters. -/
+from the types and modes alone, with `Ty.wordAt` choosing the word parameters. -/
 def SigConv.ofModes {params outs : List Ty} (modes : RModes params outs) (ret : Ty) : SigConv :=
   ⟨modes.convKinds (Ty.wordAt params) 0, modes.convSizes (Ty.wordAt params) 0, RetWay.ofRef ret,
     ret.size⟩
-
-/-- The convention that `FnDef.conv` reads from a body is the one the types give, when the body
-keeps exactly the parameters that `Ty.wordAt` names in frame slots and returns in words exactly the
-results that `RetWay.ofValue` returns in words. The proof rewrites the two body tests by their type
-form and splits on the result test. -/
-theorem FnDef.conv_ofTypes (f : FnDef) (hp : ∀ j, f.body.wordParam j = Ty.wordAt f.params j)
-    (hr : f.body.wordRet = (Flat.refWordRet f.ret || f.ret.size == 0)) :
-    f.conv = SigConv.ofTypes f.params f.ret := by
-  simp only [FnDef.conv, SigConv.ofTypes, hp, hr, RetWay.ofValue]
-  by_cases h : (Flat.refWordRet f.ret || f.ret.size == 0) = true
-  · simp only [h, ite_true]
-  · simp only [h, Bool.false_eq_true, ite_false]
-    simp only [Bool.or_eq_true, beq_iff_eq, not_or] at h
-    simp [Nat.pos_of_ne_zero h.2]
-
-/-- The convention that `RefDef.conv` reads from a body is the one the types and modes give, when
-the body keeps exactly the parameters that `Ty.wordAt` names in frame slots. -/
-theorem RefDef.conv_ofModes (d : RefDef) (hp : ∀ j, d.body.wordParam j = Ty.wordAt d.params j) :
-    d.conv = SigConv.ofModes d.modes d.ret := by
-  have hfun : d.body.wordParam = Ty.wordAt d.params := funext hp
-  simp only [RefDef.conv, SigConv.ofModes, hfun]
 
 /-! ## Bounds over the arguments -/
 

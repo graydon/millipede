@@ -17,16 +17,14 @@ charged the `costSum` of its body, and a call by name is charged its callee's bo
 
 `Exp.SumWithin oracle S costModel C σ e` says that every call that `σ` summarises takes at most its
 summary, from arguments that meet the callee's precondition, and `Exp.exec_steps_le_costSum` then
-bounds every run of `e` that meets its obligations by `e.costSum costModel C σ`. A callee's
-`CostWithin` contract gives the condition at its call sites.
+bounds every run of `e` that meets its obligations by `e.costSum costModel C σ`.
 
 ## Theorem map
 
 The headline theorem is `Exp.exec_steps_le_costSum`. It follows the proof of `Exp.exec_sound`,
 with `loopExec_steps_safe` for loops and the hypothesis `SumWithin` at each summarised call.
-`Exp.costSum_none` relates `costSum` to the static cost, and `Exp.costSum_at_of_mentions`,
-`Exp.costSum_at_mono`, `Exp.costSum_at_add` and `Exp.sumWithin_at_of_mentions` say how `costSum`
-and `SumWithin` depend on the summary of one name.
+`Exp.costSum_at_of_mentions` says that `costSum` does not depend on the summary of a name the
+term does not mention.
 -/
 
 namespace Millipede
@@ -99,11 +97,6 @@ def Exp.costSum (costModel : CostModel) (calleeCosts : CostEnv fnSigs) (summary 
       n * (costModel.iter + s.words * costModel.word + c.costSum costModel calleeCosts summary .copy + body.costSum costModel calleeCosts summary (Hb.of !ts.isEmpty)) +
       k.costSum costModel calleeCosts summary hb.up
 
-/-- With nothing summarised, `costSum` is the static cost. -/
-theorem Exp.costSum_none (costModel : CostModel) {varTypes : List Ty} {t : Ty} (hb : Hb) (e : Exp fnSigs varTypes t) :
-    e.costSum costModel calleeCosts (fun _ => none) hb = e.cost costModel calleeCosts hb := by
-  induction e generalizing hb <;> simp_all [Exp.costSum, Exp.cost]
-
 /-- Whether a call whose site has `base` equal to `n` occurs in a term or in the body of a call it
 makes. -/
 def Exp.mentions (base : String → String) (n : String) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
@@ -130,19 +123,6 @@ theorem Exp.costSum_at_of_mentions (costModel : CostModel) (base : String → St
     e.costSum costModel calleeCosts (.at base n c) hb = e.cost costModel calleeCosts hb := by
   induction e generalizing hb <;> simp_all [Exp.mentions, Exp.costSum, Exp.cost]
 
-/-- `costSum` grows with the charge of the calls of `n`. -/
-theorem Exp.costSum_at_mono (costModel : CostModel) (base : String → String) (n : String) {c c' : Nat}
-    (h : c ≤ c') {varTypes : List Ty} {t : Ty} (hb : Hb) (e : Exp fnSigs varTypes t) :
-    e.costSum costModel calleeCosts (.at base n c) hb ≤ e.costSum costModel calleeCosts (.at base n c') hb := by
-  induction e generalizing hb with
-  | @loop _ ts s _ m cs init cd body k ihc ihb ihk =>
-    simp only [Exp.costSum]
-    have := Nat.mul_le_mul_left m (Nat.add_le_add
-      (Nat.add_le_add_left (ihc .copy) (costModel.iter + s.words * costModel.word)) (ihb (Hb.of !ts.isEmpty)))
-    have := ihk hb.up
-    omega
-  | _ => simp_all [Exp.costSum] <;> (try split) <;> grind
-
 /-- The most calls of `n` that one run of a term can make, with a loop's count multiplying its
 body's. -/
 def Exp.occ (base : String → String) (n : String) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
@@ -162,41 +142,6 @@ def Exp.occ (base : String → String) (n : String) : {varTypes : List Ty} → {
   | _, _, .callRef _ _ k => k.occ base n
   | _, _, .loop m _ _ c body k => m * (c.occ base n + body.occ base n) + k.occ base n
   | _, _, _ => 0
-
-/-- Raising the charge of the calls of `n` by `δ` raises `costSum` by at most `δ` for each of them
-that a run can make. -/
-theorem Exp.costSum_at_add (costModel : CostModel) (base : String → String) (n : String) (c δ : Nat)
-    {varTypes : List Ty} {t : Ty} (hb : Hb) (e : Exp fnSigs varTypes t) :
-    e.costSum costModel calleeCosts (.at base n (c + δ)) hb ≤ e.costSum costModel calleeCosts (.at base n c) hb + e.occ base n * δ := by
-  induction e generalizing hb with
-  | @loop _ ts s _ m cs init cc body k ihc ihb ihk =>
-    simp only [Exp.costSum, Exp.occ]
-    have h1 := Nat.mul_le_mul_left m (Nat.add_le_add
-      (Nat.add_le_add_left (ihc .copy) (costModel.iter + s.words * costModel.word)) (ihb (Hb.of !ts.isEmpty)))
-    have := ihk hb.up
-    simp only [Nat.mul_add, Nat.add_mul, Nat.mul_assoc] at h1 this ⊢
-    omega
-  | ite _ e₁ e₂ ih₁ ih₂ =>
-    simp only [Exp.costSum, Exp.occ]
-    have := ih₁ hb; have := ih₂ hb
-    have := Nat.mul_le_mul_right δ (Nat.le_max_left (e₁.occ base n) (e₂.occ base n))
-    have := Nat.mul_le_mul_right δ (Nat.le_max_right (e₁.occ base n) (e₂.occ base n))
-    omega
-  | match_ _ e₁ e₂ ih₁ ih₂ =>
-    simp only [Exp.costSum, Exp.occ]
-    have := ih₁ hb.up; have := ih₂ hb.up
-    have := Nat.mul_le_mul_right δ (Nat.le_max_left (e₁.occ base n) (e₂.occ base n))
-    have := Nat.mul_le_mul_right δ (Nat.le_max_right (e₁.occ base n) (e₂.occ base n))
-    omega
-  | case _ _ e₁ e₂ ih₁ ih₂ =>
-    simp only [Exp.costSum, Exp.occ]
-    have := ih₁ hb.up; have := ih₂ hb.up
-    have := Nat.mul_le_mul_right δ (Nat.le_max_left (e₁.occ base n) (e₂.occ base n))
-    have := Nat.mul_le_mul_right δ (Nat.le_max_right (e₁.occ base n) (e₂.occ base n))
-    omega
-  | _ =>
-    simp only [Exp.costSum, Exp.occ, CostSummary.charge_at, Nat.add_mul] at * <;> (try split) <;>
-      (try simp only [Nat.one_mul] at *) <;> (try split at *) <;> grind
 
 /-- Every call that `summary` summarises takes at most its summary, from arguments that meet the
 callee's precondition. -/
@@ -224,13 +169,6 @@ def Exp.SumWithin (oracle : Oracle) (calleeSems : FEnv fnSigs) (costModel : Cost
   | _, _, .callRef _ _ k => k.SumWithin oracle calleeSems costModel calleeCosts summary
   | _, _, .loop _ _ _ cd body k => cd.SumWithin oracle calleeSems costModel calleeCosts summary ∧ body.SumWithin oracle calleeSems costModel calleeCosts summary ∧ k.SumWithin oracle calleeSems costModel calleeCosts summary
   | _, _, _ => True
-
-/-- A term that makes no call of `n` meets `SumWithin` for the summary of `n`, whatever its
-charge. -/
-theorem Exp.sumWithin_at_of_mentions (oracle : Oracle) (calleeSems : FEnv fnSigs) (costModel : CostModel) (calleeCosts : CostEnv fnSigs) (base : String → String)
-    (n : String) (c : Nat) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (h : e.mentions base n = false) :
-    e.SumWithin oracle calleeSems costModel calleeCosts (.at base n c) := by
-  induction e <;> simp_all [Exp.mentions, Exp.SumWithin, CostSummary.at]
 
 /-- The steps of a loop whose iterations meet their obligations, each iteration bounded by the
 bounds `kc` and `kb` on the runs of its condition and body that meet theirs. -/

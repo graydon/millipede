@@ -26,8 +26,7 @@ the entry function, which is where the linker starts execution.
 because a label is missing or out of reach or the encoder cannot encode it, when two symbols share
 a name, and when a section reaches `2^31` bytes.
 
-There are two instances. `X64.asm` handles variable-length instructions with rel32 fields, and
-`Asm.wordAsm` handles fixed 4-byte instruction words with fixups, the shape of arm64. For every
+The instance `X64.asm` handles variable-length instructions with rel32 fields. For every
 assembler that satisfies `Assembler.Laws`, once the relocations are applied for any placement of
 the sections, the `.text` bytes are exactly the resolved code of every function, so decoding the
 section at a label's address yields the instruction.

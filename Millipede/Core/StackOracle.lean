@@ -25,7 +25,7 @@ is the bottom of the callee's frame, since the block lies above the frame's slot
 
 ## Theorem map
 
-- `clampGap_ge_own`, `clampGap_le_cap` and `clampGap_eq` bound the clamped gap, and
+- `clampGap_ge_own` and `clampGap_eq` bound the clamped gap, and
   `initBlock_inside` and `initBlock_outside` say what `Fill.initBlock` writes.
 - `entryCount_mono` gives `entry_unique`, that two counted entries with the same count are the
   same step, and `entry_unique` gives `MachineRun.oracle_at`, that the oracle a run defines returns, at the
@@ -60,10 +60,6 @@ def clampGap (own cap gap : Nat) : Nat := max own (min gap cap)
 /-- The clamped gap leaves room for the callee's own data. -/
 theorem clampGap_ge_own (own cap gap : Nat) : own ≤ clampGap own cap gap := by
   simp only [clampGap]; omega
-
-/-- The clamped gap is within the callee's bound when its own data is. -/
-theorem clampGap_le_cap {own cap : Nat} (gap : Nat) (h : own ≤ cap) : clampGap own cap gap ≤ cap :=
-  by simp only [clampGap]; omega
 
 /-- A gap that already lies between the own data size and the bound is unchanged by clamping. -/
 theorem clampGap_eq {own cap gap : Nat} (h₁ : own ≤ gap) (h₂ : gap ≤ cap) :
@@ -184,9 +180,6 @@ theorem Blocks.reach_push (b : Blocks) (own : Nat) : (b.push own).reach = (b.pus
   unfold Blocks.pop; split <;> rfl
 
 @[simp] theorem Blocks.lent_start (st : Start) : (Blocks.start st).lent = [] := rfl
-
-/-- The outermost live block, which is the root's in every run. -/
-def Blocks.bottom (b : Blocks) : Block := b.saved.getLast?.getD b.cur
 
 @[simp] theorem Blocks.oracle_push (b : Blocks) (own : Nat) : (b.push own).oracle = b.oracle := rfl
 

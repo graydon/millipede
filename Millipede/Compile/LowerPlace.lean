@@ -208,10 +208,6 @@ theorem elemAddr_runs {varTypes : List Ty} (i : Atom varTypes .usize) {locs : Li
     rw [hA, ofNat_toNat_mul, ofNat_add_ofNat]
   · intro x h1 h2; simp [Frame.set, h1, h2]
 
-theorem arr_not_prod (t : Ty) (N : Nat) (fs : List Shape) : (Ty.arr t N).data.shape ≠ .prod fs := nofun
-theorem slots_not_prod (t : Ty) (N : Nat) (fs : List Shape) : (Ty.slots t N).data.shape ≠ .prod fs :=
-  nofun
-
 /-- The address code of a contiguous place. -/
 theorem placeAddr_runs {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {locs : List Loc} {S : List SI}
     {W : List Bool} {n bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} (hc : p.contig = true)
@@ -819,20 +815,6 @@ theorem view_set_cell {varTypes : List Ty} {t' : Ty} {n' : Nat} (m : Mem (.slots
     · rename_i hjk; subst hjk; simpa using hjl
     · exact hcells k hk
 
-/-- The bytes of a splice. -/
-theorem splice_getD (bs vb : List UInt8) (o i : Nat) (h : o + vb.length ≤ bs.length) :
-    (splice bs o vb).getD i 0 = if o ≤ i ∧ i < o + vb.length then vb.getD (i - o) 0 else bs.getD i 0 := by
-  simp only [splice, List.getD_eq_getElem?_getD, List.append_assoc]
-  by_cases h1 : i < o
-  · rw [List.getElem?_append_left (by simp; omega), List.getElem?_take]; simp [h1]; omega
-  · rw [List.getElem?_append_right (by simp; omega)]
-    simp only [List.length_take, Nat.min_eq_left (by omega : o ≤ bs.length)]
-    by_cases h2 : i - o < vb.length
-    · rw [List.getElem?_append_left h2]; simp; omega
-    · rw [List.getElem?_append_right (by omega), List.getElem?_drop]
-      simp only [show ¬ (o ≤ i ∧ i < o + vb.length) by omega, ↓reduceIte]
-      congr 2; omega
-
 /-- The claim of `place_set` for one place `p`: when `p` is a contiguous lawful place of a writable
 root in memory, bytes that represent `v` written over its range and nowhere else among the live bytes
 outside the running block's free part represent the environment in which `p` holds `v`. -/
@@ -1042,21 +1024,6 @@ theorem disj_of_pt {a b len : Nat} (h : ∀ x, InR a len x → ¬ InR b len x) :
       · subst hz; omega
       · exact absurd ⟨hab, h1⟩ (h a ⟨Nat.le_refl _, by omega⟩)
     · exact Or.inr h1
-
-/-- Two ranges without a common address are disjoint, or one of them is empty. -/
-theorem disj_of_pt2 {a la b lb : Nat} (h : ∀ x, InR a la x → ¬ InR b lb x) :
-    a + la ≤ b ∨ b + lb ≤ a ∨ la = 0 ∨ lb = 0 := by
-  by_cases h0 : la = 0
-  · exact Or.inr (Or.inr (Or.inl h0))
-  by_cases h1 : lb = 0
-  · exact Or.inr (Or.inr (Or.inr h1))
-  rcases Nat.lt_or_ge a b with hab | hab
-  · rcases Nat.lt_or_ge b (a + la) with h2 | h2
-    · exact absurd ⟨Nat.le_refl _, by omega⟩ (h b ⟨by omega, h2⟩)
-    · exact Or.inl h2
-  · rcases Nat.lt_or_ge a (b + lb) with h2 | h2
-    · exact absurd ⟨hab, h2⟩ (h a ⟨Nat.le_refl _, by omega⟩)
-    · exact Or.inr (Or.inl h2)
 
 /-- A place's bytes are away from a destination that is away from all variables. -/
 theorem Away.place {bp o sz n : Nat} {varTypes : List Ty} {locs : List Loc} {S : List SI} {W : List Bool}

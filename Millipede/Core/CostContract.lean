@@ -5,88 +5,24 @@ public import Millipede.Core.Cost
 @[expose] public section
 
 /-!
-# Cost contracts
+# Step bounds of loops and lets
 
 `Exp.cost` bounds the steps of a term by one number for every input, so it charges a loop its full
-count even when the loop stops early. A cost contract bounds the steps of a term by a function of
-its environment instead, and is proved against the instrumented semantics `Exp.exec`.
-`Exp.CostWithin e S costModel C hb B` says that every run of `e` in mode `hb` from environment `env`
-takes at most `B env` steps, whatever the oracle and the world.
-
-A call charges its callee's contract at the arguments it passes, by `Exp.call_costWithin` and
-`Exp.callRef_steps_le`, and a call by signature charges its callee's declared bound at those
-arguments, by `Exp.call_costWithinI` and `Exp.callRef_steps_leI`. A loop that stops once a counter reaches `m` is charged `m + 1` iterations
-by `loopExec_steps_inv`, which takes an invariant of the loop's state.
+count even when the loop stops early. The lemmas here bound the steps of the instrumented semantics
+`Exp.exec` more tightly, by a function of the environment, and a cost proof such as the HTTP
+server's cites them. A loop that stops once a counter reaches `m` is charged `m + 1` iterations by
+`loopExec_steps_inv`, which takes an invariant of the loop's state.
 
 ## Theorem map
 
-`Exp.costWithin_cost` makes the static cost a contract. `Exp.call_costWithin` and
-`Exp.callRef_steps_le` charge a call its callee's contract, and `Exp.call_costWithinI` and
-`Exp.callRef_steps_leI` charge a call by signature its `CallCost.atArgs`. For loops, `loopExec_steps_inv` feeds
-`Exp.loop_steps_le_count`, which uses `Exp.withCount_cost_mono`, and `loopExec_steps_pot` feeds
-`Exp.loop_steps_pot`. `Exp.let_steps_le` and `Exp.let_steps_le_cost` charge a `let`.
+For loops, `loopExec_steps_inv` feeds `Exp.loop_steps_le_count`, which uses
+`Exp.withCount_cost_mono`, and `loopExec_steps_pot` feeds `Exp.loop_steps_pot`. `Exp.let_steps_le`
+and `Exp.let_steps_le_cost` charge a `let`.
 -/
 
 namespace Millipede
 
 variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs}
-
-/-- Every run of `e` in mode `hb` from environment `env` takes at most `B env` steps. -/
-def Exp.CostWithin {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (calleeSems : FEnv fnSigs) (costModel : CostModel)
-    (calleeCosts : CostEnv fnSigs) (hb : Hb) (B : Env varTypes → Nat) : Prop :=
-  ∀ (oracle : Oracle) (env : Env varTypes) (w : World), (e.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ B env
-
-/-- The static cost is a cost contract. -/
-theorem Exp.costWithin_cost {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (costModel : CostModel) (hb : Hb) :
-    e.CostWithin calleeSems costModel calleeCosts hb (fun _ => e.cost costModel calleeCosts hb) :=
-  fun oracle env w => e.exec_steps_le oracle costModel (calleeSems := calleeSems) (calleeCosts := calleeCosts) env w
-
-/-- A call costs its constant, the words of its arguments and result, and its body's contract at
-the arguments. -/
-theorem Exp.call_costWithin {varTypes ps : List Ty} {r : Ty} (costModel : CostModel) (hb : Hb) (name : String)
-    (body : Exp fnSigs ps r) (args : Args varTypes ps) {B : Env ps → Nat} (h : body.CostWithin calleeSems costModel calleeCosts .copy B) :
-    (Exp.callB name body args).CostWithin calleeSems costModel calleeCosts hb
-      (fun env => costModel.call + (ctxWords ps + r.words) * costModel.word + B (args.denote env)) :=
-  fun oracle env w => by simp only [Exp.exec]; have := h oracle (args.denote env) w; omega
-
-/-- A call by signature costs its constant, the words of its arguments and result, and its callee's
-declared bound at the arguments. -/
-theorem Exp.call_costWithinI {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop} (costModel : CostModel)
-    (hb : Hb) (m : FMem ⟨ps, r, req⟩ fnSigs) (args : Args varTypes ps) :
-    (Exp.call m args).CostWithin calleeSems costModel calleeCosts hb
-      (fun env => costModel.call + (ctxWords ps + r.words) * costModel.word +
-        (calleeCosts.get m).atArgs (args.denote env)) :=
-  fun _ env _ => by simp only [Exp.exec]; have := Nat.min_le_left ((calleeCosts.get m).atArgs (args.denote env)) (calleeCosts.get m).ceil; omega
-
-/-- A call by signature with references costs its constant, the cost of passing its arguments, its
-callee's declared bound at the arguments and its continuation's steps. -/
-theorem Exp.callRef_steps_leI {varTypes ps os : List Ty} {r u : Ty} {req : Env ps → Prop} (costModel : CostModel)
-    (hb : Hb) (m : FMem ⟨ps, .pair r (.tup os), req⟩ fnSigs) (args : RArgs varTypes ps os)
-    (k : Exp fnSigs (r :: varTypes) u) (oracle : Oracle) (env : Env varTypes) (w : World) :
-    ((Exp.callRef m args k).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤
-      costModel.call + args.cost costModel + (calleeCosts.get m).atArgs (args.denote env) +
-        k.cost costModel calleeCosts hb.up := by
-  simp only [Exp.exec]
-  have := Nat.min_le_left ((calleeCosts.get m).atArgs (args.denote env)) (calleeCosts.get m).ceil
-  have := k.exec_steps_le oracle costModel (calleeSems := calleeSems) (calleeCosts := calleeCosts) (hb := hb.up)
-    (.cons (calleeSems.get m (args.denote env) w).1.1 (args.writeBack env (calleeSems.get m (args.denote env) w).1.2))
-    (calleeSems.get m (args.denote env) w).2
-  omega
-
-/-- A call with references costs its constant, the cost of passing its arguments, its body's
-contract at the arguments and its continuation's steps. -/
-theorem Exp.callRef_steps_le {varTypes ps os : List Ty} {r u : Ty} (costModel : CostModel) (hb : Hb)
-    (name : String) (req : Env ps → Prop) (body : Exp fnSigs ps (.pair r (.tup os)))
-    (args : RArgs varTypes ps os) (k : Exp fnSigs (r :: varTypes) u) {B : Env ps → Nat}
-    (h : body.CostWithin calleeSems costModel calleeCosts (Hb.of !os.isEmpty) B) (oracle : Oracle) (env : Env varTypes) (w : World) :
-    ((Exp.callRefB name req body args k).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤
-      costModel.call + args.cost costModel + B (args.denote env) + k.cost costModel calleeCosts hb.up := by
-  simp only [Exp.exec]
-  have := h oracle (args.denote env) w
-  have := k.exec_steps_le oracle costModel (calleeSems := calleeSems) (calleeCosts := calleeCosts) (hb := hb.up) (.cons (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).val.1
-    (args.writeBack env (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).val.2))
-    (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).world
-  omega
 
 /-- The steps of a loop that stops by iteration `m`. `P i acc` is an invariant of the state at
 iteration `i`, which each iteration that runs keeps, and from which the condition is false once

@@ -269,8 +269,8 @@ clocks, all described in [world.md](../design/world.md).
 
 A `Program` is a root type, a term `init` that builds the root, and a term `step` that takes the
 root by `&mut`. There are no global variables, and all state that lasts from one step to the next
-is in the root, which lives in `main`'s data block on the stack. The static cost of each reactor step, the stack
-bound and the footprint are computed from the syntax. Every reactor step stays within its cost and
+is in the root, which lives in `main`'s data block on the stack. The static cost of each reactor step and the stack
+bound are computed from the syntax. Every reactor step stays within its cost and
 its stack, and the trace only grows and stops growing after `exit`. Each step terminates, because
 there is no recursion and every loop is bounded, so the reactor step is the unit of cost.
 
@@ -501,7 +501,7 @@ A forward simulation shows only that the target can do what the source does. The
 deterministic, so the run the simulation builds is the only run, and the source never gets stuck,
 because there is no undefined behaviour, no recursion, and every loop is bounded.
 
-Where this lives: `Millipede/Compile/Sem.lean` (`FwdSim.comp`, `FwdSim.schedule`).
+Where this lives: `Millipede/Compile/Sem.lean` (`FwdSim.comp`).
 
 ### 12.2 Planned
 
@@ -722,7 +722,7 @@ initial state, which a last theorem shows is a correct start for the simulation 
 ELF relocatable objects have a writer, and system linkers link these objects with C code in tests.
 
 Where this lives: `Millipede/Compile/`: Assemble, AssembleLaws (`Asm.assembleObj_text`),
-AssembleProof, AssembleWord; `Millipede/Object/`: Link, LinkProof, `Elf/` (`Elf.load_write`), `Pe/`
+AssembleProof; `Millipede/Object/`: Link, LinkProof, `Elf/` (`Elf.load_write`), `Pe/`
 (`Pe.load_write`), `MachO/` (`MachO.load_write`), `ElfRel/` (`ElfRel.read_write`,
 `Compile.objLink_compileRun`); `Millipede/Target/SelInit.lean`.
 

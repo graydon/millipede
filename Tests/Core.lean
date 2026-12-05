@@ -324,9 +324,6 @@ def bumpProg : Program where
 
 example : bumpProg.wf = true := by decide
 theorem bumpProg_run (oracle : Oracle) : (bumpProg.run oracle 3).root = (⟨3, 10⟩ : Pt) := rfl
-/-- The footprint is the 16-byte root, the 16-byte reference and the two locals `x` and `x'` of
-`bumpX`. -/
-example : bumpProg.footprint = 16 + 16 + 8 + 8 := by decide
 
 /-- Copying a `Pt` costs two words. -/
 example (costModel : CostModel) : (Exp.read (varTypes := [PT]) (.var .here)).cost costModel .nil .copy = costModel.mem + 2 * costModel.word := by
@@ -370,16 +367,6 @@ theorem sumArr_safe (n : Nat) (hn : n < 2 ^ 64) (oracle : Oracle) (env : Env [.a
       rw [Nat.mod_eq_of_lt (by omega)]; omega
   exact key n 0 0 w (by omega)
 
-/-- The checked form `a[i]?` is safe without any hypothesis, and is `err` out of range. -/
-example (oracle : Oracle) (env : Env [.usize, .arr .u64 4]) (w : World) :
-    (Exp.readChk (varTypes := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).safe oracle .nil env w :=
-  Exp.readChk_safe _ _ _ _ _
-example :
-    ((Exp.readChk (varTypes := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).denote oracle0 .nil
-      (.cons 7 (.cons #v[1, 2, 3, 4] .nil)) World.init).1 = .error () := rfl
-example :
-    ((Exp.readChk (varTypes := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).denote oracle0 .nil
-      (.cons 2 (.cons #v[1, 2, 3, 4] .nil)) World.init).1 = .ok 3 := rfl
 /-- The `!` read is not safe out of range. -/
 example (oracle : Oracle) : ¬ (Exp.read (.index (.var (.there .here)) v0) : Exp [] [.usize, .arr .u64 4] _).safe
     oracle .nil (.cons 7 (.cons #v[1, 2, 3, 4] .nil)) World.init := by
@@ -729,23 +716,4 @@ example : ¬ addSame.Frozen := by
 example : ¬ swapSame.Frozen := by
   simp [swapSame, FnRef.call, Exp.Frozen, RArgs.Sep, RArgs.Avoids, Place.Avoids, Loan.blocks,
     Mem.idx, Sel.overlap, Place.root, Place.path, Pt.lx]
-/-- The write-backs of an accepted call go to the places as they were passed. -/
-example (env : Env [PT]) (vs : (Ty.tup [.u64, .u64]).carrier) :
-    RArgs.writeBack (.mut (.field (.var .here) Pt.lx) (.mut (.field (.var .here) Pt.ly) .nil)) env vs =
-      RArgs.writeBackAt env (.mut (.field (.var .here) Pt.lx) (.mut (.field (.var .here) Pt.ly) .nil))
-        env vs := by
-  have h := (Exp.frozen_of_wf _ (by decide : (swap2.call (.mut (.field (.var .here) Pt.lx)
-    (.mut (.field (.var .here) Pt.ly) .nil)) (.atom v1) : Exp [] [PT] PT).wf = true)).1
-  exact RArgs.writeBack_idx _ h env vs
-
-/-! ## Stack and footprint -/
-
-/-- The counter, the accumulator, and the element read. -/
-example : (sumArr 4).footprint = 8 + 8 + 8 := by decide
-/-- The stack of `useBump` beyond its own frame is the frame of `bumpX`, which makes no further
-call, and that frame is charged at least the scratch slots. -/
-example (frameModel : FrameModel) :
-    useBump.stackBytes frameModel = frameModel.frame (frameWords (calleeWords bumpX.body)) := by
-  simp [useBump, bumpX, Exp.stackBytes]
-
 end Millipede.Tests.Core

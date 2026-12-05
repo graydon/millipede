@@ -15,7 +15,7 @@ calls by signature never names a table function. A call by signature, with or wi
 table lowering emits it as the inline lowering does.
 
 ## Theorem map
-`Exp.cohS_of_coh` gives `Exp.CohS` of a closed term from `Exp.Coh`, through `FnDef.carries_iff`.
+`Exp.cohS_of_coh` gives `Exp.CohS` of a closed term from `Exp.Coh`.
 -/
 
 namespace Millipede
@@ -28,9 +28,6 @@ def FnDef.Carries (f : FnDef) : {fnSigs : List FSig} → (name : String) → {ps
     Exp fnSigs ps r → Prop
   | [], name, ps, r, body => f = ⟨name, ps, r, body⟩
   | _ :: _, _, _, _, _ => False
-
-theorem FnDef.carries_iff {f : FnDef} {name : String} {ps : List Ty} {r : Ty} {body : Exp [] ps r} :
-    f.Carries name body ↔ f = ⟨name, ps, r, body⟩ := Iff.rfl
 
 /-- Every call site with a body whose name is in the table carries the table's function of that
 name, and a call site whose name is not in the table has a body that satisfies this in turn. A

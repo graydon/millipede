@@ -76,7 +76,7 @@ def RangesApart (ranges : List (Nat × Nat)) : Prop :=
 /-- The outcome `out` of a call by signature of convention `c` holds the result `v` of type `r`: in
 the bytes at the result address `rp` when the result comes back through memory, where the callee
 returns the one word `rp` as C's convention asks, and otherwise in its returned words. A function
-that `addFnSig` compiles returns `rp` from its slot `RA`, which it reloads from where its entry saved
+that `Mod.addFn` compiles returns `rp` from its slot `RA`, which it reloads from where its entry saved
 it. -/
 def SigRetAt (c : SigConv) (r : Ty) (v : r.carrier) (rp : UInt64) (out : HookOut) : Prop :=
   if c.retPtr then out.rets = [rp] ∧ Data.reprBytes v (rd out.mem rp.toNat r.size)

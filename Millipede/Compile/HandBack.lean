@@ -340,15 +340,6 @@ theorem RArgs.occs_length {varTypes : List Ty} (env : Env varTypes) :
     rw [Data.occs_len v (p.get env)]
     simp [Function.comp_def]
 
-/-- One component in a list of components, found from the right. -/
-theorem compFull_split {len : Nat} {pre post : List (Option (List Bool))} {x : Option (List Bool)}
-    (h : CompFull len post.length (pre ++ x :: post)) :
-    ∃ l, x = some l ∧ ∀ k, k < len → l.getD k false = true := by
-  obtain ⟨pre', l, post', he, hl, hf⟩ := h
-  have := List.append_inj' he (by simp [hl])
-  simp only [List.cons.injEq] at this
-  exact ⟨l, this.2.1, hf⟩
-
 /-! ## Views passed on whole to a callee -/
 
 /-- The `&mut` parameters, numbered from `j`, whose argument is the variable `x` itself. -/

@@ -256,19 +256,6 @@ def Exp.calls : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → List
 function. -/
 def FnTable.Distinct (T : FnTable) : Prop := T.Pairwise fun f g => f.name ≠ g.name
 
-/-- In a table of distinct names, every function is the one its name finds. -/
-theorem FnTable.get?_of_mem (T : FnTable) (h : T.Distinct) (f : FnDef) (hf : f ∈ T) :
-    T.get? f.name = some f := by
-  unfold FnTable.get?
-  induction T with
-  | nil => cases hf
-  | cons g T ih =>
-    rcases List.mem_cons.1 hf with rfl | hm
-    · simp
-    · have hb : (g.name == f.name) = false := by simpa using List.rel_of_pairwise_cons h hm
-      rw [List.find?_cons, hb]
-      exact ih (List.Pairwise.of_cons h) hm
-
 /-! ## Distinct names checked by the kernel
 
 The kernel compares two strings by decoding their bytes, which is slow, so `mp program` proves the

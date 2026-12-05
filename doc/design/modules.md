@@ -144,7 +144,7 @@ mp def Mix.f (a : &mut A.S) (b : &mut B.S) (v : UInt64) requires A.Inv a ∧ A.u
 ```
 
 The verified analyser and the figures
-for stack, cost and footprint exist only for closed definitions. The limits of generic code are
+for stack and cost exist only for closed definitions. The limits of generic code are
 listed in [../open-claims.md](../open-claims.md).
 
 A program's functions are compiled module by module when `#mp_emit_mod` declares the source of each

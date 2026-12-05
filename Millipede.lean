@@ -7,7 +7,6 @@ public import Millipede.Core.LE
 public import Millipede.Core.Ty
 public import Millipede.Core.Shape
 public import Millipede.Core.Data
-public import Millipede.Core.PadCanon
 public import Millipede.Core.Built
 public import Millipede.Core.Exp
 public import Millipede.Core.Place
@@ -56,7 +55,6 @@ public import Millipede.Target.X64.Select
 public import Millipede.Compile.Assemble
 public import Millipede.Compile.AssembleLaws
 public import Millipede.Compile.AssembleProof
-public import Millipede.Compile.AssembleWord
 public import Millipede.Target.X64.SelectProof
 public import Millipede.Target.X64.CallLaws
 public import Millipede.Target.X64.SelectCall
@@ -101,11 +99,10 @@ public import Millipede.Compile.LowerGuard
 public import Millipede.Compile.LowerPair2
 public import Millipede.Compile.LowerRestr
 public import Millipede.Compile.LowerSound
-public import Millipede.Compile.LowerProg
 public import Millipede.Lib.Linear
 public import Millipede.Lib.Bitmap
 public import Millipede.Lib.Pool
-public import Millipede.Compile.LowerOf
+public import Millipede.Compile.Certified
 public import Millipede.Compile.LowerLawful
 public import Millipede.Core.Lawful
 public import Millipede.Compile.HandBack
@@ -174,12 +171,9 @@ public import Millipede.Meta.Endorse
 public import Millipede.Compile.Hoist
 public import Millipede.Compile.SlotBind
 public import Millipede.Compile.LowerTab
-public import Millipede.Compile.LowerTabProof
-public import Millipede.Compile.LowerTabFold
 public import Millipede.Compile.LowerSig
 public import Millipede.Compile.LowerSigSim
 public import Millipede.Compile.LowerCallRefSig
-public import Millipede.Compile.WfTab
 public import Millipede.Flow.Modular
 public import Millipede.Core.Sec
 public import Millipede.Format.Field
@@ -212,7 +206,6 @@ public import Millipede.Object.ModuleLink
 public import Millipede.Meta.SiteName
 public import Millipede.Core.Word
 public import Millipede.Target.SelCode
-public import Millipede.Compile.FoldMemo
 public import Millipede.Top.Amplify
 public import Millipede.Target.SelAbi
 public import Millipede.Target.X64.AbiLaws
@@ -226,13 +219,10 @@ public import Millipede.Compile.CCheck
 public import Millipede.Core.LibProgram
 public import Millipede.Core.CloseCoh
 public import Millipede.Core.StackOracle
-public import Millipede.Compile.OwnData
 public import Millipede.Top.BuildOne
 public import Millipede.Compile.RefDef
-public import Millipede.Compile.RefEntryStatement
 public import Millipede.Compile.SigConvTy
 public import Millipede.Compile.SigConv
-public import Millipede.Compile.LowerRefEntry
 public import Millipede.Top.ModFront
 public import Millipede.Top.ModUnit
 public import Millipede.Meta.EmitMod
@@ -250,7 +240,6 @@ public import Millipede.Link.Lent.OpenDrive
 public import Millipede.Target.X64.Lent.Rebase
 public import Millipede.Target.X64.Lent.Mem
 public import Millipede.Target.X64.Lent.Ext
-public import Millipede.Compile.LowerPadCanon
 public import Millipede.Compile.PadStores
 public import Millipede.Core.Iface
 public import Millipede.Link.Iface

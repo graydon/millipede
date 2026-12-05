@@ -115,13 +115,6 @@ theorem _root_.Millipede.Exp.HookOk.toR {run : RunSetting} {varTypes : List Ty} 
   all_goals first
     | exact h.map ‹_›
 
-/-- A run setting that hooks no callee fits every term without calls by signature, since such a
-call runs as its hook. -/
-theorem _root_.Millipede.Exp.hookOk_of_unhooked {run : RunSetting} (hun : run.Unhooked) {varTypes : List Ty} {t : Ty}
-    (e : Exp [] varTypes t) : e.HookOk run := by
-  have hnone : ∀ c, run.callHook c = none := hun
-  induction e <;> first | exact nomatch ‹FMem _ []› | simp_all [Exp.HookOk]
-
 /-- A call by signature whose run setting hooks its callee with a hook that realizes the callee's
 meaning (`CallSigOk`) simulates the Core call. The call delivers its value at the destination, since
 it conforms only to the tail mode `none`, and the facts of `MHyp` give the call site's facts

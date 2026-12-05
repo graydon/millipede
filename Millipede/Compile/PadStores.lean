@@ -10,16 +10,13 @@ public import Millipede.Compile.RefDef
 A function that a C caller or another module calls may leave a padded struct in memory the caller
 lends, as a `&mut` referent or as the result behind the result pointer. `padStores` zeroes the
 padding bytes that `Shape.padBits` flags in one such range, a word at a time, and
-`RefDef.padExit` is those stores for every `&mut` referent and the result of a reference function.
+`RModes.padExit` is those stores for every `&mut` referent of a reference function.
 The module front adds them to the code of the function that an export's name names.
 -/
 
 namespace Millipede
 
 namespace Flat
-
-/-- The statements `ss` one after another, then `.skip`. -/
-def seqAll (ss : List Stmt) : Stmt := ss.foldr .seq .skip
 
 /-- The mask that keeps the bytes of a word whose flag in `bits` is false and clears the others:
 the word whose little-endian bytes are `0xFF` at each clear flag and zero at each set one. -/
@@ -63,11 +60,6 @@ def _root_.Millipede.RModes.padExit : {ps os : List Ty} → RModes ps os → Lis
   | _, _, .shr m => m.padExit
   | _, _, .mut (t := t) (ps := ts) m =>
     padStores (Shape.padBits t.data.shape) (.slot (FR + ts.length)) ++ m.padExit
-
-/-- The stores at the exit of reference function `d` that zero the padding of its `&mut` referents
-and, when the result goes through the result pointer, which is then in `RA`, of its result. -/
-def _root_.Millipede.RefDef.padExit (d : RefDef) : List Stmt :=
-  d.modes.padExit ++ (if resPtr d.ret then padStores (Shape.padBits d.ret.data.shape) (.slot RA) else [])
 
 end Flat
 

@@ -30,7 +30,7 @@ The main declarations are the following:
 * `S.run oracle s n`, the state after `n` steps, with `NeverStuck`, `traceAt` and `clockAt`;
 * `TraceEq a b`, which says that two growing chains of traces have the same limit;
 * `FwdSim S T oracle`, and the theorems `FwdSim.star` along a source run, `FwdSim.comp` composing two
-  simulations, `FwdSim.neverStuck`, `FwdSim.traceEq` and `FwdSim.schedule`;
+  simulations, `FwdSim.neverStuck`, and `FwdSim.traceEq`;
 * `FwdSimOn S T oracle Good`, a simulation whose step needs `Good` of the source state,
   `FwdSimOn.comp`, which composes it with a `FwdSim` after it, and `FwdSimOn.close`, which gives an invariant `Inv` from the relation and `Good` along the whole
   run when `Good` holds wherever `Inv` held so far (`Sem.ReachOn`).
@@ -346,43 +346,6 @@ theorem traceEq (sim : FwdSim S T oracle) (hT : T.Mono) {i : sim.Idx} {s : S.Sta
     have := Sem.traceAt_mono hT h₄ (by rw [h₂]; rfl)
     simp only [Sem.traceAt, h₂] at this
     exact this
-
-/-- Along a never-stuck source run there are non-decreasing target times `marks k`, with
-`marks 0 = 0`, at which the target state matches the source state after `k` steps, and between
-consecutive marks the target clock advances by at most `factor` times the source clock's advance.
-This is how per-step resource bounds reach the machine. -/
-theorem schedule (sim : FwdSim S T oracle) {i : sim.Idx} {s₀ : S.State} {t₀ : T.State}
-    (hR : sim.R i s₀ t₀) (hs : S.NeverStuck oracle s₀) :
-    ∃ marks : Nat → Nat, marks 0 = 0 ∧ ∀ k, marks k ≤ marks (k + 1) ∧
-      (∃ j s t, S.run oracle s₀ k = some s ∧ T.run oracle t₀ (marks k) = some t ∧ sim.R j s t) ∧
-      T.clockAt oracle t₀ (marks (k + 1)) + sim.factor * S.clockAt oracle s₀ k ≤
-        T.clockAt oracle t₀ (marks k) + sim.factor * S.clockAt oracle s₀ (k + 1) := by
-  let P : Nat → sim.Idx × Nat → Prop := fun k x =>
-    ∃ s t, S.run oracle s₀ k = some s ∧ T.run oracle t₀ x.2 = some t ∧ sim.R x.1 s t
-  have key : ∀ k (x : sim.Idx × Nat), P k x → ∃ y : sim.Idx × Nat, x.2 ≤ y.2 ∧ P (k + 1) y ∧
-      T.clockAt oracle t₀ y.2 + sim.factor * S.clockAt oracle s₀ k ≤
-        T.clockAt oracle t₀ x.2 + sim.factor * S.clockAt oracle s₀ (k + 1) := by
-    intro k x ⟨s, t, hs₁, ht₁, hR₁⟩
-    have hsk : S.NeverStuck oracle s := by
-      intro n; have := hs (k + n); rwa [Sem.run_add_of hs₁] at this
-    obtain ⟨s', hn⟩ := hsk.exists_step
-    have hk1 : S.run oracle s₀ (k + 1) = some s' := by
-      rw [Sem.run_add_of hs₁]; exact Sem.run_one hn
-    obtain ⟨i', t', n, hrun, hR', _, hc⟩ := sim.step hR₁ hn
-    refine ⟨(i', x.2 + n), Nat.le_add_right _ _, ⟨s', t', hk1, ?_, hR'⟩, ?_⟩
-    · show T.run oracle t₀ (x.2 + n) = some t'
-      rw [Sem.run_add_of ht₁]; exact hrun
-    · simp only [Sem.clockAt, hs₁, hk1, Sem.run_add_of ht₁, hrun, ht₁]
-      exact hc
-  have h0 : P 0 (i, 0) := ⟨s₀, t₀, rfl, rfl, hR⟩
-  let f : (k : Nat) → {x : sim.Idx × Nat // P k x} := fun k =>
-    @Nat.rec (fun k => {x : sim.Idx × Nat // P k x}) ⟨(i, 0), h0⟩
-      (fun k ih => ⟨Classical.choose (key k ih.1 ih.2),
-        (Classical.choose_spec (key k ih.1 ih.2)).2.1⟩) k
-  refine ⟨fun k => (f k).1.2, rfl, fun k => ?_⟩
-  have hspec := Classical.choose_spec (key k (f k).1 (f k).2)
-  obtain ⟨s, t, h₁, h₂, h₃⟩ := (f k).2
-  exact ⟨hspec.1, ⟨_, s, t, h₁, h₂, h₃⟩, hspec.2.2⟩
 
 end FwdSim
 

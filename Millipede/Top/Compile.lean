@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Top.Statement
-public import Millipede.Compile.LowerLawful
+public import Millipede.Compile.Certified
 public import Millipede.Compile.Hoist
 public import Millipede.Compile.AssembleProof
 public import Millipede.Target.X64.Budget
@@ -13,8 +13,9 @@ public import Millipede.RegAlloc.Alloc
 public import Millipede.RegAlloc.IdOps
 public import Millipede.RegAlloc.Branch
 public import Millipede.Compile.Unit
-public import Millipede.Compile.LowerTabFold
-public import Millipede.Compile.WfTab
+public import Millipede.Compile.LowerTab
+public import Millipede.Core.SiteFacts
+public import Millipede.Core.CohSig
 
 @[expose] public section
 
@@ -119,23 +120,6 @@ def lowerAt (p : Program) : Except String Lowered := do
   if checks p = false then throw checksMsg
   let fp ← Flat.lower p
   pure ⟨Flat.hoist fp, p.mainData⟩
-
-/-- `checks` with each callee of the table `T` visited once. -/
-def checksT (T : FnTable) (p : Program) : Bool := Flat.certifiedP T p && p.wfT T
-
-theorem checksT_eq {T : FnTable} {p : Program} (h : p.Coh T) : checksT T p = checks p := by
-  simp only [checksT, checks, Flat.certifiedP_eq h, Program.wfT_eq h]
-
-/-- `lowerAt` with each named function of the table `T` lowered once. -/
-def lowerAtT (T : FnTable) (p : Program) : Except String Lowered := do
-  if checksT T p = false then throw checksMsg
-  let tp ← Flat.lowerTab T p
-  pure ⟨tp, p.mainData⟩
-
-theorem lowerAtT_eq {T : FnTable} {p : Program} (h : p.Coh T) : lowerAtT T p = lowerAt p := by
-  unfold lowerAtT lowerAt
-  rw [checksT_eq h, Flat.lowerTab_eq h]
-  cases Flat.lower p <;> rfl
 
 end Compile
 

@@ -238,11 +238,8 @@ def nest : Program where
 def nestStack (frameModel : FrameModel) : Option Nat :=
   (lower nest).toOption.map fun fp => (linearize fp nest.mainData).stackBytes frameModel
 
--- The main code's frame holds the scratch slots and its binder. Each callee's frame holds the
--- scratch slots, its word parameter and its result, which is returned as a word.
+-- The Lin bound is within the source's stack measure.
 #guard (nestStack frameModel8).all (· ≤ nest.stackOwn frameModel8)
-#guard nest.stackBytes frameModel8 == frameModel8.frame (FR + nest.step.slotWords) + frameModel8.frame (FR + calleeWords nestF) +
-  frameModel8.frame (FR + calleeWords nestG)
 -- The callees' own slot words are far below the scratch frame they run in, so a measure that
 -- charged callees only their own slot words would fall below the Lin bound.
 #guard 2 * frameModel8.frame (ctxWords [.u64] + nestG.slotWords) + frameModel8.frame FR < 3 * frameModel8.frame FR

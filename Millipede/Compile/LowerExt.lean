@@ -798,13 +798,6 @@ theorem extArgs_out {varTypes : List Ty} {ps : List ExtParam} (args : EArgs varT
   | bufIn b _ ih => cases b <;> intro x <;> simpa [extArgs, extOutArg] using ih h _
   | sliceOut => intro x; exact ⟨_, _, rfl⟩
 
-theorem _root_.Millipede.EArgs.noOut_of_oneOut {varTypes : List Ty} {ps : List ExtParam} (as : EArgs varTypes ps)
-    (h : as.oneOut = true) : as.noOut = false := by
-  induction as with
-  | nil | bufOut => simp [EArgs.oneOut] at h
-  | word _ _ ih | bufIn _ _ ih => exact ih h
-  | sliceOut | wordOut => rfl
-
 /-- The tick of an extern call costs what `exec` charges for the call. -/
 theorem tick_ext_cost (costModel : CostModel) {varTypes : List Ty} {ps : List ExtParam} (args : EArgs varTypes ps) :
     (Tick.ext args.depth args.slices).cost costModel = costModel.ext + args.cost costModel := by
