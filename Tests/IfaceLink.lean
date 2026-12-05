@@ -75,12 +75,18 @@ def libI : ModSrcI where
   decls := []
   stubs := .nil
 
-/-- A reactor step that bumps the root through the import of `bump` and returns a copy of the bumped
-value. The copy makes the step hand back its root the same way as `bumpProg`'s step, because
-`Exp.tailVar` sees through an inline call with reference arguments but not through a call by
-signature. -/
+/-- A reactor step that bumps the root through the import of `bump` and hands the bumped root back
+in place. -/
 def bumpStep : Exp [bumpSig] [.u64] .u64 :=
-  .callRef .here (.mut (.var .here) .nil) (.let_ (.atom (.var (.there .here))) (.atom (.var .here)))
+  .callRef .here (.mut (.var .here) .nil) (.atom (.var (.there .here)))
+
+/-- The memory lowering accepts `bumpStep`, whose call of the import `bump` lowers to a call of
+`bump`'s symbol by the convention of its interface, which pushes the frame of that convention. -/
+example : bumpStep.memOk = true := by decide
+
+example : Lin.Stmt.callBytes Millipede.X64.frameModel
+    (Flat.lowerM bumpStep (.whole 0) ⟨[.own 0], 8, 0⟩ [⟨"bump", bumpConv.decl.conv⟩]) =
+      Millipede.X64.frameModel.frame (Flat.sigFrame bumpConv.decl.conv [.u64] .unit) := by decide
 
 /-- The root of `useI`: it starts at 0, and each step bumps it by calling the import. -/
 def bumpRoot : LibRootI [bumpSig] := ⟨.u64, .atom (.lit 0), bumpStep⟩
@@ -211,7 +217,7 @@ def bumpProg : Program where
   State := .u64
   init := .atom (.lit 0)
   step := .callRefB "bump" (fun _ => True) bump.lexp (.mut (.var .here) .nil)
-    (.let_ (.atom (.var (.there .here))) (.atom (.var .here)))
+    (.atom (.var (.there .here)))
 
 /-- `bump`'s body leaves the world unchanged, which its postcondition says (`bump_meets`). -/
 theorem bump_world (oracle : Oracle) (env : Env bumpSig.params) (w : World) :

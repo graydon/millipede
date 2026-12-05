@@ -165,6 +165,7 @@ theorem _root_.Millipede.Exp.restr_clr {varTypes : List Ty} {t : Ty} (e : Exp fn
       ihk (WLeX.cons id hW) hn.2 ha.2 h.2.2⟩
   case callRefB ihb ihk =>
     exact ⟨RArgs.mutW_clr hW _ hn.1 h.1, h.2.1, ihk (WLeX.cons id hW) hn.2 ha h.2.2⟩
+  case callRef ihk => exact ⟨RArgs.mutW_clr hW _ hn.1 h.1, ihk (WLeX.cons id hW) hn.2 ha h.2⟩
   case loop ihc ihb ihk =>
     exact ⟨fun x hx => hW _ (fun e => ha.1.1.1 (e ▸ hx)) (h.1 x hx),
       ihc (WLeX.cons id (WLeX.cons id WLeX.noW)) hn.1.1 ha.1.1.2 h.2.1,

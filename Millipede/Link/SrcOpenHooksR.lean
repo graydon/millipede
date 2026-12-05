@@ -112,6 +112,7 @@ theorem Exp.hookOkR_open {k : Nat} {imps : Flat.Callee → Option Imp}
       exact RefHookSoundW.at (importRefHook k src name body hfn args.rmodes im E n
         (openRun Millipede.X64.costModel oracle imps) hkinds hI hrd hpin h6 hwr rfl) rfl
         fun S env => args.whole_of_views S env hwv
+  | callRef m => exact nomatch m
   | _ => simp_all [Exp.HookOkR, Exp.OpenHooksR]
 
 /-- A term whose calls fit the callee map with every reference callee unhooked (`Exp.OpenHooks`)

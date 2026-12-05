@@ -177,7 +177,11 @@ def _root_.Millipede.Exp.StackHooksSig (frameModel : FrameModel) (hooks : String
     match hooks (targets.getD m.idx default).sym with
     | some s => s ≤ stacks.get m
     | none => frameModel.frame (sigFrame (targets.getD m.idx default).conv ps r) ≤ stacks.get m
-  | _, _, .callRef _ _ kont => kont.StackHooksSig frameModel hooks stacks targets
+  | _, _, .callRef (ps := ps) (r := r) m _ kont =>
+    (match hooks (targets.getD m.idx default).sym with
+     | some s => s ≤ stacks.get m
+     | none => frameModel.frame (sigFrame (targets.getD m.idx default).conv ps r) ≤ stacks.get m) ∧
+      kont.StackHooksSig frameModel hooks stacks targets
   | _, _, _ => True
 
 /-- The hooked Flat call measure of lowered code is within Core's stack measure with own data under
@@ -199,6 +203,17 @@ theorem lowerM_callBytesSig (frameModel : FrameModel) (hooks : String → Option
     generalize targets.getD m.idx default = tg at hS ⊢
     cases hh : hooks tg.sym <;> rw [hh] at hS <;>
       split <;> cases tm <;> simp [Stmt.callBytesH, Stmt.callBytesH_of_cb, hh] <;> omega
+  case callRef ps os r u req m args k ihk =>
+    -- the call reaches its target's symbol, whose hook or frame the callee's stack covers, and the
+    -- continuation runs in the caller's frame
+    simp only [Exp.StackHooksSig] at hS
+    obtain ⟨hc, hk⟩ := hS
+    have := ihk hk tm.up (.own (n + args.temps (targets.getD m.idx default).conv.wordParam 0) :: locs)
+      (n + args.temps (targets.getD m.idx default).conv.wordParam 0 + r.size) d
+    simp only [lowerM, Exp.ownStackBytesSig]
+    generalize targets.getD m.idx default = tg at hc this ⊢
+    cases hh : hooks tg.sym <;> rw [hh] at hc <;>
+      split <;> simp [Stmt.callBytesH, Stmt.callBytesH_of_cb, hh] <;> omega
   case callB ps r name body _ ih =>
     simp only [Exp.StackHooksSig] at hS
     simp only [lowerM, Exp.ownStackBytesSig]

@@ -436,6 +436,25 @@ def StackCovers (stacks : StackEnv fnSigs) (targets : List CallTarget) : Prop :=
   ∀ {s : FSig} (m : FMem s fnSigs),
     frameModel.frame (sigFrame (targets.getD m.idx default).conv s.params s.ret) ≤ stacks.get m
 
+/-- A pair takes at least the bytes of its first component. -/
+theorem _root_.Millipede.Ty.size_le_pair (r o : Ty) : r.size ≤ (Ty.pair r o).size := by
+  simp only [Ty.size, Data.shape, Shape.size, Shape.prodEnd, Fields.shapes, List.map_cons,
+    List.map_nil, Field.shape]
+  have := le_alignUp 0 (Data.shape r.carrier).align (Shape.align_pos _)
+  have := le_alignUp (alignUp 0 (Data.shape r.carrier).align + (Data.shape r.carrier).size)
+    (Data.shape o.carrier).align (Shape.align_pos _)
+  have := le_alignUp (alignUp (alignUp 0 (Data.shape r.carrier).align + (Data.shape r.carrier).size)
+    (Data.shape o.carrier).align + (Data.shape o.carrier).size)
+    (Shape.alignMax [Data.shape r.carrier, Data.shape o.carrier]) (Shape.alignMax_pos _)
+  omega
+
+/-- The frame of a call by signature with result `r` is within the frame with a result that pairs
+`r` with more, such as a call with reference arguments' Core result. -/
+theorem sigFrame_le_pair (c : SigConv) (ps : List Ty) (r o : Ty) :
+    sigFrame c ps r ≤ sigFrame c ps (.pair r o) := by
+  have := Ty.size_le_pair r o
+  simp only [sigFrame, Ty.slotN]; omega
+
 /-- Over no signatures, every stack environment covers every target. -/
 theorem StackCovers.nil (targets : List CallTarget) : StackCovers frameModel .nil targets :=
   fun m => nomatch m
@@ -462,6 +481,15 @@ theorem lowerM_callBytes {stacks : StackEnv fnSigs} {targets : List CallTarget}
   case call ps r req m args =>
     -- the call pushes its target's frame, which the callee's declared stack covers
     simpa [lowerM, Exp.ownStackBytesSig] using hcov m
+  case callRef ps os r u req m args k ihk =>
+    -- the call pushes its target's frame, which the callee's declared stack covers, and the
+    -- continuation runs in the caller's frame
+    have := Nat.le_trans (frameModel.mono (sigFrame_le_pair (targets.getD m.idx default).conv ps r
+      (.tup os))) (hcov m)
+    have := ihk tm.up (.own (n + args.temps (targets.getD m.idx default).conv.wordParam 0) :: locs)
+      (n + args.temps (targets.getD m.idx default).conv.wordParam 0 + r.size) d
+    simp only [lowerM, Exp.ownStackBytesSig]
+    split <;> simp only [Stmt.callBytes, rargsPass_cb, stSlots_cb] <;> omega
   case callB ps r _ body _ ih =>
     -- the callee's frame is within Core's charge on both return paths
     have := callee_frame_le_sret frameModel body
@@ -1793,6 +1821,54 @@ theorem within_callSig {varTypes ps : List Ty} {r : Ty} {tg : CallTarget} (args 
     | exact ldSlots_within _ BP _ (by simp only [BP] at *; omega) _ _ fun j hj => by omega
     | exact stSlots_within _ BP _ (by simp only [BP] at *; omega) _ _ fun j hj => by omega
 
+/-- A call with reference arguments by signature stays within the caller's frame, as its
+continuation does, when its target's convention fits the member's types. -/
+theorem within_callRefSig {varTypes ps os : List Ty} {r u : Ty} {req : Env ps → Prop}
+    (m : FMem ⟨ps, .pair r (.tup os), req⟩ fnSigs) (args : RArgs varTypes ps os)
+    (k : Exp fnSigs (r :: varTypes) u)
+    (hfit : (targets.getD m.idx default).conv.Fits ps (.pair r (.tup os)))
+    (ihk : WithinAll fnSigs targets k) : WithinAll fnSigs targets (.callRef m args k) := by
+  intro tm locs n d mm hm hρ hw
+  simp only [Exp.slotNeed] at hm
+  have hm' : FR ≤ mm := by omega
+  have hq := hfit.slots
+  have := regs_lt hm'
+  generalize hc : (targets.getD m.idx default).conv = c at hfit
+  have hA := rargsPass_within hm' c.wordParam args hρ n hq
+  have hops : opsBelowB (sigOps c ps) mm = true := callOpsB_below c.retPtr ps hm' hq
+  have hlen : (sigOps c ps).length = FR + (if c.retPtr then 1 else 0) + ps.length :=
+    callOpsB_length _ _
+  have hk := fun x => ihk tm.up (.own (n + args.temps c.wordParam 0) :: locs)
+    x d mm (by simp; omega) (hρ.cons fun k hk => by simp at hk) (by simpa using hw)
+  -- a result in words has at most two slots, as the Core result that pairs it with more does
+  have hret : c.retPtr = false → r.slotN ≤ 2 := fun h => by
+    have := Ty.size_le_pair r (.tup os)
+    rcases hfit.ret h with h' | h'
+    · have hle : r.slotN ≤ (Ty.pair r (.tup os)).slotN :=
+        Nat.div_le_div_right (Nat.add_le_add_right this 7)
+      simp only [refWordRet, Bool.and_eq_true, decide_eq_true_eq] at h'
+      exact Nat.le_trans hle h'.2
+    · simp only [Ty.slotN]; omega
+  -- the callee returns through operands of its own frame
+  have hrs : opsBelowB (sigRet c r) ((sigOps c ps).length + r.slotN) = true := by
+    simp only [sigRet, hlen]; split
+    · simp [opsBelowB, RA, FR]; omega
+    · simp only [opsBelowB, retSlots, List.all_map, List.all_eq_true, List.mem_range]
+      intro j hj; simp only [Function.comp, decide_eq_true_eq]; omega
+  have hrl : (sigRet c r).length = if c.retPtr then 1 else r.slotN := by
+    simp only [sigRet]; split <;> simp [retSlots]
+  simp only [lowerM, hc]
+  cases hr : c.retPtr <;> simp only [hr, Bool.false_eq_true, ↓reduceIte, true_implies]
+      at hret hlen hrl <;>
+    simp only [sigFrame, withinB, Bool.and_eq_true, decide_eq_true_eq, hA, hrs, hops, hrl, true_and,
+      and_true, Bool.false_eq_true, ↓reduceIte] <;>
+    (try simp only [opsBelowB, List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq]) <;>
+    and_intros <;> (try simp only [RRES, RY, REXT, FR, BP] at *) <;> first
+    | trivial
+    | exact hk _
+    | omega
+    | exact stSlots_within _ BP _ (by simp only [BP] at *; omega) _ _ fun j hj => by omega
+
 /-- Lowered code stays within its frame: the scratch slots `FR`, the slots of the slot-resident
 variables in context, and `Exp.slotNeed` more for its own slot-resident binders. Every call
 declares `FR` and its body's `slotNeed`, and its body stays within them. This holds for every term
@@ -1803,7 +1879,8 @@ theorem lowerM_within (hfit : TargetsFit (fnSigs := fnSigs) targets) {varTypes :
   case call m args =>
     intro tm locs n d m' hm hρ hw
     exact within_callSig args (hfit m) tm locs n d m' (by simpa [Exp.slotNeed] using hm) hρ hw
-  case callRef => simp at h
+  case callRef m args k ihk =>
+    exact within_callRefSig m args k (hfit m) (ihk h.2)
   case atom a => exact within_atom a
   case let_ e₁ e₂ ih₁ ih₂ => exact within_let e₁ e₂ (ih₁ h.1) (ih₂ h.2)
   case ite c e₁ e₂ ih₁ ih₂ => exact within_ite c e₁ e₂ (ih₁ h.1) (ih₂ h.2)

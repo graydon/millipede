@@ -202,6 +202,7 @@ def Exp.tailVar : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t �
   | _, _, .borrowMut _ _ k, x => k.tailVar (x + 1)
   | _, _, .borrowMut2 _ _ k, x => k.tailVar (x + 1)
   | _, _, .callRefB _ _ _ _ k, x => k.tailVar (x + 1)
+  | _, _, .callRef _ _ k, x => k.tailVar (x + 1)
   | _, _, .extMut _ _ k, x => k.tailVar (x + 1)
   | _, _, .loop _ _ _ _ _ k, x => k.tailVar (x + 1)
   | _, _, _, _ => false

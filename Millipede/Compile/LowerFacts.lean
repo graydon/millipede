@@ -349,7 +349,8 @@ theorem _root_.Millipede.Exp.slotTy_of_word {varTypes : List Ty} {t : Ty} (e : E
   case prim p _ => exact Ty.wordTy_slotTy p.wordTy
   case read => exact h.2
   case ext => rfl
-  case call | callRef => exact absurd h Bool.false_ne_true
+  case call => exact absurd h Bool.false_ne_true
+  case callRef ih => exact ih h
   case callB => exact h
   case mk => simp only [Ctor.slotOk, Bool.and_eq_true] at h; exact h.1.1
   case ok => exact (slotSum_facts h).1

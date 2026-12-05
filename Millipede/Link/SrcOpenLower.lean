@@ -174,6 +174,7 @@ theorem Exp.hookOk_open {k : Nat} {imps : Flat.Callee → Option Imp}
     simp only [Exp.HookOk, Exp.OpenHooks] at hr ⊢
     refine ⟨fun c hc => ?_, ihb hr.2.1, ihk hr.2.2⟩
     simp [RunSetting.callHook, openRun, Imp.hooks, hr.1 c hc]
+  | callRef m => exact nomatch m
   | _ => simp_all [Exp.HookOk, Exp.OpenHooks]
 
 /-- The callee a by-value call lowers to carries the call's name. -/

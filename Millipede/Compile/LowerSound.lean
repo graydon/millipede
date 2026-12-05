@@ -4,6 +4,7 @@ public import Millipede.Compile.LowerLoop
 public import Millipede.Compile.LowerBorrow2
 public import Millipede.Compile.LowerCallRefHook
 public import Millipede.Compile.LowerSigSim
+public import Millipede.Compile.LowerCallRefSig
 
 @[expose] public section
 
@@ -59,8 +60,10 @@ def CallSigOk (run : RunSetting) (cs : Callees fnSigs) {ps : List Ty} {r : Ty} {
 
 /-- The calls of the term fit the run setting `run`'s hooks. A by-value call whose Flat callee
 `run` hooks has a hook that answers for the callee's body (`CalleeHook`), and a call whose callee
-runs as code has a body whose calls fit in turn. No callee of a call with reference arguments is
-hooked. A closed run, which hooks nothing, fits every term (`Exp.hookOk_of_unhooked`). -/
+runs as code has a body whose calls fit in turn. No callee of a call with reference arguments and
+a body is hooked. A call with reference arguments by signature has a hook that realizes the
+member's meaning (`CallRefSigOk`), and its conjunct `LowerCallRefSig.Statement` is the open claim
+that such a call simulates, which a proof of the claim drops. A closed run, which hooks nothing, fits every term (`Exp.hookOk_of_unhooked`). -/
 def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t →
     (cs : Callees fnSigs := by exact Millipede.Flat.Callees.nil) → Prop
   | _, _, .let_ e₁ e₂, cs => e₁.HookOk run cs ∧ e₂.HookOk run cs
@@ -80,12 +83,15 @@ def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t
     (∀ c : Callee, c.name = name → run.callHook c = none) ∧ body.HookOk run cs ∧ k.HookOk run cs
   | _, _, .loop _ _ _ c body k, cs => c.HookOk run cs ∧ body.HookOk run cs ∧ k.HookOk run cs
   | _, _, .call m _, cs => CallSigOk run cs m
+  | _, _, .callRef m args k, cs =>
+    LowerCallRefSig.Statement ∧ CallRefSigOk run cs m args.rmodes ∧ k.HookOk run cs
   | _, _, _, _ => True
 
 /-- The calls of the term fit the run setting `run`'s hooks, where a call with reference arguments
 may also be hooked. A by-value call fits as in `Exp.HookOk`. A reference call whose result is one or
 two words has a callee that runs as code whose body's calls fit in turn, or a hook that answers for
-the callee at the call's arguments (`RefHookSoundAt`). Any other reference call has an unhooked callee. Every term whose calls
+the callee at the call's arguments (`RefHookSoundAt`). Any other reference call with a body has an
+unhooked callee, and a reference call by signature fits as in `Exp.HookOk`. Every term whose calls
 fit `Exp.HookOk` fits this too (`Exp.HookOk.toR`). -/
 def _root_.Millipede.Exp.HookOkR (run : RunSetting) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t →
     (cs : Callees fnSigs := by exact Millipede.Flat.Callees.nil) → Prop
@@ -108,6 +114,8 @@ def _root_.Millipede.Exp.HookOkR (run : RunSetting) : {varTypes : List Ty} → {
     else (∀ c : Callee, c.name = name → run.callHook c = none) ∧ body.HookOkR run cs) ∧ k.HookOkR run cs
   | _, _, .loop _ _ _ c body k, cs => c.HookOkR run cs ∧ body.HookOkR run cs ∧ k.HookOkR run cs
   | _, _, .call m _, cs => CallSigOk run cs m
+  | _, _, .callRef m args k, cs =>
+    LowerCallRefSig.Statement ∧ CallRefSigOk run cs m args.rmodes ∧ k.HookOkR run cs
   | _, _, _, _ => True
 
 /-- A term whose calls fit the run's hooks with every reference callee unhooked fits them with
@@ -159,7 +167,10 @@ theorem lowerM_soundR (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp 
     (hp : e.memOk = true) (hk : e.HookOkR run cs) : MSoundAt run e cs := by
   induction e with
   | call m args => exact msound_callSig m args hk
-  | callRef => simp [Exp.memOk] at hp
+  | callRef m args k ihk =>
+    have hp' := hp
+    simp only [Exp.memOk, Bool.and_eq_true] at hp'
+    exact hk.1 run cs m args k hp hk.2.1 (ihk hp'.2 hk.2.2)
   | atom a => exact msound_atom a
   | let_ e₁ e₂ ih₁ ih₂ =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp

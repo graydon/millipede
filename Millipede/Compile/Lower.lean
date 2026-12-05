@@ -1121,7 +1121,6 @@ whole-word arguments. The tails are reached through `let`, `if`, `match`, `case`
 def _root_.Millipede.Exp.Conf : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Tl → Bool
   | _, _, _, .none => true
   | _, _, .call _ _, _ => false
-  | _, _, .callRef _ _ _, _ => false
   | _, _, .atom (.var m), .whole x => m.idx == x
   | _, _, .atom (t := t) _, .word _ => t.slotTy
   | _, _, .prim _ _, .word _ => true
@@ -1149,6 +1148,7 @@ def _root_.Millipede.Exp.Conf : {varTypes : List Ty} → {t : Ty} → Exp fnSigs
   | _, _, .borrowMut _ _ k, tm => k.Conf tm.up
   | _, _, .borrowMut2 _ _ k, tm => k.Conf tm.up
   | _, _, .callRefB _ _ _ _ k, tm => k.Conf tm.up
+  | _, _, .callRef _ _ k, tm => k.Conf tm.up
   | _, _, .extMut _ _ k, tm => k.Conf tm.up
   | _, _, .loop _ _ _ _ _ k, tm => k.Conf tm.up
   | _, _, _, _ => false
@@ -1160,7 +1160,6 @@ theorem _root_.Millipede.Exp.conf_whole {varTypes : List Ty} {t : Ty} (e : Exp f
   induction e generalizing x with
   | atom a => cases a <;> rfl
   | call => rfl
-  | callRef => rfl
   | _ => simp only [Exp.Conf, Exp.tailVar, Tl.up] <;> simp only [*]
 
 /-! ## Slice views: used only through their elements -/
@@ -1409,7 +1408,8 @@ def _root_.Millipede.Exp.VSafe : {varTypes : List Ty} → {t : Ty} → Exp fnSig
     !init.isVar i && c.VSafe (i + 2) .none && body.VSafe (i + 2) (.split s.size (cs.comps s)) &&
       (!cs.idxs.contains i || body.HBx (i + 2) ((cs.after i).map (· + 2))) && k.VSafe (i + 1) tm.up
   | _, _, .call _ args, i, _ => !args.mentions i
-  | _, _, .callRef _ _ _, _, _ => false
+  | _, _, .callRef _ args k, i, tm =>
+    args.VSafe i (fun _ => false) (fun _ => false) 0 && k.VSafe (i + 1) tm.up
 
 /-- The tail mode of a `&mut` borrow's body: the result `u` at the destination, and the reference,
 variable `0`, handed back in place. -/
@@ -1576,7 +1576,7 @@ def _root_.Millipede.Exp.noAddr : {varTypes : List Ty} → {t : Ty} → Exp fnSi
   | _, _, .guard (.valid p _), i => p.root != i
   | _, _, .loop _ _ _ c body k, i => c.noAddr (i + 2) && body.noAddr (i + 2) && k.noAddr (i + 1)
   | _, _, .call _ _, _ => true
-  | _, _, .callRef _ _ _, _ => false
+  | _, _, .callRef _ args k, i => args.noAddr i && k.noAddr (i + 1)
 
 /-- Parameter `j` of a callee is passed as a word: it is a one-word scalar that the body never
 addresses, among the first `FR - REXT` parameters, so its word passes through scratch slot
@@ -1610,6 +1610,7 @@ def _root_.Millipede.Exp.fieldUse : {varTypes : List Ty} → {t : Ty} → Exp fn
   | _, _, .borrowMut _ body k, i => body.fieldUse (i + 1) || k.fieldUse (i + 1)
   | _, _, .borrowMut2 _ body k, i => body.fieldUse (i + 2) || k.fieldUse (i + 1)
   | _, _, .callRefB _ _ _ _ k, i => k.fieldUse (i + 1)
+  | _, _, .callRef _ _ k, i => k.fieldUse (i + 1)
   | _, _, .loop _ _ _ c body k, i => c.fieldUse (i + 2) || body.fieldUse (i + 2) || k.fieldUse (i + 1)
   | _, _, _, _ => false
 
@@ -1637,7 +1638,7 @@ def _root_.Millipede.Exp.noAsg : {varTypes : List Ty} → {t : Ty} → Exp fnSig
   | _, _, .callRefB _ _ _ _ k, i => k.noAsg (i + 1)
   | _, _, .loop _ cs _ c body k, i =>
     !cs.idxs.contains i && c.noAsg (i + 2) && body.noAsg (i + 2) && k.noAsg (i + 1)
-  | _, _, .callRef _ _ _, _ => false
+  | _, _, .callRef _ _ k, i => k.noAsg (i + 1)
   | _, _, _, _ => true
 
 /-- A loop's counter variable, variable `0` of the condition and the body, is slot-resident:
@@ -1873,7 +1874,7 @@ def _root_.Millipede.Exp.slotNeed : {varTypes : List Ty} → {t : Ty} → Exp fn
           (if Exp.bodyW c body k then max s.slotN body.slotNeed else body.slotNeed))
       (A + k.slotNeed)
   | _, _, .call _ _ => 0
-  | _, _, .callRef _ _ _ => 0
+  | _, _, .callRef _ _ k => k.slotNeed
 
 /-- A plain call of `body` returns its result as words, at most two of them, when the body can
 compute the result into frame slots. Any other result goes through a hidden result pointer. -/
@@ -2254,7 +2255,25 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Tl 
           (.seq (accNext la (bodyLoc tmb a s.slotN) s.size) (cntNext lc a)))))
         (lowerM (targets := targets) k tm.up ⟨la :: ρ, a, d⟩))))
   | _, _, .call (r := r) m args, tm, pos, targets => callSigCode (targets.getD m.idx default) r args tm pos
-  | _, _, .callRef _ _ _, _, _, _ => .skip
+  | _, _, .callRef (ps := ps) (r := r) m args k, tm, ⟨ρ, n, d⟩, targets =>
+    -- every argument is one word, as the callee's convention says: an owned word argument's value,
+    -- the address of a copy at the watermark, or the address of a reference argument's place; the
+    -- callee writes the `&mut` referents in place, so nothing is copied back
+    let tg := targets.getD m.idx default
+    let c := tg.conv
+    let temps := args.temps c.wordParam 0
+    .seq (.tick (.callR args.depth args.refs args.ownWords))
+      (.seq (rargsPass c.wordParam args ρ n)
+      (if c.retPtr then
+        -- the callee writes the result at the watermark above the temporaries
+        .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps))))
+          (.seq (.call tg.sym (sigFrame c ps r) .skip (sigRet c r) (sigOps c ps) REXT 0)
+            (lowerM (targets := targets) k tm.up ⟨.own (n + temps) :: ρ, n + temps + r.size, d⟩))
+      else
+        -- the result's words come back in the scratch slots from `REXT` and are stored there
+        .seq (.call tg.sym (sigFrame c ps r) .skip (sigRet c r) (sigOps c ps) REXT 0)
+          (.seq (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN)
+            (lowerM (targets := targets) k tm.up ⟨.own (n + temps) :: ρ, n + temps + r.size, d⟩))))
 
 /-- The place has no `Slots` cell selector. -/
 def _root_.Millipede.Place.noSlot {varTypes : List Ty} : {t : Ty} → Place varTypes t → Bool
@@ -2389,7 +2408,9 @@ def _root_.Millipede.Exp.memOk : {varTypes : List Ty} → {t : Ty} → Exp fnSig
     decide (N < UInt64.size) && cs.distinct && body.Conf (loopTl s cs) && c.memOk && body.memOk &&
       k.memOk
   | _, _, .call _ _ => true
-  | _, _, .callRef _ _ _ => false
+  | _, _, .callRef (ps := ps) (r := r) _ args k =>
+    args.memOk && args.mutOk [] && (args.views 0).isEmpty &&
+      decide (ps.length + (if resPtr r then 1 else 0) ≤ ABIW) && k.memOk
 
 /-! ## Refusal messages
 
@@ -2499,7 +2520,17 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp fnSi
       some "a loop body that does not hand back its carried variables in place (Exp.Conf)"
     else c.memWhy <|> body.memWhy <|> k.memWhy
   | _, _, .call _ _ => none
-  | _, _, .callRef _ _ _ => some "a call by reference of an imported function"
+  | _, _, .callRef (ps := ps) (r := r) _ args k =>
+    match args.memWhy with
+    | some m => some m
+    | none =>
+      if !args.mutOk [] then
+        some "a reference call with several `&mut` arguments on one root where a later one goes \
+          through a `Slots` cell whose occupancies an earlier one may change (RArgs.mutOk)"
+      else if !(args.views 0).isEmpty then
+        some "a slice view passed to a function of another module"
+      else if ps.length + (if resPtr r then 1 else 0) ≤ ABIW then k.memWhy
+      else some "a call that passes more than six words: its parameters and a result pointer"
 
 /-! ## Programs -/
 

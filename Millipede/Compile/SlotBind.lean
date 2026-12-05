@@ -193,6 +193,7 @@ def Exp.sbt : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → SB
   | _, _, .borrowMut _ body k => .node [] [body.sbt, k.sbt]
   | _, _, .borrowMut2 _ body k => .node [] [body.sbt, k.sbt]
   | _, _, .callRefB _ _ _ _ k => .node [] [k.sbt]
+  | _, _, .callRef _ _ k => .node [] [k.sbt]
   | _, _, .loop _ _ _ c body k => .node [] [c.sbt, body.sbt, k.sbt]
   | _, _, _ => .node [] []
 
@@ -241,9 +242,11 @@ def Exp.sbGo : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → N
     (SF.upd d rd rt (fun i _ => ⟨true, !args.mentions i, false⟩) args.vars acc, .node [] [])
   | _, _, .call _ args, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨true, !args.mentions i, false⟩) args.vars acc, .node [] [])
-  | _, _, .callRef _ _ _, d, rd, rt, acc =>
-    (SF.upd d rd rt (fun i _ => if i < d then ⟨false, false, false⟩ else SF.one) (List.range d) acc,
-      .node [] [])
+  | _, _, .callRef _ args k, d, rd, rt, acc =>
+    let acc := SF.upd d rd rt (fun i _ => ⟨args.noAddr i,
+      args.VSafe i (fun _ => false) (fun _ => false) 0, false⟩) args.vars acc
+    let rk := SF.scope (k.sbGo (d + 1) rd rt.up) acc
+    (rk.1, .node [] [rk.2.1])
   | _, _, .ok a, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨true, !a.isVar i, false⟩) a.vars acc, .node [] [])
   | _, _, .err a, d, rd, rt, acc =>
@@ -523,13 +526,14 @@ theorem Exp.sbGo_spec : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTyp
     rd ≤ varTypes.length → e.SBSpec rd rt := by
   intro varTypes t e
   induction e with
-  | callRef =>
-    -- a call by reference of a member addresses and may write every variable
-    intro rd rt _
-    refine ⟨(SF.Spec.upd rd rt (fun i hi tm => ?_)).congr fun ℓ hℓ => ?_, fun _ _ => rfl⟩
-    · simp only [List.mem_range, Nat.not_lt] at hi
-      simp [Nat.not_lt.mpr hi]
-    · exact (ite_eq_left (by omega)).trans rfl
+  | @callRef varTypes ps os r u req m args k ihk =>
+    intro rd rt hrd
+    obtain ⟨hk, ak⟩ := Exp.SBSpec.up hrd ihk
+    have U := SF.Spec.upd (d := varTypes.length) rd rt (loc := fun i _ => ⟨args.noAddr i,
+      args.VSafe i (fun _ => false) (fun _ => false) 0, false⟩) (vs := args.vars) (by sf_one)
+    refine ⟨(U.comp hk).congr fun ℓ hℓ => by sf_eq, fun acc hs => ?_⟩
+    have s₀ := (U acc hs).1
+    simp only [Exp.sbGo, Exp.sbt, (ak _ s₀).1]
   | atom a =>
     intro rd rt _
     refine ⟨(SF.Spec.upd rd rt fun i hi tm => ?_).congr fun ℓ _ => ?_, fun _ _ => rfl⟩
@@ -700,6 +704,7 @@ def Exp.slotNeedA : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t 
   | _, _, .borrowMut _ body k, an => max (body.slotNeedA (an.c 0)) (k.slotNeedA (an.c 1))
   | _, _, .borrowMut2 _ body k, an => max (body.slotNeedA (an.c 0)) (k.slotNeedA (an.c 1))
   | _, _, .callRefB _ _ _ _ k, an => k.slotNeedA (an.c 0)
+  | _, _, .callRef _ _ k, an => k.slotNeedA (an.c 0)
   | _, _, .loop (s := s) _ _ _ c body k, an =>
     let A := if Exp.accSlot c body k then s.slotN else 0
     max (A + (if Exp.cntSlot c body then 1 else 0) +
@@ -961,7 +966,22 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → SB
           (.seq (accNext la (bodyLoc tmb a s.slotN) s.size) (cntNext lc a)))))
         (lowerMA (targets := targets) k (an.c 2) tm.up ⟨la :: locs, a, d⟩ (Loc.nw (la) + sρ)))))
   | _, _, .call (r := r) m args, _, tm, pos, _, targets => callSigCode (targets.getD m.idx default) r args tm pos
-  | _, _, .callRef _ _ _, _, _, _, _, _ => .skip
+  | _, _, .callRef (ps := ps) (r := r) m args k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
+    let tg := targets.getD m.idx default
+    let c := tg.conv
+    let temps := args.temps c.wordParam 0
+    .seq (.tick (.callR args.depth args.refs args.ownWords))
+      (.seq (rargsPass c.wordParam args locs n)
+      (if c.retPtr then
+        .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps))))
+          (.seq (.call tg.sym (sigFrame c ps r) .skip (sigRet c r) (sigOps c ps) REXT 0)
+            (lowerMA (targets := targets) k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩
+              (Loc.nw (.own (n + temps)) + sρ)))
+      else
+        .seq (.call tg.sym (sigFrame c ps r) .skip (sigRet c r) (sigOps c ps) REXT 0)
+          (.seq (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN)
+            (lowerMA (targets := targets) k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩
+              (Loc.nw (.own (n + temps)) + sρ)))))
 
 
 

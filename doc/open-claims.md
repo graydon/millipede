@@ -44,6 +44,14 @@ a theorem proves it or when it is listed here.
   C and across modules. It needs the export run over `ExportConv` for by-value code and for
   `refRootCode` with slice extents, and `ParamDenotes` (Millipede/Link/SrcPre.lean) to read a
   slice's length from the following parameter's word, as `SigConv.ranges` does.
+- `LowerCallRefSig.Statement` — Millipede/Compile/LowerCallRefSig.lean — that a call with
+  reference arguments by signature simulates the Core call when the run hooks its callee with a hook
+  that meets `RefSigHookSound`. `Exp.HookOkR` takes the claim as a conjunct at each such call, so
+  `lowerM_sound` covers these calls only through it. The proof needs the caller's half of
+  `callRefHook` (`callRef_pass`, `callRef_backM`, `callRef_word_cont`,
+  Millipede/Compile/LowerCallRef.lean), which reads the callee's body for its word parameters and for
+  the hand-back of its slice parameters, restated over the convention's word parameters and the
+  contract's final values (`RModes.FinalAt`).
 - `importConvHook.Statement` — Millipede/Link/BuildConvs.lean — that the hook of a reference import
   answers at every call site, including views of some of a slice's cells: `importRefHook` proves
   it only at call sites with whole views (`RefHookSoundW`) and for kinds without slices or copies
@@ -380,8 +388,11 @@ library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its clos
 stack and step bounds are the closed program's. The lowering (`lowerM`, `lowerMA`, `lowerTA`,
 Millipede/Compile/Lower.lean, SlotBind.lean, LowerTab.lean) is defined over `Exp fnSigs` and lowers
 each `.call` as a call of the callee's symbol by its convention (`callSigCode`), with the target of
-each member from a table `targets`. A `.call` never computes its result into slots (`Exp.Conf`), and
-a `callRef` by signature is refused (`Exp.memOk`) and lowers to no code. The memory refinement of the lowering (`lowerM_sound`,
+each member from a table `targets`. A `.call` never computes its result into slots (`Exp.Conf`). A
+`callRef` by signature passes each argument in one word as the callee's convention says, a reference
+argument as the address of its place, and the callee writes the `&mut` referents in place; the
+contract of its hook is `RefSigHookSound` (Millipede/Compile/LowerCallRefSig.lean), and its
+simulation is the open `LowerCallRefSig.Statement` below. The memory refinement of the lowering (`lowerM_sound`,
 Millipede/Compile/LowerSound.lean) holds at every `fnSigs`, for a call by signature whose open run
 hooks its callee with a hook that realizes the callee's meaning within its charge
 (`lowerCallSig_sound`, Millipede/Compile/LowerSigSim.lean). `addFnSig`
