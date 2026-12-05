@@ -150,15 +150,22 @@ are not affected.
   through the four passes with `Part.allocCall` and `Part.apartPre`.
 - `MemberPre.Statement` — Millipede/Link/BuildISim/Member.lean — that the member's function realizes
   the member in the view before the passes, from a frame that its entry map relates to the caller's.
-  It needs the entry code of `Mod.addFn` (`fnKey`, `paramEntry`) to leave the lowering's hypotheses
-  `MHyp`, the open Flat run of the body under the hooks `Imp.bySig` to end with the member's result,
-  `EntryCode` of the function in the view, and a self-jump in the view for `call_oreturns` and
-  `call_callsMeet` (Millipede/Link/BuildISim/FlatLin.lean), which a member part, having no `main`,
-  does not have, so the lift must strip its extra activation another way.
+  `memberPre_of_flat` (same file) proves it from `MemberFlat.Statement` below, lifting the body's
+  open Flat run to the open Lin call with `OpenEndsAt.oreturns` (Millipede/Link/BuildISim/OpenEnds.lean).
+- `MemberFlat.Statement` — Millipede/Link/BuildISim/Member.lean — that the member's function in the
+  view before the passes is its compiled Flat statement followed by `ret` (`Lin.EntryCode`), calls
+  its imports as the Flat callees name them (`Lin.ImpsMatch`), and that the open Flat run of that
+  statement, from a frame its entry map relates to the caller's, ends within the body's steps with
+  the member's result. `memberPre_of_flat` gives `MemberPre.Statement` from it. It needs the entry
+  code of `Mod.addFn` (`fnKey`, `paramEntry`) to leave the lowering's hypotheses `MHyp`, the open
+  Flat run of the body under the hooks `Imp.bySig` to end with the member's result, and `EntryCode`
+  of the function in the part's linearized table.
 - `MemberPlace.Statement` — Millipede/Link/BuildISim/Member.lean — that in the allocated view some
   placement of the member's blocks meets the guard `OApartSafeWhile`, that a guarded run meets
-  `OApartWhile`, `CallsLend` and `SharedApart`, and that two guarded placements end alike. The last
-  clause is the argument of `Part.answers_le` read off the runs instead of two answers.
+  `OApartWhile`, `CallsLend` and `SharedApart`, and that two guarded placements give the caller the
+  same outcome (`endOf`). The last clause is not in `Part.answers_le`, which compares two memories
+  at one placement; it should follow from `IfaceAnswers`, which `MemberPre.Statement` gives at
+  every placement, once the interface's answer fixes the returned words and the written bytes.
 - `MemberIface.Statement` — Millipede/Link/BuildISim/Sim.lean — that the machine export of a member's
   function whose open Lin call realizes the member's interface meets it (`ImpIface`).
   `memberIface_holds` (Millipede/Link/BuildISim/Iface.lean) proves it from `AnswersReads.Statement`.

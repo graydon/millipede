@@ -14,8 +14,9 @@ The linearization's simulation relates a whole Flat program to its Lin program f
 states. A call of one exported function starts instead at the function's entry with an empty Lin
 stack, which `LinReturns` runs until the function's `ret`. This module lifts a Flat run of the
 function's body to that Lin call. The Flat body runs with one pending return, and the Lin call is
-matched by the same call run on top of one extra activation, which returns to a self-jump of the
-program. Running Lin on top of an extra activation does what running it alone does, until the
+matched by the same call run on top of one extra activation, which returns to a self-jump. A
+compiled program need not have a self-jump, so the lift runs in the program with one appended
+self-jump function, whose runs that end are runs of the program itself. Running Lin on top of an extra activation does what running it alone does, until the
 call returns, so the Lin call returns with the Flat run's frame, memory, world and clock.
 
 The lift is proved once for the open semantics of a module, in which a call of an import runs the
@@ -35,10 +36,14 @@ Theorem map:
 - `ostep_under_inv`, `ostep_under`, `orun_under` and `run_strip`: an open run on top of an extra
   activation is the run without it, until the run returns past it, which `jmpSelf_run` shows does
   not happen when the run ends inside the call.
+- `withSpin_strip`, `OReturns.ofSpin` and `CallsMeet.ofSpin`: a run of `P.withSpin` that ends is
+  a run of `P`, because a run that enters the appended self-jump spins there; `EntryCode.spin` and
+  `ImpsMatch.spin` carry the lift's premises to `P.withSpin`.
 - `call_orun`, `call_oreturns` and `call_callsMeet`: an open Flat run of the body that halts or
   returns gives `OReturns` with its outcome, and every call of an import of the open Lin call is one
   of the Flat run (`ImpCallsFrom`), so it meets `CallsMeet` when the Flat run's calls of imports meet
-  their preconditions. From `rel_entry`, `orel_run`, `MatchK.unjmp` and `run_strip`.
+  their preconditions. From `rel_entry`, `orel_run`, `MatchK.unjmp` and `run_strip` in
+  `P.withSpin`.
 - `entryCode_linearizeTab`: `EntryCode` holds of a function of the table of a linearized
   program.
 -/
@@ -413,6 +418,193 @@ theorem MatchK.nil_stack {P : Prog} {f : Nat} {k : List Kont} {pc : Nat} {stk : 
   | jmp _ _ ih => exact ih
   | _ => intro h; cases h
 
+/-! ## A proof-only self-jump
+
+The lift runs the call on top of an activation that resumes at a self-jump, and a compiled
+program need not have one. `Prog.withSpin` appends a function that is a self-jump, and an open
+run that ends returned or halted is the same run in both programs: the appended function is
+reached only by a call of its number, after which the run spins there and never ends. -/
+
+section Spin
+
+/-- The function `Prog.withSpin` appends: one self-jump, with no data. This is data. -/
+def spinFn : Fn := ⟨"", 0, [.jmp 0], [], 0⟩
+
+/-- Program `P` with `spinFn` appended at number `P.funs.length`. This is data. -/
+def Prog.withSpin (P : Prog) : Prog := ⟨P.funs ++ [spinFn], P.main⟩
+
+variable {costModel : CostModel} {P : Prog} {I : ImpMap} {oracle : Oracle}
+
+theorem withSpin_get {i : Nat} (h : i ≠ P.funs.length) : P.withSpin.funs[i]? = P.funs[i]? := by
+  simp only [Prog.withSpin]
+  rcases Nat.lt_or_ge i P.funs.length with hl | hl
+  · exact List.getElem?_append_left hl
+  · rw [List.getElem?_append_right hl, List.getElem?_eq_none hl]
+    exact List.getElem?_eq_none (by simp; omega)
+
+theorem withSpin_spin : P.withSpin.funs[P.funs.length]? = some spinFn := by
+  simp [Prog.withSpin]
+
+theorem withSpin_exec (fn : Fn) (i : Instr) (s : State) :
+    exec costModel oracle P.withSpin fn i s = exec costModel oracle P fn i s := by
+  have hd : ∀ f : Nat, (P.withSpin.funs[f]?.map Fn.data).getD 0 = (P.funs[f]?.map Fn.data).getD 0 := by
+    intro f
+    by_cases hf : f = P.funs.length
+    · subst hf; rw [withSpin_spin, List.getElem?_eq_none (Nat.le_refl _)]; rfl
+    · rw [withSpin_get hf]
+  cases i <;> simp only [exec, hd]
+
+/-- Away from the appended function, the two programs step alike. -/
+theorem withSpin_ostep {s : State} (h : s.fn ≠ P.funs.length) :
+    ostep costModel P.withSpin I oracle s = ostep costModel P I oracle s := by
+  simp only [ostep, impAt, step, withSpin_get h, withSpin_exec]
+
+/-- A step of `P` is a step of `P.withSpin`. -/
+theorem withSpin_ostep_of {s x : State} (h : ostep costModel P I oracle s = some x) :
+    ostep costModel P.withSpin I oracle s = some x := by
+  by_cases hf : s.fn = P.funs.length
+  · by_cases hw : s.world.halted = true
+    · simp only [ostep, hw, ite_true] at h ⊢; exact h
+    · simp [ostep, impAt, step, hw, hf] at h
+  · rw [withSpin_ostep hf]; exact h
+
+theorem withSpin_impAt {s : State} {x : Imp × List Operand × Nat} (h : impAt P I s = some x) :
+    impAt P.withSpin I s = some x := by
+  by_cases hf : s.fn = P.funs.length
+  · simp [impAt, hf] at h
+  · simp only [impAt, withSpin_get hf] at h ⊢; exact h
+
+/-- A run of `P` is a run of `P.withSpin`. -/
+theorem withSpin_run : ∀ (n : Nat) (s u : State), (osem costModel P I).run oracle s n = some u →
+    (osem costModel P.withSpin I).run oracle s n = some u
+  | 0, _, _, h => h
+  | n + 1, s, u, h => by
+    rw [Sem.run_succ] at h ⊢
+    cases hx : ostep costModel P I oracle s with
+    | none => simp [osem, hx] at h
+    | some x =>
+      simp only [osem, hx, Option.bind_some] at h
+      simp only [osem, withSpin_ostep_of hx, Option.bind_some]
+      exact withSpin_run n x u h
+
+/-- A running state in the appended function stays there with its world. -/
+theorem withSpin_spins : ∀ (n : Nat) (s u : State), s.fn = P.funs.length → s.world.halted = false →
+    (osem costModel P.withSpin I).run oracle s n = some u → u.fn = P.funs.length ∧ u.world = s.world
+  | 0, _, _, hf, _, h => by cases h; exact ⟨hf, rfl⟩
+  | n + 1, s, u, hf, hw, h => by
+    rw [Sem.run_succ] at h
+    have h1 : ostep costModel P.withSpin I oracle s = none ∨
+        ostep costModel P.withSpin I oracle s = some { s with pc := 0 } := by
+      rcases Nat.eq_zero_or_pos s.pc with hp | hp
+      · right
+        rw [ostep_of_none (by simp [impAt, hf, hp, withSpin_spin, spinFn]),
+          step_fetch hw (by rw [hf]; exact withSpin_spin) (by rw [hp]; rfl) rfl]; rfl
+      · left
+        have hn : [Instr.jmp 0][s.pc]? = none := List.getElem?_eq_none (by simp; omega)
+        simp [ostep, impAt, step, hw, hf, withSpin_spin, spinFn, hn]
+    rcases h1 with h1 | h1
+    · simp [osem, h1] at h
+    · simp only [osem, h1, Option.bind_some] at h
+      exact withSpin_spins n { s with pc := 0 } u hf hw h
+
+/-- A run of `P.withSpin` from outside the appended function that ends outside it or halted is a
+run of `P`. -/
+theorem withSpin_strip : ∀ (n : Nat) (s u : State), (osem costModel P.withSpin I).run oracle s n = some u →
+    (s.fn ≠ P.funs.length ∨ s.world.halted = true) → (u.fn ≠ P.funs.length ∨ u.world.halted = true) →
+    (osem costModel P I).run oracle s n = some u
+  | 0, _, _, h, _, _ => h
+  | n + 1, s, u, h, hs, hu => by
+    rw [Sem.run_succ] at h ⊢
+    -- the first step is a step of `P`
+    have hstep : ostep costModel P.withSpin I oracle s = ostep costModel P I oracle s := by
+      rcases hs with hs | hs
+      · exact withSpin_ostep hs
+      · simp [ostep, hs]
+    cases hx : ostep costModel P.withSpin I oracle s with
+    | none => simp [osem, hx] at h
+    | some x =>
+      simp only [osem, hx, Option.bind_some] at h
+      simp only [osem, ← hstep, hx, Option.bind_some]
+      by_cases hx' : x.fn ≠ P.funs.length ∨ x.world.halted = true
+      · exact withSpin_strip n x u h hx' hu
+      · -- the run entered the appended function, where it spins and never ends
+        simp only [not_or, Ne, Decidable.not_not, Bool.not_eq_true] at hx'
+        obtain ⟨hf, hw⟩ := withSpin_spins n x u hx'.1 hx'.2 h
+        rw [hw] at hu; simp [hf, hx'.2] at hu
+
+/-- An open call of `P.withSpin` that ends is the open call of `P`. -/
+theorem OReturns.ofSpin {g : Nat} {f : Flat.Frame} {h : Flat.Heap} {w : World} {b : Blocks} {o : Outcome} {clk : Nat}
+    (hg : g < P.funs.length) (hr : OReturns costModel P.withSpin I oracle g f h w b o clk) :
+    OReturns costModel P I oracle g f h w b o clk := by
+  obtain ⟨n, s, hs, hc, hm, hw, hend⟩ := hr
+  -- a `ret` is not in the appended function
+  have hret : ∀ fn, P.withSpin.funs[s.fn]? = some fn → fn.code[s.pc]? = some .ret → s.fn ≠ P.funs.length :=
+    fun fn hf hc he => by
+      rw [he, withSpin_spin] at hf; cases hf
+      rcases hpc : s.pc with _ | pc <;> simp [spinFn, hpc] at hc
+  have hout : s.fn ≠ P.funs.length ∨ s.world.halted = true := by
+    rcases hend with hh | ⟨fn, -, hf, hc, -⟩
+    · exact Or.inr hh
+    · exact Or.inl (hret fn hf hc)
+  refine ⟨n, s, withSpin_strip n _ s hs (Or.inl (by simp only [linEntry]; omega)) hout, hc, hm, hw, ?_⟩
+  rcases hend with hh | ⟨fn, hst, hf, hc, hr⟩
+  · exact Or.inl hh
+  · exact Or.inr ⟨fn, hst, by rw [← withSpin_get (hret fn hf hc)]; exact hf, hc, hr⟩
+
+/-- Every call of an import of a run of `P` is one of `P.withSpin`. -/
+theorem CallsMeet.ofSpin {s₀ : State} (h : CallsMeet costModel P.withSpin I oracle s₀) :
+    CallsMeet costModel P I oracle s₀ :=
+  fun n s _ _ _ hr hw hx => h n s _ _ _ (withSpin_run n _ s hr) hw (withSpin_impAt hx)
+
+theorem spin_codeAt : CodeAt P.withSpin P.funs.length 0 [.jmp 0] := ⟨spinFn, withSpin_spin, [], rfl⟩
+
+theorem withSpin_codeAt {f pc : Nat} {is : List Instr} (h : CodeAt P f pc is) :
+    CodeAt P.withSpin f pc is := by
+  obtain ⟨fn, hf, post, hp⟩ := h
+  have hl : f < P.funs.length := (List.getElem?_eq_some_iff.1 hf).1
+  exact ⟨fn, by rw [withSpin_get (by omega)]; exact hf, post, hp⟩
+
+theorem withSpin_codeAt_inv {f pc : Nat} {is : List Instr} (h : CodeAt P.withSpin f pc is)
+    (hf : f ≠ P.funs.length) : CodeAt P f pc is := by
+  obtain ⟨fn, hfn, post, hp⟩ := h
+  exact ⟨fn, by rw [← withSpin_get hf]; exact hfn, post, hp⟩
+
+theorem withSpin_agrees {fs : List Flat.Tab.Fn} (h : Agrees fs P) : Agrees fs P.withSpin := by
+  intro i e hi
+  obtain ⟨fn, hf, hrest⟩ := h i e hi
+  have hl : i < P.funs.length := (List.getElem?_eq_some_iff.1 hf).1
+  exact ⟨fn, by rw [withSpin_get (by omega)]; exact hf, hrest⟩
+
+theorem withSpin_agrees_inv {fs : List Flat.Tab.Fn} (h : Agrees fs P.withSpin) : Agrees fs P := by
+  intro i e hi
+  obtain ⟨fn, hf, hfr, hc, hrest⟩ := h i e hi
+  have hne : i ≠ P.funs.length := fun he => by
+    rw [he, withSpin_spin] at hf; cases hf
+    have := congrArg List.getLast? hc; simp [spinFn] at this
+  exact ⟨fn, by rw [← withSpin_get hne]; exact hf, hfr, hc, hrest⟩
+
+theorem withSpin_compiled {f pc : Nat} {s : Stmt} (h : Compiled P f pc s) : Compiled P.withSpin f pc s := by
+  obtain ⟨fs, ha, hc⟩ := h; exact ⟨fs, withSpin_agrees ha, withSpin_codeAt hc⟩
+
+theorem EntryCode.spin {g : Nat} {fn : Fn} {body : Stmt} (E : EntryCode P g fn body) :
+    EntryCode P.withSpin g fn body := by
+  have hl : g < P.funs.length := (List.getElem?_eq_some_iff.1 E.fnAt).1
+  exact ⟨by rw [withSpin_get (by omega)]; exact E.fnAt, withSpin_compiled E.bodyAt, withSpin_codeAt E.retAt⟩
+
+theorem ImpsMatch.spin {imps : Flat.Callee → Option Imp} (hM : ImpsMatch P imps I) :
+    ImpsMatch P.withSpin imps I := by
+  refine ⟨fun f pc name fr body ret args d data g hC hA => ?_⟩
+  -- a call instruction is not in the appended function
+  have hne : f ≠ P.funs.length := fun he => by
+    obtain ⟨fn, hf, post, hp⟩ := hA
+    rw [he, withSpin_spin] at hf; cases hf
+    rcases pc with _ | pc <;> simp [spinFn] at hp
+  obtain ⟨fs, ha, hc⟩ := hC
+  exact hM.same f pc name fr body ret args d data g
+    ⟨fs, withSpin_agrees_inv ha, withSpin_codeAt_inv hc hne⟩ (withSpin_codeAt_inv hA hne)
+
+end Spin
+
 /-- Every running state among the first `K` open steps from `t` that is at a call of an import is
 at a call that the open Flat run of `n` steps from `s₀` makes, of the same import with the same
 arguments and destination, from a state with the same frame, memory and world. This is proof-only
@@ -511,7 +703,7 @@ returns from the function gives the function's open call from the same frame, me
 the call ends with the Flat run's memory, world and clock, and, when it returns, with the function's
 return operands read in the Flat run's final frame. -/
 theorem call_oreturns (hM : ImpsMatch P imps I) {g : Nat} {fn : Fn} {body : Stmt}
-    (E : EntryCode P g fn body) {jf jpc : Nat} (hJ : CodeAt P jf jpc [.jmp jpc]) (d : Nat)
+    (E : EntryCode P g fn body) (d : Nat)
     (saved f : Flat.Frame) (h : Flat.Heap) (w : World) (b : Blocks) (n : Nat)
     (hmem : ∀ m, m < n → MemIn
       (onextN costModel imps oracle m (callState body fn.ret d saved f h w b)))
@@ -521,8 +713,9 @@ theorem call_oreturns (hM : ImpsMatch P imps I) {g : Nat} {fn : Fn} {body : Stmt
          [.ret fn.ret d saved])) :
     let s' := onextN costModel imps oracle n (callState body fn.ret d saved f h w b)
     OReturns costModel P I oracle g f h w b ⟨fn.ret.map (·.eval s'.frame), s'.mem, s'.world⟩ s'.clock := by
-  obtain ⟨K, u, hu, hc, hm, hw, hend', -⟩ := call_orun (I := I) hM E hJ d saved f h w b n hmem hend
-  exact ⟨K, u, hu, hc, hm, hw, hend'⟩
+  obtain ⟨K, u, hu, hc, hm, hw, hend', -⟩ :=
+    call_orun (I := I) hM.spin E.spin spin_codeAt d saved f h w b n hmem hend
+  exact OReturns.ofSpin (List.getElem?_eq_some_iff.1 E.fnAt).1 ⟨K, u, hu, hc, hm, hw, hend'⟩
 
 /-- Every call of an import that the open call of a function makes meets the import's
 precondition when every call of an import that the open Flat run of its body makes does, for a
@@ -530,7 +723,7 @@ Flat run as in `call_oreturns`. Before the call ends, each Lin call of an import
 the same arguments, memory and world (`call_orun`); after it, the run is halted or stuck at the
 `ret` with an empty stack. -/
 theorem call_callsMeet (hM : ImpsMatch P imps I) {g : Nat} {fn : Fn} {body : Stmt}
-    (E : EntryCode P g fn body) {jf jpc : Nat} (hJ : CodeAt P jf jpc [.jmp jpc]) (d : Nat)
+    (E : EntryCode P g fn body) (d : Nat)
     (saved f : Flat.Frame) (h : Flat.Heap) (w : World) (b : Blocks) (n : Nat)
     (hmem : ∀ m, m < n → MemIn
       (onextN costModel imps oracle m (callState body fn.ret d saved f h w b)))
@@ -547,7 +740,9 @@ theorem call_callsMeet (hM : ImpsMatch P imps I) {g : Nat} {fn : Fn} {body : Stm
         (onextN costModel imps oracle i (callState body fn.ret d saved f h w b)).mem
         (onextN costModel imps oracle i (callState body fn.ret d saved f h w b)).world) :
     CallsMeet costModel P I oracle (linEntry g f h w b) := by
-  obtain ⟨K, u, hu, -, -, -, hend', hT⟩ := call_orun (I := I) hM E hJ d saved f h w b n hmem hend
+  refine CallsMeet.ofSpin ?_
+  obtain ⟨K, u, hu, -, -, -, hend', hT⟩ :=
+    call_orun (I := I) hM.spin E.spin spin_codeAt d saved f h w b n hmem hend
   intro m v im args d' hv hvw hx
   by_cases hmK : m < K
   · -- before the call ends: a call the Flat run makes
@@ -562,13 +757,13 @@ theorem call_callsMeet (hM : ImpsMatch P imps I) {g : Nat} {fn : Fn} {body : Stm
       subst hvu; rw [huw] at hvw; cases hvw
     rcases hend' with hh | ⟨fn', hs, hf, hc, -⟩
     · exact absurd hh huw
-    have hn : impAt P I u = none := by simp [impAt, hf, hc]
+    have hn : impAt P.withSpin I u = none := by simp [impAt, hf, hc]
     cases r with
     | zero =>
       have hvu := Option.some.inj hv
       subst hvu; rw [hn] at hx; cases hx
     | succ r =>
-      have hstuck : ostep costModel P I oracle u = none := by
+      have hstuck : ostep costModel P.withSpin I oracle u = none := by
         rw [ostep_of_none hn, step_fetch (by simpa using huw) hf hc rfl]
         simp [exec, hs]
       rw [Sem.run_succ] at hv
