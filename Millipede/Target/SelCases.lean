@@ -1117,7 +1117,7 @@ end Pkg
 /-- The value of location `y` of the running frame at word `j` in a machine state: its register
 below `k + c`, its stack word above. -/
 def locVal (C : Conv A) (lo : Nat) (m : MState A.isa.Regs) (j y : Nat) : UInt64 :=
-  if y < C.k + C.c then C.reg m.regs y else word m.mem lo (j + y - C.c)
+  if y < C.k + C.c then C.reg m.regs y else word m.mem lo (j + y - C.slotB)
 
 /-- The frame `fr` with the locations that `ins` destroys and does not define replaced by what the
 machine holds there. -/
@@ -1130,7 +1130,7 @@ instruction does not destroy or defines. -/
 theorem locsOk_kill {ins : Lin.Instr} {m : MState A.isa.Regs} {j F : Nat} {fr : Flat.Frame}
     (hS : ∀ y, y < F → (C.kill ins y = false ∨ RegAlloc.Live.defs P ins y = true) →
       locVal C lo m j y = fr y) :
-    LocsOk lo C.k C.c (C.reg m.regs) m.mem j F (killFrame C P ins lo m j fr) := fun y hy => by
+    LocsOk lo C.k C.c C.slotB (C.reg m.regs) m.mem j F (killFrame C P ins lo m j fr) := fun y hy => by
   show locVal C lo m j y = killFrame C P ins lo m j fr y
   simp only [killFrame]
   split
@@ -1180,8 +1180,8 @@ theorem sim_leg_kill
     (hdat : ∀ k, j + C.off fn ≤ k → k < j + C.off fn + fn.dataW → word m'.mem lo k = word m.mem lo k)
     (hS : ∀ y, y < fn.frame → (C.kill ins y = false ∨ RegAlloc.Live.defs P ins y = true) →
       locVal C lo m' j y = s'.frame y)
-    (hsave : ∀ x, x < min C.k fn.frame → x < C.off fn →
-      word m'.mem lo (j + x) = word m.mem lo (j + x))
+    (hsave : ∀ x, x < min C.k fn.frame → C.saveB fn + x < C.off fn →
+      word m'.mem lo (j + C.saveB fn + x) = word m.mem lo (j + C.saveB fn + x))
     (hc : ∀ k, j + C.fw fn ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
     (hra : C.lra fn = true → C.ra m'.regs = C.ra m.regs) :
@@ -1208,14 +1208,14 @@ theorem matchAt_ret_kill {s : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn
     (h0 : 0 < act.pc) (hcall : fa.code[act.pc - 1]? = some ins) {fr : Flat.Frame}
     (hL : ∀ y, y < fa.frame → (C.kill ins y = false ∨ RegAlloc.Live.defs P ins y = true) →
       locVal C lo m' j' y = fr y)
-    (hsave : ∀ x, x < min C.k fa.frame → x < C.off fa →
-      word m'.mem lo (j' + x) = word m.mem lo (j' + x))
+    (hsave : ∀ x, x < min C.k fa.frame → C.saveB fa + x < C.off fa →
+      word m'.mem lo (j' + C.saveB fa + x) = word m.mem lo (j' + C.saveB fa + x))
     (hc : ∀ i, j' + C.fw fa ≤ i → i < N → word m'.mem lo i = word m.mem lo i)
     (hblk : ∀ t, t < fa.data →
       m'.mem.bytes (wa lo (j' + C.off fa) + UInt64.ofNat t) =
         m.mem.bytes (wa lo (j' + C.off fa) + UInt64.ofNat t))
     (hreg : ∀ x, x < C.k → C.saves P act.fn x = false →
-      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) :
+      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem (j + C.saveB fn) (C.reg m.regs) x) :
     ∃ s'', (C.flex P).R ⟨act.fn, act.pc, fr, st, s.mem, s.world, s.clock, s.blocks.pop⟩ s'' ∧
       MatchAt C P AP symTab lo N s'' m' fa fc addr j' := by
   refine ⟨_, ?_, matchAt_ret hM hst hfa hfc haddr hpcL hj arrive

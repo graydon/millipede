@@ -196,27 +196,28 @@ theorem run_abiRetTail {oracle : Oracle} {lo N j W cy : Nat} {ra : UInt64} {t : 
 
 /-! ## Save and restore sequences -/
 
-/-- The stores of the preserved registers of `ss` into their words of the frame at stack word `j`
-set each of those words and keep every register and every other word. -/
-theorem run_saveStores {oracle : Oracle} {lo N j : Nat} :
-    ∀ (ss : List Nat) (t : State), (∀ x ∈ ss, 8 * x < 2 ^ 31 ∧ j + x < N) →
+/-- The stores of the preserved registers of `ss` into their save words of the frame at stack word
+`j`, whose save words start at frame word `sb`, set each of those words and keep every register
+and every other word. -/
+theorem run_saveStores {oracle : Oracle} {lo N j sb : Nat} :
+    ∀ (ss : List Nat) (t : State), (∀ x ∈ ss, 8 * (sb + x) < 2 ^ 31 ∧ j + sb + x < N) →
     t.regs.gpr .rsp = wa lo j → Region t.mem lo N → t.world.halted = false →
-    ∃ t', runIs (A := arch) linux oracle (ss.map fun x => Instr.store (slotMem x) (preg x)) t = some t' ∧
+    ∃ t', runIs (A := arch) linux oracle (ss.map fun x => Instr.store (slotMem (sb + x)) (preg x)) t = some t' ∧
       t'.world = t.world ∧ t'.regs.gpr = t.regs.gpr ∧ Region t'.mem lo N ∧
       Memory.Frame t.mem t'.mem ∧ LowSame lo t.mem t'.mem ∧
-      (∀ x ∈ ss, word t'.mem lo (j + x) = t.regs.gpr (preg x)) ∧
-      ∀ q, q < N → (∀ x ∈ ss, q ≠ j + x) → word t'.mem lo q = word t.mem lo q
+      (∀ x ∈ ss, word t'.mem lo (j + sb + x) = t.regs.gpr (preg x)) ∧
+      ∀ q, q < N → (∀ x ∈ ss, q ≠ j + sb + x) → word t'.mem lo q = word t.mem lo q
   | [], t, _, _, hR, _ => ⟨t, rfl, rfl, rfl, hR, Memory.Frame.refl _, LowSame.refl _ _,
       by simp, fun _ _ _ => rfl⟩
   | x :: ss, t, hb, hsp, hR, hh => by
     obtain ⟨hx, hxN⟩ := hb x List.mem_cons_self
     obtain ⟨t₁, e1, hw1, hg1, -, hR1, hF1, hl1, hv1⟩ := exec_store_word (trap := linux.trap oracle)
-      (r := preg x) (q := j + x) (n := (encode (.store (slotMem x) (preg x))).length) hR hsp
-      (slot_addr hx) hxN
+      (r := preg x) (q := j + sb + x) (n := (encode (.store (slotMem (sb + x)) (preg x))).length) hR hsp
+      (by rw [slot_addr hx, ← Nat.add_assoc]) hxN
     obtain ⟨t', hr, hw, hg, hR', hF, hl, hv, hq⟩ := run_saveStores ss t₁
       (fun y hy => hb y (List.mem_cons_of_mem _ hy)) (by rw [hg1]; exact hsp) hR1
       (by rw [hw1]; exact hh)
-    refine ⟨t', by rw [List.map_cons, runIs_cons' (i := .store (slotMem x) (preg x)) hh e1, hr], hw.trans hw1, hg.trans hg1, hR',
+    refine ⟨t', by rw [List.map_cons, runIs_cons' (i := .store (slotMem (sb + x)) (preg x)) hh e1, hr], hw.trans hw1, hg.trans hg1, hR',
       hF1.trans hF, hl1.trans hl, fun y hy => ?_, fun q hq' hne => ?_⟩
     · by_cases hm : y ∈ ss
       · rw [hv y hm, hg1]
@@ -228,24 +229,25 @@ theorem run_saveStores {oracle : Oracle} {lo N j : Nat} :
 
 /-- The loads of the preserved registers of `ss` from their words of the frame at stack word `j`
 set each of those registers and keep memory and every other register. -/
-theorem run_restoreLoads {oracle : Oracle} {lo N j : Nat} :
-    ∀ (ss : List Nat) (t : State), (∀ x ∈ ss, x < maxK ∧ 8 * x < 2 ^ 31 ∧ j + x < N) →
+theorem run_restoreLoads {oracle : Oracle} {lo N j sb : Nat} :
+    ∀ (ss : List Nat) (t : State), (∀ x ∈ ss, x < maxK ∧ 8 * (sb + x) < 2 ^ 31 ∧ j + sb + x < N) →
     t.regs.gpr .rsp = wa lo j → Region t.mem lo N → t.world.halted = false →
-    ∃ t', runIs (A := arch) linux oracle (ss.map fun x => Instr.load (preg x) (slotMem x)) t = some t' ∧
+    ∃ t', runIs (A := arch) linux oracle (ss.map fun x => Instr.load (preg x) (slotMem (sb + x))) t = some t' ∧
       t'.mem = t.mem ∧ t'.world = t.world ∧
       (∀ r, (∀ x ∈ ss, r ≠ preg x) → t'.regs.gpr r = t.regs.gpr r) ∧
-      ∀ x ∈ ss, t'.regs.gpr (preg x) = word t.mem lo (j + x)
+      ∀ x ∈ ss, t'.regs.gpr (preg x) = word t.mem lo (j + sb + x)
   | [], t, _, _, _, _ => ⟨t, rfl, rfl, rfl, fun _ _ => rfl, by simp⟩
   | x :: ss, t, hb, hsp, hR, hh => by
     obtain ⟨hxk, hx, hxN⟩ := hb x List.mem_cons_self
-    have e1 := exec_load_word (trap := linux.trap oracle) (r := preg x) (q := j + x)
-      (n := (encode (.load (preg x) (slotMem x))).length) hR hsp (slot_addr hx) hxN
-    obtain ⟨h1, h2, h3, h4, h5⟩ := upd_facts (preg_ne (r := .rsp) rfl) (word t.mem lo (j + x))
-      (encode (.load (preg x) (slotMem x))).length (t := t)
+    have e1 := exec_load_word (trap := linux.trap oracle) (r := preg x) (q := j + sb + x)
+      (n := (encode (.load (preg x) (slotMem (sb + x)))).length) hR hsp
+      (by rw [slot_addr hx, ← Nat.add_assoc]) hxN
+    obtain ⟨h1, h2, h3, h4, h5⟩ := upd_facts (preg_ne (r := .rsp) rfl) (word t.mem lo (j + sb + x))
+      (encode (.load (preg x) (slotMem (sb + x)))).length (t := t)
     obtain ⟨t', hr, hm, hw, ho, hv⟩ := run_restoreLoads ss _
       (fun y hy => hb y (List.mem_cons_of_mem _ hy)) (by rw [h3]; exact hsp) (by rw [h1]; exact hR)
       (by rw [h2]; exact hh)
-    refine ⟨t', by rw [List.map_cons, runIs_cons' (i := .load (preg x) (slotMem x)) hh e1, hr], hm.trans h1, hw.trans h2,
+    refine ⟨t', by rw [List.map_cons, runIs_cons' (i := .load (preg x) (slotMem (sb + x))) hh e1, hr], hm.trans h1, hw.trans h2,
       fun r hr' => ?_, fun y hy => ?_⟩
     · rw [ho r (fun z hz => hr' z (List.mem_cons_of_mem _ hz)), h5 r (hr' x List.mem_cons_self)]
     · by_cases hy' : y ∈ ss
@@ -254,22 +256,23 @@ theorem run_restoreLoads {oracle : Oracle} {lo N j : Nat} :
         rw [ho _ (fun z hz he => hy' (by
           rwa [preg_inj hxk (hb z (List.mem_cons_of_mem _ hz)).1 he])), h4]
 
-/-- The instructions of the entry of a frame of `W` words with save set `ss`, which `abiEntry W ss`
-names: the frame record's entry, the `sub rsp` of the frame and the stores of the save set. -/
-def entryIs (W : Nat) (ss : List Nat) : List Instr :=
-  fpEntry ++ adjSp .sub W ++ ss.map fun x => .store (slotMem x) (preg x)
+/-- The instructions of the entry of a frame of `W` words with save set `ss` and save words from
+frame word `sb` on, which `abiEntry W sb ss` names: the frame record's entry, the `sub rsp` of the
+frame and the stores of the save set. -/
+def entryIs (W sb : Nat) (ss : List Nat) : List Instr :=
+  fpEntry ++ adjSp .sub W ++ ss.map fun x => .store (slotMem (sb + x)) (preg x)
 
-theorem abiEntry_eq (W : Nat) (ss : List Nat) : abiEntry W ss = ops (entryIs W ss) := by
+theorem abiEntry_eq (W sb : Nat) (ss : List Nat) : abiEntry W sb ss = ops (entryIs W sb ss) := by
   simp [abiEntry, entryIs, ops]
 
 /-- An entry is the frame record's entry, at most one `sub` and one store per save word. -/
-theorem entryIs_length_le (W : Nat) (ss : List Nat) :
-    (entryIs W ss).length ≤ fpEntry.length + 1 + ss.length := by
+theorem entryIs_length_le (W sb : Nat) (ss : List Nat) :
+    (entryIs W sb ss).length ≤ fpEntry.length + 1 + ss.length := by
   have := adjSp_length_le .sub W; simp [entryIs]; omega
 
-/-- What a run of the entry `entryIs W ss` of a frame at stack word `j`, from `t` to `t'`, has done
-(evidence). -/
-structure EntryRun (lo N j W : Nat) (ss : List Nat) (t t' : State) : Prop where
+/-- What a run of the entry `entryIs W sb ss` of a frame at stack word `j`, from `t` to `t'`, has
+done (evidence). -/
+structure EntryRun (lo N j W sb : Nat) (ss : List Nat) (t t' : State) : Prop where
   /-- the world is unchanged -/
   world : t'.world = t.world
   /-- `rsp` is at the frame's first word -/
@@ -287,35 +290,35 @@ structure EntryRun (lo N j W : Nat) (ss : List Nat) (t t' : State) : Prop where
   /-- the word above the frame holds the caller's `rbp` -/
   saved : word t'.mem lo (j + W) = t.regs.gpr .rbp
   /-- each save word holds its preserved register -/
-  saves : ∀ x ∈ ss, word t'.mem lo (j + x) = t.regs.gpr (preg x)
+  saves : ∀ x ∈ ss, word t'.mem lo (j + sb + x) = t.regs.gpr (preg x)
   /-- every other word of the window is unchanged -/
-  rest : ∀ q, q < N → q ≠ j + W → (∀ x ∈ ss, q ≠ j + x) → word t'.mem lo q = word t.mem lo q
+  rest : ∀ q, q < N → q ≠ j + W → (∀ x ∈ ss, q ≠ j + sb + x) → word t'.mem lo q = word t.mem lo q
 
 /-- The entry `entryIs W ss`, run with `rsp` at the return-address word `j + W + 1` above a frame
 of `W` words at stack word `j`, passes no call, keeps every state before its end within its code,
 falls through and does what `EntryRun` says. The proof joins the legs of the frame record's
 entry, the `sub rsp` and the save stores. -/
-theorem run_entryIs {oracle : Oracle} {lo N j W cy : Nat} {ss : List Nat} {t : State}
-    (hss : ∀ x ∈ ss, x < W) (hsp : t.regs.gpr .rsp = wa lo (j + W + 1)) (hjN : j + W + 1 ≤ N)
-    (hW : 8 * W < 2 ^ 31) (hc : t.mem.CodeAt t.regs.rip ((entryIs W ss).flatMap encode))
+theorem run_entryIs {oracle : Oracle} {lo N j W sb cy : Nat} {ss : List Nat} {t : State}
+    (hss : ∀ x ∈ ss, sb + x < W) (hsp : t.regs.gpr .rsp = wa lo (j + W + 1)) (hjN : j + W + 1 ≤ N)
+    (hW : 8 * W < 2 ^ 31) (hc : t.mem.CodeAt t.regs.rip ((entryIs W sb ss).flatMap encode))
     (hR : Region t.mem lo N) (hwx : t.mem.WxorX) (hh : t.world.halted = false) :
     ∃ t', Sel.LegE (A := arch) linux oracle (SpFrom lo N j) (fun x => Sel.NoCall x ∧
-        Sel.PcIn (A := arch) t.regs.rip ((entryIs W ss).flatMap encode).length x) t cy
-        (entryIs W ss).length t' ∧
-      t'.regs.rip = t.regs.rip + UInt64.ofNat ((entryIs W ss).flatMap encode).length ∧
-      EntryRun lo N j W ss t t' := by
+        Sel.PcIn (A := arch) t.regs.rip ((entryIs W sb ss).flatMap encode).length x) t cy
+        (entryIs W sb ss).length t' ∧
+      t'.regs.rip = t.regs.rip + UInt64.ofNat ((entryIs W sb ss).flatMap encode).length ∧
+      EntryRun lo N j W sb ss t t' := by
   -- the code of the three legs
   have hc' : t.mem.CodeAt t.regs.rip (fpEntry.flatMap encode ++ ((adjSp .sub W).flatMap encode ++
-      (ss.map fun x => Instr.store (slotMem x) (preg x)).flatMap encode)) := by
+      (ss.map fun x => Instr.store (slotMem (sb + x)) (preg x)).flatMap encode)) := by
     simpa [entryIs, List.flatMap_append, List.append_assoc] using hc
   obtain ⟨hc1, hc23⟩ := codeAt_append _ _ _ _ hc'
   obtain ⟨hc2, hc3⟩ := codeAt_append _ _ _ _ hc23
-  have htot : ((entryIs W ss).flatMap encode).length = (fpEntry.flatMap encode).length +
+  have htot : ((entryIs W sb ss).flatMap encode).length = (fpEntry.flatMap encode).length +
       ((adjSp .sub W).flatMap encode).length +
-      ((ss.map fun x => Instr.store (slotMem x) (preg x)).flatMap encode).length := by
+      ((ss.map fun x => Instr.store (slotMem (sb + x)) (preg x)).flatMap encode).length := by
     simp [entryIs, List.flatMap_append, Nat.add_assoc]
-  have hn : (entryIs W ss).length = fpEntry.length + (adjSp .sub W).length +
-      (ss.map fun x => Instr.store (slotMem x) (preg x)).length := by simp [entryIs]; omega
+  have hn : (entryIs W sb ss).length = fpEntry.length + (adjSp .sub W).length +
+      (ss.map fun x => Instr.store (slotMem (sb + x)) (preg x)).length := by simp [entryIs]; omega
   -- `push rbp; mov rbp, rsp`
   obtain ⟨t₁, L1, hw1, hsp1, hbp1, hg1, hrip1, hR1, hF1, hl1, hv1, hq1⟩ :=
     run_fpEntry (oracle := oracle) (cy := cy) hsp hjN hc1 hR hwx hh
@@ -325,13 +328,14 @@ theorem run_entryIs {oracle : Oracle} {lo N j W cy : Nat} {ss : List Nat} {t : S
     (by rw [hrip1]; exact codeAt_frame hwx hF1 _ _ hc2) (by rw [hw1]; exact hh)
   -- the save stores
   have hwx2 : t₂.mem.WxorX := by rw [hmem2]; exact hF1.wxorx hwx
-  have hb : ∀ x ∈ ss, 8 * x < 2 ^ 31 ∧ j + x < N := fun x hx => by have := hss x hx; omega
+  have hb : ∀ x ∈ ss, 8 * (sb + x) < 2 ^ 31 ∧ j + sb + x < N := fun x hx => by
+    have := hss x hx; omega
   obtain ⟨t₃, hr3, hw3, hg3, hR3, hF3, hl3, hv3, hq3⟩ := run_saveStores (oracle := oracle) ss t₂ hb
     hsp2 (by rw [hmem2]; exact hR1) (by rw [hw2, hw1]; exact hh)
-  have hc3' : t₂.mem.CodeAt t₂.regs.rip ((ss.map fun x => Instr.store (slotMem x) (preg x)).flatMap encode) := by
+  have hc3' : t₂.mem.CodeAt t₂.regs.rip ((ss.map fun x => Instr.store (slotMem (sb + x)) (preg x)).flatMap encode) := by
     rw [hrip2, hrip1, hmem2]
     exact codeAt_frame hwx hF1 _ _ hc3
-  have hst : ∀ i ∈ ss.map fun x => Instr.store (slotMem x) (preg x),
+  have hst : ∀ i ∈ ss.map fun x => Instr.store (slotMem (sb + x)) (preg x),
       i.branches = false ∧ i.keepsSp = true := fun i hi => by
     obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi; exact ⟨rfl, by simp [Instr.keepsSp, Instr.writes]⟩
   obtain ⟨hrun3, -, -, hrip3, hall3⟩ := run_straight (oracle := oracle)
@@ -339,13 +343,13 @@ theorem run_entryIs {oracle : Oracle} {lo N j W cy : Nat} {ss : List Nat} {t : S
   have hin3 := run_straight_pcIn (oracle := oracle) (cy + fpEntry.length + (adjSp .sub W).length)
     hwx2 hc3' hst hr3
   have L3 : Sel.LegE (A := arch) linux oracle (SpFrom lo N j) (fun x => Sel.NoCall x ∧
-      Sel.PcIn (A := arch) t₂.regs.rip ((ss.map fun x => Instr.store (slotMem x) (preg x)).flatMap encode).length x)
+      Sel.PcIn (A := arch) t₂.regs.rip ((ss.map fun x => Instr.store (slotMem (sb + x)) (preg x)).flatMap encode).length x)
       t₂ (cy + fpEntry.length + (adjSp .sub W).length) _ t₃ :=
     ⟨hrun3, hall3.mono fun x hx => ⟨j, Nat.le_refl _, by omega, hx.trans hsp2⟩,
       fun k hk u hu => ⟨Sel.RunBefore.of_keep laws hrun3 hall3 k hk u hu, hin3 k hk u hu⟩⟩
   -- the legs joined, each state placed within the entry's code
   have L := (L1.mono (fun _ h => h) (E' := fun x => Sel.NoCall x ∧
-      Sel.PcIn (A := arch) t.regs.rip ((entryIs W ss).flatMap encode).length x)
+      Sel.PcIn (A := arch) t.regs.rip ((entryIs W sb ss).flatMap encode).length x)
       (fun x hx => ⟨hx.1, hx.2.mono (by omega)⟩)).trans
     ((L2.mono (Q' := SpFrom lo N j) (fun x hx => hx.elim (fun h => ⟨j + W, by omega, by omega, h⟩)
         (fun h => ⟨j, by omega, by omega, h⟩))
@@ -378,10 +382,10 @@ local notation "So" => selOps k c mb pl
 local notation "Ao" => abiOps k c mb pl
 local notation "Sl" => selector k c mb (lf.live P) pl ms P
 
-@[simp] theorem abiOps_entry (r : Bool) (W : Nat) (ss : List Nat) :
-    (abiOps k c mb pl).entry r W ss = abiEntry W ss := rfl
-@[simp] theorem abiOps_tail (r : Bool) (W : Nat) (ss : List Nat) :
-    (abiOps k c mb pl).tail r W ss = abiTail W ss := rfl
+@[simp] theorem abiOps_entry (r : Bool) (W sb : Nat) (ss : List Nat) :
+    (abiOps k c mb pl).entry r W sb ss = abiEntry W sb ss := rfl
+@[simp] theorem abiOps_tail (r : Bool) (W sb : Nat) (ss : List Nat) :
+    (abiOps k c mb pl).tail r W sb ss = abiTail W sb ss := rfl
 @[simp] theorem abiOps_resPre (d : Nat) : (abiOps k c mb pl).resPre d = [] := rfl
 @[simp] theorem abiOps_maxRet : (abiOps k c mb pl).maxRet = 8 := rfl
 
@@ -391,15 +395,16 @@ theorem saveList_abi {g : Nat} {fn : Lin.Fn}
 
 /-- The saved locations of `g` are preserved locations below its data block. -/
 theorem save_bound_off {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
-    (hx : x ∈ saveList (conv k c mb pl bt lf) P g) : x < k ∧ x < dataOff k c fn := by
+    (hx : x ∈ saveList (conv k c mb pl bt lf) P g) : x < k ∧ saveBase k c fn + x < dataOff k c fn := by
   have h : x < min k (calleeFrame P g) := (conv k c mb pl bt lf).saves_lt P g x (mem_saveList.1 hx)
-  have h' : x < dataOff k c (calleeFn P g) := (conv k c mb pl bt lf).save_lt P g x (mem_saveList.1 hx)
+  have h' : saveBase k c (calleeFn P g) + x < dataOff k c (calleeFn P g) :=
+    (conv k c mb pl bt lf).save_lt P g x (mem_saveList.1 hx)
   rw [calleeFn_eq hg] at h'
   exact ⟨by omega, h'⟩
 
 /-- The saved locations of `g` are preserved locations below its frame of `W` words. -/
 theorem save_bound {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
-    (hx : x ∈ saveList (conv k c mb pl bt lf) P g) : x < k ∧ x < abiW k c fn := by
+    (hx : x ∈ saveList (conv k c mb pl bt lf) P g) : x < k ∧ saveBase k c fn + x < abiW k c fn := by
   have := save_bound_off hg hx; have := dataOff_data k c fn; omega
 
 /-- The call transfer, the entry's frame setup and the stores of the save set run as the machine's
@@ -411,7 +416,7 @@ theorem abiOps_run_callIn :
       UInt64} {refAddr refAddr' : Asm.Ref → Option UInt64} {t : MState arch.isa.Regs},
     SeqAt t.mem refAddr p [(Ao).xfer g] →
     refAddr (Asm.Ref.sym (fnSym g)) = some ag →
-    SeqAt t.mem refAddr' ag ((Ao).entry ((Ao).record P g) ((Cv).fw gf) (saveList (Cv) P g)) →
+    SeqAt t.mem refAddr' ag ((Ao).entry ((Ao).record P g) ((Cv).fw gf) ((Cv).saveB gf) (saveList (Cv) P g)) →
     (∀ (s : String), refAddr' (Asm.Ref.sym s) = symTab s) →
     arch.isa.pc t.regs = p →
     (Cv).fnAddr ag →
@@ -425,21 +430,22 @@ theorem abiOps_run_callIn :
     t.world.halted = false →
     (So).Ok t →
     (Cv).regOk symTab t.regs →
-    (∀ n, 0 < n → n < 1 + ((Ao).entry ((Ao).record P g) ((Cv).fw gf) (saveList (Cv) P g)).length →
+    (∀ n, 0 < n → n < 1 + ((Ao).entry ((Ao).record P g) ((Cv).fw gf) ((Cv).saveB gf) (saveList (Cv) P g)).length →
         ∀ u, M.run oracle (t, cy) n = some u → Sel.PcIn (A := arch) ag
-          (Asm.seqSize arch ((Ao).entry ((Ao).record P g) ((Cv).fw gf) (saveList (Cv) P g))) u.1) ∧
+          (Asm.seqSize arch ((Ao).entry ((Ao).record P g) ((Cv).fw gf) ((Cv).saveB gf) (saveList (Cv) P g))) u.1) ∧
     ∃ (t' : MState arch.isa.Regs),
-      Leg linux oracle (SpFrom lo N j') t cy (1 + ((Ao).entry ((Ao).record P g) ((Cv).fw gf) (saveList (Cv) P
+      Leg linux oracle (SpFrom lo N j') t cy (1 + ((Ao).entry ((Ao).record P g) ((Cv).fw gf) ((Cv).saveB gf) (saveList (Cv) P
         g)).length) t' ∧
       arch.isa.callAt t = some ag ∧
-      (∀ n, 0 < n → n < 1 + ((Ao).entry ((Ao).record P g) ((Cv).fw gf) (saveList (Cv) P g)).length →
+      (∀ n, 0 < n → n < 1 + ((Ao).entry ((Ao).record P g) ((Cv).fw gf) ((Cv).saveB gf) (saveList (Cv) P g)).length →
         ∀ u, M.run oracle (t, cy) n = some u → NoCall (A := arch) u.1) ∧
-      arch.isa.pc t'.regs = ag + UInt64.ofNat (Asm.seqSize arch ((Ao).entry ((Ao).record P g) ((Cv).fw gf)
+      arch.isa.pc t'.regs = ag + UInt64.ofNat (Asm.seqSize arch ((Ao).entry ((Ao).record P g) ((Cv).fw gf) ((Cv).saveB gf)
         (saveList (Cv) P g))) ∧
       arch.isa.sp t'.regs = wa lo j' ∧
       (if (Cv).lra gf = true then (Cv).ra t'.regs else word t'.mem lo (j' + (Cv).raW gf)) = p + UInt64.ofNat
         (Asm.seqSize arch [(Ao).xfer g]) ∧
-      (∀ (x : Nat), (Cv).saves P g x = true → word t'.mem lo (j' + x) = (So).get t.regs ((So).preg x)) ∧
+      (∀ (x : Nat), (Cv).saves P g x = true → word t'.mem lo (j' + (Cv).saveB gf + x) =
+        (So).get t.regs ((So).preg x)) ∧
       t'.world = t.world ∧
       t.mem.Frame t'.mem ∧
       LowSame lo t.mem t'.mem ∧
@@ -450,7 +456,7 @@ theorem abiOps_run_callIn :
       (∀ (y : Nat), y < (Cv).k + (Cv).c → (So).get t'.regs ((So).preg y) = (So).get t.regs ((So).preg y)) ∧
       (Cv).regOk symTab t'.regs := by
   intro oracle lo N j' g cy gf ag p symTab ρ ρ' t hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ hB
-  simp only [conv_fw, conv_raW, conv_next] at hent hsp hjN ⊢
+  simp only [conv_fw, conv_raW, conv_next, conv_saveB] at hent hsp hjN ⊢
   have hfr := (fnOk_iff.1 hok).1.1
   have hWle : abiW k c gf ≤ gf.frame + gf.dataW + 1 := by
     have := abiW_le k c gf; have := Sel.frameW_le k c gf.frame; have := fnOk_slots hok; omega
@@ -463,28 +469,28 @@ theorem abiOps_run_callIn :
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hent
   simp only [abiOps, abiEntry_eq] at he
   obtain rfl := resolveAt_ops_inv he
-  have hss : ∀ x ∈ saveList (conv k c mb pl bt lf) P g, x < abiW k c gf := fun x hx =>
-    (save_bound hgf hx).2
+  have hss : ∀ x ∈ saveList (conv k c mb pl bt lf) P g, saveBase k c gf + x < abiW k c gf :=
+    fun x hx => (save_bound hgf hx).2
   obtain ⟨t₂, L2, hrip2, E⟩ := run_entryIs (oracle := oracle) (cy := cy + 1) (j := j') hss hsp1
     (by omega) hW (by rw [hrip1]; exact codeAt_frame hwx hF1 _ _ hecode) hR1 (hF1.wxorx hwx)
     (by rw [hw1]; exact hh)
   have L := (Sel.Leg.one hst1 ⟨j' + abiW k c gf + 2, by omega, by omega, hsp'⟩
       ⟨j' + abiW k c gf + 1, by omega, by omega, hsp1⟩).trans
     (L2.mono (fun _ h => h) (fun _ _ => trivial))
-  have hlen : 1 + (entryIs (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)).length =
+  have hlen : 1 + (entryIs (abiW k c gf) (saveBase k c gf) (saveList (conv k c mb pl bt lf) P g)).length =
       1 + ((abiOps k c mb pl).entry ((abiOps k c mb pl).record P g)
-        (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)).length := by
+        (abiW k c gf) (saveBase k c gf) (saveList (conv k c mb pl bt lf) P g)).length := by
     simp [abiOps, abiEntry_eq, ops]
   have hsize : Asm.seqSize arch ((abiOps k c mb pl).entry ((abiOps k c mb pl).record P g)
-      (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)) =
-      ((entryIs (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)).flatMap encode).length := by
+      (abiW k c gf) (saveBase k c gf) (saveList (conv k c mb pl bt lf) P g)) =
+      ((entryIs (abiW k c gf) (saveBase k c gf) (saveList (conv k c mb pl bt lf) P g)).flatMap encode).length := by
     simp only [abiOps, abiEntry_eq, seqSize_ops]
   -- the states after the transfer are the entry's, which pass no call and lie within its code
   have hafter : ∀ n, 0 < n → n < 1 + ((abiOps k c mb pl).entry ((abiOps k c mb pl).record P g)
-      (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)).length →
+      (abiW k c gf) (saveBase k c gf) (saveList (conv k c mb pl bt lf) P g)).length →
       ∀ u, M.run oracle (t, cy) n = some u → Sel.NoCall (A := arch) u.1 ∧
         Sel.PcIn (A := arch) ag (Asm.seqSize arch ((abiOps k c mb pl).entry
-          ((abiOps k c mb pl).record P g) (abiW k c gf) (saveList (conv k c mb pl bt lf) P g))) u.1 :=
+          ((abiOps k c mb pl).record P g) (abiW k c gf) (saveBase k c gf) (saveList (conv k c mb pl bt lf) P g))) u.1 :=
     fun n hn0 hn u hu => by
     obtain ⟨n', rfl⟩ : ∃ n', n = 1 + n' := ⟨n - 1, by omega⟩
     rw [Sem.run_add_of (Sem.run_one hst1)] at hu
@@ -502,7 +508,7 @@ theorem abiOps_run_callIn :
     exact hra1
   · have hx' := mem_saveList.2 hx
     have hxk := (save_bound hgf hx').1
-    show word t₂.mem lo (j' + x) = t.regs.gpr (loc k x)
+    show word t₂.mem lo (j' + saveBase k c gf + x) = t.regs.gpr (loc k x)
     rw [loc_of_lt hxk, E.saves x hx', hg1 _ (preg_ne (r := .rsp) rfl)]
   · rw [E.rest q hq (by omega) (fun x hx => by have := hss x hx; omega), hq1 q hq (by omega)]
   · -- the data words lie between the save words and the saved frame pointer
@@ -527,7 +533,7 @@ theorem abiOps_run_tailIn :
     (Cv).ok a lo j →
     j + (Cv).next fn ≤ N →
     (if (Cv).lra fn = true then (Cv).ra t.regs else word t.mem lo (j + (Cv).raW fn)) = ra →
-    Asm.encodeAll arch.isa ((Ao).tail ((Ao).record P g) ((Cv).fw fn) (saveList (Cv) P g)) = some code →
+    Asm.encodeAll arch.isa ((Ao).tail ((Ao).record P g) ((Cv).fw fn) ((Cv).saveB fn) (saveList (Cv) P g)) = some code →
     t.mem.CodeAt (arch.isa.pc t.regs) code →
     t.mem.WxorX →
     Region t.mem lo N →
@@ -535,9 +541,9 @@ theorem abiOps_run_tailIn :
     (So).Ok t →
     (∀ (t' : MState arch.isa.Regs), arch.isa.pc t'.regs = ra → (So).Ok t') →
     Sel.RunBefore (A := arch) linux oracle (Sel.PcIn (A := arch) (arch.isa.pc t.regs) code.length) (t, cy)
-      ((Ao).tail ((Ao).record P g) ((Cv).fw fn) (saveList (Cv) P g)).length ∧
+      ((Ao).tail ((Ao).record P g) ((Cv).fw fn) ((Cv).saveB fn) (saveList (Cv) P g)).length ∧
     ∃ (t' : MState arch.isa.Regs),
-      LegE linux oracle (SpFrom lo N j) NoCall t cy ((Ao).tail ((Ao).record P g) ((Cv).fw fn) (saveList (Cv) P g)).length
+      LegE linux oracle (SpFrom lo N j) NoCall t cy ((Ao).tail ((Ao).record P g) ((Cv).fw fn) ((Cv).saveB fn) (saveList (Cv) P g)).length
         t' ∧
       arch.isa.pc t'.regs = ra ∧
       arch.isa.sp t'.regs = wa lo (j + (Cv).next fn) ∧
@@ -545,7 +551,7 @@ theorem abiOps_run_tailIn :
       t'.world = t.world ∧
       (∀ (i : Nat), i < (Ao).maxRet → (So).get t'.regs ((Ao).resR i) = (So).get t.regs ((Ao).resR i)) ∧
       (∀ (y : Nat), y < (Cv).k → (So).get t'.regs ((So).preg y) = if (Cv).saves P g y = true then word t.mem lo (j
-        + y) else (So).get t.regs ((So).preg y)) ∧
+        + (Cv).saveB fn + y) else (So).get t.regs ((So).preg y)) ∧
       (Cv).tailOut lo t.mem j fn t'.regs ∧
       ∀ (symTab : String → Option UInt64), (Cv).regOk symTab t.regs → (Cv).regOk symTab t'.regs := by
   intro oracle lo N j g cy ra fn code t _ hg hok hsp _ hjN hra he hc hwx hR hh _ _
@@ -553,13 +559,14 @@ theorem abiOps_run_tailIn :
   have hkK := (fnOk_iff.1 hok).2.1.1
   have hWle : abiW k c fn ≤ fn.frame + fn.dataW + 1 := by
     have := abiW_le k c fn; have := Sel.frameW_le k c fn.frame; have := fnOk_slots hok; omega
-  simp only [conv_next, conv_raW, conv_fw] at hjN hra he ⊢
+  simp only [conv_next, conv_raW, conv_fw, conv_saveB] at hjN hra he ⊢
   simp only [abiOps, abiTail] at he ⊢
   rw [encodeAll_eq] at he
   cases he
   rw [List.flatMap_append] at hc
   obtain ⟨hcl, hcr⟩ := codeAt_append _ _ _ _ hc
-  have hb : ∀ x ∈ saveList (conv k c mb pl bt lf) P g, x < maxK ∧ 8 * x < 2 ^ 31 ∧ j + x < N :=
+  have hb : ∀ x ∈ saveList (conv k c mb pl bt lf) P g,
+      x < maxK ∧ 8 * (saveBase k c fn + x) < 2 ^ 31 ∧ j + saveBase k c fn + x < N :=
     fun x hx => by have := save_bound hg hx; omega
   obtain ⟨t₁, hr1, hm1, hw1, ho1, hv1⟩ := run_restoreLoads (oracle := oracle) _ t hb hsp hR hh
   obtain ⟨hrun1, -, -, hrip1, hall1⟩ := run_straight (oracle := oracle) cy hwx hcl
@@ -569,14 +576,14 @@ theorem abiOps_run_tailIn :
   have hsp1 : t₁.regs.gpr .rsp = wa lo j :=
     (ho1 _ fun x _ => (preg_ne (r := .rsp) rfl).symm).trans hsp
   obtain ⟨t₂, L₂, hrip2, hsp2, hm2, hw2, ho2⟩ := run_abiRetTail (oracle := oracle) (ra := ra) (cy := cy +
-    (List.map (fun x => Instr.load (preg x) (slotMem x)) (saveList (conv k c mb pl bt lf) P g)).length)
+    (List.map (fun x => Instr.load (preg x) (slotMem (saveBase k c fn + x))) (saveList (conv k c mb pl bt lf) P g)).length)
     hsp1 (by omega) (by omega) (by rw [hm1]; exact hra)
     (by rw [hrip1, hm1]; exact hcr) (by rw [hm1]; exact hR) (by rw [hw1]; exact hh)
   -- the loads lie in the tail's first part and the return in the rest
   have hin : Sel.RunBefore (A := arch) linux oracle (Sel.PcIn (A := arch) t.regs.rip
-      ((List.map (fun x => Instr.load (preg x) (slotMem x)) (saveList (conv k c mb pl bt lf) P g) ++
+      ((List.map (fun x => Instr.load (preg x) (slotMem (saveBase k c fn + x))) (saveList (conv k c mb pl bt lf) P g) ++
         abiRetTail (abiW k c fn)).flatMap encode).length) (t, cy)
-      ((List.map (fun x => Instr.load (preg x) (slotMem x)) (saveList (conv k c mb pl bt lf) P g)).length +
+      ((List.map (fun x => Instr.load (preg x) (slotMem (saveBase k c fn + x))) (saveList (conv k c mb pl bt lf) P g)).length +
         (abiRetTail (abiW k c fn)).length) := by
     rw [List.flatMap_append, List.length_append]
     refine ((run_straight_pcIn cy hwx hcl (fun i hi => by
@@ -663,8 +670,8 @@ theorem abiOps_laws :
         have := (fnOk_iff.1 hok).1.1
         have hxW := Sel.slot_lt_frameW (k := k) (c := c) hx hkx
         obtain ⟨t', e1, hw1, hg1, -, hR1, hF1, hl1, hv1⟩ := exec_store_word (trap := linux.trap oracle)
-          (r := r) (q := jc + x - c) (n := (encode (.store (slotMem (x - c)) r)).length) hR hsp
-          (slotW_addr (by omega) (by omega)) (by omega)
+          (r := r) (q := jc + x - (k + c)) (n := (encode (.store (slotMem (x - (k + c))) r)).length)
+          hR hsp (slotW_addr (by omega) (by omega)) (by omega)
         exact ⟨t', runIs_one hh e1, hw1, hF1, hl1, hR1, hv1, congrFun hg1 _, trivial, trivial,
           fun r' => congrFun hg1 _⟩ }
   tmpA_ld := (free_of : Free k Reg.rax)
@@ -688,7 +695,7 @@ theorem abiOps_laws :
   xfer_sym hc := seqAt_callSym hc
   run_call hc hag he hs hpc hfa hok hsp hgf hfn hjN hR hwx hh hO hB :=
     (abiOps_run_callIn hc hag he hs hpc hfa hok hsp hgf hfn hjN hR hwx hh hO hB).2
-  tail_ne _ _ _ := by simp [abiOps, abiTail, abiRetTail]
+  tail_ne _ _ _ _ := by simp [abiOps, abiTail, abiRetTail]
   run_tail hg hok hsp ha hjN hra he hc hwx hR hh hO hraOk :=
     (abiOps_run_tailIn hg hok hsp ha hjN hra he hc hwx hR hh hO hraOk).2
 

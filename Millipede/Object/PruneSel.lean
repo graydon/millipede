@@ -409,7 +409,7 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
           ((hρ i hki hi).2 pc)
         rw [X64.selInstrArr_eq k c mb _ hf] at this
         exact this
-      · simp only [X64.selector, Hc.abiSaveList_eq, abiW_renN]
+      · simp only [X64.selector, Hc.abiSaveList_eq, abiW_renN, saveBase_renN]
         split <;> simp_all [X64.abiEntry, X64.SI.ren, Lin.Fn.renN]
   refine ⟨A', ?_, H⟩
   unfold X64.select at hA ⊢
@@ -517,7 +517,7 @@ theorem x64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert}
     obtain ⟨fn, hf⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
     simp only [X64.counts, show (P.keepOnly keep).main = rank keep P.main from rfl,
       keepOnly_get hf hm, hf, Option.map_some, Option.getD_some,
-      (callAgree_keepOnly hk hm hf).abiSaveList_eq, abiW_renN]
+      (callAgree_keepOnly hk hm hf).abiSaveList_eq, abiW_renN, saveBase_renN]
   refine budgetOk_keepOnly hk hent (fun i fn hki hf pc x hx => ?_) h
   have := x64_instrs_ren k c mb (callAgree_keepOnly hk hki hf) fn.name hx pc
   simp only [X64.counts]

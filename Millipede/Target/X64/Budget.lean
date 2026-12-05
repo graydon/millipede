@@ -37,12 +37,12 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
     | _, _ => 0
   | .ret =>
     (List.append (((abiOps k c mb pl).retLd k c fn.ret).getD [])
-      (abiTail (abiW k c fn) (Sel.abiSaveList k P fn))).length + Sel.CallOps.resFuel fn.ret.length
+      (abiTail (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn))).length + Sel.CallOps.resFuel fn.ret.length
   | .ext "exit" true _ [.word a] => (ldTo k c .rdi a).length + 1 + pl.exitSteps
   | .ext "write" false x [.word a, .bytes _] =>
     (ldTo k c .rdi a).length + 1 + (2 + pl.sysSteps + (stTo k c x .rax).length)
   | .ext "read" false x [.word a, .out 1] =>
-    (ldTo k c .rdi a ++ rdPre (x - c)).length + pl.sysSteps + (rdFix (x - c) ++ stTo k c x .r10).length
+    (ldTo k c .rdi a ++ rdPre (x - (k + c))).length + pl.sysSteps + (rdFix (x - (k + c)) ++ stTo k c x .r10).length
   | .jmp l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else 1
   | .jz o l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0
     else (((brOps k c).jcmpIs l [⟨.ne, o, .imm 0⟩]).getD []).length
@@ -61,7 +61,7 @@ registers `main` writes. -/
 def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {}) : Sel.Counts :=
   ⟨fun P i pc fn ins => instrs k c mb lvo P i pc fn ins pl,
     fun P =>
-      ((P.funs[P.main]?).map fun fn => (abiEntry (abiW k c fn) (Sel.abiSaveList k P fn)).length).getD 1⟩
+      ((P.funs[P.main]?).map fun fn => (abiEntry (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length).getD 1⟩
 
 /-- A potential certificate. -/
 abbrev Cert := Sel.Cert

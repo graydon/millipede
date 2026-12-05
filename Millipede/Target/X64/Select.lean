@@ -38,8 +38,10 @@ which case the assembler refuses the program.
 
 Calls follow the standard C convention. A function whose frame has `W` words starts with
 `push rbp; mov rbp, rsp`, then `sub rsp, 8W` when `W` is not zero, then stores each preserved
-register its code changes into that register's save word (`abiEntry`). Slot `x` is then the word
-at `[rsp + 8x]`, the caller's `rbp` is just above the frame at `[rsp + 8W]` and the return
+register its code changes into that register's save word (`abiEntry`). The slot of location
+`x ≥ k + c` is then the word at `[rsp + 8(x - k - c)]`, so the slots take the frame's lowest words,
+and the save word of preserved location `x` lies just above the slots. The caller's `rbp` is just
+above the frame at `[rsp + 8W]` and the return
 address above that, so `rbp` and the saved words form the chain of frame records that a debugger
 or profiler walks. A call passes the argument words the callee reads at entry in the registers of
 its caller-saved locations (`abiOps`). `ret` loads the returned words into
@@ -233,29 +235,29 @@ caller's values in those registers survive a call. -/
 def Free (k : Nat) (r : Reg) : Prop := r ≠ .rsp ∧ ∀ y, k ≤ y → y < maxK → r ≠ preg y
 
 /-- The instruction loading a slot or an immediate operand into `r`, where slot `y` is the frame
-word `y - c`. -/
-def ldI (c : Nat) (r : Reg) : Operand → Instr
-  | .slot y => .load r (slotMem (y - c))
+word `y - b`. Selection passes `b = k + c`, the first location with a slot. -/
+def ldI (b : Nat) (r : Reg) : Operand → Instr
+  | .slot y => .load r (slotMem (y - b))
   | .imm w => .movRI r w
 
 /-- Puts an operand in some register, and returns the code and the register. A register
 location is used in place, and any other operand is loaded into `r`. -/
 def src (k c : Nat) (r : Reg) : Operand → List Instr × Reg
-  | .slot y => if y < k + c then ([], loc k y) else ([ldI c r (.slot y)], r)
-  | o => ([ldI c r o], r)
+  | .slot y => if y < k + c then ([], loc k y) else ([ldI (k + c) r (.slot y)], r)
+  | o => ([ldI (k + c) r o], r)
 
 /-- Puts an operand into register `r`. A register location is copied, with no code when its
 register is `r`. -/
 def ldTo (k c : Nat) (r : Reg) : Operand → List Instr
   | .slot y =>
-    if y < k + c then (if loc k y = r then [] else [.movRR r (loc k y)]) else [ldI c r (.slot y)]
-  | o => [ldI c r o]
+    if y < k + c then (if loc k y = r then [] else [.movRR r (loc k y)]) else [ldI (k + c) r (.slot y)]
+  | o => [ldI (k + c) r o]
 
 /-- Puts register `r` into location `x`, by a copy into its register or a store into its
 slot. -/
 def stTo (k c x : Nat) (r : Reg) : List Instr :=
   if x < k + c then (if loc k x = r then [] else [.movRR (loc k x) r])
-  else [.store (slotMem (x - c)) r]
+  else [.store (slotMem (x - (k + c))) r]
 
 /-- The register a result for location `x` is computed in, which is `rax` for a slot. -/
 def dreg (k c x : Nat) : Reg := if x < k + c then loc k x else .rax
@@ -263,7 +265,7 @@ def dreg (k c x : Nat) : Reg := if x < k + c then loc k x else .rax
 /-- The code after computing into `dreg k x`, which is nothing for a register location and the
 store of `r` into slot `x` otherwise. -/
 def fin (k c x : Nat) (r : Reg) : List Instr :=
-  if x < k + c then [] else [.store (slotMem (x - c)) r]
+  if x < k + c then [] else [.store (slotMem (x - (k + c))) r]
 
 /-- The code of a binary Lin operation with the first operand in `rax` and the second in `r10`,
 and the register that holds the result. -/
@@ -620,8 +622,8 @@ def selOps (k c : Nat) (_mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   mv d r := [.movRR d r]
   symA r ds := [.lea r (.sym ds)]
   symLen := 1
-  rdPre x := rdPre (x - c)
-  rdFix x := rdFix (x - c)
+  rdPre x := rdPre (x - (k + c))
+  rdFix x := rdFix (x - (k + c))
   rdRes := .r10
   sysKill := [.rcx]
 
@@ -660,6 +662,10 @@ slots and save words, or word 0 for a frameless function, which has neither. -/
 def dataOff (k c : Nat) (fn : Lin.Fn) : Nat :=
   if frameless k c fn then 0 else Sel.frameW k c fn.frame
 
+/-- The frame word of the save word of preserved location `0` in a frame of `fn`: the slots
+take the frame's first words, from `rsp` up, and the save words lie above them. -/
+def saveBase (k c : Nat) (fn : Lin.Fn) : Nat := fn.frame - (k + c)
+
 /-- `op rsp, 8W`, which moves `rsp` over a frame of `W` words, or nothing when `W = 0`. -/
 def adjSp (op : Alu) (W : Nat) : List Instr :=
   if W = 0 then [] else [.aluRI op .rsp (UInt32.ofNat (8 * W))]
@@ -670,18 +676,18 @@ def fpEntry : List Instr := [.push .rbp, .movRR .rbp .rsp]
 
 /-- The entry of a function under the standard convention whose frame has `W` words: the frame
 record's entry `fpEntry`, `sub rsp, 8W` when `W` is not zero, then a store of the register of each
-preserved location `x` of `ss` into frame word `x`. -/
-def abiEntry (W : Nat) (ss : List Nat) : List SI :=
-  ops (fpEntry ++ adjSp .sub W) ++ ss.map fun x => .op (.store (slotMem x) (preg x))
+preserved location `x` of `ss` into frame word `sb + x`, its save word. -/
+def abiEntry (W sb : Nat) (ss : List Nat) : List SI :=
+  ops (fpEntry ++ adjSp .sub W) ++ ss.map fun x => .op (.store (slotMem (sb + x)) (preg x))
 
 /-- The return of a function under the standard convention whose frame has `W` words: `add rsp,
 8W` when `W` is not zero, then `pop rbp`, which restores the caller's frame pointer, and `ret`. -/
 def abiRetTail (W : Nat) : List Instr := adjSp .add W ++ [.pop .rbp, .ret]
 
 /-- The return tail under the standard convention: a load of each preserved location `x` of `ss`
-from frame word `x`, then `abiRetTail W`. -/
-def abiTail (W : Nat) (ss : List Nat) : List Instr :=
-  ss.map (fun x => .load (preg x) (slotMem x)) ++ abiRetTail W
+from frame word `sb + x`, then `abiRetTail W`. -/
+def abiTail (W sb : Nat) (ss : List Nat) : List Instr :=
+  ss.map (fun x => .load (preg x) (slotMem (sb + x))) ++ abiRetTail W
 
 /-- x64's call operations under the standard convention, with `k` preserved and `c` caller-saved
 register locations. A word the callee reads at entry in caller-saved location `k + i` travels in
@@ -701,12 +707,12 @@ def abiOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.AbiOps arch (sel
   tmpA := .rax
   tmpR := .r11
   xfer g := .call (.sym (fnSym g))
-  entry _ W ss := abiEntry W ss
-  tail _ W ss := abiTail W ss
+  entry _ W sb ss := abiEntry W sb ss
+  tail _ W sb ss := abiTail W sb ss
   ldF x r := [.load r (slotMem x)]
   addrF x r := [.lea r (slotMem x)]
   resPre _ := []
-  stR _ x r := [.store (slotMem (x - c)) r]
+  stR _ x r := [.store (slotMem (x - (k + c))) r]
   RBase _ _ _ _ := True
 
 /-- The block of `ret` in function `fn` of `P` under the standard convention. -/
@@ -714,7 +720,7 @@ def abiRet (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (pl : Plat 
     Except String (List SI × List (String × List UInt8)) :=
   match (abiOps k c mb pl).retLd k c fn.ret with
   | none => .error "select: no sequence for the parallel move of the returned words"
-  | some rl => .ok (ops (List.append rl (abiTail (abiW k c fn) (Sel.abiSaveList k P fn))), [])
+  | some rl => .ok (ops (List.append rl (abiTail (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn))), [])
 
 /-! ## Calls of C functions
 
@@ -808,7 +814,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
   | .mov x a =>
     if x < k + c then .ok (ops (ldTo k c (loc k x) a), [])
     else if a = .slot x then .ok ([], [])
-    else .ok (ops ((src k c .rax a).1 ++ [.store (slotMem (x - c)) (src k c .rax a).2]), [])
+    else .ok (ops ((src k c .rax a).1 ++ [.store (slotMem (x - (k + c))) (src k c .rax a).2]), [])
   | .bin op x a b =>
     .ok (ops ((src k c .rax a).1 ++ binCodeB k c op (dreg k c x) (src k c .rax a).2 b ++
       fin k c x (binRes op (dreg k c x))), [])
@@ -845,8 +851,8 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
       else .error "select: a buffer of up to 2^47 bytes is too large for the platform's system calls"
     | "read", false, [.word a, .out 1] =>
       if x < k + c then .error "select: read into a register location"
-      else .ok (ops (ldTo k c .rdi a ++ rdPre (x - c)) ++ pl.trap :: ops (rdFix (x - c) ++
-        [.store (slotMem (x - c)) .r10]), [])
+      else .ok (ops (ldTo k c .rdi a ++ rdPre (x - (k + c))) ++ pl.trap :: ops (rdFix (x - (k + c)) ++
+        [.store (slotMem (x - (k + c))) .r10]), [])
     | "read", false, [.word a, .outMem p l] =>
       if pl.lenChk (2 ^ 47) then
         match memTail k c 0 a l with
@@ -888,7 +894,7 @@ its symbol is the other function's address. -/
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {})
     (ms : String := "") (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
-  entry fn := if fn.code = [] then [] else abiEntry (abiW k c fn) (Sel.abiSaveList k P fn)
+  entry fn := if fn.code = [] then [] else abiEntry (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
   extraFns := pl.extraFns ms
   extraBss := pl.extraBss

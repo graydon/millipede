@@ -53,7 +53,7 @@ def CallExt.Statement : Prop :=
           (extRootWord k c P g N))⟩ d = some s →
     (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret) →
     ∃ e t, M.run oracle (m₀, cy) e = some t ∧
-      (t.2 : Int) ≤ cy + ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
+      (t.2 : Int) ≤ cy + ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
       RunAll oracle (SpBound C P lo N) (m₀, cy) e ∧
       ExtEnd k c mb P lo N g ra regs s t.1
 

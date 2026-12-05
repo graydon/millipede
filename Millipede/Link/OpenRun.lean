@@ -74,7 +74,7 @@ theorem Laws.run_botRet_own (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cn
   unfold BotOk at hB
   rw [hbot] at hB
   obtain ⟨hjN, hlra, hret, hregs, hkeep⟩ := hB
-  rw [calleeFn_eq hM.hfn] at hjN hlra hkeep
+  rw [calleeFn_eq hM.hfn] at hjN hlra hkeep hregs
   simp only [retVal, calleeFn_eq hM.hfn, hlra, Bool.false_eq_true, ite_false] at hret
   obtain ⟨t, L, hin, hpc, hsp, hmem, hw, hres, hcv, hT, hB'⟩ :=
     hL.run_retBlock hO hE hl hil hM hC.sel.ok hC.fwf.1 hrl (by omega) hC.code
@@ -82,7 +82,7 @@ theorem Laws.run_botRet_own (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cn
   refine ⟨_, t, L, ?_, ?_, by rw [hpc, hlra]; simpa using hret, by rw [hsp, hjN], hmem, hw,
     hres, fun x hx => by rw [hcv x hx, ← hregs x hx], hT, hkeep, hB',
     ownBefore_of_block hM hC.blk (hin hown)⟩
-  · have := List.length_pos_iff.2 (hL.tail_ne (AO.record P s.fn) (C.fw fn) (saveList C P s.fn))
+  · have := List.length_pos_iff.2 (hL.tail_ne (AO.record P s.fn) (C.fw fn) (C.saveB fn) (saveList C P s.fn))
     omega
   · have := hL.cnt_ret s.fn s.pc fn rl 0 hM.hfn hrl
     simp only [List.length_append] at this ⊢
@@ -305,7 +305,7 @@ theorem ext_begin_own (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn
     (hB : (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N) {oracle : Oracle}
     {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) :
     OwnBefore linux P A symTab oracle m₀ 0
-      ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) := by
+      ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) := by
   -- `g`'s selected code at `rip`, its entry first
   obtain ⟨-, -, -, hk, -⟩ := Sel.select_spec hsel.sel
   obtain ⟨f, hf, hsf⟩ := hk g fn hg
@@ -318,7 +318,7 @@ theorem ext_begin_own (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn
   rw [hsf.entry, selector_entry _ _ _ hcode] at he
   obtain rfl := resolveAt_ops_inv he
   -- the entry's bytes are a prefix of `g`'s code
-  have hsize : ∀ off, off < ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).flatMap encode).length →
+  have hsize : ∀ off, off < ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).flatMap encode).length →
       ownSite P A symTab (m₀.regs.rip + UInt64.ofNat off) = true := fun off hoff =>
     ownSite_of_code hg hf hsym (by
       rw [Asm.Fn.code, Asm.seqSize_append, hsf.entry, selector_entry _ _ _ hcode, seqSize_ops]

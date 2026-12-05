@@ -202,7 +202,7 @@ structure Ops.Laws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
   run_st : ∀ {oracle P AP symTab lo N s m fn f a j} {t : MState A.isa.Regs} {x r mem'},
     MatchAt C P AP symTab lo N s m fn f a j → D.fnOk fn = true → O.stOk r → (C.k + C.c) ≤ x → x < fn.frame →
     A.isa.sp t.regs = A.isa.sp m.regs → t.world.halted = false → O.Ok t →
-    t.mem.writeWord (wa lo (j + x - C.c)) 8 (O.get t.regs r) = some mem' →
+    t.mem.writeWord (wa lo (j + x - C.slotB)) 8 (O.get t.regs r) = some mem' →
     ∃ t', runIs abi oracle (O.st x r) t = some t' ∧ t'.mem = mem' ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Keeps (C.k + C.c) t.regs t'.regs
   run_stReg : ∀ {oracle} {t : MState A.isa.Regs} {x r}, x < (C.k + C.c) → O.stOk r → t.world.halted = false →
@@ -538,8 +538,8 @@ theorem Laws.sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm
     (hst : s'.stack = s.stack) (hbl : s'.blocks = s.blocks) (hpc : s'.pc = s.pc + 1)
     (hmemL : s'.mem = s.mem) {x : Nat} {v : UInt64}
     (hx : x < fn.frame) (hfr : s'.frame = s.frame.set x v)
-    (hwd : ∀ i, i < N → ((C.k + C.c) ≤ x → i ≠ j + x - C.c) → word t.mem lo i = word m.mem lo i)
-    (hslot : (C.k + C.c) ≤ x → word t.mem lo (j + x - C.c) = v)
+    (hwd : ∀ i, i < N → ((C.k + C.c) ≤ x → i ≠ j + x - C.slotB) → word t.mem lo i = word m.mem lo i)
+    (hslot : (C.k + C.c) ≤ x → word t.mem lo (j + x - C.slotB) = v)
     (hreg : ∀ z, z < (C.k + C.c) → z ≠ x → O.get t.regs (O.preg z) = O.get m.regs (O.preg z))
     (hrx : x < (C.k + C.c) → O.get t.regs (O.preg x) = v)
     (hsv : x < C.k → C.saves P s.fn x = false → v = O.get m.regs (O.preg x))
@@ -551,15 +551,16 @@ theorem Laws.sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm
   have hroom := hM.room
   have hdl := C.off_data fn
   have hL := hM.locs
+  have := C.slotB_le
   suffices h : (M abi).run oracle (m, c) is.length = some (t, c + is.length) ∧
       MatchAt C P AP symTab lo N s' t fn f a j ∧
       RunAll abi oracle (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) is.length ∧
       RunBefore abi oracle (PcIn (a + UInt64.ofNat (f.labelOff s.pc)) (Asm.seqSize A b)) (m, c) is.length from
     ⟨h.1, h.2.1, h.2.2.1, ownBefore_of_block hM hblk h.2.2.2⟩
   refine sim_straight hl hil hM hblk hlt hr he hc hs hrun hw hh hfn hst hbl hpc hmemL
-    (fun i hi hi' => hwd i (by omega) fun hk => by have := C.fw_slot fn x hx hk; omega) (fun y hy => ?_)
-    (fun y hy _ => hwd _ (by omega) fun _ => by have := Nat.min_le_left C.k fn.frame; omega)
-    (fun i hi hiN => hwd i hiN fun hk => by have := C.fw_slot fn x hx hk; omega)
+    (fun i hi hi' => hwd i (by omega) fun hk => by have := C.slot_word fn x hx hk; omega) (fun y hy => ?_)
+    (fun y hy _ => hwd _ (by omega) fun hk => by have := C.save_ne_slot fn y x hy hk hx; omega)
+    (fun i hi hiN => hwd i hiN fun hk => by have := C.slot_word fn x hx hk; omega)
     (fun z hz hs => by
       have hzK : z < C.k + C.c := by omega
       rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK]
@@ -576,7 +577,7 @@ theorem Laws.sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm
   · simp only [hyk, ite_false] at this ⊢
     by_cases hyx : y = x
     · subst hyx; simp [Flat.Frame.set, hslot (by omega)]
-    · have hys := C.fw_slot fn y hy (by omega)
+    · have hys := C.slot_word fn y hy (by omega)
       simp only [Flat.Frame.set, hyx, ite_false]; rw [hwd _ (by omega) fun _ => by omega]; exact this
 
 /-- A block ending in `st x r`, a slot store or a copy into `x`'s register, is matched. The
@@ -594,7 +595,7 @@ theorem Laws.sim_st (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.
     (hcode : SeqAt m.mem (f.refAddr symTab a) (a + UInt64.ofNat (f.labelOff s.pc)) b)
     (hpre : ∀ i ∈ pre, StraightC C abi oracle i) {t : MState A.isa.Regs}
     (hrun : runIs abi oracle pre m = some t) (hR : Region t.mem lo N)
-    (hwd : ∀ i, i < N → ((C.k + C.c) ≤ x → i ≠ j + x - C.c) → word t.mem lo i = word m.mem lo i)
+    (hwd : ∀ i, i < N → ((C.k + C.c) ≤ x → i ≠ j + x - C.slotB) → word t.mem lo i = word m.mem lo i)
     (hreg : ∀ z, z < (C.k + C.c) → z ≠ x → O.get t.regs (O.preg z) = O.get m.regs (O.preg z))
     (hsp : A.isa.sp t.regs = A.isa.sp m.regs) (hOk : O.Ok t)
     (hw : t.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
@@ -619,9 +620,9 @@ theorem Laws.sim_st (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.
       (fun z hz hzx => by
         rw [hk2 _ fun h => hzx (hO.preg_inj z x hz hxk h)]; exact hreg z hz hzx)
       (fun _ => hv2) (fun h hf => absurd (hsv h) (by simp [hf])) c⟩
-  · have := C.fw_slot fn x hx (by omega)
+  · have := C.slot_word fn x hx (by omega)
     have := C.off_data fn
-    obtain ⟨mem', hwr, -, -, hval, hrest⟩ := writeWord_wa hR (show j + x - C.c < N by omega)
+    obtain ⟨mem', hwr, -, -, hval, hrest⟩ := writeWord_wa hR (show j + x - C.slotB < N by omega)
       (O.get t.regs r)
     obtain ⟨t2, h2, hm2, hw2, hsp2, hk2⟩ := hO.run_st (oracle := oracle) hM hok hr (by omega) hx hsp
       (hw ▸ hh) hOk hwr

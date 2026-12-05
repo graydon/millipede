@@ -62,7 +62,7 @@ def OCallExtFootL.Statement : Prop :=
     (s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret) →
     ∃ e t, M.run oracle (m₀, 0) e = some t ∧
-      (t.2 : Int) ≤ ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
+      (t.2 : Int) ≤ ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
       RunAll oracle (OSp k c P es g lo N) (m₀, 0) e ∧
       ExtEnd k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)) s t.1 ∧
       (∀ a, footL lo N wr a = false → t.1.mem.bytes a = m₀.mem.bytes a) ∧

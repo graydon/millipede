@@ -105,6 +105,9 @@ theorem abiW_renN (k c : Nat) (renumbering : Nat → Nat) (n : String) (fn : Lin
     congr 1; funext ins; cases ins <;> rfl
   simp only [X64.abiW, this, h2]; rfl
 
+theorem saveBase_renN (k c : Nat) (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    X64.saveBase k c (fn.renN renumbering n) = X64.saveBase k c fn := rfl
+
 /-- The save set of the renamed function under the standard convention is its module's,
 because an instruction changes the same locations in both, a call its callee's returned words. -/
 theorem CallAgree.abiSaveList_eq (H : CallAgree V P' lv lv' i i' renumbering fn) (k : Nat) (n : String) :

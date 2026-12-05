@@ -214,7 +214,7 @@ theorem selectAbi : SelectAbi.Statement := by
     have := Millipede.X64.abiArgs_of_select hA
     simp only [Millipede.X64.abiArgs, Bool.and_eq_true] at this
     exact this.1
-  refine ⟨(Millipede.X64.entryIs (Millipede.X64.abiW k c fn) (Sel.abiSaveList k P' fn)).length + v.toNat + 8, ?_⟩
+  refine ⟨(Millipede.X64.entryIs (Millipede.X64.abiW k c fn) (Millipede.X64.saveBase k c fn) (Sel.abiSaveList k P' fn)).length + v.toNat + 8, ?_⟩
   intro symTab a q hdist ha' hq hq6 hEA oracle args s o clk hctx hp _ hR
   -- the entry is an `ExtEntry` state with a window of the function's stack
   obtain ⟨w, hw⟩ := needOf_words hg

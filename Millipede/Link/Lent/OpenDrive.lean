@@ -699,15 +699,15 @@ theorem ocall_beginL {m₀ : State}
     (hLE : LentEntry lo N sh wr m₀.mem lent) {fr : Flat.Frame}
     (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
       x < k + c ∧ fr x = m₀.regs.gpr (loc k x)) :
-    ∃ m₁, M.run oracle (m₀, 0) ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) =
-        some (m₁, (entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) ∧
-      RunAll oracle (OSp k c P es g lo N) (m₀, 0) ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) ∧
+    ∃ m₁, M.run oracle (m₀, 0) ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) =
+        some (m₁, (entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) ∧
+      RunAll oracle (OSp k c P es g lo N) (m₀, 0) ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) ∧
       ORc k c mb P A symTab lo N lf Ctx Ct (.ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)))
         wr lent oracle m₀ (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent)
-        (m₁, (entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) v ∧
+        (m₁, (entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) v ∧
       OSp k c P es g lo N m₁ ∧
       Sel.RunBefore (A := arch) linux oracle (OwnOr P A symTab avoid) (m₀, 0)
-        ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) := by
+        ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) := by
   have hB : (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N := by
     have := H.need; have := H.room; simp only [botRoot] at *; omega
   have htop := hE.region.top
@@ -753,7 +753,7 @@ theorem ocall_extL {m₀ : State}
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret) :
     ∃ e t, M.run oracle (m₀, 0) e = some t ∧
-      (t.2 : Int) ≤ ((entryIs (abiW k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
+      (t.2 : Int) ≤ ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
       RunAll oracle (OSp k c P es g lo N) (m₀, 0) e ∧
       ExtEndRegs k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)) s t.1 ∧
       (s.world.halted = false → MemOut lo N s t.1.mem) ∧

@@ -26,13 +26,16 @@ return-address word is the last word of the stack region and holds the outside c
 address, and the caller's preserved registers are recoverable from the bottom activation's save
 words and registers as a suspended activation's are.
 
-Location `x < k` of the running activation is a machine register, and every other location is
-its stack word. Registers are saved through the frame word: the caller of a function with `G`
-slots saves its registers `x < min k G` in the callee's frame words `x`, which the callee does
-not use because those locations are its registers, and the callee's return restores them. So the
-frame relation carries a register view down the stack. The running activation's view is the
-machine's registers, and a suspended activation's is the save words of the nearest deeper
-activation large enough, or else the registers.
+Location `x < k` of the running activation is a machine register, location `x < k + c` a
+caller-saved register, and every other location is its slot, frame word `x - slotB`. A call to a
+function saves the caller's registers that it names in the callee's save words, where the save
+word of location `x` is frame word `saveB fn + x` of the callee, and the callee's return restores
+them. With the default bases the save words are a frame's first words and the slots lie above
+them. The x64 convention puts the slots first, from the stack pointer up, and the save words above
+them, so that a caller's lowest frame words are its own slots. The frame relation carries a register
+view down the stack. The running activation's view is the machine's registers, and a suspended
+activation's is the save words of the nearest deeper activation large enough, or else the
+registers.
 
 This module defines the convention `Conv` and the parts of the frame relation of one activation:
 `LocsOk` for its locations, `callerView` for the view it leaves its caller, `RetOk` and `retVal`
@@ -120,8 +123,21 @@ structure Conv (A : Asm.Arch) where
   /-- The stack words of an activation of a function, counted from the activation's first word:
   the save words of its preserved locations, the words of its slots and its data block. -/
   fw : Lin.Fn → Nat := fun fn => frameW k c fn.frame + fn.dataW
+  /-- The location whose slot is an activation's first word: slot `x ≥ k + c` is frame word
+  `x - slotB`. With the default `c` the slots lie above the save words, and with `k + c` they
+  start at the frame's first word, below the save words. -/
+  slotB : Nat := c
+  slotB_le : slotB ≤ k + c := by omega
+  c_le_slotB : c ≤ slotB := by omega
+  /-- The frame word of the save word of preserved location `0` in an activation of a function:
+  the save word of location `x` is frame word `saveB fn + x`. -/
+  saveB : Lin.Fn → Nat := fun _ => 0
+  /-- A save word and a slot's word of one activation are different words. -/
+  save_ne_slot : ∀ fn x y, x < min k fn.frame → k + c ≤ y → y < fn.frame →
+      saveB fn + x ≠ y - slotB := by
+    intro _ _ _ _ _ _; (try dsimp only); omega
   /-- A slot's word lies below the data block. -/
-  fw_slot : ∀ fn x, x < fn.frame → k + c ≤ x → x - c < off fn := by
+  fw_slot : ∀ fn x, x < fn.frame → k + c ≤ x → x - slotB < off fn := by
     intro _ _ hx hk; exact Millipede.Sel.slot_lt_frameW hx hk
   /-- The data block's words lie within the frame's words. -/
   off_data : ∀ fn : Lin.Fn, off fn + fn.dataW ≤ fw fn := by intro _; exact Nat.le_refl _
@@ -168,13 +184,13 @@ structure Conv (A : Asm.Arch) where
   /-- The oracles for which the system-call code reports a call as the Linux model does. -/
   oracleOk : Oracle → Prop := fun _ => True
   /-- Whether a call to function `g` of program `P` keeps the caller's register location `x` in
-  save word `x` of `g`'s frame. A register location the call does not keep there stays in its
+  its save word in `g`'s frame. A register location the call does not keep there stays in its
   register across the call. -/
   saves : Lin.Prog → Nat → Nat → Bool := fun P g x => decide (x < min k (calleeFrame P g))
   saves_lt : ∀ P g x, saves P g x = true → x < min k (calleeFrame P g) := by
     intro _ _ _ h; exact of_decide_eq_true h
   /-- A save word lies below the callee's data block. -/
-  save_lt : ∀ P g x, saves P g x = true → x < off (calleeFn P g)
+  save_lt : ∀ P g x, saves P g x = true → saveB (calleeFn P g) + x < off (calleeFn P g)
   /-- What the bottom activation of function `fn` at word `j` keeps for an outside caller whose
   kept registers are `regs`, in the words from the end of its frame to its caller, given the base
   `lo` of the stack region: on x64, the caller's frame pointer in the word above the frame. -/
@@ -310,12 +326,13 @@ def retVal (m : Memory) (g j : Nat) (r : UInt64) : UInt64 :=
   if C.lra (calleeFn P g) then r else word m lo (j + C.raW (calleeFn P g))
 
 /-- Locations `0 … F-1` of a frame at word `j` hold `fr`, with location `x < k + c` read in the
-register view `rv` and every other location in its stack word `j + x - c`. -/
-def LocsOk (k c : Nat) (rv : RegView) (m : Memory) (j F : Nat) (fr : Flat.Frame) : Prop :=
-  ∀ x, x < F → (if x < k + c then rv x else word m lo (j + x - c)) = fr x
+register view `rv` and every other location in its stack word `j + x - sb`. -/
+def LocsOk (k c sb : Nat) (rv : RegView) (m : Memory) (j F : Nat) (fr : Flat.Frame) : Prop :=
+  ∀ x, x < F → (if x < k + c then rv x else word m lo (j + x - sb)) = fr x
 
-/-- The register view of the caller of an activation at word `j` with view `rv`. The registers
-`x` that the call saved, those `sv` names, are read from the callee's frame words `x`. -/
+/-- The register view of the caller of an activation whose save words start at word `j` and
+whose view is `rv`. The registers `x` that the call saved, those `sv` names, are read from the
+callee's save words `j + x`. -/
 def callerView (sv : Nat → Bool) (m : Memory) (j : Nat) (rv : RegView) : RegView :=
   fun x => if sv x then word m lo (j + x) else rv x
 
@@ -328,7 +345,8 @@ def BotOk (m : Memory) (g j : Nat) (rv : RegView) (r : UInt64) : Prop :=
   match C.bot with
   | .main => j + C.last (calleeFn P g) = N
   | .ext _ ra regs => j + C.next (calleeFn P g) = N ∧ C.lra (calleeFn P g) = false ∧
-      retVal C P lo m g j r = ra ∧ (∀ x, x < C.k → callerView lo (C.saves P g) m j rv x = regs x) ∧
+      retVal C P lo m g j r = ra ∧
+      (∀ x, x < C.k → callerView lo (C.saves P g) m (j + C.saveB (calleeFn P g)) rv x = regs x) ∧
       C.botKeep lo m j (calleeFn P g) regs
 
 end Rel
@@ -353,9 +371,9 @@ theorem scr_frame {m m' : Memory}
   ⟨(h i y hy).1, (writable_frame hF y).trans (h i y hy).2⟩
 
 /-- `LocsOk` depends on the view only below `k + c`. -/
-theorem locsOk_view {k c : Nat} {rv rv' : RegView} {m : Memory} {j F : Nat} {fr : Flat.Frame}
-    (hv : ∀ x, x < k + c → rv' x = rv x) (h : LocsOk lo k c rv m j F fr) :
-    LocsOk lo k c rv' m j F fr := by
+theorem locsOk_view {k c sb : Nat} {rv rv' : RegView} {m : Memory} {j F : Nat} {fr : Flat.Frame}
+    (hv : ∀ x, x < k + c → rv' x = rv x) (h : LocsOk lo k c sb rv m j F fr) :
+    LocsOk lo k c sb rv' m j F fr := by
   intro x hx
   have := h x hx
   by_cases hxk : x < k + c <;> simp only [hxk, ite_true, ite_false] at this ⊢
@@ -363,9 +381,9 @@ theorem locsOk_view {k c : Nat} {rv rv' : RegView} {m : Memory} {j F : Nat} {fr 
   · exact this
 
 /-- `LocsOk` depends on memory only through the words of the slot locations. -/
-theorem locsOk_congr {k c : Nat} {rv : RegView} {m m' : Memory} {j F : Nat} {fr : Flat.Frame}
-    (hc : ∀ x, x < F → k + c ≤ x → word m' lo (j + x - c) = word m lo (j + x - c))
-    (h : LocsOk lo k c rv m j F fr) : LocsOk lo k c rv m' j F fr := by
+theorem locsOk_congr {k c sb : Nat} {rv : RegView} {m m' : Memory} {j F : Nat} {fr : Flat.Frame}
+    (hc : ∀ x, x < F → k + c ≤ x → word m' lo (j + x - sb) = word m lo (j + x - sb))
+    (h : LocsOk lo k c sb rv m j F fr) : LocsOk lo k c sb rv m' j F fr := by
   intro x hx
   have := h x hx
   by_cases hxk : x < k + c <;> simp only [hxk, ite_true, ite_false] at this ⊢
@@ -420,8 +438,8 @@ theorem BotOk.depth {m : Memory} {g j : Nat} {rv : RegView} {r : UInt64} {fn : L
 only through the locations that the bottom function does not save. -/
 theorem BotOk.update {m m' : Memory} {g j : Nat} {rv rv' : RegView} {r r' : UInt64}
     (h : BotOk C P lo N m g j rv r)
-    (hsave : ∀ x, x < min C.k (calleeFrame P g) → x < C.off (calleeFn P g) →
-      word m' lo (j + x) = word m lo (j + x))
+    (hsave : ∀ x, x < min C.k (calleeFrame P g) → C.saveB (calleeFn P g) + x < C.off (calleeFn P g) →
+      word m' lo (j + C.saveB (calleeFn P g) + x) = word m lo (j + C.saveB (calleeFn P g) + x))
     (hc : ∀ i, j + C.fw (calleeFn P g) ≤ i → i < N → word m' lo i = word m lo i)
     (hreg : ∀ x, x < C.k → C.saves P g x = false → rv' x = rv x)
     (hr : C.lra (calleeFn P g) = true → r' = r) :
@@ -442,14 +460,19 @@ theorem BotOk.congr {m m' : Memory} {g j : Nat} {rv : RegView} {r : UInt64}
   h.update (fun x _ hx => hc _ (by omega) (by have := h.le; have := C.off_data (calleeFn P g); omega))
     (fun i hi hi' => hc i (by omega) hi') (fun _ _ _ => rfl) (fun _ => rfl)
 
+/-- A slot's word lies at or above the activation's first word and below its data block. -/
+theorem Conv.slot_word (C : Conv A) (fn : Lin.Fn) (x : Nat) (hx : x < fn.frame)
+    (hk : C.k + C.c ≤ x) : x - C.slotB < C.off fn ∧ C.slotB ≤ x :=
+  ⟨C.fw_slot fn x hx hk, Nat.le_trans C.slotB_le hk⟩
+
 /-- A slot's word lies below the data block of its activation. -/
 theorem Conv.slot_lt (C : Conv A) {P : Lin.Prog} {g x : Nat} (hx : x < calleeFrame P g)
-    (hk : C.k + C.c ≤ x) : x - C.c < C.off (calleeFn P g) :=
+    (hk : C.k + C.c ≤ x) : x - C.slotB < C.off (calleeFn P g) :=
   C.fw_slot _ _ (calleeFrame_eq_fn P g ▸ hx) hk
 
-/-- The suspended caller's frame after a call that keeps location `x` in save word `x`, which
-`sv` names, only when `keep x`. An unsaved location reads its save word `j' + x`, which the call
-did not write. -/
+/-- The suspended caller's frame after a call that keeps location `x` in its save word, which
+`sv` names, only when `keep x`. With the callee's save words from word `j'` on, an unsaved
+location reads its save word `j' + x`, which the call did not write. -/
 def savedFrame (lo : Nat) (sv keep : Nat → Bool) (mem : Memory) (j' : Nat) (fr : Flat.Frame) :
     Flat.Frame :=
   fun x => if sv x = true ∧ keep x = false then word mem lo (j' + x) else fr x

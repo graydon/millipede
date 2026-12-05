@@ -50,7 +50,7 @@ structure ExtEntry (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arc
 /-- The Lin frame that machine state `t` holds in the locations of a frame at stack word `j`:
 location `x < k + c` in its register and every other location in its stack word. -/
 def frameAt (k c lo : Nat) (t : State) (j : Nat) : Flat.Frame := fun x =>
-  if x < k + c then t.regs.gpr (loc k x) else word t.mem lo (j + x - c)
+  if x < k + c then t.regs.gpr (loc k x) else word t.mem lo (j + x - (k + c))
 
 /-- The stack word of the frame of function `g`, entered from outside the program with the return
 address at the window's last word `N - 1`: the frame's `abiW` words end just below the word that

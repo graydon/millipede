@@ -71,6 +71,10 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
   raW_eq : ∀ fn, C.raW fn = frameW C.k C.c fn.frame := by intro; rfl
   /-- A function's words are its save words and its slots. -/
   fw_eq : ∀ fn, C.fw fn = frameW C.k C.c fn.frame := by intro; rfl
+  /-- The save words are a frame's first words. -/
+  saveB_eq : ∀ fn, C.saveB fn = 0 := by intro; rfl
+  /-- Slot `x` is frame word `x - c`, above the save words. -/
+  slotB_eq : C.slotB = C.c := by rfl
   /-- The selector's flag of a function that keeps its return address in a register is the
   convention's, and every frame keeps a word for the return address. -/
   leaf_eq : ∀ fn, CO.leaf fn = C.lra fn := by intro; rfl
@@ -169,7 +173,7 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
     ∃ t', runIs abi oracle (CO.stR d x r) t = some t' ∧ t'.world = t.world ∧
       Memory.Frame t.mem t'.mem ∧ LowSame lo t.mem t'.mem ∧ Region t'.mem lo N ∧
       (∀ q, q < N → word t'.mem lo q =
-        if q = jc + x - C.c then O.get t.regs r else word t.mem lo q) ∧
+        if q = jc + x - C.slotB then O.get t.regs r else word t.mem lo q) ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ CO.RBase lo jc d t'.regs ∧
       ∀ r', O.get t'.regs r' = O.get t.regs r'
   /-- A transfer to a callee is in memory only when the callee's symbol is assigned. -/
@@ -271,7 +275,7 @@ structure ResOps.Laws {O : Ops A} (RO : ResOps A O) (abi : Abi A.isa) (C : Conv 
     ∃ t', runIs abi oracle (RO.stR d x r) t = some t' ∧ t'.world = t.world ∧
       Memory.Frame t.mem t'.mem ∧ LowSame lo t.mem t'.mem ∧ Region t'.mem lo N ∧
       (∀ q, q < N → word t'.mem lo q =
-        if q = jc + x - C.c then O.get t.regs r else word t.mem lo q) ∧
+        if q = jc + x - C.slotB then O.get t.regs r else word t.mem lo q) ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ RO.RBase lo jc d t'.regs ∧
       ∀ r', O.get t'.regs r' = O.get t.regs r'
 
@@ -463,9 +467,9 @@ theorem Laws.run_emitW (hL : RO.Laws abi C D P) (hE : O.ExtLaws abi C D cnt')
     t.world.halted = false → O.Ok t →
     ∃ t', runIs abi oracle (l.flatMap (RO.emitW d)) t = some t' ∧ Stored lo N t t' ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ RO.RBase lo jc d t'.regs ∧
-      (∀ q, q < N → (∀ x s, (Sum.inr (Operand.slot x), s) ∈ l → q ≠ jc + x - C.c) →
+      (∀ q, q < N → (∀ x s, (Sum.inr (Operand.slot x), s) ∈ l → q ≠ jc + x - C.slotB) →
         word t'.mem lo q = word t.mem lo q) ∧
-      ∀ p, ResOk C.c N jc p → resView O C.c lo jc t' p = PMove.run (resView O C.c lo jc t) l p
+      ∀ p, ResOk C.slotB N jc p → resView O C.slotB lo jc t' p = PMove.run (resView O C.slotB lo jc t) l p
   | [], t, _, hB, hR, _, _, hOk =>
     ⟨t, rfl, Stored.refl hR, rfl, hOk, hB, fun _ _ _ => rfl, fun _ _ => rfl⟩
   | (p1, p2) :: l, t, hl, hB, hR, hsp, hh, hOk => by
@@ -473,10 +477,10 @@ theorem Laws.run_emitW (hL : RO.Laws abi C D P) (hE : O.ExtLaws abi C D cnt')
     simp only at hd hr; subst hr
     have one : ∃ t₁, runIs abi oracle (RO.emitW d (p1, .inl r)) t = some t₁ ∧ Stored lo N t t₁ ∧
         A.isa.sp t₁.regs = A.isa.sp t.regs ∧ O.Ok t₁ ∧ RO.RBase lo jc d t₁.regs ∧
-        (∀ q, q < N → (∀ x, p1 = .inr (.slot x) → q ≠ jc + x - C.c) →
+        (∀ q, q < N → (∀ x, p1 = .inr (.slot x) → q ≠ jc + x - C.slotB) →
           word t₁.mem lo q = word t.mem lo q) ∧
-        ∀ p, ResOk C.c N jc p →
-          resView O C.c lo jc t₁ p = PMove.step (resView O C.c lo jc t) p1 (.inl r) p := by
+        ∀ p, ResOk C.slotB N jc p →
+          resView O C.slotB lo jc t₁ p = PMove.step (resView O C.slotB lo jc t) p1 (.inl r) p := by
       rcases p1 with d' | o
       · obtain ⟨hd1, hd2⟩ := hd
         obtain ⟨t₁, h1, m1, w1, sp1, ok1, v1, k1⟩ := hE.run_mv (oracle := oracle) (r := r) hd1 hh hOk
@@ -507,7 +511,7 @@ theorem Laws.run_emitW (hL : RO.Laws abi C D P) (hE : O.ExtLaws abi C D cnt')
               rw [hq1 _ h2']
               by_cases hx : x' = x
               · subst hx; simp
-              · rw [ite_eq_right (by omega), ite_eq_right hx]
+              · rw [ite_eq_right (by have := C.slotB_le; omega), ite_eq_right hx]
             · cases hp
         · cases hd
     obtain ⟨t₁, h1, hS1, sp1, ok1, hB1, hq1, hv1⟩ := one
@@ -519,7 +523,7 @@ theorem Laws.run_emitW (hL : RO.Laws abi C D P) (hE : O.ExtLaws abi C D cnt')
     · rw [hq2 q hq fun x s hs => hne x s (List.mem_cons_of_mem _ hs),
         hq1 q hq fun x he => hne x (.inl r) (by rw [← he]; exact List.mem_cons_self)]
     · rw [hv2 p hp]
-      exact PMove.run_congr (G := ResOk C.c N jc) l
+      exact PMove.run_congr (G := ResOk C.slotB N jc) l
         (fun q hq => by obtain ⟨-, r', h, -⟩ := hl q (List.mem_cons_of_mem _ hq); rw [h]; trivial)
         hv1 p hp
 
@@ -599,8 +603,8 @@ theorem Laws.run_retW (hL : RO.Laws abi C D P) (hO : O.Laws abi C D cnt')
       rw.length ≤ (RO.resPre d).length + CallOps.resFuel n ∧ Stored lo N t t' ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧
       (∀ x, C.k + C.c ≤ x → d ≤ x → x < d + n →
-        word t'.mem lo (jc + x - C.c) = O.get t.regs (RO.resR (x - d))) ∧
-      (∀ q, q < N → (∀ x, C.k + C.c ≤ x → d ≤ x → x < d + n → q ≠ jc + x - C.c) →
+        word t'.mem lo (jc + x - C.slotB) = O.get t.regs (RO.resR (x - d))) ∧
+      (∀ q, q < N → (∀ x, C.k + C.c ≤ x → d ≤ x → x < d + n → q ≠ jc + x - C.slotB) →
         word t'.mem lo q = word t.mem lo q) ∧
       ∀ x, x < C.k + C.c → O.get t'.regs (O.preg x) =
         if d ≤ x ∧ x < d + n then O.get t.regs (RO.resR (x - d)) else O.get t.regs (O.preg x) := by
@@ -628,8 +632,8 @@ theorem Laws.run_retW (hL : RO.Laws abi C D P) (hO : O.Laws abi C D cnt')
   have hdst := hL.resMoves_dst hO hseq hdn hn
   obtain ⟨t', h1, hS1, sp1, ok1, -, hq1, hv1⟩ := hL.run_emitW hE hfa hok hN l t₀ hdst hB0
     (m0 ▸ hR) (sp0.trans hsp) (w0 ▸ hh) ok0
-  have par : ∀ p, ResOk C.c N jc p → p ≠ .inl RO.tmpR → resView O C.c lo jc t' p =
-      PMove.par (resView O C.c lo jc t₀) (Sel.resMoves RO.resR (O.place (C.k + C.c)) d 0 n) p :=
+  have par : ∀ p, ResOk C.slotB N jc p → p ≠ .inl RO.tmpR → resView O C.slotB lo jc t' p =
+      PMove.par (resView O C.slotB lo jc t₀) (Sel.resMoves RO.resR (O.place (C.k + C.c)) d 0 n) p :=
     fun p hp hpt => by rw [hv1 p hp, PMove.seq_run _ hnd ht hseq _ _ hpt]
   have into : ∀ x, d ≤ x → x < d + n → (O.place (C.k + C.c) (.slot x),
       (.inl (RO.resR (x - d)) : Place O.Reg)) ∈ Sel.resMoves RO.resR (O.place (C.k + C.c)) d 0 n :=
@@ -642,9 +646,10 @@ theorem Laws.run_retW (hL : RO.Laws abi C D P) (hO : O.Laws abi C D cnt')
     have := hL.emitW_length (d := d) l
     have := PMove.seq_length _ hseq
     omega
-  · have hxF : jc + x - C.c < N := by
-      have := slot_lt_frameW (k := C.k) (c := C.c) (show x < fa.frame by omega) hx1; omega
-    have e := par (.inr (.slot x)) ⟨by omega, hxF⟩ (by simp)
+  · have hxF : jc + x - C.slotB < N := by
+      have := slot_lt_frameW (k := C.k) (c := C.c) (show x < fa.frame by omega) hx1
+      have := C.c_le_slotB; have := C.slotB_le; omega
+    have e := par (.inr (.slot x)) ⟨by have := C.slotB_le; omega, hxF⟩ (by simp)
     rw [PMove.par_of_mem hnd _ (by
       have := into x hx2 hx3; rwa [hpl, ite_eq_right (by omega)] at this)] at e
     exact e.trans (hres0 _ (by omega))
@@ -678,9 +683,9 @@ in the caller's frame at word `jc`. It restates the last three facts `Laws.run_r
 structure RetMoved (lo N jc d n : Nat) (m₃ m₄ : MState A.isa.Regs) : Prop where
   /-- A result slot location holds its result register's value. -/
   slot : ∀ x, C.k + C.c ≤ x → d ≤ x → x < d + n →
-    word m₄.mem lo (jc + x - C.c) = O.get m₃.regs (RO.resR (x - d))
+    word m₄.mem lo (jc + x - C.slotB) = O.get m₃.regs (RO.resR (x - d))
   /-- Every other word of the stack region is kept. -/
-  words : ∀ q, q < N → (∀ x, C.k + C.c ≤ x → d ≤ x → x < d + n → q ≠ jc + x - C.c) →
+  words : ∀ q, q < N → (∀ x, C.k + C.c ≤ x → d ≤ x → x < d + n → q ≠ jc + x - C.slotB) →
     word m₄.mem lo q = word m₃.mem lo q
   /-- A result register location holds its result, and every other location register is kept. -/
   regs : ∀ x, x < C.k + C.c → O.get m₄.regs (O.preg x) =
@@ -695,7 +700,7 @@ theorem ret_locs (hO : O.Laws abi C D cnt') {j g : Nat}
     {fr : Flat.Frame} {m m₃ m₄ : MState A.isa.Regs} {rv₀ : RegView}
     (hroomc : j + C.next fn + C.fw fa ≤ N)
     (hkill : ∀ x, C.k ≤ x → x < C.k + C.c → C.kill (.call g args act.dst) x = true)
-    (hCL : LocsOk lo C.k C.c rv₀ m.mem (j + C.next fn) fa.frame act.frame)
+    (hCL : LocsOk lo C.k C.c C.slotB rv₀ m.mem (j + C.next fn) fa.frame act.frame)
     (hres : ∀ i, i < fn.ret.length →
       O.get m₃.regs (RO.resR i) = (List.map (Operand.eval fr) fn.ret).getD i 0)
     (hcv : ∀ x, x < C.k → O.get m₃.regs (O.preg x) = rv₀ x) (hmem : m₃.mem = m.mem)
@@ -724,8 +729,9 @@ theorem ret_locs (hO : O.Laws abi C D cnt') {j g : Nat}
       rw [hcv y hyk, hcl]
   · rw [ite_eq_right hyc]
     rw [ite_eq_right hyc] at hcl
-    have hyN : j + C.next fn + y - C.c < N := by
-      have := C.fw_slot fa y hy (by omega); have := C.off_data fa; omega
+    have hyN : j + C.next fn + y - C.slotB < N := by
+      have := C.slot_word fa y hy (by omega); have := C.off_data fa; omega
+    have := C.slotB_le
     by_cases hd : act.dst ≤ y ∧ y < act.dst + fn.ret.length
     · rw [ite_eq_left hd, hR.slot y (by omega) hd.1 hd.2, hres _ (by omega)]
     · rw [ite_eq_right hd, hR.words _ hyN fun x h1 h2 h3 e => hd ⟨by omega, by omega⟩, hmem, hcl]
@@ -772,7 +778,7 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
       (∀ i, i < fn.ret.length →
         O.get t.regs (CO.resR i) = (fn.ret.map (Operand.eval s.frame)).getD i 0) ∧
       (∀ x, x < C.k →
-        O.get t.regs (O.preg x) = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) ∧
+        O.get t.regs (O.preg x) = callerView lo (C.saves P s.fn) m.mem (j + C.saveB fn) (C.reg m.regs) x) ∧
       C.regOk symTab t.regs := by
   have hret := hL.fnOk_ret fn hok
   have hgt := hL.fw_lt_next fn; rw [hL.fw_eq] at hgt
@@ -803,7 +809,7 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
   · rw [hres₃ i (by omega), hk2 _ fun l _ => hL.resR_ne i _ (by omega) (by omega)]
     exact hv1 i hi
   · rw [hpreg₃ x hx]
-    simp only [callerView]
+    simp only [callerView, hL.saveB_eq, Nat.add_zero]
     split
     · rename_i hxm
       have hxm := C.saves_lt _ _ _ hxm; rw [calleeFrame_eq hM.hfn] at hxm

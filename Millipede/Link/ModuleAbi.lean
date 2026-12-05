@@ -251,7 +251,7 @@ outside caller's call adds at most beyond the open clock. -/
 noncomputable def Part.cgOf (P : Part) (Ct : Sel.Cert) (j : Nat) : Nat :=
   match P.passes.p[j]? with
   | some fn => (Millipede.X64.entryIs (Millipede.X64.abiW P.k (Compile.x64C P.o) fn)
-      (Sel.abiSaveList P.k (viewP P.out P.passes) fn)).length + ((Ct (P.base + j) 0).getD 0).toNat + 8
+      (Millipede.X64.saveBase P.k (Compile.x64C P.o) fn) (Sel.abiSaveList P.k (viewP P.out P.passes) fn)).length + ((Ct (P.base + j) 0).getD 0).toNat + 8
   | none => 0
 
 /-- The functions of compiled module `P` meet the contract with their open Lin meanings for every

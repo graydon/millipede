@@ -288,7 +288,8 @@ def InitP (pl : Plat) (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (symTab : S
 /-- A function's entry is `entryIs` of its frame and save set. -/
 theorem selector_entry (lvo : Option RegAlloc.LiveSets) (pl : Plat) (ms : String) {fn : Lin.Fn}
     (hc : fn.code ≠ []) :
-    (selector k c mb lvo pl ms P).entry fn = ops (entryIs (abiW k c fn) (Sel.abiSaveList k P fn)) := by
+    (selector k c mb lvo pl ms P).entry fn =
+      ops (entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)) := by
   simp [selector, hc, abiEntry_eq]
 
 /-- A function's frame holds its whole slot frame, unless the function is frameless and all its
@@ -339,13 +340,14 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
   have hWc : Sel.frameW k c fn.frame ≤ W ∨ fn.frame ≤ k + c := hW ▸ frameW_le_abiW fn
   have hroom : W + 1 ≤ N := hW ▸ main_room hIP.1.bound hfn
   obtain ⟨ss, hss⟩ : ∃ ss, Sel.abiSaveList k P fn = ss := ⟨_, rfl⟩
-  have hcnt : (counts k c mb (lf.live P)).entry P = (entryIs W ss).length := by
+  have hcnt : (counts k c mb (lf.live P)).entry P = (entryIs W (saveBase k c fn) ss).length := by
     rw [← hss, ← hW]; simp [counts, hfn, abiEntry_eq, ops]
-  have hb : ∀ x ∈ ss, x < k ∧ x < W := by
+  have hsb : saveBase k c fn = fn.frame - (k + c) := rfl
+  have hb : ∀ x ∈ ss, x < k ∧ saveBase k c fn + x < W := by
     rw [← hss]; intro x hx
     rw [← saveList_abi (mb := mb) (pl := pl) (bt := .main) (lf := lf) hfn] at hx
     exact hW ▸ save_bound hfn hx
-  have hbo : ∀ x ∈ ss, x < dataOff k c fn := by
+  have hbo : ∀ x ∈ ss, saveBase k c fn + x < dataOff k c fn := by
     rw [← hss]; intro x hx
     rw [← saveList_abi (mb := mb) (pl := pl) (bt := .main) (lf := lf) hfn] at hx
     exact (save_bound_off hfn hx).2
@@ -391,11 +393,11 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
     split
     · exact hregs x
     · have hWe : Sel.frameW k c fn.frame ≤ W := hWc.resolve_right (by omega)
-      have hx0 : x - c < Sel.frameW k c fn.frame := Sel.slot_lt_frameW hx (by omega)
-      have hx' : x - c < W := by omega
-      rw [conv_c, show N - 1 - W + x - c = N - 1 - W + (x - c) by omega,
+      have hx0 : x - (k + c) < Sel.frameW k c fn.frame := by unfold Sel.frameW; omega
+      have hx' : x - (k + c) < W := by omega
+      rw [conv_slotB, show N - 1 - W + x - (k + c) = N - 1 - W + (x - (k + c)) by omega,
         E.rest _ (by omega) (by omega) (fun y hy => by have := hb y hy; omega)]
-      have hz := hI.zero fn hfn (x - c) hx0 (by rw [hW]; exact hx')
+      have hz := hI.zero fn hfn (x - (k + c)) hx0 (by rw [hW]; exact hx')
       rw [hW] at hz
       exact word_eq_of_load hI.region (by omega) hz
   · intro i y h

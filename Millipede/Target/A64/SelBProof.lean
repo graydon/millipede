@@ -164,7 +164,7 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) (bt : Sel.Bottom := .mai
   scr := pl.scr
   saves P g x := Sel.abiSaves k P g x
   saves_lt _ _ _ h := Sel.abiSaves_lt h
-  save_lt _ _ _ h := abiSaves_lt_dataOff h
+  save_lt _ _ _ h := by simpa using abiSaves_lt_dataOff h
   next_ge _ := Nat.le_add_right _ _
   next_gt _ _ := by omega
   last_ge _ := Nat.le_add_right _ _
@@ -181,6 +181,12 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) (bt : Sel.Bottom := .mai
 
 @[simp] theorem conv_c (k c : Nat) (mb : Sel.Flags) (pl : Plat) (bt : Sel.Bottom)
     (lf : RegAlloc.LiveFn) : (conv k c mb pl bt lf).c = c := rfl
+
+@[simp] theorem conv_slotB (k c : Nat) (mb : Sel.Flags) (pl : Plat) (bt : Sel.Bottom)
+    (lf : RegAlloc.LiveFn) : (conv k c mb pl bt lf).slotB = c := rfl
+
+@[simp] theorem conv_saveB (k c : Nat) (mb : Sel.Flags) (pl : Plat) (bt : Sel.Bottom)
+    (lf : RegAlloc.LiveFn) (fn : Lin.Fn) : (conv k c mb pl bt lf).saveB fn = 0 := rfl
 
 @[simp] theorem conv_fw (k c : Nat) (mb : Sel.Flags) (pl : Plat) (bt : Sel.Bottom)
     (lf : RegAlloc.LiveFn) (fn : Lin.Fn) : (conv k c mb pl bt lf).fw fn = abiW k c fn := rfl

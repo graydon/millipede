@@ -184,12 +184,12 @@ theorem Laws.run_stOut (hO : O.Laws abi C D cnt) {oracle : Oracle} {s : Lin.Stat
   · obtain ⟨t2, h2, hm2, -, -, -, -⟩ := hO.run_stReg (oracle := oracle) (t := t) hxk hr hh hOk
     exact ⟨t2, h2, hO.straight_st oracle x r hr, fun y _ => by rw [hm2]⟩
   have hroom := hM.room
-  have := C.fw_slot fn x hx (by omega)
+  have := C.slot_word fn x hx (by omega)
   have := C.off_data fn
   have htop := hM.region.top
   -- the slot store writes eight bytes of the stack region
   obtain ⟨mem', hwr, -, -, -, -⟩ :=
-    writeWord_wa hR (show j + x - C.c < N by omega) (O.get t.regs r)
+    writeWord_wa hR (show j + x - C.slotB < N by omega) (O.get t.regs r)
   obtain ⟨t2, h2, hm2, -, -, -⟩ :=
     hO.run_st (oracle := oracle) hM hok hr (by omega) hx hsp hh hOk hwr
   refine ⟨t2, h2, hO.straight_st oracle x r hr, fun y hy => ?_⟩

@@ -299,7 +299,7 @@ theorem framesB_heap {m m' : Memory} {h h' : Flat.Heap} (hN : lo + 8 * N < 2 ^ 6
       hbot.update (fun x _ hx => hw _ (by omega) (by omega) (.inl (by omega)))
         (fun i hi hi' => hw i (by omega) hi' (.inr (by omega))) (fun _ _ _ => rfl) (fun _ => rfl),
       locsOk_congr (fun x hx hk => ?_) hlocs⟩
-    have := C.fw_slot (calleeFn P g) x (calleeFrame_eq_fn P g ▸ hx) hk
+    have := C.slot_word (calleeFn P g) x (calleeFrame_eq_fn P g ▸ hx) hk
     exact hw _ (by omega) (by omega) (.inl (by omega))
   | a' :: st, g, fr, bs, j, rv, r, hFr, hblk, hkeep => by
     have hle := framesB_le _ _ _ _ _ _ _ hFr
@@ -327,7 +327,7 @@ theorem framesB_heap {m m' : Memory} {h h' : Flat.Heap} (hN : lo + 8 * N < 2 ^ 6
           rcases List.mem_cons.mp hb with rfl | hb
           · simp only [hjo]; omega
           · exact h3 blk hb⟩
-    · have := C.fw_slot (calleeFn P g) x (calleeFrame_eq_fn P g ▸ hx) hk
+    · have := C.slot_word (calleeFn P g) x (calleeFrame_eq_fn P g ▸ hx) hk
       exact hw _ (by omega) (by omega) (.inl (by omega))
     · rw [retVal_congr (fun i hi hi' => hw i (by omega) hi' (.inr (by omega)))]; exact hret
     · rw [hrv x hx]; simp only [callerView]
@@ -1017,6 +1017,9 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
       hM rfl rfl rfl rfl rfl rfl rfl rfl rfl hwx3 hF03 hblk₁ hkeep₁
     have hsv := hL.saves_result hgf hM.hfn hi hdst
     have hroom := hM.room
+    have hsB : C.slotB = k + c := rfl
+    have hsB' : C.saveB fn = saveBase k c fn := rfl
+    have hod := C.off_data fn
     have hod := C.off_data fn
     have hres : ∀ i, i < gf.ret.length → (selOps k c mb {}).get t₃.regs (abiRes i) =
         (e.mean oracle (argWords k e.sig vs) s.mem s.world).rets.getD i 0 := fun i hi => by
@@ -1049,7 +1052,7 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
       (Sel.runIs_regOk hs₄ hr₄ hB3) (by rw [hS₄.world, hP.world, hon.2.1])
       (by simp only [sN]; rw [← hon.2.1]; simpa using hh) rfl rfl rfl rfl rfl
       (fun i h1 h2 => hq₄ i (by omega) fun x h1' _ _ e => by
-        have := C.fw_slot fn x (by omega) h1'; omega)
+        have := C.slot_word fn x (by omega) h1'; simp only [conv_slotB] at e; omega)
       (fun y hy hky => by
         have hcl := hM₁.locs y hy
         simp only [Sel.locVal, sN]
@@ -1068,13 +1071,16 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
               · simp [RegAlloc.Live.defs, RegAlloc.retLen, hgf] at h; omega
             rw [← hO.reg_get _ _ (by omega), hkeep3 y hyk]; exact hcl
         · rw [ite_eq_right hyc] at hcl ⊢
-          have hyN : j + y - C.c < N := by
-            have := C.fw_slot fn y hy (by omega); omega
+          have hyN : j + y - C.slotB < N := by
+            have := C.slot_word fn y hy (by omega); omega
           by_cases hd : d ≤ y ∧ y < d + gf.ret.length
           · rw [ite_eq_left hd, hslot₄ y (by omega) hd.1 hd.2]; exact hres _ (by omega)
-          · rw [ite_eq_right hd, hq₄ _ hyN fun x h1 h2 h3 e => hd ⟨by omega, by omega⟩]; exact hcl)
-      (fun x h1 h2 => hq₄ _ (by omega) fun x' h1' _ _ e => by omega)
-      (fun i h1 h2 => hq₄ i h2 fun x h1' _ _ e => by have := C.fw_slot fn x (by omega) h1'; omega)
+          · rw [ite_eq_right hd, hq₄ _ hyN fun x h1 h2 h3 e => hd ⟨by simp only [conv_slotB] at e; omega,
+              by simp only [conv_slotB] at e; omega⟩]; exact hcl)
+      (fun x h1 h2 => hq₄ _ (by omega) fun x' h1' _ _ e => by
+        have := C.save_ne_slot fn x x' h1 h1' (by omega); simp only [conv_slotB] at e; omega)
+      (fun i h1 h2 => hq₄ i h2 fun x h1' _ _ e => by
+        have := C.slot_word fn x (by omega) h1'; simp only [conv_slotB] at e; omega)
       (fun x hx hs => by
         have hd : ¬ (d ≤ x ∧ x < d + gf.ret.length) := fun hd => by
           rw [hsv x hx hd.1 hd.2] at hs; cases hs
