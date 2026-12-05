@@ -157,8 +157,8 @@ def refusedAbiFuncs : List TestFn :=
 def abiCompile (f : TestFn) : Except String ByteArray :=
   Mod.buildOne {} (harnessProgram (wordHarness f.name f.arity f.exp)) x64Linux
 
-/-- The refusal of a call that passes more than six words. -/
-def sevenWords : String := "a call that passes more than six words: its parameters and a result pointer"
+/-- The refusal of a root whose call passes more than six words, which the lowering does not take. -/
+def sevenWords : String := "the root program is outside the lowered fragment"
 
 -- the `mp def`s agree with their references
 #guard (abiFuncs ++ refusedAbiFuncs).all fun f =>
@@ -170,7 +170,7 @@ def sevenWords : String := "a call that passes more than six words: its paramete
       (harnessProgram (wordHarness f.name f.arity f.exp))) with
   | .ok l => l.tab.funs.any fun g => g.name == callee || g.name.endsWith ("." ++ callee)
   | .error _ => false
--- six words compile, seven are refused with the message that names the limit
+-- six words compile, and a root that passes seven is refused
 #guard abiFuncs.all fun f => (abiCompile f).toBool
 #guard refusedAbiFuncs.all fun f => match abiCompile f with
   | .error e => (e.splitOn sevenWords).length == 2

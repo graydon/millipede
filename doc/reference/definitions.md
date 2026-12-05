@@ -234,9 +234,9 @@ mp extern c "c_pair" cPair (a : UInt64) (hi : &mut UInt64) : UInt64
 ```
 
 `compile` refuses a program that calls a C function, because Millipede's linker resolves no symbol
-outside the program. On x64 Linux, `Compile.objectC` compiles such a program to a relocatable
-object whose undefined symbols are the C functions, and the system linker links it with the C
-code. The call follows the System V ABI, with the argument words in `rdi rsi rdx rcx r8 r9` and
+outside the program, and so does the module compiler `Mod.build`. On x64 Linux, `Compile.objectC`
+compiles such a program to a relocatable object whose undefined symbols are the C functions, and
+the system linker links it with the C code. The call follows the System V ABI, with the argument words in `rdi rsi rdx rcx r8 r9` and
 the result in `rax`, or the two words of a two-word result in `rax` and `rdx`, as
 scripts/check/cext-check.sh tests with GNU ld and ld.lld. A program compiled
 module by module refuses a call of a C function.

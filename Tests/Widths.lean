@@ -1,8 +1,8 @@
 module
 
-public import Millipede.Meta.EmitMods
+public import Millipede.Meta.EmitUnit
 public import Millipede.Meta.Report
-meta import Millipede.Meta.EmitMods
+meta import Millipede.Meta.EmitUnit
 meta import Millipede.Meta.Report
 
 @[expose] public section
@@ -62,15 +62,15 @@ mp program thinProg (root : WR) init wInit step thinStep
 
 /-! ## Build units
 
-x64 Linux has 64-bit sizes, so `#mp_emit_mods` writes the units of a program proved safe for
+x64 Linux has 64-bit sizes, so `#mp_emit_unit` writes the units of a program proved safe for
 64-bit sizes and refuses one proved safe only for 32-bit sizes. -/
 
 #guard_msgs (drop info) in
-#mp_emit_mods wideProg ".lake/test-widths-wide"
+#mp_emit_unit wideProg ".lake/test-widths-wide"
 
 /-- error: refused: `Millipede.Tests.Widths.thinProg` is proved safe only for 32-bit sizes, as `Millipede.Tests.Widths.thinProg.safe32`, and x64-linux has 64-bit sizes -/
 #guard_msgs in
-#mp_emit_mods thinProg ".lake/test-widths-thin"
+#mp_emit_unit thinProg ".lake/test-widths-thin"
 
 /-! ## The entry, the unit and its file -/
 

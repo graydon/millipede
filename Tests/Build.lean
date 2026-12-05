@@ -46,8 +46,7 @@ def x64ObjOf (o : Compile.Options) (p : Program) : Except String (Obj × Link.Co
   x64Obj o l.tab l.mainData
 
 /-- The program that `Mod.driverSplit` splits `p` into with the module assignment `modOf` and the
-top module `top`, compiled module by module with `Mod.compileAll` and linked. It is the pipeline
-that `#mp_emit_modules`, `mpc --module` and `mpc --link` run through files, with the checks that
+top module `top`, compiled module by module with `Mod.compileAll` and linked, with the checks that
 each export keeps its source's stack bound and frame. -/
 def splitCompile (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (p : Program) (t : Target) : Except String ByteArray := do

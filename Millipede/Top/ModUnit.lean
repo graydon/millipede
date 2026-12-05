@@ -1,8 +1,7 @@
 module
 
-public import Millipede.Top.ModFront
+public import Millipede.Top.ModFrontL
 public import Millipede.Object.ModuleFile
-public import Millipede.Object.ModuleC
 
 @[expose] public section
 
@@ -10,23 +9,23 @@ public import Millipede.Object.ModuleC
 # Module build units
 
 A build unit is the part of compiling one module that the frontend does once, written to a file so
-that `mpc --build` can finish the compile without Lean. `Mod.build` checks a module's exports,
-checks each import's block against the signature of the module that exports it, runs the front on
-the module's Core functions and compiles the result with the backend. Only the check of the
-import blocks reads the other modules' signatures, so `ModUnit.of` runs everything else when the
-unit is written and keeps the front's lowered module, the size of each import's block, the module's
-C functions and its declarations. `ModUnit.build` runs the rest when the signatures are known.
+that `mpc --build` can finish the compile without Lean. `Mod.build` checks each import's recorded
+signature against its interface, runs the front on the module's library and compiles the result
+with the backend, and then checks that every export can be called from another module. Only the
+first check reads the other modules' signatures, so `ModUnit.of` runs the front when the unit is
+written and keeps the front's lowered module, each import's name, convention and stack ceiling, the
+export names and the declarations. `ModUnit.build` runs the rest when the signatures are known.
 
 A Core function's body holds Lean propositions and cannot be written to a file, so the unit holds
 the lowered module, and the Core passes it ran under are fixed when the unit is written. The unit
-also names the program, its safety theorem and the theorem that its modules fit together, for the
-ledger.
+also names the program and its safety theorem, for the ledger.
 
 Theorem map:
 - `Mod.front_opt`: the front reads only the Core passes of its options.
-- `ModUnit.firstOver_eq`: the stored blocks find the import that `ModSrc.firstBlockOver` finds.
-- `ModUnit.build_eq`: building a unit that `ModUnit.of` wrote is `Mod.build` on the module, with
-  the backend options of the build and the Core passes of the write. It rests on the two lemmas
+- `ModUnit.firstOff_eq` and `ModUnit.callable_eq`: the stored imports and export names give the
+  checks of `Mod.build`.
+- `ModUnit.build_eq`: building a unit that `ModUnit.of` wrote is `Mod.build` on the module, with the
+  backend options of the build and the Core passes of the write. It rests on the three lemmas
   above. `ModUnit.buildAll_eq` lifts it to a list of modules compiled in order.
 - `ModUnitFile.read_write`: reading a unit file gives back the unit written.
 -/
@@ -34,7 +33,7 @@ Theorem map:
 namespace Millipede
 
 /-- What `Mod.build` needs of one module once its front has run. This is data, written to a
-build unit file by `#mp_emit_mods` and compiled by `mpc --build`. -/
+build unit file and compiled by `mpc --build`. -/
 structure ModUnit where
   /-- the module's name -/
   name : String
@@ -42,56 +41,61 @@ structure ModUnit where
   opt : Opt.Config
   /-- the module after the front, as `Mod.front` gives it -/
   src : Mod.Src
-  /-- each import's name with the block that a call of it pushes, in the order of the imports -/
-  blocks : List (String × Nat)
-  /-- the C functions the module calls, with what it assumes of each -/
-  cImports : List (String × CExt)
+  /-- each import's name, convention and stack ceiling, from its interface, in order -/
+  imports : List (String × SigConv × Nat)
+  /-- the names of the module's exports -/
+  exports : List String
   /-- the declaration that each own function and each import was built from, by table name -/
   decls : List (String × Mod.Decl)
   /-- the program's name and description, for the ledger -/
   prog : String × String := ("", "")
-  /-- the theorems the ledger names: the program's safety theorem and the one that its module
-  sources fit together -/
+  /-- the theorems the ledger names -/
   thms : List String := []
 
 namespace Mod
 
 /-- The front reads only the Core passes of its options, so two options with the same passes give
 the same front. -/
-theorem front_opt {o o' : Compile.Options} (h : o.opt = o'.opt) (m : ModSrc) :
+theorem front_opt {o o' : Compile.Options} (h : o.opt = o'.opt) (m : ModSrcI) :
     front o m = front o' m := by
-  simp only [front, frontUnit, driverSplitRefL_eq]
-  unfold frontOptions driverSplitRef optimized; rw [h]
+  simp only [front, libOptL, libOpt, h]
 
 end Mod
 
 namespace ModUnit
 
-/-- The first import among `blocks` whose block exceeds the stack its signature in `sigs`
-records. -/
-def firstOver (blocks : List (String × Nat)) (sigs : String → Option Mod.Sig) : Option String :=
-  (blocks.find? fun b => match sigs b.1 with
-    | some sg => !decide (b.2 ≤ sg.stack)
-    | none => false).map (·.1)
+/-- The first import among `imports` whose signature in `sigs` is missing, records another
+convention or records more stack than the import's ceiling. -/
+def firstOff (imports : List (String × SigConv × Nat)) (sigs : String → Option Mod.Sig) :
+    Option String :=
+  (imports.find? fun x => !((sigs x.1).any fun sg => sg.conv == x.2.1 && decide (sg.stack ≤ x.2.2))).map (·.1)
 
-/-- The blocks of the imports of module `m`, by name. -/
-def blocksOf (m : ModSrc) : List (String × Nat) := m.imports.map fun f => (f.name, m.importBlock f)
+/-- The interface data of the imports of module `m`. -/
+def importsOf (m : ModSrcI) : List (String × SigConv × Nat) :=
+  m.imports.map fun x => (x.decl.name, x.decl.conv, x.decl.stackCeil)
 
-/-- The stored blocks find the same import as `ModSrc.firstBlockOver`. -/
-theorem firstOver_eq (m : ModSrc) (sigs : String → Option Mod.Sig) :
-    firstOver (blocksOf m) sigs = m.firstBlockOver sigs := by
-  simp only [firstOver, blocksOf, ModSrc.firstBlockOver, List.find?_map, Option.map_map]
+/-- The stored imports find the import that `ModSrcI.firstSigOff` finds. -/
+theorem firstOff_eq (m : ModSrcI) (sigs : String → Option Mod.Sig) :
+    firstOff (importsOf m) sigs = m.firstSigOff sigs := by
+  simp only [firstOff, importsOf, ModSrcI.firstSigOff, List.find?_map, Option.map_map]
   rfl
 
+/-- Whether the compiled signature `sg` may be called from another module when it carries one of
+the names `exports`, as `Mod.exportCallable` decides. -/
+def callable (exports : List String) (sg : Mod.Sig) : Bool :=
+  !exports.any (· == sg.name) || (sg.pot.isSome && decide (sg.rets ≤ 2))
+
+/-- The stored export names decide `Mod.exportCallable`. -/
+theorem callable_eq (m : ModSrcI) : callable m.exportNames = Mod.exportCallable m := by
+  funext sg
+  simp only [callable, Mod.exportCallable, ModSrcI.exportNames, List.any_map, Function.comp_def]
+
 /-- The unit of module `m` under options `o`, with the program's name and description `prog` and
-the theorems `thms` for the ledger. It runs the checks of `Mod.build` that read only `m`, with the
-same refusals, and the front. -/
-def of (o : Compile.Options) (m : ModSrc) (prog : String × String := ("", ""))
+the theorems `thms` for the ledger. It runs the front, with the refusals of `Mod.build`'s front. -/
+def of (o : Compile.Options) (m : ModSrcI) (prog : String × String := ("", ""))
     (thms : List String := []) : Except String ModUnit := do
-  unless m.exports.all m.exportConvOk do
-    throw (m.exportConvMsg ((m.exports.find? (!m.exportConvOk ·)).getD ""))
   let s ← Mod.front o m
-  pure { name := m.name, opt := o.opt, src := s, blocks := blocksOf m, cImports := m.cImports,
+  pure { name := m.name, opt := o.opt, src := s, imports := importsOf m, exports := m.exportNames,
          decls := m.decls, prog, thms }
 
 /-- Compiles unit `u` with the backend options of `o` and the unit's Core passes against the
@@ -99,36 +103,33 @@ signatures `sigs`: the rest of `Mod.build` after the front. -/
 def build (u : ModUnit) (o : Compile.Options) (sigs : String → Option Mod.Sig) :
     Except String Mod.Out := do
   let o := { o with opt := u.opt }
-  if let some f := firstOver u.blocks sigs then
-    throw s!"module {u.name}: the block that a call of import {f} pushes exceeds the stack its signature records"
-  let out ← if u.cImports.isEmpty then Mod.compile (Mod.x64Tgt o) o u.src sigs
-    else Mod.compileC o u.cImports u.src sigs
+  if let some n := firstOff u.imports sigs then
+    throw s!"module {u.name}: the signature of import {n} records another convention or more stack than its interface"
+  let out ← Mod.compile (Mod.x64Tgt o) o u.src sigs
+  unless out.exports.all (callable u.exports) do
+    throw s!"module {u.name}: an export has no certified bound or returns more than two words"
   pure (out.recordDecls u.decls)
 
 /-- Building a unit that `ModUnit.of` wrote under options `o` is `Mod.build` on its module, with
-the backend options of `o'` and the Core passes of `o`. The checks that read only the module ran
-when the unit was written and the front reads only the Core passes (`Mod.front_opt`), so what is
-left is the check of the import blocks (`firstOver_eq`) and the backend. -/
-theorem build_eq {o : Compile.Options} {m : ModSrc} {prog : String × String} {thms : List String}
+the backend options of `o'` and the Core passes of `o`. The front reads only the Core passes
+(`Mod.front_opt`) and ran when the unit was written, and the stored imports and export names give
+the checks that remain (`firstOff_eq`, `callable_eq`). -/
+theorem build_eq {o : Compile.Options} {m : ModSrcI} {prog : String × String} {thms : List String}
     {u : ModUnit} (h : of o m prog thms = .ok u) (o' : Compile.Options)
     (sigs : String → Option Mod.Sig) :
     u.build o' sigs = Mod.build { o' with opt := o.opt } m sigs := by
   have hf := Mod.front_opt (o := o) (o' := { o' with opt := o.opt }) rfl m
   unfold of at h
   unfold build Mod.build
-  -- the checks that read only the module passed when the unit was written
-  cases hw : m.exports.all m.exportConvOk <;>
-    simp only [hw, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
-      ↓reduceIte, Bool.false_eq_true] at h ⊢ <;> try cases h
-  -- the front ran, and the unit holds its result
+  -- the front ran when the unit was written, and the unit holds its result
   rw [← hf]
   cases hfr : Mod.front o m with
   | error e => rw [hfr] at h; cases h
   | ok s =>
     rw [hfr] at h
     cases h
-    simp only [firstOver_eq]
-    cases m.firstBlockOver sigs <;> rfl
+    simp only [firstOff_eq, callable_eq]
+    cases m.firstSigOff sigs <;> rfl
 
 /-- The units `us` compiled in order by `ModUnit.build` with options `o`, each against the
 signatures that the units before it export, or the first refusal. -/
@@ -136,13 +137,13 @@ def buildAll (o : Compile.Options) (us : List ModUnit) : Except String (List Mod
   us.foldlM (fun outs u => do pure (outs ++ [← u.build o (Mod.sigsOf outs)])) []
 
 /-- The units of the modules `ms` under options `o`, each with `prog` and `thms`. -/
-def ofAll (o : Compile.Options) (ms : List ModSrc) (prog : String × String := ("", ""))
+def ofAll (o : Compile.Options) (ms : List ModSrcI) (prog : String × String := ("", ""))
     (thms : List String := []) : Except String (List ModUnit) :=
   ms.mapM fun m => of o m prog thms
 
 /-- Building the units of modules in order is `Mod.buildAll` on the modules, with the backend
 options of the build and the Core passes of the write. -/
-theorem buildAll_eq {o : Compile.Options} {ms : List ModSrc} {prog : String × String}
+theorem buildAll_eq {o : Compile.Options} {ms : List ModSrcI} {prog : String × String}
     {thms : List String} {us : List ModUnit} (h : ofAll o ms prog thms = .ok us)
     (o' : Compile.Options) : buildAll o' us = Mod.buildAll { o' with opt := o.opt } ms := by
   unfold buildAll Mod.buildAll
@@ -182,35 +183,35 @@ namespace ModUnitFile
 
 open UnitFile ModuleFile
 
-/-- A named block. -/
-def encBlock (x : String × Nat) (r : List UInt8) : List UInt8 := encStr x.1 (encNat x.2 r)
+/-- An import's name, convention and stack ceiling. -/
+def encImp (x : String × SigConv × Nat) (r : List UInt8) : List UInt8 :=
+  encStr x.1 (encConv x.2.1 (encNat x.2.2 r))
 
-/-- Reads a named block. -/
-def decBlock : Dec (String × Nat) :=
-  Dec.bind decStr fun n => Dec.bind decNat fun b => Dec.pure (n, b)
+/-- Reads an import's name, convention and stack ceiling. -/
+def decImp : Dec (String × SigConv × Nat) :=
+  Dec.bind decStr fun n => Dec.bind decConv fun c => Dec.bind decNat fun k => Dec.pure (n, c, k)
 
-theorem decBlock_encBlock (x : String × Nat) (r : List UInt8) :
-    decBlock (encBlock x r) = .ok (x, r) := by
-  simp [decBlock, encBlock, Dec.bind, decStr_encStr, decNat_encNat, Dec.pure]
+theorem decImp_encImp (x : String × SigConv × Nat) (r : List UInt8) :
+    decImp (encImp x r) = .ok (x, r) := by
+  simp [decImp, encImp, Dec.bind, decStr_encStr, decConv_encConv, decNat_encNat, Dec.pure]
 
 /-- A unit's fields. -/
 def encUnit (u : ModUnit) (r : List UInt8) : List UInt8 :=
-  encStr u.name (encOptConfig u.opt (encSrc u.src (encList encBlock u.blocks
-    (encList encCExt u.cImports (encList encNamedDecl u.decls (encStr u.prog.1 (encStr u.prog.2
+  encStr u.name (encOptConfig u.opt (encSrc u.src (encList encImp u.imports
+    (encList encStr u.exports (encList encNamedDecl u.decls (encStr u.prog.1 (encStr u.prog.2
     (encList encStr u.thms r))))))))
 
 /-- Reads a unit's fields. -/
 def decUnit : Dec ModUnit :=
   Dec.bind decStr fun name => Dec.bind decOptConfig fun opt => Dec.bind decSrc fun src =>
-  Dec.bind (decList decBlock) fun blocks => Dec.bind (decList decCExt) fun cImports =>
+  Dec.bind (decList decImp) fun imports => Dec.bind (decList decStr) fun exports =>
   Dec.bind (decList decNamedDecl) fun decls => Dec.bind decStr fun p1 => Dec.bind decStr fun p2 =>
   Dec.bind (decList decStr) fun thms =>
-  Dec.pure ⟨name, opt, src, blocks, cImports, decls, (p1, p2), thms⟩
+  Dec.pure ⟨name, opt, src, imports, exports, decls, (p1, p2), thms⟩
 
 theorem decUnit_encUnit (u : ModUnit) (r : List UInt8) : decUnit (encUnit u r) = .ok (u, r) := by
   simp [decUnit, encUnit, Dec.bind, decStr_encStr, decOptConfig_encOptConfig, decSrc_encSrc,
-    decList_encList _ (fun x _ r => decBlock_encBlock x r),
-    decList_encList _ (fun x _ r => decCExt_encCExt x r),
+    decList_encList _ (fun x _ r => decImp_encImp x r),
     decList_encList _ (fun x _ r => decNamedDecl_encNamedDecl x r),
     decList_encList _ (fun x _ r => decStr_encStr x r), Dec.pure]
 
@@ -228,18 +229,12 @@ end ModUnitFile
 
 namespace ModUnit
 
-/-- The source of a program `p` that has no library of named functions, as one module named
-`name` that holds every function the program calls and the root program. -/
-def oneSrc (name : String) (p : Program) : ModSrc :=
-  { name, own := Mod.coreDefs p, exports := [], imports := [], cImports := [], root := some p }
-
-/-- Writes the units of the modules `ms` of program `p` under options `o` to the directory `dir`,
-one file `NAME.mpb` for each module and the list `modules.txt` of the files in the order of
-compilation. Each module declares the C functions of `p`. It writes nothing when a module is
-refused, and returns the number of units. -/
-def writeAll (o : Compile.Options) (dir : String) (p : Program) (ms : List ModSrc)
+/-- Writes the units of the modules `ms` under options `o` to the directory `dir`, one file
+`NAME.mpb` for each module and the list `modules.txt` of the files in the order of compilation. It
+writes nothing when a module is refused, and returns the number of units. -/
+def writeAll (o : Compile.Options) (dir : String) (ms : List ModSrcI)
     (prog : String × String) (thms : List String) : IO (Except String Nat) := do
-  match ofAll o (ms.map fun m => { m with cImports := p.cExts }) prog thms with
+  match ofAll o ms prog thms with
   | .error e => return .error e
   | .ok us =>
     IO.FS.createDirAll dir
@@ -249,20 +244,11 @@ def writeAll (o : Compile.Options) (dir : String) (p : Program) (ms : List ModSr
       (String.join (us.map fun u => u.name ++ ".mpb\n"))
     return .ok us.length
 
-/-- What the link of compiled modules gives: an executable image, or an object for the system
-linker when the modules call C functions. -/
-inductive Linked where
-  /-- the bytes of an executable ELF file -/
-  | image (bytes : List UInt8)
-  /-- a relocatable object, its entry symbol and its stack bound -/
-  | object (obj : Compile.SysObject)
-
-/-- Links the outputs `outs` of the units `us` under options `o`: with Millipede's linker when no
-unit declares C functions, and with `Mod.objectC` for the system linker otherwise. -/
-def link (o : Compile.Options) (us : List ModUnit) (outs : List Mod.Out) : Except String Linked :=
+/-- Links the outputs `outs` of the units `us` under options `o` with Millipede's linker into the
+bytes of an executable file. -/
+def link (o : Compile.Options) (us : List ModUnit) (outs : List Mod.Out) : Except String (List UInt8) :=
   let o := { o with opt := ((us.head?.map (·.opt)).getD o.opt) }
-  if us.all (·.cImports.isEmpty) then (Mod.link (Mod.x64Tgt o) outs).map .image
-  else (Mod.objectC (Mod.x64TgtC o) outs).map .object
+  Mod.link (Mod.x64Tgt o) outs
 
 /-- The stack that the entry function among the compiled modules `outs` records, which counts the
 stacks of the functions it calls. -/
@@ -270,9 +256,8 @@ def entryStack (outs : List Mod.Out) : Option Nat :=
   ((outs.flatMap (·.exports)).find? (·.name == Mod.entrySym)).map (·.stack)
 
 /-- The assumption ledger of the units `us`, compiled to `outs` and linked into `size` bytes, which
-`what` describes. It names the program's safety theorem, the theorem that its modules fit
-together, the theorems that tie each unit to `Mod.build`, and the open statement that would make
-the bytes sound. -/
+`what` describes. It names the program's safety theorem, the theorems that tie each unit to
+`Mod.build`, and the open statement that would make the bytes sound. -/
 def ledger (us : List ModUnit) (outs : List Mod.Out) (what : String) (size : Nat) : String :=
   let prog := (us.head?.map (·.prog)).getD ("", "")
   let thms := (us.flatMap (·.thms)).eraseDups
@@ -282,7 +267,6 @@ def ledger (us : List ModUnit) (outs : List Mod.Out) (what : String) (size : Nat
     s!"program   : {prog.1} -- {prog.2}",
     s!"target    : {x64Linux.name}",
     s!"output    : {what}, {size} bytes, from {us.length} build units: {" ".intercalate (us.map (·.name))}",
-    s!"C imports : {let cs := (us.flatMap (·.cImports)).map (·.1) |>.eraseDups; if cs.isEmpty then "none" else ", ".intercalate cs}",
     s!"theorems  : {if thms.isEmpty then "NONE" else ", ".intercalate thms}",
     s!"stack     : {match entryStack outs with
       | some n => s!"the entry function records a stack size of {n} bytes"
@@ -291,14 +275,12 @@ def ledger (us : List ModUnit) (outs : List Mod.Out) (what : String) (size : Nat
     "== What is proved about these bytes ==",
     "Each module was compiled by Mod.build: ModUnit.build_eq says that compiling a build unit is",
     "Mod.build on the module it was written from, and ModUnitFile.read_write that the file holds that",
-    "unit. The theorems above say that the program is safe and, for several modules, that their",
-    "sources fit together (Mod.Resolved, which gives LinkSrc). That such modules link to bytes sound",
-    "for the program is ModulesSound.Statement (ModulesSoundC.Statement with C functions), which is",
+    "unit. The theorems above say that the program is safe. That modules compiled by Mod.build link",
+    "to bytes sound for the program is modulesI_sound, which rests on BuildISim.Statement, which is",
     "NOT PROVED.",
     "",
     "== Trusted ==",
-    "The Lean kernel and compiler, the ISA, loader and system-call models, and the system linker and",
-    "the C functions' declarations when the output is an object.",
+    "The Lean kernel and compiler, and the ISA, loader and system-call models.",
     ""]
 
 end ModUnit

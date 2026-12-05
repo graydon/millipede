@@ -12,7 +12,7 @@ public import Millipede.Link.StackI
 the number of the function that a call of each member reaches, that each import member reaches the
 import of its interface's name, that the imports have distinct names, and that each own member's
 function and the entry function have open bounds before the passes within their Core counts. This
-file gives the first three for every successful `Mod.buildL`, and the counts from
+file gives the first three for every successful `Mod.build`, and the counts from
 `BuildLStack.Statement`, which states them for a module whose calls by body name no member and no
 import (`ModSrcI.ByBodyFresh`).
 
@@ -28,7 +28,7 @@ calls of that member may reach the callee of the call by body, whose stack is no
 - `addFnSig_frame_le`, `refMember_frame_le` and `mainL_frame_le`: the frame and block of the
   function compiled for a value member, a reference member and the root are within the frame and
   block that Core counts for them (`Exp.callStack`, `LibRootI.stackBound`).
-- `Mod.buildL_buildIStackFacts` is the headline: with `BuildLStack.Statement`, every successful
+- `Mod.build_buildIStackFacts` is the headline: with `BuildLStack.Statement`, every successful
   build gives `BuildIStackFacts` of the module its front compiled, at the part and the facts of
   `Mod.buildIFacts_of_front`.
 -/
@@ -264,25 +264,25 @@ structure StackCounts (m : ModSrcI) (P : Part) (fnIdx : ∀ {s : FSig}, FMem s m
     (P.needsPre imps).getD (P.base + P.s.fns.length) 0 ≤ r.stackBound x64Linux.frameModel
       (StackEnv.tabulate m.ownSigs fun mem' => (P.needsPre imps).getD (fnIdx mem') 0)
 
-/-- The part of a module that passed the front of `Mod.buildL` with the table `tab`, and whose
+/-- The part of a module that passed the front of `Mod.build` with the table `tab`, and whose
 calls by body name none of its functions and imports, has the stack counts with each member's
 function numbered by `ModSrcI.stackIdx`. -/
 def BuildLStack.Statement : Prop :=
   ∀ {o : Compile.Options} {m' : ModSrcI} {sigs : String → Option Mod.Sig} {s : Mod.Src} {out₀ : Mod.Out}
-    {tab : TableL} (decls : List (String × Mod.Decl)), FrontLShape m' s tab →
+    {tab : TableL} (decls : List (String × Mod.Decl)), FrontShape m' s tab →
     compile (x64Tgt o) o s sigs = .ok out₀ → m'.ByBodyFresh →
     StackCounts m' (Part.ofBuild o s out₀ decls) (m'.stackIdx tab)
 
-/-- Every successful `Mod.buildL` gives, for the module `m'` its front compiled, a compiled part
+/-- Every successful `Mod.build` gives, for the module `m'` its front compiled, a compiled part
 with the facts `BuildIFacts`, and, when `m'`'s calls by body name none of its functions and
 imports, the facts `BuildIStackFacts` of the same part, given `BuildLStack.Statement`. -/
-theorem Mod.buildL_buildIStackFacts (hstack : BuildLStack.Statement) {o : Compile.Options} {m : ModSrcI}
-    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : buildL o m sigs = .ok out) :
+theorem Mod.build_buildIStackFacts (hstack : BuildLStack.Statement) {o : Compile.Options} {m : ModSrcI}
+    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : build o m sigs = .ok out) :
     ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOptL o) ∨ m' = m) ∧
       BuildIFacts o m' sigs out P L ∧ P.CompiledI ∧ (m'.ByBodyFresh → Nonempty (BuildIStackFacts m' P)) := by
-  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildL_run h
-  obtain ⟨m', hm', hf'⟩ := Mod.frontL_ok hf
-  obtain ⟨tab, S⟩ := Mod.frontLOf_shape hf'
+  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.build_run h
+  obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf
+  obtain ⟨tab, S⟩ := Mod.frontOf_shape hf'
   obtain ⟨F, C⟩ := Mod.buildIFacts_of_front hm' S hc hcall
   refine ⟨m', _, _, hm', F, C, fun hfresh => ?_⟩
   have K := hstack m.decls S hc hfresh

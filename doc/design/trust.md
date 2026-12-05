@@ -18,12 +18,10 @@ def SoundFor (t : Target) (p : Program) (bs : List UInt8) : Prop :=
       m.StepsWithin (p.events oracle) (fun k => p.stepCost k oracle t.costModel)
 ```
 
-`SoundFor t p bs` is this conclusion for the bytes `bs`. `Mod.buildOne_sound_lib` proves it at
-`x64Linux` for the bytes of a safe program built as one module by `Mod.buildOne`, when `mp program`
-gave the program a library, and `Mod.buildOne_sound` when the program's calls agree with its table.
-For a program of several modules compiled one at a time and linked, `modules_sound_words` proves it
-when every export passes only words, and the statement with reference exports is open
-(`ModulesSound.Statement`).
+`SoundFor t p bs` is this conclusion for the bytes `bs`. For a program of modules compiled one at a
+time by `Mod.build` and linked, `modulesI_sound` proves it from the open statement
+`BuildISim.Statement`, so no theorem yet covers the bytes the compiler gives
+
 
 ## Programs, oracles and traces
 
@@ -213,7 +211,8 @@ models.
 
 Every image that `mpc` links comes with an assumption ledger, a text file written next to the
 image as `<file>.ledger.txt`. `mpc` cannot check a proof, so it trusts that a build unit was
-written by `#mp_emit_mods`, which requires the program's safety proof. The ledger names the
+written by `ModUnit.writeAll` from sources that `#mp_emit_unit` or `#mp_emit_mod` declared, and
+`#mp_emit_unit` requires the program's safety proof. The ledger names the
 program and its extern calls, the target, the theorems that cover the bytes, and the trusted parts.
 
 ## Limits
@@ -235,8 +234,7 @@ See [../open-claims.md](../open-claims.md) and [deviations.md](deviations.md).
 | item | location |
 |---|---|
 | `SoundFor` | Millipede/Top/Statement.lean |
-| `Mod.buildOne_sound`, `Mod.buildOne_sound_lib` | Millipede/Top/BuildSound.lean |
-| `modules_sound_words` | Millipede/Link/ModBuild.lean |
+| `modulesI_sound` | Millipede/Link/LinkComposeI.lean |
 | `Machine.run`, `NeverStuck`, `StackWithin`, `StepsWithin` | Millipede/Target/Target.lean |
 | `TraceEq` | Millipede/Compile/Sem.lean |
 | `Oracle`, `Event` | Millipede/Extern/Oracle.lean |

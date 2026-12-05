@@ -1,14 +1,14 @@
 module
 
-public import Millipede.Link.LinkModules
+public import Millipede.Link.LinkFacts
 
 @[expose] public section
 
 /-!
 # The link theorem for the image the linker returns
 
-`link_sound_source` takes the linked program `A` and two facts about it as hypotheses: every
-module function whose symbol the link defines is a function of `A`, and `A` holds a function
+The link theorems take the linked program `A` and two facts about it as hypotheses (`LinkFacts`):
+every module function whose symbol the link defines is a function of `A`, and `A` holds a function
 named by the entry symbol. This module fixes `A` to the modules' functions whose symbol one of the
 linked objects defines (`linkedProg`), which gives the first fact by construction, and derives the
 second from what `Mod.linkInOrder` ran (`LinkRun`): the entry function is reached from itself, so the
@@ -28,8 +28,6 @@ Theorem map.
   `Run.fc_eq` and `stackOf_eq`.
 - `LinkFacts.of_linkInOrder`: the linker's facts from the checks of `Mod.linkInOrder`, from all of
   the above.
-- `link_sound_image`: the corollary of `link_sound_source` for the image `Mod.linkInOrder` returns,
-  which is the image `Mod.linkImage` returns for modules in order (`linkImage_inOrder`).
 -/
 
 namespace Millipede.Comp.X64
@@ -410,30 +408,5 @@ theorem LinkFacts.of_linkInOrder {o : Compile.Options} {ps : List Part} {T : Par
     · simp only [List.mem_singleton] at h; subst h
       exact List.mem_flatMap.2 ⟨T, by simp, by simpa [topModule, entryModule] using hd⟩
 
-
-/-- The link theorem from source to the image that `Mod.linkInOrder` returns. Let `p` be a safe
-source program, split by `Mod.driverSplit` into the modules `ps` followed by the module `T` that
-holds the entry function, each compiled on its own into the part that `Part.ofCompile` reads off
-its compile, and let `Mod.linkInOrder` link their outputs, in the order given, into the image `img`
-that the ELF writer writes as the bytes `bs`. Then the file has the conclusion of `compile_sound`
-for `p`.
-
-The proof is `linkModules` with `linkedProg` as the linked program: each compile gives its part's
-evidence (`Part.OfCompile.compiled`), and the link's checks give the linker's facts
-(`LinkFacts.of_linkInOrder`). -/
-theorem link_sound_image {o : Compile.Options} {modOf : String → String} {top : String}
-    {extrasOf : Nat → FnTable} {pT : Program} {partsT ps : List Part} {T : Part} {img : Image}
-    {bs : List UInt8}
-    (hsplit : Mod.driverSplit o modOf top (extrasOf ps.length) pT x64Linux = .ok (srcsOf partsT))
-    (hT : T ∈ partsT) (hs : pT.Safe) (hcoh : pT.Coh (extrasOf ps.length))
-    (hc : ∀ P ∈ T :: ps, P.OfCompile) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
-    (hsrc : SrcLink (linkMods (ps ++ [T])) extrasOf)
-    (hli : linkInOrder (x64Tgt o) (outsOf (ps ++ [T])) = .ok img)
-    (hw : x64Linux.fmt.write img = .ok bs) :
-    SoundFor x64Linux pT bs := by
-  have C : ∀ P ∈ T :: ps, P.Compiled := fun P hP => (hc P hP).compiled
-  obtain ⟨objs, sz, L⟩ := LinkFacts.of_linkInOrder (fun P hP => (C P hP).toI) ht htop hli hw
-  exact linkModules o modOf top extrasOf pT partsT ps T _ objs entrySym sz img bs hsplit hT hs hcoh C
-    ht htop hsrc L
 
 end Millipede.Comp.X64

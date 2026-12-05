@@ -12,7 +12,7 @@ meta import Tests.RefExport
 /-!
 # Modules whose libraries are lowered by signature
 
-`Mod.buildAllL` compiles modules A, B and C of `Tests.Sep.C`, written by hand as `ModSrcI`s in
+`Mod.buildAll` compiles modules A, B and C of `Tests.Sep.C`, written by hand as `ModSrcI`s in
 `Tests.ModSrcI`, with every call by signature and every own function compiled once at the convention
 its types give. A exports the reference function `sum2`, and module C's step passes it a view of part
 of an array. A second program of two modules exports `RefExport.bump`, whose `&mut` parameter is
@@ -33,7 +33,7 @@ set_option mp.autoSafe false
 /-- The outputs of modules A, B and C of `Tests.Sep.C` under options `o`. C's step passes a view of
 part of an array to `A.sum2`, as the address of the view's first cell. -/
 def outsL (o : Compile.Options) : Except String (List Mod.Out) :=
-  Mod.buildAllL o [srcA, srcB, srcC]
+  Mod.buildAll o [srcA, srcB, srcC]
 
 -- The number of exported symbols and of imports of each module.
 /-- info: Except.ok [("Tests.Sep.A", 8, 0), ("Tests.Sep.B", 1, 3), ("Tests.Sep.C", 2, 6)] -/
@@ -65,7 +65,6 @@ def srcLib : ModSrcI where
   cImports := []
   decls := []
   refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩]
-  stubs := .nil
 
 /-- Bumps the root by `bump` and exits with it once it reaches 20. -/
 mp def mainStep (r : &mut UInt64) : Unit := do
@@ -88,10 +87,9 @@ def srcMain : ModSrcI where
   cImports := []
   decls := []
   refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩]
-  stubs := .cons (.ref (.mut .nil) () rfl) .nil
 
 /-- The outputs of `lib` and `main`. -/
-def outsBump : Except String (List Mod.Out) := Mod.buildAllL {} [srcLib, srcMain]
+def outsBump : Except String (List Mod.Out) := Mod.buildAll {} [srcLib, srcMain]
 
 /-! ## A reference member that addresses its word parameter
 
@@ -132,7 +130,6 @@ def srcVia : ModSrcI where
   cImports := []
   decls := []
   refs := [⟨_, _, Ty.unit, _, .mut (.own .nil), .here⟩, ⟨_, _, Ty.u64, _, .shr .nil, .there .here⟩]
-  stubs := .nil
 
 /-- Adds 2 to the root by `addVia` and exits with it once it reaches 20. -/
 mp def viaStep (r : &mut UInt64) : Unit := do
@@ -155,10 +152,9 @@ def srcViaMain : ModSrcI where
   cImports := []
   decls := []
   refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩]
-  stubs := .cons (.ref (.mut (.own .nil)) () rfl) .nil
 
 /-- The outputs of `via` and `viaMain`. -/
-def outsVia : Except String (List Mod.Out) := Mod.buildAllL {} [srcVia, srcViaMain]
+def outsVia : Except String (List Mod.Out) := Mod.buildAll {} [srcVia, srcViaMain]
 
 open Flat in
 /-- A statement of the table form stores a frame slot from `FR` up to the function's own bytes. -/
@@ -172,7 +168,7 @@ def storesParam : Flat.Tab.Stmt → Bool
 #guard !(addVia.lexp.wordParam 1)
 #guard (SigConv.ofModes (.mut (.own .nil) : RModes [Ty.u64, Ty.u64] [Ty.u64]) Ty.unit).wordParam 1
 -- so its function stores the arriving word to its own bytes at entry
-#guard ((Mod.frontLOf srcVia).toOption.bind fun s =>
+#guard ((Mod.frontOf srcVia).toOption.bind fun s =>
   (s.fns.find? (·.name == "Millipede.Tests.ModSrcL.addVia")).map (storesParam ·.body)) == some true
 
 /-! ## The images -/
@@ -199,19 +195,19 @@ def storesParam : Flat.Tab.Stmt → Bool
 -- convention of its interface.
 /-- info: Except.error "module Tests.Sep.A: export Millipede.Tests.Sep.A.sum2 is another member, has another convention than its types give, or may leave padding in its caller's memory" -/
 #guard_msgs in
-#eval (Mod.buildL {} { srcA with refs := [] } fun _ => none).map (·.name)
+#eval (Mod.build {} { srcA with refs := [] } fun _ => none).map (·.name)
 
 -- An interface of `mix` that passes its word by reference is not the convention of its types.
 /-- info: Except.error "module Tests.Sep.A: export Millipede.Tests.Sep.A.mix is another member, has another convention than its types give, or may leave padding in its caller's memory" -/
 #guard_msgs in
-#eval (Mod.buildL {} (srcAMix (withConv ifMix { ifMix.decl.conv with kinds := [.ref true] }) rfl)
+#eval (Mod.build {} (srcAMix (withConv ifMix { ifMix.decl.conv with kinds := [.ref true] }) rfl)
   fun _ => none).map (·.name)
 
 -- A call of `blend` in C whose interface takes its word by reference cannot be lowered: the
 -- convention passes a word parameter as an address that the call site does not have.
-#guard !(do let outs ← Mod.buildAllL {} [srcA, srcB]; Mod.buildL {} srcCRef (Mod.sigsOf outs)).toBool
+#guard !(do let outs ← Mod.buildAll {} [srcA, srcB]; Mod.build {} srcCRef (Mod.sigsOf outs)).toBool
 
 -- B built before A finds no signature for its imports.
-#guard !(Mod.buildAllL {} [srcB, srcA, srcC]).toBool
+#guard !(Mod.buildAll {} [srcB, srcA, srcC]).toBool
 
 end Millipede.Tests.ModSrcL

@@ -35,7 +35,7 @@ and the driver refuses a unit whose program is not proved safe at that width.
 The compiler is split at the same place into a frontend and a backend. The frontend runs the
 checks, the Core passes and `lower`, and it gives the Flat program as a table of functions. The
 backend compiles each module's functions from that table and holds no Lean function or proof, so
-`#mp_emit_mods` writes a module's front to a build unit and `mpc`, which does not load the
+`ModUnit.writeAll` writes a module's front to a build unit and `mpc`, which does not load the
 frontend, compiles the unit.
 
 ## Representations and passes

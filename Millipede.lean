@@ -154,7 +154,6 @@ public import Millipede.Target.A64.SelBLaws
 public import Millipede.Target.A64.SelBCall
 public import Millipede.Target.A64.SelBAbi
 public import Millipede.Meta.EntryCheck
-public import Millipede.Meta.Emit
 public import Millipede.Meta.GenericLaws
 public import Millipede.Meta.Iface
 public import Millipede.Target.SelCases
@@ -230,9 +229,6 @@ public import Millipede.Core.CostContract
 public import Millipede.Object.Module
 public import Millipede.Object.ModuleFile
 public import Millipede.Top.Modules
-public import Millipede.Top.RefExtras
-public import Millipede.Top.ModTab
-public import Millipede.Top.ExtrasTab
 public import Millipede.Object.ModuleProof
 public import Millipede.Core.CostSum
 public import Millipede.Meta.Cost
@@ -313,8 +309,6 @@ public import Millipede.Core.StackOracle
 public import Millipede.Compile.OwnData
 public import Millipede.Compile.LowerFinal
 public import Millipede.Top.BuildOne
-public import Millipede.Top.BuildSound
-public import Millipede.Top.ModuleBounds
 public import Millipede.Compile.RefDef
 public import Millipede.Compile.RefEntryStatement
 public import Millipede.Compile.SigConvTy
@@ -322,13 +316,11 @@ public import Millipede.Compile.SigConv
 public import Millipede.Compile.LowerCallRefHook
 public import Millipede.Compile.LowerRefEntry
 public import Millipede.Top.ModFront
-public import Millipede.Top.ModPlan
 public import Millipede.Top.ModUnit
-public import Millipede.Meta.EmitMods
 public import Millipede.Meta.EmitMod
+public import Millipede.Meta.EmitUnit
 public import Millipede.Meta.IfaceSpec
 public import Millipede.Meta.Elab.IfaceGen
-public import Millipede.Object.ModuleC
 public import Millipede.Meta.DebugLines
 public import Millipede.Meta.DebugTypes
 public import Millipede.Object.DebugDwarf
@@ -344,10 +336,8 @@ public import Millipede.Link.Lent.OpenDrive
 public import Millipede.Target.X64.Lent.Rebase
 public import Millipede.Target.X64.Lent.Mem
 public import Millipede.Target.X64.Lent.Ext
-public import Millipede.Link.BuildConvs
 public import Millipede.Compile.LowerPadCanon
 public import Millipede.Compile.PadStores
-public import Millipede.Link.PadExitVal
 public import Millipede.Core.Iface
 public import Millipede.Link.Iface
 public import Millipede.Link.IfaceExport
@@ -368,7 +358,6 @@ public import Millipede.Link.BuildIFactsHyp
 public import Millipede.Link.ExportRealize
 public import Millipede.Link.StackI
 public import Millipede.Link.ModulePlacedI
-public import Millipede.Link.ExportMachine
 public import Millipede.Link.OwnRealize
 public import Millipede.Link.OpenRunsAt
 public import Millipede.Link.RootRunI

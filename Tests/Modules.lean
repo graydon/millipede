@@ -103,11 +103,7 @@ example : ∀ (A : Alloc UInt64) (h : 3 ≤ A.cap) (oracle : Oracle) (r : A.S ×
 example : ∀ (b : Bump8) (x y z : UInt64), ⦃b.Inv ∧ b.used + 3 ≤ 8⦄
     Reqs.serve Bump8.impl (by decide) b x y z ⦃fun r => r.1 = x + y + z ∧ r.2.1.Inv⦄ :=
   Reqs.serve.spec Bump8.impl (by decide)
-/-- The soundness of the bump instance's bytes built as one module, with no hypothesis beyond the
-build's output, and the safety that it needs for the pool instance. -/
-example {b : ByteArray} (hb : Mod.buildOne {} ReqsBump.prog x64Linux = .ok b) :
-    SoundFor x64Linux ReqsBump.prog b.data.toList :=
-  Examples.reqsBump_sound hb
+/-- The safety that the soundness of the pool instance's bytes needs. -/
 example : ReqsPool.prog.Safe := ReqsPool.prog.safe
 
 /-- A 2-cell arena, which does not meet the hypothesis `3 ≤ A.cap` of `Reqs`, so a call at it is

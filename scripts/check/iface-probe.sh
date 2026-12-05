@@ -10,7 +10,7 @@ lp="$(lake env printenv LEAN_PATH)"; lean="$(lake env which lean)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/Tests/Sep"
 for m in A B; do
-  sed -e 's/^meta import Millipede.Meta.Emit$/meta import Millipede.Meta.Emit\npublic import Millipede.Meta.EmitMod\nmeta import Millipede.Meta.EmitMod/' \
+  sed -e 's/^meta import Millipede.Meta.EmitUnit$/meta import Millipede.Meta.EmitUnit\npublic import Millipede.Meta.EmitMod\nmeta import Millipede.Meta.EmitMod/' \
     "Tests/Sep/$m.lean" > "$T/Tests/Sep/$m.lean"
   printf '\n#mp_emit_mod "%s/units"\n' "$T" >> "$T/Tests/Sep/$m.lean"
 done

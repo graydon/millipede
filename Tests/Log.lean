@@ -3,13 +3,13 @@ module
 public import Millipede.Lib.ByteBuf
 public import Millipede.Top.BuildOne
 public import Millipede.Lib.Cap
-public import Millipede.Top.BuildSound
+public import Millipede.Top.Sound
 public import Millipede.Top.NoCalls
 public import Tests.RevChunks
 meta import Millipede.Lib.ByteBuf
 meta import Millipede.Top.BuildOne
 meta import Millipede.Lib.Cap
-meta import Millipede.Top.BuildSound
+meta import Millipede.Top.Sound
 meta import Millipede.Top.NoCalls
 meta import Tests.RevChunks
 -- The program's check of its capabilities reads the bodies of its functions.
@@ -177,12 +177,12 @@ example : logProg.Safe := logProg.safe
 /-- No trace of the program calls the clock, whose token it is not granted. -/
 example : logProg.NoCalls Clock.syms := logProg.noCalls
 
-/-- The executable of the program built as one module never calls the clock either. -/
-example (b : ByteArray) (h : Mod.buildOne {} logProg x64Linux = .ok b) :
+/-- Bytes sound for the program never call the clock either. -/
+example (b : ByteArray) (h : SoundFor x64Linux logProg b.data.toList) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
       ∀ (oracle : Oracle) (n : Nat), ∀ ev ∈ (Machine.run x64Linux s₀ oracle).trace n,
         ev.sym ∉ Clock.syms :=
-  (Mod.buildOne_sound_lib logProg.compLib h logProg.safe).noCalls logProg.noCalls
+  h.noCalls logProg.noCalls
 
 /-- `Log.close` holds no token, so no run of it calls `write` or the clock. -/
 example : Log.close.exp.NoCalls .nil (Fs.syms ++ Clock.syms) := Log.close.noCalls

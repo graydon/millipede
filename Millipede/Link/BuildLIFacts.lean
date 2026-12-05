@@ -3,13 +3,14 @@ module
 public import Millipede.Link.BuildLFacts
 public import Millipede.Link.BuildIFactsHyp
 public import Millipede.Compile.LowerTabProof
+public import Millipede.Link.SrcOpenLower
 
 @[expose] public section
 
 /-!
 # The table facts of the build that lowers by signature
 
-`Mod.buildL` compiles a module whose own members each become one function of a table that begins
+`Mod.build` compiles a module whose own members each become one function of a table that begins
 with the imports' empty callees, and `BuildIFacts` (Link/BuildIFactsHyp) is what the export and root
 proofs read of that table. This file proves those facts of every successful build, for the module
 that the front compiled, which is the optimised module or the source.
@@ -28,8 +29,8 @@ that the front compiled, which is the optimised module or the source.
   number, and `nameL_name` reads the symbol that `Mod.nameL` gives it.
 - `ModSrcI.targetsL_import` and `ModSrcI.targetsL_conv` read the call targets: an import member's is
   its interface's, and every target of an own symbol has the member's convention, which the unit
-  records (`Mod.FrontLShape.convOf`).
-- `Mod.buildL_buildIFacts` is the headline, from `Mod.buildIFacts_of_front`, which names the part
+  records (`Mod.FrontShape.convOf`).
+- `Mod.build_buildIFacts` is the headline, from `Mod.buildIFacts_of_front`, which names the part
   (`Part.ofBuild`) and the layout of a front's table. The members' compile steps come from
   `Mod.addMember_cases`, and each export is the compiled function of its member, which the build's
   check `Mod.exportCallable` makes exported. `Part.compiled_of_compile` with
@@ -659,7 +660,7 @@ structure TableLFacts (m : ModSrcI) (tab : TableL) : Prop where
     (name, (layoutL m tab).fnOf n.idx) ∈ tab.members ∧ MemberAt m n name ((layoutL m tab).fnOf n.idx) tab.funs
 
 /-- The table of a module that passed the front has `Mod.TableLFacts`. -/
-theorem tableLFacts {m : ModSrcI} {s : Src} {tab : TableL} (S : FrontLShape m s tab) : TableLFacts m tab := by
+theorem tableLFacts {m : ModSrcI} {s : Src} {tab : TableL} (S : FrontShape m s tab) : TableLFacts m tab := by
   -- the imports' callees have distinct names, so the table adds each of them
   have hin : (m.importFns.map (·.name)) = m.imports.map (·.decl.name) := by
     simp [ModSrcI.importFns, importFn, Function.comp_def]
@@ -703,7 +704,7 @@ theorem find?_map_key {β γ : Type _} (f : String → γ) {n : String} {j : β}
       · simpa [hk] using find?_map_key f h
 
 /-- The unit records for an own member's symbol the convention of the member's type. -/
-theorem FrontLShape.convOf {m : ModSrcI} {s : Src} {tab : TableL} (S : FrontLShape m s tab) {sg : FSig}
+theorem FrontShape.convOf {m : ModSrcI} {s : Src} {tab : TableL} (S : FrontShape m s tab) {sg : FSig}
     {mem : FMem sg m.ownSigs} {n : String} {j : Nat} (hn : m.own.name? mem = some n) (hj : (n, j) ∈ tab.members) :
     s.convOf n = m.typeConv mem := by
   unfold Src.convOf
@@ -743,7 +744,7 @@ gives the part of that compile, whose output records `m`'s declarations, the fac
 the layout `layoutL m' tab`. The part is compiled. -/
 theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : String → Option Mod.Sig}
     {s : Mod.Src} {out₀ : Mod.Out} {tab : TableL} (hm' : m' = m.optimize (libOptL o) ∨ m' = m)
-    (S : FrontLShape m' s tab) (hc : compile (x64Tgt o) o s sigs = .ok out₀)
+    (S : FrontShape m' s tab) (hc : compile (x64Tgt o) o s sigs = .ok out₀)
     (hcall : out₀.exports.all (exportCallable m) = true) :
     BuildIFacts o m' sigs (out₀.recordDecls m.decls) (Part.ofBuild o s out₀ m.decls) (layoutL m' tab) ∧
       (Part.ofBuild o s out₀ m.decls).CompiledI := by
@@ -913,15 +914,15 @@ theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : 
     · show resolveIdx tab.funs _ = out₀.imports.length + _
       rw [hR, himp, hbase]; omega
 
-/-- Every successful `Mod.buildL` gives, for the module `m'` its front compiled, which is the
+/-- Every successful `Mod.build` gives, for the module `m'` its front compiled, which is the
 optimised or the source module, a compiled part and a table with the facts `BuildIFacts`. -/
-theorem Mod.buildL_buildIFacts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} (h : buildL o m sigs = .ok out) :
+theorem Mod.build_buildIFacts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
+    {out : Mod.Out} (h : build o m sigs = .ok out) :
     ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOptL o) ∨ m' = m) ∧
       BuildIFacts o m' sigs out P L ∧ P.CompiledI := by
-  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildL_run h
-  obtain ⟨m', hm', hf'⟩ := Mod.frontL_ok hf
-  obtain ⟨tab, S⟩ := Mod.frontLOf_shape hf'
+  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.build_run h
+  obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf
+  obtain ⟨tab, S⟩ := Mod.frontOf_shape hf'
   obtain ⟨F, C⟩ := Mod.buildIFacts_of_front hm' S hc hcall
   exact ⟨m', _, _, hm', F, C⟩
 

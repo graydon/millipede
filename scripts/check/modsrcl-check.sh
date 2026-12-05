@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the images that Tests/ModSrcL.lean writes to .lake/test-modsrcl: the program of Tests.Sep.C with
-# modules A, B and C compiled by Mod.buildL (with and without the Core passes), and the two-module programs
-# whose roots call the reference exports `bump` and `addVia` of another module compiled by Mod.buildL.
+# modules A, B and C compiled by Mod.build (with and without the Core passes), and the two-module programs
+# whose roots call the reference exports `bump` and `addVia` of another module compiled by Mod.build.
 # Each image must exit with the status that .lake/test-modsrcl/expected gives it. With --selftest every
 # expected status is changed by one, and the check passes only if every run then fails it. Exit status 0
 # means every check passed.

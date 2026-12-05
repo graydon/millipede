@@ -1,13 +1,14 @@
 module
 
 public import Millipede.Meta.MpDef
-public import Millipede.Top.BuildSound
+public import Millipede.Top.BuildOne
+public import Millipede.Top.Driver
 public import Millipede.Lib.Pool
 public import Millipede.Lib.Bump
 public import Millipede.Lib.Slice
 public import Millipede.Top.Requests
 public import Millipede.Top.Tally
-public import Millipede.Meta.Emit
+public import Millipede.Meta.EntryCheck
 -- The programs declared here read the bodies of all their functions.
 import all Millipede.Lib.Pool
 import all Millipede.Lib.Bump
@@ -262,13 +263,6 @@ mp def revStep (r : &mut Chunk)
 set_option maxRecDepth 8192 in
 mp program revProg (root : Chunk) init chunkInit step revStep
 
-/-- The bytes of `revchunks` built as one module by `Mod.buildOne` are sound for it. Its
-obligations hold for every oracle and were discharged when `mp def` elaborated `Slice.reverse` and
-`revStep`, and `mp program` gives it the library that `Mod.buildOne_sound_lib` takes. -/
-theorem revProg_sound {b : ByteArray} (hb : Mod.buildOne {} revProg x64Linux = .ok b) :
-    SoundFor x64Linux revProg b.data.toList :=
-  Mod.buildOne_sound_lib revProg.compLib hb revProg.safe
-
 /-! ## Safety of the programs built without `mp program` -/
 
 theorem exit42.safe : exit42.Safe := Program.safe_of_total _ (by decide) (by decide)
@@ -279,7 +273,8 @@ theorem ticks.safe : ticks.Safe := Program.safe_of_total _ (by decide) (by decid
 theorem readcount.safe : readcount.Safe := Program.safe_of_total _ (by decide) (by decide)
 
 /-- The instances that `mpc` knows, each with a name, a description, the program and its safety
-proof. -/
+proof. `revchunks` is not among them while `Mod.build` refuses its `&mut` slice view passed by
+signature. -/
 def registry : List Entry :=
   [mp_entry% "exit42" "exit(42)" exit42,
    mp_entry% "hello" "write(1, \"hello, world\\n\"); exit(0)" hello,
@@ -287,22 +282,8 @@ def registry : List Entry :=
    mp_entry% "ticks" "reactor: writes tick\\n four times, then exit(3)" ticks,
    mp_entry% "readcount" "reactor: counts the bytes of its input (read), exit status = the count" readcount,
    mp_entry% "pooltally" "reactor with a pool: reads bytes, allocs a node per byte (unchecked alloc!) holding up to 8 keys live, frees them; exit status = sum of the bytes mod 256" PoolTally.prog,
-   mp_entry% "revchunks" "reactor with a byte buffer: reads up to 16 bytes into it (read into a slice), reverses them in place through a slice passed to a helper loop, writes them (write of a slice); exit 0 at end of input" revProg,
    mp_entry% "reqspool" "reactor, a client of the allocator interface over the bitmap pool (Reqs Pool8.impl): per input byte c serves (c, c+1, c+2) in a fresh arena; exit status = sum of (3c + 3) mod 256" ReqsPool.prog,
    mp_entry% "reqsbump" "the same client over the bump arena (Reqs Bump8.impl): same behaviour" ReqsBump.prog]
-
-/-- The bytes of the request server over the pool allocator built as one module by `Mod.buildOne`
-are sound for it. Its obligations hold for every oracle, which `mp program` derives from the
-contracts instantiated from the module's generic ones. The registry gives the program the library
-that `Mod.buildOne_sound_lib` takes. -/
-theorem reqsPool_sound {b : ByteArray} (hb : Mod.buildOne {} ReqsPool.prog x64Linux = .ok b) :
-    SoundFor x64Linux ReqsPool.prog b.data.toList :=
-  Mod.buildOne_sound_lib ReqsPool.prog.compLib hb ReqsPool.prog.safe
-
-/-- The bytes of the request server over the bump allocator built as one module are sound for it. -/
-theorem reqsBump_sound {b : ByteArray} (hb : Mod.buildOne {} ReqsBump.prog x64Linux = .ok b) :
-    SoundFor x64Linux ReqsBump.prog b.data.toList :=
-  Mod.buildOne_sound_lib ReqsBump.prog.compLib hb ReqsBump.prog.safe
 
 /-- Writes the executable file of every entry of the registry for each target of `ts`, built as
 one module by `Mod.buildOne` over the entry's library when it has one, to `dir/NAME` for x64 Linux

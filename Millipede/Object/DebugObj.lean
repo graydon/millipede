@@ -1,20 +1,16 @@
 module
 
 public import Millipede.Object.DebugDwarf
-public import Millipede.Object.ModuleC
-public import Millipede.Top.ModFront
+public import Millipede.Top.ModFrontL
 
 @[expose] public section
 
 /-!
 # The debug object of a module link
 
-`Mod.objectCDbg` links compiled modules for the system linker as `Mod.objectC` does and also
-writes a second relocatable ELF object, the debug object, which holds the DWARF sections of
-`DebugUnit.encode` for the functions of the code object. The system linker links both
-objects, or `ld -r` merges them into one. The headline theorem `Mod.objectCDbg_code` says that the
-code object is exactly the object of `Mod.objectC`, so adding debug information changes no byte
-that is loaded or run.
+The DWARF sections of `DebugUnit.encode` describe the functions of a module link: their line
+tables and the types of their parameters. `Mod.linkDbg` (Object/DebugImage.lean) writes them to a
+debug file next to the image that Millipede's linker links, from the code this file computes.
 
 A function's line table has a row for its `mp def` command at its first instruction and a row
 for each statement where the statement's code starts. `mp def` records the line of each node of
@@ -203,22 +199,6 @@ end Millipede.Debug
 
 namespace Millipede.Mod
 
-/-- Links the compiled modules `ms` for the system linker on target `T` as `objectC` does, and
-also writes the debug object of the linked functions under `spec`. -/
-def objectCDbg (T : Tgt) (ms : List Out) (spec : Debug.DebugSpec) :
-    Except String (Compile.SysObject × ByteArray) := do
-  let (obj, stack) ← objectCObj T ms
-  let bytes ← ElfRel.writeByteArray ElfRel.x64 obj
-  pure (⟨bytes, entrySym, stack⟩, Debug.debugObject (spec.unit obj))
-
-/-- The code object that `objectCDbg` writes is the object of `objectC`, byte for byte, and
-`objectCDbg` refuses exactly the links that `objectC` refuses. Debug information therefore changes
-no byte that the system linker loads. Both functions run `objectCObj` and write its object. -/
-theorem objectCDbg_code (T : Tgt) (ms : List Out) (spec : Debug.DebugSpec) :
-    (objectCDbg T ms spec).map Prod.fst = objectC T ms := by
-  simp only [objectCDbg, objectC]
-  cases objectCObj T ms <;> simp only [bind, Except.bind, Except.map]
-  next r => cases ElfRel.writeByteArray ElfRel.x64 r.1 <;> rfl
 
 /-- The selected code of the functions of module `s` compiled on target `T` under options `o`
 against the imported signatures `sigs`: the steps of `compileCalls` and `emit` up to selection,
@@ -244,11 +224,10 @@ def codeOf (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option S
 
 /-- Builds module `m` as `build` does, and also gives the selected code of its functions for its
 line table, on the target that `build` chooses. -/
-def buildDbg (o : Compile.Options) (m : ModSrc) (sigs : String → Option Sig) :
+def buildDbg (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) :
     Except String (Out × List Debug.FnCode) := do
   let out ← build o m sigs
   let s ← front o m
-  let T := if m.cImports.isEmpty then x64Tgt o else x64TgtC o
-  pure (out, ← codeOf T o s sigs)
+  pure (out, ← codeOf (x64Tgt o) o s sigs)
 
 end Millipede.Mod

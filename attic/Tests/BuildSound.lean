@@ -43,12 +43,12 @@ theorem mbProg_buildAll_sound {outs : List Mod.Out} {bs : List UInt8}
     SoundFor x64Linux mbProg bs :=
   Mod.buildAll_sound hb hl (by decide) mbProg_sources
 
-/-- The units that `#mp_emit_mods` writes for `mbProg` are those of its module sources, since the
+/-- The units that `#mp_emit_unit` writes for `mbProg` are those of its module sources, since the
 program calls no C function. -/
 theorem mbProg_units : mbProg.modSrcs.map (fun m => { m with cImports := mbProg.cExts }) = mbProg.modSrcs :=
   (rfl)
 
-/-- The bytes that `mpc --build` writes from the units that `#mp_emit_mods` wrote for `mbProg` are
+/-- The bytes that `mpc --build` writes from the units that `#mp_emit_unit` wrote for `mbProg` are
 sound for `mbProg`. -/
 theorem mbProg_mpc_sound {o : Compile.Options} {us : List ModUnit} {outs : List Mod.Out}
     {bs : List UInt8} {prog : String × String} {thms : List String}

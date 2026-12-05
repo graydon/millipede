@@ -8,10 +8,8 @@ the proofs it rests on, together with the compiler backend `mpc`.
 | `#mp_cost f`, `#mp_cost f with costModel` | prints the static cost bound of `f` |
 | `#mp_analyse f` | prints what the analyser certified for `f` |
 | `#mp_report X` | prints a program's figures and how each proof was made |
-| `#mp_emit_modules p "dir"` | writes a program's module units |
-| `lake exe mpc --module UNIT --sigs DIR -o OBJ`, `mpc --link OBJ… -o FILE` | compiles one module unit, links module objects |
-| `#mp_emit_mods p "dir"` | writes a program's build units, one per module |
-| `#mp_emit_mod "dir"` | writes the interface unit of the Lean module it ends |
+| `#mp_emit_unit p "dir"` | writes a program's build unit, the program as one module |
+| `#mp_emit_mod "dir"`, `#mp_emit_mod "dir" for M` | writes the interface unit of a Lean module and declares its source `M.modSrcI` |
 | `lake exe mpc --build UNIT… -o FILE` | compiles build units in order and links them |
 | `mp_entry% "name" "desc" p` | a registry entry, which scripts/check/units.sh builds |
 | `#audit`, `#audit X` | checks the axioms that theorems depend on |
@@ -80,24 +78,8 @@ calls. `mp program` places each function's by-name term in the library, after it
 proves from each function's `f.close_eq` that the library's closure holds the functions' terms. The
 compiler lowers the library program's closed program through the table of that closure, which is
 coherent because every body of the library calls by name and the names are distinct, so `mp
-program` builds the library without reading a body. `#mp_emit_mods` and `mp_entry%` build it
+program` builds the library without reading a body. `#mp_emit_unit` and `mp_entry%` build it
 where they emit a program that has none, such as an instance of a generic `mp program`.
-
-## #mp_emit_modules
-
-`#mp_emit_modules p "dir"` writes, for each target that module compilation supports, one module
-unit `dir/T/M.mpm` for each Lean module `M` that declares a function of `p`, and
-`dir/T/modules.txt`, which lists the modules in the order of compilation, each followed by the
-modules it calls into. `T` is the target's name, such as `x64-linux`, because the units hold the
-program after the Core passes at that target's cost model. A unit holds, besides the functions the
-program calls, every closed `mp def` of its module whose parameters are values and whose
-obligations are proved, but not the program's `init` unless a function calls it. It also holds a
-private copy, named `f%M`, of each `inline` function `f` of another module that its functions
-still call after the Core passes. `mpc --module` compiles one unit against the signature files of the modules it calls into
-and writes the object and the module's own signature file, `mpc --imports` prints the signatures
-a unit imports, and `mpc --link` links the objects and writes the ELF file and its ledger.
-`scripts/check/modules.sh --target T UNITDIR BUILDDIR OUT` reads the units of `UNITDIR/T`, compiles only
-the modules whose unit or imported signatures changed, and relinks.
 
 ## #mp_emit_mod
 
@@ -108,30 +90,35 @@ declaration's hash. An import's entry is read from the public constant `g.iface`
 so the command reads no body of another module, and an edit of a body that keeps the function's
 type and contract leaves the unit's bytes as they were. The unit holds no compiled code.
 
-## #mp_emit_mods
+The command also declares `M.modSrcI`, the source of the module that `Mod.build` compiles. Its
+library holds the module's functions, each placed after the functions it calls, and the instances
+of generic functions that they call, which each calling module compiles for itself. Each import is
+known by its interface. A module without a
+program exports each of its functions that has an interface, and a module with a program exports
+nothing and holds the root, which calls `init` and then `step` on `&mut root`. The form
+`#mp_emit_mod "dir" for M` does the same for an imported Lean module `M`, as
+Tests/EmitModSep.lean does for the modules of `Tests.Sep`.
 
-`#mp_emit_mods p "dir"` writes a build unit `dir/M.mpb` for each module `M` of the program `p` and
-`dir/modules.txt`, which lists the unit files in the order of compilation. The modules are those of
-`#mp_mod_srcs`, one for each Lean module that declares a function of the program, and the command
-declares them first when they are missing. Under `set_option mp.emit.oneModule true`, and for a
-program without a library of named functions, the program is one module named `main` that holds
-every function. Each unit holds its module after the Core passes and lowering, with the size of
-the block that each call of an import pushes, the C functions the program calls, and the names of
-the program's safety theorem and of the theorem that its modules fit together. The command refuses
-a program whose `p.safe` is not proved, a program proved safe only for 32-bit sizes, and a module
-that `Mod.build` refuses before it reads other modules' signatures, and then it writes nothing.
-The options `mp.opt.inline` to `mp.opt.strength` choose the Core passes. This test writes the
-three units of a program whose step calls functions of two other modules:
+## #mp_emit_unit
+
+`ModUnit.writeAll o "dir" ms` writes a build unit `dir/M.mpb` for each module source `M` of the list
+`ms`, such as the sources that `#mp_emit_mod` declares, and `dir/modules.txt`, which lists the unit
+files in the order given. Each unit holds its module after the front of `Mod.build`, with each
+import's name, convention and stack ceiling and the names of the module's exports, and it writes
+nothing when the front refuses a module. `#mp_emit_unit p "dir"` writes the program `p` as one
+module named `main` that holds every function. It
+refuses a program whose `p.safe` is not proved and a program proved safe only for 32-bit sizes, and
+the options `mp.opt.inline` to `mp.opt.strength` choose the Core passes. This test writes the unit
+of a program over the pool allocator:
 
 ```lean
-#mp_emit_mods mbProg ".lake/test-modbuild"
+#mp_emit_unit Examples.PoolTally.prog ".lake/test-modbuild-pool"
 ```
 
 `lake exe mpc --build UNIT… -o FILE` compiles the units in the order given, each against the
 signatures of the units before it, and links them into the ELF file `FILE`. One argument that names
-a directory stands for the units of its `modules.txt`. When the units declare C functions, `FILE`
-is instead a relocatable object for the system linker, and `mpc` prints its entry symbol and stack
-bound. The ledger next to `FILE` names the program's theorems and the entry function's stack.
+a directory stands for the units of its `modules.txt`. The ledger next to `FILE` names the
+program's theorems and the entry function's stack.
 
 ## mp_entry%
 
@@ -146,11 +133,8 @@ mp_entry% "exit42" "exit(42)" exit42
 ## mpc
 
 `lake exe mpc --build UNIT… -o FILE` compiles build units in order and links them into the ELF
-file `FILE`, and writes its ledger next to it; when the units declare C functions it writes a
-relocatable object for the system linker instead and prints its entry symbol and stack bound. The
-module-unit commands `--module` and `--link` are those of `#mp_emit_modules` above. `--target T`
-selects the target, which is `x64-linux` or `arm64-linux`, and whose default is `x64-linux` or the
-value of the environment variable `MP_TARGET`; any other name is refused. Calls follow the standard
+file `FILE`, and writes its ledger next to it. `--target T` selects the target, whose default is
+the value of the environment variable `MP_TARGET`, and only `x64-linux` is accepted. Calls follow the standard
 C calling convention. `--no-idops`, `--no-copies`, `--no-jumps` and `--no-branches` each turn off
 one backend improvement.
 

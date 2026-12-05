@@ -453,21 +453,12 @@ printf 'f(a[b]{c})' | ~/tools/bin/qemu-x86_64 .lake/brackets; echo "exit $?"
 # exit 0
 ```
 
-On an x64 Linux machine, run `.lake/brackets` directly. What the proofs say about this binary is
-`Mod.buildOne_sound_lib` applied to it:
-
-```lean
--- [tutorial:sound]
-theorem brackets_sound {b : ByteArray} (hb : Mod.buildOne {} brackets x64Linux = .ok b) :
-    SoundFor x64Linux brackets b.data.toList :=
-  Mod.buildOne_sound_lib brackets.compLib hb brackets.safe
-```
-
-`SoundFor` says that if the build produced the bytes `b`, then the model of the ELF loader loads
-them. For every input
-`oracle`, the machine never gets stuck, makes exactly the system calls that the source program makes,
+On an x64 Linux machine, run `.lake/brackets` directly. The soundness theorem for bytes that
+`Mod.build` compiles is open (`BuildISim.Statement` in doc/open-claims.md). When it holds, the bytes
+are `SoundFor x64Linux brackets`: the model of the ELF loader loads them, and for every input
+`oracle` the machine never gets stuck, makes exactly the system calls that the source program makes,
 stays within the program's stack bound, and runs at most a computed number of instructions per
-step. The theorem holds of models of the x64 instructions, of Linux's `read`, `write` and `exit`,
+step. That statement holds of models of the x64 instructions, of Linux's `read`, `write` and `exit`,
 and of the ELF loader, which are trusted and are tested against qemu and the GNU tools. It says
 nothing about what you meant, so no theorem says that `brackets` checks brackets.
 

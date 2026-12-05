@@ -11,7 +11,7 @@
 #     kinds, symbols and addends. Every section named `.text`, `.rodata`, `.data` or `.bss`, or
 #     with one of these names and a suffix, has the type and flags that GNU as gives a section of
 #     that name.
-#  3. System linkers: the objects of `hello`, `sum` and `revchunks` are linked by GNU ld and by
+#  3. System linkers: the objects of `hello`, `sum` and `readcount` are linked by GNU ld and by
 #     ld.lld for each machine, run natively on a host of its architecture and under qemu
 #     elsewhere, and each result prints the same output and exits with the same status as the
 #     executable that Millipede's own linker and ELF writer make from the same object.
@@ -210,7 +210,7 @@ run() {
 
 input_of() {
   case $1 in
-    revchunks-*) echo "abcdefghijklmnopqrstuvwxyz0123456789" ;;
+    readcount-*) echo "abcdefghijklmnopqrstuvwxyz0123456789" ;;
     *) echo -n "" ;;
   esac
 }
@@ -241,7 +241,7 @@ check() {
     [ -z "$got" ] || echo "FAIL[flags]: $n: $got"
   done
   # 3. system linkers
-  for f in "$d"/hello-*.o "$d"/sum-*.o "$d"/revchunks-*.o; do
+  for f in "$d"/hello-*.o "$d"/sum-*.o "$d"/readcount-*.o; do
     n=$(basename "$f" .o); arch=${n##*-}
     entry=$(cat "$d/$n.entry")
     exp=$(run "$d/$n.mp" "$(input_of "$n")" "$arch")
@@ -388,7 +388,7 @@ if [ -n "$out" ]; then
   echo "$out"; fail=1
 else
   note "$(ls "$base"/*.o | wc -l) objects: readelf and llvm-readobj accept them, the model and the Python reader read each as the object written, and the section flags are those of GNU as"
-  note "hello, sum, revchunks: GNU ld and ld.lld executables behave as Millipede's own (x64)"
+  note "hello, sum, readcount: GNU ld and ld.lld executables behave as Millipede's own (x64)"
   note "C: Millipede code calls c_add (exit 42), C calls a module's add2 by its C name (exit 42, x64), mix3(1, 2, 3) of a source module (exit 123, x64), memMix(1, {0, 7, 0, 0}, 3) with the array by pointer (exit 173, x64) and wordMix(4, 2) (exit 42, x64), and a C _start calls hello's entry (x64)"
 fi
 

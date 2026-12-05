@@ -1,10 +1,10 @@
 module
 
 public import Tests.FormatGen
-public import Millipede.Meta.Emit
+public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
 meta import Tests.FormatGen
-meta import Millipede.Meta.Emit
+meta import Millipede.Meta.EmitUnit
 meta import Millipede.Top.BuildOne
 
 @[expose] public section

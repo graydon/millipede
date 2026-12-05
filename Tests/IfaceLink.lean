@@ -73,7 +73,6 @@ def libI : ModSrcI where
   root := none
   cImports := []
   decls := []
-  stubs := .nil
 
 /-- A reactor step that bumps the root through the import of `bump` and hands the bumped root back
 in place. -/
@@ -101,7 +100,6 @@ def useI : ModSrcI where
   root := some bumpRoot
   cImports := []
   decls := []
-  stubs := .cons (.val ((), (0, ()))) .nil
 
 /-- An environment of no functions is the empty one. -/
 theorem nil_eq (a : FEnv []) : a = .nil := by cases a; rfl
@@ -278,7 +276,6 @@ noncomputable def mixMod : ModSrcI where
   root := none
   cImports := []
   decls := []
-  stubs := .nil
 
 /-- The stack bytes that the link counts for a call of `mix` are within the stack ceiling of its
 interface, by the fact `mix.callStack_le` that `mp def` proves: the link counts `Exp.callStack` of

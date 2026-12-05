@@ -2,7 +2,7 @@ module
 
 public import Millipede.Top.Refine
 public import Millipede.Top.Examples
-public import Millipede.Top.BuildSound
+public import Millipede.Top.Sound
 meta import Millipede.Top.Refine
 meta import Millipede.Top.Examples
 
@@ -202,15 +202,15 @@ theorem echo_prefix (oracle : Oracle) (n : Nat) {T : List Event} (hT : echoMachi
   ⟨(AbsMachine.ofFn_det _ _ _).prefix (echo_refines oracle n).1 hT,
     by simpa [echoSim] using echoSim.events_length_le echo.reach oracle n⟩
 
-/-- The bytes of `echo` built as one module by `Mod.buildOne` load, and for every oracle the
+/-- Bytes sound for `echo` load, and for every oracle the
 machine never gets stuck, every trace it shows is a trace of `echoMachine`, and for every `n` it
 shows `n` events or a whole trace of `echoMachine`. -/
-theorem echo_behaviour {b : ByteArray} (hb : Mod.buildOne {} echo x64Linux = .ok b) :
+theorem echo_behaviour {b : ByteArray} (hb : SoundFor x64Linux echo b.data.toList) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
       ∀ oracle : Oracle, let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ (∀ k, echoMachine.Accepts oracle (m.trace k)) ∧
         ∀ n, ∃ k, n ≤ (m.trace k).length ∨ echoMachine.Complete oracle (m.trace k) :=
-  (Mod.buildOne_sound_lib echo.compLib hb echo.safe).refines echo_refines
+  hb.refines echo_refines
 
 /-! ## A program that does not refine the machine
 

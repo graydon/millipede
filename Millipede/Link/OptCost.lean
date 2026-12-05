@@ -15,7 +15,7 @@ module too, when every local pass never adds steps and never raises a static ste
 optimised body takes at most the steps of its source body, and every optimised member's charge
 is at most its source member's, so the run of the export's body in the optimised module takes at
 most the steps of its run in the source module. `ExportCostOk.optimizeL` instantiates it for the
-optimiser that `Mod.buildL` runs.
+optimiser that `Mod.build` runs.
 
 ## Theorem map
 
@@ -39,7 +39,7 @@ theorem ExportCostOk.optimize (lo : LibOpt) (hS : ∀ P ∈ lo.passes, P.StepsOk
   exact ⟨B', hB', fun oracle calleeSems hm env w hr =>
     Nat.le_trans (hsteps oracle calleeSems _ _ env w) (hle oracle calleeSems hm env w hr)⟩
 
-/-- An export runs within its declared charge in the module that `Mod.buildL` compiles under
+/-- An export runs within its declared charge in the module that `Mod.build` compiles under
 options `o`, optimised by `Mod.libOptL o`, when it does in the source module. -/
 theorem ExportCostOk.optimizeL (o : Compile.Options) {m : ModSrcI} {e : ExportI m.ownSigs}
     (h : ExportCostOk m e) : ExportCostOk (m.optimize (Mod.libOptL o)) e :=

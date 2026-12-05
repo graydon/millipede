@@ -49,7 +49,7 @@ The following table lists every command, tactic and attribute, with the part tha
 | `fmt_close`, `fmt_safe`, `fmt_parsed`, `fmt_written`, `fmt_checked`, `fmt_field`, `fmt_skipped`, `fmt_full`, `fmt_pre`, `fmt_norm`, `fmt_split`, `fmt_mp`, `fmt_le`, `fmt_junk` | [proofs.md](proofs.md) |
 | `@[mp_auto]`, `@[mp_auto_fwd]`, `@[spec]` | [proofs.md](proofs.md) |
 | `#mp_cost`, `#mp_analyse`, `#mp_report` | [tools.md](tools.md) |
-| `#mp_emit_mods`, `#mp_emit_modules`, `#mp_emit_mod`, `mp_entry%`, `mpc` | [tools.md](tools.md) |
+| `#mp_emit_unit`, `#mp_emit_mod`, `mp_entry%`, `mpc` | [tools.md](tools.md) |
 | `#audit`, `#audit_ledger` | [tools.md](tools.md) |
 
 ## Options

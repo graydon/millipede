@@ -2,9 +2,9 @@ module
 
 public import Tests.IfaceLink
 import all Tests.IfaceLink
-public import Millipede.Top.ModFrontI
+public import Millipede.Top.ModFrontL
 meta import Tests.IfaceLink
-meta import Millipede.Top.ModFrontI
+meta import Millipede.Top.ModFrontL
 
 @[expose] public section
 
@@ -50,7 +50,7 @@ open Millipede Millipede.Flat Millipede.Comp.X64 Millipede.Tests.IfaceLink
 def libR : ModSrcI := { libI with refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩] }
 
 /-- `useI` whose calls of `bump` are lowered by reference, as its interface passes them. -/
-def useR : ModSrcI := { useI with stubs := .cons (.ref (.mut .nil) () rfl) .nil }
+def useR : ModSrcI := useI
 
 /-- The signature that `libR`'s compile records for its export `bump`. -/
 def sgBump : Mod.Sig :=
@@ -61,9 +61,9 @@ def sgBump : Mod.Sig :=
 /-- The signatures that `useR` is compiled against: `bump`'s alone. -/
 def sigsBump (n : String) : Option Mod.Sig := if n = "bump" then some sgBump else none
 
-#guard (Mod.buildI {} libR fun _ => none).toOption.map (·.exports) == some [sgBump]
-#guard (do let l ← Mod.buildI {} libR fun _ => none; pure (Mod.sigsOf [l] "bump")).toOption == some (some sgBump)
-#guard (Mod.buildI {} useR sigsBump).toOption.map (·.imports) == some [sgBump]
+#guard (Mod.build {} libR fun _ => none).toOption.map (·.exports) == some [sgBump]
+#guard (do let l ← Mod.build {} libR fun _ => none; pure (Mod.sigsOf [l] "bump")).toOption == some (some sgBump)
+#guard (Mod.build {} useR sigsBump).toOption.map (·.imports) == some [sgBump]
 
 /-! ## Heap writes -/
 
@@ -277,10 +277,9 @@ theorem libR_export (P : Part) (ho : P.o = {}) (hx : sgBump ∈ P.out.exports) :
 /-- Every import of a successful build of `useR` against `sigsBump` is `sgBump`. The build
 compiled the unit of its front, whose imports are the signatures that `sigsBump` gives their names
 (`Mod.importSigs_name`), and `sigsBump` gives only `sgBump`. -/
-theorem useR_imports {out : Mod.Out} (hb : Mod.buildI {} useR sigsBump = .ok out) :
+theorem useR_imports {out : Mod.Out} (hb : Mod.build {} useR sigsBump = .ok out) :
     ∀ sg ∈ out.imports, sg = sgBump := by
-  obtain ⟨s, out₀, -, hc, rfl⟩ := Mod.buildI_run hb
-  simp only [useR, useI, List.isEmpty_nil, ite_true] at hc
+  obtain ⟨-, s, out₀, -, hc, -, rfl⟩ := Mod.build_run hb
   obtain ⟨imps, -, hI, -, himp, -⟩ := Mod.compile_ok hc
   intro sg hsg
   have h := Mod.importSigs_name hI (by simpa [Mod.Out.recordDecls, himp] using hsg)
@@ -294,7 +293,7 @@ theorem useR_imports {out : Mod.Out} (hb : Mod.buildI {} useR sigsBump = .ok out
 the import that meets `bump`'s postcondition and only appends events: the import meets `bump`'s
 interface (`ImpsIface`), has the shape of every signature of its name the part was compiled against
 (`ImpsShaped`) and only appends events (`ImpsExtend`). -/
-theorem useR_imps {out : Mod.Out} (hb : Mod.buildI {} useR sigsBump = .ok out) (P : Part)
+theorem useR_imps {out : Mod.Out} (hb : Mod.build {} useR sigsBump = .ok out) (P : Part)
     (hP : P.out = out) (ho : P.o = {}) (calleeSems : Oracle → FEnv (IfaceConv.sigs useR.imports))
     (hM : ∀ oracle, (calleeSems oracle).Meets useR.posts) :
     ImpsIface P.k [bumpExp] useR.imports calleeSems ∧ ImpsShaped P [bumpExp] ∧
@@ -320,7 +319,7 @@ theorem useR_imps {out : Mod.Out} (hb : Mod.buildI {} useR sigsBump = .ok out) (
 and only appends events (`linkSems_extends`), every premise of `ModuleSimI` holds for a part of
 `useR` built against `sigsBump`, with the machine `bump` as its import. The import names agree by the
 `#guard` above, which checks that the build imports `sgBump` alone. -/
-theorem useR_premises {out : Mod.Out} (hb : Mod.buildI {} useR sigsBump = .ok out) (P : Part)
+theorem useR_premises {out : Mod.Out} (hb : Mod.build {} useR sigsBump = .ok out) (P : Part)
     (hP : P.out = out) (ho : P.o = {}) :
     let calleeSems := linkSems linkSrc 1 (by decide)
     (∀ oracle, (calleeSems oracle).Meets useR.posts) ∧ (∀ oracle, (calleeSems oracle).Extends) ∧

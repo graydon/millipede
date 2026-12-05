@@ -8,7 +8,7 @@ public import Millipede.Top.ModFrontL
 /-!
 # What the body-free build gives of a module's functions
 
-The body-free build (`Mod.buildL`) compiles a module from its `ModSrcI` without reading any
+The body-free build (`Mod.build`) compiles a module from its `ModSrcI` without reading any
 imported body. Its front lowers a table of functions in which each import takes one of the first
 function numbers as the empty callee of a call by signature (`Flat.importFn`), and each member of
 the module's library that has a body follows: a member without a reference view as the function
@@ -18,7 +18,7 @@ compiled function, and `Mod.nameL` gives each member's function the member's sym
 and the object then run as for every module (`ModRun`).
 
 `BuildILayout` is the data of that table and `BuildIFacts` the facts about it and the part `P`
-that the compile gives. `Mod.buildL_buildIFacts` (Link/BuildLIFacts) proves them of every
+that the compile gives. `Mod.build_buildIFacts` (Link/BuildLIFacts) proves them of every
 successful build; the export proofs take them as a hypothesis. This file proves nothing.
 -/
 

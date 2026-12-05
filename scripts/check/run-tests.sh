@@ -53,33 +53,14 @@ stages=(
   "scripts/check/format-check.sh"   # the key-value server over format descriptions, both targets
   "scripts/check/format-check.sh --selftest"
   "scripts/targets/elfrel-check.sh --selftest"   # ELF relocatable objects: tools, system linkers, C (doc/phases/p5-elfrel.md)
-  "scripts/check/cext-check.sh"   # calls of C functions: modules for the system linker linked with C code by GNU ld and ld.lld
-  "scripts/check/refexport-check.sh"   # reference exports of a module compiled alone by Mod.build, called by C and by the root
-  "scripts/check/modbuild-check.sh"   # programs of modules compiled alone by Mod.build (Tests.Sep.C, three server modules with C), linked and run
-  "scripts/check/modbuild-check.sh --selftest"
-  "scripts/check/modsrci-check.sh"   # Tests.Sep.C's modules compiled by Mod.buildI from their imports' interfaces, linked and run
+  "scripts/check/modsrci-check.sh"   # Tests.Sep.C's modules emitted by #mp_emit_mod, compiled by Mod.build, linked and run
   "scripts/check/modsrci-check.sh --selftest"
-  "scripts/check/modsrcl-check.sh"   # modules compiled by Mod.buildL, every call by signature, linked and run
+  "scripts/check/modsrcl-check.sh"   # modules compiled by Mod.build, every call by signature, linked and run
   "scripts/check/modsrcl-check.sh --selftest"
-  "scripts/check/genmod-check.sh"   # instances of generic functions emitted in the defining module, called from other modules and from C
-  "scripts/check/genmod-check.sh --selftest"
-  "scripts/check/debug-check.sh"   # DWARF of a module object: llvm-dwarfdump --verify, gdb breaks at a source line and prints a struct field
-  "scripts/check/debug-check.sh"   # DWARF of a module object: llvm-dwarfdump --verify, gdb breaks at a source line, prints a struct field and steps through statements
-  "scripts/check/debug-check.sh --selftest"
-  "scripts/check/fp-check.sh"   # the x64 frame-pointer chain across three modules and C: an in-process walk and gdb's backtrace
-  "scripts/check/fp-check.sh --selftest"
-  "scripts/check/contract-check.sh"   # C calls compiled code with read-only and writable lent memory placed as the draft lent-memory contract allows
-  "scripts/check/contract-check.sh --selftest"
-  "scripts/check/build-check.sh"   # build units of three modules written by #mp_emit_mods, compiled and linked by mpc --build
+  "scripts/check/build-check.sh"   # build units of three modules written by ModUnit.writeAll, compiled and linked by mpc --build
   "scripts/check/build-check.sh --selftest"
   "scripts/check/scale-check.sh"   # 12,000 functions compiled by mpc --build within a bound on CPU time
   "scripts/check/scale-check.sh --selftest"
-  "scripts/check/modules-check.sh"   # a program of three modules compiled one at a time, rebuilt after edits, both targets
-  "scripts/check/modules-check.sh --selftest"
-  "scripts/check/a64-modules.sh"   # arm64 Linux module by module under qemu-aarch64 against x64: four programs as one module, Tests/Sep as three
-  "scripts/check/a64-modules.sh --selftest"
-  "scripts/check/httpd-check.sh"   # the HTTP server of Examples/Httpd against a reference, both targets
-  "scripts/check/httpd-check.sh --selftest"
 )
 other=(
   "scripts/targets/a64-cosim.sh"
@@ -97,13 +78,13 @@ if [ "${MP_ALL_TARGETS:-0}" = 1 ]; then
   stages+=("${other[@]}")
   extra=(MillipedeOther a64cosim)
 fi
-lake build Millipede differential cosim mpc Examples.Httpd.Image Tests.Elf Tests.X64 Tests.A64 \
+lake build Millipede differential cosim mpc Tests.Elf Tests.X64 Tests.A64 \
   Tests.RV64 Tests.RV64CoSim Tests.RV32 Tests.RV32CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 \
   Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.FormatKVSrv Tests.KVRefine \
-  Tests.FormatGenProg Tests.FormatPtSrv Tests.ElfRelEmit Tests.Scale Tests.Sep.C Tests.FramePtr \
+  Tests.FormatGenProg Tests.FormatPtSrv Tests.ElfRelEmit Tests.Scale Tests.Sep.C \
   "${extra[@]}" >/dev/null
 scripts/check/units.sh >/dev/null
-scripts/check/gen-images.sh format httpd
+scripts/check/gen-images.sh format
 export MP_BUILT=1
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT

@@ -60,6 +60,21 @@ def debugFile (u : DebugUnit) (addr : String → Option Nat) (text : Nat × Nat)
 
 end Millipede.Debug
 
+namespace Millipede
+
+/-- The object `b` appended to `a`: their sections in order, with the section numbers of `b`'s
+symbols and relocations moved past `a`'s sections. -/
+def Obj.append (a b : Obj) : Obj :=
+  let n := a.sections.length
+  { sections := a.sections ++ b.sections
+    symbols := a.symbols ++ b.symbols.map fun sy => { sy with sec := sy.sec + n }
+    relocs := a.relocs ++ b.relocs.map fun r => { r with sec := r.sec + n } }
+
+/-- The objects `os` concatenated into one relocatable object. -/
+def Obj.concat (os : List Obj) : Obj := os.foldl Obj.append ⟨[], [], []⟩
+
+end Millipede
+
 namespace Millipede.Mod
 
 /-- The configuration and the objects that `linkImage` links for the compiled modules `ms` on

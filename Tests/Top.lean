@@ -176,11 +176,6 @@ def narrowProg : Program where
 -- arm64 Linux has a module backend.
 #guard (Mod.Tgt.of? arm64Linux {}).isSome
 
-/-! ## The soundness theorem for the bytes built as one module -/
-
-example {b : ByteArray} (h : Mod.buildOne {} Examples.hello x64Linux = .ok b) :
-    SoundFor x64Linux Examples.hello b.data.toList :=
-  Examples.hello_buildOne_sound h
 
 #guard (Mod.buildOne {} Examples.PoolTally.prog x64Linux).toBool
 
@@ -234,11 +229,6 @@ def tallyLin (oracle : Oracle) : Option World := Except.toOption do
 -- The trace differs from that of another input.
 #guard tallyLin abcOracle != some ⟨Examples.PoolTally.prog.events oracle0 5, true⟩
 
-/-- The bytes of `pooltally` built as one module are sound for it, with no hypothesis beyond the
-build's output. -/
-theorem poolTally_sound {b : ByteArray} (hb : Mod.buildOne {} Examples.PoolTally.prog x64Linux = .ok b) :
-    SoundFor x64Linux Examples.PoolTally.prog b.data.toList :=
-  Mod.buildOne_sound_lib Examples.PoolTally.prog.compLib hb Examples.PoolTally.prog.safe
 
 /-! ## The build requires the borrow checker -/
 

@@ -28,21 +28,20 @@ if [ "$rc" -ne 0 ] || grep -q ': error' <<<"$out"; then
   echo "audit: #audit reported errors"; exit 1
 fi
 
-echo "-- headline theorems: soundness of module builds on x64 Linux, and their axioms --"
+echo "-- headline theorems: soundness of modules compiled by interface on x64 Linux, and their axioms --"
 # Each headline theorem exists, and depends only on propext, Classical.choice, Quot.sound and the
 # axioms `bv_decide` adds for encode/decode lemmas (`…._native.bv_decide.ax_…`).
 hl=$(mp_lean --stdin <<'LEAN' 2>&1
 import Millipede
 import MillipedeLink
-#print axioms Millipede.Mod.buildOne_sound
-#print axioms Millipede.Mod.buildOne_sound_lib
-#print axioms Millipede.Comp.X64.modules_sound_words
+#print axioms Millipede.Comp.X64.modulesI_sound
+#print axioms Millipede.ModUnit.build_eq
 LEAN
 ) && rc=0 || rc=$?
 if [ "$rc" -ne 0 ] || grep -q 'error' <<<"$hl"; then echo "$hl"; echo "audit: headline check failed"; exit 1; fi
 bad=$(tr ',[]' '\n\n\n' <<<"$hl" | sed -E 's/.*depends on axioms: *//; s/^ +//' | grep -vE '^$|^(propext|Classical\.choice|Quot\.sound)$|\._native\.bv_decide\.ax_[0-9_]+✝?$' || true)
 if [ -n "$bad" ]; then echo "$hl"; echo "audit: a headline depends on other axioms: $bad"; exit 1; fi
-echo "proved: Mod.buildOne_sound, Mod.buildOne_sound_lib (one module), Comp.X64.modules_sound_words (modules linked)"
+echo "proved: Comp.X64.modulesI_sound (modules linked, from BuildISim.Statement), ModUnit.build_eq (build units)"
 echo "  axioms: propext, Classical.choice, Quot.sound, bv_decide (encode/decode lemmas: $(grep -oE '[A-Za-z0-9_.]+\._native' <<<"$hl" | sed 's/\._native//' | sort -u | tr '\n' ' '))"
 
 echo "-- seeded translation bugs: \`mp.selftest.doMutant\` only in Tests/Differential/DoFuncs.lean --"

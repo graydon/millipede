@@ -1,28 +1,24 @@
 module
 
-public import Millipede.Link.SrcBound
+public import Millipede.Link.SrcConv
+public import Millipede.Link.SrcOpenProg
+public import Millipede.Link.SrcLock
+public import Millipede.Link.LinkShape
 
 @[expose] public section
 
 /-!
-# The stack bound of an export
+# The stack bound of a compiled function
 
-A compiled export declares as its stack its open bound `needsOpen`, which counts its function's
-frame, its data block and its deepest callee, and in which each call of an import counts the
-import's declared stack. `exportStack` proves `ExportStack.Statement`: this bound is within the
-stack that a Core call of the export's function charges with its own block, as
-`Exp.ownStackBytes` charges a call, when every import's declared stack is within the charge of its
-own Core function.
-
-The proof runs from the source to the module's code:
+A compiled function declares as its stack its open bound `needsOpen`, which counts its frame, its
+data block and its deepest callee, and in which each call of an import counts the import's declared
+stack. This file bounds that measure from the source to the module's code:
 - `Flat.lowerM_callBytesH`: the lowering keeps the Flat call measure in which a call of an import's
   name counts the import's stack (`Stmt.callBytesH`) within Core's stack measure with own data,
   when each hook is within its Core charge (`Exp.StackHooks`, from `Exp.stackHooks_of`).
 - `hoist_needsOpen_le` and `needsOpen_le_of_code`: a module function that renumbers into the hoisted
   code of a Flat statement has an open bound within its frame and block plus that statement's
   hooked measure.
-- `viewPre_needsOpen_le`: the export's bound before the passes is within its Core charge, from the
-  export's whole code in the program of added functions (`OpenProgFacts.whole`).
 - `needsOpen_le_of_shrinks` with `idOpsFn_shrinks`, `branch_shrinks`, `insert_shrinks` and
   `alloc_shrinks`: each pass keeps every function's bound, so `viewP_needsOpen_le` bounds the
   bound after the passes by the bound before them.
@@ -419,108 +415,6 @@ theorem calleeOf_frame_le (frameModel : FrameModel) {ps : List Ty} {r : Ty} (nam
   simp only [Flat.calleeOf, hwr, ↓reduceIte]
   simpa [Flat.slotsIn_paramLocs] using this
 
-/-- The open bound, before the passes, of a compiled export of a module of the driver's split
-compiled from a function `src.fn` with the facts `ExportCode` that returns words, and that calls by
-reference only names that added functions call so, is within the stack that a Core call of `src.fn`
-charges, block included, when each of the module's imports `I` declares a stack within its Core
-function's charge (`ImpsStack`).
-
-The export's function renumbers into `openProg`, where it is the hoisted body of `src.fn` with the
-frame of `calleeOf` and the block of `callFrame` (`OpenProgFacts.whole`, `OpenProgFacts.data`). Its
-bound is its frame and block plus the hooked call measure of that body (`hoist_needsOpen_le`), in
-which a call of an import counts the import's stack. The lowering keeps the hooked measure within
-the Core measure (`Flat.lowerM_callBytesH`), because every hooked callee is an import, whose stack
-is within its Core function's charge; the block is within Core's by `callFrame_data_le`. -/
-theorem viewPre_needsOpen_le {o : Compile.Options} {modOf : String → String} {top : String}
-    {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {src : ExportSrc} {j : Nat}
-    {sg : Mod.Sig} {I : List Imp}
-    (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (parts.map (·.s))) (hP : P ∈ parts)
-    (run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (code : ExportCode o modOf top extras p src.fn)
-    (hcoh : extras.Coh)
-    (hrefs : ∀ n ∈ src.fn.body.refCallees extras, ∃ g ∈ extras, n ∈ g.body.refCallees extras)
-    (hwr : src.fn.body.wordRet = true)
-    (hexp : P.out.exports[j]? = some sg) (hsrc : sg.name = src.fn.name) (hlen : I.length = P.base)
-    (hS : ImpsStack extras P.out.imports I) :
-    (needsOpen x64Linux.frameModel (impsBefore P.passes.maps I) P.viewPre).getD (P.base + j) 0 ≤
-      src.fn.coreStack x64Linux.frameModel := by
-  -- the driver's check of the module, and the export's function in `openProg`
-  obtain ⟨l, hl, hall⟩ := driverSplit_openChecked hsplit
-  have hck := hall P.s (List.mem_map_of_mem hP)
-  have F := openLower_prog hsplit hP run code hwr hexp hsrc hl hlen
-  have hJ : ImpsNamed (openProg extras l).funs (openImps (openRenOf modOf top o extras l P.s)
-      P.s.imports.length (Imp.ofList (impsBefore P.passes.maps I))) := Mod.openCheck_named hck.check _
-  obtain ⟨lfn, fs, hq, hA, hfr, hcode⟩ := F.whole
-  obtain ⟨lfn', hq2, hdat⟩ := F.data
-  rw [hq] at hq2; cases hq2
-  obtain ⟨vfn, hv⟩ := Option.isSome_iff_exists.1 (F.renum.exists_fn _ F.kept)
-  obtain ⟨n, hq'⟩ := F.renum.funs _ vfn F.kept hv
-  rw [hq] at hq'; cases hq'
-  have hle : (impsBefore P.passes.maps I).length ≤ P.base + j := by simp [impsBefore, hlen]
-  -- the bound is the frame and block plus the hooked measure of the export's body
-  have H := needsOpen_le_of_code F.renum x64Linux.frameModel
-    (hoist_needsOpen_le F.renum hJ x64Linux.frameModel (exportBody src.fn) fs 0 hA)
-    ⟨by simp [Lin.Instr.cStack], fun _ _ _ h => by cases h⟩ F.kept hv hle hcode
-  -- every hooked callee is an import, whose stack is within its Core function's charge
-  have hooked : ∀ (name : String) (st : Nat),
-      hookStacks (openProg extras l).funs (openImps (openRenOf modOf top o extras l P.s)
-        P.s.imports.length (Imp.ofList (impsBefore P.passes.maps I))) name = some st →
-      ∃ f, extras.get? name = some f ∧ st ≤ f.coreStack x64Linux.frameModel := by
-    intro name st hst
-    simp only [hookStacks, Option.map_eq_some_iff] at hst
-    obtain ⟨im', hc, rfl⟩ := hst
-    obtain ⟨g, fn, hg, hIg, hfn, hname⟩ := openCalleeImps_some hc
-    simp only at hname
-    obtain ⟨fn', hfn', hnm', -⟩ := Mod.openCheck_import hck.check hg
-    unfold openRenOf at hfn; change (openFuns extras l)[_]? = some fn at hfn
-    rw [hfn] at hfn'; cases hfn'
-    have hb : g < P.out.imports.length := by rw [run.base]; exact hg
-    obtain ⟨sg', hsg⟩ : ∃ sg', P.out.imports[g]? = some sg' := ⟨_, List.getElem?_eq_getElem hb⟩
-    have hsn : sg'.name = P.s.imports.getD g "" := by
-      rw [← run.names, List.getD_eq_getElem?_getD, List.getElem?_map, hsg]; rfl
-    simp only [Imp.ofList_apply, impsBefore, List.getElem?_mapIdx, Option.map_eq_some_iff] at hIg
-    obtain ⟨im, hig, rfl⟩ := hIg
-    obtain ⟨f, hf, hst⟩ := hS g im sg' hig hsg
-    refine ⟨f, by rw [← hname, hnm', ← hsn]; exact hf, ?_⟩
-    simpa [Imp.before, ImpStack] using hst
-  -- no callee of a call with reference arguments is hooked, by the check
-  have refs : ∀ f ∈ extras, ∀ name ∈ f.body.refCallees extras,
-      hookStacks (openProg extras l).funs (openImps (openRenOf modOf top o extras l P.s)
-        P.s.imports.length (Imp.ofList (impsBefore P.passes.maps I))) name = none := by
-    intro f hf name hn
-    cases hc : hookStacks (openProg extras l).funs (openImps (openRenOf modOf top o extras l P.s)
-        P.s.imports.length (Imp.ofList (impsBefore P.passes.maps I))) name with
-    | none => rfl
-    | some st =>
-      exfalso
-      simp only [hookStacks, Option.map_eq_some_iff] at hc
-      obtain ⟨im', hc, -⟩ := hc
-      obtain ⟨g, fn, hg, -, hfn, hname⟩ := openCalleeImps_some hc
-      simp only at hname
-      obtain ⟨fn', hfn', -, hnr⟩ := Mod.openCheck_import hck.check hg
-      unfold openRenOf at hfn; change (openFuns extras l)[_]? = some fn at hfn
-      rw [hfn] at hfn'; cases hfn'
-      exact hnr (by rw [hname]; exact List.mem_flatMap.2 ⟨f, hf, hn⟩)
-  have hhook := Exp.stackHooks_of hcoh hooked refs src.fn.body code.coh
-    fun n hn => let ⟨g, hg, hn'⟩ := hrefs n hn; refs g hg n hn'
-  -- the frame, the block and the body's measure are each within Core's charge
-  have hfm := calleeOf_frame_le x64Linux.frameModel src.fn.name src.fn.body hwr
-  have hdl := Flat.callFrame_data_le src.fn.body
-  have hlow : Stmt.callBytesH x64Linux.frameModel _ (Flat.lowerM src.fn.body
-      (.word (Flat.callFrame src.fn.body).firstFree) (Flat.calleeCode src.fn.body)) ≤ _ :=
-    Flat.lowerM_callBytesH x64Linux.frameModel _ src.fn.body hhook _ _ _ _
-  have hE : exportBody src.fn = .seq (.block Flat.BP) (Flat.lowerM src.fn.body
-      (.word (Flat.callFrame src.fn.body).firstFree) (Flat.calleeCode src.fn.body)) := by
-    simp only [exportBody, Flat.calleeOf, hwr, ↓reduceIte]
-  change vfn.frame = _ at hfr
-  change vfn.data = _ at hdat
-  rw [← hdat] at hdl
-  rw [hE] at H
-  rw [Lin.Fn.dataW, hfr, Stmt.callBytesH] at H
-  have h0 : ∀ hooks, Stmt.callBytesH x64Linux.frameModel hooks (.block Flat.BP) = 0 := fun _ => rfl
-  rw [h0] at H
-  unfold FnDef.coreStack
-  omega
-
 /-! ## The passes keep the open bound -/
 
 /-- A pass that rewrites function `fn` into `fn'` makes its frame cost no more under `frameModel'`
@@ -724,68 +618,5 @@ theorem viewP_needsOpen_le {P : Part} (run : ModRun (x64Tgt P.o) P.o P.s P.out P
           subst hf'; exact idOpsFn_shrinks x64Linux.frameModel fn) _
     · exact Nat.le_refl _
   omega
-
-/-- Every compiled export with a slot-word source, whose module's imports declare stacks within
-their Core functions' charges, declares a stack within its own Core function's charge
-(`ExportStack.Statement`). The declared stack is the export's open bound after the passes, a whole
-number of words (`needsOpen_words`), which is at most its bound before them (`viewP_needsOpen_le`),
-which is within the Core charge (`viewPre_needsOpen_le`). -/
-theorem exportStack : ExportStack.Statement := by
-  intro x k src entry imps fn hx hslot hlen hS hfn
-  have hI : (imps.map (Export.imp x.part.k)).length = x.part.base := by simp [hlen]
-  -- the declared stack is the open bound after the passes, a whole number of words
-  have hI8 : ∀ im ∈ imps.map (Export.imp x.part.k), 8 ∣ im.stack := by
-    simp only [List.mem_map]
-    rintro _ ⟨e, -, rfl⟩
-    exact Export.imp_stack_dvd _ e
-  have hfv : (viewP x.part.out x.part.passes).funs[x.part.base + x.j]? = some fn := by
-    simp only [viewP]; rw [view_get]
-    split
-    · exact absurd ‹_› (Nat.not_lt.2 (Nat.le_add_right _ _))
-    · simpa using hfn
-  obtain ⟨w, hw⟩ := needsOpen_words (Compile.x64K x.part.o) (Compile.x64C x.part.o) hI8
-    (by rw [hI]; exact Nat.le_add_right _ _) hfv
-  -- after the passes within before them, which is within the Core charge
-  have h1 := viewP_needsOpen_le hx.run hI hfn
-  have h2 := viewPre_needsOpen_le (I := imps.map (Export.imp x.part.k)) hx.split hx.mem hx.run hx.code
-    hx.coh hx.source.refs hslot.wordRet hx.exp hx.name hI hS
-  rw [needsOpen_impsBefore] at h2
-  have hw' : (needsOpen x.part.frameModel (imps.map (Export.imp x.part.k))
-      (viewP x.part.out x.part.passes)).getD (x.part.base + x.j) 0 = 8 * (w + 1) := hw
-  unfold ImpStack
-  simp only [Export.imp, Part.exp, Part.sig]
-  rw [hw']
-  rw [hw'] at h1
-  omega
-
-/-- In a link whose imports resolve to earlier modules' exports with sources (`SrcLink`), every
-module's imports declare stacks within the Core charges of the functions they compile, so the
-stack bound of each module's source covers its calls of imports, given `ExportStack.Statement`,
-which `exportStack` proves, and `ExportRefines.Statement`, which `exportRefines` proves.
-
-The proof is by induction over link order. An import resolves to an earlier module's export, whose
-own imports meet the bound by the induction, so `ExportStack.Statement` bounds the export's declared
-stack by its function's charge, which is within the charge of the importer's function it refines. -/
-theorem SrcLink.impsStack (hstack : ExportStack.Statement) (hR : ExportRefines.Statement)
-    {ms : List (Part × List Export)}
-    {extrasOf : Nat → FnTable} (L : SrcLink ms extrasOf) :
-    ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
-      ImpsStack (extrasOf m) P.out.imports (imps.map (Export.imp P.k)) := by
-  intro m
-  induction m using Nat.strongRecOn with
-  | _ m IH =>
-  intro P imps hm g im sg him hsg
-  simp only [List.getElem?_map, Option.map_eq_some_iff] at him
-  obtain ⟨e, he, rfl⟩ := him
-  obtain ⟨l, ok⟩ := L.resolves m P imps hm g e sg he hsg
-  -- the exporter's imports meet the bound, earlier in link order
-  have hS := IH l.m (L.before hm hsg ok) l.site.part l.imps ok.get
-  rw [← ok.extras] at hS
-  -- the importer's function, which the export's function refines, charges at least its stack
-  obtain ⟨f, hf, R⟩ := ok.refines hR
-  refine ⟨f, hf, ?_⟩
-  rw [ok.exp]
-  exact Nat.le_trans (hstack l.site P.k l.src sg.entry l.imps l.fn ok.site ok.words.slot
-    (L.len l.m _ _ ok.get) hS ok.fn) R.stack
 
 end Millipede.Comp.X64

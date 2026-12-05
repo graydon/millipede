@@ -2,12 +2,12 @@ module
 
 public import Millipede.Lib.Bump
 public import Millipede.Top.BuildOne
-public import Millipede.Top.BuildSound
-public import Millipede.Meta.Emit
+public import Millipede.Top.BuildOne
+public import Millipede.Meta.EmitUnit
 meta import Millipede.Lib.Bump
 meta import Millipede.Top.BuildOne
-meta import Millipede.Top.BuildSound
-meta import Millipede.Meta.Emit
+meta import Millipede.Top.BuildOne
+meta import Millipede.Meta.EmitUnit
 -- `outside8` is checked by evaluating the bump arena's operations, which have no `wf` theorem.
 import all Millipede.Lib.Bump
 
@@ -291,11 +291,6 @@ mp def gStep4 (r : &mut (GBump UInt64 4 × UInt64)) requires GBump.Inv UInt64 4 
 mp program gProg4 (root : GBump UInt64 4 × UInt64) init gInit4 step gStep4
   invariant (fun r => GBump.Inv UInt64 4 r.1)
 
-/-- The bytes of the program over the generic bump allocator, built as one module, are sound for
-it: the soundness theorem applies to the instance as it is. -/
-theorem gProg_sound {b : ByteArray} (hb : Mod.buildOne {} gProg x64Linux = .ok b) :
-    SoundFor x64Linux gProg b.data.toList :=
-  Mod.buildOne_sound_lib gProg.compLib hb gProg.safe
 
 /-! ### Inference from the context -/
 

@@ -31,7 +31,7 @@ mode="${1:-}"
 RUN_RV64="$QEMU_RV64"
 OUT=.lake/bench
 MPC="${MPC:-.lake/build/bin/mpc}"
-PROGS="${BENCH_PROGS:-upper revchunks frame kvsrv httpd}"
+PROGS="${BENCH_PROGS:-upper revchunks frame kvsrv}"
 ARCHS="${BENCH_ARCHS:-x64 arm64 rv64}"
 if [ "$mode" = --selftest ]; then PROGS=upper; ARCHS=x64; fi
 mkdir -p "$OUT/mp" "$OUT/c" "$OUT/run" "$OUT/cnt"

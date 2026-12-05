@@ -69,8 +69,8 @@ def scaleN : Nat := 12000
 #guard_msgs in
 #eval show IO Bool from do
   -- the program as one build unit, without Core passes
-  let .ok 1 ← ModUnit.writeAll { opt := Opt.Config.none } ".lake/test-scale-units" (treeProg scaleN)
-      [ModUnit.oneSrc "main" (treeProg scaleN)] ("treeProg", "timing") [] | return false
+  let .ok 1 ← ModUnit.writeAll { opt := Opt.Config.none } ".lake/test-scale-units"
+      [ModSrcI.ofProgram "main" (treeProg scaleN)] ("treeProg", "timing") [] | return false
   IO.FS.writeFile ".lake/test-scale.expect" s!"{(treeVal scaleN 64 1 0).toNat % 256}\n"
   -- every function of the tree is a distinct function of the lowered program
   return match Compile.lowerAt (treeProg scaleN) with

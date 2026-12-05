@@ -7,14 +7,14 @@ public import Millipede.Top.ModFrontI
 /-!
 # The compiler of one module, lowering its library by signature
 
-`Mod.buildL` compiles one module from a `ModSrcI` and from the signatures that the earlier modules'
+`Mod.build` compiles one module from a `ModSrcI` and from the signatures that the earlier modules'
 compiles recorded for their exports, without reading any body of another module. Every call, of an
 own member or of an import, is lowered by the callee's signature and convention (`callSigCode`, and
 for a call with reference arguments its sibling in `Flat.lowerMA`), and every own member of the
 module's library is compiled once, as a function whose entry and result follow the convention its
 types give it.
 
-`Mod.frontL` is the part before the backend. It first optimises the library and the root with the
+`Mod.front` is the part before the backend. It first optimises the library and the root with the
 local Core passes (`ModSrcI.optimize` at `Mod.libOptL`), which inline no call, and compiles the source module when the optimised one is refused.
 It then builds the table of the module's functions in four steps. The empty callee of each import
 (`Flat.importFn`) takes the first numbers. Each own member follows in definition order: a member
@@ -30,18 +30,18 @@ The front refuses a module that declares C functions, a root module that exports
 functions or imports share a name, an export whose interface names another member or records another
 convention than the member's types give, an export that may leave padding in its caller's memory
 that no exit store zeroes, a term outside the lowered fragment, and a table in which a call of an
-import is lowered at another signature than its interface's. `Mod.buildL` also refuses an import whose
+import is lowered at another signature than its interface's. `Mod.build` also refuses an import whose
 recorded signature has another convention than its interface or more stack than its ceiling
 (`ModSrcI.firstSigOff`) and an export that another module could not call because its bound is not
 certified or it returns more than two words (`Mod.exportCallable`).
 
 ## Theorem map
 
-`Mod.buildL_run` says what a successful build ran: the front of the optimised or the source module
-(`Mod.frontL_ok`), then `Mod.compile`, whose exports passed `Mod.exportCallable`. `Mod.frontLOf_shape` is the inversion of a successful front: the
+`Mod.build_run` says what a successful build ran: the front of the optimised or the source module
+(`Mod.front_ok`), then `Mod.compile`, whose exports passed `Mod.exportCallable`. `Mod.frontOf_shape` is the inversion of a successful front: the
 unit's functions are the resolved table without the imports' callees, its imports are the interfaces'
 names, the table begins with the imports' callees, and each own member's function is the one its
-compile step made. `Mod.frontL_top` says that a module with a root program keeps the entry function.
+compile step made. `Mod.front_top` says that a module with a root program keeps the entry function.
 -/
 
 namespace Millipede
@@ -254,8 +254,8 @@ def exportOk (m : ModSrcI) (e : ExportI m.ownSigs) : Bool :=
     | some v => v.outs.all referentCanon && resultCanon v.ret
     | none => resultCanon e.conv.decl.fsig.ret
 
-/-- The unit of module `m` before the backend, without the Core passes (`Mod.frontL` adds them). -/
-def frontLOf (m : ModSrcI) : Except String Src := do
+/-- The unit of module `m` before the backend, without the Core passes (`Mod.front` adds them). -/
+def frontOf (m : ModSrcI) : Except String Src := do
   unless m.cImports.isEmpty do
     throw s!"module {m.name}: it declares C functions, which this build does not compile"
   if m.root.isSome && !m.exports.isEmpty then
@@ -280,12 +280,12 @@ def frontLOf (m : ModSrcI) : Except String Src := do
 x64 cost model, without inlining. A call of an own member stays a call, as a call of an import does. -/
 def libOptL (o : Compile.Options) : Opt.LibOpt := { libOpt o with inline := false }
 
-/-- The unit of module `m` before the backend, under options `o`: `Mod.frontLOf` of the module
+/-- The unit of module `m` before the backend, under options `o`: `Mod.frontOf` of the module
 optimised by `Mod.libOptL o`, or of the source module when that refuses the optimised one. -/
-def frontL (o : Compile.Options) (m : ModSrcI) : Except String Src :=
-  match frontLOf (m.optimize (libOptL o)) with
+def front (o : Compile.Options) (m : ModSrcI) : Except String Src :=
+  match frontOf (m.optimize (libOptL o)) with
   | .ok s => .ok s
-  | .error _ => frontLOf m
+  | .error _ => frontOf m
 
 /-- Whether the compiled signature `sg` may be called from another module when it carries the name
 of one of the exports of `m`: its bound is certified and it returns at most two words. -/
@@ -295,26 +295,26 @@ def exportCallable (m : ModSrcI) (sg : Sig) : Bool :=
 /-- The compiler of one module for x64 Linux that lowers its library by signature: from options `o`,
 the module's source `m` and the signatures `sigs` of the functions that earlier modules export, it
 refuses an import whose signature has another convention than its interface or more stack than its
-interface's ceiling, compiles the unit that `Mod.frontL` gives with `Mod.compile`, refuses an export
+interface's ceiling, compiles the unit that `Mod.front` gives with `Mod.compile`, refuses an export
 that another module could not call (`Mod.exportCallable`) and records the declarations `m.decls` in
 the output. -/
-def buildL (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String Out := do
+def build (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String Out := do
   if let some n := m.firstSigOff sigs then
     throw s!"module {m.name}: the signature of import {n} records another convention or more stack than its interface"
-  let s ← frontL o m
+  let s ← front o m
   let out ← compile (x64Tgt o) o s sigs
   unless out.exports.all (exportCallable m) do
     throw s!"module {m.name}: an export has no certified bound or returns more than two words"
   pure (out.recordDecls m.decls)
 
-/-- The modules `ms` compiled in order by `Mod.buildL` under options `o`, each against the
+/-- The modules `ms` compiled in order by `Mod.build` under options `o`, each against the
 signatures that the modules before it export, or the first refusal. -/
-def buildAllL (o : Compile.Options) (ms : List ModSrcI) : Except String (List Out) :=
-  ms.foldlM (fun outs m => do pure (outs ++ [← buildL o m (sigsOf outs)])) []
+def buildAll (o : Compile.Options) (ms : List ModSrcI) : Except String (List Out) :=
+  ms.foldlM (fun outs m => do pure (outs ++ [← build o m (sigsOf outs)])) []
 
-/-- What a successful `Mod.frontLOf` of module `m` gives as the unit `s`, from the table `tab` of
+/-- What a successful `Mod.frontOf` of module `m` gives as the unit `s`, from the table `tab` of
 `Mod.tableL` (proof-only evidence). -/
-structure FrontLShape (m : ModSrcI) (s : Src) (tab : TableL) : Prop where
+structure FrontShape (m : ModSrcI) (s : Src) (tab : TableL) : Prop where
   /-- the table is the module's -/
   table : tableL m = .ok tab
   /-- the module declares no C function -/
@@ -339,9 +339,9 @@ structure FrontLShape (m : ModSrcI) (s : Src) (tab : TableL) : Prop where
   /-- the unit records for each own member's symbol the convention of its call target -/
   convs : s.convs = tab.members.map fun (n, _) => (n, ((m.targetsL.find? (·.sym == n)).map (·.conv)).getD {})
 
-/-- A successful `Mod.frontLOf` is the unit of its table, after its checks passed (`FrontLShape`). -/
-theorem frontLOf_shape {m : ModSrcI} {s : Src} (h : frontLOf m = .ok s) : ∃ tab, FrontLShape m s tab := by
-  unfold frontLOf at h
+/-- A successful `Mod.frontOf` is the unit of its table, after its checks passed (`FrontShape`). -/
+theorem frontOf_shape {m : ModSrcI} {s : Src} (h : frontOf m = .ok s) : ∃ tab, FrontShape m s tab := by
+  unfold frontOf at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   -- the checks before the table pass
   have hc : m.cImports.isEmpty = true := by
@@ -382,22 +382,22 @@ theorem frontLOf_shape {m : ModSrcI} {s : Src} (h : frontLOf m = .ok s) : ∃ ta
       | cons e es => simp [hx, h'] at hr
     · cases h
 
-/-- A successful `Mod.frontL` is `Mod.frontLOf` of the module optimised by `Mod.libOptL o` or of
+/-- A successful `Mod.front` is `Mod.frontOf` of the module optimised by `Mod.libOptL o` or of
 the source module, either of which has the source's meaning (`ModSrcI.optimize_sem`). -/
-theorem frontL_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : frontL o m = .ok s) :
-    ∃ m', (m' = m.optimize (libOptL o) ∨ m' = m) ∧ frontLOf m' = .ok s := by
-  unfold frontL at h
+theorem front_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : front o m = .ok s) :
+    ∃ m', (m' = m.optimize (libOptL o) ∨ m' = m) ∧ frontOf m' = .ok s := by
+  unfold front at h
   split at h
   · rename_i h'; cases h; exact ⟨_, .inl rfl, h'⟩
   · exact ⟨m, .inr rfl, h⟩
 
 /-- A successful build compiled the unit of a successful front with `Mod.compile` and recorded the
 module's declarations in the compile's output. -/
-theorem buildL_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Sig} {out : Out}
-    (h : buildL o m sigs = .ok out) : m.firstSigOff sigs = none ∧ ∃ s out₀, frontL o m = .ok s ∧
+theorem build_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Sig} {out : Out}
+    (h : build o m sigs = .ok out) : m.firstSigOff sigs = none ∧ ∃ s out₀, front o m = .ok s ∧
       compile (x64Tgt o) o s sigs = .ok out₀ ∧ out₀.exports.all (exportCallable m) = true ∧
       out = out₀.recordDecls m.decls := by
-  unfold buildL at h
+  unfold build at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   split at h; · cases h
   rename_i hs
@@ -406,7 +406,7 @@ theorem buildL_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option
     · rfl
     · exact (hs _ hs').elim
   refine ⟨hs0, ?_⟩
-  cases hf : frontL o m with
+  cases hf : front o m with
   | error e => simp [hf] at h
   | ok s =>
     simp only [hf] at h
@@ -420,11 +420,11 @@ theorem buildL_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option
       · cases h
 
 /-- A module with a root program that passed the front keeps the entry function in its unit. -/
-theorem frontL_top {o : Compile.Options} {m : ModSrcI} {s : Src} (h : frontL o m = .ok s)
+theorem front_top {o : Compile.Options} {m : ModSrcI} {s : Src} (h : front o m = .ok s)
     (hr : m.root.isSome = true) : s.top.isSome = true := by
-  obtain ⟨m', hm', hf⟩ := frontL_ok h
+  obtain ⟨m', hm', hf⟩ := front_ok h
   have hr' : m'.root.isSome = true := by rcases hm' with rfl | rfl <;> simp [ModSrcI.optimize, hr]
-  obtain ⟨tab, F⟩ := frontLOf_shape hf
+  obtain ⟨tab, F⟩ := frontOf_shape hf
   obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 hr'
   have ht := F.table
   unfold tableL at ht

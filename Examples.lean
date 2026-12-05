@@ -13,7 +13,6 @@ public import Examples.Httpd.Content
 public import Examples.Httpd.Response
 public import Examples.Httpd.Server
 public import Examples.Httpd.Main
-public import Examples.Httpd.Image
 public import Examples.Httpd.ScanCheck
 public import Examples.Httpd.Flow
 public import Examples.Httpd.Policy

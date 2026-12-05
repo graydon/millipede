@@ -35,9 +35,6 @@ than computed from a body.
 - `ImpIface.mono`: larger bounds keep the contract.
 - `IfaceDecl.Implies.charge`: the exporter's declared charge is within the importer's, which with
   `ImpIface.transport` carries an export's machine contract to its importer's declared bounds.
-- `ImpSrcC.toIface`: an import that meets the contract of a Core function's body (`ImpSrcC`) meets
-  the contract of that function's interface with the body's meaning, when the interface has the
-  function's types and convention and the function's obligations follow from its precondition.
 -/
 
 namespace Millipede.IfaceConv
@@ -291,54 +288,5 @@ def ExportConv.iface (x : ExportConv)
     (conv : SigConv) : IfaceConv :=
   ⟨⟨x.src.fn.name, ⟨x.src.fn.params, x.src.fn.ret, x.src.requires⟩, post, conv, decl, none, none, 0, 0⟩,
     x.res, x.outs, x.split, x.src.kinds.map ParamKind.isMut⟩
-
-/-- An import that meets the contract of a Core function's body (`ImpSrcC`) meets the contract of
-the function's interface, with the body's meaning and with the body's steps bounded by `cost`, when
-the interface's convention has the function's kinds and result way and the function's obligations
-follow from its precondition (`ReqSafe`), and when the import only appends events. The entries of the two contracts are the same once the
-precondition gives the body's safety, so each field is read across. -/
-theorem ImpSrcC.toIface {k : Nat} {x : ExportConv} {im : Imp} (h : ImpSrcC k x im)
-    (hreq : x.src.ReqSafe) {post : Env x.src.fn.params → World → x.src.fn.ret.carrier × World → Prop}
-    {decl : Mod.Decl} {conv : SigConv} (hk : conv.kinds = x.src.kinds) (hr : conv.ret = x.way)
-    (hext : ∀ oracle vs h (w : World), w.halted = false → im.pre oracle vs h w →
-      w.events <+: (im.mean oracle vs h w).world.events)
-    {cost : Nat} (hcost : ∀ oracle (env : Env x.src.fn.params) w,
-      (x.src.fn.body.exec oracle .nil Millipede.X64.costModel .nil (Hb.of !x.outs.isEmpty) env w).steps ≤ cost) :
-    ImpIface k (x.iface post decl conv) (fun oracle env w => x.src.fn.body.denote oracle .nil env w)
-      (.const cost) im.stack im := by
-  -- the interface's words, arguments and lent ranges are the export's
-  have hw : (x.iface post decl conv).words = x.src.words := by
-    simp only [IfaceConv.words, ExportConv.iface, IfaceConv.kinds, hk, ExportSrc.words]
-  have hc : ∀ ws rp, (x.iface post decl conv).cArgs ws rp = x.cArgs ws rp := by
-    intro ws rp; simp only [IfaceConv.cArgs, ExportConv.cArgs, ExportConv.iface, IfaceConv.way,
-      IfaceConv.kinds, hk, hr]; cases x.way <;> rfl
-  have hl : ∀ ws rp, (x.iface post decl conv).lent ws rp = x.lent ws rp := by
-    intro ws rp; simp only [IfaceConv.lent, ExportConv.lent, IfaceConv.resRange, ExportConv.resRange,
-      ExportConv.iface, IfaceConv.way, IfaceConv.kinds, IfaceConv.params, hk, hr]; cases x.way <;> rfl
-  -- an entry of the interface's contract is an entry of the body's
-  have entry : ∀ oracle ws rp hp w vs env, IfaceEntry k (x.iface post decl conv) ws rp hp vs env →
-      ConvEntry k x oracle ws rp hp w vs env := by
-    intro oracle ws rp hp w vs env e
-    have hd := e.denotes
-    rw [hw] at hd
-    simp only [ExportConv.iface, IfaceConv.kinds, IfaceConv.params, hk] at hd
-    exact ⟨hc ws rp ▸ e.args, hd, by rw [← hw, ← hl]; exact e.disjoint,
-      by rw [← hw, ← hl]; exact e.noWrap, by rw [← hr]; exact e.resAligned,
-      hreq oracle env w e.req⟩
-  refine ⟨fun oracle ws rp hp w vs env e => ?_, fun oracle ws rp hp w vs env e hwr => ?_,
-    fun oracle ws rp hp w vs env e => Nat.le_trans (h.cost oracle ws rp hp w vs env
-      (entry oracle ws rp hp w vs env e)) (Nat.le_min.2 ⟨hcost oracle env w, hcost oracle env w⟩), Nat.le_refl _,
-    hext⟩
-  · have E := entry oracle ws rp hp w vs env e
-    exact h.pre oracle ws rp hp w vs ⟨⟨env, E.denotes, E.safe⟩, E.disjoint, E.noWrap, E.resAligned⟩ E.args
-  · have a := h.core oracle ws rp hp w vs env (entry oracle ws rp hp w vs env e) hwr
-    rw [hw]
-    refine ⟨a.world, fun hh => ?_, fun hh => ?_, fun hh => ?_⟩
-    · have := a.rets hh
-      simp only [IfaceConv.RetAt, ExportConv.RetAt, ExportConv.iface, IfaceConv.way, hr] at this ⊢
-      exact this
-    · simpa [ExportConv.iface, IfaceConv.outKinds, IfaceConv.kinds, IfaceConv.params, hk, IfaceConv.maskKinds_isMut]
-        using a.writes hh
-    · rw [hl]; exact a.keeps hh
 
 end Millipede.Comp.X64

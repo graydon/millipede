@@ -1,28 +1,30 @@
 module
 
-public import Millipede.Meta.EmitMods
+public import Millipede.Meta.EmitUnit
+public import Millipede.Meta.EmitMod
 public import Millipede.Top.Examples
 public import Millipede.Top.BuildOne
-public import Tests.Sep.B
-meta import Millipede.Meta.EmitMods
+public import Tests.EmitModSep
+meta import Millipede.Meta.EmitUnit
+meta import Millipede.Meta.EmitMod
 meta import Millipede.Top.Examples
 meta import Millipede.Top.BuildOne
-meta import Tests.Sep.B
+meta import Tests.EmitModSep
 
 @[expose] public section
 
 /-!
 # Build units
 
-`#mp_emit_mods` writes one build unit per module of a program, and `mpc --build` compiles the
+`ModUnit.writeAll` writes one build unit per module of a program, and `mpc --build` compiles the
 units in order and links them. The program `mbProg` here calls `blend` of the Lean module
-`Tests.Sep.B`, which calls `mix`, `twist` and `addN` of `Tests.Sep.A`, so it has three modules.
-The suite writes its units to `.lake/test-modbuild`, builds them from the files in process and
-requires the bytes of `Mod.buildAll` on the module sources, linked, and writes those bytes to
-`.lake/test-modbuild.ref`. `scripts/check/build-check.sh` requires `mpc --build` to write the same
-bytes and runs them. One-module units of `pooltally` give the bytes of `Mod.buildOne`. The
-command refuses a program without a safety proof, and building the units in the wrong order is
-refused because an import has no signature yet.
+`Tests.Sep.B`, which calls `mix`, `twist` and `addN` of `Tests.Sep.A`, so it has three modules,
+whose sources `#mp_emit_mod` declares, those of `Tests.Sep.A` and `Tests.Sep.B` in Tests/EmitModSep.lean. The suite writes their units to `.lake/test-modbuild`,
+builds them from the files in process and requires the bytes of `Mod.buildAll` on the module
+sources, linked, and writes those bytes to `.lake/test-modbuild.ref`.
+`scripts/check/build-check.sh` requires `mpc --build` to write the same bytes and runs them. The
+one-module unit of `pooltally` that `#mp_emit_unit` writes gives the bytes of `Mod.buildLib`, and
+building the units in the wrong order is refused because an import has no signature yet.
 -/
 
 namespace Millipede.Tests.ModBuild
@@ -46,11 +48,16 @@ mp program mbProg (root : UInt64) init mbInit step mbStep
 
 /-! ## Units of three modules -/
 
-/-- info: declared the sources of 3 modules of `Millipede.Tests.ModBuild.mbProg` and `Millipede.Tests.ModBuild.mbProg.modSrcs_resolved` and `Millipede.Tests.ModBuild.mbProg.modSrcs_built`
----
-info: wrote 3 build units to .lake/test-modbuild; safety: `Millipede.Tests.ModBuild.mbProg.safe` -/
+#guard_msgs (drop info) in
+#mp_emit_mod ".lake/test-modbuild-ifaces"
+
+/-- The sources of the program's three modules, in the order of their imports. -/
+def srcs : List ModSrcI := [Tests.Sep.A.modSrcI, Tests.Sep.B.modSrcI, Tests.ModBuild.modSrcI]
+
+/-- info: Except.ok 3 -/
 #guard_msgs in
-#mp_emit_mods mbProg ".lake/test-modbuild"
+#eval ModUnit.writeAll {} ".lake/test-modbuild" srcs
+  ("Millipede.Tests.ModBuild.mbProg", "") ["Millipede.Tests.ModBuild.mbProg.safe"]
 
 /-- The exit status of the program, computed in Lean: `blend 3 + mix 1`, where `addN (n := 3) 0`
 is 3. -/
@@ -71,7 +78,7 @@ def readUnits (dir : String) : IO (Except String (List ModUnit)) := do
 
 /-- The image of the program's module sources compiled by `Mod.buildAll` and linked, in process. -/
 def refImage : Except String (List UInt8) := do
-  Mod.link (Mod.x64Tgt {}) (← Mod.buildAll {} mbProg.modSrcs)
+  Mod.link (Mod.x64Tgt {}) (← Mod.buildAll {} srcs)
 
 /-- The image that the units read from `dir` build and link to, as `mpc --build` builds them. -/
 def unitImage (dir : String) : IO (Except String (List UInt8)) := do
@@ -79,16 +86,14 @@ def unitImage (dir : String) : IO (Except String (List UInt8)) := do
   | .error e => return .error e
   | .ok us => return do
     let outs ← ModUnit.buildAll {} us
-    match ← ModUnit.link {} us outs with
-    | .image bs => pure bs
-    | .object _ => throw "an object"
+    ModUnit.link {} us outs
 
 -- The units are the three modules in the order of compilation, each with its imports, and the root
 -- module comes last.
-/-- info: Except.ok [("Tests.Sep.A", 0), ("Tests.Sep.B", 3), ("Tests.ModBuild", 2)] -/
+/-- info: Except.ok [("Tests.Sep.A", 0), ("Tests.Sep.B", 2), ("Tests.ModBuild", 2)] -/
 #guard_msgs in
 #eval show IO _ from do
-  return (← readUnits ".lake/test-modbuild").map (·.map fun u => (u.name, u.blocks.length))
+  return (← readUnits ".lake/test-modbuild").map (·.map fun u => (u.name, u.imports.length))
 
 -- The units read from the files build the bytes of `Mod.buildAll` on the sources, which are
 -- written, with the exit status, for scripts/check/build-check.sh.
@@ -109,17 +114,16 @@ def unitImage (dir : String) : IO (Except String (List UInt8)) := do
 
 /-! ## One module -/
 
-set_option mp.emit.oneModule true in
 /-- info: wrote 1 build units to .lake/test-modbuild-pool; safety: `Millipede.Examples.PoolTally.prog.safe` -/
 #guard_msgs in
-#mp_emit_mods Examples.PoolTally.prog ".lake/test-modbuild-pool"
+#mp_emit_unit Examples.PoolTally.prog ".lake/test-modbuild-pool"
 
--- One module that holds every function builds the bytes of `Mod.buildOne`.
+-- One module that holds every function of the program's library builds the bytes of `Mod.buildLib`.
 /-- info: true -/
 #guard_msgs in
 #eval show IO Bool from do
   let .ok bs ← unitImage ".lake/test-modbuild-pool" | return false
-  return match Mod.buildOne {} Examples.PoolTally.prog x64Linux with
+  return match Mod.buildLib {} Examples.PoolTally.prog.compLib x64Linux with
     | .ok ref => bs == ref.data.toList
     | .error _ => false
 

@@ -61,10 +61,11 @@ network cannot.
 
 The compiler is an ordinary Lean function from a module and a target to an object, and its linker
 gives the bytes of an ELF file, with no other compiler, assembler, linker or runtime library
-between the source and the file. `Mod.buildOne_sound_lib` and `modules_sound_words` prove that the
-bytes of a program whose obligations are proved load under the loader model and, on the model of the
-processor, never get stuck, make exactly the source's system calls, keep the stack within a bound
-and run each reactor step within an instruction bound. [trust.md](trust.md) quotes the statement.
+between the source and the file. The statement to prove is that the bytes of a program whose
+obligations are proved load under the loader model and, on the model of the processor, never get
+stuck, make exactly the source's system calls, keep the stack within a bound and run each reactor
+step within an instruction bound. `modulesI_sound` proves it for modules compiled by `Mod.build` from
+the open statement `BuildISim.Statement`. [trust.md](trust.md) quotes the statement.
 
 The statement is about an oracle, a function that supplies every input byte and every answer the
 environment gives, and it holds for every oracle. Memory safety, the integrity of control flow and

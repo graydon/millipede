@@ -5,9 +5,9 @@ public import Tests.ElfRel
 public import Millipede.Object.ElfRel.Objects
 public import Millipede.Top.Examples
 public import Tests.Sep.Modular
-public import Millipede.Meta.Emit
+public import Millipede.Meta.EmitUnit
 meta import Tests.Build
-meta import Millipede.Meta.Emit
+meta import Millipede.Meta.EmitUnit
 meta import Tests.ElfRel
 meta import Tests.Sep.Modular
 meta import Millipede.Object.ElfRel.Objects
@@ -23,7 +23,7 @@ the object the file should hold, which is the object with its local symbols firs
 model's description of the file `NAME.model`, or `refused`. The script compares both the model's and
 an independent reader's view of the file with `NAME.desc`, so a writer bug that both readers see
 alike is still caught. The objects are the four hand-made ones of Tests/ElfRel.lean and those of the
-programs `hello`, `sum` and `revchunks` for x64, each lowered without Core passes and assembled
+programs `hello`, `sum` and `readcount` for x64, each lowered without Core passes and assembled
 into one object by `Tests.x64ObjOf`. For each program it also writes the entry
 symbol `NAME.entry` and the executable `NAME.mp` that Millipede's own linker and ELF writer make
 from the same object, so the script can compare it with what the system linker makes. The objects
@@ -213,7 +213,7 @@ def memMixObjs : Except String (List (String × Obj)) := do
   | _ => throw "memMix: expected two functions"
 
 /-- The programs whose objects the script links with the system linker. -/
-def programs : List String := ["hello", "sum", "revchunks"]
+def programs : List String := ["hello", "sum", "readcount"]
 
 /-- Writes the files of every object with seed `s` into `dir`, given the programs' objects. -/
 def emitWith (dir : System.FilePath) (s : Seed)

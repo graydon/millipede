@@ -11,12 +11,6 @@ public import Millipede.Link.OpenLin
 public import Millipede.Link.OpenRenum
 public import Millipede.Link.FlatOpen
 public import Millipede.Link.CallSym
-public import Millipede.Link.CCall
-public import Millipede.Link.CCallSim
-public import Millipede.Link.CCallSound
-public import Millipede.Link.CEnv
-public import Millipede.Link.CReach
-public import Millipede.Link.CDriveProof
 public import Millipede.Link.ModuleOf
 public import Millipede.Link.ModuleView
 public import Millipede.Link.X64Call
@@ -32,7 +26,6 @@ public import Millipede.Link.ModuleLoad
 public import Millipede.Link.ModuleAbi
 public import Millipede.Link.ModuleFacts
 public import Millipede.Link.LinkShape
-public import Millipede.Link.LinkCalls
 public import Millipede.Link.LinkCompiled
 public import Millipede.Link.EntryRun
 public import Millipede.Link.EntryStart
@@ -52,41 +45,13 @@ public import Millipede.Link.SrcDom
 public import Millipede.Link.ExportCode
 public import Millipede.Link.SrcOpenProg
 public import Millipede.Link.SrcOpenLower
-public import Millipede.Link.SrcAnswer
-public import Millipede.Link.SrcOpenRef
-public import Millipede.Link.SrcHoistRef
-public import Millipede.Link.SrcOpenRefProg
-public import Millipede.Link.SrcAnswerRef
-public import Millipede.Link.SrcPlace
-public import Millipede.Link.SrcRefine
-public import Millipede.Link.SrcLink
-public import Millipede.Link.SrcBound
 public import Millipede.Link.SrcStack
-public import Millipede.Link.SrcMain
-public import Millipede.Link.EntryOwnStack
-public import Millipede.Link.LinkModules
 public import Millipede.Link.LinkImage
-public import Millipede.Link.Headline
 public import Millipede.Link.ModBuild
 public import Tests.OpenLin
 public import Tests.ModuleOf
 
 public import Millipede.Link.SrcConv
-public import Millipede.Link.SrcConvHook
-public import Millipede.Link.SrcOpenHooksR
-public import Millipede.Link.RefLink
-public import Millipede.Link.RefAnswer
-public import Millipede.Link.SrcDomRef
-public import Millipede.Link.HeadlineC
-public import Millipede.Target.X64.AbiExtC
-public import Millipede.Link.C.OpenRunC
-public import Millipede.Link.C.SelectC
-public import Millipede.Link.C.DriveC
-public import Millipede.Link.C.EntryC
-public import Millipede.Link.C.ModuleCProof
-public import Millipede.Link.C.ObjectC
-public import Millipede.Link.C.SysLink
-public import Millipede.Link.BuildIStub
 
 /-! The library of separately compiled modules linked with each other: the proofs of
 `Millipede/Link`, whose headline theorem is `Comp.X64.linkModules`, and their tests. -/

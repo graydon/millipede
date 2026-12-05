@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Meta.Emit
-meta import Millipede.Meta.Emit
+public import Millipede.Meta.EmitUnit
+meta import Millipede.Meta.EmitUnit
 
 @[expose] public section
 

@@ -2,15 +2,17 @@ module
 
 public import Millipede.Top.Examples
 public import Millipede.Top.Trace
-public import Millipede.Top.Sound
+public import Millipede.Top.BuildSound
 public import Millipede.Compile.LowerExt
+
+import all Millipede.Top.Examples
 
 @[expose] public section
 
 /-!
 # What `hello` and `revchunks` do, for every oracle
 
-`compile_sound` says that the machine's trace is the source trace `p.events oracle`. This file says
+Bytes sound for a program (`SoundFor`) show the source trace `p.events oracle`. This file says
 what that trace is, for every oracle `oracle`, for two programs of `Examples.registry`, and composes
 the two statements.
 
@@ -31,9 +33,11 @@ short write the bytes not written are lost and the trace says so only through th
 whose reply offers fewer bytes than its count leaves the buffer's older bytes in place, and
 `RevChunks.spec` states what is then written.
 
-`hello_behaviour` and `revProg_behaviour` carry these statements to the machine through
-`compile_sound`: for every `b` with `compile p t = .ok b`, the bytes load
-and, for every oracle, the machine never gets stuck and its trace is the specified one.
+`hello_behaviour` and `revProg_behaviour` carry these statements to the machine: for every `b`
+that `Mod.buildOne` builds from the program as one module for x64 Linux, the bytes load and, for
+every oracle, the machine never gets stuck and its trace is the specified one. The bytes are
+sound for the program by `Mod.buildOne_sound`, for `hello`, and by `Mod.buildOne_sound_lib`, for
+`revchunks`, whose library `mp program` makes.
 -/
 
 namespace Millipede.Examples
@@ -174,49 +178,52 @@ theorem spec_rounds (oracle : Oracle) (horacle : Honest oracle) (n : Nat) :
 
 /-! ## The bytes -/
 
-/-- The compilers that the soundness theorems cover: `compile` and `compileWith o` for every `o`,
-on x64 Linux. -/
-def Sound (cc : Program → Target → Except String ByteArray) (t : Target) : Prop :=
-  CompileSound.Statement cc t
+/-- `hello` calls no function, so its calls agree with the empty table that `Mod.coreDefs`
+collects. -/
+theorem hello_coh : hello.Coh (Mod.coreDefs hello) := by
+  have h : Mod.coreDefs hello = [] := (rfl)
+  rw [h]; exact Program.coh_nil hello
 
-theorem sound_compile : Sound compile x64Linux := compile_sound
+/-- The bytes of `hello` built as one module for x64 Linux are sound for `hello`. -/
+theorem hello_buildOne_sound {b : ByteArray} (h : Mod.buildOne {} hello x64Linux = .ok b) :
+    SoundFor x64Linux hello b.data.toList :=
+  Mod.buildOne_sound h hello.safe hello_coh
 
-theorem sound_compileWith (o : Compile.Options) : Sound (compileWith o) x64Linux :=
-  compileWith_sound o
+/-- The build of `hello` and of `exit42` as one module for x64 Linux succeeds. Compiled evaluation
+checks it (Tests/BuildSoundUses.lean), and the kernel does not. -/
+def BuildOneAccepts.Statement : Prop :=
+  (Mod.buildOne {} hello x64Linux).toBool = true ∧ (Mod.buildOne {} exit42 x64Linux).toBool = true
 
-/-- Whatever bytes a sound compiler produced for `hello`, they load, and for every oracle the
-machine never gets stuck, every trace it shows is a prefix of `Hello.spec oracle`, and it shows the
-whole of it: `write(1, "hello, world\n")` and then `exit(0)`. -/
-theorem hello_behaviour {cc : Program → Target → Except String ByteArray} {t : Target}
-    (hcc : Sound cc t) (b : ByteArray) (hc : cc hello t = .ok b) :
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle, let m := Machine.run t s₀ oracle
+/-- The bytes of `hello` built as one module load, and for every oracle the machine never gets
+stuck, every trace it shows is a prefix of `Hello.spec oracle`, and it shows the whole of it:
+`write(1, "hello, world\n")` and then `exit(0)`. -/
+theorem hello_behaviour {b : ByteArray} (hb : Mod.buildOne {} hello x64Linux = .ok b) :
+    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
+      ∀ oracle : Oracle, let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ (∀ n, m.trace n <+: Hello.spec oracle) ∧ ∃ n, m.trace n = Hello.spec oracle := by
-  obtain ⟨s₀, hl, h⟩ := hello.behaviour_of_events hcc hello.safe (fun oracle _ => Hello.spec oracle)
-    hello_events hc
+  obtain ⟨s₀, hl, h⟩ := (hello_buildOne_sound hb).behaviour_of_events
+    (fun oracle _ => Hello.spec oracle) hello_events
   exact ⟨s₀, hl, fun oracle => ⟨(h oracle).1, TraceEq.const (h oracle).2⟩⟩
 
-/-- Whatever bytes a sound compiler produced for `revchunks`, they load, and for every oracle the
-machine never gets stuck and its trace is the limit of the histories of `RevChunks.spec oracle`:
-every trace it shows is a prefix of the history after some number of rounds, and the history
-after every number of rounds is a prefix of a trace it shows. -/
-theorem revProg_behaviour {cc : Program → Target → Except String ByteArray} {t : Target}
-    (hcc : Sound cc t) (b : ByteArray) (hc : cc revProg t = .ok b) :
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle, let m := Machine.run t s₀ oracle
+/-- The bytes of `revchunks` built as one module load, and for every oracle the machine never gets
+stuck and its trace is the limit of the histories of `RevChunks.spec oracle`: every trace it shows
+is a prefix of the history after some number of rounds, and the history after every number of
+rounds is a prefix of a trace it shows. -/
+theorem revProg_behaviour {b : ByteArray} (hb : Mod.buildOne {} revProg x64Linux = .ok b) :
+    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
+      ∀ oracle : Oracle, let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ TraceEq m.trace (fun n => (RevChunks.spec oracle n).1) :=
-  revProg.behaviour_of_events hcc revProg.safe _ revProg_events hc
+  (revProg_sound hb).behaviour_of_events _ revProg_events
 
 /-- `revProg_behaviour` read through `Rounds`: when every read delivers as many bytes as its count
 says, every trace the machine shows is a prefix of a sequence of rounds, each a read of `n`
 bytes followed by a write of those bytes reversed, ending, if it ends, with `exit(0)` after a
 read of 0 bytes or `exit(1)` after an error. -/
-theorem revProg_rounds {cc : Program → Target → Except String ByteArray} {t : Target}
-    (hcc : Sound cc t) (b : ByteArray) (hc : cc revProg t = .ok b) :
-    ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
-      ∀ oracle : Oracle, Honest oracle → let m := Machine.run t s₀ oracle
+theorem revProg_rounds {b : ByteArray} (hb : Mod.buildOne {} revProg x64Linux = .ok b) :
+    ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
+      ∀ oracle : Oracle, Honest oracle → let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ ∀ n, ∃ e tr, Rounds e tr ∧ m.trace n <+: tr := by
-  obtain ⟨s₀, hl, h⟩ := revProg_behaviour hcc b hc
+  obtain ⟨s₀, hl, h⟩ := revProg_behaviour hb
   refine ⟨s₀, hl, fun oracle horacle => ⟨(h oracle).1, fun n => ?_⟩⟩
   obtain ⟨k, hk⟩ := (h oracle).2.1 n
   exact ⟨_, _, spec_rounds oracle horacle k, hk⟩

@@ -3,24 +3,33 @@ module
 public import Lean
 public import Millipede.Meta.Elab.IfaceGen
 public import Millipede.Object.ModuleFile
+public import Millipede.Top.ModSrcI
 public meta import Millipede.Meta.Elab.IfaceGen
 public meta import Millipede.Object.ModuleFile
+public meta import Millipede.Top.ModSrcI
 
 @[expose] public meta section
 
 /-!
 # `#mp_emit_mod`
 
-`#mp_emit_mod "dir"` runs at the end of one Lean module and writes `dir/M.mpb`, the interface unit
-of that module `M`. The unit names each function that the module exports and each function of
-another module that it calls, each with the declaration it was built from and that declaration's
-hash. An export is a function of the module with an interface `f.iface`. An import is a callee of
-an export's term `f.lexp` that another module declares, and its entry is read from the public
-constant `g.iface` of that module, so the command reads no body of another module. An edit of a
-body that keeps the function's type and contract keeps its interface and so the unit's bytes.
+`#mp_emit_mod "dir"` runs at the end of one Lean module `M`. It writes `dir/M.mpb`, the interface
+unit of `M`, and declares `M.modSrcI`, the source of `M` that `Mod.build` compiles.
+`#mp_emit_mod "dir" for M` does the same for an imported Lean module `M`.
 
-The unit holds no compiled code yet: the module's front over its own bodies and its imports'
-interfaces is the next step, and then the unit carries the front's result as a build unit does.
+The interface unit names each function that the module exports and each function of another
+module that it calls, each with the declaration it was built from and that declaration's hash. An
+export is a function of the module with an interface `f.iface`. An import is a callee of a function
+of the module that another module declares, and its entry is read from the public constant
+`g.iface` of that module, so the command reads no body of another module. An edit of a body that
+keeps the function's type and contract keeps its interface and so the unit's bytes.
+
+The source `M.modSrcI` is a `ModSrcI`. Its library holds the module's own functions, each the term
+`f.lexp` that calls by member, placed after the functions it calls, and the instances of generic
+functions that they call, which every module that calls an instance compiles for itself. Each
+import is the interface `g.iface` with the split of its result. A module without a program exports each of its own functions that has an interface. When the module
+declares a program with `mp program`, the root calls `init` and then `step` on `&mut root`, each
+an own function or an import.
 -/
 
 namespace Millipede.Meta
@@ -66,6 +75,12 @@ unsafe def evalDeclUnsafe (e : Expr) : TermElabM Mod.Decl :=
 @[implemented_by evalDeclUnsafe]
 opaque evalDecl (e : Expr) : TermElabM Mod.Decl
 
+unsafe def evalStrUnsafe (e : Expr) : TermElabM String :=
+  evalExpr String (Lean.mkConst ``String) e
+
+@[implemented_by evalStrUnsafe]
+opaque evalStr (e : Expr) : TermElabM String
+
 /-- The entry of the interface constant `c` (`g.iface`), read from its value: the symbol when it
 is a literal, which it is for a function without generic variables, and the declaration. A generic
 function's interface is a function of its variables and gives no entry. -/
@@ -88,36 +103,308 @@ def importIfacesOf (f : Name) : TermElabM (Array Name) := do
     let a := K.getAppArgs
     if let some c := a[3]!.getAppFn.constName? then
       let g := c.getPrefix
-      if (env.getModuleIdxFor? g).isSome then out := out.push (g ++ `iface)
+      if modOf env g != modOf env f then out := out.push (g ++ `iface)
     K := a[4]!
   return out
+where
+  /-- The Lean module that declares `n`. -/
+  modOf (env : Environment) (n : Name) : Name :=
+    match env.getModuleIdxFor? n with
+    | some i => env.header.moduleNames[i.toNat]!
+    | none => env.mainModule
 
-/-- The interface unit of the module being elaborated. -/
-def modIfaceUnit : TermElabM ModIfaceUnit := do
+/-- The Lean module that declares `n`. -/
+def modOf (env : Environment) (n : Name) : Name := importIfacesOf.modOf env n
+
+/-- The functions of Lean module `target` that `mp def` registered without generic variables, in
+the order of their names. -/
+def ownFnsOf (target : Name) : TermElabM (Array FnInfo) := do
+  let env ← getEnv
+  let fns := (registry.getState env).foldl (fun acc _ e => match e with
+    | .fn i => if i.nGen == 0 && modOf env i.declName == target && env.contains (i.declName ++ `lexp)
+        then acc.push i else acc
+    | _ => acc) #[]
+  return fns.qsort (·.declName.toString < ·.declName.toString)
+
+/-- The interface unit of Lean module `target`. -/
+def modIfaceUnit (target : Name) : TermElabM ModIfaceUnit := do
   let env ← getEnv
   -- An interface bound written for a function that the module never defines is an error.
-  if let some (f, p) := (ifaceCostExt.getState env).pending.toList.head? then
-    throwErrorAt p.bound "mp cost: `{f}` is not defined, so its interface bound is not proved"
+  if target == env.mainModule then
+    if let some (f, p) := (ifaceCostExt.getState env).pending.toList.head? then
+      throwErrorAt p.bound "mp cost: `{f}` is not defined, so its interface bound is not proved"
   -- the module's own interfaces, in the order of their names
-  let own := env.constants.map₂.foldl (fun acc n _ =>
-    if n.componentsRev.head? == some `iface && (env.find? n.getPrefix).isSome then acc.push n else acc) #[]
-  let own := own.qsort (·.toString < ·.toString)
+  let own := (← ownFnsOf target).filterMap fun i =>
+    if env.contains (i.declName ++ `iface) then some (i.declName ++ `iface) else none
   let exports ← own.filterMapM ifaceEntryOf
   let importNames := (← own.flatMapM fun n => importIfacesOf n.getPrefix).toList.eraseDups
   let imports ← importNames.toArray.filterMapM ifaceEntryOf
   let imports := imports.qsort (·.name < ·.name)
-  return { name := (← getMainModule).toString, exports := exports.toList, imports := imports.toList }
+  return { name := target.toString, exports := exports.toList, imports := imports.toList }
 
-/-- `#mp_emit_mod "dir"` writes the interface unit of this module to `dir/M.mpb`, as the module doc
-describes. -/
-syntax (name := mpEmitMod) "#mp_emit_mod " str : command
+/-! ## The module's source -/
+
+/-- A call in a function's term by name: the callee's signature in the term's list of callee
+signatures, the rest of that list after it, and the callee's symbol. This is data. -/
+structure CalleeRef where
+  /-- the callee's signature, as the term's list of callee signatures holds it -/
+  sig : Expr
+  /-- the list of callee signatures after this one -/
+  rest : Expr
+  /-- the callee's symbol -/
+  sym : String
+deriving Inhabited
+
+/-- A function that the module compiles: one of its own functions, or an instance of a generic
+function, which every module that calls it compiles for itself. This is data the command computes
+with. -/
+structure OwnFn where
+  /-- the symbol -/
+  sym : String
+  /-- the function's registry record at the instance's arguments -/
+  info : FnInfo
+  /-- the calls of `f.lexp`, in the order of its callee signatures -/
+  callees : Array CalleeRef
+  /-- whether the module exports it, which it does for its own functions with an interface -/
+  exported : Bool
+deriving Inhabited
+
+/-- A function of another module that the module calls, known by its interface. This is data. -/
+structure ImpFn where
+  /-- the symbol -/
+  sym : String
+  /-- the function's registry record -/
+  info : FnInfo
+deriving Inhabited
+
+/-- The functions that `collectFn` has found: the own functions, each after its callees, and the
+imports. This is data. -/
+structure SrcCollect where
+  /-- the own functions -/
+  own : Array OwnFn := #[]
+  /-- the imports -/
+  imps : Array ImpFn := #[]
+
+/-- The registry record of `g` at the generic arguments `args`. -/
+def fnInfoAt (g : Name) (args : Array Expr) : TermElabM FnInfo := do
+  let some (.fn i) := lookupEntry (← getEnv) g
+    | throwError "#mp_emit_mod: `{g}` is not a function of `mp def`"
+  return if i.nGen == 0 then i else i.instantiate args
+
+/-- A call of `g` at `args` is compiled by the module `target` when `g` is one of its functions or
+the call is an instance of a generic function. -/
+def compiledHere (target g : Name) (args : Array Expr) : TermElabM Bool :=
+  return modOf (← getEnv) g == target || !args.isEmpty
+
+/-- Records the import `g` of symbol `sym`, which must have an interface. -/
+def addImport (sym : String) (g : Name) : StateT SrcCollect TermElabM Unit := do
+  if (← get).imps.any (·.sym == sym) then return
+  unless (← getEnv).contains (g ++ `iface) do
+    throwError "#mp_emit_mod: `{g}` of another module has no interface `{g ++ `iface}`, so no \
+      module can call it"
+  let info ← fnInfoAt g #[]
+  modify fun st => { st with imps := st.imps.push { sym, info } }
+
+/-- Records the function `g` at `args` of symbol `sym` and, before it, the functions of the
+module that its term calls, read from its closure `g.closure`. The module is a library, without
+a program, when `lib` holds. -/
+partial def collectFn (target : Name) (sym : String) (g : Name) (args : Array Expr)
+    (lib : Bool) : StateT SrcCollect TermElabM Unit := do
+  if (← get).own.any (·.sym == sym) then return
+  let env ← getEnv
+  let some clo := (env.find? (g ++ `closure)).bind (·.value?)
+    | throwError "#mp_emit_mod: `{g}` has no closure `{g ++ `closure}`"
+  let mut K := clo.beta args
+  let mut callees := #[]
+  while K.isAppOf ``Closure.cons do
+    let a := K.getAppArgs
+    let name ← evalStr a[2]!
+    let body := a[3]!
+    let some c := body.getAppFn.constName?
+      | throwError "#mp_emit_mod: a callee of `{g}` is not a constant"
+    let h := c.getPrefix
+    if ← compiledHere target h body.getAppArgs then
+      collectFn target name h body.getAppArgs lib
+    else addImport name h
+    callees := callees.push { sig := a[0]!, rest := a[1]!, sym := name }
+    K := a[4]!
+  let info ← fnInfoAt g args
+  -- a library module exports each of its own functions that has an interface
+  let exported := lib && args.isEmpty && modOf env g == target && env.contains (g ++ `iface)
+  modify fun st => { st with own := st.own.push { sym, info, callees, exported } }
+
+/-- The term of type `List FSig` with elements `es`. -/
+def fsigListE (es : List Expr) : Expr :=
+  es.foldr (fun e acc => mkApp3 (Lean.mkConst ``List.cons [1]) (Lean.mkConst ``FSig) e acc) fsigNil
+
+/-- The member at position `k` of the list of signatures `es`, as a term of `FMem s (fsigListE es)`. -/
+def fmemAt (s : Expr) : List Expr → Nat → Expr
+  | _ :: rest, 0 => mkApp2 (Lean.mkConst ``FMem.here) s (fsigListE rest)
+  | e :: rest, k + 1 => mkApp4 (Lean.mkConst ``FMem.there) s e (fsigListE rest) (fmemAt s rest k)
+  | [], _ => default
+
+/-- The term of the source `ModSrcI` of Lean module `target`, as the module doc describes, with the
+root of the program `prog?` when the module declares one. -/
+def modSrcIExpr (target : Name) (prog? : Option Name) : TermElabM Expr := do
+  let env ← getEnv
+  -- the program's `init`, applied to nothing, and `step`, applied to `&mut root`
+  let rootFns ← prog?.mapM fun p => do
+    let some v := (env.find? p).bind (·.value?) | throwError "#mp_emit_mod: `{p}` has no value"
+    let #[T, initE, stepE] := v.getAppArgs | throwError "#mp_emit_mod: `{p}` is not `Program.mk`"
+    if initE.isAppOf ``Exp.callRefB then
+      throwError "#mp_emit_mod: the `init` of `{p}` takes references"
+    let fnOf (e : Expr) : TermElabM (Name × Array Expr) := do
+      let some c := e.getAppFn.constName? | throwError "#mp_emit_mod: a root function of `{p}`"
+      pure (c.getPrefix, e.getAppArgs)
+    pure (T, ← fnOf initE, ← fnOf stepE.getAppArgs[8]!)
+  let symOf (g : Name) (args : Array Expr) : TermElabM String := do evalStr (← siteNameExpr g args)
+  -- the functions: the module's own ones and those the root calls, each after its callees
+  let go : StateT SrcCollect TermElabM Unit := do
+    for i in ← ownFnsOf target do
+      collectFn target i.declName.toString i.declName #[] prog?.isNone
+    if let some (_, (gi, ai), (gs, as)) := rootFns then
+      for (g, args) in [(gi, ai), (gs, as)] do
+        let sym ← symOf g args
+        if ← compiledHere target g args then collectFn target sym g args prog?.isNone else addImport sym g
+  let ((), st) ← go.run {}
+  let imps := st.imps.qsort (·.sym < ·.sym)
+  let own := st.own
+  let n := own.size
+  let ownSig (j : Nat) : Expr := ifaceFSig own[j]!.info
+  let impSigs := imps.toList.map (ifaceFSig ·.info)
+  -- the signatures below own function `j`: the own functions before it, the latest first, then
+  -- the imports; a callee's member is its position there
+  let below (j : Nat) : List Expr := ((List.range j).reverse.map ownSig) ++ impSigs
+  let posAt (j : Nat) (sym : String) : TermElabM Nat := do
+    if let some i := own.findIdx? (·.sym == sym) then
+      if i < j then return j - 1 - i
+    if let some k := imps.findIdx? (·.sym == sym) then return j + k
+    throwError "#mp_emit_mod: internal error: the callee {sym} is not placed"
+  let impSigsE := fsigListE impSigs
+  -- the library, one `FLib.cons` per own function, whose term calls through a renaming
+  let mut lib := mkApp (Lean.mkConst ``FLib.nil) impSigsE
+  for j in [0:n] do
+    let f := own[j]!
+    let fs := below j
+    let mut ren := mkApp (Lean.mkConst ``FRen.nil) (fsigListE fs)
+    for c in f.callees.reverse do
+      ren := mkAppN (Lean.mkConst ``FRen.cons)
+        #[c.sig, c.rest, fsigListE fs, fmemAt c.sig fs (← posAt j c.sym), ren]
+    let delta := match f.callees[0]? with
+      | some c => mkApp3 (Lean.mkConst ``List.cons [1]) (Lean.mkConst ``FSig) c.sig c.rest
+      | none => fsigNil
+    lib := mkAppN (Lean.mkConst ``FLib.cons) #[impSigsE, fsigListE fs, delta, lib, toExpr f.sym,
+      ownSig j, ren, f.info.const `lexp]
+  let all := below n
+  let ownSigsE := fsigListE all
+  let tyT := Lean.mkConst ``Ty
+  let reflTy (t : Expr) : Expr := mkApp2 (Lean.mkConst ``Eq.refl [2]) tyT t
+  let refRet (info : FnInfo) : Expr :=
+    mkApp2 (Lean.mkConst ``Ty.pair) info.ret.toTy (mkApp (Lean.mkConst ``Ty.tup) (tyList info.psOs.2))
+  -- each interface with the split of its result; the interface is the value of `g.iface`, which
+  -- `mp def` declares without compiled code
+  let convOf (info : FnInfo) : Expr :=
+    let d := match (env.find? (info.declName ++ `iface)).bind (·.value?) with
+      | some v => v.beta info.genArgs
+      | none => info.const `iface
+    if info.isRef then
+      mkAppN (Lean.mkConst ``IfaceConv.ofRef) #[d, info.ret.toTy, tyList info.psOs.2, ifaceModes info, reflTy (refRet info)]
+    else mkApp (Lean.mkConst ``IfaceConv.ofValue) d
+  let convT := Lean.mkConst ``IfaceConv
+  let impConvs := imps.toList.map (convOf ·.info)
+  let importsE ← mkListLit convT impConvs
+  let exportsE ← mkListLit (mkApp (Lean.mkConst ``ExportI) ownSigsE) <|
+    (List.range n).filter (own[·]!.exported) |>.map fun j =>
+      mkAppN (Lean.mkConst ``ExportI.mk) #[ownSigsE, convOf own[j]!.info, fmemAt (ownSig j) all (n - 1 - j)]
+  -- the reference view of each own function with references
+  let refsE ← mkListLit (mkApp (Lean.mkConst ``RefView) ownSigsE) <|
+    (List.range n).filter (own[·]!.info.isRef) |>.map fun j =>
+      let info := own[j]!.info
+      let ps := tyList info.psOs.1
+      mkAppN (Lean.mkConst ``RefView.mk) #[ownSigsE, ps, tyList info.psOs.2, info.ret.toTy,
+        wfReqExpr ps (info.const `req), ifaceModes info, fmemAt (ownSig j) all (n - 1 - j)]
+  -- the root: `init` called with no argument, and `step` on `&mut root`
+  let rootT := mkApp (Lean.mkConst ``LibRootI) ownSigsE
+  let rootE ← match rootFns with
+    | none => pure (mkApp (Lean.mkConst ``Option.none [1]) rootT)
+    | some (T, (gi, ai), (gs, as)) => do
+      let sigI := ifaceFSig (← fnInfoAt gi ai)
+      let sigS := ifaceFSig (← fnInfoAt gs as)
+      let nilT := mkApp (Lean.mkConst ``List.nil [1]) tyT
+      let consT (t l : Expr) : Expr := mkApp3 (Lean.mkConst ``List.cons [1]) tyT t l
+      let one := consT T nilT
+      let unitT := Lean.mkConst ``Ty.unit
+      let initE := mkAppN (Lean.mkConst ``Exp.call) #[ownSigsE, nilT, nilT, T, sigI.getAppArgs[2]!,
+        fmemAt sigI all (← posAt n (← symOf gi ai)), mkApp (Lean.mkConst ``Args.nil) nilT]
+      let ctx2 := consT unitT one
+      let here := mkApp2 (Lean.mkConst ``Mem.here) T nilT
+      let rargs := mkAppN (Lean.mkConst ``RArgs.mut) #[one, T, nilT, nilT,
+        mkApp3 (Lean.mkConst ``Place.var) one T here, mkApp (Lean.mkConst ``RArgs.nil) one]
+      let k := mkApp4 (Lean.mkConst ``Exp.atom) ownSigsE ctx2 T (mkApp3 (Lean.mkConst ``Atom.var) ctx2 T
+        (mkApp4 (Lean.mkConst ``Mem.there) T unitT one here))
+      let stepE := mkAppN (Lean.mkConst ``Exp.callRef) #[ownSigsE, one, one, one, unitT, T,
+        sigS.getAppArgs[2]!, fmemAt sigS all (← posAt n (← symOf gs as)), rargs, k]
+      pure (mkApp2 (Lean.mkConst ``Option.some [1]) rootT
+        (mkAppN (Lean.mkConst ``LibRootI.mk) #[ownSigsE, T, initE, stepE]))
+  -- the C functions that the own bodies call, each once
+  let cExtT := mkApp2 (Lean.mkConst ``Prod [0, 0]) (Lean.mkConst ``String) (Lean.mkConst ``CExt)
+  let parts ← own.toList.mapM fun f => mkAppM ``Exp.cExts #[f.info.const `lexp]
+  let cImportsE ← mkAppM ``List.eraseDups
+    #[← mkAppM ``List.flatten #[← mkListLit (mkApp (Lean.mkConst ``List [0]) cExtT) parts]]
+  -- the declaration of each exported function and each import
+  let declTy := mkApp2 (Lean.mkConst ``Prod [0, 0]) (Lean.mkConst ``String) (Lean.mkConst ``Mod.Decl)
+  let declSyms := (own.toList.filter (·.exported)).map (·.sym) ++ imps.toList.map (·.sym)
+  let declsE ← mkListLit declTy <| declSyms.filterMap fun s => (ifaceDeclOf env s).map fun d =>
+    mkApp4 (Lean.mkConst ``Prod.mk [0, 0]) (Lean.mkConst ``String) (Lean.mkConst ``Mod.Decl) (toExpr s)
+      (mkApp2 (Lean.mkConst ``Mod.Decl.mk) (toExpr d.name) (toExpr d.hash))
+  return mkAppN (Lean.mkConst ``ModSrcI.mk) #[toExpr target.toString, importsE, ownSigsE, lib,
+    exportsE, rootE, cImportsE, declsE, refsE]
+
+/-- The program of Lean module `target`, the constant of type `Program` that `mp program` declared
+there, if there is one. -/
+def progOf (target : Name) : TermElabM (Option Name) := do
+  let env ← getEnv
+  let isProg (n : Name) (ci : ConstantInfo) : Bool :=
+    ci.type.isConstOf ``Program && env.contains (n ++ `wf_eq) && modOf env n == target
+  let ps := if target == env.mainModule then
+      env.constants.map₂.foldl (fun acc n ci => if isProg n ci then acc.push n else acc) #[]
+    else env.constants.map₁.fold (fun acc n ci => if isProg n ci then acc.push n else acc) #[]
+  match ps.toList with
+  | [] => return none
+  | [p] => return some p
+  | _ => throwError "#mp_emit_mod: module {target} declares more than one program: {ps}"
+
+/-- Declares `M.modSrcI : ModSrcI`, the source of Lean module `M` that `modSrcIExpr` builds. -/
+def declareModSrcI (target : Name) : TermElabM Name := do
+  let e ← modSrcIExpr target (← progOf target)
+  let n := target ++ `modSrcI
+  let fields := #[`name, `imports, `ownSigs, `own, `exports, `root, `cImports, `decls, `refs]
+  let mut args := #[]
+  for (fld, a) in fields.zip e.getAppArgs do
+    let fn := n ++ fld
+    addDef fn (← inferType a) a (compile := false)
+    try compileDecls #[fn] catch ex => logError m!"{fn}: {ex.toMessageData}"
+    args := args.push (Lean.mkConst fn)
+  addDef n (Lean.mkConst ``ModSrcI) (mkAppN e.getAppFn args) (compile := false)
+  compileDecls #[n]
+  addDocStringCore n s!"The source of module `{target}`, its own functions over its imports' \
+    interfaces (generated by `#mp_emit_mod`)."
+  return n
+
+/-- `#mp_emit_mod "dir"` writes the interface unit of this module to `dir/M.mpb` and declares
+`M.modSrcI`, and `#mp_emit_mod "dir" for M` does both for the imported Lean module `M`, as the
+module doc describes. -/
+syntax (name := mpEmitMod) "#mp_emit_mod " str (" for " ident)? : command
 
 @[command_elab mpEmitMod] def elabMpEmitMod : CommandElab := fun stx => liftTermElabM do
   let dir := stx[1].isStrLit?.getD ""
-  let u ← modIfaceUnit
+  let env ← getEnv
+  let target := if stx[2].getNumArgs == 0 then env.mainModule else stx[2][1].getId
+  let u ← modIfaceUnit target
   let path := System.FilePath.mk dir / s!"{u.name}.mpb"
   IO.FS.createDirAll dir
   IO.FS.writeBinFile path (ByteArray.mk u.write.toArray)
-  logInfo m!"wrote {path}: {u.exports.length} exports, {u.imports.length} imports"
+  let n ← declareModSrcI target
+  logInfo m!"wrote {path}: {u.exports.length} exports, {u.imports.length} imports; declared `{n}`"
 
 end Millipede.Meta

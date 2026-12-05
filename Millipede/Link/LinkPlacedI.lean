@@ -124,7 +124,7 @@ theorem link_placedI {symTab : String → Option UInt64} {Ctx : Memory → Prop}
 /-- Modules `ps` without the entry function and a last module `T` that holds it, compiled and
 linked with the facts `LinkFacts`, give a file sound for `p` when each module of `ps` meets its
 contracts wherever it is placed (`PlacedAlong`) and `T` runs `p` in every link that places it
-(`EntryPlacedSound`). This is `LinkFacts.sound` for modules whose exports may take references. The
+(`EntryPlacedSound`), for modules whose exports may take references. The
 link places each module's own functions at distinct addresses (`Part.ownDistinct`) and the modules'
 code apart (`link_sites_sep`), so `link_placedI` gives every contract available after `ps`, which
 runs outside `T`'s code; the start of the linked file is the start of `T`. -/
@@ -164,7 +164,7 @@ theorem LinkFacts.soundI {p : Program} {ps : List Part} {T : Part} {o : Compile.
     simp only [topImps, List.mem_map] at he
     obtain ⟨sg, hsg, rfl⟩ := he
     exact (resolve_mem (F.topResolves sg hsg)).1
-  -- the linker's start, as in `link_sound_entry`
+  -- the linker's start
   have st := Sel.link_start Millipede.X64.asmLaws F.objects F.link Millipede.X64.linux rfl rfl
     (by show 3 ≤ 12; decide) (by show (0x7ffffffff000 : UInt64).toNat ≤ 2 ^ 47; decide)
   have hfT := F.funs _ hE

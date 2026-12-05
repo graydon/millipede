@@ -3,7 +3,7 @@ module
 public import Tests.KVSpec
 public import Tests.FormatKVSrv
 public import Millipede.Top.Behaviour
-public import Millipede.Top.BuildSound
+public import Millipede.Top.Sound
 meta import Tests.KVSpec
 meta import Tests.FormatKVSrv
 meta import Millipede.Top.Behaviour
@@ -361,28 +361,23 @@ theorem kvsrv_events (oracle : Oracle) (n : Nat) : kvsrv.events oracle n = (kvPr
 
 /-! ## The bytes -/
 
-/-- The bytes of the key-value server built as one module by `Mod.buildOne` are sound for it. -/
-theorem kvsrv_sound {b : ByteArray} (hb : Mod.buildOne {} kvsrv x64Linux = .ok b) :
-    SoundFor x64Linux kvsrv b.data.toList :=
-  Mod.buildOne_sound_lib kvsrv.compLib hb kvsrv.safe
-
-/-- Every trace that the bytes of the key-value server built as one module show is accepted by its
+/-- Every trace that bytes sound for the key-value server show is accepted by its
 protocol's machine, and the machine never gets stuck, by the refinement `kvsrv_refines`. -/
-theorem kvsrv_bytes_refine {b : ByteArray} (hb : Mod.buildOne {} kvsrv x64Linux = .ok b) :
+theorem kvsrv_bytes_refine {b : ByteArray} (hb : SoundFor x64Linux kvsrv b.data.toList) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
       ∀ oracle : Oracle, let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ (∀ k, kvProto.machine.Accepts oracle (m.trace k)) ∧
         ∀ n, ∃ k, n ≤ (m.trace k).length ∨ kvProto.machine.Complete oracle (m.trace k) :=
-  (kvsrv_sound hb).refines kvsrv_refines
+  hb.refines kvsrv_refines
 
-/-- The bytes of the key-value server built as one module load, and for every oracle the machine
+/-- Bytes sound for the key-value server load, and for every oracle the machine
 never gets stuck, every trace it shows is a prefix of `kvProto.trace oracle`, and it shows the whole
 of it: the reads, a write of each response of the abstract store, and the exit. -/
-theorem kvsrv_behaviour {b : ByteArray} (hb : Mod.buildOne {} kvsrv x64Linux = .ok b) :
+theorem kvsrv_behaviour {b : ByteArray} (hb : SoundFor x64Linux kvsrv b.data.toList) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
       ∀ oracle : Oracle, let m := Machine.run x64Linux s₀ oracle
         m.NeverStuck ∧ (∀ n, m.trace n <+: kvProto.trace oracle) ∧ ∃ n, m.trace n = kvProto.trace oracle := by
-  obtain ⟨s₀, hl, h⟩ := (kvsrv_sound hb).behaviour_of_events
+  obtain ⟨s₀, hl, h⟩ := hb.behaviour_of_events
     (fun oracle n => (kvProto.trace oracle).take n) kvsrv_events
   exact ⟨s₀, hl, fun oracle => ⟨(h oracle).1, TraceEq.const (TraceEq.take (h oracle).2)⟩⟩
 
@@ -406,7 +401,7 @@ load, and for every oracle whose reads deliver the bytes of well-formed requests
 nothing or by bytes that do not begin with a request, the machine never gets stuck, every trace it
 shows is a prefix of the reads, then a `write(1, …)` of each of the abstract store's responses to
 `qs` from the empty store, then `exit` with 0 or 1, and it shows the whole of it. -/
-theorem kvsrv_answers {b : ByteArray} (hb : Mod.buildOne {} kvsrv x64Linux = .ok b) :
+theorem kvsrv_answers {b : ByteArray} (hb : SoundFor x64Linux kvsrv b.data.toList) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
       ∀ (oracle : Oracle) (qs : List (Nat × Req)) (tail : List UInt8), (∀ x ∈ qs, x.2.Ok x.1) →
         (Proto.reads oracle).2 = encode qs ++ tail → (tail = [] ∨ (tail ≠ [] ∧ reqFmt.parse tail = none)) →
@@ -433,7 +428,7 @@ theorem mem_writes (oracle : Oracle) (h : List Event) {rs : List (List UInt8)} {
 /-- A get of `k` after a put of `k` that the store had room for, with no put or delete of `k`
 between them, is answered with the value put, by the compiled server: for every oracle whose reads
 deliver those requests, the machine writes the response `value v` to the get. -/
-theorem kvsrv_put_get {b : ByteArray} (hb : Mod.buildOne {} kvsrv x64Linux = .ok b) :
+theorem kvsrv_put_get {b : ByteArray} (hb : SoundFor x64Linux kvsrv b.data.toList) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
       ∀ (oracle : Oracle) (pre mid post : List (Nat × Req)) (id id' : Nat) (k : Key) (v : Value)
         (tail : List UInt8),

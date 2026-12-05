@@ -410,42 +410,6 @@ theorem Resolves.get : ∀ {avail : List Export} {ps : List Part}, Resolves avai
   | _, _ :: _, ⟨hi, _⟩, 0, _, h => by cases h; exact hi
   | _, _ :: _, ⟨_, hr⟩, m + 1, P, h => Resolves.get hr m P h
 
-/-- Every import of a module of a link of modules compiled one at a time can stand for its
-signature, when the modules are compiled under one set of options, their signatures agree and each
-import names an export of a module before it: the import is that export (`resolve_mem`), which
-`impShape_of_expOf` relates to the signature. -/
-theorem linkMods_shape {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ parts, P.Compiled)
-    (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts)
-    (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
-    (ht : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length → P.s.top = none)
-    {m : Nat} {P : Part} {imps : List Export} (hx : (linkMods parts)[m]? = some (P, imps)) :
-    ∀ g e, imps[g]? = some e → ImpShapeW P.k (Compile.x64C P.o) P.out g e := by
-  rw [linkMods_get] at hx
-  obtain ⟨P', hP, hx⟩ := Option.map_eq_some_iff.1 hx
-  cases hx
-  -- every contract available before module `m` is an export of a module of the link
-  have hm : m < parts.length := by simpa using (List.getElem?_eq_some_iff.1 hP).1
-  have hav := availOf_expOf C ho hag [] (parts.take m)
-    (fun Q hQ => by
-      -- a module before module `m` is not the last, so it holds no entry function
-      obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hQ
-      simp only [List.length_take] at hi
-      exact ⟨List.mem_of_mem_take hQ, ht i _ (by simp [List.getElem?_take, show i < m by omega]) (by omega)⟩)
-    (by simp)
-    (resolves_of_get [] _ fun i Q hQ => by
-      have hi : i < m := by
-        have := (List.getElem?_eq_some_iff.1 hQ).1
-        simp at this; omega
-      rw [List.getElem?_take_of_lt hi] at hQ
-      rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hi)]
-      exact hres i Q hQ)
-  intro g e he
-  simp only [List.getElem?_map, Option.map_eq_some_iff] at he
-  obtain ⟨sg, hsg, rfl⟩ := he
-  obtain ⟨hmem, hn⟩ := resolve_mem (hres m P hP sg (List.mem_of_getElem? hsg))
-  exact impShape_of_expOf C ho hag (List.mem_of_getElem? hP) hsg (hav _ hmem) hn
-
 /-- The outputs of the modules of a link are the outputs of its compiled modules. -/
 theorem linkMods_outs (parts : List Part) : (linkMods parts).map (·.1.out) = outsOf parts := by
   apply List.ext_getElem?

@@ -60,12 +60,12 @@ messages without a full build.
 
 ## Compiling a program
 
-`#mp_emit_mods p "dir"` writes the build units of a program `p` to the directory `dir`, one per
-module, and `mpc --build` compiles them in order and links them into an executable file with the
-assumption ledger next to it. The command requires a proof of the program's safety.
+`#mp_emit_unit p "dir"` writes the build unit of a program `p` to the directory `dir`, and
+`mpc --build` compiles the units of a directory in order and links them into an executable file
+with the assumption ledger next to it. The command requires a proof of the program's safety.
 
 ```
-lake exe mpc --build .lake/httpd-units -o httpd
+lake exe mpc --build .lake/test-modbuild -o prog
 ```
 
 The target is x64 Linux unless `--target` or the environment variable `MP_TARGET` names

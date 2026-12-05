@@ -149,62 +149,6 @@ def buildsWithin (what : String) (o : Compile.Options) (size : Nat) (bound : Nat
 #eval buildsWithin "module depth 24" noOpt 20000
 #eval buildsWithin "module depth 24 with the passes" {} 20000
 
-/-- The root module of a program over its library `l`, which holds the first `k` functions of the
-library's table and imports function `k` from another module. -/
-def rootImporting {p : Program} (l : Compile.Lib p) (k : Nat) : ModSrc :=
-  Mod.Plan.src p l { name := "main", own := List.range k, exports := [], imports := [k], isRoot := true }
-
-/-- The module that holds the functions of the library `l` from position `k` on and exports
-function `k`. -/
-def libExporting {p : Program} (l : Compile.Lib p) (k : Nat) : ModSrc :=
-  Mod.Plan.src p l
-    { name := "lib", own := (List.range (l.T.length - k)).map (k + ·), exports := [k], imports := [],
-      isRoot := false }
-
-/-- Fails unless the module of the functions of `eProg`'s library from position `k` on and the root
-module that imports function `k` from there build under options `o` within `bound` milliseconds of
-CPU time. As in `buildsWithin`, the options depend on the time read before the builds. -/
-def importBuildsWithin (what : String) (o : Compile.Options) (k : Nat) (bound : Nat := 60000) :
-    IO Unit := do
-  let t0 ← cpuMs
-  let o := if t0 == 0 then { o with fallback := !o.fallback } else o
-  let libOut ← IO.ofExcept (Mod.build o (libExporting eProg.compLib k) (fun _ => none))
-  let rootOut ← IO.ofExcept (Mod.build o (rootImporting eProg.compLib k) (Mod.sigsOf [libOut]))
-  unless rootOut.imports.length == 1 do throw (IO.userError "the root module does not import one function")
-  let dt := (← cpuMs) - t0
-  unless dt < bound do throw (IO.userError s!"{what} took {dt} ms of CPU time")
-
--- The root module that holds `eStep` and `e24, …, e1` and imports `e0` builds within ten seconds
--- without the Core passes, because the check that it passes no reference to an import reads each
--- function of the library once. Walking every call path instead takes about 40 s.
-#eval importBuildsWithin "root module of depth 24 with an import" noOpt 25 10000
-
-/-- Fails unless the checks of the functions from position `k` of `eProg`'s library as a module's
-added functions, the names that function `k` as an import calls with reference arguments, and the C
-functions of the root module that holds the first `k` functions take less than `bound`
-milliseconds of CPU time over the library's table. The position depends on the time read before
-the checks, so the compiler cannot move them before that read. -/
-def tabChecksWithin (what : String) (k : Nat) (bound : Nat) : IO Unit := do
-  let t0 ← cpuMs
-  let l := eProg.compLib
-  let k := if t0 == 0 then k + 1 else k
-  let extras := l.T.drop k
-  unless Mod.checkExtrasT l.T extras matches .ok () do throw (IO.userError "the checks refuse the chain")
-  unless (Mod.byValueCalleesT l.T (extras.take 1) []).isEmpty do
-    throw (IO.userError "the chain calls a function with reference arguments")
-  let root : Mod.Plan :=
-    { name := "main", own := List.range k, exports := [], imports := [k], isRoot := true }
-  unless (Mod.Plan.cImports l root).isEmpty do
-    throw (IO.userError "the chain calls a C function")
-  let dt := (← cpuMs) - t0
-  unless dt < bound do throw (IO.userError s!"{what} took {dt} ms of CPU time")
-
--- The checks of `e24, …, e0` as the added functions of a library module, the names that the import
--- `e24` calls with reference arguments and the C functions of the root module read each function
--- of the library once, and take a fraction of a second. Walking every call path instead takes
--- minutes.
-#eval tabChecksWithin "the checks of depth 24 over the table" 1 2000
-
 /-- Whether the optimiser's state is a program in a table. -/
 def isTab {costModel : CostModel} {frameModel : FrameModel} : Opt.OptSt costModel frameModel → Bool
   | .tab _ _ => true

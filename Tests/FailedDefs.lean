@@ -2,10 +2,10 @@ module
 
 public import Millipede.Meta.MpDef
 public import Millipede.Meta.Report
-public import Millipede.Meta.EmitMods
+public import Millipede.Meta.EmitUnit
 meta import Millipede.Meta.MpDef
 meta import Millipede.Meta.Report
-meta import Millipede.Meta.EmitMods
+meta import Millipede.Meta.EmitUnit
 
 @[expose] public section
 
@@ -14,7 +14,7 @@ meta import Millipede.Meta.EmitMods
 
 `mp def` waits for the kernel's check of each theorem it generates, so a theorem that the kernel
 rejects is an error of the `mp def` itself. The function is then not registered:
-a caller, `mp program`, `#mp_report`, `#mp_emit_mods` and `mp_entry%` all refuse it, and `#audit`
+a caller, `mp program`, `#mp_report`, `#mp_emit_unit` and `mp_entry%` all refuse it, and `#audit`
 rejects the theorem, which Lean keeps as a constant that depends on itself. The test-only option
 `mp.selftest.badProof` gives the generated theorems of one name, such as `exp_denoteM`, a proof the
 kernel rejects.
@@ -61,7 +61,7 @@ mp program fp (root : UInt64) init fInit step fStep
 
 /-- error: Unknown constant `fp` -/
 #guard_msgs in
-#mp_emit_mods fp "unused"
+#mp_emit_unit fp "unused"
 
 /-- error: Unknown constant `fp` -/
 #guard_msgs in

@@ -1,9 +1,9 @@
 module
 
 public import Millipede.Top.Examples
-public import Millipede.Meta.EmitMods
+public import Millipede.Meta.EmitUnit
 meta import Millipede.Top.Examples
-meta import Millipede.Meta.EmitMods
+meta import Millipede.Meta.EmitUnit
 
 @[expose] public section
 
@@ -11,7 +11,7 @@ meta import Millipede.Meta.EmitMods
 # Tests for the driver's safety check
 
 The soundness theorems take `p.Safe` as a premise, so the driver refuses a program
-whose `p.safe` is not proved. `#mp_emit_mods`, which writes a program's build units, and
+whose `p.safe` is not proved. `#mp_emit_unit`, which writes a program's build units, and
 `mp_entry%`, which fills the registry of `mpc`, name the missing theorem, and an `Entry` cannot be
 built without the proof. The build unit of a program with `p.safe` names that theorem for the
 ledger.
@@ -30,7 +30,7 @@ def noSafe : Program := Examples.exit42
 
 /-- error: refused: `Millipede.Tests.Driver.noSafe.safe` is not proved. the soundness theorems need `Millipede.Tests.Driver.noSafe.Safe`, so an image of `Millipede.Tests.Driver.noSafe` would carry no guarantee. -/
 #guard_msgs in
-#mp_emit_mods noSafe ".lake/test-driver-nosafe"
+#mp_emit_unit noSafe ".lake/test-driver-nosafe"
 
 /-- error: refused: `Millipede.Tests.Driver.noSafe.safe` is not proved. the soundness theorems need `Millipede.Tests.Driver.noSafe.Safe`, so an image of `Millipede.Tests.Driver.noSafe` would carry no guarantee. -/
 #guard_msgs in
@@ -54,7 +54,7 @@ mp program half (root : UInt64) init hInit step hStep
 
 /-- error: refused: `Millipede.Tests.Driver.half.safe` is not proved. the soundness theorems need `Millipede.Tests.Driver.half.Safe`, so an image of `Millipede.Tests.Driver.half` would carry no guarantee. Missing: `Millipede.Tests.Driver.hStep.safe` (see the messages at their definitions; prove each with `mp prove`). -/
 #guard_msgs in
-#mp_emit_mods half ".lake/test-driver-half"
+#mp_emit_unit half ".lake/test-driver-half"
 
 -- A program whose invariant goals are open.
 set_option mp.autoSpec false in
@@ -66,7 +66,7 @@ mp program halfInv (root : UInt64) init hInit step hStep invariant (fun r => r <
 
 /-- error: refused: `Millipede.Tests.Driver.halfInv.safe` is not proved. the soundness theorems need `Millipede.Tests.Driver.halfInv.Safe`, so an image of `Millipede.Tests.Driver.halfInv` would carry no guarantee. Missing: `Millipede.Tests.Driver.hStep.safe`, `Millipede.Tests.Driver.halfInv.inv_init`, `Millipede.Tests.Driver.halfInv.inv_step` (see the messages at their definitions; prove each with `mp prove`). -/
 #guard_msgs in
-#mp_emit_mods halfInv ".lake/test-driver-halfinv"
+#mp_emit_unit halfInv ".lake/test-driver-halfinv"
 
 /-! ## A `p.safe` that is not a complete proof is refused
 
@@ -94,7 +94,7 @@ run_cmd liftCoreM do
 
 /-- error: refused: `Millipede.Tests.Driver.sorried.safe` depends on [sorryAx] (`sorryAx`: an incomplete proof, or one with elaboration errors), axioms `#audit` rejects; the ledger would claim a safety proof that does not exist -/
 #guard_msgs in
-#mp_emit_mods sorried ".lake/test-driver-sorried"
+#mp_emit_unit sorried ".lake/test-driver-sorried"
 
 /-- error: refused: `Millipede.Tests.Driver.sorried.safe` depends on [sorryAx] (`sorryAx`: an incomplete proof, or one with elaboration errors), axioms `#audit` rejects; the ledger would claim a safety proof that does not exist -/
 #guard_msgs in
@@ -102,7 +102,7 @@ example : Entry := mp_entry% "sorried" "" sorried
 
 /-- error: refused: `Millipede.Tests.Driver.axed.safe` depends on [Millipede.Tests.Driver.trustMe], axioms `#audit` rejects; the ledger would claim a safety proof that does not exist -/
 #guard_msgs in
-#mp_emit_mods axed ".lake/test-driver-axed"
+#mp_emit_unit axed ".lake/test-driver-axed"
 
 /-- error: refused: `Millipede.Tests.Driver.axed.safe` depends on [Millipede.Tests.Driver.trustMe], axioms `#audit` rejects; the ledger would claim a safety proof that does not exist -/
 #guard_msgs in
@@ -121,9 +121,8 @@ name before writing a file. -/
 
 /-! ## A proved program's unit names its safety theorem -/
 
-set_option mp.emit.oneModule true in
 #guard_msgs (drop info) in
-#mp_emit_mods Examples.PoolTally.prog ".lake/test-driver-pooltally"
+#mp_emit_unit Examples.PoolTally.prog ".lake/test-driver-pooltally"
 
 /-- info: true -/
 #guard_msgs in

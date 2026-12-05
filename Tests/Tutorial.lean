@@ -3,12 +3,12 @@ module
 public import Millipede.Lib.Pool
 public import Millipede.Lib.Units
 public import Millipede.Meta.Report
-public import Millipede.Meta.Emit
-public import Millipede.Top.BuildSound
+public import Millipede.Meta.EmitUnit
+public import Millipede.Top.BuildOne
 meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Units
 meta import Millipede.Meta.Report
-meta import Millipede.Meta.Emit
+meta import Millipede.Meta.EmitUnit
 
 @[expose] public section
 
@@ -340,11 +340,6 @@ example : ∀ oracle n, BrInv (brackets.run oracle n).root := brackets.inv
 #eval Mod.writeOne brackets ".lake/brackets"
 -- [/tutorial:compile]
 
--- [tutorial:sound]
-theorem brackets_sound {b : ByteArray} (hb : Mod.buildOne {} brackets x64Linux = .ok b) :
-    SoundFor x64Linux brackets b.data.toList :=
-  Mod.buildOne_sound_lib brackets.compLib hb brackets.safe
--- [/tutorial:sound]
 
 /-! ## Step 11: measuring
 

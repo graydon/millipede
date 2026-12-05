@@ -1,5 +1,5 @@
 import Millipede.Meta.Report
-import Millipede.Meta.EmitMods
+import Millipede.Meta.EmitUnit
 
 /-! Audit program 3: a framed-protocol parser. Frames on stdin are `len:u8, payload[len], sum:u8`
 where `sum` is the byte sum of the payload mod 256. A good frame's payload is written to stdout;
@@ -86,6 +86,5 @@ mp program frame (root : P) init pInit step pStep invariant PInv
 
 
 -- the program as one build unit, which `mpc --build` compiles for x64 Linux
-set_option mp.emit.oneModule true in
-#mp_emit_mods frame ".lake/bench/frame-units"
+#mp_emit_unit frame ".lake/bench/frame-units"
 end Audit.Frame

@@ -1,6 +1,6 @@
 import Millipede.Lib.ByteBuf
 import Millipede.Meta.Report
-import Millipede.Meta.EmitMods
+import Millipede.Meta.EmitUnit
 
 /-! Audit program 1: `tr a-z A-Z` over stdin -> stdout, with a partial-write retry loop. -/
 
@@ -71,6 +71,5 @@ mp program upper (root : St) init uInit step uStep invariant StInv
 
 
 -- the program as one build unit, which `mpc --build` compiles for x64 Linux
-set_option mp.emit.oneModule true in
-#mp_emit_mods upper ".lake/bench/upper-units"
+#mp_emit_unit upper ".lake/bench/upper-units"
 end Audit.Upper

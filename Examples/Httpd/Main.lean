@@ -13,7 +13,7 @@ program from the contracts of `initR` and `stepR` and the theorems of their call
 module imports the server's modules without their private parts, and an edit of a function's body
 that keeps its statements does not change what this module reads.
 
-Examples/Httpd/Image.lean writes the program's unit file.
+Tests/EmitModHttpd.lean builds the server's modules one by one.
 -/
 
 namespace Httpd

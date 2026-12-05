@@ -841,15 +841,13 @@ each trusted part.
 The registered programs are `exit42`, `hello`, `sum`, `ticks`, `readcount`, `revchunks`,
 `pooltally`, `reqspool` and `reqsbump`.
 
-A program can also be compiled module by module. `#mp_emit_modules` writes one unit for each Lean
-module that declares a function of the program, `mpc --module` compiles a unit to an object from
-its own functions and the signatures of the functions it calls, and `mpc --link` links the
-objects, so a module whose functions and imported signatures are unchanged is not compiled again.
-`compileModular_sound` proves the statement on both Linux targets for a program compiled this
-way, though not for the link of objects that `mpc --link` reads from files.
+A program can also be compiled module by module. `#mp_emit_mod` declares the source of each Lean
+module that declares a function of the program, and `Mod.build` compiles each source from its own
+functions and the interfaces of the functions it calls, so a module whose functions and imported
+signatures are unchanged is not compiled again.
 
-Where this lives: `Millipede/Top/`: Sound, Driver, Examples, Ledger; `Millipede/Meta/Emit.lean`;
-`Mpc.lean`.
+Where this lives: `Millipede/Top/`: Sound, Driver, Examples, Ledger, ModFrontL, ModUnit;
+`Millipede/Meta/EmitMod.lean`, `Millipede/Meta/EmitUnit.lean`; `Mpc.lean`.
 
 ### 22.2 Planned
 

@@ -16,13 +16,12 @@ it splits a program into, after the checks that `compileModular` runs on them. `
 shows that these modules are a split (`SplitOf`) of an optimisation of the source program.
 `LinkFacts` collects what the linker checks or establishes of a link of compiled modules, and
 `LinkFacts.namesNodup` and `LinkFacts.bss` give the forms of two of these facts that
-`link_sound_entry` takes.
+`LinkFacts.soundI` takes.
 
 Theorem map:
 - `Mod.driverSplit_spec`: from `Mod.foldCheck_spec` and the optimiser's simulation.
 - `LinkFacts.namesNodup`: the exported names of the link's modules are distinct.
 - `LinkFacts.bss`: the entry module's code reserves no zero-initialised region.
-- `LinkFacts.sound`: `link_sound_entry` with these two facts.
 -/
 
 namespace Millipede
@@ -119,19 +118,5 @@ theorem LinkFacts.namesNodup {ps : List Part} {T : Part} {o : Compile.Options}
 the entry module's regions. -/
 theorem LinkFacts.bss {T : Part} {A : Asm.Prog Millipede.X64.arch} : ∀ b ∈ T.asm.bss, b ∈ A.bss := by
   simp [Part.asm, renP]
-
-/-- Modules compiled one at a time, linked with the facts `LinkFacts`, give a file with the
-conclusion of `compile_sound` for `p` when the entry module runs `p` in every link that places it
-(`EntryPlacedSound`). This is
-`link_sound_entry`,
-whose distinct names and regions `LinkFacts.namesNodup` and `LinkFacts.bss` give. -/
-theorem LinkFacts.sound {p : Program} {ps : List Part} {T : Part}
-    {o : Compile.Options} {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String}
-    {sz : Nat} {img : Image} {bs : List UInt8} (F : LinkFacts ps T o A objs entry sz img bs)
-    (C : ∀ P ∈ T :: ps, P.Compiled)
-    (ht : ∀ P ∈ ps, P.s.top = none) (hent : EntryPlacedSound p T (topImps ps T) entry sz) :
-    SoundFor x64Linux p bs :=
-  link_sound_entry C ht F.options F.resolves F.topResolves F.sigsAgree
-    F.namesNodup F.funs F.data LinkFacts.bss F.entryFn F.objects F.link F.write hent
 
 end Millipede.Comp.X64

@@ -16,8 +16,7 @@ A compiled module is compiled against signatures of the functions it imports, an
 each import the contract that the exporting module's compile gives the function of that name.
 When both modules were compiled under the same options and the linker found the import's
 signature equal to the export's, that contract has every property of `ImpShape` that the proof of
-the importing module reads. `Part.impShape_exp` proves this for one export, and
-`impShape_of_expOf` for an export of any of the link's modules.
+the importing module reads. `Part.impShape_exp` proves this for one export.
 
 Most properties come from what the exporter's compile ran and checked. The export keeps every byte
 it does not own because the outcome it answers has the bytes of the entry there (`Part.exp_keeps`),
@@ -401,44 +400,12 @@ are equal. The linker checks this of the modules it links, which export each nam
 def SigsAgree (ps : List Part) : Prop :=
   ∀ P ∈ ps, ∀ P' ∈ ps, ∀ sg ∈ P.out.imports, ∀ sg' ∈ P'.out.exports, sg'.name = sg.name → sg' = sg
 
-/-- Export `e` is the export of an own function of a module among `all` that takes only words, built
-with as many imports as that module has, each of which can stand for the signature that module's
-compile read, and it reads only the bytes lent to it (proof-only). -/
-def ExpOf (all : List Part) (e : Export) : Prop :=
-  ∃ P ∈ all, ∃ (imps : List Export) (j : Nat) (fn : Lin.Fn), P.passes.p[j]? = some fn ∧
-    P.exported j fn = true ∧ imps.length = P.base ∧ e = P.exp imps j fn ∧ (P.conv j).Words ∧
-    P.ExpReadI imps j fn ∧ ∀ g e', imps[g]? = some e' → ImpShape P.k (Compile.x64C P.o) P.out g e'
-
 /-- Each export of compiled module `P` reads only the bytes lent to it, with any imports that can
 stand for the signatures `P` was compiled against (proof-only). -/
 def Part.ExpsRead (P : Part) : Prop :=
   ∀ (imps : List Export) (j : Nat) (fn : Lin.Fn), imps.length = P.base →
     (∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) →
     P.passes.p[j]? = some fn → P.exported j fn = true → P.ExpReadI imps j fn
-
-/-- An export of a module among `all` that carries the name of an import signature of a module
-among `all` can stand for that import, when every module of `all` is compiled under options `o`
-and their signatures agree. -/
-theorem impShape_of_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all, P.Compiled)
-    (ho : ∀ P ∈ all, P.o = o) (hag : SigsAgree all) {P : Part} (hP : P ∈ all) {g : Nat}
-    {sg : Mod.Sig} (hg : P.out.imports[g]? = some sg) {e : Export} (he : ExpOf all e)
-    (hn : e.name = sg.name) : ImpShapeW P.k (Compile.x64C P.o) P.out g e := by
-  obtain ⟨P', hP', imps, j, fn, hj, hex, hI, rfl, hw, hread, hsh⟩ := he
-  have MR := (C P' hP').run
-  have hlen : P'.out.exports.length = P'.passes.p.length := by
-    have L := (PassFacts.of MR.passes).lengths
-    rw [MR.exports.choose_spec]
-    simp only [expsOf, List.length_map, List.length_zipIdx, List.length_zip]
-    omega
-  obtain ⟨sg', hsg'⟩ : ∃ sg', P'.out.exports[j]? = some sg' :=
-    ⟨_, List.getElem?_eq_getElem (by have := (List.getElem?_eq_some_iff.1 hj).1; omega)⟩
-  have heq : sg' = sg := hag P hP P' hP' sg (List.mem_of_getElem? hg) sg' (List.mem_of_getElem? hsg')
-    (by rw [← Part.name_eq hsg']; exact hn)
-  subst heq
-  have h := Part.impShape_exp (C P' hP') hI hsh hj hex hw hread hg hsg'
-  show ImpShapeW (Compile.x64K P.o) (Compile.x64C P.o) P.out g _
-  rw [ho P hP, ← ho P' hP']
-  exact h
 
 /-! ## Answers from memories that agree on the lent bytes -/
 

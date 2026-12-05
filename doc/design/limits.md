@@ -59,7 +59,7 @@ Tests/BuildSoundUses.lean and by scripts/check/units.sh, and the per-program cor
 
 The build itself does not require a proof of the program's obligations, and called directly it
 compiles a program whose obligations are unproved. The theorem has the premise `p.Safe`, and the
-commands `#mp_emit_mods` and `#mp_emit_modules`, which write the units that `mpc` compiles, accept
+command `#mp_emit_unit`, which writes the unit that `mpc` compiles, accepts
 only a program that carries a proof of it.
 
 ## What a `write` event records

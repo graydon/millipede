@@ -148,15 +148,12 @@ the figures of each function at the program's arguments. The verified analyser a
 for stack, cost and footprint exist only for closed definitions. The limits of generic code are
 listed in [../open-claims.md](../open-claims.md).
 
-A program's functions are compiled module by module when it is emitted with `#mp_emit_modules`,
-which writes one unit for each Lean module that declares a function of the program. A module
-whose functions and imported signatures are unchanged keeps its object and is relinked. When a
+A program's functions are compiled module by module when `#mp_emit_mod` declares the source of each
+Lean module and `Mod.build` compiles the sources in the order of their imports. When a
 module is compiled from its own source, the signature of each export records how each parameter arrives, as a word, a reference or a
 slice, and whether its result comes back in words, through a result pointer or not at all, so a
 caller in another module reads the calling convention without the function's body. The convention
-is the one the export's types give, and the compiler refuses an export whose code would follow
-another, which happens when the body addresses a word parameter or computes a result of at most
-two words in a way that its code cannot return in registers, so an edit of a body never changes a
+is the one the export's types give, whatever its body does, so an edit of a body never changes a
 signature. That
 compiler compiles an export with reference parameters in place, so a caller, in another module or in
 C, passes the address of each referent and the export writes its `&mut` referents there. It compiles
@@ -203,8 +200,7 @@ only when it changes the set of callees. Code that runs while a module is
 elaborated needs a `meta import`, which makes the importer depend on the compiled code of the
 imported module and of every module that one imports, so the importer is rebuilt after an edit of
 any body there. A module of functions therefore imports the modules it calls with `public import`
-alone, and `#mp_emit_mods`, which runs the compiled program, writes the server's build units from
-Examples/Httpd/Image.lean, a module that holds no proof and imports the server with `meta
-import`. The server's step bound charges each call
+alone, and Tests/EmitModHttpd.lean, which runs the compiled program, builds the server's modules
+from a module that holds no proof and imports the server with `meta import`. The server's step bound charges each call
 outside the path from the step to `parseHeaders` a bound proved once in another module, so it
 reads the bodies of the three functions on that path and no others.

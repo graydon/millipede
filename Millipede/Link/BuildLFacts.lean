@@ -8,18 +8,18 @@ public import Millipede.Link.IfaceImp
 /-!
 # What the build that lowers by signature gives of a module
 
-`Mod.buildL` compiles a module whose every call goes by signature and whose every own member is
+`Mod.build` compiles a module whose every call goes by signature and whose every own member is
 compiled once at the convention its types give. `BuildLFacts` collects what a successful build
 gives of the part `P` that its compile ran: the compile's run, the module's imports as the part's
 imported signatures, each the one the signature map gives, the entry function exactly when the
-module has a root, and the shape of the unit (`Mod.FrontLShape`), which says that the table begins
+module has a root, and the shape of the unit (`Mod.FrontShape`), which says that the table begins
 with the imports' empty callees and that the unit's functions are the resolved table.
 
 ## Theorem map
 
 - `Mod.tableL_top`: the table has an entry function exactly when the module has a root.
-- `Mod.buildL_facts` is the headline: every successful build gives a part with `BuildLFacts`. It
-  reads `Mod.buildL_run`, `Mod.frontL_ok` and `Mod.frontLOf_shape` (Top/ModFrontL) for the unit and
+- `Mod.build_facts` is the headline: every successful build gives a part with `BuildLFacts`. It
+  reads `Mod.build_run`, `Mod.front_ok` and `Mod.frontOf_shape` (Top/ModFrontL) for the unit and
   `ModRun.of_compile` for the compile, which stays a run when the output records the declarations.
 - `BuildLFacts.names` and `BuildLFacts.ifaced` are the import conjuncts of `BuiltPartI`.
 -/
@@ -62,7 +62,7 @@ structure BuildLFacts (o : Compile.Options) (m : ModSrcI) (sigMap : String → O
   /-- the part holds the entry function exactly when the module holds a root -/
   top : P.s.top.isSome = m.root.isSome
   /-- the unit is the one the front made of the optimised or the source module, from its table -/
-  shape : ∃ (m' : ModSrcI) (tab : TableL), (m' = m.optimize (libOptL o) ∨ m' = m) ∧ FrontLShape m' P.s tab
+  shape : ∃ (m' : ModSrcI) (tab : TableL), (m' = m.optimize (libOptL o) ∨ m' = m) ∧ FrontShape m' P.s tab
 
 /-- Each import of the module is a signature the part was compiled against. -/
 theorem BuildLFacts.names {o : Compile.Options} {m : ModSrcI} {sigMap : String → Option Mod.Sig}
@@ -79,15 +79,15 @@ theorem BuildLFacts.ifaced {o : Compile.Options} {m : ModSrcI} {sigMap : String 
   have h : sg.name ∈ m.imports.map (·.decl.name) := F.importNames ▸ List.mem_map_of_mem (F.out ▸ hsg)
   exact List.mem_map.1 h
 
-/-- Every successful `Mod.buildL` gives a part with `BuildLFacts`: the unit of the front, the
+/-- Every successful `Mod.build` gives a part with `BuildLFacts`: the unit of the front, the
 output with the module's declarations recorded and the passes of the compile. The compile's run is
 `ModRun.of_compile`; recording declarations changes no field the run reads. -/
-theorem Mod.buildL_facts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} (h : buildL o m sigs = .ok out) : ∃ P : Part, BuildLFacts o m sigs out P := by
-  obtain ⟨-, s, out₀, hf, hc, -, rfl⟩ := Mod.buildL_run h
+theorem Mod.build_facts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
+    {out : Mod.Out} (h : build o m sigs = .ok out) : ∃ P : Part, BuildLFacts o m sigs out P := by
+  obtain ⟨-, s, out₀, hf, hc, -, rfl⟩ := Mod.build_run h
   obtain ⟨ps, M⟩ := ModRun.of_compile hc
-  obtain ⟨m', hm', hf'⟩ := Mod.frontL_ok hf
-  obtain ⟨tab, S⟩ := Mod.frontLOf_shape hf'
+  obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf
+  obtain ⟨tab, S⟩ := Mod.frontOf_shape hf'
   -- the optimised module has the source's imports, C functions and root
   have him : m'.imports = m.imports ∧ m'.cImports = m.cImports ∧ m'.root.isSome = m.root.isSome := by
     rcases hm' with rfl | rfl <;> simp [ModSrcI.optimize]

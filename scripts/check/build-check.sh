@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the module-by-module driver: `#mp_emit_mods` writes build units and `mpc --build` compiles
+# Checks the module-by-module driver: `ModUnit.writeAll` writes build units and `mpc --build` compiles
 # and links them. Tests/ModBuild.lean writes the three units of its program to .lake/test-modbuild,
 # the image that `Mod.buildAll` and the link give in process to .lake/test-modbuild.ref and the
 # exit status the program must give to .lake/test-modbuild.expect. `mpc --build` must write the
@@ -53,8 +53,8 @@ fi
 for f in img img2; do
   cmp -s "$tmp/$f" .lake/test-modbuild.ref || { echo "build-check: $f differs from the reference image"; fail=1; }
 done
-grep -q "mbProg.modSrcs_resolved" "$tmp/img.ledger.txt" ||
-  { echo "build-check: the ledger does not name the modules' theorem"; fail=1; }
+grep -q "mbProg.safe" "$tmp/img.ledger.txt" ||
+  { echo "build-check: the ledger does not name the safety theorem"; fail=1; }
 rc=0; $RUN_X64 "$tmp/img" || rc=$?
 want="$(cat .lake/test-modbuild.expect)"
 [ "$rc" = "$want" ] || { echo "build-check: the image exits $rc, expected $want"; fail=1; }
