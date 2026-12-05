@@ -135,24 +135,31 @@ are not affected.
   part records for the export, because an importer moves only those words into their registers; the
   compile records the body's entry live set, which need not hold a reference parameter the body never
   reads, so the compile must add those words to it or pass every argument word by signature. It needs the
-  bridge from an import's machine contract (`ImpIface`) to the hook that `lowerCallSig_sound` and
-  `lowerCallRefSig_sound` take, the simulation of the member's compiled function (entry moves, body,
-  exit stores) under those hooks, and the proof that the stack a part records for its export is
-  within `Exp.callStack`, which is a conservative reading of the compiled layout.
+  simulation of the member's compiled function (entry moves, body, exit stores) under the hooks of
+  its imports, which `ImpIface.sigHook` (Millipede/Link/BuildISim/Hook.lean) gives for calls by value
+  and `RefSigHook.Statement` states for calls with references, and `ExportStack.Statement`.
+- `RefSigHook.Statement` — Millipede/Link/BuildISim/Hook.lean — that an import meeting an interface
+  with `&mut` outputs is a hook that `lowerCallRefSig_sound` accepts. It needs an induction over the
+  modes relating the interface's lent ranges and output bytes to `RModes.mutRanges`, `shrRanges` and
+  `FinalAt`. A shared slice is out of reach because `ParamDenotes` reads a slice from two words while
+  `ParamKind.slice` takes one, so no `IfaceEntry` holds one (Millipede/Link/SrcPre.lean).
+- `ExportStack.Statement` — Millipede/Link/BuildISim/Stack.lean — that the stack a compiled part
+  records for its export is within `Exp.callStack`. No theorem relates the frame the register
+  allocator lays out to the source's count of slots, data and calls. A check in the compile that
+  compares the two numbers it already computes would give it.
+- `RootStack.Statement` — Millipede/Link/BuildISim/Stack.lean — that the open bound of a root part's
+  entry function is within `LibRootI.stackBound`. It is blocked as `ExportStack.Statement` is.
 - `RootPart.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of a module's root runs
   every program whose events, step bounds and stack bound (`LibRootI.stackBound`) cover the root's,
   with each import charged its declared charge and stack. It needs the open run of the entry function
-  against the imports' hooks and its stack bound. `buildISim_of_pieces` derives
-  `BuildISim.Statement` for `Mod.buildPart` from these three; modules that call C functions are left
+  against the imports' hooks and `RootStack.Statement`. `buildISim_of_pieces` derives
+  `BuildISim.Statement` for `Mod.buildPart` from these two; modules that call C functions are left
   out until C interop compiles them to the same target.
 - `Part.dom_of_ends` — Millipede/Link/ModuleReturns.lean — puts an entry in an export's domain only when
   its imports are lent no byte. An export's answer says that each call of an import it makes lends bytes
   of its live or lent blocks (`CallsLend`), which the machine needs to run the call, so a source proof of
   an export whose imports take references must show that its compiled calls pass addresses of live
   variables or lent ranges.
-- The stack bound of a module over calls by signature: `Exp.callStack` charges a call its frame, an
-  own block per parameter, the return address and the callee's declared stack, but no theorem bounds the
-  stack of the code that `Mod.build` emits by it.
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
 meaning, a safety condition and a cost. The lowered code of a call by signature is charged the stack
 that a `StackEnv` gives its callee through `Exp.ownStackBytesSig`, but no stack theorem of the lowered code

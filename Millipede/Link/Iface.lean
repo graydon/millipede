@@ -182,7 +182,7 @@ structure IfaceAnswers (x : IfaceConv) (r : x.decl.fsig.ret.carrier × World) (w
 
 /-- The entries of a call that an interface's contract speaks of: the C argument words are in the
 argument registers of frame `vs`, the parameter words `ws` denote `env`, the writable lent ranges
-are apart, no lent range wraps, a result address is aligned, and the arguments are well formed and
+are apart, no lent range wraps, and the arguments are well formed and
 meet the interface's precondition. This is proof-only evidence. -/
 structure IfaceEntry (k : Nat) (x : IfaceConv) (ws : List UInt64) (rp : UInt64) (h : Heap)
     (vs : List UInt64) (env : Env x.params) : Prop where
@@ -194,8 +194,6 @@ structure IfaceEntry (k : Nat) (x : IfaceConv) (ws : List UInt64) (rp : UInt64) 
   disjoint : MutDisjoint (x.lent (ws.take x.words) rp)
   /-- no lent range runs past the top of the address space -/
   noWrap : ∀ b n m, (b, n, m) ∈ x.lent (ws.take x.words) rp → b + n ≤ 2 ^ 64
-  /-- a result in memory has an aligned address -/
-  resAligned : x.way = .ptr → Aligned x.res rp.toNat
   /-- the arguments are well formed -/
   wf : env.wf
   /-- the arguments meet the interface's precondition -/
@@ -262,7 +260,7 @@ theorem ImpIface.transport {k : Nat} {x : IfaceConv} {d : IfaceDecl} (hI : x.dec
         res, outs, split, muts⟩ ⟨dname, ⟨gps, gret, dreq⟩, dpost, gconv, ddecl, dcost, dstack, dceil, dsc, dib⟩ hI) ws rp hp vs env →
       IfaceEntry k ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc, gib⟩, res, outs, split, muts⟩
         ws rp hp vs env :=
-    fun ws rp hp vs env e => ⟨e.args, e.denotes, e.disjoint, e.noWrap, e.resAligned, e.wf, hreq env e.req⟩
+    fun ws rp hp vs env e => ⟨e.args, e.denotes, e.disjoint, e.noWrap, e.wf, hreq env e.req⟩
   exact ⟨fun o ws rp hp w vs env e => h.pre o ws rp hp w vs env (entry ws rp hp vs env e),
     fun o ws rp hp w vs env e hw => by
       have a := h.core o ws rp hp w vs env (entry ws rp hp vs env e) hw
