@@ -353,3 +353,6 @@ public import Millipede.Core.StackSig
 public import Millipede.Top.ModSrcI
 public import Millipede.Top.ModFrontI
 public import Millipede.Object.ModuleIfaceView
+public import Millipede.Target.X64.Models
+public import Millipede.Object.Slack
+public import Millipede.Core.CallStack

@@ -29,8 +29,9 @@ every such word parameter unaddressed and can compute such a result into frame s
 The bounds of an interface are `CostExp`s over the call's arguments, in which `word i` is the value
 of parameter `i` when it is a scalar and `len j` the number of elements of parameter `j` when it is
 an array. A bound is meant to be linear in these magnitudes (`CostExp.isLinear`), and a missing
-bound means that the interface gives none. A call of an import is charged the smaller of the
-interface's cost bound at its arguments and a ceiling that bounds every call
+bound means that the interface gives none. An interface also declares a ceiling, which bounds the
+steps of every call, and a stack ceiling, which bounds its stack bytes. A call of an import is
+charged the smaller of the interface's cost bound at its arguments and its ceiling
 (`IfaceDecl.callCost`).
 
 ## Theorem map
@@ -209,6 +210,10 @@ structure IfaceDecl where
   /-- a bound on the bytes of stack one call uses over its arguments, its return address included,
   or `none` when the interface gives none -/
   stack : Option CostExp := none
+  /-- the most steps of any one call, which bounds the charge of a call whatever its arguments -/
+  ceil : Nat
+  /-- the most bytes of stack of any one call, its return address included -/
+  stackCeil : Nat
 
 /-- The postconditions of a list of signatures, aligned with it as `FEnv` and `CostEnv` are. This is
 proof-only. -/
@@ -261,16 +266,20 @@ structure IfaceDecl.Implies (exp imp : IfaceDecl) : Prop where
   cost : ∀ env, imp.fsig.req env → CostExp.LeAt env exp.cost imp.cost
   /-- the exporter's stack bound is at most the importer's -/
   stack : ∀ env, imp.fsig.req env → CostExp.LeAt env exp.stack imp.stack
+  /-- the exporter's ceiling is at most the importer's -/
+  ceil : exp.ceil ≤ imp.ceil
+  /-- the exporter's stack ceiling is at most the importer's -/
+  stackCeil : exp.stackCeil ≤ imp.stackCeil
 
 /-- An interface implies itself. -/
 theorem IfaceDecl.Implies.refl (d : IfaceDecl) : d.Implies d :=
   ⟨rfl, rfl, rfl, rfl, fun _ h => h, fun _ _ _ _ h => h, fun env _ => CostExp.leAt_refl env _,
-    fun env _ => CostExp.leAt_refl env _⟩
+    fun env _ => CostExp.leAt_refl env _, Nat.le_refl _, Nat.le_refl _⟩
 
-/-- The charge for one call of `d` under ceiling `ceil`: at the arguments, `d`'s cost bound read
-over them, or `ceil` when `d` gives no bound. -/
-def IfaceDecl.callCost (d : IfaceDecl) (ceil : Nat) : CallCost d.fsig.params :=
-  ⟨ceil, fun env => (d.cost.map (·.evalArgs env)).getD ceil⟩
+/-- The charge for one call of `d` that a caller counts: `d`'s ceiling, and at the arguments `d`'s
+cost bound read over them, or the ceiling when `d` gives no bound. -/
+def IfaceDecl.callCost (d : IfaceDecl) : CallCost d.fsig.params :=
+  ⟨d.ceil, fun env => (d.cost.map (·.evalArgs env)).getD d.ceil⟩
 
 /-! ## Open statements -/
 

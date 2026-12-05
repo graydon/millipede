@@ -16,9 +16,10 @@ parameter or a precondition, and some names exist only for such functions.
 | `f.closure` | the site name and the term `g.exp` of each callee in `fnSigs`, of type `Closure fnSigs`, in the module's interface |
 | `f.close_eq` | the proof that `f.lexp` closed under `f.closure` is `f.exp` |
 | `f.lexp_named` | the proof that `f.lexp` calls only by name |
-| `f.iface` | the interface of `f`, an `IfaceDecl`: its symbol, the signature that call sites carry, the postcondition of its contract read over the arguments (`True` without `ensures` and for a contract about events), the calling convention of its types, the bounds of one call in steps and stack bytes, and the declaration with its hash; declared when the contract is proved |
-| `f.callCost` | the charge for one call of `f`, a `CallCost`: its ceiling is `f`'s static cost under the x64 cost model, each callee charged its own ceiling, rounded up by `roundBound`, and at the arguments it is the bound written before `f`, or the ceiling; absent for a generic function |
-| `f.callStack` | the stack bytes of one call of `f`, its frame and its deepest call, rounded up by `roundBound`; absent for a generic function |
+| `f.iface` | the interface of `f`, an `IfaceDecl`: its symbol, the signature that call sites carry, the postcondition of its contract read over the arguments (`True` without `ensures` and for a contract about events), the calling convention of its types, the bounds of one call in steps and stack bytes with their ceilings, and the declaration with its hash; declared when the contract is proved |
+| `f.callCost` | the charge for one call of `f`, a `CallCost`: its ceiling is `f`'s static cost under the x64 cost model, each callee charged its own ceiling, rounded up to the grid of `Mod.slack`, and at the arguments it is the bound written before `f`, or the ceiling; absent for a generic function |
+| `f.callStack` | the stack bytes of one call of `f`, `Exp.callStack` of `f.lexp` (its frame, its own block and its deepest call, each callee counting its own `callStack`), rounded up to the grid of `Mod.slack`; absent for a generic function |
+| `f.callStack_le` | the proof that `Exp.callStack` of `f.lexp` is at most `f.callStack` |
 | `f.lsafe` | the proof of `MpDef.LSafe.Statement` for `f.lexp`: its obligations hold for every meaning of the callees that meets their interfaces' postconditions; declared when `mp def` proves it, under `mp.autoLSafe` |
 | `f` | the normal form, an ordinary Lean function that computes the same result |
 | `f.exp_run`, `f.exp_denoteM` | the equation between the monadic meaning of the term and `f`, for a pure and an effectful function |

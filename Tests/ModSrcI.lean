@@ -42,7 +42,8 @@ abbrev stepSig : FSig := ⟨[Ty.u64], Ty.unit.pair (Ty.tup [Ty.u64]), fun env =>
 abbrev sum2Modes : RModes [Ty.usize, Ty.u64.view 4] [] := .own (.shr .nil)
 
 /-- The interface of a function of one word with symbol `n`. -/
-def wordDecl (n : String) : IfaceDecl := { name := n, fsig := wordSig, post := fun _ _ _ => True, decl := ⟨n, 0⟩ }
+def wordDecl (n : String) : IfaceDecl :=
+  { name := n, fsig := wordSig, post := fun _ _ _ => True, decl := ⟨n, 0⟩, ceil := 0, stackCeil := 0 }
 
 /-- The interface of a function of one word with symbol `n`, whose result is its whole Core result. -/
 def wordIface (n : String) : IfaceConv := .ofValue (wordDecl n)
@@ -52,14 +53,15 @@ def wordIface (n : String) : IfaceConv := .ofValue (wordDecl n)
 def ifMix := wordIface "Millipede.Tests.Sep.A.mix"
 def ifTwist : IfaceConv := .ofValue
   { name := "Millipede.Tests.Sep.A.twist", fsig := word2Sig, post := fun _ _ _ => True,
-    decl := ⟨"Millipede.Tests.Sep.A.twist", 0⟩ }
+    decl := ⟨"Millipede.Tests.Sep.A.twist", 0⟩, ceil := 0, stackCeil := 0 }
 def ifKeep := wordIface "Millipede.Tests.Sep.A.keep"
 def ifBig := wordIface "Millipede.Tests.Sep.A.big"
 def ifExtra := wordIface "Millipede.Tests.Sep.A.extra"
 /-- The interface of `sum2`, whose Core result is its declared result with no `&mut` value. -/
 def sum2Decl : IfaceDecl :=
   { name := "Millipede.Tests.Sep.A.sum2", fsig := sum2Sig, post := fun _ _ _ => True,
-    conv := SigConv.ofModes sum2Modes Ty.u64, decl := ⟨"Millipede.Tests.Sep.A.sum2", 0⟩ }
+    conv := SigConv.ofModes sum2Modes Ty.u64, decl := ⟨"Millipede.Tests.Sep.A.sum2", 0⟩,
+    ceil := 0, stackCeil := 0 }
 def ifSum2 : IfaceConv := .ofRef sum2Decl rfl
 def ifAddN3 := wordIface "Millipede.Tests.Sep.A.addN$3"
 def ifAddN5 := wordIface "Millipede.Tests.Sep.A.addN$5"

@@ -312,9 +312,6 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   function without inferred bounds, gets `none` as its cost and stack bounds; a contract about events gets
   the default postcondition `True`; a bound is written only for a function without references. The
   inferred bounds are not yet proved to bound the compiled code (that is the link's `ExportIfaceOk`).
-  `roundBound` (Millipede/Meta/IfaceSpec.lean) repeats `Mod.slack` on natural numbers, checked equal by
-  Tests/IfaceGen.lean, because `Mod.slack` lives in Millipede/Object/Module.lean, whose imports are the
-  whole compiler; moving `slackStep`, `slack` and `le_slack` to a light module removes the copy.
 - `BuildI.Compiled.Statement` — Millipede/Link/BuildIStub.lean — that a module build which sees its
   imports only through their interfaces outputs a compiled `Part`. `Mod.buildIW_compiled`
   (Millipede/Top/ModFrontI.lean) proves it for `Mod.buildIW`, which refuses a module with C functions or
@@ -341,11 +338,8 @@ meaning, a safety condition and a cost. `Exp.stackBytes` counts nothing for them
 uses it yet. A cost environment (`CostEnv`) gives each callee a `CallCost`, a ceiling and a bound at
 the arguments: `Exp.cost` charges a call the ceiling and `Exp.exec` the smaller of the two, so
 `Exp.call_costWithinI` charges a call its callee's bound at its arguments. `IfaceDecl.callCost` reads
-the bound from `IfaceDecl.cost`, which `mp def` fills. An interface carries no
-ceiling apart from its bound, so the link reads an import's ceiling as its declared bound at the
-largest arguments (`IfaceDecl.ceil`, Millipede/Link/Iface.lean), which for a written bound that is
-not constant is far above the static cost that `mp def` computes for `f.callCost`; carrying that
-ceiling in the interface needs a field of `IfaceDecl` or `IfaceConv`. `mp def f` emits `f.lexp`, which calls by signature, next
+the bound from `IfaceDecl.cost` and the ceiling from `IfaceDecl.ceil`, both of which `mp def` fills.
+`mp def f` emits `f.lexp`, which calls by signature, next
 to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone. `Mod.buildI` (Millipede/Top/ModFrontI.lean) compiles a module from its `IfaceDecl`s, but it lowers a closed form of the module in which each import is a stub built from its interface, a body that returns a fixed value of the result type, so the source must give a value of each import's result type (`ImpStub`), and the stubs are lowered and dropped with the split's module of imports. It runs no Core pass. The lowering of a call still
 reads the callee's closed body for the layout of its parameters and result, and a program over a
 library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed program, so its

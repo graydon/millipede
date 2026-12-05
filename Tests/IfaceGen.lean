@@ -108,9 +108,9 @@ example : quad.lexp.cost X64.costModel (.cons small.callCost .nil) .copy ≤ qua
 example : quad.iface.cost = some (.const quad.callCost.ceil) ∧
     quad.iface.stack = some (.const quad.callStack) := ⟨rfl, rfl⟩
 example : twist.callStack > mix.callStack := by decide
-
--- `roundBound` is `Mod.slack` on natural numbers.
-#guard (List.range 5000 ++ [65535, 65536, 1000000]).all fun v => roundBound v = (Mod.slack v).toNat
+example : quad.iface.ceil = quad.callCost.ceil ∧ quad.iface.stackCeil = quad.callStack := ⟨rfl, rfl⟩
+example : Exp.callStack (s := ⟨[.u64], .u64, fun _ => True⟩) X64.frameModel .nil mix.lexp ≤ mix.callStack :=
+  mix.callStack_le
 
 -- The seeded bug `iface-cost` charges a call of `mixC` one step less than its static cost.
 #guard_msgs in
@@ -127,6 +127,8 @@ mp def addW (x : UInt64) : UInt64 := x +% 1
 example := @addW.cost
 example : addW.iface.cost = some (.add (.const 200) (.mul (.const 3) (.word 0 "x"))) := rfl
 example : addW.callCost.atArgs (.cons 5 .nil) = 215 := by decide
+example : addW.iface.callCost.atArgs (.cons 5 .nil) = 215 ∧ addW.iface.ceil = addW.callCost.ceil := by
+  decide
 
 -- A bound below the static cost is not proved.
 mp cost addBad ≤ 1 + x := by mp_cost_static

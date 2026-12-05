@@ -3,6 +3,8 @@ module
 public import Millipede.Link.HeadlineI
 public import Tests.RefExport
 import all Tests.RefExport
+public import Tests.Sep.A
+import all Tests.Sep.A
 
 @[expose] public section
 
@@ -55,6 +57,8 @@ def bumpDecl : IfaceDecl where
   decl := ⟨"Millipede.Tests.RefExport.bump", 0⟩
   cost := some (.const (bump.lexp.cost Millipede.X64.costModel .nil (Hb.of true)))
   stack := some (.const (Exp.callStack (s := bumpSig) x64Linux.frameModel .nil bump.lexp))
+  ceil := bump.lexp.cost Millipede.X64.costModel .nil (Hb.of true)
+  stackCeil := Exp.callStack (s := bumpSig) x64Linux.frameModel .nil bump.lexp
 
 /-- `bump`'s interface with the split of its Core result into no result and the final value. -/
 def bumpConv : IfaceConv := IfaceConv.ofRef bumpDecl rfl
@@ -98,10 +102,11 @@ theorem nil_eq (a : FEnv []) : a = .nil := by cases a; rfl
 
 /-- `libI`'s export of `bump` meets its interface. Its member means what `bump.exp` means, by
 `bump.close_eq`, and that meaning, which kernel reduction computes, meets the postcondition. Its
-body's run takes at most the body's static cost (`Exp.exec_steps_le`), which is the declared charge,
+body meets its obligations by `bump.lsafe`, which `mp def` proves. Its body's run takes at most the body's static cost (`Exp.exec_steps_le`), which is the declared charge,
 and its stack bytes are the declared bytes. -/
 theorem bump_meets : ExportIfaceOk libI ⟨bumpConv, .here⟩ := by
   refine ExportIfaceOk.of_closed _ bump.exp (fun oracle calleeSems => ?_) (fun oracle env w _ => ?_)
+    ⟨_, rfl, fun oracle calleeSems _ env w hwf _ => ?_⟩
     ⟨_, rfl, fun oracle calleeSems _ env w _ => Nat.le_trans (Exp.exec_steps_le _ _ _ _ _) ?_⟩ ?_
   · -- the member is `bump.lexp` under the meaning of `bump.closure`'s no callees
     funext env w
@@ -114,7 +119,10 @@ theorem bump_meets : ExportIfaceOk libI ⟨bumpConv, .here⟩ := by
       cases rest
       show bumpPost (.cons x .nil) w _
       simp only [bumpPost]; exact ⟨rfl, rfl⟩
-  · (simp [IfaceDecl.charge, IfaceDecl.callCost, IfaceDecl.ceil, bumpConv, bumpDecl, IfaceConv.ofRef, CostExp.evalArgs, CostExp.evalTop]; exact Nat.le_refl _)
+  · -- the body's obligations, which `mp def` proves as `bump.lsafe`
+    rw [nil_eq (FEnv.pull _ _)]
+    exact bump.lsafe oracle .nil ⟨FEnv.halts_nil, fun m => nomatch m⟩ env w ⟨hwf, trivial⟩
+  · simp [IfaceDecl.callCost, bumpConv, bumpDecl, IfaceConv.ofRef, CostExp.evalArgs] <;> exact Nat.le_refl _
   · decide
 
 /-- The two modules fit together: `useI`'s import resolves to `libI`'s export, whose interface is
@@ -126,8 +134,7 @@ theorem linkSrc : LinkSrcI [libI, useI] where
     | 1, _ =>
       simp only [List.getElem_cons_succ, List.getElem_cons_zero, useI, List.mem_singleton] at hx
       subst hx
-      exact ⟨0, by decide, ⟨bumpConv, .here⟩, List.mem_singleton_self _, IfaceDecl.Implies.refl _, rfl, rfl,
-        Nat.le_refl _⟩
+      exact ⟨0, by decide, ⟨bumpConv, .here⟩, List.mem_singleton_self _, IfaceDecl.Implies.refl _, rfl⟩
   meets m hm e he := by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
     rcases hm with rfl | rfl
@@ -232,15 +239,37 @@ both have no events, the root's step bound, which charges the call `bump`'s decl
 `bumpProg`'s, which charges `bump`'s body, and so is its stack bound. So the headline
 `modulesI_sound` applies to a root that calls an import. -/
 theorem bumpRoot_of : RootOfI [libI, useI] bumpProg where
-  last := ⟨1, by decide, bumpRoot, rfl, rfl, fun S _ hM => {
+  last := ⟨1, by decide, bumpRoot, rfl, rfl, fun S _ hM => ⟨{
     events := fun oracle => funext fun n => by
       show (bumpProg.run oracle n).world.events = (bumpRoot.run oracle (S 1 _ oracle) n).world.events
       rw [bumpProg_world, bumpRoot_world oracle _ (hM 1 (by decide) oracle)]
     cost := fun k oracle => by
       cases k <;> simp only [LibRootI.stepCost, Program.stepCost] <;> decide
-    stack := by decide }⟩
+    stack := by decide }, fun oracle => ⟨Exp.safe_of_total oracle _ (by decide) _ _, fun n => by
+      simp [bumpRoot, bumpStep, Exp.safe, RArgs.ok, Place.ok]⟩⟩⟩
   safe := fun oracle => ⟨trivial, fun n => by
     refine ⟨by simp [RArgs.ok, Place.ok], trivial, fun env' w' _ => Exp.safe_of_total oracle _ (by decide) _ _,
       Exp.safe_of_total oracle _ (by decide) _ _⟩⟩
+
+/-! ## The stack of an `mp def` export -/
+
+/-- The module of `mix` from Tests/Sep/A.lean alone, which exports it with the interface that
+`mp def` gives it. -/
+noncomputable def mixMod : ModSrcI where
+  name := "mix"
+  imports := []
+  ownSigs := [Sep.A.mix.iface.fsig]
+  own := .cons .nil "mix" Sep.A.mix.iface.fsig .nil Sep.A.mix.lexp
+  exports := [⟨.ofValue Sep.A.mix.iface, .here⟩]
+  root := none
+  cImports := []
+  decls := []
+  stubs := .nil
+
+/-- The stack bytes that the link counts for a call of `mix` are within the stack ceiling of its
+interface, by the fact `mix.callStack_le` that `mp def` proves: the link counts `Exp.callStack` of
+`mix`'s term, which is what `mp def` rounds up to `mix.callStack`. -/
+theorem mix_stack : mixMod.stacks.get .here ≤ (IfaceConv.ofValue Sep.A.mix.iface).decl.stackCeil :=
+  Sep.A.mix.callStack_le
 
 end Millipede.Tests.IfaceLink

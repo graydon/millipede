@@ -71,7 +71,7 @@ is a literal, which it is for a function without generic variables, and the decl
 function's interface is a function of its variables and gives no entry. -/
 def ifaceEntryOf (c : Name) : TermElabM (Option IfaceEntry) := do
   let some v := ((← getEnv).find? c).bind (·.value?) | return none
-  unless v.isAppOfArity ``IfaceDecl.mk 7 do return none
+  unless v.isAppOfArity ``IfaceDecl.mk 9 do return none
   let a := v.getAppArgs
   let .lit (.strVal name) := a[0]! | return none
   return some { name, decl := ← evalDecl a[4]! }

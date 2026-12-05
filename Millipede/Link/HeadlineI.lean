@@ -103,11 +103,9 @@ theorem FEnv.ofMem_allOf (P : ∀ x : IfaceConv, (Oracle → Env x.params → Wo
 /-! ## The sources of a link -/
 
 /-- Import `x` of a module resolves to export `e` of the module `m'`: `e`'s published interface
-implies `x`'s, and read across their equal types it is `x`, split included; `x` declares a cost
-bound, and stack bytes at least `e`'s. This is proof-only. -/
+implies `x`'s, and read across their equal types it is `x`, split included. This is proof-only. -/
 def ResolvesTo (x : IfaceConv) (m' : ModSrcI) (e : ExportI m'.ownSigs) : Prop :=
-  ∃ hI : e.conv.decl.Implies x.decl, e.conv.transport x.decl hI = x ∧ x.decl.cost.isSome ∧
-    e.conv.decl.stackCeil ≤ x.decl.stackCeil
+  ∃ hI : e.conv.decl.Implies x.decl, e.conv.transport x.decl hI = x
 
 /-- Import `x` resolves to some export of module `m'`. This is proof-only. -/
 def ResolvesIn (x : IfaceConv) (m' : ModSrcI) : Prop := ∃ e ∈ m'.exports, ResolvesTo x m' e
@@ -196,7 +194,7 @@ theorem ImpIface.of_resolves {x : IfaceConv} {m' : ModSrcI} {e : ExportI m'.ownS
     {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {charge : CallCost x.params}
     {stack : Nat} {im : Imp}
     (h : ImpIface k (e.conv.transport x.decl hR.1) sem charge stack im) : ImpIface k x sem charge stack im := by
-  obtain ⟨hI, heq, _, _⟩ := hR
+  obtain ⟨hI, heq⟩ := hR
   obtain ⟨d, res, outs, split⟩ := x
   simp only [IfaceConv.transport, IfaceConv.mk.injEq, true_and] at heq
   obtain ⟨rfl, rfl, hs⟩ := heq
@@ -223,9 +221,9 @@ theorem MeansExport.realizes {x : IfaceConv}
     {imps : List Export}
     (hR : ∀ e ∈ m'.exports, ExportRealizes P imps e.conv fun oracle => (m'.own.sem oracle (sems oracle)).get e.mem) :
     ∃ ex ∈ (moduleOf P imps).exps, ex.name = x.decl.name ∧
-      ∀ k, ImpIface k x f x.decl.charge x.decl.stackCeil (ex.imp k) := by
+      ∀ k, ImpIface k x f x.decl.callCost x.decl.stackCeil (ex.imp k) := by
   obtain ⟨e, he, hRe, rfl⟩ := hM
-  obtain ⟨ex, hex, hn, hk⟩ := (hR e he).iface hRe.1 hRe.2.2.1 hRe.2.2.2
+  obtain ⟨ex, hex, hn, hk⟩ := (hR e he).iface hRe.1
   exact ⟨ex, hex, hn, fun k => ImpIface.of_resolves hRe (hk k)⟩
 
 /-- A property of each member of an environment of interfaces `xs` gives every weaker one that may
@@ -243,7 +241,7 @@ its member's meaning, within its declared bounds, meet the interfaces. -/
 theorem ImpsIface.of_allOf (k : Nat) (imps : List Export) : (xs : List IfaceConv) →
     (sems : Oracle → FEnv (IfaceConv.sigs xs)) →
     FEnv.AllOf (fun x f => ∃ ex ∈ imps, ex.name = x.decl.name ∧
-      ImpIface k x f x.decl.charge x.decl.stackCeil (ex.imp k)) xs sems →
+      ImpIface k x f x.decl.callCost x.decl.stackCeil (ex.imp k)) xs sems →
     ImpsIface k imps xs sems
   | [], _, _ => trivial
   | _ :: xs, _, ⟨h, hs⟩ => ⟨h, ImpsIface.of_allOf k imps xs _ hs⟩
@@ -282,8 +280,9 @@ structure ModulesBuiltI (build : ModSrcI → (String → Option Mod.Sig) → Exc
   noC : ∀ m ∈ ms, m.cImports = []
 
 /-- The last of the modules `ms` holds a root that program `p` is at every meaning of the link
-(proof-only evidence): at every `LinkMeaning` whose imports meet their postconditions `p` has the
-root's events, its step bounds cover the root's, and its stack bound the root's, where the root
+(proof-only evidence): at every `LinkMeaning` whose imports meet their postconditions the root's
+obligations hold and `p` has the root's events, its step bounds cover the root's, and its stack
+bound the root's, where the root
 charges each import the charge and stack bytes that the import's interface declares
 (`ModSrcI.costs`, `ModSrcI.stacks`). -/
 structure RootOfI (ms : List ModSrcI) (p : Program) : Prop where
@@ -291,7 +290,8 @@ structure RootOfI (ms : List ModSrcI) (p : Program) : Prop where
   last : ∃ (i : Nat) (hi : i < ms.length) (r : LibRootI ms[i].ownSigs), i + 1 = ms.length ∧
     ms[i].root = some r ∧
     ∀ S, LinkMeaning ms S → (∀ j (hj : j < ms.length) oracle, (S j hj oracle).Meets ms[j].posts) →
-      RootIs r (fun oracle => ms[i].own.sem oracle (S i hi oracle)) ms[i].costs ms[i].stacks p
+      RootIs r (fun oracle => ms[i].own.sem oracle (S i hi oracle)) ms[i].costs ms[i].stacks p ∧
+        ∀ oracle, r.Safe oracle (ms[i].own.sem oracle (S i hi oracle))
   /-- the program's obligations hold -/
   safe : p.Safe
 

@@ -1,6 +1,8 @@
 module
 
 public import Millipede.Link.Iface
+public import Millipede.Core.CallStack
+public import Millipede.Core.ValWf
 public import Millipede.Core.LibProgram
 public import Millipede.Core.LibMap
 
@@ -18,7 +20,7 @@ environment that meets the imports' postconditions (`FEnv.Meets`).
 
 An export meets its interface (`ExportIfaceOk`) when, at every such environment, the member's meaning
 leaves a halted world unchanged and meets the interface's postcondition from every world whose arguments
-meet its precondition, and its body runs within the charge and the stack bytes that the interface
+meet its precondition, its body's obligations hold there (`ExportSafe`), and its body runs within the charge and the stack bytes that the interface
 declares. A module's own functions are charged under its imports' declared charges
 (`ModSrcI.costs`) and stack bytes (`ModSrcI.stacks`). A module with no imports has one environment, and there the
 member's meaning is the meaning of the member's closed body, which `mp def` proves equal to its
@@ -31,8 +33,8 @@ member's meaning is the meaning of the member's closed body, which `mp def` prov
 - `FLib.sem_get_closure`: a library without imports means at each member what the member's closed
   body means, from `FLib.closure_sem` and `Closure.sem_get`.
 - `ExportIfaceOk.of_closed`: an export of a module without imports meets its interface when its
-  member's closed body is a term whose meaning meets the postcondition and it runs within the
-  declared bounds, from the two above.
+  member's closed body is a term whose meaning meets the postcondition and it meets its obligations
+  and runs within the declared bounds, from the two above.
 -/
 
 namespace Millipede.Comp.X64
@@ -48,53 +50,6 @@ structure FnMeets (d : IfaceDecl) (sem : Env d.fsig.params → World → d.fsig.
   post : ∀ env w, d.fsig.req env → d.post env w (sem env w)
 
 /-! ## Declared bounds -/
-
-/-- The stack bytes used by the calls inside `e` beyond the frame and own data of the activation
-that runs `e`, as `Exp.ownStackBytes` counts them, with each call by signature counting the bytes
-that `stacks` gives its callee. A callee called by signature keeps its own data in its own stack,
-which its declared bytes include. -/
-def _root_.Millipede.Exp.ownStackBytesSig {fnSigs : List FSig} (frameModel : FrameModel) (stacks : StackEnv fnSigs) :
-    {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
-  | _, _, .atom _ => 0
-  | _, _, .let_ e₁ e₂ => max (e₁.ownStackBytesSig frameModel stacks) (e₂.ownStackBytesSig frameModel stacks)
-  | _, _, .ite _ e₁ e₂ => max (e₁.ownStackBytesSig frameModel stacks) (e₂.ownStackBytesSig frameModel stacks)
-  | _, _, .prim _ _ => 0
-  | _, _, .callB (ps := ps) (r := r) _ body _ =>
-    frameModel.frame (frameWords (calleeWords body)) +
-      8 * ((8 * ps.length + 8 + r.size + body.ownData + 7) / 8) + body.ownStackBytesSig frameModel stacks
-  | _, _, .ok _ => 0
-  | _, _, .err _ => 0
-  | _, _, .match_ _ eE eO => max (eE.ownStackBytesSig frameModel stacks) (eO.ownStackBytesSig frameModel stacks)
-  | _, _, .ext sig _ => sig.cStack
-  | _, _, .extMut sig _ k => max sig.cStack (k.ownStackBytesSig frameModel stacks)
-  | _, _, .mk _ _ => 0
-  | _, _, .read _ => 0
-  | _, _, .assign _ _ k => k.ownStackBytesSig frameModel stacks
-  | _, _, .case _ _ eP eQ => max (eP.ownStackBytesSig frameModel stacks) (eQ.ownStackBytesSig frameModel stacks)
-  | _, _, .put _ _ _ k => k.ownStackBytesSig frameModel stacks
-  | _, _, .take (dflt := _) _ _ k => k.ownStackBytesSig frameModel stacks
-  | _, _, .borrowShr _ body k => max (body.ownStackBytesSig frameModel stacks) (k.ownStackBytesSig frameModel stacks)
-  | _, _, .borrowMut _ body k => max (body.ownStackBytesSig frameModel stacks) (k.ownStackBytesSig frameModel stacks)
-  | _, _, .borrowMut2 _ body k => max (body.ownStackBytesSig frameModel stacks) (k.ownStackBytesSig frameModel stacks)
-  | _, _, .callRefB (r := r) _ _ body args k =>
-    max (frameModel.frame (frameWords (calleeWords body)) +
-        8 * ((args.ptrBytes + 8 + r.size + body.ownData + 7) / 8) + body.ownStackBytesSig frameModel stacks)
-      (k.ownStackBytesSig frameModel stacks)
-  | _, _, .call m _ => stacks.get m
-  | _, _, .callRef m _ k => max (stacks.get m) (k.ownStackBytesSig frameModel stacks)
-  | _, _, .guard _ => 0
-  | _, _, .loop _ _ _ c body k =>
-    max (max (c.ownStackBytesSig frameModel stacks) (body.ownStackBytesSig frameModel stacks))
-      (k.ownStackBytesSig frameModel stacks)
-
-/-- The stack bytes of one call of a function of signature `s` with body `b`, when the calls inside
-`b` by signature use `stacks`: its frame, its own block rounded up to whole words, which holds at
-most two words per parameter, the address of the result and the body's own data, and the calls
-inside it. The caller holds the arguments and the result in its own data. -/
-def _root_.Millipede.Exp.callStack {fnSigs : List FSig} {s : FSig} (frameModel : FrameModel) (stacks : StackEnv fnSigs)
-    (b : Exp fnSigs s.params s.ret) : Nat :=
-  frameModel.frame (frameWords (calleeWords b)) +
-    8 * ((16 * s.params.length + 8 + b.ownData + 7) / 8) + b.ownStackBytesSig frameModel stacks
 
 /-- The stack bytes of each member of `fnSigs` read through the renaming `fnRen` into `fnSigs'`. -/
 def _root_.Millipede.StackEnv.pull {fnSigs' : List FSig} (stacks : StackEnv fnSigs') :
@@ -131,15 +86,28 @@ def ExportCostOk (m : ModSrcI) (e : ExportI m.ownSigs) : Prop :=
       ∀ env w, e.conv.decl.fsig.req env →
         (B.body.exec oracle ((m.own.sem oracle calleeSems).pull B.fnRen) Millipede.X64.costModel
           (m.costs.pull B.fnRen) (Hb.of !e.conv.outs.isEmpty) env w).steps ≤
-          min (e.conv.decl.charge.atArgs env) e.conv.decl.charge.ceil
+          min (e.conv.decl.callCost.atArgs env) e.conv.decl.callCost.ceil
+
+/-- The member of export `e` of module `m` meets its obligations: it is one of the module's bodies,
+and at every meaning of the imports that meets their postconditions, from well-formed arguments
+that meet the precondition and any world, the body's obligations hold with each call read from the
+module's meaning. `mp def` proves this of a function's term as `f.lsafe`. This is proof-only. -/
+def ExportSafe (m : ModSrcI) (e : ExportI m.ownSigs) : Prop :=
+  ∃ B, m.own.body e.mem = some B ∧
+    ∀ (oracle : Oracle) (calleeSems : FEnv (IfaceConv.sigs m.imports)), calleeSems.Meets m.posts →
+      ∀ env w, env.wf → e.conv.decl.fsig.req env →
+        B.body.safe oracle ((m.own.sem oracle calleeSems).pull B.fnRen) env w
 
 /-- Export `e` of module `m` meets its interface (proof-only evidence): at every oracle and every
 environment of the imports that meets their postconditions its member's meaning meets the
-interface, and its member runs within the declared charge and stack. -/
+interface and its member's obligations hold, and its member runs within the declared charge and
+stack. -/
 structure ExportIfaceOk (m : ModSrcI) (e : ExportI m.ownSigs) : Prop where
   /-- the member's meaning meets the interface -/
   meets : ∀ (oracle : Oracle) (calleeSems : FEnv (IfaceConv.sigs m.imports)), calleeSems.Meets m.posts →
     FnMeets e.conv.decl ((m.own.sem oracle calleeSems).get e.mem)
+  /-- the member's obligations hold -/
+  safe : ExportSafe m e
   /-- the member runs within the declared charge -/
   cost : ExportCostOk m e
   /-- the member's stack bytes per call are within the declared bytes -/
@@ -178,9 +146,9 @@ theorem ExportIfaceOk.of_closed {m : ModSrcI} (e : ExportI m.ownSigs)
       fun env w => exp.denote oracle .nil env w)
     (hpost : ∀ oracle env w, e.conv.decl.fsig.req env →
       e.conv.decl.post env w (exp.denote oracle .nil env w))
-    (hcost : ExportCostOk m e) (hstack : m.stacks.get e.mem ≤ e.conv.decl.stackCeil) :
-    ExportIfaceOk m e := by
-  refine ⟨fun oracle calleeSems _ => ?_, hcost, hstack⟩
+    (hsafe : ExportSafe m e) (hcost : ExportCostOk m e)
+    (hstack : m.stacks.get e.mem ≤ e.conv.decl.stackCeil) : ExportIfaceOk m e := by
+  refine ⟨fun oracle calleeSems _ => ?_, hsafe, hcost, hstack⟩
   rw [hsem oracle calleeSems]
   exact ⟨fun env w hw => Exp.denote_halted oracle FEnv.halts_nil exp env w hw,
     fun env w hr => hpost oracle env w hr⟩

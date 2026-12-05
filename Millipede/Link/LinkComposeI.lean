@@ -191,7 +191,7 @@ theorem linkComposeI : LinkComposeI.Statement := by
       have hsim := (hpart j hj').sim (S j hj') (impsAt j hj') (hmeet j hj') (hnames j hj') (ih j hj hj')
       -- the exporter's exports run within their declared bounds, so they realize their meanings
       have hok := fun e he => hl.meets _ (List.getElem_mem hj') e he
-      obtain ⟨ex, hex, hn, hk⟩ := hM.realizes fun e he => hsim.2.1 e he (hok e he).cost (hok e he).stack
+      obtain ⟨ex, hex, hn, hk⟩ := hM.realizes fun e he => hsim.2.1 e he (hok e he).safe (hok e he).cost (hok e he).stack
       -- the export is available to module `i`, and it is the one of its name there
       obtain ⟨sg, hsg, hsgn⟩ := (hpart i hi).names x hx
       have hsg' : sg ∈ (partOf i hi).out.imports := by rw [(hpart i hi).out]; exact hsg
@@ -221,7 +221,7 @@ theorem linkComposeI : LinkComposeI.Statement := by
     simp only [topImps, impsAt, hti]
   refine L.soundI (fun P hP => (C P hP).1) hpa ?_
   rw [htop']
-  exact (hsimAt i₀ hi₀).2.2 r hr p _ sz (hrootIs S hLM hmeet)
+  exact (hsimAt i₀ hi₀).2.2 r hr (hrootIs S hLM hmeet).2 p _ sz (hrootIs S hLM hmeet).1
     (by rw [← htop']; exact Nat.le_trans hroom L.stack)
 
 /-- Modules compiled one at a time by a body-free build, whose sources fit together and whose last

@@ -3,8 +3,9 @@ module
 public import Millipede.Meta.Spec
 public import Millipede.Core.Iface
 public import Millipede.Core.LibProgram
-public import Millipede.Core.StackSig
-public import Millipede.Target.X64.Select
+public import Millipede.Core.CallStack
+public import Millipede.Target.X64.Models
+public import Millipede.Object.Slack
 
 @[expose] public section
 
@@ -17,7 +18,7 @@ another module instead of unfolding the function, and the call's result is then 
 theorems below prove the default contract of a pure and of an effectful function.
 
 An interface also bounds the steps and the stack bytes of one call. `mp def` rounds an inferred
-bound up with `roundBound`, and a bound written over the arguments is at least its value at zero
+bound up to the grid of `Mod.slack`, and a bound written over the arguments is at least its value at zero
 words (`CostExp.floorAt_le_evalArgs`), which is how `mp_cost_static` proves a written bound that
 the static cost does not exceed at zero words.
 -/
@@ -37,14 +38,6 @@ theorem Spec.triple_trueM {α : Type} (pre : World → Prop) (prog : StateM Worl
   ⟨fun _ _ => trivial⟩
 
 /-! ## Bounds -/
-
-/-- The bound `v` rounded up to the grid on which a module records its bounds, whose step is 8 or
-an eighth of a power of two near `v`. It is `Mod.slack` on natural numbers, which
-Tests/IfaceGen.lean checks, so an edit that keeps a bound below the next grid point keeps the
-rounded value. -/
-def roundBound (v : Nat) : Nat :=
-  let step := max 8 (2 ^ (Nat.log2 v - 3))
-  (v + step - 1) / step * step
 
 /-- The value of a bound when every word argument is 0, for arguments of types `ps`. -/
 def CostExp.floorAt (ps : List Ty) : CostExp → Nat

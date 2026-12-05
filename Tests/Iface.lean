@@ -40,6 +40,8 @@ def mixIface : IfaceDecl where
   post := fun env w r => r.1 = mixAt env ∧ r.2 = w
   decl := ⟨"Millipede.Tests.Sep.A.mix", 0⟩
   cost := some (.add (.const 12) (.mul (.const 0) (.word 0 "x")))
+  ceil := 12
+  stackCeil := 32
 
 /-- A view of `mix` that assumes more than its interface gives, a result of 7 at every argument. -/
 def mixTooStrong : IfaceDecl where
@@ -48,6 +50,8 @@ def mixTooStrong : IfaceDecl where
   post := fun _ w r => r.1 = 7 ∧ r.2 = w
   decl := mixIface.decl
   cost := mixIface.cost
+  ceil := mixIface.ceil
+  stackCeil := mixIface.stackCeil
 
 example : mixIface.Implies mixIface := IfaceDecl.Implies.refl _
 
@@ -57,6 +61,10 @@ example : ¬ mixIface.Implies mixTooStrong := by
   have := h.post (.cons (t := .u64) (1 : UInt64) .nil) World.init
     (mixAt (.cons (t := .u64) (1 : UInt64) .nil), World.init) trivial ⟨rfl, rfl⟩
   exact absurd this.1 (by decide)
+
+/-- The interface of `mix` does not give a view with a smaller ceiling, so an importer never counts
+fewer steps for a call than the exporter declares. -/
+example : ¬ mixIface.Implies { mixIface with ceil := 11 } := fun h => absurd h.ceil (by decide)
 
 /-- An environment that computes `mix` and leaves the world alone meets the interface's
 postcondition. -/
