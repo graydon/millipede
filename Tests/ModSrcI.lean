@@ -42,6 +42,16 @@ def wordDecl (n : String) : IfaceDecl :=
 /-- The interface of a function of one word with symbol `n`, whose result is its whole Core result. -/
 def wordIface (n : String) : IfaceConv := .ofValue (wordDecl n)
 
+/-- The own function `name` at member `mem`, of signature `⟨ps, .pair r (.tup os), req⟩` and modes
+`modes`, which its module keeps to itself, with an interface that promises nothing beyond its type. -/
+def refMember {ownSigs : List FSig} (name : String) {ps os : List Ty} {r : Ty} {req : Env ps → Prop}
+    (modes : RModes ps os) (mem : FMem ⟨ps, .pair r (.tup os), req⟩ ownSigs) : MemberI ownSigs where
+  conv := .ofRef (IfaceDecl.mk name ⟨ps, .pair r (.tup os), req⟩ (fun _ _ _ => True)
+    (SigConv.ofModes modes r) ⟨name, 0⟩ none none 0 0) modes rfl
+  mem := mem
+  ref? := some ⟨r, os, modes, rfl⟩
+  exported := false
+
 /-! ## Module A -/
 
 def ifMix := wordIface "Millipede.Tests.Sep.A.mix"
@@ -76,15 +86,16 @@ def srcA : ModSrcI where
   imports := []
   ownSigs := _
   own := aOwn
-  exports := [⟨ifMix, .there (.there (.there (.there (.there (.there (.there .here))))))⟩,
-    ⟨ifTwist, .there (.there (.there (.there (.there (.there .here)))))⟩,
-    ⟨ifKeep, .there (.there (.there (.there (.there .here))))⟩,
-    ⟨ifBig, .there (.there (.there (.there .here)))⟩, ⟨ifExtra, .there (.there (.there .here))⟩,
-    ⟨ifSum2, .there (.there .here)⟩, ⟨ifAddN3, .there .here⟩, ⟨ifAddN5, .here⟩]
+  members := [{ conv := ifMix, mem := .there (.there (.there (.there (.there (.there (.there .here)))))) },
+    { conv := ifTwist, mem := .there (.there (.there (.there (.there (.there .here))))) },
+    { conv := ifKeep, mem := .there (.there (.there (.there (.there .here)))) },
+    { conv := ifBig, mem := .there (.there (.there (.there .here))) },
+    { conv := ifExtra, mem := .there (.there (.there .here)) },
+    { conv := ifSum2, mem := .there (.there .here), ref? := some ⟨Ty.u64, [], sum2Modes, rfl⟩ },
+    { conv := ifAddN3, mem := .there .here }, { conv := ifAddN5, mem := .here }]
   root := none
   cImports := []
   decls := []
-  refs := [⟨_, _, Ty.u64, _, sum2Modes, .there (.there .here)⟩]
 
 /-! ## Module B -/
 
@@ -97,7 +108,7 @@ def srcB : ModSrcI where
   ownSigs := _
   own := FLib.nil.cons "Millipede.Tests.Sep.B.blend" wordSig
     (.cons .here (.cons (.there .here) (.cons (.there (.there .here)) .nil))) B.blend.lexp
-  exports := [⟨ifBlend, .here⟩]
+  members := [{ conv := ifBlend, mem := .here }]
   root := none
   cImports := []
   decls := []
@@ -114,12 +125,11 @@ def srcC : ModSrcI where
     (.cons .here (.cons (.there .here) (.cons (.there (.there .here)) (.cons (.there (.there (.there .here)))
       (.cons (.there (.there (.there (.there .here)))) (.cons (.there (.there (.there (.there (.there .here))))) .nil))))))
     C.cStep.lexp
-  exports := []
+  members := [refMember "Millipede.Tests.Sep.C.cStep" (.mut .nil) .here]
   root := some ⟨Ty.u64, C.cInit.lexp.rename .nil,
     .callRef .here (.mut (.var .here) .nil) (.atom (.var (.there .here)))⟩
   cImports := []
   decls := []
-  refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩]
 
 /-! ## Variants that the build refuses -/
 
@@ -132,7 +142,8 @@ def withConv (x : IfaceConv) (conv : SigConv) : IfaceConv :=
 
 /-- A with the interface of `mix` replaced by `x`, whose signature is `mix`'s. -/
 def srcAMix (x : IfaceConv) (h : x.decl.fsig = wordSig) : ModSrcI :=
-  { srcA with exports := ⟨x, h ▸ .there (.there (.there (.there (.there (.there (.there .here))))))⟩ :: srcA.exports.tail }
+  { srcA with members := { conv := x, mem := h ▸ .there (.there (.there (.there (.there (.there (.there .here)))))) } ::
+    srcA.members.tail }
 
 /-- C with an interface of `blend` that takes its word by reference. -/
 def srcCRef : ModSrcI :=

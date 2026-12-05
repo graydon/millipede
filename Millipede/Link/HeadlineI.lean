@@ -126,7 +126,7 @@ theorem FEnv.ofMem_allOf (P : ∀ x : IfaceConv, (Oracle → Env x.params → Wo
 
 /-- Import `x` of a module resolves to export `e` of the module `m'`: `e`'s published interface
 implies `x`'s, and read across their equal types it is `x`, split included. This is proof-only. -/
-def ResolvesTo (x : IfaceConv) (m' : ModSrcI) (e : ExportI m'.ownSigs) : Prop :=
+def ResolvesTo (x : IfaceConv) (m' : ModSrcI) (e : MemberI m'.ownSigs) : Prop :=
   ∃ hI : e.conv.decl.Implies x.decl, e.conv.transport x.decl hI = x
 
 /-- Import `x` resolves to some export of module `m'`. This is proof-only. -/
@@ -232,7 +232,7 @@ theorem linkSems_meaning {ms : List ModSrcI} (hl : LinkSrcI ms) : LinkMeaning ms
 /-- An import that meets the exporter's interface read across to `x` meets `x`, when `x` resolves to
 the export, because then the read-across interface is `x`. The proof splits `x` into its fields so
 that the equation of `ResolvesTo` substitutes them. -/
-theorem ImpIface.of_resolves {x : IfaceConv} {m' : ModSrcI} {e : ExportI m'.ownSigs}
+theorem ImpIface.of_resolves {x : IfaceConv} {m' : ModSrcI} {e : MemberI m'.ownSigs}
     (hR : ResolvesTo x m' e) {k : Nat}
     {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {charge : CallCost x.params}
     {stack : Nat} {im : Imp}
@@ -299,7 +299,7 @@ theorem LinkMeaning.impsIface {ms : List ModSrcI}
     {S : (i : Nat) → (hi : i < ms.length) → Oracle → FEnv (IfaceConv.sigs ms[i].imports)}
     (hS : LinkMeaning ms S) (i : Nat) (hi : i < ms.length) (parts : (j : Nat) → j < ms.length → Part)
     (impsOf : Nat → List Export)
-    (hR : ∀ j (hj : j < i), ∀ e : ExportI (ms[j]'(Nat.lt_trans hj hi)).ownSigs,
+    (hR : ∀ j (hj : j < i), ∀ e : MemberI (ms[j]'(Nat.lt_trans hj hi)).ownSigs,
       e ∈ (ms[j]'(Nat.lt_trans hj hi)).exports → ExportRealizes (parts j (Nat.lt_trans hj hi)) (impsOf j) e.conv fun oracle =>
         ((ms[j]'(Nat.lt_trans hj hi)).own.sem oracle (S j (Nat.lt_trans hj hi) oracle)).get e.mem)
     (imps : List Export)

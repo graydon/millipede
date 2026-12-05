@@ -16,18 +16,18 @@ file gives the first three for every successful `Mod.build`, and the counts from
 `BuildLStack.Statement`, which states them for a module whose calls by body name no member and no
 import (`ModSrcI.ByBodyFresh`).
 
-The condition is needed. A call by body hoists a callee under its own name, and the build sends a
-call by signature of a member to the first compiled function of the member's symbol
-(`Flat.resolveOwn`). When a member's body calls by body a function of another member's symbol, the
-calls of that member may reach the callee of the call by body, whose stack is not the member's.
+The condition is needed. A call by body hoists a callee under its own name, and the linker binds a
+call by signature of a member to the function of the member's symbol. When a member's body calls by
+body a function of another member's symbol, the calls of that member may reach the callee of the
+call by body, whose stack is not the member's.
 
 ## Theorem map
 
 - `FLib.liftImp_idx`, `FLib.name?_liftImp` and `IfaceConv.getElem?_at` place an import member after
   the own members, at its index among the imports, which `ModSrcI.stackIdx_liftImp` reads.
-- `addFnSig_frame_le`, `refMember_frame_le` and `mainL_frame_le`: the frame and block of the
-  function compiled for a value member, a reference member and the root are within the frame and
-  block that Core counts for them (`Exp.callStack`, `LibRootI.stackBound`).
+- `addFn_frame_le` and `mainL_frame_le`: the frame and block of the function compiled for a
+  member and for the root are within the frame and block that Core counts for them
+  (`Exp.callStack`, `LibRootI.stackBound`).
 - `Mod.build_buildIStackFacts` is the headline: with `BuildLStack.Statement`, every successful
   build gives `BuildIStackFacts` of the module its front compiled, at the part and the facts of
   `Mod.buildIFacts_of_front`.
@@ -107,98 +107,38 @@ theorem slotsIn_paramLocsSig (cw bw : Nat → Bool) : ∀ (ps : List Ty) (o j : 
     have := slotsIn_paramLocsSig cw bw ts o' (j + 1)
     split <;> (try split) <;> simp only [Loc.nw] <;> omega
 
-/-- A result that the convention of its types returns in words takes at most the frame slots that
-Core counts for it. -/
-theorem slotN_le_of_ofTypes {ps : List Ty} {r : Ty} (h : (SigConv.ofTypes ps r).retPtr = false) :
-    r.slotN ≤ r.slotW := by
-  simp only [SigConv.retPtr, SigConv.ofTypes, RetWay.ofValue, refWordRet] at h
-  split at h
-  · rename_i hw
-    simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hw
-    unfold Ty.slotW slotCap; unfold Ty.slotN at *
-    split <;> omega
-  · cases h
-
-/-- The frame and block of the function that `addFnSig` compiles for a member of signature `s` with
-body `body`, at the convention of its types, are within the frame and own block that
-`Exp.callStack` counts for the body. -/
-theorem addFnSig_frame_le (frameModel : FrameModel) {fnSigs : List FSig} {s : FSig}
-    (body : Exp fnSigs s.params s.ret) :
-    frameModel.frame (max (sigOps (SigConv.ofTypes s.params s.ret) s.params).length
-        ((fnFrameSig (SigConv.ofTypes s.params s.ret) body).firstFree +
-          max (if (SigConv.ofTypes s.params s.ret).retPtr then 1 else s.ret.slotN) body.slotNeed)) +
-      8 * (((fnFrameSig (SigConv.ofTypes s.params s.ret) body).data + 7) / 8) ≤
-    frameModel.frame (frameWords (calleeWords body)) + body.ownBlock := by
+/-- The frame and block of the function that `Mod.addFn` compiles for a member of signature `s`
+with body `body` are within the frame and own block that `Exp.callStack` counts for the body, when
+each word parameter of the convention is at most a word and a result that comes back in words takes
+at most the frame slots Core counts for it. The frame holds the argument words, the parameters'
+slots and the body's slots, and the block the parameters' words, the result and the body's data. -/
+theorem addFn_frame_le (frameModel : FrameModel) {fnSigs : List FSig} (tg : CallTarget) {s : FSig}
+    (ref? : Option (RefShape s)) (body : Exp fnSigs s.params s.ret)
+    (hw : ∀ j, tg.conv.wordParam j = true → (s.params.getD j .unit).size ≤ 8)
+    (hr : tg.conv.retPtr = false → s.ret.slotN ≤ s.ret.slotW) :
+    frameModel.frame (fnKey tg ref? body).fr + 8 * (((fnKey tg ref? body).n + body.ownData + 7) / 8) ≤
+      frameModel.frame (frameWords (calleeWords body)) + body.ownBlock := by
   have hl := paramWords_true_len s.params 0
   have hp := paramSlotW_ge_length s.params
   have hn := body.slotNeed_le_slotWords
-  have hs := slotsIn_paramLocsSig (SigConv.ofTypes s.params s.ret).wordParam body.wordParam s.params 0 0
-  have hr := @slotN_le_of_ofTypes s.params s.ret
-  -- a parameter passed as a word is at most a word
-  have hw := ptrFrame_le (SigConv.ofTypes s.params s.ret).wordParam s.params 0 (fun i h => by
-    simp only [SigConv.wordParam, SigConv.ofTypes, Nat.zero_add, List.getElem?_map] at h
-    by_cases hi : i < s.params.length
-    · simp only [List.getElem?_range hi, Option.map_some] at h
-      split at h
-      · rename_i hw; rcases Ty.wordTy_size (t := s.params.getD i .unit) hw with ⟨h', -⟩ | ⟨h', -⟩ <;> omega
-      · cases h
-    · simp [hi] at h)
-  have hf := frameModel.mono (a := max (sigOps (SigConv.ofTypes s.params s.ret) s.params).length
-      ((fnFrameSig (SigConv.ofTypes s.params s.ret) body).firstFree +
-        max (if (SigConv.ofTypes s.params s.ret).retPtr then 1 else s.ret.slotN) body.slotNeed))
-    (b := frameWords (calleeWords body)) (by
-      simp only [calleeWords, frameWords, FR, scratchWords, sigOps, callOpsB, fnFrameSig,
-        List.length_append, List.length_replicate] at hl ⊢
-      cases hrp : (SigConv.ofTypes s.params s.ret).retPtr <;>
-        simp only [ite_true, ite_false, Bool.false_eq_true, List.length_singleton, List.length_nil] <;>
-        (try have := hr hrp) <;> omega)
-  have hd : 8 * (((fnFrameSig (SigConv.ofTypes s.params s.ret) body).data + 7) / 8) ≤ body.ownBlock := by
-    simp only [Exp.ownBlock, fnFrameSig]
-    split <;> omega
-  omega
-
-/-- The parameters of a reference call take at most a word each in its callee's block, when every
-parameter that `wq` keeps by value is at most a word. -/
-theorem RArgs.frame_le_length {varTypes : List Ty} (wq : Nat → Bool) :
-    ∀ {ps os : List Ty} (args : RArgs varTypes ps os) (j : Nat),
-      (∀ i, wq (j + i) = true → (ps.getD i .unit).size ≤ 8) → args.frame wq j ≤ 8 * ps.length
-  | _, _, .nil, _, _ => by simp [RArgs.frame]
-  | _, _, .own _ as, j, hw => by
-    have := as.frame_le_length wq (j + 1) (fun i h => by
-      simpa [Nat.add_assoc, Nat.add_comm 1 i] using hw (i + 1) (by simpa [Nat.add_assoc, Nat.add_comm 1 i] using h))
-    have h0 := hw 0
-    simp only [RArgs.frame, Nat.add_zero, List.getD_cons_zero, List.length_cons] at h0 ⊢
-    split <;> simp_all <;> omega
-  | _, _, .shr _ as, j, hw => by
-    have := as.frame_le_length wq (j + 1) (fun i h => by
-      simpa [Nat.add_assoc, Nat.add_comm 1 i] using hw (i + 1) (by simpa [Nat.add_assoc, Nat.add_comm 1 i] using h))
-    simp only [RArgs.frame, List.length_cons]; omega
-  | _, _, .mut _ as, j, hw => by
-    have := as.frame_le_length wq (j + 1) (fun i h => by
-      simpa [Nat.add_assoc, Nat.add_comm 1 i] using hw (i + 1) (by simpa [Nat.add_assoc, Nat.add_comm 1 i] using h))
-    simp only [RArgs.frame, List.length_cons]; omega
-
-/-- The frame and block of the function that `Mod.addRefMember` compiles for a reference member of
-signature `⟨ps, .pair r (.tup os), req⟩` with body `body` and modes `modes` are within the frame
-and own block that `Exp.callStack` counts for the body. -/
-theorem refMember_frame_le (frameModel : FrameModel) {fnSigs : List FSig} {ps os : List Ty} {r : Ty}
-    (req : Env ps → Prop) (body : Exp fnSigs ps (.pair r (.tup os))) (modes : RModes ps os) :
-    frameModel.frame (max (callOpsR r ps).length ((callRefFrame body (varRArgs modes)).firstFree + body.slotNeed)) +
-      8 * (((callRefFrame body (varRArgs modes)).paramBytes + r.size + body.ownData + 7) / 8) ≤
-    frameModel.frame (frameWords (calleeWords body)) + Exp.ownBlock (s := ⟨ps, .pair r (.tup os), req⟩) body := by
-  -- the frame, as a reference call of the body charges it
-  have hfr : frameModel.frame (max (callOpsR r ps).length
-      ((callRefFrame body (varRArgs modes)).firstFree + body.slotNeed)) ≤
-        frameModel.frame (frameWords (calleeWords body)) := frameModel.mono (by
-    have := callOpsR_length r ps; have := paramSlotW_ge_length ps
-    have := body.slotNeed_le_slotWords; have := rlocs_le body (varRArgs modes)
-    simp only [calleeWords, frameWords, FR, scratchWords] at *; omega)
-  -- the block: a word per parameter, the result's address and bytes, and the body's data
-  have hf := (varRArgs modes).frame_le_length body.wordParam 0 (fun i h => wordParam_size body (by simpa using h))
-  have hs := Ty.size_le_pair r (.tup os)
-  have hd : 8 * (((callRefFrame body (varRArgs modes)).paramBytes + r.size + body.ownData + 7) / 8) ≤
-      Exp.ownBlock (s := ⟨ps, .pair r (.tup os), req⟩) body := by
-    simp only [Exp.ownBlock, callRefFrame]
+  have hs := slotsIn_paramLocsSig tg.conv.wordParam body.wordParam s.params 0 0
+  have hf := ptrFrame_le tg.conv.wordParam s.params 0 (fun i h => hw i (by simpa using h))
+  -- the declared result is at most the Core result, which it is without a reference shape
+  have hsz : ((ref?.map (·.ret)).getD s.ret).size ≤ s.ret.size := by
+    cases ref? with
+    | none => exact Nat.le_refl _
+    | some v => have := Ty.size_le_pair v.ret (.tup v.outs); simpa [v.hret] using this
+  -- the frame: a result in slots is the Core result, kept there only without a reference shape
+  have hfr : frameModel.frame (fnKey tg ref? body).fr ≤ frameModel.frame (frameWords (calleeWords body)) :=
+    frameModel.mono (by
+      simp only [fnKey, calleeWords, frameWords, FR, scratchWords, sigOps, callOpsB, List.length_append,
+        List.length_replicate]
+      cases ref? <;> cases hrp : tg.conv.retPtr <;>
+        simp only [ite_true, ite_false, Bool.false_eq_true, List.length_singleton, List.length_nil,
+          Option.map_none, Option.getD_none, Bool.not_false, Bool.true_and, Bool.not_true, Bool.false_and] <;>
+        (try split) <;> (try have := hr hrp) <;> simp_all <;> omega)
+  have hd : 8 * (((fnKey tg ref? body).n + body.ownData + 7) / 8) ≤ body.ownBlock := by
+    simp only [Exp.ownBlock, fnKey]
     split <;> omega
   omega
 

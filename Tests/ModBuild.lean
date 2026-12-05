@@ -23,7 +23,7 @@ whose sources `#mp_emit_mod` declares, those of `Tests.Sep.A` and `Tests.Sep.B` 
 builds them from the files in process and requires the bytes of `Mod.buildAll` on the module
 sources, linked, and writes those bytes to `.lake/test-modbuild.ref`.
 `scripts/check/build-check.sh` requires `mpc --build` to write the same bytes and runs them. The
-one-module unit of `pooltally` that `#mp_emit_unit` writes gives the bytes of `Mod.buildLib`, and
+one-module unit of `pooltally` that `#mp_emit_unit` writes gives the bytes of `Mod.buildSrc` of the library's source, and
 building the units in the wrong order is refused because an import has no signature yet.
 -/
 
@@ -124,16 +124,17 @@ def unitImage (dir : String) : IO (Except String (List UInt8)) := do
 
 /-! ## One module -/
 
-/-- info: wrote 1 build units to .lake/test-modbuild-pool; safety: `Millipede.Examples.PoolTally.prog.safe` -/
+/-- info: wrote 8 build units to .lake/test-modbuild-pool; safety: `Millipede.Examples.PoolTally.prog.safe` -/
 #guard_msgs in
 #mp_emit_unit Examples.PoolTally.prog ".lake/test-modbuild-pool"
 
--- One module that holds every function of the program's library builds the bytes of `Mod.buildLib`.
+-- One module that holds every function of the program's library builds the bytes of `Mod.buildSrc` of its source.
 /-- info: true -/
 #guard_msgs in
 #eval show IO Bool from do
   let .ok bs ← unitImage ".lake/test-modbuild-pool" | return false
-  return match Mod.buildLib {} Examples.PoolTally.prog.compLib x64Linux with
+  let some src := Examples.librarySrcs.lookup "pooltally" | return false
+  return match Mod.buildSrc {} src with
     | .ok ref => bs == ref.data.toList
     | .error _ => false
 

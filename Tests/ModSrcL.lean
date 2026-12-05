@@ -92,11 +92,10 @@ def srcLib : ModSrcI where
   imports := []
   ownSigs := _
   own := (FLib.nil (importSigs := [])).cons "Millipede.Tests.RefExport.bump" bumpSig .nil RefExport.bump.lexp
-  exports := [⟨ifBump, .here⟩]
+  members := [{ conv := ifBump, mem := .here, ref? := some ⟨Ty.unit, _, .mut .nil, rfl⟩ }]
   root := none
   cImports := []
   decls := []
-  refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩]
 
 /-- Bumps the root by `bump` and exits with it once it reaches 20. -/
 mp def mainStep (r : &mut UInt64) : Unit := do
@@ -113,12 +112,11 @@ def srcMain : ModSrcI where
   ownSigs := _
   own := FLib.nil.cons "Millipede.Tests.ModSrcL.mainStep"
     ⟨[Ty.u64], Ty.unit.pair (Ty.tup [Ty.u64]), fun env => env.wf ∧ mainStep.req env⟩ (.cons .here .nil) mainStep.lexp
-  exports := []
+  members := [refMember "Millipede.Tests.ModSrcL.mainStep" (.mut .nil) .here]
   root := some ⟨Ty.u64, C.cInit.lexp.rename .nil,
     .callRef .here (.mut (.var .here) .nil) (.atom (.var (.there .here)))⟩
   cImports := []
   decls := []
-  refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩]
 
 /-- The outputs of `lib` and `main`. -/
 def outsBump : Except String (List Mod.Out) := Mod.buildAll {} [srcLib, srcMain]
@@ -157,11 +155,11 @@ def srcVia : ModSrcI where
   own := ((FLib.nil (importSigs := [])).cons "Millipede.Tests.ModSrcL.peekW"
       ⟨[Ty.u64], Ty.u64.pair (Ty.tup []), fun env => env.wf ∧ peekW.req env⟩ .nil peekW.lexp).cons
     "Millipede.Tests.ModSrcL.addVia" addViaSig (.cons .here .nil) addVia.lexp
-  exports := [⟨ifAddVia, .here⟩]
+  members := [{ conv := ifAddVia, mem := .here, ref? := some ⟨Ty.unit, _, .mut (.own .nil), rfl⟩ },
+    refMember "Millipede.Tests.ModSrcL.peekW" (.shr .nil) (.there .here)]
   root := none
   cImports := []
   decls := []
-  refs := [⟨_, _, Ty.unit, _, .mut (.own .nil), .here⟩, ⟨_, _, Ty.u64, _, .shr .nil, .there .here⟩]
 
 /-- Adds 2 to the root by `addVia` and exits with it once it reaches 20. -/
 mp def viaStep (r : &mut UInt64) : Unit := do
@@ -178,12 +176,11 @@ def srcViaMain : ModSrcI where
   ownSigs := _
   own := FLib.nil.cons "Millipede.Tests.ModSrcL.viaStep"
     ⟨[Ty.u64], Ty.unit.pair (Ty.tup [Ty.u64]), fun env => env.wf ∧ viaStep.req env⟩ (.cons .here .nil) viaStep.lexp
-  exports := []
+  members := [refMember "Millipede.Tests.ModSrcL.viaStep" (.mut .nil) .here]
   root := some ⟨Ty.u64, C.cInit.lexp.rename .nil,
     .callRef .here (.mut (.var .here) .nil) (.atom (.var (.there .here)))⟩
   cImports := []
   decls := []
-  refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩]
 
 /-- The outputs of `via` and `viaMain`. -/
 def outsVia : Except String (List Mod.Out) := Mod.buildAll {} [srcVia, srcViaMain]
@@ -223,14 +220,15 @@ def storesParam : Flat.Tab.Stmt → Bool
 
 /-! ## Refusals -/
 
--- Without its reference view `sum2` is compiled at the convention of its types, which is not the
--- convention of its interface.
-/-- info: Except.error "module Millipede.Tests.Sep.A.sum2: export Millipede.Tests.Sep.A.sum2 is another member or has another convention than its types give" -/
+-- Without its reference shape `sum2` has the convention of its parameter and result types, which is
+-- not the convention of its interface.
+/-- info: Except.error "module Tests.Sep.A: the interface of Millipede.Tests.Sep.A.sum2 names another member or has another convention than its types give" -/
 #guard_msgs in
-#eval (Mod.build {} { srcA with refs := [] } fun _ => none).map (·.map (·.name))
+#eval (Mod.build {} { srcA with members := srcA.members.map fun e => { e with ref? := none } } fun _ => none).map
+  (·.map (·.name))
 
 -- An interface of `mix` that passes its word by reference is not the convention of its types.
-/-- info: Except.error "module Millipede.Tests.Sep.A.mix: export Millipede.Tests.Sep.A.mix is another member or has another convention than its types give" -/
+/-- info: Except.error "module Tests.Sep.A: the interface of Millipede.Tests.Sep.A.mix names another member or has another convention than its types give" -/
 #guard_msgs in
 #eval (Mod.build {} (srcAMix (withConv ifMix { ifMix.decl.conv with kinds := [.ref true] }) rfl)
   fun _ => none).map (·.map (·.name))

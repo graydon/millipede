@@ -13,8 +13,8 @@ public import Millipede.Core.LibProgram
 library `FLib` over the signatures of its imports, so each body calls an import by its position in
 the signature list and holds no body of another module. Each import is an `IfaceConv`: an
 `IfaceDecl`, which gives its name, signature, contract and calling convention, with the split of
-its Core result into the declared result and the final values of its `&mut` parameters. Each export
-is an `IfaceConv` with the member of the library that implements it. The last module of a link
+its Core result into the declared result and the final values of its `&mut` parameters. Each own
+function has an `IfaceConv` too, its `f.iface`, and the module exports some of them. The last module of a link
 also holds a root program, whose `init` and `step` call the module's functions in the same way.
 -/
 
@@ -93,31 +93,33 @@ def LibRootI.events {ownSigs : List FSig} (r : LibRootI ownSigs) (oracle : Oracl
     (n : Nat) : List Event :=
   (r.run oracle sems n).world.events
 
-/-- A function that a module exports: the interface it publishes for it, with the split of its
-result, and the member of the module's library that implements it. This is data. -/
-structure ExportI (ownSigs : List FSig) where
-  /-- the published interface -/
+/-- The reference shape of signature `s`, the signature of a function with reference parameters:
+its declared result type, the types of its `&mut` parameters, the mode of each parameter, and that
+its Core result pairs the declared result with the final values of the `&mut` parameters. This is
+data, with the equation of the result types. -/
+structure RefShape (s : FSig) where
+  /-- the declared result type -/
+  ret : Ty
+  /-- the types of the `&mut` parameters, in order -/
+  outs : List Ty
+  /-- the mode of each parameter -/
+  modes : RModes s.params outs
+  /-- the Core result is the declared result with the `&mut` parameters' final values -/
+  hret : s.ret = .pair ret (.tup outs)
+
+/-- An own function of a module: the interface by which the module's other functions and, when the
+module exports it, other modules call it, the member of the module's library that implements it,
+the reference shape of its signature when it takes references, and whether the module exports it.
+This is data, except the contract inside the interface. -/
+structure MemberI (ownSigs : List FSig) where
+  /-- the interface, with the split of the member's result -/
   conv : IfaceConv
   /-- the library member with the interface's signature -/
   mem : FMem conv.decl.fsig ownSigs
-
-/-- The reference view of a member of a module's signatures, a function with reference parameters:
-the parameters' types and modes, the types of its `&mut` parameters, its declared result type and
-precondition, and the member, whose signature returns the result with the final values of the
-`&mut` parameters. This is data. -/
-structure RefView (fnSigs : List FSig) where
-  /-- the parameter types -/
-  params : List Ty
-  /-- the types of the `&mut` parameters, in order -/
-  outs : List Ty
-  /-- the declared result type -/
-  ret : Ty
-  /-- the precondition that call sites carry -/
-  req : Env params → Prop
-  /-- the mode of each parameter -/
-  modes : RModes params outs
-  /-- the member of the signatures that the view describes -/
-  mem : FMem ⟨params, .pair ret (.tup outs), req⟩ fnSigs
+  /-- the modes of the parameters, when the function takes references -/
+  ref? : Option (RefShape conv.decl.fsig) := none
+  /-- whether the module exports the function -/
+  exported : Bool := true
 
 /-- The source of one module, without any body of another module. This is data, except the contracts inside
 the interfaces. -/
@@ -130,16 +132,14 @@ structure ModSrcI where
   ownSigs : List FSig
   /-- the module's own functions, over the imports -/
   own : FLib (IfaceConv.sigs imports) ownSigs
-  /-- the functions the module exports -/
-  exports : List (ExportI ownSigs)
+  /-- the interface of each own function, which says whether the module exports it -/
+  members : List (MemberI ownSigs)
   /-- the root program, in the last module of a link -/
   root : Option (LibRootI ownSigs)
   /-- the C functions the module calls -/
   cImports : List (String × CExt)
   /-- the Lean declaration each own function was built from -/
   decls : List (String × Mod.Decl)
-  /-- the reference view of each own function with reference parameters -/
-  refs : List (RefView ownSigs) := []
 
 namespace ModSrcI
 
@@ -148,6 +148,9 @@ abbrev importSigs (m : ModSrcI) : List FSig := IfaceConv.sigs m.imports
 
 /-- The postconditions of a module's imports. -/
 abbrev posts (m : ModSrcI) : PostEnv (IfaceConv.sigs m.imports) := IfaceConv.posts m.imports
+
+/-- The own functions that the module exports. -/
+def exports (m : ModSrcI) : List (MemberI m.ownSigs) := m.members.filter (·.exported)
 
 /-- The interfaces a module publishes. -/
 def ifaces (m : ModSrcI) : List IfaceConv := m.exports.map (·.conv)
@@ -171,9 +174,22 @@ def ofProgram (name : String) (p : Program) : ModSrcI where
   imports := []
   ownSigs := []
   own := .nil
-  exports := []
+  members := []
   root := some ⟨p.State, p.init, p.step⟩
   cImports := p.cExts
+  decls := []
+
+/-- The source of the library program `lp` as one module named `name` that imports and exports
+nothing: the library's functions are its own members, each known by its interface in `members`,
+and `lp`'s `init` and `step` form its root program. -/
+def ofLib (name : String) (lp : LibProgram) (members : List (MemberI lp.fnSigs)) : ModSrcI where
+  name := name
+  imports := []
+  ownSigs := lp.fnSigs
+  own := lp.lib
+  members := members
+  root := some ⟨lp.State, lp.init, lp.step⟩
+  cImports := []
   decls := []
 
 end ModSrcI

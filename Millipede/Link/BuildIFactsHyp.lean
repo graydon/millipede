@@ -11,9 +11,7 @@ public import Millipede.Top.ModFrontL
 The body-free build (`Mod.build`) compiles a module from its `ModSrcI` without reading any
 imported body. Its front lowers a table of functions in which each import takes one of the first
 function numbers as the empty callee of a call by signature (`Flat.importFn`), and each member of
-the module's library that has a body follows: a member without a reference view as the function
-`Mod.addFnSigExit` makes of it, and a member with one as the function `Mod.addRefMember` makes of
-it. `Mod.nameL` gives each member's function the member's symbol. The passes and the object then
+the module's library that has a body follows as the function `Mod.addFn` makes of it. `Mod.nameL` gives each member's function the member's symbol. The passes and the object then
 run as for every module (`ModRun`).
 
 `BuildILayout` is the data of that table and `BuildIFacts` the facts about it and the part `P`
@@ -73,25 +71,13 @@ structure BuildIFacts (o : Compile.Options) (m : ModSrcI) (sigMap : String → O
   convention -/
   importTarget : ∀ {s : FSig} (n : FMem s m.ownSigs), m.own.body n = none →
     ∃ (g : Nat) (x : IfaceConv), m.imports[g]? = some x ∧ L.targets.getD n.idx default = ⟨x.decl.name, x.decl.conv⟩
-  /-- each member with a body and without a reference view is compiled by `addFnSigExit` at its
-  target, with the exit stores that zero the padding of a result through memory, and with each
-  call of its body naming the target of the member it renames to -/
-  value : ∀ {s : FSig} (n : FMem s m.ownSigs) (B : BodyAt m.ownSigs s), m.own.body n = some B →
-    m.refAt n.idx = none → ∃ st : LSt,
-      L.funs[L.fnOf n.idx]? =
-        (addFnSigExit (FRen.targets L.targets B.fnRen) (L.targets.getD n.idx default) B.body
-          (resultExit (L.targets.getD n.idx default).conv.retPtr s.ret) st).2.t.fns[
-        (addFnSigExit (FRen.targets L.targets B.fnRen) (L.targets.getD n.idx default) B.body
-          (resultExit (L.targets.getD n.idx default).conv.retPtr s.ret) st).1]?
-  /-- each member with a body and a reference view `v` is compiled by `addRefMember` under its
-  symbol from the body of the view's member, which takes its reference parameters by address and
-  writes its `&mut` referents in place -/
-  ref : ∀ {s : FSig} (n : FMem s m.ownSigs) (B : BodyAt m.ownSigs s), m.own.body n = some B →
-    ∀ v, m.refAt n.idx = some v → ∃ (Bv : BodyAt m.ownSigs _) (st : LSt), m.own.body v.mem = some Bv ∧
-      L.funs[L.fnOf n.idx]? =
-        (addRefMember (FRen.targets L.targets Bv.fnRen) (L.targets.getD n.idx default).sym v.modes Bv.body
-          st).2.t.fns[(addRefMember (FRen.targets L.targets Bv.fnRen) (L.targets.getD n.idx default).sym
-          v.modes Bv.body st).1]?
+  /-- each member with a body is compiled by `addFn` at its target and with its reference shape,
+  with each call of its body naming the target of the member it renames to -/
+  members : ∀ {s : FSig} (n : FMem s m.ownSigs) (B : BodyAt m.ownSigs s), m.own.body n = some B →
+    ∃ st : LSt, L.funs[L.fnOf n.idx]? =
+      (addFn (FRen.targets L.targets B.fnRen) (L.targets.getD n.idx default) (m.memberRef n) B.body
+        st).2.t.fns[(addFn (FRen.targets L.targets B.fnRen) (L.targets.getD n.idx default)
+        (m.memberRef n) B.body st).1]?
   /-- the module's functions are the table with each member's function named by its symbol,
   without the imports' callees -/
   fns : P.s.fns = (nameL L.funs L.named).drop m.imports.length

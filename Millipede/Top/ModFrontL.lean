@@ -14,21 +14,22 @@ compiles recorded for their exports, without reading any body of another module.
 module into parts (`ModSrcI.parts`): one for each own member, in definition order, and one for the
 root program. A member's part is a module of its own whose imports are the interfaces of the
 member's callees and which exports the member, so a call of an own member is lowered and linked
-exactly as a call of an import is. An own member that the module does not export gets an interface
-of its own (`ModSrcI.memberIface`) under a symbol prefixed with the module's name, at the convention
-its types give and with the module's static charge and stack for it. The parts are compiled in
-order by `Mod.buildPart`, each against the signatures of the parts before it.
+exactly as a call of an import is. Every own member is called by its own interface, its `f.iface`
+(`ModSrcI.memberIface`), under a symbol prefixed with the module's name when the module does not
+export it. The parts are compiled in order by `Mod.buildPart`, each against the signatures of the
+parts before it.
 
 `Mod.front` is the part of `Mod.buildPart` before the backend. It first optimises the library and
 the root with the local Core passes (`ModSrcI.optimize` at `Mod.libOptL`), which inline no call, and
 compiles the source part when the optimised one is refused. It then builds the table of the part's
 functions. The empty callee of each import (`Flat.importFn`) takes the first numbers. The member
-follows: a member without a reference view by `Flat.addFnSig` at its type convention
-(`SigConv.ofTypes`), and a member with one by `Mod.addRefMember`, which takes each reference
-parameter as the address of its referent and writes the `&mut` referents in place, at the
-convention of its modes (`SigConv.ofModes`). A function that returns its result through memory, or
-has `&mut` referents, ends with the stores that zero their padding. The root's `init` and `step`
-form the entry function.
+follows, compiled by `Mod.addFn` at the convention its signature gives, which handles each parameter
+by its kind: a word arrives in its register and is stored on entry only when the body takes its
+address, a reference parameter or a slice is the address of its referent and is never copied, and
+any other parameter is the address of the caller's copy. A function with `&mut` parameters writes
+their referents in place and returns only its declared result, and a function that returns its
+result through memory, or has `&mut` referents, ends with the stores that zero their padding. The
+root's `init` and `step` form the entry function.
 
 `Mod.checkModule` refuses a root module that exports, a module
 whose own functions or imports share a name, an export whose interface names another member, and a
@@ -144,13 +145,30 @@ def ModSrcI.stacks (m : ModSrcI) : StackEnv m.ownSigs :=
 
 namespace ModSrcI
 
-/-- The reference view of the member numbered `i`, if the module has one. -/
-def refAt (m : ModSrcI) (i : Nat) : Option (RefView m.ownSigs) := m.refs.find? (·.mem.idx == i)
+/-- The interface of the own function at member index `i`, if the module has one. -/
+def memberAt (m : ModSrcI) (i : Nat) : Option (MemberI m.ownSigs) := m.members.find? (·.mem.idx == i)
 
-/-- The convention that the types of member `mem` give it: that of the modes of its reference view
-when it has one, and that of its parameter and result types otherwise. -/
+/-- The interface of the own function at the index of member `mem` has the member's signature. -/
+theorem memberAt_sig {m : ModSrcI} {s : FSig} {mem : FMem s m.ownSigs} {e : MemberI m.ownSigs}
+    (h : m.memberAt mem.idx = some e) : e.conv.decl.fsig = s :=
+  congrArg Sigma.fst (FMem.eq_of_idx e.mem mem (by simpa using List.find?_some h))
+
+/-- The reference shape of member `mem`'s signature, when its interface takes references. -/
+def memberRef (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) : Option (RefShape s) :=
+  match he : m.memberAt mem.idx with
+  | some e => e.ref?.map fun v => memberAt_sig he ▸ v
+  | none => none
+
+/-- Whether the own function at member index `i` hands back `&mut` referents. -/
+def outsAt (m : ModSrcI) (i : Nat) : Bool :=
+  match m.memberAt i with
+  | some e => e.ref?.any (!·.outs.isEmpty)
+  | none => false
+
+/-- The convention that the types of member `mem` give it: that of its modes when it takes
+references, and that of its parameter and result types otherwise. -/
 def typeConv (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) : SigConv :=
-  match m.refAt mem.idx with
+  match m.memberRef mem with
   | some v => SigConv.ofModes v.modes v.ret
   | none => SigConv.ofTypes s.params s.ret
 
@@ -209,23 +227,22 @@ the module's name, so that the members of different modules have distinct symbol
 def memberSym (m : ModSrcI) (n : String) : String :=
   if m.exports.any (·.conv.decl.name == n) then n else m.name ++ "." ++ n
 
-/-- The interface under which the other parts of module `m` call own member `mem` named `n`. An
-exported member's is its published interface. Any other member's has the member's symbol, the
-convention its types give, a postcondition that always holds, and the module's static charge and
-stack for it (`ModSrcI.costs`, `ModSrcI.stacks`), split as its reference view says when it has one. -/
+/-- The interface under which the other parts of module `m` call own member `mem` named `n`: the
+member's own interface under the member's symbol, with ceilings at least the module's static charge
+and stack for it (`ModSrcI.costs`, `ModSrcI.stacks`), which the interface may leave at zero when its
+function has no bound of its own. A member that a hand-written module gives no interface gets one
+whose postcondition always holds, at the convention its types give and with those ceilings. -/
 def memberIface (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (n : String) :
     {x : IfaceConv // x.decl.fsig = s} :=
-  match he : m.exports.find? (·.mem.idx == mem.idx) with
-  | some e => ⟨e.conv, congrArg Sigma.fst (FMem.eq_of_idx e.mem mem (by simpa using List.find?_some he))⟩
-  | none =>
-    let decl (fsig : FSig) : IfaceDecl :=
-      { name := m.memberSym n, fsig, post := fun _ _ _ => True, conv := m.typeConv mem,
-        decl := (m.decls.lookup n).getD ⟨n, 0⟩, ceil := (m.costs.get mem).ceil,
-        stackCeil := m.stacks.get mem }
-    match hv : m.refAt mem.idx with
-    | some v => ⟨.ofRef (decl ⟨v.params, .pair v.ret (.tup v.outs), v.req⟩) v.modes rfl,
-        congrArg Sigma.fst (FMem.eq_of_idx v.mem mem (by simpa using List.find?_some hv))⟩
-    | none => ⟨.ofValue (decl s), rfl⟩
+  match he : m.memberAt mem.idx with
+  | some e =>
+    let d := e.conv.decl
+    ⟨{ e.conv with decl := { d with
+        name := m.memberSym n
+        ceil := max d.ceil (m.costs.get mem).ceil
+        stackCeil := max d.stackCeil (m.stacks.get mem) } }, memberAt_sig he⟩
+  | none => ⟨.ofValue (IfaceDecl.mk (m.memberSym n) s (fun _ _ _ => True) (SigConv.ofTypes s.params s.ret)
+      ((m.decls.lookup n).getD ⟨n, 0⟩) none none (m.costs.get mem).ceil (m.stacks.get mem)), rfl⟩
 
 /-- The interface of member `mem` of the signatures of module `m`: an import's own interface, or
 the interface of an own member (`ModSrcI.memberIface`). -/
@@ -258,16 +275,11 @@ def memberPart (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (n : String) (B
     imports := xs.1
     ownSigs := s :: IfaceConv.sigs xs.1
     own := .cons .nil self.1.decl.name s (by rw [xs.2]; exact FRen.id _) B.body
-    exports := [⟨self.1, by rw [self.2]; exact .here⟩]
+    members := [⟨self.1, cast (congrArg (FMem · _) self.2).symm FMem.here,
+      (m.memberRef mem).map (cast (congrArg RefShape self.2).symm), true⟩]
     root := none
     cImports := m.cImports
-    decls := m.partDecls
-    refs := match hv : m.refAt mem.idx with
-      | some v => [⟨v.params, v.outs, v.ret, v.req, v.modes, by
-          have h : (⟨v.params, .pair v.ret (.tup v.outs), v.req⟩ : FSig) = s :=
-            congrArg Sigma.fst (FMem.eq_of_idx v.mem mem (by simpa using List.find?_some hv))
-          rw [h]; exact .here⟩]
-      | none => [] }
+    decls := m.partDecls }
 
 /-- The part of module `m` that holds its root program `r`: a module whose imports are the
 interfaces of all the module's members and imports and which holds the root. -/
@@ -277,7 +289,7 @@ def rootPart (m : ModSrcI) (r : LibRootI m.ownSigs) : ModSrcI :=
     imports := xs.1
     ownSigs := IfaceConv.sigs xs.1
     own := .nil
-    exports := []
+    members := []
     root := some (by rw [xs.2]; exact r)
     cImports := m.cImports
     decls := m.partDecls }
@@ -298,78 +310,55 @@ pointer, which is then in `RA`, that zero the padding of the result in its calle
 def resultExit (retPtr : Bool) (r : Ty) : List Stmt :=
   if retPtr && !r.data.shape.padFree then padStores (Shape.padBits r.data.shape) (.slot RA) else []
 
-/-- `Flat.addFnSig` with the stores `exit` run after the function's code, which is `addFnSig` itself
-when there are none. -/
-def addFnSigExit (targets : List CallTarget) (tg : CallTarget) {fnSigs : List FSig} {ps : List Ty} {r : Ty}
-    (body : Exp fnSigs ps r) (exit : List Stmt) (st : LSt) : Nat × LSt :=
-  if exit.isEmpty then addFnSig [] targets tg body st else
-  let fr := fnFrameSig tg.conv body
-  let rb := seqM (fnCodeSig [] targets tg.conv body) (emitM (seqAll exit)) st
-  let frame := max (sigOps tg.conv ps).length
-    (fr.firstFree + max (if tg.conv.retPtr then 1 else r.slotN) body.slotNeed)
-  let ret := if tg.conv.retPtr then [.slot RA] else retSlots fr.firstFree r.slotN
-  let added := Tab.addFnT ⟨tg.sym, frame, rb.1, ret, (sigOps tg.conv ps).length, fr.data⟩ rb.2.t
-  (added.1, { rb.2 with t := added.2 })
-
-/-- The key of the function compiled for a reference member with symbol `name`, convention `c`,
-body `body` and the modes of `args`, its own parameters, with the exit stores `exit`. Each parameter
-arrives in one word as `c` says, the value of a word parameter and otherwise the address of its
-referent or of the caller's copy. A word parameter that the body keeps in a slot stays in a slot, one
-that the body addresses lives in the function's own memory (`paramLocsSig`), the `&mut` referents
-are written in place and only the declared result comes back. This is data. -/
-def refMemberKey {fnSigs : List FSig} {ps os : List Ty} {r : Ty} (name : String) (c : SigConv)
-    (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs ps ps os) (exit : List Stmt) : CallKey :=
-  let locs := paramLocsSig c.wordParam body.wordParam ps 0 0
-  let P := ptrFrame c.wordParam ps 0 + if resPtr r then 8 else 0
-  let ops := callOpsR r ps
-  let fr := max ops.length (FR + slotsIn locs + body.slotNeed)
-  if resPtr r then
-    ⟨name, callTl r args, locs, P + r.size, P, fr, [.slot RA], ops.length, true,
-      ops.length - FR - 1, none, exit⟩
-  else if refWordRet r then
-    ⟨name, callTl r args, locs, P + r.size, P, fr, retSlots RX r.slotN, ops.length, false, 0,
-      some (RX, r.slotN), exit⟩
-  else
-    ⟨name, callTl r args, locs, P + r.size, P, fr, [], ops.length, false, 0, none, exit⟩
-
-/-- The stores at the exit of a reference member with modes `modes` and declared result `r` that
-zero the padding of its `&mut` referents and of a result through memory. -/
-def refExit {ps os : List Ty} (modes : RModes ps os) (r : Ty) : List Stmt :=
-  modes.padExit ++ resultExit (resPtr r) r
+/-- The key of the function compiled for a member with call target `tg`, the reference shape `ref?`
+of its signature `s` and body `body`, which `Mod.addFn` adds. Each parameter arrives in one word as
+`tg.conv` says, and lives where `paramLocsSig` places it. The declared result, which is the whole
+Core result without a reference shape, comes back through the caller's address, or in words: in
+the first free slots when the body computes it there, and otherwise loaded into the result slots
+from `RX` after the body. The `&mut` referents are written in place. The exit stores zero the padding of the
+referents and of a result through memory. This is data. -/
+def fnKey (tg : CallTarget) {fnSigs : List FSig} {s : FSig} (ref? : Option (RefShape s))
+    (body : Exp fnSigs s.params s.ret) : CallKey :=
+  let c := tg.conv
+  let r := (ref?.map (·.ret)).getD s.ret
+  let locs := paramLocsSig c.wordParam body.wordParam s.params 0 0
+  let pb := ptrFrame c.wordParam s.params 0 + if c.retPtr then 8 else 0
+  let ff := FR + slotsIn locs
+  let words := (sigOps c s.params).length
+  let tm : Tl := match ref? with
+    | some v => callTl v.ret (varRArgs v.modes)
+    | none => if !c.retPtr && body.Conf (.word FR) then .word ff else .none
+  let inSlots := tm matches .word _
+  { name := tg.sym, tm, locs, n := pb + r.size, d := pb
+    fr := max words (ff + max (if c.retPtr then 1 else if inSlots then r.slotN else 0) body.slotNeed)
+    ret := if c.retPtr then [.slot RA] else retSlots (if inSlots then ff else RX) r.slotN
+    words, sret := c.retPtr, sretQ := s.params.length
+    loadRet := if c.retPtr || inSlots then none else some (RX, r.slotN)
+    exit := (ref?.map (·.modes.padExit)).getD [] ++ resultExit c.retPtr r }
 
 namespace Mod
 
-/-- The function of a reference member with symbol `name`, modes `modes` and body `body`, added to
-the functions made so far unless an equal one is there, with its index. It takes its arguments at
-the convention of its modes (`SigConv.ofModes`) whatever its body does: its entry code moves each
-word to where the body keeps it and stores a word parameter that the body addresses to its own
-memory (`paramEntry`), and then runs its body lowered by signature at the call targets `targets`. -/
-def addRefMember (targets : List CallTarget) (name : String) {fnSigs : List FSig} {ps os : List Ty} {r : Ty}
-    (modes : RModes ps os) (body : Exp fnSigs ps (.pair r (.tup os))) (st : LSt) : Nat × LSt :=
-  let c := SigConv.ofModes modes r
-  let k := refMemberKey name c body (varRArgs modes) (refExit modes r)
+/-- The function of a member with call target `tg`, the reference shape `ref?` of its signature and
+body `body`, added to the functions made so far unless an equal one is there, with its index. Its
+entry code moves each parameter's word to where the body keeps it and stores a word that the body
+addresses to the function's own memory (`paramEntry`), and then it runs the body lowered by
+signature at the call targets `targets`, as its key `fnKey` says. -/
+def addFn (targets : List CallTarget) (tg : CallTarget) {fnSigs : List FSig} {s : FSig}
+    (ref? : Option (RefShape s)) (body : Exp fnSigs s.params s.ret) (st : LSt) : Nat × LSt :=
+  let k := fnKey tg ref? body
   addKeyM k (k.n + body.ownData)
-    (k.codeM (seqM (emitM (paramEntry c.wordParam body.wordParam ps 0 0))
+    (k.codeM (seqM (emitM (paramEntry tg.conv.wordParam body.wordParam s.params 0 0))
       (lowerTA (targets := targets) [] body body.sbt k.tm ⟨k.locs, k.n, k.d⟩ (slotsIn k.locs)))) st
 
 /-- The compile of member `mem` of module `m`, which has the body `B`, into the table `st`: its
 index, or a refusal. -/
 def addMember (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (name : String) (B : BodyAt m.ownSigs s)
     (st : LSt) : Except String (Nat × LSt) := do
-  let targets := FRen.targets m.targetsL B.fnRen
   unless B.body.memOk && B.body.certified do
     throw s!"module {m.name}: function {name} is outside the lowered fragment: {(B.body.memWhy).getD "a term without a certificate of its law"}"
-  match m.refAt mem.idx with
-  | some v =>
-    match m.own.body v.mem with
-    | some Bv =>
-      pure (addRefMember (FRen.targets m.targetsL Bv.fnRen) name v.modes Bv.body st)
-    | none => throw s!"module {m.name}: the reference view of {name} names an import"
-  | none =>
-    unless decide (REXT + s.params.length ≤ FR) do
-      throw s!"module {m.name}: function {name} has more parameters than the fixed slots pass"
-    let c := SigConv.ofTypes s.params s.ret
-    pure (addFnSigExit targets ⟨name, c⟩ B.body (resultExit c.retPtr s.ret) st)
+  unless decide (REXT + s.params.length ≤ FR) do
+    throw s!"module {m.name}: function {name} has more parameters than the fixed slots pass"
+  pure (addFn (FRen.targets m.targetsL B.fnRen) ⟨name, m.typeConv mem⟩ (m.memberRef mem) B.body st)
 
 /-- The own members of module `m` compiled into the table `st` in definition order, each with its
 symbol and index, or the first refusal. -/
@@ -428,16 +417,16 @@ def tableL (m : ModSrcI) : Except String TableL := do
 def nameL (fns : List Tab.Fn) (names : List (String × Nat)) : List Tab.Fn :=
   names.foldl (fun fs (n, j) => fs.modify j fun f => { f with name := n }) (Tab.nameFns fns)
 
-/-- Whether the export `e` of module `m` is the member its interface names, at the convention its
-types give, and hands back `&mut` referents exactly when the member's reference view has some. -/
-def exportOk (m : ModSrcI) (e : ExportI m.ownSigs) : Bool :=
+/-- Whether own function `e` of module `m` is the member its interface names, at the convention its
+types give, and hands back `&mut` referents exactly when its reference shape has some. -/
+def memberOk (m : ModSrcI) (e : MemberI m.ownSigs) : Bool :=
   m.own.name? e.mem == some e.conv.decl.name && e.conv.decl.conv == m.typeConv e.mem &&
-    e.conv.outs.isEmpty == ((m.refAt e.mem.idx).map (·.outs.isEmpty)).getD true
+    e.conv.outs.isEmpty == !m.outsAt e.mem.idx
 
-/-- Whether the export `e` of module `m` leaves no padding in its caller's memory that its exit
-stores do not zero. -/
-def exportCanon (m : ModSrcI) (e : ExportI m.ownSigs) : Bool :=
-  match m.refAt e.mem.idx with
+/-- Whether own function `e` leaves no padding in its caller's memory that its exit stores do not
+zero. -/
+def exportCanon {ownSigs : List FSig} (e : MemberI ownSigs) : Bool :=
+  match e.ref? with
   | some v => v.outs.all referentCanon && resultCanon v.ret
   | none => resultCanon e.conv.decl.fsig.ret
 
@@ -448,8 +437,8 @@ def frontOf (m : ModSrcI) : Except String Src := do
   let names := m.ownNames ++ m.imports.map (·.decl.name)
   unless names.Nodup do
     throw s!"module {m.name}: two of its functions or imports have the same name"
-  if let some e := m.exports.find? (!exportOk m ·) then
-    throw s!"module {m.name}: export {e.conv.decl.name} is another member or has another convention than its types give"
+  if let some e := m.members.find? (!memberOk m ·) then
+    throw s!"module {m.name}: the interface of {e.conv.decl.name} names another member or has another convention than its types give"
   let tab ← tableL m
   let n := m.imports.length
   unless tab.funs.take n == m.importFns && (tab.funs.drop n).all (!·.isImport) do
@@ -490,8 +479,10 @@ def buildPart (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig)
     throw s!"module {m.name}: an export has no certified bound or returns more than two words"
   pure (out.recordDecls m.decls)
 
-/-- The checks of module `m` as a whole, before its parts are compiled: it holds a root program only if it exports nothing, its own functions and imports have distinct
-names, each export's interface names its member and leaves no padding in its caller's memory
+/-- The checks of module `m` as a whole, before its parts are compiled: it holds a root program only
+if it exports nothing, its own functions and imports have distinct names, each own function's
+interface names its member at the convention its types give (`Mod.memberOk`), each export leaves no
+padding in its caller's memory
 (`Mod.exportCanon`), and no call by body names one of its functions
 or imports (`ModSrcI.byBodyClash`). -/
 def checkModule (m : ModSrcI) : Except String Unit := do
@@ -499,9 +490,9 @@ def checkModule (m : ModSrcI) : Except String Unit := do
     throw s!"module {m.name}: the module with the root program exports"
   unless (m.ownNames ++ m.imports.map (·.decl.name)).Nodup do
     throw s!"module {m.name}: two of its functions or imports have the same name"
-  if let some e := m.exports.find? fun e => m.own.name? e.mem != some e.conv.decl.name then
-    throw s!"module {m.name}: export {e.conv.decl.name} is another member"
-  if let some e := m.exports.find? (!exportCanon m ·) then
+  if let some e := m.members.find? (!memberOk m ·) then
+    throw s!"module {m.name}: the interface of {e.conv.decl.name} names another member or has another convention than its types give"
+  if let some e := m.exports.find? (!exportCanon ·) then
     throw s!"module {m.name}: export {e.conv.decl.name} may leave padding in its caller's memory"
   if let some n := m.byBodyClash then
     throw s!"module {m.name}: a call by body names {n}, which is one of its functions or imports"
@@ -534,8 +525,8 @@ structure FrontShape (m : ModSrcI) (s : Src) (tab : TableL) : Prop where
   rootNoExports : m.root.isSome = true → m.exports = []
   /-- the module's own functions and imports have distinct names -/
   nodup : (m.ownNames ++ m.imports.map (·.decl.name)).Nodup
-  /-- every export is its interface's member at its type convention, and leaves no padding -/
-  exportsOk : ∀ e ∈ m.exports, exportOk m e = true
+  /-- every own function's interface names its member at its type convention -/
+  membersOk : ∀ e ∈ m.members, memberOk m e = true
   /-- the table begins with the imports' callees -/
   importFns : tab.funs.take m.imports.length = m.importFns
   /-- no other function of the table is the empty callee of a call by signature -/
@@ -563,14 +554,14 @@ theorem frontOf_shape {m : ModSrcI} {s : Src} (h : frontOf m = .ok s) : ∃ tab,
     · exact hn
     · simp only [hr, hn, ite_true, ite_false, Bool.false_eq_true] at h; cases h
   simp only [hr, hn, ite_true, ite_false, Bool.false_eq_true] at h
-  have he : ∀ e ∈ m.exports, exportOk m e = true := fun e he' => by
-    cases hx : exportOk m e with
+  have he : ∀ e ∈ m.members, memberOk m e = true := fun e he' => by
+    cases hx : memberOk m e with
     | true => rfl
     | false =>
       obtain ⟨a, ha⟩ := Option.isSome_iff_exists.1
-        ((List.find?_isSome (p := fun x => !exportOk m x)).2 ⟨e, he', by simp [hx]⟩)
+        ((List.find?_isSome (p := fun x => !memberOk m x)).2 ⟨e, he', by simp [hx]⟩)
       simp only [ha] at h; cases h
-  have hf : List.find? (fun x => !exportOk m x) m.exports = none :=
+  have hf : List.find? (fun x => !memberOk m x) m.members = none :=
     List.find?_eq_none.2 fun e he' => by simp [he e he']
   simp only [hf] at h
   -- the table, then the check of its imports' callees

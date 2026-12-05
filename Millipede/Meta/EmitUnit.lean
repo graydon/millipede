@@ -3,7 +3,9 @@ module
 public import Lean
 public import Millipede.Meta.EntryCheck
 public import Millipede.Top.ModUnit
+public import Millipede.Meta.EmitMod
 public meta import Millipede.Meta.EntryCheck
+public meta import Millipede.Meta.EmitMod
 public meta import Millipede.Top.ModUnit
 
 @[expose] public meta section
@@ -14,8 +16,8 @@ public meta import Millipede.Top.ModUnit
 `#mp_emit_unit p "dir"` writes the build units of a program with a proof of its safety to the
 directory `dir`, one file for each part of the program's module and the list `modules.txt` that
 names them, which `lake exe mpc --build` reads. The program is one module named `main` that imports
-and exports nothing: `ModSrcI.ofProgram` of the closed program of the program's library when
-`mp program` made one, and of the program otherwise. The command refuses a program without `p.safe` as
+and exports nothing: the source of the program's library (`mp_lib_src%`), whose members are the
+library's functions, when `mp program` made one, and `ModSrcI.ofProgram` of the program otherwise. The command refuses a program without `p.safe` as
 `mp_entry%` does, naming the missing theorem, and a program proved safe only for 32-bit sizes,
 because x64 Linux has 64-bit sizes. The front runs with the Core passes that the options
 `mp.opt.<pass>` leave on, and a program that `Mod.build`'s front refuses is refused here, writing
@@ -43,10 +45,8 @@ syntax (name := mpEmitUnit) "#mp_emit_unit " ident ppSpace str : command
     throwErrorAt id "refused: `{p}` is proved safe only for 32-bit sizes, as `{thm}`, and \
       x64-linux has 64-bit sizes"
   let desc := ((← findDocString? env p).getD "").splitOn "\n" |>.head!
-  let src := if env.contains (p ++ `compLib) then
-      mkApp2 (Lean.mkConst ``ModSrcI.ofProgram) (toExpr "main") (mkApp (Lean.mkConst ``LibProgram.closed)
-        (mkApp2 (Lean.mkConst ``Compile.Lib.lp) (Lean.mkConst p) (Lean.mkConst (p ++ `compLib))))
-    else mkApp2 (Lean.mkConst ``ModSrcI.ofProgram) (toExpr "main") (Lean.mkConst p)
+  let src ← if env.contains (p ++ `compLib) then libSrcExpr p
+    else pure (mkApp2 (Lean.mkConst ``ModSrcI.ofProgram) (toExpr "main") (Lean.mkConst p))
   let ms ← mkListLit (Lean.mkConst ``ModSrcI) [src]
   let o := mkApp (Lean.mkConst ``emitOptions) (mkApp3 (Lean.mkConst ``Opt.Config.mk)
     (toExpr Opt.Config.all.rounds) (toExpr (optOn (← getOptions))) (toExpr ([] : List String)))

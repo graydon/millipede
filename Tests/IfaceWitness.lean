@@ -46,8 +46,9 @@ namespace Millipede.Tests.IfaceWitness
 
 open Millipede Millipede.Flat Millipede.Comp.X64 Millipede.Tests.IfaceLink
 
-/-- `libI` with the reference view of `bump`, so that the compile updates its referent in place. -/
-def libR : ModSrcI := { libI with refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩] }
+/-- `libI` with the reference shape of `bump`, so that the compile updates its referent in place. -/
+def libR : ModSrcI :=
+  { libI with members := [{ conv := bumpConv, mem := .here, ref? := some ⟨Ty.unit, _, .mut .nil, rfl⟩ }] }
 
 /-- `useI` whose calls of `bump` are lowered by reference, as its interface passes them. -/
 def useR : ModSrcI := useI

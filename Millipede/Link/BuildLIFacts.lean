@@ -17,10 +17,10 @@ that the front compiled, which is the optimised module or the source.
 
 ## Theorem map
 
-- `Flat.LT.Grows` and its combinators (`grows_lowerTA` from `lowerTA_simS`, `grows_fnCodeSig`,
+- `Flat.LT.Grows` and its combinators (`grows_lowerTA` from `lowerTA_simS`, `grows_codeM`,
   `grows_mainL`): each step of the table lowering keeps the table's index right and only appends
-  functions. `addsFn_addFnSigExit` and `addsFn_addRefMember` add that the returned number holds a
-  compiled function of the member's symbol.
+  functions. `addsFn_addFn` adds that the returned number holds a compiled function of the
+  member's symbol.
 - `Mod.addMembers_fold` follows the fold over the members: each entry of the members' list is the
   function of a member of its symbol (`Mod.MemberAt`), and each member with a body has an entry.
   `Mod.tableL_inv` adds that the imports' callees come first, and `Mod.tableLFacts` collects both
@@ -31,7 +31,7 @@ that the front compiled, which is the optimised module or the source.
   records (`Mod.FrontShape.convOf`).
 - `Mod.buildPart_buildIFacts` is the headline, from `Mod.buildIFacts_of_front`, which names the part
   (`Part.ofBuild`) and the layout of a front's table. The members' compile steps come from
-  `Mod.addMember_cases`, and each export is the compiled function of its member, which the build's
+  `Mod.addMember_eq`, and each export is the compiled function of its member, which the build's
   check `Mod.exportCallable` makes exported. `Part.compiled_of_compile` with
   `Part.CompiledI.recordDecls` gives the compiled part.
 -/
@@ -112,14 +112,6 @@ theorem addFnT_grows (fn : Tab.Fn) {t : FnTab} (h : t.Good) :
   rw [c1, c2]
   exact ⟨c3, addFn_prefix _ _, addFn_get _ _⟩
 
-/-- The code of a function compiled by its convention grows the table. -/
-theorem grows_fnCodeSig {fnSigs : List FSig} (targets : List CallTarget) (c : SigConv) {ps : List Ty} {r : Ty}
-    (body : Exp fnSigs ps r) : Grows fun st => (fnCodeSig [] targets c body st).2 := by
-  unfold fnCodeSig
-  exact grows_seq (grows_emit _) (grows_ite (grows_sretM _ _ _ _ (grows_seq (grows_emit _) (grows_lowerTA _ _ _ _ _ _)))
-    (grows_ite (grows_seq (grows_emit _) (grows_lowerTA _ _ _ _ _ _))
-      (grows_seq (grows_emit _) (grows_seq (grows_lowerTA _ _ _ _ _ _) (grows_emit _)))))
-
 end Millipede.Flat.LT
 
 namespace Millipede
@@ -137,29 +129,15 @@ structure AddsFn (f : LSt → Nat × LSt) (sym : String) (st : LSt) : Prop where
   /-- the returned index holds a compiled function of the name -/
   fn : ∃ fn : Tab.Fn, (f st).2.t.fns.toList[(f st).1]? = some fn ∧ fn.name = sym ∧ fn.isImport = false
 
-/-- `addFnSigExit` adds the member's function under the target's symbol. -/
-theorem addsFn_addFnSigExit {fnSigs : List FSig} (targets : List CallTarget) (tg : CallTarget) {ps : List Ty} {r : Ty}
-    (body : Exp fnSigs ps r) (exit : List Stmt) {st : LSt} (h : st.t.Good) :
-    AddsFn (addFnSigExit targets tg body exit) tg.sym st := by
-  unfold addFnSigExit
-  split
-  · unfold addFnSig
-    obtain ⟨g1, g2⟩ := grows_fnCodeSig targets tg.conv body st h
-    obtain ⟨a1, a2, a3⟩ := addFnT_grows ⟨tg.sym, _, (fnCodeSig [] targets tg.conv body st).1, _, _, _⟩ g1
-    exact ⟨a1, g2.trans a2, ⟨_, a3, rfl, by simp [Tab.Fn.isImport, fnCodeSig, seqM]⟩⟩
-  · obtain ⟨g1, g2⟩ := grows_seq (grows_fnCodeSig targets tg.conv body) (grows_emit (seqAll exit)) st h
-    obtain ⟨a1, a2, a3⟩ := addFnT_grows ⟨tg.sym, _, (seqM (fnCodeSig [] targets tg.conv body) (emitM (seqAll exit)) st).1, _, _, _⟩ g1
-    exact ⟨a1, g2.trans a2, ⟨_, a3, rfl, by simp [Tab.Fn.isImport, fnCodeSig, seqM]⟩⟩
-
-/-- `Mod.addRefMember` adds the reference member's function under its symbol. -/
-theorem addsFn_addRefMember {fnSigs : List FSig} (targets : List CallTarget) (name : String) {ps os : List Ty} {r : Ty}
-    (modes : RModes ps os) (body : Exp fnSigs ps (.pair r (.tup os))) {st : LSt} (h : st.t.Good) :
-    AddsFn (Mod.addRefMember targets name modes body) name st := by
-  unfold Mod.addRefMember addKeyM
+/-- `Mod.addFn` adds the member's function under the target's symbol. -/
+theorem addsFn_addFn {fnSigs : List FSig} (targets : List CallTarget) (tg : CallTarget) {s : FSig}
+    (ref? : Option (RefShape s)) (body : Exp fnSigs s.params s.ret) {st : LSt} (h : st.t.Good) :
+    AddsFn (Mod.addFn targets tg ref? body) tg.sym st := by
+  unfold Mod.addFn addKeyM
   obtain ⟨g1, g2⟩ := grows_codeM _ (grows_seq (grows_emit _) (grows_lowerTA targets body _ _ _ _)) st h
   obtain ⟨a1, a2, a3⟩ := addFnT_grows ⟨_, _, ((CallKey.codeM _ (seqM (emitM _)
     (lowerTA [] body _ _ _ _ targets))) st).1, _, _, _⟩ g1
-  refine ⟨a1, g2.trans a2, ⟨_, a3, by simp [refMemberKey]; split <;> (try split) <;> rfl, ?_⟩⟩
+  refine ⟨a1, g2.trans a2, ⟨_, a3, rfl, ?_⟩⟩
   simp only [Tab.Fn.isImport, CallKey.codeM]
   split <;> simp [seqM]
 
@@ -197,6 +175,19 @@ theorem FLib.name?_isSome {importSigs : List FSig} : ∀ {fnSigs : List FSig} (L
 
 namespace Mod
 
+/-- A successful compile step of a member is `Mod.addFn` at the member's symbol and type
+convention, with its reference shape. -/
+theorem addMember_eq {m : ModSrcI} {s : FSig} {mem : FMem s m.ownSigs} {name : String}
+    {B : BodyAt m.ownSigs s} {st : LSt} {r : Nat × LSt} (h : addMember m mem name B st = .ok r) :
+    r = addFn (FRen.targets m.targetsL B.fnRen) ⟨name, m.typeConv mem⟩ (m.memberRef mem) B.body st := by
+  unfold addMember at h
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  split at h
+  · split at h
+    · cases h; rfl
+    · cases h
+  · cases h
+
 /-- The function compiled for member `mem` of module `m`, with symbol `name` and body `B`, sits at
 index `j` of the table `fns`: some compile step of the member returned `j`, and the table holds
 that step's functions up to it (proof-only evidence). -/
@@ -223,15 +214,8 @@ theorem addMember_adds {m : ModSrcI} {s : FSig} {mem : FMem s m.ownSigs} {name :
       ∃ fn : Tab.Fn, r.2.t.fns.toList[r.1]? = some fn ∧ fn.name = name ∧ fn.isImport = false := by
   unfold addMember at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
-  split at h
-  · split at h
-    · split at h
-      · cases h; exact (fun A => ⟨A.good, A.grows, A.fn⟩) (addsFn_addRefMember _ _ _ _ hg)
-      · cases h
-    · split at h
-      · cases h; exact (fun A => ⟨A.good, A.grows, A.fn⟩) (addsFn_addFnSigExit _ _ _ _ hg)
-      · cases h
-  · cases h
+  rw [addMember_eq h]
+  exact (fun A => ⟨A.good, A.grows, A.fn⟩) (addsFn_addFn _ _ _ _ hg)
 
 /-- The fold of `Mod.addMembers` over members `ys`, from the list `acc` and the table `st`: the
 index stays right, the table grows, the list keeps `acc`, each new entry is a member of `ys` at its
@@ -564,29 +548,6 @@ open Flat Flat.LT
 
 namespace Mod
 
-/-- The two ways `Mod.addMember` compiles a member: by `addFnSigExit` at its type convention when it
-has no reference view, and by `addRefMember` from the body of its view's member when it has one. -/
-theorem addMember_cases {m : ModSrcI} {s : FSig} {mem : FMem s m.ownSigs} {name : String}
-    {B : BodyAt m.ownSigs s} {st : LSt} {r : Nat × LSt} (h : addMember m mem name B st = .ok r) :
-    (m.refAt mem.idx = none ∧ r = addFnSigExit (FRen.targets m.targetsL B.fnRen)
-      ⟨name, SigConv.ofTypes s.params s.ret⟩ B.body (resultExit (SigConv.ofTypes s.params s.ret).retPtr s.ret) st) ∨
-    (∃ v Bv, m.refAt mem.idx = some v ∧ m.own.body v.mem = some Bv ∧
-      r = addRefMember (FRen.targets m.targetsL Bv.fnRen) name v.modes Bv.body st) := by
-  unfold addMember at h
-  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
-  split at h
-  · split at h
-    · rename_i v hv
-      split at h
-      · rename_i Bv hBv
-        cases h; exact .inr ⟨v, Bv, hv, hBv, rfl⟩
-      · cases h
-    · rename_i hv
-      split at h
-      · cases h; exact .inl ⟨hv, rfl⟩
-      · cases h
-  · cases h
-
 /-- The table of the body-free build as `BuildIFacts` reads it: the functions, each member's call
 target, each own member's symbol with the number of its function, the number of each member's
 function by member index, and how each member hands back its result. This is data. -/
@@ -595,7 +556,7 @@ def layoutL (m : ModSrcI) (tab : TableL) : Comp.X64.BuildILayout m.ownSigs where
   targets := m.targetsL
   named := tab.members
   fnOf i := ((m.nameAt i).bind fun n => List.lookup n tab.members).getD 0
-  hbOf i := Hb.of (((m.refAt i).map fun v => !v.outs.isEmpty).getD false)
+  hbOf i := Hb.of (m.outsAt i)
 
 /-- What the table of a module that passed the front holds (proof-only evidence): the imports'
 callees at the first numbers, each entry of `members` at the function of a member of its symbol,
@@ -705,7 +666,7 @@ theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : 
   have hex : m'.exports.map (·.conv.decl.name) = m.exports.map (·.conv.decl.name) := by
     rcases hm' with rfl | rfl <;> rfl
   obtain ⟨imps, ps, hI, hps, himp, hexps, -⟩ := Mod.compile_ok hc
-  refine ⟨⟨rfl, rfl, noC, C.run, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, C⟩
+  refine ⟨⟨rfl, rfl, noC, C.run, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, C⟩
   · -- the imported signatures carry the unit's import names, the interfaces' names
     obtain ⟨_, M⟩ := ModRun.of_compile hc
     show out₀.imports.map (·.name) = _
@@ -720,49 +681,32 @@ theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : 
     rw [← prefix_getElem? T.imports hg]
     simp [ModSrcI.importFns, hx]
   · exact fun n hn => ModSrcI.targetsL_import m' n hn
-  · -- a member without a reference view
-    intro s n B hB hv
+  · -- each member with a body is compiled by `addFn` at its target
+    intro s n B hB
     have hname : (m'.own.name? n).isSome = true := by rw [FLib.name?_isSome, hB]; rfl
     obtain ⟨name, hn⟩ := Option.isSome_iff_exists.1 hname
     obtain ⟨-, hat⟩ := T.member n name hn
     obtain ⟨B', st, r, hB', -, hr, hrj, ⟨fn, hfn, -, -⟩, hpre⟩ := hat.step
     rw [hB] at hB'; cases hB'
-    have htg : (layoutL m' tab).targets.getD n.idx default = ⟨name, SigConv.ofTypes s.params s.ret⟩ := by
-      simp [layoutL, List.getD_eq_getElem?_getD, ModSrcI.targetsL_get, hn, ModSrcI.typeConv, hv]
-    rcases addMember_cases hr with ⟨-, rfl⟩ | ⟨v, -, hv', -⟩
-    · refine ⟨st, ?_⟩
-      rw [htg, ← Array.getElem?_toList, ← hrj]
-      exact (prefix_getElem? hpre (hrj ▸ (List.getElem?_eq_some_iff.1 hfn).1)).symm
-    · rw [hv] at hv'; cases hv'
-  · -- a member with a reference view
-    intro s n B hB v hv
-    have hname : (m'.own.name? n).isSome = true := by rw [FLib.name?_isSome, hB]; rfl
-    obtain ⟨name, hn⟩ := Option.isSome_iff_exists.1 hname
-    obtain ⟨-, hat⟩ := T.member n name hn
-    obtain ⟨B', st, r, hB', -, hr, hrj, ⟨fn, hfn, -, -⟩, hpre⟩ := hat.step
-    rw [hB] at hB'; cases hB'
-    have htg : ((layoutL m' tab).targets.getD n.idx default).sym = name := by
+    have htg : (layoutL m' tab).targets.getD n.idx default = ⟨name, m'.typeConv n⟩ := by
       simp [layoutL, List.getD_eq_getElem?_getD, ModSrcI.targetsL_get, hn]
-    rcases addMember_cases hr with ⟨hv', -⟩ | ⟨v', Bv, hv', hBv, rfl⟩
-    · rw [hv] at hv'; cases hv'
-    · rw [hv] at hv'; cases hv'
-      refine ⟨Bv, st, hBv, ?_⟩
-      rw [htg, ← Array.getElem?_toList, ← hrj]
-      exact (prefix_getElem? hpre (hrj ▸ (List.getElem?_eq_some_iff.1 hfn).1)).symm
+    refine ⟨st, ?_⟩
+    rw [htg, show (layoutL m' tab).targets = m'.targetsL from rfl, ← addMember_eq hr,
+      ← Array.getElem?_toList, ← hrj]
+    exact (prefix_getElem? hpre (hrj ▸ (List.getElem?_eq_some_iff.1 hfn).1)).symm
   · exact S.fns
   · -- each export's member is called at its interface's target
     intro e he
-    have hok := S.exportsOk e he
-    simp only [exportOk, Bool.and_eq_true, beq_iff_eq] at hok
+    have hok := S.membersOk e (List.mem_filter.1 he).1
+    simp only [memberOk, Bool.and_eq_true, beq_iff_eq] at hok
     obtain ⟨⟨hn, hconv⟩, houts⟩ := hok
     refine ⟨?_, ?_⟩
     · simp [layoutL, List.getD_eq_getElem?_getD, ModSrcI.targetsL_get, hn, hconv]
-    · simp only [layoutL]
-      cases hv : m'.refAt e.mem.idx <;> simp_all
+    · simp [layoutL, houts]
   · -- each export is the compiled function of its member, exported under its interface
     intro e he
-    have hok := S.exportsOk e he
-    simp only [exportOk, Bool.and_eq_true, beq_iff_eq] at hok
+    have hok := S.membersOk e (List.mem_filter.1 he).1
+    simp only [memberOk, Bool.and_eq_true, beq_iff_eq] at hok
     obtain ⟨⟨hn, hconv⟩, -⟩ := hok
     obtain ⟨hmem, hat⟩ := T.member e.mem _ hn
     obtain ⟨-, -, r, -, -, -, -, ⟨fn, hfn, hfname, hfimp⟩, hpre⟩ := hat.step

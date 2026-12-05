@@ -32,7 +32,7 @@ open Millipede Opt
 source module, if every local pass of `lo` never adds steps and never raises a static step bound
 under the x64 cost model. -/
 theorem ExportCostOk.optimize (lo : LibOpt) (hS : ∀ P ∈ lo.passes, P.StepsOk Millipede.X64.costModel)
-    (hC : ∀ P ∈ lo.passes, P.CostOk Millipede.X64.costModel) {m : ModSrcI} {e : ExportI m.ownSigs}
+    (hC : ∀ P ∈ lo.passes, P.CostOk Millipede.X64.costModel) {m : ModSrcI} {e : MemberI m.ownSigs}
     (h : ExportCostOk m e) : ExportCostOk (m.optimize lo) e := by
   obtain ⟨B, hB, hle⟩ := h
   obtain ⟨B', hB', hsteps⟩ := FLib.optimize_body_steps lo _ hS hC m.own e.mem B hB
@@ -41,7 +41,7 @@ theorem ExportCostOk.optimize (lo : LibOpt) (hS : ∀ P ∈ lo.passes, P.StepsOk
 
 /-- An export runs within its declared charge in the module that `Mod.build` compiles under
 options `o`, optimised by `Mod.libOptL o`, when it does in the source module. -/
-theorem ExportCostOk.optimizeL (o : Compile.Options) {m : ModSrcI} {e : ExportI m.ownSigs}
+theorem ExportCostOk.optimizeL (o : Compile.Options) {m : ModSrcI} {e : MemberI m.ownSigs}
     (h : ExportCostOk m e) : ExportCostOk (m.optimize (Mod.libOptL o)) e :=
   ExportCostOk.optimize _ (Config.passesAt_stepsOk o.opt _ (by decide) []) (Config.passesAt_costOk o.opt _ (by decide) []) h
 

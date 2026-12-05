@@ -62,13 +62,13 @@ def unitFns : List (String × Except String (List String)) := built.map fun m =>
   (m.name, (m.parts.mapM (Mod.front {})).map fun ss => ss.flatMap fun (s : Mod.Src) =>
     s.fns.map fun (f : Flat.Tab.Fn) => f.name)
 
--- The sizes of each source: its exports, its imports and its reference views.
-/-- info: [("Examples.Httpd.Bytes", 4, 0, 0), ("Examples.Httpd.Text", 0, 0, 0), ("Examples.Httpd.InBuf", 0, 0, 0),
-  ("Examples.Httpd.OutBuf", 0, 0, 0), ("Examples.Httpd.Decimal", 1, 0, 0), ("Examples.Httpd.Content", 26, 0, 0),
-  ("Examples.Httpd.ReqLine", 5, 0, 0), ("Examples.Httpd.Headers", 6, 0, 0), ("Examples.Httpd.Response", 6, 25, 106),
-  ("Examples.Httpd.Server", 11, 22, 39), ("Examples.Httpd.Main", 0, 2, 0)] -/
+-- The sizes of each source: its exports, its imports and its own functions with interfaces.
+/-- info: [("Examples.Httpd.Bytes", 4, 0, 4), ("Examples.Httpd.Text", 0, 0, 0), ("Examples.Httpd.InBuf", 0, 0, 0),
+  ("Examples.Httpd.OutBuf", 0, 0, 0), ("Examples.Httpd.Decimal", 1, 0, 1), ("Examples.Httpd.Content", 26, 0, 26),
+  ("Examples.Httpd.ReqLine", 5, 0, 5), ("Examples.Httpd.Headers", 6, 0, 6), ("Examples.Httpd.Response", 6, 25, 107),
+  ("Examples.Httpd.Server", 11, 22, 45), ("Examples.Httpd.Main", 0, 2, 0)] -/
 #guard_msgs (whitespace := lax) in
-#eval srcs.map fun m => (m.name, m.exports.length, m.imports.length, m.refs.length)
+#eval srcs.map fun m => (m.name, m.exports.length, m.imports.length, m.members.length)
 
 -- Each module that holds a function or the program, built in order: the number of its parts, or
 -- the refusal.

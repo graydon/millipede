@@ -9,6 +9,7 @@ public import Millipede.Lib.Slice
 public import Millipede.Top.Requests
 public import Millipede.Top.Tally
 public import Millipede.Meta.EntryCheck
+public import Millipede.Meta.EmitMod
 -- The programs declared here read the bodies of all their functions.
 import all Millipede.Lib.Pool
 import all Millipede.Lib.Bump
@@ -285,18 +286,32 @@ def registry : List Entry :=
    mp_entry% "reqspool" "reactor, a client of the allocator interface over the bitmap pool (Reqs Pool8.impl): per input byte c serves (c, c+1, c+2) in a fresh arena; exit status = sum of (3c + 3) mod 256" ReqsPool.prog,
    mp_entry% "reqsbump" "the same client over the bump arena (Reqs Bump8.impl): same behaviour" ReqsBump.prog]
 
+/-- The source of the library of each entry that `mp program` made, by the entry's name: one module
+whose members are the library's functions, each known by its interface. -/
+def librarySrcs : List (String × ModSrcI) :=
+  [("revchunks", mp_lib_src% revProg),
+   ("pooltally", mp_lib_src% PoolTally.prog),
+   ("reqspool", mp_lib_src% ReqsPool.prog),
+   ("reqsbump", mp_lib_src% ReqsBump.prog)]
+
+/-- The bytes of the executable file of entry `e` for target `t`, built as one module: from the
+library's source (`Examples.librarySrcs`), for x64 Linux only, when the entry has a library, and by
+`Mod.buildOne` otherwise. -/
+def buildEntry (e : Entry) (t : Target) : Except String ByteArray :=
+  match librarySrcs.lookup e.name with
+  | some m => if t.name == x64Linux.name then Mod.buildSrc (e.options {}) m
+      else .error s!"the library of {e.name} is built for x64 Linux only"
+  | none => Mod.buildOne (e.options {}) e.prog t
+
 /-- Writes the executable file of every entry of the registry for each target of `ts`, built as
-one module by `Mod.buildOne` over the entry's library when it has one, to `dir/NAME` for x64 Linux
-and to `dir/NAME.T` for another target `T`. -/
+one module, to `dir/NAME` for x64 Linux and to `dir/NAME.T` for another target `T`. An entry with a
+library is built from the library's source (`Examples.librarySrcs`), for x64 Linux only, and any
+other entry by `Mod.buildOne`. -/
 def writeImages (dir : System.FilePath) (ts : List Target := [x64Linux]) : IO Unit := do
   IO.FS.createDirAll dir
   for e in registry do
     for t in ts do
-      let o := e.options {}
-      let r := match e.lib with
-        | some l => Mod.buildLib o l t
-        | none => Mod.buildOne o e.prog t
-      match r with
+      match buildEntry e t with
       | .error err => throw (IO.userError s!"{e.name} for {t.name}: {err}")
       | .ok b =>
         let out := (dir / (if t.name == x64Linux.name then e.name else e.name ++ "." ++ t.name)).toString

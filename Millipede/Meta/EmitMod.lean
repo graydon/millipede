@@ -27,7 +27,8 @@ keeps the function's type and contract keeps its interface and so the unit's byt
 The source `M.modSrcI` is a `ModSrcI`. Its library holds the module's own functions, each the term
 `f.lexp` that calls by member, placed after the functions it calls, and the instances of generic
 functions that they call, which every module that calls an instance compiles for itself. Each
-import is the interface `g.iface` with the split of its result. A module without a program exports each of its own functions that has an interface. When the module
+import and each own function is known by its interface `g.iface`, with the split of its result and,
+for an own function, the modes of its parameters. A module without a program exports each of its own functions that has an interface. When the module
 declares a program with `mp program`, the root calls `init` and then `step` on `&mut root`, each
 an own function or an import.
 -/
@@ -243,6 +244,48 @@ def fmemAt (s : Expr) : List Expr → Nat → Expr
   | e :: rest, k + 1 => mkApp4 (Lean.mkConst ``FMem.there) s e (fsigListE rest) (fmemAt s rest k)
   | [], _ => default
 
+/-- The interface `d` of the function of `info` with the split of its result. -/
+def convOfDecl (info : FnInfo) (d : Expr) : Expr :=
+  let refRet := mkApp2 (Lean.mkConst ``Ty.pair) info.ret.toTy (mkApp (Lean.mkConst ``Ty.tup) (tyList info.psOs.2))
+  if info.isRef then
+    mkAppN (Lean.mkConst ``IfaceConv.ofRef) #[d, info.ret.toTy, tyList info.psOs.2, ifaceModes info,
+      mkApp2 (Lean.mkConst ``Eq.refl [2]) (Lean.mkConst ``Ty) refRet]
+  else mkApp (Lean.mkConst ``IfaceConv.ofValue) d
+
+/-- The interface of the function of `info` with the split of its result: `IfaceConv.ofRef` of the
+value of its `g.iface`, which `mp def` declares without compiled code, when it takes references,
+and `IfaceConv.ofValue` of it otherwise. -/
+def convOf (env : Environment) (info : FnInfo) : Expr :=
+  convOfDecl info <| match (env.find? (info.declName ++ `iface)).bind (·.value?) with
+    | some v => v.beta info.genArgs
+    | none => info.const `iface
+/-- The own function of `info`, at member `mem` of signature `sig` of the signatures `ownSigsE`, as
+a `MemberI`: its interface, with the reference shape of its signature when it takes references. The
+interface takes the member's symbol `name` and signature, which an instance's call sites carry, and
+the bounds of a generic function's interface evaluated at the instance. -/
+def memberE (ownSigsE name sig mem : Expr) (info : FnInfo) (exported : Bool) : TermElabM Expr := do
+  let env ← getEnv
+  let some v := (env.find? (info.declName ++ `iface)).bind (·.value?)
+    | throwError "`{info.declName}` has no interface `{info.declName ++ `iface}`"
+  let d := (← instantiateMVars (v.beta info.genArgs)).headBeta
+  unless d.isAppOfArity ``IfaceDecl.mk 9 do throwError "`{info.declName ++ `iface}` is not a literal"
+  let a := d.getAppArgs
+  let num (e : Expr) : TermElabM Expr := do pure ((← kernelNat? e).map toExpr |>.getD e)
+  let bound (e : Expr) : TermElabM Expr := do
+    if e.isAppOfArity ``Option.some 2 && e.appArg!.isAppOfArity ``CostExp.const 1 then
+      pure (mkApp2 (Lean.mkConst ``Option.some [0]) (Lean.mkConst ``CostExp)
+        (mkApp (Lean.mkConst ``CostExp.const) (← num e.appArg!.appArg!)))
+    else pure e
+  let d := mkAppN (Lean.mkConst ``IfaceDecl.mk) #[name, sig, a[2]!, a[3]!, a[4]!, ← bound a[5]!, ← bound a[6]!,
+    ← num a[7]!, ← num a[8]!]
+  let refT := mkApp (Lean.mkConst ``RefShape) sig
+  let refRet := mkApp2 (Lean.mkConst ``Ty.pair) info.ret.toTy (mkApp (Lean.mkConst ``Ty.tup) (tyList info.psOs.2))
+  let ref := if info.isRef then
+      mkApp2 (Lean.mkConst ``Option.some [1]) refT (mkAppN (Lean.mkConst ``RefShape.mk)
+        #[sig, info.ret.toTy, tyList info.psOs.2, ifaceModes info, mkApp2 (Lean.mkConst ``Eq.refl [2]) (Lean.mkConst ``Ty) refRet])
+    else mkApp (Lean.mkConst ``Option.none [1]) refT
+  return mkAppN (Lean.mkConst ``MemberI.mk) #[ownSigsE, convOfDecl info d, mem, ref, toExpr exported]
+
 /-- The term of the source `ModSrcI` of Lean module `target`, as the module doc describes, with the
 root of the program `prog?` when the module declares one. -/
 def modSrcIExpr (target : Name) (prog? : Option Name) : TermElabM Expr := do
@@ -298,31 +341,11 @@ def modSrcIExpr (target : Name) (prog? : Option Name) : TermElabM Expr := do
   let all := below n
   let ownSigsE := fsigListE all
   let tyT := Lean.mkConst ``Ty
-  let reflTy (t : Expr) : Expr := mkApp2 (Lean.mkConst ``Eq.refl [2]) tyT t
-  let refRet (info : FnInfo) : Expr :=
-    mkApp2 (Lean.mkConst ``Ty.pair) info.ret.toTy (mkApp (Lean.mkConst ``Ty.tup) (tyList info.psOs.2))
-  -- each interface with the split of its result; the interface is the value of `g.iface`, which
-  -- `mp def` declares without compiled code
-  let convOf (info : FnInfo) : Expr :=
-    let d := match (env.find? (info.declName ++ `iface)).bind (·.value?) with
-      | some v => v.beta info.genArgs
-      | none => info.const `iface
-    if info.isRef then
-      mkAppN (Lean.mkConst ``IfaceConv.ofRef) #[d, info.ret.toTy, tyList info.psOs.2, ifaceModes info, reflTy (refRet info)]
-    else mkApp (Lean.mkConst ``IfaceConv.ofValue) d
-  let convT := Lean.mkConst ``IfaceConv
-  let impConvs := imps.toList.map (convOf ·.info)
-  let importsE ← mkListLit convT impConvs
-  let exportsE ← mkListLit (mkApp (Lean.mkConst ``ExportI) ownSigsE) <|
-    (List.range n).filter (own[·]!.exported) |>.map fun j =>
-      mkAppN (Lean.mkConst ``ExportI.mk) #[ownSigsE, convOf own[j]!.info, fmemAt (ownSig j) all (n - 1 - j)]
-  -- the reference view of each own function with references
-  let refsE ← mkListLit (mkApp (Lean.mkConst ``RefView) ownSigsE) <|
-    (List.range n).filter (own[·]!.info.isRef) |>.map fun j =>
-      let info := own[j]!.info
-      let ps := tyList info.psOs.1
-      mkAppN (Lean.mkConst ``RefView.mk) #[ownSigsE, ps, tyList info.psOs.2, info.ret.toTy,
-        wfReqExpr ps (info.const `req), ifaceModes info, fmemAt (ownSig j) all (n - 1 - j)]
+  let importsE ← mkListLit (Lean.mkConst ``IfaceConv) (imps.toList.map (convOf env ·.info))
+  -- the interface of each own function that has one; the module exports those `collectFn` marked
+  let membersE ← mkListLit (mkApp (Lean.mkConst ``MemberI) ownSigsE) <|← 
+    ((List.range n).filter (env.contains <| own[·]!.info.declName ++ `iface)).mapM fun j =>
+      memberE ownSigsE (toExpr own[j]!.sym) (ownSig j) (fmemAt (ownSig j) all (n - 1 - j)) own[j]!.info own[j]!.exported
   -- the root: `init` called with no argument, and `step` on `&mut root`
   let rootT := mkApp (Lean.mkConst ``LibRootI) ownSigsE
   let rootE ← match rootFns with
@@ -358,7 +381,7 @@ def modSrcIExpr (target : Name) (prog? : Option Name) : TermElabM Expr := do
     mkApp4 (Lean.mkConst ``Prod.mk [0, 0]) (Lean.mkConst ``String) (Lean.mkConst ``Mod.Decl) (toExpr s)
       (mkApp2 (Lean.mkConst ``Mod.Decl.mk) (toExpr d.name) (toExpr d.hash))
   return mkAppN (Lean.mkConst ``ModSrcI.mk) #[toExpr target.toString, importsE, ownSigsE, lib,
-    exportsE, rootE, cImportsE, declsE, refsE]
+    membersE, rootE, cImportsE, declsE]
 
 /-- The program of Lean module `target`, the constant of type `Program` that `mp program` declared
 there, if there is one. -/
@@ -378,7 +401,7 @@ def progOf (target : Name) : TermElabM (Option Name) := do
 def declareModSrcI (target : Name) : TermElabM Name := do
   let e ← modSrcIExpr target (← progOf target)
   let n := target ++ `modSrcI
-  let fields := #[`name, `imports, `ownSigs, `own, `exports, `root, `cImports, `decls, `refs]
+  let fields := #[`name, `imports, `ownSigs, `own, `members, `root, `cImports, `decls]
   let mut args := #[]
   for (fld, a) in fields.zip e.getAppArgs do
     let fn := n ++ fld
@@ -406,5 +429,39 @@ syntax (name := mpEmitMod) "#mp_emit_mod " str (" for " ident)? : command
   IO.FS.writeBinFile path (ByteArray.mk u.write.toArray)
   let n ← declareModSrcI target
   logInfo m!"wrote {path}: {u.exports.length} exports, {u.imports.length} imports; declared `{n}`"
+
+/-- `mp_lib_src% p` is the source of the library of program `p`, made by `mp program`, as one module
+named `main` that imports and exports nothing: every function of the library is an own member,
+known by its interface, and the root calls `init` and `step`. -/
+syntax (name := mpLibSrc) "mp_lib_src% " ident : term
+
+/-- The term of the source of the library of program `p` that `mp_lib_src% p` elaborates to:
+`ModSrcI.ofLib` of `p.libProg` with the interface of each member of the library `p.lib`, read off
+the function whose term `g.lexp` the member holds. -/
+def libSrcExpr (p : Name) : TermElabM Expr := do
+  let env ← getEnv
+  let some lib := (env.find? (p ++ `lib)).bind (·.value?)
+    | throwError "mp_lib_src%: `{p}` has no library `{p ++ `lib}` of `mp program`"
+  let lp := Lean.mkConst (p ++ `libProg)
+  let ownSigsE := mkApp (Lean.mkConst ``LibProgram.fnSigs) lp
+  -- the members, the last placed first, each with its signature and the term it holds
+  let mut L := lib
+  let mut ms : Array (Expr × Expr × Expr) := #[]
+  while L.isAppOf ``FLib.cons do
+    let a := L.getAppArgs
+    ms := ms.push (a[4]!, a[5]!, a[7]!)
+    L := a[3]!
+  let sigs := ms.toList.map (·.2.1)
+  let mut members := #[]
+  for h : k in [0:ms.size] do
+    let (name, sig, body) := ms[k]
+    let some c := body.getAppFn.constName? | throwError "mp_lib_src%: a member of `{p}` is not a constant"
+    let info ← fnInfoAt c.getPrefix body.getAppArgs
+    members := members.push (← memberE ownSigsE name sig (fmemAt sig sigs k) info false)
+  let membersE ← mkListLit (mkApp (Lean.mkConst ``MemberI) ownSigsE) members.toList
+  return mkApp3 (Lean.mkConst ``ModSrcI.ofLib) (toExpr "main") lp membersE
+
+@[term_elab mpLibSrc] def elabMpLibSrc : TermElab := fun stx _ => do
+  libSrcExpr (← realizeGlobalConstNoOverloadWithInfo stx[1])
 
 end Millipede.Meta

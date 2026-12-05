@@ -263,7 +263,7 @@ gives the shape, with the export reading only its lent bytes by `Part.expReadI`.
 theorem BuildIFacts.exportShape {o : Compile.Options} {m : ModSrcI} {sigMap : String → Option Mod.Sig}
     {output : Mod.Out} {P : Part} {L : BuildILayout m.ownSigs} (F : BuildIFacts o m sigMap output P L)
     (C : P.CompiledI) {imps : List Export} (hn : imps.map (·.name) = P.out.imports.map (·.name))
-    (hs : ImpsShaped P imps) (hl : ImpsLendLive P) {e : ExportI m.ownSigs} (he : e ∈ m.exports) :
+    (hs : ImpsShaped P imps) (hl : ImpsLendLive P) {e : MemberI m.ownSigs} (he : e ∈ m.exports) :
     ∃ ex ∈ (moduleOf P imps).exps, ex.name = e.conv.decl.name ∧
       ∃ sg ∈ P.out.exports, sg.name = e.conv.decl.name ∧ ImpShapeI P.k (Compile.x64C P.o) sg ex := by
   obtain ⟨j, fn, hj, hex, hname, -, -⟩ := F.exports e he

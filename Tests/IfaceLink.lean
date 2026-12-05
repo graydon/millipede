@@ -69,7 +69,7 @@ def libI : ModSrcI where
   imports := []
   ownSigs := [bumpSig]
   own := .cons .nil "bump" bumpSig .nil bump.lexp
-  exports := [⟨bumpConv, .here⟩]
+  members := [{ conv := bumpConv, mem := .here }]
   root := none
   cImports := []
   decls := []
@@ -96,7 +96,7 @@ def useI : ModSrcI where
   imports := [bumpConv]
   ownSigs := IfaceConv.sigs [bumpConv]
   own := .nil
-  exports := []
+  members := []
   root := some bumpRoot
   cImports := []
   decls := []
@@ -107,7 +107,7 @@ theorem nil_eq (a : FEnv []) : a = .nil := by cases a; rfl
 /-- `libI`'s export of `bump` meets its interface. Its member means what `bump.exp` means, by
 `bump.close_eq`, and that meaning, which kernel reduction computes, meets the postcondition. Its body's run takes at most the body's static cost (`Exp.exec_steps_le`), which is the declared charge,
 and its stack bytes are the declared bytes. -/
-theorem bump_meets : ExportIfaceOk libI ⟨bumpConv, .here⟩ := by
+theorem bump_meets : ExportIfaceOk libI { conv := bumpConv, mem := .here } := by
   refine ExportIfaceOk.of_closed _ bump.exp (fun oracle calleeSems => ?_) (fun oracle env w _ => ?_)
     ⟨_, rfl, fun oracle calleeSems _ env w _ => Nat.le_trans (Exp.exec_steps_le _ _ _ _ _) ?_⟩ ?_
   · -- the member is `bump.lexp` under the meaning of `bump.closure`'s no callees
@@ -134,7 +134,7 @@ theorem linkSrc : LinkSrcI [libI, useI] where
     | 1, _ =>
       simp only [List.getElem_cons_succ, List.getElem_cons_zero, useI, List.mem_singleton] at hx
       subst hx
-      exact ⟨0, by decide, ⟨bumpConv, .here⟩, List.mem_singleton_self _, IfaceDecl.Implies.refl _, rfl⟩
+      exact ⟨0, by decide, { conv := bumpConv, mem := .here }, List.mem_singleton_self _, IfaceDecl.Implies.refl _, rfl⟩
   meets m hm e he := by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
     rcases hm with rfl | rfl
@@ -272,7 +272,7 @@ noncomputable def mixMod : ModSrcI where
   imports := []
   ownSigs := [Sep.A.mix.iface.fsig]
   own := .cons .nil "mix" Sep.A.mix.iface.fsig .nil Sep.A.mix.lexp
-  exports := [⟨.ofValue Sep.A.mix.iface, .here⟩]
+  members := [{ conv := .ofValue Sep.A.mix.iface, mem := .here }]
   root := none
   cImports := []
   decls := []

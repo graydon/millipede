@@ -14,7 +14,7 @@ public import Millipede.Core.LibMap
 A module compiled without its imports' bodies is described by `ModSrcI`: its own functions form a
 library over its imports' signatures (`FLib`), each import is known by its interface and the split
 of its result (`IfaceConv`), and each export names a member of the library with the interface the
-module publishes for it (`ExportI`). The meaning of the module's functions is the library's meaning
+module publishes for it (`MemberI`). The meaning of the module's functions is the library's meaning
 `FLib.sem` at a function environment for the imports, and the module's theorems hold at every
 environment that meets the imports' postconditions (`FEnv.Meets`).
 
@@ -57,7 +57,7 @@ one of the module's bodies, and at every meaning of the imports that meets their
 from arguments that meet the precondition, the body's instrumented run, with each import charged
 its declared charge and each own member its static bound, takes at most the declared charge at the
 arguments and its ceiling. This is proof-only. -/
-def ExportCostOk (m : ModSrcI) (e : ExportI m.ownSigs) : Prop :=
+def ExportCostOk (m : ModSrcI) (e : MemberI m.ownSigs) : Prop :=
   ∃ B, m.own.body e.mem = some B ∧
     ∀ (oracle : Oracle) (calleeSems : FEnv (IfaceConv.sigs m.imports)), calleeSems.Meets m.posts →
       ∀ env w, e.conv.decl.fsig.req env →
@@ -77,7 +77,7 @@ def OwnSafe (m : ModSrcI) (calleeSems : Oracle → FEnv (IfaceConv.sigs m.import
 /-- Export `e` of module `m` meets its interface (proof-only evidence): at every oracle and every
 environment of the imports that meets their postconditions its member's meaning meets the
 interface, and its member runs within the declared charge and stack. -/
-structure ExportIfaceOk (m : ModSrcI) (e : ExportI m.ownSigs) : Prop where
+structure ExportIfaceOk (m : ModSrcI) (e : MemberI m.ownSigs) : Prop where
   /-- the member's meaning meets the interface -/
   meets : ∀ (oracle : Oracle) (calleeSems : FEnv (IfaceConv.sigs m.imports)), calleeSems.Meets m.posts →
     FnMeets e.conv.decl ((m.own.sem oracle calleeSems).get e.mem)
@@ -113,7 +113,7 @@ theorem _root_.Millipede.FLib.sem_get_closure (oracle : Oracle) {fnSigs : List F
 term `exp` means and `exp`'s meaning meets the interface's postcondition. A module without imports
 has this form by `FLib.sem_get_closure`, with `exp` the member's closed body. A closed term leaves a
 halted world unchanged, so the postcondition is all that is asked. -/
-theorem ExportIfaceOk.of_closed {m : ModSrcI} (e : ExportI m.ownSigs)
+theorem ExportIfaceOk.of_closed {m : ModSrcI} (e : MemberI m.ownSigs)
     (exp : Exp [] e.conv.decl.fsig.params e.conv.decl.fsig.ret)
     (hsem : ∀ oracle calleeSems, (m.own.sem oracle calleeSems).get e.mem =
       fun env w => exp.denote oracle .nil env w)

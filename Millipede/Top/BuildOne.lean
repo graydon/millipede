@@ -11,8 +11,8 @@ public import Millipede.Top.ModFrontL
 `Mod.buildOne o p t` compiles program `p` as a single module that imports nothing and holds every
 function and the entry function, and links it alone with `Mod.link`, which returns the file's
 bytes, built by `Mod.build`.
-`Mod.buildLib o l t` builds a program over a library `l` in the same way, with each function of the
-library compiled once.
+`Mod.buildSrc o m` builds the module `m` for x64 Linux in the same way, which for a program over a
+library is the library's source, each function of the library a member compiled once.
 -/
 
 namespace Millipede
@@ -30,14 +30,10 @@ def buildOne (o : Compile.Options) (p : Program) (t : Target) : Except String By
   let bs ← link (x64Tgt o) (← build o (ModSrcI.ofProgram "main" p) (fun _ => none))
   pure ⟨bs.toArray⟩
 
-/-- The bytes of the executable file of the program `p` over the library `l`, compiled as one
-module for target `t` under options `o`, as `buildOne` does, with the checks before lowering run
-over the library's table so that each function is checked once. -/
-def buildLib (o : Compile.Options) {p : Program} (l : Compile.Lib p) (t : Target) :
-    Except String ByteArray := do
-  unless t.name == x64Linux.name do throw ("compile: unsupported target " ++ t.name)
-  if !Compile.checksT l.T l.lp.closed then throw Compile.checksMsg
-  let bs ← link (x64Tgt o) (← build o (ModSrcI.ofProgram "main" l.lp.closed) (fun _ => none))
+/-- The bytes of the executable file for x64 Linux of the module `m`, which imports nothing and holds
+a root program, built by `Mod.build` under options `o` and linked alone. -/
+def buildSrc (o : Compile.Options) (m : ModSrcI) : Except String ByteArray := do
+  let bs ← link (x64Tgt o) (← build o m (fun _ => none))
   pure ⟨bs.toArray⟩
 
 /-- Writes the executable file of `p` for x64 Linux under options `o` to `out`, built by

@@ -19,10 +19,13 @@ a theorem proves it or when it is listed here.
   but no theorem yet carries that check to the parts' `ByBodyFresh`.
 - `modulesI_sound` (Millipede/Link/LinkComposeI.lean) composes the parts that `Mod.buildPart` compiles,
   each a `ModSrcI` (`ModSrcI.parts`), so it applies to the list of the modules' parts. No theorem yet
-  gives that list's `LinkSrcI` and `RootOfI` from the modules': an own member's interface
-  (`ModSrcI.memberIface`) has a postcondition that always holds, so a caller part's `OwnSafe`, which
-  quantifies over every meaning that meets its imports' postconditions, needs the member's meaning
-  itself as the contract, and its charge is the member's ceiling at every argument.
+  gives that list's `LinkSrcI` and `RootOfI` from the modules'. An own member's interface
+  (`ModSrcI.memberIface`) is its `f.iface`, the contract `mp def` proved, with ceilings raised to the
+  module's static bounds; what is missing is the theorem that each member part meets that interface
+  (`ExportIfaceOk` of the part's one export from the member's `f.lsafe` and `f.spec`) and that a
+  caller part's `OwnSafe` holds under its callees' interfaces, which `f.lsafe` states for `f.lexp`.
+  A hand-written module that gives a member no interface still gets one whose postcondition always
+  holds.
 - `ExportLowered.Statement` — Millipede/Link/SrcOpenLower.lean — that a function the driver lowers
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
@@ -56,13 +59,6 @@ a theorem proves it or when it is listed here.
 
 The compiler refuses each of the following with an error that names it, so the soundness theorems
 are not affected.
-- A program over a library of `mp program` is compiled by `Mod.build` as its closed program
-  (`ModSrcI.ofProgram`), so a callee is lowered at each call path rather than once as a member. As
-  members, the library's functions have no reference views, so a call with reference arguments of a
-  member, such as `pop`'s call of `free` in `pooltally`, is lowered as a reference call while the
-  member is compiled at the convention of its types, and the front of the caller's part refuses the
-  call. A source of the library's members waits for views built from the functions' modes, as
-  `#mp_emit_mod` builds them.
 - A call that needs more than six argument words, counting its parameters and the hidden result
   pointer of a result larger than two words, is refused, because the backend passes no word on the
   stack. The convention of a type (`Ty.wordAt`, Millipede/Core/Iface.lean) and the x64 contract
