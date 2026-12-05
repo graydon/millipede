@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.Modules
+public import Millipede.Object.ModuleFile
 public import Millipede.Extern.CExt
 public import Millipede.Compile.RefDef
 public import Millipede.Core.Iface

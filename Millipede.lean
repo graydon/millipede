@@ -79,6 +79,7 @@ public import Millipede.Opt.Rules
 public import Millipede.Opt.ShortC
 public import Millipede.Top.Compile
 public import Millipede.Top.Driver
+public import Millipede.Meta.Entry
 public import Millipede.Target.X64.Le32
 public import Millipede.Compile.Lower
 public import Millipede.Compile.LowerFacts
@@ -167,7 +168,6 @@ public import Millipede.Core.Sec
 public import Millipede.Core.CostContract
 public import Millipede.Object.Module
 public import Millipede.Object.ModuleFile
-public import Millipede.Top.Modules
 public import Millipede.Object.ModuleProof
 public import Millipede.Core.CostSum
 public import Millipede.Meta.Cost

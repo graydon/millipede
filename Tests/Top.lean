@@ -133,20 +133,7 @@ def wideProg : Program where
   init := .atom (.lit (wideVal 40))
   step := .atom v0
 
-#guard (Flat.lower wideProg).toBool
 #guard (Mod.buildOne {} wideProg x64Linux).toBool
-
-/-- Whether the budget check accepts the selected code of `wideProg` under `costModel`. It accepts
-under `X64.costModel` and refuses when the per-word weight is 0. -/
-def wideBudget (costModel : CostModel) : Bool :=
-  match Flat.lower wideProg with
-  | .error _ => false
-  | .ok fp =>
-    let P := Lin.linearize fp wideProg.mainData
-    X64.budgetOk 0 0 costModel P
-
-#guard wideBudget X64.costModel
-#guard !wideBudget { X64.costModel with word := 0 }
 
 /-- A program with a wide state that exits after one step, which agrees with the source when
 compiled and run. -/
@@ -210,7 +197,7 @@ def linRun (costModel : CostModel) (P : Lin.Prog) (oracle : Oracle) : Nat → Li
 
 /-- The final world of `pooltally` taken through the pipeline down to Lin. -/
 def tallyLin (oracle : Oracle) : Option World := Except.toOption do
-  let fp ← Flat.lower Examples.PoolTally.prog
+  let fp ← lower Examples.PoolTally.prog
   let P := Lin.linearize fp Examples.PoolTally.prog.mainData
   pure (linRun X64.costModel P oracle 200000 (P.init (zeroStart P))).world
 
@@ -229,7 +216,7 @@ def dropResult : Program :=
   ⟨Ty.u64, .atom (.lit (t := Ty.u64) 0),
     .let_ (.ok (ε := Ty.unit) (.lit (t := Ty.u64) 0)) (.atom (.var (.there .here)))⟩
 #guard !dropResult.wf
-#guard (Flat.lower dropResult).toBool
+#guard dropResult.init.memOk && dropResult.step.memOk
 #guard match Mod.buildOne {} dropResult x64Linux with
   | .error e => (e.splitOn "a term the borrow checker rejects").length == 2
   | .ok _ => false

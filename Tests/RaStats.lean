@@ -1,6 +1,7 @@
 module
 
-public import Millipede.Top.Compile
+public import Tests.Lower
+public import Millipede.Compile.Linearize
 public import Millipede.RegAlloc.Alloc
 
 @[expose] public section
@@ -29,7 +30,7 @@ structure Stats where
   accepted : Bool
 
 def stats (k : Nat) (p : Program) : Except String Stats := do
-  let fp ← Flat.lower p
+  let fp ← Tests.Lower.lower p
   let P := Lin.linearize fp p.mainData
   let (P', maps, rs) := Alloc.allocate { k } P
   let pairs := (P.funs.zip P'.funs).flatMap fun (fn, fn') => fn.code.zip fn'.code

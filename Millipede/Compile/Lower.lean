@@ -10,10 +10,9 @@ public import Millipede.Compile.SigConvTy
 /-!
 # Lowering Core to Flat
 
-`lower` translates a Core program to Flat. Each Core value lives in byte-addressed memory, laid
+`lowerM` translates a Core term to Flat code. Each Core value lives in byte-addressed memory, laid
 out by its `Shape` and related to the Core value by `Data.repr`, except a small value that is
 never addressed, which lives in frame slots instead.
-
 
 Each activation, which is the program's main code or one call, owns a block of memory, which the
 semantics places on each call and whose address the activation's first statement `block BP` writes
@@ -22,10 +21,6 @@ offset from the base pointer, or the 8-byte address of its value stored at such 
 variable is a reference. A block is allocated statically by a watermark. A call's argument copies
 and result buffer sit in the caller's block at its watermark, and the callee's block holds its
 saved parameter words, its result and its body's own data.
-
-The root of a program is at offset `0` of the main activation's block. `init` builds it in
-place. A step that hands back its parameter runs on the root in place, and any other step writes
-its result to a temporary above the root, which is then copied over it.
 
 The first `FR` frame slots of an activation are the base pointer and scratch slots for addresses,
 operands and extern arguments. The slots of the slot-resident variables follow them.
@@ -2441,32 +2436,5 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp fnSi
         some "a slice view passed to a function by its signature whose length argument is not the view's length"
       else if ps.length + (if resPtr r then 1 else 0) ≤ ABIW then k.memWhy
       else some "a call that passes more than six words: its parameters and a result pointer"
-
-/-! ## Programs -/
-
-/-- The code of one reactor step. A step that hands back its root in place, as `mp def` steps that
-take `&mut` state do, runs on the root and copies nothing. Any other step writes its result to a
-temporary right above the root, because the step may read the old root until its end, and the
-result is then copied over the root. -/
-def stepCode (p : Program) : Stmt :=
-  let S := p.State.size
-  if p.step.Conf (.whole 0) then lowerM p.step (.whole 0) ⟨[.own 0], S, 0⟩
-  else .seq (lowerM p.step .none ⟨[.own 0], S + S, S⟩) (copyM S 0 S)
-
-/-- The main code of a lowered program. It first sets the main activation's base pointer to its
-block, and the root lives at offset `0` of that block. `init` builds the root in
-place and each step updates it. -/
-def lowerProg (p : Program) : Prog :=
-  let S := p.State.size
-  ⟨.seq (.block BP) (.seq (lowerM p.init .none ⟨[], S, 0⟩) (.while .skip (.imm 1) (stepCode p))),
-    FR + max p.init.slotNeed p.step.slotNeed⟩
-
-/-- The memory lowering pass. It refuses programs outside the lowered fragment, with the reason
-that `Exp.memWhy` gives. -/
-def lower (p : Program) : Except String Prog :=
-  if p.init.memOk && p.step.memOk
-  then .ok (lowerProg p)
-  else .error ("lower: " ++
-    (p.init.memWhy <|> p.step.memWhy).getD "outside the lowered fragment (Exp.memOk)")
 
 end Millipede.Flat

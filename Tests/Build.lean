@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Top.BuildOne
+public import Millipede.Object.ModuleC
 
 @[expose] public section
 
@@ -9,7 +10,8 @@ public import Millipede.Top.BuildOne
 
 `Tests.buildFor o p t` is the file of program `p` for target `t` under options `o`, which is
 `Mod.buildOne`: the program compiled as one module and linked alone. A target that the module
-path does not support is refused.
+path does not support is refused. `Tests.x64Image` and `Tests.x64ObjOf` give the image and the
+objects of the same module for the tests that run an image or write an object.
 -/
 
 namespace Millipede.Tests
@@ -18,31 +20,18 @@ namespace Millipede.Tests
 def buildFor (o : Compile.Options) (p : Program) (t : Target) : Except String ByteArray :=
   Mod.buildOne o p t
 
-/-- The x64 selection that the module compiler runs on a Lin program `P` under options `o`: the
-check of the C calling convention's limits, then `X64.select` at the register locations of `o`. -/
-def x64Select (o : Compile.Options) (P : Lin.Prog) : Except String (Asm.Prog X64.arch) :=
-  Compile.guarded (Compile.x64AbiOk o P) (X64.select (Compile.x64K o) (Compile.x64C o) P o.sel)
+/-- The compiled modules of program `p` for x64, built by `Mod.build` from one source module that
+imports nothing. -/
+def x64Out (o : Compile.Options) (p : Program) : Except String (List Mod.Out) :=
+  Mod.build o (ModSrcI.ofProgram "main" p) (fun _ => none)
 
-/-- The x64 passes from a Flat program in table form with `M` bytes of static memory to one
-assembled object with its linker settings, under options `o`: linearization, register allocation,
-selection, the budget check at `X64.costModel` and the assembler. -/
-def x64Obj (o : Compile.Options) (tp : Flat.Tab.Prog) (M : Nat) : Except String (Obj × Link.Config) := do
-  let P ← Compile.x64Prep o (Lin.linearizeTab tp M)
-  let A ← x64Select o P
-  if X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.costModel P o.sel = false then
-    throw "the selected code needs more instructions per reactor step than X64.costModel charges"
-  let obj ← Asm.assemble X64.asm A
-  pure (obj, Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P)
+/-- The image of `x64Out o p`, linked alone. -/
+def x64Image (o : Compile.Options) (p : Program) : Except String Image := do
+  Mod.linkImage (Mod.x64Tgt o) (← x64Out o p)
 
-/-- `x64Obj` linked by Millipede's linker into an image. -/
-def x64Image (o : Compile.Options) (tp : Flat.Tab.Prog) (M : Nat) : Except String Image := do
-  let (obj, cfg) ← x64Obj o tp M
-  Link.link cfg [obj]
-
-/-- The object of program `p` with its linker settings: `p` lowered without Core passes and taken
-through `x64Obj`. -/
-def x64ObjOf (o : Compile.Options) (p : Program) : Except String (Obj × Link.Config) := do
-  let l ← Compile.lowerAt p
-  x64Obj o l.tab l.mainData
+/-- The objects of `x64Out o p` joined into one object, whose entry symbol is `Mod.entrySym`. -/
+def x64ObjOf (o : Compile.Options) (p : Program) : Except String Obj := do
+  let ms ← x64Out o p
+  pure (Obj.concat (ms.flatMap fun m => m.fobjs ++ [m.dobj]))
 
 end Millipede.Tests

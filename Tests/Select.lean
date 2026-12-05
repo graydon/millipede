@@ -27,6 +27,7 @@ The assembler is checked against the same placement, since applying its relocati
 namespace Millipede.Tests.Select
 
 open Millipede Millipede.Flat Millipede.Lin Millipede.X64 Millipede.Tests.Core Millipede.Sel
+  Millipede.Tests.Lower
   Millipede.Tests.Lower Millipede.Tests.Lin
 
 set_option maxRecDepth 100000
@@ -78,7 +79,9 @@ def imageOf {Ar : Asm.Arch} (A : Asm.Prog Ar) (db : Nat := dataBase) (bb : Nat :
 /-- The backend's Lin passes with `k` preserved register locations, which allocate the program's
 locations and pin each parameter to its argument location, and then selection. -/
 def selectAt (k : Nat) (P : Lin.Prog) : Except String (Asm.Prog arch) :=
-  (Compile.x64Prep { regs := some k } P).bind fun Q => select k (Compile.x64C {}) Q
+  let c := Compile.x64C {}
+  let cl := { X64.cls k c (Compile.x64Pins {}) with entryCopy := true, argWords := some Compile.x64Args }
+  (RegAlloc.Alloc.alloc cl P).bind fun Q => select k c Q
 
 /-- Selects a Lin program with `k` preserved register locations and places it. -/
 def imageOfLin (k : Nat) (P : Lin.Prog) : Option Image :=

@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.Modules
+public import Millipede.Top.Driver
 public import Millipede.Top.BuildOne
 public import Millipede.Top.ModUnit
 

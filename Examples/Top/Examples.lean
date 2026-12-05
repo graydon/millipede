@@ -2,7 +2,6 @@ module
 
 public import Millipede.Meta.MpDef
 public import Millipede.Top.BuildOne
-public import Millipede.Top.Driver
 public import Millipede.Lib.Pool
 public import Examples.Lib.Bump
 public import Millipede.Lib.Slice

@@ -3,12 +3,10 @@ module
 public import Lean
 public import Millipede.Meta.Program
 public import Millipede.Meta.Audit
-public import Millipede.Top.Driver
-public import Millipede.Top.Modules
+public import Millipede.Meta.Entry
 public meta import Millipede.Meta.Program
 public meta import Millipede.Meta.Audit
-public meta import Millipede.Top.Driver
-public meta import Millipede.Top.Modules
+public meta import Millipede.Meta.Entry
 
 @[expose] public meta section
 
@@ -101,7 +99,7 @@ def withNoInline (p : Name) (mk : List String → Expr) : TermElabM Expr := do
   return mk nl
 
 /-- The driver's entry for the program `p`, type-checked: `Entry.mk name desc p [32, 64] _ "p.safe"
-"" lib` for a program with `p.safe`, and the entry at the one width `b` of a program with only
+""` for a program with `p.safe`, and the entry at the one width `b` of a program with only
 `p.safe32` or `p.safe64`, whose `narrow` is the chain of `requires` that narrows it. It is an
 error naming the missing theorem when none of them is proved. -/
 def mkEntry (p : Name) (name desc : String) : TermElabM Expr := do
@@ -121,13 +119,8 @@ def mkEntry (p : Name) (name desc : String) : TermElabM Expr := do
       let ws := if ← doMutant "width-both" then Lean.mkConst ``Entry.allWidths else toExpr [b]
       pure (ws, mkAppN (Lean.mkConst ``Entry.safe_one) #[Lean.mkConst p, toExpr b, Lean.mkConst thm],
         ← narrowOf p)
-  -- The library of an `mp program`'s named functions, with which the frontend lowers each once.
-  let libTy := mkApp (mkConst ``Compile.Lib) (mkConst p)
-  let lib ← if env.contains (p ++ `compLib) then
-      mkAppOptM ``Option.some #[libTy, mkConst (p ++ `compLib)]
-    else mkAppOptM ``Option.none #[libTy]
   let mk := fun (nl : List String) => mkAppN (mkConst ``Entry.mk) #[toExpr name, toExpr desc,
-    mkConst p, widths, safe, toExpr thm.toString, toExpr narrow, lib, toExpr nl]
+    mkConst p, widths, safe, toExpr thm.toString, toExpr narrow, toExpr nl]
   let e ← withNoInline p mk
   try check e catch _ =>
     throwError "refused: `{thm}` is not a proof of `{p}.Safe` at the widths of the entry"
@@ -155,7 +148,7 @@ syntax (name := mpEntry) "mp_entry% " str ppSpace str ppSpace ident : term
 @[term_elab mpEntry] def elabMpEntry : TermElab := fun stx _ => do
   let p ← realizeGlobalConstNoOverloadWithInfo stx[3]
   -- The library of a program that has none, such as an instance of a generic `mp program`, is
-  -- built from the functions' closures as `mp program` builds it.
+  -- built as `mp program` builds it, so that `mp_lib_src%` can read it.
   withoutExporting (addLibOf p)
   mkEntry p (stx[1].isStrLit?.getD "") (stx[2].isStrLit?.getD "")
 

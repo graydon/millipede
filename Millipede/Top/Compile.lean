@@ -20,20 +20,16 @@ public import Millipede.Core.CohSig
 @[expose] public section
 
 /-!
-# Targets, compiler options and the steps shared by every compile
+# Targets, compiler options and the x64 register settings
 
 `x64Linux` bundles the x64 ISA model, the Linux system-call model, the static ELF64 format with its
 loader model, the cost model `X64.costModel` and the frame model `X64.frameModel`. `Compile.Options` holds the settings of one compile: the Core passes to run,
 the register budget and the backend improvements that can be turned off.
 
-The module compiler (`Mod.build`) runs the steps defined here on each function of a module.
-`Compile.lowerAt` runs the checks before lowering and then `lower`, and refuses, with a message, a
-program that the borrow checker rejects or that has a lens, constructor or split without a
-certificate of its law. `Compile.prep` is the Lin pass before selection, which is validated
-register allocation: an untrusted allocator renames every frame slot to a location of a smaller
-frame, a checker validates the proposal, and a refused proposal fails the compile. The x64
-settings of the allocation, the argument registers of the standard C calling convention and the
-linker settings follow.
+The module compiler (`Mod.build`) reads these settings for each function of a module. Before
+lowering it runs `Compile.checks`, which refuses a program that the borrow checker rejects or that
+has a lens, constructor or split without a certificate of its law. The x64 register locations and
+the argument registers of the standard C calling convention follow.
 -/
 
 namespace Millipede
@@ -82,29 +78,6 @@ deriving Repr, DecidableEq, Inhabited
 /-- The selection options of the options. -/
 def Options.sel (o : Options) : Sel.Flags := { jumps := o.jumps }
 
-/-- The Lin passes before the allocation: the identity operations as moves (`Options.idOps`),
-then the branches on comparisons (`Options.branches`). -/
-def pre (o : Options) (P : Lin.Prog) : Lin.Prog :=
-  let P := if o.idOps then RegAlloc.idOps P else P
-  if o.branches then RegAlloc.Branch.branches P else P
-
-/-- The Lin passes of the options: `pre`, then validated allocation with the register classes `cl`
-and with the copies of the options. The passes refuse the
-program when the checker refuses the allocation. -/
-def prep (o : Options) (cl : RegAlloc.Alloc.Classes) (P : Lin.Prog) : Except String Lin.Prog :=
-  RegAlloc.Alloc.alloc { cl with copies := o.copies } (pre o P)
-
-/-- The linker settings for a selected x64 Lin program, which enter at `main`'s symbol and reserve
-the static stack bound. -/
-def linkConfig (P : Lin.Prog) : Link.Config :=
-  Link.Config.x64Linux (X64.fnSym P.main) (P.stackBytes X64.frameModel)
-
-/-- The x64 linker settings for code selected with `k` preserved and `c` caller-saved register
-locations, whose frames have no word for a caller-saved location: the stack bound under
-`X64.frameModel.words k c`. -/
-def linkConfigW (k c : Nat) (P : Lin.Prog) : Link.Config :=
-  Link.Config.x64Linux (X64.fnSym P.main) (P.stackBytes (X64.frameModel.words k c))
-
 /-- The checks before lowering, which are the certificates of the building blocks and the borrow
 checker. -/
 def checks (p : Program) : Bool :=
@@ -113,13 +86,6 @@ def checks (p : Program) : Bool :=
 /-- The refusal of a program that fails the checks before lowering. -/
 def checksMsg : String :=
   "compile: a term the borrow checker rejects, or a lens, constructor or split without a certificate of its law"
-
-/-- The frontend's pipeline for one program: the checks before lowering, then `lower`, whose
-callees are hoisted into a table. -/
-def lowerAt (p : Program) : Except String Lowered := do
-  if checks p = false then throw checksMsg
-  let fp ← Flat.lower p
-  pure ⟨Flat.hoist fp, p.mainData⟩
 
 end Compile
 
@@ -149,34 +115,6 @@ def Compile.x64Args : List Nat := [3, 4, 5, 2, 0, 1]
 `w` words. -/
 def Compile.x64Pins (o : Compile.Options) (w : Nat) : List (Nat × Nat) :=
   Compile.abiPins Compile.x64Args (Compile.x64C o) w
-
-/-- The x64 register classes with `c` caller-saved register locations under options `o`. The
-parameters are pinned to their argument locations, a parameter live
-after a call is copied at its function's entry, a function's slots read before written in which
-every call passes zero are zeroed at its entry, and a function may read only argument locations
-at entry. -/
-def Compile.x64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
-  let cl := X64.cls (Compile.x64K o) c (if c = 0 then fun _ => [] else Compile.x64Pins o)
-  { cl with
-    entryCopy := true
-    argWords := some (Compile.x64Args.filter (· < Compile.x64C o)) }
-
-/-- `x` after the check `chk`, which passes `x` on when the check passes. -/
-def Compile.guarded {ε α : Type} (chk : Except ε Unit) (x : Except ε α) : Except ε α :=
-  chk.bind fun _ => x
-
-@[simp] theorem Compile.x64Cls_k (o : Compile.Options) (c : Nat) :
-    (Compile.x64Cls o c).k = Compile.x64K o := rfl
-
-@[simp] theorem Compile.x64Cls_c (o : Compile.Options) (c : Nat) : (Compile.x64Cls o c).c = c := rfl
-
-/-- The check of the standard convention on an allocated program `P`: every function reads at most the `x64C o` argument locations at entry. -/
-def Compile.x64AbiOk (o : Compile.Options) (P : Lin.Prog) : Except String Unit :=
-  RegAlloc.Live.abiCheck (Compile.x64Cls o (Compile.x64C o)) P
-
-/-- The Lin passes of the x64 backend: allocation at `(x64K o, x64C o)`. -/
-def Compile.x64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog :=
-  Compile.prep o (Compile.x64Cls o (Compile.x64C o))
 
 /-- The known targets, which `mpc --target` and `MP_TARGET` accept by name. -/
 def targets : List Target := [x64Linux]

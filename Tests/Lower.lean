@@ -180,6 +180,21 @@ def exitLoop : Exp [] [] .u64 :=
 
 /-! ## Programs (reactors) -/
 
+/-- A reactor as one Flat program, the fixture of the tests that run whole programs: `main` points
+its base pointer at its block, and `init` builds the root at offset 0 of the block. A step that
+hands back its root in place runs on the root, and any other step writes its result above the root
+and copies it over the root. -/
+def lowerProg (p : Program) : Prog :=
+  let S := p.State.size
+  ⟨.seq (.block BP) (.seq (lowerM p.init .none ⟨[], S, 0⟩)
+      (.while .skip (.imm 1) (if p.step.Conf (.whole 0) then lowerM p.step (.whole 0) ⟨[.own 0], S, 0⟩
+        else .seq (lowerM p.step .none ⟨[.own 0], S + S, S⟩) (copyM S 0 S)))),
+    FR + max p.init.slotNeed p.step.slotNeed⟩
+
+/-- `lowerProg p` when both bodies of `p` are in the lowered fragment (`Exp.memOk`). -/
+def lower (p : Program) : Except String Prog :=
+  if p.init.memOk && p.step.memOk then .ok (lowerProg p) else .error "outside the lowered fragment"
+
 /-- Runs a lowered program for `fuel` transitions and returns its events. -/
 def progEvents (costModel : CostModel) (oracle : Oracle) (p : Program) (fuel : Nat) : List Event :=
   (nextN costModel oracle fuel ((lowerProg p).init zeroStart)).world.events
@@ -484,8 +499,7 @@ theorem Pt.ctor_lawful : Pt.ctor.Lawful := by
   | .cons x (.cons y .nil), ⟨h1, h2, _⟩ =>
     exact (pt_repr _ _).2 ⟨hl, h1 0 (by decide), h2 8 (by decide)⟩
 
-theorem ptProg_lower : lower ptProg = .ok (lowerProg ptProg) := by
-  unfold lower; rw [ite_eq_left_iff.mpr (fun h => absurd (by decide +kernel) h)]
+#guard ptProg.init.memOk && ptProg.step.memOk
 
 /-! ## A checked slice bound -/
 

@@ -136,11 +136,8 @@ example : err { cfg with stackTop := 0x402000 } [o1, o2] =
 open Millipede.Flat Millipede.Lin Millipede.X64 Millipede.Tests.Core Millipede.Tests.Lower
   Millipede.Tests.Lin Millipede.Tests.Select
 
-/-- The image of a Core program, lowered and then compiled by the x64 backend, which linearizes,
-allocates, selects, checks the budget, assembles and links. -/
-def memImage (p : Program) : Option Image := do
-  let fp ← (lower p).toOption
-  (Tests.x64Image {} (Flat.hoist fp) p.mainData).toOption
+/-- The image of a Core program compiled as one x64 module and linked alone. -/
+def memImage (p : Program) : Option Image := (Tests.x64Image {} p).toOption
 
 /-- The events of a program's image run for `fuel` machine steps. -/
 def memEvents (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List Event) := do
@@ -166,15 +163,15 @@ def elfOk (p : Program) : Bool :=
 
 -- The image has text and read-only data only, `r-x` and `r--`, because the root lives in the entry
 -- function's block on the stack.
-#guard (memImage ptCount).map (fun img => img.segments.map (·.perm)) == some [Perm.rx, Perm.r_]
-#guard (memImage ptCount).map (fun img => img.valid linux) == some true
+#guard (memImage counter).map (fun img => img.segments.map (·.perm)) == some [Perm.rx, Perm.r_]
+#guard (memImage counter).map (fun img => img.valid linux) == some true
 -- The machine trace is the source trace.
-#guard memEvents histOracle ptCount 20000 == some (ptCount.events histOracle 10)
-#guard memEvents oracle0 ptCount 20000 == some (ptCount.events oracle0 10)
+#guard memEvents histOracle counter 30000 == some (counter.events histOracle 10)
+#guard memEvents oracle0 counter 30000 == some (counter.events oracle0 10)
 -- A short run sees a prefix of the source trace.
-#guard (memEvents histOracle ptCount 600).map (·.isPrefixOf (ptCount.events histOracle 10)) == some true
+#guard (memEvents histOracle counter 600).map (·.isPrefixOf (counter.events histOracle 10)) == some true
 -- The memory image passes the ELF writer.
-#guard (memImage ptCount).map (fun img =>
+#guard (memImage counter).map (fun img =>
   (Elf.write Elf.Config.x64Linux 12 linux.stackTop img).toOption.isSome) == some true
 
 end Millipede.Tests.Link

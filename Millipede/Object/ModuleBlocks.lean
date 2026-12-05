@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.Modules
+public import Millipede.Object.ModuleFile
 public import Millipede.RegAlloc.ModCongr
 public import Millipede.Object.LinkProof
 

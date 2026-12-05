@@ -44,8 +44,6 @@ public import Tests.ShortC
 public import Tests.RegAlloc
 public import Tests.Branch
 public import Tests.Ring
-public import Tests.X64Frames
-public import Tests.X64Blocks
 public import Tests.Log
 public import Tests.Tokens
 public import Tests.Format

@@ -30,22 +30,20 @@ def entry : Entry := mp_entry% "sep" "three modules" C.prog
 #guard_msgs in
 #eval entry.noInline
 
-/-- The base names of the functions of the program's table after the Core passes on x64, with the
-callees `nl` left called. -/
+/-- The base names of the functions that the program reaches after the Core passes on x64, with
+the callees `nl` left called. -/
 def namesWith (nl : List String) : List String :=
-  match Compile.lowerAt ({ Opt.Config.all with noInline := nl }.optimize x64Linux.costModel x64Linux.frameModel
-      C.prog) with
-  | .ok l => l.tab.funs.map (siteBase ·.name)
-  | .error _ => []
+  (Opt.reachedNames ({ Opt.Config.all with noInline := nl }.optimize x64Linux.costModel
+    x64Linux.frameModel C.prog)).map siteBase
 
 /-- Whether `mix` stays called and `keep` is inlined. -/
 def crossesOnlyInline (nl : List String) : Bool :=
   (namesWith nl).contains "Millipede.Tests.Sep.A.mix" &&
     !(namesWith nl).contains "Millipede.Tests.Sep.A.keep"
 
+#guard crossesOnlyInline entry.noInline
+
 -- the seeded bug: no callee is left called, and `mix` is inlined into its callers
 #guard !crossesOnlyInline []
-
--- without the Core passes the program's table holds `keep`
 
 end Millipede.Tests.Sep.Inline

@@ -21,10 +21,10 @@ meta import Examples.Top.Examples
 `emit dir` writes, for each object, its relocatable file `NAME.o`, the description `NAME.desc` of
 the object the file should hold, which is the object with its local symbols first, and the script
 compares an independent reader's view of the file with `NAME.desc`. The objects are the hand-made
-ones of Tests/ElfRel.lean and those of the programs `hello`, `sum` and `readcount` for x64, each lowered without Core passes and assembled
-into one object by `Tests.x64ObjOf`. For each program it also writes the entry
-symbol `NAME.entry` and the executable `NAME.mp` that Millipede's own linker and ELF writer make
-from the same object, so the script can compare it with what the system linker makes. The objects
+ones of Tests/ElfRel.lean and those of the programs `hello`, `sum` and `readcount` for x64, each
+compiled as one module whose objects `Tests.x64ObjOf` joins into one. For each program it also
+writes the entry symbol `NAME.entry` and the executable `NAME.mp` that `Mod.buildOne` makes from
+the same module, so the script can compare it with what the system linker makes. The objects
 `add2f` and `add2d` are the function, with its C name `mpc_add2` as a second symbol, and the
 buffers of the x64 module of `add2` from Tests/Sep/Modular.lean, which the script links with a C
 caller of `mpc_add2`.
@@ -184,8 +184,8 @@ def emit (args : List String) : IO UInt32 := do
         | none => IO.println s!"emit: no program {p}"; return 1
         | some e =>
           match Tests.x64ObjOf {} e.prog with
-          | .ok (o, cfg) =>
-            progs := progs ++ [(s!"{p}-{a}", m, o, cfg.entry, (Link.link cfg [o]).bind t.fmt.write)]
+          | .ok o =>
+            progs := progs ++ [(s!"{p}-{a}", m, o, Mod.entrySym, Mod.buildOne {} e.prog t |>.map (·.toList))]
           | .error err => IO.println s!"emit {p}-{a}: {err}"; return 1
     let mut bad : UInt32 := 0
     if rest = ["--seeds"] then

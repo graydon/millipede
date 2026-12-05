@@ -56,7 +56,7 @@ partial def SBT.beq : SBT → SBT → Bool
 def agrees {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (tm : Tl) (locs : List Loc) (n d : Nat) : Bool :=
   SBT.beq e.sbFast (naive e) && lowerMA e e.sbFast tm ⟨locs, n, d⟩ (slotsIn locs) == lowerM e tm ⟨locs, n, d⟩
 
-/-- Both bodies of a program, lowered as `lowerProg` lowers them. -/
+/-- Both bodies of a program, lowered with the root at offset 0 and the step's result above it. -/
 def agreesP (p : Program) : Bool :=
   agrees p.init .none [] p.State.size 0 && agrees p.step .none [.own 0] (2 * p.State.size) p.State.size
 
@@ -83,7 +83,8 @@ def chainProg (n : Nat) : Program := ⟨Ty.u64, .atom (.lit (t := Ty.u64) 0), ch
   let p := chainProg 16000
   let t0 ← IO.monoMsNow
   unless Compile.checks p do throw (IO.userError "the chain fails the checks")
-  unless ((Flat.lower p).map Flat.hoist).toBool do throw (IO.userError "the chain is not lowered")
+  unless lowerMA p.step p.step.sbt .none ⟨[.own 0], 16, 8⟩ (slotsIn [.own 0]) != .skip do
+    throw (IO.userError "the chain is not lowered")
   let dt := (← IO.monoMsNow) - t0
   unless dt < 20000 do throw (IO.userError s!"16000 lets took {dt} ms")
 

@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.Modules
+public import Millipede.Object.ModuleFile
 
 @[expose] public section
 

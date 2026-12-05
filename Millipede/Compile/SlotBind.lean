@@ -943,27 +943,6 @@ theorem lowerMA_eq {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) {ta
     simp only [lowerMA, lowerM, Exp.sbt, SBT.b, SBT.c, List.getD_cons_zero, List.getD_cons_succ,
       slotsIn_cons', *] <;> rfl
 
-/-- `lower` with the answers of `slotBind` computed in one pass for each term. -/
-def lowerFast (p : Program) : Except String Prog :=
-  if p.init.memOk && p.step.memOk
-  then
-    let S := p.State.size
-    let ai := p.init.sbt
-    let as := p.step.sbt
-    let sc := if p.step.Conf (.whole 0) then lowerMA p.step as (.whole 0) ⟨[.own 0], S, 0⟩ (slotsIn [.own 0])
-      else .seq (lowerMA p.step as .none ⟨[.own 0], S + S, S⟩ (slotsIn [.own 0])) (copyM S 0 S)
-    .ok ⟨.seq (.block BP) (.seq (lowerMA p.init ai .none ⟨[], S, 0⟩ (slotsIn [])) (.while .skip (.imm 1) sc)),
-      FR + max (p.init.slotNeedA ai) (p.step.slotNeedA as)⟩
-  else lower p
-
-@[csimp] theorem lower_eq_fast : @lower = @lowerFast := by
-  funext p
-  unfold lowerFast
-  split
-  · rename_i h
-    simp only [lower, h, ite_true, lowerProg, stepCode, lowerMA_eq, Exp.slotNeedA_eq]
-  · rfl
-
 end Flat
 
 end Millipede
