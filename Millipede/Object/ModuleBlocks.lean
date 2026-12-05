@@ -46,21 +46,6 @@ theorem getElem?_flatMap {ι α : Type} (f : ι → List α) (len : ι → Nat) 
       Nat.add_sub_cancel_left]
     exact getElem?_flatMap f len l (fun z hz => hl z (List.mem_cons_of_mem _ hz)) m x j h hj
 
-/-- The offset of a block is at most the total length of the blocks. -/
-theorem offAt_add_le {ι α : Type} (f : ι → List α) (len : ι → Nat) :
-    ∀ (l : List ι), (∀ x ∈ l, (f x).length = len x) → ∀ (m : Nat) (x : ι),
-      l[m]? = some x → offAt len l m + len x ≤ (l.flatMap f).length
-  | [], _, _, _, h => by simp at h
-  | y :: l, hl, 0, x, h => by
-    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
-    subst h
-    simp [offAt_zero, List.flatMap_cons, hl _ List.mem_cons_self]
-  | y :: l, hl, m + 1, x, h => by
-    simp only [List.getElem?_cons_succ] at h
-    have := offAt_add_le f len l (fun z hz => hl z (List.mem_cons_of_mem _ hz)) m x h
-    rw [offAt_cons_succ, List.flatMap_cons, List.length_append, hl _ List.mem_cons_self]
-    omega
-
 /-- A check of two lists position by position splits at a boundary of equal lengths. -/
 theorem all2_append {α β : Type} (f : Nat → α → β → Bool) :
     ∀ (k : Nat) (a : List α) (b : List β) (a' : List α) (b' : List β), b.length = a.length →
@@ -124,34 +109,6 @@ theorem layout_length : ∀ (srcs : List Src) (off : Nat) (idx : Std.HashMap Str
     (layout srcs off idx).1.length = srcs.length
   | [], _, _ => rfl
   | s :: ss, off, idx => by simp [layout, layout_length ss]
-
-/-- What a successful `compileAll.go` gives: the outputs `rest` after `acc`, one for each module,
-each compiled against the signatures that `h` and the outputs before it export. -/
-theorem compileAll_go {T : Tgt} {o : Compile.Options} :
-    ∀ (srcs : List Src) (acc : List Out) (h : Std.HashMap String Sig) (outs : List Out),
-      compileAll.go T o srcs acc h = .ok outs → ∃ rest, outs = acc.reverse ++ rest ∧
-        rest.length = srcs.length ∧ ∀ m s, srcs[m]? = some s → ∃ out, rest[m]? = some out ∧
-          compile T o s (((rest.take m).foldl (fun h out => insSigs out.exports h) h)[·]?) = .ok out
-  | [], acc, h, outs, hg => by
-    simp only [compileAll.go, Except.ok.injEq] at hg
-    exact ⟨[], by simp [hg], rfl, fun m s hs => by simp at hs⟩
-  | s :: ss, acc, h, outs, hg => by
-    simp only [compileAll.go] at hg
-    obtain ⟨out, ho, hg⟩ := Link.bind_ok hg
-    obtain ⟨rest, rfl, hl, hr⟩ := compileAll_go ss (out :: acc) _ outs hg
-    refine ⟨out :: rest, by simp, by simp [hl], fun m s' hs' => ?_⟩
-    cases m with
-    | zero => simp at hs'; subst hs'; exact ⟨out, rfl, by simpa using ho⟩
-    | succ m =>
-      obtain ⟨out', h1, h2⟩ := hr m s' (by simpa using hs')
-      exact ⟨out', by simpa using h1, by simpa [insSigs] using h2⟩
-
-theorem compileAll_ok {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out}
-    (hg : compileAll T o srcs = .ok outs) : outs.length = srcs.length ∧
-      ∀ m s, srcs[m]? = some s → ∃ out, outs[m]? = some out ∧
-        compile T o s (((outs.take m).foldl (fun h out => insSigs out.exports h) {})[·]?) = .ok out := by
-  obtain ⟨rest, rfl, hl, hr⟩ := compileAll_go srcs [] {} outs hg
-  simpa using ⟨hl, hr⟩
 
 end Millipede.Mod
 

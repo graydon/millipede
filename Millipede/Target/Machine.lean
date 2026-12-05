@@ -145,24 +145,6 @@ theorem write_frame : ∀ (bs : List UInt8) (m m' : Memory) (a : UInt64),
       · rfl
     · cases h
 
-/-- Every byte a successful store covers is writable. -/
-theorem write_writable : ∀ (bs : List UInt8) (m m' : Memory) (a : UInt64),
-    m.write a bs = some m' → ∀ i, i < bs.length → m.writable (a + UInt64.ofNat i) = true
-  | [], _, _, _, _, i, hi => by simp at hi
-  | b :: bs, m, m', a, h, i, hi => by
-    simp only [write] at h
-    split at h
-    · rename_i hw
-      cases i with
-      | zero => simpa using hw
-      | succ i =>
-        have := write_writable bs _ _ _ h i (by simp at hi; omega)
-        rw [set_writable] at this
-        have e : a + 1 + UInt64.ofNat i = a + UInt64.ofNat (i + 1) := by
-          rw [UInt64.ofNat_add, UInt64.add_assoc, UInt64.add_comm 1]; rfl
-        rwa [e] at this
-    · cases h
-
 /-- Every byte a successful read covers is readable. -/
 theorem read_readable : ∀ (n : Nat) (m : Memory) (a : UInt64) (bs : List UInt8),
     m.read a n = some bs → ∀ i, i < n → m.readable (a + UInt64.ofNat i) = true
@@ -183,46 +165,6 @@ theorem read_readable : ∀ (n : Nat) (m : Memory) (a : UInt64) (bs : List UInt8
           rwa [e] at this
     · cases h
 
-/-- A read returns exactly `n` bytes. -/
-theorem read_length : ∀ (n : Nat) (m : Memory) (a : UInt64) (bs : List UInt8),
-    m.read a n = some bs → bs.length = n
-  | 0, _, _, _, h => by cases h; rfl
-  | n + 1, m, a, bs, h => by
-    simp only [read] at h
-    split at h
-    · cases hrd : m.read (a + 1) n with
-      | none => rw [hrd] at h; cases h
-      | some bs' =>
-        rw [hrd] at h; cases h
-        simp [read_length n m (a + 1) bs' hrd]
-    · cases h
-
-/-- Every fetched byte comes from an executable address. -/
-theorem fetch_executable : ∀ (n : Nat) (m : Memory) (a : UInt64) (i : Nat),
-    i < (m.fetch a n).length → m.executable (a + UInt64.ofNat i) = true
-  | 0, _, _, i, hi => by simp [fetch] at hi
-  | n + 1, m, a, i, hi => by
-    simp only [fetch] at hi
-    split at hi
-    · rename_i hx
-      cases i with
-      | zero => simpa using hx
-      | succ i =>
-        have := fetch_executable n m (a + 1) i (by simp at hi; omega)
-        have e : a + 1 + UInt64.ofNat i = a + UInt64.ofNat (i + 1) := by
-          rw [UInt64.ofNat_add, UInt64.add_assoc, UInt64.add_comm 1]; rfl
-        rwa [e] at this
-    · simp at hi
-
-/-- At most `n` bytes are fetched. -/
-theorem fetch_length_le : ∀ (n : Nat) (m : Memory) (a : UInt64), (m.fetch a n).length ≤ n
-  | 0, _, _ => by simp [fetch]
-  | n + 1, m, a => by
-    simp only [fetch]
-    split
-    · simp only [List.length_cons]; have := fetch_length_le n m (a + 1); omega
-    · simp
-
 /-- Fetching where code `bs` sits returns `bs` followed by whatever follows it. -/
 theorem fetch_codeAt : ∀ (bs : List UInt8) (m : Memory) (a : UInt64) (n : Nat),
     m.CodeAt a bs → bs.length ≤ n →
@@ -239,24 +181,6 @@ theorem fetch_codeAt : ∀ (bs : List UInt8) (m : Memory) (a : UInt64) (n : Nat)
         simp only [List.length_cons]
         rw [UInt64.ofNat_add, UInt64.add_assoc, UInt64.add_comm 1]; rfl
       rw [e]; simp
-
-/-- Under W^X, stores leave instruction fetch unchanged, so code does not change. -/
-theorem Frame.fetch_eq {m m' : Memory} (hwx : m.WxorX) (h : Frame m m') :
-    ∀ (n : Nat) (a : UInt64), m'.fetch a n = m.fetch a n
-  | 0, _ => rfl
-  | n + 1, a => by
-    obtain ⟨hp, hq, hb⟩ := h
-    have hx : m'.executable a = m.executable a := by
-      simp [executable, permAt, page, hp, hq]
-    simp only [fetch, hx]
-    split
-    · rename_i hxa
-      have hw : m.writable a = false := by
-        cases hwa : m.writable a with
-        | false => rfl
-        | true => exact absurd ⟨hwa, hxa⟩ (hwx (m.page a))
-      rw [hb a hw, Frame.fetch_eq hwx ⟨hp, hq, hb⟩ n (a + 1)]
-    · rfl
 
 /-- Address `a` lies in the `n`-byte range starting at `b`, with addresses wrapping modulo
 `2^64`. -/
@@ -293,21 +217,6 @@ theorem writeWord_outside {m m' : Memory} {a : UInt64} {n : Nat} {v : UInt64}
     (h : m.writeWord a n v = some m') {b : UInt64} (hb : ¬ InRange a n b) :
     m'.bytes b = m.bytes b :=
   write_outside _ _ _ _ _ h (by rw [natBytes_length]; exact hb)
-
-/-- A prefix of the fetched bytes lies, executable, in memory. -/
-theorem codeAt_of_fetch : ∀ (p q : List UInt8) (m : Memory) (a : UInt64) (k : Nat),
-    m.fetch a k = p ++ q → m.CodeAt a p
-  | [], _, _, _, _, _ => trivial
-  | b :: p, q, m, a, k, h => by
-    cases k with
-    | zero => simp [fetch] at h
-    | succ k =>
-      simp only [fetch] at h
-      split at h
-      · rename_i hx
-        simp only [List.cons_append, List.cons.injEq] at h
-        exact ⟨hx, h.1, codeAt_of_fetch p q m (a + 1) k h.2⟩
-      · simp at h
 
 theorem Frame.wxorx {m m' : Memory} (h : Frame m m') (hwx : m.WxorX) : m'.WxorX := by
   intro p; rw [h.2.1]; exact hwx p

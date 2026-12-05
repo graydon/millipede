@@ -121,24 +121,6 @@ theorem RArgs.frame_congr (wq : Nat → Bool) : {ps os : List Ty} → (a : RArgs
   | _, _, .mut _ _, .own _ _, h, _ => by simp [RArgs.rmodes] at h
   | _, _, .mut _ _, .shr _ _, h, _ => by simp [RArgs.rmodes] at h
 
-/-- The caller's temporaries of a reference call depend on the arguments only through their modes.
--/
-theorem RArgs.temps_congr (wq : Nat → Bool) : {ps os : List Ty} → (a : RArgs v₁ ps os) →
-    (b : RArgs v₂ ps os) → a.rmodes = b.rmodes → ∀ j, a.temps wq j = b.temps wq j
-  | _, _, .nil, .nil, _, _ => rfl
-  | _, _, .own _ a, .own _ b, h, j => by
-    simp only [RArgs.rmodes, RModes.own.injEq] at h; simp [RArgs.temps, RArgs.temps_congr wq a b h]
-  | _, _, .shr _ a, .shr _ b, h, j => by
-    simp only [RArgs.rmodes, RModes.shr.injEq] at h; simp [RArgs.temps, RArgs.temps_congr wq a b h]
-  | _, _, .mut _ a, .mut _ b, h, j => by
-    simp only [RArgs.rmodes, RModes.mut.injEq] at h; simp [RArgs.temps, RArgs.temps_congr wq a b h]
-  | _, _, .own _ _, .shr _ _, h, _ => by simp [RArgs.rmodes] at h
-  | _, _, .shr _ _, .own _ _, h, _ => by simp [RArgs.rmodes] at h
-  | _, _, .own _ _, .mut _ _, h, _ => by simp [RArgs.rmodes] at h
-  | _, _, .shr _ _, .mut _ _, h, _ => by simp [RArgs.rmodes] at h
-  | _, _, .mut _ _, .own _ _, h, _ => by simp [RArgs.rmodes] at h
-  | _, _, .mut _ _, .shr _ _, h, _ => by simp [RArgs.rmodes] at h
-
 /-- The parameter numbers of the `&mut` arguments depend on the arguments only through their
 modes. -/
 theorem RArgs.mutIdx_congr : {ps os : List Ty} → (a : RArgs v₁ ps os) →
@@ -222,11 +204,6 @@ abbrev RefDef.tl (d : RefDef) : Flat.Tl := Flat.callTl d.ret d.selfArgs
 theorem RefDef.frame_eq (d : RefDef) {varTypes : List Ty} (args : RArgs varTypes d.params d.outs)
     (h : args.rmodes = d.modes) : Flat.callRefFrame d.body args = d.frame :=
   callRefFrame_congr _ _ _ (by simp [h])
-
-/-- The tail mode of a call site with arguments `args` is its callee's. -/
-theorem RefDef.tl_eq (d : RefDef) {varTypes : List Ty} (args : RArgs varTypes d.params d.outs)
-    (h : args.rmodes = d.modes) : Flat.callTl d.ret args = d.tl :=
-  callTl_congr _ _ _ (by simp [h])
 
 /-- The reference call sites of a term, each as the function it calls with the modes of its
 arguments, in the order of `Exp.calls`, without entering callee bodies. -/

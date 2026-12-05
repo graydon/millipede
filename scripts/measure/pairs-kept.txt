@@ -12,8 +12,6 @@ Millipede.X64.reach_win_of Millipede.X64.reach_win_ofP merge in Z2: the platform
 Millipede.X64.run_ext Millipede.X64.run_extL merge in Z2: run_extL survives
 Millipede.Mod.ModRun Millipede.Mod.ModRunC merge in Z3: ModRunC survives, ModRun is inlined
 Millipede.Mod.driverSplit Millipede.Mod.driverSplitRef merge in Z3: driverSplitRef survives
-Millipede.Compile.objLink Millipede.Compile.objLinkC removed in Z3: whole-program objects are deleted
-Millipede.Compile.front Millipede.Compile.frontL removed in Z1: the whole-program compiler is deleted
 Millipede.Compile.checks Millipede.Compile.checksT keep: the module compiler runs the checks on a function table
 Millipede.Compile.linkConfig Millipede.Compile.linkConfigW keep: the module compiler links with a word size
 Millipede.Compile.lowerAt Millipede.Compile.lowerAtT keep: the module compiler lowers over a function table

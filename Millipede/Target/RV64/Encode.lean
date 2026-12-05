@@ -68,8 +68,6 @@ def bits : ShOp → BitVec 3
 /-- Whether bit 30 of the word is set, which makes a right shift arithmetic. -/
 def arith : ShOp → Bool
   | srai => true | _ => false
-/-- The right shift that bit 30 selects. -/
-def ofBit (b : Bool) : ShOp := if b then srai else srli
 end ShOp
 
 namespace BrCond

@@ -326,16 +326,6 @@ theorem LinkRun.stack_eq {o : Compile.Options} {srcs : List Src} {outs : List Mo
   rw [R.fc_eq hcl hnd, R.data_eq hcl, stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss } R.noCCalls]
   rfl
 
-/-- A successful link places every symbol of its objects, when no name is defined twice. -/
-theorem defAddr_of_link {cfg : Link.Config} {objs : List Obj} {img : Image}
-    (h : Link.link cfg objs = .ok img) (hn : (objs.flatMap fun o => o.symbols.map (·.name)).Nodup)
-    {k : Nat} {ob : Obj} {sym : Symbol} (ho : objs[k]? = some ob) (hs : sym ∈ ob.symbols) :
-    ∃ a, Link.defAddr (Link.layout cfg objs) objs sym.name = some a := by
-  rw [Link.defAddr_sym hn ho hs]
-  have hsec := (Link.link_ok h).symSec ob (List.mem_of_getElem? ho) sym hs
-  obtain ⟨A, hA, -⟩ := Link.secAddr_spec (cfg := cfg) ho (List.getElem?_eq_getElem hsec)
-  simp [Link.symAddr, hA]
-
 /-- Every compiled module that `Mod.linkInOrder` links under the options `o` was compiled under `o`:
 the link compares each module's recorded target and options with its own, and a compiled module
 records the options of its compile. -/

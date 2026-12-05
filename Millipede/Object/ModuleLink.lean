@@ -150,33 +150,6 @@ theorem linkInOrder_run {T : Tgt} {ms : List Out} {img : Image} (h : linkInOrder
     simpa using this
   · cases h
 
-/-- What a successful `linkImage` checked and ran, with the run read when the modules come in
-order. Each import names an export of the same signature, which returns at most two words and has
-an instruction bound. -/
-theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
-    (∀ m ∈ ms, m.exports.length = m.calls.length) ∧ ((expList ms).map (·.1)).Nodup ∧
-    (∀ m ∈ ms, ∀ s ∈ m.imports, ∃ i, (mapOfList (expList ms))[s.name]? = some (i, s) ∧
-      s.rets ≤ 2 ∧ s.pot.isSome = true) ∧
-    (inOrder ms (fun n => ((mapOfList (expList ms))[n]?).map (·.1)) = true →
-      ∃ main, (idxOf (fnsOf ms))[entrySym]? = some main ∧
-        keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true ∧
-        ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
-          fun o => o.symbols.map (·.name)).Nodup ∧
-        (∀ ob ∈ droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms, ∀ sy ∈ ob.symbols,
-          sy.name ∉ (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
-            fun o => o.symbols.map (·.name)) ∧
-        Link.link (T.linkCfg entrySym (stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms))
-          ((fnsOf ms).map (·.1.data)) main))
-          (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms) = .ok img) := by
-  unfold linkImage at h
-  split at h
-  · obtain ⟨hcl, hnd, himp, -, hrun⟩ := linkInOrder_run h
-    exact ⟨fun m hm => (hcl m hm).2, hnd, himp, fun _ => hrun⟩
-  · rename_i hn
-    obtain ⟨u, hc, -⟩ := Link.bind_ok h
-    obtain ⟨hcl, hnd, himp⟩ := linkChecks_ok hc
-    exact ⟨fun m hm => (hcl m hm).2, hnd, himp, fun hin => absurd hin hn⟩
-
 /-- A successful `linkImage` is a successful `linkInOrder` on the modules either in the given
 order or in the order of `orderOuts`. -/
 theorem linkImage_inOrder {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
@@ -187,16 +160,6 @@ theorem linkImage_inOrder {T : Tgt} {ms : List Out} {img : Image} (h : linkImage
   · obtain ⟨-, -, h⟩ := Link.bind_ok h
     obtain ⟨ms', ho, h⟩ := Link.bind_ok h
     exact ⟨ms', Or.inr ho, h⟩
-
-/-- Every module that `linkImage` links was compiled for the link's target under the link's
-options. -/
-theorem linkImage_opts {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
-    ∀ m ∈ ms, m.opts = T.opts := by
-  unfold linkImage at h
-  split at h
-  · exact fun m hm => ((linkInOrder_run h).1 m hm).1
-  · obtain ⟨u, hc, -⟩ := Link.bind_ok h
-    exact fun m hm => ((linkChecks_ok hc).1 m hm).1
 
 /-! ## Lookups by name -/
 
@@ -289,33 +252,6 @@ theorem assembleObj_symNames {A : Asm.Arch} {asm : Asm.Assembler A} {ex : List S
 
 section
 variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {pss : List Passes}
-
-/-- An export at a number below the offset of module `i` belongs to a module before `i`. -/
-theorem Outs.export_before (H : Outs srcs outs) {G i : Nat} {sg : Sig}
-    (h : (outs.flatMap (·.exports))[G]? = some sg) (hG : G < offAt Src.len srcs i) :
-    ∃ m out, m < i ∧ outs[m]? = some out ∧ sg ∈ out.exports := by
-  obtain ⟨m, out, j, ho, -, rfl, he⟩ := getElem?_flatMap_inv (·.exports) (·.exports.length) outs
-    (fun _ _ => rfl) G sg h
-  refine ⟨m, out, ?_, ho, List.mem_of_getElem? he⟩
-  rw [H.off_eq] at hG
-  refine Nat.lt_of_not_le fun hc => ?_
-  have := offAt_mono (·.exports.length) outs hc
-  omega
-
-/-- The modules that `compileAll` compiled come in order: each after the modules it imports
-from. -/
-theorem Run.in_order (R : Run T o srcs outs pss) (hn : ((expList outs).map (·.1)).Nodup) :
-    inOrder outs (fun n => ((mapOfList (expList outs))[n]?).map (·.1)) = true := by
-  simp only [Mod.inOrder, List.all_eq_true]
-  intro x hx sg hsg
-  have ho := List.mem_zipIdx_iff_getElem?.1 hx
-  obtain ⟨s, hs⟩ : ∃ s, srcs[x.2]? = some s :=
-    ⟨_, List.getElem?_eq_getElem (by rw [← R.hOuts.length]; exact (List.getElem?_eq_some_iff.1 ho).1)⟩
-  obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hsg
-  obtain ⟨h1, h2⟩ := R.imports x.2 s x.1 g sg hs ho hg
-  obtain ⟨m, out, hm, hom, hmem⟩ := R.hOuts.export_before h2 h1
-  rw [mapOfList_get hn (mem_expList hom hmem)]
-  simpa using hm
 
 /-- A function of a module's view, at its number in the program the modules make together, is
 exported under the name that the module gives it. -/
@@ -459,16 +395,6 @@ theorem Run.entry_name (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLa
   obtain ⟨ys, rfl⟩ := List.getLast?_eq_some_iff.1 hlast
   obtain ⟨t, h⟩ := Option.isSome_iff_exists.1 ht
   simp [List.flatMap_append, Src.lin, h]
-
-/-- The entry of the program the modules make together is one of its functions, when the module
-that holds the entry comes last. -/
-theorem Run.main_lt (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = some s)
-    (ht : s.top.isSome = true) : (combined srcs).1.main < (combined srcs).1.funs.length := by
-  have hl1 : Lens srcs pss (·.f1) := R.lens _ fun F => F.lengths.1
-  have hlp : (funsP srcs pss).length = (combined srcs).1.funs.length := by
-    rw [glob_length R.lens_q R.lens_p, glob_length hl1 R.lens_q, R.length_f1]
-  have := R.main_succ hlast ht
-  omega
 
 /-- An object that `asmPart` made is the part renamed by the renaming, assembled. -/
 theorem asmPart_ren {ren : (String → String) → T.arch.SInstr → T.arch.SInstr} (RL : RenLaws T.asm ren)

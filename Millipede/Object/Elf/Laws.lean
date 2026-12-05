@@ -213,8 +213,6 @@ theorem x64Linux_laws {isa : Isa} (abi : Abi isa) : (x64Linux abi).Laws := laws 
 /-- Static ELF64 for AArch64 Linux. -/
 def a64Linux {isa : Isa} (abi : Abi isa) : Format isa abi := format Config.a64Linux abi
 
-theorem a64Linux_laws {isa : Isa} (abi : Abi isa) : (a64Linux abi).Laws := laws _ abi
-
 /-- Static ELF64 for RV64 Linux. -/
 def rv64Linux {isa : Isa} (abi : Abi isa) : Format isa abi := format Config.rv64Linux abi
 

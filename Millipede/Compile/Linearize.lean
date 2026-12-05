@@ -84,9 +84,6 @@ def linearizeTab (tp : Flat.Tab.Prog) (mainData : Nat) : Prog :=
 the table. For a lowered program `mainData` is `Program.mainData`, the size of `main`'s block. -/
 def linearize (fp : Flat.Prog) (mainData : Nat) : Prog := linearizeTab (Flat.hoist fp) mainData
 
-theorem linearizeTab_hoist (fp : Flat.Prog) (mainData : Nat) :
-    linearizeTab (Flat.hoist fp) mainData = linearize fp mainData := rfl
-
 /-- The stack measure at the Flat level, in bytes under `frameModel`, of the deepest chain of calls
 inside `s`, where each call counts its declared frame and its data block in whole words and a call of a C function `cCallStack` of its
 declared stack.

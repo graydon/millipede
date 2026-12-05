@@ -367,48 +367,6 @@ theorem ownFill_ok (hd : OwnDistinct P AP symTab) (hz : CodeSized P AP) :
       exact hd i g _ fg ag ag (by omega) hg (by omega) (by simp) hfg hp hpos he hag rfl
   simp only [ownFill, hcall, hfind, hgf]
 
-/-- A fill reader agrees with the callee at every direct call to an own function without code, such
-as the stub of an import: the fill's gap is the callee's data size and its drop is zero, so the
-callee's block would end at its caller's `below`. This is proof-only evidence, which `ownFill`
-meets when no other own function shares the callee's address and the callee's Asm code is
-empty (`ownFill_import`). -/
-def ImportFillOk (fillOf : (M abi).State → Fill) : Prop :=
-  ∀ (g : Nat) (gf : Lin.Fn) (fg : Asm.Fn A) (ag : UInt64) (t : (M abi).State),
-    P.funs[g]? = some gf → gf.code = [] → AP.funs[g]? = some fg → Asm.seqSize A fg.code = 0 →
-    symTab fg.name = some ag → A.isa.callAt t.1 = some ag →
-    (∀ i f, i < P.funs.length → i ≠ g → AP.funs[i]? = some f → symTab f.name ≠ some ag) →
-    (fillOf t).gap = gf.data ∧ (fillOf t).drop = 0
-
-variable {C P AP symTab} in
-/-- `ownFill` gives the callee's data size as the gap and a zero drop at a call of an own function
-with empty Asm code whose address no other own function has. No function of positive size lies at
-the address, so the fallback search finds the callee. -/
-theorem ownFill_import : ImportFillOk abi P AP symTab (fun t => ownFill C P AP symTab t.1) := by
-  intro g gf fg ag t hgf _ hfg hz hag hcall hapart
-  have hg : g < P.funs.length := (List.getElem?_eq_some_iff.1 hgf).1
-  have hgl : g < (AP.funs.take P.funs.length).length := by
-    have := (List.getElem?_eq_some_iff.1 hfg).1; simp; omega
-  have hget : (AP.funs.take P.funs.length)[g] = fg := by
-    simp only [List.getElem_take]; exact (List.getElem?_eq_some_iff.1 hfg).2
-  -- an own function at `ag` other than the callee does not exist
-  have hother : ∀ i (hi : i < (AP.funs.take P.funs.length).length), i ≠ g →
-      symTab (AP.funs.take P.funs.length)[i].name ≠ some ag := fun i hi hne => by
-    simp only [List.length_take] at hi
-    exact hapart i _ (by omega) hne (by simp only [List.getElem_take]; exact List.getElem?_eq_getElem (by omega))
-  -- the search for a function of positive size fails, the fallback search finds the callee
-  have hnone : (AP.funs.take P.funs.length).findIdx?
-      (fun h => decide (0 < Asm.seqSize A h.code) && symTab h.name == some ag) = none := by
-    refine List.findIdx?_eq_none_iff_findIdx_eq.2 ?_
-    refine List.findIdx_eq_length.2 fun x hx => ?_
-    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
-    by_cases hig : i = g
-    · subst hig; simp [hget, hz]
-    · have := hother i hi hig; simp only [List.getElem_take] at this; simp [this]
-  have hfind : (AP.funs.take P.funs.length).findIdx? (fun h => symTab h.name == some ag) = some g :=
-    List.findIdx?_eq_some_iff_getElem.2 ⟨hgl, by simp [hget, hag], fun i hi => by
-      simpa only [beq_iff_eq] using hother i (by omega) (by omega)⟩
-  simp only [ownFill, hcall, hnone, hfind, hgf, and_self]
-
 /-- The counted entries of a step's leg of `n` machine steps from `(m, c)`, for the instruction at
 Lin state `s` in function `fn`: a state of the leg before its end is a counted entry only when the
 instruction is a call, a call's leg has one, and it has at most one. This is proof-only evidence,
@@ -882,12 +840,6 @@ theorem StepOkAt.of_eq {pred : Lin.Instr → Prop} {F : RegAlloc.Flex P} {own : 
   intro oracle costModel s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨n, m', h1, h2, h3, h4, h5, h6⟩ := h oracle costModel s s' m c fn f a j ins hO hM hi hp hs
   exact ⟨n, m', h1, h2, h3, h4, Nat.le_trans h5 (Nat.le_of_eq (e _ _ _ _ hp).symm), h6⟩
-
-/-- Cases that hold for a selector that may accept calls of C functions hold when it does not. -/
-theorem Cases.of_cOk {D : Selector A} {F : RegAlloc.Flex P} {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat}
-    {cOk own : Bool} (e : cOk = false) (h : Cases abi C P AP symTab lo N F cnt D cOk own) :
-    Cases abi C P AP symTab lo N F cnt D false own :=
-  e ▸ h
 
 /-- The dispatch: given the cases, every Lin step from a state that agrees on its live locations
 with a related state is matched, with the count of the instruction executed. -/

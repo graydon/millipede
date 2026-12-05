@@ -180,11 +180,6 @@ theorem endOf_rets_running {lent : List (UInt64 × Nat)} {h : UInt64 → UInt8} 
 theorem endOf_bytes_nil (h : UInt64 → UInt8) (n : Nat) (o' : Outcome) : (endOf [] h n o').bytes = h := by
   unfold endOf; split <;> simp [Outcome.keep]
 
-/-- With no writable lent range, the outcome of a returning run keeps the entry's bytes. -/
-theorem endOf_nil {h : UInt64 → UInt8} {n : Nat} {o' : Outcome} (hr : o'.world.halted = false) :
-    endOf [] h n o' = ⟨o'.rets, h, o'.world⟩ := by
-  simp [endOf, hr, Outcome.keep]
-
 namespace Part
 
 variable (P : Part)
@@ -335,14 +330,6 @@ noncomputable def sig (I : List Imp) (j : Nat) (fn : Lin.Fn) : Sig :=
       || (P.conv j).lendsAt i,
     pre := P.Dom I j }
 
-/-- An argument word that a lent range of function `j` depends on reaches the import of its
-export unchanged, live at entry or not, so a reference parameter that the body never reads lends its
-range at the address that the caller passes. -/
-theorem Part.argWords_lends (P : Part) (I : List Imp) {j : Nat} (fn : Lin.Fn) (vs : List UInt64)
-    {i : Nat} (hi : i < P.ar j) (hl : (P.conv j).lendsAt i = true) :
-    (argWords P.k (P.sig I j fn) vs)[i]? = some (vs.getD (P.k + Compile.x64Args.getD i 0) 0) := by
-  simp [argWords, Part.sig, hi, hl]
-
 /-- The export of the module's own function `j` with code `fn`, with the imports `imps`. The part of its bound that a caller's budget
 pays is the constant `P.cg j`, so the export's cost in a caller's open semantics is the clock of
 its own open call. -/
@@ -486,16 +473,6 @@ def Resolves : List Export → List Part → Prop
   | _, [] => True
   | avail, P :: ps => (∀ sg ∈ P.out.imports, ∃ e ∈ avail, e.name = sg.name) ∧
       Resolves (avail ++ (moduleOf P (P.out.imports.map (resolve avail))).exps) ps
-
-/-- Compiled modules whose imports resolve are in link order. -/
-theorem ordered_modulesOf : ∀ (avail : List Export) (ps : List Part),
-    Resolves avail ps → Ordered avail (modulesOf avail ps)
-  | _, [], _ => trivial
-  | avail, P :: ps, ⟨hi, hr⟩ => by
-    refine ⟨fun e he => ?_, ordered_modulesOf _ ps hr⟩
-    simp only [moduleOf, List.mem_map] at he
-    obtain ⟨sg, hsg, rfl⟩ := he
-    exact (resolve_mem (hi sg hsg)).1
 
 /-- The meaning of export `e`, entered with its number of argument words in a running world from
 an entry that meets its precondition, returns as many words as its signature says. -/

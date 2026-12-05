@@ -439,21 +439,6 @@ theorem root_fits {pl : Plat} (hsel : select k c P mb pl = .ok A)
   show lo + 8 * (N - 1 - abiW k c (calleeFn P P.main) + abiW k c (calleeFn P P.main)) < 2 ^ 64
   rw [calleeFn_eq hfn]; omega
 
-/-- x64's package on a platform whose system-call code satisfies `PlatOk` and that refuses calls of
-C functions satisfies the laws of the shared simulation, when the stack region has room for the
-stack bound and the window and ends below `2 ^ 64`. -/
-theorem pkgP_laws {pl : Plat} (hk : KC k c) (hpl : PlatOk pl) (hsel : select k c P mb pl = .ok A)
-    (hwf : P.Wf) (hB : P.stackBytes (frameModel.words k c) + pl.sysWin ≤ 8 * N)
-    (hlo : lo + 8 * N < 2 ^ 64) (hnoC : pl.cCalls = false := by rfl) :
-    (pkgP pl k c mb P A symTab lo N).Laws :=
-  Sel.pkg_laws asmLaws (select_okP hsel) hwf (select_code hsel) (.of_cOk hnoC (casesP hk hpl (.of_select hsel) hwf hB)) (fun _ hI => hI.1.world)
-    (fun m₀ hI => by show (wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [hI.1.sp]; simp)
-    (fun oracle so m₀ hI => by
-      obtain ⟨m₁, fn, f, a, j, L, hM⟩ := sim_entryP (so := so) hsel hI 0
-      refine ⟨m₁, by simpa using L.run, ⟨fn, f, a, j, hM⟩, ?_, Sel.quiet_of_noCall L.quiet⟩
-      exact L.all.mono fun x ⟨i, h1, h2, h3⟩ => Sel.spBound_of_match hM h1 h2 h3)
-    (fun _ hI => hI.1.distinct) (select_codeSized hsel) (root_fits hsel (by omega) hlo)
-
 /-- x64's package for the shared simulation on Linux. -/
 noncomputable abbrev pkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch) (symTab : String → Option UInt64) (lo N : Nat) :
     Sel.SimPkg (A := arch) linux P :=

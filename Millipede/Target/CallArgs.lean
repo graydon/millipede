@@ -149,20 +149,6 @@ theorem mem_cMoves (ent : Nat → Bool) : ∀ (l : Nat) (os : List Operand) {p :
       exact ⟨i + 1, by simp; omega, by rw [← h1]; congr 1; omega, by simpa using h2,
         by simp [show l + 1 + i = l + (i + 1) by omega]⟩
 
-theorem cMoves_of (ent : Nat → Bool) : ∀ (l : Nat) (os : List Operand) (i : Nat),
-    i < os.length → ent (l + i) = true → isC k c (os[i]?.getD (.imm 0)) = true →
-    (loc (l + i), oreg loc d (os[i]?.getD (.imm 0))) ∈ cMoves loc d k c ent l os
-  | _, [], _, h, _, _ => by simp at h
-  | l, o :: os, 0, _, he, hc => by
-    simp only [cMoves, List.mem_append]
-    left; simp only [Nat.add_zero] at he; simp [he, show isC k c o = true by simpa using hc]
-  | l, o :: os, i + 1, hi, he, hc => by
-    simp only [cMoves, List.mem_append]
-    right
-    have := cMoves_of ent (l + 1) os i (by simp at hi; omega) (by rw [← he]; congr 1; omega)
-      (by simpa using hc)
-    simpa [show l + 1 + i = l + (i + 1) by omega] using this
-
 /-- The moves have distinct destinations when `loc` is injective below `k + c`. -/
 theorem cMoves_nodup (hinj : ∀ x y, x < k + c → y < k + c → loc x = loc y → x = y)
     (ent : Nat → Bool) : ∀ (l : Nat) (os : List Operand), l + os.length ≤ k + c →
@@ -189,21 +175,6 @@ theorem cMoves_dst {G : Nat} {args : List Operand} (hargs : args.length ≤ G) (
   obtain ⟨i, hi, h1, -, rfl⟩ := mem_cMoves ent k _ hp
   rw [cArgs_length hargs] at hi
   exact ⟨k + i, by omega, by omega, by omega, h1, rfl⟩
-
-/-- After the parallel move of the caller-saved arguments, a caller-saved location below `G` that
-`ent` names and whose argument is in a caller-saved location holds that argument's register. -/
-theorem par_cMoves {V : Type} (hinj : ∀ x y, x < k + c → y < k + c → loc x = loc y → x = y)
-    {G : Nat} {args : List Operand} (hargs : args.length ≤ G) (ent : Nat → Bool) (f : R → V)
-    {x : Nat} (h1 : k ≤ x) (_h3 : x < G) (h4 : ent x = true) {o : Operand}
-    (ho : (cArgs k c G args)[x - k]? = some o) (hc : isC k c o = true) (_hx : x < k + c) :
-    PMove.par f (cMoves loc d k c ent k (cArgs k c G args)) (loc x) = f (oreg loc d o) := by
-  have hlen := cArgs_length (k := k) (c := c) hargs
-  have hi : x - k < (cArgs k c G args).length := by
-    rw [hlen]; have := (List.getElem?_eq_some_iff.1 ho).1; rw [hlen] at this; omega
-  have hm := cMoves_of (loc := loc) (d := d) (k := k) (c := c) ent k (cArgs k c G args) (x - k) hi
-    (by rw [show k + (x - k) = x by omega]; exact h4) (by rw [ho]; exact hc)
-  rw [show k + (x - k) = x by omega, ho, Option.getD_some] at hm
-  exact PMove.par_of_mem (cMoves_nodup hinj ent k _ (by rw [hlen]; omega)) f hm
 
 /-! ## Parallel moves between registers and operands -/
 
@@ -255,16 +226,6 @@ theorem mem_resMoves {res : Nat → R} {pl : Operand → Place R} {d : Nat} :
       cases l with
       | zero => left; simp
       | succ l => right; exact ⟨l, by omega, by simp [show i + 1 + l = i + (l + 1) by omega, Nat.add_assoc]⟩
-
-theorem retMoves_length {res : Nat → R} {pl : Operand → Place R} :
-    ∀ (i : Nat) (os : List Operand), (retMoves res pl i os).length = os.length
-  | _, [] => rfl
-  | i, _ :: os => by simp [retMoves, retMoves_length (i + 1) os]
-
-theorem resMoves_length {res : Nat → R} {pl : Operand → Place R} {d : Nat} :
-    ∀ (i n : Nat), (resMoves res pl d i n).length = n
-  | _, 0 => rfl
-  | i, n + 1 => by simp [resMoves, resMoves_length (i + 1) n]
 
 /-- The moves of `ret` have distinct destinations when the result registers are distinct. -/
 theorem retMoves_nodup {res : Nat → R} (pl : Operand → Place R) :

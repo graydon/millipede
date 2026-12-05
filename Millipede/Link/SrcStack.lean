@@ -199,10 +199,6 @@ the callees named `name`, if any. This is data. -/
 def hookStacks (funs : List Lin.Fn) (J : ImpMap) (name : String) : Option Nat :=
   (openCalleeImps funs J ⟨name, 0, .skip, []⟩).map (·.stack)
 
-/-- The name-keyed callee map reads only the callee's name. -/
-theorem openCalleeImps_name (funs : List Lin.Fn) (J : ImpMap) (c : Flat.Callee) :
-    openCalleeImps funs J c = openCalleeImps funs J ⟨c.name, 0, .skip, []⟩ := rfl
-
 /-- The needs before a function, which `needsOpen` reads at it, are within the whole list's. -/
 theorem getD_take_le (l : List Nat) (n i : Nat) : (l.take n).getD i 0 ≤ l.getD i 0 := by
   simp only [List.getD_eq_getElem?_getD, List.getElem?_take]

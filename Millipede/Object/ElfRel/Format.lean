@@ -299,22 +299,4 @@ alike, and its types fit the 32 bits that `r_info` gives them. -/
 def Mach.Lawful (m : Mach) : Prop :=
   ∀ defined k t, m.typeFor defined k = some t → m.relKind t = some k ∧ t < 2 ^ 32
 
-theorem x64_lawful : x64.Lawful := by
-  intro d k t h
-  cases d <;> cases k <;> simp only [Mach.typeFor, x64, Option.some.injEq, reduceCtorEq,
-    Bool.false_eq_true, if_true, if_false] at h <;> subst h <;> decide
-
-theorem a64_lawful : a64.Lawful := by
-  intro d k t h
-  replace h : a64.relType k = some t := by cases d <;> exact h
-  cases k with
-  | pc32 => cases h; decide
-  | abs64 => cases h; decide
-  | word f =>
-    cases f with
-    | lo12 s =>
-      match s, h with
-      | 0, h | 1, h | 2, h | 3, h | 4, h => cases h; decide
-    | _ => cases h <;> decide
-
 end Millipede.ElfRel

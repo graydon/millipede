@@ -60,15 +60,6 @@ theorem callM_keyed {T : FnTable} {k : CallKey} {own : Nat} {b : LM} {B : Flat.S
   obtain ⟨g, hg⟩ := hmemo
   exact ⟨hi, g, hi.2 k g hg⟩
 
-/-- A key recorded before a statement stays recorded after it, because the statement only appends
-functions. -/
-theorem seqM_keyed {T : FnTable} {k : CallKey} {a b : LM} {B : Flat.Stmt} (hb : Sim T b B) (st : LSt)
-    (ha : Inv T (a st).2 ∧ ∃ g, KeyOk T k g (a st).2.t.fns.toList) :
-    Inv T (seqM a b st).2 ∧ ∃ g, KeyOk T k g (seqM a b st).2.t.fns.toList := by
-  obtain ⟨-, h2, h3⟩ := hb _ ha.1
-  obtain ⟨g, hg⟩ := ha.2
-  exact ⟨h3, g, hg.mono (by show _ <+: (b (a st).2).2.t.fns.toList; rw [h2]; exact hoistS_prefix _ _)⟩
-
 /-- The key of `d`'s self call carries `d`'s name. -/
 theorem refKey_name (d : RefDef) : (refKey d).name = d.name := by
   unfold refKey callRefKey; split

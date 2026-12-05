@@ -333,19 +333,6 @@ theorem step_lift {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle} {s s'
     rw [Lin.step_fetch (s := lift st c s) (Bool.eq_false_iff.2 hw) hf hi hm]
     exact exec_lift st c he
 
-theorem run_lift {costModel : CostModel} {P : Lin.Prog} {oracle : Oracle} (st : List Act) (c : Nat) :
-    ∀ (n : Nat) (s s' : State), (Lin.sem costModel P).run oracle s n = some s' →
-      (Lin.sem costModel P).run oracle (lift st c s) n = some (lift st c s')
-  | 0, _, _, h => by cases h; rfl
-  | n + 1, s, s', h => by
-    rw [Sem.run_succ] at h ⊢
-    cases hs : Lin.step costModel P oracle s with
-    | none => simp [hs] at h
-    | some s₁ =>
-      simp only [hs, Option.bind_some] at h
-      simp only [step_lift st c hs, Option.bind_some]
-      exact run_lift st c n s₁ s' h
-
 /-! ## Stack accounting -/
 
 /-- The stack bounds of the functions of `P` whose first `I.length` functions are the imports

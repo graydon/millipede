@@ -60,13 +60,4 @@ theorem laws : isa.Laws where
       simp only [hm, Option.map_none, Option.map_some] at h <;> cases h
     exact push_rsp_ne s.regs
 
-/-- `call rel32` moves `rip` to its target. -/
-theorem callLaws : isa.CallLaws where
-  exec_call trap i n s s' t hc h := by
-    cases i <;> simp [isa] at hc
-    simp only [isa, exec] at h
-    cases hm : store64 s.mem (s.regs.gpr .rsp - 8) (s.regs.rip + UInt64.ofNat n) <;>
-      simp only [hm, Option.map_none, Option.map_some] at h <;> cases h
-    simpa [isa] using hc
-
 end Millipede.X64

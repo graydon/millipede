@@ -92,11 +92,6 @@ theorem initBlock_outside (fill : Fill) (heap : UInt64 → UInt8) (base : UInt64
     {a : UInt64} (h : own ≤ (a - base).toNat) : fill.initBlock heap base own a = heap a := by
   simp only [Fill.initBlock, show ¬ (a - base).toNat < own by omega, ↓reduceIte]
 
-/-- A heap with an empty block filled is the heap. -/
-theorem initBlock_zero (fill : Fill) (heap : UInt64 → UInt8) (base : UInt64) :
-    fill.initBlock heap base 0 = heap := by
-  funext a; simp [Fill.initBlock]
-
 /-! ## Activation blocks -/
 
 /-- An activation's block. This is data: the semantics places it, reads its base for `block`, and
@@ -193,32 +188,12 @@ theorem Blocks.reach_push (b : Blocks) (own : Nat) : (b.push own).reach = (b.pus
 /-- The outermost live block, which is the root's in every run. -/
 def Blocks.bottom (b : Blocks) : Block := b.saved.getLast?.getD b.cur
 
-/-- A callee with no data leaves the heap unchanged. -/
-theorem Blocks.enterHeap_zero (b : Blocks) (heap : UInt64 → UInt8) : b.enterHeap heap 0 = heap :=
-  initBlock_zero _ _ _
-
-/-- A call keeps the outermost block. -/
-@[simp] theorem Blocks.bottom_push (b : Blocks) (own : Nat) : (b.push own).bottom = b.bottom := by
-  cases h : b.saved <;> simp_all [Blocks.push, Blocks.bottom, List.getLast?_cons]
-
-/-- A return keeps the outermost block. -/
-@[simp] theorem Blocks.bottom_pop (b : Blocks) : b.pop.bottom = b.bottom := by
-  rcases b with ⟨o, n, c, _ | ⟨d, ds⟩, l⟩ <;> simp [Blocks.pop, Blocks.bottom, List.getLast?_cons]
-
 @[simp] theorem Blocks.oracle_push (b : Blocks) (own : Nat) : (b.push own).oracle = b.oracle := rfl
 
 @[simp] theorem Blocks.oracle_pop (b : Blocks) : b.pop.oracle = b.oracle := by
   unfold Blocks.pop; split <;> rfl
 
 @[simp] theorem Blocks.oracle_start (st : Start) : (Blocks.start st).oracle = st.oracle := rfl
-
-/-- The outermost block is live. -/
-theorem Blocks.bottom_mem_live (b : Blocks) : b.bottom ∈ b.live := by
-  rcases b with ⟨o, n, c, s, l⟩
-  simp only [Blocks.bottom, Blocks.live]
-  cases h : s.getLast? with
-  | none => simp
-  | some x => exact List.mem_cons_of_mem _ (List.mem_of_getLast? h)
 
 /-! ## Nested blocks
 

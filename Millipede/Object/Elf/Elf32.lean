@@ -367,8 +367,6 @@ theorem laws32 (c : Config32) {isa : Isa} (abi : Abi isa) : (format32 c abi).Law
 /-- Static ELF32 for 32-bit ARM Linux. -/
 def armLinux {isa : Isa} (abi : Abi isa) : Format isa abi := format32 Config32.armLinux abi
 
-theorem armLinux_laws {isa : Isa} (abi : Abi isa) : (armLinux abi).Laws := laws32 _ abi
-
 /-- Static ELF32 for i386 Linux. -/
 def i386Linux {isa : Isa} (abi : Abi isa) : Format isa abi := format32 Config32.i386Linux abi
 

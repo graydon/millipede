@@ -60,71 +60,9 @@ def impsAt (renumbering : Nat → Nat → Nat) (m : Nat) (P : Part) (imps : List
   fun G => ((List.range P.base).find? fun g => renumbering m g == G).bind fun g =>
     imps[g]?.map fun e => e.imp P.k
 
-/-- The export at a number of a module is what `impsAt` answers there. -/
-theorem impsAt_some {renumbering : Nat → Nat → Nat} {m : Nat} {P : Part} {imps : List Export}
-    {G : Nat} {im : Imp} (h : impsAt renumbering m P imps G = some im) :
-    ∃ g e, g < P.base ∧ renumbering m g = G ∧ imps[g]? = some e ∧ im = e.imp P.k := by
-  unfold impsAt at h
-  cases hf : (List.range P.base).find? (fun g => renumbering m g == G) with
-  | none => rw [hf] at h; cases h
-  | some g =>
-    rw [hf, Option.bind_some, Option.map_eq_some_iff] at h
-    obtain ⟨e, he, rfl⟩ := h
-    exact ⟨g, e, List.mem_range.1 (List.mem_of_find?_eq_some hf),
-      by simpa using List.find?_some hf, he, rfl⟩
-
 namespace Layout
 
 variable {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Nat → Nat → Nat}
-
-/-- Two imports of a module at one number are one export, because both are the export of the
-function at that number. -/
-theorem imp_unique (L : Layout ms Q renumbering) {m : Nat} {P : Part} {imps : List Export}
-    (hm : ms[m]? = some (P, imps)) {g₁ g₂ : Nat} {e₁ e₂ : Export} (h₁ : imps[g₁]? = some e₁)
-    (h₂ : imps[g₂]? = some e₂) (he : renumbering m g₁ = renumbering m g₂) : e₁ = e₂ := by
-  obtain ⟨m₁, P₁, imps₁, j₁, fn₁, -, hm₁, hj₁, -, rfl, hπ₁⟩ := L.imp m P imps hm g₁ e₁ h₁
-  obtain ⟨m₂, P₂, imps₂, j₂, fn₂, -, hm₂, hj₂, -, rfl, hπ₂⟩ := L.imp m P imps hm g₂ e₂ h₂
-  obtain ⟨rfl, rfl⟩ := L.inj _ _ _ _ _ _ _ _ hm₁ hm₂ (List.getElem?_eq_some_iff.1 hj₁).1
-    (List.getElem?_eq_some_iff.1 hj₂).1 (hπ₁.symm.trans (he.trans hπ₂))
-  rw [hm₁] at hm₂; cases hm₂
-  rw [hj₁] at hj₂; cases hj₂
-  rfl
-
-/-- The import of a module at the number of its import `g` is the contract of `g`, because the
-number of an import holds no function of the module. -/
-theorem impsAt_call (L : Layout ms Q renumbering) {t : Nat} {T : Part} {imps : List Export}
-    (ht : ms[t]? = some (T, imps)) (hI : imps.length = T.base) {g' : Nat} {im : Imp}
-    (hJ : impsAt renumbering t T imps (renumbering t g') = some im) : ∃ e, imps[g']? = some e ∧ im = e.imp T.k := by
-  obtain ⟨g₀, e, hg₀, hπ, he, rfl⟩ := impsAt_some hJ
-  have hg' : g' < T.base := by
-    rcases Nat.lt_or_ge g' T.base with h' | h'
-    · exact h'
-    · exact absurd hπ (L.sep t T imps ht g₀ g' hg₀ h')
-  obtain ⟨e', he'⟩ : ∃ e', imps[g']? = some e' :=
-    ⟨_, List.getElem?_eq_getElem (by rw [hI]; exact hg')⟩
-  obtain rfl := L.imp_unique ht he he' hπ
-  exact ⟨e, he', rfl⟩
-
-/-- The number of an import of a module holds its import. -/
-theorem impsAt_imp (L : Layout ms Q renumbering) {m : Nat} {P : Part} {imps : List Export}
-    (hm : ms[m]? = some (P, imps)) (hI : imps.length = P.base) {g : Nat} {e : Export}
-    (he : imps[g]? = some e) : impsAt renumbering m P imps (renumbering m g) = some (e.imp P.k) := by
-  have hg : g < P.base := hI ▸ (List.getElem?_eq_some_iff.1 he).1
-  obtain ⟨g₀, hf⟩ : ∃ g₀, (List.range P.base).find? (fun x => renumbering m x == renumbering m g) = some g₀ :=
-    Option.isSome_iff_exists.1 (List.find?_isSome.2 ⟨g, List.mem_range.2 hg, by simp⟩)
-  have hg₀ : g₀ < P.base := List.mem_range.1 (List.mem_of_find?_eq_some hf)
-  obtain ⟨e₀, he₀⟩ : ∃ e₀, imps[g₀]? = some e₀ := ⟨_, List.getElem?_eq_getElem (by omega)⟩
-  rw [L.imp_unique hm he₀ he (by simpa using List.find?_some hf)] at he₀
-  simp [impsAt, hf, he₀]
-
-/-- The number of a function of a module holds no import. -/
-theorem impsAt_own (L : Layout ms Q renumbering) {m : Nat} {P : Part} {imps : List Export}
-    (hm : ms[m]? = some (P, imps)) {g : Nat} (hg : P.base ≤ g) :
-    impsAt renumbering m P imps (renumbering m g) = none := by
-  have : (List.range P.base).find? (fun x => renumbering m x == renumbering m g) = none :=
-    List.find?_eq_none.2 fun x hx => by
-      simpa using L.sep m P imps hm x g (List.mem_range.1 hx) hg
-  simp [impsAt, this]
 
 end Layout
 
@@ -514,23 +452,5 @@ theorem linkMods_outs (parts : List Part) : (linkMods parts).map (·.1.out) = ou
   intro i
   simp only [List.getElem?_map, linkMods_get, outsOf, Option.map_map]
   rfl
-
-/-- Every module but the last of a link of modules compiled one at a time meets `LinkMod.Ok`, when
-the modules are compiled under one set of options, their signatures agree, each import names an
-export of a module before it, and every module but the last holds no entry function and has open
-calls that return. -/
-theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ parts, P.Compiled)
-    (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts)
-    (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
-    (ht : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length → P.s.top = none) :
-    ∀ m x, (linkMods parts)[m]? = some x → m + 1 < (linkMods parts).length → x.Ok := by
-  intro m x hx hlast
-  have hshape := linkMods_shape C ho hag hres ht hx
-  rw [linkMods_get] at hx
-  obtain ⟨P, hP, rfl⟩ := Option.map_eq_some_iff.1 hx
-  have hlen : (linkMods parts).length = parts.length := by simp [linkMods]
-  rw [hlen] at hlast
-  exact ⟨C P (List.mem_of_getElem? hP), ht m P hP hlast, by simp, hshape⟩
 
 end Millipede.Comp.X64

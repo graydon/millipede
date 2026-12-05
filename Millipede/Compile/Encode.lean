@@ -402,19 +402,6 @@ theorem decFn_encFn (fn : Tab.Fn) (r : List UInt8) : decFn (encFn fn r) = .ok (f
   simp [decFn, encFn, Dec.bind, decStr_encStr, decNat_encNat, decTop_encTop,
     decList_encList _ (fun x _ r => decOperand_encOperand x r), Dec.pure]
 
-/-- A program in table form: its functions, its main statement and its main frame's size. -/
-def encTab (tp : Tab.Prog) (r : List UInt8) : List UInt8 :=
-  encList encFn tp.funs (encTop tp.main (encNat tp.frame r))
-
-/-- Reads a program in table form. -/
-def decTab : Dec Tab.Prog :=
-  Dec.bind (decList decFn) fun funs => Dec.bind decTop fun main => Dec.bind decNat fun frame =>
-  Dec.pure { funs, main, frame }
-
-theorem decTab_encTab (tp : Tab.Prog) (r : List UInt8) : decTab (encTab tp r) = .ok (tp, r) := by
-  simp [decTab, encTab, Dec.bind, decList_encList _ (fun x _ r => decFn_encFn x r), decTop_encTop,
-    decNat_encNat, Dec.pure]
-
 /-! ## C functions
 
 A unit records the C functions its program calls with the cost and stack each declares, which the

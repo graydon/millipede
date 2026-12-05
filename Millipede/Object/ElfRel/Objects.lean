@@ -35,9 +35,4 @@ structure SysObject where
   entry : String
   stack : Nat
 
-/-- The object file for the system linker of an object with its linker settings. -/
-def SysObject.ofLink (r : Obj × Link.Config) : Except String SysObject := do
-  let bytes ← ElfRel.writeByteArray ElfRel.x64 r.1
-  pure ⟨bytes, r.2.entry, r.2.stackSize⟩
-
 end Millipede.Compile

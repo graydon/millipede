@@ -47,13 +47,6 @@ theorem exec_store_word {trap : State → Option State} {s : State} {lo N j q : 
   · subst i; exact hv
   · exact hrest i hi ‹_›
 
-/-- The address of word `x` of a callee frame of `G` words, relative to the caller's `rsp` at
-word `j`, is stack word `j - 1 - G + x`. -/
-theorem calleeMem_addr {lo j G x : Nat} (hG : 8 * (G + 1) ≤ 2 ^ 31) (hjG : G + 1 ≤ j) (hx : x < G) :
-    wa lo j + sext32 (0 - UInt32.ofNat (8 * (G - x) + 8)) = wa lo (j - 1 - G + x) := by
-  rw [show 8 * (G - x) + 8 = 8 * (G - x + 1) by omega, below_addr (by omega) (by omega) (by omega)]
-  congr 1; omega
-
 /-- Loading `[rsp + d]` into `r`, with `rsp` at stack word `j` and the address at word `q`,
 sets `r` to word `q`. -/
 theorem exec_load_word {trap : State → Option State} {s : State} {lo N j q : Nat} {d : UInt32}

@@ -101,9 +101,6 @@ theorem argsZero_of_zerosOk {zs : List (List Nat)} {P : Prog} (h : zerosOk P zs 
 def zeroPre (ok : Bool) (zs : List (List Nat)) (i : Nat) (fn : Lin.Fn) : List Instr :=
   if ok then ((zs.getD i []).filter (· < fn.frame)).map zeroIns else []
 
-@[simp] theorem zeroPre_nil (ok : Bool) (i : Nat) (fn : Lin.Fn) : zeroPre ok [] i fn = [] := by
-  cases ok <;> simp [zeroPre]
-
 /-- The instructions put at the entry of function `i` of `P`, which is `fn`: the zeros of
 `zeroPre`, then a copy of each slot of `cp i` inside the frame. `main` gets none of them when it
 starts with a conditional jump. The pass passes `zerosOk P zs` as `ok`, computed once. -/

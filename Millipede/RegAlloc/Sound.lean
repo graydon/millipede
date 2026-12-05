@@ -48,14 +48,6 @@ theorem opsOk_eval {M : LocMap} {f g : Frame} (hA : Agree M f g) :
   | [], _ :: _, h => by simp [opsOk] at h
   | _ :: _, [], h => by simp [opsOk] at h
 
-theorem opsOk_length {M : LocMap} :
-    ∀ {os os' : List Operand}, opsOk M os os' = true → os'.length = os.length
-  | [], [], _ => rfl
-  | _ :: _, _ :: _, h => by
-    simp only [opsOk, Bool.and_eq_true] at h; simp [opsOk_length h.2]
-  | [], _ :: _, h => by simp [opsOk] at h
-  | _ :: _, [], h => by simp [opsOk] at h
-
 /-! ## Extern calls -/
 
 section Ext

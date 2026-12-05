@@ -36,15 +36,6 @@ theorem footL_false {lo N : Nat} {wr : List (UInt64 × Nat)} {a : UInt64}
   simp only [footL, footW, Bool.or_eq_false_iff, decide_eq_false_iff_not, List.any_eq_false]
   exact ⟨hw, fun r hr' h => hr r hr' (show (a - r.1).toNat < r.2 from of_decide_eq_true h)⟩
 
-/-- Every byte of a writable lent range is in the footprint. -/
-theorem footL_wr {lo N : Nat} {wr : List (UInt64 × Nat)} {r : UInt64 × Nat} (hr : r ∈ wr) {t : Nat}
-    (ht : t < r.2) (hn : r.1.toNat + r.2 ≤ 2 ^ 64) : footL lo N wr (r.1 + UInt64.ofNat t) = true := by
-  simp only [footL, Bool.or_eq_true, List.any_eq_true, decide_eq_true_eq]
-  refine Or.inr ⟨r, hr, ?_⟩
-  rw [show r.1 + UInt64.ofNat t - r.1 = UInt64.ofNat t by
-    first | grind | simp, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
-  exact ht
-
 /-- A machine run from a memory with write permission kept only on the footprint keeps every byte
 outside the footprint, because a run stores only where memory is writable. -/
 theorem keep_of_footL {oracle : Oracle} {lo N : Nat} {wr : List (UInt64 × Nat)} {m₀ : State}

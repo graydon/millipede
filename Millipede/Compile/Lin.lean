@@ -138,17 +138,9 @@ def Prog.mainData (P : Prog) : Nat := (P.funs[P.main]?.map (·.data)).getD 0
 def inDataN (first : UInt64) (size : Nat) (a : UInt64) (n : Nat) : Bool :=
   decide (first.toNat ≤ a.toNat ∧ a.toNat + n ≤ first.toNat + size)
 
-/-- An access of width `w` at address `a` lies in the `size` bytes from `first`. -/
-def inData (first : UInt64) (size : Nat) (a : UInt64) (w : Flat.Width) : Bool := inDataN first size a w.bytes
-
 /-- The `n` bytes from address `a` lie in one reachable block. -/
 def _root_.Millipede.Blocks.holds (b : Blocks) (a : UInt64) (n : Nat) : Bool :=
   b.reach.any fun blk => inDataN blk.base blk.size a n
-
-/-- An access inside the outermost block, the root's, is allowed. -/
-theorem _root_.Millipede.Blocks.holds_of_bottom {b : Blocks} {a : UInt64} {n : Nat}
-    (h : inDataN b.bottom.base b.bottom.size a n = true) : b.holds a n = true :=
-  List.any_eq_true.mpr ⟨_, b.mem_reach_of_live b.bottom_mem_live, h⟩
 
 /-- The memory buffers of an extern call each lie in one reachable block, in frame `fr`. -/
 def extMemOk (b : Blocks) (fr : Frame) : List ExtArg → Bool

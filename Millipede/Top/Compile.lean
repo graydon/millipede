@@ -213,10 +213,6 @@ def Compile.x64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
 def Compile.guarded {ε α : Type} (chk : Except ε Unit) (x : Except ε α) : Except ε α :=
   chk.bind fun _ => x
 
-theorem Compile.guarded_ok {ε α : Type} {chk : Except ε Unit} {x : Except ε α} {a : α}
-    (h : Compile.guarded chk x = .ok a) : x = .ok a := by
-  cases chk <;> simp_all [Compile.guarded, Except.bind]
-
 @[simp] theorem Compile.x64Cls_k (o : Compile.Options) (c : Nat) :
     (Compile.x64Cls o c).k = Compile.x64K o := rfl
 

@@ -395,16 +395,6 @@ def BlockOk (m : Memory) (h : Heap) (base : UInt64) (n : Nat) : Prop :=
   ∀ t, t < n → m.readable (base + UInt64.ofNat t) = true ∧ m.writable (base + UInt64.ofNat t) = true ∧
     m.bytes (base + UInt64.ofNat t) = h (base + UInt64.ofNat t)
 
-/-- An address in a range `[b, b + n)` that does not wrap is below `b + n`. -/
-theorem inRange_lt {b y : UInt64} {n : Nat} (_hb : b.toNat + n ≤ 2 ^ 64) (h : Memory.InRange b n y) :
-    y.toNat < b.toNat + n := by
-  simp only [Memory.InRange, UInt64.toNat_sub] at h
-  have := y.toNat_lt; have := b.toNat_lt
-  by_cases hyb : b.toNat ≤ y.toNat
-  · rw [show 2 ^ 64 - b.toNat + y.toNat = 2 ^ 64 + (y.toNat - b.toNat) by omega,
-      Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)] at h; omega
-  · rw [Nat.mod_eq_of_lt (by omega)] at h; omega
-
 /-- An in-bounds read of a related block gives Lin's bytes at the same addresses. -/
 theorem read_data {D : UInt64} {M : Nat} {m : Memory} {h : Heap} (hR : BlockOk m h D M)
     (hM : M < 2 ^ 64) : ∀ (n : Nat) (a : UInt64), a.toNat + n ≤ M →

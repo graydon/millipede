@@ -224,10 +224,6 @@ theorem globName_fnSym {srcs : List Src} {outs : List Out} {G : Nat} {sg : Sig}
     (h : (outs.flatMap (·.exports))[G]? = some sg) : globName srcs outs (Sel.fnSym G) = sg.name := by
   simp [globName, h]
 
-@[simp] theorem globName_memSym (srcs : List Src) (outs : List Out) :
-    globName srcs outs Sel.memSym = Sel.memSym := by
-  simp [globName]
-
 section
 variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {pss : List Passes}
 

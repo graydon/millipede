@@ -39,13 +39,6 @@ variable {trap : State → Option State} {s : State} {n : Nat}
     some (s.goto (s.regs.setZ d (movVal op sf (s.regs.getZ d) imm hw)) (s.regs.pc + 4)) := by
   simp [exec, h]
 
-@[simp] theorem exec_addReg (h : s.regs.pc % 4 = 0) (sf sub setf : Bool) (d a b : Reg) :
-    exec trap (.addReg sf sub setf d a b) n s =
-    some (s.goto (if setf then { s.regs.setZ d (addSub sf sub (s.regs.getZ a) (s.regs.getZ b)).1 with
-        flags := (addSub sf sub (s.regs.getZ a) (s.regs.getZ b)).2 }
-      else s.regs.setZ d (addSub sf sub (s.regs.getZ a) (s.regs.getZ b)).1) (s.regs.pc + 4)) := by
-  simp [exec, h]
-
 @[simp] theorem exec_addImm (h : s.regs.pc % 4 = 0) (sf sub setf : Bool) (d a : Reg)
     (imm : BitVec 12) (sh : Bool) : exec trap (.addImm sf sub setf d a imm sh) n s =
     some (s.goto (if setf then { s.regs.setZ d (addSub sf sub (s.regs.x a)
@@ -68,23 +61,6 @@ theorem exec_b (h : s.regs.pc % 4 = 0) (imm : BitVec 26) :
     (hop : op ≠ .ands) : exec trap (.logReg op sf d a b) n s =
     some (s.goto (s.regs.setZ d (bin sf op.eval (s.regs.getZ a) (s.regs.getZ b))) (s.regs.pc + 4)) := by
   simp [exec, h, hop]
-
-@[simp] theorem exec_madd (h : s.regs.pc % 4 = 0) (sf sub : Bool) (d a b c : Reg) :
-    exec trap (.madd sf sub d a b c) n s =
-    some (s.goto (s.regs.setZ d (wid sf (if sub then s.regs.getZ c - s.regs.getZ a * s.regs.getZ b
-      else s.regs.getZ c + s.regs.getZ a * s.regs.getZ b))) (s.regs.pc + 4)) := by
-  simp [exec, h]
-
-@[simp] theorem exec_div (h : s.regs.pc % 4 = 0) (sf signed : Bool) (d a b : Reg) :
-    exec trap (.div sf signed d a b) n s =
-    some (s.goto (s.regs.setZ d (bin sf (fun _ x y => if signed then x.sdiv y else x / y)
-      (s.regs.getZ a) (s.regs.getZ b))) (s.regs.pc + 4)) := by
-  simp [exec, h]
-
-@[simp] theorem exec_shiftV (h : s.regs.pc % 4 = 0) (op : ShiftOp) (sf : Bool) (d a b : Reg) :
-    exec trap (.shiftV op sf d a b) n s =
-    some (s.goto (s.regs.setZ d (bin sf op.eval (s.regs.getZ a) (s.regs.getZ b))) (s.regs.pc + 4)) := by
-  simp [exec, h]
 
 @[simp] theorem exec_csel (h : s.regs.pc % 4 = 0) (op : CselOp) (sf : Bool) (d a b : Reg)
     (c : Cond) : exec trap (.csel op sf d a b c) n s =
@@ -124,16 +100,6 @@ theorem straight {oracle : Oracle} {i : Instr} (hv : i.valid = true) (hb : i.bra
   rw [ilen_valid hv] at h ⊢
   show s'.regs.pc = s.regs.pc + 4 ∧ s'.regs.x 31 = s.regs.x 31
   exact ⟨exec_pc (n := 4) hb h, exec_x (n := 4) ht h 31 hs⟩
-
-/-- The encoding of a list of plain instructions. -/
-theorem encodeAll_valid : ∀ (is : List Instr), (∀ i ∈ is, i.valid = true) →
-    Asm.encodeAll isa is = some (is.flatMap bytes)
-  | [], _ => rfl
-  | i :: is, h => by
-    simp only [Asm.encodeAll, List.flatMap_cons]
-    have hi := h i List.mem_cons_self
-    simp only [isa, hi, ite_true]
-    rw [encodeAll_valid is fun j hj => h j (List.mem_cons_of_mem _ hj)]
 
 theorem encodeAll_length : ∀ {is : List Instr} {code : List UInt8},
     Asm.encodeAll isa is = some code → code.length = 4 * is.length
@@ -709,11 +675,6 @@ theorem resolve_symAddr {refAddr : Asm.Ref → Option UInt64} {d : Reg} {sym : S
   · unfold SymReach; rw [hreach]; exact page_add_lo12 D
   · rw [show q + UInt64.ofNat 8 = q + UInt64.ofNat 4 + UInt64.ofNat 4 by rw [UInt64.add_assoc]; rfl]
     exact h₄
-
-@[simp] theorem exec_adr {s : State} (h : s.regs.pc % 4 = 0) {trap : State → Option State} {n : Nat}
-    (d : Reg) (imm : BitVec 21) : exec trap (.adr false d imm) n s =
-    some (s.goto (s.regs.setZ d (s.regs.pc + sext imm)) (s.regs.pc + 4)) := by
-  simp [exec, h]
 
 /-- Running `adrp` and `add :lo12:` leaves the symbol's address in `d`. -/
 theorem run_symAddr {t : State} (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0)

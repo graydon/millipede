@@ -133,13 +133,6 @@ theorem blocksOff_eq : ∀ (bs : List (List A.SInstr)) (l : Nat), l ≤ bs.lengt
     simp only [blocksOff, List.take_succ_cons, List.flatten_cons, seqSize_append]
     rw [blocksOff_eq bs l (by simp at h; omega)]
 
-theorem seqSize_take_append : ∀ (a b : List A.SInstr) (k : Nat),
-    seqSize A ((a ++ b).take (a.length + k)) = seqSize A a + seqSize A (b.take k)
-  | [], b, k => by simp [seqSize]
-  | i :: a, b, k => by
-    simp only [List.cons_append, List.length_cons, Nat.add_right_comm _ 1 k,
-      List.take_succ_cons, seqSize, seqSize_take_append a b k]; omega
-
 end
 
 /-! ## The laws of an assembler -/

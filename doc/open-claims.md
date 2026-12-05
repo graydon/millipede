@@ -387,6 +387,21 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   parameter has no realization. A result through memory needs `SigRetAt` to say that the returned word is
   the result address, which `addFnSig` returns. `&mut` parameters and slices need a function that writes
   the final values back in place, and `addFnSig` has no such convention, so it emits no exit stores.
+- `RootOpenRuns.Statement` — Millipede/Link/RootRunI.lean — that the open run of the entry function of a
+  root module built by the body-free build, before register allocation, runs the root's events within
+  `LibRootI.stepCost` and calls each import on its precondition, with imports that realize their
+  interfaces' meanings as hooks and extend the events. `rootRunsNamed` derives the root clause of
+  `ModuleSimI` from it, `ImpSigHook.Statement`, `BuildIFacts` and `BuildIStackFacts`. It needs facts of
+  the build that describe the entry function (the lowered `init` and `step` over the members'
+  signatures), and a Lin-level bridge from a member's code realizing its meaning (`OwnRealizes`) to the
+  hook that the lowering's simulation of an own call reads. `rootRunsNamed` also takes, as
+  `RootPartFacts`, two facts that `ModuleSimI`'s premises do not give: the word shape `ImpShape` of each
+  import (a module that imports a function taking a reference needs `ImpShapeI` siblings of the entry's
+  start), and that each machine import extends the events on every call that meets its precondition,
+  which `ImpIface` states only for calls that meet the interface. `RootRuns` itself omits two premises
+  that its proof needs: that the entry symbol names the module's entry function (`LinkFacts.entryName`
+  gives it, and without it the machine may start at another function), and that every member meets its
+  obligations (`OwnSafe`), which the export clause has and the root's calls of members need.
 - `BuildIStackFacts` — Millipede/Link/StackI.lean — the two facts of the body-free build's shape that
   its stack bounds read: the function a call of each member reaches, and that each own member's and
   the entry function's bound before the passes is within its count with each callee at its own bound.
@@ -631,6 +646,12 @@ The following duplication is kept on purpose, except the first item, which is to
   `Mod.driverSplitRef` once those proofs read the front through `Mod.driverSplitRefL_eq`.
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
+- The soundness of a whole program with C calls, `Comp.X64.ccallSound` with `cDrive`, `cRun`,
+  `cEnv` and their statements in Millipede/Link/CDriveProof.lean, CCallSound.lean and CEnv.lean,
+  and all of Millipede/Link/CReach.lean, has no user in the library or the tests, because only the
+  whole-program compiler cited it, and neither have `Comp.X64.link_sound` and `entrySound_whole` of
+  Millipede/Link/X64Link.lean, which state a whole program's link. Deleting them, which leaves the
+  parts that Millipede/Link/C/ uses, waits for the owner's confirmation.
 - `Comp.X64.drive` in Millipede/Link/CDriveProof.lean repeats the backend's driver behind
   `Sel.select_lower_sound` for x64 and a step relation. The backend's driver runs Lin's step,
   which is a function, and serves every ISA, so it cannot be derived from `drive`, and a driver

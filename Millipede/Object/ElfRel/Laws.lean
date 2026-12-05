@@ -99,12 +99,6 @@ theorem mkHdrs_append : ∀ (cur : Nat) (ns : List Nat) (A B : List Out), A.leng
       List.cons.injEq, true_and]
     exact mkHdrs_append _ ns A B (by simpa using h)
 
-theorem lay_append : ∀ (cur : Nat) (A B : List Out),
-    lay cur (A ++ B) = lay cur A ++ lay (layEnd cur A) B
-  | _, [], _ => by simp [lay, layEnd]
-  | cur, o :: A, B => by
-    simp [lay, layEnd, lay_append _ A B]
-
 /-! ### Names, runs and addends -/
 
 theorem not_mem_of_noNul {s : String} (h : noNul s = true) : (0 : UInt8) ∉ strBytes s := by

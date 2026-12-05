@@ -128,19 +128,6 @@ def imageStack (_t : Target) (b : ByteArray) : Option Nat :=
   (Elf.parse Elf.Config.x64Linux X64.linux.pageBits X64.linux.stackTop b.data.toList).map
     (·.stackSize)
 
-/-- The ledger's trusted statements about the C functions `cs`: each takes at most its declared
-cost and stack, and a function without one leaves the program's work or stack without a bound. -/
-def cLines (cs : List (String × CExt)) : List String :=
-  if cs.isEmpty then [] else
-  let names (f : CExt → Bool) := ", ".intercalate (cs.filter (f ·.2) |>.map (·.1))
-  ["- C functions (Millipede/Extern/CExt.lean): each C function listed with the externs takes at most its",
-   "  declared cost in instructions and at most its declared stack in bytes, counted from the stack pointer",
-   "  at the call with everything it calls included; the oracle gives its result and the bytes it writes."] ++
-  (if cs.all (·.2.cost.isSome) then []
-   else [s!"- Work unbounded: no declared cost for {names (·.cost.isNone)}."]) ++
-  (if cs.all (·.2.stack.isSome) then []
-   else [s!"- Stack unbounded: no declared stack for {names (·.stack.isNone)}."])
-
 /-- The ledger's line of extern symbols of the facts `f`: each C function with its declared cost
 and stack, and each other extern with the kernel cost `sys` declares for it. -/
 def externsText (f : Ledger.Facts) (sys : SysCost) : String :=

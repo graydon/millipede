@@ -290,24 +290,6 @@ theorem PassFacts.noBranch {T : Tgt} {o : Compile.Options} {sigs : Nat → Optio
   have := congrArg Prod.fst H.qf
   simpa [branchStep, hb] using this
 
-/-- From `n` facts, one for each number below `n`, a list of `n` witnesses. -/
-theorem exists_list {α : Type} (P : Nat → α → Prop) :
-    ∀ n, (∀ m, m < n → ∃ x, P m x) → ∃ l : List α, l.length = n ∧ ∀ m x, l[m]? = some x → P m x
-  | 0, _ => ⟨[], rfl, fun _ _ h => by simp at h⟩
-  | n + 1, h => by
-    obtain ⟨l, hl, hP⟩ := exists_list P n fun m hm => h m (by omega)
-    obtain ⟨x, hx⟩ := h n (by omega)
-    refine ⟨l ++ [x], by simp [hl], fun m y hy => ?_⟩
-    rw [List.getElem?_append] at hy
-    split at hy
-    · exact hP m y hy
-    · rename_i hm
-      have : m = n := by
-        have := (List.getElem?_eq_some_iff.1 hy).1
-        simp at this; omega
-      subst this
-      simp [hl] at hy; subst hy; exact hx
-
 end Millipede.Mod
 
 namespace Millipede.Mod
@@ -461,40 +443,6 @@ theorem expsOf_names {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cer
     have hj := (List.getElem?_eq_some_iff.1 h1).1
     simp [List.zip, List.getElem?_zipWith, h1, List.getElem?_eq_getElem (show j < ps.q.length by omega),
       List.getElem?_eq_getElem (show j < ps.p.length by omega)]
-
-theorem Run.of_compileAll {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out}
-    (hc : compileAll T o srcs = .ok outs) : ∃ pss, Run T o srcs outs pss := by
-  obtain ⟨hl, hm⟩ := compileAll_ok hc
-  have hrun : ∀ m, m < srcs.length → ∃ ps, ∀ s out, srcs[m]? = some s → outs[m]? = some out →
-      ModRun T o s out ps := by
-    intro m hlt
-    obtain ⟨s, hs⟩ : ∃ s, srcs[m]? = some s := ⟨_, List.getElem?_eq_getElem hlt⟩
-    obtain ⟨out, ho, hco⟩ := hm m s hs
-    obtain ⟨ps, hps⟩ := ModRun.of_compile hco
-    exact ⟨ps, fun s' out' hs' ho' => by
-      rw [hs] at hs'; rw [ho] at ho'; cases hs'; cases ho'; exact hps⟩
-  obtain ⟨pss, hpl, hpss⟩ := exists_list _ srcs.length hrun
-  have hO : Outs srcs outs := ⟨hl, fun m s out hs ho => by
-    obtain ⟨ps, hps⟩ : ∃ ps, pss[m]? = some ps :=
-      ⟨_, List.getElem?_eq_getElem (by rw [hpl]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
-    have R := hpss m ps hps s out hs ho
-    have L := (PassFacts.of R.passes).lengths
-    rw [R.exports.choose_spec, expsOf_names L.2.1 L.2.2.1]⟩
-  refine ⟨pss, hO, hpl, fun m s out ps hs ho hp => hpss m ps hp s out hs ho,
-    fun m s out g sg hs ho hg => ?_⟩
-  obtain ⟨out', ho', hco⟩ := hm m s hs
-  rw [ho] at ho'; cases ho'
-  obtain ⟨imps, ps, hi, -, rfl, -, -, -, -, -, -⟩ := compile_ok hco
-  obtain ⟨n, hn, hsig⟩ := importSigs_get hi hg
-  have hA := hO.agree m (by have := (List.getElem?_eq_some_iff.1 hs).1; omega) n
-  rcases hA with ⟨-, h0⟩ | ⟨G, h1, h2, h3⟩
-  · rw [h0] at hsig; cases hsig
-  · have hat : atM srcs m s g = G := by
-      have hgl := (List.getElem?_eq_some_iff.1 hn).1
-      simp only [atM, atOf, hgl, ↓reduceIte, List.getElem?_toArray, List.getElem?_map, hn,
-        Option.map_some, Option.getD_some, Std.HashMap.getD_eq_getD_getElem?, h1]
-    rw [hat]
-    exact ⟨h2, by simp only at h3; rw [← h3, hsig]⟩
 
 end Millipede.Mod
 

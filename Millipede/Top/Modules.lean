@@ -129,15 +129,6 @@ def firstPadded (T : FnTable) (names : List String) (inMemory : Bool := false) :
   names.find? fun n =>
     ((resultDef T n).map fun f => (inMemory || f.body.wordRet) && !f.ret.data.shape.padFree).getD true
 
-/-- When no name of `names` is padded, `T` gives each one a result type, which has no padding
-when the function returns its result in words. -/
-theorem firstPadded_eq_none {T : FnTable} {names : List String} (h : firstPadded T names = none)
-    {n : String} (hn : n ∈ names) :
-    ∃ f, resultDef T n = some f ∧ (f.body.wordRet = true → f.ret.data.shape.padFree = true) := by
-  unfold firstPadded at h
-  have := List.find?_eq_none.mp h n hn
-  cases hr : resultDef T n <;> simp_all
-
 /-- Splits the lowered program `l`, named `prog`, into modules, where `modOf n` is the module of
 the function with table name `n` and `top` the module of the program, which holds the entry
 function. `T` defines the functions, which gives each module the names of its functions whose
@@ -274,21 +265,6 @@ def checkExportFrame (src : FnTable) (outs : List Out) : Except String Unit :=
   match frameExceeds src outs with
   | [] => pure ()
   | bad => throw s!"modules: the recorded stacks of {bad} do not hold the blocks of their source functions, which the modules that import them set up"
-
-/-- What a successful `checkExportFrame` gives: every export of `outs` other than the entry function
-has a source definition `f0` in `src` whose block fits in the export's recorded stack. -/
-theorem checkExportFrame_ok {src : FnTable} {outs : List Out}
-    (h : checkExportFrame src outs = .ok ()) : ∀ out ∈ outs, ∀ sg ∈ out.exports, sg.name ≠ entrySym →
-      ∃ f0, resultDef src sg.name = some f0 ∧ (Flat.callFrame f0.body).data ≤ sg.stack := by
-  intro out hout sg hsg hne
-  have hnil : frameExceeds src outs = [] := by
-    unfold checkExportFrame at h; split at h
-    · assumption
-    · cases h
-  have hn := List.flatMap_eq_nil_iff.mp hnil out hout
-  have hn' := List.filter_eq_nil_iff.mp (List.map_eq_nil_iff.mp hn) sg hsg
-  revert hn'
-  cases resultDef src sg.name <;> simp [hne]
 
 /-- The table names of the exports of the lowered program `l`, where `modOf n` is the module of the
 function with table name `n` and `top` the module of the program. An export is a function that a
@@ -900,32 +876,5 @@ def Mod.driverSplit (o : Compile.Options) (modOf : String → String) (top : Str
       Mod.openEntryCheck funs tab.funs.length idx cp.origOf s) do
     throw "modules: a module's functions do not renumber the program's with the added functions"
   pure srcs
-
-/-- Every function of a unit that a successful `Entry.split` gives has a source definition in the
-entry's program, or among `extras`, and an optimised definition in the program after the Core
-passes that meets what an importer assuming the source needs (`StackRefines`). -/
-theorem Entry.split_exportRefinesStack {e : Entry} {t : Target} {modOf : String → String}
-    {top : String} {extras : FnTable} {separate copies : Bool} {us : Mod.Units}
-    (h : e.split t modOf top extras separate copies = .ok us) :
-    ∀ s ∈ us.srcs, ∀ f ∈ s.fns, ∃ f0 fe,
-      Mod.resultDef (extras ++ Mod.coreDefs e.prog) f.name = some f0 ∧
-      Mod.resultDef (extras ++ Mod.coreDefs (e.optimized t).1) f.name = some fe ∧
-      Mod.StackRefines t.frameModel f0 fe := by
-  unfold Entry.split at h
-  -- the split ran the check on the units it returns
-  generalize e.optimized t = r at h ⊢
-  obtain ⟨q, lowered⟩ := r
-  cases hl : lowered with
-  | error err => simp [hl, Except.map, Except.bind] at h
-  | ok l =>
-    simp only [hl, Except.map, Except.bind] at h
-    split at h
-    · cases h
-    · split at h
-      · cases h
-      · rename_i srcs _ u hc
-        cases h
-        intro s hs f hf
-        exact Mod.checkExportStack_ok hc _ (List.mem_flatMap.mpr ⟨s, hs, List.mem_map_of_mem hf⟩)
 
 end Millipede

@@ -23,6 +23,8 @@ open Millipede.X64 (Reg Regs)
 
 /-! ## A call from outside the program -/
 
+/-! ## A call from outside the program -/
+
 /-- A function of the selected program entered by an outside caller from an `ExtEntry` state runs
 along its Lin run, rooted at its own block with the stack oracle of the machine run from the entry,
 to the end that `ExtEnd` describes, bytes outside the stack window included. This is

@@ -137,12 +137,6 @@ def Program.stackBytesT (T : FnTable) (p : Program) (frameModel : FrameModel) : 
   frameModel.frame (frameWords (max p.init.slotWords p.step.slotWords)) +
     FM.run (FM.bind2 max (p.init.stackBytesT frameModel T) (p.step.stackBytesT frameModel T))
 
-theorem Program.stackBytesT_eq {T : FnTable} {p : Program} (h : p.Coh T) (frameModel : FrameModel) :
-    p.stackBytesT T frameModel = p.stackBytes frameModel := by
-  simp only [Program.stackBytesT, Program.stackBytes,
-    FM.run_eq (FM.bind2_spec max (Exp.stackBytesT_spec frameModel T h.1 _ h.2.1)
-      (Exp.stackBytesT_spec frameModel T h.1 _ h.2.2))]
-
 /-- `Exp.ownStackBytes` with each callee of the table visited once. A callee's own data is a
 syntactic quantity of its body that enters no callee, so it is computed directly. -/
 def Exp.ownStackBytesT (frameModel : FrameModel) (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String Nat

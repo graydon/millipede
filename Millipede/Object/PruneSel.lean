@@ -277,10 +277,6 @@ theorem unrankSym_fn {keep : Nat → Bool} {N i : Nat} (hk : keep i = true) (hi 
     unrankSym keep N (Sel.fnSym (rank keep i)) = Sel.fnSym i := by
   simp [unrankSym, unrank_rank hk hi]
 
-theorem unrankSym_data {keep : Nat → Bool} {N i : Nat} (hk : keep i = true) (hi : i < N) (pc : Nat) :
-    unrankSym keep N (Sel.dataSym (rank keep i) pc) = Sel.dataSym i pc := by
-  simp [unrankSym, unrank_rank hk hi]
-
 /-! ## The selection of the pruned program -/
 
 /-- What the selection of the pruned program `P.keepOnly keep` gives, against the selection `A` of
@@ -298,10 +294,6 @@ structure KeptSel {Ar : Asm.Arch} (ren : (String → String) → Ar.SInstr → A
 def SymAgree (keep : Nat → Bool) (N : Nat) (symRen symRen' : String → String) : Prop :=
   (∀ i, keep i = true → i < N → symRen' (Sel.fnSym (rank keep i)) = symRen (Sel.fnSym i) ∧
     ∀ pc, symRen' (Sel.dataSym (rank keep i) pc) = symRen (Sel.dataSym i pc))
-
-theorem symAgree_unrank (keep : Nat → Bool) (N : Nat) (symRen : String → String) :
-    SymAgree keep N symRen (symRen ∘ unrankSym keep N) :=
-  fun _ hk hi => ⟨by simp [unrankSym_fn hk hi], fun pc => by simp [unrankSym_data hk hi]⟩
 
 /-- The selection of the pruned program, from the selection of each kept function. -/
 theorem sel_keepOnly {Ar : Asm.Arch} {D D' : Sel.Selector Ar} {ren : (String → String) → Ar.SInstr → Ar.SInstr}

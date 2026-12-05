@@ -395,14 +395,6 @@ theorem slotW_addr {lo j x c : Nat} (hx : 8 * (x - c) < 2 ^ 31) (hc : c ≤ x) :
     wa lo j + sext32 (UInt32.ofNat (8 * (x - c))) = wa lo (j + x - c) := by
   rw [slot_addr hx, show j + (x - c) = j + x - c by omega]
 
-/-- `[rsp - n]` is stack word `j - n/8`. -/
-theorem below_addr {lo j k : Nat} (hk : 0 < k) (hk' : 8 * k ≤ 2 ^ 31) (hj : k ≤ j) :
-    wa lo j + sext32 (0 - UInt32.ofNat (8 * k)) = wa lo (j - k) := by
-  rw [sext32_neg (by omega) hk']
-  apply UInt64.toNat_inj.mp
-  simp only [wa, UInt64.toNat_add, UInt64.toNat_sub, UInt64.toNat_ofNat', UInt64.toNat_zero]
-  omega
-
 variable {P : Lin.Prog}
 
 /-! ## Where the code is -/
@@ -595,9 +587,6 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) (bt : Sel.Bottom := .mai
 
 theorem conv_botKeep {k c lo j : Nat} {m : Memory} {fn : Lin.Fn} {regs : Nat → UInt64} :
     (conv k c mb pl bt lf).botKeep lo m j fn regs = (word m lo (j + abiW k c fn) = regs maxK) := rfl
-
-theorem conv_tailOut {k c lo j : Nat} {m : Memory} {fn : Lin.Fn} {r : Regs} :
-    (conv k c mb pl bt lf).tailOut lo m j fn r = (r.gpr .rbp = word m lo (j + abiW k c fn)) := rfl
 
 @[simp] theorem conv_next {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl bt lf).next fn = abiW k c fn + 2 := rfl
 

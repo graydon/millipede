@@ -130,16 +130,6 @@ def _root_.Millipede.RArgs.Full {varTypes : List Ty} (S : List SI) (env : Env va
   | _, _, .own _ as => as.Full S env
   | _, _, .shr (t := t) p as | _, _, .mut (t := t) p as => (p.argSI S env).sz t = t.size ∧ as.Full S env
 
-/-- Arguments whose parameters have no type laid out as cells view their whole referents. -/
-theorem _root_.Millipede.RArgs.whole_of_noSlots {varTypes : List Ty} (S : List SI) (env : Env varTypes) :
-    ∀ {ps os : List Ty} (args : RArgs varTypes ps os),
-      (∀ t ∈ ps, ∀ cnt sh, t.data.shape ≠ .slots cnt sh) → args.Whole S env
-  | _, _, .nil, _ => trivial
-  | _, _, .own _ as, h => as.whole_of_noSlots S env fun t ht => h t (List.mem_cons_of_mem _ ht)
-  | _, _, .shr _ as, h | _, _, .mut _ as, h =>
-    ⟨fun ⟨cnt, sh, hs⟩ => absurd hs (h _ List.mem_cons_self cnt sh),
-      as.whole_of_noSlots S env fun t ht => h t (List.mem_cons_of_mem _ ht)⟩
-
 /-- An argument place that views the whole of its type (`Place.viewsAll`) has storage of all the
 type's bytes when the type is laid out as cells: such a place is a slice `a[0..n]` of an array of
 `n` elements, whose extent `n · size` is the view type's size, or a place with no extent. -/
@@ -500,8 +490,7 @@ def RefHookSoundW (run : RunSetting) {ps os : List Ty} {r : Ty} (body : Exp [] p
 
 /-- A hook that answers at the call sites whose arguments view their whole referents answers for a
 call with arguments `args` of its modes that view their whole referents in every run, which
-`RArgs.whole_of_views` gives from `RArgs.wholeViews` and `RArgs.whole_of_noSlots` when no parameter
-has a type laid out as cells. -/
+`RArgs.whole_of_views` gives from `RArgs.wholeViews`. -/
 theorem RefHookSoundW.at {run : RunSetting} {varTypes ps os : List Ty} {r : Ty}
     {body : Exp [] ps (.pair r (.tup os))} {modes : RModes ps os} {hk : CallHook}
     (h : RefHookSoundW run body modes hk) {args : RArgs varTypes ps os} (hm : args.rmodes = modes)

@@ -31,18 +31,6 @@ noncomputable def availOf : List Export → List Part → List Export
   | avail, [] => avail
   | avail, P :: ps => availOf (avail ++ (moduleOf P (P.out.imports.map (resolve avail))).exps) ps
 
-/-- A module whose imports are among the contracts available after resolving compiled modules
-comes after them in link order. -/
-theorem ordered_append : ∀ (avail : List Export) (ps : List Part)
-    (N : Module), Resolves avail ps →
-    (∀ e ∈ N.imps, e ∈ availOf avail ps) → Ordered avail (modulesOf avail ps ++ [N])
-  | avail, [], N, _, h => ⟨h, trivial⟩
-  | avail, P :: ps, N, ⟨hi, hr⟩, h => by
-    refine ⟨fun e he => ?_, ordered_append _ ps N hr h⟩
-    simp only [moduleOf, List.mem_map] at he
-    obtain ⟨sg, hsg, rfl⟩ := he
-    exact (resolve_mem (hi sg hsg)).1
-
 /-- Every contract available after compiled modules among `all` is an export of one of them, when
 the contracts available before are, when the modules are compiled under one set of options, their
 imports resolve and their signatures agree as the linker checks. -/

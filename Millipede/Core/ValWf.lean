@@ -37,12 +37,6 @@ namespace Millipede
     Data.wf (x, y) ↔ Data.wf x ∧ Data.wf y := by
   show Data.wf x ∧ Data.wf y ∧ True ↔ _; simp
 
-@[simp] theorem Data.wf_none {α : Type} [Data α] : Data.wf (none : Option α) := by
-  show (∀ _, _ → _) ∧ (∀ _, _ → _) ∧ True; simp [Data.wf_unit]
-
-@[simp] theorem Data.wf_some {α : Type} [Data α] (x : α) : Data.wf (some x) ↔ Data.wf x := by
-  show (∀ _, _ → _) ∧ (∀ _, _ → _) ∧ True ↔ _; simp
-
 @[simp] theorem Data.wf_ok {ε α : Type} [Data ε] [Data α] (a : α) :
     Data.wf (Except.ok a : Except ε α) ↔ Data.wf a := Iff.rfl
 
