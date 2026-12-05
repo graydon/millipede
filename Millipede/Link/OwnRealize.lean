@@ -15,7 +15,8 @@ member's body calls only the members after it in the library, so the claim for e
 follows by induction over the library from one step, `OwnStep.Statement`: the function of a member
 realizes its member when the functions of the members after it do. The step is open. This file
 proves the induction and the callee's side of the step for a function whose body computes its
-result into the slots that the convention returns.
+result into the slots that the convention returns. An own call is reasoned about as an import call,
+so the step is reached through the units of Link/OwnUnit.lean.
 
 Theorem map:
 - `FLib.body_callee_idx`: a member's body calls only members after it, by `FRen.get_weaken`.
@@ -84,14 +85,13 @@ def MemberRealizes (m : ModSrcI) (P : Part) (L : BuildILayout m.ownSigs)
 /-- One step of the induction over a module's library: in a module built by the body-free build,
 whose imports before allocation realize their meanings and whose library is safe, the function of
 a member with a body realizes the member when the function of every member after it does. The
-members after it are the only members its body calls (`FLib.body_callee_idx`). It is open: its
-proof needs, beside `fnSigWord_sim`, the callee's side for a result computed in memory, loaded into
-slots or returned through memory (`sretM`), the lift of the open Flat run to the Lin call, and a
-simulation of an own call that runs the callee's code. A hook gives an outcome that depends only on
-the argument words, the memory and the world, but the memory after the callee's code depends on
-where the callee's block is placed, so an own call cannot run as a hook in `lowerM_soundR`. The
-step also needs `SigFnRealizes` to assume well-formed arguments, since `OwnSafe` gives a member's
-safety only at a well-formed environment. -/
+members after it are the only members its body calls (`FLib.body_callee_idx`). It is open. An own
+call is lowered by the callee's signature and reasoned about as a call of an import, by a hook that
+realizes the callee's meaning, so the step follows the units of Link/OwnUnit.lean: the member's
+function realizes its member when each later member is such a hook (`OwnUnit.Statement`), and the
+units compose at the machine, where a callee's contract does not depend on where its block is placed
+(`OwnCompose.Statement`). The step also needs `SigFnRealizes` to assume well-formed arguments, since
+`OwnSafe` gives a member's safety only at a well-formed environment. -/
 def OwnStep.Statement : Prop :=
   ∀ (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
     (L : BuildILayout m.ownSigs), BuildIFacts o m sigs out P L →

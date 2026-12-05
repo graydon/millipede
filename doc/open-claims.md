@@ -368,13 +368,19 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   called by signature, realizes its member's meaning within its body's steps (`SigFnRealizes`). It follows
   from `OwnStep.Statement` by `ownRealizes_of_step`.
 - `OwnStep.Statement` — Millipede/Link/OwnRealize.lean — that a member's compiled function realizes its
-  member when the functions of the members after it do. `fnSigWord_sim` proves the callee's side for a body that computes its result
-  into slots. Open are the callee's side for a result in memory (loaded into slots, or copied through
-  the result address by `sretM`), the lift from the open Flat run to the Lin call with `resolveOwn_step`,
-  and an own call that runs the callee's code: a hook's outcome depends only on the argument words,
-  memory and world, while the code's memory after the call depends on where its block is placed, so
-  `lowerM_soundR` cannot run an own call as a hook. `SigFnRealizes` must also assume well-formed
-  arguments, because `OwnSafe` gives safety only at a well-formed environment.
+  member when the functions of the members after it do. `fnSigWord_sim` and `fnSigMem_sim`
+  (Millipede/Link/OwnRealizeMem.lean) prove the callee's side for a result in slots and in memory. An own
+  call is reasoned about as an import call, so the step goes through `OwnUnit.Statement` and
+  `OwnCompose.Statement`. `SigFnRealizes` must also assume well-formed arguments, because `OwnSafe` gives
+  safety only at a well-formed environment.
+- `OwnUnit.Statement` — Millipede/Link/OwnUnit.lean — that a member's function realizes its member in the
+  open run whose map of imports holds the module's imports and a hook for each later member. Blocked on
+  the lift of the open Flat run to the Lin call with that map (`ImpsMatch`, `Lin.orel_run`), which
+  `unresolved_orun_linked` and `resolveOwn_ostep` (Millipede/Link/OwnImps.lean) prepare.
+- `OwnCompose.Statement` — Millipede/Link/OwnUnit.lean — that the units compose in library order at the
+  machine, each member's machine function meeting its contract once the later members' do, which gives
+  each member's `Imp` and every export's contract. Blocked on the machine step for one function
+  (`ExportMachine.Statement`) and on a machine contract for members that are not exported.
 - `ExportMachine.Statement` — Millipede/Link/ExportRealize.lean — that an export's function realizing its
   member before register allocation gives the machine export that meets the interface (`ExportRealizes`),
   through register allocation, selection and the object. `exportRealizes_of` composes the three statements

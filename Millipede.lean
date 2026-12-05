@@ -372,3 +372,6 @@ public import Millipede.Link.OpenRunsAt
 public import Millipede.Link.RootRunI
 public import Millipede.Top.ModFrontL
 public import Millipede.Link.BuildLFacts
+public import Millipede.Link.OwnRealizeMem
+public import Millipede.Link.OwnImps
+public import Millipede.Link.OwnUnit
