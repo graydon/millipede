@@ -13,11 +13,19 @@ The module `libI` exports `bump` of Tests/RefExport.lean, which adds 5 to the wo
 parameter refers to, and publishes an interface whose postcondition says so. The module `useI`
 imports `bump` by that interface alone. The two sources fit together (`linkSrc`): the import
 resolves to the export, and the export meets its interface, which `bump.close_eq` and the meaning
-of `bump.exp` give. With a postcondition of `x + 6` in place of `x + 5`, `bump_meets` and `use_bump`
-fail. At the link's meaning, then, `useI`'s import of `bump` leaves its referent
+of `bump.exp` give, and the export runs within the charge and stack that the interface declares,
+which are its body's static cost and stack bytes. With a postcondition of `x + 6` in place of
+`x + 5`, `bump_meets` and `use_bump` fail, and so does `bump_meets` with a declared charge one step
+short of the body's static cost. At the link's meaning, then, `useI`'s import of `bump` leaves its referent
 5 larger (`use_bump`), and a compiled part of `libI` that realizes its export gives `useI` a
 machine import that meets `bump`'s interface at that meaning (`use_bump_imp`). The interface hands
 the referent's final value back in place, at the address the caller lent, and returns no words.
+
+`useI` also holds a root that bumps its state through the import at every step, and the root meets
+`RootOfI` with the program `bumpProg`, which runs `bump`'s body in place of the call
+(`bumpRoot_of`): the root charges the call `bump`'s declared charge and stack, which are its body's.
+With a declared stack 8 bytes larger, the root's stack bound exceeds the program's and `bumpRoot_of`
+fails.
 
 A caller by interface may need the postcondition for its own obligations. `useBumpBody` divides by
 the change that `bump` makes to its referent, and it meets its obligations at every meaning of the
@@ -36,13 +44,17 @@ def bumpSig : FSig := ⟨[.u64], .pair .unit (.tup [.u64]), fun _ => True⟩
 def bumpPost : Env bumpSig.params → World → bumpSig.ret.carrier × World → Prop
   | .cons x .nil, w, r => r.2 = w ∧ r.1.2.1 = x + 5
 
-/-- The interface `libI` publishes for `bump`, with its `&mut` parameter passed by address. -/
+/-- The interface `libI` publishes for `bump`, with its `&mut` parameter passed by address. Its
+declared charge is the static cost of `bump`'s body, and its declared stack the bytes of one call
+of that body. -/
 def bumpDecl : IfaceDecl where
   name := "bump"
   fsig := bumpSig
   post := bumpPost
   conv := ⟨[.ref true], [8], RetWay.ofRef .unit, 0⟩
   decl := ⟨"Millipede.Tests.RefExport.bump", 0⟩
+  cost := some (.const (bump.lexp.cost Millipede.X64.costModel .nil (Hb.of true)))
+  stack := some (.const (Exp.callStack (s := bumpSig) x64Linux.frameModel .nil bump.lexp))
 
 /-- `bump`'s interface with the split of its Core result into no result and the final value. -/
 def bumpConv : IfaceConv := IfaceConv.ofRef bumpDecl rfl
@@ -59,14 +71,24 @@ def libI : ModSrcI where
   decls := []
   stubs := .nil
 
-/-- The module that imports `bump` by its interface alone. -/
+/-- A reactor step that bumps the root through the import of `bump` and returns a copy of the bumped
+value. The copy makes the step hand back its root the same way as `bumpProg`'s step, because
+`Exp.tailVar` sees through an inline call with reference arguments but not through a call by
+signature. -/
+def bumpStep : Exp [bumpSig] [.u64] .u64 :=
+  .callRef .here (.mut (.var .here) .nil) (.let_ (.atom (.var (.there .here))) (.atom (.var .here)))
+
+/-- The root of `useI`: it starts at 0, and each step bumps it by calling the import. -/
+def bumpRoot : LibRootI [bumpSig] := ⟨.u64, .atom (.lit 0), bumpStep⟩
+
+/-- The module that imports `bump` by its interface alone, with a root that calls it. -/
 def useI : ModSrcI where
   name := "use"
   imports := [bumpConv]
   ownSigs := IfaceConv.sigs [bumpConv]
   own := .nil
   exports := []
-  root := none
+  root := some bumpRoot
   cImports := []
   decls := []
   stubs := .cons (.val ((), (0, ()))) .nil
@@ -75,9 +97,12 @@ def useI : ModSrcI where
 theorem nil_eq (a : FEnv []) : a = .nil := by cases a; rfl
 
 /-- `libI`'s export of `bump` meets its interface. Its member means what `bump.exp` means, by
-`bump.close_eq`, and that meaning, which kernel reduction computes, meets the postcondition. -/
+`bump.close_eq`, and that meaning, which kernel reduction computes, meets the postcondition. Its
+body's run takes at most the body's static cost (`Exp.exec_steps_le`), which is the declared charge,
+and its stack bytes are the declared bytes. -/
 theorem bump_meets : ExportIfaceOk libI ⟨bumpConv, .here⟩ := by
   refine ExportIfaceOk.of_closed _ bump.exp (fun oracle calleeSems => ?_) (fun oracle env w _ => ?_)
+    ⟨_, rfl, fun oracle calleeSems _ env w _ => Nat.le_trans (Exp.exec_steps_le _ _ _ _ _) ?_⟩ ?_
   · -- the member is `bump.lexp` under the meaning of `bump.closure`'s no callees
     funext env w
     refine Eq.trans ?_ ((congrArg (fun e => e.denote oracle .nil env w) bump.close_eq).symm.trans
@@ -89,6 +114,8 @@ theorem bump_meets : ExportIfaceOk libI ⟨bumpConv, .here⟩ := by
       cases rest
       show bumpPost (.cons x .nil) w _
       simp only [bumpPost]; exact ⟨rfl, rfl⟩
+  · (simp [IfaceDecl.charge, IfaceDecl.callCost, IfaceDecl.ceil, bumpConv, bumpDecl, IfaceConv.ofRef, CostExp.evalArgs, CostExp.evalTop]; exact Nat.le_refl _)
+  · decide
 
 /-- The two modules fit together: `useI`'s import resolves to `libI`'s export, whose interface is
 the import's, and the export meets its interface. -/
@@ -99,7 +126,8 @@ theorem linkSrc : LinkSrcI [libI, useI] where
     | 1, _ =>
       simp only [List.getElem_cons_succ, List.getElem_cons_zero, useI, List.mem_singleton] at hx
       subst hx
-      exact ⟨0, by decide, ⟨bumpConv, .here⟩, List.mem_singleton_self _, IfaceDecl.Implies.refl _, rfl⟩
+      exact ⟨0, by decide, ⟨bumpConv, .here⟩, List.mem_singleton_self _, IfaceDecl.Implies.refl _, rfl, rfl,
+        Nat.le_refl _⟩
   meets m hm e he := by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
     rcases hm with rfl | rfl
@@ -122,8 +150,7 @@ hold `P`'s exports. This is the per-import step of the link, from `LinkMeaning.i
 theorem use_bump_imp (P : Part) (libImps imps : List Export)
     (hR : ExportRealizes P libImps bumpConv fun oracle => (libI.own.sem oracle .nil).get .here)
     (hsub : ∀ ex ∈ (moduleOf P libImps).exps, ex ∈ imps) (k : Nat) :
-    ∃ costs stacks : CostEnv (IfaceConv.sigs useI.imports),
-      ImpsIface k imps useI.imports (linkSems linkSrc 1 (by decide) ) costs stacks := by
+    ImpsIface k imps useI.imports (linkSems linkSrc 1 (by decide)) := by
   refine LinkMeaning.impsIface (linkSems_meaning linkSrc) 1 (by decide) (fun _ _ => P) (fun _ => libImps)
     (fun j hj e he => ?_) imps (fun j hj => ?_) k
   · obtain rfl : j = 0 := by omega
@@ -160,5 +187,60 @@ theorem useBump_lsafe : MpDef.LSafe.Statement useBumpBody (fun _ => True) useI.p
     rw [h.2]
     rw [UInt64.add_comm, UInt64.add_sub_cancel]
     decide
+
+
+/-! ## A root that calls an import -/
+
+/-- The program that `useI`'s root is in the link: its step runs `bump`'s body in place of the call. -/
+def bumpProg : Program where
+  State := .u64
+  init := .atom (.lit 0)
+  step := .callRefB "bump" (fun _ => True) bump.lexp (.mut (.var .here) .nil)
+    (.let_ (.atom (.var (.there .here))) (.atom (.var .here)))
+
+/-- `bump`'s body leaves the world unchanged, which its postcondition says (`bump_meets`). -/
+theorem bump_world (oracle : Oracle) (env : Env bumpSig.params) (w : World) :
+    (bump.lexp.denote oracle .nil env w).2 = w := by
+  cases env with
+  | cons x rest =>
+    cases rest
+    exact (bump_meets.meets oracle .nil ⟨trivial, fun m => nomatch m⟩).post (.cons x .nil) w trivial |>.1
+
+/-- `bumpProg` never changes the world, because `bump`'s body does not. -/
+theorem bumpProg_world (oracle : Oracle) : ∀ n, (bumpProg.run oracle n).world = World.init
+  | 0 => rfl
+  | n + 1 => by
+    simp only [Program.run, bumpProg, Exp.denote, RunState.ofPair]
+    erw [bump_world]
+    exact bumpProg_world oracle n
+
+/-- `useI`'s root never changes the world at a meaning of `bump` that meets its postcondition. -/
+theorem bumpRoot_world (oracle : Oracle) (sems : FEnv [bumpSig]) (hM : sems.Meets useI.posts) :
+    ∀ n, (bumpRoot.run oracle sems n).world = World.init
+  | 0 => rfl
+  | n + 1 => by
+    -- the call leaves the world as it was, by `bump`'s postcondition
+    have h : ∀ (a : Env bumpSig.params) w, (sems.get .here a w).2 = w := fun a w => by
+      cases a with
+      | cons x rest => cases rest; exact (hM.2 .here (.cons x .nil) w trivial).1
+    simp only [LibRootI.run, bumpRoot, bumpStep, Exp.denote, RunState.ofPair]
+    erw [h]
+    exact bumpRoot_world oracle sems hM n
+
+/-- `useI`'s root, which calls `bump` by its interface, is `bumpProg` at every meaning of the link:
+both have no events, the root's step bound, which charges the call `bump`'s declared charge, is
+`bumpProg`'s, which charges `bump`'s body, and so is its stack bound. So the headline
+`modulesI_sound` applies to a root that calls an import. -/
+theorem bumpRoot_of : RootOfI [libI, useI] bumpProg where
+  last := ⟨1, by decide, bumpRoot, rfl, rfl, fun S _ hM => {
+    events := fun oracle => funext fun n => by
+      show (bumpProg.run oracle n).world.events = (bumpRoot.run oracle (S 1 _ oracle) n).world.events
+      rw [bumpProg_world, bumpRoot_world oracle _ (hM 1 (by decide) oracle)]
+    cost := fun k oracle => by
+      cases k <;> simp only [LibRootI.stepCost, Program.stepCost] <;> decide
+    stack := by decide }⟩
+  safe := fun oracle => ⟨trivial, fun n => by
+    refine ⟨by simp [RArgs.ok, Place.ok], trivial, fun env' w' _ => Exp.safe_of_total oracle _ (by decide) _ _,
+      Exp.safe_of_total oracle _ (by decide) _ _⟩⟩
 
 end Millipede.Tests.IfaceLink

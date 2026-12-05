@@ -2,6 +2,7 @@ module
 
 public import Millipede.Top.ModSrcI
 public import Millipede.Link.SrcConv
+public import Millipede.Core.StackSig
 
 @[expose] public section
 
@@ -14,6 +15,11 @@ that meets the interface's postcondition. `ImpIface` is what the proof asks of t
 import that a link puts in the callee's place: on every entry that the convention describes and that
 meets the interface's precondition, the import's precondition holds, its outcome is the member's
 result as the convention hands it back, and its cost and stack lie within given bounds.
+
+The bounds an interface declares are `CostExp`s over the call's arguments. The link charges a call
+the cost bound at its arguments under a ceiling, which is the bound at the largest arguments
+(`IfaceDecl.charge`), and counts for its stack the stack bound at the largest arguments
+(`IfaceDecl.stackCeil`). A bound that names no argument is its own ceiling.
 
 The convention of an interface hands a Core result back in two parts. A function with `&mut`
 parameters returns the pair of its declared result and the tuple of those parameters' final values,
@@ -29,6 +35,8 @@ than computed from a body.
   meets every interface the exporter's implies (`IfaceDecl.Implies`), with the meaning read through
   the equal types.
 - `ImpIface.mono`: larger bounds keep the contract.
+- `IfaceDecl.Implies.charge`: the exporter's declared charge is within the importer's, which with
+  `ImpIface.transport` carries an export's machine contract to its importer's declared bounds.
 - `ImpSrcC.toIface`: an import that meets the contract of a Core function's body (`ImpSrcC`) meets
   the contract of that function's interface with the body's meaning, when the interface has the
   function's types and convention and the function's obligations follow from its precondition.
@@ -100,6 +108,91 @@ namespace Millipede.Comp.X64
 
 open Millipede.Flat
 
+/-! ## The bounds an interface declares -/
+
+/-- A number above every magnitude of a value of type `t`: a scalar of `n` bytes denotes less than
+`256 ^ n`. -/
+def _root_.Millipede.Ty.magTop (t : Ty) : Nat := 256 ^ t.data.shape.size
+
+/-- A value's magnitude is at most its type's `magTop`. -/
+theorem _root_.Millipede.Ty.mag_le_magTop (t : Ty) (a : t.carrier) : t.mag a ≤ t.magTop := by
+  unfold Ty.mag Ty.magTop
+  split
+  · exact Nat.le_of_lt (by simpa using natOfBytes_lt (Data.encodeBytes a))
+  · exact Nat.zero_le _
+
+/-- The magnitude of parameter `i` is at most its type's `magTop`. -/
+theorem _root_.Millipede.Env.mag_le_magTop : {ps : List Ty} → (env : Env ps) → (i : Nat) →
+    env.mag i ≤ (ps.getD i .unit).magTop
+  | _, .nil, _ => Nat.zero_le _
+  | t :: _, .cons a _, 0 => t.mag_le_magTop a
+  | _ :: _, .cons _ env, i + 1 => env.mag_le_magTop i
+
+/-- The value of a bound at the largest arguments of types `ps`, each word at its type's `magTop`. -/
+def _root_.Millipede.CostExp.evalTop (ps : List Ty) : CostExp → Nat
+  | .const n => n
+  | .word i _ => (ps.getD i .unit).magTop
+  | .len j _ => Ty.cellsAt ps j
+  | .add a b => a.evalTop ps + b.evalTop ps
+  | .mul a b => a.evalTop ps * b.evalTop ps
+
+/-- A bound at any arguments is at most its value at the largest ones, because `add` and `mul` are
+monotone. -/
+theorem _root_.Millipede.CostExp.evalArgs_le_evalTop {ps : List Ty} (env : Env ps) :
+    (c : CostExp) → c.evalArgs env ≤ c.evalTop ps
+  | .const _ => Nat.le_refl _
+  | .word i _ => env.mag_le_magTop i
+  | .len _ _ => Nat.le_refl _
+  | .add a b => Nat.add_le_add (a.evalArgs_le_evalTop env) (b.evalArgs_le_evalTop env)
+  | .mul a b => Nat.mul_le_mul (a.evalArgs_le_evalTop env) (b.evalArgs_le_evalTop env)
+
+/-- The ceiling of an interface's cost bound, its value at the largest arguments, and 0 when the
+interface gives no bound. A bound written as a constant is its own ceiling. -/
+def _root_.Millipede.IfaceDecl.ceil (d : IfaceDecl) : Nat := (d.cost.map (·.evalTop d.fsig.params)).getD 0
+
+/-- The charge for one call that an interface declares: its cost bound at the arguments, under the
+bound's ceiling. -/
+def _root_.Millipede.IfaceDecl.charge (d : IfaceDecl) : CallCost d.fsig.params := d.callCost d.ceil
+
+/-- The stack bytes of one call that an interface declares, its stack bound at the largest
+arguments, and 0 when the interface gives no bound. -/
+def _root_.Millipede.IfaceDecl.stackCeil (d : IfaceDecl) : Nat := (d.stack.map (·.evalTop d.fsig.params)).getD 0
+
+/-- The declared charge at any arguments is at most its ceiling. -/
+theorem _root_.Millipede.IfaceDecl.charge_le_ceil (d : IfaceDecl) (env : Env d.fsig.params) :
+    d.charge.atArgs env ≤ d.charge.ceil := by
+  cases h : d.cost <;>
+    simp [IfaceDecl.charge, IfaceDecl.callCost, IfaceDecl.ceil, h, CostExp.evalArgs_le_evalTop]
+
+/-- The charges that interfaces `xs` declare, aligned with their signatures. -/
+def _root_.Millipede.IfaceConv.costs : (xs : List IfaceConv) → CostEnv (IfaceConv.sigs xs)
+  | [] => .nil
+  | x :: xs => .cons x.decl.charge (IfaceConv.costs xs)
+
+/-- The stack bytes per call that interfaces `xs` declare, aligned with their signatures. -/
+def _root_.Millipede.IfaceConv.stacks : (xs : List IfaceConv) → StackEnv (IfaceConv.sigs xs)
+  | [] => .nil
+  | x :: xs => .cons x.decl.stackCeil (IfaceConv.stacks xs)
+
+/-- The exporter's declared charge, at arguments read across from the importer's, is within the
+importer's declared charge, when the exporter's interface implies the importer's, the importer
+declares a cost bound and the arguments meet the importer's precondition. The exporter's bound is
+at most the importer's there (`IfaceDecl.Implies.cost`), and the importer's is at most its ceiling. -/
+theorem _root_.Millipede.IfaceDecl.Implies.charge {exp imp : IfaceDecl} (hI : exp.Implies imp)
+    (hc : imp.cost.isSome) (env : Env imp.fsig.params) (hr : imp.fsig.req env) :
+    min (exp.charge.atArgs (cast (congrArg Env hI.params.symm) env)) exp.charge.ceil ≤
+      min (imp.charge.atArgs env) imp.charge.ceil := by
+  have hle := hI.cost env hr
+  obtain ⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack⟩ := exp
+  obtain ⟨dname, ⟨dps, dret, dreq⟩, dpost, dconv, ddecl, dcost, dstack⟩ := imp
+  obtain ⟨-, hp, -, -, -, -, -, -⟩ := id hI
+  dsimp only at hp
+  subst hp
+  refine Nat.le_min.2 ⟨Nat.le_trans (Nat.min_le_left _ _) ?_, Nat.le_trans (Nat.min_le_left _ _) ?_⟩
+  all_goals cases gcost <;> cases dcost <;>
+    simp_all [CostExp.LeAt, IfaceDecl.charge, IfaceDecl.callCost, IfaceDecl.ceil, CostExp.evalArgs_le_evalTop]
+  all_goals exact Nat.le_trans hle (CostExp.evalArgs_le_evalTop _ _)
+
 /-- The outcome `out` of a call with parameter words `ws`, result address `rp` and memory `h` holds
 the Core result `r` under the convention `x`. The outcome's world is the result's world. When that
 world is running, the outcome holds the declared result, each `&mut` parameter holds its final value,
@@ -137,41 +230,50 @@ structure IfaceEntry (k : Nat) (x : IfaceConv) (ws : List UInt64) (rp : UInt64) 
   req : x.decl.fsig.req env
 
 /-- Import `im` of a module whose frames start at slot `k` meets the interface with convention `x`
-whose meaning is `sem`, within `cost` units of the open semantics' clock and `stack` bytes of stack:
-on every entry the interface's contract speaks of, the import's precondition holds, from a running
-world its outcome holds `sem`'s result under the convention, and it costs at most `cost`; and its
-stack is at most `stack`. This is proof-only evidence. -/
+whose meaning is `sem`, within the charge `charge` in units of the open semantics' clock and `stack`
+bytes of stack: on every entry the interface's contract speaks of, the import's precondition holds,
+from a running world its outcome holds `sem`'s result under the convention, and it costs at most the
+smaller of the charge at the entry's arguments and the charge's ceiling; and its stack is at most
+`stack`. This is proof-only evidence. -/
 structure ImpIface (k : Nat) (x : IfaceConv)
-    (sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) (cost stack : Nat)
-    (im : Imp) : Prop where
+    (sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) (charge : CallCost x.params)
+    (stack : Nat) (im : Imp) : Prop where
   /-- the import's precondition holds on every entry of the contract -/
   pre : ∀ oracle ws rp h w vs env, IfaceEntry k x ws rp h vs env → im.pre oracle vs h w
   /-- the import's outcome from a running entry holds the meaning's result -/
   core : ∀ oracle ws rp h w vs env, IfaceEntry k x ws rp h vs env → w.halted = false →
     IfaceAnswers x (sem oracle env w) (ws.take x.words) rp h (im.mean oracle vs h w)
-  /-- the import costs at most `cost` on every entry of the contract -/
-  cost : ∀ oracle ws rp h w vs env, IfaceEntry k x ws rp h vs env → im.cost oracle vs h w ≤ cost
+  /-- the import costs at most its charge at the arguments, under the ceiling, on every entry of the
+  contract -/
+  cost : ∀ oracle ws rp h w vs env, IfaceEntry k x ws rp h vs env →
+    im.cost oracle vs h w ≤ min (charge.atArgs env) charge.ceil
   /-- the import's stack is at most `stack` -/
   stack : im.stack ≤ stack
 
-/-- Larger bounds keep an import's contract. -/
+/-- Larger bounds keep an import's contract: a charge at least as large wherever the precondition
+holds, and a larger stack. -/
 theorem ImpIface.mono {k : Nat} {x : IfaceConv}
-    {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {cost stack cost' stack' : Nat}
-    {im : Imp} (h : ImpIface k x sem cost stack im) (hc : cost ≤ cost') (hs : stack ≤ stack') :
-    ImpIface k x sem cost' stack' im :=
-  ⟨h.pre, h.core, fun o ws rp hp w vs env he => Nat.le_trans (h.cost o ws rp hp w vs env he) hc,
+    {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {charge charge' : CallCost x.params}
+    {stack stack' : Nat} {im : Imp} (h : ImpIface k x sem charge stack im)
+    (hc : ∀ env, x.decl.fsig.req env → min (charge.atArgs env) charge.ceil ≤ min (charge'.atArgs env) charge'.ceil)
+    (hs : stack ≤ stack') : ImpIface k x sem charge' stack' im :=
+  ⟨h.pre, h.core, fun o ws rp hp w vs env he => Nat.le_trans (h.cost o ws rp hp w vs env he) (hc env he.req),
     Nat.le_trans h.stack hs⟩
 
 /-! ## Transport along `IfaceDecl.Implies` -/
 
 /-- An import that meets the exporter's interface meets the importer's interface `d` that it
-implies, with the meaning read through the equal types. The two interfaces have the same types and
+implies, with the meaning read through the equal types, within the importer's charge `charge'` and
+stack `stack'` when they cover the exporter's. The two interfaces have the same types and
 convention, so their entries and answers are the same, and the importer's precondition gives the
 exporter's. The proof substitutes the equal types and convention and then reads each field across. -/
 theorem ImpIface.transport {k : Nat} {x : IfaceConv} {d : IfaceDecl} (hI : x.decl.Implies d)
-    {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {cost stack : Nat}
-    {im : Imp} (h : ImpIface k x sem cost stack im) :
-    ImpIface k (x.transport d hI) (x.transportSem hI sem) cost stack im := by
+    {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {charge : CallCost x.params}
+    {stack : Nat} {im : Imp} (h : ImpIface k x sem charge stack im) {charge' : CallCost d.fsig.params}
+    {stack' : Nat}
+    (hcost : ∀ env, d.fsig.req env → min (charge.atArgs (cast (congrArg Env hI.params.symm) env)) charge.ceil ≤
+      min (charge'.atArgs env) charge'.ceil) (hs : stack ≤ stack') :
+    ImpIface k (x.transport d hI) (x.transportSem hI sem) charge' stack' im := by
   -- make the two interfaces' types and convention syntactically equal
   obtain ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack⟩, res, outs, split⟩ := x
   obtain ⟨dname, ⟨dps, dret, dreq⟩, dpost, dconv, ddecl, dcost, dstack⟩ := d
@@ -189,7 +291,8 @@ theorem ImpIface.transport {k : Nat} {x : IfaceConv} {d : IfaceDecl} (hI : x.dec
     fun o ws rp hp w vs env e hw => by
       have a := h.core o ws rp hp w vs env (entry ws rp hp vs env e) hw
       exact ⟨a.world, a.rets, a.writes, a.keeps⟩,
-    fun o ws rp hp w vs env e => h.cost o ws rp hp w vs env (entry ws rp hp vs env e), h.stack⟩
+    fun o ws rp hp w vs env e => Nat.le_trans (h.cost o ws rp hp w vs env (entry ws rp hp vs env e))
+      (hcost env e.req), Nat.le_trans h.stack hs⟩
 
 /-! ## The contract of a Core body as an interface's -/
 
@@ -212,8 +315,8 @@ theorem ImpSrcC.toIface {k : Nat} {x : ExportConv} {im : Imp} (h : ImpSrcC k x i
     {decl : Mod.Decl} {conv : SigConv} (hk : conv.kinds = x.src.kinds) (hr : conv.ret = x.way)
     {cost : Nat} (hcost : ∀ oracle (env : Env x.src.fn.params) w,
       (x.src.fn.body.exec oracle .nil Millipede.X64.costModel .nil (Hb.of !x.outs.isEmpty) env w).steps ≤ cost) :
-    ImpIface k (x.iface post decl conv) (fun oracle env w => x.src.fn.body.denote oracle .nil env w) cost
-      im.stack im := by
+    ImpIface k (x.iface post decl conv) (fun oracle env w => x.src.fn.body.denote oracle .nil env w)
+      (.const cost) im.stack im := by
   -- the interface's words, arguments and lent ranges are the export's
   have hw : (x.iface post decl conv).words = x.src.words := by
     simp only [IfaceConv.words, ExportConv.iface, IfaceConv.kinds, hk, ExportSrc.words]
@@ -235,7 +338,7 @@ theorem ImpSrcC.toIface {k : Nat} {x : ExportConv} {im : Imp} (h : ImpSrcC k x i
       hreq oracle env w e.req⟩
   refine ⟨fun oracle ws rp hp w vs env e => ?_, fun oracle ws rp hp w vs env e hwr => ?_,
     fun oracle ws rp hp w vs env e => Nat.le_trans (h.cost oracle ws rp hp w vs env
-      (entry oracle ws rp hp w vs env e)) (hcost oracle env w), Nat.le_refl _⟩
+      (entry oracle ws rp hp w vs env e)) (Nat.le_min.2 ⟨hcost oracle env w, hcost oracle env w⟩), Nat.le_refl _⟩
   · have E := entry oracle ws rp hp w vs env e
     exact h.pre oracle ws rp hp w vs ⟨⟨env, E.denotes, E.safe⟩, E.disjoint, E.noWrap, E.resAligned⟩ E.args
   · have a := h.core oracle ws rp hp w vs env (entry oracle ws rp hp w vs env e) hwr

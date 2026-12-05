@@ -99,13 +99,14 @@ theorem availOf_unique {parts : List Part} {o : Compile.Options}
 compiled part per module (`BuiltPartI`), and the link's checks give the linker's facts
 (`LinkFacts.of_linkInOrder`) and the modules' run (`SnocLink.of`). By strong induction in link
 order, each module's imports, resolved by name among the earlier modules' exports, meet their
-interfaces at the link's meaning: each interface means an earlier export (`LinkMeaning`), which
-that module's part realizes (`ModuleSimI`, `MeansExport.realizes`), and that export is the one of
-its name available (`availOf_unique`). Then every library module meets its contracts wherever it is
+interfaces at the link's meaning within their declared bounds: each interface means an earlier
+export (`LinkMeaning`), whose body runs within the bounds its interface declares (`ExportIfaceOk`),
+so that module's part realizes it within them (`ModuleSimI`, `MeansExport.realizes`), and that
+export is the one of its name available (`availOf_unique`). Then every library module meets its contracts wherever it is
 placed, the root module runs `p` by `RootRuns` within a stack that the link reserves
 (`SnocLink.openBound_le`), and `LinkFacts.soundI` concludes. -/
 theorem linkComposeI : LinkComposeI.Statement := by
-  intro o build ms outs p img bs S hB hb _ hLM hmeet hroot himg hw
+  intro o build ms outs p img bs S hB hb hl hLM hmeet hroot himg hw
   -- one compiled part per module, from what each compile gives
   have key : ∀ i (hi : i < ms.length),
       ∃ P : Part, BuiltPartI o ms[i] (Mod.sigsOf (outs.take i)) (outs[i]'(hb.length ▸ hi)) P :=
@@ -178,8 +179,8 @@ theorem linkComposeI : LinkComposeI.Statement := by
     simp only [impsAt, List.map_map]
     exact List.map_congr_left fun sg hsg => (resolve_mem (hres i _ (hget i hi) sg hsg)).2
   -- in link order, each module's imports meet their interfaces at the link's meaning
-  have himps : ∀ i (hi : i < ms.length), ∃ costs stacks : CostEnv (IfaceConv.sigs ms[i].imports),
-      ImpsIface (partOf i hi).k (impsAt i hi) ms[i].imports (S i hi) costs stacks := by
+  have himps : ∀ i (hi : i < ms.length),
+      ImpsIface (partOf i hi).k (impsAt i hi) ms[i].imports (S i hi) := by
     intro i
     induction i using Nat.strongRecOn with
     | _ i ih =>
@@ -187,9 +188,10 @@ theorem linkComposeI : LinkComposeI.Statement := by
       refine ImpsIface.of_allOf _ _ _ _ (FEnv.AllOf.mono_mem (fun x hx f hxf => ?_) (hLM i hi))
       obtain ⟨j, hj, hM⟩ := hxf
       have hj' : j < ms.length := Nat.lt_trans hj hi
-      obtain ⟨costs, stacks, hI⟩ := ih j hj hj'
-      have hsim := (hpart j hj').sim (S j hj') costs stacks (impsAt j hj') (hmeet j hj') (hnames j hj') hI
-      obtain ⟨ex, hex, hn, cost, stack, hk⟩ := hM.realizes hsim.2.1
+      have hsim := (hpart j hj').sim (S j hj') (impsAt j hj') (hmeet j hj') (hnames j hj') (ih j hj hj')
+      -- the exporter's exports run within their declared bounds, so they realize their meanings
+      have hok := fun e he => hl.meets _ (List.getElem_mem hj') e he
+      obtain ⟨ex, hex, hn, hk⟩ := hM.realizes fun e he => hsim.2.1 e he (hok e he).cost (hok e he).stack
       -- the export is available to module `i`, and it is the one of its name there
       obtain ⟨sg, hsg, hsgn⟩ := (hpart i hi).names x hx
       have hsg' : sg ∈ (partOf i hi).out.imports := by rw [(hpart i hi).out]; exact hsg
@@ -197,11 +199,9 @@ theorem linkComposeI : LinkComposeI.Statement := by
       obtain ⟨hrm, hrn⟩ := resolve_mem (hres i _ (hget i hi) sg hsg')
       have heq : resolve (availOf [] (parts.take i)) sg = ex :=
         availOf_unique R hnd i hrm hav (by rw [hrn, hsgn, hn])
-      exact ⟨ex, List.mem_map.2 ⟨sg, hsg', heq⟩, hn, cost, stack, hk _⟩
+      exact ⟨ex, List.mem_map.2 ⟨sg, hsg', heq⟩, hn, hk _⟩
   have hsimAt := fun i (hi : i < ms.length) =>
-    let h := himps i hi
-    (hpart i hi).sim (S i hi) (Classical.choose h) (Classical.choose (Classical.choose_spec h)) (impsAt i hi)
-      (hmeet i hi) (hnames i hi) (Classical.choose_spec (Classical.choose_spec h))
+    (hpart i hi).sim (S i hi) (impsAt i hi) (hmeet i hi) (hnames i hi) (himps i hi)
   have htake : ∀ m ≤ ps.length, parts.take m = ps.take m := fun m hm => by
     rw [hpT, List.take_append_of_le_length hm]
   -- every library module meets its contracts wherever it is placed
@@ -219,11 +219,9 @@ theorem linkComposeI : LinkComposeI.Statement := by
   have htop' : topImps ps (partOf i₀ hi₀) = impsAt i₀ hi₀ := by
     have hti : parts.take i₀ = ps := by rw [htake i₀ (by omega), ← hps]; exact List.take_length
     simp only [topImps, impsAt, hti]
-  have h := himps i₀ hi₀
   refine L.soundI (fun P hP => (C P hP).1) hpa ?_
   rw [htop']
-  exact (hsimAt i₀ hi₀).2.2 r hr p _ sz
-    (hrootIs S hLM (Classical.choose h) (Classical.choose (Classical.choose_spec h)))
+  exact (hsimAt i₀ hi₀).2.2 r hr p _ sz (hrootIs S hLM hmeet)
     (by rw [← htop']; exact Nat.le_trans hroom L.stack)
 
 /-- Modules compiled one at a time by a body-free build, whose sources fit together and whose last

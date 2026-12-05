@@ -36,7 +36,8 @@ and states the headline `modulesI_sound` at the meaning `linkSems`.
   means an earlier export gets that export's machine contract at its own interface, from
   `ExportRealizes.iface`.
 - `ImpsIface.of_allOf` and `LinkMeaning.impsIface`: at a meaning of the link, every import of a module
-  has such a machine import, from `MeansExport.realizes`, which the machine half of the link needs.
+  has such a machine import within the import's declared bounds, from `MeansExport.realizes`, which
+  the machine half of the link needs.
 -/
 
 namespace Millipede.Comp.X64
@@ -102,9 +103,11 @@ theorem FEnv.ofMem_allOf (P : ∀ x : IfaceConv, (Oracle → Env x.params → Wo
 /-! ## The sources of a link -/
 
 /-- Import `x` of a module resolves to export `e` of the module `m'`: `e`'s published interface
-implies `x`'s, and read across their equal types it is `x`, split included. This is proof-only. -/
+implies `x`'s, and read across their equal types it is `x`, split included; `x` declares a cost
+bound, and stack bytes at least `e`'s. This is proof-only. -/
 def ResolvesTo (x : IfaceConv) (m' : ModSrcI) (e : ExportI m'.ownSigs) : Prop :=
-  ∃ hI : e.conv.decl.Implies x.decl, e.conv.transport x.decl hI = x
+  ∃ hI : e.conv.decl.Implies x.decl, e.conv.transport x.decl hI = x ∧ x.decl.cost.isSome ∧
+    e.conv.decl.stackCeil ≤ x.decl.stackCeil
 
 /-- Import `x` resolves to some export of module `m'`. This is proof-only. -/
 def ResolvesIn (x : IfaceConv) (m' : ModSrcI) : Prop := ∃ e ∈ m'.exports, ResolvesTo x m' e
@@ -172,7 +175,7 @@ theorem linkSems_meets {ms : List ModSrcI} (hl : LinkSrcI ms) :
     have hr := Classical.choose_spec (hl.resolves i hi x hx)
     have he := Classical.choose_spec (existsProp_snd hr)
     have hj := Nat.lt_trans (existsProp_fst hr) hi
-    exact FnMeets.transport he.2.1 (hl.meets _ (List.getElem_mem hj) _ he.1 oracle _ (ih _ (existsProp_fst hr) hj oracle))
+    exact FnMeets.transport he.2.1 ((hl.meets _ (List.getElem_mem hj) _ he.1).meets oracle _ (ih _ (existsProp_fst hr) hj oracle))
 
 /-- The link's meaning is a `LinkMeaning`, because each import means what its chosen export does. -/
 theorem linkSems_meaning {ms : List ModSrcI} (hl : LinkSrcI ms) : LinkMeaning ms (linkSems hl) := by
@@ -190,9 +193,10 @@ the export, because then the read-across interface is `x`. The proof splits `x` 
 that the equation of `ResolvesTo` substitutes them. -/
 theorem ImpIface.of_resolves {x : IfaceConv} {m' : ModSrcI} {e : ExportI m'.ownSigs}
     (hR : ResolvesTo x m' e) {k : Nat}
-    {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {cost stack : Nat} {im : Imp}
-    (h : ImpIface k (e.conv.transport x.decl hR.1) sem cost stack im) : ImpIface k x sem cost stack im := by
-  obtain ⟨hI, heq⟩ := hR
+    {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {charge : CallCost x.params}
+    {stack : Nat} {im : Imp}
+    (h : ImpIface k (e.conv.transport x.decl hR.1) sem charge stack im) : ImpIface k x sem charge stack im := by
+  obtain ⟨hI, heq, _, _⟩ := hR
   obtain ⟨d, res, outs, split⟩ := x
   simp only [IfaceConv.transport, IfaceConv.mk.injEq, true_and] at heq
   obtain ⟨rfl, rfl, hs⟩ := heq
@@ -212,16 +216,17 @@ theorem ImpIface.of_resolves {x : IfaceConv} {m' : ModSrcI} {e : ExportI m'.ownS
 /-- The per-import step of a link: an import whose meaning is an export's of an earlier module
 (`MeansExport`), when that module's compiled part realizes each of its exports at its meaning,
 has a machine export of its name in that part that meets the import's interface at the import's
-meaning, as an import of every module. -/
+meaning within the import's declared bounds, as an import of every module. -/
 theorem MeansExport.realizes {x : IfaceConv}
     {f : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {m' : ModSrcI}
     {sems : Oracle → FEnv (IfaceConv.sigs m'.imports)} (hM : MeansExport x f m' sems) {P : Part}
     {imps : List Export}
     (hR : ∀ e ∈ m'.exports, ExportRealizes P imps e.conv fun oracle => (m'.own.sem oracle (sems oracle)).get e.mem) :
-    ∃ ex ∈ (moduleOf P imps).exps, ex.name = x.decl.name ∧ ∃ cost stack, ∀ k, ImpIface k x f cost stack (ex.imp k) := by
+    ∃ ex ∈ (moduleOf P imps).exps, ex.name = x.decl.name ∧
+      ∀ k, ImpIface k x f x.decl.charge x.decl.stackCeil (ex.imp k) := by
   obtain ⟨e, he, hRe, rfl⟩ := hM
-  obtain ⟨ex, hex, hn, cost, stack, hk⟩ := (hR e he).iface hRe.1
-  exact ⟨ex, hex, hn, cost, stack, fun k => ImpIface.of_resolves hRe (hk k)⟩
+  obtain ⟨ex, hex, hn, hk⟩ := (hR e he).iface hRe.1 hRe.2.2.1 hRe.2.2.2
+  exact ⟨ex, hex, hn, fun k => ImpIface.of_resolves hRe (hk k)⟩
 
 /-- A property of each member of an environment of interfaces `xs` gives every weaker one that may
 read that the interface is among `xs`. -/
@@ -234,16 +239,14 @@ theorem FEnv.AllOf.mono_mem
     ⟨hPQ _ List.mem_cons_self _ h, FEnv.AllOf.mono_mem (fun x hx => hPQ x (List.mem_cons_of_mem _ hx)) hs⟩
 
 /-- Imports each of which has a machine export of its name among `imps` that meets its interface at
-its member's meaning, within some bounds, meet the interfaces within the bounds that those give. -/
+its member's meaning, within its declared bounds, meet the interfaces. -/
 theorem ImpsIface.of_allOf (k : Nat) (imps : List Export) : (xs : List IfaceConv) →
     (sems : Oracle → FEnv (IfaceConv.sigs xs)) →
-    FEnv.AllOf (fun x f => ∃ ex ∈ imps, ex.name = x.decl.name ∧ ∃ cost stack, ImpIface k x f cost stack (ex.imp k))
-      xs sems →
-    ∃ costs stacks, ImpsIface k imps xs sems costs stacks
-  | [], _, _ => ⟨.nil, .nil, trivial⟩
-  | _ :: xs, _, ⟨⟨ex, hex, hn, cost, stack, h⟩, hs⟩ =>
-    let ⟨costs, stacks, ih⟩ := ImpsIface.of_allOf k imps xs _ hs
-    ⟨.consts cost costs, .consts stack stacks, ⟨ex, hex, hn, h⟩, fun _ => Nat.le_refl _, ih⟩
+    FEnv.AllOf (fun x f => ∃ ex ∈ imps, ex.name = x.decl.name ∧
+      ImpIface k x f x.decl.charge x.decl.stackCeil (ex.imp k)) xs sems →
+    ImpsIface k imps xs sems
+  | [], _, _ => trivial
+  | _ :: xs, _, ⟨h, hs⟩ => ⟨h, ImpsIface.of_allOf k imps xs _ hs⟩
 
 /-- At a meaning of the link, the imports of module `i` meet their interfaces with machine imports
 `imps` that hold the exports of the earlier modules' compiled parts, when each of those parts
@@ -258,12 +261,11 @@ theorem LinkMeaning.impsIface {ms : List ModSrcI}
         ((ms[j]'(Nat.lt_trans hj hi)).own.sem oracle (S j (Nat.lt_trans hj hi) oracle)).get e.mem)
     (imps : List Export)
     (hsub : ∀ j (hj : j < i), ∀ ex ∈ (moduleOf (parts j (Nat.lt_trans hj hi)) (impsOf j)).exps, ex ∈ imps)
-    (k : Nat) : ∃ costs stacks : CostEnv (IfaceConv.sigs ms[i].imports),
-      ImpsIface k imps ms[i].imports (S i hi) costs stacks := by
+    (k : Nat) : ImpsIface k imps ms[i].imports (S i hi) := by
   refine ImpsIface.of_allOf k imps _ _ (FEnv.AllOf.mono_mem (fun x _ f hx => ?_) (hS i hi))
   obtain ⟨j, hj, hM⟩ := hx
-  obtain ⟨ex, hex, hn, cost, stack, hk⟩ := hM.realizes (hR j hj)
-  exact ⟨ex, hsub j hj ex hex, hn, cost, stack, hk k⟩
+  obtain ⟨ex, hex, hn, hk⟩ := hM.realizes (hR j hj)
+  exact ⟨ex, hsub j hj ex hex, hn, hk k⟩
 
 /-! ## The headline -/
 
@@ -280,16 +282,16 @@ structure ModulesBuiltI (build : ModSrcI → (String → Option Mod.Sig) → Exc
   noC : ∀ m ∈ ms, m.cImports = []
 
 /-- The last of the modules `ms` holds a root that program `p` is at every meaning of the link
-(proof-only evidence): `p` has the root's events at every `LinkMeaning`, and its step bounds cover
-the root's, and its stack bound the root's, at the library's bounds over every bounds of the
-imports. -/
+(proof-only evidence): at every `LinkMeaning` whose imports meet their postconditions `p` has the
+root's events, its step bounds cover the root's, and its stack bound the root's, where the root
+charges each import the charge and stack bytes that the import's interface declares
+(`ModSrcI.costs`, `ModSrcI.stacks`). -/
 structure RootOfI (ms : List ModSrcI) (p : Program) : Prop where
   /-- the last module holds a root that `p` runs as at every meaning of the link -/
   last : ∃ (i : Nat) (hi : i < ms.length) (r : LibRootI ms[i].ownSigs), i + 1 = ms.length ∧
     ms[i].root = some r ∧
-    ∀ S, LinkMeaning ms S → ∀ costs stacks : CostEnv (IfaceConv.sigs ms[i].imports),
-      RootIs r (fun oracle => ms[i].own.sem oracle (S i hi oracle)) (ms[i].own.cost Millipede.X64.costModel costs)
-        (ms[i].own.stacks x64Linux.frameModel stacks.ceils) p
+    ∀ S, LinkMeaning ms S → (∀ j (hj : j < ms.length) oracle, (S j hj oracle).Meets ms[j].posts) →
+      RootIs r (fun oracle => ms[i].own.sem oracle (S i hi oracle)) ms[i].costs ms[i].stacks p
   /-- the program's obligations hold -/
   safe : p.Safe
 
