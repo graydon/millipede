@@ -3,6 +3,7 @@ module
 public import Millipede.Link.BuildIFactsHyp
 public import Millipede.Link.SrcImps
 public import Millipede.Compile.LowerSigSim
+public import Millipede.Link.ImpShapeI
 
 @[expose] public section
 
@@ -123,7 +124,8 @@ def OwnRealizes.Statement : Prop :=
           Millipede.X64.costModel (m.costs.pull B.fnRen) (L.hbOf n.idx) env w).steps)
 
 /-- In a module built by the body-free build, with machine imports `imps` that meet the imports'
-interfaces at `calleeSems`, an export whose function before allocation realizes its member's
+interfaces at `calleeSems`, have the shapes of the signatures the module was compiled against
+(which register allocation's argument moves need) and only append events, an export whose function before allocation realizes its member's
 meaning at the interface's convention within the declared charge, and whose member's stack is
 within the declared stack, realizes its interface at the machine (`ExportRealizes`). The proof
 goes through register allocation (`ModRun`), the entry of the C call (`Part.answers`,
@@ -133,7 +135,8 @@ def ExportMachine.Statement : Prop :=
     (L : BuildILayout m.ownSigs), BuildIFacts o m sigs out P L →
   ∀ (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
     (∀ oracle, (calleeSems oracle).Meets m.posts) → imps.map (·.name) = P.out.imports.map (·.name) →
-    ImpsIface P.k imps m.imports calleeSems →
+    ImpsIface P.k imps m.imports calleeSems → ImpsShaped P imps →
+    ImpsExtend (imps.map (Export.imp P.k) : ImpMap) →
     ∀ e ∈ m.exports, m.stacks.get e.mem ≤ e.conv.decl.stackCeil →
       SigFnRealizes (linP P) (Imp.ofList (impsBefore P.passes.maps (imps.map (Export.imp P.k))))
         (L.linIdx e.mem.idx) e.conv.decl.conv e.conv.decl.fsig.req
@@ -156,7 +159,8 @@ theorem exportRealizes_of (hown : OwnRealizes.Statement) (hmach : ExportMachine.
     (F : BuildIFacts o m sigs out P L) {calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)}
     {imps : List Export} (hmeets : ∀ oracle, (calleeSems oracle).Meets m.posts)
     (hnames : imps.map (·.name) = P.out.imports.map (·.name))
-    (hI : ImpsIface P.k imps m.imports calleeSems) (hsafe : OwnSafe m calleeSems) :
+    (hI : ImpsIface P.k imps m.imports calleeSems) (hshape : ImpsShaped P imps)
+    (hE : ImpsExtend (imps.map (Export.imp P.k) : ImpMap)) (hsafe : OwnSafe m calleeSems) :
     ∀ e ∈ m.exports, ExportCostOk m e → m.stacks.get e.mem ≤ e.conv.decl.stackCeil →
       ExportRealizes P imps e.conv fun oracle => (m.own.sem oracle (calleeSems oracle)).get e.mem := by
   intro e he hcost hstack
@@ -167,7 +171,7 @@ theorem exportRealizes_of (hown : OwnRealizes.Statement) (hmach : ExportMachine.
   obtain ⟨htg, hhb⟩ := F.exportTarget e he
   rw [htg, hhb] at hR
   -- the declared cost bounds those steps, and the machine step gives the machine export
-  exact hmach o m sigs out P L F calleeSems imps hmeets hnames hI e he hstack
+  exact hmach o m sigs out P L F calleeSems imps hmeets hnames hI hshape hE e he hstack
     (hR.mono fun oracle env w hreq => hc oracle (calleeSems oracle) (hmeets oracle) env w hreq)
 
 end Millipede.Comp.X64

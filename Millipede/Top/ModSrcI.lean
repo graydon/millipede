@@ -35,6 +35,8 @@ namespace Millipede
 /-- An interface with the split of its Core result into the declared result, which the caller
 receives, and the final values of the `&mut` parameters, which stay at their addresses. A function
 without `&mut` parameters has no final values and its declared result is its whole Core result.
+A parameter that is not a word and not a reference is passed as the address of a copy the caller
+makes; the callee may write that copy, but it is not `&mut`, so its final value is not an output.
 This is data. -/
 structure IfaceConv where
   /-- the interface -/
@@ -45,18 +47,22 @@ structure IfaceConv where
   outs : List Ty
   /-- the declared result and the `&mut` parameters' final values of a Core result -/
   split : decl.fsig.ret.carrier → res.carrier × (Ty.tup outs).carrier
+  /-- whether each parameter, in order, is `&mut`, so that its final value is one of `outs`; a
+  parameter past the list's end is not -/
+  muts : List Bool
 
 namespace IfaceConv
 
 /-- The convention of an interface whose function has no `&mut` parameter: the declared result is
 the whole Core result. -/
-def ofValue (d : IfaceDecl) : IfaceConv := ⟨d, d.fsig.ret, [], fun v => (v, ())⟩
+def ofValue (d : IfaceDecl) : IfaceConv := ⟨d, d.fsig.ret, [], fun v => (v, ()), []⟩
 
-/-- The convention of an interface of a function with reference parameters, whose Core result is the
-pair of the declared result `r` and the tuple of the `&mut` parameters' final values of types `os`. -/
-def ofRef (d : IfaceDecl) {r : Ty} {os : List Ty} (hret : d.fsig.ret = .pair r (.tup os)) :
-    IfaceConv :=
-  ⟨d, r, os, fun v => cast (congrArg Ty.carrier hret) v⟩
+/-- The convention of an interface of a function with parameter modes `modes`, whose Core result is
+the pair of the declared result `r` and the tuple of the `&mut` parameters' final values of types
+`os`. -/
+def ofRef (d : IfaceDecl) {r : Ty} {os : List Ty} (modes : RModes d.fsig.params os)
+    (hret : d.fsig.ret = .pair r (.tup os)) : IfaceConv :=
+  ⟨d, r, os, fun v => cast (congrArg Ty.carrier hret) v, modes.kinds.map (· == .mut)⟩
 
 /-- The signatures of a list of interfaces with their splits, in order. -/
 def sigs : List IfaceConv → List FSig

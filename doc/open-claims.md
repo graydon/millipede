@@ -366,7 +366,9 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   (Millipede/Link/OwnRealizeMem.lean) prove the callee's side for a result in slots and in memory. An own
   call is reasoned about as an import call, so the step goes through `OwnUnit.Statement` and
   `OwnCompose.Statement`. `SigFnRealizes` must also assume well-formed arguments, because `OwnSafe` gives
-  safety only at a well-formed environment.
+  safety only at a well-formed environment. That premise needs the interface's entry (`IfaceEntry`) to
+  carry a well-formed environment too, so that a word export can supply it, and then `SigHookSound` and
+  the lowering of a call by signature must give it at each call.
 - `OwnUnit.Statement` — Millipede/Link/OwnUnit.lean — that a member's function realizes its member in the
   open run whose map of imports holds the module's imports and a hook for each later member. Blocked on
   the lift of the open Flat run to the Lin call with that map (`ImpsMatch`, `Lin.orel_run`), which
@@ -384,15 +386,7 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   result are words and whose interface has no `&mut` parameter, from facts that `BuildIFacts` lacks: the
   module's checks (`Part.Compiled`), imports that stand for their signatures (`ImpShape`), the export's
   pinned entry and argument words and a canonical result; its stack comes from `BuildIStackFacts`. It
-  concludes the export's shape (`ImpShapeI`) at the module's own `P.k`: `ExportRealizes` asks it at every
-  `k`, which no export that reads an argument meets, because `ImpShapeI.entryLive` puts each live entry
-  location between `k` and `k + c`. Its one consumer reads it at the importer's `k`, which is `P.k` under
-  equal options. The statement needs the import shape as a premise, because
-  register allocation moves a call's words only for an import that reads them where its signature pins
-  them. Three conventions stay open. A parameter passed as a copy has kind `.ref true`, which
-  `IfaceAnswers.writes` reads as a `&mut` output, so an `IfaceConv.ofValue` interface with such a
-  parameter has no realization. A result through memory needs `SigRetAt` to say that the returned word is
-  the result address, which `addFnSig` returns. `&mut` parameters and slices need a function that writes
+  concludes the export's shape (`ImpShapeI`) at the module's own `P.k`, as `ExportRealizes` asks. `&mut` parameters and slices need a function that writes
   the final values back in place, and `addFnSig` has no such convention, so it emits no exit stores.
 - `RootOpenRuns.Statement` — Millipede/Link/RootRunI.lean — that the open run of the entry function of a
   root module built by the body-free build, before register allocation, runs the root's events within
@@ -402,13 +396,9 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   the build that describe the entry function (the lowered `init` and `step` over the members'
   signatures), and a Lin-level bridge from a member's code realizing its meaning (`OwnRealizes`) to the
   hook that the lowering's simulation of an own call reads. `rootRunsNamed` also takes, as
-  `RootPartFacts`, two facts that `ModuleSimI`'s premises do not give: the word shape `ImpShape` of each
+  `RootPartFacts`, one fact that `ModuleSimI`'s premises do not give: the word shape `ImpShape` of each
   import (a module that imports a function taking a reference needs `ImpShapeI` siblings of the entry's
-  start), and that each machine import extends the events on every call that meets its precondition,
-  which `ImpIface` states only for calls that meet the interface. `RootRuns` itself omits two premises
-  that its proof needs: that the entry symbol names the module's entry function (`LinkFacts.entryName`
-  gives it, and without it the machine may start at another function), and that every member meets its
-  obligations (`OwnSafe`), which the export clause has and the root's calls of members need.
+  start).
 - `BuildIStackFacts` — Millipede/Link/StackI.lean — the two facts of the body-free build's shape that
   its stack bounds read: the function a call of each member reaches, and that each own member's and
   the entry function's bound before the passes is within its count with each callee at its own bound.

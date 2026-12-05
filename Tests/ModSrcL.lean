@@ -58,7 +58,7 @@ def bumpDecl : IfaceDecl :=
     decl := ⟨"Millipede.Tests.RefExport.bump", 0⟩, ceil := 0, stackCeil := 4096 }
 
 /-- `bump`'s interface with the split of its result. -/
-def ifBump : IfaceConv := .ofRef bumpDecl rfl
+def ifBump : IfaceConv := .ofRef bumpDecl (.mut .nil) rfl
 
 /-- The module that exports `bump`. -/
 def srcLib : ModSrcI where

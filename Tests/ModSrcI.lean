@@ -62,7 +62,7 @@ def sum2Decl : IfaceDecl :=
   { name := "Millipede.Tests.Sep.A.sum2", fsig := sum2Sig, post := fun _ _ _ => True,
     conv := SigConv.ofModes sum2Modes Ty.u64, decl := ⟨"Millipede.Tests.Sep.A.sum2", 0⟩,
     ceil := 0, stackCeil := 4096 }
-def ifSum2 : IfaceConv := .ofRef sum2Decl rfl
+def ifSum2 : IfaceConv := .ofRef sum2Decl sum2Modes rfl
 def ifAddN3 := wordIface "Millipede.Tests.Sep.A.addN$3"
 def ifAddN5 := wordIface "Millipede.Tests.Sep.A.addN$5"
 

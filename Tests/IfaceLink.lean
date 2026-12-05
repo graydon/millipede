@@ -61,7 +61,7 @@ def bumpDecl : IfaceDecl where
   stackCeil := Exp.callStack (s := bumpSig) x64Linux.frameModel .nil bump.lexp
 
 /-- `bump`'s interface with the split of its Core result into no result and the final value. -/
-def bumpConv : IfaceConv := IfaceConv.ofRef bumpDecl rfl
+def bumpConv : IfaceConv := IfaceConv.ofRef bumpDecl (.mut .nil) rfl
 
 /-- The module that implements and exports `bump`. -/
 def libI : ModSrcI where

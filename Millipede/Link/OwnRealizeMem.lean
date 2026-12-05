@@ -269,10 +269,10 @@ theorem fnSigMem_sim {run : RunSetting} {bl : Blocks} {c : SigConv} {ps : List T
   rw [← hb] at hs
   exact hs.weaken fun a ha => ha.elim (fun h1 => Or.inl h1.1) Or.inr
 
-/-- Bytes at the result address that represent the value give, with the one returned word, the
-`SigRetAt` of a call by signature whose convention returns the result in memory. -/
+/-- Bytes at the result address that represent the value give, with the result address as the one
+returned word, the `SigRetAt` of a call by signature whose convention returns the result in memory. -/
 theorem sigRetAt_retPtr {c : SigConv} {r : Ty} {v : r.carrier} {rp : UInt64} {rets : List UInt64}
-    {m : Heap} {w : World} (hc : c.retPtr = true) (hl : rets.length = 1)
+    {m : Heap} {w : World} (hc : c.retPtr = true) (hl : rets = [rp])
     (hv : Data.reprBytes v (rd m rp.toNat r.size)) :
     SigRetAt c r v rp ⟨rets, m, w⟩ := by
   simp only [SigRetAt, hc, ↓reduceIte]

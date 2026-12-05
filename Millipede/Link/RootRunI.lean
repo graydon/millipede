@@ -32,9 +32,8 @@ the entry function.
 - `rootViewRuns`: the open run of the entry function after the passes runs the root's events within
   `LibRootI.stepCost`, from `RootOpenRuns.Statement` carried through the passes by
   `PassBoundary.chain`, with the apartness guard carried back by `Part.apartPre`.
-- `rootRunsNamed`: the root module runs every program that is its root, when the entry symbol names
-  its entry function, from `rootViewRuns`, `EntryCtx.soundAt` and
-  `BuildIStackFacts.root_openBound_le`. It is the conclusion of `RootRuns` with that premise added.
+- `rootRunsNamed`: the root module runs every program that is its root (`RootRuns`), from
+  `rootViewRuns`, `EntryCtx.soundAt` and `BuildIStackFacts.root_openBound_le`.
 -/
 
 namespace Millipede.Comp.X64
@@ -148,8 +147,7 @@ theorem rootViewRuns (hroot : RootOpenRuns.Statement) (hhook : ImpSigHook.Statem
 the module's interfaces at `calleeSems` (`RootPartFacts`), runs every program `p` that is its root
 `r` at the module's meaning and bounds (`RootIs`), in every link that places it with the entry symbol
 naming its entry function and a stack that holds its open bound, when the library and the root
-meet their obligations. This is `RootRuns` with the premise that the entry symbol names the entry
-function, from the open claim `RootOpenRuns.Statement` and the bridge `ImpSigHook.Statement`.
+meet their obligations. This is `RootRuns`, from the open claim `RootOpenRuns.Statement` and the bridge `ImpSigHook.Statement`.
 
 The loader's start and the link's facts make an `EntryCtx`, whose calls of imports meet their
 preconditions because the open run after the passes does (`rootViewRuns`). `EntryCtx.soundAt`
@@ -165,11 +163,7 @@ theorem rootRunsNamed (hroot : RootOpenRuns.Statement) (hhook : ImpSigHook.State
     (hmeet : ∀ oracle, (calleeSems oracle).Meets m.posts) (hown : OwnSafe m calleeSems)
     {r : LibRootI m.ownSigs} (hr : m.root = some r)
     (hsafe : ∀ oracle, r.Safe oracle (m.own.sem oracle (calleeSems oracle))) :
-    ∀ (p : Program) (entry : String) (sz : Nat),
-      RootIs r (fun oracle => m.own.sem oracle (calleeSems oracle)) m.costs m.stacks p →
-      P.name P.s.fns.length = entry →
-      openBound P.k (Compile.x64C P.o) (viewP P.out P.passes) imps (viewP P.out P.passes).main ≤ sz →
-      EntryPlacedSound p P imps entry sz := by
+    RootRuns P imps r (fun oracle => m.own.sem oracle (calleeSems oracle)) m.costs m.stacks := by
   intro p entry sz hp hname hroom symTab Ctx hst hld hh hpl s₀ hctx hstart oracle
   have hC := R.compiled.ofTop R.top
   have hlen : imps.length = P.base := by simpa using congrArg List.length R.names

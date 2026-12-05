@@ -61,13 +61,14 @@ def ImpsIface (k : Nat) (imps : List Export) :
 machine exports with imports `imps` there is one of the interface's name which, as an import of
 any module whose frames start at slot `k`, meets the interface at `sem` within the charge and stack
 bytes the interface declares, and has the shape of a signature of that name that the module
-exports, so it can stand for an import that another module compiled against that signature under
-the same options. This is proof-only. -/
+exports, with frames starting at the module's own first slot `P.k`. Since that slot is fixed by the
+options, the export can stand for an import that another module compiled against that signature
+under the same options. This is proof-only. -/
 def ExportRealizes (P : Part) (imps : List Export) (x : IfaceConv)
     (sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) : Prop :=
   ∃ e ∈ (moduleOf P imps).exps, e.name = x.decl.name ∧
     (∀ k, ImpIface k x sem x.decl.callCost x.decl.stackCeil (e.imp k)) ∧
-    ∃ sg ∈ P.out.exports, sg.name = x.decl.name ∧ ∀ k, ImpShapeI k (Compile.x64C P.o) sg e
+    ∃ sg ∈ P.out.exports, sg.name = x.decl.name ∧ ImpShapeI P.k (Compile.x64C P.o) sg e
 
 /-- An export that realizes the exporter's interface `x` gives every importer's interface `d` that
 `x` implies, at the meaning read across the equal types: the exporter's declared charge is within
@@ -77,7 +78,7 @@ theorem ExportRealizes.iface {P : Part} {imps : List Export} {x : IfaceConv}
     (h : ExportRealizes P imps x sem) {d : IfaceDecl} (hI : x.decl.Implies d) :
     ∃ e ∈ (moduleOf P imps).exps, e.name = d.name ∧
       (∀ k, ImpIface k (x.transport d hI) (x.transportSem hI sem) d.callCost d.stackCeil (e.imp k)) ∧
-      ∃ sg ∈ P.out.exports, sg.name = d.name ∧ ∀ k, ImpShapeI k (Compile.x64C P.o) sg e := by
+      ∃ sg ∈ P.out.exports, sg.name = d.name ∧ ImpShapeI P.k (Compile.x64C P.o) sg e := by
   obtain ⟨e, he, hn, hk, sg, hsg, hsn, hs⟩ := h
   exact ⟨e, he, hn.trans hI.name, fun k => (hk k).transport hI hI.charge hI.stackCeil,
     sg, hsg, hsn.trans hI.name, hs⟩
@@ -125,11 +126,12 @@ structure RootIs {ownSigs : List FSig} (r : LibRootI ownSigs) (sems : Oracle →
   stack : r.stackBound x64Linux.frameModel stacks ≤ p.stackOwn x64Linux.frameModel
 
 /-- The root module `P`, with machine-level imports `imps`, runs every program that is its root `r`
-at the meaning `sems` with bounds `costs` and `stacks`, in every link that places it with an entry
-symbol and a stack that holds its open bound. This is proof-only. -/
+at the meaning `sems` with bounds `costs` and `stacks`, in every link that places it with the entry
+symbol its entry function carries and a stack that holds its open bound. This is proof-only. -/
 def RootRuns (P : Part) (imps : List Export) {ownSigs : List FSig} (r : LibRootI ownSigs)
     (sems : Oracle → FEnv ownSigs) (costs : CostEnv ownSigs) (stacks : StackEnv ownSigs) : Prop :=
   ∀ (p : Program) (entry : String) (sz : Nat), RootIs r sems costs stacks p →
+    P.name P.s.fns.length = entry →
     openBound P.k (Compile.x64C P.o) (viewP P.out P.passes) imps (viewP P.out P.passes).main ≤ sz →
     EntryPlacedSound p P imps entry sz
 
@@ -137,11 +139,13 @@ def RootRuns (P : Part) (imps : List Export) {ownSigs : List FSig} (r : LibRootI
 `calleeSems` of the imports that meets their postconditions and only appends events under every
 oracle, and a list `imps` of machine-level imports, one for each signature `P` was compiled against
 and of its name, that meet the imports' interfaces at it within their declared bounds and have the
-shapes of those signatures, references included (`ImpsShaped`). Then the module, when it does not
+shapes of those signatures, references included (`ImpsShaped`), and that only append events when
+called on their preconditions (`ImpsExtend`). Then the module, when it does not
 hold the entry function, meets its contracts wherever it is placed; when every member meets its
 obligations at that meaning (`OwnSafe`), each export whose member runs within its declared bounds
 realizes its member's meaning within them; and
-the root, if any, runs as its programs do when its obligations hold at that meaning, with each
+the root, if any, runs as its programs do when its obligations and every member's hold at that
+meaning, with each
 import charged its declared charge and stack and each own member its body's (`ModSrcI.costs`,
 `ModSrcI.stacks`). This is proof-only. -/
 def ModuleSimI (m : ModSrcI) (P : Part) : Prop :=
@@ -149,10 +153,11 @@ def ModuleSimI (m : ModSrcI) (P : Part) : Prop :=
     (∀ oracle, (calleeSems oracle).Meets m.posts) → (∀ oracle, (calleeSems oracle).Extends) →
     imps.map (·.name) = P.out.imports.map (·.name) →
     ImpsIface P.k imps m.imports calleeSems → ImpsShaped P imps →
+    ImpsExtend (imps.map (Export.imp P.k) : ImpMap) →
     (P.s.top = none → ModulePlaced P imps) ∧
     (OwnSafe m calleeSems → ∀ e ∈ m.exports, ExportCostOk m e → m.stacks.get e.mem ≤ e.conv.decl.stackCeil →
       ExportRealizes P imps e.conv fun oracle => (m.own.sem oracle (calleeSems oracle)).get e.mem) ∧
-    (∀ r, m.root = some r → (∀ oracle, r.Safe oracle (m.own.sem oracle (calleeSems oracle))) →
+    (∀ r, m.root = some r → OwnSafe m calleeSems → (∀ oracle, r.Safe oracle (m.own.sem oracle (calleeSems oracle))) →
       RootRuns P imps r (fun oracle => m.own.sem oracle (calleeSems oracle))
       m.costs m.stacks)
 

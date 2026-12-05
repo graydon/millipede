@@ -352,29 +352,18 @@ theorem kinds_eq (S : ExportWordSite P imps x j fn) {h : Heap} {env : Env x.para
 
 end ExportWordSite
 
-/-- Parameters that are all words include no `&mut` parameter. -/
-theorem mutParams_words : ∀ (ts : List Ty) (ks : List ParamKind) (ws : List UInt64),
-    (∀ k ∈ ks, k = .word) → mutParams ts ks ws = []
-  | [], _, _, _ => by simp [mutParams]
-  | _ :: _, [], _, _ => by simp [mutParams]
-  | _ :: ts, k :: ks, ws, hk => by
-    have h0 := hk k (by simp)
-    subst h0
-    simp only [mutParams, ParamKind.isMut, Bool.false_eq_true, ↓reduceIte, List.nil_append]
-    exact mutParams_words ts ks _ fun k' hk' => hk k' (by simp [hk'])
-
 /-- An outcome with the world of a Core result, which in a running world returns the result in
 words and keeps every byte, holds the result under the convention of an interface whose
 parameters are words, whose result comes back in words and which has no `&mut` parameter. -/
 theorem ifaceAnswers_value {x : IfaceConv} (hv : x = IfaceConv.ofValue x.decl)
-    (hk : ∀ k ∈ x.decl.conv.kinds, k = .word) (hret : x.decl.conv.ret = .words)
+    (hret : x.decl.conv.ret = .words)
     {r : x.decl.fsig.ret.carrier × World} {ws : List UInt64} {rp : UInt64} {h : Heap} {o : Outcome}
     (hw : o.world = r.2)
     (hres : o.world.halted = false → SigRetAt x.decl.conv x.decl.fsig.ret r.1 0 ⟨o.rets, o.bytes, o.world⟩)
     (hb : o.bytes = h) : IfaceAnswers x r ws rp h o := by
-  obtain ⟨d, res, outs, split⟩ := x
+  obtain ⟨d, res, outs, split, muts⟩ := x
   simp only [IfaceConv.ofValue, IfaceConv.mk.injEq] at hv
-  obtain ⟨-, rfl, rfl, hs⟩ := hv
+  obtain ⟨-, rfl, rfl, hs, rfl⟩ := hv
   obtain rfl := eq_of_heq hs
   have hret' : d.conv.ret = .words := hret
   have hrp : d.conv.retPtr = false := by simp [SigConv.retPtr, hret']
@@ -385,8 +374,8 @@ theorem ifaceAnswers_value {x : IfaceConv} (hv : x = IfaceConv.ofValue x.decl)
     unfold IfaceConv.RetAt IfaceConv.way
     rw [hret']
     exact this
-  · simp only [IfaceConv.params, IfaceConv.kinds] at hk ⊢
-    rw [mutParams_words _ _ _ hk]
+  · show OutsDenote _ (mutParams _ (IfaceConv.maskKinds _ []) _) [] _
+    rw [mutParams_readOnly _ _ _ (IfaceConv.maskKinds_nil_isMut _)]
     trivial
 
 variable {P : Part} {imps : List Export} {x : IfaceConv} {j : Nat} {fn : Lin.Fn}
@@ -588,13 +577,14 @@ when its function realizes the interface's meaning before allocation within the 
 and its stack is within the declared stack. Its precondition is its domain, which every entry of
 the interface lies in (`exportWord_dom`), and its meaning and cost are those of an answer, which
 holds the meaning's result within the charge (`exportWord_answer`) or, from a halted world, has
-clock zero. `Part.answers_args` moves each answer between the export's argument words and the words
+clock zero. An answer only appends events when the module's imports do (`Part.answers_events`). `Part.answers_args` moves each answer between the export's argument words and the words
 a C caller passes (`exportWord_reads`). -/
 theorem exportWord_iface (S : ExportWordSite P imps x j fn)
     {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World}
     (hR : SigFnRealizes (linP P) (Imp.ofList (impsBefore P.passes.maps (imps.map (Export.imp P.k))))
       (P.base + j) x.decl.conv x.decl.fsig.req sem
       (fun _ env _ => min (x.decl.callCost.atArgs env) x.decl.callCost.ceil))
+    (hE : ImpsExtend (imps.map (Export.imp P.k) : ImpMap))
     (hstack : (Export.imp 0 (P.exp imps j fn)).stack ≤ x.decl.stackCeil) (k : Nat) :
     ImpIface k x sem x.decl.callCost x.decl.stackCeil ((P.exp imps j fn).imp k) := by
   have hwds := S.convWords
@@ -624,10 +614,11 @@ theorem exportWord_iface (S : ExportWordSite P imps x j fn)
         (answerOf (P.answers (imps.map (Export.imp P.k)) j) oracle
           (argWords k (P.exp imps j fn).sig vs) h w).2 :=
     fun oracle ws rp h w vs env E => toC E (answerOf_spec (pre oracle ws rp h w vs env E))
-  refine ⟨pre, fun oracle ws rp h w vs env E hw => ?_, fun oracle ws rp h w vs env E => ?_, hstack⟩
+  refine ⟨pre, fun oracle ws rp h w vs env E hw => ?_, fun oracle ws rp h w vs env E => ?_, hstack,
+    fun oracle vs h w _ hpre => Part.answers_events hE (answerOf_spec hpre)⟩
   · obtain ⟨-, hwo, hres, hb⟩ :=
       exportWord_answer S hR E.denotes E.req hw (chosen oracle ws rp h w vs env E)
-    exact ifaceAnswers_value S.value S.words S.retWords hwo hres hb
+    exact ifaceAnswers_value S.value S.retWords hwo hres hb
   · show (answerOf _ oracle _ h w).2 + P.cg j - P.cg j ≤ _
     rw [Nat.add_sub_cancel]
     cases hw : w.halted
@@ -659,7 +650,7 @@ theorem Part.impShapeI_exp (S : ExportWordSite P imps x j fn) {sg : Mod.Sig}
     I.entryLive sg hg, I.liveMapped sg hg, I.overLe, I.pot sg hg⟩
 
 /-- An export of a module built by the body-free build, with machine imports `imps` that meet the
-imports' interfaces, realizes its interface at its member's meaning when its function realizes the
+imports' interfaces and only append events, realizes its interface at its member's meaning when its function realizes the
 meaning before allocation within the declared charge, its member's stack is within the declared
 stack, and it is a word export (`ExportWordSite`). The build names the export's function
 (`BuildIFacts.exports`), which is one of the module's exports, under the interface's name. The
@@ -673,7 +664,8 @@ theorem exportRealizes_words {o : Compile.Options} {m : ModSrcI} {sigs : String 
       L.linIdx e.mem.idx = P.base + j → ExportWordSite P imps e.conv j fn)
     (Fs : BuildIStackFacts m P) (hidxS : Fs.fnIdx e.mem = L.linIdx e.mem.idx)
     (hnames : imps.map (·.name) = P.out.imports.map (·.name))
-    (hI : ImpsIface P.k imps m.imports calleeSems) (hstack : m.stacks.get e.mem ≤ e.conv.decl.stackCeil)
+    (hI : ImpsIface P.k imps m.imports calleeSems) (hE : ImpsExtend (imps.map (Export.imp P.k) : ImpMap))
+    (hstack : m.stacks.get e.mem ≤ e.conv.decl.stackCeil)
     (hR : SigFnRealizes (linP P) (Imp.ofList (impsBefore P.passes.maps (imps.map (Export.imp P.k))))
         (L.linIdx e.mem.idx) e.conv.decl.conv e.conv.decl.fsig.req
         (fun oracle => (m.own.sem oracle (calleeSems oracle)).get e.mem)
@@ -689,7 +681,7 @@ theorem exportRealizes_words {o : Compile.Options} {m : ModSrcI} {sigs : String 
   have hst := Fs.export_stack_le F.run hlen hnames hI e.mem (hidxS.trans hidx) hfn 0
   obtain ⟨sg, hsg⟩ := Part.export_sig F.run hfn
   exact ⟨P.exp imps j fn, Part.exp_mem_exps hfn hex, hname,
-    exportWord_iface S hR (Nat.le_trans hst hstack), sg, List.mem_of_getElem? hsg,
+    exportWord_iface S hR hE (Nat.le_trans hst hstack), sg, List.mem_of_getElem? hsg,
     (Part.name_eq hsg).symm.trans hname, Part.impShapeI_exp S hsg⟩
 
 end Millipede.Comp.X64

@@ -332,7 +332,7 @@ theorem ImpIface.sigHookAligned {k n : Nat} {E : RegAlloc.LocMap} {d : IfaceDecl
       simp only [IfaceConv.RetAt, IfaceConv.way, IfaceConv.ofValue, hc] at hR'
       obtain ⟨hr1, B, hB, hrd⟩ := hR'
       simp only [SigRetAt, SigConv.retPtr, hc]
-      exact ⟨by simp [hr1], hrd ▸ hB⟩
+      exact ⟨hr1, hrd ▸ hB⟩
 
 /-- An import that meets an interface without `&mut` outputs, whose parameters are words or
 references and whose result comes back in words, realizes the interface's meaning as the hook

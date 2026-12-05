@@ -187,10 +187,11 @@ theorem linkComposeI : LinkComposeI.Statement := by
     mem_snoc.1 (hpT ▸ List.mem_of_getElem? (hget i hi))
   have hrname : ∀ (av : List Export) (a b : Mod.Sig), a.name = b.name → resolve av a = resolve av b :=
     fun av a b h => by simp only [resolve, h]
-  -- in link order, each module's imports meet their interfaces at the link's meaning and have the
-  -- shapes of the signatures it recorded
+  -- in link order, each module's imports meet their interfaces at the link's meaning, have the
+  -- shapes of the signatures it recorded and only append events
   have himps : ∀ i (hi : i < ms.length),
-      ImpsIface (partOf i hi).k (impsAt i hi) ms[i].imports (S i hi) ∧ ImpsShaped (partOf i hi) (impsAt i hi) := by
+      ImpsIface (partOf i hi).k (impsAt i hi) ms[i].imports (S i hi) ∧ ImpsShaped (partOf i hi) (impsAt i hi) ∧
+        ImpsExtend ((impsAt i hi).map (Export.imp (partOf i hi).k) : ImpMap) := by
     intro i
     induction i using Nat.strongRecOn with
     | _ i ih =>
@@ -205,7 +206,7 @@ theorem linkComposeI : LinkComposeI.Statement := by
         intro x hx f ⟨j, hj, hM⟩
         have hj' : j < ms.length := Nat.lt_trans hj hi
         have hsim := (hpart j hj').sim (S j hj') (impsAt j hj') (hmeet j hj') (hext j hj') (hnames j hj')
-          (ih j hj hj').1 (ih j hj hj').2
+          (ih j hj hj').1 (ih j hj hj').2.1 (ih j hj hj').2.2
         -- the exporter's exports run within their declared bounds, so they realize their meanings
         have hok := fun e he => hl.meets _ (List.getElem_mem hj') e he
         obtain ⟨ex, hex, hn, hk, sgE, hsgE, hsgEn, hsE⟩ :=
@@ -222,8 +223,8 @@ theorem linkComposeI : LinkComposeI.Statement := by
         -- the signature module `i` recorded is the one the exporter exports, under the same options
         have hag := L.sigsAgree _ (hin i hi) _ (hin j hj') sg' hsg'' sgE hsgE (by rw [hsgEn, hn'])
         have ho : (partOf i hi).o = (partOf j hj').o := (hpart i hi).opts.trans (hpart j hj').opts.symm
-        rw [← hag, ho]; exact hsE _
-      refine ⟨ImpsIface.of_allOf _ _ _ _ (FEnv.AllOf.mono_mem (fun x hx f hxf => ?_) (hLM i hi)), ?_⟩
+        rw [← hag]; show ImpShapeI (Compile.x64K (partOf i hi).o) _ _ _; rw [ho]; exact hsE
+      refine ⟨ImpsIface.of_allOf _ _ _ _ (FEnv.AllOf.mono_mem (fun x hx f hxf => ?_) (hLM i hi)), ?_, ?_⟩
       · obtain ⟨ex, hex, hn, hk, -⟩ := hxs x hx f hxf
         exact ⟨ex, hex, hn, hk _⟩
       · -- each machine import is the one its signature's interface resolves to
@@ -237,8 +238,21 @@ theorem linkComposeI : LinkComposeI.Statement := by
         have h₁ := (resolve_mem (hres i _ (hget i hi) sg₁ hsg₁)).2
         rw [hrname _ sg₀ sg₁ (by rw [← h₀, ← h₁, ← hn, hexn]; exact hxn.symm)]
         exact hs sg hsg hxn.symm
+      · -- each machine import only appends events, as the export it resolves to does
+        intro g im hg oracle vs h w hw hpre
+        simp only [Imp.ofList_apply, List.getElem?_map, Option.map_eq_some_iff] at hg
+        obtain ⟨e, he, rfl⟩ := hg
+        obtain ⟨sg₀, hsg₀, rfl⟩ := List.mem_map.1 (List.mem_of_getElem? he)
+        obtain ⟨x, hxm, hxn⟩ := (hpart i hi).ifaced sg₀ (by rw [← (hpart i hi).out]; exact hsg₀)
+        obtain ⟨f, hf⟩ := (hLM i hi).exists_of_mem x hxm
+        obtain ⟨ex, hex, hexn, hk, -⟩ := hxs x hxm f hf
+        obtain ⟨sg₁, hsg₁, rfl⟩ := List.mem_map.1 hex
+        have h₁ := (resolve_mem (hres i _ (hget i hi) sg₁ hsg₁)).2
+        rw [hrname _ sg₀ sg₁ (by rw [← h₁, hexn]; exact hxn.symm)] at hpre ⊢
+        exact (hk _).events oracle vs h w hw hpre
   have hsimAt := fun i (hi : i < ms.length) =>
-    (hpart i hi).sim (S i hi) (impsAt i hi) (hmeet i hi) (hext i hi) (hnames i hi) (himps i hi).1 (himps i hi).2
+    (hpart i hi).sim (S i hi) (impsAt i hi) (hmeet i hi) (hext i hi) (hnames i hi) (himps i hi).1 (himps i hi).2.1
+    (himps i hi).2.2
   have htake : ∀ m ≤ ps.length, parts.take m = ps.take m := fun m hm => by
     rw [hpT, List.take_append_of_le_length hm]
   -- every library module meets its contracts wherever it is placed
@@ -258,7 +272,8 @@ theorem linkComposeI : LinkComposeI.Statement := by
     simp only [topImps, impsAt, hti]
   refine L.soundI (fun P hP => (C P hP).1) hpa ?_
   rw [htop']
-  exact (hsimAt i₀ hi₀).2.2 r hr (hrootIs S hLM hmeet).2 p _ sz (hrootIs S hLM hmeet).1
+  exact (hsimAt i₀ hi₀).2.2 r hr (hl.ownSafe _ (List.getElem_mem hi₀) _ (hmeet i₀ hi₀))
+    (hrootIs S hLM hmeet).2 p _ sz (hrootIs S hLM hmeet).1 L.entryName
     (by rw [← htop']; exact Nat.le_trans hroom L.stack)
 
 /-- Modules compiled one at a time by a body-free build, whose sources fit together and whose last

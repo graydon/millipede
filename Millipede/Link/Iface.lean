@@ -44,6 +44,42 @@ namespace Millipede.IfaceConv
 
 open Millipede.Flat Millipede.Comp.X64
 
+/-- The read-only form of a parameter kind. -/
+def _root_.Millipede.ParamKind.readOnly : ParamKind → ParamKind
+  | .word => .word
+  | .ref _ => .ref false
+  | .slice _ => .slice false
+
+/-- Parameter kinds `ks` with each one whose flag in `ms` is not set made read-only. -/
+def maskKinds : List ParamKind → List Bool → List ParamKind
+  | [], _ => []
+  | k :: ks, [] => k.readOnly :: maskKinds ks []
+  | k :: ks, m :: ms => (if m then k else k.readOnly) :: maskKinds ks ms
+
+/-- Masking kinds by their own writability leaves them unchanged. -/
+theorem maskKinds_isMut : (ks : List ParamKind) → maskKinds ks (ks.map ParamKind.isMut) = ks
+  | [] => rfl
+  | k :: ks => by cases k <;> simp [maskKinds, ParamKind.readOnly, ParamKind.isMut, maskKinds_isMut ks] <;> grind
+
+/-- A read-only kind is not writable. -/
+theorem readOnly_isMut (k : ParamKind) : k.readOnly.isMut = false := by cases k <;> rfl
+
+/-- Kinds masked by no flags are all read-only. -/
+theorem maskKinds_nil_isMut : (ks : List ParamKind) → ∀ k ∈ maskKinds ks [], k.isMut = false
+  | [] => by simp [maskKinds]
+  | k :: ks => by
+    simp only [maskKinds, List.mem_cons, forall_eq_or_imp]
+    exact ⟨readOnly_isMut k, maskKinds_nil_isMut ks⟩
+
+/-- Parameters none of whose kinds is writable include no `&mut` parameter. -/
+theorem _root_.Millipede.mutParams_readOnly : ∀ (ts : List Ty) (ks : List ParamKind) (ws : List UInt64),
+    (∀ k ∈ ks, k.isMut = false) → mutParams ts ks ws = []
+  | [], _, _, _ => by simp [mutParams]
+  | _ :: _, [], _, _ => by simp [mutParams]
+  | _ :: ts, k :: ks, ws, hk => by
+    simp only [mutParams, hk k List.mem_cons_self, Bool.false_eq_true, ↓reduceIte, List.nil_append]
+    exact mutParams_readOnly ts ks _ fun k' hk' => hk k' (List.mem_cons_of_mem _ hk')
+
 variable (x : IfaceConv)
 
 /-- The parameter types. -/
@@ -54,6 +90,10 @@ abbrev kinds : List ParamKind := x.decl.conv.kinds
 
 /-- How the declared result comes back. -/
 abbrev way : RetWay := x.decl.conv.ret
+
+/-- The kind of each parameter as an output: its kind when it is `&mut`, and the read-only form of
+its kind otherwise, so that a copy passed by address is not read as an output. -/
+def outKinds : List ParamKind := maskKinds x.kinds x.muts
 
 /-- The number of words the parameters take. -/
 def words : Nat := (x.kinds.map ParamKind.words).sum
@@ -89,7 +129,7 @@ def RetAt (v : x.res.carrier) (rp : UInt64) (out : Outcome) : Prop :=
 /-- The convention of the importer's interface `d` that the exporter's convention `x` gives, when
 the exporter's interface implies `d`: the same split, read through the equal result types. -/
 def transport (x : IfaceConv) (d : IfaceDecl) (h : x.decl.Implies d) : IfaceConv :=
-  ⟨d, x.res, x.outs, fun v => x.split (cast (congrArg Ty.carrier h.ret.symm) v)⟩
+  ⟨d, x.res, x.outs, fun v => x.split (cast (congrArg Ty.carrier h.ret.symm) v), x.muts⟩
 
 /-- The meaning of the exporter's interface read as a meaning of the importer's interface `d`, when
 the exporter's interface implies `d`: the arguments and the result cross the equal types. -/
@@ -138,7 +178,8 @@ theorem _root_.Millipede.IfaceDecl.Implies.charge {exp imp : IfaceDecl} (hI : ex
 /-- The outcome `out` of a call with parameter words `ws`, result address `rp` and memory `h` holds
 the Core result `r` under the convention `x`. The outcome's world is the result's world. When that
 world is running, the outcome holds the declared result, each `&mut` parameter holds its final value,
-and every byte outside the writable lent ranges keeps its value. This is proof-only evidence. -/
+and every byte outside the writable lent ranges keeps its value. A copy passed by address is lent
+writable, so the callee may clobber it, but it holds no promised final value. This is proof-only evidence. -/
 structure IfaceAnswers (x : IfaceConv) (r : x.decl.fsig.ret.carrier × World) (ws : List UInt64)
     (rp : UInt64) (h : Heap) (out : Outcome) : Prop where
   /-- the outcome's world is the result's world -/
@@ -147,7 +188,7 @@ structure IfaceAnswers (x : IfaceConv) (r : x.decl.fsig.ret.carrier × World) (w
   rets : out.world.halted = false → x.RetAt (x.split r.1).1 rp out
   /-- a running call leaves each `&mut` parameter's final value at its range -/
   writes : out.world.halted = false →
-    OutsDenote out.bytes (mutParams x.params x.kinds ws) x.outs (x.split r.1).2
+    OutsDenote out.bytes (mutParams x.params x.outKinds ws) x.outs (x.split r.1).2
   /-- a running call keeps every byte outside the writable lent ranges -/
   keeps : out.world.halted = false → ∀ a : UInt64,
     (∀ b n, (b, n, true) ∈ x.lent ws rp → ¬ InR b n a.toNat) → out.bytes a = h a
@@ -175,8 +216,8 @@ structure IfaceEntry (k : Nat) (x : IfaceConv) (ws : List UInt64) (rp : UInt64) 
 whose meaning is `sem`, within the charge `charge` in units of the open semantics' clock and `stack`
 bytes of stack: on every entry the interface's contract speaks of, the import's precondition holds,
 from a running world its outcome holds `sem`'s result under the convention, and it costs at most the
-smaller of the charge at the entry's arguments and the charge's ceiling; and its stack is at most
-`stack`. This is proof-only evidence. -/
+smaller of the charge at the entry's arguments and the charge's ceiling; its stack is at most
+`stack`; and every call of it from a running world on its precondition only appends events. This is proof-only evidence. -/
 structure ImpIface (k : Nat) (x : IfaceConv)
     (sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) (charge : CallCost x.params)
     (stack : Nat) (im : Imp) : Prop where
@@ -191,6 +232,10 @@ structure ImpIface (k : Nat) (x : IfaceConv)
     im.cost oracle vs h w ≤ min (charge.atArgs env) charge.ceil
   /-- the import's stack is at most `stack` -/
   stack : im.stack ≤ stack
+  /-- a call of the import from a running world on its precondition only appends events, whether
+  or not the entry is one of the contract's -/
+  events : ∀ oracle vs h (w : World), w.halted = false → im.pre oracle vs h w →
+    w.events <+: (im.mean oracle vs h w).world.events
 
 /-- Larger bounds keep an import's contract: a charge at least as large wherever the precondition
 holds, and a larger stack. -/
@@ -200,7 +245,7 @@ theorem ImpIface.mono {k : Nat} {x : IfaceConv}
     (hc : ∀ env, x.decl.fsig.req env → min (charge.atArgs env) charge.ceil ≤ min (charge'.atArgs env) charge'.ceil)
     (hs : stack ≤ stack') : ImpIface k x sem charge' stack' im :=
   ⟨h.pre, h.core, fun o ws rp hp w vs env he => Nat.le_trans (h.cost o ws rp hp w vs env he) (hc env he.req),
-    Nat.le_trans h.stack hs⟩
+    Nat.le_trans h.stack hs, h.events⟩
 
 /-! ## Transport along `IfaceDecl.Implies` -/
 
@@ -217,7 +262,7 @@ theorem ImpIface.transport {k : Nat} {x : IfaceConv} {d : IfaceDecl} (hI : x.dec
       min (charge'.atArgs env) charge'.ceil) (hs : stack ≤ stack') :
     ImpIface k (x.transport d hI) (x.transportSem hI sem) charge' stack' im := by
   -- make the two interfaces' types and convention syntactically equal
-  obtain ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc⟩, res, outs, split⟩ := x
+  obtain ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc⟩, res, outs, split, muts⟩ := x
   obtain ⟨dname, ⟨dps, dret, dreq⟩, dpost, dconv, ddecl, dcost, dstack, dceil, dsc⟩ := d
   obtain ⟨-, hp, hr, hc, hreq, -, -, -, -, -⟩ := id hI
   dsimp only at hp hr hc hreq
@@ -225,8 +270,8 @@ theorem ImpIface.transport {k : Nat} {x : IfaceConv} {d : IfaceDecl} (hI : x.dec
   -- every entry of the importer's interface is one of the exporter's
   have entry : ∀ ws rp hp vs env,
       IfaceEntry k (IfaceConv.transport ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc⟩,
-        res, outs, split⟩ ⟨dname, ⟨gps, gret, dreq⟩, dpost, gconv, ddecl, dcost, dstack, dceil, dsc⟩ hI) ws rp hp vs env →
-      IfaceEntry k ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc⟩, res, outs, split⟩
+        res, outs, split, muts⟩ ⟨dname, ⟨gps, gret, dreq⟩, dpost, gconv, ddecl, dcost, dstack, dceil, dsc⟩ hI) ws rp hp vs env →
+      IfaceEntry k ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc⟩, res, outs, split, muts⟩
         ws rp hp vs env :=
     fun ws rp hp vs env e => ⟨e.args, e.denotes, e.disjoint, e.noWrap, e.resAligned, hreq env e.req⟩
   exact ⟨fun o ws rp hp w vs env e => h.pre o ws rp hp w vs env (entry ws rp hp vs env e),
@@ -234,7 +279,7 @@ theorem ImpIface.transport {k : Nat} {x : IfaceConv} {d : IfaceDecl} (hI : x.dec
       have a := h.core o ws rp hp w vs env (entry ws rp hp vs env e) hw
       exact ⟨a.world, a.rets, a.writes, a.keeps⟩,
     fun o ws rp hp w vs env e => Nat.le_trans (h.cost o ws rp hp w vs env (entry ws rp hp vs env e))
-      (hcost env e.req), Nat.le_trans h.stack hs⟩
+      (hcost env e.req), Nat.le_trans h.stack hs, h.events⟩
 
 /-! ## The contract of a Core body as an interface's -/
 
@@ -245,16 +290,18 @@ def ExportConv.iface (x : ExportConv)
     (post : Env x.src.fn.params → World → x.src.fn.ret.carrier × World → Prop) (decl : Mod.Decl)
     (conv : SigConv) : IfaceConv :=
   ⟨⟨x.src.fn.name, ⟨x.src.fn.params, x.src.fn.ret, x.src.requires⟩, post, conv, decl, none, none, 0, 0⟩,
-    x.res, x.outs, x.split⟩
+    x.res, x.outs, x.split, x.src.kinds.map ParamKind.isMut⟩
 
 /-- An import that meets the contract of a Core function's body (`ImpSrcC`) meets the contract of
 the function's interface, with the body's meaning and with the body's steps bounded by `cost`, when
 the interface's convention has the function's kinds and result way and the function's obligations
-follow from its precondition (`ReqSafe`). The entries of the two contracts are the same once the
+follow from its precondition (`ReqSafe`), and when the import only appends events. The entries of the two contracts are the same once the
 precondition gives the body's safety, so each field is read across. -/
 theorem ImpSrcC.toIface {k : Nat} {x : ExportConv} {im : Imp} (h : ImpSrcC k x im)
     (hreq : x.src.ReqSafe) {post : Env x.src.fn.params → World → x.src.fn.ret.carrier × World → Prop}
     {decl : Mod.Decl} {conv : SigConv} (hk : conv.kinds = x.src.kinds) (hr : conv.ret = x.way)
+    (hext : ∀ oracle vs h (w : World), w.halted = false → im.pre oracle vs h w →
+      w.events <+: (im.mean oracle vs h w).world.events)
     {cost : Nat} (hcost : ∀ oracle (env : Env x.src.fn.params) w,
       (x.src.fn.body.exec oracle .nil Millipede.X64.costModel .nil (Hb.of !x.outs.isEmpty) env w).steps ≤ cost) :
     ImpIface k (x.iface post decl conv) (fun oracle env w => x.src.fn.body.denote oracle .nil env w)
@@ -280,7 +327,8 @@ theorem ImpSrcC.toIface {k : Nat} {x : ExportConv} {im : Imp} (h : ImpSrcC k x i
       hreq oracle env w e.req⟩
   refine ⟨fun oracle ws rp hp w vs env e => ?_, fun oracle ws rp hp w vs env e hwr => ?_,
     fun oracle ws rp hp w vs env e => Nat.le_trans (h.cost oracle ws rp hp w vs env
-      (entry oracle ws rp hp w vs env e)) (Nat.le_min.2 ⟨hcost oracle env w, hcost oracle env w⟩), Nat.le_refl _⟩
+      (entry oracle ws rp hp w vs env e)) (Nat.le_min.2 ⟨hcost oracle env w, hcost oracle env w⟩), Nat.le_refl _,
+    hext⟩
   · have E := entry oracle ws rp hp w vs env e
     exact h.pre oracle ws rp hp w vs ⟨⟨env, E.denotes, E.safe⟩, E.disjoint, E.noWrap, E.resAligned⟩ E.args
   · have a := h.core oracle ws rp hp w vs env (entry oracle ws rp hp w vs env e) hwr
@@ -289,7 +337,8 @@ theorem ImpSrcC.toIface {k : Nat} {x : ExportConv} {im : Imp} (h : ImpSrcC k x i
     · have := a.rets hh
       simp only [IfaceConv.RetAt, ExportConv.RetAt, ExportConv.iface, IfaceConv.way, hr] at this ⊢
       exact this
-    · simpa [ExportConv.iface, IfaceConv.kinds, IfaceConv.params, hk] using a.writes hh
+    · simpa [ExportConv.iface, IfaceConv.outKinds, IfaceConv.kinds, IfaceConv.params, hk, IfaceConv.maskKinds_isMut]
+        using a.writes hh
     · rw [hl]; exact a.keeps hh
 
 end Millipede.Comp.X64

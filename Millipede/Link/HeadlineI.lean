@@ -54,7 +54,7 @@ the importer's. The proof substitutes the equal types and reads each field acros
 theorem FnMeets.transport {x : IfaceConv} {d : IfaceDecl} (hI : x.decl.Implies d)
     {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {oracle : Oracle}
     (h : FnMeets x.decl (sem oracle)) : FnMeets d (x.transportSem hI sem oracle) := by
-  obtain ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack⟩, res, outs, split⟩ := x
+  obtain ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack⟩, res, outs, split, muts⟩ := x
   obtain ⟨dname, ⟨dps, dret, dreq⟩, dpost, dconv, ddecl, dcost, dstack⟩ := d
   obtain ⟨-, hp, hr, -, hreq, hpost, -, -⟩ := id hI
   dsimp only at hp hr hreq hpost
@@ -238,17 +238,17 @@ theorem ImpIface.of_resolves {x : IfaceConv} {m' : ModSrcI} {e : ExportI m'.ownS
     {stack : Nat} {im : Imp}
     (h : ImpIface k (e.conv.transport x.decl hR.1) sem charge stack im) : ImpIface k x sem charge stack im := by
   obtain ⟨hI, heq⟩ := hR
-  obtain ⟨d, res, outs, split⟩ := x
+  obtain ⟨d, res, outs, split, muts⟩ := x
   simp only [IfaceConv.transport, IfaceConv.mk.injEq, true_and] at heq
-  obtain ⟨rfl, rfl, hs⟩ := heq
+  obtain ⟨rfl, rfl, hs, rfl⟩ := heq
   replace hs := eq_of_heq hs
   -- the two interfaces differ only in how the split is written, which no entry reads
-  have entry : ∀ ws rp hp vs env, IfaceEntry k ⟨d, _, _, split⟩ ws rp hp vs env →
+  have entry : ∀ ws rp hp vs env, IfaceEntry k ⟨d, _, _, split, e.conv.muts⟩ ws rp hp vs env →
       IfaceEntry k (e.conv.transport d hI) ws rp hp vs env :=
     fun ws rp hp vs env E => ⟨E.args, E.denotes, E.disjoint, E.noWrap, E.resAligned, E.req⟩
   refine ⟨fun o ws rp hp w vs env E => h.pre o ws rp hp w vs env (entry _ _ _ _ _ E),
     fun o ws rp hp w vs env E hw => ?_,
-    fun o ws rp hp w vs env E => h.cost o ws rp hp w vs env (entry _ _ _ _ _ E), h.stack⟩
+    fun o ws rp hp w vs env E => h.cost o ws rp hp w vs env (entry _ _ _ _ _ E), h.stack, h.events⟩
   have a := h.core o ws rp hp w vs env (entry _ _ _ _ _ E) hw
   refine ⟨a.world, fun hh => ?_, fun hh => ?_, a.keeps⟩
   · rw [← hs]; exact a.rets hh
@@ -266,7 +266,7 @@ theorem MeansExport.realizes {x : IfaceConv}
     (hR : ∀ e ∈ m'.exports, ExportRealizes P imps e.conv fun oracle => (m'.own.sem oracle (sems oracle)).get e.mem) :
     ∃ ex ∈ (moduleOf P imps).exps, ex.name = x.decl.name ∧
       (∀ k, ImpIface k x f x.decl.callCost x.decl.stackCeil (ex.imp k)) ∧
-      ∃ sg ∈ P.out.exports, sg.name = x.decl.name ∧ ∀ k, ImpShapeI k (Compile.x64C P.o) sg ex := by
+      ∃ sg ∈ P.out.exports, sg.name = x.decl.name ∧ ImpShapeI P.k (Compile.x64C P.o) sg ex := by
   obtain ⟨e, he, hRe, rfl⟩ := hM
   obtain ⟨ex, hex, hn, hk, hs⟩ := (hR e he).iface hRe.1
   exact ⟨ex, hex, hn, fun k => ImpIface.of_resolves hRe (hk k), hs⟩
