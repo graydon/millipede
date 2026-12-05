@@ -110,7 +110,6 @@ public import Millipede.Compile.LowerLawful
 public import Millipede.Core.Lawful
 public import Millipede.Compile.HandBack
 public import Millipede.Compile.LowerView
-public import Millipede.Compile.LowerStack
 public import Millipede.Lib.Slice
 public import Millipede.Compile.LowerLoop
 public import Millipede.Compile.LowerPairRef
@@ -181,7 +180,6 @@ public import Millipede.Compile.LowerTabFold
 public import Millipede.Compile.LowerSig
 public import Millipede.Compile.LowerSigSim
 public import Millipede.Compile.LowerCallRefSig
-public import Millipede.Compile.LowerSigEntry
 public import Millipede.Compile.WfTab
 public import Millipede.Flow.Modular
 public import Millipede.Core.Sec
@@ -239,7 +237,6 @@ public import Millipede.Compile.RefDef
 public import Millipede.Compile.RefEntryStatement
 public import Millipede.Compile.SigConvTy
 public import Millipede.Compile.SigConv
-public import Millipede.Compile.LowerCallRefHook
 public import Millipede.Compile.LowerRefEntry
 public import Millipede.Top.ModFront
 public import Millipede.Top.ModUnit
@@ -277,18 +274,4 @@ public import Millipede.Object.ModuleIfaceView
 public import Millipede.Target.X64.Models
 public import Millipede.Object.Slack
 public import Millipede.Core.CallStack
-public import Millipede.Link.ImpSigHook
-public import Millipede.Link.FnSigEntry
-public import Millipede.Link.BuildIFactsHyp
-public import Millipede.Link.ExportRealize
-public import Millipede.Link.StackI
-public import Millipede.Link.ModulePlacedI
-public import Millipede.Link.OwnRealize
-public import Millipede.Link.OpenRunsAt
-public import Millipede.Link.RootRunI
 public import Millipede.Top.ModFrontL
-public import Millipede.Link.BuildLFacts
-public import Millipede.Link.OwnRealizeMem
-public import Millipede.Link.BuildLIFacts
-public import Millipede.Link.BuildLStack
-public import Millipede.Link.OptCost

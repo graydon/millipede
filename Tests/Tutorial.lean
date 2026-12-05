@@ -1,10 +1,12 @@
 module
 
 public import Millipede.Lib.Pool
+public import Millipede.Meta.EmitMod
 public import Examples.Lib.Units
 public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
 meta import Millipede.Lib.Pool
+meta import Millipede.Meta.EmitMod
 meta import Examples.Lib.Units
 meta import Millipede.Meta.EmitUnit
 meta import Millipede.Top.BuildOne
@@ -336,7 +338,7 @@ example : ∀ oracle n, BrInv (brackets.run oracle n).root := brackets.inv
 /-! ## Step 10: compile; what the theorem says about this binary -/
 
 -- [tutorial:compile]
-#eval Mod.writeOne brackets ".lake/brackets"
+#eval Mod.writeOne (mp_lib_src% brackets) ".lake/brackets"
 -- [/tutorial:compile]
 
 

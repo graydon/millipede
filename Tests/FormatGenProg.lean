@@ -1,9 +1,11 @@
 module
 
 public import Tests.FormatGen
+public import Millipede.Meta.EmitMod
 public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
 meta import Tests.FormatGen
+meta import Millipede.Meta.EmitMod
 meta import Millipede.Meta.EmitUnit
 meta import Millipede.Top.BuildOne
 
@@ -174,6 +176,6 @@ set_option maxRecDepth 8192 in
 mp program batchEcho (root : BRoot) init bInit step bStep invariant BInv
 example : batchEcho.Safe := batchEcho.safe
 
-#eval Mod.writeOne batchEcho ".lake/batch-x64"
+#eval Mod.writeOne (mp_lib_src% batchEcho) ".lake/batch-x64"
 
 end Millipede.Tests.FormatGen

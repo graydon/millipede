@@ -1,10 +1,12 @@
 module
 
 public import Examples.Lib.ByteBuf
+public import Millipede.Meta.EmitMod
 public import Millipede.Top.BuildOne
 public import Millipede.Top.Compile
 public import Tests.RevChunks
 meta import Examples.Lib.ByteBuf
+meta import Millipede.Meta.EmitMod
 meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Compile
 meta import Tests.RevChunks
@@ -56,7 +58,7 @@ mp program catProg (root : ByteBuf 16) init catInit step catStep
 
 example : catProg.Safe := catProg.safe
 
-#guard (Mod.buildOne {} catProg x64Linux).toBool
+#guard (Mod.buildSrc {} (mp_lib_src% catProg)).toBool
 
 -- the oracle `chunks` and the trace readers `written` and `exited` come from `Tests/RevChunks.lean`
 

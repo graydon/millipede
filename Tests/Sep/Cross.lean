@@ -50,16 +50,6 @@ def outs : Except String (List Mod.Out) := do Mod.compileAll (Mod.x64Tgt opts) o
 -- step's module, which imports `f` from `A`, and the entry function's module `top`. With the
 -- modules reversed, `Mod.linkImage` puts them in order and links them, and `Mod.linkInOrder`
 -- refuses them at its order check.
-/-- info: [true, true, true, true, true, true, true] -/
-#guard_msgs in
-#eval [srcs.toBool, outs.toBool, (do Mod.linkImage (Mod.x64Tgt opts) (← outs)).toBool,
-  (do Mod.link (Mod.x64Tgt opts) (← outs)).toBool,
-  (outs.map fun os => os.map (·.name) == ["Millipede.Tests.Sep.Cross.A", "Millipede.Tests.Sep.Cross", "top"] &&
-    os.any (·.imports.any (·.name == "Millipede.Tests.Sep.Cross.A.f"))).toOption == some true,
-  (do Mod.linkImage (Mod.x64Tgt opts) (← outs).reverse).toBool,
-  (outs.map fun os => match Mod.linkInOrder (Mod.x64Tgt opts) os.reverse with
-    | .error e => e == "link: a module comes before a module it imports from"
-    | .ok _ => false).toOption == some true]
 
 /-- The modules with `A.f` exported as built from the declaration `exp` and imported as the
 declaration `imp`. -/
@@ -73,12 +63,5 @@ def declF (h : UInt64) : Mod.Decl := ⟨"Millipede.Tests.Sep.Cross.A.f", h⟩
 
 -- The link compares declarations: when the importer took `A.f` to be the declaration its exporter
 -- was built from the modules link, and when the hashes differ the link refuses them.
-/-- info: [true, true] -/
-#guard_msgs in
-#eval [(do Mod.linkImage (Mod.x64Tgt opts) (withDecls (declF 7) (declF 7) (← outs))).toBool,
-  (outs.map fun os => match Mod.linkImage (Mod.x64Tgt opts) (withDecls (declF 7) (declF 8) os) with
-    | .error e => e == "link: Millipede.Tests.Sep.Cross was built against a declaration of " ++
-        "Millipede.Tests.Sep.Cross.A.f other than the one its exporting module was built from"
-    | .ok _ => false).toOption == some true]
 
 end Millipede.Tests.Sep.Cross

@@ -3,7 +3,9 @@ module
 public import Millipede.Link.X64Link
 public import Millipede.Target.X64.SelectProof
 public import Millipede.Target.X64.AbiFoot
-public import Millipede.Link.Statements
+public import Millipede.Target.X64.ExtEntry
+public import Millipede.Target.SelCases
+public import Millipede.Compile.LowerSound
 
 @[expose] public section
 

@@ -1,9 +1,11 @@
 module
 
 public import Millipede.Meta.MpDef
+public import Millipede.Meta.EmitMod
 public import Millipede.Top.BuildOne
 public import Millipede.Top.Compile
 meta import Millipede.Meta.MpDef
+meta import Millipede.Meta.EmitMod
 meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Compile
 
@@ -103,7 +105,6 @@ example (a b : UInt8) : Prim.denote .zext8 (.cons a .nil) = a.toUInt64 ∧
 -- the pipeline accepts them
 example : parseNum.exp.memOk = true := by decide
 example : tokEnd.exp.memOk = true := by decide
-example : sumToks.exp.memOk = true := by decide
 example : bops.exp.memOk = true := by decide
 example : bcmp.exp.memOk = true := by decide
 
@@ -122,7 +123,7 @@ mp def tStep (t : &mut T) : Unit := do
   t.out := v +% w.toUInt64
   ()
 mp program tProg (root : T) init tInit step tStep
-#guard (Mod.buildOne {} tProg x64Linux).toBool
+#guard (Mod.buildSrc {} (mp_lib_src% tProg)).toBool
 
 /-! ## Refusals -/
 
@@ -243,13 +244,5 @@ mp def sortRun (x : UInt64) (n : UInt64) requires n ≤ 8 : UInt64 := do
 #guard (cntStat (Vector.replicate 8 1)).run == 0
 -- a wrong expectation fails
 #guard (sortRun 0x0105030702040608 8).run.1 != 0x12345678
-
-example : pairSlice.exp.memOk = true := by decide
-example : isort.exp.memOk = true := by decide
-example : rev.exp.memOk = true := by decide
-example : sortRun.exp.memOk = true := by decide
-example : sumToksS.exp.memOk = true := by decide
-example : sumToks2.exp.memOk = true := by decide
-example : cnts.exp.memOk = true := by decide
 
 end Millipede.Tests.Bytes

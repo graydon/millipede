@@ -1,10 +1,12 @@
 module
 
 public import Tests.FormatKV
+public import Millipede.Meta.EmitMod
 public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
 public import Examples.Format.ServeCode
 meta import Tests.FormatKV
+meta import Millipede.Meta.EmitMod
 meta import Millipede.Meta.EmitUnit
 meta import Millipede.Top.BuildOne
 meta import Examples.Format.ServeCode
@@ -683,6 +685,6 @@ example := @kvsrv.events_reach
 
 example : kvsrv.Safe := kvsrv.safe
 
-#eval Mod.writeOne kvsrv ".lake/kvsrv-x64"
+#eval Mod.writeOne (mp_lib_src% kvsrv) ".lake/kvsrv-x64"
 
 end Millipede.Tests.FormatKV

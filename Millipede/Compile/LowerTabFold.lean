@@ -22,9 +22,6 @@ namespace Flat
 def memOkT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String Bool
   | _, _, .let_ e₁ e₂ => FM.bind2 (· && ·) (memOkT T e₁) (memOkT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 (· && ·) (memOkT T e₁) (memOkT T e₂)
-  | _, _, .callB (ps := ps) name body _ =>
-    FM.map (fun x => x && decide (ps.length + (if body.wordRet then 0 else 1) ≤ ABIW))
-      (FM.callee T name name (memOkT T body))
   | _, _, .match_ _ eE eO => FM.bind2 (· && ·) (memOkT T eE) (memOkT T eO)
   | _, _, .extMut sig args k =>
     FM.map (fun x => sig.mutOk args && args.memOk && decide (args.wordCount ≤ FR - REXT) && x)
@@ -45,10 +42,6 @@ def memOkT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes
   | _, _, .borrowMut2 (t := t) (u := u) p body k =>
     FM.bind2 (fun x y => p.pairOk && body.Conf (borrowTl2 u t) && x && y)
       (memOkT T body) (memOkT T k)
-  | _, _, .callRefB (ps := ps) (r := r) name _ body args k =>
-    FM.bind2 (fun x y => args.memOk && args.mutOk [] && args.viewsOk body &&
-      body.Conf (callTl r args) && x && decide (ps.length + (if resPtr r then 1 else 0) ≤ ABIW) &&
-      y) (FM.callee T name name (memOkT T body)) (memOkT T k)
   | _, _, .loop (s := s) N cs _ c body k =>
     FM.bind3 (fun x y z => decide (N < UInt64.size) && cs.distinct && body.Conf (loopTl s cs) && x &&
       y && z) (memOkT T c) (memOkT T body) (memOkT T k)
@@ -57,7 +50,6 @@ def memOkT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes
 def certifiedT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → FM String Bool
   | _, _, .let_ e₁ e₂ => FM.bind2 (· && ·) (certifiedT T e₁) (certifiedT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 (· && ·) (certifiedT T e₁) (certifiedT T e₂)
-  | _, _, .callB name body _ => FM.callee T name name (certifiedT T body)
   | _, _, .match_ _ eE eO => FM.bind2 (· && ·) (certifiedT T eE) (certifiedT T eO)
   | _, _, .extMut _ args k => FM.map (args.certified && ·) (certifiedT T k)
   | _, _, .assign p _ k => FM.map (p.certified && ·) (certifiedT T k)
@@ -71,9 +63,6 @@ def certifiedT (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp [] varT
     FM.bind2 (fun x y => p.certified && x && y) (certifiedT T body) (certifiedT T k)
   | _, _, .borrowMut2 p body k =>
     FM.bind2 (fun x y => p.certified && x && y) (certifiedT T body) (certifiedT T k)
-  | _, _, .callRefB name _ body args k =>
-    FM.bind2 (fun x y => args.certified && x && y) (FM.callee T name name (certifiedT T body))
-      (certifiedT T k)
   | _, _, .loop _ _ _ c body k =>
     FM.bind3 (fun x y z => x && y && z) (certifiedT T c) (certifiedT T body) (certifiedT T k)
   | _, _, e => FM.pure e.certified

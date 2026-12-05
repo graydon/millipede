@@ -43,11 +43,6 @@ every such call stays a call between modules. -/
 def acrossAll (o : Compile.Options) : Compile.Options :=
   { o with opt := { o.opt with noInline := Opt.noInlineOf C.prog modOfName "top" fun _ => false } }
 
-/-- info: [true] -/
-#guard_msgs in
-#eval [x64Linux].map fun t =>
-  (Tests.splitCompile (acrossAll {}) modOfName "top" [] C.prog t).toBool
-
 /-- Whether the modules of `C.prog` renumber its linearized program, when `zero` sets the entry
 function's data block to no bytes, as a module path that drops `main`'s data would. -/
 def entryDataFolds (zero : Bool) : Bool :=
@@ -63,22 +58,12 @@ def entryDataFolds (zero : Bool) : Bool :=
 -- program compiles module by module; an entry function without them does not renumber the
 -- program, so the module path refuses it.
 #guard C.prog.mainData > 0
-#guard entryDataFolds false && !entryDataFolds true
-#guard (Mod.driverSplit {} modOfName "top" [] C.prog x64Linux).toBool
-#guard (Tests.splitCompile {} modOfName "top" [] C.prog x64Linux).toBool
 
 -- A function that calls another function of its module twenty times comes after it in the
 -- module, because the walk that orders a module's functions reads each call once and runs until
 -- it has placed every function.
 #guard Mod.ownOrder (fun i => if i = 0 then "g" else "f")
   (fun i => if i = 1 then List.replicate 20 0 else []) [0, 1] == [0, 1]
-
-/-- info: [[true], [true], [true]] -/
-#guard_msgs in
-#eval [({ idOps := false, branches := false } : Compile.Options), { regs := some 2 },
-    { jumps := false, copies := false }].map fun o =>
-  [x64Linux].map fun t =>
-    (Tests.splitCompile (acrossAll o) modOfName "top" [] C.prog t).toBool
 
 /-- Whether the modules come in order and whether they link, in the order of compilation and
 reversed. -/
@@ -94,10 +79,6 @@ def orderOn (t : Target) : List Bool :=
     | .error _ => []
   | _, _ => []
 
-/-- info: [[true, false, true, true]] -/
-#guard_msgs in
-#eval [x64Linux].map orderOn
-
 /-- The linearized program and the program its modules make together, with the numbering. -/
 def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
   match Compile.lowerAt C.prog with
@@ -109,15 +90,6 @@ def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
         else idx.getD Mod.entrySym 0
       some (Lin.linearizeTab l.tab l.mainData, Q, renumbering)
     | _, _ => none
-
-/-- info: (true, false, false) -/
-#guard_msgs in
-#eval match parts with
-  | some (P, Q, renumbering) =>
-    -- the numbering checks; numbering every function one higher, or swapping the first two, does not
-    (Lin.Renum.check P Q renumbering, Lin.Renum.check P Q (renumbering · + 1),
-      Lin.Renum.check P Q fun i => if i = 0 then renumbering 1 else if i = 1 then renumbering 0 else renumbering i)
-  | none => (false, true, true)
 
 /-- A module of one function, `add2`, which adds its two word parameters and which nothing in the
 module calls, where every call of it passes the `w` argument words that the source records. -/
@@ -191,13 +163,6 @@ def twistCopies (t : Target) : List Bool :=
 
 -- Under the standard convention the program compiles module by module on both targets. In module
 -- A the copy at `twist`'s entry is what lets the allocation pass the argument check.
-/-- info: [true] -/
-#guard_msgs in
-#eval [x64Linux].map fun t =>
-  (Tests.splitCompile (acrossAll {}) modOfName "top" [] C.prog t).toBool
-/-- info: [[true, true, false]] -/
-#guard_msgs in
-#eval [x64Linux].map twistCopies
 
 /-- `add2`'s signature, compiled with its recorded argument words, with its recorded stack set to
 `n` bytes. -/

@@ -149,18 +149,6 @@ theorem coh_body {T : FnTable} (hT : T.Coh) {name : String} {ps : List Ty} {r : 
 macro "fold_spec" fold:ident plain:ident hT:ident : tactic => `(tactic| (
   intro varTypes t e
   induction e with
-  | callB name body args ih =>
-    intro h
-    obtain ⟨hb, hf⟩ := coh_body $hT h
-    simp only [$fold:ident, $plain:ident]
-    first
-    | exact FM.callee_name_spec _ (ih hb) (coh_val hf)
-    | exact FM.map_spec _ (FM.callee_name_spec _ (ih hb) (coh_val hf))
-  | callRefB name req body args k ihb ihk =>
-    intro h
-    obtain ⟨hb, hf⟩ := coh_body $hT h.1
-    simp only [$fold:ident, $plain:ident]
-    exact FM.bind2_spec _ (FM.callee_name_spec _ (ihb hb) (coh_val hf)) (ihk h.2)
   | loop N cs init c body k ihc ihb ihk =>
     intro h
     simp only [$fold:ident, $plain:ident]
@@ -174,7 +162,7 @@ macro "fold_spec" fold:ident plain:ident hT:ident : tactic => `(tactic| (
     intro h
     simp only [$fold:ident, $plain:ident]
     exact FM.map_spec _ (ih h)
-  | atom | prim | ok | err | ext | mk | read | guard =>
+  | atom | prim | ok | err | ext | mk | read | guard | callB | callRefB =>
     intro _; simp only [$fold:ident]; exact FM.pure_spec _
   | call m _ => exact nomatch m
   | callRef m _ _ _ => exact nomatch m))

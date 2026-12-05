@@ -1,11 +1,13 @@
 module
 
 public import Examples.Lib.Utf8
+public import Millipede.Meta.EmitMod
 public import Tests.Build
 public import Examples.Lib.ByteBuf
 public import Millipede.Top.Compile
 public import Tests.Host
 meta import Examples.Lib.Utf8
+meta import Millipede.Meta.EmitMod
 meta import Tests.Build
 meta import Examples.Lib.ByteBuf
 meta import Millipede.Top.Compile
@@ -204,9 +206,9 @@ def expected (cs : List (List UInt8)) : List UInt8 :=
     digit e.length :: (e ++ List.replicate 4 0).take 4)
 
 /-- Compile `p` for `t`, run it and compare its output with `want`. -/
-def runs (p : Program) (t : Target) (a : Host.Arch) (name : String) (want : List UInt8) :
+def runs (m : ModSrcI) (t : Target) (a : Host.Arch) (name : String) (want : List UInt8) :
     IO Bool := do
-  match Tests.buildFor {} p t with
+  match (if t.name == x64Linux.name then Mod.buildSrc {} m else .error "x64 only") with
   | .error e => IO.eprintln s!"{name}: refused: {e}"; return false
   | .ok b =>
     let f := s!".lake/test-utf8-{name}"
@@ -218,7 +220,7 @@ def runs (p : Program) (t : Target) (a : Host.Arch) (name : String) (want : List
 /-- info: [true] -/
 #guard_msgs in
 #eval [(x64Linux, Host.Arch.x64, "x64")].mapM fun (t, a, n) =>
-  runs utProg t a n (expected cases)
+  runs (mp_lib_src% utProg) t a n (expected cases)
 
 /-! ## The seeded bug -/
 
@@ -266,6 +268,6 @@ def expectedBad : List UInt8 :=
 /-- info: [(false, true)] -/
 #guard_msgs in
 #eval [(x64Linux, Host.Arch.x64, "bad-x64")].mapM fun (t, a, n) =>
-  return (← runs badProg t a n ((expected cases).take 62), ← runs badProg t a n expectedBad)
+  return (← runs (mp_lib_src% badProg) t a n ((expected cases).take 62), ← runs (mp_lib_src% badProg) t a n expectedBad)
 
 end Millipede.Tests.Utf8

@@ -152,7 +152,6 @@ def memEvents (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List Event)
 #guard memEvents oracle0 hello 2000 == some (helloEvents oracle0)
 #guard memEvents histOracle counter 30000 == some (counter.events histOracle 10)
 #guard memEvents histOracle resProg 60000 == some (resProg.events histOracle 10)
-#guard memEvents histOracle callProg 60000 == some (callProg.events histOracle 10)
 
 /-- Whether the ELF writer, which checks that the image is valid, accepts a program's image. -/
 def elfOk (p : Program) : Bool :=
@@ -162,7 +161,6 @@ def elfOk (p : Program) : Bool :=
 
 #guard elfOk hello
 #guard elfOk counter
-#guard elfOk callProg
 
 /-! ## A program with a root -/
 

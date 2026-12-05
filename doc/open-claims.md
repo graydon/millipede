@@ -8,18 +8,11 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
-- `Mod.buildPart_buildIFacts` (Millipede/Link/BuildLIFacts.lean) gives
-  `BuildIFacts` of the module the front compiled, which is the optimised module or the source; the export
-  and root statements speak of the source module, so their consumer must carry meaning, safety and
-  `ExportCostOk` from the source to the optimised module (`ModSrcI.optimize_sem`, `ModSrcI.optimize_safe`,
-  and for cost `ExportCostOk.optimizeL` in Millipede/Link/OptCost.lean). These take the meaning, safety
-  and charge of each import that the part inlines to be those of the body its interface carries
-  (`InlTable.Means`, `InlTable.Safe`, `InlTable.Charged`), which no theorem yet derives from the
-  exporter's compile; the link trusts the declaration's hash, which covers an `inline` function's body. `Mod.buildPart_buildIStackFacts`
-  (Millipede/Link/BuildLStack.lean) gives `BuildIStackFacts` of the same part from
-  `BuildLStack.Statement`, for a part whose calls by body name none of its functions and imports
-  (`ModSrcI.ByBodyFresh`). `Mod.checkModule` refuses a module with such a call (`ModSrcI.byBodyClash`),
-  but no theorem yet carries that check to the parts' `ByBodyFresh`.
+- `Mod.build` — Millipede/Top/ModFrontL.lean — no theorem derives, for a module that `Mod.build`
+  compiles, the per-part facts that `modulesI_sound` takes (`BuildISim.Statement` below), including the
+  stack bound of each part. They are to be proved over calls by signature, taking the meaning, safety and
+  charge of each inlined import (`InlTable.Means`, `InlTable.Safe`, `InlTable.Charged`) from the body
+  its interface carries.
 - `modulesI_sound` (Millipede/Link/LinkComposeI.lean) composes the parts that `Mod.buildPart` compiles,
   each a `ModSrcI` (`ModSrcI.parts`), so it applies to the list of the modules' parts. No theorem yet
   gives that list's `LinkSrcI` and `RootOfI` from the modules'. An own member's interface
@@ -29,10 +22,6 @@ a theorem proves it or when it is listed here.
   caller part's `OwnSafe` holds under its callees' interfaces, which `f.lsafe` states for `f.lexp`.
   A hand-written module that gives a member no interface still gets one whose postcondition always
   holds.
-- `ExportLowered.Statement` — Millipede/Link/SrcOpenLower.lean — that a function the driver lowers
-  from the optimised program and a module exports has the facts `ExportCode` of an added function,
-  so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
-  program and the table lowering's hoisted bodies are not yet read off for functions it does not add.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
@@ -146,65 +135,20 @@ are not affected.
   (`lowerCallSig_sound` gives the call step) and `MpDef.LSafe.Statement`. The stack bytes it counts for a function
   called by signature (`Exp.callStack`: frame, an own block of at most two words per parameter, the
   return address and the body's own data, and the calls inside) are a conservative reading of the
-  compiled layout that the proof of the build must confirm. The placed conjunct (`Part.modulePlacedI`,
-  Millipede/Link/ModulePlacedI.lean) and the shape of an export (`BuildIFacts.exportShape`) are proved for
-  imports and exports that take references, under the premise `ImpsLendLive` below. Modules that call C
+  compiled layout that the proof of the build must confirm. Modules that call C
   functions are left out until C interop compiles them to the same target.
-- `ImpsLendLive` — Millipede/Link/ModulePlacedI.lean — the premise of `Part.modulePlacedI`,
-  `Part.expReadI` and `BuildIFacts.exportShape` that each argument word lending a range to an import is
-  live at the import's entry in the signature the part recorded, so the call block moves the word into its
-  register and the import reads only words live at its entry. `Mod.stubAtAbi` gives it once `Mod.build`
-  views imports by it.
 - `Part.dom_of_ends` — Millipede/Link/ModuleReturns.lean — puts an entry in an export's domain only when
   its imports are lent no byte. An export's answer says that each call of an import it makes lends bytes
   of its live or lent blocks (`CallsLend`), which the machine needs to run the call, so a source proof of
   an export whose imports take references must show that its compiled calls pass addresses of live
   variables or lent ranges.
-- `ImpSigHook.Statement` — Millipede/Link/ExportRealize.lean — that imports meeting their interfaces
-  (`ImpsIface`) give hooks that realize their meanings before register allocation. `ImpIface.sigHook`
-  (Millipede/Link/ImpSigHook.lean) proves it for one import without `&mut` outputs or slices, returning
-  in words, with at most six words; results through memory need `SigHookSound` to say the result
-  address is aligned.
-- `OwnRealizes.Statement` — Millipede/Link/ExportRealize.lean — that the compiled function of a part's
-  member, called by signature, realizes its member's meaning within its body's steps (`SigFnRealizes`),
-  with every callee an import hook. `fnSigWord_sim` and `fnSigMem_sim` (Millipede/Link/OwnRealizeMem.lean)
-  prove the callee's side for a result in slots and in memory. A callee realizes its meaning only from
-  well-formed arguments, so the statement assumes `OwnWf`, the bodies' `Exp.WfOk` and well-formed results
-  of the imports, from which `Exp.safeArgs_of_safe` gives the obligations that `lowerM_soundR` reads.
-  Nothing yet derives `OwnWf` for a module built by `mp def`.
-- `ExportMachine.Statement` — Millipede/Link/ExportRealize.lean — that an export's function realizing its
-  member before register allocation gives the machine export that meets the interface (`ExportRealizes`),
-  through register allocation, selection and the object. `exportRealizes_of` composes the three statements
-  for a build described by `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean, which `Mod.buildPart_buildIFacts`
-  proves of `Mod.build`), and takes the safety of every member's body (`OwnSafe`), as `ModuleSimI` does.
-  `exportRealizes_words` (Millipede/Link/ExportMachine.lean) proves it for an export whose parameters and
-  result are words and whose interface has no `&mut` parameter, from facts that `BuildIFacts` lacks: the
-  module's checks (`Part.Compiled`), imports that stand for their signatures (`ImpShape`), the export's
-  pinned entry and argument words and a canonical result; its stack comes from `BuildIStackFacts`. It
-  concludes the export's shape (`ImpShapeI`) at the module's own `P.k`, as `ExportRealizes` asks. `&mut` parameters and slices need a function that writes
-  the final values back in place, and `addFnSig` has no such convention, so it emits no exit stores.
-- `RootOpenRuns.Statement` — Millipede/Link/RootRunI.lean — that the open run of the entry function of a
-  root module built by the body-free build, before register allocation, runs the root's events within
-  `LibRootI.stepCost` and calls each import on its precondition, with imports that realize their
-  interfaces' meanings as hooks and extend the events. `rootRunsNamed` derives the root clause of
-  `ModuleSimI` from it, `ImpSigHook.Statement`, `BuildIFacts` and `BuildIStackFacts`. It needs facts of
-  the build that describe the entry function (the lowered `init` and `step` over the members'
-  signatures), and a Lin-level bridge from a member's code realizing its meaning (`OwnRealizes`) to the
-  hook that the lowering's simulation of an own call reads. `rootRunsNamed` also takes, as
-  `RootPartFacts`, one fact that `ModuleSimI`'s premises do not give: the word shape `ImpShape` of each
-  import (a module that imports a function taking a reference needs `ImpShapeI` siblings of the entry's
-  start).
-- `BuildLStack.Statement` — Millipede/Link/BuildLStack.lean — that each own member's function and the
-  entry function of a module that passed `Mod.build`'s front, and whose calls by body name none of its
-  functions and imports, have open bounds before the passes within `Exp.callStack` and
-  `LibRootI.stackBound`, each callee at its function's bound. The frames and blocks are proved within
-  Core's counts (`addFnSig_frame_le`, `refMember_frame_le`, `mainL_frame_le`). What remains is the
-  calls: the bound of the hoisted code through `Flat.LT.Sim`, as `hoist_needsOpen_le` bounds it for a
-  renumbered program, and `Flat.lowerM_callBytesSig` with each import's symbol hooked at its bound.
+- The stack bound of a module over calls by signature: `Exp.callStack` charges a call its frame, an
+  own block per parameter, the return address and the callee's declared stack, but no theorem bounds the
+  stack of the code that `Mod.build` emits by it.
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
 meaning, a safety condition and a cost. The lowered code of a call by signature is charged the stack
-that a `StackEnv` gives its callee (`lowerM_callBytes`, Millipede/Compile/LowerStack.lean, through
-`Exp.ownStackBytesSig`), but no stack theorem of a module or program uses that bound yet. A cost environment (`CostEnv`) gives each callee a `CallCost`, a ceiling and a bound at
+that a `StackEnv` gives its callee through `Exp.ownStackBytesSig`, but no stack theorem of the lowered code
+uses that bound yet. A cost environment (`CostEnv`) gives each callee a `CallCost`, a ceiling and a bound at
 the arguments: `Exp.cost` charges a call the ceiling and `Exp.exec` the smaller of the two, so
 `Exp.call_costWithinI` charges a call its callee's bound at its arguments. `IfaceDecl.callCost` reads
 the bound from `IfaceDecl.cost` and the ceiling from `IfaceDecl.ceil`, both of which `mp def` fills.
@@ -227,8 +171,7 @@ refinement of the lowering (`lowerM_sound`, Millipede/Compile/LowerSound.lean) h
 callee with a hook that realizes the callee's meaning within its charge (`lowerCallSig_sound`,
 Millipede/Compile/LowerSigSim.lean, and `lowerCallRefSig_sound`). `addFnSig`
 (Millipede/Compile/LowerSig.lean) makes a function of the module that is entered and returns by
-its convention whatever its body chooses; the run of its entry spill is proved
-(`paramEntry_reaches`, Millipede/Compile/LowerSigEntry.lean), but the body's simulation hypotheses
+its convention whatever its body chooses, but the body's simulation hypotheses
 are not yet derived from the caller's argument words, so no theorem says the function meets its
 signature's contract. Table coherence has two predicates, `Exp.Coh` over closed terms and `Exp.CohS`
 (Millipede/Core/CohSig.lean) over `Exp fnSigs`, because Top/ and Link/ proofs unfold `Exp.Coh`;
@@ -429,15 +372,9 @@ The following duplication is kept on purpose, except the first item, which is to
 - The key-value server keeps its own machine, trace, simulation and read loop in
   Tests/KVSpec.lean, Tests/KVRefine.lean and Tests/FormatKVSrv.lean, which repeat those of
   Examples/Format/Serve.lean, because its machine is stated over the abstract store.
-- In Millipede/Link, `Part.passesForever` (SrcLock.lean) and `PassBoundary.chain` each walk the
-  pass chain. They are to be merged.
 - `Comp.X64.ext_begin_own` (Millipede/Link/OpenRun.lean) repeats `ext_begin`
   (Millipede/Target/X64/AbiExt.lean) with a conjunct that the run stays in the program's own code;
   they merge once `ext_begin` carries the conjunct, which rebuilds the whole library.
-- The per-pass stack lemmas of Millipede/Link/SrcStack.lean (`needsOpen_le_of_shrinks` and the
-  `*_shrinks` lemmas) repeat the per-function steps of the whole-program stack lemmas in
-  Millipede/RegAlloc (`stackBytes_le_of`, `Passed.stackBytes_le`, `stackBytes_le`), which stay
-  separate because restating those as corollaries rebuilds the whole library and its other targets.
 - `Mod.linkChecks` — Millipede/Object/Module.lean — refuses an import whose recorded declaration (`Mod.Decl`, a Lean name and hash) differs from the one its exporting module was built from, and trusts that equal names and hashes mean one interface. The hash covers the function's type, `requires` and `ensures` and the body only of an `inline` function (`ifaceDeclOf`, Millipede/Meta/Elab/IfaceGen.lean). `Mod.build` records the declarations of its module's source (`ModSrcI.decls`, which `#mp_emit_mod` fills).
 
 ## Moved out of the build
@@ -460,6 +397,27 @@ theorems below left the build with them, each with what replaces it.
 - `BuildOneAccepts.Statement`, `BuildOneChecks.Statement`, `ModulePath.Statement` and
   `ModuleStack.Statement` (Top/Behaviour.lean, Top/ModuleBounds.lean): stated of the bytes of the old
   `Mod.buildOne`; their analogues over `Mod.build` are not stated.
+- `hello_events`, `hello_behaviour`, `revProg_events`, `revProg_rounds` and `revProg_behaviour`
+  (Top/Behaviour.lean, deleted): the traces of `hello` and `revchunks` for every
+  oracle, stated of the program whose calls carry their callees' bodies; the same traces of the
+  library program `revProg.libProg` are not stated.
+- The differential suite (Tests/Differential, its mutants and `scripts/check/differential.sh`,
+  `bound-check.sh`, `opt-compare.sh`, now in attic/) and Tests/Hoist, LibClash and ModuleEntryZero:
+  they compiled programs whose calls carry their callees' bodies. Compiled functions are no longer
+  compared with independent references under qemu, and the proved instruction and stack bounds are
+  no longer compared with runs.
+- Tests/Scale and `scripts/check/scale-check.sh` (in attic/): the program of 12,000 functions called
+  them by body; the backend's time in the number of functions is untested until the program is rebuilt
+  over library members called by signature.
+- The lowering of calls that carry their callees' bodies and every proof over it: the body-call cases
+  of the memory refinement (Compile/LowerCalls, LowerCallRef, LowerCallRefHook), the stack bound of the
+  lowered code (`Lin.lower_linearize_stackOwn`, Compile/LowerStack, LinearizeLower, LowerFinal,
+  LowerStatement, LowerSigEntry), and the open-run, stack and per-part build layer of Link/ (Src*,
+  StackI, BuildLStack, BuildLFacts, BuildLIFacts, BuildIFactsHyp, OptCost, ExportRealize, OwnRealize,
+  ModulePlacedI, RootRunI, Statements and their neighbours) with the statements `BuildLStack.Statement`,
+  `ExportLowered.Statement`, `ImpSigHook.Statement`, `OwnRealizes.Statement`, `ExportMachine.Statement`,
+  `RootOpenRuns.Statement` and `ImpsLendLive`. The checker refuses such a call (`Exp.memOk`), so the
+  lowering emits nothing for it; `Mod.build` never meets one.
 - `ModulesSoundC.Statement`, `ModuleC.Statement`, `ModCSel.Statement`, `ModCSrc.Statement`, the C call
   proofs of Link/C/ and Link/CCall*.lean, CEnv, CReach and CDriveProof, and `Mod.objectCDbg_code`. The
   soundness of `Mod.buildPart` (`Mod.buildPart_run` and the facts built on it) covers parts without C
@@ -477,12 +435,3 @@ GenModules, ModBuildRun and scripts/check/cext-check, refexport-check, fp-check,
 contract-check, padding-check, genmod-check, modbuild-check), the tests of the body-reading front and
 its proofs (Tests/ModFront, ModulePadded, DeclHash, ModSrcs, Build, BuildSound, BuildSoundUses), and
 the module objects of `#mp_emit_modules` (scripts/check/modules.sh, modules-check, a64-modules).
-
-What of the body-reading route is still in the build: the Link open-run layer (SrcPre, SrcConv,
-SrcRet, SrcOpen, SrcDom, SrcOpenLower, SrcOpenProg, SrcHoist, ExportCode) still states its lemmas over
-`Mod.driverSplit` with added functions, `ExportSrc`, `ImpSrc`, `ImpSrcC` and `CoreAnswers`, because
-ImpSigHook, SrcStack, StackI, RootRunI, BuildLIFacts and ModulePlacedI read lemmas of those files
-(`slotArgs`, `EntryPin`, `openCalleeImps`, `expsOf_name_pot`, `ExportConv`); `Part.Compiled` with its
-word-only field stays because ModulePlacedI and RootRunI build it for word imports; and the optimiser
-keeps `Exp.buO` and the `imports` parameter of `Mod.optimized`, which the open-run layer reads,
-although `Mod.build` passes no imports.

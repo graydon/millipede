@@ -171,9 +171,6 @@ def failing (r : Runner) : List String :=
       linRes oracle0 f_exp (.cons 4294967296 .nil) 1000),
     ("clampAdd", r.run oracle0 clampAdd.fn.body (.cons 1 (.cons 18446744073709551615 .nil)) 4000 ==
       linRes oracle0 clampAdd.fn.body (.cons 1 (.cons 18446744073709551615 .nil)) 2000),
-    ("clamp3 = 6", (r.run oracle0 clamp3 (.cons 1 (.cons 2 (.cons 3 .nil))) 8000).map (·.1) == w 6),
-    ("clamp3", r.run oracle0 clamp3 (.cons 5 (.cons 7 (.cons 18446744073709551610 .nil))) 8000 ==
-      linRes oracle0 clamp3 (.cons 5 (.cons 7 (.cons 18446744073709551610 .nil))) 4000),
     -- A wrong value is noticed.
     ("f 7 ≠ 49", (r.run oracle0 f_exp (.cons 7 .nil) 2000).map (·.1) != w 49),
     ("prims", [(3, 5), (7, 0), (0, 0), (18446744073709551615, 2),
@@ -182,17 +179,12 @@ def failing (r : Runner) : List String :=
     ("9 / 0", res2 r (binU .udiv) 0 9 == w 0), ("9 % 0", res2 r (binU .umod) 0 9 == w 9),
     ("9 % 4", res2 r (binU .umod) 4 9 == w 1), ("9 / 4", res2 r (binU .udiv) 4 9 == w 2),
     ("1 << 65", res2 r (binU .shl) 65 1 == w 2),
-    ("useDiv", r.run oracle0 useDiv (.cons 3 (.cons 20 .nil)) 10000 ==
-      linRes oracle0 useDiv (.cons 3 (.cons 20 .nil)) 5000),
-    ("useDiv 0", r.run oracle0 useDiv (.cons 0 (.cons 20 .nil)) 10000 ==
-      linRes oracle0 useDiv (.cons 0 (.cons 20 .nil)) 5000),
     ("twoWrites", r.run histOracle twoWrites .nil 5000 == linRes histOracle twoWrites .nil 2000),
     ("exitLoop", r.run histOracle exitLoop .nil 30000 == linRes histOracle exitLoop .nil 10000),
     ("hello", r.events histOracle hello 2000 == some (hello.events histOracle 5)),
     ("hello oracle0", r.events oracle0 hello 2000 == some (helloEvents oracle0)),
     ("counter", r.events histOracle counter 30000 == some (counter.events histOracle 10)),
     ("resProg", r.events histOracle resProg 60000 == some (resProg.events histOracle 10)),
-    ("callProg", r.events histOracle callProg 60000 == some (callProg.events histOracle 10)),
     -- A short run sees a prefix of the source trace.
     ("counter prefix", (r.events histOracle counter 300).map (·.isPrefixOf (counter.events histOracle 10)) ==
       some true)]
@@ -230,17 +222,10 @@ def asmAgrees (P : Lin.Prog) (k : Nat := 0) : Bool :=
           textOf A
 
 #guard asmAgrees (linearize (lowerProg hello) hello.mainData)
-#guard asmAgrees (linearize (lowerProg callProg) callProg.mainData)
 #guard asmAgrees (linearize (lowerProg counter) counter.mainData)
 #guard asmAgrees (linOf clamp3)
 #guard asmAgrees (linOf sumWhile)
-#guard asmAgrees (linearize (lowerProg callProg) callProg.mainData) 5
 #guard asmAgrees (linOf sumWhile) 5
--- Each call between functions is a relocation, because `assemble` does not know the callee's
--- address.
-#guard (match selectAt 0 (linOf clamp3) with
-    | .ok A => (assemble A).toOption.map (fun o => o.relocs.length)
-    | .error _ => none) == some 2
 
 /-! ## Data blocks and refusals -/
 

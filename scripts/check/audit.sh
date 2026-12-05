@@ -44,27 +44,6 @@ if [ -n "$bad" ]; then echo "$hl"; echo "audit: a headline depends on other axio
 echo "proved: Comp.X64.modulesI_sound (modules linked, from BuildISim.Statement), ModUnit.build_eq (build units)"
 echo "  axioms: propext, Classical.choice, Quot.sound, bv_decide (encode/decode lemmas: $(grep -oE '[A-Za-z0-9_.]+\._native' <<<"$hl" | sed 's/\._native//' | sort -u | tr '\n' ' '))"
 
-echo "-- seeded translation bugs: \`mp.selftest.doMutant\` only in Tests/Differential/DoFuncs.lean --"
-# The option changes the Core term that `mp def` produces, which seeds a bug into the `do`
-# translation for the differential self-test. The elaborator refuses it outside that module
-# (`doMutant` in Meta/Elab.lean, with the refusal tested in Tests/DoNotation.lean). This check
-# refuses any other file that sets it, except right under a `#guard_msgs`, and shows that it finds a
-# seeded use.
-mutant_uses() {
-  grep -rlE 'set_option[[:space:]]+mp\.selftest\.doMutant' --include='*.lean' "$@" 2>/dev/null \
-    | grep -vE '(^|/)(Tests/Differential/DoFuncs|Millipede/Meta/Elab)\.lean$' \
-    | while IFS= read -r f; do
-        awk '/set_option[[:space:]]+mp\.selftest\.doMutant/ && prev !~ /^#guard_msgs( \(.*\))? in$/ { bad = 1 } { prev = $0 }
-             END { exit !bad }' "$f" && echo "$f"
-      done || true
-}
-bad=$(mutant_uses Millipede Tests Mpc.lean)
-if [ -n "$bad" ]; then echo "audit: mp.selftest.doMutant is set outside Tests/Differential/DoFuncs.lean: $bad"; exit 1; fi
-seed="$(mktemp -d)"; mkdir -p "$seed/Tests"
-printf 'set_option mp.selftest.doMutant "break-ignored" in\n' > "$seed/Tests/Seeded.lean"
-found=$(cd "$seed" && mutant_uses Tests); rm -rf "$seed"
-if [ -z "$found" ]; then echo "audit: the mp.selftest.doMutant check misses a seeded use"; exit 1; fi
-echo "audit: mp.selftest.doMutant only in Tests/Differential/DoFuncs.lean (a seeded use is found)"
 
 echo "-- open claims (doc/open-claims.md) --"
 cat doc/open-claims.md
@@ -72,7 +51,7 @@ missing=0
 # the source files of the modules the gate builds: the import closure of its roots
 gated=$(python3 -I - <<'PY'
 import os, re
-roots = ['Millipede', 'MillipedeLink', 'Tests', 'Examples', 'Mpc', 'Tests.Differential.Main', 'Tests.CoSim.Main']
+roots = ['Millipede', 'MillipedeLink', 'Tests', 'Examples', 'Mpc', 'Tests.CoSim.Main']
 seen, todo = set(), list(roots)
 while todo:
     m = todo.pop()

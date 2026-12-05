@@ -20,9 +20,5 @@ name = "mpc"
 root = "Mpc"
 
 [[lean_exe]]
-name = "differential"
-root = "Tests.Differential.Main"
-
-[[lean_exe]]
 name = "cosim"
 root = "Tests.CoSim.Main"

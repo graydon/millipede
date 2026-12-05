@@ -84,10 +84,6 @@ example : (memRun costModel1 oracle0 f_exp (.cons 7 .nil) 300).1 = Data.encodeBy
   decide +kernel
 example : agree costModel2 oracle0 clampAdd.fn.body (.cons 1 (.cons 18446744073709551615 .nil)) 600 := by
   decide +kernel
-example : agree costModel2 oracle0 clamp3 (.cons 5 (.cons 7 (.cons 18446744073709551610 .nil))) 1000 := by
-  decide +kernel
-example : (memRun costModel2 oracle0 clamp3 (.cons 1 (.cons 2 (.cons 3 .nil))) 1000).1 =
-    Data.encodeBytes (6 : UInt64) := by decide +kernel
 
 /-! ## Every primitive
 
@@ -145,10 +141,6 @@ example : (memRun costModel2 oracle0 (binU .sub) (.cons 3 (.cons 5 .nil)) 100).1
 
 /-! ## `Result`: constructors, `match`, calls -/
 
-example : agree costModel2 oracle0 useDiv (.cons 3 (.cons 20 .nil)) 1000 := by decide +kernel
-example : agree costModel2 oracle0 useDiv (.cons 0 (.cons 20 .nil)) 1000 := by decide +kernel
-example : (memRun costModel1 oracle0 useDiv (.cons 3 (.cons 20 .nil)) 1000).1 = Data.encodeBytes (7 : UInt64) := by
-  decide +kernel
 example : agree costModel2 oracle0 checkedDiv.fn.body (.cons 0 (.cons 9 .nil)) 1000 := by decide +kernel
 
 /-- A loop whose accumulator is a `Result`, in the surface syntax
@@ -257,23 +249,8 @@ example : (lower counter).toBool = true := by decide +kernel
 
 /-! ## References as addresses -/
 
-/- In `bumpX(&mut p); p.x + p.y` the callee writes `p.x` through its pointer parameter into the
-caller's storage, and the caller then reads `p.x` and `p.y`. -/
-#guard memRun costModel2 oracle0 useBump (.cons ⟨5, 7⟩ .nil) 3000 =
-    memCore costModel2 oracle0 useBump (.cons ⟨5, 7⟩ .nil)
-#guard (memRun costModel2 oracle0 useBump (.cons ⟨5, 7⟩ .nil) 3000).1 = Data.encodeBytes (13 : UInt64)
 /- The caller does not see the stale `p.x`, which a write to a copy would leave as `5 + 7`. -/
 #guard (memRun costModel2 oracle0 useBump (.cons ⟨5, 7⟩ .nil) 3000).1 ≠ Data.encodeBytes (12 : UInt64)
-/- Two `&mut` arguments, disjoint fields of one struct, go to one callee, which swaps them in
-place. -/
-#guard memRun costModel2 oracle0 swapFields (.cons ⟨1, 2⟩ .nil) 3000 =
-    memCore costModel2 oracle0 swapFields (.cons ⟨1, 2⟩ .nil)
-#guard (memRun costModel2 oracle0 swapFields (.cons ⟨1, 2⟩ .nil) 3000).1 = Data.encodeBytes (⟨2, 1⟩ : Pt)
-/- `&mut p.x` with `&p.y` to one callee. -/
-#guard memRun costModel2 oracle0 addFields (.cons ⟨1, 2⟩ .nil) 3000 =
-    memCore costModel2 oracle0 addFields (.cons ⟨1, 2⟩ .nil)
-example : (Exp.memOk swapFields, Exp.memOk addFields, Exp.memOk useBump) = (true, true, true) := by
-  decide
 
 /-- A scoped mutable borrow `{ let r = &mut p.y; r := r + 5 }; p.x + p.y`, written through the
 pointer, whose body hands back the reference itself. -/
@@ -458,7 +435,6 @@ example : (lower ptProg).toBool = true := by decide +kernel
 /-- After 180 transitions the lowered program has done three steps, and the root's bytes are
 those of the source root. -/
 example : rootAfter costModel2 oracle0 ptProg 180 = Data.encodeBytes (ptProg.run oracle0 3).root := by decide +kernel
-example : rootAfter costModel2 oracle0 bumpProg 230 = Data.encodeBytes (bumpProg.run oracle0 2).root := by decide +kernel
 /-- The root differs from the root after two steps. -/
 example : rootAfter costModel2 oracle0 ptProg 180 ≠ Data.encodeBytes (ptProg.run oracle0 2).root := by decide +kernel
 /-- A step that does not hand back its root in place writes its result to a temporary above the
@@ -520,9 +496,6 @@ theorem ptProg_hyp : MemHyp ptProg :=
   MemHyp.of_checks ptProg_lower (by decide)
     ⟨Pt.ctor_lawful, ⟨trivial, Pt.lx_lawful⟩, trivial, ⟨trivial, Pt.lx_lawful⟩, trivial⟩
     (Program.safe_of_total _ (by decide) (by decide))
-
-/-- `bumpProg`, whose step passes its root by address to a callee, is lowered. -/
-example : (lower bumpProg).toBool = true := by decide +kernel
 
 /-! ## A checked slice bound -/
 

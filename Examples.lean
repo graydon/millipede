@@ -33,7 +33,6 @@ public import Examples.Lib.ByteBuf
 public import Examples.Lib.Units
 public import Examples.Top.Requests
 public import Examples.Top.Tally
-public import Examples.Top.Behaviour
 public import Examples.Format.Serve
 public import Examples.Format.ServeCode
 public import Examples.Lib.Utf8

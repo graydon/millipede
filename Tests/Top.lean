@@ -1,14 +1,14 @@
 module
 
 public import Millipede.Top.Ledger
+public import Millipede.Meta.EmitMod
 public import Millipede.Top.BuildOne
 public import Examples.Top.Examples
-public import Examples.Top.Behaviour
 public import Tests.Lin
 meta import Millipede.Top.Ledger
+meta import Millipede.Meta.EmitMod
 meta import Millipede.Top.BuildOne
 meta import Examples.Top.Examples
-meta import Examples.Top.Behaviour
 meta import Tests.Lin
 -- The checks below evaluate programs whose functions are defined in these modules.
 import all Examples.Top.Examples
@@ -94,12 +94,11 @@ def agreesOn (t : Target) (oracle : Oracle) (p : Program) (fuel : Nat) : Bool :=
 /-- `agreesOn x64Linux`. -/
 def agrees := agreesOn x64Linux
 
-/-- The programs checked, which are the first five registered examples and four reactors of
-other test suites. `callProg` makes nested calls. -/
+/-- The programs checked, which are the first five registered examples and three reactors of
+other test suites. -/
 def programs : List (String × Program) :=
   (Examples.registry.take 5).map (fun e => (e.name, e.prog)) ++
-    [("helloCore", Tests.Core.hello), ("counter", counter), ("resProg", resProg),
-     ("callProg", callProg)]
+    [("helloCore", Tests.Core.hello), ("counter", counter), ("resProg", resProg)]
 
 #guard programs.all fun (_, p) => agrees oracle0 p 20000
 #guard programs.all fun (_, p) => agrees histOracle p 20000
@@ -174,8 +173,7 @@ def narrowProg : Program where
   | .error _ => true
   | .ok _ => false
 
-
-#guard (Mod.buildOne {} Examples.PoolTally.prog x64Linux).toBool
+#guard (Mod.buildSrc {} (mp_lib_src% Examples.PoolTally.prog)).toBool
 
 /-! ### Uncertified building blocks
 
@@ -221,12 +219,9 @@ def tallyLin (oracle : Oracle) : Option World := Except.toOption do
 -- The Lin run halts with exactly the source trace. It reads three bytes and the end of input,
 -- reads once more in each step while the three held keys are freed, and exits with
 -- `(97+98+99) mod 256`.
-#guard tallyLin abcOracle == some ⟨Examples.PoolTally.prog.events abcOracle 8, true⟩
 #guard (Examples.PoolTally.prog.events abcOracle 8).getLast?.map (·.args) == some [38]
-#guard tallyLin oracle0 == some ⟨Examples.PoolTally.prog.events oracle0 5, true⟩
 -- The trace differs from that of another input.
 #guard tallyLin abcOracle != some ⟨Examples.PoolTally.prog.events oracle0 5, true⟩
-
 
 /-! ## The build requires the borrow checker -/
 

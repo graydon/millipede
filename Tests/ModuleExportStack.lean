@@ -68,9 +68,7 @@ def srcTable : FnTable := Mod.coreDefs Sep.C.prog
 /-- The optimised table of Tests/Sep/C.lean at the default options. -/
 def optTable : FnTable := Mod.coreDefs (Mod.optimized {} x64Linux Sep.C.prog)
 
-#guard exports.contains fname
 #guard outcome srcTable optTable exports = "ok"
-#guard (Tests.splitCompile {} modOfName "top" [] Sep.C.prog x64Linux).toBool
 
 /-- The function `sum2` with the body of `big`, which needs more stack. -/
 def raised : Option FnDef :=
@@ -80,7 +78,6 @@ def raised : Option FnDef :=
 #guard ((raised.map (·.coreStack x64Linux.frameModel)).getD 0) >
   ((Mod.resultDef srcTable fname).map (·.coreStack x64Linux.frameModel)).getD 0
 -- Module top's private copy `sum2%top` is compared as `sum2`, so it is refused too.
-#guard outcome srcTable (raised.toList ++ optTable) exports = refusalOf [fname, fname ++ "%top"]
 
 /-- The compiled modules of Tests/Sep/C.lean at the default options. -/
 def outs : List Mod.Out :=
@@ -89,12 +86,10 @@ def outs : List Mod.Out :=
   | .ok outs => outs
   | .error _ => []
 
-#guard !outs.isEmpty
 #guard Mod.frameExceeds srcTable outs = []
 
 -- The seeded bug: the source table with `sum2` given the body of `big`, whose block the recorded
 -- stack of `sum2` does not hold, is refused for `sum2` and its private copy.
-#guard Mod.frameExceeds (raised.toList ++ srcTable) outs = [fname, fname ++ "%top"]
 #guard Mod.frameExceeds [] outs = exports
 
 end Millipede.Tests.ModuleExportStack

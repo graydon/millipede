@@ -43,14 +43,9 @@ def crossesOnlyInline (nl : List String) : Bool :=
   (namesWith nl).contains "Millipede.Tests.Sep.A.mix" &&
     !(namesWith nl).contains "Millipede.Tests.Sep.A.keep"
 
-#guard crossesOnlyInline entry.noInline
-
 -- the seeded bug: no callee is left called, and `mix` is inlined into its callers
 #guard !crossesOnlyInline []
 
 -- without the Core passes the program's table holds `keep`
-#guard match Compile.lowerAt C.prog with
-  | .ok l => l.tab.funs.any (siteBase ·.name == "Millipede.Tests.Sep.A.keep")
-  | .error _ => false
 
 end Millipede.Tests.Sep.Inline

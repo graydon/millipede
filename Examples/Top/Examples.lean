@@ -142,9 +142,7 @@ and the step receives the count. The step then passes the bytes read as a mutabl
 library loop `Slice.reverse`, which swaps the cells in place, and writes them out. At the end of
 input, when `read` returns 0, the program exits with status 0, and on an error, a count above 16,
 with status 1. No byte is copied between the buffer, the helper and the externs, since every slice
-is passed as a pointer, with its length to an extern. `mp def` discharges its obligations. What its
-trace is, for every oracle, is `revProg_events` in `Examples/Top/Behaviour.lean`, and
-`revProg_behaviour` there carries it to the bytes built as one module. -/
+is passed as a pointer, with its length to an extern. `mp def` discharges its obligations. -/
 
 /-- `read(fd, buf, cap)` into a mutable byte slice, which returns the count read or `-errno`. -/
 mp extern "read" sysReadInto (fd : UInt64) (buf : &mut [U8]) : UInt64

@@ -1,11 +1,13 @@
 module
 
 public import Millipede.Meta.MpDef
+public import Millipede.Meta.EmitMod
 public import Millipede.Top.BuildOne
 public import Millipede.Top.Compile
 public import Std.Tactic.Do
 public import Std.WP
 meta import Millipede.Meta.MpDef
+meta import Millipede.Meta.EmitMod
 meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Compile
 
@@ -222,7 +224,7 @@ example : findRepl.exp.memOk = true := by decide
 example : bumpPt.exp.memOk = true := by decide
 example : fibPair.exp.memOk = true := by decide
 example : ptStep.exp.memOk = true := by decide
-#guard (Mod.buildOne {} ptProg x64Linux).toBool
+#guard (Mod.buildSrc {} (mp_lib_src% ptProg)).toBool
 
 /-! ## The Core loop's meaning and checker -/
 

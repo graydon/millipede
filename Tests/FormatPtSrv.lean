@@ -1,16 +1,19 @@
 module
 
 public import Examples.Format.ServeCode
+public import Examples.Top.Examples
+public import Millipede.Meta.EmitMod
 public import Millipede.Meta.FormatGen
 public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
-public import Examples.Top.Behaviour
+public import Millipede.Top.Statement
 public import Millipede.Top.Compile
 meta import Examples.Format.ServeCode
+meta import Examples.Top.Examples
+meta import Millipede.Meta.EmitMod
 meta import Millipede.Meta.FormatGen
 meta import Millipede.Meta.EmitUnit
 meta import Millipede.Top.BuildOne
-meta import Examples.Top.Behaviour
 -- A proof below unfolds functions of these modules.
 import all Examples.Format.ServeCode
 -- The static cost of a generated parser reads the bodies of the library's parsers.
@@ -392,7 +395,7 @@ mp program ptsrv (root : PSrv) init pInit step pStep invariant PInv
 
 example : ptsrv.Safe := ptsrv.safe
 
-#eval Mod.writeOne ptsrv ".lake/ptsrv-x64"
+#eval Mod.writeOne (mp_lib_src% ptsrv) ".lake/ptsrv-x64"
 
 /-! ## The trace -/
 

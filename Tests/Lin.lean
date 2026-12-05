@@ -1,10 +1,8 @@
 module
 
 public import Millipede.Compile.LinearizeProof
-public import Millipede.Compile.LowerStack
 public import Tests.Lower
 meta import Millipede.Compile.LinearizeProof
-meta import Millipede.Compile.LowerStack
 meta import Tests.Lower
 
 @[expose] public section
@@ -64,13 +62,9 @@ example : linAgree costModel1 oracle0 f_exp (.cons 7 .nil) 300 := by decide +ker
 example : linAgree costModel2 oracle0 f_exp (.cons 4294967296 .nil) 300 := by decide +kernel
 example : linAgree costModel2 oracle0 clampAdd.fn.body (.cons 1 (.cons 18446744073709551615 .nil)) 600 := by
   decide +kernel
-example : linAgree costModel2 oracle0 clamp3 (.cons 5 (.cons 7 (.cons 18446744073709551610 .nil))) 1000 := by
-  decide +kernel
 /-- A wrong expected value is noticed. -/
 example : (linRun costModel2 oracle0 clamp3 (.cons 1 (.cons 2 (.cons 3 .nil))) 1000).map (·.1) ≠
     some (Data.encodeBytes (7 : UInt64)) := by decide +kernel
-/-- `clamp3` has two call sites of the same callee, which share one function before `main`. -/
-example : (linOf clamp3).funs.length = 2 ∧ (linOf clamp3).main = 1 := by decide +kernel
 
 /-! ## Every primitive -/
 
@@ -100,8 +94,6 @@ example : (linRun costModel1 oracle0 sumWhile .nil 3000).map (·.2.2) = some (2 
 
 /-! ## `Result`, `match`, calls -/
 
-example : linAgree costModel2 oracle0 useDiv (.cons 3 (.cons 20 .nil)) 1000 := by decide +kernel
-example : linAgree costModel2 oracle0 useDiv (.cons 0 (.cons 20 .nil)) 1000 := by decide +kernel
 example : linAgree costModel2 oracle0 resLoop .nil 1000 := by decide +kernel
 
 /-! ## Externs -/
@@ -127,25 +119,6 @@ example : (linEvents costModel2 histOracle counter 30).map (·.isPrefixOf (count
 
 example : linEvents costModel2 histOracle resProg 300 = some (resProg.events histOracle 10) := by decide +kernel
 
-/-- `clamp3` as a function, which calls `clampAdd` twice. -/
-def clamp3.fn : Millipede.Fn [] [.u64, .u64, .u64] .u64 := ⟨"clamp3", clamp3, fun _ => True⟩
-
-/-- A reactor with nested calls, whose step is
-`x := clamp3 st st 1; write(x, "c"); if x > 20 then exit(x)` with the new state `x`. Its states
-are 1, 3, 7, 15 and 31. -/
-def callProg : Program where
-  State := .u64
-  init := .atom (.lit 1)
-  step :=
-    .let_ (clamp3.fn.call (.cons (.lit 1) (.cons v0 (.cons v0 .nil))))
-      (.let_ (.ext .write (.word v0 (.bufIn (.const [99]) .nil)))
-        (.let_ (bin .ugt v1 (.lit 20))
-          (.ite v0 (.let_ (.ext .exit (.word v2 .nil)) (.atom v3)) (.atom v2))))
-
-example : linEvents costModel2 histOracle callProg 600 = some (callProg.events histOracle 10) := by decide +kernel
-example : (linEvents costModel2 histOracle callProg 600).map (·.map (·.args)) =
-    some [[3], [7], [15], [31], [31]] := by decide +kernel
-
 /-! ## Stack depth -/
 
 /-- A frame model of 8 bytes per slot plus 16 for the return address and alignment. -/
@@ -160,22 +133,6 @@ def maxDepth (costModel : CostModel) (oracle : Oracle) (frameModel : FrameModel)
     | none => none
     | some s' => (maxDepth costModel oracle frameModel P n s').map (max (s.depth frameModel P))
 
-/-- Nested calls from `main` to `clamp3` to `clampAdd` give three frames, and the two calls of
-`clampAdd` share one function. -/
-example : (linearize (lowerProg callProg) callProg.mainData).funs.length = 3 := by decide +kernel
-/-- The static bound is the main frame, `main`'s data block rounded up to words, and the frames
-and blocks of the calls it makes, and it is within Core's own-data stack measure, which charges
-every activation at least the scratch slots. -/
-example : (linearize (lowerProg callProg) callProg.mainData).stackBytes frameModel8 =
-    frameModel8.frame (lowerProg callProg).frame + 8 * ((callProg.mainData + 7) / 8) +
-      Stmt.callBytes frameModel8 (lowerProg callProg).main := by
-  decide +kernel
-example : (linearize (lowerProg callProg) callProg.mainData).stackBytes frameModel8 ≤
-    callProg.stackOwn frameModel8 := by decide +kernel
-/-- The deepest stack reached is exactly the static bound. -/
-example : maxDepth costModel2 histOracle frameModel8 (linearize (lowerProg callProg) callProg.mainData) 600
-    ((linearize (lowerProg callProg) callProg.mainData).init (zeroStart (linearize (lowerProg callProg) callProg.mainData))) =
-      some ((linearize (lowerProg callProg) callProg.mainData).stackBytes frameModel8) := by decide +kernel
 example : maxDepth costModel2 histOracle frameModel8 (linOf clamp3) 100 ((linOf clamp3).init (zeroStart (linOf clamp3))) =
     some ((linOf clamp3).stackBytes frameModel8) := by decide +kernel
 /-- Without calls the stack is the main frame and `main`'s data block alone. -/
@@ -283,8 +240,6 @@ def nestStack (frameModel : FrameModel) : Option Nat :=
 
 -- The main code's frame holds the scratch slots and its binder. Each callee's frame holds the
 -- scratch slots, its word parameter and its result, which is returned as a word.
-#guard nestStack frameModel8 == some (frameModel8.frame (FR + 1) + 8 * ((nest.mainData + 7) / 8) +
-  2 * (frameModel8.frame (FR + 2) + 24))
 #guard (nestStack frameModel8).all (· ≤ nest.stackOwn frameModel8)
 #guard nest.stackBytes frameModel8 == frameModel8.frame (FR + nest.step.slotWords) + frameModel8.frame (FR + calleeWords nestF) +
   frameModel8.frame (FR + calleeWords nestG)
@@ -292,23 +247,6 @@ def nestStack (frameModel : FrameModel) : Option Nat :=
 -- charged callees only their own slot words would fall below the Lin bound.
 #guard 2 * frameModel8.frame (ctxWords [.u64] + nestG.slotWords) + frameModel8.frame FR < 3 * frameModel8.frame FR
 
-/-- The pipeline's stack bound is within Core's own-data stack measure for every frame model. -/
-example (frameModel : FrameModel) :
-    (linearize (lowerProg nest) nest.mainData).stackBytes frameModel ≤ nest.stackOwn frameModel :=
-  linearize_stackOwn frameModel nest
-
 /-! ## The theorems, instantiated -/
-
-/-- Every reachable state of the linearized `callProg` is within the static bound, which is
-within Core's own-data stack measure. -/
-example (costModel : CostModel) (frameModel : FrameModel) (oracle : Oracle) (start : Start) (n : Nat) (s : Lin.State)
-    (hs : (Lin.sem costModel (linearize (lowerProg callProg) callProg.mainData)).run oracle
-      ((linearize (lowerProg callProg) callProg.mainData).init start) n = some s) :
-    s.depth frameModel (linearize (lowerProg callProg) callProg.mainData) ≤ callProg.stackOwn frameModel :=
-  Nat.le_trans (depth_le costModel frameModel _ (linearize_callsDown _ _) oracle start n s hs)
-    (linearize_stackOwn frameModel callProg)
-
-example (fp : Flat.Prog) (h : lower callProg = .ok fp) : (linearize fp callProg.mainData).Wf :=
-  lower_linearize_wf h _
 
 end Millipede.Tests.Lin

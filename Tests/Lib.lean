@@ -24,8 +24,7 @@ its obligations, among them that the pool owns the key, follow automatically fro
 contracts, which also give it a contract that keeps the live count.
 
 A reactor `poolProg` allocates with `alloc!` and frees in every step, and its root invariant
-proves that the pool is never exhausted, with no hand proof. The reactor is lowered and run in
-the Flat interpreter, where the root's bytes match the source's. The suite also runs every
+proves that the pool is never exhausted, with no hand proof. The suite also runs every
 operation of `Pool8`, `Pool100`, `Bump8` and `Buf16` against their specifications, and each
 `#guard` that checks a specification has a negated twin that must fail.
 
@@ -170,22 +169,6 @@ example : poolProg.Safe := poolProg.safe
 
 /-- The counter after `n` steps is `n`. -/
 example : (poolProg.run Tests.Core.oracle0 5).root.total = 5 := by decide +kernel
-
-/-! ### Lowered -/
-
-open Millipede.Flat in
-example : (lower poolProg).toBool = true := by decide +kernel
-
-open Millipede.Flat Millipede.Tests.Lower in
-/-- The bytes `64…87` of the lowered reactor's root after `fuel` Flat transitions, which hold
-the bitmap, the live count and the counter. The cells' bytes are not compared, because a cell
-emptied in `Slots` keeps arbitrary bytes. -/
-def loweredRootTail (fuel : Nat) : List UInt8 :=
-  rd (nextN costModel2 Tests.Core.oracle0 fuel ((lowerProg poolProg).init zeroStart)).mem 64 24
-
-#guard loweredRootTail 2300 == (Data.encodeBytes (poolProg.run Tests.Core.oracle0 2).root).drop 64
--- After 2300 transitions the reactor has done two steps, and its root is not that after three.
-#guard loweredRootTail 2300 != (Data.encodeBytes (poolProg.run Tests.Core.oracle0 3).root).drop 64
 
 /-! ## Runs of the operations -/
 

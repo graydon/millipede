@@ -1,9 +1,9 @@
 module
 
-public import Tests.Hoist
-public import Tests.Differential.Main
-meta import Tests.Hoist
-meta import Tests.Differential.Main
+public import Millipede
+public import Examples.Top.Examples
+meta import Millipede
+meta import Examples.Top.Examples
 
 @[expose] public section
 
@@ -14,7 +14,7 @@ meta import Tests.Differential.Main
 lowering reads the answers from its tree instead of asking `slotBind`, which walks the binder's
 scope. This suite checks three things.
 
-On every program of the registry and every function of the differential suite, the tree of the
+On every program of the registry, the tree of the
 pass is the tree of `slotBind` asked at each binder, and the lowering with the tree is the lowering
 `Flat.lowerM`.
 
@@ -29,7 +29,7 @@ wrong would fail the equality.
 
 namespace Millipede.Tests.SlotBind
 
-open Millipede Millipede.Flat Millipede.Tests.Differential
+open Millipede Millipede.Flat
 
 /-- The tree of `slotBind` asked at each binder, as `Exp.sbt` states it. -/
 def naive : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT
@@ -61,7 +61,6 @@ def agreesP (p : Program) : Bool :=
   agrees p.init .none [] p.State.size 0 && agrees p.step .none [.own 0] (2 * p.State.size) p.State.size
 
 #guard Examples.registry.all fun e => agreesP e.prog
-#guard allFuncs.all fun f => agreesP f.program
 
 /-- A chain of `n` lets, each adding a constant to the previous binder, ending with the last. -/
 def chain : (n : Nat) → (varTypes : List Ty) → Exp [] (Ty.u64 :: varTypes) Ty.u64

@@ -2,7 +2,6 @@ module
 
 public import Millipede.Compile.LowerLoop
 public import Millipede.Compile.LowerBorrow2
-public import Millipede.Compile.LowerCallRefHook
 public import Millipede.Compile.LowerSigSim
 public import Millipede.Compile.LowerCallRefSig
 
@@ -70,8 +69,6 @@ def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t
   | _, _, .ite _ e₁ e₂, cs => e₁.HookOk run cs ∧ e₂.HookOk run cs
   | _, _, .match_ _ eE eO, cs => eE.HookOk run cs ∧ eO.HookOk run cs
   | _, _, .extMut _ _ k, cs => k.HookOk run cs
-  | _, _, .callB name body _, cs =>
-    CalleeOk run (calleeOf name body cs) (body.HookOk run cs) (CalleeHook run body · cs)
   | _, _, .put _ _ _ k, cs => k.HookOk run cs
   | _, _, .take (dflt := _) _ _ k, cs => k.HookOk run cs
   | _, _, .borrowShr _ body k, cs => body.HookOk run cs ∧ k.HookOk run cs
@@ -79,8 +76,6 @@ def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t
   | _, _, .borrowMut2 _ body k, cs => body.HookOk run cs ∧ k.HookOk run cs
   | _, _, .assign _ _ k, cs => k.HookOk run cs
   | _, _, .case _ _ eP eQ, cs => eP.HookOk run cs ∧ eQ.HookOk run cs
-  | _, _, .callRefB name _ body _ k, cs =>
-    (∀ c : Callee, c.name = name → run.callHook c = none) ∧ body.HookOk run cs ∧ k.HookOk run cs
   | _, _, .loop _ _ _ c body k, cs => c.HookOk run cs ∧ body.HookOk run cs ∧ k.HookOk run cs
   | _, _, .call m _, cs => CallSigOk run cs m
   | _, _, .callRef m args k, cs =>
@@ -99,8 +94,6 @@ def _root_.Millipede.Exp.HookOkR (run : RunSetting) : {varTypes : List Ty} → {
   | _, _, .ite _ e₁ e₂, cs => e₁.HookOkR run cs ∧ e₂.HookOkR run cs
   | _, _, .match_ _ eE eO, cs => eE.HookOkR run cs ∧ eO.HookOkR run cs
   | _, _, .extMut _ _ k, cs => k.HookOkR run cs
-  | _, _, .callB name body _, cs =>
-    CalleeOk run (calleeOf name body cs) (body.HookOkR run cs) (CalleeHook run body · cs)
   | _, _, .put _ _ _ k, cs => k.HookOkR run cs
   | _, _, .take (dflt := _) _ _ k, cs => k.HookOkR run cs
   | _, _, .borrowShr _ body k, cs => body.HookOkR run cs ∧ k.HookOkR run cs
@@ -108,10 +101,6 @@ def _root_.Millipede.Exp.HookOkR (run : RunSetting) : {varTypes : List Ty} → {
   | _, _, .borrowMut2 _ body k, cs => body.HookOkR run cs ∧ k.HookOkR run cs
   | _, _, .assign _ _ k, cs => k.HookOkR run cs
   | _, _, .case _ _ eP eQ, cs => eP.HookOkR run cs ∧ eQ.HookOkR run cs
-  | _, _, .callRefB (r := r) name _ body args k, cs =>
-    (if refWordRet r = true then
-      CalleeOk run (refCalleeOf name body args cs) (body.HookOkR run cs) (RefHookSoundAt run body args · cs)
-    else (∀ c : Callee, c.name = name → run.callHook c = none) ∧ body.HookOkR run cs) ∧ k.HookOkR run cs
   | _, _, .loop _ _ _ c body k, cs => c.HookOkR run cs ∧ body.HookOkR run cs ∧ k.HookOkR run cs
   | _, _, .call m _, cs => CallSigOk run cs m
   | _, _, .callRef m args k, cs =>
@@ -125,14 +114,13 @@ theorem _root_.Millipede.Exp.HookOk.toR {run : RunSetting} {varTypes : List Ty} 
   induction e <;> simp_all [Exp.HookOk, Exp.HookOkR]
   all_goals first
     | exact h.map ‹_›
-    | (intro _ _; unfold CalleeOk; rw [h.1 _ rfl]; trivial)
 
 /-- A run setting that hooks no callee fits every term without calls by signature, since such a
 call runs as its hook. -/
 theorem _root_.Millipede.Exp.hookOk_of_unhooked {run : RunSetting} (hun : run.Unhooked) {varTypes : List Ty} {t : Ty}
     (e : Exp [] varTypes t) : e.HookOk run := by
   have hnone : ∀ c, run.callHook c = none := hun
-  induction e <;> first | exact nomatch ‹FMem _ []› | simp_all [Exp.HookOk, CalleeOk]
+  induction e <;> first | exact nomatch ‹FMem _ []› | simp_all [Exp.HookOk]
 
 /-- A call by signature whose run setting hooks its callee with a hook that realizes the callee's
 meaning (`CallSigOk`) simulates the Core call. The call delivers its value at the destination, since
@@ -193,9 +181,7 @@ theorem lowerM_soundR (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp 
     rcases Bool.or_eq_true _ _ ▸ hp.1.1.1 with hs | hh
     · exact msound_extMut sig args k hs hp.1.1.2 hp.1.2 (ih hp.2 hk)
     · exact msound_extHi sig args k (Bool.and_eq_true _ _ ▸ hh).1 hp.1.1.2 hp.1.2 (ih hp.2 hk)
-  | callB name body args ih =>
-    simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
-    exact msound_call name body args (hk.map (ih hp.1)) hp.2
+  | callB | callRefB => simp [Exp.memOk] at hp
   | mk c args => exact msound_mk c args
   | read p => exact msound_read _ hp
   | put p i a k ih =>
@@ -239,16 +225,6 @@ theorem lowerM_soundR (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp 
   | case s sp eP eQ ihP ihQ =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp
     exact msound_case s sp eP eQ (ihP hp.1.2 hk.1) (ihQ hp.2 hk.2)
-  | @callRefB _ ps os r u name req body args k ihb ihk =>
-    simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
-    cases hwr : refWordRet r
-    · simp only [Exp.HookOkR, hwr, Bool.false_eq_true, ↓reduceIte] at hk
-      exact msound_callRef name req body args k hp.1.1.1.1.1.1 hp.1.1.1.1.1.2 hp.1.1.1.1.2 hp.1.1.1.2
-        (ihb hp.1.1.2 hk.1.2) (ihk hp.2 hk.2) hk.1.1 (by simpa [resPtr] using hp.1.2)
-    · -- a callee that returns words may be hooked
-      simp only [Exp.HookOkR, hwr, ↓reduceIte] at hk
-      exact callRefHook run name req body args k hp.1.1.1.1.1.1 hp.1.1.1.1.1.2 hp.1.1.1.1.2 hp.1.1.1.2
-        hwr (by simpa [resPtr, hwr] using hp.1.2) (ihk hp.2 hk.2) (hk.1.map (ihb hp.1.1.2))
   | guard g =>
     cases g with
     | valid p hck => exact msound_guard p hck hp

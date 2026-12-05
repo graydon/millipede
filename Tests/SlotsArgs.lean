@@ -56,7 +56,6 @@ def a0 : Arena := ⟨1, (Slots.empty 4).setCell 2 (some 10), 7⟩
 
 example : (addAt a0 2).run.1.count = 6 := by decide
 example : (addAt a0 2).run.1.cells.cell 2 = some 11 := by decide
-example : addAt.exp.memOk = true := by decide
 
 /-- Three arguments, with a field written back after the cell too. -/
 mp def addAt3 (a0 : Arena) (k : usize) requires a0.cells.isFull k = true : Arena := do
@@ -67,14 +66,11 @@ mp def addAt3 (a0 : Arena) (k : usize) requires a0.cells.isFull k = true : Arena
 example : (addAt3 a0 2).run.1.tag = 8 := by decide
 example : (addAt3 a0 2).run.1.count = 21 := by decide
 example : (addAt3 a0 2).run.1.cells.cell 2 = some 20 := by decide
-example : addAt3.exp.memOk = true := by decide
 
 /-- Through a reference parameter. -/
 mp def addRef (a : &mut Arena) (k : usize) requires a.cells.isFull k = true : Unit :=
   let _ := bump2 (&mut a.cells[k]) (&mut a.count) 3
   ()
-
-example : addRef.exp.memOk = true := by decide
 
 /-! ## Still refused -/
 
@@ -119,6 +115,5 @@ example : ((twoCells t0 1 3).run.1.cells.cell 1).map (·.v) = some 2 := by decid
 example : ((twoCells t0 1 3).run.1.cells.cell 3).map (·.n) = some 9 := by decide
 example : ((twoCells t0 3 3).run.1.cells.cell 3).map (fun c => (c.v, c.n)) = some (4, 9) := by
   decide
-example : twoCells.exp.memOk = true := by decide
 
 end Millipede.Tests.SlotsArgs

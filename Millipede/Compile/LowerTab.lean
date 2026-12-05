@@ -181,33 +181,6 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs var
   | _, _, .ite c e₁ e₂, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     seqM (emitM (.tick .ite)) (seqM (emitM (atomWord c locs RT))
       (iteM (.slot RT) (lowerTA (targets := targets) T e₁ (an.c 0) tm ⟨locs, n, d⟩ sρ) (lowerTA (targets := targets) T e₂ (an.c 1) tm ⟨locs, n, d⟩ sρ)))
-  | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ⟨locs, n, d⟩, _, targets =>
-    let callee : CalleeFrame := callFrame body
-    let P := callee.paramBytes
-    let ρc := callee.paramLocs
-    let q := slotsIn ρc
-    seqM (emitM (.tick (.call (ctxWords ps + width r))))
-      (seqM (emitM (argsPass body.wordParam args locs n 0))
-      (if body.wordRet then
-        seqM (callM T ⟨name, .word callee.firstFree, ρc, P + r.size, P,
-              callee.firstFree + max r.slotN body.slotNeed, retSlots callee.firstFree r.slotN,
-              (callOpsB false ps).length, false, ps.length, none, []⟩ body.ownData
-            (lowerTA (targets := targets) T body body.sbt (.word callee.firstFree) ⟨ρc, P + r.size, P⟩ q)
-            (callOpsB false ps) (match tm with | .word k => k | _ => REXT))
-          (emitM (match tm with
-           | .word _ => .skip
-           | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN))
-      else
-        seqM (emitM (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
-            (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d)))))
-          (seqM (callM T ⟨name, .none, ρc, P + r.size, P, callee.firstFree + max 1 body.slotNeed,
-                [.slot RA], (callOpsB true ps).length, true, ps.length, none, []⟩
-              body.ownData
-              (lowerTA (targets := targets) T body body.sbt .none ⟨ρc, P + r.size, P⟩ q)
-              (callOpsB true ps) REXT)
-            (emitM (match tm with
-             | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
-             | _ => .skip)))))
   | _, _, .match_ (ε := ε) (α := α) s eE eO, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     let S := (Ty.result ε α).size
     let po := payloadOff (Data.shape (Except ε.carrier α.carrier))
@@ -293,34 +266,6 @@ def lowerTA (T : FnTable) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs var
       (seqM (lowerTA (targets := targets) T body (an.c 0) (borrowTl2 u t) ⟨.ref (n + 8) :: .ref n :: locs, n + 16 + u.size, n + 16⟩
           (Loc.nw (.ref (n + 8)) + (Loc.nw (.ref n) + sρ)))
         (lowerTA (targets := targets) T k (an.c 1) tm.up ⟨.own (n + 16) :: locs, n + 16 + u.size, d⟩ (Loc.nw (.own (n + 16)) + sρ)))))
-  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
-    let callee : CalleeFrame := callRefFrame body args
-    let P := callee.paramBytes
-    let temps := args.temps body.wordParam 0
-    let ops := callOpsR r ps
-    let code := lowerTA (targets := targets) T body body.sbt (callTl r args) ⟨callee.paramLocs, P + r.size, P⟩
-      (slotsIn callee.paramLocs)
-    seqM (emitM (.tick (.callR args.depth args.refs args.ownWords)))
-      (seqM (emitM (rargsPass body.wordParam args locs n))
-      (if resPtr r then
-        seqM (emitM (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps)))))
-          (seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
-                max ops.length (callee.firstFree + body.slotNeed), [.slot RA], ops.length, true,
-                ops.length - FR - 1, none, []⟩
-              body.ownData code ops REXT)
-            (lowerTA (targets := targets) T k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
-      else if refWordRet r then
-        seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
-              max ops.length (callee.firstFree + body.slotNeed),
-              retSlots RX r.slotN, ops.length, false, 0, some (RX, r.slotN), []⟩
-            body.ownData code ops REXT)
-          (seqM (emitM (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN))
-            (lowerTA (targets := targets) T k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
-      else
-        seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
-              max ops.length (callee.firstFree + body.slotNeed), [], ops.length, false, 0, none, []⟩
-            body.ownData code ops 0)
-          (lowerTA (targets := targets) T k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps, d⟩ (Loc.nw (.own (n + temps)) + sρ))))
   | _, _, .loop (s := s) N cs init c body k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     let a := n + s.size
     let m := a + 17 + s.size

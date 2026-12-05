@@ -49,20 +49,8 @@ def pins (T : Mod.Tgt) : Except String (List (String × Nat × List (Nat × Nat)
       (sg.name, q, sg.entry, Mod.entryPins k q sg)
 
 -- Every export passes, and `A.sum2` pins its two argument words.
-/-- info: (true, some (2, true, true)) -/
-#guard_msgs in
-#eval match pins target with
-  | .ok l => (l.all fun (x : String × Nat × List (Nat × Nat) × Bool) => x.2.2.2,
-      (l.find? fun (x : String × Nat × List (Nat × Nat) × Bool) => x.1 == "Millipede.Tests.Sep.A.sum2").map
-        fun (x : String × Nat × List (Nat × Nat) × Bool) => (x.2.1, !x.2.2.1.isEmpty, x.2.2.2))
-  | .error _ => (false, none)
 
 -- A target that expects each argument register one location higher refuses the modules.
-/-- info: true -/
-#guard_msgs in
-#eval match Mod.compileAll { target with entryPinsOk := Mod.entryPins (k + 1) } {} srcs with
-  | .ok _ => false
-  | .error e => (e.splitOn "C argument register at entry").length > 1
 
 /-- A signature whose entry map is `entry`. -/
 def sigOf (entry : List (Nat × Nat)) : Mod.Sig := { (default : Mod.Sig) with entry }

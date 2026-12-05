@@ -757,31 +757,7 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → SB
        | .word k => .bin pc.2.1 k pc.2.2.1 pc.2.2.2
        | _ => .seq (.bin pc.2.1 RT pc.2.2.1 pc.2.2.2)
           (.store (scalarWidth r.size) (.slot BP) (UInt64.ofNat d) (.slot RT))))
-  | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ⟨locs, n, d⟩, _, targets =>
-    -- every parameter is a word in the callee's frame slots, a pointer parameter's word the address
-    -- of its temporary at the watermark; a result that is not words goes through a result pointer
-    let callee : CalleeFrame := callFrame body
-    let q := slotsIn callee.paramLocs
-    .seq (.tick (.call (ctxWords ps + width r)))
-      (.seq (argsPass body.wordParam args locs n 0)
-      (if body.wordRet then
-        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed)
-            (.seq (.block BP) (lowerMA (targets := targets) body body.sbt (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q))
-            (retSlots callee.firstFree r.slotN)
-            (callOpsB false ps) (match tm with | .word k => k | _ => REXT) callee.data)
-          (match tm with
-           | .word _ => .skip
-           | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
-      else
-        .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
-            (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d))))
-          (.seq (.call name (callee.firstFree + max 1 body.slotNeed)
-            (.seq (.block BP) (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
-              (lowerMA (targets := targets) body body.sbt .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q)))
-            [.slot RA] (callOpsB true ps) REXT callee.data)
-          (match tm with
-           | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
-           | _ => .skip))))
+  | _, _, .callB _ _ _, _, _, _, _, _ => .skip
   | _, _, .ok (ε := ε) (α := α) a, _, tm, ⟨locs, _, d⟩, _, _ =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 1 tm locs d)
   | _, _, .err (ε := ε) (α := α) a, _, tm, ⟨locs, _, d⟩, _, _ =>
@@ -910,32 +886,7 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → SB
       (.seq (lowerMA (targets := targets) body (an.c 0) (borrowTl2 u t) ⟨.ref (n + 8) :: .ref n :: locs, n + 16 + u.size, n + 16⟩
           (Loc.nw (.ref (n + 8)) + (Loc.nw (.ref n) + sρ)))
         (lowerMA (targets := targets) k (an.c 1) tm.up ⟨.own (n + 16) :: locs, n + 16 + u.size, d⟩ (Loc.nw (.own (n + 16)) + sρ)))))
-  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
-    let callee : CalleeFrame := callRefFrame body args
-    let temps := args.temps body.wordParam 0
-    let ops := callOpsR r ps
-    let code := lowerMA (targets := targets) body body.sbt (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩
-        (slotsIn callee.paramLocs)
-    .seq (.tick (.callR args.depth args.refs args.ownWords))
-      (.seq (rargsPass body.wordParam args locs n)
-      (if resPtr r then
-        .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps))))
-          (.seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
-              (.seq (.block BP) (sretBody (ops.length - FR - 1) (callee.paramBytes - 8)
-                callee.paramBytes r.size code))
-              [.slot RA] ops REXT callee.data)
-            (lowerMA (targets := targets) k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
-      else if refWordRet r then
-        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
-            (.seq (.block BP) (.seq code
-              (ldSlots (scalarWidth r.size) RX (.slot BP) callee.paramBytes r.slotN)))
-            (retSlots RX r.slotN) ops REXT callee.data)
-          (.seq (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN)
-            (lowerMA (targets := targets) k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
-      else
-        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
-            (.seq (.block BP) code) [] ops 0 callee.data)
-          (lowerMA (targets := targets) k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps, d⟩ (Loc.nw (.own (n + temps)) + sρ))))
+  | _, _, .callRefB _ _ _ _ _, _, _, _, _, _ => .skip
   | _, _, .guard g, _, _, ⟨locs, _, d⟩, _, _ => .seq (.tick (.mem g.depth 0)) (guardCode g locs d)
   | _, _, .loop (s := s) N cs init c body k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     -- The accumulator is at `n`, which is the continuation's variable, so nothing is copied at the

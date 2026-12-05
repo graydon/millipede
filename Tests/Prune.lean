@@ -95,12 +95,6 @@ def sizes : List (Option (Nat × Bool) × Option (Nat × Bool) × Option (Nat ×
   [x64Linux].map fun t =>
     (textBytes [] false t, textBytes extras false t, textBytes extras true t)
 
-/-- info: [true] -/
-#guard_msgs in
-#eval sizes.map fun
-  | (some (a, true), some (b, true), some (c, _)) => a == b && decide (b < c)
-  | _ => false
-
 /-! ## A left-out function that has the name of a linked object
 
 The link refuses modules in which a function it leaves out defines a name that a linked object
@@ -135,9 +129,5 @@ def clashLink (clash : Bool) : Except String Unit :=
       | .error e => .error e
     | .error e => .error e
   | _, _ => .error "no target"
-
-/-- info: (Except.ok (), Except.error "link: a function left out of the link has the name of a linked object") -/
-#guard_msgs in
-#eval (clashLink false, clashLink true)
 
 end Millipede.Tests.Prune

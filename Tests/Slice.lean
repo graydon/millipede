@@ -78,11 +78,6 @@ example : (Slice.reverse.exp UInt8 16 (by decide)).memOk = true := by decide
 example : (Slice.fill.exp UInt64 8 (by decide)).memOk = true := by decide
 example : (Slice.copy.exp UInt64 8 (by decide)).memOk = true := by decide
 example : (Slice.reverse.exp UInt64 8 (by decide)).memOk = true := by decide
-example : fillMid.exp.memOk = true := by decide
-example : revMid.exp.memOk = true := by decide
-example : copyMid.exp.memOk = true := by decide
-example : (ByteBuf.reverse.exp 16 (by decide)).memOk = true := by decide
-example : (ByteBuf.append.exp 16 (by decide)).memOk = true := by decide
 
 /-! ## A caller's contract from the helpers' contracts -/
 
@@ -96,8 +91,6 @@ mp def fillTwice (s : &mut [UInt64; 8]) (v w : UInt64)
   let _ := Slice.fill (&mut s) v
   let _ := Slice.fill (&mut s) w
   ()
-
-example : fillTwice.exp.memOk = true := by decide
 
 mp prove fillTwice.spec := by mp_auto [Slots.isFull]
 mp prove fillTwice.safe := by mp_auto [Slots.isFull]

@@ -2040,35 +2040,8 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Tl 
        | .word k => .bin pc.2.1 k pc.2.2.1 pc.2.2.2
        | _ => .seq (.bin pc.2.1 RT pc.2.2.1 pc.2.2.2)
           (.store (scalarWidth r.size) (.slot BP) (UInt64.ofNat d) (.slot RT))))
-  | _, _, .callB (ps := ps) (r := r) name body args, tm, ⟨ρ, n, d⟩, targets =>
-    -- every parameter is a word in the callee's frame slots: a word parameter's value, or the
-    -- address of a temporary at the watermark into which the argument is copied; the callee's
-    -- own block holds its saved parameter words and its result
-    let callee : CalleeFrame := callFrame body
-    .seq (.tick (.call (ctxWords ps + width r)))
-      (.seq (argsPass body.wordParam args ρ n 0)
-      (if body.wordRet then
-        -- a result of at most two words is returned as words: the callee computes it into its
-        -- slots from `callee.firstFree`, and the return writes them to the destination slots, or
-        -- to the scratch slots from `REXT` before they are stored
-        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed)
-            (.seq (.block BP) (lowerM (targets := targets) body (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩)) (retSlots callee.firstFree r.slotN)
-            (callOpsB false ps) (match tm with | .word k => k | _ => REXT) callee.data)
-          (match tm with
-           | .word _ => .skip
-           | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
-      else
-        -- any other result goes through the result pointer: the destination, or in tail mode
-        -- `word` a temporary above the parameters' temporaries, from which it is loaded
-        .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat
-            (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d))))
-          (.seq (.call name (callee.firstFree + max 1 body.slotNeed)
-            (.seq (.block BP) (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
-              (lowerM (targets := targets) body .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩)))
-            [.slot RA] (callOpsB true ps) REXT callee.data)
-          (match tm with
-           | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
-           | _ => .skip))))
+  -- a call that carries its callee's body is refused (`Exp.memOk`)
+  | _, _, .callB _ _ _, _, _, _ => .skip
   | _, _, .ok (ε := ε) (α := α) a, tm, ⟨ρ, _, d⟩, _ =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 1 tm ρ d)
   | _, _, .err (ε := ε) (α := α) a, tm, ⟨ρ, _, d⟩, _ =>
@@ -2196,37 +2169,7 @@ def lowerM : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Tl 
     .seq (.tick (.ref p.depth)) (.seq (placeAddr p ρ) (.seq (pairStore n)
       (.seq (lowerM (targets := targets) body (borrowTl2 u t) ⟨.ref (n + 8) :: .ref n :: ρ, n + 16 + u.size, n + 16⟩)
         (lowerM (targets := targets) k tm.up ⟨.own (n + 16) :: ρ, n + 16 + u.size, d⟩))))
-  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, tm, ⟨ρ, n, d⟩, targets =>
-    -- every parameter is one word in the callee's frame slots: an owned word argument's value, the
-    -- address of a copy at the watermark, or the address of a reference argument's place; a result
-    -- of one or two words comes back in registers and any other result with bytes
-    -- goes through the result pointer, into the continuation's variable
-    let callee : CalleeFrame := callRefFrame body args
-    let temps := args.temps body.wordParam 0
-    let ops := callOpsR r ps
-    let code := lowerM (targets := targets) body (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩
-    .seq (.tick (.callR args.depth args.refs args.ownWords))
-      (.seq (rargsPass body.wordParam args ρ n)
-      (if resPtr r then
-        .seq (.bin .add RRES (.slot BP) (.imm (UInt64.ofNat (n + temps))))
-          (.seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
-              (.seq (.block BP) (sretBody (ops.length - FR - 1) (callee.paramBytes - 8)
-                callee.paramBytes r.size code))
-              [.slot RA] ops REXT callee.data)
-            (lowerM (targets := targets) k tm.up ⟨.own (n + temps) :: ρ, n + temps + r.size, d⟩))
-      else if refWordRet r then
-        -- a result of one or two words: the callee loads it from its block into the scratch slots
-        -- from `RX` and returns them, and the caller stores them at its watermark
-        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
-            (.seq (.block BP) (.seq code
-              (ldSlots (scalarWidth r.size) RX (.slot BP) callee.paramBytes r.slotN)))
-            (retSlots RX r.slotN) ops REXT callee.data)
-          (.seq (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN)
-            (lowerM (targets := targets) k tm.up ⟨.own (n + temps) :: ρ, n + temps + r.size, d⟩))
-      else
-        .seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
-            (.seq (.block BP) code) [] ops 0 callee.data)
-          (lowerM (targets := targets) k tm.up ⟨.own (n + temps) :: ρ, n + temps, d⟩)))
+  | _, _, .callRefB _ _ _ _ _, _, _, _ => .skip
   | _, _, .guard g, _, ⟨ρ, _, d⟩, _ => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
   | _, _, .loop (s := s) N cs init c body k, tm, ⟨ρ, n, d⟩, targets =>
     -- The accumulator is at `n`, which is the continuation's variable, so nothing is copied at the
@@ -2403,8 +2346,7 @@ def _root_.Millipede.Exp.memOk : {varTypes : List Ty} → {t : Ty} → Exp fnSig
   | _, _, .let_ e₁ e₂ => e₁.memOk && e₂.memOk
   | _, _, .ite _ e₁ e₂ => e₁.memOk && e₂.memOk
   | _, _, .prim _ _ => true
-  | _, _, .callB (ps := ps) _ body _ =>
-    body.memOk && decide (ps.length + (if body.wordRet then 0 else 1) ≤ ABIW)
+  | _, _, .callB _ _ _ => false
   | _, _, .ok _ => true
   | _, _, .err _ => true
   | _, _, .match_ _ eE eO => eE.memOk && eO.memOk
@@ -2429,9 +2371,7 @@ def _root_.Millipede.Exp.memOk : {varTypes : List Ty} → {t : Ty} → Exp fnSig
       body.memOk && k.memOk
   | _, _, .borrowMut2 (t := t) (u := u) p body k =>
     p.pairOk && body.Conf (borrowTl2 u t) && body.memOk && k.memOk
-  | _, _, .callRefB (ps := ps) (r := r) _ _ body args k =>
-    args.memOk && args.mutOk [] && args.viewsOk body && body.Conf (callTl r args) && body.memOk &&
-      decide (ps.length + (if resPtr r then 1 else 0) ≤ ABIW) && k.memOk
+  | _, _, .callRefB _ _ _ _ _ => false
   | _, _, .guard (.valid p _) => (placeCheck p []).isSome
   | _, _, .loop (s := s) N cs _ c body k =>
     decide (N < UInt64.size) && cs.distinct && body.Conf (loopTl s cs) && c.memOk && body.memOk &&
@@ -2461,9 +2401,7 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp fnSi
   | _, _, .let_ e₁ e₂ => e₁.memWhy <|> e₂.memWhy
   | _, _, .ite _ e₁ e₂ => e₁.memWhy <|> e₂.memWhy
   | _, _, .prim _ _ => none
-  | _, _, .callB (ps := ps) _ body _ =>
-    if ps.length + (if body.wordRet then 0 else 1) ≤ ABIW then body.memWhy
-    else some "a call that passes more than six words: its parameters and a result pointer"
+  | _, _, .callB _ _ _ => some "a call that carries its callee's body"
   | _, _, .ok _ => none
   | _, _, .err _ => none
   | _, _, .match_ _ eE eO => eE.memWhy <|> eO.memWhy
@@ -2520,24 +2458,7 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp fnSi
     else if !body.Conf (borrowTl2 u t) then
       some "a borrow of two places whose body does not hand back its references in place (Exp.Conf)"
     else body.memWhy <|> k.memWhy
-  | _, _, .callRefB (ps := ps) (r := r) _ _ body args k =>
-    match args.memWhy with
-    | some m => some m
-    | none =>
-      if !args.mutOk [] then
-        some "a reference call with several `&mut` arguments on one root where a later one goes \
-          through a `Slots` cell whose occupancies an earlier one may change (a cell not reached \
-          from the root by certified fields only, or a field window overlapping the earlier \
-          argument's, RArgs.mutOk)"
-      else if !args.viewsOk body then
-        some "a callee whose slice parameter is used other than through its elements (copied, \
-          assigned, re-borrowed whole, or passed on whole by `&mut` to a callee that does not hand \
-          it back exactly, Exp.HBx), or whose `&mut` slice parameter fails the hand-back condition \
-          Exp.HBv"
-      else if !body.Conf (callTl r args) then
-        some "a callee that does not hand back its `&mut` parameters in place (Exp.Conf)"
-      else if ps.length + (if resPtr r then 1 else 0) ≤ ABIW then body.memWhy <|> k.memWhy
-      else some "a call that passes more than six words: its parameters and a result pointer"
+  | _, _, .callRefB _ _ _ _ _ => some "a call that carries its callee's body"
   | _, _, .guard (.valid p _) =>
     if (placeCheck p []).isSome then none
     else some "a checked guard on a place that cannot be checked at run time"

@@ -39,8 +39,7 @@ variable {A : Asm.Arch} {O : Ops A} {AO : AbiOps A O} {abi : Abi A.isa} {C : Con
   {cnt' : Lin.Prog → Lin.Fn → Lin.Instr → Nat} {AP : Asm.Prog A} {symTab : String → Option UInt64}
   {lo N : Nat}
 
-/-- The return of the bottom activation to a caller outside the program, as `Laws.run_botRet`
-states it, runs the program's own code at every state before its end when the return tail runs
+/-- The return of the bottom activation to a caller outside the program runs the program's own code at every state before its end when the return tail runs
 within its code (`OwnLaws`). The return block lies in the running function's code, so
 `ownBefore_of_block` turns the leg's states within the block into own call sites. -/
 theorem Laws.run_botRet_own (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
@@ -262,8 +261,8 @@ theorem OpenHyp.osp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct b
     show _ ≤ _; omega
 
 open Millipede.X64 in
-/-- `Sel.rc_match_of` for a step whose `n` machine steps also satisfy `E n`: the matched run is the
-step's own, so it satisfies `E` too. -/
+/-- A step of the selection simulation whose `n` machine steps also satisfy `E n` is matched by a
+run that is the step's own, so that run satisfies `E` too. -/
 theorem rc_match_with {S : Sel.SimPkg (A := arch) linux P} {Nc : Sel.Cert} {cy : Nat}
     {costModel : CostModel} (E : Nat → Prop)
     (hrun : ∀ oracle m₀ s t, S.Match oracle m₀ s t → s.world.halted = false ∧ t.1.world = s.world)

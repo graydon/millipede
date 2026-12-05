@@ -1,10 +1,12 @@
 module
 
 public import Examples.Lib.Bump
+public import Millipede.Meta.EmitMod
 public import Millipede.Top.BuildOne
 public import Millipede.Top.BuildOne
 public import Millipede.Meta.EmitUnit
 meta import Examples.Lib.Bump
+meta import Millipede.Meta.EmitMod
 meta import Millipede.Top.BuildOne
 meta import Millipede.Top.BuildOne
 meta import Millipede.Meta.EmitUnit
@@ -337,7 +339,7 @@ mp def outside8 (v : UInt64) : UInt64 := Ctx.first (A := Bump8.impl) v
 /-! ## 5. Negative checks -/
 
 -- The images of the two instances differ.
-#guard (match Mod.buildOne {} gProg x64Linux, Mod.buildOne {} gProg4 x64Linux with
+#guard (match Mod.buildSrc {} (mp_lib_src% gProg), Mod.buildSrc {} (mp_lib_src% gProg4) with
   | .ok a, .ok b => a.data != b.data
   | _, _ => false)
 

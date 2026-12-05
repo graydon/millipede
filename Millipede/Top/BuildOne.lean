@@ -27,6 +27,8 @@ program, and linked alone. Only x64 Linux is supported. -/
 def buildOne (o : Compile.Options) (p : Program) (t : Target) : Except String ByteArray := do
   unless t.name == x64Linux.name do throw ("compile: unsupported target " ++ t.name)
   if !Compile.checks p then throw Compile.checksMsg
+  unless (p.init.calls ++ p.step.calls).isEmpty do
+    throw "compile: a program that calls functions is built from its library (`mp_lib_src%`)"
   let bs ← link (x64Tgt o) (← build o (ModSrcI.ofProgram "main" p) (fun _ => none))
   pure ⟨bs.toArray⟩
 
@@ -36,10 +38,10 @@ def buildSrc (o : Compile.Options) (m : ModSrcI) : Except String ByteArray := do
   let bs ← link (x64Tgt o) (← build o m (fun _ => none))
   pure ⟨bs.toArray⟩
 
-/-- Writes the executable file of `p` for x64 Linux under options `o` to `out`, built by
-`Mod.buildOne`, and marks it executable. It throws the refusal when `p` does not build. -/
-def writeOne (p : Program) (out : String) (o : Compile.Options := {}) : IO Unit := do
-  match buildOne o p x64Linux with
+/-- Writes the executable file of the module `m` for x64 Linux under options `o` to `out`, built by
+`Mod.buildSrc`, and marks it executable. It throws the refusal when `m` does not build. -/
+def writeOne (m : ModSrcI) (out : String) (o : Compile.Options := {}) : IO Unit := do
+  match buildSrc o m with
   | .error e => throw (IO.userError e)
   | .ok b =>
     IO.FS.writeBinFile out b

@@ -29,8 +29,6 @@ proved.
 |---|---|---|
 | any program declared with `mp program` | no system call of a class outside its grant | `p.noCalls`, carried to the machine by `Program.NoCalls.machine` |
 | `hello` of Tests/Core.lean | the trace is exactly one `write` and one `exit` | `Tests.Core.hello_events` |
-| `hello` of the registry | for every oracle the trace is one `write` of the greeting and `exit 0` | `Examples.hello_events` from the contract `helloInit.spec`, carried to the bytes by `hello_behaviour` |
-| `revchunks` of the registry | for every oracle the trace is rounds of a read and a write of the bytes read, reversed, ending in an exit | `Examples.revProg_events` from the contract `revStep.spec` through `revProg.events_reach`, `Examples.spec_rounds`, carried to the bytes by `revProg_behaviour` and `revProg_rounds` |
 | `kvsrv` of Tests/FormatKVSrv.lean | for every oracle the trace is the reads, a write of each response of an abstract key-value store to the requests read, and `exit 0`, or `exit 1` at the first malformed request | `Tests.KV.kvsrv_events` against `kvProto.trace` (Tests/KVSpec.lean), by `Serve.refines_events` from the contract `srvStep.spec` and `kvsrv.reach`, carried to the bytes by `kvsrv_behaviour`, `kvsrv_answers` and `kvsrv_put_get` |
 | `batchEcho` of Tests/FormatGenProg.lean | each batch is checked, read and written by generated functions whose contracts against `batchFmt` are proved; that the trace writes the canonical bytes of each batch is checked by running, not proved | `batchEcho.safe`; scripts/check/format-check.sh |
 | the other registered programs | their traces | not specified |

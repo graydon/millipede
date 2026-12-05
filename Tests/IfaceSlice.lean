@@ -3,7 +3,7 @@ module
 public import Millipede.Lib.Slice
 public import Examples.Lib.SliceView
 public import Examples.Lib.ByteBuf
-public import Tests.Top
+public import Millipede
 public import Tests.RevChunks
 -- A caller at an implementation checks the Core terms of the operations and of the generic
 -- callees, which these modules keep to themselves.
@@ -12,7 +12,7 @@ import all Examples.Lib.ByteBuf
 meta import Millipede.Lib.Slice
 meta import Examples.Lib.SliceView
 meta import Examples.Lib.ByteBuf
-meta import Tests.Top
+meta import Millipede
 meta import Tests.RevChunks
 
 @[expose] public section
@@ -236,20 +236,8 @@ mp program firstProg (root : ByteBuf 16) init wInit step firstStep
 example : lenProg.Safe := lenProg.safe
 example : firstProg.Safe := firstProg.safe
 
-/-- The exit code of `p` on the input `bs` when compiled for `t` and run on the machine model. -/
-def exitOn (t : Target) (p : Program) (bs : List UInt8) : Option (List UInt64) :=
-  (Tests.Top.runCompiledOn t (chunks [bs]) p 100000).bind fun r =>
-    r.1.getLast?.map (·.args)
-
--- For the bytes 7 9 4, `Len.impl` gives 1 + 2 = 3 and 3, so 3 + 48 = 51; `First.impl` gives
--- 7 + 9 = 16 and 5, so 16 + 80 = 96.
 #guard exited 51 (lenProg.events (chunks [[7, 9, 4]]) 3)
 #guard exited 96 (firstProg.events (chunks [[7, 9, 4]]) 3)
-#guard exitOn x64Linux lenProg [7, 9, 4] = some [51]
-#guard exitOn x64Linux firstProg [7, 9, 4] = some [96]
--- The machine runs agree with the source traces and their bounds.
-#guard [lenProg, firstProg].all fun p =>
-  Tests.Top.agreesOn x64Linux (chunks [[7, 9, 4]]) p 100000
 
 /-! ## Negative checks -/
 

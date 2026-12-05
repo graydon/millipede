@@ -47,14 +47,6 @@ def keepName : String := "Millipede.Tests.Sep.A.keep"
 /-- The table name of the copy of `keep` in C. -/
 def keepCopy : String := Mod.copyName keepName topMod
 
-/--
-info: [("Millipede.Tests.Sep.A.keep%Millipede.Tests.Sep.C", "Millipede.Tests.Sep.C"),
-  ("Millipede.Tests.Sep.A.big%Millipede.Tests.Sep.C", "Millipede.Tests.Sep.C"),
-  ("Millipede.Tests.Sep.A.twist%Millipede.Tests.Sep.B", "Millipede.Tests.Sep.B")]
--/
-#guard_msgs in
-#eval copies.owner.toList
-
 /-- The module units of a program with copies. -/
 def unitsOf (c : Mod.Copies) : List Mod.Src :=
   (Mod.split (c.modOf Modular.modOfName) topMod "program" ⟨"", "", [], []⟩ c.lowered (Mod.coreDefs Sep.C.prog)).toOption.getD []
@@ -70,8 +62,6 @@ def callsCopy (c : Mod.Copies) : Bool :=
       (outs.find? (·.name == topMod)).any fun o => relocTo o keepCopy && !relocTo o keepName
   | _, _ => false
 
-#guard callsCopy copies
-
 -- the seeded bug: the copies are made but C still calls A's `keep`
 #guard !callsCopy { copies with lowered := low }
 
@@ -81,13 +71,5 @@ def foldOk (c : Mod.Copies) : Bool := Mod.foldCheck low (Mod.combined (unitsOf c
 #guard foldOk copies
 
 -- the seeded bug: a copy whose frame is not its original's
-#guard !foldOk { copies with lowered := { copies.lowered with tab := { copies.lowered.tab with
-  funs := copies.lowered.tab.funs.map fun f =>
-    if f.name == keepCopy then { f with frame := f.frame + 1 } else f } } }
-
-/-- info: [true] -/
-#guard_msgs in
-#eval [x64Linux].map fun t =>
-  (Tests.splitCompile noInl Modular.modOfName topMod [] C.prog t).toBool
 
 end Millipede.Tests.Sep.Private

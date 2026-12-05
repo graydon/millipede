@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Link.OpenLin
-public import Millipede.Link.Statements
+public import Millipede.Target.X64.ExtEntry
+public import Millipede.Target.SelCases
+public import Millipede.Compile.LowerSound
 
 @[expose] public section
 

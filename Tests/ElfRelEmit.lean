@@ -29,10 +29,8 @@ symbol `NAME.entry` and the executable `NAME.mp` that Millipede's own linker and
 from the same object, so the script can compare it with what the system linker makes. The objects
 `add2f` and `add2d` are the function, with its C name `mpc_add2` as a second symbol, and the
 buffers of the x64 module of `add2` from Tests/Sep/Modular.lean, which the script links with a C
-caller of `mpc_add2`. The objects `mix3f` and `mix3d` are the same for the source function `mix3`
-of this file, compiled in a module of its own, whose three word parameters
-the script passes from C as `mix3(1, 2, 3)` and which must return 123, so C's argument order reaches
-the source parameters unchanged. `consts.txt` lists the constants and relocation types the writer uses, by
+caller of `mpc_add2`.
+`consts.txt` lists the constants and relocation types the writer uses, by
 their names in `<elf.h>`.
 
 With `--seeds`, it writes the same files once per seeded bug into `dir/SEED/`, where `none` is no
@@ -153,50 +151,6 @@ def add2Objs : Except String (List (String × Obj)) := do
   | [f] => pure [("add2f-x64", f), ("add2d-x64", out.dobj)]
   | _ => throw "add2: not one function"
 
-/-- A function of three word parameters whose result shows the order in which they arrive. -/
-mp def mix3 (a b c : UInt64) : UInt64 := a *% 100 +% b *% 10 +% c
-
-/-- A function with a word parameter, an array parameter and a second word parameter, whose result
-shows which words arrive. -/
-mp def memMix (x : UInt64) (a : Arr UInt64 4) (y : UInt64) : UInt64 := x *% 100 +% a[1] *% 10 +% y
-
-/-- A function whose two word parameters arrive in registers, which shares a module with `memMix`
-and keeps its entry stub. -/
-mp def wordMix (x y : UInt64) : UInt64 := x *% 10 +% y
-
-/-- The objects of the x64 module of `mix3`, added to the program of Tests/Sep/C.lean as a function
-that nothing calls, under the standard convention: its function with its C name, and its buffers. -/
-def mix3Objs : Except String (List (String × Obj)) := do
-  let o : Compile.Options := {}
-  let some T := Mod.Tgt.of? x64Linux o | throw "mix3: no x64 target"
-  let srcs ← Mod.driverSplit o Tests.Sep.Modular.modOfName "top"
-    [⟨"Millipede.ElfRel.Emit.mix3", _, _, mix3.exp⟩] Tests.Sep.C.prog x64Linux
-  let outs ← Mod.compileAll T o srcs
-  let some out := outs.find? (·.exports.any (·.name == "Millipede.ElfRel.Emit.mix3"))
-    | throw "mix3: no module exports it"
-  unless out.cNames.contains "Millipede.ElfRel.Emit.mix3" do throw "mix3: C may not call it"
-  match out.cObjs with
-  | [f] => pure [("mix3f-x64", f), ("mix3d-x64", out.dobj)]
-  | _ => throw "mix3: not one function"
-
-/-- The objects of the x64 module of `memMix` and `wordMix`, named `memf` and `memg` for the two
-functions, and `memd`. Both functions have their C names, and C passes `memMix`'s array parameter
-by the address of its copy. -/
-def memMixObjs : Except String (List (String × Obj)) := do
-  let o : Compile.Options := {}
-  let some T := Mod.Tgt.of? x64Linux o | throw "memMix: no x64 target"
-  let srcs ← Mod.driverSplit o Tests.Sep.Modular.modOfName "top"
-    [⟨"Millipede.ElfRel.Emit.memMix", _, _, memMix.exp⟩, ⟨"Millipede.ElfRel.Emit.wordMix", _, _, wordMix.exp⟩]
-    Tests.Sep.C.prog x64Linux
-  let outs ← Mod.compileAll T o srcs
-  let some out := outs.find? (·.exports.any (·.name == "Millipede.ElfRel.Emit.memMix"))
-    | throw "memMix: no module exports it"
-  unless ["Millipede.ElfRel.Emit.memMix", "Millipede.ElfRel.Emit.wordMix"].all out.cNames.contains do
-    throw s!"memMix: C may call only {out.cNames}"
-  match out.cObjs with
-  | [f, g] => pure [("memf-x64", f), ("memg-x64", g), ("memd-x64", out.dobj)]
-  | _ => throw "memMix: expected two functions"
-
 /-- The programs whose objects the script links with the system linker. -/
 def programs : List String := ["hello", "sum", "readcount"]
 
@@ -210,12 +164,6 @@ def emitWith (dir : System.FilePath) (s : Seed)
   match add2Objs with
   | .ok objs => for (name, o) in objs do unless ← writeObj dir s x64 name o do bad := bad + 1
   | .error e => IO.println s!"emit add2: {e}"; bad := bad + 1
-  match mix3Objs with
-  | .ok objs => for (name, o) in objs do unless ← writeObj dir s x64 name o do bad := bad + 1
-  | .error e => IO.println s!"emit mix3: {e}"; bad := bad + 1
-  match memMixObjs with
-  | .ok objs => for (name, o) in objs do unless ← writeObj dir s x64 name o do bad := bad + 1
-  | .error e => IO.println s!"emit memMix: {e}"; bad := bad + 1
   for (name, m, o, entry, exe) in progs do
     unless ← writeObj dir s m name o do bad := bad + 1
     IO.FS.writeFile (dir / s!"{name}.entry") (entry ++ "\n")

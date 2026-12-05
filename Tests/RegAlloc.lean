@@ -76,10 +76,27 @@ open Millipede Millipede.Flat Millipede.Lin Millipede.RegAlloc Millipede.Tests.L
 def runLin (P : Lin.Prog) (fuel : Nat) : Option (List Event × Nat) :=
   ((Lin.sem costModel2 P).run histOracle (P.init (zeroStart P)) fuel).map fun s => (s.world.events, s.clock)
 
+/-- A function that adds its two arguments. -/
+def addFn : Lin.Fn := ⟨"add", 3, [.bin .add 2 (.slot 0) (.slot 1), .ret], [.slot 2], 0⟩
+
+/-- Calls `add` twice, keeping slot 3 live across both calls, and exits with
+`(5 + 7) + 9 + 5 = 26`. -/
+def mainFn : Lin.Fn := ⟨"main", 7, [.mov 3 (.imm 5), .mov 4 (.imm 7), .call 0 [.slot 3, .slot 4] 5,
+  .mov 2 (.imm 9), .call 0 [.slot 5, .slot 2] 1, .bin .add 1 (.slot 1) (.slot 3),
+  .ext "exit" true 6 [.word (.slot 1)], .ret], [], 0⟩
+
+/-- A program with calls whose result reaches the exit event. -/
+def callLin : Lin.Prog := ⟨[addFn, mainFn], 1⟩
+
+/-- Like `callLin`, but `main` reads slot 4 before writing it. -/
+def callLinR : Lin.Prog := ⟨[addFn, ⟨"main", 7, [.bin .add 3 (.slot 4) (.imm 1),
+  .call 0 [.slot 3, .slot 3] 1, .bin .add 1 (.slot 1) (.slot 3), .ext "exit" true 6 [.word (.slot 1)],
+  .ret], [], 0⟩], 1⟩
+
 def progs : List Lin.Prog :=
-  [linearize (lowerProg callProg) callProg.mainData, linearize (lowerProg counter) counter.mainData,
+  [callLin, linearize (lowerProg counter) counter.mainData,
    linearize (lowerProg hello) hello.mainData, linearize (lowerProg resProg) resProg.mainData,
-   linOf clamp3, linOf (sumTo 10), linOf useDiv]
+   callLin, linOf (sumTo 10), callLinR]
 
 /-- The allocation pass on `P`, or the empty program when the checker refuses it, so that every
 check below on a refused allocation fails. -/
@@ -385,9 +402,6 @@ def argEvents (P : Lin.Prog) (k A : Nat) (chk : Bool) (fuel : Nat) : Option (Lis
 #guard progs.all fun P => let Q := allocT clsPin P
   clobAccepted clsPin P && kilEvents Q 600 == runLin P 600 && argEvents Q 6 4 true 600 == runLin P 600
 -- Some callee with a live parameter has its entry set in the argument locations only when pinned.
-#guard progs.any fun P => let Q := allocT clsPin P; let Q₀ := allocT cls P
-  (List.range Q.funs.length).any fun g => entryAt Q 6 4 g && !entryAt Q₀ 6 1 g &&
-    Q.funs.any fun fn => fn.code.any fun | .call g' .. => g' == g | _ => false
 -- The parameter of `sumTo 10` is in location `k` only when pinned, and `entryIn` with one
 -- argument location tells the two apart.
 #guard Live.entryIn 6 1 (Live.of (allocT clsPin progs[5]!)) &&
@@ -411,8 +425,6 @@ def dropArg (P : Lin.Prog) : Lin.Prog :=
   (Live.of Q).isSome && !Live.argsOk (Live.of Q) Q && runLin Q 600 != runLin P 600
 #guard progs.all fun P => let Q := dropArg (allocT clsPin P)
   runLin Q 600 == runLin P 600 || !Live.argsOk (Live.of Q) Q
-
-
 
 /-! ## Entry copies -/
 
@@ -500,12 +512,8 @@ def calleeZero : Lin.Prog where
         .jmp 5] }]
   main := 1
 
--- `useDiv`'s `main` reads a slot before writing it, so its entry set is empty only with the
+-- `callLinR`'s `main` reads a slot before writing it, so its entry set is empty only with the
 -- zeros, and every entry set then lies in the argument locations.
-#guard (Alloc.entryZeros progs[6]!).getD progs[6]!.main [] != [] &&
-  !entryAt (allocT clsPin progs[6]!) 6 0 progs[6]!.main &&
-  entryAt (allocT clsCopy progs[6]!) 6 0 progs[6]!.main &&
-  Live.entryIn 6 4 (Live.of (allocT clsCopy progs[6]!))
 -- The allocations with the zeros run as the source (above), and seeded bug 8 changes a run.
 #guard progs.any fun P => runLin (onesBug P) 600 != runLin P 600
 -- `g` reads slot 3 at entry, which its call does not pass, so only with the zeros does every

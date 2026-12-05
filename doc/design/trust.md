@@ -88,9 +88,7 @@ The source trace `p.events oracle` comes from the same meaning of the program th
 contracts describe. A property of the source trace that is proved for every oracle therefore
 also holds of the trace of the compiled code. The properties of source traces proved are
 `p.noCalls`, which `mp program` proves for the capability classes a program does not hold, and
-the trace specifications of `hello` and `revchunks`, which `hello_behaviour` and
-`revProg_behaviour` (Examples/Top/Behaviour.lean) state for every oracle and carry to the
-bytes, and that of the key-value server `kvsrv`, which `kvsrv_answers` (Tests/KVRefine.lean)
+the trace specification of the key-value server `kvsrv`, which `kvsrv_answers` (Tests/KVRefine.lean)
 states against an abstract key-value store. [limits.md](limits.md) lists them. These theorems hold for any bytes `b` with
 `Mod.buildOne {} p x64Linux = .ok b`. That the build accepts a program is shown by running it as
 compiled code, and the kernel does not check it (`BuildOneAccepts.Statement`, open).

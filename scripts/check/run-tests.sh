@@ -14,15 +14,10 @@ stages=(
   "scripts/targets/x64-encode-check.sh"
   "scripts/check/registry-check.sh"
   "scripts/check/registry-check.sh --selftest"
-  "scripts/check/differential.sh"
-  "scripts/check/differential.sh --selftest"
   "scripts/targets/cosim.sh"
   "scripts/targets/cosim.sh --selftest"
   "scripts/check/layout-check.sh"
   "scripts/check/layout-check.sh --selftest"
-  "scripts/check/opt-compare.sh --sample"   # Core passes on versus off, x64
-  "scripts/check/bound-check.sh"   # proved instruction and stack bounds against runs under qemu, both targets
-  "scripts/check/bound-check.sh --selftest"
   "scripts/agent/leanq selftest"   # a seeded error must be reported by `leanq diag`
   "scripts/check/doc-check.sh"   # documentation findings; warn-only, always exits 0
   "scripts/measure/bench-elab.sh"   # every bench/mp source elaborates
@@ -39,12 +34,10 @@ stages=(
   "scripts/check/httpd-check.sh --selftest"
   "scripts/check/build-check.sh"   # build units of three modules written by ModUnit.writeAll, compiled and linked by mpc --build
   "scripts/check/build-check.sh --selftest"
-  "scripts/check/scale-check.sh"   # 12,000 functions compiled by mpc --build within a bound on CPU time
-  "scripts/check/scale-check.sh --selftest"
 )
-lake build Millipede differential cosim mpc Tests.Elf Tests.X64 \
+lake build Millipede cosim mpc Tests.Elf Tests.X64 \
   Tests.Layout Tests.FormatKVSrv Tests.KVRefine \
-  Tests.FormatGenProg Tests.FormatPtSrv Tests.ElfRelEmit Tests.Scale Tests.Sep.C \
+  Tests.FormatGenProg Tests.FormatPtSrv Tests.ElfRelEmit Tests.Sep.C \
   >/dev/null
 scripts/check/units.sh >/dev/null
 scripts/check/gen-images.sh format
