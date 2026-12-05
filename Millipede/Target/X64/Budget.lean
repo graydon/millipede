@@ -22,9 +22,8 @@ open Sel (calleeFrame)
 /-- The machine instructions executed for Lin instruction `ins` of the running function `fn`
 with `k` register locations. It is the length of the selected block, except that a `call` also
 runs the callee's entry but not the result moves of its block, a `ret` runs those
-moves after its own block, counted as at most `resFuel` of them, the system-call code of the
-platform `pl` runs for `pl.sysSteps` steps, and `exit` runs for `pl.exitSteps` steps and not the
-store after them. A call counts one store for each preserved location of the callee's frame,
+moves after its own block, counted as at most `resFuel` of them, and `exit` runs its code up to
+the `syscall` and not the store after it. A call counts one store for each preserved location of the callee's frame,
 which bounds the stores of the callee's entry, so a caller's counts read of a callee only its
 frame and returned words. -/
 def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) (_i pc : Nat) (fn : Lin.Fn)
@@ -38,19 +37,16 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
   | .ret =>
     (List.append (((abiOps k c mb pl).retLd k c fn.ret).getD [])
       (abiTail (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn))).length + Sel.CallOps.resFuel fn.ret.length
-  | .ext "exit" true _ [.word a] => (ldTo k c .rdi a).length + 1 + pl.exitSteps
+  | .ext "exit" true _ [.word a] => (ldTo k c .rdi a).length + 1 + 1
   | .ext "write" false x [.word a, .bytes _] =>
-    (ldTo k c .rdi a).length + 1 + (2 + pl.sysSteps + (stTo k c x .rax).length)
+    (ldTo k c .rdi a).length + 1 + (2 + 1 + (stTo k c x .rax).length)
   | .ext "read" false x [.word a, .out 1] =>
-    (ldTo k c .rdi a ++ rdPre (x - (k + c))).length + pl.sysSteps + (rdFix (x - (k + c)) ++ stTo k c x .r10).length
+    (ldTo k c .rdi a ++ rdPre (x - (k + c))).length + 1 + (rdFix (x - (k + c)) ++ stTo k c x .r10).length
   | .jmp l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else 1
   | .jz o l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0
     else (((brOps k c).jcmpIs l [⟨.ne, o, .imm 0⟩]).getD []).length
   | .jcmp cs l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0
     else (((brOps k c).jcmpIs l cs).getD []).length
-  | .ext .. => match selInstr k c mb none P 0 0 fn ins pl with
-    | .ok (b, _) => b.length + (pl.sysSteps - 1)
-    | .error _ => 0
   | ins => match selInstr k c mb none P 0 0 fn ins pl with
     | .ok (b, _) => b.length
     | .error _ => 0

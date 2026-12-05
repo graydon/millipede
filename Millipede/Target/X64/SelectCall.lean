@@ -11,10 +11,10 @@ public import Millipede.RegAlloc.Live
 This module assembles the cases of one Lin step for the x64 selector with `k ≤ 5` preserved and
 `c ≤ 6` caller-saved register locations into the package of laws that the shared simulation
 needs. The `call` and `ret` cases are the shared ones, proved from x64's call operations and
-their laws, `abiOps_laws`. `sim_entryW` runs a function's entry sequence from the state that
-`InitP` describes to a related state.
+their laws, `abiOps_laws`. `sim_entry` runs a function's entry sequence from the state that
+`Init` describes to a related state.
 
-The main declarations are `casesP`, `casesOwnP`, `InitP` and `sim_entryW`.
+The main declarations are `casesP` and `sim_entry`.
 -/
 
 namespace Millipede.X64
@@ -158,8 +158,7 @@ leave out, on a platform that accepts them. When `own` is set, which needs a pla
 calls are one instruction each, every case's leg runs own code. -/
 theorem casesP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c) (hpl : PlatOk pl)
     (hsel : SelectedWith k c mb lf P A pl)
-    (hwf : P.Wf) (hB : (conv k c mb pl bt lf).need P + pl.sysWin ≤ 8 * N) (own : Bool := false)
-    (hown : own = true → pl.sysSteps = 1 ∧ pl.exitSteps = 1 := by intro h; cases h) :
+    (hwf : P.Wf) (hB : (conv k c mb pl bt lf).need P ≤ 8 * N) (own : Bool := false) :
     Sel.Cases (A := arch) linux (conv k c mb pl bt lf) P A symTab lo N ((conv k c mb pl bt lf).flex P)
       ((counts k c mb (lf.live P) pl).ins P)
       (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) pl.cCalls own where
@@ -184,40 +183,29 @@ theorem casesP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c
     (selOps_laws (lvo := lf.live P) hk) asmLaws laws hsel.sel
     hwf _ fun _ => by simp [brOps]
   call := by
-    have hB' : (conv k c mb pl bt lf).need P ≤ 8 * N := by omega
     have h := hsel.args
     simp only [abiArgs, Bool.and_eq_true] at h
     exact abiOps_laws.sim_call
       (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
-      hsel.sel hwf hB' h.1 (Sel.AbiOps.argsCover_of h.2) fun _ => abiOps_ownLaws
+      hsel.sel hwf hB h.1 (Sel.AbiOps.argsCover_of h.2) fun _ => abiOps_ownLaws
   block := ((sim_block hk hsel.sel hwf).at _).of_eq fun _ _ _ _ ⟨_, h⟩ => by subst h; rfl
   ret := abiOps_laws.sim_ret
     (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
     hsel.sel hwf hsel.clobOk fun _ => abiOps_ownLaws
   exit := ((Ops.sim_exit (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws hsel.sel
-    hwf (hown := fun h => Nat.le_of_eq (hown h).2)).stepW (fun _ h => h) (Nat.le_refl _) (.inr hB)).at _ |>.of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
+    hwf).step).at _ |>.of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
   write := ((Ops.sim_write (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws hsel.sel
-    hwf hsel.clobOk (hown := fun h => Nat.le_of_eq (hown h).1)).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, h⟩ => by subst h; rfl
+    hwf hsel.clobOk).stepAt).of_eq fun _ _ _ _ ⟨_, _, _, h⟩ => by subst h; rfl
   writeMem := ((Ops.sim_writeMem (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
-    hsel.sel hwf hsel.clobOk (hown := fun h => Nat.le_of_eq (hown h).1)).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
+    hsel.sel hwf hsel.clobOk).stepAt).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
   read := ((Ops.sim_read (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws hsel.sel
-    hwf hsel.clobOk (hown := fun h => Nat.le_of_eq (hown h).1)).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
+    hwf hsel.clobOk).stepAt).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
   readMem := ((Ops.sim_readMem (selOps_laws (lvo := lf.live P) hk) (selOps_extP hk hpl) asmLaws laws
-    hsel.sel hwf hsel.clobOk (hown := fun h => Nat.le_of_eq (hown h).1)).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
+    hsel.sel hwf hsel.clobOk).stepAt).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
   tick _ _ _ _ := ⟨by simp [counts, instrs, selInstr], fun _ _ _ _ h => by
     simp only [selector, selInstr] at h; cases h; rfl⟩
   ext _ _ _ _ _ _ _ _ _ _ h := selInstr_extC h
 
-/-- x64's cases of one Lin step on a platform whose system calls are one instruction each, such as
-Linux, with every case's leg running own code. -/
-theorem casesOwnP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c) (hpl : PlatOk pl)
-    (hsel : SelectedWith k c mb lf P A pl)
-    (hwf : P.Wf) (hB : (conv k c mb pl bt lf).need P + pl.sysWin ≤ 8 * N)
-    (hsys : pl.sysSteps = 1 ∧ pl.exitSteps = 1) :
-    Sel.Cases (A := arch) linux (conv k c mb pl bt lf) P A symTab lo N ((conv k c mb pl bt lf).flex P)
-      ((counts k c mb (lf.live P) pl).ins P)
-      (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) pl.cCalls true :=
-  casesP hk hpl hsel hwf hB true fun _ => hsys
 
 
 end Sim
@@ -251,13 +239,6 @@ structure Init (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (symTab : String �
   target names one callee. -/
   distinct : Sel.OwnDistinct P A symTab
 
-/-- The start state on a platform `pl`: `Init`, the memory invariant of `pl` and the bytes that
-its system calls write besides their own below every stack word and writable. -/
-def InitP (pl : Plat) (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (symTab : String → Option UInt64)
-    (lo N : Nat) (m : State) : Prop :=
-  Init k c P A symTab lo N m ∧ pl.sys symTab m.mem ∧ ∀ i y, pl.scr symTab lo (Sel.wa lo i) y → y.toNat < lo + 8 * i ∧
-    m.mem.writable y = true
-
 /-- A function's entry is `entryIs` of its frame and save set. -/
 theorem selector_entry (lvo : Option RegAlloc.LiveSets) (pl : Plat) (ms : String) {fn : Lin.Fn}
     (hc : fn.code ≠ []) :
@@ -290,14 +271,13 @@ theorem main_room (hB : P.stackBytes (frameModel.words k c) ≤ 8 * N)
 
 /-- From the loaded state, `main`'s entry, `sub rsp, 8F` and the stores of its save set, runs to a state related to the initial Lin state `P.init`. The selection
 reads any live sets `lf` that the checker accepts, and `main` has code. -/
-theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c mb lf P A pl)
+theorem sim_entry {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c mb lf P A pl)
     (hcm : Sel.HasCode P P.main) {oracle : Oracle} {so : StackOracle} {m₀ : State}
-    (hIP : InitP pl k c P A symTab lo N m₀) (cy : Nat) :
+    (hI : Init k c P A symTab lo N m₀) (cy : Nat) :
     ∃ m₁ fn f a j, Sel.LegE (A := arch) linux oracle (SpFrom lo N j) Sel.NoCall
         m₀ cy ((counts k c mb (lf.live P) pl).entry P) m₁ ∧
       MatchAt (bt := .main) (lf := lf) k c mb pl P A symTab lo N
         (P.init ((conv k c mb pl .main lf).start P lo so m₀.mem.bytes (rootWord k c P N))) m₁ fn f a j := by
-  have hI := hIP.1
   obtain ⟨hmain, hml, _, hk, -⟩ := Sel.select_spec hsel.sel
   obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
   obtain ⟨f, hf, hsf⟩ := hk P.main fn hfn
@@ -311,7 +291,7 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
     have := abiW_le k c fn; have := Sel.frameW_le k c fn.frame; omega
   have hdo : dataOff k c fn + fn.dataW ≤ W := hW ▸ dataOff_data k c fn
   have hWc : Sel.frameW k c fn.frame ≤ W ∨ fn.frame ≤ k + c := hW ▸ frameW_le_abiW fn
-  have hroom : W + 1 ≤ N := hW ▸ main_room hIP.1.bound hfn
+  have hroom : W + 1 ≤ N := hW ▸ main_room hI.bound hfn
   obtain ⟨ss, hss⟩ : ∃ ss, Sel.abiSaveList k P fn = ss := ⟨_, rfl⟩
   have hcnt : (counts k c mb (lf.live P)).entry P = (entryIs W (saveBase k c fn) ss).length := by
     rw [← hss, ← hW]; simp [counts, hfn, abiEntry_eq, ops]
@@ -340,7 +320,7 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
   refine ⟨m₁, fn, f, m₀.regs.rip, N - 1 - W, L.mono (fun _ h => h) (fun _ h => h.1), ?_⟩
   refine ⟨E.world.trans hI.world, rfl, E.frame.wxorx hI.wx, loaded_frame hI.loaded hI.wx E.frame,
     E.region, hfn, hf, hσ, trivial, Nat.zero_le _, ?_, E.sp, ?_, rfl,
-    fun _ _ _ _ => trivial, trivial, pl.sys_frame _ _ _ hIP.2.1 E.frame, ?_, rfl⟩
+    fun _ _ _ _ => trivial, trivial, trivial, fun _ _ h => h.elim, rfl⟩
   · show m₁.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip1]
     simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry _ _ _ hcode, hss,
@@ -373,10 +353,17 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
       have hz := hI.zero fn hfn (x - (k + c)) hx0 (by rw [hW]; exact hx')
       rw [hW] at hz
       exact word_eq_of_load hI.region (by omega) hz
-  · intro i y h
-    obtain ⟨h1, h3⟩ := hIP.2.2 i y h
-    exact ⟨h1, by rw [writable_frame E.frame]; exact h3⟩
 
+/-- `sim_entry` with the start state given as `Init` and two trivial conjuncts, the form
+`Link/EntryRun` cites. -/
+theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c mb lf P A pl)
+    (hcm : Sel.HasCode P P.main) {oracle : Oracle} {so : StackOracle} {m₀ : State}
+    (hIP : Init k c P A symTab lo N m₀ ∧ True ∧ ∀ (_ : Nat) (_ : UInt64), False → True) (cy : Nat) :
+    ∃ m₁ fn f a j, Sel.LegE (A := arch) linux oracle (SpFrom lo N j) Sel.NoCall
+        m₀ cy ((counts k c mb (lf.live P) pl).entry P) m₁ ∧
+      MatchAt (bt := .main) (lf := lf) k c mb pl P A symTab lo N
+        (P.init ((conv k c mb pl .main lf).start P lo so m₀.mem.bytes (rootWord k c P N))) m₁ fn f a j :=
+  sim_entry (oracle := oracle) (so := so) hsel hcm hIP.1 cy
 
 end Sim
 

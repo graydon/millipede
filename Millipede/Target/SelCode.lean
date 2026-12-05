@@ -80,17 +80,6 @@ structure Ops (A : Asm.Arch) where
   /-- The code of a system call, one symbolic instruction: the system-call instruction where the
   program enters the system itself, or a call of a routine that calls library code. -/
   trapSI : A.SInstr
-  /-- The machine steps from `trapSI` to the instruction after it, at most, and to a halted state
-  when the call is `exit`. -/
-  sysSteps : Nat := 1
-  exitSteps : Nat := 1
-  /-- The bytes below `sp` that the system-call code may move `sp` into, such as a routine's
-  frame. -/
-  sysWin : Nat := 0
-  /-- The oracles whose answers the system-call code reports as the system-call model does. -/
-  oracleOk : Oracle → Prop := fun _ => True
-  /-- The lengths of a `write` or `read` that the system-call code passes on whole. -/
-  lenOk : Nat → Prop := fun _ => True
   /-- `mv d s` copies register `s` into `d`. -/
   mv : Reg → Reg → List A.isa.Instr
   /-- Puts the address of a symbol into a register, with the code's length once resolved. -/

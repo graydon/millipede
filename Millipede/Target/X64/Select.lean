@@ -79,9 +79,8 @@ pointing at the slot, and computes the call's value without branches, which is t
 when the result is 1 and `2^64 - 1` otherwise. `write` from a buffer in a live block and
 `read` into one pass `rsi := p` and the length. Other externs are refused.
 
-A platform `Plat` says how the selected code makes a system call: the code `trap` in place of
-`syscall`, which runs for `sysSteps` machine steps, and the functions and zero regions added to
-every program. Linux is the default platform, on which every selection is as described above.
+A platform `Plat` says whether the selector accepts calls of C functions and how it checks their
+alignment. Linux is the default platform, which refuses them.
 
 `X64.linux` is the matching ABI model, with the number in `rax`, the arguments in `rdi rsi rdx`
 and the result in `rax`. It produces exactly the `Call` records that Lin and the source produce.
@@ -548,34 +547,11 @@ def alignOk (P : Lin.Prog) : Bool :=
 def alignMsg : String :=
   "select: a program that calls a C function needs every called function that makes a call to return and main not to return"
 
-/-- How a platform makes system calls and what it adds to every program. `trap` is the code of a
-system call, which runs for at most `sysSteps` machine steps, or `exitSteps` for `exit`, with the
-Linux call number in `rax` and the arguments in `rdi`, `rsi` and `rdx`, and which may move `rsp`
-down by up to `sysWin` bytes and write those bytes. It reports a call as the Linux model does for
-the oracles of `oracleOk` and the lengths of `lenOk`, which the selector checks with `lenChk`
-before it passes a length to `trap`. `extraFns` are functions added after the
-selected ones, given the symbol of `main`, and `extraBss` are zero regions it adds.
-`sys` is an invariant of memory that the system-call code relies on, which only permissions and
-bytes that are not writable decide, and `scr` names other bytes besides the call's own that the
-code writes, given the symbol map, the base of the stack region and `rsp`. `cCalls` says whether
-the selector accepts calls of C functions, which only the system linker resolves, so the platform
-of `compile` refuses them. A C call is selected only in a program that passes `align`, which keeps
-`rsp` a multiple of 16 at the call, and otherwise refused with the message `alignErr`. On Linux
-`trap` is `syscall`, `align` is the whole-program check `alignOk` and the rest is empty. -/
+/-- The choices that set a compiled program's platform apart. `cCalls` says whether the selector
+accepts calls of C functions, which only the system linker resolves, so the platform of `compile`
+refuses them. A C call is selected only in a program that passes `align`, which keeps `rsp` a
+multiple of 16 at the call, and otherwise refused with the message `alignErr`. -/
 structure Plat where
-  trap : SI := .op .syscall
-  sysSteps : Nat := 1
-  exitSteps : Nat := 1
-  extraFns : String → List (Asm.Fn arch) := fun _ => []
-  extraBss : List (String × Nat) := []
-  sys : (String → Option UInt64) → Memory → Prop := fun _ _ => True
-  sys_frame : ∀ symTab m m', sys symTab m → Memory.Frame m m' → sys symTab m' := by intros; trivial
-  scr : (String → Option UInt64) → Nat → UInt64 → UInt64 → Prop := fun _ _ _ _ => False
-  sysWin : Nat := 0
-  oracleOk : Oracle → Prop := fun _ => True
-  lenOk : Nat → Prop := fun _ => True
-  lenChk : Nat → Bool := fun _ => true
-  lenChk_ok : ∀ n, lenChk n = true → lenOk n := by intros; trivial
   cCalls : Bool := false
   align : Lin.Prog → Bool := alignOk
   alignErr : String := alignMsg
@@ -612,12 +588,7 @@ def selOps (k c : Nat) (_mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   nrR := .rax
   argR := sysArg
   res := .rax
-  trapSI := pl.trap
-  sysSteps := pl.sysSteps
-  exitSteps := pl.exitSteps
-  sysWin := pl.sysWin
-  oracleOk := pl.oracleOk
-  lenOk := pl.lenOk
+  trapSI := .op .syscall
   mv d r := [.movRR d r]
   symA r ds := [.lea r (.sym ds)]
   symLen := 1
@@ -835,29 +806,25 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
   | .ext sym nr x args none =>
     match sym, nr, args with
     | "exit", true, [.word a] =>
-      .ok (ops (ldTo k c .rdi a ++ [.movRI .rax 60]) ++ pl.trap :: ops (stTo k c x .rax), [])
+      .ok (ops (ldTo k c .rdi a ++ [.movRI .rax 60]) ++ .op .syscall :: ops (stTo k c x .rax), [])
     | "write", false, [.word a, .bytes bs] =>
-      if bs.length < 2 ^ 32 ∧ pl.lenChk bs.length then
+      if bs.length < 2 ^ 32 then
         .ok (ops (ldTo k c .rdi a) ++ [.lea .rsi (.sym (dataSym i pc))] ++
-          (ops [.movRI .rdx (UInt64.ofNat bs.length), .movRI .rax 1] ++ pl.trap :: ops (stTo k c x .rax)),
+          (ops [.movRI .rdx (UInt64.ofNat bs.length), .movRI .rax 1] ++ .op .syscall :: ops (stTo k c x .rax)),
           [(dataSym i pc, bs)])
       else .error "select: constant buffer too large for the platform's system calls"
     | "write", false, [.word a, .mem p l] =>
-      if pl.lenChk (2 ^ 47) then
-        match memTail k c 1 a l with
-        | some mv => .ok (memAddrR k c p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
-        | none => .error "select: no sequence for the parallel move of the arguments"
-      else .error "select: a buffer of up to 2^47 bytes is too large for the platform's system calls"
+      match memTail k c 1 a l with
+      | some mv => .ok (memAddrR k c p 0 ++ (ops mv ++ .op .syscall :: ops (stTo k c x .rax)), [])
+      | none => .error "select: no sequence for the parallel move of the arguments"
     | "read", false, [.word a, .out 1] =>
       if x < k + c then .error "select: read into a register location"
-      else .ok (ops (ldTo k c .rdi a ++ rdPre (x - (k + c))) ++ pl.trap :: ops (rdFix (x - (k + c)) ++
+      else .ok (ops (ldTo k c .rdi a ++ rdPre (x - (k + c))) ++ .op .syscall :: ops (rdFix (x - (k + c)) ++
         [.store (slotMem (x - (k + c))) .r10]), [])
     | "read", false, [.word a, .outMem p l] =>
-      if pl.lenChk (2 ^ 47) then
-        match memTail k c 0 a l with
-        | some mv => .ok (memAddrR k c p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
-        | none => .error "select: no sequence for the parallel move of the arguments"
-      else .error "select: a buffer of up to 2^47 bytes is too large for the platform's system calls"
+      match memTail k c 0 a l with
+      | some mv => .ok (memAddrR k c p 0 ++ (ops mv ++ .op .syscall :: ops (stTo k c x .rax)), [])
+      | none => .error "select: no sequence for the parallel move of the arguments"
     | _, _, _ => .error ("select: unsupported extern " ++ sym)
   | .tick _ => .ok ([], [])
   | .block x =>
@@ -881,8 +848,6 @@ def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl :
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
   entry fn := if fn.code = [] then [] else abiEntry (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
-  extraFns := pl.extraFns ms
-  extraBss := pl.extraBss
 
 /-- The register classes of x64 for the allocator. A call, and a call of a C function, destroys
 every caller-saved register;
