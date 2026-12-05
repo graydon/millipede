@@ -11,12 +11,10 @@ public import Millipede.RegAlloc.Live
 This module assembles the cases of one Lin step for the x64 selector with `k ≤ 5` preserved and
 `c ≤ 6` caller-saved register locations into the package of laws that the shared simulation
 needs. The `call` and `ret` cases are the shared ones, proved from x64's call operations and
-their laws, `abiOps_laws`. The loader starts
-`main` from the state `Init` describes, and `sim_entry` runs `main`'s entry from it to a related
-state.
+their laws, `abiOps_laws`. `sim_entryW` runs a function's entry sequence from the state that
+`InitP` describes to a related state.
 
-The main declarations are `cases`, the loader's start state `Init`, `sim_entry`, the package
-`pkg k` and `pkg_laws`.
+The main declarations are `casesP`, `casesOwnP`, `InitP` and `sim_entryW`.
 -/
 
 namespace Millipede.X64
@@ -37,13 +35,6 @@ theorem frameBytes_eq {k c : Nat} {P : Lin.Prog} {g : Nat} {gf : Lin.Fn} (h : P.
 section Sim
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {symTab : String → Option UInt64} {lo N : Nat}
 
-/-- A state whose `rsp` is at a stack word of the running frame or above it, up to the top,
-satisfies the stack bound. -/
-theorem spBound_of_match' {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch}
-    {a : UInt64} {j : Nat} (hM : MatchAt (bt := .main) (lf := .of) k c mb {} P A symTab lo N s m fn f a j) {x : State}
-    (h : SpIn lo N j x) : Sel.SpBound (conv k c mb) P lo N x :=
-  let ⟨_, h1, h2, h3⟩ := h
-  Sel.spBound_of_match hM h1 h2 h3
 
 /-- An extern call the selector accepts is a system call of one of the five shapes, or a call of a
 C function on a platform that accepts them. -/
@@ -228,12 +219,6 @@ theorem casesOwnP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC 
       (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) pl.cCalls true :=
   casesP hk hpl hsel hwf hB true fun _ => hsys
 
-/-- x64's cases of one Lin step with `k ≤ 5` register locations on Linux. -/
-theorem cases (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
-    (hB : P.stackBytes (conv k c mb).frameModel ≤ 8 * N) :
-    Sel.Cases (A := arch) linux (conv k c mb) P A symTab lo N (RegAlloc.Live.flex P)
-      ((counts k c mb (RegAlloc.Live.of P)).ins P) (selector k c mb (RegAlloc.Live.of P) (P := P)) :=
-  casesP hk platOk_linux (.of_select hsel) hwf hB
 
 end Sim
 
@@ -392,53 +377,6 @@ theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c m
     obtain ⟨h1, h3⟩ := hIP.2.2 i y h
     exact ⟨h1, by rw [writable_frame E.frame]; exact h3⟩
 
-/-- `sim_entryW` for a whole program's selection. -/
-theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {oracle : Oracle} {so : StackOracle}
-    {m₀ : State} (hIP : InitP pl k c P A symTab lo N m₀) (cy : Nat) :
-    ∃ m₁ fn f a j, Sel.LegE (A := arch) linux oracle (SpFrom lo N j) Sel.NoCall
-        m₀ cy ((counts k c mb (RegAlloc.Live.of P) pl).entry P) m₁ ∧
-      MatchAt (bt := .main) (lf := .of) k c mb pl P A symTab lo N
-        (P.init ((conv k c mb pl .main .of).start P lo so m₀.mem.bytes (rootWord k c P N))) m₁ fn f a j :=
-  sim_entryW (.of_select hsel) (select_code hsel P.main) hIP cy
-
-/-- `sim_entryP` on Linux, where `Init` is the whole start state. -/
-theorem sim_entry (hsel : select k c P mb = .ok A) {oracle : Oracle} {so : StackOracle} {m₀ : State}
-    (hI : Init k c P A symTab lo N m₀) (cy : Nat) :
-    ∃ m₁ fn f a j, Sel.LegE (A := arch) linux oracle (SpFrom lo N j) Sel.NoCall
-        m₀ cy ((counts k c mb (RegAlloc.Live.of P)).entry P) m₁ ∧
-      MatchAt (bt := .main) (lf := .of) k c mb {} P A symTab lo N
-        (P.init ((conv k c mb {} .main .of).start P lo so m₀.mem.bytes (rootWord k c P N))) m₁ fn f a j :=
-  sim_entryP hsel ⟨hI, trivial, fun _ _ h => h.elim⟩ cy
-
-/-- `main`'s frame, which the loader places just below the top word of the stack region, ends
-below `2 ^ 64` when the region does. -/
-theorem root_fits {pl : Plat} (hsel : select k c P mb pl = .ok A)
-    (hB : P.stackBytes (frameModel.words k c) ≤ 8 * N) (hlo : lo + 8 * N < 2 ^ 64) :
-    lo + 8 * (rootWord k c P N + (conv k c mb pl).fw (calleeFn P P.main)) < 2 ^ 64 := by
-  obtain ⟨-, hml, -⟩ := Sel.select_spec (select_okP hsel)
-  have hfn : P.funs[P.main]? = some _ := List.getElem?_eq_getElem hml
-  have := main_room hB hfn
-  show lo + 8 * (N - 1 - abiW k c (calleeFn P P.main) + abiW k c (calleeFn P P.main)) < 2 ^ 64
-  rw [calleeFn_eq hfn]; omega
-
-/-- x64's package for the shared simulation on Linux. -/
-noncomputable abbrev pkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch) (symTab : String → Option UInt64) (lo N : Nat) :
-    Sel.SimPkg (A := arch) linux P :=
-  Sel.pkg linux (conv k c mb) P A symTab lo N (RegAlloc.Live.flex P) (Init k c P A symTab lo N)
-    (counts k c mb (RegAlloc.Live.of P)) (rootWord k c P N)
-
-/-- x64's package on Linux satisfies the laws of the shared simulation, when the stack region has
-room for the stack bound and ends below `2 ^ 64`, so the shared soundness, stack and cost theorems
-hold for x64. -/
-theorem pkg_laws (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
-    (hB : P.stackBytes (frameModel.words k c) ≤ 8 * N) (hlo : lo + 8 * N < 2 ^ 64) : (pkg k c mb P A symTab lo N).Laws :=
-  Sel.pkg_laws asmLaws (select_ok hsel) hwf (select_code hsel) (cases hk hsel hwf hB) (fun _ hI => hI.world)
-    (fun m₀ hI => by show (wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [hI.sp]; simp)
-    (fun oracle so m₀ hI => by
-      obtain ⟨m₁, fn, f, a, j, L, hM⟩ := sim_entry (so := so) hsel hI 0
-      refine ⟨m₁, by simpa using L.run, ⟨fn, f, a, j, hM⟩, ?_, Sel.quiet_of_noCall L.quiet⟩
-      exact L.all.mono fun x hx => spBound_of_match' hM hx)
-    (fun _ hI => hI.distinct) (select_codeSized hsel) (root_fits hsel hB hlo)
 
 end Sim
 

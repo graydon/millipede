@@ -11,21 +11,14 @@ public import Millipede.Target.X64.AbiLaws
 A caller outside the program may enter a function `g` of the selected program by the standard
 call. The frame relation then has that caller below its bottom activation, and Lin's run starts
 from `g`'s own block, placed in `g`'s frame just below the return address, with the stack oracle
-that the machine run from the entry reads off the program's own calls. This module runs the
-selected code from the entry until the Lin run returns from `g`, or halts. The return block then
-reaches the caller's return address with the stack pointer where the caller left it, the returned
-words in `rax` and `rdx`, the caller's values in the five preserved registers and `rbp`, and the return address
-still in its stack word. The machine clock grows by at most the entry sequence, the potential of
-`g`'s entry, the Lin clock and eight, the most words a function returns.
+that the machine run from the entry reads off the program's own calls. This module proves the
+start of that run, from which the open run of Millipede/Link/OpenRun.lean goes on.
 
-The headline theorem is `call_ext`. `sim_entryExt` runs the entry sequence to a related state,
-which sits at the start of the machine run because the entry passes no call. `extPkg_laws` gives
-the shared simulation's laws for x64 below an outside caller, with Lin's heap kept outside the
-stack window by `step_heapOut`, and `run_ext` runs that simulation to the return block. `ext_begin`
-puts the entry sequence's end in the machine run, `call_ext` joins it to `run_ext`, and `run_shift`
-moves the result from clock `0` to any clock. `ext_calls` reads Lin's call count off the machine
-run at any running point of the Lin run. The bytes outside the stack window, which `ExtEnd`
-adds to `ExtEndRegs`, are left to the footprint argument of `AbiFoot`.
+`sim_entryExt` runs the entry sequence to a related state, which sits at the start of the machine
+run because the entry passes no call, and `ext_begin` puts the entry sequence's end in the machine
+run. A Lin step keeps Lin's heap outside the stack window (`step_heapOut`), and `run_shift` moves a
+run from clock `0` to any clock. How such a run ends is `ExtEnd`, and `extEnd_of_regs` gives it from
+the registers at the end (`ExtEndRegs`) and the bytes outside the stack window.
 -/
 
 namespace Millipede.X64
@@ -192,59 +185,6 @@ noncomputable abbrev extPkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm
       (Sel.pkg linux (conv k c mb {} bt lf) P A symTab lo N ((conv k c mb {} bt lf).flex P)
         (fun _ => False) (counts k c mb (lf.live P)) 0).Match oracle m₀ s t ∧ HeapOut lo N m₀ s.mem }
 
-/-- One Lin step from a state related by `extPkg` is matched by the backend's cases, when the
-instruction, if a call, calls a function with code. The step writes Lin's heap only inside the
-blocks before and after it, which lie in the stack window, so the heap outside the window stays. -/
-theorem extPkg_step {bt : Sel.Bottom} {costModel : CostModel} (hk : KC k c)
-    (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
-    (hsize : Sel.CodeSized P A) (hB : (conv k c mb {} bt lf).need P ≤ 8 * N) {oracle : Oracle}
-    {m₀ : State} {s s' : Lin.State} {m : State} (cy : Nat)
-    (hM : (extPkg k c mb P A symTab lo N bt lf).Match oracle m₀ s (m, cy))
-    (hs : Lin.step costModel P oracle s = some s') (hcc : Sel.CallsCode P s) :
-    ∃ n m', M.run oracle (m, cy) n = some (m', cy + n) ∧
-      ((extPkg k c mb P A symTab lo N bt lf).Match oracle m₀ s' (m', cy + n) ∨
-        (s'.world.halted = true ∧ m'.world = s'.world)) ∧
-      (n = 0 → Sel.ticksAt P s' < Sel.ticksAt P s) ∧
-      Sel.RunAll (A := arch) linux oracle (extPkg k c mb P A symTab lo N bt lf).SpOk (m, cy) n ∧
-      ∀ fn ins, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some ins →
-        n ≤ (extPkg k c mb P A symTab lo N bt lf).counts.ins P s.fn s.pc fn ins := by
-  obtain ⟨⟨hd, u, hR, hRA, fn, f, a, j, hMa⟩, hH⟩ := hM
-  obtain ⟨n, m', h1, h2, h3, h4, h5⟩ :=
-    (casesP hk platOk_linux hsel hwf (by simpa using hB)).step asmLaws hsel.sel hwf oracle costModel
-      s s' m cy trivial u hR fn f a j hMa hRA (Sel.ownFill_ok (abi := linux) hd hsize) hs hcc
-  refine ⟨n, m', h1, ?_, h3, h4, h5⟩
-  rcases h2 with ⟨u', hR', hRA', fn', f', a', j', hM'⟩ | h
-  · -- the step writes Lin's heap only inside the blocks before and after it
-    refine Or.inl ⟨⟨hd, u', hR', hRA', fn', f', a', j', hM'⟩, fun y hy => ?_⟩
-    obtain ⟨hfn, hpc, -⟩ := ((conv k c mb {} bt lf).flex P).same hR
-    have hb := ((conv k c mb {} bt lf).flex P).blocks hR
-    have hb' := ((conv k c mb {} bt lf).flex P).blocks hR'
-    rw [step_heapOut (lo := lo) (N := N) (by have := hMa.region.top; omega) hs
-      (fun fn₁ _ _ _ _ _ hf hi => by
-        rw [← hfn] at hf; rw [hMa.hfn] at hf; cases hf
-        rw [← hpc] at hi; exact extShape_of hk hsel hwf hMa hB hi)
-      (hb ▸ reach_win_of hMa) (hb' ▸ reach_win_of hM') y hy]
-    exact hH y hy
-  · exact Or.inr h
-
-/-- x64's package below any bottom activation satisfies the laws of the shared simulation, when
-the stack region has room for the bottom function's need and every own function with code has
-code of positive size. A step keeps Lin's heap outside the window, because it writes only in
-reachable blocks, which lie in the window (`step_heapOut`). -/
-theorem extPkg_laws {bt : Sel.Bottom} (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
-    (hcode : ∀ g, Sel.HasCode P g) (hsize : Sel.CodeSized P A)
-    (hB : (conv k c mb {} bt lf).need P ≤ 8 * N) : (extPkg k c mb P A symTab lo N bt lf).Laws where
-  run oracle m₀ s t h := Sel.pkg_run oracle m₀ s t h.1
-  init_world _ h := h.elim
-  init_sp _ h := h.elim
-  root _ _ h := h.elim
-  nested _ _ s t h := by
-    obtain ⟨⟨-, u, hR, -, _, _, _, _, hM⟩, -⟩ := h
-    exact ⟨lo, lo + 8 * N, by have := hM.nested.1; omega,
-      ((conv k c mb {} bt lf).flex P).blocks hR ▸ hM.nested.2⟩
-  entry _ _ h := h.elim
-  step oracle m₀ costModel s s' m cy _ hM hs :=
-    extPkg_step hk hsel hwf hsize hB cy hM hs fun _ g _ _ _ _ => hcode g
 
 /-- How a run of `g` entered by an outside caller ends, as `ExtEnd` says, except for the bytes
 outside the stack window: in a halted world equal to Lin's, or at the caller's return address with
@@ -370,95 +310,6 @@ theorem sim_entryExt (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn}
     · show (if x < k + c then m₁.regs.gpr (loc k x) else _) = frameAt k c lo m₁ (N - (W + 2)) x
       rfl
 
-/-- The selected code under the standard convention, entered by an outside caller that left
-return address `ra` and preserved registers `regs`, runs from a state related by `extPkg` with a
-certified potential to the end of the Lin run: to the caller's return address once Lin reaches
-`ret` with no activation suspended, or to a halted world when Lin halts. Every state of the run is
-within the stack bound, the machine executes at most the Lin clock's advance plus the starting
-potential and eight, the most words a function returns, and a running Lin end keeps the start's
-bytes outside the stack window in its heap. -/
-theorem run_ext (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
-    (hcode : ∀ g, Sel.HasCode P g) (hsize : Sel.CodeSized P A)
-    {costModel : CostModel} {Ct : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (lf.live P)) costModel P Ct = true)
-    {g : Nat} {ra : UInt64} {regs : Nat → UInt64}
-    (hB : (conv k c mb {} (.ext g ra regs) lf).need P ≤ 8 * N)
-    {oracle : Oracle} {m₀ m : State} {s₀ s : Lin.State} {d cy : Nat}
-    (hM : (extPkg k c mb P A symTab lo N (.ext g ra regs) lf).Match oracle m₀ s₀ (m, cy))
-    (hp : Sel.PotOk P Ct s₀)
-    (hrun : (Lin.sem costModel P).run oracle s₀ d = some s)
-    (hend : s.world.halted = true ∨
-      ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret) :
-    ∃ e t, M.run oracle (m, cy) e = some t ∧
-      (t.2 : Int) + s₀.clock ≤ cy + Sel.pot P Ct s₀ + s.clock + 8 ∧
-      RunAll oracle (SpBound (conv k c mb {} (.ext g ra regs) lf) P lo N) (m, cy) e ∧
-      ExtEndRegs k c mb P lo N g ra regs s t.1 ∧ (s.world.halted = false → HeapOut lo N m₀ s.mem) := by
-  have hS := extPkg_laws (symTab := symTab) (lo := lo) hk hsel hwf hcode hsize hB
-  obtain ⟨-, u₀, -, -, fn₀, f₀, a₀, j₀, hM₀⟩ := id hM.1
-  obtain ⟨e, ⟨m₁, c₁⟩, q₁, hrun₁, hR₁, hle₁, hall₁⟩ :=
-    Sel.rcRun_all (S := extPkg k c mb P A symTab lo N (.ext g ra regs) lf) (t := (m, cy)) hS hb trivial d
-      (Or.inl ⟨hM, hp, rfl⟩)
-      (spBound_of_match hM₀ (Nat.le_refl _) (matchAt_room hM₀).1 hM₀.sp) hrun
-  rcases hR₁ with ⟨⟨⟨-, u, hu, -, fn, f, a, j, hMu⟩, hH⟩, hpu, rfl⟩ | ⟨hh, hw, rfl⟩
-  · -- Lin returns from the function the caller entered
-    have hrunning : s.world.halted = false := by
-      obtain ⟨-, -, hw⟩ := ((conv k c mb {} (.ext g ra regs) lf).flex P).same hu
-      rw [← hw]; exact hMu.run
-    obtain ⟨fn', hst, hfn', hi⟩ := hend.resolve_left (by rw [hrunning]; decide)
-    obtain ⟨hfu, hpcu, hstu, hmemu, hwu, -, hretu⟩ := flex_ret hu hfn' hi hst
-    have hfnu : P.funs[u.fn]? = some fn' := by rw [hfu]; exact hfn'
-    rw [hMu.hfn] at hfnu; cases hfnu
-    have hiu : fn.code[u.pc]? = some .ret := by rw [hpcu]; exact hi
-    obtain ⟨n, t, L, -, hn, hpc, hsp, hmem, hwt, hres, hregs, hto, hbk, hro⟩ :=
-      (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main)).run_botRet
-        (selOps_laws (lvo := lf.live P) (lf := lf) hk) (selOps_extP hk platOk_linux)
-        asmLaws laws hsel.sel hwf rfl hMu hstu hiu (fun _ _ => trivial) c₁
-    -- the return block's count is within the certified potential and the returned words
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hpu.1
-    have hok := (Sel.budgetOk_spec hb).2 u.fn fn hMu.hfn u.pc .ret hiu v (by rw [hfu, hpcu]; exact hv)
-    simp only [Sel.instrOk, decide_eq_true_eq] at hok
-    have hpot : Sel.pot P Ct s = v := by simp [Sel.pot, hv, hst, Sel.stackPot]
-    have hret2 : fn.ret.length ≤ 8 := by
-      have := (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main) (bt := .ext g ra regs) (lf := lf)).fnOk_ret fn
-        (ctx_of asmLaws hsel.sel hwf hMu hiu).choose_spec.sel.ok
-      simpa [abiOps, AbiOps.res] using this
-    refine ⟨e + n, (t, c₁ + n), by rw [Sem.run_add_of hrun₁]; exact L.run, ?_,
-      hall₁.add hrun₁ (L.all.mono fun x ⟨i, h1, h2, h3⟩ => spBound_of_match hMu h1 h2 h3), ?_,
-      fun _ => hH⟩
-    · have hn' : (n : Int) ≤ v + fn.ret.length := by
-        have : (n : Int) ≤ ((counts k c mb (lf.live P)).ins P u.fn u.pc fn .ret : Int) := by
-          exact_mod_cast hn
-        omega
-      push_cast
-      omega
-    · simp only [ExtEndRegs, hrunning, Bool.false_eq_true, ite_false]
-      refine ⟨fn, by have h := hMu.chain; rw [hstu] at h; exact hfu.symm.trans h, by rw [← hfu]; exact hMu.hfn,
-        hpc, hsp, by rw [hwt, hMu.world, hwu], fun i hi => ?_, fun y hy => ?_, ?_⟩
-      · rw [← hretu]; exact hres i hi
-      · rcases Nat.lt_or_ge y maxK with hyK | hyK
-        · rw [keptReg_of_lt hyK]
-          by_cases hyk : y < k
-          · rw [← loc_of_lt hyk]; exact hregs y hyk
-          · exact hro y (by omega) hyK
-        · -- the return tail restores `rbp` from the word the entry saved it in
-          obtain rfl : y = maxK := by omega
-          have hto' : t.regs.gpr .rbp = word m₁.mem lo (j + abiW k c fn) := hto
-          have hbk' : word m₁.mem lo (j + abiW k c fn) = regs maxK := hbk
-          rw [keptReg_maxK, hto', hbk']
-      · -- the return-address word is the bottom activation's return address
-        have hbot := hMu.frames
-        rw [hstu] at hbot
-        obtain ⟨-, -, ⟨hjN, hlra, hra, -, -⟩, -⟩ := hbot
-        simp only [retVal, hlra, Bool.false_eq_true, ite_false] at hra
-        rw [hmem, ← hra]
-        congr 1
-        change j + (abiW k c (calleeFn P u.fn) + 2) = N at hjN
-        change N - 1 = j + (abiW k c (calleeFn P u.fn) + 1)
-        omega
-  · -- Lin halts
-    refine ⟨e, (m₁, c₁), hrun₁, by have := hh; omega, hall₁, ?_, fun h => by rw [hh] at h; cases h⟩
-    simp only [ExtEndRegs, hh, ite_true]
-    exact hw
 
 /-- The machine's run does not read its clock: from clock `c + d` it reaches the states it reaches
 from clock `c`, each `d` later. -/
@@ -566,145 +417,6 @@ theorem ext_begin (hsel : SelectedWith k c mb lf P A) {g : Nat} (hcode : Sel.Has
   subst hSt
   exact ⟨⟨hE.distinct, _, hu, ⟨hst, rfl, (hcnt.trans rfl).symm⟩, fn, f, _, _, hM⟩, fun _ _ => rfl⟩
 
-/-- A call of function `g` under the standard convention from outside the program, up to the
-bytes outside the stack window. From an `ExtEntry` state, whenever the Lin run of `g` from a frame
-that agrees with the location registers on every location live at `g`'s entry, the bytes of memory
-and the world, and the start rooted at `g`'s own block with the stack oracle of the machine run
-from the entry, reaches `ret` with nothing suspended or halts, the machine runs to the end that
-`ExtEndRegs` describes, and a running Lin end has the entry's bytes outside the window in its heap.
-Every state of the run is within the stack bound, and the machine executes at most `g`'s entry
-sequence, the certified potential of `g`'s entry, the Lin clock and eight more instructions.
-The entry sequence puts Lin's entry at the start of the machine run whose counted entries give the
-stack oracle (`ext_begin`), `run_ext` runs on to the end, and the clock is then shifted from `0`
-to `cy` (`run_shift`). -/
-theorem call_ext (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
-    (hcode : ∀ g, Sel.HasCode P g)
-    {costModel : CostModel} {Ct : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (lf.live P)) costModel P Ct = true)
-    {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn)
-    (hB : (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N) {v : Int} (hv : Ct g 0 = some v)
-    {oracle : Oracle} {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) {fr : Flat.Frame}
-    (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
-      x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
-    {d : Nat} {s : Lin.State}
-    (hrun : (Lin.sem costModel P).run oracle (extLin k c mb lf P A symTab lo N g oracle m₀ fr) d = some s)
-    (hend : s.world.halted = true ∨
-      ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
-    (cy : Nat) :
-    ∃ e t, M.run oracle (m₀, cy) e = some t ∧
-      (t.2 : Int) ≤ cy + ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) + v +
-        s.clock + 8 ∧
-      RunAll oracle (SpBound (extConv k c mb lf lo N g m₀) P lo N) (m₀, cy) e ∧
-      ExtEndRegs k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)) s t.1 ∧
-      (s.world.halted = false → HeapOut lo N m₀ s.mem) := by
-  -- the run from clock `0`, shifted to `cy` at the end
-  suffices H : ∃ e t, M.run oracle (m₀, 0) e = some t ∧
-      (t.2 : Int) ≤ ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
-      RunAll oracle (SpBound (extConv k c mb lf lo N g m₀) P lo N) (m₀, 0) e ∧
-      ExtEndRegs k c mb P lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x)) s t.1 ∧
-      (s.world.halted = false → HeapOut lo N m₀ s.mem) by
-    obtain ⟨e, t, hr, hle, hall, hend', hheap⟩ := H
-    have hsh := run_shift oracle cy e m₀ 0
-    rw [Nat.zero_add, hr] at hsh
-    refine ⟨e, (t.1, t.2 + cy), hsh, by push_cast; omega, fun i hi t' ht => ?_, hend', hheap⟩
-    have := run_shift oracle cy i m₀ 0
-    rw [Nat.zero_add, ht] at this
-    cases hq : M.run oracle (m₀, 0) i with
-    | none => rw [hq] at this; cases this
-    | some q =>
-      rw [hq] at this; cases this
-      exact hall i hi q hq
-  -- the entry sequence, then the simulation from Lin's entry
-  obtain ⟨m₁, hL, hall₀, hM⟩ := ext_begin hsel (hcode g) hg hB hE hfr (oracle := oracle)
-  have hp : Sel.PotOk P Ct (extLin k c mb lf P A symTab lo N g oracle m₀ fr) := ⟨by simp [hv], trivial⟩
-  obtain ⟨e, t, hr, hle, hall, hend', hheap⟩ := run_ext hk hsel hwf hcode hE.sized hb hB hM hp hrun hend
-  have hpot : Sel.pot P Ct (extLin k c mb lf P A symTab lo N g oracle m₀ fr) = v := by
-    simp [Sel.pot, hv, Sel.stackPot]
-  refine ⟨_ + e, t, by rw [Sem.run_add_of hL]; exact hr, ?_, RunAll.add hall₀ hL hall, hend', hheap⟩
-  simp only [hpot] at hle; push_cast at hle ⊢; omega
-
-/-- A Lin run of `g` called from outside the program that has not halted has made as many calls as
-the program's machine run from the entry has counted entries before some state of that run. The
-simulation of `extPkg` runs from Lin's entry (`ext_begin`) along the Lin run, and the related pair
-it reaches sits in the machine run with Lin's call count. -/
-theorem ext_calls (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
-    (hcode : ∀ g, Sel.HasCode P g)
-    {costModel : CostModel} {Ct : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (lf.live P)) costModel P Ct = true)
-    {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn)
-    (hB : (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N) {v : Int} (hv : Ct g 0 = some v)
-    {oracle : Oracle} {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) {fr : Flat.Frame}
-    (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
-      x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
-    {d : Nat} {s : Lin.State}
-    (hrun : (Lin.sem costModel P).run oracle (extLin k c mb lf P A symTab lo N g oracle m₀ fr) d = some s)
-    (hs : s.world.halted = false) :
-    ∃ e t, (Sel.ownRun linux (extConv k c mb lf lo N g m₀) P A symTab oracle m₀).state e = some t ∧
-      (Sel.ownRun linux (extConv k c mb lf lo N g m₀) P A symTab oracle m₀).entryCount e =
-        s.blocks.calls := by
-  obtain ⟨m₁, -, -, hM⟩ := ext_begin hsel (hcode g) hg hB hE hfr (oracle := oracle)
-  have hS := extPkg_laws (symTab := symTab) (lo := lo) hk hsel hwf hcode hE.sized
-    (bt := .ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x))) hB
-  obtain ⟨-, _u, -, -, fn₀, f₀, a₀, j₀, hM₀⟩ := id hM.1
-  obtain ⟨_e, t, _q, -, hR, -, -⟩ := Sel.rcRun_all (S := extPkg k c mb P A symTab lo N _ lf) hS hb trivial d
-    (Or.inl ⟨hM, ⟨by simp [hv], trivial⟩, rfl⟩)
-    (spBound_of_match hM₀ (Nat.le_refl _) (matchAt_room hM₀).1 hM₀.sp) hrun
-  rcases hR with ⟨⟨⟨-, u, hu, hRA, -⟩, -⟩, -, -⟩ | ⟨hh, -, -⟩
-  · exact ⟨t.2, t, hRA.state, by rw [← hRA.calls, ((extConv k c mb lf lo N g m₀).flex P).blocks hu]⟩
-  · rw [hs] at hh; cases hh
-
-/-- A Lin state related by `extPkg` keeps its blocks apart, because its live blocks are nested in
-the stack window and none is lent. -/
-theorem extPkg_sep {bt : Sel.Bottom} {oracle : Oracle} {m₀ : State} {s : Lin.State} {t : M.State}
-    (hM : (extPkg k c mb P A symTab lo N bt lf).Match oracle m₀ s t) : s.blocks.Sep := by
-  obtain ⟨⟨-, u, hu, -, _, _, _, _, hMa⟩, -⟩ := hM
-  have hb : u.blocks = s.blocks := ((conv k c mb {} bt lf).flex P).blocks hu
-  obtain ⟨htop, hn⟩ := hMa.nested
-  rw [← hb]
-  exact NestedList.sep hn (by omega) hMa.lent
-
-/-- Every state of the Lin run of `g` called from outside the program keeps its blocks apart, so the
-machine's own placement of the blocks is one from which the run keeps them apart. A running state
-is related by `extPkg` (`extPkg_sep`), and a step that halts keeps the blocks of the state before
-it. -/
-theorem ext_sep (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
-    (hcode : ∀ g, Sel.HasCode P g)
-    {costModel : CostModel} {Ct : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (lf.live P)) costModel P Ct = true)
-    {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn)
-    (hB : (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N) {v : Int} (hv : Ct g 0 = some v)
-    {oracle : Oracle} {m₀ : State} (hE : ExtEntry k c mb P A symTab lo N g m₀) {fr : Flat.Frame}
-    (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
-      x < k + c ∧ fr x = m₀.regs.gpr (loc k x)) :
-    ∀ d s, (Lin.sem costModel P).run oracle (extLin k c mb lf P A symTab lo N g oracle m₀ fr) d = some s →
-      s.blocks.Sep := by
-  obtain ⟨m₁, -, -, hM⟩ := ext_begin hsel (hcode g) hg hB hE hfr (oracle := oracle)
-  have hS := extPkg_laws (symTab := symTab) (lo := lo) hk hsel hwf hcode hE.sized
-    (bt := .ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (keptReg x))) hB
-  obtain ⟨-, _u, -, -, fn₀, f₀, a₀, j₀, hM₀⟩ := id hM.1
-  -- each state of the run is related by `extPkg` or halted
-  have hR := fun d s (h : (Lin.sem costModel P).run oracle (extLin k c mb lf P A symTab lo N g oracle m₀ fr) d =
-      some s) => Sel.rcRun_all (S := extPkg k c mb P A symTab lo N _ lf) hS hb trivial d
-    (Or.inl ⟨hM, ⟨by simp [hv], trivial⟩, rfl⟩)
-    (spBound_of_match hM₀ (Nat.le_refl _) (matchAt_room hM₀).1 hM₀.sp) h
-  intro d
-  induction d with
-  | zero => intro s h; cases h; exact extPkg_sep hM
-  | succ d ih =>
-    intro s h
-    obtain ⟨_e, _t, _q, -, hRs, -, -⟩ := hR _ _ h
-    rcases hRs with ⟨hMs, -, -⟩ | ⟨hh, -, -⟩
-    · exact extPkg_sep hMs
-    -- a halted state has the blocks of the state before it
-    rw [Sem.run_add] at h
-    obtain ⟨s₁, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨s₂, hs, h0⟩ := Sem.run_succ_some h₂
-    cases h0
-    change Lin.step costModel P oracle s₁ = some _ at hs
-    cases hh₁ : s₁.world.halted
-    · rw [Lin.step_halt_blocks hs hh₁ hh]; exact ih s₁ h₁
-    · rw [Lin.step_halted costModel P oracle s₁ hh₁] at hs
-      cases hs; exact ih _ h₁
 
 end Call
 

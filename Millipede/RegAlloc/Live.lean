@@ -199,6 +199,7 @@ instruction of `fn` changes `x`, where function `g` returns `rl g` words. -/
 def saves (rl : Nat → Nat) (P : Prog) (k : Nat) (fn : Lin.Fn) (x : Nat) : Bool :=
   decide (x < k) && fn.code.any fun ins => changes rl P ins x
 
+
 /-- The preserved locations function `fn` saves, in increasing order. -/
 def saveSet (rl : Nat → Nat) (P : Prog) (k : Nat) (fn : Lin.Fn) : List Nat :=
   (List.range k).filter (saves rl P k fn)

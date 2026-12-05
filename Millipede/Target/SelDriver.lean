@@ -226,19 +226,6 @@ section Fallback
 
 variable {α F : Type} (sel : Nat → Nat → Lin.Prog → F → Except String α)
 
-/-- The numbers of preserved and caller-saved register locations used for `P`: `(k, c)`, or
-`(k, 0)` when the selector `sel` refuses that, or `(0, 0)` when it refuses both. The Linux backends
-select at `(k, c)` only and refuse the program otherwise. -/
-def kcUsed (k c : Nat) (P : Lin.Prog) (mb : F) : Nat × Nat :=
-  match sel k c P mb with
-  | .ok _ => (k, c)
-  | .error _ => match sel k 0 P mb with
-    | .ok _ => (k, 0)
-    | .error _ => (0, 0)
-
-/-- The selection that `compile` runs, which is `sel` at `kcUsed sel k c P`. -/
-def selectFb (k c : Nat) (P : Lin.Prog) (mb : F) : Except String α :=
-  sel (kcUsed sel k c P mb).1 (kcUsed sel k c P mb).2 P mb
 
 end Fallback
 

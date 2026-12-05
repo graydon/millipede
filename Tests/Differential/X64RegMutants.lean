@@ -351,7 +351,7 @@ def compileXRegMut (o : Compile.Options) (m : XRegMutant) (p : Program) :
       let P := if m.name == "xreg-jump-fall" then fallJumps P else P
       let P := if m.name == "xbr-drop" then dropCmp P else P
       let P := if m.name == "xbr-thread" then threadAll P else P
-      pure (P, ← X64.selectFb k c P o.sel)
+      pure (P, ← X64.select k c P o.sel)
   -- the displacement of `main`'s data block, at which `xmem-base` drops the `lea` of its address
   let mainDisp : Option UInt32 := P.funs[P.main]?.map fun fn => UInt32.ofNat (8 * X64.dataOff k c fn)
   let dropBase (is : List SI) : List SI := is.filter fun

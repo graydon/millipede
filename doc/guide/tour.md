@@ -673,8 +673,7 @@ results, and each ISA proves its jumps, calls, returns and the entry of `main` f
 `select` refuses externs other than the three, frames beyond each ISA's reach, and constant
 buffers of 2^32 bytes or more.
 
-Where this lives: `Millipede/Target/`: SelDriver, SelFrame, SelSim (`Sel.selectSim`,
-`Sel.select_lower_sound`), SelCases, SelCode, SelOps, SelExt, SelCall, SelRun, SelMem;
+Where this lives: `Millipede/Target/`: SelDriver, SelFrame, SelSim, SelCases (`Sel.Cases.step`), SelCode, SelOps, SelExt, SelCall, SelRun, SelMem;
 `Millipede/Target/X64/`: Select, SelectProof, CallLaws, SelectCall.
 
 ### 17.2 Planned
@@ -782,8 +781,7 @@ the machine stays within it and that it is at most the source bound.
 Where this lives: `Millipede/Core/Stack.lean` (`Exp.stackOwn`),
 `Millipede/Core/Program.lean` (`Program.stackOwn`),
 `Millipede/Compile/LowerStack.lean` (`Lin.lower_linearize_stackOwn`),
-`Millipede/RegAlloc/Sound.lean` (`check_stackBytes`), `Millipede/Target/SelSim.lean`
-(`Sel.select_stack`).
+`Millipede/RegAlloc/Sound.lean` (`check_stackBytes`).
 
 ### 21.2 Planned
 

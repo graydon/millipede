@@ -105,8 +105,7 @@ a frame and data block of `2^24` words or more, a `block` in a function without 
 more than 8 returned words, a constant buffer of `2^32` bytes or
 more, a call to a missing function, a call with more arguments than the callee's frame, `k > 5`,
 `c > 3`, more than 5 returned words with `c > 0`, a caller-saved location live across a call, and
-a one-byte `read` into a register location. On a refusal `selectFb` selects again with `(k, 0)` and
-then with slot locations only (`kcUsed`).
+a one-byte `read` into a register location.
 
 ## Resource hooks
 
@@ -994,16 +993,6 @@ def kDefault : Nat := 5
 /-- The number of caller-saved register locations `compile` uses on x64 by default, all six:
 `r8 r9 r10 rdi rsi rdx`. -/
 def cDefault : Nat := 6
-
-/-- The numbers of preserved and caller-saved register locations used for `P`, with the fallbacks
-of `Sel.kcUsed`. -/
-abbrev kcUsed (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Nat × Nat :=
-  Sel.kcUsed (fun k c P mb => select k c P mb pl) k c P mb
-
-/-- The x64 selection that `compile` runs, which is `select` at `kcUsed k c P`. -/
-abbrev selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
-    Except String (Asm.Prog arch) :=
-  Sel.selectFb (fun k c P mb => select k c P mb pl) k c P mb
 
 
 end Millipede.X64

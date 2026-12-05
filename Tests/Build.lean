@@ -29,7 +29,7 @@ selection, the budget check at `X64.costModel` and the assembler. -/
 def x64Obj (o : Compile.Options) (tp : Flat.Tab.Prog) (M : Nat) : Except String (Obj × Link.Config) := do
   let P ← Compile.x64Prep o (Lin.linearizeTab tp M)
   let A ← x64Select o P
-  if X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.costModel P o.sel = false then
+  if X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.costModel P o.sel = false then
     throw "the selected code needs more instructions per reactor step than X64.costModel charges"
   let obj ← Asm.assemble X64.asm A
   pure (obj, Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P)

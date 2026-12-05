@@ -482,15 +482,11 @@ theorem writes_apply : ∀ (vs : List UInt64) (f : Flat.Frame) (d y : Nat),
 
 /-! ## Memories that differ on a set of bytes -/
 
-/-- `m'` has the page size and permissions of `m` and its bytes outside `S`. -/
-def Agree (S : UInt64 → Prop) (m m' : Memory) : Prop :=
-  m'.pageBits = m.pageBits ∧ m'.perm = m.perm ∧ ∀ a, ¬ S a → m'.bytes a = m.bytes a
 
 namespace Agree
 
 variable {S : UInt64 → Prop}
 
-theorem refl (m : Memory) : Agree S m m := ⟨rfl, rfl, fun _ _ => rfl⟩
 
 end Agree
 

@@ -732,8 +732,6 @@ open Lin (Instr Prog Cmp)
 /-- Every fact of `F` holds in frame `f`. -/
 def Holds (F : List Fact) (f : Frame) : Prop := ∀ fa ∈ F, fa.holds f = true
 
-theorem Holds.sub {F G : List Fact} {f : Frame} (h : Holds F f) (hs : ∀ fa ∈ G, fa ∈ F) :
-    Holds G f := fun fa hm => h fa (hs fa hm)
 
 theorem eval_set {f : Frame} {x : Nat} {v : UInt64} {o : Operand} (h : o ≠ .slot x) :
     o.eval (f.set x v) = o.eval f := by

@@ -801,6 +801,7 @@ def entryCopiesArr (cl : Classes) (P : Prog) : Array (List Nat) :=
 `entryCopiesArr`. -/
 def entryCopies (cl : Classes) (P : Prog) (i : Nat) : List Nat := (entryCopiesArr cl P).getD i []
 
+
 /-- The slots in which some call of each function passes a word other than the immediate `0`, by
 the function's number. -/
 def passedSlots (P : Prog) : Array (List Nat) :=

@@ -429,13 +429,11 @@ The following duplication is kept on purpose, except the first item, which is to
 - The key-value server keeps its own machine, trace, simulation and read loop in
   Tests/KVSpec.lean, Tests/KVRefine.lean and Tests/FormatKVSrv.lean, which repeat those of
   Examples/Format/Serve.lean, because its machine is stated over the abstract store.
-- In Millipede/Link, `rc_match_with` (OpenRun.lean) restates `rc_match_of` with a property of the
-  machine steps carried along, and `Part.passesForever` (SrcLock.lean) and
-  `PassBoundary.chain` each walk the pass chain. They are to be merged.
-- `Sel.AbiOps.Laws.run_botRet_own` and `Comp.X64.ext_begin_own` (Millipede/Link/OpenRun.lean)
-  repeat `Laws.run_botRet` (Millipede/Target/SelAbi.lean) and `ext_begin`
+- In Millipede/Link, `Part.passesForever` (SrcLock.lean) and `PassBoundary.chain` each walk the
+  pass chain. They are to be merged.
+- `Comp.X64.ext_begin_own` (Millipede/Link/OpenRun.lean) repeats `ext_begin`
   (Millipede/Target/X64/AbiExt.lean) with a conjunct that the run stays in the program's own code;
-  they merge once those theorems carry the conjunct, which rebuilds the whole library.
+  they merge once `ext_begin` carries the conjunct, which rebuilds the whole library.
 - The per-pass stack lemmas of Millipede/Link/SrcStack.lean (`needsOpen_le_of_shrinks` and the
   `*_shrinks` lemmas) repeat the per-function steps of the whole-program stack lemmas in
   Millipede/RegAlloc (`stackBytes_le_of`, `Passed.stackBytes_le`, `stackBytes_le`), which stay

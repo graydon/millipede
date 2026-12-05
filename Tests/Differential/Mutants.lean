@@ -689,7 +689,7 @@ def imageMut (m : Mutant) (p : Program) (o : Compile.Options := {}) : Except Str
   -- a seeded bug that makes a function read a location at entry is refused by the convention's
   -- entry check, so such a program is selected without the selector's checks, which lets the bug
   -- reach the machine
-  let A ← match X64.selectFb k c P o.sel with
+  let A ← match X64.select k c P o.sel with
     | .ok A => pure A
     | .error _ => Sel.select (X64.selector k c o.sel (RegAlloc.Live.of P) {} (Sel.fnSym P.main) P) P
   let A := m.asm A

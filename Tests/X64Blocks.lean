@@ -62,7 +62,7 @@ slots and save words alone, with the data words added after, as `alignW (frameW)
 Each `sub rsp` and `add rsp` of `fn`'s frame size `8 * abiW` becomes the seeded size; the result
 also gives the number of instructions changed. -/
 def seedFrames (P : Lin.Prog) (A : Asm.Prog X64.arch) : Asm.Prog X64.arch × Nat := Id.run do
-  let kc := X64.kcUsed (Compile.x64K {}) (Compile.x64C {}) P ({} : Compile.Options).sel
+  let kc := (Compile.x64K {}, Compile.x64C {})
   let mut n := 0
   let mut fs : List (Asm.Fn X64.arch) := []
   for i in List.range A.funs.length do

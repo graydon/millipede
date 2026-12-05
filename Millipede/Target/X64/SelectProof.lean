@@ -191,8 +191,6 @@ theorem exec_keepsSp {oracle : Oracle} {i : Instr} {n : Nat} {s s' : State} (hk 
       simp [State.withRegs, Regs.set, linux]
     · cases ht
   · exact exec_gpr hi h .rsp (by simpa [Instr.keepsSp] using hk)
-/-- `rsp` points at a stack word between `lo'` and the top `N`. -/
-def SpIn (lo N lo' : Nat) (x : State) : Prop := ∃ i, lo' ≤ i ∧ i ≤ N ∧ x.regs.gpr .rsp = wa lo i
 /-- Instructions at `rip` in W^X memory that neither branch nor write `rsp` run one per machine
 step. Memory changes only by stores and stays W^X, and `rsp` keeps its value in every
 intermediate state. For a concrete list, `simp` discharges the side condition on the
@@ -1471,36 +1469,12 @@ theorem select_okP {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k 
       · exact h
       · cases h
 
-/-- Every function of a program that `select` accepts has code. -/
-theorem select_code {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A)
-    (g : Nat) : Sel.HasCode P g := by
-  unfold select at h; split at h
-  · cases h
-  split at h
-  · cases h
-  rename_i hn
-  intro gf hg he
-  exact hn (List.any_eq_true.2 ⟨gf, List.mem_of_getElem? hg, by simp [he]⟩)
-
-/-- An accepted selection gives each own function of nonempty code an address of its own. -/
-theorem select_codeSized {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A) :
-    Sel.CodeSized P A := Sel.select_codeSized (select_okP h)
 
 /-- `select_okP` on Linux, whose selector does not depend on the name of `main`. -/
 theorem select_ok {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb = .ok A) :
     Sel.select (selector k c mb (RegAlloc.Live.of P) (P := P)) P = .ok A :=
   select_okP h
 
-/-- An accepted selection passed the argument check. -/
-theorem abiArgs_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A) :
-    abiArgs k c (RegAlloc.Live.of P) P = true := by
-  unfold select at h; split at h
-  · cases h
-  split at h
-  · cases h
-  · split at h
-    · cases h
-    · rename_i hn; simpa using hn
 
 /-- What the proofs read of an accepted x64 selection of `P` into `AP` on platform `pl` with the
 live sets `lf` (evidence only): the shared driver's selection with the selector of those live sets,
@@ -1514,19 +1488,6 @@ structure SelectedWith (k c : Nat) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) (P : 
   args : abiArgs k c (lf.live P) P = true
   clob : c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (lf.live P) P = true
 
-/-- An accepted whole-program selection is a selection with the live sets `RegAlloc.Live.of`. -/
-theorem SelectedWith.of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch}
-    (h : select k c P mb pl = .ok A) : SelectedWith k c mb .of P A pl := by
-  refine ⟨select_okP h, abiArgs_of_select h, ?_⟩
-  unfold select at h; split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · rename_i hc; exact hc
-  · cases h
 
 /-- The clobber check of a selection with the live sets `lf`. -/
 theorem SelectedWith.clobOk {k c : Nat} {lf : RegAlloc.LiveFn} {P : Lin.Prog} {A : Asm.Prog arch} {pl' : Plat}

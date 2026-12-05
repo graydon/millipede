@@ -30,12 +30,9 @@ dispatch on the instruction, so this module states the cases and does the dispat
 * `sim_leg_kill` is `sim_leg` for a block that destroys the locations of the
   convention's clobber set: the machine is matched to the next Lin state with those locations,
   dead there by the clobber check, reading what the machine holds (`killFrame`).
-* `pkg` is the package of an ISA, in which the machine is related at the ISA's convention to a
-  state that agrees with the Lin state on its live locations. `pkg_laws` proves its laws from
-  `Cases` and the entry sequence, for a program whose functions all have code, select to code of
-  positive size and are loaded at distinct addresses. Under these conditions the fill that the
-  machine run reads at a direct call is the callee's (`ownFill_ok`), so each call meets the stack
-  oracle (`callFill_of_run`).
+* For a program whose functions all have code, select to code of positive size and are loaded at
+  distinct addresses, the fill that the machine run reads at a direct call is the callee's
+  (`ownFill_ok`), so each call meets the stack oracle (`callFill_of_run`).
 -/
 
 namespace Millipede.Sel
@@ -1036,59 +1033,6 @@ theorem pkg_run {F : RegAlloc.Flex P} {Init : MState A.isa.Regs → Prop} {count
   obtain ⟨-, -, hw⟩ := F.same hR
   exact ⟨hw ▸ hM.run, hM.world.trans hw⟩
 
-/-- `pkg` satisfies its laws, given the cases, the entry sequence, a loader that places own
-functions at distinct addresses and a selection that gives each function with code a positive
-size. The entry sequence passes no counted entry, so Lin's start sits in the machine run, and each
-step keeps its pair in the run (`Cases.step`). -/
-theorem pkg_laws {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
-    (hsel : select D P = .ok AP) (hwf : P.Wf) (hcode : ∀ g, HasCode P g) {F : RegAlloc.Flex P}
-    {Init : MState A.isa.Regs → Prop} {counts : Counts} {jRoot : Nat}
-    (hc : Cases abi C P AP symTab lo N F (counts.ins P) D)
-    (hiw : ∀ m, Init m → m.world = World.init) (his : ∀ m, Init m → SpBound C P lo N m)
-    (hentry : ∀ oracle (so : StackOracle) m₀, Init m₀ → ∃ m₁,
-      (M abi).run oracle (m₀, 0) (counts.entry P) = some (m₁, counts.entry P) ∧
-      (∃ fn f a j, MatchAt C P AP symTab lo N (P.init (C.start P lo so m₀.mem.bytes jRoot)) m₁ fn f a j) ∧
-      RunAll abi oracle (SpBound C P lo N) (m₀, 0) (counts.entry P) ∧
-      Quiet abi P AP symTab oracle m₀ 0 (counts.entry P))
-    (hdist : ∀ m, Init m → OwnDistinct P AP symTab) (hsize : CodeSized P AP)
-    (hroot : lo + 8 * (jRoot + C.fw (calleeFn P P.main)) < 2 ^ 64) :
-    (pkg abi C P AP symTab lo N F Init counts jRoot).Laws where
-  run := pkg_run
-  init_world := hiw
-  init_sp := his
-  root _ _ _ := by
-    -- the root block lies in `main`'s frame words, below `2 ^ 64`
-    have := C.off_data (calleeFn P P.main)
-    have := (calleeFn P P.main).data_le_dataW
-    refine ⟨calleeFn_main_data P, ?_⟩
-    show (wa lo (jRoot + C.off (calleeFn P P.main))).toNat + P.mainData < 2 ^ 64
-    rw [← calleeFn_main_data P, wa, UInt64.toNat_ofNat']
-    rw [Nat.mod_eq_of_lt (by omega)]; omega
-  nested _ _ s t h := by
-    -- the related state's blocks are the matched state's, nested in the stack region
-    obtain ⟨-, u, hR, -, _, _, _, _, hM⟩ := h
-    exact ⟨lo, lo + 8 * N, by have := hM.nested.1; omega, F.blocks hR ▸ hM.nested.2⟩
-  entry oracle m₀ hI := by
-    obtain ⟨m₁, h1, h2, h3, h4⟩ := hentry oracle (ownRun abi C P AP symTab oracle m₀).oracle m₀ hI
-    have h0 : (ownRun abi C P AP symTab oracle m₀).state 0 = some (m₀, 0) := rfl
-    have hst := machRun_state_add h0 h1
-    rw [Nat.zero_add] at hst
-    -- the entry sequence passes no counted entry, so the run's count is Lin's zero calls
-    refine ⟨m₁, h1, ⟨hdist m₀ hI, _, F.refl _, ⟨hst, rfl, ?_⟩, h2⟩, h3⟩
-    show 0 = (ownRun abi C P AP symTab oracle m₀).entryCount (counts.entry P)
-    have := entryCount_none (ownRun abi C P AP symTab oracle m₀) (k := 0) (n := counts.entry P)
-      fun i hi => by
-        obtain ⟨t, ht⟩ := M_run_mid (by rw [Nat.zero_add]; exact h1) (Nat.le_of_lt hi)
-        exact (machRun_entryAt (machRun_state_add h0 ht)).trans (h4 i hi _ ht)
-    rw [Nat.zero_add] at this; rw [this]; rfl
-  step oracle m₀ costModel s s' m c hO hM hs := by
-    obtain ⟨hd, u, hR, hRA, fn, f, a, j, hMa⟩ := hM
-    obtain ⟨n, m', h1, h2, h3, h4, h5⟩ := hc.step hl hsel hwf oracle costModel s s' m c hO u hR fn f a j
-      hMa hRA (ownFill_ok (abi := abi) hd hsize) hs fun _ g _ _ _ _ => hcode g
-    refine ⟨n, m', h1, ?_, h3, h4, h5⟩
-    rcases h2 with ⟨u', hR', hRA', hM'⟩ | h
-    · exact Or.inl ⟨hd, u', hR', hRA', hM'⟩
-    · exact Or.inr h
 
 end Pkg
 

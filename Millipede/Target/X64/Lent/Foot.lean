@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.X64.Lent.Pkg
+public import Millipede.Target.X64.Lent.Adapt
 
 @[expose] public section
 

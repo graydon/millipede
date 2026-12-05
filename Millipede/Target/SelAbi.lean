@@ -800,52 +800,6 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   simp only [List.length_append] at this ⊢
   omega
 
-/-- The return of the bottom activation to a caller outside the program. At a related state about
-to run `ret` with no activation suspended, when an outside caller entered function `g` with
-return address `ra` and preserved registers `regs`, the return block reaches `ra` with the stack
-pointer at the top `N` of the stack region, the returned words in the result registers, every
-register location below `k` holding the outside caller's value, what `tailOut` and `botKeep` say
-of the registers and the words above the frame, and memory and the world as they were. -/
-theorem Laws.run_botRet (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
-    (hsel : select D P = .ok AP) (hwf : P.Wf) {g : Nat} {ra : UInt64} {regs : Nat → UInt64}
-    (hbot : C.bot = .ext g ra regs) {oracle : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
-    {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
-    (hst : s.stack = []) (hi : fn.code[s.pc]? = some .ret)
-    (hraOk : ∀ t : MState A.isa.Regs, A.isa.pc t.regs = ra → O.Ok t) (cy : Nat) :
-    ∃ n t, LegE abi oracle (SpFrom lo N j) NoCall m cy n t ∧ 0 < n ∧ n ≤ cnt s.fn s.pc fn .ret ∧
-      A.isa.pc t.regs = ra ∧ A.isa.sp t.regs = wa lo N ∧ t.mem = m.mem ∧ t.world = m.world ∧
-      (∀ i, i < fn.ret.length →
-        O.get t.regs (AO.resR i) = (fn.ret.map (Operand.eval s.frame)).getD i 0) ∧
-      (∀ x, x < C.k → O.get t.regs (O.preg x) = regs x) ∧ C.tailOut lo m.mem j fn t.regs ∧
-      C.botKeep lo m.mem j fn regs ∧ C.regOk symTab t.regs := by
-  obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
-  obtain ⟨dd, hsi, _⟩ := hC.instr
-  rw [hL.sel_ret _ _ _ hM.hfn] at hsi
-  simp only [retBlock] at hsi
-  split at hsi
-  · cases hsi
-  rename_i rl hrl
-  simp only [Except.ok.injEq, Prod.mk.injEq] at hsi
-  obtain ⟨rfl, rfl⟩ := hsi
-  have hF := hM.frames
-  rw [hst] at hF
-  have hB := hF.2.2.1
-  unfold BotOk at hB
-  rw [hbot] at hB
-  obtain ⟨hjN, hlra, hret, hregs, hkeep⟩ := hB
-  rw [calleeFn_eq hM.hfn] at hjN hlra hkeep hregs
-  simp only [retVal, calleeFn_eq hM.hfn, hlra, Bool.false_eq_true, ite_false] at hret
-  obtain ⟨t, L, -, hpc, hsp, hmem, hw, hres, hcv, hT, hB'⟩ :=
-    hL.run_retBlock hO hE hl hil hM hC.sel.ok hC.fwf.1 hrl (by omega) hC.code
-      (fun t h => hraOk t (by rw [h, hlra]; simpa using hret)) cy
-  refine ⟨_, t, L, ?_, ?_, by rw [hpc, hlra]; simpa using hret, by rw [hsp, hjN], hmem, hw,
-    hres, fun x hx => by rw [hcv x hx, ← hregs x hx], hT, hkeep, hB'⟩
-  · have := List.length_pos_iff.2 (hL.tail_ne (AO.record P s.fn) (C.fw fn) (C.saveB fn) (saveList C P s.fn))
-    omega
-  · have := hL.cnt_ret s.fn s.pc fn rl 0 hM.hfn hrl
-    simp only [List.length_append] at this ⊢
-    omega
 
 end Run
 

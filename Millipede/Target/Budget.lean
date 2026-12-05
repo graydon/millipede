@@ -184,6 +184,8 @@ def sweep (ins : InsCount) (rl : Nat → Nat) (costModel : CostModel) : Nat → 
   | _, [], T => T
   | i, fn :: fs, T => sweep ins rl costModel (i + 1) fs (sweepFn ins rl costModel i fn fn.code.toArray fn.code.length T)
 
+
+
 /-- Sweeps until nothing changes, at most `fuel` times. -/
 def iterate (ins : InsCount) (rl : Nat → Nat) (costModel : CostModel) (fs : List Lin.Fn) :
     Nat → Table → Table
@@ -213,12 +215,6 @@ variable {ins ins' : InsCount} {rl : Nat → Nat} {costModel : CostModel}
 def InsAgree (ins ins' : InsCount) (i : Nat) (fs : List Lin.Fn) : Prop :=
   ∀ k fn, fs[k]? = some fn → ∀ pc instr, ins (i + k) pc fn instr = ins' (i + k) pc fn instr
 
-theorem InsAgree.tail {i : Nat} {fn : Lin.Fn} {fs : List Lin.Fn} (h : InsAgree ins ins' i (fn :: fs)) :
-    InsAgree ins ins' (i + 1) fs := fun k fn' hk pc instr => by
-  rw [show i + 1 + k = i + (k + 1) by omega]; exact h (k + 1) fn' hk pc instr
-
-theorem InsAgree.head {i : Nat} {fn : Lin.Fn} {fs : List Lin.Fn} (h : InsAgree ins ins' i (fn :: fs))
-    (pc : Nat) (instr : Lin.Instr) : ins i pc fn instr = ins' i pc fn instr := h 0 fn rfl pc instr
 
 theorem codeOk_congr {N : Cert} {i : Nat} {fn : Lin.Fn}
     (h : ∀ pc instr, ins i pc fn instr = ins' i pc fn instr) :
@@ -226,29 +222,6 @@ theorem codeOk_congr {N : Cert} {i : Nat} {fn : Lin.Fn}
   | _, [] => rfl
   | pc, instr :: rest => by simp only [codeOk, instrOk, h, codeOk_congr h (pc + 1) rest]
 
-theorem funsOk_congr {N : Cert} : ∀ {i : Nat} {fs : List Lin.Fn}, InsAgree ins ins' i fs →
-    funsOk ins rl costModel N i fs = funsOk ins' rl costModel N i fs
-  | _, [], _ => rfl
-  | _, _ :: _, h => by simp only [funsOk, codeOk_congr h.head, funsOk_congr h.tail]
-
-theorem sweepFn_congr {i : Nat} {fn : Lin.Fn} {code : Array Lin.Instr}
-    (h : ∀ pc instr, ins i pc fn instr = ins' i pc fn instr) :
-    ∀ pc T, sweepFn ins rl costModel i fn code pc T = sweepFn ins' rl costModel i fn code pc T
-  | 0, _ => rfl
-  | pc + 1, T => by simp only [sweepFn, need, h, sweepFn_congr h pc]
-
-theorem sweep_congr : ∀ {i : Nat} {fs : List Lin.Fn}, InsAgree ins ins' i fs →
-    ∀ T, sweep ins rl costModel i fs T = sweep ins' rl costModel i fs T
-  | _, [], _, _ => rfl
-  | _, _ :: _, h, T => by simp only [sweep, sweepFn_congr h.head, sweep_congr h.tail]
-
-theorem potentialOf_congr {fs : List Lin.Fn} (h : InsAgree ins ins' 0 fs) :
-    potentialOf ins rl costModel fs = potentialOf ins' rl costModel fs := by
-  suffices ∀ n T, iterate ins rl costModel fs n T = iterate ins' rl costModel fs n T by simp only [potentialOf, this]
-  intro n
-  induction n with
-  | zero => intro T; rfl
-  | succ n ih => intro T; simp only [iterate, sweep_congr h, ih]
 
 end Congr
 
