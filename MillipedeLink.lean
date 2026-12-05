@@ -38,6 +38,12 @@ public import Millipede.Link.BuildISim.Sim
 public import Millipede.Link.BuildISim.Iface
 public import Millipede.Link.BuildISim.ViewSwap
 public import Millipede.Link.BuildISim.Member
+public import Millipede.Link.BuildISim.MemberRun
+public import Millipede.Link.BuildISim.MemberRunImps
+public import Millipede.Link.BuildISim.MemberRunFrame
+public import Millipede.Link.BuildISim.MemberRunOpt
+public import Millipede.Link.BuildISim.MemberRunHooks
+public import Millipede.Link.BuildISim.MemberRunEnds
 public import Millipede.Link.BuildISim.FlatLin
 public import Millipede.Link.BuildISim.OpenEnds
 public import Millipede.Link.BuildISim.RootRun

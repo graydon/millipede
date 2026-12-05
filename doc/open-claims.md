@@ -134,12 +134,34 @@ are not affected.
   member's `lowerMA` code hoists is an import's callee (body `.skip`, data 0), so hoisting adds no
   function; no lemma gives the second, which is an induction over `lowerMA`.
 - `MemberRun.Statement` — Millipede/Link/BuildISim/Member.lean — that the open Flat run of
-  `memberStmt` under `Part.calleeImps` realizes the member within the source body's steps. It needs
-  the frame `G` (the C words in slots `FR…`, zero elsewhere, which `fitsSig` relates to the entry
-  map), `paramEntry` and `CallKey.code`'s prologue to establish the lowering's hypotheses `MHyp`,
-  `lowerM_sound` under the hooks with `ImpIface.sigHook` for `Part.calleeImps` (whose imports are
-  `Imp.before` of the entry map, so a bridge to `Imp.bySig` at `x64Entry`), the exit code to give
-  `IfaceAnswers`, and `FLib.optimize_body_steps` for the optimised body's steps.
+  `memberStmt` under `Part.calleeImps` realizes the member within the source body's steps.
+  `memberRun_of_pieces` (Link/BuildISim/MemberRun.lean) proves it from `MemberFrame.Statement`,
+  which is proved, and `MemberEnds.Statement`, which is open because the proved
+  `memberEnds_of_pieces` (Link/BuildISim/MemberRunEnds.lean) gives only `MemberEndsH.Statement`,
+  which also assumes that the imports' meanings halt and `ImportsInline`; neither premise is in
+  `ImpsAt`, so both must come from the link's facts about the exporters.
+- `MemberEnds.Statement` — Millipede/Link/BuildISim/MemberRun.lean — that the open Flat run of
+  `memberStmt` from `memberArgFrame` reaches `MemberEnd`. It follows from `MemberEndsH.Statement`
+  once the imports' meanings are known to halt and `ImportsInline` holds, neither of which `ImpsAt`
+  states.
+- `MemberEndsH.Statement` — Millipede/Link/BuildISim/MemberRunEnds.lean — `MemberEnds.Statement`
+  with those two premises; `memberEnds_of_pieces` proves it from `MemberEntry.Statement`,
+  `MemberExit.Statement`, `CalleeHooks.Statement` and `MemberOpt.Statement`.
+- `MemberEntry.Statement` — Millipede/Link/BuildISim/MemberRunEnds.lean — that the prologue of
+  `CallKey.code` and `paramEntry` reach the lowering's hypotheses `MHyp` from `memberArgFrame`; the
+  old `fnSigEntry_mhyp` (git `e094984d^`, Link/FnSigEntry.lean) is the template.
+- `MemberExit.Statement` — Millipede/Link/BuildISim/MemberRunEnds.lean — that from the body's
+  postcondition the exit code and the pending return reach `MemberEnd` with `IfaceAnswers`; it may
+  need each `&mut` parameter's place pinned to its argument word.
+- `CalleeHooks.Statement` — Millipede/Link/BuildISim/MemberRun.lean — that the body's calls meet
+  `Exp.HookOk` under `Part.calleeImps`. `Part.importSigHook` (MemberRunHooks.lean) proves it for one
+  by-value import call. It still needs every `fnRen` target of a member part to be an import
+  index, the interface side conditions (kinds from the types, `Fits`, a result, six words) from the
+  declaration checks, and, for a call by reference, `KeepsFull` of the import's meaning and the
+  call's modes equal to the interface's, which nothing states today.
+- `ImportsInline` — Millipede/Link/BuildISim/MemberRun.lean — a premise of `MemberOpt.Statement`,
+  which is proved (`memberOpt_holds`): each import's inline body has the import's meaning and fits
+  its declared charge. No link fact supplies it yet.
 - `MemberPlace.Statement` — Millipede/Link/BuildISim/Member.lean — that in the allocated view some
   placement of the member's blocks meets the guard `OApartSafeWhile` and a guarded run writes no
   shared byte (`SharedApart`), that before the passes the run lends bytes of its blocks at each call
