@@ -149,9 +149,22 @@ are not affected.
   the code `Mod.addFn` compiles (entry moves, body, exit stores) under the imports' hooks, which
   `ImpIface.sigHook` gives for calls by value and `refSigHook` for calls with references, and the lift of an open Flat call through linearization and the four passes to the
   allocated view, which no theorem on main gives.
-- `MemberIface.Statement` — Millipede/Link/BuildISim/Sim.lean — that the machine export of a function
-  whose open Lin call realizes an interface meets it (`ImpIface`). It needs `Part.exps_hold` and
-  `lentAbi` read at the interface's entries, with the recorded stack related to the open bound.
+- `MemberIface.Statement` — Millipede/Link/BuildISim/Sim.lean — that the machine export of a member's
+  function whose open Lin call realizes the member's interface meets it (`ImpIface`).
+  `memberIface_at` (Millipede/Link/BuildISim/Iface.lean) proves it of each export from
+  `AnswersReads.Statement` and the function's arity, which `ExportArity.Statement` gives once
+  `Part.CompiledI` records that a part's argument words are the compile's
+  (`P.ar = fun j => min 6 (P.s.words.getD j 0 - Flat.FR)`, true by `rfl` in
+  `Part.compiled_of_compile`); `PartBuilt` leaves them free today.
+- `AnswersReads.Statement` — Millipede/Link/BuildISim/Iface.lean — that an answer of a compiled
+  part's open call depends only on the argument words its signature reads, because an import passes
+  zero for every other word (`argWords`). The runs from the two frames stay related up to dead
+  locations (`orun_flex`, `oapart_flex_back`, `oreturns_flex_of`); missing are that the lent ranges
+  depend only on the lending words, and that the calls' lent bytes and the writes the guard
+  `OApartSafeWhile` reads agree along related runs.
+- `ExportArity.Statement` — Millipede/Link/BuildISim/Iface.lean — that a member's function takes as
+  many argument words as its interface passes in C. The front gives the function those words, and
+  the build does not refuse an export of more than six C words.
 - `refSigHook` — Millipede/Link/BuildISim/Hook.lean — takes `RModes.KeepsFull` of the import's
   meaning, that each `&mut` final value keeps full the cells its value had full, because
   `IfaceAnswers` states only the final values' bytes. It belongs in `IfaceAnswers.writes`, proved by

@@ -35,6 +35,7 @@ public import Millipede.Link.SrcConv
 public import Millipede.Link.BuildISim.Hook
 public import Millipede.Link.BuildISim.Stack
 public import Millipede.Link.BuildISim.Sim
+public import Millipede.Link.BuildISim.Iface
 
 /-! The library of separately compiled modules linked with each other: the proofs of
 `Millipede/Link`, whose headline theorem is `Comp.X64.linkModules`, and their tests. -/

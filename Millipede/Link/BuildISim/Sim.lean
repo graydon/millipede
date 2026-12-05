@@ -98,23 +98,25 @@ def MemberLin.Statement (o : Compile.Options) : Prop :=
           Millipede.X64.costModel (m.costs.pull B.fnRen) (Hb.of !e.conv.outs.isEmpty) env w).steps)
 
 /-- Piece P2d: in a member part that the build accepts, the machine export of an exported own
-function whose open Lin call realizes an interface's meaning within the interface's charge, and
-whose recorded signature's stack, in whole words, is within the interface's ceiling, meets the
-interface as an import of any module. It is open. -/
+function of an export's name, whose open Lin call realizes a meaning of the export's interface
+within the interface's charge, and whose recorded signature's stack, in whole words, is within the
+interface's ceiling, meets the interface as an import of any module. It is open; `memberIface_at`
+(Link/BuildISim/Iface.lean) proves it of each export from two open facts and the function's arity. -/
 def MemberIface.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
     m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m sigs out P →
     ImpsAt m P calleeSems imps →
-    ∀ (x : IfaceConv) (sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World)
+    ∀ e ∈ m.exports,
+    ∀ (sem : Oracle → Env e.conv.params → World → e.conv.decl.fsig.ret.carrier × World)
       (j : Nat) (fn : Lin.Fn) (sg : Mod.Sig),
-      P.passes.p[j]? = some fn → P.exported j fn = true → P.name j = x.decl.name →
-      sg ∈ P.out.exports → sg.name = x.decl.name →
+      P.passes.p[j]? = some fn → P.exported j fn = true → P.name j = e.conv.decl.name →
+      sg ∈ P.out.exports → sg.name = e.conv.decl.name →
       ImpShapeI P.k (Compile.x64C P.o) sg (P.exp imps j fn) →
-      LinRealizes P (imps.map (Export.imp P.k)) j x sem
-        (fun _ env _ => min (x.decl.callCost.atArgs env) x.decl.callCost.ceil) →
-      8 * ((sg.stack - 1) / 8 + 1) ≤ x.decl.stackCeil →
-      ∀ k, ImpIface k x sem x.decl.callCost x.decl.stackCeil ((P.exp imps j fn).imp k)
+      LinRealizes P (imps.map (Export.imp P.k)) j e.conv sem
+        (fun _ env _ => min (e.conv.decl.callCost.atArgs env) e.conv.decl.callCost.ceil) →
+      8 * ((sg.stack - 1) / 8 + 1) ≤ e.conv.decl.stackCeil →
+      ∀ k, ImpIface k e.conv sem e.conv.decl.callCost e.conv.decl.stackCeil ((P.exp imps j fn).imp k)
 
 /-- `MemberExport.Statement` follows from its three open pieces and `PartBuilt.exportStack`. The member's function and recorded
 signature come from P2a. The function's open Lin call realizes the member within its body's steps
@@ -132,7 +134,7 @@ theorem memberExport_of_pieces {o : Compile.Options} (hfn : MemberFn.Statement o
     (bound' := fun _ env _ => min (e.conv.decl.callCost.atArgs env) e.conv.decl.callCost.ceil)
     fun oracle env w hr => hcb oracle (calleeSems oracle) (hI.meets oracle) env w hr
   exact ⟨P.exp imps j fn, Part.exp_mem imps hj hex, hn,
-    hif m sigs out P calleeSems imps hpart hc hroot hB hI e.conv _ j fn sg hj hex hn hsg hsn hshape hreal
+    hif m sigs out P calleeSems imps hpart hc hroot hB hI e he _ j fn sg hj hex hn hsg hsn hshape hreal
       (Nat.le_trans (hB.exportStack hroot he hsg hsn) hstack),
     sg, hsg, hsn, hshape⟩
 
